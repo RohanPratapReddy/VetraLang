@@ -5,7 +5,6 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Semicolons (`;`) are optional at balanced end-of-line (`EOL`) boundaries across Compiler, Interpreter, and Debugger, with trailing `;` shown as Best Practice.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 - **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$atomic[T]`, `$fn(...)` function types); the old `string`, `Option[T]`, `void`, bare `fn(...)`, `atomic u64` and `$arr[T, N]: name` spellings were normalised, and the non-canonical `$tier1_sram` spelling is replaced by the canonical `$tier0_cache` (the alias table of the containers doc maps `$tier1_sram` to tier 0 on-die SRAM). The legacy struct-style `InterruptError` set `E8201..E8218` is retained as the reserved legacy block; new diagnostics live in the typed enum `InterruptExtError` (`E8240..E8269`, Section 14). The vector enums `X86Vector` and `RiscVExceptionCause` are exempt from `@error_band` (architectural numbers, not registry codes; registry §8.13). **Execution classes** (Hyper-Async contract, full table in Section 10.1): arithmetic/encode/`cli`/`sti`/queue-enqueue operations are `COMPUTE`; controller programming, IPIs with completion, awaiting an interrupt, bottom-half work and test harness calls are `ASYNC` (`$handle[T]`, completion via `$intr`/`$intr_cycle`); the **only SYNC-GATE operations** are the top-half acknowledge/EOI, the descriptor-table / TLB / interrupt-remap commit, the idle instruction (`HLT`/`WFI`), the atomic `__pipeline__` wake-slot commit, and the capability/ECC trap translation path. Section 10 explains how a hard-IRQ top half completes a `$handle` without ever blocking.
-> **PENDING CONVENTION (R3-RECV-03)**: `CustomInterruptBuilder` builder methods return `&mut` of their own type (the former `&mut Self` chaining form); with receivers removed the chaining return spelling is undecided and left unchanged.
 
 ## Table of contents
 
@@ -478,19 +477,19 @@ $class: "CustomInterrupt" {
 
 $class: "CustomInterruptBuilder" {
     $fn:"new"(str name) -> CustomInterruptBuilder;
-    $fn:"vector"(u32 vec_id) -> &mut CustomInterruptBuilder;
-    $fn:"allocate_dynamic_vector"() -> &mut CustomInterruptBuilder;
-    $fn:"kind"(InterruptKind kind) -> &mut CustomInterruptBuilder;
-    $fn:"trigger"(TriggerMode trig) -> &mut CustomInterruptBuilder;
-    $fn:"priority"(u8 prio) -> &mut CustomInterruptBuilder;
-    $fn:"affinity"(u32 cpu_mask) -> &mut CustomInterruptBuilder;
-    $fn:"ist_slot"(u8 ist_idx) -> &mut CustomInterruptBuilder;
-    $fn:"shared"(bool enable) -> &mut CustomInterruptBuilder;
-    $fn:"coalesce_budget"(u32 max_per_burst) -> &mut CustomInterruptBuilder;
-    $fn:"storm_limit_hz"(u64 max_hz) -> &mut CustomInterruptBuilder;
-    $fn:"top_half"($fn(const &InterruptFrame) -> IrqReturn isr) -> &mut CustomInterruptBuilder;
-    $fn:"bottom_half"($fn(IrqEventPayload) -> Result[$void, AnyError] worker) -> &mut CustomInterruptBuilder;
-    $fn:"on_error"($fn(InterruptError) -> IrqReturn err_cb) -> &mut CustomInterruptBuilder;
+    $fn:"vector"(u32 vec_id) -> &$cslf;
+    $fn:"allocate_dynamic_vector"() -> &$cslf;
+    $fn:"kind"(InterruptKind kind) -> &$cslf;
+    $fn:"trigger"(TriggerMode trig) -> &$cslf;
+    $fn:"priority"(u8 prio) -> &$cslf;
+    $fn:"affinity"(u32 cpu_mask) -> &$cslf;
+    $fn:"ist_slot"(u8 ist_idx) -> &$cslf;
+    $fn:"shared"(bool enable) -> &$cslf;
+    $fn:"coalesce_budget"(u32 max_per_burst) -> &$cslf;
+    $fn:"storm_limit_hz"(u64 max_hz) -> &$cslf;
+    $fn:"top_half"($fn(const &InterruptFrame) -> IrqReturn isr) -> &$cslf;
+    $fn:"bottom_half"($fn(IrqEventPayload) -> Result[$void, AnyError] worker) -> &$cslf;
+    $fn:"on_error"($fn(InterruptError) -> IrqReturn err_cb) -> &$cslf;
     $fn:"build"() -> Result[CustomInterrupt, InterruptError];
 }
 

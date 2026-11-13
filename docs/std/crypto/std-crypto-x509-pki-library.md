@@ -46,8 +46,8 @@ $cls: "BestAvailableEncryption" {
 
 $cls: "KeySerializationEncryptionBuilder" {
     $mtd: "new"() -> KeySerializationEncryptionBuilder;
-    $mtd: "private_format"(PrivateFormat fmt) -> &Self;
-    $mtd: "kdf_hmac"(HashAlgorithm hmac_hash) -> &Self;
+    $mtd: "private_format"(PrivateFormat fmt) -> &$cslf;
+    $mtd: "kdf_hmac"(HashAlgorithm hmac_hash) -> &$cslf;
     $mtd: "build"(&$buf[u8] password) -> KeySerializationEncryption;
 }
 

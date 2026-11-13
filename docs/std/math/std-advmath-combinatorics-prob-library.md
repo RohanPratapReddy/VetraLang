@@ -218,7 +218,6 @@ $export: {
 
 ## 2A. Complete `scipy.stats` (`$std::advmath::combinatorics_prob`) & `scipy.cluster` (`$std::advmath::cluster`) Parity
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> mut &T` builder-style returns (chaining on the instance) were left as written; the owner removed receivers from signatures but gave no spelling for a mutable-self return. See `.dmp/.oth/round3/pending-decisions.md`.
 
 ```vetra
 $trait: RvContinuous { $fn:"pdf"(float64 x) -> float64; $fn:"logpdf"(float64 x) -> float64; $fn:"cdf"(float64 x) -> float64; $fn:"sf"(float64 x) -> float64; $fn:"ppf"(float64 q) -> float64; $fn:"isf"(float64 q) -> float64; $fn:"moment"(u32 n) -> float64; $fn:"stats"(str moments <- "mv") -> $arr[float64]; $fn:"fit"(&$arr[float64] data) -> $arr[float64]; }
@@ -231,7 +230,7 @@ $struct: CensoredData { $arr[float64] uncensored; $arr[float64] left; $arr[float
 #   gumbel_l/r, genextreme, skewnorm, studentized_range, dirichlet, wishart, invwishart, multivariate_normal, multivariate_t, matrix_normal
 # - Discrete (20+): binom, poisson, geom, nbinom, hypergeom, randint, bernoulli, boltzmann, planck, skellam, zipf, multinomial
 
-$trait: QmcEngine { $fn:"random"(usize n <- 1u) -> Mat[float64]; $fn:"fast_forward"(usize n) -> &mut Self; $fn:"reset"() -> &mut Self; }
+$trait: QmcEngine { $fn:"random"(usize n <- 1u) -> Mat[float64]; $fn:"fast_forward"(usize n) -> &$cslf; $fn:"reset"() -> &$cslf; }
 $cls: ($name <- "Sobol"; $impl <- "QmcEngine") { $mtd: "random_base2"(u32 m) -> Mat[float64]; }
 $cls: ($name <- "Halton"; $impl <- "QmcEngine") {}
 $cls: ($name <- "LatinHypercube"; $impl <- "QmcEngine") {}

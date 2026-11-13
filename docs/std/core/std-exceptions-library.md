@@ -59,7 +59,7 @@ $cls: ($name <- "Exception") {
     $method: "add_note"(String note) -> void;
     $method: "add_suppressed"(ExceptionPtr s) -> void;     # Java Throwable.addSuppressed; see 2.4
     $method: "suppressed"() -> &$list[ExceptionPtr];
-    $method: "with_cause"(ExceptionPtr c) -> Self;        # Python `raise ... from c`
+    $method: "with_cause"(ExceptionPtr c) -> $cslf;        # Python `raise ... from c`
     $method: "code"() -> i32;                      # registry code when the exception wraps an @error_band enum, else 0
     $method: "type_info"() -> &TypeInfo;           # $typeid($cslf)
 }

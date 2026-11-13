@@ -807,6 +807,63 @@ Rules:
 
 **Trait method contracts and `$impl` blocks (decided 2026-11-13).** A trait method declaration states in its contract text whether implementations must be read-only or mutating; the borrow checker classifies each implementation body (read-only versus mutating access through `$cslf`) and rejects an implementation whose classification contradicts the contract. The bodies of an `$impl` block for a `$struct` use `$cslf`, exactly like class methods; no other receiver spelling exists.
 
+### 4.5.1 Returning the instance: `$cslf` and `&$cslf` (normative, R3-RECV-03)
+
+Owner decision R3-RECV-03 (2026-11-13): a method that hands back "the object it was called on" does so with one of two return-type spellings, both written in the **return-type position** only. (The owner's text writes the second form as `&$clsf`; this is read as a typo of `&$cslf`.) `$cslf` is never a parameter (rule 1 above) and is distinct from `Self` (the fresh-value return).
+
+| Return type | Meaning | Cost and effect on the caller |
+| :--- | :--- | :--- |
+| `-> $cslf` | the instance this method was called on, **by value** | each call moves it out (non-`Copy` types) or copies it (`Copy` types). After a move the original binding is consumed: later use is `E0382`. Large objects (DataLoaders, tensors) are moved or copied at every step. |
+| `-> &$cslf` | a **reference to the same instance** | no copy, identity preserved, mutation happens in place; the caller's variable stays valid, so `cmd.arg("-l"); cmd.arg("-a");` keeps compiling and `cmd.arg("-l").arg("-a")` chains in place. This replaces the former `-> &mut Self` / `-> &Self` builder returns. |
+| `-> Self` | a **fresh value** of the class (`new`, `from_*`, `clone`, `with_*` producing a new object) | never the receiver; unrelated to chaining |
+
+`-> &$cslf` does not reintroduce `&mut`: whether the access is shared or exclusive is classified by the borrow checker from the method body (R3-RECV-01), exactly as for any other method.
+
+```vetra
+$cls: "CommandBuilder" {
+    $attr: args: $list[string];
+    $mtd: $init() { $cslf.args <- $list[string].new(); }
+
+    # chaining, in place: same object, no copy
+    $mtd: "arg"(string a) -> &$cslf {
+        $cslf.args.push(a);
+        $ret &$cslf;
+    }
+
+    # by value: the caller's variable is consumed (E0382 on later use)
+    $mtd: "finish"() -> $cslf {
+        $cslf.args.push("--done");
+        $ret $cslf;
+    }
+
+    # constructor-style: a fresh object, never the receiver
+    $static $mtd: "new"() -> Self { $ret Self.$build(); }
+}
+
+CommandBuilder cmd <- CommandBuilder.new();
+cmd.arg("-l").arg("-a");      # chains in place
+cmd.arg("-h");                # still valid: `arg` returned a reference
+CommandBuilder done <- cmd.finish();
+# cmd.arg("-x");              # error E0382: `finish` returned `$cslf` by move
+```
+
+Edge cases:
+
+1. **Temporaries.** Returning `&$cslf` from a method called on a temporary and keeping that reference past the statement (`CommandBuilder &r <- CommandBuilder.new().arg("x");`) is rejected with `E2106` `E_CSLF_REF_OUTLIVES_INSTANCE`. Using the chain inside one expression statement is fine.
+2. **Lifetime.** The returned reference is tied to the instance, not to the argument references; it lives no longer than the caller's binding, and the borrow of the instance lasts as long as any reference derived from it is live (aliasing XOR mutability, `E0502`).
+3. **`$async` and `$handle`.** `$async $mtd ... -> $handle[&$cslf]` is allowed only when the caller keeps the instance alive until the handle is awaited; otherwise `E2106`. `$async ... -> $handle[$cslf]` moves the instance into the task (the original is consumed).
+4. **`$move` and lambdas.** `$move` of the instance after `-> &$cslf` while the reference is live is `E0382` use after move as usual. A lambda written in the body that returns `&$cslf` must capture the instance with `$move` if it escapes the frame (`E2105`); a non-escaping lambda reaches `$cslf` by ordinary capture.
+5. **Trait methods.** A trait method may declare `-> &$cslf` or `-> $cslf`; every implementation must return the same form (`$cslf` in a trait denotes the implementing type). A trait that must return the implementor as a fresh value uses `Self`.
+6. **Static methods** have no instance: `-> $cslf` / `-> &$cslf` on a `$static $mtd` is rejected (same rule as rule 2, `ERR_OOP_015`).
+7. **Copy versus move.** `-> $cslf` on a `Copy` type copies; on every other type it moves. A chain `a.f().g()` where `f` returns `$cslf` by value therefore works only because the temporary is consumed by `g`.
+
+| Language | Return the receiver in place | Return the receiver by value | Vetra |
+| :--- | :--- | :--- | :--- |
+| Rust | `&mut Self` / `&Self` | `self` -> `Self` | `&$cslf` / `$cslf` |
+| C++ | `return *this;` as `T&` | `return *this;` as `T` (copy) | `&$cslf` / `$cslf` |
+| Java | `return this;` (always a reference) | clone | `&$cslf` / `$cslf` |
+| Python | `return self` (always a reference) | `copy.copy(self)` | `&$cslf` / `$cslf` |
+
 # 5. ENUMS
 
 - **NOTE**: use `$` only when building enum for first time and `@` for modifying that enum.

@@ -411,11 +411,11 @@ $cls: "AsyncRedisPubSub" {
 }
 
 $cls: "RedisPipeline" {
-    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &mut RedisPipeline;
-    $mtd:"get"(str name) -> &mut RedisPipeline;
-    $mtd:"incr"(str name, i64 amount <- 1i64) -> &mut RedisPipeline;
-    $mtd:"hset"(str name, &$dict[str, Any] mapping) -> &mut RedisPipeline;
-    $mtd:"zadd"(str name, &$dict[str, f64] mapping) -> &mut RedisPipeline;
+    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &$cslf;
+    $mtd:"get"(str name) -> &$cslf;
+    $mtd:"incr"(str name, i64 amount <- 1i64) -> &$cslf;
+    $mtd:"hset"(str name, &$dict[str, Any] mapping) -> &$cslf;
+    $mtd:"zadd"(str name, &$dict[str, f64] mapping) -> &$cslf;
     $mtd:"watch"(&$list[str] names) -> Result[$void, RedisError];
     $mtd:"multi"() -> void;
     $mtd:"execute"(bool raise_on_error <- true) -> Result[$list[Any], WatchError];
@@ -423,8 +423,8 @@ $cls: "RedisPipeline" {
 }
 
 $cls: "AsyncRedisPipeline" {
-    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &mut AsyncRedisPipeline;
-    $mtd:"get"(str name) -> &mut AsyncRedisPipeline;
+    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &$cslf;
+    $mtd:"get"(str name) -> &$cslf;
     $async $mtd:"watch"(&$list[str] names) -> Result[$void, RedisError];
     $mtd:"multi"() -> void;
     $async $mtd:"execute"() -> Result[$list[Any], WatchError];
@@ -632,11 +632,11 @@ $cls: "CqlPreparedStatement" {
 }
 $cls: "BoundStatement" {
     $field: ConsistencyLevel consistency_level;
-    $mtd:"bind"(&$list[Any] values) -> &mut BoundStatement;
+    $mtd:"bind"(&$list[Any] values) -> &$cslf;
 }
 $cls: "BatchStatement" {
     $static $method: "new"(BatchType batch_type <- BatchType::LOGGED, ConsistencyLevel consistency_level <- ConsistencyLevel::LOCAL_QUORUM) -> BatchStatement;
-    $mtd:"add"(Any statement, Option[&$list[Any]] parameters <- None) -> &mut BatchStatement;
+    $mtd:"add"(Any statement, Option[&$list[Any]] parameters <- None) -> &$cslf;
     $mtd:"clear"() -> void;
 }
 

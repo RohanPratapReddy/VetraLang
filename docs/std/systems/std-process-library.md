@@ -4,7 +4,6 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (round 2, execution model)**: Every operation that can wait for the OS or for another process (`spawn`, `output`, `wait`, `send`/`recv` on a full/empty ring, `connect`, `accept`, `send_with_fd`) is `ASYNC`: it returns a `$handle[Result[T, ProcessError]]` and parks only the awaiting routine. Every call that is one non-blocking syscall (`kill`, `try_wait`, `getrlimit`, `sched_setaffinity`, `try_send`) is `COMPUTE`. This library contains **no `SYNC-GATE`**: the only synchronous gate it touches is the top-half signal acknowledge that lives in [`$std::errors::traps`](../core/std-errors-and-exceptions-library.md) (Section 5.2 below). All former `Result[T, string]` signatures are now `Result[T, ProcessError]` (Section 10.1); all former `Option[T]` spellings are `Option[T]`.
-> **PENDING CONVENTION (R3-RECV-03)**: `Command` builder methods return `&mut` of their own type (the former `&mut Self` chaining form); with receivers removed the chaining return spelling is undecided and left unchanged.
 - **NOTE (scope)**: `$std::process` is the portable *OS-level* process library. The engine-level `$process` object, the `start`/`pause`/`restart` verbs, `Pid`, `ProcState` and the `$pl`/`$ppl` pipeline integration are specified in [`../../engines/process-and-hardware-control.md`](../../engines/process-and-hardware-control.md); namespaces, cgroups, seccomp and Landlock sandboxing are in [`../../non-std/sys/lib-sys-proc-sandbox-library.md`](../../non-std/sys/lib-sys-proc-sandbox-library.md); Vetra-native distributed IPC (RPC, queues) is in [`../../non-std/sys/lib-sys-ipc-library.md`](../../non-std/sys/lib-sys-ipc-library.md). `fork()`/`vfork()` are **Not provided** (Section 12): a process image is created only by `spawn` (`posix_spawn`/`clone3`+`execveat`/`CreateProcessW`).
 
 ## Table of contents
@@ -100,12 +99,12 @@ $class: "Command" {
     $field: StdioConfig stderr_config;
 
     $fn:"new"(string program) -> Command;                                              # COMPUTE: nothing is looked up until spawn
-    $fn:"arg"(string argument) -> &mut Command;
-    $fn:"args"($list[string] arguments) -> &mut Command;
-    $fn:"env"(string key, string val) -> &mut Command;
-    $fn:"stdin"(StdioConfig config) -> &mut Command;
-    $fn:"stdout"(StdioConfig config) -> &mut Command;
-    $fn:"stderr"(StdioConfig config) -> &mut Command;
+    $fn:"arg"(string argument) -> &$cslf;
+    $fn:"args"($list[string] arguments) -> &$cslf;
+    $fn:"env"(string key, string val) -> &$cslf;
+    $fn:"stdin"(StdioConfig config) -> &$cslf;
+    $fn:"stdout"(StdioConfig config) -> &$cslf;
+    $fn:"stderr"(StdioConfig config) -> &$cslf;
     $fn:"spawn"() -> $handle[Result[ChildProcess, ProcessError]];                      # ASYNC
     $fn:"output"() -> $handle[Result[ProcessOutput, ProcessError]];                    # ASYNC: spawn + drain stdout/stderr concurrently + wait
     $fn:"status"() -> $handle[Result[ExitStatus, ProcessError]];                       # ASYNC: spawn with Inherit stdio + wait
@@ -152,9 +151,9 @@ Pipelines connect `stdout` of one command to `stdin` of the next without a shell
 ```vetra
 $class: "Pipeline" {
     $fn:"new"() -> Pipeline;                                                           # COMPUTE
-    $fn:"stage"(Command cmd) -> &mut Pipeline;                                         # COMPUTE: appended left to right
-    $fn:"stdin_from"(StdioConfig cfg) -> &mut Pipeline;                                # first stage stdin
-    $fn:"stdout_to"(StdioConfig cfg) -> &mut Pipeline;                                 # last stage stdout
+    $fn:"stage"(Command cmd) -> &$cslf;                                         # COMPUTE: appended left to right
+    $fn:"stdin_from"(StdioConfig cfg) -> &$cslf;                                # first stage stdin
+    $fn:"stdout_to"(StdioConfig cfg) -> &$cslf;                                 # last stage stdout
     $fn:"spawn"() -> $handle[Result[PipelineChild, ProcessError]];                     # ASYNC: spawns all stages, closes parent copies of the inter-stage pipes
 }
 
@@ -170,27 +169,27 @@ $class: "PipelineChild" {
 
 ```vetra
 $class: "CommandExt" {
-    $fn:"current_dir"(string dir) -> &mut Command;
-    $fn:"env_clear"() -> &mut Command;
-    $fn:"env_remove"(string key) -> &mut Command;
-    $fn:"arg0"(string name) -> &mut Command;                       # argv[0] override (Rust CommandExt::arg0)
-    $fn:"uid"(u32 uid) -> &mut Command;                              # setuid in child (POSIX)
-    $fn:"gid"(u32 gid) -> &mut Command;
-    $fn:"groups"($list[u32] gids) -> &mut Command;                   # setgroups
-    $fn:"umask"(u32 mask) -> &mut Command;
-    $fn:"process_group"(u32 pgid) -> &mut Command;                   # 0 = new group led by the child (setpgid)
-    $fn:"new_session"() -> &mut Command;                               # setsid
-    $fn:"pass_fd"(i32 parent_fd, i32 child_fd) -> &mut Command;      # dup parent_fd to child_fd (>= 3)
-    $fn:"kill_on_drop"(bool v) -> &mut Command;                      # tokio kill_on_drop; default false
-    $fn:"parent_death_signal"(Option[SignalType] sig) -> &mut Command; # Linux PR_SET_PDEATHSIG
-    $fn:"rlimit"(RlimitResource r, u64 soft, u64 hard) -> &mut Command;
-    $fn:"niceness"(i32 nice) -> &mut Command;                        # setpriority(PRIO_PROCESS)
-    $fn:"affinity"(CpuMask mask) -> &mut Command;                    # applied before exec: child starts on the right cores
-    $fn:"pre_exec"(fn() -> Result[$void, ProcessError] hook) -> &mut Command; # runs after clone, before exec; see restrictions below
+    $fn:"current_dir"(string dir) -> &$cslf;
+    $fn:"env_clear"() -> &$cslf;
+    $fn:"env_remove"(string key) -> &$cslf;
+    $fn:"arg0"(string name) -> &$cslf;                       # argv[0] override (Rust CommandExt::arg0)
+    $fn:"uid"(u32 uid) -> &$cslf;                              # setuid in child (POSIX)
+    $fn:"gid"(u32 gid) -> &$cslf;
+    $fn:"groups"($list[u32] gids) -> &$cslf;                   # setgroups
+    $fn:"umask"(u32 mask) -> &$cslf;
+    $fn:"process_group"(u32 pgid) -> &$cslf;                   # 0 = new group led by the child (setpgid)
+    $fn:"new_session"() -> &$cslf;                               # setsid
+    $fn:"pass_fd"(i32 parent_fd, i32 child_fd) -> &$cslf;      # dup parent_fd to child_fd (>= 3)
+    $fn:"kill_on_drop"(bool v) -> &$cslf;                      # tokio kill_on_drop; default false
+    $fn:"parent_death_signal"(Option[SignalType] sig) -> &$cslf; # Linux PR_SET_PDEATHSIG
+    $fn:"rlimit"(RlimitResource r, u64 soft, u64 hard) -> &$cslf;
+    $fn:"niceness"(i32 nice) -> &$cslf;                        # setpriority(PRIO_PROCESS)
+    $fn:"affinity"(CpuMask mask) -> &$cslf;                    # applied before exec: child starts on the right cores
+    $fn:"pre_exec"(fn() -> Result[$void, ProcessError] hook) -> &$cslf; # runs after clone, before exec; see restrictions below
     $fn:"spawn_in_new_pgid"() -> $handle[Result[ChildProcess, ProcessError]];
-    $fn:"raw_arg"(string text) -> &mut Command;                     # Windows only; else ERR_PROC_NOT_SUPPORTED at spawn
-    $fn:"creation_flags"(u32 flags) -> &mut Command;                 # Windows CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS
-    $fn:"job_object"(JobObject job) -> &mut Command;                 # Windows: assign child to a Job Object atomically
+    $fn:"raw_arg"(string text) -> &$cslf;                     # Windows only; else ERR_PROC_NOT_SUPPORTED at spawn
+    $fn:"creation_flags"(u32 flags) -> &$cslf;                 # Windows CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS
+    $fn:"job_object"(JobObject job) -> &$cslf;                 # Windows: assign child to a Job Object atomically
 }
 ```
 
@@ -380,8 +379,8 @@ $fn:"set_resource_limit"(string resource_name, u64 soft_limit, u64 hard_limit) -
 $class: "SignalSet" {
     $fn:"empty"() -> SignalSet;
     $fn:"of"($list[SignalType] sigs) -> SignalSet;
-    $fn:"add"(SignalType s) -> &mut SignalSet;
-    $fn:"remove"(SignalType s) -> &mut SignalSet;
+    $fn:"add"(SignalType s) -> &$cslf;
+    $fn:"remove"(SignalType s) -> &$cslf;
     $fn:"contains"(SignalType s) -> bool;
 }
 

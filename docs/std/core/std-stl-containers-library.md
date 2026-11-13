@@ -490,16 +490,16 @@ $struct: BitSet[N: u64] {
     $fn:"none"() -> bool;
     $fn:"count"() -> u64;                # Hardware POPCNT sum of true bits
     $fn:"size"() -> u64 { $ret N; }
-    $fn:"set"(u64 pos, bool value <- true) -> &mut BitSet[N];
-    $fn:"reset"(u64 pos) -> &mut BitSet[N];
-    $fn:"reset_all"() -> &mut BitSet[N];
-    $fn:"flip"(u64 pos) -> &mut BitSet[N];
-    $fn:"flip_all"() -> &mut BitSet[N];
-    $fn:"and_with"(&BitSet[N] o) -> &mut BitSet[N];      # operators & | ^ ~ << >> are overloaded: `a & b`, `a << 3`
-    $fn:"or_with"(&BitSet[N] o) -> &mut BitSet[N];
-    $fn:"xor_with"(&BitSet[N] o) -> &mut BitSet[N];
-    $fn:"shift_left"(u64 n) -> &mut BitSet[N];
-    $fn:"shift_right"(u64 n) -> &mut BitSet[N];
+    $fn:"set"(u64 pos, bool value <- true) -> &$cslf;
+    $fn:"reset"(u64 pos) -> &$cslf;
+    $fn:"reset_all"() -> &$cslf;
+    $fn:"flip"(u64 pos) -> &$cslf;
+    $fn:"flip_all"() -> &$cslf;
+    $fn:"and_with"(&BitSet[N] o) -> &$cslf;      # operators & | ^ ~ << >> are overloaded: `a & b`, `a << 3`
+    $fn:"or_with"(&BitSet[N] o) -> &$cslf;
+    $fn:"xor_with"(&BitSet[N] o) -> &$cslf;
+    $fn:"shift_left"(u64 n) -> &$cslf;
+    $fn:"shift_right"(u64 n) -> &$cslf;
     $fn:"find_first"() -> Option[u64];                         # TZCNT scan, like libstdc++ _Find_first
     $fn:"find_next"(u64 pos) -> Option[u64];                 # first set bit > pos
     $fn:"iter_ones"() -> BitIter;

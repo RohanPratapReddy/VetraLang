@@ -188,18 +188,18 @@ $class: "IStream" {
     $fn:"peek"() -> i32;                                         # -1 at EOF, sets EofBit only
     $fn:"get_until"(&mut $buf[u8] dst, u8 delim <- '\n') -> Result[u64, StreamError];   # reads up to delim (not consumed); C++ istream::get(char*, n, delim)
     $fn:"getline"(u8 delim <- '\n') -> Result[String, StreamError];                    # consumes the delimiter, does not store it
-    $fn:"read"(*mut u8 buf, u64 n) -> &mut IStream;              # short read sets EofBit|FailBit, gcount() gives the partial count
+    $fn:"read"(*mut u8 buf, u64 n) -> &$cslf;              # short read sets EofBit|FailBit, gcount() gives the partial count
     $fn:"readsome"(*mut u8 buf, u64 n) -> u64;                   # only what is buffered: never blocks, never sets EofBit
     $fn:"gcount"() -> u64;
-    $fn:"ignore"(u64 count <- 1, i32 delim <- -1) -> &mut IStream;
-    $fn:"putback"(u8 ch) -> &mut IStream;
-    $fn:"unget"() -> &mut IStream;
+    $fn:"ignore"(u64 count <- 1, i32 delim <- -1) -> &$cslf;
+    $fn:"putback"(u8 ch) -> &$cslf;
+    $fn:"unget"() -> &$cslf;
     $fn:"tellg"() -> i64;                                        # -1 on failure
-    $fn:"seekg"(i64 off, SeekDir dir) -> &mut IStream;
+    $fn:"seekg"(i64 off, SeekDir dir) -> &$cslf;
     $fn:"sync"() -> i32;
     $fn:"tie"(*mut OStream os) -> *mut OStream;                  # returns the previously tied stream
     $fn:"extract"[T: Extractable]() -> Result[T, StreamError];   # formatted extraction (C++ operator>>): skips whitespace if SkipWs
-    $fn:"extract_into"[T: Extractable](&mut T out) -> &mut IStream;   # status-style form: sets FailBit on parse failure, leaves `out` unchanged
+    $fn:"extract_into"[T: Extractable](&mut T out) -> &$cslf;   # status-style form: sets FailBit on parse failure, leaves `out` unchanged
 
     # ASYNC (device-backed streams): fill the get area / deliver whole records
     $fn:"fill_async"(u64 min_bytes <- 1) -> $handle[Result[u64, StreamError]];
@@ -213,17 +213,17 @@ $class: "OStream" {
     $field: *mut BasicStreamBuf sbuf;
     $field: *mut OStream tied;
 
-    $fn:"put"(u8 ch) -> &mut OStream;
-    $fn:"write"(*const u8 s, u64 count) -> &mut OStream;
+    $fn:"put"(u8 ch) -> &$cslf;
+    $fn:"write"(*const u8 s, u64 count) -> &$cslf;
     $fn:"flush"() -> $handle[Result[void, StreamError]];            # submits the put area; ASYNC; (was synchronous in C++)
-    $fn:"flush_nowait"() -> &mut OStream;                           # fire-and-forget submit, error surfaces in state bits
-    $fn:"seekp"(i64 off, SeekDir dir) -> &mut OStream;
+    $fn:"flush_nowait"() -> &$cslf;                           # fire-and-forget submit, error surfaces in state bits
+    $fn:"seekp"(i64 off, SeekDir dir) -> &$cslf;
     $fn:"tellp"() -> i64;
     $fn:"tie"(*mut OStream os) -> *mut OStream;
-    $fn:"insert"[T: Insertable](T value) -> &mut OStream;           # formatted insertion (C++ operator<<) honouring IosBase format state
-    $fn:"insert_str"(StringView s) -> &mut OStream;
-    $fn:"apply"(StreamManip m) -> &mut OStream;                     # apply a parameterised manipulator: os.apply(setw(8)).insert(x)
-    $fn:"apply_fn"(fn(&mut OStream) -> &mut OStream m) -> &mut OStream;   # function-style manipulators: os.apply_fn(hex)
+    $fn:"insert"[T: Insertable](T value) -> &$cslf;           # formatted insertion (C++ operator<<) honouring IosBase format state
+    $fn:"insert_str"(StringView s) -> &$cslf;
+    $fn:"apply"(StreamManip m) -> &$cslf;                     # apply a parameterised manipulator: os.apply(setw(8)).insert(x)
+    $fn:"apply_fn"(fn(&mut OStream) -> &mut OStream m) -> &$cslf;   # function-style manipulators: os.apply_fn(hex)
 }
 
 $class: "IOStream" {
@@ -436,9 +436,9 @@ $class: "OSyncStream" {
     $fn:"emit_async"() -> $handle[Result[void, StreamError]]; # commit + submit the put area to the device
     $fn:"set_emit_on_sync"(bool enable) -> void;
     $fn:"get_wrapped"() -> *mut BasicStreamBuf;
-    $fn:"insert"[T: Insertable](T value) -> &mut OSyncStream; # stages into local_staging (same formatting rules)
-    $fn:"apply"(StreamManip m) -> &mut OSyncStream;
-    $fn:"apply_fn"(fn(&mut OStream) -> &mut OStream m) -> &mut OSyncStream;
+    $fn:"insert"[T: Insertable](T value) -> &$cslf; # stages into local_staging (same formatting rules)
+    $fn:"apply"(StreamManip m) -> &$cslf;
+    $fn:"apply_fn"(fn(&mut OStream) -> &mut OStream m) -> &$cslf;
 }
 ```
 

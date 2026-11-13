@@ -343,8 +343,8 @@ $cls: ($name <- "MaskedArray[T]") {
     $static $method: "masked_invalid"(const &NDArray[float64] a) -> MaskedArray[float64];
     $mtd: "compressed"() -> NDArray[T];
     $mtd: "filled"(Option[T] fill_value) -> NDArray[T];
-    $mtd: "harden_mask"() -> &mut MaskedArray[T];
-    $mtd: "soften_mask"() -> &mut MaskedArray[T];
+    $mtd: "harden_mask"() -> &$cslf;
+    $mtd: "soften_mask"() -> &$cslf;
     $mtd: "count"(Option[i32] axis) -> NDArray[usize];
 }
 
@@ -671,7 +671,6 @@ $fn: "dispatch_mixed_precision_gemm"(&Mat[float64] A, &Mat[float64] B) -> Result
 
 ## 8.1 Devices, Memory Formats, Tensor DTypes & Storage (`UntypedStorage` / `TypedStorage`)
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> mut &T` builder-style returns (chaining on the instance) were left as written; the owner removed receivers from signatures but gave no spelling for a mutable-self return. See `.dmp/.oth/round3/pending-decisions.md`.
 
 ```vetra
 $enum: DeviceType   : uint8 { CPU = 0, CUDA = 1, HIP = 2, XPU = 3, MPS = 4, Vulkan = 5, Meta = 6 }
@@ -708,11 +707,11 @@ $cls: ($name <- "UntypedStorage") {              # torch.UntypedStorage parity
     $static $method: "from_file"(str filename, bool shared <- false, usize nbytes <- 0u) -> Result[UntypedStorage, LinalgPackageError];
     $method: "nbytes"() -> usize;
     $method: "data_ptr"() -> uint64;
-    $method: "copy_"(const &UntypedStorage src, bool non_blocking <- false) -> mut &UntypedStorage;
-    $method: "resize_"(usize new_bytes) -> mut &UntypedStorage;
+    $method: "copy_"(const &UntypedStorage src, bool non_blocking <- false) -> &$cslf;
+    $method: "resize_"(usize new_bytes) -> &$cslf;
     $method: "clone"() -> UntypedStorage;
     $method: "pin_memory"() -> UntypedStorage;
-    $method: "share_memory_"() -> mut &UntypedStorage;
+    $method: "share_memory_"() -> &$cslf;
     $method: "is_pinned"() -> bool;
     $method: "is_shared"() -> bool;
 }
@@ -723,7 +722,7 @@ $cls: ($name <- "TypedStorage[T]") {              # torch.TypedStorage parity
     $method: "size"() -> usize;
     $method: "element_size"() -> usize;
     $method: "untyped_storage"() -> &UntypedStorage;
-    $method: "resize_"(usize size) -> mut &TypedStorage[T];
+    $method: "resize_"(usize size) -> &$cslf;
 }
 ```
 
@@ -768,8 +767,8 @@ $cls: ($name <- "TorchTensor[T]") {               # Complete PyTorch torch.Tenso
     $method: "cuda"(Option[uint32] device_idx <- None, bool non_blocking <- false) -> TorchTensor[T];
     $method: "clone"() -> TorchTensor[T];
     $method: "detach"() -> TorchTensor[T];
-    $method: "detach_"() -> mut &TorchTensor[T];
-    $method: "requires_grad_"(bool mode <- true) -> mut &TorchTensor[T];
+    $method: "detach_"() -> &$cslf;
+    $method: "requires_grad_"(bool mode <- true) -> &$cslf;
     $method: "retain_grad"() -> void;
     $method: "record_stream"(const &AcceleratorStream stream) -> void;
     $method: "to_numpy"() -> NDArray[T];
@@ -797,23 +796,23 @@ $cls: ($name <- "TorchTensor[T]") {               # Complete PyTorch torch.Tenso
     $method: "select"(i32 dim, i64 index) -> TorchTensor[T];
 
     # In-Place Mutating Ops (*_ PyTorch convention)
-    $method: "add_"(const &TorchTensor[T] other, float64 alpha <- 1.0) -> mut &TorchTensor[T];
-    $method: "sub_"(const &TorchTensor[T] other, float64 alpha <- 1.0) -> mut &TorchTensor[T];
-    $method: "mul_"(const &TorchTensor[T] other) -> mut &TorchTensor[T];
-    $method: "div_"(const &TorchTensor[T] other) -> mut &TorchTensor[T];
-    $method: "zero_"() -> mut &TorchTensor[T];
-    $method: "fill_"(T value) -> mut &TorchTensor[T];
-    $method: "copy_"(const &TorchTensor[T] src, bool non_blocking <- false) -> mut &TorchTensor[T];
-    $method: "clamp_"(Option[T] min_val, Option[T] max_val) -> mut &TorchTensor[T];
-    $method: "uniform_"(float64 from_v <- 0.0, float64 to_v <- 1.0) -> mut &TorchTensor[T];
-    $method: "normal_"(float64 mean <- 0.0, float64 std <- 1.0) -> mut &TorchTensor[T];
-    $method: "bernoulli_"(float64 p <- 0.5) -> mut &TorchTensor[T];
-    $method: "scatter_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] src) -> mut &TorchTensor[T];
-    $method: "scatter_add_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] src) -> mut &TorchTensor[T];
-    $method: "index_copy_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] tensor) -> mut &TorchTensor[T];
-    $method: "index_add_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] tensor, float64 alpha <- 1.0) -> mut &TorchTensor[T];
-    $method: "index_fill_"(i32 dim, const &TorchTensor[i64] index, T value) -> mut &TorchTensor[T];
-    $method: "masked_fill_"(const &TorchTensor[bool] mask, T value) -> mut &TorchTensor[T];
+    $method: "add_"(const &TorchTensor[T] other, float64 alpha <- 1.0) -> &$cslf;
+    $method: "sub_"(const &TorchTensor[T] other, float64 alpha <- 1.0) -> &$cslf;
+    $method: "mul_"(const &TorchTensor[T] other) -> &$cslf;
+    $method: "div_"(const &TorchTensor[T] other) -> &$cslf;
+    $method: "zero_"() -> &$cslf;
+    $method: "fill_"(T value) -> &$cslf;
+    $method: "copy_"(const &TorchTensor[T] src, bool non_blocking <- false) -> &$cslf;
+    $method: "clamp_"(Option[T] min_val, Option[T] max_val) -> &$cslf;
+    $method: "uniform_"(float64 from_v <- 0.0, float64 to_v <- 1.0) -> &$cslf;
+    $method: "normal_"(float64 mean <- 0.0, float64 std <- 1.0) -> &$cslf;
+    $method: "bernoulli_"(float64 p <- 0.5) -> &$cslf;
+    $method: "scatter_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] src) -> &$cslf;
+    $method: "scatter_add_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] src) -> &$cslf;
+    $method: "index_copy_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] tensor) -> &$cslf;
+    $method: "index_add_"(i32 dim, const &TorchTensor[i64] index, const &TorchTensor[T] tensor, float64 alpha <- 1.0) -> &$cslf;
+    $method: "index_fill_"(i32 dim, const &TorchTensor[i64] index, T value) -> &$cslf;
+    $method: "masked_fill_"(const &TorchTensor[bool] mask, T value) -> &$cslf;
     $method: "backward"(Option[&TorchTensor[T]] gradient <- None, bool retain_graph <- false, bool create_graph <- false) -> void;
 }
 

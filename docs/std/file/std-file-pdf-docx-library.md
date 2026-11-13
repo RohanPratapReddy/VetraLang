@@ -76,7 +76,7 @@ $cls: ($name <- "PageObject") {              # pypdf.PageObject parity
 
     $static $method: "create_blank_page"(float32 width_pt, float32 height_pt) -> PageObject;
     $method: "extract_text"(PdfTextExtractionMode mode) -> String;
-    $method: "rotate"(int16 angle_deg) -> mut &PageObject;
+    $method: "rotate"(int16 angle_deg) -> &$cslf;
     $method: "scale"(float64 sx, float64 sy) -> void;
     $method: "scale_by"(float64 factor) -> void;
     $method: "scale_to"(float64 width_pt, float64 height_pt) -> void;

@@ -463,8 +463,8 @@ $impl: Result[T, E] {
     $fn:"or"[E2](Result[T, E2] other) -> Result[T, E2];
     $fn:"and_then"[U, F](F f) -> Result[U, E];
     $fn:"or_else"[E2, F](F f) -> Result[T, E2];
-    $fn:"inspect"[F](F f) -> &Self;
-    $fn:"inspect_err"[F](F f) -> &Self;
+    $fn:"inspect"[F](F f) -> &$cslf;
+    $fn:"inspect_err"[F](F f) -> &$cslf;
     $fn:"transpose"() -> Option[Result[T, E]]; # When T is Option[U]
     $fn:"flatten"() -> Result[T, E];           # When T is Result[U, E]
 

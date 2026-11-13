@@ -439,7 +439,6 @@ Instead of storing every activation tensor $h_0 \dots h_L$ ($O(L \cdot B \cdot S
    $$y_1 = x_1 + F(x_2), \qquad y_2 = x_2 + G(y_1)$$
    During backward VJP, exact input activations are reconstructed algebraically on the fly ($x_2 = y_2 - G(y_1),\ x_1 = y_1 - F(x_2)$), giving **$O(1)$ activation memory** independent of depth $L$ without storing intermediate checkpoints.
 
-> **PENDING CONVENTION (R3-RECV-03)**: the `-> &mut Self` builder returns below keep their spelling until the owner decides how a chaining builder returns its own instance after receiver removal (also applies to `attach_critic`).
 
 ```vetra
 $struct: SelectiveCheckpointEntry {
@@ -454,7 +453,7 @@ $cls: "SelectiveCheckpointPlan" {
     $field: float64 max_vram_fraction;
 
     $mtd: "new"(bool binomial_sqrt_schedule <- true, float64 max_vram_fraction <- 0.70) -> SelectiveCheckpointPlan;
-    $mtd: "add_rule"(str op_name, CheckpointTierPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
+    $mtd: "add_rule"(str op_name, CheckpointTierPolicy policy, u64 approx_bytes <- 0u) -> &$cslf;
     $mtd: "wrap_ppl_stage"(str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
     $mtd: "estimated_vram_savings_ratio"() -> float64;
 }
@@ -503,7 +502,7 @@ $cls: "SyntheticGradientEngine" {
     $field: LockingSemantics unlock_mode;
 
     $mtd: "new"(LockingSemantics unlock_mode <- LockingSemantics::UpdateUnlocked) -> SyntheticGradientEngine;
-    $mtd: "attach_critic"(SyntheticGradientCritic critic) -> &mut Self;
+    $mtd: "attach_critic"(SyntheticGradientCritic critic) -> &$cslf;
     $mtd: "step_unlocked_stage"(usize stage_idx, $mut Any layer_module, &$preg[float32] h_in, float64 lr) -> Result[$preg[float32], SyntheticGradDivergenceError];
 }
 ```

@@ -6,7 +6,6 @@
 
 > **PENDING CONVENTION (R2-F4-01)**: owned trait-object notation. Round-1 text used Rust's `Box[dyn Trait]`; conventions define `dyn Trait` (std-generics section 8) but not an owning wrapper spelling. This file writes `$own dyn Trait` for an owned erased value and `&mut dyn Trait` / `&dyn Trait` for borrowed ones.
 
-> **PENDING CONVENTION (R3-RECV-03)**: builder-style returns `Result[&mut Self, DbError]` (e.g. `execute`/`executemany`) are left unchanged; the owner has not said how a returned mutable self is spelled once receivers are removed.
 
 > **PENDING CONVENTION (R2-F4-02)**: "awaited-form" signatures for non-`Async*` driver classes (section 8.1). Needs owner confirmation that a sync-looking `$mtd` that performs I/O is implicitly an ASYNC call whose `$handle` is awaited at the call site.
 
@@ -78,8 +77,8 @@ $trait: DbApiCursor {
     $fn:"rowcount"() -> i64;
     $fn:"arraysize"() -> u32;
     $fn:"set_arraysize"(u32 size) -> void;
-    $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
-    $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
+    $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&$cslf, DbError];
+    $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&$cslf, DbError];
     $fn:"callproc"(str procname, Option[&$list[Any]] parameters <- None) -> Result[$list[Any], DbError];
     $fn:"fetchone"() -> Result[Option[$list[Any]], DbError];
     $fn:"fetchmany"(Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
@@ -96,8 +95,8 @@ $trait: DbApiConnection {
 }
 
 $trait: AsyncDbApiCursor {
-    $async $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
-    $async $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
+    $async $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&$cslf, DbError];
+    $async $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&$cslf, DbError];
     $async $fn:"fetchone"() -> Result[Option[$list[Any]], DbError];
     $async $fn:"fetchmany"(Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
     $async $fn:"fetchall"() -> Result[$list[$list[Any]], DbError];

@@ -449,7 +449,6 @@ $fn:"pin_memory"(TorchTensor[Any] t, Option[str] device <- None) -> Result[Torch
 
 `DataLoader` additions (all methods of the existing class gain these siblings):
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
 
 
 ```vetra
@@ -465,13 +464,13 @@ $cls: "DataLoaderControl"[T] {              # methods mixed into DataLoader[T]
     $mtd: "builder"() -> DataLoaderBuilder[T];
 }
 $cls: "DataLoaderBuilder"[T] {              # replaces the 7-argument constructor in long call sites
-    $mtd: "dataset"(Dataset[T] ds) -> &Self;
-    $mtd: "config"(DataLoaderConfig cfg) -> &Self;
-    $mtd: "sampler"(Sampler[usize] s) -> &Self;
-    $mtd: "batch_sampler"(BatchSampler s) -> &Self;
-    $mtd: "collate_fn"(Fn[AnyValue(&$arr[T])] f) -> &Self;
-    $mtd: "worker_init_fn"(Fn[void(u32)] f) -> &Self;
-    $mtd: "generator_seed"(u64 seed) -> &Self;
+    $mtd: "dataset"(Dataset[T] ds) -> &$cslf;
+    $mtd: "config"(DataLoaderConfig cfg) -> &$cslf;
+    $mtd: "sampler"(Sampler[usize] s) -> &$cslf;
+    $mtd: "batch_sampler"(BatchSampler s) -> &$cslf;
+    $mtd: "collate_fn"(Fn[AnyValue(&$arr[T])] f) -> &$cslf;
+    $mtd: "worker_init_fn"(Fn[void(u32)] f) -> &$cslf;
+    $mtd: "generator_seed"(u64 seed) -> &$cslf;
     $mtd: "build"() -> Result[DataLoader[T], DataLoaderError];
 }
 ```

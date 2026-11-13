@@ -70,12 +70,12 @@ $class: "ReverseIterator"[Iter] {
 
 $class: "BackInsertIterator"[Container] {
     $field: *mut Container ctr_ptr;
-    $fn:"assign_push"(Container::ValueType val) -> &mut BackInsertIterator[Container];
+    $fn:"assign_push"(Container::ValueType val) -> &$cslf;
 }
 
 $class: "FrontInsertIterator"[Container] {
     $field: *mut Container ctr_ptr;
-    $fn:"assign_push_front"(Container::ValueType val) -> &mut FrontInsertIterator[Container];
+    $fn:"assign_push_front"(Container::ValueType val) -> &$cslf;
 }
 
 $class: "MoveIterator"[Iter] {

@@ -59,10 +59,10 @@ $class: "BasicString"[CharT <- char8] {
     # Modification & Search
     $fn:"push_back"(CharT ch) -> void;
     $fn:"pop_back"() -> Option[CharT];
-    $fn:"append"(StringView sv) -> &mut BasicString[CharT];
-    $fn:"insert"(u64 pos, StringView sv) -> &mut BasicString[CharT];
-    $fn:"erase"(u64 pos, u64 count <- npos) -> &mut BasicString[CharT];
-    $fn:"replace"(u64 pos, u64 count, StringView sv) -> &mut BasicString[CharT];
+    $fn:"append"(StringView sv) -> &$cslf;
+    $fn:"insert"(u64 pos, StringView sv) -> &$cslf;
+    $fn:"erase"(u64 pos, u64 count <- npos) -> &$cslf;
+    $fn:"replace"(u64 pos, u64 count, StringView sv) -> &$cslf;
     $fn:"substr"(u64 pos, u64 count <- npos) -> BasicString[CharT];
     $fn:"find"(StringView needle, u64 pos <- 0) -> u64;
     $fn:"rfind"(StringView needle, u64 pos <- npos) -> u64;

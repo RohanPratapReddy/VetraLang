@@ -350,7 +350,6 @@ Notes: `svd_flip` fixes the sign ambiguity of SVD/eigen decompositions so `PCA`,
 
 Metadata routing lets `sample_weight`, `groups`, `classes` etc. flow through meta-estimators (`Pipeline`, `GridSearchCV`, `cross_validate`, `Stacking*`, `Bagging*`) to the consumers that asked for them. It is off by default (`SklearnGlobalConfig::enable_metadata_routing`).
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
 
 
 ```vetra
@@ -360,8 +359,8 @@ $struct: MethodMetadataRequest { str method; $dict[String, MetadataRequest] para
 
 $cls: "MetadataRouter" {
     $mtd: "new"(str owner) -> MetadataRouter;
-    $mtd: "add_self_request"(&MethodMetadataRequest req) -> &mut Self;
-    $mtd: "add"(str name, &MethodMetadataRequest callee_request, &$dict[String, String] mapping) -> &mut Self;   # mapping = {caller_method: callee_method}
+    $mtd: "add_self_request"(&MethodMetadataRequest req) -> &$cslf;
+    $mtd: "add"(str name, &MethodMetadataRequest callee_request, &$dict[String, String] mapping) -> &$cslf;   # mapping = {caller_method: callee_method}
     $mtd: "validate_metadata"(str method, &$dict[String, Any] params) -> Result[void, MlError];                      # ERR_ML_UNSET_METADATA
     $mtd: "route_params"(str caller, &$dict[String, Any] params) -> Result[$dict[String, $dict[String, Any]], MlError];   # ERR_ML_METADATA_ROUTING
 }

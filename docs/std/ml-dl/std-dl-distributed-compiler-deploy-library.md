@@ -386,7 +386,6 @@ On a rank failure the sequencer aborts the group on all ranks (`ERR_DLDIST_RANK_
 
 # 2. GRAPH CAPTURE, COMPILATION (`torch.compile` / `fx` / `export` / `jit` & XLA), QUANTIZATION & DEPLOYMENT
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
 
 
 ```vetra
@@ -482,8 +481,8 @@ $cls: "TFLiteDelegate" {
 $cls: "TFLiteConverter" {
     $static $method: "from_keras_model"(KerasModel model) -> TFLiteConverter;
     $static $method: "from_saved_model"(str saved_model_dir) -> TFLiteConverter;
-    $mtd: "set_optimizations"(&$arr[TFLiteOpt] opts) -> &mut Self;
-    $mtd: "set_representative_dataset"(Fn[$iter[$arr[TorchTensor[float32]]]()] rep_gen) -> &mut Self;
+    $mtd: "set_optimizations"(&$arr[TFLiteOpt] opts) -> &$cslf;
+    $mtd: "set_representative_dataset"(Fn[$iter[$arr[TorchTensor[float32]]]()] rep_gen) -> &$cslf;
     $mtd: "convert"() -> Result[$buf[u8], DlDistError];
 }
 

@@ -105,7 +105,7 @@ Every ABC is defined as a Vetra `$trait` with structural satisfaction, virtual `
 | **`Container[T]`** | `contains(x: Any) -> bool` | — | — |
 | **`Hashable`** | `hash() -> int64` | — | — |
 | **`Iterable[T]`** | `iter() -> Iterator[T]` | — | — |
-| **`Iterator[T]`** | `next() -> T`, `iter() -> Iterator[T]` | `iter() -> Self` | `Iterable[T]` |
+| **`Iterator[T]`** | `next() -> T`, `iter() -> Iterator[T]` | `iter() -> $cslf` | `Iterable[T]` |
 | **`Reversible[T]`** | `reversed() -> Iterator[T]` | — | `Iterable[T]` |
 | **`Generator[Y, S, R]`** | `send(val: S) -> Y`, `throw(exc) -> Y` | `iter()`, `next()`, `close()` | `Iterator[Y]` |
 | **`Sized`** | `len() -> int64` | — | — |
@@ -126,7 +126,7 @@ Every ABC is defined as a Vetra `$trait` with structural satisfaction, virtual `
 | **`Awaitable[T]`** | `await() -> Generator[Any, $none, T]` | — | — |
 | **`Coroutine[Y, S, R]`** | `send(val: S) -> Y`, `throw(exc) -> Y` | `await()`, `close()` | `Awaitable[R]` |
 | **`AsyncIterable[T]`** | `aiter() -> AsyncIterator[T]` | — | — |
-| **`AsyncIterator[T]`** | `anext() -> Awaitable[T]`, `aiter()` | `aiter() -> Self` | `AsyncIterable[T]` |
+| **`AsyncIterator[T]`** | `anext() -> Awaitable[T]`, `aiter()` | `aiter() -> $cslf` | `AsyncIterable[T]` |
 | **`AsyncGenerator[Y, S]`** | `asend(val: S) -> Awaitable[Y]`, `athrow(exc) -> Awaitable[Y]` | `aiter()`, `anext()`, `aclose()` | `AsyncIterator[Y]` |
 
 ## 3.1 Trait declarations (normative signatures)

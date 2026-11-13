@@ -26,6 +26,8 @@ Vetra provides high-performance, zero-overhead object-oriented programming compi
 - `$cslf` is the only spelling of the instance reference. The former `$ins` is not a keyword (it was removed from the keyword table, decided 2026-11-13); the lexer rejects it with `E0815` `E_LEGACY_RECEIVER_KEYWORD` and the fix-it suggests `$cslf`.
 - Whether a method only reads or also mutates the object is not written in the signature. It is stated in the method's contract text, and the borrow checker classifies the method by how its body uses `$cslf` (read-only access versus mutating access through `$cslf`); callers need exclusive access to the object for a mutating method and shared access for a read-only one.
 
+- Returning the instance from a method uses `-> &$cslf` (reference to the same instance, in-place chaining) or `-> $cslf` (the instance by value, moved or copied); `-> Self` is a fresh value. Normative text: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 4.5.1 (R3-RECV-03; the owner's `&$clsf` is read as `&$cslf`).
+
 ## 1.2 Attribute Declarations ($attr)
 - `$attr`: Declares encapsulated state fields within a class, supporting explicit type declarations, default initializers, and visibility scopes.
 

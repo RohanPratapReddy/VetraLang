@@ -232,9 +232,9 @@ $class: "ParquetReader" {
     $fn:"metadata"() -> &FileMetaData;
     $fn:"read_row_group"(usize row_group_idx, Option[&$list[string]] cols) -> $handle[Result[ArrowTable, ParquetArrowError]];   # ASYNC
     $fn:"read_all"() -> $handle[Result[ArrowTable, ParquetArrowError]];
-    $fn:"with_column_projection"(&$list[string] col_names) -> &mut ParquetReader;                    # COMPUTE (builder)
-    $fn:"with_row_group_filter"(&$list[ColumnPredicate] filters) -> &mut ParquetReader;
-    $fn:"with_row_selection"(RowSelection sel) -> &mut ParquetReader;
+    $fn:"with_column_projection"(&$list[string] col_names) -> &$cslf;                    # COMPUTE (builder)
+    $fn:"with_row_group_filter"(&$list[ColumnPredicate] filters) -> &$cslf;
+    $fn:"with_row_selection"(RowSelection sel) -> &$cslf;
     $fn:"next_batch"() -> $handle[Result[Option[RecordBatch], ParquetArrowError]];                      # ASYNC
     $fn:"read_bloom_filter"(usize row_group, &str column) -> $handle[Result[Option[BloomFilter], ParquetArrowError]];
     $fn:"read_column_index"(usize row_group, &str column) -> $handle[Result[Option[ColumnIndex], ParquetArrowError]];
@@ -294,8 +294,8 @@ $struct: IpcWriteOptions { IpcCompression compression; u8 alignment <- 64u8; boo
 ```vetra
 $class: "DatasetScanner" {             # pyarrow.dataset parity
     $static $fn:"open_dataset"(&str base_dir, PartitionFlavor partitioning, Option[ArrowSchema] schema) -> $handle[Result[DatasetScanner, ParquetArrowError]];   # ASYNC: directory walk + footer sampling
-    $fn:"filter"(&$list[ColumnPredicate] predicates) -> &mut DatasetScanner;
-    $fn:"project"(&$list[string] columns) -> &mut DatasetScanner;
+    $fn:"filter"(&$list[ColumnPredicate] predicates) -> &$cslf;
+    $fn:"project"(&$list[string] columns) -> &$cslf;
     $fn:"fragments"() -> $list[DatasetFragment];                                                           # COMPUTE after open; partition-pruned
     $fn:"to_table"() -> $handle[Result[ArrowTable, ParquetArrowError]];
     $fn:"scan_batches"(usize batch_size) -> $handle[Result[BatchStream, ParquetArrowError]];             # ASYNC stream with readahead (fragment_readahead = 4 default)

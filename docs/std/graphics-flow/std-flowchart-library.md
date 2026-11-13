@@ -684,9 +684,9 @@ $cls: "FlowchartPipelineHandle" {
 $cls: "FlowchartBuilder" {
     $attr: $graph: FlowchartGraph;
     $mtd: "begin"(str name, FlowDirection dir <- FlowDirection::LeftRight) -> FlowchartBuilder;
-    $mtd: "add_node"(FlowNode node) -> &mut FlowchartBuilder;
-    $mtd: "connect"(str from_id, str to_id, LinkKind kind <- LinkKind::Standard, str guard <- "") -> &mut FlowchartBuilder;
-    $mtd: "add_switch_group"(SwitchGroup sg) -> &mut FlowchartBuilder;
+    $mtd: "add_node"(FlowNode node) -> &$cslf;
+    $mtd: "connect"(str from_id, str to_id, LinkKind kind <- LinkKind::Standard, str guard <- "") -> &$cslf;
+    $mtd: "add_switch_group"(SwitchGroup sg) -> &$cslf;
     $mtd: "build"() -> Result[FlowchartGraph, FlowchartError];
 }
 

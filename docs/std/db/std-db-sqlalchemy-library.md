@@ -45,7 +45,7 @@ $cls: "SaConnection" {
     $mtd:"begin_nested"() -> Result[SaNestedTransaction, DbError];
     $mtd:"begin_twophase"(Option[str] xid <- None) -> Result[SaTwoPhaseTransaction, DbError];
     $mtd:"in_transaction"() -> bool;
-    $mtd:"execution_options"(Option[SaIsolationLevel] isolation_level <- None, bool stream_results <- false) -> &mut SaConnection;
+    $mtd:"execution_options"(Option[SaIsolationLevel] isolation_level <- None, bool stream_results <- false) -> &$cslf;
     $mtd:"commit"() -> Result[void, DbError];
     $mtd:"rollback"() -> Result[void, DbError];
     $mtd:"close"() -> void;
@@ -228,7 +228,7 @@ $cls: "SaResult" {
     $mtd:"scalar_one_or_none"() -> Result[Option[Any], DbError];
     $mtd:"scalars"(u32 index <- 0u32) -> SaScalarResult;
     $mtd:"mappings"() -> SaMappingResult;
-    $mtd:"unique"() -> &mut SaResult;
+    $mtd:"unique"() -> &$cslf;
     $mtd:"partitions"(Option[u32] size <- None) -> $list[$list[SaRow]];
     $mtd:"close"() -> void;
 }

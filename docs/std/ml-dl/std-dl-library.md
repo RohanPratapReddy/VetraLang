@@ -109,7 +109,6 @@ at $env:$path::$default <- "std.keras" get { "KerasLayer", "KerasModel", "KerasS
 
 # 2. THE 9 PARAMETRIC CONTAINERS & STRICT GRADIENT EXCLUSIVITY (`$std::dl::containers`)
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
 
 
 ```vetra
@@ -281,8 +280,8 @@ $cls: "ParamRegisterContainer"[T] {
 $cls: "ParamListContainer"[T] {
     $field: $plist[T] items;
     $mtd: "new"(&$arr[T] values) -> ParamListContainer[T];
-    $mtd: "append"(T item) -> &mut Self;
-    $mtd: "extend"(&$arr[T] values) -> &mut Self;
+    $mtd: "append"(T item) -> &$cslf;
+    $mtd: "extend"(&$arr[T] values) -> &$cslf;
     $mtd: "insert"(usize index, T item) -> void;
     $mtd: "len"() -> usize;
 }
@@ -323,7 +322,7 @@ $cls: "SparseSliceContainer"[T] {
 $cls: "DiffTensorArray"[T] {
     $field: $parray[T] trace;
     $mtd: "new"(TensorDType dtype, usize size <- 0u, bool dynamic_size <- false, bool clear_after_read <- true, Option[$arr[usize]] element_shape <- None) -> DiffTensorArray[T];
-    $mtd: "write"(usize index, &$preg[T] value) -> &mut Self;
+    $mtd: "write"(usize index, &$preg[T] value) -> &$cslf;
     $mtd: "read"(usize index) -> $preg[T];
     $mtd: "stack"() -> $preg[T];
     $mtd: "concat"() -> $preg[T];
@@ -512,24 +511,24 @@ $trait: Module {
     $fn:"register_load_state_dict_post_hook"(Fn[void(&Module, &Any)] hook) -> RemovableHandle;
     $fn:"state_dict"(bool keep_vars <- false) -> $pdict[str, Any];
     $fn:"load_state_dict"(&$pdict[str, Any] state_dict, bool strict <- true, bool assign <- false) -> ($arr[str] missing_keys, $arr[str] unexpected_keys);
-    $fn:"train"(bool mode <- true) -> &mut Self;
-    $mtd: $eval() -> &mut Self;
-    $fn:"requires_grad_"(bool requires_grad <- true) -> &mut Self;
+    $fn:"train"(bool mode <- true) -> &$cslf;
+    $mtd: $eval() -> &$cslf;
+    $fn:"requires_grad_"(bool requires_grad <- true) -> &$cslf;
     $fn:"zero_grad"(bool set_to_none <- true) -> void;
-    $fn:"to"(Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> &mut Self;
-    $fn:"apply"(Fn[void(&mut Module)] fn_init) -> &mut Self;
-    $fn:"share_memory"() -> &mut Self;
+    $fn:"to"(Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> &$cslf;
+    $fn:"apply"(Fn[void(&mut Module)] fn_init) -> &$cslf;
+    $fn:"share_memory"() -> &$cslf;
 }
 
 $cls: "Sequential" {
     $field: $plist[Module] layers;
     $mtd: "new"(&$arr[Module] modules) -> Sequential;
-    $mtd: "append"(Module m) -> &mut Self;
+    $mtd: "append"(Module m) -> &$cslf;
     $mtd: $fw(&TorchTensor[Any] x) -> TorchTensor[Any];
 }
-$cls: "ModuleList"    { $field: $plist[Module] modules; $mtd: "new"(&$arr[Module] modules) -> ModuleList; $mtd: "append"(Module m) -> &mut Self; $mtd: "extend"(&$arr[Module] ms) -> &mut Self; }
+$cls: "ModuleList"    { $field: $plist[Module] modules; $mtd: "new"(&$arr[Module] modules) -> ModuleList; $mtd: "append"(Module m) -> &$cslf; $mtd: "extend"(&$arr[Module] ms) -> &$cslf; }
 $cls: "ModuleDict"    { $field: $pdict[str, Module] modules; $mtd: "new"() -> ModuleDict; $mtd: "update"(&$pdict[str, Module] ms) -> void; }
-$cls: "ParameterList" { $field: $plist[$param[Any]] params; $mtd: "new"(&$arr[$param[Any]] ps) -> ParameterList; $mtd: "append"($param[Any] p) -> &mut Self; }
+$cls: "ParameterList" { $field: $plist[$param[Any]] params; $mtd: "new"(&$arr[$param[Any]] ps) -> ParameterList; $mtd: "append"($param[Any] p) -> &$cslf; }
 $cls: "ParameterDict" { $field: $pdict[str, $param[Any]] params; $mtd: "new"() -> ParameterDict; $mtd: "update"(&$pdict[str, $param[Any]] ps) -> void; }
 $trait: LazyModuleMixin { $fn:"initialize_parameters"(&TorchTensor[Any] input) -> void; $fn:"has_uninitialized_params"() -> bool; }
 
@@ -705,7 +704,7 @@ Rules:
 
 Spellings (both are normative):
 
-- `$eval` as the special-method name declared or inherited by a class or pipeline (`$mtd: $eval() -> &mut Self;`), in the same keyword style as `$fw`, `$init`;
+- `$eval` as the special-method name declared or inherited by a class or pipeline (`$mtd: $eval() -> &$cslf;`), in the same keyword style as `$fw`, `$init`;
 - `.eval()` as the call on an instance, e.g. `net.eval();`. Functions and `$pl`/`$ppl` pipelines, containers and types of the ml-dl libraries expose the same two spellings.
 
 Effects (PyTorch `.eval()` semantics, applied to the nine parametric containers of Section 2; nothing new is invented):
@@ -719,7 +718,7 @@ Effects (PyTorch `.eval()` semantics, applied to the nine parametric containers 
 | `$ppl` / `$pl` | stage-level mode flag set on every stage module; schedules keep running |
 | Layers with mode-dependent behaviour | Dropout becomes identity, BatchNorm uses running stats, RReLU uses the mean slope, stochastic augmentation layers become deterministic |
 
-`.eval()` returns the module itself (`&mut Self`, builder return, R3-RECV-03). It is idempotent, and it does not change the device, dtype or the vmem tier. Exporting, fusing (`fuse_conv_bn_eval`) and quantisation-prepare steps require `.eval()` mode.
+`.eval()` returns the module itself (`&$cslf`, in-place builder return, see struct doc 4.5). It is idempotent, and it does not change the device, dtype or the vmem tier. Exporting, fusing (`fuse_conv_bn_eval`) and quantisation-prepare steps require `.eval()` mode.
 
 ---
 

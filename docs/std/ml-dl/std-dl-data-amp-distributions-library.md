@@ -78,7 +78,6 @@ $cls: "TfDataset"[T] {
 
 # 2. AUTOMATIC MIXED PRECISION (`torch.amp` / `keras.mixed_precision`), ACTIVATION CHECKPOINTING & DISTRIBUTIONS
 
-> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
 
 
 ```vetra
@@ -117,7 +116,7 @@ $cls: "SelectiveCheckpointPlan" {
     $field: bool binomial_sqrt_schedule;
     $field: float64 max_vram_fraction;
     $mtd: "new"(bool binomial_sqrt_schedule <- true, float64 max_vram_fraction <- 0.70) -> SelectiveCheckpointPlan;
-    $mtd: "add_rule"(str op_name, CheckpointPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
+    $mtd: "add_rule"(str op_name, CheckpointPolicy policy, u64 approx_bytes <- 0u) -> &$cslf;
     $mtd: "wrap_ppl_stage"(str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
     $mtd: "estimated_vram_savings_ratio"() -> float64;
 }
