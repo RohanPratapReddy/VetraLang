@@ -3,17 +3,31 @@
 - **NOTE**: This specification defines the complete, concrete **ARM64 / AArch64 RISC assembly architecture** for bootstrapping Vetra from raw machine code (`stage0_aarch64.s`) to self-hosting (`stage1_vetrac` $\to$ `stage2_vetrac`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). The `__pipeline__` symbol is privileged strictly to internal Ring-0 supervisor execution.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
+- **NOTE (assembly-rooted, LLVM-free)**: The trust root of the AArch64 bootstrap is the hand-written `stage0_aarch64.s` (about 2,000 instructions) assembled once by any conforming A64 assembler; there is no C, Rust or IR seed anywhere in the chain. External assemblers/disassemblers (GNU `as`/`objdump`, vendor tools) are used **only as differential oracles** in the test plan (Section 8.5): every encoding in this document was cross-checked against an independent assembler, and none of them is a build dependency of `stage1_vetrac`/`stage2_vetrac`.
 - **NOTE**: Related specifications:
   - Master Bootstrap Spec: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md)
   - x86-64 Architecture: [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md)
   - GPU Architecture: [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md)
   - TPU & SoC Architecture: [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md)
+  - Target list and feature baselines (read-only here): [`targets.md`](targets.md)
+- **NOTE (execution classes)**: every operation below is labelled `SYNC-GATE` (one of the minimal Vetra-internal/backend gates: top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence) or `ASYNC` (completes via `$intr`/`$intr_cycle`, returns `$handle[T]`). Stage-0 and Stage-1 run strictly synchronously by design (master spec Section 2.4); that is a property of the *seed*, not of the Stage-2+ runtime.
+
+## Table of Contents
+
+1. [ARM64 Register Mapping & AAPCS64 Calling Convention](#1-arm64-register-mapping--aapcs64-calling-convention)
+2. [Core Bootstrap Assembly Primitives](#2-core-bootstrap-assembly-primitives)
+3. [Ring-0 `__pipeline__` Atomic Dispatch](#3-ring-0-__pipeline__-atomic-dispatch-stage-2)
+4. [NEON, Crypto Extensions, SVE2 & SME Acceleration](#4-neon-crypto-extensions-sve2--sme-acceleration)
+5. [Binary Formats, Unwinding & Code Coherency](#5-binary-formats-unwinding--code-coherency)
+6. [`$Aarch64BootstrapFSM`](#6-aarch64bootstrapfsm-stmac)
+7. [`$vmem` Tier Mapping on AArch64](#7-vmem-tier-mapping-on-aarch64)
+8. [Reference Supplement: ABI Contracts, Edge Cases, Verification & Parity](#8-reference-supplement-aapcs64-abi-contracts-memory-ordering-edge-cases-verification--parity)
 
 ---
 
 # 1. ARM64 REGISTER MAPPING & AAPCS64 CALLING CONVENTION
 
-The Stage-0 ARM64 Host Compiler adheres strictly to the **ARM 64-bit Architecture Procedure Call Standard (AAPCS64)** on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`).
+The Stage-0 ARM64 Host Compiler adheres strictly to the **ARM 64-bit Architecture Procedure Call Standard (AAPCS64)** on Linux (`aarch64-linux-gnu`) and, with the documented Apple deltas, on macOS (`aarch64-apple-darwin`). Windows-on-ARM64 (`aarch64-pc-windows-msvc`) is a Stage-2+ cross target only (Section 1.3); it has no Stage-0.
 
 ## 1.1 Register Role Assignment Table
 | Register | AAPCS64 Standard Role | Vetra-0 Bootstrap Allocation |
@@ -21,17 +35,69 @@ The Stage-0 ARM64 Host Compiler adheres strictly to the **ARM 64-bit Architectur
 | `X0`–`X7` | Arguments / Return Values (`X0` primary ret, `X1` sec ret) | Primary scratch / function arguments / syscall params |
 | `X8` | Indirect Result Location / Syscall Number (`NR` on Linux) | Linux syscall identifier register (`W8`/`X8`) |
 | `X9`–`X15` | Caller-saved Temporary Registers | General expression evaluation & temporary math scratch |
-| `X16`–`X17` | Intra-Procedure-call scratch (`IP0`, `IP1`) | Long branch veneers & relocation jump pads |
-| `X18` | Platform Register (Reserved on Darwin/Windows) | Untouched (Reserved for OS thread-local pointer) |
+| `X16`–`X17` | Intra-Procedure-call scratch (`IP0`, `IP1`) | Long branch veneers & relocation jump pads; `X16` = Darwin syscall number |
+| `X18` | Platform Register (Reserved on Darwin/Windows; free scratch on Linux) | Untouched on every host (Reserved for OS thread-local pointer / shadow-call-stack pointer) |
 | `X19` | Callee-saved Register | Source code cursor pointer (`src_ptr`) |
 | `X20` | Callee-saved Register | Codegen output write pointer (`code_ptr`) |
 | `X21` | Callee-saved Register | Symbol & struct registry base pointer (`sym_base`) |
 | `X22` | Callee-saved Register | Relocation fixup table pointer (`reloc_base`) |
 | `X23`–`X28` | Callee-saved Registers | General compiler state & loop nesting counters |
-| `X29` (`FP`) | Frame Pointer | Call stack frame pointer (`[X29, #-offset]`) |
+| `X29` (`FP`) | Frame Pointer | Call stack frame pointer (`[X29, #-offset]`); always a valid frame-record chain |
 | `X30` (`LR`) | Link Register | Function return address storage |
 | `SP` | Stack Pointer | Hardware call stack pointer (16-byte alignment mandatory) |
-| `V0`–`V31` | SIMD / Floating-Point Registers (128-bit NEON) | Vector math, float conversions, tensor operations |
+| `XZR`/`WZR` | Zero register (encoding 31 in data-processing operands) | Constant zero (`mov x0, xzr`, `cmp x1, #0` canonicalisation); **encoding 31 means `SP` in address/ADD-immediate Rn/Rd fields** — the emitters in Section 2.3 distinguish the two |
+| `V0`–`V31` | SIMD / Floating-Point Registers (128-bit NEON); `D8`–`D15` (low 64 bits of `V8`–`V15`) callee-saved | Vector math, float conversions, tensor operations |
+| `Z0`–`Z31`, `P0`–`P15`, `FFR` | SVE/SVE2 registers (overlay `V0`–`V31`, length `VL` = 128..2048 bits, multiple of 128) | Stage-2+ only; `Z8`–`Z15` upper bits and all `P` are caller-saved |
+| `ZA` | SME matrix array (`SVL x SVL` bytes), tiles `ZA0.B`, `ZA0-1.H`, `ZA0-3.S`, `ZA0-7.D`, `ZA0-15.Q` | Stage-2+ tensor tile accumulator; **no register** in the AAPCS64 sense, lazily saved (Section 4.6) |
+| `NZCV`, `FPCR`, `FPSR`, `TPIDR_EL0`, `TPIDR2_EL0` | Condition flags; FP control/status; user thread pointer; SME lazy-save pointer | `TPIDR_EL0` = `$routine` thread-local base in Stage-2+; `TPIDR2_EL0` reserved for ZA lazy-save |
+
+## 1.2 AAPCS64 Calling-Contract Details (as implemented by `vetrac` for every Vetra-to-Vetra and Vetra-to-C call)
+
+Vetra functions use the **platform AAPCS64 unchanged** (no private convention) so that `$extern` FFI, the profiler, unwinders and debuggers need no Vetra-specific knowledge. The rules `vetrac` implements (Arm IHI 0055 "Procedure Call Standard for the Arm 64-bit Architecture", Stage C):
+
+| Rule | Behaviour |
+| :--- | :--- |
+| Integer/pointer arguments | `X0`–`X7` in order (NGRN); a 16-byte-aligned `__int128`/`u128` argument takes an even-aligned register pair `(X2,X3)`, skipping `X1` if needed |
+| FP/vector arguments | `V0`–`V7` (NSRN): `s`/`d`/`q` views for `f32`/`f64`/`f128`/NEON 128-bit vectors; 64-bit vectors in `Dn` |
+| Homogeneous Floating-point Aggregate (HFA) | struct/array of 1..4 identical `f32`/`f64`/`f16` members passes in consecutive `V` registers; if fewer than needed remain, the whole HFA goes on the stack and NSRN is exhausted (`$struct: Vec3 { f32 x; f32 y; f32 z; }` → `S0,S1,S2`) |
+| Homogeneous Short-Vector Aggregate (HVA) | same rule for up to four identical NEON vector members |
+| Composite ≤ 16 bytes (non-HFA) | copied into 1–2 consecutive `X` registers (8-byte chunks, 16-byte-aligned types start at an even register) |
+| Composite > 16 bytes | **caller makes a copy, passes a pointer** in the next `X` register (or on the stack) |
+| Indirect result | for an over-16-byte composite return, the caller passes the result address in **`X8`** (not `X0`); callee returns it in `X0` is *not* guaranteed — callee must not rely on it |
+| Return values | `X0`/`X1` integers (`u128` in the pair), `V0`..`V3` for HFA/HVA, `V0` for `f32`/`f64` (`S0`/`D0`) |
+| Stack arguments | each stacked argument occupies a multiple of 8 bytes, 8-byte aligned (16-byte for 16-byte-aligned types); **Apple deviates** — see Section 1.3 |
+| Callee-saved | `X19`–`X29` (and `X30` by prologue), `D8`–`D15` (**only the low 64 bits**); everything else, including `Z8`–`Z15` bits above 64, `P0`–`P15`, `FFR`, `NZCV`, is caller-saved |
+| Stack pointer | `SP` is 16-byte aligned at every public interface and whenever it is used as a base register (hardware checks `SCTLR_EL1.SA0`); **no guaranteed red zone**: signal frames may overwrite memory below `SP` (Linux AArch64 does not honour a red zone in user mode) |
+| Frame chain | `X29` points at a 16-byte frame record `{prev X29, saved X30}`; Vetra keeps it valid in every function (including `$nano_routine` bodies) so the sampling profiler and `vetra debug --ttd` can walk stacks without DWARF |
+| Variadic functions | Linux: named args per the rules above, then variadic args also in `X0..X7`/`V0..V7` with a register save area (`va_list` is a 32-byte struct `{stack, gr_top, vr_top, gr_offs, vr_offs}`); **Darwin: all variadic arguments go on the stack** |
+| Tail calls | `b`/`br` after restoring callee-saved registers and `SP`; allowed only when the callee's stack-argument area is no larger than the caller's (otherwise rejected, then lowered as a normal call) |
+| Unwinding | `.eh_frame` CFI (Section 5.4); `X30` return state may be PAC-signed (Section 1.4) |
+
+## 1.3 Platform Deltas (Stage-0 and Stage-2+ targets)
+
+| Property | Linux (`aarch64-unknown-linux-gnu`) | macOS (`aarch64-apple-darwin`) | Windows ARM64 (`aarch64-pc-windows-msvc`, Stage-2+ cross only) |
+| :--- | :--- | :--- | :--- |
+| Syscall instruction / number reg | `svc #0`, number in `X8`, args `X0`–`X5` | `svc #0x80`, number in `X16`; BSD class `0x2000000` is **not** or-ed on arm64 | no stable syscall ABI; `ntdll.dll`/`kernel32.dll` imports only |
+| Error return | `X0 = -errno` (`-4095..-1`) | carry flag set, `X0 = errno` | `NTSTATUS`/`GetLastError` |
+| `X18` | free (shadow-call-stack pointer only if the build uses SCS) | **reserved**, never touched | **reserved**: points to the TEB |
+| Page size | 4, 16 or 64 KiB (kernel-configured; query `AT_PAGESZ` = 6) | **16 KiB** | 4 KiB |
+| Variadic args | in registers | **on the stack** | in registers (`X4` carries the variadic-count helper for `__chkstk`-style frames) |
+| Stack-arg packing | 8-byte slots | **natural alignment** (a `u8` argument consumes 1 byte) | 8-byte slots |
+| Executable format | ELF64 `EM_AARCH64` (183) | Mach-O 64 `CPU_TYPE_ARM64` (`0x0100000C`), **ad-hoc code signature mandatory** | PE32+ `IMAGE_FILE_MACHINE_ARM64` (`0xAA64`) |
+| W^X | allowed (`PROT_WRITE|PROT_EXEC` permitted unless SELinux `execmem` denies) | JIT pages need `MAP_JIT` + per-thread `pthread_jit_write_protect_np` | `PAGE_EXECUTE_READWRITE` allowed (policy dependent) |
+| Unwind info | `.eh_frame` / `.eh_frame_hdr` | `__TEXT,__unwind_info` compact unwind + `__eh_frame` | `.pdata` + `.xdata` (ARM64 packed unwind) |
+| `$vmem` free-memory probe | `/proc/self/pagemap`, `mincore`, `MAP_FIXED_NOREPLACE` | `mach_vm_region`, `vm_region_recurse_64` | `VirtualQuery` |
+
+The Stage-0 allocator therefore never assumes a 4 KiB page: ELF `p_align` is `0x10000` (a multiple of every legal Linux page size) and Mach-O segments use `0x4000` alignment.
+
+## 1.4 Pointer Authentication, BTI and MTE (hardening features Vetra emits)
+
+| Feature | Detection | What `vetrac` emits (Stage-2+, `$target_feature` enabled) | Stage-0 |
+| :--- | :--- | :--- | :--- |
+| BTI (FEAT_BTI) | `AT_HWCAP2` bit 17 | `bti c` at every function entry reachable by `blr`, `bti j` at jump-table targets; ELF `GNU_PROPERTY_AARCH64_FEATURE_1_BTI` note (`PT_GNU_PROPERTY`) | none: Stage-0 binaries carry no BTI note, so the kernel does not enforce landing pads |
+| PAC (FEAT_PAuth) | `AT_HWCAP` bit 30 (`PACA`), bit 31 (`PACG`) | `paciasp` / `autiasp` (HINT space `0xD503233F` / `0xD50323BF`, executes as NOP on older cores) around any function that spills `X30`; CFI `DW_CFA_AARCH64_negate_ra_state` (`0x2D`) | none |
+| MTE (FEAT_MTE) | `AT_HWCAP2` bit 18 (`MTE`), bit 22 (`MTE3`) | optional hardware backing for the memory-safety engine's slab guards: 16-byte granule, `irg`/`stg`/`st2g`/`ldg`, `prctl(PR_SET_TAGGED_ADDR_CTRL)` | none |
+| Shadow call stack | build option | `X18` as SCS pointer on Linux only; **forbidden** on Darwin/Windows where `X18` is reserved | none |
 
 ---
 
@@ -39,51 +105,92 @@ The Stage-0 ARM64 Host Compiler adheres strictly to the **ARM 64-bit Architectur
 
 ## 2.1 Syscall Wrappers (Linux ELF64 vs. Darwin Mach-O)
 
+**Linux AArch64 has no legacy syscalls**: there is no `open`, `stat`, `pipe`, `dup2`, `mkdir`, `unlink`; only the `*at` forms (`openat` with `AT_FDCWD = -100`). The Vetra-0 intrinsic `$sys_open` therefore lowers to `openat(AT_FDCWD, path, flags, mode)`. Stage-0 needs exactly seven kernel services:
+
+| Vetra-0 intrinsic | Linux `X8` | Linux arguments | Darwin `X16` | Notes |
+| :--- | :-: | :--- | :-: | :--- |
+| `$sys_read` | `63` | `fd, buf, count` | `3` | returns bytes or `-errno` |
+| `$sys_write` | `64` | `fd, buf, count` | `4` | |
+| `$sys_open` | `56` (`openat`) | `AT_FDCWD(-100), path, flags, mode` | `5` (`open`) | flags: `O_RDONLY=0`, `O_WRONLY=1`, `O_CREAT=0x40` (Linux, octal 0100) vs `0x200` (Darwin) |
+| `$sys_close` | `57` | `fd` | `6` | |
+| `$sys_mmap` | `222` | `addr, len, prot, flags, fd, off` | `197` | Linux `MAP_PRIVATE|MAP_ANONYMOUS = 0x22`; Darwin `MAP_PRIVATE|MAP_ANON = 0x1002` |
+| `$sys_exit` | `93` (`exit`) / `94` (`exit_group`) | `status` | `1` | Stage-0 uses `exit_group` so no other thread survives |
+| (internal) `lseek`/`fstat` | `62` / `80` (`fstat`) | for file-size probing of the source `.vtra` | `199` / `339` (`fstat64`) | Stage-0 may instead `read` until `0` |
+
+Other Linux numbers used by later stages (the generic `asm-generic/unistd.h` numbering that Linux AArch64 uses; it is a different table from x86-64's): `munmap 215`, `mprotect 226`, `madvise 233`, `brk 214`, `clock_gettime 113`, `nanosleep 101`, `sched_yield 124`, `futex 98`, `getrandom 278`, `memfd_create 279`, `pipe2 59`, `eventfd2 19`, `epoll_create1 20`, `epoll_ctl 21`, `epoll_pwait 22`, `ioctl 29`, `getdents64 61`, `unlinkat 35`, `newfstatat 79`, `clone 220`, `clone3 435`, `execve 221`, `wait4 260`, `prctl 167`, `perf_event_open 241`, `membarrier 283`, `rt_sigaction 134`, `rt_sigreturn 139`, `io_uring_setup 425`, `io_uring_enter 426`, `io_uring_register 427`.
+
 ```gas
 // =============================================================================
-// Vetra Stage-0 AArch64 Syscall Dispatcher (stage0_aarch64.s)
+// Vetra Stage-0 AArch64 Syscall Dispatcher (stage0_aarch64.s)  -- Linux ELF64
 // =============================================================================
 .global _start
 .text
 .align 4
 
 _start:
-    // Align frame and initialize base registers
-    mov x29, #0                     // Clear frame pointer
+    // Kernel entry: SP -> argc, argv[0..argc-1], NULL, envp..., NULL, auxv...
+    mov x29, #0                     // Clear frame pointer (terminates the frame chain)
     mov x30, #0                     // Clear link register
     ldr x0, [sp]                    // argc
     add x1, sp, #8                  // argv
     bl vetra_stage0_entry
 
-    // Linux exit: sys_exit = 93 (0x5D)
-    mov x8, #93
+    // Linux exit_group: nr = 94 (0x5E); x0 = status returned by the entry
+    mov x8, #94
     svc #0
 
 // -----------------------------------------------------------------------------
 // sys_mmap Bump-Arena Allocator (16 MiB contiguous virtual region)
+// = 4 MiB source + 2 MiB symbols + 8 MiB codegen + 2 MiB rodata (master spec 3.1)
+// Returns x0 = base or a value in [-4095, -1] (negative errno) -> ERR_BOOT_002
 // -----------------------------------------------------------------------------
 vetra_alloc_arenas_aarch64:
     // Linux mmap: x0=addr, x1=len, x2=prot, x3=flags, x4=fd, x5=offset
     mov x0, #0                      // addr = NULL
     mov x1, #0x1000000              // len = 16 MiB
-    mov x2, #7                      // prot = PROT_READ | PROT_WRITE | PROT_EXEC
+    mov x2, #3                      // prot = PROT_READ | PROT_WRITE (no PROT_EXEC: Stage-0 only *writes* machine code to a file)
     mov x3, #0x22                   // flags = MAP_PRIVATE | MAP_ANONYMOUS
     mov x4, #-1                     // fd = -1
     mov x5, #0                      // offset = 0
     mov x8, #222                    // sys_mmap nr = 222 (Linux AArch64)
     svc #0
-    mov x20, x0                     // X20 = codegen output write pointer
+    cmn x0, #4095                   // x0 + 4095 carries iff x0 in [-4095,-1]  (error window)
+    b.hs .Larena_fail
+    mov x20, x0                     // X20 = codegen write pointer (offset +6 MiB inside the arena)
     ret
+.Larena_fail:
+    mov x0, #2                      // ERR_BOOT_002 process status class
+    mov x8, #94
+    svc #0
 ```
+
+The earlier revision mapped the arena `PROT_EXEC`; that is **not required** (Stage-0 never executes the buffer; it writes a finished ELF/Mach-O image with `$sys_write`) and is rejected on hardened kernels and on Darwin without `MAP_JIT`. Only the Stage-2+ tier-up JIT (`engines/interpreter`) maps executable memory, and only through the W^X protocol of Section 5.5.
+
+Darwin variant (selected by `.ifdef DARWIN` at assemble time); differences only in the trap instruction, number register and error convention:
+
+```gas
+// Darwin arm64: number in x16, trap `svc #0x80`, error = carry set (x0 = errno)
+.ifdef DARWIN
+vetra_sys_write_darwin:             // x0=fd, x1=buf, x2=count
+    mov x16, #4                     // SYS_write
+    svc #0x80
+    b.cc 1f                         // carry clear = success
+    neg x0, x0                      // normalise to Linux-style -errno
+1:  ret
+.endif
+```
+
+macOS has no stable raw-syscall ABI (Apple reserves the right to renumber); the Darwin Stage-0 therefore carries a documented fallback `VETRA_DARWIN_LIBSYSTEM=1` that imports `_write/_read/_open/_mmap/_exit` from `/usr/lib/libSystem.B.dylib` through chained fixups (Section 5.2). Raw `svc #0x80` is the default because it keeps Stage-0 dependency-free; its numbers above have been stable since the first arm64 macOS release.
 
 ## 2.2 Fixed 32-bit Machine Code Instruction Emitters
 
-Every ARM64 instruction is exactly 4 bytes (little-endian 32-bit word). Stage-0 emits machine instructions with zero variable-length decoding stalls:
+Every ARM64 instruction is exactly 4 bytes (little-endian 32-bit word, 4-byte aligned). Stage-0 emits machine instructions with zero variable-length decoding stalls:
 
 ```gas
 // -----------------------------------------------------------------------------
 // AArch64 32-bit Instruction Emitter Primitives
 // Input: W0 = 32-bit encoded instruction, X20 = codegen write pointer
+// Execution class: SYNC (seed; single-threaded by design)
 // -----------------------------------------------------------------------------
 emit_insn32:
     str w0, [x20], #4               // Store 32-bit word and post-index X20 by +4
@@ -101,7 +208,7 @@ emit_fn_prologue_aarch64:
     movk w0, #0x9100, lsl #16
     str w0, [x20], #4
 
-    // sub sp, sp, #imm12 (encoded with frame size in W1)
+    // sub sp, sp, #imm12 (encoded with frame size in W1; frame MUST be a multiple of 16, <= 4080)
     and w1, w1, #0xFFF
     lsl w1, w1, #10
     movz w0, #0x03FF
@@ -129,73 +236,720 @@ emit_fn_epilogue_aarch64:
     ret
 ```
 
+Frames larger than 4080 bytes need `sub sp, sp, #imm12, lsl #12` (shift bit 22) plus a second `sub`; frames above 1 MiB use `movz`/`movk` into `X16` and `sub sp, sp, x16` (never `X17`, which stack-probe veneers use). Stack probing for `>4 KiB` frames touches one word per 4 KiB page (`str xzr, [sp, #-4096]!`-style loop) so the kernel's stack guard-gap logic grows the stack deterministically.
+
+### 2.2.1 64-bit Immediate Materialisation (`emit_mov_imm64`)
+
+```gas
+// x0 = Rd (0..30), x1 = imm64. Emits 1..4 instructions: first non-zero halfword as MOVZ, the rest MOVK.
+// All-zero immediate -> single `movz Rd, #0`. (Stage-1 additionally selects MOVN when >= 3 halfwords are 0xFFFF.)
+emit_mov_imm64:
+    mov  x2, #0                     // hw index 0..3
+    mov  x3, #0                     // emitted_any
+.Lhw:
+    lsl  x5, x2, #4                 // shift = hw * 16
+    lsr  x4, x1, x5
+    and  x4, x4, #0xFFFF
+    cbz  x4, .Lnext
+    movz w6, #0xD280, lsl #16       // MOVZ (64-bit) base 0xD2800000
+    cbz  x3, 1f
+    movz w6, #0xF280, lsl #16       // MOVK (64-bit) base 0xF2800000
+1:  orr  w6, w6, w4, lsl #5         // imm16 -> bits [20:5]
+    orr  w6, w6, w2, lsl #21        // hw    -> bits [22:21]
+    orr  w6, w6, w0                 // Rd    -> bits [4:0]
+    str  w6, [x20], #4
+    mov  x3, #1
+.Lnext:
+    add  x2, x2, #1
+    cmp  x2, #4
+    b.lt .Lhw
+    cbnz x3, .Ldone
+    movz w6, #0xD280, lsl #16       // imm64 == 0
+    orr  w6, w6, w0
+    str  w6, [x20], #4
+.Ldone:
+    ret
+```
+
+## 2.3 Encoding Field Reference (every encoding below was verified with an independent assembler)
+
+| Instruction (64-bit form) | Base word | Field layout |
+| :--- | :--- | :--- |
+| `add xd, xn, xm` | `0x8B000000` | `Rm<<16 \| Rn<<5 \| Rd` (shift type in `[23:22]`, imm6 in `[15:10]`) |
+| `sub` / `adds` / `subs` | `0xCB000000` / `0xAB000000` / `0xEB000000` | same; `cmp xn, xm` = `subs xzr, xn, xm` = `0xEB00001F \| Rm<<16 \| Rn<<5` |
+| `and` / `orr` / `eor` / `ands` | `0x8A000000` / `0xAA000000` / `0xCA000000` / `0xEA000000` | same |
+| `mul xd, xn, xm` (= `madd xd,xn,xm,xzr`) | `0x9B007C00` | `Rm<<16 \| Rn<<5 \| Rd`; `msub` = `0x9B008000 \| Ra<<10 ...` |
+| `sdiv` / `udiv` | `0x9AC00C00` / `0x9AC00800` | `Rm<<16 \| Rn<<5 \| Rd`; no divide-by-zero trap (result `0`) |
+| `lslv` / `lsrv` / `asrv` | `0x9AC02000` / `0x9AC02400` / `0x9AC02800` | shift amount taken `mod 64` |
+| `movz` / `movk` / `movn` | `0xD2800000` / `0xF2800000` / `0x92800000` | `hw<<21 \| imm16<<5 \| Rd` |
+| `ldr xt, [xn, #imm]` (unsigned, scaled by 8) | `0xF9400000` | `(imm/8)<<10 \| Rn<<5 \| Rt`, imm in `0..32760` |
+| `str xt, [xn, #imm]` | `0xF9000000` | same |
+| `ldr wt` / `str wt` (scaled by 4) | `0xB9400000` / `0xB9000000` | `(imm/4)<<10` |
+| `ldrb` / `strb` (scaled by 1) | `0x39400000` / `0x39000000` | `imm<<10` |
+| `ldur xt, [xn, #simm9]` / `stur` | `0xF8400000` / `0xF8000000` | `(simm9 & 0x1FF)<<12 \| Rn<<5 \| Rt` |
+| `stp xt, xt2, [xn, #imm]` (offset) | `0xA9000000` | `(imm/8 & 0x7F)<<15 \| Rt2<<10 \| Rn<<5 \| Rt`; `ldp` = `0xA9400000`; pre-index `!`: `0xA9800000`/`0xA9C00000`; post-index: `0xA8800000`/`0xA8C00000` |
+| `b` / `bl` | `0x14000000` / `0x94000000` | `imm26` = word offset, range **±128 MiB** |
+| `b.cond` | `0x54000000` | `imm19<<5 \| cond`, range **±1 MiB**; cond: `eq0 ne1 cs2 cc3 mi4 pl5 vs6 vc7 hi8 ls9 ge10 lt11 gt12 le13` |
+| `cbz` / `cbnz` (64-bit) | `0xB4000000` / `0xB5000000` | `imm19<<5 \| Rt`, ±1 MiB |
+| `tbz` / `tbnz` (bit < 32) | `0x36000000` / `0x37000000` | `b5=0`, `b40<<19 \| imm14<<5 \| Rt`, **±32 KiB**; bit ≥ 32 sets `b5` (`0xB6000000`/`0xB7000000`) |
+| `adr` / `adrp` | `0x10000000` / `0x90000000` | `immlo<<29 \| immhi<<5 \| Rd`; `adr` ±1 MiB byte offset, `adrp` ±4 GiB in 4 KiB page units |
+| `ldr xt, =literal` (`ldr xt, #off`) | `0x58000000` | `imm19<<5 \| Rt`, ±1 MiB word offset |
+| `br xn` / `blr xn` / `ret [xn]` | `0xD61F0000` / `0xD63F0000` / `0xD65F0000` | `Rn<<5`; `ret` = `ret x30` = `0xD65F03C0` |
+| `cset xd, cond` (= `csinc xd,xzr,xzr,!cond`) | `0x9A9F07E0` | `(cond^1)<<12 \| Rd`; `cset x0,eq` = `0x9A9F17E0` |
+| `svc #imm16` | `0xD4000001` | `imm16<<5`: `svc #0` = `0xD4000001`, `svc #0x80` = `0xD4001001` |
+| `nop` / `yield` / `brk #imm16` | `0xD503201F` / `0xD503203F` / `0xD4200000` | `brk`: `imm16<<5` |
+| `dmb ish` / `ishld` / `ishst` | `0xD5033BBF` / `0xD50339BF` / `0xD5033ABF` | |
+| `dsb sy` / `isb` | `0xD5033F9F` / `0xD5033FDF` | |
+| `ldxr`/`ldaxr`/`stxr`/`stlxr` (64-bit) | `0xC85F7C00` / `0xC85FFC00` / `0xC8007C00` / `0xC800FC00` | `Rs<<16 \| Rn<<5 \| Rt` (`Rs` = status for `stxr`/`stlxr`) |
+| `ldar` / `stlr` (64-bit) | `0xC8DFFC00` / `0xC89FFC00` | `Rn<<5 \| Rt` |
+| `cas`/`casal` (LSE, 64-bit) | `0xC8A07C00` / `0xC8E0FC00` | `Rs<<16 \| Rn<<5 \| Rt` |
+| `ldadd`/`ldaddal` (LSE, 64-bit) | `0xF8200000` / `0xF8E00000` | `Rs<<16 \| Rn<<5 \| Rt` |
+| `bti c` / `paciasp` / `autiasp` | `0xD503245F` / `0xD503233F` / `0xD50323BF` | HINT-space; NOPs on cores without the feature |
+| `mrs xt, cntvct_el0` / `ctr_el0` / `dczid_el0` | `0xD53BE040` / `0xD53B0020` / `0xD53B00E0` | `\| Rt`, shown with `Rt` = `x0`; readable from EL0 |
+| `dc zva`/`dc cvau`, `ic ivau` | `0xD50B7420` / `0xD50B7B20`, `0xD50B7520` | `\| Rt`, shown with `Rt` = `x0` |
+
+## 2.4 Branch Reach, Fixup Kinds and Veneers
+
+Stage-0 records every forward reference in the 1 MiB patch table (16-byte records: `kind: u32`, `site_off: u32`, `sym_id: u32`, `addend: i32`):
+
+| Fixup kind | Patched field | Range | Failure |
+| :--- | :--- | :--- | :--- |
+| `FIX_B26` (`b`, `bl`) | `imm26` | ±128 MiB | `ERR_BOOT_004` (branch target offset overflow); Stage-1 inserts a veneer instead |
+| `FIX_BCOND19` / `FIX_CBZ19` | `imm19` | ±1 MiB | `ERR_BOOT_004`; Stage-1 inverts the condition around an unconditional `b` |
+| `FIX_TBZ14` | `imm14` | ±32 KiB | `ERR_BOOT_004`; Stage-1 lowers to `tbnz` over `b` |
+| `FIX_ADRP21` + `FIX_ADD12` / `FIX_LDST12` | `immhi:immlo` page delta + low-12 | ±4 GiB | `ERR_BOOT_004` |
+| `FIX_ABS64` | 8-byte data word | full | none (data relocation; becomes `R_AARCH64_RELATIVE` in PIE output) |
+
+Long-branch veneer (Stage-1 linker, emitted at most once per target per 128 MiB window, 12 bytes, uses only `X16`/`IP0`):
+
+```gas
+veneer_to_far_target:
+    adrp x16, far_target            // page of the target (+/-4 GiB)
+    add  x16, x16, :lo12:far_target
+    br   x16
+```
+
+Patching `b`/`bl` in Stage-0 assembly (`x0` = site address, `x1` = target address; returns `x0 = 0` ok, `1` = range error that becomes `ERR_BOOT_004`):
+
+```gas
+patch_b26:
+    sub  x2, x1, x0
+    asr  x2, x2, #2                 // word offset
+    sbfx x3, x2, #0, #26            // sign-extend low 26 bits ...
+    cmp  x3, x2                     // ... round-trip must be lossless, else out of range
+    b.ne .Lb26_range
+    ldr  w4, [x0]
+    and  w4, w4, #0xFC000000        // keep opcode (b or bl)
+    and  w2, w2, #0x03FFFFFF
+    orr  w4, w4, w2
+    str  w4, [x0]
+    mov  x0, #0
+    ret
+.Lb26_range:
+    mov  x0, #1
+    ret
+```
+
+The Stage-1 (`Vetra-0`) counterpart is a pure-Vetra function that Stage-1 itself uses when emitting AArch64 code:
+
+> **PENDING CONVENTION (R2-I1-01)**: `load_u32`/`store_u32` below are the Vetra-0 raw-memory intrinsics (the master spec already uses `load_u8`); they are not defined in `docs/conventions/`. Proposed: `load_u8/u16/u32/u64(ptr)` and `store_u8/u16/u32/u64(ptr, v)` as Vetra-0-only intrinsics lowering to `ldrb/ldrh/ldr` and `strb/strh/str`.
+
+```vetra
+# Stage-1 emitter helper (Vetra-0 subset: int64/uint32/ptr, no generics). Returns 0 on success, 1 on range error (ERR_BOOT_004).
+$fn:"patch_b26"(ptr site, ptr target) -> int64 {
+    $var: int64 delta <- (target - site) >> 2;          # arithmetic shift of a signed byte delta
+    if (delta < -33554432 || delta > 33554431) {        # -(2^25) .. 2^25-1
+        $ret 1;
+    }
+    $var: uint32 opcode <- load_u32(site) & 0xFC000000;
+    store_u32(site, opcode | (delta & 0x03FFFFFF));
+    $ret 0;
+}
+```
+
 ---
 
 # 3. RING-0 `__pipeline__` ATOMIC DISPATCH (STAGE 2+)
 
-In Stage 2+, ARM64 lowers the privileged Ring-0 supervisory waitlist queue using load-acquire (`ldaxp`) and store-release (`stlxp`) exclusives:
+In Stage 2+, ARM64 lowers the privileged Ring-0 supervisory waitlist queue to a **bounded multi-producer/multi-consumer ring with a per-slot sequence number** (Vyukov-style), with one ring per priority class (`π0`..`π3`); the PB-FCFE dequeue scans `π0` first and is strict FIFO inside a class. Producer *claim* is a single 64-bit compare-and-swap on the enqueue position (execution class `SYNC-GATE`: the atomic `__pipeline__` slot commit); the 64-byte payload copy and the publish are ordinary stores ending in one store-release.
+
+> **Correction**: the first revision of this document advanced a `{head, generation}` pair with `ldaxp`/`stlxp` and copied the payload *after* the claim. A consumer could then observe the new head before the payload bytes were written (no publish edge), and 128-bit single-copy atomicity of the pair is only architecturally guaranteed with `FEAT_LSE2` or inside an exclusive pair. The per-slot sequence protocol below fixes both; the 128-bit pair survives in Section 3.3 where it is genuinely needed (tagged-pointer wait lists).
+
+## 3.1 Slot Protocol and Layout
+
+| Offset | Size | Field | Notes |
+| :-: | :-: | :--- | :--- |
+| `+0` | 8 | `seq` | initial value = slot index; `pos` = free for producer ticket `pos`; `pos+1` = published (consumer ticket `pos`); `pos + mask + 1` = recycled |
+| `+8` | 8 | reserved | trace cookie for `vetra inspect --ring0-pipeline` (keeps the record 16-byte aligned for `ldp`/`stp` of `Q` registers) |
+| `+16` | 48 | `PipelineInstructionRecord` | `instruction_id u64`, `priority_tier u8` (+pad), `timestamp_ns u64`, `pending_dependencies u32` (+pad), `kernel_entry_fn ptr`, `payload_ctx ptr` (see [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) Section 5.1) |
+
+Ring descriptor (`Ring0SupervisoryPipeline` per priority class), each field group on its own 64-byte line to avoid false sharing between producers and consumers:
+
+| Offset | Field |
+| :-: | :--- |
+| `+0` | `enq_pos` (u64) |
+| `+64` | `deq_pos` (u64) |
+| `+128` | `mask` (u64, `capacity - 1`, capacity a power of two; default 1,048,576 = `0xFFFFF`) |
+| `+136` | `slots` (ptr, 64-byte aligned; slot `i` at `slots + (i & mask) * 64`) |
+
+## 3.2 Enqueue and Dequeue
 
 ```gas
 // -----------------------------------------------------------------------------
-// Ring-0 __pipeline__ PB-FCFE Enqueue Primitive (AArch64)
+// Ring-0 __pipeline__ PB-FCFE Enqueue Primitive (AArch64)  [SYNC-GATE: atomic slot commit]
 // Inputs:
-//   X0 = Pointer to Ring0SupervisoryPipeline
-//   X1 = Pointer to PipelineInstructionRecord (64-byte payload)
+//   X0 = Pointer to ring descriptor (Ring0SupervisoryPipeline, one per priority class)
+//   X1 = Pointer to 48-byte PipelineInstructionRecord
+// Output: X0 = 0 on success, -1 if the ring is full (caller diverts to the rate-limiter waitlist)
+// Clobbers: X2-X10, NZCV.  Uses LSE `casal` when HWCAP_ATOMICS (bit 8) else LDXR/STXR.
 // -----------------------------------------------------------------------------
 ring0_pipeline_enqueue_aarch64:
-    mov x2, x0                      // X2 = descriptor base
-.retry_ldaxp:
-    ldaxp x4, x5, [x2]              // X4 = head_idx, X5 = generation_counter
-    add x6, x4, #1                  // X6 = next head
-    add x7, x5, #1                  // X7 = next generation
-    stlxp w8, x6, x7, [x2]          // Attempt store-release exclusive
-    cbnz w8, .retry_ldaxp           // Retry if exclusive reservation lost
+    ldr  x2, [x0, #128]              // mask
+    ldr  x3, [x0, #136]              // slots
+.Lenq_retry:
+    ldr  x4, [x0]                    // pos = enq_pos (plain load; validated by the CAS)
+    and  x5, x4, x2
+    add  x5, x3, x5, lsl #6          // slot = slots + (pos & mask) * 64
+    ldar x6, [x5]                    // seq (acquire: pairs with the consumer's stlr recycle)
+    sub  x7, x6, x4                  // dif = seq - pos
+    cbz  x7, .Lenq_claim
+    tbnz x7, #63, .Lenq_full         // seq < pos: slot still holds an unconsumed record -> full
+    yield                            // another producer already advanced enq_pos: re-read
+    b    .Lenq_retry
+.Lenq_claim:
+    add  x8, x4, #1
+.ifdef USE_LSE
+    mov  x9, x4
+    casal x9, x8, [x0]               // if (enq_pos == pos) enq_pos = pos+1;  x9 = observed value
+    cmp  x9, x4
+    b.ne .Lenq_retry
+.else
+    ldxr x9, [x0]
+    cmp  x9, x4
+    b.ne .Lenq_clrex
+    stxr w10, x8, [x0]               // relaxed store-exclusive: ordering is carried by the seq publish below
+    cbnz w10, .Lenq_retry            // reservation lost (cache-line contention / interrupt): retry
+.endif
+    // Slot exclusively ours: copy 48 bytes then publish with a single store-release.
+    ldp  q0, q1, [x1]
+    ldr  q2, [x1, #32]
+    stp  q0, q1, [x5, #16]
+    str  q2, [x5, #48]
+    add  x7, x4, #1
+    stlr x7, [x5]                    // seq = pos + 1 : record visible to consumers (release)
+    mov  x0, #0
+    ret
+.Lenq_clrex:
+    clrex                            // drop the dangling exclusive monitor on the failure path
+    b    .Lenq_retry
+.Lenq_full:
+    mov  x0, #-1
+    ret
 
-    // Slot acquired: compute ring buffer offset
-    ldr x9, [x2, #16]              // Base of ring buffer
-    and x10, x4, #0x000FFFFF        // Mask 1M entries
-    lsl x10, x10, #6                // 64 bytes per record
-    add x9, x9, x10
-
-    // Fast 64-byte NEON copy into queue slot
-    ldp q0, q1, [x1]
-    ldp q2, q3, [x1, #32]
-    stp q0, q1, [x9]
-    stp q2, q3, [x9, #32]
+// -----------------------------------------------------------------------------
+// Dequeue (single or multiple consumers).  X0 = ring, X1 = destination record (48 B)
+// Output: X0 = 0 on success, -1 if empty.
+// -----------------------------------------------------------------------------
+ring0_pipeline_dequeue_aarch64:
+    ldr  x2, [x0, #128]
+    ldr  x3, [x0, #136]
+.Ldeq_retry:
+    ldr  x4, [x0, #64]               // pos = deq_pos
+    and  x5, x4, x2
+    add  x5, x3, x5, lsl #6
+    ldar x6, [x5]                    // seq (acquire: payload stores of the producer happen-before our loads)
+    add  x7, x4, #1
+    sub  x7, x6, x7                  // dif = seq - (pos + 1)
+    cbz  x7, .Ldeq_claim
+    tbnz x7, #63, .Ldeq_empty        // seq < pos+1: nothing published yet
+    yield
+    b    .Ldeq_retry
+.Ldeq_claim:
+    add  x8, x4, #1
+    add  x10, x0, #64                // &deq_pos
+.ifdef USE_LSE
+    mov  x9, x4
+    casal x9, x8, [x10]
+    cmp  x9, x4
+    b.ne .Ldeq_retry
+.else
+    ldxr x9, [x10]
+    cmp  x9, x4
+    b.ne .Ldeq_clrex
+    stxr w11, x8, [x10]
+    cbnz w11, .Ldeq_retry
+.endif
+    ldp  q0, q1, [x5, #16]
+    ldr  q2, [x5, #48]
+    stp  q0, q1, [x1]
+    str  q2, [x1, #32]
+    add  x7, x4, x2
+    add  x7, x7, #1                  // pos + mask + 1 : slot recycled for the producer one lap ahead
+    stlr x7, [x5]
+    mov  x0, #0
+    ret
+.Ldeq_clrex:
+    clrex
+    b    .Ldeq_retry
+.Ldeq_empty:
+    mov  x0, #-1
     ret
 ```
 
+Backoff: a contended claim retries with the `yield` hint (`0xD503203F`, a NOP that tells an SMT core to deprioritise the thread). After 4,096 consecutive failed claims the enqueue returns `-1` and the caller escalates to `$state_arm_boot_failure` only if the ring is *full for the longest-lived record* (`deadlock_resolver_lock` expiry in the scaffolding's `Ring0SupervisoryPipeline`). The `sevl`/`wfe` event-wait idiom is reserved for the idle consumer loop in `$baremetal` where `stlr` to the watched line wakes it (`wfe` is woken by clearing of the exclusive monitor, which `stlxr`/`stlr` to the monitored granule does).
+
+## 3.3 128-bit Tagged-Pointer Wait Lists (`ldaxp`/`stlxp`, `casp`)
+
+Dependency wait lists (instructions waiting for `pending_dependencies == 0`) are intrusive lock-free stacks whose head is `{ptr, generation}` — a 16-byte pair that **must** be updated atomically to defeat ABA. This is the legitimate use of the pair primitives:
+
+```gas
+// Push node X1 onto the stack whose 16-byte-aligned head {top, gen} lives at [X0].
+// node->next lives at [X1]. Exclusive pair loop (all A-profile cores):
+waitlist_push_llsc:
+.Lpush_retry:
+    ldaxp x4, x5, [x0]               // x4 = top, x5 = generation
+    str   x4, [x1]                   // node->next = top
+    add   x6, x5, #1                 // generation + 1
+    stlxp w7, x1, x6, [x0]           // {top, gen} = {node, gen+1}
+    cbnz  w7, .Lpush_retry
+    ret
+
+// LSE (FEAT_LSE): single CASP on an even/odd register pair, no reservation granule contention.
+// casp compares {x2,x3} with memory and, on equality, stores {x4,x5}; {x2,x3} always receives the old value.
+waitlist_push_casp:
+    ldp   x2, x3, [x0]               // expected {top, gen}  (plain pair load; validated by CASP)
+.Lcasp_retry:
+    str   x2, [x1]
+    add   x5, x3, #1
+    mov   x4, x1
+    mov   x6, x2
+    mov   x7, x3
+    caspal x2, x3, x4, x5, [x0]
+    cmp   x2, x6
+    ccmp  x3, x7, #0, eq
+    b.ne  .Lcasp_retry               // lost the race: x2,x3 already hold the new current value
+    ret
+```
+
+Both forms require the head to be 16-byte aligned (a misaligned `ldaxp`/`stlxp`/`casp` raises an alignment fault). The `generation` wrap (2^64) is not reachable in practice (at 10^9 pushes/s it takes 584 years).
+
+## 3.4 Memory-Ordering Contract Used by the Pipeline
+
+| Operation | Barrier choice | Reason |
+| :--- | :--- | :--- |
+| producer publish | `stlr` (release) | makes payload stores visible before `seq` |
+| consumer observe | `ldar` (acquire) | orders payload loads after `seq` |
+| `enq_pos`/`deq_pos` claim | `casal` (acquire+release) or `ldxr`/`stxr` relaxed + publish edge | positions carry no data |
+| cross-device (GPU/NIC) doorbell | `dsb st` then MMIO store (`$vmem` device mapping `Device-nGnRE`) | device-visible ordering; only SYNC-GATE that uses `dsb` |
+| page-table / `TLBI` commit | `dsb ishst; tlbi vae1is, x; dsb ish; isb` | SYNC-GATE (TLB shootdown commit) |
+| self-modifying / JIT code | Section 5.5 sequence | instruction-cache coherency |
+| barrier of last resort | `dmb ish` | full inner-shareable fence; never inside the ring fast path |
+
+`seq` loads/stores use the architecture's single-copy atomic 64-bit accesses (naturally aligned slots at 64-byte stride). Release/acquire is the weakest ordering that is correct; Vetra's `$atomic` `SeqCst` operations lower to `ldar`/`stlr` + `dmb ish` as required by the C++/Rust-compatible mapping, and `MemoryOrder::Consume` is treated as `Acquire`.
+
+## 3.5 `$baremetal` EL1 Vector Table and Top-Half ISR (SYNC-GATE)
+
+Under the hosted profile, the Ring-0 supervisor is a pinned user-space thread and `SVC #0x2A` is only a logical vector id used by `$intr: 0x2A` (scaffolding Section 5.1). Under `$baremetal`, Vetra owns EL1: `VBAR_EL1` points at a 2 KiB-aligned table of 16 entries, 128 bytes (32 instructions) each.
+
+| Offset | Source | Type |
+| :-: | :--- | :--- |
+| `0x000` / `0x080` / `0x100` / `0x180` | current EL, `SP_EL0` | sync / IRQ / FIQ / SError |
+| `0x200` / `0x280` / `0x300` / `0x380` | current EL, `SP_ELx` | sync / IRQ / FIQ / SError |
+| `0x400` / `0x480` / `0x500` / `0x580` | lower EL, AArch64 | sync (`SVC`, aborts) / IRQ / FIQ / SError |
+| `0x600` / `0x680` / `0x700` / `0x780` | lower EL, AArch32 | not used (traps to `$state_arm_boot_failure`) |
+
+`ESR_EL1.EC = 0x15` identifies `SVC` from AArch64; `ESR_EL1.EC = 0x24/0x25` data aborts, `0x20/0x21` instruction aborts, `0x00` unknown.
+
+```gas
+// GICv3 top-half IRQ handler (target: < 50 ns ack-to-enqueue). 16-byte-aligned vector slot at VBAR_EL1 + 0x480.
+.balign 128
+el1_irq_lower_el:
+    stp  x0, x1, [sp, #-16]!
+    mrs  x0, ICC_IAR1_EL1            // acknowledge: x0 = INTID (1020..1023 = spurious)
+    cmp  x0, #1020
+    b.hs 2f                          // spurious: no EOI, return
+    // enqueue {INTID, timestamp} into the pi0 ring (lock-free, Section 3.2); then EOI so the line can re-fire
+    mrs  x1, CNTVCT_EL0
+    // ... ring0_pipeline_enqueue_aarch64 inlined (SYNC-GATE) ...
+    msr  ICC_EOIR1_EL1, x0           // priority drop + deactivate (EOImode 0)
+    isb
+2:  ldp  x0, x1, [sp], #16
+    eret
+```
+
+The bottom half is **ASYNC**: it runs as a `$intr_cycle` task on an elastic worker after the record is dequeued from the `π0` ring.
+
 ---
 
-# 4. SVE2 & ARM SME MATRIX ACCELERATION
+# 4. NEON, CRYPTO EXTENSIONS, SVE2 & SME ACCELERATION
 
-Stage-2+ self-hosted tensor and vector execution utilizes ARM Scalable Vector Extension 2 (SVE2) and Scalable Matrix Extension (SME):
+## 4.1 Feature Detection (Linux and Darwin)
+
+| ISA level | Linux (`getauxval`) | Direct (`mrs`, needs `HWCAP_CPUID` bit 11 emulation) | Darwin (`sysctlbyname`) |
+| :--- | :--- | :--- | :--- |
+| FP / ASIMD (NEON) | `AT_HWCAP` bit 0 / bit 1 | `ID_AA64PFR0_EL1.FP/AdvSIMD` | always present |
+| AES / PMULL / SHA1 / SHA2 | `AT_HWCAP` bits 3 / 4 / 5 / 6 | `ID_AA64ISAR0_EL1` | `hw.optional.arm.FEAT_AES`, `..FEAT_PMULL`, `..FEAT_SHA256` (all M1+) |
+| CRC32 | `AT_HWCAP` bit 7 | `ID_AA64ISAR0_EL1.CRC32` | `hw.optional.armv8_crc32` |
+| LSE atomics (`casal`, `ldadd`, `swp`, `casp`) | `AT_HWCAP` bit 8 (`ATOMICS`) | `ID_AA64ISAR0_EL1.Atomic` | `hw.optional.arm.FEAT_LSE` |
+| FEAT_LSE2 (unaligned atomics) | `AT_HWCAP` bit 25 (`USCAT`) | `ID_AA64MMFR2_EL1.AT` | n/a |
+| DotProd (`sdot`/`udot`) | `AT_HWCAP` bit 20 (`ASIMDDP`) | `ID_AA64ISAR0_EL1.DP` | `hw.optional.arm.FEAT_DotProd` |
+| SVE | `AT_HWCAP` bit 22 | `ID_AA64PFR0_EL1.SVE` | not implemented on Apple silicon |
+| SVE2 | `AT_HWCAP2` bit 1 | `ID_AA64ZFR0_EL1.SVEver` | not implemented on Apple silicon |
+| BF16 / I8MM | `AT_HWCAP2` bits 14 / 13 | `ID_AA64ISAR1_EL1` | `hw.optional.arm.FEAT_BF16`, `..FEAT_I8MM` |
+| BTI / MTE | `AT_HWCAP2` bits 17 / 18 | `ID_AA64PFR1_EL1` | n/a |
+| **SME** (streaming SVE + `ZA`) | `AT_HWCAP2` bit 23 | `ID_AA64PFR1_EL1.SME` | `hw.optional.arm.FEAT_SME`, `..FEAT_SME2` (Apple M4 family) |
+| SME2 | `AT_HWCAP2` bit 37 on kernels that extended HWCAP2 to 64 bits; otherwise `ID_AA64PFR1_EL1.SME == 2` | | `hw.optional.arm.FEAT_SME2` |
+| Vector length | `rdvl x0, #1` (bytes), `prctl(PR_SVE_GET_VL = 51)` / `PR_SVE_SET_VL = 50` | | |
+| Streaming vector length (`SVL`) | `rdsvl x0, #1` (bytes, only legal when `FEAT_SME`), `prctl(PR_SME_GET_VL = 64)` / `PR_SME_SET_VL = 63` | | Apple M4: `SVL` = 512 bits |
+
+`AT_HWCAP` = 16, `AT_HWCAP2` = 26 in the auxiliary vector; `AT_PAGESZ` = 6; `AT_HWCAP2` bit assignments above are the Linux `arch/arm64/include/uapi/asm/hwcap.h` values (`HWCAP2_SVE2 = 1<<1`, `HWCAP2_SME = 1<<23`, `HWCAP2_BTI = 1<<17`, `HWCAP2_MTE = 1<<18`, `HWCAP2_I8MM = 1<<13`, `HWCAP2_BF16 = 1<<14`).
+
+```vetra
+# Stage-2+ ISA selection from the auxiliary vector. Pure value logic: no I/O, deterministic.
+$struct: Aarch64Caps {
+    bool neon;
+    bool crc32;
+    bool sha2;
+    bool lse;
+    bool dotprod;
+    bool sve2;
+    bool sme;
+    bool bf16;
+    bool i8mm;
+}
+
+$fn:"decode_aarch64_caps"(uint64 hwcap, uint64 hwcap2) -> Aarch64Caps {
+    $var: Aarch64Caps caps <- Aarch64Caps {
+        neon:    (hwcap  & 0x0000_0002) != 0,
+        crc32:   (hwcap  & 0x0000_0080) != 0,
+        sha2:    (hwcap  & 0x0000_0040) != 0,
+        lse:     (hwcap  & 0x0000_0100) != 0,
+        dotprod: (hwcap  & 0x0010_0000) != 0,
+        sve2:    (hwcap2 & 0x0000_0002) != 0,
+        sme:     (hwcap2 & 0x0080_0000) != 0,
+        bf16:    (hwcap2 & 0x0000_4000) != 0,
+        i8mm:    (hwcap2 & 0x0000_2000) != 0
+    };
+    $ret caps;
+}
+
+$fn:"select_arm64_matmul_isa"(Aarch64Caps caps) -> str {
+    if (caps.sme)  { $ret "sme_bfmopa"; }        # outer-product tiles in ZA, Section 4.5
+    if (caps.sve2) { $ret "sve2"; }              # vector-length-agnostic loops, Section 4.4
+    if (caps.bf16 && caps.neon) { $ret "neon_bfmmla"; }
+    $ret "neon_asimd";                           # 128-bit baseline (fmla by element, Section 4.2)
+}
+
+$test: "caps_match_linux_hwcap_bits" {
+    $var: Aarch64Caps c <- decode_aarch64_caps(0x0000_01C3, 0x0080_0002);   # FP|ASIMD|SHA2|CRC32|ATOMICS ; SVE2|SME
+    assert_true(c.neon && c.crc32 && c.sha2 && c.lse && c.sve2 && c.sme, "all decoded capability bits set");
+    assert_eq(select_arm64_matmul_isa(c), "sme_bfmopa");
+    assert_eq(select_arm64_matmul_isa(decode_aarch64_caps(0x0000_0003, 0x0)), "neon_asimd");
+}
+```
+
+## 4.2 NEON Baseline Micro-Kernel (Stage-2 floor; every A64 core has it)
+
+`C[4x4] += A_packed[K][4] * B_packed[K][4]` with `fmla` by element; the loop is fully register-resident (16 accumulators are `V16..V19`, 4 lanes each):
+
+```gas
+// x0 = A (K x 4 f32, column-packed), x1 = B (K x 4 f32, row-packed), x2 = C (4x4 f32, column-major), x3 = K (>0)
+neon_gemm_4x4_f32:
+    movi v16.4s, #0
+    movi v17.4s, #0
+    movi v18.4s, #0
+    movi v19.4s, #0
+.Lk4:
+    ld1  {v0.4s}, [x0], #16          // A[k][0..3]
+    ld1  {v1.4s}, [x1], #16          // B[k][0..3]
+    fmla v16.4s, v0.4s, v1.s[0]      // C[:,0] += A[k][:] * B[k][0]
+    fmla v17.4s, v0.4s, v1.s[1]
+    fmla v18.4s, v0.4s, v1.s[2]
+    fmla v19.4s, v0.4s, v1.s[3]
+    subs x3, x3, #1
+    b.ne .Lk4
+    ld1  {v4.4s-v7.4s}, [x2]
+    fadd v16.4s, v16.4s, v4.4s
+    fadd v17.4s, v17.4s, v5.4s
+    fadd v18.4s, v18.4s, v6.4s
+    fadd v19.4s, v19.4s, v7.4s
+    st1  {v16.4s-v19.4s}, [x2]
+    ret
+```
+
+Execution class: `ASYNC` at the Vetra API level (`$std::linalg_vm` GEMM returns a `$handle[Mat]`); the kernel itself is a leaf with no gates. Numerics: `fmla` is a fused multiply-add (single rounding), so results differ in the last ulp from `fmul`+`fadd` on other targets; the golden-test tolerance is in `engines/testing-and-benchmarking.md`.
+
+## 4.3 SHA-256 and CRC32C for the Stage-2 == Stage-3 Gate
+
+The self-hosting verification hashes two multi-megabyte binaries; on A64 with `FEAT_SHA256` (`AT_HWCAP` bit 6, all Apple silicon) the compression function runs on the crypto extension, otherwise on a scalar path in `stage1_boot.vtra`. Both produce identical digests (the digest is part of the attestation seal, `ERR_BOOT_016`).
+
+```gas
+// One 4-round group of SHA-256 with message-schedule extension. State: v0 = ABCD, v1 = EFGH.
+// m0..m3 = W[t..t+3], W[t+4..t+7], W[t+8..t+11], W[t+12..t+15]; kreg = K[t..t+3].
+// In-place: m0 becomes W[t+16..t+19]; callers rotate (m0,m1,m2,m3) -> (m1,m2,m3,m0) each group.
+.macro sha256_group m0, m1, m2, m3, kreg
+    add       v18.4s, \m0\().4s, \kreg\().4s     // W + K
+    mov       v19.16b, v0.16b                    // save ABCD for sha256h2
+    sha256su0 \m0\().4s, \m1\().4s
+    sha256h   q0, q1, v18.4s                     // ABCD <- 4 rounds
+    sha256h2  q1, q19, v18.4s                    // EFGH <- 4 rounds
+    sha256su1 \m0\().4s, \m2\().4s, \m3\().4s
+.endm
+
+// CRC32C (Castagnoli) over 8 bytes per instruction, used by the $vmem ECC scrubber's CRC32C lane (FEAT_CRC32)
+crc32c_update_u64:                                // w0 = crc, x1 = data word
+    crc32cx w0, w0, x1
+    ret
+```
+
+Rounds 48..63 use the same group *without* `su0`/`su1` (the schedule is finished). The scalar fallback follows FIPS 180-4 Section 6.2.2 exactly; `ror`, `bic`-free `Ch`/`Maj` forms use `orn`/`eor`/`and`, 64 rounds, zero allocation.
+
+## 4.4 SVE2 Vector-Length-Agnostic Loops (hardware lengths 128..2048 bits)
+
+SVE code never hard-codes the vector length: loop counters advance by `incw`/`incb` and tails are handled by predicates, so one binary runs on 128-bit (Neoverse N2 class), 256-bit (Neoverse V1) and 512-bit (A64FX) hardware.
+
+```gas
+// y[i] += a * x[i]   (f32).  x0 = n, x1 = x, x2 = y, s0 = a      [AAPCS64: a arrives in s0]
+sve_saxpy_f32:
+    dup    z0.s, z0.s[0]               // broadcast a
+    mov    x3, #0
+    whilelt p0.s, x3, x0               // p0 = lanes with i < n
+1:  ld1w   {z1.s}, p0/z, [x1, x3, lsl #2]
+    ld1w   {z2.s}, p0/z, [x2, x3, lsl #2]
+    fmla   z2.s, p0/m, z1.s, z0.s
+    st1w   {z2.s}, p0, [x2, x3, lsl #2]
+    incw   x3                          // x3 += VL/32
+    whilelt p0.s, x3, x0
+    b.first 1b                         // alias of b.mi: first lane still active
+    ret
+
+// SVE2 MATCH: find the first byte of src[0..n) equal to any of 16 delimiter bytes (used by the Stage-2 SIMD lexer).
+// x0 = src, x1 = n, x4 = pointer to 16 delimiter bytes.  Returns x0 = index of first match, or n.
+sve2_find_delim:
+    mov    x2, #0
+    ptrue  p3.b
+    ld1rqb {z1.b}, p3/z, [x4]          // 16 delimiters replicated into every 128-bit segment
+    whilelt p0.b, x2, x1
+1:  ld1b   {z0.b}, p0/z, [x0, x2]
+    match  p1.b, p0/z, z0.b, z1.b      // per-segment "equals any of" (SVE2)
+    b.ne   2f                          // Z clear => at least one active lane matched
+    incb   x2
+    whilelt p0.b, x2, x1
+    b.first 1b
+    mov    x0, x1                      // no match
+    ret
+2:  brkb   p2.b, p0/z, p1.b            // lanes strictly before the first match
+    cntp   x3, p0, p2.b
+    add    x0, x2, x3
+    ret
+```
+
+SVE2-specific instructions Vetra uses beyond SVE1: `match`/`nmatch` (lexers, delimiter scans), `histcnt`/`histseg` (histograms for `$std::compress`), `bdep`/`bext`/`bgrp` (bit permutation: Vetra `$bits` gather/scatter), `eor3`/`bcax` (3-input XOR for ChaCha/Keccak), `tbl2`/`tbx` (two-register permutes), `smlalb/smlalt` widening multiply-adds (quantised INT8 GEMM), `sdot`/`udot` indexed variants, `pmullb/pmullt` (carry-less multiply, GHASH/CRC folding), `aese/aesd/aesmc` in SVE (`FEAT_SVE_AES`).
+
+## 4.5 SME: Streaming Mode, `ZA` Tiles and Outer-Product GEMM
+
+SME adds two orthogonal PSTATE bits: **`PSTATE.SM`** (streaming SVE mode; vector length becomes `SVL`, a separately configured length, 128..2048 bits) and **`PSTATE.ZA`** (the `ZA` array is enabled). `SMSTART SM`, `SMSTART ZA` and plain `SMSTART` (both) set them; `SMSTOP` clears them. Architectural effects Vetra relies on:
+
+- Changing `PSTATE.SM` (either direction) **zeroes `Z0..Z31`, `P0..P15`, `FFR`** (the SVE/NEON register file is not preserved across the mode change, including `D8..D15`); it does **not** touch `ZA`.
+- Enabling `ZA` (`SMSTART ZA`) **zeroes `ZA`**; `SMSTOP ZA` discards its contents.
+- In streaming mode, many NEON instructions are illegal (`FEAT_SME_FA64` re-enables the full A64 set); streaming code uses the SVE subset plus the SME instructions.
+- Tile naming by element size: `ZA0.B` (1 tile), `ZA0-1.H` (2), `ZA0-3.S` (4), `ZA0-7.D` (8), `ZA0-15.Q` (16). Each `.S` tile is `(SVL/32) x (SVL/32)` 32-bit elements; at `SVL = 512` that is a 16x16 `f32` tile, and one `FMOPA`/`BFMOPA` performs 4,096 (`f32`) / 8,192 (widening BF16, two `k` per instruction) multiply-adds.
 
 ```gas
 // -----------------------------------------------------------------------------
-// SME Outer-Product Fused Matrix Accumulator Kernel (BF16 to FP32)
-// Computes ZA0.S += Z0.H outer-product Z1.H (Systolic Tile Accumulate)
+// SME Outer-Product Fused Matrix Accumulator Kernel (BF16 -> FP32)
+// ZA0.S (SVL/32 x SVL/32 floats) += sum over k-pairs of A_pair(row) (x) B_pair(col)
+// Packed layouts (host packs once; the packer is in std::linalg_vm):
+//   A_packed[kp][row][2] bf16, B_packed[kp][col][2] bf16: one full halfword vector per k-pair
+// x0 = A_packed, x1 = B_packed, x2 = C (row-major f32), x3 = K (even), x4 = ldc in bytes
+// Execution class: ASYNC at the API (completion via $intr); the kernel body is a leaf.
 // -----------------------------------------------------------------------------
 tile_matmul_sme_bf16:
-    // Enable SME Streaming Mode (SSVE)
-    smstart sm
-    // Set predicate register P0 to all-true for 16-bit halfwords
-    ptrue p0.h
-    // Load vector slices into Z0 and Z1
-    ld1h z0.h, p0/z, [x0]
-    ld1h z1.h, p0/z, [x1]
-    // SME outer-product accumulate into matrix tile ZA0
+    stp   x29, x30, [sp, #-80]!
+    mov   x29, sp
+    stp   d8,  d9,  [sp, #16]          // D8..D15 are callee-saved but SMSTART zeroes them:
+    stp   d10, d11, [sp, #32]          // save before the mode change, restore after SMSTOP
+    stp   d12, d13, [sp, #48]
+    stp   d14, d15, [sp, #64]
+    lsr   x3, x3, #1                   // K -> number of k-pairs
+    smstart                            // PSTATE.SM = 1, PSTATE.ZA = 1 (ZA zeroed)
+    zero  {za}                         // explicit: do not depend on the implicit zeroing
+    ptrue p0.h                         // all halfword lanes for the loads
+    ptrue p1.s                         // all word lanes for the stores
+1:  ld1h  {z0.h}, p0/z, [x0]
+    ld1h  {z1.h}, p0/z, [x1]
+    addvl x0, x0, #1                   // advance by one streaming vector (SVL bytes)
+    addvl x1, x1, #1
     bfmopa za0.s, p0/m, p0/m, z0.h, z1.h
-    // Store matrix tile slice back to memory
-    st1w {za0h.s[0]}, p0, [x2]
-    // Exit SME Streaming Mode
-    smstop sm
+    subs  x3, x3, #1
+    b.ne  1b
+    cntw  x5                           // rows = SVL/32 (streaming vector length in words)
+    mov   w12, #0                      // slice index register must be w12..w15
+2:  st1w  {za0h.s[w12, 0]}, p1, [x2]   // store horizontal slice (row) w12 of tile ZA0.S
+    add   x2, x2, x4
+    add   w12, w12, #1
+    cmp   w12, w5
+    b.lo  2b
+    smstop                             // PSTATE.SM = 0, PSTATE.ZA = 0
+    ldp   d14, d15, [sp, #64]
+    ldp   d12, d13, [sp, #48]
+    ldp   d10, d11, [sp, #32]
+    ldp   d8,  d9,  [sp, #16]
+    ldp   x29, x30, [sp], #80
     ret
+
+// Non-widening FP32 and INT8 variants differ only in the outer-product instruction and the packing factor:
+//   fmopa  za0.s, p0/m, p0/m, z0.s, z1.s          // f32 x f32 -> f32 (1 k per step)
+//   fmopa  za0.s, p0/m, p0/m, z0.h, z1.h          // f16 x f16 -> f32 (widening, 2 k per step)
+//   smopa  za0.s, p0/m, p0/m, z0.b, z1.b          // s8  x s8  -> s32 (4 k per step)
+//   umopa  za0.s, p0/m, p0/m, z0.b, z1.b          // u8  x u8  -> u32
 ```
+
+## 4.6 SME ABI Obligations (what `vetrac` guarantees around `SMSTART`/`SMSTOP`)
+
+| Concern | Rule |
+| :--- | :--- |
+| Streaming attribute | a Vetra kernel that executes in streaming mode is compiled `streaming`; one that works in either mode is `streaming-compatible` (reads `SVCR` via `mrs x, s3_3_c4_c2_2` first and branches); callers of a `streaming` function enter/leave `SM` around the call |
+| Vector state across the mode change | caller spills live `V8..V15` (low halves) and any live `Z`/`P` registers *before* `SMSTART SM`/`SMSTOP SM`; values are gone afterwards |
+| `ZA` ownership and lazy save | a function that uses `ZA` and may call a function that also uses `ZA` sets up a 16-byte **ZA save buffer descriptor** in `TPIDR2_EL0` (`{za_save_buffer ptr, num_za_save_slices u16, ...}`); a callee that wants `ZA` first checks `TPIDR2_EL0 != 0`, then saves `ZA` to the buffer (`str za[w12, 0], [x]` loop) and clears `TPIDR2_EL0` (the *commit-lazy-save* routine, `__arm_tpidr2_save` in the Arm SME ABI); the caller restores on return if `TPIDR2_EL0 == 0` |
+| Signals / context switch | the kernel saves `SM`, `ZA` and `SVL`-dependent state in the signal frame (`ZA_MAGIC`), so no Vetra action is needed beyond using `sigaltstack` large enough (`> MINSIGSTKSZ` + `SVL^2` bytes for `ZA`) |
+| Vector length | `SVL` is fixed per process by `prctl(PR_SME_SET_VL)` (default = kernel maximum for the *current* cluster); Vetra stores `SVL` in `$vmem` tile metadata and refuses to resume a checkpoint on a host with a different `SVL` unless the tiles are re-packed (`ERR_VMEM_CKPT_*` family, E8314 context) |
+| Interrupt/trap interaction | the top-half ISR (Section 3.5) never uses `SM`/`ZA`; the OS saves/restores them lazily |
+
+## 4.7 BF16 and INT8 Matrix-Multiply Extensions (non-SME cores)
+
+| Feature | Instruction | Effect | Use in Vetra |
+| :--- | :--- | :--- | :--- |
+| `FEAT_BF16` | `bfmmla v0.4s, v1.8h, v2.8h` | `2x4 (bf16) * 4x2 (bf16) -> 2x2 f32` accumulate per 128-bit segment | NEON BF16 GEMM on Neoverse N2/V1, Graviton3 |
+| `FEAT_BF16` | `bfdot v0.4s, v1.8h, v2.8h`, `bfcvt h0, s0` / `bfcvtn` | pair dot-product / round-to-nearest-even convert | AMP `bf16` casts (`$std::dl::data`) |
+| `FEAT_I8MM` | `smmla`/`ummla`/`usmmla v0.4s, v1.16b, v2.16b` | `2x8 (i8) * 8x2 (i8) -> 2x2 i32` | INT8/INT4 quantised inference (`$std::quant`) |
+| `FEAT_DotProd` | `sdot v0.4s, v1.16b, v2.16b` (and by-element form) | four `i8` MACs per 32-bit lane | `$std::quant` AVX-512 VNNI parity |
+| `FEAT_FP16` | `fmla v0.8h, ...`, `fcvtl`/`fcvtn` | native half-precision arithmetic | FP16 inference |
+| `FEAT_FHM` | `fmlal`/`fmlsl` | widening f16 -> f32 FMA | AMP accumulation |
+| `FEAT_FRINTTS` | `frint32z`, `frint64x` | round to int32/int64 range | `bit_cast`/`as` float-to-int saturation paths |
 
 ---
 
-# 5. `$Aarch64BootstrapFSM` (`$stmac`)
+# 5. BINARY FORMATS, UNWINDING & CODE COHERENCY
+
+## 5.1 ELF64 AArch64 (Stage-0 minimal static executable; Stage-1+ full linker output)
+
+Stage-0 writes the image with `$sys_write` as `Elf64_Ehdr` (64 bytes) + three `Elf64_Phdr` (56 bytes each = 168) + code, so `e_entry = 0x400000 + 232` and the first instruction is 4-byte aligned. All header fields are emitted from a read-only template:
+
+```gas
+.section .rodata
+elf_header_template:
+    .byte 0x7f, 0x45, 0x4c, 0x46            // EI_MAG0..3 "\x7fELF"
+    .byte 2, 1, 1, 0                        // EI_CLASS=ELFCLASS64, EI_DATA=ELFDATA2LSB, EI_VERSION=1, EI_OSABI=SYSV
+    .byte 0, 0, 0, 0, 0, 0, 0, 0            // EI_ABIVERSION + padding (16-byte e_ident)
+    .hword 2                                // e_type = ET_EXEC (Stage-2+ PIE output uses ET_DYN = 3)
+    .hword 183                              // e_machine = EM_AARCH64 (0xB7)
+    .word  1                                // e_version
+    .quad  0x4000E8                         // e_entry = 0x400000 + 232
+    .quad  64                               // e_phoff
+    .quad  0                                // e_shoff (no section headers in Stage-0 output)
+    .word  0                                // e_flags (none defined for AArch64)
+    .hword 64, 56, 3, 64, 0, 0              // e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx
+
+phdr_text:                                  // PT_LOAD, R+X, headers + code at offset 0
+    .word 1, 5                              // p_type = PT_LOAD, p_flags = PF_R|PF_X
+    .quad 0, 0x400000, 0x400000             // p_offset, p_vaddr, p_paddr
+    .quad 0                                 // p_filesz  (patched = 232 + code_size)
+    .quad 0                                 // p_memsz   (patched)
+    .quad 0x10000                           // p_align = 64 KiB: valid for 4/16/64 KiB kernels
+phdr_data:                                  // PT_LOAD, R+W, .data/.bss  (p_offset ≡ p_vaddr mod p_align)
+    .word 1, 6
+    .quad 0, 0, 0, 0, 0
+    .quad 0x10000
+phdr_stack:                                 // PT_GNU_STACK, RW (non-executable stack)
+    .word 0x6474e551, 6
+    .quad 0, 0, 0, 0, 0
+    .quad 16
+```
+
+Stage-2+ ELF additions: `PT_GNU_PROPERTY` (`0x6474e553`) with `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (`0xC0000000`; bit 0 BTI, bit 1 PAC), `PT_TLS` for `$routine` thread-locals (TLS descriptors `R_AARCH64_TLSDESC`), `PT_GNU_EH_FRAME` for `.eh_frame_hdr`, `PT_DYNAMIC` for PIE/shared objects. Relocation types the Stage-1+ linker resolves or emits:
+
+| Type | Value | Meaning | Where used |
+| :--- | :-: | :--- | :--- |
+| `R_AARCH64_ABS64` | 257 | `S + A` (64-bit data) | static data, vtables |
+| `R_AARCH64_LD_PREL_LO19` | 273 | literal pool `ldr` | constant islands |
+| `R_AARCH64_ADR_PREL_LO21` | 274 | `adr` | short address forms |
+| `R_AARCH64_ADR_PREL_PG_HI21` | 275 | `adrp` page delta | `adrp`+`add`/`ldr` pairs |
+| `R_AARCH64_ADD_ABS_LO12_NC` | 277 | low 12 bits for `add` | pairs above |
+| `R_AARCH64_LDST64_ABS_LO12_NC` | 286 | low 12 bits for 64-bit `ldr`/`str` (scaled /8) | pairs above |
+| `R_AARCH64_TSTBR14` / `CONDBR19` | 279 / 280 | `tbz` / `b.cond`, `cbz` | local branches |
+| `R_AARCH64_JUMP26` / `CALL26` | 282 / 283 | `b` / `bl` | direct calls, with veneers |
+| `R_AARCH64_COPY`, `GLOB_DAT`, `JUMP_SLOT`, `RELATIVE` | 1024, 1025, 1026, 1027 | dynamic relocations | PIE/shared output |
+| `R_AARCH64_TLS_TPREL64`, `TLSDESC`, `IRELATIVE` | 1030, 1031, 1032 | TLS and ifunc | `$routine` locals, CPU-dispatched `memcpy` |
+
+## 5.2 Mach-O arm64 (`aarch64-apple-darwin`) and the Mandatory Ad-hoc Signature
+
+An arm64 Mach-O that is not code-signed is killed by the kernel (`SIGKILL`, "Code Signature Invalid"). Therefore the Darwin Stage-0 must emit a **valid ad-hoc signature** itself (using `FEAT_SHA256`, present on every Apple-silicon core) and cannot delegate to an external `codesign`:
+
+| Item | Value |
+| :--- | :--- |
+| `mach_header_64` | magic `0xFEEDFACF`, `cputype 0x0100000C`, `cpusubtype 0` (`ARM64_ALL`), `filetype 2` (`MH_EXECUTE`), `flags = MH_NOUNDEFS (0x1) \| MH_DYLDLINK (0x4) \| MH_TWOLEVEL (0x80) \| MH_PIE (0x200000)` |
+| Load commands (minimum) | `LC_SEGMENT_64 __PAGEZERO` (vmsize `0x100000000`, no access), `LC_SEGMENT_64 __TEXT` (R+X, contains header + `__text`), `LC_SEGMENT_64 __DATA` (R+W, if any), `LC_SEGMENT_64 __LINKEDIT`, `LC_DYLD_CHAINED_FIXUPS` (`0x80000034`), `LC_DYLD_EXPORTS_TRIE` (`0x80000033`), `LC_SYMTAB` (`0x2`), `LC_DYSYMTAB` (`0xB`), `LC_LOAD_DYLINKER` (`0xE`, `/usr/lib/dyld`), `LC_UUID` (`0x1B`; **derived from the content hash**, never random, for determinism), `LC_BUILD_VERSION` (`0x32`, platform `1` macOS, minos `11.0`), `LC_MAIN` (`0x80000028`, entry offset), `LC_LOAD_DYLIB` (`0xC`, `libSystem.B.dylib`; required by dyld even for a syscall-only program), `LC_FUNCTION_STARTS` (`0x26`), `LC_CODE_SIGNATURE` (`0x1D`, last load command, points into `__LINKEDIT`) |
+| Page / segment alignment | `0x4000` (16 KiB) for segment `vmaddr`/`fileoff` |
+| Code signature blob | `SuperBlob` magic `0xFADE0CC0` containing one `CodeDirectory` (magic `0xFADE0C02`, `hashType 2` = SHA-256, `hashSize 32`, `pageSize` log2 `12`: one hash per 4 KiB of file up to `codeLimit`, flags `0x2` = adhoc) and optionally an empty requirements blob; all fields **big-endian** |
+| Determinism | no timestamps; `LC_UUID` = first 16 bytes of SHA-256 of `__TEXT`; code directory identifier = fixed `vetra.stage0`; so `Stage 2 == Stage 3` holds for the Mach-O flavour as well |
+| Fallback | `VETRA_DARWIN_LIBSYSTEM=1` builds import `_write`, `_mmap`, ... through `LC_DYLD_CHAINED_FIXUPS` (`dyld_chained_fixups_header`, `DYLD_CHAINED_PTR_64`, `imports_format 1`) instead of raw `svc #0x80` |
+
+## 5.3 PE32+ ARM64 (Stage-2+ cross target)
+
+`IMAGE_FILE_MACHINE_ARM64` = `0xAA64`; 4 KiB sections; the stack-argument/unwind data model is `.pdata` (`RUNTIME_FUNCTION { BeginAddress, UnwindData }`) with ARM64 packed unwind (`Flag = 1/2`, `FunctionLength`, `RegF`, `RegI`, `H`, `CR`, `FrameSize`) or `.xdata` for complex prologues. `X18` is the TEB pointer; `X29` frame chain is mandatory for ETW stack walking. No Stage-0 exists for this target (a Windows-ARM64 `vetrac` is cross-built by an already-bootstrapped Stage-2).
+
+## 5.4 DWARF and Unwind Contract
+
+DWARF register numbers on AArch64: `X0..X30 = 0..30`, `SP = 31`, `PC = 32`, `ELR_mode = 33`, `RA_SIGN_STATE = 34`, `P0..P15 = 48..63`, `V0..V31 = 64..95`, `Z0..Z31 = 96..127`. At function entry `CFA = SP + 0` and the return address is in `X30` (register 30). `vetrac` emits `.eh_frame` with CIE augmentation `"zR"`, code alignment factor 4, data alignment factor -8, return-address column 30, and per-function FDEs. The canonical prologue `stp x29, x30, [sp, #-16]!; mov x29, sp` yields this CFI program:
+
+| Location after | CFI instruction |
+| :--- | :--- |
+| `stp x29, x30, [sp, #-16]!` | `DW_CFA_def_cfa_offset 16`, `DW_CFA_offset x29 at cfa-16`, `DW_CFA_offset x30 at cfa-8` |
+| `mov x29, sp` | `DW_CFA_def_cfa_register x29` |
+| epilogue `ldp x29, x30, [sp], #16` | `DW_CFA_restore x29`, `DW_CFA_restore x30`, `DW_CFA_def_cfa sp, 0` |
+| `paciasp` (PAC enabled) | `DW_CFA_AARCH64_negate_ra_state` (`0x2D`): the return address in `X30` is signed until the matching `autiasp` |
+
+Darwin uses compact unwind (`__TEXT,__unwind_info`, encoding `UNWIND_ARM64_MODE_FRAME = 0x04000000` for the canonical frame) with `.eh_frame` fallback for non-standard frames; Windows uses `.pdata`/`.xdata` (Section 5.3). Exception propagation is a Stage-2+ feature of `$std::exceptions` (zero-cost unwinding) and uses the Itanium C++ ABI personality model on ELF/Darwin.
+
+## 5.5 Instruction/Data Cache Coherency (JIT and `$vmem` code tier)
+
+AArch64 instruction and data caches are not coherent for self-written code; any code produced at run time (interpreter tier-up in `engines/interpreter`, the Stage-2 `vetra run` JIT, `$std::translational` stubs) must publish it with the sequence below (the equivalent of `__clear_cache`), using the line sizes in `CTR_EL0` (`DminLine = bits[19:16]`, `IminLine = bits[3:0]`, both log2 of words; `IDC = bit 28`, `DIC = bit 29` allow skipping the clean/invalidate when set):
+
+```gas
+// x0 = start, x1 = end (exclusive). SYNC-GATE (code-publication fence); clobbers x2-x5.
+vetra_clear_icache:
+    mrs   x2, ctr_el0
+    ubfx  x3, x2, #16, #4              // DminLine (log2 words)
+    mov   x4, #4
+    lsl   x3, x4, x3                   // data cache line bytes
+    tbnz  x2, #28, 2f                  // IDC=1: no D-cache clean needed to the point of unification
+    sub   x5, x3, #1
+    bic   x5, x0, x5
+1:  dc    cvau, x5                     // clean data line to PoU
+    add   x5, x5, x3
+    cmp   x5, x1
+    b.lo  1b
+2:  dsb   ish
+    tbnz  x2, #29, 4f                  // DIC=1: no I-cache invalidate needed
+    and   x3, x2, #0xF
+    lsl   x3, x4, x3                   // instruction cache line bytes
+    sub   x5, x3, #1
+    bic   x5, x0, x5
+3:  ic    ivau, x5                     // invalidate instruction line to PoU
+    add   x5, x5, x3
+    cmp   x5, x1
+    b.lo  3b
+    dsb   ish
+4:  isb                                // flush the local pipeline
+    ret
+```
+
+On Darwin, write the code while `pthread_jit_write_protect_np(0)` is active on a `MAP_JIT` page, then `(1)`, then run the sequence above (or `sys_icache_invalidate`). On Linux with `PROT_EXEC` pages, `mprotect(PROT_READ|PROT_EXEC)` after the write is the W^X-friendly form.
+
+---
+
+# 6. `$Aarch64BootstrapFSM` (`$stmac`)
 
 ```vetra
 $struct: $state_arm_seed_init { $var: base_asm_assembled: bool; $var: mmap_arena_size: uint64; }
@@ -218,36 +972,73 @@ $stmac: $Aarch64BootstrapFSM {
         $state_arm_ring0_ready -> $state_arm_stage2_active,
         $state_arm_seed_init -> $state_arm_boot_failure,
         $state_arm_stage1_lex -> $state_arm_boot_failure,
-        $state_arm_vir_codegen -> $state_arm_boot_failure
+        $state_arm_vir_codegen -> $state_arm_boot_failure,
+        $state_arm_ring0_ready -> $state_arm_boot_failure
     ];
 }
 ```
 
+State semantics (the `ldaxp_stlxp_verified` flag records that the self-test of **both** the sequence-ring protocol of Section 3.2 and the tagged-pair list of Section 3.3 passed on this core; `sme_configured` is true only when `AT_HWCAP2` bit 23 is set and `SVL` was read):
+
+| State | Entry condition | Failure edge condition → `ERR_BOOT_*` tag |
+| :--- | :--- | :--- |
+| `$state_arm_seed_init` | `stage0_aarch64.s` assembled; 16 MiB arena mapped | `mmap` error window → `ERR_BOOT_002`; host not `aarch64-*-{linux,darwin}` → `ERR_BOOT_006` |
+| `$state_arm_stage1_lex` | source buffer read (≤ 4 MiB) | source > 4 MiB → `ERR_BOOT_002` |
+| `$state_arm_vir_codegen` | codegen bytes emitted, all fixups resolved | any `FIX_*` out of range → `ERR_BOOT_004` |
+| `$state_arm_ring0_ready` | ring + tagged-list self tests pass | self-test mismatch → `ERR_BOOT_010` |
+| `$state_arm_stage2_active` | `sha256(stage2_vetrac)` computed | digest mismatch with Stage 3 → `ERR_BOOT_012`; cross-arch → `ERR_BOOT_014` |
+
 ---
 
-# 6. REFERENCE SUPPLEMENT: AAPCS64 ABI CONTRACTS, MEMORY ORDERING, EDGE CASES & VERIFICATION
+# 7. `$vmem` TIER MAPPING ON AARCH64
 
-## 1. AAPCS64 Register, Alignment & Memory-Ordering Contract
+`$vmem` has six canonical tiers (`$tier0_cache` … `$tier5_storage`; alias table in [`../conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) Section 3.3). AArch64 mechanisms backing each:
+
+| Tier | AArch64 mechanism | Instructions / registers |
+| :--- | :--- | :--- |
+| `$tier0_cache` | L1/L2/SLC residency control | `prfm pldl1keep/pldl1strm/pldl2keep/pstl1keep, [x]`, `dc zva` zeroing (`DCZID_EL0.BS` gives block size: `4 << BS` bytes; `DZP` bit 4 = prohibited), `dc cvac/cvap/civac` clean/invalidate by VA, non-temporal pairs `ldnp`/`stnp` |
+| `$tier1_vram` | device-local GPU memory | mapped as `Device-nGnRE`/write-combining through the GPU driver BAR; `dsb st` before doorbell writes |
+| `$tier2_dram` | normal Inner/Outer-Shareable Write-Back memory | `MAIR_EL1` attribute `0xFF` (WB, RA/WA); 16 KiB-granule alignment on Apple |
+| `$tier3_cxl` | CXL.mem via normal memory with higher latency | same attributes as DRAM; `dc cvap` (`FEAT_DPB`) / `dc cvadp` (`FEAT_DPB2`) for persistence |
+| `$tier4_zram` | compressed in-DRAM pages | LZ4/zstd kernels (NEON/SVE2), CRC32C via `crc32c*` |
+| `$tier5_storage` | block/file-backed | `io_uring` (Linux), `dispatch_io` (Darwin); `$sys_mmap` of the file for read paths |
+
+ECC scrubbing (`E8312`/`E8313` family) reads `ESR_EL1`/`ERXSTATUS_EL1` (RAS extension, `FEAT_RAS`) in `$baremetal` and the kernel's EDAC/`MCE`-equivalent notification in hosted mode; uncorrectable errors raise the `SYNC-GATE` ECC trap.
+
+---
+
+# 8. REFERENCE SUPPLEMENT: AAPCS64 ABI CONTRACTS, MEMORY ORDERING, EDGE CASES, VERIFICATION & PARITY
+
+## 8.1 AAPCS64 Register, Alignment & Memory-Ordering Contract
 
 | Property | Specification |
 | :--- | :--- |
-| Calling convention | `X0..X7` integer/pointer args, `V0..V7` float/vector args, `X8` indirect struct return, `X19..X28` callee-saved, `X29` FP, `X30` LR |
+| Calling convention | `X0..X7` integer/pointer args, `V0..V7` float/vector args, `X8` indirect struct return, `X19..X28` callee-saved, `X29` FP, `X30` LR; details in Section 1.2 |
 | Stack alignment | `SP` MUST remain 16-byte aligned at all `BL`/`BLR` and load/store boundaries (`E_ABI_MISALIGN`) |
-| Memory ordering | Weakly ordered: Ring-0 `__pipeline__` uses `LDAXP`/`STLXP` load-acquire/store-release; explicit `DMB ISH` / `DMB ISHLD` / `DMB ISHST` + `ISB` |
-| Feature probing | Runtime `MIDR_EL1` / `ID_AA64ISAR0_EL1` / `ID_AA64PFR0_EL1` (or `getauxval(AT_HWCAP2)`) gates NEON, SVE2, and SME `SMSTART SM` |
-| Binary formats | ELF64 (`aarch64-unknown-linux-gnu`), Mach-O (`aarch64-apple-darwin`, `X18` platform-reserved) |
+| Memory ordering | Weakly ordered: Ring-0 `__pipeline__` uses per-slot `ldar`/`stlr` publish with a 64-bit `casal` (or `ldxr`/`stxr`) claim (Section 3); `ldaxp`/`stlxp`/`casp` for 128-bit tagged heads; explicit `DMB ISH` / `DMB ISHLD` / `DMB ISHST` + `ISB` |
+| Feature probing | `getauxval(AT_HWCAP/AT_HWCAP2)` (Linux), `sysctlbyname("hw.optional.arm.FEAT_*")` (Darwin); `MIDR_EL1`/`ID_AA64*_EL1` only via the kernel's `HWCAP_CPUID` emulation at EL0 or directly at EL1 |
+| Binary formats | ELF64 (`aarch64-unknown-linux-gnu`), Mach-O (`aarch64-apple-darwin`, `X18` platform-reserved, ad-hoc signature required); PE32+ (`aarch64-pc-windows-msvc`, Stage-2+ cross only) |
+| Endianness | little-endian only (`SCTLR_EL1.E0E = 0`); big-endian A64 (`aarch64_be`) is N-A |
+| Atomic alignment | naturally aligned; 16-byte pairs 16-byte aligned; `FEAT_LSE2` relaxes alignment inside a 16-byte granule only |
 
-## 2. Edge Cases & Failure Modes
+## 8.2 Edge Cases & Failure Modes
 
-1. **`X18` reservation on Apple Silicon**: `vetrac` MUST never allocate `X18` on `aarch64-apple-darwin` or Windows-on-ARM64; violating this corrupts TLS/kernel state.
-2. **SME `SMSTART SM` register clobbering**: Entering Streaming SVE mode zeros `Z0..Z31`, `P0..P15`, and `ZA`; caller-saved vector state MUST be spilled before `smstart sm`.
-3. **Cache-line `LDAXP`/`STLXP` livelock**: Contended `__pipeline__` enqueues cap retry loops with `YIELD` backoff before escalating to `$state_arm_boot_failure`.
-4. **Missing SVE2/SME silicon**: Stage-2 probes `HWCAP2_SVE2`/`HWCAP2_SME` and falls back to 128-bit NEON (`ASIMD`) transparently.
+1. **`X18` reservation on Apple Silicon and Windows**: `vetrac` MUST never allocate `X18` on `aarch64-apple-darwin` or Windows-on-ARM64; violating this corrupts TLS/kernel state. On Linux it is also left unallocated in Stage-0/1 (only the shadow-call-stack option claims it).
+2. **SME `SMSTART SM` register clobbering**: changing `PSTATE.SM` zeroes `Z0..Z31`, `P0..P15`, `FFR` (and with them `V0..V31`, hence `D8..D15`); enabling `ZA` zeroes `ZA`. Caller-saved vector state MUST be spilled before `smstart`/`smstop` and callee-saved `D8..D15` restored after (Section 4.5 shows the pattern).
+3. **Cache-line `LDXR`/`STXR` livelock**: contended `__pipeline__` claims retry with the `yield` hint; the `casal` path (LSE) is preferred because it has no reservation granule that unrelated stores to the same line can break. After the bounded retry budget the enqueue reports *full* instead of spinning forever (`$state_arm_boot_failure` only if the head record's deadline expires).
+4. **Missing SVE2/SME silicon**: Stage-2 probes `HWCAP2_SVE2`/`HWCAP2_SME` and falls back to 128-bit NEON (`ASIMD`) transparently (`select_arm64_matmul_isa`).
+5. **Exclusive-monitor loss on exception return / context switch**: `stxr` fails spuriously; every `ldxr` loop MUST tolerate that and retry (all loops above do). Never place a load/store/`dmb` between `ldxr` and `stxr` in a loop that must be guaranteed to make progress beyond the architecture's constrained-LL/SC window (≤ 128 bytes of straight-line code, no memory accesses).
+6. **Unaligned 128-bit pair access**: `ldaxp`/`stlxp`/`casp` fault if the address is not 16-byte aligned; the ring descriptor allocator guarantees alignment, and the Stage-1 verifier rejects a `$struct` containing a tagged pair at a non-16-aligned offset.
+7. **Page-size assumptions**: 4 KiB (x86/most Linux), 16 KiB (Apple, some Linux), 64 KiB (RHEL aarch64). ELF `p_align = 0x10000`, Mach-O `0x4000`; `$vmem` slabs align to `max(AT_PAGESZ, 16 KiB)`.
+8. **Immediate range failures**: `ldr` scaled offset > 32760, `stp` offset outside −512..504 (multiple of 8), `add`/`sub` immediate > 4095 (use shifted form or `movz`/`movk` into `X16`), logical immediates must be bitmask-encodable (the emitter falls back to `movz`/`movk` + register form).
+9. **Division semantics**: `sdiv`/`udiv` by zero yields `0` (no trap) and `INT64_MIN / -1` yields `INT64_MIN`; Vetra's checked integer division inserts an explicit `cbz` guard to raise the language-level error.
+10. **Darwin W^X**: `mmap(PROT_WRITE|PROT_EXEC)` without `MAP_JIT` fails with `EPERM` on hardened binaries; Stage-0 never needs it (Section 2.1).
+11. **Mach-O signature invalidation**: any byte change after signing (e.g. patching `LC_UUID` last) invalidates the code directory; the emitter writes headers first, hashes last.
 
-## 3. Pure-Vetra Target Feature Gate Example
+## 8.3 Pure-Vetra Target Feature Gate Example
 
 ```vetra
-$fn:"select_arm64_matmul_isa"(uint64 hwcap2) -> str {
+$fn:"select_arm64_matmul_isa_from_hwcap2"(uint64 hwcap2) -> str {
     if ((hwcap2 & 0x0080_0000) != 0) {
         $ret "sme_bfmopa";
     }
@@ -256,23 +1047,63 @@ $fn:"select_arm64_matmul_isa"(uint64 hwcap2) -> str {
     }
     $ret "neon_asimd";
 }
+
+$test: "isa_gate_prefers_sme_then_sve2_then_neon" {
+    assert_eq(select_arm64_matmul_isa_from_hwcap2(0x0080_0002), "sme_bfmopa");
+    assert_eq(select_arm64_matmul_isa_from_hwcap2(0x0000_0002), "sve2");
+    assert_eq(select_arm64_matmul_isa_from_hwcap2(0x0), "neon_asimd");
+}
 ```
 
-## 4. Performance, Platform & Test Guidance
+## 8.4 Performance, Platform & Test Guidance
 
-- **Performance notes**: Align Ring-0 `__pipeline__` slots to 64 bytes (`stp q0..q3`) and use `DC ZVA` for zero-initializing large `$vmem` slabs.
-- **Test & verification**: Verify Stage-0 `stage0_aarch64.s` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`), and test SME/SVE2 under QEMU user-mode (`qemu-aarch64 -cpu max`).
+- **Performance notes**: Align Ring-0 `__pipeline__` slots to 64 bytes (one cache line; Apple performance cores have **128-byte** lines, so the descriptor groups use 128-byte separation when `CTR_EL0`/`hw.cachelinesize` reports 128) and use `DC ZVA` for zero-initialising large `$vmem` slabs (block size from `DCZID_EL0`). Prefer `casal` over `ldxr`/`stxr` under contention; prefer `ldp`/`stp` of `Q` registers for 32/64-byte record copies; keep loop-carried NEON accumulators in registers (`V16..V31` are caller-saved and free for kernels).
+- **Test & verification** (Section 8.5 lists the oracle matrix): Verify Stage-0 `stage0_aarch64.s` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`), and test SME/SVE2 under QEMU user-mode (`qemu-aarch64 -cpu max,sve512=on,sme=on`; QEMU implements SVE2 and SME with configurable vector lengths) and on real hardware (Neoverse N2/V2, Graviton3/4, Apple M4).
 
-## 4.1 Hyper-Async vs. Minimal AArch64 Synchronous Gates
+## 8.5 Verification Matrix and Encoding Oracles
+
+| Check | Method | Pass criterion |
+| :--- | :--- | :--- |
+| Every constant in Section 2.3 | assemble the mnemonic with an independent assembler and compare the 32-bit word | byte-identical |
+| `emit_*` primitives | Stage-0 emits a golden function; disassemble with an independent `objdump` | mnemonic stream equals the expected listing |
+| Branch fixups | boundary tests at `±(2^25−1)`, `±2^18`, `±2^13` words | in-range ok; first out-of-range → `ERR_BOOT_004` |
+| Pipeline ring | 8 producers × 8 consumers × 10^7 records under `taskset`, validated checksums | no loss/duplication; order within a class is FIFO per producer |
+| Tagged list | ABA stress: pop/push the same node 10^7 times from 16 threads | no corruption (generation increments observed) |
+| SHA-256 CE vs scalar | NIST CAVP vectors + 4 GiB random | digests equal |
+| SME kernels | against a scalar reference for `SVL ∈ {128, 256, 512, 2048}` (QEMU) | max relative error ≤ 2^-8 per BF16 input rounding |
+| Bit-identity | `sha256(stage2) == sha256(stage3)` per host OS | equal (`ERR_BOOT_012` otherwise) |
+
+## 8.6 Hyper-Async vs. Minimal AArch64 Synchronous Gates
 
 Only required, necessary, and important Vetra-internal and AArch64 backend-necessary primitives execute synchronously; everything else executes asynchronously via `$intr`, `$intr_cycle`, `$async`, and `$handle[T]`:
 
 | Execution Mode | AArch64 Operations |
 | :--- | :--- |
-| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | `SVC #0x2A` / `EL1` trap entry & top-half ISR ack (`<50ns`), `LDAXP`/`STLXP` Ring-0 `__pipeline__` slot commit, `DSB SY` / `DMB ISH` / `ISB` memory & MMIO barriers, `TLBI` shootdown commit, and catastrophic `$boot_hot_ckpt_zone` (`E8314`) flush |
-| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Bottom-half `$intr` deferral, PB-FCFE worker scheduling, SVE2/SME batch dispatch, `$vmem` DMA tier migrations, `$spec_predict` pre-arming, and all userland/stdlib I/O |
+| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | `SVC #0x2A` / `EL1` trap entry & top-half ISR ack (`<50ns`, `ICC_IAR1_EL1`/`ICC_EOIR1_EL1`), `casal`/`LDXR`/`STXR`/`LDAXP`/`STLXP` Ring-0 `__pipeline__` slot commit, `DSB SY` / `DMB ISH` / `ISB` memory & MMIO barriers, `TLBI` shootdown commit, instruction-cache publication (Section 5.5), constant-time key zeroisation, and catastrophic `$boot_hot_ckpt_zone` (`E8314`) flush |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Bottom-half `$intr` deferral, PB-FCFE worker scheduling, NEON/SVE2/SME batch dispatch (`$handle[T]`), `$vmem` DMA tier migrations, `$spec_predict` pre-arming, SHA-256/CRC32C bulk hashing, and all userland/stdlib I/O |
 
-## 5. Cross-Links
-[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+Per-operation classification used throughout this document:
 
+| Operation | Class | Completion / blocking behaviour |
+| :--- | :--- | :--- |
+| `$sys_read/write/open/close/mmap/exit` (Stage-0/1) | seed-synchronous | single-threaded by design; replaced by `io_uring` (`ASYNC`) in Stage-2+ `$std::fs` |
+| `ring0_pipeline_enqueue/dequeue` | `SYNC-GATE` | bounded, wait-free for the claimant after a successful CAS; returns *full*/*empty* instead of blocking |
+| tagged wait-list push/pop | `SYNC-GATE` | lock-free; `casp`/`ldaxp` loop |
+| `tile_matmul_sme_bf16`, `sve_saxpy_f32`, `neon_gemm_4x4_f32` | `ASYNC` (via the Vetra API) | leaf kernels; the enclosing task completes via `$intr_cycle` |
+| `vetra_clear_icache` | `SYNC-GATE` | code-publication fence |
+| `SMSTART`/`SMSTOP` | part of the enclosing kernel | not separately observable |
 
+## 8.7 Toolchain-Construct Migration Table (what an existing AArch64 project uses → Vetra)
+
+| C / C++ / Rust / Java / Python construct | Vetra equivalent |
+| :--- | :--- |
+| GNU `as` directives (`.global`, `.align`, `.quad`, `.macro`) in a hand-written seed | the same directives in `stage0_aarch64.s` only; no assembly outside `docs/vetra/` and the seed |
+| C inline asm (`asm volatile`), Rust `core::arch::asm!`, `core::arch::aarch64::*` intrinsics, C `<arm_neon.h>`/`<arm_sve.h>`/`<arm_sme.h>` | `$std::simd` types (`f32x4`, scalable vector types pending R2-G1-10/11) lowered by `vetrac` to the instructions in Section 4; no user-visible inline assembly |
+| `__builtin_cpu_supports`, `getauxval`, Rust `is_aarch64_feature_detected!` | `$std::compiler::target_has("sve2")` (const-evaluable, PENDING R2-A1-14) and the runtime `decode_aarch64_caps` above |
+| `__clear_cache`, Java `Unsafe`/Panama code-cache flush, CPython JIT `ffi` | `vetra_clear_icache` (Section 5.5) invoked by the JIT tier |
+| `libatomic` / `std::atomic` / `AtomicU64` / `VarHandle` | `$atomic[T]` lowered to `ldar`/`stlr`/`casal`/`ldadd*` or `ldxr`/`stxr` loops |
+| `crt0.o` / `_start` from glibc | `_start` in Section 2.1: no libc |
+| `ld -z notext -pie`, `lld` | Stage-1+ built-in deterministic linker emitting ELF/Mach-O/PE (see [`../engines/compilation-engine.md`](../engines/compilation-engine.md)) |
+
+## 8.8 Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) · [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) · [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md) · [`../engines/execution-engine.md`](../engines/execution-engine.md) · [`../engines/memory-safety.md`](../engines/memory-safety.md) · [`../conventions/containers-and-constants.md`](../conventions/containers-and-constants.md)
