@@ -5,13 +5,29 @@
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE**: For the unified, exhaustive catalog of **all** constants (`$const`, `$static`, `$enum`, `$comptime`/`$eval`, `bool`/`$bool`, literals, numeric bounds, `$vmem`/ISA/compiler/diagnostic constants) and **all** language/stdlib containers, see `containers-and-constants.md`.
 
+## Table of Contents
+1. Mathematical constants & complex notations (1.1 pi/e, 1.2 complex, 1.3 constant parity table, 1.4 imaginary-unit lexing & complex operators)
+2. Cumulative & advanced mathematical operators (2.1 table, 2.2 `+++`/`---`, 2.3 LCM/GCF, 2.4 division/remainder/exponent, 2.5 overflow policies, 2.6 prefix-scan semantics)
+3. Multi-scale comparison operators (3.1 equality, 3.2 magnitude, 3.3 approximate equality / chaining / cross-language)
+4. Bitwise & in-buffer shift/rotate operators (4.1 primitives, 4.2 matrix, 4.3 shift rules / bit library map / buffer operators)
+5. Multi-level assignment & pointer/reference operators (5.1, 5.2, 5.3 evaluation rules & binding safety)
+6. State machine transitions
+7. Routine, channel & pipeline operators (with execution classes)
+8. The `$@` decorator operator
+9. Comments, docstrings, optional semicolon, EOL rules (9.1-9.3)
+10. Standard I/O, `printf`/`scanf`, `print`/`input` (10.1-10.3, 10.4 execution class, errors, migration)
+11. Tensor, matrix & Einstein operators (11.1 shapes, diagnostics, overload map)
+12. First-class algebraic containers & polynomial conventions
+13. `!==`, ranges, `<=>`, compound-assignment matrix
+14. Operator precedence, cross-language inventory, edge cases (14.1-14.4)
+
 ---
 
 # 1. MATHEMATICAL CONSTANTS & COMPLEX NOTATIONS
 
 Vetra provides built-in arbitrary-precision mathematical constants and native complex number representations.
 
-## 1. Universal Mathematical Constants (pi, e)
+## 1.1 Universal Mathematical Constants (pi, e)
 - `pi`: Represents Archimedes' constant $\pi$ with precision automatically scaling to match the destination scalar width (`float32` up to `float16k`):
   $$\pi = 3.14159265358979323846...$$
 - `e`: Represents Euler's number $e$ with precision automatically scaling up to `float16k`:
@@ -22,7 +38,7 @@ float64 circle_area = pi * (radius ** 2);
 float64 decay_factor = e ** (-lambda * time);
 ```
 
-## 2. Complex Number Notations (i or j)
+## 1.2 Complex Number Notations (i or j)
 - `i` or `j`: Identifies the imaginary unit ($\sqrt{-1}$) for complex arithmetic. Both symbols are interchangeably supported:
 - Forms complex scalar types (`cmplx-int8` through `cmplx-float128`):
 
@@ -35,13 +51,114 @@ cmplx-float32 wave_function = 1.0 - 0.707i;
 cmplx-float64 combined = impedance * wave_function;
 ```
 
+## 1.3 Constant Parity Table (C / C++ / Java / Python / Rust -> Vetra)
+
+The canonical constant list lives in [`containers-and-constants.md`](containers-and-constants.md) Section 3.1 and in `$std::math` ([`std-math-library.md`](../std/math/std-math-library.md)). This table maps every named mathematical constant of the upstream languages to its Vetra spelling so migrated code has exactly one target. Values are exact to the width of the destination type; a literal such as `pi` is not a `float64` that is later widened, it is re-evaluated at the destination width (`float16` .. `float16k`).
+
+| Quantity | C23 `<math.h>` | C++23 `<numbers>` | Java | Python `math` | Rust `consts` | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| pi | `M_PI` | `pi_v<T>` | `Math.PI` | `pi` | `PI` | `pi` / `$std::math::PI` |
+| 2 pi | `2*M_PI` | `2*pi_v<T>` | `2*Math.PI` | `tau` | `TAU` | `tau` / `$std::math::TAU` |
+| pi / 2, pi / 4 | `M_PI_2`, `M_PI_4` | - | - | - | `FRAC_PI_2`, `FRAC_PI_4` | `$std::math::PI_2`, `$std::math::PI_4` |
+| 1 / pi, 2 / pi | `M_1_PI`, `M_2_PI` | `inv_pi_v<T>` | - | - | `FRAC_1_PI`, `FRAC_2_PI` | `1.0 / pi`, `2.0 / pi` (folded at compile time) |
+| e | `M_E` | `e_v<T>` | `Math.E` | `e` | `E` | `e` / `$std::math::E` |
+| ln 2, ln 10 | `M_LN2`, `M_LN10` | `ln2_v<T>`, `ln10_v<T>` | - | - | `LN_2`, `LN_10` | `$std::math::LN_2`, `$std::math::LN_10` |
+| log2 e, log10 e | `M_LOG2E`, `M_LOG10E` | `log2e_v<T>`, `log10e_v<T>` | - | - | `LOG2_E`, `LOG10_E` | `1.0 / $std::math::LN_2`, `1.0 / $std::math::LN_10` (folded) |
+| sqrt 2, 1 / sqrt 2 | `M_SQRT2`, `M_SQRT1_2` | `sqrt2_v<T>` | - | - | `SQRT_2`, `FRAC_1_SQRT_2` | `$std::math::SQRT_2`, `1.0 / $std::math::SQRT_2` |
+| golden ratio | - | `phi_v<T>` | - | - | (unstable `PHI`) | `phi` |
+| Euler-Mascheroni gamma | - | `egamma_v<T>` | - | - | `EGAMMA` (unstable) | `$std::advmath::EULER_GAMMA` (see [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md)) |
+| +Inf, -Inf | `INFINITY` | `numeric_limits<T>::infinity()` | `Double.POSITIVE_INFINITY` | `inf` | `f64::INFINITY` | `inf`, `-inf` |
+| quiet NaN | `NAN` | `quiet_NaN()` | `Double.NaN` | `nan` | `f64::NAN` | `nan` |
+| machine epsilon | `DBL_EPSILON` | `epsilon()` | `Math.ulp(1.0)` | `sys.float_info.epsilon` | `f64::EPSILON` | `$std::math::EPSILON` (`f64`), `$std::math::EPSILON_F32` |
+| smallest normal | `DBL_MIN` | `min()` | `Double.MIN_NORMAL` | `sys.float_info.min` | `f64::MIN_POSITIVE` | `$std::math::MIN_POSITIVE` |
+| largest finite | `DBL_MAX` | `max()` | `Double.MAX_VALUE` | `sys.float_info.max` | `f64::MAX` | `$std::math::MAX` |
+| imaginary unit | `I` (`<complex.h>`) | `1i` (`complex_literals`) | - | `1j` | `Complex::i()` (`num-complex`) | `i` / `j` (see 1.4) |
+
+Rules:
+1. **Width-scaled evaluation**: `pi`, `tau`, `e`, `phi` are *constant expressions with an open width*. In `float32 a <- pi;` the compiler evaluates pi to 24 mantissa bits with round-to-nearest-even; in `float256 b <- pi;` it uses the 256-bit constant table. An untyped context (`$var: x <- pi;`) takes the default `float64`.
+2. **Derived constants are folded**: `1.0 / pi`, `pi / 2.0`, `-lambda * time` inside a `$const` or `$comptime` context are exact at the destination width (a single rounding of the correctly evaluated expression, not a chain of rounded operations). Outside `$comptime` the expression follows normal runtime evaluation order.
+3. **Integer-valued constants never narrow silently**: `$const: int32 N <- 70000;` assigned to `int16` is rejected with `E1000`-range (see [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Section "Type Conversion & Promotion Rules").
+4. **`inf`/`nan` are literals, not identifiers that can be shadowed in `$comptime`**: a user binding named `inf` or `nan` in a nested scope shadows the literal exactly like any other identifier and triggers the shadowing warning `WARN_MOD_403`; `$std::math::INFINITY` / `$std::math::NAN` stay available as qualified names.
+
+```vetra
+$import: $std::math::{EPSILON, SQRT_2, LN_2};
+
+$fn:"half_life_decay"(float64 n0, float64 t, float64 half_life) -> float64 {
+    '''Exponential decay N(t) = N0 * e^(-ln2 * t / T). Pure, non-blocking arithmetic.'''
+    $ret n0 * e ** (-LN_2 * t / half_life);
+}
+
+$fn:"ulp_budget"(float64 a, float64 b) -> bool {
+    # one-ulp scaled comparison with the machine epsilon constant
+    $ret (a - b) <= EPSILON * (a >= b ? a : b);
+}
+
+$test: "constants_width_scaling" {
+    $var: float32 p32 <- pi;
+    $var: float64 p64 <- pi;
+    $std::testing::assert_true((p32 as float64) !== p64);            # different widths, different bits
+    $std::testing::assert_true(half_life_decay(8.0, 3.0, 3.0) == 4.0); # '==' is tolerance based (see 3.3)
+    $std::testing::assert_true(SQRT_2 * SQRT_2 == 2.0);
+}
+```
+
+## 1.4 Imaginary-Unit Lexing Rules & Complex Operator Semantics
+
+### a. Lexing: suffix form versus bare identifier
+| Source | Lexes as | Rule |
+| :--- | :--- | :--- |
+| `10.5j`, `0.707i`, `3i`, `1e-3j` | imaginary literal | A numeric literal immediately followed by `i` or `j` (no whitespace, not followed by an identifier character) is **always** an imaginary literal; `i` and `j` are interchangeable. |
+| `0x10i` | lexical error `E0001`-range | Hex/binary/octal integer literals do not accept the imaginary suffix; write `16 * 1i` or `16.0i`. |
+| `50.0 + 10.5j` | `cmplx-float64` expression | Real plus imaginary literal builds a Cartesian value at the widest operand type. |
+| `c'4.0+3.0j'` | quoted complex literal | Parsed at compile time; both components must fit the target component type. |
+| bare `i` / `j` | the imaginary unit **only if no binding named `i`/`j` is visible** | Any visible local, parameter, loop variable or import named `i`/`j` wins; the shadow emits `WARN_MOD_403`. In generic loops always name counters explicitly (`idx`, `k`) or use the suffix form `1i`. |
+
+> **PENDING CONVENTION (R2-A4-01)**: the interaction of the global imaginary-unit identifiers `i` / `j` with ordinary variables named `i` / `j` (extremely common loop counters, used by examples in this very file) is not specified in `containers-and-constants.md`. Proposed form above: suffix literal is unconditional; bare `i`/`j` resolve lexically with ordinary shadowing. See `gaps/A4.md`.
+
+### b. Operator and accessor semantics
+| Operation | Vetra | Definition | C `<complex.h>` | C++ `std::complex` | Python `cmath` | Rust `num-complex` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Real / imaginary part | `z.re`, `z.im` | components | `creal`, `cimag` | `real()`, `imag()` | `z.real`, `z.imag` | `z.re`, `z.im` |
+| Magnitude | `z.mag()` | `hypot(re, im)` without intermediate overflow | `cabs` | `abs` | `abs(z)` | `norm()` |
+| Squared magnitude | `z.mag2()` | `re*re + im*im` (no sqrt) | - | `norm` | - | `norm_sqr()` |
+| Argument (phase) | `z.arg()` | `atan2(im, re)` in `(-pi, pi]` | `carg` | `arg` | `phase` | `arg()` |
+| Conjugate | `z.conj()` | `(re, -im)` | `conj` | `conj` | `z.conjugate()` | `conj()` |
+| Product | `z1 * z2` | `(a c - b d) + (a d + b c) i` | `*` | `*` | `*` | `*` |
+| Quotient | `z1 / z2` | Smith's algorithm (scaled, avoids overflow/underflow) | `/` (Annex G) | `/` | `/` | `/` |
+| Power | `z ** w` | `exp(w * log z)`; integer exponent by repeated squaring | `cpow` | `pow` | `z ** w` | `powc`, `powi` |
+| Equality | `z1 == z2` / `===` | component-wise `==` (tolerance) / bitwise | `==` exact | `==` exact | `==` exact | `==` exact |
+
+Rules and edge cases:
+1. **Component type = widest operand**: `cmplx-float32 * float64` yields `cmplx-float64`. Mixed integer-component and float-component arithmetic is a type error unless one side is cast explicitly (`E1000`-range), identical to scalar mixing.
+2. **Division by zero**: for floating components the result follows IEEE 754 per component (`(1+0i)/(0+0i) = (inf, nan)`); for `cmplx-int*` division by `0+0i` traps like integer division.
+3. **Branch cuts**: `log`, `sqrt`, `pow` with complex arguments use the principal branch with the cut along the negative real axis; `-0.0` imaginary parts select the lower side of the cut (C99 Annex G behaviour, preserved).
+4. **Comparison operators**: `<`, `>`, `<=`, `>=` and `<=>` are **not defined** on `cmplx-*` (complex numbers are unordered); they are compile-time `E1000`-range type errors. Use `.mag()` or `.arg()` explicitly. `==`/`===`/`!=`/`!==` are defined.
+5. **Execution class**: all complex arithmetic is pure register/SIMD computation; none of these operators is a gate, they never block, and they do not touch `$vmem` unless the operand lives in a container.
+
+```vetra
+$fn:"rc_lowpass_gain"(float64 r_ohm, float64 c_farad, float64 freq_hz) -> cmplx-float64 {
+    '''H(jw) = 1 / (1 + j w R C): transfer function of a first-order RC low-pass.'''
+    $var: float64 w <- tau * freq_hz;
+    $var: cmplx-float64 denom <- 1.0 + (w * r_ohm * c_farad) * 1j;
+    $ret (1.0 + 0.0j) / denom;
+}
+
+$test: "rc_lowpass_corner" {
+    # at the corner frequency |H| = 1/sqrt(2) and phase = -45 degrees
+    $var: float64 fc <- 1.0 / (tau * 1000.0 * 1.0e-6);
+    $var: cmplx-float64 h <- rc_lowpass_gain(1000.0, 1.0e-6, fc);
+    $std::testing::assert_true(h.mag() == 1.0 / $std::math::SQRT_2);
+    $std::testing::assert_true(h.arg() == -$std::math::PI_4);
+}
+```
+
 ---
 
 # 2. CUMULATIVE & ADVANCED MATHEMATICAL OPERATORS
 
 Vetra extends traditional arithmetic with hardware-accelerated cumulative transforms, integer division, and number-theoretic primitives.
 
-## 1. Arithmetic Operators Reference Table
+## 2.1 Arithmetic Operators Reference Table
 
 | Operator | Mnemonic | Operation | Description |
 | :--- | :--- | :--- | :--- |
@@ -59,7 +176,7 @@ Vetra extends traditional arithmetic with hardware-accelerated cumulative transf
 | `/*` | Greatest Common Factor (GCF) | $\text{gcf}(a, b)$ | Calculates the greatest common factor / GCD of two integers |
 | `%` | Modulus / Remainder | $a \pmod b$ | Remainder of division |
 
-## 2. Cumulative Sum (+++) and Difference (---)
+## 2.2 Cumulative Sum (+++) and Difference (---)
 - `+++`: Computes an unrolled prefix sum in parallel using hardware SIMD vector lanes (AVX-512 / ARM SVE2):
 
 ```vetra
@@ -72,7 +189,7 @@ Arr[int32:4] cum_sum = +++ values;
 Arr[int32:4] cum_diff = --- values;
 ```
 
-## 3. LCM (*/) and GCF (/*) Operators
+## 2.3 LCM (*/) and GCF (/*) Operators
 - Native binary operators for hardware synchronization clock alignment and frequency division:
 
 ```vetra
@@ -83,13 +200,108 @@ int64 sync_period = clock_a */ clock_b; # LCM yields 72
 int64 common_base = clock_a /* clock_b; # GCF yields 12
 ```
 
+## 2.4 Division, Remainder & Exponent Semantics
+
+| Expression | Integer operands | Floating operands | Notes |
+| :--- | :--- | :--- | :--- |
+| `a / b` | Exact only when `b` divides `a`; otherwise the result is the floating quotient (integers are converted to `float64` for `/`, never truncated) | IEEE 754 division | `/` is *never* C-style truncating integer division. Use `//` for integers. |
+| `a // b` | $\lfloor a / b \rfloor$ (toward $-\infty$): `-7 // 2 == -4`, `7 // -2 == -4` | $\lfloor a / b \rfloor$ returned as the same float type (`-7.5 // 2.0 == -4.0`); `x // 0.0` yields `+-inf`/`nan` per IEEE | Python `//`; C/C++/Java/Rust integer `/` truncates toward 0 instead. |
+| `a % b` | Remainder with the sign of the divisor so that `a == (a // b) * b + a % b` | `fmod`-style for operands of equal sign; the floored identity above is preserved | Python `%`; C/C++/Java/Rust `%` take the sign of the dividend (use `fmod`, `rem_trunc`). |
+| `a ** b` | Integer exponent `b >= 0` by square-and-multiply, overflow per profile; `b < 0` is a floating result (`2 ** -2 == 0.25`) | `pow` semantics (IEEE 754-2019 `pow`: `pow(x, +-0) = 1` even for NaN `x`) | `**` is right associative: `2 ** 3 ** 2 == 2 ** 9 == 512`. |
+| `-a ** b` | parses as `(-a) ** b` | same | unary operators sit one precedence level **above** `**` (table in Section 14.1): `-2 ** 2 == 4`, unlike Python and mathematical notation where it is `-4`. Write `-(2 ** 2)` explicitly. A unary operator on the *right* operand (`2 ** -2`) is always valid. See R2-A4-05. |
+| Division by integer zero | traps (`$panic`, hardware `#DE` on x86-64, explicit check on ARM64 `sdiv` which returns 0) | `+-inf` / `nan` | `$overflow_checks` does not disable the divide-by-zero trap. |
+| `INT_MIN // -1`, `INT_MIN % -1` | traps under `$overflow_checks: true`; wraps (`INT_MIN`, `0`) in `$release` | n/a | Use `checked_div` / `wrapping_div` for explicit behaviour. |
+
+> **PENDING CONVENTION (R2-A4-02)**: `operations.md` lists `%` only as "modulus / remainder" and pins the sign rule only for `//`. The floored `%` stated above (sign follows the divisor, consistent with `//`, Python and `$std::math::mod_floor`) is the proposed normative rule; truncated remainder is `rem_trunc` / `fmod`, Euclidean is `rem_euclid`. See `gaps/A4.md`.
+
+Related library forms (all in [`std-math-library.md`](../std/math/std-math-library.md); these are *functions*, not operators): `div_euclid`, `rem_euclid`, `mod_floor`, `fmod`, `divmod`, `isqrt`, `gcd`, `lcm`, `pow_checked`. The operators `*/` and `/*` are the infix forms of `lcm` / `gcf`; both are defined for integers (result sign is non-negative, `0 /* 0 == 0`, `lcm(0, x) == 0`) and, via the polynomial container, for `$poly`.
+
+## 2.5 Overflow, Widening & Explicit-Policy Arithmetic
+
+Plain `+ - * ** ++ -- <&s` follow the active profile: **trap** with `$panic` when `$overflow_checks: true` (the `dev` default), **wrap** two's complement when `false` (`release`). Code that must not depend on the profile uses one of the explicit families below.
+
+| Policy | Spelling | Result | C23 `<stdckdint.h>` / builtins | C++ | Java | Python | Rust |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Trap / wrap per profile | `a + b` | `T` | `+` (UB on signed overflow) | `+` (UB) | `+` (wraps) | unbounded int | `+` (panic in debug) |
+| Checked | `checked_add(a, b)?` | `Result[T, MathError]` (`MathError::RangeOverflow`) | `ckd_add` | `std::add_sat`-family absent; `__builtin_add_overflow` | `Math.addExact` | n/a | `checked_add` |
+| Wrapping | `wrapping_add(a, b)` | `T` | unsigned `+` | unsigned `+` | `+` | `& mask` | `wrapping_add` |
+| Saturating | `saturating_add(a, b)` | `T` clamped to `[T::MIN, T::MAX]` | - | `std::add_sat` (C++26) | - | `min/max` | `saturating_add` |
+| Overflowing | `overflowing_add(a, b)` | `(T, bool)` | `ckd_add` | `__builtin_add_overflow` | - | - | `overflowing_add` |
+| Widening | `widening_mul(a, b)` | `(T_hi, T_lo)` / next wider type | `__int128` multiply | `__int128` | `Math.multiplyHigh` | unbounded | `widening_mul` / `u128` |
+
+Applicable to `sub`, `mul`, `div`, `pow`, `neg`, `shl` as listed in the library. Arithmetic on `int128`..`int8k`/`uint128`..`uint16k` lowers to multi-limb sequences (carry-propagating `adc`/`adcs` chains, or SVE2/AVX-512 wide vectors); these sequences are **constant-time** for a fixed width when the operand type is tagged `$const_time`, regardless of operand values.
+
+Edge cases:
+1. `int4`/`uint4` scalars widen to an 8-bit register for ALU operations and re-narrow on store; overflow checks use the 4-bit range, not the 8-bit register range.
+2. Float operations never trap on overflow by default (IEEE quiet results). Enabling the trap (`intr(0x05)` for `inf`/`nan`) is a per-routine `$fenv` decision documented in [`directives-and-build-profiles.md`](directives-and-build-profiles.md) Section 11.
+3. `++` / `--` on `uint` wrap or trap exactly like `+ 1` / `- 1`; there is no separate increment overflow rule.
+4. Mixed signed/unsigned operands (`int32 + uint32`) are a compile-time `E1000`-range error; convert explicitly with `as` (see [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md)) or `$std::memops::num_cast::{checked_cast, saturating_cast, wrapping_cast}`.
+
+```vetra
+$import: $std::math::{checked_add, checked_mul, saturating_sub, wrapping_add, MathError};
+
+$fn:"packet_offset"(uint32 base, uint32 index, uint32 stride) -> Result[uint32, MathError] {
+    '''Profile-independent offset computation; never wraps silently.'''
+    $var: uint32 scaled <- checked_mul(index, stride)?;
+    $ret checked_add(base, scaled);
+}
+
+$fn:"ring_advance"(uint32 head, uint32 n) -> uint32 {
+    $ret wrapping_add(head, n);          # intentional modular index arithmetic
+}
+
+$fn:"credit_after_debit"(uint32 credit, uint32 debit) -> uint32 {
+    $ret saturating_sub(credit, debit);  # never underflows below 0
+}
+
+$test: "overflow_policies" {
+    $std::testing::assert_eq(packet_offset(0xFFFF_FFF0, 2, 16), Err(MathError::RangeOverflow));
+    $std::testing::assert_eq(ring_advance(0xFFFF_FFFF, 2), 1);
+    $std::testing::assert_eq(credit_after_debit(3, 10), 0);
+}
+```
+
+## 2.6 Prefix-Scan Operators (`+++`, `---`): Exact Semantics
+
+| Property | Rule |
+| :--- | :--- |
+| Form | prefix unary: `+++ xs`, `--- xs`; result is a new container of the same shape and element type |
+| Definition | `+++`: inclusive scan $S_k = \sum_{i \le k} a_i$. `---`: running difference $D_0 = a_0$, $D_k = D_{k-1} - a_k$ (so `--- [10, 20, 30, 40] == [10, -10, -40, -80]`) |
+| Associativity | `+++` is associative for integers (exact, any evaluation order). For floating point the result is **deterministic**: a fixed block-tree reduction (block size = SIMD width, then a sequential carry pass) so the same input yields identical bits on every run and every ISA with the same width class; use `fsum`-based scans from `$std::math` when exactness matters |
+| Complexity | $O(n)$ work, $O(\log n)$ span on SIMD lanes (AVX-512 `vpaddq` shuffle tree / SVE2 `addv` + `cmpeq` carries); GPU scans (`$tier1_vram`) use a decoupled look-back scan |
+| Empty / singleton | `+++ []` is `[]`; a one-element input is returned unchanged |
+| Overflow | per Section 5 (trap/wrap by profile for the plain operator) |
+| Memory | the result container is allocated in the tier of the input (`$tier0_cache` for small `Arr`, else `$tier2_dram`); `+++` never mutates its operand. Exclusive scans and in-place scans use `$std::algorithms::numeric::{inclusive_scan, exclusive_scan}` with an `init` value and an output iterator that may alias the input |
+| Execution class | pure computation, non-blocking. Scanning a container resident in `$tier1_vram` / `$tier5_storage` is `ASYNC` (returns `$handle[Arr[T:N]]`; completion via `$intr_cycle`); scanning `$tier0_cache`/`$tier2_dram` data is synchronous compute inside the calling routine |
+
+| Upstream | Equivalent |
+| :--- | :--- |
+| C++ `std::inclusive_scan` / `partial_sum` | `+++ xs` |
+| C++ `std::exclusive_scan` | `$std::algorithms::numeric::exclusive_scan` |
+| NumPy `np.cumsum` / `np.cumprod` | `+++ xs` / `NDArray::cumprod` ([`std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md)) |
+| Python `itertools.accumulate` | `+++ xs` (sum) / `$std::itertools::accumulate` (custom op) |
+| Rust `Iterator::scan` | the `scan` adaptor of [`std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) (stateful closure); `+++` for plain sums |
+| Java `Arrays.parallelPrefix` | `+++ xs` (parallel by construction) |
+
+```vetra
+$fn:"running_balance"(Arr[int64:8] deltas) -> Arr[int64:8] {
+    $ret +++ deltas;                      # [d0, d0+d1, d0+d1+d2, ...]
+}
+
+$test: "prefix_scan_semantics" {
+    $std::testing::assert_eq(+++ [10, 20, 30, 40], [10, 30, 60, 100]);
+    $std::testing::assert_eq(--- [10, 20, 30, 40], [10, -10, -40, -80]);
+    $std::testing::assert_eq(+++ ([] as Arr[int32:0]), ([] as Arr[int32:0]));
+}
+```
+
 ---
 
 # 3. MULTI-SCALE CONDITIONAL COMPARISON OPERATORS
 
 Vetra provides multi-scale conditional operators designed to distinguish between approximate similarity, bitwise exactness, and magnitude-scaled relationships.
 
-## 1. Equality & Similarity Operators (==, ===)
+## 3.1 Equality & Similarity Operators (==, ===)
 - `==`: **Similar / Approximate Equality**. Compares values within an epsilon tolerance for floating-point and continuous state variables:
   $$|a - b| \le \epsilon$$
 - `===`: **Exact / Bitwise Identity**. Requires strict bitwise equality across all bits:
@@ -102,7 +314,7 @@ bool approx_match = (x == y);        # TRUE (evaluates within epsilon tolerance)
 bool exact_match  = (x === y);       # FALSE (detects floating-point rounding delta)
 ```
 
-## 2. Multi-Scale Magnitude Comparison (>, >>, >>>, <, <<, <<<)
+## 3.2 Multi-Scale Magnitude Comparison (>, >>, >>>, <, <<, <<<)
 
 | Operator | Semantic Name | Threshold / Condition | Use Case |
 | :--- | :--- | :--- | :--- |
@@ -124,19 +336,89 @@ if (instance_drift >>> baseline_threshold){
 }
 ```
 
+## 3.3 Approximate Equality Semantics, Mixed-Type Comparison & Chaining
+
+### a. What `==` means for each operand class
+| Operand class | `a == b` | `a === b` | `a != b` | `a !== b` |
+| :--- | :--- | :--- | :--- | :--- |
+| Integers, `bool`, `char*`, enums | exact value equality (tolerance is meaningless) | exact value **and** type identity | `!(a == b)` | `!(a === b)` |
+| `float16`..`float16k` | `is_close(a, b, rel_tol, abs_tol)` (3.3.b) | all bits equal | `!(a == b)` | `!(a === b)` |
+| `cmplx-float*` | both components `==` | both components `===` | negation | negation |
+| `str`, `$list`, `$tuple`, `$dict`, `$set`, `Arr` | element-wise `==` (floats inside use the tolerance rule) | element-wise `===` | negation | negation |
+| `$vec`, `$mat`, `$tensor` | same shape and element-wise `==`; different shape yields `false` | same shape and element-wise `===` | negation | negation |
+| `Option[T]` | `None == None`; `Some(x) == Some(y)` iff `x == y` | structural | negation | negation |
+| references / pointers (`&T`, `*T`) | value equality of the referents (auto-deref) | **address** identity | negation | negation |
+| `$struct` / `$cls` | field-wise `==` if `$trait: Eq` is derived or implemented, else `E1000`-range | bitwise representation incl. padding-normalised bytes | negation | negation |
+
+`$operator: "=="` and `$operator: "==="` overloads follow [`oop-and-meta-programming.md`](oop-and-meta-programming.md) Section 10; user overloads must keep `==` reflexive for non-NaN values and symmetric.
+
+### b. The tolerance rule
+For two finite floats the rule is, with defaults mapped to `$std::math::is_close` ([`std-math-library.md`](../std/math/std-math-library.md)):
+
+$$|a - b| \le \max\big(\mathrm{rel\_tol} \cdot \max(|a|, |b|),\ \mathrm{abs\_tol}\big),\qquad \mathrm{rel\_tol}=10^{-9},\ \mathrm{abs\_tol}=0$$
+
+| Case | Result |
+| :--- | :--- |
+| `0.1 + 0.2 == 0.3` | `true` (relative difference about $1.9 \times 10^{-16}$) |
+| `0.0 == 1.0e-12` | `false` (default `abs_tol` is `0`, as in Python `math.isclose`; compare against zero with `is_close(x, 0.0, 1e-9, 1e-12)` or `abs(x) < tol`) |
+| `inf == inf` | `true`; `inf == -inf` is `false`; `inf == big_finite` is `false` |
+| `nan == anything` (including `nan == nan`) | `false`; `nan != nan` is `true` |
+| `-0.0 == +0.0` | `true` (difference is `0`); `-0.0 === +0.0` is `false` |
+| `float32 == float32` | uses `rel_tol = 1e-5` (square-root of `$std::math::EPSILON_F32` rounded to a decimal); `float16`: `1e-2`; `float128` and wider: `1e-24` |
+| mixed widths (`float32 == float64`) | compile-time `E1000`-range type error (no implicit widening); cast explicitly |
+| Transitivity | **not guaranteed** (`a == b` and `b == c` do not imply `a == c`); never use `==` on floats as a hash/dedup key or sort comparator: use `===` or `<=>` (total order via `Ordering`/`total_cmp`) |
+
+> **PENDING CONVENTION (R2-A4-03)**: the epsilon behind `==` is only described as "within an epsilon tolerance" in this file and in `containers-and-constants.md`. The default `rel_tol`/`abs_tol` pair above (mapped to `is_close`) and a lexically scoped override `$approx: (rel <- 1e-12; abs <- 1e-15) { ... }` (analogous to `$fenv`) are proposed; the scoped override form is not yet a convention. See `gaps/A4.md`.
+
+### c. Chained and mixed comparisons
+- **Relational chains** `a < b < c` are *not* a mathematical chain as in Python: the grammar treats the relational level as left associative, so `a < b < c` parses as `(a < b) < c`, which compares a `bool` with `c` and is rejected with `E1000`-range unless `c` is `bool`. Write `a < b && b < c`, or use the range test `(a..=c).contains(b)` ([`std-algo`](../std/core/std-algo-library.md)).
+- **`<=>`** is non-associative: `a <=> b <=> c` is a syntax error (`E0001`-range). `<=>` result feeds `$match`: `$match (x <=> y) { Less -> ..., Equal -> ..., Greater -> ... }`.
+- **Multi-scale operators** (`>>`, `>>>`, `<<`, `<<<`) are binary-only, non-associative, defined for ordered real scalars; they are **not** shifts. `a >> b` is "`a` exceeds `b` by more than an order of magnitude" (`a > b * 10`), `a >>> b` by more than three (`a > b * 1000`). For negative `b` the thresholds scale the **magnitude** `|b|` and compare against `a`, so `-5 >> -50` is `true`. Zero rule: `a >> 0` is `a > 0`, `a << 0` is `a < 0`. Both sides `NaN` gives `false`.
+- **Containers**: `<`, `<=`, `>`, `>=` on `str`, `$tuple`, `$list` use lexicographic order (like Python and Rust, unlike C pointer comparison); `$set` uses subset order (`<=` subset, `<` proper subset) and is a partial order (`a <=> b` is `Option[Ordering]`).
+
+```vetra
+$fn:"classify_drift"(float64 drift, float64 baseline) -> str {
+    '''Order-of-magnitude classification using the multi-scale operators.'''
+    $if (drift >>> baseline) { $ret "diverged"; }
+    $if (drift >> baseline)  { $ret "elevated"; }
+    $if (drift << baseline)  { $ret "quiet"; }
+    $ret "nominal";
+}
+
+$test: "equality_levels" {
+    $std::testing::assert_true(0.1 + 0.2 == 0.3);
+    $std::testing::assert_true(0.1 + 0.2 !== 0.3);          # bits differ
+    $std::testing::assert_true(nan != nan);
+    $std::testing::assert_true(!(nan === nan) == false);    # same canonical quiet NaN: bit-identical
+    $std::testing::assert_eq(classify_drift(5000.0, 1.0), "diverged");
+    $std::testing::assert_eq(classify_drift(50.0, 1.0), "elevated");
+    $std::testing::assert_eq(classify_drift(0.01, 1.0), "quiet");
+}
+```
+
+### d. Cross-language comparison semantics
+| Behaviour | Vetra | C / C++ | Java | Python | Rust |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Float `==` | tolerance (`is_close`) | exact | exact | exact | exact (`PartialEq`) |
+| Bitwise identity | `===` / `!==` | `memcmp` / `std::bit_cast` | `Double.doubleToLongBits` | `struct.pack` compare | `f64::to_bits` / `total_cmp` |
+| Object identity | `===` on references = address | pointer `==` | reference `==` | `is` | `std::ptr::eq` |
+| Three-way compare | `<=>` -> `Ordering` / `Option[Ordering]` | `<=>` (C++20) -> `strong_/weak_/partial_ordering` | `Double.compare` / `compareTo` | `(a > b) - (a < b)` | `Ord::cmp` / `partial_cmp` |
+| Chained `a < b < c` | rejected (`E1000`-range) | silently `(a<b)<c` | compile error | mathematical chain | compile error |
+| NaN ordering | unordered: `Option::None` from `<=>` | unordered | `Double.compare` total order | unordered | `partial_cmp` None; `total_cmp` total |
+
 ---
 
 # 4. BITWISE & IN-BUFFER SHIFT / ROTATE OPERATORS
 
 Vetra provides distinct operators differentiating scalar bit manipulation from value-level buffer transformations.
 
-## 1. Bitwise and Logical Primitives
+## 4.1 Bitwise and Logical Primitives
 - `|` (Bitwise OR) vs. `||` (Logical Short-Circuit OR).
 - `&` (Bitwise AND) vs. `&&` (Logical Short-Circuit AND).
 - `^` (Bitwise XOR) vs. `^^` (Logical Exclusive OR).
 - `~` (Bitwise NOT / One's Complement) vs. `!` (Logical NOT).
 
-## 2. Scalar vs. Buffer Shift & Rotate Matrix
+## 4.2 Scalar vs. Buffer Shift & Rotate Matrix
 
 | Operation Type | Scalar Bitwise Shift | In-Buffer Element Shift | Scalar Bitwise Rotate | In-Buffer Element Rotate |
 | :--- | :--- | :--- | :--- | :--- |
@@ -149,7 +431,7 @@ uint32 mask = 0x01 <&s 4;            # bit shift yields 0x10
 uint32 rotated = 0x80000001 <&r 1;   # bit rotate yields 0x00000003
 
 # In-Buffer element shifts across array in $vmem
-BUF[FIFO:8] queue_buf = [1, 2, 3, 4, 5, 6, 7, 8];
+BUF[FIFO:int32:8] queue_buf = [1, 2, 3, 4, 5, 6, 7, 8];
 
 # Shift elements left by 2 positions (inserts zero fill)
 queue_buf <<&s 2;                    # [3, 4, 5, 6, 7, 8, 0, 0]
@@ -158,11 +440,77 @@ queue_buf <<&s 2;                    # [3, 4, 5, 6, 7, 8, 0, 0]
 queue_buf >>&r 2;                    # wraps elements circularly
 ```
 
+## 4.3 Shift & Rotate Semantics, Bit-Manipulation Library Map, In-Buffer Operators
+
+### a. Scalar shift and rotate rules (`<&s`, `>&s`, `<&r`, `>&r`)
+| Rule | Definition |
+| :--- | :--- |
+| Operand types | left operand: any `int*` / `uint*` width (including `int128`..`int16k` multi-limb); right operand (count): any unsigned or non-negative integer, **converted to `uint32`** |
+| Result type | the type of the **left** operand (never promoted to `int32`, unlike C integer promotion) |
+| `>&s` on signed types | arithmetic shift (sign bit replicated) |
+| `>&s` on unsigned types | logical shift (zero fill) |
+| Logical right shift of a signed value | cast to the unsigned type of the same width first: `(x as uint32) >&s n` (there is no Java-style `>>>` operator: `>>>` is the multi-scale comparison "exponentially way greater") |
+| `<&s` | zero fill from the right; bits shifted out are discarded; for signed types the result is the two's-complement bit pattern (overflow trap rules of Section 2.5 do **not** apply to shifts: they are bit operations) |
+| Count `>= bit_width` | `dev`/`test` (`$overflow_checks: true`): trap (`$panic`, message `shift count N >= width W`); `release`: the count is masked to `count & (W-1)` on x86-64/ARM64 hardware widths, and **defined as 0** (shifts) / `count mod W` (rotates) for multi-limb widths; explicit `shl_checked` / `shl_saturating` forms are in `$std::math` |
+| Negative count | compile-time `E1000`-range for literals; runtime trap in `dev`; masked in `release` |
+| Rotate `<&r` / `>&r` | `rotl(x, n mod W)` / `rotr(x, n mod W)`: never traps, any count is valid |
+| Constant-time | for `$const_time` operands shifts and rotates lower to fixed-latency instructions (`shlx`/`rorx`, `lslv`/`rorv`) with no count-dependent branch |
+| Execution class | pure ALU; non-blocking |
+
+### b. Bit-manipulation functions (library, not operators)
+| Operation | C23 `<stdbit.h>` | C++ `<bit>` | Java | Python | Rust | Vetra (`$std::math`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| population count | `stdc_count_ones` | `popcount` | `Integer.bitCount` | `int.bit_count` | `count_ones` | `popcount` |
+| leading / trailing zeros | `stdc_leading_zeros` / `stdc_trailing_zeros` | `countl_zero` / `countr_zero` | `numberOfLeadingZeros` / `numberOfTrailingZeros` | `bit_length` | `leading_zeros` / `trailing_zeros` | `leading_zeros` / `trailing_zeros` |
+| bit width / floor-log2 | `stdc_bit_width` / `stdc_bit_floor` | `bit_width` / `bit_floor` | `32 - nlz` | `bit_length` | `ilog2` | `bit_width` / `bit_floor` |
+| power-of-two ceil | `stdc_bit_ceil` | `bit_ceil` | `Integer.highestOneBit` tricks | - | `next_power_of_two` | `bit_ceil` |
+| rotate | `stdc_rotate_left` | `rotl` / `rotr` | `Integer.rotateLeft` | - | `rotate_left` | `<&r` / `>&r` operators, `rotate_left` function |
+| byte swap | `__builtin_bswap*` | `byteswap` | `Integer.reverseBytes` | `int.to_bytes(...)[::-1]` | `swap_bytes` | `byte_swap` |
+| bit reverse | - | - | `Integer.reverse` | - | `reverse_bits` | `reverse_bits` |
+| is power of two | `stdc_has_single_bit` | `has_single_bit` | `Integer.bitCount(x)==1` | `x & (x-1) == 0` | `is_power_of_two` | `has_single_bit` |
+| bit field extract / deposit | `_bextr_u64` / `_pdep_u64` | `_pext_u64` | - | - | `core::arch` | `$std::simd::bitfield::{pext, pdep}` (lowers to BMI2 / SVE `bext`/`bdep`) |
+| `bit_cast` | `memcpy` | `std::bit_cast` | `Double.doubleToRawLongBits` | `struct` | `to_bits` / `from_bits` | `$std::memops::lowlevel_cast::bit_cast[Dst, Src]` |
+
+### c. In-buffer element shift / rotate (`<<&s`, `>>&s`, `<<&r`, `>>&r`)
+| Property | Rule |
+| :--- | :--- |
+| Receiver | a `$buf` / `BUF[...]` / `$arr` / `Arr[...]` of any element type; **elements move, bits within elements do not** |
+| Fill | `<<&s` / `>>&s` shift in the zero value of the element type (`0`, `0.0`, `false`, `None`, `'\0'`); rotates preserve every element |
+| Count | `n >= len` for a shift: all elements become the fill value; for a rotate: `n mod len` |
+| Result form | `buf <<&s n` as an expression returns a new buffer in the same tier; compound `buf <<&s= n` mutates in place (requires `$var` binding and an exclusive `&mut`; otherwise borrow error in the `E0300`-`E0599` memory-safety family, e.g. `E0502`) |
+| Complexity | shift and rotate are one `memmove` (or `vpermb` / `tbl` shuffle for small power-of-two lengths): $O(n)$, no allocation for the in-place form; rotates of a `BUF[Universal:...]`/`BUF[LILO:...]` in ring mode are $O(1)$ by moving the head index |
+| Concurrency | exclusive access required; concurrent containers (`$queue`, `$chan`, `$deque`) reject shifts (`E1000`-range) because a bulk move would invalidate other threads' cursors; `BUF[...]` buffers are single-owner unless wrapped in `$atomic`/`$chan` |
+| Tier behaviour | `$tier0_cache`/`$tier2_dram`: synchronous inside the routine. `$tier1_vram`/`$tier3_cxl`/`$tier4_zram`/`$tier5_storage`: `ASYNC` (`$handle[void]`); completion is delivered through `$intr_cycle`; storage-tier rotation of more than one page uses copy-on-write remap, not a data copy |
+
+```vetra
+$fn:"bit_reverse_nibbles"(uint32 x) -> uint32 {
+    '''Rotate each byte by 4 using only scalar operators.'''
+    $var: uint32 hi <- (x & 0xF0F0_F0F0) >&r 4;
+    $var: uint32 lo <- (x & 0x0F0F_0F0F) <&r 4;
+    $ret hi | lo;
+}
+
+$fn:"window_slide"(BUF[FIFO:int32:8] win, int32 sample) -> BUF[FIFO:int32:8] {
+    '''Slide a fixed window left by one element and append a new sample.'''
+    win <<&s= 1;                        # drops the oldest element, zero fills the tail
+    win[7] <- sample;
+    $ret win;
+}
+
+$test: "shift_rotate_semantics" {
+    $std::testing::assert_eq(0x80000001 <&r 1, 0x0000_0003);
+    $std::testing::assert_eq((-8 as int32) >&s 1, -4);                     # arithmetic
+    $std::testing::assert_eq(((-8 as int32) as uint32) >&s 1, 0x7FFF_FFFC); # logical via unsigned cast
+    $var: BUF[FIFO:int32:8] w <- [1, 2, 3, 4, 5, 6, 7, 8];
+    $std::testing::assert_eq(window_slide(w, 9), [2, 3, 4, 5, 6, 7, 8, 9]);
+}
+```
+
 ---
 
 # 5. MULTI-LEVEL ASSIGNMENTS & POINTER / REFERENCE OPERATORS
 
-## 1. Directional Multi-Level Assignment Operators
+## 5.1 Directional Multi-Level Assignment Operators
 
 | Assignment Token | Semantic Name | Description |
 | :--- | :--- | :--- |
@@ -186,7 +534,7 @@ int32 a <- 10;
 Arr[int32:2, 2] matrix <--- [[1, 2], [3, 4]];
 ```
 
-## 2. Memory Pointer & Address Reference Operators
+## 5.2 Memory Pointer & Address Reference Operators
 
 | Operator Token | Operation | Description |
 | :--- | :--- | :--- |
@@ -212,6 +560,66 @@ node1 <==> node2;
 
 # Direct address reference binding (zero-copy alias)
 Arr[float32:1024] slice_view <&-> tensor_master_buffer;
+```
+
+## 5.3 Assignment Evaluation Rules, Binding-Operator Safety & Swap Idioms
+
+### a. Evaluation order and atomicity
+| Form | Evaluation order | Guarantees |
+| :--- | :--- | :--- |
+| `x <- e` / `x = e` | `e` is fully evaluated, then stored | If `e` fails (`?` propagates, trap) `x` is **unchanged** |
+| `place[i()] <- e` | left-to-right: `place` base, `i()`, then `e`, then the store | the index expression runs exactly once (also for compound forms) |
+| `(a, b, c) <-- (e1, e2, e3)` | **all** right-hand elements are evaluated left-to-right into temporaries, then all stores happen | swap idiom is well defined: `(a, b) <-- (b, a)` exchanges the values with no temporary variable (C++ `std::swap`, Python `a, b = b, a`, Rust `std::mem::swap`) |
+| `(e1, e2) --> (a, b)` | identical to `<--`, mirrored | same atomicity |
+| `((a, b), (c, d)) <--- ((e1, e2), (e3, e4))` | row-major evaluation of the source, then row-major stores | shapes must match exactly; a mismatch is a compile-time `E1000`-range type error |
+| chained `a <- b <- e` | right-associative: `b <- e` first, its value is the value stored into `a` | the value of an assignment expression is the stored value, typed as the destination |
+| `e -> x` | same as `x <- e` | only the written direction differs |
+| channel overload `ch <- v` | selected when the left operand has type `$chan[T]`; `x <- ch` when the right operand is a `$chan[T]` and the left is a `$var` | see the "Operator-level execution classes" table in Section 7 |
+
+Group assignment lengths: a source group longer or shorter than the destination group is a compile-time arity error (`E1000`-range). Destructuring from a runtime-length container (`$list`) is not allowed with `<--`; use `$match` or slice patterns.
+
+### b. Pointer and reference binding operators: safety rules
+The seven pointer/reference tokens of Section 5.2 never bypass the borrow checker ([`memory-safety.md`](../engines/memory-safety.md)):
+
+| Operator | Creates | Borrow-checker view | Typical diagnostics |
+| :--- | :--- | :--- | :--- |
+| `*{var}` | dereference of a verified `$vmem` address | requires a live capability token for the referent; reading a freed/foreign region is a trap | use-after-move `E0382`; index/bounds `E0401`; aliasing-xor-mutability `E0502` |
+| `&{var}` | 64-bit (compact) / 256-bit (universal) address of a `$vmem` object, tagged with tier and length | shared borrow for the lifetime of the resulting reference; taking `&mut` while a shared borrow lives is `E0502` | address of a `$register`-only value: `E1000`-range |
+| `p <-=> v` | `p` becomes a pointer to `v` | `p` holds a shared borrow of `v`; `v` cannot be moved or mutated through another path until `p` is released | `E0382` if `v` was moved |
+| `v <=-> p` | mirror of the above (`p` points to `v`) | same | same |
+| `a <==> b` | two **mutual** pointers (a cycle) | permitted only between `$obj`/`$struct` fields typed as `Weak` or `$tny-ptr` edges, otherwise the compiler rejects the strong cycle (leak) with `E0502`-class cyclic-ownership error; use `$std::mem::smart::Weak` for the back edge | linked-list/graph nodes |
+| `x <&-> y` | zero-copy **address-reference alias**: `x` is a view that shares storage with `y` | alias is an exclusive or shared borrow according to `x`'s declared mutability; the view's length may not exceed `y`'s | slice of a tensor: out-of-range view is `E0401` |
+| `x <-&> y` | mirror alias | same | same |
+
+Rules:
+1. No pointer arithmetic outside an `$unsafe` block ([`imports-and-exports.md`](imports-and-exports.md), "Unsafe Blocks & Raw C ABI FFI Declarations"); the operators above only bind, never offset.
+2. Null is not a pointer value: use `Option[&T]`; the literal `null` appearing in the older examples of this file is the empty `Option` for reference types and the zero address only in `$unsafe` FFI code.
+3. A binding operator across tiers (`ptr_a <-=> tensor_in_vram` from code running on host DRAM) is legal; dereference becomes `ASYNC` (`$handle[T]`) when the referent is not CPU-coherent, and a plain load otherwise.
+
+```vetra
+$struct: ListNode {
+    $field: int64 value;
+    $field: Option[&ListNode] next;
+}
+
+$fn:"link_pair"(ListNode first, ListNode second) -> void {
+    '''Bind first.next to second without copying second (shared borrow, no cycle).'''
+    first.next <-=> second;
+}
+
+$fn:"swap_halves"(Arr[float32:8] buf) -> Arr[float32:8] {
+    # group assignment: right side evaluated completely before any store
+    (buf[0], buf[4]) <-- (buf[4], buf[0]);
+    $ret buf;
+}
+
+$test: "group_swap_and_alias" {
+    $var: Arr[float32:8] a <- [1, 2, 3, 4, 5, 6, 7, 8];
+    $std::testing::assert_eq(swap_halves(a)[0], 5.0);
+    $var: Arr[float32:4] view <&-> a;           # zero-copy alias of the first four elements
+    view[0] <- 99.0;
+    $std::testing::assert_eq(a[0], 99.0);
+}
 ```
 
 ---
@@ -313,6 +721,65 @@ idle_worker_dq <&> busy_sibling_dq;
 # 3. Serial vs Superscalar Parallel Pipelines
 raw_packets |> decode_hdr_stage |> validate_crc_stage;          # Serial in-order 1-wide
 batch_frames ||> parallel_aes_workers ||> rob_commit_stage;       # W-wide superscalar MIME
+```
+
+### Operator-level execution classes (Hyper-Async model)
+
+Vetra executes under the Hyper-Async model: almost nothing blocks the calling `$routine`; the only synchronous steps are the minimal internal gates (top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence). Every operator of this section is therefore either pure computation or `ASYNC`.
+
+| Operator | Execution class | Completion / result | Blocking behaviour |
+| :--- | :--- | :--- | :--- |
+| `~> $routine:"f"(args)` (spawn) | `ASYNC` | returns `$handle[R]` immediately after the descriptor is committed to a `$tc` ring (the commit is the atomic `__pipeline__` slot gate; ~1 cache line write) | never blocks; if the ring is full the spawn yields cooperatively (`$yield`) and retries |
+| `$var: T x <- ~> $nano_routine:"f"(...)` | `ASYNC`, `$handle[T]` coerces to `T` only inside `$await` / on first use in a `$routine` context | the first use that needs the value suspends the *routine*, not the OS thread | suspension point (cooperative) |
+| `ch <- v` (channel send) | `ASYNC` | bounded `$chan[T]`: completes immediately when space is available, else the sender routine is parked until a receiver frees a slot; unbounded: always immediate | parks the routine, never the thread |
+| `x <- ch` (channel receive) | `ASYNC` | completes when an item is present; a closed and drained `ch` yields `None` (or `Err(ERR_RTN_003)` in the `Result` receive form); sending to a closed channel is `Err(ERR_RTN_002)` | parks the routine |
+| `a <&> b` (work-steal) | `ASYNC` (lock-free, wait-free for the thief) | thief gets half the victim's deque (at least 1 item) or an empty transfer; no retry loop in the caller | never blocks; an empty victim returns immediately |
+| `src \|> stage` (serial pipe) | `ASYNC` per stage | each stage boundary is a `$latch`; data forwarding `>>\|` is a register bypass | stage back-pressure parks the producer stage |
+| `src \|\|> stage` (parallel pipe) | `ASYNC` | W-wide issue, out-of-order execute, in-order retirement through `$rob` | `$rob` full parks issue |
+| `>>\|` (forward) | pure | no memory traffic; bypasses a `$latch` | none |
+| `$@ decorator` | compile-time | wraps the declaration, no runtime step of its own | none |
+
+Rules:
+1. Operators never introduce a hidden synchronous wait; code that needs the result of an `ASYNC` operator at a point calls `$await` (see [`conditional,control-and-loops.md`](conditional,control-and-loops.md)) or composes it with `$pl` stages.
+2. A `$handle[T]` that is dropped without being awaited is detached: the routine still runs to completion, errors are reported to the routine's `$tc` supervisor ([`std-routines-library.md`](../std/core/std-routines-library.md)), they are not silently lost.
+3. `~>` at statement level (prefix, unary) is fire-and-forget with a detached handle; `~>` in expression position (binary form `target ~> routine`) selects the `$worker_pool`.
+
+### Cross-language concurrency-operator map
+| Vetra | C++ | Java | Python | Rust | Go |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `~> $routine:"f"(x)` | `std::async` / `std::jthread` | `Executor.submit` / virtual thread | `asyncio.create_task` | `tokio::spawn` | `go f(x)` |
+| `ch <- v` / `x <- ch` | `std::queue` + condvar / `std::channel` (proposed) | `BlockingQueue.put/take` | `queue.Queue.put/get`, `asyncio.Queue` | `mpsc::Sender::send` / `Receiver::recv` | `ch <- v` / `v := <-ch` |
+| `victim_dq <&> thief_dq` | TBB task stealing | `ForkJoinPool` work stealing | n/a (GIL) | `crossbeam::deque::Stealer::steal_batch` | scheduler-internal |
+| `\|>` | ranges `|` | `Stream` pipeline | generator pipelines | iterator adaptors | channel pipelines |
+
+```vetra
+$struct: Sample { $field: uint64 ts_ns; $field: float64 value; }
+
+$fn:"fan_in_mean"($chan[Sample] in_ch, uint32 n) -> Option[float64] {
+    '''Receive up to n samples asynchronously and average them; each receive is only a suspension point.'''
+    $var: float64 acc <- 0.0;
+    $var: uint32 got <- 0;
+    for ($var: uint32 k in 0..n) {
+        $var: Option[Sample] s <- $await (in_ch);     # parks this routine until an item arrives or the channel closes
+        $match (s) {
+            Some(sample) -> { acc += sample.value; got += 1; },
+            None -> { $ret None; }                    # closed and drained before n items
+        }
+    }
+    $ret Some(acc / (got as float64));
+}
+
+$fn:"producer"($chan[Sample] out_ch, uint32 n) -> void {
+    for ($var: uint32 k in 0..n) {
+        out_ch <- Sample { $ts_ns: k as uint64; $value: k as float64; };   # ASYNC send (parks only when the ring is full)
+    }
+}
+
+$test: "channel_fan_in" {
+    $var: $chan[Sample] ch;                       # default-constructed channel; capacity policy per std-routines-library
+    ~> $routine:"producer"(ch, 4);
+    $std::testing::assert_eq($await fan_in_mean(ch, 4), Some(1.5));
+}
 ```
 
 ---
@@ -437,7 +904,7 @@ $fn:"compute_sum_recommended"(i32 x, i32 y) -> i32 {
 
 Vetra standardizes **first-class dual-idiomatic console and formatted I/O** directly into the `$default` prelude ([`std-io-library.md`](../std/core/std-io-library.md), [`std-streams-library.md`](../std/core/std-streams-library.md), [`std-clib-library.md`](../std/core/std-clib-library.md), [`std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md)), supporting both **Python-ergonomic** (`print`, `println`, `eprint`, `eprintln`, `input`, `read_password`, `flush`, `flush_all`, `stdin`/`stdout`/`stderr`) and **C/POSIX `<cstdio>`-ergonomic** (`printf`, `fprintf`, `sprintf`, `snprintf`, `dprintf`, `v*printf`, `scanf`, `fscanf`, `sscanf`, `v*scanf`, `getchar`, `putchar`, `puts`, `fputs`, `fgets`, `getline`, `getdelim`, `ungetc`, `fflush`, `perror`, `setvbuf`) idioms—alongside unshadowable **`$`-prefixed intrinsic forms** (`$print`, `$println`, `$input`, `$printf`, `$scanf`, `$flush`, `$fflush`, `$stdin`, `$stdout`, `$stderr`).
 
-## 1. Python-Ergonomic Builtins (`print`, `println`, `input`, `flush`)
+## 10.1 Python-Ergonomic Builtins (`print`, `println`, `input`, `flush`)
 
 | Convention / Function | Canonical Signature & Semantics | Python Parity Notes |
 | :--- | :--- | :--- |
@@ -448,7 +915,7 @@ Vetra standardizes **first-class dual-idiomatic console and formatted I/O** dire
 | **`read_password(...)`** | `read_password(string prompt <- "Password: ") -> Result[$tier1_secure_sram[string], IoError]` | Python `getpass.getpass()` parity: disables terminal echo (`ECHO=off`), reads secret into `$vmem.$tier1_secure_sram`, and restores TTY flags atomically. |
 | **`flush()`** / **`$flush()`** | `flush() -> Result[void, IoError]`; `flush_stream(&mut Writer s)`; `flush_all()` | Forces immediate OS writeback of staged stream buffers (`_IOLBF` / `_IOFBF` -> kernel `write()`). |
 
-## 2. C-Ergonomic Formatted I/O (`printf`, `scanf`, `fflush`, Char/Line)
+## 10.2 C-Ergonomic Formatted I/O (`printf`, `scanf`, `fflush`, Char/Line)
 
 - **Formatted Output Family**: `printf`, `fprintf`, `sprintf`, `snprintf`, `asprintf`, `dprintf`, `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` (plus raw FFI `c_*` counterparts in `$std::clib::stdio`).
 - **Formatted Input Family**: `scanf`, `fscanf`, `sscanf`, `vscanf`, `vfscanf`, `vsscanf` returning `Result[u32, ScanError]` (the exact matched/assigned field count or structured `ScanError { kind, items_matched, byte_offset, message }`).
@@ -464,7 +931,7 @@ Vetra standardizes **first-class dual-idiomatic console and formatted I/O** dire
 | **`%p`** / **`%[...]`** / **`%[^...]`** | Pointer address hex (`*void`) / Scanset match | `&mut usize` / `&mut string` | `%*` suppresses assignment (reads & discards token). |
 | **`%%`** | Literal `%` character | Matches literal `%` in input stream | — |
 
-## 3. Buffering Tiers, Auto-Tie (`stdin -> stdout`) & Optional-Semicolon Rules
+## 10.3 Buffering Tiers, Auto-Tie (`stdin -> stdout`) & Optional-Semicolon Rules
 
 1. **Default Stream Buffering Modes**:
    - `stdin`: Line-buffered on interactive TTYs, automatically **tied to `stdout`** (`tie_stdin_to_stdout <- true`) so calling `input()`, `scanf()`, `read_line()`, `getchar()`, or `cin >> x` automatically invokes `flush(&mut stdout)` before blocking for keyboard input.
@@ -486,6 +953,63 @@ $fn:"interactive_io_demo"() -> Result[void, IoError] {
     $var: u32 matched <- scanf("%d %lf", &mut port, &mut gain)?;
     println(" -> OK (matched={}, port={}, gain={:.2f})", matched, port, gain);
     $ret Ok(());
+}
+```
+
+## 10.4 Execution Class, Errors & Memory Behaviour of the Console / Formatted I/O API
+
+All entries below are `ASYNC` unless marked `SYNC-GATE`: a console call never blocks the OS thread. A call submits the write/read to the I/O ring of the `$tc` (`io_uring` on Linux, IOCP on Windows, kqueue on macOS/BSD), returns a `$handle[...]`, and completes through `$intr` / `$intr_cycle`. In a `$routine` context the handle is awaited implicitly by the statement (`print(...)` as a statement suspends the routine until the staged bytes are accepted by the stream buffer, not until the device has consumed them), so the code reads like synchronous C/Python while the runtime stays non-blocking.
+
+| API | Execution class | Completes when | Errors | Allocation / tier |
+| :--- | :--- | :--- | :--- | :--- |
+| `print`, `println`, `eprint`, `eprintln` | `ASYNC` (buffered) | bytes copied into the stream buffer; with `flush <- true` when the kernel accepted them | `IoError` (broken pipe `EPIPE`, closed stream) | formatting uses a per-routine scratch arena in `$tier0_cache` (default 4 KiB, spills to `$tier2_dram`); no heap allocation for literals with <= 8 arguments |
+| `printf` / `fprintf` family | `ASYNC` | same as `print` | `IoError`, format-literal mismatch is a **compile-time** error (`E1000`-range); non-literal format strings are checked at runtime and return `Err(FormatError)` | same scratch arena |
+| `sprintf`, `snprintf`, `asprintf` | pure CPU (no I/O): non-blocking synchronous compute | immediately | `snprintf` returns the full length that *would* be written (C semantics); `sprintf` into a too-small fixed buffer is a compile/runtime bounds error, never an overrun | writes into the caller's `$buf[u8]` / `string`; `asprintf` allocates in `$tier2_dram` |
+| `input`, `scanf`, `getchar`, `getline`, `fgets`, `read_line` | `ASYNC` | a full line / matched field set is available | `IoError`; `ScanError` with `ScanErrorKind` in band `E13220..E13239` (`Eof`, `ParseMismatch`, `Overflow`, `BufferTooSmall`, `InvalidFormat`) per [`std-io-library.md`](../std/core/std-io-library.md) | line buffer grows geometrically from 128 B in `$tier2_dram`; `scanf` into a bounded `$buf[u8]` never grows |
+| `read_password` | `ASYNC` + one `SYNC-GATE` (constant-time zeroization of the secret buffer on drop) | newline read; TTY echo restored atomically | `IoError`; not-a-TTY returns `Err` instead of echoing | `$tier1_secure_sram` alias (canonical tier: `$tier1_vram` secure partition; see alias table in [`containers-and-constants.md`](containers-and-constants.md)); zeroized with a constant-time wipe |
+| `flush`, `flush_all`, `fflush(null)` | `ASYNC`; `SYNC-GATE` only for `$durable` streams (strict durability fence after `fsync`) | kernel accepted all staged bytes (and, for `$durable`, the device acknowledged) | `IoError` | none |
+| `setvbuf` / `set_buffer_mode` | pure | immediately | `Err` if called after the first write (C semantics: undefined; Vetra: defined error) | allocates the stream buffer (default 64 KiB for block mode) |
+| `perror` | `ASYNC` | message staged on `stderr` | - | none |
+
+Concurrency: the standard streams are shared; each statement-level call takes the stream lock for the duration of formatting + buffer append, so output from concurrent routines never interleaves **within** one `println` call (matches C++ `std::osyncstream` per statement, Rust `stdout().lock()` per call). For multi-call atomic blocks acquire the lock explicitly (`$std::io::stdout().lock()`, [`std-io-library.md`](../std/core/std-io-library.md)).
+
+### Format-string migration table
+| Source language | Idiom | Vetra |
+| :--- | :--- | :--- |
+| C | `printf("%d %s\n", n, s);` | `printf("%d %s\n", n, s);` (statically checked) or `println("{} {}", n, s);` |
+| C | `scanf("%d", &x)` | `scanf("%d", &mut x)?` returns `Result[u32, ScanError]` |
+| C | `fgets(buf, n, stdin)` | `fgets(&mut buf, n, stdin)?` or `read_line` |
+| C | `gets(buf)` | not provided (removed in C11): use `gets_s` / `read_line` |
+| C++ | `std::cout << x << '\n'` | `println("{}", x)` |
+| C++ | `std::format("{:>8.3f}", x)` | `format("{:>8.3f}", x)` ([`std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md)) |
+| C++23 | `std::print("{}", x)` / `std::println` | `print` / `println` |
+| Java | `System.out.printf`, `Scanner.nextLine` | `printf`, `input` |
+| Python | `print(a, b, sep=",", end="")`, `input("p")` | `print(a, b, sep <- ",", end <- "")`, `input(Some("p"))?` |
+| Python | `sys.stdout.flush()` | `flush()` |
+| Rust | `println!("{x:?}")`, `io::stdin().read_line(&mut s)` | `println("{x:?}")`, `read_line(&mut s)?` |
+
+### Worked example: line-oriented filter with bounded memory
+```vetra
+$import: $std::io::{stdin, stdout, IoError};
+
+$fn:"upper_filter"() -> Result[uint64, IoError] {
+    '''Read lines from stdin, write them upper-cased to stdout; memory is O(longest line).'''
+    $var: uint64 lines <- 0;
+    $var: string line;
+    loop {
+        $var: uint64 n <- stdin().read_line(&mut line)?;       # ASYNC: parks only this routine
+        $if (n === 0) { $ret Ok(lines); }                      # EOF
+        println("{}", line.trim_end().to_upper());             # buffered, line-flushed on a TTY
+        line.clear();
+        lines += 1;
+    }
+}
+
+$test: "scanf_reports_structured_errors" {
+    $var: int32 port <- 0;
+    $var: Result[uint32, ScanError] r <- sscanf("80x", "%d%d", &mut port, &mut port);
+    $std::testing::assert_true(r.is_err());
+    $std::testing::assert_eq(port, 80);                         # fields assigned before the mismatch are kept
 }
 ```
 
@@ -526,6 +1050,55 @@ $var: Tensor[float32:2] outer   <- $einsum("i,j->ij", u, v);
 $var: float32 trace             <- $einsum("ii->", A);
 ```
 
+## 11.1 Operator Shape Rules, Diagnostics, Execution Class & Library Map
+
+| Operator | Shape rule (checked at compile time when shapes are static, at call time otherwise) | Diagnostic (registry code) | Complexity | Execution class |
+| :--- | :--- | :--- | :--- | :--- |
+| `A @ B` | `(.., M, K) @ (.., K, N)`; leading batch dims broadcast | `E9001` `ERR_TENSOR_DIM_MISMATCH` (inner dims), `E9102` `ERR_MAT_NON_CONFORMABLE` for `$mat` | $O(MKN)$ per batch; blocked GEMM, Strassen above a tuned threshold only when `@tensor_opt("strassen")` | pure on `$tier0_cache`/`$tier2_dram` data; `ASYNC` (`$handle[Tensor]`) when an operand is in `$tier1_vram` and the engine selects an accelerator stream (`E9006` forbids host blocking sync) |
+| `A @* B`, `A * B` on tensors | NumPy-style broadcast | `E9002` `ERR_TENSOR_BROADCAST_FAILED`, `E9107` `ERR_TENSOR_BROADCAST_INCOMPATIBLE` | $O(\text{out size})$ | same rule |
+| `A @@ B` | any ranks; result rank = rank(A) + rank(B) (outer / tensor product); `$mat @@ $mat` is the Kronecker product with block layout | allocation failure `E9007` `ERR_TENSOR_OOM_FRAGMENTATION` | $O(\text{out size})$; output elements = product of all dims | same rule |
+| `u *@ v`, `A *@ B` | same shape required (vectors: same length; matrices: same shape for the Frobenius product) | `E9101` `ERR_VEC_DIM_MISMATCH`, `E9001` | $O(n)$ | same rule; reductions are deterministic (fixed pairwise tree) |
+| `u %* v` | both 3-vectors (or both 7-vectors) | `E9101` | $O(1)$ | pure |
+| `$eigval(A)`, `$eigvec(A)` | square trailing 2 dims | `E9003` `ERR_TENSOR_NON_SQUARE_EIGEN` | $O(n^3)$ | `ASYNC` for `n >= 256` (iterative QR runs on the accelerator pool), pure below |
+| `$diagconv(x)` | axis mapping valid for rank | `E9004` `ERR_TENSOR_DIAGCONV_AXIS_INVALID` | $O(1)$ (virtual strided view, $\Delta$bytes = 0) | pure; writes through the view are copy-on-write and promote to a physical diagonal tensor |
+| `$einsum(eq, ...)` | equation parsed once (`$comptime` when `eq` is a literal) | `E9005` `ERR_TENSOR_EINSUM_PARSE_ERROR` | contraction-tree dependent; the planner minimises FLOPs then memory | as `@` |
+| `P(A)`, `p1 * p2`, `p1 / p2`, `p1 % p2` | polynomial over square matrix / polynomial division | `E9103` `ERR_MAT_NON_SQUARE`, `E9108` `ERR_POLY_ZERO_DIVISOR` | $O(\deg \cdot n^3)$ (Horner) or $O(\sqrt{\deg} \cdot n^3)$ (Paterson-Stockmeyer) | as `@` |
+
+Numerics: floating reductions (`*@`, `$einsum` contractions, matmul accumulation) accumulate in the accumulator type chosen by the target (`float32` inputs accumulate in `float32` on CPU, `float32`-or-`tf32` on tensor cores, always `float64` when the operand is tagged `$strict_fp`); results are bit-reproducible only when the same tiling plan is used, so tests compare with `==` (tolerance) and golden hashes use the `$deterministic_timing` profile. `-0.0`, `NaN`, `inf` propagate by IEEE rules through every operator.
+
+### User-defined operator overloads (cross-language map)
+User types hook these operators with `$operator: "<tok>"` ([`oop-and-meta-programming.md`](oop-and-meta-programming.md) Section 10); there are no dunder methods.
+
+| Operator group | Vetra hook | C++ | Java | Python | Rust |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `+ - * / // % **` | `$operator: "+"(...)` etc. | `operator+` | none (only `String +`) | `__add__`, `__floordiv__`, `__pow__` | `std::ops::Add`, `Div`, `Rem` |
+| `== ===` | `$operator: "=="`, `"==="` | `operator==` | `equals` | `__eq__` | `PartialEq` |
+| `<=>` and ordering | `$operator: "<=>"` | `operator<=>` | `Comparable.compareTo` | `__lt__` + `functools.total_ordering` | `PartialOrd` / `Ord` |
+| `@ @* @@ *@ %*` | `$operator: "@"` ... | none | none | `__matmul__` | none (`std::ops::Mul`) |
+| `<&s >&s <&r >&r` | `$operator: "<&s"` ... (token set beyond arithmetic/tensor operators is not enumerated by the OOP doc; **PENDING R2-A4-04**) | `operator<<` | none | `__lshift__` | `Shl`, `Shr` |
+| `[]` index | `$operator: "[]"` (**PENDING R2-A4-04**) | `operator[]` | none | `__getitem__` | `Index`, `IndexMut` |
+| `()` call | `$operator: "()"` (**PENDING R2-A4-04**) | `operator()` | functional interfaces | `__call__` | `Fn*` traits |
+| `?` propagate | built-in on `Result` / `Option` | none | none | none | `Try` (unstable) |
+
+> **PENDING CONVENTION (R2-A4-04)**: `oop-and-meta-programming.md` Section 10 enumerates `$operator:` hooks only for arithmetic (`+ - *`) and tensor operators (`@ @* @@ *@ %*`). Hooks for shifts/rotates, indexing `[]`, call `()`, comparison (`== === <=>`), `//`, `%`, `**`, `~`, `!` are proposed to use the same `$operator: "<token>"` spelling with the receiver convention of `struct,classes-and-functions.md`. See `gaps/A4.md`.
+
+```vetra
+$fn:"conformable_chain"($mat<f32, 64, 128> A, $mat<f32, 128, 32> B, $mat<f32, 32, 16> C) -> $mat<f32, 64, 16> {
+    '''Static shapes are verified at compile time; a mismatch is E9102 before any code is generated.'''
+    $ret (A @ B) @ C;                       # (64x128)(128x32) -> 64x32, then (64x32)(32x16) -> 64x16
+}
+
+$test: "tensor_operator_shapes" {
+    $var: $vec<f64, 3> x <- $vec<f64, 3>[1.0, 0.0, 0.0];
+    $var: $vec<f64, 3> y <- $vec<f64, 3>[0.0, 1.0, 0.0];
+    $std::testing::assert_eq(x *@ y, 0.0);                       # orthogonal
+    $std::testing::assert_eq(x %* y, $vec<f64, 3>[0.0, 0.0, 1.0]);
+    $var: $mat<f64, 3, 3> d <- x @@ y;                           # outer product
+    $std::testing::assert_eq(d[0, 1], 1.0);
+}
+```
+
+
 
 
 
@@ -542,7 +1115,7 @@ In addition to scalar arithmetic and matrix operators, Vetra defines native math
 | **`$mat`** | `$mat<T, R, C>` (static) / `$mat<T>` (dynamic) | Rank-2 algebraic matrix with strided layout; supports matrix multiply `@`, Hadamard `@*`, Frobenius inner `*@`, Kronecker `@@`, matrix power `**`, and eigensolvers `$eigval`/`$eigvec`. |
 | **`$tensor`** | `$tensor<T, [Dims...]>` / `$tensor<T, Rank>` | Rank-$N$ tensor; supports multi-axis broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`. |
 | **`$poly`** | `$poly<T, Deg>` / `$poly<T>` | Polynomial container represented over coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, and calculus `$deriv`/`$integ`. |
-| **`%*`** or **`$cross`** | Vector Cross Product | $\mathbf{u} 	imes \mathbf{v} \in \mathbb{R}^3$ (or 7D octonionic cross product $\mathbb{R}^7$). |
+| **`%*`** or **`$cross`** | Vector Cross Product | $\mathbf{u} \times \mathbf{v} \in \mathbb{R}^3$ (or 7D octonionic cross product $\mathbb{R}^7$). |
 | **`/*`** (Polynomial) | Polynomial GCD | Greatest Common Divisor polynomial $P /* Q$ via Euclidean polynomial division algorithm. |
 | **`*/`** (Polynomial) | Polynomial LCM | Least Common Multiple polynomial $P */ Q = (P \cdot Q) / (P /* Q)$. |
 | **`$deriv`** / **`$integ`** | Formal Polynomial Calculus | Formal derivative $P'(x)$ and antiderivative $\int P(x) dx$ computed purely in coefficient space. |
@@ -574,13 +1147,13 @@ $var: poly_on_mat <- p1(A)                         # Evaluates A^2 - 3A + 2I -> 
 
 # 13. STRICT NON-IDENTITY (`!==`), INCLUSIVE RANGES (`..=`), THREE-WAY COMPARISON (`<=>`) & COMPOUND-ASSIGNMENT MATRIX (`GAP-CONV-10`)
 
-## 1. Strict Non-Identity (`!==`)
+## 13.1 Strict Non-Identity (`!==`)
 - **`!==`** is the exact logical complement of **`===`** (`a !== b` $\equiv$ `!(a === b)`), distinct from approximate inequality `!=` (`!(a == b)`):
   - **Bitwise exactness**: Returns `true` if `a` and `b` differ in any bit of their representation (including sign bit `-0.0 !== +0.0` or distinct `NaN` payloads), and `false` if and only if every bit matches.
   - **Floating-point `NaN` rule**: Two canonical quiet `NaN` values with identical bit patterns yield `NaN !== NaN` $\to$ `false` (whereas `NaN != NaN` yields `true` because `NaN == NaN` is `false`).
   - **Type rule**: Both operands must share an identical or comparable representation; mismatched incompatible types trigger `E1000`-range compile-time type error.
 
-## 2. Inclusive & Half-Open Range Operators (`..`, `..=`)
+## 13.2 Inclusive & Half-Open Range Operators (`..`, `..=`)
 Vetra provides two range-construction operators usable in `for` loops, slice indexing, `match` / `switch` case patterns, and `$std::core::Range` / `RangeInclusive` values:
 
 | Operator | Syntax | Mathematical Interval | Type Produced | Empty Condition |
@@ -594,13 +1167,13 @@ Vetra provides two range-construction operators usable in `for` loops, slice ind
   2. In slice indexing `buf[i..=j]`, if `j >= buf.len()` or `i > j + 1`, runtime bounds checking traps with an out-of-bounds panic (`E5000`-range / `IndexOutOfBounds`).
   3. In `match` / `switch` patterns, `0..=255` includes `255` and satisfies exhaustiveness checks for `uint8`.
 
-## 3. Three-Way Comparison (`<=>`)
+## 13.3 Three-Way Comparison (`<=>`)
 - **`<=>`** (spaceship operator) performs a single-pass three-way comparison between two operands of compatible ordered type `T`:
   - Returns `$std::core::Ordering` (`Ordering::Less` $= -1$, `Ordering::Equal` $= 0$, `Ordering::Greater` $= +1$) for total-ordered types (`$trait: Ord`).
   - For IEEE-754 floating-point types (`float16`..`float128`), `a <=> b` returns `Option[Ordering]` (`None` when either operand is `NaN`), or raises `E1000`-range if used where total `Ordering` is required without unwrapping.
   - **Exactness**: `<=>` uses exact value comparison (not epsilon-approximate `==`), except `-0.0 <=> +0.0` evaluates to `Ordering::Equal` per IEEE-754 total/partial order conventions (use `===` / `!==` to distinguish `-0.0` from `+0.0`).
 
-## 4. Full Compound-Assignment Operator Matrix
+## 13.4 Full Compound-Assignment Operator Matrix
 Every binary arithmetic, scalar/buffer bitwise-shift, and tensor/algebraic operator has a corresponding compound-assignment form `lhs <op>= rhs`:
 
 | Category | Compound Operators | Desugaring / Semantics | Constraints & Diagnostics |
@@ -647,45 +1220,122 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
 
 ---
 
-# 14. SUPPLEMENTAL REFERENCE: OPERATOR PRECEDENCE, CROSS-LANGUAGE COMPARISON & EDGE CASES
+# 14. OPERATOR PRECEDENCE, CROSS-LANGUAGE COMPARISON & EDGE CASES
 
-## 1. Unified Operator Precedence & Associativity Table (Highest to Lowest)
+## 14.1 Unified Operator Precedence & Associativity Table (Highest to Lowest)
 
 | Precedence | Operators | Category | Associativity |
 | :---: | :--- | :--- | :---: |
-| **1** | `::`, `.`, `()`, `[]`, `?` | Scope, member, call, index, error-propagate | Left-to-Right |
-| **2** | `++`, `--` (postfix), `!`, `~`, `-`, `+`, `*{var}`, `&{var}`, `+++`, `---` | Unary & prefix-scan operators | Right-to-Left |
-| **3** | `**` | Exponentiation | Right-to-Left |
-| **4** | `*`, `/`, `//`, `%`, `*/`, `/*`, `@`, `@*`, `@@`, `*@`, `%*` | Multiplicative, LCM/GCF, & Tensor/Vector products | Left-to-Right |
-| **5** | `+`, `-` | Additive | Left-to-Right |
-| **6** | `<&s`, `>&s`, `<&r`, `>&r`, `<<&s`, `>>&s`, `<<&r`, `>>&r` | Scalar & in-buffer bit/element shifts & rotates | Left-to-Right |
-| **7** | `>>\|` | Pipeline data forwarding | Left-to-Right |
-| **8** | `\|>`, `\|\|>` | Serial & parallel superscalar pipeline stages | Left-to-Right |
-| **9** | `<`, `<<`, `<<<`, `>`, `>>`, `>>>`, `<=`, `<==`, `>=`, `>==`, `<=>` | Relational, multi-scale & three-way comparisons | Left-to-Right |
-| **10** | `==`, `===`, `!=`, `!==` | Similarity, bitwise identity, & non-identity | Left-to-Right |
-| **11** | `&` | Bitwise AND / Set intersection | Left-to-Right |
-| **12** | `^` | Bitwise XOR / Set symmetric difference | Left-to-Right |
-| **13** | `\|` | Bitwise OR / Set union | Left-to-Right |
-| **14** | `&&` | Logical short-circuit AND | Left-to-Right |
-| **15** | `^^` | Logical XOR | Left-to-Right |
-| **16** | `\|\|` | Logical short-circuit OR | Left-to-Right |
-| **17** | `..`, `..=`, `~>` | Half-open/inclusive ranges & async routine spawn | Right-to-Left |
-| **18** | `<-`, `=`, `<--`, `<---`, `->`, `-->`, `--->`, `<-=>`, `<=->`, `<==>`, `<&->`, `<-&>`, `<&>`, `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<&s=`, `>&s=`, `<&r=`, `>&r=`, `<<&s=`, `>>&s=`, `<<&r=`, `>>&r=`, `@=`, `@*=`, `@@=` | Assignments, compound assignments, pointer/ref bindings, & work-steal | Right-to-Left |
+| **1** | `::`, `.`, `()`, `[]`, `?`, postfix `++`, postfix `--` | Scope, member, call, index, error-propagate, postfix inc/dec | Left-to-Right |
+| **2** | prefix `++`, prefix `--`, `!`, `~`, `-`, `+`, `*{var}`, `&{var}`, `+++`, `---`, `$await` | Unary, prefix-scan and await operators | Right-to-Left |
+| **3** | `as` | Explicit conversion (`expr as T`) | Left-to-Right |
+| **4** | `**` | Exponentiation | Right-to-Left |
+| **5** | `*`, `/`, `//`, `%`, `*/`, `/*`, `@`, `@*`, `@@`, `*@`, `%*` | Multiplicative, LCM/GCF, & Tensor/Vector products | Left-to-Right |
+| **6** | `+`, `-` | Additive | Left-to-Right |
+| **7** | `<&s`, `>&s`, `<&r`, `>&r`, `<<&s`, `>>&s`, `<<&r`, `>>&r` | Scalar & in-buffer bit/element shifts & rotates | Left-to-Right |
+| **8** | `>>\|` | Pipeline data forwarding | Left-to-Right |
+| **9** | `\|>`, `\|\|>` | Serial & parallel superscalar pipeline stages | Left-to-Right |
+| **10** | `<`, `<<`, `<<<`, `>`, `>>`, `>>>`, `<=`, `<==`, `>=`, `>==`, `<=>` | Relational, multi-scale & three-way comparisons (`<=>` and the multi-scale operators are non-associative) | Left-to-Right |
+| **11** | `==`, `===`, `!=`, `!==` | Similarity, bitwise identity, & non-identity | Left-to-Right |
+| **12** | `&` | Bitwise AND / Set intersection | Left-to-Right |
+| **13** | `^` | Bitwise XOR / Set symmetric difference | Left-to-Right |
+| **14** | `\|` | Bitwise OR / Set union | Left-to-Right |
+| **15** | `&&` | Logical short-circuit AND | Left-to-Right |
+| **16** | `^^` | Logical XOR | Left-to-Right |
+| **17** | `\|\|` | Logical short-circuit OR | Left-to-Right |
+| **18** | `cond ? a : b` | Conditional (ternary) expression | Right-to-Left |
+| **19** | `..`, `..=`, `~>` | Half-open/inclusive ranges & async routine spawn | Right-to-Left |
+| **20** | `<-`, `=`, `<--`, `<---`, `->`, `-->`, `--->`, `<-=>`, `<=->`, `<==>`, `<&->`, `<-&>`, `<&>`, `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<&s=`, `>&s=`, `<&r=`, `>&r=`, `<<&s=`, `>>&s=`, `<<&r=`, `>>&r=`, `@=`, `@*=`, `@@=`, `:=` | Assignments, compound assignments, pointer/ref bindings, work-steal, walrus binding | Right-to-Left |
 
-## 2. Cross-Language Operator Pitfalls & Comparison
+> **PENDING CONVENTION (R2-A4-05)**: levels **3** (`as`), **18** (ternary) and the `$await` / prefix `++ --` placement at level **2**, the `:=` placement at level **20**, and the unary-above-`**` consequence (`-2 ** 2 == 4`) are *proposed*. The conventions define the operators (`as` in `datatypes,buffers,registers-and-containers.md`; ternary and `:=` in `conditional,control-and-loops.md`) but not their precedence. The remaining levels are unchanged from the earlier table (former level 18 became 20, former 17 became 19). See `gaps/A4.md`.
 
+Notes that follow from the table:
+1. **Bitwise operators versus comparison**: `&`, `^`, `|` (levels 12-14) are *below* `==` (11) and the relational operators (10), exactly as in C/C++/Java. Therefore `x & mask == 0` parses as `x & (mask == 0)`; write `(x & mask) == 0`. Python and Rust bind bitwise operators tighter than comparison; this is a migration trap from those languages.
+2. **Shift versus addition**: `a + b <&s 2` is `(a + b) <&s 2` and `a <&s 2 + 1` is `a <&s (2 + 1)` (shifts bind looser than `+`), as in C.
+3. **Pipes versus comparison**: pipes (levels 8-9) bind tighter than comparison (10-11), so `a |> f == b` is `(a |> f) == b`. Parenthesise stage lists that contain comparisons.
+4. **`~>` is low**: `~> f(x) + 1` is `~> (f(x) + 1)`; to spawn only the call and then use its result write `$await (~> f(x)) + 1`.
+5. **Assignment is an expression** with the value of the stored result, right associative: `a <- b <- 0` sets both.
+6. **Ternary nests to the right**: `a ? b : c ? d : e` is `a ? b : (c ? d : e)`.
+
+Golden precedence tests (each line: source, then the fully parenthesised parse that the compiler must produce with `vetra check --dump-ast=parens`):
+
+| Source | Required parse |
+| :--- | :--- |
+| `a + b * c` | `(a + (b * c))` |
+| `a ** b ** c` | `(a ** (b ** c))` |
+| `-a ** b` | `((-a) ** b)` |
+| `a as u8 + b` | `((a as u8) + b)` |
+| `A @ B + C` | `((A @ B) + C)` |
+| `x <<< y && z >== 0` | `((x <<< y) && (z >== 0))` |
+| `a & b == c` | `(a & (b == c))` |
+| `a <&s 2 + 1` | `(a <&s (2 + 1))` |
+| `c ? x : y <- 5` | `((c ? x : y) <- 5)`, then rejected: a ternary is not an lvalue (`E1000`-range) |
+| `a ~> f` / `~> f(x) + 1` | `(a ~> f)` / `(~> (f(x) + 1))` |
+| `0..n + 1` | `(0..(n + 1))` |
+
+## 14.2 Cross-Language Operator Inventory & Pitfalls
+
+### a. Token meaning differences
 | Feature / Token | Vetra Meaning | C / C++ / Rust / Java Meaning | Python Meaning |
 | :--- | :--- | :--- | :--- |
 | `<<` / `>>` | Way Lesser (`< b/10`) / Way Greater (`> b*10`) | Bitwise shift left / right | Bitwise shift left / right |
 | `<&s` / `>&s` | Scalar bitwise shift left / right | N/A (`<<` / `>>`) | N/A (`<<` / `>>`) |
+| `>>>` | Exponentially way greater | Java: unsigned right shift; JS same | N/A |
 | `/*` / `*/` | GCF (GCD) / LCM (or Poly GCD / LCM) | Block comment delimiters (`/* ... */`) | N/A |
 | `#` | Line comment | Preprocessor directive (C/C++) | Line comment |
 | `/? ... ?/` | Block comment (non-nesting, may span lines) | No meaning (`/` then `?` operator in Rust-style code) | N/A (Python has no block comment) |
 | `==` vs `===` | Approximate (`\|a-b\| <= eps`) vs Bitwise exact | `==` is exact (C/C++/Rust/Java) | `==` value vs `is` identity |
 | `//` | Floor division only (never a comment) | Line comment (C/C++/Rust/Java) | Floor division |
+| `%` | Floored remainder (sign of divisor) | sign of dividend | floored remainder |
 | `@` | Matrix multiplication (`$matmul`) | N/A (Java annotation) | Matrix multiplication (`__matmul__`) |
+| `^` | Bitwise XOR (set symmetric difference) | C/C++/Java/Rust bitwise XOR; Rust `^` also on `bool` | bitwise XOR |
+| `^^` | Logical XOR (both sides evaluated) | none (C++ `!=` on bools) | none |
+| `!` | Logical NOT | C/C++/Java/Rust logical NOT (Rust: also bitwise NOT on integers) | none (`not`) |
+| `~` | Bitwise NOT | same in C/C++/Java; Rust `!` | bitwise NOT |
+| `->` | Right single assignment (`expr -> var`) | C/C++ member access via pointer; Rust return type; Java lambda | return annotation |
+| `<-` | Assignment / channel send & receive | Rust `<-` placement-in (removed); Go channel op | none |
+| `?` | Postfix error propagation (and ternary `? :` with an operand) | C ternary `? :`; Rust postfix `?` | none (ternary is `x if c else y`) |
+| `..` / `..=` | Half-open / inclusive range | Rust ranges; Python `range()`; C++20 `std::ranges::iota_view` | `range(a, b)` |
+| `&` / `*` prefix | `&{var}` address-of / `*{var}` dereference | C/C++/Rust address-of and dereference | none |
 
-## 3. Edge Cases & Evaluation Rules
+### b. Complete operator inventory of the five upstream languages
+| Upstream operator / construct | Language | Status in Vetra |
+| :--- | :--- | :--- |
+| `+ - * / %` | C C++ Java Python Rust | `+ - * / %` (`/` is exact/float division, `%` floored) |
+| `//`, `**` | Python | `//`, `**` |
+| `pow`/`powi`/`Math.pow` | all | `**` |
+| `& \| ^ ~ << >>` | C C++ Java Rust | `& \| ^ ~` and `<&s >&s` (shifts renamed) |
+| `>>>` (unsigned shift) | Java | not provided: cast to unsigned then `>&s` |
+| `rotl`/`rotr` | C++ Rust | `<&r`, `>&r` operators |
+| `&& \|\| !` | C C++ Java Rust | same |
+| `and or not` | Python | not provided (use `&& \|\| !`) |
+| `^^` | - | Vetra-specific logical XOR |
+| `== != < <= > >=` | all | `==` approximate; exact forms `===`, `!==`; `>=`/`<=` approximate-or-order, `>==`/`<==` exact-or-order |
+| `<=>` | C++20 | `<=>` |
+| `is` / `is not` | Python | `===` / `!==` on references (address identity) |
+| `in` / `not in` | Python | `.contains(x)` / `!c.contains(x)`; `in` is the for-loop binder only |
+| `instanceof` | Java | `$typeid`, `$dyn_cast[T]` (needs `$rtti: true`) |
+| `sizeof`, `alignof` | C C++ | `size_of[T]()`, `align_of[T]()` ([`std-mem-library.md`](../std/core/std-mem-library.md)) |
+| `typeof`, `decltype` | C23 C++ | `$typeof` forms are not defined; use `type_name_of[T]()` and inference (`$var: x <- e;`) |
+| `(T)x`, `static_cast`, `x as T`, `int(x)` | C C++ Rust Python | `x as T` (explicit, checked at compile time for losslessness), `$static_cast[T]`, `checked_cast`, `saturating_cast`, `wrapping_cast` |
+| `a ? b : c`, `b if a else c` | C C++ Java / Python | `(a) ? b : c` |
+| `,` (comma operator) | C C++ | not provided (use blocks or tuples) |
+| `.` `->` member access | C C++ Java Rust Python | `.` only (auto-deref); `->` is assignment |
+| `.*`, `->*` | C++ | not provided |
+| `::` | C++ Rust | `::` |
+| `new`, `delete`, `malloc/free` | C C++ | not provided: allocation is container/`$vmem` owned |
+| `throw`, `try/catch` | C++ Java Python | `Result[T, E]` + `?` and `$try` forms of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
+| `await`, `co_await` | Python Rust C++20 | `$await` (prefix, level 2) |
+| `*args`, `**kwargs`, spread `...` | Python JS | variadics are defined in [`struct,classes-and-functions.md`](struct,classes-and-functions.md) |
+| `:=` | Python | `:=` (see [`conditional,control-and-loops.md`](conditional,control-and-loops.md)) |
+| `x++`, `++x` | C C++ Java | `x++`, `++x` (statement or expression) |
+| `@` | Python | `@` matmul (decorators are `$@`) |
+| `?` | Rust | `?` |
+| `&mut`, `&` borrow | Rust | `&mut`, `&` as in `struct,classes-and-functions.md`; address-of is `&{var}` |
+| `..`, `..=` | Rust | `..`, `..=` |
+| `\|>` | F#, Elixir, Rust pipe proposals | `\|>` serial pipeline stage (hardware latch), not function application sugar |
+
+## 14.3 Edge Cases & Evaluation Rules
 1. **Short-Circuiting**: `&&` and `||` strictly short-circuit left-to-right; `^^` (logical XOR) always evaluates both operands.
 2. **Division & Modulo by Zero**: Integer `/`, `//`, `%` with divisor `0` triggers `$panic` (or hardware `#DE` trap); IEEE-754 float division by `0.0` yields `±Inf` or `NaN` per IEEE-754-2019.
 3. **NaN under `==` vs `===`**: For floating-point `NaN`, `NaN == x` is `false` (including `NaN == NaN`); `NaN === NaN` compares raw bit patterns (same canonical quiet NaN bits yield `true`).
@@ -694,10 +1344,17 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
 6. **Three-Way Comparison (`<=>`) on Floats & Chaining**: `<=>` is non-associative/non-chainable (`a <=> b <=> c` is a compile-time `E0001`-range syntax/type error); for IEEE-754 floats, `NaN <=> x` yields `Option::None` (use `.unwrap()` or `match` rather than assuming total order).
 7. **Inclusive Range (`..=`) Bounds**: For unsigned integers, `0u8..=255u8` is valid and iterates all 256 values without overflow; reversed bounds (`5..=1`) produce an empty range (0 iterations).
 8. **Compound-Assignment Single Evaluation**: In `a[f()] += 1`, `f()` is invoked once; if `a` is a `$const` or immutably borrowed, compilation fails with `E2000`-range borrow-checker error.
+9. **Operator Evaluation Order**: operands are evaluated left to right in all binary operators except right-associative ones (`**`, assignment, ternary), where the *selected* branch/operand order is: ternary condition first, then only the chosen arm; `**` evaluates base then exponent; assignment evaluates the right-hand side before the store (Section 5.3).
+10. **Overflow in Constant Expressions**: a `$const` / `$comptime` expression that overflows is a compile-time error regardless of `$overflow_checks` (the profile only governs runtime code).
+11. **Unicode and Lexing**: operators are ASCII-only. `×`, `÷`, `≤`, `≥`, `≠` are lexical errors (`E0001`-range) rather than aliases.
 
-## 4. Testing & Cross-Links
-- **Testing**: Golden-test operator precedence pairs (`a + b * c`, `a ** b ** c`, `A @ B + C`, `x <<< y && z >== 0`) and edge cases (`0` divisor, `NaN`, `INT_MIN // -1`).
+## 14.4 Testing & Cross-Links
+- **Testing**: Golden-test the precedence table above with `vetra check --dump-ast=parens`; edge cases (`0` divisor, `NaN`, `INT_MIN // -1`, `-7 // 2 == -4`, `-7 % 2 == 1`, `-2 ** 2 == 4`, shift count equal to width); property test `a == (a // b) * b + a % b` for random `i64` pairs with `b != 0` and not `(MIN, -1)`; fuzz the lexer with `/?`, `?/`, `//`, `/*`, `*/` adjacency (`vetra fuzz` target `lex_comment_operator_boundary`).
+- **Benchmarks**: `$bench:` `prefix_scan_i64_1m`, `shift_rotate_u64`, `approx_eq_f64` (the tolerance compare must stay within 2x of a plain compare thanks to branchless `|a-b| <= max(rel*max(|a|,|b|), abs)`), `matmul_f32_512` ([`tensor-engine.md`](../engines/tensor-engine.md)).
 - **Cross-Links**:
   - Control-flow & `match` operators: [`conditional,control-and-loops.md`](conditional,control-and-loops.md)
   - Exhaustive constants & literals: [`containers-and-constants.md`](containers-and-constants.md)
   - Full operations reference: [`operations.md`](operations.md)
+  - Casting and numeric conversion library: [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md)
+  - Math library (checked/wrapping/saturating, `is_close`, bit utilities): [`std-math-library.md`](../std/math/std-math-library.md)
+  - Error registry (E0001-E0999 lexical, E9000-E9199 tensor): [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)

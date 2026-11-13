@@ -5,13 +5,17 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 dunder diagnostics (`E0801`–`E0810`, including `E_DUNDER_LENGTH_EXCEEDED`, `E_UNREGISTERED_DUNDER`, `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`, and `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`) are detailed in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+**Contents**: 1 `Result`/`Option` (1.4 combinators, 1.5 `?` desugaring, 1.6 error chains, 1.7 ABI, 1.8 strategy choice, 1.9 `ErrorGroup`, 1.10 arithmetic faults) · 2 panic/recovery (2.4 hooks, 2.5 unwind safety, 2.6 assertions, 2.7 exit status, 2.8 stack/OOM, 2.9 strategy matrix) · 3 diagnostics (3.4 data model, 3.5 lint levels, 3.6 layout, 3.7 JSON/SARIF, 3.8 runtime sinks, 3.9 run-time warnings, 3.10 quality rules) · 4 unwinding (4.3 tables/cost) · 5 `$stmac` fault recovery · 6 routine isolation (6.3 handle errors, 6.4 supervision, 6.5 pipelines) · 7 reference (7.7 cross-language map, 7.8 FFI, 7.9 tests, 7.10 platform) · 8 error-code registry (8.14 governance).
+
+> **Execution classes in this document**: `Result`/`Option` combinators, `?`, `$defer`/`$drop` are inline value operations (no gate). `$panic` is a synchronous non-returning transfer (not a blocking API). Everything that reports a failure *across* routines, handles or interrupts (`$handle[Result[T, E]]`, DLQ routing, warning emission, supervision restart) is **ASYNC**. The only **SYNC-GATE** items touched here are top-half ISR acknowledgement and the atomic completion-slot publish of a `$handle`.
+
 ---
 
 # 1. ALGEBRAIC RESULT & OPTION TYPES (Result[T, E], Option[T])
 
 Vetra prioritizes explicit, type-safe, non-throwing recoverable error handling via sum types.
 
-## 1. The Result[T, E] Type
+## 1.1 The Result[T, E] Type
 - `Result[T, E]`: An algebraic enum representing either success (`Ok(T)`) or failure (`Err(E)`).
 - Eliminates silent failures, unhandled return codes, and unexpected exceptions on the happy path.
 
@@ -32,7 +36,7 @@ $fn:"open_telemetry_file"(str path) -> Result[FileHandle, FileError] {
 }
 ```
 
-## 2. Monadic Error Propagation (? Operator & $try)
+## 1.2 Monadic Error Propagation (? Operator & $try)
 - The `?` postfix operator (or `$try` prefix) unwraps an `Ok(T)` value or early-returns the `Err(E)` immediately to the calling function:
 
 ```vetra
@@ -44,7 +48,7 @@ $fn:"load_configuration"(str config_path) -> Result[Config, FileError] {
 }
 ```
 
-## 3. The Option[T] Null-Safety Type
+## 1.3 The Option[T] Null-Safety Type
 - `Option[T]`: Eliminates null pointer dereference bugs by wrapping an optional value in `Some(T)` or representing absence with `None`:
 
 ```vetra
@@ -62,6 +66,174 @@ match (opt_sensor){
     case None: log("Sensor 42 not detected.");
 }
 ```
+## 1.4 Combinator Contract (Language-Level; Signatures Are Normative in `$std::errors`)
+
+The complete method set of `Result[T, E]` and `Option[T]` is declared in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 3; this table fixes the **semantics every implementation must satisfy** and maps it to the upstream vocabularies. All of these are pure value operations: execution class **inline / non-blocking** (no gate, no allocation, no `$handle`); closures passed in are ordinary `$fn` values and may themselves be `ASYNC` only when the method is called inside an `$async` context.
+
+| Vetra | Semantics (invariants) | Rust | C++23 `std::expected` / `optional` | Java | Python |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `is_ok` / `is_err` | tag test; no side effect | `is_ok` / `is_err` | `has_value()` | `Optional.isPresent` | `isinstance` on a result wrapper |
+| `ok()` / `err()` | consumes self; discards the other side (runs its `$drop` exactly once) | `ok` / `err` | `value_or` / `error()` | n/a | n/a |
+| `map(f)` | applies `f` to `Ok` only; `Err` passes through bit-identical | `map` | `transform` | `Optional.map` | n/a |
+| `map_err(f)` | applies `f` to `Err` only; used to cross error layers | `map_err` | `transform_error` | n/a | `raise X from e` |
+| `and_then(f)` | `f: T -> Result[U, E]`; short-circuits on `Err` (monadic bind) | `and_then` | `and_then` | `flatMap` | n/a |
+| `or_else(f)` | `f: E -> Result[T, E2]`; recovery | `or_else` | `or_else` | `Optional.or` | `try/except` |
+| `and(r)` / `or(r)` | eager variants; the unused argument is dropped | `and` / `or` | n/a | n/a | n/a |
+| `unwrap` / `expect(msg)` | `$panic` on `Err`/`None`; message embeds `E`'s `message()` and the call-site `SourceLocation` | `unwrap` / `expect` | `value()` (throws `bad_expected_access`) | `Optional.get` / `orElseThrow` | `.value` |
+| `unwrap_or(x)` / `unwrap_or_else(f)` / `unwrap_or_default` | total functions; `unwrap_or` evaluates its argument eagerly, `_else` lazily | same | `value_or` | `orElse` / `orElseGet` | `dict.get(k, d)` |
+| `map_or(d, f)` / `map_or_else(g, f)` | fold to a single value | same | n/a | `Optional.map(...).orElse` | n/a |
+| `inspect(f)` / `inspect_err(f)` | observe without consuming; `f` must not panic (a panic inside `inspect` is a normal panic) | same | n/a | `peek` (streams) | n/a |
+| `flatten` / `transpose` | collapse nested `Result[Result[..]]` / swap `Result[Option[T]]` <-> `Option[Result[T]]` | same | n/a | n/a | n/a |
+| `ok_or(e)` / `ok_or_else(f)` (on `Option`) | lift absence to a typed error | same | n/a | `orElseThrow` | n/a |
+| `context(msg)` / `with_context(f)` | wrap `E` into `AnyError` keeping the causal chain; `with_context` is lazy | `anyhow::Context` | n/a | `new Exception(msg, cause)` | `raise X from e` |
+| `try_collect(iter)` | first `Err` aborts and is returned; remaining items are not pulled (short-circuit) | `collect::<Result<Vec<_>,_>>` | n/a | n/a | n/a |
+| `as_ref` / `as_mut` | borrow the payload without moving | same | `operator*` | n/a | n/a |
+
+`Result[T, E]` and `Option[T]` are `@must_use` (see `DIR-ATTR-001` in [`directives-and-build-profiles.md`](directives-and-build-profiles.md)): discarding one without inspection raises the `unused_must_use` lint (warn in `$dev`, deny in `$release` and under `__mk_strict__`). The deliberate discard form is `discard(call());` (defined in [`conditional,control-and-loops.md`](conditional,control-and-loops.md)).
+
+## 1.5 `?` / `$try`: Exact Desugaring
+
+For `expr?` with `expr: Result[T, SrcE]` inside a `$fn`/`$mtd`/closure whose return type is `Result[U, TgtE]`:
+
+```text
+match (expr) {
+    case Ok(v):  v                                                   # type T, zero allocation
+    case Err(x): { <run $defer / $drop of live locals in LIFO order>;
+                   $ret Err(FromError[SrcE]::from_err(x)); }         # type-checked at compile time
+}
+```
+
+Rules:
+1. `FromError[E] for E` is the implicit identity impl; any other conversion needs an explicit `$impl: FromError[SrcE] for TgtE` (std-errors Section 3, Section 12). No conversion is guessed from names or numeric bands. A missing impl is a type error in the `E1000` family.
+2. `expr?` on `Option[T]` in an `Option[U]`-returning function returns `None`. Mixing (`Option` operand in a `Result` function, or the reverse) is a type error; use `ok_or`/`ok_or_else`/`ok()`.
+3. The early return is a **normal return**: `$defer`, `$finally`-style guards and `$drop` run in reverse declaration order; no unwinding machinery (Section 4) is involved, so `?` is legal and cheap under `-C panic=abort`.
+4. In an `$async` function the function's `$handle[Result[U, TgtE]]` completes with the `Err`; `?` never blocks and never suspends by itself. `$await h?` first awaits (the awaiting itself is ASYNC) then applies `?` to the produced `Result`.
+5. In `$main`, a `Result[void, E]` return is mapped to the process exit status by Section 2.7.
+6. `?` is not allowed in a `$iter[T]` generator body (the item type is `T`, not `Result`); write generators over `Result[T, E]` items instead (`$iter[Result[T, E]]`) and `$yld Err(x)` explicitly.
+7. `?` inside a closure applies to the closure's own return type, never to the enclosing function.
+8. `$try expr` is the prefix spelling with identical semantics; both lower to the same HIR node, so diagnostics (`E0382`, `E1000` family) are identical.
+
+```vetra
+@error_band("E60100..E60119")
+$enum: LoadError : uint16 {
+    ERR_LOAD_IO = 60100,
+    ERR_LOAD_PARSE = 60101,
+    ERR_LOAD_SCHEMA = 60102
+}
+
+$impl: FromError[FileError] for LoadError {
+    $fn:"from_err"(FileError e) -> LoadError { $ret LoadError::ERR_LOAD_IO; }
+}
+
+$fn:"load_port"(str path) -> Result[uint16, LoadError] {
+    $var: FileHandle f <- open_telemetry_file(path)?;      # FileError -> LoadError via FromError
+    $defer { f.close(); }                                  # runs on both `?` early-return and normal return
+    $var: Config cfg <- parse_config(f).map_err(|_| LoadError::ERR_LOAD_PARSE)?;
+    $ret cfg.port().ok_or(LoadError::ERR_LOAD_SCHEMA);
+}
+```
+
+> **PENDING CONVENTION (R2-A3-12)**: the closure literal `|args| expr` used in `map_err(|_| ...)` is the dominant sibling-doc form but closure/lambda notation is not defined in `docs/conventions/`; until it is, treat it as shorthand for an anonymous `$fn`.
+
+## 1.6 Error Trait, Causal Chains and Context
+
+Every error type implements `$trait: Error` (`code`, `message`, `source`, `category`, `is_transient`, `backtrace`, `diagnostic`; std-errors Section 2). The language contract:
+
+- `code()` of an `@error_band` enum returns the registry code (absolute mode: the discriminant; offset mode: `lo + discriminant`); `error_id` strings are `"E"` + zero-padded decimal (Section 8.5.2).
+- `source()` returns the *direct* cause only; `ErrorChain` walks to the root; `root_cause()` returns the last element. A chain is acyclic by construction (an error is moved into its wrapper); a cycle reachable through `source()` is a library bug and `ErrorChain::next` stops after `4096` links with a diagnostic note rather than looping.
+- `AnyError` is the only heap-allocating error type (one allocation per wrapper, `$vmem.$tier2_dram`); typed `$enum` errors are allocation-free.
+- Backtrace capture is lazy and controlled by `LG_BACKTRACE` (`0` off, `1` raw frames, `full` symbolicated); `Backtrace::disabled()` is a zero-cost sentinel; capture cost (`~1-4 us` per 32 frames raw) is paid at the *wrapper* creation, not on `?` propagation.
+
+```vetra
+$fn:"describe_chain"(&AnyError err) -> Vec[String] {
+    $var: Vec[String] lines <- Vec::new();
+    $var: ErrorChain chain <- err.chain();
+    $var: uint32 depth <- 0u;
+    while (depth < 64u) {
+        match (chain.next()) {
+            case Some(e): { lines.push(f"{depth}: [E{e.code():04}] {e.message()}"); }
+            case None: { $ret lines; }
+        }
+        depth = depth + 1u;
+    }
+    $ret lines;
+}
+```
+
+## 1.7 Layout and ABI of `Result` / `Option` (Normative for All Targets)
+
+| Type | Layout rule | Size examples |
+| :--- | :--- | :--- |
+| `Option[&T]`, `Option[$own Box[T]]`, `Option[$handle[T]]` | null niche: `None` = all-zero pointer | 8 bytes (x86-64, ARM64) |
+| `Option[bool]` / `Option[Enum]` | niche in invalid bool/enum value | 1 byte / size of enum |
+| `Result[void, E]` with `E` a fieldless `$enum : uint16` | success is a reserved zero value only if the enum has no zero variant; otherwise a 16-bit tag + 16-bit payload | 2 or 4 bytes |
+| `Result[T, E]` general | `tag : uint8` + payload union aligned to `max(align(T), align(E))` | `Result[uint32, uint16 enum]` = 8 bytes |
+| error `$enum` with payload variants (`ErrSpawnFailed(int32)`) | tagged union; tag is the `@error_band` discriminant narrowed to `uint16` | 8 bytes |
+
+Return convention: values up to 16 bytes are returned in registers (System V x86-64: `rax:rdx`; AAPCS64: `x0:x1`; Win64: up to 8 bytes in `rax`, larger via hidden `sret` pointer); larger values use the hidden `sret` out-pointer. `?` therefore compiles to one compare-and-branch on the tag (`test`/`cbz`) with the cold path marked `@cold`. Because the discriminant of an `@error_band` enum is the registry code, formatting `[E8320] VmemErrc::...` needs no lookup table on the happy path.
+
+## 1.8 Choosing the Right Mechanism
+
+| Situation | Mechanism | Never use |
+| :--- | :--- | :--- |
+| Expected, recoverable failure (I/O, parse, validation, network) | `Result[T, E]` with a band-mapped `$enum` | `$panic`, sentinel return values |
+| Value may legitimately be absent | `Option[T]` | `Result` with a dummy error |
+| Violated invariant / programmer bug / impossible state | `$panic` (+ `$recover` only at supervision boundaries) | `Result` (hides the bug) |
+| Hardware fault, signal, ECC, CPU exception | trap bridge -> `Result[T, HardwareFault]` or `$panic` per policy ([`std-interrupts-library.md`](../std/systems/std-interrupts-library.md)) | polling `errno` |
+| Several independent failures to report together | `ErrorGroup` (Section 1.9) | picking an arbitrary first error |
+| Async work failing / cancelled | `$handle[Result[T, E]]`, `$handle` state (Section 6.3) | detached routines that swallow errors |
+| Foreign (C) status-code API | wrap once at the FFI edge into `Result` | leaking raw `int` codes into Vetra APIs |
+| Cleanup that must run on every path | `$defer` / `$drop` | duplicated cleanup before each `$ret` |
+
+## 1.9 Aggregate Errors (`ErrorGroup`)
+
+Python 3.11 `ExceptionGroup`/`except*`, Java `Throwable.addSuppressed`, and Go `errors.Join` all solve "more than one failure". Vetra uses a plain value type, not a new control-flow construct:
+
+```vetra
+$struct: ErrorGroup {
+    $field: str message;
+    $field: Vec[AnyError] errors;          # insertion order = completion order is NOT used; order is by task index
+    $fn:"len"(&self) -> usize;
+    $fn:"find"[E: Error](&self) -> Option[&E];        # first member of type E
+    $fn:"split"[E: Error](self) -> (Vec[E], Option[ErrorGroup]);   # `except*` analogue
+}
+
+$impl: Error for ErrorGroup {
+    $fn:"code"(&self) -> i32 { $ret self.errors[0].code(); }             # first member's code (groups are never empty)
+    $fn:"message"(&self) -> String { $ret f"{self.message}: {self.errors.len()} errors"; }
+}
+
+$fn:"collect_all"[Iter, T, E: Error](Iter results) -> Result[Vec[T], ErrorGroup];
+```
+
+> **PENDING CONVENTION (R2-A3-10)**: `ErrorGroup`, `collect_all`, and the `split` (`except*`) analogue are not yet in `$std::errors`; the form above is proposed (value type + library functions, no new keyword). Cleanup errors raised while an error is already in flight (Java *suppressed*) are attached with `AnyError::context`-style `with_suppressed(e)` on the same type.
+
+```vetra
+$fn:"validate_all"(&Config cfg) -> Result[void, ErrorGroup] {
+    $var: Vec[AnyError] problems <- Vec::new();
+    $if (cfg.port == 0u) { problems.push(AnyError::msg("port must be non-zero")); }
+    $if (cfg.workers > 4096u) { problems.push(AnyError::msg("workers exceeds 4096")); }
+    $if (problems.is_empty()) { $ret Ok(()); }
+    $ret Err(ErrorGroup { message: "invalid configuration", errors: problems });
+}
+```
+
+## 1.10 Arithmetic, Conversion and Bounds Faults (Where They Land)
+
+| Fault | `$dev` (`overflow-checks=on`) | `$release` (`overflow-checks=off`) | Explicit alternative (always defined) | C / C++ | Java | Python | Rust |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| signed/unsigned integer overflow | `$panic` | two's-complement wrap (defined, never UB) | `checked_*` -> `Option`, `wrapping_*`, `saturating_*`, `overflowing_*` | signed overflow is UB | silent wrap | arbitrary precision | same split |
+| division / remainder by zero (integer) | `$panic` | `$panic` (always checked) | `checked_div` | UB / `SIGFPE` | `ArithmeticException` | `ZeroDivisionError` | panic |
+| shift count `>= width` | `$panic` | masked by width (defined) | `checked_shl` | UB | masked | n/a | panic / masked |
+| out-of-bounds index | `$panic` (`E0401` when statically provable) | `$panic` (bounds checks stay on unless `@unchecked_index` in `$unsafe`) | `get(i) -> Option` | UB | `ArrayIndexOutOfBounds` | `IndexError` | panic |
+| narrowing cast | compile error `E1042` unless explicit `as`; lossy `as` truncates | same | `try_into -> Result[T, CastErrorKind]` (`E13240..E13259`) | implementation-defined | explicit cast truncates | n/a | `as` truncates |
+| float invalid / div-by-zero | IEEE-754: `NaN` / `Inf`, flags in `$fenv`; no panic | same | `$fenv::trap(FE_INVALID)` converts to `FloatingPointError`-style `Err` | `fenv.h` | no trap | `FloatingPointError` only in `numpy` errstate | no trap |
+| allocation failure | `$vmem` tier fallback then `Err(E8304)`/`E8309` class | same | `try_alloc -> Result` | `NULL` / `bad_alloc` | `OutOfMemoryError` | `MemoryError` | abort / `try_reserve` |
+| stack overflow | guard page -> `SIGSEGV` on alt-stack -> `$panic` "stack overflow" (then abort: unwinding on an exhausted stack is unsafe) | same | `@stack_budget(bytes)` static check (`--emit-stack-sizes`) | UB / crash | `StackOverflowError` | `RecursionError` | abort |
+
+> **PENDING CONVENTION (R2-A3-11)**: the `checked_*`/`wrapping_*`/`saturating_*`/`overflowing_*` method family, `@unchecked_index`, `@stack_budget`, `try_alloc` and the `overflow-checks` profile key are the Rust/C23 `<stdckdint.h>` analogues; their normative names belong in [`operations.md`](operations.md) / [`constants,notations-and-operators.md`](constants,notations-and-operators.md); this file only fixes *where the fault lands*.
+
+
 
 ---
 
@@ -69,7 +241,7 @@ match (opt_sensor){
 
 For unrecoverable bugs, hardware anomalies, and contract violations, Vetra provides controlled panics.
 
-## 1. Triggering Panics ($panic)
+## 2.1 Triggering Panics ($panic)
 - `$panic`: Immediately aborts normal sequential execution, emits a source-correlated diagnostic backtrace, and initiates unwinding or immediate termination:
 
 ```vetra
@@ -81,12 +253,12 @@ $fn:"divide_exact"(int64 a, int64 b) -> int64 {
 }
 ```
 
-## 2. Panic Strategies: Unwind vs. Abort
+## 2.2 Panic Strategies: Unwind vs. Abort
 The compilation engine supports two panic strategies configurable via build profiles:
 1. `-C panic=unwind` (Default): Executes two-phase stack unwinding, calling destructors (`$drop`) for all stack-allocated variables and returning memory to `$vmem`.
 2. `-C panic=abort`: Immediately executes a hardware halt instruction (`UD2` on x86-64, `UDF` on ARM64), generating a minidump with zero runtime unwinding binary overhead (ideal for avionics, medical devices, and embedded microcontrollers).
 
-## 3. Panic Trapping & Handle Recovery ($recover)
+## 2.3 Panic Trapping & Handle Recovery ($recover)
 - `$recover`: Creates a protective barrier around worker handles, async pipelines, and thread pools, preventing an individual thread's panic from crashing the entire process:
 
 ```vetra
@@ -101,6 +273,86 @@ $handle: "h_worker" <- $async $fn:"worker_job"(){
     ack "h_worker";
 };
 ```
+## 2.4 Panic Payloads, Hooks and the Double-Panic Rule
+
+- `$panic(args...)` formats its arguments with the `$format` machinery into a `PanicPayload { message, cause, location }` (std-errors Section 6.3). The `SourceLocation` is the call site (`$source_location` intrinsic), not the panic runtime.
+- A **panic hook** (`set_panic_hook`) runs *before* unwinding starts, on the panicking thread/routine, with the stack intact; it receives `PanicInfo { payload, thread_id, backtrace }`. The default hook prints `thread '<name>' panicked at <file>:<line>:<col>: <message>` plus a backtrace if `LG_BACKTRACE` is set, to `stderr`. A hook must not allocate from a tier that may be exhausted (`$vmem.$tier0_cache`/`$tier1_vram` hooks are rejected at install time with `E5000`-range) and must not panic: a panic inside a hook, or a panic raised while `$drop` runs during phase 2, is a **double panic** and executes `abort` (`UD2` / `UDF`) immediately with a minidump (Section 7.4).
+- Per-thread panic count: the runtime keeps `panicking: bool` in the routine control block so `$drop` can ask `$std::except::panicking()` (analogue of C++ `std::uncaught_exceptions`, Rust `thread::panicking`) and avoid fallible cleanup while unwinding.
+- Panic payload types: `str`/`String` message (the `$panic` default), or any `$own dyn Error` via `$panic_with(err)`; `$recover` hands back a `PanicPayload` whose `downcast_ref[E]` recovers the original typed error.
+- `$panic` is **SYNC** by nature (it never returns and does not use the scheduler); it is not a blocking API and not a SYNC-GATE of the Hyper-Async model; the *consequences* (routing to `$tc.dead_letter_ch`, respawn) are ASYNC.
+
+## 2.5 `$recover` Semantics and Unwind Safety
+
+`$recover` / `catch_unwind` is a **containment boundary**, not a general `try`. Rules:
+
+1. It is only effective under `-C panic=unwind`; under `-C panic=abort` the guarded block runs but a panic aborts the process (Section 2.9).
+2. Everything captured by reference into the guarded block is *possibly torn* after a panic. Vetra's unwind-safety rule (analogue of Rust `UnwindSafe`): a `&mut` borrow may cross a `$recover` boundary only if the type is marked `@unwind_safe` or the call site wraps it in `AssertUnwindSafe(...)`; `Mutex`-like types become *poisoned* when a guard is dropped while panicking and return `Err(PoisonError)` from `lock()` (opt-out: `ParkingMutex`, which never poisons).
+3. Re-raising is explicit: `resume_unwind(payload)` continues unwinding without invoking the hook again.
+4. A `$recover` inside `$drop` while panicking is allowed only if it is the outermost fence (otherwise double-panic abort).
+5. Panics never cross an `$async` boundary silently: the `$handle[T]` of a panicked async routine reports `Err(PanicPayload)` to its awaiter (Section 6.3).
+6. FFI boundaries abort (`ERR-FFI-001`, Section 7.2 rule 6) unless the import is declared `unwind`.
+
+> **PENDING CONVENTION (R2-A3-13)**: `$panic_with`, `resume_unwind`, `AssertUnwindSafe`, `@unwind_safe`, `PoisonError`/`ParkingMutex` and `$std::except::panicking()` are proposed names; `set_panic_hook`, `catch_unwind` and `PanicPayload` already exist in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 6.
+
+```vetra
+$fn:"run_plugin"(&Plugin p, &Request req) -> Result[Response, PluginFailure] {
+    $var: r <- catch_unwind(|| p.handle(req));          # fence: a plugin bug must not take the host down
+    match (r) {
+        case Ok(resp):  $ret Ok(resp);
+        case Err(pay): {
+            log("plugin panicked at ", pay.location.file_path, ":", pay.location.line_no, ": ", pay.message);
+            $ret Err(PluginFailure::Panicked(pay.message));
+        }
+    }
+}
+```
+
+## 2.6 Assertions, Unreachable Code and Contracts
+
+| Facility | Behaviour | Release behaviour | Upstream |
+| :--- | :--- | :--- | :--- |
+| `assert_eq(a, b)`, `assert_ne`, `assert_true`, `assert_close(a, b, tol)` (`$std::testing`) | `$panic` with both operands printed (`left`/`right`) and `SourceLocation` | kept (they are test tools; not compiled out unless inside a `$test` stripped build) | gtest `ASSERT_*`, JUnit `assertEquals`, `pytest` rewrites |
+| `$debug_assert(cond, msg)` | checked only when `debug-assertions=on` | removed; condition not evaluated | `assert` with `NDEBUG`, Rust `debug_assert!` |
+| `$assert(cond, msg)` | always checked | kept | Rust `assert!`, C `assert` (without `NDEBUG`) |
+| `$unreachable()` | in `$dev`: `$panic("entered unreachable code")`; in `$release` it is the optimiser hint `@unreachable` | UB-free hint only inside `$unsafe`; otherwise lowered to `$panic` | `__builtin_unreachable`, Rust `unreachable!` / `unreachable_unchecked` |
+| `$todo()` / `$unimplemented()` | `$panic` with fixed message | kept | Rust `todo!`/`unimplemented!` |
+| Preconditions (`@requires(expr)`), postconditions (`@ensures(expr)`), invariants (`@invariant(expr)`) | checked in `$dev`; `$release` follows `contracts=off|observe|enforce` (`enforce` panics, `observe` logs once per site) | | C++26 contracts (`pre`/`post`/`contract_assert`), Java `assert`, Eiffel |
+
+> **PENDING CONVENTION (R2-A3-14)**: `$assert`, `$debug_assert`, `$unreachable`, `$todo`, `$unimplemented`, `@requires`/`@ensures`/`@invariant` and the `contracts` profile key are not defined in `docs/conventions/`; proposed forms mirror C++26 contracts and Rust assertion macros. `assert_eq` & co. are defined in [`modules-and-package-manager.md`](modules-and-package-manager.md) (`$std::testing`) and std-testing docs.
+
+## 2.7 Process Exit Status: `$main` Return, `Termination` and Abnormal Exit
+
+| `$main` return type | Exit status |
+| :--- | :--- |
+| `void` / `int32` | `0` / value truncated to `0..127` (values `>= 128` reserved for signal exits) |
+| `Result[void, E]` | `Ok` -> `0`; `Err(e)` -> diagnostic `[E####] message` (with causal chain) on `stderr`, exit `1` |
+| `Result[int32, E]` | `Ok(n)` -> `n`; `Err` as above |
+| implements `$trait: Termination` (`fn report(self) -> ExitCode`) | as returned (analogue of Rust `Termination`, Java `System.exit`, C `exit`) |
+
+An uncaught `$panic` in the main routine: unwinding completes (phase 2), then exit `101`; `-C panic=abort`: `134` (`128 + SIGABRT`); fatal hardware trap: `128 + signo` (`SIGSEGV` -> `139`, `SIGILL` -> `132`, `SIGFPE` -> `136`). The CLI-level exit-code groups are in [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) §5.3. Exit status `101` for panics and `ExitCode` registry (`sysexits.h` parity: `64` usage, `65` data, `66` no input, `69` unavailable, `70` software, `73` cannot create, `74` I/O, `75` temp-fail, `77` permission, `78` config) follow the `ExitCode` enum registered in Section 8.13 (`E13620..E13649`, `discr: "external"`).
+
+> **PENDING CONVENTION (R2-A3-15)**: `$trait: Termination` and exit status `101` for panics are proposed (Rust parity); the rest of this table restates existing CLI behaviour.
+
+## 2.8 Stack Overflow, Out-of-Memory and Resource Exhaustion
+
+- **Stack overflow**: each routine stack ends in a guard page. The fault is delivered on a pre-registered alternate signal stack (`sigaltstack` / Windows `SetThreadStackGuarantee`); the handler prints `thread '<name>' has overflowed its stack` and **aborts** (never unwinds: the stack has no room for cleanup frames). Micro/nano routines have static frame budgets checked at compile time (`--emit-stack-sizes`); exceeding the budget is a compile-time `E3000`-range diagnostic.
+- **Out-of-memory**: allocation walks the `$vmem` tier fallback policy; when every permitted tier is exhausted the allocator returns `Err` through `try_alloc`-style APIs and **panics** through the infallible ones (`Box::new`-style), with the diagnostic `ERR_VMEM_*`/`E8304`/`E8309` class code; on a catastrophic fallback (`E8309`) the engine checkpoints and shuts down per the ECC/checkpoint plan.
+- **Descriptor/handle exhaustion** (`EMFILE`, `ENFILE`): ordinary `Errc` values (`E13000..E13199`, offset mode) returned through `Result`; never a panic.
+- **Poisoned worker**: Section 6.1.
+
+## 2.9 Panic Strategy Matrix
+
+| Property | `-C panic=unwind` (default `$dev`/`$release`) | `-C panic=abort` (`$bootstrap`, `$baremetal`, `$realtime`) |
+| :--- | :--- | :--- |
+| `$drop` / `$defer` run on panic | yes (phase 2) | no |
+| `$recover` / `catch_unwind` | effective | no-op fence (panic aborts) |
+| Binary size | `+5..12 %` for `.eh_frame`/LSDA tables | smallest |
+| Happy-path cost | zero | zero |
+| Worker isolation (Section 6.1) | per-routine | per-process (supervisor restarts the process) |
+| Crash artefact | backtrace + optional minidump | minidump (`UD2`/`UDF` at fault site) |
+| Mixed-mode linking | an `unwind` crate may link into an `abort` binary (its landing pads are discarded) but not the reverse (`E5000`-range link error) | |
+
+
 
 ---
 
@@ -108,7 +360,7 @@ $handle: "h_worker" <- $async $fn:"worker_job"(){
 
 The compiler generates human-readable diagnostics with source code context, column spans, ANSI color formatting, and automated machine-readable suggestions.
 
-## 1. Diagnostic Report Layout
+## 3.1 Diagnostic Report Layout
 ```
 error[E0382]: use of moved value: `sensor_buffer`
   --> src/compute/kernel.vtra:42:15
@@ -124,7 +376,7 @@ error[E0382]: use of moved value: `sensor_buffer`
    = note: see https://docs.registrar.org/errors/E0382
 ```
 
-## 2. Diagnostic Category Catalog
+## 3.2 Diagnostic Category Catalog
 The complete numeric registry (master bands, owners, per-library blocks, the `@error_band` attribute and its diagnostics) is normative in **Section 8**; this catalog lists the compile-time bands and the per-code sets that other documents define (the *reserved legacy sets* of Section 8.3).
 
 - **`E0001`–`E0299`**: Lexical scanning, literal parsing, and token violations.
@@ -164,7 +416,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E9900`–`E9999`**: Reserved. `E9999` is a range end only.
 - **`E10000`–`E65535`**: Systems/backend/devtools/non-std (`E10000`–`E11999`), math & science (`E12000`–`E12999`), core std runtime (`E13000`–`E13999`), user and third-party packages (`E20000`–`E59999`), documentation examples (`E60000`–`E60999`) — see Section 8.1.
 
-## 3. Warning & Error Suppression Directives (@warn, @error)
+## 3.3 Warning & Error Suppression Directives (@warn, @error)
 - Configures compiler linter behavior per module, struct, or function:
 
 ```vetra
@@ -177,6 +429,133 @@ $fn:"scratchpad_test"() {
 # Deny unsafe casts globally
 @error.deny(unsafe_pointer_cast)
 ```
+## 3.4 Diagnostic Data Model
+
+A compiler/runtime diagnostic is one `DiagnosticReport` (std-errors Section 2) with these fields; every renderer (`human`, `short`, `json`, `sarif`) is a pure function of it, so output never depends on terminal state.
+
+| Field | Type | Rule |
+| :--- | :--- | :--- |
+| `code` / `error_id` | `E####` / `E#####` or a registered `ERR_<PFX>_NNN` name | exactly one; absent only for free-form notes |
+| `severity` | `error`, `warning`, `note`, `help`, `remark` (compile-time) / `DiagnosticSeverity` `Trace..Fatal` (runtime) | `note`/`help`/`remark` are children, never top-level |
+| `message` (headline) | single line, lowercase first word, no trailing period, no ANSI | `<= 120` chars; details go to labels |
+| `primary_span` | `SourceSpan{file, start, end}` (1-based line, 1-based column counted in Unicode scalar values; byte offsets also in JSON) | exactly one; macro-generated code points at the call site and carries an `expansion` chain |
+| `labels` | list of `(span, text, primary?)` | secondary labels render as `-----`, primary as `^^^^^` |
+| `notes` / `help` | list of strings | `help` is actionable, `note` is context |
+| `suggestions` | `FixItSuggestion{span, replacement, applicability}` | applicability below |
+| `children` | nested diagnostics (e.g. "previous definition here") | sorted by span |
+| `backtrace` | optional | runtime diagnostics only |
+| `doc_url` | `https://docs.registrar.org/errors/<code>` | `vetrac explain <code>` prints the same text offline |
+
+Suggestion applicability (parity with `rustc`'s `Applicability`, `clang` fix-its, `gcc` `-fdiagnostics-parseable-fixits`):
+
+| Value | Meaning | Applied by `--fix` |
+| :--- | :--- | :--- |
+| `machine_applicable` | semantically safe, compiles after applying | yes |
+| `maybe_incorrect` | plausible but may change meaning | only with `--fix --broken-code-ok` style confirmation (`--fix=all`) |
+| `has_placeholders` | contains `<type>`-style holes | never |
+| `unspecified` | unknown | never |
+
+## 3.5 Severity Levels, Lint Groups and Level Control
+
+Levels, from weakest to strongest: `allow` < `warn` < `deny` < `forbid`. `deny` turns the lint into an error without aborting at the first occurrence (all occurrences are collected). `forbid` is `deny` that cannot be lowered later by `@warn.allow`/`@error.deny` in an inner scope or by `--allow` on the command line (reported as a compile-time error; its numeric code is pending allocation by the registry owner, see R2-A3-16). `--cap-lints <level>` clamps the level of lints emitted from *dependencies* (default `warn` for registry packages, `deny` for the workspace's own packages).
+
+| Group | Contents (examples) | Default level | Closest upstream |
+| :--- | :--- | :--- | :--- |
+| `correctness` | `unused_must_use`, `unreachable_code`, `overlapping_patterns`, `invalid_cast`, `mutable_transmute` | `deny` | clippy::correctness, `-Wall` subset |
+| `style` | naming (`non_snake_case`, `non_camel_case_types`, `non_upper_case_globals`), unused imports/variables | `warn` | `-Wunused`, rustc style lints, `checkstyle` |
+| `perf` | needless copies, `$vmem` tier thrash patterns, redundant `.clone()` | `warn` | clippy::perf |
+| `suspicious` | float equality, shadowed binding, `?` on never-failing conversion | `warn` | `-Wextra`, clippy::suspicious |
+| `pedantic` | cast truncation, missing docs, too-many-arguments | `allow` | `-Wpedantic`, clippy::pedantic |
+| `unsafe` | `unsafe_pointer_cast`, `unsafe_block_without_comment` | `warn` (`deny` in `$realtime`) | `-Wcast-align`, `unsafe_op_in_unsafe_fn` |
+| `deprecated` | use of `@deprecated(since, note)` items | `warn` | `-Wdeprecated-declarations`, `[[deprecated]]`, `@Deprecated` |
+| `future_incompat` | constructs that will be errors in the next `$edition` | `warn` (reported in the build summary) | rustc future-incompat report |
+| `docs` | `missing_docs`, `broken_intra_doc_link`, `docstring_unterminated` (`E0813`) | `warn` | `-Wdocumentation`, rustdoc lints, `pydocstyle` |
+
+Attribute forms (`@warn`, `@error` of Section 3.3) per scope and the extra attribute `@warn.expect(<lint>)` — suppresses the lint *and* warns if the lint did **not** fire (`unfulfilled_lint_expectation`), preventing stale suppressions (Rust `#[expect]`, Java `@SuppressWarnings` has no such check):
+
+```vetra
+@warn.allow(unused_variables)                 # module/function scope; stays valid, never stale-checked
+$fn:"scratch"() { int32 temp = 100; }
+
+@warn.expect(float_equality)                  # warns if no float equality remains here
+$fn:"is_exact_zero"(float64 x) -> bool { $ret x == 0.0; }
+
+@error.deny(unsafe_pointer_cast)              # promote to error for the rest of the module
+```
+
+> **PENDING CONVENTION (R2-A3-16)**: `@warn.expect(...)`, the lint-group names, and `--cap-lints` are proposed; `@warn.allow` / `@error.deny` and the `@deprecated`/`@must_use` family are existing (Section 3.3, `DIR-ATTR-001`).
+
+Comparison with other toolchains:
+
+| Task | C / C++ (gcc, clang, MSVC) | Java (`javac`) | Python | Rust | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Enable common warnings | `-Wall -Wextra` / `/W4` | `-Xlint:all` | `-W default`, `python -X dev` | default + `clippy` | default set + `vetra lint` |
+| Warnings as errors | `-Werror` / `/WX` | `-Werror` | `-W error` | `-D warnings` | `--deny warnings` |
+| Per-diagnostic control | `-Wno-<x>`, `#pragma GCC diagnostic` | `@SuppressWarnings("x")` | `warnings.filterwarnings` | `#[allow]`/`#[warn]`/`#[deny]`/`#[forbid]` | `@warn.allow` / `@error.deny` / `--allow|--warn|--deny|--forbid` |
+| Pedantic ISO mode | `-pedantic-errors` | n/a | n/a | n/a | `--deny pedantic` |
+| Error cap | `-fmax-errors=N` | `-Xmaxerrs N` | n/a | n/a | `--max-errors N` |
+| Machine output | `-fdiagnostics-format=json`, `-fsarif-...` | `-XDrawDiagnostics` | `warnings` hooks | `--error-format=json` | `--error-format=json|sarif` |
+
+## 3.6 Human Layout Details
+
+- Gutter width = number of digits of the largest line number shown; tabs render as `4` spaces; lines longer than `--diagnostic-width` (default terminal width, `100` when piped) are windowed around the span with `...`.
+- Multi-line spans draw a `/`-`|`-`\` bracket in the gutter; overlapping labels are staggered so every label text stays on its own line.
+- Colours (`--color=auto` honours `NO_COLOR`/`CLICOLOR_FORCE`): `error` red-bold, `warning` yellow-bold, `note` green, `help` cyan, spans blue. Never emitted when `stderr` is not a TTY unless `--color=always`.
+- Order: diagnostics are emitted in source order (file path, then line, then column); within one span, errors before warnings. The driver merges per-worker buffers into this order (Section 7.5); `--error-format=json` preserves the same order.
+- Limits: at most `100` errors (`--max-errors`); after the limit a single `aborting due to N previous errors` line is printed (exit `1`). Duplicate diagnostics (same code, span and message) are collapsed with a `(repeated N times)` note.
+
+## 3.7 JSON and SARIF Schemas
+
+One JSON object per line (`--error-format=json`), stable field names (additions are backward compatible; removals require a new `schema` major):
+
+```json
+{
+  "schema": "vetra.diagnostic/1",
+  "code": "E0382",
+  "severity": "error",
+  "message": "use of moved value: `sensor_buffer`",
+  "spans": [
+    {"file": "src/compute/kernel.vtra", "line_start": 42, "col_start": 15, "line_end": 42, "col_end": 28,
+     "byte_start": 1204, "byte_end": 1217, "is_primary": true, "label": "value used here after move"}
+  ],
+  "children": [
+    {"severity": "help", "message": "borrow `&sensor_buffer` instead of moving ownership", "spans": []}
+  ],
+  "suggestions": [
+    {"applicability": "maybe_incorrect", "span_index": 0, "replacement": "&sensor_buffer"}
+  ],
+  "doc_url": "https://docs.registrar.org/errors/E0382"
+}
+```
+
+SARIF 2.1.0 mapping (`--sarif`, parity with `gcc -fdiagnostics-format=sarif-file`, `clang-tidy --export-fixes` converters, CodeQL consumers): `code` -> `result.ruleId`; `severity` -> `result.level` (`error`->`error`, `warning`->`warning`, `note`/`help`/`remark`->`note`); primary span -> `result.locations[0].physicalLocation` (`region.startLine/startColumn/endLine/endColumn`, `charOffset`/`charLength`); labels/secondary spans -> `result.relatedLocations`; suggestions -> `result.fixes[].artifactChanges[].replacements[]`; the registry row of Section 8.2 -> `tool.driver.rules[]` with `helpUri = doc_url`. Exit code is independent of the output format.
+
+## 3.8 Diagnostics for Runtime Errors (Same Registry, Different Sink)
+
+An unhandled `Err(E)` reaching a sink (`$main` return, `$tc` dead-letter, `log_error`) is rendered with the same model: `[E8320] VmemErrc::ERR_VMEM_TIER0_CACHE_EXHAUSTED: tier0 cache exhausted (requested 65536 B, free 4096 B)` followed by the `source()` chain (`caused by:` lines, depth-limited to 16 in human output, unlimited in JSON) and an optional backtrace. The `error_id` field of the JSON/SARIF output is the same string the compiler prints, so tooling can join build-time and run-time errors on one key. Telemetry sinks (`$std::log`, OpenTelemetry `exception` events) receive `code`, `category`, `is_transient`, and the chain depth; they never receive local-variable values (privacy default).
+
+## 3.9 Warnings Subsystem at Run Time
+
+Compile-time lints are for the compiler; **run-time warnings** (Python `warnings`, Java `System.Logger.WARNING`, C++ none, Rust `log::warn!`) are values routed through the same `DiagnosticReport` with `severity = Warn`:
+
+- Categories: `DeprecationWarning`, `ResourceWarning` (leaked handle detected in `$drop`), `RuntimeWarning` (e.g. denormal flush), `UserWarning`, `FutureWarning`, `NumericalWarning` (loss of precision; `numpy` errstate analogue).
+- Filters are a *priority-ordered list* `(action, category, message-regex, module, line)` with actions `default` (once per location), `always`, `once`, `module`, `ignore`, `error` (promote to `Err`/`$panic`). The "once per location" registry is a lock-free hash set keyed by `(code, SourceLocation)` kept in `$vmem.$tier2_dram`; filters are set by `-W` style CLI flag `--rt-warn <action>[:<category>]` or `VETRA_WARN` env var.
+- Capture: `catch_warnings { ... }` collects instead of printing, and restores the previous filter list on scope exit (including on panic, because it is a scope guard).
+- Execution class: emitting a warning is **ASYNC** (appended to a per-routine ring and drained by the logging routine); it never blocks the producer. A full ring drops the oldest entry and increments a `warnings_dropped` counter.
+
+> **PENDING CONVENTION (R2-A3-17)**: the run-time warning filter API (`--rt-warn`, `VETRA_WARN`, `catch_warnings`, category names) is proposed; `$std::errors` has `DiagnosticSeverity::Warn` but no filter layer.
+
+## 3.10 Compile-Time Diagnostics Quality Rules (for compiler authors)
+
+1. Every diagnostic has a registry code or is a child of one; no bare `error: something went wrong`.
+2. Primary span is the *smallest* span that, when edited, can fix the problem; never a whole function.
+3. Messages are stable identifiers for tests; wording changes are allowed, **code and span semantics are not** (golden tests key on code + primary span + applicability).
+4. No cascading errors: after a type error on `x`, uses of `x` are typed `{error}` and silently accepted (parity with rustc/clang "poison" types), so one mistake yields one diagnostic.
+5. Parse recovery: the parser resynchronises on `;` / matching `}` / next `$`-keyword at column 1; a missing delimiter error always points at the *opening* token as a secondary label.
+6. Suggestions are produced only when an automated fix is at least `maybe_incorrect` with a single unambiguous edit set.
+7. Deterministic output: byte-identical across thread counts and platforms except for path separators (normalised with `--remap-path-prefix`).
+
+
 
 ---
 
@@ -184,17 +563,36 @@ $fn:"scratchpad_test"() {
 
 When running with `-C panic=unwind`, the execution engine employs zero-cost Call Frame Information (CFI / `.eh_frame` on ELF, SEH on Windows).
 
-## 1. Zero-Cost Happy Path
+## 4.1 Zero-Cost Happy Path
 - In the absence of an error or panic, `try` blocks incur **zero CPU instruction overhead**. No setjmp/longjmp or exception stack pushes are executed.
 
-## 2. The Two-Phase Search and Cleanup Protocol
+## 4.2 The Two-Phase Search and Cleanup Protocol
 1. **Phase 1 (Search Phase)**:
    - The runtime walks the call stack backward from the panic site using `.eh_frame` CIE/FDE tables.
    - Determines if any frame on the stack contains an active `$recover` or `catch` handler matching the error type.
-   - If no handler is found, the runtime invokes `std::terminate()` without running destructors, generating a clean core dump.
+   - If no handler is found, the runtime invokes `$std::except::terminate()` without running destructors, generating a clean core dump.
 2. **Phase 2 (Cleanup / Unwind Phase)**:
    - The runtime walks the stack a second time from the leaf frame to the landing pad.
    - Destructs local stack variables, returns uniquely owned `$vmem` allocations, updates register states, and jumps directly to the handler landing pad.
+## 4.3 Unwind Tables and Cost Model
+
+| Target | Unwind format | Section / mechanism | Notes |
+| :--- | :--- | :--- | :--- |
+| x86-64 Linux/BSD | DWARF CFI | `.eh_frame` + `.eh_frame_hdr` binary-search table + LSDA in `.gcc_except_table` | `_Unwind_RaiseException`-compatible two-phase walk |
+| AArch64 Linux | DWARF CFI | same sections; `PAC`-signed return addresses are authenticated during the walk (`DW_CFA_AARCH64_negate_ra_state`) | `BTI` landing pads emitted for catch targets |
+| x86-64 Windows | SEH tables | `.pdata` / `.xdata` (`UNWIND_INFO`), language-specific handler `__vetra_seh_handler` | table-based, zero cost on the non-throwing path |
+| AArch64 Windows | ARM64 `.pdata`/`.xdata` | compact unwind encoding where possible | |
+| AArch64 macOS | compact unwind + DWARF fallback | `__unwind_info` | 16 KiB pages (`E9302`) |
+| `$baremetal` / `$realtime` | none (`-C panic=abort`) | `UD2` / `UDF` trap | no tables emitted |
+| GPU (PTX/AMDGCN/SPIR-V) | none | device-side `$panic` sets a fault word and traps the wave; the host stream reports `Err(DeviceFault)` | no device unwinding |
+
+Cost model: throw path is `O(frames)` in phase 1 plus `O(live_locals)` in phase 2, each frame costing roughly `0.5-2 us` (cold CFI lookup dominates); table size is `~1.5-3 %` of `.text`; `try`/`catch`/`$defer` on the happy path executes **zero** extra instructions (landing pads are out of line, marked `@cold`). Use `Result` for control flow that is expected to happen more often than about once per `10^4` calls; panics are for bugs.
+
+Landing-pad generation rules: one cleanup pad per scope that owns droppable locals or has a `$defer`; pads are shared when drop sequences are identical (code-size optimisation, preserves LIFO order); a catch pad's type filter is the registry-stable `type_hash` of the matched error/payload type (not its name).
+
+Cross-module/ABI stability: the unwind personality and LSDA format are versioned by `abi_version` in `vetra_obj`; objects with different `abi_version` cannot be linked (`ERR_CLI_013`-class link diagnostic). A `$noexcept` function that is reached by an unwinding exception calls `terminate` at the function boundary *after* phase 1 found no handler up to that frame (so the crash dump still shows the leaf).
+
+
 
 ---
 
@@ -273,7 +671,7 @@ $stmac: ($name <- "mission_critical_fsm"; $model <- "finite-state-machines"){
 
 Bulk workloads running millions of concurrent `$routine`/`$micro_routine`/`$nano_routine` tasks cannot allow one poisoned input item to crash the entire `$worker_pool` or leave pipeline latches in torn speculative state.
 
-## 1. Per-Routine Panic Isolation Boundaries (`$recover`)
+## 6.1 Per-Routine Panic Isolation Boundaries (`$recover`)
 - Every worker invocation wraps child `$routine` and `$micro_routine` frames inside an isolated `$recover("worker_sandbox")` landing pad.
 - If a child routine triggers `$panic("corrupt_payload")`, the runtime:
   1. Unwinds only that routine's `$routine_frame` or releases its `$micro_frame` back to the slab allocator.
@@ -282,8 +680,8 @@ Bulk workloads running millions of concurrent `$routine`/`$micro_routine`/`$nano
 
 ```vetra
 $micro_routine: "isolated_worker_loop"($chan[Job] rx, $chan[FailedJob] dlq) {
+    $var: Job item <- rx;
     $recover("routine_panic_fence") {
-        $var: Job item <- rx;
         process_strict_job(item)?;
     } except (PanicError err) {
         dlq <- FailedJob { $job_id: item.id; $reason: err.$msg; };
@@ -292,18 +690,66 @@ $micro_routine: "isolated_worker_loop"($chan[Job] rx, $chan[FailedJob] dlq) {
 }
 ```
 
-## 2. Speculative Pipeline Reorder Buffer (`$rob`) Precise Exception Squashing
+## 6.2 Speculative Pipeline Reorder Buffer (`$rob`) Precise Exception Squashing
 - Inside `$pipelining: parallel` superscalar stages, out-of-order `$nano_routine` workers may execute past an unresolved branch or faulting memory load.
 - Exceptions raised in speculative stages are **never delivered immediately**; instead they tag the entry's `$rob` fault bit.
 - Only when that instruction reaches the `$rob` head for in-order retirement does the engine trigger `$flush(stages: ["IF", "ID", "EX", "MEM"], rob: &active_rob)`, squashing all younger speculative tokens cleanly and maintaining exact sequential exception semantics.
 
+
+## 6.3 Errors Across `$handle[T]` (Hyper-Async Error Semantics)
+
+An asynchronous operation never "throws to its caller" — the caller may have moved on. The contract:
+
+| Event | What the awaiter observes | Notes |
+| :--- | :--- | :--- |
+| `$async $fn` returns `Ok(v)` / `Err(e)` | `$await h` evaluates to that `Result` | `h` has type `$handle[Result[T, E]]` |
+| `$async $fn` panics (unwind mode) | `$await h` yields `Err(PanicPayload)` wrapped as `JoinError::Panicked(payload)` | the routine frame is released; siblings continue (Section 6.1) |
+| handle cancelled (`h.cancel()`, owner dropped, `$select` loser) | `JoinError::Cancelled` at the next `$await`; the routine observes cancellation at its next `$yield`/`$await` point | cancellation is cooperative; `$defer`/`$drop` run |
+| deadline exceeded (`$timeout(h, d)`) | `JoinError::TimedOut` (the underlying handle keeps running unless `.cancel_on_timeout`) | |
+| awaited twice | second `$await` is a type error (a `$handle` is consumed) unless it is a `$shared_handle` (clones the `Result`) | |
+| handle dropped without await | the result is discarded; a *dropped `Err`* is reported once as a `ResourceWarning`-class diagnostic (`unawaited_error`) to prevent silent loss | analogue of Rust "unused Result" for futures, Python "Task exception was never retrieved" |
+| `$intr` delivered while the routine runs | interrupt handlers are top-half and cannot fail the routine; they set an `Err` in the handle's completion slot (`SYNC-GATE`: top-half ISR ack only) | see [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md) |
+
+> **PENDING CONVENTION (R2-A3-19)**: `JoinError` (`Panicked`/`Cancelled`/`TimedOut`), `h.cancel()`, `$timeout`, `$shared_handle`, `join_all` and `unawaited_error` are proposed names for the handle-lifecycle surface that [`conditional,control-and-loops.md`](conditional,control-and-loops.md) §`async/await/ack` and the routines std doc leave unspecified.
+
+Execution class: all of the above is **ASYNC**; the completion slot write is a single atomic publish (the minimal SYNC-GATE of the handle protocol). Fan-out/fan-in uses `collect_all` (Section 1.9) so the first error does not hide the others, or `$select_any` when only the first matters.
+
+```vetra
+$async $fn:"fetch_all"(Vec[str] urls) -> Result[Vec[Bytes], ErrorGroup] {
+    $var: Vec[$handle[Result[Bytes, NetError]]] hs <- Vec::new();
+    for ($var: usize i in 0..urls.len()) { hs.push(http_get(urls[i])); }     # all started immediately (ASYNC)
+    $var: Vec[Result[Bytes, NetError]] done <- $await join_all(hs);          # completion via $intr_cycle
+    $ret collect_all(done.into_iter().map(|r| r.map_err(AnyError::new)));
+}
+```
+
+## 6.4 Supervision Strategies
+
+Worker pools use supervision trees (Erlang/OTP, Akka vocabulary) expressed with existing `$tc`/`$recover` primitives; the policy is data, not control flow:
+
+| Strategy | Meaning | Restart intensity | When to use |
+| :--- | :--- | :--- | :--- |
+| `one_for_one` | restart only the failed worker | `max_restarts` per `period` | independent request handlers |
+| `one_for_all` | restart every sibling | same | tightly coupled stages (pipeline latches) |
+| `rest_for_one` | restart failed worker and all started after it | same | ordered dependencies |
+| `escalate` | propagate failure to the parent supervisor | n/a | unrecoverable subsystem fault |
+
+If a worker exceeds `max_restarts` within `period` (default `5` per `10 s`) the supervisor itself fails with `escalate`; at the root this ends the process with exit `101`. Failed task descriptors always go to `$tc.dead_letter_ch` with the diagnostic snapshot, so no job is lost silently. The FSM that implements this is `supervisor_worker_recovery_fsm` in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 10.3; resilience combinators (`Retry` with backoff + jitter, `CircuitBreaker`, `Bulkhead`) are in its Section 8.2.
+
+> **PENDING CONVENTION (R2-A3-18)**: the strategy names and `max_restarts`/`period` keys are proposed spellings of the existing supervisor FSM configuration.
+
+## 6.5 Isolation of Faults in Pipelines (`$pl` / `$ppl`)
+
+- A fault in stage `k` of a serial `$pl` marks token `t` as poisoned; later stages pass the poisoned token through untouched (no work done) and the sink routes it to the DLQ with the stage index, so throughput of healthy tokens is unaffected.
+- In differentiable `$ppl` pipelines (WUBE autograd), a fault during the forward pass aborts the tape for that micro-batch only; the gradient accumulators of previous micro-batches are untouched; severed VJP paths are `E6003`, non-finite gradients `E6006`.
+- Parallel (`$pipelining: parallel`) stages use the `$rob` precise-exception rule of Section 6.2.
 
 
 ---
 
 # 7. SUPPLEMENTAL REFERENCE: ERROR-MODEL COMPARISON, PROPAGATION RULES & TESTING
 
-## 1. Vetra Error Model vs. C / C++ / Python / Rust / Java
+## 7.1 Vetra Error Model vs. C / C++ / Python / Rust / Java
 | Concern | Vetra | C | C++ | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Recoverable error value | `Result[T, E]` (`Ok`/`Err`) | return code / `errno` | `std::expected`, `error_code` | exceptions | `Result<T, E>` | checked exceptions |
@@ -315,7 +761,7 @@ $micro_routine: "isolated_worker_loop"($chan[Job] rx, $chan[FailedJob] dlq) {
 | Policy switch | `-C panic=unwind\|abort` | `-fno-exceptions` | `-fno-exceptions` | none | `panic = "abort"` | none |
 | Diagnostics catalog | `E0001`–`E65535` (numeric registry) | compiler-specific | compiler-specific | none (tracebacks) | `E0001`.. | none |
 
-## 2. Propagation Rules
+## 7.2 Propagation Rules
 1. `?` is only legal inside a `$fn`/`$mtd` whose declared return type is `Result[_, E2]` or `Option[_]` where the operand's error type `E` converts to `E2` by an identity or a declared conversion; otherwise `E1000`-range type mismatch is reported.
 2. `?` on `Option[T]` early-returns `None`; mixing `?` on `Result` inside an `Option`-returning function is a type error.
 3. `$panic` is never implicitly converted into `Err`; only `$recover` / `catch ($panic_payload ...)` can intercept it.
@@ -323,7 +769,7 @@ $micro_routine: "isolated_worker_loop"($chan[Job] rx, $chan[FailedJob] dlq) {
 5. `$drop` for every live owned value runs exactly once on both the `Ok`, `Err` and unwinding paths.
 6. **FFI Boundary Rule (`ERR-FFI-001`)**: Panics crossing a foreign-function boundary abort immediately regardless of `-C panic`, unless the foreign import is explicitly declared `unwind`.
 
-## 3. Pure-Vetra Example: Layered Error Conversion
+## 7.3 Pure-Vetra Example: Layered Error Conversion
 ```vetra
 @error_band("E60020..E60039")
 $enum: ConfigError : uint16 {
@@ -348,7 +794,7 @@ $fn:"read_port"(str config_path) -> Result[uint16, ConfigError] {
 }
 ```
 
-## 4. Edge Cases
+## 7.4 Edge Cases
 | Situation | Defined Outcome |
 | :--- | :--- |
 | `$panic` inside `$drop` while already unwinding | Immediate abort (double panic), minidump emitted |
@@ -358,21 +804,123 @@ $fn:"read_port"(str config_path) -> Result[uint16, ConfigError] {
 | Speculative `$rob` fault on a squashed path | Never delivered (Section 6.2) |
 | `-C panic=abort` with `try`/`catch` present | `catch` blocks compile but are unreachable for panics; they still catch `Err`-style typed exceptions |
 
-## 5. Complexity & Thread-Safety Notes
+## 7.5 Complexity & Thread-Safety Notes
 - Happy path: zero overhead for `try`; `?` compiles to one predictable branch.
 - Phase 1 search is `O(frames)`; phase 2 cleanup is `O(live_locals)`.
 - `Result`/`Option` are value types with no shared state; they are `Send`-like (safe to move between `$routine`s) iff `T` and `E` are.
 - Diagnostics emission (`--json`/`--sarif`) is thread-safe: each worker buffers its diagnostics and the driver merges them in source order.
 
-## 6. Testing Guidance
+## 7.6 Testing Guidance
 - Assert both `Ok` and every `Err` variant for each fallible `$fn`.
 - Test unwinding with a `$drop` counter: after a `$panic` caught by `$recover`, the count of dropped values must equal the count of constructed values.
-- Compile `-C panic=abort` and `-C panic=unwind` in CI and run the same suite; behavior differences must be limited to Section 4's table.
+- Compile `-C panic=abort` and `-C panic=unwind` in CI and run the same suite; behavior differences must be limited to the table of Section 7.4.
 - Golden-test rendered diagnostics (Section 3.1 layout) for each category range.
 
-## 7. Cross-Links
+
+
+## 7.7 Extended Cross-Language Reference
+
+| Upstream facility | Where it lives upstream | Vetra equivalent | Status |
+| :--- | :--- | :--- | :--- |
+| `errno`, `perror`, `strerror` (C) | `<errno.h>`, `<string.h>` | `Errc` (offset mode `E13000..E13199`) + `ErrorCategory`/`ErrorCode`; no thread-local `errno` is exposed to Vetra code (FFI shim converts at the edge) | mapped |
+| `setjmp` / `longjmp` (C) | `<setjmp.h>` | not provided; `Result` + `$recover`; `longjmp` across Vetra frames is `ERR-FFI-001` abort | N-A |
+| `assert`, `static_assert` (C23) | `<assert.h>` | `$assert` / `$debug_assert` (Section 2.6); `static_assert` -> `$comptime` assertion | mapped |
+| `<stdckdint.h>` `ckd_add` (C23) | | `checked_*` family (Section 1.10) | mapped |
+| `signal`, `sigaction`, `raise` | `<signal.h>` | trap bridge in [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) Section 7 | mapped |
+| `std::exception` hierarchy, `what()` | `<exception>`, `<stdexcept>` | `Exception` `$cls` hierarchy (std-errors Section 4); `message()` replaces `what()` | mapped |
+| `std::error_code` / `error_condition` / `error_category` | `<system_error>` | `ErrorCode`, `ErrorCondition`, `ErrorCategory` (std-errors Section 5.2) | mapped |
+| `std::expected`, `std::unexpected` | `<expected>` | `Expected[T, E]` alias + `Result` | mapped |
+| `std::optional`, `bad_optional_access` | `<optional>` | `Option[T]`, `unwrap` panics | mapped |
+| `std::terminate`, `set_terminate`, `noexcept` | `<exception>` | `$noexcept`, `terminate` via panic abort, `set_panic_hook` | mapped |
+| `std::nested_exception`, `exception_ptr` | `<exception>` | `AnyError` chain, `ExceptionPtr` (std-errors Section 4) | mapped |
+| `std::source_location`, `std::stacktrace` | `<source_location>`, `<stacktrace>` | `SourceLocation`, `Backtrace` | mapped |
+| Java `Throwable`/`Exception`/`RuntimeException`/`Error` | `java.lang` | `Exception` subtree (recoverable, thrown via `$throw`), `$panic` (analogue of `Error`), `Result` | mapped |
+| Java checked exceptions (`throws`) | language | not provided: the error type is in the return type (`Result[T, E]`), which is strictly checked and composes | N-A (replaced) |
+| try-with-resources, `AutoCloseable.close` | language | `$defer` / `$drop` (deterministic, no `finally` needed) | mapped |
+| `Throwable.addSuppressed`, `getSuppressed` | `java.lang` | `ErrorGroup::with_suppressed` (Section 1.9) | proposed |
+| `Thread.setDefaultUncaughtExceptionHandler` | `java.lang` | `set_panic_hook` | mapped |
+| Python `Exception` hierarchy, `BaseException`, `KeyboardInterrupt`, `SystemExit` | builtins | `Exception` subtree; interrupts via `$intr`; `SystemExit` -> `$main` return / `exit(code)` | mapped |
+| `raise X from Y`, `__cause__`, `__context__`, `__suppress_context__` | language | `.context()` / `source()` (explicit cause only; implicit context is **not** recorded: no hidden state) | mapped |
+| `ExceptionGroup`, `except*` (3.11) | builtins | `ErrorGroup::split` (Section 1.9) | proposed |
+| `add_note()` (3.11) | `BaseException` | `AnyError::context` | mapped |
+| `warnings`, `-W`, `PYTHONWARNINGS` | stdlib | Section 3.9 | proposed |
+| `traceback`, `sys.excepthook`, `faulthandler` | stdlib | `Backtrace`, `set_panic_hook`, trap bridge | mapped |
+| `contextlib.suppress`, `with` | stdlib | `result.ok()` / `discard(...)`, `$defer` | mapped |
+| Rust `Result`, `?`, `From`, `Error` | core/std | `Result`, `?`, `FromError`, `$trait: Error` | mapped |
+| `thiserror` | crate | `$@ DeriveError`, `$@ ErrorCodePrefix` (std-errors Section 12.5) | mapped |
+| `anyhow::Error`, `.context()` | crate | `AnyError` | mapped |
+| `Box<dyn Error + Send + Sync>` | std | `AnyError` (always `Send`) | mapped |
+| `std::panic::catch_unwind`, `resume_unwind`, `panic::set_hook`, `take_hook` | std | Section 2.5 / std-errors Section 6.3 | mapped / proposed |
+| `Termination` trait, `ExitCode` | std::process | Section 2.7 | proposed |
+| `std::backtrace::Backtrace` | std | `Backtrace` | mapped |
+| `#[track_caller]` | attribute | `SourceLocation::current()` passed implicitly to `expect`/`unwrap` (always, no attribute needed) | mapped |
+| `color-eyre`, `miette` report renderers | crates | `DiagnosticReport::render_ansi` | mapped |
+| JVM `OutOfMemoryError`, `StackOverflowError`, `AssertionError` | `java.lang` | Section 2.8 / Section 2.6 | mapped |
+
+## 7.8 FFI Error Translation
+
+| Foreign convention | Boundary rule | Wrapper shape |
+| :--- | :--- | :--- |
+| C returns `int` (`0` ok, `<0` error / `errno`) | convert immediately; never expose raw codes | `Result[T, Errc]` using `Errc::from_errno(errno_snapshot)` (snapshot taken before any other call) |
+| C returns `NULL` on failure | `Option[$own Box[T]]` or `Result[.., Errc]` if `errno` is meaningful | |
+| C `setjmp`/`longjmp` out of a callback | forbidden through Vetra frames (undefined for `$drop`); abort `ERR-FFI-001` | wrap the C side so the callback returns an error code |
+| C++ exceptions | `unwind` import: C++ exceptions are *foreign unwinds* and are caught at the boundary and converted to `ForeignException(Errc::...)`; non-`unwind` import: `terminate` | `$extern "C++" unwind` |
+| Java JNI `Throw`/`ExceptionCheck` | after every JNI call `ExceptionCheck` -> `Err(JavaException{class, message})`, `ExceptionClear` | |
+| Python C-API `PyErr_Occurred` | `PyErr_Fetch` -> `Err(PythonException{type, value, traceback})` | |
+| Rust `extern "C"` with `catch_unwind` | panics must not cross; Vetra calling Rust receives status codes | |
+| Vetra panic reaching a non-`unwind` export | abort (never UB) | |
+
+## 7.9 Test Catalogue (Additions)
+
+```vetra
+$test: "question_mark_runs_defers_and_converts_error" {
+    $var: Counter dropped <- Counter::new();
+    $var: r <- load_port_with_probe("/nonexistent", &dropped);     # FileError -> LoadError via FromError
+    assert_eq(r.err().unwrap(), LoadError::ERR_LOAD_IO);
+    assert_eq(dropped.get(), 1u);                                   # $defer ran exactly once on the `?` path
+}
+
+$test: "double_panic_aborts_in_drop" {
+    # executed in a child process; expects exit status 134 (SIGABRT) and a minidump
+    $var: out <- run_isolated("panic_in_drop_while_unwinding");
+    assert_eq(out.exit_code, 134);
+    assert_true(out.stderr.contains("panicked while panicking"));
+}
+
+$test: "error_group_collects_all_failures_in_task_order" {
+    $var: r <- validate_all(&Config { port: 0u, workers: 5000u });
+    assert_eq(r.err().unwrap().errors.len(), 2usize);
+}
+
+$test: "json_diagnostic_schema_is_stable" {
+    $var: d <- compile_snippet("$fn:\"f\"() { $ret 1; }").first_error();       # missing return type
+    assert_eq(d.to_json_value()["schema"], "vetra.diagnostic/1");
+    assert_true(d.to_json_value()["spans"][0]["is_primary"]);
+}
+
+$bench: "result_question_mark_hot_path"(iterations: 100_000_000, warmup: 1_000_000) {
+    $var: uint64 acc <- 0u;
+    for ($var: uint64 i in 0..1024u) { acc = acc + parse_digit((i % 10u) as uint8).unwrap_or(0u); }
+    $std::bench::black_box(acc);       # expected: <= 1.2x the cost of the same loop with no error handling
+}
+```
+
+Matrix test guidance: run the entire suite twice (unwind/abort); run under `--sanitize=undefined,address` and under `--sanitize=vmem`; fuzz the diagnostic renderer with random spans (Unicode, tabs, zero-width, spans past EOF) and assert no panic and monotone ordering; golden-test the human layout and the JSON schema for one representative diagnostic per range of Section 3.2.
+
+## 7.10 Platform and Numerical Notes
+- Unwinding across a coroutine/`$routine` switch is forbidden; every routine has its own unwind root and its own panic flag (Section 2.4).
+- On x86-64 the trap-to-panic bridge uses the kernel-delivered `siginfo` (`si_addr`, `si_code`) for `#PF`/`#GP`/`#DE`/`#UD`/`#AC`; on ARM64 it uses `ESR_EL1` decoded into `HardwareFault`; both map onto `E8201..E8218` (`InterruptError`).
+- Floating-point exception flags are part of the observable state of a routine: they are saved/restored at routine switches, so one routine's `FE_INVALID` never leaks into another.
+- GPU/TPU kernels cannot unwind; device faults are reported asynchronously on the stream and surface as `Err(DeviceFault)` at the next synchronisation point (`E9006` guards implicit host sync).
+
+## 7.11 Cross-Links
 - Diagnostics emitted by the CLI: [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) (§5.2 output contract).
 - Dunder diagnostics `E0801`–`E0810`: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
+- Std API of every item above: [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md), [`std-exceptions-library.md`](../std/core/std-exceptions-library.md); interrupts/traps: [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md).
+- Compiler pipeline that emits diagnostics: [`compilation-engine.md`](../engines/compilation-engine.md); memory-safety diagnostics: [`memory-safety.md`](../engines/memory-safety.md).
+- Build-profile keys used here (`panic`, `overflow-checks`, `debug-assertions`, `contracts`): [`directives-and-build-profiles.md`](directives-and-build-profiles.md) and [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3.3.2.
+- Package-band manifest key (`$error_band`): [`modules-and-package-manager.md`](modules-and-package-manager.md).
+
 
 ---
 
@@ -564,7 +1112,7 @@ Symbolic ordinal ids (`ERR_ALGO_003`, `WARN_MOD_401`, `FPE-E010`, `ERR-FFI-001`)
 ## 8.10 Third-Party Packages, User Bands, and Documentation Examples
 
 - **`E20000`–`E59999`** are user and third-party package bands. Each package is granted one or more non-overlapping contiguous bands inside this range; the registrar keeps the allocation table, and the compiler resolves `E1104` (overlap) and `E1105` (unregistered) against it. A package declares its `@error_band` values exactly like a standard-library module.
-  - **PENDING CONVENTION**: the manifest mechanism that carries a package's allocated band (for example an `error_band:` field in `registrar.pkg.yml`) is not yet specified in [`modules-and-package-manager.md`](modules-and-package-manager.md); until it is, package bands are assigned by the registrar out of band.
+  - **PENDING CONVENTION (R2-A3-20)**: the manifest mechanism that carries a package's allocated band is the `$error_band` field of `registrar.pkg.yml`, proposed in [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2; until the owner confirms it, package bands are assigned by the registrar out of band.
 - **`E60000`–`E60999`** are reserved for documentation examples and test fixtures (`FileError` `E60000..E60019`, `ConfigError` `E60020..E60039`, `TransportError`, `StorageErrorKind`, `AuthError` `E60080..E60099`, free-form example strings from `E60100`, e.g. `E60200`). Real libraries MUST NOT use this band (`E1105`). The same rule means an example in any document may use any code inside `E60000`–`E60999` without registering it.
 - Non-registry numeric literals (MongoDB native error 11000, HTTP statuses, gRPC codes, exit codes, signal numbers, CPU vectors) are not registry codes and are never written with an `E` prefix.
 
@@ -738,3 +1286,14 @@ The following enums are not strict error types (protocol/ISA numbers, classifica
 | std/systems/std-engine-library.md | `TrapKind` | `E13770..E13789` | 6 | VM trap taxonomy (VM-internal) |
 | std/systems/std-interrupts-library.md | `X86Vector` | `E13790..E13859` | 31 | CPU vector numbers (0..255) with ERR-ish names; hardware ABI, not registry codes |
 | std/systems/std-interrupts-library.md | `RiscVExceptionCause` | `E13860..E13899` | 16 | ISA exception-cause numbers (hardware ABI) |
+
+## 8.14 Registry Governance, Lifecycle and Tooling
+
+1. **Allocation**: a new variant takes the next free code inside its enum's band (absolute mode); a new enum takes the next free slot of its block (Section 8.3 "First free"); a new block needs a registry-owner decision. Allocation requests are PRs against this section **and** the enum's own document; the validator `python3 .dmp/.oth/round2/tools/check_codes.py` fails when a code lies outside its band, is reused with a different meaning, or an error `$enum` lacks `@error_band` (`E1100`).
+2. **Lifecycle states** of a code: `assigned` -> `deprecated` (still emitted, `@deprecated(since, note)` on the variant; the long text says what replaces it) -> `retired` (never emitted; number stays reserved forever with the comment `# retired`, Section 8.1). Codes are never renumbered or recycled, even across `$edition` boundaries.
+3. **Stability promise**: the *code* of a diagnostic and the semantic of its primary span are stable within an `$edition`; message wording and secondary labels may change in any release; suggestions may be added or tightened. Tests and tooling must key on `error_id`, never on message text.
+4. **Long descriptions**: every code in Sections 3.2 and 8.2-8.13 has a long description reachable by `vetrac explain <code>` (offline; embedded from the registry), containing: cause, minimal erroneous example, minimal corrected example, and links to the owning document. The `doc_url` of Section 3.7 is derived from the same record.
+5. **Severity is a property of the use site, not of the code**: a code may be emitted as `warning` (lint) or `error` depending on lint level; the registry stores the *default* level for lint-style codes.
+6. **Machine consumption**: `vetrac print diagnostic-codes --format=json` dumps the whole registry (`code`, `symbol`, `band`, `owner`, `default_level`, `status`, `since`); IDEs, SARIF consumers, and CI baselines use it. A baseline file (`vetra lint --baseline lint-baseline.json`) records accepted diagnostics by `(code, file, normalized-span-hash)` so legacy code can adopt `deny` incrementally (clang-tidy `--warnings-as-errors` + suppression-file, rustc `--cap-lints` + per-crate allow parity).
+7. **Collision rule across prefixes** (Section 8.9): `ERR_<PFX>_NNN` ordinal ids are unique per prefix and defined in exactly one document; numeric `E####` codes are unique globally. A third-party package's `E20000..E59999` band is granted by the registrar; the manifest key that carries it is `$error_band` in `registrar.pkg.yml` ([`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2) and `vetra pkg publish` rejects a package whose enums use codes outside its granted band (`E1105`).
+8. **Test obligations** for any change to this registry: (a) band arithmetic test (every `@error_band` in `docs/` parses, `lo <= hi`, no overlap except documented shared bands); (b) `error_id == "E" + zero-padded(code)` for every struct-style legacy error; (c) golden `explain` text exists for each code; (d) the table of Section 8.12 equals the set of `@error_band` declarations found by the validator.

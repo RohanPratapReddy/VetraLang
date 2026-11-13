@@ -4,13 +4,17 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` identifiers (`<=12`/`28`/`60` inner chars, zero function/class exceptions, non-exportable) and `$xxx` module metadata (`$name`, `$version`, `$file`, `$main`, `$all`) are governed by [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+**Contents**: 1 manifest (1.2 full key reference, 1.3 features) · 2 lockfile & resolution (2.3 requirement grammar, 2.4 MVS, 2.5 `$patch`, 2.6 lock spec, 2.7 hermetic resolution) · 3 workspaces (3.2 semantics) · 4 standard library (4.4 versioning/layering, 4.5 name resolution) · 5 lifecycle FSMs (5.1 build, 5.2 fetch) · 6 supplemental reference · 7 registry protocol, publishing, supply-chain security · 8 `vetra pkg` command reference · 9 `ERR_PKG_*` ids, tests, cross-links.
+
+> **Execution classes**: manifest parsing, MVS and lock hashing are pure/CPU-bound. All registry, network and download operations are **ASYNC** (`$handle[...]`, completion through `$intr_cycle`); the only **SYNC-GATE** is the atomic rename + durability fence that publishes a verified cache entry (and constant-time hash comparison).
+
 ---
 
 # 1. PACKAGE MANIFEST & DEPENDENCY CONFIGURATION ($pkg / registrar.pkg.yml)
 
 The package manager provides hermetic, reproducible, decentralized package distribution and build management.
 
-## 1. Declarative Package Manifest (registrar.pkg.yml)
+## 1.1 Declarative Package Manifest (registrar.pkg.yml)
 
 - The root of every project or library contains a declarative `registrar.pkg.yml` manifest:
 
@@ -42,6 +46,137 @@ $pkg: {
     }
 }
 ```
+## 1.2 Manifest Forms and the Complete Key Reference
+
+The manifest file `registrar.pkg.yml` is a YAML 1.2 document whose keys are `$`-sigiled. The `$pkg: { ... }` literal of Section 1.1 is the **Vetra-literal projection** of the same data model (used by `$comptime` manifests and by tools that emit manifests programmatically); both parse to one `PackageManifest` value and are interchangeable. Unknown keys are an error (`ERR_PKG_002`), never silently ignored (parity with Cargo's unused-manifest-key warning promoted to an error; Python `pyproject.toml` ignores unknown tables, Maven warns).
+
+> **PENDING CONVENTION (R2-A3-21)**: the manifest key set below beyond the keys already shown in Sections 1.1, 6.2 and the `GAP-CONV-05` example (`$name`, `$version`, `$edition`, `$authors`, `$license`, `$targets`, `$dependencies`, `$dev_dependencies`, `$build_dependencies`, `$features`, `$workspace`, `$profiles`) is a proposal; no manifest schema is defined in `docs/conventions/` other than these. The dual `$package:` (YAML) / `$pkg:` (Vetra literal) spelling is retained as found.
+
+### 1.2.1 `$package` identity and metadata
+
+| Key | Type / grammar | Required | Semantics | Cargo / Maven / Gradle / PEP 621 / npm analogue |
+| :--- | :--- | :-: | :--- | :--- |
+| `$name` | `[a-z][a-z0-9_-]{1,63}`, optionally `scope/name` (scope = registrar account or org) | yes | unique per registry; `-` and `_` are *distinct* characters but names differing only by `-`/`_`/case are rejected at publish as confusables (`ERR_PKG_016`) | `package.name`, `groupId:artifactId`, `project.name`, `name` |
+| `$version` | SemVer 2.0.0 `MAJOR.MINOR.PATCH[-pre][+build]` | yes | `+build` ignored for precedence and for resolution | `package.version`, `<version>`, `version` |
+| `$edition` | year string (`"2026"`) | yes | selects the language edition (keyword set, lint defaults, `std` ABI); an edition older than the toolchain's minimum is `ERR_PKG_019` | `edition`, `maven.compiler.release`, `requires-python` |
+| `$min_vetra` | SemVer requirement | no | oldest toolchain that may build the package (`ERR_PKG_019` when violated) | `rust-version`, `maven-enforcer requireJavaVersion` |
+| `$description` | string, 1-300 chars | for publish | registry listing text | `description` |
+| `$authors` | list of `Name <email>` | no | informational | `authors` |
+| `$license` | SPDX 2.3 expression (`MIT OR Apache-2.0`) | for publish (or `$license_file`) | validated against the SPDX list; drives `vetra pkg audit --licenses` | `license`, `<licenses>`, `project.license` |
+| `$license_file` | path | alt. | non-SPDX license text | `license-file` |
+| `$readme`, `$repository`, `$homepage`, `$documentation` | path / URL | no | listing metadata | same |
+| `$keywords` | up to 5 strings `[a-z0-9-]{1,20}` | no | search | `keywords` |
+| `$categories` | closed registry list | no | browse | `categories` |
+| `$include` / `$exclude` | glob lists | no | files in the published archive (`.vetraignore` and VCS-ignored files are excluded by default; `registrar.pkg.yml`, `src/`, license files are always included) | `package.include/exclude`, `maven-assembly` |
+| `$publish` | `false` or list of registry names | no | `false` blocks `vetra pkg publish` (private package) | `publish` |
+| `$links` | native library name | no | at most one package in the graph may declare the same `$links` name (`ERR_PKG_020`) so two copies of one native library never link | `links` |
+| `$metadata` | free-form map | no | ignored by Vetra; for third-party tools | `package.metadata` |
+| `$error_band` | `"E20000..E59999"` sub-range string(s) | for packages that declare error enums | the package's granted `@error_band` range(s); see [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Sections 8.10, 8.14 (`E1105` if exceeded) | n/a |
+| `$lints` | map `lint-name: level` | no | default lint levels for the package (Section 3.5 of the error doc) | `[lints]` |
+
+### 1.2.2 Targets
+
+| Key | Meaning | Default location |
+| :--- | :--- | :--- |
+| `$targets.$lib` | the library (`{ $name; $path }`); at most one | `src/lib.vtra` if present |
+| `$targets.$bin` | list of binaries `{ $name, $entry }` | `src/main.vtra`, `src/bin/*.vtra` |
+| `$targets.$examples` | runnable examples (not published as binaries) | `examples/*.vtra` |
+| `$targets.$tests` | integration test crates, each its own `$test` binary | `tests/*.vtra` |
+| `$targets.$benches` | benchmarks (`$bench`) | `benches/*.vtra` |
+| `$targets.$fuzz` | fuzz targets | `fuzz/*.vtra` |
+| `$targets.$kernels` | device kernels for GPU/TPU targets | `kernels/*.vtra` |
+| `$targets.$cdylib`, `$staticlib` | foreign-linkable artifacts (see `--emit` in [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3.3.1) | explicit |
+
+Auto-discovery can be disabled per kind (`$autotests: false`). A target path that escapes the package root is `ERR_PKG_014`.
+
+### 1.2.3 Dependency declaration forms
+
+Every entry of `$dependencies`, `$dev_dependencies`, `$build_dependencies` accepts a bare requirement string or a record:
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `version` | requirement (Section 2.3) | version constraint; required for registry deps |
+| `registry` | registry name or URL | pins the registry for *this dependency only* (dependency-confusion defence: a name never silently falls back to another registry) |
+| `path` | relative path | local package; not publishable without also giving `version` |
+| `git` + one of `rev` / `tag` / `branch` | URL + selector | git source; the lockfile pins the resolved 40/64-hex commit; `branch` floats only on `vetra pkg update` |
+| `features` | list | features to enable on the dependency |
+| `default_features` | bool (`true`) | `false` disables the dependency's `default` feature |
+| `optional` | bool | dependency is compiled only if a feature enables it; creates an implicit feature of the same name |
+| `package` | real package name | rename: `alias: { package: "crypto-core", version: "^2" }` (two majors of one package under two aliases) |
+| `artifact` | `lib` / `bin` / `staticlib` / `cdylib` | depend on a built artifact instead of the library (tools in `$build_dependencies`) |
+| `target` | `@cfg(...)` expression | dependency only for matching targets (`@cfg(target_os = "linux")`, existing guard form) |
+| `public` | bool (`false`) | whether the dependency's types appear in this package's public API (drives the semver checker and `ERR_PKG_029` "private dependency in public API" warning) |
+
+```yaml
+$package:
+  $name: "telemetry/matrix-core"
+  $version: "1.4.0"
+  $edition: "2026"
+  $min_vetra: "^1.0"
+  $license: "Apache-2.0 OR MIT"
+  $description: "Matrix kernels with $vmem-tier aware tiling"
+  $links: "openblas"
+  $error_band: ["E20100..E20199"]
+
+$dependencies:
+  crypto-core: { version: "^2.1.0", registry: "registrar", features: ["aead"], default_features: false }
+  hardware-io: { version: "~1.0.4", features: ["nvme_direct", "dpdk"] }
+  math-simd:   { path: "../shared/math-simd", version: "^0.3" }
+  tls-edge:    { git: "https://git.registrar.org/net/tls-edge", tag: "v0.9.2" }
+  zstd_v1:     { package: "zstd", version: "^1.5" }          # alias for one major
+  zstd_v2:     { package: "zstd", version: "^2.0" }          # alias for another major
+  winio:       { version: "^0.4", target: '@cfg(target_os = "windows")' }
+
+$features:
+  default: ["nvme"]
+  nvme: ["hardware-io/nvme_direct"]
+  gpu_accel: ["hardware-io/cuda", "math-simd/avx512", "dep:cuda-rt"]
+  simd?: ["math-simd?/avx512"]                              # weak: enable math-simd/avx512 only if math-simd is already active
+
+$profiles:
+  $dev:     { opt_level: 0, debug_assertions: true,  overflow_checks: true,  panic: "unwind", lto: "off",  codegen_units: 256 }
+  $release: { opt_level: 3, debug_assertions: false, overflow_checks: false, panic: "unwind", lto: "thin", codegen_units: 16 }
+  $bootstrap: { opt_level: 2, panic: "abort", lto: "off", codegen_units: 1, deterministic: true }
+```
+
+### 1.2.4 Profiles and the key mapping to `vetrac` flags
+
+`$profiles` keys map one-to-one to the `-C` options of [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3.3.2 (`opt_level` -> `opt-level`, `overflow_checks` -> `overflow-checks`, `codegen_units` -> `codegen-units`, ...). A profile may `inherits` another; `$dev`, `$release`, `$bootstrap`, `$baremetal`, `$realtime`, `$size_opt` are built-ins. In a workspace only the **root** manifest's `$profiles` apply (parity with Cargo; member overrides would make one package compile differently per build).
+
+### 1.2.5 Key mapping from other ecosystems
+
+| Concept | `registrar.pkg.yml` | Cargo.toml | Maven `pom.xml` | Gradle (Kotlin) | `pyproject.toml` (PEP 621) | npm `package.json` | Conan / vcpkg |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Identity | `$name`, `$version` | `[package]` | `groupId/artifactId/version` | `group`, `version` | `[project]` | `name`, `version` | `name`, `version` |
+| Runtime deps | `$dependencies` | `[dependencies]` | `<dependencies>` (compile/runtime) | `implementation`, `api` | `dependencies` | `dependencies` | `requires` / `dependencies` |
+| Test deps | `$dev_dependencies` | `[dev-dependencies]` | `<scope>test</scope>` | `testImplementation` | `[project.optional-dependencies]`/groups | `devDependencies` | `test_requires` |
+| Build-time deps | `$build_dependencies` | `[build-dependencies]` | plugins | `buildscript` | `[build-system].requires` | n/a | `tool_requires` / host deps |
+| Optional features | `$features` | `[features]` | profiles (approximate) | feature variants | extras | `peerDependenciesMeta` (approx.) | options |
+| Local dep | `path:` | `path =` | `systemPath`/reactor | `includeBuild` | editable `-e` | `file:` | `exports_sources` |
+| Git dep | `git:` + `rev` | `git =` | n/a | `sourceControl` | `pkg @ git+...` | `github:` | n/a |
+| Override | `$patch` | `[patch]` | `dependencyManagement` | `constraints`/`resolutionStrategy` | constraints file | `overrides` | `override` |
+| Workspace | `$workspace` | `[workspace]` | modules / reactor | `include(...)` | uv workspace | `workspaces` | `conanws` |
+| Toolchain min | `$min_vetra` | `rust-version` | enforcer | `toolchain` | `requires-python` | `engines` | `settings` |
+| Lockfile | `pkg.lock` | `Cargo.lock` | none (BOM) | `gradle.lockfile` | `uv.lock` | `package-lock.json` | `conan.lock` / baseline |
+
+### 1.2.6 Package-spec grammar (for `vetra pkg add`, `$patch`, diagnostics)
+
+```ebnf
+pkgspec    = [ scope "/" ] name [ "@" version-req ] ;
+scope      = lower { lower | digit | "-" } ;
+name       = lower { lower | digit | "-" | "_" } ;
+```
+
+## 1.3 Optional Dependencies and Features (Normative Semantics)
+
+1. A **feature** is a named set of other features and `dep:`-activations; the feature graph must be acyclic (`ERR_PKG_012` for an unknown member, `ERR_PKG_013` for a cycle).
+2. Unification: when several packages in the graph depend on the same package, the features enabled on it are the **union** of all requests (features are additive, Section 6.2 rule 2). A feature that *removes* functionality is not allowed (`vetra pkg publish` runs a heuristic additivity check on `@cfg(feature = ...)` that gates `$pub` removal).
+3. `optional: true` on a dependency creates an implicit feature of the dependency's name; writing `dep:name` in any feature list makes the activation explicit and suppresses the implicit feature (so `crate/feature` and `dep:crate` do not leak a public feature name).
+4. Weak syntax `pkg?/feat` enables `pkg/feat` only if `pkg` is activated by something else.
+5. Resolver separation: features requested only by `$build_dependencies` or `$dev_dependencies` (host / test side) are **not** unified into the target-side build of the same package (Cargo resolver `2` behaviour, always on; there is no legacy resolver in Vetra).
+6. `default_features: false` on any dependent only removes `default` from *its own* request; another dependent may still request it (union).
+7. `vetra pkg tree -e features` prints the final unified set per package, and `--explain-feature pkg/feat` prints the chain of requesters.
+
 
 ---
 
@@ -49,7 +184,7 @@ $pkg: {
 
 To prevent supply-chain attacks and guarantee 100% reproducible builds, the package manager generates a cryptographic `pkg.lock` file.
 
-## 1. Lockfile Structure & Content Hashing
+## 2.1 Lockfile Structure & Content Hashing
 
 - Every resolved dependency is recorded with its exact resolved version and SHA-256 binary hash:
 
@@ -65,11 +200,161 @@ $lock: {
 }
 ```
 
-## 2. Minimal Version Selection (MVS) Algorithm
+## 2.2 Minimal Version Selection (MVS) Summary
+
+> The full algorithm, operations, worked example and resolver comparison are in Section 2.4; the complete lock format is Section 2.6.
 
 - Instead of greedy or NP-hard SAT-solving algorithms, the package manager utilizes **Minimal Version Selection (MVS)**:
   - If package $A$ requires `dep v1.2.0` and package $B$ requires `dep v1.3.1`, MVS selects the minimal version satisfying both constraints: `v1.3.1`.
   - Guarantees deterministic, reproducible dependency trees across development, CI/CD, and production hardware nodes.
+## 2.3 Version Requirement Grammar and SemVer Ordering
+
+```ebnf
+req        = clause { "," clause } | "*" ;           (* "," is logical AND; there is no OR operator *)
+clause     = [ op ] version ;
+op         = "^" | "~" | "=" | ">" | ">=" | "<" | "<=" ;
+version    = major [ "." minor [ "." patch ] ] [ "-" prerelease ] [ "+" build ] ;
+```
+
+| Form | Meaning | Examples |
+| :--- | :--- | :--- |
+| `^1.2.3` (also bare `1.2.3`) | `>=1.2.3, <2.0.0`; for `0.Y.Z` `>=0.Y.Z, <0.(Y+1).0`; for `0.0.Z` exactly `=0.0.Z` | `^0.3.4` = `>=0.3.4, <0.4.0` |
+| `~1.2.3` | `>=1.2.3, <1.3.0`; `~1.2` = `>=1.2.0, <1.3.0`; `~1` = `>=1.0.0, <2.0.0` | |
+| `=1.2.3` | exact | |
+| `>=1.2, <1.5` | explicit range (clauses AND-ed) | |
+| `1.*` / `1.2.*` | wildcard = `>=1.0.0, <2.0.0` / `>=1.2.0, <1.3.0` | |
+| `*` | any version; **rejected by `vetra pkg publish`** (`ERR_PKG_016`) because a published manifest must bound its dependencies | |
+
+SemVer 2.0.0 precedence (normative): compare `major.minor.patch` numerically; a version *with* a pre-release is lower than the same without; pre-release identifiers compare left to right, numeric identifiers numerically and lower than alphanumeric ones, alphanumerics ASCII-lexically, a longer set wins if all preceding are equal (`1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`); `+build` metadata is ignored. A requirement matches a pre-release only if some clause names a pre-release with the **same** `major.minor.patch` (so `^1.0.0` never selects `1.1.0-rc.1`, Section 6.3).
+
+Equivalents elsewhere: Maven ranges `[1.0,2.0)`; PEP 440 `~=1.2`, `==1.2.*`, `!=`; npm `^`, `~`, `||` and `x` ranges; Conan `[>=1.0 <2]`; Go modules use a *minimum* only (`v1.2.3`) - the same model as Vetra's MVS with `>=` semantics; Gradle `1.+`/`[1.0,2.0)`/`strictly`. Vetra deliberately has **no** `||` (disjunctive) requirements and **no** dynamic `latest`/`+` selectors: both make resolution depend on registry state and defeat reproducible builds.
+
+```vetra
+$struct: Version { $field: uint64 major; $field: uint64 minor; $field: uint64 patch; $field: Vec[str] pre; $field: str build; }
+
+$fn:"cmp_version"(&Version a, &Version b) -> int32 {
+    $if (a.major != b.major) { $ret $std::cmp::cmp_u64(a.major, b.major); }
+    $if (a.minor != b.minor) { $ret $std::cmp::cmp_u64(a.minor, b.minor); }
+    $if (a.patch != b.patch) { $ret $std::cmp::cmp_u64(a.patch, b.patch); }
+    $if (a.pre.is_empty() && b.pre.is_empty()) { $ret 0; }
+    $if (a.pre.is_empty()) { $ret 1; }                      # release > pre-release
+    $if (b.pre.is_empty()) { $ret -1; }
+    for ($var: usize i in 0..$std::cmp::min(a.pre.len(), b.pre.len())) {
+        $var: int32 c <- cmp_pre_ident(&a.pre[i], &b.pre[i]);    # numeric < alphanumeric
+        $if (c != 0) { $ret c; }
+    }
+    $ret $std::cmp::cmp_usize(a.pre.len(), b.pre.len());
+}
+```
+
+## 2.4 Minimal Version Selection: Algorithm, Operations and Worked Example
+
+**Inputs**: the root manifest(s) and, for every package version reachable, its declared requirements. Every requirement is reduced to its **lower bound** `L(req)` (the smallest version satisfying it); upper bounds are *checked* afterwards, never *searched*.
+
+**Algorithm (build list)** — `O(V + E)` over the reachable `(package@major, version)` pairs, no backtracking:
+
+1. Start with `selected[root_deps] = L(req)` for every direct dependency.
+2. Worklist: for each package `p` at selected version `v`, read the manifest of `p@v` from the index/cache; for each dependency `q` with requirement `r`, set `selected[q@major(r)] = max(selected[q@major(r)], L(r))` and, if it increased, re-enqueue `q`.
+3. Packages are keyed by `(name, SemVer-compatibility-class)` where the class is `major` for `>=1.0.0`, `0.minor` for `0.x`, and `0.0.patch` for `0.0.x`; two different classes of one name coexist as distinct nodes (types are different types).
+4. Termination: each `selected[...]` only increases and is bounded by the finite set of published versions, so the worklist ends.
+5. Verification pass: for every edge `(p -> q, r)` check `selected[q]` satisfies **all** clauses of `r` (including the upper bound). If not, resolution fails with `ERR_PKG_005` naming the edge, the chosen version, and the requirement (this happens only when upper bounds conflict, e.g. `<1.5` vs a transitive `>=1.7`).
+6. The chosen versions are written to `pkg.lock`. An existing lock is only changed by `vetra pkg update`.
+
+**Properties**: *deterministic* (same inputs, same build list, independent of registry order and time); *high-fidelity* (the selected version is one that some package author actually named, i.e. tested against); *no SAT/NP-hard solving*; *upgrade monotonic* (adding a dependency never lowers another selected version).
+
+**Worked diamond** (`A -> B ^1.2.0, C ^1.0.0`; `B 1.2.0 -> D ^1.2.0`; `C 1.0.0 -> D ^1.3.1`; published `D`: `1.2.0, 1.3.1, 1.4.0`): selected `D = max(1.2.0, 1.3.1) = 1.3.1`, **not** `1.4.0` (which a newest-first resolver such as Cargo/pip/npm would pick without a lock). Verification: `1.3.1` satisfies `^1.2.0` and `^1.3.1`. Build list: `B 1.2.0, C 1.0.0, D 1.3.1`.
+
+`PkgError` below is a struct carrying the symbolic ordinal id of Section 9.1 (`id: "ERR_PKG_005"`, `detail`, `edge`); per [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 8.9 ordinal ids are names, not numeric registry codes, so it needs no `@error_band`.
+
+```vetra
+$struct: PkgError { $field: str id; $field: String detail; }
+
+$fn:"mvs_build_list"(&Index idx, &Vec[Requirement] roots) -> Result[Vec[Selected], PkgError] {
+    $var: HashMap[PkgKey, Version] sel <- HashMap::new();
+    $var: Vec[PkgKey] work <- Vec::new();
+    for ($var: usize i in 0..roots.len()) { bump(&mut sel, &mut work, &roots[i]); }
+    while (!work.is_empty()) {
+        $var: PkgKey k <- work.pop().unwrap();
+        $var: Manifest m <- idx.manifest(&k, sel[&k])?;                # ASYNC fetch when not cached (Section 7.2)
+        for ($var: usize j in 0..m.dependencies.len()) { bump(&mut sel, &mut work, &m.dependencies[j]); }
+    }
+    $ret verify_upper_bounds(idx, &sel);                                # ERR_PKG_005 on conflict
+}
+
+$fn:"bump"(&mut HashMap[PkgKey, Version] sel, &mut Vec[PkgKey] work, &Requirement r) -> void {
+    $var: PkgKey k <- r.key();                                          # (name, compat class)
+    $var: Version lo <- r.lower_bound();
+    $if (!sel.contains(&k) || cmp_version(&lo, &sel[&k]) > 0) { sel.insert(k, lo); work.push(k); }
+}
+```
+
+Operations:
+
+| Command | Effect on the lock | Notes |
+| :--- | :--- | :--- |
+| `vetra pkg sync` | none if in sync; otherwise resolves and writes | |
+| `vetra pkg sync --frozen-lockfile` (`--locked`) | never writes; fails `ERR_PKG_007` (exit `3`) when the lock is missing or differs from the manifests | CI default |
+| `vetra pkg update` | raises the lock floor of every direct dependency (or the named ones) to the newest published version that satisfies its requirement, then re-runs MVS; transitive versions rise only as those floors force them | the only operation that moves versions |
+| `vetra pkg update -p name@ver` / `--precise` | sets one package to exactly `ver` (must satisfy all requirers) | |
+| `vetra pkg update --dry-run` | prints the diff, writes nothing | |
+| `vetra pkg add name` | picks the latest stable version, writes `^X.Y.Z` | |
+| `vetra pkg sync --minimal-versions` | resolves to the *declared* lower bounds only (verifies that manifest lower bounds really compile; CI job) | Cargo `-Z minimal-versions`, `uv --resolution lowest` |
+| `$patch` | substitutes a package version/source graph-wide (Section 2.5) | |
+
+Comparison with other resolvers:
+
+| Property | MVS (Vetra, Go) | PubGrub (Cargo-like, uv, Dart) | Maven nearest-wins | Gradle highest-wins | pip legacy / backtracking | npm |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Complexity | linear | worst-case exponential (SAT) | linear | linear | exponential | heuristic |
+| Needs registry state to reproduce | no (lock + manifests) | yes without lock | no | yes (dynamic versions) | yes | yes |
+| Conflict failure | only upper-bound conflicts | frequent, with explanations | silent mismatch possible | silent upgrade | late failure | duplicated trees |
+| Multiple majors | coexist | coexist | no | no | no | coexist (dedup. tree) |
+
+## 2.5 `$patch` / `$replace` and Source Replacement
+
+`$patch` replaces a package (by name and compat class) anywhere in the graph, **in the root manifest only** (a dependency's `$patch` is ignored, with a warning; parity with Cargo `[patch]`):
+
+```yaml
+$patch:
+  crypto-core:
+    - { git: "https://git.registrar.org/sec/crypto-core", rev: "9f3c2a1" }     # temporary fix before upstream release
+  hardware-io: { path: "../forks/hardware-io" }
+```
+
+A patch must satisfy every requirement on the patched package or it is rejected (`ERR_PKG_023`); a patch that is never used is a warning. **Source replacement** (`$sources`) swaps a registry for a mirror or a vendored directory without changing manifests: `registrar: { replace_with: "mirror" }` / `{ replace_with: "vendored" }` (cycles are `ERR_PKG_028`). Checksums in `pkg.lock` are those of the *original* source, so a mirror cannot substitute different bytes.
+
+## 2.6 Lockfile Specification (Complete)
+
+```yaml
+$lock_version: 1
+$resolver: "mvs-1"
+$packages:
+  - $name: "crypto-core"
+    $version: "2.1.3"
+    $source: "registry+https://pkg.registrar.org"      # or git+URL#<full-commit>, path+../dir, vendored
+    $checksum: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    $dependencies: ["hardware-entropy 1.0.1 (registry+https://pkg.registrar.org)"]
+    $features: ["aead"]                                 # unified feature set that was resolved
+  - $name: "math-simd"
+    $version: "0.3.4"
+    $source: "path+../shared/math-simd"
+    $tree_hash: "blake3:7d1f..."                        # content hash of the directory (path/git deps have no registry checksum)
+```
+
+Rules:
+1. **Deterministic text**: UTF-8, LF, packages sorted by `(name, version, source)`, dependency lists sorted, no timestamps, no absolute paths, no user names; the file is byte-identical across machines for equal inputs (it is itself hashed by `vetra pkg audit`).
+2. **Checksum algorithm agility**: `$checksum` is `<alg>:<lowercase hex>`; `sha256` is mandatory in every lock, `blake3` may be added as a second field (`$checksum_alt`); an unknown algorithm prefix is an error (`ERR_PKG_027` for an unsupported lock/alg version).
+3. **Path and git dependencies** carry `$tree_hash` (canonical directory hash: sorted `(relative path, mode, content hash)` records, symlinks hashed by target string, ignoring VCS metadata) so a modified local dependency changes the lock (and invalidates caches), unlike Cargo which records no hash for path deps.
+4. **Lock version**: `$lock_version` is bumped only for incompatible format changes; a toolchain refuses a newer version (`ERR_PKG_027`) and migrates older ones in memory (writes only on `update`).
+5. **Merge friendliness**: the format is line-oriented and sorted so concurrent edits merge textually; `vetra pkg lock --repair` re-sorts and re-verifies after a bad merge.
+6. **Workspace**: one lock at the workspace root covers every member.
+7. **Yanked versions**: a locked yanked version keeps building (reported once as a warning, `ERR_PKG_011`); a fresh resolution never selects a yanked version.
+8. **Verification**: on every build the cache entry's content hash is compared (constant-time) against `$checksum` before unpacking; mismatch aborts with `ERR_PKG_008` and the entry is quarantined, never reused (`vetra pkg audit --strict-hashes` re-verifies the whole cache).
+
+## 2.7 Reproducible and Hermetic Resolution
+
+`--locked` (lock must match, may not change), `--offline` (use cache only; missing entry is `ERR_PKG_009`), `--frozen` (both). `vetra pkg vendor <dir>` copies all locked sources into `<dir>` with a manifest of hashes and prints the `$sources` replacement block; a vendored build performs **zero** network access. Cache layout: `$VETRA_HOME/registry/{index,cache,src}/<registry-hash>/...`; the `cache` tier is `$vmem.$tier5_storage`, an optional read-through RAM tier uses `$vmem.$tier2_dram` for index files.
+
 
 ---
 
@@ -77,7 +362,7 @@ $lock: {
 
 For enterprise and multi-component platforms, Vetra supports first-class **Workspaces**.
 
-## 1. Workspace Manifest Configuration
+## 3.1 Workspace Manifest Configuration
 
 - A workspace root coordinates multiple sub-packages, sharing a single unified lockfile and build output target directory:
 
@@ -95,6 +380,51 @@ $workspace: {
     }
 }
 ```
+## 3.2 Workspace Semantics (Complete)
+
+| Key | Type | Semantics | Cargo / Maven / Gradle / uv / npm |
+| :--- | :--- | :--- | :--- |
+| `$members` | glob list | packages in the workspace; `drivers/*` expands to every subdirectory that holds a `registrar.pkg.yml` (lexical order); a member path that does not exist or escapes the root is `ERR_PKG_014` | `members` / `<modules>` / `include()` / `members` / `workspaces` |
+| `$exclude` | glob list | removed from `$members` expansion | `exclude` |
+| `$default_members` | list | packages built by a bare `vetra build` in the root | `default-members` |
+| `$shared_settings` | map | existing: `$opt_level`, `$vmem_policy`; the root's `$profiles` also live here conceptually | `[profile]` at root |
+| `$workspace_dependencies` | dependency table | declared once, referenced by members with `{ workspace: true, features: [...] }` (member features are unioned with the declared ones) | `[workspace.dependencies]`, Maven `dependencyManagement`, Gradle version catalogs |
+| `$workspace_package` | `$version`, `$edition`, `$license`, `$authors`, `$repository`, `$min_vetra` | members inherit with `$version: { workspace: true }` | `[workspace.package]` |
+| `$workspace_lints` | `$lints` table | inherited with `$lints: { workspace: true }` | `[workspace.lints]` |
+
+- A **virtual workspace** root has no `$package` of its own; a **rooted workspace** root is also a member.
+- All members share **one** `pkg.lock`, one `build/` artifact directory (`__mk_artifact_dir__`), one resolver run (unified features, Section 1.3), and one set of `$profiles` (root only).
+- Path dependencies on directories inside the workspace are implicit members; a path dependency outside it is allowed but not a member (it does not share the lock section unless added).
+- Duplicate member names (two members with the same `$name`) are `ERR_PKG_015`.
+- Commands: `vetra build --workspace`, `vetra test -p <name>`, `vetra build --exclude <name>`; `vetra pkg add --workspace-dep name` writes into `$workspace_dependencies`.
+- Publishing from a workspace publishes members individually in dependency order (`vetra pkg publish --workspace` computes the topological order and waits for the index to show each version before the next).
+
+```yaml
+$workspace:
+  $members: ["core/*", "drivers/*", "tools/debugger_daemon"]
+  $exclude: ["drivers/experimental"]
+  $default_members: ["core/runtime"]
+  $workspace_package: { $version: "1.4.0", $edition: "2026", $license: "Apache-2.0" }
+  $workspace_dependencies:
+    crypto-core: { version: "^2.1.0", default_features: false }
+    math-simd:   { path: "libs/math-simd", version: "^0.3" }
+
+# member drivers/nvme/registrar.pkg.yml
+$package: { $name: "drv-nvme", $version: { workspace: true }, $edition: { workspace: true } }
+$dependencies:
+  crypto-core: { workspace: true, features: ["aead"] }
+```
+
+## 3.3 Monorepo Practice and Cross-Ecosystem Comparison
+
+| Concern | Vetra `$workspace` | Cargo `[workspace]` | Maven reactor | Gradle multi-project | npm/pnpm workspaces | Bazel |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Single lock | yes | yes | no (BOM) | per-project lockfiles optional | one lock | `MODULE.bazel.lock` |
+| Shared build dir | yes | yes | per module `target/` | per project `build/` | per package | `bazel-out` |
+| Selective build | `-p`, `--exclude`, `$default_members` | same | `-pl`, `-amd` | `:proj:task` | `--filter` | labels |
+| Affected-only | `vetra make` content-hash cache + `vetra pkg why` | cache | `-amd` | build cache | `--filter ...[HEAD]` | native |
+| Version inheritance | `$workspace_package` | `workspace.package` | parent POM | `gradle.properties` | n/a | n/a |
+
 
 ---
 
@@ -102,7 +432,7 @@ $workspace: {
 
 Vetra provides a bare-metal, modular, zero-cost Standard Library structured under the `$std` namespace.
 
-## 1. Modular Standard Library Layout
+## 4.1 Modular Standard Library Layout
 
 | Namespace                               | Module Name                      | Primary Responsibilities                                                                                                                                                                            | Memory Tier Binding           |
 | :-------------------------------------- | :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------- |
@@ -169,7 +499,7 @@ Vetra provides a bare-metal, modular, zero-cost Standard Library structured unde
 | **`$std:$file:media`**                  | Image, Audio & Video Formats     | `Pillow` (`ImageBuffer`/`ImageDraw`/filters/EXIF scrub), Python `wave` (`WaveFileCodec`), `soundfile`/`mutagen`, ISO-BMFF MP4/MKV demux (`$default`)                                                | Stream / `$vmem` mmap         |
 | **`$std::dataframe`** (`$std::pandas`)  | Tabular DataFrame & Series Engine | Exhaustive Pandas-compatible `DataFrame`, `Series`, 8 `Index` classes, `Loc`/`Iloc`, `.str`/`.dt`/`.cat`/`.sparse`, `GroupBy`, `Rolling`/`Expanding`/`EWM`, `Resampler`, `DateOffset`, `Styler` (`$default`) | Columnar Heap / Arrow `$vmem` |
 
-## 2. Standard Library Ingestion Example
+## 4.2 Standard Library Ingestion Example
 
 ```vetra
 # Importing specific Standard Library modules & Tensor Engine operators
@@ -192,16 +522,47 @@ $fn:"tensor_algebra_pipeline"($mat<f32, 64, 64> A, $mat<f32, 64, 64> B, $vec<f32
 }
 ```
 
-## 3. Core Standard Libraries (`std-*` / `$default`) vs. Non-Standard Package Libraries (`lib-*` / `$installed`)
+## 4.3 Core Standard Libraries (`std-*` / `$default`) vs. Non-Standard Package Libraries (`lib-*` / `$installed`)
 
 - **Core Standard Libraries (`std-*-library.md`, `$std::*` / `$std:$file:*`, `$default` scope — 97 specs)**: Built directly into the compiler toolchain (`std-advanced-math`, `std-advmath-calculus-limits`, `std-advmath-combinatorics-prob`, `std-advmath-diffeq`, `std-advmath-geometry-fields`, `std-advmath-roots-optimize`, `std-advmath-series-approx`, `std-algo`, `std-backend`, `std-backend-api`, `std-backend-desktop`, `std-backend-fullstack`, `std-backend-orm-auth`, `std-backend-workers`, `std-bus`, `std-clib`, `std-collections`, `std-compress`, `std-concepts-and-traits`, `std-concurrency`, `std-crypto`, `std-crypto-dh-ecc`, `std-crypto-hash-kdf`, `std-crypto-math-rng`, `std-crypto-pq-protocols`, `std-crypto-symmetric`, `std-crypto-zk-mpc-fhe`, `std-daemon`, `std-dataframe`, `std-decorators`, `std-devtools`, `std-devtools-cli`, `std-devtools-firmware`, `std-devtools-gui`, `std-devtools-sysdev`, `std-devtools-tui`, `std-devtools-webui`, `std-disp`, `std-driver`, `std-encoding`, `std-engine`, `std-errors-and-exceptions`, `std-exceptions`, `std-file-archive-bundle`, `std-file-csv-tsv`, `std-file-excel`, `std-file-external-store-formats`, `std-file-json-jsonl`, `std-file-media-formats`, `std-file-parquet-arrow`, `std-file-pdf-docx`, `std-file-sqlite-hdf5-binary`, `std-file-text-markdown`, `std-file-xml-html`, `std-file-yaml-toml-ini`, `std-firmware`, `std-flowchart`, `std-fs`, `std-generics-and-templates`, `std-graphics`, `std-hash`, `std-io`, `std-iterators-and-algorithms`, `std-kernel`, `std-linalg-decompositions-solvers`, `std-linalg-polynomials`, `std-linalg-tensors`, `std-linalg-vectors-matrices`, `std-math`, `std-matrix-tensor`, `std-mem`, `std-memory-ops-and-casting`, `std-memory-resources`, `std-net`, `std-numerics`, `std-process`, `std-profiler`, `std-regex`, `std-routines`, `std-science`, `std-science-electrical-powersystems`, `std-science-electrodynamics`, `std-science-mechanics-kinematics`, `std-science-optics`, `std-science-quantum`, `std-science-thermodynamics`, `std-serialization-and-marshal`, `std-signals`, `std-simd`, `std-stl-containers`, `std-streams`, `std-strings-and-format`, `std-sync`, `std-time`, `std-transforms`, `std-utilities`).
 - **Non-Standard Infrastructure & Domain Package Libraries (`lib-*-library.md`, `$lib::*`, `$installed` scope — 16 specs)**: Server-derived networking, distributed systems, and hardware/software virtualization packages distributed via `registrar.pkg.yml`:
   - **Networking & Distributed Design (`8` specs)**: `lib-net-edge`, `lib-net-nat`, `lib-sys-cluster`, `lib-sys-ipc`, `lib-sys-mq-streaming`, `lib-sys-observability-security`, `lib-sys-proc-sandbox`, `lib-sys-storage-distrib`.
   - **Hardware & Software Virtualization / Isolation (`8` specs)**: `lib-virt-cgroup`, `lib-virt-container`, `lib-virt-enclave`, `lib-virt-hypervisor`, `lib-virt-memory`, `lib-virt-sandbox`, `lib-virt-virtio`, `lib-virt-wasm`.
+## 4.4 Standard-Library Versioning, Layering and Freestanding Builds
+
+- **`$std::*` is part of the toolchain, not of the dependency graph.** It never appears in `pkg.lock`; its version is the toolchain version, selected by `$edition` + `$min_vetra`. A package therefore cannot pin or shadow `std-*`; a `$dependencies` entry named `std-*` is rejected (`ERR_PKG_003`: reserved name). Third-party packages that want to replace a std module publish under their own name and are imported by `$import` (no implicit override of `$default`).
+- **ABI and stability**: items documented in `std-*-library.md` are stable within an `$edition`; items marked `$unstable` require `$experimental: ["name"]` in `$profiles` (no `-Z`-style nightly toolchain exists).
+- **Layering for freestanding targets** (`$baremetal`, `$bootstrap`, firmware, GPU kernels): the library is consumed in three nested layers so a target without OS or allocator can still link what it needs.
+
+| Layer | Namespaces (examples) | Requires | Typical profile |
+| :--- | :--- | :--- | :--- |
+| `core` | `$std::sync` atomics, `$std::time` (cycle counter), `$std::simd`, `$std::numerics`, `$std::traits`/`$std::concepts`, `$std::generics`, `$std::errors` (`Result`, `Option`, `Error`), `$std::memops`/`$std::cast`, `$std::iter` | nothing (no heap, no OS) | `$baremetal`, kernels |
+| `alloc` | `$std::stl` containers, `$std::strings`, `$std::collections`, `$std::memory`, `$std::format`, `AnyError`, `$std::serialize` | a `$vmem` allocator (any tier) | `$bootstrap`, firmware with heap |
+| `std` (hosted) | `$std::io`, `$std::fs`, `$std::net`, `$std::process`, `$std::routines` worker pools, `$std::db`, `$std::crypto` (OS entropy), `$std::backend`, devtools, ML/DL | OS services or the Vetra runtime | `$dev`, `$release`, `$realtime` |
+
+  `@cfg(layer = "core")` (existing `@cfg` guard form) selects code per layer; importing an `alloc`/`std` module from a package built for a lower layer is a resolution error (`ERR_MOD_001`) with a note naming the missing layer.
+
+> **PENDING CONVENTION (R2-A3-23)**: the `core`/`alloc`/`std` layer names and the `layer` cfg key are proposed (Rust `core`/`alloc`/`std`, C freestanding vs hosted, Java `java.base` module trimming by `jlink` are the upstream analogues); `docs/conventions/` defines profiles but not std layers.
+
+- **Module trimming**: `vetra build --emit=bin --gc-modules` links only reachable std items (like `jlink`, `-ffunction-sections --gc-sections`); the toolchain std is shipped as `.vlib` per module so no unused std code is compiled into the output.
+- **Memory-tier column legend** for the table in Section 4.1: variant tier names are aliases of the six canonical tiers (`$tier0_cache`, `$tier1_vram`, `$tier2_dram`, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage`); `$tier1_secure_sram` denotes the secure region of `$tier1_vram` (alias table in [`containers-and-constants.md`](containers-and-constants.md)).
+
+## 4.5 Name Resolution Summary (Pointer to the Authoritative Rules)
+
+The authoritative module-resolution order, `$default`/`$installed` scopes, relative paths, git/url ingestion and wildcard rules are in [`imports-and-exports.md`](imports-and-exports.md) Sections 1-2; this document adds the **package-level** layer in front of them:
+
+1. A `$import` whose first segment is `$std` resolves in the toolchain std.
+2. A first segment equal to a key of `$dependencies` (or its `package:` alias) resolves in that dependency's `.vlib` (visible only if the dependency is declared for the *current target kind*: `$dev_dependencies` only in `$test`/`$bench`/`$fuzz`, `$build_dependencies` only in `.vtramk`/`$comptime`/`$@derive` host code).
+3. A relative path (relative file/directory ingestion, [`imports-and-exports.md`](imports-and-exports.md) Section 2.3) or a `$module`-declared child resolves inside the current package per Section 6.2 (filesystem-to-module tree).
+4. Anything else is `ERR_MOD_001` (not found) with a "did you mean the dependency `x`?" suggestion computed from the manifest.
+5. Transitive dependencies are **not** importable: depending on `A` which depends on `B` does not make `B` visible (unlike Python's flat `site-packages`, Maven compile-scope transitivity, or Node's hoisting); use `public: true` re-exports or declare `B` directly.
+
 
 ---
 
 # 5. PACKAGE BUILD LIFECYCLE STATE MACHINE ($stmac)
+
+## 5.1 Package Build Lifecycle FSM
 
 The compilation and package assembly pipeline is governed by a state machine driver:
 
@@ -268,12 +629,40 @@ $stmac: ($name <- "package_builder_fsm"; $model <- "finite-state-machines"){
 }
 ```
 
+## 5.2 Package Fetch / Install FSM (Every State Its Own `$struct`)
+
+The resolver output (Section 2.4) is turned into on-disk sources by a second state machine, driven per package; all packages of a build run it concurrently.
+
+```vetra
+$struct: $state_fetch_queued   { $id: 0; $name: "QUEUED";       $source: str; }
+$struct: $state_fetch_download { $id: 1; $name: "DOWNLOADING";  $bytes_done: uint64; $bytes_total: uint64; $attempt: uint8; }
+$struct: $state_fetch_verify   { $id: 2; $name: "VERIFYING";    $sha256_ok: bool; $sig_ok: bool; }
+$struct: $state_fetch_unpack   { $id: 3; $name: "UNPACKING";    $files: uint32; }
+$struct: $state_fetch_cached   { $id: 4; $name: "CACHED";       $cache_path: str; }
+$struct: $state_fetch_failed   { $id: 5; $name: "FAILED";       $err_id: str; $retryable: bool; }
+
+$stmac: ($name <- "package_fetch_fsm"; $model <- "finite-state-machines"){
+    $current_state: &$state_fetch_queued;
+
+    $transition: ($from <- &$state_fetch_queued,   $to <- &$state_fetch_download, $guard <- (cache_miss == true)){ $current_state <- &$state_fetch_download; }
+    $transition: ($from <- &$state_fetch_queued,   $to <- &$state_fetch_verify,   $guard <- (cache_hit == true)){ $current_state <- &$state_fetch_verify; }
+    $transition: ($from <- &$state_fetch_download, $to <- &$state_fetch_verify,   $guard <- (download_complete == true)){ $current_state <- &$state_fetch_verify; }
+    $transition: ($from <- &$state_fetch_download, $to <- &$state_fetch_download, $guard <- (transient_error == true && attempt < 5)){ $current_state <- &$state_fetch_download; }
+    $transition: ($from <- &$state_fetch_verify,   $to <- &$state_fetch_unpack,   $guard <- (hash_matched == true && sig_ok == true)){ $current_state <- &$state_fetch_unpack; }
+    $transition: ($from <- &$state_fetch_verify,   $to <- &$state_fetch_failed,   $guard <- (hash_matched == false)){ $current_state <- &$state_fetch_failed; }
+    $transition: ($from <- &$state_fetch_unpack,   $to <- &$state_fetch_cached,   $guard <- (atomic_rename_ok == true)){ $current_state <- &$state_fetch_cached; }
+    $transition: ($from <- &$state_fetch_download, $to <- &$state_fetch_failed,   $guard <- (attempt >= 5 || fatal_error == true)){ $current_state <- &$state_fetch_failed; }
+}
+```
+
+Retry policy: exponential backoff with full jitter `delay = rand(0, min(30 s, 250 ms * 2^attempt))`, at most `5` attempts, honouring `Retry-After`; `4xx` (except `408`/`429`) is fatal, `5xx`/network errors are retryable. Resume uses HTTP `Range` and re-hashes the whole file at the end (partial hashes are not trusted).
+
 
 ---
 
 # 6. SUPPLEMENTAL REFERENCE: MODULE RESOLUTION, MVS SEMANTICS & CROSS-LANGUAGE COMPARISON
 
-## 1. Cross-Language Module & Package Comparison
+## 6.1 Cross-Language Module & Package Comparison
 
 | Feature | Vetra | C | C++ (C++20) | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -283,22 +672,29 @@ $stmac: ($name <- "package_builder_fsm"; $model <- "finite-state-machines"){
 | Module declaration | `$pkg` / `$module` + `$export` / `$import` | `#include` text inclusion | `export module` / `import` | File/dir + `__init__.py` | `mod` / `use` / `pub` | `package` + `module-info.java` |
 | Standard library prefix | `$std::*` (`$default`) | `<stdio.h>` | `std::*` | built-in stdlib | `std::*` / `core::*` | `java.*` |
 | Monorepo support | `$workspace` | Subprojects | CMake subdirs | uv/pdm workspaces | `[workspace]` | Multi-module Maven/Gradle |
+| Version of the *same* package twice | allowed across compat classes (aliases) | n/a | n/a | not possible | allowed across majors | not possible (nearest-wins) |
+| Transitive visibility | none (declare it) | n/a | n/a | flat environment | none | compile-scope transitive |
+| Dynamic selectors (`latest`, `+`) | forbidden | n/a | n/a | `latest` accepted | none | `LATEST`/`RELEASE`, `1.+` |
 
-## 2. SemVer Constraints & MVS Resolution Rules
+Additional ecosystems for reference: **Go modules** (`go.mod` minimum versions + `go.sum`: same MVS model, no upper bounds, semantic import versioning `/v2`), **npm/pnpm** (`package.json` + `package-lock.json`, `^`/`~`/`||`, nested `node_modules` duplicates), **Conan/vcpkg** (C/C++ recipes + binary caches, `conan.lock`/baseline commit), **uv/pip** (PEP 440 specifiers, resolvelib/PubGrub, `uv.lock`), **Gradle** (`strictly`/`prefer`/`reject` constraints, dependency locking, version catalogs). Vetra intentionally takes Go's resolution model, Cargo's manifest/feature/workspace model, npm/Cargo-style sparse registry indexing, and Bazel-style hermetic builds.
+
+## 6.2 SemVer Constraints & MVS Resolution Rules
+
+> The normative requirement grammar and SemVer precedence are in Section 2.3; the list below is the summary kept for cross-reference.
 1. **Constraint Operators**:
    - `^X.Y.Z` (caret): compatible with `>= X.Y.Z, < (X+1).0.0` (or `< 0.(Y+1).0` when `X == 0`).
    - `~X.Y.Z` (tilde): patch-level updates `>= X.Y.Z, < X.(Y+1).0`.
    - `=X.Y.Z`: exact pin.
    - `path: "../..."`: local workspace/filesystem dependency (bypasses registry lookup; still recorded in `pkg.lock` with directory content hash).
 2. **Additive Features**: Feature flags in `$features` MUST be strictly additive so unifying features requested by two dependents never disables functionality needed by either.
-3. **Cyclic Dependencies**: Package-level dependency cycles in `registrar.pkg.yml` are rejected before compilation (`ERR_MOD_*`).
-4. **Frozen Builds**: `vetra pkg sync --frozen-lockfile` fails with exit `3` if `pkg.lock` is missing or out of sync with `registrar.pkg.yml`.
+3. **Cyclic Dependencies**: Package-level dependency cycles in `registrar.pkg.yml` are rejected before compilation (`ERR_PKG_006`; the cycle path is printed).
+4. **Frozen Builds**: `vetra pkg sync --frozen-lockfile` fails with exit `3` (`ERR_PKG_007`) if `pkg.lock` is missing or out of sync with `registrar.pkg.yml`.
 
 ### Filesystem-to-Module Tree Mapping & Scoped Visibility (`GAP-CONV-04`)
 
 1. **Directory & File Resolution**:
    - Package entry points are `src/lib.vtra` (library) and `src/main.vtra` (binary).
-   - A submodule `a::b` resolves to either `src/a/b.vtra` OR `src/a/b/mod.vtra` (never both simultaneously; having both `b.vtra` and `b/mod.vtra` is a fatal ambiguity error in `ERR_MOD_*`).
+   - A submodule `a::b` resolves to either `src/a/b.vtra` OR `src/a/b/mod.vtra` (never both simultaneously; having both `b.vtra` and `b/mod.vtra` is a fatal ambiguity error, `ERR_PKG_018`).
    - Parent modules declare child modules explicitly with `$module: b;` (or `$pub $module: b;`).
 2. **Scoped Visibility Modifiers**:
    - **Unqualified / `_name`**: Private to the defining module file (and its inline child modules).
@@ -332,7 +728,7 @@ $pub(super) $fn: "reset_decoder_ring"() -> void {
 | **`$dev_dependencies`** | `$test`, `$bench`, `$fuzz`, `$kat` targets only | No (strictly local) | No (only `vetra test` / `vetra bench`) |
 | **`$build_dependencies`** | `.vtramk` scripts & `$comptime` / `$@derive` host plugins | No | Host-only during Phase-0 / codegen |
 
-- **Edge Cases**: Referencing a `$dev_dependencies` package from production `src/` code outside `$test`/`$bench` blocks fails module resolution (`ERR_MOD_*`). Under cross-compilation (`--target aarch64-unknown-linux`), `$build_dependencies` are always compiled for the **host** triple.
+- **Edge Cases**: Referencing a `$dev_dependencies` package from production `src/` code outside `$test`/`$bench` blocks fails module resolution (`ERR_PKG_017`, with `ERR_MOD_001` at the import site). Under cross-compilation (`--target aarch64-unknown-linux`), `$build_dependencies` are always compiled for the **host** triple.
 
 ```yaml
 $package:
@@ -368,17 +764,204 @@ $import: $std::runtime::{active_routines, yield_now};
 $import: $std::testing::{assert_eq, assert_close};
 ```
 
-## 3. Edge Cases & Security Guarantees
-- **Checksum Mismatch**: Any downloaded or cached crate whose SHA-256 differs from `pkg.lock` aborts the build immediately (`vetra pkg audit --strict-hashes`).
+## 6.3 Edge Cases & Security Guarantees
+- **Checksum Mismatch**: Any downloaded or cached crate whose SHA-256 differs from `pkg.lock` aborts the build immediately (`ERR_PKG_008`; `vetra pkg audit --strict-hashes` re-verifies the whole cache).
 - **Pre-release Isolation**: Pre-release versions (`1.2.0-rc.1`) are never selected by `^1.0.0` unless explicitly opted into.
 - **Dunder Export Ban**: Exporting any `__xxx__` Phase-0 dunder or `__xxx` internal symbol across a module boundary is a fatal error (`ERR_MOD_501`).
 
-## 4. Performance, Platform & Testing Guidance
+## 6.4 Performance, Platform & Testing Guidance
 - **Performance**: MVS runs in $O(V + E)$ without backtracking; resolved packages are cached in `$vmem.$tier5_storage` and indexed by SHA-256.
 - **Platform Targets**: Target-conditional dependencies use `@cfg(target_os = "linux")` / `@cfg(target_arch = "aarch64")` guards in `registrar.pkg.yml`.
 - **Testing**: Test `pkg.lock` determinism across clean machines (`vetra pkg sync --frozen-lockfile`), diamond-dependency MVS selection, and feature-unification builds.
 
-## 5. Cross-Links
+---
+
+# 7. REGISTRY PROTOCOL, PUBLISHING & SUPPLY-CHAIN SECURITY
+
+## 7.1 Registry Index and Download Protocol (Sparse, HTTP)
+
+| Endpoint | Method | Purpose | Notes |
+| :--- | :--- | :--- | :--- |
+| `/index/config.json` | GET | `{ "dl": "<template>", "api": "<url>", "auth_required": bool, "schema": 1 }` | cached with `ETag` |
+| `/index/<prefix>/<name>` | GET | JSON-lines, one record per published version | prefix = `1/`, `2/`, `3/<c>/`, `<ab>/<cd>/` by name length (Cargo sparse layout); conditional GET (`If-None-Match`) so a no-op sync costs one `304` per package |
+| `<dl>` (`/api/v1/packages/<name>/<ver>/download`) | GET | the `.vpkg` archive (tar+zstd) | `Content-Digest: sha-256=...`; redirects to a CDN allowed (hash verified after) |
+| `/api/v1/packages/new` | PUT | publish | bearer token; body = metadata JSON + archive |
+| `/api/v1/packages/<name>/<ver>/yank` (`DELETE`) / `unyank` (`PUT`) | | yank | no deletion, ever |
+| `/api/v1/packages/<name>/owners` | GET/PUT/DELETE | ownership | |
+| `/api/v1/search?q=` | GET | search | |
+
+Index record (one JSON object per line, never rewritten except `yanked`):
+
+```json
+{"name":"crypto-core","vers":"2.1.3","deps":[{"name":"hardware-entropy","req":"^1.0.1","features":[],"optional":false,"default_features":true,"target":null,"kind":"normal","registry":null,"package":null}],"cksum":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","features":{"aead":["dep:aead-impl"]},"yanked":false,"min_vetra":"1.0","links":null,"v":1}
+```
+
+Full-text and size limits: archive `<= 50 MiB` (larger needs registry approval), name `<= 64` chars, `<= 5` keywords. Auth: `Authorization: Bearer <token>`; tokens come from the OS keychain (`vetra pkg login`), the `VETRA_REGISTRY_TOKEN` env var (CI), or a credential-provider executable (`$credential_provider` in config); tokens are never written to `pkg.lock`, logs, or the archive.
+
+**Execution class**: every network operation is **ASYNC** (`$handle[Bytes]`; up to `jobs * 2` concurrent connections multiplexed over HTTP/2); the only SYNC-GATE is the final atomic `rename` + durability fence (`fsync` of the file and parent directory) that publishes a verified cache entry; hash comparison is constant-time.
+
+## 7.2 Resolver Data Flow and Caching
+
+1. Index lookups are read from `$VETRA_HOME/registry/index/` (a sparse local mirror keyed by URL hash) and validated with `ETag`; with `--offline` only the local mirror is used (`ERR_PKG_009` when a needed record is missing).
+2. `Index::manifest(key, version)` returns the dependency list from the index record - **no archive is downloaded to resolve**; archives are fetched only for the build list's versions (Section 5.2).
+3. A negative result for a name (404) is cached for `60 s` to avoid hammering a registry during typo storms.
+4. Resolution time budget: one DNS+TLS handshake per registry (connection reuse), `O(P)` conditional GETs for `P` packages in the graph.
+
+## 7.3 Publishing Pipeline (`vetra pkg publish`)
+
+| Step | Check | Failure id |
+| :--- | :--- | :--- |
+| 1. Validate manifest | required metadata (`$description`, `$license`/`$license_file`), `*` requirements, `path`-only deps, SPDX parse, name confusability | `ERR_PKG_016` |
+| 2. Build archive | deterministic `.vpkg` (sorted entries, mtime `0`, uid/gid `0`, modes normalised, zstd level fixed) | |
+| 3. Verify in sandbox | unpack to a clean temp dir and run `vetra build --locked --offline` with only the declared dependencies (catches files missing from `$include`) | `ERR_PKG_016` |
+| 4. API-compat check (optional, `--semver-check`) | public-API diff against the previously published version: removed/changed `$pub` items require a major (or `0.minor`) bump | `ERR_PKG_016` |
+| 5. Error-band check | every `@error_band` of the package lies inside `$error_band` | `ERR_PKG_022` |
+| 6. Upload | token auth, `Content-Digest`; server re-verifies and indexes | `ERR_PKG_009` (unreachable) |
+
+Publishing is **immutable**: a version is never overwritten or deleted; mistakes are fixed by `vetra pkg yank <name>@<ver>` (hides it from new resolutions; locked users keep building) and a new version. `--dry-run` runs steps 1-5 only.
+
+## 7.4 Supply-Chain Security Model
+
+| Threat | Mitigation | Upstream parity |
+| :--- | :--- | :--- |
+| Tampered download / mirror | SHA-256 (optional BLAKE3) in `pkg.lock`, verified before unpacking; hash comes from the lock, not the server | Cargo/npm integrity fields, pip `--require-hashes` |
+| Malicious publisher update | MVS never auto-upgrades; `update` is explicit and shows the diff; `vetra pkg audit` flags new versions' new dependencies | Go MVS, lockfiles |
+| Dependency confusion | per-dependency `registry:` pin; scoped names; a name present in two configured registries without an explicit pin is `ERR_PKG_003` | npm scopes, Maven group ids |
+| Typosquatting | confusable-name rejection at publish (`-`/`_`, case, homoglyphs, edit distance 1 from a popular name needs review) | PyPI/crates.io policies |
+| Compromised build scripts | `$build_dependencies` and build scripts run in the `.vtramk` sandbox: no network, read-only source tree, write only to `OUT_DIR` (strict mode default for non-workspace packages) | Bazel sandbox, `cargo-vet`/`cargo-crev` ideas |
+| Account takeover | publisher signatures (ed25519) + transparency log entry per publish; `vetra pkg verify --signatures` checks the log | sigstore/npm provenance, Go checksum DB |
+| Known vulnerabilities | `vetra pkg audit` against an advisory database (OSV schema); `--deny` turns advisories into `ERR_PKG_026` | `cargo audit`, `npm audit`, OWASP dependency-check |
+| License risk | `vetra pkg audit --licenses` against an allow/deny SPDX policy file | `cargo deny`, `license-maven-plugin` |
+| Reproducibility | deterministic archives, deterministic lock, `--deterministic` builds, `vetra pkg verify --rebuild` rebuilds from source and compares with the published artifact hash | reproducible-builds.org, Bootstrappable Builds |
+| SBOM / provenance | `vetra pkg sbom --format=spdx|cyclonedx`, SLSA-style provenance attestation emitted by `publish` in CI | Syft, `cargo-cyclonedx` |
+
+> **PENDING CONVENTION (R2-A3-22)**: the registry endpoints, `vetra pkg {yank,owner,login,logout,search,info,why,vendor,fetch,verify,sbom,metadata,outdated,lock}` subcommands, `--minimal-versions`, `--semver-check`, `$sources`, `$credential_provider` and the transparency-log design are proposals; [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) lists only `new`, `init`, `pkg {add,remove,update,sync,publish,tree,audit}`; its owner must adopt the additional commands.
+
+---
+
+# 8. `vetra pkg` COMMAND REFERENCE
+
+| Command | Flags (selected) | Effect | Exit codes |
+| :--- | :--- | :--- | :--- |
+| `vetra new <name> [--lib\|--bin] [--edition 2026]` | `--vcs none` | scaffold manifest + `src/` | `0`, `2` |
+| `vetra init` | | create manifest in CWD | `0`, `2` |
+| `vetra pkg add <spec>...` | `--dev`, `--build`, `--optional`, `--features a,b`, `--no-default-features`, `--git URL --rev/--tag/--branch`, `--path P`, `--rename ALIAS`, `--registry R`, `--target '@cfg(...)'`, `--workspace-dep` | edit manifest (formatting and comments preserved) and sync | `0`, `2`, `3` |
+| `vetra pkg remove <name>` | `--dev`, `--build` | edit manifest, prune lock | `0`, `2` |
+| `vetra pkg update [-p spec]` | `--precise V`, `--dry-run`, `--aggressive` | raise floors (Section 2.4) | `0`, `3` |
+| `vetra pkg sync` | `--frozen-lockfile`, `--locked`, `--offline`, `--minimal-versions` | resolve + fetch | `0`, `3` |
+| `vetra pkg tree` | `-i NAME` (invert), `-e features`, `--duplicates`, `--depth N`, `--prefix none\|indent\|depth`, `--format '{p} {f}'` | print dependency tree | `0` |
+| `vetra pkg why <name>` | | shortest path(s) from the root to a package | `0`, `1` |
+| `vetra pkg audit` | `--strict-hashes`, `--licenses`, `--deny`, `--json` | integrity + advisories + licenses | `0`, `3` |
+| `vetra pkg publish` | `--dry-run`, `--no-verify`, `--semver-check`, `--workspace` | Section 7.3 | `0`, `3` |
+| `vetra pkg yank <name>@<ver>` / `--undo` | | Section 7.3 | `0`, `3` |
+| `vetra pkg vendor <dir>` | `--versioned-dirs` | copy locked sources | `0`, `3` |
+| `vetra pkg verify` | `--signatures`, `--rebuild` | re-hash cache / verify signatures / rebuild | `0`, `3` |
+| `vetra pkg metadata` | `--format-version 1` | machine-readable resolve graph (JSON) for IDEs | `0` |
+| `vetra pkg outdated` | | newest compatible vs locked | `0` |
+| `vetra pkg sbom` | `--format spdx\|cyclonedx` | emit SBOM | `0` |
+
+Exit code `2` = usage error; `3` = manifest/lockfile/resolution failure (matches [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) §5.3).
+
+## 8.1 Migration Table (Other Ecosystems -> `registrar.pkg.yml`)
+
+| Source | Action | Vetra |
+| :--- | :--- | :--- |
+| `cargo add serde --features derive` | | `vetra pkg add serde --features derive` |
+| `Cargo.lock` | | not imported; run `vetra pkg sync` (MVS yields different, lower versions by design) |
+| Maven `<dependency>` with `<scope>test</scope>` | | `$dev_dependencies` |
+| Maven BOM / `dependencyManagement` | | `$workspace_dependencies` + `$patch` |
+| Gradle `implementation` / `api` | | `$dependencies` with `public: false` / `true` |
+| Python `requirements.txt` pins | | `$dependencies` with `^` requirements, then lock |
+| `pip install -e .` | | `path:` dependency / workspace member |
+| `npm install --save-dev` | | `vetra pkg add --dev` |
+| CMake `find_package(Foo REQUIRED)` | | `$dependencies: { foo: "^X" }` (for native libraries: `$links` + `$translate: true` foreign module, see [`imports-and-exports.md`](imports-and-exports.md) Section 3) |
+| vcpkg `vcpkg.json` / Conan `conanfile.txt` | | native C/C++ libs via `$translate: true`; Vetra packages via `$dependencies` |
+| Go `go.mod` `require` lines | | direct mapping (both are minimum-version); `go mod tidy` ~ `vetra pkg sync` |
+
+---
+
+# 9. PACKAGE ERROR IDS (`ERR_PKG_*`)
+
+Symbolic ordinal ids in the sense of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 8.9: names, not numeric registry codes (no `@error_band`); the prefix `ERR_PKG` is defined only in this document. They are the user-visible ids of `vetra pkg` / `vetra build` package-resolution diagnostics; `ERR_MOD_*` ids (module resolution) remain in [`imports-and-exports.md`](imports-and-exports.md).
+
+## 9.1 Table
+
+| Id | Exit | Severity | Condition |
+| :--- | :-: | :-: | :--- |
+| `ERR_PKG_001` | `3` | fatal | manifest unreadable, invalid YAML, or a value of the wrong type |
+| `ERR_PKG_002` | `3` | fatal | unknown manifest key |
+| `ERR_PKG_003` | `3` | fatal | duplicate dependency name in one table; a reserved `std-*` name; or a package name present in two registries without a `registry:` pin |
+| `ERR_PKG_004` | `3` | fatal | invalid version or requirement syntax (Section 2.3) |
+| `ERR_PKG_005` | `3` | fatal | resolution failure: no published version satisfies a requirement, or upper bounds conflict (edge, chosen version and requirement are printed) |
+| `ERR_PKG_006` | `3` | fatal | package-level dependency cycle (the cycle path is printed) |
+| `ERR_PKG_007` | `3` | fatal | `pkg.lock` missing or out of sync under `--locked`/`--frozen-lockfile` |
+| `ERR_PKG_008` | `3` | fatal | checksum / tree-hash mismatch (cache entry quarantined) |
+| `ERR_PKG_009` | `3` | fatal | registry unreachable, or needed data absent under `--offline` |
+| `ERR_PKG_010` | `3` | fatal | signature, transparency-log or provenance verification failed |
+| `ERR_PKG_011` | `0` | warning | a locked version has been yanked |
+| `ERR_PKG_012` | `3` | fatal | a feature lists an unknown feature, dependency or `dep:` member |
+| `ERR_PKG_013` | `3` | fatal | feature cycle |
+| `ERR_PKG_014` | `3` | fatal | path escapes the package or workspace root, missing workspace member, or target path outside the package |
+| `ERR_PKG_015` | `3` | fatal | duplicate workspace member name or path |
+| `ERR_PKG_016` | `3` | fatal | publish validation failed (metadata, `*` requirement, path-only dependency, confusable name, forbidden file, semver-check) |
+| `ERR_PKG_017` | `3` | fatal | `$dev_dependencies` package used from production (`src/`) code, or `$build_dependencies` used from target code |
+| `ERR_PKG_018` | `3` | fatal | ambiguous module file: both `a/b.vtra` and `a/b/mod.vtra` exist (Section 6.2) |
+| `ERR_PKG_019` | `3` | fatal | `$edition` or `$min_vetra` not supported by this toolchain |
+| `ERR_PKG_020` | `3` | fatal | two packages declare the same `$links` native library |
+| `ERR_PKG_021` | `3` | fatal | vendored directory inconsistent with `pkg.lock` |
+| `ERR_PKG_022` | `3` | fatal | package `@error_band` outside or overlapping its granted `$error_band` (reported with `E1104`/`E1105`) |
+| `ERR_PKG_023` | `3` | fatal | `$patch` target not in the graph, or patch version does not satisfy the requirements |
+| `ERR_PKG_024` | `3` | fatal | `$build_dependencies` artifact compiled for the wrong (non-host) triple |
+| `ERR_PKG_025` | `3` | fatal | licence policy violation (`audit --licenses`) |
+| `ERR_PKG_026` | `3` | fatal | advisory match under `audit --deny` |
+| `ERR_PKG_027` | `3` | fatal | `$lock_version` or checksum algorithm unsupported by this toolchain |
+| `ERR_PKG_028` | `3` | fatal | source-replacement cycle or invalid mirror definition |
+| `ERR_PKG_029` | `0` | warning | a `public: false` dependency's types appear in this package's public API |
+
+Section 6.2's references to "`ERR_MOD_*`" for cyclic package dependencies, `b.vtra`/`b/mod.vtra` ambiguity and dev-dependency misuse are these ids (`ERR_PKG_006`, `ERR_PKG_018`, `ERR_PKG_017`); import-cycle between *modules* stays `ERR_MOD_003`, unresolved import `ERR_MOD_001`, dunder export `ERR_MOD_501`.
+
+## 9.2 Tests and Benchmarks
+
+```vetra
+$test: "mvs_diamond_selects_max_of_minimums" {
+    $var: idx <- TestIndex::new()
+        .publish("d", ["1.2.0", "1.3.1", "1.4.0"])
+        .publish("b", ["1.2.0"], [dep("d", "^1.2.0")])
+        .publish("c", ["1.0.0"], [dep("d", "^1.3.1")]);
+    $var: bl <- mvs_build_list(&idx, &[req("b", "^1.2.0"), req("c", "^1.0.0")]).unwrap();
+    assert_eq(bl.version_of("d"), "1.3.1");               # not 1.4.0
+}
+
+$test: "semver_prerelease_ordering" {
+    $var: ordered <- ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"];
+    for ($var: usize i in 0..ordered.len() - 1) {
+        assert_true(cmp_version(&parse_version(ordered[i]), &parse_version(ordered[i + 1])) < 0);
+    }
+}
+
+$test: "lock_is_byte_identical_across_runs" {
+    $var: a <- sync_fixture("workspace_a", []).lock_bytes();
+    $var: b <- sync_fixture("workspace_a", []).lock_bytes();
+    assert_eq(a, b);
+}
+
+$test: "pre_release_not_selected_by_caret" {
+    $var: idx <- TestIndex::new().publish("x", ["1.0.0", "1.1.0-rc.1"]);
+    assert_eq(mvs_build_list(&idx, &[req("x", "^1.0.0")]).unwrap().version_of("x"), "1.0.0");
+}
+
+$bench: "mvs_10k_packages_branching_4"(iterations: 50, warmup: 5) {
+    $var: idx <- synthetic_index(10_000, 4);
+    $std::bench::black_box(mvs_build_list(&idx, &[req("p0", "^1.0.0")]));
+}
+```
+
+Complexity targets: `10,000` packages / `40,000` edges resolve in `< 25 ms` from a warm index (single lane); lock write `O(P log P)` for the sort; tree hashing `O(bytes)`.
+
+## 9.3 Cross-Links
 - Module `$import` & `$export` syntax: [`imports-and-exports.md`](imports-and-exports.md)
 - CLI package commands (`vetra pkg`): [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
 - Build system (`.vtramk`): [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)
+- Error registry, `@error_band`, third-party band allocation (`$error_band`): [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Sections 8.10, 8.14
+- Directives, `@cfg`, profiles: [`directives-and-build-profiles.md`](directives-and-build-profiles.md)
+- Build driver (`vetra make`, cache, sandbox): [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)

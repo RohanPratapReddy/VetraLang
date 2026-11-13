@@ -5,20 +5,26 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. `__xxx__` variables are strictly banned inside classes and functions (engine-only Phase-0), while non-inheritable class members start with **`$_`** and internal non-object-callable/non-copyable members end with **`_$`** (combining as **`$_name_$`** to prevent accidental `__` dunders) per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+**Contents**: 1 classes (1.5 member kinds & visibility, 1.6 layout & dispatch, 1.7 construction order, 1.8 copy/move/equality, 1.9 ownership & tiers) · 2 `$build` · 3 `$assign` · 4 enums (4.3 discriminants, payload, flags) · 5 static & `$void` (5.3 static init & thread safety) · 6 `$stmac` in classes · 7 async methods · 8 decorators (8.2 semantics) · 9 RTTI (9.3 internals) · 10 operators (10.2 full table, 10.3 traits) · 11 algebraic traits · 12 reference (12.5 Python data model, 12.6 Java/C++/Rust map, 12.7 `ERR_OOP_*`, 12.8 edge cases, 12.9 tests, 12.10 platform notes).
+
+> **Execution classes**: class construction, method calls, operator overloads, `$typeid`/`dyn_cast` and `$drop` are plain non-blocking code with no gate. `$async` methods/constructors return `$handle[T]` (ASYNC, completion by `$intr_cycle`). Lazy static initialisation waits are ASYNC `$yield`s. No API in this document is a SYNC-GATE.
+
 ---
 
 # 1. CLASS INSTANCES & ENCAPSULATION ($cls, $ins, $attr, $method)
 
 Vetra provides high-performance, zero-overhead object-oriented programming compiled directly to static dispatch tables and inline methods.
 
-## 1. Instance Reference ($ins)
+## 1.1 Instance Reference ($ins)
+
+> **PENDING CONVENTION (R2-A3-24)**: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) spells the instance reference `$cslf`, the method `$mtd`, the constructor `$init(*args, **kwargs)` and the class header `$cls:$name <- "X"{`; this document (and the keyword reference) spells them `$ins`, `$method`, `$build`/`$init`, `$cls: ($name <- "X")`. Both families are kept; the owner must pick one canonical spelling and declare the other an alias.
 - `$ins`: Serves as the explicit instance reference (equivalent to `self` or `this`) inside class methods and constructors.
 - All member access to encapsulated attributes and sibling methods is resolved through `$ins`.
 
-## 2. Attribute Declarations ($attr)
+## 1.2 Attribute Declarations ($attr)
 - `$attr`: Declares encapsulated state fields within a class, supporting explicit type declarations, default initializers, and visibility scopes.
 
-## 3. Method Declarations ($method)
+## 1.3 Method Declarations ($method)
 - `$method`: Declares member functions bound to the class instance or static namespace.
 
 ```vetra
@@ -43,12 +49,125 @@ $cls: ($name <- "TelemetrySensor"){
 }
 ```
 
-## 4. Inheritance & Object-Callout Anti-Dunder Visibility Rules (`$_`, `_$`, `$_..._$`)
+## 1.4 Inheritance & Object-Callout Anti-Dunder Visibility Rules (`$_`, `_$`, `$_..._$`)
 To prevent class methods and attributes from ever accidentally forming `__member__` dunder names, Vetra enforces asymmetric class privacy markers replacing double underscores (see [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321) and [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)):
 - **Single Leading `_` / Single Trailing `_`**: Skipped automatically by `$iht::$all` (inheritance) or object copy, respectively, unless explicitly included.
 - **Strict Non-Inheritable Prefix (`$_`, in place of `__`)**: Members starting with **`$_`** (e.g., `$_epoch_salt`) are completely ignored by `$all` and **strictly forbidden to be inherited** (`E0809` `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`).
 - **Internal Non-Object-Callable / Non-Copyable Suffix (`_$`, in place of `__`)**: Members ending with **`_$`** (e.g., `audit_kernel_$`) are internal class members completely ignored during instantiated object copy and **strictly forbidden to be called or accessed via an object** (`E0810` `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`).
 - **Combined Protection (`$_member_$`)**: Combining both yields **`$_member_$`**—never `__member__`—while Phase-0 engine-only `__xxx__` dunders remain 100% forbidden inside all classes and functions (`E0801` / `E0802`).
+## 1.5 Member Kinds and Visibility (Reference Table)
+
+| Member | Declaration | Receives `$ins`? | Visibility default | Notes | Upstream analogue |
+| :--- | :--- | :-: | :--- | :--- | :--- |
+| Instance attribute | `$attr: name: T [= default];` | via `$ins.name` | module-private | default initialisers run in declaration order before the `$build` body | C++ data member, Java field, Python instance attribute, Rust struct field |
+| Static attribute | `$static $attr: name: T = init;` | no | module-private | one per class, lazily initialised exactly once, thread-safe (see Section 5.1) | C++ `static`, Java `static`, Python class attribute, Rust `static` |
+| Instance method | `$method: "name"(args) -> R { ... }` | yes | module-private | statically dispatched unless overridden (Section 1.6) | C++ non-virtual/virtual member, Java instance method |
+| Static method | `$static $method: ...` | no | module-private | callable as `Class.name(...)` | C++ `static`, Java `static`, Python `@staticmethod` |
+| Constructor | `$build: (args) { ... }` (alias `$init`, see struct doc) | yes | as class | may be overloaded by parameter list; fallible form returns `Result[Self, E]` (Section 1.7) | C++ ctor, Java ctor, Python `__init__`/`__new__`, Rust `fn new` |
+| Destructor | `$drop` | yes | n/a | exactly once, reverse construction order (Section 12.2) | C++ dtor, Java `AutoCloseable`/`Cleaner`, Python `__del__`, Rust `Drop` |
+| Operator | `$operator: "@"(...)` | yes | as class | closed operator table (Section 10.2) | C++ `operator+`, Python `__add__`, Rust `impl Add` |
+| Call operator | `$operator: "$call"(...)` | yes | as class | makes instances callable | C++ `operator()`, Python `__call__`, Rust `Fn*` |
+| Property (computed attribute) | `$prop: "name" { get; set; }` | yes | as class | accessor pair, no storage; `get` is `&self`, `set` takes `mut &self`; may be `ASYNC` only if declared `$async` | C#/Kotlin/Python `@property`, Java getter/setter |
+| Nested class | `$cls` inside `$cls` | no implicit outer | as outer | explicit `outer: &Outer` attribute when needed (no hidden outer pointer) | Java static nested (inner classes with hidden `this$0` are not provided), C++ nested class |
+| Associated constant | `$const NAME: T = v;` inside `$cls`/`$trait` | no | as class | evaluated at compile time | C++ `static constexpr`, Rust associated `const` |
+
+> **PENDING CONVENTION (R2-A3-27)**: `$prop` (accessor pair) and the nested-`$cls` rule are proposed; `$const` inside classes and `$operator "$call"` follow the dominant spelling in sibling docs. `$method`/`$mtd`, `$init`/`$build` and `$ins`/`$cslf` are alias families in `struct,classes-and-functions.md` and the keyword reference; this document uses the long forms `$method`, `$ins`.
+
+**Visibility modifiers** (single table; full rules in [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 6.2 and the dunder doc):
+
+| Modifier | Visible to | Inherited by `$iht::$all`? | Copied by object copy? | C++ | Java | Python | Rust |
+| :--- | :--- | :-: | :-: | :--- | :--- | :--- | :--- |
+| none | defining module (file + inline children) | yes | yes | `private` (file-scope) | package-private (approx.) | public by convention | private |
+| `_name` | same as none; excluded from `$iht::$all` unless named | no (unless explicit) | yes | `protected`-like | `protected` | `_x` convention | n/a |
+| `name_` | same; excluded from object copy unless named | yes | no (unless explicit) | `mutable`-cache members (approx.) | `transient` | n/a | n/a |
+| `$_name` | defining class only; never inherited (`E0809`) | **forbidden** | yes | `private` | `private` | `__name` mangling | private |
+| `name_$` | defining class only; not object-callable, not copied (`E0810`) | yes | **no** | `private` + `= delete` copy | `private transient` | n/a | n/a |
+| `$pub` | any package | yes | yes | `public` | `public` | public | `pub` |
+| `$pub(pkg)` | package | yes | yes | n/a | package-private | n/a | `pub(crate)` |
+| `$pub(super)` | parent module | yes | yes | n/a | n/a | n/a | `pub(super)` |
+
+There is no `friend`; a class that must expose internals to a sibling uses `$pub(pkg)`/`$pub(super)` (declared access, auditable by `vetra lint`) instead of per-class friend lists.
+
+## 1.6 Object Layout, Dispatch and Size
+
+- **Layout**: fields are laid out in declaration order **unless** the compiler reorders them to minimise padding (default `@repr(auto)`; stable only within one build); `@repr(C)` fixes declaration order and C alignment for FFI; `@repr(packed)` removes padding (unaligned access rules apply); `@align(N)` raises alignment (cache-line `64`, `$vmem` page `4096`).
+- **Header**: a non-polymorphic `$cls` has **no** header: `size = layout(fields)`. A polymorphic `$cls` (declares or inherits a virtual `$method`, or implements a trait used through `dyn`) stores one `vptr` (8 bytes) at offset 0; derived classes append fields after the parent's fields.
+- **Single inheritance only**: a class has at most one `$parent`; code reuse across unrelated classes uses traits with default methods (Java/Rust model). C++ multiple and virtual inheritance, the diamond problem, `this`-pointer adjustment thunks and Python's C3 MRO are therefore **not provided**; a class may implement any number of traits.
+- **Empty classes** have size `0` as members/bases (empty-base optimisation is the rule, not an optimisation), size `1` only as standalone objects with identity (`$ins` address) required.
+- **Dispatch kinds**:
+
+| Call form | Resolution | Cost (typical) | Condition |
+| :--- | :--- | :--- | :--- |
+| non-overridden method on a class value or `$final` class | static, inlinable | 0-1 ns | default |
+| overridden method through base reference | `vptr -> slot` indirect call | 1-3 ns + possible mispredict | declared virtual by being overridden/`$abstract` |
+| trait method on concrete type | static | 0-1 ns | monomorphised |
+| trait method through `dyn Trait` | fat pointer `(data, vtable)` indirect call | 1-3 ns | object-safe trait |
+| generic `[T: Trait]` | monomorphised per `T` | 0-1 ns, code growth | default |
+| `$sealed` hierarchy | `match` on a tag (jump table), no vptr needed when all variants are known | 1 ns | `$sealed ... $permits` |
+
+- **Vtable layout** (per polymorphic class, `.rodata`, 64 B aligned): `[-1] TypeInfo*`, `[0] drop`, `[1] size`, `[2] align`, `[3..] virtual methods in declaration order of the topmost declaring class, then overrides in place` (so a derived vtable is a prefix-compatible extension of the parent's).
+- **Devirtualisation**: a call is devirtualised when the receiver's dynamic type is known (`$final`, `$sealed` with one reachable variant, constructed locally, or whole-program `--lto=full` class-hierarchy analysis), and speculative devirtualisation with a guarded fast path is used under PGO (`--pgo-use`).
+
+## 1.7 Construction, Initialisation Order and Fallible Constructors
+
+1. **Order** for `Derived.$build(...)`: (a) storage is reserved (stack, or `$vmem` tier of the `$own` allocation); (b) the parent's `$build` runs to completion (parent attributes initialised, parent invariants established); (c) the derived class's attribute default initialisers run in declaration order; (d) the derived `$build` body runs. A `$build` that does not call the parent's `$build` explicitly calls the parent's zero-argument `$build` if it exists; if it does not, the missing call is a compile error (`ERR_OOP_017`).
+2. **Virtual calls in constructors** resolve statically to the class *under construction* (C++ rule), never to a more-derived override (Java's rule would expose a partially initialised derived object); calling an `$abstract` method from a `$build` is `ERR_OOP_014`.
+3. **Fallible construction**: a constructor that can fail is declared `$build: (...) -> Result[Self, E]`; on `Err` the already-initialised attributes are dropped in reverse order and the object's own `$drop` does **not** run (it never existed). `?` inside `$build` follows the rules of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 1.5. A panicking constructor unwinds the same way.
+4. **Overloaded constructors** are distinguished by parameter lists; there are no implicit converting constructors (C++ `explicit` is the only behaviour): conversions are `$from`/`$try_from` impls.
+5. **Default construction**: `@derive(Default)` generates `$build: ()` from per-field defaults; a class with no default for some field has no default constructor.
+6. **Two-phase init is discouraged** (Python `__init__` then `setup()`); `$build` returns a fully valid object or an error.
+7. **Execution class**: constructors are plain code (no gate). An `$async` constructor (`$async $build`) returns `$handle[Result[Self, E]]`; the object is not observable until the handle completes.
+
+```vetra
+@error_band("E60120..E60139")
+$enum: PoolError : uint16 { ERR_POOL_BAD_SIZE = 60120, ERR_POOL_SPAWN = 60121 }
+
+$cls: ($name <- "ConnectionPool") {
+    $attr: size: uint16;
+    $attr: workers: Vec[WorkerId] = Vec::new();         # default initialiser, runs before the body
+    $attr: label_: str = "";                            # `label_` is skipped by object copy
+
+    $build: (uint16 size) -> Result[ConnectionPool, PoolError] {
+        $if (size == 0u || size > 4096u) { $ret Err(PoolError::ERR_POOL_BAD_SIZE); }
+        $ins.size = size;
+        for ($var: uint16 i in 0..size) {
+            $ins.workers.push(spawn_worker().map_err(|_| PoolError::ERR_POOL_SPAWN)?);   # on Err: workers already pushed are dropped in reverse
+        }
+        $ret Ok($ins);
+    }
+
+    $drop {
+        for ($var: usize i in 0..$ins.workers.len()) { $ins.workers[$ins.workers.len() - 1 - i].stop(); }   # reverse start order
+    }
+}
+```
+
+## 1.8 Copy, Move, Clone and Equality Semantics
+
+| Operation | Default | How to change | C++ | Java | Python | Rust |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Assignment `a <- b` of a `$cls`/`$struct` value | **move** for types owning resources (`$own`, `$drop`), **bitwise copy** for `@derive(Copy)` types | `$clone()` for explicit deep copy | copy by default (rule of 5) | reference copy | reference copy | move by default |
+| Explicit deep copy | `b.$clone()` (requires `Clone`; `@derive(Clone)` clones fields recursively, honouring `_`-suffixed skip rule of Section 1.4) | | copy-ctor | `clone()` | `copy.deepcopy` | `.clone()` |
+| Shallow copy | `$std::functional::copy` (field-wise) | | default copy | `Object.clone` | `copy.copy` | struct update syntax |
+| Passing to a function | move (consumes) or borrow `&x` / `mut &x` | `$move(x)` explicit | pass by value/ref | reference | reference | move/borrow |
+| Slicing (assigning a derived value to a base-typed *value*) | **compile error** (`ERR_OOP_013`); use a reference or `$own` box | | silent slicing | n/a | n/a | n/a |
+| `==` | only if `PartialEq`/`$operator: "=="` is implemented/derived; **no** identity fallback | `@derive(Eq)`; identity via `$ins_addr(a) == $ins_addr(b)` | `operator==` | `equals` (default identity) | `__eq__` (default identity) | `PartialEq` |
+| Hashing | `@derive(Hash)`; invariant `a == b => hash(a) == hash(b)`; hasher is keyed per process (SipHash-1-3 or `aes`-based) to resist flooding | | `std::hash` | `hashCode` | `__hash__` | `Hash` |
+| Ordering | `@derive(Ord)` lexicographic in declaration order | custom `$operator: "<"` / `cmp` | `<=>` | `Comparable` | `__lt__` | `Ord` |
+| Debug/Display | `@derive(Debug)` (`{:?}`), `Display` hand-written | | `operator<<` | `toString` | `__repr__`/`__str__` | `Debug`/`Display` |
+| Default | `@derive(Default)` | | default ctor | no-arg ctor | defaults | `Default` |
+
+> **PENDING CONVENTION (R2-A3-28)**: `$clone`, `$ins_addr`, the derive-able trait names (`Clone`, `Copy`, `Eq`, `Hash`, `Ord`, `Debug`, `Default`) and `$prop` are not defined in `docs/conventions/`; `$move`, `$derive`/`$@derive` and `Eq`/`Hash` appear in this document and the diagnostic samples.
+
+## 1.9 Ownership and Memory Tier of Objects
+
+An object is a value; **where it lives** is a property of how it is allocated:
+- Local variable: stack of the owning routine (`$routine` frame / `$micro_frame` slab slot).
+- `$own` box: heap in the tier chosen by `allocate($vmem.$tierN_*)` (default `$tier2_dram`); an object that must be fast and small may be placed in `$vmem.$tier0_cache`-backed arenas; large model-state objects in `$tier1_vram`/`$tier5_storage` per the policy in the memory docs. The tier is part of the allocation, not of the class: `$drop` returns the memory to the tier it came from.
+- Static attributes: `.rodata`/`.data` (immutable) or `$vmem.$tier2_dram` (mutable), see Section 5.1.
+- **Cycles**: reference-counted ownership (`$shared_ptr`) leaks cycles; break them with `WeakRef` ([`std-functional-dataclasses`](../std/core/std-decorators-library.md) family) or restructure with arena indices. There is no tracing GC and no finalizer resurrection.
+- Cleanup of non-memory resources (files, sockets, handles) is in `$drop`; Java's `finalize` and Python's `__del__` timing uncertainty do not exist: drop is deterministic at scope exit/last owner release.
+
 
 ---
 
@@ -56,7 +175,7 @@ To prevent class methods and attributes from ever accidentally forming `__member
 
 Vetra introduces the `$build` primitive for meta-programming, template expansion, and generalized construction.
 
-## 1. Generalized Builder Pattern ($build)
+## 2.1 Generalized Builder Pattern ($build)
 - `$build`: A built-in metaprogramming construct that converts raw memory blocks, serialized schemas (JSON/Binary), or AST descriptors into strongly typed class or function instances:
 
 ```vetra
@@ -78,7 +197,7 @@ $cls: ($name <- "NetworkChannel"){
 NetworkChannel channel = NetworkChannel.$build("192.168.1.100", 8080, true);
 ```
 
-## 2. Meta-Programming Type Synthesis
+## 2.2 Meta-Programming Type Synthesis
 - `$build` can be invoked at compile-time to synthesize specialized structures based on target hardware topologies:
 
 ```vetra
@@ -91,7 +210,7 @@ $build: "SynthesizeAcceleratorKernel"(type: float32, width: 512);
 
 The `$assign` primitive establishes uniform, declarative assignment semantics across classes, structs, enums, functions, and state machines.
 
-## 1. Declarative Struct and Class Initialization
+## 3.1 Declarative Struct and Class Initialization
 - `$assign`: Explicitly binds initial configurations and parameters to an entity upon creation:
 
 ```vetra
@@ -109,7 +228,7 @@ $sensor_config cfg = $assign({
 });
 ```
 
-## 2. Assignment Across State Machines & Enums
+## 3.2 Assignment Across State Machines & Enums
 - `$assign` allows atomic parameter binding across complex structures:
 
 ```vetra
@@ -122,7 +241,7 @@ $assign(target: core_state_machine, initial_state: &$state_ready, timeout_ms: 50
 
 Vetra provides strongly typed, scoped enumerations with explicit underlying bit-width specifications.
 
-## 1. Enumeration Syntax & Underlying Typing
+## 4.1 Enumeration Syntax & Underlying Typing
 - `$enum`: Defines a named set of integral constants. By default, enums infer the smallest unsigned integer type capable of representing all variants (`uint8`, `uint16`, `uint32`):
 
 ```vetra
@@ -143,7 +262,7 @@ if (current == MachineState::ERROR){
 }
 ```
 
-## 2. Flag Enums & Bitmask Compositions
+## 4.2 Flag Enums & Bitmask Compositions
 - Enums can represent bitwise flags for hardware control registers:
 
 ```vetra
@@ -157,12 +276,48 @@ $enum: HardwareFlags : uint16 {
 
 HardwareFlags config = HardwareFlags::INTERRUPT_EN | HardwareFlags::DMA_EN;
 ```
+## 4.3 Enum Reference: Discriminants, Payload Variants, Methods and Flags
+
+1. **Discriminants**: first variant `0` unless given; each implicit variant is previous + 1; explicit values may be any integer literal fitting the underlying type; duplicate discriminants are an error unless `@allow_alias` is given (C permits silently, Java has no values, Rust errors). The underlying type defaults to the narrowest unsigned type that holds all values (signed if a negative value occurs). `as`-casting an enum to an integer is always defined; casting an integer to an enum is **not** an `as` cast but `Enum::try_from(n) -> Result[Enum, CastErrorKind]` (invalid values never produce an out-of-range enum value, unlike C/C++).
+2. **Payload (sum-type) variants**: `Variant(T1, T2)` or `Variant { field: T }`, as used by `Result`/`Option`; layout is a tag plus the largest payload; niche optimisation applies (Section 1.7 of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)). Variants may not mix explicit discriminants with payloads (the discriminant is then compiler-assigned; use `@repr(u8)` to fix the tag type).
+3. **Methods and traits on enums**: `$impl: MachineState { ... }` or `$impl: Trait for MachineState`; per-variant behaviour is a `match` (exhaustive; adding a variant makes every non-wildcard `match` a compile error, which is the point). Java's constant-specific class bodies map to a `match` inside the method or to a `$sealed $cls` hierarchy when variants need different data and virtual dispatch.
+4. **Iteration and names**: `MachineState::variants()` (compile-time array), `.name()` (static string, no allocation), `Enum::from_name(str) -> Option[Enum]`.
+5. **Flag enums** (`$flags`/bitmask): enums whose variants are powers of two (or masks) opt in with `@derive(Flags)`; the derived operations are:
+
+| Operation | Form | Result |
+| :--- | :--- | :--- |
+| union / intersection / symmetric difference | `a | b`, `a & b`, `a ^ b` | same flag type |
+| complement | `~a` | `a ^ ALL` (never sets undefined bits) |
+| test | `a.contains(b)`, `a.intersects(b)`, `a.is_empty()` | `bool` |
+| set / clear / toggle | `a.insert(b)`, `a.remove(b)`, `a.toggle(b)` | in place |
+| raw bits | `a.bits()`, `Flags::from_bits(n) -> Option[Flags]` (rejects unknown bits), `from_bits_truncate(n)` | |
+| iteration | `a.iter()` yields set single-bit flags in ascending order | |
+
+Equivalents: C `|`/`&` on `enum` or `#define` masks (no type safety), C++ `enum class` + overloaded operators or `std::bitset`, Java `EnumSet`, Python `enum.Flag`/`IntFlag`, Rust `bitflags!`. A flag enum used as a hardware register field keeps its declared underlying width (`uint16` in the example) and `@repr(C)` layout.
+
+> **PENDING CONVENTION (R2-A3-29)**: `@derive(Flags)`, `@allow_alias`, `Enum::variants()/name()/from_name()/try_from`, and the flag method set are proposed; the operators `|`, `&`, `^`, `~` on enum values are used by the existing `HardwareFlags` example.
+
+```vetra
+$enum: Perm : uint8 { NONE = 0, READ = 1, WRITE = 2, EXEC = 4 }
+
+$fn:"describe"(Perm p) -> str {
+    $if (p.contains(Perm::READ | Perm::WRITE)) { $ret "rw"; }
+    $if (p.intersects(Perm::EXEC)) { $ret "x"; }
+    $ret "-";
+}
+
+$test: "flags_reject_unknown_bits" {
+    assert_eq(Perm::from_bits(0b1000u), None);          # bit 3 is not a defined flag
+    assert_eq(Perm::from_bits_truncate(0b1011u), Perm::READ | Perm::WRITE);
+}
+```
+
 
 ---
 
 # 5. STATIC MEMBERS & VOID TYPING ($static, $void)
 
-## 1. Static Methods & Attributes ($static)
+## 5.1 Static Methods & Attributes ($static)
 The `$static` keyword modifies attributes and methods based on context:
 1. **Inside a Class**: A `$static` method does not receive an `$ins` reference and can be invoked directly through the class namespace without allocating an instance.
 2. **Static Attributes**: Shared globally across all class instances in immutable `$vmem.$tier0_cache` or mutable `$vmem.$tier2_dram`.
@@ -171,11 +326,11 @@ The `$static` keyword modifies attributes and methods based on context:
 ```vetra
 $cls: ($name <- "MathUtils"){
     # Static shared attribute
-    $static $attr: call_counter: uint64 = 0;
+    $static $attr: call_counter: Atomic[uint64] = Atomic::new(0u);   # race-free under hyper-async routines (Section 5.3)
 
     # Static method callable without instantiating class
     $static $method: "clamp"(float64 val, float64 min_val, float64 max_val) -> float64 {
-        MathUtils.call_counter++;
+        MathUtils.call_counter.fetch_add(1u);
         if (val < min_val) $ret min_val;
         if (val > max_val) $ret max_val;
         $ret val;
@@ -186,7 +341,7 @@ $cls: ($name <- "MathUtils"){
 float64 clamped = MathUtils.clamp(120.0, 0.0, 100.0);
 ```
 
-## 2. Void Function Returns & Void Pointer Typing ($void)
+## 5.2 Void Function Returns & Void Pointer Typing ($void)
 The `$void` keyword serves two distinct typing roles:
 1. **Function / Method Return Type**: Specifies that a function does not return a value.
 2. **Pointer Typing**: Specifies an untyped raw memory pointer (`void*` in `$vmem`) prior to downcasting.
@@ -202,6 +357,15 @@ $fn:"reset_hardware_bus"() -> $void {
 # Untyped memory reference in $vmem
 $ref(&$void) generic_ptr = &sensor_buffer;
 ```
+## 5.3 Static Initialisation, Thread Safety and Hyper-Async Rules
+
+- **Initialisation**: a `$static $attr` with a constant initialiser is placed in `.rodata`/`.data` at link time (no run-time code). One with a non-constant initialiser is initialised **lazily, exactly once, on first access**, using a once-flag (analogue of C++ function-local statics and Java class initialisation); concurrent first accesses block only the losers, as an **ASYNC** wait (a `$yield`, not an OS-thread block). A cycle (initialiser of A reads B whose initialiser reads A) is detected at run time and panics with `"static initialisation cycle: A -> B -> A"`; the compiler rejects statically provable cycles. There is **no** cross-translation-unit static-initialisation-order problem (C++ SIOF) because order is by dependency, not by link order.
+- **Mutability**: a mutable `$static $attr` shared by routines is a data race unless its type is synchronised. The compiler rejects `Class.counter++` on a plain integer from code that may run on more than one routine (E3000-range concurrency diagnostic); use `Atomic[T]` or a lock type from [`std-concurrency-library.md`](../std/core/std-concurrency-library.md).
+- **Per-routine state** (C++ `thread_local`, Java `ThreadLocal`, Python `threading.local`): `$routine_local $attr` (one instance per `$routine`, destroyed at routine exit). Because routines migrate between hyperthreads, thread-id-keyed state is **not** provided.
+- **`$static` before a local/global variable** declares it immutable after initialisation (this document, Section 5.1 item 3); it is unrelated to storage duration.
+
+> **PENDING CONVENTION (R2-A3-30)**: `$routine_local` is a proposed attribute modifier.
+
 
 ---
 
@@ -250,7 +414,7 @@ $struct: $state_disposed {
 
 # State machine embedded in class (statemachine / $statemachine)
 $cls: ($name <- "ManagedDevice"){
-    $attr: active_state: &$vmem.void;
+    $attr: active_state: &$void;
 
     $build: () {
         $ins.active_state = &$state_standby;
@@ -292,7 +456,19 @@ $cls: ($name <- "StreamProcessor") {
 
 # 8. CLASS & METHOD `$@` DECORATOR PROTOCOL (`$wrap` / `@preserve_meta`)
 
+## 8.1 The `$wrap` Protocol
+
 Any `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target` acts as a first-class `$@` decorator just like a callable Python decorator class, preserving original class/method metadata via `@preserve_meta` and enabling zero-boilerplate attachment of `$std::routines` worker pools, channels, and pipelines onto `$cls` definitions or instantiations.
+## 8.2 `$@` Decorators on Classes and Methods (Semantics)
+
+1. A decorator is a `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target`, a `$dec` block (see [`std-decorators-library.md`](../std/core/std-decorators-library.md)), or a `$fn` of type `Target -> Target`.
+2. **Application order**: decorators listed top to bottom are applied **bottom to top** (the nearest one wraps first), exactly as Python; so `$@ A $@ B $cls: X` yields `A(B(X))`.
+3. **Phase**: class and method decorators run at **compile time** (Phase 1 macro expansion, before type checking) unless declared `$@ runtime`; runtime wrappers that add behaviour per call are generated code, not interpreted closures, so a decorated call costs one extra direct call that the optimiser inlines.
+4. `@preserve_meta` copies name, docstring (`'''...'''` first statement; kept in `$release` only with `$keep_docs`), parameter names, attributes (`@deprecated` etc.) and `$typeid` of the target to the wrapper; without it the wrapper is a distinct type.
+5. A decorator may **not** change the declared type signature of a method except through the generics rules (`Target -> Target` must be the same signature up to lifetime/ownership adjustments); methods that need a different signature use a wrapper `$fn`, not a decorator (this avoids Python's untyped decorator problem).
+6. Class decorators may add members (`$@derive`, `$@ DeriveError`), never remove existing ones, and cannot see members added by decorators applied outside them.
+7. Execution class of a wrapped method equals that of the target; a decorator that adds waiting (retry, rate limit) must make the wrapper `$async`, which changes the caller's type to `$handle[T]` and is therefore explicit in the signature.
+
 
 ---
 
@@ -300,11 +476,11 @@ Any `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target` acts
 
 Unlike C—which erases variable and pointer types to raw sizes and `void*` after compilation—C++ and Vetra preserve **Run-Time Type Information (RTTI)** on polymorphic `$cls` objects so executing programs can inspect concrete object types safely at runtime via **`$typeid`**.
 
-## 1. `vtable[-1]` Descriptor Slot & Zero-Overhead Layout
+## 9.1 `vtable[-1]` Descriptor Slot & Zero-Overhead Layout
 - Non-polymorphic `$struct` and `$cls` types (classes without virtual `$method` overrides) incur **zero RTTI per-object memory overhead**; `$typeid(obj)` resolves statically at compile time to `&TypeInfo` in `.rodata`.
 - Polymorphic `$cls` hierarchies store a hidden vtable pointer whose negative-index metadata header (`vtable[-1]`) points to an immutable `.rodata` `TypeInfo` descriptor (carrying canonical name, `hash_id`, byte size/alignment, and parent offset graph).
 
-## 2. Static vs Polymorphic `$typeid` Evaluation & Checked Downcasting
+## 9.2 Static vs Polymorphic `$typeid` Evaluation & Checked Downcasting
 ```vetra
 $cls: ($name <- "SensorDevice") {
     $method: "sample"() -> float64 { $ret 0.0; }
@@ -325,10 +501,29 @@ $fn:"inspect_sensor"(const &SensorDevice dev) -> void {
 }
 ```
 - **Null Dereference Guard**: Calling `$typeid(*null_poly_ptr)` checks for null before loading `vtable[-1]` and throws `BadTypeId` cleanly rather than crashing with undefined behavior.
+## 9.3 RTTI Internals, Cost and Type Identity
+
+| Item | Definition |
+| :--- | :--- |
+| `TypeInfo` | immutable `.rodata` record: `{ name: str, hash_id: uint64, size: uint32, align: uint32, parent: &TypeInfo or null, preorder: uint32, subtree_size: uint32, flags: uint16 (abstract/final/sealed/polymorphic), vtable: &VTable or null, drop: fn pointer or null }` |
+| `hash_id` | 64-bit hash of the canonical type path *including generic arguments* and the package id+major version; equal types always compare equal across shared objects; collisions are checked at link time (`ERR_OOP_021`-class link diagnostic, fatal) |
+| `$typeid(x)` | static: `&TypeInfo` constant. Polymorphic: `*(vptr[-1])` (one load) |
+| Subtype test | `is_subtype(d, b) = (d.preorder - b.preorder) < b.subtree_size` -> `O(1)` for single inheritance (pre-order interval check, no parent-chain walk); for traits, a per-class sorted `trait_table` binary search (`O(log k)`) |
+| `dyn_cast[T](x)` | `Result[&T, BadCast]`: subtype test, then `this`-pointer adjustment is `0` (single inheritance) so no pointer fix-up; null input is `Err`, never UB |
+| Cost | `$typeid` equality `~1 ns`; `dyn_cast` `~2-3 ns` (one load + one compare); no allocation |
+| Stripping | `$rtti: false` removes `TypeInfo` of non-polymorphic types and rejects `$typeid`/`dyn_cast` on them (`E1488`) |
+| Cross-language | C++ `typeid`/`dynamic_cast` (needs `-frtti`, string-compare of `type_info::name` on some ABIs), Java `getClass()`/`instanceof`/checked casts (`ClassCastException`), Python `type()`/`isinstance()`/`issubclass()`, Rust `Any::type_id`/`downcast_ref` (`'static` only) |
+
+Runtime *reflection by name* (Java `Class.forName`, Python `getattr`/`inspect`) is **not provided**: all introspection is compile-time (`$fields_of[T]()`, `$methods_of[T]()`, `$variants_of[E]()`, `$traits_of[T]()`); a program that needs run-time tables generates them at compile time with `$@derive` (zero cost when unused, bootstrap-friendly, no hidden metadata bloat).
+
+> **PENDING CONVENTION (R2-A3-31)**: `$variants_of[E]()`, `$traits_of[T]()`, the `TypeInfo` field list and `$rtti` as a profile key (it is referenced by `E1488` in the existing text) are proposed completions of GAP-CONV-09.
+
 
 ---
 
 # 10. TENSOR OPERATOR OVERLOADING ON CLASSES & STRUCTS
+
+## 10.1 Tensor-Engine Operators on Classes
 
 Custom mathematical objects, physical state representations, and domain-specific tensors can overload native linear algebra operators through the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
 
@@ -369,10 +564,69 @@ $cls: ($name <- "CustomMatrix") {
 
 
 
+## 10.2 Complete Operator Overloading Table
+
+Every overload is an ordinary pure method (no hidden state, no I/O); execution class: **inline, non-blocking** unless the method is `$async`. Overload resolution is by exact operand types, then by `FromError`-style `$from` implicit-widening conversions that are lossless (`uint8 -> uint32`, never `float64 -> float32`).
+
+| Group | Operators | Method form | Notes |
+| :--- | :--- | :--- | :--- |
+| Arithmetic | `+ - * / % **` | `$operator: "+"($ref self, const &Rhs r) -> Out` | `**` is exponentiation; `//` floor division and `/*`, `*/` (GCF/LCM) are separate operators overloadable under the same rule |
+| Unary | `-x`, `~x`, `!x` (logical not on non-`bool` is **not** overloadable) | `$operator: "neg"($ref self) -> Out` / `"~"` | |
+| Bitwise / shift | `& | ^ << >>` | as arithmetic | |
+| Compound assignment | `+= -= *= /= %= &= |= ^= <<= >>=` | optional `$operator: "+="(mut $ref self, const &Rhs r)`; if absent, `a += b` lowers to `a <- a + b` | enables in-place algorithms (no temporary) |
+| Comparison | `== != < <= > >=` | `"=="` and `"<"` (or a single `cmp -> Ordering`); `!=`, `>`, `<=`, `>=` are derived | `==` must be an equivalence relation, `cmp` a total order; floating-point members break totality (use `total_cmp`) |
+| Index | `a[i]`, `a[i] <- v` | `$operator: "[]"($ref self, Idx i) -> &Out` and `"[]="` | bounds checking is the implementer's duty; out-of-bounds must `$panic` (never return garbage) |
+| Call | `a(args)` | `$operator: "$call"(...)` | |
+| Tensor/algebra | `@ @* @@ *@ %*` | Section 10 table | `%*` cross product only for `$vec` of dimension 3/7 |
+| Conversion | `T::$from(x)`, `x.$into()`, `T::$try_from(x)` | `$impl: From[S] for T` / `TryFrom[S] for T` | no implicit user-defined conversions except lossless numeric widening |
+| Dereference | `*x` | `$operator: "deref"` | for smart pointers; auto-deref on method call is a single step |
+| Iteration | `for (x in c)` | `$trait: IntoIterator { $fn:"iter"... }` | range-for protocol |
+| Context scope | `$with (r) { ... }` / `$defer` | `$drop` | scope exit calls `$drop` (replaces C++ RAII timing, Java try-with-resources, Python `__enter__/__exit__`) |
+| Formatting | `f"{x}"`, `{:?}` | `Display` / `Debug` traits | |
+
+**Never overloadable**: `&&`, `||` (short-circuit semantics), `.`, `::`, `<-`/`=`, unary `&`, `?`, `$typeid`, `as`, `sizeof`, ternary `?:` (the C++ ternary is not overloadable either); this is the union of the C++ non-overloadable set plus Vetra-specific ones.
+
+**Reflected / right-hand operators** (Python `__radd__`): when the left operand type has no applicable overload, the compiler does *not* try the right operand's method; provide `$impl: Add[Lhs] for Rhs` explicitly (Rust model, no hidden fallback).
+
+**Numerics and determinism**: overloaded floating-point operators on user types must preserve IEEE-754 semantics operation by operation; the optimiser may not reassociate or fuse across overloaded calls unless `@fast_math` is on the function; `@` (matmul) and `*@` follow the reduction-order guarantees of [`tensor-engine.md`](../engines/tensor-engine.md).
+
+```vetra
+$cls: ($name <- "Money") {
+    $attr: cents: int64;
+
+    $operator: "+"($ref self, const &Money other) -> Money {
+        $ret Money.$build($ins.cents.checked_add(other.cents).expect("money overflow"));   # explicit overflow policy
+    }
+    $operator: "=="($ref self, const &Money other) -> bool { $ret $ins.cents == other.cents; }
+    $operator: "<"($ref self, const &Money other) -> bool { $ret $ins.cents < other.cents; }
+    $operator: "+="(mut $ref self, const &Money other) -> $void { $ins.cents = $ins.cents.checked_add(other.cents).expect("money overflow"); }
+}
+```
+
+
+## 10.3 Traits in Depth (`$trait` / `$impl`)
+
+| Feature | Rule | Upstream |
+| :--- | :--- | :--- |
+| Required and provided methods | `$fn:"name"(&self) -> R;` (required) / with body (default method) | Java default methods, Rust provided methods, C++ concepts + CRTP defaults |
+| Supertraits | `$trait: B: A { ... }` (as `InnerProductSpace: LinearSpace`); `B` implies `A` | Java `extends`, Rust supertraits |
+| Associated types / constants | `$type: Item;` / `$const N: usize;` inside a trait | Rust associated items, C++ `typename T::value_type` |
+| Generic traits | `$trait: Convert[S, T]` | Rust generics, Java generic interfaces |
+| Blanket impls | `$impl[T: A]: B for T` | Rust blanket impls |
+| Coherence (orphan rule) | an `$impl: Trait for Type` is legal only in the package that defines `Trait` or `Type`; two impls that may overlap are rejected (`ERR_OOP_011`) | Rust orphan rule; avoids C++ ODR violations and Haskell orphan instances |
+| Object safety (`dyn Trait`) | a trait is usable as `dyn Trait` only if no method has `Self` in return/argument position outside the receiver, no generic methods without `where Self: Sized`-style opt-out, and no associated consts; else `ERR_OOP_012` | Rust object safety |
+| Specialisation | `$spec` (generics doc) — a more specific impl may override a blanket impl only inside one package | C++ partial specialisation, Rust (unstable) |
+| Static vs dynamic dispatch | generic `[T: Trait]` monomorphises; `&dyn Trait`/`$own dyn Trait` use the vtable of Section 1.6 | Rust `impl Trait` vs `dyn Trait`, C++ templates vs virtual |
+| Auto traits | `Send` (may move between routines), `Sync` (`&T` may be shared) are derived structurally; `Rc`-like single-routine types opt out | Rust `Send`/`Sync`, Java `@ThreadSafe` (documentation only) |
+
+Mixins are expressed as traits with default methods; there is no Python-style multiple inheritance of state.
+
 
 ---
 
 # 11. ALGEBRAIC TRAITS & METAPROGRAMMING FOR `$vec`, `$mat`, `$tensor`, `$poly`
+
+> **PENDING CONVENTION (R2-A3-25)**: the examples below use angle-bracket generics (`LinearSpace<T>`, `$vec<f64, 3>`) as found in this file and the containers doc, while every other trait/generic declaration in the std docs uses `[T]`; per the round-2 rule the existing form is kept and the owner must decide whether `<...>` is an accepted alias of `[...]` for containers/traits.
 
 Vetra's type system provides algebraic traits and compile-time reflection for first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
@@ -423,7 +677,7 @@ $impl: Quaternion {
 
 # 12. SUPPLEMENTAL REFERENCE: OOP SEMANTICS, CROSS-LANGUAGE COMPARISON & EDGE CASES
 
-## 1. Cross-Language OOP & Metaprogramming Comparison
+## 12.1 Cross-Language OOP & Metaprogramming Comparison
 
 | Feature | Vetra | C | C++ | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -441,14 +695,14 @@ $impl: Quaternion {
 ### Virtuality & Inheritance Modifiers (`$abstract`, `$override`, `$final`, `$sealed`) (`GAP-CONV-08`)
 
 1. **`$abstract`**:
-   - `$abstract $cls` cannot be instantiated directly (`E1000`-range error on direct construction).
-   - `$abstract $method` omits its body (`;`) and MUST be implemented by every concrete subclass; declaring an `$abstract $method` on a non-`$abstract` `$cls` is a compile error.
+   - `$abstract $cls` cannot be instantiated directly (`ERR_OOP_001`, type-checker band `E1000`-range).
+   - `$abstract $method` omits its body (`;`) and MUST be implemented by every concrete subclass; declaring an `$abstract $method` on a non-`$abstract` `$cls` is a compile error (`ERR_OOP_002`); a concrete subclass that leaves one unimplemented is `ERR_OOP_003`.
 2. **`$override`**:
-   - Marks a child `$method` as overriding an inherited virtual or `$abstract` method. If no matching base signature exists (or the base method is `$final`), compilation fails (`E1000`-range), preventing silent signature mismatches.
+   - Marks a child `$method` as overriding an inherited virtual or `$abstract` method. If no matching base signature exists (or the base method is `$final`), compilation fails (`ERR_OOP_004` / `ERR_OOP_005`), preventing silent signature mismatches.
 3. **`$final`**:
-   - `$final $cls` forbids subclassing entirely (enabling unconditional devirtualization); `$final $method` forbids subclasses from overriding that method.
+   - `$final $cls` forbids subclassing entirely (`ERR_OOP_006`) (enabling unconditional devirtualization); `$final $method` forbids subclasses from overriding that method.
 4. **`$sealed` (`$permits`)**:
-   - `$sealed $cls: Base $permits [SubA, SubB]` restricts inheritance strictly to the listed subclasses within the same `$pkg`, enabling exhaustive `match` checks.
+   - `$sealed $cls: Base $permits [SubA, SubB]` restricts inheritance strictly to the listed subclasses within the same `$pkg` (`ERR_OOP_007`), enabling exhaustive `match` checks (`ERR_OOP_008`).
 
 ```vetra
 $sealed $cls: Codec $permits [JsonCodec, CborCodec] {
@@ -466,9 +720,9 @@ $final $cls: JsonCodec inherits "Codec" {
 ### Compile-Time Structural Reflection & `$derive` Protocol (`GAP-CONV-09`)
 
 1. **`$fields_of[T]()` and `$methods_of[T]()`**:
-   - `$comptime`-only intrinsics returning `&'static [FieldInfo]` and `&'static [MethodInfo]` for any `$struct` or `$cls` `T`.
-   - `FieldInfo` exposes `{ name: &'static str, type_id: TypeId, offset_bytes: uint64, is_public: bool, is_mutable: bool }`; `MethodInfo` exposes `{ name: &'static str, arity: uint32, is_virtual: bool, is_abstract: bool, is_final: bool }`.
-   - Calling `$fields_of[T]()` or `$methods_of[T]()` outside a `$comptime` context fails compilation (`E1000`-range); `$_` / `_$` private members remain hidden from external packages.
+   - `$comptime`-only intrinsics returning `&[FieldInfo]` and `&[MethodInfo]` (program-lifetime `.rodata` slices) for any `$struct` or `$cls` `T`.
+   - `FieldInfo` exposes `{ name: str, type_id: TypeId, offset_bytes: uint64, is_public: bool, is_mutable: bool }`; `MethodInfo` exposes `{ name: str, arity: uint32, is_virtual: bool, is_abstract: bool, is_final: bool }`.
+   - Calling `$fields_of[T]()` or `$methods_of[T]()` outside a `$comptime` context fails compilation (`ERR_OOP_009`); `$_` / `_$` private members remain hidden from external packages.
 2. **`$derive(...)` / `$@derive(...)` Macro Protocol**:
    - `$@derive(Eq, Hash, Debug)` (or `$derive(...)`) invokes compile-time derive generators that inspect `T` via `$fields_of[T]()` and emit `$impl: Trait for T { ... }` prior to type-checking and monomorphization.
 
@@ -486,7 +740,7 @@ $comptime $fn: "field_count"[T]() -> uint64 {
 }
 ```
 
-## 2. Lifecycle, `$drop` & Operator Overloading Rules
+## 12.2 Lifecycle, `$drop` & Operator Overloading Rules
 1. **Construction & `$drop` Order**:
    - Construction runs parent `$init` / `$build` before child fields and child body.
    - `$drop` runs in exact reverse order: child `$drop` body first, then child fields in reverse declaration order, then parent `$drop`.
@@ -495,18 +749,186 @@ $comptime $fn: "field_count"[T]() -> uint64 {
    - **Never overloadable**: short-circuit logical `&&` / `||`, member access `.`, scope resolution `::`, assignment `<-` / `=`, and address-of `&`.
 3. **Anti-Dunder Enforcement**: Inheriting `$_member` raises `E0809`; calling `obj.member_$` or copying `_$` members raises `E0810`.
 
-## 3. Edge Cases & Performance Notes
+## 12.3 Edge Cases & Performance Notes
 - **Null Polymorphic `$typeid`**: `$typeid(*ptr)` checks for null before reading `vtable[-1]` and raises `BadTypeId` cleanly (never UB).
 - **Zero-Overhead Non-Polymorphic `$cls`**: Classes without virtual/overridden methods emit no vtable pointer and resolve `$typeid(obj)` statically in `.rodata`.
 - **Devirtualization**: Under `$profile: release` (`-O3` + full LTO), monomorphic call sites are devirtualized and inlined automatically.
 - **RTTI Stripping**: Under `$rtti: false` (`realtime` / `size_opt`), dynamic `$typeid` and `dyn_cast` fail at compile time with `E1488`.
 
-## 4. Testing Guidance
+## 12.4 Testing Guidance
 - Test `$drop` ordering under both normal return and `$panic` phase-2 unwind.
 - Test `dyn_cast[Derived](base_ref)` for matching, non-matching (`Err(BadCast)`), and null-checked cases.
 - Test `$cls` inheritance with `$_` and `_$` members to verify `E0809` and `E0810` are triggered as expected.
 
-## 5. Cross-Links
+## 12.5 Python Data Model -> Vetra Mapping
+
+Python's special methods are a closed protocol set; Vetra implements each as a **trait or operator**, never as a `__dunder__` name (dunders are engine-only; see the dunder doc):
+
+| Python | Vetra form | Notes |
+| :--- | :--- | :--- |
+| `__new__` / `__init__` | `$build` (single step) | no two-phase construction; `__new__` caching/singleton -> a `$static` factory returning `$own Self` |
+| `__del__` | `$drop` | deterministic |
+| `__repr__` / `__str__` | `Debug` / `Display` | |
+| `__bool__` | explicit `.is_empty()` / `.is_ok()` | no implicit truthiness |
+| `__eq__` / `__hash__` | `==` operator / `Hash` | defining `==` without `Hash` makes the type unusable as a hash key (compile error) |
+| `__lt__`, `__le__`, `__gt__`, `__ge__`, `functools.total_ordering` | `"<"` + derived others, or `Ord` | |
+| `__add__`, `__sub__`, `__mul__`, `__matmul__`, `__truediv__`, `__floordiv__`, `__mod__`, `__pow__`, `__neg__`, `__invert__`, bitwise ops | `$operator` table of Section 10.2 | `__matmul__` is `@` |
+| `__iadd__` etc. | `"+="` etc. | |
+| `__radd__` etc. | explicit `$impl: Add[Lhs] for Rhs` | |
+| `__len__`, `__contains__` | `.len()` / `.contains(x)` methods of `Collection` traits | |
+| `__getitem__`, `__setitem__`, `__delitem__` | `"[]"`, `"[]="`, `.remove(k)` | |
+| `__iter__` / `__next__` | `IntoIterator` / `Iterator` | generators are `$iter[T]` with `$yld` |
+| `__call__` | `"$call"` operator | |
+| `__enter__` / `__exit__`, `contextlib` | `$drop` + `$defer` | |
+| `__getattr__`, `__getattribute__`, `__setattr__`, `__dict__`, `__slots__` | **not provided** (attributes are static); `$prop` for computed attributes; layout is always slot-like | dynamic attribute definition (`$mtd: $attr(...)` in the struct doc) is a compile-time facility |
+| descriptors, `__set_name__`, `property` | `$prop`, attribute decorators | |
+| `__class_getitem__`, `Generic[T]` | `[T]` generics | |
+| `__init_subclass__`, metaclasses | `$@derive` and class decorators (compile-time) | no run-time class creation |
+| `__instancecheck__`, `isinstance` | `dyn_cast[T]`, `$typeid` | |
+| `__copy__` / `__deepcopy__`, `pickle` hooks | `Clone` / `Serialize` derive | |
+| `__format__` | `Display` with format spec | |
+| `__await__`, `__aiter__`, `__anext__` | `$handle[T]`, `$async` iterator | |
+| `abc.ABC`, `@abstractmethod` | `$abstract` | |
+| `@dataclass(frozen=True, slots=True, order=True)` | `$struct` with `@derive(Eq, Ord, Hash, Debug, Default)`; `frozen` = immutable attributes (`$static` locals / no `mut` receivers) | |
+
+> **PENDING CONVENTION (R2-A3-32)**: the trait names in this table (`Debug`, `Display`, `Hash`, `Ord`, `IntoIterator`, `Iterator`, `Collection`) follow `$std::traits` / `$std::iter` usage in sibling docs; the dunder doc does not enumerate a standard protocol-trait list.
+
+## 12.6 Java, C++ and Rust Concepts -> Vetra
+
+| Concept | Java | C++ | Rust | Vetra |
+| :--- | :--- | :--- | :--- | :--- |
+| Interface with default methods | `interface` + `default` | abstract class / concepts | `trait` | `$trait` with provided methods |
+| Abstract class | `abstract class` | pure virtual | n/a | `$abstract $cls` |
+| Anonymous class | `new I() { ... }` | lambda / local class | closure / struct | local `$cls` + `$impl`, or an anonymous `$fn` (no hidden-capture inner class) |
+| Inner class with outer `this` | inner class | nested class (no outer ptr) | n/a | explicit `outer` attribute |
+| `record` | `record P(int x)` | aggregate | tuple struct | `$struct` with `@derive(Eq, Hash, Debug, Clone)` |
+| Sealed hierarchy | `sealed ... permits` | `std::variant` | `enum` | `$sealed ... $permits` (+ exhaustive `match`) |
+| Enum with fields | `enum E { A(1) ... }` | `enum class` + table | `enum` + `impl` | payload enum or `$impl` on enum |
+| `Object` methods (`equals`, `hashCode`, `toString`, `clone`, `finalize`, `wait`/`notify`) | built into root class | none | traits | traits; **no universal root class**; `wait`/`notify` -> `$std::sync` |
+| `instanceof` pattern | `x instanceof T t` | `dynamic_cast` | `downcast_ref` / `match` | `match` on `$sealed`, or `dyn_cast[T]` |
+| `final` field/class/method | `final` | `const`, `final` | immutable by default | `$static` locals, `$final` |
+| Static init block | `static { }` | static ctor via function-local | `lazy_static`/`OnceLock` | lazy once-init (Section 5.3) |
+| Instance init block | `{ }` | ctor init list | n/a | attribute default initialisers |
+| Generics: erasure vs reified | erased | templates (instantiated) | monomorphised | monomorphised, `$typeid` includes type arguments |
+| Annotation processing | `@Annotation`, `javax.annotation.processing` | attributes | proc macros | `$@derive`, `$comptime` |
+| `virtual`/`override`/`final` | all methods virtual by default | opt-in `virtual` | trait dispatch | non-virtual by default; overriding makes a method virtual; `$override` mandatory |
+| `explicit` conversions | n/a | `explicit` ctor | `From` | no implicit conversions |
+| `friend` | n/a | `friend` | module privacy | `$pub(pkg)`/`$pub(super)` |
+| `mutable` member | n/a | `mutable` | `Cell`/`RefCell` | interior-mutability types (`Cell`, `Atomic[T]`) in std |
+| `Deref` / smart pointers | n/a | `operator->` | `Deref` | deref operator (Section 10.2) |
+| `PhantomData`, `Any` | n/a | n/a | yes | `$marker[T]`-style zero-size markers in `$std::generics`; `$typeid` replaces `Any` |
+| Copy elision / RVO | n/a | mandatory in C++17 | moves | returns are constructed in place (move elision is guaranteed) |
+
+## 12.7 Diagnostics Defined by This Document (`ERR_OOP_*`)
+
+Type-checker diagnostics of the `E1000`–`E1999` band; the symbolic ordinal ids below are names (registry Section 8.9) and are defined only here. Their numeric `E####` allocation inside the type-checker band is pending the type-checker owner (R2-A3-26); until then tooling keys on the symbolic id.
+
+| Id | Condition |
+| :--- | :--- |
+| `ERR_OOP_001` | direct construction of an `$abstract $cls` |
+| `ERR_OOP_002` | `$abstract $method` declared in a non-`$abstract` class |
+| `ERR_OOP_003` | concrete subclass does not implement an inherited `$abstract $method` |
+| `ERR_OOP_004` | `$override` without a matching base signature |
+| `ERR_OOP_005` | override of a `$final $method` |
+| `ERR_OOP_006` | subclassing a `$final $cls` |
+| `ERR_OOP_007` | subclass of a `$sealed $cls` not listed in `$permits` (or in another package) |
+| `ERR_OOP_008` | non-exhaustive `match` over a `$sealed`/enum type |
+| `ERR_OOP_009` | `$fields_of`/`$methods_of`/`$variants_of`/`$traits_of` outside a `$comptime` context |
+| `ERR_OOP_010` | `$derive` on a type that does not satisfy the derive's requirements (e.g. `Eq` with a `float64` field and no `@allow_float_eq`) |
+| `ERR_OOP_011` | overlapping or orphan `$impl` |
+| `ERR_OOP_012` | trait is not object-safe but used as `dyn Trait` |
+| `ERR_OOP_013` | slicing: derived value assigned to a base-typed value |
+| `ERR_OOP_014` | `$abstract` method called from a `$build` |
+| `ERR_OOP_015` | `$static $method` refers to `$ins` |
+| `ERR_OOP_016` | cyclic inheritance |
+| `ERR_OOP_017` | `$build` of a subclass omits a required parent `$build` call |
+| `ERR_OOP_018` | duplicate attribute/method name (within a class or between a class and an inherited non-overridden member) |
+| `ERR_OOP_019` | overload of a non-overloadable operator (Section 10.2) |
+| `ERR_OOP_020` | decorator changes a method signature (Section 8.2) |
+| `ERR_OOP_021` | `hash_id` collision between distinct types at link time (fatal) |
+
+`E0809` / `E0810` (anti-dunder visibility) and `E1488` (RTTI disabled) keep their numeric codes (registry Section 3.2 / 8.2).
+
+## 12.8 Edge Cases (Additions)
+
+| Situation | Defined outcome |
+| :--- | :--- |
+| Calling a virtual method from `$drop` | resolves to the class whose `$drop` is running (like C++); calling an `$abstract` one is `ERR_OOP_014` |
+| `$drop` of a partially constructed object (failed `$build`) | only the attributes initialised so far are dropped, reverse order; the object's own `$drop` does not run |
+| Panic inside `$build` | same as `Err`; destructors of initialised attributes run (unwind mode) |
+| Copying a class with `name_$` members | such members are skipped; the copy has their default value (or the copy fails to compile if a field has no default and is not `Clone`-skipped) |
+| Overriding with a covariant return type | allowed when the override's return type is a subtype and the base return is a reference/`$own` box; value returns must match exactly |
+| Overloading `$method` by return type only | rejected (`ERR_OOP_018`) |
+| Name clash between an attribute in the class and an inherited attribute | `ERR_OOP_018`; no shadowing |
+| Interface (trait) method name clash from two traits on one class | the call must be qualified `Trait::method(&x)`; unqualified is ambiguous (error) |
+| Recursion through `dyn Trait` with generics | monomorphisation depth limit `128`, then `E5000`-range "instantiation depth exceeded" |
+| `$typeid` of a generic instantiation | distinct per type argument; `hash_id` includes arguments |
+| `$sealed` across packages | forbidden (the hierarchy must be closed in one `$pkg`) |
+| Cyclic ownership of two objects via `$shared_ptr` | leak by design; use `WeakRef` |
+| Object copy of a `$cls` containing a `$handle` | `$handle` is not `Clone` (consumed on await); copy fails to compile |
+
+## 12.9 Test and Benchmark Catalogue
+
+```vetra
+$test: "drop_order_is_reverse_of_construction_normal_and_unwind" {
+    $var: Log log <- Log::new();
+    {
+        $var: Child c <- Child.$build(&log);                  # logs: parent-build, child-attrs, child-build
+    }                                                         # logs: child-drop-body, child-attrs-reverse, parent-drop
+    assert_eq(log.entries(), ["P+", "A1+", "A2+", "C+", "C-", "A2-", "A1-", "P-"]);
+    log.clear();
+    $var: r <- catch_unwind(|| { $var: Child c <- Child.$build(&log); $panic("boom"); });
+    assert_true(r.is_err());
+    assert_eq(log.entries(), ["P+", "A1+", "A2+", "C+", "C-", "A2-", "A1-", "P-"]);    # unwind runs the same sequence
+}
+
+$test: "failed_build_drops_only_initialised_attributes" {
+    $var: Log log <- Log::new();
+    $var: r <- Failing.$build(&log, 2u);                      # fails after the first attribute
+    assert_true(r.is_err());
+    assert_eq(log.entries(), ["A1+", "A1-"]);                 # no object drop entry
+}
+
+$test: "sealed_match_is_exhaustive" {
+    $var: Codec c <- JsonCodec.$build();
+    $var: tag <- match (c) { case JsonCodec(_): 1u, case CborCodec(_): 2u };   # adding a variant would make this a compile error
+    assert_eq(tag, 1u);
+}
+
+$test: "dyn_cast_is_constant_time_and_null_safe" {
+    $var: Option[&SensorDevice] none <- None;
+    assert_true(dyn_cast_opt[LidarSensor](none).is_err());
+    assert_true(dyn_cast[LidarSensor](&SensorDevice.$build()).is_err());
+    assert_true(dyn_cast[LidarSensor](&LidarSensor.$build()).is_ok());
+}
+
+$bench: "virtual_vs_static_vs_dyn_trait_call"(iterations: 200_000_000, warmup: 1_000_000) {
+    $var: uint64 acc <- 0u;
+    acc = acc + static_obj.sample_u64() + base_ref.sample_u64() + dyn_ref.sample_u64();
+    $std::bench::black_box(acc);          # expected ordering: static <= dyn_trait ~= virtual (< 3 ns each on x86-64 and ARM64)
+}
+
+$bench: "typeid_and_dyn_cast"(iterations: 100_000_000) {
+    $std::bench::black_box(($typeid(*base_ref) == $typeid(LidarSensor)) && dyn_cast[LidarSensor](base_ref).is_ok());
+}
+```
+
+> **PENDING CONVENTION (R2-A3-33)**: test/helper names used above and in Section 12.10 (`$compile_fail`, `dyn_cast_opt`, `@drop_on`, `@allow_float_eq`, `Cell`, `$marker[T]`) are proposals; `Log` is a test-local helper type, not a std item.
+
+Test matrix: run under `--sanitize=undefined,address`; verify no vptr is emitted for non-polymorphic classes (`vetrac emit-ir` + `--print=layout`); `size_of` golden tests for `@repr(C)` classes against a C compiler's `sizeof` on x86-64 and AArch64; compile-fail tests (`$compile_fail`) for each `ERR_OOP_*` id; fuzz `$derive` on random field lists.
+
+## 12.10 Platform and Concurrency Notes
+- `vptr` and `TypeInfo` are position-independent (relative relocations) for `-C relocation-model=pic`; on ARM64 with pointer authentication (`PAC`) vtable pointers are signed (`pacda`) and authenticated on load (`autda`), and on x86-64 with CET shadow stacks virtual calls are indirect-branch-tracking compatible (`endbr64` at every virtual-method entry).
+- A class value is `Send` if all its attributes are; `Sync` if `&T` access is safe from multiple routines (no non-atomic interior mutability). Hyper-async scheduling may migrate a routine between hyperthreads at any `$await`, so `$ins` references must not be cached in thread-local storage across `$await`.
+- `$drop` runs on the routine that releases the last owner; types that must be dropped on a specific hyperthread (device handles) declare `@drop_on(owner_pool)` and are dropped via a message to that pool (ASYNC).
+- GPU/TPU: classes used in kernels must be `@repr(C)`, non-polymorphic, without `$drop`; virtual dispatch is not available on device targets.
+
+## 12.11 Cross-Links
 - Classes, structs & functions syntax: [`struct,classes-and-functions.md`](struct,classes-and-functions.md)
 - Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
 - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
+- Std traits and derive macros: [`std-utilities-library.md`](../std/core/std-utilities-library.md), [`std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md), [`std-decorators-library.md`](../std/core/std-decorators-library.md)
+- Error model used by fallible constructors: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 1.5
+- Concurrency types (`Atomic`, locks): [`std-concurrency-library.md`](../std/core/std-concurrency-library.md)
+- Tensor-engine operators: [`tensor-engine.md`](../engines/tensor-engine.md)
+

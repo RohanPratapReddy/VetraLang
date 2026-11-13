@@ -4,11 +4,26 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+## Table of Contents
+1. Architectural foundations & resolution pipeline (1.1 addressing, 1.2 MRO, 1.3 lifecycle, 1.4 resolution algorithm, caches, cross-language comparison)
+2. Import conventions & syntax (2.1 `$default`, 2.2 `$installed`, 2.3 local, 2.4 `$git`/`$url`, 2.5 destructured, 2.6 wildcard, 2.7 `$import:` short form, 2.8 EBNF grammar)
+3. Polyglot foreign interoperability (3.1 descriptor, 3.2 bridges, 3.3 zero-copy tensors, 3.4 caching, 3.5 property reference, 3.6 marshaling, 3.7 execution class & safety)
+4. Advanced import paradigms (4.1 `$lazy`, 4.2 `$dynamic`, 4.3 `$if`, 4.4 `@namespace`, 4.5 lazy/dynamic reference)
+5. Export taxonomy & `$export:$all` (5.1 principles, 5.2 22 categories, 5.3 examples, 5.4 per-category semantics & visibility levels)
+6. Export declaration modalities (6.1-6.5)
+7. Visibility rules & diagnostics (7.1-7.3, 7.4 diagnostic details)
+8. Module lifecycle state machine (with phase-to-work mapping)
+9. Memory-safety & distributed integration (9.1 `$vmem`, 9.2 distributed export)
+10. Routine / pool / channel export taxonomy
+11. `$default` prelude (`$std::routines`, decorators, profiler, 129-spec table, `lib-*`, module DAG pipeline)
+12. Linear algebra, tensor & polynomial prelude
+13. FFI boundaries, cross-language comparison, edge cases, migration table (13.1-13.3)
+
 ---
 
 # 1. ARCHITECTURAL FOUNDATIONS & RESOLUTION PIPELINE
 
-## 1. Architectural Philosophy & Universal Module Addressing
+## 1.1 Architectural Philosophy & Universal Module Addressing
 Vetra adopts a unified, hermetic, zero-cost module resolution and export architecture. Every external symbol—whether originating from the Vetra Standard Library (`$std`), a local project file, an installed package, a remote Git repository, a direct URL archive, or a foreign language ecosystem (such as Python, C/C++, Rust, or Julia)—is addressed via a single, canonical, declarative schema:
 
 ```vetra
@@ -17,7 +32,7 @@ at $env:$path[::resolution_qualifier] [<- "locator_or_path"] get [symbol_selecto
 
 This universal addressing eliminates ad-hoc import semantics, providing deterministic resolution, compile-time link verification, and zero runtime lookup overhead through statically compiled symbol tables.
 
-## 2. Module Resolution Order (MRO)
+## 1.2 Module Resolution Order (MRO)
 When resolving module paths, the compiler traverses a deterministic hierarchy to guarantee reproducible builds and eliminate namespace collisions:
 
 1. **Lexical & Local Scope (`$local`)**: Relative file paths (`./`, `../`) and module-relative files evaluated against the current source directory.
@@ -26,18 +41,55 @@ When resolving module paths, the compiler traverses a deterministic hierarchy to
 4. **Standard Library Scope (`$default` / `$std::*`)**: The native, zero-overhead standard library embedded with the compiler toolchain.
 5. **Polyglot Foreign Runtime Bridge (`$lang`)**: Modules loaded from external runtimes via the translational compilation engine (`$translate: true`).
 
-## 3. Compilation & Link Lifecycle
+## 1.3 Compilation & Link Lifecycle
 The module ingestion pipeline executes through four synchronous phases:
 1. **Lexical Ingestion & AST Tree Construction**: Resolving target file paths, parsing ASTs, and extracting public export declarations.
 2. **Topological Sort & Dependency DAG Analysis**: Constructing a directed acyclic graph (DAG) of all imports. Circular dependencies are detected and halted using Tarjan's strongly connected components algorithm.
 3. **Type Checking & Symbol Table Binding**: Validating exported symbol types against consumer expectations at compile time.
 4. **Link-Time Optimization (LTO) & Dynamic Trampoline Generation**: Direct call inlining for native modules; generation of lazy JIT trampolines for deferred and polyglot foreign imports.
 
+## 1.4 Resolution Algorithm in Detail
+
+The four lifecycle phases above expand into the following deterministic procedure for each `at $env:$path[::qualifier] ... get ...` (or `$import:`) statement. All of it is compile-time work performed by `vetrac` and the package manager; the **only runtime consequences** are the `$lazy` / `$dynamic` trampolines of Section 4 (execution classes stated there).
+
+1. **Classify the qualifier**: `$default` -> embedded standard library; `$installed` -> `pkg.lock`; `$git` / `$url` -> remote source with mandatory content hash; `$lang` -> polyglot bridge; none -> local path. A bare `$import: $std::io;` is classified by its first path segment (`$std` -> `$default`; `$lib` -> `$installed`; anything else -> local/workspace).
+2. **Resolve the locator** following the Module Resolution Order (Section 1.2): local path, workspace member, installed registry, standard library, foreign bridge. The first scope that contains the module wins; the same name in a later scope is *not* consulted (no silent fall-through). A path that matches both `foo.vtra` and `foo/mod.vtra` is an ambiguity error (`ERR_MOD_001` with a note).
+3. **Verify integrity**: registry packages are checked against the content hash recorded in `pkg.lock`; `$git` pins must resolve to the recorded 40/64-hex commit; `$url` archives are verified against the declared `$checksum` (`sha256:...`, compared in constant time) *before* extraction. A mismatch is `ERR_MOD_001` (`E_IMPORT_NOT_FOUND`) with the expected/actual digests and **no** fallback to a different source.
+4. **Parse the export surface only**: the compiler reads the module's `$export` blocks (and the `.vdep` interface record when the module is precompiled) without type-checking its bodies; the consumer sees the *interface*, never private items.
+5. **Build the import DAG** and detect cycles with Tarjan's strongly-connected-components algorithm ($O(V + E)$); an SCC with more than one module (or a self-edge) is `ERR_MOD_003` and the diagnostic prints one shortest cycle plus every module in the SCC.
+6. **Bind symbols** into the importing scope: each `get "x" alias "y"` introduces `y` (or `x`) into the lexical scope of the statement (module scope, `@namespace` block, or function body); `get .` introduces either all exports (unqualified) or one namespace binding (`alias "Ns"`).
+7. **Shadowing check**: if the introduced name hides a local declaration or another import the compiler warns (`WARN_MOD_403`, `W_SHADOWED_IMPORT`); two imports introducing the same name in the same scope are an error unless one is aliased.
+8. **Unused check**: names never referenced produce `WARN_MOD_402`; the import statement is elided from the object (no load, no initialisation). Vetra modules have no import-time side effects; module-level `$const`/`$static` values are computed at compile time or initialised before `$main` in dependency order.
+9. **Link**: native modules link by direct call (inlinable under LTO); `$lazy` / `$dynamic` / foreign imports link through 8-byte trampoline stubs (Section 4).
+
+Versioning and MVS are *not* part of this procedure: they run earlier in `vetra pkg sync` and are recorded in `pkg.lock` ([`modules-and-package-manager.md`](modules-and-package-manager.md)). Two different majors of one package may coexist under two aliases; the importing statement chooses by alias (`$installed <- "crypto-core2"`).
+
+Caches (compile-time, never consulted at run time):
+
+| Cache | Location | Key | Invalidation |
+| :--- | :--- | :--- | :--- |
+| Source cache for `$git` / `$url` | `.cache/sources/<hash>/` | content hash (SHA-256 of archive or git tree) | never mutated; safe to delete (re-fetched on demand) |
+| Interface cache (`.vdep`) | `.cache/iface/` | module content hash + compiler version + `$edition` | any source or compiler change |
+| Translation cache (`$lang` bridges) | `.cache/$translate/{hash}/` (Section 3.4) | SHA-256(source + flags + target arch + runtime version) | any key component change |
+| Offline / hermetic builds | `vetra pkg sync --frozen-lockfile` with sources already in the source cache or a `$sources` mirror ([`modules-and-package-manager.md`](modules-and-package-manager.md)) | - | a missing remote artifact is `ERR_MOD_001`; the compiler itself never opens a network connection during `vetrac compile` |
+
+### Cross-language module-system comparison
+| Aspect | Vetra | Python | Java (JPMS) | Rust | C | C++20 | Go | Node ESM |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Unit of import | symbol(s) or whole namespace | module / submodule / symbol | package / class (`requires`, `import`) | crate, module, item (`use`) | header (textual) + linker symbol | named module, header unit | package | file (`import`) |
+| Resolution order | local -> workspace -> installed -> std -> foreign | `sys.path` order, `sys.modules` cache | module path, then class path | `extern crate`, `use` paths, prelude | `-I` include path order | BMI search paths | module cache / vendor | `node_modules` walk |
+| Lock / hash | `pkg.lock` + content hashes, MVS | `requirements.txt` hashes (optional) | none built-in | `Cargo.lock` | none | none | `go.sum` | `package-lock.json` |
+| Cycles | rejected (`ERR_MOD_003`) | allowed (partial init) | allowed within a module | allowed within a crate | n/a | forbidden between modules | forbidden | allowed (live bindings) |
+| Initialisation | no import-time side effects | executes module body | class init on first use | none (items are static) | static init order undefined | module initialisation order | `init()` per package | module body evaluated once |
+| Private by default | yes (only `$export` is visible) | no (`_x` convention) | no (`opens`/`exports` needed) | yes (`pub`) | no (`static` hides) | yes (`export`) | yes (capitalisation) | yes (`export`) |
+| Lazy loading | `$lazy` | `importlib.import_module` | `ServiceLoader`, `Class.forName` | `libloading` | `dlopen` | `dlopen` | `plugin` | `import()` |
+| Foreign code | `$lang:$properties` bridge | `ctypes`, `cffi` | JNI / FFM API | `extern "C"` | n/a | `extern "C"` | `cgo` | N-API / WASM |
+
 ---
 
 # 2. EXHAUSTIVE IMPORT CONVENTIONS & SYNTAX SPECIFICATIONS
 
-## 1. Language Default Standard Library Ingestion ($default)
+## 2.1 Language Default Standard Library Ingestion ($default)
 The `$default` qualifier addresses the native standard library modules (`$std::*`). The compiler binds directly to precompiled standard library symbols without filesystem scanning.
 
 ### a. Single Symbol Ingestion & Aliasing
@@ -58,7 +110,7 @@ at $env:$path::$default <- "std.simd.f32x16" get "vector_add"
 at $env:$path::$default <- "std.crypto.sha256" get "Digest" alias "Sha256Digest"
 ```
 
-## 2. Installed Package Ingestion ($installed)
+## 2.2 Installed Package Ingestion ($installed)
 The `$installed` qualifier resolves dependencies managed by the package manager and pinned within `pkg.lock`.
 
 ### a. Package Symbol Extraction
@@ -77,7 +129,7 @@ Dependencies compiled with specific optional feature flags (configured in `regis
 at $env:$path::$installed <- "hardware-io" get "NvmeRingBuffer" alias "NvmeRing"
 ```
 
-## 3. Local & Relative File Path Ingestion
+## 2.3 Local & Relative File Path Ingestion
 Direct project files and custom libraries are imported using explicit file paths. The `$path` keyword directly consumes relative or absolute path strings.
 
 ### a. Relative File Ingestion
@@ -95,7 +147,7 @@ When pointing to a directory, the compiler automatically loads the module root (
 at $env:$path <- "../shared/linear_algebra" get "Matrix4x4"
 ```
 
-## 4. Remote Git & Direct URL Ingestion ($git / $url)
+## 2.4 Remote Git & Direct URL Ingestion ($git / $url)
 Vetra supports first-class, decentralized remote package ingestion without intermediate registry publication. Remote imports are hermetically validated via cryptographic content hashing.
 
 ### a. Git Repository Ingestion ($git)
@@ -117,7 +169,7 @@ at $env:$path::$url <- "https://pkg.registrar.org/drivers/nvme-v1.0.tar.gz" $pro
 } get "NvmeController"
 ```
 
-## 5. Destructured Block Ingestion & Multi-Symbol Extraction
+## 2.5 Destructured Block Ingestion & Multi-Symbol Extraction
 Instead of repeating import headers, multiple symbols from the same library can be extracted in a single declarative block, with optional per-symbol aliasing:
 
 ```vetra
@@ -135,7 +187,7 @@ at $env:$path <- "./rendering/pipeline.vtra" get {
 }
 ```
 
-## 6. Complete Library Ingestion (Wildcard Ingestion & Namespace Aliasing)
+## 2.6 Complete Library Ingestion (Wildcard Ingestion & Namespace Aliasing)
 To import an entire module or library, the dot (`.`) selector is used. This imports all symbols exported under `$export` in the target file.
 
 ### a. Global Unqualified Ingestion
@@ -162,13 +214,80 @@ $fn:"initialize_engine"() -> void {
 }
 ```
 
+## 2.7 The `$import:` Short Form & Equivalence Table
+
+The standard-library and package docs write imports in a compact `$import:` spelling. It is **pure sugar** for the canonical `at $env:$path...` statement; both lower to the same AST node, produce identical diagnostics, and may be mixed in one file.
+
+| Short form | Canonical form | Meaning |
+| :--- | :--- | :--- |
+| `$import: $std::io;` | `at $env:$path::$default <- "std.io" get .  alias "io"` | namespace binding named after the last path segment |
+| `$import: $std::io as Io;` | `at $env:$path::$default <- "std.io" get . alias "Io"` | namespace binding with explicit alias |
+| `$import: $std::math::{sin, cos};` | `at $env:$path::$default <- "std.math" get { "sin", "cos" }` | selective ingestion |
+| `$import: $std::math::{sin as math_sin};` | `... get { "sin" alias "math_sin" }` | selective with alias |
+| `$import: { $std::numerics::fenv; $std::testing; }` | two statements | block of several imports |
+| `$import: $lib::sys::cluster::ConsistentHashRing;` | `at $env:$path::$installed <- "lib.sys.cluster" get "ConsistentHashRing"` | package import (`$lib` -> `$installed`) |
+| `$import: ./tokenizer::TokenStream;` | `at $env:$path <- "./tokenizer.vtra" get "TokenStream"` | local relative import (`.vtra` extension implied) |
+
+Rules:
+1. `::` in the short form maps to `.` inside the quoted locator (`$std::math::matrix` <-> `"std.math.matrix"`); the last `::` segment before `{...}` or the final identifier selects what is imported.
+2. A short-form path that names a *namespace* (module) imports the namespace; one that names a *symbol* imports the symbol. Ambiguity (a module and a symbol with the same name) is resolved in favour of the module; write `$import: a::b::{b}` to take the symbol.
+3. Qualifiers (`$lazy`, `$git`, `$url`, `$lang:$properties{...}`, `$dynamic`) exist **only** in the canonical form; they have no short spelling.
+4. The exact desugaring in this table is *derived* from the usage in the conventions and std documents, not stated by them: **PENDING CONVENTION (R2-A4-16)**; see `gaps/A4.md`.
+
+## 2.8 Formal Grammar (EBNF)
+
+The grammar below is the union of every import/export spelling used in the conventions and the standard-library documents; it is the contract the parser implements. Terminals in quotes; `[ ]` optional; `{ }` zero or more; `|` alternative.
+
+```ebnf
+import_stmt     = canonical_import | short_import ;
+
+canonical_import = "at" "$env:$path" [ "::" qualifier ] [ "<-" locator ] [ props ]
+                   "get" selector [ "alias" string ] ;
+qualifier        = "$default" | "$installed" | "$workspace" | "$git" | "$url" | "$lazy"
+                 | "$lang:$properties" ;
+props            = "$properties" "{" { prop ";" } [ prop ] "}"
+                 | "{" { prop ";" } [ prop ] "}"                    (* after "$lang:$properties" *) ;
+prop             = key ":" value ;
+locator          = string ;
+selector         = "." | string | "{" selector_item { "," selector_item } [ "," ] "}" ;
+selector_item    = string [ "alias" string ] ;
+
+short_import     = "$import" ":" ( import_path [ "as" ident ] | "{" import_path_list "}" ) ";" ;
+import_path_list = import_path [ "as" ident ] ";" { import_path [ "as" ident ] ";" } ;
+import_path      = ( "$std" | "$lib" | ident | "." | ".." ) { "::" path_seg } ;
+path_seg         = ident | "{" name_item { "," name_item } "}" ;
+name_item        = ident [ "as" ident ] ;
+
+dynamic_import   = "$import" ":" "$dynamic" "(" dyn_arg { "," dyn_arg } ")" ;
+dyn_arg          = ( "$path" | "$symbol" | "$timeout_ms" ) ":" expr ;
+
+export_stmt      = "$export" [ ":" ] export_body
+                 | "$export" ":" "$all" [ "{" category_list "}" ]
+                 | "$reexport" ":" "{" reexport_item { "," reexport_item } "}" ;
+export_body      = "{" ( category_block { ";" category_block } [ ";" ]
+                       | flat_item { "," flat_item } [ "," ] ) "}"
+                 | "[" flat_item { "," flat_item } [ "," ] "]" ;
+category_block   = category ":" "{" cat_item { "," cat_item } [ "," ] "}" ;
+cat_item         = ident [ "as" string ] | string ":" "true" ;
+flat_item        = ident [ "as" string ] ;
+category         = "$obj" | "$fn" | "$struct" | "$enum" | "$const" | "$var" | "$list" | "$tuple"
+                 | "$dict" | "$set" | "$arr" | "$buf" | "$reg" | "$stmac" | "$ht" | "$queue"
+                 | "$tree" | "$ll" | "$pl" | "$cl" | "$log" | "$sig" ;
+category_list    = category { "," category } ;
+reexport_item    = ident [ "as" string ] ;
+```
+
+Semantic constraints not expressible in the grammar: the `$properties` keys are validated against the bridge named by `$lang` (Section 3.5); `$checksum` is mandatory for `$url`; a `selector` of `.` requires either an `alias` (namespace form) or the absence of any name clash (unqualified form); `$reexport` items must have been introduced by an import in the same module.
+
+> **PENDING CONVENTION (R2-A4-14)**: five `$export` spellings occur in the documents (`$export { $cat: { a; b }; }`, `$export: { $cat: { a, b } }`, `$export: { a, b }`, `$export: [ a, b ]`, `$export: { "name": true }`). The grammar above accepts all of them; which one is canonical for `vetra fmt` and whether kind inference for flat lists (`$export: { a, b }`) is permitted for symbols whose kind is ambiguous is not decided. Proposed: canonical = categorized block, flat lists infer the kind from the declaration and are an error when a name is declared in more than one category. See `gaps/A4.md`.
+
 ---
 
 # 3. POLYGLOT FOREIGN INTEROPERABILITY ($lang:$properties & $translate: true)
 
 Vetra provides a built-in **Translational Engine** (`$translate: true`) that enables zero-boilerplate, zero-copy interop with foreign languages.
 
-## 1. The Translation Property Descriptor Syntax
+## 3.1 The Translation Property Descriptor Syntax
 Foreign imports are declared using the `$lang:$properties` modifier. The descriptor configures the runtime bridge, compiler backend, and caching strategies:
 
 ```vetra
@@ -184,7 +303,7 @@ at $env:$path::$lang:$properties{
 } <- "torch" get "Tensor" alias "PyTensor"
 ```
 
-## 2. In-Depth Language Bridges
+## 3.2 In-Depth Language Bridges
 
 ### a. Python Bridge (PyTorch, NumPy, SciPy)
 The compiler embeds or links to `libpython`, intercepts module imports, and generates automatic Python object wrapping:
@@ -238,7 +357,7 @@ at $env:$path::$lang:$properties{$lang: "julia"; $run: "using DifferentialEquati
 at $env:$path::$lang:$properties{$lang: "wasm"; $run: "module.wasm"; $translate: true} <- "crypto.wasm" get "argon2id_hash"
 ```
 
-## 3. Zero-Copy Tensor & Memory Sharing (DLPack & $vmem)
+## 3.3 Zero-Copy Tensor & Memory Sharing (DLPack & $vmem)
 Data transfer between native arrays (`$arr`), memory buffers (`$buf`), and foreign tensors (PyTorch, NumPy, CuPy) operates with **zero copy** using the standard DLPack representation (`DLManagedTensor`):
 
 ```vetra
@@ -254,7 +373,7 @@ $fn:"execute_inference"(PyTensor model) -> void {
 }
 ```
 
-## 4. Persistent Compilation Caching Architecture
+## 3.4 Persistent Compilation Caching Architecture
 To eliminate first-time compilation overhead during subsequent executions, translation artifacts are deterministically cached in `.cache/$translate/{hash}/`:
 - **Cache Key**: `SHA-256(Source + Compiler Flags + Target Arch + Language Runtime Version)`.
 - **Cached Artifacts**:
@@ -262,11 +381,92 @@ To eliminate first-time compilation overhead during subsequent executions, trans
   - `bridge.bc`: Optimized LLVM bitcode.
   - `symbols.map`: Precomputed symbol offsets and calling signatures.
 
+## 3.5 Bridge Property Reference
+
+Every `$lang:$properties{ ... }` descriptor is validated by the Translational Engine ([`translational-engine.md`](../engines/translational-engine.md)). Unknown keys for the selected `$lang` are `ERR_MOD_004` (`E_TRANSLATE_FAILED`) at descriptor-validation time, never silently ignored.
+
+| Property | Applies to | Values (default) | Meaning |
+| :--- | :--- | :--- | :--- |
+| `$lang` | all | `"python"`, `"c"`, `"cpp"`, `"rust"`, `"julia"`, `"wasm"` (+ `"zig"` through the C ABI) | selects the bridge |
+| `$run` | python, c, cpp, rust, julia | string | bootstrap statement(s) evaluated/compiled once per cache key (`import torch`, `#include <zlib.h>`, `use regex::Regex;`, `using Pkg`) or, for `wasm`, the module file |
+| `$translate` | all | `true` / `false` (`true` required for bridges) | enables the translational engine; `false` means "load as an opaque native library" and requires an explicit `$extern` declaration |
+| `$mode` | all | `native_transpile`, `jit_compile`, `ffi_direct`, `vm_bridge` (`jit_compile`) | execution strategy, see the table below |
+| `$cache` | all | `true` / `false` (`true`) | persistent translation cache (Section 3.4) |
+| `$opt` | c, cpp, rust, julia, wasm | `0`, `1`, `2`, `3`, `fast` (`2`) | optimisation level of the generated bridge |
+| `$abi` | c, cpp, rust | `cdecl`, `stdcall`, `sysv64`, `win64`, `aapcs64` (target default) | calling convention of the generated stubs (matches `@abi(...)` on `$extern`) |
+| `$gil` | python | `hold`, `scoped_release`, `disable` (`scoped_release`) | GIL management: `hold` keeps it for the whole call; `scoped_release` drops it around pure-native sections and re-acquires on callbacks into Python; `disable` requires a free-threaded CPython build (3.13t+) |
+| `$flags` | c, cpp, rust | list of strings | extra compiler flags (`-O3`, `-march=native`, `-I/path`); part of the cache key |
+| `$edition` | rust | `"2021"`, `"2024"` | Rust edition of the bridge crate |
+| `$checksum` | `$url` source | `"sha256:<64 hex>"` (required) | archive integrity |
+
+| `$mode` | Mechanism | Speed | Isolation | When to use |
+| :--- | :--- | :--- | :--- | :--- |
+| `ffi_direct` | stubs call the foreign symbol directly through its C ABI | native | none (shares address space) | C libraries, Rust `extern "C"` crates, hot paths |
+| `native_transpile` | foreign source is translated to Vetra IR and compiled with the module | native + cross-language inlining | as Vetra | small, pure foreign kernels (C/Julia numerics) |
+| `jit_compile` | foreign code compiled on first use, patched in through a trampoline | native after warm-up | none | large foreign dependencies where startup cost matters |
+| `vm_bridge` | the foreign runtime (CPython, Julia, wasmtime) runs in-process; values are marshalled | runtime-dependent | VM sandbox (wasm: capability-based) | Python packages, WASM sandboxes, untrusted code |
+
+## 3.6 Type Marshaling, Ownership & Error Mapping Across the Boundary
+
+| Vetra type | C / C++ | Rust | Python | Julia | WASM (component model) | Copy? |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool` | `int8_t`..`uint64_t`, `float`, `double`, `_Bool` | same names | `int`, `float`, `bool` (range-checked into `Result`) | `Int8`..`UInt64`, `Float32/64`, `Bool` | `s8`..`u64`, `f32`, `f64`, `bool` | by value |
+| `str` | `const char*` + length (`std::string_view`) | `&str` | `str` (UTF-8 validated, copy) | `String` | `string` | borrowed view (C/Rust), copy (Python/Julia/WASM) |
+| `c"..."` (`&CStr`) | `const char*` NUL-terminated | `&CStr` | `bytes` | `Cstring` | n/a | borrowed |
+| `[T]` / `Slice[T]` | `T*, size_t` / `std::span<T>` | `&[T]` | `memoryview` / `array` | `Vector{T}` view | `list<T>` | zero-copy where layout-compatible |
+| `Arr[T:N]`, `$vec`, `$mat`, `$tensor` | `T[N]`, strided pointer + shape | `ndarray`/slice | NumPy / PyTorch (DLPack) | `Array{T,N}` | `list<T>` (copy) | **zero-copy** via DLPack for the tensor types (Section 3.3) |
+| `Option[T]` | nullable pointer / `std::optional` | `Option<T>` | `None` / value | `Union{Nothing,T}` | `option<T>` | by value |
+| `Result[T, E]` | out-parameter + status code | `Result<T, E>` | exception <-> `Err` | exception <-> `Err` | `result<T, E>` | by value |
+| `$struct` with `@repr(C)` | `struct` | `#[repr(C)] struct` | `ctypes.Structure` | `struct` (isbits) | `record` | zero-copy for POD |
+| `$handle[T]` (ASYNC result) | callback/future | `Future` | `asyncio.Future` | `Task` | `future<T>` / `stream<T>` | by reference |
+
+Rules:
+1. **Ownership**: a value passed *into* foreign code is borrowed for the duration of the call unless the descriptor declares a `$gil`/bridge-specific `$move`; a value returned from foreign code is owned by a Vetra `$vmem` allocation (tier `$tier2_dram` by default) and freed by Vetra, or is an *opaque foreign handle* whose finalizer (`__del__`, `Drop`, `free`) runs when the Vetra wrapper is dropped.
+2. **Errors become values**: Python exceptions, Rust `Err`, C `errno`/negative returns and WASM traps are mapped to `Err(e)` of the bridge's error type; a foreign **panic/abort/segfault** inside `ffi_direct` code is undefined unless the call runs in a sandboxed `vm_bridge`; foreign panics that unwind across the stub abort the process (Rust `panic = abort` at the boundary), never unwind into Vetra frames.
+3. **Threading**: foreign code may only call back into Vetra from threads attached through the bridge; a Python callback runs with the GIL held (`scoped_release` re-acquires).
+4. **Lifetimes**: Rust references returned through the bridge carry a Vetra borrow-check token tied to the owning wrapper (borrow-checker lifetime synchronisation, [`memory-safety.md`](../engines/memory-safety.md)).
+
+## 3.7 Execution Class & Safety of Foreign Calls
+
+| Call kind | Execution class | Notes |
+| :--- | :--- | :--- |
+| `ffi_direct` call to a short, non-blocking C function | synchronous compute inside the calling routine (no scheduler interaction) | must be annotated `@nonblocking` (**PENDING R2-A4-17**) or the call is treated as potentially blocking |
+| any foreign call not known to be non-blocking | `ASYNC`: executed on a dedicated `$tc` foreign-call ring (`$p1`), returns `$handle[T]`; the calling routine parks, the OS thread is *not* held | prevents a blocking C call (`read`, `sleep`, `pthread_join`) from stalling the Vetra worker |
+| Python call with `$gil: hold` | `ASYNC` on the single GIL-holder ring | serialises all Python work; other routines continue |
+| `vm_bridge` WASM call | `ASYNC` with fuel/epoch interruption: the VM yields back to the scheduler at epoch boundaries | bounded latency |
+| first call of a `$lazy` / `$dynamic` foreign symbol | `ASYNC` (loading) + one `SYNC-GATE` (atomic publication of the patched call-site pointer) | see Section 4.5 |
+
+Calling any foreign function outside an `$unsafe` boundary is allowed only for functions declared by a *translated* bridge whose signature was synthesised from checked headers/types; hand-written `$extern` declarations always require `$unsafe` (see "Unsafe Blocks & Raw C ABI FFI Declarations" below).
+
+> **PENDING CONVENTION (R2-A4-17)**: the conventions do not say how a foreign function declares that it never blocks. Proposed `@nonblocking` (C: `__attribute__((leaf))` analogue; Rust: `#[ffi_const]`-like; Java JNI critical natives) and the default of `ASYNC` for unannotated foreign calls. See `gaps/A4.md`.
+
+```vetra
+at $env:$path::$lang:$properties{
+    $lang: "c";
+    $run: "#include <zlib.h>";
+    $translate: true;
+    $mode: ffi_direct;
+    $abi: cdecl
+} <- "zlib.h" get { "crc32" alias "c_crc32", "adler32" alias "c_adler32" }
+
+$fn:"checksum_pair"(Slice[uint8] data) -> (uint32, uint32) {
+    '''Both checksums through zlib; each foreign call is an ASYNC step on the foreign-call ring.'''
+    $var: uint32 crc <- $await c_crc32(0, data.as_ptr(), data.len() as uint32);
+    $var: uint32 adl <- $await c_adler32(1, data.as_ptr(), data.len() as uint32);
+    $ret (crc, adl);
+}
+
+$test: "zlib_known_answers" {
+    $std::testing::assert_eq(checksum_pair(b"123456789").0, 0xCBF4_3926);   # CRC-32 check value
+    $std::testing::assert_eq(checksum_pair(b"123456789").1, 0x091E_01DE);   # Adler-32 of the same input
+}
+```
+
 ---
 
 # 4. ADVANCED MODERN IMPORT PARADIGMS (NEW APPROACHES)
 
-## 1. Lazy & Deferred Module Ingestion ($lazy)
+## 4.1 Lazy & Deferred Module Ingestion ($lazy)
 For massive dependencies (e.g. large neural network models, monolithic graphics frameworks, or large database drivers), standard imports incur startup latency. The `$lazy` qualifier defers parsing, translation, and shared-library loading until the first symbol access:
 
 ```vetra
@@ -289,7 +489,7 @@ $fn:"bootstrap"() -> void {
 3. The fault handler resolves the shared library, maps functions, patches the call site directly with the native address, and transfers execution.
 4. All subsequent calls execute at full native machine speed without dispatch overhead.
 
-## 2. Dynamic Runtime Ingestion ($dynamic)
+## 4.2 Dynamic Runtime Ingestion ($dynamic)
 When the module path or symbol name is determined dynamically at runtime (such as in plugin architectures, extensible microservices, or hot-reloading systems), the `$dynamic` operator is utilized:
 
 ```vetra
@@ -305,7 +505,7 @@ $fn:"load_plugin"(string plugin_path, string entry_symbol) -> void {
 }
 ```
 
-## 3. Conditional & Platform-Gated Ingestion ($if)
+## 4.3 Conditional & Platform-Gated Ingestion ($if)
 Imports can be gated at compile time based on target hardware architecture, operating system, SIMD capabilities, or active build profiles:
 
 ```vetra
@@ -322,7 +522,7 @@ $if ($profile.debug == true) {
 }
 ```
 
-## 4. Lexical Scoping & Namespace Isolation (@namespace)
+## 4.4 Lexical Scoping & Namespace Isolation (@namespace)
 To prevent symbol shadowing and name collisions in complex codebases, imports can be encapsulated within lexical blocks or dedicated `@namespace` declarations:
 
 ```vetra
@@ -337,19 +537,51 @@ To prevent symbol shadowing and name collisions in complex codebases, imports ca
 # "FastHasher" is completely invisible outside the CryptoScope namespace
 ```
 
+## 4.5 `$lazy` / `$dynamic` Reference: Execution Class, Errors, ABI Check & Lifetime
+
+| Property | `$lazy` (static, deferred) | `$dynamic` (runtime-selected) |
+| :--- | :--- | :--- |
+| Path / symbol known at | compile time (type-checked against the module interface) | run time (type validated against the embedded ABI layout hash) |
+| Type of the binding | the module's declared symbol type | `Result[$handle[Module], DynImportError]` (unknown symbol type: accessed through the checked `Symbol[T]` returned by `module.get[T]("name")`) |
+| Execution class | **`ASYNC`** load: the first use suspends the *routine* (not the OS thread) while a loader `$micro_routine` on the `$tc` `$p1` ring maps and relocates the library; the final publication of the patched call-site pointer is a **`SYNC-GATE`** (single atomic pointer store with release ordering, same class as a TLB/page-table commit) | **`ASYNC`**: `$import:$dynamic(...)` returns a `$handle` immediately; completion through `$intr`; `$timeout_ms` bounds the wait (default `5000`) |
+| Concurrent first use | one loader wins (atomic once-initialisation, `OnceLock` semantics); all other routines park on the same load and observe the same result; no double load, no half-initialised view | each call is an independent load unless the path+hash is already resident (resident modules are reference counted) |
+| Failure | `ERR_MOD_001` / `ERR_MOD_004` surfaced as `Err` of the first access (a `$lazy` symbol of a function type returns `Result` on first call only when the loader failed; otherwise the call is transparent) | `Err(DynImportError)` with kinds `NotFound` (`ERR_MOD_001`), `AbiMismatch`, `SymbolMissing` (`ERR_MOD_002`), `Timeout`, `TranslateFailed` (`ERR_MOD_004`) |
+| ABI check | interface hash recorded at compile time must equal the loaded module's hash, otherwise `AbiMismatch` | `vetra_obj` layout hash compared before any symbol is bound; mismatch returns an `Err`, never undefined behaviour |
+| Unload | when the last reference is dropped (reference counted, never while a routine is executing inside it) | explicit `module.close()` (`ASYNC`; refuses while references exist) |
+| Security | content-hash / signature verification identical to eager imports | `$dynamic` additionally requires a capability token for the target path (`security-and-cryptography.md`); unsigned plugin loading is refused in `$release` unless the profile permits it |
+
+Trampoline lifecycle (extends the four steps above): *unresolved* (stub points to the resolver) -> *loading* (resolver parked behind the once-gate) -> *patched* (call sites rewritten to the native address; the stub remains as the cold fallback) -> *unloaded* (stub re-armed to the resolver, call sites re-patched through the same gate). Stub memory is `$tier0_cache`-resident `.text.unlikely` code, 8 bytes per symbol on x86-64 and AArch64.
+
+Upstream parity: Python `importlib.import_module` / `lazy` imports (PEP 690), Java `ServiceLoader` / `Class.forName` / `ModuleLayer`, C `dlopen` + `dlsym` (+ `RTLD_LAZY`), Windows `LoadLibrary` / delay-load imports, Rust `libloading`, Node `import()` -> Vetra `$lazy` (static) and `$dynamic` (runtime).
+
+```vetra
+$fn:"load_codec_plugin"(str plugin_path) -> Result[uint32, DynImportError] {
+    '''Plugin loading with explicit failure handling; the routine parks (never blocks the thread) during load.'''
+    $var: Module m <- $await $import:$dynamic(
+        $path: plugin_path,
+        $symbol: "vetra_codec_entry",
+        $timeout_ms: 2000
+    )?;
+    $var: Symbol[CodecEntry] entry <- m.get[CodecEntry]("vetra_codec_entry")?;   # CodecEntry: function type fixed by the host's plugin ABI
+    $ret Ok(entry(b"probe"));
+}
+```
+
+> **PENDING CONVENTION (R2-A4-18)**: `DynImportError`, `Module`, `Symbol[T]`, `module.get`, and `module.close()` are not named in the conventions (only the `$import:$dynamic(...)` call and its three arguments are). Proposed API and error kinds as above. See `gaps/A4.md`.
+
 ---
 
 # 5. EXHAUSTIVE EXPORT TAXONOMY & THE $export:$all ENGINE
 
 The export system governs how modules publish their interfaces to other files, packages, and foreign runtimes. 
 
-## 1. Export Principles & Visibility Rules
+## 5.1 Export Principles & Visibility Rules
 1. **Explicit Inclusion**: Only entities declared inside or matched by an `$export` directive are visible externally. All other symbols remain private to the module.
 2. **Deterministic Hermeticity**: Attempting to import an unexported symbol produces a fatal compile-time error (`E_SYMBOL_NOT_EXPORTED`).
 3. **The `$all` Convention**: `$all` is a declarative shorthand to export all symbols declared in the current file. `$all` strictly excludes symbols imported from external modules (preventing accidental transitive namespace pollution).
 4. **Conditional Modality**: `$all` can be scoped to specific category subsets (e.g. `$export:$all{$fn, $struct}`).
 
-## 2. The Complete 22-Category Export Taxonomy
+## 5.2 The Complete 22-Category Export Taxonomy
 Vetra categorizes all exportable constructs into an exhaustive 22-type taxonomy. Every category has strict semantic definition and compiler validation:
 
 ```json
@@ -379,7 +611,7 @@ Vetra categorizes all exportable constructs into an exhaustive 22-type taxonomy.
 }
 ```
 
-## 3. Deep Dive into Category Semantics & Concrete Export Examples
+## 5.3 Deep Dive into Category Semantics & Concrete Export Examples
 
 ### a. Object & Class Exports ($obj)
 Exports class definitions, interfaces, traits, and singleton instances:
@@ -397,8 +629,8 @@ $export: {
 ### b. Function & Routine Exports ($fn)
 Exports pure functions, async tasks, generators, and SIMD routines:
 ```vetra
-$fn: "fast_fourier_transform"(f64[] samples) -> f64[] { ... }
-$fn: "async_fetch"(string url) -> Promise<string> { ... }
+$fn: "fast_fourier_transform"([f64] samples) -> [f64] { ... }
+$async $fn: "async_fetch"(string url) -> $handle[string] { ... }
 
 $export: {
     $fn: { fast_fourier_transform, async_fetch }
@@ -547,18 +779,66 @@ $export: {
 }
 ```
 
+## 5.4 What Importers Receive: Per-Category Export Semantics
+
+The 22 categories differ in *what crosses the module boundary*. "ABI-visible" means a layout/ABI hash participates in the compatibility check of Section 4.5 and in `vetra pkg` semver checking.
+
+| Category | Importer sees | Mutability across the boundary | ABI-visible parts | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `$obj` | class/object type, its public members and traits; singleton instances as shared references | per member visibility; methods follow the receiver convention of `struct,classes-and-functions.md` | vtable layout of exported classes, member order for `@repr(C)` | non-inheritable `$_member` and non-callable `member_$` anti-dunder members are never visible |
+| `$fn` | callable symbol with full signature (generics instantiated in the importer) | n/a | calling convention (`@abi`), parameter and return types, generic parameter list | exported `$routine` / `$micro_routine` / `$nano_routine` / `$pico_routine` keep their tier; the call site decides sync vs `ASYNC` use |
+| `$struct` | field names, types, layout | fields per `$pub` modifiers | size, alignment, field offsets (`@repr`) | adding a field is a breaking change for `@repr(C)` structs |
+| `$enum` | variants and discriminants; error enums also publish `@error_band` | immutable | discriminant values and underlying width (`: u16`) | renumbering variants is breaking; the registry rules of `error-handling-and-diagnostics.md` Section 8 apply |
+| `$const` | compile-time value inlined in the importer | immutable | none (value is part of the interface) | changing the value is a semantic break; use `$static` for a link-time constant |
+| `$var` | read access through a reference to the module's global; writes only if declared mutable and the importer has a capability | shared mutable global: synchronised via `$atomic`/`$sync` types, never torn | type, alignment, symbol name | exporting a mutable global is discouraged; prefer `$const` or an accessor `$fn` |
+| `$list` `$tuple` `$dict` `$set` | the container instance (usually `$static` / immutable) | immutable unless exported through a `$sync` wrapper | element types, layout of the header | pre-allocated in `$tier2_dram`; importers share, never copy |
+| `$arr` `$buf` `$reg` | typed view with bounds, tier tag and capability token | per capability (read-only / read-write) | element type, length, alignment, tier | cross-module transfer preserves borrow tokens (Section 9.1) |
+| `$stmac` | state machine definition; instances are created by the importer | transitions are internal | the set of `$state_*` structs and their layout | every state is its own `$struct` (`E4001`); exporting a `$stmac` requires its state structs to be exported or `$pub(pkg)` (**PENDING R2-A4-13**) |
+| `$ht` `$queue` `$tree` `$ll` | the container instance | concurrent containers are internally synchronised | node layout for `$ll`/`$tree` handles | exported `$queue` is also the carrier for `$chan` / `$deque` (Section 10) |
+| `$pl` | pipeline definition (stages, latch layout, `$rob` size) | stage bodies are opaque | stage signatures, data-layout of latches | remote pipelines are serialised into binary symbol maps (Section 9.2) |
+| `$cl`, `$log` | rule tables / logic programs | immutable once exported | rule encoding version | |
+| `$sig` | DSP/stream pipeline definition | internal state private | sample type, block size, rate | |
+
+Constructs that exist in the language but are **not named** in the 22-category taxonomy, and the category the documents place them in (all **PENDING R2-A4-13** because the taxonomy table does not list them):
+
+| Construct | Placed under | Evidence |
+| :--- | :--- | :--- |
+| `$trait` | `$obj` ("interfaces, traits" in the `$obj` description) | Section 5.3.a text |
+| `$cls` / `$class` | `$obj` | taxonomy |
+| `$union` (untagged) | `$struct` | layout rules in `datatypes,buffers,registers-and-containers.md` |
+| routines (`$routine` family) | `$fn` | Section 10 table |
+| `$worker_pool`, `$tc`, `$rob` | `$obj` / `$struct` | Section 10 table |
+| `$chan`, `$deque`, `$chan_ring` | `$queue` | Section 10 table |
+| `$dec` decorators | `$obj` (decorator specs are objects) | `$@` resolution in Section 11 |
+| `$ppl`, parametric `$param*` containers | `$pl` (for `$ppl`) / `$var` + container category for `$param*` | `containers-and-constants.md` |
+| `$namespace` blocks | not exportable; export their contents | Section 4.4 |
+| type aliases | `$const`-like compile-time symbols (category `$const`) | proposed |
+
+> **PENDING CONVENTION (R2-A4-13)**: the 22-category taxonomy has no entry for `$trait`, `$union`, `$dec`, `$ppl`, `$param*` containers, type aliases or `$worker_pool`/`$tc`/`$rob`; the placement in the table above is inferred from the surrounding prose. Proposed: add `$trait`, `$union`, `$type`, `$dec`, `$ppl` as explicit categories (making the taxonomy 27 categories) or document the mapping normatively; and require exported `$stmac` state structs to be exported or `$pub(pkg)`. See `gaps/A4.md`.
+
+Visibility modifiers beyond `$export`:
+
+| Level | Spelling | Visible to | Rust | Java | C++ | Python | C |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| module-private | default (or leading `_` by convention) | the declaring module | private | `private` / package-private by file | unnamed namespace | `_x` (convention) | `static` |
+| super-visible | `$pub(super)` | parent module only | `pub(super)` | n/a | n/a | n/a | n/a |
+| package-visible | `$pub(pkg)` | every module of the same package | `pub(crate)` | package-private | non-exported | `_x` within the package | non-`static` in a private header |
+| public | `$export` (the only way across a package boundary) | other packages | `pub` | `public` + `exports` | `export` | `__all__` | non-`static` + public header |
+
+A `$pub(pkg)` or `$pub(super)` symbol that is re-exported through a public `$export` block is `ERR_MOD_501`-class visibility-leak (see the modules document, Section 6.2).
+
 ---
 
 # 6. EXPORT DECLARATION MODALITIES & PATTERNS
 
-## 1. Global Wildcard Export ($export:$all)
+## 6.1 Global Wildcard Export ($export:$all)
 Exports every declared symbol across all 22 categories, excluding imported dependencies and private identifiers:
 ```vetra
 # Exports every locally defined entity in the current module
 $export:$all
 ```
 
-## 2. Category-Filtered Wildcard Export ($export:$all{...})
+## 6.2 Category-Filtered Wildcard Export ($export:$all{...})
 Restricts the wildcard export to a defined subset of categories:
 ```vetra
 # Exports all structs, functions, and state machines, but keeps variables and classes private
@@ -568,7 +848,7 @@ $export:$all{$struct, $fn, $stmac}
 $export:$all{$const, $enum}
 ```
 
-## 3. Explicit Categorized Block Export
+## 6.3 Explicit Categorized Block Export
 Provides fine-grained, unambiguous control over individual published symbols within each category:
 ```vetra
 $export {
@@ -594,10 +874,10 @@ $export {
 }
 ```
 
-## 4. Export Aliasing & Public Renaming
+## 6.4 Export Aliasing & Public Renaming
 Symbols can be renamed when exported to present a cleaner public API without modifying internal implementations:
 ```vetra
-$fn: "_internal_radix_sort_impl"(i32[] data) -> i32[] { ... }
+$fn: "_internal_radix_sort_impl"([i32] data) -> [i32] { ... }
 
 $export: {
     $fn: {
@@ -606,7 +886,7 @@ $export: {
 }
 ```
 
-## 5. Transitive Re-Exports ($reexport & @export)
+## 6.5 Transitive Re-Exports ($reexport & @export)
 Modules can aggregate and re-export symbols from upstream libraries, enabling facade patterns and library bundling:
 ```vetra
 # Ingest upstream symbols and immediately re-publish them
@@ -626,24 +906,24 @@ $reexport: {
 
 Vetra enforces strict encapsulation through identifier naming conventions.
 
-## 1. The Single Underscore (`_`) Private Convention
+## 7.1 The Single Underscore (`_`) Private Convention
 - **Rule**: Any symbol whose identifier starts with a single underscore `_` (e.g., `_internal_counter`, `_compute_helper`) is considered module-private.
 - **Behavior with `$all`**: `$export:$all` automatically skips all single-underscore symbols.
 - **Explicit Export Behavior**: If a developer explicitly names a single-underscore symbol in an `$export` block, the compiler permits the export but emits a **weak warning**:
   `[WARN 401] W_EXPORT_PRIVATE_SYMBOL: Explicit export of private-convention symbol '_compute_helper'. Consider renaming to remove leading underscore.`
 
-## 2. The Double Underscore (`__`) Forbidden Convention
+## 7.2 The Double Underscore (`__`) Forbidden Convention
 - **Rule**: Identifiers starting with double underscores `__` (e.g., `__reserved_symbol`, `__internal_macro`) are strictly reserved for internal compiler intrinsics and are **strictly forbidden from export**.
 - **Behavior with `$all`**: Ignored completely.
 - **Explicit Export Behavior**: If a developer explicitly attempts to export any symbol starting with `__`, the compiler halts immediately with a fatal error:
   `[ERROR 501] E_FORBIDDEN_DUNDER_EXPORT: Fatal compilation error: Symbol '__reserved_symbol' uses forbidden double-underscore prefix and cannot be exported.`
 - **Compliance Guarantee**: This rule guarantees zero dunder pollution across the public APIs of Vetra. For the complete specification governing Phase-0 engine-only `__xxx__` identifiers (`12`/`28`/`60` inner char width law, closed compiler registry, zero function/class exceptions) and class anti-dunder visibility markers (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 
-## 2.1 Class Member `$_` / `_$` Anti-Dunder Visibility & Export Interaction
+## 7.2.1 Class Member `$_` / `_$` Anti-Dunder Visibility & Export Interaction
 - Inside `$cls`, non-inheritable members start with **`$_`** (`$_member`, forbidden from `$iht` inheritance, `E0809`) and internal non-object-callable/non-copyable members end with **`_$`** (`member_$`, forbidden on object calls/copies, `E0810`)—combining as **`$_member_$`** rather than `__member__`.
 - Both `$export:$all` and explicit `$export` enforce that any internal `__xxx` or Phase-0 engine `__xxx__` symbol halts immediately with **`ERR_MOD_501` (`E_FORBIDDEN_DUNDER_EXPORT`)** or **`E0805`–`E0808`**.
 
-## 3. Comprehensive Compiler Diagnostics Matrix
+## 7.3 Comprehensive Compiler Diagnostics Matrix
 
 | Diagnostic Code | Diagnostic Identifier | Severity | Trigger Condition | Compiler Recovery Action |
 | :--- | :--- | :--- | :--- | :--- |
@@ -655,6 +935,25 @@ Vetra enforces strict encapsulation through identifier naming conventions.
 | **`W_EXPORT_PRIVATE`**     | `WARN_MOD_401`| Warning | Symbol starting with `_` explicitly exported. | Emit compilation warning; continue code generation. |
 | **`W_UNUSED_IMPORT`**      | `WARN_MOD_402`| Warning | Imported symbol is never referenced in file. | Emit warning; elide symbol from compiled binary. |
 | **`W_SHADOWED_IMPORT`**    | `WARN_MOD_403`| Warning | Imported symbol shadows a locally declared identifier. | Emit warning; require explicit alias to resolve ambiguity. |
+
+## 7.4 Diagnostic Details, Symbolic-ID Rules & Fix-Its
+
+The identifiers `ERR_MOD_001`..`ERR_MOD_501` and `WARN_MOD_401`..`WARN_MOD_403` are **symbolic ordinal ids** in the sense of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 8.9: they are names, not registry numbers, never appear as `@error_band` variants and never occupy `E####` numbers. The `E_...` / `W_...` identifiers in the first column are the stable diagnostic names shown in `--error-format=json`.
+
+| Id | Typical message (abridged) | Primary span | Fix-it / note |
+| :--- | :--- | :--- | :--- |
+| `ERR_MOD_001` | `cannot resolve module "../parser/ast_nodes.vtra" (searched: local, workspace, installed, std)` | the locator string | lists each scope searched, nearest existing path, and `vetra pkg add` / `pkg.lock` hints; for hash mismatch prints expected vs actual digest |
+| `ERR_MOD_002` | `symbol "Hasher" is not exported by "crypto-v1"; exported: Sha256, Blake3` | the `get` selector item | prints the module's exports, Levenshtein-nearest candidates, and whether the symbol exists but is `$pub(pkg)` or `_private` |
+| `ERR_MOD_003` | `import cycle: a -> b -> c -> a` | the closing import | prints one shortest cycle; suggests extracting the shared symbols into a third module |
+| `ERR_MOD_004` | `translation of "numpy" (python) failed` | the `$lang:$properties` descriptor | echoes the foreign compiler's stderr (truncated at 64 KiB), the cache key, and the failing phase (`$run`, header parse, link) |
+| `ERR_MOD_501` | `cannot export "__reserved_symbol": names starting with "__" are compiler-reserved` | the export item | also raised for a duplicate export of one name (Additive `$export` section) and for a visibility leak of `$pub(pkg)` / `$pub(super)` symbols |
+| `WARN_MOD_401` | `explicit export of private-convention symbol "_compute_helper"` | the export item | rename (drop the `_`) or remove from `$export` |
+| `WARN_MOD_402` | `unused import "Sha256"` | the import statement | remove, or use `@warn.allow(unused_imports)` |
+| `WARN_MOD_403` | `import "Matrix4x4" shadows local declaration` | the later of the two bindings | add `alias "..."` |
+
+Severity control uses the lint machinery (`@warn.allow(...)`, `@error.deny(...)`, `--deny`, `--cap-lints`; Section 3.3 of the diagnostics document): warnings from dependency code are capped at `warn` (`--cap-lints`).
+
+Machine-readable output (`--error-format=json`) contains, in illustrative shape, `{ "id": "ERR_MOD_002", "name": "E_SYMBOL_NOT_EXPORTED", "severity": "fatal", "span": {...}, "candidates": [...] }`; the numeric registry code field is absent for these symbolic ids by design.
 
 ---
 
@@ -753,11 +1052,23 @@ $stmac: ($name <- "module_ingestion_lifecycle_fsm"; $model <- "finite-state-mach
 }
 ```
 
+### Phase-to-Work Mapping, Execution Class & Failure Semantics
+
+| Transition | Work performed | Execution class | On failure (`$state_lifecycle_failed`) |
+| :--- | :--- | :--- | :--- |
+| `unresolved -> path_resolved` | scope search, integrity hash verification, remote fetch for `$git` / `$url` | **ASYNC**: file and network I/O run on the compiler's I/O ring (`io_uring`/IOCP); independent modules resolve in parallel | `ERR_MOD_001` |
+| `path_resolved -> ast_parsed` | lex (comments `#`, `/? ?/`), parse, export-surface extraction, dependency discovery | CPU, parallel per module (no ordering constraint except DAG edges) | syntax error band `E0600`-`E0800`, lexical `E0001`-`E0299` incl. `E0812`/`E0813` |
+| `ast_parsed -> translated_compiled` | native compile or foreign translation (`$lang` bridges) | native: CPU; bridges: **ASYNC** (external compiler/runtime subprocess) | `ERR_MOD_004` |
+| `translated_compiled -> symbols_bound` | type-check exports against consumer expectations, bind names, shadowing/unused analysis | CPU | `ERR_MOD_002`, warnings `WARN_MOD_402`/`403` |
+| `symbols_bound -> module_ready` | link, LTO, trampoline generation, cache write (`.vdep`, bridge artifacts) | CPU + **ASYNC** background cache writes (never blocks codegen) | link error (toolchain band `E9200`-range) |
+
+Invariants: (1) a module is in exactly one state per build; (2) a module never reaches `module_ready` before every module in its import closure is `module_ready` (the DAG order), except `$lazy`/`$dynamic` edges which are deferred to run time; (3) `lifecycle_failed` is terminal and propagates: all modules that import a failed module are marked failed with a "dependency failed" note rather than compiled; (4) the FSM is deterministic: the same inputs yield the same transition sequence regardless of parallel scheduling because state changes are committed in topological order.
+
 ---
 
 # 9. INTEGRATION WITH MEMORY SAFETY & DISTRIBUTED PLATFORMS
 
-## 1. Unified Virtual Memory ($vmem) Integration
+## 9.1 Unified Virtual Memory ($vmem) Integration
 Imported buffers (`$buf`) and arrays (`$arr`) integrate seamlessly with the 256-bit universal addressing model defined in [`memory-safety.md`](../engines/memory-safety.md):
 - When a module exports a `$buf` or `$arr`, the exported reference contains:
   1. Base 256-bit universal virtual address pointer (operating in compact 64-bit mode by default).
@@ -765,7 +1076,7 @@ Imported buffers (`$buf`) and arrays (`$arr`) integrate seamlessly with the 256-
   3. Linear memory safety bounds and borrow-check lifetime capability tokens.
 - Cross-module buffer transfers preserve memory safety invariants: borrow-checker tokens guarantee zero double-free, zero use-after-free, and race-free concurrent reading across module boundaries.
 
-## 2. Distributed & Heterogeneous Node Export
+## 9.2 Distributed & Heterogeneous Node Export
 For distributed cluster nodes and microservices, modules export remote procedure and signal pipelines (`$pl`, `$sig`) over RDMA, DPDK, and QUIC transports:
 ```vetra
 at $env:$path::$installed <- "cluster-mesh" get "NodeChannel"
@@ -779,7 +1090,7 @@ All published symbols are serialized into deterministic binary symbol maps, ensu
 
 ---
 
-# 9. MULTI-SCALE ROUTINE, WORKER POOL & CHANNEL EXPORT TAXONOMY
+# 10. MULTI-SCALE ROUTINE, WORKER POOL & CHANNEL EXPORT TAXONOMY
 
 Within the 22-category `$export` specification, multi-scale concurrency primitives, pipelines, and `$tc` governors publish cleanly under canonical module keys without introducing fragmented export namespaces:
 
@@ -813,7 +1124,7 @@ $export: {
 
 ---
 
-# 10. `$default` PRELUDE FOR `$std::routines` & `$@` DECORATOR SYMBOL RESOLUTION
+# 11. `$default` PRELUDE FOR `$std::routines` & `$@` DECORATOR SYMBOL RESOLUTION
 
 The Standard Multi-Scale Routines, Pipelines & Traffic-Controller Library (`std.routines` / `$std::routines`, defined in [`std-routines-library.md`](../std/core/std-routines-library.md)) is embedded directly into Vetra's **`$default`** standard library scope:
 
@@ -837,8 +1148,30 @@ The Standard Multi-Scale Routines, Pipelines & Traffic-Controller Library (`std.
   at $env:$path::$default <- "std.profiler.complexity" get { "TimeAndSpaceComplexityEstimator", "estimate_complexity", "extrapolate_cost" }
   ```
 - Profiler `$@` decorators (`$@ Profile`, `$@ Bench`, `$@ LeakCheck`, `$@ EstimateComplexity`, `$@ GpuTrace`, `$@ EfficiencyAudit`) resolve automatically from `$default`.
-### Core Standard Library Coverage (`std-*-library.md` / `$std::*` / `$std:$file:*` / `$default` — 120 specs)
-- All 120 compiler-embedded standard library specifications live in `$default` (`std-advanced-math`, `std-advmath-calculus-limits`, `std-advmath-combinatorics-prob`, `std-advmath-diffeq`, `std-advmath-geometry-fields`, `std-advmath-roots-optimize`, `std-advmath-series-approx`, `std-algo`, `std-backend`, `std-backend-api`, `std-backend-desktop`, `std-backend-fullstack`, `std-backend-orm-auth`, `std-backend-workers`, `std-browser-scraping`, `std-bus`, `std-clib`, `std-collections`, `std-compress`, `std-concepts-and-traits`, `std-concurrency`, `std-control`, `std-crypto`, `std-crypto-dh-ecc`, `std-crypto-hash-kdf`, `std-crypto-math-rng`, `std-crypto-pq-protocols`, `std-crypto-symmetric`, `std-crypto-x509-pki`, `std-crypto-zk-mpc-fhe`, `std-daemon`, `std-dataframe`, `std-db`, `std-db-nosql`, `std-db-orm`, `std-db-sqlalchemy`, `std-decorators`, `std-devtools`, `std-devtools-cli`, `std-devtools-firmware`, `std-devtools-gui`, `std-devtools-sysdev`, `std-devtools-tui`, `std-devtools-webui`, `std-disp`, `std-dl`, `std-dl-data-amp-distributions`, `std-dl-distributed-compiler-deploy`, `std-dl-domains-vision-text-audio`, `std-dl-layers-functional`, `std-dl-optimizers-schedules`, `std-driver`, `std-encoding`, `std-engine`, `std-errors-and-exceptions`, `std-exceptions`, `std-file-archive-bundle`, `std-file-csv-tsv`, `std-file-excel`, `std-file-external-store-formats`, `std-file-json-jsonl`, `std-file-media-formats`, `std-file-parquet-arrow`, `std-file-pdf-docx`, `std-file-sqlite-hdf5-binary`, `std-file-text-markdown`, `std-file-xml-html`, `std-file-yaml-toml-ini`, `std-firmware`, `std-flowchart`, `std-fs`, `std-generics-and-templates`, `std-graph-tree`, `std-graphics`, `std-graphs-algorithms`, `std-hash`, `std-hooks`, `std-http-client`, `std-interrupts`, `std-io`, `std-iterators-and-algorithms`, `std-kernel`, `std-linalg-decompositions-solvers`, `std-linalg-polynomials`, `std-linalg-tensors`, `std-linalg-vectors-matrices`, `std-math`, `std-matrix-tensor`, `std-mem`, `std-memory-ops-and-casting`, `std-memory-resources`, `std-ml`, `std-ml-eval-pipelines-datasets`, `std-ml-linear-svm-neighbors`, `std-ml-preprocessing-features`, `std-ml-trees-ensembles`, `std-ml-unsupervised-manifold`, `std-net`, `std-net-automation`, `std-numerics`, `std-process`, `std-profiler`, `std-quantization-compression`, `std-regex`, `std-routines`, `std-science`, `std-science-electrical-powersystems`, `std-science-electrodynamics`, `std-science-mechanics-kinematics`, `std-science-optics`, `std-science-quantum`, `std-science-thermodynamics`, `std-serialization-and-marshal`, `std-signals`, `std-simd`, `std-ssl-tls`, `std-stl-containers`, `std-streams`, `std-strings-and-format`, `std-sync`, `std-time`, `std-transforms`, `std-trees-containers`, `std-utilities`), including the native [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md` with prelude operators `@`, `@*`, `@@`, `*@`, `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, and `$einsum` parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md)), `$std::dataframe` (`$std::pandas`), the 3-file **`std-graph-tree`** (`$std::graph` / `$std::tree` / `$std::graph::io` / `$std::tree::io`, plus aliases `$std::networkx` / `$std::igraph` / `$std::graphs`: `Graph`, `DiGraph`, `MultiGraph`, `MultiDiGraph`, `DAG`, `BipartiteGraph`, `HyperGraph`, `PropertyGraph`, `StaticCsrGraph`, `PackedMemoryGraph`, `DenseAdjMatrixGraph`, `BitPackedAdjGraph`, `.vgr`/Parquet/GraphML/GEXF/GML/DOT/Pajek/LEDA/DIMACS/MTX/Newick/NEXUS/PhyloXML/Merkle CBOR, `AVL`/`RB`/`Splay`/`Treap`/`B+`/`vEB`/`Wavelet`/`SuffixTree`/`FibonacciHeap`/`LinkCutTree`/`EulerTour`/`HLD`/`Centroid`/`PersistentSegmentTree`/`KD`/`Ball`/`VP`/`Quad`/`Octree`/`BVH`/`Merkle`/`Verkle`/`MPT`/`Rope`/`FingerTree`/`DisjointSetForest`, Dijkstra/A*/0-1/Yen/CH/ALT/Kruskal/Prim/Chu-Liu/Tarjan/SPQR/Stoer-Wagner/Gomory-Hu/Dinic/HLPP/Edmonds Blossom/Hungarian/PageRank/Brandes/Louvain/Leiden/Boyer-Myrvold Planarity/VF2/Bliss/Bron-Kerbosch/TSP/Hierholzer + graph generators), the 4-file `$std::db` (`pkg: std-db`: PEP 249 DB-API 2.0 `Psycopg2/3`/`asyncpg`/`PyMySQL`/`mysqlclient`/`mysql-connector-python`/`python-oracledb`/`pyodbc`, `SQLAlchemy` Core+ORM+`Alembic`, `Peewee`/`Tortoise`/`Pony`/`SQLObject` + expanded Django ORM in `std-backend-orm-auth`, and `PyMongo`/`MongoEngine`/`redis-py`/`cassandra-driver`/`neo4j` alongside `$std::sqlite`/`$std::shelve`/`$std::dbm`), the 6-file `$std::dl` (`pkg: std-dl` / `$std::tf` / `$std::keras` — backed by [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) and built strictly on Vetra's 9 parametric training containers `$param`/`$pbuf`/`$preg`/`$plist`/`$pdict`/`$pshard`/`$pslice`/`$parray`/`$ppl` [`$parampipeline`] without duplicating `$std::linalg` tensor ops, forcing non-parametric captures inside `$ppl` to `$static` so LLM/Transformer/MoE gradients never sever: `Module`/`Sequential`/`ParamPipelineContainer`/`GradientTape`/`KerasModel`/`GradientFlowAuditor`/`ReversibleResidualBlock`/`SyntheticGradientCritic`/`FeedbackAlignmentBridge`/`ForwardForwardTrainer`/`DlTrainingLifecycleStateMachine`, `layers`/`nn.functional`/`GroupedQueryAttention`/`MixtureOfExpertsLayer`/`losses`/`NNInit`/`NNUtils`, `optim`/`SAMOptimizer`/`SophiaG`/`AdaptiveGradClipper`/`lr_scheduler`/`swa_utils`/`callbacks`/`metrics`, `DataLoader`/`TfDataset`/`AutocastGuard`/`GradScaler`/`SelectiveCheckpointPlan`/37 `TorchDistribution`s/19 `Transform`s, `DDP`/`FSDP`/`DTensor`/`Schedule1F1B`/`ScheduleZBVZeroBubble`/`torch.compile`/`FxTracer`/`AoQuantization`/`TFLiteConverter`, `HybridMixtureOfExpertsLayer`/`HybridMoETransformerLM`/`HybridMlDlPipeline` [non-colliding `ml::*` / `dl::*` / `bridge::*` `$ppl` lanes], `VisionOps`/`AudioDlTransforms`/`DecoderOnlyLLM`/`MoETransformerLM`/`DlTrainer`), the 6-file `$std::ml` (`pkg: std-ml` / `$std::sklearn`) package (`base`/`utils`/`config`/`exceptions`/`MlEstimatorLifecycleStateMachine`, `preprocessing`/`impute`/`feature_extraction`/`feature_selection`, `linear_model`/`isotonic`/`svm`/`kernel_ridge`/`kernel_approximation`/`neighbors`/`naive_bayes`/`discriminant_analysis`/`gaussian_process`/`cross_decomposition`, `tree`/`ensemble`/`multiclass`/`multioutput`/`semi_supervised`/`dummy`/`neural_network`, `cluster`/`mixture`/`covariance`/`decomposition`/`manifold`/`random_projection`, `pipeline`/`compose`/`frozen`/`model_selection`/`metrics`/`calibration`/`inspection`/`datasets`), the `$std::control` (`pkg: std-control`) package (`TransferFunction`/`ZeroPoleGain`/`FRD`/`MasonGainEngine`/`LaplaceStateSpaceEngine`/`routh_hurwitz`/`bode`/`nyquist`/`rlocus`/`PidController`/`Pid2DofController`/`place_kn`/`lqr`/`lqi`/`LuenbergerObserver`/`ReducedOrderObserver`/`DisturbanceObserver`/`KalmanFilterSS`/`lqg_ltr`/`balred`/`hinfsyn`/`MPC`/`CLF-CBF-QP`/`N4SID`), the 7-file `$std::advmath` SciPy-parity package (`limits`/`integrate`/`diff`/`spatial`/`diff_eq`/`roots`/`optimize`/`odr`/`series`/`interpolate`/`special`/`stats`/`cluster`), the 5-file `$std::linalg` (`$std::numpy` / `$std::torch`) package (`NDArray`/`UFunc`/`RandomGenerator`/`TorchTensor`/`UntypedStorage`/`TensorDevice`/`AcceleratorStream`/`TensorAutograd`/`Matrix`/`TorchMatrixOps`/`SparseMat`/`TorchSparseTensorOps`/`CSGraph`/`Decompositions`/`TorchLinAlg`/`Tensor`/`NdImage`/`TorchTensorOps`/`NestedTensor`/`MaskedTensor`/`NamedTensor`/`Polynomial`), the 7-file `$std::science` package (Mechanics/EM/Thermo/EE-Power/Optics/Quantum), the 7-file `$std::devtools` package (WebUI/TUI/CLI/Firmware/SysDev/GUI), the 6-file `$std::backend` package (HTTP/Full-Stack RSC+AppRouter/FastAPI+OpenAPI+GraphQL+gRPC/Django ORM+Auth+Admin/Workers/Desktop IPC), the 8-file `$std::crypto` package (Math/CSPRNG/`Secrets`, SHA/BLAKE/`Hashlib`/`MAC`/`HOTP`/`TOTP`/KDF, `Fernet`/Cipher/Modes/AEAD/Padding/KeyWrap, DH/ECC/Edwards/BLS/BN254/MuSig2, RSA/DSA/ML-KEM/ML-DSA/FN-DSA/Noise/TLS 1.3, X.509/PKI/CRL/CSR/OCSP/PKCS#12/PKCS#7/Serialization, and ZK/MPC/FHE) paired with `$std::ssl` (`$std::openssl` / `$std::net::tls` / `$std::certifi` in `std-ssl-tls-library.md`), `$std::http` (`std-http-client-library.md`: `Requests`/`HTTPX`/`urllib3`/`curl_cffi`), `$std::browser` (`std-browser-scraping-library.md`: `Playwright`/`Selenium`/`Scrapy`/`Crawlee`), `$std::net` (`std-net-library.md`: `socket`/`socketserver`/`Twisted`/`Scapy`/TLS/QUIC/DPDK), `$std::net::automation` (`std-net-automation-library.md`: `Paramiko`/`Netmiko`/`NAPALM`/`Nornir`/`ncclient`/`Scrapli`/`TextFSM`/`IpNetwork`), `$std::errors`, `$std::flowchart`, `$std::graphics`, `$std::transforms`, `$std::signals`, `$std::memops`/`$std::cast`, `$std::generics`/`$std::templates`, the 11 C++-aligned standard library specifications (`$std::stl`, `$std::iter`/`$std::algorithms`, `$std::strings`/`$std::format`, `$std::streams`, `$std::numerics`, `$std::concurrency`, `$std::memory`, `$std::except`, `$std::util`, `$std::traits`/`$std::concepts`, and `$std::clib`), and the 11 Python-parity `$std:$file:*` format-handling libraries (`std.file.csv` [`csv`/`DictReader`/`Sniffer`], `std.file.json` [`json`/`ijson`/`jsonlines`/`json5`/`jsonschema`], `std.file.excel` [`openpyxl`/`xlsxwriter`/`xlrd`], `std.file.textdoc` [`difflib`/`fileinput`/`linecache`/`markdown`], `std.file.config` [`PyYAML`/`ruamel.yaml`/`tomllib`/`tomlkit`/`configparser`/`dotenv`], `std.file.markup` [`ElementTree`/`defusedxml`/`lxml`/`HTMLParser`/`BeautifulSoup4`/`Selectolax`/`Trafilatura`/`plistlib`], `std.file.columnar` [`pyarrow`/`parquet`/`feather`/`orc`/`dataset`], `std.file.office` [`pypdf`/`pdfplumber`/`python-docx`/`python-pptx`], `std.file.archive` [`zipfile`/`tarfile`/`shutil`], `std.file.binaryfmt` [`sqlite3`/`dbm`/`shelve`/`struct`/`pickle`/`RestrictedUnpickler`/`h5py`/`safetensors`/`.npy`], `std.file.media` [`Pillow`/`wave`/`mutagen`/MP4]) alongside `$std::compress` (`zlib`/`gzip`/`bz2`/`lzma`/`zstd`), `$std::encoding` (`base64`/`binascii`/`quopri`/`codecs`/`cbor`), `$std::fs` (`pathlib`/`glob`/`shutil`/`tempfile`/`FileLock`), and `$std::io` (`IOBase`/`BytesIO`/`StringIO`/`mmap`/`DefaultSelector`):
+### Core Standard Library Coverage (`std-*-library.md` / `$std::*` / `$std:$file:*` / `$default` — 129 specs in 13 folders)
+
+All compiler-embedded standard library specifications live under `docs/std/<group>/` and are ingested from `$default`. The table lists, per group, every spec (file stem without `-library.md`) and the public module names and aliases the specs register. The long per-package API inventories formerly repeated here are owned by the individual specs; only the module/alias names relevant to import resolution are kept.
+
+| Group (`docs/std/...`) | Specs | Module names / aliases resolved from `$default` |
+| :--- | :--- | :--- |
+| `core` (32) | `std-algo`, `std-clib`, `std-collections-abc`, `std-collections`, `std-compress`, `std-concepts-and-traits`, `std-concurrency`, `std-decorators`, `std-encoding`, `std-errors-and-exceptions`, `std-exceptions`, `std-fs`, `std-functional-dataclasses`, `std-future-typing-annotations`, `std-generics-and-templates`, `std-hash`, `std-hooks`, `std-io`, `std-iterators-and-algorithms`, `std-mem`, `std-memory-ops-and-casting`, `std-memory-resources`, `std-profiler`, `std-regex`, `std-routines`, `std-serialization-and-marshal`, `std-stl-containers`, `std-streams`, `std-strings-and-format`, `std-sync`, `std-time`, `std-utilities` | `$std::algorithms` / `$std::iter`, `$std::clib`, `$std::collections` (+ `::abc`), `$std::compress` (`zlib`/`gzip`/`bz2`/`lzma`/`zstd`), `$std::concepts` / `$std::traits`, `$std::concurrency`, `$std::decorators`, `$std::encoding` (`base64`/`binascii`/`codecs`/`cbor`), `$std::errors`, `$std::except`, `$std::fs` (`pathlib`/`glob`/`shutil`/`tempfile`/`FileLock`), `$std::dataclasses` / `$std::functools` / `$std::itertools` / `$std::contextlib` / `$std::abc` / `$std::copy` / `$std::weakref` / `$std::inspect` / `$std::enum`, `$std::future` / `$std::typing` / `$std::annotations` / `$std::types`, `$std::generics` / `$std::templates`, `$std::hash`, `$std::hooks`, `$std::io` (`IOBase`/`BytesIO`/`StringIO`/`mmap`/`DefaultSelector`), `$std::mem`, `$std::memops` / `$std::cast`, `$std::memory` (`pmr`), `$std::profiler`, `$std::regex`, `$std::routines`, `$std::serialization` / `marshal`, `$std::stl`, `$std::streams`, `$std::strings` / `$std::format`, `$std::sync`, `$std::time`, `$std::util` |
+| `math` (17) | `std-advanced-math`, `std-advmath-calculus-limits`, `std-advmath-combinatorics-prob`, `std-advmath-diffeq`, `std-advmath-geometry-fields`, `std-advmath-roots-optimize`, `std-advmath-series-approx`, `std-control`, `std-linalg-decompositions-solvers`, `std-linalg-polynomials`, `std-linalg-tensors`, `std-linalg-vectors-matrices`, `std-math`, `std-matrix-tensor`, `std-numerics`, `std-signals`, `std-transforms` | `$std::math`, `$std::numerics`, `$std::advmath` (SciPy parity: `limits`/`integrate`/`diff`/`spatial`/`diff_eq`/`roots`/`optimize`/`odr`/`series`/`interpolate`/`special`/`stats`/`cluster`), `$std::linalg` (aliases `$std::numpy` / `$std::torch`), `$std::tensor`, `$std::control`, `$std::signals`, `$std::transforms` |
+| `ml-dl` (15) | `std-dataloader-and-tensordata`, `std-dl-data-amp-distributions`, `std-dl-distributed-compiler-deploy`, `std-dl-domains-vision-text-audio`, `std-dl-layers-functional`, `std-dl`, `std-dl-optimizers-schedules`, `std-ml-eval-pipelines-datasets`, `std-ml`, `std-ml-linear-svm-neighbors`, `std-ml-preprocessing-features`, `std-ml-trees-ensembles`, `std-ml-unsupervised-manifold`, `std-model-format-and-serialization`, `std-quantization-compression` | `$std::dl` (aliases `$std::tf`, `$std::keras`; built on the 9 parametric containers and `$ppl`), `$std::ml` (alias `$std::sklearn`), `$std::data`, `$std::model` (`save_vts`, `load_vtm`, ...), quantization |
+| `db` (5) | `std-dataframe`, `std-db`, `std-db-nosql`, `std-db-orm`, `std-db-sqlalchemy` | `$std::dataframe` (alias `$std::pandas`), `$std::db` (DB-API 2.0 drivers), `$std::sqlalchemy`, `$std::orm`, `$std::nosql`, `$std::sqlite` / `$std::shelve` / `$std::dbm` |
+| `file` (12) | `std-file-archive-bundle`, `std-file-csv-tsv`, `std-file-excel`, `std-file-external-store-formats`, `std-file-json-jsonl`, `std-file-media-formats`, `std-file-parquet-arrow`, `std-file-pdf-docx`, `std-file-sqlite-hdf5-binary`, `std-file-text-markdown`, `std-file-xml-html`, `std-file-yaml-toml-ini` | `$std:$file:csv`, `json`, `excel`, `textdoc`, `config`, `markup`, `columnar`, `office`, `archive`, `binaryfmt`, `media`, `stores` |
+| `crypto` (9) | `std-crypto`, `std-crypto-dh-ecc`, `std-crypto-hash-kdf`, `std-crypto-math-rng`, `std-crypto-pq-protocols`, `std-crypto-symmetric`, `std-crypto-x509-pki`, `std-crypto-zk-mpc-fhe`, `std-ssl-tls` | `$std::crypto` (+ `::x509`), `$std::ssl` (aliases `$std::openssl`, `$std::net::tls`, `$std::certifi`) |
+| `net` (4) | `std-browser-scraping`, `std-http-client`, `std-net-automation`, `std-net` | `$std::net`, `$std::net::automation`, `$std::http` (`Requests`/`HTTPX`/`urllib3`), `$std::browser` (`Playwright`/`Selenium`/`Scrapy`) |
+| `graphs` (3) | `std-graph-tree`, `std-graphs-algorithms`, `std-trees-containers` | `$std::graph` (aliases `$std::networkx` / `$std::igraph` / `$std::graphs`, `::io`, `::gen`), `$std::tree` |
+| `graphics-flow` (3) | `std-disp`, `std-flowchart`, `std-graphics` | `$std::disp`, `$std::flowchart`, `$std::graphics` |
+| `science` (7) | `std-science` and six domain specs (`mechanics-kinematics`, `electrodynamics`, `thermodynamics`, `electrical-powersystems`, `optics`, `quantum`) | `$std::science` |
+| `systems` (9) | `std-bus`, `std-daemon`, `std-driver`, `std-engine`, `std-firmware`, `std-interrupts`, `std-kernel`, `std-process`, `std-simd` | `$std::bus`, `$std::daemon`, `$std::driver`, `$std::engine`, `$std::firmware`, `$std::interrupts`, `$std::kernel`, `$std::process`, `$std::simd` |
+| `backend` (6) | `std-backend`, `std-backend-api`, `std-backend-desktop`, `std-backend-fullstack`, `std-backend-orm-auth`, `std-backend-workers` | `$std::backend` |
+| `devtools` (7) | `std-devtools`, `std-devtools-cli`, `std-devtools-firmware`, `std-devtools-gui`, `std-devtools-sysdev`, `std-devtools-tui`, `std-devtools-webui` | `$std::devtools` |
+
+The native [Tensor Engine](../engines/tensor-engine.md) contributes the prelude operators `@`, `@*`, `@@`, `*@`, `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, `$einsum` (equations parsed through the [Regex Parser Engine](../engines/regex-parser-engine.md)) without an explicit import. The 16 non-standard `lib-*` specs (`docs/non-std/net`, `sys`, `virt`) are **not** in `$default`; see the next subsection.
+
+Representative ingestion statements (one per area; every spec above is addressable the same way):
+
   ```vetra
   at $env:$path::$default <- "std.generics" get .
   at $env:$path::$default <- "std.generics.variadics" get { "IndexSequence", "MakeIndexSequence", "apply_tuple" }
@@ -923,7 +1256,7 @@ $pl: ($name <- "module_dag_loader_pipeline"; $threading <- SISE; $pipelining <- 
 
 ---
 
-# 10. LINEAR ALGEBRA, TENSOR & POLYNOMIAL PRELUDE AUTO-IMPORTS & EXPORTS
+# 12. LINEAR ALGEBRA, TENSOR & POLYNOMIAL PRELUDE AUTO-IMPORTS & EXPORTS
 
 The native mathematical containers and algebraic operators ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) are registered directly in the language prelude and automatically available across all modules:
 
@@ -960,9 +1293,9 @@ $export: [
 
 ---
 
-# 11. SUPPLEMENTAL REFERENCE: FFI BOUNDARIES, CROSS-LANGUAGE COMPARISON & EDGE CASES
+# 13. FFI BOUNDARIES, CROSS-LANGUAGE COMPARISON & EDGE CASES
 
-## 1. Cross-Language Module Import/Export Comparison
+## 13.1 Cross-Language Module Import/Export Comparison
 
 | Feature | Vetra | C | C++ (C++20) | Python | Rust | Java (JPMS) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1012,11 +1345,19 @@ $fn: "log_c_length"(msg: &CStr) -> uint64 {
 }
 ```
 
-## 2. Edge Cases & Resolution Guarantees
+## 13.2 Edge Cases & Resolution Guarantees
 1. **Circular Imports**: Inter-module circular `$import` graphs are rejected at compile time (unlike `__par_dep__`, which only resolves forward declarations *within* a single module).
 2. **`$export:$all` Filtering**: `$export:$all` exports all top-level user symbols except `_single_underscore` private symbols, `__xxx` internal compiler prefixes, and `__xxx__` Phase-0 engine dunders (attempting to explicitly export `__xxx__` raises `ERR_MOD_501`).
 3. **`$lazy` Thread-Safety**: First invocation of a `$lazy` trampoline uses lock-free atomic once-initialization (`OnceLock` semantics) so concurrent `$routine`s never double-load or observe half-initialized module state.
 4. **ABI & Signature Mismatch on `$dynamic`**: Dynamic module loading verifies the embedded `vetra_obj` ABI layout hash before binding symbols, returning a structured `Result` error rather than UB on mismatch.
+
+5. **Diamond imports**: if `a` and `b` both import `c`, `c` is parsed, compiled and initialised exactly once; both see the same symbols and the same `$static` data (one instance per package version; two majors coexist as two instances).
+6. **Re-exported private dependency types**: if an exported `$fn` signature mentions a type from a dependency that is not itself re-exported, the compiler emits `ERR_PKG_029`-class "private dependency in public API" (modules document) unless the dependency is declared `public: true`.
+7. **Name collisions on glob import**: `get .` (unqualified) of two modules exporting the same name is an error at the *use site* (ambiguity), not at the import, so unused collisions are harmless; qualified namespace ingestion never collides.
+8. **Conditional imports and unused warnings**: an import inside an untaken `$if` is not analysed, so it produces neither `WARN_MOD_402` nor resolution errors; the module is not loaded.
+9. **Case sensitivity**: locators are compared byte-wise (case-sensitive, NFC-normalised); on case-insensitive filesystems two paths differing only in case are rejected as ambiguous (`ERR_MOD_001`).
+10. **Symlinks and path escapes**: a local import whose real path leaves the package root is rejected unless the target is a declared `$workspace` member or `$patch` path (prevents `../../etc/passwd`-style capture of arbitrary files).
+11. **Determinism**: the order in which `$export` symbols appear in binary symbol maps is lexicographic by mangled name, so exported-interface hashes are stable across builds.
 
 ### Additive `$export` Blocks per Module (`GAP-CONV-06` / `GAP-EXPORT-002`)
 
@@ -1044,7 +1385,27 @@ $export: {
 # Re-exporting `emit_metric` again here would raise ERR_MOD_501.
 ```
 
-## 3. Testing & Cross-Links
+### Migration Table: Import/Export Idioms -> Vetra
+| Source idiom | Language | Vetra |
+| :--- | :--- | :--- |
+| `#include <stdio.h>` | C | `$import: $std::clib::stdio;` (or `$std::io`) |
+| `#include "mylib.h"` + link `-lmylib` | C/C++ | `at $env:$path::$lang:$properties{ $lang: "c"; $run: "#include \"mylib.h\""; $translate: true } <- "mylib.h" get .` |
+| `import std;`, `export module m;` | C++20 | `$import: $std::...;`, `$export { ... }` |
+| `import java.util.List;` / `module-info.java: exports pkg;` | Java | `$import: $std::collections::{List};` / `$export` |
+| `import numpy as np` | Python | `$import: $std::linalg as np;` (alias `$std::numpy`) |
+| `from x import y as z` | Python | `$import: x::{y as z};` |
+| `__all__ = ["f", "g"]` | Python | `$export { $fn: { f, g }; }` |
+| `importlib.import_module(name)` | Python | `$import:$dynamic($path: name, $symbol: ...)` |
+| `use crate::a::{b, c};` | Rust | `$import: a::{b, c};` |
+| `pub use a::B;` | Rust | `$reexport: { B }` |
+| `pub(crate)` | Rust | `$pub(pkg)` |
+| `extern crate foo;` / `Cargo.toml [dependencies]` | Rust | `$installed` + `registrar.pkg.yml` |
+| `mod foo;` (file module) | Rust | `$module: foo;` + `src/foo.vtra` ([`modules-and-package-manager.md`](modules-and-package-manager.md)) |
+| `extern "C" { fn f(); }` | Rust/C++ | `$extern: "C" { $fn: "f"() -> ...; }` inside `$unsafe` use |
+| `dlopen` / `dlsym` | C | `$import:$dynamic(...)` |
+| `require`, `import()` | Node | `$lazy`, `$dynamic` |
+
+## 13.3 Testing & Cross-Links
 - **Testing**: Test `ERR_MOD_501` on `__xxx__` export, `$export:$all` exclusion of `_private`, cyclic import rejection, and `$lazy` concurrent first-call initialization.
 - **Cross-Links**:
   - Package manager & `registrar.pkg.yml`: [`modules-and-package-manager.md`](modules-and-package-manager.md)

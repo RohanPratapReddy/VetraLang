@@ -1,8 +1,38 @@
-# NAMESPACE
+# 0. READER'S GUIDE & TABLE OF CONTENTS
+
+- **Scope**: this document defines the declaration/instantiation/modification surface of namespaces, `$struct`, `$fn`, `$cls`, `$enum`, `$const`, `$var`, the declarative container forms (`$list`, `$tuple`, `$dict`, `$set`, `$arr`, `$buf`, `$reg`, `$queue`, `$ht`, `$ll`, `$tree`), state machines, pipelines, routines, decorators, closures and lifetimes. Rule of thumb: `$` creates, `@` modifies.
+- **Template spelling vs. typed spelling**: Sections 1-24 keep the original *declaration templates* (`{Name}` placeholders, untyped `out = ...`). The typed, fully specified forms are the ones in Sections 2.4-2.5, 3.4-3.6, 4.4, 5.4, 25-30 and the collections document ([`collections-and-data-structures.md`](collections-and-data-structures.md): `$own $list[int32] xs = $list:new();`, `$hash_table[K, V]`, `$queue[T]`). Both spellings denote the same types; the declarative container forms of Sections 8-18 are sugar over them (`$list: $name <- "items" <- [...]` is a named, module-scoped `$list[any]`; `$ht` = `$hash_table`, `$ll` = `$linked_list`, `$arr` = `Arr[T:N]`).
+- **Receivers**: methods use the dominant `&self` / `&mut self` notation.
+
+> **PENDING CONVENTION (R2-A5-02)**: receiver mutability notation is not defined by the conventions; the dominant existing usage is retained.
+- **Execution model**: every function-level construct is classified `COMPUTE`, `ASYNC` or `SYNC-GATE` in Section 3.5; nothing outside the minimal gates (top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence) is synchronous-blocking.
+
+| # | Section | # | Section |
+| :-: | :--- | :-: | :--- |
+| 1 | Namespace | 17 | Linked lists |
+| 2 | Struct (2.4 layout/ABI, 2.5 derives & methods) | 18 | Trees |
+| 3 | Functions (3.4 parameters, 3.5 exec classes, 3.6 calling convention) | 19 | State machines |
+| 4 | Classes (4.4 visibility matrix & lifecycle) | 20 | Pipelines |
+| 5 | Enums (5.4 representation) | 21 | Conditional logic containers |
+| 6 | Constants | 22 | Logic containers |
+| 7 | Variables | 23 | Signal-processing pipelines |
+| 8 | Lists | 24 | Main execution block |
+| 9 | Tuples | 25 | Multi-scale routines, channels, worker pools |
+| 10 | Dictionaries | 26 | `$@` decorators |
+| 11 | Sets | 27 | Canonical `$state_*` invariant |
+| 12 | Arrays | 28 | Tensor functions |
+| 13 | Buffers | 29 | Math-container generics |
+| 14 | Registers | 30 | Closures, capture modes, lifetimes |
+| 15 | Queues | 31 | Cross-language comparison, migration, edge cases, testing |
+| 16 | Hash tables | | |
+
+---
+
+# 1. NAMESPACE
 
 - **NOTE**: Semicolons (`;`) at line endings are optional (`EOL` segments balanced statements across compiler/interpreter/debugger), though explicit `;` remains Vetra's best practice ([constants,notations-and-operators.md](constants,notations-and-operators.md)). Furthermore, with Phase-0 **`__par_dep__ <- "on"`** (2 pseudo-parallel-concurrent $\Delta$-offset workers), `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers may appear in **any top-to-bottom source order** without forward-declaration failures—though placing **independent declarations at the top and dependent declarations at the bottom remains strongly recommended as Best Practice** ([compilation-engine.md](../engines/compilation-engine.md)).
 
-## 1. Defining a namespace
+## 1.1 Defining a namespace
 
 - **NOTE**: Namespace will always be defined at the top the code just after the imports.
 - It can be defined as a standalone resource struct or bound explicitly to a resource configuration:
@@ -30,7 +60,7 @@ $namespace: $name <- "test_env"{
 
 - **NOTE**: that these `pu`, `mem`, `store` are unique dtypes so they need `$` before them to define them and this struct is exception to define namespaces only and they cannot be used anywhere else or else language will throw error.
 
-## 2. Namespace propagation and toggling
+## 1.2 Namespace propagation and toggling
 
 - **NOTE**: Namespaces will always propagate when imported and needs to be toggled off by:
 
@@ -42,7 +72,7 @@ $namespace: $name <- "test_env"{
 @namespace: "{New_Namespace_Name}"    # for overload the namespace
 ```
 
-## 3. Defining elements within a namespace
+## 1.3 Defining elements within a namespace
 
 - **NOTE**: The top-level namespace defined at the header of the file applies implicitly to all definitions within that file.
 - Alternatively, individual elements can be explicitly scoped to a specific namespace upon creation by prefixing with `@namespace`:
@@ -70,7 +100,7 @@ $cls:$name <- "{Class_Name}"{
 }
 ```
 
-## 4. Cross-namespace access and calling
+## 1.4 Cross-namespace access and calling
 
 - **NOTE**: Elements defined under a different namespace can be accessed or called using the scope resolution operator `::`:
 
@@ -88,11 +118,11 @@ obj = $obj:new::"{object_name}" <- $cls:$name::"{Namespace_Name}::{Class_Name}"(
 obj = "{Namespace_Name}"::"{Class_Name}"(*args, **kwargs)
 ```
 
-# STRUCT
+# 2. STRUCT
 
 - **NOTE**: use `$` only when building struct for first time and `@` for modifying that struct.
 
-## 1. Building a struct for first time
+## 2.1 Building a struct for first time
 
 ```vetra
 # Standard data struct
@@ -113,7 +143,7 @@ $struct: $name <- "{Resource_Struct_Name}"{
 
 - **NOTE**: the dtypes: `pu`, `mem`, `store` are resource types and are forbidden to use anywhere other than to define in namespaces and resource structs.
 
-## 2. Modifying a struct
+## 2.2 Modifying a struct
 
 ### a. Adding
 
@@ -172,7 +202,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Instantiating a struct
+## 2.3 Instantiating a struct
 
 ### a. Creating a struct instance
 
@@ -182,7 +212,7 @@ out = $struct: "{Struct_Name}"(x1 <- 1, x2 <- 3.456, x3 <- 'avc') # instantiatin
 out = $struct: "{Struct_Name}" # instantiating without values
 
 # Instantiating overloaded versions
-out_v1 = $struct: "{Struct_Name}."0.0.1"(1, 3.456)
+out_v1 = $struct: "{Struct_Name}.0.0.1"(1, 3.456)
 ```
 
 ### b. Updating a struct instance
@@ -221,12 +251,90 @@ field_types = out.$dtypes;
 {*kvs} = out;      # unpack into dictionary/key-value pairs
 ```
 
-# FUNCTIONS
+## 2.4 Memory layout, alignment & ABI of structs
+
+- **Default layout (no `@repr`)**: fields keep declaration order for *source semantics* (positional construction, `$keys`, `$dtypes`, unpacking), but the compiler MAY reorder them in memory (descending alignment) to minimise padding. The layout is **not** a stable ABI; `size_of[S]()`, `align_of[S]()` and `offset_of(S, field)` are queryable at `$comptime`.
+- **`@repr(C)`**: declaration order, C struct padding rules of the active ABI (System V x86-64, Win64, AAPCS64); required for any struct that crosses an `$extern: "C"` boundary, is memory-mapped, or is part of an on-disk/on-wire format.
+- **`@repr(packed)`**: alignment capped at 1; taking `&field` of a misaligned field is rejected (`E2000`-range `MisalignedReference`); read/write by value is allowed and compiled as unaligned loads/stores (native on x86-64; `ldur`/`stur` on AArch64).
+- **`@align(N)` on a struct**: raises alignment to `N` (power of two, `N <= 4096`); used for cache-line isolation (`@align(64)`; `@align(128)` on Apple Silicon) and page-aligned descriptors.
+- **Scalar sizes**: `int8/uint8/char/bool` `1 B`; `int16/uint16/float16` `2 B`; `int32/uint32/float32` `4 B`; `int64/uint64/float64/$tny-ptr` `8 B`; pointers/references `8 B` in `compact_64` addressing (`16 B` `medium_128`, `32 B` `extended_256` under the corresponding `__vmem_addrs__` mode, see the dunder doc); `cmplx-float32` `8 B`; `cmplx-float64` `16 B`; `int128`/`float128` `16 B` (align 16); sub-byte `int4/uint4/float4` occupy one byte as a scalar or field and 4 bits inside `Arr[...]`/`@repr(packed)` bit-packed arrays (two elements per byte, low nibble first); wide `int256 .. int8k`, `uint16k`, `float16k` are `N/8` bytes, aligned to `min(N/8, 64)`.
+- **Zero-sized structs (ZST)**: `$struct: $state_empty {}` has size `0`, align `1`; arrays of ZSTs occupy no storage; `&zst` is a non-null dangling aligned address.
+- **Niche optimisation**: `Option[&T]`, `Option[$own T]` (non-null), `Option[bool]`, `Option[enum]` use an invalid bit-pattern of the payload as `None`; `size_of[Option[&T]]() == size_of[&T]()`.
+- **Field placement and `$vmem`**: a struct instance lives wherever its owner lives (stack, `$vmem` tier, `$rodata`); fields never carry their own tier. Large structs (`> 4 KiB`) are `$vmem` allocated by `$own`; small ones are passed in registers (Section 3.6).
+- **Platform notes (foreign ABIs)**: x86-64 System V classifies a struct `<= 16 B` per eightbyte (INTEGER/SSE) and passes it in registers; larger goes to memory (hidden pointer for returns). Win64 passes aggregates of size 1/2/4/8 in a register and everything else by hidden reference. AAPCS64 passes composites `<= 16 B` in `x0..x7` and homogeneous floating-point aggregates (HFA, up to 4 members) in `v0..v7`; larger composites by reference. These rules apply to `$extern: "C"` calls.
+
+```vetra
+@repr(C)
+$struct: PacketHeader {
+    uint8  version;
+    uint8  flags;
+    uint16 length;
+    uint32 sequence;
+    uint64 timestamp_ns;
+}
+
+@repr(packed)
+$struct: WireTag {
+    uint8  kind;
+    uint32 value;          # misaligned (offset 1): by-value access only
+}
+
+@align(64)
+$struct: WorkerCounter {
+    uint64 handled;
+    uint64 dropped;
+}
+
+$test: "struct_layout_matches_abi" {
+    assert_eq(size_of[PacketHeader](), 16u64);
+    assert_eq(align_of[PacketHeader](), 8u64);
+    assert_eq(offset_of(PacketHeader, sequence), 4u64);
+    assert_eq(size_of[WireTag](), 5u64);
+    assert_eq(align_of[WireTag](), 1u64);
+    assert_eq(size_of[WorkerCounter](), 64u64);
+    assert_eq(size_of[Option[&PacketHeader]](), size_of[&PacketHeader]());
+}
+```
+
+## 2.5 Struct traits, derives & inherent methods
+
+- `$@derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default, Debug)` synthesises field-wise implementations in declaration order at `$comptime` (rules and float-field restrictions: [`collections-and-data-structures.md`](collections-and-data-structures.md) Section 10). `Copy` requires every field `Copy` and forbids `$drop`.
+- Inherent methods are declared in `$impl: StructName { ... }` blocks; trait implementations in `$impl: Trait for StructName { ... }` (orphan rule: the trait or the type must be local to the package). Receivers use the dominant `&self` / `&mut self` form (gap `R2-A5-02`).
+- Defaults: field defaults (`int32 state_id <- 0;`) are used by the no-argument instantiation and by `Default::default()`; named instantiation may omit defaulted fields.
+- Modification: `out.chg({x1: 2})` mutates in place; to build a modified copy use `out.clone()` then mutate the clone.
+
+```vetra
+$@derive(Clone, PartialEq, Debug, Default)
+$struct: Endpoint {
+    str    host <- "127.0.0.1";
+    uint16 port <- 8080;
+    bool   tls  <- false;
+}
+
+$impl: Endpoint {
+    $fn: "authority"(&self) -> str {
+        $ret self.host + ":" + self.port.to_str();
+    }
+    $fn: "with_tls"(&self) -> Endpoint {
+        $var: Endpoint e <- self.clone();
+        e.tls <- true;
+        $ret e;
+    }
+}
+
+$test: "endpoint_defaults_and_authority" {
+    $var: Endpoint e <- Endpoint::default();
+    assert_eq(e.authority(), "127.0.0.1:8080");
+    assert(e.with_tls().tls);
+}
+```
+
+# 3. FUNCTIONS
 
 - **NOTE**: use `$` only when building function for first time and `@` for modifying that function.
 - **NOTE**: Engine-only Phase-0 dunder variables (`__xxx__`) are strictly forbidden inside `$fn` and routines with zero exceptions (`E0801`); see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 
-## 1. Building a function for first time
+## 3.1 Building a function for first time
 
 ```vetra
 # Standard function
@@ -280,7 +388,7 @@ $routine:"worker"() {
 ### Docstrings on functions
 A triple-quoted literal that is the first statement of the function body is its docstring (`$doc`); see [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 9.2. The same rule applies to `$mtd`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac` and modules.
 
-## 2. Modifying a function
+## 3.2 Modifying a function
 
 ### a. bare modification directly
 
@@ -324,7 +432,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Calling a Function
+## 3.3 Calling a Function
 
 ```vetra
 # Standard call
@@ -332,19 +440,91 @@ out = $fn:"{Function_Name}"(*args, **kwargs) # when there are multiple modules w
 out = "{Function_Name}"(*args, **kwargs)
 
 # Calling an overloaded version
-out = "{Function_Name}."0.0.1"(*args, **kwargs)
+out = "{Function_Name}.0.0.1"(*args, **kwargs)
 
 # Calling with references
 out = func(&(*args, **kwargs))
 ```
 
-# CLASSES
+## 3.4 Parameters: types, defaults, named arguments & variadics
+
+| Form | Syntax | Rules |
+| :--- | :--- | :--- |
+| Typed parameter | `uint32 limit`, `&str s`, `&mut $list[T] xs` | type first, then name; borrowed forms follow the borrow rules |
+| Default value | `string sep <- " "` | evaluated **at each call** (never shared mutable state, unlike Python's definition-time defaults); a defaulted parameter may not precede a required one |
+| Named argument at call | `f(limit <- 10, sep <- ",")` | the `<-` form already used for struct instantiation and `$queue:new(capacity <- 4096)`; positional arguments first; each name once (`E1000`-range `DuplicateNamedArg`) |
+| Positional variadic | `...any args` or typed `...uint32 xs` | collected into a slice `&[T]`; the placeholder form `*args` used in the declaration templates of this file is equivalent |
+| Keyword variadic | `**kwargs` | collected into `$dict[str, any]`; use only for forwarding wrappers; typed APIs should prefer a config `$struct` |
+| Unpack at call | `f(*list, **map)` | positional / keyword expansion |
+| Reference pass | `func(&(*args, **kwargs))` | passes the unpacked pack by reference |
+| Receiver | `&self`, `&mut self` (methods) | gap `R2-A5-02` |
+| Lifetimes | `<'a>` + `&'a T` | Section 30.2 |
+
+- **Overloading**: Vetra has no C++-style arity/type overloading of same-named functions. `$overload <- "x.y.z"` creates a *versioned* alternative selected by `"name.x.y.z"(...)` (Sections 3.2/3.3); ad-hoc polymorphism uses generics, traits, or default/variadic parameters.
+- **Evaluation order**: arguments are evaluated left to right; named arguments in written order, then bound by name.
+- **Return forms**: single value, tuple (`$ret (a, b);` destructured by `(x, y) = f();`), `Result[T, E]`, `Option[T]`, `$iter[T]` (generators), `$handle[T]` (async), `!` (never; with `@noreturn`).
+
+```vetra
+$fn:"connect"(str host, uint16 port <- 443, uint32 timeout_ms <- 5000, ...str alpn) -> Result[Conn, NetError] {
+    $ret Conn::open(host, port, timeout_ms, alpn);
+}
+
+$var: Result[Conn, NetError] c1 <- connect("example.org");
+$var: Result[Conn, NetError] c2 <- connect("example.org", timeout_ms <- 250, "h2", "http/1.1");
+```
+
+## 3.5 Execution classes of function-level constructs
+
+| Construct | Exec class | Behaviour |
+| :--- | :-: | :--- |
+| `$fn` (plain) | COMPUTE | runs on the calling routine; never parks it |
+| `$async $fn` | ASYNC | returns `$handle[T]` immediately; `await h` parks only the awaiting routine; completion via `$intr`/`$intr_cycle`; `ack h` acknowledges completion |
+| `$routine`/`$micro_routine`/`$nano_routine`/`$pico_routine` | ASYNC (spawn) / COMPUTE (inline call) | spawned with `~>`/`$spawn` returns a handle; a direct call runs inline |
+| generator `$fn` with `$yld` | COMPUTE per pull | each pull runs to the next `$yld`; no scheduling involved |
+| `$yield` | scheduler hand-off | returns the routine to the runqueue; never a `SYNC-GATE` |
+| `start`/`pause`/`restart`/`hlt` (state machines, pipelines) | ASYNC | enqueue a lifecycle command; state change observed via `$intr`; `hlt` is a cooperative stop at the next stage boundary |
+| `clock x` / `trigger x` | COMPUTE | advances one clock edge of one buffer/register/`$stmac` on the caller |
+| `intr(v)` | ASYNC | raises a software interrupt: only the top half (ISR ack, atomic `__pipeline__` slot commit, `< 50 ns`) is synchronous (`SYNC-GATE`); the handler body is a bottom half |
+| `valloc`/`vdealloc` | SYNC-GATE (page-table commit only) | the mapping commit is the TLB/page-table gate; zero-fill/population is lazy and asynchronous |
+| `alloc`/`dealloc`/`calloc` | COMPUTE | slab allocator on the caller |
+| `dfrag`, `gc` | ASYNC | request background defragmentation/collection (`__vmem_dfrag__` policy); awaiting returns a handle |
+| `sfence` / `clwb` / `stream_store` | hardware ordering instruction | `sfence` is an ISA fence, not a scheduling event; a *durability* fence on `$tier5_storage` is the separate strict-durability `SYNC-GATE` |
+
+```vetra
+$async $fn:"fetch_and_store"(str url) -> Result[uint64, IoError] {
+    $var: $handle[Bytes] body <- http_get(url);        # ASYNC
+    $var: Bytes data <- await body?;
+    $var: $handle[uint64] n <- storage.write_async("cache/" + url, data);
+    $ret await n;
+}
+```
+
+## 3.6 Calling convention (reference design) & inlining
+
+> **PENDING CONVENTION (R2-A5-07)**: the Vetra-internal calling convention is not yet fixed by the owner; the last column is the reference design the bootstrap docs should confirm. The foreign (`$extern`) conventions are the platform ABIs and are normative.
+
+| Aspect | x86-64 System V | x86-64 Win64 | AArch64 AAPCS64 | Vetra internal (reference) |
+| :--- | :--- | :--- | :--- | :--- |
+| Integer/pointer args | `rdi rsi rdx rcx r8 r9`, then stack | `rcx rdx r8 r9`, then stack | `x0..x7`, then stack | platform integer arg registers of the target |
+| FP/SIMD args | `xmm0..xmm7` | `xmm0..xmm3` (position shared with ints) | `v0..v7` | same as platform |
+| Return | `rax:rdx`, `xmm0:xmm1`, hidden ptr in `rdi` for MEMORY | `rax`, `xmm0`, hidden ptr in `rcx` | `x0..x1`, `v0..v3` (HFA), hidden ptr in `x8` | same; `$ret (a, b)` returned as a 2-register aggregate when `<= 16 B`, else hidden pointer |
+| Callee-saved | `rbx rbp r12..r15` | `rbx rbp rdi rsi r12..r15 xmm6..xmm15` | `x19..x28`, `d8..d15` | platform set, plus a **pinned routine-context register** (`r15` on x86-64, `x28` on AArch64) holding the active `$tc` worker/routine control block |
+| Stack alignment | 16 B at call | 16 B + 32 B shadow space | 16 B | 16 B; `$routine` frames are segmented (2-8 KB initial `$vmem` stack, grown by a stack-check prologue) |
+| Red zone | 128 B below `rsp` | none | none | not used (async preemption safety) |
+| Unwinding metadata | `.eh_frame` (DWARF CFI) | `.pdata`/`.xdata` | `.eh_frame` | two-phase unwinding tables (error document Section 4) |
+
+- **Inlining**: `@inline`, `@inline(always)`, `@inline(never)`, `@cold` hints (directives doc); `__comp_opt__ { $inline_budget }` sets the module-wide budget. `$nano_routine` bodies marked `@tc_priority(p0)` are inlined into their dispatcher.
+- **Recursion and TCO**: self tail calls are lowered to jumps in `-O2`+ when no `$drop` is pending in the frame. A guaranteed mutual-tail-call attribute is **not** provided: stack depth must be bounded by design (`$routine` stacks grow; `$micro_routine` frames are fixed at `$frame_limit` and unbounded recursion there is rejected, `E3000`-range).
+- **Function pointers**: `$fn(Args...) -> R` is a value type; non-capturing closures coerce to it; pointer identity is unspecified (inlining/merging).
+- **Variadic C calls**: `$extern: "C"` variadic functions use the platform variadic ABI (`al` = number of vector registers on System V x86-64; Apple arm64 passes variadic arguments on the stack).
+
+# 4. CLASSES
 
 - **NOTE**: use `$` only when building class for first time and `@` for modifying that class.
 - **NOTE**: we call `method` (or `mtd`) here instead of `function`, and `attr` here instead of `variable`.
 - **NOTE**: **A class can be composed by a collection of structs + functions**. Structs provide structured data records, memory layouts, and state representations, while functions provide algorithms, routines, and behavioral execution logic.
 
-## 1. Building a class for first time
+## 4.1 Building a class for first time
 
 - **NOTE**: All the methods and attributes defined by names starting with `_` will be ignored by `$all` and needs to explicitly added if required and the ones starting with `$_` will be completely ignored and is completely forbidden to be inherited and will throw an error if trying to include it as well.
 - **NOTE**: All the methods and attributes defined by names ending with `_` will be ignored while trying to copy an already instantiated class object and needs to be passed explicitly if required and the ones ending with `_$` will be completely ignored and is completely forbidden to be used by class object and also in copy of instantiated class object as they are internal class methods and attributes and will throw an error if trying to call as well.
@@ -461,7 +641,7 @@ $cls: $name <- "NetworkPacket"{
 }
 ```
 
-## 2. Updating the class
+## 4.2 Updating the class
 
 ### a. simple update
 
@@ -508,7 +688,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Instantiating
+## 4.3 Instantiating
 
 ### a. the class object
 
@@ -519,7 +699,7 @@ new_obj = "{Class_Name}"(*args, **kwargs)                                 # or
 new_obj = $cls:{Class_Name}(*args, **kwargs)
 
 # Calling an overloaded version
-new_obj_v1 = "{Class_Name}."0.0.1"(*args, **kwargs)
+new_obj_v1 = "{Class_Name}.0.0.1"(*args, **kwargs)
 ```
 
 ### b. copying or assigning the class
@@ -557,11 +737,63 @@ res = new_obj.$mtd:"{Method_Name}"(*args, **kwargs);
 res = "{Class_Name}".helper(10);
 ```
 
-# ENUMS
+## 4.4 Member-visibility matrix & object lifecycle
+
+### a. Visibility sigil matrix
+
+| Member spelling | `$iht::$all` includes it | Explicit `$iht` may include it | Copied by instance copy | Accessible as `obj.m` | Accessible as `$cslf.m` inside the class |
+| :--- | :-: | :-: | :-: | :-: | :-: |
+| `m` | yes | yes | yes | yes | yes |
+| `_m` | no | yes (explicit) | yes | yes | yes |
+| `m_` | yes | yes | no (unless passed explicitly) | yes | yes |
+| `$_m` | no | **no** (`E0809`) | yes | yes | yes |
+| `m_$` | yes | yes | no | **no** (`E0810`) | yes |
+| `$_m_$` | no | **no** (`E0809`) | no | **no** (`E0810`) | yes |
+
+(`__m__` is never a legal member name: `E0802`; `$_m_$` is the sanctioned replacement, see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).)
+
+### b. Lifecycle order (normative)
+
+1. **Construction**: allocate (stack / `$vmem` per `$own`), default-initialise attributes in declaration order, run the class `$init`; in a child class `$super.$init(...)` (or `$pcls.$mtd:$init(...)`) runs the parent `$init` **before** the child's own initialisation statements; composed `$struct` members are initialised in declaration order.
+2. **Attribute stage**: `$mtd: $attr(...)` runs after `$init` and may define/modify/add/delete attributes at runtime; it is the only place dynamic attributes are legal.
+3. **Destruction**: `$drop` runs child-first, then each parent up the chain; attributes are dropped in **reverse** declaration order after the user `$drop` body; a panic inside `$drop` continues dropping the remaining members then re-raises (a second panic aborts).
+4. **Copy**: copying an instantiated object copies attributes except those ending in `_` (unless passed explicitly) or `_$`; dynamic attributes added after construction are not copied unless listed.
+5. **Move**: `$own` objects move by header transfer; a moved-from binding is inaccessible (`E0382`).
+6. **Static methods**: `$static $mtd` has no `$cslf`; callable as `"Class".helper(...)` before any instance exists.
+7. **Threading**: methods run on the caller; an object shared across routines must be `Sync` (`$arc`, channels, or `$frozen` data); an `$async $mtd` returns `$handle[T]` and captures `$cslf` by shared borrow unless `$move`.
+
+```vetra
+$cls:$name <- "Account" {
+    $var: uint64 balance;
+    $var: uint64 audit_salt_$;                 # internal, never on obj or copy
+
+    $mtd: $init(uint64 initial) {
+        $cslf.balance <- initial;
+        $cslf.audit_salt_$ <- 0x5EC0;
+    }
+
+    $mtd: $drop() { log("closing account with ", $cslf.balance); }
+
+    $mtd: $name <- "deposit"(uint64 amount) -> Result[uint64, LedgerError] {
+        $cslf.balance <- $cslf.balance.checked_add(amount)?;
+        $ret Ok($cslf.balance);
+    }
+}
+
+$cls: ($name <- "Savings"; $parent <- "Account") {
+    if $chcls { $iht::$all; };
+    $mtd: $init(uint64 initial, float64 rate) {
+        $super.$init(initial);                # parent first
+        $cslf.rate <- rate;
+    }
+}
+```
+
+# 5. ENUMS
 
 - **NOTE**: use `$` only when building enum for first time and `@` for modifying that enum.
 
-## 1. Building an enum for first time
+## 5.1 Building an enum for first time
 
 ```vetra
 $enum:$name <- "{Enum_Name}"{
@@ -585,7 +817,7 @@ $enum: ($name <- "{Enum_Name}"; $dtype: str){
 }
 ```
 
-## 2. Modifying an enum
+## 5.2 Modifying an enum
 
 ### a. Adding
 
@@ -626,7 +858,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Accessing and using an enum
+## 5.3 Accessing and using an enum
 
 ```vetra
 # member value access
@@ -642,12 +874,41 @@ all_names = "{Enum_Name}".$keys;
 all_values = "{Enum_Name}".$values;
 ```
 
-# CONSTANTS
+## 5.4 Enum representation, discriminants & conversions
+
+- **Underlying type**: `$enum: Name : u16 { ... }` (as used by every error enum) fixes the discriminant type; the default is the smallest unsigned type that holds all discriminants (`u8` for `<= 256` members), or `i32` when a negative discriminant is present. `($dtype: str)` string-valued enums store an interned id in the same integer slot and the string in a static table; `==` compares ids.
+- **Discriminant rules**: explicit values may be sparse; omitted members continue from the previous value + 1 (first = 0); duplicates are rejected (`E1000`-range `DuplicateDiscriminant`) unless the enum is an alias set; discriminants must fit the underlying type.
+- **Error enums** carry `@error_band("E####..E####")` and absolute discriminants inside the band (band diagnostics `E1100`..`E1119`; error document Section 8.5).
+- **Conversions** (generated): `Name::from_discr(d) -> Option[Name]` (`None` for unknown), `Name::try_from(d) -> Result[Name, EnumError]`, `n as u16`, `Name::values() -> &[Name]` (declaration order), `Name::names() -> &[str]`, `n.name() -> str`. Casting an arbitrary integer to an enum with `as` is rejected (`E1000`-range); use `from_discr`.
+- **Exhaustiveness**: `$match` over an enum must cover every member or contain `_`.
+- **Layout**: C-like enums are the underlying integer; `@repr(C)` forces an `int`-sized discriminant for FFI; payload-carrying enums (`Option[T]`, `Result[T, E]`) are tag + max(payload) with niche packing.
+- **Bit sets of members**: use `$set[Name]` (dense bitset form, [`collections-and-data-structures.md`](collections-and-data-structures.md) Section 3.3); no separate flag-enum construct is defined.
+
+```vetra
+$enum: LinkState : u8 {
+    DOWN     = 0,
+    TRAINING = 1,
+    UP       = 2
+}
+
+$fn:"parse_link_state"(uint8 raw) -> Result[LinkState, EnumError] {
+    $ret LinkState::try_from(raw);
+}
+
+$test: "enum_roundtrip_and_unknown" {
+    assert_eq(LinkState::from_discr(1u8), Some(LinkState::TRAINING));
+    assert_eq(LinkState::from_discr(9u8), None);
+    assert_eq(LinkState::UP as u8, 2u8);
+    assert_eq(LinkState::values().len(), 3u64);
+}
+```
+
+# 6. CONSTANTS
 
 - **NOTE**: use `$` only when defining a constant for first time and `@` for modifying that constant.
 - **NOTE**: constants are immutable once assigned and cannot be reassigned with regular assignment (`=`, `<-`). Modification requires `@const`.
 
-## 1. Defining a constant for first time
+## 6.1 Defining a constant for first time
 
 ```vetra
 # untyped or inferred constant
@@ -660,7 +921,7 @@ $const: str:DEFAULT_HOST <- "localhost";
 $const: cmplx32:UNIT_PHASOR <- c'0+1j';
 ```
 
-## 2. In-Place Immutability Conversion
+## 6.2 In-Place Immutability Conversion
 
 - Existing mutable variables can be converted into constants in-place:
 
@@ -669,7 +930,7 @@ float pie = pi;
 $const: pie;   # forcefully converts the variable to an immutable version
 ```
 
-## 3. Modifying a constant
+## 6.3 Modifying a constant
 
 ### a. Simple modification
 
@@ -693,7 +954,7 @@ $overload <- "0.0.1"
 @const: "{Const_Name}" <- {New_Value};
 ```
 
-## 4. Accessing a constant
+## 6.4 Accessing a constant
 
 ```vetra
 # direct access
@@ -705,12 +966,34 @@ val = "{Namespace_Name}"::"{Const_Name}";   # or
 val = $const:"{Namespace_Name}::{Const_Name}";
 ```
 
-# VARIABLES
+## 6.5 Constant evaluation rules
+
+- `$const` initialisers must be `$comptime`-evaluable: literals, other `$const`s, `size_of`/`align_of`, arithmetic/bit operations, string concatenation, pure `$comptime $fn` calls; no I/O, no runtime allocation, no reads of `$var`.
+- A `$const` of a non-`Copy` type (`str`, `$list`) is placed in `$rodata` and is `$frozen`; reading it yields a shared borrow with `'static` lifetime.
+- `$const` vs `$comptime`: a `$const` is a named immutable *value*; `$comptime` marks code or blocks that execute during compilation; a `$const` may be computed by `$comptime` code.
+- Overflow in a constant expression is a compile error (`E1000`-range), never a wrap, regardless of `$release`/`$dev` profile.
+- Array lengths, `$struct` field `$qty` sizes, generic `const N` arguments and `@align(N)` take `$const` expressions of integer type.
+- Cross-language: C `constexpr`/`#define`, C++ `constexpr`/`consteval`, Rust `const`/`const fn`, Java `static final` (compile-time constants inline), Python none (convention).
+
+```vetra
+$const: uint64:PAGE <- 4096u64;
+$const: uint64:RING_BYTES <- 64u64 * PAGE;
+$const: str:BANNER <- "node-" + "alpha";
+
+$comptime $fn:"crc_table_entry"(uint32 n) -> uint32 {
+    $var: uint32 c <- n;
+    for (k in 0..8) { c <- if ((c & 1u32) != 0u32) { 0xEDB88320u32 ^ (c >> 1) } else { c >> 1 }; }
+    $ret c;
+}
+$const: uint32:CRC0 <- crc_table_entry(1u32);          # evaluated at compile time
+```
+
+# 7. VARIABLES
 
 - **NOTE**: use `$` only when defining a variable for first time and `@` for modifying that variable's properties.
 - **NOTE**: `$var` represents mutable variables. Constants are a strict subset of variables.
 
-## 1. Defining a variable for first time
+## 7.1 Defining a variable for first time
 
 ### a. Standard variable declarations
 
@@ -755,7 +1038,7 @@ dealloc(ptr);                 # free allocated memory
 tny-ptr tptr = &x;            # memory-efficient constrained tiny pointer
 ```
 
-## 2. Modifying a variable
+## 7.2 Modifying a variable
 
 ```vetra
 # In-place value modification
@@ -771,18 +1054,18 @@ rate <- 0.10;
 $const: counter;
 ```
 
-## 3. Accessing a variable
+## 7.3 Accessing a variable
 
 ```vetra
 val = counter;
 val = "{Namespace_Name}"::counter; # cross-namespace access
 ```
 
-# LISTS
+# 8. LISTS
 
 - **NOTE**: use `$` only when building list for first time and `@` for modifying that list.
 
-## 1. Building a list for first time
+## 8.1 Building a list for first time
 
 ```vetra
 # Untyped dynamic list
@@ -795,7 +1078,7 @@ $list: ($name <- "numbers"; $dtype: int32) <- [10, 20, 30, 40];
 $list: $name <- "buffer_queue" <- [];
 ```
 
-## 2. Modifying a list
+## 8.2 Modifying a list
 
 ```vetra
 # Element insertion and removal
@@ -808,7 +1091,7 @@ $overload <- "0.0.1"
 @list: "items" <- [100, 200, 300];
 ```
 
-## 3. Accessing and using a list
+## 8.3 Accessing and using a list
 
 ```vetra
 # Indexing and slicing
@@ -820,11 +1103,11 @@ len = items.$len;
 all_items = items.$all;
 ```
 
-# TUPLES
+# 9. TUPLES
 
 - **NOTE**: tuples are immutable ordered collections once created. Use `$` to define for first time.
 
-## 1. Building a tuple for first time
+## 9.1 Building a tuple for first time
 
 ```vetra
 # Standard tuple
@@ -832,7 +1115,7 @@ $tuple: $name <- "coords" <- (10, 20, 30);
 $tuple: $name <- "record" <- ("id-01", 127.0.0.1, 8080);
 ```
 
-## 2. Accessing and Destructuring
+## 9.2 Accessing and Destructuring
 
 ```vetra
 # Direct indexing
@@ -844,11 +1127,11 @@ y = coords[1];
 (first, *rest) = record;       # head and tail destructuring
 ```
 
-# DICTIONARIES
+# 10. DICTIONARIES
 
 - **NOTE**: use `$` only when building dictionary for first time and `@` for modifying that dictionary.
 
-## 1. Building a dictionary for first time
+## 10.1 Building a dictionary for first time
 
 ```vetra
 $dict: $name <- "config" <- {
@@ -864,7 +1147,7 @@ $dict: ($name <- "lookup"; $key_type: str; $val_type: int32) <- {
 };
 ```
 
-## 2. Modifying a dictionary
+## 10.2 Modifying a dictionary
 
 ```vetra
 # Adding or updating keys
@@ -876,7 +1159,7 @@ $dict: ($name <- "lookup"; $key_type: str; $val_type: int32) <- {
 config["retries"] <- 3;
 ```
 
-## 3. Accessing and using a dictionary
+## 10.3 Accessing and using a dictionary
 
 ```vetra
 val = config["host"];
@@ -885,25 +1168,25 @@ values = config.$values;
 all_pairs = config.$all;
 ```
 
-# SETS
+# 11. SETS
 
 - **NOTE**: sets are unordered collections of unique elements.
 
-## 1. Building a set for first time
+## 11.1 Building a set for first time
 
 ```vetra
 $set: $name <- "tags" <- {"admin", "operator", "viewer"};
 $set: ($name <- "ids"; $dtype: int32) <- {101, 102, 103};
 ```
 
-## 2. Modifying a set
+## 11.2 Modifying a set
 
 ```vetra
 @set: "tags".add("auditor");
 @set: "tags".rm("viewer");
 ```
 
-## 3. Set Operations
+## 11.3 Set Operations
 
 ```vetra
 # Set algebra operators
@@ -914,11 +1197,11 @@ s_symm = set_a ^ set_b;         # Symmetric difference
 is_in = tags.has("admin");      # Element membership
 ```
 
-# ARRAYS
+# 12. ARRAYS
 
 - **NOTE**: arrays are fixed-size or multi-dimensional contiguous memory collections.
 
-## 1. Building an array for first time
+## 12.1 Building an array for first time
 
 ```vetra
 # Canonical syntax: Arr[dtype:size]
@@ -929,7 +1212,7 @@ $arr: $name <- "matrix_2d" <- Arr[float64:16, 16];
 $arr: $name <- "weights" <- Arr[float32:4] <- [0.1, 0.2, 0.3, 0.4];
 ```
 
-## 2. Modifying an array
+## 12.2 Modifying an array
 
 ```vetra
 @arr: "weights".chg{
@@ -937,7 +1220,7 @@ $arr: $name <- "weights" <- Arr[float32:4] <- [0.1, 0.2, 0.3, 0.4];
 }
 ```
 
-## 3. Accessing an array
+## 12.3 Accessing an array
 
 ```vetra
 val = weights[0];
@@ -945,12 +1228,12 @@ row_val = matrix_2d[2, 3];
 slice_val = matrix_1d[0:64];
 ```
 
-# BUFFERS
+# 13. BUFFERS
 
 - **NOTE**: use `$` only when building buffer for first time and `@` for modifying that buffer.
 - **NOTE**: Supported buffer architectures: `SISO`, `SIPO`, `PIPO`, `PISO`, `LILO`, `LIFO`, `FIFO`, `FILO`, `Universal`.
 
-## 1. Building a buffer for first time
+## 13.1 Building a buffer for first time
 
 ```vetra
 # Canonical syntax: BUF[type:size]
@@ -960,7 +1243,7 @@ $buf: $name <- "serial_io" <- BUF[SIPO:64];
 $buf: $name <- "univ_buf" <- BUF[Universal:2048];
 ```
 
-## 2. Modifying a buffer
+## 13.2 Modifying a buffer
 
 ```vetra
 @buf: "rx_stream".chg{
@@ -968,7 +1251,7 @@ $buf: $name <- "univ_buf" <- BUF[Universal:2048];
 }
 ```
 
-## 3. Buffer Shift, Rotate, and Clock Operations
+## 13.3 Buffer Shift, Rotate, and Clock Operations
 
 ```vetra
 # Buffer shift operators
@@ -988,18 +1271,18 @@ clock rx_stream;        # synchronous clock edge trigger
 trigger rx_stream;      # sync/async operational trigger
 ```
 
-# REGISTERS
+# 14. REGISTERS
 
 - **NOTE**: hardware/virtual registers for bit-level computation, state flags, and accumulator logic.
 
-## 1. Building a register for first time
+## 14.1 Building a register for first time
 
 ```vetra
 $reg: ($name <- "ACC"; $bits <- 64; $mode <- Universal);
 $reg: ($name <- "STATUS_REG"; $bits <- 16);
 ```
 
-## 2. Modifying a register
+## 14.2 Modifying a register
 
 ```vetra
 @reg: "ACC".chg{
@@ -1007,7 +1290,7 @@ $reg: ($name <- "STATUS_REG"; $bits <- 16);
 }
 ```
 
-## 3. Register Micro-instructions
+## 14.3 Register Micro-instructions
 
 ```vetra
 # Register shift/rotate micro-instructions
@@ -1021,18 +1304,18 @@ ACC <- 0xDEADBEEF;
 flag = STATUS_REG[0];   # read bit 0
 ```
 
-# QUEUES
+# 15. QUEUES
 
 - **NOTE**: sequential First-In-First-Out data structures.
 
-## 1. Building a queue for first time
+## 15.1 Building a queue for first time
 
 ```vetra
 $queue: $name <- "task_queue" <- {};
 $queue: ($name <- "event_queue"; $dtype: str; $capacity <- 500);
 ```
 
-## 2. Modifying a queue
+## 15.2 Modifying a queue
 
 ```vetra
 @queue: "task_queue".chg{
@@ -1040,7 +1323,7 @@ $queue: ($name <- "event_queue"; $dtype: str; $capacity <- 500);
 }
 ```
 
-## 3. Using a queue
+## 15.3 Using a queue
 
 ```vetra
 # Enqueue, Dequeue, Peek
@@ -1051,11 +1334,11 @@ count = task_queue.count();
 is_empty = task_queue.is_empty();
 ```
 
-# HASH TABLES
+# 16. HASH TABLES
 
 - **NOTE**: high-speed memory lookup key-value mapping containers.
 
-## 1. Building a hash table for first time
+## 16.1 Building a hash table for first time
 
 ```vetra
 $ht: $name <- "symbol_table"{
@@ -1064,7 +1347,7 @@ $ht: $name <- "symbol_table"{
 }
 ```
 
-## 2. Modifying a hash table
+## 16.2 Modifying a hash table
 
 ```vetra
 @ht: "symbol_table".add{
@@ -1075,18 +1358,18 @@ $ht: $name <- "symbol_table"{
 }
 ```
 
-## 3. Accessing a hash table
+## 16.3 Accessing a hash table
 
 ```vetra
 addr = symbol_table["symbol_x"];
 has_key = symbol_table.has("symbol_x");
 ```
 
-# LINKED LISTS
+# 17. LINKED LISTS
 
 - **NOTE**: dynamically allocated pointer-connected sequence nodes.
 
-## 1. Building a linked list for first time
+## 17.1 Building a linked list for first time
 
 ```vetra
 # Singly or doubly linked list
@@ -1095,7 +1378,7 @@ $ll: ($name <- "packet_chain"; $type <- doubly_linked){
 }
 ```
 
-## 2. Modifying a linked list
+## 17.2 Modifying a linked list
 
 ```vetra
 @ll: "packet_chain".add("node_data");
@@ -1103,7 +1386,7 @@ $ll: ($name <- "packet_chain"; $type <- doubly_linked){
 @ll: "packet_chain".rm("head_data");
 ```
 
-## 3. Accessing and traversing
+## 17.3 Accessing and traversing
 
 ```vetra
 head_node = packet_chain.$head;
@@ -1111,11 +1394,11 @@ next_node = head_node.*next;
 prev_node = next_node.*prev;
 ```
 
-# TREES
+# 18. TREES
 
 - **NOTE**: conditional and non-conditional binary or multi-branch tree structure containers.
 
-## 1. Building a tree for first time
+## 18.1 Building a tree for first time
 
 ```vetra
 # Binary or multi-branch tree
@@ -1129,14 +1412,14 @@ $tree: ($name <- "decision_tree"; $type <- conditional){
 }
 ```
 
-## 2. Modifying a tree
+## 18.2 Modifying a tree
 
 ```vetra
 @tree: "ast_tree".insert("child_node", parent <- "root_expr");
 @tree: "ast_tree".rm("child_node");
 ```
 
-## 3. Traversing a tree
+## 18.3 Traversing a tree
 
 ```vetra
 ast_tree.traverse(inorder);
@@ -1144,7 +1427,7 @@ ast_tree.traverse(preorder);
 ast_tree.traverse(postorder);
 ```
 
-# STATE MACHINES
+# 19. STATE MACHINES
 
 - **NOTE**: use `$` only when building state machine for first time and `@` for modifying.
 - **NOTE**: In all state machines, **every individual state MUST strictly be defined as a `$struct`**. Classes are not permitted as states; states are structured records containing state parameters, registers, outputs, and flags.
@@ -1161,7 +1444,7 @@ ast_tree.traverse(postorder);
   10. `local space-time approximated non finite state systems`
   11. `non-linear chaotic state systems`
 
-## 1. Building a state machine for first time
+## 19.1 Building a state machine for first time
 
 ### a. Standard Discrete State Machine (Every state as a $struct)
 
@@ -1256,7 +1539,7 @@ $stmac: ($name <- "kalman_state_system"; $model <- continuous_linear){
 }
 ```
 
-## 2. Modifying a state machine
+## 19.2 Modifying a state machine
 
 ### a. Adding a new state struct and transition
 
@@ -1303,7 +1586,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Executing and Controlling a State Machine
+## 19.3 Executing and Controlling a State Machine
 
 ```vetra
 # State machine lifecycle controls
@@ -1322,7 +1605,7 @@ curr_id = motor_controller.$state.state_id;
 curr_status = motor_controller.$state.status;
 ```
 
-# PIPELINES
+# 20. PIPELINES
 
 - **NOTE**: use `$` only when building pipeline for first time and `@` for modifying.
 - **NOTE**: Pipelines can scale from low-level **CPU and Memory Management** routines up to **highly complex, heterogeneous multi-system pipelines** composing hardware resources, buffers, registers, state machines, signal processing, and asynchronous tasks.
@@ -1333,7 +1616,7 @@ curr_status = motor_controller.$state.status;
   - `MIME`: Multiple Instruction Multiple Execution
 - **NOTE**: Hardware resource binding: pipelines can explicitly allocate and control `$pu` (CPU/GPU/vCPU/vGPU), `$mem`, and `$store`.
 
-## 1. Building a pipeline for first time
+## 20.1 Building a pipeline for first time
 
 ### a. Low-Level Memory and CPU Management Pipeline
 
@@ -1532,7 +1815,7 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
 }
 ```
 
-## 2. Modifying a pipeline
+## 20.2 Modifying a pipeline
 
 ### a. Adding a stage
 
@@ -1578,7 +1861,7 @@ $overload <- "0.0.1"
 }
 ```
 
-## 3. Executing and Controlling Pipelines
+## 20.3 Executing and Controlling Pipelines
 
 ```vetra
 # 1. Piped sequential execution via |> operator
@@ -1597,11 +1880,11 @@ restart telemetry_hybrid_pipeline;
 hlt telemetry_hybrid_pipeline;
 ```
 
-# CONDITIONAL LOGIC CONTAINERS
+# 21. CONDITIONAL LOGIC CONTAINERS
 
 - **NOTE**: containers encapsulating branching rules and pattern-matching tables.
 
-## 1. Building a conditional logic container for first time
+## 21.1 Building a conditional logic container for first time
 
 ```vetra
 $cl: $name <- "dispatch_rules"{
@@ -1619,7 +1902,7 @@ $cl: $name <- "dispatch_rules"{
 }
 ```
 
-## 2. Modifying a conditional logic container
+## 21.2 Modifying a conditional logic container
 
 ```vetra
 @cl: "dispatch_rules".add{
@@ -1627,17 +1910,17 @@ $cl: $name <- "dispatch_rules"{
 }
 ```
 
-## 3. Evaluating conditional logic
+## 21.3 Evaluating conditional logic
 
 ```vetra
 result = dispatch_rules.eval(code);
 ```
 
-# LOGIC CONTAINERS
+# 22. LOGIC CONTAINERS
 
 - **NOTE**: digital, boolean, and bitwise combinational logic gate containers.
 
-## 1. Building a logic container for first time
+## 22.1 Building a logic container for first time
 
 ```vetra
 $log: $name <- "alu_logic"{
@@ -1649,7 +1932,7 @@ $log: $name <- "alu_logic"{
 }
 ```
 
-## 2. Modifying a logic container
+## 22.2 Modifying a logic container
 
 ```vetra
 @log: "alu_logic".add{
@@ -1657,17 +1940,17 @@ $log: $name <- "alu_logic"{
 }
 ```
 
-## 3. Evaluating logic
+## 22.3 Evaluating logic
 
 ```vetra
 eval_out = alu_logic.compute(a <- 0xFF, b <- 0x0F);
 ```
 
-# SIGNAL PROCESSING PIPELINES
+# 23. SIGNAL PROCESSING PIPELINES
 
 - **NOTE**: FFT, continuous spectral processing, and filter pipelines.
 
-## 1. Building a signal processing pipeline for first time
+## 23.1 Building a signal processing pipeline for first time
 
 ```vetra
 $sig: $name <- "audio_fft_pipeline"{
@@ -1681,7 +1964,7 @@ $sig: $name <- "audio_fft_pipeline"{
 }
 ```
 
-## 2. Modifying a signal pipeline
+## 23.2 Modifying a signal pipeline
 
 ```vetra
 @sig: "audio_fft_pipeline".chg{
@@ -1690,13 +1973,13 @@ $sig: $name <- "audio_fft_pipeline"{
 }
 ```
 
-## 3. Running a signal pipeline
+## 23.3 Running a signal pipeline
 
 ```vetra
 frequency_spectrum = audio_stream |> audio_fft_pipeline;
 ```
 
-# MAIN EXECUTION BLOCK
+# 24. MAIN EXECUTION BLOCK
 
 - **NOTE**: dedicated entry point block for top-level file execution.
 
@@ -1713,11 +1996,11 @@ $main{
 
 ---
 
-# 11. MULTI-SCALE ROUTINE HIERARCHY, CHANNELS, WORKER POOLS & MICROPROCESSOR PIPELINES
+# 25. MULTI-SCALE ROUTINE HIERARCHY, CHANNELS, WORKER POOLS & MICROPROCESSOR PIPELINES
 
 Vetra generalizes user-space concurrency into a five-tier routine construct family (`$hyperthread`, `$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`) paired with first-class `$worker_pool`, `$chan<T>`, `$select`, and microprocessor-grade serial/parallel pipelines (`$pl`).
 
-## 1. Multi-Scale Routine Declarations & Attribute Mutation
+## 25.1 Multi-Scale Routine Declarations & Attribute Mutation
 Every routine tier supports structural declaration, inline `$` field mutation, `@` annotation/namespace binding, and `$overload` versioning:
 
 | Construct | Alias | Memory Frame | Typical Lifetime & Dispatch | Ideal Workload |
@@ -1762,7 +2045,7 @@ $pico_routine: "mask_normalize"(f32x16 vec, m16 active_mask) -> f32x16 {
 }
 ```
 
-## 2. Structural Mutation, Overloading & Namespacing on Routines & Worker Pools
+## 25.2 Structural Mutation, Overloading & Namespacing on Routines & Worker Pools
 - `$` mutates live runtime properties (stack cap, `$tc` binding, priority); `@` annotates external hardware affinity or namespaces.
 
 ```vetra
@@ -1780,7 +2063,7 @@ $"ingress_workers".$threads <- 12;
 $"session_orchestrator".$stack_init <- 8192;
 ```
 
-## 3. Pipelining Paradigms inside `# PIPELINES ($pl)`: None vs. Serial vs. Parallel Superscalar
+## 25.3 Pipelining Paradigms inside `# PIPELINES ($pl)`: None vs. Serial vs. Parallel Superscalar
 Pipelines explicitly select `$pipelining: none | serial | parallel`:
 1. **`$pipelining: none` (Unpipelined Monolithic)**: Zero latch overhead; item `N+1` starts only after item `N` commits.
 2. **`$pipelining: serial` (Scalar In-Order Microprocessor Pipeline)**: Sequential `IF -> ID -> EX -> MEM -> WB` stages bridged by clocked `$latch` registers (`$forward` bypass enabled on RAW dependencies; `$stall` on load-use hazard; `$flush` on mispredicted branch).
@@ -1802,7 +2085,7 @@ $pl: ($name <- "superscalar_bulk_transform"; $threading <- MIME; $pipelining <- 
 
 ---
 
-# 12. PYTHON-STYLE `$@` DECORATORS FOR `$std::routines` CAPABILITY ATTACHMENT
+# 26. PYTHON-STYLE `$@` DECORATORS FOR `$std::routines` CAPABILITY ATTACHMENT
 
 All `$struct`, `$cls`, `$fn`, `$routine`, `$micro_routine`, `$nano_routine`, `$pl`, and `$stmac` constructs support stacked **`$@`** decorators matching Python's `@` bottom-up wrapping order (`outer(inner(target))`) using exports from the `$default` [`std-routines-library.md`](../std/core/std-routines-library.md):
 
@@ -1817,7 +2100,7 @@ $fn:"bulk_process"(Arr[Packet:4096] pkts) -> Arr[Packet:4096] {
 
 ---
 
-# 13. CANONICAL `$struct: $state_*` INVARIANT FOR OBJECT, ROUTINE & PIPELINE STATE MACHINES
+# 27. CANONICAL `$struct: $state_*` INVARIANT FOR OBJECT, ROUTINE & PIPELINE STATE MACHINES
 
 In strict compliance with the Vetra language specification, every state referenced inside any `$stmac` construct MUST be declared as an individual `$struct: $state_*` carrying strongly typed per-state fields:
 
@@ -1866,7 +2149,7 @@ $stmac: $name <- "unified_construct_lifecycle_fsm" {
 
 ---
 
-# 14. TENSOR FUNCTIONS, RECEIVERS & CONTRACTION METHODS
+# 28. TENSOR FUNCTIONS, RECEIVERS & CONTRACTION METHODS
 
 Functions (`$fn`), classes (`$cls`), and structs (`$struct`) integrate seamlessly with the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
 
@@ -1899,7 +2182,7 @@ $fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[f
 
 ---
 
-# 15. FIRST-CLASS MATHEMATICAL CONTAINER GENERICS & RECEIVERS (`$vec`, `$mat`, `$tensor`, `$poly`)
+# 29. FIRST-CLASS MATHEMATICAL CONTAINER GENERICS & RECEIVERS (`$vec`, `$mat`, `$tensor`, `$poly`)
 
 Functions, structs, and classes declare parameterized signatures and receiver methods for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
@@ -1947,9 +2230,9 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
 
 ---
 
-# 16. CLOSURES (`|args| -> Ret`), CAPTURE MODES & EXPLICIT LIFETIMES (`'a`, `'static`) (`GAP-CONV-15`, `GAP-CONV-16`)
+# 30. CLOSURES (`|args| -> Ret`), CAPTURE MODES & EXPLICIT LIFETIMES (`'a`, `'static`) (`GAP-CONV-15`, `GAP-CONV-16`)
 
-## 1. Canonical Closure / Lambda Syntax & `$move` Capture (`GAP-CONV-15`)
+## 30.1 Canonical Closure / Lambda Syntax & `$move` Capture (`GAP-CONV-15`)
 - **Canonical Syntax**:
   - Full form: `[$capture_list] [$move] |param1: T1, param2: T2| -> Ret { body }`
   - Inferred / concise forms: `|x, y| { x + y }` or `|x| x * 2`
@@ -1963,7 +2246,7 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
   - `Fn(Args...) -> R`: Borrows `&self`; supertraits `FnMut + FnOnce`; implemented by read-only or non-capturing closures. Non-capturing closures also coerce to function pointers `$fn(Args...) -> R`.
 - **Error Codes**: `E0382` (use of outer binding after `$move` capture), `E2000`-range (calling an `FnOnce` closure more than once; conflicting `&mut` borrow while closure is live), `E1000`-range (callable trait bound mismatch).
 
-## 2. Explicit Lifetime Parameters (`'a`, `'static`) & Elision Rules (`GAP-CONV-16`)
+## 30.2 Explicit Lifetime Parameters (`'a`, `'static`) & Elision Rules (`GAP-CONV-16`)
 - **Syntax**:
   - On functions: `$fn: "name"<'a, 'b: 'a>(&'a str x, &'b str y) -> &'a str { ... }` (`'b: 'a` means `'b` outlives `'a`).
   - On structs/classes: `$struct: SpanView<'a, T> { &'a [T] slice; uint32 tag; }`.
@@ -1976,7 +2259,7 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
 - **Dangling Reference Prevention**: Returning a reference to a local variable or passing a non-`'static` borrow into a `'static` bound is rejected at compile time with `E2000`-range (`DanglingLifetimeBorrow`).
 
 ```vetra
-$use: $std::core::{Fn, FnMut, FnOnce};
+$import: $std::core::{Fn, FnMut, FnOnce};
 
 # 1. Explicit lifetime on struct & function (GAP-CONV-16)
 $struct: TextWindow<'a> {
@@ -1990,7 +2273,7 @@ $fn: "pick_longer"<'a>(&'a str lhs, &'a str rhs) -> &'a str {
 }
 
 # Elision Rule 2 applies automatically (single input ref -> output ref)
-$fn: "first_line"(str &s) -> str & {
+$fn: "first_line"(&str s) -> &str {
     $ret s.split_once("\n").0;
 }
 
@@ -2027,9 +2310,9 @@ $fn: "closure_showcase"() -> int32 {
 
 ---
 
-# 17. SUPPLEMENTAL REFERENCE: CLOSURES, ABI LAYOUT, CROSS-LANGUAGE COMPARISON & EDGE CASES
+# 31. CROSS-LANGUAGE COMPARISON, MIGRATION, EDGE CASES & TESTING
 
-## 1. Cross-Language Struct, Class & Function Comparison
+## 31.1 Cross-Language Struct, Class & Function Comparison
 
 | Feature | Vetra | C (C23) | C++ (C++23) | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -2038,19 +2321,69 @@ $fn: "closure_showcase"() -> int32 {
 | Function / method | `$fn` / `$mtd` | function | function / method | `def` | `fn` | method |
 | Anonymous closure | `\|args\| -> Ret { ... }` (`$move`, `Fn`/`FnMut`/`FnOnce`) | None (func ptr) | `[=]` / `[&]` lambda | `lambda` / nested `def` | `\|x\| ...` / `move \|x\|` | `(x) -> ...` |
 | Lifetime parameters | `'a`, `'static` + elision rules | None (manual) | C++26 `lifetimebound` | None (GC) | `'a`, `'static` + elision | None (GC) |
-| Default & named args | `param <- default`, `name: val` | None | default args only | default + kwargs | None | None |
+| Default & named args | `param <- default`, `name <- val` | None | default args only | default + kwargs | None | None |
 | Variadic args | `...any args` / typed pack | `<stdarg.h>` `...` | parameter pack `Args...` | `*args`, `**kwargs` | macros (`vec![]`) | `T... args` |
 | Privacy / anti-dunder | `_` / `$_` (no inherit) / `_$` (internal) | `static` | `private` / `protected` | `_` / `__` | `pub` / private | `private` / `protected` |
+| Enum | `$enum` (`: u16`, `@error_band`) | `enum` | `enum class` | `enum.Enum` | `enum` | `enum` |
+| Namespace | `$namespace`, `@namespace` | none (prefixes) | `namespace` | module | `mod` | `package` |
+| Constant | `$const` | `const` / `constexpr` (C23) | `constexpr` / `const` | convention (`UPPER`) | `const` / `static` | `static final` |
+| Fixed array | `Arr[T:N]` | `T a[N]` | `std::array<T, N>` | none | `[T; N]` | `T[]` |
+| Struct layout control | `@repr(C)`, `@repr(packed)`, `@align(N)` | `_Alignas`, `#pragma pack` | `alignas`, `#pragma pack` | `ctypes.Structure` | `#[repr(C)]`, `#[repr(packed)]`, `#[repr(align)]` | none (`@Contended`) |
+| Destructor | `$drop` | none | `~T()` | `__del__` | `Drop` | `AutoCloseable` / `Cleaner` |
+| Method dispatch | static or `vtable` (RTTI `vtable[-1]`) | function pointers | `virtual` | dynamic | static or `dyn` | virtual |
 
-## 2. Edge Cases, ABI Layout & Memory Rules
+## 31.2 Migration table: C / C++ / Java / Python / Rust constructs to Vetra
+
+| Source construct | Vetra equivalent |
+| :--- | :--- |
+| C `struct S {int a;};`, C++ `struct`, Rust `struct`, Python `@dataclass`, Java `record` | `$struct:$name <- "S"{ int32 a; }` (+ `@repr(C)` for ABI structs) |
+| C++ `class` with `private:`/`protected:` | `$cls` with `_x`, `$_x`, `x_$` visibility sigils (matrix in Section 4.4) |
+| C++ copy/move constructors, `= delete` | `Clone`/move semantics; `$drop` for cleanup; no user copy constructors |
+| Java interface / Rust trait / C++ concept | `$trait` ([`oop-and-meta-programming.md`](oop-and-meta-programming.md)) |
+| C++ `std::function`, Rust `Box<dyn Fn>`, Java `Function<T,R>`, Python callable | `Fn`/`FnMut`/`FnOnce` + `$fn(Args) -> R` pointers (Section 30) |
+| C `enum`, C++ `enum class`, Java `enum`, Rust C-like `enum`, Python `Enum` | `$enum` (Section 5) |
+| Rust `enum` with payload / `Option` / `Result` | `Option[T]`, `Result[T, E]`; user payload enums via the generics doc |
+| C `#define N 10`, C++ `constexpr`, Rust `const`, Java `static final` | `$const: int32:N <- 10;` |
+| C `static` local, Rust `static` | module-level `$const` / `$own` global in `$vmem` with explicit tier |
+| Python `*args, **kwargs`, C varargs, C++ parameter packs | `...any args` / `*args, **kwargs` / typed pack (Section 3.4) |
+| Python default mutable-argument bug | not possible: defaults evaluated per call |
+| Python `yield`, C# `yield return`, JS generators | `$yld` in a `$fn` returning `$iter[T]` |
+| Python `async def`/`await`, Rust `async fn`, Java `CompletableFuture`, C++ coroutines | `$async $fn`, `await`, `ack`, `$handle[T]` |
+| Go goroutines, Erlang processes, Java virtual threads | `$routine`, `$micro_routine`, `$nano_routine` + `$chan[T]`, `$select` (Section 25) |
+| C `volatile` register access, `asm` | `$reg`, `$buf`, hardware micro-instructions (Sections 13-14) |
+| C `union` / Rust `union` | tagged `Option`/enum; raw reinterpretation via `@repr(C)` struct + `$unsafe` cast |
+| C bitfields `int x : 3` | `@repr(packed)` struct with sub-byte `int4`/`uint4` or explicit mask/shift; no implicit bitfield syntax |
+| Java `Object.equals/hashCode/toString` | `$@derive(PartialEq, Eq, Hash, Debug)`, `$str`/`$repr` |
+| Python `__slots__`, C++ `final` | fixed `$struct` layout; `$cls` without dynamic `$attr` stage |
+| C `typedef`, Rust `type`, C++ `using` | type aliases: see [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) |
+
+## 31.3 Edge Cases, ABI Layout & Memory Rules
 1. **Zero-Sized `$struct` (ZST)**: A `$struct` with zero fields (e.g., marker states `$struct: $state_empty {}`) has size `0` bytes and alignment `1`; arrays of ZSTs consume `0` bytes in `$vmem`.
 2. **Closure Capture & `$borrow_checker`**: Capturing a `$own` value by move into a closure or `$async` routine makes the outer binding inaccessible (`E0382`); capturing `&mut` prevents concurrent borrows until the closure drops.
 3. **Anti-Dunder Class Copy & Inheritance**: Instantiated object copy skips trailing `_$` members and raises `E0810` if accessed externally (`obj.foo_$`); child `$cls` inheritance blocks leading `$_` members with `E0809`.
 4. **Tail-Call Optimization (TCO)**: Self-recursive tail calls in `$fn` and `$nano_routine` are lowered to jumps in `-O2`/`-O3` (`release`) when no `$drop` destructors remain active in the frame.
+5. **Loose example syntax**: examples in Sections 1-24 intentionally keep the original *declaration template* spellings (`{Name}` placeholders, untyped `out = ...`, `*args, **kwargs`); typed, normative signatures are given in Sections 3.4, 25-30. Generic parameter lists in Section 29 (`<T: Float, const N: usize>`) keep the angle-bracket form used by the algebraic containers; the owner has not fixed a unified generic-parameter notation (conventions use `[T]`).
+6. **Namespace propagation**: an imported file's `@namespace` stays active until toggled (`@namespace:$default` / `$std`); two files exporting the same element name into one namespace is `E0804`-style duplicate-symbol (`ERR_MOD_*` family in the imports document).
+7. **Struct field removal (`rm`)**: removing a field referenced by existing instances/layout is a layout-breaking change; the compiler requires an `$overload` version bump when the struct is exported.
+8. **`$const` modification**: `@const` re-binding is only allowed before the first use in the same compilation unit or under an `$overload` version; otherwise `E2000`-range `ConstReassigned`.
+9. **Enum `rm`**: removing a member that a `$match` references is a compile error at every use site (no silent fall-through).
 
-## 3. Testing & Cross-Links
-- **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$`, default/named arguments, and `$borrow_checker` diagnostics on moved captures.
+## 31.4 Testing & Cross-Links
+- **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$` (all rows of the Section 4.4 matrix), default/named arguments, enum `from_discr`/`try_from` boundaries, struct layout assertions (Section 2.4), and `$borrow_checker` diagnostics on moved captures. Use `$test:` for behaviour and `$bench:` for call-overhead (`$fn` vs `$nano_routine` vs closure vs function pointer).
+
+```vetra
+$bench: "call_overhead_direct_vs_closure"(iterations: 1000, warmup: 50) {
+    $var: uint64 acc <- 0u64;
+    $var: auto add <- |uint64 a, uint64 b| -> uint64 { $ret a + b; };
+    for (i in 0..1000000) { acc <- add(acc, i as uint64); }
+    black_box(acc);
+}
+```
+
 - **Cross-Links**:
   - OOP & RTTI (`$typeid`, `vtable[-1]`): [`oop-and-meta-programming.md`](oop-and-meta-programming.md)
   - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
   - Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
+  - Collections (list/dict/set/queue/hash-table full APIs): [`collections-and-data-structures.md`](collections-and-data-structures.md)
+  - State machine rules: [`state-machines.md`](state-machines.md)
+  - Error codes and bands: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
