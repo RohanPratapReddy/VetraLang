@@ -20,6 +20,8 @@
 #     zero check) for every other type.  Arithmetic/bitwise results have the (adopted) operand type; comparisons and
 #     && || ! yield bool.
 #   * Pointers: ptr +/- int and int + ptr are ptr; ptr - ptr is int64 (signed distance); ptr comparisons are unsigned.
+#     Struct-typed values are pointers too: for `-` a struct operand counts as a ptr (a - b, p - b, a - p are int64
+#     distances); struct and ptr comparisons stay unsigned.
 #   * Unary - and ~ on bool/uint8 give int64; on every other type they keep the type; ! gives bool.
 #   * Narrowing stores (11_stmt/12_decl): see s0_narrow.
 # Evaluation order: call arguments are evaluated in SOURCE ORDER (left to right; one pass cannot reorder emitted
@@ -34,7 +36,8 @@
 # String literal = address of its NUL-terminated bytes (D-10).  Integer literal type TY_LIT; true/false bool.
 #
 # Nesting: expressions, unary chains, statements and blocks share one nesting counter (limit 2000, ERR_BOOT_002
-#   "nesting too deep"), so no input can overflow the native stack.
+#   "nesting too deep"), so no input can overflow the native stack.  The limit counts nesting units, not source levels:
+#   a statement and its block each count one, an expression level (parenthesis, call argument, unary operator) one.
 # Local labels .L10_*.  All code-buffer writes go through the s0_emit* / s0_e_* routines.
 # =============================================================================
 .text
@@ -78,7 +81,7 @@ s0_fail_syntax:
 
 # s0_fail_nesting : never returns.  [ERR_BOOT_002] nesting too deep
 s0_fail_nesting:
-    FAIL  ERR_BOOT_002, "nesting too deep (limit 2000 levels)"
+    FAIL  ERR_BOOT_002, "nesting too deep"
 
 # ---------------------------------------------------------------------------------------------
 # .L10_fail_name : RDI = NUL-terminated prefix, RSI = name pointer, RDX = name length (cut to 60),
@@ -423,10 +426,16 @@ s0_parse_expr:
     jne   .L10_ap2
     call  s0_e_sub_rax_rbx
     cmp   r14d, TY_PTR
+    je    .L10_ap_m1
+    cmp   r14d, TY_STRUCT
     jne   .L10_ap_res
+.L10_ap_m1:
     cmp   r13d, TY_PTR
+    je    .L10_ap_m2
+    cmp   r13d, TY_STRUCT
     jne   .L10_ap_res
-    mov   r12d, TY_INT64                # ptr - ptr is the signed distance
+.L10_ap_m2:
+    mov   r12d, TY_INT64                # ptr - ptr (struct values are pointers) is the signed distance
     jmp   .L10_ap_res
 .L10_ap2:
     cmp   ebx, T_OP_STAR

@@ -153,8 +153,9 @@ s0_fail_region:
 #   The hint number is only printed when it is TRUE:
 #   * source buffer, need known (the whole input was measured): smallest M in N+1..64 with size_src(M) >= need ->
 #       "source buffer full; --arena-mb M would suffice"; none -> "source is S bytes; --arena-mb 64 is the maximum and is not enough"
-#   * symbol table: smallest M in N+1..64 whose S0_sym_cap (largest power of two <= size/64) exceeds the current one, i.e.
-#     size_sym(M) >= 128 * current S0_sym_cap -> "... would suffice"; none (N >= 34) -> "symbol table full; --arena-mb 64 is the maximum"
+#   * symbol table: need unknown (the program may simply have more symbols), so no sufficiency is claimed: K = smallest M in N+1..64
+#     whose S0_sym_cap (largest power of two <= size/64) exceeds the current one, i.e. size_sym(M) >= 128 * current S0_sym_cap ->
+#     "symbol table full; --arena-mb K enlarges it" (K = 34 for N < 34); none (N >= 34) -> "symbol table full (maximum 32768 live symbols)"
 #   * any other region (code, patch, data) or unknown need: the need is not known at the point of overflow, so no sufficiency is
 #     claimed: smallest M with size(M) >= 2*size(N), else 64 when N < 64 ->  "<name> full; --arena-mb M enlarges it"; N = 64 ->
 #     "<name> full; --arena-mb 64 is the maximum"
@@ -190,8 +191,7 @@ s0_fail_region_need:
     jne   .Lerr_fr_notsym
     mov   r15, qword ptr [r10 + S0_sym_cap]
     shl   r15, 7                        # size needed for the next power-of-two capacity: 64 * 2 * cap
-    mov   r14d, 1
-    jmp   .Lerr_fr_search
+    jmp   .Lerr_fr_search               # not exact: more capacity does not guarantee the program fits
 .Lerr_fr_notsym:
     test  r15, r15
     jz    .Lerr_fr_approx
@@ -222,6 +222,8 @@ s0_fail_region_need:
 .Lerr_fr_found:
     jmp   .Lerr_fr_emit                 # R8 = M
 .Lerr_fr_none:
+    cmp   rbx, REG_SYM
+    je    .Lerr_fr_symmax
     cmp   r13, ARENA_MB_MAX
     jae   .Lerr_fr_max
     test  r14d, r14d
@@ -263,6 +265,12 @@ s0_fail_region_need:
     mov   edx, 64
     call  .Lerr_put
     jmp   .Lerr_fr_done
+.Lerr_fr_symmax:
+    mov   rdi, r12
+    lea   rsi, [rip + .Lerr_symmax]
+    mov   edx, 60
+    call  .Lerr_put
+    jmp   .Lerr_fr_done
 .Lerr_fr_max_plain:
     mov   rdi, r12
     lea   rsi, [rip + .Lerr_full]
@@ -288,6 +296,7 @@ s0_fail_region_need:
 .Lerr_suffice:  .asciz " would suffice"
 .Lerr_enlarges: .asciz " enlarges it"
 .Lerr_max64:    .asciz "64 is the maximum"
+.Lerr_symmax:   .asciz " full (maximum 32768 live symbols)"
 .Lerr_srcis:    .asciz "source is "
 .Lerr_notenough: .asciz " bytes; --arena-mb 64 is the maximum and is not enough"
 .Lerr_rname_bad: .asciz "region"

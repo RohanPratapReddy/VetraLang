@@ -754,6 +754,29 @@ def _():
     return a
 
 
+@case('buf-declared-after-use-same-offsets', '$fn:"main"() -> int64 { $var: ptr p <- c; $ret 0; }\n$buf[uint8:1] a;\n$buf[uint8:17] b;\n$buf[uint8:1] c;\n')
+def _():
+    a = Asm(); a.pro(1)
+    a.b('48B8' + le64(0), 'mov rax, <bss vaddr + 48> [FIX_BSS]'); a.storel(0)
+    a.imm(0); a.retjmp(); a.ret_epilogue()
+    n = a.off - PRELUDE_LEN
+    rv, bv = layout(n, 0)
+    a.lines[3][0] = '48B8' + le64(bv + 48).upper()
+    return a
+
+@case('struct-pointer-difference-is-signed', '$struct: N { int64 v; }\n$fn:"main"(N a, N b) -> int64 { $ret (a - b) < 0; }\n')
+def _():
+    a = Asm(); a.pro(2); a.spill(0, 0); a.spill(1, 1)
+    def lhs():
+        a.binop(lambda: a.loadl(0), lambda: a.loadl(1), lambda: a.b('4829D8', 'sub rax, rbx'))
+    a.binop(lhs, lambda: a.imm(0), lambda: setcc(0xC, 'l')(a)); a.retjmp(); a.ret_epilogue(); return a
+
+@case('struct-compare-unsigned', '$struct: N { int64 v; }\n$fn:"main"(N a, N b) -> int64 { $ret a < b; }\n')
+def _():
+    a = Asm(); a.pro(2); a.spill(0, 0); a.spill(1, 1)
+    a.binop(lambda: a.loadl(0), lambda: a.loadl(1), lambda: setcc(2, 'b')(a)); a.retjmp(); a.ret_epilogue(); return a
+
+
 def main():
     for f in os.listdir(HERE):
         if f.endswith('.vtra') or f.endswith('.hex'):

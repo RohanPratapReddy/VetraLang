@@ -934,6 +934,77 @@ $fn:"main"() -> int64 {
 }
 EOF
 
+
+# ---- re-review items R1, R6, R7
+acc a-struct-pointer-difference <<'EOF'
+$struct: N { int64 v; }
+$buf[uint8:256] bb;
+$fn:"main"() -> int64 {
+    $var: N a <- bb + 16;
+    $var: N b <- bb + 48;
+    $var: ptr p <- bb;
+    $ret ((a - b) < 0) + ((a - b) // 8) + ((p - b) < 0) + ((a - p) > 0);
+}
+EOF
+acc a-buf-used-before-declaration <<'EOF'
+$fn:"main"() -> int64 {
+    store_u8(late, 7);
+    store_i64(late2 + 8, 9);
+    $ret load_u8(late) + load_i64(late2 + 8);
+}
+$buf[uint8:3] late;
+$buf[uint8:64] late2;
+EOF
+acc a-buf-used-before-declaration-between-fns <<'EOF'
+$fn:"a"() -> int64 { $ret load_u8(mid); }
+$buf[uint8:8] mid;
+$fn:"main"() -> int64 { $ret a() + load_u8(tail); }
+$buf[uint8:8] tail;
+EOF
+rej r-reserved-struct-int64 001 1 "name is a reserved type name" <<'EOF'
+$struct: int64 { }
+EOF
+rej r-reserved-struct-void 001 1 "name is a reserved type name" <<'EOF'
+$struct: void { int64 a; }
+EOF
+rej r-reserved-struct-ptr 001 1 "name is a reserved type name" <<'EOF'
+$struct: ptr { }
+EOF
+rej r-reserved-buf-ptr 001 1 "name is a reserved type name" <<'EOF'
+$buf[uint8:8] ptr;
+EOF
+rej r-reserved-buf-bool 001 1 "name is a reserved type name" <<'EOF'
+$buf[uint8:8] bool;
+EOF
+rej r-reserved-buf-uint8 001 2 "name is a reserved type name" <<'EOF'
+$fn:"main"() { }
+$buf[uint8:8] uint8;
+EOF
+rej r-reserved-fn-int64 001 1 "name is a reserved type name" <<'EOF'
+$fn:"int64"() { }
+EOF
+rej r-reserved-fn-uint64 001 1 "name is a reserved type name" <<'EOF'
+$fn:"uint64"(int64 a) -> int64 { $ret a; }
+EOF
+rej r-reserved-fn-bool 001 1 "name is a reserved type name" <<'EOF'
+$fn:"bool"() { }
+EOF
+rej r-reserved-fn-void 001 1 "name is a reserved type name" <<'EOF'
+$fn:"void"() { }
+EOF
+rej r-reserved-fn-uint8 001 1 "name is a reserved type name" <<'EOF'
+$fn:"uint8"() { }
+EOF
+rej r-buf-dup-after-use 001 3 "name is already declared" <<'EOF'
+$fn:"main"() -> int64 { store_u8(b, 1); $ret 0; }
+$buf[uint8:8] b;
+$buf[uint8:8] b;
+EOF
+rej r-buf-size-zero-after-use 001 2 "buffer size must be at least 1" <<'EOF'
+$fn:"main"() -> int64 { $ret 0; }
+$buf[uint8:0] b;
+EOF
+
 # ================================================================ reject: other tags (limits / unresolved symbols)
 rej r4-undefined-function 004 1 "function nosuch is not defined" <<'EOF'
 $fn:"main"() -> int64 { $ret nosuch(1); }

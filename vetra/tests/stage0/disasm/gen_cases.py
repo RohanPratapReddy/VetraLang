@@ -556,6 +556,31 @@ $fn:"f"() -> int64 { $ret 7; }
 prog('d-else-if-chain-20', '$fn:"pick"(int64 a) -> int64 {\n' + ' $else '.join('$if (a == %d) { $ret %d; }' % (i, i * 3 + 1) for i in range(20)) + ' $else { $ret 99; }\n    $ret 0;\n}\n$fn:"main"() -> int64 { $ret pick(0) + pick(7) + pick(19) + pick(20) + (pick(13) // 10); }\n',
      (1 + 22 + 58 + 99 + (40 // 10)) % 256)
 
+prog('d-struct-pointer-difference', """$struct: N { int64 v; }
+$buf[uint8:256] bb;
+$fn:"main"() -> int64 {
+    $var: N a <- bb + 16;
+    $var: N b <- bb + 48;
+    $var: ptr p <- bb;
+    $var: int64 r <- 0;
+    $if ((a - b) < 0) { r <- r + 1; }
+    $if ((a - b) // 8 == -4) { r <- r + 2; }
+    $if ((p - b) < 0) { r <- r + 4; }
+    $if ((a - p) > 0) { r <- r + 8; }
+    $if (a < b) { r <- r + 16; }
+    $ret r;
+}
+""", 31)
+
+prog('d-buf-declared-after-use', """$fn:"put"(int64 v) -> void { store_u8(late, v); store_i64(late2 + 8, v * 2); }
+$fn:"main"() -> int64 {
+    put(21);
+    $ret load_u8(late) + load_i64(late2 + 8);
+}
+$buf[uint8:3] late;
+$buf[uint8:64] late2;
+""", 63)
+
 def main():
     for f in os.listdir(HERE):
         if f.endswith(('.vtra', '.rc', '.out')):

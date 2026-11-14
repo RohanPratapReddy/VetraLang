@@ -40,7 +40,7 @@ rep() { awk -v s="$1" -v n="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s 
 gen_fail() {
     t_exec_in "$G" "$STAGE0" "$2" -o "$G/o.bin"
     if [ "$T_RC" != 1 ]; then t_fail "$1" "exit $T_RC, expected 1 (a crash would be 139)"; return; fi
-    if grep -Fq '[ERR_BOOT_002] nesting too deep (limit 2000 levels)' "$T_DIR/err"; then t_pass "$1"
+    if grep -Fq '[ERR_BOOT_002] nesting too deep' "$T_DIR/err"; then t_pass "$1"
     else t_fail "$1" "wrong diagnostic: $(head -c 200 "$T_DIR/err")"; fi
 }
 gen_run() {  # NAME FILE want-rc

@@ -1,1 +1,1 @@
-nesting too deep (limit 2000 levels)
+nesting too deep

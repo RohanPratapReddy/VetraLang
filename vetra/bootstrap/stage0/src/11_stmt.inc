@@ -15,7 +15,7 @@
 # Locals: slot = S0_local_count++ (parameters are slots 0..n-1); slots are never reused (frame = total slots).
 # Block scoping: the function body (with the parameters) is scope F = S0_scope (the function ordinal); every nested
 #   `{ }` block (if/else/while bodies) opens a scope F | (k << 33), k = running block number of the function.  The active
-#   scopes form a stack (.L11_bstack, depth limit = the shared nesting limit 2000).  Locals are inserted in the innermost
+#   scopes form a stack (.L11_bstack, depth limit = the shared nesting limit).  Locals are inserted in the innermost
 #   scope; s0_lookup_var searches the active scopes innermost first, then the globals.  A `$var` whose name is visible in ANY
 #   active scope of the function is a redefinition (no shadowing); after the block ends the name is gone and sibling
 #   blocks may reuse it.

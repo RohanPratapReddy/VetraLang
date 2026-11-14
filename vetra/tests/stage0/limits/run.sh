@@ -100,6 +100,16 @@ for kind in fns locals bufs; do
     fi
     lim_ok "sym.$kind.16385.arena64" "$G/sym.vtra" "$D/zero.out" $rc --arena-mb 64
 done
+# more symbols than any arena can hold (S0_sym_cap is a power of two: 65536 slots, 32768 live symbols, at every arena >= 34):
+# the hint is only "enlarges it" (never "would suffice"), and from 34 on the maximum is stated instead of a number
+mk_syms_bufs "$G/sym.vtra" 40000
+if lim_fail sym.bufs.40000 "$G/sym.vtra" ERR_BOOT_002 '--arena-mb'; then
+    if grep -q 'symbol table full; --arena-mb 34 enlarges it' "$D/cerr"; then t_pass sym.bufs.40000.hint_wording; else t_fail sym.bufs.40000.hint_wording "$(head -c 200 "$D/cerr")"; fi
+    if grep -q 'would suffice' "$D/cerr"; then t_fail sym.bufs.40000.no_false_claim "claims it would suffice"; else t_pass sym.bufs.40000.no_false_claim; fi
+fi
+for mb in 34 64; do
+    if lim_fail "sym.bufs.40000.arena$mb" "$G/sym.vtra" ERR_BOOT_002 'symbol table full \(maximum 32768 live symbols\)' --arena-mb $mb; then :; fi
+done
 rm -f "${G:?}/sym.vtra"
 
 # ---------------------------------------------------------------- 3. patch table: 65,536 vs 65,537 pending forward-call fix-ups

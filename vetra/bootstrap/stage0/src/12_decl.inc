@@ -6,6 +6,9 @@
 #
 # Pre-scan (s0_prescan): a token-only walk over the whole file, run twice, rewinding the lexer with s0_lex_save /
 #   s0_lex_restore and giving back the string literals the lexer appended (S0_data_cur is restored after each pass).
+#   Pass B also registers every `$buf` (name, size, bss offset = running S0_bss_size aligned to 16, in declaration order, so
+#   offsets are identical to the in-order case; SYM_NPARAM bit 0 of a buf = defined by the main pass), hence a function may
+#   use a buffer declared later in the file.
 #   Pass A registers every `$struct` name (SYM_STRUCT); pass B registers the field layouts of the structs
 #   (s0_struct_add_field) and the signature of every `$fn` (SYM_FN, SYM_ADDR = -1, SYM_NPARAM, SYM_TYPE = packed return
 #   type, SYM_SIZE bit 1 = signature known).  Function bodies are skipped by brace matching.  The pre-scan is lenient:
@@ -103,6 +106,8 @@ s0_prescan:
     je    .L12_ps_dostruct
     cmp   eax, T_KW_FN
     je    .L12_ps_dofn
+    cmp   eax, T_KW_BUF
+    je    .L12_ps_dobuf
 .L12_ps_generic:
     cmp   eax, T_OP_LBRACE
     jne   .L12_ps_g1
@@ -125,6 +130,11 @@ s0_prescan:
 .L12_ps_dofn:
     mov   edi, r12d
     call  .L12_ps_fn
+    mov   r13, rax
+    jmp   .L12_ps_loop
+.L12_ps_dobuf:
+    mov   edi, r12d
+    call  .L12_ps_buf
     mov   r13, rax
     jmp   .L12_ps_loop
 .L12_ps_done:
@@ -154,6 +164,14 @@ s0_prescan:
     LDS   r12, S0_tok_value
     LDS   r13, S0_tok_ptr
     LDS   r14, S0_tok_len
+    mov   rdi, r13
+    mov   rsi, r14
+    call  .L12_is_typename
+    test  eax, eax
+    jz    .L12_pss_ok
+    xor   r15d, r15d                    # reserved type name: register nothing (the main pass reports it)
+    jmp   .L12_pss_skip
+.L12_pss_ok:
     mov   rdi, r12
     xor   esi, esi
     mov   rdx, r13
@@ -227,6 +245,128 @@ s0_prescan:
     pop   rbx
     ret
 
+# .L12_ps_buf : EDI = pass; current token = $buf.  Pass B registers `$buf[uint8:N] name;` (lenient: anything unusual
+#   leaves the declaration to the main pass).  -> RAX = 0.
+.L12_ps_buf:
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    mov   ebx, edi
+    call  s0_lex_next
+    test  ebx, ebx
+    jz    .L12_psb_ret
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_OP_LBRACK
+    jne   .L12_psb_ret
+    call  s0_lex_next
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_IDENT
+    jne   .L12_psb_ret
+    lea   rdi, [rip + .L12_s_uint8]
+    LDS   rsi, S0_tok_ptr
+    LDS   rdx, S0_tok_len
+    call  s0_str_is
+    test  eax, eax
+    jz    .L12_psb_ret
+    call  s0_lex_next
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_OP_COLON
+    jne   .L12_psb_ret
+    call  s0_lex_next
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_INT
+    jne   .L12_psb_ret
+    LDS   r12, S0_tok_value             # N
+    call  s0_lex_next
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_OP_RBRACK
+    jne   .L12_psb_ret
+    call  s0_lex_next
+    LDS   rax, S0_tok_kind
+    cmp   eax, T_IDENT
+    jne   .L12_psb_ret
+    LDS   rbx, S0_tok_value
+    LDS   r13, S0_tok_ptr
+    LDS   r14, S0_tok_len
+    mov   rdi, r13
+    mov   rsi, r14
+    call  .L12_is_typename
+    test  eax, eax
+    jnz   .L12_psb_ret
+    mov   rdi, rbx
+    xor   esi, esi
+    mov   rdx, r13
+    mov   rcx, r14
+    call  s0_sym_find
+    test  rax, rax
+    jnz   .L12_psb_ret                  # duplicate: the main pass reports it
+    test  r12, r12
+    jz    .L12_psb_ret
+    mov   rax, 0xFFFFFFFF
+    cmp   r12, rax
+    ja    .L12_psb_ret
+    LDS   rcx, S0_bss_size
+    add   rcx, 15
+    and   rcx, -16
+    lea   rdx, [rcx + r12]
+    cmp   rdx, rax
+    ja    .L12_psb_ret                  # too big: the main pass reports it
+    push  rcx
+    push  rdx
+    mov   edi, SYM_BUF
+    mov   rsi, rbx
+    xor   edx, edx
+    mov   rcx, r13
+    mov   r8, r14
+    call  s0_sym_insert
+    pop   rdx
+    pop   rcx
+    mov   qword ptr [rax + SYM_ADDR], rcx
+    mov   qword ptr [rax + SYM_SIZE], r12
+    mov   qword ptr [rax + SYM_TYPE], TY_PTR
+    mov   qword ptr [rax + SYM_NPARAM], 0
+    STS   S0_bss_size, rdx
+.L12_psb_ret:
+    xor   eax, eax
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+
+# ---------------------------------------------------------------------------------------------
+# .L12_is_typename : RDI = name pointer, RSI = length  ->  EAX = 1 if the name is a builtin type name
+#   (int64 uint64 uint8 bool ptr void): such names cannot be declared as struct / buf / function.
+# ---------------------------------------------------------------------------------------------
+.L12_is_typename:
+    push  rbx
+    push  r12
+    push  r13
+    mov   r12, rdi
+    mov   r13, rsi
+    lea   rbx, [rip + .L12_types]
+.L12_itn_loop:
+    cmp   byte ptr [rbx], 0xFF
+    je    .L12_itn_no
+    lea   rdi, [rbx + 1]
+    mov   rsi, r12
+    mov   rdx, r13
+    call  s0_str_is
+    test  eax, eax
+    jnz   .L12_itn_ret
+    lea   rdi, [rbx + 1]
+    call  s0_strlen
+    lea   rbx, [rbx + rax + 2]
+    jmp   .L12_itn_loop
+.L12_itn_no:
+    xor   eax, eax
+.L12_itn_ret:
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+
 # .L12_ps_fn : EDI = pass; current token = $fn.  Pass B registers the signature (name, parameter count, return type).
 #   -> RAX = 0 (the body, if any, is skipped by the caller's brace matching).
 .L12_ps_fn:
@@ -254,6 +394,11 @@ s0_prescan:
     call  .L12_valid_fname
     test  eax, eax
     jz    .L12_psf_ret
+    mov   rdi, r12
+    mov   rsi, r13
+    call  .L12_is_typename
+    test  eax, eax
+    jnz   .L12_psf_ret                  # reserved type name: the main pass reports it
     mov   rdi, r12
     mov   rsi, r13
     call  .L12_pool_add
@@ -441,7 +586,7 @@ s0_prescan:
     mov   byte ptr [rax + rdx], 0
     ret
 .L12_pool_full:
-    FAIL  ERR_BOOT_002, "function name pool full (limit 1 MiB)"
+    FAIL  ERR_BOOT_002, "function name pool full (fixed 1 MiB; split the program)"
 
 # ---------------------------------------------------------------------------------------------
 # s0_parse_type : the current token must be a type name; consumes it  ->  RAX = type word (see 10_expr), including
@@ -531,6 +676,11 @@ s0_parse_type:
     LDS   rax, S0_tok_kind
     cmp   eax, T_IDENT
     jne   .L12_st_noname
+    LDS   rdi, S0_tok_ptr
+    LDS   rsi, S0_tok_len
+    call  .L12_is_typename
+    test  eax, eax
+    jnz   .L12_reserved
     LDS   rdi, S0_tok_value
     xor   esi, esi
     LDS   rdx, S0_tok_ptr
@@ -603,6 +753,8 @@ s0_parse_type:
 .L12_st_noname:
     mov   edi, T_IDENT
     jmp   s0_expect
+.L12_reserved:
+    SYNTAX "name is a reserved type name"
 .L12_st_dup:
     SYNTAX "name is already declared"
 .L12_st_dupfield:
@@ -648,6 +800,11 @@ s0_parse_type:
     LDS   rbx, S0_tok_value
     LDS   r13, S0_tok_ptr
     LDS   r14, S0_tok_len
+    mov   rdi, r13
+    mov   rsi, r14
+    call  .L12_is_typename
+    test  eax, eax
+    jnz   .L12_reserved
     mov   rdi, rbx
     xor   esi, esi
     mov   rdx, r13
@@ -686,6 +843,7 @@ s0_parse_type:
     mov   qword ptr [rax + SYM_ADDR], rcx
     mov   qword ptr [rax + SYM_SIZE], r12
     mov   qword ptr [rax + SYM_TYPE], TY_PTR
+    mov   qword ptr [rax + SYM_NPARAM], 1
     STS   S0_bss_size, rdx
     call  s0_lex_next
     mov   edi, T_OP_SEMI
@@ -696,7 +854,25 @@ s0_parse_type:
     pop   rbx
     ret
 .L12_bf_exists:
-    mov   rcx, qword ptr [rax + SYM_KIND]   # a pre-registered, not yet defined fn/struct is a LATER declaration
+    mov   rcx, qword ptr [rax + SYM_KIND]
+    cmp   rcx, SYM_BUF
+    jne   .L12_bf_ex_fn
+    test  byte ptr [rax + SYM_NPARAM], 1    # registered by the pre-scan, defined here now (offset already assigned)
+    jnz   .L12_bf_dup
+    cmp   qword ptr [rax + SYM_SIZE], r12
+    jne   .L12_bf_mismatch
+    or    qword ptr [rax + SYM_NPARAM], 1
+    call  s0_lex_next
+    mov   edi, T_OP_SEMI
+    call  s0_expect
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+.L12_bf_mismatch:
+    SYNTAX "internal error: buffer differs from the declaration pre-scan"
+.L12_bf_ex_fn:                          # a pre-registered, not yet defined fn/struct is a LATER declaration
     cmp   rcx, SYM_FN
     jne   .L12_bf_ex_st
     test  byte ptr [rax + SYM_SIZE], 5
@@ -804,6 +980,11 @@ s0_parse_type:
     call  s0_intrinsic_lookup
     test  eax, eax
     jnz   .L12_fn_intr
+    mov   rdi, r12
+    mov   rsi, r13
+    call  .L12_is_typename
+    test  eax, eax
+    jnz   .L12_reserved
     mov   rdi, r12
     mov   rsi, r13
     call  s0_fnv1a64
