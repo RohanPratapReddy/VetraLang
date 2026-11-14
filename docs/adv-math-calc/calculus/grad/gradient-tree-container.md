@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 43199 entries** of [`derivatives.md`](./derivatives.md) (41862 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 44269 entries** of [`derivatives.md`](./derivatives.md) (42932 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(43199 entries, source of truth)"]
+    CAT["derivatives.md<br/>(44269 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 382 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 735 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2268 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 43199 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 397 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 758 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2329 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 44269 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3386**.
+Total branch records (levels 1-3 plus root): **3485**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41862 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 42932 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 363770 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 373024 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **43199** |
-| Branch records `B` | root + parts + chapters + groups | **3386** |
-| Hot leaf array | `8 * N` bytes | **345592 B** |
-| Branch records | `16 * B` bytes | **54176 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **309594 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **709362 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4398917 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1567371 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 42381 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **44269** |
+| Branch records `B` | root + parts + chapters + groups | **3485** |
+| Hot leaf array | `8 * N` bytes | **354152 B** |
+| Branch records | `16 * B` bytes | **55760 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **317264 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **727176 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 4534016 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1623615 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 43451 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `709362` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`363770` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `727176` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`373024` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 43199 leaves have **9598 distinct derived head symbols**; the mean head-bucket size is **4.50** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (372), `aten` (367), `x` (285), `Euler` (277), `Space` (235), `Number` (212). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 44269 leaves have **9842 distinct derived head symbols**; the mean head-bucket size is **4.50** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (373), `aten` (367), `x` (285), `Euler` (278), `Space` (236), `Number` (212). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (43199); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (44269); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(43199u32, t.$_leaf_count_$);                 # 41862 rows + 1337 rule lines
-    assert_eq(3386u32, t.$_branch_count_$);                # root + 382 parts + 735 chapters + 2268 groups
+    assert_eq(44269u32, t.$_leaf_count_$);                 # 42932 rows + 1337 rule lines
+    assert_eq(3485u32, t.$_branch_count_$);                # root + 397 parts + 758 chapters + 2329 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 43199u32), all);
+    assert_eq((0u32, 44269u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2135,17 +2135,55 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P381.C01 | Image radius r, incidence angle theta from the optical axis, focal length f (pixels or length as stated), baseline B, disparity d; all derivative and closed-form identities machine-checked | 43157 | 43179 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P382** | **Image gradients, optical flow, features and resampling** | 43179 | 43199 | 20 |  |  |  |  |
 | P382.C01 | Intensity I(x, y, t) with partial derivatives I_x, I_y, I_t; Gaussian G_s(x, y) = exp(-(x**2 + y**2)/(2 s**2))/(2 pi s**2) | 43179 | 43199 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P383** | **Quadrature: Newton-Cotes, Gauss families, Clenshaw-Curtis, Romberg, Euler-Maclaurin, error constants** | 43199 | 43279 | 80 |  |  |  |  |
+| P383.C01 | Closed Newton-Cotes rules on nodes x_i = a + i h, h = (b-a)/n, f_i = f(x_i); I - Q = c h**(m+1) f**(m)(xi) with xi in (a,b) (error constants computed exactly from monomial moments) | 43199 | 43215 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P383.C02 | Composite rules on N panels (error for f smooth on [a,b], h = (b-a)/n) | 43215 | 43224 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P383.C03 | Gauss quadrature on [-1,1] (n nodes, degree of exactness 2n - 1; nodes are roots of the orthogonal polynomial; weights positive, sum to the moment mu_0) | 43224 | 43254 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P383.C04 | Clenshaw-Curtis, Fejer, Romberg, Euler-Maclaurin and special-purpose rules | 43254 | 43279 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P384** | **Root finding and nonlinear equations: orders, error constants, bracketing, polynomial roots** | 43279 | 43332 | 53 |  |  |  |  |
+| P384.C01 | Convergence notions (e_k = x_k - x*): order p and asymptotic error constant C = lim \|e_(k+1)\|/\|e_k\|**p | 43279 | 43332 | 53 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P385** | **Interpolation, splines, approximation theory and least squares** | 43332 | 43408 | 76 |  |  |  |  |
+| P385.C01 | Polynomial interpolation, nodes and error (nodes x_0..x_n distinct, omega(x) = prod (x - x_i)) | 43332 | 43361 | 29 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P385.C02 | Splines and piecewise polynomials | 43361 | 43391 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P385.C03 | Least squares (A in R**(m x n), m >= n, full column rank unless stated) | 43391 | 43408 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P386** | **Iterative linear solvers, direct solvers and eigenvalue algorithms: convergence rates and costs** | 43408 | 43475 | 67 |  |  |  |  |
+| P386.C01 | Stationary and Krylov iterations for A x = b (rho = spectral radius, kappa = cond_2(A), e_k = x - x_k) | 43408 | 43453 | 45 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P386.C02 | Eigenvalue algorithms | 43453 | 43475 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P387** | **Time integration stability, finite difference/volume/element schemes for PDEs: amplification factors, truncation errors, stability limits** | 43475 | 43538 | 63 |  |  |  |  |
+| P387.C01 | Stability functions and regions of time integrators (test equation y' = lambda y, z = h lambda, y_(n+1) = R(z) y_n) | 43475 | 43508 | 33 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P387.C02 | Finite difference schemes for model PDEs (grid x_j = j dx, t_n = n dt; Courant number nu = a dt/dx; r = D dt/dx**2; amplification G(k) of the Fourier mode e**(i k x_j)) | 43508 | 43538 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P388** | **Optimization algorithms: convergence rates, complexity bounds and update rules** | 43538 | 43605 | 67 |  |  |  |  |
+| P388.C01 | Rules | 43538 | 43605 | 67 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P389** | **Floating-point arithmetic and rounding error analysis** | 43605 | 43660 | 55 |  |  |  |  |
+| P389.C01 | IEEE 754 formats and rounding (u = unit roundoff = eps/2 for round to nearest; eps = machine epsilon = spacing of 1.0 to the next float) | 43605 | 43660 | 55 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P390** | **Monte Carlo, variance reduction, random number generation and quasi-Monte Carlo** | 43660 | 43715 | 55 |  |  |  |  |
+| P390.C01 | Rules | 43660 | 43715 | 55 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P391** | **Reaction kinetics: rate laws, integrated forms, half-lives, mechanisms and rate theories** | 43715 | 43812 | 97 |  |  |  |  |
+| P391.C01 | Rules | 43715 | 43767 | 52 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P391.C02 | Reactor design equations (ideal reactors; F flow rate, V volume, X conversion, v_0 volumetric feed rate, tau = V/v_0) | 43767 | 43812 | 45 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P392** | **Dimensionless numbers, fluid flow, heat and mass transfer correlations with validity ranges** | 43812 | 43901 | 89 |  |  |  |  |
+| P392.C01 | Dimensionless groups (rho density, mu viscosity, nu = mu/rho, k thermal conductivity, c_p heat capacity, alpha = k/(rho c_p), D diffusivity, h heat-transfer coefficient, k_c mass-transfer coefficient, L length) | 43812 | 43901 | 89 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P393** | **Mass transfer, diffusion, transport property estimation and separation processes** | 43901 | 43996 | 95 |  |  |  |  |
+| P393.C01 | Rules | 43901 | 43996 | 95 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P394** | **Thermodynamic models: equations of state, mixing rules, activity coefficient models, phase and reaction equilibria** | 43996 | 44071 | 75 |  |  |  |  |
+| P394.C01 | Cubic equations of state (T_c, P_c critical constants, omega acentric factor, Z = P v/(R T), A = a p/(R T)**2, B = b p/(R T)) | 43996 | 44071 | 75 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P395** | **Electrochemistry, ionic transport and electrochemical engineering** | 44071 | 44135 | 64 |  |  |  |  |
+| P395.C01 | Rules | 44071 | 44135 | 64 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P396** | **Process dynamics and control: transfer functions, responses, Pid tuning rules, stability and control structures** | 44135 | 44209 | 74 |  |  |  |  |
+| P396.C01 | Plant models (K process gain, tau time constant, theta dead time, zeta damping ratio, omega_n natural frequency) | 44135 | 44209 | 74 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P397** | **Bioreactors, polymerization, catalysis, combustion and process-calculation relations** | 44209 | 44269 | 60 |  |  |  |  |
+| P397.C01 | Rules | 44209 | 44269 | 60 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 57819 lines, SHA-256 `70706daee3d3bf53d9baf9eec610b139ec65166389fb6d41349d2c69921e4f88` |
-| Table rows parsed | 41862 |
+| Source file | `derivatives.md`, 59319 lines, SHA-256 `ff391de14064f229f8769ac4221c04d38265194129310e55e2ef11f3c9d21856` |
+| Table rows parsed | 42932 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **43199** |
-| Source pipe-lines accounted for | 47735 = 41862 rows + 1337 rule rows + 2268 header rows + 2268 separator rows |
+| **Leaves emitted below** | **44269** |
+| Source pipe-lines accounted for | 48927 = 42932 rows + 1337 rule rows + 2329 header rows + 2329 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 43199 of 43199 |
+| Entries present in the output | 44269 of 44269 |
 
 ## 16.2 Reading the catalog
 
@@ -53182,6 +53220,1324 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | | | | | **Resampling kernels** | |
 | 43197 | `0xEB42` | `0fd0434f` | `Row` | `Bicubic (Keys, a = -1/2) kernel` | `W(x) = (3/2)\|x\|**3 - (5/2)\|x\|**2 + 1 for \|x\| <= 1; -(1/2)\|x\|**3 + (5/2)\|x\|**2 - 4 \|x\| + 2 for 1 < \|x\| < 2; 0 otherwise; sum_k W(u - k) = 1` |
 | 43198 | `0xEB43` | `a4ff6b1d` | `Row` | `Bilinear interpolation` | `f(x, y) = (1 - a)(1 - b) f00 + a (1 - b) f10 + (1 - a) b f01 + a b f11 for fractional offsets a, b` |
+
+
+### Part P383 — Quadrature: Newton-Cotes, Gauss families, Clenshaw-Curtis, Romberg, Euler-Maclaurin, error constants  (leaves 43199..43278)
+
+
+#### P383.C01 Closed Newton-Cotes rules on nodes x_i = a + i h, h = (b-a)/n, f_i = f(x_i); I - Q = c h**(m+1) f**(m)(xi) with xi in (a,b) (error constants computed exactly from monomial moments)  (leaves 43199..43214, 16 leaves)
+
+| ord | pid | key | kind | expression | Formula and error |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Closed Newton-Cotes, n = 1..8** | |
+| 43199 | `0xDCDF` | `500d4047` | `Row` | `Trapezoidal rule (n = 1)` | `Q = h/2 (f_0 + f_1); I - Q = -h**3/12 f''(xi); degree of exactness 1` |
+| 43200 | `0xDCE0` | `83e90d15` | `Row` | `Simpson 1/3 rule (n = 2)` | `Q = h/3 (f_0 + 4 f_1 + f_2); I - Q = -h**5/90 f**(4)(xi); degree of exactness 3` |
+| 43201 | `0xDCE1` | `9a9424e9` | `Row` | `Simpson 3/8 rule (n = 3)` | `Q = 3h/8 (f_0 + 3 f_1 + 3 f_2 + f_3); I - Q = -3 h**5/80 f**(4)(xi); degree 3` |
+| 43202 | `0xDCE2` | `6f964ba4` | `Row` | `Boole rule (n = 4)` | `Q = 2h/45 (7 f_0 + 32 f_1 + 12 f_2 + 32 f_3 + 7 f_4); I - Q = -8 h**7/945 f**(6)(xi); degree 5 (often misnamed Bode)` |
+| 43203 | `0xDCE3` | `080aac23` | `Row` | `Newton-Cotes n = 5` | `Q = 5h/288 (19 f_0 + 75 f_1 + 50 f_2 + 50 f_3 + 75 f_4 + 19 f_5); I - Q = -275 h**7/12096 f**(6)(xi); degree 5` |
+| 43204 | `0xDCE4` | `766d8f52` | `Row` | `Newton-Cotes n = 6 (Weddle-type base rule)` | `Q = h/140 (41 f_0 + 216 f_1 + 27 f_2 + 272 f_3 + 27 f_4 + 216 f_5 + 41 f_6); I - Q = -9 h**9/1400 f**(8)(xi); degree 7` |
+| 43205 | `0xDCE5` | `0a0aaf49` | `Row` | `Newton-Cotes n = 7` | `weights h/17280 (5257, 25039, 9261, 20923, 20923, 9261, 25039, 5257); I - Q = -8183 h**9/518400 f**(8)(xi); degree 7` |
+| 43206 | `0xDCE6` | `130abd74` | `Row` | `Newton-Cotes n = 8` | `weights h/14175 (3956, 23552, -3712, 41984, -18160, 41984, -3712, 23552, 3956); I - Q = -2368 h**11/467775 f**(10)(xi); degree 9; first rule with negative weights` |
+| 43207 | `0xDCE7` | `10ff31ea` | `Row` | `Newton-Cotes parity rule` | `for even n the degree of exactness is n + 1 and the error involves f**(n+2); for odd n the degree is n and the error involves f**(n+1)` |
+| 43208 | `0xDCE8` | `27910e2d` | `Row` | `Newton-Cotes instability` | `closed rules have negative weights for n = 8 and every n >= 10 (n <= 7 and n = 9 are positive); sum of \|w_i\| grows exponentially in n, so high-order closed rules are not used` |
+| 43209 | `0xDCE9` | `b761bdf8` | `Row` | `Weddle rule` | `Q = 3h/10 (f_0 + 5 f_1 + f_2 + 6 f_3 + f_4 + 5 f_5 + f_6), a 7-point rule of degree 5 with positive weights (a modification of the n = 6 Newton-Cotes rule); I - Q = -h**7/140 f**(6)(xi) for the 7-point form` |
+| | | | | **Open Newton-Cotes, h = (b-a)/(n+2), nodes x_1..x_(n+1)** | |
+| 43210 | `0xDCEA` | `8c3545e2` | `Row` | `Midpoint (rectangle) rule, n = 0` | `Q = 2h f_1 = (b-a) f(m); I - Q = h**3/3 f''(xi) = (b-a)**3/24 f''(xi)` |
+| 43211 | `0xDCEB` | `c51487db` | `Row` | `Open n = 1` | `Q = 3h/2 (f_1 + f_2); I - Q = 3 h**3/4 f''(xi)` |
+| 43212 | `0xDCEC` | `50c8260a` | `Row` | `Milne rule (open n = 2)` | `Q = 4h/3 (2 f_1 - f_2 + 2 f_3); I - Q = 14 h**5/45 f**(4)(xi); degree 3` |
+| 43213 | `0xDCED` | `c7148b01` | `Row` | `Open n = 3` | `Q = 5h/24 (11 f_1 + f_2 + f_3 + 11 f_4); I - Q = 95 h**5/144 f**(4)(xi)` |
+| 43214 | `0xDCEE` | `c8148c94` | `Row` | `Open n = 4` | `Q = h/10 (33 f_1 - 42 f_2 + 78 f_3 - 42 f_4 + 33 f_5); I - Q = 41 h**7/140 f**(6)(xi)` |
+
+
+#### P383.C02 Composite rules on N panels (error for f smooth on [a,b], h = (b-a)/n)  (leaves 43215..43223, 9 leaves)
+
+| ord | pid | key | kind | expression | Formula and error |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Composite rules** | |
+| 43215 | `0xDCEF` | `2e0cdf87` | `Row` | `Composite left or right rectangle` | `Q = h sum f(x_i); I - Q = +-(b-a)/2 h (f'(b) - f'(a)) + O(h**2): order 1` |
+| 43216 | `0xDCF0` | `555b6288` | `Row` | `Composite midpoint` | `Q = h sum f(a + (i - 1/2) h); I - Q = (b-a) h**2/24 f''(xi); asymptotically h**2/24 (f'(b) - f'(a))` |
+| 43217 | `0xDCF1` | `e83b386c` | `Row` | `Composite trapezoid` | `T = h (f_0/2 + f_1 + ... + f_(N-1) + f_N/2); I - T = -(b-a) h**2/12 f''(xi); asymptotically -h**2/12 (f'(b) - f'(a))` |
+| 43218 | `0xDCF2` | `f6cb5dcf` | `Row` | `Composite Simpson` | `S = h/3 (f_0 + 4 f_1 + 2 f_2 + ... + 4 f_(N-1) + f_N), N even; I - S = -(b-a) h**4/180 f**(4)(xi)` |
+| 43219 | `0xDCF3` | `ed72a051` | `Row` | `Simpson as Richardson` | `S = (4 T(h) - T(2h))/3 = (2 M + T)/3 with M the midpoint sum; eliminates the h**2 error term` |
+| 43220 | `0xDCF4` | `09888921` | `Row` | `Boole as Richardson` | `Boole composite = (16 S(h) - S(2h))/15, error term O(h**6) with constant -(2/945) h**6 (b-a) f**(6)(xi) in the composite form` |
+| 43221 | `0xDCF5` | `7a7620bb` | `Row` | `Composite Simpson 3/8` | `I - Q = -(b-a) h**4/80 f**(4)(xi), N a multiple of 3` |
+| 43222 | `0xDCF6` | `6e2ff608` | `Row` | `Midpoint-trapezoid relation` | `T(h/2) = (T(h) + M(h))/2, so doubling reuses all previous function values` |
+| 43223 | `0xDCF7` | `eefce539` | `Row` | `Trapezoid on periodic analytic functions` | `for 2 pi-periodic analytic f, the N-point trapezoid error decays geometrically: error ~ exp(-a N) when f is analytic in the strip \|Im z\| < a` |
+
+
+#### P383.C03 Gauss quadrature on [-1,1] (n nodes, degree of exactness 2n - 1; nodes are roots of the orthogonal polynomial; weights positive, sum to the moment mu_0)  (leaves 43224..43253, 30 leaves)
+
+| ord | pid | key | kind | expression | Nodes, weights, error |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Gauss-Legendre** | |
+| 43224 | `0xDCF8` | `577d53a5` | `Row` | `Gauss-Legendre error` | `I - Q_n = (b-a)**(2n+1) (n!)**4/((2n+1) ((2n)!)**3) f**(2n)(xi)` |
+| 43225 | `0xDCF9` | `9517a2a3` | `Row` | `Gauss-Legendre n = 1` | `node 0, weight 2 (midpoint rule); I - Q = f''(xi)/3` |
+| 43226 | `0xDCFA` | `9617a436` | `Row` | `Gauss-Legendre n = 2` | `nodes +-1/sqrt(3) = +-0.5773502692, weights 1, 1; error f**(4)(xi)/135` |
+| 43227 | `0xDCFB` | `9717a5c9` | `Row` | `Gauss-Legendre n = 3` | `nodes 0, +-sqrt(3/5) = +-0.7745966692, weights 8/9, 5/9, 5/9; error f**(6)(xi)/15750` |
+| 43228 | `0xDCFC` | `9817a75c` | `Row` | `Gauss-Legendre n = 4` | `nodes +-sqrt(3/7 - (2/7) sqrt(6/5)) = +-0.3399810436, +-sqrt(3/7 + (2/7) sqrt(6/5)) = +-0.8611363116; weights (18 + sqrt(30))/36 = 0.6521451549, (18 - sqrt(30))/36 = 0.3478548451` |
+| 43229 | `0xDCFD` | `9917a8ef` | `Row` | `Gauss-Legendre n = 5` | `nodes 0, +-(1/3) sqrt(5 - 2 sqrt(10/7)) = +-0.5384693101, +-(1/3) sqrt(5 + 2 sqrt(10/7)) = +-0.9061798459; weights 128/225, (322 + 13 sqrt(70))/900 = 0.4786286705, (322 - 13 sqrt(70))/900 = 0.2369268851` |
+| 43230 | `0xDCFE` | `3e73e84d` | `Row` | `Gauss-Legendre weight formula` | `w_i = 2/((1 - x_i**2) (P_n'(x_i))**2) = 2 (1 - x_i**2)/(n P_(n-1)(x_i))**2` |
+| 43231 | `0xDCFF` | `a2978389` | `Row` | `Gauss-Legendre node asymptotics` | `x_i ~ cos(pi (i - 1/4)/(n + 1/2)) (i = 1..n, i-th root from the largest), error O(n**-2)` |
+| 43232 | `0xDD00` | `699c2478` | `Row` | `Golub-Welsch algorithm` | `nodes are the eigenvalues of the symmetric tridiagonal Jacobi matrix (zero diagonal, off-diagonal i/sqrt(4 i**2 - 1) for Legendre); w_i = mu_0 v_(i,1)**2 with v_i the normalised eigenvector` |
+| 43233 | `0xDD01` | `5dacbd58` | `Row` | `Gauss-Legendre convergence for analytic f` | `error ~ rho**(-2n) when f is analytic inside the Bernstein ellipse E_rho with foci +-1 (twice the geometric rate of Clenshaw-Curtis estimates)` |
+| 43234 | `0xDD02` | `537675d9` | `Row` | `Composite Gauss-Legendre 2-point` | `order 4 per panel, same order as Simpson with fewer nodes per accuracy` |
+| | | | | **Other Gauss families** | |
+| 43235 | `0xDD03` | `b6dac253` | `Row` | `Gauss-Chebyshev (first kind)` | `weight 1/sqrt(1 - x**2); nodes x_i = cos((2 i - 1) pi/(2 n)), equal weights pi/n; I - Q = 2 pi/(2**(2n) (2n)!) f**(2n)(xi)` |
+| 43236 | `0xDD04` | `9411393d` | `Row` | `Gauss-Chebyshev (second kind)` | `weight sqrt(1 - x**2); nodes cos(i pi/(n+1)), weights pi/(n+1) sin**2(i pi/(n+1))` |
+| 43237 | `0xDD05` | `fd2b69c4` | `Row` | `Gauss-Laguerre` | `weight e**(-x) on [0,inf); nodes roots of L_n; w_i = x_i/((n+1)**2 L_(n+1)(x_i)**2); error (n!)**2/(2n)! f**(2n)(xi)` |
+| 43238 | `0xDD06` | `c8f1fb8d` | `Row` | `Gauss-Hermite` | `weight e**(-x**2) on (-inf,inf); nodes roots of H_n; w_i = 2**(n-1) n! sqrt(pi)/(n**2 H_(n-1)(x_i)**2); error n! sqrt(pi)/(2**n (2n)!) f**(2n)(xi)` |
+| 43239 | `0xDD07` | `ef11b28d` | `Row` | `Gauss-Hermite n = 3` | `nodes 0, +-sqrt(3/2) = +-1.2247448714; weights 2 sqrt(pi)/3, sqrt(pi)/6` |
+| 43240 | `0xDD08` | `e7394d33` | `Row` | `Gauss-Jacobi` | `weight (1-x)**alpha (1+x)**beta, alpha, beta > -1; nodes roots of P_n^(alpha,beta); Legendre alpha = beta = 0, Chebyshev first kind alpha = beta = -1/2` |
+| 43241 | `0xDD09` | `5928cd50` | `Row` | `Gauss-Gegenbauer` | `weight (1 - x**2)**(lambda - 1/2), lambda > -1/2; special case of Gauss-Jacobi with alpha = beta = lambda - 1/2` |
+| 43242 | `0xDD0A` | `5fe3f774` | `Row` | `Gauss-generalized Laguerre` | `weight x**alpha e**(-x), alpha > -1; nodes roots of L_n^(alpha)` |
+| 43243 | `0xDD0B` | `a71c2feb` | `Row` | `Gauss-Hermite for expectations` | `E[f(X)] for X ~ N(mu, sigma**2) = (1/sqrt(pi)) sum w_i f(mu + sqrt(2) sigma x_i) with Gauss-Hermite nodes and weights` |
+| 43244 | `0xDD0C` | `4253a9ba` | `Row` | `Gauss-Lobatto (n points incl. endpoints)` | `degree 2n - 3; interior nodes roots of P_(n-1)'; weights 2/(n (n-1) P_(n-1)(x_i)**2); includes x = +-1 with weight 2/(n(n-1))` |
+| 43245 | `0xDD0D` | `78480fb9` | `Row` | `Gauss-Lobatto n = 4` | `nodes +-1, +-1/sqrt(5) = +-0.4472135955, weights 1/6, 5/6` |
+| 43246 | `0xDD0E` | `77480e26` | `Row` | `Gauss-Lobatto n = 5` | `nodes 0, +-sqrt(3/7) = +-0.6546536707, +-1, weights 32/45, 49/90, 1/10` |
+| 43247 | `0xDD0F` | `b084f1b2` | `Row` | `Gauss-Radau (n points, one endpoint x = -1)` | `degree 2n - 2; interior nodes roots of (P_(n-1) + P_n)/(1 + x); weight at -1 equal to 2/n**2` |
+| 43248 | `0xDD10` | `12ab01d7` | `Row` | `Gauss-Radau n = 2` | `nodes -1, 1/3; weights 1/2, 3/2` |
+| 43249 | `0xDD11` | `11ab0044` | `Row` | `Gauss-Radau n = 3` | `nodes -1, (1 - sqrt(6))/5 = -0.2898979486, (1 + sqrt(6))/5 = 0.6898979486; weights 2/9, (16 + sqrt(6))/18 = 1.0249716523, (16 - sqrt(6))/18 = 0.7528061254` |
+| 43250 | `0xDD12` | `52889123` | `Row` | `Gauss-Kronrod G7K15` | `7-point Gauss nested in 15-point Kronrod rule of degree 23; error estimate (200 \|G - K\|)**1.5 used in QUADPACK qags` |
+| 43251 | `0xDD13` | `2c07841e` | `Row` | `Gauss-Kronrod degree` | `an (n, 2n+1) Kronrod extension has degree 3n + 1 (n even) or 3n + 2 (n odd)` |
+| 43252 | `0xDD14` | `72d17baa` | `Row` | `Patterson rules` | `nested sequence 1, 3, 7, 15, 31, 63, 127, 255 points of degree 1, 5, 11, 23, 47, 95, 191, 383` |
+| 43253 | `0xDD15` | `9ff0fdb6` | `Row` | `Gauss-Legendre vs Newton-Cotes` | `n Gauss nodes reach degree 2n - 1 where n Newton-Cotes nodes reach about n; Gauss weights are always positive` |
+
+
+#### P383.C04 Clenshaw-Curtis, Fejer, Romberg, Euler-Maclaurin and special-purpose rules  (leaves 43254..43278, 25 leaves)
+
+| ord | pid | key | kind | expression | Formula and error |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Clenshaw-Curtis and relatives** | |
+| 43254 | `0xDD16` | `ec1bee19` | `Row` | `Clenshaw-Curtis rule` | `nodes x_k = cos(k pi/n), k = 0..n (Chebyshev extrema), positive weights, degree of exactness n (n + 1 for even n by symmetry), computed in O(n log n) by FFT` |
+| 43255 | `0xDD17` | `c6ea9dc5` | `Row` | `Clenshaw-Curtis weights (n even)` | `w_0 = w_n = 1/(n**2 - 1); w_k = (2/n) (1 - sum_(j=1..n/2) b_j cos(2 j k pi/n)/(4 j**2 - 1)), b_j = 1 for j = n/2, 2 otherwise` |
+| 43256 | `0xDD18` | `9d96753e` | `Row` | `Fejer rule of first kind` | `nodes x_k = cos((2k - 1) pi/(2n)), positive weights, degree n - 1; not nested` |
+| 43257 | `0xDD19` | `e1aac7cc` | `Row` | `Fejer rule of second kind` | `nodes x_k = cos(k pi/n), k = 1..n-1 (Clenshaw-Curtis without endpoints), degree n - 1` |
+| 43258 | `0xDD1A` | `6519bd83` | `Row` | `Clenshaw-Curtis nesting` | `the n and 2n point rules share nodes (n doubled) so previous evaluations are reused` |
+| 43259 | `0xDD1B` | `c74eaac4` | `Row` | `Clenshaw-Curtis convergence` | `error O(n**(-k)) for f with k-th derivative of bounded variation; geometric rho**(-n) for analytic f, close to Gauss-Legendre for many integrands` |
+| 43260 | `0xDD1C` | `31b731b1` | `Row` | `Trefethen comparison` | `for f analytic in E_rho the Gauss rule gives error O(rho**(-2n)) and Clenshaw-Curtis O(rho**(-n)) in theory, but in practice Clenshaw-Curtis often matches Gauss for moderate n` |
+| 43261 | `0xDD1D` | `13416b77` | `Row` | `Romberg integration` | `R(j,0) = T(h_j), h_j = (b-a)/2**j; R(j,k) = (4**k R(j,k-1) - R(j-1,k-1))/(4**k - 1); R(j,k) has error O(h_j**(2k+2))` |
+| 43262 | `0xDD1E` | `76e78fae` | `Row` | `Romberg first columns` | `R(j,1) is composite Simpson, R(j,2) is composite Boole` |
+| 43263 | `0xDD1F` | `174a704f` | `Row` | `Trapezoid asymptotic expansion` | `T(h) = I + sum_(k>=1) B_(2k) h**(2k)/(2k)! (f**(2k-1)(b) - f**(2k-1)(a)): only even powers of h, which makes Romberg work` |
+| 43264 | `0xDD20` | `7994f115` | `Row` | `Euler-Maclaurin coefficients` | `B_2/2! = 1/12, B_4/4! = -1/720, B_6/6! = 1/30240, B_8/8! = -1/1209600` |
+| 43265 | `0xDD21` | `c068bcec` | `Row` | `Tanh-sinh (double exponential) quadrature` | `x = tanh((pi/2) sinh t), w(t) = (pi/2) cosh t/cosh**2((pi/2) sinh t); trapezoid in t gives error exp(-c n/log n) and handles endpoint singularities` |
+| 43266 | `0xDD22` | `45bc0289` | `Row` | `Exp-sinh quadrature` | `x = exp((pi/2) sinh t) for integrals on [0, inf) with algebraic endpoint behaviour` |
+| 43267 | `0xDD23` | `f37c80b4` | `Row` | `Sinh-sinh quadrature` | `x = sinh((pi/2) sinh t) for integrals on (-inf, inf)` |
+| 43268 | `0xDD24` | `9777816a` | `Row` | `Sinc quadrature` | `integral f ~ h sum f(kh) for f analytic in a strip of half-width d, error exp(-2 pi d/h)` |
+| 43269 | `0xDD25` | `dfadc2d5` | `Row` | `Filon quadrature` | `integral f(x) cos(w x) dx with f replaced by a quadratic interpolant on each panel and the oscillatory moments done exactly; cost independent of w` |
+| 43270 | `0xDD26` | `b0862d9c` | `Row` | `Levin collocation` | `integral f(x) e**(i w g(x)) dx evaluated by solving p' + i w g' p = f, then I = p(b) e**(i w g(b)) - p(a) e**(i w g(a))` |
+| 43271 | `0xDD27` | `7ec3614b` | `Row` | `Lyness-Ninham rule` | `endpoint singularity x**s f(x), s > -1 treated by product integration with weights from exact moments of x**s` |
+| 43272 | `0xDD28` | `f2aca86e` | `Row` | `Product integration` | `integral w(x) f(x) dx ~ sum w_i f(x_i) with w_i = integral w(x) l_i(x) dx (moments of weight w, interpolation at chosen nodes)` |
+| 43273 | `0xDD29` | `3db4f774` | `Row` | `Adaptive Simpson stopping rule` | `accept the panel when \|S(a,m) + S(m,b) - S(a,b)\| <= 15 eps; the refined value S2 + (S2 - S1)/15 is then used (Richardson)` |
+| 43274 | `0xDD2A` | `8ee32cb8` | `Row` | `Monotone and error-estimate relation` | `for the trapezoid with f'' >= 0 the rule overestimates (T >= I) and the midpoint underestimates (M <= I)` |
+| 43275 | `0xDD2B` | `0957aaf6` | `Row` | `Peano kernel error representation` | `for a rule of degree m, I - Q = integral f**(m+1)(t) K(t) dt/m! with the Peano kernel K(t) = (I - Q)[(x - t)_+**m]` |
+| 43276 | `0xDD2C` | `fc4db0f7` | `Row` | `Method of undetermined coefficients` | `n+1 equispaced nodes with weights solving the Vandermonde system sum w_i x_i**k = integral x**k, k = 0..n, reproduce Newton-Cotes` |
+| 43277 | `0xDD2D` | `adf1e4ba` | `Row` | `Monte Carlo vs quadrature in d dimensions` | `tensor-product Gauss with n points per axis costs n**d evaluations; error O(n**(-r/d)) for r-times differentiable f, versus MC error O(N**(-1/2)) independent of d` |
+| 43278 | `0xDD2E` | `bd5cf781` | `Row` | `Smolyak sparse grid quadrature` | `A(q,d) = sum over q-d+1 <= \|i\| <= q of (-1)**(q-\|i\|) binom(d-1, q-\|i\|) (U_(i_1) x ... x U_(i_d)); N ~ 2**q q**(d-1)/(d-1)! points; error O(N**(-r) (log N)**((d-1)(r+1)))` |
+
+
+### Part P384 — Root finding and nonlinear equations: orders, error constants, bracketing, polynomial roots  (leaves 43279..43331)
+
+
+#### P384.C01 Convergence notions (e_k = x_k - x*): order p and asymptotic error constant C = lim \|e_(k+1)\|/\|e_k\|**p  (leaves 43279..43331, 53 leaves)
+
+| ord | pid | key | kind | expression | Iteration, order and error constant |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Convergence definitions** | |
+| 43279 | `0xDD2F` | `c1dd409f` | `Row` | `Order of convergence` | `\|e_(k+1)\| ~ C \|e_k\|**p; p = 1 linear (needs C < 1), p = 2 quadratic, p > 1 superlinear; p estimated by log(\|e_(k+1)\|/\|e_k\|)/log(\|e_k\|/\|e_(k-1)\|)` |
+| 43280 | `0xDD30` | `b1c7e174` | `Row` | `Efficiency index` | `E = p**(1/w) with w function evaluations per step: Newton sqrt(2) = 1.414 (f and f'), secant 1.618, Halley 3**(1/3) = 1.442 (f, f', f''), Steffensen sqrt(2)` |
+| 43281 | `0xDD31` | `1ca55ab1` | `Row` | `Fixed-point iteration` | `x_(k+1) = g(x_k) converges locally if \|g'(x*)\| < 1, with e_(k+1) ~ g'(x*) e_k; if g' = ... = g**(p-1) = 0 at x* the order is p with C = \|g**(p)(x*)\|/p!` |
+| 43282 | `0xDD32` | `094dbde6` | `Row` | `Banach contraction theorem` | `if \|g(x) - g(y)\| <= L \|x - y\| with L < 1 on a closed set mapped into itself, the fixed point is unique and \|x_k - x*\| <= L**k/(1 - L) \|x_1 - x_0\|` |
+| | | | | **Newton-type methods** | |
+| 43283 | `0xDD33` | `2b1cef90` | `Row` | `Newton-Raphson` | `x_(k+1) = x_k - f(x_k)/f'(x_k); order 2 for simple roots; e_(k+1) ~ f''(x*)/(2 f'(x*)) e_k**2` |
+| 43284 | `0xDD34` | `2a72841e` | `Row` | `Newton for multiple root of multiplicity m` | `linear convergence with e_(k+1) ~ (1 - 1/m) e_k; modified step x - m f/f' restores order 2` |
+| 43285 | `0xDD35` | `2f0be5a8` | `Row` | `Schroder iteration (unknown multiplicity)` | `x_(k+1) = x_k - f f'/(f'**2 - f f''), quadratic for roots of any multiplicity (Newton applied to f/f')` |
+| 43286 | `0xDD36` | `b6ad4467` | `Row` | `Newton basin` | `local convergence guaranteed in an interval where f' != 0 and \|f f''/f'**2\| < 1` |
+| 43287 | `0xDD37` | `5b5c8a93` | `Row` | `Newton-Kantorovich theorem` | `if \|F'(x_0)**(-1)\| <= beta, \|F'(x_0)**(-1) F(x_0)\| <= eta, F' Lipschitz with L and h = beta eta L <= 1/2 then Newton converges to a root in a ball of radius (1 - sqrt(1 - 2h))/h eta` |
+| 43288 | `0xDD38` | `58e240d7` | `Row` | `Newton for square root (Heron)` | `x_(k+1) = (x_k + a/x_k)/2 for sqrt(a); e_(k+1) = e_k**2/(2 x_k); converges for every x_0 > 0, monotone from k >= 1` |
+| 43289 | `0xDD39` | `572e6fb1` | `Row` | `Newton reciprocal iteration` | `x_(k+1) = x_k (2 - a x_k) approximates 1/a without division; 1 - a x_(k+1) = (1 - a x_k)**2; converges iff \|1 - a x_0\| < 1` |
+| 43290 | `0xDD3A` | `7603ec69` | `Row` | `Newton inverse square root` | `x_(k+1) = x_k (3 - a x_k**2)/2 approximates a**(-1/2); converges for 0 < x_0 < sqrt(3/a); basis of the fast inverse-sqrt trick` |
+| 43291 | `0xDD3B` | `decd8394` | `Row` | `Newton for n-th root` | `x_(k+1) = ((n-1) x_k + a/x_k**(n-1))/n; order 2; converges from any x_0 > 0` |
+| 43292 | `0xDD3C` | `2011ccf1` | `Row` | `Damped Newton` | `x_(k+1) = x_k - t_k f/f' with t_k from backtracking on \|f\|; globally convergent for suitable f, retaining quadratic rate once t_k = 1` |
+| 43293 | `0xDD3D` | `50959141` | `Row` | `Newton for systems` | `solve J(x_k) d = -F(x_k), x_(k+1) = x_k + d; quadratic: \|e_(k+1)\| <= (L/(2 m)) \|e_k\|**2 with \|J**(-1)\| <= 1/m and J Lipschitz L` |
+| 43294 | `0xDD3E` | `142a87b3` | `Row` | `Newton fractal` | `Newton's method for z**3 = 1 has three basins of attraction in the complex plane with fractal (Julia-set) boundary containing all points where the iteration cycles` |
+| 43295 | `0xDD3F` | `cf175971` | `Row` | `Chord (simplified Newton)` | `x_(k+1) = x_k - f(x_k)/f'(x_0); linear convergence with rate \|1 - f'(x*)/f'(x_0)\|` |
+| | | | | **Higher-order and derivative-free methods** | |
+| 43296 | `0xDD40` | `a7ba044d` | `Row` | `Halley method` | `x_(k+1) = x_k - 2 f f'/(2 f'**2 - f f''); cubic, e_(k+1) ~ ((f''/(2 f'))**2 - f'''/(6 f')) e_k**3` |
+| 43297 | `0xDD41` | `e656317d` | `Row` | `Householder method of order d` | `x_(k+1) = x_k + d (1/f)^(d-1)/(1/f)^(d) evaluated at x_k; order d + 1 (d = 1 Newton, d = 2 Halley)` |
+| 43298 | `0xDD42` | `eb2f4a63` | `Row` | `Chebyshev (Euler-Chebyshev) method` | `x_(k+1) = x_k - (f/f') (1 + f f''/(2 f'**2)); cubic` |
+| 43299 | `0xDD43` | `7cda5e19` | `Row` | `Laguerre method for degree-n polynomial` | `x_(k+1) = x_k - n p/(p' +- sqrt((n-1)((n-1) p'**2 - n p p''))) with the sign making the denominator larger in modulus; cubic for simple roots, almost globally convergent for real-rooted polynomials` |
+| 43300 | `0xDD44` | `eb4f4a52` | `Row` | `Secant method` | `x_(k+1) = x_k - f_k (x_k - x_(k-1))/(f_k - f_(k-1)); order phi = (1 + sqrt(5))/2 = 1.618; e_(k+1) ~ (f''/(2 f'))**(phi - 1) e_k e_(k-1) = C e_k**phi with C = \|f''/(2 f')\|**0.618` |
+| 43301 | `0xDD45` | `9a77b4fd` | `Row` | `Steffensen method` | `x_(k+1) = x_k - f(x_k)**2/(f(x_k + f(x_k)) - f(x_k)); order 2 with no derivative (two f evaluations per step)` |
+| 43302 | `0xDD46` | `fb6f2b9d` | `Row` | `Aitken delta-squared` | `x'_k = x_k - (x_(k+1) - x_k)**2/(x_(k+2) - 2 x_(k+1) + x_k); turns linear convergence of a fixed-point sequence into superlinear; Steffensen applies it to every third iterate` |
+| 43303 | `0xDD47` | `474d8a45` | `Row` | `Muller method` | `quadratic interpolation through the last three points, root closest to x_k; order 1.839 (largest root of t**3 = t**2 + t + 1, tribonacci constant); can leave the real line` |
+| 43304 | `0xDD48` | `3e2f77eb` | `Row` | `Inverse quadratic interpolation` | `x_(k+1) uses the interpolant x = q(y) through the last three (f, x) pairs at y = 0; order 1.839` |
+| 43305 | `0xDD49` | `b799c6cd` | `Row` | `Ostrowski method` | `y = x - f/f'; x_new = y - f(y)/f'(x) f(x)/(f(x) - 2 f(y)); fourth order with three function evaluations (optimal by the Kung-Traub conjecture)` |
+| 43306 | `0xDD4A` | `fef755b5` | `Row` | `Kung-Traub conjecture` | `a method using n function evaluations per step without memory has order at most 2**(n-1) (conjecture; proven for n <= 3)` |
+| | | | | **Bracketing methods** | |
+| 43307 | `0xDD4B` | `aa9b3923` | `Row` | `Bisection` | `x_k = midpoint; \|x_k - x*\| <= (b - a)/2**k; linear with C = 1/2; k = ceil(log2((b-a)/tol)) steps for tolerance tol` |
+| 43308 | `0xDD4C` | `12736349` | `Row` | `Regula falsi (false position)` | `x_new = (a f(b) - b f(a))/(f(b) - f(a)); keeps a bracket; linear convergence, and for f convex or concave on the bracket one endpoint stays fixed forever (stagnation)` |
+| 43309 | `0xDD4D` | `22b6db29` | `Row` | `Illinois algorithm` | `regula falsi with the retained endpoint's f-value halved after a repeated side; order 3**(1/3) = 1.442 per evaluation` |
+| 43310 | `0xDD4E` | `fd33d8b6` | `Row` | `Pegasus method` | `modified false position scaling the retained f value by f(c)/(f(c) + f(new)); order about 1.642 per evaluation` |
+| 43311 | `0xDD4F` | `c3410ab5` | `Row` | `Anderson-Bjork method` | `false position with the retained value scaled by 1 - f(c)/f(b) (or 1/2 if that is nonpositive); superlinear per step` |
+| 43312 | `0xDD50` | `b49fc8de` | `Row` | `Dekker method` | `combines secant and bisection keeping a bracket and the best iterate; can be very slow in the worst case` |
+| 43313 | `0xDD51` | `c8619eb7` | `Row` | `Brent method` | `bisection + secant + inverse quadratic interpolation with safeguards; guaranteed convergence in at most (log2((b-a)/tol))**2 steps, usually superlinear (order about 1.84)` |
+| 43314 | `0xDD52` | `67059727` | `Row` | `TOMS 748 (Alefeld-Potra-Shi)` | `bracketing algorithm using cubic or quadratic inverse interpolation; asymptotic efficiency index about 1.65, the best proven for a bracketing method of its class` |
+| 43315 | `0xDD53` | `89041a81` | `Row` | `ITP method` | `interpolate-truncate-project (Oliveira-Takahashi): worst-case number of iterations is at most n_bisect + n_0 with n_bisect = ceil(log2((b-a)/(2 eps))), while typically superlinear` |
+| 43316 | `0xDD54` | `34b305c7` | `Row` | `Intermediate value theorem for brackets` | `a continuous f with f(a) f(b) < 0 has a root in (a, b); the number of sign changes of Sturm sequence counts distinct real roots` |
+| | | | | **Polynomial roots and conditioning** | |
+| 43317 | `0xDD55` | `302dcb20` | `Row` | `Fujiwara bound` | `\|z\| <= 2 max(\|a_(n-1)/a_n\|, \|a_(n-2)/a_n\|**(1/2), ..., \|a_0/(2 a_n)\|**(1/n))` |
+| 43318 | `0xDD56` | `69d2c57e` | `Row` | `Lagrange-Maclaurin positive root bound` | `if a_n > 0 and k the largest index with a_k < 0, every positive root is below 1 + (B/a_n)**(1/(n-k)), B the largest \|negative coefficient\|` |
+| 43319 | `0xDD57` | `062e38c8` | `Row` | `Sturm theorem` | `the number of distinct real roots in (a, b] equals V(a) - V(b), V the number of sign changes of the Sturm chain p, p', -rem(p, p'), ...` |
+| 43320 | `0xDD58` | `e00d3563` | `Row` | `Wilkinson polynomial` | `w(x) = prod_(k=1..20) (x - k): lowering the x**19 coefficient -210 by 2**(-23) moves the root 20 to about 20.8 and turns the roots 10..19 into five complex-conjugate pairs (real parts about 10.095, 11.794, 13.992, 16.731, 19.502)` |
+| 43321 | `0xDD59` | `f380c1fb` | `Row` | `Condition number of a simple root` | `perturbing coefficient a_j by da gives dx = -x**j da/p'(x), so kappa = \|a_j\| \|x\|**(j-1)/\|p'(x)\|` |
+| 43322 | `0xDD5A` | `7fa40230` | `Row` | `Multiple root sensitivity` | `a root of multiplicity m moves like (eps)**(1/m) under a perturbation eps of the polynomial` |
+| 43323 | `0xDD5B` | `a431ef05` | `Row` | `Durand-Kerner (Weierstrass) iteration` | `z_i <- z_i - p(z_i)/(a_n prod_(j != i) (z_i - z_j)) simultaneously for all roots; quadratic convergence for simple roots` |
+| 43324 | `0xDD5C` | `0d066200` | `Row` | `Aberth-Ehrlich iteration` | `z_i <- z_i - w_i/(1 - w_i sum_(j != i) 1/(z_i - z_j)), w_i = p(z_i)/p'(z_i); cubic convergence` |
+| 43325 | `0xDD5D` | `1046701b` | `Row` | `Bairstow method` | `finds quadratic factors x**2 + p x + q of a real polynomial by Newton iteration on the remainder coefficients (b_1, b_0) of synthetic division` |
+| 43326 | `0xDD5E` | `46831de3` | `Row` | `Jenkins-Traub algorithm` | `three-stage (no shift, fixed shift, variable shift) polynomial root finder; global convergence, order 2.618 in the last stage` |
+| 43327 | `0xDD5F` | `c9910535` | `Row` | `Companion matrix method` | `roots of a monic polynomial are the eigenvalues of its companion matrix (ones on the sub-diagonal, last column -a_0..-a_(n-1)); used by numpy.roots; O(n**3)` |
+| 43328 | `0xDD60` | `10162c24` | `Row` | `Horner scheme` | `p(x) = a_0 + x(a_1 + x(a_2 + ...)) evaluated with n multiplications and n additions; with synthetic division also yields p'(x) in about 2n operations` |
+| 43329 | `0xDD61` | `5ff9cf9d` | `Row` | `Systems: Broyden method` | `B_(k+1) = B_k + (y_k - B_k s_k) s_k^T/(s_k^T s_k), x_(k+1) = x_k - B_k**(-1) F; superlinear (q-order between 1 and 2), one F evaluation per step` |
+| 43330 | `0xDD62` | `8528dbeb` | `Row` | `Systems: Anderson acceleration` | `x_(k+1) = sum alpha_i g(x_(k-m+i)) with alpha minimizing the residual combination; equivalent to a multisecant method, cuts fixed-point iteration counts` |
+| 43331 | `0xDD63` | `a5c3403d` | `Row` | `Homotopy continuation` | `H(x, t) = (1 - t) G(x) + t F(x) tracked from t = 0 to 1 with a predictor-corrector; Bezout bound d_1...d_n gives the number of paths for a polynomial system` |
+
+
+### Part P385 — Interpolation, splines, approximation theory and least squares  (leaves 43332..43407)
+
+
+#### P385.C01 Polynomial interpolation, nodes and error (nodes x_0..x_n distinct, omega(x) = prod (x - x_i))  (leaves 43332..43360, 29 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Polynomial interpolation** | |
+| 43332 | `0xDD64` | `ce691e96` | `Row` | `Lagrange form` | `p_n(x) = sum_j f_j l_j(x), l_j(x) = prod_(i != j) (x - x_i)/(x_j - x_i) = omega(x)/((x - x_j) omega'(x_j))` |
+| 43333 | `0xDD65` | `7ebd7242` | `Row` | `Barycentric form (second)` | `p(x) = (sum_j w_j f_j/(x - x_j))/(sum_j w_j/(x - x_j)), w_j = 1/prod_(i != j) (x_j - x_i); O(n) per evaluation, numerically stable for good nodes` |
+| 43334 | `0xDD66` | `7a962de3` | `Row` | `Divided difference mean value` | `f[x_0..x_n] = f**(n)(xi)/n! for some xi; equals the leading coefficient of p_n` |
+| 43335 | `0xDD67` | `31ad82c2` | `Row` | `Newton forward difference formula` | `p(x_0 + s h) = sum_(k=0..n) binom(s, k) Delta**k f_0 on equispaced nodes` |
+| 43336 | `0xDD68` | `8ab1facd` | `Row` | `Neville algorithm` | `P_(i..i+k)(x) = ((x - x_(i+k)) P_(i..i+k-1)(x) + (x_i - x) P_(i+1..i+k)(x))/(x_i - x_(i+k)), with P_i = f_i; evaluates p_n(x) without forming coefficients` |
+| 43337 | `0xDD69` | `12833cdf` | `Row` | `Hermite basis cubic on [0,1]` | `h_00 = 2 t**3 - 3 t**2 + 1, h_10 = t**3 - 2 t**2 + t, h_01 = -2 t**3 + 3 t**2, h_11 = t**3 - t**2; sum of h_00 + h_01 = 1` |
+| 43338 | `0xDD6A` | `03572515` | `Row` | `Cubic Hermite error` | `\|f - p\| <= h**4/384 max \|f**(4)\| for the piecewise cubic Hermite interpolant on mesh size h` |
+| 43339 | `0xDD6B` | `ea1bf3d8` | `Row` | `Piecewise linear interpolation error` | `\|f - p\| <= h**2/8 max \|f''\|` |
+| 43340 | `0xDD6C` | `1b820a06` | `Row` | `Chebyshev node error bound` | `for nodes cos((2k+1) pi/(2n+2)) one has max \|omega\| = 2**(-n) on [-1,1], hence \|f - p_n\| <= max\|f**(n+1)\|/(2**n (n+1)!)` |
+| 43341 | `0xDD6D` | `8f1205ab` | `Row` | `Minimal omega` | `among monic degree n+1 polynomials, T_(n+1)/2**n has the smallest sup norm 2**(-n) on [-1,1]` |
+| 43342 | `0xDD6E` | `58b0804c` | `Row` | `Runge function on [-5,5]` | `for f(x) = 1/(1 + x**2) equispaced interpolation diverges for 3.63 < \|x\| < 5 (Runge's original example), i.e. 0.726 of the half-width` |
+| 43343 | `0xDD6F` | `d116bcc0` | `Row` | `Lebesgue constant, equispaced nodes` | `Lambda_n ~ 2**(n+1)/(e n log n) as n -> inf` |
+| 43344 | `0xDD70` | `e15b2cf8` | `Row` | `Lebesgue constant, Chebyshev nodes (first kind)` | `(2/pi) log(n + 1) + a < Lambda_n < (2/pi) log(n + 1) + 1 with a = 0.9625...; logarithmic growth` |
+| 43345 | `0xDD71` | `b74a41fe` | `Row` | `Lebesgue constant, optimal growth` | `for any node set Lambda_n >= (2/pi) log n - C (Erdos): no choice of nodes beats logarithmic growth` |
+| 43346 | `0xDD72` | `e08854d0` | `Row` | `Interpolation stability` | `\|\|f - p_n\|\| <= (1 + Lambda_n) E_n(f) with E_n the best uniform polynomial approximation error` |
+| 43347 | `0xDD73` | `8d574c87` | `Row` | `Faber theorem` | `for any triangular array of nodes there is a continuous f whose interpolants do not converge uniformly` |
+| 43348 | `0xDD74` | `ecca63b3` | `Row` | `Bernstein ellipse theorem` | `f analytic and bounded by M in E_rho gives Chebyshev coefficients \|a_k\| <= 2 M rho**(-k) and interpolation error O(rho**(-n))` |
+| 43349 | `0xDD75` | `4abebe72` | `Row` | `Chebyshev series truncation` | `f(x) = sum a_k T_k(x), a_k = (2/pi) integral(0..pi) f(cos t) cos(k t) dt; truncation error <= sum_(k>n) \|a_k\|` |
+| 43350 | `0xDD76` | `070964fa` | `Row` | `Weierstrass approximation` | `polynomials are dense in C[a,b]; Bernstein polynomials B_n f(x) = sum f(k/n) binom(n,k) x**k (1-x)**(n-k) converge uniformly with error O(1/n) for smooth f` |
+| 43351 | `0xDD77` | `93d8e11f` | `Row` | `Chebyshev equioscillation` | `the best uniform approximation of degree n to continuous f has an error curve attaining +-E_n with alternating sign at n + 2 points` |
+| 43352 | `0xDD78` | `b658f0e1` | `Row` | `Remez algorithm` | `iteratively moves n + 2 reference points to the extrema of the current error until equioscillation; converges quadratically` |
+| 43353 | `0xDD79` | `654459e8` | `Row` | `Clenshaw recurrence` | `evaluate sum c_k T_k(x): b_k = c_k + 2 x b_(k+1) - b_(k+2), result b_0 - x b_1; backward stable, O(n)` |
+| 43354 | `0xDD7A` | `8bc00765` | `Row` | `Chebyshev-Gauss-Lobatto differentiation` | `derivative of the degree n interpolant at nodes x_j = cos(j pi/n): D_ij = (c_i/c_j) (-1)**(i+j)/(x_i - x_j), D_jj = -x_j/(2 (1 - x_j**2)), D_00 = (2 n**2 + 1)/6, D_nn = -D_00` |
+| 43355 | `0xDD7B` | `e0950a40` | `Row` | `Rational interpolation (Pade)` | `the [m/n] Pade approximant matches f's Taylor series through order m + n; the error is O(x**(m+n+1))` |
+| 43356 | `0xDD7C` | `02cb7e00` | `Row` | `Pade of exp, [1/1]` | `(1 + z/2)/(1 - z/2), e**z - R = -z**3/12 + O(z**4)` |
+| 43357 | `0xDD7D` | `dfab92e4` | `Row` | `Pade of exp, [2/2]` | `(1 + z/2 + z**2/12)/(1 - z/2 + z**2/12), e**z - R = +z**5/720 + O(z**6)` |
+| 43358 | `0xDD7E` | `143f707f` | `Row` | `AAA algorithm` | `adaptive Antoulas-Anderson rational approximation by barycentric form with greedy support point selection and linear least squares for weights` |
+| 43359 | `0xDD7F` | `a89b123f` | `Row` | `Trigonometric interpolation` | `on N equispaced points of [0, 2 pi) the unique degree N/2 interpolant has coefficients from the DFT; error decays like the Fourier coefficients (exponentially for analytic f)` |
+| 43360 | `0xDD80` | `b0f6bdb8` | `Row` | `Sinc interpolation` | `f(x) ~ sum_k f(k h) sinc((x - k h)/h), exact for band-limited signals with bandwidth <= pi/h (Whittaker-Shannon)` |
+
+
+#### P385.C02 Splines and piecewise polynomials  (leaves 43361..43390, 30 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cubic splines** | |
+| 43361 | `0xDD81` | `dcc76585` | `Row` | `Natural cubic spline` | `piecewise cubic on knots x_i, C**2, with s''(x_0) = s''(x_n) = 0; minimizes integral (s'')**2 among interpolants (Holladay theorem)` |
+| 43362 | `0xDD82` | `201c81e9` | `Row` | `Cubic spline moment system` | `with M_i = s''(x_i), h_i = x_(i+1) - x_i: h_(i-1) M_(i-1) + 2 (h_(i-1) + h_i) M_i + h_i M_(i+1) = 6 ((y_(i+1) - y_i)/h_i - (y_i - y_(i-1))/h_(i-1)); strictly diagonally dominant tridiagonal` |
+| 43363 | `0xDD83` | `0bf7500e` | `Row` | `Spline on a piece` | `s(x) = M_i (x_(i+1) - x)**3/(6 h_i) + M_(i+1) (x - x_i)**3/(6 h_i) + (y_i/h_i - M_i h_i/6)(x_(i+1) - x) + (y_(i+1)/h_i - M_(i+1) h_i/6)(x - x_i)` |
+| 43364 | `0xDD84` | `aa0c3b82` | `Row` | `Clamped cubic spline error` | `for f in C**4 and uniform mesh h: \|\|f - s\|\|_inf <= 5 h**4 \|\|f**(4)\|\|_inf/384` |
+| 43365 | `0xDD85` | `01ffaafb` | `Row` | `Cubic spline derivative errors (clamped)` | `\|\|f' - s'\|\| <= h**3 \|\|f**(4)\|\|/24, \|\|f'' - s''\|\| <= 3 h**2 \|\|f**(4)\|\|/8` |
+| 43366 | `0xDD86` | `30041c8a` | `Row` | `Not-a-knot condition` | `s''' continuous at x_1 and x_(n-1) (so first and last two pieces coincide); gives O(h**4) accuracy with no derivative data` |
+| 43367 | `0xDD87` | `55c0f1d3` | `Row` | `Periodic cubic spline` | `s, s', s'' periodic: cyclic tridiagonal moment system` |
+| 43368 | `0xDD88` | `32983333` | `Row` | `Cubic spline in Schoenberg form` | `on equispaced knots the interpolation coefficient recurrence c_(i-1) + 4 c_i + c_(i+1) = 6 y_i with decay rate -2 + sqrt(3) per index` |
+| 43369 | `0xDD89` | `6114564e` | `Row` | `Cardinal cubic spline decay` | `cardinal spline interpolation weights decay like (sqrt(3) - 2)**\|k\| = (-0.2679)**\|k\|` |
+| 43370 | `0xDD8A` | `d70c370e` | `Row` | `PCHIP (Fritsch-Carlson)` | `monotone piecewise cubic Hermite: slopes set to the harmonic mean of adjacent secants, zero at sign changes; preserves data monotonicity, C**1` |
+| 43371 | `0xDD8B` | `8f5417b6` | `Row` | `Fritsch-Carlson monotonicity condition` | `cubic Hermite on an interval with secant Delta is monotone if alpha = d_i/Delta, beta = d_(i+1)/Delta satisfy alpha, beta >= 0 and alpha**2 + beta**2 <= 9` |
+| 43372 | `0xDD8C` | `7d1d7667` | `Row` | `Akima spline` | `slopes from local weighted averages of neighbouring secants (weights from slope differences); avoids overshoot of cubic splines, C**1` |
+| 43373 | `0xDD8D` | `0e3be3e7` | `Row` | `Catmull-Rom spline` | `uniform cubic with tangents m_i = (p_(i+1) - p_(i-1))/2; C**1, passes through control points` |
+| 43374 | `0xDD8E` | `7f0c03aa` | `Row` | `Cardinal spline tension` | `tangents m_i = (1 - c)(p_(i+1) - p_(i-1))/2 with tension c in [0,1]; c = 0 is Catmull-Rom` |
+| 43375 | `0xDD8F` | `f1f5467c` | `Row` | `Kochanek-Bartels spline` | `tangents with tension, bias and continuity parameters (t, b, c) at each point` |
+| 43376 | `0xDD90` | `9b046cf3` | `Row` | `Spline minimum norm property` | `the interpolating spline of degree 2m - 1 with natural end conditions minimizes integral (f**(m))**2 among interpolants in H**m` |
+| 43377 | `0xDD91` | `6bf65d64` | `Row` | `Reinsch algorithm` | `smoothing spline in O(n) by solving the banded system (R + lambda Q^T Q) gamma = Q^T y with Q tridiagonal, R tridiagonal` |
+| 43378 | `0xDD92` | `04ebbe12` | `Row` | `Thin-plate spline` | `minimizer of sum (y_i - f(x_i))**2 + lambda integral \|\|D**2 f\|\|**2 in R**2 has radial basis r**2 log r plus linear polynomial` |
+| 43379 | `0xDD93` | `b73ea8e4` | `Row` | `B-spline recurrence (Cox-de Boor)` | `N_(i,0) = 1 on [t_i, t_(i+1)); N_(i,p)(x) = (x - t_i)/(t_(i+p) - t_i) N_(i,p-1) + (t_(i+p+1) - x)/(t_(i+p+1) - t_(i+1)) N_(i+1,p-1)` |
+| 43380 | `0xDD94` | `d8f7c660` | `Row` | `B-spline properties` | `local support [t_i, t_(i+p+1)], nonnegative, partition of unity, C**(p-m) at a knot of multiplicity m; the p + 1 B-splines nonzero on a span are linearly independent` |
+| 43381 | `0xDD95` | `b648f800` | `Row` | `Schoenberg-Whitney theorem` | `interpolation at x_i by B-splines N_(i,p) is uniquely solvable iff t_i < x_i < t_(i+p+1) for all i` |
+| 43382 | `0xDD96` | `8b56f8d9` | `Row` | `de Boor algorithm` | `evaluation of a spline of degree p by repeated convex combinations d_(i,r) = (1 - alpha) d_(i-1,r-1) + alpha d_(i,r-1), cost O(p**2)` |
+| 43383 | `0xDD97` | `81c1c426` | `Row` | `B-spline basis conditioning (de Boor)` | `the condition number of the B-spline basis (normalised in the sup norm) is bounded by a constant D_p depending only on the degree p and not on the knots` |
+| 43384 | `0xDD98` | `13b0592a` | `Row` | `Spline space dimension` | `on a knot vector with n + p + 1 knots there are n B-splines of degree p; space of C**(p-1) splines with k interior simple knots has dimension k + p + 1` |
+| 43385 | `0xDD99` | `97a9cbda` | `Row` | `Subdivision (Chaikin)` | `corner cutting with ratios 1/4, 3/4 limits to the quadratic B-spline (C**1)` |
+| 43386 | `0xDD9A` | `ae9e9b92` | `Row` | `Radial basis function interpolation` | `s(x) = sum_j c_j phi(\|x - x_j\|) (+ polynomial); the system is nonsingular for Gaussian, inverse multiquadric (positive definite) and multiquadric (conditionally positive definite order 1)` |
+| 43387 | `0xDD9B` | `c642a9e7` | `Row` | `Kriging / Gaussian process interpolation` | `mean m(x) = k(x)^T K**(-1) y; variance k(x,x) - k(x)^T K**(-1) k(x); interpolates exactly without noise` |
+| 43388 | `0xDD9C` | `000d47f8` | `Row` | `Bicubic interpolation` | `on a unit square the 16 coefficients of sum a_ij x**i y**j are fixed by f, f_x, f_y, f_xy at four corners; C**1 across cells` |
+| 43389 | `0xDD9D` | `5a0f2c85` | `Row` | `Tensor-product interpolation cost` | `n**d nodes for degree n in d dimensions; the curse of dimensionality motivates sparse grids` |
+| 43390 | `0xDD9E` | `5809555a` | `Row` | `Lanczos resampling kernel` | `L(x) = sinc(x) sinc(x/a) for \|x\| < a, 0 otherwise (a = 2 or 3)` |
+
+
+#### P385.C03 Least squares (A in R**(m x n), m >= n, full column rank unless stated)  (leaves 43391..43407, 17 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear least squares** | |
+| 43391 | `0xDD9F` | `d58d3766` | `Row` | `Condition squaring` | `cond_2(A^T A) = cond_2(A)**2, so normal equations lose twice the digits of QR` |
+| 43392 | `0xDDA0` | `4aa87b45` | `Row` | `QR least squares` | `A = Q R (thin), x = R**(-1) Q^T b; backward stable; cost 2 m n**2 - 2 n**3/3 flops with Householder` |
+| 43393 | `0xDDA1` | `5e1eebaf` | `Row` | `Householder reflector` | `H = I - 2 v v^T/(v^T v) with v = x + sign(x_1) \|\|x\|\| e_1 maps x to -sign(x_1) \|\|x\|\| e_1` |
+| 43394 | `0xDDA2` | `984794aa` | `Row` | `Gram-Schmidt loss of orthogonality` | `classical GS: \|\|I - Q^T Q\|\| = O(u cond(A)**2); modified GS: O(u cond(A)); Householder QR: O(u)` |
+| 43395 | `0xDDA3` | `079f0ddb` | `Row` | `SVD least squares` | `x = V Sigma**(+) U^T b = sum_(sigma_i > 0) (u_i^T b/sigma_i) v_i; minimum norm solution when rank deficient (pseudoinverse)` |
+| 43396 | `0xDDA4` | `b0d5a680` | `Row` | `Moore-Penrose pseudoinverse` | `A+ is the unique matrix with A A+ A = A, A+ A A+ = A+, (A A+)^T = A A+, (A+ A)^T = A+ A` |
+| 43397 | `0xDDA5` | `9f4250a9` | `Row` | `Least squares residual` | `r = b - A x satisfies A^T r = 0; \|\|r\|\|**2 = \|\|b\|\|**2 - \|\|A x\|\|**2 (Pythagoras)` |
+| 43398 | `0xDDA6` | `a11e58b2` | `Row` | `Perturbation (Wedin)` | `relative error in x bounded by cond(A) (eps_A + eps_b) + cond(A)**2 eps_A \|\|r\|\|/(\|\|A\|\| \|\|x\|\|) to first order` |
+| 43399 | `0xDDA7` | `70b9e86a` | `Row` | `Ridge regression (Tikhonov)` | `x_lambda = (A^T A + lambda I)**(-1) A^T b = sum sigma_i/(sigma_i**2 + lambda) (u_i^T b) v_i; filter factors sigma_i**2/(sigma_i**2 + lambda)` |
+| 43400 | `0xDDA8` | `b4256b57` | `Row` | `Equality-constrained least squares` | `min \|\|A x - b\|\| s.t. C x = d: KKT system [[A^T A, C^T], [C, 0]] [x; lambda] = [A^T b; d]` |
+| 43401 | `0xDDA9` | `846679bc` | `Row` | `Recursive least squares` | `P_k = P_(k-1) - P_(k-1) a a^T P_(k-1)/(1 + a^T P_(k-1) a), x_k = x_(k-1) + P_k a (b - a^T x_(k-1))` |
+| 43402 | `0xDDAA` | `742797ae` | `Row` | `Gauss-Newton` | `x_(k+1) = x_k - (J^T J)**(-1) J^T r(x_k); local convergence quadratic for zero residual, linear with rate ~ \|\|r\|\| curvature otherwise` |
+| 43403 | `0xDDAB` | `ef1b3333` | `Row` | `Variable projection (Golub-Pereyra)` | `for separable models y ~ Phi(alpha) c, minimize \|\|(I - Phi Phi+) y\|\| over alpha only` |
+| 43404 | `0xDDAC` | `f70ff87b` | `Row` | `Orthogonal polynomial fitting` | `least squares on equispaced points with discrete orthogonal (Gram) polynomials avoids the ill-conditioned Vandermonde system` |
+| 43405 | `0xDDAD` | `51d5843a` | `Row` | `Vandermonde condition number` | `for equispaced real nodes the condition number of the Vandermonde matrix grows exponentially in n; for Chebyshev nodes it still grows exponentially in the monomial basis but is O(sqrt(n)) in the Chebyshev basis` |
+| 43406 | `0xDDAE` | `4a065290` | `Row` | `Hilbert matrix condition number` | `cond_2(H_n) grows like (1 + sqrt(2))**(4n) = e**(3.5255 n) up to a polynomial factor` |
+| 43407 | `0xDDAF` | `d32d7013` | `Row` | `Polynomial fit of degree d on [-1,1]` | `basis T_k at Chebyshev points gives condition number O(sqrt(n)), versus exponential for monomials` |
+
+
+### Part P386 — Iterative linear solvers, direct solvers and eigenvalue algorithms: convergence rates and costs  (leaves 43408..43474)
+
+
+#### P386.C01 Stationary and Krylov iterations for A x = b (rho = spectral radius, kappa = cond_2(A), e_k = x - x_k)  (leaves 43408..43452, 45 leaves)
+
+| ord | pid | key | kind | expression | Statement and rate |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Stationary iterations** | |
+| 43408 | `0xDDB0` | `95e74359` | `Row` | `General splitting` | `A = M - N, x_(k+1) = M**(-1) (N x_k + b); converges for every x_0 iff rho(M**(-1) N) < 1; asymptotic rate -log rho` |
+| 43409 | `0xDDB1` | `e9ad1326` | `Row` | `Jacobi iteration` | `M = D, x_(k+1) = D**(-1)(b - (L + U) x_k); converges if A is strictly diagonally dominant or irreducibly diagonally dominant` |
+| 43410 | `0xDDB2` | `647d92a4` | `Row` | `Gauss-Seidel iteration` | `M = D + L, (D + L) x_(k+1) = b - U x_k; converges for SPD A and for strictly diagonally dominant A` |
+| 43411 | `0xDDB3` | `17b9ce42` | `Row` | `Optimal SOR (Young)` | `for consistently ordered A with Jacobi spectral radius mu < 1: w_opt = 2/(1 + sqrt(1 - mu**2)), rho(SOR) = w_opt - 1` |
+| 43412 | `0xDDB4` | `6d4a99c0` | `Row` | `Gauss-Seidel vs Jacobi` | `for consistently ordered matrices rho(GS) = rho(J)**2, so GS needs half the iterations` |
+| 43413 | `0xDDB5` | `baa9635b` | `Row` | `1D Poisson Jacobi radius` | `for the n-point matrix tridiag(-1,2,-1): rho(J) = cos(pi/(n+1)) ~ 1 - pi**2/(2 (n+1)**2); iteration count O(n**2)` |
+| 43414 | `0xDDB6` | `3f26af5d` | `Row` | `2D Poisson model problem rates` | `Jacobi rho = cos(pi h) ~ 1 - pi**2 h**2/2; Gauss-Seidel cos**2(pi h); optimal SOR (1 - sin(pi h))/(1 + sin(pi h)) ~ 1 - 2 pi h, h = 1/(n+1)` |
+| 43415 | `0xDDB7` | `54214bd6` | `Row` | `Symmetric SOR (SSOR)` | `forward SOR sweep followed by backward sweep; symmetric preconditioner for CG with M = (D + w L) D**(-1) (D + w U)/(w (2 - w))` |
+| | | | | **Krylov methods** | |
+| 43416 | `0xDDB8` | `79497400` | `Row` | `Conjugate gradient (CG)` | `for SPD A: \|\|e_k\|\|_A <= 2 ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k \|\|e_0\|\|_A` |
+| 43417 | `0xDDB9` | `18ca2276` | `Row` | `CG finite termination` | `in exact arithmetic CG terminates in at most m steps where m is the number of distinct eigenvalues of A` |
+| 43418 | `0xDDBA` | `55622c0d` | `Row` | `CG optimality` | `x_k minimizes \|\|x - x_k\|\|_A over x_0 + K_k(A, r_0), K_k = span(r_0, A r_0, ..., A**(k-1) r_0)` |
+| 43419 | `0xDDBB` | `b3e0b470` | `Row` | `CG orthogonality` | `residuals orthogonal r_i^T r_j = 0 (i != j); search directions A-conjugate p_i^T A p_j = 0` |
+| 43420 | `0xDDBC` | `5faf4e0d` | `Row` | `CG iteration count` | `to reduce the A-norm error by eps needs k >= (1/2) sqrt(kappa) ln(2/eps) iterations` |
+| 43421 | `0xDDBD` | `f2ec11e8` | `Row` | `CG superlinear convergence` | `clustered or outlier eigenvalues: with s outliers beyond a cluster of condition kappa', the bound improves to a rate based on kappa' after s steps` |
+| 43422 | `0xDDBE` | `1e41f7b4` | `Row` | `CG on the Poisson model problem` | `kappa = O(h**-2) so O(1/h) iterations; with incomplete Cholesky preconditioner still O(1/h)` |
+| 43423 | `0xDDBF` | `589b42c9` | `Row` | `Minimum residual (MINRES)` | `symmetric indefinite A: minimizes \|\|r_k\|\|_2 over the Krylov space with a three-term Lanczos recurrence` |
+| 43424 | `0xDDC0` | `ab90f705` | `Row` | `GMRES` | `minimizes \|\|r_k\|\|_2 over x_0 + K_k(A, r_0) with Arnoldi; cost grows with k (storage k n); residual nonincreasing` |
+| 43425 | `0xDDC1` | `c578f5b6` | `Row` | `GMRES bound by eigenvectors` | `\|\|r_k\|\|/\|\|r_0\|\| <= kappa_2(V) min_(p in P_k, p(0)=1) max_i \|p(lambda_i)\| for diagonalizable A = V Lambda V**(-1)` |
+| 43426 | `0xDDC2` | `3b8f8d4c` | `Row` | `GMRES(m) restart` | `restarting after m steps can stagnate for nonnormal A; any nonincreasing residual curve is attainable by some matrix with the prescribed eigenvalues (Greenbaum-Ptak-Strakos)` |
+| 43427 | `0xDDC3` | `df567226` | `Row` | `BiCG` | `uses two Krylov spaces K(A, r_0) and K(A^T, r~_0); biorthogonality r_i^T r~_j = 0; irregular convergence, possible breakdown` |
+| 43428 | `0xDDC4` | `a01e26c6` | `Row` | `BiCGSTAB` | `BiCG residual polynomial times a locally minimizing degree-1 polynomial; smoother convergence, no transpose products` |
+| 43429 | `0xDDC5` | `8e535cf4` | `Row` | `CGS` | `squared BiCG polynomial (\|\|r_k\|\| reduction rate squared) but irregular and rounding sensitive` |
+| 43430 | `0xDDC6` | `6bcf4463` | `Row` | `QMR` | `quasi-minimal residual using the nonsymmetric Lanczos process; smoother than BiCG` |
+| 43431 | `0xDDC7` | `4ae383e7` | `Row` | `CGNR and CGNE` | `CG applied to A^T A x = A^T b or A A^T y = b, x = A^T y; convergence governed by kappa(A)**2` |
+| 43432 | `0xDDC8` | `a026e9cb` | `Row` | `LSQR` | `Golub-Kahan bidiagonalization least squares solver mathematically equal to CGLS; stable for ill-conditioned problems` |
+| 43433 | `0xDDC9` | `d8242ee8` | `Row` | `Lanczos process` | `for symmetric A: A Q_k = Q_k T_k + beta_k q_(k+1) e_k^T with T_k tridiagonal; eigenvalues of T_k (Ritz values) approximate extreme eigenvalues of A` |
+| 43434 | `0xDDCA` | `aac39cb5` | `Row` | `Arnoldi process` | `A Q_k = Q_k H_k + h_(k+1,k) q_(k+1) e_k^T with H_k upper Hessenberg; Ritz values approximate spectrum of A` |
+| 43435 | `0xDDCB` | `dfc59c95` | `Row` | `Preconditioning` | `solve M**(-1) A x = M**(-1) b; CG rate then depends on kappa(M**(-1) A); M = A is exact and M = I is none` |
+| 43436 | `0xDDCC` | `433618bc` | `Row` | `Jacobi (diagonal) preconditioner` | `M = diag(A); scaling an SPD matrix to unit diagonal gives a condition number within a factor n of the best diagonal scaling (van der Sluis)` |
+| 43437 | `0xDDCD` | `b6a12834` | `Row` | `Incomplete Cholesky IC(0)` | `A ~ L L^T with L having the sparsity pattern of tril(A); exists for M-matrices` |
+| 43438 | `0xDDCE` | `9b07e5da` | `Row` | `Incomplete LU ILU(k), ILUT` | `fill level k or drop tolerance controls sparsity of factors` |
+| 43439 | `0xDDCF` | `5d6aea13` | `Row` | `Multigrid V-cycle` | `smoothing + coarse grid correction; for the Poisson model problem convergence factor independent of h (about 0.1-0.2 with Gauss-Seidel) and O(N) work` |
+| 43440 | `0xDDD0` | `c27d8a0e` | `Row` | `Multigrid cycle costs` | `V-cycle O(N); full multigrid (FMG) reaches truncation accuracy in O(N) operations` |
+| 43441 | `0xDDD1` | `4809091c` | `Row` | `Algebraic multigrid` | `coarse levels from matrix graph (strength of connection); Ruge-Stuben, smoothed aggregation` |
+| 43442 | `0xDDD2` | `0d954f81` | `Row` | `Domain decomposition (Schwarz)` | `alternating Schwarz with overlap delta; condition number O(1 + H/delta) with a coarse space for two-level additive Schwarz (independent of mesh)` |
+| 43443 | `0xDDD3` | `75846db1` | `Row` | `Fast Poisson solver` | `2D Poisson by FFT in one direction + tridiagonal solves: O(N log N); cyclic reduction O(N) per line` |
+| 43444 | `0xDDD4` | `64e205d7` | `Row` | `Alternating direction implicit (ADI)` | `(I + p_j H) x_(j+1/2) = (p_j I - V) x_j + b, (I + p_j V) x_(j+1) = (p_j I - H) x_(j+1/2) + b with shifts p_j chosen by Wachspress; O(log(1/h) log(1/eps)) sweeps` |
+| | | | | **Direct solvers** | |
+| 43445 | `0xDDD5` | `8c00226a` | `Row` | `LU factorization cost` | `2 n**3/3 flops; with partial pivoting P A = L U, growth factor g <= 2**(n-1) (attained by Wilkinson matrices)` |
+| 43446 | `0xDDD6` | `92180547` | `Row` | `LU backward error` | `(A + dA) x~ = b with \|\|dA\|\|_inf <= 3 n u g \|\|A\|\|_inf (approximately); in practice g is modest` |
+| 43447 | `0xDDD7` | `f6d2d97e` | `Row` | `Cholesky factorization` | `A = L L^T for SPD A; n**3/3 flops; backward stable without pivoting` |
+| 43448 | `0xDDD8` | `c66e79be` | `Row` | `LDL^T (Bunch-Kaufman)` | `symmetric indefinite factorization with 1 x 1 and 2 x 2 pivots; the pivot threshold alpha = (1 + sqrt(17))/8 = 0.6404 minimizes the bound on element growth per step` |
+| 43449 | `0xDDD9` | `ca6d876c` | `Row` | `Banded LU` | `bandwidth b: O(n b**2) flops, fill confined to the band` |
+| 43450 | `0xDDDA` | `83c087a1` | `Row` | `Nested dissection` | `2D grid with N unknowns: O(N log N) fill and O(N**1.5) flops (George); 3D: O(N**(4/3)) fill, O(N**2) flops` |
+| 43451 | `0xDDDB` | `fe38c091` | `Row` | `Matrix multiplication exponent` | `omega < 2.3714 (Alman-Duan-Vassilevska Williams-Xu-Xu-Zhou, 2024), omega >= 2` |
+| 43452 | `0xDDDC` | `ff69c1a1` | `Row` | `Residual-error relation` | `\|\|e\|\|/\|\|x\|\| <= kappa \|\|r\|\|/\|\|b\|\|; \|\|r\|\|/(\|\|A\|\| \|\|x\|\|) <= \|\|e\|\|/\|\|x\|\|` |
+
+
+#### P386.C02 Eigenvalue algorithms  (leaves 43453..43474, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement and rate |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Eigenvalue iterations** | |
+| 43453 | `0xDDDD` | `b640f6e9` | `Row` | `Rayleigh quotient error` | `for symmetric A, \|r(x) - lambda\| = O(\|\|x - v\|\|**2) (eigenvalue error is quadratic in eigenvector error)` |
+| 43454 | `0xDDDE` | `7ca7ae9e` | `Row` | `Subspace (orthogonal) iteration` | `Q_(k+1) R_(k+1) = A Q_k; the span converges to the dominant invariant subspace at rate \|lambda_(p+1)/lambda_p\|**k` |
+| 43455 | `0xDDDF` | `da98a6a9` | `Row` | `Unshifted QR algorithm` | `A_k = Q_k R_k, A_(k+1) = R_k Q_k = Q_k^T A_k Q_k; A_k -> upper triangular (Schur form) with diagonal sorted by modulus; off-diagonal (i > j) decay \|lambda_i/lambda_j\|**k` |
+| 43456 | `0xDDE0` | `399f8e8a` | `Row` | `Francis double shift` | `implicit QR step with two shifts (complex pair) in real arithmetic on Hessenberg matrices; O(n**2) per sweep` |
+| 43457 | `0xDDE1` | `60f939be` | `Row` | `QR algorithm cost` | `about 10 n**3 flops for the eigenvalues of a nonsymmetric matrix (25 n**3 with Schur vectors); about 4 n**3/3 flops for the symmetric tridiagonal reduction plus O(n**2) for eigenvalues` |
+| 43458 | `0xDDE2` | `af2ec6bf` | `Row` | `Jacobi eigenvalue algorithm` | `plane rotation zeroing a_pq with \|tan(2 theta)\| = 2 \|a_pq\|/\|a_qq - a_pp\|; off(A)**2 decreases by 2 a_pq**2; quadratically convergent in sweeps` |
+| 43459 | `0xDDE3` | `7414af0f` | `Row` | `Bisection (Sturm sequence) for tridiagonal` | `number of eigenvalues below x equals the number of negative pivots in LDL^T of T - x I; yields any eigenvalue to full accuracy` |
+| 43460 | `0xDDE4` | `caf5281f` | `Row` | `MRRR algorithm` | `multiple relatively robust representations; O(n) per eigenvector for symmetric tridiagonal` |
+| 43461 | `0xDDE5` | `22e015e3` | `Row` | `Hoffman-Wielandt theorem` | `for normal A, A + E: sum \|lambda_i~ - lambda_pi(i)\|**2 <= \|\|E\|\|_F**2 for the best pairing pi` |
+| 43462 | `0xDDE6` | `4fe98030` | `Row` | `Davis-Kahan sin theta` | `angle between invariant subspaces of Hermitian A and A + E: \|\|sin Theta\|\| <= \|\|E\|\|/delta with delta the eigenvalue gap` |
+| 43463 | `0xDDE7` | `79cdbb70` | `Row` | `Pseudospectrum` | `Lambda_eps(A) = {z : sigma_min(z I - A) <= eps} = union of spectra of A + E with \|\|E\|\| <= eps` |
+| 43464 | `0xDDE8` | `6e766e31` | `Row` | `Lanczos convergence for extreme eigenvalues` | `after k steps the error in the extreme Ritz value decays like T_(k-1)(1 + 2 gamma)**(-2) ~ exp(-4 k sqrt(gamma))` |
+| 43465 | `0xDDE9` | `5dcc844d` | `Row` | `Implicitly restarted Arnoldi (ARPACK)` | `restarts with the k wanted Ritz values retained using implicit QR shifts; used by eigs and scipy.sparse.linalg.eigs` |
+| 43466 | `0xDDEA` | `f2f5fb10` | `Row` | `LOBPCG` | `locally optimal block preconditioned CG minimizes the Rayleigh quotient over span(x_k, x_(k-1), M**(-1) r_k)` |
+| 43467 | `0xDDEB` | `ea9bf172` | `Row` | `SVD via bidiagonalization` | `Golub-Kahan reduction to bidiagonal costs 8 m n**2/3 flops, then implicit QR (Golub-Reinsch) or divide and conquer` |
+| 43468 | `0xDDEC` | `e98202b8` | `Row` | `One-sided Jacobi SVD` | `orthogonalizes columns of A by plane rotations; high relative accuracy for graded matrices (Demmel-Veselic)` |
+| 43469 | `0xDDED` | `fbe7a2a0` | `Row` | `Randomized SVD (Halko-Martinsson-Tropp)` | `Y = A Omega (Omega Gaussian n x (k + p)), Q = orth(Y), B = Q^T A; E \|\|A - Q Q^T A\|\|_F <= (1 + k/(p - 1))**(1/2) (sum_(j>k) sigma_j**2)**(1/2)` |
+| 43470 | `0xDDEE` | `47417f08` | `Row` | `Randomized power iteration` | `applying the range finder to (A A^T)**q A with q = 1, 2 drives the error factor toward sigma_(k+1) (the tail factor is raised to the power 1/(2q+1))` |
+| 43471 | `0xDDEF` | `28da6059` | `Row` | `Scaling and squaring for exp(A)` | `exp(A) = (r_m(A/2**s))**(2**s) with r_m a [m/m] Pade approximant of exp; degree 13 with theta_13 = 5.37 keeps the backward error below u in double precision (Al-Mohy-Higham)` |
+| 43472 | `0xDDF0` | `4b40765d` | `Row` | `Matrix exponential identity` | `exp(A + B) = exp(A) exp(B) when A B = B A; in general the Lie-Trotter limit (exp(A/n) exp(B/n))**n -> exp(A + B), error O(1/n)` |
+| 43473 | `0xDDF1` | `607bdb75` | `Row` | `Matrix sign function Newton iteration` | `X_(k+1) = (X_k + X_k**(-1))/2 converges quadratically to sign(A)` |
+| 43474 | `0xDDF2` | `dd35d48d` | `Row` | `Newton-Schulz iteration` | `X_(k+1) = X_k (3 I - X_k**2)/2 or X_k (2 I - A X_k) for inverse; division-free, quadratic, needs \|\|I - A X_0\|\| < 1` |
+
+
+### Part P387 — Time integration stability, finite difference/volume/element schemes for PDEs: amplification factors, truncation errors, stability limits  (leaves 43475..43537)
+
+
+#### P387.C01 Stability functions and regions of time integrators (test equation y' = lambda y, z = h lambda, y_(n+1) = R(z) y_n)  (leaves 43475..43507, 33 leaves)
+
+| ord | pid | key | kind | expression | Stability function and facts |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **One-step stability functions** | |
+| 43475 | `0xDDF3` | `6dc3e56f` | `Row` | `Implicit Euler` | `R(z) = 1/(1 - z); stable outside the disc \|z - 1\| < 1; A-stable and L-stable (R(inf) = 0)` |
+| 43476 | `0xDDF4` | `b7ccb772` | `Row` | `Trapezoidal rule (Crank-Nicolson in time)` | `R(z) = (1 + z/2)/(1 - z/2); A-stable, \|R(iy)\| = 1, R(inf) = -1 (not L-stable)` |
+| 43477 | `0xDDF5` | `237813a5` | `Row` | `Heun (explicit trapezoid, RK2)` | `R(z) = 1 + z + z**2/2; real interval [-2, 0]` |
+| 43478 | `0xDDF6` | `58be7674` | `Row` | `Explicit RK of order p = s <= 4` | `R(z) = sum_(k=0..s) z**k/k!; real interval: s = 1: 2, s = 2: 2, s = 3: 2.513, s = 4: 2.785` |
+| 43479 | `0xDDF7` | `d1829389` | `Row` | `Explicit RK3 (Kutta) imaginary interval` | `stable on [-i sqrt(3), i sqrt(3)] of the imaginary axis; explicit Euler and RK2 are unstable on every imaginary-axis point except 0` |
+| 43480 | `0xDDF8` | `29bc9a46` | `Row` | `Ehle conjecture (theorem)` | `the Pade approximants [m/n] to e**z are A-stable iff n - 2 <= m <= n` |
+| 43481 | `0xDDF9` | `dcdb5e86` | `Row` | `Gauss-Legendre s = 1 (implicit midpoint)` | `R(z) = (1 + z/2)/(1 - z/2), identical to the trapezoidal rule` |
+| 43482 | `0xDDFA` | `6cdc1daf` | `Row` | `Radau IIA s = 2` | `R(z) = (1 + z/3)/(1 - 2z/3 + z**2/6), order 3, L-stable` |
+| 43483 | `0xDDFB` | `6b7e54a1` | `Row` | `SDIRK of Alexander, s = 2` | `gamma = 1 - 1/sqrt(2), R(z) = (1 + (1 - 2 gamma) z)/(1 - gamma z)**2, order 2, L-stable` |
+| 43484 | `0xDDFC` | `575e9e5a` | `Row` | `Theta method` | `y_(n+1) = y_n + h((1 - theta) f_n + theta f_(n+1)); R(z) = (1 + (1 - theta) z)/(1 - theta z); A-stable iff theta >= 1/2; order 2 only for theta = 1/2` |
+| 43485 | `0xDDFD` | `869ebf67` | `Row` | `Dahlquist second barrier` | `an A-stable linear multistep method has order at most 2, and the trapezoidal rule has the smallest error constant (-1/12) among them` |
+| 43486 | `0xDDFE` | `7c12a02d` | `Row` | `Dahlquist first barrier` | `a zero-stable k-step method has order at most k + 2 (k even), k + 1 (k odd), and k for explicit methods` |
+| 43487 | `0xDDFF` | `fab35ee6` | `Row` | `BDF stability` | `BDF1 and BDF2 are A-stable; BDF3 to BDF6 are A(alpha)-stable with alpha = 86.0, 73.3, 51.8, 17.8 degrees; BDF k >= 7 is zero-unstable` |
+| 43488 | `0xDE00` | `64557308` | `Row` | `BDF1 to BDF6 characteristic data` | `BDF2: (3/2) y_(n+1) - 2 y_n + (1/2) y_(n-1) = h f_(n+1) with error constant -2/9` |
+| 43489 | `0xDE01` | `c211385c` | `Row` | `Adams-Bashforth stability intervals` | `real stability interval of AB1..AB4: 2, 1, 6/11 = 0.545, 3/10 = 0.3` |
+| 43490 | `0xDE02` | `53b3979f` | `Row` | `Adams-Moulton stability` | `AM1 (implicit Euler) and AM2 (trapezoid) A-stable; AM3 real interval 6, AM4 3` |
+| 43491 | `0xDE03` | `98dd2887` | `Row` | `SSP RK2 (Heun)` | `u1 = u_n + h F(u_n), u_(n+1) = (u_n + u1 + h F(u1))/2: strong stability preserving with CFL coefficient 1` |
+| 43492 | `0xDE04` | `6f6dd744` | `Row` | `SSP RK3 (Shu-Osher)` | `u1 = u_n + h F(u_n); u2 = (3 u_n + u1 + h F(u1))/4; u_(n+1) = (u_n + 2 u2 + 2 h F(u2))/3; SSP coefficient 1, optimal order 3 with 3 stages` |
+| 43493 | `0xDE05` | `48508611` | `Row` | `SSP limits` | `explicit SSP methods of order > 4 with positive coefficients do not exist; order 4 needs at least 5 stages (SSPRK(5,4), C = 1.508)` |
+| 43494 | `0xDE06` | `1fabc184` | `Row` | `Newmark-beta method` | `u_(n+1) = u_n + h v_n + h**2 ((1/2 - beta) a_n + beta a_(n+1)), v_(n+1) = v_n + h ((1 - gamma) a_n + gamma a_(n+1)); unconditionally stable for 2 beta >= gamma >= 1/2; second order iff gamma = 1/2` |
+| 43495 | `0xDE07` | `821a53af` | `Row` | `Newmark average acceleration` | `beta = 1/4, gamma = 1/2: unconditionally stable, second order, no numerical damping, period elongation` |
+| 43496 | `0xDE08` | `70dee0b2` | `Row` | `Newmark central difference` | `beta = 0, gamma = 1/2: explicit, conditionally stable with h omega_max <= 2` |
+| 43497 | `0xDE09` | `368e8e87` | `Row` | `HHT-alpha method` | `Newmark with alpha in [-1/3, 0], gamma = (1 - 2 alpha)/2, beta = (1 - alpha)**2/4; second order, unconditionally stable, numerical dissipation of high frequencies` |
+| 43498 | `0xDE0A` | `3b46d5d5` | `Row` | `Generalized-alpha method` | `parameters rho_inf in [0,1] control high-frequency damping; second order, unconditionally stable; rho_inf = 1 recovers Newmark trapezoid` |
+| 43499 | `0xDE0B` | `a571bab0` | `Row` | `Wilson-theta` | `linear acceleration extended over theta h; unconditionally stable for theta >= 1.37` |
+| 43500 | `0xDE0C` | `e4b21deb` | `Row` | `Rosenbrock-W methods` | `linearly implicit methods with approximate Jacobian; order conditions include W-stability; ode23s uses a (2,3) pair` |
+| 43501 | `0xDE0D` | `5c9cfe00` | `Row` | `Stiff ratio` | `S = max Re(lambda_i)/min Re(lambda_i) over eigenvalues in the left half-plane; large S forces step restrictions on explicit methods` |
+| 43502 | `0xDE0E` | `40ff0e7c` | `Row` | `Modified equation for explicit Euler` | `y' = f(y) is solved to O(h) by y~' = f - (h/2) f' f; for y' = lambda y the numerical solution follows e**(lambda t (1 - h lambda/2 + ...))` |
+| 43503 | `0xDE0F` | `e6e612f6` | `Row` | `Numerical dispersion of leapfrog` | `for u'' = -omega**2 u the numerical frequency satisfies sin(omega_h h/2) = omega h/2; relative phase error ~ (omega h)**2/24` |
+| 43504 | `0xDE10` | `f7099707` | `Row` | `Forest-Ruth integrator` | `fourth-order symplectic with theta = 1/(2 - 2**(1/3)) = 1.3512 coefficients` |
+| 43505 | `0xDE11` | `76bc5f2d` | `Row` | `Suzuki fractal composition` | `S(p h)**2 S((1 - 4p) h) S(p h)**2 with p = 1/(4 - 4**(1/3)) gives fourth order` |
+| 43506 | `0xDE12` | `29f74a34` | `Row` | `Exponential time differencing ETD` | `y_(n+1) = e**(hL) y_n + h phi_1(hL) N(y_n) is exact for y' = L y + N constant; ETDRK4 (Cox-Matthews) fourth order` |
+| 43507 | `0xDE13` | `5382c524` | `Row` | `Lawson (integrating factor) method` | `substitute w = e**(-tL) y; apply an explicit RK method to w' = e**(-tL) N(e**(tL) w)` |
+
+
+#### P387.C02 Finite difference schemes for model PDEs (grid x_j = j dx, t_n = n dt; Courant number nu = a dt/dx; r = D dt/dx**2; amplification G(k) of the Fourier mode e**(i k x_j))  (leaves 43508..43537, 30 leaves)
+
+| ord | pid | key | kind | expression | Update, amplification factor, order, stability |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Advection u_t + a u_x = 0** | |
+| 43508 | `0xDE14` | `127832b2` | `Row` | `Upwind (a > 0)` | `u_j^(n+1) = u_j^n - nu (u_j^n - u_(j-1)^n); G = 1 - nu (1 - e**(-i theta)), theta = k dx; stable iff 0 <= nu <= 1; order (1,1); modified equation u_t + a u_x = (a dx/2)(1 - nu) u_xx` |
+| 43509 | `0xDE15` | `1716b6ff` | `Row` | `Leapfrog for advection` | `u_j^(n+1) = u_j^(n-1) - nu (u_(j+1)^n - u_(j-1)^n); \|G\| = 1 for \|nu\| <= 1 (non-dissipative), second order, three time levels with a computational mode` |
+| 43510 | `0xDE16` | `ff78c32d` | `Row` | `Implicit upwind` | `u_j^(n+1) = u_j^n - nu (u_j^(n+1) - u_(j-1)^(n+1)); G = 1/(1 + nu (1 - e**(-i theta))); unconditionally stable` |
+| 43511 | `0xDE17` | `cd921b47` | `Row` | `MacCormack scheme` | `predictor u* = u_j - nu (u_(j+1) - u_j), corrector u_j^(n+1) = (u_j + u* - nu (u*_j - u*_(j-1)))/2; second order, stable for \|nu\| <= 1; equals Lax-Wendroff for linear advection` |
+| 43512 | `0xDE18` | `f4f83cab` | `Row` | `TVD condition (Harten)` | `u_j^(n+1) = u_j^n - C_(j-1/2) Delta u_(j-1/2) + D_(j+1/2) Delta u_(j+1/2) with C, D >= 0 and C + D <= 1 is TVD` |
+| 43513 | `0xDE19` | `e8f7a84d` | `Row` | `Flux limiter forms` | `phi(r): minmod max(0, min(1, r)); van Leer (r + \|r\|)/(1 + \|r\|); superbee max(0, min(2r, 1), min(r, 2)); MC max(0, min((1 + r)/2, 2, 2r)); Sweby TVD region r <= phi(r) <= 2 r, phi <= 2` |
+| 43514 | `0xDE1A` | `962b2e68` | `Row` | `Slope limiter minmod` | `minmod(a, b) = sign(a) min(\|a\|, \|b\|) if ab > 0, else 0` |
+| 43515 | `0xDE1B` | `8e662158` | `Row` | `WENO5 (Jiang-Shu)` | `fifth-order reconstruction from three candidate stencils with ideal weights d = (1/10, 6/10, 3/10); nonlinear weights from smoothness indicators beta_k and epsilon about 1e-6` |
+| 43516 | `0xDE1C` | `ce003371` | `Row` | `ENO/WENO order` | `ENO of order r picks the smoothest of r stencils; WENO attains order 2r - 1 from r stencils in smooth regions` |
+| 43517 | `0xDE1D` | `aa5d9aa3` | `Row` | `Godunov scheme for conservation laws` | `numerical flux F(u_L, u_R) = flux of the exact Riemann solution at x/t = 0; first order, monotone` |
+| | | | | **Diffusion u_t = D u_xx** | |
+| 43518 | `0xDE1E` | `c6c2593b` | `Row` | `Explicit FTCS in d dimensions` | `stable iff r <= 1/(2 d) with r = D dt/dx**2` |
+| 43519 | `0xDE1F` | `ec84da53` | `Row` | `Backward-time central-space (BTCS)` | `G = 1/(1 + 4 r sin**2(theta/2)); unconditionally stable; first order in time` |
+| 43520 | `0xDE20` | `095733ac` | `Row` | `Crank-Nicolson` | `G = (1 - 2 r sin**2(theta/2))/(1 + 2 r sin**2(theta/2)); unconditionally stable, second order in time and space; oscillates for r > 1 on non-smooth data` |
+| 43521 | `0xDE21` | `12cbfdae` | `Row` | `Richardson (leapfrog) scheme for diffusion` | `u_j^(n+1) = u_j^(n-1) + 2 r (u_(j+1) - 2 u_j + u_(j-1)); unconditionally unstable` |
+| 43522 | `0xDE22` | `104a5660` | `Row` | `Discrete maximum principle` | `FTCS with r <= 1/2 satisfies min u^n <= u^(n+1) <= max u^n` |
+| 43523 | `0xDE23` | `9ce66002` | `Row` | `Theta scheme for the heat equation` | `u^(n+1) - u^n = r (theta delta**2 u^(n+1) + (1 - theta) delta**2 u^n); stable for all r iff theta >= 1/2, and for r <= 1/(2 (1 - 2 theta)) if theta < 1/2` |
+| 43524 | `0xDE24` | `c577e7b1` | `Row` | `Douglas-Gunn ADI` | `extends to 3D with unconditional stability for the theta = 1/2 form` |
+| 43525 | `0xDE25` | `d42da2dd` | `Row` | `Fourth-order compact (Pade) first derivative` | `(u'_(j+1) + 4 u'_j + u'_(j-1))/6 = (u_(j+1) - u_(j-1))/(2 dx) with truncation error of magnitude dx**4/180 \|u**(5)\|` |
+| | | | | **Wave equation u_tt = c**2 u_xx** | |
+| 43526 | `0xDE26` | `6c53cce6` | `Row` | `Standard leapfrog wave scheme` | `u_j^(n+1) = 2 u_j^n - u_j^(n-1) + nu**2 (u_(j+1) - 2 u_j + u_(j-1)); stable iff \|nu\| <= 1; exact at nu = 1 in 1D` |
+| 43527 | `0xDE27` | `460296ca` | `Row` | `Leapfrog wave dispersion` | `sin(omega dt/2) = nu sin(k dx/2)` |
+| 43528 | `0xDE28` | `8514d1c9` | `Row` | `2D wave CFL` | `stable iff c dt sqrt(1/dx**2 + 1/dy**2) <= 1` |
+| 43529 | `0xDE29` | `b4e51bc7` | `Row` | `Numerical phase speed of 2nd-order central scheme` | `for u_t + a u_x = 0 with semi-discrete central differences: omega_h = a sin(k dx)/dx, phase speed a sin(theta)/theta` |
+| | | | | **Poisson / Laplace** | |
+| 43530 | `0xDE2A` | `66a8074a` | `Row` | `Mehrstellen Poisson scheme` | `nine-point operator with right side f + (h**2/12) Laplacian f gives fourth-order accuracy` |
+| 43531 | `0xDE2B` | `2cdea7c3` | `Row` | `Discrete Laplacian eigenvalues (square, Dirichlet)` | `lambda_(pq) = (4/h**2)(sin**2(p pi h/2) + sin**2(q pi h/2)), p, q = 1..N, h = 1/(N + 1)` |
+| 43532 | `0xDE2C` | `bb7822e9` | `Row` | `Error bound for the five-point scheme` | `on the unit square with Dirichlet data, \|\|u - u_h\|\|_inf <= (h**2/96) (max \|u_xxxx\| + max \|u_yyyy\|)` |
+| 43533 | `0xDE2D` | `ed004c7c` | `Row` | `Condition number of the 5-point Laplacian` | `kappa = cot**2(pi h/2) ~ 4/(pi h)**2` |
+| 43534 | `0xDE2E` | `7cbe8a5f` | `Row` | `von Neumann stability analysis` | `insert u_j^n = G**n e**(i k j dx); a linear constant-coefficient scheme is stable iff \|G\| <= 1 + C dt for all k` |
+| 43535 | `0xDE2F` | `d17b355a` | `Row` | `Von Neumann stability for variable coefficients` | `frozen coefficient analysis provides necessary conditions only` |
+| 43536 | `0xDE30` | `ff70bab9` | `Row` | `Summation by parts (SBP)` | `D = H**(-1) Q with Q + Q^T = B = diag(-1, 0, ..., 0, 1) mimics integration by parts; energy-stable with SAT boundary terms` |
+| 43537 | `0xDE31` | `b9ab47f8` | `Row` | `Spectral Galerkin and collocation` | `derivative of the degree N polynomial interpolant; time stepping stability restricted by dt = O(N**-2) for first derivative with Chebyshev points` |
+
+
+### Part P388 — Optimization algorithms: convergence rates, complexity bounds and update rules  (leaves 43538..43604)
+
+
+#### P388.C01 Rules  (leaves 43538..43604, 67 leaves)
+
+*Source note*: Notation: f has L-Lipschitz gradient (L-smooth), mu-strongly convex where stated, kappa = L/mu, x* a minimizer, f* = f(x*):
+
+| ord | pid | key | kind | expression | Update and rate |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **First-order methods, deterministic** | |
+| 43538 | `0xDE32` | `6081f551` | `Row` | `Gradient descent, L-smooth convex` | `x_(k+1) = x_k - (1/L) grad f(x_k): f(x_k) - f* <= L \|\|x_0 - x*\|\|**2/(2 k)` |
+| 43539 | `0xDE33` | `a5878f6d` | `Row` | `Gradient descent step bound` | `for L-smooth f any step t in (0, 2/L) decreases f; descent lemma f(y) <= f(x) + grad f(x)^T (y - x) + (L/2) \|\|y - x\|\|**2` |
+| 43540 | `0xDE34` | `d8434540` | `Row` | `Gradient descent, strongly convex` | `step 2/(mu + L): \|\|x_k - x*\|\| <= ((kappa - 1)/(kappa + 1))**k \|\|x_0 - x*\|\|; step 1/L: f(x_k) - f* <= (1 - 1/kappa)**k (f(x_0) - f*)` |
+| 43541 | `0xDE35` | `d1da7b0b` | `Row` | `Gradient descent on a quadratic` | `for f = (1/2) x^T A x - b^T x with step t: error contracts by max_i \|1 - t lambda_i\|; optimal t = 2/(lambda_min + lambda_max), factor (kappa - 1)/(kappa + 1)` |
+| 43542 | `0xDE36` | `07c35848` | `Row` | `Polyak gradient domination (PL)` | `if \|\|grad f\|\|**2 >= 2 mu (f - f*) then gradient descent with step 1/L converges linearly: f_k - f* <= (1 - mu/L)**k (f_0 - f*) without convexity` |
+| 43543 | `0xDE37` | `f84a199d` | `Row` | `Heavy-ball momentum (Polyak)` | `x_(k+1) = x_k - alpha grad f(x_k) + beta (x_k - x_(k-1)); on quadratics with alpha = 4/(sqrt(L) + sqrt(mu))**2, beta = ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**2 achieves rate (sqrt(kappa) - 1)/(sqrt(kappa) + 1)` |
+| 43544 | `0xDE38` | `41dac11f` | `Row` | `Nesterov accelerated gradient, convex` | `y_k = x_k + ((k-1)/(k+2)) (x_k - x_(k-1)), x_(k+1) = y_k - (1/L) grad f(y_k): f(x_k) - f* = O(L \|\|x_0 - x*\|\|**2/k**2), the optimal order for first-order methods` |
+| 43545 | `0xDE39` | `523b343c` | `Row` | `Nesterov, strongly convex` | `momentum beta = (sqrt(kappa) - 1)/(sqrt(kappa) + 1): f_k - f* <= (1 - 1/sqrt(kappa))**k times a constant` |
+| 43546 | `0xDE3A` | `81f33b22` | `Row` | `Lower bound for first-order methods (Nemirovski-Yudin, Nesterov)` | `for convex L-smooth f any method using only gradients needs f_k - f* >= 3 L \|\|x_0 - x*\|\|**2/(32 (k + 1)**2) in the worst case; strongly convex: ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**(2k)` |
+| 43547 | `0xDE3B` | `208f2f62` | `Row` | `FISTA` | `proximal gradient with Nesterov momentum t_(k+1) = (1 + sqrt(1 + 4 t_k**2))/2; F(x_k) - F* <= 2 L \|\|x_0 - x*\|\|**2/(k + 1)**2` |
+| 43548 | `0xDE3C` | `02a3cad9` | `Row` | `Proximal gradient (ISTA)` | `x_(k+1) = prox_(t g)(x_k - t grad f(x_k)), t <= 1/L; F(x_k) - F* <= L \|\|x_0 - x*\|\|**2/(2 k)` |
+| 43549 | `0xDE3D` | `894f875f` | `Row` | `Proximal operator` | `prox_(t g)(v) = argmin_x g(x) + \|\|x - v\|\|**2/(2 t); for g = lambda \|x\|_1 gives soft-thresholding sign(v) max(\|v\| - t lambda, 0)` |
+| 43550 | `0xDE3E` | `22cc7a20` | `Row` | `Subgradient method` | `x_(k+1) = x_k - t_k g_k; best f - f* <= (R**2 + G**2 sum t_i**2)/(2 sum t_i), rate O(1/sqrt(k)) for G-Lipschitz convex f with step R/(G sqrt(k))` |
+| 43551 | `0xDE3F` | `bae48f40` | `Row` | `Mirror descent` | `x_(k+1) = argmin_x t <g_k, x> + D_psi(x, x_k); with a G-Lipschitz convex objective f_best - f* <= O(sqrt(D_psi(x*, x_0) G**2/k)); the entropic psi on the simplex gives dimension dependence sqrt(log n)` |
+| 43552 | `0xDE40` | `767d0250` | `Row` | `Frank-Wolfe (conditional gradient)` | `s_k = argmin_(s in C) <grad f(x_k), s>, x_(k+1) = x_k + (2/(k+2)) (s_k - x_k); f_k - f* <= 2 L diam(C)**2/(k + 2)` |
+| 43553 | `0xDE41` | `d23b5b83` | `Row` | `Projected gradient` | `x_(k+1) = P_C(x_k - t grad f(x_k)); same rates as gradient descent with t = 1/L` |
+| 43554 | `0xDE42` | `a36f471c` | `Row` | `Randomized coordinate descent` | `pick coordinate i uniformly, x_i <- x_i - (1/L_i) d_i f(x); for convex f, E f(x_k) - f* = O(n L_max \|\|x_0 - x*\|\|**2/k); linear rate (1 - mu/(n L_max))**k if strongly convex` |
+| 43555 | `0xDE43` | `fca903a6` | `Row` | `ADMM` | `x-step, z-step, dual update u_(k+1) = u_k + A x_(k+1) + B z_(k+1) - c for min f(x) + g(z) s.t. A x + B z = c; O(1/k) ergodic rate for convex problems` |
+| 43556 | `0xDE44` | `51bf2d14` | `Row` | `Douglas-Rachford splitting` | `z_(k+1) = z_k + prox_(t g)(2 prox_(t f)(z_k) - z_k) - prox_(t f)(z_k); firmly nonexpansive operator, O(1/k) ergodic` |
+| 43557 | `0xDE45` | `58039e1e` | `Row` | `Augmented Lagrangian (method of multipliers)` | `x_(k+1) = argmin L_c(x, lambda_k), lambda_(k+1) = lambda_k + c h(x_(k+1)); linear convergence in lambda for fixed c, superlinear as c -> inf` |
+| 43558 | `0xDE46` | `f4036c9f` | `Row` | `Conjugate gradient for quadratics` | `n steps finite termination; rate ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k in the A-norm` |
+| 43559 | `0xDE47` | `77d13bd2` | `Row` | `Fletcher-Reeves / Polak-Ribiere beta` | `beta_FR = \|\|g_(k+1)\|\|**2/\|\|g_k\|\|**2; beta_PR = g_(k+1)^T (g_(k+1) - g_k)/\|\|g_k\|\|**2; PR+ takes max(beta_PR, 0) for global convergence` |
+| 43560 | `0xDE48` | `4f2813ac` | `Row` | `Barzilai-Borwein step` | `alpha_k = s^T s/s^T y or s^T y/y^T y with s = x_k - x_(k-1), y = g_k - g_(k-1); R-linear on strongly convex quadratics, non-monotone` |
+| 43561 | `0xDE49` | `ec67f938` | `Row` | `Cauchy step` | `alpha = g^T g/g^T A g exact minimizer along -g for quadratic with Hessian A` |
+| 43562 | `0xDE4A` | `6d9b46b8` | `Row` | `Armijo condition` | `f(x + alpha d) <= f(x) + c_1 alpha grad f^T d, c_1 in (0, 1), typically 1e-4; backtracking alpha <- rho alpha, rho = 1/2` |
+| 43563 | `0xDE4B` | `67ad4736` | `Row` | `Wolfe conditions` | `Armijo plus curvature grad f(x + alpha d)^T d >= c_2 grad f^T d, 0 < c_1 < c_2 < 1; strong form \|grad f(x + alpha d)^T d\| <= c_2 \|grad f^T d\|` |
+| | | | | **Second-order and quasi-Newton** | |
+| 43564 | `0xDE4C` | `5c8f984e` | `Row` | `Newton's method for minimization` | `x_(k+1) = x_k - H(x_k)**(-1) g(x_k); quadratic local convergence when H is Lipschitz and positive definite at x*: \|\|x_(k+1) - x*\|\| <= (L_H/(2 m)) \|\|x_k - x*\|\|**2` |
+| 43565 | `0xDE4D` | `b5ca1773` | `Row` | `Cubic regularization (Nesterov-Polyak)` | `x_(k+1) = argmin g^T d + (1/2) d^T H d + (M/6) \|\|d\|\|**3; finds epsilon-stationary point in O(epsilon**(-3/2)) iterations vs gradient descent O(epsilon**(-2))` |
+| 43566 | `0xDE4E` | `fcb543ea` | `Row` | `BFGS update` | `B_(k+1) = B_k - B_k s s^T B_k/(s^T B_k s) + y y^T/(y^T s); inverse H_(k+1) = (I - rho s y^T) H_k (I - rho y s^T) + rho s s^T, rho = 1/(y^T s); superlinear local convergence, positive definite if y^T s > 0` |
+| 43567 | `0xDE4F` | `918e62dc` | `Row` | `DFP update` | `H_(k+1) = H_k - H_k y y^T H_k/(y^T H_k y) + s s^T/(y^T s); dual of BFGS` |
+| 43568 | `0xDE50` | `b3f942b2` | `Row` | `SR1 update` | `B_(k+1) = B_k + (y - B_k s)(y - B_k s)^T/((y - B_k s)^T s); not necessarily positive definite, good Hessian approximation with trust region` |
+| 43569 | `0xDE51` | `30d525c0` | `Row` | `BFGS convergence` | `superlinear if sum \|\|x_k - x*\|\| < inf and Hessian Lipschitz (Dennis-More characterization: \|\|(B_k - H*) s_k\|\|/\|\|s_k\|\| -> 0)` |
+| 43570 | `0xDE52` | `8594ba8d` | `Row` | `Dennis-More condition` | `a quasi-Newton step has superlinear convergence iff \|\|(B_k - H(x*)) p_k\|\|/\|\|p_k\|\| -> 0` |
+| 43571 | `0xDE53` | `a78208fc` | `Row` | `Broyden class` | `B_(k+1) = (1 - phi) B^BFGS + phi B^DFP; BFGS phi = 0, DFP phi = 1; convex class phi in [0, 1] retains positive definiteness` |
+| 43572 | `0xDE54` | `d02a1b3c` | `Row` | `Trust region ratio` | `rho_k = (f(x_k) - f(x_k + p_k))/(m_k(0) - m_k(p_k)); accept if rho_k > eta, expand if rho_k > 3/4, shrink if rho_k < 1/4` |
+| 43573 | `0xDE55` | `9f03f0b0` | `Row` | `Cauchy point decrease` | `m(0) - m(p_C) >= (1/2) \|\|g\|\| min(Delta, \|\|g\|\|/\|\|B\|\|)` |
+| 43574 | `0xDE56` | `0f54c7c5` | `Row` | `Levenberg-Marquardt damping` | `(J^T J + lambda diag(J^T J)) d = -J^T r; Marquardt scaling; lambda adjusted by gain ratio` |
+| 43575 | `0xDE57` | `02eb8164` | `Row` | `Interior point barrier` | `min f - mu sum log s_i; central path x(mu) converges with duality gap m mu; short-step path following needs O(sqrt(m) log(1/eps)) Newton steps (self-concordant barrier)` |
+| 43576 | `0xDE58` | `caebdc06` | `Row` | `Primal-dual interior point (LP)` | `solve KKT perturbation A x = b, A^T y + s = c, x_i s_i = sigma mu; Mehrotra predictor-corrector in practice 20-40 iterations` |
+| 43577 | `0xDE59` | `544803cd` | `Row` | `Sequential quadratic programming` | `solve QP min g^T d + (1/2) d^T W d s.t. linearized constraints; local quadratic convergence with exact Hessian of the Lagrangian` |
+| 43578 | `0xDE5A` | `26a39710` | `Row` | `Simplex method` | `pivot along improving edges of the feasible polytope; worst case exponential (Klee-Minty cube 2**n - 1 pivots with Dantzig's rule), polynomial smoothed complexity (Spielman-Teng)` |
+| 43579 | `0xDE5B` | `ab9abe07` | `Row` | `Karmarkar projective method` | `O(n**3.5 L) arithmetic operations, first practical polynomial LP algorithm` |
+| 43580 | `0xDE5C` | `f503a008` | `Row` | `Cutting plane (center of gravity)` | `each cut removes at least 1 - 1/e of volume; accuracy epsilon in O(n log(1/epsilon)) steps` |
+| | | | | **Derivative-free and stochastic methods** | |
+| 43581 | `0xDE5D` | `28ad895d` | `Row` | `Nelder-Mead simplex` | `reflection x_r = c + alpha (c - x_h) with alpha = 1, expansion gamma = 2, contraction rho = 1/2, shrink sigma = 1/2; no general convergence guarantee (McKinnon counterexample)` |
+| 43582 | `0xDE5E` | `a88449bb` | `Row` | `Pattern search (Hooke-Jeeves, GPS)` | `poll along positive spanning set; convergence to stationary points for smooth f` |
+| 43583 | `0xDE5F` | `e6dd60db` | `Row` | `CMA-ES` | `multivariate normal sampling with covariance adaptation from ranked steps; default population lambda = 4 + floor(3 ln n), mu = lambda/2` |
+| 43584 | `0xDE60` | `78feabca` | `Row` | `Simulated annealing` | `accept uphill move with probability exp(-Delta/T); logarithmic cooling T_k = c/ln(k + 2) converges in probability to global minimum (Hajek: c >= depth of the deepest non-global minimum)` |
+| 43585 | `0xDE61` | `fb1fc9bd` | `Row` | `Differential evolution` | `v = x_r1 + F (x_r2 - x_r3), crossover with rate CR; typical F in [0.4, 1], CR in [0.1, 1]` |
+| 43586 | `0xDE62` | `5d503d29` | `Row` | `Particle swarm` | `v <- w v + c_1 r_1 (p_best - x) + c_2 r_2 (g_best - x), x <- x + v; common w = 0.729, c_1 = c_2 = 1.494 (Clerc constriction)` |
+| 43587 | `0xDE63` | `62550874` | `Row` | `SGD, convex` | `x_(k+1) = x_k - t_k g~_k with E g~ = grad f: E f(x_avg) - f* <= O(1/sqrt(k)) with t_k ~ 1/sqrt(k); strongly convex with t_k = 1/(mu k): O(1/k)` |
+| 43588 | `0xDE64` | `e94c927f` | `Row` | `SGD lower bounds` | `stochastic first-order oracles need Omega(1/epsilon**2) samples (convex) and Omega(1/(mu epsilon)) (strongly convex)` |
+| 43589 | `0xDE65` | `2ff8703b` | `Row` | `SGD nonconvex` | `min_k E \|\|grad f(x_k)\|\|**2 <= O(1/sqrt(k)), i.e. epsilon-stationarity in O(epsilon**(-4)) samples` |
+| 43590 | `0xDE66` | `02fb39e8` | `Row` | `Polyak-Ruppert averaging` | `averaging iterates of SGD with step ~ k**(-alpha), alpha in (1/2, 1), gives asymptotically optimal covariance H**(-1) S H**(-1)/k` |
+| 43591 | `0xDE67` | `e8d75777` | `Row` | `SVRG` | `variance reduced gradient g = grad f_i(x) - grad f_i(x~) + grad f(x~); linear convergence on strongly convex finite sums with cost O((n + kappa) log(1/epsilon))` |
+| 43592 | `0xDE68` | `0a781721` | `Row` | `SAGA` | `stores gradients per sample; rate O((n + kappa) log(1/epsilon)) with step 1/(3 L)` |
+| 43593 | `0xDE69` | `a836dcf7` | `Row` | `Momentum SGD` | `v <- beta v + g, x <- x - lr v; effective step lr/(1 - beta)` |
+| 43594 | `0xDE6A` | `7e464817` | `Row` | `AdaGrad` | `G_t = sum g_s**2, x <- x - lr g/(sqrt(G_t) + eps); regret O(sqrt(T))` |
+| 43595 | `0xDE6B` | `ca19599c` | `Row` | `RMSProp` | `s <- rho s + (1 - rho) g**2, x <- x - lr g/(sqrt(s) + eps)` |
+| 43596 | `0xDE6C` | `d7fd1402` | `Row` | `Adam` | `m = beta1 m + (1 - beta1) g, v = beta2 v + (1 - beta2) g**2, m^ = m/(1 - beta1**t), v^ = v/(1 - beta2**t), x <- x - lr m^/(sqrt(v^) + eps); defaults lr 1e-3, beta1 0.9, beta2 0.999, eps 1e-8` |
+| 43597 | `0xDE6D` | `82fcd016` | `Row` | `Lion optimizer` | `update sign(beta1 m + (1 - beta1) g) with momentum m <- beta2 m + (1 - beta2) g` |
+| 43598 | `0xDE6E` | `58da6851` | `Row` | `Learning rate warmup and cosine decay` | `lr_t = lr_min + (lr_max - lr_min)(1 + cos(pi t/T))/2` |
+| 43599 | `0xDE6F` | `d7df6dad` | `Row` | `Newton-CG for large problems` | `solve H d = -g by CG with Hessian-vector products, stop at relative residual min(0.5, sqrt(\|\|g\|\|)) for superlinear convergence` |
+| 43600 | `0xDE70` | `25e7668e` | `Row` | `Complexity of nonconvex optimization (Carmon et al.)` | `first-order methods find epsilon-stationary points of L-smooth f in O(epsilon**(-2)); this is tight` |
+| 43601 | `0xDE71` | `ec8cb9d6` | `Row` | `Saddle point avoidance` | `gradient descent with random initialization avoids strict saddle points with probability one (Lee et al.)` |
+| 43602 | `0xDE72` | `b7acbfb8` | `Row` | `Convex duality gap` | `for min f(x) with Lagrangian dual g(lambda): f(x) - g(lambda) >= 0 (weak duality); strong duality under Slater condition` |
+| 43603 | `0xDE73` | `3f56ef31` | `Row` | `Linear programming duality` | `min c^T x s.t. A x >= b, x >= 0 has dual max b^T y s.t. A^T y <= c, y >= 0 with equal optimal values` |
+| 43604 | `0xDE74` | `461f6135` | `Row` | `Hessian condition number effect` | `gradient descent iteration count to accuracy epsilon: kappa log(1/epsilon); Nesterov: sqrt(kappa) log(1/epsilon); Newton: log log(1/epsilon)` |
+
+
+### Part P389 — Floating-point arithmetic and rounding error analysis  (leaves 43605..43659)
+
+
+#### P389.C01 IEEE 754 formats and rounding (u = unit roundoff = eps/2 for round to nearest; eps = machine epsilon = spacing of 1.0 to the next float)  (leaves 43605..43659, 55 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Formats** | |
+| 43605 | `0xDE75` | `8ed6a4bb` | `Row` | `binary16 (half)` | `1 sign, 5 exponent, 10 fraction bits; bias 15; eps = 2**-10 = 9.77e-4; max 65504; min normal 2**-14 = 6.10e-5; min subnormal 2**-24 = 5.96e-8` |
+| 43606 | `0xDE76` | `efcc30ea` | `Row` | `binary32 (single)` | `1 sign, 8 exponent, 23 fraction bits; bias 127; eps = 2**-23 = 1.19e-7, u = 5.96e-8; max (2 - 2**-23) 2**127 = 3.40e38; min normal 2**-126 = 1.18e-38; min subnormal 2**-149 = 1.40e-45` |
+| 43607 | `0xDE77` | `373c36b2` | `Row` | `binary64 (double)` | `1 sign, 11 exponent, 52 fraction bits; bias 1023; eps = 2**-52 = 2.22e-16, u = 1.11e-16; max (2 - 2**-52) 2**1023 = 1.80e308; min normal 2**-1022 = 2.23e-308; min subnormal 2**-1074 = 4.94e-324` |
+| 43608 | `0xDE78` | `00cef0a3` | `Row` | `binary128 (quad)` | `1 sign, 15 exponent, 112 fraction bits; bias 16383; eps = 2**-112 = 1.93e-34; max about 1.19e4932` |
+| 43609 | `0xDE79` | `698f95e3` | `Row` | `x87 extended` | `64-bit significand (explicit leading bit), 15-bit exponent; eps = 2**-63 = 1.08e-19` |
+| 43610 | `0xDE7A` | `459747fc` | `Row` | `TensorFloat-32 / FP8 E4M3 / E5M2` | `TF32: 8 exponent, 10 fraction bits; FP8 E4M3: max 448, eps 2**-3; FP8 E5M2: max 57344, eps 2**-2` |
+| 43611 | `0xDE7B` | `7a1487c6` | `Row` | `Decimal digits` | `binary32 holds 6-9 significant decimal digits, binary64 15-17 (17 digits suffice for exact round trip, 15 for decimal-binary-decimal)` |
+| 43612 | `0xDE7C` | `d2fa19f4` | `Row` | `Normal number value` | `(-1)**s (1 + f/2**p) 2**(e - bias); subnormal (e = 0) value (-1)**s (f/2**p) 2**(1 - bias)` |
+| 43613 | `0xDE7D` | `b9c1cbf6` | `Row` | `Special values` | `exponent all ones with zero fraction is +-inf; nonzero fraction is NaN; NaN compares unequal to every value including itself` |
+| 43614 | `0xDE7E` | `4a0ebf9b` | `Row` | `Rounding modes` | `round to nearest ties to even (default), toward zero, toward +inf, toward -inf; round-to-nearest-even is unbiased` |
+| 43615 | `0xDE7F` | `7cde358e` | `Row` | `Relative representation error` | `for real x in the normal range \|fl(x) - x\|/\|x\| <= u` |
+| 43616 | `0xDE80` | `8777939e` | `Row` | `Spacing` | `the gap between adjacent floats in [2**e, 2**(e+1)) is eps 2**e; ulp(x) = 2**(floor(log2 \|x\|) - p + 1)` |
+| 43617 | `0xDE81` | `7caec6dc` | `Row` | `Sterbenz lemma` | `if y/2 <= x <= 2 y then x - y is computed exactly` |
+| 43618 | `0xDE82` | `4e21ecb3` | `Row` | `Exactness of scaling` | `multiplication by powers of two is exact barring over/underflow` |
+| 43619 | `0xDE83` | `cc37c64a` | `Row` | `Integers in floats` | `every integer with magnitude up to 2**53 is exactly representable in binary64 (2**24 in binary32); 2**53 + 1 is not` |
+| 43620 | `0xDE84` | `a6f024ca` | `Row` | `0.1 in binary64` | `the nearest double is 0.1000000000000000055511151231257827...; 0.1 + 0.2 = 0.30000000000000004 (rounded)` |
+| 43621 | `0xDE85` | `8d339073` | `Row` | `gamma_n` | `gamma_n = n u/(1 - n u) with n u < 1 bounds the product prod (1 + delta_i)**(rho_i) - 1 for n factors` |
+| 43622 | `0xDE86` | `f8d671e0` | `Row` | `Inner product error` | `\|fl(x^T y) - x^T y\| <= gamma_n \|x\|^T \|y\| for recursive summation` |
+| 43623 | `0xDE87` | `55b86fc9` | `Row` | `Summation error (recursive)` | `\|fl(sum x_i) - sum x_i\| <= gamma_(n-1) sum \|x_i\|` |
+| 43624 | `0xDE88` | `fc2b7421` | `Row` | `Pairwise (cascade) summation` | `error bound gamma_(ceil(log2 n)) sum \|x_i\| rather than (n - 1) u` |
+| 43625 | `0xDE89` | `28ca3a4c` | `Row` | `Kahan compensated summation` | `c = (t - s) - y; error bound (2 u + O(n u**2)) sum \|x_i\|, independent of n to first order` |
+| 43626 | `0xDE8A` | `2d63e79b` | `Row` | `Neumaier (improved Kahan)` | `handles the case where the next term exceeds the running sum in magnitude` |
+| 43627 | `0xDE8B` | `9be84926` | `Row` | `TwoSum (Knuth, Moller)` | `s = a + b; bb = s - a; e = (a - (s - bb)) + (b - bb) gives a + b = s + e exactly with 6 flops, no magnitude assumption` |
+| 43628 | `0xDE8C` | `c33124a7` | `Row` | `FastTwoSum (Dekker)` | `requires \|a\| >= \|b\|: s = a + b; e = b - (s - a); a + b = s + e exactly` |
+| 43629 | `0xDE8D` | `81aa2688` | `Row` | `Dekker/Veltkamp splitting` | `with s = 27 for binary64, c = (2**s + 1) a, hi = c - (c - a), lo = a - hi splits a into half-width parts so a product is computed exactly as an error-free sum` |
+| 43630 | `0xDE8E` | `3d9cc7ac` | `Row` | `TwoProduct via FMA` | `p = a b; e = fma(a, b, -p) gives a b = p + e exactly` |
+| 43631 | `0xDE8F` | `0d93d1ce` | `Row` | `Ogita-Rump-Oishi compensated dot product` | `Dot2 result is as accurate as in twice the working precision, error u \|x^T y\| + gamma_n**2 sum \|x_i y_i\|` |
+| 43632 | `0xDE90` | `a918cca9` | `Row` | `Catastrophic cancellation` | `for x - y with x ~ y the relative error of the difference can be as large as u (\|x\| + \|y\|)/\|x - y\|` |
+| 43633 | `0xDE91` | `8a59caf9` | `Row` | `Quadratic formula` | `roots x = (-b -+ sqrt(b**2 - 4 a c))/(2 a) lose accuracy when b**2 >> 4 a c; use q = -(b + sign(b) sqrt(b**2 - 4 a c))/2, x_1 = q/a, x_2 = c/q` |
+| 43634 | `0xDE92` | `094e7d77` | `Row` | `Stable log(1 + x)` | `log1p(x) avoids the cancellation in 1 + x for small x: relative error O(u) for all x > -1` |
+| 43635 | `0xDE93` | `b6fca56a` | `Row` | `Stable exp(x) - 1` | `expm1(x) accurate for small x` |
+| 43636 | `0xDE94` | `bfd2522c` | `Row` | `Stable (1 - cos x)` | `2 sin**2(x/2)` |
+| 43637 | `0xDE95` | `a70f7fc5` | `Row` | `Hypot` | `hypot(x, y) = max sqrt(1 + (min/max)**2) avoids overflow of x**2 + y**2` |
+| 43638 | `0xDE96` | `6204739c` | `Row` | `Softmax stability` | `softmax(x)_i = e**(x_i - m)/sum e**(x_j - m) with m = max x avoids overflow without changing the value` |
+| 43639 | `0xDE97` | `b5161361` | `Row` | `Variance computation` | `the two-pass algorithm is stable; the textbook formula (sum x**2 - n mean**2)/(n - 1) suffers cancellation; Welford update M_k = M_(k-1) + (x_k - mean_(k-1))(x_k - mean_k) is stable` |
+| 43640 | `0xDE98` | `0b30fa91` | `Row` | `Condition number of a function` | `kappa_f(x) = \|x f'(x)/f(x)\|; relative error in f(x) ~ kappa_f u from input rounding` |
+| 43641 | `0xDE99` | `18af288c` | `Row` | `Condition numbers of elementary functions` | `kappa of x**a is \|a\|; of exp is \|x\|; of log is 1/\|log x\| (large near x = 1); of sin is \|x cot x\|; of sqrt is 1/2` |
+| 43642 | `0xDE9A` | `c08f79c2` | `Row` | `Forward vs backward error` | `forward error <= condition number x backward error; a backward stable algorithm computes the exact answer for data perturbed by O(u) relative` |
+| 43643 | `0xDE9B` | `016bcd83` | `Row` | `Mixed stability` | `computed result is the exact solution of a nearby problem with a nearby input (Wilkinson, Higham)` |
+| 43644 | `0xDE9C` | `6395fa95` | `Row` | `Condition of a sum` | `cond(sum x_i) = sum \|x_i\|/\|sum x_i\|` |
+| 43645 | `0xDE9D` | `2e7045c1` | `Row` | `Horner evaluation error` | `\|fl(p(x)) - p(x)\| <= gamma_(2n) sum \|a_i\| \|x\|**i` |
+| 43646 | `0xDE9E` | `63641283` | `Row` | `Compensated Horner (Graillat-Langlois-Louvet)` | `result as accurate as Horner in doubled precision; error u \|p(x)\| + gamma_(2n)**2 cond` |
+| 43647 | `0xDE9F` | `47d55eb8` | `Row` | `Matrix multiplication error` | `\|C~ - C\| <= gamma_n \|A\| \|B\| componentwise` |
+| 43648 | `0xDEA0` | `42d6f85b` | `Row` | `Gaussian elimination growth factor` | `rho_n = max \|a_ij^(k)\|/max \|a_ij\|; rho_n <= 2**(n-1) with partial pivoting (attained), and for complete pivoting Wilkinson's bound is about n**(0.25 log n + 0.5) (far from attained in practice)` |
+| 43649 | `0xDEA1` | `82bb2e38` | `Row` | `Orthogonal transformations` | `applying a Householder reflector or Givens rotation is backward stable with error O(u) times the norm` |
+| 43650 | `0xDEA2` | `0393c2af` | `Row` | `Householder QR backward error` | `the computed R~ is the exact factor of A + dA with \|\|dA\|\|_F <= c n**2 u \|\|A\|\|_F for a modest constant c, independent of growth` |
+| 43651 | `0xDEA3` | `63f903f4` | `Row` | `Interval arithmetic` | `[a, b] + [c, d] = [a + c, b + d]; [a, b] [c, d] = [min of four products, max of four products]; computed enclosure is guaranteed with directed rounding but overestimates (dependency problem)` |
+| 43652 | `0xDEA4` | `45326a41` | `Row` | `Rump example` | `f = 333.75 b**6 + a**2 (11 a**2 b**2 - b**6 - 121 b**4 - 2) + 5.5 b**8 + a/(2 b) at a = 77617, b = 33096: the true value is -0.827396059946821..., while naive binary64 evaluation gives a wildly wrong value (about -1.18e21 with IEEE double on common hardware)` |
+| 43653 | `0xDEA5` | `ee34075e` | `Row` | `Cancellation in finite differences` | `forward difference error h f''/2 + 2 u \|f\|/h minimized at h ~ 2 sqrt(u \|f\|/\|f''\|) ~ 1.5e-8 giving error O(sqrt(u)) = 1e-8` |
+| 43654 | `0xDEA6` | `5839188f` | `Row` | `Round-off in trapezoid sum` | `accumulated rounding error of an N-point composite rule is O(N u) worst case, O(sqrt(N) u) typical` |
+| 43655 | `0xDEA7` | `675615ff` | `Row` | `Unstable recurrence example` | `integral(0..1) x**n e**(x-1) dx = 1 - n I_(n-1): forward recursion amplifies error by n!; backward recursion I_(n-1) = (1 - I_n)/n is stable` |
+| 43656 | `0xDEA8` | `baec622b` | `Row` | `Wilkinson matrix growth` | `the n x n matrix with 1 on the diagonal and last column, -1 below the diagonal has growth factor 2**(n-1) under partial pivoting` |
+| 43657 | `0xDEA9` | `c2c2e12c` | `Row` | `Posits (type III unum)` | `variable-length regime field gives tapered precision; posit32 has more accurate range near 1 than binary32` |
+| 43658 | `0xDEAA` | `1387a61d` | `Row` | `Mixed-precision iterative refinement` | `factorize in low precision (u_l), compute residual in high precision (u_r); converges when kappa u_l < 1, final accuracy O(u_w)` |
+| 43659 | `0xDEAB` | `99696a8a` | `Row` | `Floating-point associativity failure` | `(a + b) + c != a + (b + c) in general; fl summation order changes results, parallel reductions are not bitwise reproducible` |
+
+
+### Part P390 — Monte Carlo, variance reduction, random number generation and quasi-Monte Carlo  (leaves 43660..43714)
+
+
+#### P390.C01 Rules  (leaves 43660..43714, 55 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Basic Monte Carlo** | |
+| 43660 | `0xDEAC` | `8ea0559a` | `Row` | `Crude Monte Carlo estimator` | `I = E f(X) ~ (1/N) sum f(X_i); unbiased, variance sigma**2/N, standard error sigma/sqrt(N) independent of dimension` |
+| 43661 | `0xDEAD` | `d9eb090a` | `Row` | `Central limit theorem for MC` | `sqrt(N) (I_N - I)/sigma -> N(0,1); 95% confidence interval I_N +- 1.96 s/sqrt(N)` |
+| 43662 | `0xDEAE` | `33cb0cde` | `Row` | `Sample size` | `to reach half-width eps with confidence 95%: N >= (1.96 sigma/eps)**2` |
+| 43663 | `0xDEAF` | `60e65b0c` | `Row` | `Relative error of rare event` | `for p = P(A) the crude estimator has relative standard deviation sqrt((1 - p)/(N p)); N ~ 100/p samples give 10% error` |
+| 43664 | `0xDEB0` | `665b3cea` | `Row` | `Hit-or-miss pi estimate` | `pi ~ 4 (hits in unit quarter disc)/N with variance pi (4 - pi)/N = 2.697/N` |
+| 43665 | `0xDEB1` | `cf2efb94` | `Row` | `Mean of order statistics` | `E U_(k) = k/(n + 1) for uniform samples; used in bootstrap and quantile estimation` |
+| | | | | **Variance reduction** | |
+| 43666 | `0xDEB2` | `10076589` | `Row` | `Antithetic variates` | `(f(U) + f(1 - U))/2 has variance (1 + rho) sigma**2/2 with rho = Corr(f(U), f(1 - U)); never worse than doubling the sample when f is monotone (rho <= 0)` |
+| 43667 | `0xDEB3` | `574931d3` | `Row` | `Control variates` | `I_cv = mean(f - c (g - E g)); optimal c* = Cov(f, g)/Var(g); variance (1 - rho**2) Var f; estimated c from data adds O(1/N) bias` |
+| 43668 | `0xDEB4` | `1e8f21b8` | `Row` | `Self-normalized importance sampling` | `I ~ sum w_i f(X_i)/sum w_i with w_i = p(X_i)/q(X_i); consistent, biased O(1/N); works with unnormalised p` |
+| 43669 | `0xDEB5` | `825d90d9` | `Row` | `Effective sample size` | `N_eff = (sum w_i)**2/sum w_i**2 = 1/sum w~_i**2 for normalised weights w~` |
+| 43670 | `0xDEB6` | `326a9f39` | `Row` | `Exponential tilting` | `for rare events P(S_n > a) with iid increments use q(x) proportional to e**(theta x) p(x) with theta solving the mean condition psi'(theta) = a/n; yields relative-error bounded estimators in light-tailed cases` |
+| 43671 | `0xDEB7` | `85515689` | `Row` | `Stratified sampling` | `partition into strata with probabilities p_h, allocate n_h = N p_h sigma_h/sum p_k sigma_k (Neyman); variance (sum p_h sigma_h)**2/N <= sigma**2/N` |
+| 43672 | `0xDEB8` | `9ea85165` | `Row` | `Latin hypercube sampling` | `one point per row in each of the d marginal stratifications; Var(LHS) <= N/(N - 1) Var(crude MC) for any square-integrable f (Owen), and additive main effects are integrated with much smaller variance` |
+| 43673 | `0xDEB9` | `25506e66` | `Row` | `Conditional Monte Carlo (Rao-Blackwell)` | `replace f(X, Y) by E[f \| Y]: Var E[f \| Y] <= Var f` |
+| 43674 | `0xDEBA` | `08df7d2b` | `Row` | `Common random numbers` | `use the same uniforms to compare two systems: Var(A - B) = Var A + Var B - 2 Cov(A, B) shrinks with positive correlation` |
+| 43675 | `0xDEBB` | `e1856d5f` | `Row` | `Multilevel Monte Carlo (Giles)` | `E P_L = E P_0 + sum_l E(P_l - P_(l-1)); with variance decay beta and cost growth gamma: complexity eps**(-2) if beta > gamma, eps**(-2) (log eps)**2 if beta = gamma, eps**(-2 - (gamma - beta)/alpha) if beta < gamma` |
+| 43676 | `0xDEBC` | `bb93419e` | `Row` | `Multilevel MC for Euler SDE` | `strong order 1/2: beta = 1, gamma = 1, so cost O(eps**(-2) (log eps)**2) versus eps**(-3) for standard MC` |
+| 43677 | `0xDEBD` | `4cce02ad` | `Row` | `Russian roulette and splitting` | `kill a path with probability 1 - p and weight survivors by 1/p (unbiased); splitting replicates important paths` |
+| 43678 | `0xDEBE` | `76d5e1c4` | `Row` | `Delta method for ratio estimator` | `Var(Xbar/Ybar) ~ (1/N)(sigma_x**2 - 2 R sigma_xy + R**2 sigma_y**2)/mu_y**2 with R = mu_x/mu_y` |
+| 43679 | `0xDEBF` | `0b359eaf` | `Row` | `Batch means` | `split a correlated chain into b batches; variance estimate of the mean from batch means with b - 1 degrees of freedom` |
+| 43680 | `0xDEC0` | `3419c5a8` | `Row` | `Integrated autocorrelation time` | `Var(mean) ~ (sigma**2/N) tau, tau = 1 + 2 sum_(k>=1) rho_k; effective sample size N/tau` |
+| | | | | **Sampling methods** | |
+| 43681 | `0xDEC1` | `57a14875` | `Row` | `Inverse transform` | `X = F**(-1)(U); exponential: X = -ln(U)/lambda; Cauchy: tan(pi (U - 1/2)); Weibull: lambda (-ln U)**(1/k); logistic: ln(U/(1 - U))` |
+| 43682 | `0xDEC2` | `8675fa68` | `Row` | `Ziggurat` | `layered rejection with rectangles of equal area; fast normal/exponential sampler with rare fallback to the tail` |
+| 43683 | `0xDEC3` | `a0aec34b` | `Row` | `Gamma sampling (Marsaglia-Tsang)` | `for shape a >= 1: d = a - 1/3, c = 1/sqrt(9 d), v = (1 + c Z)**3, accept d v (log version); a < 1 uses Gamma(a + 1) U**(1/a)` |
+| 43684 | `0xDEC4` | `3bdd8a19` | `Row` | `Beta from gammas` | `X/(X + Y) with X ~ Gamma(a), Y ~ Gamma(b) is Beta(a, b); Dirichlet from normalised gammas` |
+| 43685 | `0xDEC5` | `b91c6a00` | `Row` | `Poisson sampling (Knuth)` | `multiply uniforms until the product falls below e**(-lambda); expected lambda + 1 uniforms` |
+| 43686 | `0xDEC6` | `7ea51732` | `Row` | `Alias method (Walker, Vose)` | `O(n) setup and O(1) sampling from a discrete distribution on n outcomes` |
+| 43687 | `0xDEC7` | `cc6eb83d` | `Row` | `Gaussian vector` | `X = mu + L Z with L L^T = Sigma (Cholesky), Z ~ N(0, I)` |
+| 43688 | `0xDEC8` | `dccc5b08` | `Row` | `Fisher-Yates shuffle` | `uniform random permutation in n - 1 swaps: for i = n-1..1 swap a_i with a_j, j uniform in 0..i` |
+| 43689 | `0xDEC9` | `b7d9b0ed` | `Row` | `Brownian bridge construction` | `W(t) given W(s), W(u): mean linear interpolation, variance (t - s)(u - t)/(u - s); reduces effective dimension for QMC` |
+| 43690 | `0xDECA` | `a235aa46` | `Row` | `Gillespie algorithm` | `next reaction time tau = -ln(U_1)/a_0, reaction mu chosen with probability a_mu/a_0 (a_0 total propensity)` |
+| | | | | **Random number generators** | |
+| 43691 | `0xDECB` | `2975e222` | `Row` | `Linear congruential generator` | `x_(n+1) = (a x_n + c) mod m; full period m iff c coprime to m, a - 1 divisible by every prime factor of m and by 4 if 4 divides m (Hull-Dobell)` |
+| 43692 | `0xDECC` | `6fdc5d9d` | `Row` | `Minimal standard LCG` | `a = 16807 (or 48271), m = 2**31 - 1, c = 0 (Lewis-Goodman-Miller / Park-Miller); period 2**31 - 2` |
+| 43693 | `0xDECD` | `75243979` | `Row` | `RANDU` | `x_(n+1) = 65539 x_n mod 2**31; consecutive triples lie on 15 planes (poor), since x_(n+2) = 6 x_(n+1) - 9 x_n mod 2**31` |
+| 43694 | `0xDECE` | `775b4bf2` | `Row` | `Mersenne Twister MT19937` | `period 2**19937 - 1, 623-dimensionally equidistributed to 32-bit accuracy, state 624 words; fails linear complexity tests` |
+| 43695 | `0xDECF` | `6b9cf3f6` | `Row` | `xorshift128+ / xoshiro256**` | `xorshift family with state 128-256 bits; fast, pass BigCrush except linear tests for plain xorshift` |
+| 43696 | `0xDED0` | `cd06e7d9` | `Row` | `PCG` | `permuted congruential generator: 64-bit LCG state with output permutation (xorshift then rotate); period 2**64 per stream` |
+| 43697 | `0xDED1` | `384bc7ac` | `Row` | `Philox and Threefry (counter-based)` | `stateless: output = cipher(counter, key); Philox4x32-10 has period 2**130 and parallel substreams by key` |
+| 43698 | `0xDED2` | `8d782483` | `Row` | `Lagged Fibonacci` | `x_n = x_(n-j) op x_(n-k) mod m; period up to (2**k - 1) 2**(m-1) for additive generators` |
+| 43699 | `0xDED3` | `15283d21` | `Row` | `Spectral test` | `LCG points lie on families of parallel hyperplanes in R**d; quality measured by the maximal distance between hyperplanes` |
+| 43700 | `0xDED4` | `2849a3ce` | `Row` | `Period vs usage` | `to use N numbers safely, take period far above N**2 (L'Ecuyer rule)` |
+| | | | | **Quasi-Monte Carlo** | |
+| 43701 | `0xDED5` | `d351a959` | `Row` | `Low-discrepancy bound` | `best known sequences: D*_N = O((log N)**s/N) in dimension s; Roth lower bound for N points: D*_N >= c (log N)**((s-1)/2)/N` |
+| 43702 | `0xDED6` | `d463dd48` | `Row` | `(t, m, s)-net` | `a point set of b**m points in [0,1)**s such that every elementary interval of volume b**(t-m) contains exactly b**t points; D*_N = O((log N)**(s-1)/N)` |
+| 43703 | `0xDED7` | `c40a8a13` | `Row` | `Lattice rule` | `x_i = {i z/N}, rank-1 lattice with generating vector z; Korobov form z = (1, a, a**2, ...) mod N` |
+| 43704 | `0xDED8` | `b5fdeb64` | `Row` | `Owen scrambling` | `randomized nested scrambling of a net gives unbiased estimator with variance o(1/N), O(N**(-3) (log N)**(s-1)) for smooth f` |
+| 43705 | `0xDED9` | `904523e2` | `Row` | `Randomly shifted lattice rule` | `{i z/N + Delta} with Delta uniform on [0,1)**s is an unbiased estimator and independent shifts give error estimates` |
+| 43706 | `0xDEDA` | `10772749` | `Row` | `Star discrepancy of random points` | `E D*_N ~ c/sqrt(N) (Kolmogorov-Smirnov scale), worse than low-discrepancy sets` |
+| 43707 | `0xDEDB` | `2d36ca06` | `Row` | `Dimension effect` | `QMC rates degrade for effective dimension s large unless the integrand has low effective dimension (Caflisch-Morokoff-Owen)` |
+| | | | | **Markov chain Monte Carlo** | |
+| 43708 | `0xDEDC` | `b30c59ab` | `Row` | `Hamiltonian Monte Carlo` | `leapfrog integration of H = U(q) + p**T p/2; accept with min(1, e**(-Delta H)); step size ~ d**(-1/4), acceptance rate target about 0.65` |
+| 43709 | `0xDEDD` | `a7b9f381` | `Row` | `Gelman-Rubin diagnostic` | `R^ = sqrt(((n-1)/n W + B/n)/W) with W the within- and B the between-chain variance; values near 1 indicate convergence (threshold 1.01-1.1)` |
+| 43710 | `0xDEDE` | `eae8fd55` | `Row` | `Simulated tempering and parallel tempering` | `swap states between temperatures beta_i, beta_j with probability min(1, exp((beta_i - beta_j)(E_i - E_j)))` |
+| 43711 | `0xDEDF` | `a1700241` | `Row` | `Coupling from the past` | `Propp-Wilson perfect sampling: run monotone coupled chains from the past until they coalesce at time 0; output exactly stationary` |
+| 43712 | `0xDEE0` | `a67b50fe` | `Row` | `Sequential Monte Carlo resampling` | `multinomial, systematic, stratified, residual resampling; systematic has lowest variance among common schemes` |
+| 43713 | `0xDEE1` | `9e284079` | `Row` | `Bootstrap` | `resample data with replacement B times; standard error estimate sqrt(sum (theta*_b - mean)**2/(B - 1)); consistent for smooth statistics` |
+| 43714 | `0xDEE2` | `d4044b43` | `Row` | `Jackknife` | `theta_(-i) leave-one-out; bias estimate (n - 1)(mean theta_(-i) - theta^), variance (n - 1)/n sum (theta_(-i) - mean)**2` |
+
+
+### Part P391 — Reaction kinetics: rate laws, integrated forms, half-lives, mechanisms and rate theories  (leaves 43715..43811)
+
+
+#### P391.C01 Rules  (leaves 43715..43766, 52 leaves)
+
+*Source note*: Notation: [A] concentration, k rate constant, t time, [A]_0 initial value, rate r = -d[A]/dt for A -> products unless stated:
+
+| ord | pid | key | kind | expression | Rate law and integrated form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Integrated rate laws** | |
+| 43715 | `0xD472` | `b38c1225` | `Row` | `Zero order` | `r = k; [A] = [A]_0 - k t; t_(1/2) = [A]_0/(2 k); k in mol/(L s)` |
+| 43716 | `0xD473` | `badd37b3` | `Row` | `First order` | `r = k [A]; [A] = [A]_0 e**(-k t); ln[A] linear in t; t_(1/2) = ln 2/k, independent of [A]_0` |
+| 43717 | `0xD474` | `f505e2c4` | `Row` | `Second order, single reactant (2A -> P or A + A)` | `r = k [A]**2; 1/[A] = 1/[A]_0 + k t; t_(1/2) = 1/(k [A]_0)` |
+| 43718 | `0xD475` | `93111d73` | `Row` | `Second order, A + B -> P, [A]_0 != [B]_0` | `r = k [A][B]; ln(([B]/[A])/([B]_0/[A]_0)) = ([B]_0 - [A]_0) k t; with x = [A]_0 - [A] = [B]_0 - [B]` |
+| 43719 | `0xD476` | `9ee2ee12` | `Row` | `Third order, single reactant` | `r = k [A]**3; 1/[A]**2 = 1/[A]_0**2 + 2 k t; t_(1/2) = 3/(2 k [A]_0**2)` |
+| 43720 | `0xD477` | `7ae702ba` | `Row` | `n-th order (n != 1)` | `[A]**(1-n) = [A]_0**(1-n) + (n - 1) k t; t_(1/2) = (2**(n-1) - 1)/((n - 1) k [A]_0**(n-1))` |
+| 43721 | `0xD478` | `8b3cb343` | `Row` | `Half-life concentration dependence` | `t_(1/2) proportional to [A]_0**(1-n), so the order is the negative slope of log t_(1/2) vs log [A]_0 plus one` |
+| 43722 | `0xD479` | `129a1185` | `Row` | `Pseudo-first-order` | `A + B -> P with [B] >> [A]: r = k' [A], k' = k [B]_0` |
+| 43723 | `0xD47A` | `e54e924b` | `Row` | `Parallel first-order reactions A -> B (k_1), A -> C (k_2)` | `[A] = [A]_0 e**(-(k_1 + k_2) t); [B]/[C] = k_1/k_2 at all times; yield of B = k_1/(k_1 + k_2)` |
+| 43724 | `0xD47B` | `a1e286b7` | `Row` | `Consecutive first order A -> B -> C` | `[B] = [A]_0 k_1 (e**(-k_1 t) - e**(-k_2 t))/(k_2 - k_1); [B]_max at t* = ln(k_2/k_1)/(k_2 - k_1) with [B]_max/[A]_0 = (k_1/k_2)**(k_2/(k_2 - k_1))` |
+| 43725 | `0xD47C` | `7248c67e` | `Row` | `Consecutive reactions, rate-determining step` | `when k_2 >> k_1 [C] ~ [A]_0 (1 - e**(-k_1 t)) (slow first step controls); when k_1 >> k_2 [C] ~ [A]_0 (1 - e**(-k_2 t))` |
+| 43726 | `0xD47D` | `df176342` | `Row` | `Pre-equilibrium approximation` | `fast reversible step A + B <-> I with K = [I]/([A][B]) followed by slow I -> P gives r = k_2 K [A][B]` |
+| 43727 | `0xD47E` | `05bcabd4` | `Row` | `Autocatalysis A + P -> 2P` | `r = k [A][P]; [P] = ([A]_0 + [P]_0)/(1 + (([A]_0)/[P]_0) e**(-k ([A]_0 + [P]_0) t)); sigmoid curve with maximum rate at [A] = [P]` |
+| 43728 | `0xD47F` | `ee0f51d1` | `Row` | `Lindemann-Hinshelwood mechanism` | `A + M <-> A* + M (k_1, k_-1), A* -> P (k_2): r = k_1 k_2 [A][M]/(k_-1 [M] + k_2); high pressure first order k_inf = k_1 k_2/k_-1, low pressure second order k_1 [M]` |
+| 43729 | `0xD480` | `d4ee0461` | `Row` | `Lindemann falloff` | `k_uni = k_inf k_0 [M]/(k_inf + k_0 [M]), i.e. 1/k_uni = 1/k_inf + 1/(k_0 [M])` |
+| 43730 | `0xD481` | `d8688bfd` | `Row` | `Troe falloff form` | `k = k_inf (P_r/(1 + P_r)) F with P_r = k_0 [M]/k_inf; log F = log F_c/(1 + ((log P_r + c)/(n - d (log P_r + c)))**2), c = -0.4 - 0.67 log F_c, n = 0.75 - 1.27 log F_c, d = 0.14` |
+| 43731 | `0xD482` | `fe938977` | `Row` | `RRK and RRKM` | `RRKM microcanonical rate k(E) = W**double-dagger(E - E_0)/(h rho(E)) (W sum of states at the transition state, rho density of states of the reactant)` |
+| 43732 | `0xD483` | `89341771` | `Row` | `Michaelis-Menten (quasi steady state)` | `v = V_max [S]/(K_M + [S]), V_max = k_cat [E]_0, K_M = (k_-1 + k_cat)/k_1; v = V_max/2 at [S] = K_M` |
+| 43733 | `0xD484` | `9c1d21d3` | `Row` | `Lineweaver-Burk linearization` | `1/v = 1/V_max + (K_M/V_max)/[S]; intercept 1/V_max, slope K_M/V_max` |
+| 43734 | `0xD485` | `e2b7554c` | `Row` | `Noncompetitive (mixed) inhibition` | `v = V_max [S]/((1 + [I]/K_i)(K_M + [S])); V_max lowered, K_M unchanged` |
+| 43735 | `0xD486` | `f2f0a15b` | `Row` | `Substrate inhibition` | `v = V_max [S]/(K_M + [S] + [S]**2/K_si); maximum at [S] = sqrt(K_M K_si)` |
+| 43736 | `0xD487` | `3d770d06` | `Row` | `Hill kinetics` | `v = V_max [S]**n/(K**n + [S]**n); slope of log(v/(V_max - v)) vs log [S] is n` |
+| 43737 | `0xD488` | `d73772c2` | `Row` | `Langmuir-Hinshelwood (bimolecular surface)` | `r = k K_A K_B p_A p_B/(1 + K_A p_A + K_B p_B)**2; maximum rate at K_A p_A = K_B p_B` |
+| 43738 | `0xD489` | `7d2412de` | `Row` | `Eley-Rideal` | `r = k K_A p_A p_B/(1 + K_A p_A)` |
+| 43739 | `0xD48A` | `03af07c0` | `Row` | `Mars-van Krevelen` | `oxidation of a hydrocarbon HC by lattice oxygen then reoxidation by O2: r = 1/(1/(k_red p_HC) + n/(k_ox p_O2)) with n the moles of O2 consumed per mole of hydrocarbon in the stoichiometry` |
+| 43740 | `0xD48B` | `941565c5` | `Row` | `Power-law rate` | `r = k prod [C_i]**(a_i); orders a_i are empirical and need not equal stoichiometric coefficients (equal only for elementary steps)` |
+| 43741 | `0xD48C` | `0f3557fe` | `Row` | `Elementary reaction molecularity` | `unimolecular first order, bimolecular second order, termolecular third order (rare)` |
+| 43742 | `0xD48D` | `70228167` | `Row` | `Relaxation (temperature jump)` | `for A <-> B relaxation time tau = 1/(k_f + k_r); for A + B <-> C tau**(-1) = k_f ([A]_eq + [B]_eq) + k_r` |
+| 43743 | `0xD48E` | `893d4f43` | `Row` | `Initial rates method` | `log r_0 vs log [A]_0 at fixed other concentrations gives order a as slope` |
+| 43744 | `0xD48F` | `baa49a2a` | `Row` | `Flooding and differential method` | `order n from slope of log(-d[A]/dt) vs log [A]` |
+| | | | | **Temperature and rate theories** | |
+| 43745 | `0xD490` | `6f122cf4` | `Row` | `Rule of thumb Q10` | `Q10 = k(T + 10)/k(T) = exp(10 E_a/(R T (T + 10))); Q10 = 2-3 for E_a = 50-80 kJ/mol near 300 K` |
+| 43746 | `0xD491` | `ee3b61aa` | `Row` | `Collision theory` | `k = sigma sqrt(8 k_B T/(pi mu)) N_A P exp(-E_a/(R T)) with steric factor P, reduced mass mu, collision cross section sigma = pi (r_A + r_B)**2` |
+| 43747 | `0xD492` | `243a9132` | `Row` | `Collision frequency per unit volume` | `Z_AB = sigma_AB sqrt(8 k_B T/(pi mu)) n_A n_B; Z_AA = (1/2) sigma sqrt(16 k_B T/(pi m)) n_A**2` |
+| 43748 | `0xD493` | `d8791ca1` | `Row` | `Transition state theory (Eyring)` | `k = kappa (k_B T/h) e**(-Delta G**double-dagger/(R T)) = kappa (k_B T/h) e**(Delta S**double-dagger/R) e**(-Delta H**double-dagger/(R T))` |
+| 43749 | `0xD494` | `d0cfa6ea` | `Row` | `Eyring plot` | `ln(k/T) = -Delta H**double-dagger/(R T) + ln(kappa k_B/h) + Delta S**double-dagger/R; slope -Delta H**double-dagger/R` |
+| 43750 | `0xD495` | `fd28e200` | `Row` | `E_a from Eyring parameters` | `for a unimolecular reaction E_a = Delta H**double-dagger + R T; molecularity m in the gas phase: E_a = Delta H**double-dagger + m R T (concentration units)` |
+| 43751 | `0xD496` | `cf466179` | `Row` | `Eyring prefactor` | `k_B T/h = 6.25e12 s**-1 at 300 K` |
+| 43752 | `0xD497` | `1cf813c9` | `Row` | `Bell-Evans-Polanyi principle` | `E_a = E_0 + alpha Delta H for related reactions with transfer coefficient alpha in [0,1]` |
+| 43753 | `0xD498` | `e9799c6d` | `Row` | `Marcus theory` | `k_ET = (2 pi/hbar) \|H_AB\|**2 (4 pi lambda k_B T)**(-1/2) exp(-(Delta G + lambda)**2/(4 lambda k_B T)); inverted region for -Delta G > lambda` |
+| 43754 | `0xD499` | `d909f685` | `Row` | `Hammett equation` | `log(k/k_0) = rho sigma, rho reaction constant, sigma substituent constant (sigma_para-NO2 = 0.78, sigma_para-OMe = -0.27)` |
+| 43755 | `0xD49A` | `cd2be18d` | `Row` | `Brønsted catalysis law` | `log k_cat = alpha log K_a + C (general acid catalysis)` |
+| 43756 | `0xD49B` | `b09cd442` | `Row` | `Kinetic isotope effect` | `primary KIE k_H/k_D ~ exp(Delta ZPE/(R T)) up to about 7 at 298 K for C-H cleavage` |
+| 43757 | `0xD49C` | `9e9d77ed` | `Row` | `Debye-Smoluchowski diffusion-limited rate` | `k_D = 4 pi (D_A + D_B) R_AB N_A; for water at 25 C about 7e9 M**-1 s**-1 (order 10**10 M**-1 s**-1)` |
+| 43758 | `0xD49D` | `015bc7d4` | `Row` | `Primary salt effect` | `log k = log k_0 + 2 A z_A z_B sqrt(I) (Debye-Huckel limiting law, A = 0.509 at 25 C in water)` |
+| 43759 | `0xD49E` | `85074c94` | `Row` | `Chain reactions, radical branching` | `explosion limits arise when branching rate exceeds termination: first limit by surface termination, second by gas phase termination, third thermal` |
+| 43760 | `0xD49F` | `092dbf12` | `Row` | `H2 + Br2 kinetics` | `d[HBr]/dt = k [H2][Br2]**(1/2)/(1 + k' [HBr]/[Br2])` |
+| 43761 | `0xD4A0` | `2ca894b0` | `Row` | `Oscillating reactions (Lotka, Brusselator)` | `Brusselator steady state (A, B/A) loses stability when B > 1 + A**2` |
+| 43762 | `0xD4A1` | `88698b5d` | `Row` | `Temperature-programmed reaction` | `Kissinger: ln(beta/T_p**2) = -E_a/(R T_p) + const where beta is the heating rate and T_p the peak temperature` |
+| 43763 | `0xD4A2` | `d937ac9a` | `Row` | `Ozawa-Flynn-Wall` | `ln beta = -1.052 E_a/(R T) + const at fixed conversion (isoconversional)` |
+| 43764 | `0xD4A3` | `05a23581` | `Row` | `Avrami (JMAK) kinetics` | `fraction transformed X = 1 - exp(-(k t)**n); ln(-ln(1 - X)) linear in ln t with slope n` |
+| 43765 | `0xD4A4` | `54967280` | `Row` | `Shrinking core model (spherical particle)` | `fluid film control t/tau = X; ash layer control t/tau = 1 - 3 (1 - X)**(2/3) + 2 (1 - X); reaction control t/tau = 1 - (1 - X)**(1/3)` |
+| 43766 | `0xD4A5` | `7a3a40af` | `Row` | `Shrinking-core total time` | `tau_total = rho_B R/(3 b k_g C) + rho_B R**2/(6 b D_e C) + rho_B R/(b k_s C) for film, ash and reaction control additive` |
+
+
+#### P391.C02 Reactor design equations (ideal reactors; F flow rate, V volume, X conversion, v_0 volumetric feed rate, tau = V/v_0)  (leaves 43767..43811, 45 leaves)
+
+| ord | pid | key | kind | expression | Design equation |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Ideal reactors** | |
+| 43767 | `0xD4A6` | `c811929b` | `Row` | `Batch reactor` | `N_A0 dX/dt = -r_A V; t = N_A0 integral(0..X) dX/(-r_A V) = C_A0 integral(0..X) dX/(-r_A) for constant volume` |
+| 43768 | `0xD4A7` | `32f71595` | `Row` | `CSTR` | `V = F_A0 X/(-r_A) evaluated at the exit; tau = C_A0 X/(-r_A)` |
+| 43769 | `0xD4A8` | `e9fec6bb` | `Row` | `PFR` | `dX/dV = -r_A/F_A0; V = F_A0 integral(0..X) dX/(-r_A)` |
+| 43770 | `0xD4A9` | `c9730a4b` | `Row` | `PBR (packed bed)` | `W = F_A0 integral(0..X) dX/(-r_A') with r_A' per unit catalyst mass` |
+| 43771 | `0xD4AA` | `1d28b4c1` | `Row` | `First-order, constant volume, batch or PFR` | `X = 1 - e**(-k tau)` |
+| 43772 | `0xD4AB` | `627d1868` | `Row` | `First-order CSTR` | `X = k tau/(1 + k tau)` |
+| 43773 | `0xD4AC` | `f1ec4288` | `Row` | `Second-order CSTR, 2A -> P, constant volume` | `X = ((1 + 2 k tau C_A0) - sqrt(1 + 4 k tau C_A0))/(2 k tau C_A0)` |
+| 43774 | `0xD4AD` | `88d3c768` | `Row` | `Second-order PFR` | `X = k tau C_A0/(1 + k tau C_A0)` |
+| 43775 | `0xD4AE` | `28cd4576` | `Row` | `N CSTRs in series, first order` | `1 - X = (1 + k tau_1)**(-N) with tau_1 = tau/N; tends to the PFR result e**(-k tau) as N -> inf` |
+| 43776 | `0xD4AF` | `81316e5b` | `Row` | `Volume ratio CSTR vs PFR, first order` | `V_CSTR/V_PFR = X/((1 - X) (-ln(1 - X)))` |
+| 43777 | `0xD4B0` | `0c9df70a` | `Row` | `Varying volume (gas phase)` | `v = v_0 (1 + epsilon X) (P_0/P)(T/T_0), epsilon = y_A0 delta with delta = sum nu_i; C_A = C_A0 (1 - X)/(1 + epsilon X)` |
+| 43778 | `0xD4B1` | `caed82b1` | `Row` | `First-order PFR with expansion` | `k tau = (1 + epsilon) ln(1/(1 - X)) - epsilon X` |
+| 43779 | `0xD4B2` | `fe2e5f52` | `Row` | `Space time and space velocity` | `tau = V/v_0, SV = 1/tau; space time differs from residence time when density changes` |
+| 43780 | `0xD4B3` | `b77083ba` | `Row` | `Reactor volume comparison` | `for rates increasing with conversion (autocatalytic or exothermic) the CSTR can be smaller; for positive order kinetics the PFR is smaller` |
+| 43781 | `0xD4B4` | `32f8af77` | `Row` | `Optimal CSTR + PFR arrangement for autocatalysis` | `CSTR operated at maximum-rate conversion followed by PFR minimizes total volume (Levenspiel plot 1/(-r_A) vs X)` |
+| 43782 | `0xD4B5` | `49fdcb61` | `Row` | `Recycle reactor (PFR with recycle ratio R)` | `V = (1 + R) F_A0 integral(X_in..X_f) dX/(-r_A) with X_in = R X_f/(R + 1); R = 0 is a PFR and R -> inf approaches a CSTR` |
+| 43783 | `0xD4B6` | `5a4563d1` | `Row` | `Semibatch reactor` | `A added at rate F_0: dN_B/dt = r_B V + ...; V = V_0 + v_0 t; constant-feed mass balance dC/dt = F_0 (C_0 - C)/V + r` |
+| 43784 | `0xD4B7` | `6ebbe94f` | `Row` | `Adiabatic energy balance` | `T = T_0 + (-Delta H_rx(T_0)) X/(sum theta_i C_pi + X Delta C_p), theta_i = F_i0/F_A0` |
+| 43785 | `0xD4B8` | `db0bc13c` | `Row` | `Adiabatic temperature rise` | `Delta T_ad = (-Delta H_rx) C_A0/(rho C_p) for complete conversion of A (constant heat capacity, liquid phase)` |
+| 43786 | `0xD4B9` | `166ee5a4` | `Row` | `PFR with heat exchange` | `dT/dV = (r_A Delta H_rx + U a (T_a - T))/(sum F_i C_pi)` |
+| 43787 | `0xD4BA` | `cb20e5cb` | `Row` | `CSTR energy balance` | `U A (T_c - T) + F_0 sum theta_i C_pi (T_0 - T) = F_A0 X Delta H_rx(T) (steady state)` |
+| 43788 | `0xD4BB` | `763e36b1` | `Row` | `CSTR multiple steady states` | `heat generation G(T) = (-Delta H_rx) X(T) is sigmoidal in T and heat removal R(T) is linear in T; up to three intersections: extinguished (low T), unstable middle, ignited (high T)` |
+| 43789 | `0xD4BC` | `49e96abe` | `Row` | `Stability condition (CSTR)` | `steady state stable if dR/dT > dG/dT (slope condition) and trace condition on the Jacobian` |
+| 43790 | `0xD4BD` | `80b34090` | `Row` | `Semenov thermal explosion` | `with psi = (-Delta H) V C_0 k(T_0) E/(h S R T_0**2) (heat generation rate at the ambient temperature T_0 over the heat-loss coefficient h S, scaled by E/(R T_0**2)), explosion occurs when psi > psi_cr = 1/e = 0.368` |
+| 43791 | `0xD4BE` | `e3eff996` | `Row` | `Frank-Kamenetskii parameter` | `delta = (-Delta H) k(T_0) C_0 E r**2/(lambda R T_0**2); critical delta_cr = 0.88 (infinite slab, half-width), 2.00 (infinite cylinder), 3.32 (sphere)` |
+| 43792 | `0xD4BF` | `8cf364fc` | `Row` | `Damkohler number (first order)` | `Da = k tau; X = Da/(1 + Da) for CSTR, X = 1 - e**(-Da) for PFR` |
+| 43793 | `0xD4C0` | `dbf2afb5` | `Row` | `Residence time distribution (RTD)` | `E(t) with integral E dt = 1; F(t) = integral(0..t) E dt; mean t_m = integral t E dt = V/v_0` |
+| 43794 | `0xD4C1` | `e5d0b394` | `Row` | `Ideal PFR RTD` | `E(t) = delta(t - tau)` |
+| 43795 | `0xD4C2` | `e5cf4ab0` | `Row` | `Ideal CSTR RTD` | `E(t) = e**(-t/tau)/tau; variance tau**2` |
+| 43796 | `0xD4C3` | `3c6789ba` | `Row` | `N CSTRs in series RTD` | `E(t) = t**(N-1) e**(-N t/tau) N**N/(tau**N (N - 1)!) (Gamma distribution); variance tau**2/N` |
+| 43797 | `0xD4C4` | `4008baa8` | `Row` | `Dispersion model` | `Peclet number Pe = u L/D_a; for small dispersion sigma_theta**2 = 2/Pe; open-open boundaries sigma_theta**2 = 2/Pe + 8/Pe**2` |
+| 43798 | `0xD4C5` | `314e0fa5` | `Row` | `Laminar flow reactor RTD` | `E(t) = tau**2/(2 t**3) for t >= tau/2, zero before; mean tau` |
+| 43799 | `0xD4C6` | `f6a65f76` | `Row` | `Segregation model` | `mean conversion X = integral X_batch(t) E(t) dt; for first-order reactions equals the max-mixedness result` |
+| 43800 | `0xD4C7` | `a9b77406` | `Row` | `Tanks-in-series model for dispersion` | `N = Pe/2 for large Pe (approximately)` |
+| 43801 | `0xD4C8` | `c3c84b75` | `Row` | `Ideal reactor selectivity` | `instantaneous selectivity S = r_desired/r_undesired; for parallel reactions of different order high concentration favours the higher order` |
+| 43802 | `0xD4C9` | `fb058e3b` | `Row` | `Overall yield for series reaction in CSTR` | `A -> B -> C first order: C_B/C_A0 = k_1 tau/((1 + k_1 tau)(1 + k_2 tau)); maximum at tau = 1/sqrt(k_1 k_2) giving 1/(1 + sqrt(k_2/k_1))**2` |
+| 43803 | `0xD4CA` | `7c6cac28` | `Row` | `Yield for series reaction in PFR` | `C_B/C_A0 = k_1 (e**(-k_1 tau) - e**(-k_2 tau))/(k_2 - k_1); maximum (k_1/k_2)**(k_2/(k_2 - k_1)) at tau = ln(k_2/k_1)/(k_2 - k_1)` |
+| 43804 | `0xD4CB` | `0d0fa59b` | `Row` | `Catalyst effectiveness factor` | `eta = observed rate/rate at surface conditions; spherical pellet first order: eta = (3/phi)(coth(phi) - 1/phi) with Thiele modulus phi = R sqrt(k/D_e)` |
+| 43805 | `0xD4CC` | `d6677a7a` | `Row` | `Effectiveness factor, slab` | `eta = tanh(phi)/phi, phi = L sqrt(k/D_e); limits eta -> 1 (phi small), 1/phi (phi large)` |
+| 43806 | `0xD4CD` | `554b5e04` | `Row` | `Effectiveness factor, cylinder` | `eta = I_1(2 phi)/(phi I_0(2 phi)) with phi = (R/2) sqrt(k/D_e)` |
+| 43807 | `0xD4CE` | `aa433edb` | `Row` | `Weisz-Prater criterion` | `C_WP = r_obs rho_c R**2/(D_e C_s) << 1 means negligible internal diffusion limitation` |
+| 43808 | `0xD4CF` | `b7dc69ac` | `Row` | `Mears criterion` | `r_obs rho_b R n/(k_c C_b) < 0.15 means external mass transfer negligible` |
+| 43809 | `0xD4D0` | `9749409c` | `Row` | `Observed order and activation energy under strong pore diffusion` | `n_obs = (n + 1)/2 and E_obs = E_true/2` |
+| 43810 | `0xD4D1` | `29273f52` | `Row` | `Anderson criterion` | `internal temperature gradient negligible if \|Delta H\| r_obs R**2/(lambda_e T_s) < 0.75 R T_s/E` |
+| 43811 | `0xD4D2` | `d1d2b995` | `Row` | `Prater temperature` | `Delta T_max = (-Delta H) D_e (C_s - C_c)/lambda_e (maximum temperature rise inside a pellet)` |
+
+
+### Part P392 — Dimensionless numbers, fluid flow, heat and mass transfer correlations with validity ranges  (leaves 43812..43900)
+
+
+#### P392.C01 Dimensionless groups (rho density, mu viscosity, nu = mu/rho, k thermal conductivity, c_p heat capacity, alpha = k/(rho c_p), D diffusivity, h heat-transfer coefficient, k_c mass-transfer coefficient, L length)  (leaves 43812..43900, 89 leaves)
+
+| ord | pid | key | kind | expression | Definition and meaning |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Dimensionless numbers** | |
+| 43812 | `0xD4D3` | `1606e170` | `Row` | `Peclet number (heat)` | `Pe_h = Re Pr = u L/alpha` |
+| 43813 | `0xD4D4` | `97771d42` | `Row` | `Peclet number (mass)` | `Pe_m = Re Sc = u L/D` |
+| 43814 | `0xD4D5` | `b913b89a` | `Row` | `Stanton number (heat)` | `St = h/(rho u c_p) = Nu/(Re Pr)` |
+| 43815 | `0xD4D6` | `f639a6ac` | `Row` | `Stanton number (mass)` | `St_m = k_c/u = Sh/(Re Sc)` |
+| 43816 | `0xD4D7` | `e97f05b9` | `Row` | `Mass transfer Biot number` | `Bi_m = k_c L/D_solid` |
+| 43817 | `0xD4D8` | `53692176` | `Row` | `Bond (Eotvos) number` | `Bo = Eo = (rho_1 - rho_2) g L**2/sigma` |
+| 43818 | `0xD4D9` | `b52afd7c` | `Row` | `Ohnesorge number` | `Oh = mu/sqrt(rho sigma L) = sqrt(We)/Re` |
+| 43819 | `0xD4DA` | `eb15742b` | `Row` | `Morton number` | `Mo = g mu**4 (rho_1 - rho_2)/(rho**2 sigma**3)` |
+| 43820 | `0xD4DB` | `71d16ed7` | `Row` | `Galileo number` | `Ga = g L**3/nu**2 (= Ar for rho_p - rho = rho)` |
+| 43821 | `0xD4DC` | `6bd8fc6c` | `Row` | `Damkohler number I` | `Da_I = k C_0**(n-1) tau: reaction rate to convective transport rate` |
+| 43822 | `0xD4DD` | `eb94ee3f` | `Row` | `Damkohler number II` | `Da_II = k C**(n-1) L**2/D (reaction to diffusion) = Thiele modulus squared` |
+| 43823 | `0xD4DE` | `9c302ca4` | `Row` | `Hatta number` | `Ha = sqrt(k_1 D_A)/k_L for gas absorption with first-order reaction in the film; enhancement factor E = Ha/tanh(Ha) for a fast reaction, so E ~ Ha for Ha > 3` |
+| 43824 | `0xD4DF` | `8028cda5` | `Row` | `Thiele modulus` | `phi = L sqrt(k/D_e) (slab half-thickness L)` |
+| 43825 | `0xD4E0` | `353f274b` | `Row` | `Deborah and Weissenberg numbers` | `De = lambda/t_obs; Wi = lambda gamma_dot (relaxation time lambda)` |
+| 43826 | `0xD4E1` | `27c3d453` | `Row` | `Power number` | `Np = P/(rho N**3 D**5) for a stirred tank impeller; turbulent Np constant (Rushton turbine about 5, pitched blade about 1.3)` |
+| 43827 | `0xD4E2` | `269b917b` | `Row` | `Mixing time number` | `N t_mix is about 30-40 in the turbulent regime of a baffled stirred tank, nearly independent of Re (rule of thumb)` |
+| 43828 | `0xD4E3` | `a4c7868d` | `Row` | `Suratman number` | `Su = rho sigma L/mu**2 = Re**2/We` |
+| 43829 | `0xD4E4` | `101f5c3d` | `Row` | `Jakob number` | `Ja = c_p (T_s - T_sat)/h_fg: sensible to latent heat in boiling and condensation` |
+| 43830 | `0xD4E5` | `41864adf` | `Row` | `Colburn j-factors` | `j_H = St Pr**(2/3), j_D = St_m Sc**(2/3)` |
+| | | | | **Pipe flow and friction** | |
+| 43831 | `0xD4E6` | `1aede10a` | `Row` | `Hagen-Poiseuille` | `laminar pipe flow: u_mean = Delta P D**2/(32 mu L); Q = pi D**4 Delta P/(128 mu L); Darcy friction factor f_D = 64/Re` |
+| 43832 | `0xD4E7` | `7c8780d3` | `Row` | `Laminar velocity profile` | `u(r) = 2 u_mean (1 - (r/R)**2); u_max = 2 u_mean; wall shear tau_w = 8 mu u_mean/D` |
+| 43833 | `0xD4E8` | `ed5d2628` | `Row` | `Blasius friction` | `f_D = 0.3164/Re**0.25 for smooth pipes, 4000 < Re < 1e5` |
+| 43834 | `0xD4E9` | `f2c1c15e` | `Row` | `Prandtl-von Karman smooth pipe` | `1/sqrt(f_D) = 2 log10(Re sqrt(f_D)) - 0.8; valid for smooth pipes at Re up to 1e8` |
+| 43835 | `0xD4EA` | `83984e9e` | `Row` | `Fully rough limit (von Karman-Nikuradse)` | `1/sqrt(f_D) = -2 log10(epsilon/(3.7 D)) = 2 log10(D/epsilon) + 1.14` |
+| 43836 | `0xD4EB` | `c36c68be` | `Row` | `Haaland equation` | `1/sqrt(f_D) = -1.8 log10((epsilon/(3.7 D))**1.11 + 6.9/Re); explicit, within 2 percent of Colebrook` |
+| 43837 | `0xD4EC` | `cae1a482` | `Row` | `Swamee-Jain equation` | `f_D = 0.25/(log10(epsilon/(3.7 D) + 5.74/Re**0.9))**2; 5000 < Re < 1e8, 1e-6 < epsilon/D < 1e-2` |
+| 43838 | `0xD4ED` | `ad142658` | `Row` | `Churchill friction factor` | `f_D = 8 ((8/Re)**12 + 1/(A + B)**1.5)**(1/12), A = (2.457 ln(1/((7/Re)**0.9 + 0.27 epsilon/D)))**16, B = (37530/Re)**16; all Re from laminar to turbulent` |
+| 43839 | `0xD4EE` | `ca67d869` | `Row` | `Moody chart regimes` | `laminar f = 64/Re (Re < 2100), critical zone 2100-4000, smooth turbulent, transitional rough, fully rough f independent of Re` |
+| 43840 | `0xD4EF` | `2e2ce88d` | `Row` | `Minor losses` | `Delta P = K rho u**2/2; sudden expansion K = (1 - A_1/A_2)**2; sudden contraction K about 0.5 (1 - A_2/A_1); entrance sharp 0.5; exit 1.0; 90 degree elbow standard about 0.9, globe valve open about 10` |
+| 43841 | `0xD4F0` | `31eac3e3` | `Row` | `Entrance length laminar` | `L_e/D about 0.05 Re (hydrodynamic), 0.05 Re Pr (thermal)` |
+| 43842 | `0xD4F1` | `8c6fc742` | `Row` | `Entrance length turbulent` | `L_e/D about 4.4 Re**(1/6) (10 to 60 diameters)` |
+| 43843 | `0xD4F2` | `fd881dea` | `Row` | `Friction factor definitions` | `Fanning f_F = tau_w/(rho u**2/2) = f_D/4` |
+| 43844 | `0xD4F3` | `d12fe81d` | `Row` | `Boundary layer, laminar flat plate (Blasius)` | `delta = 4.91 x/sqrt(Re_x); local skin friction c_f = 0.664/sqrt(Re_x); average C_f = 1.328/sqrt(Re_L); Re_x < 5e5` |
+| 43845 | `0xD4F4` | `9031c848` | `Row` | `Boundary layer, turbulent flat plate` | `delta = 0.37 x/Re_x**(1/5); c_f = 0.0592/Re_x**(1/5) for 5e5 < Re_x < 1e7; C_f,mixed = 0.074/Re_L**(1/5) - 1742/Re_L` |
+| 43846 | `0xD4F5` | `bdaf43ab` | `Row` | `Displacement and momentum thickness (Blasius)` | `delta* = 1.721 x/sqrt(Re_x); theta = 0.664 x/sqrt(Re_x); shape factor H = 2.59` |
+| 43847 | `0xD4F6` | `41039888` | `Row` | `Drag coefficient for a sphere, Stokes` | `C_D = 24/Re for Re < 0.1 (some use Re < 1); F_D = 3 pi mu d u` |
+| 43848 | `0xD4F7` | `b59f8bc8` | `Row` | `Drag, Schiller-Naumann` | `C_D = 24 (1 + 0.15 Re**0.687)/Re for Re < 800` |
+| 43849 | `0xD4F8` | `e86bd03c` | `Row` | `Drag, intermediate regimes` | `Allen regime 2 < Re < 500: C_D about 18.5/Re**0.6; Newton regime 500 < Re < 2e5: C_D about 0.44; drag crisis near Re = 3e5 where C_D falls to about 0.1` |
+| 43850 | `0xD4F9` | `ed505b5b` | `Row` | `Terminal velocity of a sphere (Stokes)` | `u_t = g d**2 (rho_p - rho)/(18 mu) for Re < 1` |
+| 43851 | `0xD4FA` | `d31c5e92` | `Row` | `Terminal velocity, Newton regime` | `u_t = sqrt(4 g d (rho_p - rho)/(3 C_D rho)) = 1.74 sqrt(g d (rho_p - rho)/rho) for C_D = 0.44 (500 < Re < 2e5)` |
+| 43852 | `0xD4FB` | `10ae7072` | `Row` | `Hindered settling (Richardson-Zaki)` | `u/u_t = (1 - phi)**n with n = 4.65 (Re_t < 0.2), 4.35 Re_t**(-0.03) (0.2 < Re_t < 1), 4.45 Re_t**(-0.1) (1 < Re_t < 500), 2.39 (Re_t > 500)` |
+| 43853 | `0xD4FC` | `bb69faba` | `Row` | `Blake-Kozeny and Burke-Plummer` | `laminar limit (first Ergun term) Delta P/L = 150 mu (1 - epsilon)**2 u/(epsilon**3 d_p**2) (Re_p < 10); turbulent limit 1.75 rho (1 - epsilon) u**2/(epsilon**3 d_p) (Re_p > 1000)` |
+| 43854 | `0xD4FD` | `c470e6f1` | `Row` | `Particle Reynolds number for beds` | `Re_p = rho u d_p/(mu (1 - epsilon))` |
+| 43855 | `0xD4FE` | `9372069d` | `Row` | `Kozeny-Carman permeability` | `k = epsilon**3 d_p**2/(180 (1 - epsilon)**2) for packed spheres (Darcy permeability in m**2)` |
+| 43856 | `0xD4FF` | `5af4bec5` | `Row` | `Minimum fluidization (Wen-Yu)` | `Re_mf = sqrt(33.7**2 + 0.0408 Ar) - 33.7; Ar = d_p**3 rho_g (rho_p - rho_g) g/mu**2` |
+| 43857 | `0xD500` | `7366625d` | `Row` | `Minimum fluidization pressure drop` | `Delta P/L = (1 - epsilon_mf)(rho_p - rho_f) g` |
+| 43858 | `0xD501` | `86f9f49a` | `Row` | `Geldart classification` | `group A aeratable, B sand-like, C cohesive, D spoutable by particle size and density difference` |
+| 43859 | `0xD502` | `e34e3f5c` | `Row` | `Pump power` | `P = rho g Q H/eta; NPSH_available = (P_s - P_v)/(rho g) + u**2/(2 g) must exceed NPSH_required` |
+| 43860 | `0xD503` | `3e9d32c6` | `Row` | `Pump affinity laws` | `Q proportional to N, H proportional to N**2, P proportional to N**3 for fixed impeller diameter; Q ~ D**3, H ~ D**2` |
+| 43861 | `0xD504` | `1df43895` | `Row` | `Power of an agitator` | `P = Np rho N**3 D_i**5; laminar P = K_p mu N**2 D_i**3 (Re < 10)` |
+| | | | | **Heat transfer correlations (internal flow)** | |
+| 43862 | `0xD505` | `a825fee1` | `Row` | `Laminar fully developed tube, constant wall temperature` | `Nu_D = 3.66` |
+| 43863 | `0xD506` | `485e8908` | `Row` | `Laminar fully developed tube, constant wall heat flux` | `Nu_D = 4.36` |
+| 43864 | `0xD507` | `1ebdf87a` | `Row` | `Laminar square duct` | `Nu = 2.98 (constant T), 3.61 (constant flux); parallel plates 7.54 and 8.23` |
+| 43865 | `0xD508` | `2fd04fa3` | `Row` | `Hausen correlation` | `Nu = 3.66 + 0.0668 Gz/(1 + 0.04 Gz**(2/3)), Gz = (D/L) Re Pr; laminar thermal entrance, constant wall temperature` |
+| 43866 | `0xD509` | `a6f44e0c` | `Row` | `Sieder-Tate, laminar` | `Nu = 1.86 (Re Pr D/L)**(1/3) (mu/mu_w)**0.14 for Re Pr D/L > 10, 0.48 < Pr < 16700` |
+| 43867 | `0xD50A` | `577c0853` | `Row` | `Petukhov friction for Gnielinski` | `f = (0.790 ln Re - 1.64)**(-2), 3000 < Re < 5e6 (Darcy factor)` |
+| 43868 | `0xD50B` | `1854ed2a` | `Row` | `Petukhov-Kirillov` | `Nu = (f/8) Re Pr/(1.07 + 12.7 sqrt(f/8)(Pr**(2/3) - 1)), 1e4 < Re < 5e6` |
+| 43869 | `0xD50C` | `f332be78` | `Row` | `Liquid metals, constant flux` | `Nu = 4.82 + 0.0185 Pe**0.827 (3.6e3 < Re < 9.05e5, 1e2 < Pe < 1e4)` |
+| 43870 | `0xD50D` | `00e9e9ec` | `Row` | `Bulk temperature profile, constant wall temperature` | `(T_w - T_out)/(T_w - T_in) = exp(-h A/(m_dot c_p))` |
+| 43871 | `0xD50E` | `535ee32a` | `Row` | `Bulk temperature, constant heat flux` | `T_b(x) = T_in + q'' P x/(m_dot c_p), linear in x` |
+| | | | | **Heat transfer correlations (external flow)** | |
+| 43872 | `0xD50F` | `2ff94f3d` | `Row` | `Laminar flat plate, local Nusselt` | `Nu_x = 0.332 Re_x**(1/2) Pr**(1/3), Pr >= 0.6` |
+| 43873 | `0xD510` | `552b2aca` | `Row` | `Churchill-Ozoe flat plate` | `Nu_x = 0.3387 Pr**(1/3) Re_x**(1/2)/(1 + (0.0468/Pr)**(2/3))**(1/4) for all Pr with Pe_x > 100` |
+| 43874 | `0xD511` | `0eac25b4` | `Row` | `Churchill-Bernstein cylinder` | `Nu_D = 0.3 + 0.62 Re**(1/2) Pr**(1/3)/(1 + (0.4/Pr)**(2/3))**(1/4) (1 + (Re/282000)**(5/8))**(4/5); Re Pr > 0.2; same form for Sh with Sc` |
+| 43875 | `0xD512` | `c1a0667f` | `Row` | `Hilpert cylinder correlation` | `Nu_D = C Re**m Pr**(1/3) with (C, m) = (0.989, 0.330) for Re 0.4-4, (0.911, 0.385) for 4-40, (0.683, 0.466) for 40-4000, (0.193, 0.618) for 4000-40000, (0.027, 0.805) for 40000-400000` |
+| 43876 | `0xD513` | `b14f73ad` | `Row` | `Whitaker sphere` | `Nu_D = 2 + (0.4 Re**(1/2) + 0.06 Re**(2/3)) Pr**0.4 (mu/mu_s)**(1/4); 3.5 < Re < 7.6e4, 0.71 < Pr < 380` |
+| 43877 | `0xD514` | `f8781d21` | `Row` | `Ranz-Marshall` | `Nu = 2 + 0.6 Re**(1/2) Pr**(1/3); Sh = 2 + 0.6 Re**(1/2) Sc**(1/3); single drops and spheres, conventional range 2 < Re < 200` |
+| 43878 | `0xD515` | `eecab663` | `Row` | `Stagnant limit for a sphere` | `Nu = 2 (Sh = 2): conduction (diffusion) into infinite stagnant medium` |
+| 43879 | `0xD516` | `98253485` | `Row` | `Zukauskas tube bank` | `Nu = C Re_max**m Pr**0.36 (Pr/Pr_w)**(1/4); 1 < Re < 1e6, 0.7 < Pr < 500` |
+| | | | | **Natural convection** | |
+| 43880 | `0xD517` | `c897cce9` | `Row` | `Vertical plate, Churchill-Chu (full range)` | `Nu_L = (0.825 + 0.387 Ra_L**(1/6)/(1 + (0.492/Pr)**(9/16))**(8/27))**2, Ra_L < 1e12` |
+| 43881 | `0xD518` | `1d12cda3` | `Row` | `Vertical plate, laminar` | `Nu_L = 0.68 + 0.670 Ra_L**(1/4)/(1 + (0.492/Pr)**(9/16))**(4/9), Ra_L < 1e9` |
+| 43882 | `0xD519` | `7c211999` | `Row` | `Horizontal plate, hot surface up (McAdams)` | `Nu = 0.54 Ra**(1/4) for 1e4 < Ra < 1e7; Nu = 0.15 Ra**(1/3) for 1e7 < Ra < 1e11, L = A/P` |
+| 43883 | `0xD51A` | `9db156ee` | `Row` | `Natural convection film temperature` | `properties evaluated at T_f = (T_s + T_inf)/2 and beta = 1/T_f for ideal gases` |
+| | | | | **Phase change, exchangers, conduction and radiation** | |
+| 43884 | `0xD51B` | `893959dc` | `Row` | `Nusselt film condensation, vertical plate` | `h_avg = 0.943 (rho_l (rho_l - rho_v) g h_fg' k_l**3/(mu_l L (T_sat - T_w)))**(1/4), h_fg' = h_fg + 0.68 c_p,l Delta T; laminar Re_film < 30` |
+| 43885 | `0xD51C` | `6f4caa29` | `Row` | `Film condensation on horizontal tube` | `h = 0.729 (rho_l (rho_l - rho_v) g h_fg' k_l**3/(mu_l D (T_sat - T_w)))**(1/4)` |
+| 43886 | `0xD51D` | `877520d7` | `Row` | `Leidenfrost and minimum film boiling` | `q''_min = 0.09 rho_v h_fg ((sigma g (rho_l - rho_v))/(rho_l + rho_v)**2)**(1/4) (Zuber), Leidenfrost point near 250 C for water` |
+| 43887 | `0xD51E` | `f9d2fd71` | `Row` | `Effectiveness-NTU, C_r = 0 (boiling, condensing)` | `epsilon = 1 - exp(-NTU) for every flow arrangement` |
+| 43888 | `0xD51F` | `2f4db7d8` | `Row` | `Effectiveness, 1-2 shell and tube` | `epsilon = 2/(1 + C_r + sqrt(1 + C_r**2) (1 + exp(-NTU sqrt(1 + C_r**2)))/(1 - exp(-NTU sqrt(1 + C_r**2))))` |
+| 43889 | `0xD520` | `101b458c` | `Row` | `Effectiveness, crossflow both unmixed` | `epsilon = 1 - exp((NTU**0.22/C_r)(exp(-C_r NTU**0.78) - 1)) (approximate)` |
+| 43890 | `0xD521` | `3e61a189` | `Row` | `Effectiveness upper bound` | `epsilon <= 1 - exp(-NTU) at C_r -> 0; counterflow reaches 1 as NTU -> inf` |
+| 43891 | `0xD522` | `479d45d9` | `Row` | `Fin efficiency, straight fin of uniform section with adiabatic tip` | `eta_f = tanh(m L)/(m L), m = sqrt(h P/(k A_c))` |
+| 43892 | `0xD523` | `c6afb016` | `Row` | `Fin heat rate` | `q_f = sqrt(h P k A_c) theta_b tanh(m L)` |
+| 43893 | `0xD524` | `707e3528` | `Row` | `Lumped capacitance` | `T - T_inf = (T_0 - T_inf) exp(-t h A/(rho V c_p)) = exp(-Bi Fo) factor; Bi < 0.1` |
+| 43894 | `0xD525` | `0bfccdd9` | `Row` | `Semi-infinite solid` | `(T - T_s)/(T_i - T_s) = erf(x/(2 sqrt(alpha t))); surface heat flux q'' = k (T_s - T_i)/sqrt(pi alpha t)` |
+| 43895 | `0xD526` | `e1d05101` | `Row` | `One-term slab series` | `(T - T_inf)/(T_i - T_inf) = C_1 exp(-zeta_1**2 Fo) cos(zeta_1 x/L), zeta_1 tan zeta_1 = Bi; valid for Fo > 0.2` |
+| 43896 | `0xD527` | `cac30de4` | `Row` | `Conduction shape factors` | `cylinder: Q = 2 pi k L Delta T/ln(r_o/r_i); sphere: Q = 4 pi k Delta T/(1/r_i - 1/r_o)` |
+| 43897 | `0xD528` | `79f579b6` | `Row` | `Radiative heat transfer between parallel gray plates` | `q = sigma (T_1**4 - T_2**4)/(1/epsilon_1 + 1/epsilon_2 - 1)` |
+| 43898 | `0xD529` | `5d75a991` | `Row` | `Radiation shield` | `n thin shields of equal emissivity cut radiation by factor 1/(n + 1)` |
+| 43899 | `0xD52A` | `9567f7f9` | `Row` | `Radiation coefficient` | `h_r = epsilon sigma (T_s + T_sur)(T_s**2 + T_sur**2)` |
+| 43900 | `0xD52B` | `407eb01a` | `Row` | `View factor reciprocity` | `A_1 F_12 = A_2 F_21; sum_j F_ij = 1 for an enclosure` |
+
+
+### Part P393 — Mass transfer, diffusion, transport property estimation and separation processes  (leaves 43901..43995)
+
+
+#### P393.C01 Rules  (leaves 43901..43995, 95 leaves)
+
+| ord | pid | key | kind | expression | Statement and range |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Diffusion and mass-transfer models** | |
+| 43901 | `0xD52C` | `144ff404` | `Row` | `Fick first law` | `J_A = -D_AB dc_A/dz (molar flux relative to the mixture, constant total concentration)` |
+| 43902 | `0xD52D` | `19f028c2` | `Row` | `Fick second law` | `dc/dt = D d**2c/dz**2; similarity solution c = c_s + (c_0 - c_s) erf(z/(2 sqrt(D t))) in a semi-infinite medium` |
+| 43903 | `0xD52E` | `768062cf` | `Row` | `Total flux in a binary mixture` | `N_A = -c D_AB dy_A/dz + y_A (N_A + N_B)` |
+| 43904 | `0xD52F` | `2424046a` | `Row` | `Equimolar counter-diffusion` | `N_A = -N_B: N_A = D_AB (c_A1 - c_A2)/L; ideal gas N_A = D_AB (p_A1 - p_A2)/(R T L)` |
+| 43905 | `0xD530` | `a7013b24` | `Row` | `Stefan diffusion through stagnant B` | `N_A = (D_AB P/(R T L)) ln((P - p_A2)/(P - p_A1)) = (D_AB P/(R T L)) (p_A1 - p_A2)/p_B,lm` |
+| 43906 | `0xD531` | `35ca69c3` | `Row` | `Evaporation of a liquid column (Stefan tube)` | `pseudo-steady: L dL/dt = D_AB P M_A ln(P/(P - p_A1))/(R T rho_A) for zero partial pressure at the top, so L**2 - L_0**2 = 2 D_AB P M_A ln(P/(P - p_A1)) t/(R T rho_A)` |
+| 43907 | `0xD532` | `4f542f93` | `Row` | `Diffusion-controlled growth of a sphere` | `r dr/dt = D (c_inf - c_s)/(rho_p - c_s) (quasi-steady); dissolving drop r**2 = r_0**2 - 2 D (c_s - c_inf) t/rho_p` |
+| 43908 | `0xD533` | `79106c2e` | `Row` | `Film theory` | `k_c = D/delta with film thickness delta; k_c proportional to D` |
+| 43909 | `0xD534` | `5b295d78` | `Row` | `Penetration theory (Higbie)` | `k_c = 2 sqrt(D/(pi t_c)) for exposure time t_c; proportional to D**(1/2)` |
+| 43910 | `0xD535` | `4ee9dd3f` | `Row` | `Surface renewal (Danckwerts)` | `k_c = sqrt(D s) with renewal rate s; proportional to D**(1/2)` |
+| 43911 | `0xD536` | `1648ed83` | `Row` | `Two-film theory` | `1/K_y = 1/k_y + m/k_x; 1/K_x = 1/(m k_y) + 1/k_x, m the slope of the equilibrium line y = m x` |
+| 43912 | `0xD537` | `06e3bc68` | `Row` | `Overall driving force` | `N_A = K_y (y - y*) = k_y (y - y_i) = k_x (x_i - x); interface compositions from -k_x/k_y slope` |
+| 43913 | `0xD538` | `f68d6b2a` | `Row` | `Gas-liquid enhancement factor` | `E = k_L/k_L0 (with reaction/without); for infinitely fast irreversible reaction E_inf = 1 + D_B c_B/(nu D_A c_Ai) (van Krevelen-Hoftijzer)` |
+| 43914 | `0xD539` | `b5452898` | `Row` | `Sherwood number, laminar flat plate` | `Sh_x = 0.332 Re_x**(1/2) Sc**(1/3); average 0.664 Re_L**(1/2) Sc**(1/3)` |
+| 43915 | `0xD53A` | `f4045985` | `Row` | `Linton-Sherwood` | `Sh = 0.023 Re**0.83 Sc**(1/3) for 2000 < Re < 70000, 1000 < Sc < 2260` |
+| 43916 | `0xD53B` | `a5231119` | `Row` | `Wetted-wall column` | `Sh = 0.023 Re**0.83 Sc**0.44 (Gilliland, 2000 < Re < 35000, 0.6 < Sc < 2.5)` |
+| 43917 | `0xD53C` | `87516123` | `Row` | `Mass transfer to spheres (Frossling)` | `Sh = 2 + 0.552 Re**(1/2) Sc**(1/3)` |
+| 43918 | `0xD53D` | `8c592c11` | `Row` | `Mass transfer in packed beds` | `j_D = 1.17 Re**(-0.415) for 10 < Re < 2500 with Re = d_p G/mu (Geankoplis form)` |
+| 43919 | `0xD53E` | `38fb4ea7` | `Row` | `Mass transfer to a rotating disk (Levich)` | `j = 0.62 D**(2/3) nu**(-1/6) omega**(1/2) c_inf (flux); i_L = 0.620 n F A D**(2/3) omega**(1/2) nu**(-1/6) c (omega in rad/s)` |
+| 43920 | `0xD53F` | `4dcde033` | `Row` | `Mass transfer to a bubble (Higbie)` | `k_L = 2 sqrt(D u_b/(pi d_b)) for clean spherical-cap bubbles` |
+| 43921 | `0xD540` | `c4b74e85` | `Row` | `Calderbank-Moo-Young` | `k_L = 0.31 Sc**(-2/3) (mu g Delta rho/rho**2)**(1/3) for bubbles larger than 2.5 mm (rising freely, mobile surface regimes)` |
+| 43922 | `0xD541` | `ddac46b6` | `Row` | `Interfacial area of sparged bubbles` | `a = 6 epsilon_g/d_32 (Sauter mean diameter d_32)` |
+| 43923 | `0xD542` | `6e6e8331` | `Row` | `Henry law (dilute)` | `p_A = H x_A or c_A = p_A/H' ; H grows with temperature for gases in water (O2 about 4.3e4 atm at 25 C in mole fraction form, 770 L atm/mol in concentration-pressure form)` |
+| 43924 | `0xD543` | `6b548b50` | `Row` | `van't Hoff temperature dependence of Henry law` | `d ln H/d(1/T) = Delta H_sol/R; k_H(T) = k_H(298) exp(C (1/T - 1/298)) with C = -Delta H_sol/R` |
+| 43925 | `0xD544` | `d3609982` | `Row` | `Clausius-Clapeyron` | `d ln P_sat/dT = Delta H_vap/(R T**2); integrated ln(P_2/P_1) = -(Delta H_vap/R)(1/T_2 - 1/T_1) assuming constant Delta H_vap and ideal vapour` |
+| 43926 | `0xD545` | `1e939087` | `Row` | `Kistiakowsky-Fishtine` | `Delta S_vap = 8.75 + 4.571 log10 T_b cal/(mol K)` |
+| | | | | **Diffusivity estimation** | |
+| 43927 | `0xD546` | `01c6721c` | `Row` | `Chapman-Enskog gas diffusivity` | `D_AB = 0.001858 T**(3/2) sqrt(1/M_A + 1/M_B)/(P sigma_AB**2 Omega_D) cm**2/s with T in K, P in atm, sigma in angstrom` |
+| 43928 | `0xD547` | `0b5e3290` | `Row` | `Fuller-Schettler-Giddings` | `D_AB = 1.00e-3 T**1.75 sqrt(1/M_A + 1/M_B)/(P ((sum v)_A**(1/3) + (sum v)_B**(1/3))**2) cm**2/s (P in atm) with atomic diffusion volumes (C 15.9, H 2.31, O 6.11, N 4.54)` |
+| 43929 | `0xD548` | `dfe24187` | `Row` | `Gas diffusivity scaling` | `D proportional to T**(3/2)/P in kinetic theory (T**1.75 in empirical correlations); D (gas) of order 0.1-1 cm**2/s at 1 atm` |
+| 43930 | `0xD549` | `537aade5` | `Row` | `Wilke-Chang liquid diffusivity` | `D_AB = 7.4e-8 (phi M_B)**(1/2) T/(mu_B V_A**0.6) cm**2/s with association factor phi (2.6 water, 1.9 methanol, 1.5 ethanol, 1.0 unassociated), V_A molar volume at normal boiling point in cm**3/mol, mu in cP` |
+| 43931 | `0xD54A` | `09980f32` | `Row` | `Stokes-Einstein` | `D = k_B T/(6 pi mu r) (slip: 4 pi mu r); for a 1 nm radius in water at 25 C about 2.4e-10 m**2/s` |
+| 43932 | `0xD54B` | `9c61b196` | `Row` | `Hayduk-Laudie` | `D_AB = 13.26e-5/(mu**1.14 V_A**0.589) cm**2/s for dilute nonelectrolytes in water, mu in cP` |
+| 43933 | `0xD54C` | `2ba66197` | `Row` | `Liquid diffusivity magnitude` | `order 1e-5 cm**2/s (1e-9 m**2/s); solids 1e-9 to 1e-30 m**2/s` |
+| 43934 | `0xD54D` | `a9d84150` | `Row` | `Knudsen diffusion` | `D_K = (2/3) r sqrt(8 R T/(pi M)) = 9700 r sqrt(T/M) cm**2/s with r in cm; dominates when Kn > 1 (pore diameter below mean free path)` |
+| 43935 | `0xD54E` | `29f753ef` | `Row` | `Bosanquet combined pore diffusion` | `1/D_pore = 1/D_AB + 1/D_K` |
+| 43936 | `0xD54F` | `c2f6e8a3` | `Row` | `Effective diffusivity in porous solids` | `D_e = D epsilon_p/tau (tortuosity tau, typically 2-5, porosity epsilon_p)` |
+| 43937 | `0xD550` | `2d6af0ea` | `Row` | `Maxwell-Stefan equations` | `grad x_i = sum_(j != i) (x_i N_j - x_j N_i)/(c D_ij); D_ij symmetric` |
+| 43938 | `0xD551` | `c9fc8a77` | `Row` | `Blanc law` | `1/D_(i,mix) = sum_(j != i) x_j/D_ij for a trace component in a gas mixture` |
+| 43939 | `0xD552` | `d3f9b0eb` | `Row` | `Nernst-Einstein` | `D_i = R T lambda_i/(z_i**2 F**2) with ionic conductivity lambda_i` |
+| 43940 | `0xD553` | `ac0d09f7` | `Row` | `Arrhenius form of diffusivity` | `D = D_0 exp(-E_D/(R T)) for diffusion in solids and polymers` |
+| 43941 | `0xD554` | `18f123cc` | `Row` | `Taylor dispersion` | `for laminar pipe flow effective axial dispersion D_eff = D + u**2 R**2/(48 D) (Re small, long times)` |
+| 43942 | `0xD555` | `6f7c088a` | `Row` | `Taylor-Aris dispersion, channel and tube` | `parallel plates of gap 2 h: D_eff = D + 2 u_mean**2 h**2/(105 D); round tube: D_eff = D (1 + Pe**2/192), Pe = u_mean d/D` |
+| | | | | **Transport properties of gases and liquids** | |
+| 43943 | `0xD556` | `96cc9380` | `Row` | `Sutherland viscosity of gases` | `mu = mu_0 (T/T_0)**(3/2) (T_0 + S)/(T + S); air S = 110.4 K, mu_0 = 1.716e-5 Pa s at T_0 = 273.15 K` |
+| 43944 | `0xD557` | `37bfb2cc` | `Row` | `Gas viscosity trend` | `mu increases with T (about T**0.7) and is nearly independent of pressure up to a few atmospheres` |
+| 43945 | `0xD558` | `ef0ae81e` | `Row` | `Gas thermal conductivity (Eucken)` | `k = mu (c_v + 9 R/(4 M)) (modified Eucken); monatomic gases k = (5/2) mu c_v` |
+| 43946 | `0xD559` | `fa4bd64e` | `Row` | `Prandtl number of ideal gases` | `monatomic Pr = 2/3; diatomic about 0.74 at room temperature` |
+| 43947 | `0xD55A` | `fcd973c9` | `Row` | `Wilke mixing rule for viscosity` | `mu_mix = sum x_i mu_i/sum_j x_j Phi_ij, Phi_ij = (1 + sqrt(mu_i/mu_j) (M_j/M_i)**(1/4))**2/sqrt(8 (1 + M_i/M_j))` |
+| 43948 | `0xD55B` | `992ea0eb` | `Row` | `Andrade liquid viscosity` | `ln mu = A + B/T (a few percent over limited ranges); viscosity of liquids decreases with T` |
+| 43949 | `0xD55C` | `cdffe6f9` | `Row` | `Vogel-Fulcher-Tammann` | `mu = A exp(B/(T - T_0)) for supercooled liquids and glasses` |
+| 43950 | `0xD55D` | `f620ef9d` | `Row` | `Arrhenius viscosity` | `mu = A exp(E_mu/(R T))` |
+| 43951 | `0xD55E` | `54e1ea7f` | `Row` | `Water viscosity` | `1.002 mPa s at 20 C, 0.890 at 25 C, 0.547 at 50 C, 0.282 at 100 C` |
+| 43952 | `0xD55F` | `bacedfc4` | `Row` | `Einstein viscosity of suspensions` | `mu_eff = mu (1 + 2.5 phi) for dilute hard spheres, phi < 0.05` |
+| 43953 | `0xD560` | `8d5d0d29` | `Row` | `Maxwell conductivity of composites` | `k_eff = k_c (k_d + 2 k_c + 2 phi (k_d - k_c))/(k_d + 2 k_c - phi (k_d - k_c)) for dilute spheres in a continuous phase` |
+| 43954 | `0xD561` | `fd20bf5a` | `Row` | `Parallel and series conductivity bounds` | `k_series <= k_eff <= k_parallel with k_par = phi k_1 + (1 - phi) k_2, k_ser = 1/(phi/k_1 + (1 - phi)/k_2)` |
+| 43955 | `0xD562` | `e3d9f0a2` | `Row` | `Surface tension temperature dependence (Eotvos)` | `gamma V_m**(2/3) = k_E (T_c - T), k_E about 2.1e-7 J/(K mol**(2/3))` |
+| 43956 | `0xD563` | `667ad633` | `Row` | `Macleod-Sugden parachor` | `gamma**(1/4) = P (rho_l - rho_v)/M` |
+| 43957 | `0xD564` | `f7f50014` | `Row` | `Metzner-Reed Reynolds number` | `Re_MR = rho u**(2-n) D**n/(K 8**(n-1) ((3n + 1)/(4n))**n); laminar for Re_MR < 2100` |
+| 43958 | `0xD565` | `2922f810` | `Row` | `Poiseuille power-law velocity profile` | `u(r) = u_max (1 - (r/R)**((n+1)/n)), u_max/u_mean = (3n + 1)/(n + 1)` |
+| | | | | **Separations: equilibrium stages and columns** | |
+| 43959 | `0xD566` | `838b2f1d` | `Row` | `Flash (Rachford-Rice)` | `sum_i z_i (K_i - 1)/(1 + V/F (K_i - 1)) = 0 solved for V/F in (0,1); x_i = z_i/(1 + V/F (K_i - 1)), y_i = K_i x_i` |
+| 43960 | `0xD567` | `0d3990f2` | `Row` | `Bubble and dew point` | `bubble: sum K_i x_i = 1; dew: sum y_i/K_i = 1` |
+| 43961 | `0xD568` | `aea55da8` | `Row` | `Differential distillation (Rayleigh)` | `ln(W/W_0) = integral(x_0..x) dx/(y - x); constant alpha: ln(W_0/W) = (1/(alpha - 1)) (ln(x_0/x) + alpha ln((1 - x)/(1 - x_0)))` |
+| 43962 | `0xD569` | `05e6e441` | `Row` | `Fenske equation` | `N_min = ln((x_D/(1 - x_D)) ((1 - x_B)/x_B))/ln alpha_avg at total reflux (including the reboiler)` |
+| 43963 | `0xD56A` | `1e58445d` | `Row` | `Minimum reflux (Underwood)` | `sum_i alpha_i z_Fi/(alpha_i - theta) = 1 - q; R_min + 1 = sum_i alpha_i x_Di/(alpha_i - theta) with theta between the key relative volatilities` |
+| 43964 | `0xD56B` | `a2fba3b5` | `Row` | `Minimum reflux, binary constant alpha, saturated liquid feed` | `R_min = (1/(alpha - 1)) (x_D/z_F - alpha (1 - x_D)/(1 - z_F))` |
+| 43965 | `0xD56C` | `1340604b` | `Row` | `Gilliland correlation` | `(N - N_min)/(N + 1) = 1 - exp(((1 + 54.4 X)/(11 + 117.2 X)) ((X - 1)/sqrt(X))) with X = (R - R_min)/(R + 1) (Molokanov form)` |
+| 43966 | `0xD56D` | `15c80b3d` | `Row` | `Kirkbride feed location` | `log(N_R/N_S) = 0.206 log((B/D)(z_HK/z_LK)(x_LK,B/x_HK,D)**2)` |
+| 43967 | `0xD56E` | `40b09230` | `Row` | `McCabe-Thiele operating lines` | `rectifying y = (R/(R + 1)) x + x_D/(R + 1); stripping y = (L'/V') x - B x_B/V'; q-line y = (q/(q - 1)) x - z_F/(q - 1)` |
+| 43968 | `0xD56F` | `80549cd5` | `Row` | `q value` | `q = (H_V - H_F)/(H_V - H_L): saturated liquid 1, saturated vapour 0, subcooled liquid > 1, superheated vapour < 0` |
+| 43969 | `0xD570` | `b3b78e1c` | `Row` | `Murphree stage efficiency` | `E_MV = (y_n - y_(n+1))/(y_n* - y_(n+1))` |
+| 43970 | `0xD571` | `fcabe1c4` | `Row` | `O'Connell correlation` | `overall column efficiency E_o = 0.492 (mu_L alpha)**(-0.245) (mu_L in cP)` |
+| 43971 | `0xD572` | `0f8384a4` | `Row` | `Flooding (Fair)` | `u_flood = C_sb sqrt((rho_L - rho_V)/rho_V) (sigma/20)**0.2 with capacity parameter C_sb from the Souders-Brown chart` |
+| 43972 | `0xD573` | `89db93cb` | `Row` | `Souders-Brown` | `u_max = K sqrt((rho_L - rho_V)/rho_V), K about 0.03-0.1 m/s for trays` |
+| 43973 | `0xD574` | `6fe54a5f` | `Row` | `Kremser equation (absorber)` | `(y_(N+1) - y_1)/(y_(N+1) - m x_0) = (A**(N+1) - A)/(A**(N+1) - 1), A = L/(m V) absorption factor` |
+| 43974 | `0xD575` | `7adc366e` | `Row` | `Kremser, stripping` | `(x_0 - x_N)/(x_0 - y_(N+1)/m) = (S**(N+1) - S)/(S**(N+1) - 1), S = m V/L` |
+| 43975 | `0xD576` | `b9ab06a9` | `Row` | `Fraction absorbed (A = 1)` | `N/(N + 1)` |
+| 43976 | `0xD577` | `4c8718de` | `Row` | `Minimum liquid-to-gas ratio (absorption)` | `(L/G)_min = (y_in - y_out)/(x_out* - x_in), x_out* in equilibrium with y_in` |
+| 43977 | `0xD578` | `55b19556` | `Row` | `Height of transfer unit` | `Z = H_OG N_OG; N_OG = integral(y_out..y_in) dy/(y - y*); H_OG = H_G + (m G/L) H_L` |
+| 43978 | `0xD579` | `61d19ec4` | `Row` | `N_OG for straight lines` | `N_OG = ln(((y_in - m x_in)/(y_out - m x_in))(1 - 1/A) + 1/A)/(1 - 1/A)` |
+| 43979 | `0xD57A` | `262694a2` | `Row` | `HETP` | `HETP = Z/N_theoretical; packed columns 0.3-0.6 m for 25-50 mm random packing; structured packing 0.2-0.5 m` |
+| 43980 | `0xD57B` | `cf28c060` | `Row` | `Extraction` | `N-stage countercurrent Kremser form with extraction factor E = m S/F; single stage fraction extracted E/(1 + E)` |
+| 43981 | `0xD57C` | `f27adf24` | `Row` | `Distribution coefficient` | `K_D = c_extract/c_raffinate; fraction remaining after n cross-current extractions (1/(1 + K_D V_s/V_a))**n` |
+| 43982 | `0xD57D` | `5c06fb3d` | `Row` | `Lever arm rule` | `in ternary diagrams mixing points lie on the line joining components, amounts inversely proportional to distance` |
+| 43983 | `0xD57E` | `f2b6dcbb` | `Row` | `Membrane flux (solution-diffusion)` | `J_w = A (Delta P - Delta pi) for RO; J_s = B (c_f - c_p); rejection R = 1 - c_p/c_f` |
+| 43984 | `0xD57F` | `b05f3a85` | `Row` | `Van't Hoff osmotic pressure` | `pi = i c R T; seawater 35 g/L about 27 bar at 25 C` |
+| 43985 | `0xD580` | `1eaa0fae` | `Row` | `Concentration polarization` | `c_m/c_b = (c_p/c_b) + (1 - c_p/c_b) exp(J_w/k) (film model)` |
+| 43986 | `0xD581` | `d7863928` | `Row` | `Gas permeation` | `flux J_i = P_i (p_i,feed - p_i,perm)/l; permeability P = D S (solution-diffusion); ideal selectivity alpha = P_i/P_j` |
+| 43987 | `0xD582` | `a8887a7e` | `Row` | `Sips and Toth isotherms` | `Sips: q = q_m (K p)**(1/n)/(1 + (K p)**(1/n)); Toth: q = q_m p/(b + p**t)**(1/t)` |
+| 43988 | `0xD583` | `d8473dbe` | `Row` | `Ideal adsorbed solution theory (IAST)` | `y_i P = x_i P_i**0(pi) with equal spreading pressures pi of the single-component isotherms` |
+| 43989 | `0xD584` | `618e8160` | `Row` | `Mass transfer zone and LUB` | `length of unused bed LUB = L (1 - t_b/t_s) with t_b breakthrough and t_s stoichiometric times` |
+| 43990 | `0xD585` | `cb1d1129` | `Row` | `Ion exchange selectivity` | `K_AB = (q_A/q_B)(c_B/c_A) for monovalent exchange` |
+| 43991 | `0xD586` | `156760f3` | `Row` | `Nucleation and growth` | `classical nucleation rate B = A exp(-16 pi gamma**3 v**2/(3 k_B**3 T**3 ln**2 S)); size-independent growth (McCabe delta-L law)` |
+| 43992 | `0xD587` | `a0019808` | `Row` | `MSMPR crystallizer` | `population density n(L) = n_0 exp(-L/(G tau)), L_dominant = 3 G tau` |
+| 43993 | `0xD588` | `e1d1d52c` | `Row` | `Drying (constant rate period)` | `rate N_c = h (T_a - T_w)/lambda_w = k_y (Y_w - Y); falling-rate region linear or exponential in moisture` |
+| 43994 | `0xD589` | `9ae521d7` | `Row` | `Psychrometric wet-bulb relation` | `(Y_w - Y)/(T - T_w) = h/(lambda_w k_y) = (h/(k_y c_s))(c_s/lambda_w) with Lewis relation h/k_y = c_s for air-water (Lewis number about 1)` |
+| 43995 | `0xD58A` | `4ac7f0a6` | `Row` | `Humid heat` | `c_s = 1.005 + 1.88 Y kJ/(kg dry air K)` |
+
+
+### Part P394 — Thermodynamic models: equations of state, mixing rules, activity coefficient models, phase and reaction equilibria  (leaves 43996..44070)
+
+
+#### P394.C01 Cubic equations of state (T_c, P_c critical constants, omega acentric factor, Z = P v/(R T), A = a p/(R T)**2, B = b p/(R T))  (leaves 43996..44070, 75 leaves)
+
+| ord | pid | key | kind | expression | Equation and parameters |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cubic equations of state** | |
+| 43996 | `0xD58B` | `961c0a36` | `Row` | `Van der Waals constants` | `a = 27 R**2 T_c**2/(64 P_c), b = R T_c/(8 P_c); Z_c = 3/8 = 0.375` |
+| 43997 | `0xD58C` | `545bb559` | `Row` | `Redlich-Kwong` | `P = R T/(v - b) - a/(sqrt(T) v (v + b)); a = 0.42748 R**2 T_c**2.5/P_c, b = 0.08664 R T_c/P_c; Z_c = 1/3` |
+| 43998 | `0xD58D` | `4fa810c4` | `Row` | `Peng-Robinson` | `P = R T/(v - b) - a alpha/(v**2 + 2 b v - b**2); a = 0.457236 R**2 T_c**2/P_c, b = 0.077796 R T_c/P_c, alpha = (1 + kappa (1 - sqrt(T_r)))**2, kappa = 0.37464 + 1.54226 omega - 0.26992 omega**2; Z_c = 0.3074` |
+| 43999 | `0xD58E` | `ab0cc8b9` | `Row` | `Peng-Robinson 1978 kappa for omega > 0.49` | `kappa = 0.379642 + 1.48503 omega - 0.164423 omega**2 + 0.016666 omega**3` |
+| 44000 | `0xD58F` | `5174ca57` | `Row` | `Volume translation (Peneloux)` | `v = v_EOS - c with c = 0.40768 (R T_c/P_c)(0.29441 - Z_RA) for SRK; corrects liquid density without changing VLE` |
+| 44001 | `0xD590` | `2b65b447` | `Row` | `Generalized cubic form` | `P = R T/(v - b) - a/((v + eps b)(v + sigma b)); vdW (0,0), RK/SRK (0,1), PR (1 - sqrt 2, 1 + sqrt 2)` |
+| 44002 | `0xD591` | `c782a8e4` | `Row` | `Critical constraints` | `(dP/dv)_T = (d**2P/dv**2)_T = 0 at (T_c, v_c) fix a(T_c) and b` |
+| 44003 | `0xD592` | `e791188b` | `Row` | `Mixing rule (van der Waals one-fluid)` | `a_m = sum_i sum_j x_i x_j sqrt(a_i a_j)(1 - k_ij), b_m = sum x_i b_i` |
+| 44004 | `0xD593` | `b7ae114a` | `Row` | `Huron-Vidal mixing rule` | `b_m = sum x_i b_i and a_m/b_m = sum x_i a_i/b_i + G^E_inf/C, with G^E_inf the excess Gibbs energy at infinite pressure taken from an activity model and C an EOS-dependent constant of magnitude ln 2 = 0.693 (SRK) or ln(1 + sqrt 2)/sqrt 2 = 0.623 (PR)` |
+| 44005 | `0xD594` | `4cad5fb4` | `Row` | `Wong-Sandler mixing rule` | `b_m = Q/(1 - D) with Q = sum sum x_i x_j (b - a/(R T))_ij and D = sum x_i a_i/(b_i R T) + A^E_inf/(C R T); gives a second virial coefficient with the correct quadratic composition dependence` |
+| 44006 | `0xD595` | `a5a5af3e` | `Row` | `Cubic roots region` | `three real roots inside the two-phase region (smallest liquid-like, largest vapour-like, middle unphysical); one real root outside` |
+| 44007 | `0xD596` | `734eb482` | `Row` | `Maxwell equal-area construction` | `integral(v_l..v_g) P dv = P_sat (v_g - v_l) equivalent to equality of Gibbs energy of the two phases` |
+| 44008 | `0xD597` | `06550203` | `Row` | `Reduced van der Waals equation` | `P_r = 8 T_r/(3 v_r - 1) - 3/v_r**2 (law of corresponding states)` |
+| 44009 | `0xD598` | `b2728d5d` | `Row` | `Pitzer correlation` | `Z = Z0(T_r, P_r) + omega Z1(T_r, P_r); second virial B P_c/(R T_c) = B0 + omega B1, B0 = 0.083 - 0.422/T_r**1.6, B1 = 0.139 - 0.172/T_r**4.2` |
+| 44010 | `0xD599` | `c1c88260` | `Row` | `Virial equation truncated` | `Z = 1 + B P/(R T) valid for P < about 15 bar (or rho < half critical density)` |
+| 44011 | `0xD59A` | `54b1772d` | `Row` | `Second virial coefficient of hard spheres` | `B = 2 pi N_A sigma**3/3` |
+| 44012 | `0xD59B` | `a7aac091` | `Row` | `Lennard-Jones second virial coefficient` | `B*(T*) = B/(2 pi N_A sigma**3/3), Boyle temperature T_B* = 3.418` |
+| 44013 | `0xD59C` | `355df00a` | `Row` | `Boyle temperature of van der Waals gas` | `T_B = a/(R b) = (27/8) T_c` |
+| 44014 | `0xD59D` | `45ece7d2` | `Row` | `Joule-Thomson inversion of van der Waals gas` | `T_inv = 2a/(R b) (low pressure) = 6.75 T_c; mu_JT = (2a/(R T) - b)/C_p` |
+| 44015 | `0xD59E` | `0f994ed3` | `Row` | `Carnahan-Starling hard spheres` | `Z = (1 + eta + eta**2 - eta**3)/(1 - eta)**3 with packing fraction eta = pi rho sigma**3/6` |
+| 44016 | `0xD59F` | `9ff41fe2` | `Row` | `Percus-Yevick hard spheres` | `Z_virial = (1 + 2 eta + 3 eta**2)/(1 - eta)**2; Z_compressibility = (1 + eta + eta**2)/(1 - eta)**3` |
+| 44017 | `0xD5A0` | `bb83d8f6` | `Row` | `SAFT-type Helmholtz decomposition` | `a_res = a_hs + a_disp + a_chain + a_assoc` |
+| 44018 | `0xD5A1` | `101531d0` | `Row` | `Lee-Kesler` | `Z = Z0 + (omega/omega_r)(Z_r - Z0) with simple fluid and reference fluid (n-octane, omega_r = 0.3978) BWR-type forms` |
+| 44019 | `0xD5A2` | `cfaac0e5` | `Row` | `Tait equation for liquids` | `(v_0 - v)/v_0 = C ln((B + P)/(B + P_0)); isothermal compressibility of water 4.6e-10 Pa**-1` |
+| 44020 | `0xD5A3` | `6f8a6313` | `Row` | `Rackett equation` | `V_sat = V_c Z_c**((1 - T_r)**(2/7)) saturated liquid molar volume` |
+| 44021 | `0xD5A4` | `e243f3a2` | `Row` | `Hankinson-Thomson (COSTALD)` | `liquid density from characteristic volume V* and omega_SRK` |
+| 44022 | `0xD5A5` | `43896e3d` | `Row` | `Ideal gas mixing` | `for ideal gases Delta H_mix = 0, Delta S_mix = -R sum x_i ln x_i, Delta G_mix = R T sum x_i ln x_i` |
+| 44023 | `0xD5A6` | `dd71dc4d` | `Row` | `Fugacity coefficient from virial` | `ln phi = B P/(R T) (pure component, truncated at second virial)` |
+| 44024 | `0xD5A7` | `0201a929` | `Row` | `Fugacity coefficient from a cubic EOS (PR)` | `ln phi = Z - 1 - ln(Z - B) - (A/(2 sqrt 2 B)) ln((Z + (1 + sqrt 2) B)/(Z + (1 - sqrt 2) B))` |
+| 44025 | `0xD5A8` | `b4ea718e` | `Row` | `Fugacity coefficient from SRK` | `ln phi = Z - 1 - ln(Z - B) - (A/B) ln(1 + B/Z)` |
+| 44026 | `0xD5A9` | `7a41fb76` | `Row` | `Fugacity coefficient from van der Waals` | `ln phi = Z - 1 - ln(Z - B) - A/Z` |
+| 44027 | `0xD5AA` | `8c0bc8ef` | `Row` | `Fugacity of a pure liquid` | `f = P_sat phi_sat exp(v_L (P - P_sat)/(R T)) (Poynting factor)` |
+| 44028 | `0xD5AB` | `b956a33b` | `Row` | `Isofugacity criterion` | `phase equilibrium: f_i^V = f_i^L for every component; K_i = phi_i^L/phi_i^V in phi-phi form` |
+| 44029 | `0xD5AC` | `af26b262` | `Row` | `Gamma-phi form` | `y_i phi_i P = x_i gamma_i P_i^sat phi_i^sat exp(v_i^L (P - P_i^sat)/(R T))` |
+| | | | | **Activity coefficient models** | |
+| 44030 | `0xD5AD` | `2f58ec37` | `Row` | `Excess Gibbs energy definitions` | `G^E = R T sum x_i ln gamma_i; ln gamma_i = (d(n G^E/(R T))/d n_i)_(T,P,n_j)` |
+| 44031 | `0xD5AE` | `ffe6f461` | `Row` | `Gibbs-Duhem equation (T, P constant)` | `sum x_i d ln gamma_i = 0; for a binary x_1 d ln gamma_1/dx_1 = -x_2 d ln gamma_2/dx_1` |
+| 44032 | `0xD5AF` | `ece16bd2` | `Row` | `Three-suffix (two-parameter) Margules` | `G^E/(R T) = x_1 x_2 (A_21 x_1 + A_12 x_2); ln gamma_1 = x_2**2 (A_12 + 2 (A_21 - A_12) x_1), ln gamma_2 = x_1**2 (A_21 + 2 (A_12 - A_21) x_2); ln gamma_1^inf = A_12, ln gamma_2^inf = A_21` |
+| 44033 | `0xD5B0` | `89780350` | `Row` | `Van Laar from van der Waals` | `A_12 = (b_1/(R T)) (sqrt(a_1)/b_1 - sqrt(a_2)/b_2)**2, A_21 = (b_2/(R T)) (sqrt(a_1)/b_1 - sqrt(a_2)/b_2)**2` |
+| 44034 | `0xD5B1` | `b812927f` | `Row` | `Wilson equation` | `G^E/(R T) = -sum_i x_i ln(sum_j x_j Lambda_ij); Lambda_ij = (v_j/v_i) exp(-(lambda_ij - lambda_ii)/(R T)); ln gamma_i = 1 - ln(sum_j x_j Lambda_ij) - sum_k x_k Lambda_ki/sum_j x_j Lambda_kj` |
+| 44035 | `0xD5B2` | `ddf45858` | `Row` | `Wilson binary limits` | `ln gamma_1^inf = 1 - ln Lambda_12 - Lambda_21; ln gamma_2^inf = 1 - ln Lambda_21 - Lambda_12; cannot predict liquid-liquid splitting` |
+| 44036 | `0xD5B3` | `b24da721` | `Row` | `NRTL activity coefficient` | `ln gamma_i = sum_j x_j tau_ji G_ji/sum_k x_k G_ki + sum_j (x_j G_ij/sum_k x_k G_kj)(tau_ij - sum_m x_m tau_mj G_mj/sum_k x_k G_kj)` |
+| 44037 | `0xD5B4` | `2263aef0` | `Row` | `NRTL binary` | `ln gamma_1 = x_2**2 (tau_21 (G_21/(x_1 + x_2 G_21))**2 + tau_12 G_12/(x_2 + x_1 G_12)**2)` |
+| 44038 | `0xD5B5` | `5ccadda3` | `Row` | `UNIQUAC` | `ln gamma_i = ln gamma_i^C + ln gamma_i^R; combinatorial ln gamma_i^C = ln(Phi_i/x_i) + (z/2) q_i ln(theta_i/Phi_i) + l_i - (Phi_i/x_i) sum x_j l_j with z = 10, l_i = (z/2)(r_i - q_i) - (r_i - 1)` |
+| 44039 | `0xD5B6` | `1f91ce34` | `Row` | `UNIQUAC residual` | `ln gamma_i^R = q_i (1 - ln(sum_j theta_j tau_ji) - sum_j theta_j tau_ij/sum_k theta_k tau_kj); Phi_i = x_i r_i/sum x_j r_j, theta_i = x_i q_i/sum x_j q_j` |
+| 44040 | `0xD5B7` | `74c44eb6` | `Row` | `Flory-Huggins (athermal)` | `Delta G_mix/(R T) = n_1 ln Phi_1 + n_2 ln Phi_2 + chi n_1 Phi_2; chi = 1/2 at theta condition; critical chi_c = (1/2)(1 + 1/sqrt(N))**2` |
+| 44041 | `0xD5B8` | `b04350ab` | `Row` | `Regular solution theory (Scatchard-Hildebrand)` | `ln gamma_1 = v_1 Phi_2**2 (delta_1 - delta_2)**2/(R T) with solubility parameters delta = sqrt(Delta U_vap/v)` |
+| 44042 | `0xD5B9` | `66964231` | `Row` | `Hildebrand solubility parameter` | `delta = sqrt((Delta H_vap - R T)/v_m); units (MPa)**(1/2): hexane 14.9, water 47.8, toluene 18.2` |
+| 44043 | `0xD5BA` | `96711422` | `Row` | `Hansen solubility parameters` | `delta_t**2 = delta_d**2 + delta_p**2 + delta_h**2` |
+| 44044 | `0xD5BB` | `68777d15` | `Row` | `UNIFAC` | `ln gamma_i = ln gamma_i^C + sum_k nu_k^(i) (ln Gamma_k - ln Gamma_k^(i)) with group interaction parameters a_mn` |
+| 44045 | `0xD5BC` | `313549fa` | `Row` | `Local composition concept` | `Wilson (1964): local mole fraction x_ji/x_ii = (x_j/x_i) exp(-(lambda_ji - lambda_ii)/(R T))` |
+| 44046 | `0xD5BD` | `8343b06d` | `Row` | `Margules azeotrope criterion` | `for the two-suffix Margules model an azeotrope exists iff \|A\| > \|ln(P_1^sat/P_2^sat)\|; A > 0 gives a maximum-pressure (minimum-boiling) azeotrope, A < 0 a minimum-pressure one` |
+| 44047 | `0xD5BE` | `6d7b3a6b` | `Row` | `Liquid-liquid stability` | `single phase stable only if d**2(Delta G_mix/(R T))/dx**2 > 0; spinodal where the second derivative vanishes; two-suffix Margules critical A_c = 2 at x = 1/2` |
+| 44048 | `0xD5BF` | `ea9685f5` | `Row` | `Binodal condition` | `equal chemical potentials in both liquid phases: x_1' gamma_1' = x_1'' gamma_1'' and x_2' gamma_2' = x_2'' gamma_2''` |
+| 44049 | `0xD5C0` | `357055c1` | `Row` | `Consolute temperature (regular solution)` | `symmetric mixture with G^E = Omega x_1 x_2 has T_c = Omega/(2 R)` |
+| 44050 | `0xD5C1` | `5e2985b3` | `Row` | `Tangent plane criterion` | `a phase of composition z is stable iff the tangent plane distance D(x) = sum x_i (mu_i(x) - mu_i(z)) >= 0 for all x (Michelsen)` |
+| 44051 | `0xD5C2` | `3863952a` | `Row` | `Vapor-liquid equilibrium K value (Raoult)` | `K_i = P_i^sat/P; modified K_i = gamma_i P_i^sat/P` |
+| 44052 | `0xD5C3` | `077d2643` | `Row` | `Dew point of water vapour in air` | `y_w P = P_sat(T_dew); relative humidity RH = p_w/P_sat(T)` |
+| 44053 | `0xD5C4` | `5d1a7e61` | `Row` | `Bubble pressure for ideal binary` | `P = x_1 P_1^sat + x_2 P_2^sat, y_1 = x_1 P_1^sat/P` |
+| 44054 | `0xD5C5` | `23a632e2` | `Row` | `Osmotic pressure` | `pi V = n R T (van't Hoff, dilute); pi = -(R T/v_1) ln(gamma_1 x_1) generally` |
+| | | | | **Reaction equilibrium** | |
+| 44055 | `0xD5C6` | `d0534cf3` | `Row` | `Equilibrium constant` | `Delta G**0 = -R T ln K; K = prod a_i**nu_i at equilibrium` |
+| 44056 | `0xD5C7` | `c0df246a` | `Row` | `Le Chatelier and pressure effect` | `K_y = K P**(-Delta nu) for ideal gases: raising P favours the side with fewer moles` |
+| 44057 | `0xD5C8` | `bb2dd6f5` | `Row` | `Ideal gas K relations` | `K_P = K_c (R T)**(Delta nu) = K_y P**(Delta nu)` |
+| 44058 | `0xD5C9` | `c6b2865d` | `Row` | `Ammonia synthesis` | `N2 + 3 H2 <-> 2 NH3, Delta H = -92.4 kJ/mol; K_P decreases with T; equilibrium conversion increases with P` |
+| 44059 | `0xD5CA` | `ee0cfe44` | `Row` | `Water-gas shift` | `CO + H2O <-> CO2 + H2, Delta H = -41 kJ/mol, K about 1 near 1100 K (K_P independent of pressure, Delta nu = 0)` |
+| 44060 | `0xD5CB` | `4f9ac797` | `Row` | `Extent of reaction` | `n_i = n_i0 + nu_i xi; for a single gas reaction y_i = (n_i0 + nu_i xi)/(n_0 + Delta nu xi)` |
+| 44061 | `0xD5CC` | `e3ebb945` | `Row` | `Equilibrium conversion, A <-> B first order` | `X_e = K/(1 + K)` |
+| 44062 | `0xD5CD` | `d3fcc7f0` | `Row` | `Temperature dependence of K with heat capacity` | `d ln K/dT = Delta H(T)/(R T**2), Delta H(T) = Delta H_298 + integral(298..T) Delta C_p dT` |
+| 44063 | `0xD5CE` | `89cc6308` | `Row` | `Gibbs energy minimization` | `minimize G = sum n_i mu_i subject to element balances; Lagrange conditions mu_i = sum_k lambda_k a_ki (RAND, NASA CEA)` |
+| 44064 | `0xD5CF` | `e3dd3f8b` | `Row` | `Chemical potential of a species` | `mu_i = mu_i**0 + R T ln a_i; ideal gas mu_i = mu_i**0 + R T ln(y_i P/P**0)` |
+| 44065 | `0xD5D0` | `491ef934` | `Row` | `Activity of a pure solid or liquid` | `a = 1 at standard state; for a solute at infinite dilution a = gamma c/c**0 with gamma -> 1` |
+| 44066 | `0xD5D1` | `f7718dd0` | `Row` | `Solubility product` | `K_sp = prod a_i**(nu_i) for MX(s) <-> M + X; common-ion effect lowers solubility; AgCl K_sp = 1.8e-10 at 25 C` |
+| 44067 | `0xD5D2` | `8d710376` | `Row` | `Pitzer ion interaction model` | `Debye-Huckel term -A_phi (sqrt(I)/(1 + b sqrt(I)) + (2/b) ln(1 + b sqrt(I))) plus second and third virial terms in molality, with b = 1.2 (kg/mol)**(1/2) universal for all electrolytes` |
+| 44068 | `0xD5D3` | `6546f6cd` | `Row` | `Water ion product` | `K_w = [H+][OH-] = 1.0e-14 at 25 C; pK_w = 14.00; pK_w = 13.0 at 60 C` |
+| 44069 | `0xD5D4` | `546dea22` | `Row` | `Mixing and excess properties` | `M^E = M - M^id; H^E = -T**2 (d(G^E/T)/dT)_P,x; S^E = -(dG^E/dT)_P,x; V^E = (dG^E/dP)_T,x` |
+| 44070 | `0xD5D5` | `8e7dc1f3` | `Row` | `Enthalpy of mixing from activity model` | `h^E = -R T**2 sum x_i d ln gamma_i/dT` |
+
+
+### Part P395 — Electrochemistry, ionic transport and electrochemical engineering  (leaves 44071..44134)
+
+
+#### P395.C01 Rules  (leaves 44071..44134, 64 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Equilibrium electrochemistry** | |
+| 44071 | `0xD5D6` | `0e87fb5a` | `Row` | `Nernst slope` | `2.303 R T/F = 59.16 mV per decade at 25 C (0.1984 T mV/K scaling)` |
+| 44072 | `0xD5D7` | `effca043` | `Row` | `Temperature coefficient of cell potential` | `(dE/dT)_P = Delta S/(n F); Delta H = -n F (E - T dE/dT)` |
+| 44073 | `0xD5D8` | `8086c703` | `Row` | `Standard hydrogen electrode` | `E**0 = 0 V by definition; Cu2+/Cu +0.337 V, Zn2+/Zn -0.763 V, Ag+/Ag +0.799 V (vs SHE)` |
+| 44074 | `0xD5D9` | `fab6ce60` | `Row` | `Equilibrium constant from potentials` | `log10 K = n E**0_cell/0.05916 at 25 C` |
+| 44075 | `0xD5DA` | `97001b0e` | `Row` | `Concentration cell` | `E = (R T/(n F)) ln(c_2/c_1) (activity ratio)` |
+| 44076 | `0xD5DB` | `ff3c5fe5` | `Row` | `Liquid junction potential` | `for a single 1:1 electrolyte at two activities, \|E_j\| = \|t_+ - t_-\| (R T/F) ln(a_2/a_1); vanishes when t_+ = t_- (KCl salt bridge)` |
+| 44077 | `0xD5DC` | `ee37186b` | `Row` | `Pourbaix relation` | `for M + n H2O: potential-pH boundaries E = E**0 - (0.0592 m/n) pH where m protons and n electrons are exchanged` |
+| 44078 | `0xD5DD` | `d9bdceaa` | `Row` | `Glass electrode` | `E = const + (2.303 R T/F) pH; ideal slope 59.16 mV/pH at 25 C` |
+| 44079 | `0xD5DE` | `11de67b6` | `Row` | `Gibbs-Duhem for electrolytes` | `mean ionic activity coefficient gamma_+- = (gamma_+**nu_+ gamma_-**nu_-)**(1/nu), a_+- = gamma_+- m_+-/m**0` |
+| 44080 | `0xD5DF` | `146ba501` | `Row` | `Mean ionic molality` | `m_+- = (m_+**nu_+ m_-**nu_-)**(1/nu)` |
+| 44081 | `0xD5E0` | `057c83d6` | `Row` | `Charge conservation in a cell` | `sum of anodic currents equals sum of cathodic currents; Faraday law m = Q M/(n F)` |
+| 44082 | `0xD5E1` | `eaef6358` | `Row` | `Faraday's law of electrolysis` | `mass deposited m = (I t/F)(M/z); 1 F = 96485.33 C/mol; current efficiency eta = actual/theoretical mass` |
+| | | | | **Electrode kinetics** | |
+| 44083 | `0xD5E2` | `f499f778` | `Row` | `Butler-Volmer small overpotential` | `i = i_0 F eta/(R T) (linear, charge transfer resistance R_ct = R T/(n F i_0)); valid for \|eta\| < about 10 mV` |
+| 44084 | `0xD5E3` | `713ed478` | `Row` | `Tafel limit` | `for \|eta\| > about 120 mV/n: eta = a + b log10 \|i\|; anodic b = 2.303 R T/(alpha_a F); cathodic b = -2.303 R T/(alpha_c F); 118 mV/decade at 25 C for alpha = 0.5` |
+| 44085 | `0xD5E4` | `7508adfb` | `Row` | `Exchange current density` | `i_0 = n F k**0 c_O**(1 - alpha) c_R**alpha; HER on Pt about 1e-3 A/cm**2, on Hg about 1e-12 A/cm**2` |
+| 44086 | `0xD5E5` | `aa60bb8a` | `Row` | `Butler-Volmer with mass transport` | `i/i_0 = (c_R(0)/c_R*) exp(alpha_a f eta) - (c_O(0)/c_O*) exp(-alpha_c f eta), f = F/(R T)` |
+| 44087 | `0xD5E6` | `8c6a9181` | `Row` | `Limiting current` | `i_L = n F D c_b/delta (Nernst diffusion layer thickness delta); Sh-based i_L = n F k_c c_b` |
+| 44088 | `0xD5E7` | `02e2e802` | `Row` | `Concentration overpotential` | `eta_c = (R T/(n F)) ln(1 - i/i_L) (cathodic, reduction species consumed)` |
+| 44089 | `0xD5E8` | `8a45864a` | `Row` | `Koutecky-Levich equation` | `1/i = 1/i_k + 1/i_L = 1/i_k + 1/(0.62 n F A D**(2/3) nu**(-1/6) omega**(1/2) c); slope of 1/i vs omega**(-1/2) gives n` |
+| 44090 | `0xD5E9` | `59f797ca` | `Row` | `Levich equation` | `i_L = 0.620 n F A D**(2/3) omega**(1/2) nu**(-1/6) c with omega in rad/s` |
+| 44091 | `0xD5EA` | `09d4e1d4` | `Row` | `Cottrell equation` | `i(t) = n F A c sqrt(D/(pi t)) for a planar electrode after a potential step to the diffusion limit` |
+| 44092 | `0xD5EB` | `5a825f71` | `Row` | `Sand equation` | `for chronopotentiometry at constant current i: i tau**(1/2) = n F c sqrt(pi D)/2 (transition time tau)` |
+| 44093 | `0xD5EC` | `b8d85d3c` | `Row` | `Randles-Sevcik equation` | `reversible CV peak current i_p = 0.4463 n F A c sqrt(n F v D/(R T)) = 2.69e5 n**(3/2) A D**(1/2) c v**(1/2) at 25 C (A cm**2, D cm**2/s, c mol/cm**3, v V/s)` |
+| 44094 | `0xD5ED` | `b3e7a5e0` | `Row` | `Reversible CV peak separation` | `Delta E_p = 2.218 R T/(n F) = 57/n mV at 25 C; E_p/2 distance \|E_p - E_p/2\| = 2.20 R T/(n F) = 56.5/n mV` |
+| 44095 | `0xD5EE` | `e0633897` | `Row` | `Irreversible peak current` | `i_p = 0.4958 n F A c sqrt(alpha n_a F v D/(R T)) (0.496 factor)` |
+| 44096 | `0xD5EF` | `45af77c0` | `Row` | `Nicholson-Shain` | `quasi-reversible peak separation increases with scan rate through Psi = k**0/sqrt(pi D f v)` |
+| 44097 | `0xD5F0` | `7d857704` | `Row` | `Ohmic drop` | `eta_ohm = i R_ohm = i L/kappa; electrolyte conductivity kappa` |
+| 44098 | `0xD5F1` | `abf9af01` | `Row` | `Cell voltage under load` | `V_cell = E_eq - eta_a - \|eta_c\| - i R_ohm - eta_conc` |
+| 44099 | `0xD5F2` | `0d57f56f` | `Row` | `Overall cell efficiency` | `voltage efficiency = V_eq/V_cell (electrolyzer), V_cell/V_eq (fuel cell); thermoneutral voltage of water electrolysis 1.481 V, reversible 1.229 V at 25 C` |
+| 44100 | `0xD5F3` | `62cfedbc` | `Row` | `Fuel cell reversible voltage` | `H2 + 1/2 O2 -> H2O(l): E = 1.229 V at 25 C, 1.18 V for vapour product; E = E**0 + (R T/(2 F)) ln(p_H2 p_O2**(1/2)/a_H2O)` |
+| 44101 | `0xD5F4` | `2a40cfc4` | `Row` | `Fuel cell polarization curve` | `V = E_rev - (R T/(alpha F)) ln(i/i_0) (activation) - i R (ohmic) + (R T/(n F)) ln(1 - i/i_L) (concentration); three regions of the V-i curve` |
+| 44102 | `0xD5F5` | `cbd09038` | `Row` | `Hydrogen from water electrolysis` | `2 H2O -> 2 H2 + O2; 1 mol H2 per 2 F, i.e. 0.0376 g H2 (0.0187 mol) per ampere-hour at 100 percent current efficiency` |
+| 44103 | `0xD5F6` | `940ff658` | `Row` | `Chlor-alkali` | `2 NaCl + 2 H2O -> Cl2 + H2 + 2 NaOH; theoretical 2.19 V decomposition; energy about 2.1-2.5 MWh per tonne Cl2 membrane cells` |
+| 44104 | `0xD5F7` | `0a1f6fa6` | `Row` | `Faraday constant relations` | `F = N_A e = 96485.33212 C/mol; 1 A h = 3600 C = 0.0373 mol e-` |
+| 44105 | `0xD5F8` | `4ca27b92` | `Row` | `Battery capacity` | `charge capacity = n F m/M; theoretical specific capacity = 26801 n/M mAh/g (n electrons per formula unit of molar mass M in g/mol)` |
+| 44106 | `0xD5F9` | `0032cd5e` | `Row` | `Tafel slope and mechanism` | `HER Volmer step slow: 118 mV/dec; Heyrovsky slow: 39 mV/dec; Tafel slow: 29 mV/dec at 25 C` |
+| 44107 | `0xD5FA` | `f8835766` | `Row` | `Corrosion current (Stern-Geary)` | `i_corr = B/R_p with B = b_a b_c/(2.303 (b_a + b_c)); R_p = (d eta/d i) at E_corr` |
+| 44108 | `0xD5FB` | `7d83dddf` | `Row` | `Mixed potential theory` | `at E_corr the sum of anodic and cathodic partial currents is zero: i_a(E_corr) = \|i_c(E_corr)\| = i_corr` |
+| 44109 | `0xD5FC` | `36b3fbb3` | `Row` | `Faraday corrosion rate` | `corrosion rate (mm/year) = 3.27 i_corr (uA/cm**2) EW/rho with equivalent weight EW (g) and density rho (g/cm**3)` |
+| 44110 | `0xD5FD` | `27b29183` | `Row` | `Pilling-Bedworth ratio` | `PBR = V_oxide/V_metal; protective oxide for 1 < PBR < 2` |
+| | | | | **Ionic transport in electrolytes** | |
+| 44111 | `0xD5FE` | `89a87ca5` | `Row` | `Nernst-Planck equation` | `N_i = -D_i grad c_i - z_i u_i F c_i grad phi + c_i v, with mobility u_i = D_i/(R T)` |
+| 44112 | `0xD5FF` | `1184feee` | `Row` | `Electroneutrality` | `sum z_i c_i = 0 in bulk electrolyte on scales above the Debye length` |
+| 44113 | `0xD600` | `b49db4d5` | `Row` | `Debye-Huckel potential` | `psi(r) = (z e/(4 pi epsilon r)) exp(-r/lambda_D)` |
+| 44114 | `0xD601` | `b23aabef` | `Row` | `Double layer capacitance (Gouy-Chapman)` | `C_d = (epsilon/lambda_D) cosh(z e psi_0/(2 k_B T))` |
+| 44115 | `0xD602` | `93412d7a` | `Row` | `Stern layer` | `1/C = 1/C_H + 1/C_d; compact layer capacitance 10-20 uF/cm**2` |
+| 44116 | `0xD603` | `01ba18e0` | `Row` | `Ionic conductivity` | `kappa = F sum_i \|z_i\| u_i c_i = sum lambda_i c_i` |
+| 44117 | `0xD604` | `954e2c25` | `Row` | `Molar conductivity` | `Lambda_m = kappa/c; limiting Lambda_m**0 = nu_+ lambda_+**0 + nu_- lambda_-**0 (Kohlrausch law of independent migration)` |
+| 44118 | `0xD605` | `cb5d9f97` | `Row` | `Kohlrausch square-root law` | `Lambda_m = Lambda_m**0 - K sqrt(c) for strong electrolytes` |
+| 44119 | `0xD606` | `656c1621` | `Row` | `Debye-Huckel-Onsager` | `Lambda_m = Lambda_m**0 - (A + B Lambda_m**0) sqrt(c)` |
+| 44120 | `0xD607` | `0b85fc75` | `Row` | `Ostwald dilution law` | `K_a = alpha**2 c/(1 - alpha), alpha = Lambda_m/Lambda_m**0 for weak electrolytes` |
+| 44121 | `0xD608` | `bc2a7b60` | `Row` | `Transference number` | `t_i = \|z_i\| u_i c_i/sum \|z_j\| u_j c_j; t_+ + t_- = 1; H+ in HCl t_+ = 0.82, K+ in KCl about 0.49` |
+| 44122 | `0xD609` | `1b85ba58` | `Row` | `Limiting ionic conductivities at 25 C` | `lambda**0 (S cm**2/mol): H+ 349.8, OH- 198.6, Na+ 50.1, K+ 73.5, Cl- 76.3, SO4(2-) 160 (per mol of charge 80), Ca2+ 119` |
+| 44123 | `0xD60A` | `346fedc4` | `Row` | `Walden rule` | `Lambda_m**0 eta = constant for an ion across solvents` |
+| 44124 | `0xD60B` | `ceb87d02` | `Row` | `Stokes radius of an ion` | `r = \|z\| F e/(6 pi eta lambda**0) with lambda**0 in S m**2/mol, e elementary charge, eta viscosity` |
+| 44125 | `0xD60C` | `7369bde5` | `Row` | `Grotthuss mechanism` | `proton conduction in water via hydrogen bond hopping gives anomalously high H+ mobility 3.62e-7 m**2/(V s)` |
+| 44126 | `0xD60D` | `8bec2eac` | `Row` | `Ion mobility and diffusion` | `u_i = D_i z_i F/(R T) (electrochemical mobility); D_Na+ = 1.33e-9 m**2/s` |
+| 44127 | `0xD60E` | `7d6cac59` | `Row` | `Electrode area and current density` | `i = I/A; geometric vs electrochemically active surface area (roughness factor)` |
+| 44128 | `0xD60F` | `e595e823` | `Row` | `Electroosmotic velocity (Helmholtz-Smoluchowski)` | `u_eo = -epsilon zeta E/mu` |
+| 44129 | `0xD610` | `f35db091` | `Row` | `Electrophoretic mobility (Smoluchowski)` | `u_ep = epsilon zeta/mu for kappa a >> 1; Huckel u = 2 epsilon zeta/(3 mu) for kappa a << 1` |
+| 44130 | `0xD611` | `51e67c4a` | `Row` | `Electrodialysis current` | `I = z F Q_d (c_in - c_out) N/(xi) with N cell pairs and current efficiency xi` |
+| 44131 | `0xD612` | `0f253c8f` | `Row` | `Ion-selective electrode (Nikolsky-Eisenman)` | `E = const + (2.303 R T/(z_i F)) log10(a_i + sum K_ij a_j**(z_i/z_j))` |
+| 44132 | `0xD613` | `81bbb07a` | `Row` | `Impedance of Randles circuit` | `Z = R_s + 1/(1/R_ct + j omega C_dl) (without diffusion); Warburg element Z_W = sigma (1 - j)/sqrt(omega)` |
+| 44133 | `0xD614` | `8982a8bc` | `Row` | `Warburg coefficient` | `sigma = (R T/(n**2 F**2 A sqrt 2)) (1/(c_O sqrt(D_O)) + 1/(c_R sqrt(D_R)))` |
+| 44134 | `0xD615` | `d97d711e` | `Row` | `Time constant of double layer charging` | `tau = R_u C_dl for a potential step through uncompensated resistance R_u` |
+
+
+### Part P396 — Process dynamics and control: transfer functions, responses, Pid tuning rules, stability and control structures  (leaves 44135..44208)
+
+
+#### P396.C01 Plant models (K process gain, tau time constant, theta dead time, zeta damping ratio, omega_n natural frequency)  (leaves 44135..44208, 74 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Process models and responses** | |
+| 44135 | `0xD616` | `3f4f424c` | `Row` | `First-order lag` | `G(s) = K/(tau s + 1); step response y = K M (1 - e**(-t/tau)); 63.2 percent at t = tau, 95 percent at 3 tau, 98.2 percent at 4 tau` |
+| 44136 | `0xD617` | `d150889a` | `Row` | `Rise time of first order` | `10-90 percent rise time = 2.197 tau; settling time (2 percent) = 3.912 tau` |
+| 44137 | `0xD618` | `cd11c4f0` | `Row` | `Integrating process` | `G(s) = K/s (level in a tank with pump outflow); ramp response; no steady state` |
+| 44138 | `0xD619` | `07c02f56` | `Row` | `Dead time` | `G(s) = e**(-theta s); phase -omega theta radians, magnitude 1; Pade approximations (1 - theta s/2)/(1 + theta s/2) (1/1), (1 - theta s/2 + theta**2 s**2/12)/(1 + theta s/2 + theta**2 s**2/12) (2/2)` |
+| 44139 | `0xD61A` | `bc977ef3` | `Row` | `Padé (1,1) delay approximation error` | `adds a right half-plane zero at s = 2/theta, producing inverse response` |
+| 44140 | `0xD61B` | `3140d713` | `Row` | `FOPDT model` | `G(s) = K e**(-theta s)/(tau s + 1); controllability ratio theta/tau (theta/tau < 0.1 easy, > 1 difficult)` |
+| 44141 | `0xD61C` | `b784891f` | `Row` | `Second-order standard form` | `G(s) = K omega_n**2/(s**2 + 2 zeta omega_n s + omega_n**2); poles -zeta omega_n +- j omega_n sqrt(1 - zeta**2)` |
+| 44142 | `0xD61D` | `cb1f83d7` | `Row` | `Underdamped step response` | `y(t) = K (1 - e**(-zeta omega_n t) (cos(omega_d t) + (zeta/sqrt(1 - zeta**2)) sin(omega_d t))), omega_d = omega_n sqrt(1 - zeta**2)` |
+| 44143 | `0xD61E` | `94ff0e35` | `Row` | `Overshoot of second order` | `OS = exp(-pi zeta/sqrt(1 - zeta**2)); decay ratio DR = OS**2; zeta = 0.2: 52.7 percent, 0.5: 16.3 percent, 0.707: 4.3 percent` |
+| 44144 | `0xD61F` | `7e32017d` | `Row` | `Peak time and period` | `t_p = pi/omega_d; period of oscillation T = 2 pi/omega_d; settling time (2 percent) about 4/(zeta omega_n)` |
+| 44145 | `0xD620` | `8e556ce0` | `Row` | `Critically damped second order` | `zeta = 1: y = K (1 - (1 + t/tau) e**(-t/tau)), tau = 1/omega_n` |
+| 44146 | `0xD621` | `27702a60` | `Row` | `Overdamped second order` | `zeta > 1: two real poles; G = K/((tau_1 s + 1)(tau_2 s + 1)) with tau_1 tau_2 = 1/omega_n**2, tau_1 + tau_2 = 2 zeta/omega_n` |
+| 44147 | `0xD622` | `5ca15ad0` | `Row` | `Two tanks in series` | `G = K/((tau_1 s + 1)(tau_2 s + 1)); step response S-shaped with inflection; response time about tau_1 + tau_2` |
+| 44148 | `0xD623` | `09a157b1` | `Row` | `N equal first-order lags in series` | `G = K/(tau s + 1)**N; approximates dead time theta = (N - 1) tau (approximately)` |
+| 44149 | `0xD624` | `c87e8757` | `Row` | `Inverse response (RHP zero)` | `G(s) = K (1 - beta s)/((tau_1 s + 1)(tau_2 s + 1)): initial response opposite to final sign; one RHP zero gives one undershoot` |
+| 44150 | `0xD625` | `bbf84956` | `Row` | `Lead-lag element` | `G = K (tau_a s + 1)/(tau_b s + 1); lead if tau_a > tau_b` |
+| 44151 | `0xD626` | `2486c824` | `Row` | `Stirred tank thermal model` | `tau = V rho c_p/(F rho c_p + U A) for jacketed tank, K = F rho c_p/(F rho c_p + U A) steady-state gain to inlet temperature` |
+| 44152 | `0xD627` | `e86b75a8` | `Row` | `CSTR linearization` | `linearize about steady state: x' = A x + B u with A = df/dx; stability if eigenvalues of A in the left half-plane` |
+| 44153 | `0xD628` | `7cf82709` | `Row` | `Liquid level tank` | `A dh/dt = q_in - q_out; with linear valve q_out = h/R: tau = A R, K = R` |
+| 44154 | `0xD629` | `cfda4e33` | `Row` | `Relative gain array (Bristol)` | `lambda_ij = (dy_i/du_j)_(u_k fixed)/(dy_i/du_j)_(y_k fixed); for 2x2 lambda_11 = 1/(1 - K_12 K_21/(K_11 K_22)); pair on positive lambda near 1` |
+| 44155 | `0xD62A` | `9211d92c` | `Row` | `RGA properties` | `rows and columns sum to 1; lambda = 1 no interaction; lambda < 0 pairing unstable under loop failure` |
+| 44156 | `0xD62B` | `8fd97b44` | `Row` | `Decoupler` | `D(s) = -G_12/G_11 etc. cancels interaction in a 2x2 system (ideal decoupler)` |
+| | | | | **Controllers** | |
+| 44157 | `0xD62C` | `c63d5afc` | `Row` | `Ideal PID (ISA standard)` | `u = K_c (e + (1/tau_I) integral e dt + tau_D de/dt); G_c(s) = K_c (1 + 1/(tau_I s) + tau_D s)` |
+| 44158 | `0xD62D` | `5c9af2fb` | `Row` | `Parallel PID` | `G_c = K_p + K_i/s + K_d s with K_i = K_c/tau_I, K_d = K_c tau_D` |
+| 44159 | `0xD62E` | `4e51e4fe` | `Row` | `Series (interacting) PID` | `G_c = K_c' (1 + 1/(tau_I' s))(1 + tau_D' s); conversion to ideal K_c = K_c'(1 + tau_D'/tau_I'), tau_I = tau_I' + tau_D', tau_D = tau_I' tau_D'/(tau_I' + tau_D')` |
+| 44160 | `0xD62F` | `0666cf12` | `Row` | `Derivative filter` | `derivative term tau_D s/(alpha tau_D s + 1), alpha = 0.05-0.2 (N = 1/alpha = 5-20); limits high-frequency gain to K_c (1 + 1/alpha)` |
+| 44161 | `0xD630` | `75aaffd1` | `Row` | `Proportional band` | `PB = 100/K_c percent (dimensionless gain)` |
+| 44162 | `0xD631` | `5ac09170` | `Row` | `Offset with P-only control` | `for step set point change on a process with gain K: offset = 1/(1 + K K_c) (unit step)` |
+| 44163 | `0xD632` | `a2f647d7` | `Row` | `Integral action` | `eliminates offset for step disturbances/set point changes (type 1 loop); reset rate 1/tau_I repeats per minute` |
+| 44164 | `0xD633` | `aeaa5b21` | `Row` | `Integral windup and anti-windup` | `back-calculation: du_I/dt = (K_c/tau_I) e + (u_sat - u)/T_t with tracking time constant T_t = sqrt(tau_I tau_D)` |
+| 44165 | `0xD634` | `de3ffcab` | `Row` | `Velocity (incremental) form` | `du = K_c (e_k - e_(k-1)) + (K_c Delta t/tau_I) e_k + (K_c tau_D/Delta t)(e_k - 2 e_(k-1) + e_(k-2))` |
+| 44166 | `0xD635` | `850caa2a` | `Row` | `Positional digital PID` | `u_k = K_c (e_k + (Delta t/tau_I) sum e_j + (tau_D/Delta t)(e_k - e_(k-1)))` |
+| 44167 | `0xD636` | `cffcf908` | `Row` | `Closed loop transfer function` | `y/y_sp = G_c G_p/(1 + G_c G_p); y/d = G_d/(1 + G_c G_p); sensitivity S = 1/(1 + L), complementary T = L/(1 + L), S + T = 1` |
+| | | | | **Tuning rules for FOPDT (K, tau, theta)** | |
+| 44168 | `0xD637` | `43eb09cf` | `Row` | `Ziegler-Nichols closed loop (ultimate gain K_u, period P_u)` | `P: K_c = 0.5 K_u; PI: K_c = 0.45 K_u, tau_I = P_u/1.2; PID: K_c = 0.6 K_u, tau_I = P_u/2, tau_D = P_u/8 (quarter decay ratio)` |
+| 44169 | `0xD638` | `4bed9df6` | `Row` | `Ultimate gain from frequency response` | `K_u = 1/\|G(j omega_u)\| at the phase crossover frequency omega_u where phase = -180 degrees; P_u = 2 pi/omega_u` |
+| 44170 | `0xD639` | `f42d2bed` | `Row` | `FOPDT ultimate point (dead-time dominated estimate)` | `omega_u about pi/(2 theta) and K_u about (pi/2) tau/(K theta) for tau >> theta (check: tau = 10, theta = 1 gives omega_u = 1.63, K_u = 16.4 against 1.57 and 15.7)` |
+| 44171 | `0xD63A` | `3a190cf1` | `Row` | `Tyreus-Luyben` | `PI: K_c = K_u/3.2, tau_I = 2.2 P_u; PID: K_c = K_u/2.2, tau_I = 2.2 P_u, tau_D = P_u/6.3; less oscillatory than Z-N` |
+| 44172 | `0xD63B` | `185043fa` | `Row` | `Cohen-Coon` | `PI: K_c = (1/K)(tau/theta)(0.9 + theta/(12 tau)), tau_I = theta (30 + 3 theta/tau)/(9 + 20 theta/tau); PID: K_c = (1/K)(tau/theta)(4/3 + theta/(4 tau)), tau_I = theta (32 + 6 theta/tau)/(13 + 8 theta/tau), tau_D = 4 theta/(11 + 2 theta/tau)` |
+| 44173 | `0xD63C` | `f05a849e` | `Row` | `Cohen-Coon P` | `K_c = (1/K)(tau/theta)(1 + theta/(3 tau))` |
+| 44174 | `0xD63D` | `6da59674` | `Row` | `Chien-Hrones-Reswick (set point, 20 percent overshoot)` | `PI: K_c = 0.6 tau/(K theta), tau_I = tau; PID: K_c = 0.95 tau/(K theta), tau_I = 1.357 tau, tau_D = 0.473 theta` |
+| 44175 | `0xD63E` | `12a0bb1b` | `Row` | `IMC-PID (Rivera-Morari)` | `for FOPDT with Pade: PID: K_c = (tau + theta/2)/(K (lambda + theta/2)), tau_I = tau + theta/2, tau_D = tau theta/(2 tau + theta); lambda the closed-loop time constant, lambda > 0.2 tau and lambda > 1.7 theta recommended` |
+| 44176 | `0xD63F` | `1c21fa48` | `Row` | `IMC-PI for FOPDT` | `K_c = tau/(K (lambda + theta)), tau_I = tau` |
+| 44177 | `0xD640` | `93fa9cb4` | `Row` | `Lambda tuning (Dahlin)` | `PI: K_c = tau/(K (lambda + theta)), tau_I = tau: closed loop first-order response with time constant lambda plus the delay` |
+| 44178 | `0xD641` | `b44c8a12` | `Row` | `Skogestad SIMC` | `PI: K_c = (1/K)(tau/(tau_c + theta)), tau_I = min(tau, 4 (tau_c + theta)); tau_c >= theta default tau_c = theta, giving K_c = tau/(2 K theta)` |
+| 44179 | `0xD642` | `30dd8e69` | `Row` | `SIMC for integrating process` | `K' = K/tau: PI K_c = 1/(K' (tau_c + theta)), tau_I = 4 (tau_c + theta)` |
+| 44180 | `0xD643` | `614cdc0f` | `Row` | `Relay auto-tuning (Astrom-Hagglund)` | `relay of amplitude d produces limit cycle of amplitude a and period P_u; K_u = 4 d/(pi a)` |
+| 44181 | `0xD644` | `49e9c839` | `Row` | `Dahlin controller` | `digital controller yielding closed loop e**(-theta s)/(lambda s + 1)` |
+| 44182 | `0xD645` | `664c0bae` | `Row` | `Direct synthesis` | `G_c = (1/G_p)(G_cl/(1 - G_cl)); for G_cl = e**(-theta s)/(tau_c s + 1) with FOPDT yields PI with K_c = tau/(K (tau_c + theta)) after delay approximation` |
+| 44183 | `0xD646` | `c3b87b95` | `Row` | `ITAE and IAE criteria` | `IAE = integral \|e\| dt, ISE = integral e**2 dt, ITAE = integral t \|e\| dt; ITAE penalizes late errors` |
+| 44184 | `0xD647` | `1f82e8ba` | `Row` | `Quarter decay ratio` | `the second peak is a quarter of the first: DR = 1/4 corresponds to zeta = 0.215 for second order systems` |
+| | | | | **Stability and frequency response** | |
+| 44185 | `0xD648` | `866d9ca8` | `Row` | `Proportional loop on three equal lags` | `G_p = K/(tau s + 1)**3 with P control is stable iff K_c K < 8; ultimate period P_u = 2 pi tau/sqrt(3) (omega_u = sqrt(3)/tau)` |
+| 44186 | `0xD649` | `41ce78c5` | `Row` | `Bode plot of first order` | `magnitude K/sqrt(1 + (omega tau)**2); phase -arctan(omega tau); corner frequency 1/tau, -20 dB per decade beyond` |
+| 44187 | `0xD64A` | `f4703441` | `Row` | `Bode plot of second order` | `magnitude K/sqrt((1 - (omega/omega_n)**2)**2 + (2 zeta omega/omega_n)**2); resonant peak 1/(2 zeta sqrt(1 - zeta**2)) at omega_n sqrt(1 - 2 zeta**2) for zeta < 0.707` |
+| 44188 | `0xD64B` | `e1749c5c` | `Row` | `Dead-time frequency response` | `magnitude 1, phase -omega theta; produces gain-margin limit K_u = (pi/2) tau/(K theta) for FOPDT dominated by dead time` |
+| 44189 | `0xD64C` | `e5b71f83` | `Row` | `Bode stability criterion` | `open-loop minimum phase system: closed-loop stable iff amplitude ratio < 1 at the critical frequency` |
+| 44190 | `0xD64D` | `d4ca85b7` | `Row` | `Nyquist limit of dead time` | `integrator with delay K e**(-theta s)/s stable iff K theta < pi/2` |
+| 44191 | `0xD64E` | `72985408` | `Row` | `Maximum sensitivity` | `M_s = max \|S(j omega)\|; typical design 1.2-2; guarantees GM >= M_s/(M_s - 1), PM >= 2 arcsin(1/(2 M_s))` |
+| 44192 | `0xD64F` | `007df3e4` | `Row` | `Bode sensitivity integral` | `integral(0..inf) ln \|S(j omega)\| d omega = pi sum Re(p_i) over open-loop unstable poles (zero for stable loops: waterbed effect)` |
+| 44193 | `0xD650` | `8491642e` | `Row` | `RHP zero limit` | `achievable bandwidth omega_c < z/2 for a RHP zero at z (Skogestad rule); delay: omega_c < 1/theta` |
+| | | | | **Control structures** | |
+| 44194 | `0xD651` | `2f6a947f` | `Row` | `Feedforward control` | `G_ff = -G_d/G_p (steady state ratio -K_d/K_p) with lead-lag and delay compensation e**(-(theta_d - theta_p) s) (tau_p s + 1)/(tau_d s + 1)` |
+| 44195 | `0xD652` | `45f868ae` | `Row` | `Cascade control` | `inner loop must be at least 3-5 times faster than outer; secondary measurement rejects disturbances entering the inner loop` |
+| 44196 | `0xD653` | `d9f73559` | `Row` | `Ratio control` | `manipulated flow = R x wild flow; control of flow ratio for blending and combustion air/fuel` |
+| 44197 | `0xD654` | `7694391b` | `Row` | `Override (selective) control` | `min or max selector chooses the more constrained controller output` |
+| 44198 | `0xD655` | `afbdd6d8` | `Row` | `Split-range control` | `one controller output splits among valves operating over complementary ranges` |
+| 44199 | `0xD656` | `a392f747` | `Row` | `Inferential control` | `estimate unmeasured composition from secondary measurements (temperature) via model` |
+| 44200 | `0xD657` | `32bb22f8` | `Row` | `Model predictive control` | `at each step minimize sum (y - y_sp)**2 over prediction horizon P plus move suppression over control horizon M subject to constraints, apply first move (receding horizon)` |
+| 44201 | `0xD658` | `c1ad1809` | `Row` | `Dynamic Matrix Control prediction` | `y_hat = y_free + A Delta u with dynamic matrix A of step response coefficients a_i; solution Delta u = (A^T Q A + R)**(-1) A^T Q (y_sp - y_free)` |
+| 44202 | `0xD659` | `51f6cf8b` | `Row` | `Kalman filter` | `prediction x^- = A x + B u, P^- = A P A^T + Q; update K = P^- C^T (C P^- C^T + R)**(-1), x = x^- + K (y - C x^-), P = (I - K C) P^-` |
+| 44203 | `0xD65A` | `b608c389` | `Row` | `Valve characteristics` | `linear Cv proportional to lift; equal percentage Cv = Cv_max R**(l - 1) with rangeability R = 50; quick opening; installed characteristic depends on pressure drop ratio` |
+| 44204 | `0xD65B` | `abc14b80` | `Row` | `Valve sizing (liquid)` | `Q = C_v sqrt(Delta P/SG) (Q in gpm, Delta P in psi); Q = K_v sqrt(Delta P/rho) in SI-bar forms` |
+| 44205 | `0xD65C` | `6381f9d7` | `Row` | `Control valve gain` | `K_v = dq/dm; equal percentage valve gain proportional to flow ln(R) q/m_max` |
+| 44206 | `0xD65D` | `38bc9f17` | `Row` | `Z-transform of sampled first order` | `G(z) = K (1 - a) z**(-1)/(1 - a z**(-1)), a = e**(-Delta t/tau) (zero-order hold)` |
+| 44207 | `0xD65E` | `8cde4862` | `Row` | `Digital stability` | `all poles of the closed-loop characteristic polynomial in z inside the unit circle` |
+| 44208 | `0xD65F` | `f96c1b68` | `Row` | `Jury test (second order)` | `z**2 + a_1 z + a_0 stable iff \|a_0\| < 1, 1 + a_1 + a_0 > 0, 1 - a_1 + a_0 > 0` |
+
+
+### Part P397 — Bioreactors, polymerization, catalysis, combustion and process-calculation relations  (leaves 44209..44268)
+
+
+#### P397.C01 Rules  (leaves 44209..44268, 60 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Microbial growth and bioreactors** | |
+| 44209 | `0xD660` | `6a930c77` | `Row` | `Exponential growth` | `X = X_0 e**(mu t); doubling time t_d = ln 2/mu` |
+| 44210 | `0xD661` | `493fcf7b` | `Row` | `Yield coefficient` | `Y_X/S = -dX/dS (g cell per g substrate); with maintenance mu/Y_X/S = mu/Y_true + m (Pirt)` |
+| 44211 | `0xD662` | `39a36406` | `Row` | `Chemostat steady state` | `dilution rate D = F/V equals mu: S = K_S D/(mu_max - D), X = Y (S_0 - S); washout when D > D_crit = mu_max S_0/(K_S + S_0)` |
+| 44212 | `0xD663` | `be9d05d3` | `Row` | `Chemostat maximum productivity` | `D X maximal at D_opt = mu_max (1 - sqrt(K_S/(K_S + S_0)))` |
+| 44213 | `0xD664` | `0e3c2a33` | `Row` | `Haldane (Andrews) substrate inhibition` | `mu = mu_max S/(K_S + S + S**2/K_I); maximum mu at S = sqrt(K_S K_I)` |
+| 44214 | `0xD665` | `6de46c51` | `Row` | `Contois growth` | `mu = mu_max S/(K_SX X + S)` |
+| 44215 | `0xD666` | `7f020d50` | `Row` | `Luedeking-Piret product formation` | `dP/dt = alpha dX/dt + beta X (growth and non-growth associated)` |
+| 44216 | `0xD667` | `079bfe30` | `Row` | `Fed-batch quasi-steady state` | `exponential feed F(t) = (mu X_0 V_0/(Y (S_0 - S))) e**(mu t) keeps mu constant` |
+| 44217 | `0xD668` | `a09c9f10` | `Row` | `Oxygen transfer rate` | `OTR = k_L a (C* - C_L); steady state OTR = OUR = q_O2 X` |
+| 44218 | `0xD669` | `8c6a0409` | `Row` | `k_L a correlation (Cooper-Fernstrom-Miller / van't Riet)` | `k_L a = 0.026 (P/V)**0.4 u_s**0.5 (coalescing) and 0.002 (P/V)**0.7 u_s**0.2 (non-coalescing) with k_L a in s**-1, P/V in W/m**3, u_s superficial gas velocity m/s` |
+| 44219 | `0xD66A` | `4d4614ad` | `Row` | `Temperature correction of k_L a` | `k_L a(T) = k_L a(20 C) theta**(T - 20), theta about 1.024` |
+| 44220 | `0xD66B` | `d6ffcb2d` | `Row` | `Death kinetics` | `first order N = N_0 e**(-k_d t); decimal reduction time D = 2.303/k_d; Arrhenius k_d; z value d(log D)/dT = -1/z` |
+| 44221 | `0xD66C` | `04b5baef` | `Row` | `Sterilization design (Del factor)` | `nabla = ln(N_0/N) = integral k_d dt = A integral exp(-E_d/(R T)) dt` |
+| 44222 | `0xD66D` | `68c70c36` | `Row` | `Rate of heating of batch sterilizer` | `time to reach T by lumped model t = (m c_p/(U A)) ln((T_s - T_0)/(T_s - T))` |
+| | | | | **Polymerization kinetics** | |
+| 44223 | `0xD66E` | `59470351` | `Row` | `Free-radical chain polymerization rate` | `R_p = k_p [M] (f k_d [I]/k_t)**(1/2); first order in monomer, half order in initiator` |
+| 44224 | `0xD66F` | `9d4dc65d` | `Row` | `Kinetic chain length` | `nu = R_p/R_i = k_p [M]/(2 (f k_d k_t [I])**(1/2)); number-average degree of polymerization X_n = nu (termination by disproportionation) or 2 nu (combination)` |
+| 44225 | `0xD670` | `9b88a8a9` | `Row` | `Mayo equation` | `1/X_n = 1/X_n0 + C_M + C_S [S]/[M] with chain transfer constants C = k_tr/k_p` |
+| 44226 | `0xD671` | `9ec3f70c` | `Row` | `Carothers equation` | `X_n = 1/(1 - p) for step growth at conversion p; p = 0.99 gives X_n = 100` |
+| 44227 | `0xD672` | `25739d60` | `Row` | `Carothers with stoichiometric imbalance` | `X_n = (1 + r)/(1 + r - 2 r p), r = N_A/N_B <= 1` |
+| 44228 | `0xD673` | `c6ba4e3b` | `Row` | `Flory most probable distribution (step growth)` | `number fraction n_x = (1 - p) p**(x - 1); weight fraction w_x = x (1 - p)**2 p**(x - 1); PDI = M_w/M_n = 1 + p -> 2` |
+| 44229 | `0xD674` | `67078788` | `Row` | `Poisson distribution (living polymerization)` | `M_w/M_n = 1 + 1/X_n for anionic living polymerization with fast initiation and no termination, tending to 1` |
+| 44230 | `0xD675` | `67cde7ca` | `Row` | `Mark-Houwink` | `[eta] = K M**a; a = 0.5 theta solvent, 0.7-0.8 good solvent, 1-2 rod-like` |
+| 44231 | `0xD676` | `459601a0` | `Row` | `Gel point (Flory-Stockmayer, Carothers)` | `stoichiometric A_f + B_2 system: p_c = 1/sqrt(r (f - 1)) with r = 1 for equal groups; Carothers estimate p_c = 2/f_avg` |
+| 44232 | `0xD677` | `3226cbc9` | `Row` | `Glass transition (Flory-Fox)` | `T_g = T_g,inf - K/M_n; Fox equation 1/T_g = w_1/T_g1 + w_2/T_g2 for blends` |
+| 44233 | `0xD678` | `109540da` | `Row` | `Ceiling temperature` | `T_c = Delta H_p/(Delta S_p + R ln [M]): polymerization thermodynamically feasible only below T_c` |
+| 44234 | `0xD679` | `bb1b3ef1` | `Row` | `Copolymer composition (Mayo-Lewis)` | `F_1 = (r_1 f_1**2 + f_1 f_2)/(r_1 f_1**2 + 2 f_1 f_2 + r_2 f_2**2) with reactivity ratios r_1 = k_11/k_12, r_2 = k_22/k_21` |
+| 44235 | `0xD67A` | `466cc56b` | `Row` | `Azeotropic copolymerization` | `composition of polymer equals monomer feed at f_1 = (1 - r_2)/(2 - r_1 - r_2) when r_1, r_2 < 1` |
+| 44236 | `0xD67B` | `0df4c980` | `Row` | `Alfrey-Price Q-e scheme` | `r_1 = (Q_1/Q_2) exp(-e_1 (e_1 - e_2))` |
+| 44237 | `0xD67C` | `f7fcec1f` | `Row` | `Ideal and swollen chain size` | `R_g**2 = N b**2/6 for an ideal (theta) chain; R_g proportional to N**0.588 in a good solvent (Flory estimate 3/5)` |
+| | | | | **Catalysis and surface reactions** | |
+| 44238 | `0xD67D` | `52e3fba6` | `Row` | `Turnover frequency` | `TOF = rate/(number of active sites); turnover number TON = mol product/mol catalyst` |
+| 44239 | `0xD67E` | `6916f6f9` | `Row` | `Sabatier principle and volcano` | `maximum activity at intermediate adsorption strength; activity versus binding energy is a volcano` |
+| 44240 | `0xD67F` | `cba9579c` | `Row` | `Dissociative Langmuir adsorption` | `theta = (K p)**(1/2)/(1 + (K p)**(1/2)) for A2 -> 2A` |
+| 44241 | `0xD680` | `9f8d010a` | `Row` | `Competitive Langmuir adsorption` | `theta_A = K_A p_A/(1 + K_A p_A + K_B p_B)` |
+| 44242 | `0xD681` | `bcea1e50` | `Row` | `Temkin isotherm` | `theta = (R T/Delta) ln(K p) for linearly decreasing adsorption heat` |
+| 44243 | `0xD682` | `5004f055` | `Row` | `Heat of adsorption and Clausius-Clapeyron` | `isosteric heat q_st = -R (d ln p/d(1/T))_theta` |
+| 44244 | `0xD683` | `219deb64` | `Row` | `Surface area from BET` | `S = v_m N_A sigma/V_m with sigma = 0.162 nm**2 for N2 at 77 K` |
+| 44245 | `0xD684` | `3ab2ecfb` | `Row` | `Pore size (Kelvin-Barrett-Joyner-Halenda)` | `r_k = -2 gamma V_m/(R T ln(P/P_0)) = 0.953/ln(P_0/P) nm for N2 at 77 K` |
+| 44246 | `0xD685` | `af59f6d0` | `Row` | `Washburn equation (mercury porosimetry)` | `pore radius r = -2 gamma cos theta/P; with gamma = 0.485 N/m and theta = 140 degrees, r = 0.743 um/P with P in MPa (about 7.4 nm at 100 MPa)` |
+| 44247 | `0xD686` | `cb602601` | `Row` | `Catalyst deactivation` | `-da/dt = k_d a**n; first order exponential decay a = e**(-k_d t); sintering second order` |
+| | | | | **Combustion and process stoichiometry** | |
+| 44248 | `0xD687` | `dbb57dec` | `Row` | `Stoichiometric air for C_x H_y` | `moles O2 = x + y/4; air/fuel (mol) = 4.76 (x + y/4); methane CH4 + 2 O2: 9.52 mol air per mol fuel, mass ratio 17.2` |
+| 44249 | `0xD688` | `0acda766` | `Row` | `Adiabatic flame temperature` | `sum n_i h_i(T_ad) = sum n_i h_i(T_0) heat balance; methane-air stoichiometric about 2220 K` |
+| 44250 | `0xD689` | `ee9cb66a` | `Row` | `Heating value` | `HHV - LHV = n_H2O h_fg per mole fuel; CH4 LHV 50.0 MJ/kg, HHV 55.5 MJ/kg` |
+| 44251 | `0xD68A` | `da48c2cd` | `Row` | `Flammability limits of methane` | `LFL 5 vol percent, UFL 15 vol percent in air` |
+| 44252 | `0xD68B` | `e4ff1037` | `Row` | `Le Chatelier mixture rule` | `LFL_mix = 1/sum(y_i/LFL_i)` |
+| 44253 | `0xD68C` | `5f248ece` | `Row` | `Excess air` | `percent excess = 100 (air_actual - air_stoich)/air_stoich` |
+| 44254 | `0xD68D` | `a602d82a` | `Row` | `Orsat dry flue gas` | `CO2 + O2 + N2 (+ CO) = 100 percent on a dry basis; max CO2 for CH4 11.7 percent` |
+| 44255 | `0xD68E` | `69078205` | `Row` | `Material balance with recycle and purge` | `overall conversion X_overall = F_A,reacted/F_A,fresh; purge fraction sets inert level: inert fresh = purge inert` |
+| 44256 | `0xD68F` | `aa619d75` | `Row` | `Degrees of freedom analysis` | `DOF = unknowns - independent equations; zero for a fully specified balance` |
+| 44257 | `0xD690` | `0042b46f` | `Row` | `Species and element balance relations` | `for a reactor with extent xi: F_i = F_i0 + nu_i xi; atom balances are independent of reactions` |
+| 44258 | `0xD691` | `a909430e` | `Row` | `Flow measurement, orifice` | `Q = C_d A_o sqrt(2 Delta P/(rho (1 - beta**4))); C_d about 0.61; beta = d/D` |
+| 44259 | `0xD692` | `870b4f78` | `Row` | `Choked flow (ideal gas)` | `critical pressure ratio P*/P_0 = (2/(gamma + 1))**(gamma/(gamma - 1)) = 0.528 for gamma = 1.4; mass flux G* = P_0 sqrt(gamma M/(R T_0)) (2/(gamma + 1))**((gamma + 1)/(2 (gamma - 1)))` |
+| 44260 | `0xD693` | `ec32692c` | `Row` | `Isothermal gas flow in a pipe` | `P_1**2 - P_2**2 = (G**2 R T/M)(f L/D + 2 ln(P_1/P_2))` |
+| 44261 | `0xD694` | `292ff7e4` | `Row` | `Compressor work (isentropic)` | `W = (gamma/(gamma - 1)) (P_1 V_1) ((P_2/P_1)**((gamma - 1)/gamma) - 1)/eta; polytropic work with exponent n` |
+| 44262 | `0xD695` | `8162bdb6` | `Row` | `Multistage compression` | `minimum work with equal pressure ratio per stage r = (P_out/P_in)**(1/N)` |
+| 44263 | `0xD696` | `f14eb72a` | `Row` | `Heat exchanger fouling factors` | `typical R_f (m**2 K/W): cooling water 1e-4 to 3.5e-4, steam 5e-5, light oil 1.8e-4` |
+| 44264 | `0xD697` | `c2e8abcd` | `Row` | `Pipe wall thickness (Barlow)` | `t = P D/(2 S E) for thin wall internal pressure with allowable stress S and joint efficiency E` |
+| 44265 | `0xD698` | `803308fd` | `Row` | `Relief valve sizing (gas, critical)` | `W = C K_d A P_1 sqrt(M/(Z T)) with C(gamma) = 520 sqrt(gamma (2/(gamma + 1))**((gamma + 1)/(gamma - 1))) (API 520 US units)` |
+| 44266 | `0xD699` | `1d1fcfed` | `Row` | `Cost scaling (six-tenths rule)` | `C_2 = C_1 (S_2/S_1)**n with n about 0.6 (0.5-0.8); Lang factor total plant cost about 3-5 times purchased equipment` |
+| 44267 | `0xD69A` | `8a1b1e58` | `Row` | `Chemical Engineering Plant Cost Index` | `cost at time 2 = cost at time 1 times CEPCI_2/CEPCI_1` |
+| 44268 | `0xD69B` | `3aa7c6c0` | `Row` | `Net present value` | `NPV = sum CF_t/(1 + i)**t; payback and ROI as simple criteria` |
 
 
 # 17. REGENERATION

@@ -57,8 +57,8 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `P_GRAV` | Physics: gravitation, relativity and astrophysics | `0xC0`-`0xC4` | `0xC000`-`0xC4FF` | 1,280 | 998 | 0 | 282 | 78.0% |
 | `P_QM` | Physics: quantum mechanics | `0xC5`-`0xCC` | `0xC500`-`0xCCFF` | 2,048 | 1,795 | 0 | 253 | 87.6% |
 | `P_FLUID` | Physics: fluids, waves, acoustics, solids and materials | `0xCD`-`0xD3` | `0xCD00`-`0xD3FF` | 1,792 | 1,394 | 0 | 398 | 77.8% |
-| `CHEMENG` | Chemistry, biology, engineering, control and signals | `0xD4`-`0xD8` | `0xD400`-`0xD8FF` | 1,280 | 114 | 0 | 1,166 | 8.9% |
-| `NUM` | Numerical analysis and optimization methods | `0xD9`-`0xDE` | `0xD900`-`0xDEFF` | 1,536 | 991 | 0 | 545 | 64.5% |
+| `CHEMENG` | Chemistry, biology, engineering, control and signals | `0xD4`-`0xD8` | `0xD400`-`0xD8FF` | 1,280 | 668 | 0 | 612 | 52.2% |
+| `NUM` | Numerical analysis and optimization methods | `0xD9`-`0xDE` | `0xD900`-`0xDEFF` | 1,536 | 1,507 | 0 | 29 | 98.1% |
 | `FIN` | Finance and economics | `0xDF`-`0xE1` | `0xDF00`-`0xE1FF` | 768 | 342 | 0 | 426 | 44.5% |
 | `TRANS` | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE2`-`0xE4` | `0xE200`-`0xE4FF` | 768 | 413 | 0 | 355 | 53.8% |
 | `ANAL` | Analysis: functional, complex, measure, convex, fractional | `0xE5`-`0xE9` | `0xE500`-`0xE9FF` | 1,280 | 1,280 | 0 | 0 | 100.0% |
@@ -66,7 +66,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 332 | 0 | 436 | 43.2% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **43,199** patterns; **41,774** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
+Totals: **44,269** patterns; **42,844** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 
