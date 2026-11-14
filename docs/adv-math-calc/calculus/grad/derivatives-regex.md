@@ -4,6 +4,8 @@ Regex patterns for every entry of [derivatives.csv](derivatives.csv) (42,584 ent
 
 ## Files
 
+`derivatives-unified.csv` merges all four CSVs (catalog, domains, regex rows, regex-set shard positions) into one table, one row per entry (40 columns; built by `tools/derivatives_unify.py`). The four source files stay as they are.
+
 | File | Content |
 |---|---|
 | `derivatives-regex.csv` | one row per catalog entry: `pid_hex, ordinal, domain, kind, pattern_kind, confidence, head, arity, flat_regex, flat_chain, text_regex, name_regex, sample, selftests` |
