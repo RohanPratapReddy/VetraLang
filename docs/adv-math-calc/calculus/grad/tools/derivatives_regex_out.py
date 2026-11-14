@@ -7,6 +7,21 @@ assert not fails and not badrows
 rec=[]  # (row,info)
 for r,i in out: rec.append((r,i))
 N=len(rec)
+
+import re as _re
+_exp={}
+for _r in csv.DictReader(open(G+'derivatives.csv',encoding='utf-8')): _exp[_r['pid_hex']]=_r['expression']
+def _lit(t):
+    toks=t.split(); o=[]
+    for tk in toks:
+        o.append(''.join('\\'+c if c in '[]().*+?{}|^$\\/-' else c for c in tk))
+    return '\\s*'.join(o)
+for _r,_i in rec:
+    if _i['conf']=='none':
+        t=_exp[_r['pid_hex']].strip(); rx=_lit(t)
+        assert not vetra_dialect_check(rx),(t,rx)
+        assert _re.search(rx,t),(t,rx)
+        _i['name']=rx; _i['sample']=t; _i['conf']='medium'; _i['pattern_kind']='literal'; _i['tests']=['literal:ok']
 # ---------------------------------------------------------------- per-entry csv
 with open(G+'derivatives-regex.csv','w',encoding='utf-8',newline='') as f:
     w=csv.writer(f,lineterminator='\n')

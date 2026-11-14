@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 37459 entries** of [`derivatives.md`](./derivatives.md) (36326 table rows + 1133 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 39667 entries** of [`derivatives.md`](./derivatives.md) (38534 table rows + 1133 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(37459 entries, source of truth)"]
+    CAT["derivatives.md<br/>(39667 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 267 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 594 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 1810 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 37459 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 303 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 656 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 1967 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 39667 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **2672**.
+Total branch records (levels 1-3 plus root): **2927**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1133 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 36326 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 38534 |
 
 ---
 
@@ -250,7 +250,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 311214 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 331116 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -262,17 +262,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **37459** |
-| Branch records `B` | root + parts + chapters + groups | **2672** |
-| Hot leaf array | `8 * N` bytes | **299672 B** |
-| Branch records | `16 * B` bytes | **42752 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **268462 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **610886 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 3609286 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1273286 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 36790 distinct, 1268 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **39667** |
+| Branch records `B` | root + parts + chapters + groups | **2927** |
+| Hot leaf array | `8 * N` bytes | **317336 B** |
+| Branch records | `16 * B` bytes | **46832 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **284284 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **648452 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 3900354 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1382192 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 38924 distinct, 1405 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `610886` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`311214` bytes) fit within L2. Cold text never occupies hot cache lines.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `648452` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`331116` bytes) fit within L2. Cold text never occupies hot cache lines.
 
 ---
 
@@ -462,7 +462,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 37459 leaves have **8516 distinct derived head symbols**; the mean head-bucket size is **4.40** leaves, the median is **1**, and the largest buckets are `d` (958), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (261), `Space` (234), `implicit` (176). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 39667 leaves have **8793 distinct derived head symbols**; the mean head-bucket size is **4.51** leaves, the median is **1**, and the largest buckets are `d` (958), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (264), `Space` (234), `Derivative` (176). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -882,7 +882,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (37459); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (39667); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -909,10 +909,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(37459u32, t.$_leaf_count_$);                 # 36326 rows + 1133 rule lines
-    assert_eq(2672u32, t.$_branch_count_$);                # root + 267 parts + 594 chapters + 1810 groups
+    assert_eq(39667u32, t.$_leaf_count_$);                 # 38534 rows + 1133 rule lines
+    assert_eq(2927u32, t.$_branch_count_$);                # root + 303 parts + 656 chapters + 1967 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 37459u32), all);
+    assert_eq((0u32, 39667u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -1865,17 +1865,115 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P266.C01 | Linear elasticity and structural formulas (E Young's modulus, nu Poisson ratio, G shear modulus, K bulk modulus; lambda_L, mu_L Lame parameters) | 37115 | 37264 | 149 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P267** | **Solid mechanics: fracture, fatigue, vibrations of continuous systems, elastic waves, hyperelasticity, material properties** | 37264 | 37459 | 195 |  |  |  |  |
 | P267.C01 | Fracture, fatigue, vibration, waves and hyperelastic models (K stress intensity factor, G energy release rate, W strain energy density) | 37264 | 37459 | 195 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P268** | **Vector algebra I: triple products, Lagrange and Binet-Cauchy identities, reciprocal bases, derivatives of vector products** | 37459 | 37507 | 48 |  |  |  |  |
+| P268.C01 | Vector identities in R**3 (a, b, c, d vectors; [a,b,c] = a.(b x c) = det[a b c]; all identities machine-checked on random integer vectors) | 37459 | 37498 | 39 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P268.C02 | Reciprocal bases, Gram matrices and dual vectors (oblique basis a1, a2, a3 of R**3) | 37498 | 37507 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P269** | **Vector algebra II: projections, rejections, reflections, Gram-Schmidt, distances, Plucker coordinates, barycentric combinations** | 37507 | 37574 | 67 |  |  |  |  |
+| P269.C01 | Vector projection, reflection and distance formulas (R**n unless stated; n a normal vector, u a direction) | 37507 | 37542 | 35 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P269.C02 | Gram-Schmidt, QR and related orthogonalization | 37542 | 37574 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P270** | **Exterior algebra, Hodge star, Clifford and geometric algebra product identities** | 37574 | 37649 | 75 |  |  |  |  |
+| P270.C01 | Exterior (wedge) algebra and Hodge star (V = R**n with orthonormal basis e_1..e_n, volume form vol = e_1 ^ ... ^ e_n) | 37574 | 37609 | 35 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P270.C02 | Clifford algebra Cl(p,q) and geometric algebra | 37609 | 37649 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P271** | **Quaternion and octonion algebra, rotations in 2d/3d/4d, Euler and axis-angle conversions, Su(2), SO(3) and Wigner D** | 37649 | 37753 | 104 |  |  |  |  |
+| P271.C01 | Quaternion algebra identities (q = w + x i + y j + z k = (w, v); p = (t, u); conj q* = (w, -v); all checked on random integer quaternions) | 37649 | 37702 | 53 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P271.C02 | Rotation matrices in 2D, 3D and 4D (R in SO(n): R**T R = I, det R = 1) | 37702 | 37734 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P271.C03 | Su(2), SO(3) and Wigner D-matrices | 37734 | 37753 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P272** | **Lie algebra matrices: Pauli, Gell-Mann, Dirac gamma, structure constants, Killing forms, Casimirs, Bch, Cartan matrices, Weyl groups, symplectic and Lorentz matrices** | 37753 | 37861 | 108 |  |  |  |  |
+| P272.C01 | Pauli, Gell-Mann and Dirac matrices (products, traces, structure constants; all checked numerically) | 37753 | 37787 | 34 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P272.C02 | Lie algebras: structure constants, Killing forms, Casimirs and Bch | 37787 | 37833 | 46 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P272.C03 | Symplectic, Lorentz and related matrix groups | 37833 | 37861 | 28 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P273** | **Norms and inner products: p-norms, Holder and Minkowski variants, dual norms, equivalence constants, matrix norms with derivatives and subgradients, Schatten, Ky Fan, unitarily invariant norms** | 37861 | 37942 | 81 |  |  |  |  |
+| P273.C01 | Vector norms, dual norms and norm inequalities (x in C**n; all inequalities with sharp constants checked on random and extremal vectors) | 37861 | 37902 | 41 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P273.C02 | Matrix norms, derivatives and subgradients (A in C**(m x n), singular values sigma_1 >= ... >= sigma_r, r = min(m,n)) | 37902 | 37942 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P274** | **Named matrices I: Jordan, shift, companion, circulant, tridiagonal Toeplitz, Hankel, Hilbert, Cauchy and Vandermonde matrices with spectrum, determinant and inverse** | 37942 | 38033 | 91 |  |  |  |  |
+| P274.C01 | Jordan blocks, shifts, companion matrices (N = nilpotent upper shift with ones on the superdiagonal, J = lambda I + N of size n) | 37942 | 37969 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P274.C02 | Circulant, Toeplitz and tridiagonal families (n x n) | 37969 | 38006 | 37 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P274.C03 | Hankel, Hilbert, Cauchy, Vandermonde and related dense matrices | 38006 | 38033 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P275** | **Named matrices II: Pascal, Lehmer, Moler, Frank, Wilkinson, Rosser, Hadamard, Fourier, Dct and Dst, Haar, Givens, permutation, stochastic and graph matrices** | 38033 | 38130 | 97 |  |  |  |  |
+| P275.C01 | Test matrices and classical dense families (checked numerically or in exact rational arithmetic for small n) | 38033 | 38097 | 64 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P275.C02 | Graph matrices: Laplacian and adjacency spectra of standard graphs (L = D - A; n vertices; all spectra verified by direct computation) | 38097 | 38130 | 33 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P276** | **Matrix decompositions: existence and uniqueness conditions, flop counts, exact worked examples** | 38130 | 38228 | 98 |  |  |  |  |
+| P276.C01 | Existence, uniqueness and cost of the standard factorizations (A in C**(m x n) or square as stated) | 38130 | 38203 | 73 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P276.C02 | Exact worked factorizations (every product verified) | 38203 | 38228 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P277** | **Tensors I: Levi-Civita and Kronecker delta identities, metric raising and lowering, transformation laws, symmetric/antisymmetric decompositions, second-rank invariants with derivatives, Voigt and Mandel notation, elasticity symmetries** | 38228 | 38314 | 86 |  |  |  |  |
+| P277.C01 | Epsilon-delta identities and index notation (summation convention, n = dimension; delta = Kronecker delta, eps = Levi-Civita; verified by brute-force index sums) | 38228 | 38246 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P277.C02 | Metric tensor, raising and lowering, transformation laws | 38246 | 38265 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P277.C03 | Second-rank tensors in R**3: invariants, Cayley-Hamilton and derivatives (A a 3x3 tensor, s = deviator of a symmetric tensor sigma) | 38265 | 38291 | 26 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P277.C04 | Voigt and Mandel notation, elasticity tensor symmetries, isotropic and anisotropic forms | 38291 | 38314 | 23 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P278** | **Tensors II: Kronecker and Khatri-Rao algebra, mode-n products and unfoldings, Cp, Tucker, Hosvd and tensor-train decompositions with ranks, uniqueness and tensor-network costs** | 38314 | 38396 | 82 |  |  |  |  |
+| P278.C01 | Kronecker, Khatri-Rao, Hadamard and mode-n product algebra (A, B, C, D matrices of compatible sizes; verified on random matrices) | 38314 | 38347 | 33 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P278.C02 | Cp, Tucker, Hosvd and tensor-train decompositions: ranks, uniqueness, storage and error bounds (X in R**(i_1 x ... x i_n)) | 38347 | 38396 | 49 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P279** | **Matrix functions: exp, log, sqrt, sign, power, trigonometric and inverse; Frechet derivatives, condition numbers, Pade and scaling-and-squaring, iterations, operator monotonicity** | 38396 | 38476 | 80 |  |  |  |  |
+| P279.C01 | Matrix functions, spectral facts, Frechet derivatives and condition numbers (A in C**(n x n), f analytic near the spectrum; L_f(A,E) denotes the Frechet derivative in direction E; all formulas checked numerically) | 38396 | 38476 | 80 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P280** | **Matrix equations and nearest-matrix problems: Sylvester, Lyapunov, Stein, Riccati, generalized-inverse equations, Procrustes, Wahba, nearest orthogonal, symmetric, PSD and correlation matrices** | 38476 | 38541 | 65 |  |  |  |  |
+| P280.C01 | Linear and quadratic matrix equations (A, B, C, Q given; X unknown; solved by Kronecker vectorization and verified numerically) | 38476 | 38509 | 33 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P280.C02 | Procrustes, Wahba and nearest-matrix problems (Frobenius norm unless stated; all minimizers checked against random competitors) | 38509 | 38541 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P281** | **Perturbation theory and conditioning: eigenvalue, eigenvector and singular value perturbation (first and second order), Weyl, Bauer-Fike, Davis-Kahan, pseudospectra, linear-system and least-squares condition numbers, floating-point backward error bounds** | 38541 | 38635 | 94 |  |  |  |  |
+| P281.C01 | Eigenvalue, eigenvector and singular value perturbation (A + eps E, simple eigenvalues unless stated; first- and second-order formulas checked by finite differences) | 38541 | 38582 | 41 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P281.C02 | Linear-system and least-squares conditioning, backward error and floating-point bounds (u = unit roundoff, gamma_n = n u/(1 - n u)) | 38582 | 38635 | 53 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P282** | **Numerical linear algebra algorithms: stationary iterations on model problems, Cg, Minres, Gmres and Lanczos bounds, eigenvalue iterations, multigrid, FFT solvers, fast matrix multiplication and flop counts** | 38635 | 38707 | 72 |  |  |  |  |
+| P282.C01 | Convergence rates and costs for iterative and direct solvers (model problem: 1-D Laplacian T_n = tridiag(-1,2,-1) and 2-D Poisson on an n x n grid with h = 1/(n+1), N = n**2 unknowns; spectral facts checked numerically) | 38635 | 38707 | 72 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P283** | **Linear maps and geometry: homogeneous transform matrices, projection matrices, reflections and shears, camera matrices, Dlt, homography, fundamental and essential matrices, triangulation** | 38707 | 38761 | 54 |  |  |  |  |
+| P283.C01 | Affine and homogeneous transforms in 2D, 3D and 4D (column-vector convention, p' = M p with p = (x, y, 1) or (x, y, z, 1); matrices checked by composition and determinant) | 38707 | 38761 | 54 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P284** | **Linear programming, convexity and semidefinite bridges: simplex formulas, duality, Farkas, PSD cone, Schur complement lemma, Lowner order, S-lemma, Euclidean distance matrices, interior-point formulas** | 38761 | 38821 | 60 |  |  |  |  |
+| P284.C01 | Linear programming, duality and interior-point formulas (standard form min c**T x s.t. A x = b, x >= 0; A in R**(m x n) of full row rank) | 38761 | 38821 | 60 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P285** | **Special structured determinants, permanents and Pfaffians: closed forms, identities and combinatorial counts** | 38821 | 38865 | 44 |  |  |  |  |
+| P285.C01 | Determinant identities and structured determinants (all checked in exact rational arithmetic for small sizes) | 38821 | 38865 | 44 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P286** | **Machine-learning linear algebra: attention and low-rank structure, LoRA and structured layers, spectral normalization, Shampoo and K-Fac preconditioners, Gauss-Newton and Fisher structure, Pca, Cca and kernel methods** | 38865 | 38921 | 56 |  |  |  |  |
+| P286.C01 | Linear algebra of neural-network layers, optimizers and statistical learning (d = model width, r = rank; all formulas checked on small instances where numeric) | 38865 | 38921 | 56 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P287** | **2x2 matrix facts, covariance structures, matrix inequalities, rank identities and finite-field counts, spectral-function Hessians and condition-number derivatives** | 38921 | 38993 | 72 |  |  |  |  |
+| P287.C01 | 2x2 matrices and covariance families (A = [[a, b],[c, d]], tau = tr A = a + d, delta = det A = a d - b c; checked numerically) | 38921 | 38950 | 29 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P287.C02 | Matrix inequalities and eigenvalue relations (A, B n x n; eigenvalues lambda_i, singular values sigma_i in decreasing order) | 38950 | 38982 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P287.C03 | Hessians of spectral functions and condition-number derivatives (symmetric A with distinct eigenvalues lambda_i and eigenvectors x_i) | 38982 | 38993 | 11 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P288** | **Computed instances I: characteristic polynomials, determinants, inverses and eigenvalues of specific named matrices** | 38993 | 39062 | 69 |  |  |  |  |
+| P288.C01 | Worked instances of named matrices (characteristic polynomial in x, determinant, trace, exact inverse where small; every value computed exactly with fractions and cross-checked numerically) | 38993 | 39062 | 69 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P289** | **Computed instances II: eigenvalues, singular values, norms and condition numbers of specific named matrices** | 39062 | 39106 | 44 |  |  |  |  |
+| P289.C01 | Numerical spectra (6 significant digits) and norms of named matrices; eigenvalues computed from the exact characteristic polynomial, symmetric cases by Jacobi iteration | 39062 | 39106 | 44 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P290** | **Computed instances III: exact Ldl**T, LU and Cholesky data of specific matrices (rational arithmetic)** | 39106 | 39142 | 36 |  |  |  |  |
+| P290.C01 | Exact factorizations of named symmetric positive definite matrices and of integer matrices with pivoting (all products verified) | 39106 | 39142 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P291** | **Computed instances IV: specific rotations and quaternions, closed-form SVDs of 2x2 matrices, spectra of named graphs** | 39142 | 39212 | 70 |  |  |  |  |
+| P291.C01 | Specific rotation matrices, unit quaternions and their relations (right-hand rule, active rotations; entries to 6 significant digits, exact where integral) | 39142 | 39212 | 70 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P292** | **Lie group and Lie algebra structure: Su(3) roots and weights, Weyl dimension and Casimir formulas, exceptional isomorphisms, centers, ranks, dimensions of classical groups** | 39212 | 39252 | 40 |  |  |  |  |
+| P292.C01 | Root systems, representations and group data (all dimension and Casimir formulas checked against the Weyl dimension formula and Cartan matrices) | 39212 | 39252 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P293** | **Algebraic decomposition theory and einsum worked cases: Jordan-Chevalley, Smith, Hermite, rational canonical, Bruhat, Iwasawa, Cartan decompositions, and Einstein summation with contraction costs** | 39252 | 39308 | 56 |  |  |  |  |
+| P293.C01 | Normal forms and group decompositions (over a field F, A n x n unless stated) | 39252 | 39277 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P293.C02 | Einstein summation (einsum) worked cases and contraction costs (index sizes i, j, k, l; costs in multiply-adds) | 39277 | 39308 | 31 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P294** | **Floating-point linear algebra: unit roundoff, error-free transformations, compensated summation and dot products, rounding error bounds, formats and sparse storage costs** | 39308 | 39366 | 58 |  |  |  |  |
+| P294.C01 | Floating-point arithmetic and rounding-error analysis for linear algebra kernels (u = unit roundoff, gamma_n = n u/(1 - n u); numeric constants checked in IEEE double arithmetic) | 39308 | 39346 | 38 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P294.C02 | Sparse matrix storage formats and ordering results (m x n matrix with nnz nonzeros; 8-byte values and 4-byte indices) | 39346 | 39366 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P295** | **Geometric algebra product identities, conformal and spacetime algebra, n-dimensional vector products, Gaussian divergences and covariance-matrix derivatives** | 39366 | 39414 | 48 |  |  |  |  |
+| P295.C01 | Geometric algebra identities (Cl(3,0) unless stated; a, b, c, d vectors, B a bivector, I = e1 e2 e3; all identities checked in the Pauli-matrix representation e_i -> sigma_i) | 39366 | 39398 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P295.C02 | Gaussian divergences, entropies and covariance-matrix derivatives (N0 = N(mu_0, s_0), N1 = N(mu_1, s_1) on R**k; derivative formulas checked by finite differences) | 39398 | 39414 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P296** | **Jacobi matrices and Gauss quadrature (Golub-Welsch), orthogonal-polynomial moment matrices, Lanczos-quadrature links, and complex-to-real matrix embeddings** | 39414 | 39449 | 35 |  |  |  |  |
+| P296.C01 | Jacobi matrices, orthogonal polynomials and Gauss quadrature (orthonormal three-term recurrence x p_k = b_(k+1) p_(k+1) + a_k p_k + b_k p_(k-1); J_n = tridiag(b; a; b) symmetric; mu_0 = total mass; all items checked numerically) | 39414 | 39449 | 35 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P297** | **Tensor kinematics of deformation: polar decomposition, strain measures, Nanson formula, velocity gradient, rates and stress conjugacy** | 39449 | 39481 | 32 |  |  |  |  |
+| P297.C01 | Deformation-gradient tensor identities (F = d x/d X with det F = J > 0; C = F**T F, B = F F**T; L = F_dot F**(-1); each identity verified by finite differences or direct computation on random deformations) | 39449 | 39481 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P298** | **Spectra of Cayley, Johnson, Kneser and Hamming graphs, graph products and operations, Lovasz theta of cycles, and operator norms between l_p spaces** | 39481 | 39514 | 33 |  |  |  |  |
+| P298.C01 | Graph spectra of structured families and graph operations (adjacency eigenvalues unless stated; every spectrum verified by building the graph and diagonalizing) | 39481 | 39501 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P298.C02 | Operator norms between l_p spaces (A in R**(m x n); ||A||_(p->q) = max_x ||A x||_q/||x||_p) | 39501 | 39514 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P299** | **Matrix algebras and subspaces of matrices, plus worked DFT, Dct, Haar and Walsh-Hadamard transform examples** | 39514 | 39564 | 50 |  |  |  |  |
+| P299.C01 | Matrix algebras, commutation and extremal subspace results (F a field, M_n(F) the algebra of n x n matrices) | 39514 | 39536 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P299.C02 | Worked transform examples (sequences of length 4 or 8; DFT X_k = sum_j x_j e**(-2 pi i j k/N); all values computed and checked) | 39536 | 39564 | 28 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P300** | **Spherical geometry from vectors, great-circle formulas, and inner-product space identities** | 39564 | 39596 | 32 |  |  |  |  |
+| P300.C01 | Spherical vector geometry (unit vectors a, b, c on S**2; R the sphere radius; angles in radians; formulas checked numerically) | 39564 | 39578 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P300.C02 | Inner-product space identities and the four fundamental subspaces (real or complex finite-dimensional spaces) | 39578 | 39596 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P301** | **Linear codes over finite fields: generator and parity-check matrices, Hamming, simplex, Reed-Muller and Reed-Solomon codes, MacWilliams identity and bounds** | 39596 | 39629 | 33 |  |  |  |  |
+| P301.C01 | Linear codes as matrices over F_q (C an [n, k, d] code: length n, dimension k, minimum distance d; all code parameters and weight enumerators checked by enumeration) | 39596 | 39629 | 33 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P302** | **Triangular Toeplitz matrices as power series, Riordan arrays, Stirling, Lah and Pascal matrices: product, inverse and determinant rules** | 39629 | 39654 | 25 |  |  |  |  |
+| P302.C01 | Lower triangular Toeplitz and Riordan matrices (truncation order n; N the lower shift matrix; all matrix identities verified for n = 6 with exact integers) | 39629 | 39654 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P303** | **Determinants and spanning-tree counts of named graphs; Hankel rank of linear recurrences; determinant of the DFT matrix** | 39654 | 39667 | 13 |  |  |  |  |
+| P303.C01 | Determinant and rank facts for named matrices (matrix-tree theorem applied to the graph Laplacian; every count verified by exact determinants) | 39654 | 39667 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 48920 lines, SHA-256 `90ef47107e1ecbef22d92a361ecf6829808a54459b76a75b4cc0ff6cb8039e0e` |
-| Table rows parsed | 36326 |
+| Source file | `derivatives.md`, 52221 lines, SHA-256 `8256da3a1f3f4bf3f99cf67875aaad6384dd244d523c38ee38da8eb90c32935a` |
+| Table rows parsed | 38534 |
 | Rule lines parsed | 1133 |
-| **Leaves emitted below** | **37459** |
-| Source pipe-lines accounted for | 41079 = 36326 rows + 1133 rule rows + 1810 header rows + 1810 separator rows |
+| **Leaves emitted below** | **39667** |
+| Source pipe-lines accounted for | 43601 = 38534 rows + 1133 rule rows + 1967 header rows + 1967 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 37459 of 37459 |
+| Entries present in the output | 39667 of 39667 |
 
 ## 16.2 Reading the catalog
 
@@ -45521,6 +45619,2851 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 37456 | `0xD26F` | `426f4997` | `Row` | `Peierls and Taylor hardening` | `sigma_y ~ alpha G b sqrt(rho_dislocation)` |
 | 37457 | `0xD270` | `1d830c50` | `Row` | `Ashby selection index (stiff beam)` | `M = E**(1/2)/rho` |
 | 37458 | `0xD271` | `d4007a12` | `Row` | `Specific stiffness` | `E/rho: steel 25.5, aluminum 25.6, CFRP 84 MN m/kg` |
+
+
+### Part P268 — Vector algebra I: triple products, Lagrange and Binet-Cauchy identities, reciprocal bases, derivatives of vector products  (leaves 37459..37506)
+
+
+#### P268.C01 Vector identities in R**3 (a, b, c, d vectors; [a,b,c] = a.(b x c) = det[a b c]; all identities machine-checked on random integer vectors)  (leaves 37459..37497, 39 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Triple products** | |
+| 37459 | `0x2BDC` | `9b462b99` | `Row` | `Scalar triple product, cyclic symmetry` | `[a,b,c] = [b,c,a] = [c,a,b] = -[b,a,c]; swapping any two arguments flips the sign` |
+| 37460 | `0x2BDD` | `5646ee7f` | `Row` | `Triple product as determinant` | `[a,b,c] = det of the 3x3 matrix with columns a, b, c; derivative d[a,b,c]/dt = [a',b,c] + [a,b',c] + [a,b,c']` |
+| 37461 | `0x2BDE` | `b5baa195` | `Row` | `Triple product vanishing` | `[a,b,c] = 0 iff a, b, c are linearly dependent (coplanar through the origin)` |
+| 37462 | `0x2BDF` | `465b14c1` | `Row` | `Parallelepiped volume` | `V = \|[a,b,c]\| and tetrahedron volume = \|[a,b,c]\|/6` |
+| 37463 | `0x2BE0` | `906ac71e` | `Row` | `Gradient of the triple product` | `grad_a [a,b,c] = b x c, grad_b [a,b,c] = c x a, grad_c [a,b,c] = a x b` |
+| 37464 | `0x2BE1` | `90e11258` | `Row` | `Gram determinant of three vectors` | `[a,b,c]**2 = det of the Gram matrix (a.a, a.b, a.c; b.a, b.b, b.c; c.a, c.b, c.c)` |
+| 37465 | `0x2BE2` | `4f3f226e` | `Row` | `Triple product of a cross-product triple` | `[a x b, b x c, c x a] = [a,b,c]**2` |
+| 37466 | `0x2BE3` | `241df291` | `Row` | `Product of two triple products` | `[a,b,c][d,e,f] = det of the 3x3 matrix of dot products (a.d, a.e, a.f; b.d, b.e, b.f; c.d, c.e, c.f)` |
+| | | | | **Vector triple product** | |
+| 37467 | `0x2BE4` | `4b834f18` | `Row` | `BAC-CAB rule` | `a x (b x c) = b (a.c) - c (a.b)` |
+| 37468 | `0x2BE5` | `4ec9a8d2` | `Row` | `Left-associated triple cross product` | `(a x b) x c = b (a.c) - a (b.c); so the cross product is not associative` |
+| 37469 | `0x2BE6` | `1483b476` | `Row` | `Associator of the cross product` | `(a x b) x c - a x (b x c) = b (a.c) - a (b.c) - b (a.c) + c (a.b) = c (a.b) - a (b.c)` |
+| 37470 | `0x2BE7` | `b75ca1b1` | `Row` | `Cross product of two cross products` | `(a x b) x (c x d) = [a,b,d] c - [a,b,c] d = [a,c,d] b - [b,c,d] a` |
+| 37471 | `0x2BE8` | `c1c5fae7` | `Row` | `Quadruple vector identity (decomposition)` | `[a,b,c] d = (d.a)(b x c) + (d.b)(c x a) + (d.c)(a x b)` |
+| 37472 | `0x2BE9` | `52b95fe5` | `Row` | `Four-vector linear dependence identity` | `[b,c,d] a - [a,c,d] b + [a,b,d] c - [a,b,c] d = 0` |
+| 37473 | `0x2BEA` | `b459f756` | `Row` | `Triple cross with repeated factor` | `a x (a x b) = a (a.b) - b \|a\|**2` |
+| | | | | **Dot-cross identities (Lagrange, Binet-Cauchy)** | |
+| 37474 | `0x2BEB` | `6678689a` | `Row` | `Lagrange identity in R**3` | `\|a x b\|**2 = \|a\|**2 \|b\|**2 - (a.b)**2` |
+| 37475 | `0x2BEC` | `480ae58b` | `Row` | `Binet-Cauchy identity in R**3` | `(a x b).(c x d) = (a.c)(b.d) - (a.d)(b.c)` |
+| 37476 | `0x2BED` | `de6b5a7f` | `Row` | `Binet-Cauchy as a 2x2 determinant` | `(a x b).(c x d) = det[(a.c, a.d); (b.c, b.d)]` |
+| 37477 | `0x2BEE` | `24f48f0b` | `Row` | `Lagrange identity in R**n (sum form)` | `(sum a_i**2)(sum b_i**2) - (sum a_i b_i)**2 = sum_(i<j) (a_i b_j - a_j b_i)**2` |
+| 37478 | `0x2BEF` | `9f15425e` | `Row` | `Binet-Cauchy for minors` | `det(A B) = sum over k-subsets S of det(A[:,S]) det(B[S,:]) for A m x n, B n x m, m <= n` |
+| 37479 | `0x2BF0` | `5d05f794` | `Row` | `Angle from cross and dot` | `tan(theta) = \|a x b\|/(a.b); stable form theta = atan2(\|a x b\|, a.b)` |
+| 37480 | `0x2BF1` | `2ab0d551` | `Row` | `Sine and cosine of the angle` | `sin(theta) = \|a x b\|/(\|a\|\|b\|), cos(theta) = a.b/(\|a\|\|b\|), cos**2 + sin**2 = 1 is Lagrange identity` |
+| 37481 | `0x2BF2` | `e306c94f` | `Row` | `Area of a parallelogram` | `A = \|a x b\| = sqrt(\|a\|**2\|b\|**2 - (a.b)**2)` |
+| 37482 | `0x2BF3` | `9dc30554` | `Row` | `Area of a triangle with vertices P, Q, R` | `A = \|(Q - P) x (R - P)\|/2` |
+| 37483 | `0x2BF4` | `6cd5c5c8` | `Row` | `Projected area of a parallelogram onto the plane normal to unit n` | `A_n = \|n.(a x b)\| = \|[n,a,b]\|` |
+| 37484 | `0x2BF5` | `99e871f6` | `Row` | `Cross product is orthogonal to its factors` | `(a x b).a = 0 and (a x b).b = 0` |
+| 37485 | `0x2BF6` | `87ff1e05` | `Row` | `Anticommutativity and bilinearity` | `a x b = -(b x a); a x a = 0; (s a) x b = s (a x b)` |
+| 37486 | `0x2BF7` | `872a667e` | `Row` | `Parallel vectors` | `a x b = 0 iff a and b are linearly dependent` |
+| 37487 | `0x2BF8` | `12b72ca1` | `Row` | `Cross product and linear maps` | `(M a) x (M b) = det(M) M**(-T) (a x b) = cof(M)(a x b) for invertible 3x3 M` |
+| 37488 | `0x2BF9` | `32039aa2` | `Row` | `Cross product under rotation` | `(R a) x (R b) = R (a x b) for R in SO(3); for improper O(3) the cross product picks up det(R) = -1 (pseudovector)` |
+| | | | | **Derivatives of vector products** | |
+| 37489 | `0x2BFA` | `9a311fe6` | `Row` | `Derivative of the dot product` | `d(a.b)/dt = a'.b + a.b'` |
+| 37490 | `0x2BFB` | `d9709057` | `Row` | `Derivative of the cross product` | `d(a x b)/dt = a' x b + a x b' (order must be kept)` |
+| 37491 | `0x2BFC` | `d1492b2e` | `Row` | `Derivative of the norm` | `d\|a\|/dt = a.a'/\|a\| for a != 0` |
+| 37492 | `0x2BFD` | `6d6ee405` | `Row` | `Derivative of a unit vector` | `d(a/\|a\|)/dt = (a' - (a_hat.a') a_hat)/\|a\| = (a_hat x a') x a_hat/\|a\|, orthogonal to a` |
+| 37493 | `0x2BFE` | `cc95315a` | `Row` | `Derivative of the double cross product` | `d(a x (b x c))/dt = a' x (b x c) + a x (b' x c) + a x (b x c')` |
+| 37494 | `0x2BFF` | `7feae5db` | `Row` | `Gradient of the dot product with a constant vector` | `grad_x (c.x) = c; Hessian zero` |
+| 37495 | `0x2C00` | `13af17b9` | `Row` | `Gradient of the norm` | `grad \|x\| = x/\|x\|; Hessian (I - x_hat x_hat^T)/\|x\|` |
+| 37496 | `0x2C01` | `69bb90fe` | `Row` | `Gradient of the cross product magnitude` | `grad_a \|a x b\| = (\|b\|**2 a - (a.b) b)/\|a x b\| for a x b != 0` |
+| 37497 | `0x2C02` | `e712c666` | `Row` | `Gradient of the angle between vectors` | `grad_a theta = -(b/(\|a\|\|b\|) - cos(theta) a/\|a\|**2)/sin(theta) for 0 < theta < pi` |
+
+
+#### P268.C02 Reciprocal bases, Gram matrices and dual vectors (oblique basis a1, a2, a3 of R**3)  (leaves 37498..37506, 9 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Reciprocal basis** | |
+| 37498 | `0x2C03` | `69c061bb` | `Row` | `Reciprocal basis vectors` | `a**1 = (a2 x a3)/[a1,a2,a3], a**2 = (a3 x a1)/[a1,a2,a3], a**3 = (a1 x a2)/[a1,a2,a3]` |
+| 37499 | `0x2C04` | `772848a5` | `Row` | `Biorthogonality` | `a**i . a_j = delta_ij; the reciprocal of the reciprocal basis is the original basis` |
+| 37500 | `0x2C05` | `03ac0e4a` | `Row` | `Volume of reciprocal cell` | `[a**1,a**2,a**3] = 1/[a1,a2,a3]` |
+| 37501 | `0x2C06` | `ae03a98a` | `Row` | `Components in an oblique basis` | `v = sum_i (v.a**i) a_i = sum_i (v.a_i) a**i; covariant v_i = v.a_i, contravariant v**i = v.a**i` |
+| 37502 | `0x2C07` | `720dd8d6` | `Row` | `Metric tensor of the basis` | `g_ij = a_i.a_j, g**ij = a**i.a**j = (g**-1)_ij, a**i = g**ij a_j` |
+| 37503 | `0x2C08` | `d93afcc4` | `Row` | `Determinant of the metric` | `det g = [a1,a2,a3]**2; volume element sqrt(det g)` |
+| 37504 | `0x2C09` | `e3468131` | `Row` | `Cramer rule via triple products` | `solving x1 a1 + x2 a2 + x3 a3 = v gives x1 = [v,a2,a3]/[a1,a2,a3], and cyclic` |
+| 37505 | `0x2C0A` | `b7bfd1c0` | `Row` | `Dual basis in R**n` | `rows of A**-1 are the dual basis of the columns of A: if A = [a1 .. an] then the i-th row of A**-1 dotted with a_j is delta_ij` |
+| 37506 | `0x2C0B` | `5785f86c` | `Row` | `Gram determinant and volume` | `det(A^T A) = vol(a1,...,ak)**2 for the k-parallelepiped spanned by the columns of an n x k matrix A` |
+
+
+### Part P269 — Vector algebra II: projections, rejections, reflections, Gram-Schmidt, distances, Plucker coordinates, barycentric combinations  (leaves 37507..37573)
+
+
+#### P269.C01 Vector projection, reflection and distance formulas (R**n unless stated; n a normal vector, u a direction)  (leaves 37507..37541, 35 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Projection and rejection** | |
+| 37507 | `0x2C0C` | `7ce42ea8` | `Row` | `Projection onto a vector` | `proj_b a = (a.b/b.b) b; projection matrix P = b b^T/(b^T b), P**2 = P, P^T = P, rank 1, trace 1` |
+| 37508 | `0x2C0D` | `916823c8` | `Row` | `Rejection` | `rej_b a = a - proj_b a = (I - b b^T/(b^T b)) a, orthogonal to b` |
+| 37509 | `0x2C0E` | `c27dc5a3` | `Row` | `Rejection in R**3 via cross product` | `rej_b a = (b x a) x b/\|b\|**2` |
+| 37510 | `0x2C0F` | `c3317a5f` | `Row` | `Pythagoras for projection` | `\|a\|**2 = \|proj_b a\|**2 + \|rej_b a\|**2; \|proj_b a\| = \|a.b\|/\|b\|` |
+| 37511 | `0x2C10` | `bf385d4d` | `Row` | `Derivative of the projection` | `d(proj_b a)/da = b b^T/(b.b); d(proj_b a)/db = ((a.b) I + b a^T)/(b.b) - 2 (a.b) b b^T/(b.b)**2` |
+| 37512 | `0x2C11` | `c4ab4135` | `Row` | `Projection onto a plane through the origin` | `a - (a.n) n/(n.n) = (I - n n^T/(n^T n)) a` |
+| 37513 | `0x2C12` | `4ac908d5` | `Row` | `Projection onto a subspace with basis matrix A (full column rank)` | `P = A (A^T A)**(-1) A^T; P**2 = P = P^T; trace P = rank A; I - P projects onto the orthogonal complement` |
+| 37514 | `0x2C13` | `56a42d7a` | `Row` | `Oblique projector onto range(A) along null(B^T)` | `P = A (B^T A)**(-1) B^T when B^T A is invertible; P**2 = P but P != P^T in general` |
+| | | | | **Reflection** | |
+| 37515 | `0x2C14` | `ab6115b7` | `Row` | `Reflection across a hyperplane with normal n` | `a' = a - 2 (a.n) n/(n.n); matrix H = I - 2 n n^T/(n^T n), H = H^T = H**(-1), det H = -1` |
+| 37516 | `0x2C15` | `63355ee6` | `Row` | `Reflection across a line with direction u` | `a' = 2 (a.u) u/(u.u) - a; matrix 2 u u^T/(u^T u) - I; det = +1 in R**2 and in R**3 (a rotation by pi about the axis)` |
+| 37517 | `0x2C16` | `0ac0126b` | `Row` | `Reflection across a 2D line at angle phi` | `R = [[cos 2phi, sin 2phi], [sin 2phi, -cos 2phi]]; det -1, eigenvalues +1 and -1` |
+| 37518 | `0x2C17` | `77eb0074` | `Row` | `Composition of two reflections` | `reflections in lines at angles phi1, phi2 compose to a rotation by 2 (phi2 - phi1)` |
+| 37519 | `0x2C18` | `c2bf27c0` | `Row` | `Reflection of a ray (mirror law)` | `r = d - 2 (d.n) n for unit normal n, d incident direction` |
+| 37520 | `0x2C19` | `d5815d56` | `Row` | `Refraction (Snell, vector form)` | `t = eta d + (eta (c) - sqrt(1 - eta**2 (1 - c**2))) n with c = -n.d, eta = n1/n2, unit n and d; valid when 1 - eta**2 (1 - c**2) >= 0 (else total internal reflection)` |
+| 37521 | `0x2C1A` | `290be742` | `Row` | `Householder vector to map x to alpha e1` | `v = x - alpha e1 with alpha = -sign(x1) \|x\|, H = I - 2 v v^T/(v^T v) gives H x = alpha e1` |
+| | | | | **Distances and lines** | |
+| 37522 | `0x2C1B` | `6cee03a4` | `Row` | `Distance from point p to line in R**n` | `sqrt(\|p - q\|**2 - ((p - q).u)**2/(u.u))` |
+| 37523 | `0x2C1C` | `c67187e7` | `Row` | `Closest point on a line to p` | `q + (((p - q).u)/(u.u)) u` |
+| 37524 | `0x2C1D` | `1883ac04` | `Row` | `Distance between skew lines q1 + s u1, q2 + t u2` | `\|(q2 - q1).(u1 x u2)\|/\|u1 x u2\| for u1 x u2 != 0` |
+| 37525 | `0x2C1E` | `3da7e1ec` | `Row` | `Distance between parallel lines` | `\|(q2 - q1) x u\|/\|u\|` |
+| 37526 | `0x2C1F` | `1891673f` | `Row` | `Closest-approach parameters of skew lines` | `s = [(q2-q1) x u2].(u1 x u2)/\|u1 x u2\|**2, t = [(q2-q1) x u1].(u1 x u2)/\|u1 x u2\|**2` |
+| 37527 | `0x2C20` | `1fc6da0f` | `Row` | `Line of intersection of two planes n1.x = d1, n2.x = d2` | `direction u = n1 x n2; point x0 = (d1 (n2 x u) + d2 (u x n1))/\|u\|**2` |
+| 37528 | `0x2C21` | `08bebc15` | `Row` | `Three-plane intersection point` | `x = (d1 (n2 x n3) + d2 (n3 x n1) + d3 (n1 x n2))/[n1,n2,n3] if [n1,n2,n3] != 0` |
+| 37529 | `0x2C22` | `1d4b4692` | `Row` | `Plane through three points P, Q, R` | `normal n = (Q - P) x (R - P); equation n.(x - P) = 0` |
+| 37530 | `0x2C23` | `38d8f6d0` | `Row` | `Circumcenter formula (a = Q-P, b = R-P)` | `P + (\|a\|**2 b - \|b\|**2 a) x (a x b)/(2 \|a x b\|**2)` |
+| 37531 | `0x2C24` | `68fd7d20` | `Row` | `Circumradius of triangle with side vectors` | `R = \|a\| \|b\| \|a - b\|/(2 \|a x b\|)` |
+| 37532 | `0x2C25` | `2e709b6a` | `Row` | `Signed volume of a tetrahedron PQRX` | `[Q-P, R-P, X-P]/6; positive iff X lies on the side of plane PQR toward which (Q-P) x (R-P) points` |
+| 37533 | `0x2C26` | `4e55db22` | `Row` | `Volume of a tetrahedron from 4 vertices` | `V = \|det[B-A, C-A, D-A]\|/6` |
+| 37534 | `0x2C27` | `1599ac8e` | `Row` | `Volume of a simplex in R**n` | `V = \|det[v1 - v0, ..., vn - v0]\|/n!` |
+| 37535 | `0x2C28` | `18281e71` | `Row` | `Cayley-Menger determinant (tetrahedron)` | `288 V**2 = det of the 5x5 bordered matrix with entries d_ij**2, border of ones and zero corner` |
+| 37536 | `0x2C29` | `caa4dcaa` | `Row` | `Law of cosines (vector form)` | `\|a - b\|**2 = \|a\|**2 + \|b\|**2 - 2 a.b = \|a\|**2 + \|b\|**2 - 2 \|a\|\|b\| cos(theta)` |
+| 37537 | `0x2C2A` | `516dd0db` | `Row` | `Parallelogram law (inner product spaces)` | `\|a + b\|**2 + \|a - b\|**2 = 2 \|a\|**2 + 2 \|b\|**2` |
+| 37538 | `0x2C2B` | `9cedb750` | `Row` | `Polarization identity (real)` | `a.b = (\|a + b\|**2 - \|a - b\|**2)/4` |
+| 37539 | `0x2C2C` | `ab8847ff` | `Row` | `Polarization identity (complex, linear in the first slot)` | `<a,b> = (1/4) sum_(k=0..3) i**k \|a + i**k b\|**2` |
+| 37540 | `0x2C2D` | `e5a256c9` | `Row` | `Apollonius identity` | `\|a - m\|**2 + \|b - m\|**2 = (1/2)\|a - b\|**2 + 2 \|m - (a + b)/2\|**2` |
+| 37541 | `0x2C2E` | `b8fc49b4` | `Row` | `Ptolemy inequality` | `\|a - c\| \|b - d\| <= \|a - b\| \|c - d\| + \|b - c\| \|a - d\| in any inner product space` |
+
+
+#### P269.C02 Gram-Schmidt, QR and related orthogonalization  (leaves 37542..37573, 32 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Gram-Schmidt** | |
+| 37542 | `0x2C2F` | `96d087e0` | `Row` | `Classical Gram-Schmidt` | `u_k = v_k - sum_(j<k) ((v_k.u_j)/(u_j.u_j)) u_j, e_k = u_k/\|u_k\|; works iff v_1..v_k linearly independent` |
+| 37543 | `0x2C30` | `22bdd4b4` | `Row` | `Modified Gram-Schmidt` | `u_k^(0) = v_k; u_k^(j) = u_k^(j-1) - (u_k^(j-1).q_j) q_j for j = 1..k-1 (sequential updates), q_k = u_k^(k-1)/\|u_k^(k-1)\|; same result as classical in exact arithmetic` |
+| 37544 | `0x2C31` | `17b3992c` | `Row` | `Gram-Schmidt gives QR` | `A = Q R with r_ij = q_i.a_j (i <= j), r_jj = \|u_j\| > 0; unique for full column rank with positive diagonal` |
+| 37545 | `0x2C32` | `4c0e2a9a` | `Row` | `Orthogonality loss, classical GS` | `\|I - Q^T Q\| = O(eps kappa(A)**2); modified GS: O(eps kappa(A)); Householder QR: O(eps)` |
+| 37546 | `0x2C33` | `22c06d96` | `Row` | `Gram-Schmidt twice (reorthogonalization)` | `one extra pass gives orthogonality O(eps) independent of kappa for numerically full-rank A` |
+| 37547 | `0x2C34` | `4f91ff7a` | `Row` | `Gram determinant by Gram-Schmidt` | `det(A^T A) = prod_j \|u_j\|**2 = prod_j r_jj**2` |
+| 37548 | `0x2C35` | `b8daf199` | `Row` | `Gram-Schmidt on polynomials` | `with weight w on [a,b] it yields orthogonal polynomials; Legendre for w = 1 on [-1,1] from 1, x, x**2, x**3` |
+| 37549 | `0x2C36` | `d0c80865` | `Row` | `Flops of Gram-Schmidt QR` | `2 m n**2 flops for A in R**(m x n), same as Householder without forming Q (Householder: 2 m n**2 - 2 n**3/3)` |
+| 37550 | `0x2C37` | `24b074ab` | `Row` | `Cholesky-QR` | `R = chol(A^T A), Q = A R**(-1); orthogonality error O(eps kappa(A)**2); breaks down if kappa(A) > eps**(-1/2)` |
+| | | | | **Plucker coordinates of a line** | |
+| 37551 | `0x2C38` | `a6bc62a6` | `Row` | `Plucker condition` | `d.m = 0 (the 6 coordinates lie on the Klein quadric in P**5)` |
+| 37552 | `0x2C39` | `22858abb` | `Row` | `Distance from the origin to the line` | `\|m\|/\|d\|` |
+| 37553 | `0x2C3A` | `7d59c65e` | `Row` | `Closest point on the line to the origin` | `(d x m)/(d.d)` |
+| 37554 | `0x2C3B` | `cf7ee4b9` | `Row` | `Two lines intersect or are parallel` | `d1.m2 + d2.m1 = 0 (reciprocal product, symmetric bilinear form on the Klein quadric)` |
+| 37555 | `0x2C3C` | `c1745583` | `Row` | `Distance between two lines` | `\|d1.m2 + d2.m1\|/\|d1 x d2\| for non-parallel lines` |
+| 37556 | `0x2C3D` | `a5e58474` | `Row` | `Line through two homogeneous points a, b in R**4` | `L = a b^T - b a^T (4x4 antisymmetric); coordinates p_ij = a_i b_j - a_j b_i` |
+| 37557 | `0x2C3E` | `2865a0d7` | `Row` | `Plucker relation for four-dimensional bivectors` | `p12 p34 - p13 p24 + p14 p23 = 0` |
+| 37558 | `0x2C3F` | `c9abb302` | `Row` | `Dual Plucker matrix` | `L* = P Q^T - Q P^T for two planes P, Q containing the line; L* L = 0 (4x4 zero matrix); L* has coordinates l*_12 = l_34, l*_13 = l_42, l*_14 = l_23, l*_23 = l_14, l*_42 = l_13, l*_34 = l_12` |
+| 37559 | `0x2C40` | `7b3fd6a8` | `Row` | `Meet of line and plane` | `for L = a b^T - b a^T and plane pi, X = L pi = a (b.pi) - b (a.pi) is the intersection point (homogeneous); the plane through the line and a point X is L* X` |
+| 37560 | `0x2C41` | `f195530b` | `Row` | `Number of degrees of freedom of lines in P**3` | `4 (dimension of the Grassmannian Gr(2,4))` |
+| 37561 | `0x2C42` | `e9fd4a4a` | `Row` | `Plucker embedding` | `Gr(k,n) embeds in P(C(n,k) - 1) with C(n,k) coordinates and quadratic relations; Gr(2,4) is a single quadric` |
+| | | | | **Barycentric combinations** | |
+| 37562 | `0x2C43` | `feae9622` | `Row` | `Barycentric coordinates of p in simplex v0..vn` | `p = sum l_i v_i with sum l_i = 1, solved by (v_i - v_0) system; unique for affinely independent vertices` |
+| 37563 | `0x2C44` | `c17a2379` | `Row` | `Barycentric coordinates in a triangle by areas` | `l_A = area(PBC)/area(ABC), l_B = area(PCA)/area(ABC), l_C = area(PAB)/area(ABC) (signed areas)` |
+| 37564 | `0x2C45` | `548393d2` | `Row` | `Barycentric coordinates via cross products` | `l_A = ((B - P) x (C - P)).n/((B - A) x (C - A)).n with n a normal of the triangle plane` |
+| 37565 | `0x2C46` | `b67c8ecd` | `Row` | `Inside test` | `p inside the closed simplex iff all l_i >= 0` |
+| 37566 | `0x2C47` | `61fdae9c` | `Row` | `Barycenter of a triangle` | `l = (1/3, 1/3, 1/3) is the centroid; incenter has l = (a, b, c)/(a + b + c); circumcenter has l = (a**2 (b**2 + c**2 - a**2), ...) normalized` |
+| 37567 | `0x2C48` | `a94fe5da` | `Row` | `Affine invariance` | `l_i are preserved by any affine map x -> M x + t` |
+| 37568 | `0x2C49` | `3af5a715` | `Row` | `Interpolation in a triangle` | `f(p) = sum l_i f(v_i); gradient is constant on the triangle: grad f = sum f_i grad l_i` |
+| 37569 | `0x2C4A` | `9a48a917` | `Row` | `Gradient of the barycentric coordinate` | `grad l_A = (n x (C - B))/(2 area) where n is the unit normal, i.e. magnitude 1/height_A` |
+| 37570 | `0x2C4B` | `d0eb3ee6` | `Row` | `Sum of gradients` | `sum_i grad l_i = 0` |
+| 37571 | `0x2C4C` | `098c9a2b` | `Row` | `Convex hull and Caratheodory` | `convex hull = {sum l_i v_i : l_i >= 0, sum l_i = 1} (Caratheodory: n + 1 points suffice in R**n)` |
+| 37572 | `0x2C4D` | `6d1d2c39` | `Row` | `Centroid of a tetrahedron` | `(A + B + C + D)/4; divides each median in ratio 3:1` |
+| 37573 | `0x2C4E` | `35295465` | `Row` | `Affine combination invariance` | `weights summing to 1 is the condition under which sum l_i v_i is independent of the origin` |
+
+
+### Part P270 — Exterior algebra, Hodge star, Clifford and geometric algebra product identities  (leaves 37574..37648)
+
+
+#### P270.C01 Exterior (wedge) algebra and Hodge star (V = R**n with orthonormal basis e_1..e_n, volume form vol = e_1 ^ ... ^ e_n)  (leaves 37574..37608, 35 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Exterior algebra** | |
+| 37574 | `0x2C4F` | `a1a52b98` | `Row` | `Dimension of the k-th exterior power` | `dim Lambda**k(R**n) = C(n,k); total dimension of Lambda(R**n) is 2**n` |
+| 37575 | `0x2C50` | `4044476d` | `Row` | `Graded commutativity` | `alpha ^ beta = (-1)**(k l) beta ^ alpha for alpha of degree k and beta of degree l` |
+| 37576 | `0x2C51` | `18447521` | `Row` | `Wedge of a vector with itself` | `v ^ v = 0; v1 ^ ... ^ vk = 0 iff the vectors are linearly dependent` |
+| 37577 | `0x2C52` | `33fb6fa2` | `Row` | `Wedge in components (2-vectors)` | `(a ^ b)_ij = a_i b_j - a_j b_i, the 2x2 minors of the matrix [a b]` |
+| 37578 | `0x2C53` | `9d340116` | `Row` | `Wedge of k vectors in components` | `(v1 ^ ... ^ vk)_(i1..ik) = det[(v_r)_(i_s)], the k x k minors` |
+| 37579 | `0x2C54` | `aad8463c` | `Row` | `Norm of a decomposable k-vector` | `\|v1 ^ ... ^ vk\|**2 = det(Gram matrix of v1..vk) = k-volume squared` |
+| 37580 | `0x2C55` | `640315dd` | `Row` | `Inner product on Lambda**k` | `<v1^...^vk, w1^...^wk> = det[<v_i, w_j>] (generalizes Binet-Cauchy)` |
+| 37581 | `0x2C56` | `da99099e` | `Row` | `Top-degree form under linear map` | `(M v1) ^ ... ^ (M vn) = det(M) v1 ^ ... ^ vn` |
+| 37582 | `0x2C57` | `ae93fc46` | `Row` | `Induced map on Lambda**k` | `Lambda**k(M) has matrix of k x k minors (compound matrix C_k(M)); C_k(MN) = C_k(M) C_k(N)` |
+| 37583 | `0x2C58` | `07c1b9cb` | `Row` | `Determinant as exterior power` | `det(M) = Lambda**n(M) acting on the 1-dimensional space Lambda**n(R**n)` |
+| 37584 | `0x2C59` | `29271087` | `Row` | `Exterior derivative properties` | `d(alpha ^ beta) = d alpha ^ beta + (-1)**k alpha ^ d beta; d**2 = 0` |
+| 37585 | `0x2C5A` | `f23f3a31` | `Row` | `Decomposable bivector test` | `a 2-vector B is decomposable iff B ^ B = 0; in R**4 this is the single Plucker relation B12 B34 - B13 B24 + B14 B23 = 0` |
+| 37586 | `0x2C5B` | `2694131b` | `Row` | `Bivector in R**3` | `every 2-vector is decomposable (a ^ b for some a, b); Lambda**2(R**3) is isomorphic to R**3 by Hodge duality` |
+| 37587 | `0x2C5C` | `bf5d0d4a` | `Row` | `Rank of a 2-form` | `the rank of the antisymmetric matrix of a 2-form is even; omega**k != 0 and omega**(k+1) = 0 for rank 2k` |
+| 37588 | `0x2C5D` | `43c36add` | `Row` | `Pfaffian from the top power` | `omega**k/k! = Pf(A) e_1 ^ ... ^ e_(2k) for a 2-form omega = (1/2) sum A_ij e_i ^ e_j on R**(2k)` |
+| | | | | **Hodge star** | |
+| 37589 | `0x2C5E` | `0d4aaec0` | `Row` | `Definition` | `alpha ^ *beta = <alpha, beta> vol for k-forms alpha, beta; * maps Lambda**k to Lambda**(n-k)` |
+| 37590 | `0x2C5F` | `56bd0a32` | `Row` | `Star squared` | `** = (-1)**(k(n-k)) on k-forms for a Riemannian metric (with a sign s for signature (p,q): ** = (-1)**(k(n-k)) s, s = (-1)**q)` |
+| 37591 | `0x2C60` | `6c854fa2` | `Row` | `Hodge star on 0-forms and volume form` | `*1 = vol, *vol = 1` |
+| 37592 | `0x2C61` | `0f378ea4` | `Row` | `Hodge star in R**3 (1-forms)` | `*e1 = e2 ^ e3, *e2 = e3 ^ e1, *e3 = e1 ^ e2` |
+| 37593 | `0x2C62` | `e9844a3b` | `Row` | `Hodge star in R**3 (2-forms)` | `*(e2 ^ e3) = e1, *(e3 ^ e1) = e2, *(e1 ^ e2) = e3` |
+| 37594 | `0x2C63` | `5fc750de` | `Row` | `Cross product from wedge` | `a x b = *(a ^ b) in R**3; a ^ b = *(a x b) as 2-vectors` |
+| 37595 | `0x2C64` | `78d8c617` | `Row` | `Hodge star in R**4 (1-forms)` | `*e1 = e2 ^ e3 ^ e4, *e2 = -e1 ^ e3 ^ e4, *e3 = e1 ^ e2 ^ e4, *e4 = -e1 ^ e2 ^ e3` |
+| 37596 | `0x2C65` | `c70965b0` | `Row` | `Hodge star in R**4 (2-forms)` | `*(e12) = e34, *(e13) = -e24, *(e14) = e23, *(e23) = e14, *(e24) = -e13, *(e34) = e12` |
+| 37597 | `0x2C66` | `f360bfbb` | `Row` | `Star squared in R**4` | `** = -1 on 1-forms and 3-forms, ** = +1 on 2-forms (k = 2: (-1)**4)` |
+| 37598 | `0x2C67` | `b36150d8` | `Row` | `Self-dual and anti-self-dual 2-forms in R**4` | `Lambda**2(R**4) = Lambda**2_+ + Lambda**2_- with *omega = +-omega, each of dimension 3` |
+| 37599 | `0x2C68` | `52886b9b` | `Row` | `Self-dual basis in R**4` | `e12 + e34, e13 - e24, e14 + e23 span Lambda**2_+ ; e12 - e34, e13 + e24, e14 - e23 span Lambda**2_-` |
+| 37600 | `0x2C69` | `93d9d427` | `Row` | `Hodge star in components` | `(*alpha)_(j1..j_(n-k)) = (1/k!) sqrt(det g) epsilon_(i1..ik j1..j_(n-k)) alpha**(i1..ik)` |
+| 37601 | `0x2C6A` | `c2bb6c55` | `Row` | `Hodge star on 1-forms in 3D with a metric` | `(*alpha)_ij = sqrt(det g) epsilon_ijk g**kl alpha_l` |
+| 37602 | `0x2C6B` | `bc8f0bbe` | `Row` | `Codifferential` | `delta = (-1)**(n(k+1)+1) * d * on k-forms in Riemannian signature; delta is the formal adjoint of d` |
+| 37603 | `0x2C6C` | `07761b49` | `Row` | `Hodge Laplacian` | `Delta = d delta + delta d; equals minus the usual Laplacian on functions in flat space (Delta f = -div grad f)` |
+| 37604 | `0x2C6D` | `b265bf90` | `Row` | `Gradient, curl, divergence via d and * in R**3` | `grad f = (d f)^sharp, curl F = (* d F^flat)^sharp, div F = * d * F^flat` |
+| 37605 | `0x2C6E` | `27378537` | `Row` | `Maxwell equations as forms` | `dF = 0, d * F = J (sign conventions vary), with F = E ^ dt + * B` |
+| 37606 | `0x2C6F` | `ab45095f` | `Row` | `Volume form change of coordinates` | `vol = sqrt(det g) dx1 ^ ... ^ dxn; dx^1 ^ ... ^ dx^n transforms with the Jacobian determinant` |
+| 37607 | `0x2C70` | `f9d38fa2` | `Row` | `Hodge dual of a wedge of orthonormal basis vectors` | `*(e_I) = sign(I, I^c) e_(I^c), where sign is the sign of the permutation (I, I^c)` |
+| 37608 | `0x2C71` | `7dede5a7` | `Row` | `Hodge star is an isometry` | `<*alpha, *beta> = <alpha, beta> on Lambda**k(R**n)` |
+
+
+#### P270.C02 Clifford algebra Cl(p,q) and geometric algebra  (leaves 37609..37648, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Definition and dimension** | |
+| 37609 | `0x2C72` | `43625e91` | `Row` | `Defining relation` | `e_i e_j + e_j e_i = 2 eta_ij with eta = diag(+1 (p times), -1 (q times)); dimension 2**(p+q)` |
+| 37610 | `0x2C73` | `e72f9e0d` | `Row` | `Basis` | `products e_I = e_i1 ... e_ik with i1 < ... < ik, plus 1; grade-k part has dimension C(n,k)` |
+| 37611 | `0x2C74` | `c3f43047` | `Row` | `Grade decomposition` | `Cl = sum_(k=0..n) Cl_k as vector space; even subalgebra Cl_even of dimension 2**(n-1)` |
+| 37612 | `0x2C75` | `26e32dc7` | `Row` | `Product of two vectors` | `u v = u.v + u ^ v (inner part symmetric, outer part antisymmetric)` |
+| 37613 | `0x2C76` | `ae156c86` | `Row` | `Symmetric and antisymmetric parts` | `u.v = (u v + v u)/2 and u ^ v = (u v - v u)/2` |
+| 37614 | `0x2C77` | `e699c98a` | `Row` | `Vector inverse` | `u**(-1) = u/(u u) = u/(u.u) for non-null vectors` |
+| 37615 | `0x2C78` | `5c348e2d` | `Row` | `Square of a bivector in Euclidean space` | `for simple unit bivector B = e1 e2, B**2 = -1` |
+| 37616 | `0x2C79` | `ed6a8657` | `Row` | `Pseudoscalar of Cl(3,0)` | `I = e1 e2 e3, I**2 = -1, I commutes with every element; in Cl(2,0), I = e1 e2 has I**2 = -1 and anticommutes with vectors` |
+| 37617 | `0x2C7A` | `8cafe39e` | `Row` | `Cross product in Cl(3,0)` | `a ^ b = I (a x b) and a x b = -I (a ^ b)` |
+| 37618 | `0x2C7B` | `e3c4315d` | `Row` | `Product of vector and bivector` | `a B = a.B + a ^ B with a.B = (a B - B a)/2 a vector and a ^ B = (a B + B a)/2 a trivector` |
+| 37619 | `0x2C7C` | `222d95bc` | `Row` | `Reversion` | `reverse of e_i1 ... e_ik is e_ik ... e_i1; (A B)~ = B~ A~; reverse sign on grade k is (-1)**(k(k-1)/2)` |
+| 37620 | `0x2C7D` | `9aa19fb5` | `Row` | `Grade involution` | `A -> A^ negates odd grades, (A B)^ = A^ B^` |
+| 37621 | `0x2C7E` | `16d8a1c3` | `Row` | `Clifford conjugation` | `bar(A) = reverse of grade-involution, sign on grade k is (-1)**(k(k+1)/2)` |
+| 37622 | `0x2C7F` | `751a85b0` | `Row` | `Reflection in geometric algebra` | `reflection of x in the hyperplane orthogonal to unit vector n: x' = -n x n` |
+| 37623 | `0x2C80` | `663ca073` | `Row` | `Rotor` | `R = exp(-B theta/2) = cos(theta/2) - B sin(theta/2) for a unit simple bivector B with B**2 = -1; R R~ = 1` |
+| 37624 | `0x2C81` | `536ed26f` | `Row` | `Rotation by a rotor` | `x' = R x R~ rotates x by angle theta in the plane of B` |
+| 37625 | `0x2C82` | `4cf6f0f3` | `Row` | `Rotor from two unit vectors` | `R = (1 + b a)/sqrt(2 (1 + a.b)) satisfies R a R~ = b (shortest-arc rotation, defined for a != -b)` |
+| 37626 | `0x2C83` | `d74d0a9b` | `Row` | `Composition of rotations` | `R_total = R2 R1 (apply R1 first); double cover of SO(n) by Spin(n)` |
+| 37627 | `0x2C84` | `33098221` | `Row` | `Rotor in 3D and quaternions` | `R = cos(theta/2) - I n sin(theta/2) with I = e123; i = -e23, j = -e31, k = -e12 identifies Cl(3,0)_even with the quaternions` |
+| 37628 | `0x2C85` | `d5c85e30` | `Row` | `Spin group` | `Spin(n) = {products of an even number of unit vectors}; double covers SO(n), n >= 3; Spin(3) = SU(2), Spin(4) = SU(2) x SU(2), Spin(5) = Sp(2), Spin(6) = SU(4)` |
+| 37629 | `0x2C86` | `af5181b2` | `Row` | `Exponential of a bivector` | `exp(B theta) = cos(theta) + B sin(theta) if B**2 = -1; cosh + B sinh if B**2 = +1; 1 + theta B if B**2 = 0` |
+| | | | | **Classification of real Clifford algebras** | |
+| 37630 | `0x2C87` | `ed510c55` | `Row` | `Small cases (p positive squares, q negative)` | `Cl(1,0) = R + R; Cl(0,1) = C; Cl(2,0) = M2(R); Cl(1,1) = M2(R); Cl(0,2) = H` |
+| 37631 | `0x2C88` | `e14b3f01` | `Row` | `Dimension three` | `Cl(3,0) = M2(C) (Pauli algebra); Cl(0,3) = H + H; Cl(2,1) = M2(R) + M2(R); Cl(1,2) = M2(C)` |
+| 37632 | `0x2C89` | `1a1ca175` | `Row` | `Spacetime algebras` | `Cl(1,3) = M2(H) (signature +---); Cl(3,1) = M4(R) (signature +++-)` |
+| 37633 | `0x2C8A` | `a9ab1aeb` | `Row` | `Cartan periodicity` | `Cl(p+1, q+1) = Cl(p,q) tensor M2(R); Cl(p+2, q) = Cl(q, p) tensor M2(R); Cl(p, q+8) = Cl(p,q) tensor M16(R)` |
+| 37634 | `0x2C8B` | `110dae83` | `Row` | `Complex Clifford algebras` | `Cl_n(C) = M_(2**(n/2))(C) for n even; = M_(2**((n-1)/2))(C) + M_(2**((n-1)/2))(C) for n odd` |
+| 37635 | `0x2C8C` | `452b4140` | `Row` | `Dimension of the irreducible spinor module` | `complex dimension 2**floor(n/2) (Dirac spinor) for Cl_n(C)` |
+| 37636 | `0x2C8D` | `eca85cbd` | `Row` | `Pauli matrices as a Clifford representation` | `e_i -> sigma_i satisfies sigma_i sigma_j = delta_ij + i epsilon_ijk sigma_k, a representation of Cl(3,0) in M2(C)` |
+| 37637 | `0x2C8E` | `42708a18` | `Row` | `Dirac matrices` | `gamma**mu with {gamma**mu, gamma**nu} = 2 eta**(mu nu) represent Cl(1,3) (or Cl(3,1)) on C**4` |
+| 37638 | `0x2C8F` | `7b6c17f5` | `Row` | `Grassmann algebra` | `Cl(0,0,n) (degenerate: e_i**2 = 0) is the exterior algebra Lambda(R**n)` |
+| | | | | **Geometric algebra products** | |
+| 37639 | `0x2C90` | `c00df81c` | `Row` | `Left contraction` | `a _\| (b ^ c) = (a.b) c - (a.c) b` |
+| 37640 | `0x2C91` | `4152e323` | `Row` | `Inner product of a vector and a wedge` | `a.(b1 ^ ... ^ bk) = sum_i (-1)**(i-1) (a.b_i) b1 ^ ... ^ hat(b_i) ^ ... ^ bk` |
+| 37641 | `0x2C92` | `2c13d0c2` | `Row` | `Bivector commutator` | `A x B = (A B - B A)/2 for bivectors A, B is again a bivector (Lie algebra so(n))` |
+| 37642 | `0x2C93` | `09172ddb` | `Row` | `Scalar part of a product` | `<A B>_0 = <B A>_0 (cyclic); defines the trace form` |
+| 37643 | `0x2C94` | `b127a615` | `Row` | `Magnitude` | `\|A\|**2 = <A A~>_0 for the Euclidean signature` |
+| 37644 | `0x2C95` | `880d1f46` | `Row` | `Determinant via pseudoscalar` | `a1 ^ ... ^ an = det[a1..an] I for a1..an in R**n` |
+| 37645 | `0x2C96` | `92d24813` | `Row` | `Cramer rule in geometric algebra` | `x_i = (a_1 ^ ... ^ b ^ ... ^ a_n)/(a_1 ^ ... ^ a_n), b replacing a_i, solves sum x_i a_i = b` |
+| 37646 | `0x2C97` | `da7ddca2` | `Row` | `Projection of a vector onto a blade B` | `P_B(a) = (a _\| B) B**(-1)` |
+| 37647 | `0x2C98` | `55e64e6f` | `Row` | `Rejection from a blade B` | `a - P_B(a) = (a ^ B) B**(-1)` |
+| 37648 | `0x2C99` | `bc099a4f` | `Row` | `Reflection in a k-blade (subspace) B` | `a' = (-1)**(k+1) B a B**(-1) fixes the part of a inside B and negates the part orthogonal to it (k = 1: line reflection n a n**(-1); k = n-1: hyperplane reflection)` |
+
+
+### Part P271 — Quaternion and octonion algebra, rotations in 2d/3d/4d, Euler and axis-angle conversions, Su(2), SO(3) and Wigner D  (leaves 37649..37752)
+
+
+#### P271.C01 Quaternion algebra identities (q = w + x i + y j + z k = (w, v); p = (t, u); conj q* = (w, -v); all checked on random integer quaternions)  (leaves 37649..37701, 53 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Algebra** | |
+| 37649 | `0x2C9A` | `f5db5dc6` | `Row` | `Defining relations` | `i**2 = j**2 = k**2 = i j k = -1; i j = k = -j i, j k = i = -k j, k i = j = -i k` |
+| 37650 | `0x2C9B` | `586a790f` | `Row` | `Product in scalar-vector form` | `p q = (t w - u.v, t v + w u + u x v)` |
+| 37651 | `0x2C9C` | `73576fa4` | `Row` | `Commutator` | `p q - q p = 2 u x v; quaternions commute iff their vector parts are parallel; the center is the real line` |
+| 37652 | `0x2C9D` | `8c49eeac` | `Row` | `Anticommutator` | `p q + q p = 2 (t w - u.v) + 2 t v + 2 w u` |
+| 37653 | `0x2C9E` | `0eabc8e3` | `Row` | `Conjugation of a product` | `(p q)* = q* p*; (q*)* = q; q + q* = 2 w; q q* = q* q = w**2 + \|v\|**2 = \|q\|**2` |
+| 37654 | `0x2C9F` | `5efbf189` | `Row` | `Multiplicative norm` | `\|p q\| = \|p\| \|q\| (Euler four-square identity: (a**2+b**2+c**2+d**2)(e**2+f**2+g**2+h**2) = four squares of the product components)` |
+| 37655 | `0x2CA0` | `2fcc7fcd` | `Row` | `Inverse of a quaternion` | `q**(-1) = q*/\|q\|**2; unit quaternion q**(-1) = q*` |
+| 37656 | `0x2CA1` | `2fa1e9fb` | `Row` | `Real and imaginary parts` | `Re(q) = (q + q*)/2, Im(q) = (q - q*)/2; Re(p q) = Re(q p) = t w - u.v` |
+| 37657 | `0x2CA2` | `85266364` | `Row` | `Square of a pure quaternion` | `v**2 = -\|v\|**2; every pure unit quaternion is a square root of -1 (a 2-sphere of them)` |
+| 37658 | `0x2CA3` | `93209408` | `Row` | `Exponential` | `exp(q) = e**w (cos \|v\| + (v/\|v\|) sin \|v\|); \|exp(q)\| = e**w` |
+| 37659 | `0x2CA4` | `b949651c` | `Row` | `Logarithm` | `log(q) = log \|q\| + (v/\|v\|) acos(w/\|q\|) for v != 0` |
+| 37660 | `0x2CA5` | `8b2f75dd` | `Row` | `Polar form` | `q = \|q\| (cos phi + n sin phi), n = v/\|v\| a unit pure quaternion, phi in [0, pi]` |
+| 37661 | `0x2CA6` | `d74a6f28` | `Row` | `De Moivre for quaternions` | `(cos phi + n sin phi)**m = cos(m phi) + n sin(m phi) for integer m` |
+| 37662 | `0x2CA7` | `d3c48c57` | `Row` | `Square roots of quaternions` | `-1 has infinitely many square roots (all unit pure quaternions); a non-real q has exactly 2 square roots` |
+| 37663 | `0x2CA8` | `cd947e48` | `Row` | `Matrix representation by 2x2 complex matrices` | `q = a + b j with a, b complex maps to [[a, b], [-conj(b), conj(a)]]; det = \|q\|**2` |
+| 37664 | `0x2CA9` | `e21e6164` | `Row` | `Left multiplication matrix L(q) (acting on (w,x,y,z))` | `[[w, -x, -y, -z], [x, w, -z, y], [y, z, w, -x], [z, -y, x, w]]; L(q)**T L(q) = \|q\|**2 I; det L(q) = \|q\|**4` |
+| 37665 | `0x2CAA` | `d64a306a` | `Row` | `Right multiplication matrix R(q)` | `[[w, -x, -y, -z], [x, w, z, -y], [y, -z, w, x], [z, y, -x, w]]; L(p) R(q) = R(q) L(p)` |
+| 37666 | `0x2CAB` | `fd5928ab` | `Row` | `Associativity in matrix form` | `L(p q) = L(p) L(q), R(p q) = R(q) R(p)` |
+| 37667 | `0x2CAC` | `bc9f973c` | `Row` | `Unit quaternions` | `the set {\|q\| = 1} is the group S**3 = SU(2); the pure unit quaternions form S**2` |
+| 37668 | `0x2CAD` | `ecd7a125` | `Row` | `Hurwitz integers` | `quaternions with all-integer or all-half-integer coordinates; 24 units; factorization into primes is unique up to unit migration once the order of the norms of the factors is fixed` |
+| 37669 | `0x2CAE` | `0aeff93a` | `Row` | `Frobenius theorem` | `the only finite-dimensional associative real division algebras are R, C, H` |
+| 37670 | `0x2CAF` | `df029610` | `Row` | `Hurwitz composition theorem` | `normed real division algebras have dimension 1, 2, 4 or 8 (R, C, H, O)` |
+| | | | | **Rotations by quaternions** | |
+| 37671 | `0x2CB0` | `965c0ee6` | `Row` | `Rotation of a vector` | `v' = q v q* for unit q = cos(theta/2) + n sin(theta/2), rotation by angle theta about unit axis n (right-hand rule)` |
+| 37672 | `0x2CB1` | `56ad1d13` | `Row` | `Double cover` | `q and -q give the same rotation; the map S**3 -> SO(3) is a 2:1 homomorphism with kernel {1, -1}` |
+| 37673 | `0x2CB2` | `8a93ad99` | `Row` | `Composition` | `rotation by q1 followed by rotation by q2 corresponds to q2 q1` |
+| 37674 | `0x2CB3` | `260564dd` | `Row` | `Inverse rotation` | `q*` |
+| 37675 | `0x2CB4` | `518b6c48` | `Row` | `Rotation angle from the scalar part` | `w = cos(theta/2); theta = 2 acos(w) in [0, 2 pi] (use \|w\| to get the smaller angle)` |
+| 37676 | `0x2CB5` | `6a69dd7f` | `Row` | `Rotation matrix trace` | `tr R(q) = 3 - 4 (x**2 + y**2 + z**2) = 4 w**2 - 1 = 1 + 2 cos(theta)` |
+| 37677 | `0x2CB6` | `61e2607f` | `Row` | `Quaternion from a rotation matrix` | `w = sqrt(1 + tr R)/2, x = (R32 - R23)/(4 w), y = (R13 - R31)/(4 w), z = (R21 - R12)/(4 w), valid for tr R > -1` |
+| 37678 | `0x2CB7` | `21f71091` | `Row` | `Quaternion from a rotation matrix (Shepperd)` | `pick the largest of w**2, x**2, y**2, z**2 from (1 + tr R)/4, (1 + R11 - R22 - R33)/4, (1 - R11 + R22 - R33)/4, (1 - R11 - R22 + R33)/4 to avoid cancellation` |
+| 37679 | `0x2CB8` | `1bcdf96f` | `Row` | `Axis-angle to quaternion` | `q = (cos(theta/2), sin(theta/2) n); inverse n = v/\|v\|, theta = 2 atan2(\|v\|, w)` |
+| 37680 | `0x2CB9` | `5c4441e4` | `Row` | `ZYX Euler (yaw psi, pitch theta, roll phi) to quaternion` | `w = cos(phi/2) cos(theta/2) cos(psi/2) + sin(phi/2) sin(theta/2) sin(psi/2); x = sin(phi/2) cos(theta/2) cos(psi/2) - cos(phi/2) sin(theta/2) sin(psi/2); y = cos(phi/2) sin(theta/2) cos(psi/2) + sin(phi/2) cos(theta/2) sin(psi/2); z = cos(phi/2) cos(theta/2) sin(psi/2) - sin(phi/2) sin(theta/2) cos(psi/2)` |
+| 37681 | `0x2CBA` | `64c81750` | `Row` | `Quaternion to ZYX Euler` | `phi = atan2(2 (w x + y z), 1 - 2 (x**2 + y**2)); theta = asin(2 (w y - z x)); psi = atan2(2 (w z + x y), 1 - 2 (y**2 + z**2))` |
+| 37682 | `0x2CBB` | `39907617` | `Row` | `Slerp` | `slerp(q0, q1; t) = (sin((1 - t) Omega) q0 + sin(t Omega) q1)/sin(Omega), cos(Omega) = q0.q1; constant angular speed along a great circle` |
+| 37683 | `0x2CBC` | `9b639bf2` | `Row` | `Slerp shortest path` | `negate q1 if q0.q1 < 0; for Omega -> 0 use linear interpolation then normalize` |
+| 37684 | `0x2CBD` | `4c8a7544` | `Row` | `Nlerp` | `nlerp(q0, q1; t) = normalize((1 - t) q0 + t q1); same path as slerp but non-constant speed` |
+| 37685 | `0x2CBE` | `e7f16481` | `Row` | `Angular distance between unit quaternions` | `d(q0, q1) = 2 acos(\|q0.q1\|) is the rotation angle of q0* q1 (a metric on SO(3))` |
+| 37686 | `0x2CBF` | `300d5c99` | `Row` | `Average rotation (chordal L2 mean)` | `the unit eigenvector of sum_i q_i q_i**T with the largest eigenvalue (Markley)` |
+| 37687 | `0x2CC0` | `07894685` | `Row` | `Quaternion derivative from angular velocity` | `dq/dt = (1/2) omega_quat q (space) = (1/2) q omega_body; \|q\| constant since q*.dq/dt is pure` |
+| 37688 | `0x2CC1` | `90a58d16` | `Row` | `Exact integration for constant angular velocity` | `q(t + dt) = exp(dt omega/2) q(t) for constant space-frame omega (pure quaternion omega = (0, omega)); no renormalization drift in exact arithmetic` |
+| | | | | **Octonions** | |
+| 37689 | `0x2CC2` | `4526097a` | `Row` | `Cayley-Dickson doubling` | `(a, b)(c, d) = (a c - d* b, d a + b c*) with (a, b)* = (a*, -b); doubling H gives O, doubling O gives sedenions` |
+| 37690 | `0x2CC3` | `0b1f3791` | `Row` | `Loss of properties along the doubling chain` | `R -> C loses ordering, C -> H loses commutativity, H -> O loses associativity, O -> S loses the division property (zero divisors)` |
+| 37691 | `0x2CC4` | `dba31c28` | `Row` | `Octonion basis` | `1, e1..e7 with e_i**2 = -1, dimension 8 over R` |
+| 37692 | `0x2CC5` | `a904ac51` | `Row` | `Fano plane multiplication` | `e_i e_(i+1) = e_(i+3) with indices mod 7 (triples (1,2,4), (2,3,5), (3,4,6), (4,5,7), (5,6,1), (6,7,2), (7,1,3)); cyclic order within each triple positive` |
+| 37693 | `0x2CC6` | `62477073` | `Row` | `Alternativity` | `x (x y) = (x x) y and (y x) x = y (x x); the subalgebra generated by any two octonions is associative (Artin)` |
+| 37694 | `0x2CC7` | `189efe10` | `Row` | `Moufang identities` | `(x y)(z x) = x (y z) x; x (y (x z)) = (x y x) z; ((x y) z) y = x (y z y)` |
+| 37695 | `0x2CC8` | `6459e7ca` | `Row` | `Norm multiplicativity` | `\|x y\| = \|x\| \|y\| (Degen eight-square identity)` |
+| 37696 | `0x2CC9` | `f394267f` | `Row` | `Associator` | `[x, y, z] = (x y) z - x (y z) is alternating (changes sign under any transposition)` |
+| 37697 | `0x2CCA` | `cd263c8a` | `Row` | `Octonion inverse` | `x**(-1) = x*/\|x\|**2, the unique two-sided inverse; x* x = x x* = \|x\|**2` |
+| 37698 | `0x2CCB` | `80659286` | `Row` | `Automorphism group` | `Aut(O) = G2 (compact, dimension 14) acting on the 7-sphere of imaginary units as S**6 = G2/SU(3)` |
+| 37699 | `0x2CCC` | `be4c4d81` | `Row` | `Seven-dimensional cross product` | `a x b = Im(a b) for imaginary octonions; satisfies a.(a x b) = 0 and \|a x b\|**2 = \|a\|**2 \|b\|**2 - (a.b)**2; exists only in R**3 and R**7` |
+| 37700 | `0x2CCD` | `a6fc3a4e` | `Row` | `7D cross product failure of Jacobi` | `the seven-dimensional cross product does not satisfy the Jacobi identity` |
+| 37701 | `0x2CCE` | `b1fbffb9` | `Row` | `Spin(7) and the octonions` | `Spin(7) acts on the spinor space R**8 = O; Spin(8) triality permutes the three 8-dimensional representations` |
+
+
+#### P271.C02 Rotation matrices in 2D, 3D and 4D (R in SO(n): R**T R = I, det R = 1)  (leaves 37702..37733, 32 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **2D** | |
+| 37702 | `0x2CCF` | `1452d9bf` | `Row` | `Eigenvalues of a 2D rotation` | `e**(+- i theta) with eigenvectors (1, -+ i)/sqrt(2); R(theta) = P diag(e**(i theta), e**(-i theta)) P*` |
+| 37703 | `0x2CD0` | `c420a71d` | `Row` | `Complex form` | `rotation by theta is multiplication by e**(i theta) on z = x + i y` |
+| 37704 | `0x2CD1` | `96648780` | `Row` | `Derivative` | `dR/dtheta = R(theta + pi/2) = J R(theta) with J = [[0, -1], [1, 0]]; R(theta) = exp(theta J)` |
+| 37705 | `0x2CD2` | `a2bcf7de` | `Row` | `Rotation as sum` | `R(theta) = cos(theta) I + sin(theta) J, J**2 = -I` |
+| 37706 | `0x2CD3` | `56097e02` | `Row` | `Shear decomposition (three shears)` | `R(theta) = [[1, -tan(theta/2)], [0, 1]] [[1, 0], [sin theta, 1]] [[1, -tan(theta/2)], [0, 1]] (Paeth)` |
+| 37707 | `0x2CD4` | `7e529473` | `Row` | `Commutant of a 2D rotation` | `the commutant of R(theta) (theta != 0, pi) in M2(R) is the algebra {a I + b J} = C` |
+| | | | | **3D** | |
+| 37708 | `0x2CD5` | `c09eaea2` | `Row` | `Elementary rotations` | `Rx(a) = [[1,0,0],[0,c,-s],[0,s,c]]; Ry(a) = [[c,0,s],[0,1,0],[-s,0,c]]; Rz(a) = [[c,-s,0],[s,c,0],[0,0,1]] (c = cos a, s = sin a)` |
+| 37709 | `0x2CD6` | `3495419a` | `Row` | `Eigenvalues of a 3D rotation` | `1, e**(i theta), e**(-i theta) with trace 1 + 2 cos(theta); every R in SO(3) has the eigenvalue 1 (Euler rotation theorem)` |
+| 37710 | `0x2CD7` | `a112bdb0` | `Row` | `Axis from a rotation matrix` | `axis n proportional to (R32 - R23, R13 - R31, R21 - R12) when sin theta != 0; for theta = pi use the eigenvector of R for +1` |
+| 37711 | `0x2CD8` | `f0038d97` | `Row` | `Rodrigues in matrix form` | `R = I + sin(theta) K + (1 - cos theta) K**2 with K = [n]x` |
+| 37712 | `0x2CD9` | `1de37cfc` | `Row` | `Rodrigues in dyadic form` | `R = cos(theta) I + sin(theta) [n]x + (1 - cos theta) n n**T` |
+| 37713 | `0x2CDA` | `e0a4b236` | `Row` | `Rotation about the axis n by pi` | `R = 2 n n**T - I` |
+| 37714 | `0x2CDB` | `559c9420` | `Row` | `Symmetric and skew parts of R` | `(R + R**T)/2 = cos(theta) I + (1 - cos theta) n n**T; (R - R**T)/2 = sin(theta) [n]x` |
+| 37715 | `0x2CDC` | `6213a397` | `Row` | `Derivatives of the axis-angle rotation with respect to the angle` | `dR/dtheta = K R = cos(theta) K + sin(theta) K**2 with K = [n]x; d**2R/dtheta**2 = K**2 R = -(R - n n**T)` |
+| 37716 | `0x2CDD` | `2d5ab4c6` | `Row` | `Cayley transform` | `R = (I - K)**(-1) (I + K) with K = [a]x gives a rotation by theta = 2 atan(\|a\|) about a/\|a\|; excludes theta = pi` |
+| 37717 | `0x2CDE` | `9772c1c7` | `Row` | `Euler angle conventions` | `12 axis sequences: 6 proper (ZXZ, XYX, YXY, YZY, ZYZ, XZX) and 6 Tait-Bryan (XYZ, XZY, YZX, YXZ, ZXY, ZYX), each intrinsic or extrinsic` |
+| 37718 | `0x2CDF` | `0b6fde67` | `Row` | `ZYX rotation matrix` | `Rz(psi) Ry(theta) Rx(phi) = [[c_psi c_th, c_psi s_th s_ph - s_psi c_ph, c_psi s_th c_ph + s_psi s_ph], [s_psi c_th, s_psi s_th s_ph + c_psi c_ph, s_psi s_th c_ph - c_psi s_ph], [-s_th, c_th s_ph, c_th c_ph]]` |
+| 37719 | `0x2CE0` | `93bfbd4d` | `Row` | `ZYX angles from matrix` | `theta = -asin(R31), phi = atan2(R32, R33), psi = atan2(R21, R11) for cos(theta) != 0` |
+| 37720 | `0x2CE1` | `7fda6df4` | `Row` | `Gimbal lock` | `at theta = +-pi/2 (ZYX) the first and third axes align, only phi -+ psi is determined; the Euler-angle map has rank 2 there` |
+| 37721 | `0x2CE2` | `57d35f15` | `Row` | `Proper Euler ZXZ matrix` | `Rz(a) Rx(b) Rz(c): R33 = cos b, R13 = sin a sin b, R23 = -cos a sin b, R31 = sin b sin c, R32 = sin b cos c` |
+| 37722 | `0x2CE3` | `087fa875` | `Row` | `Number of parameters` | `SO(3) has dimension 3; SO(n) has dimension n(n - 1)/2; rotation matrices have 3 degrees of freedom out of 9 entries` |
+| 37723 | `0x2CE4` | `7eaa42c4` | `Row` | `Volume of SO(3)` | `with Haar measure sin(beta) dalpha dbeta dgamma in ZYZ Euler angles (alpha, gamma in [0, 2 pi), beta in [0, pi]) the total volume is 8 pi**2` |
+| 37724 | `0x2CE5` | `bd7dbc3b` | `Row` | `Rotation angle of a uniform random rotation` | `density p(theta) = (1 - cos theta)/pi on [0, pi] (integrates to 1)` |
+| 37725 | `0x2CE6` | `5e4a197c` | `Row` | `Mean rotation angle of a uniform random rotation` | `E[theta] = pi/2 + 2/pi` |
+| 37726 | `0x2CE7` | `2b5fc880` | `Row` | `Mean trace of a uniform random rotation` | `E[tr R] = 0, E[R] = 0 (3x3 zero matrix)` |
+| | | | | **4D** | |
+| 37727 | `0x2CE8` | `123f08c8` | `Row` | `Rotations by unit quaternion pairs` | `x -> p x q* with unit quaternions p, q acts on R**4 = H; (p, q) and (-p, -q) give the same rotation; SO(4) = (S**3 x S**3)/{+-(1,1)}` |
+| 37728 | `0x2CE9` | `a4dfd12a` | `Row` | `Matrix form` | `rotation matrix = L(p) R(q*) (product of a left and a right isoclinic rotation)` |
+| 37729 | `0x2CEA` | `b37413dd` | `Row` | `Isoclinic rotations` | `left isoclinic: x -> p x, matrix L(p); right isoclinic: x -> x q, matrix R(q); both have all rotation angles equal` |
+| 37730 | `0x2CEB` | `89577900` | `Row` | `Lie algebra so(4)` | `so(4) = so(3) + so(3) (self-dual and anti-self-dual 2-forms), dimension 6` |
+| 37731 | `0x2CEC` | `448afdbd` | `Row` | `Eigenvalues of a 4D rotation` | `e**(+- i a), e**(+- i b); a = b for isoclinic; characteristic polynomial (z**2 - 2 z cos a + 1)(z**2 - 2 z cos b + 1)` |
+| 37732 | `0x2CED` | `1b4f7cc3` | `Row` | `Number of rotation planes in R**n` | `floor(n/2) independent plane rotations; canonical form block-diagonal of 2x2 rotation blocks (and a 1 if n is odd)` |
+| 37733 | `0x2CEE` | `c79c2bdc` | `Row` | `Cayley transform in SO(n)` | `R = (I - A)(I + A)**(-1) maps skew-symmetric A to SO(n) without eigenvalue -1; inverse A = (I - R)(I + R)**(-1)` |
+
+
+#### P271.C03 Su(2), SO(3) and Wigner D-matrices  (leaves 37734..37752, 19 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **SU(2) and SO(3)** | |
+| 37734 | `0x2CEF` | `6c617e9b` | `Row` | `SU(2) elements` | `U = [[a, b], [-conj(b), conj(a)]] with \|a\|**2 + \|b\|**2 = 1; U = exp(-i (theta/2) n.sigma) = cos(theta/2) I - i sin(theta/2) n.sigma` |
+| 37735 | `0x2CF0` | `7856f422` | `Row` | `Adjoint map SU(2) -> SO(3)` | `U (v.sigma) U* = (R v).sigma with R_ij = (1/2) tr(sigma_i U sigma_j U*); kernel {I, -I}` |
+| 37736 | `0x2CF1` | `2ab7092a` | `Row` | `Rotation by theta and the SU(2) character` | `tr U = 2 cos(theta/2); tr R = 1 + 2 cos(theta) = (tr U)**2 - 1` |
+| 37737 | `0x2CF2` | `73e6a2b8` | `Row` | `Euler parametrization` | `U = exp(-i alpha sigma_z/2) exp(-i beta sigma_y/2) exp(-i gamma sigma_z/2); alpha in [0, 2 pi), beta in [0, pi], gamma in [0, 4 pi)` |
+| 37738 | `0x2CF3` | `21a2b865` | `Row` | `Lie algebra isomorphism` | `su(2) = so(3): [J_i, J_j] = i epsilon_ijk J_k, with J_k = sigma_k/2 in the spin-1/2 representation` |
+| 37739 | `0x2CF4` | `9b3901f4` | `Row` | `Hopf map` | `S**3 -> S**2, (a, b) -> (2 Re(a conj b), 2 Im(a conj b), \|a\|**2 - \|b\|**2); fibers are great circles` |
+| 37740 | `0x2CF5` | `d61ad499` | `Row` | `Irreducible representations` | `SU(2) has exactly one irreducible representation V_j of each dimension 2j + 1 (j = 0, 1/2, 1, ...); SO(3) only integer j` |
+| 37741 | `0x2CF6` | `0236ec0a` | `Row` | `Clebsch-Gordan series` | `V_j1 tensor V_j2 = sum_(J = \|j1-j2\|..j1+j2) V_J, dimension (2 j1 + 1)(2 j2 + 1) = sum (2 J + 1)` |
+| 37742 | `0x2CF7` | `46dfcc2d` | `Row` | `Characters of SU(2)` | `chi_j(theta) = sin((2j + 1) theta/2)/sin(theta/2) for rotation by angle theta` |
+| 37743 | `0x2CF8` | `6f998fc3` | `Row` | `Casimir operator` | `J**2 = J_x**2 + J_y**2 + J_z**2 = j (j + 1) I on V_j` |
+| 37744 | `0x2CF9` | `58719658` | `Row` | `Weyl integration formula for SU(2)` | `integral over SU(2) of f dU = (2/pi) integral(0..pi) f(phi) sin**2(phi) dphi for a class function f depending only on the eigenvalue angle phi (eigenvalues e**(+- i phi)), normalized Haar measure` |
+| | | | | **Wigner D-matrices** | |
+| 37745 | `0x2CFA` | `1200898c` | `Row` | `Small d for j = 1/2` | `d**(1/2)(beta) = [[cos(beta/2), -sin(beta/2)], [sin(beta/2), cos(beta/2)]]` |
+| 37746 | `0x2CFB` | `bab1f9dd` | `Row` | `Small d for j = 1` | `d**1(beta) = [[(1 + cos b)/2, -sin b/sqrt(2), (1 - cos b)/2], [sin b/sqrt(2), cos b, -sin b/sqrt(2)], [(1 - cos b)/2, sin b/sqrt(2), (1 + cos b)/2]] with b = beta, rows/columns ordered m = 1, 0, -1` |
+| 37747 | `0x2CFC` | `c31b3acb` | `Row` | `Unitarity and symmetries` | `D**j(R) is unitary; d**j_(m' m)(beta) = (-1)**(m - m') d**j_(m m')(beta) = d**j_(-m, -m')(beta); d**j_(m' m)(-beta) = d**j_(m m')(beta)` |
+| 37748 | `0x2CFD` | `74ede712` | `Row` | `Orthogonality` | `integral D**j_(m' m)(R)* D**(j')_(n' n)(R) dR = delta_jj' delta_m'n' delta_mn/(2 j + 1) (with normalized Haar measure)` |
+| 37749 | `0x2CFE` | `735b7d8d` | `Row` | `Relation to spherical harmonics` | `D**l_(m 0)(alpha, beta, gamma)* = sqrt(4 pi/(2 l + 1)) Y_l**m(beta, alpha)` |
+| 37750 | `0x2CFF` | `10f7b25b` | `Row` | `Addition theorem for Wigner D-matrices` | `D**j_(m' m)(R1 R2) = sum_k D**j_(m' k)(R1) D**j_(k m)(R2)` |
+| 37751 | `0x2D00` | `44f1e35b` | `Row` | `Wigner d and Jacobi polynomials` | `d**j_(m' m)(beta) = sqrt((j+m)!(j-m)!/((j+m')!(j-m')!)) (sin(beta/2))**(m-m') (cos(beta/2))**(m+m') P**(m-m', m+m')_(j-m)(cos beta) for m - m' >= 0 and m + m' >= 0; other index pairs follow from the symmetries` |
+| 37752 | `0x2D01` | `340f1336` | `Row` | `Derivative of d in beta` | `d d**j_(m' m)/d beta = (1/2) [sqrt((j-m')(j+m'+1)) d**j_(m'+1, m) - sqrt((j+m')(j-m'+1)) d**j_(m'-1, m)] (from J_y = (J_+ - J_-)/(2 i))` |
+
+
+### Part P272 — Lie algebra matrices: Pauli, Gell-Mann, Dirac gamma, structure constants, Killing forms, Casimirs, Bch, Cartan matrices, Weyl groups, symplectic and Lorentz matrices  (leaves 37753..37860)
+
+
+#### P272.C01 Pauli, Gell-Mann and Dirac matrices (products, traces, structure constants; all checked numerically)  (leaves 37753..37786, 34 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Pauli matrices** | |
+| 37753 | `0x2D02` | `36a4e292` | `Row` | `Product rule` | `sigma_i sigma_j = delta_ij I + i epsilon_ijk sigma_k; sigma_i**2 = I; sigma_x sigma_y sigma_z = i I` |
+| 37754 | `0x2D03` | `add2224c` | `Row` | `Commutator and anticommutator` | `[sigma_i, sigma_j] = 2 i epsilon_ijk sigma_k; {sigma_i, sigma_j} = 2 delta_ij I` |
+| 37755 | `0x2D04` | `96d40507` | `Row` | `Traces` | `tr sigma_i = 0; tr(sigma_i sigma_j) = 2 delta_ij; tr(sigma_i sigma_j sigma_k) = 2 i epsilon_ijk` |
+| 37756 | `0x2D05` | `91325978` | `Row` | `Vector identity` | `(a.sigma)(b.sigma) = (a.b) I + i (a x b).sigma; (a.sigma)**2 = \|a\|**2 I for real a` |
+| 37757 | `0x2D06` | `10e9e60d` | `Row` | `Completeness relation` | `sum_i (sigma_i)_ab (sigma_i)_cd = 2 delta_ad delta_bc - delta_ab delta_cd` |
+| 37758 | `0x2D07` | `08ef3adc` | `Row` | `Fierz-type identity` | `sum_i sigma_i tensor sigma_i = 2 SWAP - I tensor I on C**2 tensor C**2` |
+| 37759 | `0x2D08` | `1e295dc7` | `Row` | `Expansion of a 2x2 matrix` | `M = (tr M/2) I + sum_i (tr(M sigma_i)/2) sigma_i` |
+| 37760 | `0x2D09` | `d8bca5fd` | `Row` | `Eigenvalues of Pauli matrices` | `+1 and -1 for each sigma_i; for n.sigma with unit n: +-1 with projectors (I +- n.sigma)/2` |
+| 37761 | `0x2D0A` | `8aec246c` | `Row` | `Determinant of a Pauli combination` | `det(a0 I + a.sigma) = a0**2 - \|a\|**2` |
+| 37762 | `0x2D0B` | `0fa5f019` | `Row` | `Inverse of a Pauli combination` | `(a0 I + a.sigma)**(-1) = (a0 I - a.sigma)/(a0**2 - \|a\|**2)` |
+| 37763 | `0x2D0C` | `27230f55` | `Row` | `Hermitian 2x2 matrices and Minkowski space` | `M = x0 I + x.sigma has det M = x0**2 - \|x\|**2, the Minkowski interval; SL(2,C) acts by M -> A M A* preserving it (double cover of the Lorentz group)` |
+| 37764 | `0x2D0D` | `9ca89c37` | `Row` | `Spin-1/2 operators` | `S_i = (hbar/2) sigma_i with [S_i, S_j] = i hbar epsilon_ijk S_k; S**2 = (3/4) hbar**2 I` |
+| 37765 | `0x2D0E` | `446eaab9` | `Row` | `Pauli raising and lowering matrices` | `sigma_+ = (sigma_x + i sigma_y)/2 = [[0,1],[0,0]], sigma_- = [[0,0],[1,0]]; [sigma_+, sigma_-] = sigma_z` |
+| | | | | **Gell-Mann matrices (SU(3))** | |
+| 37766 | `0x2D0F` | `ee2aee2a` | `Row` | `Normalization and commutator` | `tr(lambda_a lambda_b) = 2 delta_ab; [lambda_a, lambda_b] = 2 i f_abc lambda_c; {lambda_a, lambda_b} = (4/3) delta_ab I + 2 d_abc lambda_c` |
+| 37767 | `0x2D10` | `aaf96bf7` | `Row` | `Totally antisymmetric structure constants` | `f_123 = 1; f_147 = f_246 = f_257 = f_345 = 1/2; f_156 = f_367 = -1/2; f_458 = f_678 = sqrt(3)/2 (others by antisymmetry, rest zero)` |
+| 37768 | `0x2D11` | `52737078` | `Row` | `Totally symmetric d constants` | `d_118 = d_228 = d_338 = 1/sqrt(3); d_888 = -1/sqrt(3); d_448 = d_558 = d_668 = d_778 = -1/(2 sqrt(3)); d_146 = d_157 = d_256 = d_344 = d_355 = 1/2; d_247 = d_366 = d_377 = -1/2` |
+| 37769 | `0x2D12` | `da901bb1` | `Row` | `Contractions of f` | `f_acd f_bcd = 3 delta_ab (adjoint Casimir C_A = N = 3 for SU(3), N for SU(N))` |
+| 37770 | `0x2D13` | `d890188b` | `Row` | `Contractions of d` | `d_acd d_bcd = (N**2 - 4)/N delta_ab = (5/3) delta_ab for SU(3)` |
+| 37771 | `0x2D14` | `a3f519a0` | `Row` | `Fundamental Casimir` | `sum_a (lambda_a/2)**2 = C_F I with C_F = (N**2 - 1)/(2N) = 4/3 for SU(3)` |
+| 37772 | `0x2D15` | `f5a53003` | `Row` | `Completeness relation of SU(N) generators` | `sum_a (T_a)_ij (T_a)_kl = (1/2)(delta_il delta_jk - delta_ij delta_kl/N) with T_a = lambda_a/2` |
+| 37773 | `0x2D16` | `4d326d0b` | `Row` | `Trace of three generators` | `tr(T_a T_b T_c) = (1/4)(d_abc + i f_abc)` |
+| 37774 | `0x2D17` | `37365106` | `Row` | `Diagonal generators and weights` | `lambda_3 = diag(1,-1,0), lambda_8 = diag(1,1,-2)/sqrt(3); fundamental weights (1/2, 1/(2 sqrt 3)), (-1/2, 1/(2 sqrt 3)), (0, -1/sqrt 3)` |
+| 37775 | `0x2D18` | `eec3cf43` | `Row` | `Dimension counts` | `dim su(N) = N**2 - 1 (8 for N = 3); rank N - 1; number of generators equals dimension of the adjoint` |
+| 37776 | `0x2D19` | `2a0bf11e` | `Row` | `Jacobi identity for f` | `f_abe f_ecd + f_bce f_ead + f_cae f_ebd = 0` |
+| | | | | **Dirac gamma matrices** | |
+| 37777 | `0x2D1A` | `bc1e2de0` | `Row` | `Clifford relation` | `{gamma**mu, gamma**nu} = 2 eta**(mu nu) I with eta = diag(1,-1,-1,-1); (gamma**0)**2 = I, (gamma**i)**2 = -I` |
+| 37778 | `0x2D1B` | `aca7fee8` | `Row` | `gamma5 definition` | `gamma**5 = i gamma**0 gamma**1 gamma**2 gamma**3; (gamma**5)**2 = I; {gamma**5, gamma**mu} = 0; gamma**5 hermitian` |
+| 37779 | `0x2D1C` | `aec13918` | `Row` | `Trace identities` | `tr(gamma**mu) = 0; tr(gamma**mu gamma**nu) = 4 eta**(mu nu); tr(odd number of gammas) = 0` |
+| 37780 | `0x2D1D` | `ecce5ac5` | `Row` | `Contraction identities` | `gamma**mu gamma_mu = 4 I; gamma**mu gamma**nu gamma_mu = -2 gamma**nu; gamma**mu gamma**nu gamma**rho gamma_mu = 4 eta**(nu rho) I` |
+| 37781 | `0x2D1E` | `9739d3fa` | `Row` | `Feynman slash` | `slash(a) slash(b) + slash(b) slash(a) = 2 a.b I; slash(a)**2 = a.a I; (slash(p) - m)(slash(p) + m) = (p**2 - m**2) I` |
+| 37782 | `0x2D1F` | `b3d00d57` | `Row` | `Spin generators` | `Sigma**(mu nu) = (i/4) [gamma**mu, gamma**nu]; Lorentz transformation of spinors S(Lambda) = exp(-(i/2) omega_(mu nu) Sigma**(mu nu))` |
+| 37783 | `0x2D20` | `8b504b3d` | `Row` | `Spinor transformation of gamma` | `S(Lambda)**(-1) gamma**mu S(Lambda) = Lambda**mu_nu gamma**nu` |
+| 37784 | `0x2D21` | `422ba7f1` | `Row` | `Majorana representation` | `a basis where all gamma**mu are purely imaginary, so the Dirac equation is real` |
+| 37785 | `0x2D22` | `5aab8dd3` | `Row` | `Weyl fermion projectors` | `P_L = (1 - gamma**5)/2, P_R = (1 + gamma**5)/2; P_L + P_R = I, P_L P_R = 0, P_L**2 = P_L` |
+| 37786 | `0x2D23` | `9afbf1c0` | `Row` | `Dimension of Dirac spinor` | `2**floor(d/2) in d spacetime dimensions (4 for d = 4)` |
+
+
+#### P272.C02 Lie algebras: structure constants, Killing forms, Casimirs and Bch  (leaves 37787..37832, 46 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **so(3), su(2), sl(2)** | |
+| 37787 | `0x2D24` | `692451d9` | `Row` | `so(3) basis` | `(L_i)_jk = -epsilon_ijk; [L_i, L_j] = epsilon_ijk L_k; exp(theta n.L) = rotation by theta about n (Rodrigues)` |
+| 37788 | `0x2D25` | `900c9958` | `Row` | `su(2) basis` | `T_i = -i sigma_i/2; [T_i, T_j] = epsilon_ijk T_k` |
+| 37789 | `0x2D26` | `4436178a` | `Row` | `Killing form of so(3)` | `B(X, Y) = tr(ad X ad Y) = tr(X Y); for X = a.L, Y = b.L this is -2 a.b (negative definite, compact algebra)` |
+| 37790 | `0x2D27` | `95687b01` | `Row` | `Killing form of su(2)` | `B(X, Y) = 4 tr(X Y) for su(2) matrices; negative definite` |
+| 37791 | `0x2D28` | `693528d8` | `Row` | `Killing form of sl(n)` | `B(X, Y) = 2n tr(X Y) - 2 tr(X) tr(Y); on sl(n) B = 2n tr(XY)` |
+| 37792 | `0x2D29` | `b88d3bcb` | `Row` | `Killing form of so(n)` | `B(X, Y) = (n - 2) tr(X Y)` |
+| 37793 | `0x2D2A` | `48b1045c` | `Row` | `Killing form of sp(2n)` | `B(X, Y) = (2n + 2) tr(X Y)` |
+| 37794 | `0x2D2B` | `9a11a828` | `Row` | `Killing form and the dual Coxeter number` | `B(X, Y) = 2 h**vee (X, Y) for the invariant form (,) normalized so long roots have squared length 2` |
+| 37795 | `0x2D2C` | `caf850b7` | `Row` | `sl(2) basis` | `e = [[0,1],[0,0]], f = [[0,0],[1,0]], h = diag(1,-1); [h,e] = 2e, [h,f] = -2f, [e,f] = h` |
+| 37796 | `0x2D2D` | `93702db5` | `Row` | `sl(2) Casimir` | `C = h**2/2 + e f + f e commutes with e, f, h; on the (n+1)-dimensional irrep C = n(n + 2)/2` |
+| 37797 | `0x2D2E` | `ed88b8ac` | `Row` | `sl(2) irrep weights` | `V_n has weights n, n-2, ..., -n, dimension n + 1; e raises, f lowers by 2` |
+| 37798 | `0x2D2F` | `448f12e1` | `Row` | `ad-representation of sl(2)` | `in basis (e, h, f): ad e = [[0,-2,0],[0,0,1],[0,0,0]], ad h = diag(2,0,-2)` |
+| 37799 | `0x2D30` | `ec75af8d` | `Row` | `Killing form of sl(2) in (e,h,f)` | `B(h,h) = 8, B(e,f) = 4, other pairings zero` |
+| 37800 | `0x2D31` | `117a58ea` | `Row` | `Structure constants and Jacobi` | `[[X,Y],Z] + [[Y,Z],X] + [[Z,X],Y] = 0; f_ij**k f_kl**m + cyclic = 0` |
+| 37801 | `0x2D32` | `77a88b29` | `Row` | `Lie algebra of the Lorentz group so(1,3)` | `generators J_i, K_i with [J_i, J_j] = i epsilon_ijk J_k, [J_i, K_j] = i epsilon_ijk K_k, [K_i, K_j] = -i epsilon_ijk J_k; so(1,3)_C = sl(2,C) + sl(2,C)` |
+| 37802 | `0x2D33` | `187f6086` | `Row` | `Poincare algebra` | `[P_mu, P_nu] = 0; [M_(mu nu), P_rho] = i (eta_(nu rho) P_mu - eta_(mu rho) P_nu); two Casimirs P**2 and W**2 (Pauli-Lubanski)` |
+| | | | | **Baker-Campbell-Hausdorff** | |
+| 37803 | `0x2D34` | `2daabc53` | `Row` | `Heisenberg commutation` | `for [X,P] central: e**(a X) e**(b P) = e**(a X + b P + a b [X,P]/2) = e**(b P) e**(a X) e**(a b [X,P])` |
+| 37804 | `0x2D35` | `93a63ab8` | `Row` | `Zassenhaus formula` | `e**(X+Y) = e**X e**Y e**(-[X,Y]/2) e**((2 [Y,[X,Y]] + [X,[X,Y]])/6) ...` |
+| 37805 | `0x2D36` | `88afc507` | `Row` | `Derivative of the exponential map` | `d/dt exp(X + t Y) at t = 0 equals exp(X) (1 - exp(-ad X))/(ad X) Y = ((exp(ad X) - 1)/ad X) Y exp(X)` |
+| 37806 | `0x2D37` | `655b9003` | `Row` | `Dexp series` | `(1 - e**(-z))/z = 1 - z/2 + z**2/6 - z**3/24 + ... = sum (-z)**k/(k+1)!; inverse z/(1 - e**(-z)) = 1 + z/2 + z**2/12 - z**4/720 + ... (Bernoulli)` |
+| 37807 | `0x2D38` | `8078abb4` | `Row` | `Trotter product formula` | `e**(X+Y) = lim (e**(X/n) e**(Y/n))**n; first-order error [X,Y]/(2n) in the exponent` |
+| 37808 | `0x2D39` | `b8f7a9f7` | `Row` | `Symmetric BCH to third order` | `log(e**(X/2) e**Y e**(X/2)) = X + Y - [X,[X,Y]]/24 + [Y,[Y,X]]/12 + O(4)` |
+| 37809 | `0x2D3A` | `70041336` | `Row` | `Adjoint action` | `Ad_(e**X) = e**(ad X); det Ad_g = 1 for unimodular groups` |
+| 37810 | `0x2D3B` | `d57c6aa2` | `Row` | `Exponential map of SU(2) is onto, of SL(2,R) is not` | `-[[1, 1],[0, 1]] (negative of a unipotent) in SL(2,R) is not an exponential; every element of SU(2) is` |
+| | | | | **Cartan matrices** | |
+| 37811 | `0x2D3C` | `0d4aaec0` | `Row` | `Definition` | `A_ij = 2 (alpha_i, alpha_j)/(alpha_j, alpha_j) = <alpha_i, alpha_j**vee>; A_ii = 2, A_ij <= 0 for i != j, A_ij = 0 iff A_ji = 0` |
+| 37812 | `0x2D3D` | `f11ddde9` | `Row` | `Determinants` | `det A(A_n) = n + 1; det A(B_n) = 2; det A(C_n) = 2; det A(D_n) = 4; det A(E_6) = 3; det A(E_7) = 2; det A(E_8) = 1; det A(F_4) = 1; det A(G_2) = 1` |
+| 37813 | `0x2D3E` | `2a6cf2f2` | `Row` | `Cartan matrices of rank 2 (A_ij = 2 (alpha_i, alpha_j)/(alpha_j, alpha_j))` | `A_2 = [[2, -1], [-1, 2]]; B_2 = [[2, -2], [-1, 2]] (alpha_1 long); C_2 = its transpose (isomorphic to B_2 by swapping nodes); G_2 = [[2, -1], [-3, 2]] (alpha_1 short)` |
+| 37814 | `0x2D3F` | `5b4eeea6` | `Row` | `Cartan matrix of A_n` | `tridiagonal with 2 on the diagonal and -1 off the diagonal; inverse (A**(-1))_ij = min(i,j) (n + 1 - max(i,j))/(n + 1)` |
+| 37815 | `0x2D40` | `0badba77` | `Row` | `Eigenvalues of the A_n Cartan matrix` | `2 - 2 cos(k pi/(n+1)) = 4 sin**2(k pi/(2(n+1))), k = 1..n` |
+| 37816 | `0x2D41` | `57d61db1` | `Row` | `Cartan matrix of F_4` | `[[2,-1,0,0],[-1,2,-2,0],[0,-1,2,-1],[0,0,-1,2]] (Bourbaki: alpha_1, alpha_2 long)` |
+| 37817 | `0x2D42` | `d94dc210` | `Row` | `Cartan matrix of E_8` | `8x8 with 2 on the diagonal and -1 for each edge of the Dynkin diagram (chain of 7 nodes with an extra node attached to the third node); det = 1 (unimodular, even lattice)` |
+| 37818 | `0x2D43` | `3eb2fa0b` | `Row` | `Dynkin diagrams of simply-laced type` | `A_n (n >= 1), D_n (n >= 4), E_6, E_7, E_8 are exactly the connected positive definite Cartan matrices with symmetric entries` |
+| 37819 | `0x2D44` | `5b97cdd0` | `Row` | `Dimensions` | `dim A_n = n(n + 2); dim B_n = dim C_n = n(2n + 1); dim D_n = n(2n - 1); dim G_2 = 14; dim F_4 = 52; dim E_6 = 78; dim E_7 = 133; dim E_8 = 248` |
+| 37820 | `0x2D45` | `d78f3fd3` | `Row` | `Number of positive roots` | `A_n: n(n+1)/2; B_n, C_n: n**2; D_n: n(n-1); G_2: 6; F_4: 24; E_6: 36; E_7: 63; E_8: 120` |
+| 37821 | `0x2D46` | `570eb033` | `Row` | `Coxeter numbers` | `A_n: n + 1; B_n, C_n: 2n; D_n: 2n - 2; G_2: 6; F_4: 12; E_6: 12; E_7: 18; E_8: 30` |
+| 37822 | `0x2D47` | `c7485ab1` | `Row` | `Dual Coxeter numbers` | `A_n: n + 1; B_n: 2n - 1; C_n: n + 1; D_n: 2n - 2; G_2: 4; F_4: 9; E_6: 12; E_7: 18; E_8: 30` |
+| 37823 | `0x2D48` | `9012176b` | `Row` | `Dimension relation` | `dim g = rank (h + 1) with h the Coxeter number` |
+| 37824 | `0x2D49` | `ed9d860f` | `Row` | `Exponents` | `A_n: 1..n; B_n, C_n: 1, 3, ..., 2n - 1; D_n: 1, 3, ..., 2n - 3 and n - 1; G_2: 1, 5; F_4: 1, 5, 7, 11; E_6: 1, 4, 5, 7, 8, 11; E_7: 1, 5, 7, 9, 11, 13, 17; E_8: 1, 7, 11, 13, 17, 19, 23, 29` |
+| 37825 | `0x2D4A` | `03ec4080` | `Row` | `Weyl reflection matrix` | `s_alpha(v) = v - 2 (v.alpha)/(alpha.alpha) alpha = (I - 2 alpha alpha**T/(alpha**T alpha)) v; order 2, det -1` |
+| 37826 | `0x2D4B` | `eaf432e1` | `Row` | `Weyl group A_n as permutation matrices` | `W(A_n) = S_(n+1) acting on R**(n+1) by permutation matrices (restricted to sum x_i = 0); simple reflections are adjacent transpositions` |
+| 37827 | `0x2D4C` | `a412fc51` | `Row` | `Weyl group B_n and C_n` | `signed permutation matrices (hyperoctahedral group of order 2**n n!)` |
+| 37828 | `0x2D4D` | `877f5025` | `Row` | `Dihedral group I_2(m)` | `generated by two reflections at angle pi/m; order 2m; Coxeter element is rotation by 2 pi/m; W(G_2) = I_2(6)` |
+| 37829 | `0x2D4E` | `cf23a6bd` | `Row` | `Coxeter element eigenvalues` | `e**(2 pi i m_j/h) with m_j the exponents, and the Coxeter number h its order` |
+| 37830 | `0x2D4F` | `3808b94c` | `Row` | `Root lattice and weight lattice index` | `[P : Q] = det A: n + 1 for A_n (center Z/(n+1)), 4 for D_n, 3 for E_6, 2 for E_7, 1 for E_8` |
+| 37831 | `0x2D50` | `00b5ec5e` | `Row` | `Inverse Cartan matrix of E_8` | `integer matrix with all entries positive (E_8 is unimodular); its largest entry is 30 = h` |
+| 37832 | `0x2D51` | `89324d73` | `Row` | `Highest root` | `A_n: e_1 - e_(n+1); sum of coefficients in simple roots equals h - 1` |
+
+
+#### P272.C03 Symplectic, Lorentz and related matrix groups  (leaves 37833..37860, 28 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Symplectic matrices** | |
+| 37833 | `0x2D52` | `97719677` | `Row` | `Standard symplectic form` | `J = [[0, I_n], [-I_n, 0]]; J**T = -J = J**(-1); J**2 = -I; det J = 1; Pf J = (-1)**(n(n-1)/2)` |
+| 37834 | `0x2D53` | `8b542a8e` | `Row` | `Symplectic Lie algebra` | `sp(2n,R) = {A : A**T J + J A = 0} = {J S : S symmetric}; Hamiltonian matrices; dim n(2n+1)` |
+| 37835 | `0x2D54` | `85b307a1` | `Row` | `Hamiltonian matrix block form` | `H = [[A, B], [C, -A**T]] with B, C symmetric; eigenvalues come in pairs +-lambda` |
+| 37836 | `0x2D55` | `b344cd3c` | `Row` | `Symplectic 2x2 matrices` | `Sp(2,R) = SL(2,R); M symplectic iff det M = 1` |
+| 37837 | `0x2D56` | `ec85237c` | `Row` | `Cayley transform on sp` | `S = (I - H)(I + H)**(-1) maps Hamiltonian H to a symplectic matrix` |
+| 37838 | `0x2D57` | `b19f43a2` | `Row` | `Symplectic Gram-Schmidt` | `any symplectic basis (e_i, f_i) with omega(e_i, f_j) = delta_ij, omega(e_i, e_j) = omega(f_i, f_j) = 0 exists (Darboux)` |
+| 37839 | `0x2D58` | `3c3ffa4e` | `Row` | `Williamson theorem` | `any positive definite 2n x 2n matrix is congruent M**T V M = diag(D, D) to a diagonal matrix via symplectic M; D = diag of symplectic eigenvalues (moduli of eigenvalues of i J V)` |
+| 37840 | `0x2D59` | `941abd79` | `Row` | `Symplectic matrix and polar decomposition` | `M = P U with P symmetric positive definite symplectic and U symplectic and orthogonal (U in U(n))` |
+| 37841 | `0x2D5A` | `45216d8c` | `Row` | `Linear Hamiltonian flow` | `x' = J S x with S symmetric has the flow exp(t J S) in Sp(2n,R); conserves x**T S x` |
+| 37842 | `0x2D5B` | `97ac756a` | `Row` | `Orthogonal and symplectic` | `O(2n) intersect Sp(2n,R) = U(n) embedded by A + i B -> [[A, -B], [B, A]]` |
+| | | | | **Lorentz transformations** | |
+| 37843 | `0x2D5C` | `43625e91` | `Row` | `Defining relation` | `Lambda**T eta Lambda = eta with eta = diag(1,-1,-1,-1) (or diag(-1,1,1,1)); O(1,3), dimension 6` |
+| 37844 | `0x2D5D` | `7635250b` | `Row` | `Boost along x` | `Lambda = [[gamma, -gamma beta, 0, 0], [-gamma beta, gamma, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], gamma = 1/sqrt(1 - beta**2)` |
+| 37845 | `0x2D5E` | `e06824c5` | `Row` | `Rapidity form` | `boost = [[cosh eta, -sinh eta], [-sinh eta, cosh eta]] on (ct, x); beta = tanh(eta); rapidities add for collinear boosts` |
+| 37846 | `0x2D5F` | `76f93aee` | `Row` | `General boost to velocity beta-vector` | `Lambda = [[gamma, -gamma beta**T], [-gamma beta, I + (gamma - 1) beta beta**T/\|beta\|**2]]` |
+| 37847 | `0x2D60` | `22b78690` | `Row` | `Composition of boosts (Thomas-Wigner)` | `non-collinear boosts compose to a boost times a spatial rotation (Wigner rotation)` |
+| 37848 | `0x2D61` | `f2cb7fd4` | `Row` | `Velocity addition (collinear)` | `u' = (u + v)/(1 + u v/c**2)` |
+| 37849 | `0x2D62` | `41b40861` | `Row` | `Boost generator` | `K_x = [[0,1,0,0],[1,0,0,0],[0,0,0,0],[0,0,0,0]]; exp(-eta K_x) = boost; K_x**2 = diag(1,1,0,0)` |
+| 37850 | `0x2D63` | `1de9f13b` | `Row` | `Determinant of the boost` | `det = +1, Lambda**0_0 = gamma >= 1 (proper orthochronous component)` |
+| 37851 | `0x2D64` | `00072b54` | `Row` | `Components of the Lorentz group` | `O(1,3) has four components: proper/improper, orthochronous/non-orthochronous; identity component SO+(1,3)` |
+| 37852 | `0x2D65` | `d3dc9d9b` | `Row` | `Lorentz transformation of the field tensor` | `F' = Lambda F Lambda**T; E_parallel' = E_parallel, E_perp' = gamma (E + v x B)_perp` |
+| 37853 | `0x2D66` | `1fb30039` | `Row` | `Minkowski dot product invariance` | `x.y = x**T eta y is invariant: (Lambda x).(Lambda y) = x.y` |
+| 37854 | `0x2D67` | `c99d9d32` | `Row` | `Spinor map SL(2,C) -> SO+(1,3)` | `M -> Lambda with Lambda**mu_nu = (1/2) tr(sigma_bar**mu A sigma_nu A*); kernel +-I` |
+| 37855 | `0x2D68` | `4fe941ff` | `Row` | `Boost from SL(2,C)` | `A = exp((eta/2) n.sigma) (hermitian positive definite, det 1) maps to a boost of rapidity eta along +-n (sign by convention)` |
+| 37856 | `0x2D69` | `c81fdb66` | `Row` | `Rotation from SL(2,C)` | `a unitary A = exp(-i (theta/2) n.sigma) maps to the rotation by theta about n` |
+| 37857 | `0x2D6A` | `44587a8b` | `Row` | `Polar decomposition of a Lorentz transformation` | `Lambda = (boost)(rotation) uniquely` |
+| 37858 | `0x2D6B` | `d564ead5` | `Row` | `Hyperbolic rotation matrix` | `[[cosh t, sinh t], [sinh t, cosh t]] preserves x**2 - y**2; det 1; eigenvalues e**t, e**(-t)` |
+| 37859 | `0x2D6C` | `2f58c88b` | `Row` | `Squeeze mapping` | `diag(e**t, e**(-t)) preserves area and hyperbolas xy = const; Lorentz boost in light-cone coordinates` |
+| 37860 | `0x2D6D` | `a19b9943` | `Row` | `Null rotations` | `exp(t N) with N nilpotent in so(1,3), N**3 = 0; fixes a null direction` |
+
+
+### Part P273 — Norms and inner products: p-norms, Holder and Minkowski variants, dual norms, equivalence constants, matrix norms with derivatives and subgradients, Schatten, Ky Fan, unitarily invariant norms  (leaves 37861..37941)
+
+
+#### P273.C01 Vector norms, dual norms and norm inequalities (x in C**n; all inequalities with sharp constants checked on random and extremal vectors)  (leaves 37861..37901, 41 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **p-norms** | |
+| 37861 | `0x2D6E` | `0d4aaec0` | `Row` | `Definition` | `\|\|x\|\|_p = (sum \|x_i\|**p)**(1/p) for 1 <= p < inf; \|\|x\|\|_inf = max \|x_i\|; \|\|x\|\|_p is a norm iff p >= 1` |
+| 37862 | `0x2D6F` | `3d056169` | `Row` | `Monotonicity` | `\|\|x\|\|_q <= \|\|x\|\|_p for q >= p; \|\|x\|\|_p -> \|\|x\|\|_inf as p -> inf` |
+| 37863 | `0x2D70` | `ccb40f4e` | `Row` | `Sharp equivalence constants` | `\|\|x\|\|_p <= n**(1/p - 1/q) \|\|x\|\|_q for p <= q, attained at x = (1,...,1)` |
+| 37864 | `0x2D71` | `4d756775` | `Row` | `Norm equivalences for 1, 2, inf` | `\|\|x\|\|_2 <= \|\|x\|\|_1 <= sqrt(n) \|\|x\|\|_2; \|\|x\|\|_inf <= \|\|x\|\|_2 <= sqrt(n) \|\|x\|\|_inf; \|\|x\|\|_inf <= \|\|x\|\|_1 <= n \|\|x\|\|_inf` |
+| 37865 | `0x2D72` | `0582d63d` | `Row` | `Dual norm` | `\|\|y\|\|_* = max_(\|\|x\|\| = 1) Re(y* x); the dual of \|\|.\|\|_p is \|\|.\|\|_q with 1/p + 1/q = 1; (\|\|.\|\|_*)_* = \|\|.\|\|; dual of l1 is linf, of l2 is l2` |
+| 37866 | `0x2D73` | `f1c74c52` | `Row` | `Subdifferential of a norm` | `the subdifferential at x != 0 is {g : \|\|g\|\|_* = 1, g* x = \|\|x\|\|}; at 0 it is the dual unit ball` |
+| 37867 | `0x2D74` | `a653c034` | `Row` | `Gradient of the 2-norm` | `grad \|\|x\|\|_2 = x/\|\|x\|\|_2 (x != 0); Hessian (I - x x**T/\|\|x\|\|**2)/\|\|x\|\|` |
+| 37868 | `0x2D75` | `b3301442` | `Row` | `Gradient of the p-norm` | `d \|\|x\|\|_p/d x_i = sign(x_i) \|x_i\|**(p-1)/\|\|x\|\|_p**(p-1) for 1 < p < inf, x != 0` |
+| 37869 | `0x2D76` | `f604d4ad` | `Row` | `Gradient of the squared p-norm` | `d (\|\|x\|\|_p**2)/d x_i = 2 sign(x_i) \|x_i\|**(p-1)/\|\|x\|\|_p**(p-2) for 1 < p < inf` |
+| 37870 | `0x2D77` | `f63be504` | `Row` | `Subgradient of the infinity-norm` | `d\|\|x\|\|_inf = conv{sign(x_i) e_i : \|x_i\| = \|\|x\|\|_inf} for x != 0` |
+| 37871 | `0x2D78` | `0409dff8` | `Row` | `Holder inequality` | `\|y* x\| <= \|\|x\|\|_p \|\|y\|\|_q for 1/p + 1/q = 1; equality iff \|x_i\|**p proportional to \|y_i\|**q (with matching phases)` |
+| 37872 | `0x2D79` | `62626c8f` | `Row` | `Generalized Holder` | `\|\|x y\|\|_r <= \|\|x\|\|_p \|\|y\|\|_q for 1/r = 1/p + 1/q (componentwise product)` |
+| 37873 | `0x2D7A` | `88be5e61` | `Row` | `Cauchy-Schwarz` | `\|<x,y>\| <= \|\|x\|\|_2 \|\|y\|\|_2, equality iff x, y linearly dependent` |
+| 37874 | `0x2D7B` | `d99a9d18` | `Row` | `Cauchy-Schwarz for matrices` | `\|tr(A* B)\|**2 <= tr(A* A) tr(B* B) (Frobenius inner product)` |
+| 37875 | `0x2D7C` | `6c8829dc` | `Row` | `Weighted Cauchy-Schwarz` | `(sum a_i b_i)**2 <= (sum w_i a_i**2)(sum b_i**2/w_i) for w_i > 0` |
+| 37876 | `0x2D7D` | `12cc9f96` | `Row` | `Reverse Cauchy-Schwarz (Polya-Szego)` | `for 0 < m <= a_i/b_i <= M: (sum a_i**2)(sum b_i**2) <= ((m + M)**2/(4 m M)) (sum a_i b_i)**2` |
+| 37877 | `0x2D7E` | `d51a5c22` | `Row` | `Kantorovich inequality` | `for positive definite A with eigenvalues in [m, M]: (x*A x)(x*A**(-1) x) <= ((m+M)**2/(4 m M)) \|\|x\|\|_2**4` |
+| 37878 | `0x2D7F` | `6431f4b4` | `Row` | `Minkowski inequality` | `\|\|x + y\|\|_p <= \|\|x\|\|_p + \|\|y\|\|_p for p >= 1; for 0 < p < 1 the inequality reverses for nonnegative x, y` |
+| 37879 | `0x2D80` | `8d188c32` | `Row` | `Reverse triangle inequality` | `\|\|\|x\|\| - \|\|y\|\|\| <= \|\|x - y\|\|` |
+| 37880 | `0x2D81` | `eb87cf66` | `Row` | `Clarkson inequalities (2 <= p < inf)` | `\|\|x + y\|\|_p**p + \|\|x - y\|\|_p**p <= 2**(p-1) (\|\|x\|\|_p**p + \|\|y\|\|_p**p)` |
+| 37881 | `0x2D82` | `e01370b8` | `Row` | `Jensen and power-mean` | `M_p(x) = (mean \|x_i\|**p)**(1/p) is nondecreasing in p; \|\|x\|\|_p = n**(1/p) M_p(x)` |
+| 37882 | `0x2D83` | `54a84231` | `Row` | `Norm of the all-ones vector` | `\|\|1\|\|_p = n**(1/p), \|\|1\|\|_inf = 1` |
+| 37883 | `0x2D84` | `635f43c0` | `Row` | `Norm of a unit vector` | `\|\|e_i\|\|_p = 1 for every p` |
+| 37884 | `0x2D85` | `1c17289b` | `Row` | `Unit balls` | `l1: cross-polytope with 2n vertices and 2**n facets; linf: cube with 2**n vertices and 2n facets; l2: Euclidean ball; l_p with p < 1: non-convex star body` |
+| 37885 | `0x2D86` | `778f7ec0` | `Row` | `Volume of the l_p unit ball in R**n` | `V_n(p) = (2 Gamma(1 + 1/p))**n/Gamma(1 + n/p); p = 2 gives pi**(n/2)/Gamma(n/2 + 1), p = 1 gives 2**n/n!, p = inf gives 2**n` |
+| 37886 | `0x2D87` | `b2b47e8f` | `Row` | `Polarity of l1 and linf balls` | `the l1 ball is conv{+-e_i}; the linf ball is its polar body, and in general the polar of the l_p ball is the l_q ball` |
+| 37887 | `0x2D88` | `2a87f2a0` | `Row` | `Mahalanobis norm` | `\|\|x\|\|_M = sqrt(x**T M x) for M positive definite; dual norm sqrt(y**T M**(-1) y); gradient M x/\|\|x\|\|_M` |
+| 37888 | `0x2D89` | `4d925759` | `Row` | `Mahalanobis whitening` | `with Sigma = L L**T (Cholesky), d(x, mu) = \|\|L**(-1)(x - mu)\|\|_2` |
+| 37889 | `0x2D8A` | `0be0e927` | `Row` | `Norm from an inner product` | `\|\|x\|\| = sqrt(<x,x>) is a norm; it comes from an inner product iff the parallelogram law holds (Jordan-von Neumann)` |
+| 37890 | `0x2D8B` | `8bd88a9e` | `Row` | `Weighted norm` | `\|\|x\|\|_(W,p) = \|\|W x\|\|_p for invertible W is a norm; its dual norm is \|\|W**(-*) y\|\|_q` |
+| 37891 | `0x2D8C` | `dc3fc141` | `Row` | `Induced norm of a rank-one matrix` | `\|\|a b*\|\|_(p->q) = \|\|a\|\|_q \|\|b\|\|_(p') with 1/p + 1/p' = 1; for p = q = 2 it is \|\|a\|\|_2 \|\|b\|\|_2` |
+| 37892 | `0x2D8D` | `05f5c055` | `Row` | `Total variation (1D, discrete)` | `TV(x) = sum \|x_(i+1) - x_i\| = \|\|D x\|\|_1 with the first-difference operator D; subgradient D**T sign(D x)` |
+| 37893 | `0x2D8E` | `6768ed53` | `Row` | `Elastic net` | `\|\|x\|\|_(en) = lambda1 \|\|x\|\|_1 + (lambda2/2) \|\|x\|\|_2**2; proximal map soft-thresholding then scaling: prox(v) = S_(lambda1)(v)/(1 + lambda2)` |
+| 37894 | `0x2D8F` | `204ee2f9` | `Row` | `Projection onto the l1 ball` | `Euclidean projection of v onto {\|\|x\|\|_1 <= r} is soft-thresholding with threshold tau chosen so that sum max(\|v_i\| - tau, 0) = r (if \|\|v\|\|_1 > r); O(n log n) by sorting` |
+| 37895 | `0x2D90` | `fe894fb9` | `Row` | `Moreau decomposition` | `v = prox_(f)(v) + prox_(f*)(v); for a norm: v = prox_(t\|\|.\|\|)(v) + t P_(dual ball)(v/t)` |
+| 37896 | `0x2D91` | `ccd98b31` | `Row` | `Hardy-Littlewood-Polya (majorization)` | `for decreasingly sorted x, y: x majorized by y iff sum f(x_i) <= sum f(y_i) for all convex f` |
+| 37897 | `0x2D92` | `97c883df` | `Row` | `Rearrangement inequality` | `sum a_i b_(sigma(i)) is maximal when both are sorted the same way, minimal when sorted oppositely` |
+| 37898 | `0x2D93` | `fa64a788` | `Row` | `Chebyshev sum inequality` | `for a_1 <= ... <= a_n and b_1 <= ... <= b_n: (1/n) sum a_i b_i >= (mean a)(mean b)` |
+| 37899 | `0x2D94` | `1a0e31fa` | `Row` | `AM-GM-HM` | `harmonic <= geometric <= arithmetic mean (power means M_(-1) <= M_0 <= M_1) for positive entries` |
+| 37900 | `0x2D95` | `7e6dd4d4` | `Row` | `Young inequality` | `a b <= a**p/p + b**q/q for a, b >= 0, 1/p + 1/q = 1; equality iff a**p = b**q` |
+| 37901 | `0x2D96` | `33fde064` | `Row` | `Dual norm by maximization` | `max a.x subject to \|\|x\|\|_2 = 1 is \|\|a\|\|_2 attained at x = a/\|\|a\|\|_2; max a.x subject to \|\|x\|\|_p = 1 is \|\|a\|\|_q` |
+
+
+#### P273.C02 Matrix norms, derivatives and subgradients (A in C**(m x n), singular values sigma_1 >= ... >= sigma_r, r = min(m,n))  (leaves 37902..37941, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Induced and entrywise norms** | |
+| 37902 | `0x2D97` | `7356a38b` | `Row` | `Spectral norm` | `\|\|A\|\|_2 = sigma_1(A) = sqrt(lambda_max(A* A)); invariant under unitary transformations; \|\|A\|\|_2 = \|\|A*\|\|_2` |
+| 37903 | `0x2D98` | `8d5fb7fb` | `Row` | `Max norm` | `\|\|A\|\|_max = max \|a_ij\| is not submultiplicative; n \|\|A\|\|_max is` |
+| 37904 | `0x2D99` | `a7cadb21` | `Row` | `Norm equivalences for matrices` | `\|\|A\|\|_2 <= \|\|A\|\|_F <= sqrt(r) \|\|A\|\|_2; \|\|A\|\|_max <= \|\|A\|\|_2 <= sqrt(mn) \|\|A\|\|_max; \|\|A\|\|_2 <= sqrt(\|\|A\|\|_1 \|\|A\|\|_inf); \|\|A\|\|_1/sqrt(m) <= \|\|A\|\|_2 <= sqrt(n) \|\|A\|\|_1` |
+| 37905 | `0x2D9A` | `f51a4666` | `Row` | `Spectral radius bounds by norms` | `rho(A) <= \|\|A\|\| for any consistent norm; rho(A) = lim \|\|A**k\|\|**(1/k) (Gelfand); \|\|A\|\|_2 = rho(A) for normal A` |
+| 37906 | `0x2D9B` | `fed9ff0b` | `Row` | `Induced p -> q norm` | `\|\|A\|\|_(p->q) = max_x \|\|A x\|\|_q/\|\|x\|\|_p; \|\|A\|\|_(p->q) = \|\|A*\|\|_(q*->p*) with Holder conjugates` |
+| 37907 | `0x2D9C` | `7089e5bc` | `Row` | `Entrywise p-norm (Schatten-free)` | `\|\|A\|\|_(p) = (sum \|a_ij\|**p)**(1/p); p = 2 is Frobenius; not submultiplicative for p > 2` |
+| 37908 | `0x2D9D` | `eca0d543` | `Row` | `Nuclear norm duality` | `the dual of the spectral norm is the nuclear norm: \|\|A\|\|_* = max{Re tr(B* A) : \|\|B\|\|_2 <= 1}` |
+| 37909 | `0x2D9E` | `ecf57bab` | `Row` | `Mixed norms (L_(2,1))` | `\|\|A\|\|_(2,1) = sum_j \|\|a_j\|\|_2 over columns; dual \|\|.\|\|_(2,inf) (max column 2-norm); used for group sparsity` |
+| 37910 | `0x2D9F` | `75a98ed0` | `Row` | `Submultiplicativity` | `\|\|A B\|\| <= \|\|A\|\| \|\|B\|\| for induced norms, Frobenius and Schatten norms; \|\|A B\|\|_F <= \|\|A\|\|_2 \|\|B\|\|_F` |
+| 37911 | `0x2DA0` | `cc048e50` | `Row` | `Norm of a Kronecker product` | `\|\|A tensor B\|\|_2 = \|\|A\|\|_2 \|\|B\|\|_2; \|\|A tensor B\|\|_F = \|\|A\|\|_F \|\|B\|\|_F` |
+| 37912 | `0x2DA1` | `8af17fa8` | `Row` | `Norm of a block diagonal matrix` | `\|\|diag(A, B)\|\|_2 = max(\|\|A\|\|_2, \|\|B\|\|_2); Frobenius: sqrt of sum of squares` |
+| 37913 | `0x2DA2` | `19f0e82f` | `Row` | `Norm of a rank-one matrix` | `\|\|a b*\|\|_2 = \|\|a b*\|\|_F = \|\|a\|\|_2 \|\|b\|\|_2` |
+| 37914 | `0x2DA3` | `03fa011f` | `Row` | `Norm of a projector` | `\|\|P\|\|_2 = 1 for an orthogonal projector P != 0; for an oblique projector \|\|P\|\|_2 = 1/sin(theta), theta the smallest angle between range(P) and null(P)` |
+| | | | | **Derivatives and subgradients** | |
+| 37915 | `0x2DA4` | `d8e556a6` | `Row` | `Gradient of the Frobenius norm` | `d \|\|A\|\|_F/d A = A/\|\|A\|\|_F; d (\|\|A\|\|_F**2)/dA = 2A` |
+| 37916 | `0x2DA5` | `1ab7b741` | `Row` | `Gradient of the spectral norm` | `for simple sigma_1 with left/right singular vectors u1, v1: d \|\|A\|\|_2/d A = u1 v1* (Re part for complex)` |
+| 37917 | `0x2DA6` | `ca9355a2` | `Row` | `Subdifferential of the spectral norm` | `d\|\|A\|\|_2 = {U1 W V1* : W Hermitian positive semidefinite, tr W = 1} where the columns of U1, V1 are the left and right singular vectors for sigma_1 (a singleton u1 v1* if sigma_1 is simple)` |
+| 37918 | `0x2DA7` | `89dc1234` | `Row` | `Gradient of sum of top-k singular values (Ky Fan norm)` | `at a gap sigma_k > sigma_(k+1) the Ky Fan k-norm has gradient U_k V_k*` |
+| 37919 | `0x2DA8` | `cdf47f43` | `Row` | `Gradient of the trace norm in the PSD case` | `d tr(A) = I, d \|\|A\|\|_* = I on the PSD cone` |
+| 37920 | `0x2DA9` | `6195f236` | `Row` | `Gradient of the Schatten-p norm` | `d \|\|A\|\|_(S_p)/dA = U diag(sigma**(p-1)) V*/\|\|A\|\|_(S_p)**(p-1) for 1 < p < inf, A != 0` |
+| 37921 | `0x2DAA` | `b1bb5f09` | `Row` | `Gradient of the squared Schatten-p norm` | `d \|\|A\|\|_(S_p)**2/dA = 2 U diag(sigma**(p-1)) V*/\|\|A\|\|_(S_p)**(p-2)` |
+| 37922 | `0x2DAB` | `07f94a8e` | `Row` | `Gradient of log det(A**T A)` | `d log det(A**T A)/dA = 2 A (A**T A)**(-1) for A with full column rank` |
+| 37923 | `0x2DAC` | `e2039b46` | `Row` | `Gradient of the operator norm of a product` | `d \|\|A x\|\|_2/dA = (A x) x**T/\|\|A x\|\|_2` |
+| 37924 | `0x2DAD` | `c18598cd` | `Row` | `Gradient of the induced 1-norm` | `\|\|A\|\|_1 = max_j \|\|a_j\|\|_1; subgradient is sign(a_j) e_j**T at an active column j` |
+| 37925 | `0x2DAE` | `a05f5161` | `Row` | `Gradient of the induced inf-norm` | `\|\|A\|\|_inf = max_i \|\|row_i\|\|_1; subgradient e_i sign(row_i) at an active row i` |
+| | | | | **Schatten, Ky Fan and unitarily invariant norms** | |
+| 37926 | `0x2DAF` | `7ce772aa` | `Row` | `Schatten p-norm` | `\|\|A\|\|_(S_p) = (sum sigma_i**p)**(1/p); p = 1 nuclear (trace) norm, p = 2 Frobenius, p = inf spectral` |
+| 37927 | `0x2DB0` | `56a9458d` | `Row` | `Duality of Schatten norms` | `the dual of S_p is S_q with 1/p + 1/q = 1; \|tr(A* B)\| <= \|\|A\|\|_(S_p) \|\|B\|\|_(S_q)` |
+| 37928 | `0x2DB1` | `cf7c2588` | `Row` | `Ky Fan k-norm` | `\|\|A\|\|_(k) = sum_(i=1..k) sigma_i(A); k = 1 spectral, k = r nuclear; variational: max{Re tr(U* A V) : U, V m x k, n x k with orthonormal columns}` |
+| 37929 | `0x2DB2` | `00b5737e` | `Row` | `Ky Fan dominance` | `\|\|\|A\|\|\| <= \|\|\|B\|\|\| for every unitarily invariant norm iff \|\|A\|\|_(k) <= \|\|B\|\|_(k) for all k` |
+| 37930 | `0x2DB3` | `4dc00943` | `Row` | `Unitarily invariant norms` | `\|\|\|A\|\|\| = g(sigma(A)) for a symmetric gauge function g; examples: Schatten p-norms, Ky Fan norms` |
+| 37931 | `0x2DB4` | `79f56870` | `Row` | `Weyl and Lidskii (singular values)` | `\|sigma_i(A) - sigma_i(B)\| <= \|\|A - B\|\|_2; Lidskii-Mirsky: \|\|diag(sigma(A) - sigma(B))\|\|\| <= \|\|\|A - B\|\|\| for unitarily invariant norms` |
+| 37932 | `0x2DB5` | `06be6755` | `Row` | `Hoffman-Wielandt` | `sum (lambda_i(A) - lambda_i(B))**2 <= \|\|A - B\|\|_F**2 for Hermitian A, B with eigenvalues sorted the same way` |
+| 37933 | `0x2DB6` | `440ec338` | `Row` | `Mirsky theorem` | `\|\|\|A - B\|\|\| >= \|\|\|diag(sigma(A) - sigma(B))\|\|\| for any unitarily invariant norm` |
+| 37934 | `0x2DB7` | `f9489a40` | `Row` | `Eckart-Young-Mirsky` | `min_(rank B <= k) \|\|\|A - B\|\|\| = \|\|\|diag(0,..,0,sigma_(k+1),...)\|\|\|; for spectral norm sigma_(k+1); for Frobenius sqrt(sum_(i>k) sigma_i**2)` |
+| 37935 | `0x2DB8` | `f0ebfaf6` | `Row` | `Pinching inequality` | `\|\|\|diag blocks of A\|\|\| <= \|\|\|A\|\|\| for unitarily invariant norms` |
+| 37936 | `0x2DB9` | `ed519438` | `Row` | `Hadamard product bound` | `\|\|A o B\|\|_2 <= \|\|A\|\|_2 \|\|B\|\|_2 (Schur)` |
+| 37937 | `0x2DBA` | `0e7ca753` | `Row` | `Numerical radius` | `w(A) = max{\|x* A x\| : \|\|x\|\|_2 = 1}; (1/2)\|\|A\|\|_2 <= w(A) <= \|\|A\|\|_2; w(A) = \|\|A\|\|_2 for normal A` |
+| 37938 | `0x2DBB` | `6a1b6bf2` | `Row` | `Numerical range` | `W(A) = {x* A x : \|\|x\|\|_2 = 1} is convex (Toeplitz-Hausdorff) and contains the spectrum; for a 2x2 matrix it is an ellipse with foci at the eigenvalues` |
+| 37939 | `0x2DBC` | `369dd6d4` | `Row` | `Power inequality for numerical radius` | `w(A**k) <= w(A)**k (Berger)` |
+| 37940 | `0x2DBD` | `084d919f` | `Row` | `Norm of the matrix exponential` | `\|\|e**(tA)\|\|_2 <= e**(t mu_2(A)) with mu_2(A) = lambda_max((A + A*)/2) the logarithmic norm` |
+| 37941 | `0x2DBE` | `8f056c98` | `Row` | `Properties of the log norm` | `mu(A + B) <= mu(A) + mu(B); \|mu(A)\| <= \|\|A\|\|; mu(A) >= alpha(A) (spectral abscissa)` |
+
+
+### Part P274 — Named matrices I: Jordan, shift, companion, circulant, tridiagonal Toeplitz, Hankel, Hilbert, Cauchy and Vandermonde matrices with spectrum, determinant and inverse  (leaves 37942..38032)
+
+
+#### P274.C01 Jordan blocks, shifts, companion matrices (N = nilpotent upper shift with ones on the superdiagonal, J = lambda I + N of size n)  (leaves 37942..37968, 27 leaves)
+
+| ord | pid | key | kind | expression | Closed form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Jordan block and shifts** | |
+| 37942 | `0x2DBF` | `245f64a4` | `Row` | `Powers of a Jordan block` | `(J**k)_(i,i+j) = C(k,j) lambda**(k-j) for j <= min(k, n-1-i); J**k = sum_(j=0..n-1) C(k,j) lambda**(k-j) N**j` |
+| 37943 | `0x2DC0` | `623d49fb` | `Row` | `Exponential of a Jordan block` | `exp(tJ) = e**(lambda t) sum_(j=0..n-1) (t**j/j!) N**j, entry (i,i+j) = t**j e**(lambda t)/j!` |
+| 37944 | `0x2DC1` | `df3aa1c0` | `Row` | `Inverse of a Jordan block` | `J**(-1) = sum_(j=0..n-1) (-1)**j lambda**(-j-1) N**j for lambda != 0, entry (i,i+j) = (-1)**j/lambda**(j+1)` |
+| 37945 | `0x2DC2` | `6b6b46ae` | `Row` | `Function of a Jordan block` | `f(J)_(i,i+j) = f**(j)(lambda)/j! (upper triangular Toeplitz); f(J) depends on f, f', ..., f**(n-1) at lambda` |
+| 37946 | `0x2DC3` | `9de278c3` | `Row` | `Derivative of a Jordan block function` | `d f(J)/d lambda = f'(J), entries f**(j+1)(lambda)/j!` |
+| 37947 | `0x2DC4` | `1d44aaff` | `Row` | `Minimal and characteristic polynomial of J` | `both equal (x - lambda)**n; geometric multiplicity 1; J is non-diagonalizable for n >= 2` |
+| 37948 | `0x2DC5` | `2bc2e676` | `Row` | `Nilpotent shift powers` | `N**k has ones on the k-th superdiagonal; N**n = 0; nilpotency index n` |
+| 37949 | `0x2DC6` | `d8b897bb` | `Row` | `Singular values of N` | `n - 1 ones and one zero; N**T N = diag(0, 1, ..., 1), N N**T = diag(1, ..., 1, 0)` |
+| 37950 | `0x2DC7` | `f027c83e` | `Row` | `Resolvent of a Jordan block` | `(zI - J)**(-1) = sum_(j=0..n-1) N**j/(z - lambda)**(j+1); norm blows up like 1/\|z - lambda\|**n as z -> lambda` |
+| 37951 | `0x2DC8` | `528f7c41` | `Row` | `Growth of powers` | `the (1,n) entry of J**k is C(k,n-1) lambda**(k-n+1) ~ k**(n-1) lambda**(k-n+1)/(n-1)!, and \|\|J**k\|\|_2 is asymptotic to its modulus for lambda != 0; for \|lambda\| = 1 the growth is polynomial of degree n - 1` |
+| 37952 | `0x2DC9` | `5f82cbac` | `Row` | `Neumann series` | `(I - N)**(-1) = I + N + ... + N**(n-1), the upper triangular all-ones matrix` |
+| 37953 | `0x2DCA` | `7bfb9171` | `Row` | `Singular values of the all-ones triangle` | `the upper triangular matrix of ones has singular values 1/(2 sin((2k - 1) pi/(2 (2n + 1)))), k = 1..n; so \|\|.\|\|_2 = 1/(2 sin(pi/(2(2n+1)))) ~ (2n + 1)/pi for large n; the inverse I - N has singular values 2 sin((2k - 1) pi/(2(2n+1)))` |
+| 37954 | `0x2DCB` | `59af008a` | `Row` | `Cyclic shift` | `P e_j = e_(j+1 mod n): P**n = I, P is a permutation matrix of the n-cycle, eigenvalues the n-th roots of unity e**(2 pi i k/n), eigenvectors Fourier vectors` |
+| 37955 | `0x2DCC` | `b09d70a7` | `Row` | `Jordan form of a nilpotent matrix` | `partition of n by block sizes; the number of blocks equals dim ker N; nilpotent orbits are indexed by partitions of n` |
+| 37956 | `0x2DCD` | `266e5c65` | `Row` | `Generalized eigenvectors` | `(A - lambda I)**k v = 0, (A - lambda I)**(k-1) v != 0; Jordan chain length k; dimension of the generalized eigenspace equals the algebraic multiplicity` |
+| | | | | **Companion matrices** | |
+| 37957 | `0x2DCE` | `fb8a7b34` | `Row` | `Companion matrix (ones on the superdiagonal)` | `C for p(x) = x**n + a_(n-1) x**(n-1) + ... + a_0 has last row (-a_0, ..., -a_(n-1)); det(x I - C) = p(x)` |
+| 37958 | `0x2DCF` | `b29c3995` | `Row` | `Determinant, trace` | `det C = (-1)**n a_0; tr C = -a_(n-1); eigenvalues are the roots of p` |
+| 37959 | `0x2DD0` | `e026bd4e` | `Row` | `Eigenvectors of a companion matrix` | `C v = lambda v for v = (1, lambda, lambda**2, ..., lambda**(n-1))**T when p(lambda) = 0` |
+| 37960 | `0x2DD1` | `70467791` | `Row` | `Diagonalization of a companion matrix` | `for distinct roots C = V diag(lambda_k) V**(-1) with V the Vandermonde matrix V_(ik) = lambda_k**(i-1)` |
+| 37961 | `0x2DD2` | `80dc32f4` | `Row` | `Nonderogatory` | `the minimal polynomial of C equals its characteristic polynomial; each eigenvalue has geometric multiplicity 1` |
+| 37962 | `0x2DD3` | `f59758e6` | `Row` | `Cauchy root bound` | `every root satisfies \|z\| <= 1 + max_k \|a_k\| (from \|\|C\|\|_inf-type bound)` |
+| 37963 | `0x2DD4` | `550d0128` | `Row` | `Fujiwara root bound` | `\|z\| <= 2 max(\|a_(n-1)\|, \|a_(n-2)\|**(1/2), ..., \|a_1\|**(1/(n-1)), \|a_0/2\|**(1/n))` |
+| 37964 | `0x2DD5` | `6714085c` | `Row` | `Gershgorin bound for companion` | `\|z\| <= max(1, sum \|a_k\|)` |
+| 37965 | `0x2DD6` | `cf93722e` | `Row` | `Condition of a root` | `for a simple root z of p: dz/da_k = -z**k/p'(z), so dz = -sum dk a_k z**k/p'(z) first order` |
+| 37966 | `0x2DD7` | `4bfa18ca` | `Row` | `Wilkinson polynomial root sensitivity` | `for p(x) = prod_(k=1..20) (x - k) the coefficient of x**19 perturbed by delta moves the root k by -delta k**19/p'(k), \|p'(k)\| = (k-1)!(20-k)!; magnitude 8.2e-18 (k = 1), 7.6e6 (k = 10), 2.1e9 (k = 15), 4.3e7 (k = 20) per unit delta` |
+| 37967 | `0x2DD8` | `2d9b41ef` | `Row` | `Frobenius normal form` | `a nonderogatory matrix is similar to the companion matrix of its characteristic polynomial; rational canonical form is block diagonal of companions of invariant factors` |
+| 37968 | `0x2DD9` | `020b9672` | `Row` | `Circulant companion` | `the companion matrix of x**n - c is a weighted cyclic shift with eigenvalues the n-th roots of c` |
+
+
+#### P274.C02 Circulant, Toeplitz and tridiagonal families (n x n)  (leaves 37969..38005, 37 leaves)
+
+| ord | pid | key | kind | expression | Closed form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Circulant** | |
+| 37969 | `0x2DDA` | `0d4aaec0` | `Row` | `Definition` | `C = circ(c_0, ..., c_(n-1)) with C_(jk) = c_((k - j) mod n) = sum_k c_k P**k with P the cyclic shift` |
+| 37970 | `0x2DDB` | `ee9ff56e` | `Row` | `Eigenvalues and eigenvectors` | `lambda_m = sum_(k=0..n-1) c_k omega**(mk), omega = e**(2 pi i/n); eigenvector (omega**(mj))_(j=0..n-1)` |
+| 37971 | `0x2DDC` | `12c972b8` | `Row` | `Diagonalization of a circulant matrix` | `C = F* diag(lambda) F with F the unitary DFT matrix; C is normal` |
+| 37972 | `0x2DDD` | `d3bfc272` | `Row` | `Determinant of a circulant matrix` | `det C = prod_(m=0..n-1) sum_k c_k omega**(mk) (resultant of c(x) and x**n - 1)` |
+| 37973 | `0x2DDE` | `c55fb2a6` | `Row` | `Singular values` | `\|lambda_m\|, m = 0..n-1 (C normal)` |
+| 37974 | `0x2DDF` | `619b29b9` | `Row` | `Inverse of a circulant matrix` | `circulant with eigenvalues 1/lambda_m; computed by one FFT of c, a division, one inverse FFT` |
+| 37975 | `0x2DE0` | `5c21bea7` | `Row` | `Algebra` | `circulants are closed under addition, multiplication (cyclic convolution), transpose and inversion, and commute` |
+| 37976 | `0x2DE1` | `23e55624` | `Row` | `Cyclic convolution theorem` | `C x = ifft(fft(c) o fft(x)) up to the index convention; cost O(n log n)` |
+| 37977 | `0x2DE2` | `566113cf` | `Row` | `Symmetric circulant` | `c_k = c_(n-k): real eigenvalues lambda_m = c_0 + 2 sum_(k=1..floor((n-1)/2)) c_k cos(2 pi mk/n) (+ c_(n/2) (-1)**m for n even)` |
+| 37978 | `0x2DE3` | `394b9d2d` | `Row` | `Cyclic second difference` | `circ(2, -1, 0, ..., 0, -1) has eigenvalues 2 - 2 cos(2 pi m/n) = 4 sin**2(pi m/n), eigenvalue 0 for m = 0 (constants)` |
+| 37979 | `0x2DE4` | `772ce649` | `Row` | `Skew-circulant` | `with C_(jk) = c_(k-j) for k >= j and -c_(n+k-j) for k < j: eigenvalues sum_k c_k zeta**k with zeta**n = -1 (zeta = e**(i pi (2m + 1)/n))` |
+| 37980 | `0x2DE5` | `c616cb40` | `Row` | `Block circulant and Kronecker` | `block circulants with blocks B_k are block-diagonalized by F tensor I: eigenvalue blocks sum_k omega**(mk) B_k` |
+| 37981 | `0x2DE6` | `c054e43d` | `Row` | `Strang preconditioner` | `for a Toeplitz T the Strang circulant copies the central diagonals; for symbol positive, eigenvalues of C**(-1) T cluster at 1 (CG converges in O(1) iterations)` |
+| 37982 | `0x2DE7` | `326ac78e` | `Row` | `T. Chan optimal circulant` | `c(T) = argmin_(C circulant) \|\|C - T\|\|_F has entries c_k = ((n - k) t_k + k t_(k-n))/n` |
+| 37983 | `0x2DE8` | `78d21ee6` | `Row` | `Szego eigenvalue distribution` | `for a Toeplitz matrix T_n(f) with real symbol f in L**1, eigenvalues equidistribute like f: (1/n) sum g(lambda_j) -> (1/2 pi) integral g(f(theta)) dtheta` |
+| | | | | **Tridiagonal Toeplitz** | |
+| 37984 | `0x2DE9` | `10aa8f7b` | `Row` | `Eigenvalues of a tridiagonal Toeplitz matrix` | `tridiag(c, b, a) (sub c, diagonal b, super a) has eigenvalues b + 2 sqrt(a c) cos(k pi/(n + 1)), k = 1..n` |
+| 37985 | `0x2DEA` | `61947cd3` | `Row` | `Eigenvectors of a tridiagonal Toeplitz matrix` | `v_k(j) = (c/a)**(j/2) sin(j k pi/(n + 1)), j = 1..n` |
+| 37986 | `0x2DEB` | `ce238958` | `Row` | `Determinant recurrence of a tridiagonal Toeplitz matrix` | `D_n = b D_(n-1) - a c D_(n-2), D_0 = 1, D_1 = b` |
+| 37987 | `0x2DEC` | `1b286bea` | `Row` | `Closed form determinant` | `D_n = (r_1**(n+1) - r_2**(n+1))/(r_1 - r_2) with r_1, r_2 roots of r**2 - b r + a c; for b = 2 sqrt(ac) cos(theta): D_n = (ac)**(n/2) sin((n + 1) theta)/sin(theta)` |
+| 37988 | `0x2DED` | `b9af95e6` | `Row` | `1-D Laplacian T = tridiag(-1, 2, -1)` | `eigenvalues 4 sin**2(k pi/(2(n+1))), eigenvectors sin(j k pi/(n+1)); det T = n + 1` |
+| 37989 | `0x2DEE` | `883abfee` | `Row` | `Inverse of the 1-D Laplacian` | `(T**(-1))_ij = min(i,j) (n + 1 - max(i,j))/(n + 1) (discrete Green function)` |
+| 37990 | `0x2DEF` | `a96dfa76` | `Row` | `Condition number of the 1-D Laplacian` | `kappa_2(T) = cot**2(pi/(2(n+1))) ~ 4 (n+1)**2/pi**2` |
+| 37991 | `0x2DF0` | `b57683c7` | `Row` | `Neumann Laplacian (corner entries 1)` | `tridiag(-1,2,-1) with T_11 = T_nn = 1: eigenvalues 2 - 2 cos(k pi/n), k = 0..n-1, eigenvectors cos(k pi (2j - 1)/(2n)); singular (constants)` |
+| 37992 | `0x2DF1` | `83b08161` | `Row` | `Periodic Laplacian` | `circulant tridiag with corners -1: eigenvalues 2 - 2 cos(2 pi k/n), k = 0..n-1` |
+| 37993 | `0x2DF2` | `f79a6ff3` | `Row` | `Dirichlet-Neumann Laplacian` | `tridiag(-1,2,-1) with only T_nn = 1: eigenvalues 2 - 2 cos((2k - 1) pi/(2n + 1)), k = 1..n; det = 1` |
+| 37994 | `0x2DF3` | `02c96751` | `Row` | `Jacobi iteration on T` | `spectral radius rho(J) = cos(pi/(n+1))` |
+| 37995 | `0x2DF4` | `07d07ba4` | `Row` | `Gauss-Seidel on T` | `rho(GS) = cos**2(pi/(n+1)) = rho(J)**2` |
+| 37996 | `0x2DF5` | `971afabd` | `Row` | `Cholesky factor of the 1-D Laplacian` | `L bidiagonal with L_ii = sqrt((i+1)/i), L_(i+1,i) = -sqrt(i/(i+1))` |
+| 37997 | `0x2DF6` | `9233f151` | `Row` | `LU of the 1-D Laplacian` | `pivots d_i = (i + 1)/i, multipliers -i/(i+1); product of pivots = n + 1` |
+| 37998 | `0x2DF7` | `794df0a2` | `Row` | `Kac-Murdock-Szego matrix` | `A_ij = rho**\|i-j\|, \|rho\| < 1 (AR(1) correlation); det A = (1 - rho**2)**(n-1)` |
+| 37999 | `0x2DF8` | `e595090a` | `Row` | `KMS inverse` | `A**(-1) = (1/(1 - rho**2)) tridiag(-rho, 1 + rho**2, -rho) with the two corner diagonal entries equal to 1` |
+| 38000 | `0x2DF9` | `0458f951` | `Row` | `KMS Cholesky factor` | `A = L L**T with L_i1 = rho**(i-1), L_ij = rho**(i-j) sqrt(1 - rho**2) for 2 <= j <= i` |
+| 38001 | `0x2DFA` | `55cb726a` | `Row` | `KMS eigenvalue bounds` | `(1 - \|rho\|)/(1 + \|rho\|) <= lambda <= (1 + \|rho\|)/(1 - \|rho\|); condition number <= ((1 + \|rho\|)/(1 - \|rho\|))**2` |
+| 38002 | `0x2DFB` | `0944194c` | `Row` | `Tridiagonal inverse structure` | `the inverse of an irreducible tridiagonal matrix is semiseparable: (T**(-1))_ij = u_i v_j for i <= j` |
+| 38003 | `0x2DFC` | `940dcd02` | `Row` | `Thomas algorithm` | `solves a tridiagonal system in about 8n flops (forward elimination and back substitution) without pivoting; stable for diagonally dominant or SPD systems` |
+| 38004 | `0x2DFD` | `41eab30d` | `Row` | `Sylvester tridiagonal determinant (continuant)` | `det of tridiag(c_i; b_i; a_i) obeys D_k = b_k D_(k-1) - a_(k-1) c_(k-1) D_(k-2), equals the continuant K(b_1, ..., b_n) for a_i c_i = -1` |
+| 38005 | `0x2DFE` | `d28444c9` | `Row` | `Continuant and continued fractions` | `K(a_1,...,a_n)/K(a_2,...,a_n) = [a_1; a_2, ..., a_n]; convergents p_n/q_n = K(a_0..a_n)/K(a_1..a_n)` |
+
+
+#### P274.C03 Hankel, Hilbert, Cauchy, Vandermonde and related dense matrices  (leaves 38006..38032, 27 leaves)
+
+| ord | pid | key | kind | expression | Closed form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Hankel and Hilbert** | |
+| 38006 | `0x2DFF` | `555f6ba1` | `Row` | `Hankel moment matrix` | `H_ij = integral x**(i+j-2) dmu(x) is positive definite for a measure with infinite support; det H_n = prod of squared norms of the monic orthogonal polynomials` |
+| 38007 | `0x2E00` | `019883c0` | `Row` | `Hilbert matrix` | `H_ij = 1/(i + j - 1) = integral(0..1) x**(i+j-2) dx; symmetric positive definite; Cauchy-like with x_i = i, y_j = j - 1` |
+| 38008 | `0x2E01` | `2be917cb` | `Row` | `Determinant of the Hilbert matrix` | `det H_n = c_n**4/c_(2n) with c_n = prod_(k=1..n-1) k!; det H_2 = 1/12, det H_3 = 1/2160, det H_4 = 1/6048000` |
+| 38009 | `0x2E02` | `789ddb04` | `Row` | `Inverse for n = 3` | `H_3**(-1) = [[9, -36, 30], [-36, 192, -180], [30, -180, 180]]` |
+| 38010 | `0x2E03` | `ceff3bc7` | `Row` | `Sum of entries of the inverse` | `sum_ij (H_n**(-1))_ij = n**2` |
+| 38011 | `0x2E04` | `6e3cac60` | `Row` | `Condition number of the Hilbert matrix` | `kappa_2(H_n) grows like (1 + sqrt 2)**(4n)/sqrt(n) times a constant, i.e. e**(3.5255 n); kappa_2(H_5) = 4.77e5, kappa_2(H_10) = 1.60e13` |
+| 38012 | `0x2E05` | `5b566fae` | `Row` | `Hilbert inequality` | `for the infinite Hilbert matrix, \|\|H\|\|_2 = pi (spectrum [0, pi]); every finite section has norm < pi` |
+| 38013 | `0x2E06` | `66ce7dcd` | `Row` | `Hilbert matrix as a Gram matrix` | `H = Gram matrix of the monomials 1, x, ..., x**(n-1) in L**2(0,1); normal equations of polynomial least squares are ill-conditioned for the same reason` |
+| 38014 | `0x2E07` | `fd68b794` | `Row` | `Hilbert matrix and Legendre polynomials` | `the Cholesky/LDL factorization of H corresponds to Gram-Schmidt of monomials into shifted Legendre polynomials on [0,1]` |
+| 38015 | `0x2E08` | `5824bf95` | `Row` | `Total positivity` | `the Hilbert matrix is totally positive (all minors positive); so are Cauchy matrices with 0 < x_1 < ... and 0 < y_1 < ...` |
+| 38016 | `0x2E09` | `d574492a` | `Row` | `Fast Hankel/Toeplitz products` | `matrix-vector product in O(n log n) by embedding into a circulant of size 2n` |
+| 38017 | `0x2E0A` | `39280819` | `Row` | `Toeplitz determinant, Szego strong limit` | `det T_n(e**f) ~ G**n E with G = exp((1/2 pi) integral f) and E = exp(sum_(k>=1) k \|f_k\|**2)` |
+| | | | | **Cauchy matrices** | |
+| 38018 | `0x2E0B` | `c68da8b7` | `Row` | `Cauchy matrix` | `C_ij = 1/(x_i + y_j); displacement equation diag(x) C + C diag(y) = 1 1**T (rank-one right side)` |
+| 38019 | `0x2E0C` | `3773759f` | `Row` | `Cauchy matrix as a Schur complement example` | `the Hilbert matrix has x_i = i, y_j = j - 1 in the Cauchy form` |
+| 38020 | `0x2E0D` | `00010c93` | `Row` | `Cauchy matrix positivity` | `for 0 < x_i and 0 < y_j, C is totally positive after ordering; for y = x it is positive definite (Gram matrix of exponentials e**(-x_i t))` |
+| 38021 | `0x2E0E` | `8ce6971b` | `Row` | `Cauchy matrix via Gram of exponentials` | `1/(x_i + x_j) = integral(0..inf) e**(-(x_i + x_j) t) dt` |
+| 38022 | `0x2E0F` | `e3a71da3` | `Row` | `Cauchy-like matrix` | `M with displacement rank r: D_x M - M D_y = G B**T; solves in O(r n**2) (Gohberg-Kailath-Olshevsky)` |
+| | | | | **Vandermonde** | |
+| 38023 | `0x2E10` | `0f390afc` | `Row` | `Definition and determinant` | `V_ij = x_i**(j-1); det V = prod_(i<j) (x_j - x_i); nonsingular iff the nodes are distinct` |
+| 38024 | `0x2E11` | `1093b753` | `Row` | `Polynomial interpolation` | `solving V c = f gives the monomial coefficients of the interpolating polynomial; V**(-1) rows are the coefficients of the Lagrange basis polynomials` |
+| 38025 | `0x2E12` | `d5668c43` | `Row` | `Inverse via Lagrange polynomials` | `(V**(-1))_(jk) = coefficient of x**(j-1) in L_k(x) = prod_(m != k) (x - x_m)/(x_k - x_m)` |
+| 38026 | `0x2E13` | `3d31fcbe` | `Row` | `Vandermonde on roots of unity` | `V = sqrt(n) F* (up to ordering) is unitary after scaling: V V* = n I` |
+| 38027 | `0x2E14` | `d9c1c15c` | `Row` | `Condition number growth` | `for real nodes kappa(V) grows exponentially in n (Gautschi-Inglese); for the n-th roots of unity kappa_2 = 1` |
+| 38028 | `0x2E15` | `8f790a14` | `Row` | `Bjorck-Pereyra algorithm` | `solves V c = f in O(n**2) flops using Newton divided differences; componentwise accurate for ordered positive nodes` |
+| 38029 | `0x2E16` | `3b1f434a` | `Row` | `Confluent Vandermonde` | `with rows (1/r!) d**r/dx**r (x**k) at node x_i for r = 0..m_i - 1: det = prod_(i<j) (x_j - x_i)**(m_i m_j); gives Hermite interpolation` |
+| 38030 | `0x2E17` | `79384a8a` | `Row` | `Schur-Vandermonde and discriminant` | `det(V**T V) = discriminant of the polynomial with roots x_i: prod_(i<j) (x_i - x_j)**2` |
+| 38031 | `0x2E18` | `611e6461` | `Row` | `Transposed Vandermonde` | `V**T solves the dual (moment) problem sum_i w_i x_i**k = m_k (Gaussian quadrature weights from moments)` |
+| 38032 | `0x2E19` | `3b090b2d` | `Row` | `Vandermonde and Lagrange nodal polynomials` | `V_(n+1) determinant recursion: det V_(n+1)/det V_n = prod_(i<=n) (x_(n+1) - x_i)` |
+
+
+### Part P275 — Named matrices II: Pascal, Lehmer, Moler, Frank, Wilkinson, Rosser, Hadamard, Fourier, Dct and Dst, Haar, Givens, permutation, stochastic and graph matrices  (leaves 38033..38129)
+
+
+#### P275.C01 Test matrices and classical dense families (checked numerically or in exact rational arithmetic for small n)  (leaves 38033..38096, 64 leaves)
+
+| ord | pid | key | kind | expression | Closed form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Pascal, Lehmer, Moler, Frank, Wilkinson, Rosser** | |
+| 38033 | `0x2E1A` | `0ae6d812` | `Row` | `Lower triangular Pascal matrix` | `P_ij = C(i-1, j-1); det P = 1; (P**(-1))_ij = (-1)**(i+j) C(i-1, j-1); (P**k)_ij = C(i-1, j-1) k**(i-j)` |
+| 38034 | `0x2E1B` | `63b27585` | `Row` | `Symmetric Pascal matrix` | `S = P P**T with S_ij = C(i+j-2, i-1); det S = 1; S positive definite; S**(-1) = P**(-T) P**(-1) has integer entries` |
+| 38035 | `0x2E1C` | `ff70681e` | `Row` | `Pascal matrix as an exponential` | `P = exp(L) where L has the entries 1, 2, ..., n-1 on the first subdiagonal ((L)_(i+1,i) = i)` |
+| 38036 | `0x2E1D` | `bb7fa830` | `Row` | `Spectrum of the symmetric Pascal matrix` | `eigenvalues occur in reciprocal pairs lambda, 1/lambda (S is similar to S**(-1)); for n = 3 they are 1 and 4 +- sqrt(15)` |
+| 38037 | `0x2E1E` | `c9d23647` | `Row` | `Lehmer matrix` | `A_ij = min(i,j)/max(i,j); symmetric positive definite; det A_n = (2n - 1)!!/(n!)**2 (ratio of successive determinants (2n-1)/n**2)` |
+| 38038 | `0x2E1F` | `f52b3f6f` | `Row` | `Inverse of the Lehmer matrix` | `tridiagonal with (A**(-1))_(ii) = 4 i**3/(4 i**2 - 1) for i < n, (A**(-1))_(nn) = n**2/(2n - 1), (A**(-1))_(i,i+1) = -i (i + 1)/(2i + 1)` |
+| 38039 | `0x2E20` | `28949921` | `Row` | `Moler matrix` | `M = U**T U with U unit upper triangular with -1 above the diagonal: M_ii = i, M_ij = min(i,j) - 2 (i != j); det M = 1; very ill-conditioned (n = 5: smallest eigenvalue 0.0086)` |
+| 38040 | `0x2E21` | `690a2ac6` | `Row` | `Frank matrix` | `F_ij = n + 1 - max(i,j) for j >= i - 1, else 0 (upper Hessenberg); det F = 1; eigenvalues positive and come in reciprocal pairs; the small eigenvalues are very sensitive` |
+| 38041 | `0x2E22` | `df924d50` | `Row` | `Wilkinson tridiagonal W_n+` | `symmetric tridiagonal with diagonal \|(n-1)/2 - i\| (i = 0..n-1) and off-diagonal ones; W_21+ has its two largest eigenvalues 10.746194182903322 and 10.746194182903393, equal to 13 digits` |
+| 38042 | `0x2E23` | `9d75c5ae` | `Row` | `Wilkinson matrix with growth 2**(n-1)` | `lower part -1, diagonal 1, last column 1: Gaussian elimination with partial pivoting has growth factor 2**(n-1) (the worst case attained)` |
+| 38043 | `0x2E24` | `b855173e` | `Row` | `Rosser matrix` | `symmetric 8x8 integer matrix with eigenvalues -10 sqrt(10405), 0, 510 - 100 sqrt(26), 1000, 1000, 1020, 510 + 100 sqrt(26), 10 sqrt(10405); trace 4040` |
+| 38044 | `0x2E25` | `83b2ba8f` | `Row` | `Grcar matrix` | `Toeplitz matrix with -1 on the first subdiagonal and 1 on the diagonal and on the next k superdiagonals (k = 3 standard); highly non-normal, eigenvalues extremely ill-conditioned, pseudospectra much larger than the spectrum` |
+| 38045 | `0x2E26` | `a9d4a8d9` | `Row` | `Kahan matrix` | `upper triangular with diagonal s**(i-1), entries -c s**(i-1) above, s**2 + c**2 = 1: column-pivoted QR fails to reveal that the smallest singular value is tiny` |
+| 38046 | `0x2E27` | `b2040f1b` | `Row` | `Triangular matrix with tiny singular value` | `the upper triangular matrix with 1 on the diagonal and -1 above has all diagonal entries 1 but smallest singular value ~ 3 * 2**(-n); its inverse has entries 2**(j-i-1)` |
+| | | | | **Hadamard and Walsh matrices** | |
+| 38047 | `0x2E28` | `0d4aaec0` | `Row` | `Definition` | `H in {+1,-1}**(n x n) with H H**T = n I; \|det H\| = n**(n/2), the maximum of \|det\| over {+-1} matrices by Hadamard's inequality` |
+| 38048 | `0x2E29` | `c00698fb` | `Row` | `Sylvester construction` | `H_(2n) = [[H_n, H_n], [H_n, -H_n]] = H_2 tensor H_n, order 2**k; symmetric H_(2**k) has eigenvalues +-2**(k/2), each with multiplicity 2**(k-1)` |
+| 38049 | `0x2E2A` | `8ff3da43` | `Row` | `Possible orders` | `a Hadamard matrix of order n > 2 requires n = 0 mod 4; the Hadamard conjecture (a matrix exists for every multiple of 4) is open in general, constructions are known for all multiples of 4 below 2000 (the last unknown orders, starting with 668, were reported constructed in August 2026)` |
+| 38050 | `0x2E2B` | `f3413960` | `Row` | `Paley construction I` | `for a prime power q = 3 mod 4: H = I + [[0, 1**T], [-1, Q]] of order q + 1 with the Jacobsthal matrix Q_ij = chi(i - j), chi the quadratic character; Q Q**T = q I - J, Q J = 0` |
+| 38051 | `0x2E2C` | `18acfb8b` | `Row` | `Paley construction II` | `for a prime power q = 1 mod 4: order 2(q + 1) using the symmetric conference matrix C and H = [[C + I, C - I], [C - I, -C - I]]` |
+| 38052 | `0x2E2D` | `1c374316` | `Row` | `Orders reached` | `Sylvester: 2**k; Paley I: 4, 8, 12, 20, 24, 28, ...; Paley II: 6->12, 10->20, 14->28, ...; the smallest order not reached by Sylvester or Paley constructions is 92 (Baumert-Golomb-Hall via Williamson's construction); Kronecker products and other constructions fill further orders` |
+| 38053 | `0x2E2E` | `df0d0ba9` | `Row` | `Walsh-Hadamard transform` | `y = H x costs n log2 n additions via the fast transform; inverse H**(-1) = H/n` |
+| 38054 | `0x2E2F` | `b64fd5e9` | `Row` | `Walsh matrix` | `Hadamard matrix with rows ordered by sequency (number of sign changes); Walsh functions form an orthonormal basis of L**2(0,1)` |
+| 38055 | `0x2E30` | `845372d1` | `Row` | `Barba bound` | `for odd n the maximal determinant of a {+1,-1} matrix is at most sqrt(2n - 1) (n - 1)**((n-1)/2), attained only if 2n - 1 is a perfect square` |
+| 38056 | `0x2E31` | `18d3f326` | `Row` | `Conference matrix` | `symmetric C with zero diagonal, +-1 off diagonal, C C**T = (n - 1) I; exists for n = 2 mod 4 when n - 1 is a sum of two squares (necessary)` |
+| | | | | **Fourier, cosine, sine and Haar matrices** | |
+| 38057 | `0x2E32` | `22bc99ff` | `Row` | `Unitary DFT` | `F_jk = e**(-2 pi i j k/n)/sqrt(n) (j,k = 0..n-1); F F* = I; F**T = F` |
+| 38058 | `0x2E33` | `b8ca2724` | `Row` | `Powers of the DFT matrix` | `F**2 = permutation j -> -j mod n; F**4 = I; so the eigenvalues lie in {1, -1, -i, i}` |
+| 38059 | `0x2E34` | `c214adf5` | `Row` | `Multiplicities of the DFT eigenvalues (1, -1, -i, i)` | `n = 4m: (m+1, m, m, m-1); n = 4m+1: (m+1, m, m, m); n = 4m+2: (m+1, m+1, m, m); n = 4m+3: (m+1, m+1, m+1, m)` |
+| 38060 | `0x2E35` | `e0f34f29` | `Row` | `Trace of the DFT matrix` | `tr F = (1/sqrt n) sum_j e**(-2 pi i j**2/n) = (1 - i)(1 + i**n)/2 (Gauss sum): 1, 0, -i, 1 - i for n = 1, 2, 3, 0 (mod 4)` |
+| 38061 | `0x2E36` | `a389da2e` | `Row` | `DFT of a circulant` | `F circ(c) F* = diag(sqrt(n) F c) (eigenvalues = unnormalized DFT of the first row/column)` |
+| 38062 | `0x2E37` | `9ee4e52f` | `Row` | `Radix-2 FFT cost` | `n log2(n)/2 butterflies, about 5 n log2 n real flops for complex data, versus 8 n**2 for the matrix product` |
+| 38063 | `0x2E38` | `0ffe7ca1` | `Row` | `DFT matrix factorization` | `for the unnormalized DFT matrices W_n: W_(2n) = [[I, D],[I, -D]] diag(W_n, W_n) Pi (Cooley-Tukey) with D = diag(1, w, ..., w**(n-1)), w = e**(-2 pi i/(2n)), Pi the even-odd permutation` |
+| 38064 | `0x2E39` | `2f11424c` | `Row` | `DCT-II matrix` | `C_kj = alpha_k cos(pi k (2j + 1)/(2n)), alpha_0 = sqrt(1/n), alpha_k = sqrt(2/n); orthogonal; C**T = DCT-III = C**(-1)` |
+| 38065 | `0x2E3A` | `086708cb` | `Row` | `DCT-II diagonalizes the Neumann Laplacian` | `C T_N C**T = diag(2 - 2 cos(pi k/n)) for T_N = tridiag(-1,2,-1) with corner entries 1` |
+| 38066 | `0x2E3B` | `ca77a2eb` | `Row` | `DST-I matrix` | `S_kj = sqrt(2/(n+1)) sin(pi (k+1)(j+1)/(n+1)); symmetric orthogonal involution S**2 = I` |
+| 38067 | `0x2E3C` | `9ffe5662` | `Row` | `DST-I diagonalizes the Dirichlet Laplacian` | `S tridiag(-1,2,-1) S = diag(4 sin**2((k+1) pi/(2(n+1))))` |
+| 38068 | `0x2E3D` | `31c20b38` | `Row` | `Energy compaction` | `the DCT-II is asymptotically (n -> inf) the Karhunen-Loeve transform of an AR(1) process with correlation rho -> 1` |
+| 38069 | `0x2E3E` | `65b9c3a8` | `Row` | `Haar matrix` | `H_1 = [1]; H_(2n) = [[H_n tensor (1, 1)], [I_n tensor (1, -1)]]; rows orthogonal with squared norms n, n, n/2, n/2, n/4 (4 rows), ... ; fast transform in O(n)` |
+| 38070 | `0x2E3F` | `a17d35bf` | `Row` | `Hartley matrix` | `cas(x) = cos x + sin x: H_jk = cas(2 pi j k/n)/sqrt(n) is real orthogonal and symmetric, H**2 = I` |
+| 38071 | `0x2E40` | `8fc3bb52` | `Row` | `Real orthogonal form of the DFT` | `the Hartley matrix equals Re F - Im F (with the sign convention e**(-i x))` |
+| 38072 | `0x2E41` | `96791fd4` | `Row` | `Chebyshev-Vandermonde and DCT` | `the matrix [T_k(x_j)] at Chebyshev nodes cos(pi (j + 1/2)/n) is the unnormalized DCT-II (up to the factor)` |
+| | | | | **Householder, Givens and permutation matrices** | |
+| 38073 | `0x2E42` | `49261ae4` | `Row` | `Householder matrix` | `H = I - 2 v v**T/(v**T v): symmetric, orthogonal, involution, det -1, eigenvalues -1 (once) and +1 (n - 1 times)` |
+| 38074 | `0x2E43` | `b3ad03d3` | `Row` | `Householder QR cost` | `2 n**2 (m - n/3) flops for the factorization of an m x n matrix, 4 n**3/3 for square` |
+| 38075 | `0x2E44` | `558ef9a1` | `Row` | `Givens rotation` | `G(i,j,theta) = I except G_ii = G_jj = cos theta, G_ij = sin theta, G_ji = -sin theta; orthogonal, det 1` |
+| 38076 | `0x2E45` | `7884256f` | `Row` | `Givens zeroing formula` | `for (a, b): r = sqrt(a**2 + b**2), c = a/r, s = b/r gives [[c, s], [-s, c]] (a, b)**T = (r, 0)**T` |
+| 38077 | `0x2E46` | `2de587ed` | `Row` | `Givens QR cost` | `3 n**2 (m - n/3) flops (50% more than Householder) but zeroes one entry at a time, good for sparse and Hessenberg matrices` |
+| 38078 | `0x2E47` | `76834333` | `Row` | `Givens for Hessenberg QR step` | `reduces an upper Hessenberg matrix to triangular with n - 1 rotations, O(n**2) flops per step` |
+| 38079 | `0x2E48` | `12fd786e` | `Row` | `Permutation matrix` | `P_sigma e_j = e_(sigma(j)); P_sigma P_tau = P_(sigma tau); P**(-1) = P**T; det = sgn(sigma); tr = number of fixed points` |
+| 38080 | `0x2E49` | `7d32df88` | `Row` | `Eigenvalues of a permutation matrix` | `for every cycle of length l the l-th roots of unity; the order of P is lcm of the cycle lengths` |
+| 38081 | `0x2E4A` | `b4baa887` | `Row` | `Number of permutation matrices` | `n!, forming the symmetric group S_n` |
+| 38082 | `0x2E4B` | `0cc6e96a` | `Row` | `Birkhoff-von Neumann theorem` | `a matrix is doubly stochastic iff it is a convex combination of permutation matrices; the Birkhoff polytope has dimension (n - 1)**2 and n! vertices` |
+| 38083 | `0x2E4C` | `48d476c4` | `Row` | `Caratheodory bound for Birkhoff` | `every doubly stochastic matrix is a convex combination of at most (n - 1)**2 + 1 permutation matrices` |
+| 38084 | `0x2E4D` | `2c2859f9` | `Row` | `Sinkhorn theorem` | `a positive square matrix A has unique positive diagonal matrices D_1, D_2 (up to scalar) with D_1 A D_2 doubly stochastic; Sinkhorn iteration alternately normalizes rows and columns` |
+| 38085 | `0x2E4E` | `0ebc851f` | `Row` | `Majorization and doubly stochastic matrices` | `x is majorized by y iff x = D y for some doubly stochastic D (Hardy-Littlewood-Polya)` |
+| 38086 | `0x2E4F` | `12158478` | `Row` | `Permanent of doubly stochastic matrices` | `per D >= n!/n**n with equality only for J/n (van der Waerden, Egorychev-Falikman)` |
+| | | | | **Stochastic matrices** | |
+| 38087 | `0x2E50` | `2499bc2a` | `Row` | `Row-stochastic matrix` | `P >= 0 entrywise, P 1 = 1: eigenvalue 1, spectral radius 1, all eigenvalues in the unit disc` |
+| 38088 | `0x2E51` | `ffd1d839` | `Row` | `Stationary distribution` | `pi P = pi, pi >= 0, sum pi = 1; unique for irreducible P (Perron-Frobenius), pi_i = 1/(expected return time to i)` |
+| 38089 | `0x2E52` | `6a06dcb8` | `Row` | `Convergence of an ergodic chain` | `for primitive P: P**k -> 1 pi, rate \|lambda_2\|**k; total variation distance <= C \|lambda_2\|**k` |
+| 38090 | `0x2E53` | `fa3ab39b` | `Row` | `Reversible chain` | `pi_i P_ij = pi_j P_ji (detailed balance) makes D**(1/2) P D**(-1/2) symmetric with D = diag(pi), real spectrum` |
+| 38091 | `0x2E54` | `1bb10dc3` | `Row` | `Google matrix` | `G = alpha P + (1 - alpha) 1 v**T with a probability vector v: second eigenvalue satisfies \|lambda_2\| <= alpha (Haveliwala-Kamvar), 1 for the PageRank vector` |
+| 38092 | `0x2E55` | `d160572b` | `Row` | `Fundamental matrix of an absorbing chain` | `for an absorbing chain with transient block Q: N = (I - Q)**(-1) = sum Q**k gives expected visits; expected absorption time N 1` |
+| 38093 | `0x2E56` | `c0cda6e7` | `Row` | `Perron-Frobenius for a positive matrix` | `simple positive eigenvalue rho(A) with positive eigenvector, strictly larger than the modulus of every other eigenvalue` |
+| 38094 | `0x2E57` | `553c1bd0` | `Row` | `Collatz-Wielandt bounds` | `min_i (A x)_i/x_i <= rho(A) <= max_i (A x)_i/x_i for any positive x` |
+| 38095 | `0x2E58` | `114d2c52` | `Row` | `M-matrix` | `A = s I - B with B >= 0 and s >= rho(B): A**(-1) >= 0 if s > rho(B); Z-matrix with positive principal minors` |
+| 38096 | `0x2E59` | `36e670f8` | `Row` | `Doubly stochastic circulant` | `circ(c_0, ..., c_(n-1)) with c_k >= 0, sum c_k = 1 is doubly stochastic; eigenvalues sum c_k e**(2 pi i mk/n)` |
+
+
+#### P275.C02 Graph matrices: Laplacian and adjacency spectra of standard graphs (L = D - A; n vertices; all spectra verified by direct computation)  (leaves 38097..38129, 33 leaves)
+
+| ord | pid | key | kind | expression | Spectrum and counts |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Laplacian spectra** | |
+| 38097 | `0x2E5A` | `87ee4ae4` | `Row` | `Path P_n (Laplacian spectrum)` | `Laplacian eigenvalues 2 - 2 cos(k pi/n), k = 0..n-1; algebraic connectivity 2 - 2 cos(pi/n) ~ pi**2/n**2` |
+| 38098 | `0x2E5B` | `045891d8` | `Row` | `Cycle C_n (Laplacian spectrum)` | `Laplacian eigenvalues 2 - 2 cos(2 pi k/n), k = 0..n-1 (every value occurs twice except 0 and, for even n, 4); lambda_2 = 2 - 2 cos(2 pi/n)` |
+| 38099 | `0x2E5C` | `1a37fb7c` | `Row` | `Star K_(1,n-1) (Laplacian spectrum)` | `0, 1 (multiplicity n - 2), n` |
+| 38100 | `0x2E5D` | `355d479d` | `Row` | `Hypercube Q_d (Laplacian spectrum)` | `2k with multiplicity C(d,k), k = 0..d (n = 2**d)` |
+| 38101 | `0x2E5E` | `8a6e72e8` | `Row` | `Petersen graph (Laplacian spectrum)` | `Laplacian 0, 2 (x5), 5 (x4); adjacency 3, 1 (x5), -2 (x4)` |
+| 38102 | `0x2E5F` | `ff340374` | `Row` | `Wheel W_n (hub joined to an n-cycle, n + 1 vertices) (Laplacian spectrum)` | `Laplacian 0, n + 1, and 3 - 2 cos(2 pi k/n) for k = 1..n-1` |
+| 38103 | `0x2E60` | `a61da6b5` | `Row` | `Cartesian product (Laplacian spectrum)` | `L(G box H) = L(G) tensor I + I tensor L(H): eigenvalues lambda_i(G) + mu_j(H); grid P_m x P_n has (2 - 2 cos(i pi/m)) + (2 - 2 cos(j pi/n))` |
+| 38104 | `0x2E61` | `5aff73d2` | `Row` | `Tree on n vertices (Laplacian spectrum)` | `sum of Laplacian eigenvalues = 2 (n - 1); lambda_2 >= 2 (1 - cos(pi/n)) with equality iff the tree is a path (among trees)` |
+| 38105 | `0x2E62` | `955016d1` | `Row` | `Disjoint union (Laplacian spectrum)` | `spectrum is the union; the multiplicity of 0 equals the number of connected components` |
+| | | | | **Adjacency spectra** | |
+| 38106 | `0x2E63` | `6dcdbb6d` | `Row` | `Path P_n (adjacency spectrum)` | `2 cos(k pi/(n+1)), k = 1..n` |
+| 38107 | `0x2E64` | `5bc32271` | `Row` | `Cycle C_n (adjacency spectrum)` | `2 cos(2 pi k/n), k = 0..n-1` |
+| 38108 | `0x2E65` | `701ead9c` | `Row` | `Hypercube Q_d (adjacency spectrum)` | `d - 2k with multiplicity C(d,k), k = 0..d` |
+| 38109 | `0x2E66` | `00f7c055` | `Row` | `Star K_(1,n-1) (adjacency spectrum)` | `+-sqrt(n-1), 0 (n - 2 times)` |
+| 38110 | `0x2E67` | `0cddadf4` | `Row` | `Strongly regular graph srg(n,k,lambda,mu) (adjacency spectrum)` | `eigenvalues k and the two roots of x**2 - (lambda - mu) x - (k - mu) = 0; Petersen srg(10,3,0,1) gives 1 and -2` |
+| 38111 | `0x2E68` | `768b1cad` | `Row` | `Closed walks and triangles (adjacency spectrum)` | `tr A**k counts closed walks of length k; number of triangles = tr A**3/6` |
+| 38112 | `0x2E69` | `f6daa6a2` | `Row` | `Regular graphs (adjacency spectrum)` | `d-regular: Laplacian eigenvalues d - mu_i; spectral radius d with eigenvector 1; connected iff d is simple` |
+| 38113 | `0x2E6A` | `cb26a206` | `Row` | `Bipartite graphs (adjacency spectrum)` | `adjacency spectrum symmetric about 0; normalized Laplacian has eigenvalue 2 iff bipartite (component)` |
+| 38114 | `0x2E6B` | `74f6abde` | `Row` | `Spectral radius bounds of a graph (adjacency spectrum)` | `max(sqrt(Delta), average degree) <= rho(A) <= Delta; for connected graphs equality at the upper end iff regular` |
+| | | | | **Spectral graph theory facts** | |
+| 38115 | `0x2E6C` | `659931dd` | `Row` | `Spanning trees of standard graphs` | `K_n: n**(n-2) (Cayley); C_n: n; K_(a,b): a**(b-1) b**(a-1); hypercube Q_d: 2**(2**d - d - 1) prod_(k=1..d) k**C(d,k)` |
+| 38116 | `0x2E6D` | `d11b5457` | `Row` | `Laplacian bounds` | `lambda_2 <= n delta/(n - 1); lambda_max <= n; lambda_max >= Delta + 1; lambda_2 <= kappa(G) (vertex connectivity, Fiedler)` |
+| 38117 | `0x2E6E` | `3ae4db61` | `Row` | `Interlacing for edge addition` | `adding an edge raises each Laplacian eigenvalue weakly: lambda_i(G) <= lambda_i(G + e) <= lambda_(i+1)(G)` |
+| 38118 | `0x2E6F` | `6c9f1524` | `Row` | `Cheeger inequality (combinatorial)` | `for connected d-regular G: lambda_2/2 <= h(G) <= sqrt(2 d lambda_2) with h(G) = min_(\|S\| <= n/2) \|E(S, S^c)\|/\|S\|` |
+| 38119 | `0x2E70` | `48ed2b0d` | `Row` | `Cheeger inequality (normalized)` | `lambda_2(L_norm)/2 <= phi(G) <= sqrt(2 lambda_2(L_norm)) for the conductance phi(G)` |
+| 38120 | `0x2E71` | `b686747d` | `Row` | `Normalized Laplacian` | `L_norm = I - D**(-1/2) A D**(-1/2), spectrum in [0, 2]; random-walk matrix D**(-1) A has eigenvalues 1 - mu_i` |
+| 38121 | `0x2E72` | `6507febc` | `Row` | `Normalized Laplacian of K_n` | `0 and n/(n - 1) (multiplicity n - 1)` |
+| 38122 | `0x2E73` | `b4ca16f9` | `Row` | `Hoffman ratio bound` | `for d-regular G: independence number alpha(G) <= n (-lambda_min)/(d - lambda_min); tight for the Petersen graph (alpha = 4)` |
+| 38123 | `0x2E74` | `3270bac2` | `Row` | `Hoffman chromatic bound` | `chi(G) >= 1 - lambda_max/lambda_min for the adjacency eigenvalues` |
+| 38124 | `0x2E75` | `c6c00b28` | `Row` | `Ramanujan graph` | `d-regular with all nontrivial adjacency eigenvalues \|lambda\| <= 2 sqrt(d - 1) (Alon-Boppana: no family beats it asymptotically)` |
+| 38125 | `0x2E76` | `c6c437e3` | `Row` | `Effective resistance` | `R_ij = (e_i - e_j)**T L**+ (e_i - e_j); sum over edges of R_e = n - 1 (Foster theorem) for a connected graph` |
+| 38126 | `0x2E77` | `b42d1829` | `Row` | `Kirchhoff index` | `Kf(G) = n sum_(k>=2) 1/lambda_k(L) = sum_(i<j) R_ij` |
+| 38127 | `0x2E78` | `37b95f41` | `Row` | `Incidence matrix factorization` | `L = B B**T with B the vertex-edge oriented incidence matrix; rank L = n - (number of components)` |
+| 38128 | `0x2E79` | `d4f1a0a9` | `Row` | `Cut quadratic form` | `x**T L x = sum_(ij in E) (x_i - x_j)**2; for the indicator of S it equals the cut size \|E(S, S^c)\|` |
+| 38129 | `0x2E7A` | `0fb06fef` | `Row` | `Courant-Fischer for lambda_2` | `lambda_2 = min over x perp 1 of x**T L x/(x**T x) (Fiedler value)` |
+
+
+### Part P276 — Matrix decompositions: existence and uniqueness conditions, flop counts, exact worked examples  (leaves 38130..38227)
+
+
+#### P276.C01 Existence, uniqueness and cost of the standard factorizations (A in C**(m x n) or square as stated)  (leaves 38130..38202, 73 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **LU family** | |
+| 38130 | `0x2E7B` | `b5f2bc3e` | `Row` | `LU existence without pivoting` | `A = L U with L unit lower triangular exists iff the leading principal minors det A[1:k,1:k] are nonzero for k = 1..n-1; then it is unique` |
+| 38131 | `0x2E7C` | `4b37e237` | `Row` | `Nonsingular A with a zero pivot` | `P A = L U with a permutation P exists for every nonsingular A (partial pivoting)` |
+| 38132 | `0x2E7D` | `2a8137f3` | `Row` | `Singular A` | `P A = L U exists for every square A, but L, U need not be unique` |
+| 38133 | `0x2E7E` | `2db60177` | `Row` | `LU determinant and pivots` | `det A = det(P)**(-1) prod u_ii; the k-th pivot u_kk = det A[1:k,1:k]/det A[1:k-1,1:k-1]` |
+| 38134 | `0x2E7F` | `8b2b62f6` | `Row` | `LU flop count` | `2n**3/3 flops (n**3/3 multiplications and the same number of additions), triangular solves 2n**2` |
+| 38135 | `0x2E80` | `a8566fe8` | `Row` | `Growth factor, partial pivoting` | `rho_n <= 2**(n-1), attained by Wilkinson's matrix; typical growth is O(n**(2/3)) for random matrices` |
+| 38136 | `0x2E81` | `57c5827e` | `Row` | `Growth factor, special classes` | `rho_n = 1 for SPD matrices (no pivoting needed); rho_n <= 2 if A or A**T is strictly diagonally dominant; with partial pivoting rho_n <= 2 for tridiagonal and rho_n <= n for upper Hessenberg matrices` |
+| 38137 | `0x2E82` | `0b3b264d` | `Row` | `Complete pivoting growth` | `rho_n <= n**(1/2) (2 3**(1/2) 4**(1/3) ... n**(1/(n-1)))**(1/2) ~ n**(0.25 log n + 0.5) (Wilkinson); the bound n was conjectured and is false in general (Gould, 1991, found growth above n)` |
+| 38138 | `0x2E83` | `d565e34d` | `Row` | `Backward error of Gaussian elimination` | `the computed L~ U~ = A + dA with \|dA\| <= gamma_n \|L~\| \|U~\| (componentwise), gamma_n = n u/(1 - n u)` |
+| 38139 | `0x2E84` | `e4808b8f` | `Row` | `Block LU and Schur complement` | `A = [[A11, A12],[A21, A22]] = [[I, 0],[A21 A11**(-1), I]] [[A11, 0],[0, S]] [[I, A11**(-1) A12],[0, I]] with S = A22 - A21 A11**(-1) A12; det A = det A11 det S` |
+| 38140 | `0x2E85` | `7ce68605` | `Row` | `LDL**T` | `a symmetric A with nonzero leading minors has A = L D L**T (L unit lower, D diagonal, unique), d_k = Delta_k/Delta_(k-1) with Delta_k the leading minors; A is positive definite iff all d_k > 0` |
+| 38141 | `0x2E86` | `0dce7139` | `Row` | `Bunch-Kaufman` | `symmetric indefinite A: P A P**T = L D L**T with D of 1x1 and 2x2 blocks; pivot threshold alpha = (1 + sqrt 17)/8, growth per elimination step at most 1 + 1/alpha = 2.57; cost n**3/3 flops` |
+| 38142 | `0x2E87` | `e292c1e8` | `Row` | `Aasen factorization` | `P A P**T = L T L**T with T tridiagonal symmetric; cost n**3/3, avoids the 2x2 blocks` |
+| | | | | **Cholesky** | |
+| 38143 | `0x2E88` | `e5c82cab` | `Row` | `Semidefinite case` | `A positive semidefinite has a Cholesky factor L (lower triangular, nonnegative diagonal) but it is not unique if A is singular; pivoted Cholesky P A P**T = L L* exists` |
+| 38144 | `0x2E89` | `8b3cb72e` | `Row` | `Entries of L` | `l_jj = sqrt(a_jj - sum_(k<j) l_jk**2), l_ij = (a_ij - sum_(k<j) l_ik l_jk)/l_jj for i > j` |
+| 38145 | `0x2E8A` | `9f8627ef` | `Row` | `Cholesky flop count` | `n**3/3 flops plus n square roots; half of LU; storage n(n+1)/2` |
+| 38146 | `0x2E8B` | `573da914` | `Row` | `Determinant from Cholesky` | `det A = prod l_ii**2; log det A = 2 sum log l_ii` |
+| 38147 | `0x2E8C` | `70bd275f` | `Row` | `2x2 Cholesky` | `[[a, b],[b, c]] = L L**T with L = [[sqrt a, 0],[b/sqrt a, sqrt(c - b**2/a)]] (a > 0, a c > b**2)` |
+| 38148 | `0x2E8D` | `18453644` | `Row` | `Cholesky update` | `rank-one update A + x x* has factor L~ in O(n**2) flops by Givens rotations; downdate A - x x* may fail to remain positive definite` |
+| 38149 | `0x2E8E` | `4bf87902` | `Row` | `Cholesky backward error` | `the computed L~ satisfies L~ L~* = A + dA with \|dA\| <= gamma_(n+1) \|L~\| \|L~*\| (no growth factor); the algorithm completes whenever n**(3/2) u kappa_2(A) is sufficiently small` |
+| 38150 | `0x2E8F` | `a3412126` | `Row` | `Cholesky and the Schur complement` | `one step: A = [[a11, a21*],[a21, A22]] -> l_11 = sqrt a11, l_21 = a21/l_11, remaining matrix A22 - a21 a21*/a11 (the Schur complement) is again positive definite` |
+| 38151 | `0x2E90` | `d8b57f56` | `Row` | `Modified Cholesky` | `A + E = L L* with E diagonal and small chosen so that A + E is positive definite (Gill-Murray, Schnabel-Eskow); used in Newton optimization` |
+| | | | | **QR** | |
+| 38152 | `0x2E91` | `078a556b` | `Row` | `Existence of the QR factorization` | `every A in C**(m x n), m >= n has A = Q R (Q m x m unitary, R upper triangular); reduced form Q1 R1 with Q1 m x n` |
+| 38153 | `0x2E92` | `f24ea035` | `Row` | `Uniqueness of the QR factorization` | `for full column rank the reduced QR with positive diagonal of R is unique; in general Q is unique only up to a diagonal unitary D: Q D, D* R` |
+| 38154 | `0x2E93` | `3375a02f` | `Row` | `Gram matrix link` | `A* A = R* R is the Cholesky factorization of the Gram matrix (R unique with positive diagonal)` |
+| 38155 | `0x2E94` | `bb4d18ae` | `Row` | `Cost of QR` | `Householder: 2 n**2 (m - n/3) flops, explicit Q adds 4 m**2 n - 2 m n**2 + 4n**3/3; Givens: 3 n**2 (m - n/3); Gram-Schmidt: 2 m n**2` |
+| 38156 | `0x2E95` | `0251de3c` | `Row` | `Column pivoting (QRCP)` | `A P = Q R with \|r_11\| >= \|r_22\| >= ... >= \|r_nn\| and \|r_ii\| >= \|r_ij\| for j > i; the ratio sigma_k/\|r_kk\| can grow exponentially in k (Kahan matrix) though it is small in practice` |
+| 38157 | `0x2E96` | `56b9ad89` | `Row` | `Strong rank-revealing QR` | `Gu-Eisenstat: A P = Q [[R11, R12],[0, R22]] with sigma_i(R11) >= sigma_i(A)/sqrt(1 + f**2 k (n - k)), sigma_j(R22) <= sigma_(k+j)(A) sqrt(1 + f**2 k (n - k)), \|R11**(-1) R12\|_max <= f` |
+| 38158 | `0x2E97` | `2d09205b` | `Row` | `Tall-skinny QR (TSQR)` | `stack local R factors in a tree: A = diag(Q_i) [[R_1],[R_2],...] then QR of the stacked R's; communication-optimal` |
+| 38159 | `0x2E98` | `e9317b4e` | `Row` | `RQ and QL variants` | `A = R Q (R upper triangular) and A = Q L are obtained from QR of the reversed/transposed matrix; same cost` |
+| 38160 | `0x2E99` | `34997aee` | `Row` | `Newton iteration for the polar factor` | `X_(k+1) = (X_k + X_k**(-*))/2 started at X_0 = A (nonsingular) converges quadratically to the unitary polar factor U` |
+| | | | | **SVD** | |
+| 38161 | `0x2E9A` | `c7054130` | `Row` | `Existence of the SVD` | `every A in C**(m x n) has A = U Sigma V* with unitary U, V and Sigma diagonal with sigma_1 >= ... >= sigma_r >= 0, r = min(m, n)` |
+| 38162 | `0x2E9B` | `590a093a` | `Row` | `Uniqueness of the SVD` | `the singular values are unique; singular vectors are unique up to a common phase for simple nonzero singular values; any orthogonal change inside a repeated singular value` |
+| 38163 | `0x2E9C` | `b2fd7866` | `Row` | `Relation to eigenvalues` | `sigma_i(A)**2 = lambda_i(A* A) = lambda_i(A A*); the eigenvalues of [[0, A],[A*, 0]] are +-sigma_i and zeros` |
+| 38164 | `0x2E9D` | `401fc62a` | `Row` | `Rank, norms and condition` | `rank A = number of nonzero sigma_i; \|\|A\|\|_2 = sigma_1; \|\|A\|\|_F**2 = sum sigma_i**2; kappa_2(A) = sigma_1/sigma_n for square nonsingular A` |
+| 38165 | `0x2E9E` | `0f14e423` | `Row` | `Cost of the SVD` | `via bidiagonalization: 4 m n**2 - 4 n**3/3 flops for Sigma only; with U and V about 4 m**2 n + 8 m n**2 + 9 n**3 (Golub-Reinsch), R-SVD 4 m**2 n + 22 n**3 for m >> n` |
+| 38166 | `0x2E9F` | `8740c41e` | `Row` | `Golub-Kahan bidiagonalization` | `A = U B V* with B upper bidiagonal; B's SVD found by implicit QR on B* B (Golub-Reinsch) or divide and conquer` |
+| 38167 | `0x2EA0` | `8478d4cd` | `Row` | `Moore-Penrose via SVD` | `A**+ = V Sigma**+ U*; Sigma**+ inverts the nonzero sigma_i` |
+| 38168 | `0x2EA1` | `7f62ccc1` | `Row` | `2x2 SVD formulas` | `sigma_1 sigma_2 = \|det A\| and sigma_1**2 + sigma_2**2 = \|\|A\|\|_F**2, so sigma_(1,2) = (sqrt(\|\|A\|\|_F**2 + 2 \|det A\|) +- sqrt(\|\|A\|\|_F**2 - 2 \|det A\|))/2` |
+| 38169 | `0x2EA2` | `c6b08342` | `Row` | `Truncated SVD and Eckart-Young` | `A_k = sum_(i<=k) sigma_i u_i v_i* is the best rank-k approximation in every unitarily invariant norm; error sigma_(k+1) (spectral), sqrt(sum_(i>k) sigma_i**2) (Frobenius)` |
+| 38170 | `0x2EA3` | `fb81bc6b` | `Row` | `Unique best approximation` | `the rank-k minimizer is unique iff sigma_k > sigma_(k+1) (Frobenius norm)` |
+| 38171 | `0x2EA4` | `dc01527e` | `Row` | `SVD of a normal matrix` | `for A = Q diag(lambda) Q*, sigma_i = \|lambda_i\|, U = Q, V = Q diag(lambda_i/\|lambda_i\|)` |
+| 38172 | `0x2EA5` | `5883286e` | `Row` | `SVD of a product with an orthogonal matrix` | `A Q has the same singular values as A; singular values are invariant under U A V for unitary U, V` |
+| 38173 | `0x2EA6` | `1f2eedd0` | `Row` | `Thin, compact and full SVD` | `full: U m x m, V n x n; thin: U m x r, V n x r, Sigma r x r with r = min(m,n); compact: r = rank A` |
+| 38174 | `0x2EA7` | `e139fa68` | `Row` | `Generalized SVD` | `for (A, B) with common column count: A = U C X**(-1), B = V S X**(-1), C**2 + S**2 = I; generalized singular values c_i/s_i` |
+| | | | | **Schur, Jordan, polar, Takagi, Hessenberg** | |
+| 38175 | `0x2EA8` | `a4904f60` | `Row` | `Normality and Schur` | `A is normal iff the Schur factor T is diagonal; \|\|T_strict\|\|_F**2 = \|\|A\|\|_F**2 - sum \|lambda_i\|**2 is the departure from normality (Henrici)` |
+| 38176 | `0x2EA9` | `056eaf83` | `Row` | `Jordan form existence` | `every square matrix over C is similar to a direct sum of Jordan blocks, unique up to the order of the blocks; computing it is ill-posed numerically` |
+| 38177 | `0x2EAA` | `c92dd5b4` | `Row` | `Jordan block counts` | `the number of Jordan blocks of size exactly k for eigenvalue lambda equals rank (A - lambda I)**(k-1) - 2 rank (A - lambda I)**k + rank (A - lambda I)**(k+1); the number of blocks equals dim ker (A - lambda I)` |
+| 38178 | `0x2EAB` | `d22bff7d` | `Row` | `Diagonalizability test` | `A is diagonalizable iff its minimal polynomial has no repeated roots iff geometric = algebraic multiplicity for every eigenvalue` |
+| 38179 | `0x2EAC` | `16a58bbe` | `Row` | `Polar decomposition` | `A = U P with P = (A* A)**(1/2) positive semidefinite (unique) and U with orthonormal columns (unique iff A has full column rank); A square: U unitary` |
+| 38180 | `0x2EAD` | `317ce96d` | `Row` | `Polar decomposition via SVD` | `A = (U_A V_A*) (V_A Sigma V_A*): the unitary factor is the closest unitary matrix to A in every unitarily invariant norm` |
+| 38181 | `0x2EAE` | `241d4a8a` | `Row` | `2x2 real polar factor` | `for A = [[a, b],[c, d]] with det A > 0, the orthogonal polar factor is [[a + d, b - c],[c - b, a + d]]/sqrt((a + d)**2 + (b - c)**2)` |
+| 38182 | `0x2EAF` | `91395fcb` | `Row` | `Takagi factorization` | `a complex symmetric A = U Sigma U**T with U unitary and Sigma = diag(sigma_i) the singular values (unique); for real symmetric A = Q Lambda Q**T: U = Q diag(i if lambda_i < 0 else 1), Sigma = \|Lambda\|` |
+| 38183 | `0x2EB0` | `a5b629fe` | `Row` | `Hessenberg reduction` | `every square A = Q H Q* with H upper Hessenberg; by Householder in 10 n**3/3 flops (14 n**3/3 with Q); symmetric A: H is tridiagonal in 4 n**3/3 flops` |
+| 38184 | `0x2EB1` | `d98a9683` | `Row` | `Implicit Q theorem` | `if A = Q H Q* = V G V* with H, G unreduced upper Hessenberg and Q e_1 = V e_1 then Q = V D, G = D* H D for a diagonal unitary D (essentially unique Hessenberg reduction)` |
+| 38185 | `0x2EB2` | `31023aa7` | `Row` | `QR algorithm invariance` | `the QR iteration keeps upper Hessenberg form and costs O(n**2) per step; the double-shift Francis step is O(n**2) with real arithmetic` |
+| 38186 | `0x2EB3` | `2ca7de39` | `Row` | `Cost of eigenvalues` | `nonsymmetric: about 10 n**3 flops for the eigenvalues alone, about 25 n**3 for the Schur form with Q (Golub-Van Loan); symmetric tridiagonal QR: about 4 n**3/3 for the reduction plus O(n**2) for eigenvalues` |
+| 38187 | `0x2EB4` | `9052c622` | `Row` | `CS decomposition` | `a unitary Q = [[Q11, Q12],[Q21, Q22]] (blocks p x p, q x q): Q = diag(U1, U2) [[C, -S],[S, C]] diag(V1, V2)* with C = cos Theta, S = sin Theta (principal angles)` |
+| 38188 | `0x2EB5` | `a3b37255` | `Row` | `Principal angles` | `cos(theta_i) = sigma_i(Q_A* Q_B) for orthonormal bases Q_A, Q_B of two subspaces; sin(theta_i) = sigma_i((I - Q_A Q_A*) Q_B)` |
+| 38189 | `0x2EB6` | `0ec58118` | `Row` | `QZ (generalized Schur)` | `for a pair (A, B): Q* A Z = S, Q* B Z = T upper triangular with eigenvalues s_ii/t_ii (infinite if t_ii = 0)` |
+| | | | | **Low-rank, interpolative and nonnegative factorizations** | |
+| 38190 | `0x2EB7` | `0caac3ea` | `Row` | `Skeleton (pseudo-skeleton) decomposition` | `if rank A = k and A[I,J] is a nonsingular k x k submatrix then A = A[:,J] A[I,J]**(-1) A[I,:] exactly` |
+| 38191 | `0x2EB8` | `9de63fa8` | `Row` | `CUR decomposition` | `A ~ C U R with C, R actual columns and rows of A and U = C**+ A R**+ minimizes the Frobenius error; relative-error bound \|\|A - C U R\|\|_F <= (1 + eps) \|\|A - A_k\|\|_F with O(k/eps) columns/rows (Drineas-Mahoney-Muthukrishnan)` |
+| 38192 | `0x2EB9` | `8ef9b94d` | `Row` | `Maximum-volume submatrix` | `choosing I, J to maximize \|det A[I,J]\| gives \|\|A - C A[I,J]**(-1) R\|\|_max <= (k + 1) sigma_(k+1)(A)` |
+| 38193 | `0x2EBA` | `43ca8554` | `Row` | `Interpolative decomposition` | `A ~ A[:,J] X with X containing a k x k identity and entries bounded by 1 in modulus (strong RRQR), error <= sqrt(1 + k(n - k)) sigma_(k+1)` |
+| 38194 | `0x2EBB` | `f5f5fe0e` | `Row` | `Nystrom approximation` | `for SPSD A: A ~ C W**+ C**T with C = A[:,J], W = A[J,J]; error \|\|A - C W**+ C**T\|\|_* <= (1 + eps) tr(A - A_k) for suitable column sampling (leverage scores)` |
+| 38195 | `0x2EBC` | `7609df1f` | `Row` | `Nonnegative matrix factorization` | `A ~ W H with W, H >= 0 entrywise; rank_+(A) >= rank(A); exact NMF is NP-hard (Vavasis)` |
+| 38196 | `0x2EBD` | `ffd83695` | `Row` | `Nonnegative rank example` | `the slack matrix of the unit square (rows (0,1,1,0), (0,0,1,1), (1,0,0,1), (1,1,0,0)) has rank 3 but nonnegative rank 4` |
+| 38197 | `0x2EBE` | `5f7914c3` | `Row` | `Non-uniqueness of NMF` | `W H = (W D)(D**(-1) H) for monomial D whenever the factors stay nonnegative; uniqueness up to scaling and permutation holds under separability (Donoho-Stodden) conditions` |
+| 38198 | `0x2EBF` | `3d354968` | `Row` | `Lee-Seung multiplicative updates` | `H <- H o (W**T A)/(W**T W H), W <- W o (A H**T)/(W H H**T) never increase \|\|A - W H\|\|_F` |
+| 38199 | `0x2EC0` | `afe3a49b` | `Row` | `Rank-one NMF` | `for A >= 0 the best rank-one approximation sigma_1 u_1 v_1**T has u_1, v_1 >= 0 (Perron-Frobenius), so it is also the optimal rank-one nonnegative factorization` |
+| 38200 | `0x2EC1` | `5b456c6f` | `Row` | `Semi-NMF` | `A ~ W H with only H >= 0 and W unrestricted in sign; solved by alternating least squares with a multiplicative update for H` |
+| 38201 | `0x2EC2` | `fd1911c2` | `Row` | `Matrix completion` | `a rank-k incoherent m x n matrix is recovered by nuclear norm minimization from roughly O(mu n k log**2 n) uniformly sampled entries (Candes-Recht, Candes-Tao), compared with k (m + n - k) degrees of freedom` |
+| 38202 | `0x2EC3` | `63131c98` | `Row` | `Degrees of freedom of rank-k matrices` | `the manifold of m x n rank-k matrices has dimension k (m + n - k)` |
+
+
+#### P276.C02 Exact worked factorizations (every product verified)  (leaves 38203..38227, 25 leaves)
+
+| ord | pid | key | kind | expression | Factors |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **LU, LDL and Cholesky examples** | |
+| 38203 | `0x2EC4` | `d5f1ce95` | `Row` | `LU of [[2,1,1],[4,3,3],[8,7,9]]` | `L = [[1,0,0],[2,1,0],[4,3,1]], U = [[2,1,1],[0,1,1],[0,0,2]]; det = 4` |
+| 38204 | `0x2EC5` | `47b1b723` | `Row` | `PA = LU of [[1,2],[3,4]]` | `P = [[0,1],[1,0]], L = [[1,0],[1/3,1]], U = [[3,4],[0,2/3]]; det A = -2 = -(3 * 2/3)` |
+| 38205 | `0x2EC6` | `46db3517` | `Row` | `No LU without pivoting` | `[[0,1],[1,0]] has a_11 = 0 so no LU; it equals P itself with L = U = I` |
+| 38206 | `0x2EC7` | `c9a4e06d` | `Row` | `Cholesky of [[4,12,-16],[12,37,-43],[-16,-43,98]]` | `L = [[2,0,0],[6,1,0],[-8,5,3]]; det = (2*1*3)**2 = 36` |
+| 38207 | `0x2EC8` | `c317b9d4` | `Row` | `LDL**T of the same matrix` | `L = [[1,0,0],[3,1,0],[-4,5,1]], D = diag(4, 1, 9)` |
+| 38208 | `0x2EC9` | `9c212bc7` | `Row` | `Cholesky of [[4,2],[2,3]]` | `L = [[2,0],[1,sqrt 2]]` |
+| 38209 | `0x2ECA` | `c2f28c37` | `Row` | `LDL**T of [[4,2],[2,3]]` | `L = [[1,0],[1/2,1]], D = diag(4, 2)` |
+| 38210 | `0x2ECB` | `be36d5ca` | `Row` | `Cholesky of the 3x3 1-D Laplacian` | `tridiag(-1,2,-1) = L L**T with L = [[sqrt2,0,0],[-1/sqrt2, sqrt(3/2), 0],[0, -sqrt(2/3), sqrt(4/3)]]` |
+| | | | | **QR examples** | |
+| 38211 | `0x2ECC` | `0a9fd8df` | `Row` | `QR of [[3,1],[4,2]]` | `Q = [[3/5, -4/5],[4/5, 3/5]], R = [[5, 11/5],[0, 2/5]]; det = 5 * 2/5 * det Q = 2` |
+| 38212 | `0x2ECD` | `2db98c26` | `Row` | `Householder QR of [[3],[4]]` | `v = x - alpha e_1 with alpha = -5: v = (8, 4), H = I - 2 v v**T/(v**T v) = [[-3/5, -4/5],[-4/5, 3/5]], H x = (-5, 0)` |
+| 38213 | `0x2ECE` | `8c2ef963` | `Row` | `QR of an orthogonal matrix Q0` | `Q0 = Q0 I with R = I (unique with positive diagonal; other sign choices give R = diag(+-1))` |
+| | | | | **SVD examples** | |
+| 38214 | `0x2ECF` | `64cad103` | `Row` | `SVD of [[3,0],[4,5]]` | `sigma = 3 sqrt 5, sqrt 5; V = [[1,1],[1,-1]]/sqrt 2, U = [[1,3],[3,-1]]/sqrt 10; kappa_2 = 3` |
+| 38215 | `0x2ED0` | `5fc9649a` | `Row` | `SVD of [[1,1],[0,1]]` | `singular values (1 + sqrt 5)/2 and (sqrt 5 - 1)/2 (golden ratio phi and 1/phi); kappa_2 = phi**2 = (3 + sqrt 5)/2` |
+| 38216 | `0x2ED1` | `430d3bdb` | `Row` | `SVD of the rank-one matrix [[1,2],[2,4]]` | `sigma = 5, 0; u_1 = v_1 = (1, 2)/sqrt 5` |
+| 38217 | `0x2ED2` | `730ae14d` | `Row` | `SVD of [[2,-1],[1,3]]` | `\|\|A\|\|_F**2 = 15 and det = 7, so sigma = (sqrt 29 +- 1)/2 = 3.1926, 2.1926` |
+| 38218 | `0x2ED3` | `26576ec7` | `Row` | `SVD of diag(2, -3)` | `sigma = 3, 2 with U = [[0,1],[1,0]] and V = [[0,1],[-1,0]] (the sign is absorbed into V)` |
+| 38219 | `0x2ED4` | `9144c6f3` | `Row` | `SVD of a cross-product matrix` | `singular values of [a]x are \|a\|, \|a\|, 0` |
+| 38220 | `0x2ED5` | `d051f119` | `Row` | `SVD of a rotation or orthogonal matrix` | `all singular values equal 1; kappa_2 = 1` |
+| | | | | **Schur, Jordan, polar, Takagi examples** | |
+| 38221 | `0x2ED6` | `0513db43` | `Row` | `Complex Schur of the rotation [[0,1],[-1,0]]` | `eigenvalues +-i, normal, so T = diag(i, -i) with Q = [[1, 1],[i, -i]]/sqrt 2` |
+| 38222 | `0x2ED7` | `3ec388cf` | `Row` | `Real Schur of a rotation by theta` | `already in real Schur form: a single 2x2 block with eigenvalues e**(+- i theta)` |
+| 38223 | `0x2ED8` | `e79f9f29` | `Row` | `Jordan form of [[1,1],[-1,3]]` | `A P = P J with P = [[1,0],[1,1]], J = [[2,1],[0,2]] (eigenvalue 2 double, one eigenvector (1,1))` |
+| 38224 | `0x2ED9` | `7db64190` | `Row` | `Jordan form of a 3x3 nilpotent` | `J_3(0) has N, N**2 != 0, N**3 = 0; ranks of powers 2, 1, 0` |
+| 38225 | `0x2EDA` | `729d8de2` | `Row` | `Polar decomposition of [[0,2],[1,0]]` | `P = diag(1, 2), U = [[0,1],[1,0]]` |
+| 38226 | `0x2EDB` | `51c59724` | `Row` | `Polar decomposition of [[3,1],[-1,3]]` | `det > 0: U = [[6,2],[-2,6]]/sqrt 40 = [[3,1],[-1,3]]/sqrt 10, P = sqrt 10 I (A is a scaled rotation)` |
+| 38227 | `0x2EDC` | `606f5c37` | `Row` | `Takagi of [[0,1],[1,0]]` | `A = U I U**T with U = [[1, i],[1, -i]]/sqrt 2: Sigma = I` |
+
+
+### Part P277 — Tensors I: Levi-Civita and Kronecker delta identities, metric raising and lowering, transformation laws, symmetric/antisymmetric decompositions, second-rank invariants with derivatives, Voigt and Mandel notation, elasticity symmetries  (leaves 38228..38313)
+
+
+#### P277.C01 Epsilon-delta identities and index notation (summation convention, n = dimension; delta = Kronecker delta, eps = Levi-Civita; verified by brute-force index sums)  (leaves 38228..38245, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Levi-Civita contractions** | |
+| 38228 | `0x2EDD` | `71980a82` | `Row` | `Three contracted indices (n = 3)` | `eps_ijk eps_ijk = 6` |
+| 38229 | `0x2EDE` | `d557f833` | `Row` | `No contraction (n = 3)` | `eps_ijk eps_lmn = det of the 3x3 matrix (delta_il, delta_im, delta_in; delta_jl, delta_jm, delta_jn; delta_kl, delta_km, delta_kn)` |
+| 38230 | `0x2EDF` | `ec15190d` | `Row` | `General dimension` | `eps_(i1..in) eps_(j1..jn) = det[delta_(i_a j_b)] (n x n); eps_(i1..in) eps_(i1..in) = n!` |
+| 38231 | `0x2EE0` | `7ba89b38` | `Row` | `Partial contraction in n dimensions` | `eps_(i1..ik a_(k+1)..a_n) eps_(j1..jk a_(k+1)..a_n) = (n - k)! delta^(i1..ik)_(j1..jk), the generalized Kronecker delta det[delta_(i_a j_b)]_(k x k)` |
+| 38232 | `0x2EE1` | `2c399f32` | `Row` | `Generalized Kronecker delta trace` | `contracting one upper with one lower index of delta^(i1..ik)_(j1..jk) gives (n - k + 1) delta^(i1..i(k-1))_(j1..j(k-1))` |
+| 38233 | `0x2EE2` | `7d82e9a3` | `Row` | `Minkowski signature (n = 4)` | `eps^(mu nu rho sigma) eps_(mu nu rho sigma) = -24; eps^(mu nu rho sigma) eps_(mu nu rho tau) = -6 delta^sigma_tau; eps^(mu nu rho sigma) eps_(mu nu alpha beta) = -2 (delta^rho_alpha delta^sigma_beta - delta^rho_beta delta^sigma_alpha)` |
+| 38234 | `0x2EE3` | `9a469451` | `Row` | `Cross product in index form` | `(a x b)_i = eps_ijk a_j b_k; (curl F)_i = eps_ijk d_j F_k` |
+| 38235 | `0x2EE4` | `0feabce9` | `Row` | `Antisymmetry and symmetric contraction` | `eps_ijk S_jk = 0 for symmetric S; eps_ijk S_ij = 0` |
+| 38236 | `0x2EE5` | `6e382c34` | `Row` | `Axial vector of a skew tensor` | `A_ij = eps_ijk w_k with w_k = (1/2) eps_kij A_ij; A v = w x v for the skew matrix with axial vector w` |
+| 38237 | `0x2EE6` | `c6476475` | `Row` | `Determinant by epsilon` | `det A = (1/n!) eps_(i1..in) eps_(j1..jn) A_(i1 j1) ... A_(in jn) = eps_(i1..in) A_(1 i1) ... A_(n in)` |
+| 38238 | `0x2EE7` | `ad4ea1b6` | `Row` | `Cofactor by epsilon (n = 3)` | `cof(A)_ij = (1/2) eps_ikl eps_jmn A_km A_ln` |
+| 38239 | `0x2EE8` | `be6fcf98` | `Row` | `Cross product of transformed vectors` | `eps_ijk A_jm A_kn = det(A) (A**(-1))_pi eps_pmn, so (A a) x (A b) = cof(A)(a x b)` |
+| 38240 | `0x2EE9` | `8067195e` | `Row` | `Triple product index form` | `[a,b,c] = eps_ijk a_i b_j c_k = det[a b c]` |
+| 38241 | `0x2EEA` | `8767d217` | `Row` | `Trace of delta` | `delta_ii = n; delta_ij delta_jk = delta_ik; delta_ij a_j = a_i; d x_i/d x_j = delta_ij` |
+| 38242 | `0x2EEB` | `35030652` | `Row` | `Scalar and tensor derivative of a quadratic form` | `d(x_i A_ij x_j)/d x_k = (A_kj + A_jk) x_j` |
+| 38243 | `0x2EEC` | `61098bbb` | `Row` | `Product of two skew tensors` | `for A = [a]x, B = [b]x: A B = b (x) a - (a.b) I, tr(A B) = -2 a.b, and the commutator A B - B A = [a x b]x` |
+| 38244 | `0x2EED` | `00781b27` | `Row` | `Isotropic tensors` | `isotropic tensors of rank 2 are alpha delta_ij; rank 3: alpha eps_ijk; rank 4: alpha delta_ij delta_kl + beta delta_ik delta_jl + gamma delta_il delta_jk (3 parameters in R**3)` |
+| 38245 | `0x2EEE` | `46983950` | `Row` | `Dimension of isotropic tensors` | `rank 0: 1; rank 1: 0; rank 2: 1; rank 3: 1 (eps); rank 4: 3; rank 5: 6; rank 6: 15 in R**3 (counted under SO(3))` |
+
+
+#### P277.C02 Metric tensor, raising and lowering, transformation laws  (leaves 38246..38264, 19 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Metric and index gymnastics** | |
+| 38246 | `0x2EEF` | `aaeecb4b` | `Row` | `Raising and lowering indices` | `v^i = g^(ij) v_j, v_i = g_(ij) v^j; g^(ik) g_(kj) = delta^i_j; (g^(ij)) is the inverse matrix of (g_ij)` |
+| 38247 | `0x2EF0` | `2f84ed04` | `Row` | `Invariants` | `v.w = g_ij v^i w^j = v_i w^i; \|v\|**2 = g_ij v^i v^j` |
+| 38248 | `0x2EF1` | `a6065028` | `Row` | `Derivative of the inverse metric` | `d g^(ij) = -g^(ik) g^(jl) d g_kl` |
+| 38249 | `0x2EF2` | `e2af01f7` | `Row` | `Derivative of the metric determinant` | `d (det g) = det g g^(ij) d g_ij; d sqrt(det g) = (1/2) sqrt(det g) g^(ij) d g_ij` |
+| 38250 | `0x2EF3` | `14164c7d` | `Row` | `Contracted Christoffel` | `Gamma^i_(ik) = d_k ln sqrt(det g)` |
+| 38251 | `0x2EF4` | `77277f77` | `Row` | `Metric compatibility` | `nabla_k g_ij = 0 for the Levi-Civita connection; hence raising and lowering commute with nabla` |
+| 38252 | `0x2EF5` | `cc862161` | `Row` | `Levi-Civita tensor` | `eps_(ijk) = sqrt(det g) [ijk], eps^(ijk) = [ijk]/sqrt(det g) (orientation-preserving coordinates), with [ijk] the permutation symbol` |
+| 38253 | `0x2EF6` | `b2e083a3` | `Row` | `Tensor transformation law` | `T'^(i)_j = (d x'^i/d x^k)(d x^l/d x'^j) T^k_l; contravariant indices use the Jacobian, covariant its inverse` |
+| 38254 | `0x2EF7` | `70ef5c34` | `Row` | `Transformation of the metric` | `g'_(ij) = (d x^k/d x'^i)(d x^l/d x'^j) g_kl; det g' = det g/(det J)**2 with J = d x'/d x` |
+| 38255 | `0x2EF8` | `9a5b50f3` | `Row` | `Scalar density` | `sqrt(det g) d**n x is invariant under coordinate changes, so sqrt(det g) transforms as a scalar density; Levi-Civita symbol [ijk] is a tensor density` |
+| 38256 | `0x2EF9` | `ddb34b6a` | `Row` | `Orthonormal frame (vielbein)` | `g_ij = e^a_i e^b_j eta_ab, det e = sqrt(det g)` |
+| 38257 | `0x2EFA` | `e9231828` | `Row` | `Dimension of tensor spaces` | `rank-k tensors in R**n: n**k; symmetric: C(n + k - 1, k); antisymmetric: C(n, k)` |
+| 38258 | `0x2EFB` | `9511a6be` | `Row` | `Rank-3 decomposition` | `n**3 = C(n+2, 3) (fully symmetric) + C(n, 3) (fully antisymmetric) + 2 n(n**2 - 1)/3 (two mixed-symmetry copies)` |
+| 38259 | `0x2EFC` | `c4feebbb` | `Row` | `Symmetric/antisymmetric split of rank 2` | `T_ij = T_(ij) + T_[ij] with T_(ij) = (T_ij + T_ji)/2: dimensions n(n+1)/2 and n(n-1)/2; S_ij A_ij = 0 for symmetric S and antisymmetric A` |
+| 38260 | `0x2EFD` | `e890f9b1` | `Row` | `Irreducible decomposition of a 3x3 tensor` | `T = (tr T/3) I + dev(sym T) + skew T: dimensions 1 + 5 + 3 = 9 (SO(3) irreps l = 0, 2, 1)` |
+| 38261 | `0x2EFE` | `6297d099` | `Row` | `Dimension of traceless symmetric tensors` | `rank-k symmetric traceless in R**3 has 2k + 1 components (spherical harmonics of degree k)` |
+| 38262 | `0x2EFF` | `99fbb7cb` | `Row` | `Outer product and double contraction` | `(a (x) b)_ij = a_i b_j; A:B = A_ij B_ij = tr(A**T B); (a (x) b):(c (x) d) = (a.c)(b.d)` |
+| 38263 | `0x2F00` | `d8b80e98` | `Row` | `Dyadic product rule` | `(a (x) b)(c (x) d) = (b.c) a (x) d; (a (x) b) v = (b.v) a; rank 1, trace a.b` |
+| 38264 | `0x2F01` | `d80b831c` | `Row` | `Determinant lemma` | `det(I + a (x) b) = 1 + a.b; eigenvalues of a (x) b are a.b and 0 (multiplicity n - 1)` |
+
+
+#### P277.C03 Second-rank tensors in R**3: invariants, Cayley-Hamilton and derivatives (A a 3x3 tensor, s = deviator of a symmetric tensor sigma)  (leaves 38265..38290, 26 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Principal invariants** | |
+| 38265 | `0x2F02` | `9f9103c9` | `Row` | `Definitions` | `I_1 = tr A, I_2 = ((tr A)**2 - tr(A**2))/2, I_3 = det A; characteristic polynomial lambda**3 - I_1 lambda**2 + I_2 lambda - I_3` |
+| 38266 | `0x2F03` | `62e1954a` | `Row` | `Cayley-Hamilton theorem (3x3)` | `A**3 - I_1 A**2 + I_2 A - I_3 I = 0` |
+| 38267 | `0x2F04` | `c040b4bb` | `Row` | `Inverse from Cayley-Hamilton` | `A**(-1) = (A**2 - I_1 A + I_2 I)/I_3 for I_3 != 0` |
+| 38268 | `0x2F05` | `345c724e` | `Row` | `Cofactor from Cayley-Hamilton` | `cof(A)**T = adj(A) = A**2 - I_1 A + I_2 I` |
+| 38269 | `0x2F06` | `db4eacb8` | `Row` | `Power traces` | `tr(A**2) = I_1**2 - 2 I_2; tr(A**3) = I_1**3 - 3 I_1 I_2 + 3 I_3` |
+| 38270 | `0x2F07` | `1ff1e0bf` | `Row` | `Newton identities (3x3)` | `p_1 = I_1, p_2 = I_1 p_1 - 2 I_2, p_3 = I_1 p_2 - I_2 p_1 + 3 I_3 with p_k = tr(A**k)` |
+| 38271 | `0x2F08` | `7531947a` | `Row` | `Eigenvalue form` | `I_1 = sum lambda_i, I_2 = sum_(i<j) lambda_i lambda_j, I_3 = prod lambda_i` |
+| 38272 | `0x2F09` | `04760f9c` | `Row` | `Derivative of I_1` | `d I_1/d A = I` |
+| 38273 | `0x2F0A` | `07761455` | `Row` | `Derivative of I_2` | `d I_2/d A = I_1 I - A**T` |
+| 38274 | `0x2F0B` | `067612c2` | `Row` | `Derivative of I_3` | `d I_3/d A = I_3 A**(-T) = cof(A) = (A**2 - I_1 A + I_2 I)**T` |
+| 38275 | `0x2F0C` | `da316497` | `Row` | `Derivative of tr(A**2) and tr(A**3)` | `d tr(A**2)/d A = 2 A**T; d tr(A**3)/d A = 3 (A**2)**T` |
+| 38276 | `0x2F0D` | `d6f8c766` | `Row` | `Second derivative of I_1**2` | `d(I_1**2)/d A = 2 I_1 I; d**2(I_1**2)/d A d A = 2 I (x) I` |
+| 38277 | `0x2F0E` | `f98e5251` | `Row` | `Derivative of the eigenvalue` | `for symmetric A and a simple eigenvalue lambda_i with unit eigenvector n_i: d lambda_i/d A = n_i (x) n_i; d lambda_i = n_i . dA n_i` |
+| | | | | **Deviatoric invariants** | |
+| 38278 | `0x2F0F` | `7a509309` | `Row` | `Deviator and invariants` | `s = sigma - (I_1/3) I; J_2 = (1/2) s:s = (I_1**2 - 3 I_2)/3 = (1/6)((s_1 - s_2)**2 + ...); J_3 = det s = (2 I_1**3 - 9 I_1 I_2 + 27 I_3)/27` |
+| 38279 | `0x2F10` | `d30fa528` | `Row` | `Derivative of J_2` | `d J_2/d sigma = s` |
+| 38280 | `0x2F11` | `d40fa6bb` | `Row` | `Derivative of J_3` | `d J_3/d sigma = s**2 - (2/3) J_2 I = dev(s**2) (for symmetric s)` |
+| 38281 | `0x2F12` | `2beba5d3` | `Row` | `Derivative of sqrt(J_2)` | `d sqrt(J_2)/d sigma = s/(2 sqrt(J_2))` |
+| 38282 | `0x2F13` | `db73af74` | `Row` | `Trigonometric formula for eigenvalues` | `lambda_k = I_1/3 + 2 sqrt(J_2/3) cos((1/3) arccos((3 sqrt 3/2) J_3/J_2**(3/2)) - 2 pi k/3), k = 0, 1, 2 (symmetric A)` |
+| 38283 | `0x2F14` | `6c3776ab` | `Row` | `Hydrostatic and deviatoric orthogonality` | `s:I = 0 and I_1 = 3 p_h; sigma:sigma = I_1**2/3 + 2 J_2` |
+| 38284 | `0x2F15` | `a282f670` | `Row` | `Invariants of the inverse` | `I_1(A**(-1)) = I_2/I_3, I_2(A**(-1)) = I_1/I_3, I_3(A**(-1)) = 1/I_3` |
+| 38285 | `0x2F16` | `5415e821` | `Row` | `Invariants of the cofactor` | `I_1(cof A) = I_2(A), I_2(cof A) = I_1 I_3, I_3(cof A) = I_3**2` |
+| 38286 | `0x2F17` | `80a694b3` | `Row` | `Invariants under a shift` | `I_1(A + c I) = I_1 + 3c, I_2(A + c I) = I_2 + 2 c I_1 + 3 c**2, I_3(A + c I) = I_3 + c I_2 + c**2 I_1 + c**3` |
+| 38287 | `0x2F18` | `6e698d25` | `Row` | `Right Cauchy-Green invariants` | `for C = F**T F: I_1 = tr C, I_2 = (1/2)((tr C)**2 - tr C**2), I_3 = (det F)**2 = J**2; derivative d J/d F = J F**(-T)` |
+| 38288 | `0x2F19` | `e927513f` | `Row` | `Rivlin-Ericksen representation` | `an isotropic tensor function of symmetric A is f(A) = a_0 I + a_1 A + a_2 A**2 with scalar coefficients depending on I_1, I_2, I_3` |
+| 38289 | `0x2F1A` | `fae9f6b8` | `Row` | `Polynomial integrity basis` | `the invariants of a symmetric tensor under SO(3) are generated by tr A, tr A**2, tr A**3` |
+| 38290 | `0x2F1B` | `40adccce` | `Row` | `Spectral decomposition of an isotropic function` | `f(A) = sum_i f(lambda_i) n_i (x) n_i; d f(A)/dA in the eigenbasis has coefficients f'(lambda_i) on the diagonal and (f(lambda_i) - f(lambda_j))/(lambda_i - lambda_j) off the diagonal` |
+
+
+#### P277.C04 Voigt and Mandel notation, elasticity tensor symmetries, isotropic and anisotropic forms  (leaves 38291..38313, 23 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Voigt and Mandel notation** | |
+| 38291 | `0x2F1C` | `347e9c55` | `Row` | `Voigt stress vector` | `sigma_V = (sigma_11, sigma_22, sigma_33, sigma_23, sigma_13, sigma_12)**T` |
+| 38292 | `0x2F1D` | `a7323f70` | `Row` | `Voigt strain vector` | `eps_V = (eps_11, eps_22, eps_33, 2 eps_23, 2 eps_13, 2 eps_12)**T (engineering shear strains gamma_ij = 2 eps_ij)` |
+| 38293 | `0x2F1E` | `aa386f2a` | `Row` | `Mandel notation` | `sigma_M = (sigma_11, sigma_22, sigma_33, sqrt2 sigma_23, sqrt2 sigma_13, sqrt2 sigma_12)**T, same scaling for strain; preserves the norm and the inner product` |
+| 38294 | `0x2F1F` | `6b6ff0bf` | `Row` | `Norm and double contraction in Mandel form` | `sigma:eps = sigma_M . eps_M exactly; in Voigt form sigma:eps = sigma_V . eps_V with the strain in engineering convention` |
+| 38295 | `0x2F20` | `1d27a6fe` | `Row` | `Stiffness conversion` | `C_V,IJ = C_ijkl (no extra factors, Voigt index I = (ij), J = (kl), acting on engineering strain); in Mandel form C_M = W C_V W with W = diag(1,1,1,sqrt2,sqrt2,sqrt2), symmetric and acting on tensorial strain` |
+| 38296 | `0x2F21` | `6d99ba4a` | `Row` | `Compliance factors` | `in Voigt form the compliance S_V has factors 2 and 4 in the shear entries: S_IJ = S_ijkl times 2 (one shear index) or 4 (two shear indices)` |
+| 38297 | `0x2F22` | `085172f5` | `Row` | `Rotation of a Voigt vector` | `sigma_V' = K sigma_V with the 6x6 Bond matrix K; strain uses (K**(-1))**T; the Mandel form rotates with an orthogonal 6x6 matrix` |
+| | | | | **Elasticity tensor symmetries** | |
+| 38298 | `0x2F23` | `c43353ae` | `Row` | `Minor and major symmetry` | `C_ijkl = C_jikl = C_ijlk (minor) and C_ijkl = C_klij (major, from a strain energy)` |
+| 38299 | `0x2F24` | `8a8fb119` | `Row` | `Independent components` | `general rank-4 tensor: 81; with minor symmetries: 36; with major symmetry: 21 (triclinic)` |
+| 38300 | `0x2F25` | `bd1b5d2a` | `Row` | `Material symmetry classes` | `monoclinic 13, orthotropic 9, tetragonal 6 or 7, trigonal 6 or 7, transversely isotropic (hexagonal) 5, cubic 3, isotropic 2 independent constants` |
+| 38301 | `0x2F26` | `26972715` | `Row` | `Isotropic Voigt matrix` | `C_V has C_11 = C_22 = C_33 = lambda + 2 mu, C_12 = C_13 = C_23 = lambda, C_44 = C_55 = C_66 = mu` |
+| 38302 | `0x2F27` | `f555113a` | `Row` | `Isotropic invariants` | `C = 3 K P_vol + 2 G P_dev with P_vol = (1/3) I (x) I and P_dev = I_sym - P_vol; K = lambda + 2 mu/3, G = mu` |
+| 38303 | `0x2F28` | `e3513252` | `Row` | `Eigenvalues of the isotropic stiffness (Mandel)` | `3 K (once, hydrostatic) and 2 G (five times, deviatoric); positive definite iff K > 0 and G > 0` |
+| 38304 | `0x2F29` | `92e2d513` | `Row` | `Cubic symmetry` | `C_11, C_12, C_44 independent; eigenvalues C_11 + 2 C_12 (once), C_11 - C_12 (twice), 2 C_44 (three times in Mandel form); Zener anisotropy A = 2 C_44/(C_11 - C_12)` |
+| 38305 | `0x2F2A` | `60783d34` | `Row` | `Transversely isotropic stiffness` | `five constants C_11, C_12, C_13, C_33, C_44 with C_66 = (C_11 - C_12)/2` |
+| 38306 | `0x2F2B` | `d644e40f` | `Row` | `Orthotropic compliance` | `S = [[1/E1, -nu21/E2, -nu31/E3],[-nu12/E1, 1/E2, -nu32/E3],[-nu13/E1, -nu23/E2, 1/E3]] with the reciprocity nu_ij/E_i = nu_ji/E_j; shear entries 1/G_23, 1/G_13, 1/G_12` |
+| 38307 | `0x2F2C` | `0694a6e7` | `Row` | `Isotropic moduli conversion` | `E = mu (3 lambda + 2 mu)/(lambda + mu), nu = lambda/(2 (lambda + mu)); K = E/(3 (1 - 2 nu)), G = E/(2 (1 + nu)); lambda = E nu/((1 + nu)(1 - 2 nu))` |
+| 38308 | `0x2F2D` | `089f9548` | `Row` | `Positive definiteness bounds` | `isotropic stiffness positive definite iff E > 0 and -1 < nu < 1/2` |
+| 38309 | `0x2F2E` | `2df169cb` | `Row` | `Cauchy relations` | `for pair-potential central-force solids C_ijkl is totally symmetric: C_12 = C_66 (isotropic: lambda = mu, nu = 1/4)` |
+| 38310 | `0x2F2F` | `51dd5eb0` | `Row` | `Plane strain versus plane stress` | `plane strain with (E, nu) obeys the plane-stress law with E' = E/(1 - nu**2), nu' = nu/(1 - nu); plane stress matrix E/(1 - nu**2) [[1, nu, 0],[nu, 1, 0],[0, 0, (1 - nu)/2]]` |
+| 38311 | `0x2F30` | `1094f78c` | `Row` | `Strain energy density` | `W = (1/2) eps:C:eps = (lambda/2)(tr eps)**2 + mu tr(eps**2) = (K/2)(tr eps)**2 + G dev(eps):dev(eps)` |
+| 38312 | `0x2F31` | `3bea25d4` | `Row` | `Derivative of the energy` | `d W/d eps = sigma = C:eps; d**2 W/d eps d eps = C` |
+| 38313 | `0x2F32` | `b22a4f01` | `Row` | `Acoustic (Christoffel) tensor` | `Gamma_ik(n) = C_ijkl n_j n_l; phase velocities v**2 = eigenvalues of Gamma/rho; isotropic: v_P**2 = (lambda + 2 mu)/rho, v_S**2 = mu/rho` |
+
+
+### Part P278 — Tensors II: Kronecker and Khatri-Rao algebra, mode-n products and unfoldings, Cp, Tucker, Hosvd and tensor-train decompositions with ranks, uniqueness and tensor-network costs  (leaves 38314..38395)
+
+
+#### P278.C01 Kronecker, Khatri-Rao, Hadamard and mode-n product algebra (A, B, C, D matrices of compatible sizes; verified on random matrices)  (leaves 38314..38346, 33 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Kronecker product** | |
+| 38314 | `0x2F33` | `ee9b1a67` | `Row` | `Mixed product` | `(A tensor B)(C tensor D) = (A C) tensor (B D)` |
+| 38315 | `0x2F34` | `7ea2ccdf` | `Row` | `Transpose and inverse` | `(A tensor B)**T = A**T tensor B**T; (A tensor B)**(-1) = A**(-1) tensor B**(-1); (A tensor B)* = A* tensor B*` |
+| 38316 | `0x2F35` | `7a219301` | `Row` | `Pseudoinverse` | `(A tensor B)**+ = A**+ tensor B**+` |
+| 38317 | `0x2F36` | `00727dd5` | `Row` | `Trace and rank` | `tr(A tensor B) = tr A tr B; rank(A tensor B) = rank A rank B` |
+| 38318 | `0x2F37` | `cc222472` | `Row` | `Eigenvalues of a Kronecker product` | `eigenvalues of A tensor B are lambda_i(A) mu_j(B), eigenvectors x_i tensor y_j` |
+| 38319 | `0x2F38` | `3d5b0eba` | `Row` | `Singular values and norms` | `sigma(A tensor B) = sigma_i(A) sigma_j(B); \|\|A tensor B\|\|_2 = \|\|A\|\|_2 \|\|B\|\|_2; \|\|A tensor B\|\|_F = \|\|A\|\|_F \|\|B\|\|_F; kappa(A tensor B) = kappa(A) kappa(B)` |
+| 38320 | `0x2F39` | `954c2346` | `Row` | `Sylvester equation as a Kronecker system` | `A X + X B = C is (I tensor A + B**T tensor I) vec(X) = vec(C); uniquely solvable iff lambda_i(A) + mu_j(B) != 0 for all i, j` |
+| 38321 | `0x2F3A` | `8f499b89` | `Row` | `Lyapunov operator` | `A X + X A**T = Q becomes (I tensor A + A tensor I) vec X = vec Q; eigenvalues lambda_i + lambda_j` |
+| 38322 | `0x2F3B` | `24a372e4` | `Row` | `Commutation matrix` | `K_(r,m) (A tensor B) K_(n,q) = B tensor A for A m x n and B r x q, where K_(m,n) vec(A) = vec(A**T) for A m x n` |
+| 38323 | `0x2F3C` | `4de249bc` | `Row` | `Kronecker of vectors` | `(a tensor b) = vec(b a**T); (a tensor b)**T (c tensor d) = (a.c)(b.d)` |
+| 38324 | `0x2F3D` | `ba808334` | `Row` | `Cost of a Kronecker matrix-vector product` | `(A tensor B) vec(X) = vec(B X A**T): O(n**3) instead of O(n**4) for n x n factors` |
+| 38325 | `0x2F3E` | `475341be` | `Row` | `Kronecker structured eigenproblems` | `for the 2-D Laplacian T tensor I + I tensor T the eigenvalues are lambda_i + lambda_j with product eigenvectors` |
+| 38326 | `0x2F3F` | `141a58ab` | `Row` | `Kronecker product of unitary matrices` | `unitary; of positive definite matrices positive definite; of symmetric matrices symmetric` |
+| 38327 | `0x2F40` | `048486d2` | `Row` | `Kronecker and permutation` | `the perfect shuffle P_(m,n) satisfies P_(m,n) (A tensor B) P_(m,n)**T = B tensor A for square A, B` |
+| | | | | **Khatri-Rao and Hadamard** | |
+| 38328 | `0x2F41` | `e8ffcda8` | `Row` | `Khatri-Rao product (column-wise Kronecker)` | `A (.) B = [a_1 tensor b_1, ..., a_R tensor b_R] for A (I x R), B (J x R); size IJ x R` |
+| 38329 | `0x2F42` | `a33a9784` | `Row` | `Gram matrix of the Khatri-Rao product` | `(A (.) B)**T (A (.) B) = (A**T A) * (B**T B) (Hadamard product)` |
+| 38330 | `0x2F43` | `4be1fe39` | `Row` | `Khatri-Rao pseudoinverse` | `(A (.) B)**+ = ((A**T A) * (B**T B))**+ (A (.) B)**T when A (.) B has full column rank` |
+| 38331 | `0x2F44` | `3ed32d69` | `Row` | `Full column rank of Khatri-Rao` | `if k_A + k_B >= R + 1 (Kruskal ranks) then A (.) B has full column rank R` |
+| 38332 | `0x2F45` | `955781aa` | `Row` | `Hadamard product and Schur theorem` | `A * B is positive (semi)definite if A and B are (Schur product theorem); \|\|A * B\|\|_2 <= \|\|A\|\|_2 \|\|B\|\|_2` |
+| 38333 | `0x2F46` | `d23b2c7c` | `Row` | `Hadamard and Kronecker` | `A * B is a principal submatrix of A tensor B (rows and columns (i-1)n + i); rank(A * B) <= rank A rank B` |
+| 38334 | `0x2F47` | `0c85c2b2` | `Row` | `vec of a three-way product` | `vec(A diag(d) B**T) = (B (.) A) d` |
+| 38335 | `0x2F48` | `f1b53d9e` | `Row` | `Face-splitting (row-wise Khatri-Rao) product` | `A bullet B has rows a_i tensor b_i for matrices with equal row counts; (A bullet B)(x tensor y) = (A x) * (B y) (Hadamard product of the images)` |
+| | | | | **Mode-n product and unfoldings** | |
+| 38336 | `0x2F49` | `1b78b808` | `Row` | `Mode-n product` | `(X x_n U)_(i1..j..iN) = sum_(i_n) x_(i1..i_n..iN) u_(j i_n); unfolding (X x_n U)_(n) = U X_(n)` |
+| 38337 | `0x2F4A` | `fe00d917` | `Row` | `Commutation of different modes` | `X x_m A x_n B = X x_n B x_m A for m != n` |
+| 38338 | `0x2F4B` | `1552cd84` | `Row` | `Same mode` | `X x_n A x_n B = X x_n (B A)` |
+| 38339 | `0x2F4C` | `40d53764` | `Row` | `Multi-mode product and Kronecker` | `Y = X x_1 U_1 ... x_N U_N has unfolding Y_(n) = U_n X_(n) (U_N tensor ... tensor U_(n+1) tensor U_(n-1) tensor ... tensor U_1)**T (Kolda-Bader ordering)` |
+| 38340 | `0x2F4D` | `e72f01a8` | `Row` | `vec of a Tucker product` | `vec(X x_1 U_1 ... x_N U_N) = (U_N tensor ... tensor U_1) vec(X)` |
+| 38341 | `0x2F4E` | `2d05aa3d` | `Row` | `Inner product and norm` | `<X, Y> = sum x_i y_i = <X_(n), Y_(n)>; \|\|X\|\|_F = \|\|X_(n)\|\|_F for every mode n` |
+| 38342 | `0x2F4F` | `1a209159` | `Row` | `Orthogonal invariance of the Frobenius norm` | `\|\|X x_1 Q_1 ... x_N Q_N\|\|_F = \|\|X\|\|_F for orthogonal Q_n` |
+| 38343 | `0x2F50` | `81068e12` | `Row` | `Outer product of vectors` | `(a_1 o ... o a_N)_(i1..iN) = prod a_n(i_n); mode-n unfolding is a_n (a_N tensor ... tensor a_(n+1) tensor a_(n-1) tensor ... tensor a_1)**T` |
+| 38344 | `0x2F51` | `54612cce` | `Row` | `Contraction cost` | `contracting two tensors with free index sizes and contracted index c costs (product of all index sizes) multiply-adds; optimal order is a combinatorial problem (NP-hard in general)` |
+| 38345 | `0x2F52` | `5f8cc261` | `Row` | `Tensor-times-vector` | `X x_n v contracts mode n (order N - 1 result); (X x_1 a x_2 b)_k = sum_(ij) x_(ijk) a_i b_j` |
+| 38346 | `0x2F53` | `fd2152fb` | `Row` | `MTTKRP` | `matricized tensor times Khatri-Rao product X_(1) (C (.) B) is the bottleneck of CP-ALS: cost O(nnz(X) R) for sparse X` |
+
+
+#### P278.C02 Cp, Tucker, Hosvd and tensor-train decompositions: ranks, uniqueness, storage and error bounds (X in R**(i_1 x ... x i_n))  (leaves 38347..38395, 49 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **CP (CANDECOMP/PARAFAC)** | |
+| 38347 | `0x2F54` | `0d4aaec0` | `Row` | `Definition` | `X = sum_(r=1..R) a_r^(1) o ... o a_r^(N) = [[A_1, ..., A_N]]; tensor rank = the smallest such R` |
+| 38348 | `0x2F55` | `4750849b` | `Row` | `Unfolding of a 3-way CP` | `X_(1) = A (C (.) B)**T, X_(2) = B (C (.) A)**T, X_(3) = C (B (.) A)**T (Kolda-Bader ordering)` |
+| 38349 | `0x2F56` | `a22322c4` | `Row` | `Storage of CP` | `CP stores R (I_1 + ... + I_N) numbers versus prod I_n for the full tensor` |
+| 38350 | `0x2F57` | `fb88b26e` | `Row` | `Kruskal rank` | `k_A = the largest k such that every k columns of A are linearly independent; k_A <= rank A <= R` |
+| 38351 | `0x2F58` | `b7d06a76` | `Row` | `Kruskal uniqueness theorem (3-way)` | `if k_A + k_B + k_C >= 2R + 2 then the CP decomposition is unique up to permutation and scaling` |
+| 38352 | `0x2F59` | `49c08fca` | `Row` | `Sidiropoulos-Bro (N-way)` | `if sum_(n=1..N) k_(A_n) >= 2R + N - 1 then the CP is unique` |
+| 38353 | `0x2F5A` | `c3a0667c` | `Row` | `Generic identifiability` | `in the subabundant range R < I J K/(I + J + K - 2) a generic I x J x K tensor of rank R has a unique CP decomposition except for a short list of exceptional shapes (Chiantini-Ottaviani, Bocci-Chiantini-Ottaviani)` |
+| 38354 | `0x2F5B` | `899521e0` | `Row` | `Expected generic rank` | `ceil(I J K/(I + J + K - 2)) for I x J x K tensors (n x n x n: ceil(n**3/(3n - 2))); the true generic rank equals it except for defective shapes such as 3 x 3 x 3 (generic rank 5 against the expected 4)` |
+| 38355 | `0x2F5C` | `9f14be88` | `Row` | `Maximal and typical rank (2 x 2 x 2)` | `maximal rank 3; the typical ranks over R are 2 and 3 (both occur with positive volume); over C the generic rank is 2` |
+| 38356 | `0x2F5D` | `daa5147f` | `Row` | `Rank over R vs C` | `tensor rank can depend on the field; real rank >= complex rank` |
+| 38357 | `0x2F5E` | `442ccdb5` | `Row` | `Border rank` | `the smallest R such that X is a limit of rank-R tensors; the W-state tensor e_1 o e_1 o e_2 + e_1 o e_2 o e_1 + e_2 o e_1 o e_1 has rank 3 and border rank 2` |
+| 38358 | `0x2F5F` | `cb5fab07` | `Row` | `Degeneracy of best rank-R approximation` | `the set of rank <= R tensors is not closed for R >= 2, N >= 3 (de Silva-Lim): the best rank-R approximation may not exist` |
+| 38359 | `0x2F60` | `66bfca48` | `Row` | `Multilinear lower bound` | `rank(X) >= max_n rank(X_(n)); and rank(X) <= min over modes of I_n-slice counts, e.g. rank <= min(IJ, IK, JK) for I x J x K` |
+| 38360 | `0x2F61` | `651acc01` | `Row` | `Computational complexity` | `deciding tensor rank is NP-hard over R, C and Q (Hastad, Hillar-Lim); so is computing the best rank-1 approximation of an order N >= 3 tensor` |
+| 38361 | `0x2F62` | `da192aa7` | `Row` | `Matrix multiplication tensor` | `the tensor of n x n matrix multiplication <n,n,n> has rank 7 for n = 2 (Strassen upper bound, Winograd/Hopcroft-Kerr lower bound) and rank between 19 and 23 for n = 3 (Laderman's 23)` |
+| 38362 | `0x2F63` | `ddb3c445` | `Row` | `CP-ALS` | `alternately solve A <- X_(1) (C (.) B) ((C**T C) * (B**T B))**+; each update is a linear least-squares problem; monotone decrease of the fit but possible swamps` |
+| 38363 | `0x2F64` | `477d5347` | `Row` | `Symmetric tensors and Waring rank` | `symmetric tensor of order d: sum of R d-th powers of vectors; Alexander-Hirschowitz: generic Waring rank of degree-d forms in n variables is ceil(C(n+d-1, d)/n) except for a few exceptions (d = 2; (n, d) = (3,4), (4,4), (5,4), (5,3))` |
+| | | | | **Tucker and HOSVD** | |
+| 38364 | `0x2F65` | `5a602446` | `Row` | `Tucker decomposition` | `X = G x_1 U_1 ... x_N U_N with core G (R_1 x ... x R_N) and factors U_n (I_n x R_n); multilinear rank (R_1, ..., R_N) with R_n = rank X_(n)` |
+| 38365 | `0x2F66` | `5300553d` | `Row` | `Storage of Tucker` | `prod R_n + sum I_n R_n` |
+| 38366 | `0x2F67` | `c8366dc3` | `Row` | `HOSVD` | `choose U_n = left singular vectors of X_(n); core G = X x_1 U_1**T ... x_N U_N**T is all-orthogonal: slices along each mode are orthogonal with ordered norms sigma_i^(n)` |
+| 38367 | `0x2F68` | `2f202acf` | `Row` | `HOSVD core norms` | `the Frobenius norms of the core slices along mode n equal the singular values of X_(n)` |
+| 38368 | `0x2F69` | `c6418a36` | `Row` | `HOSVD truncation error` | `\|\|X - X~\|\|_F**2 <= sum_(n=1..N) sum_(r > R_n) (sigma_r^(n))**2 (De Lathauwer-De Moor-Vandewalle)` |
+| 38369 | `0x2F6A` | `a3e54f6c` | `Row` | `Quasi-optimality of truncated HOSVD` | `\|\|X - X~\|\|_F <= sqrt(N) \|\|X - X_best\|\|_F for the best multilinear rank-(R_1..R_N) approximation` |
+| 38370 | `0x2F6B` | `e8be9984` | `Row` | `HOOI` | `higher-order orthogonal iteration: U_n <- leading R_n left singular vectors of (X x_(m != n) U_m**T)_(n); monotone increase of \|\|G\|\|_F` |
+| 38371 | `0x2F6C` | `b72d5f74` | `Row` | `Core and best approximation` | `for orthonormal factors \|\|X - G x U\|\|_F**2 = \|\|X\|\|_F**2 - \|\|G\|\|_F**2` |
+| 38372 | `0x2F6D` | `e0f2ee6c` | `Row` | `Tucker2 and matrices` | `for N = 2, Tucker is the SVD with core diag(sigma); for N = 3 with U_3 = I it is the Tucker-2 model` |
+| 38373 | `0x2F6E` | `96d64ed2` | `Row` | `Uniqueness of Tucker` | `not unique: G x U = (G x_n R) x_n (U_n R**(-1)) for any invertible R_n; core can be rotated` |
+| 38374 | `0x2F6F` | `cfffe489` | `Row` | `Multilinear rank vs tensor rank` | `R_n <= rank(X) for every n; tensor rank of an R_1 x R_2 x R_3 core bounds CP rank: rank(X) <= rank(G)` |
+| 38375 | `0x2F70` | `8016e4e0` | `Row` | `Generic multilinear rank` | `I_1 x ... x I_N tensors generically have R_n = min(I_n, prod_(m != n) I_m)` |
+| | | | | **Tensor train and MPS** | |
+| 38376 | `0x2F71` | `7d6f6742` | `Row` | `TT format` | `x(i_1, ..., i_d) = G_1(i_1) G_2(i_2) ... G_d(i_d) with matrices G_k(i_k) of size r_(k-1) x r_k and r_0 = r_d = 1` |
+| 38377 | `0x2F72` | `a61209cc` | `Row` | `TT ranks` | `r_k = rank of the k-th unfolding X(i_1..i_k; i_(k+1)..i_d); r_k <= min(prod_(j<=k) n_j, prod_(j>k) n_j)` |
+| 38378 | `0x2F73` | `fea4cd16` | `Row` | `TT storage` | `sum_k r_(k-1) n_k r_k <= d n r**2 (for equal sizes), linear in d` |
+| 38379 | `0x2F74` | `7684dea3` | `Row` | `TT-SVD` | `sequential truncated SVDs of unfoldings give error \|\|X - X~\|\|_F <= sqrt(sum_k eps_k**2) when each truncation has error eps_k` |
+| 38380 | `0x2F75` | `e2d75ba7` | `Row` | `TT quasi-optimality` | `\|\|X - X_TT\|\|_F <= sqrt(d - 1) \|\|X - X_best\|\|_F for the TT-SVD of Oseledets` |
+| 38381 | `0x2F76` | `29396dcd` | `Row` | `TT rounding` | `recompress a TT with ranks r in O(d n r**3) flops by QR orthogonalization followed by truncated SVDs` |
+| 38382 | `0x2F77` | `4067cd11` | `Row` | `TT arithmetic` | `the sum of TT tensors with ranks r, s has ranks r + s; the Hadamard product has ranks r s; the Kronecker (outer) product concatenates cores` |
+| 38383 | `0x2F78` | `e0a91f3f` | `Row` | `TT dot product` | `<X, Y> costs O(d n r**3) by contracting cores from left to right` |
+| 38384 | `0x2F79` | `d68b5cc1` | `Row` | `TT matrix (MPO)` | `operator A(i,j) = A_1(i_1,j_1) ... A_d(i_d,j_d); the matrix-vector product multiplies the ranks` |
+| 38385 | `0x2F7A` | `5ed6545a` | `Row` | `TT rank of the Laplacian` | `the d-dimensional discrete Laplacian sum_k I tensor .. T .. tensor I has TT-rank 2 (as an MPO)` |
+| 38386 | `0x2F7B` | `738b7bec` | `Row` | `TT rank of a sum` | `any function of a sum f(x_1 + ... + x_d) has low TT rank for exponentials: e**(sum x_k) has rank 1; (sum x_k)**p has rank <= p + 1` |
+| 38387 | `0x2F7C` | `1159c8c0` | `Row` | `Quantized TT (QTT)` | `reshape a vector of length 2**d into d indices of size 2; exponentials have rank 1, sin has rank 2, polynomials of degree p rank <= p + 1` |
+| 38388 | `0x2F7D` | `df5378ac` | `Row` | `MPS bond dimension` | `a pure state of N qudits (local dimension q) has Schmidt rank chi_k <= min(q**k, q**(N-k)) across a cut; maximal bond dimension q**floor(N/2)` |
+| 38389 | `0x2F7E` | `460299d1` | `Row` | `Area law and MPS` | `ground states of gapped 1-D local Hamiltonians have entanglement entropy bounded independently of the system size (Hastings) and are approximated by MPS of polynomially bounded bond dimension` |
+| 38390 | `0x2F7F` | `232954d4` | `Row` | `MPS storage and norm cost` | `an MPS with bond dimension chi stores N q chi**2 numbers; <psi\|psi> costs O(N q chi**3)` |
+| 38391 | `0x2F80` | `3c8a1b5d` | `Row` | `DMRG cost per site update` | `O(chi**3 q D + chi**2 q**2 D**2) with MPO bond dimension D, MPS bond dimension chi, local dimension q (matrix-free eigensolver on the effective Hamiltonian)` |
+| 38392 | `0x2F81` | `e7352958` | `Row` | `Entanglement entropy from Schmidt values` | `S = - sum_i lambda_i**2 log lambda_i**2 with lambda_i the singular values across the cut; S <= log chi` |
+| 38393 | `0x2F82` | `7646a874` | `Row` | `GHZ and W states` | `the GHZ state has MPS bond dimension 2 for all cuts; the W state also has bond dimension 2` |
+| 38394 | `0x2F83` | `8667c77e` | `Row` | `Hierarchical Tucker` | `dimension tree with transfer tensors: storage O(d n r + d r**3), quasi-optimal truncation error sqrt(2d - 3)` |
+| 38395 | `0x2F84` | `e7311188` | `Row` | `Tree tensor networks and treewidth` | `contraction cost of a tensor network is exponential in the treewidth (more precisely in the contraction width) of the line graph` |
+
+
+### Part P279 — Matrix functions: exp, log, sqrt, sign, power, trigonometric and inverse; Frechet derivatives, condition numbers, Pade and scaling-and-squaring, iterations, operator monotonicity  (leaves 38396..38475)
+
+
+#### P279.C01 Matrix functions, spectral facts, Frechet derivatives and condition numbers (A in C**(n x n), f analytic near the spectrum; L_f(A,E) denotes the Frechet derivative in direction E; all formulas checked numerically)  (leaves 38396..38475, 80 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Definitions and spectral facts** | |
+| 38396 | `0x2F85` | `5952178b` | `Row` | `Cauchy integral definition` | `f(A) = (1/(2 pi i)) integral over Gamma of f(z) (z I - A)**(-1) dz for a contour Gamma winding once around sigma(A) inside the domain of f` |
+| 38397 | `0x2F86` | `6edd7729` | `Row` | `Spectral mapping` | `sigma(f(A)) = f(sigma(A)) with multiplicities; if A = V diag(lambda) V**(-1) then f(A) = V diag(f(lambda)) V**(-1)` |
+| 38398 | `0x2F87` | `adeb35d0` | `Row` | `Jordan form definition` | `f(P J P**(-1)) = P f(J) P**(-1) with f(J_k(lambda)) the upper triangular Toeplitz matrix with entries f**(j)(lambda)/j!` |
+| 38399 | `0x2F88` | `fe43eb34` | `Row` | `Basic properties` | `f(A) commutes with A; f(P A P**(-1)) = P f(A) P**(-1); f(A (+) B) = f(A) (+) f(B); f(A**T) = f(A)**T` |
+| 38400 | `0x2F89` | `cd136b81` | `Row` | `Polynomial interpolation form` | `f(A) = p(A) where p interpolates f (with derivatives) on sigma(A) at degree less than the degree of the minimal polynomial` |
+| 38401 | `0x2F8A` | `80cc3e69` | `Row` | `Exponential of a 2x2 matrix` | `with tau = tr A, delta = det A, s**2 = tau**2/4 - delta: exp(A) = e**(tau/2) (cosh(s) I + (sinh(s)/s)(A - (tau/2) I)); for s = 0: e**(tau/2) (I + A - (tau/2) I)` |
+| 38402 | `0x2F8B` | `8910825a` | `Row` | `Determinant and trace` | `det f(A) = prod f(lambda_i); tr f(A) = sum f(lambda_i); det exp(A) = e**(tr A); tr log(A) = log det A (for A with a principal log)` |
+| 38403 | `0x2F8C` | `89834a30` | `Row` | `Gradient of the trace function` | `d tr f(A)/dA = f'(A)**T; d tr exp(A)/dA = exp(A)**T; d tr log(A)/dA = A**(-T); d tr(A**p)/dA = p (A**(p-1))**T` |
+| 38404 | `0x2F8D` | `2de8529c` | `Row` | `Gradient of log det of a matrix function` | `d log det f(A)/dA = (f'(A) f(A)**(-1))**T` |
+| | | | | **Matrix exponential** | |
+| 38405 | `0x2F8E` | `cf18bf71` | `Row` | `Series and limits` | `exp(A) = sum A**k/k! = lim (I + A/m)**m = (I - A/m)**(-m) limit` |
+| 38406 | `0x2F8F` | `229e1656` | `Row` | `Inverse and commutation` | `exp(A) exp(-A) = I; exp(A + B) = exp(A) exp(B) if A B = B A (not conversely: a sufficient condition only)` |
+| 38407 | `0x2F90` | `a14199ce` | `Row` | `Transpose, adjoint, similarity` | `exp(A)**T = exp(A**T); exp(A)* = exp(A*); exp(P A P**(-1)) = P exp(A) P**(-1)` |
+| 38408 | `0x2F91` | `baab5eab` | `Row` | `Unitary and orthogonal` | `if A is skew-Hermitian then exp(A) is unitary; exp of a real skew-symmetric matrix lies in SO(n)` |
+| 38409 | `0x2F92` | `64b81dcd` | `Row` | `Positivity` | `exp of a Hermitian matrix is positive definite; exp(tA) >= 0 entrywise for all t >= 0 iff A is Metzler (off-diagonal entries >= 0), and > 0 for t > 0 if A is also irreducible` |
+| 38410 | `0x2F93` | `6a94ee5c` | `Row` | `Determinant of the matrix exponential` | `det exp(A) = exp(tr A); exp(A) in SL(n) iff tr A = 0` |
+| 38411 | `0x2F94` | `7f61e0ce` | `Row` | `Derivative in time` | `d/dt exp(tA) = A exp(tA) = exp(tA) A; second derivative A**2 exp(tA)` |
+| 38412 | `0x2F95` | `830afec8` | `Row` | `Frechet derivative, series` | `L_exp(A, E) = sum_(k>=1) (1/k!) sum_(j=0..k-1) A**j E A**(k-1-j)` |
+| 38413 | `0x2F96` | `8e6668e7` | `Row` | `Frechet derivative, eigenbasis` | `for A = V D V**(-1): L_exp(A, E) = V ((e**(d_i) - e**(d_j))/(d_i - d_j) o (V**(-1) E V)) V**(-1) with the diagonal entries e**(d_i)` |
+| 38414 | `0x2F97` | `7458469c` | `Row` | `Norm of the exponential Frechet derivative` | `for normal A in the Frobenius norm: \|\|L_exp(A)\|\| = max_(i,j) \|(e**(l_i) - e**(l_j))/(l_i - l_j)\| (divided difference, e**l at coincident eigenvalues)` |
+| 38415 | `0x2F98` | `f7980a56` | `Row` | `Condition number of exp (Hermitian A)` | `kappa_rel(exp, A) = \|\|L_exp(A)\|\| \|\|A\|\|/\|\|exp(A)\|\| = \|\|A\|\|_2 (the largest divided difference is e**(lambda_max) = \|\|exp(A)\|\|_2)` |
+| 38416 | `0x2F99` | `6229f3c8` | `Row` | `Exponential of a block triangular` | `exp([[A, B],[0, C]]) = [[e**A, F],[0, e**C]] with F = integral(0..1) e**((1-s)A) B e**(sC) ds` |
+| 38417 | `0x2F9A` | `a505bc0b` | `Row` | `Exponential of a nilpotent` | `exp(N) = I + N + ... + N**(n-1)/(n-1)!, a polynomial of degree n - 1` |
+| 38418 | `0x2F9B` | `9d6a2317` | `Row` | `Exponential of a 2x2 skew matrix` | `exp([[0, -t], [t, 0]]) = [[cos t, -sin t], [sin t, cos t]]` |
+| 38419 | `0x2F9C` | `eaff197b` | `Row` | `Exponential of a diagonal plus rank one` | `exp(c I + u v**T) = e**c (I + phi(v**T u) u v**T) with phi(z) = (e**z - 1)/z` |
+| 38420 | `0x2F9D` | `6cbb83a3` | `Row` | `Pade approximant of the exponential` | `r_(km)(x) = p_(km)(x)/q_(km)(x), p_(km)(x) = sum_(j=0..k) ((k + m - j)! k!)/((k + m)! (k - j)! j!) x**j, q_(km)(x) = p_(mk)(-x)` |
+| 38421 | `0x2F9E` | `143db943` | `Row` | `Diagonal Pade r_kk` | `r_11(x) = (1 + x/2)/(1 - x/2); r_22(x) = (1 + x/2 + x**2/12)/(1 - x/2 + x**2/12); r_kk(x) r_kk(-x) = 1, so r_kk(A) is unitary for skew-Hermitian A` |
+| 38422 | `0x2F9F` | `7dd45489` | `Row` | `Pade error` | `e**x - r_kk(x) = (-1)**k (k!)**2 x**(2k+1)/((2k)! (2k+1)!) + O(x**(2k+2))` |
+| 38423 | `0x2FA0` | `d2dc169f` | `Row` | `Scaling and squaring` | `exp(A) = (exp(A/2**s))**(2**s); choose s with \|\|A\|\|/2**s <= theta_m and use r_mm; error analysis by Higham (2005)` |
+| 38424 | `0x2FA1` | `c61504c5` | `Row` | `Higham thresholds theta_m (double precision)` | `theta_3 = 0.015, theta_5 = 0.254, theta_7 = 0.950, theta_9 = 2.10, theta_13 = 5.37 (for the 1-norm)` |
+| 38425 | `0x2FA2` | `f5355823` | `Row` | `Cost of scaling and squaring` | `the degree-13 Pade evaluation needs 6 matrix multiplications and one multiple-right-hand-side solve, followed by s squarings` |
+| 38426 | `0x2FA3` | `0318a441` | `Row` | `Taylor polynomial cost` | `Paterson-Stockmeyer evaluates a degree-m Taylor polynomial with about 2 sqrt(m) matrix products` |
+| 38427 | `0x2FA4` | `ccc11942` | `Row` | `Hump phenomenon` | `\|\|exp(tA)\|\| can grow before decaying even if all eigenvalues have negative real part; bounded by exp(t mu_2(A)) with mu_2 the logarithmic norm` |
+| 38428 | `0x2FA5` | `70c5a8b1` | `Row` | `Exponential integrators (phi functions)` | `phi_0 = e**z, phi_(k+1)(z) = (phi_k(z) - 1/k!)/z; phi_1(A) = (e**A - I) A**(-1); exp([[A, b],[0, 0]]) gives phi_1(A) b in its top right block` |
+| | | | | **Logarithm, square root, sign, powers** | |
+| 38429 | `0x2FA6` | `c6c84580` | `Row` | `Principal logarithm` | `exists and is unique with eigenvalues in the strip \|Im z\| < pi iff A has no eigenvalue on the closed negative real axis` |
+| 38430 | `0x2FA7` | `8e273503` | `Row` | `log of exp` | `log(exp(A)) = A if all eigenvalues of A satisfy \|Im lambda\| < pi` |
+| 38431 | `0x2FA8` | `c37639f7` | `Row` | `Logarithm of a Jordan block` | `log J_k(lambda) = log(lambda) I + sum_(j=1..k-1) (-1)**(j+1) N**j/(j lambda**j)` |
+| 38432 | `0x2FA9` | `a3029efe` | `Row` | `Frechet derivative of log in an eigenbasis` | `entries log[l_i, l_j] = (log l_i - log l_j)/(l_i - l_j) = integral(0..1) ds/(s l_i + (1 - s) l_j)` |
+| 38433 | `0x2FAA` | `147f8aa9` | `Row` | `Inverse scaling and squaring` | `log(A) = 2**s log(A**(1/2**s)) with s square roots taken until \|\|A**(1/2**s) - I\|\| is small, then Pade for log(1 + x)` |
+| 38434 | `0x2FAB` | `5c4434cd` | `Row` | `Gregory series` | `log((1 + x)/(1 - x)) = 2 sum_(k odd) x**k/k; for matrices log A = 2 sum_(k odd) ((A - I)(A + I)**(-1))**k/k` |
+| 38435 | `0x2FAC` | `fc40d1ce` | `Row` | `Principal square root` | `exists uniquely with spectrum in the open right half-plane iff A has no eigenvalue on the closed negative real axis` |
+| 38436 | `0x2FAD` | `f8b8d18f` | `Row` | `Number of square roots` | `a nonsingular matrix has finitely many square roots iff each eigenvalue has a single Jordan block, and then exactly 2**s with s the number of distinct eigenvalues; otherwise infinitely many (e.g. I_n for n >= 2)` |
+| 38437 | `0x2FAE` | `6d9a1809` | `Row` | `Matrices without square roots` | `[[0, 1], [0, 0]] has no square root; a singular matrix has a square root only if its Jordan structure at 0 is compatible (Cross-Lajer conditions)` |
+| 38438 | `0x2FAF` | `d08a72e7` | `Row` | `Square root of a 2x2 matrix` | `for A with det A != 0, sqrt(A) = (A + sqrt(det A) I)/sqrt(tr A + 2 sqrt(det A)) (principal branch)` |
+| 38439 | `0x2FB0` | `ca098b3b` | `Row` | `Square root of SPD and general matrices` | `for SPD A = Q diag(l) Q**T: A**(1/2) = Q diag(sqrt l) Q**T; for general A the Schur method (Bjorck-Hammarling) computes the principal root from the Schur form` |
+| 38440 | `0x2FB1` | `b9ad205a` | `Row` | `Denman-Beavers iteration` | `Y_0 = A, Z_0 = I, Y_(k+1) = (Y_k + Z_k**(-1))/2, Z_(k+1) = (Z_k + Y_k**(-1))/2: Y_k -> A**(1/2), Z_k -> A**(-1/2) quadratically` |
+| 38441 | `0x2FB2` | `27b2f0e0` | `Row` | `Newton iteration for the square root` | `X_(k+1) = (X_k + X_k**(-1) A)/2 converges quadratically for A with positive spectrum but is numerically unstable; the product form (Denman-Beavers) is stable` |
+| 38442 | `0x2FB3` | `97e33dca` | `Row` | `Frechet derivative of the square root` | `L_sqrt(A, E) = X solving S X + X S = E with S = A**(1/2) (Sylvester)` |
+| 38443 | `0x2FB4` | `e3cc9324` | `Row` | `Frechet derivative of the inverse square root` | `L_(A**(-1/2))(A, E) = -S**(-1) L_sqrt(A, E) S**(-1) with S = A**(1/2)` |
+| 38444 | `0x2FB5` | `41db8d2b` | `Row` | `Frechet derivative of the inverse` | `L_inv(A, E) = -A**(-1) E A**(-1); second derivative 2 A**(-1) E A**(-1) E A**(-1)` |
+| 38445 | `0x2FB6` | `cf51e55e` | `Row` | `Frechet derivative of the power` | `L_(x**k)(A, E) = sum_(j=0..k-1) A**j E A**(k-1-j)` |
+| 38446 | `0x2FB7` | `46397523` | `Row` | `Frechet derivative of A**t` | `L_(x**t)(A, E) = integral representations; eigenbasis divided difference (l_i**t - l_j**t)/(l_i - l_j); d A**t/dt = log(A) A**t` |
+| 38447 | `0x2FB8` | `b64f33b1` | `Row` | `Matrix sign function` | `sign(A) = A (A**2)**(-1/2) for A with no purely imaginary eigenvalue; sign(A)**2 = I, eigenvalues +-1` |
+| 38448 | `0x2FB9` | `af2cc95e` | `Row` | `Spectral projector from sign` | `(I + sign(A))/2 is the projector onto the invariant subspace for eigenvalues with Re lambda > 0 (along the one for Re lambda < 0)` |
+| 38449 | `0x2FBA` | `c3c8096d` | `Row` | `Newton iteration for sign` | `X_(k+1) = (X_k + X_k**(-1))/2 with X_0 = A converges quadratically to sign(A); determinant scaling mu_k = \|det X_k\|**(-1/n) accelerates` |
+| 38450 | `0x2FBB` | `54b4dc85` | `Row` | `Schulz (inverse-free) iteration` | `X_(k+1) = X_k (3 I - X_k**2)/2 converges quadratically if \|\|I - A**2\|\| < 1 (pure matrix products)` |
+| 38451 | `0x2FBC` | `28393183` | `Row` | `Frechet derivative of sign` | `L = L_sign(A, E) satisfies A L - L A = S E - E S and S L + L S = 0 with S = sign(A); in an eigenbasis its entries are (s_i - s_j)/(d_i - d_j) times those of V**(-1) E V (zero when s_i = s_j)` |
+| 38452 | `0x2FBD` | `0f7daa02` | `Row` | `Polar decomposition and sign` | `for the unitary polar factor U of A: sign([[0, A],[A*, 0]]) = [[0, U],[U*, 0]]` |
+| 38453 | `0x2FBE` | `a0f799c6` | `Row` | `Matrix sin and cos` | `sin(A) = sum (-1)**k A**(2k+1)/(2k+1)!, cos(A) = sum (-1)**k A**(2k)/(2k)!; sin**2 A + cos**2 A = I; exp(iA) = cos A + i sin A` |
+| 38454 | `0x2FBF` | `2ea48c3b` | `Row` | `Addition theorems for matrix sine and cosine` | `sin(A + B) = sin A cos B + cos A sin B and cos(A + B) = cos A cos B - sin A sin B hold when A B = B A` |
+| 38455 | `0x2FC0` | `2d47ae07` | `Row` | `cosh and sinh` | `cosh(A) = (e**A + e**(-A))/2, sinh(A) = (e**A - e**(-A))/2, cosh**2 A - sinh**2 A = I; derivative d cosh(tA)/dt = A sinh(tA)` |
+| 38456 | `0x2FC1` | `3727d393` | `Row` | `Solutions of y'' = -A y` | `y(t) = cos(t sqrt A) y(0) + sqrt(A)**(-1) sin(t sqrt A) y'(0), entire in A (no square root is needed in the formula)` |
+| 38457 | `0x2FC2` | `ef03c5fa` | `Row` | `Tangent and tanh` | `tanh(A) = (e**A - e**(-A))(e**A + e**(-A))**(-1); tan(A) = sin(A) cos(A)**(-1) when cos A is invertible` |
+| 38458 | `0x2FC3` | `82810460` | `Row` | `Matrix inverse trigonometric` | `arcsin, arccos, arctan, arsinh, artanh via the principal branch; artanh(A) = (1/2) log((I + A)(I - A)**(-1))` |
+| 38459 | `0x2FC4` | `6bbd49a8` | `Row` | `Mittag-Leffler function` | `E_alpha(A) = sum A**k/Gamma(alpha k + 1); alpha = 1 gives exp(A)` |
+| | | | | **Condition numbers and operator inequalities** | |
+| 38460 | `0x2FC5` | `f4ac54d4` | `Row` | `Absolute condition number` | `cond_abs(f, A) = \|\|L_f(A)\|\| = max_(\|\|E\|\| = 1) \|\|L_f(A, E)\|\|` |
+| 38461 | `0x2FC6` | `d2cc8df3` | `Row` | `Relative condition number` | `cond_rel(f, A) = cond_abs(f, A) \|\|A\|\|/\|\|f(A)\|\|` |
+| 38462 | `0x2FC7` | `3c4233db` | `Row` | `Absolute condition of f(A) for normal A` | `for normal A and the Frobenius norm cond_abs(f, A) = max_(i,j) \|f[lambda_i, lambda_j]\| (divided differences, f[l, l] = f'(l))` |
+| 38463 | `0x2FC8` | `7ce0e70c` | `Row` | `Frechet derivative in Kronecker form` | `for A = V D V**(-1): vec L_f(A, E) = (V**(-T) (x) V) diag(vec F) (V**T (x) V**(-1)) vec E with F_ij = f[d_i, d_j]; cond_abs = the 2-norm of this matrix (Frobenius norm on E)` |
+| 38464 | `0x2FC9` | `f4b29330` | `Row` | `Chain rule` | `L_(f o g)(A, E) = L_f(g(A), L_g(A, E))` |
+| 38465 | `0x2FCA` | `d0d4e22c` | `Row` | `Product rule for Frechet derivatives` | `L_(f g)(A, E) = f(A) L_g(A, E) + L_f(A, E) g(A)` |
+| 38466 | `0x2FCB` | `b30d329e` | `Row` | `Sum and constants` | `L_(f + g) = L_f + L_g; L_(c f) = c L_f; L_(1) = 0; L_(x)(A, E) = E` |
+| 38467 | `0x2FCC` | `324c40c7` | `Row` | `Operator monotone functions` | `f is operator monotone on (0, inf) iff A <= B implies f(A) <= f(B) (positive definite A, B); x**p for 0 <= p <= 1 and log x and -1/x are; x**2 and exp are not` |
+| 38468 | `0x2FCD` | `1a6b6f17` | `Row` | `Loewner theorem` | `f is operator monotone on an interval iff it extends to a Pick (Nevanlinna) function: analytic in the upper half plane with nonnegative imaginary part` |
+| 38469 | `0x2FCE` | `cbd75ef2` | `Row` | `Operator convexity` | `x**p is operator convex on (0, inf) for p in [-1, 0] and [1, 2], x log x and -log x are operator convex; operator convex f satisfies f(sum t_i A_i) <= sum t_i f(A_i) (convex weights)` |
+| 38470 | `0x2FCF` | `b322331f` | `Row` | `Operator Jensen inequality` | `f(V* A V) <= V* f(A) V for operator convex f and isometries V (Hansen-Pedersen)` |
+| 38471 | `0x2FD0` | `cfae790b` | `Row` | `Geometric mean` | `A # B = A**(1/2) (A**(-1/2) B A**(-1/2))**(1/2) A**(1/2); symmetric, monotone, A # B = B # A; harmonic <= geometric <= arithmetic: 2 (A**(-1) + B**(-1))**(-1) <= A # B <= (A + B)/2` |
+| 38472 | `0x2FD1` | `52b9962b` | `Row` | `Weighted geometric means and the log-Euclidean limit` | `(A**p # B**p)**(1/p) -> exp((log A + log B)/2) as p -> 0 (Hiai-Petz); for commuting A, B it equals (A B)**(1/2)` |
+| 38473 | `0x2FD2` | `d57a0b82` | `Row` | `Peierls-Bogoliubov` | `log tr exp(A + B) >= log tr exp(A) + tr(exp(A) B)/tr exp(A) for Hermitian A, B` |
+| 38474 | `0x2FD3` | `5567e84d` | `Row` | `Lieb concavity` | `the map A -> tr exp(H + log A) is concave on positive definite matrices (Lieb 1973)` |
+| 38475 | `0x2FD4` | `9947ec6a` | `Row` | `Convexity of tr(A**(-1))` | `A -> tr(A**(-1)) is convex on positive definite matrices; matrix fractional function x**T A**(-1) x is jointly convex in (x, A)` |
+
+
+### Part P280 — Matrix equations and nearest-matrix problems: Sylvester, Lyapunov, Stein, Riccati, generalized-inverse equations, Procrustes, Wahba, nearest orthogonal, symmetric, PSD and correlation matrices  (leaves 38476..38540)
+
+
+#### P280.C01 Linear and quadratic matrix equations (A, B, C, Q given; X unknown; solved by Kronecker vectorization and verified numerically)  (leaves 38476..38508, 33 leaves)
+
+| ord | pid | key | kind | expression | Solution and conditions |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Sylvester, Lyapunov, Stein** | |
+| 38476 | `0x2FD5` | `bd8204d8` | `Row` | `Eigenvalues of the Sylvester operator` | `the linear operator X -> A X + X B has eigenvalues lambda_i(A) + mu_j(B), so it is invertible iff no sum vanishes` |
+| 38477 | `0x2FD6` | `254b6156` | `Row` | `Integral solution` | `if Re lambda(A) < 0 and Re mu(B) < 0 then X = -integral(0..inf) exp(tA) C exp(tB) dt` |
+| 38478 | `0x2FD7` | `91d9aba6` | `Row` | `Diagonal case` | `for A = diag(a_i), B = diag(b_j): X_ij = C_ij/(a_i + b_j)` |
+| 38479 | `0x2FD8` | `2096b59a` | `Row` | `Bartels-Stewart algorithm` | `Schur forms A = U R U*, B = V S V*, solve the triangular Sylvester equation R Y + Y S = U* C V by substitution, X = U Y V*; cost O(m**3 + n**3)` |
+| 38480 | `0x2FD9` | `496ee9c5` | `Row` | `Sylvester and block diagonalization` | `[[A, C],[0, B]] is similar to diag(A, B) via [[I, X],[0, I]] iff A X - X B = -C is solvable, in particular if sigma(A) and sigma(B) are disjoint` |
+| 38481 | `0x2FDA` | `fcfd6a04` | `Row` | `Continuous Lyapunov equation` | `A X + X A**T + Q = 0; if A is Hurwitz and Q >= 0 the unique solution is the Gramian X = integral(0..inf) exp(tA) Q exp(tA**T) dt >= 0` |
+| 38482 | `0x2FDB` | `1c1a3f4a` | `Row` | `Lyapunov scalar and normal cases` | `scalar a x + x a + q = 0 gives x = -q/(2a); for A = -alpha I the solution is X = Q/(2 alpha)` |
+| 38483 | `0x2FDC` | `ab31371d` | `Row` | `Controllability Gramian` | `W_c = integral(0..T) exp(tA) B B**T exp(tA**T) dt solves A W_c + W_c A**T + B B**T = 0 in the limit T -> inf; rank W_c = dim of the controllable subspace` |
+| 38484 | `0x2FDD` | `ab9c1bef` | `Row` | `Observability Gramian` | `W_o solves A**T W_o + W_o A + C**T C = 0; Hankel singular values sigma_i = sqrt(lambda_i(W_c W_o)) (balanced truncation)` |
+| 38485 | `0x2FDE` | `189d25d8` | `Row` | `Balanced truncation error bound` | `\|\|G - G_r\|\|_(H-inf) <= 2 sum_(i>r) sigma_i (Hankel singular values)` |
+| 38486 | `0x2FDF` | `5c0affc8` | `Row` | `Discrete Lyapunov (Stein) equation` | `X - A X A**T = Q has the unique solution X = sum_(k>=0) A**k Q (A**T)**k if rho(A) < 1 (X >= 0 for Q >= 0)` |
+| 38487 | `0x2FE0` | `344e2626` | `Row` | `General Stein equation` | `X - A X B = C is uniquely solvable iff lambda_i(A) mu_j(B) != 1; X = sum A**k C B**k if rho(A) rho(B) < 1` |
+| 38488 | `0x2FE1` | `e44cd032` | `Row` | `Kronecker spectrum of the Lyapunov operator` | `I (x) A + A (x) I has eigenvalues lambda_i + lambda_j (the symmetric part lambda_i + lambda_j for i <= j)` |
+| 38489 | `0x2FE2` | `db3b919d` | `Row` | `Solvability by rank condition (Roth)` | `A X - X B = C is solvable iff [[A, C],[0, B]] and [[A, 0],[0, B]] are similar (Roth's theorem), equivalently rank equality` |
+| 38490 | `0x2FE3` | `61f976bf` | `Row` | `Commutant dimension` | `for a matrix with Jordan partition lambda for an eigenvalue, the solution space of A X = X A has dimension sum_i (lambda'_i)**2 over eigenvalues, lambda' the conjugate partition; a nonderogatory A gives exactly n (polynomials in A)` |
+| 38491 | `0x2FE4` | `41e6ec84` | `Row` | `Dimension of AX = XB solutions` | `equals sum over common eigenvalues of sum_(i,j) min(p_i, q_j) with p, q the Jordan block sizes of A and B for that eigenvalue` |
+| 38492 | `0x2FE5` | `f09c1baf` | `Row` | `Heisenberg obstruction` | `A X - X A = I has no solution in finite dimensions (trace of the left side is 0 while tr I = n)` |
+| | | | | **Generalized-inverse equations (Penrose)** | |
+| 38493 | `0x2FE6` | `29501b43` | `Row` | `A X = B` | `consistent iff A A**+ B = B; general solution X = A**+ B + (I - A**+ A) Y for arbitrary Y` |
+| 38494 | `0x2FE7` | `f9f12c74` | `Row` | `Least squares form` | `min \|\|A X B - C\|\|_F is attained at X = A**+ C B**+, the minimizer of least Frobenius norm` |
+| 38495 | `0x2FE8` | `0df2fd58` | `Row` | `Homogeneous equation A X = 0` | `X = (I - A**+ A) Y` |
+| 38496 | `0x2FE9` | `9a99a42e` | `Row` | `Idempotent matrices` | `X**2 = X implies tr X = rank X and eigenvalues in {0, 1}; X is diagonalizable; projector P = A (A**T A)**(-1) A**T is the symmetric (orthogonal) case` |
+| 38497 | `0x2FEA` | `3a8393eb` | `Row` | `Nilpotent square` | `X**2 = 0 implies rank X <= n/2 and range X within ker X` |
+| 38498 | `0x2FEB` | `ed4a4485` | `Row` | `Involutions` | `X**2 = I iff X = 2 P - I with P = (I + X)/2 idempotent; eigenvalues +-1 and tr X = 2 rank P - n` |
+| | | | | **Algebraic Riccati equations** | |
+| 38499 | `0x2FEC` | `1eac7b5c` | `Row` | `Continuous ARE` | `A**T X + X A - X B R**(-1) B**T X + Q = 0 with R > 0, Q >= 0; the stabilizing solution X >= 0 makes A - B R**(-1) B**T X Hurwitz` |
+| 38500 | `0x2FED` | `e66a3196` | `Row` | `Hamiltonian matrix` | `H = [[A, -B R**(-1) B**T], [-Q, -A**T]]; its spectrum is symmetric about the imaginary axis; if U = [U_1; U_2] spans the stable invariant subspace, X = U_2 U_1**(-1)` |
+| 38501 | `0x2FEE` | `5ae68ac4` | `Row` | `Scalar CARE` | `for scalars a, b, q, r: 2 a x - b**2 x**2/r + q = 0 with stabilizing root x = (r/b**2)(a + sqrt(a**2 + b**2 q/r))` |
+| 38502 | `0x2FEF` | `8f62cbd5` | `Row` | `LQR gain and cost` | `u = -K x with K = R**(-1) B**T X; the optimal cost from x_0 is x_0**T X x_0` |
+| 38503 | `0x2FF0` | `56222b05` | `Row` | `Existence conditions` | `(A, B) stabilizable and (Q**(1/2), A) detectable (no unobservable imaginary-axis modes) imply a unique stabilizing X >= 0` |
+| 38504 | `0x2FF1` | `10cc8064` | `Row` | `Discrete ARE` | `X = A**T X A - A**T X B (R + B**T X B)**(-1) B**T X A + Q; gain K = (R + B**T X B)**(-1) B**T X A, closed loop A - B K Schur stable` |
+| 38505 | `0x2FF2` | `af6f2a43` | `Row` | `Scalar DARE` | `x = a**2 x - a**2 b**2 x**2/(r + b**2 x) + q reduces to b**2 x**2 + (r (1 - a**2) - b**2 q) x - q r = 0` |
+| 38506 | `0x2FF3` | `6cf02101` | `Row` | `Newton-Kleinman iteration` | `X_(k+1) solves the Lyapunov equation (A - B R**(-1) B**T X_k)**T X_(k+1) + X_(k+1) (A - B R**(-1) B**T X_k) = -Q - X_k B R**(-1) B**T X_k; quadratically convergent from a stabilizing X_0` |
+| 38507 | `0x2FF4` | `f6a8afb8` | `Row` | `Matrix quadratic equation` | `A X**2 + B X + C = 0 (A invertible): X is a solvent iff M [I; X] = [I; X] X for M = [[0, I],[-A**(-1) C, -A**(-1) B]], i.e. [I; X] spans an invariant subspace of M` |
+| 38508 | `0x2FF5` | `4731bec3` | `Row` | `Algebraic Riccati inequality` | `the maximal solution X_+ of the ARE dominates every solution of the ARI X A + A**T X - X B R**(-1) B**T X + Q >= 0` |
+
+
+#### P280.C02 Procrustes, Wahba and nearest-matrix problems (Frobenius norm unless stated; all minimizers checked against random competitors)  (leaves 38509..38540, 32 leaves)
+
+| ord | pid | key | kind | expression | Solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Procrustes and Wahba** | |
+| 38509 | `0x2FF6` | `3f0f9dd8` | `Row` | `Orthogonal Procrustes` | `min_(Omega**T Omega = I) \|\|Omega A - B\|\|_F is attained at Omega = U V**T where B A**T = U Sigma V**T (Schonemann); the minimum is \|\|A\|\|_F**2 + \|\|B\|\|_F**2 - 2 tr Sigma` |
+| 38510 | `0x2FF7` | `5ae97a93` | `Row` | `Kabsch and proper rotations` | `restrict to det Omega = +1: Omega = U diag(1, ..., 1, det(U V**T)) V**T` |
+| 38511 | `0x2FF8` | `e8b80034` | `Row` | `Procrustes with scaling` | `min_(s, Omega) \|\|s Omega A - B\|\|_F: Omega as above, s = tr(Sigma)/\|\|A\|\|_F**2` |
+| 38512 | `0x2FF9` | `34cf81b9` | `Row` | `Wahba problem` | `min over rotations R of sum_i w_i \|\|b_i - R r_i\|\|**2 is solved by R = U diag(1, 1, det U det V) V**T with B = sum w_i b_i r_i**T = U S V**T` |
+| 38513 | `0x2FFA` | `ff152563` | `Row` | `Davenport q-method` | `with B = sum w_i b_i r_i**T, S = B + B**T, sigma = tr B, z = (B_23 - B_32, B_31 - B_13, B_12 - B_21): the eigenvector q = (rho, q_4) of the largest eigenvalue of K = [[S - sigma I, z],[z**T, sigma]] gives the attitude matrix A(q) = (q_4**2 - \|rho\|**2) I + 2 rho rho**T - 2 q_4 [rho]x with b_i ~ A(q) r_i` |
+| 38514 | `0x2FFB` | `2642965b` | `Row` | `Nearest orthogonal matrix` | `argmin_(Q**T Q = I) \|\|A - Q\|\|_F = U V**T (polar factor of A = U Sigma V**T); distance sqrt(sum (sigma_i - 1)**2)` |
+| 38515 | `0x2FFC` | `30b054a6` | `Row` | `Orthogonal matrix, any unitarily invariant norm` | `the polar factor U V* is a closest unitary matrix to A in every unitarily invariant norm (Fan-Hoffman)` |
+| 38516 | `0x2FFD` | `d68a3aa5` | `Row` | `Nearest symmetric matrix` | `argmin_(S = S**T) \|\|A - S\|\|_F = (A + A**T)/2; nearest skew-symmetric (A - A**T)/2; Pythagoras \|\|A\|\|_F**2 = \|\|sym A\|\|_F**2 + \|\|skew A\|\|_F**2` |
+| 38517 | `0x2FFE` | `6af70466` | `Row` | `Projection onto trace-zero matrices` | `A - (tr A/n) I` |
+| 38518 | `0x2FFF` | `461f7188` | `Row` | `Nearest PSD matrix (symmetric A)` | `Q diag(max(lambda_i, 0)) Q**T; distance sqrt(sum_(lambda_i < 0) lambda_i**2)` |
+| 38519 | `0x3000` | `0774c11f` | `Row` | `Nearest PSD matrix (general A)` | `the nearest PSD matrix to A is the nearest PSD matrix to its symmetric part B = (A + A**T)/2 (Higham 1988): (B + H)/2 with H the symmetric polar factor of B` |
+| 38520 | `0x3001` | `454e8b6e` | `Row` | `Nearest correlation matrix` | `the projection onto {X = X**T >= 0, diag X = 1}; alternating projections with Dykstra's correction (Higham 2002), or quadratically convergent Newton method for the dual (Qi-Sun)` |
+| 38521 | `0x3002` | `e1cff1dd` | `Row` | `Nearest singular matrix` | `min \|\|E\|\|_2 subject to A + E singular is sigma_min(A), attained by E = -sigma_n u_n v_n**T; also in Frobenius norm` |
+| 38522 | `0x3003` | `4e6545fa` | `Row` | `Distance to rank k` | `\|\|A - A_k\|\|_2 = sigma_(k+1), \|\|A - A_k\|\|_F = sqrt(sum_(i>k) sigma_i**2) (Eckart-Young-Mirsky)` |
+| 38523 | `0x3004` | `1d722fdd` | `Row` | `Nearest Toeplitz matrix` | `argmin over Toeplitz T of \|\|A - T\|\|_F averages each diagonal of A; nearest Hankel averages anti-diagonals` |
+| 38524 | `0x3005` | `82a27965` | `Row` | `Nearest circulant matrix` | `c_k = (1/n) sum_j A_(j, j+k mod n) (T. Chan optimal circulant)` |
+| 38525 | `0x3006` | `c44ddcbe` | `Row` | `Nearest matrix with given row and column sums` | `for A (m x n) and targets r, c with 1**T r = 1**T c = s: X = A - (A 1 - r) 1**T/n - 1 (A**T 1 - c)**T/m + (1**T A 1 - s) 1 1**T/(m n) is the Frobenius projection onto {X 1 = r, X**T 1 = c}` |
+| 38526 | `0x3007` | `69d1ffb0` | `Row` | `Nearest doubly stochastic matrix` | `alternating projections onto the affine row/column-sum set and the nonnegative cone (Dykstra); Sinkhorn gives the KL-nearest scaling` |
+| 38527 | `0x3008` | `34ee5513` | `Row` | `Nearest stochastic matrix (row-wise)` | `project each row of A onto the probability simplex: v_i = max(a_i - tau, 0) with tau chosen so that the row sums to 1` |
+| 38528 | `0x3009` | `8f377dbd` | `Row` | `Nearest Hermitian positive definite with floor eps` | `clip eigenvalues at eps: Q diag(max(lambda_i, eps)) Q*` |
+| 38529 | `0x300A` | `5ac10543` | `Row` | `Nearest normal matrix` | `no closed form; computed iteratively (Gabriel, Ruhe) by Jacobi-like unitary similarities` |
+| 38530 | `0x300B` | `ae597420` | `Row` | `Nearest matrix with prescribed eigenvalue` | `min \|\|E\|\|_2 with lambda in sigma(A + E): sigma_min(A - lambda I) (spectral norm)` |
+| 38531 | `0x300C` | `600355c1` | `Row` | `Distance to instability (Hurwitz)` | `beta(A) = min over real omega of sigma_min(A - i omega I) (complex perturbations); computed by the Byers bisection on Hamiltonian eigenvalues` |
+| | | | | **Manifolds of matrices** | |
+| 38532 | `0x300D` | `6c98135f` | `Row` | `Stiefel manifold` | `St(n, k) = {X in R**(n x k): X**T X = I}; dimension n k - k(k + 1)/2; tangent space {Delta : X**T Delta + Delta**T X = 0}` |
+| 38533 | `0x300E` | `5ee7abf2` | `Row` | `Orthogonal group and Grassmannian` | `dim O(n) = n(n - 1)/2; dim Gr(k, n) = k (n - k); dim of rank-r matrices = r (m + n - r)` |
+| 38534 | `0x300F` | `6e3e38b6` | `Row` | `Riemannian gradient on the Stiefel manifold (embedded metric)` | `grad f(X) = G - X sym(X**T G) with G the Euclidean gradient and sym(M) = (M + M**T)/2` |
+| 38535 | `0x3010` | `a38e66b9` | `Row` | `Retractions on the Stiefel manifold` | `QR retraction qf(X + Delta); polar retraction (X + Delta)(I + Delta**T Delta)**(-1/2); Cayley retraction; all agree to first order` |
+| 38536 | `0x3011` | `c331e8e6` | `Row` | `Projection onto the tangent space` | `P_X(Z) = Z - X sym(X**T Z)` |
+| 38537 | `0x3012` | `ec8c4b1f` | `Row` | `Symmetric positive definite manifold` | `the affine-invariant metric <A, B>_P = tr(P**(-1) A P**(-1) B); geodesic gamma(t) = P**(1/2) exp(t P**(-1/2) A P**(-1/2)) P**(1/2); distance d(P, Q) = \|\|log(P**(-1/2) Q P**(-1/2))\|\|_F` |
+| 38538 | `0x3013` | `93643270` | `Row` | `Log-Euclidean metric` | `d(P, Q) = \|\|log P - log Q\|\|_F on SPD matrices; log is a global diffeomorphism onto symmetric matrices` |
+| 38539 | `0x3014` | `2c264f9a` | `Row` | `Bures-Wasserstein distance` | `d(P, Q)**2 = tr P + tr Q - 2 tr (P**(1/2) Q P**(1/2))**(1/2) (the 2-Wasserstein distance between N(0, P) and N(0, Q))` |
+| 38540 | `0x3015` | `607c6e43` | `Row` | `Frechet mean of SPD matrices` | `the geometric mean of two matrices A # B is the midpoint of the affine-invariant geodesic` |
+
+
+### Part P281 — Perturbation theory and conditioning: eigenvalue, eigenvector and singular value perturbation (first and second order), Weyl, Bauer-Fike, Davis-Kahan, pseudospectra, linear-system and least-squares condition numbers, floating-point backward error bounds  (leaves 38541..38634)
+
+
+#### P281.C01 Eigenvalue, eigenvector and singular value perturbation (A + eps E, simple eigenvalues unless stated; first- and second-order formulas checked by finite differences)  (leaves 38541..38581, 41 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Eigenvalues** | |
+| 38541 | `0x3016` | `c007eee0` | `Row` | `Condition number of an eigenvalue` | `kappa(lambda) = \|\|x\|\|_2 \|\|y\|\|_2/\|y* x\| = 1/cos(theta) with theta the angle between left and right eigenvectors; kappa = 1 for normal matrices` |
+| 38542 | `0x3017` | `9b22138a` | `Row` | `Hermitian case` | `d lambda_i = x_i* dA x_i (Hellmann-Feynman); d lambda_i/dA = x_i x_i*` |
+| 38543 | `0x3018` | `7851779b` | `Row` | `Second-order eigenvalue (Hermitian)` | `lambda_i(A + eps E) = lambda_i + eps x_i* E x_i + eps**2 sum_(j != i) \|x_j* E x_i\|**2/(lambda_i - lambda_j) + O(eps**3)` |
+| 38544 | `0x3019` | `23060d1c` | `Row` | `Third-order coefficient (Hermitian)` | `the eps**3 term of lambda_i is sum_(j,k != i) V_ij V_jk V_ki/((lambda_i - lambda_j)(lambda_i - lambda_k)) - V_ii sum_(j != i) \|V_ij\|**2/(lambda_i - lambda_j)**2 with V = X* E X` |
+| 38545 | `0x301A` | `cdeebfb5` | `Row` | `Second derivative (Hessian) of an eigenvalue` | `d**2 lambda_i[E, E] = 2 sum_(j != i) \|x_j* E x_i\|**2/(lambda_i - lambda_j) for a simple eigenvalue of a Hermitian matrix` |
+| 38546 | `0x301B` | `572b90d6` | `Row` | `Sum of the k smallest eigenvalues` | `f_k(A) = sum_(i<=k) lambda_i(A) is concave on Hermitian matrices (a minimum of the linear functions tr(P A) over rank-k projectors P); if lambda_k < lambda_(k+1) it is differentiable with gradient X_k X_k* (X_k the eigenvectors of the k smallest)` |
+| 38547 | `0x301C` | `bc9fc591` | `Row` | `Perturbation of a multiple eigenvalue` | `for a semisimple eigenvalue of multiplicity m the perturbed eigenvalues are lambda + eps mu_j + O(eps**2) with mu_j the eigenvalues of X* E X (X the m-dimensional eigenspace basis)` |
+| 38548 | `0x301D` | `368e74b4` | `Row` | `Defective eigenvalues` | `for a Jordan block of size k the perturbed eigenvalues move like eps**(1/k) (Puiseux series); the condition number is infinite` |
+| 38549 | `0x301E` | `367c9e2f` | `Row` | `Wilkinson matrix sensitivity` | `for the n x n Jordan block J_n(0) with the corner entry eps, eigenvalues are the n-th roots of eps: modulus eps**(1/n)` |
+| 38550 | `0x301F` | `cd4f0025` | `Row` | `Weyl inequality (Hermitian)` | `\|lambda_i(A + E) - lambda_i(A)\| <= \|\|E\|\|_2 for each i (eigenvalues ordered); lambda_(i+j-1)(A + B) <= lambda_i(A) + lambda_j(B)` |
+| 38551 | `0x3020` | `a5f49187` | `Row` | `Weyl for positive semidefinite perturbation` | `if E >= 0 then lambda_i(A + E) >= lambda_i(A) (monotonicity, Courant-Fischer)` |
+| 38552 | `0x3021` | `f7c38be4` | `Row` | `Cauchy interlacing` | `eigenvalues of a principal (n-1) x (n-1) submatrix B of Hermitian A satisfy lambda_i(A) <= lambda_i(B) <= lambda_(i+1)(A)` |
+| 38553 | `0x3022` | `7e69929a` | `Row` | `Interlacing for rank-one update` | `for E = u u* >= 0: lambda_i(A) <= lambda_i(A + u u*) <= lambda_(i+1)(A)` |
+| 38554 | `0x3023` | `a4469a92` | `Row` | `Bauer-Fike theorem` | `A = V D V**(-1) diagonalizable: every eigenvalue mu of A + E satisfies min_i \|mu - lambda_i\| <= kappa_p(V) \|\|E\|\|_p; with p = 2 the bound is kappa_2(V) \|\|E\|\|_2` |
+| 38555 | `0x3024` | `d3bfdcd9` | `Row` | `Gershgorin discs` | `every eigenvalue lies in some disc centred at a_ii with radius R_i = sum_(j != i) \|a_ij\|; a union of k discs disjoint from the others contains exactly k eigenvalues` |
+| 38556 | `0x3025` | `debbb8ab` | `Row` | `Gershgorin and scaling` | `with D = diag(d_i): eigenvalues lie in discs of radii R_i d-weighted: sum_(j != i) \|a_ij\| d_j/d_i, giving sharper bounds for badly scaled matrices` |
+| 38557 | `0x3026` | `6f312d20` | `Row` | `Brauer ovals of Cassini` | `every eigenvalue lies in the union of the sets {z : \|z - a_ii\| \|z - a_jj\| <= R_i R_j}, i != j` |
+| 38558 | `0x3027` | `8d485b87` | `Row` | `Sylvester-based perturbation of eigenspaces` | `if the spectra of A_11 and A_22 are separated by delta = sep(A_11, A_22), the invariant subspace of [[A_11, A_12],[0, A_22]] is perturbed by at most ~ \|\|E_21\|\|/sep` |
+| 38559 | `0x3028` | `0a23f3fa` | `Row` | `Separation of two matrices` | `sep(A, B) = min_(\|\|X\|\|_F = 1) \|\|A X - X B\|\|_F = sigma_min(I (x) A - B**T (x) I); for normal A, B equals min_(i,j) \|lambda_i - mu_j\|` |
+| 38560 | `0x3029` | `b00b8be0` | `Row` | `Davis-Kahan sin Theta theorem (Hermitian)` | `for an orthonormal X~ and R = A X~ - X~ M with M = X~* A X~: \|\|sin Theta\|\|_F <= \|\|R\|\|_F/delta, with delta the separation between eig(M) and the part of sigma(A) belonging to the complementary invariant subspace` |
+| 38561 | `0x302A` | `0eb9d750` | `Row` | `Single eigenvector (Hermitian)` | `sin angle(x_i, x~_i) <= 2 \|\|E\|\|_2/gap_i with gap_i = min_(j != i) \|lambda_i - lambda_j\| (Yu-Wang-Samworth form of Davis-Kahan)` |
+| 38562 | `0x302B` | `4f0c638a` | `Row` | `Residual bound for an eigenpair` | `for Hermitian A and unit x~, theta~ = x~* A x~: there is an eigenvalue with \|lambda - theta~\| <= \|\|A x~ - theta~ x~\|\|_2; also error in the Rayleigh quotient is quadratic in the eigenvector error` |
+| 38563 | `0x302C` | `7a9eba41` | `Row` | `Kato-Temple / Rayleigh quotient quadratic bound` | `\|theta~ - lambda_i\| <= \|\|r\|\|_2**2/gap with r = A x~ - theta~ x~ and gap the distance from theta~ to the other eigenvalues` |
+| 38564 | `0x302D` | `a0011e2c` | `Row` | `Rayleigh quotient accuracy` | `eigenvector error eps gives Rayleigh quotient error O(eps**2) for Hermitian A; O(eps) for non-normal` |
+| | | | | **Singular values and subspaces** | |
+| 38565 | `0x302E` | `afe16288` | `Row` | `Mirsky` | `\|\|sigma(A + E) - sigma(A)\|\|_F <= \|\|E\|\|_F (singular values sorted)` |
+| 38566 | `0x302F` | `46564b22` | `Row` | `Lidskii for singular values` | `the vector sigma(A + E) - sigma(A) is weakly majorized by sigma(E)` |
+| 38567 | `0x3030` | `fd3f196c` | `Row` | `Wedin theorem` | `for SVD subspaces with singular value separation delta: sqrt(\|\|sin Phi\|\|_F**2 + \|\|sin Theta\|\|_F**2) <= sqrt(\|\|R\|\|_F**2 + \|\|S\|\|_F**2)/delta with residuals R = A V~ - U~ Sigma~, S = A* U~ - V~ Sigma~` |
+| 38568 | `0x3031` | `5e47f886` | `Row` | `Pseudoinverse perturbation (Wedin)` | `\|\|B**+ - A**+\|\|_2 <= mu \|\|A**+\|\|_2 \|\|B**+\|\|_2 \|\|B - A\|\|_2 with mu = 1 (rank A = rank B = n or m), sqrt 2 (equal rank below full), (1 + sqrt 5)/2 (otherwise)` |
+| 38569 | `0x3032` | `60bf5fed` | `Row` | `Pseudoinverse discontinuity` | `A**+ is continuous at A iff rank is locally constant: [[1, 0],[0, eps]]**+ has norm 1/eps as eps -> 0 while at eps = 0 the pseudoinverse is diag(1, 0)` |
+| 38570 | `0x3033` | `9089bc03` | `Row` | `Perturbation of the polar factor` | `for nonsingular A: \|\|U(A + E) - U(A)\|\|_F <= 2 \|\|E\|\|_F/(sigma_n(A) + sigma_n(A + E)) (Li)` |
+| | | | | **Pseudospectra** | |
+| 38571 | `0x3034` | `6df9e389` | `Row` | `epsilon-pseudospectrum` | `Lambda_eps(A) = {z : sigma_min(z I - A) <= eps} = {z : \|\|(z I - A)**(-1)\|\|_2 >= 1/eps} = union over \|\|E\|\| <= eps of sigma(A + E)` |
+| 38572 | `0x3035` | `caae1c16` | `Row` | `Pseudospectrum of a normal matrix` | `Lambda_eps(A) = sigma(A) + D_eps (union of closed discs of radius eps); for nonnormal A it strictly contains this union` |
+| 38573 | `0x3036` | `1d46bb65` | `Row` | `Pseudospectral enclosure (Bauer-Fike form)` | `Lambda_eps(A) is contained in sigma(A) + D_(eps kappa(V)) for diagonalizable A and contains sigma(A) + D_eps` |
+| 38574 | `0x3037` | `683ddd5d` | `Row` | `Pseudospectral abscissa and radius` | `alpha_eps(A) = max Re Lambda_eps(A), rho_eps(A) = max \|z\| over Lambda_eps(A); computed by the Burke-Lewis-Overton criss-cross algorithm` |
+| 38575 | `0x3038` | `fde4574f` | `Row` | `Kreiss matrix theorem` | `K(A) <= sup_k \|\|A**k\|\|_2 <= e n K(A) with K(A) = sup_(\|z\| > 1) (\|z\| - 1) \|\|(z I - A)**(-1)\|\|_2; the bound e n is attained up to constants` |
+| 38576 | `0x3039` | `e9b57a5b` | `Row` | `Kreiss for exponentials` | `K_c(A) = sup_(Re z > 0) Re(z) \|\|(z I - A)**(-1)\|\|_2 <= sup_t \|\|e**(tA)\|\|_2 <= e n K_c(A)` |
+| 38577 | `0x303A` | `d5804289` | `Row` | `Transient growth lower bound` | `sup_(t >= 0) \|\|e**(tA)\|\|_2 >= alpha_eps(A)/eps for every eps > 0 (Trefethen-Embree)` |
+| 38578 | `0x303B` | `34464716` | `Row` | `Pseudospectra of a Jordan block` | `for the n x n nilpotent shift N the pseudospectrum Lambda_eps(N) is approximately the disc of radius eps**(1/n) for small eps (eigenvalue 0 is extremely sensitive)` |
+| 38579 | `0x303C` | `89624097` | `Row` | `Pseudospectra of banded Toeplitz matrices` | `eigenvalues of non-normal banded Toeplitz sections are exponentially ill-conditioned in n; the pseudospectra approach the region enclosed by the symbol curve a(e**(i theta)) with nonzero winding number (Reichel-Trefethen)` |
+| 38580 | `0x303D` | `ab3aedd8` | `Row` | `Departure from normality` | `Henrici's measure dep(A) = sqrt(\|\|A\|\|_F**2 - sum \|lambda_i\|**2) vanishes iff A is normal; with the Schur form A = Q (D + N) Q* (N strictly upper triangular): \|\|e**(tA)\|\|_2 <= e**(t alpha(A)) sum_(k=0..n-1) (\|\|N\|\|_2 t)**k/k!` |
+| 38581 | `0x303E` | `a89fb5b2` | `Row` | `Numerical range and abscissa` | `the numerical abscissa omega(A) = lambda_max((A + A*)/2) gives d\|\|e**(tA)\|\|/dt <= omega(A) \|\|e**(tA)\|\| at t = 0` |
+
+
+#### P281.C02 Linear-system and least-squares conditioning, backward error and floating-point bounds (u = unit roundoff, gamma_n = n u/(1 - n u))  (leaves 38582..38634, 53 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear systems** | |
+| 38582 | `0x303F` | `b8a50bf9` | `Row` | `Normwise condition number` | `kappa(A) = \|\|A\|\| \|\|A**(-1)\|\|; kappa_2(A) = sigma_max/sigma_min; kappa(A) >= 1; kappa(c A) = kappa(A); kappa(A**(-1)) = kappa(A)` |
+| 38583 | `0x3040` | `3e00f483` | `Row` | `Perturbation of A x = b` | `if \|\|dA\|\| \|\|A**(-1)\|\| < 1: \|\|dx\|\|/\|\|x\|\| <= (kappa/(1 - kappa \|\|dA\|\|/\|\|A\|\|)) (\|\|dA\|\|/\|\|A\|\| + \|\|db\|\|/\|\|b\|\|)` |
+| 38584 | `0x3041` | `8b4b7592` | `Row` | `Right-hand-side perturbation` | `\|\|dx\|\|/\|\|x\|\| <= kappa(A) \|\|db\|\|/\|\|b\|\|, sharp for suitable b and db` |
+| 38585 | `0x3042` | `b781db6a` | `Row` | `Distance to singularity` | `min{\|\|dA\|\|_2 : A + dA singular} = sigma_min(A) = \|\|A\|\|_2/kappa_2(A) (relative distance 1/kappa_2)` |
+| 38586 | `0x3043` | `acbb623f` | `Row` | `Derivative of the solution` | `d x = A**(-1)(db - dA x); d x/d A_ij = -x_j (A**(-1))_(:,i) (column i of A**(-1) times x_j)` |
+| 38587 | `0x3044` | `90e1bbc2` | `Row` | `Hessian of x = A**(-1) b` | `d**2 x[dA, dA] = 2 A**(-1) dA A**(-1) dA x for fixed b` |
+| 38588 | `0x3045` | `cdb1d013` | `Row` | `Componentwise perturbation bound` | `if \|dA\| <= eps E and \|db\| <= eps f then \|\|dx\|\|_inf/\|\|x\|\|_inf <= eps \|\|\|A**(-1)\| (E \|x\| + f)\|\|_inf/\|\|x\|\|_inf + O(eps**2)` |
+| 38589 | `0x3046` | `1fa23980` | `Row` | `Normwise backward error (Rigal-Gaches)` | `eta(x~) = min{eps : (A + dA) x~ = b + db, \|\|dA\|\| <= eps \|\|A\|\|, \|\|db\|\| <= eps \|\|b\|\|} = \|\|r\|\|/(\|\|A\|\| \|\|x~\|\| + \|\|b\|\|) with r = b - A x~` |
+| 38590 | `0x3047` | `6378c859` | `Row` | `Componentwise backward error (Oettli-Prager)` | `omega(x~) = max_i \|r_i\|/(E \|x~\| + f)_i = min eps with \|dA\| <= eps E, \|db\| <= eps f` |
+| 38591 | `0x3048` | `63094719` | `Row` | `Forward error rule of thumb` | `forward error <= kappa(A) x backward error; for a backward stable solver forward error ~ kappa(A) u` |
+| 38592 | `0x3049` | `877ab98f` | `Row` | `Residual and error` | `\|\|x - x~\|\|/\|\|x\|\| <= kappa(A) \|\|r\|\|/\|\|b\|\| with r = b - A x~` |
+| 38593 | `0x304A` | `878e20bf` | `Row` | `Condition numbers in different norms` | `kappa_2/n <= kappa_1 <= n kappa_2 and kappa_2/n <= kappa_inf <= n kappa_2; kappa_2(A)**2 <= kappa_1(A) kappa_inf(A)` |
+| 38594 | `0x304B` | `4c2c3ce4` | `Row` | `Condition of the normal equations` | `kappa_2(A**T A) = kappa_2(A)**2; solving normal equations loses twice the digits of QR` |
+| 38595 | `0x304C` | `f64f1645` | `Row` | `Condition of SPD matrices and Cholesky` | `kappa_2(L) = sqrt(kappa_2(A)) for A = L L**T` |
+| 38596 | `0x304D` | `1bf333da` | `Row` | `Estimation of kappa_1` | `Hager-Higham estimator computes a lower bound of \|\|A**(-1)\|\|_1 from O(1) solves with A and A**T (typically within a factor 3)` |
+| 38597 | `0x304E` | `a02d1781` | `Row` | `Iterative refinement` | `r = b - A x~, solve A d = r, x~ <- x~ + d; converges when kappa(A) u < 1; with residuals in doubled precision the forward error is O(u), in fixed precision it gives a small componentwise backward error (Skeel)` |
+| 38598 | `0x304F` | `44a55bbc` | `Row` | `Gaussian elimination backward error` | `\|\|dA\|\|_inf <= n**2 gamma_(3n) rho_n \|\|A\|\|_inf (Higham), componentwise \|dA\| <= gamma_(3n) \|L~\| \|U~\|` |
+| 38599 | `0x3050` | `64a31d2c` | `Row` | `Triangular solve backward error` | `the computed x~ satisfies (T + dT) x~ = b with \|dT\| <= gamma_n \|T\| (componentwise backward stable)` |
+| | | | | **Least squares** | |
+| 38600 | `0x3051` | `f104e3d9` | `Row` | `Normal equations` | `A**T A x = A**T b; x = A**+ b for full column rank, residual r = b - A x is orthogonal to range(A)` |
+| 38601 | `0x3052` | `0843c39f` | `Row` | `Condition number of the LS problem` | `for full column rank A and theta with sin theta = \|\|r\|\|/\|\|b\|\|: relative perturbation of x is <= eps (2 kappa_2(A)/cos theta + tan theta kappa_2(A)**2) (Golub-Van Loan)` |
+| 38602 | `0x3053` | `a9e06dc2` | `Row` | `LS solution via QR` | `A = Q R: x = R**(-1) Q**T b, \|\|r\|\| = \|\|Q_2**T b\|\|; cost 2 m n**2 - 2 n**3/3 flops, backward stable` |
+| 38603 | `0x3054` | `e6dd58f0` | `Row` | `LS solution via SVD` | `x = sum_(i<=r) (u_i**T b/sigma_i) v_i; minimum-norm solution for rank deficient A; cost about 4 m n**2 + 8 n**3` |
+| 38604 | `0x3055` | `cbac1a9c` | `Row` | `Normal equations cost` | `m n**2 + n**3/3 flops (Cholesky on A**T A) but error ~ kappa_2(A)**2 u` |
+| 38605 | `0x3056` | `3ac78bf2` | `Row` | `Corrected seminormal equations (Bjorck)` | `solve R**T R x = A**T b with R from QR (or Cholesky) and apply one step of refinement; error ~ kappa_2(A) u when kappa_2(A) u < 1` |
+| 38606 | `0x3057` | `9c60470e` | `Row` | `Derivative of the LS solution` | `d x = A**+ (db - dA x) + (A**T A)**(-1) dA**T r (full column rank)` |
+| 38607 | `0x3058` | `a7ca5e43` | `Row` | `Sensitivity of the residual` | `d r = (I - A A**+)(db - dA x) - (A**+)**T dA**T r` |
+| 38608 | `0x3059` | `82b79dcf` | `Row` | `Hat matrix and leverage` | `H = A (A**T A)**(-1) A**T = Q_1 Q_1**T; leverage h_ii = \|\|e_i**T Q_1\|\|**2, tr H = n, 0 <= h_ii <= 1` |
+| 38609 | `0x305A` | `bf4b26d4` | `Row` | `Rank-one updating of LS` | `adding a row a**T and target beta updates (A**T A)**(-1) by Sherman-Morrison: x_new = x + (A**T A)**(-1) a (beta - a**T x)/(1 + a**T (A**T A)**(-1) a) (recursive least squares)` |
+| 38610 | `0x305B` | `3f7d3353` | `Row` | `Weighted least squares` | `min (b - A x)**T W (b - A x) gives x = (A**T W A)**(-1) A**T W b; Gauss-Markov: W = Sigma**(-1) is BLUE` |
+| 38611 | `0x305C` | `81e17d3e` | `Row` | `Generalized least squares via Cholesky` | `with Sigma = L L**T, transform A, b by L**(-1) and use ordinary LS` |
+| 38612 | `0x305D` | `e126f50a` | `Row` | `Total least squares` | `min \|\|[E, f]\|\|_F s.t. (A + E) x = b + f: x = -v_(1:n)/v_(n+1) with v the right singular vector of [A, b] for its smallest singular value (generic case v_(n+1) != 0)` |
+| 38613 | `0x305E` | `c07a8c11` | `Row` | `TLS versus LS` | `the TLS solution satisfies (A**T A - sigma_(n+1)**2 I) x = A**T b; it uses a deregularizing shift, giving larger \|\|x\|\| than LS` |
+| 38614 | `0x305F` | `57c40de1` | `Row` | `Tikhonov regularization` | `min \|\|A x - b\|\|**2 + lambda**2 \|\|x\|\|**2: x_lambda = (A**T A + lambda**2 I)**(-1) A**T b = sum (sigma_i/(sigma_i**2 + lambda**2)) (u_i**T b) v_i` |
+| 38615 | `0x3060` | `078a061d` | `Row` | `Tikhonov filter factors` | `f_i = sigma_i**2/(sigma_i**2 + lambda**2); the residual norm increases and the solution norm decreases monotonically in lambda; L-curve corner picks lambda` |
+| 38616 | `0x3061` | `93260a8f` | `Row` | `Derivative of the Tikhonov solution in lambda` | `d x_lambda/d lambda = -2 lambda (A**T A + lambda**2 I)**(-1) x_lambda` |
+| 38617 | `0x3062` | `d2399104` | `Row` | `Truncated SVD` | `x_k = sum_(i<=k) (u_i**T b/sigma_i) v_i; filter factors 1 for i <= k and 0 otherwise; error \|\|x - x_k\|\| splits into truncation and noise terms` |
+| 38618 | `0x3063` | `f1bfbc2c` | `Row` | `Generalized cross validation` | `GCV(lambda) = m \|\|A x_lambda - b\|\|**2/(m - tr(A (A**T A + lambda**2 I)**(-1) A**T))**2` |
+| 38619 | `0x3064` | `d5da80d8` | `Row` | `Discrepancy principle` | `choose lambda with \|\|A x_lambda - b\|\| = tau delta for noise level delta and tau slightly above 1` |
+| 38620 | `0x3065` | `a46f2b53` | `Row` | `Ridge regression degrees of freedom` | `df(lambda) = tr(A (A**T A + lambda**2 I)**(-1) A**T) = sum sigma_i**2/(sigma_i**2 + lambda**2), decreasing from rank A to 0` |
+| 38621 | `0x3066` | `5cff799f` | `Row` | `LASSO critical lambda` | `x = 0 is the solution iff lambda >= \|\|A**T b\|\|_inf` |
+| 38622 | `0x3067` | `4b85f515` | `Row` | `LASSO solution for orthonormal columns` | `x_i = soft-threshold(a_i**T b, lambda) = sign(a_i**T b) max(\|a_i**T b\| - lambda, 0)` |
+| 38623 | `0x3068` | `06fd4c21` | `Row` | `Basis pursuit duality` | `min \|\|x\|\|_1 s.t. A x = b has dual max b**T y s.t. \|\|A**T y\|\|_inf <= 1` |
+| 38624 | `0x3069` | `7e48bc88` | `Row` | `Moore-Penrose conditions` | `X = A**+ iff A X A = A, X A X = X, (A X)* = A X, (X A)* = X A; unique for every A` |
+| 38625 | `0x306A` | `21c9856c` | `Row` | `Pseudoinverse rules` | `(A**+)**+ = A; (A*)**+ = (A**+)*; (A**T A)**+ = A**+ (A**+)**T; A**+ = (A* A)**+ A*; for full column rank A**+ = (A* A)**(-1) A*; (A B)**+ = B**+ A**+ holds if A has full column rank and B has full row rank` |
+| 38626 | `0x306B` | `7bb1df4b` | `Row` | `Projectors from the pseudoinverse` | `A A**+ projects onto range(A); A**+ A projects onto range(A*); I - A**+ A projects onto null(A)` |
+| 38627 | `0x306C` | `32695c42` | `Row` | `Pseudoinverse of rank-one matrix` | `(u v*)**+ = v u*/(\|\|u\|\|**2 \|\|v\|\|**2)` |
+| 38628 | `0x306D` | `a1895577` | `Row` | `Pseudoinverse of a block diagonal and diagonal` | `diag(A_1, A_2)**+ = diag(A_1**+, A_2**+); diag(d)**+ = diag(1/d_i or 0)` |
+| 38629 | `0x306E` | `7dd935b5` | `Row` | `Kalman filter (predict)` | `x^-_k = F x_(k-1), P^-_k = F P_(k-1) F**T + Q` |
+| 38630 | `0x306F` | `2f5af743` | `Row` | `Kalman filter (update)` | `S = H P^- H**T + R, K = P^- H**T S**(-1), x = x^- + K (z - H x^-), P = (I - K H) P^- (Joseph form: (I - K H) P^- (I - K H)**T + K R K**T)` |
+| 38631 | `0x3070` | `82be284c` | `Row` | `Kalman filter as recursive LS` | `for F = I, Q = 0 the update equals recursive least squares with information form P**(-1) = P^-**(-1) + H**T R**(-1) H` |
+| 38632 | `0x3071` | `7bd98f07` | `Row` | `Information filter` | `the information matrix Y = P**(-1) and vector y = Y x update additively: Y = Y^- + H**T R**(-1) H, y = y^- + H**T R**(-1) z` |
+| 38633 | `0x3072` | `c6a875f5` | `Row` | `Innovation and likelihood` | `the innovation nu = z - H x^- is N(0, S); log-likelihood increment -(1/2)(nu**T S**(-1) nu + log det(2 pi S))` |
+| 38634 | `0x3073` | `8e6c137c` | `Row` | `Steady-state Kalman gain` | `solves the dual DARE (previous part); the filter converges to a constant gain if (F, H) is detectable and (F, Q**(1/2)) stabilizable` |
+
+
+### Part P282 — Numerical linear algebra algorithms: stationary iterations on model problems, Cg, Minres, Gmres and Lanczos bounds, eigenvalue iterations, multigrid, FFT solvers, fast matrix multiplication and flop counts  (leaves 38635..38706)
+
+
+#### P282.C01 Convergence rates and costs for iterative and direct solvers (model problem: 1-D Laplacian T_n = tridiag(-1,2,-1) and 2-D Poisson on an n x n grid with h = 1/(n+1), N = n**2 unknowns; spectral facts checked numerically)  (leaves 38635..38706, 72 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Stationary iterations** | |
+| 38635 | `0x3074` | `087afd3d` | `Row` | `Convergence criterion` | `x_(k+1) = M x_k + c converges for every x_0 iff rho(M) < 1; error reduction per step ~ rho(M); steps to reduce the error by 10**(-d) is about d/(-log10 rho(M))` |
+| 38636 | `0x3075` | `99642543` | `Row` | `Jacobi iteration matrix` | `M_J = I - D**(-1) A; converges for strictly or irreducibly diagonally dominant A; for SPD A it converges iff 2 D - A is positive definite` |
+| 38637 | `0x3076` | `269d639d` | `Row` | `Gauss-Seidel iteration matrix` | `M_GS = -(D + L)**(-1) U; converges for SPD A and for diagonally dominant A` |
+| 38638 | `0x3077` | `13641b80` | `Row` | `2-D Poisson spectral radii` | `rho(Jacobi) = cos(pi h) (same as 1-D), rho(Gauss-Seidel) = cos**2(pi h) = rho(J)**2 for the 5-point stencil with natural ordering` |
+| 38639 | `0x3078` | `5c9df955` | `Row` | `Jacobi iteration count` | `rho(J) = cos(pi/(n+1)) and -ln rho ~ pi**2 h**2/2, so about 2 ln(1/eps)/(pi h)**2 ~ 0.2 n**2 ln(1/eps) iterations reduce the error by eps: O(N) iterations of O(N) work, O(N**2) in 2-D` |
+| 38640 | `0x3079` | `e73d773e` | `Row` | `SOR iteration` | `M_omega = (D + omega L)**(-1) ((1 - omega) D - omega U); Kahan: rho(M_omega) >= \|omega - 1\|, so SOR converges only for 0 < omega < 2 (for SPD A it converges iff 0 < omega < 2: Ostrowski-Reich)` |
+| 38641 | `0x307A` | `1ef4a314` | `Row` | `Young's formula (consistently ordered)` | `for rho_J = rho(Jacobi) < 1 real spectrum: sqrt(rho(M_omega)) = (omega rho_J + sqrt(omega**2 rho_J**2 - 4 (omega - 1)))/2 for omega <= omega_opt` |
+| 38642 | `0x307B` | `290cb029` | `Row` | `Optimal SOR for Poisson` | `omega_opt = 2/(1 + sin(pi h)) ~ 2 (1 - pi h); rho = (1 - sin(pi h))/(1 + sin(pi h)) ~ 1 - 2 pi h: O(n) iterations instead of O(n**2)` |
+| 38643 | `0x307C` | `d8c87057` | `Row` | `Richardson iteration` | `x_(k+1) = x_k + alpha (b - A x_k) for SPD A converges iff 0 < alpha < 2/lambda_max; optimal alpha = 2/(lambda_min + lambda_max) with rate (kappa - 1)/(kappa + 1)` |
+| 38644 | `0x307D` | `92e1b246` | `Row` | `Steepest descent` | `the A-norm error contracts by at most (kappa - 1)/(kappa + 1) per step: \|\|e_(k+1)\|\|_A <= ((kappa - 1)/(kappa + 1)) \|\|e_k\|\|_A` |
+| 38645 | `0x307E` | `b57be8c4` | `Row` | `Chebyshev semi-iteration` | `for sigma(A) in [a, b]: error polynomial T_k((b + a - 2 lambda)/(b - a))/T_k((b + a)/(b - a)); asymptotic rate (sqrt kappa - 1)/(sqrt kappa + 1) with kappa = b/a, needs spectral bounds but no inner products` |
+| 38646 | `0x307F` | `aaafe33c` | `Row` | `Block Jacobi and line relaxation` | `block versions have smaller spectral radius; for the 2-D Poisson problem block Jacobi (line) has rho = cos(pi h)/(2 - cos(pi h))` |
+| | | | | **Krylov methods** | |
+| 38647 | `0x3080` | `7dcb936c` | `Row` | `Conjugate gradient recurrences` | `alpha_k = r_k**T r_k/(p_k**T A p_k), x_(k+1) = x_k + alpha_k p_k, r_(k+1) = r_k - alpha_k A p_k, beta_k = r_(k+1)**T r_(k+1)/(r_k**T r_k), p_(k+1) = r_(k+1) + beta_k p_k` |
+| 38648 | `0x3081` | `d521cc6d` | `Row` | `CG error bound` | `\|\|e_k\|\|_A <= 2 ((sqrt kappa - 1)/(sqrt kappa + 1))**k \|\|e_0\|\|_A; iterations to reach tolerance eps: k >= (1/2) sqrt(kappa) ln(2/eps)` |
+| 38649 | `0x3082` | `d2979fa8` | `Row` | `CG and Lanczos` | `the CG residuals r_k are proportional to the Lanczos vectors q_(k+1); the Lanczos tridiagonal T_k has entries alpha_j = 1/a_j + b_(j-1)/a_(j-1), beta_j = sqrt(b_j)/a_j in terms of the CG coefficients a_j, b_j` |
+| 38650 | `0x3083` | `614e84b7` | `Row` | `CG minimizes the A-norm` | `x_k minimizes \|\|x - x_*\|\|_A over x_0 + K_k(A, r_0); the A-norm error decreases monotonically, the residual 2-norm need not` |
+| 38651 | `0x3084` | `e3adf488` | `Row` | `CG for 2-D Poisson` | `kappa ~ 4/(pi h)**2, so (1/2) sqrt(kappa) ln(2/eps) ~ (n + 1) ln(2/eps)/pi iterations suffice, i.e. O(sqrt N)` |
+| 38652 | `0x3085` | `fd1c2927` | `Row` | `Mesh-independent preconditioning` | `multigrid and domain-decomposition preconditioners give kappa(M**(-1) A) = O(1) independent of h, hence a grid-independent number of PCG iterations` |
+| 38653 | `0x3086` | `9a6ebc52` | `Row` | `Condition numbers of model problems` | `kappa_2(T_n) = cot**2(pi/(2(n+1))) ~ 4 (n+1)**2/pi**2; 2-D Poisson 5-point stencil kappa = cot**2(pi h/2) (same as 1-D); 3-D similar` |
+| 38654 | `0x3087` | `c59f9a35` | `Row` | `Lanczos recurrence` | `A Q_k = Q_k T_k + beta_k q_(k+1) e_k**T with T_k tridiagonal symmetric; eigenvalues of T_k (Ritz values) interlace and converge to extreme eigenvalues of A` |
+| 38655 | `0x3088` | `4d3bbcfc` | `Row` | `Kaniel-Paige-Saad bound` | `theta_1 - lambda_1 <= (lambda_n - lambda_1)(tan phi_1/T_(k-1)(1 + 2 gamma_1))**2 with gamma_1 = (lambda_2 - lambda_1)/(lambda_n - lambda_2) (extreme Ritz value error decays like Chebyshev)` |
+| 38656 | `0x3089` | `ec9e1f89` | `Row` | `Loss of orthogonality in Lanczos` | `orthogonality of the Lanczos vectors is lost exactly when a Ritz pair converges (Paige): \|q_(k+1)**T s\| ~ u \|\|A\|\|/(beta_k \|e_k**T y\|)` |
+| 38657 | `0x308A` | `7bdb50bc` | `Row` | `Arnoldi relation` | `A V_k = V_k H_k + h_(k+1,k) v_(k+1) e_k**T = V_(k+1) H~_k with H_k upper Hessenberg and V_k orthonormal` |
+| 38658 | `0x308B` | `9fc8833b` | `Row` | `GMRES minimization` | `x_k = x_0 + V_k y_k with y_k = argmin \|\|beta e_1 - H~_k y\|\|_2 (least squares with a Givens QR of H~_k); residual norm available as the last entry of the rotated right-hand side` |
+| 38659 | `0x308C` | `bb481078` | `Row` | `GMRES cost` | `k iterations cost O(k nnz) matvec plus O(n k**2) orthogonalization and O(n k) storage; GMRES(m) restarts after m steps` |
+| 38660 | `0x308D` | `57cb4af4` | `Row` | `GMRES bound (diagonalizable)` | `\|\|r_k\|\|/\|\|r_0\|\| <= kappa(V) min_(p in P_k, p(0) = 1) max_i \|p(lambda_i)\|` |
+| 38661 | `0x308E` | `5da2887d` | `Row` | `GMRES for a disc spectrum` | `if all eigenvalues lie in the disc \|z - c\| <= r with r < \|c\|: \|\|r_k\|\|/\|\|r_0\|\| <= kappa(V) (r/\|c\|)**k` |
+| 38662 | `0x308F` | `7059d20f` | `Row` | `GMRES for positive real matrices` | `if the Hermitian part H = (A + A*)/2 is positive definite: \|\|r_k\|\|/\|\|r_0\|\| <= (1 - lambda_min(H)**2/\|\|A\|\|_2**2)**(k/2)` |
+| 38663 | `0x3090` | `f531d3db` | `Row` | `GMRES for normal matrices` | `for normal A the worst-case residual reduction over all r_0 equals min_(p(0) = 1, deg p <= k) max_i \|p(lambda_i)\| exactly` |
+| 38664 | `0x3091` | `1776d76f` | `Row` | `GMRES and eigenvalues are not enough` | `for any nonincreasing sequence (and any prescribed eigenvalues) there is a matrix with that GMRES residual history (Greenbaum-Ptak-Strakos)` |
+| 38665 | `0x3092` | `863b7ea5` | `Row` | `MINRES bound` | `for symmetric indefinite A with sigma(A) in [-a, -b] union [c, d] (a, b, c, d > 0): \|\|r_k\|\| <= 2 ((sqrt(a d) - sqrt(b c))/(sqrt(a d) + sqrt(b c)))**floor(k/2) \|\|r_0\|\|` |
+| 38666 | `0x3093` | `1b5ad70f` | `Row` | `MINRES versus CG` | `MINRES minimizes the residual 2-norm in the Krylov space with the three-term Lanczos recurrence; the CG iterate is the Galerkin projection` |
+| 38667 | `0x3094` | `48949b85` | `Row` | `BiCG and QMR` | `BiCG uses two three-term recurrences with A and A**T; QMR minimizes a quasi-residual and avoids breakdown with look-ahead; BiCGSTAB combines BiCG with local residual minimization` |
+| 38668 | `0x3095` | `491a38bf` | `Row` | `Krylov dimension limit` | `the Krylov space K_k(A, r) has dimension min(k, grade of r with respect to A) and equals span of p(A) r for deg p < k` |
+| 38669 | `0x3096` | `8a70407b` | `Row` | `Matrix polynomial view` | `r_k = p_k(A) r_0 with p_k(0) = 1; CG chooses p_k minimizing \|\|p(A) e_0\|\|_A; GMRES minimizing \|\|p(A) r_0\|\|_2` |
+| 38670 | `0x3097` | `4fa1dba2` | `Row` | `Chebyshev bound polynomial` | `min over p of max_([a,b]) \|p\| with p(0) = 1 equals 1/T_k((b + a)/(b - a)) = 2 q**k/(1 + q**(2k)) with q = (sqrt kappa - 1)/(sqrt kappa + 1)` |
+| 38671 | `0x3098` | `16e35f69` | `Row` | `Preconditioners` | `Jacobi M = D; SSOR M = (D + omega L) D**(-1) (D + omega L**T)/(omega (2 - omega)); ILU(0) keeps the sparsity pattern of A; incomplete Cholesky; sparse approximate inverse; polynomial preconditioners` |
+| 38672 | `0x3099` | `dbe3c4f3` | `Row` | `Spectral equivalence` | `if c_1 x**T M x <= x**T A x <= c_2 x**T M x then kappa(M**(-1) A) <= c_2/c_1` |
+| | | | | **Eigenvalue iterations** | |
+| 38673 | `0x309A` | `9ec500d5` | `Row` | `Power iteration` | `x_(k+1) = A x_k/\|\|A x_k\|\|: the angle to the dominant eigenvector contracts by \|lambda_2/lambda_1\| per step; Rayleigh quotient error by \|lambda_2/lambda_1\|**2 for symmetric A` |
+| 38674 | `0x309B` | `a364f2d2` | `Row` | `Inverse iteration` | `(A - sigma I) x_(k+1) = x_k converges to the eigenvector nearest sigma at rate \|lambda_i - sigma\|/\|lambda_j - sigma\|` |
+| 38675 | `0x309C` | `d26e5bd4` | `Row` | `Rayleigh quotient iteration` | `sigma_k = x_k* A x_k, solve (A - sigma_k I) y = x_k: cubically convergent for symmetric A (local), quadratically for nonsymmetric` |
+| 38676 | `0x309D` | `73541928` | `Row` | `Orthogonal (subspace) iteration` | `Q_(k+1) R_(k+1) = A Q_k: the first j columns converge at rate \|lambda_(j+1)/lambda_j\| to the dominant invariant subspace; equals the unshifted QR algorithm acting on the whole space` |
+| 38677 | `0x309E` | `42c92564` | `Row` | `QR algorithm convergence` | `A_k = Q_k* A Q_k with entry (i+1, i) decaying like \|lambda_(i+1)/lambda_i\|**k (unshifted); with shift mu the ratio becomes \|lambda_(i+1) - mu\|/\|lambda_i - mu\|` |
+| 38678 | `0x309F` | `941f9327` | `Row` | `Wilkinson shift` | `mu = a_nn - sign(delta) b**2/(\|delta\| + sqrt(delta**2 + b**2)) with delta = (a_(n-1,n-1) - a_nn)/2, b = a_(n,n-1); global convergence for symmetric tridiagonal, cubic local rate` |
+| 38679 | `0x30A0` | `97f48ff0` | `Row` | `Jacobi eigenvalue rotation` | `for a_pq != 0: tau = (a_qq - a_pp)/(2 a_pq), t = sign(tau)/(\|tau\| + sqrt(1 + tau**2)), c = 1/sqrt(1 + t**2), s = t c; the rotation zeroes a_pq and changes the off-diagonal Frobenius norm by off(A')**2 = off(A)**2 - 2 a_pq**2` |
+| 38680 | `0x30A1` | `76a8caa1` | `Row` | `Classical Jacobi convergence` | `picking the largest off-diagonal entry: off(A_k)**2 <= (1 - 2/(n(n - 1)))**k off(A_0)**2; asymptotically quadratic convergence per sweep` |
+| 38681 | `0x30A2` | `ae3a6e99` | `Row` | `Divide and conquer for tridiagonal` | `splits T into two halves plus a rank-one update; eigenvalues of D + rho z z**T solve the secular equation 1 + rho sum z_i**2/(d_i - lambda) = 0; O(n**2) flops on average` |
+| 38682 | `0x30A3` | `39be7d4f` | `Row` | `Secular equation roots` | `the roots of 1 + rho sum_i z_i**2/(d_i - lambda) strictly interlace the d_i (for rho > 0, distinct d_i, z_i != 0)` |
+| 38683 | `0x30A4` | `afedde59` | `Row` | `Bisection by Sturm sequences` | `the number of eigenvalues of symmetric tridiagonal T below sigma equals the number of negative pivots in the LDL**T of T - sigma I` |
+| 38684 | `0x30A5` | `1f4e74a2` | `Row` | `MRRR` | `multiple relatively robust representations compute all eigenpairs of a symmetric tridiagonal matrix in O(n**2) flops` |
+| | | | | **Multigrid and fast solvers** | |
+| 38685 | `0x30A6` | `fbee0974` | `Row` | `Weighted Jacobi smoothing` | `for the 1-D Poisson matrix the eigenvalues of the weighted Jacobi iteration matrix are 1 - 2 omega sin**2(k pi/(2(n+1))); the optimal omega = 2/3 gives smoothing factor 1/3 for the high-frequency half of the spectrum` |
+| 38686 | `0x30A7` | `77652237` | `Row` | `2-D weighted Jacobi` | `for the 5-point 2-D Poisson matrix the best weight is omega = 4/5 with smoothing factor 3/5` |
+| 38687 | `0x30A8` | `7e54651e` | `Row` | `Red-black Gauss-Seidel` | `smoothing factor 1/4 for the 2-D 5-point Laplacian (compared with 1/2 for lexicographic GS)` |
+| 38688 | `0x30A9` | `9c3b72af` | `Row` | `Multigrid work` | `a V-cycle on d-dimensional grids with coarsening factor 2 costs about 1/(1 - 2**(-d)) fine-grid sweeps per smoothing step: 2 (1-D), 4/3 (2-D), 8/7 (3-D) work units` |
+| 38689 | `0x30AA` | `739867c2` | `Row` | `Multigrid complexity` | `V-cycles with a grid-independent convergence factor (about 0.1 per cycle for Poisson) and O(N) work per cycle give O(N) total; full multigrid reaches discretization error in O(N) flops` |
+| 38690 | `0x30AB` | `bfe1434e` | `Row` | `Two-grid convergence factor` | `with the smoothing property (Hackbusch) rho(TG) <= C/nu for nu pre-smoothing steps, with C independent of the mesh size h` |
+| 38691 | `0x30AC` | `0891ff20` | `Row` | `Fast Poisson solver (FFT/DST)` | `the 5-point Laplacian on an n x n grid has eigenvalues (4 - 2 cos(j pi h) - 2 cos(k pi h))/h**2 with eigenvectors sin(i j pi h) sin(l k pi h); solved by two DSTs per solve in O(N log N) flops` |
+| 38692 | `0x30AD` | `52aa37e1` | `Row` | `Eigenvalues of the 3-D Poisson matrix` | `(6 - 2 cos(i pi h) - 2 cos(j pi h) - 2 cos(k pi h))/h**2 for i, j, k = 1..n` |
+| 38693 | `0x30AE` | `ea195c22` | `Row` | `Direct cost for 2-D Poisson` | `dense LU 2 N**3/3; banded Cholesky (bandwidth n) O(N n**2) = O(N**2); nested dissection O(N**1.5) flops with O(N log N) fill; 3-D: nested dissection O(N**2)` |
+| 38694 | `0x30AF` | `3397d6b1` | `Row` | `Banded LU cost` | `for lower and upper bandwidth w: about 2 N w**2 flops for the factorization and 4 N w for a solve; storage about N (3 w + 1) with pivoting fill` |
+| 38695 | `0x30B0` | `debe35f4` | `Row` | `Levinson-Durbin` | `solves a symmetric positive definite Toeplitz system in O(n**2) flops; the Gohberg-Semencul formula gives T**(-1) from its first and last columns` |
+| 38696 | `0x30B1` | `3cbb0931` | `Row` | `Superfast Toeplitz solvers` | `O(n log**2 n) flops via divide and conquer on the Schur algorithm (Bitmead-Anderson, Ammar-Gragg)` |
+| 38697 | `0x30B2` | `6a536b44` | `Row` | `FFT-based Toeplitz matvec` | `embed T in a 2n x 2n circulant: y = T x in O(n log n)` |
+| | | | | **Matrix multiplication and standard flop counts** | |
+| 38698 | `0x30B3` | `2dade3c5` | `Row` | `Classical product` | `C = A B with A m x k, B k x n costs 2 m n k flops; blocked and recursive versions attain the same flop count with better cache behavior` |
+| 38699 | `0x30B4` | `3221a5bb` | `Row` | `Strassen algorithm` | `7 multiplications instead of 8 for 2 x 2 block products: O(n**(log2 7)) = O(n**2.807) flops; numerically weaker (normwise but not componentwise stable)` |
+| 38700 | `0x30B5` | `63933bde` | `Row` | `Winograd form of Strassen` | `7 multiplications and 15 additions per block level (instead of 18)` |
+| 38701 | `0x30B6` | `59435ab0` | `Row` | `Exponent of matrix multiplication` | `omega is the infimum of exponents; known bounds 2 <= omega < 2.372 (Coppersmith-Winograd line of work, Alman-Williams, Vassilevska Williams et al.)` |
+| 38702 | `0x30B7` | `784a24f9` | `Row` | `Equivalent complexity` | `inversion, determinant, LU, QR, and solving linear systems all have complexity O(n**omega)` |
+| 38703 | `0x30B8` | `13baef13` | `Row` | `LAPACK-style counts` | `getrf 2n**3/3; potrf n**3/3; trtri n**3/3; geqrf 4n**3/3; trsm m n**2; syrk n**2 k; gemm 2 m n k` |
+| 38704 | `0x30B9` | `bb9706e1` | `Row` | `Operation count for inversion` | `the explicit inverse costs about 2 n**3 flops (LU 2 n**3/3, inverting the triangular factors, and the final product); solving A x = b by LU is far cheaper (2 n**3/3 + 2 n**2)` |
+| 38705 | `0x30BA` | `88cba353` | `Row` | `Cost of A**T A` | `m n**2 flops for A of size m x n (half of 2 m n**2, using symmetry)` |
+| 38706 | `0x30BB` | `c144e258` | `Row` | `Communication-avoiding bounds` | `any classical n x n matrix multiplication moves Omega(n**3/sqrt(M)) words between fast memory of size M and slow memory (Hong-Kung)` |
+
+
+### Part P283 — Linear maps and geometry: homogeneous transform matrices, projection matrices, reflections and shears, camera matrices, Dlt, homography, fundamental and essential matrices, triangulation  (leaves 38707..38760)
+
+
+#### P283.C01 Affine and homogeneous transforms in 2D, 3D and 4D (column-vector convention, p' = M p with p = (x, y, 1) or (x, y, z, 1); matrices checked by composition and determinant)  (leaves 38707..38760, 54 leaves)
+
+| ord | pid | key | kind | expression | Matrix and properties |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **2D and 3D affine transforms** | |
+| 38707 | `0x30BC` | `a6e3a5c2` | `Row` | `2D translation` | `[[1,0,t_x],[0,1,t_y],[0,0,1]]; inverse negates t; det 1; translations compose by adding t` |
+| 38708 | `0x30BD` | `1c26607c` | `Row` | `2D scaling` | `diag(s_x, s_y, 1); det s_x s_y = area scale; uniform scaling about a point c: translate(c) scale(s) translate(-c)` |
+| 38709 | `0x30BE` | `5cda4ac7` | `Row` | `2D rotation about the origin` | `[[cos a, -sin a, 0],[sin a, cos a, 0],[0,0,1]]; rotation about point c: T(c) R(a) T(-c) = [[R, c - R c],[0, 1]]` |
+| 38710 | `0x30BF` | `369e3d70` | `Row` | `2D shear` | `shear in x by k: [[1,k,0],[0,1,0],[0,0,1]]; det 1; area-preserving; eigenvalue 1 with a single eigenvector (defective)` |
+| 38711 | `0x30C0` | `c4924871` | `Row` | `2D similarity and affine group` | `similarity = rotation x uniform scale x translation (4 DOF); affine (6 DOF) = [[A, t],[0,1]] with A in GL(2); a general 2D affine map preserves ratios of lengths on a line and parallelism` |
+| 38712 | `0x30C1` | `85df9c2c` | `Row` | `2D polar decomposition of the linear part` | `A = R S with R a rotation and S symmetric positive definite (stretch along principal axes); A = U Sigma V**T gives rotation, anisotropic scaling, rotation` |
+| 38713 | `0x30C2` | `71df9617` | `Row` | `Affine map from three point pairs` | `solve the 6 equations for [[a, b, t_x],[c, d, t_y]] from p_i -> q_i; unique iff the points are not collinear` |
+| 38714 | `0x30C3` | `ffa5e7fc` | `Row` | `3D translation, scaling` | `[[I, t],[0,1]] and diag(s_x, s_y, s_z, 1)` |
+| 38715 | `0x30C4` | `73e27e20` | `Row` | `3D rotation (homogeneous)` | `[[R, 0],[0, 1]]; rotation about a line through point c with axis n: [[R, c - R c],[0, 1]]; composition is matrix product in reverse order of application` |
+| 38716 | `0x30C5` | `6c375131` | `Row` | `Rigid motion (SE(3))` | `[[R, t],[0,1]] with inverse [[R**T, -R**T t],[0,1]]; 6 DOF; preserves distances and orientation` |
+| 38717 | `0x30C6` | `3906132b` | `Row` | `Normal transformation` | `normals transform by the inverse transpose of the linear part: n' = A**(-T) n so that n'.(A v) = n.v` |
+| 38718 | `0x30C7` | `1654e74c` | `Row` | `Reflection across a plane (3D)` | `I - 2 n n**T for unit normal n through the origin; across the plane n.x = d: [[I - 2 n n**T, 2 d n],[0, 1]]; det -1` |
+| 38719 | `0x30C8` | `99c11f79` | `Row` | `Orthographic projection onto a plane` | `I - n n**T (orthogonal projector) in R**3; onto the xy-plane diag(1, 1, 0)` |
+| 38720 | `0x30C9` | `43308e96` | `Row` | `Oblique parallel projection` | `P = I - d n**T/(n.d) projects along direction d onto the plane n.x = 0; P**2 = P` |
+| 38721 | `0x30CA` | `94b0cb96` | `Row` | `Projection onto a plane not through the origin` | `p' = p - ((n.p - d)/(n.n)) n = [[I - n n**T/(n.n), d n/(n.n)],[0,1]]` |
+| 38722 | `0x30CB` | `3027a15c` | `Row` | `Shadow projection onto a plane from a point light` | `with plane pi = (n, -d) (n.x = d) and light L = (l, 1) in homogeneous coordinates: M = (pi.L) I_4 - L pi**T, a 4x4 matrix with M L = 0 (the light is the centre of projection)` |
+| 38723 | `0x30CC` | `d6f97b7f` | `Row` | `3D shear` | `I + k e_i e_j**T (i != j); det 1; unipotent (eigenvalue 1 with a (n-1)-dim eigenspace)` |
+| 38724 | `0x30CD` | `d80ea62f` | `Row` | `Rodrigues in homogeneous form` | `[[I + sin(a) K + (1 - cos a) K**2, 0],[0,1]] with K = [n]x` |
+| 38725 | `0x30CE` | `c13cbc17` | `Row` | `Determinant interpretations` | `det A is the signed volume (area) scale factor; the sign encodes orientation; det(A) = 0 collapses dimension` |
+| 38726 | `0x30CF` | `9e3049db` | `Row` | `Polar form of an affine 3D map` | `M = T R S: translation x rotation x symmetric stretch (S = sqrt(A**T A))` |
+| 38727 | `0x30D0` | `371c39ef` | `Row` | `Decomposition of a similarity` | `s R with s = det(A)**(1/n); s**2 = (1/n) tr(A**T A) when A = s R` |
+| 38728 | `0x30D1` | `9e080c50` | `Row` | `Composition of homogeneous transforms` | `applying M_1 then M_2 is M_2 M_1; the group of 4x4 affine matrices is closed with identity I and inverse formula [[A**(-1), -A**(-1) t],[0,1]]` |
+| 38729 | `0x30D2` | `451d44ed` | `Row` | `Moebius transformations` | `z -> (a z + b)/(c z + d) with matrix [[a, b],[c, d]] in PGL(2, C); composition is the matrix product; fixed points are the eigenvectors; conformal maps of the Riemann sphere` |
+| 38730 | `0x30D3` | `7050bb75` | `Row` | `Cross-ratio invariance` | `the cross-ratio (z_1, z_2; z_3, z_4) = ((z_1 - z_3)(z_2 - z_4))/((z_1 - z_4)(z_2 - z_3)) is invariant under Moebius maps and under 1-D projective transformations` |
+| 38731 | `0x30D4` | `2853fc04` | `Row` | `Projective transformations of the line` | `x -> (a x + b)/(c x + d) with det [[a,b],[c,d]] != 0; 3 DOF; determined by three point pairs` |
+| | | | | **Perspective, orthographic and camera matrices** | |
+| 38732 | `0x30D5` | `9e6f9dd6` | `Row` | `OpenGL perspective frustum` | `P = [[2n/(r - l), 0, (r + l)/(r - l), 0],[0, 2n/(t - b), (t + b)/(t - b), 0],[0, 0, -(f + n)/(f - n), -2 f n/(f - n)],[0, 0, -1, 0]]` |
+| 38733 | `0x30D6` | `97e4df5b` | `Row` | `OpenGL symmetric field of view` | `P = [[1/(a tan(theta/2)), 0, 0, 0],[0, 1/tan(theta/2), 0, 0],[0, 0, -(f + n)/(f - n), -2 f n/(f - n)],[0, 0, -1, 0]] with aspect a and vertical field of view theta` |
+| 38734 | `0x30D7` | `c01044f5` | `Row` | `OpenGL orthographic projection` | `[[2/(r - l), 0, 0, -(r + l)/(r - l)],[0, 2/(t - b), 0, -(t + b)/(t - b)],[0, 0, -2/(f - n), -(f + n)/(f - n)],[0, 0, 0, 1]]` |
+| 38735 | `0x30D8` | `0707786c` | `Row` | `Depth mapping and its derivative` | `NDC depth z_n = (f + n)/(f - n) + 2 f n/((f - n) z_e) for eye-space z_e in [-f, -n]; d z_n/d z_e = -2 f n/((f - n) z_e**2): resolution concentrates near the near plane` |
+| 38736 | `0x30D9` | `6a6d7580` | `Row` | `Perspective divide` | `(x_c, y_c, z_c, w_c) -> (x_c/w_c, y_c/w_c, z_c/w_c) with w_c = -z_e in the OpenGL convention; points with w_c <= 0 are behind the camera` |
+| 38737 | `0x30DA` | `be53eb3c` | `Row` | `Pinhole camera matrix` | `P = K [R \| t] (3 x 4, rank 3, 11 DOF); K = [[f_x, s, c_x],[0, f_y, c_y],[0, 0, 1]] (5 intrinsic DOF)` |
+| 38738 | `0x30DB` | `fda9c895` | `Row` | `Camera centre` | `C = -R**T t, the null vector of P (P C = 0); in homogeneous form C = (-M**(-1) p_4, 1) for P = [M \| p_4]` |
+| 38739 | `0x30DC` | `a0cd647b` | `Row` | `Principal ray` | `the principal axis direction in world coordinates is the third row of R, and the principal plane is the third row of P` |
+| 38740 | `0x30DD` | `1db74290` | `Row` | `Back-projection of a pixel` | `the ray through pixel x is X(lambda) = P**+ x + lambda C with P**+ = P**T (P P**T)**(-1)` |
+| 38741 | `0x30DE` | `2f642a3b` | `Row` | `Decomposition of P` | `P = [M \| p_4] with M = K R: K upper triangular with positive diagonal and R a rotation from the RQ decomposition of M` |
+| 38742 | `0x30DF` | `fc39887d` | `Row` | `Image of the absolute conic` | `omega = (K K**T)**(-1) = K**(-T) K**(-1); orthogonal vanishing points v_1, v_2 satisfy v_1**T omega v_2 = 0` |
+| 38743 | `0x30E0` | `37338508` | `Row` | `Vanishing point` | `the image of the point at infinity in direction d is v = K R d; the vanishing line of a plane with normal n is l = K**(-T) R n` |
+| 38744 | `0x30E1` | `dcd8dcdf` | `Row` | `Homography induced by a plane` | `x_2 ~ H x_1 with H = K_2 (R + t n**T/d) K_1**(-1) for the scene plane n.X = d in camera-1 coordinates and X_2 = R X_1 + t` |
+| 38745 | `0x30E2` | `b7d4438f` | `Row` | `Pure rotation homography` | `H_inf = K_2 R K_1**(-1) (no parallax); for a camera that rotates about its centre` |
+| 38746 | `0x30E3` | `07cc100d` | `Row` | `Orthographic and weak perspective camera` | `affine camera P_A = [[a_11,a_12,a_13,t_1],[a_21,a_22,a_23,t_2],[0,0,0,1]] (8 DOF); weak perspective has equal scales and orthogonal rows` |
+| 38747 | `0x30E4` | `faae9cc8` | `Row` | `Normalized image coordinates` | `x_n = K**(-1) x; Hartley normalization translates the centroid to the origin and scales to mean distance sqrt 2 before DLT` |
+| | | | | **DLT, homography, fundamental and essential matrices** | |
+| 38748 | `0x30E5` | `f89c65c2` | `Row` | `Direct linear transform for P` | `each 3D-2D correspondence gives two rows of A p = 0 with p = vec(P) (12 unknowns, 11 DOF); at least 6 points (5.5 correspondences); solution is the right singular vector of A for the smallest singular value` |
+| 38749 | `0x30E6` | `2f8059d1` | `Row` | `Homography DLT` | `H has 9 entries and 8 DOF; each correspondence gives 2 equations; 4 points in general position determine H; solve A h = 0 by SVD` |
+| 38750 | `0x30E7` | `9b60480e` | `Row` | `Homography properties` | `maps lines to lines; the group PGL(3); det H != 0; cross-ratio of four collinear points preserved` |
+| 38751 | `0x30E8` | `ec32f46e` | `Row` | `Fundamental matrix (two-view geometry)` | `x_2**T F x_1 = 0 with F of rank 2 (det F = 0), 7 DOF; F = K_2**(-T) [t]x R K_1**(-1)` |
+| 38752 | `0x30E9` | `5021754a` | `Row` | `Epipoles and epipolar lines` | `F e_1 = 0, F**T e_2 = 0; the epipolar line of x_1 in image 2 is l_2 = F x_1; of x_2 in image 1 is l_1 = F**T x_2` |
+| 38753 | `0x30EA` | `0e5a6bbc` | `Row` | `Eight-point algorithm` | `each correspondence gives one linear equation in the 9 entries of F; 8 points determine F up to scale; then enforce rank 2 by SVD truncation; seven points give a cubic in det(F_1 + lambda F_2) = 0 with up to 3 real solutions` |
+| 38754 | `0x30EB` | `65a298ce` | `Row` | `Essential matrix` | `E = [t]x R with 5 DOF; E = K_2**T F K_1; singular values (sigma, sigma, 0); characterization: 2 E E**T E - tr(E E**T) E = 0 (Demazure)` |
+| 38755 | `0x30EC` | `226415c4` | `Row` | `Decomposition of E` | `E = U diag(1, 1, 0) V**T gives four (R, t) candidates: R = U W V**T or U W**T V**T, t = +- u_3 with W = [[0,-1,0],[1,0,0],[0,0,1]]; the chirality (points in front) test selects one` |
+| 38756 | `0x30ED` | `bb25bf86` | `Row` | `Sampson error` | `for correspondence (x_1, x_2): (x_2**T F x_1)**2/((F x_1)_1**2 + (F x_1)_2**2 + (F**T x_2)_1**2 + (F**T x_2)_2**2)` |
+| 38757 | `0x30EE` | `bbdb7290` | `Row` | `Triangulation (linear)` | `for cameras P_i and points x_i = (u_i, v_i, 1): rows u_i p_i3 - p_i1 and v_i p_i3 - p_i2 stacked into A X = 0; X is the right singular vector for the smallest singular value` |
+| 38758 | `0x30EF` | `1d95d266` | `Row` | `Trifocal tensor` | `3 x 3 x 3 tensor with 18 DOF; relates three views; lines l_1 transform by l_1**T = l_2**T [T_1, T_2, T_3] l_3` |
+| 38759 | `0x30F0` | `1af22b88` | `Row` | `Degrees of freedom in two-view geometry` | `fundamental matrix 7 (9 entries minus scale minus det F = 0); essential matrix 5; homography 8; affine fundamental matrix 4` |
+| 38760 | `0x30F1` | `fdd0815a` | `Row` | `Gauge freedom` | `a projective reconstruction is defined up to a 4 x 4 homography (15 DOF); metric reconstruction up to a similarity (7 DOF); the absolute conic fixes the metric upgrade` |
+
+
+### Part P284 — Linear programming, convexity and semidefinite bridges: simplex formulas, duality, Farkas, PSD cone, Schur complement lemma, Lowner order, S-lemma, Euclidean distance matrices, interior-point formulas  (leaves 38761..38820)
+
+
+#### P284.C01 Linear programming, duality and interior-point formulas (standard form min c**T x s.t. A x = b, x >= 0; A in R**(m x n) of full row rank)  (leaves 38761..38820, 60 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Simplex and duality** | |
+| 38761 | `0x30F2` | `048a2c66` | `Row` | `Basic solution` | `for a basis B (m linearly independent columns): x_B = B**(-1) b, x_N = 0; feasible iff x_B >= 0; at most C(n, m) basic solutions; basic feasible solutions are the vertices of {x >= 0, A x = b}` |
+| 38762 | `0x30F3` | `d1934f3d` | `Row` | `Reduced costs` | `c~_N = c_N - N**T B**(-T) c_B (written c~_j = c_j - c_B**T B**(-1) a_j); the basis is optimal iff c~_N >= 0` |
+| 38763 | `0x30F4` | `5152721d` | `Row` | `Simplex tableau` | `[[B**(-1) A, B**(-1) b],[c~**T, -c_B**T B**(-1) b]]; entering variable j with c~_j < 0, direction d = B**(-1) a_j` |
+| 38764 | `0x30F5` | `16f6bb40` | `Row` | `Ratio test` | `step length theta = min{x_(B_i)/d_i : d_i > 0}; unbounded if d <= 0; the new objective changes by theta c~_j` |
+| 38765 | `0x30F6` | `b05fe970` | `Row` | `Degeneracy and cycling` | `a basic variable at zero gives theta = 0; Bland's rule (smallest index) prevents cycling` |
+| 38766 | `0x30F7` | `9b3dc3a6` | `Row` | `Dual problem` | `max b**T y s.t. A**T y <= c; dual of the standard form; the dual of the dual is the primal` |
+| 38767 | `0x30F8` | `e8c86821` | `Row` | `Weak and strong duality` | `b**T y <= c**T x for feasible pairs; if either problem has a finite optimum, both do and the optimal values are equal` |
+| 38768 | `0x30F9` | `752acb14` | `Row` | `Complementary slackness` | `optimal x, y iff x_j (c_j - a_j**T y) = 0 for all j (primal-dual feasible)` |
+| 38769 | `0x30FA` | `3c0a896e` | `Row` | `Dual from the optimal basis` | `y = B**(-T) c_B is the dual optimal solution; reduced costs equal dual slacks s = c - A**T y` |
+| 38770 | `0x30FB` | `8f5b33a1` | `Row` | `Sensitivity (shadow prices)` | `d(optimal value)/d b_i = y_i for a nondegenerate optimal basis; d(value)/d c_j = x_j` |
+| 38771 | `0x30FC` | `001e7899` | `Row` | `Range of right-hand-side change` | `the basis B remains optimal as long as B**(-1) (b + delta e_i) = x_B + delta B**(-1) e_i >= 0, which gives an interval of admissible delta` |
+| 38772 | `0x30FD` | `16d7bcc7` | `Row` | `Dual simplex` | `start dual feasible (c~ >= 0), choose the leaving row with x_(B_i) < 0 and the entering column by min c~_j/\|alpha_ij\| over alpha_ij < 0` |
+| 38773 | `0x30FE` | `ae5b005d` | `Row` | `Farkas lemma` | `exactly one holds: (i) A x = b has a solution x >= 0; (ii) there is y with A**T y >= 0 and b**T y < 0` |
+| 38774 | `0x30FF` | `aec382fa` | `Row` | `Farkas variant (inequalities)` | `exactly one holds: A x <= b has a solution x >= 0; or there is y >= 0 with A**T y >= 0 and b**T y < 0` |
+| 38775 | `0x3100` | `19adb415` | `Row` | `Gordan and Stiemke` | `exactly one holds: A x < 0 has a solution, or A**T y = 0 has a nonzero solution y >= 0 (Gordan); A x = 0 has x > 0 or A**T y >= 0, A**T y != 0 (Stiemke)` |
+| 38776 | `0x3101` | `b25dc32f` | `Row` | `Klee-Minty cube` | `a perturbed n-cube on which Dantzig's rule visits all 2**n vertices: exponential worst case for the simplex method` |
+| 38777 | `0x3102` | `fb752aeb` | `Row` | `Total unimodularity` | `A is totally unimodular if every square submatrix has determinant 0, +-1; then {x : A x <= b, x >= 0} is integral for integral b (Hoffman-Kruskal); incidence matrices of bipartite graphs and directed graphs are TU` |
+| 38778 | `0x3103` | `25372b15` | `Row` | `Birkhoff polytope as an LP` | `doubly stochastic constraints form a TU system, so vertices are the permutation matrices; the assignment problem min <C, X> over X in B_n is solved at a permutation` |
+| 38779 | `0x3104` | `667457b1` | `Row` | `Network flow LP` | `max-flow min-cut and shortest path are TU linear programs; the dual of max flow is the min cut LP` |
+| 38780 | `0x3105` | `c216decf` | `Row` | `Matrix games` | `for payoff matrix A the value v = max_x min_y x**T A y = min_y max_x x**T A y over probability simplices (von Neumann minimax), solved by an LP and its dual` |
+| 38781 | `0x3106` | `8fc1ec69` | `Row` | `Central path` | `the path (x(mu), y(mu), s(mu)) with A x = b, A**T y + s = c, x_i s_i = mu, x, s > 0; duality gap x**T s = n mu` |
+| 38782 | `0x3107` | `3aa2a0dc` | `Row` | `Newton step for the interior-point method` | `at a primal-dual feasible iterate with D = X S**(-1): A D A**T dy = b - mu A S**(-1) e (normal equations), ds = -A**T dy, dx = -x + mu S**(-1) e - D ds` |
+| 38783 | `0x3108` | `06d94dc8` | `Row` | `Barrier function` | `phi(x) = -sum log x_i has gradient -1/x, Hessian diag(1/x_i**2); self-concordant with parameter n` |
+| 38784 | `0x3109` | `685b89cc` | `Row` | `Iteration complexity` | `short-step path-following needs O(sqrt(n) log(1/eps)) iterations; each costs the solution of one normal-equations system` |
+| 38785 | `0x310A` | `033fc753` | `Row` | `Ellipsoid method` | `the volume of the enclosing ellipsoid shrinks by at least e**(-1/(2(n+1))) per iteration; polynomial for LP (Khachiyan)` |
+| | | | | **Positive semidefinite cone and Schur complement** | |
+| 38786 | `0x310B` | `c72c6023` | `Row` | `PSD cone` | `S_+**n = {X = X**T >= 0} is a closed convex cone of dimension n(n + 1)/2, self-dual under the trace inner product, with interior the positive definite matrices` |
+| 38787 | `0x310C` | `24395ade` | `Row` | `Extreme rays` | `the extreme rays of the PSD cone are the rank-one matrices x x**T` |
+| 38788 | `0x310D` | `a79c251d` | `Row` | `Faces` | `the faces of S_+**n are {X >= 0 : range X contained in a subspace L}; a face for dim L = r has dimension r(r + 1)/2; the cone is not polyhedral` |
+| 38789 | `0x310E` | `8bbd1250` | `Row` | `Self-duality` | `<X, Y> = tr(X Y) >= 0 for all PSD X, Y (Fejer); X is PSD iff tr(X Y) >= 0 for every PSD Y` |
+| 38790 | `0x310F` | `cafb5a5d` | `Row` | `PSD criteria` | `A >= 0 iff all eigenvalues >= 0 iff all principal minors >= 0 (all, not only leading) iff A = B**T B; A > 0 iff all leading principal minors > 0 (Sylvester)` |
+| 38791 | `0x3110` | `6bbd17df` | `Row` | `2x2 PSD condition` | `[[a, b],[b, c]] >= 0 iff a >= 0, c >= 0, a c >= b**2, equivalently a + c >= sqrt((a - c)**2 + 4 b**2): a rotated second-order cone` |
+| 38792 | `0x3111` | `bcb4bcb6` | `Row` | `Schur complement lemma` | `[[A, B],[B**T, C]] > 0 iff A > 0 and C - B**T A**(-1) B > 0 (iff C > 0 and A - B C**(-1) B**T > 0)` |
+| 38793 | `0x3112` | `17ff442b` | `Row` | `Schur complement lemma (semidefinite)` | `[[A, B],[B**T, C]] >= 0 iff A >= 0, (I - A A**+) B = 0 and C - B**T A**+ B >= 0` |
+| 38794 | `0x3113` | `3b7bb063` | `Row` | `Haynsworth inertia additivity` | `In([[A, B],[B**H, C]]) = In(A) + In(C - B**H A**(-1) B) for invertible A (inertia = counts of positive, negative, zero eigenvalues)` |
+| 38795 | `0x3114` | `d727e6e0` | `Row` | `Schur complement and conditional covariance` | `for a Gaussian with covariance [[S_aa, S_ab],[S_ba, S_bb]] the conditional covariance of a given b is S_aa - S_ab S_bb**(-1) S_ba` |
+| 38796 | `0x3115` | `5aafb01d` | `Row` | `Schur complement and quadratic minimization` | `min_x [x; y]**T [[A, B],[B**T, C]] [x; y] over x (A > 0) equals y**T (C - B**T A**(-1) B) y at x = -A**(-1) B y` |
+| 38797 | `0x3116` | `15104a62` | `Row` | `Schur complement for the matrix fractional function` | `the epigraph {(x, Y, t) : x**T Y**(-1) x <= t, Y > 0} equals {[[Y, x],[x**T, t]] >= 0}; the function x**T Y**(-1) x is jointly convex` |
+| 38798 | `0x3117` | `3fe3ea24` | `Row` | `Schur complement for norms` | `\|\|A\|\|_2 <= t iff [[t I, A],[A**T, t I]] >= 0; \|\|A\|\|_* <= t iff there exist W_1, W_2 with [[W_1, A],[A**T, W_2]] >= 0 and (tr W_1 + tr W_2)/2 <= t` |
+| 38799 | `0x3118` | `b57b5da6` | `Row` | `Lowner order` | `A <= B iff B - A >= 0; a partial order on Hermitian matrices (not total for n >= 2)` |
+| 38800 | `0x3119` | `755c4bc0` | `Row` | `Lowner order consequences` | `A <= B implies lambda_i(A) <= lambda_i(B) for all i, tr A <= tr B, det A <= det B (A, B >= 0), and C**T A C <= C**T B C` |
+| 38801 | `0x311A` | `9bd549d6` | `Row` | `Order reversal under inversion` | `0 < A <= B implies B**(-1) <= A**(-1)` |
+| 38802 | `0x311B` | `e83ba6db` | `Row` | `Squares are not monotone` | `A <= B with A, B >= 0 does not imply A**2 <= B**2 (A = [[1,1],[1,1]], B = [[2,1],[1,1]] gives B**2 - A**2 = [[3,1],[1,0]] with negative determinant); but A**(1/2) <= B**(1/2) holds` |
+| 38803 | `0x311C` | `1c03a1d6` | `Row` | `Congruence and Sylvester inertia` | `C**T A C has the same inertia as A for invertible C` |
+| 38804 | `0x311D` | `bd265a3a` | `Row` | `Minimum eigenvalue as an SDP` | `lambda_min(A) = max{t : A - t I >= 0}; lambda_max(A) = min{t : t I - A >= 0}; their sum of k largest is also an SDP (Ky Fan)` |
+| 38805 | `0x311E` | `f3d104ca` | `Row` | `Elliptope (correlation matrices)` | `{X >= 0 : X_ii = 1} is a compact convex set of dimension n(n - 1)/2; for n = 3 it is the solid Cayley cubic bounded by the surface det = 0 with four vertices` |
+| 38806 | `0x311F` | `f3b14429` | `Row` | `Goemans-Williamson` | `for the SDP relaxation of max-cut max (1/4) tr(L X), X >= 0, X_ii = 1, hyperplane rounding gives a cut of expected value at least alpha_GW = 0.878... times the SDP value, alpha_GW = min_(0 < theta <= pi) 2 theta/(pi (1 - cos theta))` |
+| 38807 | `0x3120` | `9b7308e4` | `Row` | `Lovasz theta` | `theta(G) = max{tr(J X) : X >= 0, tr X = 1, X_ij = 0 for ij in E}; alpha(G) <= theta(G) <= chi(G complement); theta(C_5) = sqrt 5` |
+| 38808 | `0x3121` | `41115970` | `Row` | `Shor relaxation` | `min x**T Q x + 2 q**T x s.t. quadratic constraints is relaxed by replacing x x**T with X >= x x**T, i.e. [[1, x**T],[x, X]] >= 0` |
+| 38809 | `0x3122` | `8cb16a13` | `Row` | `S-lemma` | `for quadratic f, g with g(x_0) > 0 for some x_0: [g(x) >= 0 implies f(x) >= 0] iff there is tau >= 0 with f - tau g >= 0 (a nonnegative quadratic), i.e. [[A_f - tau A_g, b_f - tau b_g],[., c_f - tau c_g]] >= 0` |
+| 38810 | `0x3123` | `5401b6f5` | `Row` | `Trust-region subproblem` | `min x**T A x + 2 b**T x s.t. \|\|x\|\|_2 <= Delta has global solution iff (A + lambda I) x = -b, lambda >= 0, lambda (\|\|x\|\| - Delta) = 0, A + lambda I >= 0 (More-Sorensen); strong duality holds (hidden convexity)` |
+| 38811 | `0x3124` | `8799e1ee` | `Row` | `Finsler lemma` | `for symmetric Q and P: x**T Q x > 0 for all x != 0 with x**T P x = 0 iff there is a scalar mu with Q + mu P > 0 (for n >= 3)` |
+| 38812 | `0x3125` | `c2745cb0` | `Row` | `Schur-Horn theorem` | `the vector of diagonal entries of a Hermitian matrix with spectrum lambda lies in the convex hull of the permutations of lambda (diag(A) is majorized by lambda(A)) and conversely` |
+| 38813 | `0x3126` | `ca50e3cb` | `Row` | `Horn inequalities` | `possible spectra of A, B, A + B are described by Horn's polynomial system of linear inequalities (Klyachko, Knutson-Tao)` |
+| 38814 | `0x3127` | `f086a079` | `Row` | `Euclidean distance matrix` | `D = (\|\|x_i - x_j\|\|**2) satisfies G = -(1/2) J D J >= 0 with J = I - 1 1**T/n (Schoenberg); conversely such D (zero diagonal) is a EDM; embedding dimension = rank G` |
+| 38815 | `0x3128` | `3f5486fc` | `Row` | `Classical MDS` | `G = -(1/2) J D J = V Lambda V**T gives coordinates X = V_k Lambda_k**(1/2) of the top k positive eigenvalues; exact if rank G <= k` |
+| 38816 | `0x3129` | `2c8556eb` | `Row` | `Rank of an EDM` | `rank D <= d + 2 for points in R**d` |
+| 38817 | `0x312A` | `4e7be2ab` | `Row` | `Gram matrix` | `G = X**T X is PSD with rank = dimension of the span; every PSD matrix is a Gram matrix (Cholesky)` |
+| 38818 | `0x312B` | `887df3fe` | `Row` | `PSD completion` | `a partial Hermitian matrix with chordal sparsity graph and PSD specified cliques has a PSD completion; the maximum-determinant completion has zeros in the inverse at the missing entries` |
+| 38819 | `0x312C` | `342c1b1c` | `Row` | `Log-det barrier` | `phi(X) = -log det X on S_++**n has gradient -X**(-1), Hessian X**(-1) (x) X**(-1), is self-concordant with parameter n` |
+| 38820 | `0x312D` | `408e8f4b` | `Row` | `Von Neumann trace maximization` | `max over unitary U of Re tr(U A) = sum sigma_i(A); over orthogonal Q, tr(Q**T A) maximal at the polar factor` |
+
+
+### Part P285 — Special structured determinants, permanents and Pfaffians: closed forms, identities and combinatorial counts  (leaves 38821..38864)
+
+
+#### P285.C01 Determinant identities and structured determinants (all checked in exact rational arithmetic for small sizes)  (leaves 38821..38864, 44 leaves)
+
+| ord | pid | key | kind | expression | Closed form |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General determinant identities** | |
+| 38821 | `0x312E` | `f1c2e460` | `Row` | `Desnanot-Jacobi (Dodgson condensation)` | `det M det M_(1,n)^(1,n) = det M_1^1 det M_n^n - det M_1^n det M_n^1 where M_i^j deletes row i and column j` |
+| 38822 | `0x312F` | `1278e5f8` | `Row` | `Jacobi complementary minor` | `for invertible A: det(A**(-1)[I,J]) = (-1)**(sum I + sum J) det A[J^c, I^c]/det A` |
+| 38823 | `0x3130` | `30733a3d` | `Row` | `Block determinant` | `det [[A, B],[C, D]] = det A det(D - C A**(-1) B) = det D det(A - B D**(-1) C) when the pivot block is invertible` |
+| 38824 | `0x3131` | `96824623` | `Row` | `Determinant of a sum with rank one` | `det(A + u v**T) = det A (1 + v**T A**(-1) u); adjugate form det(A) + v**T adj(A) u` |
+| 38825 | `0x3132` | `4eb3c764` | `Row` | `Determinant of aI + bJ` | `det(a I_n + b J_n) = a**(n-1) (a + n b) (J all ones)` |
+| 38826 | `0x3133` | `7fc18f27` | `Row` | `Determinant of J - I` | `det(J_n - I_n) = (-1)**(n-1) (n - 1)` |
+| 38827 | `0x3134` | `340cee3e` | `Row` | `Min and max matrices` | `det[min(i,j)]_(n) = 1; det[max(i,j)]_(n) = (-1)**(n-1) n` |
+| 38828 | `0x3135` | `d66250bb` | `Row` | `Smith's gcd determinant` | `det[gcd(i,j)]_(i,j<=n) = prod_(k<=n) phi(k) (Euler's totient)` |
+| 38829 | `0x3136` | `ea5aa3c9` | `Row` | `Redheffer matrix` | `R_ij = 1 if j = 1 or i divides j, else 0: det R_n = M(n) = sum_(k<=n) mu(k) (Mertens function); so M(n) = 0 gives a singular R_n` |
+| 38830 | `0x3137` | `80b84ce6` | `Row` | `Hankel determinant of Catalan numbers` | `det[C_(i+j)]_(i,j=0..n-1) = 1 and det[C_(i+j+1)]_(i,j=0..n-1) = 1` |
+| 38831 | `0x3138` | `214d6a88` | `Row` | `Hankel determinant of central binomial coefficients` | `det[C(2(i+j), i+j)]_(i,j=0..n-1) = 2**(n-1)` |
+| 38832 | `0x3139` | `e9987167` | `Row` | `Hankel determinant of Bell numbers` | `det[B_(i+j)]_(i,j=0..n-1) = prod_(k=0..n-1) k!` |
+| 38833 | `0x313A` | `1a7181fe` | `Row` | `Hankel determinant of factorials` | `det[(i+j)!]_(i,j=0..n-1) = prod_(k=0..n-1) (k!)**2` |
+| 38834 | `0x313B` | `ec6c7fb0` | `Row` | `Binomial matrix determinant` | `det[C(i+j, i)]_(i,j=0..n-1) = 1 (symmetric Pascal)` |
+| 38835 | `0x313C` | `4a8fd506` | `Row` | `Fibonacci matrix` | `[[1,1],[1,0]]**n = [[F_(n+1), F_n],[F_n, F_(n-1)]], so F_(n+1) F_(n-1) - F_n**2 = (-1)**n (Cassini identity)` |
+| 38836 | `0x313D` | `5178ea2f` | `Row` | `Chebyshev determinant` | `det of the n x n tridiagonal matrix with 2x on the diagonal and 1 on both off-diagonals equals U_n(x) (Chebyshev polynomial of the second kind)` |
+| 38837 | `0x313E` | `e08bb7d9` | `Row` | `Determinant of a skew-symmetric matrix` | `odd order: det = 0; even order: det = Pf**2` |
+| 38838 | `0x313F` | `f84fe4b5` | `Row` | `Determinant derivative and logarithm` | `d det A = det A tr(A**(-1) dA); d**2 log det A [E, E] = -tr((A**(-1) E)**2)` |
+| 38839 | `0x3140` | `86d8bae6` | `Row` | `Hadamard inequality` | `\|det A\| <= prod_j \|\|a_j\|\|_2; equality iff the columns are orthogonal (or one is zero)` |
+| 38840 | `0x3141` | `ecfab4d2` | `Row` | `Fischer inequality` | `for positive semidefinite A = [[A_11, A_12],[A_21, A_22]]: det A <= det A_11 det A_22` |
+| 38841 | `0x3142` | `e6c55bfd` | `Row` | `Minkowski determinant inequality` | `det(A + B)**(1/n) >= det(A)**(1/n) + det(B)**(1/n) for positive semidefinite A, B` |
+| 38842 | `0x3143` | `6bfad893` | `Row` | `Oppenheim inequality` | `det(A * B) >= det(A) prod_i b_ii for positive semidefinite A, B (Hadamard product *)` |
+| 38843 | `0x3144` | `583043d9` | `Row` | `Hadamard maximal determinant` | `the maximal determinant of an n x n matrix with entries in [-1, 1] is n**(n/2), attained exactly by Hadamard matrices` |
+| 38844 | `0x3145` | `c6eaa377` | `Row` | `Determinant of Gram matrix` | `det(A**T A) = sum over m-subsets of squared m x m minors (Cauchy-Binet) = squared m-volume of the columns` |
+| 38845 | `0x3146` | `199204f5` | `Row` | `Wronskian and Gram` | `Wronskian W(f_1..f_n) = det[f_i**(j-1)] vanishes identically for linearly dependent f_i (converse needs analyticity)` |
+| 38846 | `0x3147` | `a1c988a8` | `Row` | `Alternant and discriminant` | `the discriminant of a monic polynomial equals (-1)**(n(n-1)/2) Res(p, p') = prod_(i<j) (r_i - r_j)**2` |
+| 38847 | `0x3148` | `629fcda8` | `Row` | `Resultant as a Sylvester determinant` | `Res(p, q) = det of the (n + m) x (n + m) Sylvester matrix of coefficients = a_n**m prod q(r_i)` |
+| | | | | **Permanents** | |
+| 38848 | `0x3149` | `0d4aaec0` | `Row` | `Definition` | `per A = sum_(sigma in S_n) prod_i a_(i, sigma(i)); per J_n = n!; per I = 1; per [[a,b],[c,d]] = a d + b c` |
+| 38849 | `0x314A` | `92e22f98` | `Row` | `Ryser formula` | `per A = (-1)**n sum_(S subset of [n]) (-1)**(\|S\|) prod_i sum_(j in S) a_ij, computed in O(2**n n) (Glynn: O(2**n n) with Gray code)` |
+| 38850 | `0x314B` | `cdf67f29` | `Row` | `Complexity` | `computing the permanent of a 0-1 matrix is #P-complete (Valiant); the determinant is in P` |
+| 38851 | `0x314C` | `058421c0` | `Row` | `Derangements` | `per(J_n - I_n) = D_n = n! sum_(k=0..n) (-1)**k/k! (subfactorial): D_2..D_6 = 1, 2, 9, 44, 265` |
+| 38852 | `0x314D` | `813efa5c` | `Row` | `Menage numbers` | `the permanent of J - I - P (P the cyclic shift) counts seating arrangements: 1, 2, 13, 80, 579, 4738 for n = 3..8` |
+| 38853 | `0x314E` | `fc83dba4` | `Row` | `Bregman-Minc inequality` | `for a 0-1 matrix with row sums r_i: per A <= prod_i (r_i !)**(1/r_i)` |
+| 38854 | `0x314F` | `b50a570f` | `Row` | `Permanent of a circulant (n = 3)` | `per circ(a, b, c) = a**3 + b**3 + c**3 + 3 a b c` |
+| 38855 | `0x3150` | `738f7c55` | `Row` | `Permanent multilinearity` | `per is multilinear in rows and columns, invariant under row and column permutations and transposition, but not under row operations` |
+| 38856 | `0x3151` | `24d37475` | `Row` | `Permanent of a sum of nonnegative matrices` | `per(A + B) >= per A + per B for entrywise nonnegative A, B (all terms of the expansion are nonnegative)` |
+| 38857 | `0x3152` | `e0560a8e` | `Row` | `Hafnian` | `haf A = sum over perfect matchings of prod a_(ij) for a symmetric matrix of even order; haf [[0, B],[B**T, 0]] = per B, so the hafnian counts perfect matchings of general graphs` |
+| 38858 | `0x3153` | `8f9a6ffa` | `Row` | `Laplace expansion for permanents` | `per A = sum_j a_ij per A_ij for any row i (all signs positive)` |
+| | | | | **Pfaffians and tilings** | |
+| 38859 | `0x3154` | `a8f487e3` | `Row` | `Pfaffian definition` | `Pf A = sum over perfect matchings (i_1 j_1 ... ) with sign of prod a_(i_k j_k) for skew-symmetric A of even order; Pf A**2 = det A` |
+| 38860 | `0x3155` | `b49c02c2` | `Row` | `Pfaffian small cases` | `Pf [[0, a],[-a, 0]] = a; for n = 4: Pf = a_12 a_34 - a_13 a_24 + a_14 a_23` |
+| 38861 | `0x3156` | `e9dfcf4d` | `Row` | `Pfaffian of a congruence` | `Pf(B A B**T) = det(B) Pf(A)` |
+| 38862 | `0x3157` | `10fb7486` | `Row` | `Pfaffian recursion` | `Pf A = sum_(j=2..2n) (-1)**j a_(1j) Pf A_(1j,1j) (expansion along the first row)` |
+| 38863 | `0x3158` | `e8d134bf` | `Row` | `Kasteleyn theorem` | `the number of perfect matchings of a planar graph equals \|Pf K\| for a Kasteleyn orientation K (FKT algorithm, polynomial time)` |
+| 38864 | `0x3159` | `6f692688` | `Row` | `Tilings of the 2n x 2n board via Pfaffian` | `T(2n) = 2**(2n**2) prod_(j,k<=n) (cos**2(j pi/(2n+1)) + cos**2(k pi/(2n+1)))` |
+
+
+### Part P286 — Machine-learning linear algebra: attention and low-rank structure, LoRA and structured layers, spectral normalization, Shampoo and K-Fac preconditioners, Gauss-Newton and Fisher structure, Pca, Cca and kernel methods  (leaves 38865..38920)
+
+
+#### P286.C01 Linear algebra of neural-network layers, optimizers and statistical learning (d = model width, r = rank; all formulas checked on small instances where numeric)  (leaves 38865..38920, 56 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Attention, softmax and low-rank structure** | |
+| 38865 | `0x315A` | `559a9960` | `Row` | `Attention matrix` | `A = softmax(Q K**T/sqrt(d_k)) with softmax applied row-wise is n x n and row-stochastic: A 1 = 1, A >= 0, \|\|A\|\|_inf = 1, spectral radius 1` |
+| 38866 | `0x315B` | `1ed952cf` | `Row` | `Pre-softmax rank` | `rank(Q K**T) <= d_k, but the softmax of a rank-d_k matrix can have full rank n (the low-rank bottleneck is in the logits, not in A)` |
+| 38867 | `0x315C` | `24787b07` | `Row` | `Softmax Jacobian spectrum` | `J = diag(p) - p p**T is symmetric positive semidefinite with null vector 1, rank <= n - 1, and largest eigenvalue <= 1/2; trace = 1 - sum p_i**2` |
+| 38868 | `0x315D` | `6349d736` | `Row` | `Lipschitz constant of softmax` | `the softmax is 1-Lipschitz in the l2 norm (in fact 1/2-Lipschitz), since \|\|J\|\|_2 <= 1/2` |
+| 38869 | `0x315E` | `b03715aa` | `Row` | `Logsumexp Hessian` | `the Hessian of log sum exp(z) equals J = diag(p) - p p**T (PSD), so logsumexp is convex; with temperature tau the Hessian is J/tau` |
+| 38870 | `0x315F` | `fa8974db` | `Row` | `Attention output and mixing` | `O = A V: each output row is a convex combination of rows of V, so \|\|O\|\|_(max row) <= max_j \|\|V_j\|\|` |
+| 38871 | `0x3160` | `1ecae58c` | `Row` | `Parameters of multi-head attention` | `W_Q, W_K, W_V, W_O each d x d (total heads concatenated): 4 d**2 parameters (no biases); FFN with expansion 4: 8 d**2; a transformer block has about 12 d**2 parameters` |
+| 38872 | `0x3161` | `24aef21c` | `Row` | `Attention cost` | `forming Q K**T costs 2 n**2 d flops and A V another 2 n**2 d: O(n**2 d) per layer per sequence; KV cache stores 2 n_layers n_kv d_head seq values` |
+| 38873 | `0x3162` | `67b84426` | `Row` | `Linear attention` | `replacing exp(q.k) by phi(q)**T phi(k) gives O = (phi(Q) (phi(K)**T V)) with normalizer phi(Q) (phi(K)**T 1): cost O(n d**2) instead of O(n**2 d)` |
+| 38874 | `0x3163` | `f1758a2d` | `Row` | `Random Fourier features` | `z(x) = sqrt(2/D) cos(W x + b) with W_ij ~ N(0, 1/sigma**2), b ~ U[0, 2 pi] satisfies E[z(x)**T z(y)] = exp(-\|\|x - y\|\|**2/(2 sigma**2)) with error O(1/sqrt D)` |
+| 38875 | `0x3164` | `598a50f1` | `Row` | `Performer (FAVOR+)` | `positive random features phi(x) = exp(w**T x - \|\|x\|\|**2/2)/sqrt(m) give an unbiased estimator of the softmax kernel exp(q.k)` |
+| | | | | **LoRA and structured layers** | |
+| 38876 | `0x3165` | `8d0f4cfd` | `Row` | `LoRA parametrization` | `W = W_0 + (alpha/r) B A with B in R**(d_out x r), A in R**(r x d_in); rank(W - W_0) <= r; parameters r (d_in + d_out) versus d_in d_out for the full update` |
+| 38877 | `0x3166` | `ca014123` | `Row` | `LoRA initialization and gradients` | `with B = 0 initially, dL/dA = (alpha/r) B**T G = 0 and dL/dB = (alpha/r) G A**T where G = dL/dW; the product B A starts at zero` |
+| 38878 | `0x3167` | `abd7a998` | `Row` | `LoRA compression ratio` | `r (d_in + d_out)/(d_in d_out); for a 4096 x 4096 weight with r = 8: 65536 of 16777216 parameters (0.39%)` |
+| 38879 | `0x3168` | `497dafe6` | `Row` | `Low-rank factorization of a layer` | `W ~ U V**T with U (m x r), V (n x r): parameters r (m + n), matvec cost 2 r (m + n) instead of 2 m n; useful when r < m n/(m + n)` |
+| 38880 | `0x3169` | `126673e4` | `Row` | `Kronecker-structured layer` | `W = A tensor B with A (p x p), B (q x q): p**2 + q**2 parameters instead of p**2 q**2; matvec (A tensor B) vec(X) = vec(B X A**T) costs O(p q (p + q))` |
+| 38881 | `0x316A` | `9c3c74e5` | `Row` | `Circulant layer` | `W = circ(c) has n parameters and a matvec by FFT in O(n log n); the transposed layer has the reversed kernel` |
+| 38882 | `0x316B` | `462eadad` | `Row` | `Toeplitz layer` | `n x n Toeplitz matrices have 2n - 1 parameters; matvec in O(n log n) via circulant embedding` |
+| 38883 | `0x316C` | `833fed67` | `Row` | `Butterfly and Monarch factorizations` | `a butterfly matrix is a product of log2 n sparse factors with 2 n nonzeros each: 2 n log2 n parameters and O(n log n) matvec; Monarch matrices use two block-diagonal factors with permutations: O(n**(3/2)) parameters` |
+| 38884 | `0x316D` | `5aca6cb4` | `Row` | `Tensor-train layer` | `a dense m x n layer with m = prod m_k, n = prod n_k stored as a TT-matrix with ranks r_k has sum_k r_(k-1) m_k n_k r_k parameters` |
+| 38885 | `0x316E` | `4fcedb48` | `Row` | `Pruned and sparse layers` | `an unstructured sparse matrix with density rho has rho m n nonzeros; the 2:4 structured sparsity pattern keeps 2 of every 4 entries (50% density)` |
+| 38886 | `0x316F` | `5e87d6f3` | `Row` | `Hadamard and orthogonal layers` | `the normalized Walsh-Hadamard matrix H/sqrt n is orthogonal with O(n log n) matvec and no parameters` |
+| 38887 | `0x3170` | `1e9aa784` | `Row` | `Effective rank` | `erank(W) = exp(-sum p_i log p_i) with p_i = sigma_i/sum_j sigma_j (Roy-Vetterli); 1 <= erank <= rank` |
+| 38888 | `0x3171` | `7b3dbe30` | `Row` | `Stable rank` | `srank(W) = \|\|W\|\|_F**2/\|\|W\|\|_2**2 = sum sigma_i**2/sigma_1**2; 1 <= srank <= rank, robust to small singular values` |
+| 38889 | `0x3172` | `f64f4b7d` | `Row` | `Participation ratio` | `PR = (sum lambda_i)**2/sum lambda_i**2 for covariance eigenvalues lambda_i; between 1 and the dimension` |
+| 38890 | `0x3173` | `816d5a2a` | `Row` | `Eckart-Young compression error` | `truncating W to rank r yields spectral error sigma_(r+1) and Frobenius error sqrt(sum_(i>r) sigma_i**2) (the best possible)` |
+| | | | | **Orthogonality and spectral control** | |
+| 38891 | `0x3174` | `52ecf39e` | `Row` | `Spectral normalization` | `W_SN = W/sigma_1(W) with sigma_1 estimated by power iteration u <- W v/\|\|W v\|\|, v <- W**T u/\|\|W**T u\|\|, sigma_1 ~ u**T W v; the gradient of sigma_1 is u v**T` |
+| 38892 | `0x3175` | `f0c8e375` | `Row` | `Lipschitz bound of a network` | `for a feedforward network with 1-Lipschitz activations (ReLU, tanh), Lip(f) <= prod_l \|\|W_l\|\|_2; spectral normalization enforces each factor 1` |
+| 38893 | `0x3176` | `18877e3e` | `Row` | `Polar factor by Newton-Schulz` | `orthogonalizing a gradient matrix G by X_(k+1) = (3 X_k - X_k X_k**T X_k)/2 after scaling X_0 = G/\|\|G\|\|_F converges quadratically to the polar factor U V**T of G = U S V**T` |
+| 38894 | `0x3177` | `a78a7504` | `Row` | `Muon quintic iteration` | `X <- a X + b (X X**T) X + c (X X**T)**2 X with (a, b, c) = (3.4445, -4.7750, 2.0315) pushes all singular values of X into roughly [0.7, 1.2] in about 5 steps (not exactly to 1)` |
+| 38895 | `0x3178` | `f11195dc` | `Row` | `Orthogonal parametrization counts` | `O(n) has dimension n (n - 1)/2; every orthogonal matrix is a product of at most n Householder reflections (Cartan-Dieudonne) and every rotation in SO(n) is a product of n (n - 1)/2 Givens rotations` |
+| 38896 | `0x3179` | `a8d2e9d6` | `Row` | `Orthogonal initialization` | `an orthogonal weight matrix has all singular values 1, so forward and backward signals keep their norm; Xavier uses variance 2/(n_in + n_out), He uses 2/n_in for ReLU` |
+| 38897 | `0x317A` | `fa51aee0` | `Row` | `Jacobian of a ReLU network` | `J = W_L D_(L-1) W_(L-1) ... D_1 W_1 with D_l = diag(1[pre-activation > 0]); the network is piecewise linear and the local Jacobian is constant on each activation region` |
+| 38898 | `0x317B` | `ce264cc0` | `Row` | `Deep linear network` | `f(x) = W_L ... W_1 x has loss gradient dL/dW_l = (W_L ... W_(l+1))**T G (W_(l-1) ... W_1)**T with G the output-space gradient; under full-rank data assumptions every local minimum is global and the other critical points are saddles (Kawaguchi)` |
+| | | | | **Preconditioners and curvature** | |
+| 38899 | `0x317C` | `4604963b` | `Row` | `Fisher information matrix` | `F = E[g g**T] with g = grad_theta log p(y \| x, theta); natural gradient step F**(-1) grad; for exponential families F is the Hessian of the log-partition function` |
+| 38900 | `0x317D` | `8441b4fb` | `Row` | `Gauss-Newton matrix` | `G = J**T H_out J with J = d f/d theta and H_out the Hessian of the loss in the outputs; for squared loss G = J**T J; for softmax cross-entropy H_out = diag(p) - p p**T, so G equals the Fisher matrix when labels are sampled from the model` |
+| 38901 | `0x317E` | `9d7db7d7` | `Row` | `Hessian decomposition` | `for L = (1/2) \|\|r(theta)\|\|**2: H = J**T J + sum_i r_i grad**2 r_i (Gauss-Newton term plus residual curvature)` |
+| 38902 | `0x317F` | `5f45da11` | `Row` | `K-FAC` | `for a linear layer with activations a and backpropagated gradients g: F_layer ~ E[a a**T] tensor E[g g**T] = A tensor G; inverse (A tensor G)**(-1) = A**(-1) tensor G**(-1); update Delta W = G**(-1) (dL/dW) A**(-1) with damping` |
+| 38903 | `0x3180` | `6f6f6946` | `Row` | `Shampoo` | `accumulators L = sum G G**T (m x m) and R = sum G**T G (n x n); update W <- W - eta L**(-1/4) G R**(-1/4); for order-k tensors the exponent is -1/(2k) on each mode` |
+| 38904 | `0x3181` | `19aac20b` | `Row` | `Adam as a diagonal preconditioner` | `the update m_hat/(sqrt(v_hat) + eps) uses the diagonal of the (empirical Fisher)**(1/2)` |
+| 38905 | `0x3182` | `1e42cb64` | `Row` | `Hutchinson Hessian-vector trace` | `tr(H) = E[z**T H z] for Rademacher z, computed with Hessian-vector products at the cost of two backward passes` |
+| 38906 | `0x3183` | `1b5f4fe7` | `Row` | `Hessian-vector product` | `H v = d/d eps grad L(theta + eps v) at eps = 0, computed in O(1) times the cost of a gradient (Pearlmutter)` |
+| 38907 | `0x3184` | `1fbf702f` | `Row` | `Eigenvalue bounds for the Hessian of linear regression` | `H = X**T X/n has spectrum equal to the squared singular values of X over n; gradient descent is stable iff the step size < 2/lambda_max(H)` |
+| | | | | **PCA, CCA and kernel methods** | |
+| 38908 | `0x3185` | `2ca9aa48` | `Row` | `PCA via SVD` | `for centered X (n x p) = U S V**T: principal axes V, scores U S, eigenvalues of the covariance lambda_i = s_i**2/(n - 1), explained variance ratio lambda_i/sum lambda` |
+| 38909 | `0x3186` | `409d1c72` | `Row` | `Optimality of PCA` | `the rank-k subspace spanned by the top k principal axes minimizes the squared reconstruction error sum_(i>k) lambda_i and maximizes the retained variance` |
+| 38910 | `0x3187` | `51037b8c` | `Row` | `Whitening (PCA and ZCA)` | `PCA whitening W = Lambda**(-1/2) V**T; ZCA whitening W = V Lambda**(-1/2) V**T = Sigma**(-1/2) (symmetric, closest to the identity map)` |
+| 38911 | `0x3188` | `ecd512ef` | `Row` | `Canonical correlation` | `the canonical correlations are the singular values of Sigma_xx**(-1/2) Sigma_xy Sigma_yy**(-1/2); the weight vectors are Sigma_xx**(-1/2) u_i and Sigma_yy**(-1/2) v_i` |
+| 38912 | `0x3189` | `46a048ff` | `Row` | `Partial least squares and CCA relation` | `CCA maximizes correlation (whitened), PLS maximizes covariance: first PLS weights are the top singular vectors of Sigma_xy` |
+| 38913 | `0x318A` | `72c576fa` | `Row` | `Kernel ridge regression` | `alpha = (K + lambda I)**(-1) y, prediction f(x) = k(x)**T alpha; cost O(n**3); leave-one-out residual (K + lambda I)**(-1) y divided by diag((K + lambda I)**(-1))` |
+| 38914 | `0x318B` | `c22ed484` | `Row` | `Gaussian process posterior` | `mean mu_* = K_***T (K + sigma_n**2 I)**(-1) y, covariance K_** - K_***T (K + sigma_n**2 I)**(-1) K_*; cost n**3/3 for the Cholesky factor` |
+| 38915 | `0x318C` | `dbd33755` | `Row` | `GP log marginal likelihood` | `log p(y) = -(1/2) y**T C**(-1) y - (1/2) log det C - (n/2) log(2 pi) with C = K + sigma_n**2 I; d/d theta = (1/2) tr((alpha alpha**T - C**(-1)) dC/d theta), alpha = C**(-1) y` |
+| 38916 | `0x318D` | `7b325d39` | `Row` | `Nystrom kernel approximation` | `K ~ K_nm K_mm**(-1) K_mn with m landmark points: rank m, cost O(n m**2); the Woodbury identity gives O(n m**2) solves` |
+| 38917 | `0x318E` | `7ef8dc65` | `Row` | `Representer theorem and Gram spectrum` | `the empirical-risk minimizer lies in span{k(x_i, .)}; eigenvalues of K/n approximate those of the integral operator (kernel PCA)` |
+| 38918 | `0x318F` | `79ec15d4` | `Row` | `Mercer condition` | `k is a valid kernel iff every Gram matrix is positive semidefinite` |
+| 38919 | `0x3190` | `4e99e336` | `Row` | `Neural tangent kernel` | `for a network f(x; theta) the empirical kernel is Theta(x, x') = grad_theta f(x)**T grad_theta f(x'), a Gram matrix of Jacobian rows; training dynamics under gradient flow follow d f/dt = -Theta (f - y)` |
+| 38920 | `0x3191` | `58593ba7` | `Row` | `Linear dynamics of gradient flow` | `with Gram matrix Theta = U Lambda U**T: f(t) - y = U exp(-Lambda t) U**T (f(0) - y), so residual components decay at rates lambda_i` |
+
+
+### Part P287 — 2x2 matrix facts, covariance structures, matrix inequalities, rank identities and finite-field counts, spectral-function Hessians and condition-number derivatives  (leaves 38921..38992)
+
+
+#### P287.C01 2x2 matrices and covariance families (A = [[a, b],[c, d]], tau = tr A = a + d, delta = det A = a d - b c; checked numerically)  (leaves 38921..38949, 29 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **2x2 matrices** | |
+| 38921 | `0x3192` | `59403c30` | `Row` | `Eigenvalues of a 2x2 matrix` | `lambda = (tau +- sqrt(tau**2 - 4 delta))/2; real distinct iff tau**2 > 4 delta, repeated iff tau**2 = 4 delta, complex pair iff tau**2 < 4 delta` |
+| 38922 | `0x3193` | `27bf9cfb` | `Row` | `Inverse and adjugate` | `A**(-1) = (1/delta) [[d, -b],[-c, a]]; adj A = tau I - A (Cayley-Hamilton for n = 2)` |
+| 38923 | `0x3194` | `bf3eccb1` | `Row` | `Cayley-Hamilton` | `A**2 = tau A - delta I; hence every polynomial in A is p A + q I` |
+| 38924 | `0x3195` | `9fcc7783` | `Row` | `Powers via Chebyshev polynomials` | `A**n = delta**((n-1)/2) U_(n-1)(tau/(2 sqrt delta)) A - delta**(n/2) U_(n-2)(tau/(2 sqrt delta)) I (delta > 0, U the Chebyshev polynomials of the second kind)` |
+| 38925 | `0x3196` | `2d1ceea9` | `Row` | `Trace of powers` | `t_n = tr(A**n) satisfies t_n = tau t_(n-1) - delta t_(n-2), t_0 = 2, t_1 = tau` |
+| 38926 | `0x3197` | `65ac5229` | `Row` | `Dynamical classification (x' = A x)` | `saddle if delta < 0; node if 0 < delta <= tau**2/4 (stable if tau < 0); spiral (focus) if delta > tau**2/4, stable iff tau < 0; centre if tau = 0, delta > 0; stable iff tau < 0 and delta > 0` |
+| 38927 | `0x3198` | `309e6501` | `Row` | `SL(2,R) classification by trace` | `elliptic if \|tau\| < 2 (conjugate to a rotation), parabolic if \|tau\| = 2 (A != +-I), hyperbolic if \|tau\| > 2 (conjugate to a diagonal matrix)` |
+| 38928 | `0x3199` | `b129bf0d` | `Row` | `Exponential of a traceless 2x2 matrix` | `for tr A = 0, A**2 = -delta I: exp(A) = cos(sqrt delta) I + (sin(sqrt delta)/sqrt delta) A (delta > 0); cosh/sinh version for delta < 0; I + A for delta = 0` |
+| 38929 | `0x319A` | `768202e6` | `Row` | `Matrix square root of a 2x2 matrix` | `sqrt(A) = (A + sqrt(delta) I)/sqrt(tau + 2 sqrt(delta)) for tau + 2 sqrt(delta) != 0` |
+| 38930 | `0x319B` | `95c92871` | `Row` | `Pauli-type decomposition of a real 2x2 matrix` | `A = (a + d)/2 I + (a - d)/2 sigma_z + (b + c)/2 sigma_x + ((b - c)/2) i sigma_y: the four real matrices I, sigma_z, sigma_x, i sigma_y form a basis` |
+| 38931 | `0x319C` | `3e606158` | `Row` | `Complex structure and split quaternions` | `{a I + b J : J**2 = -I} is a copy of C; M_2(R) is isomorphic to the split-quaternions and to the Clifford algebra Cl(2,0)` |
+| 38932 | `0x319D` | `66e4bd4b` | `Row` | `Orthogonal group O(2)` | `rotations [[c, -s],[s, c]] (det 1) and reflections [[c, s],[s, -c]] (det -1); every reflection has eigenvalues +-1` |
+| 38933 | `0x319E` | `bc3422bc` | `Row` | `Commuting 2x2 matrices` | `if A is not a scalar matrix then B commutes with A iff B = p A + q I` |
+| 38934 | `0x319F` | `9448b0da` | `Row` | `Idempotent and nilpotent 2x2` | `idempotent non-scalar: tau = 1, delta = 0; nilpotent non-zero: tau = delta = 0 and A**2 = 0` |
+| 38935 | `0x31A0` | `58623904` | `Row` | `Singular values closed form` | `sigma_(1,2) = (sqrt(\|\|A\|\|_F**2 + 2 \|delta\|) +- sqrt(\|\|A\|\|_F**2 - 2 \|delta\|))/2; condition number kappa_2 = sigma_1/sigma_2 = (\|\|A\|\|_F**2 + sqrt(\|\|A\|\|_F**4 - 4 delta**2))/(2 \|delta\|)` |
+| 38936 | `0x31A1` | `b32b0361` | `Row` | `Frobenius and spectral norm relation` | `for 2x2 A: \|\|A\|\|_2**2 = (\|\|A\|\|_F**2 + sqrt(\|\|A\|\|_F**4 - 4 delta**2))/2` |
+| 38937 | `0x31A2` | `559aed75` | `Row` | `Elliptical range theorem` | `the numerical range of a 2x2 matrix is a filled ellipse with foci at the eigenvalues and minor axis sqrt(\|\|A\|\|_F**2 - \|lambda_1\|**2 - \|lambda_2\|**2) (elliptical range theorem)` |
+| | | | | **Covariance families** | |
+| 38938 | `0x31A3` | `533946f6` | `Row` | `Equicorrelation matrix` | `Sigma = (1 - rho) I + rho J: eigenvalues 1 + (n - 1) rho (once) and 1 - rho (n - 1 times); positive definite iff -1/(n - 1) < rho < 1` |
+| 38939 | `0x31A4` | `8bef4bbe` | `Row` | `Determinant and inverse of equicorrelation` | `det = (1 - rho)**(n-1) (1 + (n - 1) rho); inverse = (1/(1 - rho)) (I - rho J/(1 + (n - 1) rho))` |
+| 38940 | `0x31A5` | `e8cd6c5d` | `Row` | `Compound symmetry (intraclass)` | `Sigma = s**2 ((1 - rho) I + rho J): variance of the mean of n variables s**2 (1 + (n - 1) rho)/n` |
+| 38941 | `0x31A6` | `d0fe5fa9` | `Row` | `AR(1) covariance` | `Sigma_ij = s**2 rho**\|i-j\| (Kac-Murdock-Szego): tridiagonal precision matrix; Markov property for the Gaussian vector` |
+| 38942 | `0x31A7` | `40a9c4ee` | `Row` | `Block covariance via Schur complement` | `for (x, y) Gaussian: Cov(x \| y) = S_xx - S_xy S_yy**(-1) S_yx; precision of x given y is the (x, x) block of the joint precision` |
+| 38943 | `0x31A8` | `f214b513` | `Row` | `Precision matrix and conditional independence` | `for a Gaussian vector, x_i and x_j are conditionally independent given the rest iff the (i, j) entry of the precision matrix is zero` |
+| 38944 | `0x31A9` | `28f3e65a` | `Row` | `Partial correlation from the precision matrix` | `rho_(ij . rest) = -P_ij/sqrt(P_ii P_jj) with P = Sigma**(-1)` |
+| 38945 | `0x31AA` | `08d56544` | `Row` | `Regression coefficients from the covariance` | `beta = S_xx**(-1) S_xy; residual variance S_yy - S_yx S_xx**(-1) S_xy; R**2 = S_yx S_xx**(-1) S_xy/S_yy` |
+| 38946 | `0x31AB` | `2b29a7ea` | `Row` | `Sample covariance` | `S = (1/(n - 1)) X_c**T X_c is PSD with rank <= min(p, n - 1) (centered data X_c); singular when n <= p` |
+| 38947 | `0x31AC` | `04ae247d` | `Row` | `Covariance of a linear map` | `Cov(A x) = A Sigma A**T; Var(a**T x) = a**T Sigma a >= 0; Cov(x + y) = Sigma_x + Sigma_y + Sigma_xy + Sigma_yx` |
+| 38948 | `0x31AD` | `59c8bf29` | `Row` | `Cauchy-Schwarz for correlations` | `\|Sigma_ij\| <= sqrt(Sigma_ii Sigma_jj), so correlation matrices have entries in [-1, 1] and unit diagonal` |
+| 38949 | `0x31AE` | `4788b237` | `Row` | `Positive definite 3x3 correlation matrix` | `[[1, a, b],[a, 1, c],[b, c, 1]] is PSD iff 1 - a**2 - b**2 - c**2 + 2 a b c >= 0 and \|a\|, \|b\|, \|c\| <= 1` |
+
+
+#### P287.C02 Matrix inequalities and eigenvalue relations (A, B n x n; eigenvalues lambda_i, singular values sigma_i in decreasing order)  (leaves 38950..38981, 32 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Eigenvalue-singular value relations** | |
+| 38950 | `0x31AF` | `ffeca661` | `Row` | `Schur inequality` | `sum \|lambda_i\|**2 <= \|\|A\|\|_F**2 with equality iff A is normal` |
+| 38951 | `0x31B0` | `3616d9ec` | `Row` | `Weyl's majorant theorem` | `for any A the vector (\|lambda_i\|) is weakly log-majorized by the singular values: prod_(i<=k) \|lambda_i\| <= prod_(i<=k) sigma_i for each k, with equality at k = n (\|det A\| = prod sigma_i)` |
+| 38952 | `0x31B1` | `1999eded` | `Row` | `Weyl's inequality for p-th powers` | `sum \|lambda_i\|**p <= sum sigma_i**p for p > 0; in particular \|tr A\| <= sum sigma_i (nuclear norm)` |
+| 38953 | `0x31B2` | `c48c1916` | `Row` | `Horn and the spectral radius` | `rho(A) <= sigma_1 = \|\|A\|\|_2 with equality for normal A; rho(A) <= \|\|A\|\| for every consistent norm` |
+| 38954 | `0x31B3` | `33d955a1` | `Row` | `Determinant bounds` | `prod sigma_i = \|det A\| <= (\|\|A\|\|_F/sqrt n)**n (AM-GM on sigma_i**2)` |
+| 38955 | `0x31B4` | `c401e333` | `Row` | `Young inequality for matrices` | `for PSD A, B and 1/p + 1/q = 1: tr(A B) <= tr(A**p)/p + tr(B**q)/q (from Holder in Schatten norms and the scalar Young inequality)` |
+| 38956 | `0x31B5` | `77af4821` | `Row` | `Araki-Lieb-Thirring inequality` | `for PSD A, B, q >= 0 and r >= 1: tr((B**(1/2) A B**(1/2))**(r q)) <= tr((B**(r/2) A**r B**(r/2))**q); the inequality reverses for 0 <= r <= 1` |
+| 38957 | `0x31B6` | `4e711d71` | `Row` | `Ky Fan majorization` | `lambda(A + B) is majorized by lambda(A) + lambda(B) for Hermitian matrices (sum of the k largest eigenvalues is subadditive)` |
+| 38958 | `0x31B7` | `61a55d56` | `Row` | `Diagonal entries of the inverse` | `for A > 0: a_ii (A**(-1))_ii >= 1, hence (A**(-1))_ii >= 1/a_ii (Cauchy-Schwarz)` |
+| 38959 | `0x31B8` | `b03dcf04` | `Row` | `Ostrowski` | `rho(A) <= max_i R_i**(1-t) C_i**t for every t in [0,1], with R_i = sum_j \|a_ij\| the absolute row sums and C_i = sum_j \|a_ji\| the absolute column sums` |
+| 38960 | `0x31B9` | `e563b1ca` | `Row` | `Perron-Frobenius row-sum bounds` | `for A >= 0: min_i R_i <= rho(A) <= max_i R_i (row sums), same for column sums` |
+| 38961 | `0x31BA` | `efec30cd` | `Row` | `Determinant, diagonal and trace` | `for A >= 0: det A <= prod a_ii <= (tr A/n)**n (Hadamard and AM-GM), i.e. det(A)**(1/n) <= tr(A)/n` |
+| 38962 | `0x31BB` | `a30318bc` | `Row` | `Hermitian trace inequality` | `tr(A B) <= sum lambda_i(A) lambda_i(B) for Hermitian A, B (decreasing order) and >= sum lambda_i(A) lambda_(n+1-i)(B)` |
+| 38963 | `0x31BC` | `3aa273ca` | `Row` | `Commutator norm` | `\|\|A B - B A\|\|_F <= sqrt 2 \|\|A\|\|_F \|\|B\|\|_F (Bottcher-Wenzel)` |
+| 38964 | `0x31BD` | `a559d8c3` | `Row` | `Trace of a commutator` | `tr(A B - B A) = 0 for all A, B, so I is never a commutator in finite dimensions` |
+| | | | | **Rank identities and finite-field counts** | |
+| 38965 | `0x31BE` | `f333ede1` | `Row` | `Rank-nullity` | `rank A + dim ker A = n for A with n columns` |
+| 38966 | `0x31BF` | `6470bd48` | `Row` | `Dimension of a sum` | `dim(U + W) = dim U + dim W - dim(U intersect W)` |
+| 38967 | `0x31C0` | `7d5dff33` | `Row` | `Frobenius rank inequality` | `rank(A B) + rank(B C) <= rank(B) + rank(A B C)` |
+| 38968 | `0x31C1` | `3e84517c` | `Row` | `Rank of a sum` | `\|rank A - rank B\| <= rank(A + B) <= rank A + rank B` |
+| 38969 | `0x31C2` | `733928a3` | `Row` | `Schur rank additivity` | `if A is invertible, rank [[A, B],[C, D]] = rank A + rank(D - C A**(-1) B)` |
+| 38970 | `0x31C3` | `60ecadaa` | `Row` | `Rank of A**T A` | `rank(A**T A) = rank(A A**T) = rank A over R (false over C or finite fields)` |
+| 38971 | `0x31C4` | `ab8aac49` | `Row` | `Rank of a projector and trace` | `for an idempotent P, rank P = tr P` |
+| 38972 | `0x31C5` | `605ebca3` | `Row` | `Number of invertible matrices over F_q` | `\|GL_n(F_q)\| = prod_(k=0..n-1) (q**n - q**k) = q**(n(n-1)/2) prod_(k=1..n) (q**k - 1)` |
+| 38973 | `0x31C6` | `e751eca8` | `Row` | `Special linear group order` | `\|SL_n(F_q)\| = \|GL_n(F_q)\|/(q - 1); \|PGL_n\| = \|GL_n\|/(q - 1)` |
+| 38974 | `0x31C7` | `23fb72a3` | `Row` | `Probability a random n x n matrix over F_q is invertible` | `prod_(k=1..n) (1 - q**(-k)); limit prod_(k>=1) (1 - q**(-k)): 0.2888 for q = 2, 0.5602 for q = 3` |
+| 38975 | `0x31C8` | `878c6a25` | `Row` | `Gaussian binomial coefficients` | `the number of k-dimensional subspaces of F_q**n is [n choose k]_q = prod_(i=0..k-1) (q**(n-i) - 1)/(q**(k-i) - 1)` |
+| 38976 | `0x31C9` | `bfd86d1c` | `Row` | `Number of matrices of rank r over F_q` | `for m x n matrices: prod_(i=0..r-1) (q**m - q**i)(q**n - q**i)/(q**r - q**i)` |
+| 38977 | `0x31CA` | `ae5d2d62` | `Row` | `Symmetric and alternating matrices over F_q` | `q**(n(n+1)/2) symmetric and q**(n(n-1)/2) alternating n x n matrices` |
+| 38978 | `0x31CB` | `fc5d90f1` | `Row` | `Orthogonal groups O_2(F_q), q odd` | `the split group O_2**+(F_q) has order 2 (q - 1) and the nonsplit group O_2**-(F_q) has order 2 (q + 1)` |
+| 38979 | `0x31CC` | `1692720a` | `Row` | `Number of matrices with a given characteristic polynomial` | `the companion matrix class of an irreducible polynomial of degree n over F_q has \|GL_n(F_q)\|/(q**n - 1) elements` |
+| 38980 | `0x31CD` | `02bd1ff0` | `Row` | `Nilpotent matrices over F_q` | `the number of nilpotent n x n matrices over F_q is q**(n(n-1)) (Fine-Herstein)` |
+| 38981 | `0x31CE` | `bab57e1e` | `Row` | `Number of idempotents of rank r` | `\|GL_n(F_q)\|/(\|GL_r(F_q)\| \|GL_(n-r)(F_q)\|) idempotent matrices of rank r over F_q` |
+
+
+#### P287.C03 Hessians of spectral functions and condition-number derivatives (symmetric A with distinct eigenvalues lambda_i and eigenvectors x_i)  (leaves 38982..38992, 11 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Spectral functions** | |
+| 38982 | `0x31CF` | `f8e8b082` | `Row` | `Gradient of F(A) = sum f(lambda_i)` | `grad F = f'(A) = sum f'(lambda_i) x_i x_i**T (symmetric A)` |
+| 38983 | `0x31D0` | `bbd04ec9` | `Row` | `Hessian of F(A) = sum f(lambda_i)` | `D**2 F(A)[E, E] = sum_i f''(lambda_i) (x_i**T E x_i)**2 + sum_(i != j) ((f'(lambda_i) - f'(lambda_j))/(lambda_i - lambda_j)) (x_i**T E x_j)**2` |
+| 38984 | `0x31D1` | `a9c1d2d1` | `Row` | `Derivative of the largest eigenvalue` | `d lambda_max = x_1**T dA x_1 for a simple eigenvalue; lambda_max is convex with subgradients conv{x x**T : x in the top eigenspace}` |
+| 38985 | `0x31D2` | `5063f803` | `Row` | `Derivative of the log of the largest eigenvalue` | `d log lambda_max = x_1**T dA x_1/lambda_max` |
+| 38986 | `0x31D3` | `ea2ffd8c` | `Row` | `Derivative of the spectral gap` | `d(lambda_2 - lambda_1) = x_2**T dA x_2 - x_1**T dA x_1; for Laplacians with edge weights w_ij: d lambda_2/d w_ij = (x_2(i) - x_2(j))**2` |
+| 38987 | `0x31D4` | `eae61a1b` | `Row` | `Derivative of the Fiedler value in an edge removal` | `removing edge ij changes lambda_2 by approximately -(x_2(i) - x_2(j))**2 w_ij to first order` |
+| 38988 | `0x31D5` | `6b711707` | `Row` | `Derivative of the spectral radius (Perron)` | `for A > 0 with left/right Perron vectors y, x: d rho = y**T dA x/(y**T x)` |
+| 38989 | `0x31D6` | `69ff271a` | `Row` | `Elasticity of the Perron root` | `d log rho/d log a_ij = a_ij y_i x_j/(rho y**T x) (sensitivity and elasticity in population matrices)` |
+| 38990 | `0x31D7` | `5332b602` | `Row` | `Condition number derivative` | `for kappa = sigma_1/sigma_n: d kappa = (u_1**T dA v_1)/sigma_n - sigma_1 (u_n**T dA v_n)/sigma_n**2` |
+| 38991 | `0x31D8` | `56645b47` | `Row` | `Derivative of the sum of squared singular values above a threshold` | `d sum_i max(sigma_i - t, 0)**2 = 2 sum_(sigma_i > t) (sigma_i - t) u_i**T dA v_i` |
+| 38992 | `0x31D9` | `4133b1c5` | `Row` | `Hessian of the largest eigenvalue` | `for a simple lambda_1 of symmetric A: d**2 lambda_1[E, E] = 2 sum_(j != 1) (x_j**T E x_1)**2/(lambda_1 - lambda_j) >= 0, consistent with the convexity of lambda_max` |
+
+
+### Part P288 — Computed instances I: characteristic polynomials, determinants, inverses and eigenvalues of specific named matrices  (leaves 38993..39061)
+
+
+#### P288.C01 Worked instances of named matrices (characteristic polynomial in x, determinant, trace, exact inverse where small; every value computed exactly with fractions and cross-checked numerically)  (leaves 38993..39061, 69 leaves)
+
+| ord | pid | key | kind | expression | Computed properties |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Characteristic polynomials** | |
+| 38993 | `0x31DA` | `b1ad4344` | `Row` | `Hilbert matrix H_3 (characteristic polynomial)` | `det(xI - A) = x**3 - (23/15)*x**2 + (127/720)*x - (1/2160); det A = 1/2160; tr A = 23/15` |
+| 38994 | `0x31DB` | `67408a3d` | `Row` | `Hilbert matrix H_4 (characteristic polynomial)` | `det(xI - A) = x**4 - (176/105)*x**3 + (3341/12600)*x**2 - (41/23625)*x + (1/6048000); det A = 1/6048000; tr A = 176/105` |
+| 38995 | `0x31DC` | `a0683025` | `Row` | `Lehmer matrix L_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 3*x**2 + (79/36)*x - (5/12); det A = 5/12; tr A = 3` |
+| 38996 | `0x31DD` | `0d4c7cec` | `Row` | `Lehmer matrix L_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 4*x**3 + (311/72)*x**2 - (29/18)*x + (35/192); det A = 35/192; tr A = 4` |
+| 38997 | `0x31DE` | `ca71888a` | `Row` | `symmetric Pascal matrix S_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 9*x**2 + 9*x - 1; det A = 1; tr A = 9` |
+| 38998 | `0x31DF` | `8b19bc37` | `Row` | `symmetric Pascal matrix S_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 29*x**3 + 72*x**2 - 29*x + 1; det A = 1; tr A = 29` |
+| 38999 | `0x31E0` | `d4fb0890` | `Row` | `symmetric Pascal matrix S_5 (characteristic polynomial)` | `det(xI - A) = x**5 - 99*x**4 + 626*x**3 - 626*x**2 + 99*x - 1; det A = 1; tr A = 99` |
+| 39000 | `0x31E1` | `64533d30` | `Row` | `Moler matrix M_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 9*x - 1; det A = 1; tr A = 6` |
+| 39001 | `0x31E2` | `9f4f1711` | `Row` | `Moler matrix M_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 10*x**3 + 31*x**2 - 31*x + 1; det A = 1; tr A = 10` |
+| 39002 | `0x31E3` | `c79293ec` | `Row` | `Frank matrix F_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 6*x - 1; det A = 1; tr A = 6` |
+| 39003 | `0x31E4` | `5aae4725` | `Row` | `Frank matrix F_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 10*x**3 + 21*x**2 - 10*x + 1; det A = 1; tr A = 10` |
+| 39004 | `0x31E5` | `c846250e` | `Row` | `Frank matrix F_5 (characteristic polynomial)` | `det(xI - A) = x**5 - 15*x**4 + 55*x**3 - 55*x**2 + 15*x - 1; det A = 1; tr A = 15` |
+| 39005 | `0x31E6` | `82bdedc1` | `Row` | `KMS matrix with rho = 1/2, n = 3 (characteristic polynomial)` | `det(xI - A) = x**3 - 3*x**2 + (39/16)*x - (9/16); det A = 9/16; tr A = 3` |
+| 39006 | `0x31E7` | `ed941b20` | `Row` | `KMS matrix with rho = 1/2, n = 4 (characteristic polynomial)` | `det(xI - A) = x**4 - 4*x**3 + (327/64)*x**2 - (81/32)*x + (27/64); det A = 27/64; tr A = 4` |
+| 39007 | `0x31E8` | `9c7dcb7e` | `Row` | `1-D Laplacian T_3 = tridiag(-1,2,-1) (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 10*x - 4; det A = 4; tr A = 6` |
+| 39008 | `0x31E9` | `54c71e83` | `Row` | `1-D Laplacian T_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 8*x**3 + 21*x**2 - 20*x + 5; det A = 5; tr A = 8` |
+| 39009 | `0x31EA` | `b77224fc` | `Row` | `1-D Laplacian T_5 (characteristic polynomial)` | `det(xI - A) = x**5 - 10*x**4 + 36*x**3 - 56*x**2 + 35*x - 6; det A = 6; tr A = 10` |
+| 39010 | `0x31EB` | `874134dc` | `Row` | `circulant circ(1,2,3) (characteristic polynomial)` | `det(xI - A) = x**3 - 3*x**2 - 15*x - 18; det A = 18; tr A = 3` |
+| 39011 | `0x31EC` | `0ac39f76` | `Row` | `circulant circ(0,1,0,1) (4-cycle adjacency) (characteristic polynomial)` | `det(xI - A) = x**4 - 4*x**2; det A = 0; tr A = 0` |
+| 39012 | `0x31ED` | `1902f19d` | `Row` | `companion matrix of x**3 - 6 x**2 + 11 x - 6 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 11*x - 6; det A = 6; tr A = 6` |
+| 39013 | `0x31EE` | `c5a3c241` | `Row` | `companion matrix of x**4 - 1 (characteristic polynomial)` | `det(xI - A) = x**4 - 1; det A = -1; tr A = 0` |
+| 39014 | `0x31EF` | `8aaba42f` | `Row` | `cross-product matrix [a]x for a = (1,2,3) (characteristic polynomial)` | `det(xI - A) = x**3 + 14*x; det A = 0; tr A = 0` |
+| 39015 | `0x31F0` | `2c5d1beb` | `Row` | `Jordan block J_3(2) (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 12*x - 8; det A = 8; tr A = 6` |
+| 39016 | `0x31F1` | `227dbdf7` | `Row` | `Hadamard matrix H_4 (Sylvester) (characteristic polynomial)` | `det(xI - A) = x**4 - 8*x**2 + 16; det A = 16; tr A = 0` |
+| 39017 | `0x31F2` | `b19e3bc8` | `Row` | `Cartan matrix A_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 10*x - 4; det A = 4; tr A = 6` |
+| 39018 | `0x31F3` | `6c3563c9` | `Row` | `Cartan matrix B_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 9*x - 2; det A = 2; tr A = 6` |
+| 39019 | `0x31F4` | `2e4d17aa` | `Row` | `Cartan matrix C_3 (characteristic polynomial)` | `det(xI - A) = x**3 - 6*x**2 + 9*x - 2; det A = 2; tr A = 6` |
+| 39020 | `0x31F5` | `91a24d76` | `Row` | `Cartan matrix D_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 8*x**3 + 21*x**2 - 20*x + 4; det A = 4; tr A = 8` |
+| 39021 | `0x31F6` | `a83384c5` | `Row` | `Cartan matrix G_2 (characteristic polynomial)` | `det(xI - A) = x**2 - 4*x + 1; det A = 1; tr A = 4` |
+| 39022 | `0x31F7` | `b3d02e04` | `Row` | `Cartan matrix F_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 8*x**3 + 20*x**2 - 16*x + 1; det A = 1; tr A = 8` |
+| 39023 | `0x31F8` | `5648fc0c` | `Row` | `adjacency matrix of the path P_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 3*x**2 + 1; det A = 1; tr A = 0` |
+| 39024 | `0x31F9` | `8c95d23d` | `Row` | `adjacency matrix of the cycle C_5 (characteristic polynomial)` | `det(xI - A) = x**5 - 5*x**3 + 5*x - 2; det A = 2; tr A = 0` |
+| 39025 | `0x31FA` | `6a01d2df` | `Row` | `adjacency matrix of K_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 6*x**2 - 8*x - 3; det A = -3; tr A = 0` |
+| 39026 | `0x31FB` | `beaac7a1` | `Row` | `adjacency matrix of the star K_(1,3) (characteristic polynomial)` | `det(xI - A) = x**4 - 3*x**2; det A = 0; tr A = 0` |
+| 39027 | `0x31FC` | `b172def6` | `Row` | `Laplacian of the path P_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 6*x**3 + 10*x**2 - 4*x; det A = 0; tr A = 6` |
+| 39028 | `0x31FD` | `bcb688e7` | `Row` | `Laplacian of the cycle C_5 (characteristic polynomial)` | `det(xI - A) = x**5 - 10*x**4 + 35*x**3 - 50*x**2 + 25*x; det A = 0; tr A = 10` |
+| 39029 | `0x31FE` | `a6baae71` | `Row` | `Laplacian of K_4 (characteristic polynomial)` | `det(xI - A) = x**4 - 12*x**3 + 48*x**2 - 64*x; det A = 0; tr A = 12` |
+| 39030 | `0x31FF` | `eceb796b` | `Row` | `Laplacian of the star K_(1,3) (characteristic polynomial)` | `det(xI - A) = x**4 - 6*x**3 + 9*x**2 - 4*x; det A = 0; tr A = 6` |
+| 39031 | `0x3200` | `4479455f` | `Row` | `Laplacian of the complete bipartite K_(2,3) (characteristic polynomial)` | `det(xI - A) = x**5 - 12*x**4 + 51*x**3 - 92*x**2 + 60*x; det A = 0; tr A = 12` |
+| | | | | **Exact inverses** | |
+| 39032 | `0x3201` | `5186b9c2` | `Row` | `Hilbert matrix H_3 (exact inverse)` | `inverse = [[9, -36, 30], [-36, 192, -180], [30, -180, 180]]` |
+| 39033 | `0x3202` | `1a0858e7` | `Row` | `Hilbert matrix H_4 (exact inverse)` | `inverse = [[16, -120, 240, -140], [-120, 1200, -2700, 1680], [240, -2700, 6480, -4200], [-140, 1680, -4200, 2800]]` |
+| 39034 | `0x3203` | `d3127f6f` | `Row` | `Lehmer matrix L_3 (exact inverse)` | `inverse = [[4/3, -2/3, 0], [-2/3, 32/15, -6/5], [0, -6/5, 9/5]]` |
+| 39035 | `0x3204` | `b3f8732a` | `Row` | `Lehmer matrix L_4 (exact inverse)` | `inverse = [[4/3, -2/3, 0, 0], [-2/3, 32/15, -6/5, 0], [0, -6/5, 108/35, -12/7], [0, 0, -12/7, 16/7]]` |
+| 39036 | `0x3205` | `cf39b660` | `Row` | `symmetric Pascal matrix S_3 (exact inverse)` | `inverse = [[3, -3, 1], [-3, 5, -2], [1, -2, 1]]` |
+| 39037 | `0x3206` | `c15428f1` | `Row` | `symmetric Pascal matrix S_4 (exact inverse)` | `inverse = [[4, -6, 4, -1], [-6, 14, -11, 3], [4, -11, 10, -3], [-1, 3, -3, 1]]` |
+| 39038 | `0x3207` | `1c4a23f6` | `Row` | `Moler matrix M_3 (exact inverse)` | `inverse = [[6, 3, 2], [3, 2, 1], [2, 1, 1]]` |
+| 39039 | `0x3208` | `6c201ca3` | `Row` | `Moler matrix M_4 (exact inverse)` | `inverse = [[22, 11, 6, 4], [11, 6, 3, 2], [6, 3, 2, 1], [4, 2, 1, 1]]` |
+| 39040 | `0x3209` | `00093a2a` | `Row` | `Frank matrix F_3 (exact inverse)` | `inverse = [[1, -1, 0], [-2, 3, -1], [2, -3, 2]]` |
+| 39041 | `0x320A` | `1f23466f` | `Row` | `Frank matrix F_4 (exact inverse)` | `inverse = [[1, -1, 0, 0], [-3, 4, -1, 0], [6, -8, 3, -1], [-6, 8, -3, 2]]` |
+| 39042 | `0x320B` | `0614483b` | `Row` | `KMS matrix rho = 1/2, n = 3 (exact inverse)` | `inverse = [[4/3, -2/3, 0], [-2/3, 5/3, -2/3], [0, -2/3, 4/3]]` |
+| 39043 | `0x320C` | `39561965` | `Row` | `KMS matrix rho = 1/3, n = 4 (exact inverse)` | `inverse = [[9/8, -3/8, 0, 0], [-3/8, 5/4, -3/8, 0], [0, -3/8, 5/4, -3/8], [0, 0, -3/8, 9/8]]` |
+| 39044 | `0x320D` | `3d0b0d56` | `Row` | `Vandermonde matrix on nodes (1,2,3) (exact inverse)` | `inverse = [[3, -3, 1], [-5/2, 4, -3/2], [1/2, -1, 1/2]]` |
+| 39045 | `0x320E` | `72f04a12` | `Row` | `Vandermonde matrix on nodes (0,1,2,3) (exact inverse)` | `inverse = [[1, 0, 0, 0], [-11/6, 3, -3/2, 1/3], [1, -5/2, 2, -1/2], [-1/6, 1/2, -1/2, 1/6]]` |
+| 39046 | `0x320F` | `91f1a453` | `Row` | `Vandermonde matrix on nodes (-1,0,1) (exact inverse)` | `inverse = [[0, 1, 0], [-1/2, 0, 1/2], [1/2, -1, 1/2]]` |
+| 39047 | `0x3210` | `52e1bb51` | `Row` | `Vandermonde matrix on nodes (1,2,4) (exact inverse)` | `inverse = [[8/3, -2, 1/3], [-2, 5/2, -1/2], [1/3, -1/2, 1/6]]` |
+| 39048 | `0x3211` | `82299bb6` | `Row` | `Cauchy matrix 1/(x_i + y_j), x = (1,2,3), y = (1,2,3) (exact inverse)` | `inverse = [[72, -240, 180], [-240, 900, -720], [180, -720, 600]]` |
+| 39049 | `0x3212` | `73c323ce` | `Row` | `Cartan matrix A_3 (exact inverse)` | `inverse = [[3/4, 1/2, 1/4], [1/2, 1, 1/2], [1/4, 1/2, 3/4]]` |
+| 39050 | `0x3213` | `f11c8dfb` | `Row` | `Cartan matrix B_3 (exact inverse)` | `inverse = [[1, 1, 1], [1, 2, 2], [1/2, 1, 3/2]]` |
+| 39051 | `0x3214` | `387e7f00` | `Row` | `Cartan matrix C_3 (exact inverse)` | `inverse = [[1, 1, 1/2], [1, 2, 1], [1, 2, 3/2]]` |
+| 39052 | `0x3215` | `6f9ebee4` | `Row` | `Cartan matrix D_4 (exact inverse)` | `inverse = [[1, 1, 1/2, 1/2], [1, 2, 1, 1], [1/2, 1, 1, 1/2], [1/2, 1, 1/2, 1]]` |
+| 39053 | `0x3216` | `9dfb9b0f` | `Row` | `Cartan matrix G_2 (exact inverse)` | `inverse = [[2, 1], [3, 2]]` |
+| 39054 | `0x3217` | `a5d6d082` | `Row` | `Cartan matrix F_4 (exact inverse)` | `inverse = [[2, 3, 4, 2], [3, 6, 8, 4], [2, 4, 6, 3], [1, 2, 3, 2]]` |
+| 39055 | `0x3218` | `6906c8b5` | `Row` | `1-D Laplacian T_4 (exact inverse)` | `inverse = [[4/5, 3/5, 2/5, 1/5], [3/5, 6/5, 4/5, 2/5], [2/5, 4/5, 6/5, 3/5], [1/5, 2/5, 3/5, 4/5]]` |
+| 39056 | `0x3219` | `77a34fe2` | `Row` | `lower Pascal matrix P_4 (exact inverse)` | `inverse = [[1, 0, 0, 0], [-1, 1, 0, 0], [1, -2, 1, 0], [-1, 3, -3, 1]]` |
+| 39057 | `0x321A` | `a4032035` | `Row` | `upper triangular ones U_4 (exact inverse)` | `inverse = [[1, -1, 0, 0], [0, 1, -1, 0], [0, 0, 1, -1], [0, 0, 0, 1]]` |
+| 39058 | `0x321B` | `ace006b1` | `Row` | `Hadamard matrix H_4 (Sylvester) (exact inverse)` | `inverse = [[1/4, 1/4, 1/4, 1/4], [1/4, -1/4, 1/4, -1/4], [1/4, 1/4, -1/4, -1/4], [1/4, -1/4, -1/4, 1/4]]` |
+| 39059 | `0x321C` | `e2b59a7d` | `Row` | `Jordan block J_3(2) (exact inverse)` | `inverse = [[1/2, -1/4, 1/8], [0, 1/2, -1/4], [0, 0, 1/2]]` |
+| 39060 | `0x321D` | `83f8f6da` | `Row` | `circulant circ(1,2,3) (exact inverse)` | `inverse = [[-5/18, 7/18, 1/18], [1/18, -5/18, 7/18], [7/18, 1/18, -5/18]]` |
+| 39061 | `0x321E` | `867ae7c7` | `Row` | `companion matrix of x**3 - 6 x**2 + 11 x - 6 (exact inverse)` | `inverse = [[11/6, -1, 1/6], [1, 0, 0], [0, 1, 0]]` |
+
+
+### Part P289 — Computed instances II: eigenvalues, singular values, norms and condition numbers of specific named matrices  (leaves 39062..39105)
+
+
+#### P289.C01 Numerical spectra (6 significant digits) and norms of named matrices; eigenvalues computed from the exact characteristic polynomial, symmetric cases by Jacobi iteration  (leaves 39062..39105, 44 leaves)
+
+| ord | pid | key | kind | expression | Spectrum and norms |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Eigenvalues and condition numbers** | |
+| 39062 | `0x321F` | `72ee4f6c` | `Row` | `Hilbert matrix H_3 (spectrum and norms)` | `eigenvalues 0.00268734, 0.122327, 1.40832; sigma_max = 1.40832; Frobenius norm = 1.41362; kappa_2 = 524.057` |
+| 39063 | `0x3220` | `0a889b69` | `Row` | `Hilbert matrix H_4 (spectrum and norms)` | `eigenvalues 9.67023e-05, 0.00673827, 0.169141, 1.50021; sigma_max = 1.50021; Frobenius norm = 1.50973; kappa_2 = 15513.7` |
+| 39064 | `0x3221` | `2bab5831` | `Row` | `Lehmer matrix L_3 (spectrum and norms)` | `eigenvalues 0.30202, 0.685535, 2.01245; sigma_max = 2.01245; Frobenius norm = 2.14735; kappa_2 = 6.6633` |
+| 39065 | `0x3222` | `456279f4` | `Row` | `Lehmer matrix L_4 (spectrum and norms)` | `eigenvalues 0.207775, 0.407833, 0.848229, 2.53616; sigma_max = 2.53616; Frobenius norm = 2.71314; kappa_2 = 12.2063` |
+| 39066 | `0x3223` | `c73e4afe` | `Row` | `symmetric Pascal matrix S_3 (spectrum and norms)` | `eigenvalues 0.127017, 1, 7.87298; sigma_max = 7.87298; Frobenius norm = 7.93725; kappa_2 = 61.9839` |
+| 39067 | `0x3224` | `e0dbf74f` | `Row` | `symmetric Pascal matrix S_4 (spectrum and norms)` | `eigenvalues 0.038016, 0.453835, 2.20345, 26.3047; sigma_max = 26.3047; Frobenius norm = 26.4008; kappa_2 = 691.937` |
+| 39068 | `0x3225` | `f169a888` | `Row` | `symmetric Pascal matrix S_5 (spectrum and norms)` | `eigenvalues 0.0108354, 0.181242, 1, 5.51749, 92.2904; sigma_max = 92.2904; Frobenius norm = 92.4608; kappa_2 = 8517.52` |
+| 39069 | `0x3226` | `fac031a8` | `Row` | `Moler matrix M_3 (spectrum and norms)` | `eigenvalues 0.120615, 2.3473, 3.53209; sigma_max = 3.53209; Frobenius norm = 4.24264; kappa_2 = 29.2841` |
+| 39070 | `0x3227` | `217d441d` | `Row` | `Moler matrix M_4 (spectrum and norms)` | `eigenvalues 0.0333589, 2.29741, 2.54771, 5.12152; sigma_max = 5.12152; Frobenius norm = 6.16441; kappa_2 = 153.528` |
+| 39071 | `0x3228` | `a778b0f4` | `Row` | `Frank matrix F_3 (spectrum and norms)` | `eigenvalues 0.208712, 1, 4.79129; sigma_max = 4.85836; Frobenius norm = 5; kappa_2 = 27.5796` |
+| 39072 | `0x3229` | `8dc18f31` | `Row` | `Frank matrix F_4 (spectrum and norms)` | `eigenvalues 0.136748, 0.483879, 2.06663, 7.31274; sigma_max = 7.62373; Frobenius norm = 8; kappa_2 = 120.449` |
+| 39073 | `0x322A` | `b9246c02` | `Row` | `Frank matrix F_5 (spectrum and norms)` | `eigenvalues 0.0993749, 0.281171, 1, 3.55655, 10.0629; sigma_max = 10.8956; Frobenius norm = 11.619; kappa_2 = 647.468` |
+| 39074 | `0x322B` | `c54c504d` | `Row` | `KMS matrix with rho = 1/2, n = 3 (spectrum and norms)` | `eigenvalues 0.40693, 0.75, 1.84307; sigma_max = 1.84307; Frobenius norm = 2.03101; kappa_2 = 4.52921` |
+| 39075 | `0x322C` | `17ee86d8` | `Row` | `KMS matrix with rho = 1/2, n = 4 (spectrum and norms)` | `eigenvalues 0.375, 0.539418, 1, 2.08558; sigma_max = 2.08558; Frobenius norm = 2.40442; kappa_2 = 5.56155` |
+| 39076 | `0x322D` | `d4ec7272` | `Row` | `1-D Laplacian T_3 = tridiag(-1,2,-1) (spectrum and norms)` | `eigenvalues 0.585786, 2, 3.41421; sigma_max = 3.41421; Frobenius norm = 4; kappa_2 = 5.82843` |
+| 39077 | `0x322E` | `62cc850b` | `Row` | `1-D Laplacian T_4 (spectrum and norms)` | `eigenvalues 0.381966, 1.38197, 2.61803, 3.61803; sigma_max = 3.61803; Frobenius norm = 4.69042; kappa_2 = 9.47214` |
+| 39078 | `0x322F` | `54b50484` | `Row` | `1-D Laplacian T_5 (spectrum and norms)` | `eigenvalues 0.267949, 1, 2, 3, 3.73205; sigma_max = 3.73205; Frobenius norm = 5.2915; kappa_2 = 13.9282` |
+| 39079 | `0x3230` | `981835e4` | `Row` | `circulant circ(1,2,3) (spectrum and norms)` | `eigenvalues -1.5 - 0.866025i, -1.5 + 0.866025i, 6; sigma_max = 6; Frobenius norm = 6.48074; kappa_2 = 3.4641` |
+| 39080 | `0x3231` | `8063ae2a` | `Row` | `circulant circ(0,1,0,1) (4-cycle adjacency) (spectrum and norms)` | `eigenvalues -2, 0, 0, 2; sigma_max = 2; Frobenius norm = 2.82843; singular` |
+| 39081 | `0x3232` | `59257749` | `Row` | `companion matrix of x**3 - 6 x**2 + 11 x - 6 (spectrum and norms)` | `eigenvalues 1, 2, 3; sigma_max = 13.9217; Frobenius norm = 13.9642; kappa_2 = 32.3024` |
+| 39082 | `0x3233` | `e38e14cd` | `Row` | `companion matrix of x**4 - 1 (spectrum and norms)` | `eigenvalues -1, 0 - 1i, 0 + 1i, 1; sigma_max = 1; Frobenius norm = 2; kappa_2 = 1` |
+| 39083 | `0x3234` | `58c3e827` | `Row` | `cross-product matrix [a]x for a = (1,2,3) (spectrum and norms)` | `eigenvalues 0 - 3.74166i, 0, 0 + 3.74166i; sigma_max = 3.74166; Frobenius norm = 5.2915; singular` |
+| 39084 | `0x3235` | `b81a0b53` | `Row` | `Jordan block J_3(2) (spectrum and norms)` | `eigenvalues 1.99999 - 5.37588e-06i, 2 - 5.24577e-06i, 2 + 5.55829e-06i; sigma_max = 2.76156; Frobenius norm = 3.74166; kappa_2 = 2.0256` |
+| 39085 | `0x3236` | `0b30f40f` | `Row` | `Hadamard matrix H_4 (Sylvester) (spectrum and norms)` | `eigenvalues -2, -2, 2, 2; sigma_max = 2; Frobenius norm = 4; kappa_2 = 1` |
+| 39086 | `0x3237` | `9ad52600` | `Row` | `Cartan matrix A_3 (spectrum and norms)` | `eigenvalues 0.585786, 2, 3.41421; sigma_max = 3.41421; Frobenius norm = 4; kappa_2 = 5.82843` |
+| 39087 | `0x3238` | `b04d89b5` | `Row` | `Cartan matrix B_3 (spectrum and norms)` | `eigenvalues 0.267949, 2, 3.73205; sigma_max = 3.85232; Frobenius norm = 4.3589; kappa_2 = 15.0133` |
+| 39088 | `0x3239` | `059cfa1e` | `Row` | `Cartan matrix C_3 (spectrum and norms)` | `eigenvalues 0.267949, 2, 3.73205; sigma_max = 3.85232; Frobenius norm = 4.3589; kappa_2 = 15.0133` |
+| 39089 | `0x323A` | `d9129c2a` | `Row` | `Cartan matrix D_4 (spectrum and norms)` | `eigenvalues 0.267949, 2, 2, 3.73205; sigma_max = 3.73205; Frobenius norm = 4.69042; kappa_2 = 13.9282` |
+| 39090 | `0x323B` | `b5586ed1` | `Row` | `Cartan matrix G_2 (spectrum and norms)` | `eigenvalues 0.267949, 3.73205; sigma_max = 4.23607; Frobenius norm = 4.24264; kappa_2 = 17.9443` |
+| 39091 | `0x323C` | `aee0e32c` | `Row` | `Cartan matrix F_4 (spectrum and norms)` | `eigenvalues 0.0681483, 1.48236, 2.51764, 3.93185; sigma_max = 4.04586; Frobenius norm = 5; kappa_2 = 62.7241` |
+| 39092 | `0x323D` | `12122714` | `Row` | `adjacency matrix of the path P_4 (spectrum and norms)` | `eigenvalues -1.61803, -0.618034, 0.618034, 1.61803; sigma_max = 1.61803; Frobenius norm = 2.44949; kappa_2 = 2.61803` |
+| 39093 | `0x323E` | `de9ce369` | `Row` | `adjacency matrix of the cycle C_5 (spectrum and norms)` | `eigenvalues -1.61803, -1.61803, 0.618034, 0.618034, 2; sigma_max = 2; Frobenius norm = 3.16228; kappa_2 = 3.23607` |
+| 39094 | `0x323F` | `a5125dd7` | `Row` | `adjacency matrix of K_4 (spectrum and norms)` | `eigenvalues -1, -1, -1, 3; sigma_max = 3; Frobenius norm = 3.4641; kappa_2 = 3` |
+| 39095 | `0x3240` | `da9ed62d` | `Row` | `adjacency matrix of the star K_(1,3) (spectrum and norms)` | `eigenvalues -1.73205, 0, 0, 1.73205; sigma_max = 1.73205; Frobenius norm = 2.44949; singular` |
+| 39096 | `0x3241` | `5bf87daa` | `Row` | `Laplacian of the path P_4 (spectrum and norms)` | `eigenvalues 0, 0.585786, 2, 3.41421; sigma_max = 3.41421; Frobenius norm = 4; singular` |
+| 39097 | `0x3242` | `612265ff` | `Row` | `Laplacian of the cycle C_5 (spectrum and norms)` | `eigenvalues 0, 1.38197, 1.38197, 3.61803, 3.61803; sigma_max = 3.61803; Frobenius norm = 5.47723; singular` |
+| 39098 | `0x3243` | `8f378b7d` | `Row` | `Laplacian of K_4 (spectrum and norms)` | `eigenvalues 0, 4, 4, 4; sigma_max = 4; Frobenius norm = 6.9282; singular` |
+| 39099 | `0x3244` | `638038d3` | `Row` | `Laplacian of the star K_(1,3) (spectrum and norms)` | `eigenvalues 0, 1, 1, 4; sigma_max = 4; Frobenius norm = 4.24264; singular` |
+| 39100 | `0x3245` | `07080057` | `Row` | `Laplacian of the complete bipartite K_(2,3) (spectrum and norms)` | `eigenvalues 0, 2, 2, 3, 5; sigma_max = 5; Frobenius norm = 6.48074; singular` |
+| 39101 | `0x3246` | `9cd8f17a` | `Row` | `Hilbert matrix H_5 (spectrum and norms)` | `eigenvalues 3.28793e-06, 0.000305898, 0.0114075, 0.208534, 1.56705; sigma_max = 1.56705; Frobenius norm = 1.58091; kappa_2 = 476607` |
+| 39102 | `0x3247` | `bed4963b` | `Row` | `Lehmer matrix L_5 (spectrum and norms)` | `eigenvalues 0.15602, 0.272797, 0.501031, 1.00351, 3.06664; sigma_max = 3.06664; Frobenius norm = 3.28041; kappa_2 = 19.6555` |
+| 39103 | `0x3248` | `96c8039e` | `Row` | `Moler matrix M_5 (spectrum and norms)` | `eigenvalues 0.00864627, 2.27845, 2.39647, 2.82893, 7.4875; sigma_max = 7.4875; Frobenius norm = 8.66025; kappa_2 = 865.98` |
+| 39104 | `0x3249` | `db83b1ab` | `Row` | `KMS matrix rho = 0.9, n = 4 (spectrum and norms)` | `eigenvalues 0.061362, 0.102364, 0.309638, 3.52664; sigma_max = 3.52664; Frobenius norm = 3.54221; kappa_2 = 57.4727` |
+| 39105 | `0x324A` | `e5d8c564` | `Row` | `KMS matrix rho = -0.5, n = 4 (spectrum and norms)` | `eigenvalues 0.375, 0.539418, 1, 2.08558; sigma_max = 2.08558; Frobenius norm = 2.40442; kappa_2 = 5.56155` |
+
+
+### Part P290 — Computed instances III: exact Ldl**T, LU and Cholesky data of specific matrices (rational arithmetic)  (leaves 39106..39141)
+
+
+#### P290.C01 Exact factorizations of named symmetric positive definite matrices and of integer matrices with pivoting (all products verified)  (leaves 39106..39141, 36 leaves)
+
+| ord | pid | key | kind | expression | Factorization |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **LDL**T of symmetric positive definite matrices** | |
+| 39106 | `0x324B` | `634b6742` | `Row` | `Hilbert matrix H_3` | `L = [[1, 0, 0], [1/2, 1, 0], [1/3, 1, 1]]; D = diag(1, 1/12, 1/180); det = 1/2160` |
+| 39107 | `0x324C` | `5e4b5f63` | `Row` | `Hilbert matrix H_4` | `L = [[1, 0, 0, 0], [1/2, 1, 0, 0], [1/3, 1, 1, 0], [1/4, 9/10, 3/2, 1]]; D = diag(1, 1/12, 1/180, 1/2800); det = 1/6048000` |
+| 39108 | `0x324D` | `5d4b5dd0` | `Row` | `Hilbert matrix H_5` | `L = [[1, 0, 0, 0, 0], [1/2, 1, 0, 0, 0], [1/3, 1, 1, 0, 0], [1/4, 9/10, 3/2, 1, 0], [1/5, 4/5, 12/7, 2, 1]]; D = diag(1, 1/12, 1/180, 1/2800, 1/44100); det = 1/266716800000` |
+| 39109 | `0x324E` | `909bc6bb` | `Row` | `Lehmer matrix L_3` | `L = [[1, 0, 0], [1/2, 1, 0], [1/3, 2/3, 1]]; D = diag(1, 3/4, 5/9); det = 5/12` |
+| 39110 | `0x324F` | `959bce9a` | `Row` | `Lehmer matrix L_4` | `L = [[1, 0, 0, 0], [1/2, 1, 0, 0], [1/3, 2/3, 1, 0], [1/4, 1/2, 3/4, 1]]; D = diag(1, 3/4, 5/9, 7/16); det = 35/192` |
+| 39111 | `0x3250` | `7c034069` | `Row` | `symmetric Pascal matrix S_4` | `L = [[1, 0, 0, 0], [1, 1, 0, 0], [1, 2, 1, 0], [1, 3, 3, 1]]; D = diag(1, 1, 1, 1); det = 1` |
+| 39112 | `0x3251` | `e8af622f` | `Row` | `Moler matrix M_4` | `L = [[1, 0, 0, 0], [-1, 1, 0, 0], [-1, -1, 1, 0], [-1, -1, -1, 1]]; D = diag(1, 1, 1, 1); det = 1` |
+| 39113 | `0x3252` | `0802831e` | `Row` | `KMS matrix rho = 1/2, n = 4` | `L = [[1, 0, 0, 0], [1/2, 1, 0, 0], [1/4, 1/2, 1, 0], [1/8, 1/4, 1/2, 1]]; D = diag(1, 3/4, 3/4, 3/4); det = 27/64` |
+| 39114 | `0x3253` | `f61589e8` | `Row` | `KMS matrix rho = 1/3, n = 3` | `L = [[1, 0, 0], [1/3, 1, 0], [1/9, 1/3, 1]]; D = diag(1, 8/9, 8/9); det = 64/81` |
+| 39115 | `0x3254` | `3b39f81d` | `Row` | `1-D Laplacian T_4` | `L = [[1, 0, 0, 0], [-1/2, 1, 0, 0], [0, -2/3, 1, 0], [0, 0, -3/4, 1]]; D = diag(2, 3/2, 4/3, 5/4); det = 5` |
+| 39116 | `0x3255` | `3a39f68a` | `Row` | `1-D Laplacian T_5` | `L = [[1, 0, 0, 0, 0], [-1/2, 1, 0, 0, 0], [0, -2/3, 1, 0, 0], [0, 0, -3/4, 1, 0], [0, 0, 0, -4/5, 1]]; D = diag(2, 3/2, 4/3, 5/4, 6/5); det = 6` |
+| 39117 | `0x3256` | `1b979357` | `Row` | `Cartan matrix A_4` | `L = [[1, 0, 0, 0], [-1/2, 1, 0, 0], [0, -2/3, 1, 0], [0, 0, -3/4, 1]]; D = diag(2, 3/2, 4/3, 5/4); det = 5` |
+| 39118 | `0x3257` | `c35f5560` | `Row` | `Cartan matrix D_4` | `L = [[1, 0, 0, 0], [-1/2, 1, 0, 0], [0, -2/3, 1, 0], [0, -2/3, -1/2, 1]]; D = diag(2, 3/2, 4/3, 1); det = 4` |
+| 39119 | `0x3258` | `e94e99f2` | `Row` | `2-D Poisson matrix on a 2 x 2 grid` | `L = [[1, 0, 0, 0], [-1/4, 1, 0, 0], [-1/4, -1/15, 1, 0], [0, -4/15, -2/7, 1]]; D = diag(4, 15/4, 56/15, 24/7); det = 192` |
+| 39120 | `0x3259` | `b8f4b381` | `Row` | `equicorrelation matrix rho = 1/2, n = 4` | `L = [[1, 0, 0, 0], [1/2, 1, 0, 0], [1/2, 1/3, 1, 0], [1/2, 1/3, 1/4, 1]]; D = diag(1, 3/4, 2/3, 5/8); det = 5/16` |
+| 39121 | `0x325A` | `6f6297ff` | `Row` | `graph Laplacian of K_4 plus identity` | `L = [[1, 0, 0, 0], [-1/4, 1, 0, 0], [-1/4, -1/3, 1, 0], [-1/4, -1/3, -1/2, 1]]; D = diag(4, 15/4, 10/3, 5/2); det = 125` |
+| 39122 | `0x325B` | `cf56e684` | `Row` | `Gram matrix of the monomials 1, x, x**2 in L2(-1,1)` | `L = [[1, 0, 0], [0, 1, 0], [1/3, 0, 1]]; D = diag(2, 2/3, 8/45); det = 32/135` |
+| 39123 | `0x325C` | `9944210f` | `Row` | `Gram matrix of 1, x, x**2, x**3 in L2(0,1) (Hilbert H_4)` | `L = [[1, 0, 0, 0], [1/2, 1, 0, 0], [1/3, 1, 1, 0], [1/4, 9/10, 3/2, 1]]; D = diag(1, 1/12, 1/180, 1/2800); det = 1/6048000` |
+| 39124 | `0x325D` | `55dafb37` | `Row` | `Wishart-type matrix B**T B with B = [[1,1],[1,2],[1,3]]` | `L = [[1, 0], [2, 1]]; D = diag(3, 2); det = 6` |
+| 39125 | `0x325E` | `f6f57b0c` | `Row` | `Vandermonde Gram matrix V**T V for nodes (0,1,2)` | `L = [[1, 0, 0], [1, 1, 0], [5/3, 2, 1]]; D = diag(3, 2, 2/3); det = 4` |
+| | | | | **LU with partial pivoting of integer matrices** | |
+| 39126 | `0x325F` | `934a2355` | `Row` | `[[1,2],[3,4]]` | `row permutation [2, 1]; L = [[1, 0], [1/3, 1]]; U = [[3, 4], [0, 2/3]]; growth factor 1` |
+| 39127 | `0x3260` | `01cc4782` | `Row` | `[[0,1],[1,1]]` | `row permutation [2, 1]; L = [[1, 0], [0, 1]]; U = [[1, 1], [0, 1]]; growth factor 1` |
+| 39128 | `0x3261` | `8c6aef0b` | `Row` | `[[2,1,1],[4,3,3],[8,7,9]]` | `row permutation [3, 1, 2]; L = [[1, 0, 0], [1/4, 1, 0], [1/2, 2/3, 1]]; U = [[8, 7, 9], [0, -3/4, -5/4], [0, 0, -2/3]]; growth factor 1` |
+| 39129 | `0x3262` | `8c0a6064` | `Row` | `[[1,2,3],[4,5,6],[7,8,10]]` | `row permutation [3, 1, 2]; L = [[1, 0, 0], [1/7, 1, 0], [4/7, 1/2, 1]]; U = [[7, 8, 10], [0, 6/7, 11/7], [0, 0, -1/2]]; growth factor 1` |
+| 39130 | `0x3263` | `b266dcec` | `Row` | `[[1,2,3],[4,5,6],[7,8,9]] (singular)` | `row permutation [3, 1, 2]; L = [[1, 0, 0], [1/7, 1, 0], [4/7, 1/2, 1]]; U = [[7, 8, 9], [0, 6/7, 12/7], [0, 0, 0]]; growth factor 1` |
+| 39131 | `0x3264` | `88691495` | `Row` | `[[2,1,0],[1,2,1],[0,1,2]]` | `row permutation [1, 2, 3]; L = [[1, 0, 0], [1/2, 1, 0], [0, 2/3, 1]]; U = [[2, 1, 0], [0, 3/2, 1], [0, 0, 4/3]]; growth factor 1` |
+| 39132 | `0x3265` | `656868de` | `Row` | `[[1,1,1],[1,2,4],[1,3,9]] (Vandermonde 1,2,3)` | `row permutation [1, 3, 2]; L = [[1, 0, 0], [1, 1, 0], [1, 1/2, 1]]; U = [[1, 1, 1], [0, 2, 8], [0, 0, -1]]; growth factor 8/9` |
+| 39133 | `0x3266` | `c877514f` | `Row` | `[[4,3],[6,3]]` | `row permutation [2, 1]; L = [[1, 0], [2/3, 1]]; U = [[6, 3], [0, 1]]; growth factor 1` |
+| 39134 | `0x3267` | `8d18c472` | `Row` | `[[1,4,2],[2,1,3],[3,2,1]]` | `row permutation [3, 1, 2]; L = [[1, 0, 0], [1/3, 1, 0], [2/3, -1/10, 1]]; U = [[3, 2, 1], [0, 10/3, 5/3], [0, 0, 5/2]]; growth factor 5/6` |
+| 39135 | `0x3268` | `b8ff9db5` | `Row` | `[[0,2,1],[1,0,3],[2,1,0]]` | `row permutation [3, 1, 2]; L = [[1, 0, 0], [0, 1, 0], [1/2, -1/4, 1]]; U = [[2, 1, 0], [0, 2, 1], [0, 0, 13/4]]; growth factor 13/12` |
+| 39136 | `0x3269` | `7434f3d5` | `Row` | `[[3,1,2],[6,3,4],[3,1,5]]` | `row permutation [2, 1, 3]; L = [[1, 0, 0], [1/2, 1, 0], [1/2, 1, 1]]; U = [[6, 3, 4], [0, -1/2, 0], [0, 0, 3]]; growth factor 1` |
+| 39137 | `0x326A` | `7df3d128` | `Row` | `[[1,-1,0,0],[-1,2,-1,0],[0,-1,2,-1],[0,0,-1,2]]` | `row permutation [1, 2, 3, 4]; L = [[1, 0, 0, 0], [-1, 1, 0, 0], [0, -1, 1, 0], [0, 0, -1, 1]]; U = [[1, -1, 0, 0], [0, 1, -1, 0], [0, 0, 1, -1], [0, 0, 0, 1]]; growth factor 1/2` |
+| 39138 | `0x326B` | `4a4ca95e` | `Row` | `Wilkinson growth matrix of order 4` | `row permutation [1, 2, 3, 4]; L = [[1, 0, 0, 0], [-1, 1, 0, 0], [-1, -1, 1, 0], [-1, -1, -1, 1]]; U = [[1, 0, 0, 1], [0, 1, 0, 2], [0, 0, 1, 4], [0, 0, 0, 8]]; growth factor 8` |
+| 39139 | `0x326C` | `73c7c0cb` | `Row` | `Hadamard matrix H_4` | `row permutation [1, 2, 3, 4]; L = [[1, 0, 0, 0], [1, 1, 0, 0], [1, 0, 1, 0], [1, 1, 1, 1]]; U = [[1, 1, 1, 1], [0, -2, 0, -2], [0, 0, -2, -2], [0, 0, 0, 4]]; growth factor 4` |
+| 39140 | `0x326D` | `579da5bb` | `Row` | `Frank matrix F_4` | `row permutation [1, 3, 4, 2]; L = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [3/4, 3/8, -1/4, 1]]; U = [[4, 3, 2, 1], [0, 2, 2, 1], [0, 0, 1, 1], [0, 0, 0, 1/8]]; growth factor 1` |
+| 39141 | `0x326E` | `68172feb` | `Row` | `Pascal-type [[1,1,1],[1,2,3],[1,3,6]]` | `row permutation [1, 3, 2]; L = [[1, 0, 0], [1, 1, 0], [1, 1/2, 1]]; U = [[1, 1, 1], [0, 2, 5], [0, 0, -1/2]]; growth factor 5/6` |
+
+
+### Part P291 — Computed instances IV: specific rotations and quaternions, closed-form SVDs of 2x2 matrices, spectra of named graphs  (leaves 39142..39211)
+
+
+#### P291.C01 Specific rotation matrices, unit quaternions and their relations (right-hand rule, active rotations; entries to 6 significant digits, exact where integral)  (leaves 39142..39211, 70 leaves)
+
+| ord | pid | key | kind | expression | Computed data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Rotation matrices and quaternions** | |
+| 39142 | `0x326F` | `d032b93b` | `Row` | `rotation by 90 degrees about x` | `R = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.707107, 0.707107, 0, 0)` |
+| 39143 | `0x3270` | `cf32b7a8` | `Row` | `rotation by 90 degrees about y` | `R = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.707107, 0, 0.707107, 0)` |
+| 39144 | `0x3271` | `d232bc61` | `Row` | `rotation by 90 degrees about z` | `R = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.707107, 0, 0, 0.707107)` |
+| 39145 | `0x3272` | `1768fe11` | `Row` | `rotation by 180 degrees about x` | `R = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]; trace = -1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0, 1, 0, 0)` |
+| 39146 | `0x3273` | `fbcb1396` | `Row` | `rotation by 180 degrees about (1,1,0)` | `R = [[0, 1, 0], [1, 0, 0], [0, 0, -1]]; trace = -1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0, 0.707107, 0.707107, 0)` |
+| 39147 | `0x3274` | `d4241655` | `Row` | `rotation by 120 degrees about (1,1,1)` | `R = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]; trace = 0 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.5, 0.5, 0.5, 0.5)` |
+| 39148 | `0x3275` | `40c29cf0` | `Row` | `rotation by 240 degrees about (1,1,1)` | `R = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]; trace = 0 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (-0.5, 0.5, 0.5, 0.5)` |
+| 39149 | `0x3276` | `72f045b5` | `Row` | `rotation by 90 degrees about (1,1,1)` | `R = [[0.333333, -0.244017, 0.910684], [0.910684, 0.333333, -0.244017], [-0.244017, 0.910684, 0.333333]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.707107, 0.408248, 0.408248, 0.408248)` |
+| 39150 | `0x3277` | `f78e156c` | `Row` | `rotation by 60 degrees about z` | `R = [[0.5, -0.866025, 0], [0.866025, 0.5, 0], [0, 0, 1]]; trace = 2 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.866025, 0, 0, 0.5)` |
+| 39151 | `0x3278` | `089f5bdf` | `Row` | `rotation by 45 degrees about z` | `R = [[0.707107, -0.707107, 0], [0.707107, 0.707107, 0], [0, 0, 1]]; trace = 2.41421 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.92388, 0, 0, 0.382683)` |
+| 39152 | `0x3279` | `6d720d71` | `Row` | `rotation by 30 degrees about x` | `R = [[1, 0, 0], [0, 0.866025, -0.5], [0, 0.5, 0.866025]]; trace = 2.73205 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.965926, 0.258819, 0, 0)` |
+| 39153 | `0x327A` | `2cf8daa3` | `Row` | `rotation by 180 degrees about (1,2,2)` | `R = [[-0.777778, 0.444444, 0.444444], [0.444444, -0.111111, 0.888889], [0.444444, 0.888889, -0.111111]]; trace = -1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0, 0.333333, 0.666667, 0.666667)` |
+| 39154 | `0x327B` | `8bc119e8` | `Row` | `rotation by 90 degrees about (0,1,1)` | `R = [[0, -0.707107, 0.707107], [0.707107, 0.5, 0.5], [-0.707107, 0.5, 0.5]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.707107, 0, 0.5, 0.5)` |
+| 39155 | `0x327C` | `5d26a55c` | `Row` | `rotation by 270 degrees about y` | `R = [[0, 0, -1], [0, 1, 0], [1, 0, 0]]; trace = 1 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (-0.707107, 0, 0.707107, 0)` |
+| 39156 | `0x327D` | `090827a9` | `Row` | `rotation by 36 degrees about (1,0,0)` | `R = [[1, 0, 0], [0, 0.809017, -0.587785], [0, 0.587785, 0.809017]]; trace = 2.61803 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.951057, 0.309017, 0, 0)` |
+| 39157 | `0x327E` | `81095fc1` | `Row` | `rotation by 72 degrees about (0,0,1)` | `R = [[0.309017, -0.951057, 0], [0.951057, 0.309017, 0], [0, 0, 1]]; trace = 1.61803 = 1 + 2 cos(angle); unit quaternion (w,x,y,z) = (0.809017, 0, 0, 0.587785)` |
+| 39158 | `0x327F` | `baaba0b1` | `Row` | `composition R_x(90) R_z(90) (apply R_z first)` | `R = [[0, -1, 0], [0, 0, -1], [1, 0, 0]]; the reverse order R_z(90) R_x(90) = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]: rotations do not commute` |
+| 39159 | `0x3280` | `bce80cc0` | `Row` | `cyclic permutation matrix as a rotation` | `equals the cyclic permutation matrix [[0,0,1],[1,0,0],[0,1,0]] (e_1 -> e_2 -> e_3 -> e_1), of order 3` |
+| 39160 | `0x3281` | `9a99b2d0` | `Row` | `axis and angle of the cyclic permutation matrix` | `trace 0 gives angle arccos((0 - 1)/2) = 120 degrees; axis (R_32 - R_23, R_13 - R_31, R_21 - R_12) = (1,1,1) up to scale` |
+| 39161 | `0x3282` | `56cac6cb` | `Row` | `unit quaternion (1 + i + j + k)/2` | `rotation by 120 degrees about (1,1,1); its cube is -1 (order 6 as a quaternion, order 3 as a rotation); it is one of the 24 Hurwitz units` |
+| 39162 | `0x3283` | `c52faa1f` | `Row` | `quaternion products i j, j k, k i` | `i j = k, j k = i, k i = j and j i = -k, k j = -i, i k = -j; i**2 = j**2 = k**2 = -1` |
+| 39163 | `0x3284` | `299ec98b` | `Row` | `product (1 + i)(1 + j)` | `= 1 + i + j + k computed as [1, 1, 1, 1]; norms: \|1+i\| \|1+j\| = 2 = \|1+i+j+k\|` |
+| 39164 | `0x3285` | `c7704476` | `Row` | `norm and inverse of q = 1 + 2i + 3j + 4k` | `\|q\| = sqrt 30; q**(-1) = (1 - 2i - 3j - 4k)/30; q q* = 30` |
+| 39165 | `0x3286` | `dd1244f1` | `Row` | `slerp midpoint of the identity and the 90 degree rotation about z` | `quaternion (cos 22.5, 0, 0, sin 22.5) = (0.92388, 0, 0, 0.382683): the 45 degree rotation about z` |
+| 39166 | `0x3287` | `16508386` | `Row` | `logarithm of the 90 degree rotation about z` | `log R = [w]x with w = (0, 0, pi/2): [[0,-pi/2,0],[pi/2,0,0],[0,0,0]]; exp reproduces R` |
+| 39167 | `0x3288` | `cf6f2e26` | `Row` | `Hurwitz and Lipschitz unit quaternions` | `8 Lipschitz units +-1, +-i, +-j, +-k and 16 more (+-1 +- i +- j +- k)/2 give the 24 Hurwitz units, the binary tetrahedral group 2T of order 24 (double cover of A_4)` |
+| 39168 | `0x3289` | `80124cd0` | `Row` | `rotation by 180 degrees about z composed with itself` | `R_z(180)**2 = I; R_z(180) = diag(-1,-1,1), unit quaternion k, and k**2 = -1 gives the identity rotation` |
+| 39169 | `0x328A` | `4fe6e031` | `Row` | `Euler ZYX angles (yaw 90, pitch 0, roll 0)` | `R = Rz(90) = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]` |
+| 39170 | `0x328B` | `9a0d8939` | `Row` | `gimbal lock: ZYX with pitch 90 degrees` | `R_31 = -sin(pitch) = -1 and R_11 = R_21 = R_32 = R_33 = 0: only yaw - roll is determined; Rz(0.3) Ry(90) = [[0, -0.29552, 0.955336], [0, 0.955336, 0.29552], [-1, 0, 0]]` |
+| 39171 | `0x328C` | `8b626ab2` | `Row` | `rotation by pi about a general unit axis n` | `R = 2 n n**T - I; for n = (1,2,2)/3: R = [[-0.777778, 0.444444, 0.444444], [0.444444, -0.111111, 0.888889], [0.444444, 0.888889, -0.111111]]` |
+| | | | | **Closed-form singular values of 2x2 matrices** | |
+| 39172 | `0x328D` | `dc8c4839` | `Row` | `SVD of [[1, 2], [3, 4]]` | `sigma_1 = sqrt((30 + sqrt(884))/2) = 5.46499, sigma_2 = 0.365966; det = -2; kappa_2 = 14.933` |
+| 39173 | `0x328E` | `69e59157` | `Row` | `SVD of [[2, 0], [1, 1]]` | `sigma_1 = sqrt((6 + sqrt(20))/2) = 2.28825, sigma_2 = 0.874032; det = 2; kappa_2 = 2.61803` |
+| 39174 | `0x328F` | `5fc9649a` | `Row` | `SVD of [[1, 1], [0, 1]]` | `sigma_1 = sqrt((3 + sqrt(5))/2) = 1.61803, sigma_2 = 0.618034; det = 1; kappa_2 = 2.61803` |
+| 39175 | `0x3290` | `76025955` | `Row` | `SVD of [[1, 2], [2, 1]]` | `sigma_1 = sqrt((10 + sqrt(64))/2) = 3, sigma_2 = 1; det = -3; kappa_2 = 3` |
+| 39176 | `0x3291` | `ad2a851b` | `Row` | `SVD of [[3, 4], [0, 5]]` | `sigma_1 = sqrt((50 + sqrt(1600))/2) = 6.7082, sigma_2 = 2.23607; det = 15; kappa_2 = 3` |
+| 39177 | `0x3292` | `dfe2208e` | `Row` | `SVD of [[1, 0], [1, 1]]` | `sigma_1 = sqrt((3 + sqrt(5))/2) = 1.61803, sigma_2 = 0.618034; det = 1; kappa_2 = 2.61803` |
+| 39178 | `0x3293` | `9db1e89d` | `Row` | `SVD of [[2, 1], [1, 2]]` | `sigma_1 = sqrt((10 + sqrt(64))/2) = 3, sigma_2 = 1; det = 3; kappa_2 = 3` |
+| 39179 | `0x3294` | `f15dd605` | `Row` | `SVD of [[0, 1], [1, 0]]` | `sigma_1 = sqrt((2 + sqrt(0))/2) = 1, sigma_2 = 1; det = -1; kappa_2 = 1` |
+| 39180 | `0x3295` | `71317798` | `Row` | `SVD of [[1, -1], [1, 1]]` | `sigma_1 = sqrt((4 + sqrt(0))/2) = 1.41421, sigma_2 = 1.41421; det = 2; kappa_2 = 1` |
+| 39181 | `0x3296` | `eb94b4f6` | `Row` | `SVD of [[5, 0], [0, -3]]` | `sigma_1 = sqrt((34 + sqrt(256))/2) = 5, sigma_2 = 3; det = -15; kappa_2 = 1.66667` |
+| 39182 | `0x3297` | `2069240b` | `Row` | `SVD of [[1, 3], [2, 6]]` | `sigma_1 = sqrt((50 + sqrt(2500))/2) = 7.07107, sigma_2 = 0; det = 0; kappa_2 = infinite (rank 1)` |
+| 39183 | `0x3298` | `b549c68d` | `Row` | `SVD of [[4, 2], [1, 3]]` | `sigma_1 = sqrt((30 + sqrt(500))/2) = 5.11667, sigma_2 = 1.9544; det = 10; kappa_2 = 2.61803` |
+| 39184 | `0x3299` | `99e95bfe` | `Row` | `SVD of [[2, 2], [-1, 1]]` | `sigma_1 = sqrt((10 + sqrt(36))/2) = 2.82843, sigma_2 = 1.41421; det = 4; kappa_2 = 2` |
+| 39185 | `0x329A` | `51b25beb` | `Row` | `SVD of [[1, 2], [0, 1]]` | `sigma_1 = sqrt((6 + sqrt(32))/2) = 2.41421, sigma_2 = 0.414214; det = 1; kappa_2 = 5.82843` |
+| 39186 | `0x329B` | `63368411` | `Row` | `SVD of [[3, 1], [1, 3]]` | `sigma_1 = sqrt((20 + sqrt(144))/2) = 4, sigma_2 = 2; det = 8; kappa_2 = 2` |
+| 39187 | `0x329C` | `264c88b5` | `Row` | `SVD of [[2, -1], [-1, 2]]` | `sigma_1 = sqrt((10 + sqrt(64))/2) = 3, sigma_2 = 1; det = 3; kappa_2 = 3` |
+| 39188 | `0x329D` | `bac6c4ee` | `Row` | `SVD of [[6, 2], [2, 3]]` | `sigma_1 = sqrt((53 + sqrt(2025))/2) = 7, sigma_2 = 2; det = 14; kappa_2 = 3.5` |
+| 39189 | `0x329E` | `0beaf05e` | `Row` | `SVD of [[1, 5], [0, 1]]` | `sigma_1 = sqrt((27 + sqrt(725))/2) = 5.19258, sigma_2 = 0.192582; det = 1; kappa_2 = 26.9629` |
+| 39190 | `0x329F` | `b65ab9ca` | `Row` | `SVD of [[7, 1], [0, 7]]` | `sigma_1 = sqrt((99 + sqrt(197))/2) = 7.51783, sigma_2 = 6.51783; det = 49; kappa_2 = 1.15343` |
+| 39191 | `0x32A0` | `f1316694` | `Row` | `SVD of [[1, 1], [1, -1]]` | `sigma_1 = sqrt((4 + sqrt(0))/2) = 1.41421, sigma_2 = 1.41421; det = -2; kappa_2 = 1` |
+| | | | | **Spectra of named graphs (adjacency matrices; computed by Jacobi iteration)** | |
+| 39192 | `0x32A1` | `e8836e4a` | `Row` | `icosahedron graph` | `12 vertices, 30 edges, adjacency spectrum 5, 2.23607 (x3), -1 (x5), -2.23607 (x3)` |
+| 39193 | `0x32A2` | `8f2acd31` | `Row` | `dodecahedron graph` | `20 vertices, 30 edges, adjacency spectrum 3, 2.23607 (x3), 1 (x5), 0 (x4), -2 (x4), -2.23607 (x3)` |
+| 39194 | `0x32A3` | `de3aa2b9` | `Row` | `cube graph Q_3` | `8 vertices, 12 edges, adjacency spectrum 3, 1 (x3), -1 (x3), -3` |
+| 39195 | `0x32A4` | `a8da011f` | `Row` | `octahedron graph K_(2,2,2)` | `6 vertices, 12 edges, adjacency spectrum 4, 0 (x3), -2 (x2)` |
+| 39196 | `0x32A5` | `5d292361` | `Row` | `tetrahedron graph K_4` | `4 vertices, 6 edges, adjacency spectrum 3, -1 (x3)` |
+| 39197 | `0x32A6` | `b88b7ebb` | `Row` | `Clebsch graph (srg(16,5,0,2))` | `16 vertices, 40 edges, adjacency spectrum 5, 1 (x10), -3 (x5)` |
+| 39198 | `0x32A7` | `a08ee443` | `Row` | `Paley graph on 13 vertices (srg(13,6,2,3))` | `13 vertices, 39 edges, adjacency spectrum 6, 1.30278 (x6), -2.30278 (x6)` |
+| 39199 | `0x32A8` | `ca7322f9` | `Row` | `Shrikhande graph (srg(16,6,2,2))` | `16 vertices, 48 edges, adjacency spectrum 6, 2 (x6), -2 (x9)` |
+| 39200 | `0x32A9` | `8157df3f` | `Row` | `4 x 4 rook graph (srg(16,6,2,2))` | `16 vertices, 48 edges, adjacency spectrum 6, 2 (x6), -2 (x9)` |
+| 39201 | `0x32AA` | `0f94a583` | `Row` | `complete bipartite K_(3,3)` | `6 vertices, 9 edges, adjacency spectrum 3, 0 (x4), -3` |
+| 39202 | `0x32AB` | `20896678` | `Row` | `3 x 3 rook graph (Paley graph on 9 vertices, srg(9,4,1,2))` | `9 vertices, 18 edges, adjacency spectrum 4, 1 (x4), -2 (x4)` |
+| 39203 | `0x32AC` | `7a22899a` | `Row` | `cycle C_10` | `10 vertices, 10 edges, adjacency spectrum 2, 1.61803 (x2), 0.618034 (x2), -0.618034 (x2), -1.61803 (x2), -2` |
+| 39204 | `0x32AD` | `dd4e3b34` | `Row` | `cycle C_7` | `7 vertices, 7 edges, adjacency spectrum 2, 1.24698 (x2), -0.445042 (x2), -1.80194 (x2)` |
+| 39205 | `0x32AE` | `0c1ad2f0` | `Row` | `Wagner graph (Moebius ladder on 8 vertices)` | `8 vertices, 12 edges, adjacency spectrum 3, 1 (x2), 0.414214 (x2), -1, -2.41421 (x2)` |
+| 39206 | `0x32AF` | `b0767731` | `Row` | `Moebius ladder on 6 vertices = K_(3,3)` | `6 vertices, 9 edges, adjacency spectrum 3, 0 (x4), -3` |
+| 39207 | `0x32B0` | `a05bc8cc` | `Row` | `Moebius ladder on 12 vertices` | `12 vertices, 18 edges, adjacency spectrum 3, 2 (x2), 0.732051 (x2), 0 (x2), -1 (x3), -2.73205 (x2)` |
+| 39208 | `0x32B1` | `d34e2b76` | `Row` | `cycle C_9` | `9 vertices, 9 edges, adjacency spectrum 2, 1.53209 (x2), 0.347296 (x2), -1 (x2), -1.87939 (x2)` |
+| 39209 | `0x32B2` | `23fb4929` | `Row` | `circulant graph C_7(1,2)` | `7 vertices, 14 edges, adjacency spectrum 4, 0.801938 (x2), -0.554958 (x2), -2.24698 (x2)` |
+| 39210 | `0x32B3` | `0480d702` | `Row` | `pentagon C_5` | `5 vertices, 5 edges, adjacency spectrum 2, 0.618034 (x2), -1.61803 (x2)` |
+| 39211 | `0x32B4` | `52e1cb34` | `Row` | `circulant graph C_8(1,4)` | `8 vertices, 12 edges, adjacency spectrum 3, 1 (x2), 0.414214 (x2), -1, -2.41421 (x2)` |
+
+
+### Part P292 — Lie group and Lie algebra structure: Su(3) roots and weights, Weyl dimension and Casimir formulas, exceptional isomorphisms, centers, ranks, dimensions of classical groups  (leaves 39212..39251)
+
+
+#### P292.C01 Root systems, representations and group data (all dimension and Casimir formulas checked against the Weyl dimension formula and Cartan matrices)  (leaves 39212..39251, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **SU(3) roots, weights, representations** | |
+| 39212 | `0x32B5` | `6274e941` | `Row` | `Roots of su(3)` | `in the basis H_1 = lambda_3/2, H_2 = lambda_8/2: the six roots +-(1, 0), +-(1/2, sqrt3/2), +-(1/2, -sqrt3/2) of equal length 1 forming a regular hexagon (angles 60 and 120 degrees)` |
+| 39213 | `0x32B6` | `cde9276b` | `Row` | `Simple roots of su(3)` | `alpha_1 = (1/2, sqrt3/2), alpha_2 = (1/2, -sqrt3/2) with (alpha_1, alpha_2) = -1/2, length 1; highest root alpha_1 + alpha_2 = (1, 0)` |
+| 39214 | `0x32B7` | `9b89f606` | `Row` | `Weights of the fundamental 3` | `(1/2, 1/(2 sqrt3)), (-1/2, 1/(2 sqrt3)), (0, -1/sqrt3) (an equilateral triangle); the conjugate 3-bar has the negatives` |
+| 39215 | `0x32B8` | `a215e58b` | `Row` | `Weights of the adjoint 8` | `the six roots plus the weight (0, 0) with multiplicity 2 (the Cartan subalgebra)` |
+| 39216 | `0x32B9` | `286e9735` | `Row` | `Dimension of the irrep (p, q)` | `dim(p, q) = (p + 1)(q + 1)(p + q + 2)/2: 1, 3, 3-bar, 6, 8, 10, 15, 15', 27 for (0,0), (1,0), (0,1), (2,0), (1,1), (3,0), (2,1), (4,0), (2,2)` |
+| 39217 | `0x32BA` | `1a559ca0` | `Row` | `Quadratic Casimir of (p, q)` | `C_2(p, q) = (p**2 + q**2 + p q + 3 p + 3 q)/3 (normalization C_2(fundamental) = 4/3): 4/3 (3), 10/3 (6), 3 (8), 6 (10), 16/3 (15)` |
+| 39218 | `0x32BB` | `40f72e3b` | `Row` | `Tensor product decompositions` | `3 x 3 = 6 + 3-bar; 3 x 3-bar = 8 + 1; 3 x 3 x 3 = 10 + 8 + 8 + 1 (dimension 27); 8 x 8 = 1 + 8 + 8 + 10 + 10-bar + 27` |
+| 39219 | `0x32BC` | `e4b3c6ac` | `Row` | `Triality of SU(3)` | `the center Z_3 acts on (p, q) by exp(2 pi i (p - q)/3); (p, q) is a faithful rep of SU(3)/Z_3 iff p - q is divisible by 3` |
+| 39220 | `0x32BD` | `996fa5a9` | `Row` | `Casimir and Dynkin index` | `Dynkin index T(p, q) = dim(p, q) C_2(p, q)/8: T(3) = 1/2, T(8) = 3 in the normalization tr(T_a T_b) = T delta_ab` |
+| 39221 | `0x32BE` | `44c55c9e` | `Row` | `Number of states in su(3) weight diagrams` | `the weight diagram of (p, q) is a hexagon with sides p and q, with multiplicity increasing by one on each inner layer until it becomes a triangle` |
+| | | | | **Weyl dimension and Casimir formulas** | |
+| 39222 | `0x32BF` | `2c579182` | `Row` | `Weyl dimension formula` | `dim V_lambda = prod_(alpha > 0) (lambda + rho, alpha)/(rho, alpha) with rho half the sum of the positive roots` |
+| 39223 | `0x32C0` | `44282dce` | `Row` | `Casimir eigenvalue` | `the quadratic Casimir acts on the irrep of highest weight lambda as (lambda, lambda + 2 rho) (normalization of the invariant form)` |
+| 39224 | `0x32C1` | `7caa4692` | `Row` | `SU(2) check` | `lambda = n alpha/2: dim = n + 1, C_2 = n(n + 2)/2 = 2 j (j + 1) for j = n/2 in the root-length-2 normalization` |
+| 39225 | `0x32C2` | `fcfbcf8b` | `Row` | `Weyl character formula` | `chi_lambda = sum_(w in W) sgn(w) e**(w(lambda + rho))/sum_(w in W) sgn(w) e**(w rho)` |
+| 39226 | `0x32C3` | `e145c71e` | `Row` | `Freudenthal multiplicity formula` | `(\|\|lambda + rho\|\|**2 - \|\|mu + rho\|\|**2) m_lambda(mu) = 2 sum_(alpha > 0) sum_(k >= 1) m_lambda(mu + k alpha) (mu + k alpha, alpha)` |
+| 39227 | `0x32C4` | `def3ca71` | `Row` | `Dimensions of SU(N) irreps from Young diagrams` | `hook-content formula dim = prod_(boxes) (N + c)/h with c the content and h the hook length; fundamental N, symmetric square N(N+1)/2, antisymmetric square N(N-1)/2` |
+| 39228 | `0x32C5` | `f5dc2807` | `Row` | `Casimir of SU(N)` | `C_2(fundamental) = (N**2 - 1)/(2 N), C_2(adjoint) = N in the normalization tr(T_a T_b) = delta_ab/2` |
+| 39229 | `0x32C6` | `0956cc5d` | `Row` | `Highest weight theorem` | `irreps of a compact connected simple Lie group are labeled by dominant integral weights (simply connected case)` |
+| | | | | **Isomorphisms, centers, ranks, dimensions** | |
+| 39230 | `0x32C7` | `7905d909` | `Row` | `Low-rank isomorphisms of Lie algebras` | `A_1 = B_1 = C_1 (su(2) = so(3) = sp(1)); B_2 = C_2 (so(5) = sp(2)); D_2 = A_1 + A_1 (so(4) = su(2) + su(2)); D_3 = A_3 (so(6) = su(4)); D_1 is abelian` |
+| 39231 | `0x32C8` | `649373ed` | `Row` | `Group isomorphisms` | `Spin(3) = SU(2) = Sp(1); Spin(4) = SU(2) x SU(2); Spin(5) = Sp(2); Spin(6) = SU(4)` |
+| 39232 | `0x32C9` | `b53018dc` | `Row` | `Ranks` | `rank SU(n) = n - 1; SO(2n) and SO(2n + 1): n; Sp(n): n; G_2: 2; F_4: 4; E_6: 6; E_7: 7; E_8: 8` |
+| 39233 | `0x32CA` | `e4406f02` | `Row` | `Dimensions of classical groups` | `dim SU(n) = n**2 - 1, U(n) = n**2, SO(n) = n(n - 1)/2, Sp(n) = n(2n + 1), SL(n) = n**2 - 1, Sp(2n,R) = n(2n + 1)` |
+| 39234 | `0x32CB` | `e0212325` | `Row` | `Centers of simply connected groups` | `SU(n): Z_n; Sp(n): Z_2; Spin(2n + 1): Z_2; Spin(4n + 2): Z_4; Spin(4n): Z_2 x Z_2; E_6: Z_3; E_7: Z_2; E_8, F_4, G_2: trivial` |
+| 39235 | `0x32CC` | `418acf50` | `Row` | `Fundamental groups` | `pi_1(SO(n)) = Z_2 for n >= 3; pi_1(U(n)) = Z; pi_1(SU(n)) = pi_1(Sp(n)) = 0; pi_1(SO(2)) = Z` |
+| 39236 | `0x32CD` | `f68f33ad` | `Row` | `Hopf fibrations` | `S**1 -> S**3 -> S**2 (complex), S**3 -> S**7 -> S**4 (quaternionic), S**7 -> S**15 -> S**8 (octonionic)` |
+| 39237 | `0x32CE` | `2d7e1e15` | `Row` | `Homogeneous space dimensions` | `dim Gr(k, n) = k (n - k); dim of the Stiefel manifold St(n, k) = n k - k(k + 1)/2; complex flag manifold U(n)/T has dimension n(n - 1); S**n = SO(n + 1)/SO(n)` |
+| 39238 | `0x32CF` | `38ab439d` | `Row` | `Simple Lie algebra classification` | `A_n (n >= 1), B_n (n >= 2), C_n (n >= 3), D_n (n >= 4) and E_6, E_7, E_8, F_4, G_2 (Killing-Cartan)` |
+| 39239 | `0x32D0` | `c6c6cca3` | `Row` | `Semisimplicity criteria` | `a finite-dimensional Lie algebra over a field of characteristic 0 is semisimple iff its Killing form is nondegenerate (Cartan); compact iff the Killing form is negative definite` |
+| 39240 | `0x32D1` | `026bb859` | `Row` | `Solvable and nilpotent` | `g is solvable iff [g, g] is nilpotent; Lie's theorem: a solvable algebra over C has a simultaneous triangularization in every finite-dimensional representation; Engel: ad-nilpotent implies nilpotent` |
+| 39241 | `0x32D2` | `cce3418e` | `Row` | `Levi decomposition` | `g = s + r (semidirect) with r the radical and s a semisimple Levi subalgebra` |
+| 39242 | `0x32D3` | `f4eec509` | `Row` | `Adjoint representation` | `Ad(exp X) = exp(ad X); the adjoint representation of a compact group is orthogonal; dim = dim g` |
+| 39243 | `0x32D4` | `cd90ac9b` | `Row` | `Exponential map surjectivity` | `exp is surjective for every compact connected Lie group and for GL(n, C); not for SL(2, R) or GL(n, R)` |
+| 39244 | `0x32D5` | `84397bdb` | `Row` | `BCH convergence` | `the BCH series converges for \|\|X\|\| + \|\|Y\|\| < log 2 (operator norm)` |
+| 39245 | `0x32D6` | `1e392e2e` | `Row` | `Number of positive roots and Weyl vector` | `rho = (1/2) sum_(alpha > 0) alpha = sum of the fundamental weights; for A_n, rho = (n, n - 2, ..., -n)/2 in orthonormal coordinates` |
+| 39246 | `0x32D7` | `76b17e71` | `Row` | `Weyl group action and chambers` | `the Weyl group of order \|W\| permutes the \|W\| Weyl chambers simply transitively` |
+| 39247 | `0x32D8` | `b8b29a0e` | `Row` | `Heisenberg group` | `upper unitriangular 3 x 3 matrices [[1, a, c],[0, 1, b],[0, 0, 1]], nilpotent of step 2, center {c}, exp(X) = I + X + X**2/2, log(g) = (g - I) - (g - I)**2/2` |
+| 39248 | `0x32D9` | `33abbd52` | `Row` | `Affine group Aff(1)` | `matrices [[a, b],[0, 1]] with a > 0: solvable, non-nilpotent; Lie algebra [X, Y] = Y` |
+| 39249 | `0x32DA` | `9394b252` | `Row` | `Euclidean group E(n)` | `SO(n) semidirect R**n, dimension n(n + 1)/2; for n = 3 it is the group of rigid motions SE(3) of dimension 6` |
+| 39250 | `0x32DB` | `dcb99f8e` | `Row` | `Lorentz group dimension` | `dim O(1, 3) = 6; connected components 4; SO+(1,3) is isomorphic to PSL(2, C)` |
+| 39251 | `0x32DC` | `b5a128cf` | `Row` | `Poincare group dimension` | `10 (6 Lorentz + 4 translations); two Casimirs, mass squared and the Pauli-Lubanski invariant` |
+
+
+### Part P293 — Algebraic decomposition theory and einsum worked cases: Jordan-Chevalley, Smith, Hermite, rational canonical, Bruhat, Iwasawa, Cartan decompositions, and Einstein summation with contraction costs  (leaves 39252..39307)
+
+
+#### P293.C01 Normal forms and group decompositions (over a field F, A n x n unless stated)  (leaves 39252..39276, 25 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Canonical forms** | |
+| 39252 | `0x32DD` | `f7bac5ae` | `Row` | `Jordan-Chevalley decomposition` | `over a perfect field every A = S + N uniquely with S semisimple (diagonalizable over the algebraic closure), N nilpotent and S N = N S; S and N are polynomials in A` |
+| 39253 | `0x32DE` | `22bf0800` | `Row` | `Multiplicative Jordan decomposition` | `an invertible A = S U uniquely with S semisimple, U unipotent and S U = U S` |
+| 39254 | `0x32DF` | `6c0f5c59` | `Row` | `Rational canonical form` | `A is similar to a unique block-diagonal matrix of companion matrices of the invariant factors f_1 \| f_2 \| ... \| f_k of x I - A (each divides the next); f_1 ... f_k = characteristic polynomial, f_k = minimal polynomial` |
+| 39255 | `0x32E0` | `de077b41` | `Row` | `Smith normal form` | `every integer (or PID) matrix is equivalent to a unique diag(d_1, ..., d_r, 0...) with d_i \| d_(i+1); d_i = Delta_i/Delta_(i-1) with Delta_i the gcd of all i x i minors` |
+| 39256 | `0x32E1` | `e0132ecb` | `Row` | `Similarity invariants` | `A and B are similar iff x I - A and x I - B have the same Smith normal form over F[x], iff they have the same invariant factors` |
+| 39257 | `0x32E2` | `1a1dc3ee` | `Row` | `Minimal and characteristic polynomial` | `the minimal polynomial divides the characteristic polynomial and has the same irreducible factors; they coincide iff A is nonderogatory` |
+| 39258 | `0x32E3` | `3fc2778a` | `Row` | `Number of similarity classes` | `over an algebraically closed field the similarity classes with a given characteristic polynomial correspond to partitions for each eigenvalue (Jordan types)` |
+| 39259 | `0x32E4` | `126dd747` | `Row` | `Simultaneous triangularization` | `commuting matrices over C (or any family generating a solvable Lie algebra, Lie's theorem) can be simultaneously upper triangularized; McCoy: A and B are simultaneously triangularizable iff p(A, B)(A B - B A) is nilpotent for all noncommutative polynomials p` |
+| 39260 | `0x32E5` | `329365db` | `Row` | `Congruence canonical forms` | `a real symmetric matrix is congruent to diag(I_p, -I_q, 0) with (p, q, z) the inertia (Sylvester law); a real skew-symmetric matrix is congruent to a direct sum of [[0, 1],[-1, 0]] and zeros` |
+| 39261 | `0x32E6` | `6cfec9da` | `Row` | `Jordan form of a real matrix` | `a real matrix is similar over R to a block form with real Jordan blocks and blocks [[a, b],[-b, a]] for complex eigenvalue pairs a +- i b (real canonical form)` |
+| 39262 | `0x32E7` | `5d1734bd` | `Row` | `Takagi and Youla decompositions` | `complex symmetric A = U Sigma U**T (Takagi), complex skew-symmetric A = U (direct sum of [[0, s_k],[-s_k, 0]]) U**T (Youla) with unitary U and s_k the singular values` |
+| | | | | **Group decompositions** | |
+| 39263 | `0x32E8` | `3c1855b0` | `Row` | `Bruhat decomposition` | `GL(n) = union over permutations w of B w B with B the upper triangular (Borel) subgroup: every invertible matrix is U_1 P D U_2 form` |
+| 39264 | `0x32E9` | `2589ec1f` | `Row` | `Gauss (LDU) decomposition` | `an invertible matrix with nonzero leading minors is uniquely L D U with unit triangular L, U and diagonal D` |
+| 39265 | `0x32EA` | `70018b77` | `Row` | `Cartan (KAK) decomposition` | `GL(n, R) = K A K with K = O(n), A positive diagonal (the SVD); SL(2, R) = K A K with K = SO(2) and A = diag(e**t, e**(-t))` |
+| 39266 | `0x32EB` | `c4e80cb7` | `Row` | `Polar decomposition of GL(n, R)` | `GL(n, R) = O(n) x {symmetric positive definite} as a manifold (diffeomorphism), A = Q P uniquely` |
+| 39267 | `0x32EC` | `ba3a1457` | `Row` | `Cartan decomposition of a Lie algebra` | `g = k + p with [k, k] in k, [k, p] in p, [p, p] in k; for gl(n, R): skew-symmetric + symmetric matrices` |
+| 39268 | `0x32ED` | `df412dbd` | `Row` | `Cartan involution` | `theta(X) = -X**T on gl(n, R) with fixed set so(n) and -1 eigenspace the symmetric matrices` |
+| 39269 | `0x32EE` | `ae7d0f42` | `Row` | `Generation of GL(n)` | `GL(n, F) is generated by elementary matrices I + c E_ij and a diagonal matrix; SL(n, F) by elementary matrices alone (n >= 2, field)` |
+| 39270 | `0x32EF` | `a03fbc7d` | `Row` | `Number of elementary operations` | `any invertible n x n matrix is a product of at most about n**2 elementary matrices; Gauss-Jordan elimination uses n(n - 1) row operations of type I + c E_ij plus n scalings` |
+| 39271 | `0x32F0` | `ee5435c7` | `Row` | `Orthogonal group generation` | `O(n) is generated by reflections (at most n); SO(n) by Givens rotations (n(n - 1)/2)` |
+| 39272 | `0x32F1` | `745e29e9` | `Row` | `Symplectic group generation` | `Sp(2n, F) is generated by symplectic transvections I + c v v**T J` |
+| 39273 | `0x32F2` | `43f12aca` | `Row` | `Schur form of a normal matrix` | `for normal A the Schur factor T is diagonal and Q is the matrix of orthonormal eigenvectors (spectral theorem)` |
+| 39274 | `0x32F3` | `81e3ea83` | `Row` | `Matrix pencils (Kronecker canonical form)` | `A - lambda B is strictly equivalent to a direct sum of Jordan blocks for finite eigenvalues, Jordan blocks at infinity, and singular blocks L_eps, L_eta**T; regular iff det(A - lambda B) is not identically zero` |
+| 39275 | `0x32F4` | `6d33e8e5` | `Row` | `Generalized eigenproblem facts` | `for a regular pencil the finite eigenvalues are the roots of det(A - lambda B) (n minus its degree eigenvalues are infinite when B is singular); symmetric-definite pencils (B > 0) have real eigenvalues and B-orthogonal eigenvectors` |
+| 39276 | `0x32F5` | `b93c5260` | `Row` | `Cholesky reduction of A x = lambda B x` | `with B = L L**T: C = L**(-1) A L**(-T) has the same eigenvalues and standard form; eigenvectors x = L**(-T) y` |
+
+
+#### P293.C02 Einstein summation (einsum) worked cases and contraction costs (index sizes i, j, k, l; costs in multiply-adds)  (leaves 39277..39307, 31 leaves)
+
+| ord | pid | key | kind | expression | Meaning and cost |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Basic contractions** | |
+| 39277 | `0x32F6` | `75c8fe18` | `Row` | `'ij,jk->ik'` | `matrix product C = A B; cost i j k` |
+| 39278 | `0x32F7` | `ec5f3ad8` | `Row` | `'ij,j->i'` | `matrix-vector product; cost i j` |
+| 39279 | `0x32F8` | `bf88a936` | `Row` | `'i,i->'` | `dot product; cost i` |
+| 39280 | `0x32F9` | `e42139e0` | `Row` | `'i,j->ij'` | `outer product; cost i j (no contraction)` |
+| 39281 | `0x32FA` | `fed713e0` | `Row` | `'ii->'` | `trace of a square matrix; cost i` |
+| 39282 | `0x32FB` | `845567f7` | `Row` | `'ii->i'` | `diagonal extraction; cost i (no summation)` |
+| 39283 | `0x32FC` | `cb90026c` | `Row` | `'ij->ji'` | `transpose; a pure permutation of axes` |
+| 39284 | `0x32FD` | `7892c3a8` | `Row` | `'ij,ij->'` | `Frobenius inner product tr(A**T B); cost i j` |
+| 39285 | `0x32FE` | `235f260d` | `Row` | `'ij,ij->ij'` | `Hadamard (entrywise) product; cost i j` |
+| 39286 | `0x32FF` | `b7bbcc0e` | `Row` | `'bij,bjk->bik'` | `batched matrix multiplication; cost b i j k` |
+| 39287 | `0x3300` | `e03b3148` | `Row` | `'bhqd,bhkd->bhqk'` | `attention scores Q K**T per head; cost b h q k d` |
+| 39288 | `0x3301` | `8409d7c6` | `Row` | `'bhqk,bhkd->bhqd'` | `attention-weighted values A V per head; cost b h q k d` |
+| 39289 | `0x3302` | `e13615c0` | `Row` | `'ijk,k->ij'` | `tensor-times-vector (mode-3 product with a vector); cost i j k` |
+| 39290 | `0x3303` | `396b1494` | `Row` | `'ijk,jl->ilk'` | `mode-2 product of a 3-way tensor with a matrix; cost i j k l` |
+| 39291 | `0x3304` | `1f7ad6d2` | `Row` | `'ijk,il,jm,kn->lmn'` | `Tucker-style multi-mode product with factor matrices: best done as three sequential mode products` |
+| 39292 | `0x3305` | `da96c11e` | `Row` | `'ik,jk->ij'` | `A B**T (Gram-like product); cost i j k` |
+| 39293 | `0x3306` | `b74af17e` | `Row` | `'ij,kl->ikjl'` | `Kronecker product layout (before reshaping); cost i j k l` |
+| 39294 | `0x3307` | `a0f7a426` | `Row` | `'i,ij,j->'` | `quadratic form x**T A y; cost i j` |
+| 39295 | `0x3308` | `b4f99296` | `Row` | `'ijk,ijk->'` | `inner product of two 3-way tensors; cost i j k` |
+| 39296 | `0x3309` | `8799e102` | `Row` | `'ijk->'` | `sum of all entries of a tensor` |
+| 39297 | `0x330A` | `71c2fa6d` | `Row` | `'ij,ik,il->jkl'` | `sum over i of the triple outer product of columns (CP/Khatri-Rao style rank-i tensor); cost i j k l` |
+| 39298 | `0x330B` | `440981ba` | `Row` | `'ijkl,kl->ij'` | `double contraction C:E (stress = stiffness : strain); cost i j k l` |
+| 39299 | `0x330C` | `12c7f13e` | `Row` | `'ijk,jk->i'` | `contraction of the last two indices of a tensor with a matrix` |
+| | | | | **Contraction order and cost** | |
+| 39300 | `0x330D` | `e918a71c` | `Row` | `Three-matrix chain` | `for A (m x n), B (n x p), C (p x q): (A B) C costs m n p + m p q, A (B C) costs n p q + m n q; the optimal parenthesization depends on the shapes` |
+| 39301 | `0x330E` | `6b5203b9` | `Row` | `Matrix chain complexity` | `the optimal parenthesization of a chain of k matrices is found by dynamic programming in O(k**3) (Hu-Shing: O(k log k)); the number of parenthesizations is the Catalan number C_(k-1)` |
+| 39302 | `0x330F` | `9c9f4270` | `Row` | `Left-to-right vs optimal order` | `for 'i,ij,jk,k->' (vector-matrix-matrix-vector) contracting from the vectors costs O(i j + j k) instead of O(i j k)` |
+| 39303 | `0x3310` | `50538544` | `Row` | `Matrix power by squaring` | `A**m via repeated squaring needs floor(log2 m) squarings and at most as many extra products: O(n**3 log m)` |
+| 39304 | `0x3311` | `b1f02349` | `Row` | `Trace of a product` | `tr(A B) = sum_ij A_ij B_ji costs O(n**2) instead of O(n**3) for forming A B` |
+| 39305 | `0x3312` | `86fec43a` | `Row` | `Memory of an einsum intermediate` | `the intermediate of 'ij,jk,kl->il' computed left to right has size i k; right to left j l; the contraction path minimizing the largest intermediate need not minimize flops` |
+| 39306 | `0x3313` | `b80fc26d` | `Row` | `Batch matmul and broadcasting` | `numpy matmul(a, b) broadcasts leading dimensions: shapes (b, i, j) @ (j, k) -> (b, i, k), cost b i j k` |
+| 39307 | `0x3314` | `1d3d6978` | `Row` | `einsum for the Frobenius norm of a product` | `\|\|A B\|\|_F**2 = einsum('ij,jk,il,lk->', A, B, A, B) = tr(B**T A**T A B)` |
+
+
+### Part P294 — Floating-point linear algebra: unit roundoff, error-free transformations, compensated summation and dot products, rounding error bounds, formats and sparse storage costs  (leaves 39308..39365)
+
+
+#### P294.C01 Floating-point arithmetic and rounding-error analysis for linear algebra kernels (u = unit roundoff, gamma_n = n u/(1 - n u); numeric constants checked in IEEE double arithmetic)  (leaves 39308..39345, 38 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Formats and constants** | |
+| 39308 | `0x3315` | `8dd9f7b5` | `Row` | `Standard model` | `fl(x op y) = (x op y)(1 + delta) with \|delta\| <= u for op in {+, -, *, /}; fl(sqrt x) = sqrt(x)(1 + delta); no underflow or overflow` |
+| 39309 | `0x3316` | `b324d762` | `Row` | `Unit roundoff and machine epsilon` | `u = 2**(-p) for round-to-nearest with p significand bits; machine epsilon eps = 2 u = distance from 1 to the next float` |
+| 39310 | `0x3317` | `bf2fe27e` | `Row` | `IEEE binary64` | `p = 53, u = 2**(-53) = 1.11e-16, eps = 2.22e-16, largest 1.80e308, smallest normal 2.23e-308, smallest subnormal 4.94e-324` |
+| 39311 | `0x3318` | `c33cb4bd` | `Row` | `IEEE binary32` | `p = 24, u = 2**(-24) = 5.96e-8, eps = 1.19e-7, largest 3.40e38, smallest normal 1.18e-38, smallest subnormal 1.40e-45` |
+| 39312 | `0x3319` | `2f374e93` | `Row` | `IEEE binary16` | `p = 11, u = 2**(-11) = 4.88e-4, eps = 9.77e-4, largest 65504, smallest normal 6.10e-5, smallest subnormal 5.96e-8` |
+| 39313 | `0x331A` | `6d98a37e` | `Row` | `bfloat16` | `8 significand bits including the hidden bit (p = 8), u = 2**(-8) = 3.91e-3, range equal to binary32 (largest 3.39e38)` |
+| 39314 | `0x331B` | `212ecfcf` | `Row` | `FP8 formats` | `E4M3: 3 stored mantissa bits (u = 2**(-4) = 0.0625), largest 448; E5M2: 2 stored mantissa bits (u = 2**(-3) = 0.125), largest 57344` |
+| 39315 | `0x331C` | `b649b956` | `Row` | `Digits of precision` | `binary64 gives about 15.95 decimal digits, binary32 about 7.22, binary16 about 3.31, bfloat16 about 2.4` |
+| 39316 | `0x331D` | `5fef59d4` | `Row` | `Relative accuracy of a sum with cancellation` | `fl(x + y) has relative error <= u only relative to the computed result; the relative error with respect to \|x\| + \|y\| can be large when x + y is small (catastrophic cancellation)` |
+| 39317 | `0x331E` | `de37aca8` | `Row` | `Spacing of floats` | `the gap between adjacent binary64 numbers near x is 2**(floor(log2 \|x\|) - 52), i.e. relative spacing between u and 2u` |
+| 39318 | `0x331F` | `079b81ae` | `Row` | `gamma_n bounds` | `gamma_n = n u/(1 - n u) < 1.01 n u for n u < 0.01; (1 + delta_1)...(1 + delta_n) = 1 + theta_n with \|theta_n\| <= gamma_n` |
+| | | | | **Error-free transformations** | |
+| 39319 | `0x3320` | `f69aae33` | `Row` | `TwoSum (Knuth, 6 flops)` | `s = fl(a + b); z = fl(s - a); e = fl((a - (s - z)) + (b - z)) gives s + e = a + b exactly (no branch, any exponents)` |
+| 39320 | `0x3321` | `b72cc614` | `Row` | `Fast2Sum (Dekker, 3 flops)` | `if \|a\| >= \|b\|: s = fl(a + b); e = fl(b - (s - a)) gives s + e = a + b exactly` |
+| 39321 | `0x3322` | `a9d5f039` | `Row` | `Veltkamp split and TwoProduct` | `splitting a into high and low halves (factor 2**27 + 1 in binary64) gives p = fl(a b) and e with a b = p + e exactly (Dekker), or in one step e = fma(a, b, -p)` |
+| 39322 | `0x3323` | `5145ff5e` | `Row` | `Fused multiply-add` | `fma(a, b, c) = fl(a b + c) with one rounding; halves the error of dot products and enables exact product error e = fma(a, b, -fl(a b))` |
+| | | | | **Summation and dot products** | |
+| 39323 | `0x3324` | `4dbf7546` | `Row` | `Recursive summation` | `\|fl(sum x_i) - sum x_i\| <= gamma_(n-1) sum \|x_i\|` |
+| 39324 | `0x3325` | `d0c32f00` | `Row` | `Pairwise summation` | `error <= gamma_(ceil(log2 n)) sum \|x_i\| (logarithmic growth); same flop count n - 1` |
+| 39325 | `0x3326` | `4f5476b7` | `Row` | `Sorted and Kahan summation` | `Kahan compensated summation has error <= (2 u + O(n u**2)) sum \|x_i\|, independent of n to first order; Neumaier's variant also handles summands larger than the running sum` |
+| 39326 | `0x3327` | `12bf98e7` | `Row` | `Priest doubly compensated summation` | `error <= 2 u \|sum x_i\| for n up to a large bound: nearly correctly rounded` |
+| 39327 | `0x3328` | `93849cb6` | `Row` | `Inner product` | `\|fl(x**T y) - x**T y\| <= gamma_n \|x\|**T \|y\| (any order of summation; gamma_n with n the length)` |
+| 39328 | `0x3329` | `1ffb112a` | `Row` | `Compensated dot product (Dot2)` | `the computed value satisfies \|Dot2 - x**T y\| <= u \|x**T y\| + gamma_n**2 \|x\|**T \|y\|: as accurate as in twice the working precision` |
+| 39329 | `0x332A` | `b06aa9ff` | `Row` | `Matrix-vector product` | `fl(A x) = (A + dA) x with \|dA\| <= gamma_n \|A\| (componentwise)` |
+| 39330 | `0x332B` | `8b4a868d` | `Row` | `Matrix-matrix product` | `\|fl(A B) - A B\| <= gamma_n \|A\| \|B\| componentwise; Strassen-like algorithms satisfy only a normwise bound \|\|fl(AB) - AB\|\| <= c n**(log2 12) u \|\|A\|\| \|\|B\|\|` |
+| 39331 | `0x332C` | `8afb6e56` | `Row` | `Mixed-precision accumulation` | `accumulating products of fp16 or bf16 inputs in fp32 gives dot product error ~ n u_32 + u_16-input rounding; accumulating in fp16 gives ~ n u_16` |
+| 39332 | `0x332D` | `bf111850` | `Row` | `Stochastic rounding` | `with unbiased rounding the error of a sum of n terms grows like sqrt(n) u rather than n u` |
+| 39333 | `0x332E` | `eaa899b5` | `Row` | `Horner evaluation` | `for p(x) = sum a_k x**k evaluated by Horner: \|fl(p(x)) - p(x)\| <= gamma_(2n) sum \|a_k\| \|x\|**k; the relative condition number of evaluation is cond(p, x) = sum \|a_k\| \|x\|**k/\|p(x)\|` |
+| 39334 | `0x332F` | `8d5cab24` | `Row` | `Compensated Horner` | `the error bound becomes u \|p(x)\| + gamma_(2n)**2 sum \|a_k\| \|x\|**k (twice working precision)` |
+| | | | | **Matrix factorization backward errors** | |
+| 39335 | `0x3330` | `7be269da` | `Row` | `LU` | `the computed factors satisfy L~ U~ = A + dA with \|dA\| <= gamma_n \|L~\| \|U~\|; solving gives (A + dA) x~ = b with \|dA\| <= gamma_(3n) \|L~\| \|U~\|` |
+| 39336 | `0x3331` | `8309e035` | `Row` | `Cholesky` | `R~**T R~ = A + dA with \|dA\| <= gamma_(n+1) \|R~**T\| \|R~\|, so \|\|dA\|\|_2 <= gamma_(n+1) n \|\|A\|\|_2 type bounds (no pivot growth)` |
+| 39337 | `0x3332` | `1f3a3292` | `Row` | `Householder QR` | `A + dA = Q~ R~ with \|\|dA(:,j)\|\|_2 <= gamma~_(mn) \|\|A(:,j)\|\|_2 columnwise and Q~ exactly orthogonal up to O(u) (backward stable)` |
+| 39338 | `0x3333` | `015b86a8` | `Row` | `Givens QR` | `same columnwise bound as Householder with a smaller constant for sparse matrices` |
+| 39339 | `0x3334` | `09fadd8a` | `Row` | `Inverse computation` | `explicit inversion is not backward stable in general: \|\|A X~ - I\|\| = O(u kappa(A)) while LU solve gives small residual` |
+| 39340 | `0x3335` | `88254095` | `Row` | `Eigenvalues by the QR algorithm` | `the computed eigenvalues are exact for A + E with \|\|E\|\|_2 <= p(n) u \|\|A\|\|_2 (backward stable); forward error by the eigenvalue condition numbers` |
+| 39341 | `0x3336` | `a1d2462b` | `Row` | `SVD by Golub-Reinsch` | `computed singular values are exact for A + E with \|\|E\|\|_2 <= p(m, n) u \|\|A\|\|_2; absolute error u sigma_1 in every sigma_i` |
+| 39342 | `0x3337` | `1d43cf4b` | `Row` | `Jacobi SVD relative accuracy` | `one-sided Jacobi (Demmel-Veselic) computes singular values of A = B D (D diagonal scaling) with relative error O(u kappa(B)) independent of D, much better than QR-based SVD for badly scaled matrices` |
+| 39343 | `0x3338` | `508f5a12` | `Row` | `Gram-Schmidt and normal equations` | `classical GS orthogonality loss O(u kappa**2), modified GS O(u kappa), Householder O(u); normal equations error O(u kappa**2)` |
+| 39344 | `0x3339` | `6a5715dd` | `Row` | `Iterative refinement limiting accuracy` | `with residuals in working precision the attainable relative backward error is O(u) componentwise; with extended residuals the forward error approaches u` |
+| 39345 | `0x333A` | `5e399ad0` | `Row` | `Cancellation in the quadratic formula` | `the root (-b + sqrt(b**2 - 4 a c))/(2 a) loses digits when b**2 >> 4 a c; use q = -(b + sign(b) sqrt(b**2 - 4 a c))/2 and roots q/a, c/q` |
+
+
+#### P294.C02 Sparse matrix storage formats and ordering results (m x n matrix with nnz nonzeros; 8-byte values and 4-byte indices)  (leaves 39346..39365, 20 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Storage formats** | |
+| 39346 | `0x333B` | `3267e6d8` | `Row` | `COO` | `stores (row, col, value) triples: nnz (4 + 4 + 8) = 16 nnz bytes; flexible for assembly but not for fast matvec` |
+| 39347 | `0x333C` | `77219bf3` | `Row` | `CSR` | `values (8 nnz), column indices (4 nnz) and row pointers (4 (m + 1)): 12 nnz + 4 (m + 1) bytes; row slicing and y = A x in O(nnz)` |
+| 39348 | `0x333D` | `8621b390` | `Row` | `CSC` | `same as CSR with the roles of rows and columns exchanged: 12 nnz + 4 (n + 1) bytes; fast column access and A**T x` |
+| 39349 | `0x333E` | `2256c6d9` | `Row` | `ELLPACK` | `m x k_max arrays of values and column indices with k_max the maximum row length: 12 m k_max bytes; efficient on vector hardware when row lengths are balanced` |
+| 39350 | `0x333F` | `6119b13d` | `Row` | `DIA` | `stores d diagonals of length min(m, n) plus offsets: 8 d min(m, n) + 4 d bytes; ideal for banded matrices (tridiagonal: d = 3)` |
+| 39351 | `0x3340` | `e399f810` | `Row` | `BSR` | `blocks of size b x b: values 8 b**2 nnzb, indices 4 nnzb + 4 (m/b + 1) bytes; the index overhead per scalar nonzero drops by b**2` |
+| 39352 | `0x3341` | `f36904c7` | `Row` | `Arithmetic intensity of SpMV` | `y = A x with CSR reads 12 bytes per nonzero for 2 flops: about 1/6 flop per byte (before cache reuse of x), hence memory-bandwidth bound` |
+| 39353 | `0x3342` | `e9b3485c` | `Row` | `Dense versus sparse break-even` | `CSR beats dense storage (8 m n bytes) when nnz < (8 m n - 4 (m + 1))/12, i.e. density below about 2/3` |
+| 39354 | `0x3343` | `692f916d` | `Row` | `Sparse matrix-matrix product` | `the number of flops of C = A B is sum_k nnz(A(:,k)) nnz(B(k,:)); the output sparsity can be much larger than either input (fill)` |
+| | | | | **Ordering, fill and graph results** | |
+| 39355 | `0x3344` | `4b8b92fc` | `Row` | `Bandwidth and profile` | `bandwidth b = max \|i - j\| over nonzeros; banded LU without pivoting preserves the band: fill-free; cost 2 n b**2, storage n (2b + 1)` |
+| 39356 | `0x3345` | `0318ca12` | `Row` | `Reverse Cuthill-McKee` | `breadth-first level-set ordering reducing bandwidth/profile; heuristic (bandwidth minimization is NP-hard)` |
+| 39357 | `0x3346` | `54ae7818` | `Row` | `Chordal graphs and perfect elimination` | `Cholesky factorization of a sparse SPD matrix creates no fill iff the graph of A is chordal and the elimination order is a perfect elimination ordering` |
+| 39358 | `0x3347` | `9b08111a` | `Row` | `Minimum fill-in` | `choosing an elimination order that minimizes fill is NP-complete (Yannakakis); approximate minimum degree (AMD) is the standard heuristic` |
+| 39359 | `0x3348` | `2bbbabc2` | `Row` | `Nested dissection (2-D grid, N unknowns)` | `separators of size O(sqrt N): fill O(N log N), flops O(N**1.5), optimal up to constants (George)` |
+| 39360 | `0x3349` | `dfba4fbc` | `Row` | `Nested dissection (3-D grid)` | `separators of size O(N**(2/3)): fill O(N**(4/3)), flops O(N**2)` |
+| 39361 | `0x334A` | `7b10d4f6` | `Row` | `Elimination tree` | `the elimination tree of a sparse Cholesky factor has parent(j) = min{i > j : L_ij != 0}; column counts and fill are computed from it in almost linear time` |
+| 39362 | `0x334B` | `2790e359` | `Row` | `Supernodes` | `groups of consecutive columns of L with identical sparsity pattern let the factorization use level-3 BLAS (supernodal and multifrontal methods)` |
+| 39363 | `0x334C` | `1daae283` | `Row` | `Sparse QR and normal equations` | `the sparsity pattern of R in A = Q R is contained in that of the Cholesky factor of A**T A (George-Heath), with equality under the strong Hall property` |
+| 39364 | `0x334D` | `2ab57814` | `Row` | `Spanning-tree preconditioners` | `the relative condition number of a graph Laplacian preconditioned by a spanning tree is at most the total stretch of the tree (Vaidya, Spielman-Teng); low-stretch trees give nearly linear-time Laplacian solvers` |
+| 39365 | `0x334E` | `db5f5472` | `Row` | `Spectral sparsification` | `every graph has a sparsifier with O(n log n/eps**2) edges such that (1 - eps) L <= L~ <= (1 + eps) L (Spielman-Srivastava); effective-resistance sampling` |
+
+
+### Part P295 — Geometric algebra product identities, conformal and spacetime algebra, n-dimensional vector products, Gaussian divergences and covariance-matrix derivatives  (leaves 39366..39413)
+
+
+#### P295.C01 Geometric algebra identities (Cl(3,0) unless stated; a, b, c, d vectors, B a bivector, I = e1 e2 e3; all identities checked in the Pauli-matrix representation e_i -> sigma_i)  (leaves 39366..39397, 32 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Products of vectors and bivectors** | |
+| 39366 | `0x334F` | `9350068f` | `Row` | `Vector, bivector product` | `a (b ^ c) = a.(b ^ c) + a ^ b ^ c = (a.b) c - (a.c) b + a ^ b ^ c` |
+| 39367 | `0x3350` | `2b7adc69` | `Row` | `Bivector, vector product` | `(b ^ c) a = (b ^ c).a + b ^ c ^ a = (c.a) b - (b.a) c + a ^ b ^ c` |
+| 39368 | `0x3351` | `490f9201` | `Row` | `Commutator and anticommutator with a bivector` | `a B - B a = 2 a.B (a vector) and a B + B a = 2 a ^ B (a trivector)` |
+| 39369 | `0x3352` | `ee1ce75a` | `Row` | `Bivector product` | `(a ^ b)(c ^ d) = (a ^ b).(c ^ d) + [a ^ b, c ^ d]/2 + (a ^ b) ^ (c ^ d), the scalar part being (a ^ b).(c ^ d) = (a.d)(b.c) - (a.c)(b.d)` |
+| 39370 | `0x3353` | `1ce15f3a` | `Row` | `Square of a simple bivector` | `(a ^ b)**2 = -(a**2 b**2 - (a.b)**2) = -\|a ^ b\|**2 (Euclidean)` |
+| 39371 | `0x3354` | `a2e36aeb` | `Row` | `Sandwich of a vector` | `a b a = 2 (a.b) a - a**2 b = -a (reflection of b) up to the factor a**2: a b a**(-1) = 2 (a.b) a/a**2 - b` |
+| 39372 | `0x3355` | `ec9a54a2` | `Row` | `Pseudoscalar properties` | `I**2 = -1, I commutes with all elements in Cl(3,0); in Cl(2,0) the pseudoscalar I = e1 e2 has I**2 = -1 and anticommutes with vectors` |
+| 39373 | `0x3356` | `6986ee01` | `Row` | `Duality` | `the dual of a vector a is a I (a bivector), the dual of a bivector B is B I (a vector); a x b = -I (a ^ b) and a ^ b = I (a x b)` |
+| 39374 | `0x3357` | `e102cc35` | `Row` | `Inverse of a vector, bivector and blade` | `a**(-1) = a/a**2; for a blade A: A**(-1) = A~/(A A~) with A~ the reverse` |
+| 39375 | `0x3358` | `1d2bb7a7` | `Row` | `Rotation in a plane` | `in the plane of unit bivector B (B**2 = -1) the vector a rotates by angle theta to a exp(-B theta) when a lies in the plane; for general a, a' = exp(-B theta/2) a exp(B theta/2)` |
+| 39376 | `0x3359` | `c62a990d` | `Row` | `2-D rotation by multiplication` | `in Cl(2,0) a vector a = a_1 e_1 + a_2 e_2 rotates by theta as a exp(I theta) = a (cos theta + I sin theta); the even subalgebra {x + y I} is isomorphic to C` |
+| 39377 | `0x335A` | `6eb30cdf` | `Row` | `Even subalgebra of Cl(3,0)` | `spanned by 1 and the three bivectors; isomorphic to the quaternions with i = -I e_1, j = -I e_2, k = -I e_3` |
+| 39378 | `0x335B` | `5b19f226` | `Row` | `Reflection of a blade` | `the reflection of a k-blade A in the hyperplane orthogonal to a unit vector n is (-1)**k n A n (vectors: -n a n; bivectors: n (a ^ b) n)` |
+| 39379 | `0x335C` | `ebd4cc75` | `Row` | `Electromagnetic field bivector` | `F = E + I B in Cl(3,0) with F**2 = (E**2 - B**2) + 2 I E.B: the two Lorentz invariants are its scalar and pseudoscalar parts` |
+| 39380 | `0x335D` | `f69503de` | `Row` | `Grade projections` | `<A>_k picks grade k; <A B>_0 = <B A>_0; <A>_0 = tr(A)/dim in a matrix representation` |
+| 39381 | `0x335E` | `ee698122` | `Row` | `Reverse of a product` | `(A B)~ = B~ A~; grade-k reverse sign is (-1)**(k(k-1)/2): +, +, -, - for k = 0, 1, 2, 3` |
+| | | | | **Conformal and spacetime algebra** | |
+| 39382 | `0x335F` | `989059b9` | `Row` | `Conformal model` | `R**(n+1, 1) with null vectors e_0 (origin) and e_inf (infinity), e_0.e_inf = -1; the point x embeds as P = x + (x**2/2) e_inf + e_0 with P**2 = 0` |
+| 39383 | `0x3360` | `ac595a58` | `Row` | `Distance in the conformal model` | `P.Q = -(1/2) \|\|x - y\|\|**2 for the conformal points of x and y` |
+| 39384 | `0x3361` | `1ba5898c` | `Row` | `Conformal translations` | `the translator T = exp(-t e_inf/2) = 1 - (t e_inf)/2 moves P to the point x + t: T P T**(-1)` |
+| 39385 | `0x3362` | `3f41a76f` | `Row` | `Spheres as vectors` | `the sphere with centre c and radius r is S = c + ((c**2 - r**2)/2) e_inf + e_0; a point P lies on it iff P.S = 0` |
+| 39386 | `0x3363` | `b6b5c53c` | `Row` | `Spacetime algebra Cl(1,3)` | `gamma_mu with gamma_0**2 = 1, gamma_i**2 = -1; the bivector basis gamma_i gamma_0 (boosts) and gamma_i gamma_j (rotations) spans so(1,3); I = gamma_0 gamma_1 gamma_2 gamma_3 with I**2 = -1` |
+| 39387 | `0x3364` | `e8f70043` | `Row` | `Lorentz boost as a rotor` | `R = exp(phi n gamma_0/2) = cosh(phi/2) + sinh(phi/2) n gamma_0 with rapidity phi, acting as x' = R x R~` |
+| 39388 | `0x3365` | `9dbc02b5` | `Row` | `Lorentz force in the spacetime algebra` | `dp/dtau = q F.v with the field bivector F and the proper velocity v` |
+| 39389 | `0x3366` | `b9048e5e` | `Row` | `Maxwell equation in the spacetime algebra` | `the four Maxwell equations combine into the single equation nabla F = J (units with c = 1 and suitable sign conventions)` |
+| | | | | **n-dimensional vector products and volumes** | |
+| 39390 | `0x3367` | `14e59432` | `Row` | `Generalized cross product` | `for n - 1 vectors a_1..a_(n-1) in R**n the vector v with v.b = det[a_1 ... a_(n-1) b] for all b (components = signed cofactors) is orthogonal to every a_i and \|v\| = (n-1)-volume of the parallelepiped` |
+| 39391 | `0x3368` | `73eb7e42` | `Row` | `n = 3 and n = 4 cases` | `n = 3: v = a_1 x a_2; n = 4: v_i = sum eps_(ijkl) a_1j a_2k a_3l` |
+| 39392 | `0x3369` | `3d69c886` | `Row` | `Norm of the generalized cross product` | `\|v\|**2 = det of the Gram matrix of a_1..a_(n-1) (Cauchy-Binet)` |
+| 39393 | `0x336A` | `dd500359` | `Row` | `Heron's formula from Cayley-Menger` | `for sides a, b, c: 16 A**2 = 2 a**2 b**2 + 2 b**2 c**2 + 2 c**2 a**2 - a**4 - b**4 - c**4 = (a + b + c)(-a + b + c)(a - b + c)(a + b - c)` |
+| 39394 | `0x336B` | `6263d36b` | `Row` | `Volume of the parallelepiped` | `V = sqrt(det(A**T A)) = \|det A\| for square A; for n x k A the k-volume is sqrt(det(A**T A))` |
+| 39395 | `0x336C` | `280aa426` | `Row` | `Triple product in n dimensions` | `the signed volume of the parallelepiped spanned by n vectors is the determinant; the Hodge dual of a_1 ^ ... ^ a_(n-1) is the generalized cross product` |
+| 39396 | `0x336D` | `8294ab4e` | `Row` | `Cross product in R**7` | `defined by the octonion product of imaginary units; unique up to isometry; satisfies a x (a x b) = -\|a\|**2 b + (a.b) a` |
+| 39397 | `0x336E` | `c6ec47c9` | `Row` | `Bivector and cross product only in R**3 and R**7` | `a binary cross product with a x b orthogonal to a, b and \|a x b\|**2 = \|a\|**2 \|b\|**2 - (a.b)**2 exists only in dimensions 0, 1, 3 and 7 (Hurwitz-type theorem)` |
+
+
+#### P295.C02 Gaussian divergences, entropies and covariance-matrix derivatives (N0 = N(mu_0, s_0), N1 = N(mu_1, s_1) on R**k; derivative formulas checked by finite differences)  (leaves 39398..39413, 16 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Divergences between Gaussians** | |
+| 39398 | `0x336F` | `203ecafa` | `Row` | `Gradient of KL in mu_1` | `d KL/d mu_1 = S_1**(-1) (mu_1 - mu_0)` |
+| 39399 | `0x3370` | `c8eab0ed` | `Row` | `Gradient of KL in S_1` | `d KL/d S_1 = (1/2) [S_1**(-1) - S_1**(-1) S_0 S_1**(-1) - S_1**(-1) (mu_1 - mu_0)(mu_1 - mu_0)**T S_1**(-1)]` |
+| 39400 | `0x3371` | `c7eaaf5a` | `Row` | `Gradient of KL in S_0` | `d KL/d S_0 = (1/2) [S_1**(-1) - S_0**(-1)]` |
+| 39401 | `0x3372` | `7ad183cd` | `Row` | `Bhattacharyya distance` | `D_B = (1/8)(mu_1 - mu_0)**T S**(-1) (mu_1 - mu_0) + (1/2) ln(det S/sqrt(det S_0 det S_1)) with S = (S_0 + S_1)/2` |
+| 39402 | `0x3373` | `f1127871` | `Row` | `Wasserstein-2 distance` | `W_2**2 = \|\|mu_0 - mu_1\|\|**2 + tr(S_0 + S_1 - 2 (S_0**(1/2) S_1 S_0**(1/2))**(1/2)) (Bures-Wasserstein)` |
+| 39403 | `0x3374` | `db170441` | `Row` | `Gradient of the Bures term in S_0` | `d/d S_0 tr(S_0 + S_1 - 2 (S_0**(1/2) S_1 S_0**(1/2))**(1/2)) = I - S_0**(-1/2) (S_0**(1/2) S_1 S_0**(1/2))**(1/2) S_0**(-1/2)` |
+| 39404 | `0x3375` | `a00fb024` | `Row` | `Optimal transport map between Gaussians` | `T(x) = mu_1 + A (x - mu_0) with A = S_0**(-1/2) (S_0**(1/2) S_1 S_0**(1/2))**(1/2) S_0**(-1/2) symmetric positive definite; A S_0 A = S_1` |
+| 39405 | `0x3376` | `6200817c` | `Row` | `Mutual information of jointly Gaussian vectors` | `I(x; y) = (1/2) ln(det S_xx det S_yy/det S) with S the joint covariance; equals -(1/2) sum ln(1 - rho_i**2) in terms of the canonical correlations` |
+| 39406 | `0x3377` | `22d02347` | `Row` | `Stein's loss` | `L(S_hat, S) = tr(S_hat**(-1) S) - ln det(S_hat**(-1) S) - k = 2 KL(N(0, S) \|\| N(0, S_hat))` |
+| 39407 | `0x3378` | `a086e5b6` | `Row` | `Log-det (Burg) divergence` | `D_ld(A, B) = tr(A B**(-1)) - ln det(A B**(-1)) - k >= 0 with equality iff A = B; invariant under congruence A -> C A C**T, B -> C B C**T` |
+| 39408 | `0x3379` | `35aed7a1` | `Row` | `Gaussian log-likelihood derivatives` | `for n iid samples with sample covariance S_n and known mean: ln L = -(n/2) (ln det S + tr(S**(-1) S_n)); d ln L/d S = (n/2) S**(-1) (S_n - S) S**(-1); maximized at S = S_n` |
+| 39409 | `0x337A` | `899a3c67` | `Row` | `Fisher information of the covariance` | `for N(0, S): I = (1/2) S**(-1) tensor S**(-1) acting on symmetric perturbations: I(E, E) = (1/2) tr((S**(-1) E)**2)` |
+| 39410 | `0x337B` | `db3b8247` | `Row` | `Fisher information of the mean` | `for N(mu, S) the Fisher information for mu is S**(-1)` |
+| 39411 | `0x337C` | `2b59af85` | `Row` | `Cramer-Rao for the mean` | `the sample mean attains the bound S/n; any unbiased estimator has covariance >= S/n` |
+| 39412 | `0x337D` | `6c42193a` | `Row` | `Hellinger distance` | `H**2(N0, N1) = 1 - (det S_0 det S_1)**(1/4)/det(S)**(1/2) exp(-(1/8) (mu_0 - mu_1)**T S**(-1) (mu_0 - mu_1)) with S = (S_0 + S_1)/2` |
+| 39413 | `0x337E` | `db2d400c` | `Row` | `Convolution of Gaussians` | `the sum of independent N(mu_0, S_0) and N(mu_1, S_1) is N(mu_0 + mu_1, S_0 + S_1)` |
+
+
+### Part P296 — Jacobi matrices and Gauss quadrature (Golub-Welsch), orthogonal-polynomial moment matrices, Lanczos-quadrature links, and complex-to-real matrix embeddings  (leaves 39414..39448)
+
+
+#### P296.C01 Jacobi matrices, orthogonal polynomials and Gauss quadrature (orthonormal three-term recurrence x p_k = b_(k+1) p_(k+1) + a_k p_k + b_k p_(k-1); J_n = tridiag(b; a; b) symmetric; mu_0 = total mass; all items checked numerically)  (leaves 39414..39448, 35 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Jacobi matrices and Golub-Welsch** | |
+| 39414 | `0x337F` | `db84ca2a` | `Row` | `Jacobi matrix` | `J_n has diagonal a_0, ..., a_(n-1) and off-diagonals b_1, ..., b_(n-1) > 0; p_n(x) (monic) = det(x I - J_n)` |
+| 39415 | `0x3380` | `6020bfb5` | `Row` | `Determinant recurrence of a Jacobi matrix` | `D_k(x) = det(x I - J_k) satisfies D_k = (x - a_(k-1)) D_(k-1) - b_(k-1)**2 D_(k-2), D_0 = 1, D_(-1) = 0` |
+| 39416 | `0x3381` | `94e7888d` | `Row` | `Golub-Welsch theorem` | `the n-point Gauss rule for the measure mu has nodes x_i = eigenvalues of J_n and weights w_i = mu_0 (v_i)_1**2 with v_i the unit eigenvector of x_i and (v_i)_1 its first component; the rule is exact for polynomials of degree <= 2n - 1` |
+| 39417 | `0x3382` | `2b1302f0` | `Row` | `Positivity and interlacing` | `the weights are positive; the nodes of the n-point rule strictly interlace those of the (n+1)-point rule` |
+| 39418 | `0x3383` | `03d13a68` | `Row` | `Legendre (mu_0 = 2)` | `a_k = 0, b_k = k/sqrt(4 k**2 - 1): b_1 = 1/sqrt 3, b_2 = 2/sqrt 15, b_3 = 3/sqrt 35` |
+| 39419 | `0x3384` | `7ed1c906` | `Row` | `Chebyshev first kind (mu_0 = pi)` | `a_k = 0, b_1 = 1/sqrt 2, b_k = 1/2 for k >= 2; Gauss-Chebyshev nodes cos((2i - 1) pi/(2n)) with equal weights pi/n` |
+| 39420 | `0x3385` | `03492fff` | `Row` | `Chebyshev second kind (mu_0 = pi/2)` | `a_k = 0, b_k = 1/2 for all k; nodes cos(i pi/(n + 1)), weights (pi/(n + 1)) sin**2(i pi/(n + 1))` |
+| 39421 | `0x3386` | `3579ad16` | `Row` | `Hermite, physicists (mu_0 = sqrt pi)` | `a_k = 0, b_k = sqrt(k/2)` |
+| 39422 | `0x3387` | `4e78be26` | `Row` | `Hermite, probabilists (mu_0 = sqrt(2 pi))` | `a_k = 0, b_k = sqrt(k)` |
+| 39423 | `0x3388` | `23d3a852` | `Row` | `Laguerre (mu_0 = 1)` | `a_k = 2 k + 1, b_k = k` |
+| 39424 | `0x3389` | `34c5876c` | `Row` | `Gauss-Legendre rules` | `n = 1: node 0, weight 2; n = 2: nodes +-1/sqrt 3, weights 1; n = 3: nodes 0, +-sqrt(3/5), weights 8/9, 5/9; n = 4: nodes +-sqrt(3/7 -+ (2/7) sqrt(6/5)), weights (18 +- sqrt 30)/36` |
+| 39425 | `0x338A` | `71625331` | `Row` | `Gauss-Laguerre n = 2` | `nodes 2 - sqrt 2 and 2 + sqrt 2 with weights (2 + sqrt 2)/4 and (2 - sqrt 2)/4` |
+| 39426 | `0x338B` | `ee11b0fa` | `Row` | `Gauss-Hermite n = 2` | `nodes +-1/sqrt 2 with weights sqrt(pi)/2 (physicists' weight e**(-x**2))` |
+| 39427 | `0x338C` | `7948114c` | `Row` | `Gauss-Lobatto n = 3` | `nodes -1, 0, 1 with weights 1/3, 4/3, 1/3; exact for degree <= 2n - 3 = 3` |
+| 39428 | `0x338D` | `05cff620` | `Row` | `Gauss quadrature error` | `for f in C**(2n): integral f dmu - sum w_i f(x_i) = f**(2n)(xi)/(2n)! integral p_n**2 dmu for some xi in the support (p_n monic)` |
+| 39429 | `0x338E` | `48109162` | `Row` | `Christoffel-Darboux formula` | `sum_(k<n) p_k(x) p_k(y) = b_n (p_n(x) p_(n-1)(y) - p_(n-1)(x) p_n(y))/(x - y) for the orthonormal polynomials` |
+| 39430 | `0x338F` | `8dcca32a` | `Row` | `Christoffel numbers` | `w_i = 1/sum_(k<n) p_k(x_i)**2 (orthonormal p_k)` |
+| | | | | **Moments, Hankel matrices and Lanczos** | |
+| 39431 | `0x3390` | `e4b6dbdf` | `Row` | `Hankel determinant formula` | `det[m_(i+j)]_(i,j=0..n-1) = mu_0**n prod_(k=1..n-1) b_k**(2(n-k))` |
+| 39432 | `0x3391` | `c338a00a` | `Row` | `Cholesky and recurrence coefficients` | `if H = [m_(i+j)] = R**T R with R upper triangular then b_k = r_(kk)/r_(k-1,k-1) and a_k = r_(k,k+1)/r_(kk) - r_(k-1,k)/r_(k-1,k-1)` |
+| 39433 | `0x3392` | `92fcc235` | `Row` | `Moment problem and positive definiteness` | `a sequence (m_k) is a moment sequence of a positive measure on R iff every Hankel matrix [m_(i+j)] is positive semidefinite (Hamburger); on [0, infinity) also [m_(i+j+1)] >= 0 (Stieltjes)` |
+| 39434 | `0x3393` | `9e96c836` | `Row` | `Hilbert matrix as a moment matrix` | `the Hilbert matrix is the moment matrix of Lebesgue measure on [0, 1]: m_k = 1/(k + 1)` |
+| 39435 | `0x3394` | `d20737b5` | `Row` | `Lanczos and Gauss quadrature` | `the Lanczos tridiagonal T_k started from q_1 is the Jacobi matrix of the spectral measure of (A, q_1); e_1**T f(T_k) e_1 = sum w_i f(theta_i) equals q_1**T f(A) q_1 for every polynomial f of degree <= 2k - 1` |
+| 39436 | `0x3395` | `417a4a48` | `Row` | `Stochastic Lanczos quadrature` | `tr f(A) ~ (n/m) sum_(j=1..m) sum_i w_i**(j) f(theta_i**(j)) from m Lanczos runs started at random unit-variance vectors z_j` |
+| 39437 | `0x3396` | `471d9289` | `Row` | `Ritz values as quadrature nodes` | `the Ritz values theta_i are the Gauss nodes and the squared first components of the eigenvectors of T_k the Gauss weights for the measure of q_1` |
+| 39438 | `0x3397` | `36dd5926` | `Row` | `Orthogonal polynomials and eigenvalues of random matrices` | `the eigenvalue density of the Gaussian unitary ensemble is the sum of squared Hermite functions (Christoffel-Darboux kernel on the diagonal)` |
+| 39439 | `0x3398` | `4dd01934` | `Row` | `Sturm sequence of a Jacobi matrix` | `the number of eigenvalues of J_n greater than x equals the number of sign changes in the sequence D_0(x), D_1(x), ..., D_n(x) with D_k = det(x I - J_k)` |
+| | | | | **Complex-to-real embeddings** | |
+| 39440 | `0x3399` | `947a1e2a` | `Row` | `Realification of a complex matrix` | `M = A + i B maps to R(M) = [[A, -B],[B, A]] (2n x 2n); R(M N) = R(M) R(N), R(M*) = R(M)**T` |
+| 39441 | `0x339A` | `c92a0764` | `Row` | `Determinant of the realification` | `det R(M) = \|det M\|**2; tr R(M) = 2 Re tr M; eigenvalues of R(M) are those of M and their conjugates` |
+| 39442 | `0x339B` | `4378d637` | `Row` | `Hermitian and unitary under realification` | `M Hermitian gives R(M) symmetric with doubled spectrum; M unitary gives R(M) orthogonal; U(n) embeds in SO(2n) as O(2n) intersect Sp(2n, R)` |
+| 39443 | `0x339C` | `ff184074` | `Row` | `Singular values under realification` | `each singular value of M appears twice as a singular value of R(M)` |
+| 39444 | `0x339D` | `e1a352f6` | `Row` | `Complex structure under realification` | `J = R(i I) = [[0, -I],[I, 0]] with J**2 = -I commutes with exactly the realifications R(M)` |
+| 39445 | `0x339E` | `75d4bf2a` | `Row` | `Quaternionic embedding` | `q = a + b j (a, b complex) maps to [[a, b],[-conj b, conj a]] in M_2(C), and H**(n x n) embeds in M_(2n)(C) and M_(4n)(R)` |
+| 39446 | `0x339F` | `f32e0be5` | `Row` | `Real form of a Hermitian eigenproblem` | `solving H z = lambda z for Hermitian H = A + i B is equivalent to the real symmetric problem [[A, -B],[B, A]] [x; y] = lambda [x; y] with double multiplicity` |
+| 39447 | `0x33A0` | `a6944647` | `Row` | `Polar form of a complex number as a 2x2 rotation-scaling` | `z = r e**(i theta) corresponds to r [[cos theta, -sin theta],[sin theta, cos theta]]` |
+| 39448 | `0x33A1` | `f74c9dbb` | `Row` | `Complex least squares as real least squares` | `min \|\|(A + i B)(x + i y) - (c + i d)\|\|_2 equals the real problem min \|\|[[A, -B],[B, A]] [x; y] - [c; d]\|\|_2` |
+
+
+### Part P297 — Tensor kinematics of deformation: polar decomposition, strain measures, Nanson formula, velocity gradient, rates and stress conjugacy  (leaves 39449..39480)
+
+
+#### P297.C01 Deformation-gradient tensor identities (F = d x/d X with det F = J > 0; C = F**T F, B = F F**T; L = F_dot F**(-1); each identity verified by finite differences or direct computation on random deformations)  (leaves 39449..39480, 32 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Polar decomposition and strain measures** | |
+| 39449 | `0x33A2` | `f75b681c` | `Row` | `Polar decomposition of the deformation gradient` | `F = R U = V R with R in SO(3) and U = C**(1/2), V = B**(1/2) symmetric positive definite; V = R U R**T; R = F U**(-1)` |
+| 39450 | `0x33A3` | `252b6196` | `Row` | `Principal stretches` | `the eigenvalues of C and B are lambda_i**2 (squared principal stretches); U = sum lambda_i N_i (x) N_i, V = sum lambda_i n_i (x) n_i with n_i = R N_i` |
+| 39451 | `0x33A4` | `2eca2187` | `Row` | `Green-Lagrange strain` | `E = (C - I)/2 = (F**T F - I)/2; E = 0 iff F is a rotation` |
+| 39452 | `0x33A5` | `88292e49` | `Row` | `Almansi strain` | `e = (I - B**(-1))/2 = F**(-T) E F**(-1) (spatial counterpart of E)` |
+| 39453 | `0x33A6` | `b37e3944` | `Row` | `Hencky (logarithmic) strain` | `H = ln U = (1/2) ln C with eigenvalues ln lambda_i; tr H = ln J` |
+| 39454 | `0x33A7` | `67088cbe` | `Row` | `Biot strain` | `U - I; first-order accurate measure; E = (U**2 - I)/2` |
+| 39455 | `0x33A8` | `0366c812` | `Row` | `Seth-Hill strain family` | `E_m = (U**m - I)/m for m != 0 and ln U for m = 0 (m = 2 Green-Lagrange, m = 1 Biot, m = 0 Hencky)` |
+| 39456 | `0x33A9` | `332bcaf1` | `Row` | `Small-strain limit` | `with F = I + grad u: E = sym(grad u) + (1/2) grad u**T grad u; the infinitesimal strain is eps = sym(grad u) and the rotation omega = skew(grad u)` |
+| 39457 | `0x33AA` | `21ec820b` | `Row` | `Volume change` | `J = det F = lambda_1 lambda_2 lambda_3 = sqrt(I_3(C)); dv = J dV; the volumetric small strain tr eps ~ J - 1` |
+| 39458 | `0x33AB` | `2327f3e1` | `Row` | `Isochoric part` | `F = J**(1/3) F_bar with det F_bar = 1; C_bar = J**(-2/3) C has I_3 = 1` |
+| 39459 | `0x33AC` | `e82e9cd8` | `Row` | `Nanson formula` | `n da = J F**(-T) N dA: oriented area elements map by the cofactor cof F = J F**(-T)` |
+| 39460 | `0x33AD` | `e1c82d92` | `Row` | `Piola identity` | `Div(J F**(-T)) = 0 (the divergence of the cofactor vanishes in the reference configuration)` |
+| 39461 | `0x33AE` | `ee88d3ba` | `Row` | `Length stretch` | `the stretch of a material line element along unit N is sqrt(N . C N) = \|\|F N\|\|; shear angle between lines N_1, N_2: cos(theta) = N_1 . C N_2/(\|\|F N_1\|\| \|\|F N_2\|\|)` |
+| 39462 | `0x33AF` | `6fa9926c` | `Row` | `Simple shear` | `F = I + gamma e_1 (x) e_2: J = 1, C = [[1, gamma, 0],[gamma, 1 + gamma**2, 0],[0, 0, 1]], principal stretches lambda, 1/lambda with lambda - 1/lambda = gamma` |
+| 39463 | `0x33B0` | `c3a6f4a3` | `Row` | `Uniaxial stretch of an incompressible material` | `F = diag(lambda, lambda**(-1/2), lambda**(-1/2)), J = 1, E_11 = (lambda**2 - 1)/2, Hencky strain ln lambda` |
+| | | | | **Rates** | |
+| 39464 | `0x33B1` | `b4bb0966` | `Row` | `Velocity gradient` | `L = F_dot F**(-1) = grad_x v = D + W with D = sym L (rate of deformation) and W = skew L (spin)` |
+| 39465 | `0x33B2` | `c6743f4b` | `Row` | `Rate of the Green-Lagrange strain` | `E_dot = F**T D F, C_dot = 2 F**T D F` |
+| 39466 | `0x33B3` | `44324896` | `Row` | `Rate of the volume ratio` | `J_dot = J tr L = J div v` |
+| 39467 | `0x33B4` | `9c7d50d7` | `Row` | `Rate of the inverse deformation gradient` | `d(F**(-1))/dt = -F**(-1) L` |
+| 39468 | `0x33B5` | `e5fc9b74` | `Row` | `Rate of the left Cauchy-Green tensor` | `B_dot = L B + B L**T` |
+| 39469 | `0x33B6` | `8a19f0f0` | `Row` | `Upper-convected (Oldroyd) derivative` | `for a spatial tensor S: S_ucd = S_dot - L S - S L**T; it vanishes identically for S = B (B is convected with the material)` |
+| 39470 | `0x33B7` | `27dc5288` | `Row` | `Rate of the rotation and spin relation` | `W = R_dot R**T + (1/2) R (U_dot U**(-1) - U**(-1) U_dot) R**T` |
+| 39471 | `0x33B8` | `d03aca3c` | `Row` | `Rate of the stretch tensors` | `for a pure stretch without rotation (U with eigenvectors fixed) D = sum (lambda_dot_i/lambda_i) n_i (x) n_i` |
+| 39472 | `0x33B9` | `b99d070c` | `Row` | `Hencky rate and D` | `the rate of the logarithmic strain equals D only when the principal axes of V do not rotate; in general H_dot = D + corrections from the spin of the principal axes` |
+| 39473 | `0x33BA` | `f844dedc` | `Row` | `Rate of the cofactor` | `d(J F**(-T))/dt = J (tr L I - L**T) F**(-T)` |
+| 39474 | `0x33BB` | `8c813f90` | `Row` | `Material and spatial time derivatives` | `f_dot = d f/dt + v . grad f; for a spatial tensor field the corotational (Jaumann) rate is S_dot - W S + S W` |
+| | | | | **Stress measures and conjugacy** | |
+| 39475 | `0x33BC` | `ba85e37c` | `Row` | `Kirchhoff, first and second Piola-Kirchhoff stress` | `tau = J sigma; P = J sigma F**(-T); S = F**(-1) P = J F**(-1) sigma F**(-T)` |
+| 39476 | `0x33BD` | `22e32606` | `Row` | `Stress power` | `P : F_dot = S : E_dot = tau : D = J sigma : D (power per unit reference volume)` |
+| 39477 | `0x33BE` | `485992b7` | `Row` | `Equilibrium` | `spatial: div sigma + b = 0 with sigma = sigma**T; material: Div P + b_0 = 0 with P F**T = F P**T` |
+| 39478 | `0x33BF` | `72362e5c` | `Row` | `Hyperelastic constitutive relations` | `P = d W/d F, S = d W/d E = 2 d W/d C, sigma = J**(-1) F (d W/d F)**T` |
+| 39479 | `0x33C0` | `333419c3` | `Row` | `Objectivity` | `under F -> Q F (rotation Q of the current configuration): C is invariant, B -> Q B Q**T, W(F) = W(Q F) for all Q implies W depends on F only through C` |
+| 39480 | `0x33C1` | `b3e602e8` | `Row` | `Compatibility of small strain` | `eps_(ij,kl) + eps_(kl,ij) - eps_(ik,jl) - eps_(jl,ik) = 0 (Saint-Venant) is necessary and sufficient for the existence of a displacement field on a simply connected domain` |
+
+
+### Part P298 — Spectra of Cayley, Johnson, Kneser and Hamming graphs, graph products and operations, Lovasz theta of cycles, and operator norms between l_p spaces  (leaves 39481..39513)
+
+
+#### P298.C01 Graph spectra of structured families and graph operations (adjacency eigenvalues unless stated; every spectrum verified by building the graph and diagonalizing)  (leaves 39481..39500, 20 leaves)
+
+| ord | pid | key | kind | expression | Spectrum |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cayley graphs and distance-regular families** | |
+| 39481 | `0x33C2` | `677c1350` | `Row` | `Circulant graph Cay(Z_n, S), S = -S` | `eigenvalues lambda_k = sum_(s in S) cos(2 pi k s/n), k = 0..n-1 (eigenvectors the Fourier characters)` |
+| 39482 | `0x33C3` | `09d30f02` | `Row` | `Cayley graph of Z_2**d` | `for generating set S the eigenvalues are sum_(s in S) (-1)**(x.s) over x in Z_2**d (Walsh characters); the hypercube (S = unit vectors) gives d - 2 wt(x)` |
+| 39483 | `0x33C4` | `7abdec9d` | `Row` | `Folded cube and Clebsch graph` | `the Clebsch graph Cay(Z_2**4, {e_1, e_2, e_3, e_4, 1111}) has spectrum 5, 1 (x10), -3 (x5), srg(16, 5, 0, 2)` |
+| 39484 | `0x33C5` | `fc438d9c` | `Row` | `Johnson graph J(n, k)` | `vertices k-subsets of [n], adjacent if they share k - 1 elements: eigenvalues (k - j)(n - k - j) - j with multiplicity C(n, j) - C(n, j - 1), j = 0..min(k, n - k)` |
+| 39485 | `0x33C6` | `75f0697c` | `Row` | `Kneser graph K(n, k)` | `adjacent if disjoint: eigenvalues (-1)**j C(n - k - j, k - j) with multiplicity C(n, j) - C(n, j - 1), j = 0..k; K(5, 2) is the Petersen graph` |
+| 39486 | `0x33C7` | `957f4daa` | `Row` | `Hamming graph H(d, q)` | `eigenvalues (q - 1) d - q j with multiplicity C(d, j) (q - 1)**j, j = 0..d; q = 2 gives the hypercube` |
+| 39487 | `0x33C8` | `6a3f03d0` | `Row` | `Strongly regular feasibility` | `parameters (n, k, lambda, mu) satisfy k (k - lambda - 1) = (n - k - 1) mu; eigenvalue multiplicities must be nonnegative integers (or the conference-graph case)` |
+| 39488 | `0x33C9` | `e0c5b9c3` | `Row` | `Rook graph L_2(m) = K_m box K_m` | `srg(m**2, 2 (m - 1), m - 2, 2) with eigenvalues 2 (m - 1), m - 2 (multiplicity 2 (m - 1)), -2 (multiplicity (m - 1)**2)` |
+| 39489 | `0x33CA` | `ca192d58` | `Row` | `Complete multipartite graph K_(m, ..., m) (t parts)` | `adjacency eigenvalues (t - 1) m, 0 (multiplicity t (m - 1)), -m (multiplicity t - 1)` |
+| 39490 | `0x33CB` | `a55012f9` | `Row` | `Friendship theorem` | `a finite graph in which every two distinct vertices have exactly one common neighbour is a windmill graph (Erdos-Renyi-Sos); its adjacency matrix satisfies A**2 = J + D - I` |
+| 39491 | `0x33CC` | `889e4e59` | `Row` | `Moore bound and Hoffman-Singleton` | `a k-regular graph of diameter 2 and girth 5 has at most k**2 + 1 vertices, with equality only for k = 2, 3, 7 (and possibly 57): pentagon, Petersen, Hoffman-Singleton` |
+| | | | | **Graph operations** | |
+| 39492 | `0x33CD` | `a5575b5a` | `Row` | `Cartesian product G box H` | `adjacency eigenvalues lambda_i(G) + mu_j(H) (Kronecker sum A tensor I + I tensor B)` |
+| 39493 | `0x33CE` | `95be5c99` | `Row` | `Strong product` | `A tensor B + A tensor I + I tensor B with eigenvalues (lambda_i + 1)(mu_j + 1) - 1` |
+| 39494 | `0x33CF` | `4f0e7958` | `Row` | `Complement of a d-regular graph` | `A(G-bar) = J - I - A: eigenvalues n - 1 - d (once) and -1 - lambda_i for the non-principal eigenvalues` |
+| 39495 | `0x33D0` | `8c9fc89d` | `Row` | `Bipartite double cover` | `adjacency eigenvalues +-lambda_i of G (the spectrum of A tensor [[0, 1],[1, 0]])` |
+| 39496 | `0x33D1` | `27d155ed` | `Row` | `Disjoint union and join` | `the union has the union of spectra; the join of regular graphs G_1 (n_1, d_1) and G_2 (n_2, d_2) has two eigenvalues from the quotient matrix [[d_1, n_2],[n_1, d_2]] and the remaining ones from the factors` |
+| 39497 | `0x33D2` | `7484dfde` | `Row` | `Signless Laplacian` | `Q = D + A has the same spectrum as L = D - A iff the graph is bipartite; the smallest eigenvalue is 0 iff a bipartite component exists` |
+| 39498 | `0x33D3` | `b0398c3b` | `Row` | `Cospectral mates` | `non-isomorphic graphs can share the adjacency spectrum: the smallest example is the star K_(1,4) with the 4-cycle plus an isolated vertex (spectrum +-2, 0, 0, 0)` |
+| 39499 | `0x33D4` | `16958969` | `Row` | `Lovasz theta of odd cycles` | `theta(C_n) = n cos(pi/n)/(1 + cos(pi/n)) for odd n; theta(C_5) = sqrt 5 and theta(C_7) = 7 cos(pi/7)/(1 + cos(pi/7)) = 3.3177` |
+| 39500 | `0x33D5` | `fa2f59b5` | `Row` | `Shannon capacity bounds` | `Theta(C_5) = sqrt 5 (Lovasz); alpha(C_5) = 2 and alpha(C_5 x C_5) = 5` |
+
+
+#### P298.C02 Operator norms between l_p spaces (A in R**(m x n); ||A||_(p->q) = max_x ||A x||_q/||x||_p)  (leaves 39501..39513, 13 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Operator norms** | |
+| 39501 | `0x33D6` | `e6094e54` | `Row` | `1 -> 1 and inf -> inf` | `\|\|A\|\|_(1->1) = max column l1 norm; \|\|A\|\|_(inf->inf) = max row l1 norm` |
+| 39502 | `0x33D7` | `cf9811f0` | `Row` | `2 -> 2` | `\|\|A\|\|_(2->2) = sigma_max(A)` |
+| 39503 | `0x33D8` | `3693438f` | `Row` | `1 -> 2` | `\|\|A\|\|_(1->2) = max_j \|\|a_j\|\|_2 (largest column 2-norm), the extreme points of the l1 ball are +-e_j` |
+| 39504 | `0x33D9` | `df70fc11` | `Row` | `2 -> inf` | `\|\|A\|\|_(2->inf) = max_i \|\|row_i\|\|_2 (largest row 2-norm)` |
+| 39505 | `0x33DA` | `ccb6cafe` | `Row` | `1 -> inf` | `\|\|A\|\|_(1->inf) = max_(ij) \|a_ij\|` |
+| 39506 | `0x33DB` | `77508e4f` | `Row` | `inf -> 1 (cut norm type)` | `\|\|A\|\|_(inf->1) = max over sign vectors x, y of y**T A x (NP-hard, cut norm up to a factor 4)` |
+| 39507 | `0x33DC` | `81141159` | `Row` | `Grothendieck inequality` | `max over unit vectors u_i, v_j of sum a_ij <u_i, v_j> is at most K_G \|\|A\|\|_(inf->1) with the real Grothendieck constant satisfying 1.67696 <= K_G < pi/(2 ln(1 + sqrt 2)) = 1.7822 (Davie lower bound, Krivine upper bound)` |
+| 39508 | `0x33DD` | `0688efd4` | `Row` | `2 -> 1 and inf -> 2` | `\|\|A\|\|_(2->1) = max over sign vectors s in {-1,1}**m of \|\|A**T s\|\|_2 and \|\|A\|\|_(inf->2) = max over x in {-1,1}**n of \|\|A x\|\|_2 (maxima of convex functions at vertices; NP-hard in general)` |
+| 39509 | `0x33DE` | `fcba96ab` | `Row` | `Duality of operator norms` | `\|\|A\|\|_(p->q) = \|\|A**T\|\|_(q'->p') with 1/p + 1/p' = 1 and 1/q + 1/q' = 1` |
+| 39510 | `0x33DF` | `bd5901d3` | `Row` | `Riesz-Thorin interpolation` | `\|\|A\|\|_(p_t->q_t) <= \|\|A\|\|_(p_0->q_0)**(1-t) \|\|A\|\|_(p_1->q_1)**t with 1/p_t = (1-t)/p_0 + t/p_1 and 1/q_t = (1-t)/q_0 + t/q_1` |
+| 39511 | `0x33E0` | `5dc7e60a` | `Row` | `Schur test` | `\|\|A\|\|_(2->2) <= sqrt(\|\|A\|\|_(1->1) \|\|A\|\|_(inf->inf)); with weights: \|\|A\|\|_(2->2)**2 <= max_i (sum_j \|a_ij\| w_j)/v_i x max_j (sum_i \|a_ij\| v_i)/w_j` |
+| 39512 | `0x33E1` | `55a59c12` | `Row` | `Norm of a rank-one operator` | `\|\|u v**T\|\|_(p->q) = \|\|u\|\|_q \|\|v\|\|_(p') with p' the conjugate of p` |
+| 39513 | `0x33E2` | `7c0c07c1` | `Row` | `Nonlinear power method for operator norms` | `with phi_r(z) = sign(z) \|z\|**(r-1) applied entrywise, the iteration x <- phi_(p')(A**T phi_q(A x))/norm (Boyd) converges to a stationary point of \|\|A x\|\|_q/\|\|x\|\|_p for 1 < p, q < inf` |
+
+
+### Part P299 — Matrix algebras and subspaces of matrices, plus worked DFT, Dct, Haar and Walsh-Hadamard transform examples  (leaves 39514..39563)
+
+
+#### P299.C01 Matrix algebras, commutation and extremal subspace results (F a field, M_n(F) the algebra of n x n matrices)  (leaves 39514..39535, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Structure of M_n(F)** | |
+| 39514 | `0x33E3` | `55a84ec4` | `Row` | `Simplicity and center` | `M_n(F) is a simple algebra of dimension n**2 with center the scalar matrices F I; its only two-sided ideals are 0 and M_n(F)` |
+| 39515 | `0x33E4` | `5c0911ee` | `Row` | `Skolem-Noether` | `every algebra automorphism of M_n(F) is inner, A -> P A P**(-1); every derivation is inner, D(A) = [B, A]` |
+| 39516 | `0x33E5` | `ec2d8f80` | `Row` | `Commutator subspace` | `[M_n, M_n] = sl_n = {tr A = 0} of dimension n**2 - 1; every trace-zero matrix is a single commutator [X, Y] (Albert-Muckenhoupt)` |
+| 39517 | `0x33E6` | `5f4bcce5` | `Row` | `Burnside theorem` | `a subalgebra of M_n(C) with no nontrivial invariant subspace is all of M_n(C)` |
+| 39518 | `0x33E7` | `ae2966da` | `Row` | `Schur lemma` | `an intertwiner between irreducible representations over C is zero or an isomorphism; over C, the commutant of an irreducible set is the scalars` |
+| 39519 | `0x33E8` | `d7aea394` | `Row` | `Wedderburn-Artin` | `a finite-dimensional semisimple algebra over F is a direct sum of matrix algebras M_(n_i)(D_i) over division algebras D_i` |
+| 39520 | `0x33E9` | `239f5dc1` | `Row` | `Generation by two elements` | `M_n(F) is generated as an algebra by two matrices (for example a diagonal matrix with distinct entries and a cyclic permutation matrix)` |
+| 39521 | `0x33EA` | `a2a15039` | `Row` | `Amitsur-Levitzki theorem` | `the standard polynomial s_(2n)(A_1, ..., A_(2n)) = sum over permutations of sgn(sigma) A_(sigma(1)) ... A_(sigma(2n)) vanishes identically on M_n and no polynomial identity of degree < 2n holds` |
+| 39522 | `0x33EB` | `cc0caff8` | `Row` | `Trace form` | `the form (A, B) -> tr(A B) on M_n(F) is symmetric, nondegenerate and associative: tr([A, B] C) = tr(A [B, C])` |
+| 39523 | `0x33EC` | `6ef07b0a` | `Row` | `Centralizer dimension` | `the centralizer of A has dimension >= n with equality iff A is nonderogatory (minimal polynomial = characteristic polynomial)` |
+| 39524 | `0x33ED` | `75cae398` | `Row` | `Commuting variety` | `the variety of commuting pairs (A, B) in M_n(C) x M_n(C) is irreducible of dimension n**2 + n (Motzkin-Taussky, Gerstenhaber)` |
+| 39525 | `0x33EE` | `fa00d537` | `Row` | `Nilpotent cone` | `the set of nilpotent n x n matrices is an irreducible variety of dimension n**2 - n; the regular nilpotent orbit (one Jordan block) is dense` |
+| | | | | **Extremal subspaces** | |
+| 39526 | `0x33EF` | `ceb48daa` | `Row` | `Maximal commutative subalgebra (Schur)` | `a commutative subalgebra of M_n(F) containing I has dimension at most floor(n**2/4) + 1, attained by {[[a I, B],[0, a I]]} type constructions` |
+| 39527 | `0x33F0` | `30b51d09` | `Row` | `Gerstenhaber theorem` | `a linear subspace of nilpotent matrices in M_n(F) has dimension at most n (n - 1)/2, attained by the strictly upper triangular matrices` |
+| 39528 | `0x33F1` | `2ad7014c` | `Row` | `Subspaces of singular matrices (Dieudonne)` | `a linear subspace of singular n x n matrices has dimension at most n**2 - n = n (n - 1), attained by matrices with a zero column` |
+| 39529 | `0x33F2` | `fe16dae4` | `Row` | `Flanders theorem` | `a linear subspace of m x n matrices (m <= n) all of rank <= r has dimension at most r n, attained by matrices supported on r rows` |
+| 39530 | `0x33F3` | `9bf25707` | `Row` | `Subspaces of invertible matrices` | `a subspace of M_n(R) in which every nonzero matrix is invertible has dimension at most rho(n) (Radon-Hurwitz number), e.g. 1 for odd n, 2 for n = 2 mod 4, 4 for n = 4, 8 for n = 8` |
+| 39531 | `0x33F4` | `7d97a4fd` | `Row` | `Radon-Hurwitz numbers` | `rho(n): write n = 2**(4a + b) u with u odd and 0 <= b <= 3: rho(n) = 8 a + 2**b; so rho(1) = 1, rho(2) = 2, rho(4) = 4, rho(8) = 8, rho(16) = 9` |
+| 39532 | `0x33F5` | `ca9f8646` | `Row` | `Orthogonal Clifford-type families` | `there exist rho(n) - 1 anticommuting skew-symmetric orthogonal n x n matrices, equivalently a rho(n)-dimensional space of matrices that are orthogonal multiples (Hurwitz-Radon)` |
+| 39533 | `0x33F6` | `fbeb89b4` | `Row` | `Primitive and cyclic matrices` | `a generic matrix has a cyclic vector; the cyclic vectors of a nonderogatory matrix form a Zariski-open dense set` |
+| 39534 | `0x33F7` | `e8e1bb40` | `Row` | `Dimension of the Lie algebra of matrices commuting with a diagonal matrix with distinct eigenvalues` | `n (the diagonal matrices); with eigenvalue multiplicities m_i it is sum m_i**2` |
+| 39535 | `0x33F8` | `9c83f527` | `Row` | `Matrices commuting with a permutation matrix of an n-cycle` | `exactly the circulants, a commutative algebra of dimension n` |
+
+
+#### P299.C02 Worked transform examples (sequences of length 4 or 8; DFT X_k = sum_j x_j e**(-2 pi i j k/N); all values computed and checked)  (leaves 39536..39563, 28 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **DFT pairs and properties** | |
+| 39536 | `0x33F9` | `49f57b06` | `Row` | `DFT of (1, 0, 0, 0)` | `(1, 1, 1, 1) (the impulse has a flat spectrum)` |
+| 39537 | `0x33FA` | `cf7d403b` | `Row` | `DFT of (1, 1, 1, 1)` | `(4, 0, 0, 0)` |
+| 39538 | `0x33FB` | `727db8ff` | `Row` | `DFT of (1, 2, 3, 4)` | `(10, -2 + 2i, -2, -2 - 2i)` |
+| 39539 | `0x33FC` | `2bdd2e12` | `Row` | `DFT of (1, 0, -1, 0)` | `(0, 2, 0, 2) (cosine of frequency 1)` |
+| 39540 | `0x33FD` | `2a898042` | `Row` | `DFT of (0, 1, 0, -1)` | `(0, -2i, 0, 2i) (sine of frequency 1)` |
+| 39541 | `0x33FE` | `b814acb5` | `Row` | `DFT of (1, -1, 1, -1)` | `(0, 0, 4, 0) (Nyquist frequency)` |
+| 39542 | `0x33FF` | `5c0b8453` | `Row` | `DFT of the rectangle (1, 1, 0, 0)` | `(2, 1 - i, 0, 1 + i); the magnitudes are the Dirichlet kernel` |
+| 39543 | `0x3400` | `df2f2e7c` | `Row` | `DFT of a cyclic shift` | `shifting x_j -> x_(j-m) multiplies X_k by e**(-2 pi i k m/N); magnitudes unchanged` |
+| 39544 | `0x3401` | `50d5ca1a` | `Row` | `DFT of a real sequence` | `X_(N-k) = conj(X_k) (Hermitian symmetry); only floor(N/2) + 1 independent complex values` |
+| 39545 | `0x3402` | `e7c171fa` | `Row` | `DFT of an even real sequence` | `real and even spectrum; of an odd real sequence imaginary and odd` |
+| 39546 | `0x3403` | `12031283` | `Row` | `Parseval` | `sum_j \|x_j\|**2 = (1/N) sum_k \|X_k\|**2 for the unnormalized DFT` |
+| 39547 | `0x3404` | `cbe0b763` | `Row` | `Convolution theorem` | `the DFT of the cyclic convolution x * y is X o Y (entrywise product)` |
+| 39548 | `0x3405` | `db0cd981` | `Row` | `Correlation theorem` | `the DFT of the cyclic cross-correlation is conj(X) o Y` |
+| 39549 | `0x3406` | `4a69d0ce` | `Row` | `DFT of a product` | `the DFT of the entrywise product x o y is (1/N) X * Y (cyclic convolution of spectra)` |
+| 39550 | `0x3407` | `9e07293e` | `Row` | `DFT of the time-reversed sequence` | `x_(-j mod N) -> X_(-k mod N) (equals F**2 x)` |
+| 39551 | `0x3408` | `5f21c631` | `Row` | `Zero padding and interpolation` | `zero-padding x to length M N evaluates the same discrete-time Fourier transform at M N equally spaced frequencies (spectral interpolation)` |
+| 39552 | `0x3409` | `0136faf1` | `Row` | `DFT of a geometric sequence` | `x_j = r**j for j = 0..N-1: X_k = (1 - r**N)/(1 - r e**(-2 pi i k/N))` |
+| 39553 | `0x340A` | `808ab96d` | `Row` | `Chirp and quadratic phase` | `the DFT of x_j = e**(i pi j**2/N) (N even) is again a chirp: a Gauss sum of modulus sqrt N` |
+| | | | | **DCT, Haar and Walsh-Hadamard examples** | |
+| 39554 | `0x340B` | `2b3623a6` | `Row` | `Orthonormal DCT-II of (1, 1, 1, 1)` | `(2, 0, 0, 0): constants have only a DC component` |
+| 39555 | `0x340C` | `25c33222` | `Row` | `Orthonormal DCT-II of (1, 2, 3, 4)` | `(5, -2.2304, 0, -0.1585) (4-point, sqrt(2/N) normalization)` |
+| 39556 | `0x340D` | `dbb0519b` | `Row` | `Orthonormal DCT-II of (1, 0, 0, 0)` | `(0.5, 0.6533, 0.5, 0.2706)` |
+| 39557 | `0x340E` | `d7156797` | `Row` | `Haar transform of (4, 6, 10, 12)` | `averages (5, 11) and differences (-1, -1) at level 1, then average 8 and difference -3 at level 2: coefficients (8, -3, -1, -1) (unnormalized average/difference convention)` |
+| 39558 | `0x340F` | `d52d2fe5` | `Row` | `Haar transform of (1, 1, 1, 1, 1, 1, 1, 1)` | `all detail coefficients vanish; the single average is 1` |
+| 39559 | `0x3410` | `40fdc8a3` | `Row` | `Walsh-Hadamard transform of (1, 0, 1, 0)` | `H_4 (1, 0, 1, 0) = (2, 2, 0, 0)` |
+| 39560 | `0x3411` | `3c9ab517` | `Row` | `Walsh-Hadamard transform of (1, 2, 3, 4)` | `H_4 (1, 2, 3, 4) = (10, -2, -4, 0)` |
+| 39561 | `0x3412` | `8b77f66f` | `Row` | `Walsh-Hadamard transform of a delta` | `H_N e_j is the j-th column of the Hadamard matrix (all entries +-1)` |
+| 39562 | `0x3413` | `3d209d38` | `Row` | `Inverse WHT` | `H_N**(-1) = H_N/N, so applying the transform twice returns N x` |
+| 39563 | `0x3414` | `7f207a1b` | `Row` | `Parseval for the orthonormal WHT` | `\|\|H_N x/sqrt N\|\|_2 = \|\|x\|\|_2` |
+
+
+### Part P300 — Spherical geometry from vectors, great-circle formulas, and inner-product space identities  (leaves 39564..39595)
+
+
+#### P300.C01 Spherical vector geometry (unit vectors a, b, c on S**2; R the sphere radius; angles in radians; formulas checked numerically)  (leaves 39564..39577, 14 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Great circles and spherical triangles** | |
+| 39564 | `0x3415` | `cfce029a` | `Row` | `Great-circle distance` | `d(a, b) = R atan2(\|a x b\|, a.b) = R arccos(a.b); the atan2 form is accurate for small and nearly antipodal separations` |
+| 39565 | `0x3416` | `172e5912` | `Row` | `Chord and arc` | `the chord length is 2 R sin(d/(2R)) = R \|a - b\|; the arc length d is R times the central angle` |
+| 39566 | `0x3417` | `7d2374f8` | `Row` | `Haversine formula` | `hav(d/R) = hav(lat_2 - lat_1) + cos(lat_1) cos(lat_2) hav(lon_2 - lon_1) with hav(x) = sin**2(x/2)` |
+| 39567 | `0x3418` | `3919bf09` | `Row` | `Van Oosterom-Strackee formula` | `tan(E/2) = [u, v, w]/(1 + u.v + v.w + w.u) for the solid angle E of the cone through unit vectors u, v, w, where [u, v, w] = u.(v x w)` |
+| 39568 | `0x3419` | `b0b3f6be` | `Row` | `Slerp on S**(n-1)` | `slerp(a, b; t) = (sin((1 - t) Omega) a + sin(t Omega) b)/sin(Omega) with Omega = arccos(a.b); constant angular speed Omega along the great circle` |
+| 39569 | `0x341A` | `d355ad25` | `Row` | `Midpoint of a great-circle arc` | `(a + b)/\|\|a + b\|\| for a != -b` |
+| 39570 | `0x341B` | `3b3eeb79` | `Row` | `Point on the great circle through a and b` | `with unit normal n = (a x b)/\|a x b\|, the point at angle phi from a along the circle is a cos(phi) + (n x a) sin(phi)` |
+| 39571 | `0x341C` | `3ef6bc97` | `Row` | `Intersection of two great circles` | `the planes with normals n_1, n_2 meet in the line along n_1 x n_2: the two antipodal points +-(n_1 x n_2)/\|n_1 x n_2\|` |
+| 39572 | `0x341D` | `2a380d49` | `Row` | `Cross-track distance of a point p from a great circle with unit normal n` | `R arcsin(p.n) (signed)` |
+| 39573 | `0x341E` | `781ed386` | `Row` | `Initial bearing between two points` | `theta = atan2(sin(dlon) cos(lat_2), cos(lat_1) sin(lat_2) - sin(lat_1) cos(lat_2) cos(dlon))` |
+| 39574 | `0x341F` | `b59b572b` | `Row` | `Polar triangle` | `the polar triangle of a spherical triangle with vertices a, b, c has vertices (b x c)/\|b x c\|, (c x a)/\|c x a\|, (a x b)/\|a x b\| (dual basis directions) and its sides are pi minus the angles of the original` |
+| 39575 | `0x3420` | `9bcc36b3` | `Row` | `Volume of the unit n-ball and the sphere area` | `V_n = pi**(n/2)/Gamma(n/2 + 1), S_(n-1) = n V_n = 2 pi**(n/2)/Gamma(n/2): V_2 = pi, V_3 = 4 pi/3, S_2 = 4 pi` |
+| 39576 | `0x3421` | `1515064a` | `Row` | `Rotation-averaged vector identity` | `for a uniform random unit vector u in R**n: E[u u**T] = I/n and E[(a.u)(b.u)] = a.b/n` |
+| 39577 | `0x3422` | `3f7b8b2f` | `Row` | `Random unit vector projections` | `for u uniform on S**(n-1) and fixed unit a: E[(a.u)**2] = 1/n and (a.u)**2 ~ Beta(1/2, (n - 1)/2)` |
+
+
+#### P300.C02 Inner-product space identities and the four fundamental subspaces (real or complex finite-dimensional spaces)  (leaves 39578..39595, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Inner product spaces** | |
+| 39578 | `0x3423` | `1a01d48f` | `Row` | `Pythagoras` | `if x is orthogonal to y then \|\|x + y\|\|**2 = \|\|x\|\|**2 + \|\|y\|\|**2; more generally for orthogonal x_1..x_k` |
+| 39579 | `0x3424` | `a0388720` | `Row` | `Bessel inequality` | `for an orthonormal set e_1..e_k: sum \|<x, e_i>\|**2 <= \|\|x\|\|**2 with equality for every x iff the set is an orthonormal basis (Parseval)` |
+| 39580 | `0x3425` | `25b55996` | `Row` | `Best approximation` | `the closest point of a subspace W to x is the orthogonal projection P_W x with \|\|x - P_W x\|\|**2 = \|\|x\|\|**2 - sum \|<x, e_i>\|**2 (orthonormal basis e_i of W)` |
+| 39581 | `0x3426` | `c2e3372d` | `Row` | `Distance from a vector to a subspace via Gram determinants` | `dist(x, W)**2 = det G(w_1..w_k, x)/det G(w_1..w_k) with G the Gram matrix of a basis of W` |
+| 39582 | `0x3427` | `2c69c514` | `Row` | `Adjoint` | `<A x, y> = <x, A* y>; (A B)* = B* A*; (A*)* = A; \|\|A*\|\| = \|\|A\|\|` |
+| 39583 | `0x3428` | `55c750e4` | `Row` | `Fundamental theorem of linear algebra` | `ker A = range(A*)^perp, ker A* = range(A)^perp, range(A) = ker(A*)^perp; C**m = range(A) + ker(A*), C**n = range(A*) + ker(A) (orthogonal sums)` |
+| 39584 | `0x3429` | `2e8e734d` | `Row` | `Fredholm alternative` | `A x = b is solvable iff b is orthogonal to ker A*; the solution is unique iff ker A = 0` |
+| 39585 | `0x342A` | `d235cc79` | `Row` | `Pseudoinverse and the fundamental subspaces` | `A A**+ is the projector onto range A, A**+ A onto range A*, I - A**+ A onto ker A, I - A A**+ onto ker A*` |
+| 39586 | `0x342B` | `96b10b4f` | `Row` | `Orthogonal complement dimensions` | `dim W + dim W^perp = dim V; (W^perp)^perp = W; (W_1 + W_2)^perp = W_1^perp intersect W_2^perp` |
+| 39587 | `0x342C` | `6e87895a` | `Row` | `Equality in Cauchy-Schwarz` | `\|<x, y>\| = \|\|x\|\| \|\|y\|\| iff x and y are linearly dependent` |
+| 39588 | `0x342D` | `918ab38e` | `Row` | `Equality in the triangle inequality` | `\|\|x + y\|\| = \|\|x\|\| + \|\|y\|\| iff one of x, y is a nonnegative multiple of the other` |
+| 39589 | `0x342E` | `b56e9fc2` | `Row` | `Hilbert-Schmidt identity` | `for an orthonormal basis e_i: \|\|A\|\|_F**2 = sum_i \|\|A e_i\|\|**2 = tr(A* A), independent of the basis` |
+| 39590 | `0x342F` | `09ac9c20` | `Row` | `Trace as an average` | `tr(A) = n E_u[u* A u] for u uniform on the unit sphere of C**n` |
+| 39591 | `0x3430` | `adad14f4` | `Row` | `Unitary equivalence invariants` | `A and B are unitarily equivalent (A = U B U*) iff the Specht trace invariants tr(w(A, A*)) = tr(w(B, B*)) for all words w (Specht, Pearcy)` |
+| 39592 | `0x3431` | `68fbd9f1` | `Row` | `Isometries` | `a linear map preserves norms iff it preserves inner products (polarization); in finite dimensions the isometries are the unitary (orthogonal) maps` |
+| 39593 | `0x3432` | `c095aee5` | `Row` | `Rank and the Gram matrix` | `rank G(v_1..v_k) = dim span(v_1..v_k); G is positive definite iff the v_i are independent` |
+| 39594 | `0x3433` | `3d8b8655` | `Row` | `Angle between subspaces` | `the principal angles between subspaces with orthonormal bases Q_1, Q_2 satisfy cos(theta_i) = sigma_i(Q_1* Q_2); the largest angle is the gap sin(theta_max) = \|\|P_1 - P_2\|\|_2 when dim W_1 = dim W_2` |
+| 39595 | `0x3434` | `bd6ce4b6` | `Row` | `Gap between subspaces` | `\|\|P_1 - P_2\|\|_2 = max(\|\|(I - P_1) P_2\|\|_2, \|\|(I - P_2) P_1\|\|_2) = sin(theta_max) for equal dimensions` |
+
+
+### Part P301 — Linear codes over finite fields: generator and parity-check matrices, Hamming, simplex, Reed-Muller and Reed-Solomon codes, MacWilliams identity and bounds  (leaves 39596..39628)
+
+
+#### P301.C01 Linear codes as matrices over F_q (C an [n, k, d] code: length n, dimension k, minimum distance d; all code parameters and weight enumerators checked by enumeration)  (leaves 39596..39628, 33 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Generator and parity-check matrices** | |
+| 39596 | `0x3435` | `ae4dc12f` | `Row` | `Generator matrix` | `C = {u G : u in F_q**k} for a k x n matrix G of rank k; \|C\| = q**k; systematic form G = [I_k \| A] after row operations and column permutation` |
+| 39597 | `0x3436` | `69cbaea4` | `Row` | `Parity-check matrix` | `C = {c : H c**T = 0} for an (n - k) x n matrix H of rank n - k; for G = [I_k \| A] one has H = [-A**T \| I_(n-k)] and G H**T = 0` |
+| 39598 | `0x3437` | `c771970e` | `Row` | `Dual code` | `C**perp = {y : y.c = 0 for all c in C} is an [n, n - k] code with generator matrix H and parity-check matrix G; (C**perp)**perp = C` |
+| 39599 | `0x3438` | `7c26ac42` | `Row` | `Syndrome` | `the syndrome s = H r**T of a received word r = c + e depends only on the error e; zero syndrome iff r is a codeword` |
+| 39600 | `0x3439` | `f06f4558` | `Row` | `Minimum distance from H` | `d is the smallest number of linearly dependent columns of H; equivalently the minimum Hamming weight of a nonzero codeword` |
+| 39601 | `0x343A` | `5b1ddca9` | `Row` | `Self-orthogonal and self-dual codes` | `C is self-orthogonal if C is contained in C**perp (G G**T = 0); self-dual if C = C**perp (then n = 2k); binary self-dual codes exist only for even n and have all weights even` |
+| 39602 | `0x343B` | `6b4e5652` | `Row` | `Singleton bound` | `d <= n - k + 1; codes meeting it with equality are maximum distance separable (MDS)` |
+| 39603 | `0x343C` | `d0b9883a` | `Row` | `Hamming (sphere-packing) bound` | `q**k sum_(i=0..t) C(n, i) (q - 1)**i <= q**n with t = floor((d - 1)/2); equality defines a perfect code` |
+| 39604 | `0x343D` | `cadd1f8c` | `Row` | `Gilbert-Varshamov bound` | `an [n, k, d] code over F_q exists if q**(n-k) > sum_(i=0..d-2) C(n - 1, i) (q - 1)**i` |
+| 39605 | `0x343E` | `265c0ff0` | `Row` | `Plotkin bound` | `for binary codes with d > n/2: the number of codewords M <= 2 floor(d/(2 d - n))` |
+| 39606 | `0x343F` | `6cf3b3a1` | `Row` | `Error correction and detection` | `a code of distance d corrects t = floor((d - 1)/2) errors or detects d - 1 errors, or corrects e errors and detects f >= e errors when d >= e + f + 1` |
+| 39607 | `0x3440` | `d49b7380` | `Row` | `MacWilliams identity` | `W_(C**perp)(x, y) = (1/\|C\|) W_C(x + (q - 1) y, x - y) for the weight enumerator W_C(x, y) = sum_(c) x**(n - wt c) y**(wt c)` |
+| 39608 | `0x3441` | `e583d457` | `Row` | `Weight enumerator under duality (binary)` | `A_j**perp = (1/\|C\|) sum_i A_i K_j(i) with the Krawtchouk polynomials K_j(i) = sum_s (-1)**s C(i, s) C(n - i, j - s)` |
+| 39609 | `0x3442` | `a085d734` | `Row` | `Equivalence of codes` | `codes are equivalent if their generator matrices differ by a column permutation and nonzero column scalings (monomial equivalence); automorphism group = monomial matrices fixing C` |
+| | | | | **Named binary codes** | |
+| 39610 | `0x3443` | `8d41ad41` | `Row` | `Hamming code [7, 4, 3]` | `H has as columns the binary representations of 1, ..., 7; perfect single-error-correcting: 2**4 (1 + 7) = 2**7; decoding: the syndrome read as a binary number gives the error position` |
+| 39611 | `0x3444` | `e43d13de` | `Row` | `Weight enumerator of the Hamming code [7, 4]` | `1 + 7 y**3 + 7 y**4 + y**7 (weights 0, 3, 4, 7 with counts 1, 7, 7, 1)` |
+| 39612 | `0x3445` | `c40d492a` | `Row` | `Generalized Hamming codes` | `the q-ary Hamming code of redundancy r has n = (q**r - 1)/(q - 1), k = n - r, d = 3 and is perfect` |
+| 39613 | `0x3446` | `b24fadae` | `Row` | `Simplex code [7, 3, 4]` | `the dual of the Hamming code: every nonzero codeword has weight exactly 4 (2**(r-1) in general for redundancy r)` |
+| 39614 | `0x3447` | `4d8149e4` | `Row` | `Extended Hamming code [8, 4, 4]` | `add an overall parity bit: self-dual, weight enumerator 1 + 14 y**4 + y**8, equal to the first-order Reed-Muller code RM(1, 3)` |
+| 39615 | `0x3448` | `074de9c3` | `Row` | `Repetition and parity-check codes` | `[n, 1, n] repetition and [n, n - 1, 2] even-weight codes are duals of each other; both are MDS` |
+| 39616 | `0x3449` | `df8ba119` | `Row` | `First-order Reed-Muller code RM(1, m)` | `length 2**m, dimension m + 1, distance 2**(m-1); codewords are the evaluations of affine Boolean functions; the dual of RM(r, m) is RM(m - r - 1, m)` |
+| 39617 | `0x344A` | `e1b43c58` | `Row` | `Reed-Muller dimensions` | `dim RM(r, m) = sum_(i=0..r) C(m, i), minimum distance 2**(m - r)` |
+| 39618 | `0x344B` | `1b004b88` | `Row` | `Hadamard code` | `the rows of a Hadamard matrix and their negatives give 2 n codewords of length n with distance n/2; the [2**m, m + 1] first-order Reed-Muller code arises from the Sylvester Hadamard matrix` |
+| 39619 | `0x344C` | `f976044c` | `Row` | `Binary Golay code [23, 12, 7]` | `perfect: 2**12 (1 + 23 + C(23, 2) + C(23, 3)) = 2**23; the extended code [24, 12, 8] is self-dual with weight enumerator 1 + 759 y**8 + 2576 y**12 + 759 y**16 + y**24` |
+| 39620 | `0x344D` | `76aee788` | `Row` | `Perfect codes classification` | `the nontrivial perfect codes are the Hamming codes, the Golay codes [23, 12, 7] (binary) and [11, 6, 5] (ternary) (Tietavainen, van Lint)` |
+| | | | | **Reed-Solomon and algebraic codes** | |
+| 39621 | `0x344E` | `d1248b82` | `Row` | `Reed-Solomon code` | `the [n, k] code over F_q (n <= q) with generator matrix the Vandermonde rows [alpha_j**i], i = 0..k-1, j = 1..n for distinct alpha_j: codewords are evaluations of polynomials of degree < k; it is MDS with d = n - k + 1` |
+| 39622 | `0x344F` | `1524090d` | `Row` | `MDS property from Vandermonde` | `every k x k minor of the Vandermonde generator matrix is nonzero (distinct nodes), so any k positions determine the codeword` |
+| 39623 | `0x3450` | `c289ff30` | `Row` | `Parity-check of a Reed-Solomon code` | `H = [alpha_j**i] with i = 0..n-k-1 (times a diagonal scaling): the dual of a generalized Reed-Solomon code is again generalized Reed-Solomon` |
+| 39624 | `0x3451` | `5a373da3` | `Row` | `Cauchy matrices and MDS codes` | `if C is an k x (n - k) Cauchy matrix over F_q then [I_k \| C] generates an MDS [n, k, n - k + 1] code since every square submatrix of a Cauchy matrix is nonsingular` |
+| 39625 | `0x3452` | `01ea15f9` | `Row` | `MDS conjecture` | `for 2 <= k <= q a q-ary MDS code has length n <= q + 1, except n <= q + 2 when q is even and k = 3 or k = q - 1 (hyperoval codes); proved for prime q by Ball` |
+| 39626 | `0x3453` | `cabe9f46` | `Row` | `BCH bound` | `a cyclic code whose generator polynomial has delta - 1 consecutive roots alpha**b, ..., alpha**(b + delta - 2) has minimum distance at least delta` |
+| 39627 | `0x3454` | `c17fb8c9` | `Row` | `Cyclic codes and circulants` | `a cyclic code of length n is an ideal of F_q[x]/(x**n - 1) generated by a divisor g(x) of x**n - 1; its generator matrix is a (partial) circulant with dimension n - deg g` |
+| 39628 | `0x3455` | `d6dc850f` | `Row` | `Number of codewords of a given weight in an MDS code` | `A_w = C(n, w) sum_(j=0..w-d) (-1)**j C(w, j) (q**(w - d + 1 - j) - 1)` |
+
+
+### Part P302 — Triangular Toeplitz matrices as power series, Riordan arrays, Stirling, Lah and Pascal matrices: product, inverse and determinant rules  (leaves 39629..39653)
+
+
+#### P302.C01 Lower triangular Toeplitz and Riordan matrices (truncation order n; N the lower shift matrix; all matrix identities verified for n = 6 with exact integers)  (leaves 39629..39653, 25 leaves)
+
+| ord | pid | key | kind | expression | Rule |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Lower triangular Toeplitz matrices** | |
+| 39629 | `0x3456` | `43bc1cb9` | `Row` | `Power series correspondence` | `L(f) = sum_(k<n) f_k N**k for f = sum f_k x**k; L(f) L(g) = L(f g mod x**n); the map f -> L(f) is an algebra isomorphism F[x]/(x**n) -> lower triangular Toeplitz matrices` |
+| 39630 | `0x3457` | `30f8a107` | `Row` | `Inverse and determinant` | `L(f)**(-1) = L(1/f) when f_0 != 0; det L(f) = f_0**n; all eigenvalues equal f_0` |
+| 39631 | `0x3458` | `986fa846` | `Row` | `Commutativity` | `lower triangular Toeplitz matrices commute with each other; they are exactly the polynomials in N` |
+| 39632 | `0x3459` | `71783078` | `Row` | `Exponential and logarithm` | `L(exp(f)) = exp(L(f)) for f_0 = 0 and L(log(1 + f)) = log(I + L(f)) for f_0 = 0 (truncated series)` |
+| 39633 | `0x345A` | `8513235f` | `Row` | `Geometric series` | `L(1/(1 - x)) is the lower triangular matrix of ones; its inverse is I - N (ones on the diagonal, -1 on the subdiagonal)` |
+| 39634 | `0x345B` | `b68929c4` | `Row` | `Binomial and Pascal-type matrices` | `L((1 + x)**m) has entries C(m, i - j); L(1/(1 - x)**m) has entries C(m + i - j - 1, i - j) (m-fold partial sums)` |
+| 39635 | `0x345C` | `2aa7c2b0` | `Row` | `Derivative operator` | `the matrix of d/dx on polynomials of degree < n in the monomial basis is the superdiagonal matrix diag(1, 2, ..., n - 1) shifted; exp(t D) is the Taylor shift (Pascal-type matrix with entries C(j, i) t**(j - i))` |
+| 39636 | `0x345D` | `5283c8a7` | `Row` | `Taylor shift matrix` | `the matrix of p(x) -> p(x + t) in the monomial basis is the upper triangular matrix with entries C(j, i) t**(j - i); its inverse is the shift by -t` |
+| 39637 | `0x345E` | `f403aeee` | `Row` | `Generating-function view of convolution` | `the product of two lower triangular Toeplitz matrices applied to the first unit vector gives the coefficients of the product series` |
+| 39638 | `0x345F` | `9fec138c` | `Row` | `Eigenstructure` | `L(f) with f_1 != 0 has a single Jordan block of size n for the eigenvalue f_0` |
+| | | | | **Riordan arrays and Stirling matrices** | |
+| 39639 | `0x3460` | `92b2adf9` | `Row` | `Riordan array` | `R(g, f) has the j-th column with generating function g(x) f(x)**j (g_0 != 0, f_0 = 0, f_1 != 0); lower triangular with diagonal g_0 f_1**j` |
+| 39640 | `0x3461` | `d4efd135` | `Row` | `Riordan group law` | `R(g, f) R(h, l) = R(g (h o f), l o f); identity R(1, x); inverse R(1/(g o f_bar), f_bar) with f_bar the compositional inverse of f` |
+| 39641 | `0x3462` | `c1cae9cb` | `Row` | `Pascal matrix as a Riordan array` | `P = R(1/(1 - x), x/(1 - x)) with entries C(i, j); P**(-1) = R(1/(1 + x), x/(1 + x)) with entries (-1)**(i - j) C(i, j)` |
+| 39642 | `0x3463` | `4b84d978` | `Row` | `Binomial transform` | `b = P a (b_n = sum_k C(n, k) a_k) has inverse a = P**(-1) b; in exponential generating functions B(x) = e**x A(x)` |
+| 39643 | `0x3464` | `6f23643d` | `Row` | `Stirling matrices` | `the matrix of Stirling numbers of the second kind S(n, k) and the matrix of signed Stirling numbers of the first kind s(n, k) are inverses of each other: sum_k s(n, k) S(k, m) = delta_nm` |
+| 39644 | `0x3465` | `bd908422` | `Row` | `Riordan form of the Stirling matrices` | `in exponential generating-function terms S = R_exp(1, e**x - 1) and s = R_exp(1, log(1 + x)) (columns (e**x - 1)**k/k! and (log(1 + x))**k/k!)` |
+| 39645 | `0x3466` | `f358e2ef` | `Row` | `Lah matrix` | `L(n, k) = (n!/k!) C(n - 1, k - 1) (n, k >= 1) has L(n, k)**(-1) = (-1)**(n - k) L(n, k): the signed Lah matrix is an involution` |
+| 39646 | `0x3467` | `e1bb51e8` | `Row` | `Lah numbers and falling factorials` | `x**(n rising) = sum_k L(n, k) x**(k falling), connecting rising and falling factorial bases` |
+| 39647 | `0x3468` | `7ac85b00` | `Row` | `Catalan triangle as a Riordan array` | `the ballot numbers T(n, k) = (k + 1)/(n + 1) C(2n - k, n) form R(C(x), x C(x)) with C the Catalan generating function` |
+| 39648 | `0x3469` | `fd7b0f73` | `Row` | `Fibonacci and Pell matrices` | `Q = [[1, 1],[1, 0]], Q**n = [[F_(n+1), F_n],[F_n, F_(n-1)]]; for Pell numbers P**n with P = [[2, 1],[1, 0]] equals [[Pell_(n+1), Pell_n],[Pell_n, Pell_(n-1)]]` |
+| 39649 | `0x346A` | `fd59b7cd` | `Row` | `Transfer matrix and counting` | `the number of closed walks of length n in a graph is tr(A**n); the number of walks from i to j is (A**n)_ij; the generating function is (I - x A)**(-1)` |
+| 39650 | `0x346B` | `b9c643c2` | `Row` | `Determinant of the Stirling and Lah matrices` | `all three triangular matrices have determinant 1 (unit diagonal for S, s; diagonal n!/n! = 1 for L)` |
+| 39651 | `0x346C` | `db1f94ef` | `Row` | `Product of Pascal and its transpose` | `P P**T is the symmetric Pascal matrix with entries C(i + j, i); det = 1` |
+| 39652 | `0x346D` | `9d139224` | `Row` | `Vandermonde convolution as a matrix identity` | `P(a) P(b) = P(a + b) for the Taylor-shift (generalized Pascal) matrices P(t) with entries C(i, j) t**(i - j)` |
+| 39653 | `0x346E` | `bccc0f6f` | `Row` | `Stirling transform` | `the Stirling transform of a sequence a is b_n = sum_k S(n, k) a_k, inverted by the signed first-kind Stirling matrix: a_n = sum_k s(n, k) b_k` |
+
+
+### Part P303 — Determinants and spanning-tree counts of named graphs; Hankel rank of linear recurrences; determinant of the DFT matrix  (leaves 39654..39666)
+
+
+#### P303.C01 Determinant and rank facts for named matrices (matrix-tree theorem applied to the graph Laplacian; every count verified by exact determinants)  (leaves 39654..39666, 13 leaves)
+
+| ord | pid | key | kind | expression | Value |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Spanning trees of named graphs** | |
+| 39654 | `0x346F` | `611306c8` | `Row` | `Wheel graph W_n (hub joined to an n-cycle)` | `tau(W_n) = L_(2n) - 2 with L the Lucas numbers: tau(W_3) = tau(K_4) = 16, tau(W_4) = 45, tau(W_5) = 121` |
+| 39655 | `0x3470` | `3d444751` | `Row` | `Ladder graph (two paths of n vertices joined by n rungs)` | `tau = ((2 + sqrt 3)**n - (2 - sqrt 3)**n)/(2 sqrt 3): 1, 4, 15, 56, 209 for n = 1..5` |
+| 39656 | `0x3471` | `9ad3f1d2` | `Row` | `Prism graph C_n x K_2` | `tau = (n/2) ((2 + sqrt 3)**n + (2 - sqrt 3)**n - 2): 75 for the triangular prism (n = 3), 384 for the cube (n = 4)` |
+| 39657 | `0x3472` | `6b9af3b8` | `Row` | `Complete graph minus an edge` | `tau(K_n - e) = (n - 2) n**(n-3): 8 for n = 4, 75 for n = 5` |
+| 39658 | `0x3473` | `e5301ecf` | `Row` | `Petersen graph` | `tau = 2000` |
+| 39659 | `0x3474` | `4c3b4380` | `Row` | `Octahedron and cube` | `tau = 384 for both the octahedron graph K_(2,2,2) and the cube graph Q_3` |
+| 39660 | `0x3475` | `c79d2115` | `Row` | `Icosahedron and dodecahedron` | `tau = 5184000 for both graphs` |
+| 39661 | `0x3476` | `ef62a0f3` | `Row` | `Hypercube and complete bipartite graphs` | `tau(Q_d) = 2**(2**d - d - 1) prod_(k=1..d) k**C(d,k); tau(K_(a,b)) = a**(b-1) b**(a-1)` |
+| | | | | **Determinants of adjacency matrices and transform matrices** | |
+| 39662 | `0x3477` | `6f619a0a` | `Row` | `Adjacency determinant of the cycle C_n` | `det A(C_n) = 2 for odd n, 0 for n = 0 (mod 4), and -4 for n = 2 (mod 4)` |
+| 39663 | `0x3478` | `5c2cde68` | `Row` | `Adjacency determinant of the path P_n` | `det A(P_n) = 0 for odd n and (-1)**(n/2) for even n` |
+| 39664 | `0x3479` | `631522f7` | `Row` | `Fibonacci Hankel matrix` | `the matrices [F_(i+j)] have rank 2 for every size n >= 2, so det = 0 for n >= 3 and det [[F_0, F_1],[F_1, F_2]] = -1` |
+| 39665 | `0x347A` | `aa91cbd9` | `Row` | `Hankel rank of a linear recurrence` | `the Hankel matrix [s_(i+j)] of a sequence satisfying a linear recurrence of order k has rank k (Kronecker): geometric sequences give rank 1, Tribonacci numbers rank 3` |
+| 39666 | `0x347B` | `8522b5cd` | `Row` | `Determinant of the unnormalized DFT matrix` | `\|det W_n\| = n**(n/2) (since W W* = n I); with W_jk = e**(-2 pi i j k/n): det W_3 = 3 sqrt 3 i, det W_4 = 16 i, det W_5 = -25 sqrt 5, det W_6 = 216` |
 
 
 # 17. REGENERATION
