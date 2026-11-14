@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**47,827 entries** in **505 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**48,058 entries** in **522 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -24,11 +24,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 | Domain | Name | Id range | Assigned | In overflow | Capacity |
 |:---|:---|:---|---:|---:|---:|
-| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,549 | 0 | 3,072 |
+| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,680 | 0 | 3,072 |
 | SPEC | Special functions | `0x0C00`-`0x17FF` | 1,952 | 0 | 3,072 |
 | ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 3,796 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
-| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
+| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,238 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
 | ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,741 | 0 | 2,560 |
 | PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,747 | 0 | 2,560 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **47,827** patterns; 46,402 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **48,058** patterns; 46,633 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -566,6 +566,23 @@ Assigned **47,827** patterns; 46,402 sit in their domain block and **1,425** are
 | 503 | [Finite-difference schemes II: unitary and dispersive equations, semi-discrete spectra, Runge-Kutta stability limits, positivity](#part-503--finite-difference-schemes-ii-unitary-and-dispersive-equations-semi-discrete-spectra-runge-kutta-stability-limits-positivity) | 1 | 10 |
 | 504 | [Advection-diffusion and Taylor dispersion: steady profiles and effective diffusivities of shear flows](#part-504--advection-diffusion-and-taylor-dispersion-steady-profiles-and-effective-diffusivities-of-shear-flows) | 1 | 5 |
 | 505 | [Elasticity potentials and nonlinear diffusion fronts](#part-505--elasticity-potentials-and-nonlinear-diffusion-fronts) | 1 | 4 |
+| 506 | [Differentiation of parameter-dependent integrals: Leibniz rule applied to named integrals (Frullani, Dirichlet, Gaussian, Bessel, Gamma and zeta type), with closed forms and the derivative in the parameter](#part-506--differentiation-of-parameter-dependent-integrals-leibniz-rule-applied-to-named-integrals-frullani-dirichlet-gaussian-bessel-gamma-and-zeta-type-with-closed-forms-and-the-derivative-in-the-parameter) | 1 | 19 |
+| 507 | [Variational and functional derivatives of named functionals: Euler-Lagrange equations of classical action and energy functionals, first integrals, explicit extremals, second variation and Jacobi equations](#part-507--variational-and-functional-derivatives-of-named-functionals-euler-lagrange-equations-of-classical-action-and-energy-functionals-first-integrals-explicit-extremals-second-variation-and-jacobi-equations) | 1 | 24 |
+| 508 | [Generalised derivatives of named objects: Schwartz distributions, Sobolev weak derivatives, Clarke generalized gradients, Frechet and Gateaux derivatives of named maps and functionals](#part-508--generalised-derivatives-of-named-objects-schwartz-distributions-sobolev-weak-derivatives-clarke-generalized-gradients-frechet-and-gateaux-derivatives-of-named-maps-and-functionals) | 4 | 36 |
+| 509 | [Derivative-based inequalities with exact constants, Lagrange and Cauchy mean points of named functions, mean-value asymptotics and Taylor remainder bounds for named functions](#part-509--derivative-based-inequalities-with-exact-constants-lagrange-and-cauchy-mean-points-of-named-functions-mean-value-asymptotics-and-taylor-remainder-bounds-for-named-functions) | 2 | 21 |
+| 510 | [Implicit, parametric and polar derivative formulas for further named curves: sinusoidal spirals and Cayley sextic, cruciform, bullet-nose, kappa and teardrop curves, cochleoid, Fermat spiral, prolate and curtate cycloids](#part-510--implicit-parametric-and-polar-derivative-formulas-for-further-named-curves-sinusoidal-spirals-and-cayley-sextic-cruciform-bullet-nose-kappa-and-teardrop-curves-cochleoid-fermat-spiral-prolate-and-curtate-cycloids) | 1 | 9 |
+| 511 | [Umbral calculus: delta operators, basic and binomial-type sequences, transfer formula, Pincherle derivative and expansion theorems with named families (exact rational arithmetic)](#part-511--umbral-calculus-delta-operators-basic-and-binomial-type-sequences-transfer-formula-pincherle-derivative-and-expansion-theorems-with-named-families-exact-rational-arithmetic) | 2 | 9 |
+| 512 | [Fractional and q-calculus: Marchaud and Liouville derivatives of exponentials and sinusoids, Riesz derivative of the Gaussian, Gruenwald weights, Abel integral equation, Askey-Wilson operator on continuous q-Hermite polynomials](#part-512--fractional-and-q-calculus-marchaud-and-liouville-derivatives-of-exponentials-and-sinusoids-riesz-derivative-of-the-gaussian-gruenwald-weights-abel-integral-equation-askey-wilson-operator-on-continuous-q-hermite-polynomials) | 2 | 7 |
+| 513 | [Derivatives of matrix-valued and operator-valued functions beyond the standard linear-algebra rules: resolvent, time-ordered exponential, Magnus expansion, analytic functional calculus, Cayley transform and matrix logarithm](#part-513--derivatives-of-matrix-valued-and-operator-valued-functions-beyond-the-standard-linear-algebra-rules-resolvent-time-ordered-exponential-magnus-expansion-analytic-functional-calculus-cayley-transform-and-matrix-logarithm) | 1 | 6 |
+| 514 | [Integral geometry and geometric probability: Crofton, Cauchy, Kubota, Steiner and Poincare kinematic formulas with exact constants, intrinsic volumes of named convex bodies, Buffon-type and Bertrand problems, mean distances, Sylvester four-point problem](#part-514--integral-geometry-and-geometric-probability-crofton-cauchy-kubota-steiner-and-poincare-kinematic-formulas-with-exact-constants-intrinsic-volumes-of-named-convex-bodies-buffon-type-and-bertrand-problems-mean-distances-sylvester-four-point-problem) | 3 | 23 |
+| 515 | [Characteristic classes, Euler characteristics and index-theoretic genera of named manifolds and bundles: Chern, Pontryagin, Todd, L and A-hat genera of projective spaces and hypersurfaces, Gauss-Bonnet and Poincare-Hopf values (exact rational arithmetic)](#part-515--characteristic-classes-euler-characteristics-and-index-theoretic-genera-of-named-manifolds-and-bundles-chern-pontryagin-todd-l-and-a-hat-genera-of-projective-spaces-and-hypersurfaces-gauss-bonnet-and-poincare-hopf-values-exact-rational-arithmetic) | 3 | 15 |
+| 516 | [Lie group and Lie algebra differential identities: higher-order Baker-Campbell-Hausdorff and Zassenhaus terms, symmetric splitting, Milnor frames and curvature of left-invariant metrics, Berger spheres, exponential map of Sl(2,R), Haar measure and volumes](#part-516--lie-group-and-lie-algebra-differential-identities-higher-order-baker-campbell-hausdorff-and-zassenhaus-terms-symmetric-splitting-milnor-frames-and-curvature-of-left-invariant-metrics-berger-spheres-exponential-map-of-sl2r-haar-measure-and-volumes) | 3 | 9 |
+| 517 | [Minimal, ruled and tubular surfaces II: Weierstrass-Enneper data with metric and curvature, higher Enneper surfaces, Moebius strip, Plucker conoid, ruled hyperboloid, tube formula and the monkey saddle](#part-517--minimal-ruled-and-tubular-surfaces-ii-weierstrass-enneper-data-with-metric-and-curvature-higher-enneper-surfaces-moebius-strip-plucker-conoid-ruled-hyperboloid-tube-formula-and-the-monkey-saddle) | 1 | 8 |
+| 518 | [Lorentzian named metrics III: de Sitter and anti-de Sitter slicings, product universes, Schwarzschild-de Sitter, wormhole, Melvin, Vaidya, Godel and pp-wave metrics, Flrw curvature with spatial curvature k, coordinate forms of Schwarzschild](#part-518--lorentzian-named-metrics-iii-de-sitter-and-anti-de-sitter-slicings-product-universes-schwarzschild-de-sitter-wormhole-melvin-vaidya-godel-and-pp-wave-metrics-flrw-curvature-with-spatial-curvature-k-coordinate-forms-of-schwarzschild) | 2 | 18 |
+| 519 | [Spectra of the Laplace-Beltrami and Hodge Laplacians on named manifolds: spheres, projective spaces, flat tori, hyperbolic space and domains, heat-trace expansions, Weyl law and Hodge decomposition examples](#part-519--spectra-of-the-laplace-beltrami-and-hodge-laplacians-on-named-manifolds-spheres-projective-spaces-flat-tori-hyperbolic-space-and-domains-heat-trace-expansions-weyl-law-and-hodge-decomposition-examples) | 1 | 10 |
+| 520 | [Conformal and Moebius geometry in n dimensions, Riemannian submersions and Hopf fibrations, generalised Frenet frames and curves on the 3-sphere (machine-checked)](#part-520--conformal-and-moebius-geometry-in-n-dimensions-riemannian-submersions-and-hopf-fibrations-generalised-frenet-frames-and-curves-on-the-3-sphere-machine-checked) | 3 | 10 |
+| 521 | [Tensor-calculus identities on curved metrics: logarithmic derivative of the volume density, variation of the volume element, Laplacian of coordinate functions](#part-521--tensor-calculus-identities-on-curved-metrics-logarithmic-derivative-of-the-volume-density-variation-of-the-volume-element-laplacian-of-coordinate-functions) | 1 | 3 |
+| 522 | [Kahler geometry and complex-analytic constructions of constant curvature: Kahler potentials of Fubini-Study and Bergman metrics with their Einstein constants, Liouville pullback metrics of curvature plus and minus one (machine-checked)](#part-522--kahler-geometry-and-complex-analytic-constructions-of-constant-curvature-kahler-potentials-of-fubini-study-and-bergman-metrics-with-their-einstein-constants-liouville-pullback-metrics-of-curvature-plus-and-minus-one-machine-checked) | 1 | 4 |
 
 ---
 
@@ -65896,3 +65913,560 @@ Assigned **47,827** patterns; 46,402 sit in their domain block and **1,425** are
 | ID | Expression | Statement |
 |:---|:---|:---|
 | `0x5ED2` | `Exponential-diffusion front` | `u_t = (e**u u_x)_x has u = ln(c (xi0 + c t - x)) for x < xi0 + c t (u -> -infinity at the front, e**u = c (xi0 + c t - x))` |
+
+---
+
+## Part 506 — Differentiation of parameter-dependent integrals: Leibniz rule applied to named integrals (Frullani, Dirichlet, Gaussian, Bessel, Gamma and zeta type), with closed forms and the derivative in the parameter
+
+### 506.1 Parameter derivatives of named definite integrals (differentiation under the integral sign, justified by dominated convergence on the stated parameter range; each closed form was compared with quadrature of the integral and of its differentiated integrand)
+
+#### 506.1.1 Frullani and Dirichlet type integrals
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x060D` | `Frullani integral with exponentials, I(a) = integral(0..inf) (e**(-a*t) - e**(-b*t))/t dt` | `I(a) = ln(b/a) for a, b > 0; dI/da = -1/a = -integral(0..inf) e**(-a*t) dt` |
+| `0x060E` | `Damped Dirichlet integral, I(a) = integral(0..inf) e**(-a*t)*sin(t)/t dt` | `I(a) = arctan(1/a) = pi/2 - arctan(a), a > 0; dI/da = -1/(1 + a**2) = -integral(0..inf) e**(-a*t)*sin(t) dt; I(0+) = pi/2 (Dirichlet integral)` |
+| `0x060F` | `Cosine-defect integral, I(a) = integral(0..inf) (1 - cos(a*t))*e**(-t)/t dt` | `I(a) = (1/2)*ln(1 + a**2); dI/da = a/(1 + a**2) = integral(0..inf) sin(a*t)*e**(-t) dt` |
+| `0x0610` | `Sine integral with a rational weight, I(a) = integral(0..inf) sin(a*t)/(t*(1 + t**2)) dt` | `I(a) = (pi/2)*(1 - e**(-a)), a > 0; dI/da = (pi/2)*e**(-a) = integral(0..inf) cos(a*t)/(1 + t**2) dt, d**2I/da**2 = -(pi/2)*e**(-a)` |
+| `0x0611` | `Arctangent-type integral, I(a) = integral(0..inf) arctan(a*x)/(x*(1 + x**2)) dx` | `I(a) = (pi/2)*ln(1 + a), a > -1; dI/da = pi/(2*(1 + a)) = integral(0..inf) dx/((1 + a**2*x**2)*(1 + x**2))` |
+| `0x0612` | `Logarithmic Poisson-type integral, I(a) = integral(0..inf) ln(1 + a**2*x**2)/(1 + x**2) dx` | `I(a) = pi*ln(1 + a) for a >= 0; dI/da = pi/(1 + a)` |
+| `0x0613` | `Gaussian Frullani integral, I(a) = integral(0..inf) (e**(-x**2) - e**(-a*x**2))/x dx` | `I(a) = (1/2)*ln(a), a > 0; dI/da = 1/(2*a) = integral(0..inf) x*e**(-a*x**2) dx` |
+| `0x0614` | `Moment-generating Mellin integral, I(s) = integral(0..1) (x**s - 1)/ln(x) dx` | `I(s) = ln(1 + s), s > -1; dI/ds = integral(0..1) x**s dx = 1/(1 + s)` |
+| `0x0615` | `Cosine-logarithm integral, I(a) = integral(0..pi/2) ln(1 + a*cos(x))/cos(x) dx` | `I(a) = pi**2/8 - (1/2)*arccos(a)**2, \\|a\\| < 1; dI/da = arccos(a)/sqrt(1 - a**2) = integral(0..pi/2) dx/(1 + a*cos(x))` |
+| `0x0616` | `Logarithm of a Poisson kernel factor, I(a) = integral(0..pi) ln(1 - 2*a*cos(t) + a**2) dt` | `I(a) = 0 for \\|a\\| <= 1 and 2*pi*ln(\\|a\\|) for \\|a\\| >= 1; dI/da = 0 for \\|a\\| < 1, 2*pi/a for \\|a\\| > 1 (the derivative jumps at a = 1)` |
+
+#### 506.1.2 Gaussian, Bessel and Gamma-type integrals
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0617` | `Gaussian cosine transform, I(a) = integral(0..inf) e**(-t**2) cos(2*a*t) dt` | `I(a) = (sqrt(pi)/2)*e**(-a**2); dI/da = -sqrt(pi)*a*e**(-a**2) = -2*integral(0..inf) t*e**(-t**2) sin(2*a*t) dt` |
+| `0x0618` | `Cauchy-Laplace integral with a singular Gaussian, I(a) = integral(0..inf) e**(-t**2 - a**2/t**2) dt` | `I(a) = (sqrt(pi)/2)*e**(-2*a), a >= 0; dI/da = -sqrt(pi)*e**(-2*a) = -2*a*integral(0..inf) t**(-2)*e**(-t**2 - a**2/t**2) dt` |
+| `0x0619` | `Gaussian with linear source, Z(a, b) = integral(-inf..inf) e**(-a*x**2 + b*x) dx` | `Z = sqrt(pi/a)*e**(b**2/(4*a)), a > 0; dZ/db = (b/(2*a))*Z gives the mean b/(2*a), d**2 ln Z/db**2 = 1/(2*a) the variance, d ln Z/da = -1/(2*a) - b**2/(4*a**2)` |
+| `0x061A` | `Mellin integral of 1/(1 + x), I(s) = integral(0..inf) x**(s-1)/(1 + x) dx` | `I(s) = pi/sin(pi*s), 0 < s < 1; dI/ds = integral(0..inf) x**(s-1)*ln(x)/(1 + x) dx = -pi**2*cos(pi*s)/sin(pi*s)**2` |
+| `0x061B` | `Euler integral for Gamma, second logarithmic moment` | `Gamma(s) = integral(0..inf) t**(s-1)*e**(-t) dt; Gamma'(s) = integral t**(s-1)*ln(t)*e**(-t) dt, so Gamma'(1) = -gamma and Gamma''(1) = integral ln(t)**2*e**(-t) dt = gamma**2 + pi**2/6 = 1.97811199065594` |
+| `0x061C` | `Bose integral for the Gamma-zeta product, B(s) = integral(0..inf) t**(s-1)/(e**t - 1) dt` | `B(s) = Gamma(s)*zeta(s) for Re(s) > 1; B'(s) = B(s)*(psi(s) + zeta'(s)/zeta(s)) = integral t**(s-1)*ln(t)/(e**t - 1) dt; at s = 2: B'(2) = (pi**2/6)*(1 - gamma) + zeta'(2) = 0.69545 with zeta'(2) = -0.93754825431584` |
+
+#### 506.1.3 Variable limits, convolutions and repeated integrals
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x061D` | `Leibniz rule with variable limits and a parameter, F(x) = integral(x..x**2) e**(-x*t**2) dt` | `F'(x) = 2*x*e**(-x**5) - e**(-x**3) - integral(x..x**2) t**2*e**(-x*t**2) dt (limits contribute f(b)*b' - f(a)*a', the integrand contributes its partial derivative in x)` |
+| `0x061E` | `Cauchy formula for repeated integration and its x-derivative` | `I_n f(x) = integral(a..x) (x - t)**(n-1)/(n - 1)! f(t) dt satisfies d/dx I_n f = I_(n-1) f, I_0 f = f, and d**n/dx**n I_n f = f (continuous f)` |
+| `0x061F` | `Self-convolution of J_0 and the derivative of a convolution with a Bessel kernel, G(x) = integral(0..x) J_0(t)*J_0(x - t) dt` | `G(x) = sin(x); differentiating under the integral: G'(x) = J_0(0)*J_0(x) - integral(0..x) J_1(x - t)*J_0(t) dt = J_0(x) - (J_1*J_0)(x) = cos(x)` |
+
+---
+
+## Part 507 — Variational and functional derivatives of named functionals: Euler-Lagrange equations of classical action and energy functionals, first integrals, explicit extremals, second variation and Jacobi equations
+
+### 507.1 Euler-Lagrange equations of named functionals (functional derivative delta J/delta u = L_u - d/dx l_(u') for J = integral L(x, u, u') dx; explicit extremals were substituted into the equation numerically)
+
+#### 507.1.1 Geometric and optical functionals in one variable
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0620` | `Arclength functional J[y] = integral(a..b) sqrt(1 + y'**2) dx` | `Euler-Lagrange equation y'' = 0 (straight lines); L_(y'y') = (1 + y'**2)**(-3/2) > 0, so every extremal is a strict minimizer; second variation d**2J[y + t*eta]/dt**2 = integral eta'**2/(1 + y'**2)**(3/2) dx` |
+| `0x0621` | `Brachistochrone functional T[y] = integral sqrt((1 + y'**2)/(2*g*y)) dx (y measured downward from the start)` | `first integral y*(1 + y'**2) = 2*R (Beltrami identity); extremal is the cycloid x = R*(theta - sin(theta)), y = R*(1 - cos(theta)), travel time T = theta_1*sqrt(R/g)` |
+| `0x0622` | `Minimal surface of revolution, area A[y] = 2*pi*integral y*sqrt(1 + y'**2) dx` | `first integral y/sqrt(1 + y'**2) = c; extremal is the catenary y = c*cosh((x - x_0)/c) (catenoid); the Goldschmidt discontinuous solution competes when the end radii are far apart relative to their distance` |
+| `0x0623` | `Fermat functional with refractive index n(y) = 1/y, T[y] = integral sqrt(1 + y'**2)/y dx` | `first integral n/sqrt(1 + y'**2) = 1/R; extremals are the circles x**2 + y**2 = R**2 centered on the axis y = 0 (geodesics of the Poincare half-plane); Snell invariant n(y)*sin(angle to the y-axis) = const` |
+| `0x0624` | `Euler elastica energy E[gamma] = integral((kappa**2)/2 + lambda) ds (length-weighted bending energy)` | `Euler-Lagrange equation kappa'' + kappa**3/2 - lambda*kappa = 0 (arclength derivatives); a circle of radius R is critical exactly for lambda = 1/(2*R**2); straight lines are critical for all lambda` |
+| `0x0625` | `Isoperimetric functional with multiplier, J[y] = integral (y - lambda*sqrt(1 + y'**2)) dx` | `Euler-Lagrange equation 1 + lambda*d/dx(y'/sqrt(1 + y'**2)) = 0, i.e. curvature kappa = -1/lambda constant: extremals are circular arcs of radius \\|lambda\\| (Dido problem)` |
+| `0x0626` | `Hanging chain, potential energy U[y] = integral y*sqrt(1 + y'**2) dx at fixed length integral sqrt(1 + y'**2) dx` | `extremals y = c*cosh((x - x_0)/c) + y_0 (catenary), the multiplier shifts the height y_0; the curve minimizes potential energy among curves of given length and endpoints` |
+
+#### 507.1.2 Field theories and elasticity: Euler-Lagrange equations of action functionals
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0627` | `Dirichlet energy E[u] = (1/2) integral \\|grad u\\|**2 dx` | `first variation -Laplacian(u) = 0 (Laplace equation); second variation d**2E/dt**2 = integral \\|grad eta\\|**2 >= 0, so harmonic functions minimize E for their boundary values` |
+| `0x0628` | `Area functional of a graph, A[u] = integral sqrt(1 + \\|grad u\\|**2) dx dy` | `Euler-Lagrange equation div(grad u/sqrt(1 + \\|grad u\\|**2)) = 0, equivalently (1 + u_y**2)*u_xx - 2*u_x*u_y*u_xy + (1 + u_x**2)*u_yy = 0 (minimal surface equation, mean curvature H = 0); verified for u = ln(cos(y)/cos(x)) (Scherk)` |
+| `0x0629` | `p-Dirichlet energy E[u] = (1/p) integral \\|grad u\\|**p dx, 1 < p < inf` | `Euler-Lagrange equation div(\\|grad u\\|**(p-2)*grad u) = 0 (p-Laplace equation); radial fundamental solution u = r**((p - n)/(p - 1)) for p != n and u = ln(r) for p = n in R**n` |
+| `0x062A` | `Total variation energy (ROF model) E[u] = integral \\|grad u\\| dx + (lambda/2) integral (u - f)**2 dx` | `optimality condition -div(grad u/\\|grad u\\|) + lambda*(u - f) = 0 where grad u != 0 (inclusion 0 in -div(z) + lambda*(u - f) with \\|z\\| <= 1, z = grad u/\\|grad u\\| on grad u != 0); flat regions (staircasing) are preferred, jumps are preserved` |
+| `0x062B` | `Harmonic map energy E[u] = (1/2) integral \\|du\\|**2 for u: M -> S**n in R**(n+1)` | `Euler-Lagrange equation Laplacian(u) + \\|du\\|**2*u = 0 (tension field vanishes); the map x -> x/\\|x\\| from R**3 minus the origin to S**2 satisfies it with \\|du\\|**2 = 2/r**2` |
+| `0x062C` | `Ginzburg-Landau (Allen-Cahn) energy E[u] = integral (1/2)*u_x**2 + (1/4)*(u**2 - 1)**2 dx` | `Euler-Lagrange equation u'' = u**3 - u; heteroclinic kink u = tanh(x/sqrt(2)) with energy 2*sqrt(2)/3 = 0.9428; Bogomolny first integral u'**2/2 = (u**2 - 1)**2/4` |
+| `0x062D` | `phi**4 kink energy, L = (1/2)*phi_t**2 - (1/2)*phi_x**2 - (lambda/4)*(phi**2 - v**2)**2` | `field equation phi_tt - phi_xx = lambda*phi*(v**2 - phi**2); static kink phi = v*tanh(sqrt(lambda/2)*v*x) with energy (2*sqrt(2)/3)*sqrt(lambda)*v**3` |
+| `0x062E` | `Sine-Gordon action, L = (1/2)*phi_t**2 - (1/2)*phi_x**2 - (1 - cos(phi))` | `field equation phi_tt - phi_xx + sin(phi) = 0; kink phi = 4*arctan(e**(gamma*(x - v*t))), gamma = 1/sqrt(1 - v**2), energy 8*gamma` |
+| `0x062F` | `Klein-Gordon action, L = (1/2)*(phi_t**2 - \\|grad phi\\|**2 - m**2*phi**2)` | `field equation phi_tt - Laplacian(phi) + m**2*phi = 0; plane waves cos(omega*t - k.x) with omega**2 = k**2 + m**2; stress-energy density T_00 = (1/2)*(phi_t**2 + \\|grad phi\\|**2 + m**2*phi**2)` |
+| `0x0630` | `Born-Infeld Lagrangian for a static electric field, L = b**2*(1 - sqrt(1 - E**2/b**2))` | `D = dL/dE = E/sqrt(1 - E**2/b**2), so E = D/sqrt(1 + D**2/b**2); point charge Q: D = Q/(4*pi*r**2) gives E(r) = Q/(4*pi*sqrt(r**4 + r_0**4)), r_0**2 = Q/(4*pi*b), field bounded by E(0) = b` |
+| `0x0631` | `Relativistic free particle action S = -m*c**2*integral sqrt(1 - v**2/c**2) dt` | `canonical momentum p = dL/dv = gamma*m*v, energy E = p.v - L = gamma*m*c**2; Euler-Lagrange equation d(gamma*m*v)/dt = 0; for L(v) = -m*sqrt(1 - v**2) (c = 1) the second derivative is L'' = m*(1 - v**2)**(-3/2) = gamma**3*m (longitudinal mass)` |
+| `0x0632` | `Euler-Bernoulli beam energy E[w] = integral (1/2)*E*I*w''**2 - q*w dx` | `Euler-Lagrange equation (fourth order) (E*I*w'')'' = q, natural boundary conditions M = E*I*w'' = 0 and shear V = (E*I*w'')' = 0 at free ends; cantilever of length L under uniform load q: w(x) = q*x**2*(6*L**2 - 4*L*x + x**2)/(24*E*I), tip deflection q*L**4/(8*E*I)` |
+| `0x0633` | `Vibrating string action, L = (1/2)*mu*w_t**2 - (1/2)*T*w_x**2` | `Euler-Lagrange equation mu*w_tt = T*w_xx, wave speed sqrt(T/mu); d'Alembert solution w = f(x - c*t) + g(x + c*t), c = sqrt(T/mu)` |
+
+#### 507.1.3 Second variation, Jacobi equation and stability
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0634` | `Jacobi equation of a one-dimensional functional` | `extremal y_0 of J = integral L(x, y, y') dx: accessory equation -(P*eta')' + Q*eta = 0 with P = L_(y'y'), Q = L_yy - (L_yy')'; conjugate point x_c > a is a zero of the solution with eta(a) = 0, eta'(a) = 1; Legendre condition P > 0 plus no conjugate point on (a, b] gives a weak local minimum` |
+| `0x0635` | `Jacobi equation along a geodesic of the unit sphere` | `eta'' + eta = 0 along a unit-speed great circle: eta(s) = sin(s)*E(s), the first conjugate point is at s = pi (antipode) and the great-circle arc stops minimizing past it; on a surface of curvature K the equation is eta'' + K*eta = 0` |
+| `0x0636` | `Second variation of the Dirichlet energy at the map x/\\|x\\| (Jaeger-Kaul threshold)` | `for variations eta into the closed unit ball of R**n the second variation at u = x/\\|x\\| is integral \\|grad eta\\|**2 - (n - 1)*integral eta**2/r**2, nonnegative for all eta iff the Hardy constant (n - 2)**2/4 >= n - 1, i.e. iff n >= 7 (Jaeger-Kaul); as a map into the sphere S**(n-1) it minimizes the energy for every n >= 3 (Brezis-Coron-Lieb for n = 3, Lin)` |
+| `0x0637` | `Second variation of arclength at a geodesic on a surface` | `d**2L/dt**2 = integral (eta'**2 - K*eta**2) ds for a unit-speed geodesic and normal variation eta*N with fixed endpoints; positive definite while K <= 0 or length < pi/sqrt(K_max)` |
+
+---
+
+## Part 508 — Generalised derivatives of named objects: Schwartz distributions, Sobolev weak derivatives, Clarke generalized gradients, Frechet and Gateaux derivatives of named maps and functionals
+
+### 508.1 Distributional derivatives of named distributions on R and R**n (pairing <T, phi> with test functions phi in C_c^inf; <T', phi> = -<T, phi'>; checks pair with phi = e**(-x**2) by quadrature)
+
+#### 508.1.1 One-variable distributions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0638` | `Derivative of a one-sided exponential, T = H(x)*e**(a*x)` | `T' = delta(x) + a*H(x)*e**(a*x) (jump 1 at 0 produces the delta term); for T = H(x)*f(x), f smooth: T' = f(0)*delta + H*f', T'' = f(0)*delta' + f'(0)*delta + H*f''` |
+| `0x0639` | `Multiplication of delta derivatives by powers of x` | `x**k*delta^(m)(x) = (-1)**k*(m!/(m - k)!)*delta^(m-k)(x) for k <= m and 0 for k > m; in particular x*delta'(x) = -delta(x), x**2*delta''(x) = 2*delta(x), x*delta(x) = 0` |
+| `0x063A` | `Sokhotski-Plemelj formulas` | `1/(x +- i0) = PV(1/x) -+ i*pi*delta(x) (limit eps -> 0+ of 1/(x +- i*eps) in D'); consequently delta(x) = (1/(2*pi*i))*(1/(x - i0) - 1/(x + i0)) and d/dx 1/(x + i0) = -1/(x + i0)**2` |
+| `0x063B` | `Fourier transform of derivatives and powers (F f(w) = integral f(x) e**(-i*w*x) dx)` | `F[delta^(m)] = (i*w)**m, F[x**m] = 2*pi*i**m*delta^(m)(w), F[PV 1/x] = -i*pi*sgn(w), F[H] = pi*delta(w) + PV 1/(i*w), F[sgn] = 2/(i*w) (PV), F[Dirac comb sum_n delta(x - n)] = 2*pi*sum_k delta(w - 2*pi*k)` |
+| `0x063C` | `Second derivative of the triangle function Lambda(x) = max(0, 1 - \\|x\\|)` | `Lambda'(x) = H(x + 1) - 2*H(x) + H(x - 1) (slope +1 on (-1, 0), -1 on (0, 1)), Lambda''(x) = delta(x + 1) - 2*delta(x) + delta(x - 1); Lambda is the cardinal B-spline of degree 1` |
+| `0x063D` | `Derivative of the homogeneous distribution x_+**lambda` | `(x_+**lambda)' = lambda*x_+**(lambda - 1) for Re(lambda) > 0, extended analytically; x_+**lambda has simple poles at lambda = -k, k = 1, 2, ..., with residue delta^(k-1)(x)/(k - 1)! (Gelfand-Shilov); x_+**lambda/Gamma(lambda + 1) is entire in lambda and equals delta^(-lambda-1) at negative integers` |
+
+#### 508.1.2 Distributions in several variables
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x063E` | `Hessian of the Newton potential 1/r in R**3` | `d_i d_j (1/r) = PV (3*x_i*x_j - r**2*delta_ij)/r**5 - (4*pi/3)*delta_ij*delta(x) (Frahm); trace gives Laplacian(1/r) = -4*pi*delta, and grad(1/r) = -x/r**3 in L**1_loc` |
+| `0x063F` | `Divergence and curl of the line vortex field (-y, x, 0)/(x**2 + y**2)` | `curl = 2*pi*delta(x)*delta(y) e_z (circulation 2*pi) and div = 0 as distributions on R**3; the flux field (x, y, 0)/(x**2 + y**2) has div = 2*pi*delta(x)*delta(y), curl = 0` |
+| `0x0640` | `Derivative of the characteristic function of a ball` | `grad 1_(B_R)(x) = -n(x)*delta_(S_R) (n the outward unit normal, delta_(S_R) the surface measure); Laplacian of 1_(B_R) in R**n is -d/dr(delta_(S_R)) in the radial direction, and div(1_(B_R) F) = 1_(B_R) div F - F.n*delta_(S_R)` |
+
+### 508.2 Sobolev weak derivatives of named functions (u in W^(k,p)(Omega) when u and its weak derivatives up to order k are in L^p; B the unit ball of R**n)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0641` | `Power singularity \\|x\\|**alpha in the ball` | `weak gradient grad \\|x\\|**alpha = alpha*\\|x\\|**(alpha - 2)*x, \\|x\\|**alpha in W^(1,p)(B) iff alpha != 0 requires (alpha - 1)*p > -n (with alpha = 0 the constant function), so \\|x\\|**alpha in H^1(B) iff alpha > 1 - n/2` |
+| `0x0642` | `Unbounded H**1 function in the plane, u = ln ln(1/\\|x\\|) on B_(1/2) of R**2` | `weak gradient -x/(\\|x\\|**2*ln(1/\\|x\\|)), \\|grad u\\|_(L**2)**2 = 2*pi*integral(0..1/2) dr/(r*ln(1/r)**2) = 2*pi/ln 2 finite while u is unbounded: H**1 is not contained in L**inf in dimension 2 (borderline Sobolev embedding)` |
+| `0x0643` | `Logarithm \\|x\\|-singularity ln\\|x\\| in R**n` | `ln\\|x\\| in W^(1,p)_loc iff p < n, with weak gradient x/\\|x\\|**2; ln\\|x\\| in BMO but not L**inf` |
+| `0x0644` | `Positive part and absolute value of a Sobolev function (Stampacchia)` | `u in W^(1,p): grad u+ = 1_(u > 0) grad u, grad \\|u\\| = sgn(u) grad u, grad u = 0 a.e. on {u = c} for every constant c; max(u, v) = (u + v + \\|u - v\\|)/2 inherits weak gradient grad u on {u > v}, grad v on {v > u}` |
+| `0x0645` | `Chain rule for weak derivatives` | `u in W^(1,p), G in C**1(R) with G' bounded (or G Lipschitz piecewise C**1): G(u) in W^(1,p) with grad G(u) = G'(u)*grad u (with the convention that grad u = 0 a.e. where u hits a corner of G)` |
+| `0x0646` | `Hat function and the failure of W**(2,p)` | `u(x) = max(0, 1 - \\|x\\|) is in W^(1,inf)(R) with u' = H(x + 1) - 2*H(x) + H(x - 1) but u'' is a combination of three Dirac masses, so u is not in W^(2,p) for any p >= 1 (it is in W^(2-eps,p) fractional and in BV with second derivative a measure)` |
+| `0x0647` | `Heaviside and Cantor functions` | `H is in BV but not in W^(1,1): H' = delta is a measure; the Cantor function c is continuous, c' = 0 a.e., distributional derivative the Cantor measure (singular continuous), so c in BV but not W^(1,1)` |
+
+### 508.3 Clarke generalized gradients and nonsmooth derivatives of named Lipschitz functions (partial_C f(x) = conv{lim grad f(x_k) over sequences x_k -> x avoiding a null set and the nondifferentiability set})
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0648` | `Clarke gradient of the absolute value and its negative at 0` | `partial_C \\|x\\|(0) = partial_C (-\\|x\\|)(0) = [-1, 1]; -\\|x\\| is not Clarke regular at 0: Clarke directional derivative f^o(0; d) = \\|d\\| differs from the one-sided derivative f'(0; d) = -\\|d\\|` |
+| `0x0649` | `Clarke gradient of x**2*sin(1/x) at 0` | `f differentiable at 0 with f'(0) = 0 but f'(x) = 2*x*sin(1/x) - cos(1/x) has limit points filling [-1, 1], so partial_C f(0) = [-1, 1] strictly larger than {f'(0)}` |
+| `0x064A` | `Clarke gradient of the l**1, l**2 and l**infinity norms at 0` | `partial_C \\|x\\|_1(0) = [-1, 1]**n (the unit l**inf ball), partial_C \\|x\\|_2(0) = unit l**2 ball, partial_C \\|x\\|_inf(0) = conv{+-e_i} (the unit l**1 ball); for convex f the Clarke gradient equals the convex subdifferential` |
+| `0x064B` | `Clarke gradient of the l**1 norm at a general point` | `partial_C \\|x\\|_1(x) = product over i of {sgn(x_i)} if x_i != 0 and [-1, 1] if x_i = 0; partial_C \\|x\\|_inf(x) = conv{sgn(x_i)*e_i : \\|x_i\\| = \\|x\\|_inf} for x != 0` |
+| `0x064C` | `Clarke gradient of f(x, y) = \\|x\\| - \\|y\\| at the origin` | `limits of gradients are (+-1, -+1) at all four sign combinations of x, y != 0, so partial_C f(0, 0) = [-1, 1]**2 (square, contains (0, 0)); f is not regular at 0` |
+| `0x064D` | `Clarke gradient of f(x, y) = \\|x**2 - y**2\\| at the origin` | `f is Frechet differentiable at 0 with gradient 0 (since f <= x**2 + y**2) and grad f = +-2*(x, -y) -> 0, so partial_C f(0, 0) = {0}` |
+| `0x064E` | `Clarke gradient of a pointwise maximum` | `f = max_(1<=i<=m) f_i with f_i in C**1: partial_C f(x) = conv{grad f_i(x) : f_i(x) = f(x)}; for f = max(x, y) at points with x = y: conv{(1, 0), (0, 1)}; for min(x, y): the same segment` |
+| `0x064F` | `Rademacher theorem and the chain rule for Clarke gradients` | `a locally Lipschitz f: R**n -> R is differentiable almost everywhere, partial_C f(x) is nonempty, convex, compact, graph upper semicontinuous; chain rule partial_C (g o f)(x) subset conv{partial_C g(f(x)) * partial_C f(x)} with equality when g is C**1 or f regular` |
+| `0x0650` | `Mean value theorem of Lebourg` | `f locally Lipschitz, segment [a, b]: there is a point xi on the open segment and zeta in partial_C f(xi) with f(b) - f(a) = <zeta, b - a>` |
+
+### 508.4 Frechet and Gateaux derivatives of named maps and functionals on function spaces (J a real functional on X, Dj(u)h = d/dt J(u + t h) at t = 0; second derivative D**2J(u)(h, k); each formula was compared with a finite difference in the direction h)
+
+#### 508.4.1 Functionals on Hilbert and Lebesgue spaces
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0651` | `Quadratic form and norm on a Hilbert space` | `Q(x) = <A x, x>: DQ(x)h = <(A + A*)x, h>, D**2Q = <(A + A*)h, k>; N(x) = \\|x\\|**2: DN(x)h = 2<x, h>; \\|x\\| is Frechet differentiable away from 0 with D\\|x\\| h = <x, h>/\\|x\\| and not differentiable at 0` |
+| `0x0652` | `The L**p norm for 1 < p < inf` | `N(u) = \\|u\\|_p: DN(u)h = \\|u\\|_p**(1-p) integral \\|u\\|**(p-2)*u*h dx for u != 0 (Frechet differentiable, p-th power derivative p*integral \\|u\\|**(p-2) u h); the L**1 norm is Gateaux differentiable at u iff u != 0 almost everywhere, with derivative integral sgn(u) h; the sup norm of C[0, 1] is Gateaux differentiable at u iff \\|u\\| attains its maximum at exactly one point` |
+| `0x0653` | `Nemytskii (superposition) operator` | `F(u)(x) = f(u(x)): C[0, 1] -> C[0, 1] is Frechet differentiable for f in C**1 with DF(u)h = f'(u)*h; from L**p to L**p it is Frechet differentiable only for affine f (Gateaux differentiable for f in C**1 with f' bounded), from L**p to L**q, q < p, it is Frechet differentiable if \\|f'(s)\\| <= C(1 + \\|s\\|**(p/r - 1)) with 1/q = 1/p + 1/r` |
+| `0x0654` | `Integral functionals J(u) = integral F(u) dx and energies with gradients` | `DJ(u)h = integral F'(u) h dx, D**2J(u)(h, k) = integral F''(u) h k dx; Dirichlet energy E(u) = (1/2) integral \\|grad u\\|**2: DE(u)h = integral grad u . grad h = -integral Laplacian(u) h for h vanishing on the boundary; L**2 gradient -Laplacian(u)` |
+
+#### 508.4.2 Information functionals on densities
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0655` | `Entropy and relative entropy` | `H(rho) = integral rho*ln(rho): first variation delta H/delta rho = ln(rho) + 1; KL(rho\\|\\|q) = integral rho*ln(rho/q): delta KL/delta rho = ln(rho/q) + 1; second variation integral h**2/rho (positive, convex)` |
+| `0x0656` | `Fisher information functional I(rho) = integral (rho')**2/rho dx` | `first variation delta I/delta rho = (rho'/rho)**2 - 2*rho''/rho (periodic or decaying densities); equivalently I(rho) = 4 integral ((sqrt(rho))')**2 dx` |
+
+#### 508.4.3 Gateaux versus Frechet and derivatives of structural maps
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0657` | `Gateaux differentiable but not Frechet differentiable, f(x, y) = x**4*y/(x**6 + y**2), f(0, 0) = 0` | `every directional derivative at 0 is 0 (so Gateaux derivative is the zero map) but along y = x**3: f(x, x**3) = x/2, not o(\\|(x, x**3)\\|), so f is not Frechet differentiable at 0 (nor continuous in the Frechet sense)` |
+| `0x0658` | `Directional derivatives that exist but are not linear, f(x, y) = x**3/(x**2 + y**2), f(0, 0) = 0` | `D_(a,b) f(0, 0) = a**3/(a**2 + b**2) for a unit direction, not linear in (a, b), so f is not Gateaux differentiable although f is Lipschitz and continuous` |
+| `0x0659` | `Derivative of composition of functions as a map on C**1` | `Comp(f, g) = f o g: (f, g) -> f o g from C**1 x C**1 to C**0 has derivative D Comp(f, g)[df, dg] = df o g + (f' o g)*dg; evaluation ev(f, x) = f(x): D ev(f, x)[h, dx] = h(x) + f'(x)*dx` |
+| `0x065A` | `Derivative of inversion and exponential in a Banach algebra` | `inv(u) = u**(-1): D inv(u)h = -u**(-1)*h*u**(-1); square: D(u**2)h = u*h + h*u; exp: D exp(u)h = integral(0..1) e**(s*u) h e**((1 - s)*u) ds = e**u*(1 - e**(-ad u))/(ad u) h` |
+| `0x065B` | `Derivative of the flow with respect to initial data (variational equation)` | `y' = f(y), y(0) = y_0: the derivative Z(t) = d y(t; y_0)/d y_0 solves Z' = Df(y(t))*Z, Z(0) = I, so det Z(t) = exp(integral_0^t div f(y(s)) ds) (Liouville formula); for the logistic y' = y*(1 - y) the sensitivity is Z = y(t)*(1 - y(t))/(y_0*(1 - y_0))` |
+
+---
+
+## Part 509 — Derivative-based inequalities with exact constants, Lagrange and Cauchy mean points of named functions, mean-value asymptotics and Taylor remainder bounds for named functions
+
+### 509.1 Sharp inequalities between a function and its derivatives (norms are sup norms on R unless stated; constants are best possible)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x065C` | `Favard constants K_r (r = 0, 1, 2, ...)` | `K_r = (4/pi)*sum_(j>=0) (-1)**(j*(r+1))/(2*j + 1)**(r + 1): K_0 = 1, K_1 = pi/2, K_2 = pi**2/8, K_3 = pi**3/24, K_4 = 5*pi**4/384; K_r -> 4/pi as r -> inf with the even-index constants increasing and the odd-index constants decreasing; they are the sharp constants in the Kolmogorov and Favard inequalities` |
+| `0x065D` | `Kolmogorov-Landau inequality for the line (k-th derivative, order r)` | `\\|\\|f^(k)\\|\\|_inf <= (K_(r-k)/K_r**(1-k/r)) * \\|\\|f\\|\\|_inf**(1-k/r) * \\|\\|f^(r)\\|\\|_inf**(k/r) for 0 < k < r, K_s the Favard constants, sharp (Kolmogorov 1939); r = 2, k = 1 gives \\|\\|f'\\|\\|**2 <= 2*\\|\\|f\\|\\|*\\|\\|f''\\|\\|` |
+| `0x065E` | `Bernstein pointwise and Bernstein-Szego inequalities for algebraic polynomials` | `deg p <= n: \\|p'(x)\\| <= n*\\|\\|p\\|\\|/sqrt(1 - x**2) for \\|x\\| < 1 (sup norm on [-1, 1]), and the sharper (1 - x**2)*p'(x)**2 + n**2*p(x)**2 <= n**2*\\|\\|p\\|\\|**2; equality in the second for p = T_n (Chebyshev)` |
+| `0x065F` | `V. A. Markov inequality for higher derivatives of polynomials` | `deg p <= n: \\|\\|p^(k)\\|\\|_(inf,[-1,1]) <= T_n^(k)(1)*\\|\\|p\\|\\|_inf with T_n^(k)(1) = prod_(j=0..k-1) (n**2 - j**2)/(2*j + 1), attained by T_n at x = 1 (k = 1 gives n**2, k = 2 gives n**2*(n**2 - 1)/3)` |
+| `0x0660` | `Wirtinger-Poincare inequalities on an interval of length L (sharp)` | `integral_0^L u'**2 >= (pi/L)**2*integral_0^L u**2 if u(0) = u(L) = 0 (extremal sin(pi*x/L)); >= (pi/(2*L))**2*integral u**2 if u(0) = 0 and u'(L) = 0 (extremal sin(pi*x/(2*L))); >= (pi/L)**2*integral (u - mean)**2 if u'(0) = u'(L) = 0 (extremal cos(pi*x/L)); >= (2*pi/L)**2*integral (u - mean)**2 for L-periodic u` |
+| `0x0661` | `Opial inequality` | `u absolutely continuous on [0, h] with u(0) = u(h) = 0: integral_0^h \\|u*u'\\| dx <= (h/4)*integral_0^h u'**2 dx, equality for the tent u = min(x, h - x); with only u(0) = 0 the constant is h/2` |
+| `0x0662` | `Ostrowski inequality` | `f differentiable on [a, b] with \\|f'\\| <= M: \\|f(x) - (1/(b - a))*integral_a^b f\\| <= (b - a)*(1/4 + (x - (a + b)/2)**2/(b - a)**2)*M, constant 1/4 sharp at the midpoint (equality for f = \\|x - (a + b)/2\\|)` |
+| `0x0663` | `Sharp Sobolev inequality in one dimension` | `u in H^1(R): \\|\\|u\\|\\|_inf**2 <= \\|\\|u\\|\\|_2*\\|\\|u'\\|\\|_2, equality for u = e**(-\\|x\\|) (norms: \\|\\|u\\|\\|_inf = 1, \\|\\|u\\|\\|_2**2 = \\|\\|u'\\|\\|_2**2 = 1)` |
+
+### 509.2 Mean-value points of named functions and asymptotics of intermediate points (Lagrange mean value f(b) - f(a) = f'(xi)*(b - a), 0 < a < b)
+
+#### 509.2.1 Lagrange mean points that are classical means
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0664` | `Lagrange mean point of ln x` | `xi = (b - a)/ln(b/a) (logarithmic mean of a and b), between the geometric and arithmetic means` |
+| `0x0665` | `Lagrange mean point of 1/x` | `xi = sqrt(a*b) (geometric mean)` |
+| `0x0666` | `Lagrange mean point of sqrt(x)` | `xi = ((sqrt(a) + sqrt(b))/2)**2 = (a + b)/4 + sqrt(a*b)/2 (smaller than the arithmetic mean)` |
+| `0x0667` | `Lagrange mean point of x**3` | `xi = sqrt((a**2 + a*b + b**2)/3)` |
+| `0x0668` | `Lagrange mean point of 1/x**2` | `xi = (2*a**2*b**2/(a + b))**(1/3)` |
+| `0x0669` | `Lagrange mean point of x*ln(x)` | `xi = exp((b*ln(b) - a*ln(a))/(b - a) - 1), the identric mean (b**b/a**a)**(1/(b - a))/e` |
+| `0x066A` | `Cauchy mean value point for f = ln x, g = x**2` | `f'(xi)/g'(xi) = (f(b) - f(a))/(g(b) - g(a)) gives 1/(2*xi**2) = ln(b/a)/(b**2 - a**2), so xi = sqrt((b**2 - a**2)/(2*ln(b/a)))` |
+
+#### 509.2.2 Asymptotics of intermediate points and Taylor remainder bounds
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x066B` | `Limit of the Lagrange intermediate point as h -> 0` | `f in C**(n+2), f^(n+2)(a) != 0: f(a + h) - T_n(a + h) = f^(n+1)(a + theta*h)*h**(n+1)/(n + 1)! with theta -> 1/(n + 2) as h -> 0 (mean value theorem n = 0: theta -> 1/2)` |
+| `0x066C` | `Taylor remainder for sin and cos` | `\\|sin(x) - sum_(k=0..m) (-1)**k*x**(2*k+1)/(2*k+1)!\\| <= \\|x\\|**(2*m+3)/(2*m+3)! for all real x; cosine likewise with \\|x\\|**(2*m+2)/(2*m+2)! after the sum up to x**(2*m)` |
+| `0x066D` | `Taylor remainder for ln(1 + x) on [0, 1] (alternating series)` | `\\|ln(1 + x) - sum_(k=1..n) (-1)**(k-1)*x**k/k\\| <= x**(n+1)/(n + 1) for 0 <= x <= 1; the Cauchy form of the remainder for -1 < x < 0 is R_n = (-1)**n*x**(n+1)*(1 - theta)**n/(1 + theta*x)**(n+1) for some theta in (0, 1)` |
+| `0x066E` | `Taylor remainder for arctan on [-1, 1] and the Euler series` | `\\|arctan(x) - sum_(k=0..n) (-1)**k*x**(2*k+1)/(2*k+1)\\| <= \\|x\\|**(2*n+3)/(2*n + 3) for \\|x\\| <= 1 (alternating series bound); Euler series arctan(x) = sum_(k>=0) 2**(2*k)*(k!)**2/(2*k+1)!*x**(2*k+1)/(1 + x**2)**(k+1) converges for all real x` |
+| `0x066F` | `Taylor remainder for the binomial series (1 + x)**alpha` | `Lagrange form R_n(x) = C(alpha, n + 1)*(1 + theta*x)**(alpha - n - 1)*x**(n+1), theta in (0, 1); for x > -1 and alpha >= n + 1 the remainder has the sign of C(alpha, n + 1)*x**(n+1)` |
+| `0x0670` | `Gauss-Lucas theorem and Rolle for polynomials` | `all zeros of p' lie in the convex hull of the zeros of p; if all zeros of p are real, the zeros of p' interlace them (Rolle), and for the quadratic (x - a)*(x - b) the zero of p' is (a + b)/2` |
+
+---
+
+## Part 510 — Implicit, parametric and polar derivative formulas for further named curves: sinusoidal spirals and Cayley sextic, cruciform, bullet-nose, kappa and teardrop curves, cochleoid, Fermat spiral, prolate and curtate cycloids
+
+> **Sources.** slopes and curvature checked by finite differences
+
+### 510.1 Tangent slopes and curvature of named curves (dy/dx at a stated parameter or point; kappa signed curvature (x'y'' - y'x'')/(x'**2 + y'**2)**(3/2))
+
+| ID | Expression | Dy/dx and curvature |
+|:---|:---|:---|
+| `0x0671` | `Sinusoidal spirals r**n = a**n*cos(n*theta), n a nonzero rational` | `tangent direction angle (n + 1)*theta + pi/2, so dy/dx = -cot((n + 1)*theta), radius of curvature rho = a**n*r**(1 - n)/(n + 1); n = 1 circle, n = 2 lemniscate, n = 1/2 cardioid (up to rotation), n = -1 line, n = -2 hyperbola, n = -1/2 parabola, n = 1/3 Cayley sextic` |
+| `0x0672` | `Cayley sextic r = 4*a*cos(theta/3)**3` | `Cartesian form 4*(x**2 + y**2 - a*x)**3 = 27*a**2*(x**2 + y**2)**2; dy/dx = -cot(4*theta/3) (sinusoidal spiral with n = 1/3), radius of curvature rho = (3/4)*(4*a)**(1/3)*r**(2/3)` |
+| `0x0673` | `Cruciform curve a**2/x**2 + b**2/y**2 = 1` | `dy/dx = -a**2*y**3/(b**2*x**3); vertical asymptotes x = +-a and horizontal asymptotes y = +-b; the four branches are symmetric in both axes` |
+| `0x0674` | `Bullet-nose curve a**2/x**2 - b**2/y**2 = 1` | `dy/dx = a**2*y**3/(b**2*x**3); explicit branches y = +-b*x/sqrt(a**2 - x**2) for 0 < \\|x\\| < a, vertical asymptotes x = +-a` |
+| `0x0675` | `Kappa curve x**2*(x**2 + y**2) = a**2*y**2` | `explicit branch y = x**2/sqrt(a**2 - x**2) for \\|x\\| < a with dy/dx = x*(2*a**2 - x**2)/(a**2 - x**2)**(3/2); the y-axis (x = 0) is a double point tangent line, vertical asymptotes x = +-a` |
+| `0x0676` | `Teardrop curve x = cos(t), y = sin(t)*sin(t/2)**m` | `dy/dx = -(cos(t)*sin(t/2)**m + (m/2)*sin(t)*sin(t/2)**(m-1)*cos(t/2))/sin(t); for m = 1 the slope tends to -1 as t -> 0 (the curve closes at the point (1, 0))` |
+| `0x0677` | `Cochleoid r = a*sin(theta)/theta` | `tangent-radius angle psi with tan(psi) = r/(dr/dtheta) = theta*sin(theta)/(theta*cos(theta) - sin(theta)); dy/dx = tan(theta + psi); r -> a as theta -> 0 and the curve is a spiral through the origin accumulating at theta = k*pi` |
+| `0x0678` | `Fermat spiral r**2 = a**2*theta` | `tan(psi) = 2*theta, dy/dx = (tan(theta) + 2*theta)/(1 - 2*theta*tan(theta)), curvature kappa = 2*sqrt(theta)*(4*theta**2 + 3)/(a*(4*theta**2 + 1)**(3/2)) (upper branch)` |
+| `0x0679` | `Prolate and curtate cycloids x = a*t - b*sin(t), y = a - b*cos(t)` | `dy/dx = b*sin(t)/(a - b*cos(t)), kappa = (a*b*cos(t) - b**2)/(a**2 + b**2 - 2*a*b*cos(t))**(3/2); b < a curtate (no cusps), b = a ordinary cycloid with cusps at t = 2*k*pi, b > a prolate (loops, vertical tangents where cos(t) = a/b)` |
+
+---
+
+## Part 511 — Umbral calculus: delta operators, basic and binomial-type sequences, transfer formula, Pincherle derivative and expansion theorems with named families (exact rational arithmetic)
+
+### 511.1 Delta operators and their basic polynomial sequences (Q shift-invariant with Q x = const != 0; basic sequence p_0 = 1, p_n(0) = 0, Q p_n = n*p_(n-1); every entry verified exactly for n <= 6)
+
+| ID | Expression | Basic sequence and identity |
+|:---|:---|:---|
+| `0x067A` | `Forward difference Q = Delta (f(x + 1) - f(x))` | `basic sequence the falling factorials (x)_n = x*(x - 1)*...*(x - n + 1), generating function sum (x)_n*t**n/n! = (1 + t)**x, Delta (x)_n = n*(x)_(n-1); expansion theorem gives Newton series` |
+| `0x067B` | `Backward difference Q = nabla (f(x) - f(x - 1))` | `basic sequence the rising factorials x^(n) = x*(x + 1)*...*(x + n - 1), nabla x^(n) = n*x^(n-1), generating function sum x^(n) t**n/n! = (1 - t)**(-x)` |
+| `0x067C` | `Abel delta operator Q = D*e**(a*D) (Q f(x) = f'(x + a))` | `basic sequence the Abel polynomials A_n(x; a) = x*(x - n*a)**(n-1) (a = 2 checked), of binomial type: Abel's binomial theorem (x + y)*(x + y - n*a)**(n-1) = sum_k C(n, k)*x*(x - k*a)**(k-1)*y*(y - (n - k)*a)**(n-k-1)` |
+| `0x067D` | `Central difference Q = 2*sinh(D/2) (f(x + 1/2) - f(x - 1/2))` | `basic sequence the central factorials x^[n] = x*(x + n/2 - 1)*(x + n/2 - 2)*...*(x - n/2 + 1) (n factors), delta x^[n] = n*x^[n-1]; coefficients of x^[n] in powers of x are the central factorial numbers` |
+| `0x067E` | `Delta operator Q = ln(1 + D)` | `basic sequence the Touchard (exponential Bell) polynomials T_n(x) = sum_k S(n, k)*x**k, generating function e**(x*(e**t - 1)), binomial type T_n(x + y) = sum C(n, k) T_k(x) T_(n-k)(y); Q T_n = n*T_(n-1) with ln(1 + D) = D - D**2/2 + D**3/3 - ...` |
+| `0x067F` | `Delta operator Q = D/(D - 1)` | `basic sequence n!*L_n^(-1)(x) = sum_(k=1..n) (-1)**k*(n!/k!)*C(n - 1, k - 1)*x**k (Laplace polynomials of the Laguerre family with alpha = -1), generating function e**(x*t/(t - 1)); equivalent to D p_n = n*(p_(n-1)' - p_(n-1))` |
+
+### 511.2 Transfer formula, Pincherle derivative and expansion theorem
+
+| ID | Expression | Identity |
+|:---|:---|:---|
+| `0x0680` | `Transfer formula for basic sequences` | `Q = f(D) a delta operator with f(0) = 0, f'(0) != 0: the basic sequence is p_n(x) = x*(D/f(D))**n x**(n-1) for n >= 1 (equivalently p_n(x) = f'(D)*(D/f(D))**(n+1) x**n); f(t) = e**t - 1 gives (x)_n, f(t) = t*e**(a*t) gives D/f(D) = e**(-a*D) and p_n = x*(x - n*a)**(n-1) (Abel)` |
+| `0x0681` | `Pincherle derivative` | `for an operator T on polynomials T' = T*x - x*T = [T, x]; it is a derivation, (S*T)' = S'*T + S*T'; [D**n, x] = n*D**(n-1) and f(D)' = f'(D) for a power series f; Q is a delta operator iff Q commutes with shifts and Q' is invertible` |
+| `0x0682` | `Expansion theorem for a delta operator` | `every polynomial p satisfies p(x) = sum_(k>=0) (Q**k p)(0)/k!*p_k(x) with (p_k) the basic sequence of Q: Newton series for Q = Delta, Taylor series for Q = D, Abel-type expansion for Q = D*e**(a*D); the Sheffer identity s_n(x + y) = sum C(n, k) s_k(x) p_(n-k)(y) holds for every Sheffer sequence of Q` |
+
+---
+
+## Part 512 — Fractional and q-calculus: Marchaud and Liouville derivatives of exponentials and sinusoids, Riesz derivative of the Gaussian, Gruenwald weights, Abel integral equation, Askey-Wilson operator on continuous q-Hermite polynomials
+
+### 512.1 Fractional derivatives on the real line and Abel integral equations (Liouville-Weyl lower terminal -inf for functions decaying in the past; 0 < alpha < 1; quadrature checks of the integral representations)
+
+| ID | Expression | Formula |
+|:---|:---|:---|
+| `0x0683` | `Marchaud representation of the Liouville derivative` | `D**alpha f(x) = (alpha/Gamma(1 - alpha))*integral_0^inf (f(x) - f(x - t))/t**(1 + alpha) dt for 0 < alpha < 1; for f = e**(lambda*x), lambda > 0, the integral equals Gamma(1 - alpha)*lambda**alpha/alpha and D**alpha e**(lambda*x) = lambda**alpha*e**(lambda*x)` |
+| `0x0684` | `Liouville derivative of sine and cosine` | `D**alpha sin(omega*x) = omega**alpha*sin(omega*x + alpha*pi/2), D**alpha cos(omega*x) = omega**alpha*cos(omega*x + alpha*pi/2), omega > 0, any real alpha (alpha = 1 reproduces d/dx, alpha = 2 reproduces d**2/dx**2, alpha = -1 gives the antiderivative -cos(omega*x)/omega)` |
+| `0x0685` | `Riesz (fractional Laplacian) derivative of the Gaussian in one dimension` | `(-Laplacian)**s e**(-x**2) = (1/pi**0.5)*2**(2*s)*Gamma(s + 1/2)*1F1(s + 1/2; 1/2; -x**2) for s > -1/2 (symbol \\|xi\\|**(2*s)); at x = 0 the value is 2**(2*s)*Gamma(s + 1/2)/sqrt(pi) (s = 1: 2, matching -d**2/dx**2 e**(-x**2) = 2 at 0)` |
+| `0x0686` | `Gruenwald-Letnikov weights` | `D**alpha f(x) = lim_(h->0) h**(-alpha)*sum_(k>=0) w_k*f(x - k*h) with w_0 = 1, w_k = (-1)**k*C(alpha, k) = w_(k-1)*(1 - (alpha + 1)/k); first-order accurate in h; on f = x**beta (lower terminal 0) it converges to Gamma(beta + 1)/Gamma(beta + 1 - alpha)*x**(beta - alpha)` |
+| `0x0687` | `Abel integral equation and its inversion` | `integral_0^x phi(t)/(x - t)**alpha dt = f(x), 0 < alpha < 1, f(0) = 0: phi(x) = (sin(pi*alpha)/pi)*d/dx integral_0^x f(t)/(x - t)**(1 - alpha) dt; alpha = 1/2 with f(x) = x gives phi(x) = 2*sqrt(x)/pi (tautochrone: alpha = 1/2 and f = const*sqrt(h) problem)` |
+
+### 512.2 q-calculus and the Askey-Wilson operator (0 < q < 1)
+
+| ID | Expression | Identity |
+|:---|:---|:---|
+| `0x0688` | `Askey-Wilson divided difference operator` | `(D_q f)(x) = (f((q**(1/2)*e**(i*theta) + q**(-1/2)*e**(-i*theta))/2) - f((q**(-1/2)*e**(i*theta) + q**(1/2)*e**(-i*theta))/2))/((q**(1/2) - q**(-1/2))*(e**(i*theta) - e**(-i*theta))/2) with x = cos(theta); D_q maps polynomials of degree n to degree n - 1 and tends to d/dx as q -> 1` |
+| `0x0689` | `Continuous q-Hermite polynomials under the Askey-Wilson operator` | `H_(n+1)(x\|q) = 2*x*H_n(x\|q) - (1 - q**n)*H_(n-1)(x\|q), H_0 = 1, H_1 = 2*x; D_q H_n(x\|q) = 2*q**(-(n-1)/2)*((1 - q**n)/(1 - q))*H_(n-1)(x\|q), n >= 1 (the analogue of H_n' = 2*n*H_(n-1))` |
+
+---
+
+## Part 513 — Derivatives of matrix-valued and operator-valued functions beyond the standard linear-algebra rules: resolvent, time-ordered exponential, Magnus expansion, analytic functional calculus, Cayley transform and matrix logarithm
+
+> **Sources.** machine-checked on random matrices
+
+### 513.1 Derivatives of resolvents, ordered exponentials and operator functions (matrices A, H real unless stated; norms Frobenius; each formula compared with finite differences or quadrature)
+
+| ID | Expression | Derivative or expansion |
+|:---|:---|:---|
+| `0x068A` | `Resolvent R(z) = (A - z*I)**(-1)` | `dR/dz = R**2, d**n R/dz**n = n!*R**(n+1), and the first resolvent identity R(z) - R(w) = (z - w)*R(z)*R(w); the resolvent is analytic off the spectrum with R(z) = -sum_(k>=0) A**k/z**(k+1) for \\|z\\| > rho(A)` |
+| `0x068B` | `Time-ordered exponential, derivative in a parameter (Duhamel formula)` | `U'(t) = A(t, lambda)*U(t), U(0) = I: dU(T)/d(lambda) = integral_0^T U(T)*U(s)**(-1)*(dA/d(lambda))(s)*U(s) ds; for lambda = 0 and A = A_0 + lambda*t*A_1 the integrand is U(T)*U(s)**(-1)*s*A_1*U(s)` |
+| `0x068C` | `Magnus expansion to third order for A(t) = A_0 + t*A_1` | `U(T) = e**(Omega(T)), Omega = integral A + (1/2)*integral_0^T integral_0^(t_1) [A(t_1), A(t_2)] dt_2 dt_1 + ...: Omega(T) = T*A_0 + T**2*A_1/2 - T**3*[A_0, A_1]/12 + O(T**4)` |
+| `0x068D` | `Derivative of the analytic functional calculus` | `f(A) = (1/(2*pi*i))*contour integral f(z)*(z*I - A)**(-1) dz gives f'(A) = (1/(2*pi*i))*contour integral f(z)*(z*I - A)**(-2) dz (contour enclosing the spectrum inside the domain of analyticity); f = exp: f'(A) = e**A; Frechet derivative D f(A)[H] = (1/(2*pi*i))*contour integral f(z)*(z*I - A)**(-1)*H*(z*I - A)**(-1) dz` |
+| `0x068E` | `Cayley transform C(A) = (I - A)*(I + A)**(-1)` | `dC[H] = -2*(I + A)**(-1)*H*(I + A)**(-1); C is an involution (C(C(A)) = A) mapping skew-symmetric A to orthogonal matrices without eigenvalue -1 (and conversely)` |
+| `0x068F` | `Frechet derivative of the matrix logarithm (integral form)` | `D log(A)[H] = integral_0^inf (A + s*I)**(-1)*H*(A + s*I)**(-1) ds for A with no eigenvalue on the closed negative axis; in the eigenbasis of a symmetric A it is the Hadamard product of H with the Loewner matrix (ln(lambda_i) - ln(lambda_j))/(lambda_i - lambda_j), and tr D log(A)[H] = tr(A**(-1)*H)` |
+
+---
+
+## Part 514 — Integral geometry and geometric probability: Crofton, Cauchy, Kubota, Steiner and Poincare kinematic formulas with exact constants, intrinsic volumes of named convex bodies, Buffon-type and Bertrand problems, mean distances, Sylvester four-point problem
+
+### 514.1 Kinematic and Crofton-type formulas (dg = dx dy dphi is the motion measure of the plane with phi in [0, 2*pi); lines are parametrized by dp dtheta; V_j are intrinsic volumes and omega_k = pi**(k/2)/Gamma(k/2 + 1) is the volume of the unit k-ball)
+
+#### 514.1.1 Plane kinematic formulas
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A72` | `Poincare formula for two plane curves` | `integral n(C_1 intersect g*C_2) dg = 4*L_1*L_2 (n counts intersection points, L_i the lengths, g over the motion group with dg = dx dy dphi); two circles of radii r, R meet twice when \\|R - r\\| < d < R + r, giving 2*2*pi*pi*((R + r)**2 - (R - r)**2) = 16*pi**2*r*R = 4*(2*pi*r)*(2*pi*R)` |
+| `0x3A73` | `Principal kinematic formula in the plane (Blaschke-Santalo-Chern)` | `for convex bodies K, L: integral chi(K intersect g*L) dg = 2*pi*(A(K) + A(L)) + L(K)*L(L); the measure of motions bringing K to meet L; discs of radii r, R: 2*pi**2*(r + R)**2 = 2*pi*(pi*r**2 + pi*R**2) + (2*pi*r)*(2*pi*R)` |
+| `0x3A74` | `Blaschke area-overlap formula` | `integral A(K intersect g*L) dg = 2*pi*A(K)*A(L) (translations integrate the overlap to A(K)*A(L), rotations contribute the factor 2*pi)` |
+
+#### 514.1.2 Cauchy-Crofton and Kubota formulas in R**n
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A75` | `Cauchy projection formula (mean projection volume)` | `for a convex body K in R**n the mean (n-1)-volume of the orthogonal projection onto a random hyperplane is (omega_(n-1)/(n*omega_n))*S(K) with S the surface area; n = 2: L/pi (Cauchy), n = 3: S/4, n = 4: 2*S/(3*pi)` |
+| `0x3A76` | `Mean width and the intrinsic volume V_1` | `V_1(K) = (n*omega_n/(2*omega_(n-1)))*b(K) with b the mean width; n = 3: V_1 = 2*b; unit ball b = 2, V_1 = 4; unit cube b = 3/2, V_1 = 3; V_1 of a convex planar body is half its perimeter` |
+| `0x3A77` | `Crofton formula for surface area in R**3` | `A(S) = (1/pi)*integral n(l) dl over the space of lines, dl = dp domega with omega in the half sphere, so the measure of lines meeting a convex body is pi*S/2 and every such line meets the boundary twice` |
+| `0x3A78` | `Mean chord length of a convex body (isotropic uniform random lines)` | `sigma = (n*omega_n/omega_(n-1))*V(K)/S(K): disc of radius R: pi*A/L = pi*R/2; ball in R**3: 4*V/S = 4*R/3; independent of the shape for fixed V/S` |
+| `0x3A79` | `Crofton formula on the unit 2-sphere` | `L(C) = (1/4)*integral over great circles #(C intersect great circle) d(pole) with pole measure the area of S**2 (total 4*pi); a great circle (length 2*pi) meets every other great circle twice: (1/4)*4*pi*2 = 2*pi` |
+
+### 514.2 Steiner polynomial and intrinsic volumes of named convex bodies (Steiner formula V(K + r*B) = sum_(j=0..n) omega_(n-j)*V_j(K)*r**(n-j); V_n = volume, v_(n-1) = s/2, v_0 = 1)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A7A` | `Intrinsic volumes of the ball of radius R in R**n` | `V_j = C(n, j)*(omega_n/omega_(n-j))*R**j; n = 3: V_1 = 4*R, V_2 = 2*pi*R**2, V_3 = 4*pi*R**3/3; the Steiner polynomial reproduces (4*pi/3)*(R + r)**3` |
+| `0x3A7B` | `Intrinsic volumes of the cube of side a in R**n` | `V_j = C(n, j)*a**j; the Steiner polynomial of the cube in R**3 is a**3 + 6*a**2*r + 3*pi*a*r**2 + (4*pi/3)*r**3 (faces, edges with quarter-cylinders, corners with eighth-balls)` |
+| `0x3A7C` | `Intrinsic volumes of the circular cylinder (radius R, height h) in R**3` | `V_3 = pi*R**2*h, V_2 = pi*R**2 + pi*R*h, V_1 = pi*R + h, V_0 = 1; follows from the product rule V_j(K x L) = sum_(i) V_i(K)*V_(j-i)(L) with the disc (1, pi*R, pi*R**2) and the segment (1, h)` |
+| `0x3A7D` | `Product rule for intrinsic volumes` | `K subset R**m, L subset R**n in orthogonal subspaces: V_j(K x L) = sum_(i=0..j) V_i(K)*V_(j-i)(L); equivalently the intrinsic-volume polynomial sum V_j t**j is multiplicative; for a box with sides a_1, ..., a_n it equals prod (1 + a_i*t)` |
+| `0x3A7E` | `Intrinsic volumes of the regular tetrahedron with edge a` | `V_3 = a**3/(6*sqrt(2)), V_2 = sqrt(3)*a**2/2, V_1 = 3*a*(1 - arccos(1/3)/pi) = 1.82454*a (6 edges of length a, exterior dihedral angle pi - arccos(1/3)), V_0 = 1; mean width 0.91227*a` |
+| `0x3A7F` | `Brunn-Minkowski inequality` | `V(K + L)**(1/n) >= V(K)**(1/n) + V(L)**(1/n) for convex bodies, equality iff K, L homothetic; for boxes with sides a_i, b_i it reduces to prod (a_i + b_i)**(1/n) >= prod a_i**(1/n) + prod b_i**(1/n) (AM-GM / Holder)` |
+| `0x3A80` | `Total Gaussian curvature of an ellipsoid (Gauss map covers the sphere once)` | `integral K dA = 4*pi for the ellipsoid x**2/a**2 + y**2/b**2 + z**2/c**2 = 1 with K = 1/(a**2*b**2*c**2*(x**2/a**4 + y**2/b**4 + z**2/c**4)**2); the area of the Gauss image of any closed convex surface is 4*pi` |
+
+### 514.3 Geometric probability, Buffon and Bertrand problems, mean distances and the Sylvester four-point problem (uniform distributions unless stated)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A81` | `Buffon needle with a long needle (length l > d, line spacing d)` | `P(cross) = (2/pi)*((l/d)*(1 - sqrt(1 - (d/l)**2)) + arccos(d/l)); continuous at l = d with value 2/pi and tends to 1 as l -> inf` |
+| `0x3A82` | `Buffon-Laplace needle on a rectangular grid (cells a x b, l <= min(a, b))` | `P(cross at least one line) = (2*l*(a + b) - l**2)/(pi*a*b); a = b = d gives (4*l*d - l**2)/(pi*d**2)` |
+| `0x3A83` | `Bertrand paradox: probability that a random chord of the unit circle is longer than the side sqrt(3) of the inscribed equilateral triangle` | `1/3 for two uniform endpoints on the circle, 1/2 for a uniform distance of the chord from the center along a random radius, 1/4 for a uniform midpoint in the disc (the three natural measures differ)` |
+| `0x3A84` | `Mean distance of two random points in a disc of radius R` | `E\\|X - Y\\| = 128*R/(45*pi) = 0.9054*R (R = 1: density f(d) = (4*d/pi)*(arccos(d/2) - (d/2)*sqrt(1 - d**2/4)) on 0 <= d <= 2)` |
+| `0x3A85` | `Mean distance of two random points in the unit cube` | `E\\|X - Y\\| = (4 + 17*sqrt(2) - 6*sqrt(3) - 7*pi)/105 + (1/5)*ln(1 + sqrt(2)) + (2/5)*ln(2 + sqrt(3)) = 0.661707182` |
+| `0x3A86` | `Mean distance of two random points in a ball of radius R` | `E\\|X - Y\\| = 36*R/35 (R = 1: density f(d) = 3*d**2 - (9/4)*d**3 + (3/16)*d**5 on 0 <= d <= 2)` |
+| `0x3A87` | `Mean distance of two random points on a sphere and on a circle` | `unit sphere S**2: E\\|X - Y\\| = 4/3 (chord length 2*sin(theta/2) with density sin(theta)/2); unit circle: 4/pi` |
+| `0x3A88` | `Sylvester four-point problem` | `four random points in a convex region K: P(convex hull is a triangle) = 4*E[A(triangle)]/A(K); disc: 35/(12*pi**2) = 0.29552, square: 11/36 = 0.30556, triangle: 1/3; the minimum over convex K is attained by the disc (Blaschke), the maximum by the triangle` |
+
+---
+
+## Part 515 — Characteristic classes, Euler characteristics and index-theoretic genera of named manifolds and bundles: Chern, Pontryagin, Todd, L and A-hat genera of projective spaces and hypersurfaces, Gauss-Bonnet and Poincare-Hopf values (exact rational arithmetic)
+
+### 515.1 Characteristic classes and genera of projective spaces (x the hyperplane class, integration over the fundamental class; generating series expanded exactly in rational arithmetic)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A89` | `Todd genus of CP**n` | `Td(CP**n) = [x**n] (x/(1 - e**(-x)))**(n+1) = 1 for every n >= 0 (so chi(CP**n, O) = 1); Todd class series x/(1 - e**(-x)) = 1 + x/2 + x**2/12 - x**4/720 + ...` |
+| `0x3A8A` | `Hirzebruch L-genus of CP**(2m)` | `L(CP**(2m)) = [x**(2m)] (x/tanh(x))**(2m+1) = 1 = signature (Hirzebruch signature theorem); p(CP**n) = (1 + x**2)**(n+1), so p_1(CP**2) = 3*x**2, p_1[CP**2] = 3 = 3*signature` |
+| `0x3A8B` | `A-hat genus of CP**2 and CP**4 (not spin, genus not an integer)` | `A-hat(CP**2) = -p_1/24 = -1/8; A-hat(CP**4) = [x**4] (x/(2*sinh(x/2)))**5 = 3/128` |
+| `0x3A8C` | `Chern numbers of CP**3` | `c(CP**3) = (1 + x)**4: c_1 = 4*x, c_2 = 6*x**2, c_3 = 4*x**3, so c_1**3 = 64, c_1*c_2 = 24, c_3 = 4 = chi; Todd genus c_1*c_2/24 = 1` |
+| `0x3A8D` | `Riemann-Roch on CP**n for the line bundle O(k)` | `chi(CP**n, O(k)) = [x**n] e**(k*x)*(x/(1 - e**(-x)))**(n+1) = C(n + k, n) (the dimension of homogeneous polynomials of degree k in n + 1 variables for k >= 0)` |
+| `0x3A8E` | `Stiefel-Whitney class of real projective space and parallelizability` | `w(RP**n) = (1 + a)**(n+1) in H***(RP**n; Z/2): the total class is trivial iff n + 1 is a power of 2, and RP**n is parallelizable only for n = 1, 3, 7` |
+
+### 515.2 Hypersurfaces, complex surfaces and Calabi-Yau manifolds (h the hyperplane class of the ambient projective space)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A8F` | `Euler characteristic of a smooth hypersurface of degree d in CP**(n+1)` | `chi = d*[h**n] (1 + h)**(n+2)/(1 + d*h); Calabi-Yau case d = n + 2: n = 1 (cubic curve) 0, n = 2 (quartic K3) 24, n = 3 (quintic threefold) -200, n = 4 (sextic fourfold) 2610` |
+| `0x3A90` | `Smooth surface of degree d in CP**3 (invariants)` | `c_1 = (4 - d)*h, c_2 = (d**2 - 4*d + 6)*h**2 with h**2 = d: c_1**2 = d*(4 - d)**2, chi_top = d*(d**2 - 4*d + 6), signature = (c_1**2 - 2*c_2)/3 = d*(4 - d**2)/3, Noether formula chi(O) = (c_1**2 + c_2)/12 = 1 + (d - 1)*(d - 2)*(d - 3)/6 (d = 1: 1, d = 2: quadric, signature 0, d = 3: cubic, signature -5, d = 4: K3, signature -16)` |
+| `0x3A91` | `K3 surface invariants` | `c_1 = 0, c_2 = chi_top = 24, p_1 = c_1**2 - 2*c_2 = -48, signature = p_1/3 = -16, A-hat = -p_1/24 = 2 = chi(O) = (c_1**2 + c_2)/12, b_2 = 22 with intersection form 2*(-E_8) + 3*H, h^(1,1) = 20, h^(2,0) = 1` |
+
+### 515.3 Euler characteristics, Gauss-Bonnet and Poincare-Hopf values of named manifolds
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A92` | `Euler characteristic of named manifolds` | `chi(S**n) = 1 + (-1)**n, chi(T**n) = 0 for n >= 1, chi(RP**n) = 1 for n even and 0 for n odd, chi(CP**n) = chi(HP**n) = n + 1, chi(Gr(k, n)) = C(n, k), chi(full flag manifold of C**n) = n!, chi of every compact Lie group of positive dimension is 0, chi(genus g surface) = 2 - 2*g` |
+| `0x3A93` | `Gauss-Bonnet-Chern on even spheres` | `chi(S**(2n)) = 2 gives vol(S**(2n)) = 2*(2*pi)**n/(2*n - 1)!! for the unit sphere (n = 1: 4*pi, n = 2: 8*pi**2/3, n = 3: 16*pi**3/15)` |
+| `0x3A94` | `Hyperbolic surface area and systole bounds from Gauss-Bonnet` | `closed surface of genus g >= 2 with K = -1: area = 4*pi*(g - 1); a pair of pants has area 2*pi and every closed hyperbolic surface decomposes into 2*g - 2 pairs of pants and 3*g - 3 geodesics` |
+| `0x3A95` | `Poincare-Hopf for named vector fields` | `a gradient field of a Morse function on the 2-sphere (height) has a source (index 1) and a sink (index 1), total 2 = chi(S**2); on the torus the height function gives indices 1, -1, -1, 1 summing to 0 = chi(T**2); no nowhere-vanishing field exists on S**(2n) (hairy ball theorem), odd spheres carry one (x -> J*x)` |
+| `0x3A96` | `Euler class and degree of line bundles on CP**1` | `c_1(O(k)) integrates to k over CP**1; the tautological bundle O(-1) has degree -1, the Hopf fibration S**3 -> S**2 has Chern number -1, the tangent bundle T CP**1 = O(2) has degree 2 = chi(S**2), the normal bundle of a line in CP**2 is O(1)` |
+| `0x3A97` | `Volume of complex projective space with the Fubini-Study metric (holomorphic sectional curvature 4)` | `vol(CP**n) = pi**n/n!, with CP**1 a sphere of radius 1/2 (area pi); vol(S**(2n+1)) = 2*pi**(n+1)/n! gives vol(CP**n) as the quotient by the Hopf circle of length 2*pi` |
+
+---
+
+## Part 516 — Lie group and Lie algebra differential identities: higher-order Baker-Campbell-Hausdorff and Zassenhaus terms, symmetric splitting, Milnor frames and curvature of left-invariant metrics, Berger spheres, exponential map of Sl(2,R), Haar measure and volumes
+
+### 516.1 Exponential map and Baker-Campbell-Hausdorff type expansions (X, Y in a matrix Lie algebra; each series was compared with the matrix logarithm of the product, the remainder scaling as the next order in the size of X, Y)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A98` | `Baker-Campbell-Hausdorff series through fifth order` | `log(e**X e**Y) = X + Y + [X,Y]/2 + ([X,[X,Y]] + [Y,[Y,X]])/12 - [Y,[X,[X,Y]]]/24 - ([Y,[Y,[Y,[Y,X]]]] + [X,[X,[X,[X,Y]]]])/720 + ([X,[Y,[Y,[Y,X]]]] + [Y,[X,[X,[X,Y]]]])/360 + ([Y,[X,[Y,[X,Y]]]] + [X,[Y,[X,[Y,X]]]])/120 + O(6)` |
+| `0x3A99` | `Symmetric (Strang) Baker-Campbell-Hausdorff expansion` | `log(e**(X/2) e**Y e**(X/2)) = X + Y - [X,[X,Y]]/24 - [Y,[X,Y]]/12 + O(5): the local error of Strang splitting is third order in the step size with these two commutator coefficients` |
+| `0x3A9A` | `Zassenhaus formula through third order` | `e**(X+Y) = e**X e**Y e**(-[X,Y]/2) e**([X,[X,Y]]/6 + [Y,[X,Y]]/3) ... (each factor an exponential of a Lie polynomial of increasing degree); error of truncation after the third factor is fourth order` |
+| `0x3A9B` | `Glauber formula when the commutator is central` | `[X,[X,Y]] = [Y,[X,Y]] = 0: e**(X+Y) = e**X e**Y e**(-[X,Y]/2) and e**X e**Y = e**Y e**X e**([X,Y]) (Heisenberg group; exact, the BCH series terminates)` |
+| `0x3A9C` | `Image of the exponential map of SL(2,R)` | `for X in sl(2,R) with det X = d: tr exp(X) = 2*cos(sqrt(d)) if d > 0, 2 if d = 0, 2*cosh(sqrt(-d)) if d < 0, so tr exp(X) >= -2, and a matrix -I + N with N nonzero nilpotent (trace -2) is not an exponential: exp: sl(2,R) -> SL(2,R) is not surjective` |
+
+### 516.2 Left-invariant metrics on three-dimensional unimodular Lie groups and Berger spheres (Milnor frames; Euler-angle forms sigma_i of Su(2) with d sigma_1 = -sigma_2 ^ sigma_3 cyclically)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A9D` | `Berger sphere g_eps = (sigma_1**2 + sigma_2**2 + eps**2*sigma_3**2)/4 on S**3 = SU(2)` | `eps = 1 is the unit round sphere; Ricci eigenvalues 4 - 2*eps**2 (horizontal, multiplicity 2) and 2*eps**2 (Hopf direction), scalar curvature 8 - 2*eps**2, sectional curvature 4 - 3*eps**2 on horizontal planes and eps**2 on planes containing the Hopf field; the Hopf map to S**2(1/2) is a Riemannian submersion with fibers of length 2*pi*eps` |
+| `0x3A9E` | `Positivity thresholds of the Berger spheres` | `Ricci curvature is positive iff eps**2 < 2 (horizontal eigenvalue 4 - 2*eps**2), sectional curvature on horizontal planes is positive iff eps**2 < 4/3; as eps -> 0 the spheres collapse to S**2(1/2) with bounded curvature` |
+
+### 516.3 Haar measure, class-function integration and volumes of compact groups
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3A9F` | `Haar measure of SO(3) in terms of the rotation angle` | `the rotation angle theta in [0, pi] of a Haar-random rotation has density (1 - cos(theta))/pi; E[tr R] = E[1 + 2*cos(theta)] = 0 and E[(tr R)**2] = 1 (character orthogonality)` |
+| `0x3AA0` | `Volume of SU(n) with the Frobenius metric <X, Y> = Re tr(X* Y)` | `vol(SU(n)) = sqrt(n)*(2*pi)**((n**2 + n - 2)/2)/prod_(k=1..n-1) k! (Macdonald); n = 2: 4*sqrt(2)*pi**2, the 3-sphere of radius sqrt(2)` |
+
+---
+
+## Part 517 — Minimal, ruled and tubular surfaces II: Weierstrass-Enneper data with metric and curvature, higher Enneper surfaces, Moebius strip, Plucker conoid, ruled hyperboloid, tube formula and the monkey saddle
+
+> **Sources.** machine-checked from parametrizations
+
+### 517.1 Fundamental forms and curvatures of further surfaces (X(u, v) with E = X_u.X_u, F = X_u.X_v, G = X_v.X_v; K Gaussian, H mean curvature; each entry compared with finite-difference fundamental forms at random points)
+
+#### 517.1.1 Weierstrass-Enneper parametrization
+
+| ID | Expression | Data |
+|:---|:---|:---|
+| `0x3AA1` | `Enneper surfaces of order k (f = 1, g = z**k)` | `X = Re(z - z**(2*k+1)/(2*k+1), i*(z + z**(2*k+1)/(2*k+1)), 2*z**(k+1)/(k+1))/2: E = G = ((1 + \\|z\\|**(2*k))/2)**2, F = 0, H = 0, K = -(4*k*\\|z\\|**(k-1)/(1 + \\|z\\|**(2*k))**2)**2; k = 1 is the classical Enneper surface (K = -16/(1 + \\|z\\|**2)**4 for this scaling)` |
+| `0x3AA2` | `Catenoid and helicoid as Weierstrass data (g = z, f = 1/z**2 and f = i/z**2)` | `catenoid X = (Re(-1/(2*z) - z/2), Re(i*(z/2 - 1/(2*z))), ln\\|z\\|), helicoid with f replaced by i*f (the associate family angle pi/2, height -arg z); both have E = G = (1 + \\|z\\|**2)**2/(4*\\|z\\|**4), K = -16*\\|z\\|**4/(1 + \\|z\\|**2)**4 and H = 0` |
+
+#### 517.1.2 Ruled, one-sided and tubular surfaces
+
+| ID | Expression | Data |
+|:---|:---|:---|
+| `0x3AA3` | `Gaussian curvature of a ruled surface X = c(u) + v*e(u)` | `K = -D**2/W**2 with D = det(c', e, e') and W = E*G - F**2 (nonpositive, vanishing exactly where D = 0, e.g. developable surfaces)` |
+| `0x3AA4` | `Moebius strip X = ((1 + v*cos(u/2))*cos(u), (1 + v*cos(u/2))*sin(u), v*sin(u/2))` | `G = 1, F = 0, E = (1 + v*cos(u/2))**2 + v**2/4, K = -1/(4*E**2) (ruled with D = 1/2); K < 0 everywhere and the total curvature of the strip is negative` |
+| `0x3AA5` | `Plucker conoid X = (u*cos(v), u*sin(v), sin(2*v)) (z = 2*x*y/(x**2 + y**2))` | `E = 1, F = 0, G = u**2 + 4*cos(2*v)**2, K = -4*cos(2*v)**2/(u**2 + 4*cos(2*v)**2)**2 (zero along the rulings v = pi/4 + k*pi/2 where the surface is locally planar)` |
+| `0x3AA6` | `Hyperboloid of one sheet x**2 + y**2 - z**2 = 1 as a ruled surface X = (cos(u) - v*sin(u), sin(u) + v*cos(u), v)` | `E = 1 + v**2, F = 1, G = 2, K = -1/(1 + 2*v**2)**2 = -1/(1 + 2*z**2)**2; the two families of rulings (v -> -v, u -> -u) give a doubly ruled surface` |
+| `0x3AA7` | `Tube of radius r around a space curve (unit speed, curvature kappa, Frenet frame T, N, B): X(s, theta) = gamma(s) + r*(cos(theta)*N + sin(theta)*B)` | `area element dA = r*(1 - r*kappa*cos(theta)) ds dtheta, K = -kappa*cos(theta)/(r*(1 - r*kappa*cos(theta))) independent of the torsion (checked on a helix with r*kappa < 1), mean curvature H = (1 - 2*r*kappa*cos(theta))/(2*r*(1 - r*kappa*cos(theta))); the torus is the case kappa = 1/R, total tube volume pi*r**2*L` |
+| `0x3AA8` | `Monkey saddle z = x**3 - 3*x*y**2` | `K = -36*(x**2 + y**2)/(1 + 9*(x**2 + y**2)**2)**2, zero only at the origin where the Hessian vanishes (a planar point of order 2); K < 0 elsewhere and the Gauss map has degree -2 near the origin` |
+
+---
+
+## Part 518 — Lorentzian named metrics III: de Sitter and anti-de Sitter slicings, product universes, Schwarzschild-de Sitter, wormhole, Melvin, Vaidya, Godel and pp-wave metrics, Flrw curvature with spatial curvature k, coordinate forms of Schwarzschild
+
+> **Sources.** machine-checked by finite differences of the metric
+
+### 518.1 Curvature of named spacetimes (signature -+++, Riemann R^a_bcd = d_c Gamma^a_db - ..., Ricci R_bd = R^a_bad; Ricci, scalar and Kretschmann values compared with finite-difference curvature of the metric at random points)
+
+#### 518.1.1 Maximally symmetric and product spacetimes
+
+| ID | Expression | Curvature |
+|:---|:---|:---|
+| `0x3AA9` | `de Sitter space with closed spatial slices, -dt**2 + (cosh(H*t)/H)**2 dOmega_3**2` | `Ricci R_ab = 3*H**2*g_ab, scalar 12*H**2, Kretschmann 24*H**4 (global chart of de Sitter, minimal spatial sphere radius 1/H at t = 0)` |
+| `0x3AAA` | `de Sitter space with open (hyperbolic) slices, -dt**2 + (sinh(H*t)/H)**2 g_(H**3) (upper half-space coordinates)` | `Ricci R_ab = 3*H**2*g_ab, scalar 12*H**2 (the open slicing covers the interior of the future light cone of a point of the de Sitter hyperboloid, with a coordinate singularity at t = 0)` |
+| `0x3AAB` | `Anti-de Sitter space in global coordinates, -(1 + r**2/L**2) dt**2 + dr**2/(1 + r**2/L**2) + r**2 dOmega_2**2` | `Ricci R_ab = -(3/L**2)*g_ab, scalar -12/L**2, Kretschmann 24/L**4 (maximally symmetric; same Kretschmann as de Sitter with H = 1/L)` |
+| `0x3AAC` | `Einstein static universe, -dt**2 + a**2 dOmega_3**2` | `Ricci R_tt = 0, R_ij = (2/a**2)*g_ij, scalar 6/a**2, Kretschmann 12/a**4; the Einstein tensor G_tt = 3/a**2, G_ij = -(1/a**2)*g_ij supports pressureless dust of density 1/(4*pi*a**2) with Lambda = 1/a**2` |
+| `0x3AAD` | `Nariai spacetime dS_2 x S**2 (both radii b)` | `Ricci R_ab = g_ab/b**2 (Einstein with Lambda = 1/b**2), scalar 4/b**2, Kretschmann 8/b**4; the extremal limit of Schwarzschild-de Sitter where cosmological and black-hole horizons coincide, 9*Lambda*M**2 = 1` |
+| `0x3AAE` | `Bertotti-Robinson spacetime AdS_2 x S**2 (both radii b)` | `Ricci = -g/b**2 on AdS_2 (R_tt = r**2, R_rr = -1/r**2 for b = 1) and +g/b**2 on S**2, scalar curvature 0, Kretschmann 8/b**4; conformally flat, the near-horizon geometry of extremal Reissner-Nordstrom supported by a covariantly constant electric field` |
+
+#### 518.1.2 Black holes and wormholes with simple closed forms
+
+| ID | Expression | Curvature |
+|:---|:---|:---|
+| `0x3AAF` | `Schwarzschild-de Sitter, f = 1 - 2*M/r - Lambda*r**2/3` | `Ricci R_ab = Lambda*g_ab, scalar 4*Lambda, Kretschmann 8*Lambda**2/3 + 48*M**2/r**6; horizons are the roots of f, cosmological horizon r_c and black hole horizon r_b merge at 9*Lambda*M**2 = 1` |
+| `0x3AB0` | `General static spherically symmetric metric -f dt**2 + dr**2/f + r**2 dOmega_2**2 (invariants)` | `scalar curvature R = -f'' - 4*f'/r + 2*(1 - f)/r**2 and Kretschmann K = f''**2 + 4*f'**2/r**2 + 4*(1 - f)**2/r**4, Ricci R_tt = f*(f''/2 + f'/r), R_thetatheta = 1 - f - r*f' (checked with f = 1 - 0.8/r + 0.3/r**2 - 0.2*r**2; Schwarzschild: K = 48*M**2/r**6)` |
+| `0x3AB1` | `Ellis-Bronnikov wormhole, -dt**2 + dr**2 + (r**2 + b**2) dOmega_2**2` | `scalar curvature R = -2*b**2/(r**2 + b**2)**2 (negative everywhere, supported by a phantom scalar field), throat of radius b at r = 0, spatially asymptotically flat on both sides` |
+| `0x3AB2` | `Ingoing Vaidya metric, -(1 - 2*m(v)/r) dv**2 + 2 dv dr + r**2 dOmega_2**2 with m(v) = 0.5 + 0.3*v` | `only Ricci component R_vv = 2*m'(v)/r**2 (null dust of energy density m'/(4*pi*r**2)), scalar curvature 0, Ricci-flat iff m is constant (then Schwarzschild in Eddington-Finkelstein coordinates)` |
+| `0x3AB3` | `Melvin magnetic universe, Lambda**2*(-dt**2 + drho**2 + dz**2) + rho**2*dphi**2/Lambda**2 with Lambda = 1 + B**2*rho**2/4` | `scalar curvature 0 (traceless electromagnetic stress tensor of a uniform-field flux tube), not Ricci-flat; Einstein-Maxwell solution with magnetic field B on the axis` |
+
+#### 518.1.3 Cosmological and wave metrics
+
+| ID | Expression | Curvature |
+|:---|:---|:---|
+| `0x3AB4` | `FLRW with spatial curvature k = 1 and a(t) = t**0.7: -dt**2 + a**2 dOmega_3**2` | `Ricci scalar R = 6*(a''/a + (a'**2 + k)/a**2) with k = 1; Einstein G_tt = 3*(a'**2 + k)/a**2 and G_ij = -(2*a*a'' + a'**2 + k)*g_ij/a**2 (the Friedmann equations with curvature)` |
+| `0x3AB5` | `FLRW with k = -1: -dt**2 + a**2 g_(H**3) with a(t) = t (Milne-type, flat)` | `R = 6*(a''/a + (a'**2 + k)/a**2) = 6*(0 + (1 - 1)/t**2) = 0: with a = t and k = -1 the Friedmann curvature terms cancel (the Milne universe is flat)` |
+| `0x3AB6` | `Plane-fronted wave (pp-wave) -2 du dv + H(u, x, y) du**2 + dx**2 + dy**2 with H = x**2*sin(u) + x*y` | `only Ricci component R_uu = -(1/2)*(H_xx + H_yy) = -sin(u) for this H, scalar curvature 0, all curvature invariants vanish (VSI); vacuum iff H is harmonic in (x, y)` |
+| `0x3AB7` | `Godel universe a**2*(-(dt + e**x dz)**2 + dx**2 + dy**2 + (1/2) e**(2*x) dz**2)` | `scalar curvature R = -1/a**2, Kretschmann 3/a**4; Ricci R_ab = u_a*u_b/a**2 with u = a*(dt + e**x dz) the unit 4-velocity of the dust (homogeneous, rotating, with closed timelike curves)` |
+
+### 518.2 Coordinate forms of the Schwarzschild solution (all Ricci-flat; each form compared with finite-difference Ricci curvature)
+
+| ID | Expression | Metric and relation |
+|:---|:---|:---|
+| `0x3AB8` | `Schwarzschild in isotropic coordinates` | `ds**2 = -((1 - M/(2*rho))/(1 + M/(2*rho)))**2 dt**2 + (1 + M/(2*rho))**4 (drho**2 + rho**2 dOmega**2), r = rho*(1 + M/(2*rho))**2, horizon at rho = M/2; Ricci-flat` |
+| `0x3AB9` | `Schwarzschild in Painleve-Gullstrand coordinates` | `ds**2 = -(1 - 2*M/r) dt**2 + 2*sqrt(2*M/r) dt dr + dr**2 + r**2 dOmega**2: constant-time slices are flat, observers falling from rest at infinity have 4-velocity -dt; Ricci-flat` |
+| `0x3ABA` | `Schwarzschild in outgoing Eddington-Finkelstein coordinates` | `ds**2 = -(1 - 2*M/r) du**2 - 2 du dr + r**2 dOmega**2 with u = t - r - 2*M*ln(r/(2*M) - 1) (retarded time, covers the white hole region); Ricci-flat` |
+
+---
+
+## Part 519 — Spectra of the Laplace-Beltrami and Hodge Laplacians on named manifolds: spheres, projective spaces, flat tori, hyperbolic space and domains, heat-trace expansions, Weyl law and Hodge decomposition examples
+
+### 519.1 Laplace-Beltrami and Hodge spectra (Delta = -div grad = d*delta + delta*d with nonnegative eigenvalues; multiplicities counted with dimension of the eigenspace; exact counts and identities were verified by integer arithmetic, closed forms by finite differences of the Laplacian)
+
+#### 519.1.1 Spheres and projective spaces
+
+| ID | Expression | Spectrum |
+|:---|:---|:---|
+| `0x3ABB` | `Laplace spectrum of real projective space RP**n` | `eigenvalues 2*k*(2*k + n - 1), k = 0, 1, ..., with the multiplicities of the degree 2*k spherical harmonics (only even degrees survive the antipodal identification); RP**2: 2k(2k + 1)` |
+| `0x3ABC` | `Hodge spectrum of coclosed p-forms on S**n` | `coclosed p-forms have eigenvalues (k + p)*(k + n - p - 1), k = 1, 2, ..., exact p-forms have the eigenvalues of coclosed (p - 1)-forms; p = 0 recovers k*(k + n - 1), coexact 1-forms on S**3 have eigenvalues (k + 1)**2 and on S**2 they are *df with eigenvalue k*(k + 1) (standard result, Ikeda-Taniguchi)` |
+| `0x3ABD` | `Heat trace of the round 2-sphere` | `Z(t) = sum_(k>=0) (2*k + 1)*e**(-t*k*(k + 1)) = 1/t + 1/3 + t/15 + 4*t**2/315 + O(t**3) as t -> 0+ (Kac-type expansion with a_1 = integral R/6 = 4*pi*2/(6*4*pi) = 1/3)` |
+
+#### 519.1.2 Flat tori and hyperbolic space
+
+| ID | Expression | Spectrum |
+|:---|:---|:---|
+| `0x3ABE` | `Laplace spectrum of the square flat torus R**2/Z**2` | `eigenvalues 4*pi**2*N, N = m**2 + n**2, with multiplicity r_2(N) = 4*(d_1(N) - d_3(N)) (number of representations as a sum of two squares; d_i counts divisors congruent to i mod 4); eigenfunctions e**(2*pi*i*(m*x + n*y))` |
+| `0x3ABF` | `Laplace and Hodge spectrum of a flat torus R**n/Lambda` | `Laplace eigenvalues 4*pi**2*\\|xi\\|**2 for xi in the dual lattice Lambda*; on p-forms the same eigenvalues with eigenforms e**(2*pi*i*xi.x)*dx_I of multiplicity C(n, p) per dual vector, so the harmonic p-forms (xi = 0) have dimension C(n, p) = b_p` |
+| `0x3AC0` | `Weyl law for the flat torus (Gauss circle problem)` | `N(lambda) = #{eigenvalues <= lambda} ~ omega_n*vol(M)*lambda**(n/2)/(2*pi)**n for any compact n-manifold; torus R**2/Z**2: the count of (m, n) with m**2 + n**2 <= R**2 is pi*R**2 + O(R**(2/3)), R = sqrt(lambda)/(2*pi)` |
+| `0x3AC1` | `Spectrum of hyperbolic space H**n and the function y**s` | `y**s on the upper half-space is an eigenfunction of the Laplacian with eigenvalue s*(n - 1 - s); the continuous spectrum of H**n is [(n - 1)**2/4, inf) and its bottom lambda_0 = (n - 1)**2/4 is attained at s = (n - 1)/2 (H**2: 1/4, H**3: 1)` |
+
+#### 519.1.3 Hodge decomposition and domains
+
+| ID | Expression | Spectrum |
+|:---|:---|:---|
+| `0x3AC2` | `Hodge decomposition on the flat torus T**2 in Fourier modes` | `a 1-form with mode e**(i*(m*x + n*y))*(a*dx + b*dy), (m, n) != 0, splits into the exact part ((m*a + n*b)/(m**2 + n**2))*(m*dx + n*dy)*e**(i(mx+ny)) and the coexact part (the remainder, orthogonal to (m, n)); the harmonic part is the mean value (constant coefficients); H**1(T**2) has dimension 2` |
+| `0x3AC3` | `First Dirichlet and Neumann eigenvalues of the unit disc` | `Dirichlet: lambda_1 = j_(0,1)**2 = 5.783186, lambda_2 = lambda_3 = j_(1,1)**2 = 14.681971; Neumann: mu_1 = (j'_(1,1))**2 = 3.3899 (zero of J_1' at 1.841184); Faber-Krahn: lambda_1 is minimal among all planar domains of area pi` |
+| `0x3AC4` | `Dirichlet spectrum of the equilateral triangle of side a` | `lambda_(m,n) = (16*pi**2/(9*a**2))*(m**2 + m*n + n**2) with m, n >= 1 (Lame); lowest eigenvalue lambda_1 = 16*pi**2/(3*a**2)` |
+
+---
+
+## Part 520 — Conformal and Moebius geometry in n dimensions, Riemannian submersions and Hopf fibrations, generalised Frenet frames and curves on the 3-sphere (machine-checked)
+
+### 520.1 Conformal maps, inversions and conformal change of the Laplacian (R**n with n >= 3 unless stated)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3AC5` | `Distance transformation under inversion in the sphere S(c, r)` | `x* = c + r**2*(x - c)/\\|x - c\\|**2: \\|x* - y*\\| = r**2*\\|x - y\\|/(\\|x - c\\|*\\|y - c\\|), so inversions preserve cross ratios of distances and map spheres and planes to spheres and planes` |
+| `0x3AC6` | `Liouville theorem on conformal maps and the Moebius group` | `for n >= 3 every conformal map between domains of R**n is the restriction of a Moebius transformation (composition of similarities and inversions, C**4 regularity suffices); the group of Moebius transformations of S**n = R**n union {inf} is O(n + 1, 1) of dimension (n + 1)*(n + 2)/2 (n = 2: PSL(2, C), real dimension 6; n = 1: PSL(2, R), dimension 3); for n = 2 every holomorphic map is conformal` |
+| `0x3AC7` | `Yamabe constant of the round sphere` | `Y(S**n, [g_0]) = n*(n - 1)*vol(S**n)**(2/n) (the infimum of the normalized total scalar curvature in the conformal class is attained by the round metric, Obata), n = 3: 6*(2*pi**2)**(2/3) = 43.8; every metric has Y(M, [g]) <= Y(S**n) (Aubin)` |
+
+### 520.2 Riemannian submersions and Hopf fibrations (horizontal and vertical distributions, O'Neill tensors A and T)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3AC8` | `Hopf fibrations as Riemannian submersions: volumes` | `S**1 -> S**3 -> S**2(1/2), S**3 -> S**7 -> S**4(1/2), S**7 -> S**15 -> S**8(1/2) (radius 1/2 base); volumes multiply: vol(S**3) = pi*2*pi, vol(S**7) = (pi**2/6)*(2*pi**2) = pi**4/3, vol(S**15) = (pi**4/840)*(pi**4/3) = pi**8/2520; S**(2n+1) -> CP**n has fibre length 2*pi and vol(CP**n) = pi**n/n!` |
+| `0x3AC9` | `O'Neill formula for sectional curvature` | `for a Riemannian submersion pi: M -> B and orthonormal horizontal X, Y: K_B(pi_* X, pi_* Y) = K_M(X, Y) + 3*\\|A_X Y\\|**2 (A_X Y = vertical part of nabla_X Y = (1/2)*[X, Y]^v), so submersions never decrease horizontal sectional curvature; Hopf S**3 -> S**2(1/2): K_B = 4 = 1 + 3*1` |
+| `0x3ACA` | `Horizontal geodesics and curvature of the base in Hopf submersions` | `geodesics of M that are horizontal at one point stay horizontal and project to geodesics of B; S**(2n+1) -> CP**n(4) has base sectional curvatures between 1 and 4 (holomorphic sectional curvature 4, totally real planes 1), S**(4n+3) -> HP**n between 1 and 4` |
+
+### 520.3 Generalised Frenet frames and curves on spheres
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x3ACB` | `Generalised Frenet curvatures from Gram determinants` | `curve r(t) in R**n with D_k = det(<r^(i), r^(j)>)_(i,j=1..k) (D_0 = 1): kappa_k = sqrt(D_(k-1)*D_(k+1))/(D_k*\\|r'\\|), valid while r', ..., r^(k+1) are independent (k = 1: kappa = \\|r' x r''\\|/\\|r'\\|**3); checked on r = (a*cos t, a*sin t, b*cos 2*t, b*sin 2*t) for kappa_1, kappa_2, kappa_3` |
+| `0x3ACC` | `Frenet-Serret system in R**n` | `e_1' = kappa_1*e_2 (derivative with respect to arclength), e_k' = -kappa_(k-1)*e_(k-1) + kappa_k*e_(k+1) for 1 < k < n, e_n' = -kappa_(n-1)*e_(n-1), with kappa_1, ..., kappa_(n-2) > 0 and kappa_(n-1) of either sign; the curve is determined up to a rigid motion by its curvatures` |
+| `0x3ACD` | `Geodesic curvature of the torus curves (e**(i*p*t), e**(i*q*t))/sqrt(2) in the unit 3-sphere` | `constant geodesic curvature kappa_g = \\|p**2 - q**2\\|/(p**2 + q**2) (speed sqrt((p**2 + q**2)/2)); p = q gives a great circle (the Hopf fibre) with kappa_g = 0, q = 0 gives a circle of radius 1/sqrt(2) with kappa_g = 1; the curves lie on the Clifford torus` |
+| `0x3ACE` | `Darboux frame of a curve on a surface` | `T, n x T, n (unit tangent, tangent normal, surface normal): T' = kappa_g*(n x T) + kappa_n*n, with kappa^2 = kappa_g**2 + kappa_n**2, geodesic torsion tau_g = (n x T).n'; on the unit sphere a circle of angular radius rho has kappa_n = 1 (up to sign), kappa_g = cot(rho), tau_g = 0` |
+
+---
+
+## Part 521 — Tensor-calculus identities on curved metrics: logarithmic derivative of the volume density, variation of the volume element, Laplacian of coordinate functions
+
+> **Sources.** machine-checked on a non-diagonal Berger metric
+
+### 521.1 Coordinate identities for the metric determinant and Christoffel symbols (g = det(g_ij), checked on the left-invariant metric (sigma_1**2 + 1.4**2*sigma_2**2 + 0.7**2*sigma_3**2)/4 in Euler angles at random points)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x3ACF` | `Logarithmic derivative of the volume density` | `d_k ln sqrt(\\|g\\|) = Gamma^i_(ik) (contracted Christoffel symbol); hence div V = V^i_(;i) = (1/sqrt(\\|g\\|))*d_i(sqrt(\\|g\\|)*V^i) and the Lie derivative of the volume form is L_V vol = (div V)*vol` |
+| `0x3AD0` | `Variation of the volume density` | `d/dt sqrt(\\|det(g + t*h)\\|) at t = 0 equals (1/2)*sqrt(\\|g\\|)*g^(ij)*h_ij (Jacobi formula d det = det*tr(g**(-1)*dg)); with delta g^(ij) = -g^(ia)*g^(jb)*h_ab one gets delta sqrt(\\|g\\|) = -(1/2)*sqrt(\\|g\\|)*g_ij*delta g^(ij)` |
+| `0x3AD1` | `Laplace-Beltrami operator on coordinate functions` | `Laplacian x^c = (1/sqrt(\\|g\\|))*d_a(sqrt(\\|g\\|)*g^(ac)) = -g^(ab)*Gamma^c_(ab); so coordinates are harmonic iff g^(ab)*Gamma^c_(ab) = 0 (harmonic or de Donder gauge)` |
+
+---
+
+## Part 522 — Kahler geometry and complex-analytic constructions of constant curvature: Kahler potentials of Fubini-Study and Bergman metrics with their Einstein constants, Liouville pullback metrics of curvature plus and minus one (machine-checked)
+
+### 522.1 Kahler potentials and conformal pullbacks (ds**2 = sum g_(j kbar) dz_j dzbar_k with g_(j kbar) = d_j d_kbar K; Ricci tensor and scalar curvature compared with finite differences of the real metric on C**2 at random points)
+
+| ID | Expression | Curvature |
+|:---|:---|:---|
+| `0x3AD2` | `Fubini-Study metric on CP**n from the potential K = ln(1 + \\|z\\|**2) (holomorphic sectional curvature 4)` | `g_(j kbar) = delta_jk/(1 + \\|z\\|**2) - conj(z_j)*z_k/(1 + \\|z\\|**2)**2; Kahler-Einstein with Ric = 2*(n + 1)*g and scalar curvature 4*n*(n + 1) (n = 2: Ric = 6*g, R = 24; checked)` |
+| `0x3AD3` | `Bergman metric of the unit ball in C**n from K = -ln(1 - \\|z\\|**2) (complex hyperbolic space, holomorphic sectional curvature -4)` | `g_(j kbar) = delta_jk/(1 - \\|z\\|**2) + conj(z_j)*z_k/(1 - \\|z\\|**2)**2; Kahler-Einstein with Ric = -2*(n + 1)*g and scalar curvature -4*n*(n + 1) (n = 2: Ric = -6*g, R = -24; checked); n = 1 is the Poincare disc of curvature -4` |
+| `0x3AD4` | `Liouville pullback metric of curvature -1 on the unit disc` | `for f holomorphic with \\|f\\| < 1 and f' != 0: g = 4*\\|f'\\|**2*\\|dz\\|**2/(1 - \\|f\\|**2)**2 has Gaussian curvature -1 (pullback of the Poincare metric by the local isometry f); checked for f = z**2 + z; every metric of constant curvature -1 is locally of this form (Liouville)` |
+| `0x3AD5` | `Liouville pullback metric of curvature +1` | `g = 4*\\|f'\\|**2*\\|dz\\|**2/(1 + \\|f\\|**2)**2 has Gaussian curvature +1 for f holomorphic or meromorphic with f' != 0 (pullback of the round sphere under the stereographic coordinate f; checked for f = z**2 + z); curvature 0 for g = \\|f'\\|**2*\\|dz\\|**2` |
