@@ -39,7 +39,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `SPEC` | Special functions | `0x0C`-`0x17` | `0x0C00`-`0x17FF` | 3,072 | 1,596 | 0 | 1,476 | 52.0% |
 | `ML` | Machine learning, autodiff and framework rules | `0x18`-`0x27` | `0x1800`-`0x27FF` | 4,096 | 2,394 | 0 | 1,702 | 58.4% |
 | `LA` | Vectors, matrices and tensors | `0x28`-`0x35` | `0x2800`-`0x35FF` | 3,584 | 3,196 | 0 | 388 | 89.2% |
-| `VC` | Vector calculus, tensor calculus and coordinate systems | `0x36`-`0x3F` | `0x3600`-`0x3FFF` | 2,560 | 628 | 0 | 1,932 | 24.5% |
+| `VC` | Vector calculus, tensor calculus and coordinate systems | `0x36`-`0x3F` | `0x3600`-`0x3FFF` | 2,560 | 1,138 | 0 | 1,422 | 44.5% |
 | `GEO` | Geometry: curves, surfaces, conics, polytopes, transformations | `0x40`-`0x4D` | `0x4000`-`0x4DFF` | 3,584 | 3,224 | 0 | 360 | 90.0% |
 | `ODE` | Ordinary differential equations | `0x4E`-`0x57` | `0x4E00`-`0x57FF` | 2,560 | 1,190 | 0 | 1,370 | 46.5% |
 | `PDE` | Partial differential equations and mathematical physics equations | `0x58`-`0x61` | `0x5800`-`0x61FF` | 2,560 | 1,572 | 0 | 988 | 61.4% |
@@ -66,7 +66,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 0 | 0 | 768 | 0.0% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **40,119** patterns; **38,694** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
+Totals: **40,629** patterns; **39,204** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 

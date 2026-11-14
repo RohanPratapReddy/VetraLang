@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**40,119 entries** in **312 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**40,629 entries** in **328 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -28,7 +28,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | SPEC | Special functions | `0x0C00`-`0x17FF` | 1,596 | 0 | 3,072 |
 | ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,394 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
-| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 628 | 0 | 2,560 |
+| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
 | ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,190 | 0 | 2,560 |
 | PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,572 | 0 | 2,560 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 0 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **40,119** patterns; 38,694 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **40,629** patterns; 39,204 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -373,6 +373,22 @@ Assigned **40,119** patterns; 38,694 sit in their domain block and **1,425** are
 | 310 | [Approximation theory: best approximation, Chebyshev theory, interpolation, Bernstein and Jackson theorems, widths, rational approximation](#part-310--approximation-theory-best-approximation-chebyshev-theory-interpolation-bernstein-and-jackson-theorems-widths-rational-approximation) | 1 | 40 |
 | 311 | [Asymptotic analysis: Laplace, stationary phase, steepest descent, Watson, Darboux, asymptotic series and special-function expansions](#part-311--asymptotic-analysis-laplace-stationary-phase-steepest-descent-watson-darboux-asymptotic-series-and-special-function-expansions) | 1 | 37 |
 | 312 | [Topology-light: compactness, separation, metrization and completeness theorems](#part-312--topology-light-compactness-separation-metrization-and-completeness-theorems) | 1 | 6 |
+| 313 | [Riemannian and Lorentzian named metrics I: surfaces and 3-manifolds, Christoffel symbols, curvature, Laplace-Beltrami](#part-313--riemannian-and-lorentzian-named-metrics-i-surfaces-and-3-manifolds-christoffel-symbols-curvature-laplace-beltrami) | 1 | 76 |
+| 314 | [Vector and tensor calculus in cylindrical and spherical components: gradient of a vector, Hessian, vector Laplacian, convective derivative, Lie bracket, tensor divergence, strain rate](#part-314--vector-and-tensor-calculus-in-cylindrical-and-spherical-components-gradient-of-a-vector-hessian-vector-laplacian-convective-derivative-lie-bracket-tensor-divergence-strain-rate) | 1 | 61 |
+| 315 | [Named vector and scalar fields in R**3: divergence, curl, gradient and Laplacian of classical flows, potentials, vortices and Beltrami fields (machine-checked)](#part-315--named-vector-and-scalar-fields-in-r3-divergence-curl-gradient-and-laplacian-of-classical-flows-potentials-vortices-and-beltrami-fields-machine-checked) | 1 | 32 |
+| 316 | [Named plane and space curves: speed, curvature, torsion, radius of curvature](#part-316--named-plane-and-space-curves-speed-curvature-torsion-radius-of-curvature) | 1 | 16 |
+| 317 | [Named surfaces: first and second fundamental forms, Gaussian and mean curvature, minimal and constant-curvature surfaces](#part-317--named-surfaces-first-and-second-fundamental-forms-gaussian-and-mean-curvature-minimal-and-constant-curvature-surfaces) | 1 | 13 |
+| 318 | [Flat three-space in curvilinear coordinates: Christoffel symbols of parabolic, elliptic, spheroidal, toroidal and bispherical systems (machine-checked, Riemann = 0)](#part-318--flat-three-space-in-curvilinear-coordinates-christoffel-symbols-of-parabolic-elliptic-spheroidal-toroidal-and-bispherical-systems-machine-checked-riemann--0) | 1 | 10 |
+| 319 | [Vector-calculus identities II: second-order and composite identities, commutators, Clebsch and angular-momentum operators](#part-319--vector-calculus-identities-ii-second-order-and-composite-identities-commutators-clebsch-and-angular-momentum-operators) | 1 | 20 |
+| 320 | [Killing and conformal Killing vector fields of named spaces, with Lie algebra relations](#part-320--killing-and-conformal-killing-vector-fields-of-named-spaces-with-lie-algebra-relations) | 1 | 21 |
+| 321 | [Differential forms on named spaces: exterior derivatives, closed-not-exact forms, Maurer-Cartan and Cartan structure equations](#part-321--differential-forms-on-named-spaces-exterior-derivatives-closed-not-exact-forms-maurer-cartan-and-cartan-structure-equations) | 1 | 22 |
+| 322 | [Trigonometry and geodesics on the model spaces of constant curvature: spherical and hyperbolic triangles, distances, circles, parallelism angle, geodesic curves](#part-322--trigonometry-and-geodesics-on-the-model-spaces-of-constant-curvature-spherical-and-hyperbolic-triangles-distances-circles-parallelism-angle-geodesic-curves) | 1 | 19 |
+| 323 | [Potentials and integral formulas in R**3 and R**2: Poincare-lemma homotopy formulas, stream functions, vector-field index, area and volume by line and surface integrals, cigar soliton (machine-checked)](#part-323--potentials-and-integral-formulas-in-r3-and-r2-poincare-lemma-homotopy-formulas-stream-functions-vector-field-index-area-and-volume-by-line-and-surface-integrals-cigar-soliton-machine-checked) | 1 | 14 |
+| 324 | [Global Riemannian geometry I: comparison theorems, spectral bounds, curvature and topology, heat-kernel invariants](#part-324--global-riemannian-geometry-i-comparison-theorems-spectral-bounds-curvature-and-topology-heat-kernel-invariants) | 1 | 58 |
+| 325 | [Connections, curvature operators, holonomy, Kahler and homogeneous geometry](#part-325--connections-curvature-operators-holonomy-kahler-and-homogeneous-geometry) | 1 | 50 |
+| 326 | [Curvature decompositions, conformal geometry, Ricci flow and variational formulas](#part-326--curvature-decompositions-conformal-geometry-ricci-flow-and-variational-formulas) | 1 | 46 |
+| 327 | [Curves and surfaces II: intrinsic equations, geodesic curvature, curvature-line and asymptotic equations, ruled and parallel surfaces, global theorems](#part-327--curves-and-surfaces-ii-intrinsic-equations-geodesic-curvature-curvature-line-and-asymptotic-equations-ruled-and-parallel-surfaces-global-theorems) | 1 | 40 |
+| 328 | [Riemannian and Lorentzian named metrics II: warped products, static metrics, Kaluza-Klein reduction, Taub-Nut, homogeneous cosmologies, conformally flat families (machine-checked)](#part-328--riemannian-and-lorentzian-named-metrics-ii-warped-products-static-metrics-kaluza-klein-reduction-taub-nut-homogeneous-cosmologies-conformally-flat-families-machine-checked) | 1 | 12 |
 
 ---
 
@@ -52891,3 +52907,894 @@ Assigned **40,119** patterns; 38,694 sit in their domain block and **1,425** are
 | `0xE9FD` | `Cantor intersection theorem` | `nested nonempty closed sets with diameters tending to 0 in a complete metric space intersect in exactly one point` |
 | `0xE9FE` | `Urysohn metrization theorem` | `a second-countable regular Hausdorff space is metrizable` |
 | `0xE9FF` | `Completion of a metric space` | `every metric space embeds isometrically and densely in a unique (up to isometry) complete metric space` |
+
+---
+
+## Part 313 — Riemannian and Lorentzian named metrics I: surfaces and 3-manifolds, Christoffel symbols, curvature, Laplace-Beltrami
+
+> **Sources.** machine-checked by finite differences of the metric
+
+### 313.1 Rules
+
+> **Note.** Conventions: R^a_bcd = d_c Gamma^a_db - d_d Gamma^a_cb + Gamma^a_ce Gamma^e_db - Gamma^a_de Gamma^e_cb, Ricci R_bd = R^a_bad, K = Gaussian curvature; only nonzero Christoffel symbols are listed (Gamma^k_ij = Gamma^k_ji); coordinate names are the symbols spelled out. Every row was verified at random points by 4th-order finite differences of the metric.
+
+#### 313.1.1 2-D surfaces and constant-curvature models
+
+| ID | Expression | Nonzero Christoffel symbols, curvature |
+|:---|:---|:---|
+| `0x3874` | `Poincare disk H**2` | `ds**2 = 4 (dx**2 + dy**2)/(1 - x**2 - y**2)**2 on x**2 + y**2 < 1; Gamma^x_xx = 2*x/(1-x**2-y**2); Gamma^x_xy = 2*y/(1-x**2-y**2); Gamma^x_yy = -2*x/(1-x**2-y**2); Gamma^y_xx = -2*y/(1-x**2-y**2); Gamma^y_xy = 2*x/(1-x**2-y**2); Gamma^y_yy = 2*y/(1-x**2-y**2)` |
+| `0x3875` | `Poincare disk H**2: curvature` | `K = -1, Ricci scalar -2, Kretschmann 4; geodesics are circles orthogonal to the boundary` |
+| `0x3876` | `Poincare disk H**2: Laplace-Beltrami` | `((1-x**2-y**2)**2/4)*(f_xx+f_yy)` |
+| `0x3877` | `Hyperbolic plane, geodesic polar` | `ds**2 = dr**2 + sinh(r)**2 dphi**2 (r > 0); Gamma^r_phiphi = -sinh(r)*cosh(r); Gamma^phi_rphi = coth(r)` |
+| `0x3878` | `Hyperbolic plane, geodesic polar: curvature` | `K = -G_rr/G with sqrt(G) = sinh r gives K = -1; circumference 2 pi sinh r, area 2 pi (cosh r - 1)` |
+| `0x3879` | `Hyperbolic plane, geodesic polar: Laplace-Beltrami` | `f_rr+coth(r)*f_r+f_phiphi/sinh(r)**2` |
+| `0x387A` | `Hyperbolic plane, horocyclic (pseudosphere) coordinates` | `ds**2 = dy**2 + e**(2 y) dx**2 (x, y in R); with u = -y the metric du**2 + e**(-2 u) dv**2 is the pseudosphere (tractrix revolution) metric; Gamma^y_xx = -exp(2*y); Gamma^x_yx = 1` |
+| `0x387B` | `Hyperbolic plane, horocyclic (pseudosphere) coordinates: curvature` | `K = -1 (the pseudosphere realizes u > 0, v in [0, 2 pi) with x periodic)` |
+| `0x387C` | `Hyperbolic plane, Fermi (equidistant) coordinates` | `ds**2 = dt**2 + cosh(t)**2 dx**2 (t = signed distance from a geodesic, x arclength along it); Gamma^t_xx = -sinh(t)*cosh(t); Gamma^x_tx = tanh(t)` |
+| `0x387D` | `Hyperbolic plane, Fermi (equidistant) coordinates: curvature` | `K = -1; the curves t = const are hypercycles with geodesic curvature tanh t` |
+| `0x387E` | `Hyperbolic plane, Klein (projective) disk` | `ds**2 = (dx**2 + dy**2)/(1 - r**2) + (x dx + y dy)**2/(1 - r**2)**2, r**2 = x**2 + y**2 < 1` |
+| `0x387F` | `Hyperbolic plane, Klein (projective) disk: curvature` | `K = -1; geodesics are straight chords` |
+| `0x3880` | `Round sphere, stereographic coordinates` | `ds**2 = 4 (dx**2 + dy**2)/(1 + x**2 + y**2)**2 (unit sphere minus a pole); Gamma^x_xx = -2*x/(1+x**2+y**2); Gamma^x_xy = -2*y/(1+x**2+y**2); Gamma^x_yy = 2*x/(1+x**2+y**2); Gamma^y_xx = 2*y/(1+x**2+y**2); Gamma^y_xy = -2*x/(1+x**2+y**2); Gamma^y_yy = -2*y/(1+x**2+y**2)` |
+| `0x3881` | `Round sphere, stereographic coordinates: curvature` | `K = 1, Ricci scalar 2, Kretschmann 4` |
+| `0x3882` | `Round sphere, stereographic coordinates: Laplace-Beltrami` | `((1+x**2+y**2)**2/4)*(f_xx+f_yy)` |
+| `0x3883` | `Round sphere, Mercator coordinates` | `ds**2 = sech(u)**2 (du**2 + dv**2) (u = ln tan(pi/4 + latitude/2), v = longitude); Gamma^u_uu = -tanh(u); Gamma^u_vv = tanh(u); Gamma^v_uv = -tanh(u)` |
+| `0x3884` | `Round sphere, Mercator coordinates: curvature` | `K = 1; conformal factor e**(2 w) = sech(u)**2, K = -e**(-2 w) Laplacian w` |
+| `0x3885` | `Round sphere, Lambert cylindrical equal-area coordinates` | `ds**2 = dz**2/(1 - z**2) + (1 - z**2) dphi**2 (z = cos theta in (-1, 1)); area element dz dphi; Gamma^z_zz = z/(1-z**2); Gamma^z_phiphi = z*(1-z**2); Gamma^phi_zphi = -z/(1-z**2)` |
+| `0x3886` | `Round sphere, Lambert cylindrical equal-area coordinates: curvature` | `K = 1; the area element is dz dphi (Archimedes)` |
+| `0x3887` | `Round sphere, latitude coordinates` | `ds**2 = dt**2 + cos(t)**2 dphi**2 (t = latitude in (-pi/2, pi/2)); Gamma^t_phiphi = sin(t)*cos(t); Gamma^phi_tphi = -tan(t)` |
+| `0x3888` | `Round sphere, latitude coordinates: curvature` | `K = 1` |
+| `0x3889` | `Round sphere, orthographic (disk) coordinates` | `ds**2 = dx**2 + dy**2 + (x dx + y dy)**2/(1 - x**2 - y**2) (upper hemisphere projected to the disk)` |
+| `0x388A` | `Round sphere, orthographic (disk) coordinates: curvature` | `K = 1` |
+| `0x388B` | `Cone of half-angle alpha` | `ds**2 = dr**2 + r**2 sin(alpha)**2 dphi**2 (phi in [0, 2 pi)); Gamma^r_phiphi = -r*sin(alpha)**2; Gamma^phi_rphi = 1/r` |
+| `0x388C` | `Cone of half-angle alpha: curvature` | `flat away from the apex (K = 0); developing the cone gives a plane sector of angle 2 pi sin(alpha)` |
+| `0x388D` | `Cone of half-angle alpha: Laplace-Beltrami` | `f_rr+f_r/r+f_phiphi/(r**2*sin(alpha)**2)` |
+| `0x388E` | `Paraboloid of revolution z = r**2/2 (induced metric)` | `ds**2 = (1 + r**2) dr**2 + r**2 dphi**2; Gamma^r_rr = r/(1+r**2); Gamma^r_phiphi = -r/(1+r**2); Gamma^phi_rphi = 1/r` |
+| `0x388F` | `Paraboloid of revolution z = r**2/2 (induced metric): curvature` | `K = 1/(1 + r**2)**2, Ricci scalar 2 K` |
+| `0x3890` | `Graph of revolution z = f(r) (induced metric, family)` | `ds**2 = (1 + f'(r)**2) dr**2 + r**2 dphi**2; Gamma^r_rr = f'(r) f''(r)/(1 + f'(r)**2); Gamma^r_phiphi = -r/(1 + f'(r)**2); Gamma^phi_rphi = 1/r` |
+| `0x3891` | `Graph of revolution z = f(r) (induced metric, family): curvature` | `K = f' f''/(r (1 + f'**2)**2), Ricci scalar 2 K` |
+| `0x3892` | `Catenoid, conformal coordinates` | `r = (a cosh u cos v, a cosh u sin v, a u): ds**2 = a**2 cosh(u)**2 (du**2 + dv**2); Gamma^u_uu = tanh(u); Gamma^u_vv = -tanh(u); Gamma^v_uv = tanh(u)` |
+| `0x3893` | `Catenoid, conformal coordinates: curvature` | `K = -1/(a**2 cosh(u)**4), Ricci scalar 2 K` |
+| `0x3894` | `Helicoid metric (u cos v, u sin v, c v): Christoffel symbols` | `ds**2 = du**2 + (u**2 + c**2) dv**2; Gamma^u_vv = -u; Gamma^v_uv = u/(u**2+c**2)` |
+| `0x3895` | `Helicoid metric (u cos v, u sin v, c v): Laplace-Beltrami` | `f_uu+u*f_u/(u**2+c**2)+f_vv/(u**2+c**2)` |
+| `0x3896` | `Spheroid x = a sin t cos phi, y = a sin t sin phi, z = c cos t` | `ds**2 = (a**2 cos(t)**2 + c**2 sin(t)**2) dt**2 + a**2 sin(t)**2 dphi**2; Gamma^t_tt = (c**2-a**2)*sin(t)*cos(t)/(a**2*cos(t)**2+c**2*sin(t)**2); Gamma^t_phiphi = -a**2*sin(t)*cos(t)/(a**2*cos(t)**2+c**2*sin(t)**2); Gamma^phi_tphi = cos(t)/sin(t)` |
+| `0x3897` | `Spheroid x = a sin t cos phi, y = a sin t sin phi, z = c cos t: curvature` | `K = c**2/(a**2 cos(t)**2 + c**2 sin(t)**2)**2 (K = c**2/a**4 at the poles t = 0, pi and K = 1/c**2 on the equator t = pi/2), Ricci scalar 2 K` |
+
+#### 313.1.2 3-manifolds and higher-dimensional Riemannian spaces
+
+| ID | Expression | Nonzero Christoffel symbols, curvature |
+|:---|:---|:---|
+| `0x3898` | `Unit 3-sphere, hyperspherical coordinates` | `ds**2 = dchi**2 + sin(chi)**2 (dtheta**2 + sin(theta)**2 dphi**2); Gamma^chi_thetatheta = -sin(chi)*cos(chi); Gamma^chi_phiphi = -sin(chi)*cos(chi)*sin(theta)**2; Gamma^theta_chitheta = cot(chi); Gamma^theta_phiphi = -sin(theta)*cos(theta); Gamma^phi_chiphi = cot(chi); Gamma^phi_thetaphi = cot(theta)` |
+| `0x3899` | `Unit 3-sphere, hyperspherical coordinates: curvature` | `Ricci R_ab = 2 g_ab, scalar 6, Kretschmann 12, volume 2 pi**2` |
+| `0x389A` | `Unit 3-sphere, hyperspherical coordinates: Laplace-Beltrami` | `f_chichi+2*cot(chi)*f_chi+(f_thetatheta+cot(theta)*f_theta+f_phiphi/sin(theta)**2)/sin(chi)**2` |
+| `0x389B` | `Unit 3-sphere, Hopf (toroidal) coordinates` | `z1 = sin(eta) e**(i xi1), z2 = cos(eta) e**(i xi2), eta in (0, pi/2): ds**2 = deta**2 + sin(eta)**2 dxi1**2 + cos(eta)**2 dxi2**2; Gamma^eta_xi1xi1 = -sin(eta)*cos(eta); Gamma^eta_xi2xi2 = sin(eta)*cos(eta); Gamma^xi1_etaxi1 = cot(eta); Gamma^xi2_etaxi2 = -tan(eta)` |
+| `0x389C` | `Unit 3-sphere, Hopf (toroidal) coordinates: curvature` | `Ricci R_ab = 2 g_ab; the tori eta = const are flat with area 4 pi**2 sin(eta) cos(eta) (Clifford torus at eta = pi/4)` |
+| `0x389D` | `Unit 3-sphere, Hopf (toroidal) coordinates: Laplace-Beltrami` | `f_etaeta+(cot(eta)-tan(eta))*f_eta+f_xi1xi1/sin(eta)**2+f_xi2xi2/cos(eta)**2` |
+| `0x389E` | `Hyperbolic 3-space, upper half-space` | `ds**2 = (dx**2 + dy**2 + dz**2)/z**2 (z > 0); Gamma^z_xx = 1/z; Gamma^z_yy = 1/z; Gamma^x_xz = -1/z; Gamma^y_yz = -1/z; Gamma^z_zz = -1/z` |
+| `0x389F` | `Hyperbolic 3-space, upper half-space: curvature` | `Ricci R_ab = -2 g_ab, scalar -6, Kretschmann 12` |
+| `0x38A0` | `Hyperbolic 3-space, upper half-space: Laplace-Beltrami` | `z**2*(f_xx+f_yy+f_zz)-z*f_z` |
+| `0x38A1` | `Hyperbolic 3-space, geodesic polar` | `ds**2 = dr**2 + sinh(r)**2 (dtheta**2 + sin(theta)**2 dphi**2); Gamma^r_thetatheta = -sinh(r)*cosh(r); Gamma^r_phiphi = -sinh(r)*cosh(r)*sin(theta)**2; Gamma^theta_rtheta = coth(r); Gamma^theta_phiphi = -sin(theta)*cos(theta); Gamma^phi_rphi = coth(r); Gamma^phi_thetaphi = cot(theta)` |
+| `0x38A2` | `Hyperbolic 3-space, geodesic polar: curvature` | `Ricci R_ab = -2 g_ab; sphere area 4 pi sinh(r)**2, ball volume pi (sinh(2 r) - 2 r)` |
+| `0x38A3` | `Hyperbolic 3-space, geodesic polar: Laplace-Beltrami` | `f_rr+2*coth(r)*f_r+(f_thetatheta+cot(theta)*f_theta+f_phiphi/sin(theta)**2)/sinh(r)**2` |
+| `0x38A4` | `Euclidean R**4 in Hopf polar coordinates` | `ds**2 = drho**2 + rho**2 (deta**2 + sin(eta)**2 dxi1**2 + cos(eta)**2 dxi2**2); Gamma^rho_etaeta = -rho; Gamma^rho_xi1xi1 = -rho*sin(eta)**2; Gamma^rho_xi2xi2 = -rho*cos(eta)**2; Gamma^eta_rhoeta = 1/rho; Gamma^xi1_rhoxi1 = 1/rho; Gamma^xi2_rhoxi2 = 1/rho; Gamma^eta_xi1xi1 = -sin(eta)*cos(eta); Gamma^eta_xi2xi2 = sin(eta)*cos(eta); Gamma^xi1_etaxi1 = cot(eta); Gamma^xi2_etaxi2 = -tan(eta)` |
+| `0x38A5` | `Euclidean R**4 in Hopf polar coordinates: curvature` | `flat (Riemann = 0): the cone over the round unit 3-sphere` |
+| `0x38A6` | `Product S**2 x R` | `ds**2 = dtheta**2 + sin(theta)**2 dphi**2 + dz**2; Gamma^theta_phiphi = -sin(theta)*cos(theta); Gamma^phi_thetaphi = cot(theta)` |
+| `0x38A7` | `Product S**2 x R: curvature` | `Ricci = diag(1, 1, 0) in the orthonormal frame, scalar 2, Kretschmann 4; sectional curvature 1 on the sphere plane, 0 on mixed planes` |
+| `0x38A8` | `Product H**2 x R` | `ds**2 = (dx**2 + dy**2)/y**2 + dz**2 (y > 0); Gamma^x_xy = -1/y; Gamma^y_xx = 1/y; Gamma^y_yy = -1/y` |
+| `0x38A9` | `Product H**2 x R: curvature` | `Ricci = diag(-1, -1, 0) in the orthonormal frame, scalar -2` |
+| `0x38AA` | `Product S**2 x S**2 (unit radii)` | `ds**2 = dt1**2 + sin(t1)**2 dp1**2 + dt2**2 + sin(t2)**2 dp2**2; Gamma^t1_p1p1 = -sin(t1)*cos(t1); Gamma^p1_t1p1 = cot(t1); Gamma^t2_p2p2 = -sin(t2)*cos(t2); Gamma^p2_t2p2 = cot(t2)` |
+| `0x38AB` | `Product S**2 x S**2 (unit radii): curvature` | `Einstein: Ricci R_ab = g_ab, scalar 4, Kretschmann 8, but not constant sectional curvature (mixed planes have 0)` |
+| `0x38AC` | `Product S**2 x H**2 (unit radii)` | `ds**2 = dt**2 + sin(t)**2 dp**2 + (dx**2 + dy**2)/y**2; Gamma^t_pp = -sin(t)*cos(t); Gamma^p_tp = cot(t); Gamma^x_xy = -1/y; Gamma^y_xx = 1/y; Gamma^y_yy = -1/y` |
+| `0x38AD` | `Product S**2 x H**2 (unit radii): curvature` | `scalar curvature 0 (Ricci = +1 on S**2 directions, -1 on H**2 directions), Kretschmann 8: scalar-flat but not flat` |
+| `0x38AE` | `Nil geometry (Heisenberg group, left-invariant metric)` | `ds**2 = dx**2 + dy**2 + (dz - x dy)**2` |
+| `0x38AF` | `Nil geometry (Heisenberg group, left-invariant metric): curvature` | `Ricci eigenvalues (-1/2, -1/2, +1/2) in the orthonormal frame e1 = d_x, e2 = d_y + x d_z, e3 = d_z, scalar -1/2, Kretschmann 11/4` |
+| `0x38B0` | `Sol geometry` | `ds**2 = e**(2 z) dx**2 + e**(-2 z) dy**2 + dz**2; Gamma^z_xx = -exp(2*z); Gamma^z_yy = exp(-2*z); Gamma^x_xz = 1; Gamma^y_yz = -1` |
+| `0x38B1` | `Sol geometry: curvature` | `Ricci = diag(0, 0, -2) in the orthonormal frame, scalar -2, Kretschmann 12; sectional curvatures K(xy) = 1, K(xz) = K(yz) = -1` |
+| `0x38B2` | `Euclidean Eguchi-Hanson (Euler angles)` | `ds**2 = dr**2/(1 - a**4/r**4) + (r**2/4)(dtheta**2 + sin(theta)**2 dphi**2 + (1 - a**4/r**4)(dpsi + cos(theta) dphi)**2), r > a` |
+| `0x38B3` | `Euclidean Eguchi-Hanson (Euler angles): curvature` | `Ricci-flat (hyperkahler), Kretschmann 384 a**8/r**12; asymptotically R**4/Z_2` |
+| `0x38B4` | `Fubini-Study metric on CP**2 (Euler angles)` | `ds**2 = dchi**2 + (sin(chi)**2/4)(dtheta**2 + sin(theta)**2 dphi**2 + cos(chi)**2 (dpsi + cos(theta) dphi)**2), chi in (0, pi/2) (holomorphic sectional curvature 4)` |
+| `0x38B5` | `Fubini-Study metric on CP**2 (Euler angles): curvature` | `Kahler-Einstein: Ricci R_ab = 6 g_ab, scalar 24` |
+| `0x38B6` | `Euclidean Schwarzschild (cigar x S**2)` | `ds**2 = (1 - 2M/r) dtau**2 + dr**2/(1 - 2M/r) + r**2 dOmega**2, tau ~ tau + 8 pi M; Gamma^tau_taur = M/(r**2*(1-2*M/r)); Gamma^r_tautau = -M*(1-2*M/r)/r**2; Gamma^r_rr = -M/(r**2*(1-2*M/r)); Gamma^r_thetatheta = -(r-2*M); Gamma^r_phiphi = -(r-2*M)*sin(theta)**2; Gamma^theta_rtheta = 1/r; Gamma^theta_phiphi = -sin(theta)*cos(theta); Gamma^phi_rphi = 1/r; Gamma^phi_thetaphi = cot(theta)` |
+| `0x38B7` | `Euclidean Schwarzschild (cigar x S**2): curvature` | `Ricci-flat, Kretschmann 48 M**2/r**6; smooth at r = 2M only if tau has period 8 pi M (Hawking temperature 1/(8 pi M))` |
+| `0x38B8` | `Schwarzschild-Tangherlini 5-D black hole` | `ds**2 = -(1 - mu/r**2) dt**2 + dr**2/(1 - mu/r**2) + r**2 dOmega_3**2 (horizon r**2 = mu)` |
+| `0x38B9` | `Schwarzschild-Tangherlini 5-D black hole: curvature` | `Ricci-flat, Kretschmann 72 mu**2/r**8; general D: f = 1 - mu/r**(D-3), Kretschmann (D-1)(D-2)**2(D-3) mu**2/r**(2(D-1))` |
+| `0x38BA` | `BTZ black hole` | `ds**2 = -(r**2/ell**2 - m) dt**2 + dr**2/(r**2/ell**2 - m) + r**2 dphi**2 (nonrotating, horizon r_h = ell sqrt(m)); Gamma^t_tr = (r/ell**2)/(r**2/ell**2-m); Gamma^r_tt = (r/ell**2)*(r**2/ell**2-m); Gamma^r_rr = -(r/ell**2)/(r**2/ell**2-m); Gamma^r_phiphi = -r*(r**2/ell**2-m); Gamma^phi_rphi = 1/r` |
+| `0x38BB` | `BTZ black hole: curvature` | `locally AdS3: Ricci R_ab = -(2/ell**2) g_ab, scalar -6/ell**2; Hawking temperature sqrt(m)/(2 pi ell)` |
+| `0x38BC` | `Lifshitz spacetime (4-D, exponent z)` | `ds**2 = -r**(2 z) dt**2 + dr**2/r**2 + r**2 (dx**2 + dy**2) (anisotropic scaling t -> lambda**z t, x -> lambda x)` |
+| `0x38BD` | `Lifshitz spacetime (4-D, exponent z): curvature` | `Ricci scalar -2 (z**2 + 2 z + 3); z = 1 gives AdS4 with R = -12` |
+| `0x38BE` | `Static spherically symmetric metric (family)` | `ds**2 = -e**(2 alpha(r)) dt**2 + e**(2 beta(r)) dr**2 + r**2 dOmega**2; Gamma^t_tr = alpha'; Gamma^r_tt = e**(2 (alpha - beta)) alpha'; Gamma^r_rr = beta'; Gamma^r_thetatheta = -r e**(-2 beta); Gamma^r_phiphi = -r e**(-2 beta) sin(theta)**2; Gamma^theta_rtheta = Gamma^phi_rphi = 1/r; Gamma^theta_phiphi = -sin(theta) cos(theta); Gamma^phi_thetaphi = cot(theta)` |
+| `0x38BF` | `Static spherically symmetric metric (family): curvature` | `Ricci: R_tt = e**(2(alpha-beta))(alpha'' + alpha'**2 - alpha' beta' + 2 alpha'/r); R_rr = -alpha'' - alpha'**2 + alpha' beta' + 2 beta'/r; R_thetatheta = e**(-2 beta)(r (beta' - alpha') - 1) + 1; R_phiphi = sin(theta)**2 R_thetatheta (basis of the TOV and Schwarzschild solutions)` |
+
+---
+
+## Part 314 — Vector and tensor calculus in cylindrical and spherical components: gradient of a vector, Hessian, vector Laplacian, convective derivative, Lie bracket, tensor divergence, strain rate
+
+> **Sources.** machine-checked against Cartesian finite differences
+
+### 314.1 Rules
+
+#### 314.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x38C0` | **Notes on Vector and tensor calculus in cylindrica** | `All components are physical (orthonormal-basis) components; (grad A)_ij = (e_i . grad) A_j; rho, phi, z cylindrical, r, theta, phi spherical (theta polar angle); d_x g denotes the partial derivative. Each row was verified at random points by building the Cartesian field from the component functions and differentiating numerically.` |
+
+#### 314.1.2 Gradient of a vector field A (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38C1` | `Cylindrical (grad A)_rhorho` | `d_rho A_rho` |
+| `0x38C2` | `Cylindrical (grad A)_rhophi` | `d_rho A_phi` |
+| `0x38C3` | `Cylindrical (grad A)_rhoz` | `d_rho A_z` |
+| `0x38C4` | `Cylindrical (grad A)_phirho` | `d_phi A_rho/rho-A_phi/rho` |
+| `0x38C5` | `Cylindrical (grad A)_phiphi` | `d_phi A_phi/rho+A_rho/rho` |
+| `0x38C6` | `Cylindrical (grad A)_phiz` | `d_phi A_z/rho` |
+| `0x38C7` | `Cylindrical (grad A)_zrho` | `d_z A_rho` |
+| `0x38C8` | `Cylindrical (grad A)_zphi` | `d_z A_phi` |
+| `0x38C9` | `Cylindrical (grad A)_zz` | `d_z A_z` |
+
+#### 314.1.3 Hessian of a scalar field (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38CA` | `Cylindrical Hessian (grad grad f)_rhorho` | `d_rho d_rho f` |
+| `0x38CB` | `Cylindrical Hessian (grad grad f)_rhophi` | `d_phi d_rho f/rho-d_phi f/rho**2` |
+| `0x38CC` | `Cylindrical Hessian (grad grad f)_rhoz` | `d_z d_rho f` |
+| `0x38CD` | `Cylindrical Hessian (grad grad f)_phiphi` | `d_phi d_phi f/rho**2+d_rho f/rho` |
+| `0x38CE` | `Cylindrical Hessian (grad grad f)_phiz` | `d_z d_phi f/rho` |
+| `0x38CF` | `Cylindrical Hessian (grad grad f)_zz` | `d_z d_z f` |
+
+#### 314.1.4 Vector Laplacian (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38D0` | `Cylindrical vector Laplacian, rho component` | `(d_rho d_rho A_rho+d_rho A_rho/rho+d_phi d_phi A_rho/rho**2+d_z d_z A_rho)-A_rho/rho**2-2*d_phi A_phi/rho**2` |
+| `0x38D1` | `Cylindrical vector Laplacian, phi component` | `(d_rho d_rho A_phi+d_rho A_phi/rho+d_phi d_phi A_phi/rho**2+d_z d_z A_phi)-A_phi/rho**2+2*d_phi A_rho/rho**2` |
+| `0x38D2` | `Cylindrical vector Laplacian, z component` | `(d_rho d_rho A_z+d_rho A_z/rho+d_phi d_phi A_z/rho**2+d_z d_z A_z)` |
+
+#### 314.1.5 Convective derivative (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38D3` | `Cylindrical convective derivative (A . grad) B, rho component` | `A_rho*d_rho B_rho+(A_phi/rho)*d_phi B_rho+A_z*d_z B_rho-A_phi*B_phi/rho` |
+| `0x38D4` | `Cylindrical convective derivative (A . grad) B, phi component` | `A_rho*d_rho B_phi+(A_phi/rho)*d_phi B_phi+A_z*d_z B_phi+A_phi*B_rho/rho` |
+| `0x38D5` | `Cylindrical convective derivative (A . grad) B, z component` | `A_rho*d_rho B_z+(A_phi/rho)*d_phi B_z+A_z*d_z B_z` |
+
+#### 314.1.6 Lie bracket of two vector fields (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38D6` | `Cylindrical Lie bracket [A, B], rho component` | `A_rho*d_rho B_rho+(A_phi/rho)*d_phi B_rho+A_z*d_z B_rho-B_rho*d_rho A_rho-(B_phi/rho)*d_phi A_rho-B_z*d_z A_rho` |
+| `0x38D7` | `Cylindrical Lie bracket [A, B], phi component` | `A_rho*d_rho B_phi+(A_phi/rho)*d_phi B_phi+A_z*d_z B_phi-B_rho*d_rho A_phi-(B_phi/rho)*d_phi A_phi-B_z*d_z A_phi+(A_phi*B_rho-B_phi*A_rho)/rho` |
+| `0x38D8` | `Cylindrical Lie bracket [A, B], z component` | `A_rho*d_rho B_z+(A_phi/rho)*d_phi B_z+A_z*d_z B_z-B_rho*d_rho A_z-(B_phi/rho)*d_phi A_z-B_z*d_z A_z` |
+
+#### 314.1.7 Divergence of a symmetric tensor (cylindrical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38D9` | `Cylindrical divergence of a symmetric tensor, rho component` | `d_rho sigma_rhorho+d_phi sigma_rhophi/rho+d_z sigma_rhoz+(sigma_rhorho-sigma_phiphi)/rho` |
+| `0x38DA` | `Cylindrical divergence of a symmetric tensor, phi component` | `d_rho sigma_rhophi+d_phi sigma_phiphi/rho+d_z sigma_phiz+2*sigma_rhophi/rho` |
+| `0x38DB` | `Cylindrical divergence of a symmetric tensor, z component` | `d_rho sigma_rhoz+d_phi sigma_phiz/rho+d_z sigma_zz+sigma_rhoz/rho` |
+
+#### 314.1.8 Gradient of a vector field A (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38DC` | `Spherical (grad A)_rr` | `d_r A_r` |
+| `0x38DD` | `Spherical (grad A)_rtheta` | `d_r A_theta` |
+| `0x38DE` | `Spherical (grad A)_rphi` | `d_r A_phi` |
+| `0x38DF` | `Spherical (grad A)_thetar` | `d_theta A_r/r-A_theta/r` |
+| `0x38E0` | `Spherical (grad A)_thetatheta` | `d_theta A_theta/r+A_r/r` |
+| `0x38E1` | `Spherical (grad A)_thetaphi` | `d_theta A_phi/r` |
+| `0x38E2` | `Spherical (grad A)_phir` | `d_phi A_r/(r*sin(theta))-A_phi/r` |
+| `0x38E3` | `Spherical (grad A)_phitheta` | `d_phi A_theta/(r*sin(theta))-A_phi*cot(theta)/r` |
+| `0x38E4` | `Spherical (grad A)_phiphi` | `d_phi A_phi/(r*sin(theta))+A_r/r+A_theta*cot(theta)/r` |
+
+#### 314.1.9 Hessian of a scalar field (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38E5` | `Spherical Hessian (grad grad f)_rr` | `d_r d_r f` |
+| `0x38E6` | `Spherical Hessian (grad grad f)_rtheta` | `d_theta d_r f/r-d_theta f/r**2` |
+| `0x38E7` | `Spherical Hessian (grad grad f)_rphi` | `d_phi d_r f/(r*sin(theta))-d_phi f/(r**2*sin(theta))` |
+| `0x38E8` | `Spherical Hessian (grad grad f)_thetatheta` | `d_theta d_theta f/r**2+d_r f/r` |
+| `0x38E9` | `Spherical Hessian (grad grad f)_thetaphi` | `d_phi d_theta f/(r**2*sin(theta))-cot(theta)*d_phi f/(r**2*sin(theta))` |
+| `0x38EA` | `Spherical Hessian (grad grad f)_phiphi` | `d_phi d_phi f/(r**2*sin(theta)**2)+d_r f/r+cot(theta)*d_theta f/r**2` |
+
+#### 314.1.10 Symmetric gradient (strain rate) of a vector field (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38EB` | `Spherical strain-rate tensor e_rr` | `d_r A_r` |
+| `0x38EC` | `Spherical strain-rate tensor e_rtheta` | `(r*d_r(A_theta/r)+d_theta A_r/r)/2` |
+| `0x38ED` | `Spherical strain-rate tensor e_rphi` | `(d_phi A_r/(r*sin(theta))+r*d_r(A_phi/r))/2` |
+| `0x38EE` | `Spherical strain-rate tensor e_thetatheta` | `d_theta A_theta/r+A_r/r` |
+| `0x38EF` | `Spherical strain-rate tensor e_thetaphi` | `(sin(theta)*d_theta(A_phi/sin(theta))/r+d_phi A_theta/(r*sin(theta)))/2` |
+| `0x38F0` | `Spherical strain-rate tensor e_phiphi` | `d_phi A_phi/(r*sin(theta))+A_r/r+A_theta*cot(theta)/r` |
+
+#### 314.1.11 Vector Laplacian (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38F1` | `Spherical vector Laplacian, r component` | `(d_r d_r A_r+2*d_r A_r/r+(d_theta d_theta A_r+cot(theta)*d_theta A_r)/r**2+d_phi d_phi A_r/(r**2*sin(theta)**2))-2*A_r/r**2-2*d_theta(sin(theta)*A_theta)/(r**2*sin(theta))-2*d_phi A_phi/(r**2*sin(theta))` |
+| `0x38F2` | `Spherical vector Laplacian, theta component` | `(d_r d_r A_theta+2*d_r A_theta/r+(d_theta d_theta A_theta+cot(theta)*d_theta A_theta)/r**2+d_phi d_phi A_theta/(r**2*sin(theta)**2))-A_theta/(r**2*sin(theta)**2)+2*d_theta A_r/r**2-2*cos(theta)*d_phi A_phi/(r**2*sin(theta)**2)` |
+| `0x38F3` | `Spherical vector Laplacian, phi component` | `(d_r d_r A_phi+2*d_r A_phi/r+(d_theta d_theta A_phi+cot(theta)*d_theta A_phi)/r**2+d_phi d_phi A_phi/(r**2*sin(theta)**2))-A_phi/(r**2*sin(theta)**2)+2*d_phi A_r/(r**2*sin(theta))+2*cos(theta)*d_phi A_theta/(r**2*sin(theta)**2)` |
+
+#### 314.1.12 Convective derivative (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38F4` | `Spherical convective derivative (A . grad) B, r component` | `A_r*d_r B_r+(A_theta/r)*d_theta B_r+(A_phi/(r*sin(theta)))*d_phi B_r-(A_theta*B_theta+A_phi*B_phi)/r` |
+| `0x38F5` | `Spherical convective derivative (A . grad) B, theta component` | `A_r*d_r B_theta+(A_theta/r)*d_theta B_theta+(A_phi/(r*sin(theta)))*d_phi B_theta+A_theta*B_r/r-A_phi*B_phi*cot(theta)/r` |
+| `0x38F6` | `Spherical convective derivative (A . grad) B, phi component` | `A_r*d_r B_phi+(A_theta/r)*d_theta B_phi+(A_phi/(r*sin(theta)))*d_phi B_phi+A_phi*B_r/r+A_phi*B_theta*cot(theta)/r` |
+
+#### 314.1.13 Lie bracket of two vector fields (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38F7` | `Spherical Lie bracket [A, B], r component` | `A_r*d_r B_r+(A_theta/r)*d_theta B_r+(A_phi/(r*sin(theta)))*d_phi B_r-B_r*d_r A_r-(B_theta/r)*d_theta A_r-(B_phi/(r*sin(theta)))*d_phi A_r` |
+| `0x38F8` | `Spherical Lie bracket [A, B], theta component` | `A_r*d_r B_theta+(A_theta/r)*d_theta B_theta+(A_phi/(r*sin(theta)))*d_phi B_theta-B_r*d_r A_theta-(B_theta/r)*d_theta A_theta-(B_phi/(r*sin(theta)))*d_phi A_theta+(A_theta*B_r-B_theta*A_r)/r` |
+| `0x38F9` | `Spherical Lie bracket [A, B], phi component` | `A_r*d_r B_phi+(A_theta/r)*d_theta B_phi+(A_phi/(r*sin(theta)))*d_phi B_phi-B_r*d_r A_phi-(B_theta/r)*d_theta A_phi-(B_phi/(r*sin(theta)))*d_phi A_phi+(A_phi*B_r-B_phi*A_r)/r+(A_phi*B_theta-B_phi*A_theta)*cot(theta)/r` |
+
+#### 314.1.14 Divergence of a symmetric tensor (spherical)
+
+| ID | Expression | Derivative |
+|:---|:---|:---|
+| `0x38FA` | `Spherical divergence of a symmetric tensor, r component` | `d_r sigma_rr+d_theta sigma_rtheta/r+d_phi sigma_rphi/(r*sin(theta))+(2*sigma_rr-sigma_thetatheta-sigma_phiphi+sigma_rtheta*cot(theta))/r` |
+| `0x38FB` | `Spherical divergence of a symmetric tensor, theta component` | `d_r sigma_rtheta+d_theta sigma_thetatheta/r+d_phi sigma_thetaphi/(r*sin(theta))+((sigma_thetatheta-sigma_phiphi)*cot(theta)+3*sigma_rtheta)/r` |
+| `0x38FC` | `Spherical divergence of a symmetric tensor, phi component` | `d_r sigma_rphi+d_theta sigma_thetaphi/r+d_phi sigma_phiphi/(r*sin(theta))+(2*sigma_thetaphi*cot(theta)+3*sigma_rphi)/r` |
+
+---
+
+## Part 315 — Named vector and scalar fields in R**3: divergence, curl, gradient and Laplacian of classical flows, potentials, vortices and Beltrami fields (machine-checked)
+
+### 315.1 Rules
+
+#### 315.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x38FD` | **Notes on Named vector and scalar fields in R**3** | `r = sqrt(x**2 + y**2 + z**2), rho = sqrt(x**2 + y**2); constants p, m, w, B are fixed vectors with components px, py, pz etc. Each row checked by finite differences at random points away from the singular set.` |
+
+#### 315.1.2 Vector fields: divergence and curl
+
+| ID | Expression | Derivatives (conditions) |
+|:---|:---|:---|
+| `0x38FE` | `Position field F = r_vec` | `div = 3, curl = 0, Laplacian (componentwise) = 0; F = grad(r**2/2)` |
+| `0x38FF` | `Radial power field F = r**n r_vec` | `div F = (n + 3) r**n, curl F = 0 (r > 0, n real); F = grad(r**(n+2)/(n+2)) for n != -2; n = -3 is divergence-free away from the origin` |
+| `0x3900` | `Unit radial field F = r_vec/r` | `div F = 2/r, curl F = 0 (r > 0)` |
+| `0x3901` | `Field r_vec/r**2 in R**3` | `div F = 1/r**2, curl F = 0 (r > 0); F = grad ln r` |
+| `0x3902` | `Rigid rotation F = w x r_vec` | `div F = 0, curl F = 2 w, Laplacian F = 0 (angular velocity w, vorticity 2 w)` |
+| `0x3903` | `Line vortex F = (-y, x, 0)/(x**2 + y**2)` | `div F = 0, curl F = 0 for rho > 0 (irrotational away from the axis) yet circulation 2 pi around the axis; F = grad atan2(y, x), multivalued potential; curl F = 2 pi delta**2(x, y) z_hat in the sense of distributions` |
+| `0x3904` | `Planar source flow F = (x, y, 0)/(x**2 + y**2)` | `div F = 0 and curl F = 0 for rho > 0; F = grad ln rho, flux 2 pi per unit length; div F = 2 pi delta**2(x, y) distributionally` |
+| `0x3905` | `Simple shear flow F = (y, 0, 0)` | `div F = 0, curl F = -z_hat; the streamlines are straight yet the vorticity is constant` |
+| `0x3906` | `Pure strain (saddle) flow F = (x, -y, 0)` | `div F = 0, curl F = 0; F = grad(x**2/2 - y**2/2), stream function psi = x y (stagnation-point flow)` |
+| `0x3907` | `Axial radial field F = (x, y, 0)` | `div F = 2, curl F = 0; F = rho rho_hat = grad(rho**2/2)` |
+| `0x3908` | `Helical field F = (-y, x, c)` | `div F = 0, curl F = 2 z_hat for constant c (rotation about the z axis plus uniform axial drift)` |
+| `0x3909` | `Linear field F = M r_vec` | `div F = tr M, curl F = (M_32 - M_23, M_13 - M_31, M_21 - M_12) (twice the axial vector of the antisymmetric part of M), Jacobian matrix = M` |
+| `0x390A` | `Poiseuille pipe flow F = (0, 0, 1 - x**2 - y**2)` | `div F = 0, curl F = (-2 y, 2 x, 0) = 2 rho phi_hat, Laplacian F = -4 z_hat; Navier-Stokes: mu Laplacian u = dp/dz constant` |
+| `0x390B` | `Electric dipole field E = (3 (p.r_vec) r_vec - p r**2)/r**5` | `div E = 0, curl E = 0, Laplacian E = 0 for r > 0; E = -grad(p.r_vec/r**3)` |
+| `0x390C` | `Magnetic dipole vector potential A = m x r_vec/r**3` | `div A = 0 (Coulomb gauge), curl A = (3 (m.r_vec) r_vec - m r**2)/r**5 (dipole B field, r > 0)` |
+| `0x390D` | `Vector potential of a uniform field A = (1/2) B x r_vec` | `div A = 0, curl A = B (symmetric gauge); A = (1/2) B (-y, x, 0) for B along z; the Landau-gauge alternative is (0, B x, 0) or (-B y, 0, 0)` |
+| `0x390E` | `ABC (Arnold-Beltrami-Childress) flow with A = B = C = 1` | `u = (A sin z + C cos y, B sin x + A cos z, C sin y + B cos x): div u = 0, curl u = u (Beltrami, eigenvalue +1), Laplacian u = -u; steady Euler solution with chaotic streamlines` |
+| `0x390F` | `Taylor-Green vortex field F = (sin x cos y cos z, -cos x sin y cos z, 0)` | `div F = 0, curl F = (-cos x sin y sin z, -sin x cos y sin z, 2 sin x sin y cos z), Laplacian F = -3 F (viscous decay rate 3 nu)` |
+| `0x3910` | `Circularly polarized Beltrami field F = (cos z, -sin z, 0)` | `div F = 0, curl F = F (helicity eigenvalue +1), Laplacian F = -F; the opposite handedness is (cos z, sin z, 0), with curl = -F` |
+| `0x3911` | `Force-free (Lundquist-like) field F = (sin z, cos z, 0)` | `div F = 0, curl F = F (Beltrami, alpha = 1): the simplest linear force-free magnetic field, J x B = 0` |
+| `0x3912` | `Gradient field of xyz` | `F = grad(x y z): div F = 0 (xyz is harmonic), curl F = 0` |
+
+#### 315.1.3 Scalar fields: gradient and Laplacian
+
+| ID | Expression | Derivatives (conditions) |
+|:---|:---|:---|
+| `0x3913` | `Logarithmic potential ln r in R**3` | `grad ln r = r_vec/r**2, Laplacian ln r = 1/r**2 (r > 0; in R**n: (n - 2)/r**2)` |
+| `0x3914` | `Yukawa (screened Coulomb) potential e**(-m r)/r` | `grad = -(1 + m r) e**(-m r) r_vec/r**3, Laplacian = m**2 e**(-m r)/r for r > 0; (Laplacian - m**2) (e**(-m r)/(4 pi r)) = -delta**3` |
+| `0x3915` | `Gaussian e**(-a r**2) in R**3` | `grad = -2 a r_vec e**(-a r**2), Laplacian = (4 a**2 r**2 - 6 a) e**(-a r**2) (in R**n: 4 a**2 r**2 - 2 n a)` |
+| `0x3916` | `Spherical Helmholtz solution sin(k r)/r` | `Laplacian (sin(k r)/r) = -k**2 sin(k r)/r (r > 0); the same for cos(k r)/r and e**(i k r)/r (outgoing Green function, singular source -4 pi delta**3)` |
+| `0x3917` | `Plane wave cos(k . r_vec)` | `grad = -k sin(k . r_vec), Laplacian = -\\|k\\|**2 cos(k . r_vec) (Helmholtz eigenfunction)` |
+| `0x3918` | `Dipole potential p . r_vec/r**3` | `grad = p/r**3 - 3 (p . r_vec) r_vec/r**5 = -E_dipole, Laplacian = 0 for r > 0 (harmonic, l = 1)` |
+| `0x3919` | `Quadrupole potential (3 z**2 - r**2)/r**5` | `Laplacian = 0 for r > 0 (r**(-3) P_2(cos theta), l = 2 solid harmonic of negative degree)` |
+| `0x391A` | `NFW potential ln(1 + r/a)/r` | `Laplacian (ln(1 + r/a)/r) = -1/(r (a + r)**2) for r > 0: density rho = rho_0/((r/a)(1 + r/a)**2) for Phi = -4 pi G rho_0 a**3 ln(1 + r/a)/r` |
+| `0x391B` | `Angle function atan2(y, x)` | `grad phi = phi_hat/rho = (-y, x, 0)/(x**2 + y**2), Laplacian phi = 0 away from the axis (phi is multivalued; circulation of grad phi is 2 pi)` |
+| `0x391C` | `Plane logarithm ln(x**2 + y**2)` | `grad = 2 (x, y, 0)/rho**2, Laplacian = 0 for rho > 0 (2-D Green function up to the factor 4 pi: Laplacian ln rho = 2 pi delta**2)` |
+
+---
+
+## Part 316 — Named plane and space curves: speed, curvature, torsion, radius of curvature
+
+> **Sources.** machine-checked by finite differences of the parametrization
+
+### 316.1 Rules
+
+#### 316.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x391D` | **Notes on Named plane and space curves** | `Signed plane curvature kappa = (x' y'' - y' x'')/(x'**2 + y'**2)**(3/2); space curves kappa = \|r' x r''\|/\|r'\|**3, tau = (r' x r'').r'''/\|r' x r''\|**2; s denotes arclength. Rows were verified at random parameter values.` |
+
+#### 316.1.2 Plane curves given parametrically
+
+| ID | Expression | Speed, curvature, torsion |
+|:---|:---|:---|
+| `0x391E` | `Epicycloid with radii R, r: x = (R + r) cos t - r cos((R + r) t/r), y = (R + r) sin t - r sin((R + r) t/r)` | `speed 2 (R + r) sin(R t/(2 r)), radius of curvature 4 r (R + r) sin(R t/(2 r))/(R + 2 r) (family; R = r cardioid, R = 2 r nephroid)` |
+| `0x391F` | `Hypocycloid with radii R, r: x = (R - r) cos t + r cos((R - r) t/r), y = (R - r) sin t - r sin((R - r) t/r)` | `speed 2 (R - r) sin(R t/(2 r)), radius of curvature 4 r (R - r) sin(R t/(2 r))/(R - 2 r) (family; R = 4 r astroid, R = 3 r deltoid; R = 2 r degenerates to a segment)` |
+| `0x3920` | `Sine curve y = A sin(k x), x = t` | `kappa = -A k**2 sin(k x)/(1 + A**2 k**2 cos(k x)**2)**(3/2); inflection points at the zeros of sin(k x), \\|kappa\\| = A k**2 at the crests` |
+| `0x3921` | `Logarithm curve y = ln x, x = t` | `kappa = -x/(1 + x**2)**(3/2) (concave down; the curvature is the mirror image of the exponential curve under y = x)` |
+| `0x3922` | `Reciprocal curve y = 1/x (rectangular hyperbola), x = t` | `kappa = 2 x**3/(x**4 + 1)**(3/2), maximal at the vertex (1, 1) where kappa = 1/sqrt 2` |
+| `0x3923` | `Tangent curve y = tan x, x = t` | `kappa = 2 tan x sec(x)**2/(1 + sec(x)**4)**(3/2), inflection at x = 0` |
+| `0x3924` | `Semicubical (Neile) parabola x = t**2, y = t**3` | `speed \\|t\\| sqrt(4 + 9 t**2), kappa = 6/(t (4 + 9 t**2)**(3/2)) (cusp at t = 0, curvature infinite); arc length from the cusp ((4 + 9 t**2)**(3/2) - 8)/27` |
+| `0x3925` | `Hyperbolic spiral r = a/theta` | `speed a sqrt(1 + theta**2)/theta**2, kappa = theta**4/(a (1 + theta**2)**(3/2)) (asymptote y = a as theta -> 0)` |
+| `0x3926` | `Lituus r = a/sqrt(theta)` | `speed a sqrt(1 + 4 theta**2)/(2 theta**(3/2)) (r**2 theta = a**2; asymptote the polar axis)` |
+| `0x3927` | `Rose r = a cos(k theta) (family)` | `speed a sqrt(cos(k theta)**2 + k**2 sin(k theta)**2), kappa = ((1 + k**2) cos(k theta)**2 + 2 k**2 sin(k theta)**2)/(a (cos(k theta)**2 + k**2 sin(k theta)**2)**(3/2))` |
+| `0x3928` | `Witch of Agnesi x = 2 a t, y = 2 a/(1 + t**2)` | `speed 2 a sqrt(1 + 4 t**2/(1 + t**2)**4); the curve y = 8 a**3/(x**2 + 4 a**2) has y' = -16 a**3 x/(x**2 + 4 a**2)**2 and inflection points at x = +-2 a/sqrt 3` |
+
+#### 316.1.3 Space curves
+
+| ID | Expression | Speed, curvature, torsion |
+|:---|:---|:---|
+| `0x3929` | `Twisted cubic (t, t**2, t**3)` | `speed sqrt(1 + 4 t**2 + 9 t**4), kappa = 2 sqrt(1 + 9 t**2 + 9 t**4)/(1 + 4 t**2 + 9 t**4)**(3/2), tau = 3/(1 + 9 t**2 + 9 t**4) (positive: right-handed)` |
+| `0x392A` | `Conical spiral (t cos t, t sin t, t)` | `speed sqrt(2 + t**2), kappa = sqrt(t**4 + 5 t**2 + 8)/(2 + t**2)**(3/2) (spiral on the cone z**2 = x**2 + y**2)` |
+| `0x392B` | `Viviani's curve (a (1 + cos t), a sin t, 2 a sin(t/2))` | `speed a sqrt((3 + cos t)/2), kappa = sqrt(13 + 3 cos t)/(a (3 + cos t)**(3/2)), tau = 6 cos(t/2)/(a (13 + 3 cos t)) (intersection of a sphere of radius 2 a with a cylinder of radius a through the center)` |
+| `0x392C` | `Torus knot (p, q) on a torus: r(t) = ((R + r cos q t) cos p t, (R + r cos q t) sin p t, r sin q t)` | `speed sqrt(p**2 (R + r cos q t)**2 + q**2 r**2) (p windings around the symmetry axis, q around the tube; the unknot for q = 1 or p = 1, the trefoil for (p, q) = (2, 3))` |
+
+---
+
+## Part 317 — Named surfaces: first and second fundamental forms, Gaussian and mean curvature, minimal and constant-curvature surfaces
+
+> **Sources.** machine-checked from the parametrizations
+
+### 317.1 Rules
+
+#### 317.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x392D` | **Notes on Named surfaces** | `E = X_u.X_u, F = X_u.X_v, G = X_v.X_v, L, M, N = X_uu.n, X_uv.n, X_vv.n with n = X_u x X_v/\|X_u x X_v\|; K = (L N - M**2)/(E G - F**2), H = (E N - 2 F M + G L)/(2 (E G - F**2)) (H quoted up to the sign of the normal). Rows verified at random parameter values.` |
+
+#### 317.1.2 Minimal surfaces (H = 0)
+
+| ID | Expression | First fundamental form, curvatures |
+|:---|:---|:---|
+| `0x392E` | `Associate family of the catenoid/helicoid (angle t)` | `x = cos(t) (a cosh v cos u) + sin(t) (a sinh v sin u), y = cos(t) (a cosh v sin u) - sin(t) (a sinh v cos u), z = a (v cos t + u sin t): t = 0 catenoid, t = pi/2 helicoid; all members share E = G = a**2 cosh(v)**2, K = -1/(a**2 cosh(v)**4), H = 0 (isometric deformation)` |
+| `0x392F` | `Scherk's second surface (saddle tower) sin z = sinh x sinh y, graph z = arcsin(sinh x sinh y)` | `H = 0 near the origin where \|sinh x sinh y\| < 1 (checked numerically); the full surface is singly periodic with period 2 pi in z` |
+| `0x3930` | `Henneberg surface` | `x = 2 sinh u cos v - (2/3) sinh 3u cos 3v, y = 2 sinh u sin v + (2/3) sinh 3u sin 3v, z = 2 cosh 2u cos 2v: H = 0 (non-orientable minimal surface with a single singular curve; Weierstrass data f = 1 - z**(-4), g = z)` |
+| `0x3931` | `Catalan's minimal surface` | `x = a (u - sin u cosh v), y = a (1 - cos u cosh v), z = 4 a sin(u/2) sinh(v/2): H = 0, contains a cycloid (v = 0 gives z = 0, the cycloid of x = a (u - sin u), y = a (1 - cos u)) as a geodesic and planar curvature line` |
+| `0x3932` | `Bour's minimal surface` | `x = u cos v - u**2 cos(2v)/2, y = -u sin v - u**2 sin(2v)/2, z = (4/3) u**(3/2) cos(3v/2): H = 0, isometric to a helicoid-catenoid family member (rotation surfaces of the Bour family)` |
+
+#### 317.1.3 Quadrics and graph surfaces
+
+| ID | Expression | First fundamental form, curvatures |
+|:---|:---|:---|
+| `0x3933` | `Elliptic paraboloid z = x**2/(2 p) + y**2/(2 q)` | `E = 1 + x**2/p**2, F = x y/(p q), G = 1 + y**2/q**2, K = 1/(p q (1 + x**2/p**2 + y**2/q**2)**2) > 0 (p, q > 0); principal curvatures 1/p, 1/q at the vertex` |
+| `0x3934` | `Hyperbolic paraboloid z = x**2/(2 p) - y**2/(2 q)` | `E = 1 + x**2/p**2, F = -x y/(p q), G = 1 + y**2/q**2, K = -1/(p q (1 + x**2/p**2 + y**2/q**2)**2) < 0 (p, q > 0)` |
+| `0x3935` | `Surface of translation z = f(x) + g(y), here f = x**2, g = sin y` | `family z = f(x) + g(y): E = 1 + f'**2, F = f' g', G = 1 + g'**2, K = f'' g''/(1 + f'**2 + g'**2)**2, H = ((1 + g'**2) f'' + (1 + f'**2) g'')/(2 (1 + f'**2 + g'**2)**(3/2)); minimal iff (1 + g'**2) f'' + (1 + f'**2) g'' = 0 (Scherk: f = -ln cos x, g = ln cos y)` |
+| `0x3936` | `Monge graph z = sin(x) sin(y) (egg crate)` | `K = (sin(x)**2 sin(y)**2 - cos(x)**2 cos(y)**2)/(1 + cos(x)**2 sin(y)**2 + sin(x)**2 cos(y)**2)**2 (f_xx f_yy - f_xy**2 over (1 + \\|grad f\\|**2)**2; K = -1 at the critical saddles (pi/2, 0))` |
+| `0x3937` | `Cone x = v cos(u) sin(al), y = v sin(u) sin(al), z = v cos(al)` | `E = v**2 sin(al)**2, F = 0, G = 1, K = 0, \\|H\\| = cot(al)/(2 v) (principal curvatures 0 and cot(al)/v)` |
+
+#### 317.1.4 Constant-curvature and special surfaces
+
+| ID | Expression | First fundamental form, curvatures |
+|:---|:---|:---|
+| `0x3938` | `Dini's surface (a cos u sin v, a sin u sin v, a (cos v + ln tan(v/2)) + b u)` | `constant K = -1/(a**2 + b**2) (helicoidally twisted pseudosphere; b = 0 pseudosphere with radius a)` |
+| `0x3939` | `Kuen's surface` | `x = 2 (cos u + u sin u) sin v/(1 + u**2 sin(v)**2), y = 2 (sin u - u cos u) sin v/(1 + u**2 sin(v)**2), z = ln tan(v/2) + 2 cos v/(1 + u**2 sin(v)**2): K = -1 (constant negative curvature, a Backlund transform of the pseudosphere)` |
+
+---
+
+## Part 318 — Flat three-space in curvilinear coordinates: Christoffel symbols of parabolic, elliptic, spheroidal, toroidal and bispherical systems (machine-checked, Riemann = 0)
+
+### 318.1 Rules
+
+#### 318.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x393A` | **Notes on Flat three-space in curvilinear coordina** | `Metric diagonal, ds**2 = h_1**2 dq1**2 + ...; Christoffel symbols (nonzero, lower indices symmetric) follow Gamma^i_ii = d_i ln h_i, Gamma^i_ij = d_j ln h_i, Gamma^i_jj = -(h_j**2/h_i**2) d_i ln h_j; the Kretschmann scalar is 0 in every row (checked numerically).` |
+
+#### 318.1.2 General
+
+| ID | Expression | Nonzero Christoffel symbols |
+|:---|:---|:---|
+| `0x393B` | `Christoffel symbols, Parabolic cylindrical (sigma, tau, z): x = (sigma**2 - tau**2)/2, y = sigma tau` | `ds**2 = (sigma**2 + tau**2)(dsigma**2 + dtau**2) + dz**2; Gamma^sigma_sigmasigma = sigma/(sigma**2+tau**2); Gamma^sigma_sigmatau = tau/(sigma**2+tau**2); Gamma^sigma_tautau = -sigma/(sigma**2+tau**2); Gamma^tau_sigmasigma = -tau/(sigma**2+tau**2); Gamma^tau_sigmatau = sigma/(sigma**2+tau**2); Gamma^tau_tautau = tau/(sigma**2+tau**2)` |
+| `0x393C` | `Christoffel symbols, Elliptic cylindrical (mu, nu, z): x = a cosh mu cos nu, y = a sinh mu sin nu` | `ds**2 = a**2 (sinh(mu)**2 + sin(nu)**2)(dmu**2 + dnu**2) + dz**2; Gamma^mu_mumu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_munu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_nunu = -sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_mumu = -sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_munu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_nunu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2)` |
+| `0x393D` | `Christoffel symbols, Paraboloidal (sigma, tau, phi): x = sigma tau cos phi, y = sigma tau sin phi, z = (tau**2 - sigma**2)/2` | `ds**2 = (sigma**2 + tau**2)(dsigma**2 + dtau**2) + sigma**2 tau**2 dphi**2; Gamma^sigma_sigmasigma = sigma/(sigma**2+tau**2); Gamma^sigma_sigmatau = tau/(sigma**2+tau**2); Gamma^sigma_tautau = -sigma/(sigma**2+tau**2); Gamma^tau_sigmasigma = -tau/(sigma**2+tau**2); Gamma^tau_sigmatau = sigma/(sigma**2+tau**2); Gamma^tau_tautau = tau/(sigma**2+tau**2); Gamma^sigma_phiphi = -sigma*tau**2/(sigma**2+tau**2); Gamma^tau_phiphi = -sigma**2*tau/(sigma**2+tau**2); Gamma^phi_sigmaphi = 1/sigma; Gamma^phi_tauphi = 1/tau` |
+| `0x393E` | `Prolate spheroidal (mu, nu, phi): x = a sinh mu sin nu cos phi, y = a sinh mu sin nu sin phi, z = a cosh mu cos nu` | `ds**2 = a**2 (sinh(mu)**2 + sin(nu)**2)(dmu**2 + dnu**2) + a**2 sinh(mu)**2 sin(nu)**2 dphi**2; Gamma^mu_mumu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_munu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_nunu = -sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_mumu = -sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_munu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_nunu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_phiphi = -sinh(mu)*cosh(mu)*sin(nu)**2/(sinh(mu)**2+sin(nu)**2); Gamma^nu_phiphi = -sinh(mu)**2*sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^phi_muphi = cosh(mu)/sinh(mu); Gamma^phi_nuphi = cos(nu)/sin(nu)` |
+| `0x393F` | `Oblate spheroidal (mu, nu, phi): x = a cosh mu cos nu cos phi, y = a cosh mu cos nu sin phi, z = a sinh mu sin nu` | `ds**2 = a**2 (sinh(mu)**2 + sin(nu)**2)(dmu**2 + dnu**2) + a**2 cosh(mu)**2 cos(nu)**2 dphi**2; Gamma^mu_mumu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_munu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_nunu = -sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_mumu = -sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_munu = sinh(mu)*cosh(mu)/(sinh(mu)**2+sin(nu)**2); Gamma^nu_nunu = sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^mu_phiphi = -sinh(mu)*cosh(mu)*cos(nu)**2/(sinh(mu)**2+sin(nu)**2); Gamma^nu_phiphi = cosh(mu)**2*sin(nu)*cos(nu)/(sinh(mu)**2+sin(nu)**2); Gamma^phi_muphi = sinh(mu)/cosh(mu); Gamma^phi_nuphi = -sin(nu)/cos(nu)` |
+| `0x3940` | `Bipolar cylindrical (sigma, tau, z): x = a sinh tau/(cosh tau - cos sigma), y = a sin sigma/(cosh tau - cos sigma)` | `ds**2 = (a**2/(cosh tau - cos sigma)**2)(dsigma**2 + dtau**2) + dz**2; Gamma^sigma_sigmasigma = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^sigma_sigmatau = -sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^sigma_tautau = sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmasigma = sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmatau = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_tautau = -sinh(tau)/(cosh(tau)-cos(sigma))` |
+| `0x3941` | `Toroidal (sigma, tau, phi): x = a sinh tau cos phi/(cosh tau - cos sigma), y = a sinh tau sin phi/(cosh tau - cos sigma), z = a sin sigma/(cosh tau - cos sigma)` | `ds**2 = (a**2/(cosh tau - cos sigma)**2)(dsigma**2 + dtau**2 + sinh(tau)**2 dphi**2); Gamma^sigma_sigmasigma = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^sigma_sigmatau = -sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^sigma_tautau = sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmasigma = sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmatau = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_tautau = -sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^sigma_phiphi = sinh(tau)**2*sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_phiphi = -sinh(tau)*cosh(tau)+sinh(tau)**3/(cosh(tau)-cos(sigma)); Gamma^phi_sigmaphi = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^phi_tauphi = cosh(tau)/sinh(tau)-sinh(tau)/(cosh(tau)-cos(sigma))` |
+| `0x3942` | `Bispherical (sigma, tau, phi): x = a sin sigma cos phi/(cosh tau - cos sigma), y = a sin sigma sin phi/(cosh tau - cos sigma), z = a sinh tau/(cosh tau - cos sigma)` | `ds**2 = (a**2/(cosh tau - cos sigma)**2)(dsigma**2 + dtau**2 + sin(sigma)**2 dphi**2); Gamma^sigma_sigmasigma = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^sigma_sigmatau = -sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^sigma_tautau = sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmasigma = sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^tau_sigmatau = -sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^tau_tautau = -sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^sigma_phiphi = -sin(sigma)*cos(sigma)+sin(sigma)**3/(cosh(tau)-cos(sigma)); Gamma^tau_phiphi = sin(sigma)**2*sinh(tau)/(cosh(tau)-cos(sigma)); Gamma^phi_sigmaphi = cos(sigma)/sin(sigma)-sin(sigma)/(cosh(tau)-cos(sigma)); Gamma^phi_tauphi = -sinh(tau)/(cosh(tau)-cos(sigma))` |
+| `0x3943` | `Log-polar plane (u, theta): x = e**u cos theta, y = e**u sin theta` | `ds**2 = e**(2 u)(du**2 + dtheta**2) (conformal factor e**(2 u); flat); Gamma^u_uu = 1; Gamma^u_thetatheta = -1; Gamma^theta_utheta = 1` |
+
+---
+
+## Part 319 — Vector-calculus identities II: second-order and composite identities, commutators, Clebsch and angular-momentum operators
+
+> **Sources.** machine-checked on random smooth fields
+
+### 319.1 Rules
+
+#### 319.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3944` | **A, B, C vector fields, f, g, h scalar fields in R**3 (Cartesian), J_A = (d_j A_i) the Jacobian, A ** | `B = sum A_ij B_ij; omega = curl A. Each identity was checked at random points with nested finite differences on fixed smooth test fields.` |
+
+#### 319.1.2 Second-order identities
+
+| ID | Expression | Result (conditions) |
+|:---|:---|:---|
+| `0x3945` | `div((A . grad) B)` | `(A . grad)(div B) + tr(J_A J_B) = (A . grad)(div B) + sum_(i,k) (d_k A_i)(d_i B_k)` |
+| `0x3946` | `curl((A . grad) A)` | `(A . grad) omega - (omega . grad) A + omega div A, omega = curl A` |
+| `0x3947` | `curl(omega x A), omega = curl A` | `omega div A + (A . grad) omega - (omega . grad) A (uses div omega = 0); equals curl((A . grad) A)` |
+| `0x3948` | `div(A x (curl A))` | `\\|curl A\\|**2 - A . curl(curl A) (kinetic-helicity budget; Lamb vector divergence)` |
+| `0x3949` | `curl(curl(curl A))` | `-Laplacian(curl A) = -curl(Laplacian A) (since div curl A = 0)` |
+| `0x394A` | `div(grad A + (grad A)**T), componentwise` | `Laplacian A + grad(div A) (sum_j d_j (d_j A_i + d_i A_j))` |
+| `0x394B` | `Laplacian(A x B)` | `Laplacian A x B + 2 sum_i (d_i A) x (d_i B) + A x Laplacian B` |
+| `0x394C` | `div(f grad g x grad h)` | `grad f . (grad g x grad h) (div(grad g x grad h) = 0)` |
+| `0x394D` | `Clebsch form A = grad f + g grad h` | `curl A = grad g x grad h; A . curl A = grad f . (grad g x grad h) (Clebsch representation of a vector field)` |
+| `0x394E` | `div(r_vec x A)` | `-r_vec . curl A (since curl r_vec = 0)` |
+| `0x394F` | `curl(r_vec x A)` | `r_vec div A - 2 A - (r_vec . grad) A (from curl(A x B) with div r_vec = 3, (A . grad) r_vec = A)` |
+| `0x3950` | `grad_A (A . B) (A differentiated, B frozen)` | `(B . grad) A + B x (curl A)` |
+| `0x3951` | `A . grad (B . C)` | `B . (A . grad) C + C . (A . grad) B` |
+
+#### 319.1.3 Composition rules
+
+| ID | Expression | Result (conditions) |
+|:---|:---|:---|
+| `0x3952` | `grad(f o g) for scalar function phi of g` | `phi'(g) grad g (chain rule, repeated)` |
+| `0x3953` | `d/dt (g(r(t))) along a curve` | `grad g(r(t)) . r'(t) (here r(t) = (t, t**2, sin t) and g sampled at that point)` |
+| `0x3954` | `Divergence of a pulled-back field div(A o u)` | `tr(J_u J_A(u(x))) = sum_(i,j) (d_i u_j)(d_j A_i)(u(x)) for u: R**3 -> R**3` |
+
+#### 319.1.4 Angular-momentum operator L = r x grad (acting on scalars)
+
+| ID | Expression | Result (conditions) |
+|:---|:---|:---|
+| `0x3955` | `Square of the angular-momentum operator (r x grad)**2` | `r**2 Laplacian - (r . grad)**2 - (r . grad), i.e. (r x grad)**2 f = r**2 Laplacian f - sum_(i,j) x_i x_j d_i d_j f - 2 (r . grad) f` |
+| `0x3956` | `Commutator of angular-momentum components [L_x, L_y] with L = r x grad` | `[L_x, L_y] = -L_z (i.e. [L_i, L_j] = -eps_ijk L_k for L = r x grad; for L = -i r x grad, [L_i, L_j] = i eps_ijk L_k)` |
+| `0x3957` | `Laplacian split in radial and angular parts` | `Laplacian f = f_rr + (2/r) f_r + (r x grad)**2 f/r**2 with f_r = (r . grad f)/r` |
+
+---
+
+## Part 320 — Killing and conformal Killing vector fields of named spaces, with Lie algebra relations
+
+> **Sources.** machine-checked: L_xi g = 0 or L_xi g = lambda g
+
+### 320.1 Rules
+
+#### 320.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3958` | **Notes on Killing and conformal Killing vector fie** | `(L_xi g)_ab = xi^c d_c g_ab + g_cb d_a xi^c + g_ac d_b xi^c; a Killing field has L_xi g = 0, a conformal Killing field has L_xi g = lambda g with lambda = (2/n) div xi. The conserved charge along a geodesic with tangent u is Q = g_ab xi^a u^b. Every field listed was verified at random points by finite differences.` |
+
+#### 320.1.2 Killing vector fields
+
+| ID | Expression | Killing / conformal Killing fields |
+|:---|:---|:---|
+| `0x3959` | `Hyperbolic plane (upper half-plane) ds**2 = (dx**2 + dy**2)/y**2` | `xi_1 = d_x, xi_2 = x d_x + y d_y, xi_3 = (x**2 - y**2) d_x + 2 x y d_y (translation, dilation, special conformal): the algebra sl(2,R) with [xi_1, xi_2] = xi_1, [xi_2, xi_3] = xi_3, [xi_1, xi_3] = 2 xi_2; Killing form of isometry group PSL(2,R)` |
+| `0x395A` | `Poincare disk ds**2 = 4 (dx**2 + dy**2)/(1 - x**2 - y**2)**2` | `rotation -y d_x + x d_y; boosts (1 - x**2 + y**2) d_x - 2 x y d_y and -2 x y d_x + (1 + x**2 - y**2) d_y (together generating sl(2,R) = su(1,1))` |
+| `0x395B` | `Round sphere, stereographic coordinates ds**2 = 4 (dx**2 + dy**2)/(1 + x**2 + y**2)**2` | `rotation -y d_x + x d_y, and (1 + x**2 - y**2) d_x + 2 x y d_y, 2 x y d_x + (1 - x**2 + y**2) d_y (rotations about the two horizontal axes); algebra so(3)` |
+| `0x395C` | `Hyperbolic 3-space (upper half-space) ds**2 = (dx**2 + dy**2 + dz**2)/z**2` | `translations d_x, d_y; rotation -y d_x + x d_y; dilation x d_x + y d_y + z d_z; special conformal (x**2 - y**2 - z**2) d_x + 2 x y d_y + 2 x z d_z and 2 x y d_x + (y**2 - x**2 - z**2) d_y + 2 y z d_z (6 fields = dim SO(3,1)); the algebra is sl(2,C)` |
+| `0x395D` | `Euclidean R**3 (Cartesian)` | `translations d_x, d_y, d_z; rotations L_z = -y d_x + x d_y, L_x = -z d_y + y d_z, L_y = -x d_z + z d_x; screw motion d_z + c (x d_y - y d_x) (helical symmetry); algebra e(3): [L_x, L_y] = -L_z-type relations [L_i, L_j] = eps_ijk L_k, [L_i, P_j] = eps_ijk P_k` |
+| `0x395E` | `Euclidean plane in polar form ds**2 = dr**2 + r**2 dphi**2` | `d_phi, cos(phi) d_r - (sin(phi)/r) d_phi, sin(phi) d_r + (cos(phi)/r) d_phi (rotation and the two translations written in polar coordinates)` |
+| `0x395F` | `Round S**2 x R, ds**2 = dtheta**2 + sin(theta)**2 dphi**2 + dz**2` | `d_z, d_phi, -sin(phi) d_theta - cot(theta) cos(phi) d_phi, cos(phi) d_theta - cot(theta) sin(phi) d_phi: isometry group SO(3) x R (x O(1)), dimension 4` |
+| `0x3960` | `Nil geometry ds**2 = dx**2 + dy**2 + (dz - x dy)**2` | `d_z (center), d_y, d_x + y d_z (right-invariant fields: the left-invariant metric is preserved by left translations), and the rotation -y d_x + x d_y + ((x**2 - y**2)/2) d_z: isometry group of dimension 4 (Heisenberg group semidirect SO(2))` |
+| `0x3961` | `Sol geometry ds**2 = e**(2 z) dx**2 + e**(-2 z) dy**2 + dz**2` | `d_x, d_y, and d_z - x d_x + y d_y: isometry group of dimension 3 (plus the 4 discrete symmetries); Sol is the semidirect product R**2 x R` |
+| `0x3962` | `Minkowski plane ds**2 = -dt**2 + dx**2` | `d_t, d_x, boost x d_t + t d_x (Poincare algebra of 1+1 dimensions: [P_t, K] = P_x, [P_x, K] = P_t)` |
+| `0x3963` | `Minkowski space R**(1,2) (t, x, y) boosts and rotation` | `translations; boosts x d_t + t d_x, y d_t + t d_y; rotation -y d_x + x d_y; ten generators in 3+1 dimensions: 4 translations, 3 boosts, 3 rotations, algebra iso(3,1) = so(3,1) x\| R**4` |
+| `0x3964` | `FLRW flat ds**2 = -dt**2 + a(t)**2 dx_i dx_i with a = e**(H t)` | `translations d_i, rotations x_i d_j - x_j d_i, and (de Sitter only, a = e**(H t)) d_t - H x_i d_i: the extra de Sitter dilation; a general a(t) has only the 6 spatial isometries` |
+| `0x3965` | `Anti-de Sitter AdS3 (Poincare patch) ds**2 = (-dt**2 + dx**2 + dz**2)/z**2` | `d_t, d_x, boost x d_t + t d_x, dilation t d_t + x d_x + z d_z, and the special conformal field (t**2 + x**2 + z**2) d_t + 2 t x d_x + 2 t z d_z (5 of the 6 Killing fields; so(2,2) = sl(2,R) + sl(2,R))` |
+| `0x3966` | `Schwarzschild exterior, rotation fields` | `d_t, d_phi, and the two further SO(3) generators -sin(phi) d_theta - cot(theta) cos(phi) d_phi, cos(phi) d_theta - cot(theta) sin(phi) d_phi: isometry group R x SO(3) (Birkhoff theorem: any spherically symmetric vacuum solution is static)` |
+| `0x3967` | `Rindler wedge ds**2 = -rho**2 dtau**2 + drho**2` | `d_tau (boost Killing field, norm-squared -rho**2; it generates the Rindler horizon at rho = 0 with surface gravity 1)` |
+| `0x3968` | `Milne wedge ds**2 = -dt**2 + t**2 dx**2` | `flat (the future wedge of Minkowski space via T = t cosh x, X = t sinh x); the boost is d_x (norm squared t**2), the two Minkowski translations are cosh(x) d_t - (sinh(x)/t) d_x and -sinh(x) d_t + (cosh(x)/t) d_x; all three fields were verified numerically` |
+
+#### 320.1.3 Conformal Killing vector fields
+
+| ID | Expression | Killing / conformal Killing fields |
+|:---|:---|:---|
+| `0x3969` | `Euclidean R**n, dilation (n = 3 shown)` | `xi = x_i d_i: L_xi g = 2 g, conformal factor lambda = 2 (homothety; Killing only if lambda = 0)` |
+| `0x396A` | `Euclidean R**3, special conformal fields K_b` | `K_b with b = e_x: xi = 2 (b . x) x - \\|x\\|**2 b = (x**2 - y**2 - z**2, 2 x y, 2 x z); L_xi g = 4 (b . x) g, conformal factor 4 x for b = e_x (inversion-conjugated translation); R**n has (n + 1)(n + 2)/2 conformal Killing fields (n >= 3)` |
+| `0x396B` | `Euclidean plane, conformal fields f(z) d_z` | `holomorphic vector field z**2 d_z = (x**2 - y**2) d_x + 2 x y d_y is conformal with lambda = 2 Re(2 z) = 4 x (infinitely many in 2D: Re and Im of any f(z) d_z, giving the Virasoro/Witt algebra L_n = -z**(n+1) d_z)` |
+| `0x396C` | `2-sphere, stereographic: dilation field` | `xi = x d_x + y d_y (the flat-plane dilation) is a conformal Killing field of the round sphere in stereographic coordinates: L_xi g = lambda g with lambda = 2 (1 - x**2 - y**2)/(1 + x**2 + y**2) (it is the gradient of the height function; the sphere has 6 conformal Killing fields: 3 rotations and 3 gradient fields of the first spherical harmonics)` |
+
+---
+
+## Part 321 — Differential forms on named spaces: exterior derivatives, closed-not-exact forms, Maurer-Cartan and Cartan structure equations
+
+> **Sources.** machine-checked with numerical exterior derivatives
+
+### 321.1 Rules
+
+#### 321.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x396D` | **Notes on Differential forms on named spaces** | `Forms are written with dx^dy meaning the wedge product; (d omega) is checked component-wise against finite differences of the coefficients. Spin-connection signs follow de^a = -omega^a_b ^ e^b (torsion-free), curvature R^a_b = d omega^a_b + omega^a_c ^ omega^c_b.` |
+
+#### 321.1.2 Exterior derivatives of named forms in R**3 and R**2
+
+| ID | Expression | Exterior derivative or structure equation |
+|:---|:---|:---|
+| `0x396E` | `d(x dy - y dx) in R**2` | `2 dx^dy (twice the area form; Green: oint (x dy - y dx)/2 = area enclosed)` |
+| `0x396F` | `d((x dy - y dx)/(x**2 + y**2)) on R**2 minus the origin (angle form dphi)` | `0 (closed), but not exact: oint dphi = 2 pi over any loop around the origin; H**1_dR(R**2 minus 0) = R` |
+| `0x3970` | `Solid-angle form omega = (x dy^dz + y dz^dx + z dx^dy)/r**3 on R**3 minus 0` | `d omega = 0 (div(r_vec/r**3) = 0 away from the origin); oint over S**2 equals 4 pi, so omega is closed but not exact; generator of H**2_dR(R**3 minus 0)` |
+| `0x3971` | `d(f dx + g dy + h dz) with f = y z, g = x z, h = x y (exact form d(x y z))` | `0: the form is closed and equals d(x y z)` |
+| `0x3972` | `d(sin(z) dx + cos(z) dy) in R**3` | `-cos(z) dx^dz + sin(z) dy^dz: curl of (sin z, cos z, 0) = (sin z, cos z, 0) corresponds to *d (Beltrami field)` |
+| `0x3973` | `d(x dy^dz + y dz^dx + z dx^dy) in R**3` | `3 dx^dy^dz (div r_vec = 3); the 2-form i_r (dx^dy^dz)` |
+| `0x3974` | `d(r**2 (x dy - y dx)) in R**2` | `4 r**2 dx^dy (since d(r**2) ^ (x dy - y dx) = 0 and d(x dy - y dx) = 2 dx^dy: d(r**2 alpha) = 2 r**2 dx^dy + 2 (x dx + y dy) ^ (x dy - y dx) = 4 r**2 dx^dy)` |
+| `0x3975` | `d(e**(x y) dz) in R**3` | `e**(x y)(y dx^dz + x dy^dz); the 1-form e**(x y) dz is not closed, so no potential` |
+| `0x3976` | `Heisenberg left-invariant form dz - x dy` | `d(dz - x dy) = -dx^dy: the structure equation d theta_3 = -theta_1 ^ theta_2 of the Heisenberg algebra (theta_1 = dx, theta_2 = dy, theta_3 = dz - x dy)` |
+| `0x3977` | `Vector potential 1-form of a uniform field, (B/2)(x dy - y dx)` | `F = dA = B dx^dy (Landau symmetric gauge); in the Landau gauge A = B x dy also dA = B dx^dy` |
+| `0x3978` | `Dirac monopole potential A = g (1 - cos theta) dphi` | `F = dA = g sin(theta) dtheta^dphi, integral over S**2 = 4 pi g (Dirac quantization 2 g e = n); the Dirac string at theta = pi is removed by the second patch A = -g (1 + cos theta) dphi, A_N - A_S = 2 g dphi` |
+| `0x3979` | `Dirac monopole potential, south patch A = -g (1 + cos theta) dphi` | `dA = g sin(theta) dtheta^dphi (same field strength as the north patch: the two potentials differ by the gauge term 2 g dphi)` |
+| `0x397A` | `Area form of the unit sphere sin(theta) dtheta^dphi` | `closed (top form) and equal to d(-cos(theta) dphi) on each patch; total integral 4 pi; with the Hodge star: *dtheta = sin(theta) dphi, *dphi = -dtheta/sin(theta)` |
+| `0x397B` | `Connection form of the Hopf bundle S**3 -> S**2, alpha = dpsi + cos(theta) dphi` | `d alpha = -sin(theta) dtheta^dphi = minus the area form of S**2 (curvature of the Hopf bundle: integral of d alpha over S**2 = -4 pi, i.e. minus the fiber period 4 pi of psi, so the Chern number is +-1)` |
+
+#### 321.1.3 Maurer-Cartan forms and structure equations
+
+| ID | Expression | Exterior derivative or structure equation |
+|:---|:---|:---|
+| `0x397C` | `SU(2) Maurer-Cartan form sigma_1 = cos(psi) dtheta + sin(psi) sin(theta) dphi (Euler angles)` | `d sigma_1 = -sigma_2 ^ sigma_3` |
+| `0x397D` | `SU(2) Maurer-Cartan form sigma_2 = -sin(psi) dtheta + cos(psi) sin(theta) dphi` | `d sigma_2 = -sigma_3 ^ sigma_1` |
+| `0x397E` | `SU(2) Maurer-Cartan form sigma_3 = dpsi + cos(theta) dphi` | `d sigma_3 = -sigma_1 ^ sigma_2 (so d sigma_i = -(1/2) eps_ijk sigma_j ^ sigma_k, the so(3) structure constants; the round S**3 of radius 2 has metric sigma_1**2 + sigma_2**2 + sigma_3**2 and volume form sin(theta) dtheta^dphi^dpsi with total volume 16 pi**2)` |
+| `0x397F` | `Bi-invariant metric on SU(2): g = sigma_1**2 + sigma_2**2 + sigma_3**2 (Euler angles)` | `g = dtheta**2 + dphi**2 + dpsi**2 + 2 cos(theta) dphi dpsi (g_phiphi = 1, g_phipsi = cos(theta)); round S**3 of radius 2: Ricci R_ab = (1/2) g_ab, scalar curvature 3/2, sectional curvature 1/4; geodesics are the one-parameter subgroups` |
+
+#### 321.1.4 Cartan structure equations (coframe, spin connection, curvature 2-form)
+
+| ID | Expression | Exterior derivative or structure equation |
+|:---|:---|:---|
+| `0x3980` | `Unit 2-sphere: e^1 = dtheta, e^2 = sin(theta) dphi` | `omega^2_1 = cos(theta) dphi = -omega^1_2 from de^1 = 0, de^2 = cos(theta) dtheta^dphi = -omega^2_1 ^ e^1; curvature R^2_1 = d omega^2_1 + 0 = -sin(theta) dtheta^dphi = -e^1 ^ e^2, Gaussian curvature K = 1 (R^1_2 = K e^1 ^ e^2 convention)` |
+| `0x3981` | `Upper half-plane: e^1 = dx/y, e^2 = dy/y` | `de^1 = dx^dy/y**2, de^2 = 0 give omega^1_2 = -dx/y = -omega^2_1; curvature R^1_2 = d omega^1_2 = -dx^dy/y**2 = -e^1 ^ e^2, i.e. K = -1` |
+| `0x3982` | `Schwarzschild coframe e^0 = sqrt(f) dt, e^1 = dr/sqrt(f), e^2 = r dtheta, e^3 = r sin(theta) dphi (f = 1 - 2M/r)` | `omega^0_1 = omega^1_0 = (M/r**2) dt (= (f'/2) dt), omega^2_1 = sqrt(f) dtheta, omega^3_1 = sqrt(f) sin(theta) dphi, omega^3_2 = cos(theta) dphi (and antisymmetric partners for the spatial indices, symmetric for the boost 0-1 block with metric diag(-1, 1, 1, 1))` |
+
+---
+
+## Part 322 — Trigonometry and geodesics on the model spaces of constant curvature: spherical and hyperbolic triangles, distances, circles, parallelism angle, geodesic curves
+
+> **Sources.** machine-checked with explicit triangles
+
+### 322.1 Rules
+
+#### 322.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3983` | **Unit sphere K = 1 and hyperbolic plane K = -1 (scale lengths by the radius R** | `replace a by a/R, areas by area/R**2); triangle sides a, b, c opposite the angles A, B, C. Each identity was checked on random triangles built from unit vectors (sphere) or points of the hyperboloid model (hyperbolic plane).` |
+
+#### 322.1.2 Spherical triangles on the unit sphere
+
+| ID | Expression | Formula (conditions) |
+|:---|:---|:---|
+| `0x3984` | `Delambre (Gauss) analogy` | `sin((A + B)/2) cos(c/2) = cos((a - b)/2) cos(C/2); the other three analogies are obtained by sign changes and cyclic permutation` |
+| `0x3985` | `Right spherical triangle: cosines of the angles` | `C = pi/2: cos c = cot A cot B, cos A = cos a sin B, cos B = cos b sin A` |
+| `0x3986` | `Right spherical triangle: cos A = tan b cot c` | `C = pi/2: cos A = tan b/tan c, cos B = tan a/tan c` |
+
+#### 322.1.3 Hyperbolic triangles (K = -1)
+
+| ID | Expression | Formula (conditions) |
+|:---|:---|:---|
+| `0x3987` | `Hyperbolic area (angle defect)` | `area = pi - A - B - C (< pi) for K = -1 (Lambert, Gauss-Bonnet); tan(Area/4)**2 = tanh(s/2) tanh((s - a)/2) tanh((s - b)/2) tanh((s - c)/2) with s = (a + b + c)/2 (hyperbolic L'Huilier)` |
+| `0x3988` | `Hyperbolic right triangle: sine rule` | `C = pi/2: sin A = sinh a/sinh c, sin B = sinh b/sinh c` |
+| `0x3989` | `Hyperbolic right triangle: tangent rule` | `C = pi/2: tan A = tanh a/sinh b, tan B = tanh b/sinh a` |
+| `0x398A` | `Hyperbolic right triangle: cosine of the angle` | `C = pi/2: cos A = tanh b/tanh c, cos B = tanh a/tanh c; cos A = cosh a sin B` |
+| `0x398B` | `Hyperbolic right triangle: cot A cot B` | `C = pi/2: cosh c = cot A cot B (so A + B < pi/2)` |
+| `0x398C` | `Hyperbolic half-angle formula` | `tan(A/2)**2 = sinh(s - b) sinh(s - c)/(sinh s sinh(s - a)), s = (a + b + c)/2 (cyclic)` |
+
+#### 322.1.4 Circles, distances and parallelism
+
+| ID | Expression | Formula (conditions) |
+|:---|:---|:---|
+| `0x398D` | `Distance in the upper half-plane` | `cosh d(z, w) = 1 + \\|z - w\\|**2/(2 Im z Im w); equivalently sinh(d/2) = \\|z - w\\|/(2 sqrt(Im z Im w)) and tanh(d/2) = \\|z - w\\|/\\|z - conj(w)\\|; d(i, i y) = \\|ln y\\|` |
+| `0x398E` | `Distance in the Klein (projective) disk` | `cosh d(p, q) = (1 - p . q)/sqrt((1 - \\|p\\|**2)(1 - \\|q\\|**2)); the Klein point is k = 2 z/(1 + \\|z\\|**2) for the Poincare point z; d = (1/2) ln of the cross ratio of p, q and the chord endpoints` |
+
+#### 322.1.5 Geodesic curves
+
+| ID | Expression | Formula (conditions) |
+|:---|:---|:---|
+| `0x398F` | `Geodesics of the upper half-plane (x0, R)` | `semicircles (x - x0)**2 + y**2 = R**2 and vertical lines; unit-speed parametrization x = x0 + R tanh t, y = R/cosh t (checked: x'' - 2 x' y'/y = 0, y'' + (x'**2 - y'**2)/y = 0, (x'**2 + y'**2)/y**2 = 1); the vertical line is x = const, y = e**t` |
+| `0x3990` | `Geodesics of the Poincare disk` | `diameters (unit speed r(t) = tanh(t/2), i.e. dr/dt = (1 - r**2)/2) and circular arcs meeting the boundary circle orthogonally; the point at distance t from the origin along a diameter is tanh(t/2) e**(i alpha)` |
+| `0x3991` | `Geodesics on a cone: straight lines of the development` | `unfolding the cone (apex half-angle alpha) via psi = phi sin(alpha) maps geodesics to straight lines r cos(psi - psi_0) = r_0; hence a geodesic crosses itself when the cone angle 2 pi sin(alpha) < pi, i.e. sin(alpha) < 1/2` |
+| `0x3992` | `Clairaut relation for geodesics on a surface of revolution` | `rho(u) cos(psi) = const along a geodesic, where rho = distance to the axis and psi = angle between the geodesic and the parallel; on the sphere rho = R sin(theta) gives the great circles, on the cylinder psi is constant (helices)` |
+| `0x3993` | `Geodesics on a flat torus R**2/(Z**2)` | `straight lines of slope p/q are closed geodesics of length sqrt(p**2 + q**2) (gcd(p, q) = 1), irrational slopes are dense; the length spectrum is {sqrt(p**2 + q**2)}` |
+| `0x3994` | `Geodesics on the 2-sphere` | `great circles; unit-speed solution x(s) = x_0 cos s + v_0 sin s (x_0 . v_0 = 0, \\|v_0\\| = 1): geodesic distance cos d = x . y, all geodesics closed of length 2 pi, conjugate points at distance pi` |
+| `0x3995` | `Geodesics of the hyperboloid model` | `x(s) = x_0 cosh s + v_0 sinh s with <x_0, x_0> = -1, <x_0, v_0> = 0, <v_0, v_0> = 1 (Minkowski product): intersection of the hyperboloid with a plane through the origin; geodesic deviation J'' - J = 0 so Jacobi fields grow like sinh s (no conjugate points)` |
+
+---
+
+## Part 323 — Potentials and integral formulas in R**3 and R**2: Poincare-lemma homotopy formulas, stream functions, vector-field index, area and volume by line and surface integrals, cigar soliton (machine-checked)
+
+### 323.1 Rules
+
+#### 323.1.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3996` | **Notes on Potentials and integral formulas in R**3** | `Rows were verified numerically (Gauss-Legendre quadrature in the homotopy integrals, finite differences for the differential operators, exact computations for the polygon formulas).` |
+
+#### 323.1.2 Stream functions
+
+| ID | Expression | Statement (conditions) |
+|:---|:---|:---|
+| `0x3997` | `Plane stream function` | `u = (d_y psi, -d_x psi) has div u = 0 identically, vorticity omega = d_x u_y - d_y u_x = -Laplacian psi, and psi is constant along streamlines; u . grad psi = 0; for potential flow u = grad phi, psi is the harmonic conjugate (Cauchy-Riemann phi_x = psi_y, phi_y = -psi_x)` |
+| `0x3998` | `Stokes stream function for axisymmetric flow (cylindrical)` | `u_rho = -(1/rho) d_z psi, u_z = (1/rho) d_rho psi, u_phi = 0 gives div u = 0 identically; vorticity omega_phi = -(1/rho)(d_rho**2 psi - (1/rho) d_rho psi + d_z**2 psi) = -E**2 psi/rho with the Stokes operator E**2 = d_rho**2 - (1/rho) d_rho + d_z**2` |
+| `0x3999` | `Stokes stream function for axisymmetric flow (spherical)` | `u_r = (1/(r**2 sin theta)) d_theta psi, u_theta = -(1/(r sin theta)) d_r psi, u_phi = 0 gives div u = 0 identically; uniform flow U z_hat has psi = (1/2) U r**2 sin(theta)**2, a point source of strength m has psi = -m cos(theta)/(4 pi), the Stokes solution past a sphere of radius a has psi = (1/2) U sin(theta)**2 (r**2 - 3 a r/2 + a**3/(2 r))` |
+
+#### 323.1.3 Vector-field index and area/volume formulas
+
+| ID | Expression | Statement (conditions) |
+|:---|:---|:---|
+| `0x399A` | `Index of the planar vector field (x, y) (source/sink)` | `index +1 at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x399B` | `Index of the planar vector field (-y, x) (center)` | `index +1 at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x399C` | `Index of the planar vector field (x, -y) (saddle)` | `index -1 at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x399D` | `Index of the planar vector field (x**2 - y**2, 2 x y) = (Re z**2, Im z**2)` | `index +2 (monkey-like double source) at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x399E` | `Index of the planar vector field (Re z**3, Im z**3)` | `index +3 at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x399F` | `Index of the planar vector field (Re conj(z)**2, Im conj(z)**2) = (x**2 - y**2, -2 x y)` | `index -2 (monkey saddle) at the origin (winding number of F/\\|F\\| around a small circle); Poincare-Hopf: the indices of a vector field with isolated zeros on a closed surface sum to chi` |
+| `0x39A0` | `Volume by the divergence theorem` | `V = (1/3) oint x . n dS = (1/n) oint x . n dS in R**n (div x = n); for a polyhedron V = (1/6) sum over triangular faces (a x b) . c with outward orientation; sphere: (1/3) R 4 pi R**2 = 4 pi R**3/3` |
+| `0x39A1` | `Gauss linking integral: Gauss-map degree and helicity` | `Lk(C1, C2) = (1/(4 pi)) oint oint (r1 - r2) . (dr1 x dr2)/\\|r1 - r2\\|**3 is an integer (Hopf link: +-1); it equals the degree of the Gauss map (r1 - r2)/\\|r1 - r2\\|: C1 x C2 -> S**2, and the magnetic helicity of two linked flux tubes is H = integral A . B dV = 2 Lk Phi_1 Phi_2 (Moffatt)` |
+| `0x39A2` | `Calugareanu-White-Fuller theorem` | `Lk = Tw + Wr for a closed ribbon: the writhe Wr = (1/(4 pi)) oint oint (r(s) - r(t)) . (r'(s) x r'(t))/\\|r(s) - r(t)\\|**3 ds dt and the twist Tw = (1/(2 pi)) oint (T x U) . U' ds; Lk is invariant under isotopy, Tw and Wr change with the shape` |
+
+#### 323.1.4 Hamilton cigar soliton
+
+| ID | Expression | Statement (conditions) |
+|:---|:---|:---|
+| `0x39A3` | `Hamilton's cigar (Witten's black hole) ds**2 = (dx**2 + dy**2)/(1 + x**2 + y**2)` | `conformal factor e**(2 w) = 1/(1 + r**2): K = -e**(-2 w) Laplacian w = 2/(1 + r**2), scalar curvature 4/(1 + r**2); steady gradient Ricci soliton Ric = Hess f with f = ln(1 + r**2) (verified numerically; asymptotically a cylinder of circumference 2 pi, area growth linear); the first nontrivial non-flat steady Ricci soliton, rotationally symmetric, eternal solution of Ricci flow g(t) = phi_t* g (phi_t the flow of grad f)` |
+
+---
+
+## Part 324 — Global Riemannian geometry I: comparison theorems, spectral bounds, curvature and topology, heat-kernel invariants
+
+> **Scope.** (M, g) complete connected Riemannian n-manifold, Ric the Ricci tensor, K sectional curvature, r(x) = d(p, x), lambda_1 the first positive eigenvalue of -Laplacian; model space forms M_k**n of constant curvature k with V_k(r) the volume of a radius-r ball. Standard theorems quoted from Petersen, Chavel, Berger, Lee, Cheeger-Ebin (not machine-checked; statements with hypotheses).
+
+### 324.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x39A4` | **Model ball volume** | `V_k(r) = omega_(n-1) integral(0..r) (sn_k(t))**(n-1) dt with omega_(n-1) the area of the unit S**(n-1) and sn_k(t) = sin(sqrt(k) t)/sqrt(k) (k > 0), t (k = 0), sinh(sqrt(-k) t)/sqrt(-k) (k < 0)` |
+| `0x39A5` | **Laplacian comparison theorem** | `Ric >= (n - 1) k g -> Laplacian r <= (n - 1) ct_k(r) away from p and the cut locus, ct_k(r) = sqrt(k) cot(sqrt(k) r) (k > 0), 1/r (k = 0), sqrt(-k) coth(sqrt(-k) r) (k < 0); distributionally on all of M` |
+| `0x39A6` | **Mean curvature of geodesic spheres** | `Laplacian r = (n - 1)/r + O(r) with the Ricci correction Laplacian r = (n - 1)/r - Ric(d_r, d_r) r/3 + O(r**2)` |
+| `0x39A7` | **Volume of small geodesic balls** | `Vol(B_r(p)) = omega_n r**n (1 - R(p) r**2/(6 (n + 2)) + O(r**4)), R the scalar curvature, omega_n the Euclidean unit-ball volume` |
+| `0x39A8` | **Area of small geodesic spheres** | `Area(S_r(p)) = n omega_n r**(n-1) (1 - R(p) r**2/(6 n) + O(r**4))` |
+| `0x39A9` | **Cheng comparison for Dirichlet eigenvalues** | `Ric >= (n - 1) k g -> lambda_1(B_r(p)) <= lambda_1(B_r in M_k**n) for every ball inside the injectivity radius (equality iff the ball is isometric to the model ball)` |
+| `0x39AA` | **Cheng maximal diameter theorem** | `Ric >= (n - 1) g and diam = pi -> M isometric to the round unit sphere S**n` |
+| `0x39AB` | **Lichnerowicz eigenvalue estimate** | `compact M with Ric >= (n - 1) k g, k > 0 -> lambda_1 >= n k` |
+| `0x39AC` | **Obata rigidity theorem** | `compact M with Ric >= (n - 1) k g, k > 0 and lambda_1 = n k -> M isometric to the round sphere of curvature k (equivalently a nonconstant solution of Hess f = -k f g exists)` |
+| `0x39AD` | **Zhong-Yang estimate** | `compact M with Ric >= 0 and diameter d -> lambda_1 >= pi**2/d**2` |
+| `0x39AE` | **Li-Yau gradient estimate (positive harmonic functions)** | `Ric >= -(n - 1) k on B_2R(p) -> sup over B_R of \|grad log u\| <= C(n) (1/R + sqrt(k)) for u > 0, Laplacian u = 0; consequence the Liouville theorem: Ric >= 0 complete -> positive harmonic functions are constant (Yau)` |
+| `0x39AF` | **Li-Yau heat kernel bound** | `Ric >= 0 -> C**(-1) V(sqrt(t))**(-1) exp(-d**2/(3 t)) <= p_t(x, y) <= C V(sqrt(t))**(-1) exp(-d**2/(5 t)) with V(r) = Vol(B_r) (Gaussian two-sided bound)` |
+| `0x39B0` | **Cheeger constant of a closed manifold** | `h(M) = inf over hypersurfaces S dividing M into A, B of Area(S)/min(Vol A, Vol B); Cheeger inequality lambda_1 >= h**2/4` |
+| `0x39B1` | **Buser inequality** | `Ric >= -(n - 1) delta**2 -> lambda_1 <= C(n) (delta h + h**2) (h the Cheeger constant)` |
+| `0x39B2` | **Cheeger-Gromoll splitting theorem** | `complete M with Ric >= 0 containing a line (a globally minimizing geodesic R -> M) is isometric to N x R` |
+| `0x39B3` | **Cheeger-Gromoll soul theorem** | `complete noncompact M with K >= 0 contains a compact totally geodesic submanifold S (the soul) with M diffeomorphic to the normal bundle of S; K > 0 -> the soul is a point and M is diffeomorphic to R**n` |
+| `0x39B4` | **Preissmann theorem** | `compact M with K < 0 -> every abelian subgroup of pi_1(M) is infinite cyclic` |
+| `0x39B5` | **Rauch comparison theorem** | `if K_M <= k <= K_N-type pointwise bound holds along corresponding geodesics, then \|J_M(t)\| >= \|J_(model)(t)\| for Jacobi fields J with J(0) = 0, J\'(0) of equal norm (curvature bounded above makes Jacobi fields grow at least as fast as in the model)` |
+| `0x39B6` | **Toponogov comparison theorem** | `K >= k on a complete M -> geodesic triangles are at least as fat as the model triangles: angles of a triangle with the same side lengths are >= the model angles (hinge version: the third side is <= the model side)` |
+| `0x39B7` | **Alexandrov curvature >= k** | `a length space has curvature >= k iff the Toponogov triangle comparison holds (limits of Riemannian manifolds with K >= k); curvature <= k (CAT(k)) iff triangles are thinner than the model` |
+| `0x39B8` | **Synge theorem** | `compact orientable M**n with K > 0 and n even -> M simply connected; compact M with K > 0 and n odd orientable` |
+| `0x39B9` | **Weinstein theorem** | `compact M with K > 0 and n even and an orientation-preserving isometry -> the isometry has a fixed point` |
+| `0x39BA` | **Klingenberg injectivity estimate** | `compact simply connected M**n, n even, with 0 < K <= 1 -> inj(M) >= pi; for compact K > 0 even-dimensional orientable M inj(M) >= min(pi/sqrt(K_max), half the shortest closed geodesic)` |
+| `0x39BB` | **Bochner theorem on harmonic 1-forms** | `compact M with Ric > 0 -> b_1(M) = 0; Ric >= 0 -> b_1 <= n with equality iff M is a flat torus (every harmonic 1-form is parallel)` |
+| `0x39BC` | **Gromov Betti number bound** | `complete M with Ric >= -(n - 1) k and diam <= D -> sum b_i(M; F) <= C(n, k D); K >= -1, diam <= 1 -> sum of Betti numbers <= C(n)` |
+| `0x39BD` | **Gromov precompactness** | `the class {Ric >= -(n - 1) k, diam <= D} is precompact in the Gromov-Hausdorff topology; the class {\|K\| <= k, vol >= v, diam <= D} contains finitely many diffeomorphism types (Cheeger finiteness)` |
+| `0x39BE` | **Cheeger-Colding volume convergence** | `Ric >= -(n - 1) k and M_i -> M in Gromov-Hausdorff -> Vol(M_i) -> Hausdorff measure H**n(M) (noncollapsed case); the sphere theorem of Colding: Ric >= n - 1 with volume close to Vol(S**n) -> M close to S**n` |
+| `0x39BF` | **Hopf conjecture status** | `product S**2 x S**2 admits no metric of K > 0 (open); positive curvature in dimension 4 is known only for S**4 and CP**2` |
+| `0x39C0` | **Gauss-Bonnet-Chern theorem** | `M compact oriented Riemannian of even dimension n = 2m -> chi(M) = (2 pi)**(-m) integral over M of Pf(Omega) with Pf the Pfaffian of the curvature 2-forms (Omega^a_b)` |
+| `0x39C1` | **Four-dimensional Gauss-Bonnet formula** | `chi(M**4) = (1/(32 pi**2)) integral (R_abcd R**abcd - 4 R_ab R**ab + R**2) dV = (1/(8 pi**2)) integral (\|W\|**2/4 - \|Ric_0\|**2/2 + R**2/24) dV, W the Weyl tensor, Ric_0 the traceless Ricci tensor` |
+| `0x39C2` | **Euler characteristic of a closed hyperbolic or spherical quotient** | `M**n compact with constant curvature +-1 and n even -> chi(M) = (-1)**(n/2) 2 Vol(M)/Vol(S**n) (Gauss-Bonnet-Chern; for n = 2, K = -1: chi = -Area/(2 pi))` |
+| `0x39C3` | **Hirzebruch signature theorem** | `closed oriented 4k-manifold -> sigma(M) = integral L_k(p_1, ..., p_k); in dimension 4 sigma(M) = (1/3) integral p_1 = (1/(48 pi**2)) integral (\|W_+\|**2 - \|W_-\|**2) dV` |
+| `0x39C4` | **Hitchin-Thorpe inequality** | `compact Einstein 4-manifold -> 2 chi(M) >= 3 \|sigma(M)\|, with equality iff flat or finitely covered by a K3 surface (Ric = 0 and self-dual Weyl tensor)` |
+| `0x39C5` | **Hirzebruch L-genus** | `L_1 = p_1/3, L_2 = (7 p_2 - p_1**2)/45, L_3 = (62 p_3 - 13 p_2 p_1 + 2 p_1**3)/945 (Pontryagin classes p_i)` |
+| `0x39C6` | **Aroof (A-hat) genus** | `A-hat = 1 - p_1/24 + (7 p_1**2 - 4 p_2)/5760 - ... ; index of the spin Dirac operator ind D = integral A-hat(M) (Atiyah-Singer); for a closed spin 4-manifold A-hat(M) = -sigma(M)/8 (Rokhlin: sigma divisible by 16)` |
+| `0x39C7` | **Lichnerowicz vanishing theorem** | `D**2 = nabla* nabla + R/4 on spinors; compact spin M with R > 0 has no harmonic spinors, so A-hat(M) = 0 (obstruction to positive scalar curvature)` |
+| `0x39C8` | **Todd classes** | `td_1 = c_1/2, td_2 = (c_1**2 + c_2)/12, td_3 = c_1 c_2/24, td_4 = (-c_1**4 + 4 c_1**2 c_2 + 3 c_2**2 + c_1 c_3 - c_4)/720; Hirzebruch-Riemann-Roch chi(M, E) = integral ch(E) td(M)` |
+| `0x39C9` | **Chern classes of complex projective space** | `c(CP**n) = (1 + x)**(n+1) with x the hyperplane class, chi(CP**n) = n + 1, c_1 = (n + 1) x; Pontryagin class p(CP**n) = (1 + x**2)**(n+1); signature of CP**(2k) is 1` |
+| `0x39CA` | **Stable triviality of spheres** | `p(S**n) = 1 and the Stiefel-Whitney classes of S**n vanish (TS**n plus a trivial line bundle is trivial); S**n is parallelizable only for n = 0, 1, 3, 7 (Bott-Milnor-Kervaire)` |
+| `0x39CB` | **Betti numbers of standard manifolds** | `b_k(S**n) = 1 for k = 0, n (0 otherwise); b_k(T**n) = C(n, k); b_k(CP**n) = 1 for even k <= 2 n; b_k(S**p x S**q) = 1 for k = 0, p, q, p + q (b_p = 2 if p = q); orientable genus-g surface (1, 2 g, 1)` |
+| `0x39CC` | **Euler characteristics** | `chi(S**n) = 1 + (-1)**n, chi(T**n) = 0, chi(CP**n) = n + 1, chi(RP**(2m)) = 1, chi(RP**(2m+1)) = 0, chi(Sigma_g) = 2 - 2 g, chi(M x N) = chi(M) chi(N), chi(M # N) = chi(M) + chi(N) - 2 in even dimension` |
+| `0x39CD` | **Mod-2 Betti numbers of real projective space** | `b_k(RP**n; Z/2) = 1 for 0 <= k <= n; over R: b_0 = 1, b_n = 1 iff n is odd (RP**n orientable iff n odd)` |
+| `0x39CE` | **Poincare duality** | `closed oriented n-manifold -> b_k = b_(n-k) and the pairing H**k x H**(n-k) -> R, ([a], [b]) -> integral a ^ b is nondegenerate` |
+| `0x39CF` | **Kunneth formula for de Rham cohomology** | `H**k(M x N) = sum_(i+j=k) H**i(M) tensor H**j(N); Poincare polynomial P_(M x N)(t) = P_M(t) P_N(t)` |
+| `0x39D0` | **Mayer-Vietoris sequence** | `for M = U union V: ... -> H**k(M) -> H**k(U) + H**k(V) -> H**k(U intersect V) -> H**(k+1)(M) -> ...; chi(M) = chi(U) + chi(V) - chi(U intersect V)` |
+| `0x39D1` | **de Rham cohomology of spheres and punctured Euclidean space** | `H**k(R**n minus 0) = R for k = 0, n - 1 (generator the solid-angle form), H**k(S**n) = R for k = 0, n; H**1(S**1) = R generated by dtheta` |
+| `0x39D2` | **Area of a hyperbolic surface** | `Area = 4 pi (g - 1) for a closed orientable surface of genus g >= 2 with K = -1; a hyperbolic surface with n cusps and genus g has area 2 pi (2 g - 2 + n)` |
+| `0x39D3` | **Systolic inequalities** | `Loewner (torus) sys**2 <= (2/sqrt(3)) Area, Pu (RP**2) sys**2 <= (pi/2) Area, Gromov (essentially n-dimensional manifolds) sys**n <= C_n Vol, where sys is the length of the shortest noncontractible loop` |
+| `0x39D4` | **Heat trace asymptotics (Minakshisundaram-Pleijel)** | `Tr e**(t Laplacian) ~ (4 pi t)**(-n/2) sum_(k >= 0) a_k t**k with a_0 = Vol(M), a_1 = (1/6) integral R dV, a_2 = (1/360) integral (5 R**2 - 2 \|Ric\|**2 + 2 \|Rm\|**2) dV (closed manifold, scalar Laplacian)` |
+| `0x39D5` | **Heat kernel diagonal** | `p_t(x, x) = (4 pi t)**(-n/2) (1 + R(x) t/6 + O(t**2)); for the sphere S**2 of radius 1: Tr e**(t Laplacian) = sum_l (2 l + 1) e**(-t l (l + 1)) = 1/t + 1/3 + t/15 + 4 t**2/315 + O(t**3)` |
+| `0x39D6` | **Eigenvalues of the round sphere S**n of radius 1** | `lambda_k = k (k + n - 1) with multiplicity C(n + k, n) - C(n + k - 2, n) (spherical harmonics of degree k); n = 2: k (k + 1) with multiplicity 2 k + 1; n = 3: k (k + 2) with multiplicity (k + 1)**2` |
+| `0x39D7` | **Eigenvalues of the flat torus R**n/Lambda** | `4 pi**2 \|w\|**2 for w in the dual lattice Lambda* with eigenfunctions e**(2 pi i w . x); the square torus R**2/(2 pi Z)**2 has eigenvalues m**2 + n**2` |
+| `0x39D8` | **Eigenvalues of CP**n** | `Fubini-Study metric of holomorphic sectional curvature 4 has lambda_k = 4 k (k + n), k = 0, 1, 2, ...` |
+| `0x39D9` | **Spectrum of hyperbolic space H**n** | `purely continuous, [(n - 1)**2/4, infinity); bottom of the spectrum lambda_0(H**n) = (n - 1)**2/4 (McKean: lambda_1 >= (n - 1)**2/4 for simply connected K <= -1)` |
+| `0x39DA` | **Selberg eigenvalue bounds on hyperbolic surfaces** | `for congruence subgroups lambda_1 >= 3/16 (Selberg), conjecture lambda_1 >= 1/4; for every closed hyperbolic surface of genus g, lambda_(2 g - 2) > 1/4 (Otal-Rosas)` |
+| `0x39DB` | **Dirichlet spectrum of the unit ball in R**3** | `lambda = j**2 where sin(j) = 0 for the radial (l = 0) modes, lambda_1 = pi**2 with eigenfunction sin(pi r)/r; in R**2 the unit disk has lambda_1 = j_(0,1)**2 = 5.7832` |
+| `0x39DC` | **Hersch inequality for the sphere** | `for every metric on S**2 with area 4 pi, lambda_1 <= 2 (equality for the round metric); Yang-Yau bound lambda_1 Area <= 8 pi (g + 1) for genus g (orientable)` |
+| `0x39DD` | **Faber-Krahn and Szego-Weinberger inequalities** | `the first Dirichlet eigenvalue of a domain of volume V in R**n is >= that of the ball of volume V; Szego-Weinberger: the first nonzero Neumann eigenvalue of a domain of volume V is <= that of the ball of volume V` |
+
+---
+
+## Part 325 — Connections, curvature operators, holonomy, Kahler and homogeneous geometry
+
+> **Scope.** abstract definitions of curvature and torsion, the Koszul formula, holonomy classification, characteristic forms, Kahler potentials of named metrics, and curvature of Lie groups and symmetric spaces (textbook statements: Kobayashi-Nomizu, Besse, Petersen, Lee; the Kahler potentials and group-curvature rows were checked by hand-differentiation).
+
+### 325.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x39DE` | **Koszul formula** | `2 g(nabla_X Y, Z) = X g(Y, Z) + Y g(X, Z) - Z g(X, Y) + g([X, Y], Z) - g([X, Z], Y) - g([Y, Z], X), the unique torsion-free metric connection (fundamental theorem of Riemannian geometry)` |
+| `0x39DF` | **Riemann curvature operator** | `R(X, Y) Z = nabla_X nabla_Y Z - nabla_Y nabla_X Z - nabla_[X,Y] Z, tensorial in X, Y, Z` |
+| `0x39E0` | **Sectional curvature** | `K(X, Y) = g(R(X, Y) Y, X)/(g(X, X) g(Y, Y) - g(X, Y)**2) for linearly independent X, Y (curvature of the plane they span)` |
+| `0x39E1` | **Ricci and scalar curvature** | `Ric(Y, Z) = tr(X -> R(X, Y) Z) = sum_i g(R(e_i, Y) Z, e_i); R = tr_g Ric = sum_(i != j) K(e_i, e_j)` |
+| `0x39E2` | **Sectional curvature determines the full curvature tensor** | `R is recovered from the function K on 2-planes by polarization (so K = k constant implies R(X, Y) Z = k (g(Y, Z) X - g(X, Z) Y))` |
+| `0x39E3` | **Schur lemma (constant curvature)** | `M connected of dimension n >= 3 with sectional curvature K(p) depending only on the point p -> K is constant; Ric = f g with n >= 3 -> f constant` |
+| `0x39E4` | **Curvature operator** | `R: Lambda**2 -> Lambda**2 is self-adjoint with K(X, Y) = <R(X ^ Y), X ^ Y>; a compact manifold with positive curvature operator is diffeomorphic to a spherical space form (Gallot-Meyer for the homology-sphere statement, Bohm-Wilking via Ricci flow for 2-positive operators)` |
+| `0x39E5` | **Parallel transport equation** | `along a curve gamma with velocity u, D V/dt = dV^a/dt + Gamma^a_bc u^b V^c = 0; holonomy Hol_p = group of parallel transports around loops at p, contained in O(n) (SO(n) for orientable)` |
+| `0x39E6` | **Ambrose-Singer holonomy theorem** | `the Lie algebra of the holonomy group at p is spanned by the endomorphisms P_gamma**(-1) R_q(X, Y) P_gamma over all q, all curves gamma from p to q and all tangent vectors X, Y at q` |
+| `0x39E7` | **Holonomy of the latitude circle on the unit sphere** | `parallel transport around the circle at colatitude theta_0 rotates a vector by 2 pi (1 - cos theta_0) (equal to the enclosed cap area; Foucault pendulum: 2 pi sin(latitude) per day)` |
+| `0x39E8` | **Berger classification of holonomy** | `for a simply connected, irreducible, nonsymmetric complete Riemannian n-manifold, Hol is one of SO(n), U(n/2) (Kahler), SU(n/2) (Calabi-Yau, Ricci-flat), Sp(n/4) (hyperkahler, Ricci-flat), Sp(n/4)Sp(1) (quaternion-Kahler, Einstein), G_2 (n = 7, Ricci-flat), Spin(7) (n = 8, Ricci-flat)` |
+| `0x39E9` | **Holonomy of standard spaces** | `flat torus trivial; S**n SO(n); CP**n U(n); HP**n Sp(n)Sp(1); K3 surface SU(2) = Sp(1); Calabi-Yau n-fold SU(n); product of manifolds the product of the holonomy groups; Hol = SO(2) for any closed orientable surface with K != 0` |
+| `0x39EA` | **de Rham decomposition theorem** | `a complete simply connected Riemannian manifold with reducible holonomy is isometric to a product M_1 x ... x M_k x R**m with irreducible factors; Hol(M) = Hol(M_1) x ... x Hol(M_k)` |
+| `0x39EB` | **Parallel spinors** | `a simply connected complete spin manifold carrying a parallel spinor is Ricci-flat and has Hol contained in SU(m), Sp(k), G_2 or Spin(7); the dimension of the space of parallel spinors is 2 (SU(m), m >= 3), k + 1 (Sp(k)), 1 (G_2), 1 (Spin(7)) (Wang)` |
+| `0x39EC` | **Kahler form** | `omega(X, Y) = g(J X, Y) is closed (d omega = 0) iff the almost complex structure J is parallel (nabla J = 0) for a Hermitian metric; in local complex coordinates omega = i g_(j kbar) dz**j ^ d zbar**k` |
+| `0x39ED` | **Kahler potential** | `a Kahler metric has g_(j kbar) = d_j d_kbar K locally, omega = i d dbar K (dd-bar lemma); potentials are defined up to adding the real part of a holomorphic function` |
+| `0x39EE` | **Kahler potential of flat C**n** | `K = \|z\|**2 (g_(j kbar) = delta_(j k)); of the Fubini-Study metric on CP**n: K = log(1 + \|z\|**2) (affine chart), for n = 1: g_(z zbar) = 1/(1 + \|z\|**2)**2 (round sphere of radius 1/2)` |
+| `0x39EF` | **Kahler potential of the Poincare disk** | `K = -log(1 - \|z\|**2) gives g_(z zbar) = 1/(1 - \|z\|**2)**2, so ds**2 = g_(z zbar) \|dz\|**2 has K = -4 and 4 g_(z zbar) \|dz\|**2 = 4 \|dz\|**2/(1 - \|z\|**2)**2 has K = -1; the complex hyperbolic ball CH**n has the same potential K = -log(1 - \|z\|**2)` |
+| `0x39F0` | **Kahler potential of the Poincare upper half-plane** | `K = -log(Im z) with g_(z zbar) = 1/(4 (Im z)**2); of the Siegel upper half-space: K = -log det(Im Z) on symmetric matrices Z = X + i Y` |
+| `0x39F1` | **Ricci form of a Kahler metric** | `rho = -i d dbar log det(g_(j kbar)), a closed (1, 1)-form representing 2 pi c_1(M); Ricci-flat Kahler iff det g is the modulus squared of a nowhere-vanishing holomorphic function (Calabi conjecture: Yau 1977)` |
+| `0x39F2` | **Calabi-Yau theorem** | `a compact Kahler manifold with c_1 = 0 admits a unique Ricci-flat Kahler metric in each Kahler class` |
+| `0x39F3` | **Aubin-Yau theorem** | `a compact Kahler manifold with c_1 < 0 has a unique Kahler-Einstein metric with Ric = -g in the class -c_1; with c_1 > 0 the existence is equivalent to K-stability (Chen-Donaldson-Sun)` |
+| `0x39F4` | **Complex Monge-Ampere equation** | `(omega + i d dbar phi)**n = e**(f) omega**n is the Calabi-Yau equation, solved by Yau with the normalization integral(e**f - 1) omega**n = 0; for a flat metric on C**n with real phi, det(phi_(j kbar)) = e**f` |
+| `0x39F5` | **Kahler identities** | `[Lambda, dbar] = -i partial* and [Lambda, partial] = i dbar* (and their adjoints), so Delta_d = 2 Delta_partial = 2 Delta_dbar on a Kahler manifold` |
+| `0x39F6` | **Hodge decomposition on a compact Kahler manifold** | `H**k(M, C) = direct sum over p + q = k of H**(p,q)(M), with H**(q,p) the complex conjugate of H**(p,q) and h**(p,q) = h**(q,p) = h**(n-p,n-q)` |
+| `0x39F7` | **Hodge numbers of standard varieties** | `CP**n has h**(p,p) = 1 for 0 <= p <= n; a complex torus of dimension n has h**(p,q) = C(n, p) C(n, q); a K3 surface has h**(0,0) = h**(2,2) = h**(2,0) = h**(0,2) = 1 and h**(1,1) = 20; a smooth cubic threefold has h**(2,1) = 5 and h**(1,2) = 5` |
+| `0x39F8` | **Hodge diamond of a Calabi-Yau threefold** | `h**(0,0) = h**(3,3) = h**(3,0) = h**(0,3) = 1, h**(1,0) = h**(2,0) = 0, h**(1,1) and h**(2,1) free (quintic: h**(1,1) = 1, h**(2,1) = 101, chi = 2 (h**(1,1) - h**(2,1)) = -200)` |
+| `0x39F9` | **Holomorphic sectional curvature of complex space forms** | `C**n (0), CP**n with the Fubini-Study metric (+4 in the normalization with sectional curvature in [1, 4]), the complex hyperbolic ball CH**n (-4, sectional curvature in [-4, -1]); Ric = 2 (n + 1) g for CP**n, -2 (n + 1) g for CH**n` |
+| `0x39FA` | **Kodaira embedding theorem** | `a compact complex manifold with a positive line bundle L is projective; the Kahler class [omega] = c_1(L) integral implies embedding by sections of L**k, k >> 1` |
+| `0x39FB` | **Bi-invariant metric on a Lie group** | `nabla_X Y = (1/2) [X, Y] on left-invariant fields, R(X, Y) Z = -(1/4) [[X, Y], Z], sectional curvature K(X, Y) = (1/4) \|[X, Y]\|**2 >= 0 for orthonormal X, Y, Ric(X, X) = -(1/4) B(X, X) with B the Killing form (positive for compact semisimple groups)` |
+| `0x39FC` | **Geodesics of a bi-invariant metric** | `they are the translates of one-parameter subgroups exp(t X); the exponential map of the group coincides with the Riemannian exponential map at the identity; the metric -B on a compact simple group is Einstein with Ric = (1/4) g` |
+| `0x39FD` | **Curvature of SU(2) bi-invariant metrics** | `the Euler-angle metric sigma_1**2 + sigma_2**2 + sigma_3**2 is the round S**3 of radius 2 with K = 1/4; the metric (1/4)(sigma_1**2 + sigma_2**2 + sigma_3**2) the unit S**3 with K = 1; Killing form of su(2) in the basis with [e_i, e_j] = eps_ijk e_k is B = -2 delta_ij` |
+| `0x39FE` | **Milnor frames** | `for a unimodular 3-dimensional Lie group with orthonormal basis e_i, [e_2, e_3] = lambda_1 e_1, [e_3, e_1] = lambda_2 e_2, [e_1, e_2] = lambda_3 e_3 the Ricci curvature in the frame is Ric(e_1) = 2 mu_2 mu_3, with mu_i = (lambda_1 + lambda_2 + lambda_3)/2 - lambda_i (cyclic); SU(2): all lambda_i > 0, SL(2,R): signs (+, +, -), E(2): (+, +, 0), E(1,1): (+, -, 0), Heisenberg: (+, 0, 0), R**3: (0, 0, 0)` |
+| `0x39FF` | **Heisenberg group Nil**3** | `orthonormal frame e_1 = d_x, e_2 = d_y + x d_z, e_3 = d_z with [e_1, e_2] = e_3, Ricci eigenvalues (-1/2, -1/2, 1/2), sectional curvatures K_12 = -3/4, K_13 = K_23 = 1/4, scalar curvature -1/2` |
+| `0x3A00` | **Sol geometry in a Milnor-type frame** | `Ricci eigenvalues (0, 0, -2) in the orthonormal frame, sectional curvatures K_xy = 1, K_xz = K_yz = -1, scalar curvature -2 (the unimodular group E(1,1) = Sol)` |
+| `0x3A01` | **Thurston's eight model geometries** | `S**3, E**3, H**3, S**2 x R, H**2 x R, universal cover of SL(2, R), Nil, Sol; every closed 3-manifold decomposes into geometric pieces (Perelman geometrization)` |
+| `0x3A02` | **Symmetric spaces** | `M = G/K with nabla R = 0 and R(X, Y) Z = -[[X, Y], Z] for X, Y, Z in the complement p of the Lie algebra of K; in the compact type with the metric -B restricted to p, K(X, Y) = \|[X, Y]\|**2 >= 0 for orthonormal X, Y (so K = 0 exactly on commuting pairs; the rank is the maximal dimension of an abelian subspace of p)` |
+| `0x3A03` | **Rank-one symmetric spaces and sectional curvature** | `S**n (K = 1), RP**n (K = 1), CP**n (K in [1, 4]), HP**n (K in [1, 4]), OP**2 (K in [1, 4]); noncompact duals: H**n (K = -1), CH**n (K in [-4, -1]), HH**n (K in [-4, -1]), OH**2 (K in [-4, -1])` |
+| `0x3A04` | **Cartan classification** | `irreducible symmetric spaces fall into compact (K >= 0), noncompact (K <= 0) and Euclidean types; compact examples: SU(n)/SO(n), SU(2n)/Sp(n), Gr(k, n) = O(n)/(O(k) x O(n - k)), complex Grassmannian U(n)/(U(k) x U(n - k)), E_6/F_4 etc.` |
+| `0x3A05` | **Dimension and curvature of real Grassmannians** | `Gr_k(R**n) = O(n)/(O(k) x O(n - k)) has dimension k (n - k), is Einstein, and its sectional curvature lies in [0, 2] for the standard normalization (the plane spanned by tangent vectors at orthogonal rank-one directions has K = 0 when k, n - k >= 2)` |
+| `0x3A06` | **Isometry groups** | `Isom(S**n) = O(n + 1) (dim n (n + 1)/2), Isom(H**n) = O(n, 1)/Z_2 (dim n (n + 1)/2), Isom(R**n) = R**n x\| O(n) (dim n (n + 1)/2), Isom(CP**n) = PU(n + 1) (dim n (n + 2))` |
+| `0x3A07` | **Maximally symmetric space** | `dim Isom = n (n + 1)/2 iff M is a space form of constant curvature; for n != 4 the next largest isometry group dimension of a non-space-form is n (n - 1)/2 + 1 (Fubini)` |
+| `0x3A08` | **Myers-Steenrod theorem** | `the isometry group of a Riemannian manifold is a Lie group acting smoothly, compact when M is compact; a distance-preserving surjection between Riemannian manifolds is smooth` |
+| `0x3A09` | **Hopf map and the division-algebra Hopf fibrations** | `S**1 -> S**3 -> S**2, S**3 -> S**7 -> S**4, S**7 -> S**15 -> S**8 (from the division algebras C, H, O); the Hopf map S**3 -> S**2 is (z_1, z_2) -> (2 z_1 conj(z_2), \|z_1\|**2 - \|z_2\|**2) with Hopf invariant 1` |
+| `0x3A0A` | **Chern-Weil homomorphism** | `for a connection with curvature F, the characteristic forms c(F) = det(1 + i F/(2 pi)), ch(F) = tr exp(i F/(2 pi)), p(F) = det(1 - F**2/(4 pi**2)), e(F) = Pf(F/(2 pi)) are closed and their cohomology classes are independent of the connection` |
+| `0x3A0B` | **Chern character** | `ch(E) = rank + c_1 + (c_1**2 - 2 c_2)/2 + (c_1**3 - 3 c_1 c_2 + 3 c_3)/6 + ...; ch(E + F) = ch(E) + ch(F), ch(E tensor F) = ch(E) ch(F)` |
+| `0x3A0C` | **Chern-Simons form - gauge variation and winding number** | `CS(A) = tr(A ^ dA + (2/3) A ^ A ^ A), d CS(A) = tr(F ^ F); gauge change: CS(g**(-1) A g + g**(-1) dg) = CS(A) + d(...) - (1/3) tr((g**(-1) dg)**3), the winding number of g being (1/(24 pi**2)) integral tr((g**(-1) dg)**3)` |
+| `0x3A0D` | **Gauge covariance** | `under A -> g**(-1) A g + g**(-1) dg the curvature transforms F -> g**(-1) F g and the Yang-Mills Lagrangian tr(F ^ * F) is invariant; the second Bianchi identity is D F = dF + [A, F] = 0` |
+| `0x3A0E` | **Yang-Mills instanton number** | `on a closed oriented 4-manifold for a unitary connection (1/(8 pi**2)) integral tr(F ^ F) = c_2 (instanton number) integer, with self-dual F = * F (BPST instanton, c_2 = 1 on S**4) minimizing the action tr(F ^ * F)` |
+| `0x3A0F` | **Whitehead formula for the Hopf invariant** | `for f: S**3 -> S**2 choose a 1-form A on S**3 with dA = f*(omega), omega the area form of S**2 normalized to total area 1; then H(f) = integral over S**3 of A ^ dA (the linking number of two generic fibers)` |
+
+---
+
+## Part 326 — Curvature decompositions, conformal geometry, Ricci flow and variational formulas
+
+> **Scope.** dimension counts, low-dimensional curvature identities, conformal change formulas, Yamabe and Ricci-flow equations, first and second variation formulas of length, energy and area (textbook statements; Besse, Petersen, Chow-Knopf, Lee, Schoen-Yau).
+
+### 326.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3A10` | **Independent components of the Riemann tensor** | `n**2 (n**2 - 1)/12 (n = 2: 1, n = 3: 6, n = 4: 20); of the Weyl tensor: n (n + 1) (n + 2) (n - 3)/12 (n = 4: 10, n = 5: 35); of the Ricci tensor: n (n + 1)/2` |
+| `0x3A11` | **Riemann tensor in dimension 2** | `R_abcd = (R/2)(g_ac g_bd - g_ad g_bc) = K (g_ac g_bd - g_ad g_bc), Ric = K g, so the Einstein tensor G_ab = Ric_ab - (R/2) g_ab vanishes identically` |
+| `0x3A12` | **Riemann tensor in dimension 3** | `R_abcd = g_ac Ric_bd - g_ad Ric_bc - g_bc Ric_ad + g_bd Ric_ac - (R/2)(g_ac g_bd - g_ad g_bc); the Weyl tensor vanishes in dimension 3` |
+| `0x3A13` | **Cotton tensor** | `C_abc = nabla_c P_ab - nabla_b P_ac with P_ab the Schouten tensor; in dimension 3 a metric is locally conformally flat iff C = 0 (Weyl tensor identically zero); C is conformally covariant in dimension 3` |
+| `0x3A14` | **Ricci decomposition of the curvature** | `Rm = W + (1/(n - 2)) Ric_0 o g + (R/(2 n (n - 1))) g o g with the Kulkarni-Nomizu product (A o B)_abcd = A_ac B_bd + A_bd B_ac - A_ad B_bc - A_bc B_ad and Ric_0 the traceless Ricci tensor` |
+| `0x3A15` | **Squared norm of the Riemann tensor** | `\|Rm\|**2 = \|W\|**2 + (4/(n - 2)) \|Ric_0\|**2 + 2 R**2/(n (n - 1)); n = 4: \|Rm\|**2 = \|W\|**2 + 2 \|Ric_0\|**2 + R**2/6` |
+| `0x3A16` | **Einstein metrics** | `Ric = lambda g; then R = n lambda, the contracted Bianchi identity makes lambda constant for n >= 3, Einstein in dimension 3 implies constant sectional curvature (the Weyl tensor vanishes), and in dimension 4 Einstein means Ric_0 = 0` |
+| `0x3A17` | **Einstein tensor and trace** | `G_ab = Ric_ab - (R/2) g_ab, g^ab G_ab = (1 - n/2) R, so the vacuum Einstein equation G_ab + Lambda g_ab = 0 gives Ric_ab = (2 Lambda/(n - 2)) g_ab` |
+| `0x3A18` | **Lovelock invariants** | `the Euler density E_4 = R**2 - 4 \|Ric\|**2 + \|Rm\|**2 is a total derivative in dimension 4 (integral E_4 dV = 32 pi**2 chi) and contributes to the field equations from dimension 5 on (Einstein-Gauss-Bonnet gravity)` |
+| `0x3A19` | **Hilbert action and its variation** | `S = integral (R - 2 Lambda) sqrt(\|g\|) d**n x has delta S = integral (G_ab + Lambda g_ab) delta g**(ab) sqrt(\|g\|) d**n x + boundary terms, so the critical points satisfy G_ab + Lambda g_ab = 0` |
+| `0x3A1A` | **Conformal change of the metric** | `g~ = e**(2 w) g gives Gamma~^a_bc = Gamma^a_bc + delta^a_b w_c + delta^a_c w_b - g_bc w**a (w_a = d_a w); Ric~_ab = Ric_ab - (n - 2)(nabla_a nabla_b w - w_a w_b) - (Laplacian w + (n - 2) \|grad w\|**2) g_ab` |
+| `0x3A1B` | **Scalar curvature under conformal change** | `R~ = e**(-2 w) (R - 2 (n - 1) Laplacian w - (n - 2)(n - 1) \|grad w\|**2); in dimension 2: R~ = e**(-2 w) (R - 2 Laplacian w), i.e. K~ = e**(-2 w) (K - Laplacian w)` |
+| `0x3A1C` | **Yamabe equation** | `for g~ = u**(4/(n - 2)) g (n >= 3, u > 0): R~ = u**(-(n + 2)/(n - 2)) (-a_n Laplacian u + R u) with a_n = 4 (n - 1)/(n - 2); constant scalar curvature in the conformal class means -a_n Laplacian u + R u = R~ u**((n + 2)/(n - 2))` |
+| `0x3A1D` | **Yamabe problem** | `every compact Riemannian n-manifold (n >= 3) is conformal to a metric of constant scalar curvature (Yamabe, Trudinger, Aubin, Schoen); the Yamabe invariant of the sphere is Y(S**n) = n (n - 1) Vol(S**n)**(2/n)` |
+| `0x3A1E` | **Conformal Laplacian (Yamabe operator)** | `L = -a_n Laplacian + R with L~ (phi) = u**(-(n + 2)/(n - 2)) L(u phi) for g~ = u**(4/(n - 2)) g, conformally covariant of weight (n + 2)/(n - 2)` |
+| `0x3A1F` | **Paneitz operator and Q-curvature (dimension 4)** | `P = Delta**2 + delta((2/3) R g - 2 Ric) d with Delta = delta d the nonnegative Laplacian; Q = -(1/6) Laplacian_g R - (1/2) \|Ric\|**2 + R**2/6 with Laplacian_g = div grad; integral Q dV = 8 pi**2 chi - (1/4) integral \|W\|**2 dV` |
+| `0x3A20` | **Obstruction tensor and Bach tensor in dimension 4** | `B_ab = nabla^c nabla^d W_acbd + (1/2) R^cd W_acbd, trace free, conformally invariant, the gradient of the Weyl-squared action integral \|W\|**2 dV` |
+| `0x3A21` | **Conformal group dimension bound** | `nabla_a xi_b + nabla_b xi_a = (2/n) (div xi) g_ab; for n >= 3 the conformal group of a manifold has dimension at most (n + 1)(n + 2)/2 with equality iff conformally flat (round sphere or R**n); in dimension 2 it is infinite dimensional` |
+| `0x3A22` | **Liouville theorem in R**n, n >= 3** | `a conformal diffeomorphism between domains is a Mobius transformation (composition of translation, rotation, dilation and inversion x -> x/\|x\|**2)` |
+| `0x3A23` | **Inversion in the unit sphere** | `x -> x/\|x\|**2 has Jacobian matrix (I - 2 x^ x^T)/\|x\|**2 with x^ = x/\|x\|, an orthogonal reflection times 1/\|x\|**2, so it is conformal with length scale factor \|x\|**(-2) and reverses orientation` |
+| `0x3A24` | **Laplacian under conformal change of the metric** | `Laplacian_(g~) f = e**(-2 w) (Laplacian_g f + (n - 2) <grad w, grad f>); in dimension 2 the Laplace-Beltrami operator is e**(-2 w) times the flat Laplacian` |
+| `0x3A25` | **Dirichlet energy conformal invariance** | `in dimension 2, integral \|grad u\|**2 dA is conformally invariant (so harmonicity of u is conformally invariant); in dimension n the invariant is integral \|grad u\|**n dV` |
+| `0x3A26` | **Ricci flow evolution equations** | `d g/dt = -2 Ric; the volume form evolves d(dV)/dt = -R dV, the scalar curvature d R/dt = Laplacian R + 2 \|Ric\|**2, the metric of the round sphere S**n shrinks as g(t) = (1 - 2 (n - 1) t) g_0 with extinction time T = 1/(2 (n - 1))` |
+| `0x3A27` | **Ricci flow on a surface** | `d g/dt = -2 K g = -R g, d K/dt = Laplacian K + 2 K**2; writing g = e**(2 w) g_0 the flow is w_t = -K (so the area changes at the constant rate d Area/dt = -4 pi chi by Gauss-Bonnet)` |
+| `0x3A28` | **Hamilton theorem** | `a compact 3-manifold with Ric > 0 evolves under normalized Ricci flow to a constant curvature metric (diffeomorphic to a spherical space form); Brendle-Schoen: pointwise 1/4-pinched sectional curvature is preserved and gives the same conclusion in all dimensions` |
+| `0x3A29` | **Perelman F-functional and W-functional** | `F(g, f) = integral (R + \|grad f\|**2) e**(-f) dV satisfies dF/dt = 2 integral \|Ric + Hess f\|**2 e**(-f) dV >= 0 under d g/dt = -2 Ric, d f/dt = -Laplacian f + \|grad f\|**2 - R; the W-functional is W(g, f, tau) = integral (tau (R + \|grad f\|**2) + f - n) (4 pi tau)**(-n/2) e**(-f) dV` |
+| `0x3A2A` | **Bryant soliton and cigar soliton** | `the cigar (steady, 2-dimensional) is ds**2 = (dx**2 + dy**2)/(1 + x**2 + y**2); the Bryant soliton is the rotationally symmetric steady soliton in dimension >= 3 with curvature decay ~ 1/r and volume growth r**((n + 1)/2)` |
+| `0x3A2B` | **Hamilton-Ivey pinching estimate** | `in dimension 3, normalized so the curvature operator has smallest eigenvalue nu >= -1 at t = 0, R >= (-nu)(log(-nu) - 3) whenever nu < 0, so near a singularity the curvature operator becomes nonnegative in rescaled limits` |
+| `0x3A2C` | **First variation of arc length** | `for a variation gamma_s of a curve with variation field V, d L/ds = [<V, T>] boundary - integral <V, nabla_T T> dt (T the unit tangent); a critical point is a geodesic (nabla_T T = 0)` |
+| `0x3A2D` | **Second variation of arc length (geodesic, normal variation V, endpoints fixed)** | `d**2 L/ds**2 = integral (\|nabla_T V\|**2 - <R(V, T) T, V>) dt = integral (\|V\'\|**2 - K(V, T) \|V\|**2) dt for unit-speed T, V perpendicular` |
+| `0x3A2E` | **Jacobi field equation along a geodesic** | `V\'\' + R(V, T) T = 0 along a geodesic with unit tangent T; for constant curvature k the normal Jacobi fields with J(0) = 0 are J(t) = (sin(sqrt(k) t)/sqrt(k)) E(t) (k > 0), t E(t) (k = 0), (sinh(sqrt(-k) t)/sqrt(-k)) E(t) (k < 0) with E parallel` |
+| `0x3A2F` | **Conjugate points on spaces of constant curvature** | `the first conjugate point along a geodesic of S**n (k = 1) is at distance pi (multiplicity n - 1), none on R**n and H**n; a geodesic stops minimizing at its first conjugate point or cut point (Jacobi)` |
+| `0x3A30` | **Index form and Morse index theorem** | `the index of a geodesic gamma: [0, 1] -> M with fixed endpoints (number of negative directions of the second variation, equal to the number of interior conjugate points counted with multiplicity) is finite; Morse theory: the energy functional on paths has critical manifolds the geodesics` |
+| `0x3A31` | **Energy functional** | `E(gamma) = (1/2) integral g(gamma\', gamma\') dt, first variation delta E = -integral <V, nabla_t gamma\'> dt + boundary terms, E >= L**2/(2 (b - a)) with equality iff gamma has constant speed (Cauchy-Schwarz); critical points are constant-speed geodesics` |
+| `0x3A32` | **Gauss lemma (Riemannian exponential map)** | `in normal coordinates exp_p(r v), the radial geodesics are orthogonal to the geodesic spheres: g(d exp_p (r v)[v], d exp_p (r v)[w]) = g(v, w) for w perpendicular to v; consequently ds**2 = dr**2 + g_r with g_r(\xi, \xi) = r**2 (1 - K r**2/3 + ...) in dimension 2` |
+| `0x3A33` | **Metric in normal coordinates** | `g_ij(x) = delta_ij - (1/3) R_ikjl x**k x**l + O(\|x\|**3), Gamma^k_ij(0) = 0 (the first derivatives of the metric vanish at the origin, the second derivatives are determined by the curvature)` |
+| `0x3A34` | **Geodesic polar coordinates in dimension 2** | `ds**2 = dr**2 + G(r, theta)**2 dtheta**2 with G_rr + K G = 0, G(0) = 0, G_r(0) = 1; K constant gives G = sin(sqrt(K) r)/sqrt(K), r, sinh(sqrt(-K) r)/sqrt(-K); the Jacobi field J = G` |
+| `0x3A35` | **First variation of area** | `for a hypersurface Sigma moved with outward normal speed f (variation field f nu), d A/dt = integral f H dA with H = div nu the sum of principal curvatures (H = n/R on a round sphere of radius R); minimal (critical for area) iff H = 0` |
+| `0x3A36` | **Second variation of area (minimal hypersurface, normal variation f nu)** | `d**2 A/dt**2 = integral (\|grad f\|**2 - (Ric(nu, nu) + \|A\|**2) f**2) dA = integral f L f dA with the Jacobi operator L = -Laplacian - Ric(nu, nu) - \|A\|**2; stability requires L >= 0 (Schoen-Yau stability inequality)` |
+| `0x3A37` | **Simons identity** | `for a minimal hypersurface M**n in the unit sphere S**(n+1), (1/2) Laplacian \|A\|**2 = \|nabla A\|**2 + n \|A\|**2 - \|A\|**4; consequently (Simons, Chern-do Carmo-Kobayashi) a compact minimal M**n in S**(n+1) with \|A\|**2 <= n is totally geodesic or a Clifford hypersurface S**k(sqrt(k/n)) x S**(n-k)(sqrt((n - k)/n))` |
+| `0x3A38` | **Gauss equation for hypersurfaces** | `R_ijkl = R~_ijkl + h_ik h_jl - h_il h_jk for the induced curvature and ambient curvature; scalar curvature R = R~ - 2 Ric~(nu, nu) + H**2 - \|A\|**2 with H the mean curvature (sum of principal curvatures)` |
+| `0x3A39` | **Codazzi equation** | `nabla_i h_jk - nabla_j h_ik = R~(e_i, e_j, e_k, nu) (sign by convention) for a hypersurface with unit normal nu; in a space form the right side vanishes and h is a Codazzi tensor (nabla h totally symmetric)` |
+| `0x3A3A` | **Gauss-Codazzi-Ricci theorem** | `a Riemannian metric g and a symmetric tensor h on a simply connected n-manifold are the first and second fundamental forms of a hypersurface in a space form of curvature c iff the Gauss and Codazzi equations hold (Bonnet theorem)` |
+| `0x3A3B` | **Geometric flows of hypersurfaces** | `mean curvature flow d X/dt = -H nu (graph: u_t = sqrt(1 + \|grad u\|**2) div(grad u/sqrt(1 + \|grad u\|**2))); the area decreases at rate -integral H**2 dA; Huisken: convex compact hypersurfaces shrink to round points; Gauss curvature flow d X/dt = -K nu shrinks to points (Tso, Chow)` |
+| `0x3A3C` | **Willmore energy - Mobius invariance and the torus bound** | `W(Sigma) = integral H**2 dA with H = (k_1 + k_2)/2 satisfies W >= 4 pi with equality iff Sigma is a round sphere; W is invariant under Mobius transformations of R**3 for compact surfaces; for tori W >= 2 pi**2 (Marques-Neves, Willmore conjecture), attained by the Clifford torus (R = sqrt 2 r)` |
+| `0x3A3D` | **Gauss map and degree** | `for a closed convex surface in R**3 the Gauss map S -> S**2 has degree 1 and total curvature integral K dA = 4 pi; for a closed surface of genus g, deg(Gauss map) = chi/2 = 1 - g and integral K dA = 4 pi (1 - g)` |
+
+---
+
+## Part 327 — Curves and surfaces II: intrinsic equations, geodesic curvature, curvature-line and asymptotic equations, ruled and parallel surfaces, global theorems
+
+> **Scope.** Cesaro intrinsic equations of named curves, geodesic curvature formulas, special curve families on surfaces, ruled/developable/parallel surfaces, and global theorems of classical differential geometry (do Carmo, Kreyszig, Pressley, Spivak, Struik; textbook statements, with the Cesaro and geodesic-curvature rows checked against the machine-verified parametrizations of the previous part).
+
+### 327.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x3A3E` | **Cesaro equation of the circle** | `kappa(s) = 1/a (radius a); of a straight line kappa = 0; the intrinsic equation kappa(s) determines a plane curve up to rigid motion (fundamental theorem of plane curves, theta(s) = integral kappa ds)` |
+| `0x3A3F` | **Cesaro equation of the clothoid (Euler spiral)** | `kappa(s) = s/a**2, tangent angle theta(s) = s**2/(2 a**2), coordinates x = a sqrt(pi) C(s/(a sqrt(pi))), y = a sqrt(pi) S(s/(a sqrt(pi))) with the Fresnel integrals C, S` |
+| `0x3A40` | **Cesaro equation of the circle involute** | `kappa(s) = 1/sqrt(2 a s) (s measured from the cusp, a the base circle radius), radius of curvature rho = sqrt(2 a s)` |
+| `0x3A41` | **Cesaro equation of the catenary** | `rho(s) = a + s**2/a, kappa = a/(a**2 + s**2) (s measured from the vertex)` |
+| `0x3A42` | **Cesaro equation of the logarithmic spiral** | `rho = b s (s arclength from the pole, kappa = 1/(b s)), so the spiral has self-similar curvature 1/(b s); for r = a e**(b theta), b = cot(angle) (angle between tangent and radius vector)` |
+| `0x3A43` | **Cesaro equation of the cycloid** | `rho**2 + s**2 = 16 a**2 (s measured from the point of maximal height), the evolute is the congruent cycloid shifted by (pi a, -2 a)` |
+| `0x3A44` | **Radius of curvature of the evolute** | `for the evolute of a plane curve with arclength s_E, d s_E = d rho (the evolute arclength equals the change in radius of curvature) and a curve is the involute of its evolute; evolute of the ellipse is the astroid-like Lame curve (a x)**(2/3) + (b y)**(2/3) = (a**2 - b**2)**(2/3)` |
+| `0x3A45` | **Evolute of the parabola y = x**2/(2 p)** | `the semicubical parabola (Neile) with parametrization x_c = -t**3/p**2, y_c = p + 3 t**2/(2 p) (centers of curvature)` |
+| `0x3A46` | **Evolutes of classical curves** | `cycloid -> congruent cycloid, tractrix -> catenary, logarithmic spiral -> congruent logarithmic spiral (a rotation of the original about the pole), circle -> its center, ellipse -> Lame curve (a x)**(2/3) + (b y)**(2/3) = (a**2 - b**2)**(2/3)` |
+| `0x3A47` | **Geodesic curvature of a circle on a surface** | `in geodesic polar coordinates (dr**2 + G(r, theta)**2 dtheta**2) the circle r = const has k_g = G_r/G; sphere of radius R: k_g = cot(r/R)/R, hyperbolic plane: k_g = coth r, Euclidean plane: 1/r` |
+| `0x3A48` | **Geodesic curvature of standard curves** | `latitude circle at colatitude theta_0 on the unit sphere k_g = cot theta_0; horocycle in H**2: k_g = 1; hypercycle at distance t from a geodesic in H**2: k_g = tanh t; circle of radius r in H**2: k_g = coth r` |
+| `0x3A49` | **Gauss-Bonnet theorem (local)** | `for a simple closed piecewise-smooth curve bounding a disk D with exterior angles alpha_i: integral over D of K dA + integral k_g ds + sum alpha_i = 2 pi; geodesic triangle with interior angles A + B + C: integral K dA = A + B + C - pi` |
+| `0x3A4A` | **Gauss-Bonnet for geodesic polygon** | `a geodesic n-gon with interior angles theta_i satisfies integral K dA = sum theta_i - (n - 2) pi (n-gon on the unit sphere: area = angle sum - (n - 2) pi; hyperbolic area = (n - 2) pi - angle sum)` |
+| `0x3A4B` | **Asymptotic directions - differential equation** | `L du**2 + 2 M du dv + N dv**2 = 0 (normal curvature zero), real iff K <= 0; an asymptotic curve has normal curvature 0, a geodesic is asymptotic iff it is a straight line; at hyperbolic points the two asymptotic directions are bisected by the principal directions` |
+| `0x3A4C` | **Lines of curvature - differential equation** | `(E M - F L) du**2 + (E N - G L) du dv + (F N - G M) dv**2 = 0, i.e. det [[dv**2, -du dv, du**2],[E, F, G],[L, M, N]] = 0; principal directions are orthogonal where k_1 != k_2; on a surface of revolution the meridians and parallels are the curvature lines` |
+| `0x3A4D` | **Rodrigues formula for lines of curvature** | `along a line of curvature d N = -k d X (k the corresponding principal curvature); a curve on a surface is a line of curvature iff the surface normals along it form a developable surface (the normal is a multiple of the derivative)` |
+| `0x3A4E` | **Dupin theorem on triply orthogonal systems** | `the intersection curves of two surfaces from different families of a triply orthogonal system are lines of curvature of both` |
+| `0x3A4F` | **Conjugate directions** | `directions (du, dv) and (delta u, delta v) are conjugate iff L du delta u + M (du delta v + dv delta u) + N dv delta v = 0; asymptotic directions are self-conjugate, principal directions are mutually conjugate and orthogonal` |
+| `0x3A50` | **Ruled surfaces** | `for X(u, v) = c(u) + v e(u) with \|e\| = 1 and the striction line c, the Gaussian curvature is K = -lambda**2/(lambda**2 + v**2)**2 with the distribution parameter lambda = (c\', e, e\')/\|e\'\|**2; K <= 0, and K = 0 iff (c\', e, e\') = 0 (developable)` |
+| `0x3A51` | **Tangent developable of a space curve** | `X(u, v) = r(u) + v r'(u) (u arclength) has K = 0 and first fundamental form E = 1 + v**2 kappa(u)**2, F = 1, G = 1; the edge of regression is the curve r itself (the surface is singular there)` |
+| `0x3A52` | **Parallel surfaces** | `X_t = X + t N has principal curvatures k_i/(1 - t k_i), K_t = K/(1 - 2 H t + K t**2), H_t = (H - K t)/(1 - 2 H t + K t**2), area element (1 - 2 H t + K t**2) dA; singular where t = 1/k_i (focal surfaces)` |
+| `0x3A53` | **Bonnet parallel-surface theorem** | `a surface of constant mean curvature H != 0 has a parallel surface at distance 1/(2 H) with constant Gaussian curvature 4 H**2 (from K_t = K/(1 - 2 H t + K t**2)); conversely the parallel surfaces at distance 1/sqrt(K) of a surface of constant positive Gaussian curvature K have constant mean curvature sqrt(K)/2` |
+| `0x3A54` | **Focal surfaces (evolute surfaces)** | `centers of principal curvature c_i = X + N/k_i, two sheets; the normals of the surface are tangent to both sheets; for the ellipsoid the focal surfaces are algebraic of degree 12` |
+| `0x3A55` | **Surfaces of constant Gaussian curvature** | `Minding theorem: surfaces of equal constant curvature K are locally isometric (to the sphere of radius 1/sqrt(K), the plane or the hyperbolic plane of curvature K); isometries do not need to extend to rigid motions in R**3` |
+| `0x3A56` | **Hilbert-Efimov theorem** | `no complete surface of constant negative curvature K = -1 can be isometrically immersed in R**3 (C**2) (Hilbert 1901; Efimov: no complete surface with K <= -delta < 0)` |
+| `0x3A57` | **Hadamard-Liebmann theorems (ovaloids)** | `a compact connected surface in R**3 with constant Gaussian curvature is a round sphere; Hadamard: a compact surface with K > 0 is convex (an ovaloid) and the Gauss map is a diffeomorphism onto S**2` |
+| `0x3A58` | **Hopf theorem (immersed CMC spheres) and Alexandrov theorem** | `a compact embedded hypersurface of R**n with constant mean curvature is a round sphere; Hopf theorem: an immersed CMC surface of genus 0 in R**3 is a round sphere` |
+| `0x3A59` | **Cohn-Vossen rigidity** | `ovaloids (compact K > 0) are rigid under isometric deformation; Minkowski uniqueness: a convex body is determined up to translation by its surface area measure (Gauss curvature K as a function of the normal)` |
+| `0x3A5A` | **Bonnesen and Levy-Schmidt isoperimetric inequalities** | `L**2 >= 4 pi A for a simple closed plane curve (equality iff circle); Bonnesen: L**2 - 4 pi A >= pi**2 (R - r)**2 with R, r the circumradius and inradius; on a sphere of curvature K: L**2 >= A (4 pi - K A) (Levy-Schmidt)` |
+| `0x3A5B` | **Cauchy-Crofton formula** | `the length of a plane curve is (1/2) integral over lines l of the intersection number n(l) with respect to the measure dp dtheta (lines p = x cos theta + y sin theta, p >= 0, 0 <= theta < 2 pi); for a convex curve L = integral(0..pi) w(theta) dtheta with w the width function (Cauchy)` |
+| `0x3A5C` | **Gauss map and total curvature** | `a closed surface in R**3 of genus g has integral K dA = 4 pi (1 - g); a closed convex surface integral K dA = 4 pi; the total absolute curvature integral \|K\| dA >= 4 pi with equality iff the surface is convex (Chern-Lashof)` |
+| `0x3A5D` | **Chern-Lashof theorem** | `for a closed surface of genus g in R**3 the total absolute curvature satisfies integral \|K\| dA >= 4 pi (1 + g), with equality iff the surface is tight (every height function has the minimal number of critical points); for g = 0 this is integral \|K\| dA >= 4 pi with equality iff convex` |
+| `0x3A5E` | **Isometric embedding theorems** | `Nash (C**k, k >= 3): every compact Riemannian n-manifold embeds isometrically in R**(n (3 n + 11)/2) and a noncompact one in R**(n (n + 1)(3 n + 11)/2); Nash-Kuiper: a short C**infinity embedding into R**(n + 1) can be approximated by C**1 isometric embeddings (a small sphere carries an isometric C**1 copy of the unit sphere); Janet-Cartan: real-analytic metrics embed locally analytically in R**(n (n + 1)/2)` |
+| `0x3A5F` | **Whitney embedding theorem** | `every smooth n-manifold embeds in R**(2 n) and immerses in R**(2 n - 1) (n > 1); the Klein bottle embeds in R**4 but not in R**3; RP**2 embeds in R**4 and immerses in R**3 (Boy surface, Steiner Roman surface as an image)` |
+| `0x3A60` | **Boy and Steiner surfaces** | `the Roman surface (x, y, z) -> (y z, x z, x y) for (x, y, z) on the unit sphere is a quartic image of RP**2 with three double lines meeting at a triple point; Boy's surface is an immersion of RP**2 in R**3 with one triple point and no pinch points` |
+| `0x3A61` | **Gauss-Bonnet applications** | `a closed surface with K > 0 has chi > 0, so is a sphere or RP**2; with K = 0 it is a torus or Klein bottle; with K < 0 chi < 0; the sphere cannot carry a nonvanishing vector field (hairy ball theorem), the torus can` |
+| `0x3A62` | **Surface area formulas** | `surface of revolution of y = f(x) about the x-axis: A = 2 pi integral f sqrt(1 + f'**2) dx; parametrized surfaces A = integral sqrt(E G - F**2) du dv; sphere 4 pi R**2, torus 4 pi**2 R r, prolate spheroid (semi-axes a, a, c > a, e**2 = 1 - a**2/c**2): 2 pi a**2 (1 + (c/(a e)) arcsin e); oblate spheroid (c < a, e**2 = 1 - c**2/a**2): 2 pi a**2 (1 + ((1 - e**2)/e) artanh e)` |
+| `0x3A63` | **Geodesic flow as a Hamiltonian system** | `H(x, p) = (1/2) g**(ij)(x) p_i p_j, d x**i/dt = g**(ij) p_j, d p_i/dt = -(1/2) d_i g**(jk) p_j p_k; geodesics are the projections of the flow, the energy H is constant, and a Killing field xi gives the conserved momentum p_i xi**i with {H, p_i xi**i} = 0` |
+| `0x3A64` | **Hamilton-Jacobi (eikonal) equation for the distance function** | `\|grad d_p\|**2 = 1 away from p and the cut locus, with the Hessian satisfying the Riccati equation d/dr Hess r + (Hess r)**2 + R(., d_r) d_r = 0 along radial geodesics` |
+| `0x3A65` | **Injectivity radius of standard spaces** | `inj(S**n) = pi, inj(RP**n) = pi/2, inj(flat torus R**n/Z**n) = 1/2, inj(R**n) = inj(H**n) = infinity; inj(M) = min(conj radius, half the length of the shortest closed geodesic) at a minimizing point (Klingenberg lemma)` |
+
+---
+
+## Part 328 — Riemannian and Lorentzian named metrics II: warped products, static metrics, Kaluza-Klein reduction, Taub-Nut, homogeneous cosmologies, conformally flat families (machine-checked)
+
+### 328.1 Rules
+
+> **Note.** Conventions as in part I (Riemann R^a_bcd = d_c Gamma^a_db - ..., Ricci R_bd = R^a_bad). Warped-product formulas were verified for sample profiles f and base metrics by finite differences of the full metric; named metrics were checked for Ricci tensor and scalar curvature.
+
+#### 328.1.1 Warped products and static metrics
+
+| ID | Expression | Curvature (conditions) |
+|:---|:---|:---|
+| `0x3A66` | `Warped product dr**2 + f(r)**2 g_N (family): scalar curvature` | `M = (a, b) x_f N**(n-1): R = R_N/f**2 - 2 (n - 1) f''/f - (n - 1)(n - 2) f'**2/f**2 (R_N the scalar curvature of N); checked with n = 3, N = S**2 (R_N = 2), f = r**2 + 1` |
+| `0x3A67` | `Warped product dr**2 + f(r)**2 g_N: Ricci tensor` | `Ric(d_r, d_r) = -(n - 1) f''/f; for X tangent to N: Ric(X, X) = Ric_N(X, X) - (f f'' + (n - 2) f'**2) g_N(X, X) (so in the orthonormal frame the tangential Ricci eigenvalue is ((n - 2)(K_N - f'**2) - f f'')/f**2 for N of constant curvature K_N); radial-plane sectional curvature -f''/f, tangential-plane (K_N - f'**2)/f**2` |
+| `0x3A68` | `Static metric -N**2 dt**2 + g (N, g independent of t): Ricci tensor` | `Ric_tt = N Laplacian_g N, Ric_ij = Ric^g_ij - (nabla_i nabla_j N)/N (g spatial metric; checked with g flat, N = 1 + x**2/2 + y z/3: Ric_tt = N (1 + 0), Ric_xx = -1/N, Ric_yz = -(1/3)/N); vacuum static means Laplacian_g N = 0 and Ric^g = Hess N/N` |
+| `0x3A69` | `Kaluza-Klein metric dx**2 + dy**2 + phi(x)**2 (dz + B x dy)**2: scalar curvature` | `ds**2 = g_ab dx**a dx**b + phi**2 (dz + A)**2 with F = dA: R = R_g - (phi**2/4) F_ab F**ab - 2 Laplacian_g phi/phi; checked for g flat, F_xy = B constant: R = -phi**2 B**2/2 - 2 phi''/phi (phi = 1, B = 1 gives the Nil value -1/2)` |
+| `0x3A6A` | `Hyperbolic 3-space as dt**2 + e**(2 t) (dx**2 + dy**2) (horospheres)` | `Ricci R_ab = -2 g_ab, scalar -6 (flat horospheres t = const with mean curvature 2); in general e**(2 t) g_flat over R**(n-1) is H**n` |
+| `0x3A6B` | `Hyperbolic 3-space as dt**2 + cosh(t)**2 g_(H**2)` | `warped over the hyperbolic plane (equidistant foliation by H**2): Ricci R_ab = -2 g_ab, scalar -6; the slices have constant extrinsic curvature tanh t` |
+| `0x3A6C` | `Milne universe -dt**2 + t**2 g_(H**3) (upper half-space model)` | `ds**2 = -dt**2 + t**2 (dx**2 + dy**2 + dz**2)/z**2 is the Milne universe, the interior of the light cone of Minkowski space R**(1,3): flat (Riemann = 0), K = -1 slices of proper time t` |
+| `0x3A6D` | `Spatially flat FLRW as a warped product: -dt**2 + a(t)**2 delta_ij dx**i dx**j (a = t**p)` | `Ricci scalar R = 6 (addot/a + adot**2/a**2) = 6 p (2 p - 1)/t**2 for a = t**p; Ricci R_tt = -3 addot/a = -3 p (p - 1)/t**2 and R_ij = (a addot + 2 adot**2) delta_ij = p (3 p - 1) t**(2 p - 2) delta_ij` |
+| `0x3A6E` | `Euclidean Taub-NUT (self-dual, hyperkahler) ds**2 = V (dr**2 + r**2 dOmega**2) + (4 m**2/V)(dpsi + cos(theta) dphi)**2, V = 1 + 2 m/r` | `Ricci-flat (Ric = 0) with self-dual Riemann tensor, holonomy SU(2); asymptotically R**3 x S**1 with a circle of length 8 pi m, smooth at r = 0 when psi has period 4 pi (a nut with NUT charge m); the Gibbons-Hawking form with V = 1 + 2 m/r harmonic` |
+| `0x3A6F` | `Bianchi II (Heisenberg) cosmology -dt**2 + a**2 dx**2 + b**2 dy**2 + c**2 (dz - x dy)**2 with a, b, c functions of t: spatial part Nil` | `constant a, b, c: scalar curvature of the spatial slices R = -c**2/(2 a**2 b**2) (negative: Nil; a = b = c = 1 gives -1/2)` |
+| `0x3A70` | `Sol type: ds**2 = e**(2 a z) dx**2 + e**(-2 a z) dy**2 + dz**2 (rescaled Sol)` | `scalar curvature -2 a**2 and Ricci eigenvalues (0, 0, -2 a**2); a = 1 is the Sol geometry` |
+| `0x3A71` | `Conformally flat metric delta_ij/(1 + x**2 + y**2 + z**2)**2 on R**3` | `metric 4 (dx**2 + ...)/(1 + r**2)**2 is the unit S**3 (K = 1) and the metric (dx**2 + ...)/(1 + r**2)**2 itself has K = 4: scalar curvature 24 for the latter, Ricci = 8 g (round S**3 of radius 1/2)` |
