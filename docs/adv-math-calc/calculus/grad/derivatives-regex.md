@@ -1,6 +1,6 @@
 # Derivative catalog regex patterns
 
-Regex patterns for every entry of [derivatives.csv](derivatives.csv) (37,459 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
+Regex patterns for every entry of [derivatives.csv](derivatives.csv) (39,667 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
 
 ## Files
 
@@ -16,16 +16,17 @@ Every entry has a `name_regex`. Entries whose expression is a formula additional
 
 | pattern_kind | Entries | What the pattern matches |
 |---|---|---|
-| `name` | 29,147 | descriptive entry: its name/expression words (name regex only) |
-| `formula-embedded` | 4,045 | descriptive text embedding a call such as `sin(x)`: name regex + structural patterns for the embedded call |
-| `formula-composite` | 1,240 | nested expression: bottom-up flat chain, one regex per node |
-| `symbol` | 1,126 | bare symbol or constant (weak by nature) |
-| `formula-call` | 1,036 | `f(arg)`: flat regex `call:f/1 ...` plus text regex |
-| `formula-operator` | 468 | operator node (`add/2`, `div/2`, `pow/2`, ...) |
+| `name` | 31,158 | descriptive entry: its name/expression words (name regex only) |
+| `formula-embedded` | 4,132 | descriptive text embedding a call such as `sin(x)`: name regex + structural patterns for the embedded call |
+| `formula-composite` | 1,245 | nested expression: bottom-up flat chain, one regex per node |
+| `symbol` | 1,197 | bare symbol or constant (weak by nature) |
+| `formula-call` | 1,037 | `f(arg)`: flat regex `call:f/1 ...` plus text regex |
+| `formula-operator` | 489 | operator node (`add/2`, `div/2`, `pow/2`, ...) |
 | `registry-name` | 396 | registry/verb names such as `sctl-*` |
 | `formula-tuple` | 1 | tuple form |
+| `literal` | 12 | pure matrix literals and norm labels with no words: exact whitespace-tolerant literal |
 
-Confidence: strong 25,559, medium 10,171, weak 1,729 (single letters, generic words). Weak name patterns are kept in their own shard (`name-weak-01`) so they are opt-in.
+Confidence: strong 27,209, medium 10,643, weak 1,815 (single letters, generic words). Weak name patterns are kept in their own shard (`name-weak-01`) so they are opt-in.
 
 ## Pattern layers
 
@@ -35,7 +36,7 @@ Confidence: strong 25,559, medium 10,171, weak 1,729 (single letters, generic wo
 
 ## Vetra dialect compliance
 
-The generator rejects any pattern that fails `vetra_dialect_check`; the run produced 0 violations over all 37,459 entries and 0 self-test failures (each pattern matches its own sample; flat chains accept a rendered line of their own expression).
+The generator rejects any pattern that fails `vetra_dialect_check`; the run produced 0 violations over all 39,667 entries and 0 self-test failures (each pattern matches its own sample; flat chains accept a rendered line of their own expression).
 
 | Rule | Treatment |
 |---|---|
@@ -58,21 +59,21 @@ for hit in set.matches(&flat_lines) { gst.dispatch(pid_of(hit)); }
 
 | Set | Shards | Unique regexes | Regexes shared by several entries |
 |---|---|---|---|
-| flat | `flat-01` | 3,679 | 448 |
-| chain | `chain-01`, `chain-02` | 5,076 | n/a |
-| text | `text-01` | 2,815 | 705 |
-| name | `name-01` to `name-08` | 29,628 | 2,177 |
-| name-weak | `name-weak-01` | 621 | n/a |
+| flat | `flat-01` | 3,730 | 466 |
+| chain | `chain-01`, `chain-02` | 5,097 | n/a |
+| text | `text-01` | 2,858 | 725 |
+| name | `name-01` to `name-08` | 31,491 | 2,328 |
+| name-weak | `name-weak-01` | 650 | n/a |
 
-Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with the same head/arity): 1 match 3,880, 2 matches 98, 3 matches 22, mean 1.04. Ambiguous hits are resolved by the engine's specificity order (more concrete child classes first).
+Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with the same head/arity): 1 match 3,871, 2 matches 107, 3 matches 22, mean 1.04. Ambiguous hits are resolved by the engine's specificity order (more concrete child classes first).
 
 ## Limitations
 
-- About 29,000 entries are named or descriptive (physics, number theory, probability, ...). Their patterns catch the name, not an operand structure, so they find mentions, not computable derivative sites. Use them for catalog lookup, not for building gradients.
+- About 31,000 entries are named or descriptive (physics, number theory, probability, ...). Their patterns catch the name, not an operand structure, so they find mentions, not computable derivative sites. Use them for catalog lookup, not for building gradients.
 - Embedded-call patterns are broad candidates and may over-match.
 - Weak patterns (single letters and generic words) will over-match and are opt-in.
 - The patterns were validated with Python `re` plus the dialect validator in the generator. They have not been run on the Vetra regex engine itself.
 
 ## Regeneration
 
-When `derivatives.csv` changes, run `python3 tools/derivatives_regex_gen.py` and `derivatives_regex_out.py` from the scratch layout (the writer imports the generator as `rxgen`; copy it under that name), then regenerate the three files. Ids are permanent, so unchanged entries keep their rows. The pending vectors/matrices/tensors wave (domain LA) will add rows on the next regeneration.
+When `derivatives.csv` changes, run `python3 tools/derivatives_regex_gen.py` and `derivatives_regex_out.py` from the scratch layout (the writer imports the generator as `rxgen`; copy it under that name), then regenerate the three files. Ids are permanent, so unchanged entries keep their rows.
