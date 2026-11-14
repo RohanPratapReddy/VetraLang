@@ -1,0 +1,105 @@
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
+    }
+    $if (v < 0) { neg <- 1; }
+    $while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$struct: Rec {
+    int64 f0;
+    int64 f1;
+    int64 f2;
+    int64 f3;
+    int64 f4;
+    int64 f5;
+    int64 f6;
+    int64 f7;
+    int64 f8;
+    int64 f9;
+    int64 f10;
+    int64 f11;
+    int64 f12;
+    int64 f13;
+    int64 f14;
+    int64 f15;
+    int64 f16;
+    int64 f17;
+    int64 f18;
+    int64 f19;
+}
+$fn:"fill"(Rec r) -> int64 {
+    r.f0 <- 0 * 0 + 1;
+    r.f1 <- 1 * 1 + 1;
+    r.f2 <- 2 * 2 + 1;
+    r.f3 <- 3 * 3 + 1;
+    r.f4 <- 4 * 4 + 1;
+    r.f5 <- 5 * 5 + 1;
+    r.f6 <- 6 * 6 + 1;
+    r.f7 <- 7 * 7 + 1;
+    r.f8 <- 8 * 8 + 1;
+    r.f9 <- 9 * 9 + 1;
+    r.f10 <- 10 * 10 + 1;
+    r.f11 <- 11 * 11 + 1;
+    r.f12 <- 12 * 12 + 1;
+    r.f13 <- 13 * 13 + 1;
+    r.f14 <- 14 * 14 + 1;
+    r.f15 <- 15 * 15 + 1;
+    r.f16 <- 16 * 16 + 1;
+    r.f17 <- 17 * 17 + 1;
+    r.f18 <- 18 * 18 + 1;
+    r.f19 <- 19 * 19 + 1;
+    $ret 0;
+}
+$fn:"sum"(Rec r) -> int64 {
+    $var: int64 s <- 0;
+    s <- s + r.f0;
+    s <- s + r.f1;
+    s <- s + r.f2;
+    s <- s + r.f3;
+    s <- s + r.f4;
+    s <- s + r.f5;
+    s <- s + r.f6;
+    s <- s + r.f7;
+    s <- s + r.f8;
+    s <- s + r.f9;
+    s <- s + r.f10;
+    s <- s + r.f11;
+    s <- s + r.f12;
+    s <- s + r.f13;
+    s <- s + r.f14;
+    s <- s + r.f15;
+    s <- s + r.f16;
+    s <- s + r.f17;
+    s <- s + r.f18;
+    s <- s + r.f19;
+    $ret s;
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: Rec r <- $sys_mmap(4096);
+    fill(r);
+    put_i64(sum(r)); put_nl();
+    put_i64(load_i64(r + 8 * 19)); put_nl();
+    put_i64(r.f0); put_nl();
+    $ret 0;
+}

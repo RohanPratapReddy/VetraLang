@@ -1,0 +1,53 @@
+#!/bin/sh
+# tests/stage0/run.sh : the single Stage-0 test runner (POSIX sh + coreutils + binutils + awk).
+# Usage: sh tests/stage0/run.sh [layer ...]          (default: every tests/stage0/*/run.sh, in name order)
+# Builds release/debug/selftest binaries with bootstrap/stage0/build.sh into a temp dir unless STAGE0, STAGE0_DEBUG and
+# STAGE0_SELFTEST are all preset (any single preset one is kept, the others are built). Exports STAGE0, STAGE0_DEBUG,
+# STAGE0_SELFTEST and TMPDIR (a private scratch dir, removed on exit). Prints each layer's failures and a summary.
+# Exit 0 only if every layer exited 0 and at least one layer ran.
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+BUILD=$ROOT/bootstrap/stage0/build.sh
+
+base_tmp=${TMPDIR:-/tmp}
+mkdir -p "$base_tmp" || exit 99
+RUN_DIR=$(mktemp -d "$base_tmp/stage0-tests.XXXXXX") || exit 99
+trap 'rm -rf "$RUN_DIR"' EXIT
+trap 'exit 130' INT TERM
+TMPDIR=$RUN_DIR/tmp
+mkdir -p "$TMPDIR"
+export TMPDIR
+
+[ -f "$BUILD" ] || { echo "run.sh: build.sh not found at $BUILD" >&2; exit 99; }
+if [ -z "${STAGE0:-}" ]; then
+    STAGE0=$(sh "$BUILD" release "$RUN_DIR/build") || { echo "run.sh: release build FAILED" >&2; exit 1; }
+fi
+if [ -z "${STAGE0_DEBUG:-}" ]; then
+    STAGE0_DEBUG=$(sh "$BUILD" debug "$RUN_DIR/build") || { echo "run.sh: debug build FAILED" >&2; exit 1; }
+fi
+if [ -z "${STAGE0_SELFTEST:-}" ]; then
+    STAGE0_SELFTEST=$(sh "$BUILD" selftest "$RUN_DIR/build") || { echo "run.sh: selftest build FAILED" >&2; exit 1; }
+fi
+export STAGE0 STAGE0_DEBUG STAGE0_SELFTEST
+
+if [ "$#" -gt 0 ]; then
+    LAYERS=$*
+else
+    LAYERS=$(cd "$HERE" && for d in */; do [ -f "$d/run.sh" ] && echo "${d%/}"; done)
+fi
+
+ran=0
+failed=""
+for l in $LAYERS; do
+    script=$HERE/$l/run.sh
+    if [ ! -f "$script" ]; then echo "run.sh: no such layer: $l" >&2; failed="$failed $l"; continue; fi
+    ran=$((ran + 1))
+    echo "== layer $l"
+    if ! sh "$script"; then failed="$failed $l"; fi
+done
+
+echo "----"
+if [ "$ran" -eq 0 ]; then echo "SUMMARY: no layer ran"; exit 1; fi
+if [ -n "$failed" ]; then echo "SUMMARY: $ran layer(s) run, FAILED:$failed"; exit 1; fi
+echo "SUMMARY: $ran layer(s) run, all passed"
+exit 0

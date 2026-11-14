@@ -220,7 +220,7 @@ imul rax, rbx                                  ;   mul  x0, x0, x1
 mov  [rbp-24], rax       ; x <- ...            ;   stur x0, [x29, #-24]
 ```
 
-Function calls evaluate arguments right-to-left onto the stack, then pop them into the argument registers (`RDI, RSI, RDX, RCX, R8, R9` / `X0..X7`), `call`/`bl`, and the result is already in the accumulator. Frame size is not known until the function body ends, so the `sub rsp, imm32` / `sub sp, sp, #imm12` in the prologue is emitted with a placeholder and patched at the closing brace (one fix-up per function). The resulting code is slow and large (roughly 3-6x a naive `-O0` C compiler), which is acceptable: Stage 0 only has to compile `stage1_boot.vtra` once; Stage 1 (full Vetra, VIR-based) produces the optimized code.
+Function calls evaluate arguments left-to-right (source order, which is the only order a one-pass compiler can emit) onto the stack, then pop them in reverse into the argument registers (`RDI, RSI, RDX, RCX, R8, R9` / `X0..X7`), `call`/`bl`, and the result is already in the accumulator. Frame size is not known until the function body ends, so the `sub rsp, imm32` / `sub sp, sp, #imm12` in the prologue is emitted with a placeholder and patched at the closing brace (one fix-up per function). The resulting code is slow and large (roughly 3-6x a naive `-O0` C compiler), which is acceptable: Stage 0 only has to compile `stage1_boot.vtra` once; Stage 1 (full Vetra, VIR-based) produces the optimized code.
 
 ---
 

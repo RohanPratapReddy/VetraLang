@@ -274,7 +274,9 @@ vetra/
 ├── bootstrap/                                   # 6-step ASM-rooted Stage 0 -> 1 -> 2 -> 3 self-hosting (see vetra-asm-self-hosting-bootstrap.md)
 │   ├── registrar.pkg.yml
 │   ├── stage0/                                  # Step 2: Base ASM Host Compilers (no C/Rust/Python/LLVM)
-│   │   ├── stage0_x86_64.asm                    # x86-64 CISC (SysV & Win64) Vetra-0 -> machine-code host
+│   │   ├── stage0_x86_64.asm                    # BUILT (Linux): x86-64 Stage-0 host compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
+│   │   ├── src/                                 # 00_defs 01_start 02_sys 03_errors 04_arena 05_strings 06_hash 07_lexer 08_symtab 09_emit 10_expr 11_stmt 12_decl 13_intrinsics 14_elf 15_out 16_dump 17_selftest (.inc)
+│   │   ├── INTERFACES.md  README.md  build.sh   # module contract, decisions/deviations, `build.sh release|debug|selftest`
 │   │   └── stage0_aarch64.s                     # ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
 │   └── src/
 │       ├── stage1_boot.vtra                     # Step 3: Stage-1 compiler written strictly in Vetra-0 (Language-0)
@@ -282,6 +284,7 @@ vetra/
 │       └── stage3_verify_sha256.vtra            # Step 6: Bit-identical Stage 2 == Stage 3 SHA-256 self-hosting test
 │
 ├── tests/                                       # Pure-Vetra verification suites
+│   ├── stage0/                                  # BUILT: x86-64 Stage-0 suite, 14 layers run by run.sh: base lex symtab bytes parse codegen disasm e2e arith diag limits fuzz determinism stage1
 │   ├── conventions/                             # Phase-0, anti-dunder, $stmac $state_*, $export guard tests
 │   ├── backends/                                # one suite per targets.md target: x86_64, ARM_64, NVIDIA_GPU, AMD_GPU, INTEL_GPU, GOOGLE_TPU,
 │   │                                            #   AWS_TRAINIUM_INFERENTIA, QUALCOMM_SNAPDRAGON, INTEL_APPLE_CHIP, APPLE_SILICON; + ELF64/PE32+/Mach-O/HSACO/SPIR-V/NEFF container tests

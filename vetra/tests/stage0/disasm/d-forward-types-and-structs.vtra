@@ -1,0 +1,14 @@
+$buf[uint8:32] tmp;
+$fn:"main"() -> int64 {
+    $var: uint64 r <- later();
+    $var: int64 k <- 0;
+    $if (r > 5) { k <- 1; }
+    $if (later() // 2 == 0x4800000000000000) { k <- k + 2; }
+    $var: S s <- tmp;
+    s.v <- 7;
+    $ret k + get(s);
+}
+$fn:"get"(S s) -> int64 { $ret s.v; }
+$struct: S { int64 v; T t; }
+$struct: T { S s; int64 w; }
+$fn:"later"() -> uint64 { $ret 0x9000000000000000; }

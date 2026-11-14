@@ -1,0 +1,9 @@
+$buf[uint8:8] hit;
+$fn:"touch"(int64 v) -> int64 { store_u8(hit, load_u8(hit) + 1); $ret v; }
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0;
+    $if (touch(0) && touch(1)) { r <- 100; }
+    $if (touch(1) || touch(1)) { r <- r + 10; }
+    $if (touch(0) || touch(0)) { r <- r + 50; }
+    $ret r + load_u8(hit) * 100 // 100;
+}

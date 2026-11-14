@@ -1,0 +1,25 @@
+$struct: N { uint8 b; bool f; }
+$buf[uint8:32] nb;
+$fn:"inc"(uint8 x) -> uint8 { $ret x + 1; }
+$fn:"tb"(int64 x) -> bool { $ret x; }
+$fn:"main"() -> int64 {
+    $var: uint8 b <- 255;
+    b <- b + 1;
+    $var: uint8 c <- 300;
+    $var: uint8 d <- 0;
+    d <- d - 1;
+    $var: bool f <- 5;
+    $var: N n <- nb;
+    n.b <- 511;
+    n.f <- 9;
+    $var: int64 r <- 0;
+    $if (b == 0) { r <- r + 1; }
+    $if (c == 44) { r <- r + 2; }
+    $if (d == 255) { r <- r + 4; }
+    $if (f == true) { r <- r + 8; }
+    $if (inc(255) == 0) { r <- r + 16; }
+    $if (tb(9) == true) { r <- r + 32; }
+    $if (n.b == 255) { r <- r + 64; }
+    $if (n.f == 1) { r <- r + 128; }
+    $ret r;
+}

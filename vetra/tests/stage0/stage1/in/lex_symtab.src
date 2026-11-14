@@ -1,0 +1,110 @@
+# stage1 seed workload (b): a symbol table keyed by FNV-1a, open addressing with linear probing (1024 slots).
+# Reads whitespace-separated words from stdin; interns each word (ids 0,1,2.. in first-seen order, per-word counts) and prints
+#   "<id> <fnv1a hex> <count>" per distinct word in id order, then "distinct=<D> probes=<P>" where P counts every extra slot
+#   inspected beyond the first one (so the probing order is part of the checked output).
+$buf[uint8:1048576] inb;
+$buf[uint8:8192] tkey;
+$buf[uint8:8192] tid;
+$buf[uint8:8192] tcnt;
+$buf[uint8:8192] order;
+$buf[uint8:32] numbuf;
+
+$fn:"put_hex"(int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { store_u8(numbuf + i, 48 + d); } $else { store_u8(numbuf + i, 87 + d); }
+        i <- i + 1;
+    }
+    $ret $sys_write(1, numbuf, 16);
+}
+
+$fn:"put_dec"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $if (v == 0) { store_u8(numbuf + 31, 48); $ret $sys_write(1, numbuf + 31, 1); }
+    $while (v > 0) {
+        store_u8(numbuf + i, 48 + v % 10);
+        i <- i - 1;
+        v <- v // 10;
+    }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+
+$fn:"fnv1a"(ptr p, int64 n) -> int64 {
+    $var: int64 h <- -3750763034362895579;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        h <- (h ^ load_u8(p + i)) * 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$struct: Stats {
+    int64 distinct;
+    int64 probes;
+}
+
+# returns the slot of the word with hash h (inserting it when new); st.distinct / st.probes are updated
+$fn:"intern"(Stats st, int64 h) -> int64 {
+    $var: int64 slot <- h & 1023;
+    $var: int64 k <- 0;
+    $while (1) {
+        k <- load_i64(tkey + slot * 8);
+        $if (k == 0) {
+            store_i64(tkey + slot * 8, h);
+            store_i64(tid + slot * 8, st.distinct);
+            store_i64(tcnt + slot * 8, 1);
+            store_i64(order + st.distinct * 8, slot);
+            st.distinct <- st.distinct + 1;
+            $ret slot;
+        }
+        $if (k == h) {
+            store_i64(tcnt + slot * 8, load_i64(tcnt + slot * 8) + 1);
+            $ret slot;
+        }
+        st.probes <- st.probes + 1;
+        slot <- (slot + 1) & 1023;
+    }
+    $ret 0;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: Stats st <- $sys_mmap(4096);
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $var: int64 start <- 0;
+    $var: int64 c <- 0;
+    $var: int64 slot <- 0;
+    $while (1) {
+        r <- $sys_read(0, inb + n, 1048576 - n);
+        $if (r <= 0) { $break; }
+        n <- n + r;
+    }
+    $while (i < n) {
+        c <- load_u8(inb + i);
+        $if (c == 32 || c == 10 || c == 9 || c == 13) { i <- i + 1; $continue; }
+        start <- i;
+        $while (i < n && load_u8(inb + i) > 32) { i <- i + 1; }
+        intern(st, fnv1a(inb + start, i - start));
+    }
+    i <- 0;
+    $while (i < st.distinct) {
+        slot <- load_i64(order + i * 8);
+        put_dec(load_i64(tid + slot * 8));
+        $sys_write(1, " ", 1);
+        put_hex(load_i64(tkey + slot * 8));
+        $sys_write(1, " ", 1);
+        put_dec(load_i64(tcnt + slot * 8));
+        $sys_write(1, "\n", 1);
+        i <- i + 1;
+    }
+    $sys_write(1, "distinct=", 9);
+    put_dec(st.distinct);
+    $sys_write(1, " probes=", 8);
+    put_dec(st.probes);
+    $sys_write(1, "\n", 1);
+    $ret 0;
+}

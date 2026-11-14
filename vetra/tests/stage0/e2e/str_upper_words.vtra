@@ -1,0 +1,29 @@
+$fn:"slen"(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+$fn:"puts"(ptr s) -> int64 {
+    $ret $sys_write(1, s, slen(s));
+}
+$fn:"eputs"(ptr s) -> int64 {
+    $ret $sys_write(2, s, slen(s));
+}
+$buf[uint8:128] w;
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: ptr s <- "the quick brown fox";
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    $var: int64 start <- 1;
+    $while (load_u8(s + i) != 0) {
+        c <- load_u8(s + i);
+        $if (start == 1 && c >= 97 && c <= 122) { c <- c - 32; }
+        start <- 0;
+        $if (c == 32) { start <- 1; }
+        store_u8(w + i, c);
+        i <- i + 1;
+    }
+    store_u8(w + i, 10);
+    $sys_write(1, w, i + 1);
+    $ret 0;
+}

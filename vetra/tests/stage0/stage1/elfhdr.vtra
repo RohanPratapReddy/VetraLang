@@ -1,0 +1,59 @@
+# stage1 seed workload (c): writes the 176-byte Stage-0 ELF64 header (Ehdr 64 + 2 x Phdr 56, arch 3.1) to stdout.
+# Layout: ET_EXEC, EM_X86_64, entry 0x4000B0, text segment R+X offset 0 vaddr 0x400000 filesz = memsz = 0xC0, data segment
+# R+W offset 0xC0 vaddr 0x4010C0 filesz 0 memsz 0x1000, both aligned 0x1000.
+$buf[uint8:256] hdr;
+
+$fn:"w8"(int64 off, int64 v) -> int64 {
+    store_u8(hdr + off, v & 255);
+    $ret off + 1;
+}
+$fn:"w16"(int64 off, int64 v) -> int64 {
+    off <- w8(off, v);
+    $ret w8(off, v >&s 8);
+}
+$fn:"w32"(int64 off, int64 v) -> int64 {
+    off <- w16(off, v);
+    $ret w16(off, v >&s 16);
+}
+$fn:"w64"(int64 off, int64 v) -> int64 {
+    off <- w32(off, v);
+    $ret w32(off, v >&s 32);
+}
+$fn:"phdr"(int64 off, int64 flags, int64 poff, int64 vaddr, int64 filesz, int64 memsz) -> int64 {
+    off <- w32(off, 1);
+    off <- w32(off, flags);
+    off <- w64(off, poff);
+    off <- w64(off, vaddr);
+    off <- w64(off, vaddr);
+    off <- w64(off, filesz);
+    off <- w64(off, memsz);
+    $ret w64(off, 4096);
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 o <- 0;
+    $var: int64 w <- 0;
+    o <- w32(o, 0x464C457F);
+    o <- w8(o, 2);
+    o <- w8(o, 1);
+    o <- w8(o, 1);
+    o <- w8(o, 0);
+    o <- w64(o, 0);
+    o <- w16(o, 2);
+    o <- w16(o, 0x3E);
+    o <- w32(o, 1);
+    o <- w64(o, 0x4000B0);
+    o <- w64(o, 64);
+    o <- w64(o, 0);
+    o <- w32(o, 0);
+    o <- w16(o, 64);
+    o <- w16(o, 56);
+    o <- w16(o, 2);
+    o <- w16(o, 64);
+    o <- w16(o, 0);
+    o <- w16(o, 0);
+    o <- phdr(o, 5, 0, 0x400000, 0xC0, 0xC0);
+    o <- phdr(o, 6, 0xC0, 0x4010C0, 0, 4096);
+    w <- $sys_write(1, hdr, o);
+    $ret o - 176 + (w - o);
+}
