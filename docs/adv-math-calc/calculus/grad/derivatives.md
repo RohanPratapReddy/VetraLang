@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**45,783 entries** in **428 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**46,286 entries** in **438 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -26,7 +26,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 |:---|:---|:---|---:|---:|---:|
 | CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,549 | 0 | 3,072 |
 | SPEC | Special functions | `0x0C00`-`0x17FF` | 1,952 | 0 | 3,072 |
-| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 3,293 | 0 | 4,096 |
+| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 3,796 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **45,783** patterns; 44,358 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **46,286** patterns; 44,861 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -489,6 +489,16 @@ Assigned **45,783** patterns; 44,358 sit in their domain block and **1,425** are
 | 426 | [scikit-learn decomposition and manifold learning: Pca family, Nmf, Ica, factor analysis, dictionary learning, topic models, t-Sne, Mds, Isomap, Lle, spectral embedding](#part-426--scikit-learn-decomposition-and-manifold-learning-pca-family-nmf-ica-factor-analysis-dictionary-learning-topic-models-t-sne-mds-isomap-lle-spectral-embedding) | 1 | 43 |
 | 427 | [scikit-learn neural networks, preprocessing transforms, covariance estimators, cross-decomposition, calibration, semi-supervised learning and feature selection](#part-427--scikit-learn-neural-networks-preprocessing-transforms-covariance-estimators-cross-decomposition-calibration-semi-supervised-learning-and-feature-selection) | 1 | 40 |
 | 428 | [Sentinel linear optimizer regressors, multiclass meta-estimators, clustering and classification metrics, tree and forest utilities](#part-428--sentinel-linear-optimizer-regressors-multiclass-meta-estimators-clustering-and-classification-metrics-tree-and-forest-utilities) | 1 | 33 |
+| 429 | [Hugging Face and Sentinel transformers I: attention variants, Kv caches, position encodings](#part-429--hugging-face-and-sentinel-transformers-i-attention-variants-kv-caches-position-encodings) | 2 | 70 |
+| 430 | [Hugging Face and Sentinel transformers II: normalisation and residual schemes, feed-forward variants, mixture-of-experts routing](#part-430--hugging-face-and-sentinel-transformers-ii-normalisation-and-residual-schemes-feed-forward-variants-mixture-of-experts-routing) | 2 | 45 |
+| 431 | [Hugging Face and Sentinel transformers III: state-space, linear-recurrent and delta-rule sequence models, long convolutions, Sentinel recurrent cells](#part-431--hugging-face-and-sentinel-transformers-iii-state-space-linear-recurrent-and-delta-rule-sequence-models-long-convolutions-sentinel-recurrent-cells) | 1 | 53 |
+| 432 | [Hugging Face and Sentinel transformers IV: encoder, decoder and encoder-decoder families, vision, audio and multimodal architectures](#part-432--hugging-face-and-sentinel-transformers-iv-encoder-decoder-and-encoder-decoder-families-vision-audio-and-multimodal-architectures) | 3 | 52 |
+| 433 | [Generative objectives, diffusion and flow models, alignment objectives, parameter-efficient tuning, quantisation-aware training and softmax tricks](#part-433--generative-objectives-diffusion-and-flow-models-alignment-objectives-parameter-efficient-tuning-quantisation-aware-training-and-softmax-tricks) | 4 | 83 |
+| 434 | [Sentinel deep-learning stack I: convolution families, Rbm and deep belief networks](#part-434--sentinel-deep-learning-stack-i-convolution-families-rbm-and-deep-belief-networks) | 2 | 36 |
+| 435 | [Sentinel deep-learning stack II: feed-forward layer families, Kan, structured and constrained linear maps, implicit layers, graph layers, Llm wrapper and custom decoder components](#part-435--sentinel-deep-learning-stack-ii-feed-forward-layer-families-kan-structured-and-constrained-linear-maps-implicit-layers-graph-layers-llm-wrapper-and-custom-decoder-components) | 2 | 47 |
+| 436 | [Transformer cost accounting, masks and numerical edge cases, Kv-cache and decoding, installed-library architecture defaults](#part-436--transformer-cost-accounting-masks-and-numerical-edge-cases-kv-cache-and-decoding-installed-library-architecture-defaults) | 4 | 62 |
+| 437 | [Sentinel transformer model registry: point cloud, retrieval, reinforcement, graph, video, document, vision and sequence-model patterns beyond the standard families](#part-437--sentinel-transformer-model-registry-point-cloud-retrieval-reinforcement-graph-video-document-vision-and-sequence-model-patterns-beyond-the-standard-families) | 4 | 43 |
+| 438 | [Sentinel custom multimodal bridges, slot pooling and compression stacks (ai/encoder and ai/decoder)](#part-438--sentinel-custom-multimodal-bridges-slot-pooling-and-compression-stacks-aiencoder-and-aidecoder) | 2 | 12 |
 
 ---
 
@@ -61801,3 +61811,916 @@ Assigned **45,783** patterns; 44,358 sit in their domain block and **1,425** are
 | `0x24DA` | `Target encoding with empirical Bayes shrinkage` | `encoding_c = lambda_c mean(y \| c) + (1 - lambda_c) mean(y) with lambda_c = n_c/(n_c + m); m = smooth, or for smooth='auto' the ratio of the within-category target variance to the between-category variance (empirical Bayes); fitted with internal cross-fitting to avoid target leakage (documentation)` |
 | `0x24DB` | `Iterative imputation` | `IterativeImputer cycles through features, regressing each on the others with a BayesianRidge (default) model fitted on the observed rows and replacing missing entries by the prediction (optionally a posterior draw), until the change falls below tol; chained equations (MICE), cost O(max_iter p) regressions` |
 | `0x24DC` | `Univariate F-statistics` | `f_classif: F = [sum_c n_c (mean_c - mean)**2/(K - 1)]/[sum_c sum_(i in c) (x_i - mean_c)**2/(n - K)] (ANOVA); f_regression: F = r**2 (n - 2)/(1 - r**2); both are used as feature-scoring functions with p-values from the F distribution` |
+
+---
+
+## Part 429 — Hugging Face and Sentinel transformers I: attention variants, Kv caches, position encodings
+
+### 429.1 Attention variants (cost, backward, memory)
+
+#### 429.1.1 Multi-head, multi-query and grouped-query attention
+
+| ID | Expression | Derivative, structure and cost |
+|:---|:---|:---|
+| `0x24DD` | `Multi-head attention cost` | `forward FLOPs 8 L D**2 (q, k, v, o projections) + 4 L**2 d H (QK^T and PV); backward about 2x forward; the score tensor P costs B H L**2 memory if saved; without fusion the saved set is X, Q, K, V, P, O` |
+| `0x24DE` | `Grouped-query attention (G groups, H/G query heads per group)` | `K, V have shape (B, G, L, d), expanded by repeat_interleave(H/G) before QK^T; backward gK_g = sum over the H/G query heads of the group of gK_h (and the same for gV), so K/V gradients are group sums; G = H is multi-head, G = 1 is multi-query (checked, autograd)` |
+| `0x24DF` | `Grouped-query parameter count` | `W_q: D H d, W_k and W_v: D G d each, W_o: H d D; a LlamaForCausalLM with D=32, H=4, G=2, ffn 88, 2 layers, tied embeddings has exactly V D + n (D H d + 2 D G d + H d D + 3 D f + 2 D) + D parameters (checked on the installed class)` |
+| `0x24E0` | `KV-cache size per token` | `2 n_layers G d x bytes (Llama-style); grouped-query shrinks the cache by H/G; multi-query by H; cached decode reads 2 L_ctx G d cache numbers per layer per token and is memory-bandwidth bound` |
+| `0x24E1` | `KV-cache decode equals full causal forward` | `the last-token logits of m(ids) equal the logits of m(ids[:, -1:], past_key_values) built from the first L-1 tokens (maximum difference below 1e-5 in float32 on a tiny LlamaForCausalLM); cache entries are constants, so cached decoding needs only the forward VJP of the new token` |
+| `0x24E2` | `Multi-head latent attention (MLA, DeepSeek-V2/V3)` | `c = W_DKV h (rank d_c, shared by all heads), k_nope = W_UK c, v = W_UV c, decoupled rotary key k_rope = RoPE(W_KR h) of width d_r shared by heads, score = q_nope . k_nope + q_rope . k_rope; cache per token per layer is d_c + d_r numbers instead of 2 H d (HF DeepseekV3Config kv_lora_rank, qk_rope_head_dim)` |
+| `0x24E3` | `MLA weight absorption at inference` | `q_nope^T W_UK c = (W_UK^T q_nope)^T c, so K is never expanded; P (W_UV c) = W_UV (P c), so W_UV moves after the P-weighted latent sum and then folds into W_O (both identities checked, float64); this requires the rotary part to be a separate key because RoPE does not commute with W_UK` |
+| `0x24E4` | `MLA backward` | `gc = sum over heads of (W_UK^T gk_h + W_UV^T gv_h) plus the gradient of the rope-free query path; gW_UK = sum_t gk_t c_t^T; checkpoint advice: store only c (and k_rope), recompute the up-projected K, V in the backward; the low-rank query path q = W_UQ (W_DQ h) has the same structure` |
+| `0x24E5` | `Sentinel MultiHeadedLatentAttention (kv_heads.py)` | `K = Wk(Wl(x)), V = Wv(Wl(x)) with latent width latent_dim, scores divided by sqrt(hidden_size) (not sqrt(head_dim)), no decoupled rotary key, and the cached K, V are the expanded tensors, so it saves compute of two projections but not the cache memory of true MLA (read from source, not run)` |
+| `0x24E6` | `Sentinel GeneralAttentionBlock padding rule` | `inputs shorter than context_length are zero-padded to context_length and the padded positions are not masked out of the softmax (keys equal their bias), so cost is always the full context_length**2 and padded keys absorb probability mass; longer inputs are truncated (read from source, not run)` |
+
+#### 429.1.2 Windowed, sparse and block-sparse attention
+
+| ID | Expression | Derivative, structure and cost |
+|:---|:---|:---|
+| `0x24E7` | `Sliding-window (local) attention, window w` | `mask M_ij = 1 for i - w < j <= i; cost O(L w d) forward and backward; keys outside the window of every query have exactly zero gradient (checked); stacked layers have receptive field w x n_layers; Mistral/Mixtral expose sliding_window in the config` |
+| `0x24E8` | `Local/global alternation (Gemma-2 style)` | `even layers use sliding window w, odd layers full causal attention, with attention logit soft-capping c tanh(S/c) (c = attn_logit_softcapping) and final logit soft-capping; the cap backward is gS = gS_capped (1 - tanh(S/c)**2) (checked)` |
+| `0x24E9` | `Attention logit soft-cap c tanh(x/c)` | `derivative 1 - tanh(x/c)**2, gradcheck verified; bounds logits to (-c, c) and prevents softmax saturation; incompatible with fused kernels that do not expose the cap (they fall back to the eager path)` |
+| `0x24EA` | `Block-sparse attention (BigBird, Longformer)` | `pattern = sliding window + global tokens + random blocks; BigBird cost O(L (w + g + r) d); backward only through allowed (i, j); gradients to unselected keys are exactly zero; Longformer global tokens use separate query/key/value projections (Longformer built and run in the installed class with query_global/key_global projections; BigBird built and run only in original_full mode)` |
+| `0x24EB` | `Strided and fixed sparse patterns (Sparse Transformer, Sentinel StrideSparseAttention, FixedSparseAttention)` | `factorized masks, one head attends to the previous c positions and another to every c-th position; cost O(L sqrt(L)) for c = sqrt(L); backward identical to dense with the mask treated as -inf; doc-only for the Sentinel classes` |
+| `0x24EC` | `Top-k sparse attention (PPSA/TidalDecode in Sentinel PositionPersistantSparseAttention)` | `indices P_i = topk_j(Q_i K_j^T), softmax restricted to P_i; the selection is piecewise constant so gradients flow only through the selected scores (indices have zero gradient); selection reused across layers (position persistence) saves the top-k search; ties and the discrete jump make the loss non-smooth at rank changes (read from the docstring)` |
+| `0x24ED` | `Native sparse attention (Sentinel NativeSparseAttention)` | `output = a_comp attn_comp + a_win attn_win + a_sparse attn_sparse: compressed (strided mean-pooled K, V), sliding window and top-k block branches combined by gates; gradients split by branch, block selection is non-differentiable (read from the docstring and source)` |
+| `0x24EE` | `Selective attention mask S = sigmoid(X W_g + b) with threshold or top-k` | `hard mask M = 1(S > tau) gives zero gradient to W_g and b (step function); only a soft mask or straight-through estimator trains the gate; Sentinel SelectiveAttention exposes both (docstring)` |
+| `0x24EF` | `Adaptive-span soft mask M_ij = min(1, max(0, 1 - (abs(i-j) - b_i)/R))` | `differentiable in the span b_i, d M/d b_i = 1/R on the ramp, 0 elsewhere; with weights M exp(e)/sum(M exp(e)) the span gets gradient only from entries in the ramp (Sentinel AdaptiveBreadthAttention, docstring)` |
+| `0x24F0` | `Tree attention mask (Sentinel TreeAttention)` | `node i attends to its ancestors and children: e_ij = QK^T/sqrt(d) + M_ij with M = 0 on allowed pairs and -inf elsewhere; cost O(sum of (depth + degree) d); backward zero outside the mask` |
+
+#### 429.1.3 Linear and kernel attention
+
+| ID | Expression | Derivative, structure and cost |
+|:---|:---|:---|
+| `0x24F1` | `Causal linear attention (feature map phi)` | `o_t = phi(q_t)^T S_t / (phi(q_t)^T z_t), S_t = S_(t-1) + phi(k_t) v_t^T, z_t = z_(t-1) + phi(k_t); cost O(L d_f d_v), state d_f d_v; the parallel masked form (phi(Q) phi(K)^T o tril) V / row sums equals the recurrence (outputs and gradients checked)` |
+| `0x24F2` | `Linear attention backward (reverse scan)` | `with num = phi(q) S, den = phi(q) z: gnum = g/den, gden = -g.o/den; gphi(q) = S gnum + z gden; adjoint states rS_t = sum_(s>=t) phi(q_s) gnum_s^T, rz_t = sum_(s>=t) phi(q_s) gden_s; gphi(k_t) = rS_t v_t + rz_t, gv_t = rS_t^T phi(k_t) (matches autograd)` |
+| `0x24F3` | `Linear attention memory` | `the recurrent form stores only S_t per chunk boundary; a chunked implementation keeps O(L/C) states and recomputes inside chunks; the naive cumsum form materializes L d_f d_v and is the usual out-of-memory cause` |
+| `0x24F4` | `Kernel feature maps elu+1, relu, softplus, exp` | `phi(x) = elu(x) + 1 is positive with derivative e**x (x < 0) or 1 (x >= 0); positivity keeps the denominator positive; Sentinel LinearAttention/LogLinearAttentionELU/Softplus use these (docstrings)` |
+| `0x24F5` | `FAVOR+ (Performer) positive random features` | `phi(x) = exp(w^T x - norm(x)**2/2)/sqrt(m) with w ~ N(0, I) gives E[phi(q)^T phi(k)] = exp(q^T k) (Monte Carlo, m = 4e5: 1.387 vs 1.394 exact); orthogonal blocks of w reduce variance; cost O(L m d); variance grows with norm(q + k)` |
+| `0x24F6` | `FAVOR+ stabilisation` | `subtract the per-row max of w^T x for queries and the global max for keys before exponentiating; the denominator phi(q)^T phi(k)-sum is clamped from below because it can underflow for long sequences` |
+| `0x24F7` | `Linformer low-rank attention` | `K' = E K, V' = F V with E, F in R^(r x L) learned, o = softmax(Q K'^T/sqrt(d)) V'; cost O(L r d); gradients gK = E^T gK', gE = gK' K^T; fixed L (not length-agnostic), not causal-compatible without extra masking; doc-only` |
+| `0x24F8` | `Nystromformer attention` | `softmax(QK^T) approximated by softmax(Q K~^T) pinv(softmax(Q~ K~^T)) softmax(Q~ K^T) with m landmark (segment-mean) queries and keys; with m = L the approximation is exact (checked); cost O(L m d + m**3); the Moore-Penrose inverse is iterated (Newton-Schulz) to stay differentiable; doc-only for the iteration` |
+| `0x24F9` | `Retention (RetNet) three forms` | `parallel (QK^T o D) V with D_ij = gamma**(i-j) (i >= j); recurrent S_t = gamma S_(t-1) + k_t v_t^T, o_t = q_t^T S_t; chunkwise: inner block parallel plus cross-chunk state with decay gamma**(n+1) for position n; all three agree (checked, float64) and have the same gradient; no softmax so no max subtraction is needed` |
+| `0x24FA` | `Differential attention (Diff Transformer, Sentinel DifferentialAttention)` | `A = (softmax(Q1 K1^T/sqrt(d)) - lambda softmax(Q2 K2^T/sqrt(d))) V; gradcheck verified; gradient wrt lambda = -sum (softmax2 V) . g; two softmax maps double the attention cost; lambda is reparameterized as exp(l_q1 . l_k1) - exp(l_q2 . l_k2) + lambda_init in the paper` |
+| `0x24FB` | `Talking-heads (Knocking-heads) attention` | `S^ = W_pre S across the head axis, A^ = W_post softmax(S^) (gradcheck verified); gW_post = sum over positions of gA^ softmax(S^)^T, the head-axis mixing makes every head's logits depend on all heads; cost adds 4 H**2 L**2 flops (two head mixes) (Sentinel KnockingHeadsAttention)` |
+| `0x24FC` | `Elastic softmax (Sentinel LazyAttention)` | `P_ij = exp(S_ij - eta_i)/(sum_k exp(S_ik - eta_i) + eps); rows sum to less than 1 so a query can attend to nothing; gradcheck verified; d P_ij/d eta_i = -P_ij + P_ij sum_k P_ik (the shift is not a gauge freedom because of eps)` |
+| `0x24FD` | `Mirror attention (Sentinel MirrorAttention)` | `replaces softmax by abs(A - mean(A))/sum(abs(A - mean(A))): no exponential, derivative has sign(A - mean) terms and is not defined where A equals its row mean; rows are nonnegative and sum to 1 (docstring)` |
+| `0x24FE` | `Gaussian attention (Sentinel GaussianAttention)` | `a_ij = exp(-(j - mu_i)**2/(2 sigma_i**2)) with mu_i, sigma_i predicted from the query, then normalized: d a_ij/d mu_i = a_ij (j - mu_i)/sigma_i**2, d a_ij/d sigma_i = a_ij (j - mu_i)**2/sigma_i**3; cost O(L**2) unless the Gaussian is truncated to a band` |
+| `0x24FF` | `Variational attention (Sentinel VariationalAttention)` | `a = mu + sigma epsilon, softmax(a); reparameterized so gradients reach mu and log sigma**2 with d a/d log sigma**2 = 0.5 sigma epsilon; the stochastic scores are resampled at every forward (docstring)` |
+| `0x2500` | `Forgetting attention (Sentinel ForgettingAttention)` | `F_ij = sigmoid(Q_i G_j^T/sqrt(d)), S = (QK^T/sqrt(d)) * F, output softmax(S) V; product rule: gS_pre = gS o F + gS o S_raw o F(1-F) through the forget gate; adds one extra QG^T matrix of cost O(L**2 d)` |
+| `0x2501` | `PADRe polynomial attention (Sentinel PADReAttention)` | `phi(x) = LayerNorm([x, x*x]) W; attention (phi(Q)(phi(K)^T V))/(phi(Q)(phi(K)^T 1)) in O(L) like linear attention; the elementwise square doubles the feature width before the projection (docstring)` |
+| `0x2502` | `Quantizable attention (Sentinel QuantizableAttention)` | `scores clipped to [-alpha, alpha] and/or scaled by learned gamma before softmax, optional fake-quant of A and V; the clip has zero gradient outside [-alpha, alpha] (straight-through for the rounding); intended for INT8/INT4 QAT (docstring)` |
+
+#### 429.1.4 Fused and tiled attention
+
+| ID | Expression | Derivative, structure and cost |
+|:---|:---|:---|
+| `0x2503` | `Online softmax tiling forward` | `running max m, normalizer l and output O updated per key block: m_new = max(m, rowmax(S_blk)), l_new = e**(m - m_new) l + rowsum(e**(S_blk - m_new)); memory O(L d) instead of O(L**2); saves only the row logsumexp L_i = m_i + ln l_i for backward` |
+| `0x2504` | `Tiled attention backward with recompute` | `recompute S_ij = Q_i K_j^T/sqrt(d) per tile, P_ij = exp(S_ij - L_i), D_i = rowsum(gO_i o O_i); gV_j += P^T gO, gS = P o (gO V_j^T - D_i), gQ_i += gS K_j/sqrt(d), gK_j += gS^T Q_i/sqrt(d); extra cost one more QK^T matmul (about 2.5x forward attention FLOPs total)` |
+| `0x2505` | `Ring attention (Sentinel RingAttention, RingAttentionDistributed)` | `key/value blocks rotate around devices while each device keeps its query block and merges tile outputs with the online softmax rule; communication L d per step, memory per device O((L/P) d); falls back to a simulated ring when torch.distributed is not initialized` |
+| `0x2506` | `Star attention (Sentinel StarAttention)` | `anchor block + local blocks, each local block attends to the anchor and itself, the anchor is updated from mean, max or attention aggregation of the local blocks; cost O(L (block + anchor) d); gradients to the anchor sum over all blocks that read it` |
+| `0x2507` | `Sentinel FlashAttentionTurbo` | `tiled online-softmax fallback or F.scaled_dot_product_attention backend selected by backend = tiled, sdpa or auto; numerically the same softmax as eager; the tiled path is a double Python loop over row and column blocks (flash.py), not a fused kernel, so it saves activation memory but not time (read from source, not run)` |
+| `0x2508` | `StreamingLLM / KV shifting attention (Sentinel KVShiftingAttention)` | `keep n_sink initial tokens plus a sliding window of recent KV; softmax((Q K~^T)/sqrt(d) + B) V~ with constant cache size; positions inside the window are re-indexed (or RoPE-shifted) so relative offsets stay in range; gradients only through retained tokens` |
+
+#### 429.1.5 Cross-attention and recurrent hybrids
+
+| ID | Expression | Derivative, structure and cost |
+|:---|:---|:---|
+| `0x2509` | `Cross-attention` | `queries from X, keys and values from encoder memory Y: gY = gK W_k^T + gV W_v^T; cached once per sequence in encoder-decoder decode; cost 4 L_dec L_enc d H; the mask is the key padding mask only (no causal term)` |
+| `0x250A` | `Multi-modal cross-attention (Sentinel MultiModalAttention)` | `Attention(XA, XB) = softmax((Q_A K_B^T)/sqrt(d)) V_B; gradient to modality B through K_B and V_B only, none through Q_A; co-attention (CoAttention) applies it in both directions and sums` |
+| `0x250B` | `Axial and criss-cross attention (Sentinel AxialAttention, CrissCrossAttention)` | `attend along rows then columns: cost O(H W (H + W) d) instead of O(H**2 W**2 d); two sequential softmax maps, gradients compose through the intermediate feature map; criss-cross applies the two directions in one softmax over the cross-shaped neighbourhood` |
+| `0x250C` | `Hybrid memory attention (Sentinel LoGeRAttention)` | `sliding-window softmax branch + test-time-training branch f(x; theta) gated by LayerNorm(W_gate [SWA, TTT]); with ttt_steps > 0 the inner updates make the output depend on theta through unrolled gradient steps, second-order terms appear in the outer backward (docstring)` |
+
+### 429.2 Position encodings and rotary scaling
+
+#### 429.2.1 Absolute and relative biases
+
+| ID | Expression | Forward, derivative and conventions |
+|:---|:---|:---|
+| `0x250D` | `Sinusoidal encoding PE(pos, 2k) = sin(pos/10000**(2k/d)), PE(pos, 2k+1) = cos(...)` | `parameter-free; PE(pos + s) = R(s) PE(pos) for a block-diagonal rotation R(s), so a linear map can read relative offsets; added to the input embedding, gradient flows only to the embedding` |
+| `0x250E` | `Learned absolute embedding` | `gather E_pos[pos]; gradient accumulates g at each used row; cannot extrapolate past the trained length; BERT/GPT-2 style` |
+| `0x250F` | `ALiBi bias B_ij = -m_h (i - j), slopes m_h = 2**(-8h/n)` | `added to S before softmax, no parameter; for n heads a power of two the slopes are 2**(-8/n), 2**(-16/n), ...; for other n the first power-of-two block is followed by every second slope of the next block (HF Bloom build_alibi_tensor reproduces both, checked: 12 heads give 0.5, ..., 2**-8, then 0.7071, 0.3536, 0.1768, 0.0884); a learnable slope has gradient -sum(gS o distance) (checked)` |
+| `0x2510` | `T5 relative position bias` | `scalar b_(h, bucket(i - j)) per head; bucket: exact offsets for abs(r) < max_exact (max_exact = n_b/2 causal, n_b/4 per direction when bidirectional), then logarithmic up to max_distance and clipped to the last bucket of the direction; the HF bucket function was reproduced exactly (bidirectional and causal); gradient of the table = sum of gS over all pairs mapped to the bucket` |
+| `0x2511` | `KERPLE and eRPE biases (Sentinel)` | `b_ij = -a - b log(1 + abs(i-j)**p) (log variant) or -a - b abs(i-j)**p (power), a, b, p learnable per head; d b_ij/d b = -log(1 + r**p), d/d p = -b r**p ln r/(1 + r**p) for the log form, ln r undefined at r = 0 (clamp or use r + 1); eRPE uses a learned 1-D convolution kernel over the distance` |
+| `0x2512` | `Swin relative position bias table` | `(2M-1)**2 learnable values per head for an M x M window, indexed by the 2D relative offset; the table has shape (49, heads) for M = 7 and (49, 2), (49, 4) in the tiny HF SwinModel built (checked); gradient is the scatter-add of gS into the offset index` |
+
+#### 429.2.2 Rotary position embedding and its scaling variants
+
+| ID | Expression | Forward, derivative and conventions |
+|:---|:---|:---|
+| `0x2513` | `RoPE` | `pairs (x_2k, x_(2k+1)) rotated by angle m theta_k, theta_k = b**(-2k/d); q_m^T k_n depends only on n - m (checked); orthogonal map so gq = R(-m) g; no parameters; cos/sin tables of size L d/2 can be cached` |
+| `0x2514` | `RoPE cost and layout` | `O(L d) elementwise per head; interleaved (even-odd pairs) and half-split (first half with second half) layouts are different permutations of the same operation, a checkpoint trained with one must be run with the same layout` |
+| `0x2515` | `Linear (position interpolation) scaling` | `angle (m/f) theta_k, f = target length / trained length; equals inv_freq/f (HF ROPE_INIT_FUNCTIONS linear matches, checked); uniform compression loses high-frequency resolution so short-range precision degrades` |
+| `0x2516` | `NTK-aware scaling` | `base b' = b f**(d/(d-2)); the highest frequency is unchanged and the lowest is divided by f (checked); no fine-tuning needed for moderate f; dynamic NTK recomputes b' = b ((f L/L0) - (f - 1))**(d/(d-2)) from the current length (HF dynamic matches, checked)` |
+| `0x2517` | `YaRN (NTK-by-parts + temperature)` | `inv_freq_k = (1 - e_k) theta_k/f + e_k theta_k with e_k = 1 for dimensions making more than beta_fast (32) rotations over the original length L0 (kept, extrapolated), e_k = 0 for dimensions making fewer than beta_slow (1) rotation (divided by f) and a linear ramp between; cos and sin multiplied by 0.1 ln f + 1 (mscale); the installed HF YaRN returns exactly these inverse frequencies and attention factor 1.2079 for f = 8 (checked)` |
+| `0x2518` | `Llama-3 rotary scaling` | `wavelengths longer than L0/low_freq_factor divided by f, shorter than L0/high_freq_factor unchanged, smooth interpolation in between; matches the HF llama3 rope type (checked)` |
+| `0x2519` | `LongRoPE (Phi-3)` | `per-dimension rescale factors from an evolutionary search, short_factor and long_factor chosen by sequence length plus an attention scale sqrt(1 + ln(f)/ln(L0)); the factor lists are data not formula; doc-only` |
+| `0x251A` | `Partial rotary (partial_rotary_factor < 1)` | `only the first r d dimensions are rotated and the rest pass through; HF rope functions compute dim = head_dim x partial_rotary_factor (GPT-NeoX, Phi, Persimmon style); gradient identity on the unrotated slice` |
+| `0x251B` | `Selective RoPE, CoPE, PaTH (Sentinel dynamic encodings)` | `S-RoPE scales angles by a gate g(x_m); CoPE counts c_m = sum_(n<m) 1[attention(m,n) > tau] (made differentiable with a sigmoid gate, interpolating learned embeddings of the fractional count); PaTH multiplies Householder reflections H_v = I - 2 v v^T/(v^T v) with data-dependent v; all are position-dependent maps whose backward is a transpose product of the same reflections or rotations` |
+| `0x251C` | `Spiral-RoPE and Circle-RoPE (Sentinel multimodal)` | `extend rotary angles to 2D directions (radial and angular) or add a phase offset delta phi between text and image blocks to remove spurious relative phase overlap; still block-rotations so orthogonal and norm-preserving` |
+| `0x251D` | `2D / axial rotary (ViT, vision-language models)` | `split the head width into two halves, rotate one half by the row index and the other by the column index (or one third per axis for 3D time-height-width); relative score depends on (dy, dx); cost O(L d) as 1D` |
+| `0x251E` | `M-RoPE / multimodal rotary (Qwen2-VL family)` | `the rotary dimensions are partitioned into temporal, height and width sections with position ids of shape (3, B, L); text tokens use identical ids in all three sections, reducing to ordinary RoPE; doc-only` |
+
+#### 429.2.3 Other schemes
+
+| ID | Expression | Forward, derivative and conventions |
+|:---|:---|:---|
+| `0x251F` | `Abacus and tree positional encodings (Sentinel)` | `p_j = E_place[j] + E_digit[d_j] and p_i = E_depth[depth(i)] + E_branch[branch(i)] are lookup sums, gradient is the gather rule; no structural backward cost` |
+| `0x2520` | `Random-walk and spectral structural encodings (Sentinel RWSE, Spectral)` | `RWSE_i(t) = [(D**-1 A)**t]_ii, return probabilities; spectral encoding uses the k lowest nontrivial Laplacian eigenvectors; eigenvector sign is ambiguous so training uses random sign flips; no gradient flows to the graph` |
+| `0x2521` | `Legendre and Fourier-feature encodings (Sentinel PoPE, LFF)` | `PoPE(pos, i) = P_pos(x_i) with the three-term recurrence (2n+1) x P_n = n P_(n-1) + (n+1) P_(n+1); LFF gamma(p) = [sin(2 pi B p), cos(2 pi B p)] with learnable B: d/dB = 2 pi p [cos, -sin] times the downstream gradient` |
+| `0x2522` | `NoPE (no positional encoding)` | `causal masking alone lets a decoder infer position, d/d anything = 0 for the encoding; length generalization differs from RoPE; doc-only` |
+
+---
+
+## Part 430 — Hugging Face and Sentinel transformers II: normalisation and residual schemes, feed-forward variants, mixture-of-experts routing
+
+### 430.1 Normalisation placement and residual scaling
+
+#### 430.1.1 Placement
+
+| ID | Expression | Forward, backward and structure |
+|:---|:---|:---|
+| `0x2523` | `Pre-LN residual y = x + f(LN(x))` | `Jacobian dy/dx = I + J_f J_LN exactly (checked), so the identity path carries gradient unchanged through depth; gradient norm per layer is roughly constant, allowing warm-up-free training; final LN needed before the head because the stream grows with depth` |
+| `0x2524` | `Post-LN residual y = LN(x + f(x))` | `every layer multiplies the gradient by the LN Jacobian, the gradient of the last layers is larger than at the bottom at initialization, so a warm-up and smaller learning rate are needed for deep stacks; original Transformer/BERT` |
+| `0x2525` | `Peri-LN / sandwich norm (norm before and after the sublayer, Sentinel PeriLNBlock)` | `y = x + N2(f(N1(x))); the output norm bounds the sublayer update to a fixed RMS scale, which limits residual-stream growth; Gemma-2 uses four RMSNorms per layer (pre/post attention, pre/post feed-forward) read from the installed Gemma2DecoderLayer` |
+| `0x2526` | `Output-norm placement (OLMo-2)` | `y = x + Norm(f(x)) with the norm after the sublayer and QK-norm over the full projected width (q_norm of size H d); no norm on the sublayer input (read from the installed Olmo2 modules, built and run)` |
+| `0x2527` | `Parallel attention + MLP block y = x + Attn(LN(x)) + MLP(LN(x))` | `one LayerNorm shared by both branches (GPT-J, Falcon parallel_attn, PaLM); gradient into LN output is the sum of the two branch gradients; the two input projections can be fused into one matmul; Falcon new_decoder_architecture uses two norms` |
+| `0x2528` | `Embedding scaling and norm` | `Gemma multiplies embeddings by sqrt(D) (embed_scale buffer) and uses RMSNorm weights as (1 + w); the (1 + w) parametrization makes zero-initialized weights an identity and weight decay shrink toward identity` |
+| `0x2529` | `Hybrid norm (Sentinel HybridNormBlock)` | `QKV-norm inside attention plus Post-LN in the feed-forward; the two placements have different residual-gradient behaviour per sublayer (docstring)` |
+
+#### 430.1.2 Scale-only and cross-feature norms
+
+| ID | Expression | Forward, backward and structure |
+|:---|:---|:---|
+| `0x252A` | `RMSNorm y = g x/sqrt(mean(x**2) + eps)` | `VJP gx = (g o gamma - y mean(gamma o g o y))/r with r = sqrt(mean(x**2) + eps) (checked), ggamma = sum over tokens of g o y; no mean subtraction so about 7 to 64 percent cheaper than LayerNorm; compute in float32 and cast back; fuse with the residual add` |
+| `0x252B` | `QK-norm (per-head RMSNorm on q and k, Qwen3, Gemma-3, OLMo-2)` | `q_norm and k_norm of size head_dim in Qwen3 (checked on the installed model: parameters q_norm.weight, k_norm.weight in each attention); the logit scale becomes bounded, which prevents attention-entropy collapse at large learning rates; extra cost O(L H d)` |
+| `0x252C` | `L2 normalisation VJP y = x/norm(x)` | `gx = (g - y (y . g))/norm(x) (checked); used by QK-norm with learned scale, FixNorm/UnitNorm/ScaleNorm (y = g x/norm(x) with a single scalar g), cosine heads and delta-rule keys; gradient is orthogonal to x` |
+| `0x252D` | `ScaleNorm (Sentinel)` | `y = g x/norm(x) with one scalar g: gx = (g/norm(x))(I - y_hat y_hat^T) g_out, gg = sum(g_out . y_hat); one parameter instead of D` |
+| `0x252E` | `Dynamic Tanh DyT(x) = w tanh(alpha x) + b` | `norm-free; dy/dx = w alpha (1 - tanh(alpha x)**2), dy/d alpha = w x (1 - tanh(alpha x)**2) summed over the tensor (checked); no statistics, so no cross-token reduction; Sentinel DyT` |
+| `0x252F` | `PowerNorm (Sentinel)` | `y = x/sqrt(psi**2) with psi**2 an exponential running mean of the batch quadratic mean and no centering; backward treats the running statistic with an approximate gradient correction (Shen et al.); doc-only` |
+| `0x2530` | `Weight normalisation w = g v/norm(v)` | `gv = (g/norm(v))(gw - w_hat (w_hat . gw)), gg = w_hat . gw (checked); decouples scale from direction; Sentinel WeightNorm wraps a linear layer` |
+| `0x2531` | `Spectral norm and sigma-reparam W/sigma(W)` | `d sigma/dW = u1 v1^T for the top singular pair (checked); implemented with one power-iteration step per call and u, v treated as constants; sigma-reparam multiplies by a learned scalar gamma and prevents attention-entropy collapse` |
+
+#### 430.1.3 Residual scaling
+
+| ID | Expression | Forward, backward and structure |
+|:---|:---|:---|
+| `0x2532` | `LayerScale y = x + diag(gamma) f(x)` | `gamma initialized between 0.1 and 1e-6 depending on depth; gradient gamma = sum(g o f(x)); depth-stable for deep ViT (CaiT, ConvNeXt layer_scale_parameter is a (C,) vector per block, confirmed on the installed ConvNextModel)` |
+| `0x2533` | `ReZero y = x + alpha f(x)` | `scalar alpha initialized at 0 so the network starts as the identity; gradient alpha = sum(g o f(x)); at alpha = 0 the gradient into the parameters of f is exactly zero on the first step (the incoming gradient is multiplied by alpha) while alpha itself receives sum(g o f(x)); training starts by moving only alpha` |
+| `0x2534` | `DeepNorm y = LN(alpha x + f(x))` | `encoder-only alpha = (2N)**(1/4), init scale beta = (8N)**(-1/4) on value, output and feed-forward weights; decoder of an encoder-decoder alpha = (3M)**(1/4), beta = (12M)**(-1/4); keeps model update bounded to O(1) so 1000-layer Post-LN trains; doc-only constants` |
+| `0x2535` | `Residual stream with learnable mixing (hyper-connections, Sentinel mHC)` | `n parallel residual streams mixed by a learned n x n matrix per layer with a constraint (Gershgorin or spectral) keeping its spectral radius at most 1, so the stack cannot blow up; backward is the transpose mixing` |
+| `0x2536` | `Stochastic depth (layer drop)` | `y = x + b f(x), b ~ Bernoulli(p_l) with linearly increasing drop; inference scales by p_l; gradient into f is zero on dropped samples` |
+
+### 430.2 Feed-forward variants and mixture-of-experts routing
+
+#### 430.2.1 Dense and gated feed-forward
+
+| ID | Expression | Forward, backward and cost |
+|:---|:---|:---|
+| `0x2537` | `Standard FFN y = W2 act(W1 x)` | `params 2 D f (f = 4 D), FLOPs 4 L D f; saved tensors: x and the pre-activation (the post-activation can be recomputed from it)` |
+| `0x2538` | `SwiGLU / GeGLU / ReGLU FFN y = W_d (act(W_g x) o W_u x)` | `params 3 D f with f about 8 D/3 to keep the parameter count of a 4D dense FFN (Llama D=4096 uses f=11008); VJP: gh = W_d^T g, ga = gh o u o act'(a), gu = gh o act(a), gW_g = ga x^T, gW_u = gu x^T, gx = W_g^T ga + W_u^T gu (checked); saved: a and u (recompute h)` |
+| `0x2539` | `Fused gate-up projection (Phi-3 gate_up_proj, qkv_proj)` | `one weight of shape (2 f, D) producing gate and up together, qkv_proj of shape ((H + 2G) d, D) (shapes (128, 32) and (64, 32) confirmed on the installed Phi3 model); same math, one larger matmul and one backward matmul` |
+| `0x253A` | `Shared / always-on dense experts` | `DeepSeek and Qwen-MoE add one or more dense SwiGLU experts evaluated on every token; Qwen2-MoE multiplies the shared output by sigmoid(W_s x) (shared_expert_gate Linear(D, 1), checked in the source)` |
+| `0x253B` | `Feed-forward chunking` | `apply the FFN over sequence chunks under checkpointing so the f-wide activation exists for one chunk; peak memory L f -> (L/c) f; HF feed_forward_chunk_size in some models` |
+| `0x253C` | `Block-diagonal and low-rank FFN (Sentinel BlockDiagonalMoE, LoRALinear)` | `block-diagonal W with b blocks has D f/b params and cost D f/b per token, gradient only inside blocks; low-rank W = B A needs r (D + f) params` |
+
+#### 430.2.2 Mixture-of-experts routing
+
+| ID | Expression | Forward, backward and cost |
+|:---|:---|:---|
+| `0x253D` | `Top-k softmax router (Mixtral)` | `logits = x W_r, p = softmax(logits), pick top-k, renormalize gates g = p_top/sum(p_top); renormalizing equals softmax over the selected logits (checked); output sum_i g_i E_i(x); params E x expert + D E router; FLOPs per token k x expert` |
+| `0x253E` | `Top-k router backward` | `experts not selected receive exactly zero gradient (structure), selected experts receive g_i gy; router gradient comes only from the gate values (indices are non-differentiable): gz = sum_i gy . E_i(x) times d g/d logits (checked by autograd); the router gets no signal about experts it did not choose` |
+| `0x253F` | `Dense-equivalent limit` | `k = E with renormalization is a dense softmax mixture, whose gradient is the full softmax Jacobian times expert outputs; k < E is a sparse approximation with a discontinuity where the top-k set changes` |
+| `0x2540` | `Sparse dispatch cost` | `sort token-expert pairs by expert, grouped GEMM per expert, scatter-add back; memory for dispatch O(T k D); all-to-all with expert parallelism moves 2 T k D numbers per layer in the forward (dispatch and combine) and the same again in the backward; padding to capacity wastes compute` |
+| `0x2541` | `Switch load-balancing loss L = E sum_i f_i P_i` | `f_i fraction of tokens routed to expert i (non-differentiable), P_i mean router probability; gradient dL/dlogit_(t,j) = (E/T) p_tj (f_j - sum_i f_i p_ti) (checked); minimum 1 at uniform routing for top-1; scaled by a coefficient alpha of about 0.01` |
+| `0x2542` | `HF Mixtral load_balancing_loss_func` | `value = E sum_(k,i) f_(k,i) P_i with f computed per top-k slot, so the minimum is top_k rather than 1 (a balanced router returns 1.0 for k = 1 and 2.0 for k = 2, checked on the installed function; the value for random logits matches the formula exactly)` |
+| `0x2543` | `Router z-loss L_z = mean_t (logsumexp(logits_t))**2` | `gradient 2 lse softmax/T (checked); penalizes large router logits and stabilizes bfloat16 routing (ST-MoE, coefficient about 1e-3)` |
+| `0x2544` | `Expert capacity C = ceil(cf T k/E)` | `cf the capacity factor (1.0 to 2.0); tokens beyond an expert's capacity are dropped (passed through the residual, zero expert output and zero gradient for that expert); priority by arrival order (Switch) or by router score; C for T = 1024, E = 8, cf = 1.25 is 160 for k = 1 and 320 for k = 2` |
+| `0x2545` | `GShard top-2 with random dispatch` | `the second expert is used with probability proportional to its gate (2 g_2); capacity and auxiliary balance loss as above; local group dispatch bounds the all-to-all` |
+| `0x2546` | `Expert-choice routing` | `each expert picks its top c = T k/E tokens from the transposed score matrix, so each expert has exactly c tokens (budget E c = T k checked) and a token may receive 0 to E experts; perfectly balanced by construction, but non-causal at decode time (needs the whole batch)` |
+| `0x2547` | `Noisy top-k gating (Shazeer 2017)` | `logits + N(0,1) softplus(x W_noise) before top-k; importance and load losses are squared coefficient of variation of per-expert gate mass and of the smooth load estimate; jitter noise multiplies inputs by U(1-eps, 1+eps) in Switch` |
+| `0x2548` | `DeepSeek-V3 router (HF DeepseekV3TopkRouter)` | `scores = sigmoid(logits) (not softmax), selection uses scores + e_score_correction_bias (bias only affects the choice, not the gate), group-limited top-k (n_group, topk_group), gates = scores_top/sum(scores_top) if norm_topk_prob, multiplied by routed_scaling_factor (all read in the installed source; the module builds and trains)` |
+| `0x2549` | `Auxiliary-loss-free balancing` | `after each step the selection bias is updated b_i <- b_i + gamma sign(mean_load - load_i) with no gradient through it, so balance is enforced without a loss term; plus a tiny sequence-wise balance loss in V3; doc-only update rule` |
+| `0x254A` | `Shared + routed experts (DeepSeekMoE)` | `output = sum_shared E_s(x) + sum_routed g_i E_i(x), fine-grained experts (small f, large E) and always-on shared experts reduce redundancy; the router acts only on routed experts` |
+| `0x254B` | `Jamba / hybrid MoE stacks` | `attention layers every a_p layers, Mamba mixers elsewhere, a sparse MoE feed-forward every e_p layers (JambaAttentionDecoderLayer, JambaMambaDecoderLayer, JambaSparseMoeBlock built on the installed class)` |
+| `0x254C` | `Token dropping and its gradient` | `dropped tokens get gradient only through the residual stream; the router probability of a dropped (token, expert) pair still enters the balance loss P_i, so the balancing signal is not zero for overflowed experts` |
+| `0x254D` | `Expert collapse and load statistics` | `monitor f_i, the router entropy, and the fraction of dropped tokens; collapse appears as f concentrated on few experts and a falling router entropy; z-loss and balance loss weights are tuned against this` |
+| `0x254E` | `Sentinel DeepSeekMoERouter (ai/decoder/text/moe_governance.py)` | `sigmoid affinities with soft-capped logits, expert_bias added for selection only, per-semantic-group top-k budgets, gates normalized by their sum, balance loss = coef x E x sum_i f_i (detached) P_i with P_i the mean sigmoid score, and an expert_load buffer updated from f (read from source); optional route_bias from a recurrent head shifts logits` |
+| `0x254F` | `Sentinel LatentMoE and CollaborativeAwareness layers` | `top-k routing with an optional shared awareness vector; same structural backward (selected experts only, router through gates); doc-only` |
+
+---
+
+## Part 431 — Hugging Face and Sentinel transformers III: state-space, linear-recurrent and delta-rule sequence models, long convolutions, Sentinel recurrent cells
+
+### 431.1 State-space, linear-recurrent and delta-rule sequence layers
+
+#### 431.1.1 Structured state spaces (S4 family)
+
+| ID | Expression | Forward, backward, cost and stability |
+|:---|:---|:---|
+| `0x2550` | `Continuous SSM x' = A x + B u, y = C x + D u` | `discretization with step delta: bilinear A_d = (I - delta A/2)**-1 (I + delta A/2), B_d = (I - delta A/2)**-1 delta B; zero-order hold A_d = exp(delta A), B_d = A**-1 (A_d - I) B; both give the identical convolution/recurrence equivalence (checked, N = 4, L = 12)` |
+| `0x2551` | `SSM as long convolution` | `y = K * u with K_l = C A_d**l B_d (kernel length L); training cost O(L log L) with FFT convolution versus O(L N) for the scan; the convolution mode is time-invariant only` |
+| `0x2552` | `FFT causal convolution VJP` | `y = irfft(rfft(K, 2L) rfft(u, 2L))[:L]: gu_s = sum_(t >= s) g_t K_(t-s), gK_j = sum_(t >= j) g_t u_(t-j), i.e. cross-correlations of the upstream gradient with the other operand (checked); zero-padding to 2L avoids circular wrap-around` |
+| `0x2553` | `HiPPO-LegS matrix` | `A_nk = -sqrt((2n+1)(2k+1)) for n > k, -(n+1) for n = k, 0 for n < k, B_n = sqrt(2n+1); the state projects the history onto Legendre polynomials; naive A is ill-conditioned (non-normal), so S4 writes A = Lambda - P Q^T (diagonal plus low rank, DPLR) and evaluates the kernel through a Cauchy kernel; doc-only` |
+| `0x2554` | `Diagonal SSM (S4D, S5, LRU)` | `A = diag(lambda), complex lambda with Re lambda < 0 (ZOH: lambda_d = exp(delta lambda)); recurrence h_t = lambda_d h_(t-1) + b u_t is an elementwise scan; parameters N per channel; backward is the reverse scan with conjugates for complex weights (torch uses conjugate-Wirtinger gradients)` |
+| `0x2555` | `S5 parallel scan` | `MIMO diagonal SSM with one state of size P shared over channels, computed by an associative scan over (lambda_d, b u): operator (a1, b1) o (a2, b2) = (a1 a2, a2 b1 + b2); work O(L P), depth O(log L)` |
+| `0x2556` | `LRU (linear recurrent unit) parametrization` | `lambda = exp(-exp(nu) + i theta) so that abs(lambda) < 1 always (checked) and the modulus stays in a chosen annulus; input scaled by gamma = sqrt(1 - abs(lambda)**2); Sentinel LRU uses h_t = Lambda h_(t-1) + B x_t, y_t = C h_t with a Python loop over time (O(L) sequential autograd graph)` |
+| `0x2557` | `Real-Gated LRU (Griffin, HF RecurrentGemma)` | `h_t = a_t h_(t-1) + sqrt(1 - a_t**2) (i_t x_t), a_t = sigmoid(Lambda)**(c r_t), recurrence and input gates r_t, i_t; the installed RecurrentGemmaForCausalLM was built and run forward and backward (parameters rg_lru.recurrent_param, input_gate_weight; recurrent and local-attention blocks interleaved)` |
+
+#### 431.1.2 Selective state spaces (Mamba)
+
+| ID | Expression | Forward, backward, cost and stability |
+|:---|:---|:---|
+| `0x2558` | `Selective scan recurrence` | `h_t = A_bar_t o h_(t-1) + B_bar_t x_t with A_bar = exp(delta_t A), delta_t = softplus(W_dt x_t + b), B_t and C_t input-dependent, y_t = C_t . h_t + D x_t; the HF Mamba uses the Euler form B_bar = delta_t B_t (not the ZOH B) (found in the installed source and reproduced exactly); state h in R^(D x N), N = 16, cost O(L D N)` |
+| `0x2559` | `Mamba parameters` | `A_log initialized as log(1..N) per channel, A = -exp(A_log) (negative real so exp(delta A) lies in (0,1)), dt bias set so softplus(bias) is log-uniform in [dt_min, dt_max], depthwise causal Conv1d of width 4, expand factor 2, gated by silu(z); A_log and D are excluded from weight decay in the reference training` |
+| `0x255A` | `Selective scan as associative scan` | `the recurrence y_t = a_t y_(t-1) + b_t composes through (a1, b1) o (a2, b2) = (a1 a2, a2 b1 + b2); a parallel scan reproduces the sequential result (checked, Hillis-Steele form), work O(L) with 2x overhead, depth O(log L)` |
+| `0x255B` | `Selective scan backward` | `adjoint recurrence gh_t = g_t + a_(t+1) gh_(t+1) run in reverse, then g_a_t = gh_t o h_(t-1), g_b_t = gh_t (checked against autograd); then with a = exp(delta A), Bbar = delta B: g_delta_td = sum_n (g_a o a o A)_tdn + sum_n (g_Bbar)_tdn B_tn, g_A_dn = sum_t (g_a o a)_tdn delta_td, g_B_tn = sum_d (g_Bbar)_tdn delta_td, gC_tn = sum_d gy_td h_tdn; gradcheck of the whole Mamba reference scan passed` |
+| `0x255C` | `Selective scan memory and recompute` | `storing all states costs B L D N numbers (16x the activation size); the fused kernel keeps only x, delta, B, C and recomputes h chunk by chunk in the backward (reading is cheaper than storing); the HF reference without mamba_ssm falls back to the torch loop and warns (observed)` |
+| `0x255D` | `Mamba stability and precision` | `keep A_log, delta, and the state in float32 (HF casts discrete_B and states to float), delta_softplus avoids negative steps, exp(delta A) <= 1 so states cannot blow up; very large delta forgets everything (exp(-large) = 0)` |
+| `0x255E` | `Mamba-2 / state-space duality (SSD)` | `scalar A_t per head, h_t = a_t h_(t-1) + x_t B_t^T, y_t = h_t C_t; equals the masked quadratic attention-like form y = ((C B^T) o L) x with L_ij = prod_(s=j+1..i) a_s (checked, N = 4, L = 10)` |
+| `0x255F` | `SSD chunked algorithm` | `within chunks of size Q use the quadratic form (matmuls), carry a state between chunks with decay exp(sum log a); intra-chunk plus inter-chunk terms reproduce the sequential output (checked, Q = 5); cost O(L N d) matmuls, uses tensor cores; the HF Mamba2Mixer implements it with segment_sum and chunk_size and ran forward and backward on a tiny config` |
+| `0x2560` | `Hybrid stacks (Jamba, Zamba, Bamba, Falcon-H1, Nemotron-H, Granite-MoE-Hybrid, Qwen3-Next)` | `mix attention layers and Mamba/linear mixers in a fixed period; KV cache only for attention layers, constant state for the others; the installed classes for jamba, mamba, mamba2, qwen3_next were built and run forward and backward` |
+
+#### 431.1.3 Linear attention with decay and delta rules
+
+| ID | Expression | Forward, backward, cost and stability |
+|:---|:---|:---|
+| `0x2561` | `Gated linear attention / Lightning attention` | `S_t = diag(alpha_t) S_(t-1) + k_t v_t^T, o_t = S_t^T q_t with input-dependent per-channel decay alpha_t in (0,1); chunkwise form: inside a chunk decay-weighted quadratic attention, across chunks a state update; gradient wrt alpha_t = sum over the state entries gS_t o S_(t-1); Sentinel LightningAttention and LightningAttentionFixedGate (alpha a learned parameter)` |
+| `0x2562` | `Delta rule S_t = S_(t-1) (I - beta_t k_t k_t^T) + beta_t v_t k_t^T` | `equals one SGD step on 0.5 norm(S k - v)**2 with learning rate beta (checked); stable when norm(k) = 1 and beta in (0, 2) because I - beta k k^T has eigenvalues in (-1, 1]; the reading o_t = S_t q_t` |
+| `0x2563` | `DeltaNet chunkwise UT transform` | `within a chunk of n steps, U = (I + tril(diag(beta) K K^T, -1))**-1 diag(beta) V and outputs O = tril(Q K^T) U (checked, equal to the recurrence); costs one triangular solve of size n per chunk plus matmuls, so the sequential dependency becomes a small solve` |
+| `0x2564` | `Gated DeltaNet (Qwen3-Next, Kimi-Linear)` | `S_t = alpha_t S_(t-1) (I - beta_t k_t k_t^T) + beta_t v_t k_t^T, scalar (Gated DeltaNet) or per-channel (Kimi Delta Attention) decay alpha_t; the installed Qwen3NextGatedDeltaNet builds with depthwise Conv1d, RMSNormGated and a fallback reference path (warning: chunk_gated_delta_rule runs without flash-linear-attention)` |
+| `0x2565` | `Sentinel KimiDeltaNetAttention` | `update = forget (S <- diag(alpha) S), delete (S <- S - beta k (k^T S)), write (S <- S + beta k v^T), read o = q^T S, with l2-normalized q and k, alpha = sigmoid(low-rank projection) per key channel, beta = 2 sigmoid(.) in (0,2), short depthwise conv and an output gate; my independent re-implementation of this recurrence reproduced the module output exactly (difference 0.0, float64)` |
+| `0x2566` | `Sentinel KDA bidirectional memory` | `four operations push-forward, push-backward and pull and a pull mixer over both read-outs; each is the same rank-one delta update, so cost doubles and the backward-direction state needs a second reverse scan` |
+| `0x2567` | `Delta-rule backward` | `the Jacobian of S_t wrt S_(t-1) acting from the right is (I - beta k k^T), symmetric with eigenvalues in (-1, 1]; gS_(t-1) = alpha_t gS_t (I - beta k k^T) + q-read terms; gradients of k, v, beta, alpha follow from the three operations forget, delete, write (each a rank-one update); memory O(L d_k d_v) for naive storage, O(L/C d_k d_v) chunked` |
+| `0x2568` | `Sentinel ffnn GatedDeltaNet layer` | `despite the name it is a gated vector RNN, h_t = alpha_t h_(t-1) + W(x_t - x_(t-1)) with alpha from the input, a learned vector or the mean of a projection (gate_mode); the previous input is detached (x_prev = x.detach()), so no gradient flows through the difference term to earlier tokens (read from source)` |
+| `0x2569` | `RetNet retention` | `S_t = gamma S_(t-1) + k_t v_t^T, o_t = q_t^T S_t, per-head fixed gamma (e.g. 1 - 2**(-5-h)); the parallel (QK^T o D) V, recurrent and chunkwise forms agree (checked); training in parallel form O(L**2), inference O(1) per token` |
+| `0x256A` | `RWKV time mixing (WKV)` | `wkv_t = (sum_(i<t) e**(-(t-1-i) w + k_i) v_i + e**(u + k_t) v_t)/(sum_(i<t) e**(-(t-1-i) w + k_i) + e**(u + k_t)), w > 0 per-channel decay, u the current-token bonus; recurrent state (a, b, p)` |
+| `0x256B` | `RWKV stable recurrence` | `keep a log-max p: q = max(p, u + k_t) for the output and q = max(p - w, k_t) for the state update so every exponential has argument <= 0; equals the naive sum even for k up to +-15 (checked, error < 1e-8) and gradcheck passed; with a naive exp, k_t = 80 overflows in float32` |
+| `0x256C` | `RWKV channel mixing` | `r = sigmoid(W_r x'), k = relu(W_k x'')**2, out = r o (W_v k) with token-shift interpolation x' = mu x + (1 - mu) x_(t-1); HF Rwkv time-mixing states a, b, p kept per layer; Sentinel RWKVCell (a_t = e**-w a_(t-1) + e**k v, b_t = e**-w b_(t-1) + e**k, output r o (a_prev + u' v)/(b_prev + u')) matches the formula with raw exponentials (no log-max)` |
+| `0x256D` | `mLSTM (xLSTM matrix memory)` | `C_t = f_t C_(t-1) + i_t v_t k_t^T, n_t = f_t n_(t-1) + i_t k_t, h_t = o_t o (C_t q_t)/max(abs(n_t^T q_t), 1); the parallel form (Q K^T o D) V with D_ij = prod f * i_j normalised by max(abs(row sum), 1) equals the recurrence (checked); exponential input gate needs a running-max stabilizer m_t` |
+| `0x256E` | `sLSTM (xLSTM scalar memory)` | `LSTM with exponential gating i_t = exp(i~_t - m_t), f_t = exp(log sigmoid(f~) + m_(t-1) - m_t), m_t = max(log f + m_(t-1), i~_t), plus a normalizer state n_t; memory mixing makes it inherently sequential; doc-only` |
+
+#### 431.1.4 Long convolutions
+
+| ID | Expression | Forward, backward, cost and stability |
+|:---|:---|:---|
+| `0x256F` | `Hyena operator` | `y = x_2 o (h_1 * (x_1 o (h_0 * v))) with implicit long filters h_i produced by a small MLP over positions with an exponential decay window; each long convolution is an FFT of cost O(L log L); order-2 version with gating gradcheck passed; gradients wrt filters are cross-correlations as above` |
+| `0x2570` | `Short depthwise causal conv (Mamba, GatedDeltaNet, RWKV shift)` | `width 4, groups = channels, left padding 3; cost 4 L D FLOPs, backward is the correlation with flipped kernel; kept in the decode state as the last w - 1 inputs` |
+
+#### 431.1.5 Sentinel recurrent cells (rnn/)
+
+| ID | Expression | Forward, backward, cost and stability |
+|:---|:---|:---|
+| `0x2571` | `Legendre memory unit (LMUCell)` | `m_t = A_d m_(t-1) + B_d u_t with A_ij = (2i+1)/theta (-1 if i < j else (-1)**(i-j+1)), B_i = (2i+1)(-1)**i/theta, discretized by ZOH; the memory reconstructs the delayed input as u(t - theta') = sum_i P_i(theta'/theta) m_i with shifted Legendre polynomials (checked: delay 0.5 and 1.0 reconstructed to within 1e-3 for slow sinusoids); A, B are fixed (requires_grad False)` |
+| `0x2572` | `IndRNN` | `h_t = act(W x_t + u o h_(t-1) + b) with a vector recurrent weight, so dh_t/dh_(t-1) = diag(act' o u); gradients over n steps scale as prod(act' u): stable when abs(u) <= 1 (with relu), so very long sequences train without gating` |
+| `0x2573` | `Phased LSTM` | `time gate k_t from phase phi = (t - shift) mod tau/tau: k = 2 phi/r_on, 2 - 2 phi/r_on, alpha phi in the three regimes; c_t = k (f c + i g) + (1 - k) c, h_t = k (o tanh c) + (1 - k) h_(t-1); closed gate means identity pass-through and gradient 1 on the state; the leak alpha keeps a small gradient when the gate is closed` |
+| `0x2574` | `Multiplicative RNN (mRNN)` | `f_t = (W_fx x_t) o (W_fh h_(t-1)), h_t = act(W_hx x_t + W_hh f_t + b); input-dependent effective recurrent matrix W_hh diag(W_fx x) W_fh; gradient through f_t splits into the two factors` |
+| `0x2575` | `Fast-weight cell (FastWeightsRNCell)` | `W_t = W_(t-1) + beta (v - W_(t-1) k) k^T with delta_rule = True (error correction, beta summed over the error vector) or W_t = W_(t-1) + v k^T (Hebbian); output W_t q; memory (B, H, H) per step, cost O(H**2)` |
+| `0x2576` | `Skip-RNN, Jump-LSTM` | `h_t = u h_new + (1 - u) h_(t-1) with u in {0,1}; Sentinel SkipRNNCell accumulates G_t = G_(t-1) + sigmoid-type increment and sets u_t = 1[G_t >= threshold] with no straight-through estimator, so the gate weights Wp receive no gradient (source reading); JumpLSTMCell samples u from F.gumbel_softmax (hard option) so it is trainable; skipped steps carry gradient 1 through (1 - u) h_(t-1)` |
+| `0x2577` | `Adaptive computation time (ACTRNNCell)` | `repeat the cell until the cumulative halting probability reaches 1 - eps (at most max_step), output sum_n p_n h_n with the last p replaced by the remainder R = 1 - sum_(n<N) p_n; ponder cost N + R; the gradient reaches the halting unit only through the remainder R (N is piecewise constant)` |
+| `0x2578` | `Unitary RNN (uRNNCell)` | `W = D3 P B F**-1 D2 F P B D1 (calc_W: diagonal phase matrices D1, D2, D3, permutation P, an orthogonal/reflection factor B, FFT F) is unitary by construction so norm(h) is preserved; cost O(n log n) per step; complex arithmetic via Sentinel Complex` |
+| `0x2579` | `Antisymmetric RNN (AntiSymRNNCell)` | `h_t = h_(t-1) + epsilon tanh((W_s - gamma I) h_(t-1) + V x_t + b) with W_s = triu(A) - triu(A)^T skew-symmetric (calc_Wh; the complex branch calls weight.triu_() in place, which overwrites the parameter): the Jacobian eigenvalues have real part -epsilon gamma near the identity, so the forward Euler step is stable and gradients neither explode nor vanish; epsilon and gamma are hyperparameters` |
+| `0x257A` | `Continuous-time RNN (CTRNNCell)` | `y_(t+dt) = y_t + dt (-y_t + act(W_x x + W_h y_t + theta))/tau with tau = softclamp(tau) + dt; dy_next/dy = (1 - dt/tau) I + (dt/tau) diag(act') W_h; explicit Euler is unstable when dt/tau > 1 or W_h is large` |
+| `0x257B` | `Closed-form continuous-time cell (CfCCell)` | `h_t = f1(x, h) o exp(-f2(x, h) dt) + f3(x, h) with three feed-forward heads; no ODE solver, dh/dh_prev through the three heads and the exponential term -f2' dt exp(-f2 dt) f1` |
+| `0x257C` | `Stack-augmented RNN (StackRNNCell)` | `the controller reads the top k stack elements, pushes d_t with strength u_t and pops with strength v_t; strengths use continuous clamp(v - strengths_above, 0); differentiable almost everywhere (kinks where the clamp activates); the trimming step new_stack_content[:, -max_stack_vectors, ...] indexes a single entry instead of slicing the last max_stack_vectors (source reading)` |
+| `0x257D` | `Variational recurrent unit (VariationalRecurrentUnitCell)` | `reparameterization z = mu + sigma eps with eps drawn by torch.rand_like (uniform on [0,1)) rather than randn, so the sample is biased by +0.5 sigma and has variance sigma**2/12, and the decoder noise uses sigma = exp(logvar) instead of exp(0.5 logvar) (source reading)` |
+| `0x257E` | `Mogrifier recurrent cell (MorgifierRecurrentUnitCell)` | `before the base cell, x and h are alternately multiplicatively updated, x <- 2 sigmoid(Q h) o x, h <- 2 sigmoid(R x) o h, for several rounds; the gates have mean 1 so the signals keep scale; gradient doubles through each round` |
+| `0x257F` | `Tree and graph recurrent cells (TreeRNN/LSTM/GRU, GraphRecurrentUnit)` | `tree cells concatenate N child states into a total hidden of N x hidden and split the output back; graph cells aggregate with an adjacency product x_agg = A x, h_agg = A h before a shared RNN cell (cost O(E d + N d**2)); dynamic graph cell derives A from the hidden state` |
+| `0x2580` | `Echo state network cell (ESNCell)` | `h_t = (1 - alpha) h_(t-1) + alpha act(W_in x + W_res h_(t-1)) with fixed random W_res of spectral radius below 1 (echo state property), only the readout is trained by ridge regression W_out = Y H^T (H H^T + lambda I)**-1` |
+| `0x2581` | `Neural Turing machine addressing (NTMCell)` | `w = softmax(beta cos(k, M_i)) (content addressing gradcheck passed), read r = w^T M, write M <- M o (1 - w e^T) + w a^T; gradient through cosine similarity has the (I - y y^T)/norm projection; memory (B, N, M) is carried through time so BPTT stores it each step` |
+| `0x2582` | `Hopfield cell (HopfieldNetworkCell)` | `modern update xi' = X softmax(beta X^T xi) decreases the energy -lse(beta X^T xi)/beta + xi^T xi/2 (checked); Sentinel applies sign(W x - threshold) first, then softmax(beta W s), so the sign step has zero gradient almost everywhere (source reading)` |
+| `0x2583` | `SRU, QRNN, MGU, GORU, JANET cells` | `SRU: c_t = f c + (1 - f) W x with all matmuls independent of h so only the elementwise recurrence is sequential; QRNN: convolutional gates plus fo-pooling; MGU: single forget gate f; JANET: h_t = f h_(t-1) + (1 - f) tanh(W [x, h]) with large forget bias; GORU: orthogonal-matrix recurrence; all expressed as scans with elementwise parallelizable gates` |
+| `0x2584` | `Sentinel Mamba and RWKV cells (rnn/efficient)` | `MambaCell: dt = softplus(W dt), A = -exp(A_log), A_bar = exp(dt A), B_bar = dt B, h = A_bar h + B_bar u, y = C h + D u; RWKVCell as above; single-step cells used inside Python time loops, so they lose the parallel scan` |
+
+---
+
+## Part 432 — Hugging Face and Sentinel transformers IV: encoder, decoder and encoder-decoder families, vision, audio and multimodal architectures
+
+### 432.1 Language model families (encoders, decoders, encoder-decoders)
+
+#### 432.1.1 Encoders
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x2585` | `BERT / RoBERTa` | `Post-LN encoder, learned absolute positions, token-type embeddings, tanh pooler on [CLS]; parameters V D + P D + T D + 2 D + n (12 D**2 + 13 D) + D**2 + D with P positions, T token types (checked exactly on BertModel, 29920 parameters at D = 32); MLM loss only at the masked 15 percent of tokens (80/10/10 corruption), so gradient is zero at all other output positions` |
+| `0x2586` | `RoBERTa differences` | `dynamic masking, no next-sentence loss, byte-level BPE; HF position ids start at padding_idx + 1 (cumulative sum of the non-pad mask), so the learned position table has P + 2 rows` |
+| `0x2587` | `ALBERT` | `factorized embedding V E + E D and one shared transformer layer applied n times; gradient of the shared weights is the sum over layers (6 layers, E = 8: 10688 parameters versus 55520 for BERT of the same width, checked); compute is unchanged because every layer is still executed` |
+| `0x2588` | `ELECTRA` | `generator (small MLM) + discriminator labelling every token as replaced or original: L = L_MLM(G) + lambda L_RTD(D) with lambda = 50, binary cross-entropy at all positions; the sampled replacement token is discrete, so no gradient flows from D to G, G is trained only by its MLM loss` |
+| `0x2589` | `DeBERTa disentangled attention` | `score_ij = (Qc_i Kc_j^T + Qc_i Kr_(i-j)^T + Kc_j Qr_(j-i)^T)/sqrt(3 d) with content-to-content, content-to-position and position-to-content terms (scale_factor = 1 + number of pos_att_type entries, read from DisentangledSelfAttention and run); relative positions use log buckets (make_log_bucket_position) and are mapped into [-position_buckets, position_buckets); cost adds two L x 2K matmuls plus gathers` |
+| `0x258A` | `DeBERTa position embeddings` | `the relative embedding table has 2 x position_buckets rows shared by all layers (rel_embeddings), share_att_key reuses the content projections for the position keys and queries; gradient of the table is the sum of the c2p and p2c gather gradients` |
+| `0x258B` | `DeBERTa-v3 gradient-disentangled embedding sharing` | `discriminator embeddings E_D = stopgrad(E_G) + E_delta, so the RTD gradient updates only the residual E_delta and the generator keeps its MLM gradient; avoids the tug-of-war of tied ELECTRA embeddings; doc-only` |
+| `0x258C` | `XLNet permutation language modelling` | `sample a factorization order z, predict x_(z_t) from x_(z_<t) with two streams (content stream h attends to itself, query stream g does not see its own token), relative positions and segment recurrence from Transformer-XL; the gradient flows through the permuted attention masks only; doc-only` |
+| `0x258D` | `Longformer / BigBird` | `Longformer: sliding-window local attention plus global tokens with separate query_global/key_global/value_global projections; BigBird: window + global + random blocks, block_size and num_random_blocks in the config; both built and run (BigBird in original_full mode)` |
+| `0x258E` | `Embedding pooling in Sentinel LLMModule.get_embeddings` | `token embeddings taken from last_hidden_state or the concatenation/mean of the last four hidden states, pooled by [CLS], masked mean (sum(x m)/clamp(sum m)) or max, then L2-normalised; masked mean gradient g/n_tokens per real token, zero on padding; the max branch assigns -1e9 in place to the padding positions of token_embeddings, an in-place edit of a tensor that autograd may need (source reading)` |
+
+#### 432.1.2 Decoders
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x258F` | `GPT-2` | `pre-LN, learned positions, fused c_attn of shape (D, 3D) stored as Conv1D (transposed Linear, checked: (32, 96) at D = 32), tied input/output embedding; residual output projections initialized with std 0.02/sqrt(2 n_layers)` |
+| `0x2590` | `Llama-style decoder (Llama, Mistral, Qwen2, Qwen3, OLMo, Granite)` | `RMSNorm pre-norm, RoPE, grouped-query attention, SwiGLU, no biases (Qwen2 adds q, k, v biases), tied or untied head; parameter count formula verified exactly (see attention part); Qwen3 adds per-head q_norm and k_norm (checked in the installed model)` |
+| `0x2591` | `Mistral sliding window and rolling cache` | `window w makes the KV cache a ring buffer of size w per layer (position m stored at slot m mod w) so memory is constant in L; attention span grows to n_layers x w through depth` |
+| `0x2592` | `Gemma-2` | `RMSNorm with weight (1 + w), embedding multiplied by sqrt(D), four norms per layer, local sliding-window / global alternation, attention and final logit soft-capping (attn_logit_softcapping, final_logit_softcapping); all read from the installed Gemma2 modules and run` |
+| `0x2593` | `Phi-3` | `fused qkv_proj and gate_up_proj (shapes confirmed), LongRoPE scaling factors, sliding window option; same math as Llama with fused matmuls` |
+| `0x2594` | `Falcon` | `multi-query attention (num_kv_heads = 1 unless new_decoder_architecture), parallel attention + MLP block, fused query_key_value; the HF module with multi_query=True and parallel_attn=True built and ran` |
+| `0x2595` | `GPT-NeoX / GPT-J` | `parallel residual y = x + Attn(LN1(x)) + MLP(LN2(x)), partial rotary (rotary_pct 0.25), untied head; cost identical to sequential, two branches share the gradient into x` |
+| `0x2596` | `Decoder training cost` | `forward about 2 N FLOPs per token (N non-embedding parameters) plus 2 n_layers L D for attention scores and values, training about 3x forward (6 N per token plus attention); the optimizer state for AdamW adds 8 bytes per parameter in fp32 moments plus master weights` |
+| `0x2597` | `Cross-entropy over the vocabulary at the last layer` | `logits (B L, V) in float32 dominate activation memory for V above 100k (B L V x 4 bytes); chunk the loss over tokens, or use the fused linear-cross-entropy, to avoid materializing them (Sentinel CCELoss does the chunked log-sum-exp)` |
+
+#### 432.1.3 Encoder-decoder
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x2598` | `T5` | `no biases, T5LayerNorm without mean or bias (RMS-style), no 1/sqrt(d) in attention (the scale is absorbed by initialization; T5Attention has no scaling in its forward, checked), relative position bias parameter only in block 0 of each stack and shared by later layers (checked: relative_attention_bias.weight of shape (buckets, heads) only at encoder.block.0 and decoder.block.0), tied embeddings by default, span-corruption objective` |
+| `0x2599` | `T5 gradient of the shared bias` | `gb[h, bucket] = sum over all layers that reuse it and all (i, j) in the bucket of gS[h, i, j]; the bias is computed once per stack and added to every layer's scores` |
+| `0x259A` | `BART` | `learned positions with offset 2 (position table (66, 32) for max_position_embeddings = 64, checked), post-LN, GELU, denoising pretraining (text infilling with Poisson(3) spans, sentence permutation); decoder cross-attends to all encoder positions` |
+| `0x259B` | `PEGASUS` | `sinusoidal positions that are not trained (requires_grad False, checked), pre-LN; gap-sentence generation: whole sentences with highest ROUGE against the rest are masked and generated` |
+| `0x259C` | `Seq2seq cached decoding` | `decoder self-attention keys/values are cached per step; cross-attention keys/values are computed once from the encoder output and reused (constant), so each new token costs O(L_dec + L_enc) per layer` |
+| `0x259D` | `Teacher forcing and label shift` | `decoder_input_ids = shift_right(labels); loss is cross-entropy against labels with ignore_index = -100 at padding; gradient is zero at ignored positions` |
+
+### 432.2 Vision architectures and detection losses
+
+#### 432.2.1 Vision transformers
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x259E` | `ViT` | `patch embedding is a Conv2d with kernel = stride = P giving N = (H/P)(W/P) tokens plus a class token (17 tokens for 32 x 32 with P = 8, checked); learned position table interpolated bilinearly when the resolution changes; attention cost O(N**2 D), N**2 grows 16x when the side doubles` |
+| `0x259F` | `DeiT` | `adds a distillation token whose output head is trained on the teacher's hard label: L = 0.5 CE(cls head, y) + 0.5 CE(dist head, y_teacher); two class-like tokens (18 tokens for 32 x 32, P = 8, checked)` |
+| `0x25A0` | `Swin window attention` | `attention only inside M x M windows: cost 4 H W C**2 + 2 M**2 H W C per block versus 4 H W C**2 + 2 (H W)**2 C global; relative position bias table of (2M-1)**2 values per head (shape (49, heads) for M = 4 in the tiny model, checked)` |
+| `0x25A1` | `Swin shifted windows` | `odd blocks use torch.roll by (-M/2, -M/2) over (H, W), attention mask adds a large negative number between tokens that came from different original regions after the cyclic shift, then roll back; the VJP of roll is the inverse roll (HF SwinLayer source confirmed: torch.roll and shift_size)` |
+| `0x25A2` | `Swin patch merging` | `concatenate 2 x 2 neighbouring patch tokens (4C) then Linear(4C, 2C); halves resolution and doubles width per stage; backward is the split of the linear gradient into the four sub-grids` |
+| `0x25A3` | `ConvNeXt block` | `7 x 7 depthwise conv, LayerNorm, pointwise 4C expansion, GELU, pointwise back, per-channel layer scale, residual; shapes (C, 1, 7, 7), (4C, C), (C, 4C), layer_scale_parameter (C,) confirmed; cost per block 49 C + 8 C**2 per pixel` |
+| `0x25A4` | `Masked autoencoder (ViTMAE)` | `75 percent of patches removed before the encoder (the encoder sees 25 percent of the tokens), a light decoder re-inserts mask tokens, loss = mean squared error on masked patches only (tiny model: mask shape (B, N) with 12 of 16 patches masked, logits (B, N, P**2 x 3), checked); encoder cost drops about 4x and quadratic attention 16x` |
+| `0x25A5` | `DINO / DINOv2 self-distillation` | `student matches an EMA teacher: cross-entropy between sharpened, centered teacher softmax and student softmax, no gradient into the teacher (stop-gradient and EMA update), iBOT masked-patch loss and KoLeo regularizer; centering plus sharpening prevents collapse; doc-only` |
+
+#### 432.2.2 Detection and segmentation
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x25A6` | `DETR set loss` | `Hungarian matching on cost -p(c) + lambda_L1 norm(b - b_hat)_1 + lambda_giou (-GIoU), then loss = CE (no-object class weight 0.1) + 5 L1 + 2 GIoU over the matched pairs, plus the same at every decoder layer (auxiliary losses); matching is a discrete assignment with no gradient, the gradient flows only through matched pairs; O(Q**3) per image on the CPU` |
+| `0x25A7` | `Generalized IoU gradient` | `GIoU = IoU - (area(C) - area(union))/area(C) with C the smallest enclosing box; piecewise smooth, gradcheck passed on overlapping boxes; unlike IoU it has a gradient when boxes do not overlap, through the enclosing-box term` |
+| `0x25A8` | `Focal loss FL = -(1 - p_t)**gamma log p_t` | `d FL/d logit = (gamma (1 - p_t)**(gamma - 1) log p_t - (1 - p_t)**gamma/p_t) p_t (1 - p_t) (2y - 1) (checked against autograd); gamma = 2, alpha-balancing 0.25 in RetinaNet; stable form computes log p_t with logsigmoid` |
+| `0x25A9` | `Deformable attention (Deformable DETR)` | `each query samples K points around a reference with learned offsets, bilinear interpolation of the value map and softmax weights over the K points; cost O(Q K D) independent of the feature map size; gradient to the offsets flows through the bilinear weights (piecewise linear, kinks at pixel centres)` |
+| `0x25AA` | `Segment Anything (SamModel)` | `ViT image encoder with windowed attention and global blocks (window_size and global_attn_indexes in the config), prompt encoder (sinusoidal point and box encodings, conv mask encoder), two-way transformer mask decoder (SamTwoWayAttentionBlock: tokens attend to the image and the image attends to the tokens), mask = hypernetwork MLP output dotted with upsampled image embeddings (the tiny SamModel built and ran forward); loss focal 20 + dice 1 + IoU-prediction MSE (paper, doc-only)` |
+| `0x25AB` | `Dice loss 1 - 2 sum(p y)/(sum p + sum y)` | `d/dp_i = -2 (y_i (sum p + sum y) - sum(p y))/(sum p + sum y)**2; unstable for empty masks, smooth with epsilon in numerator and denominator; per-image averaging changes the weight of small objects` |
+
+#### 432.2.3 Contrastive image-text
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x25AC` | `CLIP symmetric loss` | `L = (CE(S, arange) + CE(S^T, arange))/2 with S = logit_scale cos(I, T) (checked equal to the HF output loss); dL/dS = ((softmax_rows(S) - I) + (softmax_cols(S) - I))/(2B) (checked); logit_scale stored as ln(1/0.07) = 2.6592, clamped at ln 100` |
+| `0x25AD` | `CLIP memory and cost` | `the B x B similarity matrix grows as B**2; distributed training computes local rows against gathered embeddings and chunks the loss so the full matrix is never held; the embeddings are L2-normalised so the gradient into them is orthogonal to the embedding direction` |
+| `0x25AE` | `SigLIP sigmoid loss` | `L = -(1/B) sum_ij log sigmoid(z_ij (t s_ij + b)), z_ij = +1 on the diagonal and -1 elsewhere (checked equal to the HF loss); dL/d logit_ij = -z_ij sigmoid(-z_ij logit_ij)/B (checked); every pair is an independent binary problem so no global softmax normalizer is needed and the matrix can be processed in chunks; the installed SiglipModel initializes logit_scale and logit_bias to 0 (the paper uses t' = ln 10 and b = -10)` |
+
+### 432.3 Audio and multimodal architectures
+
+#### 432.3.1 Speech and audio
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x25AF` | `Wav2Vec2 convolutional feature encoder` | `7 Conv1d layers with kernels (10, 3, 3, 3, 3, 2, 2) and strides (5, 2, 2, 2, 2, 2, 2), total stride 320 (20 ms at 16 kHz); output length L_out = floor((L - k)/s) + 1 applied layer by layer, 16000 samples give 49 frames (checked on the installed Wav2Vec2Model); relative position by a grouped convolution with weight norm (ParametrizedConv1d)` |
+| `0x25B0` | `Wav2Vec2 pretraining objective` | `contrastive loss over masked frames, positive = quantized target of the same frame among K distractors, temperature 0.1; quantizer = Gumbel-softmax over G codebook groups of V entries with straight-through gradient; diversity loss maximizes the entropy of the averaged codeword probabilities; feature-encoder output penalty; doc-only` |
+| `0x25B1` | `Whisper encoder stem` | `log-mel input (n_mels, T) -> Conv1d(n_mels, D, 3) -> GELU -> Conv1d(D, D, 3, stride 2) -> GELU -> fixed sinusoidal positions (requires_grad False) -> transformer; the second conv halves the frames (100 -> 50 in the tiny model, so 3000 -> 1500 for a 30 s window), checked on the installed WhisperModel` |
+| `0x25B2` | `Whisper decoder` | `learned positions (table of max_target_positions rows), causal self-attention, cross-attention to the encoder output, tied output embedding; trained with plain next-token cross-entropy on a multitask token sequence (language, task, timestamps)` |
+| `0x25B3` | `Conformer block` | `y = x + 0.5 FFN(x); x + MHSA(x); x + Conv(x); x + 0.5 FFN(x); LayerNorm, with the convolution module pointwise-GLU-depthwise-BatchNorm-Swish-pointwise (macaron feed-forward halves); cost per block about 8 D**2 L + 4 L**2 D + k D L; doc-only` |
+
+#### 432.3.2 Multimodal fusion
+
+| ID | Expression | Structure, objective and cost |
+|:---|:---|:---|
+| `0x25B4` | `Projector-and-concatenate (LLaVA family)` | `image patches -> frozen vision tower -> MLP projector to the LLM width -> N_img tokens replace placeholder tokens in the text embedding sequence; the LLM sees L_text + N_img positions, so attention cost grows with N_img**2; gradient reaches the projector only through image-token positions` |
+| `0x25B5` | `Q-Former (BLIP-2)` | `32 learned queries cross-attend to frozen image features with self-attention among queries; cost O(32 N_img D) per layer instead of N_img**2; output projected to the LLM width as a soft prompt` |
+| `0x25B6` | `Gated cross-attention (Flamingo, Idefics)` | `y = x + tanh(alpha) CrossAttn(x, v) then y = y + tanh(beta) FFN(y), alpha and beta initialized at 0 so the pretrained language model is unchanged at start; gradient wrt alpha = (1 - tanh**2(alpha)) sum(g . CrossAttn) is nonzero at alpha = 0 even though the branch output is zero; a perceiver resampler compresses image tokens to a fixed number` |
+| `0x25B7` | `Prefix-LM masking (PaliGemma)` | `bidirectional attention within the image and prefix tokens, causal attention over the suffix; the loss is computed on suffix tokens only` |
+| `0x25B8` | `Unified-token multimodal models` | `images quantized by a VQ tokenizer into discrete ids share one vocabulary with text; one next-token loss; gradient to the tokenizer is not provided (discrete ids), only through the straight-through VQ loss at tokenizer training` |
+
+---
+
+## Part 433 — Generative objectives, diffusion and flow models, alignment objectives, parameter-efficient tuning, quantisation-aware training and softmax tricks
+
+### 433.1 Variational, flow and adversarial objectives
+
+#### 433.1.1 Variational autoencoders and flows
+
+| ID | Expression | Forward, derivative and stability |
+|:---|:---|:---|
+| `0x25B9` | `VAE evidence lower bound` | `ELBO = E_q(z given x)[log p(x given z)] - KL(q(z given x) minus p(z)); Gaussian posterior with diagonal covariance and standard normal prior: KL = -0.5 sum(1 + log sigma**2 - mu**2 - sigma**2), d KL/d mu = mu, d KL/d log sigma**2 = 0.5 (sigma**2 - 1) (checked, and equal to torch.distributions kl_divergence)` |
+| `0x25BA` | `Reparameterization gradient` | `z = mu + sigma eps, eps ~ N(0,I): dz/d mu = 1, dz/d log sigma**2 = 0.5 sigma eps (checked); the score-function estimator has far higher variance; parameterize log sigma**2 (not sigma) and clamp it to avoid exp overflow` |
+| `0x25BB` | `Decoder likelihood terms` | `Gaussian: 0.5 norm(x - mu_p)**2/sigma_p**2 + D log sigma_p (a fixed sigma_p fixes the reconstruction/KL trade-off); Bernoulli: binary cross-entropy with logits (stable log-sigmoid form); categorical pixels: softmax cross-entropy over 256 levels` |
+| `0x25BC` | `beta-VAE and capacity annealing` | `loss = recon + beta KL with beta > 1 for disentanglement or recon + gamma abs(KL - C) with C increased linearly; the gradient wrt KL has weight beta (or gamma sign(KL - C)); larger beta increases posterior collapse risk` |
+| `0x25BD` | `Posterior collapse remedies` | `KL annealing from 0 to 1, free bits max(KL_d, lambda) per latent dimension (zero gradient from dimensions below lambda), word dropout in text VAEs, lagging inference network; the collapsed solution has q = p and zero KL` |
+| `0x25BE` | `Importance-weighted bound (IWAE)` | `L_K = E[log (1/K) sum_k w_k], w_k = p(x, z_k)/q(z_k); gradient weights are softmax(log w_k) over the K samples (checked); tighter bound as K grows, but the gradient signal-to-noise ratio of the encoder shrinks like 1/sqrt(K) (doc-only)` |
+| `0x25BF` | `VQ-VAE with straight-through` | `z_q = z_e + sg(e_k - z_e) with k = argmin norm(z_e - e_k); loss = recon + norm(sg(z_e) - e)**2 + beta norm(z_e - sg(e))**2, beta = 0.25: gradient into z_e is the decoder gradient plus 2 beta (z_e - e_k), the codebook row e_k receives 2 (e_k - z_e) summed over all inputs assigned to it (checked); unused codes get no gradient` |
+| `0x25C0` | `VQ-VAE exponential-moving-average codebook` | `N_k <- gamma N_k + (1 - gamma) n_k, m_k <- gamma m_k + (1 - gamma) sum of assigned z_e, e_k = m_k/N_k with Laplace smoothing of N_k; no gradient step for the codebook, only the commitment term trains the encoder; dead codes are re-initialized from random encoder outputs; doc-only update` |
+| `0x25C1` | `Codebook diagnostics` | `usage perplexity exp(-sum p_k log p_k) of the assignment histogram; collapse shows as perplexity far below K; cosine-similarity or low-dimension lookup (factorized codes) improves usage; Sentinel Codebook is a pseudo-static grouped low-rank codebook (docstring)` |
+| `0x25C2` | `Normalizing flow change of variables` | `log p(x) = log p_z(f(x)) + log abs(det df/dx); training minimizes the negative of this; the log-det is the dominant cost unless the Jacobian is structured` |
+| `0x25C3` | `Affine coupling layer` | `y_1 = x_1, y_2 = x_2 exp(s(x_1)) + t(x_1): Jacobian block triangular, log-det = sum s(x_1) (checked against torch.logdet of the autograd Jacobian and det = exp(sum s)); inverse x_2 = (y_2 - t) exp(-s) costs one network call; tanh-bounded s keeps exp(s) from overflowing` |
+| `0x25C4` | `Hutchinson trace estimator` | `tr(A) = E[v^T A v] for Rademacher v (variance 2 (norm(A)_F**2 - sum A_ii**2)), used for FFJORD and sliced score matching to avoid O(D) Jacobian columns; unbiased (checked, 2e5 samples)` |
+| `0x25C5` | `Energy-based model gradient` | `grad_theta log p(x) = -grad_theta E(x) + E_(x' ~ p_theta)[grad_theta E(x')]: positive phase on data, negative phase on model samples (Langevin or persistent chains); instability appears when the sampler is too short, regularized by an L2 penalty on energies` |
+
+#### 433.1.2 Adversarial objectives
+
+| ID | Expression | Forward, derivative and stability |
+|:---|:---|:---|
+| `0x25C6` | `Minimax versus non-saturating generator loss` | `saturating: min log(1 - sigmoid(D(G))) has gradient -sigmoid(D(G)) wrt the discriminator logit, vanishing when D(G) is very negative; non-saturating: min -log sigmoid(D(G)) has gradient sigmoid(D(G)) - 1, nonzero exactly where the saturating one dies (both checked)` |
+| `0x25C7` | `Hinge GAN losses` | `L_D = relu(1 - D(x)) + relu(1 + D(G)): gradient -1 where D(x) < 1 and +1 where D(G) > -1, zero otherwise (checked); L_G = -D(G); samples beyond the margin stop contributing` |
+| `0x25C8` | `Least-squares GAN` | `L_D = 0.5 (D(x) - 1)**2 + 0.5 D(G)**2, L_G = 0.5 (D(G) - 1)**2: gradients D - target (checked) never saturate, penalize samples by distance to the decision boundary` |
+| `0x25C9` | `WGAN critic loss` | `L = E[D(G)] - E[D(x)] with D 1-Lipschitz; the gradient is the plain difference of critic outputs, no sigmoid; the critic is trained several steps per generator step; weight clipping was replaced by gradient penalty` |
+| `0x25CA` | `WGAN-GP gradient penalty lambda (norm(grad_x D(x_hat)) - 1)**2` | `x_hat on segments between real and fake; requires a second backward pass: for D(x) = sum w tanh(A x) the parameter gradients are dGP/dA_ik = s_i g_k + ((A g) o ds/dt)_i x_k and dGP/dw_i = (A g)_i (1 - t_i**2) with g = 2 (n - 1) grad_x D/n (checked against double backward); activation functions need nonzero second derivative (relu critics give a zero Hessian term); batch norm is replaced by layer norm in the critic` |
+| `0x25CB` | `R1 regularization gamma/2 E_x[norm(grad_x D(x))**2]` | `applied on real data only; the parameter gradient is gamma (d grad_x D/d theta)^T grad_x D, again a double backward (gradcheck of the first-order gradient w.r.t. parameters passed); lazy regularization applies it every 16 steps with the weight multiplied by 16; R2 is the same on fake data` |
+| `0x25CC` | `Optimal discriminator` | `D*(x) = p_data/(p_data + p_g), at which the generator objective equals 2 JS(p_data, p_g) - log 4; the non-saturating loss minimizes KL(p_g, p_mix) - 2 JS instead, so it is not the JS objective` |
+| `0x25CD` | `Spectral normalization of the discriminator` | `W/sigma(W) with one power iteration per step, d sigma/dW = u v^T (checked); bounds each layer's Lipschitz constant by 1, cost one matvec pair per layer` |
+| `0x25CE` | `Sentinel GAN trainer (gan.py)` | `GANGeneral.fit uses nn.BCELoss (or MSE) on discriminator probabilities with real/fake labels, so the loss is the log-form on probabilities (BCELoss clamps log at -100); no gradient penalty, hinge or Wasserstein option exists in the file (source reading)` |
+| `0x25CF` | `Sentinel AutoEncoderGeneral` | `training loop uses reconstruction loss MSE, BCE or L1 only; no KL or sparsity term, so it is a deterministic autoencoder (source reading)` |
+
+### 433.2 Diffusion and flow-matching models
+
+#### 433.2.1 Forward process and parametrizations
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x25D0` | `Marginal x_t = sqrt(alpha_bar) x_0 + sqrt(1 - alpha_bar) eps` | `exact for the variance-preserving process; equivalent to x_0 = (x_t - sqrt(1 - alpha_bar) eps)/sqrt(alpha_bar) (checked)` |
+| `0x25D1` | `Velocity parametrization` | `v = sqrt(alpha_bar) eps - sqrt(1 - alpha_bar) x_0; x_0 = sqrt(alpha_bar) x_t - sqrt(1 - alpha_bar) v and eps = sqrt(1 - alpha_bar) x_t + sqrt(alpha_bar) v (checked); well conditioned at both ends of the schedule (eps-prediction is ill-conditioned near t = 0, x_0-prediction near t = T)` |
+| `0x25D2` | `Score and noise` | `grad_x log q(x_t given x_0) = -eps/sqrt(1 - alpha_bar) (checked with torch.distributions Normal); Tweedie: E[x_0 given x_t] = (x_t + (1 - alpha_bar) score)/sqrt(alpha_bar) (checked)` |
+| `0x25D3` | `Loss weightings as functions of x_0 error` | `norm(eps - eps_hat)**2 = SNR norm(x_0 - x_0_hat)**2 and norm(v - v_hat)**2 = (SNR + 1) norm(x_0 - x_0_hat)**2 (both checked); Min-SNR weights min(SNR, gamma)/SNR on the eps loss cap the weight of low-noise steps` |
+| `0x25D4` | `DDPM posterior mean` | `mu_t = (x_t - beta_t eps_hat/sqrt(1 - alpha_bar_t))/sqrt(alpha_t) equals the posterior mean of q(x_(t-1) given x_t, x_0) written with x_0 = x_0_hat (checked, coefficients sqrt(alpha_bar_(t-1)) beta_t/(1 - alpha_bar_t) and sqrt(alpha_t)(1 - alpha_bar_(t-1))/(1 - alpha_bar_t)); variance beta_t or beta_t (1 - alpha_bar_(t-1))/(1 - alpha_bar_t)` |
+| `0x25D5` | `DDIM update (eta = 0)` | `x_s = sqrt(alpha_bar_s) x_0_hat + sqrt(1 - alpha_bar_s) eps_hat; with exact x_0_hat and eps_hat it lands exactly on the marginal at s (checked); eta > 0 adds noise with sigma = eta sqrt((1 - alpha_bar_s)/(1 - alpha_bar_t)) sqrt(1 - alpha_bar_t/alpha_bar_s); sampling cost = number of steps x one network call` |
+| `0x25D6` | `Cosine schedule alpha_bar(t) = cos**2((t + s)/(1 + s) pi/2)/cos**2(s pi/(2 (1 + s)))` | `endpoint alpha_bar(1) = 0 (checked) and a slower noise rate than linear betas; zero-terminal-SNR rescaling shifts sqrt(alpha_bar) so the last step has SNR 0 and requires v-prediction because eps is undefined there` |
+| `0x25D7` | `Timestep shift (SD3)` | `t' = s t/(1 + (s - 1) t), fixes 0 and 1 and moves mass toward high noise for larger images (checked endpoints and monotone shift); logit-normal sampling of t concentrates training on mid noise levels` |
+
+#### 433.2.2 EDM (Karras)
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x25D8` | `EDM preconditioning` | `D(x; sigma) = c_skip x + c_out F(c_in x; c_noise) with c_skip = sigma_d**2/(sigma**2 + sigma_d**2), c_out = sigma sigma_d/sqrt(sigma**2 + sigma_d**2), c_in = 1/sqrt(sigma**2 + sigma_d**2), c_noise = ln(sigma)/4; the input and the network target have unit variance (checked by Monte Carlo: variance 1.003 and 1.000)` |
+| `0x25D9` | `EDM loss weight` | `lambda(sigma) = (sigma**2 + sigma_d**2)/(sigma sigma_d)**2 makes the effective weight lambda c_out**2 equal 1 for every sigma (checked); sigma sampled log-normally (P_mean -1.2, P_std 1.2)` |
+
+#### 433.2.3 Flow matching
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x25DA` | `Rectified flow / conditional flow matching` | `x_t = (1 - t) x_0 + t x_1, target velocity u = x_1 - x_0, loss E norm(v_theta(x_t, t) - u)**2 with gradient 2 (v - u); the minimizer is the marginal velocity E[x_1 - x_0 given x_t] = (E[x_1 given x_t] - x_t)/(1 - t) (checked on a two-point data distribution)` |
+| `0x25DB` | `Equivalence of flow matching and diffusion` | `with Gaussian x_0 the rectified-flow velocity is a time-rescaled combination of eps and x_0; sampling integrates dx/dt = v with an ODE solver (Euler needs about 20 to 50 steps), no stochastic term` |
+| `0x25DC` | `Probability-flow ODE` | `dx/dt = f(x, t) - 0.5 g(t)**2 grad_x log p_t(x) has the same marginals as the reverse SDE and gives deterministic sampling and exact likelihood through the instantaneous change of variables (trace of the Jacobian, Hutchinson estimator)` |
+| `0x25DD` | `Classifier-free guidance` | `eps_hat = eps_u + w (eps_c - eps_u); since eps = -sqrt(1 - alpha_bar) score this is the score of p(x given c)**(1 + w) p(x)**(-w) up to normalization; training drops the condition with probability about 0.1; sampling doubles the network cost (conditional and unconditional in one batch); large w saturates images` |
+| `0x25DE` | `Latent diffusion` | `the denoiser works on the VAE latent (8x spatial downsampling, 4 or 16 channels), so cost drops by about 64x in pixels; the VAE decoder is outside the diffusion gradient` |
+| `0x25DF` | `DiT adaLN-Zero` | `scale, shift and gate vectors regressed from the timestep and class embedding; block output y = x + gate o f(modulate(LN(x))) with the gate initialized at 0, so each block starts as the identity and the gradient into the gate is nonzero at init (like ReZero); cost of the modulation MLP 6 D**2 per block` |
+| `0x25E0` | `MMDiT joint attention (SD3)` | `text and image tokens have separate projection and MLP weights but attend jointly in one softmax over the concatenated sequence; cost O((L_text + L_img)**2 D) per block` |
+| `0x25E1` | `Sentinel generative model registry` | `transformers/models/generative lists dit, flow_matching, mmdit, u_dit modules (names from the registry index; implementations not read)` |
+
+### 433.3 Alignment and reinforcement-learning objectives
+
+#### 433.3.1 Policy-gradient objectives
+
+| ID | Expression | Statement, derivative and caveats |
+|:---|:---|:---|
+| `0x25E2` | `PPO clipped surrogate` | `L = -E[min(rho A, clip(rho, 1 - e, 1 + e) A)]: gradient = -A rho grad log p when the unclipped branch is active, which is A > 0 with rho < 1 + e or A < 0 with rho > 1 - e, and zero otherwise (checked on seven ratio/advantage cases); it limits the step only in the profitable direction` |
+| `0x25E3` | `Generalized advantage estimation` | `delta_t = r_t + gamma V_(t+1) - V_t, A_t = sum_k (gamma lambda)**k delta_(t+k) computed by the backward recursion A_t = delta_t + gamma lambda A_(t+1) (checked equal to the explicit sum); lambda = 0 is the one-step TD error, lambda = 1 the Monte Carlo advantage minus baseline` |
+| `0x25E4` | `PPO value loss and entropy` | `0.5 (V - R)**2 optionally clipped around the old value (the clipped branch has zero gradient); entropy bonus -c H(p) has gradient c sum p (log p + H); with LM policies the KL-to-reference penalty is added per token to the reward (r_t - beta (log p - log ref))` |
+| `0x25E5` | `KL estimators` | `k1 = log p - log ref (unbiased, high variance, can be negative), k2 = 0.5 (log p - log ref)**2, k3 = exp(ref - p) - 1 - (ref - p) (nonnegative, unbiased for KL(p, ref) when sampled from p); d k3/d log p = 1 - exp(log ref - log p) (checked); using k3 as a loss term gives the gradient of the forward-sampled estimator, not of the true reverse KL` |
+| `0x25E6` | `REINFORCE with baseline` | `grad J = E[(R - b) grad log p] is unbiased for any b independent of the action (checked exactly for a softmax policy with b = 0 and b = 0.7); the leave-one-out baseline b_i = mean of the other K - 1 rewards (RLOO) is also unbiased (checked exactly for K = 3 over a three-action policy)` |
+| `0x25E7` | `GRPO group advantage` | `A_i = (r_i - mean(r))/(std(r) + eps) within a group of G samples of the same prompt, applied to every token of sample i; zero mean within the group (checked); loss = -(1/G) sum min(rho A, clip) + beta KL (k3); no value network; the std division upweights prompts whose samples are all nearly equal in reward (Dr. GRPO removes it)` |
+| `0x25E8` | `Sequence versus token level importance ratios` | `token-level rho_t gives low variance but a biased sequence update; sequence-level rho = exp(mean of log ratios) (GSPO) matches the reward granularity; clipping thresholds act on different quantities, so e must be retuned` |
+
+#### 433.3.2 Preference optimization
+
+| ID | Expression | Statement, derivative and caveats |
+|:---|:---|:---|
+| `0x25E9` | `Bradley-Terry reward model loss` | `L = -log sigmoid(r_w - r_l): gradient -(1 - sigmoid(r_w - r_l)) on r_w and +(1 - sigmoid) on r_l (checked); reward is defined up to an additive constant per prompt; margin or ensemble variants add a constant or a variance penalty` |
+| `0x25EA` | `DPO loss` | `L = -log sigmoid(beta ((log p_w - log ref_w) - (log p_l - log ref_l))): gradient = -beta (1 - sigmoid(beta h)) (grad log p_w - grad log p_l) with h the implicit reward gap (checked on the logit level); reference log-probabilities are constants and can be precomputed; the weight (1 - sigmoid) is largest when the implicit reward ranks the pair wrongly` |
+| `0x25EB` | `IPO and SimPO losses` | `IPO: (h - 1/(2 beta))**2 with gradient 2 (h - 1/(2 beta)) (checked), bounded regression instead of unbounded log-sigmoid, avoids overfitting deterministic preferences; SimPO: -log sigmoid(beta/abs(y_w) log p_w - beta/abs(y_l) log p_l - gamma), length-normalized, no reference model; doc-only for SimPO` |
+| `0x25EC` | `KTO and ORPO` | `KTO uses a prospect-theoretic value with a reference KL anchor z_ref and asymmetric weights for desirable and undesirable samples, no pairs needed; ORPO adds -log sigmoid(log odds(y_w) - log odds(y_l)) to the SFT loss, no reference model; doc-only` |
+| `0x25ED` | `Length bias and reference drift` | `DPO increases the likelihood margin without bounding the absolute likelihoods of chosen responses (they may fall), and implicit rewards scale with length; remedies: length normalization, an SFT term on chosen samples, reference-model refresh` |
+| `0x25EE` | `Best-of-n sampling` | `KL(best-of-n, base) is bounded above by log n - (n - 1)/n; a reward-model-only selection amplifies reward hacking at large n; doc-only` |
+| `0x25EF` | `Process reward models (Sentinel reward_model, process_reward_model, critic_model)` | `step-level scalar heads trained with a Bradley-Terry or cross-entropy loss on step labels; module names from the registry index, implementations not read` |
+
+#### 433.3.3 Language-model output-layer tricks
+
+| ID | Expression | Statement, derivative and caveats |
+|:---|:---|:---|
+| `0x25F0` | `Tied input/output embeddings` | `logits = h E^T with E the input table: gE = (output path) g_logits^T h plus (input path) scatter-add of g_h per used row (both paths summed, checked exactly); embedding scaling by sqrt(D) or by D**-0.5 at the output keeps logits at O(1)` |
+| `0x25F1` | `LM z-loss (PaLM)` | `alpha (logsumexp(z))**2 added to the loss, alpha about 1e-4: gradient 2 alpha lse softmax(z); keeps the softmax normalizer near 1 and stabilizes bf16 logits` |
+| `0x25F2` | `Cut cross-entropy (Sentinel CCELoss)` | `loss = -z_y + logsumexp_v z_v with the logsumexp computed over vocabulary chunks and the gradient softmax - onehot recomputed blockwise, so the (B L, V) matrix is never stored; memory O(B L D + chunk) instead of O(B L V)` |
+| `0x25F3` | `Adaptive softmax` | `head over the most frequent c tokens plus cluster tokens, tails with projections of size d/div**i; parameter count of nn.AdaptiveLogSoftmaxWithLoss(16, 1000, [100, 400], div_value = 4) is exactly 16 (100 + 2) + 16 4 + 4 300 + 16 1 + 1 600 = 3512 (checked); cost per token O(c + n_clusters + tail) (Sentinel AdaptiveSoftmaxHead wraps it)` |
+| `0x25F4` | `Sampled softmax` | `logits only for the target and n sampled negatives corrected by subtracting log q(v) (importance correction); cost O(n D) per token; biased estimator of the full gradient unless n is large, so used only in training; Sentinel SampledSoftmaxHead keeps a forward_full for inference` |
+| `0x25F5` | `Hierarchical softmax` | `P(w) = prod of sigmoid decisions along the path from the root in a (balanced or Huffman) tree, O(log V) per token and O(log V) gradient entries; Sentinel HierarchicalSoftmaxHead` |
+| `0x25F6` | `Mixture of softmaxes` | `P(y) = sum_k pi_k softmax(W h_k): breaks the rank-D bottleneck of a single softmax; gradient wrt the mixture logits is pi_k - r_k with responsibilities r_k = pi_k p_k(y)/P(y) (checked); cost K times the output layer; Sentinel MoSHead` |
+| `0x25F7` | `Medusa and draft heads` | `K extra heads predict tokens n+1 ... n+K from the last hidden state, loss sum_k lambda**k CE_k; verification by tree attention accepts the longest matching prefix; Sentinel MedusaHeads and EagleDraftHead` |
+| `0x25F8` | `Speculative sampling acceptance` | `accept draft token x ~ q with probability min(1, p(x)/q(x)), otherwise resample from norm(max(0, p - q)): the output distribution is exactly p (checked, total variation 0); expected acceptance is sum min(p, q) (0.611 in the random test)` |
+| `0x25F9` | `Matryoshka and cosine heads` | `Matryoshka loss sum_m w_m L(h_(1:m)) trains nested prefixes; cosine head z_i = (h/norm(h)).(w_i/norm(w_i)) bounds logits in [-1, 1] and needs a temperature, gradient projected orthogonal to h and w_i` |
+| `0x25FA` | `Logit lens and tuned lens` | `logit lens applies the output embedding to intermediate hidden states, no parameters; tuned lens trains one affine translator per layer by KL to the final distribution` |
+
+### 433.4 Parameter-efficient tuning and quantisation-aware training
+
+#### 433.4.1 Low-rank adapters
+
+| ID | Expression | Structure, parameter count and gradient |
+|:---|:---|:---|
+| `0x25FB` | `LoRA` | `W = W0 + s B A with A in R^(r x d_in) (random normal) and B in R^(d_out x r) (zero), s = alpha/r; trainable parameters r (d_in + d_out); gradients gB = s gy (A x)^T and gA = s B^T gy x^T (checked); gA = 0 at initialization because B = 0 (checked) so only B moves on the first step` |
+| `0x25FC` | `LoRA memory and merging` | `frozen W0 needs no gradient or optimizer state (only 2 r (d_in + d_out) extra optimizer numbers per layer); inference merges W0 + s B A with no extra latency; activation memory is unchanged because x must still be saved for gA and for the frozen path` |
+| `0x25FD` | `rsLoRA and LoRA+` | `rank-stabilized scaling s = alpha/sqrt(r) keeps the update magnitude independent of r; LoRA+ uses a larger learning rate for B than A (ratio about 16); doc-only` |
+| `0x25FE` | `DoRA` | `W' = m (W0 + s B A)/norm_col(W0 + s B A) with a learned magnitude vector m: gm = column sums of (g_W o V_hat), gV = (m/norm_col(V)) (gW - V_hat (V_hat . gW)) through the column normalization (both checked); the norm may be detached in the backward pass to save memory` |
+| `0x25FF` | `QLoRA` | `the frozen base weights are stored in 4-bit NormalFloat with double-quantized block scales (blocks of 64) and dequantized in the matmul to bfloat16, the LoRA parameters stay in 16 bits; gradients flow through the dequantized weights to the activations only; paged optimizers absorb memory spikes; doc-only` |
+| `0x2600` | `Bottleneck adapters` | `x + W_up act(W_down x) with width r: parameters 2 d r + r + d per adapter, two per layer (Houlsby) or one (Pfeiffer); latency added because adapters cannot be merged` |
+| `0x2601` | `Prefix and prompt tuning` | `prefix tuning learns key and value prefixes of length P per layer (2 n_layers P d parameters, optionally through a reparameterizing MLP); prompt tuning learns P input embeddings (P d parameters); gradient flows to the prefix through attention probabilities; reduces usable context by P` |
+| `0x2602` | `IA3 and BitFit` | `IA3 learns scaling vectors l_k, l_v (d each) and l_ff (f) per layer, y = l o activation: parameters 2 d + f per layer; BitFit trains bias terms only; gradient of a scale vector = sum of g o (unscaled activation)` |
+| `0x2603` | `Sentinel LoRA layers (LoRA, LoRALinearSparse, LoRACNN, DiagLowRankLinear)` | `LoRA: frozen base layer with W = W0 + s B A; LoRALinearSparse: y = x (B A)^T with no dense W; LoRACNN1d/2d/3d and transposed variants add the same low-rank residual to convolutions; implementations read at docstring level only` |
+| `0x2604` | `Low-rank + hard-concrete gates (Sentinel RowGate, EdgeSparsity)` | `gate mask from the hard-concrete sample s = sigmoid((log u - log(1 - u) + log_alpha)/T) stretched to (-0.1, 1.1) and clamped; expected L0 = sum sigmoid(log_alpha - T log(-gamma/zeta)) (checked by Monte Carlo against the sampled probability of a nonzero gate)` |
+
+#### 433.4.2 Quantisation-aware training
+
+| ID | Expression | Structure, parameter count and gradient |
+|:---|:---|:---|
+| `0x2605` | `Fake quantization with straight-through gradient` | `q(x) = s (clamp(round(x/s) + z, q_min, q_max) - z): gradient 1 where the rounded value lies inside [q_min, q_max] and 0 where it is clipped (torch.fake_quantize_per_tensor_affine returns [0, 1, 1, 1, 0, 0] on the test input, checked); the derivative of round is replaced by the identity` |
+| `0x2606` | `Learned step size (LSQ)` | `d q/d s = round(v) - v inside the range (v = x/s), q_min or q_max when clipped (checked against an autograd straight-through construction); the step gradient is scaled by 1/sqrt(n q_max) to balance learning rates` |
+| `0x2607` | `PACT activation clipping` | `y = clamp(x, 0, alpha): d y/d alpha = 1 for x >= alpha, 0 otherwise (checked); alpha trained with an L2 penalty so the clipping range shrinks` |
+| `0x2608` | `Binary and ternary weights` | `forward sign(w) scaled by alpha = mean(abs(w)) per output channel, backward straight-through with clipping to abs(w) <= 1; latent full-precision weights are kept for the optimizer` |
+| `0x2609` | `Microscaling formats (Sentinel MXFP46)` | `blocks of 32 values share one power-of-two scale (E8M0) with FP4 (E2M1) or FP6 elements; quantization error per block is set by the block maximum, gradients use the straight-through rule; doc-only` |
+| `0x260A` | `Sentinel Requantizer / FqLinear / L0Linear` | `Requantizer converts in_bits to out_bits (round, clamp, straight-through); FqLinear works over a finite field F2 or Fp; L0Linear prunes weights with hard-concrete gates and an expected-L0 penalty; names and docstrings only` |
+| `0x260B` | `Mixed-precision accumulation` | `bf16 or fp16 matmuls accumulate in fp32; the softmax, normalization statistics, scan states and loss are kept in fp32; fp16 training needs loss scaling because small gradients underflow, bf16 does not (8-bit exponent)` |
+
+---
+
+## Part 434 — Sentinel deep-learning stack I: convolution families, Rbm and deep belief networks
+
+> **Sources.** checked against the user's modules, read-only, run in training mode with the repository modules loaded through stubs for missing third-party imports
+
+### 434.1 Sentinel Cnn layers
+
+#### 434.1.1 Capsule and equivariant layers
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x260C` | `CapsNetsLayer dynamic routing` | `u_hat = W x (W of shape (1, I, O, d_out, d_in)), logits b = 0, repeat r times: c = softmax over output capsules of b, s = sum over input capsules of c u_hat, v = squash(s), b += u_hat . v (except in the last iteration); output v; parameters I O d_out d_in; cost O(B I O d_out d_in) for u_hat plus O(r B I O d_out) for routing; an independent re-implementation matched the layer exactly (checked)` |
+| `0x260D` | `Capsule routing gradient` | `the layer does not detach b: the agreement term u_hat . v stays in the graph, so the input gradient differs from the detached-routing variant used in many references (difference 3e-7 on a random tiny layer, nonzero, checked); gradcheck of the full layer passed` |
+| `0x260E` | `Squash nonlinearity v = (n**2/(1 + n**2)) s/n` | `= s h(n) with h = n/(1 + n**2): Jacobian dv/ds = h I + h'(n) s s^T/n with h' = (1 - n**2)/(1 + n**2)**2 (checked against autograd); the layer adds eps = 1e-6 to the norm in the denominator; the Jacobian has rank-one structure along s; vanishes smoothly at s = 0` |
+| `0x260F` | `GroupEquivariantConvolutionalLayer, lifting branch (is_first)` | `rotates the base kernel W by multiples of 360/rot_groups degrees with affine_grid + grid_sample (bilinear), concatenates the copies on the output-channel axis and convolves; for rot_groups = 4 the rotated kernels equal torch.rot90 copies exactly (checked, difference 0)` |
+| `0x2610` | `Group-equivariant layer output layout defect` | `the concatenated weights give output channels ordered (group, out) but the result is viewed as (out_channels, groups): out.view(batch, out_channels, groups, h, w); with the correct (groups, out) view the lifted feature map is exactly p4-equivariant (rot90 of the input equals rot90 of the output plus a cyclic group shift, residual 2.8e-17), with the code's view it is not (residual about 0.1) (checked)` |
+| `0x2611` | `Group-equivariant layer, group-to-group branch (is_first = False)` | `passes a 5-D weight (out, in, groups, k, k) to rot_theta, whose affine_grid expects a 4-D feature map, and raises "Expected a batch of 3D affine matrices" at the first call (checked); the reshaped weights computed in the loop are discarded, so the branch is unusable as written` |
+| `0x2612` | `ShiftNetLayer` | `channels split into five groups of in/5: identity, shift left, shift right, shift up, shift down (zero fill at the borders), followed by a convolution; shift costs 0 FLOPs and only memory moves; the VJP of a shift is the opposite shift (checked: gx group 2 equals gy shifted back, border column zero)` |
+| `0x2613` | `ShiftwiseConvLayer` | `channel groups rolled by (0,0), (-1,0), (1,0), (0,-1), (0,1) with torch.roll (circular wrap-around, not zero fill) then a convolution (checked equal to roll + conv); backward of roll is the inverse roll; wrap-around leaks information across opposite image borders` |
+
+#### 434.1.2 Dynamic and adaptive kernels
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x2614` | `DeformableConvLayer` | `offsets Delta p from an offset convolution of 2 k**2 channels, y(p) = sum_k w_k x(p + p_k + Delta p_k) with bilinear sampling via torchvision deform_conv2d; gradient to x scatters to the four neighbours with bilinear weights, gradient to offsets is w_k (difference of neighbouring samples) (bilinear derivative checked: equals (1 - w_x)(x[2,2] - x[1,2]) + w_x (x[2,3] - x[1,3]); grid_sample gradcheck passed in float64); torchvision is not installed here, so the layer itself was not run` |
+| `0x2615` | `Deformable sampling cost and memory` | `k**2 bilinear gathers per output pixel and channel (4 reads each), memory-bound; the columns buffer (C k**2, H W) is materialized by the op; offsets have kinks at integer pixel positions, so training uses a lower offset learning rate` |
+| `0x2616` | `InvolutionLayer` | `per-pixel kernel generated from the input by conv 1x1 (reduce) -> BatchNorm -> ReLU -> conv 1x1 (to k**2 G) -> GroupNorm -> Sigmoid, y(p, c) = sum_u K_p(u) x(p + u, c) shared across the channels of a group, then a grouped 1x1 aggregation; parameter count 116 for C = 4, reduction 2, k = 3, G = 2, i.e. independent of the image size (checked); cost O(H W C k**2) multiply-adds` |
+| `0x2617` | `Involution group defect` | `kernel_flat = kernel.view(B, k*k, h, w) assumes G = 1: for group > 1 the view of a (B, G, k**2, h, w) tensor raises "shape is invalid for input of size" in training mode (checked: group 1 runs, group 2 raises); gradient of the kernel generator is the sum over the channels of the group of g . x patch (G = 1 only)` |
+| `0x2618` | `VolterraConvLayer` | `y = conv(x) + 1x1 conv over the elementwise square of the unfolded patches: only the diagonal second-order terms u_i**2 are present, not the cross terms u_i u_j (checked equal to this formula, gradcheck passed); parameters 114 versus 513 for a full quadratic form at C = 2, k = 3, out = 3; gradient of the quadratic part: 2 u o (W2^T g) folded back with fold` |
+| `0x2619` | `ODConvLayer` | `four sigmoid attentions from a global-pool MLP are multiplied into one scalar per sample a = prod of the four, so the layer equals a_b conv(x_b, W) + bias, a per-sample output scaling, not four separate attentions over kernel, channel, filter and spatial axes (checked equal to a scaled convolution); implemented with one grouped convolution of batch B groups; d out/d a_b = conv(x_b, W)` |
+| `0x261A` | `ODConvLayer dtype defect` | `the attention MLP is created without the factory dtype, so a layer built with dtype = float64 still has float32 attention weights and fails on float64 input unless .double() is called (observed)` |
+| `0x261B` | `DynamicSnakeConvLayer` | `not a deformable snake kernel: out = conv(x + 0.1 extend_scope MLP(x)), the offset network is a channel-wise perturbation of the input (checked equal to this formula); gradient through the MLP is ordinary` |
+| `0x261C` | `IncoherentMotifLayer` | `y = relu(conv_a(x)) o (rep gate + (1 - rep)(1 - gate)) with rep = sigmoid(-conv_r(x)) and gate a learned scalar (checked formula); the product of an activating and a repressing path gives a fold-change-like response; gradients through both convolutions` |
+| `0x261D` | `SEAFECLayer` | `channel attention a = sigmoid(MLP(global average)) applied to x, concatenated with a convolution of x (edge branch), then a convolution; cost two convolutions plus a squeeze-excitation MLP` |
+| `0x261E` | `QCNN, EventConv, TopologyNet layers` | `stubs: a linear map after averaging (QCNN), a plain convolution (EventConv), a linear map after global average (TopologyNet); no quantum, event-driven or persistent-homology computation, so their gradients are those of the underlying linear or convolution layers (source)` |
+| `0x261F` | `CapsuleConvKANLayer` | `capsule layer whose transformation W is replaced by B-spline (KAN) functions of the input; routing as above; docstring only` |
+
+### 434.2 Sentinel Rbm and deep belief networks
+
+#### 434.2.1 Restricted Boltzmann machines
+
+| ID | Expression | Statement, gradient and checks |
+|:---|:---|:---|
+| `0x2620` | `Binary RBM energy` | `E(v, h) = -b^T v - a^T h - h^T W v; P(h_j = 1 given v) = sigmoid(W_j v + a_j), P(v_i = 1 given h) = sigmoid(W^T h + b)_i; conditionals factorize because there are no intra-layer connections` |
+| `0x2621` | `Free energy` | `F(v) = -b^T v - sum_j softplus(a_j + W_j v) (the RBM.free_energy method), p(v) = exp(-F(v))/Z; dF/dW = -E[h given v] v^T, dF/db = -v, dF/da = -E[h given v] (checked against autograd)` |
+| `0x2622` | `Exact log-likelihood gradient` | `d log p(v)/dW = E[h given v] v^T - E_model[h v^T]: positive phase on data minus the model expectation (checked against complete enumeration of all 32 visible states for n_v = 5, n_h = 3); the partition function Z is intractable beyond about 25 units` |
+| `0x2623` | `Contrastive divergence CD-k` | `replace the model expectation by k Gibbs steps v -> h -> v ... started at the data: dW approximately (h_pos v^T - h_neg v_neg^T)/B; biased for finite k, the bias shrinks with chain mixing and k, and the update is not the gradient of any fixed function; cost k Gibbs sweeps = 2 k matmuls` |
+| `0x2624` | `Persistent CD (persist = True)` | `negative chains are carried across minibatches; Sentinel stores them in _positive_h (a misnomer) and reuses them only when the stored batch size equals the current batch size` |
+| `0x2625` | `Sampling choices in the Sentinel RBM` | `in training mode sample_hidden and sample_visible return Bernoulli samples (torch.bernoulli of the clamped probabilities), including the positive-phase hidden state and the last negative state, which raises the variance of the CD statistics compared with using probabilities for the last step (source)` |
+| `0x2626` | `StandardDBN greedy layer-wise pretraining (pretrain)` | `for each RBM: v_neg, h_neg = cd_step; dw = (v^T h_pos - v_neg^T h_neg)/B of shape (n_visible, n_hidden); then rbm.W.grad = -dw, but W has shape (n_hidden, n_visible), so the assignment raises for any layer with n_visible != n_hidden (reproduced with the same shapes: RuntimeError "attempting to assign a gradient of size [6, 4] to a tensor of size [4, 6]"); only square layers can pass; the module itself was not run because its dataloader helper needs pandas` |
+| `0x2627` | `Gaussian-Bernoulli RBM energy` | `E(x, h) = norm(x - b)**2/(2 sigma**2) - c^T h - x^T W^T h/sigma**2: P(h = 1 given x) = sigmoid(W x/sigma**2 + c), P(x given h) = N(b + W^T h, sigma**2 I); free energy F(x) = norm(x - b)**2/(2 sigma**2) - sum softplus(c + W x/sigma**2)` |
+| `0x2628` | `Sentinel GaussianRBM conditional mean` | `uses b + sigma**2 W^T h with hidden probabilities sigmoid(W x/sigma**2 + c); the energy above has its minimiser in x at b + W^T h (the gradient of the energy vanishes there, checked to 4e-16), so the code is consistent only for sigma = 1 (checked: mean implemented as b + sigma**2 W h, residual 0.019 to the energy minimiser at sigma = 0.7)` |
+| `0x2629` | `Learned sigma` | `log_sigma is a parameter when learn_sigma is true; the free-energy gradient is dF/d log sigma = -norm(x - b)**2/sigma**2 + 2 sum_j sigmoid(c_j + W_j x/sigma**2) (W_j x)/sigma**2, which grows as 1/sigma**2, so a small sigma makes training stiff (the RBM pretraining loop in foundational.py sets gradients only for W, b and a)` |
+| `0x262A` | `Deep belief network bound` | `greedy training maximizes a variational lower bound: adding a layer improves log p(v) when its RBM models the aggregate posterior of the layer below better than the old prior; sample by Gibbs sampling at the top RBM then ancestral sampling down; Sentinel StandardDBN.sample draws the top hidden state from Bernoulli(0.5) and samples downward, and its n_steps argument is not used (source)` |
+| `0x262B` | `DBN-DNN hybrid fine-tuning` | `unrolled network (RBM weights as initial feed-forward weights, classifier on top) trained with ordinary backpropagation; gradients flow to the pretrained weights with the usual chain rule` |
+| `0x262C` | `Sparse DBN penalty` | `add lambda sum_j (p - mean_v P(h_j = 1 given v))**2 or cross-entropy toward a target activation p; for the quadratic penalty the hidden-bias gradient is 2 lambda (q_j - p) q_j (1 - q_j) averaged over data (Lee et al.); doc-only for the Sentinel SparseDBN` |
+| `0x262D` | `Convolutional DBN probabilistic max pooling` | `within each pooling block the detection units and the pooling unit form a softmax with an extra "all off" state: P(h_k = 1) = exp(I_k)/(1 + sum exp(I_k')); doc-only for the Sentinel CDBN` |
+| `0x262E` | `Temporal and recurrent DBN variants (RDBN, TDBN, ConditionalDBN)` | `recurrent connections or conditioning on past frames add terms to the biases, a_t = a + A h_(t-1) (RTRBM style); the gradient flows back through the hidden-state path by BPTT; doc-only` |
+| `0x262F` | `Memristive and quantum DBN (MemristiveDBN, QDBN)` | `conductance-quantized or simulated Boltzmann sampling; the sample step has no gradient, updates use CD statistics only; docstrings only` |
+
+---
+
+## Part 435 — Sentinel deep-learning stack II: feed-forward layer families, Kan, structured and constrained linear maps, implicit layers, graph layers, Llm wrapper and custom decoder components
+
+### 435.1 Sentinel feed-forward layer families
+
+#### 435.1.1 Kolmogorov-Arnold layers
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x2630` | `KAN layer, basis expansion form` | `y_o = sum_i sum_k c_(o,i,k) phi_k(x_i) + base(act(x)) + bias; parameters out x in x K coefficients (plus the base linear); cost O(B in K out) and activation memory B in K for phi (the dominant term for large K)` |
+| `0x2631` | `RBF KAN (FastKAN style, RBFKANLayer)` | `phi_k(x) = exp(-((x - c_k)/h)**2) on a fixed grid in [-1, 1]; d phi_k/dx = -2 (x - c_k)/h**2 phi_k; gradient wrt coefficients is the outer product of g and phi; no recursion so it is much faster than B-splines` |
+| `0x2632` | `Chebyshev KAN` | `u = tanh(x), T_0 = 1, T_1 = u, T_(k+1) = 2 u T_k - T_(k-1); d T_k/dx = k U_(k-1)(u)(1 - u**2) with U the Chebyshev polynomials of the second kind; the tanh squashing keeps u in (-1, 1) where the recurrence is bounded; high degrees amplify rounding` |
+| `0x2633` | `Fourier KAN` | `basis sin(w_k x), cos(w_k x) with separate sine and cosine coefficient tensors; d/dx = w_k cos, -w_k sin; periodic in x (an input shift by 2 pi / w_k leaves the output unchanged)` |
+| `0x2634` | `Sinc KAN` | `phi_k(x) = sinc(2 f_c (x - lag_k)) on a fixed lag grid (torch.sinc, derivative (cos(pi t)/t - sin(pi t)/(pi t**2)) times scaling at t = 2 f_c (x - lag)); band-limited reconstruction basis, analytic and GPU friendly` |
+| `0x2635` | `B-spline KAN (BSplineKANLayer)` | `y = W_func(func(x)) + sum_i scalar_i sum_k c_(i,k) B_k(x_i): Cox-de Boor basis of degree p has p + 1 nonzero values per input, B_k'(x) = p (B_(k,p-1)/(t_(k+p) - t_k) - B_(k+1,p-1)/(t_(k+p+1) - t_(k+1))); adaptive knots updated from the input histogram (update_grid)` |
+| `0x2636` | `Low-rank KAN coefficients (LowRankCoefficients)` | `the (out, in, K) tensor is stored as A B with rank r, parameters r (out in + K) or the chosen factorization, and recomputed in a forward pre-hook so the gradient flows to the factors only; used by the LoRASparse KAN variants` |
+| `0x2637` | `Edge sparsity (EdgeSparsity, RowGate)` | `per-edge masks from the hard-concrete gate s = sigmoid((log u - log(1 - u) + log_alpha)/T) stretched to (-0.1, 1.1) and clamped; expected number of open edges = sum sigmoid(log_alpha - T log(-gamma/zeta)); Sentinel l0_complexity_loss uses sigmoid(log_alpha - log(-gamma/zeta)) without the temperature factor T, which differs from the sampled open probability for T = 2/3 (Monte Carlo 0.645, 0.831, 0.973 versus code 0.802, 0.917, 0.988 for log_alpha = -1, 0, 2, checked)` |
+| `0x2638` | `MetaKAN` | `a small network maps a learned code to the coefficient tensor; stored parameters are those of the meta-network rather than out x in x K; coefficients are recomputed each forward so the gradient reaches the code and the meta weights` |
+| `0x2639` | `KAN attention and transformer units (KANAttentionCore)` | `the four attention projections are KAN layers; cost multiplies the projection cost by K; the attention softmax part is unchanged` |
+
+#### 435.1.2 Structured and constrained linear maps
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x263A` | `Butterfly linear` | `product of log2 n sparse factors each with 2 n nonzeros: 2 n log2 n parameters (768 for n = 64, checked formula) and O(n log n) multiply-adds; backward applies the transposed factors in reverse order` |
+| `0x263B` | `Circulant / Toeplitz linear` | `first column c defines the matrix: y = ifft(fft(c) o fft(x)) (checked equal to the dense circulant matvec); VJP wrt x is the correlation ifft(fft(g) o conj(fft(c))) (checked), wrt c the correlation of g with x; cost O(n log n); Toeplitz embeds into a 2n circulant` |
+| `0x263C` | `Kronecker linear W = A tensor B` | `(A tensor B) vec(X) = vec(B X A^T) (column-major vec, checked); parameters a1 a2 + b1 b2 instead of a1 a2 b1 b2; cost O(n (a2 + b2)); gradient gB = gY (X A^T)^T... computed from the same reshape` |
+| `0x263D` | `Permutation linear` | `y_i = x_(pi(i)), no parameters, VJP gx_(pi(i)) = g_i (the inverse permutation applied to g); inverse = True applies pi**-1` |
+| `0x263E` | `Skew-symmetric / symmetric linear` | `W = triu(A) - triu(A)^T (or + for symmetric): gA = triu(G - G^T) for the skew case (checked); the diagonal of the skew matrix is zero, so the diagonal entries of A receive zero gradient` |
+| `0x263F` | `Orthogonal linear (OrthogonalStiefel)` | `method = exp_map: W = exp((U - U^T)/2) (orthogonal to 1e-9, checked); method = proj: Q from a QR factorization of the parameter (orthogonal, checked; gradient through the QR backward, sign convention of Q matters); method = cayley as implemented builds A = (U^T U - U U^T)/2, which is symmetric, not skew, so Q = (I + A)**-1 (I - A) is not orthogonal (W^T W - I reached 3e4 on a random 4 x 4 parameter, checked); the correct Cayley transform needs a skew-symmetric A` |
+| `0x2640` | `Symplectic linear` | `block-diagonal 2 x 2 rotations by learned angles, which satisfy W^T J W = J for every angle (determinant 1 per block); a restricted subgroup of the symplectic group, norm preserving` |
+| `0x2641` | `Perron-Frobenius (stochastic) linear` | `W = softmax(logits) along columns (or rows): entries positive with column sums 1; the gradient is the per-column softmax Jacobian diag(w) - w w^T applied to the weight gradient; spectral radius 1 for a column-stochastic square matrix` |
+| `0x2642` | `Gershgorin-constrained linear` | `rows rescaled so each absolute row sum equals gamma: W_ij gamma/sum_j abs(W_ij); every eigenvalue lies in a Gershgorin disc so the spectral radius is at most gamma (0.595 <= 0.9 on a random 5 x 5, checked), but the module's spectral_radius method returns the 2-norm, which is larger (0.769)` |
+| `0x2643` | `AlgebraicStabilized layer` | `rotation blocks with angles snapped by round(angle k)/k (2 pi / k grid) so that W**k = I; round has zero derivative, so the angle parameters receive exactly zero gradient and cannot train (checked: grad = 0); only a straight-through estimator would train them` |
+| `0x2644` | `Poincare hyperbolic linear` | `exp_0(W log_0(x)) with curvature -c; Sentinel _log_map uses (2/sqrt(c)) atanh(sqrt(c) norm(x)) x/norm(x) while _exp_map uses (2/sqrt(c)) tanh(sqrt(c) norm(v)/2) v/norm(v); the pair is not mutually inverse (exp(log(x)) differs from x by 0.27 on small random points, checked), the matched pair under one convention is tanh(sqrt(c) r) with atanh(sqrt(c) r) or the factor-2 pair with an extra 1/2 inside the atanh` |
+| `0x2645` | `Morphological max-plus linear (MNN)` | `y_i = max_j (W_ij + x_j): subgradient routes the whole gradient to the argmax: gW_ij = g_i 1[j = argmax], gx_j = sum_i g_i 1[j = argmax_i] (checked); ties split or pick one entry depending on the implementation; cost like a dense matvec; min-plus is the dual` |
+| `0x2646` | `Clifford and octonionic linear layers` | `weights act through the algebra product (Clifford Cl2, Cl3, Cl3,1; octonions with 8 real coefficients): a product of two octonions costs 64 real multiplications, and octonion multiplication is non-associative, so a chain of layers cannot be merged into one; gradient from the structure constants; doc-only` |
+| `0x2647` | `Koopman, MPO, LSS, Quanvolutional layers` | `Koopman: z = phi(x), z_(t+1) = K z_t with a linear K; MPO: matrix product operator with bond dimension chi, parameters sum of core sizes and cost linear in the cores; LSS: spherical harmonic expansion up to max_degree; Quanvolutional: classical angle-embedding simulacrum with no quantum simulation; docstrings only` |
+
+#### 435.1.3 Implicit and algebraic layers
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x2648` | `FixedPointDEQ` | `z* = tanh(W_z z* + W_x x + b) by plain fixed-point iteration (the solver argument anderson / broyden is stored but not used), stopping on the batch-wide max abs change; the backward unrolls the iterations through autograd, so memory grows with the number of iterations; an unrolled gradient equals the implicit gradient g^T (I - J_z)**-1 J_x when converged (checked, difference below 1e-6)` |
+| `0x2649` | `Implicit gradient of a fixed point` | `with z* = f(z*, x, theta): dz*/dx = (I - J_z)**-1 J_x, VJP: solve u^T = g^T (I - J_z)**-1 by a second fixed-point or Krylov iteration and return u^T J_x, u^T J_theta; memory O(1) in the number of forward iterations, needs spectral radius of J_z below 1` |
+| `0x264A` | `NewtonImplicitEnergy` | `z = W x, repeat: z <- z - H**-1 (2 (z - W x)): since the starting point already satisfies the stationarity condition the gradient 2 (z - W x) is exactly zero and every Newton step is a no-op, so the output equals W x and the matrix H receives zero gradient (checked: output - W x = 0, H.grad = 0); the layer reduces to a linear map` |
+| `0x264B` | `DALayer (differential-algebraic step)` | `implicit Euler (E + dt F) z = dt G x + E z_prev solved by torch.linalg.solve with the matrix expanded over the batch: cost B n**3 where one factorization (n**3) plus B n**2 would suffice; the VJP is a transposed solve u = (E + dt F)**-T g, gG = dt u x^T, gz_prev = E^T u, g(E + dt F) = -u z^T; A-stable for any dt when the generalized eigenvalues have positive real part` |
+| `0x264C` | `BarycentricWeight` | `coords = softmax(net(x)) mix learned vertex weight matrices, W(x) = sum_n coords_n V_n, y = W(x) x; input-dependent weight matrix, gradient through the softmax and through x twice (weight and input)` |
+
+#### 435.1.4 Graph layers
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x264D` | `GCNConv` | `H' = act(A_hat H W) with A_hat = D~**-1/2 (A + I) D~**-1/2, eigenvalues in (-1, 1] (checked); VJP gH = A_hat^T gZ W^T, gW = (A_hat H)^T gZ (checked); compute (A_hat H) W when H is narrower than the output, A_hat (H W) otherwise; sparse cost O(E F)` |
+| `0x264E` | `GAT layer (single head)` | `e_ij = LeakyReLU(a_1^T W h_i + a_2^T W h_j), alpha_ij = softmax over the neighbours j of e_ij, h_i' = sum_j alpha_ij W h_j; gradcheck passed in float64; edge-wise softmax needs a scatter-max for stability; cost O(E F) memory and compute` |
+| `0x264F` | `GraphSAGE mean aggregation` | `h_i' = W [h_i, mean_(j in N(i)) h_j]; gradient of the mean divides by the degree; neighbour sampling bounds the cost per node` |
+| `0x2650` | `Graph mixer unit (GraphMixerCore)` | `num_hops rounds of message passing over the token graph with a feed-forward after each hop; a banded graph (edges for abs(i - j) <= band) costs O(L band d) like local attention (LoRAGNNHead)` |
+
+#### 435.1.5 LLM wrapper
+
+| ID | Expression | What it computes, gradient and cost |
+|:---|:---|:---|
+| `0x2651` | `LLMModule (llm_models.py)` | `wraps a Hugging Face backbone or a SentenceTransformer: tokenization, embeddings with layer strategies (last, mean or concatenation of the last four hidden states) and pooling (cls, masked mean, max) followed by L2 normalization; grad enabled only when training with trainable backbone, otherwise under torch.no_grad; reduce_dimensions (PCA) and cluster_embeddings are post-hoc utilities (source reading)` |
+
+### 435.2 Sentinel custom decoder components
+
+#### 435.2.1 Routing and attention hybrids
+
+| ID | Expression | Structure, backward and cost |
+|:---|:---|:---|
+| `0x2652` | `MoE attention and MLP experts with DeepSeek/Kimi routing (decoder_layer.py)` | `LoRAMoELatentAttention combines MLA and FAVOR+ experts under the sigmoid router above; LoRAMoESparseMLP uses LoRA-linear, GNN or KAN experts with shared and routed groups; each expert is low-rank so cost per token is k x rank x (d_in + d_out)` |
+| `0x2653` | `Push-pull differential self-attention (PushPullSelfAttn, embed_compress.py)` | `non-causal differential attention: push map minus lambda pull map, over low-rank Q/K/V projections that include a depthwise conv1d over tokens; two softmax maps, so cost 2 L**2 r plus the projections` |
+| `0x2654` | `Backward attention from logits to the embedding table (BackwardAttention)` | `the logit vector (B, V) attends onto the embedding table (V, D): pooled query from E^T softmax-like weights, low-rank (LoRA) projections and RMS-normalized query; cost O(B V D r) instead of O(B V D) for a dense readout; gradient reaches the embedding table through both the keys and the values` |
+| `0x2655` | `Gram-eigen compressor (GramEigenCompressor)` | `G = softmax(Qh Kh^T/sqrt(r)) with low-rank heads, then a randomized SVD of G gives the dominant eigenbasis U_k (token mode, X_c = U_k^T X) or V_k (kv mode, X_c = V_k^T (X W_v)); chunking the sequence into blocks of c tokens and taking about k c/N vectors per block cuts the largest matrix from N**2 to c**2 and the SVD cost by (N/c)**2; the backward of an SVD contains 1/(sigma_i**2 - sigma_j**2) factors, which blow up for nearly equal singular values` |
+| `0x2656` | `Kernel-attention convolution (KernelAttentionConv1d, DecoderCompressor)` | `a Conv1d whose kernel is a tiny self-attention over the receptive field followed by an RMS collapse, K filters fused; the query bank for the compressor is built from the input itself (k pooled vectors of sign(mean) times RMS), keys and values use a shared low-rank MLA-style latent; cost O(N k D) for full non-causal attention onto k queries` |
+| `0x2657` | `Spectral decoder layer (SpectralDecoderLayer, FrequencyMixer)` | `real channels packed into a complex stream, FFT along the sequence, per-bin gain and phase interpolated from taps (log-gain clamped to +-log(max_gain)) plus a complex low-rank channel mix I + U V, inverse FFT, residual; neither low-rank factor is zero-initialized because dU is proportional to V and dV to U, so a zero factor would keep the other dead; the FFT mixes all positions, so the layer is non-causal unless enable_fft is off (docstring)` |
+| `0x2658` | `Spectral lift (SpectralLift, domain_attn.py)` | `real -> complex pack -> FFT -> body -> IFFT -> real; the backward of FFT is the conjugate transform divided by or multiplied by n depending on the normalization; cost O(L log L D) per use` |
+
+#### 435.2.2 Discrete bottlenecks and reinforcement training
+
+| ID | Expression | Structure, backward and cost |
+|:---|:---|:---|
+| `0x2659` | `Grouped low-rank codebook (Codebook)` | `code v = coeff[v] @ filters[v // (V/k)] with coeff (V, r) and filters (k, r, D) instead of a dense (V, D) table; parameters V r + k r D; quantize by nearest code (argmin through decode), codebook loss trains the factors, an EMA mode updates buffers when trainable = False` |
+| `0x265A` | `Discrete-bottleneck REINFORCE (DiscreteBottleneckPolicy, EMABaseline)` | `loss = sum over selectors of -(R - b) log pi(a) with b an exponential moving average of rewards (parameter-free baseline) or a small CNN critic (ValueBaseline, trained by MSE to the realized reward); unbiased for any baseline independent of the action (checked for a softmax policy); an episode with no discrete selector contributes exactly zero` |
+| `0x265B` | `Peer competition (PeerRouter, PeerCompetition)` | `a small strided-upsampled CNN gives per-pixel logits over n_peers proposals, absent proposals masked with -inf (zero probability, zero gradient), an entropy bonus keeps the policy from collapsing; the policy gradient is the per-pixel REINFORCE rule with the baseline above` |
+| `0x265C` | `Straight-through hard gate (GammaThreshold)` | `forward sigmoid(gain (sigmoid(gamma x) - h)) with gain 1e4 gives bits that are 0 or 1 and a derivative that is zero outside a band of width 1e-4; the module splices the forward hard value with the gradient of the same sigmoid at a trained moderate soft_gain (straight-through), so gamma and h get a gradient (docstring)` |
+| `0x265D` | `Two-band delta codec (TwoBandDeltaCodec)` | `the dynamics delta is folded into a low band (small p1, rank_lo) and a high band (p2, rank_hi) of KAN banks, decoded to a lossy estimate; the categorical dimensions are masked out by DELTA_MASK; gradient through the two folds` |
+| `0x265E` | `Autoencoder reconstruction objective (VECLoss)` | `total = w_task L_task + w_rec sum_i w_i norm(X_i - Y_i)**2 over every layer of the stack, gradient 2 w_i (Y_i - X_i) at each level, so each level is pushed to retain enough information to rebuild its own input` |
+
+---
+
+## Part 436 — Transformer cost accounting, masks and numerical edge cases, Kv-cache and decoding, installed-library architecture defaults
+
+### 436.1 Transformer cost accounting and numerical edge cases
+
+#### 436.1.1 FLOPs
+
+| ID | Expression | Statement and measurement |
+|:---|:---|:---|
+| `0x265F` | `Dense decoder forward FLOPs` | `n_layers (2 L (D H d + 2 D G d + H d D) + 4 H L**2 d + 6 L D f) + 2 L D V; the measured count of the installed LlamaForCausalLM (6,946,816) equals this formula exactly, for both the eager and the sdpa attention paths` |
+| `0x2660` | `Forward plus backward FLOPs` | `measured 3.0 x the forward count (20,840,448 vs 6,946,816): backward costs twice the forward for matmul-dominated layers (one product for the input gradient, one for the weight gradient); with activation recomputation add one more forward (4x total)` |
+| `0x2661` | `Attention share of the cost` | `4 H L**2 d per layer against 2 L (4 D**2 + 3 D f) of the projections and MLP: the attention matmul term equals the projection-plus-MLP term when 4 H L**2 d = 2 L (4 D**2 + 3 D f) (with H d = D and f = 8D/3 this is L = 6 D), so beyond L of about 6 D attention dominates (derived from the formula, not measured)` |
+| `0x2662` | `Sparse MoE forward FLOPs` | `only k of E experts per token are executed: per layer 6 L D f_e k + router 2 L D E, so FLOPs scale with active parameters while memory scales with total parameters; the tiny 1-layer 4-expert top-2 MixtralForCausalLM measured 1,589,248 FLOPs for 32 tokens` |
+| `0x2663` | `Training compute approximation` | `C approximately 6 N T for N non-embedding parameters and T tokens (2 N T forward + 4 N T backward), plus the attention term 12 n_layers D L T; the dense-model count above reproduces the factor 3 between forward and forward-plus-backward exactly` |
+| `0x2664` | `Activation memory per layer` | `about s b h (34 + 5 a s/h) bytes in 16-bit training without recomputation (sequence length s, batch b, hidden h, a heads); the 5 a s/h term is the attention score tensors that FlashAttention and selective recomputation remove (Korthikanti et al., doc-only)` |
+| `0x2665` | `Optimizer and parameter memory` | `AdamW in mixed precision stores 2 bytes (weights) + 2 (gradients) + 4 (fp32 master) + 8 (two fp32 moments) = 16 bytes per parameter, so a 7 B model needs about 112 GB before activations; LoRA keeps these only for the adapter parameters` |
+
+#### 436.1.2 Masks and numerical edge cases
+
+| ID | Expression | Statement and measurement |
+|:---|:---|:---|
+| `0x2666` | `Fully masked softmax row` | `softmax of a row of -inf gives NaN in the forward and NaN in the gradient (checked); frameworks that must support padded query rows add the dtype minimum instead (torch.finfo.min gives the uniform distribution 0.25 over 4 keys with finite gradients, checked) or zero the row after the softmax` |
+| `0x2667` | `Additive mask value` | `-inf is exact but produces NaN for all-masked rows; a large finite value such as -1e4 is representable in fp16 but leaks probability e**-1e4 = 0; torch.finfo(dtype).min can overflow when added to a large positive score, so masks are applied with masked_fill rather than addition in fused kernels` |
+| `0x2668` | `Causal, padding, document and prefix-LM masks` | `causal: j <= i; padding: key positions beyond the length; document (packed sequences): block-diagonal, positions reset per document so RoPE offsets restart; prefix-LM: bidirectional over the prefix and causal afterwards; gradients are zero on masked pairs in all cases` |
+| `0x2669` | `Attention with sink logit (gpt-oss, softmax-off-by-one)` | `P_ij = exp(S_ij)/(exp(s_h) + sum_k exp(S_ik)) with a learned per-head sink logit s_h (s_h = 0 is softmax with an extra zero logit): rows sum to less than 1 (checked, 0.74 and 0.88 on a random matrix) and gradcheck passed; d P_ij/d s_h = -P_ij P_sink with P_sink = 1 - sum_j P_ij; lets a head attend to nothing without piling mass on the first token` |
+| `0x266A` | `Attention sinks in streaming decode` | `with window-only caches the first tokens absorb attention mass (StreamingLLM); keeping the first n_sink tokens plus a rolling window restores quality at constant memory; the sink tokens receive large gradient mass during training` |
+| `0x266B` | `Softmax scale and precision` | `scores computed in float16 can overflow before the max subtraction when norm(q) norm(k) exceeds 65504; fused kernels accumulate S in fp32; the 1/sqrt(d) factor is folded into q before the matmul in many implementations (T5 folds it into initialization instead)` |
+| `0x266C` | `Loss normalization across accumulation steps` | `the mean of per-microbatch token means differs from the global token mean when microbatches have different numbers of non-ignored tokens (checked: 3.0 versus 2.333); correct accumulation divides each microbatch sum by the total token count of the whole accumulated batch` |
+| `0x266D` | `Vocabulary padding` | `embedding and head sizes are padded to a multiple of 64 (or 128) for tensor-core efficiency; padded rows never receive a target so only the softmax normalizer is affected (they must be masked to -inf or kept near zero)` |
+
+### 436.2 Kv-cache, serving and decoding patterns
+
+#### 436.2.1 KV cache
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x266E` | `Cache bytes per token` | `multi-head: 2 n_layers H d b; grouped-query: 2 n_layers G d b; multi-query: 2 n_layers d b; MLA: n_layers (d_c + d_r) b; sliding window: bounded by w tokens; with b = 2 bytes (fp16/bf16); a state-space layer stores a constant D N (Mamba: state (D_inner, N) plus a conv window of width - 1 columns) independent of L` |
+| `0x266F` | `Cache ratio of the installed DeepSeek-V3 configuration` | `per layer per token 2 x 128 heads x 128 = 32768 numbers for plain multi-head against kv_lora_rank + qk_rope_head_dim = 512 + 64 = 576 for MLA (a factor 57; values read from DeepseekV3Config defaults)` |
+| `0x2670` | `Paged KV cache` | `the cache is split into fixed blocks (for example 16 tokens) allocated on demand and indexed through a block table, so internal fragmentation is under one block per sequence and prefixes can be shared by copy-on-write; attention kernels gather through the table` |
+| `0x2671` | `Prefix caching` | `the KV of a shared prompt prefix is computed once and reused across requests; only the suffix needs prefill; valid because causal attention makes the prefix states independent of what follows` |
+| `0x2672` | `Prefill versus decode` | `prefill is compute-bound (2 N L FLOPs for L tokens, large matmuls), decode is bandwidth-bound (read all weights and the whole cache for each token: arithmetic intensity about 1 per byte); chunked prefill interleaves prefill chunks with decode steps to balance them` |
+| `0x2673` | `Cross-attention cache` | `encoder K, V computed once per request and never updated; size 2 n_layers H d L_enc b` |
+| `0x2674` | `Quantized KV cache` | `per-token or per-channel int8/int4 quantization with scales: halves or quarters the cache; keys have outlier channels so per-channel key quantization and per-token value quantization are preferred (doc-only)` |
+
+#### 436.2.2 Decoding
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2675` | `Speculative decoding speedup` | `with per-token acceptance rate alpha and gamma draft tokens the expected number of tokens per target step is (1 - alpha**(gamma + 1))/(1 - alpha) (Monte Carlo 3.358 vs formula 3.362 for alpha = 0.8, gamma = 4; 2.177 vs 2.176 for alpha = 0.6, gamma = 3); the output distribution equals the target distribution exactly (see the acceptance rule)` |
+| `0x2676` | `Medusa / EAGLE tree verification` | `candidates from several draft heads form a tree verified in one forward pass with a tree attention mask (each node attends to its ancestors); the longest accepted path is kept; cost per step is one target pass on the tree tokens` |
+| `0x2677` | `Temperature, top-k, top-p, min-p` | `temperature rescales logits z/T (T -> 0 greedy); top-k keeps the k largest; top-p keeps the smallest set with cumulative probability at least p; min-p keeps tokens with p_i >= theta max p; all renormalize and are non-differentiable selections, used at inference only (Sentinel TemperatureSelector, TopKSelector, TopPSelector, MinPSelector)` |
+| `0x2678` | `Locally typical, epsilon, eta and tail-free sampling (Sentinel)` | `typical: keep tokens whose surprisal -log p is within tau of the entropy H; epsilon: drop p < epsilon; eta: threshold min(eta, sqrt(eta) exp(-H)) that adapts to entropy; tail-free: cut where the second derivative of the sorted probabilities plateaus; Mirostat feedback adjusts the cut so the observed surprise tracks a target tau` |
+| `0x2679` | `Contrastive search` | `score(v) = (1 - a) log P(v) - a max_j cos(h_v, h_j) over the context states: likely but not repeating tokens (Sentinel ContrastiveSearchSelector); DoLa contrasts layers, s(v) = log q_N(v) - log q_e(v), amplifying later-layer knowledge` |
+| `0x267A` | `Classifier-free guidance on logits` | `z = z_uncond + w (z_cond - z_uncond) at each step (Sentinel ClassifierFreeGuidanceSelector), equal to sampling from p_cond**(1 + w) p_uncond**(-w) after normalization; doubles the cost per token` |
+| `0x267B` | `Watermark logit warping` | `add delta to the logits of green-list tokens (list from a hash of the previous token and a key), detection by the z-score z = (n_green - gamma n)/sqrt(n gamma (1 - gamma)) of the green count; no gradient involved (Sentinel WatermarkSelector); doc-only for the detection statistic` |
+| `0x267C` | `Beam search` | `keep K hypotheses by cumulative log-probability, cost K forward passes per step (batched), memory K x cache; length normalization divides the score by length**alpha; diverse beam search penalizes similarity between groups` |
+| `0x267D` | `Gumbel-top-k sampling` | `argmax_v (z_v + g_v), g ~ Gumbel(0,1), samples exactly from softmax(z); the top-k of z + g samples k tokens without replacement; the relaxed softmax((z + g)/tau) is the Gumbel-softmax with straight-through gradient (Sentinel GumbelSoftmaxSelector, EntmaxSelector for exact sparsity)` |
+
+### 436.3 Pooling, embedding and head patterns of the Sentinel stack
+
+#### 436.3.1 Pooling over tokens
+
+| ID | Expression | Forward and derivative |
+|:---|:---|:---|
+| `0x267E` | `Masked mean pooling` | `s = sum_i m_i x_i/sum_i m_i; gradient m_i g/sum m on each real token and 0 on padding; the denominator is clamped to avoid division by zero for empty rows (Sentinel MeanPooling)` |
+| `0x267F` | `Mean/sqrt(length) pooling` | `s = sum x_i/sqrt(abs(M)): gradient m_i g/sqrt(abs(M)) (checked); balances long and short inputs between the mean and the sum` |
+| `0x2680` | `Max pooling and last-token pooling` | `max: gradient routed to the argmax token per dimension (ties pick one), padding filled with a large negative number; last non-padding token: gradient only at that position, index computed from the mask; CLS pooling: gradient only at position 0` |
+| `0x2681` | `Generalized-mean (GeM) pooling` | `s = (mean(x**p))**(1/p), x > 0: p = 1 is the mean (checked), p -> infinity tends to the max (checked, p = 50), gradient wrt x_i = (s**(1-p)) x_i**(p-1)/n (checked) and wrt p by autograd (gradcheck passed); needs x + eps > 0, so it is applied to ReLU or sigmoid outputs` |
+| `0x2682` | `Log-sum-exp (smooth max) pooling` | `s = (1/beta) log sum exp(beta x_i): gradient is softmax(beta x) (checked), bounds max(x) <= s <= max(x) + ln(n)/beta (checked); beta -> infinity gives the max, beta -> 0 the mean plus a constant; use logsumexp for stability` |
+| `0x2683` | `SoftPool` | `s = sum_i softmax(x)_i x_i: gradient softmax_i (1 + x_i - s) (checked); a differentiable compromise between mean and max that is exactly shift-covariant` |
+| `0x2684` | `Attention pooling` | `s = sum_i alpha_i x_i with alpha = softmax(q^T K/sqrt(d)) for a learned query (latent attention pooling uses r latent queries and averages); gradient through the softmax Jacobian; sparsemax pooling replaces the softmax by sparsemax so that irrelevant tokens have exactly zero weight and zero gradient` |
+| `0x2685` | `Weighted and decayed mean pooling` | `positional weights w_i = i (SGPT) or gamma**(L - i) divide by their sum; gradient w_i g/sum w; fixed weights, no parameters` |
+| `0x2686` | `Multi-layer pooling` | `weighted sum over layers sum_l w_l pool(H_l) with learned (softmaxed) w_l or concatenation of the last k layers; gradient to each layer proportional to its weight` |
+| `0x2687` | `Optimal-transport pooling (Sentinel OptimalTransportPooling)` | `Sinkhorn barycenter of the token embeddings; each Sinkhorn iteration is differentiable (alternating row and column scalings), backward through the unrolled iterations with cost O(n_iter n m d)` |
+| `0x2688` | `Second-order (bilinear) pooling` | `covariance matrix C = (1/n) X^T X (D x D), optionally its matrix square root; the matrix-sqrt backward uses a Sylvester or Newton-Schulz iteration; memory D**2 per sample makes it expensive for large D` |
+| `0x2689` | `Product quantization pooling` | `split into M subspaces, nearest centroid per subspace: assignment is a hard argmin with zero gradient, so centroids are trained by k-means updates or a straight-through term` |
+
+#### 436.3.2 Embeddings and metric heads
+
+| ID | Expression | Forward and derivative |
+|:---|:---|:---|
+| `0x268A` | `ArcFace additive angular margin` | `logits s cos(theta_y + m) for the target class and s cos(theta_j) otherwise on L2-normalized features and weights; gradcheck passed in float64; d theta/d cos = -1/sqrt(1 - cos**2) is infinite at cos = +-1 (checked: gradient inf), so the cosine is clamped inside (-1 + eps, 1 - eps)` |
+| `0x268B` | `Hyperbolic (Poincare) distance` | `d(x, y) = arcosh(1 + 2 norm(x - y)**2/((1 - norm(x)**2)(1 - norm(y)**2))); gradcheck passed away from x = y; at x = y the gradient is NaN (0/0 in arcosh' at 1, checked), so a small epsilon is added or the squared distance is used; gradients explode near the boundary norm(x) -> 1` |
+| `0x268C` | `TransE score` | `f(h, r, t) = -norm(e_h + e_r - e_t)_p: gradient wrt e_h and e_r is -u/norm(u), wrt e_t it is +u/norm(u), u = e_h + e_r - e_t (checked for p = 2); margin ranking loss on corrupted triples` |
+| `0x268D` | `Holographic reduced representations (Sentinel HRREmbedding)` | `binding is circular convolution (a * b)_j = sum_k a_k b_((j-k) mod d), computed as irfft(rfft(a) rfft(b)) (checked); unbinding by correlation with the involution a~ gives an approximate b (cosine 0.85 for d = 8 random unit-scale vectors, checked, accuracy grows with d); gradients are circular correlations (gradcheck passed)` |
+| `0x268E` | `Box embeddings (Sentinel BoxEmbedding)` | `volume prod_i max(0, M_i - m_i) has zero gradient for an empty box (checked), so disjoint boxes cannot be pulled together without a smoothed volume (softplus or Gumbel boxes)` |
+| `0x268F` | `Fourier-feature positional encoding for coordinates (NeRFPositionalEncoding)` | `gamma(p) = (sin(2**k pi p), cos(2**k pi p))_(k = 0..L-1): derivative 2**k pi (cos, -sin) (checked); high frequencies make the encoding of nearby points decorrelate, which lets an MLP fit fine detail` |
+| `0x2690` | `Locality-sensitive hashing embedding (LSHEmbedding)` | `sign(a^T x + b) has zero gradient almost everywhere (checked); trained by a straight-through or tanh relaxation when learned` |
+| `0x2691` | `Sparse lexical expansion (SPLADEEmbedding)` | `z_ij = log(1 + relu(v_i^T E_j + b_j)) style expansion with max or sum over tokens and a FLOPS regularizer sum_j (mean_batch z_j)**2 that drives sparsity; docstring gives z = v^T E + b with v = LayerNorm(GELU(W h))` |
+| `0x2692` | `Adaptive input embedding` | `frequency bins use different widths d/div**i projected to a common width by W_proj; parameters sum_i V_i d_i + d_i d; the gradient of rare-token tables is sparse (gather rule)` |
+| `0x2693` | `Soft-prompt embedding` | `k learned vectors prepended to the input embeddings; the language model is frozen and the gradient flows through every layer to the k x d prompt parameters only` |
+
+### 436.4 Installed-library architecture defaults
+
+| ID | Expression | Defaults that define the architecture |
+|:---|:---|:---|
+| `0x2694` | `MixtralConfig` | `num_local_experts 8, num_experts_per_tok 2, router_aux_loss_coef 0.001, rope_theta 1e6, 32 layers, hidden 4096, ffn 14336, 32 query heads and 8 KV heads, sliding_window None` |
+| `0x2695` | `Qwen2MoeConfig` | `60 experts, top-4, norm_topk_prob False (gates are not renormalized after top-k), router_aux_loss_coef 0.001, moe_intermediate_size 1408 plus a shared expert with sigmoid gate, rope_theta 10000` |
+| `0x2696` | `DeepseekV3Config` | `256 routed experts, 1 shared, top-8, n_group 8 and topk_group 4 (group-limited routing), routed_scaling_factor 2.5, norm_topk_prob True, kv_lora_rank 512, q_lora_rank 1536, qk_rope_head_dim 64, qk_nope_head_dim 128, v_head_dim 128, first_k_dense_replace 3 (the first three layers are dense), 61 layers, hidden 7168` |
+| `0x2697` | `OlmoeConfig` | `64 experts, top-8, norm_topk_prob False, router_aux_loss_coef 0.01, 16 layers` |
+| `0x2698` | `LlamaConfig` | `32 layers, hidden 4096, ffn 11008, 32 heads with head_dim 128 and 32 KV heads (multi-head), rms_norm_eps 1e-6, rope_theta 10000, untied head` |
+| `0x2699` | `Gemma2Config` | `sliding_window 4096, attn_logit_softcapping 50.0, final_logit_softcapping 30.0, head_dim 256, 8 heads and 4 KV heads, tied embeddings, 26 layers` |
+| `0x269A` | `MambaConfig` | `state_size 16, expand 2, conv_kernel 4, time_step_rank 48 (= ceil(hidden/16) for hidden 768), tied embeddings` |
+| `0x269B` | `Mamba2Config` | `state_size 128, head_dim 64, num_heads 128, n_groups 8, chunk_size 256, expand 2, conv_kernel 4` |
+| `0x269C` | `JambaConfig` | `16 experts, top-2, router_aux_loss_coef 0.001, 262144 positions, 8 KV heads; attention and Mamba layer periods set by attn_layer_period / expert_layer_period` |
+
+---
+
+## Part 437 — Sentinel transformer model registry: point cloud, retrieval, reinforcement, graph, video, document, vision and sequence-model patterns beyond the standard families
+
+### 437.1 Point cloud, retrieval and recommendation patterns
+
+#### 437.1.1 Point clouds
+
+| ID | Expression | Forward, derivative and cost |
+|:---|:---|:---|
+| `0x269D` | `Chamfer distance` | `CD(A, B) = mean_a min_b norm(a - b)**2 + mean_b min_a norm(a - b)**2; gradient wrt a point a is 2 (a - b*(a))/n_A from its nearest neighbour plus 2 (a - b)/n_B summed over every b whose nearest point is a (checked); nearest-neighbour indices are piecewise constant, so the loss is non-smooth where the assignment flips; O(n_A n_B) naive, O(n log n) with a k-d tree (used by Point-MAE reconstruction)` |
+| `0x269E` | `Farthest point sampling and k-NN grouping (FPSTokenizer, Point-BERT, Point-MAE)` | `G centres chosen greedily by maximal distance to the chosen set (O(G n)), k nearest neighbours per centre, group embedding by a mini-PointNet (shared MLP + max pool); sampling and grouping are discrete, so the gradient reaches only the features, not the indices; masking 60 to 80 percent of group tokens then reconstructs the masked groups (Chamfer) or predicts dVAE tokens` |
+| `0x269F` | `Point Transformer v1 vector attention` | `per neighbour weights w_ij = softmax_j(gamma(q_i - k_j + delta_ij)) with a per-channel (vector) weight, output sum_j w_ij o (v_j + delta_ij) with relative position encoding delta = phi(x_i - x_j); the softmax runs over the k neighbours separately per channel (gradcheck passed on a small instance); cost O(N k C**2) from the mapping gamma, memory N k C` |
+| `0x26A0` | `Point Transformer v2/v3` | `v2 groups the channels so each group shares one weight (grouped vector attention) and pools by partition; v3 serialises points along a space-filling curve (z-order or Hilbert) and applies ordinary window attention to the 1-D sequence, replacing k-NN search by a sort; cost O(N W C) with window W` |
+| `0x26A1` | `PCT offset attention` | `feature F_in - SA(F_in) (difference between the input and the self-attention output) passed through a linear + BatchNorm + ReLU, which acts like a graph Laplacian on the point set and is permutation-invariant; the softmax normalisation of PCT uses an additional L1 normalization along the second axis` |
+
+#### 437.1.2 Retrieval and recommendation
+
+| ID | Expression | Forward, derivative and cost |
+|:---|:---|:---|
+| `0x26A2` | `DPR in-batch negatives` | `S = Q P^T over a batch of B queries and their positive passages, loss = CE(S, arange(B)): gradient gQ = (softmax_rows(S) - I) P/B, gP = (softmax_rows(S) - I)^T Q/B (checked); the other B - 1 passages serve as negatives, so a larger batch means harder normalization and more memory B**2` |
+| `0x26A3` | `ColBERT late interaction` | `score(Q, D) = sum_(q in Q) max_(d in D) q . d (MaxSim): the gradient routes to the argmax document token for each query token, gQ_q = d*(q), gD_d* += q (checked); cost O(abs(Q) abs(D) dim); training uses a softmax over the positive and negative documents` |
+| `0x26A4` | `SPLADE sparse expansion` | `w_j = max_i log(1 + relu(MLM logit_(ij))): derivative 1/(1 + relu(z)) on the active entries, routed to the argmax token i for the max pooling; the FLOPS regularizer sum_j (mean_batch w_j)**2 pushes toward sparse vocabularies; Sentinel SPLADE follows this form` |
+| `0x26A5` | `Retrieval-augmented generation (sequence marginal)` | `p(y given x) = sum_z p(z given x) p(y given x, z); the loss -log p has gradient wrt the retriever logits -p(z)(p(y given x, z)/p(y given x) - 1) (checked), so documents that explain the answer better than average receive positive pressure; the token-level marginal sums inside each token step instead` |
+| `0x26A6` | `Fusion-in-decoder` | `each retrieved passage is encoded separately (cost n_p L_p**2) and the decoder cross-attends over the concatenated encoder states (cost L_dec n_p L_p), so the encoder cost is linear in the number of passages; the decoder gradient reaches every passage encoding` |
+| `0x26A7` | `Sequential recommenders (SASRec, BERT4Rec)` | `SASRec: causal transformer over the item history with a next-item loss and shared item embeddings (output logits = hidden . item embedding); BERT4Rec: random item masking and a Cloze loss at masked positions; the item embedding table receives gradient from both the input and the output (tied)` |
+
+### 437.2 Reinforcement-learning, world-model and video patterns
+
+#### 437.2.1 Sequence models for control
+
+| ID | Expression | Forward, derivative and cost |
+|:---|:---|:---|
+| `0x26A8` | `Decision Transformer` | `tokens (return-to-go R_t, state s_t, action a_t) interleaved, a causal transformer predicts a_t from the prefix; loss is mean squared error (continuous) or cross-entropy (discrete) on actions only; return-to-go R_t = sum_(t' >= t) r_t' is an input, so conditioning on a higher target return at test time asks for better behaviour; no bootstrapping, no policy gradient` |
+| `0x26A9` | `Q-Transformer` | `each action dimension is discretized into n_bins and the Q-value of dimension j is predicted autoregressively given the earlier dimensions; the TD target of the last dimension is r + gamma max_a Q(s', a), earlier dimensions bootstrap from the next dimension's maximum; conservative regularization lowers the Q-values of unseen bins; cost n_dims transformer evaluations per action` |
+| `0x26AA` | `Action tokenization (GATO, RT-2, OpenVLA)` | `continuous actions are discretized into 256 to 1024 bins per dimension and emitted as tokens by the language head; the loss is the ordinary token cross-entropy, so the gradient of the numeric error of a bin is not available (quantization floor 1/bins of the range)` |
+
+#### 437.2.2 World models
+
+| ID | Expression | Forward, derivative and cost |
+|:---|:---|:---|
+| `0x26AB` | `Symlog transform (DreamerV3)` | `symlog(x) = sign(x) ln(abs(x) + 1), symexp(y) = sign(y)(exp(abs(y)) - 1) (inverse pair checked); derivative 1/(abs(x) + 1) for x != 0; implemented as sign(x) log(abs(x) + 1) the autograd derivative at x = 0 is 0 instead of 1 because the derivative of sign and of abs both vanish there (checked: gradient 0.0 at x = 0), whereas asinh(x/2) x 2 has gradient 1 at 0` |
+| `0x26AC` | `Recurrent state-space model (RSSMCell)` | `deterministic h_t = f(h_(t-1), z_(t-1), a_(t-1)) and stochastic z_t ~ q(z given h_t, x_t); training maximizes the reconstruction likelihood minus KL(q(z given h, x), p(z given h)); the stochastic latent uses the reparameterization (or straight-through for categorical latents)` |
+| `0x26AD` | `DreamerV3 KL balancing with free bits` | `loss_dyn = max(1, KL(sg(post) over prior)) and loss_rep = max(1, KL(post over sg(prior))) with weights 0.5 and 0.1: the stop-gradients train the prior toward the posterior faster than the posterior toward the prior; free bits give zero gradient while the KL is below 1 nat` |
+| `0x26AE` | `IRIS` | `a discrete autoencoder (VQ) tokenizes each frame into K tokens, a GPT-style transformer predicts the next-frame tokens, reward and termination, and the actor-critic is trained entirely on imagined token rollouts; gradient does not pass through the discrete tokens, the agent uses policy gradients on the imagined returns` |
+
+#### 437.2.3 Video
+
+| ID | Expression | Forward, derivative and cost |
+|:---|:---|:---|
+| `0x26AF` | `VideoMAE tube masking` | `the same spatial mask is applied across all frames of a tubelet (temporal patch), masking ratio 90 percent, because adjacent frames are highly redundant and a random mask would leak the answer; encoder processes 10 percent of tokens, decoder reconstructs the masked tubelets with MSE` |
+| `0x26B0` | `Divided space-time attention (VideoTransformer, TimeSformer style)` | `temporal attention over the T tokens at the same spatial position, then spatial attention over the N tokens of the same frame: cost O(N T (N + T) d) instead of O((N T)**2 d); joint attention is the quadratic alternative; Sentinel TemporalMaskedAttention attends only across frames` |
+| `0x26B1` | `Spacetime-patch diffusion transformers (SoraTransformer)` | `video latents are cut into (t_p x h_p x w_p) patches and flattened into one token sequence so that variable duration, resolution and aspect ratio are different sequence lengths; attention is global over spacetime, cost quadratic in the number of patches` |
+| `0x26B2` | `Video Q-Former` | `a fixed number of learned queries (32) cross-attend to T x N frame tokens (cost 32 T N d per layer) and the output replaces the long visual sequence in the LLM input` |
+
+### 437.3 Graph, document and vision patterns of the registry
+
+#### 437.3.1 Graph transformers
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x26B3` | `Graphormer structural biases` | `attention logits get b_(spd(i, j)) from a learned table indexed by the shortest-path distance, plus an edge-encoding term and centrality (degree) embeddings added to the node features; the gradient of the bias table is the scatter-add of the logit gradient over all pairs with the same distance (checked); shortest paths are computed once per graph in O(N**3) or by BFS` |
+| `0x26B4` | `GPS layer` | `output = MPNN(x, A) + MultiHeadAttention(x) (+ residuals and norm): local message passing and global attention in parallel, with positional/structural encodings (Laplacian or random-walk) as inputs; cost O(E d**2 + N**2 d) for dense attention` |
+| `0x26B5` | `Exphormer / expander attention` | `attention is restricted to a d-regular expander graph plus virtual global nodes: O(N d) cost while a few hops cover the graph (spectral gap); gradient zero outside the expander edges` |
+| `0x26B6` | `NodeFormer Gumbel kernel` | `all-pair attention via positive random features with Gumbel noise added to the logits, so the structure is learned and the cost is O(N m d); relational bias adds the graph adjacency as a regularizer` |
+| `0x26B7` | `Heterogeneous graph transformer (HGT)` | `separate Q, K, V projections per node type and an edge-type-dependent matrix W_att in the attention logit (K_j W_att^(r) Q_i^T); message passing per relation type, so the parameters scale with the number of node and edge types` |
+
+#### 437.3.2 Document and vision patterns
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x26B8` | `LayoutLM spatial embeddings` | `BERT embeddings plus learned embeddings of the box coordinates (x0, y0, x1, y1, width, height), each coordinate quantized to 0 to 1000; v2 adds spatial-aware relative biases; gradient is a gather into the coordinate tables` |
+| `0x26B9` | `Donut and TrOCR` | `OCR-free image-to-text: a vision encoder (Swin or ViT) and an autoregressive text decoder trained with token cross-entropy; the cost is the encoder over high-resolution images (patch tokens N = HW/P**2)` |
+| `0x26BA` | `Pix2Struct variable-resolution patches` | `up to max_patches patches extracted at the largest scale that keeps the aspect ratio, with 2-D position tables indexed by row and column; no resizing distortion, token count fixed by max_patches` |
+| `0x26BB` | `SegFormer sequence-reduction attention` | `keys and values are reduced spatially by a ratio R through a strided convolution before attention, so scores cost N (N/R) d instead of N**2 d (R = 8, N = 4096: 8x fewer score entries, 268,435,456 versus 2,147,483,648 multiply-adds at d = 64); Mix-FFN puts a depthwise 3 x 3 convolution inside the MLP to supply position information instead of position embeddings` |
+| `0x26BC` | `Mask2Former masked attention` | `each query attends only inside the foreground region predicted by the previous decoder layer, mask = sigmoid(mask logits) > 0.5, which is a non-differentiable threshold; a row whose mask is empty would give an all -inf softmax (NaN), so implementations let such rows attend everywhere` |
+| `0x26BD` | `BEiT masked image modelling` | `masked patch positions are replaced by a learned mask embedding, the encoder sees all positions, and the head predicts the dVAE visual token id of each masked patch with cross-entropy; the tokenizer is frozen, so no gradient reaches it` |
+| `0x26BE` | `DINO centering and sharpening` | `teacher softmax((t - c)/tau_t) with c an EMA of the batch mean of teacher logits (centering prevents one dimension dominating) and a small temperature tau_t (sharpening prevents the uniform collapse); loss CE(teacher, student) with no gradient into the teacher; the two effects must be balanced` |
+| `0x26BF` | `AM-RADIO multi-teacher distillation` | `one student ViT with a separate head per teacher (CLIP, DINOv2, SAM) trained to match each teacher's summary and spatial features; loss is a weighted sum of cosine or smooth-L1 distances, gradient flows into the shared student trunk from every head` |
+| `0x26C0` | `DPT dense prediction` | `tokens from four intermediate ViT layers are reassembled into image-like feature maps at several scales and fused by a convolutional decoder; gradients reach those intermediate layers directly` |
+
+### 437.4 Efficient sequence-model patterns of the registry
+
+| ID | Expression | Statement and derivative |
+|:---|:---|:---|
+| `0x26C1` | `H3 layer` | `shift SSM (rapidly decaying, acts as a short memory register) on k, a diagonal SSM on the product with v, then multiplicative gating by q: y = q o SSM_diag(SSM_shift(k) o v); both SSMs are convolutions evaluated by FFT; cost O(L log L d)` |
+| `0x26C2` | `HyenaFilter and HyenaDNA` | `filter values h(t) produced by a small MLP of the position (with a sinusoidal positional feature and an exponential decay window) so filters up to the sequence length cost no parameters per position; HyenaDNA processes single-nucleotide tokens with context to 1 million positions by the FFT convolution` |
+| `0x26C3` | `Sentinel S4 layer (simplified)` | `h_t = A h_(t-1) + B x_t, y_t = C h_t + D x_t with diagonal A and no HiPPO initialization, so it is closer to S4D without the Legendre structure; the convolution view y = K * x with K_l = C A**l B has the same FFT gradient as above` |
+| `0x26C4` | `Gated linear attention (GatedLinearAttention, GLA)` | `S_t = G_t o S_(t-1) + K_t^T V_t, O_t = Q_t S_t with a data-dependent gate G_t: adds content-dependent forgetting to linear attention; chunkwise training in O(L C d) with C the chunk length and matmuls inside chunks` |
+| `0x26C5` | `Linear transformer (Sentinel LinearAttention, ELU+1)` | `the same recurrence as the kernel linear attention above; parallel mode for training, recurrent mode with a d x d state for inference` |
+| `0x26C6` | `Sparse MoE decoder (MoEFeedForward, MoETransformer)` | `top-k routing by softmax scores with load-balancing losses accumulated over all layers and added to the language-modelling loss; the attention of the base decoder is unchanged, only the FFN is replaced` |
+| `0x26C7` | `Hybrid SSM-transformer (HybridSSMTransformer)` | `SSM blocks and attention blocks interleaved with a ratio parameter (ssm_ratio = 0.5 alternates); the block pattern fixes how many layers need a KV cache (only the attention blocks)` |
+
+---
+
+## Part 438 — Sentinel custom multimodal bridges, slot pooling and compression stacks (ai/encoder and ai/decoder)
+
+### 438.1 Cross-modal bridges and slot pooling (source read; the masked-softmax behaviour was run on a tiny float32 construction)
+
+#### 438.1.1 Bridges
+
+| ID | Expression | Structure, backward and cost |
+|:---|:---|:---|
+| `0x26C8` | `DualProjectedBridge (encoder/shared/tv/dpb.py)` | `project both streams to a shared width d_x (low-rank linear + RMSNorm), z_a2 = z_a + CrossAttn(z_a, z_b), z_b2 = z_b + CrossAttn(z_b, z_a2) (the second direction attends to the already updated stream, so the gradient of the second attention flows into the first), then x_a_out = x_a + sigmoid(g_a) o Q_a(z_a2) and the same for b; cost O((N_a + N_b) d_x r + N_a N_b d_x)` |
+| `0x26C9` | `Gated unprojection of the bridge` | `g_a and g_b start at 0 so the gate is sigmoid(0) = 0.5, not 0 (the residual is not an identity at initialization unless the low-rank unprojection output is zero); d out/d g = sigmoid'(g) Q(z) = 0.25 Q(z) at g = 0; the gate parameters are vectors of the native widths` |
+| `0x26CA` | `Bridge pass-through rule` | `when either stream has at most one row the bridge returns its inputs unchanged (single_key = passthrough) so the bridge parameters receive zero gradient for such samples, or raises when single_key = error; cross-attention over one key is a constant copy of the value` |
+| `0x26CB` | `Two-track and KAN bridges (TwoTrackBridge, KANDualProjectedBridge)` | `heads are split into a semantic track and a dynamics track, each bridged by its own DPB (linear for semantics, KAN projections for dynamics) and re-assembled; the cost is the sum of the two bridges and the gradient of each track is independent` |
+
+#### 438.1.2 Slot pooling and collapse
+
+| ID | Expression | Structure, backward and cost |
+|:---|:---|:---|
+| `0x26CC` | `K-slot text pool (KSlotTextPool)` | `K logit maps score = W_s tokens (L, K), softmax over the positions per slot, slot k = min/max pool of tokens weighted by w_(:,k); a fully masked column produces NaN in the softmax which nan_to_num replaces by 0, and the backward stays finite and exactly zero (checked: forward weight sum 0, gradient 0, partial masks give finite gradients, because masked_fill zeroes the gradient of masked logits); computed in a Python loop over K slots` |
+| `0x26CD` | `Slot collapse (_SlotCollapse)` | `a learned convex mixture of the K slots: w = softmax(W_c slots), output sum_k w_k slot_k; gradient wrt slot k is w_k g + (W_c row) w_k (g . slot_k - sum_j w_j g . slot_j) through the logits; reduces the (K, D) bank to one (D,) embedding` |
+| `0x26CE` | `Fusion head outputs` | `the head emits a joint embedding plus aligned unimodal embeddings (all D_out) from the collapsed slots after the bridge; training signals combine the joint and unimodal alignment objectives` |
+
+### 438.2 Compression and splitting stacks
+
+#### 438.2.1 Sequence compression
+
+| ID | Expression | Structure and cost |
+|:---|:---|:---|
+| `0x26CF` | `Latent compression layers (ai/decoder/text/latent_compressor, pooling/compression)` | `each layer halves the sequence length N -> N/2 by attention onto k queries or strided depthwise convolution with pointwise low-rank channel mixing; p layers reduce N to N/2**p (12 layers: 2**12 -> 1); cost per layer O(N k d) for attention onto k queries, O(N D kernel) for a depthwise convolution (D times kernel, not D**2 times kernel)` |
+| `0x26D0` | `Entropy re-sort and split (Splitter, PathwaySplit)` | `channels are permuted by their marginal entropy and cut into k contiguous blocks that are processed by separate mini-transformers and re-merged in the original channel order (Recombinator); permutation and its inverse are index gathers with the inverse permutation as VJP; the sort key is non-differentiable` |
+| `0x26D1` | `Generated square banks (GeneratedSquareBank, ParamVariant)` | `many linear maps are slices of one generated (D, D) matrix computed once per forward from a small generator (2 D r + r**2 numbers), so parameters shrink from c D**2 to the generator size while the materialized matrix costs O(D**2 r) per forward and its gradient is accumulated from every slice into the generator` |
+| `0x26D2` | `Alternating time and frequency branches (AlternatingDomainBranch, SpectralLatentCompressor)` | `layers alternate between sequence-domain and frequency-domain mixing (FFT, per-bin gain and phase, inverse FFT) while halving the length; the frequency layers mix all positions and are non-causal unless the FFT is switched off` |
+| `0x26D3` | `Hierarchical chunk-global attention (sparse/hierarchical_chunk_global.py)` | `tokens are chunked, each chunk summarised into a head vector, global attention runs across chunk heads and the result is injected back into the tokens, so global cost is O((L/c)**2 d) plus local cost O(L c d)` |

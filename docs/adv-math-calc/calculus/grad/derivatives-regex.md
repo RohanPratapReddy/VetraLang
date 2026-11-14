@@ -1,6 +1,6 @@
 # Derivative catalog regex patterns
 
-Regex patterns for every entry of [derivatives.csv](derivatives.csv) (45,783 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
+Regex patterns for every entry of [derivatives.csv](derivatives.csv) (46,286 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
 
 ## Files
 
@@ -18,17 +18,17 @@ Every entry has a `name_regex`. Entries whose expression is a formula additional
 
 | pattern_kind | Entries | What the pattern matches |
 |---|---|---|
-| `name` | 36,641 | descriptive entry: its name/expression words (name regex only) |
-| `formula-embedded` | 4,357 | descriptive text embedding a call such as `sin(x)`: name regex + structural patterns for the embedded call |
-| `formula-composite` | 1,289 | nested expression: bottom-up flat chain, one regex per node |
-| `symbol` | 1,362 | bare symbol or constant (weak by nature) |
-| `formula-call` | 1,140 | `f(arg)`: flat regex `call:f/1 ...` plus text regex |
-| `formula-operator` | 583 | operator node (`add/2`, `div/2`, `pow/2`, ...) |
+| `name` | 37,072 | descriptive entry: its name/expression words (name regex only) |
+| `formula-embedded` | 4,373 | descriptive text embedding a call such as `sin(x)`: name regex + structural patterns for the embedded call |
+| `formula-composite` | 1,295 | nested expression: bottom-up flat chain, one regex per node |
+| `symbol` | 1,401 | bare symbol or constant (weak by nature) |
+| `formula-call` | 1,143 | `f(arg)`: flat regex `call:f/1 ...` plus text regex |
+| `formula-operator` | 591 | operator node (`add/2`, `div/2`, `pow/2`, ...) |
 | `registry-name` | 398 | registry/verb names such as `sctl-*` |
 | `formula-tuple` | 1 | tuple form |
 | `literal` | 12 | pure matrix literals and norm labels with no words: exact whitespace-tolerant literal |
 
-Confidence: strong 31,911, medium 11,864, weak 2,008 (single letters, generic words). Weak name patterns are kept in their own shard (`name-weak-01`) so they are opt-in.
+Confidence: strong 32,336, medium 11,930, weak 2,020 (single letters, generic words). Weak name patterns are kept in their own shard (`name-weak-01`) so they are opt-in.
 
 ## Pattern layers
 
@@ -38,7 +38,7 @@ Confidence: strong 31,911, medium 11,864, weak 2,008 (single letters, generic wo
 
 ## Vetra dialect compliance
 
-The generator rejects any pattern that fails `vetra_dialect_check`; the run produced 0 violations over all 45,783 entries and 0 self-test failures (each pattern matches its own sample; flat chains accept a rendered line of their own expression).
+The generator rejects any pattern that fails `vetra_dialect_check`; the run produced 0 violations over all 46,286 entries and 0 self-test failures (each pattern matches its own sample; flat chains accept a rendered line of their own expression).
 
 | Rule | Treatment |
 |---|---|
@@ -61,13 +61,13 @@ for hit in set.matches(&flat_lines) { gst.dispatch(pid_of(hit)); }
 
 | Set | Shards | Unique regexes | Regexes shared by several entries |
 |---|---|---|---|
-| flat | `flat-01` | 3,951 | 502 |
-| chain | `chain-01`, `chain-02` | 5,240 | n/a |
-| text | `text-01` | 3,043 | 762 |
-| name | `name-01` to `name-08` | 36,880 | 2,616 |
-| name-weak | `name-weak-01` | 759 | n/a |
+| flat | `flat-01` | 3,972 | 504 |
+| chain | `chain-01`, `chain-02` | 5,267 | n/a |
+| text | `text-01` | 3,060 | 764 |
+| name | `name-01` to `name-08` | 37,359 | 2,625 |
+| name-weak | `name-weak-01` | 770 | n/a |
 
-Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with the same head/arity): 1 match 3,864, 2 matches 111, 3 matches 25 mean 1.04. Ambiguous hits are resolved by the engine's specificity order (more concrete child classes first).
+Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with the same head/arity): 1 match 3,862, 2 matches 113, 3 matches 25 mean 1.04. Ambiguous hits are resolved by the engine's specificity order (more concrete child classes first).
 
 ## Limitations
 
