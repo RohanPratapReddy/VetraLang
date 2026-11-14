@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` controls (`12`/`28`/`60` inner char limit, closed registry, zero function/class exceptions) and class anti-dunder visibility markers (`$_` prefix / `_$` suffix) are specified in [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md); compiler-internal functions in this document therefore have **plain names** (`comp_verify_dag_acyclic`, never `__comp_..._sync__`).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE (round 2)**: Wave-A conventions are authoritative for everything the compiler consumes: function/struct syntax ([`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md)), the error-code registry and `@error_band` ([`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) Section 8), the six-tier `$vmem` model and its alias table ([`containers-and-constants.md`](../conventions/containers-and-constants.md)), directives and build profiles ([`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)), and the CLI/driver flag set ([`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md), [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) Section 3). Where the older text of this document disagreed (4-stage C-seeded bootstrap, `--diag-format`, `--lto=fat`, exit status `70`, LLVM-IR emission for AMD GPUs, assembly listings in `vetra` fences), the conventions win and the change is recorded in the section it affects.
-- **NOTE**: Execution classes. The compiler follows the Hyper-Async model: every pass and every long-latency step is `ASYNC` (a `$handle[T]` on the compiler worker pool, completion by `$intr`/`$intr_cycle`); the only `SYNC-GATE`s are the three gates of Section 15.7 (module-DAG cycle barrier, global symbol-table epoch commit, deterministic final link-edit). Short pure functions on one compilation unit (type-unification, constant folding) are `COMPUTE`.
+- **NOTE**: Execution classes. The compiler follows the Hyper-Async model: every pass and every long-latency step is `ASYNC` (a `$handle[T]` on the compiler worker pool, completion by `$intr`/`$intr_cycle`); the only `SYNC-GATE`s are the three O(1) *publish* gates of Section 15.7 (module-DAG verdict publish, per-shard symbol-table epoch CAS, final link publish); every gate is bounded and obeys the Non-Blocking Contract NB-01..NB-10 of Section 15.8, and no stage, including link-edit, is a blocking barrier (Section 15.9). Short pure functions on one compilation unit (type-unification, constant folding) are `COMPUTE`.
 - **NOTE**: Assembly mnemonics in this document appear in **tables and inline code spans only**; per the repository rule, `vetra` fences contain pure Vetra, `text` fences contain IR dumps / diagrams, and assembly *listings* live in the `docs/vetra/` architecture documents.
 
 ## Table of Contents
@@ -62,19 +62,19 @@ The same front-end, VIR and optimizer serve all three modes; the modes differ on
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 0 | Phase-0 (`__xxx__` engine controls) | token stream -> engine configuration | whole TU, first | COMPUTE | no |
 | 1 | Lex + parse | bytes -> tokens -> AST | per file | ASYNC | no |
-| 2 | Module graph + cycle check | `$import` edges -> DAG | whole program | COMPUTE | **yes** (Section 15.7, DAG gate) |
-| 3 | Name resolution + `$export` surface | AST -> symbol tables | per module | ASYNC | symbol-table epoch commit |
+| 2 | Module graph + cycle check (incremental, frontier dispatch, Section 15.9.1) | `$import` edges -> DAG verdict per module | per import-edge batch / per module closure | ASYNC | verdict publish only (O(1) CAS, Section 15.7) |
+| 3 | Name resolution + `$export` surface | AST -> symbol tables | per module (sharded) | ASYNC | per-shard epoch CAS (O(1), Section 15.9.2) |
 | 4 | Type inference + trait resolution + const-eval | AST -> typed AST | per function (SCC order for recursion) | ASYNC | no |
 | 5 | Borrow / lifetime / `$const_time` / `Send`+`Sync` checking | typed AST -> checked AST | per function | ASYNC | no |
 | 6 | Decorator/macro expansion and monomorphization | checked AST -> instantiated AST | per instantiation | ASYNC | no |
 | 7 | VIR construction (HIR -> MIR) | AST -> VIR (SSA CFG) | per function | ASYNC | no |
-| 8 | Optimization (Section 4) | VIR -> VIR | per function, module passes serialized | ASYNC | no |
+| 8 | Optimization (Section 4) | VIR -> VIR | per function; module passes ordered by dependency edges (continuation-chained, never a blocking wait) | ASYNC | no |
 | 9 | Instruction selection + scheduling + regalloc | VIR (LIR) -> machine IR | per function | ASYNC | no |
 | 10 | Emission + relocation | machine IR -> object bytes | per CGU | ASYNC | no |
-| 11 | Link-edit | objects -> executable/shared object | whole program | COMPUTE | **yes** (deterministic link barrier) |
+| 11 | Link-edit, split into 11a..11e (Section 15.9.3) | objects -> executable/shared object | 11a per object, 11b-11d per sorted chunk, 11e whole output | ASYNC (11a, 11b, 11d), COMPUTE-sliced (11c) | **only 11e**: one O(1) atomic publish |
 | 12 | Cache write-back | artifacts -> `.vtramk` store | per artifact | ASYNC | no |
 
-Phases 1-10 are *query-driven* (Section 17): each phase output is a memoized, content-addressed query result, which is what makes incremental builds and the dual-worker front end (Section 14) sound.
+Phases are *dependency edges, not barriers*: stage k+1 of a function or unit starts as soon as stage k of that same function or unit has published its query result; no stage waits for "all of phase k" except through a dependency counter whose last arriver runs the continuation (NB-03), and the only whole-program joins are the two data dependencies named in Section 15.9 ("all objects ingested" before link resolution, and "module closure acyclic" before dispatch of a module). Phases 1-10 are *query-driven* (Section 17): each phase output is a memoized, content-addressed query result, which is what makes incremental builds and the dual-worker front end (Section 14) sound.
 
 ## 1.5 Determinism Contract
 Given identical inputs, flags (`-C` keys, `--target`, `--mcpu`), pass bitvector and `--remap-path-prefix`, the emitted object bytes MUST be identical on every host. Therefore: no wall-clock, no absolute path, no pointer value, no thread id, no hash-map iteration order, no worker-completion order may influence output. Techniques: all maps that influence output are insertion-ordered or sorted by a stable key (`(module_path, symbol, generic_args_hash)`); the register allocator breaks ties by virtual-register number; the scheduler uses a stable topological order; randomised data structures (`HashMap` seeds) are keyed per compilation by a fixed seed (`SOURCE_DATE_EPOCH`-independent); codegen units are partitioned by a stable hash of the symbol name; parallel results are *committed in sorted order* behind the epoch gate. This contract is what makes `Stage 2 == Stage 3` (Section 11) possible.
@@ -674,7 +674,7 @@ The back-end packages compiled machine code into target-native object containers
 - Cross-DSO shared library boundaries (`.so` / `.dll` / `.dylib`) emit `TypeInfo` records in deduplicated `COMDAT` groups and compare canonical 64-bit `hash_id` signatures (`$typeid(A) == $typeid(B)`) so runtime type inspection remains exact across dynamically loaded modules.
 
 ## 9.4 The Linker (`vlink`)
-The default linker driver is the built-in `vlink` (`-C linker=vlink`; `ld.lld`, `ld`, `link.exe` selectable): (1) **symbol resolution** with strong/weak/COMDAT rules, archive member pull-in in command-line order and *duplicate-symbol detection* across `$export` surfaces (`ERR_COMP_LINK_DUPLICATE_SYMBOL`, undefined = `ERR_COMP_LINK_UNDEFINED_SYMBOL`), (2) **section layout** by a stable sort key `(output section, alignment desc, input order)`, (3) **garbage collection of sections** (`--gc-sections`: reachability from entry + exported + `@used` roots; keeps `.init_array`), (4) **identical-code folding** (`--icf=safe`: merges functions with byte-identical code whose addresses are not taken), (5) **relocation processing** with range checks and *veneer/thunk insertion* (AArch64 `+-128 MiB` branches, x86-64 `rel32` `+-2 GiB`; `ERR_COMP_RELOC_OVERFLOW` when the code model cannot reach), relaxations (GOTPCRELX -> `lea`, TLS model relaxations GD->IE->LE, `call __tls_get_addr` removal), (6) **PLT/GOT synthesis** and lazy/`BIND_NOW` binding (`-z now` default in `$hardened`), (7) `RELRO`, `PIE`, `NX` stack, CET/BTI property notes merged with AND semantics across inputs, (8) **deterministic output**: output order, symbol-table order and padding bytes depend only on inputs; build-id is the SHA-256 of the content (`--build-id=sha256`), (9) map file `--print-map`. Linking is the final SYNC-GATE (deterministic link barrier) of Section 15.7; internally section layout and relocation application are parallel over sorted chunks and joined before the single emit.
+The default linker driver is the built-in `vlink` (`-C linker=vlink`; `ld.lld`, `ld`, `link.exe` selectable): (1) **symbol resolution** with strong/weak/COMDAT rules, archive member pull-in in command-line order and *duplicate-symbol detection* across `$export` surfaces (`ERR_COMP_LINK_DUPLICATE_SYMBOL`, undefined = `ERR_COMP_LINK_UNDEFINED_SYMBOL`), (2) **section layout** by a stable sort key `(output section, alignment desc, input order)`, (3) **garbage collection of sections** (`--gc-sections`: reachability from entry + exported + `@used` roots; keeps `.init_array`), (4) **identical-code folding** (`--icf=safe`: merges functions with byte-identical code whose addresses are not taken), (5) **relocation processing** with range checks and *veneer/thunk insertion* (AArch64 `+-128 MiB` branches, x86-64 `rel32` `+-2 GiB`; `ERR_COMP_RELOC_OVERFLOW` when the code model cannot reach), relaxations (GOTPCRELX -> `lea`, TLS model relaxations GD->IE->LE, `call __tls_get_addr` removal), (6) **PLT/GOT synthesis** and lazy/`BIND_NOW` binding (`-z now` default in `$hardened`), (7) `RELRO`, `PIE`, `NX` stack, CET/BTI property notes merged with AND semantics across inputs, (8) **deterministic output**: output order, symbol-table order and padding bytes depend only on inputs; build-id is the SHA-256 of the content (`--build-id=sha256`), (9) map file `--print-map`. Linking is an ASYNC pipeline of five sub-stages (11a..11e, Section 15.9.3); only the final atomic publish (11e) is a SYNC-GATE, and it is O(1). Section layout is computed from the stable sort key above, never from arrival order, and relocation application and section writes are parallel over sorted chunks that complete through dependency counters, not a blocking join.
 
 ## 9.5 Debug Information
 DWARF 5 on ELF/Mach-O (`.debug_info`, `.debug_abbrev`, `.debug_line`, `.debug_str`, `.debug_line_str`, `.debug_rnglists`, `.debug_loclists`, `.debug_aranges`, `.debug_names`, `.debug_frame`); CodeView/PDB on PE; location lists track values across register moves and spills (`dbg.value` VIR intrinsics survive optimization best-effort); inline-frame and `$micro_routine` state-transition structs (`$micro_frame`) get synthesized types so debuggers show locals of suspended coroutines; `-g0` / `line-tables-only` / `-g2` (CLI `-C debuginfo`); `--remap-path-prefix` rewrites embedded paths (reproducibility); split debug (`.dwo`/`.dSYM`/`.pdb`) with `strip=debuginfo`. The debug engine consumes these ([`debug-engine.md`](debug-engine.md)).
@@ -1023,7 +1023,7 @@ The Vetra Compilation Engine operates as a **Hyper-Async multi-stage compilation
 
 ## 15.1 Asynchronous Multi-Stage Compilation
 - **Non-Blocking AST-to-VIR Pipeline**: Lexing, parsing, semantic type-checking, optimization, and machine-code emission execute concurrently across elastic compiler worker pools (`-j, --threads`, default `auto`; the pool grows to a jobserver-bounded limit and shrinks by idle timeout).
-- **Asynchronous Module Linking**: Symbol tables, relocation records, and GOT entries resolve asynchronously without sequential file blocking; only the epoch commit and the final emit are gates (Section 15.7).
+- **Asynchronous Module Linking**: Symbol tables, relocation records, and GOT entries resolve asynchronously without sequential file blocking; objects are ingested into the link as each one finishes (11a), and only the O(1) epoch CAS and the O(1) final publish are gates (Sections 15.7, 15.9).
 - **Backpressure**: the module scheduler bounds in-flight units by memory (each unit's arena size estimate vs. `$vmem` budget) so a large workspace cannot exhaust RAM; units above the budget wait asynchronously.
 
 ## 15.2 Emitting Instructions for Ring-0 `__pipeline__`
@@ -1110,9 +1110,9 @@ One machine instance exists per module (per codegen unit during emission); the `
 
 | Compiler Stage | Classification | Mechanism | Purpose & Invariant |
 | :--- | :--- | :--- | :--- |
-| Module dependency DAG cycle check | **SYNC-GATE (Vetra-internal)** | Tarjan SCC topological barrier | Rejects cyclic `$import` graphs before parallel worker dispatch (`ERR_COMP_DAG_CYCLE`) |
-| Global symbol-table & relocation lock commit | **SYNC-GATE (atomic table commit)** | Atomic epoch table commit | Prevents duplicate or torn symbol definitions across concurrent modules |
-| Final native ELF/PE/Mach-O link-edit emit | **SYNC-GATE (deterministic link barrier)** | Deterministic linker barrier | Guarantees bit-exact reproducible binary layout and checksums |
+| Module dependency DAG verdict publish | **SYNC-GATE (atomic verdict CAS, O(1))** | Incremental Tarjan SCC runs ASYNC on a private graph shard; the verdict `Acyclic`/`Cyclic` of a module closure is published by one CAS | Rejects cyclic `$import` graphs before the affected modules are dispatched (`ERR_COMP_DAG_CYCLE`); unaffected modules are never held back (Section 15.9.1) |
+| Per-shard symbol-table epoch commit | **SYNC-GATE (atomic epoch CAS, O(1) per shard)** | One CAS of the shard's version pointer; there is no global lock | Prevents duplicate or torn symbol definitions across concurrent modules without serializing unrelated shards (Section 15.9.2) |
+| Final native ELF/PE/Mach-O link publish (11e) | **SYNC-GATE (atomic publish, O(1))** | One atomic rename / CAS of the staged output | The image is complete and checksummed before this gate; the gate only makes it visible, so a reader sees all of it or none of it. Layout and checksums are bit-exact because they come from sorted keys and an ordered streaming hash, not from a barrier (Section 15.9.3) |
 | Lexing, parsing & per-module type/borrow check | **ASYNC** (`$async`, `$handle[T]`) | Dual-worker / `$pl` pool | Compiles independent modules in parallel without blocking driver |
 | VIR/MIR lowering, auto-vectorization & `$spec_predict` | **ASYNC** + interrupt | `$async` + `$intr_cycle` | Runs optimization passes and notifies dependent stages on completion |
 | Incremental `.cache/` artifact & debug-info writes | **ASYNC** background | `$async` + DMA/NVMe IRQ | Flushes object caches asynchronously without stalling codegen |
@@ -1139,9 +1139,71 @@ $async $fn:"compile_module_graph_hyper_async"($ref ModuleGraph dag) -> Result[Bi
 Compiler-internal helpers are ordinary `$fn`s in `$std::compiler::driver` named without dunders (`comp_verify_dag_acyclic`, `comp_dispatch_modules`, `comp_link_emit`); the earlier example's `__comp_..._sync__` names were Phase-0-shaped dunders inside a `$fn`, which `E0801` forbids with zero exceptions, and its `$handle: "h_build" <- $async $fn:...(dag)` immediately-invoked form is replaced by a plain `$async $fn` returning the result.
 
 ### Failure & Stability Invariants
-- **No Cyclic Deadlocks**: `comp_verify_dag_acyclic` runs synchronously before any `$async` module worker is spawned.
-- **Reproducible Emission**: Final link-edit runs behind a deterministic synchronous barrier so parallel worker scheduling order never alters output binary hashes.
+- **No Cyclic Deadlocks**: `comp_verify_dag_acyclic` runs incrementally (ASYNC, per import-edge batch) and a module's workers are spawned only after the verdict of that module's closure is `Acyclic`; the verdict publish is the only synchronous step (Section 15.9.1).
+- **Reproducible Emission**: link layout, relocation order and the build-id hash depend only on sorted keys and the ordered streaming hash (Section 15.9.3), so parallel worker scheduling order never alters output binary hashes; no blocking barrier is needed for this.
 - **Cancellation**: dropping the `$handle` of a build cancels outstanding module units cooperatively (`CancelToken`); partially written artifacts live in a temp dir and are discarded (atomic rename on success only).
+
+
+## 15.8 Non-Blocking Contract (NB-01..NB-10; shared with the interpreter)
+
+This contract is the one normative statement of what "non-blocking" means for the compiler; the interpreter engine applies the same rules ([`interpreter-engine.md`](interpreter-engine.md) Section 18.8). "Blocking" means a worker thread (not just a fiber) stops making progress while waiting for another task, a lock, or an unbounded computation.
+
+| Rule | Statement |
+| :--- | :--- |
+| NB-01 | **Gate bound.** A `SYNC-GATE` body performs at most `gate_ops_max` memory operations (default `256`, **PENDING R3-NB-01**), no loop whose trip count depends on input size, no allocation, no I/O, no wait on a `$handle`, and at most the one platform primitive named in its table row. Work that is O(input) is never a gate. |
+| NB-02 | **Gates are commits, not computations.** All computation happens ASYNC into a private staging object; the gate is one atomic publish of it (CAS, pointer swap, or rename). If a step cannot be expressed as a staged publish, it is ASYNC and not a gate. |
+| NB-03 | **No blocking join.** Every join is a dependency counter; the task that decrements it to zero runs the continuation. `await` parks only the calling fiber, never the worker thread, and no worker thread ever sleeps on a handle. |
+| NB-04 | **COMPUTE is sliced.** A COMPUTE step has a slice budget (default `10_000` IR-node visits, **PENDING R3-NB-01**); when it exceeds the budget it yields at its next safepoint and resumes as an ASYNC continuation, so a COMPUTE step cannot starve ASYNC work. |
+| NB-05 | **Backpressure never blocks.** A reservation on a bounded queue or memory budget returns a `Pending` handle; the producer fiber parks and its worker takes other work. |
+| NB-06 | **Order by key, not by arrival.** Any ordering that influences output (symbol resolution ties, section layout, diagnostics order) is decided by a deterministic key; completion order and which task is the last arriver never influence output (Section 1.5). |
+| NB-07 | **Gates do not nest** and a task holds at most one gate at a time; two gates on different shards may run concurrently. |
+| NB-08 | **Cancellation never waits.** Every stage polls a `CancelToken` at yield points; cancelling a stage drops its staging object and returns immediately. |
+| NB-09 | **Measurement.** Each gate records its operation count. `vetra check --gates` verifies NB-01 statically on gate bodies; a runtime overrun raises a warning diagnostic (no numeric code yet, **PENDING R3-NB-03**) and never aborts a build. Non-normative target: p99 gate time <= `20 us` on a reference x86-64 host. |
+| NB-10 | **Stage order is a data dependency.** No stage is a barrier by itself; the only whole-program joins are the ones listed in Section 15.9, each a dependency counter (NB-03). |
+
+## 15.9 Stage-by-Stage Non-Blocking Redesign of the Three Gates
+
+### 15.9.1 Module graph and cycle check (stage 2): incremental, frontier-dispatched
+
+- Imports are discovered while files are parsed (stage 1). Each batch of newly discovered `$import` edges is added to a private graph shard and checked by an *incremental* Tarjan SCC in ASYNC tasks; no task waits for the whole program's graph.
+- A module is dispatched to stage 3+ as soon as the SCC verdict of its *import closure* is `Acyclic` (published by one CAS, NB-02). Modules whose closure is still being discovered do not hold back modules whose closure is complete.
+- Determinism: when a cycle exists, the reported cycle is the lexicographically smallest cycle by canonical module path, independent of discovery order (NB-06); `ERR_COMP_DAG_CYCLE` carries it, and no module on or downstream of the cycle is dispatched.
+
+### 15.9.2 Symbol table (stage 3): sharded epochs, no global lock
+
+- The symbol table is split into hash shards by canonical module path. A module commits its `$export` surface by one CAS of its shard's version pointer to a fully built, immutable table (staged ASYNC first, NB-02); readers pin an epoch vector and never see a torn definition.
+- There is no global lock. Two modules in different shards commit concurrently; two commits to the same shard are ordered by CAS retry, and retries re-run only the cheap merge, never the module's analysis.
+
+### 15.9.3 Link-edit (stage 11): an ASYNC pipeline with one O(1) publish gate
+
+| Sub-stage | Work | Class | Waits for |
+| :--- | :--- | :--- | :--- |
+| 11a Ingest | as each object finishes stage 10, its symbols and relocations enter the sharded link symbol table | ASYNC, per object | only that object |
+| 11b Resolve + GC + ICF | strong/weak/COMDAT resolution, `--gc-sections`, `--icf=safe`, duplicate/undefined detection; parallel over sorted chunks; ties decided by the `input order` key, never by arrival (NB-06) | ASYNC, per chunk | dependency counter "all inputs ingested" (NB-03) |
+| 11c Layout freeze | section layout by the stable key `(output section, alignment desc, input order)`; `O(output sections)` | COMPUTE, sliced (NB-04) | 11b |
+| 11d Relocate + write | relocation application, veneer/thunk insertion, PLT/GOT synthesis, section writes into a staging file or `$vmem` buffer; the SHA-256 build-id is computed by a *streaming hasher that consumes completed chunks in order*, so the value is identical to hashing the final file | ASYNC, per chunk | 11c; chunk `i` of the hash waits only on chunks `< i` |
+| 11e Publish | one atomic rename / CAS of the staged output to the final path (and cache entry) | **SYNC-GATE, O(1)** | 11d dependency counter |
+
+- **What remains a true dependency.** Whole-program resolution needs every input present. That single dependency is a counter (11a to 11b), not a blocked thread. The compiler hides it by (a) overlapping 11a with codegen of the remaining units, (b) linking independent outputs (several executables or shared objects in one workspace) concurrently, and (c) *incremental relink*: the result of 11b for an unchanged input is cached by content hash (`.vtramk`, Section 17.2), so a one-function change redoes only the affected chunks.
+- **External linkers.** For `-C linker=ld.lld|ld|link.exe` the linker runs as a child process behind a `$handle` (the driver does not wait on a thread); the only gate in the driver is the publish of its staged output.
+- **Equivalence.** The emitted bytes are identical to the former barrier design (Section 1.5): layout, relocation order, padding, symbol-table order and build-id depend only on sorted keys and the ordered hash.
+
+## 15.10 Non-Blocking Execution Runtime (Threads and Worker Processes)
+
+- **Scheduler.** Work-stealing pool of worker threads running fibers; `$handle` completion resumes the awaiting fiber on any worker. No pass uses a blocking primitive (mutex wait, condition-variable wait, thread join); shared state is immutable-after-publish or updated by CAS.
+- **Optional out-of-process workers.** `-C worker_mode=thread` (default) or `process`. In `process` mode a codegen-unit task is sent to a worker process over a non-blocking channel (a `$chan` over a shared `$vmem` ring, or a socket on hosts without shared memory); the driver learns of completion through `$intr`, never by a blocking read. A worker crash or timeout re-issues the task (stages 1-10 are pure functions of their inputs, so a retry is idempotent); output bytes are identical for `thread` and `process` mode, for any worker count (Section 1.5). The mode, channel type and default are **PENDING R3-NB-02**.
+- **Streaming between stages.** A function's VIR flows to instruction selection while other functions of the same module are still being optimized (per-function granularity, NB-10); an object flows into link ingest (11a) while other units are still emitting.
+- **Bootstrap exception.** Stage 0/1 of the bootstrap (Section 11.3) are single-threaded and synchronous because the seed has no async runtime; this is outside the engine's runtime contract and is the only place NB-01..NB-10 do not apply.
+
+### 15.10.1 Gate inventory after the redesign
+
+| Gate | Primitive | Bound | Moved out of the gate into ASYNC |
+| :--- | :--- | :--- | :--- |
+| DAG verdict publish | one CAS | O(1) | incremental Tarjan SCC, graph shard updates |
+| Symbol shard epoch commit | one CAS per shard | O(1) | table build, merge, duplicate detection |
+| Link publish (11e) | atomic rename / CAS | O(1) | resolution, GC, ICF, layout, relocation, section writes, checksum |
+| `vmem.pin`/`vmem.unpin` page-table commit | one page-table update | O(pages in one request), request capped at `gate_pin_pages_max` (default `512`, **PENDING R3-NB-01**); larger requests are split into several gates | planning, tier selection, migration (`vmem.migrate` is ASYNC) |
+| State-machine transition (Section 15.6) | one CAS of the active state pointer | O(1) | state payload preparation |
 
 ---
 
@@ -1175,7 +1237,7 @@ Compiler-internal helpers are ordinary `$fn`s in `$std::compiler::driver` named 
 | Thread-safety | Front-end is data-parallel per translation unit; the shared symbol table is append-only and published via epoch swap; mid-end passes run per-function in parallel, module-level passes are serialized |
 | Memory ownership | Each pass owns its output arena; the arena is released to `$vmem` (`$tier2_dram`) in bulk when the next pass commits (no per-node frees); spilled cold arenas may be demoted to `$tier4_zram`/`$tier5_storage` under memory pressure |
 | Determinism | Given identical inputs, flags and `__comp_passes__`, the emitted object bytes MUST be identical on every host (no timestamps, no absolute paths, no hash-map iteration order dependence) |
-| Execution class | whole-driver call is `ASYNC` (`$handle[BuildResult]`); `vetrac` the process awaits it; the three gates of Section 15.7 are the only SYNC-GATEs |
+| Execution class | whole-driver call is `ASYNC` (`$handle[BuildResult]`); `vetrac` the process awaits it; the three O(1) publish gates of Section 15.7 are the only SYNC-GATEs, each bounded by NB-01 |
 
 ## 16.3 Edge Cases & Required Behavior
 

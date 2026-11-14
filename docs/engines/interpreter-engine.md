@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**. For deterministic `.vmar` VM bytecode, AST, and constant-pool cache persistence, see [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::marshal`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__wube_jit__` & `__wube_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
-- **NOTE (execution classes)**: all evaluation, tier-up, JIT compilation and REPL operations are `ASYNC` (they return a `$handle[T]` or complete through `$intr` / `$intr_cycle`) unless labelled `SYNC-GATE`. The only synchronous gates of this engine are: the trap/safepoint top half (ISR acknowledge and the atomic `__pipeline__` slot commit), the page-table/TLB commit that makes JIT code executable (W^X `RW` -> `RX` plus I-cache coherence), the OSR/deoptimization frame commit, the capability/ECC trap, and constant-time zeroization of freed secret-bearing frames. Section 18.7 and Section 24.3 tabulate them.
+- **NOTE (execution classes)**: all evaluation, tier-up, JIT compilation and REPL operations are `ASYNC` (they return a `$handle[T]` or complete through `$intr` / `$intr_cycle`) unless labelled `SYNC-GATE`. The only synchronous gates of this engine are: the trap/safepoint top half (ISR acknowledge and the atomic `__pipeline__` slot commit), the page-table/TLB commit that makes JIT code executable (W^X `RW` -> `RX` plus I-cache coherence), the OSR/deoptimization frame commit, the capability/ECC trap, and constant-time zeroization of freed secret-bearing frames. Every gate is a bounded O(1)-class commit under the Non-Blocking Contract of Section 18.8; Section 18.7, Section 18.9 (stage table) and Section 24.3 tabulate them.
 - **NOTE (error codes)**: engine failures are values of `InterpError` (`@error_band("E9460..E9499")`, Section 24.1). `$vmem`/`__vetragot__`/ECC faults keep their registry codes `E8301`-`E8317`.
 - **NOTE (directive family and evaluation spellings)**: the interpreter directive blocks (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) and the runtime forms `$inptreval("<source>" ...)` / `$inptrexec('''...''')` / `$probe { ... }` are **defined by this document**. Owner decision (2026-11-13): the old keyword `$eval` is retired; compile-time evaluation is `$cmplreval <const-expr>` (`docs/conventions/containers-and-constants.md` Section 1.5), run-time interpreter evaluation is `$inptreval(...)`, and the live-probe block is `$probe { ... }`. The three are distinct keywords, so no whitespace rule is needed (Section 2.4).
 
@@ -885,7 +885,7 @@ The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine
 ## 18.5 Catastrophic Bytecode Traps & Synchronous Deoptimization Fallback
 - If a severe bytecode fault (stack corruption, unresolvable dynamic cast, or illegal instruction trap) occurs:
   1. The VM intercepts the fault before process crash.
-  2. Degrades the faulted execution thread to a **deterministic synchronous deoptimization fallback mode**: pauses async JIT worker pipelines, captures an OSR safepoint snapshot, and serializes execution in a strict single-step lock-step interpreter.
+  2. Degrades **only the faulted fiber** to a **deterministic deoptimization fallback mode**: captures an OSR safepoint snapshot, raises a *quarantine flag* on the affected function's code epoch (JIT workers keep compiling everything else and only hold the *publication* of that function's entries), and runs the fiber in a strict single-step lock-step interpreter that yields to the scheduler after every step, so other fibers and REPL input keep running. A VM-integrity trap (corruption of the VM's own structures, not of guest state) may still stop all JIT publication until the snapshot is taken (**PENDING R3-NB-05**).
   3. Quarantines the offending instruction, safely surfaces a rich diagnostic report, and recovers the REPL or script context without crashing.
 
 ## 18.6 Formal Asynchronous Interpreter State Machine (`$stmac`)
@@ -927,7 +927,7 @@ A fatal trap can only be raised from `$state_ainterp_async_executing`; traps det
 | :--- | :--- | :--- |
 | **Frame/opcode trap top half & OSR safepoint commit** | `SYNC-GATE` (top-half ISR ack + atomic frame commit) | Acknowledges illegal-instruction / stack-overflow traps, captures OSR safepoint frames and commits `$deopt` register state atomically before fallback. |
 | **W^X code-page `RW`->`RX` transition & I-cache sync** | `SYNC-GATE` (TLB/page-table commit) | `mprotect`/`VirtualProtect`/`pthread_jit_write_protect_np` plus `__clear_cache`-class / `DC CVAU`+`IC IVAU`+`DSB ISH`+`ISB` so stale instructions are never fetched. |
-| **Ring-0 `__pipeline__` slot commit** | `SYNC-GATE` (atomic slot commit) | Commits PB-FCFE waitlist slots (`cmpxchg16b` / `ldaxp`+`stlxp`) and freezes async JIT workers on catastrophic VM traps. |
+| **Ring-0 `__pipeline__` slot commit** | `SYNC-GATE` (atomic slot commit) | Commits PB-FCFE waitlist slots (`cmpxchg16b` / `ldaxp`+`stlxp`, one lock-free 16-byte CAS) and, on a catastrophic trap, raises the per-function quarantine flag of Section 18.5 (it does not freeze JIT workers). |
 | **Zeroization of freed secret-bearing frames** | `SYNC-GATE` (constant-time zeroization) | Frames that held `$tier1_secure_sram` values are wiped in constant time on frame pop and on deopt. |
 | **Bytecode fibers, `$inptreval`/`$inptrexec`, Tier-2/3 JIT compilation, code-cache sweeping, `.vmar` I/O** | `ASYNC` (`$async`, `$handle[T]`) | Cooperative bytecode fibers, interactive evaluations, background compilation, all return `$handle[T]`. |
 | **Hot-path profiling & `$spec_predict` decode** | `ASYNC` (`$intr`, `$intr_cycle`) | Safepoint/PMU counters fire `$intr` tier-up triggers; `$intr_cycle` drives `$spec_predict` operand pre-fetch and token-bucket rate metering. |
@@ -953,10 +953,55 @@ $async $fn:"eval_with_jit_async"(&mut VmSession vm, str expr) -> Result[Value, I
 
 **Failure & Stability Invariants**:
 1. Newly emitted Tier-2/3 native code is never executable until the W^X `RX` page-table commit + I-cache coherence barrier completes (the `SYNC-GATE` above).
-2. Any fatal bytecode trap (`$state_ainterp_catastrophic_trap`) triggers the synchronous OSR safepoint gate so no partially deoptimized frame is ever resumed by an async worker.
+2. Any fatal bytecode trap (`$state_ainterp_catastrophic_trap`) triggers the bounded OSR safepoint commit so no partially deoptimized frame is ever resumed by an async worker; the lock-step fallback that follows is per fiber and cooperative (Section 18.5), never a stop-the-world.
 
 
 ---
+
+
+## 18.8 Non-Blocking Contract (shared with the compiler)
+
+The interpreter obeys the same rules NB-01..NB-10 as the compiler ([`compilation-engine.md`](compilation-engine.md) Section 15.8): a gate body is bounded (`gate_ops_max`, default `256`), allocation-free and I/O-free (NB-01); a gate is one atomic publish of a staged object (NB-02); joins are dependency counters and `await` parks only a fiber (NB-03); COMPUTE yields at safepoints (NB-04); backpressure returns `Pending` (NB-05); order is by key, not arrival (NB-06); gates do not nest (NB-07); cancellation never waits (NB-08); gates are measured (NB-09). Interpreter-specific rules:
+
+| Rule | Statement |
+| :--- | :--- |
+| IB-01 | **Seal batching.** JIT code is sealed per blob of at most `seal_blob_max` bytes (default `64 KiB`, **PENDING R3-NB-01**); a larger compile result is cut into segments, each sealed in its own bounded gate, and the entry cell is published (one atomic store) only after every segment is sealed, so an unsealed segment is never reachable. |
+| IB-02 | **The page-table flip leaves the gate where the platform allows.** Where the host offers per-thread write protection (`pthread_jit_write_protect_np`) or a dual mapping of the same physical pages (a writable view and an executable view, e.g. `memfd` double-mapping on Linux), the writer uses the writable view and no process-wide `RW`->`RX` flip happens; the gate then contains only the instruction-cache coherence step and the entry publish. On hosts with neither (plain `mprotect`/`VirtualProtect`) the flip stays in the gate, limited to the pages of one blob (IB-01). Policy and platform list: **PENDING R3-NB-04**. |
+| IB-03 | **Deopt is scoped.** A deopt or trap affects the faulting fiber and the code epoch of the affected function; other fibers and all JIT workers continue (Section 18.5). |
+| IB-04 | **Secret zeroization is bounded.** Constant-time zeroization of a popped frame is O(frame size) and is a gate only for frames up to `max_secret_frame_bytes` (default `4096`, **PENDING R3-NB-01**); a larger secret-bearing region is made unreachable (quarantined) at the gate and wiped by an ASYNC constant-time task before its memory is reused. |
+| IB-05 | **Traps are two-halved.** The top half acknowledges the trap and enqueues a handler task (O(1)); all classification, diagnostics and recovery run in the ASYNC bottom half. |
+| IB-06 | **Input never blocks evaluation.** The REPL reader runs on its own fiber; a long evaluation never delays prompt handling, `:cancel`, or other sessions. |
+
+## 18.9 Interpreter Pipeline Map (Stage Table)
+
+| # | Stage | Input -> Output | Granularity | Execution class | Gate? |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| I0 | Session admit + limit check | request -> admitted request | per request | COMPUTE (O(1)) | no |
+| I1 | Lex + parse (dual-worker $\Delta$-offset, Section 16) | bytes -> tokens -> AST | per buffer / per line | ASYNC | no |
+| I2 | Name resolution + `ConcurrentFwdSymTable` | AST -> bound AST | per definition | ASYNC (a forward reference parks the fiber) | no |
+| I3 | Type inference + feedback seeding | bound AST -> typed AST | per function | ASYNC | no |
+| I4 | Bytecode emission (Tier 0/1) | typed AST -> `.vmar` code object | per function | ASYNC | no |
+| I5 | Bytecode verification (Section 20) | code object -> verified code object | per code object | ASYNC | no |
+| I6 | Dispatch (Tier 0/1) | verified code -> effects | per fiber, between safepoints | COMPUTE (slice = safepoint interval, default `1 ms` of work, NB-04), ASYNC across fibers | no |
+| I7 | Profiling + tier-up request | counters -> compile request | per function / loop | ASYNC (`$intr` handler: enqueue only, O(1)) | no |
+| I8 | Tier-2/3 compile (Section 22) | feedback + bytecode -> machine code (RW) | per request, on JIT workers | ASYNC | no |
+| I9 | Seal | RW blob -> sealed RX blob | per blob of `<= seal_blob_max` | COMPUTE (stage) + gate | **SYNC-GATE** (bounded, IB-01/IB-02) |
+| I10 | Entry publish | sealed blob -> entry cell | per function | atomic store | **SYNC-GATE-class, O(1)** (same gate as I9 when the platform needs no flip) |
+| I11 | OSR / deopt commit | live frame -> lower-tier frame | per frame, `O(live registers)` bounded by `max_frame_regs` | top half **SYNC-GATE**, remainder ASYNC (IB-03, IB-05) | yes (bounded) |
+| I12 | Sweep, checkpoint, `.vmar` I/O | not-entrant code, sessions -> reclaimed memory, slots | per epoch / per artifact | ASYNC | no |
+
+Stage order is a data dependency (NB-10): I2 of a definition starts when its I1 output is published, and a function runs in Tier 0/1 immediately after I5 while its Tier-2/3 compile (I7..I10) proceeds in the background; execution never waits for I8, and the entry cell moves to the new code only at I10.
+
+### 18.9.1 Gate inventory
+
+| Gate | Primitive | Bound | Moved out of the gate into ASYNC |
+| :--- | :--- | :--- | :--- |
+| Seal (I9) | instruction-cache coherence (+ page flip only where IB-02 requires it) | one blob, `<= seal_blob_max` | emission, patching, relocation, verification of the blob |
+| Entry publish (I10) | one atomic store | O(1) | nothing remains: the blob was fully built and sealed |
+| Trap top half / OSR commit (I11) | ack + one frame commit | `O(max_frame_regs)` | trap classification, diagnostics, recovery, lock-step fallback |
+| `__pipeline__` slot commit | one 16-byte CAS | O(1) | waitlist scheduling, PB-FCFE dispatch |
+| Secret-frame zeroization | constant-time wipe | `<= max_secret_frame_bytes` | wipe of larger regions (quarantine at the gate, wipe ASYNC) |
+| `$vmem` mapping commit | one page-table update | one request, `<= gate_pin_pages_max` pages (default `512`) | placement, tier choice, zero-fill (lazy) |
 
 ---
 
@@ -1384,7 +1429,7 @@ $cls: "Session" {
 
 | Class | Operations |
 | :--- | :--- |
-| `SYNC-GATE` (minimal) | trap/safepoint top half and OSR/deopt frame commit; W^X `RX` commit + I-cache sync; Ring-0 `__pipeline__` slot commit; constant-time zeroization of secret-bearing frames; capability/ECC trap entry |
+| `SYNC-GATE` (minimal) | trap/safepoint top half and OSR/deopt frame commit; W^X `RX` commit + I-cache sync; Ring-0 `__pipeline__` slot commit; constant-time zeroization of secret-bearing frames; capability/ECC trap entry; each bounded by NB-01 and IB-01..IB-05 (Sections 18.8, 18.9.1) |
 | `ASYNC` | everything else: `eval`/`exec`/`load`/`call`, tier-up requests, JIT compilation, code sweeping, verifier runs, checkpointing, `.vmar` I/O |
 | `COMPUTE` | `tier_of`, `stats`, `:type`/`:ast`/`:bc`, bytecode dispatch inside one fiber between safepoints |
 
