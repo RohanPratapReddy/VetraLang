@@ -48,7 +48,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `MV` | Multivariable calculus and optimization | `0x79`-`0x83` | `0x7900`-`0x83FF` | 2,816 | 2,717 | 0 | 99 | 96.5% |
 | `COMB` | Permutations, combinations and combinatorics | `0x84`-`0x8C` | `0x8400`-`0x8CFF` | 2,304 | 1,341 | 0 | 963 | 58.2% |
 | `PROB` | Probability and statistics | `0x8D`-`0x96` | `0x8D00`-`0x96FF` | 2,560 | 2,560 | 1,425 | 0 | 100.0% |
-| `SEQ` | Sequences and series | `0x97`-`0x9E` | `0x9700`-`0x9EFF` | 2,048 | 493 | 0 | 1,555 | 24.1% |
+| `SEQ` | Sequences and series | `0x97`-`0x9E` | `0x9700`-`0x9EFF` | 2,048 | 910 | 0 | 1,138 | 44.4% |
 | `P_MECH` | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F`-`0xA7` | `0x9F00`-`0xA7FF` | 2,304 | 1,573 | 0 | 731 | 68.3% |
 | `P_OPT` | Physics: optics | `0xA8`-`0xAC` | `0xA800`-`0xACFF` | 1,280 | 733 | 0 | 547 | 57.3% |
 | `P_THERM` | Physics: thermodynamics and statistical mechanics | `0xAD`-`0xB3` | `0xAD00`-`0xB3FF` | 1,792 | 1,720 | 0 | 72 | 96.0% |
@@ -66,7 +66,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 332 | 0 | 436 | 43.2% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **46,801** patterns; **45,376** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
+Totals: **47,218** patterns; **45,793** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 

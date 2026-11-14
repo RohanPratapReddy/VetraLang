@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**46,801 entries** in **456 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**47,218 entries** in **476 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -37,7 +37,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | MV | Multivariable calculus and optimization | `0x7900`-`0x83FF` | 2,717 | 0 | 2,816 |
 | COMB | Permutations, combinations and combinatorics | `0x8400`-`0x8CFF` | 1,341 | 0 | 2,304 |
 | PROB | Probability and statistics | `0x8D00`-`0x96FF` | 2,560 | 1,425 | 2,560 |
-| SEQ | Sequences and series | `0x9700`-`0x9EFF` | 493 | 0 | 2,048 |
+| SEQ | Sequences and series | `0x9700`-`0x9EFF` | 910 | 0 | 2,048 |
 | P_MECH | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F00`-`0xA7FF` | 1,573 | 0 | 2,304 |
 | P_OPT | Physics: optics | `0xA800`-`0xACFF` | 733 | 0 | 1,280 |
 | P_THERM | Physics: thermodynamics and statistical mechanics | `0xAD00`-`0xB3FF` | 1,720 | 0 | 1,792 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **46,801** patterns; 45,376 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **47,218** patterns; 45,793 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -517,6 +517,26 @@ Assigned **46,801** patterns; 45,376 sit in their domain block and **1,425** are
 | 454 | [Computed periods and amplitudes of named oscillators: pendulum, hard Duffing, Van der Pol](#part-454--computed-periods-and-amplitudes-of-named-oscillators-pendulum-hard-duffing-van-der-pol) | 1 | 14 |
 | 455 | [Integrating factors of special types: mu(x), mu(y), mu(x*y), mu(x + y), power and exponential factors, with first integrals (checked by RK4 conservation)](#part-455--integrating-factors-of-special-types-mux-muy-muxy-mux--y-power-and-exponential-factors-with-first-integrals-checked-by-rk4-conservation) | 1 | 11 |
 | 456 | [Taylor-series solutions of classical initial-value problems](#part-456--taylor-series-solutions-of-classical-initial-value-problems) | 1 | 14 |
+| 457 | [Fibonacci and Lucas numbers: identities, sums, divisibility and special values (machine-checked)](#part-457--fibonacci-and-lucas-numbers-identities-sums-divisibility-and-special-values-machine-checked) | 1 | 50 |
+| 458 | [Fibonacci and Lucas numbers: periods, rank of apparition, primes, perfect powers and reciprocal sums (machine-checked)](#part-458--fibonacci-and-lucas-numbers-periods-rank-of-apparition-primes-perfect-powers-and-reciprocal-sums-machine-checked) | 1 | 51 |
+| 459 | [Linear recurrence sequences: Pell, Jacobsthal, Padovan, Perrin, tribonacci, k-bonacci and Lucas sequences (machine-checked)](#part-459--linear-recurrence-sequences-pell-jacobsthal-padovan-perrin-tribonacci-k-bonacci-and-lucas-sequences-machine-checked) | 1 | 34 |
+| 460 | [Lucas sequences, Fibonacci polynomials and the algebra of linear recurrences (machine-checked)](#part-460--lucas-sequences-fibonacci-polynomials-and-the-algebra-of-linear-recurrences-machine-checked) | 1 | 18 |
+| 461 | [Algorithms for linear recurrences: Berlekamp-Massey, Hankel rank, Fiduccia, partial fractions and matrix power (machine-checked)](#part-461--algorithms-for-linear-recurrences-berlekamp-massey-hankel-rank-fiduccia-partial-fractions-and-matrix-power-machine-checked) | 1 | 20 |
+| 462 | [Holonomic](#part-462--holonomic) | 2 | 24 |
+| 463 | [Named integer sequences with recurrences, generating functions and asymptotics](#part-463--named-integer-sequences-with-recurrences-generating-functions-and-asymptotics) | 1 | 4 |
+| 464 | [Sequence transformations of integer sequences: binomial, Stirling, Lah, Euler, invert and Hankel transforms with worked examples (machine-checked)](#part-464--sequence-transformations-of-integer-sequences-binomial-stirling-lah-euler-invert-and-hankel-transforms-with-worked-examples-machine-checked) | 1 | 13 |
+| 465 | [Automatic and morphic sequences, Sturmian words, Beatty sequences and Gray/de Bruijn constructions (machine-checked)](#part-465--automatic-and-morphic-sequences-sturmian-words-beatty-sequences-and-grayde-bruijn-constructions-machine-checked) | 2 | 27 |
+| 466 | [Nonlinear recurrences and self-referential sequences: Somos, Gijswijt, Van Eck, Hofstadter, Stern, Collatz (machine-checked)](#part-466--nonlinear-recurrences-and-self-referential-sequences-somos-gijswijt-van-eck-hofstadter-stern-collatz-machine-checked) | 1 | 17 |
+| 467 | [Sequence transformations and convergence acceleration: methods with exact worked examples (machine-checked)](#part-467--sequence-transformations-and-convergence-acceleration-methods-with-exact-worked-examples-machine-checked) | 1 | 18 |
+| 468 | [Order and rate of convergence of iterations: definitions, root finders and fixed-point methods (machine-checked)](#part-468--order-and-rate-of-convergence-of-iterations-definitions-root-finders-and-fixed-point-methods-machine-checked) | 1 | 19 |
+| 469 | [Finite-difference interpolation formulas, operator calculus and Newton series (machine-checked)](#part-469--finite-difference-interpolation-formulas-operator-calculus-and-newton-series-machine-checked) | 1 | 19 |
+| 470 | [Sequence spaces, summability methods, Banach limits, Tauberian theorems and sequence inequalities](#part-470--sequence-spaces-summability-methods-banach-limits-tauberian-theorems-and-sequence-inequalities) | 1 | 33 |
+| 471 | [Recurrences from algorithms: exact solutions of divide-and-conquer, sorting, search and number-theoretic algorithm recurrences (machine-checked)](#part-471--recurrences-from-algorithms-exact-solutions-of-divide-and-conquer-sorting-search-and-number-theoretic-algorithm-recurrences-machine-checked) | 1 | 15 |
+| 472 | [Further named integer sequences: figurate-geometric counts, restricted partitions, digit and arithmetic classes](#part-472--further-named-integer-sequences-figurate-geometric-counts-restricted-partitions-digit-and-arithmetic-classes) | 1 | 7 |
+| 473 | [Horadam and metallic-mean sequences, generating functions of powers, and periods of linear recurrences modulo m (machine-checked)](#part-473--horadam-and-metallic-mean-sequences-generating-functions-of-powers-and-periods-of-linear-recurrences-modulo-m-machine-checked) | 1 | 16 |
+| 474 | [Limits of named sequences with convergence rates](#part-474--limits-of-named-sequences-with-convergence-rates) | 1 | 14 |
+| 475 | [Iterations with exactly solvable error recursions: reciprocal, inverse square root, Schulz, Bernoulli, Laguerre and Durand-Kerner methods (machine-checked)](#part-475--iterations-with-exactly-solvable-error-recursions-reciprocal-inverse-square-root-schulz-bernoulli-laguerre-and-durand-kerner-methods-machine-checked) | 1 | 11 |
+| 476 | [Number triangles beyond the classical Stirling and Eulerian families: second-order Eulerian, associated Stirling, Legendre-Stirling, central factorial, type-B Eulerian and Bessel triangles (recurrences verified)](#part-476--number-triangles-beyond-the-classical-stirling-and-eulerian-families-second-order-eulerian-associated-stirling-legendre-stirling-central-factorial-type-b-eulerian-and-bessel-triangles-recurrences-verified) | 1 | 7 |
 
 ---
 
@@ -63729,3 +63749,839 @@ Assigned **46,801** patterns; 45,376 sit in their domain block and **1,425** are
 | `0x54CA` | `y'' = y**2 + x, y(0) = y'(0) = 0` | `y = x**3/6 + x**8/2016 + x**13/943488 + 95*x**18/48502831104 + ...` |
 | `0x54CB` | `y'' = x*y**2, y(0) = 1, y'(0) = 0` | `y = 1 + x**3/6 + x**6/90 + x**9/1440 + x**12/25920 + x**15/486000 + ...` |
 | `0x54CC` | `y'' = -x*y, y(0) = 1, y'(0) = 0` | `y = 1 - x**3/6 + x**6/180 - x**9/12960 + x**12/1710720 - x**15/359251200 + ... (a combination of Ai(-x) and Bi(-x))` |
+
+---
+
+## Part 457 — Fibonacci and Lucas numbers: identities, sums, divisibility and special values (machine-checked)
+
+### 457.1 Fibonacci and Lucas product, addition and multiplication identities
+
+#### 457.1.1 Products, squares and multiple-angle formulas
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x98ED` | `Catalan's identity (Fibonacci)` | `F_n**2 - F_(n-r) F_(n+r) = (-1)**(n-r) F_r**2 for all integers n, r (r = 1 is Cassini's identity)` |
+| `0x98EE` | `Vajda's identity` | `F_(n+i) F_(n+j) - F_n F_(n+i+j) = (-1)**n F_i F_j for all integers n, i, j` |
+| `0x98EF` | `Fibonacci addition formula` | `F_(m+n) = F_(m+1) F_n + F_m F_(n-1) = F_m L_n - (-1)**n F_(m-n); matrix form Q**(m+n) = Q**m Q**n with Q = [[1,1],[1,0]]` |
+| `0x98F0` | `Fibonacci doubling through Lucas` | `F_(2n) = F_n L_n = F_(n+1)**2 - F_(n-1)**2` |
+| `0x98F1` | `Fast-doubling pair` | `F_(2n+1) = F_(n+1)**2 + F_n**2 and F_(2n) = F_n (2 F_(n+1) - F_n): computes F_n with O(log n) multiplications` |
+| `0x98F2` | `Fibonacci tripling` | `F_(3n) = 5 F_n**3 + 3 (-1)**n F_n = F_(n+1)**3 + F_n**3 - F_(n-1)**3` |
+| `0x98F3` | `Fibonacci quintupling` | `F_(5n) = 25 F_n**5 + 25 (-1)**n F_n**3 + 5 F_n` |
+| `0x98F4` | `Lucas doubling` | `L_(2n) = L_n**2 - 2 (-1)**n = 5 F_n**2 + 2 (-1)**n` |
+| `0x98F5` | `Lucas tripling` | `L_(3n) = L_n**3 - 3 (-1)**n L_n` |
+| `0x98F6` | `Lucas-Fibonacci conic identity` | `L_n**2 - 5 F_n**2 = 4 (-1)**n, so (L_n, F_n) are solutions of x**2 - 5 y**2 = +-4` |
+| `0x98F7` | `Mixed product F times L` | `F_m L_n = F_(m+n) + (-1)**n F_(m-n)` |
+| `0x98F8` | `Lucas product` | `L_m L_n = L_(m+n) + (-1)**n L_(m-n)` |
+| `0x98F9` | `Fibonacci product` | `5 F_m F_n = L_(m+n) - (-1)**n L_(m-n)` |
+| `0x98FA` | `Linear relations between F and L` | `L_n = F_(n-1) + F_(n+1) = 2 F_(n+1) - F_n; 5 F_n = L_(n-1) + L_(n+1) = 2 L_(n+1) - L_n` |
+| `0x98FB` | `Negative indices` | `F_(-n) = (-1)**(n+1) F_n and L_(-n) = (-1)**n L_n (extension by running the recurrence backwards)` |
+| `0x98FC` | `Gelin-Cesaro identity` | `F_n F_(n+1) F_(n+3) F_(n+4) - F_(n+2)**4 = -1 for n >= 0` |
+| `0x98FD` | `Difference of consecutive squares` | `F_(n+1)**2 - F_n**2 = F_(n-1) F_(n+2) and F_(n+2)**2 - F_(n+1)**2 = F_n F_(n+3)` |
+| `0x98FE` | `Cube of a Fibonacci number` | `F_n**3 = (F_(3n) - 3 (-1)**n F_n)/5` |
+| `0x98FF` | `Square of a Fibonacci number` | `F_n**2 = (L_(2n) - 2 (-1)**n)/5 and L_n**2 = L_(2n) + 2 (-1)**n` |
+| `0x9900` | `Cassini-type identity for Lucas numbers` | `L_(n+1) L_(n-1) - L_n**2 = 5 (-1)**(n+1)` |
+| `0x9901` | `Mixed Cassini identity` | `F_(n+1) L_n - F_n L_(n+1) = 2 (-1)**n` |
+| `0x9902` | `Fibonacci as a product of cosines` | `F_n = prod_(k=1..floor((n-1)/2)) (1 + 4 cos(k pi/n)**2) for n >= 2` |
+
+#### 457.1.2 Sums of Fibonacci and Lucas numbers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9903` | `Sum of Fibonacci numbers` | `sum_(k=1..n) F_k = F_(n+2) - 1` |
+| `0x9904` | `Sum of odd-index Fibonacci numbers` | `sum_(k=1..n) F_(2k-1) = F_(2n)` |
+| `0x9905` | `Sum of even-index Fibonacci numbers` | `sum_(k=1..n) F_(2k) = F_(2n+1) - 1` |
+| `0x9906` | `Alternating Fibonacci sum` | `sum_(k=1..n) (-1)**(k+1) F_k = 1 + (-1)**(n+1) F_(n-1) for n >= 1` |
+| `0x9907` | `Sum of Fibonacci squares` | `sum_(k=0..n) F_k**2 = F_n F_(n+1) (area of the nested Fibonacci squares)` |
+| `0x9908` | `Sum of consecutive products, odd stop` | `sum_(k=1..2n-1) F_k F_(k+1) = F_(2n)**2` |
+| `0x9909` | `Sum of consecutive products, even stop` | `sum_(k=1..2n) F_k F_(k+1) = F_(2n+1)**2 - 1` |
+| `0x990A` | `Weighted Fibonacci sum` | `sum_(k=1..n) k F_k = n F_(n+2) - F_(n+3) + 2` |
+| `0x990B` | `Sum of Fibonacci cubes` | `sum_(k=0..n) F_k**3 = (F_(3n+2) + 6 (-1)**(n+1) F_(n-1) + 5)/10 for n >= 1` |
+| `0x990C` | `Sum of Lucas numbers` | `sum_(k=0..n) L_k = L_(n+2) - 1 (so sum_(k=1..n) L_k = L_(n+2) - 3)` |
+| `0x990D` | `Sum of Lucas squares` | `sum_(k=0..n) L_k**2 = L_n L_(n+1) + 2` |
+| `0x990E` | `Sum of F_k L_k` | `sum_(k=0..n) F_k L_k = sum_(k=0..n) F_(2k) = F_(2n+1) - 1` |
+| `0x990F` | `Sum of every third Fibonacci number` | `sum_(k=0..n) F_(3k) = (F_(3n+2) - 1)/2` |
+| `0x9910` | `Sum of F_(4k)` | `sum_(k=0..n) F_(4k) = F_(2n) F_(2n+2)` |
+
+#### 457.1.3 Binomial sums and explicit formulas
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9911` | `Fibonacci as a diagonal sum of Pascal's triangle` | `F_n = sum_(k=0..floor((n-1)/2)) C(n-1-k,k) for n >= 1` |
+| `0x9912` | `Fibonacci and Lucas via binomial coefficients and powers of 5` | `2**(n-1) F_n = sum_(k>=0) C(n,2k+1) 5**k and 2**(n-1) L_n = sum_(k>=0) C(n,2k) 5**k for n >= 1` |
+| `0x9913` | `Lucas as a diagonal sum` | `L_n = sum_(k=0..floor(n/2)) (n/(n-k)) C(n-k,k) for n >= 1` |
+| `0x9914` | `Binomial transform of Fibonacci` | `sum_(k=0..n) C(n,k) F_k = F_(2n), and sum_(k) C(n,k) F_(k+m) = F_(2n+m)` |
+| `0x9915` | `Binomial transform of Lucas` | `sum_(k=0..n) C(n,k) L_k = L_(2n)` |
+| `0x9916` | `Alternating binomial transform of Fibonacci` | `sum_(k=0..n) (-1)**k C(n,k) F_k = -F_n (the Fibonacci sequence is an eigenvector of the inverse binomial transform up to sign)` |
+| `0x9917` | `Binomial sum with powers of 2` | `sum_(k=0..n) C(n,k) 2**k F_k = F_(3n) and sum_(k) C(n,k) 2**k L_k = L_(3n)` |
+| `0x9918` | `Binomial sum of Fibonacci squares` | `for n >= 1: 5 sum_(k=0..n) C(n,k) F_k**2 = 5**(n/2) L_n if n is even, 5**((n+1)/2) F_n if n is odd` |
+| `0x9919` | `Convolution of Fibonacci numbers` | `sum_(k=0..n) F_k F_(n-k) = (n L_n - F_n)/5` |
+| `0x991A` | `Convolution of Fibonacci and Lucas numbers` | `sum_(k=0..n) F_k L_(n-k) = (n+1) F_n` |
+| `0x991B` | `Convolution of Lucas numbers` | `sum_(k=0..n) L_k L_(n-k) = (n+1) L_n + 2 F_(n+1)` |
+| `0x991C` | `Fibonacci numbers by rounding` | `F_n = round(phi**n/sqrt(5)) for n >= 0 (error psi**n/sqrt(5) < 1/2), and L_n = round(phi**n) for n >= 2` |
+| `0x991D` | `Fibonacci exponential generating function` | `sum_(n>=0) F_n x**n/n! = (e**(phi x) - e**(psi x))/sqrt(5) = (2/sqrt(5)) e**(x/2) sinh(sqrt(5) x/2); derivative operator acts as the shift: the derivatives satisfy f'' = f' + f` |
+| `0x991E` | `Fibonacci and Lucas ordinary generating functions` | `sum_(n>=0) F_n x**n = x/(1 - x - x**2), sum_(n>=0) L_n x**n = (2 - x)/(1 - x - x**2), radius of convergence 1/phi; sum_(n>=0) F_(kn) x**n = F_k x/(1 - L_k x + (-1)**k x**2)` |
+
+---
+
+## Part 458 — Fibonacci and Lucas numbers: periods, rank of apparition, primes, perfect powers and reciprocal sums (machine-checked)
+
+### 458.1 Pisano periods and Fibonacci entry points
+
+#### 458.1.1 Pisano period theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x991F` | `Pisano periods of the primes up to 47` | `pi(p) for p = 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47: 3, 8, 20, 16, 10, 28, 36, 18, 48, 14, 30, 76, 40, 88, 32` |
+| `0x9920` | `Pisano periods of m = 1 to 30` | `pi(m) for m = 1..30: 1, 3, 8, 6, 20, 24, 16, 12, 24, 60, 10, 24, 28, 48, 40, 24, 36, 24, 18, 60, 16, 30, 48, 24, 100, 84, 72, 48, 14, 120` |
+| `0x9921` | `Pisano period of a prime power` | `pi(p**k) = p**(k-1) pi(p) for k >= 1 unless p is a Wall-Sun-Sun prime (none known); verified for all prime powers p**k <= 2000` |
+| `0x9922` | `Pisano period of a composite modulus` | `pi(lcm(m,n)) = lcm(pi(m), pi(n)); hence pi(m) = lcm over prime powers p**k \|\| m of pi(p**k)` |
+| `0x9923` | `Parity of Pisano periods` | `pi(m) is even for every m >= 3, and pi(2) = 3, pi(1) = 1` |
+| `0x9924` | `Pisano period at powers of 2 and 5` | `pi(2**k) = 3*2**(k-1) and pi(5**k) = 4*5**k for k >= 1` |
+| `0x9925` | `Pisano period upper bound` | `pi(m) <= 6m for all m >= 1, with equality iff m = 2*5**k for k >= 1 (m = 10, 50, 250, 1250, ...)` |
+| `0x9926` | `Pisano period for primes congruent to +-1 mod 5` | `if p = 1 or 4 (mod 5) then pi(p) divides p - 1; if p = 2 or 3 (mod 5) then pi(p) divides 2(p+1) but not p+1; p = 5 gives 20 and p = 2 gives 3` |
+| `0x9927` | `Period of the Lucas sequence modulo m` | `L_n mod m has period exactly pi(m) when 5 does not divide m; when 5 divides m the period is pi(m) or pi(m)/5 (m = 5: Lucas period 4, Pisano period 20; m = 10: 12 versus 60)` |
+| `0x9928` | `Fibonacci mod 10 and last digits` | `F_n mod 10 has period 60; mod 100 period 300; mod 1000 period 1500; mod 10**k period 15*10**(k-1) for k >= 3` |
+| `0x9929` | `Pisano periods of 10**k` | `pi(10) = 60, pi(100) = 300, pi(1000) = 1500, pi(10000) = 15000 (pi(10**k) = 15*10**(k-1) for k >= 3)` |
+| `0x992A` | `Number of zero residues per Pisano period` | `F_n = 0 mod m occurs for n = 0, z(m), 2 z(m), ... so exactly pi(m)/z(m) times per period` |
+
+#### 458.1.2 Rank of apparition (entry point)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x992B` | `Entry points z(m) for m = 2..30` | `z(m) = least k >= 1 with m dividing F_k: 3, 4, 6, 5, 12, 8, 6, 12, 15, 10, 12, 7, 24, 20, 12, 9, 12, 18, 30, 8, 30, 24, 12, 25, 21, 36, 24, 14, 60` |
+| `0x992C` | `Divisibility characterisation` | `m \| F_n if and only if z(m) \| n; so the set of n with m \| F_n is the ideal z(m) Z` |
+| `0x992D` | `Entry point of a composite` | `z(lcm(m,n)) = lcm(z(m), z(n)); z(p**k) divides p**(k-1) z(p), with equality unless p is a Wall-Sun-Sun prime` |
+| `0x992E` | `Entry point at primes` | `z(p) divides p - (5/p) for p != 2, 5 (Legendre symbol), and z(2) = 3, z(5) = 5; z(p) = p exactly for p = 5` |
+| `0x992F` | `Entry point of Fibonacci and Lucas numbers` | `z(F_n) = n for n >= 5 (n != 1,2); z(L_n) = 2n for n >= 2` |
+| `0x9930` | `Divisibility of Lucas numbers` | `L_m divides L_n iff n/m is an odd integer (m >= 2); L_m divides F_n iff 2m divides n (m >= 2)` |
+| `0x9931` | `GCD of two Lucas numbers` | `gcd(L_m, L_n) = L_d if m/d and n/d are both odd (d = gcd(m,n)); = 2 if 3 \| d and not both odd; = 1 otherwise` |
+| `0x9932` | `Fibonacci residues mod 5` | `F_n mod 5: 0,1,1,2,3,0,3,3,1,4,0,4,4,3,2,0,2,2,4,1 repeating with period 20; every residue 0..4 appears (0 four times)` |
+
+#### 458.1.3 Primes and perfect powers among Fibonacci and Lucas numbers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9933` | `Indices of Fibonacci primes below 400` | `F_n is prime for n = 3, 4, 5, 7, 11, 13, 17, 23, 29, 43, 47, 83, 131, 137, 359 (n = 4 is the only composite index; F_n prime implies n prime or n = 4)` |
+| `0x9934` | `Indices of Lucas primes below 400` | `L_n is prime for n = 0, 2, 4, 5, 7, 8, 11, 13, 16, 17, 19, 31, 37, 41, 47, 53, 61, 71, 79, 113, 313, 353 (L_n prime implies n = 0 or n is prime or a power of 2)` |
+| `0x9935` | `Fibonacci prime index criterion` | `if F_n is prime and n > 4 then n is prime (since F_d \| F_n for d \| n); the converse fails: F_19 = 4181 = 37*113` |
+| `0x9936` | `Lucas number index criterion` | `L_n prime with n >= 1 forces n to be a power of 2 or prime, since L_m \| L_n when n/m is odd` |
+| `0x9937` | `Square Fibonacci numbers (Cohn)` | `F_n is a perfect square only for n = 0, 1, 2, 12 (values 0, 1, 1, 144); searched to n = 399; Cohn proved completeness in 1964` |
+| `0x9938` | `Square Lucas numbers (Cohn)` | `L_n is a perfect square only for L_1 = 1 and L_3 = 4 (n = 1, 3); proved by Cohn (1964), checked here to n = 399` |
+| `0x9939` | `Cube Fibonacci numbers` | `the only cubes in F_n are F_0 = 0, F_1 = F_2 = 1, F_6 = 8 (London and Finkelstein 1969); no others to n = 399` |
+| `0x993A` | `Fibonacci perfect powers (Bugeaud, Mignotte, Siksek)` | `the only perfect powers among Fibonacci numbers are 0, 1, 8 and 144; the only Lucas perfect powers are 1 and 4` |
+| `0x993B` | `Triangular Fibonacci numbers` | `F_n is triangular k(k+1)/2 only for F_n = 1, 3, 21, 55 (n = 1, 2, 4, 8, 10) apart from 0; found to n = 399: n = 1, 2, 4, 8, 10` |
+| `0x993C` | `Common terms of the Fibonacci and Lucas sequences` | `the integers that are both Fibonacci and Lucas numbers are exactly 1, 2, 3 (checked for indices up to 399)` |
+| `0x993D` | `Number of digits of F_n` | `the decimal length of F_n is floor(n log10(phi) - log10(sqrt(5))) + 1 for n >= 2, with log10(phi) = 0.20898764024997873...` |
+
+#### 458.1.4 Zeckendorf representation and reciprocal sums
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x993E` | `Zeckendorf's theorem` | `every integer n >= 1 has a unique representation as a sum of non-consecutive Fibonacci numbers F_k (k >= 2); the greedy algorithm (subtract the largest F_k <= n) produces it` |
+| `0x993F` | `Zeckendorf summand counts` | `the number of integers 0 <= n < F_m whose Zeckendorf representation has exactly k summands equals C(m-1-k, k) for m >= 2 (for m = 16: k=0: 1, k=1: 14, k=2: 78, k=3: 220, k=4: 330, k=5: 252, k=6: 84, k=7: 8)` |
+| `0x9940` | `Lekkerkerker's theorem` | `the mean number of summands in the Zeckendorf representation of the integers 0 <= n < F_m is m/(phi**2 + 1) + O(1) = m/3.618... asymptotically` |
+| `0x9941` | `Reciprocal Fibonacci constant` | `sum_(n>=1) 1/F_n = 3.3598856662431775531720113029189271796889...; irrational (Andre-Jeannin 1989)` |
+| `0x9942` | `Millin series` | `sum_(n>=0) 1/F_(2**n) = (7 - sqrt(5))/2 = 2.381966011250105...` |
+| `0x9943` | `Pisano period ratio to the entry point` | `pi(m)/z(m) is 1, 2 or 4 for every m >= 2 (z(m) = entry point); verified for all m <= 2000` |
+| `0x9944` | `Moduli with pi(m) = 4m up to 2000` | `pi(m) = 4m exactly for m = 5, 6, 25, 30, 125, 150, 625, 750` |
+| `0x9945` | `Moduli with pi(m) = m up to 2000` | `pi(m) = m exactly for m = 1, 24, 120, 600` |
+| `0x9946` | `Primes dividing Lucas numbers` | `an odd prime p divides L_n iff z(p) is even and n = z(p)/2 (mod z(p)); verified for all odd primes p < 100 and n < 200` |
+| `0x9947` | `Residues missed by Fibonacci numbers mod 8` | `F_n mod 8 takes exactly the values 0, 1, 2, 3, 5, 7 (never 4 or 6); period pi(8) = 12` |
+| `0x9948` | `Primitive divisors of Fibonacci numbers (Carmichael 1913)` | `for n not in {1, 2, 6, 12} the number F_n has a prime factor dividing no F_k with k < n; the exceptions are F_1 = F_2 = 1, F_6 = 8, F_12 = 144` |
+| `0x9949` | `Common terms of Fibonacci and Lucas sequences` | `the integers that are both Fibonacci and Lucas numbers are exactly 1, 2, 3 (checked to index 399)` |
+| `0x994A` | `Reciprocal Lucas constant` | `sum_(n>=1) 1/L_n = 1.96285817355... (irrational, Andre-Jeannin)` |
+| `0x994B` | `Telescoping reciprocal sum with F_(n-1) F_(n+1)` | `sum_(n>=2) F_n/(F_(n-1) F_(n+1)) = 2 because F_n/(F_(n-1) F_(n+1)) = 1/F_(n-1) - 1/F_(n+1)` |
+| `0x994C` | `Reciprocal sum of F_n F_(n+2)` | `sum_(n>=1) 1/(F_n F_(n+2)) = 1` |
+| `0x994D` | `Fibonacci numbers in a geometric series` | `sum_(n>=0) F_n/2**n = 2, sum_(n>=0) F_n/10**n = 10/89 = 0.11235955..., and sum_(n>=0) F_n x**n = x/(1 - x - x**2) for \|x\| < 1/phi` |
+| `0x994E` | `Alternating reciprocal Fibonacci product sum` | `sum_(n>=1) (-1)**(n+1)/(F_n F_(n+1)) = 1/phi = (sqrt(5) - 1)/2` |
+| `0x994F` | `Telescoping reciprocal sum F_n/(F_(n+1) F_(n+2))` | `sum_(n>=1) F_n/(F_(n+1) F_(n+2)) = 1 since F_n/(F_(n+1) F_(n+2)) = 1/F_(n+1) - 1/F_(n+2)` |
+| `0x9950` | `Sum of reciprocal Fibonacci squares` | `sum_(n>=1) 1/F_n**2 = 2.42632075116... (no elementary closed form; expressible through Lambert-type series / theta values)` |
+| `0x9951` | `Sum of reciprocals of products F_n F_(n+1)` | `sum_(n>=1) 1/(F_n F_(n+1)) = 1.77387758328... (irrational)` |
+
+---
+
+## Part 459 — Linear recurrence sequences: Pell, Jacobsthal, Padovan, Perrin, tribonacci, k-bonacci and Lucas sequences (machine-checked)
+
+### 459.1 Pell, Jacobsthal, Padovan, Perrin and tribonacci identities
+
+#### 459.1.1 Pell and Pell-Lucas
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9952` | `Pell Cassini identity` | `P_(n+1) P_(n-1) - P_n**2 = (-1)**n for n >= 1` |
+| `0x9953` | `Pell doubling` | `P_(2n) = P_n (P_(n+1) + P_(n-1)), where P_(n+1) + P_(n-1) = 2, 2, 6, 14, 34, 82, ... (half-companion Pell numbers)` |
+| `0x9954` | `Sum of Pell numbers` | `sum_(k=0..n) P_k = (P_(n+1) + P_n - 1)/2` |
+| `0x9955` | `Sum of Pell squares` | `sum_(k=0..n) P_k**2 = P_n P_(n+1)/2` |
+| `0x9956` | `Square triangular numbers and Pell numbers` | `the numbers that are both triangular and square are N_k = (P_(2k)/2)**2 = 0, 1, 36, 1225, 41616, 1413721, 48024900, 1631432881, 55420693056, 1882672131025; the roots s_k = P_(2k)/2 = 0, 1, 6, 35, 204, ... satisfy s_(k+1) = 6 s_k - s_(k-1)` |
+| `0x9957` | `Pell numbers and the equation x**2 - 2 y**2 = +-1` | `(P_n + P_(n-1))**2 - 2 P_n**2 = (-1)**n; all positive solutions of x**2 - 2 y**2 = +-1 arise this way` |
+| `0x9958` | `Pell number divisibility` | `P_m divides P_n iff m divides n; gcd(P_m, P_n) = P_gcd(m,n)` |
+| `0x9959` | `Pell numbers modulo a prime` | `for odd primes p, P_p = +1 (mod p) if p = +-1 (mod 8) and P_p = -1 (mod p) if p = +-3 (mod 8), that is P_p = (2/p) mod p` |
+| `0x995A` | `Pell numbers as a Fibonacci polynomial value` | `P_n = F_n(2) = sum_(k=0..floor((n-1)/2)) C(n-1-k,k) 2**(n-1-2k) for n >= 1` |
+| `0x995B` | `Pell numbers as an odd binomial sum` | `P_n = sum_(k>=0) C(n,2k+1) 2**k, and H_n = sum_(k>=0) C(n,2k) 2**k = 1, 1, 3, 7, 17, 41, 99, ... (numerators of the convergents of sqrt(2))` |
+| `0x995C` | `Pell generating function and growth` | `sum_(n>=0) P_n x**n = x/(1 - 2x - x**2) with radius of convergence sqrt(2) - 1; P_n ~ (1+sqrt(2))**n/(2 sqrt(2))` |
+
+#### 459.1.2 Jacobsthal numbers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x995D` | `Jacobsthal rounding and parity` | `J_n is the integer nearest to 2**n/3 (3 J_n = 2**n - (-1)**n), and J_n is odd for every n >= 1` |
+| `0x995E` | `Jacobsthal Cassini-type identity` | `J_(n+1) J_(n-1) - J_n**2 = (-1)**n 2**(n-1) for n >= 1` |
+| `0x995F` | `Jacobsthal first-order recurrence` | `J_(n+1) = 2 J_n + (-1)**n for all n >= 0` |
+| `0x9960` | `Sum of Jacobsthal numbers` | `sum_(k=0..n) J_k = J_(n+1) - (1 + (-1)**n)/2` |
+| `0x9961` | `Jacobsthal numbers in binary` | `J_(2m) = (4**m - 1)/3 (binary 10101...01 pattern: m ones separated by zeros) and J_(2m+1) = (2**(2m+1) + 1)/3` |
+| `0x9962` | `Jacobsthal-Lucas relations` | `j_n = 2**n + (-1)**n = 2, 1, 5, 7, 17, 31, 65, ...; 3 J_n + j_n = 2**(n+1); j_n = J_(n+1) + 2 J_(n-1)` |
+| `0x9963` | `Jacobsthal numbers and 2 x n tilings` | `J_(n+1) is the number of tilings of a 2 x n board by 1 x 2 dominoes (horizontal pairs or one vertical) and 2 x 2 squares: t_n = t_(n-1) + 2 t_(n-2), t_0 = 1, t_1 = 1` |
+
+#### 459.1.3 Padovan and Perrin numbers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9964` | `Padovan identities` | `P(n) = P(n-2) + P(n-3) = P(n-1) + P(n-5) for n >= 5 (P = 1, 0, 0, 1, 0, 1, 1, 1, 2, 2, 3, 4, 5, 7, ...)` |
+| `0x9965` | `Sum of Padovan numbers` | `sum_(k=0..n) P(k) = P(n+5)` |
+| `0x9966` | `Perrin numbers from Padovan numbers` | `R(n) = 3 P(n) + 2 P(n+1) for n >= 0 (Perrin 3, 0, 2, 3, 2, 5, 5, 7, 10, 12, 17, 22, ...)` |
+| `0x9967` | `Sum of Perrin numbers` | `sum_(k=0..n) R(k) = R(n+5) - 2` |
+| `0x9968` | `Plastic number radicals` | `rho = cbrt((9+sqrt(69))/18) + cbrt((9-sqrt(69))/18) = 1.3247179572...; rho**3 = rho + 1 and rho**5 = rho**4 + 1; rho is the smallest Pisot-Vijayaraghavan number` |
+| `0x9969` | `Padovan and Perrin asymptotics` | `R(n)/rho**n -> 1 (R(n) = rho**n + 2 Re(sigma**n), \|sigma\| = rho**(-1/2)) and P(n)/rho**n -> 0.17700882267...` |
+| `0x996A` | `Perrin trace formula and prime test` | `R(n) = tr(A**n) for A the companion matrix of x**3 - x - 1, so R(p) = 0 (mod p) for every prime p` |
+
+#### 459.1.4 Tribonacci and the k-bonacci family
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x996B` | `Tribonacci sum` | `sum_(k=0..n) T_k = (T_(n+2) + T_n - 1)/2 for T = 0, 1, 1, 2, 4, 7, 13, 24, 44, 81, ...` |
+| `0x996C` | `Tribonacci constant` | `the real root of x**3 = x**2 + x + 1 is tau = (1 + cbrt(19 + 3 sqrt(33)) + cbrt(19 - 3 sqrt(33)))/3 = 1.83928675521416...; T_(n+1)/T_n -> tau and T_n/tau**n -> 0.33622811699...` |
+| `0x996D` | `Growth constants of the k-bonacci sequences` | `a_n = a_(n-1) + ... + a_(n-k) has dominant root phi_k in (1,2), the root of x**(k+1) - 2 x**k + 1 = 0 other than 1: phi_2 .. phi_8 = 1.618033989, 1.839286755, 1.927561975, 1.965948237, 1.983582843, 1.991964197, 1.996031180; phi_k -> 2 and 2 - phi_k ~ 2**(-k)` |
+| `0x996E` | `k-bonacci order-reduction` | `a_n = 2 a_(n-1) - a_(n-k-1) for n >= k+1, a recurrence of order k+1 with the extra root 1` |
+| `0x996F` | `Binary strings without k consecutive ones` | `the number of binary strings of length n containing no run of k ones is a_(n+k), the k-step Fibonacci number with a = 0, ..., 0, 1, 1, 2, ... (k = 2: F_(n+2); k = 3: 1, 2, 4, 7, 13, 24, ...)` |
+| `0x9970` | `Compositions with part-size restrictions and Fibonacci numbers` | `the number of compositions of n into parts 1 and 2 is F_(n+1); into odd parts F_n; into parts >= 2 is F_(n-1); into parts 1, 2 and 3 (k = 3 case) is the tribonacci number T_(n+1)... with T = 0, 1, 1, 2, 4, 7` |
+| `0x9971` | `Independent sets of paths and cycles` | `the path P_n has F_(n+2) independent sets and the cycle C_n (n >= 3) has L_n; matchings: F_(n+1) in the path with n vertices and L_n in C_n (n >= 3)` |
+| `0x9972` | `Spanning trees of fan and wheel graphs` | `the fan graph (path P_n plus an apex) has F_(2n) spanning trees; the wheel W_n (cycle C_n plus a hub) has L_(2n) - 2 spanning trees` |
+| `0x9973` | `Spanning trees of the wheel graph` | `the wheel W_n (cycle C_n with a hub, n >= 3 rim vertices) has L_(2n) - 2 spanning trees: 45, 121, 320, ... for n = 4, 5, 6` |
+
+---
+
+## Part 460 — Lucas sequences, Fibonacci polynomials and the algebra of linear recurrences (machine-checked)
+
+### 460.1 Lucas sequences U_n(P,Q), V_n(P,Q) and Fibonacci polynomials
+
+#### 460.1.1 Lucas sequence identities
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9974` | `Lucas sequence addition formula` | `U_(m+n) = U_m U_(n+1) - Q U_(m-1) U_n and V_(m+n) = V_m V_n - Q**n V_(m-n)` |
+| `0x9975` | `Lucas sequence doubling` | `U_(2n) = U_n V_n and V_(2n) = V_n**2 - 2 Q**n` |
+| `0x9976` | `Lucas sequence tripling` | `U_(3n) = U_n (V_n**2 - Q**n) = U_n (D U_n**2 + 3 Q**n) and V_(3n) = V_n**3 - 3 Q**n V_n, with D = P**2 - 4Q` |
+| `0x9977` | `Cassini identities for Lucas sequences` | `U_(n+1) U_(n-1) - U_n**2 = -Q**(n-1) and V_(n+1) V_(n-1) - V_n**2 = D Q**(n-1) (D = P**2 - 4Q)` |
+| `0x9978` | `Half-step relations between U and V` | `2 U_(n+1) = P U_n + V_n, 2 V_(n+1) = P V_n + D U_n, V_n = U_(n+1) - Q U_(n-1), D U_n = V_(n+1) - Q V_(n-1)` |
+| `0x9979` | `Explicit sum for U_n` | `U_n = sum_(k=0..floor((n-1)/2)) C(n-1-k,k) P**(n-1-2k) (-Q)**k, V_n = sum_(k=0..floor(n/2)) (n/(n-k)) C(n-k,k) P**(n-2k) (-Q)**k for n >= 1` |
+| `0x997A` | `Divisibility of Lucas sequences` | `U_m divides U_n whenever m divides n (U_(kn)/U_n is an integer), and gcd(U_m, U_n) = U_gcd(m,n) whenever gcd(P,Q) = 1` |
+| `0x997B` | `Law of repetition` | `U_(kn) = U_n * W_k(V_n, Q**n) where W_k is the Lucas sequence U_k(V_n, Q**n): U_(kn)/U_n = U_k(V_n, Q**n)` |
+| `0x997C` | `Lucas congruence for primes` | `for a prime p not dividing 2QD: U_p = (D/p) (mod p), V_p = P (mod p), and U_(p - (D/p)) = 0 (mod p); for D = 5, P = 1, Q = -1 this is F_p = (5/p) (mod p), L_p = 1 (mod p)` |
+| `0x997D` | `Lucas pseudoprimes (L_n = 1 mod n)` | `composite n with L_n = 1 (mod n): 705, 2465, 2737, 3745, 4181; every prime satisfies L_p = 1 (mod p)` |
+| `0x997E` | `Fibonacci pseudoprimes` | `composite n coprime to 5 with F_(n-(5/n)) = 0 (mod n): 323, 377, 1891, 3827, 4181; every prime p != 5 satisfies this` |
+
+#### 460.1.2 Fibonacci and Lucas polynomials
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x997F` | `Fibonacci and Lucas polynomials` | `F_n(x) = x F_(n-1)(x) + F_(n-2)(x), F_0 = 0, F_1 = 1 and L_n(x) = x L_(n-1)(x) + L_(n-2)(x), L_0 = 2, L_1 = x; F_n(1) = F_n, L_n(1) = L_n, F_n(2) = P_n (Pell), F_n(3) = 0, 1, 3, 10, 33, 109, 360, ... (the bronze-mean numbers)` |
+| `0x9980` | `Explicit form of Fibonacci polynomials` | `F_n(x) = sum_(k=0..floor((n-1)/2)) C(n-1-k,k) x**(n-1-2k) (degree n-1) and L_n(x) = sum_(k=0..floor(n/2)) (n/(n-k)) C(n-k,k) x**(n-2k)` |
+| `0x9981` | `Factorisation of Fibonacci polynomials` | `F_n(x) = prod_(k=1..n-1) (x - 2 i cos(k pi/n)) for n >= 1, so the zeros are purely imaginary: x = 2 i cos(k pi/n), k = 1..n-1` |
+| `0x9982` | `Derivative of Fibonacci polynomials` | `(x**2 + 4) F_n'(x) = n L_n(x) - x F_n(x), and d/dx L_n(x) = n F_n(x)` |
+| `0x9983` | `Fibonacci polynomial Cassini and gcd` | `F_(n+1)(x) F_(n-1)(x) - F_n(x)**2 = (-1)**n and gcd(F_m(x), F_n(x)) = F_gcd(m,n)(x) in Q[x]` |
+| `0x9984` | `Fibonacci polynomials and Chebyshev polynomials` | `F_n(x) = i**(n-1) U_(n-1)(-i x/2) and L_n(x) = 2 i**n T_n(-i x/2); with x = -2 i cos t this reads F_n = i**(n-1) sin(n t)/sin(t)` |
+| `0x9985` | `Generating function of Fibonacci polynomials` | `sum_(n>=0) F_n(x) t**n = t/(1 - x t - t**2) and sum_(n>=0) L_n(x) t**n = (2 - x t)/(1 - x t - t**2); Binet form F_n(x) = (a**n - b**n)/(a - b) with a, b = (x +- sqrt(x**2+4))/2` |
+
+---
+
+## Part 461 — Algorithms for linear recurrences: Berlekamp-Massey, Hankel rank, Fiduccia, partial fractions and matrix power (machine-checked)
+
+### 461.1 Recognising and evaluating linear recurrent sequences
+
+#### 461.1.1 Berlekamp-Massey and Hankel rank
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9986` | `Berlekamp-Massey on the squares` | `the minimal recurrence of 0, 1, 4, 9, 16, 25, ... has length 3: a_n = 3 a_(n-1) - 3 a_(n-2) + a_(n-3) (characteristic polynomial (x-1)**3); BM needs 2L = 6 terms` |
+| `0x9987` | `Berlekamp-Massey on Fibonacci numbers` | `linear complexity 2 after 4 terms: connection polynomial 1 - x - x**2, i.e. F_n = F_(n-1) + F_(n-2)` |
+| `0x9988` | `Berlekamp-Massey on tribonacci numbers` | `linear complexity 3, connection polynomial 1 - x - x**2 - x**3` |
+| `0x9989` | `Berlekamp-Massey on Catalan numbers` | `Catalan numbers satisfy no linear recurrence with constant coefficients: the linear complexity of the first m terms is 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10 for m = 1..20, i.e. ceil(m/2) (maximal growth)` |
+| `0x998A` | `Linear complexity of the Thue-Morse sequence` | `over Q the linear complexity profile of the first m Thue-Morse terms is unbounded; for m = 1..16: 0, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8` |
+| `0x998B` | `Berlekamp-Massey over GF(2): m-sequence` | `the LFSR sequence s_n = s_(n-3) + s_(n-4) (mod 2), i.e. connection polynomial 1 + x**3 + x**4, has period 15 and BM returns L = 4 after 8 terms` |
+| `0x998C` | `Berlekamp-Massey length bound` | `if a sequence has linear complexity L then the first 2L terms determine the minimal recurrence uniquely; BM runs in O(N**2) operations on N terms and the linear complexity profile is non-decreasing in jumps n+1-L when a discrepancy occurs and 2L <= n` |
+| `0x998D` | `Hankel determinants and recurrence order (Kronecker)` | `a sequence satisfies a linear recurrence of minimal order k iff the Hankel determinants det(a_(i+j))_(0<=i,j<m) vanish for all m > k and det of size k is nonzero; equivalently the generating function is rational of degree k` |
+| `0x998E` | `Hankel determinants of Fibonacci and Pell numbers` | `det(F_(i+j))_(i,j=0..1) = -1; det(P_(i+j))_(i,j=0..1) = -1 (Pell); the 3 x 3 determinants vanish because both are order-2 recurrences` |
+| `0x998F` | `Hankel determinants of powers` | `for the sequence a_n = r**n all Hankel determinants of size m >= 2 vanish; for a_n = n**d the determinant of size d+1 is nonzero and all larger ones vanish (order d+1, characteristic polynomial (x-1)**(d+1))` |
+
+#### 461.1.2 Fiduccia, partial fractions and matrix power
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9990` | `Fiduccia (Kitamasa) algorithm` | `a_n = sum_(i<k) [x**i](x**n mod chi(x)) a_i where chi(x) = x**k - c_1 x**(k-1) - ... - c_k; computed by repeated squaring modulo chi in O(k**2 log n) operations (O(k log k log n) with FFT)` |
+| `0x9991` | `Matrix-power method for recurrences` | `a_n is read from the companion matrix power A**n (A = [[c_1..c_k],[I,0]]); cost O(k**3 log n); det A = (-1)**(k+1) c_k so A is invertible iff c_k != 0, giving the extension to negative indices` |
+| `0x9992` | `Partial-fraction (Binet) form for distinct roots` | `if sum_n a_n x**n = P(x)/Q(x) with Q(x) = prod_i (1 - r_i x) (distinct r_i, deg P < deg Q) then a_n = sum_i A_i r_i**n with A_i = P(1/r_i)/prod_(j != i) (1 - r_j/r_i); repeated root r of multiplicity m contributes a polynomial of degree m-1 in n times r**n` |
+| `0x9993` | `Generating function of a linear recurrence` | `a_n = c_1 a_(n-1) + ... + c_k a_(n-k) (n >= k) gives sum a_n x**n = P(x)/(1 - c_1 x - ... - c_k x**k) with deg P < k, P(x) = sum_(n<k) (a_n - sum_(i<=n) c_i a_(n-i)) x**n; the denominator is the reversed characteristic polynomial` |
+| `0x9994` | `Order of the product of two recurrent sequences` | `if a_n has characteristic roots (r_i) and b_n has (s_j) then a_n b_n has the roots r_i s_j (at most k l of them) and a_n + b_n has the union of the roots; Hadamard products of rational generating functions are rational` |
+| `0x9995` | `Order of the Hadamard square` | `F_n**2 satisfies the order-3 recurrence a_n = 2 a_(n-1) + 2 a_(n-2) - a_(n-3) (roots phi**2, psi**2, -1)` |
+| `0x9996` | `Order of the Hadamard cube` | `F_n**3 satisfies the order-4 recurrence a_n = 3 a_(n-1) + 6 a_(n-2) - 3 a_(n-3) - a_(n-4) (roots phi**3, psi**3, -phi, -psi)` |
+| `0x9997` | `Sums and prefix sums raise the order by one` | `if a_n has order k then s_n = a_0 + ... + a_n has order k+1 (extra root 1); e.g. partial sums of Fibonacci numbers F_(n+2) - 1 satisfy s_n = 2 s_(n-1) - s_(n-3)` |
+| `0x9998` | `Subsequence of a recurrent sequence` | `for fixed r and s the subsequence a_(rn+s) is again linear recurrent; F_(2n) satisfies a_n = 3 a_(n-1) - a_(n-2) and F_(3n) satisfies a_n = 4 a_(n-1) + a_(n-2); in general F_(kn) obeys a_n = L_k a_(n-1) - (-1)**k a_(n-2)` |
+| `0x9999` | `Reversal and negative indices` | `a_n with c_k != 0 extends uniquely to all integers by a_(n-k) = (a_n - c_1 a_(n-1) - ... - c_(k-1) a_(n-k+1))/c_k; the backward sequence is recurrent with the reciprocal polynomial` |
+
+---
+
+## Part 462 — Holonomic
+
+> **Sources.** P-recursive) sequences: Apery-like families, hypergeometric terms and closure properties (machine-checked
+
+### 462.1 Apery-like sequences with exact recurrences and asymptotics
+
+#### 462.1.1 Zagier-type three-term recurrences (n+1)**2 u(n+1) = (a n**2 + a n + b) u(n) - c n**2 u(n-1)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x999A` | `Zagier sporadic solutions A to F` | `the recurrence (n+1)**2 u_(n+1) = (a n**2 + a n + b) u_n - c n**2 u_(n-1), u_0 = 1, has exactly six sporadic integral solutions (a, b, c) = (7, 2, -8) Franel, (9, 3, 27), (10, 3, 9), (11, 3, -1) Apery zeta(2), (12, 4, 32), (17, 6, 72) (Zagier 2009; plus the Legendre-type families)` |
+| `0x999B` | `Franel numbers by two binomial sums` | `f_n = sum_k C(n,k)**3 = sum_k C(n,k)**2 C(2k,n) = 1, 2, 10, 56, 346, 2252, 15184, ...; (n+1)**2 f_(n+1) = (7n**2+7n+2) f_n + 8 n**2 f_(n-1)` |
+| `0x999C` | `Franel asymptotics` | `f_n ~ (2 sqrt(3)/(3 pi)) 8**n/n = 0.36755... 8**n/n (the recurrence has characteristic roots 8 and -1)` |
+| `0x999D` | `Hexagonal lattice numbers (Zagier C)` | `g_n = sum_k C(n,k)**2 C(2k,k) = 1, 3, 15, 93, 639, 4653, 35169, ...; (n+1)**2 g_(n+1) = (10n**2+10n+3) g_n - 9 n**2 g_(n-1); g_n ~ 3**(2n+3/2)/(4 pi n)` |
+| `0x999E` | `Domb numbers` | `d_n = sum_k C(n,k)**2 C(2k,k) C(2n-2k,n-k) = 1, 4, 28, 256, 2716, 31504, 387136, ... (closed 2n-step polygons on the diamond lattice); (n+1)**3 d_(n+1) = 2(2n+1)(5n**2+5n+2) d_n - 64 n**3 d_(n-1); d_n ~ 2 (16**n)/(pi**(3/2) n**(3/2))` |
+| `0x999F` | `Sum of fourth powers of binomial coefficients` | `s_n = sum_k C(n,k)**4 = 1, 2, 18, 164, 1810, 21252, ...; (n+1)**3 s_(n+1) = 2(2n+1)(3n**2+3n+1) s_n + 4n(4n-1)(4n+1) s_(n-1); s_n ~ sqrt(2) 16**n/(pi**(3/2) n**(3/2))` |
+| `0x99A0` | `Zagier sequence E` | `e_n = sum_k C(n,k) C(2k,k) C(2n-2k,n-k) = 1, 4, 20, 112, 676, 4304, 28496, ...; (n+1)**2 e_(n+1) = (12n**2+12n+4) e_n - 32 n**2 e_(n-1); growth rate 8` |
+| `0x99A1` | `Zagier sequence B` | `u_n = sum_k (-1)**k 3**(n-3k) C(n,3k) (3k)!/k!**3 = 1, 3, 9, 21, 9, -297, -2421, ...; (n+1)**2 u_(n+1) = (9n**2+9n+3) u_n - 27 n**2 u_(n-1); the characteristic roots are complex of modulus 3 sqrt(3), so u_n changes sign` |
+| `0x99A2` | `Zagier sequence F` | `u_n = sum_k (-1)**k 8**(n-k) C(n,k) sum_j C(k,j)**3 = 1, 6, 42, 312, 2394, 18756, ...; (n+1)**2 u_(n+1) = (17n**2+17n+6) u_n - 72 n**2 u_(n-1); growth rate 9` |
+| `0x99A3` | `Apery zeta(2) numbers asymptotics` | `a_n = sum_k C(n,k)**2 C(n+k,k) ~ phi**(5n+5/2)/(2 5**(1/4) pi n), the recurrence (n+1)**2 a_(n+1) = (11n**2+11n+3) a_n + n**2 a_(n-1) has growth phi**5 = (11 + 5 sqrt(5))/2 = 11.0901699...` |
+| `0x99A4` | `Apery zeta(3) numbers asymptotics` | `b_n ~ (1+sqrt(2))**(4n+2)/(2**(9/4) pi**(3/2) n**(3/2)); growth rate (1+sqrt(2))**4 = 17 + 12 sqrt(2) = 33.97056...` |
+| `0x99A5` | `Gould-Franel mod identities` | `Franel numbers satisfy f_n = 1 mod ... : sum_(k=0..n) (-1)**k C(n,k)**3 vanishes for odd n and equals (-1)**(n/2) (3n/2)!/((n/2)!)**3 for even n (Dixon)` |
+
+### 462.2 Hypergeometric terms, Gosper and Zeilberger recurrences, and closure properties of holonomic sequences
+
+#### 462.2.1 Hypergeometric terms with exact first-order recurrences
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99A6` | `Multinomial (3n)!/n!**3` | `a_n = (3n)!/(n!)**3 = 1, 6, 90, 1680, 34650, 756756, ...; (n+1)**2 a_(n+1) = 3(3n+1)(3n+2) a_n; a_n ~ sqrt(3) 27**n/(2 pi n)` |
+| `0x99A7` | `Multinomial (4n)!/n!**4` | `a_n = 1, 24, 2520, 369600, ...; (n+1)**3 a_(n+1) = 4(4n+1)(4n+2)(4n+3) a_n; growth rate 4**4 = 256` |
+| `0x99A8` | `Chudnovsky coefficient and series` | `c_n = (6n)!/((3n)! n!**3) = 1, 120, 83160, 81681600, ... satisfies (n+1)**3 c_(n+1) = 24(2n+1)(6n+1)(6n+5) c_n (growth 1728); 1/pi = 12 sum_(n>=0) (-1)**n c_n (13591409 + 545140134 n)/640320**(3n+3/2), about 14.18 digits per term` |
+| `0x99A9` | `Fuss-Catalan numbers` | `A_n(p) = C(pn,n)/((p-1)n+1) counts p-ary trees with n internal nodes; for p = 3: 1, 1, 3, 12, 55, 273, 1428, ... with 2(n+1)(2n+3) A_(n+1) = 3(3n+1)(3n+2) A_n; A_n(p) ~ sqrt(p/(2 pi (p-1)**3)) (p**p/(p-1)**(p-1))**n n**(-3/2)` |
+| `0x99AA` | `Gosper-summable terms` | `sum_(k=0..n) k k! = (n+1)! - 1 and sum_(k=0..n) k 2**k = (n-1) 2**(n+1) + 2 (antidifferences are hypergeometric: Gosper's algorithm succeeds)` |
+| `0x99AB` | `Zeilberger recurrence for the central binomial sum` | `s_n = sum_k C(n,k)**2 = C(2n,n) obeys (n+1) s_(n+1) = 2(2n+1) s_n; sum_k C(n,k)**3 obeys the Franel recurrence of order 2 degree 2` |
+| `0x99AC` | `Wilf-Zeilberger pair for the binomial row sum` | `F(n,k) = C(n,k)/2**n and G(n,k) = -C(n,k-1)/2**(n+1) satisfy F(n+1,k) - F(n,k) = G(n,k+1) - G(n,k), so sum_k F(n,k) = 1 is independent of n` |
+| `0x99AD` | `Closure properties of P-recursive sequences` | `if a_n and b_n are P-recursive then so are a_n + b_n, a_n b_n (Hadamard product), the Cauchy product sum_k a_k b_(n-k), the partial sums sum_(k<=n) a_k, and subsequences a_(qn+r); the orders add or multiply at most (Stanley 1980, Lipshitz 1989)` |
+| `0x99AE` | `Growth and singularity of holonomic sequences` | `a P-recursive sequence of integers has generating function that is D-finite with finitely many singularities; a_n ~ C r**n n**alpha (log n)**beta with algebraic alpha (Birkhoff-Trjitzinsky, Poincare-Perron for the ratio a_(n+1)/a_n -> a root of the characteristic polynomial of the leading coefficients)` |
+| `0x99AF` | `Bell numbers are not P-recursive` | `the Bell numbers B_n (EGF e**(e**x - 1)) satisfy no linear recurrence with polynomial coefficients because e**(e**x - 1) is not D-finite (infinitely many derivatives are algebraically independent; Klazar 2003)` |
+| `0x99B0` | `Partition numbers are not P-recursive` | `p(n) is not P-recursive since prod_(k>=1) 1/(1 - x**k) has the unit circle as a natural boundary, while a D-finite function has only finitely many singularities` |
+| `0x99B1` | `Bernoulli numbers are not P-recursive` | `the sequence B_n/n! has the EGF x/(e**x - 1) with infinitely many poles at 2 pi i k, so it is not D-finite and B_n satisfies no polynomial-coefficient linear recurrence` |
+
+---
+
+## Part 463 — Named integer sequences with recurrences, generating functions and asymptotics
+
+> **Sources.** terms computed exactly; entries already in the catalog omitted
+
+### 463.1 Trees, necklaces, tilings and other counting sequences
+
+#### 463.1.1 Trees and forests
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99B2` | `Connected labeled graphs` | `c_n = 2**C(n,2) - sum_(k=1..n-1) C(n-1,k-1) c_k 2**C(n-k,2); EGF C(x) = log(sum_n 2**C(n,2) x**n/n!); c_n ~ 2**C(n,2) as n -> inf; terms (n = 1, 2, ...): 1, 1, 1, 4, 47, 900, 31029, 2049830, 265810301, 68414367160, ...` |
+
+#### 463.1.2 Tilings and lattice walks
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99B3` | `Domino tilings of the n x n board` | `T(n) = prod_(j,k=1..n/2) (4 cos**2(pi j/(n+1)) + 4 cos**2(pi k/(n+1))) for n even (Kasteleyn, Temperley-Fisher), 0 for n odd; growth exp(4G/pi)**(n**2) with Catalan's constant G; terms (n = 0, 1, ...): 1, 0, 2, 0, 36, 0, 6728, 0, 12988816, ...` |
+| `0x99B4` | `Self-avoiding walks on the square lattice` | `c_n = number of n-step self-avoiding walks from the origin; c_(m+n) <= c_m c_n so mu = lim c_n**(1/n) exists (mu = 2.63815853...), c_n ~ A mu**n n**(11/32) conjecturally; terms (n = 0, 1, ...): 1, 4, 12, 36, 100, 284, 780, 2172, 5916, 16268, 44100, ...` |
+| `0x99B5` | `Fixed polyominoes` | `A_n = number of n-cell polyominoes counted up to translation only; A_(m+n) >= A_m A_n so lambda = lim A_n**(1/n) exists (Klarner constant, 3.98 <= lambda <= 4.65); A_n ~ c lambda**n/n conjecturally; terms (n = 1, 2, ...): 1, 2, 6, 19, 63, 216, 760, 2725, ...` |
+
+---
+
+## Part 464 — Sequence transformations of integer sequences: binomial, Stirling, Lah, Euler, invert and Hankel transforms with worked examples (machine-checked)
+
+### 464.1 Transform tables and Hankel determinants of named sequences
+
+#### 464.1.1 Binomial transform pairs
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99B6` | `Binomial transform of the factorials (arrangements)` | `A_n = sum_k C(n,k) k! = sum_(k=0..n) n!/k! = floor(e n!) for n >= 1 (number of arrangements of subsets); A_n = n A_(n-1) + 1; EGF e**x/(1-x); terms (n = 0, 1, ...): 1, 2, 5, 16, 65, 326, 1957, 13700, 109601, 986410, 9864101, 108505112, ...` |
+| `0x99B7` | `Inverse binomial transform of the factorials (derangements)` | `D_n = sum_k (-1)**(n-k) C(n,k) k! = n D_(n-1) + (-1)**n; the derangement numbers are the inverse binomial transform of the factorials and the binomial transform of D_n is n!; terms (n = 0, 1, ...): 1, 0, 1, 2, 9, 44, 265, 1854, 14833, 133496, 1334961, 14684570, ...` |
+| `0x99B8` | `Binomial transform of the Catalan numbers` | `c'_n = sum_k C(n,k) C_k = 1, 2, 5, 15, 51, 188, 731, 2950, 12235, ...; OGF (1 - sqrt((1-5x)/(1-x)))/(2x), radius 1/5 (growth rate 5)` |
+| `0x99B9` | `Inverse binomial transform of the Bell numbers` | `sum_k (-1)**(n-k) C(n,k) B_k = number of set partitions of an n-set with no singleton block = 1, 0, 1, 1, 4, 11, 41, 162, 715, ...; EGF e**(e**x - 1 - x)` |
+| `0x99BA` | `Lah transform of the constant sequence 1` | `sum_k L(n,k) = number of ways to partition an n-set into nonempty linearly ordered blocks (sets of lists); a_n = (2n-1) a_(n-1) - (n-1)(n-2) a_(n-2); EGF exp(x/(1-x)); terms (n = 0, 1, ...): 1, 1, 3, 13, 73, 501, 4051, 37633, 394353, 4596553, 58941091, 824073141, ...` |
+
+#### 464.1.2 Hankel determinants of named sequences (Hankel transforms)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99BB` | `Hankel transform of the Bell numbers` | `det(B_(i+j))_(0<=i,j<n) = prod_(k=0..n-1) k! (superfactorials 1, 1, 2, 12, 288, 34560, ...)` |
+| `0x99BC` | `Hankel transform of the factorials` | `det((i+j)!)_(0<=i,j<n) = prod_(k=0..n-1) (k!)**2 = 1, 1, 4, 144, 82944, ...` |
+| `0x99BD` | `Hankel transform of the central binomial coefficients` | `det(C(2(i+j),i+j))_(0<=i,j<n) = 2**(n-1) for n >= 1` |
+| `0x99BE` | `Hankel transform of the Euler secant numbers` | `det(E_(2(i+j)))_(0<=i,j<n) = prod_(k=0..n-1) ((2k)!)**2 with E_0 = 1, E_2 = -1, E_4 = 5, E_6 = -61 (1, 4, 2304, 1194393600, ...)` |
+| `0x99BF` | `Hankel determinants of the Bernoulli numbers` | `det(B_(i+j))_(0<=i,j<n) for n = 1..5 equals 1, -1/12, -1/540, 1/42000, 1/3215625 (B_1 = -1/2); these are nonzero for every n` |
+| `0x99C0` | `Hankel transforms of derangement and involution numbers` | `derangements (1, 0, 1, 2, 9, 44, ...) give prod_(k<n) (k!)**2 and involution numbers (1, 1, 2, 4, 10, 26, 76, ...) give prod_(k<n) k! (the same superfactorials as for the Bell numbers)` |
+| `0x99C1` | `Hankel invariance under the binomial transform` | `det(H_n(a)) = det(H_n(b)) when b_n = sum_k C(n,k) x**(n-k) a_k for any x; so the Hankel transform of the Bell numbers equals that of the Bell shift and of A000296` |
+| `0x99C2` | `Catalan (ballot) transform` | `b_n = sum_(k=1..n) (k/(2n-k)) C(2n-k,n) a_k (b_0 = a_0) has OGF B(x) = A(x C(x)) with C the Catalan OGF; the constant sequence 1 maps to the Catalan numbers 1, 1, 2, 5, 14, ... and a_n = 2**n maps to the central binomial coefficients C(2n,n)` |
+
+---
+
+## Part 465 — Automatic and morphic sequences, Sturmian words, Beatty sequences and Gray/de Bruijn constructions (machine-checked)
+
+### 465.1 Thue-Morse, Rudin-Shapiro, paperfolding and related automatic sequences
+
+#### 465.1.1 Thue-Morse sequence
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99C3` | `Thue-Morse is overlap-free (Thue 1912)` | `the Thue-Morse word 0110100110010110... contains no factor of the form a x a x a (a a letter, x a word, possibly empty); in particular no cubes, but it contains squares; critical exponent 2` |
+| `0x99C4` | `Factor complexity of the Thue-Morse word` | `p(n) = number of distinct length-n factors: 2, 4, 6, 10, 12, 16, 20, 22, 24, 28, 32, 36, 40, 42, 44, 46; for n >= 3 write n = 2**k + r + 1 with 0 < r <= 2**k: p(n) = 6 * 2**(k-1) + 4r if r <= 2**(k-1), else 8 * 2**(k-1) + 2r; p(n+1) - p(n) in {2,4}` |
+| `0x99C5` | `Thue-Morse morphism and substitution` | `t = fixed point of mu: 0 -> 01, 1 -> 10, t_(2n) = t_n, t_(2n+1) = 1 - t_n, t_n = (binary digit sum of n) mod 2; the word is 2-automatic and the subsequence t_(2n) = t_n (self-similar)` |
+| `0x99C6` | `Prouhet-Tarry-Escott from Thue-Morse` | `the integers 0..2**(k+1)-1 split by the parity t_n into two sets with equal sums of j-th powers for every j = 0..k (Prouhet 1851); e.g. k = 2: {0,3,5,6} and {1,2,4,7} with sum 14 and sums of squares 70` |
+| `0x99C7` | `Thue ternary squarefree word` | `counting the 1s between consecutive 0s in the Thue-Morse word gives 2, 1, 0, 2, 0, 1, 2, 1, 0, 1, 2, 0, ... , an infinite squarefree word over {0,1,2} (no factor ww)` |
+| `0x99C8` | `Thue-Morse constant` | `tau = sum_(n>=0) t_n/2**(n+1) = 0.412454033640107597783361368...; transcendental (Mahler 1929); its binary digits are the Thue-Morse word` |
+| `0x99C9` | `Woods-Robbins infinite product` | `prod_(n>=0) ((2n+1)/(2n+2))**((-1)**t_n) = 1/sqrt(2) (Woods 1978, Robbins 1979); the partial products converge slowly` |
+| `0x99CA` | `Thue-Morse by complement doubling` | `T_0 = 0 and T_(k+1) = T_k followed by the complement of T_k gives the prefixes of length 2**k of the Thue-Morse word; equivalently mu**k(0) with mu: 0 -> 01, 1 -> 10` |
+
+#### 465.1.2 Rudin-Shapiro, paperfolding, period-doubling, Baum-Sweet and Cantor sequences
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99CB` | `Rudin-Shapiro sequence` | `r_n = (-1)**(number of occurrences of the block 11 in the binary expansion of n) = 1, 1, 1, -1, 1, 1, -1, 1, 1, 1, 1, -1, -1, -1, 1, -1, ...; r_(2n) = r_n, r_(2n+1) = (-1)**n r_n; 4-state automatic` |
+| `0x99CC` | `Rudin-Shapiro partial sums` | `s_N = sum_(n<N) r_n satisfies sqrt(3N/5) <= s_N <= sqrt(6N) for all N >= 1 (Brillhart-Morton); the sequence has square-root cancellation, essentially the best possible for a +-1 sequence` |
+| `0x99CD` | `Rudin-Shapiro polynomials` | `P_0 = Q_0 = 1, P_(k+1) = P_k + x**(2**k) Q_k, Q_(k+1) = P_k - x**(2**k) Q_k have coefficients +-1 and \|P_k(z)\|**2 + \|Q_k(z)\|**2 = 2**(k+1) on \|z\| = 1, hence sup over \|z\| = 1 of \|P_k(z)\| <= 2**((k+1)/2) (Shapiro 1951, Rudin 1959)` |
+| `0x99CE` | `Regular paperfolding sequence` | `f_n = 1 if the odd part of n is 1 mod 4 and 0 otherwise: 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, ...; f = fixed point of S_(k+1) = S_k 1 (reverse-complement of S_k) (successive turns of the dragon curve); 2-automatic` |
+| `0x99CF` | `Period-doubling sequence` | `fixed point of 0 -> 01, 1 -> 00: 0100010101000100...; a_n = v_2(n+1) mod 2 (n >= 0) and a_n = 1 - (t_n XOR t_(n+1)) with t the Thue-Morse sequence; 2-automatic and Toeplitz` |
+| `0x99D0` | `Baum-Sweet sequence` | `b_n = 1 iff the binary expansion of n contains no block of consecutive 0s of odd length (b_0 = 1): 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, ...; 2-automatic (3 states) and algebraic over GF(2)[x] by Christol's theorem` |
+| `0x99D1` | `Cantor word` | `fixed point of a -> aba, b -> bbb: abababbbaba...; letter n is a iff the base-3 expansion of n has no digit 1, i.e. n in the Cantor set integers (0, 2, 6, 8, 18, 20, 24, 26, ...); 3-automatic` |
+| `0x99D2` | `Ruler sequence and Gray code` | `the bit that changes between the binary reflected Gray codes g(n-1) and g(n), g(n) = n XOR floor(n/2), is bit v_2(n) (ruler sequence 0, 1, 0, 2, 0, 1, 0, 3, ...); inverse g**(-1)(m) = m XOR (m >> 1) XOR (m >> 2) XOR ...` |
+
+### 465.2 Fibonacci and tribonacci words, Sturmian sequences, Beatty sequences and de Bruijn constructions
+
+#### 465.2.1 Fibonacci and tribonacci words
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99D3` | `Fibonacci word as a limit of finite words` | `S_0 = 0, S_1 = 01, S_n = S_(n-1) S_(n-2): \|S_n\| = F_(n+2), S_n has F_(n+1) zeros and F_n ones; the infinite word 0100101001001... is the fixed point of 0 -> 01, 1 -> 0` |
+| `0x99D4` | `Fibonacci word and complexity` | `the Fibonacci word is Sturmian: its factor complexity is p(n) = n + 1 for every n >= 0, it is aperiodic and balanced, and the frequency of 0 is 1/phi = 0.6180...` |
+| `0x99D5` | `Tribonacci word` | `the fixed point of 0 -> 01, 1 -> 02, 2 -> 0 is 0102010010201010201001020102...; the prefixes S_n = S_(n-1) S_(n-2) S_(n-3) have lengths 1, 2, 4, 7, 13, 24, ... (tribonacci numbers) and the factor complexity is p(n) = 2n + 1 (Rauzy)` |
+| `0x99D6` | `Tribonacci word letter frequencies` | `the letters 0, 1, 2 occur with frequencies 1/tau, 1/tau**2, 1/tau**3 where tau = 1.8393 is the tribonacci constant (1/tau + 1/tau**2 + 1/tau**3 = 1 since tau**3 = tau**2 + tau + 1)` |
+
+#### 465.2.2 Sturmian words, Beatty sequences and the three-distance theorem
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99D7` | `Sturmian words and mechanical words` | `for irrational alpha in (0,1) and rho the words s_n = floor((n+1) alpha + rho) - floor(n alpha + rho) are exactly the Sturmian words (aperiodic balanced words, complexity n+1); rho = 0 gives the characteristic word c_alpha, and alpha = 1/phi^2 gives the Fibonacci word` |
+| `0x99D8` | `Lower and upper Wythoff sequences` | `a(n) = floor(n phi) = 1, 3, 4, 6, 8, 9, 11, 12, ... and b(n) = floor(n phi**2) = 2, 5, 7, 10, 13, 15, 18, 20, ... partition the positive integers; b(n) = a(n) + n and a(a(n)) = b(n) - 1; (a(n), b(n)) are the P-positions of Wythoff's game` |
+| `0x99D9` | `Wythoff array` | `W(n,1) = floor(floor(n phi) phi), W(n,2) = floor(floor(n phi) phi**2) and W(n,k+2) = W(n,k) + W(n,k+1); rows 1, 2, 3, 5, 8, 13, ...; 4, 7, 11, 18, 29, ...; 6, 10, 16, 26, 42, ...; every positive integer occurs exactly once (Kimberling 1995)` |
+| `0x99DA` | `Three-distance (three-gap) theorem` | `for any real alpha and N the points {n alpha}, 0 <= n <= N, divide the circle into gaps of at most three distinct lengths, and when there are three the longest equals the sum of the other two (Steinhaus-Sos conjecture proved by Sos, Swierczkowski, Surányi 1957-58)` |
+| `0x99DB` | `Critical exponent of the Fibonacci word` | `the Fibonacci word contains cubes but no fourth powers; its critical exponent is 2 + phi = 3.6180...; on a prefix of length 12000 with periods below 400 the largest repetition exponent found is 3.6127 (period F_14 = 377)` |
+| `0x99DC` | `Fredricksen-Kessler-Maiorana construction` | `concatenating, in lexicographic order, all binary Lyndon words whose length divides n gives a de Bruijn sequence of order n (n = 3: 00010111; n = 4: 0000100110101111)` |
+| `0x99DD` | `Prefer-one greedy de Bruijn sequence (Martin)` | `start with n zeros and repeatedly append 1 unless that creates an already seen length-n window, otherwise append 0; the process stops after 2**n + n - 1 symbols and the first 2**n of them form a cyclic de Bruijn sequence (n = 4: 0000111101100101; n = 3: 00011101)` |
+
+---
+
+## Part 466 — Nonlinear recurrences and self-referential sequences: Somos, Gijswijt, Van Eck, Hofstadter, Stern, Collatz (machine-checked)
+
+### 466.1 Somos sequences, Gijswijt, Van Eck, Stanley, Stern-Brocot and Collatz records
+
+#### 466.1.1 Somos sequences and the Laurent phenomenon
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99DE` | `Somos-4 sequence` | `a_n a_(n-4) = a_(n-1) a_(n-3) + a_(n-2)**2, a_0 = ... = a_3 = 1: 1, 1, 1, 1, 2, 3, 7, 23, 59, 314, 1529, 8209, 83313, 620297, ...; every term is an integer (Laurent phenomenon, Fomin-Zelevinsky) although it is defined by a division; log a_n ~ c n**2` |
+| `0x99DF` | `Somos-5 sequence` | `a_n a_(n-5) = a_(n-1) a_(n-4) + a_(n-2) a_(n-3), all initial values 1: 1, 1, 1, 1, 1, 2, 3, 5, 11, 37, 83, 274, 1217, 6161, 22833, 165713, ...; all terms are integers` |
+| `0x99E0` | `Somos-6 and Somos-7 sequences` | `Somos-6: a_n a_(n-6) = a_(n-1) a_(n-5) + a_(n-2) a_(n-4) + a_(n-3)**2 gives 1, 1, 1, 1, 1, 1, 3, 5, 9, 23, 75, 421, 1103, 5047, ...; Somos-7: a_n a_(n-7) = a_(n-1) a_(n-6) + a_(n-2) a_(n-5) + a_(n-3) a_(n-4) gives 1, 1, 1, 1, 1, 1, 1, 3, 5, 9, 17, 41, 137, 769, 1925, ...; both are integer sequences (checked to 60 terms)` |
+| `0x99E1` | `Somos-8 is not integral` | `the Somos-8 recurrence a_n a_(n-8) = a_(n-1) a_(n-7) + a_(n-2) a_(n-6) + a_(n-3) a_(n-5) + a_(n-4)**2 with initial values 1 produces a non-integer at index 17: Somos-k sequences are integral only for k <= 7 (the Laurent phenomenon fails)` |
+| `0x99E2` | `Desnanot-Jacobi (Dodgson condensation) identity` | `det(M) det(M_(1,n)^(1,n)) = det(M_1^1) det(M_n^n) - det(M_1^n) det(M_n^1) for an n x n matrix M (M_i^j: delete row i and column j); iterating it is Dodgson condensation and is a Somos-4 type octahedron recurrence` |
+
+#### 466.1.2 Self-referential and greedy sequences
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99E3` | `Gijswijt's sequence` | `a_1 = 1 and a_n = the largest k such that the preceding terms end with k copies of a block (k >= 1): 1, 1, 2, 1, 1, 2, 2, 2, 3, 1, 1, 2, 1, 1, 2, 2, 2, 3, 2, 1, ...; unbounded (Gijswijt) but grows extremely slowly: the first 4 occurs at n = 220 and the first 5 at an index of about 3.27 * 10**(125857689874791897769333) = 10**(10**23.0999)` |
+| `0x99E4` | `Van Eck's sequence` | `a_0 = 0 and a_(n+1) = 0 if a_n has not occurred before, else the distance back to its previous occurrence: 0, 0, 1, 0, 2, 0, 2, 2, 1, 6, 0, 5, 0, 2, 6, 5, 4, 0, 5, 3, ...; it is conjectured that every number appears infinitely often and the sequence is unbounded, both open` |
+| `0x99E5` | `Stanley sequence S(0,1)` | `the greedy sequence without 3-term arithmetic progressions starting 0, 1 is 0, 1, 3, 4, 9, 10, 12, 13, 27, 28, 30, 31, ..., exactly the integers with no digit 2 in base 3 (Erdos-Turan); its counting function is ~ x**(log 2/log 3)` |
+| `0x99E6` | `Moser-de Bruijn sequence` | `the sums of distinct powers of 4: 0, 1, 4, 5, 16, 17, 20, 21, 64, 65, ... (n written in binary read in base 4); every integer m has a unique representation m = a + 2b with a, b in this set; a(2n) = 4 a(n), a(2n+1) = 4 a(n) + 1` |
+
+#### 466.1.3 Stern diatomic sequence, hyperbinary expansions and the Calkin-Wilf tree
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99E7` | `Stern sequence and hyperbinary partitions` | `fusc(n) is the number of ways to write n - 1 as a sum of powers of 2 with each power used at most twice (hyperbinary representations): fusc(n) = b(n-1) with b(0) = b(1) = 1, b(2m+1) = b(m), b(2m) = b(m) + b(m-1)` |
+| `0x99E8` | `Stern sequence row sums and maxima` | `sum_(2**k <= n < 2**(k+1)) fusc(n) = 3**k and max_(2**k <= n < 2**(k+1)) fusc(n) = F_(k+2) (Lucas 1878, Lehmer 1929)` |
+| `0x99E9` | `Coprimality in the Stern sequence` | `gcd(fusc(n), fusc(n+1)) = 1 for every n >= 1, so fusc(n)/fusc(n+1) is in lowest terms and enumerates all positive rationals exactly once (Calkin-Wilf)` |
+| `0x99EA` | `Newton's recurrence for the Calkin-Wilf sequence` | `q_1 = 1 and q_(n+1) = 1/(2 floor(q_n) + 1 - q_n): 1, 1/2, 2, 1/3, 3/2, 2/3, 3, 1/4, 4/3, 3/5, 5/2, 2/5, 5/3, 3/4, 4, ... (breadth-first order of the Calkin-Wilf tree)` |
+| `0x99EB` | `Stern-Brocot mediant path and continued fractions` | `the position of a positive rational in the Stern-Brocot tree is read from its continued fraction [a_0; a_1, ..., a_k]: a_0 steps R, a_1 steps L, ... and the last partial quotient reduced by one; the Farey mediant of a/b and c/d is (a+c)/(b+d) with bc - ad = 1 for neighbours` |
+
+#### 466.1.4 Collatz records
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99EC` | `Collatz total stopping time records` | `the integers whose number of steps to reach 1 exceeds that of every smaller integer: 1, 2, 3, 6, 7, 9, 18, 25, 27, 54, 73, 97, 129, 171, 231, 313, 327, 649, 703, 871, 1161, 2223, 2463, 2919, 3711, 6171; e.g. 27 takes 111 steps (maximum value 9232), 871 takes 178, 6171 takes 261` |
+| `0x99ED` | `Collatz trajectory of 27` | `27 reaches its maximum 9232 after 77 steps and then descends to 1 after 111 steps in total (41 of the steps are 3n+1 steps)` |
+| `0x99EE` | `Collatz stopping time and growth heuristic` | `the Syracuse map T(n) = (3n+1)/2**v2(3n+1) on odd n is a random walk with mean log-drift log(3/4) < 0 per odd step; the conjecture (3n+1 problem) has been verified for all n < 2**68 (Barina 2020), and the total stopping time is O(log n) on average` |
+
+---
+
+## Part 467 — Sequence transformations and convergence acceleration: methods with exact worked examples (machine-checked)
+
+### 467.1 Aitken, Shanks, Wynn, Levin, Richardson and Cohen-Villegas-Zagier acceleration with worked numerical examples
+
+#### 467.1.1 Aitken, Steffensen, Shanks and Wynn epsilon
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x99EF` | `Aitken Delta**2 is exact on geometric sequences` | `if s_n = S + c r**n (\|r\| != 1, c != 0) then s_n - (Delta s_n)**2/Delta**2 s_n = S exactly for every n; more generally the transform is exact only on this two-parameter family (Shanks e_1)` |
+| `0x99F0` | `Aitken on the Leibniz series partial sums` | `for s_n = sum_(k=0..n) (-1)**k/(2k+1) the sixth iterate: the raw error \|4 s_10 - pi\| = 9.072e-02 is reduced to \|4 A(s_10) - pi\| = 1.434e-04 (a gain of 3 orders); error of Aitken for alternating series ~ O(n**-3)` |
+| `0x99F1` | `Steffensen iteration for cos x = x` | `x_(n+1) = x_n - (g(x_n) - x_n)**2/(g(g(x_n)) - 2 g(x_n) + x_n) with g = cos, x_0 = 1 converges quadratically to 0.7390851332151606416553...: errors 2.6e-01, 1.1e-02, 1.8e-05, 4.9e-11` |
+| `0x99F2` | `Wynn epsilon algorithm` | `eps_(-1)^(n) = 0, eps_0^(n) = s_n, eps_(k+1)^(n) = eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); the even columns give the Shanks transforms eps_(2k)^(n) = e_k(s_n), the odd columns are auxiliary (reciprocal differences)` |
+| `0x99F3` | `Shanks transformation as a Hankel quotient` | `e_k(s_n) = H_(k+1)(s_n)/H_k(Delta**2 s_n) with H_m(u_n) = det(u_(n+i+j))_(0<=i,j<m); e_1 is Aitken's transform and e_k(s_n) = eps_(2k)^(n) of the Wynn epsilon table` |
+| `0x99F4` | `Shanks exactness` | `e_k(s_n) = S exactly when s_n = S + sum_(j=1..k) c_j r_j**n with distinct r_j != 1 (a sum of k geometric terms); on s_n with three geometric terms e_3 is exact: e_k = eps_(2k)` |
+| `0x99F5` | `Wynn epsilon and Pade approximants` | `for the partial sums s_n of f(z) = sum c_j z**j, eps_(2k)^(n) is the Pade approximant [n+k/k] of f at z (Wynn 1956), so the epsilon algorithm evaluates the Pade table by a five-point recurrence; the odd columns eps_(2k+1) = 1/(reciprocal difference) tend to infinity` |
+| `0x99F6` | `Wynn rho algorithm for logarithmic convergence` | `rho_(-1)^(n) = 0, rho_0^(n) = s_n, rho_(k+1)^(n) = rho_(k-1)^(n+1) + (x_(n+k+1) - x_n)/(rho_k^(n+1) - rho_k^(n)) with x_n = n is the epsilon-algorithm analogue for sequences s_n - S ~ c/n**p; applied to the partial sums of zeta(2) (the ninth partial sum has error 1.1e-01 while rho_8 built from the first nine partial sums has error 2.5e-09)` |
+| `0x99F7` | `Levin u-transform` | `L_k^(n)(beta) = sum_(j=0..k) (-1)**j C(k,j) ((beta+n+j)/(beta+n+k))**(k-1) s_(n+j)/omega_(n+j) divided by the same sum with s replaced by 1, where omega_n = (beta+n) a_n (u), a_n (t) or a_n a_(n+1)/(a_n - a_(n+1)) (v); u with k = 8, n = 0, beta = 1 on the partial sums of zeta(2) has error 2.6e-08 (raw 8-term sum error 1.1e-01)` |
+| `0x99F8` | `Cohen-Villegas-Zagier acceleration of alternating series` | `for sum_(k>=0) (-1)**k a_k with a_k the moments of a positive measure on [0,1]: d = (3 + sqrt(8))**n, d = (d + 1/d)/2, b = -1, c = -d, s = 0; for k = 0..n-1: c = b - c, s = s + c a_k, b = (k+n)(k-n) b/((k+1/2)(k+1)); the sum is s/d with error O(5.828**(-n)); for pi/4 = sum (-1)**k/(2k+1) the errors for n = 5, 10, 20 are 6.1e-06, 2.2e-10, 1.2e-18` |
+| `0x99F9` | `Levin t-transform on the Leibniz series` | `t-transform (omega_n = a_n) with k = 4, 8, 12 applied to the partial sums s_0..s_k of pi/4 = sum (-1)**k/(2k+1) gives errors of 4 L - pi equal to 1.1e-05, 3.8e-12, 8.6e-16, against raw errors 0.20, 0.11, 0.08 for 4 s_k; the t-transform is the method of choice for alternating series` |
+| `0x99FA` | `Euler transform of the Leibniz series` | `sum_(k>=0) (-1)**k a_k = sum_(n>=0) (-1)**n Delta**n a_0/2**(n+1); for a_k = 1/(2k+1) it gives pi/2 = sum_(n>=0) n!/(2n+1)!! = 1 + 1/3 + 2/15 + 6/105 + ..., which converges geometrically with ratio 1/2` |
+| `0x99FB` | `Euler-Maclaurin acceleration of zeta(2)` | `zeta(2) = sum_(k=1..N) 1/k**2 + 1/N - 1/(2N**2) + sum_(j=1..m) B_(2j)/N**(2j+1) + R_m; for N = 10 and m = 4 the error is 7.3e-13 (raw ten-term sum error 9.5e-2)` |
+| `0x99FC` | `Richardson extrapolation of Euler's constant` | `gamma = lim (H_n - ln n) with H_n - ln n = gamma + 1/(2n) - 1/(12n**2) + ...; R_n = 2 (H_(2n) - ln(2n)) - (H_n - ln n) = gamma + 1/(24 n**2) + O(n**-4); for n = 10 the plain error is 4.92e-02 and the extrapolated error 4.16e-04` |
+| `0x99FD` | `Richardson extrapolation of the central difference` | `D(h) = (f(x+h) - f(x-h))/(2h) = f'(x) + h**2 f'''(x)/6 + O(h**4); (4 D(h/2) - D(h))/3 = (f(x-h) - 8 f(x-h/2) + 8 f(x+h/2) - f(x+h))/(6h) has error O(h**4); for f = exp, x = 1, h = 0.1 the errors are 4.5e-03 and 5.7e-07` |
+| `0x99FE` | `Van Wijngaarden transformation` | `for a positive series sum_(n>=1) a_n = sum_(k>=1) (-1)**(k-1) A_k with A_k = sum_(m>=0) 2**m a_(2**m k); for a_n = 1/n**2 one gets A_k = 2/k**2 and for a_n = 1/n**3, A_k = 4/(3 k**3) (so zeta(3) = (4/3) eta(3))` |
+| `0x99FF` | `Kummer transformation` | `if a_n/b_n -> lambda != 0 then sum a_n = lambda sum b_n + sum (1 - lambda b_n/a_n) a_n with the new series converging faster; example: sum_(n>=1) 1/(n**2+1) = 1 + sum (n-1)/((n**2+1) n (n+1)) (b_n = 1/(n(n+1)), lambda = 1) = (pi coth(pi) - 1)/2 = 1.07667404746858...` |
+| `0x9A00` | `Amdeberhan-Zeilberger series for zeta(3)` | `zeta(3) = (1/2) sum_(n>=1) (-1)**(n-1) (205 n**2 - 160 n + 32)/(n**5 C(2n,n)**5); the terms decrease like 1024**(-n) (about 3 digits per term)` |
+
+---
+
+## Part 468 — Order and rate of convergence of iterations: definitions, root finders and fixed-point methods (machine-checked)
+
+### 468.1 Order of convergence, asymptotic error constants and efficiency of iterative methods
+
+#### 468.1.1 Definitions and classification
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A01` | `Q-linear, Q-superlinear, Q-sublinear convergence` | `with e_n = x_n - x*: Q-linear if limsup \|e_(n+1)\|/\|e_n\| = mu in (0,1); Q-superlinear if the limit is 0; Q-sublinear (logarithmic) if the limit is 1; order p > 1 if \|e_(n+1)\| <= C \|e_n\|**p (asymptotic error constant C = lim \|e_(n+1)\|/\|e_n\|**p)` |
+| `0x9A02` | `R-order of convergence` | `the R-factor R_1 = limsup \|e_n\|**(1/n) < 1 means R-linear convergence, and R-order p > 1 means limsup \|e_n\|**(1/p**n) < 1; Q-order p implies R-order p but not conversely (R-order only bounds the errors by a Q-convergent majorant)` |
+| `0x9A03` | `Order estimate from three consecutive errors` | `p ~ ln(\|e_(n+1)\|/\|e_n\|)/ln(\|e_n\|/\|e_(n-1)\|) as n -> inf for an iteration of order p (error constant eliminated); a common practical test of the observed order` |
+| `0x9A04` | `Efficiency index (Ostrowski)` | `a method of order p using theta function evaluations per step has efficiency index E = p**(1/theta): Newton 2**(1/2) = 1.414 (f, f'), secant 1.618 (one new f), Halley 3**(1/3) = 1.442 (f, f', f''), Steffensen 2**(1/2) = 1.414, Ostrowski's fourth-order two-step method 4**(1/3) = 1.587` |
+
+#### 468.1.2 Newton, secant, Muller and relatives
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A05` | `Newton's method: asymptotic error constant` | `e_(n+1)/e_n**2 -> f''(x*)/(2 f'(x*)) for a simple root; for f(x) = x**2 - 2 the constant is 1/(2 sqrt(2)) = 0.35355339... (x_0 = 2: errors 5.9e-01, 8.6e-02, 2.5e-03, 2.1e-06, 1.6e-12)` |
+| `0x9A06` | `Newton at a multiple root` | `for a root of multiplicity m the iteration is only linearly convergent with rate (m-1)/m (m = 3: e_(n+1) = (2/3) e_n for f = (x-1)**3); the modified step x - m f/f' restores quadratic (here exact) convergence` |
+| `0x9A07` | `Secant method` | `x_(n+1) = x_n - f(x_n)(x_n - x_(n-1))/(f(x_n) - f(x_(n-1))); e_(n+1) ~ (f''/(2f')) e_n e_(n-1) so the order is the golden ratio (1 + sqrt(5))/2 = 1.618; observed order estimates for x**2 - 2: 1.667, 1.600, 1.625` |
+| `0x9A08` | `Muller's method` | `fits a parabola through the last three iterates; the order is the tribonacci constant 1.8393 (root of x**3 = x**2 + x + 1): e_(n+1) ~ C e_n e_(n-1) e_(n-2); observed order for x**3 - 2 from three starts: 1.73, 1.84` |
+| `0x9A09` | `Steffensen's method` | `x_(n+1) = x_n - f(x_n)**2/(f(x_n + f(x_n)) - f(x_n)) has order 2 without derivatives (it is Aitken's Delta**2 applied to the fixed-point iteration x - f(x)); errors for x**2 - 2 from 1.5: 8.9e-03, 1.0e-04, 1.5e-08, 3.0e-16` |
+| `0x9A0A` | `Halley's method for square roots` | `x_(n+1) = x_n (x_n**2 + 3a)/(3 x_n**2 + a) is cubically convergent: e_(n+1)/e_n**3 -> 1/(4 a) (here a = 2: ratio 0.1250)` |
+| `0x9A0B` | `Householder's methods` | `the d-th Householder iteration x_(n+1) = x_n + d (1/f)^(d-1)(x_n)/(1/f)^(d)(x_n) has order d+1 (d = 1 Newton, d = 2 Halley, d = 3 order 4); each step uses derivatives up to order d` |
+| `0x9A0C` | `Kantorovich theorem for Newton's method` | `if F'(x_0) is invertible with \|\|F'(x_0)**(-1)\|\| <= beta, \|\|F'(x_0)**(-1) F(x_0)\|\| <= eta, F' is L-Lipschitz and h = beta eta L <= 1/2, then the Newton iterates converge to a root and \|\|x_n - x*\|\| <= 2**(1-n) (2h)**(2**n - 1) eta (quadratic convergence)` |
+
+#### 468.1.3 Bracketing methods and fixed-point iteration
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A0D` | `Bisection` | `after n halvings \|x_n - x*\| <= (b-a)/2**(n+1): R-linear convergence with rate 1/2 (one bit of accuracy per evaluation); the error sequence need not be monotone so the convergence is R-linear but not necessarily Q-linear` |
+| `0x9A0E` | `Regula falsi and the Illinois modification` | `plain false position on a convex function keeps one endpoint fixed and converges only linearly; the Illinois modification (halve the retained function value whenever the same endpoint is retained twice in a row) is superlinear of order 3**(1/3) = 1.442 per function evaluation (Dowell-Jarratt), the Pegasus variant 1.642` |
+| `0x9A0F` | `Fixed-point iteration rate g'(x*)` | `if g is differentiable at the fixed point x* with \|g'(x*)\| < 1 then x_n -> x* linearly with e_(n+1)/e_n -> g'(x*); for g = cos, x* = 0.7390851332... the ratio tends to -sin(x*) = -0.6736120292 (the sign alternates)` |
+| `0x9A10` | `Contraction mapping a priori and a posteriori bounds` | `if \|g(x) - g(y)\| <= q \|x - y\| with q < 1 on a closed set then \|x_n - x*\| <= q**n/(1-q) \|x_1 - x_0\| and \|x_n - x*\| <= q/(1-q) \|x_n - x_(n-1)\|; for g = cos on [0,1] q = sin(1) = 0.8415` |
+| `0x9A11` | `Order of a fixed-point iteration from the derivatives of g` | `if g'(x*) = ... = g^(p-1)(x*) = 0 and g^(p)(x*) != 0 then the iteration has order p with asymptotic error constant \|g^(p)(x*)\|/p!; Newton has g' = 0, g'' = f''/f' at a simple root` |
+| `0x9A12` | `Arithmetic-geometric mean convergence` | `a_(n+1) = (a_n + b_n)/2, b_(n+1) = sqrt(a_n b_n): the gap satisfies a_(n+1) - b_(n+1) <= (a_n - b_n)**2/(8 b_(n+1)), so the AGM converges quadratically; for (1, 1/sqrt 2) the gaps are 2.9e-01, 1.3e-02, 2.4e-05, 8.2e-11, 1.0e-21` |
+| `0x9A13` | `Gauss-Legendre (Brent-Salamin) algorithm` | `a_0 = 1, b_0 = 1/sqrt(2), t_0 = 1/4, p_0 = 1; a_(n+1) = (a_n + b_n)/2, b_(n+1) = sqrt(a_n b_n), t_(n+1) = t_n - p_n (a_n - a_(n+1))**2, p_(n+1) = 2 p_n; pi ~ (a_(n+1) + b_(n+1))**2/(4 t_(n+1)) has quadratic convergence, errors 1.0e-03, 7.4e-09, 1.8e-19, 5.5e-41 for n = 1..4` |
+
+---
+
+## Part 469 — Finite-difference interpolation formulas, operator calculus and Newton series (machine-checked)
+
+### 469.1 Central-difference interpolation formulas, operator expansions and Newton series
+
+#### 469.1.1 Interpolation formulas for equally spaced data
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A14` | `Gauss forward interpolation formula` | `f(x_0 + s h) = sum_(k>=0) C(s + floor((k-1)/2), k) Delta**k f(x_0 - floor(k/2) h) = f_0 + s Delta f_0 + (s(s-1)/2!) Delta**2 f_(-1) + ((s+1)s(s-1)/3!) Delta**3 f_(-1) + ((s+1)s(s-1)(s-2)/4!) Delta**4 f_(-2) + ...; exact for polynomials of degree <= n from n+1 points` |
+| `0x9A15` | `Gauss backward interpolation formula` | `f(x_0 + s h) = sum_(k>=0) C(s + floor(k/2), k) Delta**k f(x_0 - ceil(k/2) h) = f_0 + s Delta f_(-1) + ((s+1)s/2!) Delta**2 f_(-1) + ((s+1)s(s-1)/3!) Delta**3 f_(-2) + ...` |
+| `0x9A16` | `Newton backward difference formula` | `f(x_n + s h) = sum_(k>=0) C(s+k-1,k) nabla**k f_n = f_n + s nabla f_n + (s(s+1)/2!) nabla**2 f_n + (s(s+1)(s+2)/3!) nabla**3 f_n + ... (best near the end of the table)` |
+| `0x9A17` | `Stirling central interpolation formula` | `f(x_0 + s h) = f_0 + s mu delta f_0 + (s**2/2!) delta**2 f_0 + (s(s**2-1)/3!) mu delta**3 f_0 + (s**2(s**2-1)/4!) delta**4 f_0 + (s(s**2-1)(s**2-4)/5!) mu delta**5 f_0 + ... (the mean of the Gauss forward and backward formulas; best for \|s\| <= 1/4)` |
+| `0x9A18` | `Bessel central interpolation formula` | `f(x_0 + p h) = mu f_(1/2) + (p - 1/2) delta f_(1/2) + (p(p-1)/2!) mu delta**2 f_(1/2) + ((p-1/2) p (p-1)/3!) delta**3 f_(1/2) + ((p+1)p(p-1)(p-2)/4!) mu delta**4 f_(1/2) + ... (centered between x_0 and x_1; best for 1/4 <= p <= 3/4)` |
+| `0x9A19` | `Everett's interpolation formula` | `f(x_0 + p h) = q f_0 + p f_1 + sum_(m>=1) [ q(q**2-1)(q**2-4)...(q**2-m**2)/(2m+1)! delta**(2m) f_0 + p(p**2-1)...(p**2-m**2)/(2m+1)! delta**(2m) f_1 ] with q = 1 - p; uses only even central differences` |
+
+#### 469.1.2 Operator relations and expansions of derivatives
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A1A` | `Gregory expansion of the derivative` | `h D = ln(1 + Delta) = Delta - Delta**2/2 + Delta**3/3 - Delta**4/4 + ... (E = e**(hD), Delta = E - 1); for polynomials the series terminates, e.g. h f'(x) = sum_(k=1..5) (-1)**(k+1) Delta**k f(x)/k for deg f = 5` |
+| `0x9A1B` | `Backward expansion of the derivative` | `h D = -ln(1 - nabla) = nabla + nabla**2/2 + nabla**3/3 + ... (nabla = 1 - E**(-1))` |
+| `0x9A1C` | `Central-difference expansion of the derivative` | `h D = 2 arcsinh(delta/2) = delta - delta**3/24 + 3 delta**5/640 - 5 delta**7/7168 + ... (delta = E**(1/2) - E**(-1/2), exact for degree <= 5 with the three terms shown)` |
+| `0x9A1D` | `Central-difference expansion of the second derivative` | `h**2 D**2 = 4 arcsinh(delta/2)**2 = delta**2 - delta**4/12 + delta**6/90 - delta**8/560 + ... (exact for degree <= 5 with the first two terms)` |
+| `0x9A1E` | `Forward expansion of the second derivative` | `h**2 D**2 = ln(1 + Delta)**2 = Delta**2 - Delta**3 + (11/12) Delta**4 - (5/6) Delta**5 + (137/180) Delta**6 - ...` |
+| `0x9A1F` | `Mean and difference operators` | `mu f(x) = (f(x+h/2) + f(x-h/2))/2 = cosh(hD/2) f, delta = 2 sinh(hD/2); mu**2 = 1 + delta**2/4, mu delta = sinh(hD) so (mu delta f)(x) = (f(x+h) - f(x-h))/2, and E**(1/2) = mu + delta/2` |
+
+#### 469.1.3 Partial fractions of the Nielsen-Rice type, Newton series and uniqueness theorems
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A20` | `Partial-fraction identity for binomial sums` | `sum_(k=0..n) (-1)**k C(n,k)/(x + k) = n!/(x (x+1) ... (x+n)) for x not in {0,-1,..,-n} (the Beta-function / Rice kernel)` |
+| `0x9A21` | `Nielsen-Rice integral` | `for f analytic in a region containing 0..n: sum_(k=0..n) C(n,k) (-1)**k f(k) = ((-1)**n/(2 pi i)) integral over a contour around 0..n of f(z) n!/(z(z-1)...(z-n)) dz, the basis of the Rice method for asymptotics of alternating binomial sums` |
+| `0x9A22` | `Newton series of the exponential 2**x` | `the Newton series of f is sum_(k>=0) Delta**k f(0) C(x,k); for f = 2**x all Delta**k f(0) = 1, so 2**x = sum_(k>=0) C(x,k) for Re(x) > -1 (x = 1/2: sum C(1/2,k) = sqrt(2), converging like k**(-3/2))` |
+| `0x9A23` | `Newton series of a**x` | `sum_(k>=0) (a-1)**k C(x,k) = a**x for \|a - 1\| < 1 (binomial series, all x) and also for a = 2 when Re(x) > -1` |
+| `0x9A24` | `Carlson's theorem` | `if f is holomorphic and of exponential type in Re z >= 0, \|f(z)\| <= C e**(tau \|z\|), with \|f(iy)\| <= C e**(c \|y\|) for some c < pi, and f(n) = 0 for n = 0, 1, 2, ..., then f is identically 0; hence a Newton series with bounded exponential type is unique (sin(pi z) shows c < pi is sharp)` |
+| `0x9A25` | `Mahler's theorem` | `every continuous function f: Z_p -> Q_p has a unique expansion f(x) = sum_(k>=0) a_k C(x,k) with a_k = Delta**k f(0) -> 0 in Q_p, and conversely; \|\|f\|\|_sup = max \|a_k\|_p` |
+| `0x9A26` | `Difference of a product (Leibniz rule for Delta)` | `Delta**n (u v)(x) = sum_(k=0..n) C(n,k) Delta**k u(x) Delta**(n-k) v(x + k h) (discrete Leibniz rule; for n = 1: Delta(uv)(x) = u(x) Delta v(x) + Delta u(x) v(x+h))` |
+
+---
+
+## Part 470 — Sequence spaces, summability methods, Banach limits, Tauberian theorems and sequence inequalities
+
+> **Sources.** checked numerically where stated
+
+### 470.1 Sequence spaces, dual spaces, summability matrices and Tauberian conditions
+
+#### 470.1.1 Classical sequence spaces and their duals
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A27` | `Norms of the classical sequence spaces` | `l^p: \|\|x\|\|_p = (sum \|x_n\|**p)**(1/p) (1 <= p < inf), l^inf: sup \|x_n\|, c (convergent sequences) and c_0 (null sequences) with the sup norm; all are Banach spaces and c_0 subset c subset l^inf are closed subspaces; l^p subset l^q for p <= q` |
+| `0x9A28` | `Duals of sequence spaces` | `(l^p)* = l^q with 1/p + 1/q = 1 (1 <= p < inf), (c_0)* = l^1, c* = l^1 (the extra coordinate is the limit), (l^1)* = l^inf, and (l^inf)* = ba (bounded finitely additive measures on the subsets of N) which strictly contains l^1` |
+| `0x9A29` | `Reflexivity and separability` | `l^p is reflexive and separable for 1 < p < inf; l^1, c_0 and c are separable but not reflexive; l^inf is neither separable nor reflexive; the unit vectors e_n form a Schauder basis of l^p (p < inf) and c_0 but not of l^inf` |
+| `0x9A2A` | `Schur property of l^1` | `a sequence in l^1 converges weakly iff it converges in norm (Schur 1921); in contrast e_n -> 0 weakly in l^p (1 < p < inf) and in c_0 although \|\|e_n\|\| = 1` |
+| `0x9A2B` | `Pitt's theorem` | `every bounded linear operator l^p -> l^q with 1 <= q < p < inf is compact; in particular there is no isomorphic embedding of l^p into l^q for q < p` |
+| `0x9A2C` | `Koethe duals of a sequence space` | `alpha-dual X^a = {y : sum \|x_n y_n\| < inf for all x in X}, beta-dual X^b = {y : sum x_n y_n converges for all x in X}; (l^p)^a = (l^p)^b = l^q, c_0^a = c^a = l^1 and (l^1)^a = l^inf, omega^a = phi (finitely supported sequences)` |
+| `0x9A2D` | `Compactness in l^p` | `a bounded set K in l^p (1 <= p < inf) is relatively compact iff it is uniformly tight: for every eps there is N with sum_(n>N) \|x_n\|**p < eps for all x in K (Frechet-Kolmogorov criterion for sequences)` |
+
+#### 470.1.2 Summability matrices: regularity and the classical means
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A2E` | `Kojima-Schur theorem` | `A = (a_(nk)) maps every convergent sequence to a convergent sequence iff (i) sup_n sum_k \|a_(nk)\| < inf, (ii) alpha_k = lim_n a_(nk) exists for each k, (iii) alpha = lim_n sum_k a_(nk) exists; regularity (limit preserved) is the case alpha_k = 0 for all k and alpha = 1` |
+| `0x9A2F` | `Steinhaus theorem` | `no regular matrix method sums every bounded sequence: for every regular A there is a bounded sequence x with (Ax)_n not convergent (Steinhaus 1911); consequently no regular method extends the limit to all of l^inf in a matrix way` |
+| `0x9A30` | `Cesaro summability of order r (C,r)` | `sigma_n^r = (1/C(n+r,r)) sum_(k=0..n) C(n-k+r-1,r-1) s_k; (C,r) is regular for r >= 0 and (C,r) implies (C,r+1) with the same value (Knopp-Schnee); 1 - 2 + 3 - 4 + ... is not (C,1) but is (C,2) summable to 1/4` |
+| `0x9A31` | `Holder means and equivalence with Cesaro (Knopp-Schnee)` | `the Hoelder mean H_r (iterate the arithmetic mean r times) and the Cesaro mean (C,r) are equivalent methods for every integer r >= 0: a sequence is H_r-summable to L iff it is (C,r)-summable to L` |
+| `0x9A32` | `Hausdorff matrices` | `a Hausdorff matrix H(mu) has entries h_(nk) = C(n,k) (Delta**(n-k) mu)_k (-1)**(n-k) and is regular iff mu_k = integral_0^1 t**k d chi(t) with chi of bounded variation, chi continuous at 0 and chi(1) - chi(0) = 1; the Cesaro matrix (C,1) is mu_k = 1/(k+1), the Euler method E_q is mu_k = q**k (0 < q <= 1), Holder H_r is mu_k = (k+1)**(-r)` |
+| `0x9A33` | `Euler-Knopp means E_q` | `(E_q s)_n = sum_(k=0..n) C(n,k) q**k (1-q)**(n-k) s_k (0 < q <= 1) is a regular Hausdorff method with moment sequence q**k; for the partial sums 1, 0, 1, 0, ... of Grandi's series (E_(1/2) s)_n = 1/2 exactly for n >= 1` |
+| `0x9A34` | `Abel summability` | `sum a_n is Abel summable to L if lim_(x -> 1-) sum a_n x**n = L; (C,r) summability implies Abel summability with the same sum (Frobenius) and Abel's theorem: convergence to L implies Abel summability to L; 1 - 1 + 1 - ... = lim 1/(1+x) = 1/2 and 1 - 2 + 3 - ... = lim 1/(1+x)**2 = 1/4` |
+| `0x9A35` | `Borel summability` | `sum a_n is Borel summable to L if lim_(x -> inf) e**(-x) sum_n s_n x**n/n! = L (exponential means of the partial sums s_n); Borel summation sums the geometric series sum z**n for Re z < 1 to 1/(1-z), and for Grandi's series gives e**(-x) sum s_n x**n/n! = (1 + e**(-2x))/2 -> 1/2` |
+| `0x9A36` | `Norlund means` | `for p_n >= 0 with P_n = p_0 + ... + p_n, N_p(s)_n = (p_n s_0 + p_(n-1) s_1 + ... + p_0 s_n)/P_n is regular iff p_n/P_n -> 0; p_n = 1 gives (C,1), p_n = C(n+r-1,r-1) gives (C,r); Norlund methods N_p and N_q are consistent (give the same value when both apply)` |
+| `0x9A37` | `Hardy-Littlewood: Abel versus Cesaro order` | `if sum a_n is (C,r)-summable then it is Abel summable to the same value (Frobenius-Hoelder); the converse fails (e.g. sum (-1)**n n**k is Abel summable for every k but not (C,r)-summable for r <= k)` |
+
+#### 470.1.3 Banach limits and almost convergence
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A38` | `Banach limit` | `a Banach limit is a linear functional L on l^inf with (i) L(x) >= 0 for x >= 0, (ii) L(Sx) = L(x) for the shift S, (iii) L(1,1,1,...) = 1; it exists (Banach 1932, Hahn-Banach) but not constructively, is not unique, and satisfies liminf x_n <= L(x) <= limsup x_n and L(x) = lim x_n for convergent x` |
+| `0x9A39` | `Banach limits of periodic sequences` | `for a periodic sequence x with period p every Banach limit equals the mean (x_0 + ... + x_(p-1))/p; e.g. L(1, 0, 1, 0, ...) = 1/2 and L(1, 0, 0, 1, 0, 0, ...) = 1/3` |
+| `0x9A3A` | `Lorentz almost convergence` | `all Banach limits of x are equal to L iff (1/n) sum_(k=m..m+n-1) x_k -> L as n -> inf uniformly in m (Lorentz 1948, x is almost convergent to L); every convergent and every periodic sequence is almost convergent, and there are bounded sequences that are not` |
+| `0x9A3B` | `Banach limits are not countably additive` | `a Banach limit vanishes on c_0 (finitely supported sequences have L = 0) yet is not represented by an element of l^1: L(e_n) = 0 for every n while L(1,1,1,...) = 1, so L is a singular element of ba = (l^inf)*` |
+
+#### 470.1.4 Tauberian theorems (conditions stated)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A3C` | `Hardy's Tauberian theorem for (C,1)` | `if sum a_n is (C,1) summable and a_n = O(1/n) then sum a_n converges (Hardy 1910); in the form for sequences: s_n -> L in the Cesaro sense and n(s_n - s_(n-1)) bounded implies s_n -> L` |
+| `0x9A3D` | `Tauber's theorem and Littlewood's theorem` | `Tauber: if sum a_n x**n -> L as x -> 1- and a_n = o(1/n) then sum a_n = L; Littlewood: the weaker condition a_n = O(1/n) suffices (Littlewood 1911)` |
+| `0x9A3E` | `Hardy-Littlewood one-sided Tauberian theorem` | `if sum a_n x**n -> L (x -> 1-) and n a_n >= -C (one-sided condition, a_n >= -C/n) then sum a_n converges to L; for non-negative a_n and sum a_n x**n ~ 1/(1-x) one gets partial sums s_n ~ n (Hardy-Littlewood 1914)` |
+| `0x9A3F` | `Karamata's Tauberian theorem` | `for a non-decreasing function U with Laplace-Stieltjes transform integral e**(-st) dU(t) ~ s**(-rho) L(1/s) as s -> 0+ (rho >= 0, L slowly varying) one has U(t) ~ t**rho L(t)/Gamma(rho+1) as t -> inf; the converse (Abelian) direction is elementary` |
+| `0x9A40` | `Newman's Tauberian theorem` | `if f is bounded and locally integrable on [0, inf) and its Laplace transform g(z) = integral_0^inf f(t) e**(-zt) dt (Re z > 0) extends holomorphically to a neighbourhood of every point of Re z >= 0, then integral_0^inf f(t) dt exists and equals g(0) (Newman 1980, the short proof of the prime number theorem)` |
+| `0x9A41` | `Wiener-Ikehara Tauberian theorem` | `if A(s) = sum a_n n**(-s) with a_n >= 0 converges for Re s > 1 and A(s) - c/(s-1) extends continuously to Re s >= 1 then sum_(n<=x) a_n ~ c x; this gives the prime number theorem from zeta(1+it) != 0` |
+
+#### 470.1.5 Inequalities for sequences with sharp constants
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A42` | `Hardy's inequality for sequences` | `for p > 1 and a_n >= 0: sum_(n>=1) ((a_1 + ... + a_n)/n)**p <= (p/(p-1))**p sum_(n>=1) a_n**p, and the constant (p/(p-1))**p is sharp (p = 2: 4); equivalently the Cesaro matrix C_1 has norm p/(p-1) on l^p` |
+| `0x9A43` | `Hilbert's inequality` | `sum_(m,n>=1) a_m b_n/(m+n) <= pi \|\|a\|\|_2 \|\|b\|\|_2 for a, b >= 0, with sharp constant pi; the Hilbert matrix (1/(m+n-1)) defines a bounded operator on l^2 of norm pi (Schur 1911)` |
+| `0x9A44` | `Carleman's inequality` | `sum_(n>=1) (a_1 a_2 ... a_n)**(1/n) <= e sum_(n>=1) a_n for a_n >= 0, and e is sharp (the p -> inf limit of Hardy's inequality)` |
+| `0x9A45` | `Schur test for matrices on l^p` | `if K(m,n) >= 0 and positive weights u, v satisfy sum_n K(m,n) v_n**q <= A u_m**q and sum_m K(m,n) u_m**p <= B v_n**p then the operator (Kx)_m = sum_n K(m,n) x_n is bounded l^p -> l^p with norm <= A**(1/q) B**(1/p) (1/p + 1/q = 1)` |
+| `0x9A46` | `Minkowski and Hoelder inequalities for sequences` | `(sum \|a_n + b_n\|**p)**(1/p) <= (sum \|a_n\|**p)**(1/p) + (sum \|b_n\|**p)**(1/p) for p >= 1; sum \|a_n b_n\| <= \|\|a\|\|_p \|\|b\|\|_q for 1/p + 1/q = 1; equality in Hoelder iff \|a_n\|**p and \|b_n\|**q are proportional` |
+| `0x9A47` | `Monotonicity of l^p norms` | `\|\|x\|\|_q <= \|\|x\|\|_p whenever p <= q (so l^p subset l^q with inclusion constant 1) and \|\|x\|\|_p <= n**(1/p - 1/q) \|\|x\|\|_q in R**n; lim_(p->inf) \|\|x\|\|_p = \|\|x\|\|_inf` |
+
+---
+
+## Part 471 — Recurrences from algorithms: exact solutions of divide-and-conquer, sorting, search and number-theoretic algorithm recurrences (machine-checked)
+
+### 471.1 Exact solutions of recurrences arising in the analysis of algorithms
+
+#### 471.1.1 Sorting and searching
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A48` | `Merge sort worst case` | `W(n) = W(ceil(n/2)) + W(floor(n/2)) + n - 1, W(1) = 0 has the exact solution W(n) = n ceil(lg n) - 2**ceil(lg n) + 1 (n = 1..8: 0, 1, 3, 5, 8, 11, 14, 17)` |
+| `0x9A49` | `Binary search comparisons` | `with k = floor(lg n): a successful binary search among n sorted keys uses at most k + 1 probes, the total over all n targets is (k+1) n - 2**(k+1) + k + 2, so the average is k + 1 - (2**(k+1) - k - 2)/n` |
+| `0x9A4A` | `Ford-Johnson merge-insertion sort` | `the number of comparisons used is F(n) = sum_(k=1..n) ceil(lg(3k/4)) = 0, 1, 3, 5, 7, 10, 13, 16, 19, 22, 26, 30, 34, 38 for n = 1..14, which equals the information-theoretic bound ceil(lg n!) for n <= 11 but exceeds it for n = 12 (30 versus 29)` |
+| `0x9A4B` | `Comparison-sort lower bound` | `any comparison sort needs at least ceil(lg n!) comparisons in the worst case and lg n! = n lg n - n lg e + (1/2) lg(2 pi n) + o(1); the average case over uniformly random inputs is at least lg n! as well` |
+| `0x9A4C` | `Random binary search tree: path lengths` | `the expected internal path length of a random BST on n keys satisfies I_n = n - 1 + (2/n) sum_(k<n) I_k and equals 2(n+1) H_n - 4n; hence a successful search costs 2(1+1/n) H_n - 3 comparisons on average and an unsuccessful search 2(H_(n+1) - 1)` |
+| `0x9A4D` | `Height of random binary search trees (Devroye)` | `the height H_n of a random BST satisfies H_n/ln n -> alpha = 4.31107... in probability where alpha is the root > 2 of alpha ln(2e/alpha) = 1; Var H_n = O(1) (Reed 2003, Drmota 2003)` |
+
+#### 471.1.2 Multiplication, matrix and exponentiation algorithms
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A4E` | `Karatsuba multiplication` | `T(n) = 3 T(n/2) + n, T(1) = 1 has the exact solution T(2**k) = 3**(k+1) - 2**(k+1), so T(n) = Theta(n**(lg 3)) = Theta(n**1.585)` |
+| `0x9A4F` | `Strassen-type recurrence` | `T(n) = 7 T(n/2) + n**2, T(1) = 1 has the exact solution T(2**k) = (7**(k+1) - 4**(k+1))/3, so T(n) = Theta(n**(lg 7)) = Theta(n**2.807)` |
+| `0x9A50` | `Shortest addition chains l(n)` | `the least number of additions in a chain 1 = a_0 < a_1 < ... < a_r = n with each a_i a sum of two earlier terms: l(1..40) = 0, 1, 2, 2, 3, 3, 4, 3, 4, 4, 5, 4, 5, 5, 5, 4, 5, 5, 6, 5, 6, 6, 6, 5, 6, 6, 6, 6, 7, 6, 7, 5, 6, 6, 7, 6, 7, 7, 7, 6; l(2**k) = k and lg n + lg nu(n) - 2.13 <= l(n) <= lg n + (1+o(1)) lg n/lg lg n (nu = binary digit sum, Schoenhage 1975)` |
+| `0x9A51` | `Binary exponentiation cost` | `x**n by repeated squaring uses floor(lg n) squarings and nu(n) - 1 multiplications (nu = number of ones in binary), at most 2 floor(lg n) in total, versus the optimal l(n); n = 15 needs 6 multiplications by the binary method but l(15) = 5` |
+
+#### 471.1.3 Number-theoretic and recursive algorithms
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A52` | `Lame's theorem` | `the consecutive Fibonacci pair (F_(n+1), F_n) (n >= 2) makes the Euclidean algorithm take exactly n - 1 division steps, and if the algorithm on a > b > 0 takes n steps then b >= F_(n+1) (a >= F_(n+2)); hence at most log_phi(b sqrt(5)) steps` |
+| `0x9A53` | `Average length of the Euclidean algorithm (Heilbronn, Dixon)` | `the mean number of division steps of gcd(n, k) over 1 <= k <= n is (12 ln 2/pi**2) ln n + O(1) = 0.84279 ln n + O(1) (Heilbronn 1969, Dixon 1970); the slope observed between n = 1000 (mean 5.42) and n = 20000 (mean 7.91) is 0.828` |
+| `0x9A54` | `Frame-Stewart numbers (four-peg Hanoi)` | `FS(n) = min_(0<=k<n) (2 FS(k) + 2**(n-k) - 1) = 0, 1, 3, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81 (n = 0..12); the increments are the powers 2**j each repeated j + 1 times, so FS(n) ~ sqrt(2n) 2**sqrt(2n); optimality for four pegs is proved (Bousch 2014)` |
+| `0x9A55` | `Ackermann function values` | `A(0,n) = n + 1, A(1,n) = n + 2, A(2,n) = 2n + 3, A(3,n) = 2**(n+3) - 3, A(4,0) = A(3,1) = 13, A(4,1) = A(3,13) = 65533, A(4,2) = 2**65536 - 3; A grows faster than every primitive recursive function` |
+| `0x9A56` | `Akra-Bazzi example with a floor and a ceiling` | `T(n) = n**2 + (7/4) T(floor(n/2)) + T(ceil(3n/4)) (T = 1 for n <= 3): the exponent p solves (7/4)(1/2)**p + (3/4)**p = 1, i.e. p = 2, and integral(1..x) u**2/u**3 du = ln x, so T(n) = Theta(n**2 log n); the ratios T(n)/(n**2 ln n) for n = 2**10, 2**14, 2**18, 2**22 are 1.965, 2.022, 2.046, 2.065` |
+
+---
+
+## Part 472 — Further named integer sequences: figurate-geometric counts, restricted partitions, digit and arithmetic classes
+
+> **Sources.** terms computed exactly; entries already in the catalog omitted
+
+### 472.1 Geometric dissection counts, partition families and number classes
+
+#### 472.1.1 Dissection and geometric counting sequences
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A57` | `Cake numbers (regions of space cut by n planes)` | `C(n,3) + C(n,2) + C(n,1) + C(n,0) = (n**3 + 5n + 6)/6, the maximum number of regions into which n planes divide space; forward differences give the lazy caterer numbers: Delta cake(n) = n(n+1)/2 + 1; terms (n = 0, 1, ...): 1, 2, 4, 8, 15, 26, 42, 64, 93, 130, 176, 232, ...` |
+| `0x9A58` | `Lazy caterer (central polygonal) numbers` | `n(n+1)/2 + 1 = maximal number of pieces of a pancake cut by n straight lines; Delta lazy(n) = n + 1; terms (n = 0, 1, ...): 1, 2, 4, 7, 11, 16, 22, 29, 37, 46, 56, 67, ...` |
+| `0x9A59` | `Alcuin's sequence (integer triangles of perimeter n)` | `T(n) = round(n**2/48) for even n and round((n+3)**2/48) for odd n; OGF x**3/((1-x**2)(1-x**3)(1-x**4)); the number of non-congruent integer-sided triangles of perimeter n; terms (n = 0, 1, ...): 0, 0, 0, 1, 0, 1, 1, 2, 1, 3, 2, 4, ...` |
+
+#### 472.1.2 Restricted partition families
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A5A` | `Partitions into at most 3 parts` | `p_3(n) = round((n+3)**2/12); OGF 1/((1-x)(1-x**2)(1-x**3)); equivalently the integer solutions a >= b >= c >= 0 of a + b + c = n; terms (n = 0, 1, ...): 1, 1, 2, 3, 4, 5, 7, 8, 10, 12, 14, 16, ...` |
+
+#### 472.1.3 Digit-based and arithmetic number classes
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A5B` | `Sums of two squares` | `n = a**2 + b**2 iff every prime p = 3 (mod 4) divides n to an even power (Fermat-Euler); density ~ K x/sqrt(ln x) with the Landau-Ramanujan constant K = 0.76422...; terms (n = 0, 1, ...): 0, 1, 2, 4, 5, 8, 9, 10, 13, 16, 17, 18, 20, 25, 26, 29, 32, 34, 36, 37, 40, 41, ...` |
+| `0x9A5C` | `Loeschian numbers (norms from Z[omega])` | `n = a**2 + a b + b**2: n is a norm of an Eisenstein integer iff every prime p = 2 (mod 3) divides n to an even power; they count the hexagonal-lattice distances; terms (n = 0, 1, ...): 0, 1, 3, 4, 7, 9, 12, 13, 16, 19, 21, 25, 27, 28, 31, 36, 37, 39, ...` |
+| `0x9A5D` | `Representations as sums of four squares (Jacobi)` | `r_4(n) = 8 sum_(d\|n, 4 does not divide d) d, counting ordered signed representations n = a**2 + b**2 + c**2 + d**2 (r_4(0) = 1, r_4(1) = 8, r_4(2) = 24, r_4(3) = 32, r_4(4) = 24, ...); terms (n = 1, 2, ...): 8, 24, 32, 24, 48, 96, 64, 24, 104, 144, 96, 96, ...` |
+
+---
+
+## Part 473 — Horadam and metallic-mean sequences, generating functions of powers, and periods of linear recurrences modulo m (machine-checked)
+
+### 473.1 Generalised Fibonacci sequences, power generating functions and recurrence periods
+
+#### 473.1.1 Horadam sequences and metallic means
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A5E` | `Horadam sequence and Fibonacci combination` | `W_n = p W_(n-1) - q W_(n-2) with W_0 = a, W_1 = b; for p = 1, q = -1 (Fibonacci-type) W_n = a F_(n-1) + b F_n for n >= 1 and W_(m+n) = W_m F_(n+1) + W_(m-1) F_n` |
+| `0x9A5F` | `Cassini-type invariant of a second-order recurrence` | `for W_n = p W_(n-1) - q W_(n-2): W_(n+1) W_(n-1) - W_n**2 = -q**(n-1) (b**2 - p a b + q a**2) for n >= 1 (the invariant e = b**2 - p a b + q a**2 equals -(W_1**2 - p W_0 W_1 + q W_0**2))` |
+| `0x9A60` | `Binet formula for Horadam sequences` | `if the roots r_1 != r_2 of x**2 - p x + q = 0 are distinct then W_n = A r_1**n + B r_2**n with A = (b - a r_2)/(r_1 - r_2), B = (a r_1 - b)/(r_1 - r_2); for a double root r (p**2 = 4q) W_n = (a + (b/r - a) n) r**n` |
+| `0x9A61` | `Metallic means and k-Fibonacci sequences` | `F_(k,n+1) = k F_(k,n) + F_(k,n-1), F_(k,0) = 0, F_(k,1) = 1 has growth rate the k-th metallic mean delta_k = (k + sqrt(k**2+4))/2 = [k; k, k, ...]: golden 1.6180 (k = 1), silver 2.4142 (k = 2, Pell), bronze 3.3028 (k = 3, 0, 1, 3, 10, 33, 109, 360, ...), copper 4.2361 (k = 4); delta_k**2 = k delta_k + 1` |
+| `0x9A62` | `Cassini identity for k-Fibonacci numbers` | `F_(k,n+1) F_(k,n-1) - F_(k,n)**2 = (-1)**n for every k and n >= 1 (determinant of [[k,1],[1,0]]**n)` |
+| `0x9A63` | `Divisibility for k-Fibonacci numbers` | `F_(k,m) divides F_(k,n) iff m divides n, and gcd(F_(k,m), F_(k,n)) = F_(k,gcd(m,n)) for every integer k >= 1 (strong divisibility sequences)` |
+
+#### 473.1.2 Generating functions for powers of Fibonacci numbers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A64` | `OGF of Fibonacci squares` | `sum_(n>=0) F_n**2 x**n = x(1 - x)/((1 + x)(1 - 3x + x**2)) (roots phi**2, psi**2 and -1)` |
+| `0x9A65` | `OGF of Fibonacci cubes` | `sum_(n>=0) F_n**3 x**n = x(1 - 2x - x**2)/((1 - 4x - x**2)(1 + x - x**2)) (roots phi**3, psi**3, -phi, -psi)` |
+| `0x9A66` | `OGF of Lucas squares` | `sum_(n>=0) L_n**2 x**n = (4 - 7x - x**2)/((1 + x)(1 - 3x + x**2))` |
+| `0x9A67` | `OGF of products F_n L_n and F_n F_(n+k)` | `sum F_n L_n x**n = sum F_(2n) x**n = x/(1 - 3x + x**2); sum_n F_n F_(n+1) x**n = x/((1 + x)(1 - 3x + x**2))` |
+| `0x9A68` | `OGF of Fibonacci numbers with index in arithmetic progression` | `sum_(n>=0) F_(kn+r) x**n = (F_r + (-1)**r F_(k-r) x)/(1 - L_k x + (-1)**k x**2) for 0 <= r <= k (k >= 1)` |
+| `0x9A69` | `Exponential generating function of Fibonacci squares` | `since F_n**2 = (L_(2n) - 2 (-1)**n)/5: sum_(n>=0) F_n**2 x**n/n! = (e**(phi**2 x) + e**(psi**2 x) - 2 e**(-x))/5` |
+
+#### 473.1.3 Periods of other linear recurrences modulo m
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A6A` | `Pell numbers modulo m` | `period of P_n mod m for m = 2..16: 2, 8, 4, 12, 8, 6, 8, 24, 12, 24, 8, 28, 6, 24, 16; P_n mod 2 alternates 0, 1 with period 2` |
+| `0x9A6B` | `Tribonacci numbers modulo m` | `period of T_n mod m (T = 0, 0, 1, 1, 2, 4, ...) for m = 2..16: 4, 13, 8, 31, 52, 48, 16, 39, 124, 110, 104, 168, 48, 403, 32; mod 2 the sequence 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, ... has period 4` |
+| `0x9A6C` | `Padovan and Perrin numbers modulo m` | `period of the Padovan sequence (1, 0, 0, 1, 0, 1, ...) mod m for m = 2..16: 7, 13, 14, 24, 91, 48, 28, 39, 168, 120, 182, 183, 336, 312, 56; period of the Perrin sequence (3, 0, 2, 3, ...) mod m: 7, 13, 14, 24, 91, 48, 28, 39, 168, 120, 182, 183, 336, 312, 56` |
+| `0x9A6D` | `Period of a second-order recurrence modulo a prime` | `for U_n(P,Q) mod p (p odd prime, p not dividing Q): if (D/p) = 1 the period divides p - 1; if (D/p) = -1 the period divides p + 1 times ord(Q) (precisely divides (p+1)*ord_p(Q)); verified for the sampled (P,Q) and all odd primes p < 60 with p not dividing Q D` |
+
+---
+
+## Part 474 — Limits of named sequences with convergence rates
+
+> **Sources.** machine-checked with exact or high-precision arithmetic
+
+### 474.1 Limits of products, sums and expressions of sequences with their error expansions
+
+#### 474.1.1 Limits with explicit error expansions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A6E` | `Limit of (1 + 1/n)**(n**2) e**(-n)` | `(1 + 1/n)**(n**2) e**(-n) -> e**(-1/2) = 0.60653066 with (1+1/n)**(n**2) = e**n e**(-1/2) (1 + 1/(3n) + O(n**-2))` |
+| `0x9A6F` | `Limit of n sin(2 pi e n!)` | `e n! = integer + 1/(n+1) + 1/((n+1)(n+2)) + ..., so the fractional part is 1/n + O(n**-2) and n sin(2 pi e n!) -> 2 pi; this proves e is irrational via sin(2 pi e n!) != 0` |
+| `0x9A70` | `Riemann sum limit for arctan` | `sum_(k=1..n) n/(n**2 + k**2) = (1/n) sum 1/(1 + (k/n)**2) -> integral(0..1) dx/(1+x**2) = pi/4 with the trapezoid correction sum = pi/4 - 1/(4n) + O(n**-2)` |
+| `0x9A71` | `Harmonic difference H_(2n) - H_n` | `sum_(k=1..n) 1/(n+k) = H_(2n) - H_n -> ln 2 with H_(2n) - H_n = ln 2 - 1/(4n) + 1/(16 n**2) - 1/(128 n**4) + ...` |
+| `0x9A72` | `Limit of ((2n)!/n!)**(1/n)/n` | `((2n)!/n!)**(1/n)/n -> 4/e = 1.4715... (from Stirling: (2n)!/n! ~ sqrt(2) (4n/e)**n)` |
+| `0x9A73` | `Telescoping product prod (1 - 1/k**2)` | `prod_(k=2..n) (1 - 1/k**2) = (n+1)/(2n) -> 1/2 exactly for every n` |
+| `0x9A74` | `Telescoping product prod (1 + 1/(k(k+2)))` | `prod_(k=1..n) (1 + 1/(k(k+2))) = 2(n+1)/(n+2) -> 2 exactly for every n` |
+| `0x9A75` | `Product over cubes` | `prod_(k>=2) (k**3 - 1)/(k**3 + 1) = 2/3 (partial products prod_(k=2..n) = 2(n**2+n+1)/(3 n (n+1)))` |
+| `0x9A76` | `Limit of n (n**(1/n) - 1)/ln n` | `n (n**(1/n) - 1) = ln n + (ln n)**2/(2n) + ... so n (n**(1/n) - 1)/ln n -> 1, and lim n (a**(1/n) - 1) = ln a for a > 0` |
+| `0x9A77` | `Tail of the Basel series` | `zeta(2) - sum_(k=1..n) 1/k**2 = 1/n - 1/(2n**2) + 1/(6n**3) - 1/(30 n**5) + ... so n (zeta(2) - H_n^(2)) -> 1` |
+| `0x9A78` | `Euler's constant error expansion` | `H_n - ln n - gamma = 1/(2n) - 1/(12 n**2) + 1/(120 n**4) - 1/(252 n**6) + ...; hence n (H_n - ln n - gamma) -> 1/2 and n**2 (H_n - ln n - gamma - 1/(2n)) -> -1/12` |
+| `0x9A79` | `Power sums normalised by n**(p+1)` | `sum_(k=1..n) k**p/n**(p+1) -> 1/(p+1) for p > -1 with sum_(k=1..n) k**p = n**(p+1)/(p+1) + n**p/2 + p n**(p-1)/12 - ... (Euler-Maclaurin); for p = 3: (1/4)(1 + 1/n)**2` |
+
+#### 474.1.2 Sequences defined by iteration and their limits
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A7A` | `Nested radical sqrt(1 + sqrt(1 + ...))` | `x_(n+1) = sqrt(1 + x_n) converges monotonically to phi = (1 + sqrt 5)/2 for every x_0 >= 0 with linear rate \|x_(n+1) - phi\|/\|x_n - phi\| -> 1/(2 phi) = 0.3090` |
+| `0x9A7B` | `Continued fraction 1/(1 + 1/(1 + ...))` | `x_(n+1) = 1/(1 + x_n) converges to 1/phi = 0.6180339887 with x_n = F_n/F_(n+1) alternately above and below the limit (the error ratio (x_(n+1) - x*)/(x_n - x*) -> -1/phi**2 = -0.381966)` |
+
+---
+
+## Part 475 — Iterations with exactly solvable error recursions: reciprocal, inverse square root, Schulz, Bernoulli, Laguerre and Durand-Kerner methods (machine-checked)
+
+### 475.1 Exact error recursions and orders of classical iterations
+
+#### 475.1.1 Division-free iterations with exact error laws
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A7C` | `Newton iteration for the reciprocal` | `x_(k+1) = x_k (2 - a x_k) (division-free) satisfies 1 - a x_(k+1) = (1 - a x_k)**2 exactly, so the relative error squares at every step; convergence iff \|1 - a x_0\| < 1 i.e. 0 < x_0 < 2/a` |
+| `0x9A7D` | `Halley (cubic) iteration for the reciprocal` | `x_(k+1) = x_k (1 + e_k + e_k**2) with e_k = 1 - a x_k gives e_(k+1) = e_k**3 exactly; the general order-m member x_(k+1) = x_k (1 + e_k + ... + e_k**(m-1)) gives e_(k+1) = e_k**m` |
+| `0x9A7E` | `Newton iteration for the inverse square root` | `x_(k+1) = x_k (3 - a x_k**2)/2 (division-free) with r_k = 1 - a x_k**2 satisfies r_(k+1) = (3 r_k**2 + r_k**3)/4 exactly, so convergence is quadratic with r_(k+1) ~ (3/4) r_k**2; it converges to a**(-1/2) for 0 < x_0 < sqrt(3/a)` |
+| `0x9A7F` | `Newton-Schulz iteration for the matrix inverse` | `X_(k+1) = X_k (2 I - A X_k) satisfies I - A X_(k+1) = (I - A X_k)**2, so it converges quadratically iff the spectral radius of I - A X_0 is below 1 (e.g. X_0 = alpha A^T with 0 < alpha < 2/\|\|A\|\|_2**2); it uses only matrix products` |
+| `0x9A80` | `Newton-Schulz iteration for the matrix sign and polar factor` | `Z_(k+1) = Z_k (3 I - Z_k**2)/2 converges quadratically to sign(Z_0) when \|\|I - Z_0**2\|\| < 1 (scalar case: z -> z (3 - z**2)/2 maps (0, sqrt 3) to the fixed point 1); the polar factor of A is the limit of X_(k+1) = X_k (3 I - X_k^T X_k)/2 started at A/\|\|A\|\|` |
+
+#### 475.1.2 Polynomial root iterations
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A81` | `Bernoulli's method for the dominant root` | `for p(x) = x**k - c_1 x**(k-1) - ... - c_k with a unique dominant root r the ratios a_(n+1)/a_n of any solution of a_n = c_1 a_(n-1) + ... + c_k a_(n-k) (with a nonzero component along r) converge linearly to r with rate \|r_2/r_1\|; for x**3 - x**2 - x - 1 the ratios converge to the tribonacci constant 1.8392867552...` |
+| `0x9A82` | `Laguerre's method` | `x_(k+1) = x_k - n/(G +- sqrt((n-1)(n H - G**2))) with G = p'/p, H = G**2 - p''/p (sign chosen to maximise the denominator) converges cubically at simple roots and is globally convergent for polynomials with only real roots; for x**3 - 2 from 1 the errors are 2.6e-01, 1.3e-03, 1.1e-10, 0.0e+00` |
+| `0x9A83` | `Durand-Kerner (Weierstrass) method` | `z_i <- z_i - p(z_i)/prod_(j != i) (z_i - z_j) iterates all n roots of a monic polynomial simultaneously with local quadratic convergence at simple roots (no derivative evaluations; cost O(n**2) per sweep); for z**3 - 2 the iteration converges to the three cube roots 2**(1/3) e**(2 pi i k/3)` |
+| `0x9A84` | `Newton's method on polynomials: starting sets and basins` | `for a polynomial of degree d with all roots in the unit disc, Newton's method started from about 1.1 d (log d)**2 points placed on a few large circles converges to every root (Hubbard-Schleicher-Sutherland 2001); the basins of attraction of the roots of z**3 - 1 under Newton's method form the Newton fractal, all three basins sharing the same boundary (the Julia set)` |
+| `0x9A85` | `Graeffe's root-squaring method` | `replacing p(x) by q(x**2) = (-1)**n p(x) p(-x) squares all roots; after m iterations the roots are r_i**(2**m) and the coefficient ratios \|a_(k+1)/a_k\| approach \|r_k\|**(2**m) for well-separated moduli (linear in m bits of accuracy)` |
+| `0x9A86` | `Aberth-Ehrlich method` | `z_i <- z_i - N_i/(1 - N_i sum_(j != i) 1/(z_i - z_j)) with N_i = p(z_i)/p'(z_i) converges cubically at simple roots and is the iteration behind MPSolve; for n = 1 it reduces to Newton's method` |
+
+---
+
+## Part 476 — Number triangles beyond the classical Stirling and Eulerian families: second-order Eulerian, associated Stirling, Legendre-Stirling, central factorial, type-B Eulerian and Bessel triangles (recurrences verified)
+
+### 476.1 Triangular arrays defined by two-term recurrences with row sums and generating functions
+
+#### 476.1.1 Eulerian-type triangles
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A87` | `Second-order Eulerian numbers` | `<<n,k>> = (k+1) <<n-1,k>> + (2n-1-k) <<n-1,k-1>> counts Stirling permutations (permutations of the multiset {1,1,2,2,...,n,n} with all entries between the two copies of i larger than i) with k descents; row sums are (2n-1)!! (rows n = 1..: 1; 1, 2; 1, 8, 6; 1, 22, 58, 24; ...); terms (n = 0, 1, ...): 1, 1, 2, 1, 8, 6, 1, 22, 58, 24, 1, 52, 328, 444, 120, ...` |
+| `0x9A88` | `Type-B Eulerian numbers` | `B(n,k) = (2k+1) B(n-1,k) + (2n-2k+1) B(n-1,k-1) = number of signed permutations of {1..n} with k descents (type B Coxeter group); row sums 2**n n! and symmetry B(n,k) = B(n,n-k); rows 1; 1, 1; 1, 6, 1; 1, 23, 23, 1; ...; terms (n = 0, 1, ...): 1, 1, 1, 1, 6, 1, 1, 23, 23, 1, 1, 76, 230, 76, 1, ...` |
+
+#### 476.1.2 Associated, Legendre and central-factorial Stirling triangles
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A89` | `Associated Stirling numbers of the second kind` | `S_2(n,k) = number of partitions of an n-set into k blocks all of size >= 2: S_2(n,k) = k S_2(n-1,k) + (n-1) S_2(n-2,k-1); the row sums are 1, 1, 4, 11, 41, 162, 715, ... (the inverse binomial transform of the Bell numbers); terms (n = 2, 3, ...): 1, 1, 1, 3, 1, 10, 1, 25, 15, 1, 56, 105, 1, 119, 490, ...` |
+| `0x9A8A` | `Associated Stirling numbers of the first kind` | `c_2(n,k) = number of permutations of n with k cycles all of length >= 2: c_2(n,k) = (n-1) c_2(n-1,k) + (n-1) c_2(n-2,k-1); row sums are the derangement numbers 1, 2, 9, 44, 265, ...; terms (n = 2, 3, ...): 1, 2, 6, 3, 24, 20, 120, 130, 15, 720, 924, 210, 5040, 7308, 2380, ...` |
+| `0x9A8B` | `Legendre-Stirling numbers` | `PS(n,k) = PS(n-1,k-1) + k(k+1) PS(n-1,k) (the analogue of S(n,k) with k(k+1) in place of k; Everitt-Littlejohn-Wellman): sum_n PS(n,k) x**n = x**k/prod_(j=1..k) (1 - j(j+1) x); terms (n = 1, 2, ...): 1, 2, 1, 4, 8, 1, 8, 52, 20, 1, 16, 320, 292, 40, 1, ...` |
+| `0x9A8C` | `Central factorial numbers t(2n,2k)` | `T(n,k) = T(n-1,k-1) + k**2 T(n-1,k): the coefficients of x**(2n) in the basis x**2 (x**2 - 1)(x**2 - 4) ... (x**2 - (k-1)**2) (central factorial numbers of the second kind); rows 1; 1, 1; 1, 5, 1; 1, 21, 14, 1; ...; generating function sum_n T(n,k) x**n = x**k/prod_(j=1..k) (1 - j**2 x); terms (n = 1, 2, ...): 1, 1, 1, 1, 5, 1, 1, 21, 14, 1, 1, 85, 147, 30, 1, ...` |
+
+#### 476.1.3 Bessel polynomial triangle
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9A8D` | `Bessel polynomial coefficients` | `y_n(x) = sum_(k=0..n) (n+k)!/((n-k)! k! 2**k) x**k with y_n = (2n-1) x y_(n-1) + y_(n-2), y_0 = 1, y_1 = 1 + x; coefficient triangle 1; 1, 1; 1, 3, 3; 1, 6, 15, 15; 1, 10, 45, 105, 105; ... (double factorials on the diagonal); terms (n = 0, 1, ...): 1, 1, 1, 1, 3, 3, 1, 6, 15, 15, 1, 10, 45, 105, 105, ...` |
