@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**47,670 entries** in **492 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**47,827 entries** in **505 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -31,7 +31,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
 | ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,741 | 0 | 2,560 |
-| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,590 | 0 | 2,560 |
+| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,747 | 0 | 2,560 |
 | NT | Number theory and prime number theory | `0x6200`-`0x70FF` | 2,937 | 0 | 3,840 |
 | ALG | Algebra: polynomials, multivariate algebra, identities | `0x7100`-`0x78FF` | 1,630 | 0 | 2,048 |
 | MV | Multivariable calculus and optimization | `0x7900`-`0x83FF` | 2,717 | 0 | 2,816 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **47,670** patterns; 46,245 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **47,827** patterns; 46,402 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -553,6 +553,19 @@ Assigned **47,670** patterns; 46,245 sit in their domain block and **1,425** are
 | 490 | [Electrolyte screening and double layers, field singularities, named capacitances, field theorems and relativistic field relations](#part-490--electrolyte-screening-and-double-layers-field-singularities-named-capacitances-field-theorems-and-relativistic-field-relations) | 1 | 22 |
 | 491 | [Skin-effect impedance, eddy losses, ferroelectric and piezoelectric response, type-II superconductor fields](#part-491--skin-effect-impedance-eddy-losses-ferroelectric-and-piezoelectric-response-type-ii-superconductor-fields) | 1 | 16 |
 | 492 | [Isochrone and rod potentials, Roche limits, Lagrange planetary equations, orbital-element series, cosmological growth and dark-energy forms](#part-492--isochrone-and-rod-potentials-roche-limits-lagrange-planetary-equations-orbital-element-series-cosmological-growth-and-dark-energy-forms) | 1 | 17 |
+| 493 | [Nonlinear evolution equations: exact travelling-wave, periodic and similarity solutions](#part-493--nonlinear-evolution-equations-exact-travelling-wave-periodic-and-similarity-solutions) | 1 | 20 |
+| 494 | [Further exact flows, lubrication, boundary-layer scalings and elastic stress fields](#part-494--further-exact-flows-lubrication-boundary-layer-scalings-and-elastic-stress-fields) | 1 | 17 |
+| 495 | [Lie point-symmetry algebras and similarity reductions of further named PDE](#part-495--lie-point-symmetry-algebras-and-similarity-reductions-of-further-named-pde) | 1 | 18 |
+| 496 | [Steklov, buckling and plate spectra, hyperbolic Laplacians, Lieb-Thirring bounds and spectral determinants](#part-496--steklov-buckling-and-plate-spectra-hyperbolic-laplacians-lieb-thirring-bounds-and-spectral-determinants) | 1 | 17 |
+| 497 | [Fundamental solutions and Green functions II: Dirac, curved spaces, plane elasticity and Stokes, fractional Poisson kernel, interval Helmholtz](#part-497--fundamental-solutions-and-green-functions-ii-dirac-curved-spaces-plane-elasticity-and-stokes-fractional-poisson-kernel-interval-helmholtz) | 1 | 11 |
+| 498 | [Nonlinear elliptic equations: bubbles, overdetermined problems, symmetry, extremal operators and Bochner identities](#part-498--nonlinear-elliptic-equations-bubbles-overdetermined-problems-symmetry-extremal-operators-and-bochner-identities) | 1 | 11 |
+| 499 | [First-order PDE, balance laws and ray optics II: complete integrals, forced and damped Burgers, flux-specific shocks, Buckley-Leverett tangent construction, rays in graded media](#part-499--first-order-pde-balance-laws-and-ray-optics-ii-complete-integrals-forced-and-damped-burgers-flux-specific-shocks-buckley-leverett-tangent-construction-rays-in-graded-media) | 1 | 14 |
+| 500 | [Classification and type II: mixed-type, hypoelliptic and strong-ellipticity criteria, named canonical forms](#part-500--classification-and-type-ii-mixed-type-hypoelliptic-and-strong-ellipticity-criteria-named-canonical-forms) | 1 | 12 |
+| 501 | [Viscous flow initial-boundary problems II: start-up flows, Kovasznay flow, Graetz-Nusselt limits](#part-501--viscous-flow-initial-boundary-problems-ii-start-up-flows-kovasznay-flow-graetz-nusselt-limits) | 1 | 6 |
+| 502 | [Dispersion relations and linear waves II: geophysical, stratified, magnetohydrodynamic, elastic-rod, interfacial and Stokes waves](#part-502--dispersion-relations-and-linear-waves-ii-geophysical-stratified-magnetohydrodynamic-elastic-rod-interfacial-and-stokes-waves) | 1 | 12 |
+| 503 | [Finite-difference schemes II: unitary and dispersive equations, semi-discrete spectra, Runge-Kutta stability limits, positivity](#part-503--finite-difference-schemes-ii-unitary-and-dispersive-equations-semi-discrete-spectra-runge-kutta-stability-limits-positivity) | 1 | 10 |
+| 504 | [Advection-diffusion and Taylor dispersion: steady profiles and effective diffusivities of shear flows](#part-504--advection-diffusion-and-taylor-dispersion-steady-profiles-and-effective-diffusivities-of-shear-flows) | 1 | 5 |
+| 505 | [Elasticity potentials and nonlinear diffusion fronts](#part-505--elasticity-potentials-and-nonlinear-diffusion-fronts) | 1 | 4 |
 
 ---
 
@@ -65447,3 +65460,439 @@ Assigned **47,670** patterns; 46,245 sit in their domain block and **1,425** are
 | `0xC3F4` | `age of a flat Lambda-CDM universe` | `t_0 = (2/(3 H_0 sqrt(Omega_L))) arcsinh(sqrt(Omega_L/Omega_m)): 0.964/H_0 for Omega_m = 0.3` |
 | `0xC3F5` | `dark-energy density with the CPL equation of state` | `w(a) = w_0 + w_a (1 - a): rho_DE(a)/rho_DE(1) = a**(-3 (1 + w_0 + w_a)) e**(-3 w_a (1 - a))` |
 | `0xC3F6` | `linear growth factor of matter perturbations` | `D(a) proportional to H(a) integral_0^a da'/(a' H(a'))**3; growth rate f = d ln D/d ln a approx Omega_m(a)**0.55 (about 0.51 today for Omega_m = 0.3, exact 0.513)` |
+
+---
+
+## Part 493 — Nonlinear evolution equations: exact travelling-wave, periodic and similarity solutions
+
+> **Sources.** Polyanin-Zaitsev, Whitham, Debnath; all substituted by finite differences
+
+### 493.1 Exact solutions of Burgers-type and higher-order dispersive equations (xi = x - c t)
+
+#### 493.1.1 Burgers-type equations
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E36` | `Burgers viscous shock` | `u_t + u u_x = nu u_xx has u = c - A tanh(A (x - c t)/(2 nu)) for A > 0, nu > 0: states c + A (left) and c - A (right), speed c = average of the states, thickness 2 nu/A` |
+| `0x5E37` | `Burgers viscous N-wave` | `u = (x/t)/(1 + sqrt(t/t0) exp(x**2/(4 nu t))), t > 0, solves u_t + u u_x = nu u_xx (Cole-Hopf solution)` |
+| `0x5E38` | `Burgers periodic solution` | `u = 2 nu k a e**(-nu k**2 t) sin(k x)/(1 + a e**(-nu k**2 t) cos(k x)), \|a\| < 1, from phi = 1 + a e**(-nu k**2 t) cos(k x) via u = -2 nu phi_x/phi` |
+| `0x5E39` | `Burgers two-exponential solution` | `phi = e**(k1 x + nu k1**2 t) + e**(k2 x + nu k2**2 t), u = -2 nu phi_x/phi: plateaus -2 nu k1 and -2 nu k2 joined by a shock moving at -nu (k1 + k2)` |
+| `0x5E3A` | `Burgers linear profile` | `u = x/(t + t0) solves u_t + u u_x = nu u_xx for every nu (u_xx = 0): the inviscid rarefaction profile is also a viscous solution` |
+| `0x5E3B` | `Burgers self-similar reduction` | `u = t**(-1/2) f(xi), xi = x/sqrt(t), gives nu f'' = f f' - (xi f)'/2` |
+| `0x5E3C` | `Burgers-Huxley kink (delta = 1)` | `u_t + a u u_x - u_xx = b u (1 - u)(u - g) has u = (g/2)(1 + tanh(k (x - c t))) with k = (g/8)(-a +- sqrt(a**2 + 8 b)), c = a g/2 + (b g/(2 k))(1 - g/2)` |
+| `0x5E3D` | `KdV-Burgers tanh shock` | `u_t + u u_x - nu u_xx + mu u_xxx = 0 (mu > 0) has u = c + (3 nu**2/(25 mu))(1 - 2 T - T**2), T = tanh(nu (x - c t)/(10 mu))` |
+| `0x5E3E` | `Sharp front of u_t = (u**k u_x)_x` | `u = (k c (xi0 + c t - x))**(1/k) for x < xi0 + c t, 0 beyond: finite-speed front moving at speed c, k > 0` |
+
+#### 493.1.2 Fifth-order and dispersive equations
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E3F` | `Sawada-Kotera soliton` | `u_t + 45 u**2 u_x + 15 u_x u_xx + 15 u u_xxx + u_xxxxx = 0 has u = (k**2/2) sech(( k x - k**5 t)/2)**2, speed k**4, u = 2 (ln tau)_xx with tau = 1 + e**(k x - k**5 t)` |
+| `0x5E40` | `Kawahara sech**4 solitary wave` | `u_t + u u_x + p u_xxx + q u_xxxxx = 0 with p q < 0: u = A sech(k xi)**4, k**2 = -p/(52 q), A = -(105/169) p**2/q, c = -(36/169) p**2/q` |
+| `0x5E41` | `Kuramoto-Sivashinsky tanh front` | `u_t + u u_x + u_xx + u_xxxx = 0 has u = c + (15/19) sqrt(11/19) (-9 T + 11 T**3), T = tanh((1/2) sqrt(11/19) (x - c t)) for any c` |
+| `0x5E42` | `Ostrovsky linear dispersion` | `(u_t + u u_x + beta u_xxx)_x = gamma u linearised: omega = -beta k**3 + gamma/k, group velocity -3 beta k**2 - gamma/k**2` |
+| `0x5E43` | `Born-Infeld string (timelike minimal graph)` | `(1 - phi_t**2) phi_xx + 2 phi_x phi_t phi_xt - (1 + phi_x**2) phi_tt = 0 is solved by phi = f(x - t) and phi = f(x + t) for every smooth f (profiles never distort)` |
+
+#### 493.1.3 Jacobi elliptic periodic waves
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E44` | `Focusing NLS dn wave` | `i u_t + u_xx + 2 \|u\|**2 u = 0 has u = dn(x \| m) e**(i (2 - m) t), 0 <= m < 1 (m -> 1: sech soliton)` |
+| `0x5E45` | `Focusing NLS cn wave` | `i u_t + u_xx + 2 \|u\|**2 u = 0 has u = sqrt(m) cn(x \| m) e**(i (2 m - 1) t)` |
+| `0x5E46` | `Defocusing NLS sn wave` | `i u_t + u_xx - 2 \|u\|**2 u = 0 has u = sqrt(m) sn(x \| m) e**(-i (1 + m) t) (m -> 1: dark soliton)` |
+| `0x5E47` | `mKdV dn wave` | `u_t + 6 u**2 u_x + u_xxx = 0 has u = k dn(k (x - k**2 (2 - m) t) \| m)` |
+| `0x5E48` | `mKdV cn wave` | `u_t + 6 u**2 u_x + u_xxx = 0 has u = k sqrt(m) cn(k (x - k**2 (2 m - 1) t) \| m)` |
+| `0x5E49` | `Jacobi second-derivative identities` | `sn'' = -(1 + m) sn + 2 m sn**3, cn'' = (2 m - 1) cn - 2 m cn**3, dn'' = (2 - m) dn - 2 dn**3 (argument u, parameter m = k**2)` |
+
+---
+
+## Part 494 — Further exact flows, lubrication, boundary-layer scalings and elastic stress fields
+
+> **Sources.** Batchelor, Schlichting-Gersten, Timoshenko-Goodier; Hill, Stuart, Flamant and Reynolds-equation entries substituted numerically
+
+### 494.1 Exact solutions of the Euler, Navier-Stokes, Reynolds and Airy-stress equations (psi = stream function, nu = kinematic viscosity)
+
+#### 494.1.1 Vortex and shear-layer solutions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E4A` | `Hill spherical vortex` | `Stokes stream function psi = -(3U/4)(1 - r**2/a**2) r**2 sin(theta)**2 for r <= a and (U/2)(1 - a**3/r**3) r**2 sin(theta)**2 for r >= a is a steady Euler solution; omega_phi/(r sin(theta)) = -15 U/(2 a**2) is constant inside, zero outside` |
+| `0x5E4B` | `Hill vortex operator identity` | `E**2 psi = psi_rr + (sin(theta)/r**2) d_theta(psi_theta/sin(theta)) equals (15 U/(2 a**2)) r**2 sin(theta)**2 inside the sphere (omega/(r sin theta) = f(psi) = const)` |
+| `0x5E4C` | `Lamb-Chaplygin dipole` | `2D steady Euler dipole of radius R with omega = k**2 psi inside and irrotational outside; matching at r = R forces k R = j_(1,1) = 3.8317 (first zero of J_1)` |
+| `0x5E4D` | `Stuart vortices` | `psi = ln(cosh(y) + A cos(x)), 0 <= A < 1, satisfies Delta psi = (1 - A**2) exp(-2 psi): a steady Euler row of cat's-eye vortices (Liouville equation), A = 0 is the tanh shear layer u = tanh(y)` |
+| `0x5E4E` | `Ekman transport and wall angle` | `integral(0..inf) v dz = u_g d/2 (transport 90 degrees to the geostrophic flow); wall shear direction is 45 degrees to u_g since u_z(0) = v_z(0) = u_g/d` |
+| `0x5E4F` | `Ekman pumping` | `vertical velocity at the top of a bottom Ekman layer w = (d/2) zeta_g (zeta_g = geostrophic vorticity); layer spin-down time scale E**(-1/2)/f` |
+
+#### 494.1.2 Suction, transpiration, lubrication
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E50` | `Couette flow with transpiration` | `normal wall velocity v0 between plates distance h, upper plate speed U: u = U (e**(v0 y/nu) - 1)/(e**(v0 h/nu) - 1)` |
+| `0x5E51` | `Reynolds lubrication equation (1D)` | `(h**3 p_x)_x = 6 mu U h_x + 12 mu h_t for gap h(x,t) and one wall moving at speed U` |
+| `0x5E52` | `Stefan squeeze film between disks` | `radius R, gap h shrinking at rate V: p = 3 mu V (R**2 - r**2)/h**3 and normal force F = 3 pi mu R**4 V/(2 h**3)` |
+| `0x5E53` | `Dupuit-Boussinesq groundwater equation` | `n h_t = K (h h_x)_x (porous-medium equation, exponent 2), n porosity, K hydraulic conductivity` |
+
+#### 494.1.3 Boundary-layer scalings and thermal analogues
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E54` | `Thermal Blasius layer (Pohlhausen)` | `flat plate, Pr >~ 0.6: Nu_x = 0.332 Re_x**(1/2) Pr**(1/3), mean Nu_L = 0.664 Re_L**(1/2) Pr**(1/3); thermal thickness / momentum thickness = Pr**(-1/3)` |
+| `0x5E55` | `Howarth linear retardation` | `outer flow U(x) = U0 (1 - x/L): laminar separation at x_s = 0.1199 L` |
+| `0x5E56` | `Triple-deck scales (Stewartson, Neiland)` | `trailing-edge and separation neighbourhood: streamwise length Re**(-3/8), lower deck thickness Re**(-5/8), main deck Re**(-1/2), upper deck Re**(-3/8)` |
+| `0x5E57` | `Mangler transformation` | `axisymmetric boundary layer on a body of revolution of radius r0(x) maps to a 2D layer with x_bar = integral r0**2 dx/L**2 and y_bar = r0 y/L` |
+
+#### 494.1.4 Elastic stress and torsion solutions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E58` | `Torsion of an elliptic bar` | `semi-axes a, b, twist per length theta: Prandtl function phi = -G theta a**2 b**2 (x**2/a**2 + y**2/b**2 - 1)/(a**2 + b**2), torque T = pi G theta a**3 b**3/(a**2 + b**2)` |
+| `0x5E59` | `Torsion constant of an equilateral triangle` | `side a: J = sqrt(3) a**4/80, T = G J theta` |
+| `0x5E5A` | `Torsion constant of a rectangle` | `sides a >= b: J = (a b**3/3)(1 - (192 b/(pi**5 a)) sum_(n odd) tanh(n pi a/(2 b))/n**5); square: J = 0.14058 a**4` |
+
+---
+
+## Part 495 — Lie point-symmetry algebras and similarity reductions of further named PDE
+
+> **Sources.** Olver, Ovsiannikov, Bluman-Kumei, Ibragimov; reductions re-derived by the chain rule
+
+### 495.1 Point-symmetry generators X = xi d_x + tau d_t + eta d_u of named equations and the ODE they reduce to under invariant solutions
+
+#### 495.1.1 Symmetry algebras
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E5B` | `Nonlinear heat u_t = (u**k u_x)_x` | `generic k: d_t, d_x, x d_x + 2 t d_t, k t d_t - u d_u (4-dimensional); for k = -4/3 one more generator x**2 d_x - 3 x u d_u (Ovsiannikov); k = 0 gives the 6-dimensional heat algebra plus superposition` |
+| `0x5E5C` | `Laplace equation in R**n, n >= 3` | `finite point symmetries: the conformal algebra so(n+1,1) of dimension (n+1)(n+2)/2 acting with the Kelvin weight (n-2)/2 on u, plus u d_u; infinite superposition symmetries from solutions` |
+| `0x5E5D` | `Laplace equation in R**2` | `conformal maps: every holomorphic f gives a symmetry of u_xx + u_yy = 0 (infinite dimensional) in addition to u d_u` |
+| `0x5E5E` | `Wave equation in R**(n,1), n >= 2` | `conformal algebra of dimension (n+2)(n+3)/2 with weight (n-1)/2 on u, plus u d_u (wave equation is conformally invariant for all spacetime dimension >= 3)` |
+| `0x5E5F` | `n-dimensional heat or Schrodinger equation` | `finite part of dimension (n**2 + 3 n + 6)/2: time and space translations, n(n-1)/2 rotations, n Galilei boosts, dilation, projective (expansion) generator, plus u d_u (and the phase generator for Schrodinger)` |
+| `0x5E60` | `mKdV u_t + 6 u**2 u_x + u_xxx = 0` | `3-dimensional: d_x, d_t, x d_x + 3 t d_t - u d_u (no Galilei boost since the nonlinearity is cubic)` |
+| `0x5E61` | `Kuramoto-Sivashinsky u_t + u u_x + u_xx + u_xxxx = 0` | `3-dimensional: d_x, d_t, t d_x + d_u (Galilei boost; no scaling because of the mixed orders)` |
+| `0x5E62` | `Sine-Gordon u_tt - u_xx = sin(u)` | `3-dimensional Poincare algebra d_t, d_x, x d_t + t d_x (no scaling, no u shift except u -> u + 2 pi)` |
+| `0x5E63` | `Liouville equation u_xt = e**u` | `infinite-dimensional: f(x) d_x - f'(x) d_u and g(t) d_t - g'(t) d_u for arbitrary f, g (general solution u = ln(2 F'(x) G'(t)/(F(x) + G(t))**2))` |
+| `0x5E64` | `Incompressible Navier-Stokes in R**n` | `time translation, so(n) rotations, scaling (x, t, u) -> (a x, a**2 t, u/a), time-dependent Galilei translations x -> x + a(t) (arbitrary a), pressure shifts p -> p + f(t): infinite dimensional` |
+| `0x5E65` | `Cahn-Hilliard u_t + u_xxxx = (f(u))_xx in 1D` | `only d_x and d_t for general f (no scaling)` |
+| `0x5E66` | `Fisher-KPP u_t = u_xx + u (1 - u)` | `only d_x and d_t (2-dimensional): travelling waves are the only group-invariant solutions` |
+
+#### 495.1.2 Similarity reductions to ODE
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E67` | `KdV scaling reduction` | `u_t + 6 u u_x + u_xxx = 0, u = (3 t)**(-2/3) f(z), z = x (3 t)**(-1/3) gives f''' + 6 f f' - z f' - 2 f = 0 (reduces to Painleve II through a Miura-type substitution)` |
+| `0x5E68` | `NLS dilation reduction` | `i u_t + u_xx + 2 \|u\|**2 u = 0, u = t**(-1/2) f(xi), xi = x/sqrt(t): f'' + 2 \|f\|**2 f - (i/2)(f + xi f') = 0` |
+| `0x5E69` | `Wave equation self-similar reduction` | `u = f(xi), xi = x/t, u_tt = c**2 u_xx gives (xi**2 - c**2) f'' + 2 xi f' = 0, f = (C/(2 c)) ln\|(xi - c)/(xi + c)\| + D` |
+| `0x5E6A` | `Burgers self-similar reduction (Cole-Hopf)` | `u = -2 nu phi_x/phi with phi = t**(-1/2) F(x/sqrt(t)) reduces phi_t = nu phi_xx to nu F'' + (xi/2) F' + F/2 = 0` |
+| `0x5E6B` | `Heat equation travelling wave` | `u = f(x - c t) gives D f'' + c f' = 0, f = A + B e**(-c xi/D) (growing exponential: not bounded for xi -> -inf)` |
+| `0x5E6C` | `Porous medium travelling wave` | `u_t = (u**m)_xx, u = f(x - c t) gives (f**m)' = -c f, f = ((m - 1) c (xi0 - xi)/m)**(1/(m-1)) for xi < xi0, m > 1` |
+
+---
+
+## Part 496 — Steklov, buckling and plate spectra, hyperbolic Laplacians, Lieb-Thirring bounds and spectral determinants
+
+> **Sources.** Henrot, Kuznetsov-Nazarov, Lieb-Seiringer, Timoshenko; 1D determinants and heat-kernel entries checked
+
+### 496.1 Further eigenvalue problems and spectral inequalities (sigma = Steklov eigenvalue, Lambda = buckling eigenvalue, mu = Neumann eigenvalue)
+
+#### 496.1.1 Steklov, buckling and plate problems
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E6D` | `Steklov problem on a disk` | `Delta u = 0 in the disk of radius R, d_n u = sigma u on the circle: sigma = 0, then k/R (multiplicity 2) for k = 1, 2, ...; eigenfunctions r**k cos(k theta), r**k sin(k theta)` |
+| `0x5E6E` | `Steklov problem on a ball in R**n` | `sigma_k = k/R with multiplicity dim H_k (space of degree-k spherical harmonics), eigenfunctions are the harmonic homogeneous polynomials` |
+| `0x5E6F` | `Weinstock inequality` | `simply connected planar domain with boundary length L: sigma_1 L <= 2 pi, equality only for the disk` |
+| `0x5E70` | `Hersch-Payne-Schiffer inequality` | `simply connected planar domain, k-th nonzero Steklov eigenvalue: sigma_k L <= 2 pi k` |
+| `0x5E71` | `Hersch inequality on the sphere` | `any metric on S**2 of area A: mu_1 A <= 8 pi, equality for the round metric (mu_1 = 2, A = 4 pi)` |
+| `0x5E72` | `Buckling problem` | `Delta**2 u = -Lambda Delta u with u = d_n u = 0 on the boundary (clamped plate under in-plane compression)` |
+| `0x5E73` | `Buckling of a clamped circular plate` | `critical in-plane load N = Lambda D, lowest value N_cr = 14.68 D/a**2 = j_(1,1)**2 D/a**2 with j_(1,1) = 3.8317` |
+| `0x5E74` | `Rayleigh conjecture for clamped plates` | `among domains of given area the disk minimizes the first eigenvalue of Delta**2 with u = d_n u = 0: proved in R**2 (Nadirashvili) and R**3 (Ashbaugh-Benguria)` |
+| `0x5E75` | `Clamped circular plate frequency` | `w_(mn) = (lambda**2/a**2) sqrt(D/(rho h)), lowest lambda**2 = 10.2158; simply supported: 4.977; D = E h**3/(12 (1 - nu**2))` |
+
+#### 496.1.2 Hyperbolic and curved Laplacians
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E76` | `Spectrum of H**n` | `Laplace-Beltrami spectrum of hyperbolic space is purely continuous [(n-1)**2/4, inf); H**2: [1/4, inf)` |
+| `0x5E77` | `Heat kernel of H**3` | `K_t(r) = (4 pi t)**(-3/2) (r/sinh(r)) e**(-t - r**2/(4 t)), r = geodesic distance, solves K_t = K_rr + 2 coth(r) K_r with unit mass` |
+| `0x5E78` | `Spectral gap and Cheeger on H**n` | `Cheeger constant of H**n equals n - 1, so Cheeger inequality gives lambda_1 >= (n-1)**2/4 with equality: the inequality is sharp` |
+
+#### 496.1.3 Counting functions, trace-class bounds and determinants
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E79` | `Lieb-Thirring inequality` | `-Delta + V on R**d: sum_j \|E_j\|**g <= L_(g,d) integral(R**d) V_-(x)**(g + d/2) dx for g >= 1/2 (d = 1), g > 0 (d = 2), g >= 0 (d >= 3, Cwikel-Lieb-Rozenblum)` |
+| `0x5E7A` | `Classical Lieb-Thirring constant` | `L**cl_(g,d) = Gamma(g + 1)/((4 pi)**(d/2) Gamma(g + 1 + d/2)); L_(g,1) = L**cl_(g,1) for g >= 3/2 (L_(3/2,1) = 3/16), L_(1/2,1) = 1/2 = 2 L**cl_(1/2,1)` |
+| `0x5E7B` | `Cwikel-Lieb-Rozenblum bound` | `d >= 3: number of negative eigenvalues N(-Delta + V) <= L_(0,d) integral V_-**(d/2); classical value L**cl_(0,3) = 1/(6 pi**2) = 0.01689` |
+| `0x5E7C` | `Determinant of the Dirichlet interval` | `zeta-regularized det of -d**2/dx**2 on (0, L) with Dirichlet ends is 2 L (zeta(s) = (L/pi)**(2 s) zeta_R(2 s), zeta'(0) = -ln(2 L))` |
+| `0x5E7D` | `Determinant on a circle` | `det' of -d**2/dx**2 on a circle of length L (zero mode removed) is L**2 (zeta(s) = 2 (L/(2 pi))**(2 s) zeta_R(2 s), zeta'(0) = -2 ln L)` |
+
+---
+
+## Part 497 — Fundamental solutions and Green functions II: Dirac, curved spaces, plane elasticity and Stokes, fractional Poisson kernel, interval Helmholtz
+
+> **Sources.** Evans, Taylor, Landkof, Kellogg; entries on H3, S2, plane Kelvin and Stokes substituted numerically
+
+### 497.1 Green functions with the sign convention L G = delta (r = distance, omega_(n-1) = 2 pi**(n/2)/Gamma(n/2) = area of the unit sphere S**(n-1))
+
+#### 497.1.1 Operators on curved spaces and Clifford algebra
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E7E` | `Dirac operator fundamental solution` | `D = sum_i e_i d_i with e_i e_j + e_j e_i = -2 delta_ij: D E = delta for E(x) = -x/(omega_(n-1) \|x\|**n) (x = sum e_i x_i); D**2 = -Delta so E = D applied to the Newtonian kernel` |
+| `0x5E7F` | `Green function of -Delta + s**2 - 1 on H**3` | `G(r) = e**(-s r)/(4 pi sinh(r)) (the substitution w = u sinh r turns Delta u = (w'' - w)/sinh r); s = 1 gives the Green function e**(-r)/(4 pi sinh r) of -Delta on H**3` |
+| `0x5E80` | `Green function of -Delta on S**2` | `-Delta G = delta - 1/(4 pi) with G(gamma) = -(1/(4 pi)) ln(1 - cos(gamma)) + const, gamma = angular distance (Delta ln(1 - cos(gamma)) = -1 away from the source)` |
+| `0x5E81` | `Green function of -d**2/dx**2 on a circle` | `length L, zero-mean: -G'' = delta - 1/L gives G(x) = -\|x\|/2 + x**2/(2 L) + L/12 for \|x\| <= L/2` |
+| `0x5E82` | `Heat kernel of S**2` | `K_t(gamma) = sum_(l=0..inf) ((2 l + 1)/(4 pi)) e**(-l (l + 1) t) P_l(cos(gamma)), solves K_t = K_gg + cot(gamma) K_g with unit total mass` |
+
+#### 497.1.2 Elasticity and Stokes flow in the plane
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E83` | `Kelvin solution (plane strain)` | `point force F in the plane: u_i = -(1/(8 pi mu (1 - nu))) [(3 - 4 nu) ln(r) delta_ij - x_i x_j/r**2] F_j solves mu Delta u + (mu/(1 - 2 nu)) grad div u = 0 for r > 0` |
+| `0x5E84` | `Stokeslet in 2D` | `u_i = (1/(4 pi mu)) [-ln(r) delta_ij + x_i x_j/r**2] F_j, p = F . x/(2 pi r**2): div u = 0 and mu Delta u = grad p for r > 0 (logarithmic: no bounded decay, Stokes paradox)` |
+
+#### 497.1.3 Fractional and interval problems
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E85` | `Fractional Poisson kernel (exterior data)` | `(-Delta)**s u = 0 in the ball B_R, u = g on R**n minus B_R, 0 < s < 1: u(x) = integral g(y) P(x,y) dy with P = (Gamma(n/2) sin(pi s)/pi**(n/2 + 1)) ((R**2 - \|x\|**2)/(\|y\|**2 - R**2))**s \|x - y\|**(-n) for \|x\| < R < \|y\| (Riesz, Landkof)` |
+| `0x5E86` | `Dirichlet Helmholtz Green function on (0, L)` | `(-d**2/dx**2 - k**2) G = delta(x - y), G(0) = G(L) = 0: G = sin(k x_<) sin(k (L - x_>))/(k sin(k L)), poles at k = n pi/L (the Dirichlet eigenvalues)` |
+| `0x5E87` | `Dirichlet Yukawa Green function on (0, L)` | `(-d**2/dx**2 + m**2) G = delta(x - y), G(0) = G(L) = 0: G = sinh(m x_<) sinh(m (L - x_>))/(m sinh(m L))` |
+| `0x5E88` | `Harmonic measure of an interval in the half-plane` | `u = (1/pi)(arctan((x - a)/y) - arctan((x - b)/y)) is the bounded harmonic function in y > 0 with boundary values 1 on (a, b) and 0 elsewhere (angle subtended by the interval over pi)` |
+
+---
+
+## Part 498 — Nonlinear elliptic equations: bubbles, overdetermined problems, symmetry, extremal operators and Bochner identities
+
+> **Sources.** Gidas-Ni-Nirenberg, Aubin, Talenti, Serrin, Caffarelli-Cabre; bubbles substituted numerically
+
+### 498.1 Entire solutions and rigidity theorems for semilinear and fully nonlinear elliptic equations
+
+#### 498.1.1 Entire and radial solutions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E89` | `Aubin-Talenti bubble` | `for n >= 3, u(x) = (n (n - 2))**((n-2)/4) (l/(l**2 + \|x - x0\|**2))**((n-2)/2), l > 0, solves -Delta u = u**((n+2)/(n-2)) on R**n (Sobolev-critical Yamabe equation); family of dimension n + 1` |
+| `0x5E8A` | `Classification of critical solutions (Caffarelli-Gidas-Spruck)` | `every positive C**2 solution of -Delta u = u**((n+2)/(n-2)) on R**n, n >= 3, is an Aubin-Talenti bubble` |
+| `0x5E8B` | `Gidas-Spruck Liouville theorem` | `-Delta u = u**p has no positive solution on R**n for 1 < p < (n+2)/(n-2) (n >= 3); for p <= n/(n-2) there is no positive supersolution on R**n` |
+| `0x5E8C` | `Liouville bubble in the plane` | `-Delta u = e**u on R**2 has u = ln(8 l**2/(1 + l**2 \|x\|**2)**2) with total mass integral e**u dx = 8 pi; Chen-Li: all solutions with finite mass are of this form up to translation` |
+| `0x5E8D` | `Gidas-Ni-Nirenberg symmetry` | `positive solution of Delta u + f(u) = 0 in a ball with u = 0 on the boundary (f Lipschitz) is radial and strictly decreasing in r (moving-plane method)` |
+
+#### 498.1.2 Rigidity, comparison and identities
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E8E` | `Serrin overdetermined problem` | `Delta u = -1 in a bounded C**2 domain, u = 0 and d_n u = c constant on the boundary: the domain is a ball and u = (R**2 - r**2)/(2 n)` |
+| `0x5E8F` | `Pucci extremal operators` | `M**+(X; l, L) = L sum_(e_i > 0) e_i + l sum_(e_i < 0) e_i and M**-(X; l, L) = l sum_(e_i > 0) e_i + L sum_(e_i < 0) e_i, eigenvalues e_i of the symmetric matrix X, 0 < l <= L; uniformly elliptic fully nonlinear operators (Caffarelli-Cabre)` |
+| `0x5E90` | `Kato inequality` | `for smooth u: Delta \|u\| >= sgn(u) Delta u in the sense of distributions (also \|grad \|u\|\| <= \|grad u\| a.e.)` |
+| `0x5E91` | `Bochner formula` | `on a Riemannian manifold (1/2) Delta \|grad u\|**2 = \|Hess u\|**2 + <grad u, grad Delta u> + Ric(grad u, grad u); in R**n the Ricci term vanishes` |
+| `0x5E92` | `Refined Kato for harmonic functions` | `harmonic u on R**n: \|grad \|grad u\|\|**2 <= ((n-2)/(n-1)) \|Hess u\|**2 wherever grad u != 0 (improved constant (n-2)/(n-1))` |
+| `0x5E93` | `Hopf boundary-point lemma (interior sphere)` | `if Delta u >= 0, u(x0) > u(x) inside and the interior-sphere condition holds at x0 on the boundary, then d_n u(x0) > 0 (outer normal)` |
+
+---
+
+## Part 499 — First-order PDE, balance laws and ray optics II: complete integrals, forced and damped Burgers, flux-specific shocks, Buckley-Leverett tangent construction, rays in graded media
+
+> **Sources.** Courant-Hilbert, Whitham, Born-Wolf, Smoller; substituted numerically
+
+### 499.1 First-order equations solved by characteristics and the eikonal/ray equations of named media
+
+#### 499.1.1 Complete integrals and singular solutions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E94` | `u_x u_y = 1` | `complete integral u = a x + y/a + b (a != 0): a two-parameter family of planes, no singular solution` |
+| `0x5E95` | `u_x**2 + u_y**2 = u**2` | `complete integral u = b exp(a x + sqrt(1 - a**2) y), \|a\| <= 1` |
+| `0x5E96` | `u = x u_x + y u_y + u_x u_y (Clairaut type)` | `complete integral u = a x + b y + a b; singular solution (envelope, a = -y, b = -x) u = -x y` |
+
+#### 499.1.2 Burgers-type equations with forcing, damping and growth
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E97` | `Damped Burgers u_t + u u_x = -a u` | `u = e**(-a t) f(xi) with x = xi + f(xi)(1 - e**(-a t))/a; wave breaks iff a < -min f' = \|f'\|_max, at t_b = -(1/a) ln(1 + a/min f')` |
+| `0x5E98` | `Growing Burgers u_t + u u_x = a u` | `u = e**(a t) f(xi), x = xi + f(xi)(e**(a t) - 1)/a; breaking time t_b = (1/a) ln(1 - a/min f') whenever min f' < 0 (damped formula with a -> -a)` |
+| `0x5E99` | `Uniformly forced Burgers u_t + u u_x = 1` | `u = t + f(xi) with xi + t f(xi) + t**2/2 = x (equivalently xi = x - t u + t**2/2), u(x,0) = f(x); breaking time -1/min f' as for the free equation` |
+
+#### 499.1.3 Shock speeds and tangent constructions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E9A` | `Shock speed for power flux` | `u_t + (u**(m+1)/(m+1))_x = 0: s = (1/(m+1)) sum_(j=0..m) u_L**(m-j) u_R**j; cubic flux (m = 2): s = (u_L**2 + u_L u_R + u_R**2)/3` |
+| `0x5E9B` | `Welge tangent construction` | `for a nonconvex flux and data u = 1 (x < 0), u = 0 (x > 0): the shock sits at the point u* where f'(u*) = f(u*)/u* (tangent from the origin); shock speed f(u*)/u*, rarefaction to the left for u in (u*, 1)` |
+| `0x5E9C` | `Buckley-Leverett with unit mobility ratio` | `f = u**2/(u**2 + (1 - u)**2): u* = 1/sqrt(2), f(u*) = (2 + sqrt(2))/4, shock speed (1 + sqrt(2))/2 = 1.2071` |
+
+#### 499.1.4 Rays and transport in graded media
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E9D` | `Transport equation of geometric optics` | `u = A e**(i k S): eikonal \|grad S\|**2 = n**2 and amplitude equation 2 grad S . grad A + A Delta S = 0, equivalently div(A**2 grad S) = 0 (energy flux conserved along ray tubes)` |
+| `0x5E9E` | `Bouguer's formula` | `spherically symmetric medium n(r): along every ray n(r) r sin(theta) = const (theta = angle between the ray and the radius vector)` |
+| `0x5E9F` | `Rays in a linear index profile` | `n(z) = n0 + g z: conserved beta = n cos(theta); rays are catenaries z = (beta/g) cosh(g (x - x0)/beta) - n0/g` |
+| `0x5EA0` | `Parabolic graded-index fibre` | `n(r)**2 = n0**2 (1 - alpha**2 r**2): paraxial rays r'' = -alpha**2 r, sinusoidal with pitch 2 pi/alpha` |
+| `0x5EA1` | `Maxwell fish-eye` | `n(r) = 2/(1 + r**2): all rays are circles; rays from a point P all pass through its inverse point -P/\|P\|**2 (stereographic image of great circles of S**2)` |
+
+---
+
+## Part 500 — Classification and type II: mixed-type, hypoelliptic and strong-ellipticity criteria, named canonical forms
+
+> **Sources.** Courant-Hilbert, Tikhonov-Samarskii, Bers-John-Schechter, Petrovskii; canonical form substituted numerically
+
+### 500.1 Type of named equations and criteria that decide well-posedness of the Cauchy problem
+
+#### 500.1.1 Named canonical forms and mixed type
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EA2` | `Tikhonov-Samarskii equation` | `u_xx - 2 sin(x) u_xy - cos(x)**2 u_yy - cos(x) u_y = 0: B**2 - A C = 1 > 0, hyperbolic everywhere; characteristics xi = y - cos(x) - x, eta = y - cos(x) + x; canonical form u_(xi eta) = 0, u = f(xi) + g(eta)` |
+| `0x5EA3` | `Full potential equation` | `(a**2 - phi_x**2) phi_xx - 2 phi_x phi_y phi_xy + (a**2 - phi_y**2) phi_yy = 0 has B**2 - A C = a**2 (q**2 - a**2), q = \|grad phi\|: elliptic for subsonic q < a, hyperbolic for supersonic q > a` |
+| `0x5EA4` | `Prandtl-Glauert equation` | `(1 - M**2) phi_xx + phi_yy = 0: elliptic for M < 1; hyperbolic for M > 1 with characteristics inclined at the Mach angle mu = arcsin(1/M)` |
+| `0x5EA5` | `Lavrentiev-Bitsadze equation` | `u_xx + sgn(y) u_yy = 0: elliptic for y > 0, hyperbolic for y < 0 (parabolic line y = 0)` |
+| `0x5EA6` | `Gellerstedt equation` | `sgn(y) \|y\|**m u_xx + u_yy = 0 (m > 0): mixed type of Tricomi kind, elliptic for y > 0 and hyperbolic for y < 0 (m = 1 is the Tricomi equation)` |
+| `0x5EA7` | `Monge-Ampere type` | `u_xx u_yy - u_xy**2 = f(x,y): elliptic exactly when f > 0 (then u is locally convex or concave), hyperbolic when f < 0; linearization tr(cof(D**2 u) D**2 v)` |
+| `0x5EA8` | `Minimal-surface equations` | `(1 + u_y**2) u_xx - 2 u_x u_y u_xy + (1 + u_x**2) u_yy = 0 is elliptic (spacelike gradient graph); the timelike (Born-Infeld) version (1 - u_t**2) u_xx + 2 u_x u_t u_xt - (1 + u_x**2) u_tt = 0 is hyperbolic` |
+| `0x5EA9` | `Beltrami equation` | `f_zbar = mu(z) f_z with \|mu\| <= k < 1 is elliptic (quasiconformal maps); dilatation K = (1 + k)/(1 - k)` |
+
+#### 500.1.2 Criteria
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EAA` | `Strong ellipticity of the Lame system` | `mu Delta u + (lambda + mu) grad div u = 0 is strongly elliptic (Legendre-Hadamard) iff mu > 0 and lambda + 2 mu > 0; for 3D isotropic materials this is -1 < nu < 1/2` |
+| `0x5EAB` | `Loss of hyperbolicity (van der Waals)` | `isothermal Euler / p-system rho_t + (rho u)_x = 0, (rho u)_t + (rho u**2 + p)_x = 0 has speeds u +- sqrt(p'(rho)); inside the spinodal region p'(rho) < 0 the speeds are complex and the Cauchy problem is ill-posed` |
+| `0x5EAC` | `Petrovskii well-posedness` | `for u_t = P(i d_x) u, u in L**2: the Cauchy problem is well-posed iff sup_xi Re(lambda_j(xi)) < infinity for the eigenvalues lambda_j(xi) of the symbol; parabolic in Petrovskii's sense iff Re lambda_j(xi) <= -delta \|xi\|**h + C` |
+| `0x5EAD` | `Grushin operator` | `Delta_x + \|x\|**2 d_y**2 on R**(n+1) is degenerate on x = 0 but hypoelliptic (Hormander: vector fields d_(x_i), x_i d_y generate the tangent space)` |
+
+---
+
+## Part 501 — Viscous flow initial-boundary problems II: start-up flows, Kovasznay flow, Graetz-Nusselt limits
+
+> **Sources.** Batchelor, Schlichting-Gersten, Carslaw-Jaeger; series and flows substituted numerically
+
+### 501.1 Exact solutions of unsteady and steady Navier-Stokes problems with explicit series or closed form (nu = kinematic viscosity, G = pressure gradient divided by density)
+
+#### 501.1.1 Start-up flows
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EAE` | `Start-up of plane Poiseuille flow` | `channel 0 < y < h, u(y,0) = 0, u = 0 at both walls, constant G: u = (G/(2 nu)) y (h - y) - (4 G h**2/(nu pi**3)) sum_(n odd) sin(n pi y/h) e**(-n**2 pi**2 nu t/h**2)/n**3` |
+| `0x5EAF` | `Start-up of Couette flow` | `plate y = h suddenly moved at speed U, plate y = 0 at rest: u = U y/h + (2 U/pi) sum_(n=1..inf) ((-1)**n/n) sin(n pi y/h) e**(-n**2 pi**2 nu t/h**2); relaxation time h**2/(pi**2 nu)` |
+| `0x5EB0` | `Start-up of Hagen-Poiseuille flow` | `pipe radius a, u(r,0) = 0, constant G: u = G (a**2 - r**2)/(4 nu) - (2 G a**2/nu) sum_n J_0(alpha_n r/a) e**(-alpha_n**2 nu t/a**2)/(alpha_n**3 J_1(alpha_n)), alpha_n = zeros of J_0 (alpha_1 = 2.4048)` |
+
+#### 501.1.2 Steady exact solution with a wake
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EB1` | `Kovasznay flow` | `steady 2D Navier-Stokes with nu = 1/Re: u = 1 - e**(l x) cos(2 pi y), v = (l/(2 pi)) e**(l x) sin(2 pi y), p = (1 - e**(2 l x))/2, l = Re/2 - sqrt(Re**2/4 + 4 pi**2) (periodic wake behind a grid)` |
+
+#### 501.1.3 Heat transfer in fully developed duct flow
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EB2` | `Graetz-Nusselt limit, circular tube` | `laminar fully developed flow, wall at constant temperature: Nu_infinity = 3.6568 (= lambda_0**2/2 with Graetz eigenvalue lambda_0 = 2.7044); constant wall heat flux: Nu_infinity = 4.3636 (= 48/11)` |
+| `0x5EB3` | `Graetz-Nusselt limit, parallel plates` | `laminar flow between plates, Nu based on hydraulic diameter 2 x gap: constant wall temperature 7.541, constant heat flux 8.235 (= 140/17)` |
+
+---
+
+## Part 502 — Dispersion relations and linear waves II: geophysical, stratified, magnetohydrodynamic, elastic-rod, interfacial and Stokes waves
+
+> **Sources.** Whitham, Lighthill, Pedlosky, Gill, Lamb; algebraic derivations from the named operators
+
+### 502.1 Dispersion relations omega(k) of named linear models, with cutoffs and group velocities (g = gravity, h = depth, f = Coriolis parameter)
+
+#### 502.1.1 Water and interface waves
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EB4` | `Whitham equation kernel` | `u_t + 2 u u_x + integral K(x - s) u_s ds = 0 with symbol of K equal to c(k) = sqrt(tanh(k)/k) (units g = h = 1): reproduces the exact water-wave phase speed, KdV for small k` |
+| `0x5EB5` | `Doppler-shifted gravity waves` | `uniform current U: omega = U k + sqrt(g k tanh(k h)) (omega - U k is the intrinsic frequency, wave action conserved)` |
+| `0x5EB6` | `Interfacial waves, two layers` | `upper layer density rho1 depth h1, lower rho2 > rho1 depth h2, rigid lid and bottom: omega**2 = g k (rho2 - rho1)/(rho1 coth(k h1) + rho2 coth(k h2))` |
+| `0x5EB7` | `Flexural-gravity waves (floating ice, inertia neglected)` | `omega**2 = (g k + (D/rho) k**5) tanh(k h), D = flexural rigidity of the plate` |
+| `0x5EB8` | `Stokes wave, deep water (third order)` | `omega**2 = g k (1 + (k a)**2), phase speed c = sqrt(g/k)(1 + (k a)**2/2), profile eta = a cos(theta) + (k a**2/2) cos(2 theta) + O(a**3)` |
+| `0x5EB9` | `Stokes limiting wave` | `steepest periodic deep-water wave has a sharp crest of included angle 120 degrees and ka = 0.4432 (height/wavelength 0.1412)` |
+
+#### 502.1.2 Rotating and stratified fluids
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EBA` | `Poincare (inertia-gravity) waves` | `rotating shallow water: omega**2 = f**2 + g h k**2 (k = horizontal wavenumber), always above the inertial frequency f` |
+| `0x5EBB` | `Coastal Kelvin wave` | `non-dispersive omega = sqrt(g h) k along the coast, amplitude e**(-f y/sqrt(g h)) offshore (trapped within the Rossby radius L_R = sqrt(g h)/f)` |
+| `0x5EBC` | `Quasi-geostrophic Rossby waves` | `beta-plane: omega = -beta k/(k**2 + l**2 + 1/L_R**2), westward phase speed; barotropic limit omega = -beta k/(k**2 + l**2)` |
+| `0x5EBD` | `Inertial waves` | `uniformly rotating incompressible fluid with angular velocity Omega: omega = 2 Omega k_z/\|k\| = 2 Omega cos(theta), \|omega\| <= 2 Omega, group velocity perpendicular to the phase velocity` |
+| `0x5EBE` | `Acoustic-gravity waves, isothermal atmosphere` | `omega**4 - omega**2 (c**2 (k_x**2 + k_z**2) + omega_a**2) + N**2 c**2 k_x**2 = 0 with acoustic cutoff omega_a = gamma g/(2 c) = c/(2 H), N**2 = (gamma - 1) g**2/c**2` |
+
+#### 502.1.3 Magnetohydrodynamic and elastic waves
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EBF` | `Rayleigh-Love rod` | `longitudinal waves with lateral inertia: omega**2 = c0**2 k**2/(1 + nu**2 r_g**2 k**2), c0 = sqrt(E/rho), r_g = radius of gyration of the cross-section (a/sqrt(2) for a solid circle)` |
+
+---
+
+## Part 503 — Finite-difference schemes II: unitary and dispersive equations, semi-discrete spectra, Runge-Kutta stability limits, positivity
+
+> **Sources.** Trefethen, LeVeque, Richtmyer-Morton, Strikwerda; limits computed numerically
+
+### 503.1 Stability facts for named schemes (r = D dt/h**2, nu = a dt/h; symbols evaluated at theta = k h)
+
+#### 503.1.1 Dispersive and Schrodinger equations
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EC0` | `FTCS for u_t = i u_xx` | `amplification G = 1 - 4 i r sin(theta/2)**2 has \|G\|**2 = 1 + 16 r**2 sin(theta/2)**4 > 1: unstable for every r > 0` |
+| `0x5EC1` | `Crank-Nicolson for u_t = i u_xx` | `G = (1 - 2 i r sin(theta/2)**2)/(1 + 2 i r sin(theta/2)**2), \|G\| = 1 for all r: unconditionally stable, exactly unitary, phase error O(h**2 + dt**2)` |
+| `0x5EC2` | `Askar-Cakmak leapfrog for u_t = i u_xx` | `u**(n+1) = u**(n-1) + 2 i r delta**2 u**n: stable iff r = dt/h**2 <= 1/4` |
+| `0x5EC3` | `Leapfrog for u_t + u_xxx = 0` | `with (u_(j+2) - 2 u_(j+1) + 2 u_(j-1) - u_(j-2))/(2 h**3): sin(omega dt) = (dt/h**3)(2 sin(theta) - sin(2 theta)), stable iff dt/h**3 <= 2/(3 sqrt(3)) = 0.3849 (Zabusky-Kruskal)` |
+
+#### 503.1.2 Semi-discrete spectra and time-step limits
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EC4` | `Method-of-lines eigenvalue loci` | `central advection: lambda = -i a sin(theta)/h on the imaginary segment [-i a/h, i a/h]; first-order upwind: circle \|lambda + a/h\| = a/h; central diffusion: segment [-4 D/h**2, 0]` |
+| `0x5EC5` | `Runge-Kutta stability limits` | `largest stable z on the real axis and imaginary axis for the p-stage order-p methods: RK2 2 and 0, RK3 2.5127 and sqrt(3), RK4 2.7853 and 2 sqrt(2)` |
+| `0x5EC6` | `Time-step limit of RK4 for central advection and diffusion` | `advection: a dt/h <= 2 sqrt(2) = 2.828; diffusion: D dt/h**2 <= 2.7853/4 = 0.696 (RK2: 0.5, RK3: 0.628 for diffusion)` |
+
+#### 503.1.3 Positivity and maximum principles
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5EC7` | `Crank-Nicolson amplification sign` | `heat equation: G = (1 - 2 r sin(theta/2)**2)/(1 + 2 r sin(theta/2)**2) stays positive for all modes iff r <= 1/2 (otherwise high modes oscillate in sign); discrete maximum principle holds for r <= 1` |
+| `0x5EC8` | `Conservative variable-coefficient stencil` | `(a u_x)_x ~ (a_(j+1/2)(u_(j+1) - u_j) - a_(j-1/2)(u_j - u_(j-1)))/h**2, a_(j+1/2) = (a_j + a_(j+1))/2 or the harmonic mean for discontinuous a; second-order accurate and conserves the discrete flux` |
+| `0x5EC9` | `Neumann ghost-point condition` | `u_x(0) = g discretized by u_(-1) = u_1 - 2 h g (second-order, centered at the boundary node)` |
+
+---
+
+## Part 504 — Advection-diffusion and Taylor dispersion: steady profiles and effective diffusivities of shear flows
+
+> **Sources.** Taylor 1953, Aris 1956, Chatwin; effective diffusivities recomputed from the cross-section formula
+
+### 504.1 Transport of a passive scalar by shear flows (D = molecular diffusivity, U_bar = cross-section mean velocity)
+
+#### 504.1.1 Steady and effective transport
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5ECA` | `Steady advection-diffusion on (0, L)` | `c u' = D u'' with u(0) = 0, u(L) = 1: u = (e**(Pe x/L) - 1)/(e**Pe - 1), Pe = c L/D; for Pe >> 1 a boundary layer of thickness D/c forms at x = L` |
+| `0x5ECB` | `Taylor effective diffusivity formula` | `scalar in a channel flow u(y) with no-flux walls, F(y) = integral(0..y) (u - U_bar) dy', long-time D_eff = D + <F**2>/D (<.> = cross-section average)` |
+| `0x5ECC` | `Taylor-Aris dispersion in a pipe` | `Poiseuille flow in a circular tube of radius a: D_eff = D (1 + Pe**2/48) = D + a**2 U_bar**2/(48 D), Pe = U_bar a/D` |
+| `0x5ECD` | `Dispersion in plane Poiseuille flow` | `channel of gap h: D_eff = D + U_bar**2 h**2/(210 D) = D (1 + (2/105) Pe**2) with Pe = U_bar (h/2)/D based on the half gap` |
+| `0x5ECE` | `Dispersion in plane Couette flow` | `gap h, mean velocity U_bar = half the wall speed: D_eff = D + U_bar**2 h**2/(30 D)` |
+
+---
+
+## Part 505 — Elasticity potentials and nonlinear diffusion fronts
+
+> **Sources.** Papkovich-Neuber, Galerkin, Airy; exponential-diffusion front substituted
+
+### 505.1 General solution representations of the Navier equations and a further sharp-front diffusion solution
+
+#### 505.1.1 Representations of elastic fields
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5ECF` | `Papkovich-Neuber representation` | `every solution of the static Navier equations without body force is 2 mu u = 4 (1 - nu) psi - grad(x . psi + phi) with psi (vector) and phi (scalar) harmonic (completeness holds for star-shaped regions)` |
+| `0x5ED0` | `Galerkin vector` | `2 mu u = 2 (1 - nu) Delta G - grad div G with Delta**2 G = 0 solves the static Navier equations without body force` |
+| `0x5ED1` | `Airy stress function in polar coordinates` | `Delta**2 phi = 0 with sigma_r = phi_r/r + phi_(theta theta)/r**2, sigma_theta = phi_rr, sigma_(r theta) = -(phi_theta/r)_r satisfies equilibrium without body force and plane compatibility` |
+
+#### 505.1.2 Nonlinear diffusion
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5ED2` | `Exponential-diffusion front` | `u_t = (e**u u_x)_x has u = ln(c (xi0 + c t - x)) for x < xi0 + c t (u -> -infinity at the front, e**u = c (xi0 + c t - x))` |
