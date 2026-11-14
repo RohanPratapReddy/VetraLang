@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **181** classic specification documents (the 194 counted documents = 181 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 194**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/phase0/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
-- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table Section 3, NOT included in the 194. `docs/adv-math-calc/` has two kinds of files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
+- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 194. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
 
 ## Table of Contents
 
@@ -186,7 +186,13 @@ vetra/
 │   ├── net/src/                                 # 4 modules: net, net_automation, http_client, browser_scraping
 │   ├── db/src/                                  # 5 modules: db, sqlalchemy, orm, nosql, dataframe
 │   ├── math/src/                                # 17 modules: math, numerics, advanced_math, 6 advmath_*, 4 linalg_*,
-│   │                                            #   matrix_tensor, signals, transforms, control
+│   │   │                                        #   matrix_tensor, signals, transforms, control
+│   │   └── lookup/                              # PROVISIONAL (structure only, not built): 2^n geometric-progression lookup tables, O(1) index + 1-FMA interpolation
+│   │       ├── lookup_index.vtra                #   shared: exponent-bit index, interpolation, range/parity reduction helpers
+│   │       ├── trig.vtra                        #   sin cos tan cot sec cosec        (source: .dmp/.oth/adv-math-calc/trig/)
+│   │       ├── hyperbolic.vtra                  #   sinh cosh tanh coth sech csch    (source: .dmp/.oth/adv-math-calc/hyperbolic/)
+│   │       ├── inv_trig.vtra                    #   arcsin arccos arctan arccot arcsec arccosec (source: .dmp/.oth/adv-math-calc/inv-trig/)
+│   │       └── inv_hyperbolic.vtra              #   arsinh arcosh artanh arcoth arsech arcsch   (source: .dmp/.oth/adv-math-calc/inv-hyperbolic/)
 │   ├── ml_dl/src/                               # 15 modules: ml, 5 ml_*, dl, 5 dl_*, dataloader_tensordata, model_format, quantization_compression
 │   ├── science/src/                             # 7 modules: science, mechanics, electrodynamics, thermodynamics,
 │   │                                            #   electrical_powersystems, optics, quantum
@@ -196,9 +202,40 @@ vetra/
 │   ├── devtools/src/                            # 7 modules: devtools, cli, tui, gui, webui, sysdev, firmware
 │   ├── graphics_flow/src/                       # 2 modules: graphics, disp
 │   └── graphs/src/                              # 3 modules: graph_tree, trees_containers, graphs_algorithms
-│       └── tree/                                # 23 frozen rule-tree containers $std::tree::* (grad, integral, limit, residue, curl, divergence, ode, pde,
-│                                                #   factor_expand, solve, eigen, matrix, partial_fraction, sequence, series, fourier, inv_fourier,
-│                                                #   laplace, inv_laplace, z_transform, inv_z_transform, mellin, hankel) + tree_rule_arena.vtra (shared arena/file format)
+│       ├── tree/                                # 23 frozen rule-tree containers $std::tree::* (docs/adv-math-calc); each owns one perfect-hash HeadIndex (O(1), <= 2 probes) over its rule leaves
+│       │   ├── tree_rule_arena.vtra             #   shared arena + file-format helpers (header with CRC32C + SHA-256 of the source catalog)
+│       │   ├── tree_phf.vtra                    #   shared perfect-hash builder + O(1) probe used by every HeadIndex (PROVISIONAL name)
+│       │   ├── tree_reader.vtra                 #   shared epoch-pinned read-only reader (PROVISIONAL name)
+│       │   ├── grad.vtra                   #   container file extension `.vgt`
+│       │   ├── integral.vtra               #   container file extension `.vit`
+│       │   ├── limit.vtra                  #   container file extension `.vlim`
+│       │   ├── residue.vtra                #   container file extension `.vres`
+│       │   ├── curl.vtra                   #   container file extension `.vcrl`
+│       │   ├── divergence.vtra             #   container file extension `.vdiv`
+│       │   ├── ode.vtra                    #   container file extension `.vode`
+│       │   ├── pde.vtra                    #   container file extension `.vpde`
+│       │   ├── factor_expand.vtra          #   container file extension `.vfex`
+│       │   ├── solve.vtra                  #   container file extension `.vsol`
+│       │   ├── eigen.vtra                  #   container file extension `.veig`
+│       │   ├── matrix.vtra                 #   container file extension `.vmat`
+│       │   ├── partial_fraction.vtra       #   container file extension `.vpfe`
+│       │   ├── sequence.vtra               #   container file extension `.vseq`
+│       │   ├── series.vtra                 #   container file extension `.vser`
+│       │   ├── fourier.vtra                #   container file extension `.vft`
+│       │   ├── inv_fourier.vtra            #   container file extension `.vift`
+│       │   ├── laplace.vtra                #   container file extension `.vlt`
+│       │   ├── inv_laplace.vtra            #   container file extension `.vilt`
+│       │   ├── z_transform.vtra            #   container file extension `.vzt`
+│       │   ├── inv_z_transform.vtra        #   container file extension `.vizt`
+│       │   ├── mellin.vtra                 #   container file extension `.vmel`
+│       │   └── hankel.vtra                 #   container file extension `.vhnk`
+│       ├── shadow/                              # Gradient Shadow Tree (GST), AST-aligned derivative traversal (docs/adv-math-calc/calculus/grad/gradient-shadow-tree-engine.md)
+│       │   └── gst.vtra                         #   PROVISIONAL: module split pending the owning session's spec
+│       └── gen/                                 # generators written in Vetra (no Python): catalog -> .cat embed -> frozen container; lookup workbook -> table image
+│           ├── gen_catalog.vtra                 #   parse a catalog markdown/CSV, canonicalize, hash-cons, emit data/adv_math_calc/catalogs/<name>.cat
+│           ├── gen_tree.vtra                    #   build container + perfect hash from a .cat, emit data/adv_math_calc/trees/<name>.<ext>
+│           ├── gen_lookup.vtra                  #   PROVISIONAL: read lookup.xlsx via $std::file::excel, emit data/adv_math_calc/lookup/<family>.vlut
+│           └── verify_gen.vtra                  #   `vetra check --verify-scaffolding` hook: recompute source hashes, fail on drift
 │
 ├── non_std/                                     # All 16 Pure-Vetra Non-Standard Library implementations
 │   ├── net/src/                                 # 2 modules: net_edge, net_nat
@@ -207,8 +244,13 @@ vetra/
 │   └── virt/src/                                # 8 modules: virt_cgroup, virt_container, virt_enclave, virt_hypervisor,
 │                                                #   virt_memory, virt_sandbox, virt_virtio, virt_wasm
 │
-├── data/                                        # Read-only inputs embedded by generators
-│   └── adv_math_calc/                           # generated .cat files from docs/adv-math-calc catalogs (never hand-edited, hash-checked)
+├── data/                                        # Read-only inputs embedded by generators (never hand-edited, hash-checked)
+│   └── adv_math_calc/                           # generated from docs/adv-math-calc and .dmp/.oth/adv-math-calc
+│       ├── catalogs/                            # 23 `<name>.cat` embeds of the owner catalogs (formula tables; source of truth stays in docs/)
+│       ├── aux/                                 # embeds of the grad support tables: derivatives-id-map, derivatives.csv, derivatives-domains.csv
+│       ├── trees/                               # 23 built frozen containers `<name>.<ext>` (.vgt .vit .vlim .vres .vcrl .vdiv .vode .vpde .vfex .vsol .veig .vmat
+│       │                                        #   .vpfe .vseq .vser .vft .vift .vlt .vilt .vzt .vizt .vmel .vhnk), each with its perfect-hash index
+│       └── lookup/                              # PROVISIONAL (not built): 4 table images `trig.vlut hyperbolic.vlut inv_trig.vlut inv_hyperbolic.vlut`
 │
 ├── bootstrap/                                   # 6-step ASM-rooted Stage 0 -> 1 -> 2 -> 3 self-hosting (see vetra-asm-self-hosting-bootstrap.md)
 │   ├── registrar.pkg.yml
@@ -233,7 +275,7 @@ vetra/
     └── async_clone_server.vtra
 ```
 
-The `data/adv_math_calc/` inputs are *generated* by `vetra/std/graphs/gen/` tools (written in Vetra; no Python) from the owner catalogs under `docs/adv-math-calc/`; the generator stores the source CRC32C and SHA-256 in each container header, and `vetra check --verify-scaffolding` fails when a catalog changed without regenerating its container.
+The `data/adv_math_calc/` inputs are *generated* by the `vetra/std/graphs/src/gen/` tools (written in Vetra; no Python) from the owner catalogs under `docs/adv-math-calc/` (and, for the provisional `lookup/` images, from the workbooks under `.dmp/.oth/adv-math-calc/`); the generator stores the source CRC32C and SHA-256 in each container header, and `vetra check --verify-scaffolding` fails when a catalog changed without regenerating its container.
 
 ---
 
@@ -508,7 +550,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`regex-rules.md`](../others/regex-rules.md) | `vetra/engines/regex_parser/rules/` (rule tables consumed by the regex parser engine and `std/core/regex`) |
 | [`flowchart-rules.md`](../others/flowchart-rules.md) | `vetra/engines/flowchart_parser/rules/` (rule tables consumed by the flowchart parser engine and `std/core/flowchart`) |
 
-## 3.6 Advanced Math & Calculus Rule Trees (`docs/adv-math-calc/` — 23 Tree-Container Specs)
+## 3.6 Advanced Math & Calculus Rule Trees, Hash Tables and Lookup Tables (`docs/adv-math-calc/` — 48 documents + 2 CSV; `.dmp/.oth/adv-math-calc/` — 4 lookup families)
 Implemented as members of the `std-graph-tree` package ([`../std/graphs/std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md)); each is a frozen, arena-packed rule index built from its catalog by a generator written in Vetra.
 | Specification (`$std::tree::*`) | Target `.vtra` module (`vetra/std/graphs/src/tree/`) | Catalog consumed (read-only data, not a spec) |
 | :--- | :--- | :--- |
@@ -535,6 +577,69 @@ Implemented as members of the `std-graph-tree` package ([`../std/graphs/std-tree
 | [`laplace-tree-container.md`](../adv-math-calc/transforms/laplacian/laplace-tree-container.md) | `laplace.vtra` | [`laplace-transforms.md`](../adv-math-calc/transforms/laplacian/laplace-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/laplace.cat` (CRC32C + SHA-256 of the source stored in the container header) |
 | [`mellin-tree-container.md`](../adv-math-calc/transforms/mellin-transform/mellin-tree-container.md) | `mellin.vtra` | [`mellin-transforms.md`](../adv-math-calc/transforms/mellin-transform/mellin-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/mellin.cat` (CRC32C + SHA-256 of the source stored in the container header) |
 | [`z-tree-container.md`](../adv-math-calc/transforms/z-tranform/z-tree-container.md) | `z_transform.vtra` | [`z-transforms.md`](../adv-math-calc/transforms/z-tranform/z-transforms.md) -> embedded by the generator as `vetra/data/adv_math_calc/z_transform.cat` (CRC32C + SHA-256 of the source stored in the container header) |
+
+
+> **PENDING CONVENTION (R3-ADV-01)**: the shared module names `tree_phf`, `tree_reader`, `gst`, the generator names, the `data/adv_math_calc/{catalogs,aux,trees,lookup}` subfolders and the `.vlut` extension are structure proposals so that the folder layout exists before the contents do. The container extensions (`.vgt` ... `.vhnk`) are taken from the 23 tree-container specs. Nothing under `docs/adv-math-calc/` is edited to match; when the owning session changes a spec, only this table moves.
+
+### 3.6.1 Support documents and tables of the grad family (not tree containers)
+
+| Source file (`docs/adv-math-calc/calculus/grad/`) | What it is | Target in `vetra/` |
+| :--- | :--- | :--- |
+| [`derivatives-id-map.md`](../adv-math-calc/calculus/grad/derivatives-id-map.md) | permanent 16-bit pattern id map (low 2 bytes of a 4-byte channel word; high 2 bytes are a bank number, `0x0000` for this catalog) | `std/graphs/src/tree/grad.vtra` (id layout) and `data/adv_math_calc/aux/derivatives-id-map` |
+| [`derivatives.csv`](../adv-math-calc/calculus/grad/derivatives.csv) | one row per pattern: `pid_hex, pid, word32_hex, domain, ordinal, part, chapter, group, kind, expression, derivative, key32, source_line` | `data/adv_math_calc/aux/derivatives.csv` (embedded; read by `gen_tree.vtra` to fill the `grad` hash index with `key32`) |
+| [`derivatives-domains.csv`](../adv-math-calc/calculus/grad/derivatives-domains.csv) | id-space domains: `domain, name, first_block, blocks, first_pid_hex, last_pid_hex, capacity, assigned, free` | `data/adv_math_calc/aux/derivatives-domains.csv` |
+| [`gradient-shadow-tree-engine.md`](../adv-math-calc/calculus/grad/gradient-shadow-tree-engine.md) | Gradient Shadow Tree: a second tree index-aligned with the AST for derivative traversal and backpropagation-plan compilation | `std/graphs/src/shadow/gst.vtra` (PROVISIONAL) |
+
+### 3.6.2 Hash tables: one perfect-hash index per rule tree
+
+Every one of the 23 tree-container specs defines a perfect-hash point-lookup index over its rule leaves (the `grad` spec names it `HeadIndex`: `(head, shape)` or canonical key to leaf, O(1), at most 2 probes, about 6 bytes per slot); lookups never walk the tree. The tree is kept for ordered, prefix and range queries and for the cold text tier. Hash-consed rule programs live in a bytecode arena (`RuleProgramPool` in the `grad` spec). Per-tree structure:
+
+| # | Tree (`$std::tree::*`) | Module (`vetra/std/graphs/src/tree/`) | Container extension | Built container | Embedded catalog |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `ode.vtra` | `.vode` | `data/adv_math_calc/trees/ode.vode` | `data/adv_math_calc/catalogs/ode.cat` |
+| 2 | `pde.vtra` | `.vpde` | `data/adv_math_calc/trees/pde.vpde` | `data/adv_math_calc/catalogs/pde.cat` |
+| 3 | `grad.vtra` | `.vgt` | `data/adv_math_calc/trees/grad.vgt` | `data/adv_math_calc/catalogs/grad.cat` |
+| 4 | `integral.vtra` | `.vit` | `data/adv_math_calc/trees/integral.vit` | `data/adv_math_calc/catalogs/integral.cat` |
+| 5 | `limit.vtra` | `.vlim` | `data/adv_math_calc/trees/limit.vlim` | `data/adv_math_calc/catalogs/limit.cat` |
+| 6 | `residue.vtra` | `.vres` | `data/adv_math_calc/trees/residue.vres` | `data/adv_math_calc/catalogs/residue.cat` |
+| 7 | `curl.vtra` | `.vcrl` | `data/adv_math_calc/trees/curl.vcrl` | `data/adv_math_calc/catalogs/curl.cat` |
+| 8 | `divergence.vtra` | `.vdiv` | `data/adv_math_calc/trees/divergence.vdiv` | `data/adv_math_calc/catalogs/divergence.cat` |
+| 9 | `factor_expand.vtra` | `.vfex` | `data/adv_math_calc/trees/factor_expand.vfex` | `data/adv_math_calc/catalogs/factor_expand.cat` |
+| 10 | `solve.vtra` | `.vsol` | `data/adv_math_calc/trees/solve.vsol` | `data/adv_math_calc/catalogs/solve.cat` |
+| 11 | `eigen.vtra` | `.veig` | `data/adv_math_calc/trees/eigen.veig` | `data/adv_math_calc/catalogs/eigen.cat` |
+| 12 | `matrix.vtra` | `.vmat` | `data/adv_math_calc/trees/matrix.vmat` | `data/adv_math_calc/catalogs/matrix.cat` |
+| 13 | `partial_fraction.vtra` | `.vpfe` | `data/adv_math_calc/trees/partial_fraction.vpfe` | `data/adv_math_calc/catalogs/partial_fraction.cat` |
+| 14 | `sequence.vtra` | `.vseq` | `data/adv_math_calc/trees/sequence.vseq` | `data/adv_math_calc/catalogs/sequence.cat` |
+| 15 | `series.vtra` | `.vser` | `data/adv_math_calc/trees/series.vser` | `data/adv_math_calc/catalogs/series.cat` |
+| 16 | `fourier.vtra` | `.vft` | `data/adv_math_calc/trees/fourier.vft` | `data/adv_math_calc/catalogs/fourier.cat` |
+| 17 | `inv_fourier.vtra` | `.vift` | `data/adv_math_calc/trees/inv_fourier.vift` | `data/adv_math_calc/catalogs/inv_fourier.cat` |
+| 18 | `laplace.vtra` | `.vlt` | `data/adv_math_calc/trees/laplace.vlt` | `data/adv_math_calc/catalogs/laplace.cat` |
+| 19 | `inv_laplace.vtra` | `.vilt` | `data/adv_math_calc/trees/inv_laplace.vilt` | `data/adv_math_calc/catalogs/inv_laplace.cat` |
+| 20 | `z_transform.vtra` | `.vzt` | `data/adv_math_calc/trees/z_transform.vzt` | `data/adv_math_calc/catalogs/z_transform.cat` |
+| 21 | `inv_z_transform.vtra` | `.vizt` | `data/adv_math_calc/trees/inv_z_transform.vizt` | `data/adv_math_calc/catalogs/inv_z_transform.cat` |
+| 22 | `mellin.vtra` | `.vmel` | `data/adv_math_calc/trees/mellin.vmel` | `data/adv_math_calc/catalogs/mellin.cat` |
+| 23 | `hankel.vtra` | `.vhnk` | `data/adv_math_calc/trees/hankel.vhnk` | `data/adv_math_calc/catalogs/hankel.cat` |
+
+Rules that apply to all 23: the container header carries the CRC32C and SHA-256 of its source catalog; `vetra check --verify-scaffolding` rebuilds the index from the `.cat` and fails when the stored hashes differ; the builder is deterministic (no timestamps, sorted insertion order) so the same catalog produces the same container bytes on every host. Per-tree sizes, slot layouts and error ranges are owned by each spec and are not restated here.
+
+### 3.6.3 Lookup tables of `.dmp/.oth/adv-math-calc/` (structure only, not built)
+
+Each family is a markdown spec plus a `lookup.xlsx` workbook: an `Overview` sheet and one sheet per function, `N = 256 = 2^8` geometric-progression samples per function sheet, indexed in O(1) from the exponent bits and interpolated with one fused multiply-add. The contents of the workbooks and the specs are not final; only the layout below is fixed.
+
+| Family | Source folder (`.dmp/.oth/adv-math-calc/`) | Function sheets in `lookup.xlsx` | Module (`vetra/std/math/src/lookup/`) | Table image (`vetra/data/adv_math_calc/lookup/`) |
+| :--- | :--- | :--- | :--- | :--- |
+| trigonometric | `trig/` (`trig.md`, `lookup.xlsx`) | sin, cos, tan, cot, sec, cosec | `trig.vtra` | `trig.vlut` |
+| hyperbolic | `hyperbolic/` (`hyperbolic.md`, `lookup.xlsx`) | sinh, cosh, tanh, coth, sech, csch | `hyperbolic.vtra` | `hyperbolic.vlut` |
+| inverse trigonometric | `inv-trig/` (`inv-trig.md`, `lookup.xlsx`) | arcsin, arccos, arctan, arccot, arcsec, arccosec | `inv_trig.vtra` | `inv_trig.vlut` |
+| inverse hyperbolic | `inv-hyperbolic/` (`inv-hyperbolic.md`, `lookup.xlsx`) | arsinh, arcosh, artanh, arcoth, arsech, arcsch | `inv_hyperbolic.vtra` | `inv_hyperbolic.vlut` |
+
+The shared `lookup_index.vtra` holds the exponent-bit index, the interpolation step and the range, parity and period reductions that the four specs describe. `gen_lookup.vtra` reads each workbook through `$std::file::excel` (spec [`std-file-excel-library.md`](../std/file/std-file-excel-library.md), module `std/file/src/excel`) and writes one `.vlut` image; it never evaluates a function itself, so a table image is a pure function of the workbook bytes (same SHA-256 stored in the image header as for the trees).
+
+### 3.6.4 Locked-folder rule and checks
+
+- `docs/adv-math-calc/` is read-only for this document family; the paths above are links into it, and the generated `data/adv_math_calc/` files are the only artefacts derived from it.
+- `.dmp/.oth/adv-math-calc/` is an owner scratch location that is not part of the published tree; the paths there are written as plain text, not links, and move when the owner promotes the families into `docs/`.
+- `vetra check --verify-scaffolding` recomputes: 23 tree-container specs, 23 catalogs, 4 support files (`derivatives-id-map.md`, `gradient-shadow-tree-engine.md`, the two CSVs), and, once built, 4 lookup families; a count that changes without a matching row in 3.6.1-3.6.3 fails the check.
 
 ---
 
