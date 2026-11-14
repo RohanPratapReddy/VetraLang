@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**42,584 entries** in **363 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**42,651 entries** in **366 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -30,8 +30,8 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
-| ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,190 | 0 | 2,560 |
-| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,572 | 0 | 2,560 |
+| ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,226 | 0 | 2,560 |
+| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,590 | 0 | 2,560 |
 | NT | Number theory and prime number theory | `0x6200`-`0x70FF` | 2,937 | 0 | 3,840 |
 | ALG | Algebra: polynomials, multivariate algebra, identities | `0x7100`-`0x78FF` | 1,630 | 0 | 2,048 |
 | MV | Multivariable calculus and optimization | `0x7900`-`0x83FF` | 2,717 | 0 | 2,816 |
@@ -47,7 +47,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | P_QM | Physics: quantum mechanics | `0xC500`-`0xCCFF` | 1,795 | 0 | 2,048 |
 | P_FLUID | Physics: fluids, waves, acoustics, solids and materials | `0xCD00`-`0xD3FF` | 1,394 | 0 | 1,792 |
 | CHEMENG | Chemistry, biology, engineering, control and signals | `0xD400`-`0xD8FF` | 114 | 0 | 1,280 |
-| NUM | Numerical analysis and optimization methods | `0xD900`-`0xDEFF` | 978 | 0 | 1,536 |
+| NUM | Numerical analysis and optimization methods | `0xD900`-`0xDEFF` | 991 | 0 | 1,536 |
 | FIN | Finance and economics | `0xDF00`-`0xE1FF` | 342 | 0 | 768 |
 | TRANS | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE200`-`0xE4FF` | 413 | 0 | 768 |
 | ANAL | Analysis: functional, complex, measure, convex, fractional | `0xE500`-`0xE9FF` | 1,280 | 0 | 1,280 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 0 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **42,584** patterns; 41,159 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **42,651** patterns; 41,226 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -424,6 +424,9 @@ Assigned **42,584** patterns; 41,159 sit in their domain block and **1,425** are
 | 361 | [Sequences and codes with flat or two-valued spectra: Barker, m-sequences, Gold, Golay, chirps](#part-361--sequences-and-codes-with-flat-or-two-valued-spectra-barker-m-sequences-gold-golay-chirps) | 1 | 27 |
 | 362 | [Perceptual frequency scales, standard weighting curves and equalization responses](#part-362--perceptual-frequency-scales-standard-weighting-curves-and-equalization-responses) | 1 | 11 |
 | 363 | [Fractional Fourier special cases, Wigner distributions of standard states, Cohen kernels and Radon pairs](#part-363--fractional-fourier-special-cases-wigner-distributions-of-standard-states-cohen-kernels-and-radon-pairs) | 1 | 30 |
+| 364 | [Runge-Kutta in practice: error scaling, adaptive control, integral augmentation, implicit stage systems, adjoint sensitivities](#part-364--runge-kutta-in-practice-error-scaling-adaptive-control-integral-augmentation-implicit-stage-systems-adjoint-sensitivities) | 1 | 36 |
+| 365 | [Runge-Kutta steps as quadrature rules and Rk-based multiple integrals](#part-365--runge-kutta-steps-as-quadrature-rules-and-rk-based-multiple-integrals) | 1 | 13 |
+| 366 | [Method of lines with Runge-Kutta, partial integrals, Volterra operators and Imex splitting](#part-366--method-of-lines-with-runge-kutta-partial-integrals-volterra-operators-and-imex-splitting) | 1 | 18 |
 
 ---
 
@@ -56710,3 +56713,143 @@ Assigned **42,584** patterns; 41,159 sit in their domain block and **1,425** are
 | `0xE39A` | `filtered back-projection as a ramp` | `f = (1/(4*pi)) * (-Laplacian)**(1/2) * R**\*R f in R**2 (theta over the full circle): the half-Laplacian is the Fourier multiplier \|xi\| (ramp filter)` |
 | `0xE39B` | `angular sampling requirement` | `parallel-beam CT with N_d detector samples needs about N_theta = (pi/2)*N_d projection angles over [0, pi) to avoid aliasing in the reconstruction of a band-limited slice` |
 | `0xE39C` | `data sufficiency in cone-beam CT (Tuy-Kirillov)` | `an exact reconstruction at x is possible iff every plane through x intersects the source trajectory at least once` |
+
+---
+
+## Part 364 — Runge-Kutta in practice: error scaling, adaptive control, integral augmentation, implicit stage systems, adjoint sensitivities
+
+### 364.1 Runge-Kutta practice for y' = f(t, y), y(a) = y0 on [a, b] with step h; numerical or exact-fraction checks cover the error-scaling, tableau-weight, quadrature, adjoint, stability, Volterra-weight and Ars-order rows; the operator-structure rows are standard statements
+
+#### 364.1.1 Order, cost and error scaling
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x52A6` | `Euler (RK1) error scaling` | `local error O(h**2), global error O(h), one evaluation of f per step; halving h halves the global error (measured order 1.01 on y' = -2y, y(0) = 1, T = 1)` |
+| `0x52A7` | `Explicit midpoint and Heun (RK2) error scaling` | `local error O(h**3), global error O(h**2), two evaluations per step; halving h divides the global error by 4 (measured order 2.06 on y' = -2y)` |
+| `0x52A8` | `Classical RK4 error scaling` | `local error O(h**5), global error O(h**4), four evaluations per step; dividing h by 10 divides the global error by 10**4 (measured order 4.06 on y' = -2y)` |
+| `0x52A9` | `RK4 worked example y' = -2y` | `h = 0.1, ten steps from y(0) = 1 give y(1) = 0.13533955 against exp(-2) = 0.13533528` |
+| `0x52AA` | `Cost-accuracy trade of an order-p method` | `halving h doubles the cost and multiplies the global error by 2**(-p)` |
+| `0x52AB` | `Self-starting property` | `an RK step needs only (t_n, y_n), unlike multistep methods (Adams-Bashforth) that need earlier history` |
+
+#### 364.1.2 Embedded pairs and step-size control
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x52AC` | `Embedded pair error estimate` | `two solutions of orders p and p-1 share the stages k_i; err = h*sum_i (b_i - bhat_i)*k_i estimates the local error of the lower-order solution without step halving` |
+| `0x52AD` | `Mixed absolute-relative tolerance norm` | `err_norm = max_i \|err_i\|/(atol + rtol*max(\|y_n,i\|, \|y_(n+1),i\|)); the step is accepted iff err_norm <= 1` |
+| `0x52AE` | `Accept and reject rule` | `accepted: t -> t + h and y -> the propagated solution; rejected: keep (t_n, y_n) and retry with a smaller h` |
+| `0x52AF` | `Step-size update law` | `h_new = h*min(fmax, max(fmin, fac*(1/err_norm)**(1/(q+1)))), q the order of the error-estimating solution; typical fac = 0.9, fmin = 0.2, fmax = 5; DOPRI5 has q = 4, exponent 1/5` |
+| `0x52B0` | `Last-step clamp` | `if t + h > b set h = b - t so the integration ends exactly at the upper limit b` |
+| `0x52B1` | `Local extrapolation` | `the higher-order solution of the pair is propagated although the error estimate belongs to the lower-order one; DOPRI5 propagates the 5th-order solution, classic RKF45 propagates the 4th-order one` |
+| `0x52B2` | `RKF45 stages and cost` | `6 stages per step (c = 0, 1/4, 3/8, 12/13, 1, 1/2), no FSAL, 6 evaluations per accepted step; Fehlberg 1969` |
+| `0x52B3` | `DOPRI5 stages and cost` | `7 stages, FSAL: k7 = f(t_n + h, y_(n+1)) is k1 of the next step, so 6 new evaluations per accepted step; Dormand-Prince 1980` |
+| `0x52B4` | `RKF45 error vector (4th minus 5th order)` | `y4 - y5 = h*(-1/360 k1 + 128/4275 k3 + 2197/75240 k4 - 1/50 k5 - 2/55 k6), exact fractions checked against the two weight vectors` |
+| `0x52B5` | `DOPRI5 error vector (5th minus 4th order)` | `y5 - y4 = h*(71/57600 k1 - 71/16695 k3 + 71/1920 k4 - 17253/339200 k5 + 22/525 k6 - 1/40 k7), exact fractions checked against the two weight vectors` |
+| `0x52B6` | `DOPRI5 reference weights of the 4th-order solution` | `bhat = (5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40)` |
+| `0x52B7` | `Library defaults` | `SciPy solve_ivp method RK45 and MATLAB ode45 both use the Dormand-Prince pair` |
+
+#### 364.1.3 Definite integrals by augmentation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x52B8` | `Integral as an initial value problem` | `I = integral(a..b) g(t) dt = z(b) where z' = g(t), z(a) = 0; any RK solver run from a to b returns I` |
+| `0x52B9` | `State augmentation for functionals of the solution` | `y' = f(t, y), z' = g(t, y, y'), z(a) = 0, Y = (y, z): z(b) = integral(a..b) g(t, y(t), y'(t)) dt is obtained in the same pass with shared adaptive control` |
+| `0x52BA` | `Combined error control of the augmented system` | `the error norm runs over all components of (y, z); a spiking integrand g shrinks h even when y is smooth` |
+| `0x52BB` | `Augmented Jacobian structure` | `d(f, g)/d(y, z) = [[df/dy, 0], [dg/dy, 0]]: block lower triangular, z feeds nothing back into f or g` |
+| `0x52BC` | `Phase-space arc length as an augmented state` | `z' = \|f(t, y)\|_2, z(b) is the arc length of the trajectory in state space` |
+| `0x52BD` | `Choice between quadrature and augmentation` | `for an integrand depending on t only, Gauss-Kronrod gives more accuracy per evaluation than RK; augmentation is the cheapest way when the integrand depends on the ODE solution` |
+
+#### 364.1.4 Implicit Runge-Kutta stage systems
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x52BE` | `IRK coupled stage equations` | `K_i = f(t_n + c_i h, y_n + h*sum_j a_ij K_j), y_(n+1) = y_n + h*sum_i b_i K_i; s*m coupled nonlinear equations for m-dimensional y and s stages` |
+| `0x52BF` | `IRK Newton block Jacobian` | `residual R_i = K_i - f(t_n + c_i h, Y_i); block (i, j) of dR/dK = delta_ij I - h a_ij J_i with J_i = df/dy at stage i; size (s m) x (s m)` |
+| `0x52C0` | `Decoupled integral in an IRK step` | `z never enters the stage equations: Newton solves only for K; afterwards z_(n+1) = z_n + h*sum_i b_i g(t_n + c_i h, Y_i, K_i)` |
+| `0x52C1` | `Fully implicit ODE F(t, y, y') = 0 by IRK` | `stage residual F(t_n + c_i h, Y_i, K_i) = 0 with Y_i = y_n + h*sum_j a_ij K_j; Newton block (i, j) = delta_ij dF/dy'(i) + h a_ij dF/dy(i)` |
+| `0x52C2` | `Index-1 DAE F(t, y, y') = 0 with singular dF/dy'` | `solved with stiffly accurate IRK (Radau IIA), propagating y_(n+1) = Y_s; the same block Newton system applies` |
+| `0x52C3` | `Explicit versus implicit multivariable step` | `explicit: A strictly lower triangular, s sequential vector evaluations of f; implicit: A full, one (s m)-dimensional Newton solve per step` |
+| `0x52C4` | `Gauss-Legendre 2-stage measured convergence` | `observed order 4.00 (errors 6.9e-6, 4.3e-7, 2.7e-8 for n = 8, 16, 32 on y' = sin(3t) + y**2 cos(t), y(0) = 0.3, t in [0, 1])` |
+
+#### 364.1.5 Adjoint sensitivities of integral functionals
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x52C5` | `Adjoint system for I(theta) = integral(a..b) g(t, y, theta) dt` | `y' = f(t, y, theta), y(a) = y0: lambda' = -(df/dy)**T lambda - (dg/dy)**T with lambda(b) = 0` |
+| `0x52C6` | `Gradient of the integral with respect to parameters` | `dI/dtheta = integral(a..b) (dg/dtheta + lambda**T df/dtheta) dt (y0 independent of theta)` |
+| `0x52C7` | `Backward pass in practice` | `integrate (lambda, running gradient) from b to a with negative step; dgrad/dtau = -(dg/dtheta + lambda**T df/dtheta); y(t) is read from dense output or a stored forward trajectory` |
+| `0x52C8` | `Cost of the adjoint gradient` | `one forward and one backward solve independent of the number of parameters p; forward sensitivities need p extra systems` |
+| `0x52C9` | `Lotka-Volterra adjoint test` | `theta = (1.1, 0.4, 0.1, 0.4), y0 = (1.5, 1), [0, 4], g = y1**2 + theta1*y2**2: I = 335.989 and dI/dtheta = (910.626, -1129.846, -5383.918, 1030.602); adjoint and central differences agree to about 4e-5` |
+
+---
+
+## Part 365 — Runge-Kutta steps as quadrature rules and Rk-based multiple integrals
+
+### 365.1 Quadrature view of an Rk step with f = g(t) and cubature built from Rk rules; verified numerically or with exact fractions
+
+#### 365.1.1 Collapse of RK to quadrature
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xDCD2` | `RK step with f independent of y` | `y_(n+1) - y_n = h*sum_i b_i g(t_n + c_i h): a quadrature rule with nodes c_i and weights b_i` |
+| `0xDCD3` | `Order and exactness of the collapsed rule` | `an RK method of order p integrates polynomials exactly up to degree p - 1, that is sum_i b_i c_i**k = 1/(k+1) for k <= p - 1` |
+| `0xDCD4` | `RK4 collapses to Simpson` | `k1 = g(t), k2 = k3 = g(t + h/2), k4 = g(t + h): step = (h/6)*(g(t) + 4 g(t + h/2) + g(t + h)), Simpson's 1/3 rule on [t, t + h] (identical to 1e-15)` |
+| `0xDCD5` | `DOPRI5 as quadrature` | `nodes (0, 1/5, 3/10, 4/5, 8/9, 1, 1), weights (35/384, 0, 500/1113, 125/192, -2187/6784, 11/84, 0); exact up to degree 4, not degree 5; only g at t, t + 3h/10, t + 4h/5, t + 8h/9, t + h is needed` |
+| `0xDCD6` | `DOPRI5 embedded quadrature error` | `err = h*(71/57600 g(t) - 71/16695 g(t + 3h/10) + 71/1920 g(t + 4h/5) - 17253/339200 g(t + 8h/9) + 71/4200 g(t + h)); the two stages at the node t + h combine to 22/525 - 1/40 = 71/4200` |
+| `0xDCD7` | `DOPRI5 4th-order quadrature companion` | `weights (5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40) are exact up to degree 3 and fail at degree 4` |
+| `0xDCD8` | `RKF45 as quadrature` | `nodes (0, 1/4, 3/8, 12/13, 1, 1/2); 5th-order weights (16/135, 0, 6656/12825, 28561/56430, -9/50, 2/55) exact up to degree 4; 4th-order weights (25/216, 0, 1408/2565, 2197/4104, -1/5, 0) exact up to degree 3; g(t + h/4) is not needed` |
+| `0xDCD9` | `Adaptive RK quadrature of g(t) = sin(t**2)` | `integral(0..pi) sin(t**2) dt = 0.77265171 (a Fresnel-type integral without elementary antiderivative); RK45 loop and Gauss-Kronrod agree` |
+
+#### 365.1.2 Multiple integrals by nested and tensor RK
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xDCDA` | `Nested RK for a double integral` | `I = integral(a..b) G(x) dx with G(x) = integral(ylo(x)..yhi(x)) g(x, y) dy: outer IVP I' = G(x) and an inner IVP u' = g(x, y) solved at every outer stage; cost = outer stages times inner cost` |
+| `0xDCDB` | `Mapping a curved 2D domain to the unit square` | `x = xa + u (xb - xa), y = ylo(x) + v (yhi(x) - ylo(x)), 0 <= u, v <= 1; dA = (xb - xa)(yhi(x) - ylo(x)) du dv` |
+| `0xDCDC` | `Tensor-product RK cubature` | `on an N x N grid of cells, sum over cells and stage pairs (i, j) of hx hy b_i b_j g(x_i, y_ij) (xb - xa)(yhi - ylo); with 2-stage Gauss-Legendre nodes c = 1/2 +- sqrt(3)/6, b = (1/2, 1/2)` |
+| `0xDCDD` | `Gaussian-weight integral over the unit disk` | `integral over x**2 + y**2 <= 1 of exp(-(x**2 + y**2)) dA = pi*(1 - e**(-1)) = 1.98586530` |
+| `0xDCDE` | `Tensor Gauss-Legendre rate on a disk` | `the limit sqrt(1 - x**2) has an endpoint singularity, so the error falls only like N**(-1.5): errors 1.3e-3, 4.7e-4, 1.7e-4 for N = 10, 20, 40, not the order-4 rate of the 1D rule` |
+
+---
+
+## Part 366 — Method of lines with Runge-Kutta, partial integrals, Volterra operators and Imex splitting
+
+### 366.1 Semi-discretisation of u(x, t) on M grid nodes x_i = i dx, U(t) = (u_i(t)); partial integrals as extra states or weight vectors; checks as stated
+
+#### 366.1.1 Method of lines
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E24` | `Method of lines` | `replace the x-derivatives by finite-difference, spectral or finite-element operators: u_t = F(t, u, u_x, u_xx) becomes the M-dimensional ODE U' = F(t, U), which any RK method advances` |
+| `0x5E25` | `Neumann second-difference operator` | `interior (u_(i+1) - 2 u_i + u_(i-1))/dx**2; boundary rows from the ghost point u_(-1) = u_1: 2(u_1 - u_0)/dx**2 and 2(u_(M-2) - u_(M-1))/dx**2, matrix rows (-2, 2) alpha/dx**2` |
+| `0x5E26` | `Explicit RK stability for diffusion u_t = alpha u_xx` | `the second-difference matrix has eigenvalues in [-4 alpha/dx**2, 0]; RK4 needs dt <= 2.7853 dx**2/(4 alpha) = 0.696 dx**2/alpha (real stability interval 2.7853), Euler dt <= dx**2/(2 alpha); halving dx quarters dt` |
+| `0x5E27` | `Explicit RK4 stability for central advection u_t = -c u_x` | `eigenvalues are imaginary with modulus up to c/dx; RK4 stability on the imaginary axis is 2*sqrt(2) = 2.8284, so c dt/dx <= 2.8284` |
+| `0x5E28` | `Implicit RK for parabolic problems` | `A-stable IRK (Radau IIA, Gauss-Legendre) has no dx**2 step restriction; the price is a Newton or linear solve per stage` |
+
+#### 366.1.2 Partial integrals
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E29` | `Spatial partial integral` | `I(t) = integral(0..1) u(x, t) dx ~ w**T U(t) with composite Simpson weights w = (dx/3)*(1, 4, 2, 4, ..., 4, 1) for odd M; example u0 = cos(pi x) + 1 on M = 51 gives I = 1.00000000` |
+| `0x5E2A` | `Temporal partial integral` | `J(x) = integral(0..T) phi(u(x, t)) dt is obtained by appending J_i' = phi(u_i), J_i(0) = 0 to the state: the lower half of the augmented vector at t = T is the whole profile J(x_i)` |
+| `0x5E2B` | `Partial integro-differential equation` | `u_t = alpha u_xx - beta u*I(t) with I(t) = integral(0..1) u dx: at each RK stage evaluate I = w**T U first and then the right-hand side; the nonlocal term costs one dot product per stage` |
+
+#### 366.1.3 Volterra partial integral operators
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E2C` | `Volterra operator as a lower-triangular matrix` | `(Phi u)(x_i) = integral(0..x_i) K(x_i, s) u(s) ds ~ sum_(j <= i) W_ij K(x_i, x_j) u_j, the Hadamard product of a quadrature-weight matrix W and the lower triangle of the kernel matrix; one matrix-vector product, O(M**2), per RK stage` |
+| `0x5E2D` | `Volterra row weights` | `row 0: zero; row 1: trapezoid dx/2*(1, 1); even rows i: composite Simpson 1/3; odd rows i >= 3: composite Simpson 1/3 on the first i - 3 panels plus Simpson 3/8, (3 dx/8)*(1, 3, 3, 1), on the last three; every row reproduces integral of 1 = x_i exactly and rows >= 2 are exact for cubics (checked for M = 21)` |
+| `0x5E2E` | `Fredholm versus Volterra partial integral` | `Fredholm: fixed limits, dense weight vector; Volterra: variable upper limit x, lower-triangular weight matrix` |
+
+#### 366.1.4 IMEX Runge-Kutta splitting
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x5E2F` | `IMEX split of a semi-discretised PDE` | `U' = L U + N(U) with L the stiff linear diffusion matrix (treated implicitly) and N the nonstiff reaction, advection and nonlocal integral terms (treated explicitly) in the same RK step` |
+| `0x5E30` | `IMEX tableau pair` | `explicit tableau (A~, b~) strictly lower triangular for N, implicit tableau (A, b) diagonally implicit for L; stage i solves (I - h a_ii L) U_i = y_n + h*sum_(j < i) a~_ij N(U_j) + h*sum_(j < i) a_ij L U_j` |
+| `0x5E31` | `Singly diagonally implicit property` | `a_ii = gamma for all stages, so (I - h gamma L) is factorised once (LU) and reused for every implicit stage and every step with fixed h; a tridiagonal L costs O(M) per stage` |
+| `0x5E32` | `ARS(2,2,2) IMEX pair` | `gamma = 1 - sqrt(2)/2 = 0.2928932, delta = 1 - 1/(2 gamma) = -sqrt(2)/2; explicit rows (0; gamma, gamma; 1, delta, 1 - delta), b~ = (delta, 1 - delta, 0); implicit rows (0; gamma, 0, gamma; 1, 0, 1 - gamma, gamma), b = (0, 1 - gamma, gamma); order 2, L-stable; measured order 2.04 and 2.02 on y' = -y + cos(y)` |
+| `0x5E33` | `ARS(2,2,2) stage equations` | `U1 = y_n; (I - h gamma L) U2 = y_n + h gamma N(U1); (I - h gamma L) U3 = y_n + h(delta N(U1) + (1 - delta) N(U2)) + h(1 - gamma) L U2; y_(n+1) = U3` |
+| `0x5E34` | `Temporal partial integral inside IMEX` | `J_(n+1) = J_n + h((1 - gamma) U2 + gamma U3), the implicit weights b applied to the stage states` |
+| `0x5E35` | `Dense Volterra term in the explicit part` | `placing the dense nonlocal Volterra integral in N means no Newton solve is needed; each stage needs only one LU back-substitution and one O(M**2) product` |

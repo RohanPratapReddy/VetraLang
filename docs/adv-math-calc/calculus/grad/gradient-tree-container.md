@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 42584 entries** of [`derivatives.md`](./derivatives.md) (41247 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 42651 entries** of [`derivatives.md`](./derivatives.md) (41314 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(42584 entries, source of truth)"]
+    CAT["derivatives.md<br/>(42651 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 363 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 716 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2196 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 42584 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 366 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 719 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2207 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 42651 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3276**.
+Total branch records (levels 1-3 plus root): **3293**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41247 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41314 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 357604 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 358354 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **42584** |
-| Branch records `B` | root + parts + chapters + groups | **3276** |
-| Hot leaf array | `8 * N` bytes | **340672 B** |
-| Branch records | `16 * B` bytes | **52416 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **305188 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **698276 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4314523 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1531567 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 41766 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **42651** |
+| Branch records `B` | root + parts + chapters + groups | **3293** |
+| Hot leaf array | `8 * N` bytes | **341208 B** |
+| Branch records | `16 * B` bytes | **52688 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **305666 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **699562 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 4326533 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1536468 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 41833 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `698276` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`357604` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `699562` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`358354` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 42584 leaves have **9410 distinct derived head symbols**; the mean head-bucket size is **4.53** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (370), `aten` (367), `x` (285), `Euler` (275), `Space` (234), `Number` (209). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 42651 leaves have **9423 distinct derived head symbols**; the mean head-bucket size is **4.53** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (370), `aten` (367), `x` (285), `Euler` (276), `Space` (234), `Number` (209). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (42584); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (42651); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(42584u32, t.$_leaf_count_$);                 # 41247 rows + 1337 rule lines
-    assert_eq(3276u32, t.$_branch_count_$);                # root + 363 parts + 716 chapters + 2196 groups
+    assert_eq(42651u32, t.$_leaf_count_$);                 # 41314 rows + 1337 rule lines
+    assert_eq(3293u32, t.$_branch_count_$);                # root + 366 parts + 719 chapters + 2207 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 42584u32), all);
+    assert_eq((0u32, 42651u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2097,17 +2097,23 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P362.C01 | Standardized frequency responses and scales of audio and acoustic signal processing (f in Hz; values evaluated numerically, weighting values re-derived from the analytic definitions) | 42543 | 42554 | 11 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P363** | **Fractional Fourier special cases, Wigner distributions of standard states, Cohen kernels and Radon pairs** | 42554 | 42584 | 30 |  |  |  |  |
 | P363.C01 | Closed-form special cases of phase-space transforms (fractional Fourier kernel K_a(t, u) = sqrt((1 - i*cot(a))/(2*pi)) * exp(i*(t**2 + u**2)*cot(a)/2 - i*t*u/sin(a)); Wigner distribution W_f(t, w) = (1/(2*pi)) integral f(t + y/2) conj(f(t - y/2)) e**(-i*w*y) dy unless the row states the dimensionless x, p form; numeric checks by quadrature) | 42554 | 42584 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P364** | **Runge-Kutta in practice: error scaling, adaptive control, integral augmentation, implicit stage systems, adjoint sensitivities** | 42584 | 42620 | 36 |  |  |  |  |
+| P364.C01 | Runge-Kutta practice for y' = f(t, y), y(a) = y0 on [a, b] with step h; numerical or exact-fraction checks cover the error-scaling, tableau-weight, quadrature, adjoint, stability, Volterra-weight and Ars-order rows; the operator-structure rows are standard statements | 42584 | 42620 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P365** | **Runge-Kutta steps as quadrature rules and Rk-based multiple integrals** | 42620 | 42633 | 13 |  |  |  |  |
+| P365.C01 | Quadrature view of an Rk step with f = g(t) and cubature built from Rk rules; verified numerically or with exact fractions | 42620 | 42633 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P366** | **Method of lines with Runge-Kutta, partial integrals, Volterra operators and Imex splitting** | 42633 | 42651 | 18 |  |  |  |  |
+| P366.C01 | Semi-discretisation of u(x, t) on M grid nodes x_i = i dx, U(t) = (u_i(t)); partial integrals as extra states or weight vectors; checks as stated | 42633 | 42651 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 56713 lines, SHA-256 `03e97df65c29695afde2430caf5b7d225bb87297634fceac815586b19393965a` |
-| Table rows parsed | 41247 |
+| Source file | `derivatives.md`, 56856 lines, SHA-256 `ef321c3d268d9a43e59a9cd82e516608f305730acf533b3d5a6d8a972f8c292e` |
+| Table rows parsed | 41314 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **42584** |
-| Source pipe-lines accounted for | 46976 = 41247 rows + 1337 rule rows + 2196 header rows + 2196 separator rows |
+| **Leaves emitted below** | **42651** |
+| Source pipe-lines accounted for | 47065 = 41314 rows + 1337 rule rows + 2207 header rows + 2207 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 42584 of 42584 |
+| Entries present in the output | 42651 of 42651 |
 
 ## 16.2 Reading the catalog
 
@@ -52286,6 +52292,111 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 42581 | `0xE39A` | `7060abb4` | `Row` | `filtered back-projection as a ramp` | `f = (1/(4*pi)) * (-Laplacian)**(1/2) * R**\*R f in R**2 (theta over the full circle): the half-Laplacian is the Fourier multiplier \|xi\| (ramp filter)` |
 | 42582 | `0xE39B` | `acbb786f` | `Row` | `angular sampling requirement` | `parallel-beam CT with N_d detector samples needs about N_theta = (pi/2)*N_d projection angles over [0, pi) to avoid aliasing in the reconstruction of a band-limited slice` |
 | 42583 | `0xE39C` | `adf69db2` | `Row` | `data sufficiency in cone-beam CT (Tuy-Kirillov)` | `an exact reconstruction at x is possible iff every plane through x intersects the source trajectory at least once` |
+
+
+### Part P364 — Runge-Kutta in practice: error scaling, adaptive control, integral augmentation, implicit stage systems, adjoint sensitivities  (leaves 42584..42619)
+
+
+#### P364.C01 Runge-Kutta practice for y' = f(t, y), y(a) = y0 on [a, b] with step h; numerical or exact-fraction checks cover the error-scaling, tableau-weight, quadrature, adjoint, stability, Volterra-weight and Ars-order rows; the operator-structure rows are standard statements  (leaves 42584..42619, 36 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Order, cost and error scaling** | |
+| 42584 | `0x52A6` | `e7c7fc20` | `Row` | `Euler (RK1) error scaling` | `local error O(h**2), global error O(h), one evaluation of f per step; halving h halves the global error (measured order 1.01 on y' = -2y, y(0) = 1, T = 1)` |
+| 42585 | `0x52A7` | `787203f3` | `Row` | `Explicit midpoint and Heun (RK2) error scaling` | `local error O(h**3), global error O(h**2), two evaluations per step; halving h divides the global error by 4 (measured order 2.06 on y' = -2y)` |
+| 42586 | `0x52A8` | `b0860bbc` | `Row` | `Classical RK4 error scaling` | `local error O(h**5), global error O(h**4), four evaluations per step; dividing h by 10 divides the global error by 10**4 (measured order 4.06 on y' = -2y)` |
+| 42587 | `0x52A9` | `a199344b` | `Row` | `RK4 worked example y' = -2y` | `h = 0.1, ten steps from y(0) = 1 give y(1) = 0.13533955 against exp(-2) = 0.13533528` |
+| 42588 | `0x52AA` | `19746aca` | `Row` | `Cost-accuracy trade of an order-p method` | `halving h doubles the cost and multiplies the global error by 2**(-p)` |
+| 42589 | `0x52AB` | `d644c0c7` | `Row` | `Self-starting property` | `an RK step needs only (t_n, y_n), unlike multistep methods (Adams-Bashforth) that need earlier history` |
+| | | | | **Embedded pairs and step-size control** | |
+| 42590 | `0x52AC` | `8ddbda25` | `Row` | `Embedded pair error estimate` | `two solutions of orders p and p-1 share the stages k_i; err = h*sum_i (b_i - bhat_i)*k_i estimates the local error of the lower-order solution without step halving` |
+| 42591 | `0x52AD` | `99c3b7e5` | `Row` | `Mixed absolute-relative tolerance norm` | `err_norm = max_i \|err_i\|/(atol + rtol*max(\|y_n,i\|, \|y_(n+1),i\|)); the step is accepted iff err_norm <= 1` |
+| 42592 | `0x52AE` | `c9fa47cf` | `Row` | `Accept and reject rule` | `accepted: t -> t + h and y -> the propagated solution; rejected: keep (t_n, y_n) and retry with a smaller h` |
+| 42593 | `0x52AF` | `37d8905e` | `Row` | `Step-size update law` | `h_new = h*min(fmax, max(fmin, fac*(1/err_norm)**(1/(q+1)))), q the order of the error-estimating solution; typical fac = 0.9, fmin = 0.2, fmax = 5; DOPRI5 has q = 4, exponent 1/5` |
+| 42594 | `0x52B0` | `b60c8245` | `Row` | `Last-step clamp` | `if t + h > b set h = b - t so the integration ends exactly at the upper limit b` |
+| 42595 | `0x52B1` | `415f4922` | `Row` | `Local extrapolation` | `the higher-order solution of the pair is propagated although the error estimate belongs to the lower-order one; DOPRI5 propagates the 5th-order solution, classic RKF45 propagates the 4th-order one` |
+| 42596 | `0x52B2` | `9ded8364` | `Row` | `RKF45 stages and cost` | `6 stages per step (c = 0, 1/4, 3/8, 12/13, 1, 1/2), no FSAL, 6 evaluations per accepted step; Fehlberg 1969` |
+| 42597 | `0x52B3` | `163ab8e9` | `Row` | `DOPRI5 stages and cost` | `7 stages, FSAL: k7 = f(t_n + h, y_(n+1)) is k1 of the next step, so 6 new evaluations per accepted step; Dormand-Prince 1980` |
+| 42598 | `0x52B4` | `05ee25d8` | `Row` | `RKF45 error vector (4th minus 5th order)` | `y4 - y5 = h*(-1/360 k1 + 128/4275 k3 + 2197/75240 k4 - 1/50 k5 - 2/55 k6), exact fractions checked against the two weight vectors` |
+| 42599 | `0x52B5` | `61b6ff35` | `Row` | `DOPRI5 error vector (5th minus 4th order)` | `y5 - y4 = h*(71/57600 k1 - 71/16695 k3 + 71/1920 k4 - 17253/339200 k5 + 22/525 k6 - 1/40 k7), exact fractions checked against the two weight vectors` |
+| 42600 | `0x52B6` | `09c38558` | `Row` | `DOPRI5 reference weights of the 4th-order solution` | `bhat = (5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40)` |
+| 42601 | `0x52B7` | `4254261a` | `Row` | `Library defaults` | `SciPy solve_ivp method RK45 and MATLAB ode45 both use the Dormand-Prince pair` |
+| | | | | **Definite integrals by augmentation** | |
+| 42602 | `0x52B8` | `0c204f2a` | `Row` | `Integral as an initial value problem` | `I = integral(a..b) g(t) dt = z(b) where z' = g(t), z(a) = 0; any RK solver run from a to b returns I` |
+| 42603 | `0x52B9` | `c677f54c` | `Row` | `State augmentation for functionals of the solution` | `y' = f(t, y), z' = g(t, y, y'), z(a) = 0, Y = (y, z): z(b) = integral(a..b) g(t, y(t), y'(t)) dt is obtained in the same pass with shared adaptive control` |
+| 42604 | `0x52BA` | `e38af6c6` | `Row` | `Combined error control of the augmented system` | `the error norm runs over all components of (y, z); a spiking integrand g shrinks h even when y is smooth` |
+| 42605 | `0x52BB` | `b64e00ad` | `Row` | `Augmented Jacobian structure` | `d(f, g)/d(y, z) = [[df/dy, 0], [dg/dy, 0]]: block lower triangular, z feeds nothing back into f or g` |
+| 42606 | `0x52BC` | `6d6b6dd1` | `Row` | `Phase-space arc length as an augmented state` | `z' = \|f(t, y)\|_2, z(b) is the arc length of the trajectory in state space` |
+| 42607 | `0x52BD` | `3d797817` | `Row` | `Choice between quadrature and augmentation` | `for an integrand depending on t only, Gauss-Kronrod gives more accuracy per evaluation than RK; augmentation is the cheapest way when the integrand depends on the ODE solution` |
+| | | | | **Implicit Runge-Kutta stage systems** | |
+| 42608 | `0x52BE` | `3fcbfee8` | `Row` | `IRK coupled stage equations` | `K_i = f(t_n + c_i h, y_n + h*sum_j a_ij K_j), y_(n+1) = y_n + h*sum_i b_i K_i; s*m coupled nonlinear equations for m-dimensional y and s stages` |
+| 42609 | `0x52BF` | `5f879cf8` | `Row` | `IRK Newton block Jacobian` | `residual R_i = K_i - f(t_n + c_i h, Y_i); block (i, j) of dR/dK = delta_ij I - h a_ij J_i with J_i = df/dy at stage i; size (s m) x (s m)` |
+| 42610 | `0x52C0` | `5d876764` | `Row` | `Decoupled integral in an IRK step` | `z never enters the stage equations: Newton solves only for K; afterwards z_(n+1) = z_n + h*sum_i b_i g(t_n + c_i h, Y_i, K_i)` |
+| 42611 | `0x52C1` | `335df17c` | `Row` | `Fully implicit ODE F(t, y, y') = 0 by IRK` | `stage residual F(t_n + c_i h, Y_i, K_i) = 0 with Y_i = y_n + h*sum_j a_ij K_j; Newton block (i, j) = delta_ij dF/dy'(i) + h a_ij dF/dy(i)` |
+| 42612 | `0x52C2` | `ddfec508` | `Row` | `Index-1 DAE F(t, y, y') = 0 with singular dF/dy'` | `solved with stiffly accurate IRK (Radau IIA), propagating y_(n+1) = Y_s; the same block Newton system applies` |
+| 42613 | `0x52C3` | `78717e13` | `Row` | `Explicit versus implicit multivariable step` | `explicit: A strictly lower triangular, s sequential vector evaluations of f; implicit: A full, one (s m)-dimensional Newton solve per step` |
+| 42614 | `0x52C4` | `4f4eabb3` | `Row` | `Gauss-Legendre 2-stage measured convergence` | `observed order 4.00 (errors 6.9e-6, 4.3e-7, 2.7e-8 for n = 8, 16, 32 on y' = sin(3t) + y**2 cos(t), y(0) = 0.3, t in [0, 1])` |
+| | | | | **Adjoint sensitivities of integral functionals** | |
+| 42615 | `0x52C5` | `9b614f76` | `Row` | `Adjoint system for I(theta) = integral(a..b) g(t, y, theta) dt` | `y' = f(t, y, theta), y(a) = y0: lambda' = -(df/dy)**T lambda - (dg/dy)**T with lambda(b) = 0` |
+| 42616 | `0x52C6` | `0580bc62` | `Row` | `Gradient of the integral with respect to parameters` | `dI/dtheta = integral(a..b) (dg/dtheta + lambda**T df/dtheta) dt (y0 independent of theta)` |
+| 42617 | `0x52C7` | `448deb63` | `Row` | `Backward pass in practice` | `integrate (lambda, running gradient) from b to a with negative step; dgrad/dtau = -(dg/dtheta + lambda**T df/dtheta); y(t) is read from dense output or a stored forward trajectory` |
+| 42618 | `0x52C8` | `6bca9c03` | `Row` | `Cost of the adjoint gradient` | `one forward and one backward solve independent of the number of parameters p; forward sensitivities need p extra systems` |
+| 42619 | `0x52C9` | `8d79af1d` | `Row` | `Lotka-Volterra adjoint test` | `theta = (1.1, 0.4, 0.1, 0.4), y0 = (1.5, 1), [0, 4], g = y1**2 + theta1*y2**2: I = 335.989 and dI/dtheta = (910.626, -1129.846, -5383.918, 1030.602); adjoint and central differences agree to about 4e-5` |
+
+
+### Part P365 — Runge-Kutta steps as quadrature rules and Rk-based multiple integrals  (leaves 42620..42632)
+
+
+#### P365.C01 Quadrature view of an Rk step with f = g(t) and cubature built from Rk rules; verified numerically or with exact fractions  (leaves 42620..42632, 13 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Collapse of RK to quadrature** | |
+| 42620 | `0xDCD2` | `4197e260` | `Row` | `RK step with f independent of y` | `y_(n+1) - y_n = h*sum_i b_i g(t_n + c_i h): a quadrature rule with nodes c_i and weights b_i` |
+| 42621 | `0xDCD3` | `fa86c02b` | `Row` | `Order and exactness of the collapsed rule` | `an RK method of order p integrates polynomials exactly up to degree p - 1, that is sum_i b_i c_i**k = 1/(k+1) for k <= p - 1` |
+| 42622 | `0xDCD4` | `0edd2996` | `Row` | `RK4 collapses to Simpson` | `k1 = g(t), k2 = k3 = g(t + h/2), k4 = g(t + h): step = (h/6)*(g(t) + 4 g(t + h/2) + g(t + h)), Simpson's 1/3 rule on [t, t + h] (identical to 1e-15)` |
+| 42623 | `0xDCD5` | `c5e3c2e4` | `Row` | `DOPRI5 as quadrature` | `nodes (0, 1/5, 3/10, 4/5, 8/9, 1, 1), weights (35/384, 0, 500/1113, 125/192, -2187/6784, 11/84, 0); exact up to degree 4, not degree 5; only g at t, t + 3h/10, t + 4h/5, t + 8h/9, t + h is needed` |
+| 42624 | `0xDCD6` | `4b747048` | `Row` | `DOPRI5 embedded quadrature error` | `err = h*(71/57600 g(t) - 71/16695 g(t + 3h/10) + 71/1920 g(t + 4h/5) - 17253/339200 g(t + 8h/9) + 71/4200 g(t + h)); the two stages at the node t + h combine to 22/525 - 1/40 = 71/4200` |
+| 42625 | `0xDCD7` | `af002d7d` | `Row` | `DOPRI5 4th-order quadrature companion` | `weights (5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40) are exact up to degree 3 and fail at degree 4` |
+| 42626 | `0xDCD8` | `b1c0a3f3` | `Row` | `RKF45 as quadrature` | `nodes (0, 1/4, 3/8, 12/13, 1, 1/2); 5th-order weights (16/135, 0, 6656/12825, 28561/56430, -9/50, 2/55) exact up to degree 4; 4th-order weights (25/216, 0, 1408/2565, 2197/4104, -1/5, 0) exact up to degree 3; g(t + h/4) is not needed` |
+| 42627 | `0xDCD9` | `06a45283` | `Row` | `Adaptive RK quadrature of g(t) = sin(t**2)` | `integral(0..pi) sin(t**2) dt = 0.77265171 (a Fresnel-type integral without elementary antiderivative); RK45 loop and Gauss-Kronrod agree` |
+| | | | | **Multiple integrals by nested and tensor RK** | |
+| 42628 | `0xDCDA` | `a345ebfa` | `Row` | `Nested RK for a double integral` | `I = integral(a..b) G(x) dx with G(x) = integral(ylo(x)..yhi(x)) g(x, y) dy: outer IVP I' = G(x) and an inner IVP u' = g(x, y) solved at every outer stage; cost = outer stages times inner cost` |
+| 42629 | `0xDCDB` | `cd4a47d0` | `Row` | `Mapping a curved 2D domain to the unit square` | `x = xa + u (xb - xa), y = ylo(x) + v (yhi(x) - ylo(x)), 0 <= u, v <= 1; dA = (xb - xa)(yhi(x) - ylo(x)) du dv` |
+| 42630 | `0xDCDC` | `2819954a` | `Row` | `Tensor-product RK cubature` | `on an N x N grid of cells, sum over cells and stage pairs (i, j) of hx hy b_i b_j g(x_i, y_ij) (xb - xa)(yhi - ylo); with 2-stage Gauss-Legendre nodes c = 1/2 +- sqrt(3)/6, b = (1/2, 1/2)` |
+| 42631 | `0xDCDD` | `d495b209` | `Row` | `Gaussian-weight integral over the unit disk` | `integral over x**2 + y**2 <= 1 of exp(-(x**2 + y**2)) dA = pi*(1 - e**(-1)) = 1.98586530` |
+| 42632 | `0xDCDE` | `db44bbaf` | `Row` | `Tensor Gauss-Legendre rate on a disk` | `the limit sqrt(1 - x**2) has an endpoint singularity, so the error falls only like N**(-1.5): errors 1.3e-3, 4.7e-4, 1.7e-4 for N = 10, 20, 40, not the order-4 rate of the 1D rule` |
+
+
+### Part P366 — Method of lines with Runge-Kutta, partial integrals, Volterra operators and Imex splitting  (leaves 42633..42650)
+
+
+#### P366.C01 Semi-discretisation of u(x, t) on M grid nodes x_i = i dx, U(t) = (u_i(t)); partial integrals as extra states or weight vectors; checks as stated  (leaves 42633..42650, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Method of lines** | |
+| 42633 | `0x5E24` | `d230aae8` | `Row` | `Method of lines` | `replace the x-derivatives by finite-difference, spectral or finite-element operators: u_t = F(t, u, u_x, u_xx) becomes the M-dimensional ODE U' = F(t, U), which any RK method advances` |
+| 42634 | `0x5E25` | `3afa6477` | `Row` | `Neumann second-difference operator` | `interior (u_(i+1) - 2 u_i + u_(i-1))/dx**2; boundary rows from the ghost point u_(-1) = u_1: 2(u_1 - u_0)/dx**2 and 2(u_(M-2) - u_(M-1))/dx**2, matrix rows (-2, 2) alpha/dx**2` |
+| 42635 | `0x5E26` | `93d90420` | `Row` | `Explicit RK stability for diffusion u_t = alpha u_xx` | `the second-difference matrix has eigenvalues in [-4 alpha/dx**2, 0]; RK4 needs dt <= 2.7853 dx**2/(4 alpha) = 0.696 dx**2/alpha (real stability interval 2.7853), Euler dt <= dx**2/(2 alpha); halving dx quarters dt` |
+| 42636 | `0x5E27` | `7321c64d` | `Row` | `Explicit RK4 stability for central advection u_t = -c u_x` | `eigenvalues are imaginary with modulus up to c/dx; RK4 stability on the imaginary axis is 2*sqrt(2) = 2.8284, so c dt/dx <= 2.8284` |
+| 42637 | `0x5E28` | `6ee9b6a3` | `Row` | `Implicit RK for parabolic problems` | `A-stable IRK (Radau IIA, Gauss-Legendre) has no dx**2 step restriction; the price is a Newton or linear solve per stage` |
+| | | | | **Partial integrals** | |
+| 42638 | `0x5E29` | `2373126c` | `Row` | `Spatial partial integral` | `I(t) = integral(0..1) u(x, t) dx ~ w**T U(t) with composite Simpson weights w = (dx/3)*(1, 4, 2, 4, ..., 4, 1) for odd M; example u0 = cos(pi x) + 1 on M = 51 gives I = 1.00000000` |
+| 42639 | `0x5E2A` | `dc7a995c` | `Row` | `Temporal partial integral` | `J(x) = integral(0..T) phi(u(x, t)) dt is obtained by appending J_i' = phi(u_i), J_i(0) = 0 to the state: the lower half of the augmented vector at t = T is the whole profile J(x_i)` |
+| 42640 | `0x5E2B` | `cd30fd5c` | `Row` | `Partial integro-differential equation` | `u_t = alpha u_xx - beta u*I(t) with I(t) = integral(0..1) u dx: at each RK stage evaluate I = w**T U first and then the right-hand side; the nonlocal term costs one dot product per stage` |
+| | | | | **Volterra partial integral operators** | |
+| 42641 | `0x5E2C` | `c793da1f` | `Row` | `Volterra operator as a lower-triangular matrix` | `(Phi u)(x_i) = integral(0..x_i) K(x_i, s) u(s) ds ~ sum_(j <= i) W_ij K(x_i, x_j) u_j, the Hadamard product of a quadrature-weight matrix W and the lower triangle of the kernel matrix; one matrix-vector product, O(M**2), per RK stage` |
+| 42642 | `0x5E2D` | `0df39d59` | `Row` | `Volterra row weights` | `row 0: zero; row 1: trapezoid dx/2*(1, 1); even rows i: composite Simpson 1/3; odd rows i >= 3: composite Simpson 1/3 on the first i - 3 panels plus Simpson 3/8, (3 dx/8)*(1, 3, 3, 1), on the last three; every row reproduces integral of 1 = x_i exactly and rows >= 2 are exact for cubics (checked for M = 21)` |
+| 42643 | `0x5E2E` | `d81593fa` | `Row` | `Fredholm versus Volterra partial integral` | `Fredholm: fixed limits, dense weight vector; Volterra: variable upper limit x, lower-triangular weight matrix` |
+| | | | | **IMEX Runge-Kutta splitting** | |
+| 42644 | `0x5E2F` | `b891e19b` | `Row` | `IMEX split of a semi-discretised PDE` | `U' = L U + N(U) with L the stiff linear diffusion matrix (treated implicitly) and N the nonstiff reaction, advection and nonlocal integral terms (treated explicitly) in the same RK step` |
+| 42645 | `0x5E30` | `4e11c640` | `Row` | `IMEX tableau pair` | `explicit tableau (A~, b~) strictly lower triangular for N, implicit tableau (A, b) diagonally implicit for L; stage i solves (I - h a_ii L) U_i = y_n + h*sum_(j < i) a~_ij N(U_j) + h*sum_(j < i) a_ij L U_j` |
+| 42646 | `0x5E31` | `cdefe407` | `Row` | `Singly diagonally implicit property` | `a_ii = gamma for all stages, so (I - h gamma L) is factorised once (LU) and reused for every implicit stage and every step with fixed h; a tridiagonal L costs O(M) per stage` |
+| 42647 | `0x5E32` | `e54c3c3f` | `Row` | `ARS(2,2,2) IMEX pair` | `gamma = 1 - sqrt(2)/2 = 0.2928932, delta = 1 - 1/(2 gamma) = -sqrt(2)/2; explicit rows (0; gamma, gamma; 1, delta, 1 - delta), b~ = (delta, 1 - delta, 0); implicit rows (0; gamma, 0, gamma; 1, 0, 1 - gamma, gamma), b = (0, 1 - gamma, gamma); order 2, L-stable; measured order 2.04 and 2.02 on y' = -y + cos(y)` |
+| 42648 | `0x5E33` | `c07bd6ed` | `Row` | `ARS(2,2,2) stage equations` | `U1 = y_n; (I - h gamma L) U2 = y_n + h gamma N(U1); (I - h gamma L) U3 = y_n + h(delta N(U1) + (1 - delta) N(U2)) + h(1 - gamma) L U2; y_(n+1) = U3` |
+| 42649 | `0x5E34` | `dc2b244f` | `Row` | `Temporal partial integral inside IMEX` | `J_(n+1) = J_n + h((1 - gamma) U2 + gamma U3), the implicit weights b applied to the stage states` |
+| 42650 | `0x5E35` | `d5da566e` | `Row` | `Dense Volterra term in the explicit part` | `placing the dense nonlocal Volterra integral in N means no Newton solve is needed; each stage needs only one LU back-substitution and one O(M**2) product` |
 
 
 # 17. REGENERATION
