@@ -1,0 +1,1696 @@
+# VETRA PHASE-0 x86-64 CONVERSION TABLE: `std/core`, `std/file` AND `docs/others` (GROUP C, 47 SPECIFICATIONS)
+
+- **NOTE**: x86-64-only table for the 33 specifications in [`../../std/core/`](../../std/core/std-utilities-library.md), the 12 in [`../../std/file/`](../../std/file/std-file-text-markdown-library.md) and the 2 rule books in [`../../others/`](../../others/regex-rules.md). Each row says how the spec is brought up on x86-64 starting from the Stage-0 assembly seed. The multi-architecture predecessor is [`../vetra-bootstrap-tables-std-core-file.md`](../vetra-bootstrap-tables-std-core-file.md); its non-x86 columns are not repeated here.
+- **NOTE**: stage numbers follow the master document [`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md): Stage 0 is the assembly host compiler (Section 3), Stage 1 is `stage1_boot.vtra` in `Vetra-0` (Sections 2, 4, 15), Stage 2 is the full compiler, Stage 3 is its rebuild with the `sha256` hash gate (Section 6.1). Register roles, syscall numbers and emitters are those of [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md); the construct-to-bytes table of the seed is [`01-seed-contract.md`](01-seed-contract.md); the folder index is [`00-index.md`](00-index.md).
+- **NOTE**: pure Vetra appears only in `vetra` fences, assembly only in `asm` fences (GNU `as`, Intel syntax, assembled with `as --64` after `.intel_syntax noprefix`; no macros, labels local to each block). The assembly in Section 5 was assembled and, where the host CPU allows, executed against reference digests (Section 6).
+- **NOTE**: Apache-2.0. Error identifiers are only `ERR_BOOT_001..016` and the engine enums named in each row (`MemError`, `StrError`, `UtilError`, `FsErrorKind`, `Errc`); no new code is introduced. A negative `int64` in `[-4095,-1]` is a Linux `-errno` and maps to the `Errc` band `E13000 + errno` of the errors specification, section 5.1.
+
+## Table of Contents
+
+1. [Seed subset and lowering order](#1-seed-subset-and-lowering-order)
+2. [Conventions of the seed snippets](#2-conventions-of-the-seed-snippets)
+3. [Conversion table (47 rows)](#3-conversion-table-47-rows)
+4. [x86-64 facts behind the columns](#4-x86-64-facts-behind-the-columns)
+5. [Exact seed snippets](#5-exact-seed-snippets)
+6. [Verification record](#6-verification-record)
+7. [Gap list, SDM flags and inconsistencies](#7-gap-list-sdm-flags-and-inconsistencies)
+8. [Coverage check](#8-coverage-check)
+
+---
+
+# 1. Seed subset and lowering order
+
+Only 11 of the 47 rows have any presence before Stage 2; everything else is Stage 2 or later and only names the first x86-64 primitive its first use needs. The seed rows lower in this topological order (a row may only use routines of earlier rows):
+
+| Order | Row | Library | Needed by | Depends on | Routines (Section 5) |
+| :-: | :-: | :--- | :--- | :--- | :--- |
+| 1 | 10 | `$std::errors` (value subset) | every other seed routine, Stage 0 diagnostics (`ERR_BOOT_001..016`) | none (errors spec 5.1 `Errc`) | `vt_err_*` |
+| 2 | 33 | `$std::util` (scalar helpers) | Stage 1 compiler source, hash and arena sizing | none | `vt_util_*`, `vt_cpu_has_popcnt` |
+| 3 | 21 | `$std::mem` (bump arena) | Stage 0 17 MiB arena (master 3.1), Stage 1 tables | errors (`MemError`: `ERR_MEM_ALLOCATOR_OUT_OF_MEMORY`, `ERR_MEM_INVALID_ALIGNMENT`) | `vt_arena_*` |
+| 4 | 22 | `$std::memops` (intrinsics only) | `load_*`/`store_*`/`addr_of` of every `Vetra-0` program | none (emitted by Stage 0, 01-seed-contract.md) | compiler-emitted, no routine |
+| 5 | 30 | `$std::strings` (slices) | lexer identifiers and literals, diagnostics, digest printing | mem, errors (`StrError`: `ERR_STR_004` for parse failure) | `vt_strlen`, `vt_slice_*`, `vt_mem_*`, `vt_utoa`, `vt_parse_u64` |
+| 6 | 17 | `$std::hash` (FNV-1a) | symbol table key (master 15.3, arch doc 2.2.5) | memops | `vt_fnv1a64`, `vt_fnv1a32`, `vt_sym_slot` |
+| 7 | 4 | `$std::collections` (symbol table only) | Stage 0 symbol/struct table, patch table | hash, mem | slot function and probe, in the Stage-0 emitter |
+| 8 | 19 | `$std::io` (raw read/write) | source read, executable write, diagnostics | errors (`IoError` = `Errc` + `IoCause`, io spec 8.3) | `vt_io_read_all`, `vt_io_write_all` |
+| 9 | 13 | `$std::fs` (whole-file helpers) | open source, create 0755 output | io, errors (`FsErrorKind`) | `vt_fs_*` |
+| 10 | 9 | `$std::encoding` (hex only) | printing digests for the hash gate | strings | `vt_hex_encode` |
+| 11 | 17 | `$std::hash` (SHA-256) | Stage 2 == Stage 3 gate (master 6.1, 14.4) | memops, strings, io, fs | `vt_sha256*`, `vt_cpu_has_shani` |
+
+Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`, `hooks`, `routines` (Stages 0-3 are single-threaded and embed no timestamps, master 2.2 and 15.4), `regex`, every `std/file` format and both rule books. Their reference first-use primitives (atomics, `rdtsc`, futex) are given in Section 5.9 so the Stage-2 rows can cite exact instructions.
+
+# 2. Conventions of the seed snippets
+
+| Item | Rule |
+| :--- | :--- |
+| Calling convention | `Vetra-0` order is System V on both x86-64 OSes: `rdi, rsi, rdx, rcx, r8, r9`, result in `rax` (arch doc 1.4). A second result, where a routine has one, is in `rdx`. |
+| Preserved registers | each snippet preserves `rbx, rbp, r12-r15` unless its comment says otherwise (Stage 0 keeps its state in `r12-r15`, arch doc 1.1); `rcx`, `r11` are free because `syscall` clobbers them. |
+| Result convention | an `int64`; a value in `[-4095,-1]` is `-errno` (arch doc 2.1.1); otherwise a count, pointer or hash. Pointers are never in that range on x86-64 user space. |
+| Direction flag | clear on entry and exit (psABI 3.2.1); `vt_mem_move` sets and clears it internally. |
+| Labels | `vt_*` for routines, `.L*` for locals; data in `.rodata`/`.bss` inside the same block. |
+| Feature use | the seed uses baseline x86-64 plus `syscall`; BMI, SHA-NI and `popcnt` paths are separate routines behind a CPUID gate (01-seed-contract.md Section 4). |
+
+# 3. Conversion table (47 rows)
+
+| # | Spec (link) and namespace | Earliest stage and why | Phase-0 / Vetra-0 seed equivalent on x86-64 | Stage-2+ lowering on x86-64 | Execution class and gate bound | Determinism and verification check |
+| :-: | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | [`std-algo-library.md`](../../std/core/std-algo-library.md) (`$std::algo`) | 2: needs monomorphized generics (row 16) and iterators (row 20); the first consumer is the canonical symbol/section ordering of Stage 2 output (master doc 6.1) | none as a library. Stage 0/1 order nothing: symbols are emitted in definition order (master 15.4 rule 2) and Vetra-0 uses `$while` index loops over `$buf` with `load_i64`/`store_i64` | scalar: `cmp` + `cmovcc` min/max, branchless binary search (`cmp`, `cmovb`, `lea`), LSD radix with `movzx` digit + `lea` histogram; SIMD `simd_sort`: AVX2 `vpminsd`/`vpmaxsd` (CPUID.7.0:EBX[5] and XCR0 bits 1,2), AVX-512 `vpcompressd`/`vpermt2d` (EBX[16] F, EBX[31] VL, XCR0 bits 5,6,7); SSE4.1 `pminsd` floor (CPUID.1:ECX[19]); SysV ABI, args `rdi,rsi,rdx,rcx` | COMPUTE (pure); `par_sort` leaf dispatch is ASYNC on the `$tc` pool; no gate | stable sorts give the same permutation on scalar, AVX2 and AVX-512 paths: differential test over shuffled inputs, compare `sha256` of the output arrays; equal-key ties keep arrival order (spec 1.2) |
+| 2 | [`std-clib-library.md`](../../std/core/std-clib-library.md) (`$std::clib`) | 2: an optional C-ABI bridge; the bootstrap path must contain zero libc dependency (master 8) | none: Stage 0/1 use only the six `$sys_*` syscalls of arch doc 2.1.1; no `$extern` exists in Vetra-0 | SysV call thunk: integer args `rdi,rsi,rdx,rcx,r8,r9`, `al` = number of `xmm` registers for variadic callees, `rsp` 16-byte aligned before `call`, `call rax`; Win64 thunk: `rcx,rdx,r8,r9` plus 32-byte shadow space; `<cstring>` mem functions lower to `rep movsb`, `rep stosb`, `repe cmpsb`; fixed-width limits are immediates | COMPUTE for pure helpers; a foreign call that can block must run ASYNC on the `$tc` pool; never a SYNC-GATE | the seed chain links no libc: `readelf -d` of every stage binary shows no `DT_NEEDED`; Stage 2 == Stage 3 `sha256` ignores `$extern` because none is imported on the bootstrap path |
+| 3 | [`std-collections-abc-library.md`](../../std/core/std-collections-abc-library.md) (`$std::collections`, `$std::collections::abc`) | 2: abstract `$trait` interfaces need trait dispatch, which Vetra-0 forbids (master 2.2) | none: concrete POD `$struct` slice records (`ptr` + `len`, 8-byte slots) only | vtable dispatch `mov rax, [rdi]` then `call qword ptr [rax + 8*k]`; monomorphized when the receiver type is known (no `call`); `endbr64` at indirect targets under `$release` CET (CPUID.7.0:EDX[20] IBT); container backing via the mem rows | COMPUTE; no gate | `OrderedDict`/`Counter` iteration order is specified (insertion order), so output is stable; conformance tests per abstract trait, run under the Stage-2 and Stage-3 compilers with equal `sha256` |
+| 4 | [`std-collections-library.md`](../../std/core/std-collections-library.md) (`$std::collections`) | 0 for the internal symbol table (master 15.3, not the library); 2 for the library `SmallVec`, `HashMap`, `Deque` | Stage 0 symbol table: 32768 records of 64 bytes, open addressing, linear probing, FNV-1a key; exact slot function `vt_sym_slot` and hash `vt_fnv1a64` in the hash snippet below; the probe is `lea`/`and`/`cmp` over the table base held in `r13` | SwissTable-style group probe: SSE2 `pcmpeqb` + `pmovmskb` + `bsf`/`tzcnt` (baseline; `tzcnt` needs BMI1, CPUID.7.0:EBX[3]); 32-slot AVX2 `vpcmpeqb` + `vpmovmskb`; 64-slot AVX-512BW `vpcmpeqb k` (EBX[30]); SWAR 8-byte fallback; growth through `mmap` 9 / `mremap` 25 | COMPUTE; no gate | seeded `SipHasher13` is forbidden on the bootstrap path (no per-process seed, master 15.4 rule 2); iteration order is stable only with a `HashStable` hasher; test: dump the Stage-0 symbol table twice, `cmp` identical |
+| 5 | [`std-compress-library.md`](../../std/core/std-compress-library.md) (`$std::compress`) | 2: needs buffers, bit I/O and the hash/CRC rows; nothing in Stages 0-3 is compressed (raw byte emission) | none: Stage 0 writes uncompressed ELF bytes with `vt_fs_write_file` | CRC-32 (reflected `0xEDB88320`) by `pclmulqdq` folding (CPUID.1:ECX[1]) with SSE4.1 (ECX[19]); CRC-32C by the `crc32` instruction (SSE4.2, CPUID.1:ECX[20]); Huffman/FSE bit extraction with BMI2 `bzhi`/`shlx`/`shrx` (CPUID.7.0:EBX[8]); LZ4/Snappy match copy: `movdqu` 16-byte overlapped copy, byte loop when distance < length; Adler-32 `psadbw` | COMPUTE kernels; whole-stream jobs ASYNC on the `$tc` pool; no gate | integer-only, so compressed output is bit-identical across scalar, SSE4.2, AVX2 and PCLMUL paths for equal level and window; test: golden vectors plus round trip plus cross-path `sha256` of output (spec 8.6) |
+| 6 | [`std-concepts-and-traits-library.md`](../../std/core/std-concepts-and-traits-library.md) (`$std::traits`, `$std::concepts`) | 2: compile-time only; Vetra-0 has no traits, only concrete types (master 2.2) | none: monomorphic concrete signatures | zero runtime instructions: `size_of`/`align_of`/`offset_of` fold to immediates; layout queries use the psABI eightbyte classes (`INTEGER`, `SSE`, `MEMORY`, aggregates over 16 bytes are `MEMORY`) so `is_trivially_copyable` and by-register passing agree with the real ABI | COMPTIME (evaluated in the compiler, no runtime class); no gate | layout constants must be identical in Stage 2 and Stage 3; test: compile-time assertion suite plus `sha256` of the emitted object |
+| 7 | [`std-concurrency-library.md`](../../std/core/std-concurrency-library.md) (`$std::concurrency`) | 2: Stage 0/1 are single-threaded by definition (master 2.2) | none: sequential execution, zero locks and threads; the one-instruction atomics of the sync snippet below are the first things Stage 2 needs | `clone` 56 / `clone3` 435 with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS`; TLS base by `arch_prctl(ARCH_SET_FS = 0x1002)` 158; futex 202 (`FUTEX_WAIT_PRIVATE` 128, `FUTEX_WAKE_PRIVATE` 129); `lock cmpxchg`, `lock xadd`, `xchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `pause`; thread exit `exit` 60, process exit `exit_group` 231 | ASYNC for spawn/join/park; SYNC-GATE only the single locked RMW that commits a lock word (one `lock cmpxchg`, O(1), no unbounded loop: spin count is capped, then futex park) | worker count must not change output bytes: build the same input with 1 and N workers, compare `sha256` (compilation-engine 15.9 ordered commits); litmus tests under TSO |
+| 8 | [`std-decorators-library.md`](../../std/core/std-decorators-library.md) (`$std::decorators`) | 2: needs `$@` expansion and the macro pipeline; the seed has none | none: callers write pre/post code inline by hand | compile-time AST wrapping: the decorated function becomes a direct `call rel32` to the wrapper (E8 imm32); entry/exit hooks inline; optional `rdtsc` brackets for timing decorators only outside the bootstrap profile | COMPUTE (compile-time expansion); no gate | decorator expansion order equals declaration order, so the object is bit-identical in Stage 2 and Stage 3; test: golden IR dump per decorator |
+| 9 | [`std-encoding-library.md`](../../std/core/std-encoding-library.md) (`$std::encoding`) | 1 for lowercase hex of a digest (hash-gate output), library 2 | `vt_hex_encode` (hex snippet in the strings block): 2 digits per byte from the table `0123456789abcdef`; decimal output `vt_utoa` | Base64 AVX2 `vpshufb` + `vpmaddubsw` + `vpmaddwd` (CPUID.7.0:EBX[5]); AVX-512 VBMI `vpermb`/`vpmultishiftqb` (CPUID.7.0:ECX[1]); UTF-8 validation (Keiser-Lemire) with SSSE3 `pshufb` (CPUID.1:ECX[9]); JSON structural index AVX-512BW `vpcmpeqb k` (EBX[30]) or SSE2 `pcmpeqb` + `pmovmskb`; varint `bsr`/`lzcnt`; endian `bswap` or `movbe` (CPUID.1:ECX[22]) | COMPUTE (pure codecs); streaming wrappers ASYNC; no gate | every SIMD path equals the scalar table path: differential fuzz plus known-answer vectors (RFC 4648, RFC 8949); invalid input handled by `CodecErrorPolicy`, never by undefined behaviour |
+| 10 | [`std-errors-and-exceptions-library.md`](../../std/core/std-errors-and-exceptions-library.md) (`$std::errors`) | 1 for the value subset (an `int64` result with `-errno`); 2 for `Result`, chains, diagnostics, unwinding | exact: result is `int64`; a value in `[-4095,-1]` is `-errno`; `vt_err_is_err`, `vt_err_errno`, `vt_err_errc_code` (registry code `E(13000 + errno)`, `Errc` offset mode, spec 5.1); `vt_err_boot_line` prints `[ERR_BOOT_0nn] message` to fd 2; `vt_err_die` exits with status 1; only `ERR_BOOT_001..016` tags are used | `Result[T,E]` of at most 16 bytes returns in `rax:rdx` (psABI INTEGER pair), larger via hidden pointer in `rdi` with `rax` returning it; `$panic` lowers to a trap (`ud2`, 0F 0B) taken as `SIGILL`; unwind tables `.eh_frame` CIE/FDE and `.eh_frame_hdr` (arch doc 7.1), Win64 `.pdata`/`.xdata`; `$noexcept` omits LSDA | seed-synchronous at Stage 0/1; COMPUTE at Stage 2; no gate | diagnostic bytes contain no address, pid or timestamp: a negative-test corpus must give identical stderr under Stage 2 and Stage 3; `.eh_frame` ordering is sorted by function address; error code to text mapping is the registry |
+| 11 | [`std-exceptions-library.md`](../../std/core/std-exceptions-library.md) (`$std::except`) | 2: typed exceptions need unwinding; Stage 0/1 use early `$ret -1;` or fatal `$sys_exit(1)` | none beyond the trap stub of the seed (divide-by-zero and `INT64_MIN // -1` jump to a stub: stderr message then `exit_group` 231, master 2.1) | two-phase unwind over `.eh_frame` with an LSDA in `.gcc_except_table` and a personality routine (Itanium-style tables as emitted for Linux); signals bridged to traps: `rt_sigaction` 13 with `SA_SIGINFO|SA_ONSTACK`, `sigaltstack` 131 for stack overflow; `idiv` by zero raises `#DE` delivered as `SIGFPE`; Win64 SEH via `RtlUnwindEx` | COMPUTE (unwind walk); handlers run ASYNC-free on the faulting routine; no gate | unwinding must not change emitted code: test is a throw/catch/rethrow matrix whose observable output is identical in Stage 2 and Stage 3; `Errc` values are Linux `errno` numbers mapped by `errno_to_errc` |
+| 12 | [`std-flowchart-library.md`](../../std/core/std-flowchart-library.md) (`$std::flowchart`) | 2: executable flowchart AST and Mermaid exporter; nothing in the seed | none: manual `$if`/`$else` | layered (Sugiyama) layout in integer fixed point: `imul`, `sar`, `cqo` + `idiv` with the floor fix-up of arch doc 2.2.3; crossing counts use `popcnt` when CPUID.1:ECX[23] is set (SWAR otherwise); no x87 and no SSE float in the layout path | COMPUTE (layout and export); `$pipeline` execution is ASYNC dispatch; no gate | layout coordinates and the Mermaid text are byte-identical across runs and machines (integer-only, stable tie keys); test: golden diagrams under the rule book `flowchart-rules.md` conformance suite |
+| 13 | [`std-fs-library.md`](../../std/core/std-fs-library.md) (`$std::fs`) | 1: Stage 0 must read the source and write the executable; richer `Path`/directory API is Stage 2 | exact: `vt_fs_read_file` (`openat` 257 with `AT_FDCWD` -100, `read` 0 loop, EOF probe, `close` 3), `vt_fs_write_file` (`openat` flags `0x241`, mode `0x1ED`, `write` 1 loop, `fchmod` 91, `close`), `vt_fs_file_size` (`lseek` 8 `SEEK_END`/`SEEK_SET`); `-27` (EFBIG) is the capacity-exceeded signal that Stage 0 turns into `ERR_BOOT_002` | `statx` 332, `getdents64` 217, `mkdirat` 258, `unlinkat` 263, `renameat2` 316 (`RENAME_NOREPLACE`), `fsync` 74, `fdatasync` 75, `ftruncate` 77, `flock` 73, `fallocate` 285, `O_CLOEXEC` 0x80000, `O_DIRECT` 0x4000; ASYNC path `io_uring_setup/enter/register` 425/426/427; NVMe kernel bypass is `$baremetal` MMIO ordered by `sfence`/`mfence` | seed-synchronous (blocking loops) at Stage 0/1; ASYNC at Stage 2; the atomic output publish (one `rename`) is the final-link SYNC-GATE of compilation-engine 15.7, O(1) | created files have mode 0755 regardless of `umask` (`fchmod`), contain no timestamp or path; test: `stat -c %a` equals 755 and write-then-read-back `cmp` equal; mode and bytes equal in Stage 2 and Stage 3 |
+| 14 | [`std-functional-dataclasses-library.md`](../../std/core/std-functional-dataclasses-library.md) (`$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, `$std::inspect`) | 2: closures, derive and pattern matching are Language-1 | none: plain POD `$struct` records and explicit transformation `$fn`s | closure = (code pointer, environment pointer) pair, environment passed in `rdi` as the first argument, called by `call qword ptr [rdi]`-style indirect call; derived equality is `repe cmpsb` or SIMD compare for POD fields; derived hash uses the FNV/xxh3 rows; memoization tables via the collections row; enums are `uint8`..`int64` immediates | COMPUTE; no gate | field order is declaration order, derived hash/equality are order-stable; test: derive output golden plus Stage 2 == Stage 3 `sha256` |
+| 15 | [`std-future-typing-annotations-library.md`](../../std/core/std-future-typing-annotations-library.md) (`$std::future`, `$std::annotations`, `$std::typing`, `$std::types`) | 2: edition gates and annotation access are compile-time | none: explicit scalar type keywords (`int64`, `bool`, `ptr`) | zero runtime instructions; typed offsets fold to immediates in `[rbp - 8*(1+slot)]`/`[base + imm]` addressing; deferred annotations are evaluated by `$AnnotationEvalFSM` in the compiler | COMPTIME; no gate | edition-gate table sorted by name so reports are reproducible; test: sema conformance suite and equal object `sha256` |
+| 16 | [`std-generics-and-templates-library.md`](../../std/core/std-generics-and-templates-library.md) (`$std::generics`) | 2: generics are forbidden in Vetra-0 (master 2.2); monomorphization is Stage 2 | none: manual duplication of `$struct` and `$fn` per scalar type | one specialization per concrete argument tuple, emitted in sorted mangled-name order; `$dyn_dispatch` uses the vtable `call [rax + 8*k]`; NTTP values become immediates; identical-code folding optional by byte hash (hash row) | COMPUTE (compile-time); no gate | instantiation order is canonical so Stage 2 == Stage 3 bit-identical; test: duplicate-instantiation count and object `sha256` |
+| 17 | [`std-hash-library.md`](../../std/core/std-hash-library.md) (`$std::hash`) | 0 for FNV-1a 64 (symbol-table hash); 1 for the SHA-256 helper behind the Stage 2 == Stage 3 gate | exact: `vt_fnv1a64`, `vt_fnv1a32`, `vt_fnv1a64_update`, `vt_sym_slot`, `vt_fnv_selftest` (basis `0xCBF29CE484222325`, prime `0x100000001B3`; `"a"` gives `0xAF63DC4C8601EC8C`); `vt_sha256_compress` (portable `ror`, `lea`, `and`/`xor`) and `vt_sha256` (padding driver); BMI1/BMI2 and SHA-NI variants below | xxh3/wyhash scalar `mul`/`mulx` (BMI2, CPUID.7.0:EBX[8]); CRC-32C `crc32` (CPUID.1:ECX[20]); CRC-32/64 `pclmulqdq` (ECX[1]); SHA-256 by SHA-NI `sha256rnds2`/`sha256msg1`/`sha256msg2` gated on CPUID.7.0:EBX[29] plus SSSE3 (CPUID.1:ECX[9]) and SSE4.1 (ECX[19]); `rorx` + `andn` variant on BMI1 (EBX[3]) and BMI2 (EBX[8]) | COMPUTE (pure); computing a file digest is ASYNC I/O around a COMPUTE kernel; no gate | digest of `stage2_vetrac` must equal digest of `stage3_vetrac` (`ERR_BOOT_012` on mismatch, master 6.1); known answers: SHA-256 of empty input is `e3b0c442...b855`, of `abc` is `ba7816bf...15ad`; portable, BMI and SHA-NI paths are cross-checked bit for bit |
+| 18 | [`std-hooks-library.md`](../../std/core/std-hooks-library.md) (`$std::hooks`) | 2: runtime interception; the seed calls callbacks manually | none: manual inline callback calls | hook chain = array of function pointers dispatched by `call qword ptr [rax + rcx*8]`; registration publishes a new chain head with one `lock cmpxchg` (release by TSO); code-segment probes patched in place only with the cross-modifying protocol; priorities sorted at registration, not at dispatch | COMPUTE dispatch; SYNC-GATE only the chain-head publish (one `lock cmpxchg`, O(1)); probe patching is ASYNC and verify against SDM Vol. 3A 8.1.3 before use | dispatch order is (priority, registration index), independent of timing; test: order golden under 1 and N registering threads |
+| 19 | [`std-io-library.md`](../../std/core/std-io-library.md) (`$std::io`) | 1: raw read/write is how Stage 0 touches source and output | exact: `vt_io_write_all` (`write` 1, loops short writes, retries `-EINTR` -4, maps a zero return to `-5`), `vt_io_read_all` (`read` 0 loop until EOF, retries `-EINTR`, `-27` when input remains after the buffer is full); fds 0/1/2 | `BufReader`/`BufWriter` over arena memory with `rep movsb` copies; `readv` 19, `writev` 20, `pread64` 17, `pwrite64` 18, file `mmap` 9 (`PROT_READ` 1, `MAP_PRIVATE` 2); console `ioctl` 16 (`TCGETS` 0x5401) for echo control; ASYNC via `io_uring` 425/426/427 | seed-synchronous at Stage 0/1; ASYNC at Stage 2; no gate | bytes written equal bytes requested regardless of short writes or signals; test: 1 MiB through a pipe with a slow reader gives an identical `sha256` |
+| 20 | [`std-iterators-and-algorithms-library.md`](../../std/core/std-iterators-and-algorithms-library.md) (`$std::iter`, `$std::algorithms`) | 2: lazy adaptors need closures and generics | none: explicit `$while (i < len)` index loops | fused adaptor chains compile to one counted loop (`inc`/`cmp`/`jb`) with register-resident indices; numeric scans with `vpaddq` prefix steps; execution policy `par` splits ranges over the `$tc` pool | COMPUTE; `par` fan-out ASYNC; no gate | float reductions keep a fixed association order unless `$fast_math` is set, so results are identical across SIMD widths; test: sum/scan golden on 1 and N workers |
+| 21 | [`std-mem-library.md`](../../std/core/std-mem-library.md) (`$std::mem`) | 1: the bump arena is the first allocation Stage 0 performs (master 3.1) | exact: `vt_arena_init` (`mmap` 9, `PROT_READ|PROT_WRITE` 3, `MAP_PRIVATE|MAP_ANONYMOUS` 0x22, never executable), `vt_arena_alloc` (`add`, `jc`, `not`/`and` align, bound check, `-12` = ENOMEM, `-22` = bad alignment), `vt_arena_mark`, `vt_arena_rewind`, `vt_arena_used`; 17 MiB layout 4+2+8+1+2 MiB | `rep movsb` copies tuned by ERMS (CPUID.7.0:EBX[9]) and fast-short-rep-mov FSRM (CPUID.7.0:EDX[4]); `memmove` backward copy with `std`/`cld`; slab, pool, buddy, TLSF allocators; `MAP_HUGETLB` 0x40000, `madvise` 28, `munmap` 11, `mprotect` 10; non-temporal `movnti` + `sfence` above L3/2; `clflushopt`/`clwb` (EBX[23]/[24]); shared arena cursor by `lock xadd` | seed-synchronous at Stage 0/1; Stage 2 fast path COMPUTE (3-5 instructions); tier migration ASYNC; the page-table commit of `vmem.pin`/`vmem.unpin` is the only SYNC-GATE (compilation-engine, O(1)) | arena addresses never reach the output (offsets are computed from section sizes, master 3.1), so ASLR cannot change bytes; fresh pages are zero; test: run Stage 0 with ASLR on and off, `cmp` outputs |
+| 22 | [`std-memory-ops-and-casting-library.md`](../../std/core/std-memory-ops-and-casting-library.md) (`$std::memops`) | 0 for the intrinsics `load_u8`/`store_u8`/`load_i64`/`store_i64`/`addr_of`; 2 for the checked library | one instruction each, no bounds check: `movzx eax, byte ptr [..]`, `mov byte ptr [..], dl`, `mov rax, qword ptr [..]`, `mov qword ptr [..], rcx`, `lea rax, [rbp-k]`; encodings in 01-seed-contract.md | `bit_cast` = same register or `movq xmm, r64`; bit ops `popcnt` (CPUID.1:ECX[23]), `lzcnt` (0x80000001:ECX[5]), `tzcnt`/`andn` (BMI1), `pdep`/`pext`/`rorx` (BMI2), `bswap`, `rol`/`ror`; secure zero = `rep stosb` plus a compiler barrier; protection keys `wrpkru` (CPUID.7.0:ECX[3] PKU, ECX[4] OSPKE) | COMPUTE; no gate | every cast is defined (no undefined behaviour); test: bit-cast round trip and rotate/popcount known answers on every gated path vs scalar reference |
+| 23 | [`std-memory-resources-library.md`](../../std/core/std-memory-resources-library.md) (`$std::memory`) | 2: polymorphic resources and smart pointers; Stage 1 needs only the bump arena | the same `vt_arena_*` routines (monotonic arena, no free) | resource = vtable pointer + state, `call [rax + 8*k]`; thread-local bump pointer addressed `mov rax, fs:[off]` with `FS` set by `arch_prctl` 158; refcount `lock xadd [m], -1` (release) and acquire fence by TSO; `atomic<shared_ptr>` by `lock cmpxchg16b` (CPUID.1:ECX[13]) | COMPUTE (wait-free atomics); no gate | allocation addresses are not observable in output; test: stack-backed arena with deterministic spill trap (spec 8.1) gives identical results across runs |
+| 24 | [`std-profiler-library.md`](../../std/core/std-profiler-library.md) (`$std::profiler`) | 2: instrumentation is never part of the bootstrap chain (Strict Determinism Law) | `vt_rdtsc` (cycle counter only; unused by Stage 0/1) | `lfence; rdtsc` or `rdtscp` (0x80000001:EDX[27]) for ordered reads; invariant-TSC check 0x80000007:EDX[8]; PMU via `perf_event_open` 298 and user `rdpmc` when `CR4.PCE` is enabled by the kernel; sampling thread ASYNC | COMPUTE counters; sampler ASYNC; no gate | profiler calls compile to nothing in the bootstrap profile; test: a build with profiler imports must give the same `sha256` as one without |
+| 25 | [`std-regex-library.md`](../../std/core/std-regex-library.md) (`$std::regex`, `$std::re`) | 2: needs the DFA compiler and generics; the seed hard-codes character comparisons | none: hand-written `$if` byte compares | table-driven DFA walk (`movzx`, indexed `mov` of the next state); literal prefilter: AVX-512BW `vpcmpeqb k` (EBX[30]) 64 bytes, AVX2 `vpcmpeqb` + `vpmovmskb` (EBX[5]) 32, SSE2 `pcmpeqb` + `pmovmskb` 16; candidate offset by `tzcnt`/`bsf`; linear time, no backtracking | COMPUTE; chunked stream matching ASYNC; no gate | all ISA paths return identical spans (differential test, spec ISA-selection note); DFA tables are emitted in canonical state order; rule conformance per `regex-rules.md` |
+| 26 | [`std-routines-library.md`](../../std/core/std-routines-library.md) (`$std::routines`) | 2: multi-scale routines need the scheduler and `$tc`; the seed is a synchronous call stack | none: synchronous call stack only | stackful switch: push `rbx,rbp,r12-r15`, `mov [rdi], rsp`, `mov rsp, [rsi]`, pop, `ret`; work-stealing deque (Chase-Lev) with `lock cmpxchg` and `mfence` on the steal path; `$pico_routine` lanes = AVX-512 opmask `k0-k7` (CPUID.7.0:EBX[16], XCR0 bits 5-7); CET shadow stack needs `rdsspq`/`incsspq` fix-ups | ASYNC; scheduler commits are SYNC-GATE only as one `lock cmpxchg` (O(1)); no other gate | scheduling order must not affect output bytes; test: run a pipeline on 1 and N workers, equal `sha256`; context-switch round-trip test preserves callee-saved registers |
+| 27 | [`std-serialization-and-marshal-library.md`](../../std/core/std-serialization-and-marshal-library.md) (`$std::serialize`, `$std::marshal`) | 2: versioned containers need schema and hash rows | none: raw little-endian field writes to a `$buf` with `store_i64` | 64-byte aligned container header (`.balign 64` data, `mov` of u64 fields); big-endian fields by `bswap`/`movbe`; source digest field is SHA-256 from the hash row; file I/O ASYNC | COMPUTE codec; file I/O ASYNC; no gate | `.vobj`, `.vmar`, `.vzbuf` bytes are deterministic (no timestamp or pointer in the payload); test: serialize, deserialize, serialize again gives identical bytes; seal check `ERR_BOOT_016` on corruption |
+| 28 | [`std-stl-containers-library.md`](../../std/core/std-stl-containers-library.md) (`$std::stl`) | 2: STL-parity containers need allocators and generics | none: fixed-size slices over static `.bss` `$buf` | `Vector` growth by `mmap` 9 / `mremap` 25 with 64-byte cache-line alignment; element addressing `lea rax, [rbx + rcx*8]`; unordered containers use the hash rows; `StaticArray[T,N]` is a pure compile-time size | COMPUTE; no gate | ordered containers iterate in key order; unordered ones only with a stable hasher; test: iteration golden under Stage 2 and Stage 3 |
+| 29 | [`std-streams-library.md`](../../std/core/std-streams-library.md) (`$std::streams`) | 2: reactive streams are Language-1; the seed uses blocking fd loops | none: the blocking loops of `vt_io_read_all` / `vt_io_write_all` | SPSC ring buffer with plain `mov` plus a compiler barrier (TSO), MPMC ring with `lock xadd` on head/tail; backpressure by futex 202; `fmtflags` bit tests with `bt`/`test` | ASYNC with backpressure; no gate | stream byte order is the write order; test: producer/consumer 1 GiB round trip `sha256` equal under 1 and N threads |
+| 30 | [`std-strings-and-format-library.md`](../../std/core/std-strings-and-format-library.md) (`$std::strings`, `$std::format`) | 1: raw ASCII byte slices are how Stage 0/1 handle identifiers and literals | exact: slice = (`ptr`, `len`); `vt_strlen` (`repne scasb`), `vt_slice_eq` (`repe cmpsb`), `vt_slice_find_byte`, `vt_mem_copy` (`rep movsb`), `vt_mem_move` (backward `std` copy), `vt_mem_set` (`rep stosb`), `vt_utoa`, `vt_parse_u64` (`-22` syntax, `-75` overflow, both `ERR_STR_004`) | strlen/search by SSE2 `pcmpeqb` + `pmovmskb` + `bsf`, AVX2/AVX-512BW wider; UTF-8 boundary check by SSSE3 `pshufb`; `charconv` integer-to-text with `mul`/`div` by constants (`imul` with magic, `shr`); float formatting via integer algorithms only (no x87) | seed-synchronous at Stage 0/1; COMPUTE at Stage 2; no gate | text output is locale-free and identical on every ISA path; test: parse/format round trip over the whole `uint64` boundary set plus the `hello` slice KATs |
+| 31 | [`std-sync-library.md`](../../std/core/std-sync-library.md) (`$std::sync`) | 2: Stage 0/1 are single-threaded, so synchronization is a no-op | none: no-op synchronization; reference atomics `vt_atomic_cas64`, `vt_atomic_fetch_add64`, `vt_atomic_swap64`, `vt_atomic_cas128`, `vt_spin_pause`, `vt_futex_wait`, `vt_futex_wake` in the sync snippet below | ISA table of spec 2.3: load/store plain `mov`; SeqCst store `xchg`; `fetch_add` `lock xadd`; compare-exchange `lock cmpxchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `fence(SeqCst)` `mfence`; spin hint `pause` (F3 90); timed waits `tpause`/`umwait` (CPUID.7.0:ECX[5] WAITPKG); parking via futex 202 | SYNC-GATE: the single locked RMW that commits a state change, O(1); everything else (waits, parks) ASYNC | litmus tests (SB, MP, IRIW) under TSO; no output may depend on interleaving; `AtomicU128` alignment 16 B enforced |
+| 32 | [`std-time-library.md`](../../std/core/std-time-library.md) (`$std::time`) | 2: Stages 1-3 embed no time (Strict Determinism Law, master 15.4 rule 3) | none: zero timestamps; `vt_rdtsc`, `vt_rdtsc_ordered`, `vt_clock_monotonic_ns` exist only as first-use primitives | `rdtsc` (not serialising), `lfence; rdtsc`, `rdtscp`; TSC frequency from CPUID.15H, else calibrated; invariant TSC 0x80000007:EDX[8]; `clock_gettime` 228 (`CLOCK_MONOTONIC` 1) or the vDSO; `clock_nanosleep` 230; timers ASYNC on the `$tc` timer wheel; calendar math integer-only | COMPUTE reads; sleeps ASYNC; no gate | no time value reaches any emitted byte; test: diff of Stage 2 and Stage 3 outputs plus `strings`-level scan for epoch values |
+| 33 | [`std-utilities-library.md`](../../std/core/std-utilities-library.md) (`$std::util`) | 1: scalar helpers are used by the Stage 1 compiler source | exact: `vt_util_min_i64`, `vt_util_max_i64`, `vt_util_clamp_i64` (`cmovcc`; `-22` for lo > hi = `ERR_UTIL_CLAMP_BOUNDS`), `vt_util_swap_i64`, `vt_util_align_up`, `vt_util_popcnt64_swar`, `vt_util_popcnt64_hw`, `vt_cpu_has_popcnt` (CPUID.1:ECX[23]) | `Optional[T]`/`Result` as (tag, value) in `rax:rdx`; `Variant` tag byte + payload; `Pair` swap family; `min`/`max` `cmovcc`; bit counts `popcnt`/`lzcnt` (0x80000001:ECX[5]); source-location constants are immediates | COMPUTE (pure); no gate | identical results for equal inputs on SWAR and `popcnt` paths (test: 2^20 random words plus edge words); clamp with lo > hi reports `ERR_UTIL_CLAMP_BOUNDS` |
+| 34 | [`std-file-archive-bundle-library.md`](../../std/file/std-file-archive-bundle-library.md) (`$std:$file:archive`) | 2: needs inflate (compress row), CRC-32 and path rules | none: Stage 0 reads one flat binary file with `vt_fs_read_file` | file view by `openat` 257 + `mmap` 9 (`PROT_READ` 1, `MAP_PRIVATE` 2); CRC-32 `pclmulqdq` folding (CPUID.1:ECX[1]); ZIP64/TAR header fields little-endian `mov`; zip-slip jail compares path components with `repe cmpsb`; bomb fuse counts bytes with `add` + `jc` overflow check | ASYNC (file and decompression jobs); no gate | extraction order is central-directory order; written archives use zero mtime, zero uid/gid and sorted names so the bytes are reproducible; test: pack, unpack, `cmp` trees |
+| 35 | [`std-file-csv-tsv-library.md`](../../std/file/std-file-csv-tsv-library.md) (`$std:$file:csv`) | 2: SIMD parser; the seed has only byte-by-byte scanning | none: manual byte loops with `vt_slice_find_byte` for `,` and newline when needed | `pcmpeqb`/`vpcmpeqb` for delimiter, quote and newline masks, `pmovmskb`, quote state by prefix-XOR using `pclmulqdq` against all-ones (CPUID.1:ECX[1]), set-bit walk with `blsr` and `tzcnt` (BMI1); AVX2 (EBX[5]) / AVX-512BW (EBX[30]); exact float parse with `mul` 64x64 to 128 | COMPUTE (parser); file reads ASYNC; no gate | parsed cells are identical on scalar and SIMD paths (differential fuzz); formula-injection neutralization is byte-deterministic |
+| 36 | [`std-file-excel-library.md`](../../std/file/std-file-excel-library.md) (`$std:$file:excel`) | 2: XLSX is ZIP + XML; the seed fallback is TSV | none: TSV text through `vt_io_write_all` (tab 0x09, newline 0x0A) | built on the archive, xml-html and compress rows: inflate, XML pull parse, shared-string table; serial-date and number formatting in integer arithmetic; entries written with fixed DOS time/date so workbooks are reproducible | ASYNC (I/O) with COMPUTE parsers; no gate | workbook bytes identical for identical input (fixed ZIP timestamps, sorted parts); Excel hard limits enforced as typed errors; test: write, read, write, `cmp` |
+| 37 | [`std-file-external-store-formats-library.md`](../../std/file/std-file-external-store-formats-library.md) (`$std:$file:stores`) | 2: model stores (GGUF, SafeTensors, ONNX, TorchScript) | none: flat binary dump via `vt_fs_write_file` | zero-copy `mmap` 9 with page-aligned offsets (4096 B), header length `mov rax, [rsi]` then bound check `cmp`/`ja`; `madvise` 28; O_DIRECT 0x4000 over `io_uring` 425-427; half-precision convert F16C `vcvtph2ps` (CPUID.1:ECX[29]) and AVX512_BF16 (CPUID.7.1:EAX[5]); dequantize loops AVX2/AVX-512 | ASYNC (map and I/O); COMPUTE (dequantize); no gate | tensor bytes read equal tensor bytes written; container limits (header size, tensor count) are checked before any allocation; test: round trip and `sha256` of mapped views |
+| 38 | [`std-file-json-jsonl-library.md`](../../std/file/std-file-json-jsonl-library.md) (`$std:$file:json`) | 2: structural JSON; the seed has none | none: Stage 0 reads only `argv` and options (master 15.4 rule 3), no config parsing | simdjson-style structural index: `vpcmpeqb`, quote mask by `pclmulqdq` (CPUID.1:ECX[1]), `tzcnt`/`blsr` walk (BMI1), UTF-8 validation SSSE3; number parse `mul` + `lzcnt`; AVX2 or AVX-512BW; JSONL record split by newline mask | COMPUTE (parse); file I/O ASYNC; no gate | DOM and event stream identical on every SIMD path; number round trip exact; test: JSONTestSuite style corpus, differential vs scalar |
+| 39 | [`std-file-media-formats-library.md`](../../std/file/std-file-media-formats-library.md) (`$std:$file:media`) | 2: container decoders | none: raw RGB/PCM byte dumps | PNG: CRC-32 (PCLMUL) + inflate + Paeth filter with SSE2 `psadbw`/`paddb`; JPEG: integer IDCT with `pmaddwd` (SSE2) or AVX2; WAV: little-endian PCM `mov`; colour conversion `pmulhrsw` (SSSE3, CPUID.1:ECX[9]); MP4 box sizes `bswap` | ASYNC (decode jobs on the worker pool); COMPUTE kernels; no gate | decoders are integer-exact, so output pixels equal the scalar reference on every ISA path; test: conformance images, differential vs scalar |
+| 40 | [`std-file-parquet-arrow-library.md`](../../std/file/std-file-parquet-arrow-library.md) (`$std:$file:columnar`) | 2: columnar formats | none: flat TSV tabular fallback | Snappy/Zstd from the compress row; dictionary gather `vpgatherdd` or `vpermd`/`vpshufb` (AVX2, EBX[5]); bit-unpack with BMI2 `pdep`/`pext` (EBX[8]); validity bitmaps counted by `popcnt`; Arrow buffers 64-byte aligned (`.balign 64`) | ASYNC (I/O, decompression); COMPUTE (decode); no gate | decoded columns equal the scalar decoder bit for bit; Arrow IPC bytes are canonical (padding zero); test: round trip plus `sha256` of IPC output |
+| 41 | [`std-file-pdf-docx-library.md`](../../std/file/std-file-pdf-docx-library.md) (`$std:$file:office`) | 2: office document parsers | none: plain ASCII text output fallback | Flate inflate via the compress row; xref numbers by `vt_parse_u64`-class parse; content-stream operators by a byte state machine; DOCX = ZIP + XML (archive and xml rows); resource limits enforced with `add`/`jc` checks | ASYNC (I/O, inflate jobs); COMPUTE (text extraction); no gate | extracted text identical across runs; hostile-document limits (object count, depth, bytes) end in typed errors; test: corpus extraction golden |
+| 42 | [`std-file-sqlite-hdf5-binary-library.md`](../../std/file/std-file-sqlite-hdf5-binary-library.md) (`$std:$file:binaryfmt`) | 2: SQLite, SafeTensors, NPY/NPZ, HDF5 | none: flat TSV or raw binary record array | B-tree page decode over a mapped file: big-endian varints with `bswap`/`movbe` (CPUID.1:ECX[22]), `bsr`; WAL frame checksum integer add pairs; HDF5 filters (Fletcher-32, deflate, byte shuffle `punpck*`); durability `fsync` 74, `msync` 26, locks `flock` 73 | ASYNC (I/O); COMPUTE (page decode); no gate | database bytes written are identical for identical statements where SQLite is deterministic; page checksums verified before use; test: open/close round trip and `PRAGMA integrity_check` equivalent |
+| 43 | [`std-file-text-markdown-library.md`](../../std/file/std-file-text-markdown-library.md) (`$std:$file:textdoc`) | 2: text and CommonMark | none: raw ASCII line reader (`vt_slice_find_byte(..., 10)` over a buffer) | BOM detect `EF BB BF`; newline scan `pcmpeqb`/`vpcmpeqb` + `pmovmskb` + `tzcnt`; line index as an array of offsets; CommonMark block/inline state machines; normalization tables in `.rodata` | COMPUTE; file reads ASYNC; no gate | Markdown to HTML output byte-identical across runs; newline handling lossless; test: CommonMark spec examples golden |
+| 44 | [`std-file-xml-html-library.md`](../../std/file/std-file-xml-html-library.md) (`$std:$file:markup`) | 2: XML/HTML5 and SVG | none: scalar tag-stripping loop | delimiter search for `<`, `>`, `&`, quote with `pcmpeqb`/`vpcmpeqb` + mask; pull-parser FSM; external entities and DTD fetches refused (XXE lockout) so no network access exists; expansion limits by `add`/`jc` counters | COMPUTE (parser); file I/O ASYNC; no gate | event stream identical on scalar and SIMD paths; entity expansion bounded; test: XXE and billion-laughs corpus ends in typed errors |
+| 45 | [`std-file-yaml-toml-ini-library.md`](../../std/file/std-file-yaml-toml-ini-library.md) (`$std:$file:config`) | 2: YAML 1.2, TOML, INI, dotenv | none: the seed has no configuration files | indentation and delimiter scanning with `pcmpeqb` masks; scalar resolution by exact integer/float parse (`mul` 64x64 to 128); alias expansion limits enforced with counters | COMPUTE (parse); file I/O ASYNC; no gate | key order preserved (insertion order); anchors/aliases bounded; test: YAML test-suite events golden |
+| 46 | [`flowchart-rules.md`](../../others/flowchart-rules.md) (`FLW-*` rule book) | 2: consumed by the flowchart library and engine; not code | none | rule validation is table-driven over `.rodata`; layout coordinates are integer fixed point (flowchart row); no hardware feature gate | COMPUTE (validation and layout); no gate | conformance suite output byte-identical across runs; each `FLW-*` id has a pass and a fail fixture; test: suite run under Stage 2 and Stage 3 |
+| 47 | [`regex-rules.md`](../../others/regex-rules.md) (regex rule book) | 2: normative semantics for the regex library and engine | none | compiled to DFA tables in `.rodata` (`u16`/`u32` next-state arrays); matching is linear time by construction (no backtracking, so no ReDoS); ISA prefilters as in the regex row (AVX-512BW, AVX2, SSE2 gates) | COMPUTE; no gate | identical DFA bytes and identical spans on every ISA path; conformance corpus per rule id |
+
+# 4. x86-64 facts behind the columns
+
+1. `std-algo-library.md`: Branchless select is `CMOVcc` (SDM Vol. 2A `CMOVcc`); the AVX2/AVX-512 min/max and compress instructions are SDM Vol. 2 entries `VPMINSD`, `VPCOMPRESSD`, `VPERMT2D`; both need the CPUID bit and the matching `XCR0` state bits (arch doc 5.1) or `#UD` follows.
+2. `std-clib-library.md`: Argument classification and the `AL` convention are psABI 3.2.3; Win64 shadow space is the Microsoft x64 ABI "stack allocation" rule (arch doc 1.3).
+3. `std-collections-abc-library.md`: Indirect call through memory is SDM Vol. 2A `CALL` (FF /2); `endbr64` is SDM Vol. 2A `ENDBR64` (CET; verify the CET chapter number against SDM Vol. 1).
+4. `std-collections-library.md`: Group compare is `PCMPEQB`/`PMOVMSKB`/`BSF`/`TZCNT` (SDM Vol. 2); `TZCNT` falls back to `BSF` encoding semantics on non-BMI1 parts, so the gate matters for the zero-input case (verify against SDM Vol. 2B `TZCNT`).
+5. `std-compress-library.md`: `PCLMULQDQ` is SDM Vol. 2B (carry-less multiply); `CRC32` is SDM Vol. 2A and computes CRC-32C (Castagnoli) only, not IEEE CRC-32, which is why IEEE needs the folding path.
+6. `std-concepts-and-traits-library.md`: Aggregate classification is psABI 3.2.3; no SDM content (pure compile-time).
+7. `std-concurrency-library.md`: `LOCK`-prefixed instructions are full barriers (SDM Vol. 3A 8.2.2); `CMPXCHG16B` needs a 16-byte-aligned operand or `#GP` (SDM Vol. 2A).
+8. `std-decorators-library.md`: `CALL rel32` is SDM Vol. 2A `CALL` (E8 cd); no hardware gate.
+9. `std-encoding-library.md`: SIMD paths are SDM Vol. 2 entries `VPSHUFB`, `VPMADDUBSW`, `VPERMB`, `VPMULTISHIFTQB`, `PSHUFB`; `MOVBE` is SDM Vol. 2A and is CPUID-gated (verify bit against SDM Vol. 2A CPUID table).
+10. `std-errors-and-exceptions-library.md`: The `-4095` bound and `syscall` clobbers are in arch doc 2.1.1 (Linux `entry_64.S`); `UD2` is SDM Vol. 2B `UD`; CFI encodings are the DWARF/psABI 4.1 call-frame instructions.
+11. `std-exceptions-library.md`: `#DE` is SDM Vol. 3A 6.15 (divide error) and `IDIV` is Vol. 2A; stack-overflow recovery needs `sigaltstack` because the faulting stack is unusable.
+12. `std-flowchart-library.md`: `IDIV`/`CQO` are SDM Vol. 2A; `POPCNT` is Vol. 2B with the CPUID bit above.
+13. `std-fs-library.md`: `SYSCALL` clobbers `rcx`/`r11` (SDM Vol. 2B `SYSCALL`); syscall numbers are the Linux x86-64 table (unified numbers 425-427 for later calls).
+14. `std-functional-dataclasses-library.md`: Indirect call and `repe cmpsb` are SDM Vol. 2A entries `CALL` and `CMPS`; no CPUID gate.
+15. `std-future-typing-annotations-library.md`: No SDM content; addressing forms are SDM Vol. 2A ModR/M (arch doc 2.2.1).
+16. `std-generics-and-templates-library.md`: No SDM content; call forms as in the collections-abc row.
+17. `std-hash-library.md`: `SHA256RNDS2` encodes as 0F 38 CB, `SHA256MSG1` 0F 38 CC, `SHA256MSG2` 0F 38 CD (confirmed by the assembler/disassembler round trip here); `ROR` and `LEA` are baseline; FNV `imul r64, r64` is SDM Vol. 2A `IMUL`.
+18. `std-hooks-library.md`: Cross-modifying code rules are SDM Vol. 3A 8.1.3 (arch doc 6 cites the same section); `int3` is `CC`; exact patch sequence is flagged "verify against SDM Vol. 3A 8.1.3".
+19. `std-io-library.md`: Short reads and writes are legal (man 2 read, 2 write); `EINTR` is -4 (Linux).
+20. `std-iterators-and-algorithms-library.md`: Loop forms are baseline; vector forms are SDM Vol. 2 entries with the AVX2 gate (CPUID.7.0:EBX[5]).
+21. `std-mem-library.md`: `MOV` family and `REP MOVSB` semantics are SDM Vol. 2B `MOVS`; ERMS/FSRM are SDM Vol. 1 (fast string operation) with CPUID bits to verify against SDM Vol. 2A; `-4095` error range as in arch doc 2.1.
+22. `std-memory-ops-and-casting-library.md`: `LZCNT` and `TZCNT` encode as F3-prefixed `BSR`/`BSF` and run as `BSR`/`BSF` on non-supporting CPUs, hence the gate (SDM Vol. 2A `LZCNT`); PKU bits flagged verify against SDM Vol. 2A CPUID table.
+23. `std-memory-resources-library.md`: `FS`-relative addressing is SDM Vol. 2A segment-override prefix 64H in 64-bit mode; TLS base set via `arch_prctl` (arch doc 2.1.1).
+24. `std-profiler-library.md`: `RDTSC`/`RDTSCP`/`RDPMC` are SDM Vol. 2B; architectural perfmon enumeration is CPUID leaf 0AH (verify against SDM Vol. 2A CPUID leaf 0AH and the Vol. 3B performance-monitoring chapters).
+25. `std-regex-library.md`: Compare/mask forms are SDM Vol. 2 `PCMPEQB`, `PMOVMSKB`, `VPCMPEQB`; opmask result registers are `k0-k7` (arch doc 5.1).
+26. `std-routines-library.md`: Callee-saved set is psABI 3.2.1; shadow-stack instructions are flagged verify against SDM Vol. 2 and Vol. 1 CET chapter.
+27. `std-serialization-and-marshal-library.md`: x86-64 is little-endian (SDM Vol. 1, data types and byte order), so LE fields are plain `mov`; `BSWAP` is SDM Vol. 2A.
+28. `std-stl-containers-library.md`: Scaled-index addressing is SDM Vol. 2A ModR/M + SIB; cache-line size 64 B on x86-64 (std-sync 1.2).
+29. `std-streams-library.md`: TSO guarantees store-store and load-load order (SDM Vol. 3A 8.2.2), so SPSC needs no fence; MPMC uses `LOCK XADD` (Vol. 2A `XADD`).
+30. `std-strings-and-format-library.md`: `REPNE SCASB`, `REPE CMPSB`, `REP STOSB` are SDM Vol. 2B string instructions with `DF` clear (psABI 3.2.1); `DIV r64` can raise `#DE` for quotient overflow, impossible here because `rdx` is cleared.
+31. `std-sync-library.md`: `LOCK CMPXCHG`, `XADD`, `XCHG`, `MFENCE`, `PAUSE` are SDM Vol. 2; ordering is SDM Vol. 3A 8.2; `TPAUSE`/`UMWAIT` need the WAITPKG bit (verify against SDM Vol. 2A CPUID table).
+32. `std-time-library.md`: `RDTSC` cost and ordering are SDM Vol. 2B `RDTSC`/`RDTSCP` and Vol. 3B (TSC chapter); CPUID leaf 15H and 80000007H per SDM Vol. 2A.
+33. `std-utilities-library.md`: `CMOVcc` is SDM Vol. 2A; `POPCNT` is SDM Vol. 2B and needs CPUID.1:ECX[23].
+34. `std-file-archive-bundle-library.md`: `MMAP` flag values are Linux x86-64 (`PROT_READ` 1, `MAP_PRIVATE` 2); `PCLMULQDQ` as in the compress row.
+35. `std-file-csv-tsv-library.md`: `PCLMULQDQ` with an all-ones operand yields the running XOR of the quote mask (carry-less multiply identity); `BLSR`/`TZCNT` are SDM Vol. 2A with BMI1.
+36. `std-file-excel-library.md`: No SDM content beyond the rows it composes.
+37. `std-file-external-store-formats-library.md`: F16C bit and BF16 leaf are flagged verify against SDM Vol. 2A CPUID table; mapping flags are Linux.
+38. `std-file-json-jsonl-library.md`: As the csv row; `LZCNT` is gated by CPUID.80000001H:ECX[5].
+39. `std-file-media-formats-library.md`: `PMADDWD`, `PSADBW`, `PMULHRSW` are SDM Vol. 2; hardware video engines are not x86 features.
+40. `std-file-parquet-arrow-library.md`: `PDEP`/`PEXT` are SDM Vol. 2B (BMI2); both are slow on some AMD parts, which affects speed only, not results.
+41. `std-file-pdf-docx-library.md`: No SDM content beyond the rows it composes.
+42. `std-file-sqlite-hdf5-binary-library.md`: `BSWAP`/`MOVBE` as in the encoding row; syscall numbers are Linux x86-64.
+43. `std-file-text-markdown-library.md`: Mask scan as in the regex row.
+44. `std-file-xml-html-library.md`: As the regex row for mask scans.
+45. `std-file-yaml-toml-ini-library.md`: As the csv row.
+46. `flowchart-rules.md`: No SDM content; integer arithmetic only.
+47. `regex-rules.md`: As the regex row.
+
+Common to every row: `syscall` is legal only in 64-bit mode with `EFER.SCE = 1` and clobbers `rcx` and `r11` (SDM Vol. 2B `SYSCALL`); x86-64 is TSO (SDM Vol. 3A 8.2), so plain `mov` is acquire/release and only `SeqCst` stores and fences emit instructions (arch doc 6); a SIMD or BMI path needs both its CPUID bit and, for `ymm`/`zmm` state, the `XCR0` bits (arch doc 5.1), otherwise `#UD` follows.
+
+# 5. Exact seed snippets
+
+Each fence below is a complete assembly unit (`.text` plus data), validated with `as --64`. Offsets and constants are exactly those the table cites.
+
+## 5.1 Errors: `-errno` classification, `Errc` code, `ERR_BOOT_0nn` line (rows 10, 4)
+
+`vt_err_errc_code(-2)` returns `13002` (`Errc::NoSuchFileOrDirectory`, errors spec 5.1 / exceptions spec 4.1). `vt_err_die` ends with `exit_group` 231 and status 1, the CLI exit class of arch doc 2.1.
+
+```asm
+# Seed errors subset: a result is an int64; a value in [-4095,-1] is -errno (Linux ABI).
+.text
+# rdi = raw value -> eax = 1 when rdi is in [-4095,-1], else 0
+vt_err_is_err:
+    lea   rax, [rdi + 4095]
+    cmp   rax, 4094
+    setbe al
+    movzx eax, al
+    ret
+
+# rdi = -errno -> rax = errno (positive), 0 when rdi is not an error value
+vt_err_errno:
+    call  vt_err_is_err
+    test  eax, eax
+    jz    .Lnot_err
+    mov   rax, rdi
+    neg   rax
+    ret
+.Lnot_err:
+    xor   eax, eax
+    ret
+
+# rdi = -errno -> rax = registry code E(13000 + errno) of the shared Errc band, 0 when not an error
+vt_err_errc_code:
+    call  vt_err_errno
+    test  rax, rax
+    jz    .Lerrc_done
+    add   rax, 13000
+.Lerrc_done:
+    ret
+
+# edi = n (1..16), rsi = message ptr, rdx = message length (capped to 112)
+# writes "[ERR_BOOT_0nn] message\n" to fd 2, retrying -EINTR and short writes
+vt_err_boot_line:
+    push  rbp
+    mov   rbp, rsp
+    sub   rsp, 160
+    cmp   rdx, 112
+    jbe   .Llen_ok
+    mov   edx, 112
+.Llen_ok:
+    mov   r10d, edi
+    mov   r9, rsi
+    mov   r11, rdx
+    mov   rdi, rsp
+    lea   rsi, [rip + vt_err_prefix]
+    mov   ecx, 11
+    rep movsb
+    mov   eax, r10d
+    xor   edx, edx
+    mov   ecx, 10
+    div   ecx
+    add   al, '0'
+    add   dl, '0'
+    mov   byte ptr [rdi], al
+    mov   byte ptr [rdi + 1], dl
+    mov   word ptr [rdi + 2], 0x205D
+    add   rdi, 4
+    mov   rsi, r9
+    mov   rcx, r11
+    rep movsb
+    mov   byte ptr [rdi], 10
+    inc   rdi
+    mov   rsi, rsp
+    mov   rdx, rdi
+    sub   rdx, rsi
+.Lwrite:
+    test  rdx, rdx
+    jz    .Lwritten
+    mov   edi, 2
+    mov   eax, 1
+    syscall
+    cmp   rax, -4
+    je    .Lwrite
+    cmp   rax, -4095
+    jae   .Lwritten
+    add   rsi, rax
+    sub   rdx, rax
+    jmp   .Lwrite
+.Lwritten:
+    leave
+    ret
+
+# same arguments as vt_err_boot_line; never returns; exit status 1 (cli exit class 1)
+vt_err_die:
+    call  vt_err_boot_line
+    mov   edi, 1
+    mov   eax, 231
+    syscall
+
+.section .rodata
+vt_err_prefix:
+    .ascii "[ERR_BOOT_0"
+```
+
+## 5.2 Mem: bump arena (row 21)
+
+Stage 0 calls `vt_arena_init` once with `0x1100000` (17 MiB) and carves the five regions of master 3.1 by constant offsets; `-12` is `ERR_MEM_ALLOCATOR_OUT_OF_MEMORY`, `-22` is `ERR_MEM_INVALID_ALIGNMENT` / `ERR_MEM_INVALID_STACK_MARKER`. The mapping is never executable (W^X-safe).
+
+```asm
+# Bump arena: monotonic cursor over one anonymous private mapping (never PROT_EXEC).
+.text
+# rdi = length in bytes -> rax = base address, or -errno (arena state is set only on success)
+vt_arena_init:
+    mov   rsi, rdi
+    xor   edi, edi
+    mov   edx, 3
+    mov   r10d, 0x22
+    mov   r8, -1
+    xor   r9d, r9d
+    mov   eax, 9
+    syscall
+    cmp   rax, -4095
+    jae   .Linit_fail
+    mov   qword ptr [rip + vt_arena_base], rax
+    mov   qword ptr [rip + vt_arena_cur], rax
+    add   rsi, rax
+    mov   qword ptr [rip + vt_arena_end], rsi
+.Linit_fail:
+    ret
+
+# rdi = size, rsi = alignment (power of two, > 0) -> rax = pointer, -12 (ENOMEM) when exhausted or on overflow, -22 (EINVAL) for a bad alignment
+vt_arena_alloc:
+    test  rsi, rsi
+    jz    .Lbad_align
+    lea   rcx, [rsi - 1]
+    test  rcx, rsi
+    jnz   .Lbad_align
+    mov   rax, qword ptr [rip + vt_arena_cur]
+    add   rax, rcx
+    jc    .Loom
+    not   rcx
+    and   rax, rcx
+    mov   rdx, rax
+    add   rdx, rdi
+    jc    .Loom
+    cmp   rdx, qword ptr [rip + vt_arena_end]
+    ja    .Loom
+    mov   qword ptr [rip + vt_arena_cur], rdx
+    ret
+.Loom:
+    mov   rax, -12
+    ret
+.Lbad_align:
+    mov   rax, -22
+    ret
+
+# -> rax = current cursor (a mark for vt_arena_rewind)
+vt_arena_mark:
+    mov   rax, qword ptr [rip + vt_arena_cur]
+    ret
+
+# rdi = mark from vt_arena_mark -> rax = 0, or -22 (EINVAL) when the mark lies outside [base, cur]
+vt_arena_rewind:
+    cmp   rdi, qword ptr [rip + vt_arena_base]
+    jb    .Lbad_mark
+    cmp   rdi, qword ptr [rip + vt_arena_cur]
+    ja    .Lbad_mark
+    mov   qword ptr [rip + vt_arena_cur], rdi
+    xor   eax, eax
+    ret
+.Lbad_mark:
+    mov   rax, -22
+    ret
+
+# -> rax = bytes in use
+vt_arena_used:
+    mov   rax, qword ptr [rip + vt_arena_cur]
+    sub   rax, qword ptr [rip + vt_arena_base]
+    ret
+
+.bss
+.balign 8
+vt_arena_base: .skip 8
+vt_arena_cur:  .skip 8
+vt_arena_end:  .skip 8
+```
+
+## 5.3 Strings: slices, copy, decimal, hex (rows 30, 9)
+
+`vt_parse_u64` reports `-22` (empty or non-digit) and `-75` (EOVERFLOW), both surfaced as `ERR_STR_004`; `mul r9` sets `OF`/`CF` when the 128-bit product needs `rdx`, which is the overflow test.
+
+```asm
+# Seed strings: a string is (ptr, len); there is no terminator contract and no UTF-8 logic in Stage 0/1.
+.text
+# rdi = NUL-terminated ptr -> rax = length
+vt_strlen:
+    xor   eax, eax
+    mov   rcx, -1
+    repne scasb
+    not   rcx
+    lea   rax, [rcx - 1]
+    ret
+
+# rdi = a, rsi = len a, rdx = b, rcx = len b -> eax = 1 when equal, else 0
+vt_slice_eq:
+    cmp   rsi, rcx
+    jne   .Lne
+    mov   rax, rsi
+    mov   rsi, rdx
+    mov   rcx, rax
+    xor   eax, eax
+    repe cmpsb
+    jne   .Lne
+    mov   eax, 1
+    ret
+.Lne:
+    xor   eax, eax
+    ret
+
+# rdi = ptr, rsi = len, edx = byte -> rax = first index of byte, or -1
+vt_slice_find_byte:
+    xor   eax, eax
+.Lscan:
+    cmp   rax, rsi
+    jae   .Lnone
+    cmp   byte ptr [rdi + rax], dl
+    je    .Lfound
+    inc   rax
+    jmp   .Lscan
+.Lnone:
+    mov   rax, -1
+.Lfound:
+    ret
+
+# rdi = dst, rsi = src, rdx = n (regions must not overlap) -> rax = dst
+vt_mem_copy:
+    mov   rax, rdi
+    mov   rcx, rdx
+    rep movsb
+    ret
+
+# rdi = dst, rsi = src, rdx = n (overlap allowed) -> rax = dst; DF is cleared again before return
+vt_mem_move:
+    mov   rax, rdi
+    mov   rcx, rdx
+    cmp   rdi, rsi
+    jbe   .Lfwd
+    lea   r8, [rsi + rdx]
+    cmp   rdi, r8
+    jae   .Lfwd
+    lea   rdi, [rdi + rdx - 1]
+    lea   rsi, [rsi + rdx - 1]
+    std
+    rep movsb
+    cld
+    ret
+.Lfwd:
+    rep movsb
+    ret
+
+# rdi = dst, esi = byte, rdx = n -> rax = dst
+vt_mem_set:
+    mov   r8, rdi
+    mov   eax, esi
+    mov   rcx, rdx
+    rep stosb
+    mov   rax, r8
+    ret
+
+# rdi = value (unsigned), rsi = out buffer (>= 20 bytes) -> rax = digit count (decimal, no sign, no NUL)
+vt_utoa:
+    sub   rsp, 24
+    lea   r8, [rsp + 24]
+    mov   rax, rdi
+    mov   ecx, 10
+.Ldigit:
+    xor   edx, edx
+    div   rcx
+    add   dl, '0'
+    dec   r8
+    mov   byte ptr [r8], dl
+    test  rax, rax
+    jnz   .Ldigit
+    lea   rcx, [rsp + 24]
+    sub   rcx, r8
+    mov   rax, rcx
+    mov   rdi, rsi
+    mov   rsi, r8
+    rep movsb
+    add   rsp, 24
+    ret
+
+# rdi = ptr, rsi = len -> rax = value, rdx = 0 ok / -22 (EINVAL: empty or non-digit) / -75 (EOVERFLOW: > 2^64-1)
+vt_parse_u64:
+    xor   eax, eax
+    test  rsi, rsi
+    jz    .Lsyntax
+    xor   ecx, ecx
+.Lnext:
+    movzx r8d, byte ptr [rdi + rcx]
+    sub   r8d, '0'
+    cmp   r8d, 9
+    ja    .Lsyntax
+    mov   r9, 10
+    mul   r9
+    jo    .Loverflow
+    add   rax, r8
+    jc    .Loverflow
+    inc   rcx
+    cmp   rcx, rsi
+    jb    .Lnext
+    xor   edx, edx
+    ret
+.Lsyntax:
+    xor   eax, eax
+    mov   rdx, -22
+    ret
+.Loverflow:
+    xor   eax, eax
+    mov   rdx, -75
+    ret
+
+# rdi = src bytes, rsi = n, rdx = out (2n lowercase hex digits, no NUL) -> rax = 2n
+vt_hex_encode:
+    lea   r8, [rip + vt_hex_digits]
+    xor   ecx, ecx
+.Lbyte:
+    cmp   rcx, rsi
+    jae   .Lhex_done
+    movzx eax, byte ptr [rdi + rcx]
+    mov   r9d, eax
+    shr   eax, 4
+    and   r9d, 15
+    mov   al, byte ptr [r8 + rax]
+    mov   r9b, byte ptr [r8 + r9]
+    mov   byte ptr [rdx + rcx*2], al
+    mov   byte ptr [rdx + rcx*2 + 1], r9b
+    inc   rcx
+    jmp   .Lbyte
+.Lhex_done:
+    lea   rax, [rsi + rsi]
+    ret
+
+.section .rodata
+vt_hex_digits:
+    .ascii "0123456789abcdef"
+```
+
+## 5.4 Io: read/write loops with `-EINTR` retry (row 19)
+
+`write` of a non-zero length returning 0 is reported as `-5` (EIO) instead of looping; `vt_io_read_all` returns `-27` (EFBIG) only after a one-byte probe proves input remains past the buffer, which Stage 0 reports as `ERR_BOOT_002` (source over 4 MiB).
+
+```asm
+# Seed io: blocking raw read/write loops. Result convention: >= 0 count, or -errno.
+.text
+# rdi = fd, rsi = ptr, rdx = len -> rax = len (everything written) or -errno
+# retries -EINTR (-4); a write that returns 0 for len > 0 is reported as -5 (EIO) so the loop cannot spin
+vt_io_write_all:
+    mov   r8, rdx
+.Lw_loop:
+    test  rdx, rdx
+    jz    .Lw_done
+    mov   eax, 1
+    syscall
+    cmp   rax, -4
+    je    .Lw_loop
+    cmp   rax, -4095
+    jae   .Lw_ret
+    test  rax, rax
+    jz    .Lw_eio
+    add   rsi, rax
+    sub   rdx, rax
+    jmp   .Lw_loop
+.Lw_done:
+    mov   rax, r8
+.Lw_ret:
+    ret
+.Lw_eio:
+    mov   rax, -5
+    ret
+
+# rdi = fd, rsi = buf, rdx = capacity -> rax = bytes read until EOF, -27 (EFBIG) when more input remains after
+# the buffer is full (caller reports ERR_BOOT_002), or -errno; short reads and -EINTR are looped
+vt_io_read_all:
+    push  rbx
+    push  r12
+    push  r13
+    mov   rbx, rdi
+    mov   r12, rsi
+    mov   r13, rdx
+    xor   r8d, r8d
+.Lr_loop:
+    mov   rdx, r13
+    sub   rdx, r8
+    jz    .Lr_probe
+    lea   rsi, [r12 + r8]
+    mov   rdi, rbx
+    xor   eax, eax
+    syscall
+    cmp   rax, -4
+    je    .Lr_loop
+    cmp   rax, -4095
+    jae   .Lr_ret
+    test  rax, rax
+    jz    .Lr_eof
+    add   r8, rax
+    jmp   .Lr_loop
+.Lr_eof:
+    mov   rax, r8
+    jmp   .Lr_ret
+.Lr_probe:
+    sub   rsp, 16
+.Lr_probe_again:
+    mov   rdi, rbx
+    mov   rsi, rsp
+    mov   edx, 1
+    xor   eax, eax
+    syscall
+    cmp   rax, -4
+    je    .Lr_probe_again
+    add   rsp, 16
+    cmp   rax, -4095
+    jae   .Lr_ret
+    test  rax, rax
+    mov   rax, r8
+    jz    .Lr_ret
+    mov   rax, -27
+.Lr_ret:
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+```
+
+## 5.5 Fs: whole-file read, 0755 write, size (row 13)
+
+Output creation is `openat(AT_FDCWD, path, 0x241, 0x1ED)` then `fchmod(fd, 0x1ED)` so the final mode never depends on `umask` (master 15.4 rule 4); `lseek` numbers are 8 with `SEEK_END` 2 and `SEEK_SET` 0.
+
+```asm
+# Seed fs: whole-file helpers over openat/read/write/fchmod/close/lseek. No paths are normalised.
+.text
+# rdi = NUL-terminated path, rsi = buf, rdx = capacity -> rax = bytes read, or -errno (-27 = file larger than capacity)
+vt_fs_read_file:
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    mov   r13, rsi
+    mov   r14, rdx
+    mov   rsi, rdi
+    mov   edi, -100
+    xor   edx, edx
+    xor   r10d, r10d
+.Lopen:
+    mov   eax, 257
+    syscall
+    cmp   rax, -4
+    je    .Lopen
+    cmp   rax, -4095
+    jae   .Lout
+    mov   rbx, rax
+    xor   r12d, r12d
+.Lread:
+    mov   rdx, r14
+    sub   rdx, r12
+    jz    .Lprobe
+    lea   rsi, [r13 + r12]
+    mov   rdi, rbx
+    xor   eax, eax
+    syscall
+    cmp   rax, -4
+    je    .Lread
+    cmp   rax, -4095
+    jae   .Lrerr
+    test  rax, rax
+    jz    .Lclose
+    add   r12, rax
+    jmp   .Lread
+.Lprobe:
+    sub   rsp, 16
+.Lprobe_again:
+    mov   rdi, rbx
+    mov   rsi, rsp
+    mov   edx, 1
+    xor   eax, eax
+    syscall
+    cmp   rax, -4
+    je    .Lprobe_again
+    add   rsp, 16
+    cmp   rax, -4095
+    jae   .Lrerr
+    test  rax, rax
+    jz    .Lclose
+    mov   r12, -27
+    jmp   .Lclose
+.Lrerr:
+    mov   r12, rax
+.Lclose:
+    mov   rdi, rbx
+    mov   eax, 3
+    syscall
+    mov   rax, r12
+.Lout:
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+
+# rdi = NUL-terminated path, rsi = ptr, rdx = len -> rax = 0, or -errno
+# O_WRONLY|O_CREAT|O_TRUNC (0x241), mode 0755 (0x1ED), then fchmod(fd, 0755) so the mode ignores umask
+vt_fs_write_file:
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    mov   r13, rsi
+    mov   r14, rdx
+    mov   rsi, rdi
+    mov   edi, -100
+    mov   edx, 0x241
+    mov   r10d, 0x1ED
+.Lw_open:
+    mov   eax, 257
+    syscall
+    cmp   rax, -4
+    je    .Lw_open
+    cmp   rax, -4095
+    jae   .Lw_out
+    mov   rbx, rax
+    xor   r12d, r12d
+.Lw_loop:
+    mov   rdx, r14
+    sub   rdx, r12
+    jz    .Lw_chmod
+    lea   rsi, [r13 + r12]
+    mov   rdi, rbx
+    mov   eax, 1
+    syscall
+    cmp   rax, -4
+    je    .Lw_loop
+    cmp   rax, -4095
+    jae   .Lw_err
+    test  rax, rax
+    jz    .Lw_eio
+    add   r12, rax
+    jmp   .Lw_loop
+.Lw_eio:
+    mov   rax, -5
+.Lw_err:
+    mov   r12, rax
+    jmp   .Lw_close
+.Lw_chmod:
+    mov   rdi, rbx
+    mov   esi, 0x1ED
+    mov   eax, 91
+    syscall
+    xor   r12d, r12d
+    cmp   rax, -4095
+    jb    .Lw_close
+    mov   r12, rax
+.Lw_close:
+    mov   rdi, rbx
+    mov   eax, 3
+    syscall
+    mov   rax, r12
+.Lw_out:
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+
+# rdi = open fd -> rax = file size via lseek(fd,0,SEEK_END) then lseek(fd,0,SEEK_SET), or -errno
+vt_fs_file_size:
+    mov   r8, rdi
+    xor   esi, esi
+    mov   edx, 2
+    mov   eax, 8
+    syscall
+    cmp   rax, -4095
+    jae   .Lsize_ret
+    mov   r9, rax
+    mov   rdi, r8
+    xor   esi, esi
+    xor   edx, edx
+    mov   eax, 8
+    syscall
+    cmp   rax, -4095
+    jae   .Lsize_ret
+    mov   rax, r9
+.Lsize_ret:
+    ret
+```
+
+## 5.6 Hash: FNV-1a 64/32, symbol slot, self-test (row 17)
+
+Known answers: empty input gives `0xCBF29CE484222325`, `"a"` gives `0xAF63DC4C8601EC8C` (64-bit) and `0xE40C292C` (32-bit). The slot function folds the high 32 bits into the low bits because FNV-1a has weak low-bit avalanche (hash spec 3.4); any fixed function is allowed because symbols are emitted in definition order (master 15.4 rule 2).
+
+```asm
+# FNV-1a: h = (h xor byte) * prime, byte at a time. 64-bit: basis 0xCBF29CE484222325, prime 0x100000001B3.
+.text
+# rdi = ptr, rsi = len -> rax = FNV-1a 64 (clobbers rdx, r8)
+vt_fnv1a64:
+    mov   rax, 0xCBF29CE484222325
+    mov   r8, 0x100000001B3
+.Lloop64:
+    test  rsi, rsi
+    jz    .Ldone64
+    movzx edx, byte ptr [rdi]
+    xor   rax, rdx
+    imul  rax, r8
+    inc   rdi
+    dec   rsi
+    jmp   .Lloop64
+.Ldone64:
+    ret
+
+# rdi = ptr, rsi = len -> eax = FNV-1a 32 (basis 0x811C9DC5, prime 0x01000193)
+vt_fnv1a32:
+    mov   eax, 0x811C9DC5
+.Lloop32:
+    test  rsi, rsi
+    jz    .Ldone32
+    movzx edx, byte ptr [rdi]
+    xor   eax, edx
+    imul  eax, eax, 0x01000193
+    inc   rdi
+    dec   rsi
+    jmp   .Lloop32
+.Ldone32:
+    ret
+
+# rdi = running hash, rsi = ptr, rdx = len -> rax = updated hash (streaming form, same arithmetic)
+vt_fnv1a64_update:
+    mov   rax, rdi
+    mov   r8, 0x100000001B3
+.Lloopu:
+    test  rdx, rdx
+    jz    .Ldoneu
+    movzx edi, byte ptr [rsi]
+    xor   rax, rdi
+    imul  rax, r8
+    inc   rsi
+    dec   rdx
+    jmp   .Lloopu
+.Ldoneu:
+    ret
+
+# rdi = 64-bit hash -> eax = slot in a 32768-record symbol table (fold the high half in: low bits of FNV are weak)
+vt_sym_slot:
+    mov   rax, rdi
+    shr   rax, 32
+    xor   rax, rdi
+    and   eax, 0x7FFF
+    ret
+
+# known-answer self-test (spec std-hash 3.4 / arch doc 2.2.5) -> eax = 0 pass, 1 = empty-input mismatch, 2 = "a" 64-bit, 3 = "a" 32-bit
+vt_fnv_selftest:
+    xor   esi, esi
+    lea   rdi, [rip + vt_fnv_a]
+    call  vt_fnv1a64
+    mov   rcx, 0xCBF29CE484222325
+    cmp   rax, rcx
+    jne   .Lfail1
+    lea   rdi, [rip + vt_fnv_a]
+    mov   esi, 1
+    call  vt_fnv1a64
+    mov   rcx, 0xAF63DC4C8601EC8C
+    cmp   rax, rcx
+    jne   .Lfail2
+    lea   rdi, [rip + vt_fnv_a]
+    mov   esi, 1
+    call  vt_fnv1a32
+    cmp   eax, 0xE40C292C
+    jne   .Lfail3
+    xor   eax, eax
+    ret
+.Lfail1:
+    mov   eax, 1
+    ret
+.Lfail2:
+    mov   eax, 2
+    ret
+.Lfail3:
+    mov   eax, 3
+    ret
+
+.section .rodata
+vt_fnv_a:
+    .ascii "a"
+```
+
+## 5.7 Hash: SHA-256 portable (rows 17, 9)
+
+Round: `T1 = h + S1(e) + Ch(e,f,g) + K[t] + W[t]`, `Ch = ((f xor g) and e) xor g` (no `andn` needed), `Maj = ((a or b) and c) or (a and b)`, `e = d + T1` and `a = T1 + T2` by `lea`. The driver pads with `0x80`, zeros and the 64-bit big-endian bit length, one or two tail blocks.
+
+```asm
+# SHA-256 (FIPS 180-4), portable baseline x86-64: ror, lea, and/or/xor only (no BMI, no SHA-NI).
+# vt_sha256_compress: rdi = state (8 x u32, host order), rsi = 64-byte block. Preserves rbx, rbp, r12-r15.
+.text
+vt_sha256_compress:
+    push  rbx
+    push  rbp
+    push  r12
+    push  r13
+    push  r14
+    push  r15
+    sub   rsp, 256
+    xor   ecx, ecx
+.Lload:
+    mov   eax, dword ptr [rsi + rcx*4]
+    bswap eax
+    mov   dword ptr [rsp + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 16
+    jb    .Lload
+.Lsched:
+    mov   eax, dword ptr [rsp + rcx*4 - 8]
+    mov   edx, eax
+    ror   eax, 17
+    mov   r8d, edx
+    ror   r8d, 19
+    xor   eax, r8d
+    shr   edx, 10
+    xor   eax, edx
+    mov   r9d, dword ptr [rsp + rcx*4 - 60]
+    mov   edx, r9d
+    ror   r9d, 7
+    mov   r8d, edx
+    ror   r8d, 18
+    xor   r9d, r8d
+    shr   edx, 3
+    xor   r9d, edx
+    add   eax, r9d
+    add   eax, dword ptr [rsp + rcx*4 - 28]
+    add   eax, dword ptr [rsp + rcx*4 - 64]
+    mov   dword ptr [rsp + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 64
+    jb    .Lsched
+    mov   r8d, dword ptr [rdi]
+    mov   r9d, dword ptr [rdi + 4]
+    mov   r10d, dword ptr [rdi + 8]
+    mov   r11d, dword ptr [rdi + 12]
+    mov   r12d, dword ptr [rdi + 16]
+    mov   r13d, dword ptr [rdi + 20]
+    mov   r14d, dword ptr [rdi + 24]
+    mov   r15d, dword ptr [rdi + 28]
+    lea   rsi, [rip + vt_sha256_k]
+    xor   ecx, ecx
+.Lround:
+    mov   eax, r12d
+    ror   eax, 6
+    mov   edx, r12d
+    ror   edx, 11
+    xor   eax, edx
+    mov   edx, r12d
+    ror   edx, 25
+    xor   eax, edx
+    mov   edx, r13d
+    xor   edx, r14d
+    and   edx, r12d
+    xor   edx, r14d
+    add   eax, edx
+    add   eax, r15d
+    add   eax, dword ptr [rsi + rcx*4]
+    add   eax, dword ptr [rsp + rcx*4]
+    mov   edx, r8d
+    ror   edx, 2
+    mov   ebp, r8d
+    ror   ebp, 13
+    xor   edx, ebp
+    mov   ebp, r8d
+    ror   ebp, 22
+    xor   edx, ebp
+    mov   ebp, r8d
+    or    ebp, r9d
+    and   ebp, r10d
+    mov   ebx, r8d
+    and   ebx, r9d
+    or    ebp, ebx
+    add   edx, ebp
+    mov   r15d, r14d
+    mov   r14d, r13d
+    mov   r13d, r12d
+    lea   r12d, [r11 + rax]
+    mov   r11d, r10d
+    mov   r10d, r9d
+    mov   r9d, r8d
+    lea   r8d, [rax + rdx]
+    inc   ecx
+    cmp   ecx, 64
+    jb    .Lround
+    add   dword ptr [rdi], r8d
+    add   dword ptr [rdi + 4], r9d
+    add   dword ptr [rdi + 8], r10d
+    add   dword ptr [rdi + 12], r11d
+    add   dword ptr [rdi + 16], r12d
+    add   dword ptr [rdi + 20], r13d
+    add   dword ptr [rdi + 24], r14d
+    add   dword ptr [rdi + 28], r15d
+    add   rsp, 256
+    pop   r15
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbp
+    pop   rbx
+    ret
+
+# vt_sha256: rdi = message, rsi = length (bytes), rdx = 32-byte output (big-endian digest) -> rax = 0
+vt_sha256:
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    sub   rsp, 176
+    mov   r12, rdi
+    mov   r13, rsi
+    mov   r14, rdx
+    mov   rdi, rsp
+    lea   rsi, [rip + vt_sha256_iv]
+    mov   ecx, 32
+    rep movsb
+    mov   rbx, r13
+    shr   rbx, 6
+.Lblocks:
+    test  rbx, rbx
+    jz    .Ltail
+    mov   rdi, rsp
+    mov   rsi, r12
+    call  vt_sha256_compress
+    add   r12, 64
+    dec   rbx
+    jmp   .Lblocks
+.Ltail:
+    mov   ecx, r13d
+    and   ecx, 63
+    mov   edx, ecx
+    lea   rdi, [rsp + 32]
+    mov   rsi, r12
+    rep movsb
+    mov   byte ptr [rdi], 0x80
+    inc   rdi
+    mov   ebx, 64
+    cmp   edx, 56
+    jb    .Lpadlen
+    mov   ebx, 128
+.Lpadlen:
+    lea   rax, [rsp + 32]
+    add   rax, rbx
+    sub   rax, 8
+    mov   rcx, rax
+    sub   rcx, rdi
+    mov   r8, rax
+    xor   eax, eax
+    rep stosb
+    lea   rdx, [r13*8]
+    bswap rdx
+    mov   qword ptr [r8], rdx
+    mov   rdi, rsp
+    lea   rsi, [rsp + 32]
+    call  vt_sha256_compress
+    cmp   ebx, 128
+    jne   .Lemit
+    mov   rdi, rsp
+    lea   rsi, [rsp + 96]
+    call  vt_sha256_compress
+.Lemit:
+    xor   ecx, ecx
+.Lout:
+    mov   eax, dword ptr [rsp + rcx*4]
+    bswap eax
+    mov   dword ptr [r14 + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 8
+    jb    .Lout
+    xor   eax, eax
+    add   rsp, 176
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    ret
+
+.section .rodata
+.balign 16
+vt_sha256_k:
+    .long 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+    .long 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+    .long 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+    .long 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+    .long 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+    .long 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+    .long 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+    .long 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+    .long 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+    .long 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+    .long 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+    .long 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+    .long 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+    .long 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+    .long 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+    .long 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+.balign 16
+vt_sha256_iv:
+    .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+    .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+```
+
+## 5.8 Hash: SHA-256 with BMI1/BMI2 and with SHA-NI (row 17)
+
+Gate: CPUID.(EAX=7,ECX=0):EBX[3] (BMI1, `andn`) and EBX[8] (BMI2, `rorx`). `andn edx, r8d, [rsp+24]` is `not(e) and g`, so `Ch = (e and f) xor andn(e,g)`.
+
+```asm
+# SHA-256 compress for CPUs with BMI1 + BMI2 (CPUID leaf 7 sub 0, EBX bits 3 and 8): andn, rorx, lea.
+# rdi = state (8 x u32), rsi = 64-byte block. The round keeps a..h in a 32-byte stack frame and rotates the names in memory.
+.text
+vt_sha256_compress_bmi:
+    push  rbx
+    push  rbp
+    push  r12
+    push  r13
+    sub   rsp, 296
+    xor   ecx, ecx
+.Lload:
+    mov   eax, dword ptr [rsi + rcx*4]
+    bswap eax
+    mov   dword ptr [rsp + 32 + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 16
+    jb    .Lload
+.Lsched:
+    mov   eax, dword ptr [rsp + 32 + rcx*4 - 8]
+    rorx  edx, eax, 19
+    rorx  r8d, eax, 17
+    xor   edx, r8d
+    shr   eax, 10
+    xor   eax, edx
+    mov   r9d, dword ptr [rsp + 32 + rcx*4 - 60]
+    rorx  edx, r9d, 18
+    rorx  r8d, r9d, 7
+    xor   edx, r8d
+    shr   r9d, 3
+    xor   r9d, edx
+    add   eax, r9d
+    add   eax, dword ptr [rsp + 32 + rcx*4 - 28]
+    add   eax, dword ptr [rsp + 32 + rcx*4 - 64]
+    mov   dword ptr [rsp + 32 + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 64
+    jb    .Lsched
+    mov   rax, qword ptr [rdi]
+    mov   qword ptr [rsp], rax
+    mov   rax, qword ptr [rdi + 8]
+    mov   qword ptr [rsp + 8], rax
+    mov   rax, qword ptr [rdi + 16]
+    mov   qword ptr [rsp + 16], rax
+    mov   rax, qword ptr [rdi + 24]
+    mov   qword ptr [rsp + 24], rax
+    lea   rbx, [rip + vt_sha256_k]
+    xor   ecx, ecx
+.Lround:
+    mov   r8d, dword ptr [rsp + 16]
+    rorx  eax, r8d, 6
+    rorx  edx, r8d, 11
+    xor   eax, edx
+    rorx  edx, r8d, 25
+    xor   eax, edx
+    andn  edx, r8d, dword ptr [rsp + 24]
+    mov   ebp, r8d
+    and   ebp, dword ptr [rsp + 20]
+    xor   edx, ebp
+    add   eax, edx
+    add   eax, dword ptr [rsp + 28]
+    add   eax, dword ptr [rbx + rcx*4]
+    add   eax, dword ptr [rsp + 32 + rcx*4]
+    mov   r9d, dword ptr [rsp]
+    rorx  edx, r9d, 2
+    rorx  ebp, r9d, 13
+    xor   edx, ebp
+    rorx  ebp, r9d, 22
+    xor   edx, ebp
+    mov   ebp, dword ptr [rsp + 4]
+    mov   r10d, r9d
+    or    r10d, ebp
+    and   r10d, dword ptr [rsp + 8]
+    mov   r11d, r9d
+    and   r11d, ebp
+    or    r10d, r11d
+    add   edx, r10d
+    mov   r12d, dword ptr [rsp + 24]
+    mov   dword ptr [rsp + 28], r12d
+    mov   r12d, dword ptr [rsp + 20]
+    mov   dword ptr [rsp + 24], r12d
+    mov   dword ptr [rsp + 20], r8d
+    mov   r12d, dword ptr [rsp + 12]
+    add   r12d, eax
+    mov   dword ptr [rsp + 16], r12d
+    mov   r12d, dword ptr [rsp + 8]
+    mov   dword ptr [rsp + 12], r12d
+    mov   dword ptr [rsp + 8], ebp
+    mov   dword ptr [rsp + 4], r9d
+    lea   r12d, [rax + rdx]
+    mov   dword ptr [rsp], r12d
+    inc   ecx
+    cmp   ecx, 64
+    jb    .Lround
+    xor   ecx, ecx
+.Lfold:
+    mov   eax, dword ptr [rsp + rcx*4]
+    add   dword ptr [rdi + rcx*4], eax
+    inc   ecx
+    cmp   ecx, 8
+    jb    .Lfold
+    add   rsp, 296
+    pop   r13
+    pop   r12
+    pop   rbp
+    pop   rbx
+    ret
+
+.section .rodata
+.balign 16
+vt_sha256_k:
+    .long 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+    .long 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+    .long 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+    .long 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+    .long 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+    .long 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+    .long 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+    .long 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+    .long 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+    .long 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+    .long 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+    .long 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+    .long 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+    .long 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+    .long 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+    .long 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+.balign 16
+vt_sha256_iv:
+    .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+    .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+```
+
+## 5.8b SHA-NI compression and CPUID gate
+
+Gate: CPUID.(EAX=7,ECX=0):EBX[29] plus CPUID.1:ECX[9] and ECX[19]; `cpuid` clobbers `ebx`, hence the push/pop. State registers hold `ABEF` and `CDGH` as the instructions require; `xmm0` is the implicit constant+message operand of `sha256rnds2`. Dispatch: call `vt_cpu_has_shani` once, store the choice, use `vt_sha256_compress_shani` or the portable routine; both are bit-identical.
+
+```asm
+# SHA-256 block compression with the SHA extensions (sha256rnds2, sha256msg1, sha256msg2).
+# Gate: CPUID.(EAX=7,ECX=0):EBX[29] (SHA) and CPUID.1:ECX[9] (SSSE3, pshufb/palignr) and CPUID.1:ECX[19] (SSE4.1, pblendw).
+.text
+# -> eax = 1 when the SHA-NI path may be used, else 0
+vt_cpu_has_shani:
+    push  rbx
+    xor   eax, eax
+    cpuid
+    cmp   eax, 7
+    jb    .Lno
+    mov   eax, 1
+    cpuid
+    mov   r8d, ecx
+    mov   eax, 7
+    xor   ecx, ecx
+    cpuid
+    bt    ebx, 29
+    jnc   .Lno
+    bt    r8d, 9
+    jnc   .Lno
+    bt    r8d, 19
+    jnc   .Lno
+    mov   eax, 1
+    pop   rbx
+    ret
+.Lno:
+    xor   eax, eax
+    pop   rbx
+    ret
+
+# rdi = state (8 x u32, host order a..h), rsi = 64-byte block; xmm0-xmm10 are clobbered (volatile in the SysV ABI)
+# xmm1 = ABEF, xmm2 = CDGH, xmm0 = implicit message+constant operand, xmm3/xmm4/xmm5/xmm10 = message words, xmm6 = byte-swap mask
+vt_sha256_compress_shani:
+    movdqu xmm1, xmmword ptr [rdi]
+    movdqu xmm2, xmmword ptr [rdi + 16]
+    pshufd xmm1, xmm1, 0xB1
+    pshufd xmm2, xmm2, 0x1B
+    movdqa xmm7, xmm1
+    palignr xmm1, xmm2, 8
+    pblendw xmm2, xmm7, 0xF0
+    movdqa xmm8, xmm1
+    movdqa xmm9, xmm2
+    movdqa xmm6, xmmword ptr [rip + vt_sha256_bswap_mask]
+    lea   rax, [rip + vt_sha256_k]
+    movdqu xmm3, xmmword ptr [rsi + 0]
+    pshufb xmm3, xmm6
+    movdqa xmm0, xmm3
+    paddd xmm0, xmmword ptr [rax + 0]
+    sha256rnds2 xmm2, xmm1, xmm0
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    movdqu xmm4, xmmword ptr [rsi + 16]
+    pshufb xmm4, xmm6
+    movdqa xmm0, xmm4
+    paddd xmm0, xmmword ptr [rax + 16]
+    sha256rnds2 xmm2, xmm1, xmm0
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm3, xmm4
+    movdqu xmm5, xmmword ptr [rsi + 32]
+    pshufb xmm5, xmm6
+    movdqa xmm0, xmm5
+    paddd xmm0, xmmword ptr [rax + 32]
+    sha256rnds2 xmm2, xmm1, xmm0
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm4, xmm5
+    movdqu xmm10, xmmword ptr [rsi + 48]
+    pshufb xmm10, xmm6
+    movdqa xmm0, xmm10
+    paddd xmm0, xmmword ptr [rax + 48]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm10
+    palignr xmm7, xmm5, 4
+    paddd xmm3, xmm7
+    sha256msg2 xmm3, xmm10
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm5, xmm10
+    movdqa xmm0, xmm3
+    paddd xmm0, xmmword ptr [rax + 64]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm3
+    palignr xmm7, xmm10, 4
+    paddd xmm4, xmm7
+    sha256msg2 xmm4, xmm3
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm10, xmm3
+    movdqa xmm0, xmm4
+    paddd xmm0, xmmword ptr [rax + 80]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm4
+    palignr xmm7, xmm3, 4
+    paddd xmm5, xmm7
+    sha256msg2 xmm5, xmm4
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm3, xmm4
+    movdqa xmm0, xmm5
+    paddd xmm0, xmmword ptr [rax + 96]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm5
+    palignr xmm7, xmm4, 4
+    paddd xmm10, xmm7
+    sha256msg2 xmm10, xmm5
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm4, xmm5
+    movdqa xmm0, xmm10
+    paddd xmm0, xmmword ptr [rax + 112]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm10
+    palignr xmm7, xmm5, 4
+    paddd xmm3, xmm7
+    sha256msg2 xmm3, xmm10
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm5, xmm10
+    movdqa xmm0, xmm3
+    paddd xmm0, xmmword ptr [rax + 128]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm3
+    palignr xmm7, xmm10, 4
+    paddd xmm4, xmm7
+    sha256msg2 xmm4, xmm3
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm10, xmm3
+    movdqa xmm0, xmm4
+    paddd xmm0, xmmword ptr [rax + 144]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm4
+    palignr xmm7, xmm3, 4
+    paddd xmm5, xmm7
+    sha256msg2 xmm5, xmm4
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm3, xmm4
+    movdqa xmm0, xmm5
+    paddd xmm0, xmmword ptr [rax + 160]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm5
+    palignr xmm7, xmm4, 4
+    paddd xmm10, xmm7
+    sha256msg2 xmm10, xmm5
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm4, xmm5
+    movdqa xmm0, xmm10
+    paddd xmm0, xmmword ptr [rax + 176]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm10
+    palignr xmm7, xmm5, 4
+    paddd xmm3, xmm7
+    sha256msg2 xmm3, xmm10
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm5, xmm10
+    movdqa xmm0, xmm3
+    paddd xmm0, xmmword ptr [rax + 192]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm3
+    palignr xmm7, xmm10, 4
+    paddd xmm4, xmm7
+    sha256msg2 xmm4, xmm3
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    sha256msg1 xmm10, xmm3
+    movdqa xmm0, xmm4
+    paddd xmm0, xmmword ptr [rax + 208]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm4
+    palignr xmm7, xmm3, 4
+    paddd xmm5, xmm7
+    sha256msg2 xmm5, xmm4
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    movdqa xmm0, xmm5
+    paddd xmm0, xmmword ptr [rax + 224]
+    sha256rnds2 xmm2, xmm1, xmm0
+    movdqa xmm7, xmm5
+    palignr xmm7, xmm4, 4
+    paddd xmm10, xmm7
+    sha256msg2 xmm10, xmm5
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    movdqa xmm0, xmm10
+    paddd xmm0, xmmword ptr [rax + 240]
+    sha256rnds2 xmm2, xmm1, xmm0
+    pshufd xmm0, xmm0, 0x0E
+    sha256rnds2 xmm1, xmm2, xmm0
+    paddd xmm1, xmm8
+    paddd xmm2, xmm9
+    pshufd xmm7, xmm1, 0x1B
+    pshufd xmm2, xmm2, 0xB1
+    movdqa xmm1, xmm7
+    pblendw xmm1, xmm2, 0xF0
+    palignr xmm2, xmm7, 8
+    movdqu xmmword ptr [rdi], xmm1
+    movdqu xmmword ptr [rdi + 16], xmm2
+    ret
+
+.section .rodata
+.balign 16
+vt_sha256_bswap_mask:
+    .byte 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12
+.section .rodata
+.balign 16
+vt_sha256_k:
+    .long 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+    .long 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+    .long 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+    .long 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+    .long 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+    .long 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+    .long 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+    .long 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+    .long 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+    .long 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+    .long 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+    .long 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+    .long 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+    .long 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+    .long 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+    .long 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+.balign 16
+vt_sha256_iv:
+    .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+    .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+```
+
+## 5.9 Utilities and the first-use primitives of the Stage-2 libraries (rows 33, 7, 31, 32, 24)
+
+`cmovg`/`cmovl` give branchless min/max/clamp; `popcnt` is used only when `vt_cpu_has_popcnt` returned 1 (CPUID.1:ECX[23]).
+
+```asm
+# Seed utilities: scalar min/max/clamp/swap/align, popcount (SWAR baseline, hardware popcnt gated by CPUID.1:ECX[23]).
+.text
+# rdi = a, rsi = b (signed) -> rax = min
+vt_util_min_i64:
+    mov   rax, rdi
+    cmp   rdi, rsi
+    cmovg rax, rsi
+    ret
+
+# rdi = a, rsi = b (signed) -> rax = max
+vt_util_max_i64:
+    mov   rax, rdi
+    cmp   rdi, rsi
+    cmovl rax, rsi
+    ret
+
+# rdi = x, rsi = lo, rdx = hi (signed) -> rax = clamped value, rdx = 0 ok / -22 (EINVAL) when lo > hi (ERR_UTIL_CLAMP_BOUNDS)
+vt_util_clamp_i64:
+    cmp   rsi, rdx
+    jg    .Lbounds
+    mov   rax, rdi
+    cmp   rax, rsi
+    cmovl rax, rsi
+    cmp   rax, rdx
+    cmovg rax, rdx
+    xor   edx, edx
+    ret
+.Lbounds:
+    mov   rax, rdi
+    mov   rdx, -22
+    ret
+
+# rdi = &a, rsi = &b (8-byte cells) -> exchanges the two values
+vt_util_swap_i64:
+    mov   rax, qword ptr [rdi]
+    mov   rdx, qword ptr [rsi]
+    mov   qword ptr [rdi], rdx
+    mov   qword ptr [rsi], rax
+    ret
+
+# rdi = x, rsi = alignment (power of two) -> rax = x rounded up to a multiple of alignment
+vt_util_align_up:
+    lea   rax, [rdi + rsi - 1]
+    neg   rsi
+    and   rax, rsi
+    ret
+
+# rdi = x -> rax = number of set bits (baseline x86-64, no popcnt)
+vt_util_popcnt64_swar:
+    mov   rax, rdi
+    mov   rcx, 0x5555555555555555
+    mov   rdx, rax
+    shr   rdx, 1
+    and   rdx, rcx
+    sub   rax, rdx
+    mov   rcx, 0x3333333333333333
+    mov   rdx, rax
+    and   rax, rcx
+    shr   rdx, 2
+    and   rdx, rcx
+    add   rax, rdx
+    mov   rdx, rax
+    shr   rdx, 4
+    add   rax, rdx
+    mov   rcx, 0x0F0F0F0F0F0F0F0F
+    and   rax, rcx
+    mov   rcx, 0x0101010101010101
+    imul  rax, rcx
+    shr   rax, 56
+    ret
+
+# rdi = x -> rax = number of set bits; only call after vt_cpu_has_popcnt returned 1
+vt_util_popcnt64_hw:
+    popcnt rax, rdi
+    ret
+
+# -> eax = 1 when CPUID.1:ECX[23] (POPCNT) is set
+vt_cpu_has_popcnt:
+    push  rbx
+    mov   eax, 1
+    cpuid
+    mov   eax, ecx
+    shr   eax, 23
+    and   eax, 1
+    pop   rbx
+    ret
+```
+
+## 5.10 Atomics, futex, rdtsc, clock (rows 7, 31, 32, 24)
+
+Stage 0/1 never call these. Stage 2 uses them as the minimal first-use instructions: `lock cmpxchg`, `lock xadd`, `xchg`, `lock cmpxchg16b` (CPUID.1:ECX[13], 16-byte aligned operand), `pause`, `lfence; rdtsc`, futex 202 (`128` wait, `129` wake), `clock_gettime` 228.
+
+```asm
+# First-use x86-64 primitives of the Stage-2 libraries: atomics (sync, concurrency), futex (sync),
+# pause/rdtsc/clock_gettime (time, profiler). TSO: plain mov is acquire/release; locked ops and xchg are full barriers.
+.text
+# rdi = address, rsi = expected, rdx = desired -> rax = value observed (== expected on success)
+vt_atomic_cas64:
+    mov   rax, rsi
+    lock cmpxchg qword ptr [rdi], rdx
+    ret
+
+# rdi = address, rsi = addend -> rax = previous value
+vt_atomic_fetch_add64:
+    mov   rax, rsi
+    lock xadd qword ptr [rdi], rax
+    ret
+
+# rdi = address, rsi = new value -> rax = previous value (also the SeqCst store: xchg carries an implicit lock)
+vt_atomic_swap64:
+    mov   rax, rsi
+    xchg  qword ptr [rdi], rax
+    ret
+
+# rdi = 16-byte aligned address, rsi = ptr to 16-byte expected (updated on failure), rdx = desired low, rcx = desired high -> eax = 1 on success
+# requires CPUID.1:ECX[13] (CX16)
+vt_atomic_cas128:
+    push  rbx
+    mov   rbx, rdx
+    mov   r8, rsi
+    mov   rax, qword ptr [r8]
+    mov   rdx, qword ptr [r8 + 8]
+    lock cmpxchg16b xmmword ptr [rdi]
+    sete  r9b
+    mov   qword ptr [r8], rax
+    mov   qword ptr [r8 + 8], rdx
+    movzx eax, r9b
+    pop   rbx
+    ret
+
+# spin-wait hint (F3 90)
+vt_spin_pause:
+    pause
+    ret
+
+# -> rax = TSC (not serialised, ~18-25 cycles)
+vt_rdtsc:
+    rdtsc
+    shl   rdx, 32
+    or    rax, rdx
+    ret
+
+# -> rax = TSC read after earlier instructions complete locally (lfence;rdtsc, benchmarking form)
+vt_rdtsc_ordered:
+    lfence
+    rdtsc
+    shl   rdx, 32
+    or    rax, rdx
+    ret
+
+# rdi = address of a u32, esi = expected value -> rax = 0 / -errno (-11 EAGAIN when *addr != expected, -4 EINTR on a signal)
+# futex(addr, FUTEX_WAIT_PRIVATE = 0|128, val, timeout = NULL)
+vt_futex_wait:
+    mov   edx, esi
+    mov   esi, 128
+    xor   r10d, r10d
+    xor   r8d, r8d
+    xor   r9d, r9d
+    mov   eax, 202
+    syscall
+    ret
+
+# rdi = address of a u32, esi = waiters to wake -> rax = number woken or -errno; futex(addr, FUTEX_WAKE_PRIVATE = 1|128, n)
+vt_futex_wake:
+    mov   edx, esi
+    mov   esi, 129
+    xor   r10d, r10d
+    xor   r8d, r8d
+    xor   r9d, r9d
+    mov   eax, 202
+    syscall
+    ret
+
+# -> rax = CLOCK_MONOTONIC in nanoseconds via clock_gettime (228), or -errno
+vt_clock_monotonic_ns:
+    sub   rsp, 24
+    mov   edi, 1
+    mov   rsi, rsp
+    mov   eax, 228
+    syscall
+    cmp   rax, -4095
+    jae   .Lclock_fail
+    mov   rax, qword ptr [rsp]
+    imul  rax, rax, 1000000000
+    add   rax, qword ptr [rsp + 8]
+.Lclock_fail:
+    add   rsp, 24
+    ret
+```
+
+## 5.11 Vetra-0 reference of the SHA-256 round helpers (row 17)
+
+Vetra-0 has no `uint32` type, so a 32-bit rotate keeps its value in the low 32 bits of a `uint64` and masks after the shift (shift counts are masked to 6 bits by the hardware, master 2.1). Stage 1 uses these helpers when it computes the gate digest itself instead of calling the assembly routine.
+
+```vetra
+$fn:"ror32"(uint64 x, uint64 n) -> uint64 {
+    $ret ((x >&s n) | (x <&s (32 - n))) & 0xFFFFFFFF;
+}
+
+$fn:"sha_ch"(uint64 e, uint64 f, uint64 g) -> uint64 {
+    $ret ((f ^ g) & e) ^ g;
+}
+
+$fn:"sha_maj"(uint64 a, uint64 b, uint64 c) -> uint64 {
+    $ret ((a | b) & c) | (a & b);
+}
+
+$fn:"sha_big_sigma1"(uint64 e) -> uint64 {
+    $ret ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
+}
+
+$fn:"sha_big_sigma0"(uint64 a) -> uint64 {
+    $ret ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22);
+}
+```
+
+# 6. Verification record
+
+| Check | Result |
+| :--- | :--- |
+| Every `asm` fence assembles with `as --64` after `.intel_syntax noprefix` | pass (`check_x86.py`, Section 8) |
+| FNV known answers (`vt_fnv_selftest`) | pass: empty, `"a"` 64-bit, `"a"` 32-bit |
+| `vt_sha256` (portable) against a reference SHA-256 | pass on lengths 0..199 and 4096, 65536, 1000003, 3000000 random bytes (padding boundaries 55/56/63/64 included) |
+| `vt_sha256_compress_bmi` against the same reference | pass on lengths 0..199, 4096, 1000003 (host CPU has BMI1/BMI2) |
+| `vt_sha256_compress_shani` | the host CPU has no SHA extensions, so the routine was not executed on hardware; its instruction sequence was executed by an interpreter built from the SDM pseudocode of `SHA256RNDS2`, `SHA256MSG1`, `SHA256MSG2`, `PSHUFB`, `PALIGNR`, `PBLENDW` and matched the portable compression on 50 random states and blocks. Run the same differential test on SHA-NI hardware before relying on it. |
+| Arena, strings, util, atomics, futex, clock, `vt_err_*` | exercised by a native harness (alignment, overflow, rewind, overlap move, 64-bit parse boundary, `cmpxchg16b` success and failure, futex `-11` on value mismatch) |
+| `vt_fs_*`, `vt_io_read_all` | pass: round trip, mode `100755` regardless of `umask`, `-27` when the file or pipe input exceeds the buffer, `-2` for a missing path, split pipe writes |
+| `-EINTR` retry branches | present in every loop; not provoked in the harness (no signal injected) |
+
+# 7. Gap list, SDM flags and inconsistencies
+
+Cells flagged "verify against SDM Vol.2" (no encoding was guessed; every instruction that appears in a fence was assembled by `as`):
+
+- CPUID bit positions less common than the ones in arch doc 5.1: `FSRM` (CPUID.7.0:EDX[4]), `ERMS` (EBX[9]), `WAITPKG` (ECX[5]), `PKU`/`OSPKE` (ECX[3], ECX[4]), `CLFLUSHOPT`/`CLWB` (EBX[23], EBX[24]), `F16C` (CPUID.1:ECX[29]), `MOVBE` (CPUID.1:ECX[22]), AVX-512 VBMI (CPUID.7.0:ECX[1]), `AVX512_BF16` (CPUID.7.1:EAX[5]). Rows 4, 9, 21, 22, 31, 37, 42.
+- Cross-modifying code patch sequence for hook probes (row 18): SDM Vol. 3A 8.1.3.
+- CET shadow-stack fix-ups `rdsspq`/`incsspq` for stackful routine switches (row 26) and the CET chapter number (row 3).
+- `rdpmc` availability and CPUID leaf 0AH architectural perfmon fields (row 24).
+- `TZCNT`/`LZCNT` zero-input behaviour on non-gated parts (rows 4, 22).
+
+Inconsistencies between spec documents and the x86-64 document, or among the master documents:
+
+1. The master document (6.1, 14.4) and the multi-architecture table (row 16) place SHA-256 under `$std::hash`, but `std-hash-library.md` states that every `$std::hash` function is non-cryptographic and that SHA-2 lives in `$std::crypto::hash` (`std/crypto/std-crypto-hash-kdf-library.md`). This table keeps the seed SHA-256 under row 17 as the bootstrap helper and records the namespace conflict for the owner.
+2. The arch document fences use NASM (`%ifdef`, `[mem]` without `ptr`); the phase-0 check here requires GNU `as` Intel syntax, so these snippets use `qword ptr`, `.ascii`, `.balign`; the instruction sequences are equivalent.
+3. The multi-architecture table puts `$std::collections` and `$std::encoding` at "Stage 1/2". The Stage-0 symbol table (master 15.3) is a Stage 0 object, and only hex output is needed at Stage 1; this table says so row by row.
+4. Master 3.1 defines `ERR_BOOT_002` for source over 4 MiB or codegen over 8 MiB; the `-27` (EFBIG) signal of `vt_io_read_all` / `vt_fs_read_file` is only the carrier of that condition, no new tag is created.
+5. `std-mem-library.md` `ArenaAllocator::new` commits lazily and returns `Result[ArenaAllocator, MemError]`, while the seed arena maps eagerly and returns `-errno`; both obey the same bump rule (`align_up`, bound check, advance).
+
+# 8. Coverage check
+
+Group C covers 47 specifications: 33 in `docs/std/core/`, 12 in `docs/std/file/`, 2 in `docs/others/` (rows 1-33, 34-45, 46-47), computed by `python3 .dmp/.oth/round3/x86/tools/inventory.py` (`std/core` 33, `std/file` 12, `others` 2, total 47). Table rows: 47. `asm` fences: 11. `vetra` fences: 1.
+

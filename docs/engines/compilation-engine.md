@@ -1172,7 +1172,7 @@ This contract is the one normative statement of what "non-blocking" means for th
 ### 15.9.2 Symbol table (stage 3): sharded epochs, no global lock
 
 - The symbol table is split into hash shards by canonical module path. A module commits its `$export` surface by one CAS of its shard's version pointer to a fully built, immutable table (staged ASYNC first, NB-02); readers pin an epoch vector and never see a torn definition.
-- There is no global lock. Two modules in different shards commit concurrently; two commits to the same shard are ordered by CAS retry, and retries re-run only the cheap merge, never the module's analysis.
+- There is no global lock. Two modules in different shards commit concurrently; the gate itself is one CAS attempt (NB-01: no loop); a commit whose CAS fails leaves the gate, re-runs the cheap merge against the new version as an ASYNC continuation, and attempts the gate again, so the retry loop lives outside the gate and never re-runs the module's analysis.
 
 ### 15.9.3 Link-edit (stage 11): an ASYNC pipeline with one O(1) publish gate
 

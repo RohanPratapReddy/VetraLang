@@ -996,7 +996,7 @@ Stage order is a data dependency (NB-10): I2 of a definition starts when its I1 
 
 | Gate | Primitive | Bound | Moved out of the gate into ASYNC |
 | :--- | :--- | :--- | :--- |
-| Seal (I9) | instruction-cache coherence (+ page flip only where IB-02 requires it) | one blob, `<= seal_blob_max` | emission, patching, relocation, verification of the blob |
+| Seal (I9) | instruction-cache coherence (none on x86-64; `DC CVAU`/`IC IVAU`+`ISB` on AArch64) plus the page flip only where IB-02 requires it (one `mprotect` over at most 16 pages on x86-64) | one blob, `<= seal_blob_max` | emission, patching, relocation, verification of the blob |
 | Entry publish (I10) | one atomic store | O(1) | nothing remains: the blob was fully built and sealed |
 | Trap top half / OSR commit (I11) | ack + one frame commit | `O(max_frame_regs)` | trap classification, diagnostics, recovery, lock-step fallback |
 | `__pipeline__` slot commit | one 16-byte CAS | O(1) | waitlist scheduling, PB-FCFE dispatch |
