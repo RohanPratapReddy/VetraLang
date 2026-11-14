@@ -1,0 +1,78 @@
+# Derivative catalog regex patterns
+
+Regex patterns for every entry of [derivatives.csv](derivatives.csv) (37,459 entries), written for the shadow-tree engine ([gradient-shadow-tree-engine.md](gradient-shadow-tree-engine.md), the regex-matching section) and constrained to the Vetra regex dialect ([regex-rules.md](../../../others/regex-rules.md), [regex-parser-engine.md](../../../engines/regex-parser-engine.md), [std-regex-library.md](../../../std/core/std-regex-library.md)).
+
+## Files
+
+| File | Content |
+|---|---|
+| `derivatives-regex.csv` | one row per catalog entry: `pid_hex, ordinal, domain, kind, pattern_kind, confidence, head, arity, flat_regex, flat_chain, text_regex, name_regex, sample, selftests` |
+| `derivatives-regex-sets.csv` | deduplicated patterns, sharded for `PatternSet`: `set_id, kind, index, to_class, regex, pids` (pids = space-separated ids sharing the regex) |
+| `tools/derivatives_regex_gen.py`, `tools/derivatives_regex_out.py` | generator (tokenizer, parser, flat-chain builder, dialect validator) and output writer |
+
+Every entry has a `name_regex`. Entries whose expression is a formula additionally have `flat_regex` / `flat_chain` (structure) and `text_regex` (source text).
+
+## Pattern kinds
+
+| pattern_kind | Entries | What the pattern matches |
+|---|---|---|
+| `name` | 29,147 | descriptive entry: its name/expression words (name regex only) |
+| `formula-embedded` | 4,045 | descriptive text embedding a call such as `sin(x)`: name regex + structural patterns for the embedded call |
+| `formula-composite` | 1,240 | nested expression: bottom-up flat chain, one regex per node |
+| `symbol` | 1,126 | bare symbol or constant (weak by nature) |
+| `formula-call` | 1,036 | `f(arg)`: flat regex `call:f/1 ...` plus text regex |
+| `formula-operator` | 468 | operator node (`add/2`, `div/2`, `pow/2`, ...) |
+| `registry-name` | 396 | registry/verb names such as `sctl-*` |
+| `formula-tuple` | 1 | tuple form |
+
+Confidence: strong 25,559, medium 10,171, weak 1,729 (single letters, generic words). Weak name patterns are kept in their own shard (`name-weak-01`) so they are opt-in.
+
+## Pattern layers
+
+1. **Flat regex** (structure, from the shadow-tree line grammar): `^(?:#\d+ )?head/arity child ...$`, each child one of the classes `X,P,C,U,M,T,D,C<n>`; matched with `Multiline`. Composite expressions use a **chain**: one `state=regex` per node, bottom-up, state names `F<pid>_<k>`, equality marker `=` for repeated operands. Chains live in `chain-*` shards.
+2. **Text regex** (source text): function-head literal followed by `\s*\(`, balanced parentheses to depth 3 for the argument, non-greedy-free (no backtracking constructs).
+3. **Name regex**: `(?i)\bword[\s_\-.:]*word\b`, separator-tolerant, optional plural `s?`, stop words dropped, at most 6 words.
+
+## Vetra dialect compliance
+
+The generator rejects any pattern that fails `vetra_dialect_check`; the run produced 0 violations over all 37,459 entries and 0 self-test failures (each pattern matches its own sample; flat chains accept a rendered line of their own expression).
+
+| Rule | Treatment |
+|---|---|
+| Default linear FSA-only engine | no look-ahead/behind, back-references, atomic groups, possessive quantifiers, recursion, conditionals |
+| Non-supported constructs (RM/NS) | none emitted |
+| Escape table | only escapes the dialect defines; no `\u`, `\e`, `\q`, `\K` |
+| Class set operators (`&&`, `--`, nested classes) | not used |
+| Flag groups | only a leading `(?i)`; `Multiline` for flat shards is passed as an option, not inline |
+| Nesting, length, counted repetition | within limits (nesting ≤ 250; no `{m,n}`) |
+| PatternSet ≤ 4,096 | shards hold at most 4,000 unique regexes |
+
+Recommended options: `AsciiOnly | Multiline | NoCaptures`. In raw-string spelling the patterns need no doubling of backslashes.
+
+```
+let set = PatternSet::new(patterns_of("flat-01"), RegexOptions { ascii_only: true, multiline: true, no_captures: true })?;
+for hit in set.matches(&flat_lines) { gst.dispatch(pid_of(hit)); }
+```
+
+## Statistics
+
+| Set | Shards | Unique regexes | Regexes shared by several entries |
+|---|---|---|---|
+| flat | `flat-01` | 3,679 | 448 |
+| chain | `chain-01`, `chain-02` | 5,076 | n/a |
+| text | `text-01` | 2,815 | 705 |
+| name | `name-01` to `name-08` | 29,628 | 2,177 |
+| name-weak | `name-weak-01` | 621 | n/a |
+
+Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with the same head/arity): 1 match 3,880, 2 matches 98, 3 matches 22, mean 1.04. Ambiguous hits are resolved by the engine's specificity order (more concrete child classes first).
+
+## Limitations
+
+- About 29,000 entries are named or descriptive (physics, number theory, probability, ...). Their patterns catch the name, not an operand structure, so they find mentions, not computable derivative sites. Use them for catalog lookup, not for building gradients.
+- Embedded-call patterns are broad candidates and may over-match.
+- Weak patterns (single letters and generic words) will over-match and are opt-in.
+- The patterns were validated with Python `re` plus the dialect validator in the generator. They have not been run on the Vetra regex engine itself.
+
+## Regeneration
+
+When `derivatives.csv` changes, run `python3 tools/derivatives_regex_gen.py` and `derivatives_regex_out.py` from the scratch layout (the writer imports the generator as `rxgen`; copy it under that name), then regenerate the three files. Ids are permanent, so unchanged entries keep their rows. The pending vectors/matrices/tensors wave (domain LA) will add rows on the next regeneration.
