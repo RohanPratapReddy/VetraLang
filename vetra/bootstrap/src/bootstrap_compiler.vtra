@@ -1,0 +1,44 @@
+# generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
+# change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
+# parts, in order: state
+# ---- part: state ----
+# PART state
+# LEVEL L0
+# OWNER bootstrap-core
+# REQUIRES none
+# PROVIDES st_*
+# state.vtra : the compiler's global state block and its accessors.
+# State lives in one $buf of 8-byte slots; a slot is addressed by a constant from constants.tbl (SL_*), never by a bare number.
+# Every other part reads and writes compiler state only through st_get / st_set, so there are no other globals.
+
+$buf[uint8:65536] st_blk;
+
+# st_get(slot) -> value of the slot; no bounds check beyond the caller's use of SL_* constants.
+$fn:"st_get"(int64 slot) -> int64 {
+    $ret load_i64(st_blk + slot * 8);
+}
+
+# st_set(slot, val) -> val; stores val into the slot.
+$fn:"st_set"(int64 slot, int64 val) -> int64 {
+    store_i64(st_blk + slot * 8, val);
+    $ret val;
+}
+
+# st_flag(mask) -> 1 when every bit of mask is set in SL_FLAGS, else 0.
+$fn:"st_flag"(int64 mask) -> int64 {
+    $ret (st_get(0) & mask) == mask;
+}
+
+# st_flag_set(mask) -> the new flag word; sets the bits of mask in SL_FLAGS.
+$fn:"st_flag_set"(int64 mask) -> int64 {
+    $ret st_set(0, st_get(0) | mask);
+}
+
+# st_init(argc, argv) -> 0; clears the flags and the exit status and records the command line.
+$fn:"st_init"(int64 argc, int64 argv) -> int64 {
+    st_set(0, 0);
+    st_set(3, 0);
+    st_set(1, argc);
+    st_set(2, argv);
+    $ret 0;
+}

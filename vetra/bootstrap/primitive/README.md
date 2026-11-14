@@ -40,9 +40,9 @@ Needs only GNU `as` and `ld` (binutils >= 2.38). Exit status: 0 success, 1 diagn
 Deviations from the original design, found while building (each is covered by tests):
 1. Call arguments are evaluated **left to right** and popped in reverse into `RDI..R9` (a one-pass compiler cannot reorder code it already emitted; the design said right to left). Only side effects between arguments are observable.
 2. `//` and `%` on unsigned left operands use `div` with only the zero check; the signed floor block and both traps (zero divisor, `INT64_MIN // -1`) are as in the design.
-3. The fix-up table (65,536 records at 17 MiB) holds one record for the `_start` call to `main` until `main` is finished, so 65,535 forward calls fit.
+3. The fix-up table (65,536 records at 17 MiB) holds one record for the `_start` call to `main` until `main` is finished, so 65,535 forward calls fit when the program has no string or `$buf` uses (each use also takes one record).
 4. Lowercase `0x`/`0b` prefixes only; `_` only between digits; NUL, a UTF-8 BOM, raw CR/LF inside a string are rejected.
-5. A diagnostic's line is the offending token's line (for an unterminated block comment: the line where it opened; for undefined function / missing main: the end of the file).
+5. A diagnostic's line is the offending token's line (for an unterminated block comment: the line where it opened; for an undefined function: the line of its first call; for a missing `main`: the end of the file).
 6. The symbol dump is in table-slot order (deterministic), not definition order.
 7. No guard pages in debug builds (they would need gaps between the regions).
 
@@ -64,4 +64,4 @@ Work flows `dev` -> `main` -> `v0.0.0`, in that order only. CI, tests and the lo
 
 ## Not done in this component
 
-The self-hosted compiler, the final compiler and the reproducibility hash gate belong to later components; `tests/primitive/selfhost/` holds three Vetra-0 workloads (a lexer that lexes its own source, a symbol table with FNV-1a, an ELF-header writer) that primitive compiles and runs correctly. Win64 PE32+ and macOS Mach-O output (plan M13/M14) are not implemented.
+The self-hosted compiler, the final compiler and the reproducibility hash gate belong to later components; `tests/primitive/selfhost/` holds three Vetra-0 workloads (a lexer that lexes its own source, a symbol table with FNV-1a, an ELF-header writer) that primitive compiles and runs correctly. Win64 PE32+ and macOS Mach-O output (planned for later) are not implemented.

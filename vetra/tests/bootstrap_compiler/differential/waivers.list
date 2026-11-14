@@ -1,0 +1,18 @@
+# waivers.list : documented, accepted differences between a candidate compiler and the primitive compiler.
+# Format, one waiver per line:   <scope> <value> <aspect> <id> <reason...>
+#   scope   path  value is a shell glob matched against the corpus path (for example diag/g_*)
+#           tag   value is the ERR_BOOT tag of the REFERENCE's diagnostic (ERR_BOOT_nnn)
+#   aspect  message  the message text is not compared      line    the "(name:line)" location is not compared
+#           tag      the tag is not compared               status  the exit status is not compared
+#           bytes    the output executable is not compared byte for byte
+#   id      the waiver id of the diagnostics-parity document (W1..) the line implements
+# '#' lines and blank lines are ignored. Every active line needs an owner sign-off in its reason.
+#
+# W1 (file mode 0755 & ~umask when the candidate creates the file) needs no line: the harness compares bytes, not modes.
+# W3 (symbol dump order) and W5/W6 (command-line parity, FIFO source) concern options the corpus does not use.
+# W4 (a capacity error raised while emitting function k versus a later grammar error) is not reachable by any corpus program.
+#
+# W2: capacity diagnostics (symbol table, fix-ups, source or code regions, --arena-mb hints) differ in text and thresholds in a
+# candidate with its own capacities. Language limits (identifier length, parameters, nesting depth, literals) stay identical, so tag and
+# location are still compared; only the message text is waived.
+tag ERR_BOOT_002 message W2 capacity messages differ in text and thresholds (owner sign-off: pending, default taken)

@@ -1,0 +1,23 @@
+# constants.tbl : every ALL-CAPS constant used by the bootstrap compiler part files.
+# Format (documented in tools/subst_consts.awk):  NAME VALUE [# comment]   |   @group NAME ... @end   |   @allow WORD
+# VALUE: decimal, hex, binary, char or an expression of earlier constants over + - * <&s >&s | & and parentheses.
+# tools/amalgam.sh substitutes these textually; the primitive compiler never sees a constant name.
+
+# ---- state block: 8-byte slots addressed through st_get / st_set (state.vtra)
+ST_SLOTS 8192                  # number of 8-byte slots in the state block
+ST_BYTES ST_SLOTS * 8          # size of the state block in bytes
+@group state_slots
+SL_FLAGS 0                     # option flags (bit set)
+SL_ARGC 1                      # argument count of the compiler's own command line
+SL_ARGV 2                      # address of its argument vector
+SL_EXIT 3                      # pending exit status
+SL_USER 16                     # first slot free for later parts
+@end
+
+# ---- option flag bits stored in SL_FLAGS
+@group option_flags
+FLAG_EOL_SEMI 1                # --eol-semicolons
+FLAG_DUMP_TOKENS 1 <&s 1       # --dump-tokens
+FLAG_DUMP_SYMBOLS 1 <&s 2      # --dump-symbols
+FLAG_POISON 1 <&s 3            # fill fresh memory with a poison byte
+@end

@@ -29,8 +29,4 @@ A call to a function defined later with a different parameter count is reported 
 `g_buf_size_expr`, `g_buf_negative_size`, `g_struct_chained_dot`: if the compiler owners decide otherwise, change the row, not the compiler.
 
 Status: `golden/` was generated once from the first complete compiler (all 214 rows agreed with the table before the goldens were
-written) after reading the distinct messages (`cat golden/*.msg | sort | uniq -c`). Review findings handed to the compiler owners:
-parser messages `expected OP_SEMI`, `expected IDENT`, `expected OP_RPAREN`, `expected OP_LBRACE`, `expected OP_LPAREN`, `expected STR`, ... expose
-internal token-kind names (about 60 rows); the same fault is worded two ways in two places (`wrong number of arguments for a
-$sys_ intrinsic` vs `... for an intrinsic`, `the left side of <- is not an assignable name` vs `... is not a variable`). If the
-wording is improved, rerun `regen-golden.sh` and re-review; tag and line checks are unaffected.
+written) after reading the distinct messages (`cat golden/*.msg | sort | uniq -c`). The review found internal token-kind names in parser messages and two wordings of the same fault; both were fixed in the compiler (messages now read `expected ';'`, one wording per fault) and the goldens regenerated. If the wording changes again, rerun `regen-golden.sh` and re-review; tag and line checks are unaffected.

@@ -1,0 +1,104 @@
+# sha256sum.vtra : main part of the sha256sum program (coreutils-compatible output).
+# Usage: sha256sum [file ...]   (no file, or the name -, reads standard input)
+# Prints "<64 lowercase hex>  <name>" per file; a name containing a backslash or newline is escaped and the line starts with a
+# backslash, as coreutils does. Exit 0, 1 if any file could not be read (message on stderr, the other files are still hashed),
+# 2 on an output failure.
+# Built with sha256.vtra and gate_common.vtra by build_gate.sh.
+
+$buf[uint8:65536] sumBuf;
+$buf[uint8:32] sumDigest;
+$buf[uint8:80] sumHex;
+
+# Hash fd to EOF into sumDigest. Returns 0 or a negative errno.
+$fn:"sum_stream"(int64 fd) -> int64 {
+    $var: int64 r <- 0;
+    sha256_init();
+    $while (1) {
+        r <- gate_read(fd, sumBuf, 65536);
+        $if (r < 0) { $ret r; }
+        $if (r == 0) { $break; }
+        sha256_update(sumBuf, r);
+    }
+    sha256_final(sumDigest);
+    $ret 0;
+}
+
+$fn:"sum_name_needs_escape"(ptr name) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    $while (1) {
+        c <- load_u8(name + i);
+        $if (c == 0) { $ret 0; }
+        $if ((c == 92) | (c == 10)) { $ret 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn:"sum_print"(ptr name) -> int64 {
+    $var: int64 esc <- sum_name_needs_escape(name);
+    $var: int64 i <- 0;
+    $var: int64 c <- 0;
+    sha256_to_hex(sumDigest, sumHex);
+    $if (esc == 1) { $if (gate_write_all(1, "\\", 1) != 0) { $ret -1; } }
+    $if (gate_write_all(1, sumHex, 64) != 0) { $ret -1; }
+    $if (gate_write_all(1, "  ", 2) != 0) { $ret -1; }
+    $if (esc == 0) {
+        $if (gate_write_all(1, name, gate_slen(name)) != 0) { $ret -1; }
+    } $else {
+        $while (1) {
+            c <- load_u8(name + i);
+            $if (c == 0) { $break; }
+            $if (c == 92) { $if (gate_write_all(1, "\\\\", 2) != 0) { $ret -1; } }
+            $else {
+                $if (c == 10) { $if (gate_write_all(1, "\\n", 2) != 0) { $ret -1; } }
+                $else { store_u8(sumHex, c); $if (gate_write_all(1, sumHex, 1) != 0) { $ret -1; } }
+            }
+            i <- i + 1;
+        }
+    }
+    $ret gate_write_all(1, "\n", 1);
+}
+
+$fn:"sum_report"(ptr name, int64 err) -> int64 {
+    gate_puts(2, "sha256sum: ");
+    gate_puts(2, name);
+    gate_puts(2, ": ");
+    gate_puts(2, gate_errno_text(err));
+    gate_puts(2, "\n");
+    $ret 0;
+}
+
+# One operand. Returns 0 ok, 1 unreadable, 2 output failure.
+$fn:"sum_one"(ptr name) -> int64 {
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if ((load_u8(name) == 45) & (load_u8(name + 1) == 0)) {
+        r <- sum_stream(0);
+        $if (r < 0) { sum_report("-", r); $ret 1; }
+    } $else {
+        fd <- $sys_open(name, 0, 0);
+        $if (fd < 0) { sum_report(name, fd); $ret 1; }
+        r <- sum_stream(fd);
+        $sys_close(fd);
+        $if (r < 0) { sum_report(name, r); $ret 1; }
+    }
+    $if (sum_print(name) != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- 1;
+    $var: int64 bad <- 0;
+    $var: int64 r <- 0;
+    $if (argc < 2) {
+        $ret sum_one("-");
+    }
+    $while (i < argc) {
+        r <- sum_one(load_i64(argv + i * 8));
+        $if (r == 2) { $ret 2; }
+        $if (r == 1) { bad <- 1; }
+        i <- i + 1;
+    }
+    $ret bad;
+}
