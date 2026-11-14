@@ -28,18 +28,27 @@ $edition: "2026"
 $language: "vetra-only"
 $prelude: "$default"
 
-$targets:
-  - "x86_64-unknown-linux-gnu"
-  - "x86_64-pc-windows-msvc"
-  - "aarch64-unknown-linux-gnu"
-  - "aarch64-apple-darwin"
-  - "aarch64-pc-windows-msvc"
-  - "riscv64-unknown-none"
-  - "nvptx64-nvidia-cuda"
-  - "amdgcn-amd-amdhsa"
-  - "spirv64-unknown-vulkan"
-  - "spirv64-unknown-levelzero"
-  - "vetra-mpu-v1"
+$targets:                                   # the 10 targets of targets.md first (targets.md Section 1 order), then extras
+  - "x86_64-unknown-linux-gnu"              # 1  x86_64
+  - "x86_64-pc-windows-msvc"                # 1  x86_64
+  - "aarch64-unknown-linux-gnu"             # 2  ARM_64
+  - "nvptx64-nvidia-cuda"                   # 3  NVIDIA_GPU
+  - "amdgcn-amd-amdhsa"                     # 4  AMD_GPU
+  - "spirv64-unknown-levelzero"             # 5  INTEL_GPU
+  - "spirv64-unknown-vulkan"                # 5  INTEL_GPU
+  - "tpu64-google-tpu_v4"                   # 6  GOOGLE_TPU
+  - "tpu64-google-tpu_v5p"                  # 6  GOOGLE_TPU
+  - "tpu64-google-tpu_v6"                   # 6  GOOGLE_TPU
+  - "neuron64-aws-trn1"                     # 7  AWS_TRAINIUM_INFERENTIA
+  - "neuron64-aws-trn2"                     # 7  AWS_TRAINIUM_INFERENTIA
+  - "neuron64-aws-inf2"                     # 7  AWS_TRAINIUM_INFERENTIA
+  - "aarch64-qualcomm-snapdragon"           # 8  QUALCOMM_SNAPDRAGON
+  - "hexagon64-qualcomm-hvx"                # 8  QUALCOMM_SNAPDRAGON
+  - "x86_64-apple-darwin"                   # 9  INTEL_APPLE_CHIP
+  - "aarch64-apple-darwin"                  # 10 APPLE_SILICON
+  - "aarch64-pc-windows-msvc"               # extra (not in targets.md)
+  - "riscv64-unknown-none"                  # extra (not in targets.md; spec GAP, Section 6.6)
+  - "vetra-mpu-v1"                          # extra (not in targets.md)
 
 $profiles:
   $dev:       { $opt: 0, $debug_ttd: true,  $borrow_audit: "strict", $vmem_ecc: "soft" }
@@ -108,24 +117,34 @@ vetra/
 │   │   ├── passes.vtra                          # Fold, DCE, CSE, LICM, SIME vectorization, memory barriers
 │   │   └── autograd_ir.vtra                     # Differentiable $ppl lowering for WUBE
 │   ├── backends/
-│   │   ├── x86_64/src/                          # CISC x86-64 (SysV + Win64 ABI, AVX-512, AMX, encoder + asm)
-│   │   ├── aarch64/src/                         # RISC ARM64 (AAPCS64, NEON/SVE2/SME, 32-bit encoder + asm)
+│   │   ├── x86_64/src/                          # CISC x86-64 (SysV + Win64 ABI, AVX-512, AMX, encoder + asm); targets 1 and 9 (x86_64-apple-darwin = INTEL_APPLE_CHIP, Mach-O + T2 SEP hooks)
+│   │   ├── aarch64/src/                         # RISC ARM64 (AAPCS64, NEON/SVE2/SME, 32-bit encoder + asm); targets 2, 8 (Oryon host) and 10 (Apple, 16 KiB pages)
 │   │   ├── riscv64/src/                         # RISC-V RV64GCV (Stage 2+ cross target; lowering spec is a GAP, see Section 6.6)
-│   │   ├── gpu_ptx_spirv/src/                   # NVIDIA PTX text emitter + SPIR-V binary emitter (Vulkan and Intel Level Zero)
+│   │   ├── gpu_ptx_spirv/src/                   # NVIDIA PTX text emitter + SPIR-V binary emitter (Vulkan, Intel Level Zero, Qualcomm Adreno, Intel/AMD Metal cross-lowering)
 │   │   ├── gpu_amdgcn/src/                      # AMD GCN/CDNA/RDNA machine-code emitter + HSA code object (HSACO) writer (no IR round trip)
-│   │   ├── tpu_soc/src/                         # Google TPU / Apple AMX-ANE / Qualcomm Hexagon HVX emitters (see vetra-bootstrap-arch-tpu-soc.md)
+│   │   ├── tpu_soc/src/                         # emitters for targets 6, 8, 10 (see vetra-bootstrap-arch-tpu-soc.md)
+│   │   │   ├── google_tpu/                      #   GOOGLE_TPU: HLO/LLO lowering, MXU/VPU tile emitter, ICI collectives (tpu_v4, tpu_v5p, tpu_v6)
+│   │   │   ├── apple/                           #   APPLE_SILICON: AMX tile ops, ANE graph emitter, AGX Metal (metallib) emitter
+│   │   │   └── qualcomm/                        #   QUALCOMM_SNAPDRAGON: Hexagon HVX/HMX emitter, FastRPC stubs; Adreno goes through gpu_ptx_spirv (SPIR-V)
+│   │   ├── neuron/src/                          # AWS_TRAINIUM_INFERENTIA (target 7): NeuronCore tensor/vector/scalar/GPSIMD emitters, SBUF/PSUM allocator, NeuronLink collectives (NEFF); no arch spec yet, see Section 6.6
 │   │   └── npu_mpu/src/                         # Vetra MPU/NPU systolic tensor tile emitter
 │   ├── obj/src/
 │   │   ├── elf64.vtra                           # Deterministic Linux/BSD ELF64 emitter
 │   │   ├── pe32_plus.vtra                       # Deterministic Windows PE32+/COFF (.exe/.dll) emitter
 │   │   ├── mach_o.vtra                          # Deterministic macOS Mach-O arm64/x86_64 emitter (+ ad-hoc code signature, LC_UUID from content hash)
 │   │   ├── hsaco.vtra                           # AMD HSA code object (ELF64 EM_AMDGPU, kernel descriptors, NT_AMDGPU_METADATA)
+│   │   ├── ptx_cubin.vtra                       # NVIDIA PTX module / CUBIN / FATBIN container writer
+│   │   ├── tpu_bin.vtra                         # Google TPU-Bin / LLO program container
+│   │   ├── neff.vtra                            # AWS Neuron Executable (NEFF) container + signature (PENDING: format owner doc)
+│   │   ├── hexagon_so.vtra                      # Qualcomm Hexagon shared object (HVX/HMX) writer
+│   │   ├── metallib.vtra                        # Apple metallib writer (Metal compute, targets 9 and 10) + ANE package
 │   │   ├── spirv_words.vtra                     # SPIR-V module writer (magic 0x07230203, id bound, capabilities)
 │   │   ├── dwarf.vtra                           # DWARF 5 (.debug_info/.debug_line/.debug_frame) + .eh_frame CFI writer
 │   │   ├── linker.vtra                          # Built-in deterministic linker (section order, relocation, veneers, ICF, TLS)
 │   │   └── sha256_seal.vtra                     # Reproducible build hash & binary manifest sealer
 │   └── driver/src/
-│       └── vetrac_main.vtra                     # `vetrac` compiler entrypoint delegating to `cli/`
+│       ├── vetrac_main.vtra                     # `vetrac` compiler entrypoint delegating to `cli/`
+│       └── targets.vtra                         # targets.md Section 3: BootstrapTarget (10 ids), TargetClass, TargetDescriptor, $TargetBootstrapFSM, describe_target, @cfg(target) predicates
 │
 ├── cli/                                         # Pure-Vetra unified CLI (see ../cli/*.md)
 │   ├── registrar.pkg.yml
@@ -264,7 +283,8 @@ vetra/
 │
 ├── tests/                                       # Pure-Vetra verification suites
 │   ├── conventions/                             # Phase-0, anti-dunder, $stmac $state_*, $export guard tests
-│   ├── backends/                                # x86_64, aarch64, PTX/SPIR-V, ELF64/PE32+/Mach-O tests
+│   ├── backends/                                # one suite per targets.md target: x86_64, ARM_64, NVIDIA_GPU, AMD_GPU, INTEL_GPU, GOOGLE_TPU,
+│   │                                            #   AWS_TRAINIUM_INFERENTIA, QUALCOMM_SNAPDRAGON, INTEL_APPLE_CHIP, APPLE_SILICON; + ELF64/PE32+/Mach-O/HSACO/SPIR-V/NEFF container tests
 │   ├── vmem_resilience/                         # ECC failover, async clones, hot checkpoint TTL/resume tests
 │   └── stdlib/                                  # End-to-end smoke & conformance tests for all 145 std+non_std packages
 │
@@ -649,7 +669,7 @@ The shared `lookup_index.vtra` holds the exponent-bit index, the interpolation s
 1. **Layer 0 (`phase0/`)**: Evaluate `__comp_opt__`, `__vmem_tiers__`, `__vmem_addrs__`, `__tc_rings__` before AST lowering.
 2. **Layer 1 (`compiler/{diagnostics,lexer,ast,parser}`)**: Tokenize and build typed ASTs with `@cfg` pruning.
 3. **Layer 2 (`compiler/{sema,vir}`)**: Enforce `$stmac` `$state_*` (`E4001`), anti-dunder (`E0809`/`E0810`), `$export` (`ERR_MOD_501`), `$borrow_checker` (`E0382`), and lower to SSA VIR.
-4. **Layer 3 (`compiler/{backends,obj,driver}`)**: Emit `x86_64`, `aarch64`, `riscv64`, `gpu_ptx_spirv`, `gpu_amdgcn`, `tpu_soc`, `npu_mpu` + ELF64/PE32+/Mach-O/HSACO/SPIR-V images (`vetrac`), link and seal them (Section 4.4).
+4. **Layer 3 (`compiler/{backends,obj,driver}`)**: Emit `x86_64`, `aarch64`, `riscv64`, `gpu_ptx_spirv`, `gpu_amdgcn`, `tpu_soc`, `neuron`, `npu_mpu` + ELF64/PE32+/Mach-O/HSACO/SPIR-V/PTX/TPU-Bin/NEFF/Hexagon/metallib images (`vetrac`), link and seal them (Section 4.4).
 5. **Layer 4 (`engines/*`)**: Build `$vmem` host singleton, `vetragot`, async clones, ECC/checkpointing, `$borrow_checker`, `$vm`, `$dbg`, parsers, translational, database, network, backprop/WUBE.
 6. **Layer 5 (`std/core/` -> remaining `std/*` -> `non_std/*`)**: Compile `std/core` first (`$default` prelude), then all remaining 12 `std/*` domains and 3 `non_std/*` domains in parallel; `std/graphs/src/tree/*` after `std/math` (they consume `$std::linalg`/`$std::transforms` numerics).
 7. **Layer 6 (`bootstrap/` & `tests/`)**: Run Stage 0 -> Stage 1 -> Stage 2 -> Stage 3 self-hosting and verify `sha256(stage2_vetrac) == sha256(stage3_vetrac)` using the Pre-Bootstrap & Full-Stack Conversion Tables in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md), its architecture specifications ([`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md), [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md), [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md), [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md)), and its exhaustive tables ([`vetra-bootstrap-tables-std-core-file.md`](vetra-bootstrap-tables-std-core-file.md), [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md), [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](vetra-bootstrap-tables-std-sys-net-db-sci.md), [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md), [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md)).
@@ -738,17 +758,34 @@ $stmac: $ScaffoldingBuildFSM {
 
 ## 4.6 Target Matrix Realised by the Scaffolding
 
+The ten targets of [`targets.md`](targets.md) Section 1 are the normative matrix; `compiler/driver/src/targets.vtra` is the Vetra realisation of its Section 3 registry (`BootstrapTarget`, `TargetClass`, `TargetDescriptor`, `$TargetBootstrapFSM`, `describe_target`). Class: `Host` = Stage-0 seed target, `SoC` = host CPU plus on-die accelerators, `Offload` = Stage 2+ cross-compiled, host-driven.
+
+| # | `targets.md` id | `$targets` triple(s) | Class | Stage-0 seed | Back end directory (`compiler/backends/`) | Container (`compiler/obj/src/`) | Page bytes | Spec |
+| :-: | :--- | :--- | :-: | :-: | :--- | :--- | :-: | :--- |
+| 1 | `x86_64` | `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` | Host | yes | `x86_64` | `elf64.vtra`, `pe32_plus.vtra` | 4096 | [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md), tables in [`x86_64/`](x86_64/0-index.md) |
+| 2 | `ARM_64` | `aarch64-unknown-linux-gnu` | Host | yes | `aarch64` | `elf64.vtra` | 4096 | [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) |
+| 3 | `NVIDIA_GPU` | `nvptx64-nvidia-cuda` | Offload | no | `gpu_ptx_spirv` | `ptx_cubin.vtra` | 4096 | [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) |
+| 4 | `AMD_GPU` | `amdgcn-amd-amdhsa` | Offload | no | `gpu_amdgcn` | `hsaco.vtra` | 4096 | same |
+| 5 | `INTEL_GPU` | `spirv64-unknown-levelzero`, `spirv64-unknown-vulkan` | Offload | no | `gpu_ptx_spirv` | `spirv_words.vtra` | 4096 | same |
+| 6 | `GOOGLE_TPU` | `tpu64-google-tpu_v4`, `tpu64-google-tpu_v5p`, `tpu64-google-tpu_v6` | Offload | no | `tpu_soc/google_tpu` | `tpu_bin.vtra` | 4096 | [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) |
+| 7 | `AWS_TRAINIUM_INFERENTIA` | `neuron64-aws-trn1`, `neuron64-aws-trn2`, `neuron64-aws-inf2` | Offload | no | `neuron` | `neff.vtra` | 4096 | none yet ([`targets.md`](targets.md) 2.7 only; Section 6.6) |
+| 8 | `QUALCOMM_SNAPDRAGON` | `aarch64-qualcomm-snapdragon`, `hexagon64-qualcomm-hvx` | SoC | yes (Oryon host) | `aarch64` + `tpu_soc/qualcomm` + `gpu_ptx_spirv` (Adreno SPIR-V) | `elf64.vtra`, `hexagon_so.vtra`, `spirv_words.vtra` | 4096 | [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) Section 3 |
+| 9 | `INTEL_APPLE_CHIP` | `x86_64-apple-darwin` | SoC | yes | `x86_64` (+ Metal via `gpu_ptx_spirv`) | `mach_o.vtra`, `metallib.vtra` | 4096 | [`targets.md`](targets.md) 2.9 |
+| 10 | `APPLE_SILICON` | `aarch64-apple-darwin` | SoC | yes | `aarch64` + `tpu_soc/apple` | `mach_o.vtra`, `metallib.vtra` | **16384** | [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) Section 2, [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) |
+
+Additional triples in the manifest that are **not** in `targets.md` (kept from the earlier scaffolding; they have no row in the 10-target matrix):
+
 | `$targets` triple | Back end directory | Container | Stage-0 seed | Spec |
 | :--- | :--- | :--- | :-: | :--- |
-| `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` | `compiler/backends/x86_64` | ELF64 / PE32+ | yes | [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) |
-| `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` | `compiler/backends/aarch64` | ELF64 / Mach-O | yes | [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) |
-| `aarch64-pc-windows-msvc` | `compiler/backends/aarch64` | PE32+ | no (cross) | same |
+| `aarch64-pc-windows-msvc` | `compiler/backends/aarch64` | PE32+ | no (cross) | same as `ARM_64` |
 | `riscv64-unknown-none` | `compiler/backends/riscv64` | ELF64 | no (cross; spec GAP, Section 6.6) | none yet |
-| `nvptx64-nvidia-cuda` | `compiler/backends/gpu_ptx_spirv` | PTX text / cubin | no | [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) |
-| `amdgcn-amd-amdhsa` | `compiler/backends/gpu_amdgcn` | HSACO | no | same |
-| `spirv64-unknown-vulkan`, `spirv64-unknown-levelzero` | `compiler/backends/gpu_ptx_spirv` | SPIR-V | no | same |
-| `tpu64-google-tpu_v*`, `hexagon64-qualcomm-hvx`, Apple AMX/ANE | `compiler/backends/tpu_soc` | TPU-Bin / Hexagon `.so` / Apple formats | no | [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md), [`targets.md`](targets.md) |
 | `vetra-mpu-v1` | `compiler/backends/npu_mpu` | MPU image | no | [`../engines/tensor-engine.md`](../engines/tensor-engine.md) |
+
+Scaffolding rules derived from `targets.md`:
+- The `BootstrapTarget` ids `0x0001`..`0x000A` are the only ones the compiler driver accepts for `--target`; the deprecated aliases `AWS_TRANIUM` / `AWS_INFERIUM` are normalized to `AWS_TRAINIUM_INFERENTIA` with `WARN_CLI_014` (`cli/src/cmd_compile.vtra`).
+- `OffloadMpuGpu` targets (3 to 7) never run Stage 0; a Stage-0 request for them is rejected with `E9301` (`targets.md` Section 4). The page-alignment check for target 10 (`16384`) is `E9302`, enforced in `compiler/obj/src/mach_o.vtra` and in `$vmem` segment emission.
+- Every target carries a `sync_gate_ns_budget` in its descriptor (50 ns for the host CPUs, 60 to 80 ns for SoCs, 150 to 200 ns for offload targets); the engines of Section 5 read it when they arm a gate, and gate bodies obey the Non-Blocking Contract ([`../engines/compilation-engine.md`](../engines/compilation-engine.md) Section 15.8).
+- Backends for targets 3 to 7 are exercised in CI only through emit-and-verify tests (container structure, instruction text) unless the runner has the device; a missing device marks the test SKIP, never PASS.
 
 ---
 
@@ -1165,6 +1202,8 @@ $test: "gate_rejects_missing_extra_and_cyclic" {
 ## 6.6 Known Specification Gaps Relevant to the Scaffolding
 
 > **PENDING CONVENTION (R2-I1-03)**: the manifest lists `riscv64-unknown-none` and the scaffolding reserves `compiler/backends/riscv64`, but no document specifies RISC-V lowering (registers, LP64D ABI, RVV 1.0, `A`/`Zacas` atomics, ELF `EM_RISCV = 243` relocations). Proposed: a `vetra-bootstrap-arch-riscv64.md` in the `docs/vetra/` family; until then the target is accepted by the manifest parser but rejected by `vetrac` with `ERR_BOOT_006`.
+
+> **PENDING CONVENTION (R3-TGT-01)**: `AWS_TRAINIUM_INFERENTIA` (target 7 of `targets.md`) has no architecture specification: `targets.md` Section 2.7 is the only text, and the other nine targets link to a `vetra-bootstrap-arch-*.md`. The scaffolding reserves `compiler/backends/neuron/` and `compiler/obj/src/neff.vtra` and marks them provisional; a `vetra-bootstrap-arch-aws-neuron.md` (register/engine model, SBUF/PSUM allocation, NEFF layout, NeuronLink collectives, `E9501`) is proposed, not written. Likewise the Intel/Apple-T2 target 9 and the Adreno part of target 8 are specified only inside `targets.md` Section 2.
 
 > **PENDING CONVENTION (R2-I1-04)**: `registrar.pkg.yml` keys used here (`$language`, `$edition`, `$prelude`, `$stages`, `$deterministic_sha256`, `$no_os`, `$vmem_tiers`) and `registrar.lock` are not enumerated in the conventions (the package manager document lists the canonical keys); they follow the existing manifest in this file and must be reconciled with [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
 
