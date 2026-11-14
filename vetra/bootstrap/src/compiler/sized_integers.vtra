@@ -1,0 +1,334 @@
+# PART sized_integers
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,messages,diagnostics,regions,levels,nodes,symbols
+# PROVIDES sz_*
+# sized_integers.vtra : the sized integer types of language level 1a (int8 int16 int32 uint16 uint32; usize and isize are the names of
+# uint64 and int64): widths, signedness, the fit test of a value, canonical narrowing, the implicit conversion check of a store, the cast
+# rule, the shared 64-bit operator semantics of the run-time language (also used by the constants evaluator) and the parameter type table
+# that the pre-scan fills and call checking reads (spec/level_one_a_semantics.md sections 2 and 3; contract LADDER_INTERFACES.md 6.2).
+# Every function that a level-0 compile can reach tests the level first and returns the "not mine" value, so a level-0 compile executes
+# the old code plus a few early returns. Pure helpers (widths, fit, extension, operators) carry no level test: they only ever see the
+# eight level-0 kinds at level 0.
+# A value of a sized type is held canonical: zero-extended for the unsigned kinds, sign-extended for the signed kinds.
+
+$buf[uint8:SZ_PENDING_BYTES] sz_pending;
+
+# sz_is(name, len, text) -> 1 when the name bytes equal the NUL-terminated text.
+$fn:"sz_is"(ptr name, int64 len, ptr text) -> int64 {
+    $ret sr_eq_slice(name, len, text, sr_len(text));
+}
+
+# sz_builtin(name, len) -> the type kind of int8 int16 int32 uint16 uint32 usize isize (usize and isize are uint64 and int64) when the
+# sized feature is on, else 0.
+$fn:"sz_builtin"(ptr name, int64 len) -> int64 {
+    $if (lv_on(FT_SIZED) == 0) { $ret 0; }
+    $if (sz_is(name, len, "int8") != 0) { $ret TY_INT8; }
+    $if (sz_is(name, len, "int16") != 0) { $ret TY_INT16; }
+    $if (sz_is(name, len, "int32") != 0) { $ret TY_INT32; }
+    $if (sz_is(name, len, "uint16") != 0) { $ret TY_UINT16; }
+    $if (sz_is(name, len, "uint32") != 0) { $ret TY_UINT32; }
+    $if (sz_is(name, len, "usize") != 0) { $ret TY_UINT64; }
+    $if (sz_is(name, len, "isize") != 0) { $ret TY_INT64; }
+    $ret 0;
+}
+
+# sz_reserved(name, len) -> 1 when the name is one of the seven names that no struct, buffer, function or constant may take.
+$fn:"sz_reserved"(ptr name, int64 len) -> int64 {
+    $ret sz_builtin(name, len) != 0;
+}
+
+# sz_unsupported_hide(name, len) -> 1 when a name that level 0 reports as an unsupported Language-1 type is a supported type now.
+$fn:"sz_unsupported_hide"(ptr name, int64 len) -> int64 {
+    $ret sz_builtin(name, len) != 0;
+}
+
+# sz_width(kind) -> the width in bits: 8 for uint8, bool and int8, 16, 32, else 64.
+$fn:"sz_width"(int64 kind) -> int64 {
+    $if (kind == TY_UINT8 || kind == TY_BOOL || kind == TY_INT8) { $ret 8; }
+    $if (kind == TY_INT16 || kind == TY_UINT16) { $ret 16; }
+    $if (kind == TY_INT32 || kind == TY_UINT32) { $ret 32; }
+    $ret 64;
+}
+
+# sz_signed(kind) -> 1 for the five signed integer kinds int8 int16 int32 int64 (and nothing else).
+$fn:"sz_signed"(int64 kind) -> int64 {
+    $ret kind == TY_INT64 || (kind >= TY_INT8 && kind <= TY_INT32);
+}
+
+# sz_is_sized(kind) -> 1 for the five kinds that language level 1a adds.
+$fn:"sz_is_sized"(int64 kind) -> int64 {
+    $ret kind >= TY_INT8 && kind <= TY_UINT32;
+}
+
+# sz_is_int(kind) -> 1 for every integer kind (the three of level 0 that are integers and the five new ones; not bool, ptr, struct).
+$fn:"sz_is_int"(int64 kind) -> int64 {
+    $ret kind == TY_INT64 || kind == TY_UINT64 || kind == TY_UINT8 || (kind >= TY_INT8 && kind <= TY_UINT32);
+}
+
+# sz_const_type_ok(kind) -> 1 when a constant may have the kind: an integer kind or bool.
+$fn:"sz_const_type_ok"(int64 kind) -> int64 {
+    $ret sz_is_int(kind) != 0 || kind == TY_BOOL;
+}
+
+# sz_base_set(kind) -> 1 for the kinds of level 0 between which every store is accepted: int64 uint64 uint8 bool ptr struct.
+$fn:"sz_base_set"(int64 kind) -> int64 {
+    $ret kind == TY_INT64 || kind == TY_UINT64 || kind == TY_UINT8 || kind == TY_BOOL || kind == TY_PTR || kind == TY_STRUCT;
+}
+
+# sz_suffix_type(code) -> the type word of an integer literal suffix code (SFX_*); TY_LIT for no suffix.
+$fn:"sz_suffix_type"(int64 code) -> int64 {
+    $if (code == SFX_U8) { $ret TY_UINT8; }
+    $if (code == SFX_I8) { $ret TY_INT8; }
+    $if (code == SFX_U16) { $ret TY_UINT16; }
+    $if (code == SFX_I16) { $ret TY_INT16; }
+    $if (code == SFX_U32) { $ret TY_UINT32; }
+    $if (code == SFX_I32) { $ret TY_INT32; }
+    $if (code == SFX_U64 || code == SFX_USIZE) { $ret TY_UINT64; }
+    $if (code == SFX_I64 || code == SFX_ISIZE) { $ret TY_INT64; }
+    $ret TY_LIT;
+}
+
+# sz_extend(kind, val) -> the canonical value of the 64-bit pattern in the kind: truncated to the width, then zero-extended (unsigned) or
+# sign-extended (signed); bool becomes 0 or 1; a 64-bit kind keeps the pattern.
+$fn:"sz_extend"(int64 kind, int64 val) -> int64 {
+    $var: int64 w <- sz_width(kind);
+    $var: uint64 u <- 0;
+    $if (kind == TY_BOOL) { $ret val != 0; }
+    $if (w >= 64) { $ret val; }
+    $if (sz_signed(kind) != 0) {
+        $ret (val <&s (64 - w)) >&s (64 - w);
+    }
+    u <- val <&s (64 - w);
+    $ret u >&s (64 - w);
+}
+
+# sz_fits(kind, pattern) -> 1 when the 64-bit pattern is a value of the kind (const.range): signed kinds read the pattern as signed, the
+# unsigned kinds of less than 64 bits need pattern < 2^width, bool is 0 or 1, the 64-bit kinds and every non-integer kind take any pattern.
+$fn:"sz_fits"(int64 kind, int64 pattern) -> int64 {
+    $if (kind == TY_BOOL) { $ret pattern == 0 || pattern == 1; }
+    $if (sz_is_int(kind) == 0 || sz_width(kind) >= 64) { $ret 1; }
+    $ret sz_extend(kind, pattern) == pattern;
+}
+
+# sz_unary_kind(op, ck) -> the result kind of - and ~ over an operand of kind ck for the new kinds (uint16 and uint32 give int64, the
+# signed ones keep their kind), -1 for every kind of level 0 (the level-0 rule applies).
+$fn:"sz_unary_kind"(int64 op, int64 ck) -> int64 {
+    $if (ck < TY_INT8 || ck > TY_UINT32) { $ret -1; }
+    $if (ck == TY_UINT16 || ck == TY_UINT32) { $ret TY_INT64; }
+    $ret ck;
+}
+
+# sz_compare(op, l, r, sgn) -> 0 or 1: the comparison operator token kind over the two patterns, signed when sgn is 1, else unsigned.
+$fn:"sz_compare"(int64 op, int64 l, int64 r, int64 sgn) -> int64 {
+    $var: uint64 ul <- l;
+    $var: uint64 ur <- r;
+    $if (op == TK_OP_EQ) { $ret l == r; }
+    $if (op == TK_OP_NE) { $ret l != r; }
+    $if (sgn != 0) {
+        $if (op == TK_OP_LT) { $ret l < r; }
+        $if (op == TK_OP_LE) { $ret l <= r; }
+        $if (op == TK_OP_GT) { $ret l > r; }
+        $ret l >= r;
+    }
+    $if (op == TK_OP_LT) { $ret ul < ur; }
+    $if (op == TK_OP_LE) { $ret ul <= ur; }
+    $if (op == TK_OP_GT) { $ret ul > ur; }
+    $ret ul >= ur;
+}
+
+# sz_divide(op, l, r, sgn) -> the quotient (op is //) or the remainder (op is %) of the patterns: floor semantics when sgn is 1, else
+# unsigned. A zero divisor, and the minimum by -1 when signed, set SL_SZ_TRAP to 1 and return 0.
+$fn:"sz_divide"(int64 op, int64 l, int64 r, int64 sgn) -> int64 {
+    $var: uint64 ul <- l;
+    $var: uint64 ur <- r;
+    $if (r == 0) {
+        st_set(SL_SZ_TRAP, 1);
+        $ret 0;
+    }
+    $if (sgn != 0) {
+        $if (r == -1 && l == INT64_MIN) {
+            st_set(SL_SZ_TRAP, 1);
+            $ret 0;
+        }
+        $if (op == TK_OP_FLOORDIV) { $ret l // r; }
+        $ret l % r;
+    }
+    $if (op == TK_OP_FLOORDIV) { $ret ul // ur; }
+    $ret ul % ur;
+}
+
+# sz_arith(op, l, r, sgn, arith) -> the value of the binary operator token kind op over the 64-bit patterns l and r with the decisions of
+# the node: sgn 1 = signed comparison, // and %; arith 1 = arithmetic >&s. + - * wrap modulo 2^64, shift counts are masked to 6 bits,
+# comparisons and && || give 0 or 1 (both sides are always evaluated). SL_SZ_TRAP is 1 afterwards when a division trapped.
+$fn:"sz_arith"(int64 op, int64 l, int64 r, int64 sgn, int64 arith) -> int64 {
+    $var: uint64 ul <- l;
+    st_set(SL_SZ_TRAP, 0);
+    $if (op == TK_OP_PLUS) { $ret l + r; }
+    $if (op == TK_OP_MINUS) { $ret l - r; }
+    $if (op == TK_OP_STAR) { $ret l * r; }
+    $if (op == TK_OP_AMP) { $ret l & r; }
+    $if (op == TK_OP_PIPE) { $ret l | r; }
+    $if (op == TK_OP_CARET) { $ret l ^ r; }
+    $if (op == TK_OP_SHL) { $ret l <&s (r & 63); }
+    $if (op == TK_OP_SHR) {
+        $if (arith != 0) { $ret l >&s (r & 63); }
+        $ret ul >&s (r & 63);
+    }
+    $if (op == TK_OP_FLOORDIV || op == TK_OP_PERCENT) { $ret sz_divide(op, l, r, sgn); }
+    $if (op == TK_OP_ANDAND) { $ret l != 0 && r != 0; }
+    $if (op == TK_OP_OROR) { $ret l != 0 || r != 0; }
+    $ret sz_compare(op, l, r, sgn);
+}
+
+# sz_lit_eval(node) -> the 64-bit value of an expression tree of flexible literals (integer and character literals, - and ~, the arithmetic
+# operators; every decision is the signed one of the literal-literal rule). SL_SZ_UNKNOWN becomes 1 when a part is not known at compile
+# time (a shift count that is a variable, a division by zero) and the value is then meaningless.
+$fn:"sz_lit_eval"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 op <- 0;
+    $if (kind == ND_INT) { $ret nd_get(node, NF_A); }
+    $if (kind == ND_UNARY) {
+        a <- sz_lit_eval(nd_get(node, NF_A));
+        op <- nd_get(node, NF_B);
+        $if (op == TK_OP_MINUS) { $ret -a; }
+        $if (op == TK_OP_TILDE) { $ret ~a; }
+    }
+    $if (kind == ND_BINARY) {
+        a <- sz_lit_eval(nd_get(node, NF_A));
+        b <- sz_lit_eval(nd_get(node, NF_B));
+        op <- nd_get(node, NF_C);
+        $if (st_get(SL_SZ_UNKNOWN) != 0) { $ret 0; }
+        a <- sz_arith(op, a, b, 1, 1);
+        $if (st_get(SL_SZ_TRAP) != 0) {
+            st_set(SL_SZ_UNKNOWN, 1);
+        }
+        $ret a;
+    }
+    st_set(SL_SZ_UNKNOWN, 1);
+    $ret 0;
+}
+
+# sz_conv_ok(dk, sk) -> 1 when a value of kind sk may be stored into a target of kind dk without a cast (typ1.convert, without the literal
+# case): equal kinds; integers of the same signedness and a source that is not wider; any two kinds of the level-0 set; bool into any
+# integer.
+$fn:"sz_conv_ok"(int64 dk, int64 sk) -> int64 {
+    $if (dk == sk) { $ret 1; }
+    $if (sz_is_int(dk) != 0 && sz_is_int(sk) != 0) {
+        $if (sz_signed(dk) == sz_signed(sk) && sz_width(sk) <= sz_width(dk)) { $ret 1; }
+    }
+    $if (sz_base_set(dk) != 0 && sz_base_set(sk) != 0) { $ret 1; }
+    $if (sk == TY_BOOL && sz_is_int(dk) != 0) { $ret 1; }
+    $ret 0;
+}
+
+# sz_check_store(dst, node, line) -> 0; the implicit conversion check of a store site: the value of the expression node is stored into a
+# target of the type word dst. Fatal E1042 (implicit narrowing) or "integer literal does not fit the type", at line (the line of the first
+# token of the converted expression, which the caller knows). A no-op unless the sized feature is on and a new kind is involved.
+$fn:"sz_check_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 dk <- dst & TY_KIND_MASK;
+    $var: int64 sk <- 0;
+    $var: int64 val <- 0;
+    $if (lv_on(FT_SIZED) == 0) { $ret 0; }
+    sk <- nd_get(node, NF_TYPE) & TY_KIND_MASK;
+    $if (sz_is_sized(dk) == 0 && sz_is_sized(sk) == 0) { $ret 0; }
+    $if (sk == TY_LIT) {
+        st_set(SL_SZ_UNKNOWN, 0);
+        val <- sz_lit_eval(node);
+        $if (st_get(SL_SZ_UNKNOWN) == 0 && sz_fits(dk, val) == 0) {
+            dg_fail_id(MSG_LITERAL_DOES_NOT_FIT, line);
+        }
+        $ret 0;
+    }
+    $if (sz_conv_ok(dk, sk) == 0) {
+        dg_fail_id(MSG_IMPLICIT_NARROWING, line);
+    }
+    $ret 0;
+}
+
+# sz_cast_ok(dst, src) -> 1 when  e as T  is legal for the target type word dst and the source type word src (typ1.cast): the source is an
+# integer, bool, ptr, struct or a flexible literal; the target an integer, ptr or struct (so never bool or void).
+$fn:"sz_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- dst & TY_KIND_MASK;
+    $var: int64 sk <- src & TY_KIND_MASK;
+    $if (sz_is_int(dk) == 0 && dk != TY_PTR && dk != TY_STRUCT) { $ret 0; }
+    $ret sz_is_int(sk) != 0 || sk == TY_BOOL || sk == TY_PTR || sk == TY_STRUCT || sk == TY_LIT;
+}
+
+# sz_param_table() -> the address of the table of parameter lists (one word per global symbol index: the address of the function's list of
+# type words, 0 when it has none), allocated on first use.
+$fn:"sz_param_table"() -> int64 {
+    $var: int64 tab <- st_get(SL_SZ_TABLE);
+    $if (tab == 0) {
+        tab <- st_set(SL_SZ_TABLE, ar_alloc_zero(RG_SPARE_B, SM_GSLOTS * 8));
+    }
+    $ret tab;
+}
+
+# sz_param_note(index, tw) -> 0; the pre-scan reads a parameter list before the function record exists: the type word of parameter index is
+# kept here until sz_param_commit stores the list. No-op unless the sized feature is on.
+$fn:"sz_param_note"(int64 index, int64 tw) -> int64 {
+    $if (lv_on(FT_SIZED) == 0 || index < 0 || index >= MAX_PARAMS_LADDER) { $ret 0; }
+    store_i64(sz_pending + index * 8, tw);
+    $ret 0;
+}
+
+# sz_param_commit(rec, count) -> 0; gives the function record the list of the first count parameter types noted since the list began.
+$fn:"sz_param_commit"(int64 rec, int64 count) -> int64 {
+    $var: int64 num <- count;
+    $var: int64 list <- 0;
+    $if (lv_on(FT_SIZED) == 0) { $ret 0; }
+    $if (num > MAX_PARAMS_LADDER) {
+        num <- MAX_PARAMS_LADDER;
+    }
+    $if (num <= 0) { $ret 0; }
+    list <- ar_alloc(RG_SPARE_B, num * 8);
+    sr_copy(list, sz_pending, num * 8);
+    store_i64(sz_param_table() + sm_index_of(rec) * 8, list);
+    $ret 0;
+}
+
+# sz_param_set(rec, index, tw) -> 0; sets the type word of parameter index of the function record (a list of MAX_PARAMS_LADDER words is
+# created when the record has none).
+$fn:"sz_param_set"(int64 rec, int64 index, int64 tw) -> int64 {
+    $var: int64 slot <- 0;
+    $var: int64 list <- 0;
+    $if (lv_on(FT_SIZED) == 0 || index < 0 || index >= MAX_PARAMS_LADDER) { $ret 0; }
+    slot <- sz_param_table() + sm_index_of(rec) * 8;
+    list <- load_i64(slot);
+    $if (list == 0) {
+        list <- ar_alloc_zero(RG_SPARE_B, MAX_PARAMS_LADDER * 8);
+        store_i64(slot, list);
+    }
+    store_i64(list + index * 8, tw);
+    $ret 0;
+}
+
+# sz_param_get(rec, index) -> the type word of parameter index of the function record, 0 when none is recorded (level 0, sized feature off,
+# a function whose signature the pre-scan could not read, an index beyond the parameters).
+$fn:"sz_param_get"(int64 rec, int64 index) -> int64 {
+    $var: int64 tab <- st_get(SL_SZ_TABLE);
+    $var: int64 list <- 0;
+    $if (lv_on(FT_SIZED) == 0 || tab == 0 || index < 0 || index >= MAX_PARAMS_LADDER) { $ret 0; }
+    $if (index >= sm_get(rec, SM_NPARAM)) { $ret 0; }
+    list <- load_i64(tab + sm_index_of(rec) * 8);
+    $if (list == 0) { $ret 0; }
+    $ret load_i64(list + index * 8);
+}
+
+# sz_check_param(rec, index, node, line) -> 0; the conversion check of argument number index (0-based) of a call of the function record: the
+# argument node is checked against the parameter type of the pre-scan (sz_check_store).
+$fn:"sz_check_param"(int64 rec, int64 index, int64 node, int64 line) -> int64 {
+    $var: int64 tw <- sz_param_get(rec, index);
+    $if (tw == 0) { $ret 0; }
+    $ret sz_check_store(tw, node, line);
+}
+
+# sz_reset() -> 0; forgets the parameter table (development drivers that compile more than one unit in one process).
+$fn:"sz_reset"() -> int64 {
+    st_set(SL_SZ_TABLE, 0);
+    ar_reset(RG_SPARE_B);
+    $ret 0;
+}

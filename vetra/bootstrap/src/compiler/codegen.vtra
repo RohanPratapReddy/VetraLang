@@ -152,8 +152,11 @@ $fn:"cg_field_store"(int64 slot, int64 index) -> int64 {
     $ret 0;
 }
 
-# cg_narrow(kind) -> 0; converts rax to the target type: NK_UINT8 movzx eax, al; NK_BOOL test, setne, movzx; NK_NONE nothing.
+# cg_narrow(kind) -> 0; converts rax to the target type: NK_UINT8 movzx eax, al; NK_BOOL test, setne, movzx; NK_NONE nothing; the kinds of language level 1a go to xg_narrow.
 $fn:"cg_narrow"(int64 kind) -> int64 {
+    $if (kind >= NK_INT8) {
+        $ret xg_narrow(kind);
+    }
     $if (kind == NK_UINT8) {
         tp_movzx_al();
     }
@@ -419,6 +422,9 @@ $fn:"cg_fn_begin"(int64 label, int64 ismain) -> int64 {
 # cg_fn_param(index, kind) -> 0; spills argument register index into slot index; a uint8 or bool parameter (kind NK_UINT8, NK_BOOL) is
 # then reloaded, narrowed and stored back. Call for the parameters in order, directly after cg_fn_begin.
 $fn:"cg_fn_param"(int64 index, int64 kind) -> int64 {
+    $if (index >= MAX_ARGS && xg_param(index, kind) != 0) {
+        $ret 0;
+    }
     em_spill(index, index);
     $if (kind != NK_NONE) {
         em_local(0x8B, index);
@@ -558,6 +564,9 @@ $fn:"cg_break"() -> int64 {
 # cg_continue() -> 0; $continue: jmp rel32 back to the head of the innermost loop (known, patched at once).
 $fn:"cg_continue"() -> int64 {
     $var: ptr fr <- 0;
+    $if (xg_continue() != 0) {
+        $ret 0;
+    }
     $if (st_get(SL_CG_LOOPS) < 1) {
         dg_fail_id(MSG_CONTINUE_OUTSIDE_OF_A_LOOP, st_get(SL_CUR_LINE));
     }
@@ -575,6 +584,7 @@ $fn:"cg_finish"() -> int64 {
     $if (st_get(SL_CG_IN_FN) != 0) {
         cg_internal("internal error: end of input inside a function");
     }
+    rs_emit_all();
     im_layout();
     im_resolve();
     $ret 0;

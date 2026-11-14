@@ -1,0 +1,28 @@
+$fn:"mix"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, uint8 g, int32 h, bool i, uint16 j, int8 k, uint32 l) -> int64 {
+    $var: int64 r <- g;
+    r <- (r * 31 + (h as int64)) % 1000000007;
+    r <- (r * 31 + (i as int64)) % 1000000007;
+    r <- (r * 31 + (j as int64)) % 1000000007;
+    r <- (r * 31 + (k as int64)) % 1000000007;
+    r <- (r * 31 + (l as int64)) % 1000000007;
+    $ret r;
+}
+$buf[uint8:32] pb;
+$fn:"put"(int64 v) -> int64 {
+    $var: int64 pos <- 30;
+    store_u8(pb + 31, 10);
+    $if (v == 0) {
+        store_u8(pb + pos, 48);
+        pos <- pos - 1;
+    }
+    $while (v != 0) {
+        store_u8(pb + pos, 48 + v % 10);
+        v <- v // 10;
+        pos <- pos - 1;
+    }
+    $ret $sys_write(1, pb + pos + 1, 31 - pos);
+}
+$fn:"main"() -> int64 {
+    put(mix(0, 0, 0, 0, 0, 0, 300 as uint8, 5000000000 as int32, true, 70000 as uint16, 200 as int8, 5000000000 as uint32));
+    $ret 0;
+}

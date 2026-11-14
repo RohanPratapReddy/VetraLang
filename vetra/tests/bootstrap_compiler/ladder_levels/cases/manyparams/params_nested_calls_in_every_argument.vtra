@@ -1,0 +1,43 @@
+$fn:"inner"(int64 a0, int64 a1, int64 a2, int64 a3, int64 a4, int64 a5, int64 a6) -> int64 {
+    $var: int64 s <- 0;
+    s <- s + a0 * 1;
+    s <- s + a1 * 2;
+    s <- s + a2 * 3;
+    s <- s + a3 * 4;
+    s <- s + a4 * 5;
+    s <- s + a5 * 6;
+    s <- s + a6 * 7;
+    $ret s;
+}
+$fn:"outer"(int64 a0, int64 a1, int64 a2, int64 a3, int64 a4, int64 a5, int64 a6, int64 a7, int64 a8) -> int64 {
+    $var: int64 s <- 0;
+    s <- s + a0 * 1;
+    s <- s + a1 * 2;
+    s <- s + a2 * 3;
+    s <- s + a3 * 4;
+    s <- s + a4 * 5;
+    s <- s + a5 * 6;
+    s <- s + a6 * 7;
+    s <- s + a7 * 8;
+    s <- s + a8 * 9;
+    $ret s;
+}
+$buf[uint8:32] pb;
+$fn:"put"(int64 v) -> int64 {
+    $var: int64 pos <- 30;
+    store_u8(pb + 31, 10);
+    $if (v == 0) {
+        store_u8(pb + pos, 48);
+        pos <- pos - 1;
+    }
+    $while (v != 0) {
+        store_u8(pb + pos, 48 + v % 10);
+        v <- v // 10;
+        pos <- pos - 1;
+    }
+    $ret $sys_write(1, pb + pos + 1, 31 - pos);
+}
+$fn:"main"() -> int64 {
+    put(outer(inner(1, 2, 3, 4, 5, 6, 7), inner(2, 3, 4, 5, 6, 7, 8), inner(3, 4, 5, 6, 7, 8, 9), inner(4, 5, 6, 7, 8, 9, 10), inner(5, 6, 7, 8, 9, 10, 11), inner(6, 7, 8, 9, 10, 11, 12), inner(7, 8, 9, 10, 11, 12, 13), inner(8, 9, 10, 11, 12, 13, 14), inner(9, 10, 11, 12, 13, 14, 15)));
+    $ret 0;
+}

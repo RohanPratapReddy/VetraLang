@@ -1,11 +1,13 @@
 #!/bin/sh
 # generate_templates.sh : writes bootstrap/src/compiler/templates.vtra, the fixed byte sequences of the code generator.
 #
-# Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE]
-#   (no option)  regenerate src/compiler/templates.vtra
-#   --check      regenerate into a scratch file and require it to equal the committed part (exit 1 when stale or missing)
-#   --out FILE / --stdout   write somewhere else
+# Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]
+#   (no option)  regenerate src/compiler/templates.vtra and src/compiler/template_extensions.vtra
+#   --check      regenerate into scratch files and require both to equal the committed parts (exit 1 when stale or missing)
+#   --out FILE / --stdout   write the primitive templates somewhere else
 #   --table FILE            verify against another copy of the template table (the tests use a tampered copy)
+#   --ladder-out FILE / --ladder-stdout / --ladder-table FILE   the same for the templates of the language levels
+#                           (spec/ladder_templates.table -> template_extensions.vtra, one function xt_<id> per row)
 #
 # The inventory below lists every fixed instruction sequence the primitive compiler copies into the code (name, the row of
 # spec/primitive_templates.table that contains it, its bytes, the instruction text). Each sequence is VERIFIED against that
@@ -21,13 +23,20 @@ EXTRACT=$HERE/extract_templates.sh
 DEFAULT_OUT=$BOOT/src/compiler/templates.vtra
 MODE=write
 OUT=$DEFAULT_OUT
+LADDER_TABLE=$BOOT/spec/ladder_templates.table
+LADDER_OUT=$BOOT/src/compiler/template_extensions.vtra
+USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]"
+LMODE=write
 while [ $# -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
         --stdout) MODE=stdout ;;
-        --out) shift; [ $# -gt 0 ] || { echo "usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE]" >&2; exit 2; }; OUT=$1 ;;
-        --table) shift; [ $# -gt 0 ] || { echo "usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE]" >&2; exit 2; }; TABLE=$1 ;;
-        *) echo "usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE]" >&2; exit 2 ;;
+        --ladder-stdout) LMODE=stdout ;;
+        --ladder-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; LADDER_OUT=$1 ;;
+        --ladder-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; LADDER_TABLE=$1 ;;
+        --out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; OUT=$1 ;;
+        --table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; TABLE=$1 ;;
+        *) echo "$USAGE" >&2; exit 2 ;;
     esac
     shift
 done
@@ -167,14 +176,72 @@ END {
     }
 }' ROWS="$W/rows" INV="$W/inventory" PRE="$W/prelude" "$W/rows" "$W/inventory" "$W/prelude" > "$W/out" || exit 1
 
+# ---- the templates of the language levels: spec/ladder_templates.table -> template_extensions.vtra
+[ -f "$LADDER_TABLE" ] || { echo "generate_templates: ladder table not found: $LADDER_TABLE" >&2; exit 1; }
+awk -F'\t' '
+function hole(h) { return (h == "I32" || h == "R32" || h == "D32") ? 4 : (h == "I64" ? 8 : (h == "D8" ? 1 : 0)) }
+/^#/ || NF == 0 { next }
+{
+    if (NF < 4) { print "generate_templates: ladder row with fewer than four columns: " $1 > "/dev/stderr"; bad = 1; next }
+    id = $1; hl = $2; hx = $3; txt = $4
+    if (id !~ /^[a-z][a-z0-9_]*$/) { print "generate_templates: bad ladder row name: " id > "/dev/stderr"; bad = 1; next }
+    if (id in seen) { print "generate_templates: duplicate ladder row " id > "/dev/stderr"; bad = 1; next }
+    if (hl != "-" && hl != "I32" && hl != "I64" && hl != "R32" && hl != "D8" && hl != "D32") { print "generate_templates: " id ": unknown hole kind " hl > "/dev/stderr"; bad = 1; next }
+    if (hx !~ /^([0-9a-f][0-9a-f])+$/) { print "generate_templates: " id ": bytes are not lowercase hexadecimal pairs" > "/dev/stderr"; bad = 1; next }
+    if (txt == "") { print "generate_templates: " id ": empty instruction text" > "/dev/stderr"; bad = 1; next }
+    if (id == "rt_panic" && length(hx) != 222) { print "generate_templates: rt_panic is not 111 bytes" > "/dev/stderr"; bad = 1; next }
+    if (id == "rt_unreachable" && length(hx) != 140) { print "generate_templates: rt_unreachable is not 70 bytes" > "/dev/stderr"; bad = 1; next }
+    seen[id] = 1; order[++cnt] = id; hole_k[id] = hl; bytes[id] = hx; desc[id] = txt
+}
+END {
+    if (bad) exit 1
+    if (cnt == 0) { print "generate_templates: no data rows in the ladder table" > "/dev/stderr"; exit 1 }
+    print "# PART template_extensions"
+    print "# LEVEL L0"
+    print "# OWNER bootstrap-backend"
+    print "# REQUIRES state,emitter,templates"
+    print "# PROVIDES xt_*"
+    print "# template_extensions.vtra : GENERATED by tools/generate_templates.sh from spec/ladder_templates.table; do not edit by hand."
+    print "# One function per row: it emits the row bytes followed by zero bytes for the hole (an immediate, a displacement or a rel32 that the"
+    print "# caller patches with em_put or threads into a jump chain) and returns the code offset of the hole, or of the first byte when the row"
+    print "# has no hole. Every row was assembled with GNU as and decoded with objdump when the table was written; the tests assemble them again."
+    for (i = 1; i <= cnt; i++) {
+        id = order[i]; hx = bytes[id]; pre = length(hx) / 2; n = hole(hole_k[id])
+        lit = ""
+        for (j = 0; j < pre + n; j++) lit = lit "\\x" (j < pre ? substr(hx, 2 * j + 1, 2) : "00")
+        print ""
+        printf "# xt_%s() -> %s; %s (%d bytes", id, (n > 0 ? "offset of the hole" : "offset of the first byte"), desc[id], pre + n
+        if (n > 0) printf ", hole %s of %d bytes at +%d", hole_k[id], n, pre
+        print ")"
+        printf "$fn:\"xt_%s\"() -> int64 {\n", id
+        printf "    $ret em_bytes(\"%s\", %d)%s;\n", lit, pre + n, (n > 0 ? " + " pre : "")
+        print "}"
+    }
+}' "$LADDER_TABLE" > "$W/lout" || exit 1
+
+status=0
 case $MODE in
     stdout) cat "$W/out" ;;
     check)
-        [ -f "$OUT" ] || { echo "generate_templates: error: part missing: $OUT" >&2; exit 1; }
-        if cmp -s "$W/out" "$OUT"; then echo "generate_templates: part is up to date"; exit 0; fi
-        echo "generate_templates: error: part is stale: $OUT (run sh tools/generate_templates.sh)" >&2
-        exit 1 ;;
+        [ -f "$OUT" ] || { echo "generate_templates: error: part missing: $OUT" >&2; status=1; }
+        if [ -f "$OUT" ]; then
+            if cmp -s "$W/out" "$OUT"; then echo "generate_templates: part is up to date"
+            else echo "generate_templates: error: part is stale: $OUT (run sh tools/generate_templates.sh)" >&2; status=1; fi
+        fi ;;
     *)
         cp "$W/out" "$OUT" || exit 1
         echo "generate_templates: wrote $OUT ($(grep -c '^\$fn' "$OUT") templates)" ;;
 esac
+case $LMODE in
+    stdout) cat "$W/lout" ;;
+    *)
+        if [ "$MODE" = check ]; then
+            [ -f "$LADDER_OUT" ] || { echo "generate_templates: error: part missing: $LADDER_OUT" >&2; exit 1; }
+            if cmp -s "$W/lout" "$LADDER_OUT"; then echo "generate_templates: ladder part is up to date"
+            else echo "generate_templates: error: ladder part is stale: $LADDER_OUT (run sh tools/generate_templates.sh)" >&2; status=1; fi
+        else
+            cp "$W/lout" "$LADDER_OUT" || exit 1
+            echo "generate_templates: wrote $LADDER_OUT ($(grep -c '^\$fn' "$LADDER_OUT") templates)"
+        fi ;;
+esac
+exit $status

@@ -1,0 +1,30 @@
+# ladder_templates.table : the instruction bytes of the constructs that exist only above level 0. Every row was assembled with GNU as (Intel syntax)
+# and decoded with objdump; the back end tests assemble the text column again and compare. Row: id <TAB> holes <TAB> hex <TAB> Intel text.
+# holes: - none; I32 a 4 byte little endian immediate or displacement at the end; I64 an 8 byte immediate; R32 a rel32 filled by patching; D8 or D32 a frame/stack displacement.
+narrow_int8	-	480fbec0	movsx rax, al
+narrow_uint16	-	0fb7c0	movzx eax, ax
+narrow_int16	-	480fbfc0	movsx rax, ax
+narrow_uint32	-	89c0	mov eax, eax
+narrow_int32	-	4863c0	movsxd rax, eax
+cmp_rax_imm32	I32	483d	cmp rax, imm32
+mov_rcx_imm64	I64	48b9	mov rcx, imm64
+cmp_rax_rcx	-	4839c8	cmp rax, rcx
+je_rel32	R32	0f84	je rel32
+jne_rel32	R32	0f85	jne rel32
+jl_rel32	R32	0f8c	jl rel32
+jle_rel32	R32	0f8e	jle rel32
+jb_rel32	R32	0f82	jb rel32
+jbe_rel32	R32	0f86	jbe rel32
+load_stack_param_d8	D8	488b45	mov rax, [rbp+disp8]
+load_stack_param_d32	D32	488b85	mov rax, [rbp+disp32]
+store_stack_arg_d8	D8	48894424	mov [rsp+disp8], rax
+store_stack_arg_d32	D32	48898424	mov [rsp+disp32], rax
+stack_area_open_d8	D8	4883ec	sub rsp, imm8
+stack_area_close_d8	D8	4883c4	add rsp, imm8
+stack_area_open_d32	D32	4881ec	sub rsp, imm32 (an area of more than 127 bytes)
+stack_area_close_d32	D32	4881c4	add rsp, imm32 (an area of more than 127 bytes)
+assert_skip	R32	4885c00f85	test rax, rax ; jne rel32
+panic_jump	R32	e9	jmp rel32 (to rt_panic or rt_unreachable)
+loop_back_jump	R32	e9	jmp rel32
+rt_panic	-	4989c04531c943803c0800740549ffc1ebf4bf02000000488d3542000000ba0e000000b8010000000f05bf020000004c89c64c89cab8010000000f05bf02000000488d3526000000ba01000000b8010000000f05bf01000000b8e70000000f0576657472613a2070616e69633a200a	stub, 111 bytes: r8 = message, r9 = its length by scan; write(2,"vetra: panic: "); write(2,msg,len); write(2,"\n"); exit_group(1)
+rt_unreachable	-	bf02000000488d3518000000ba22000000b8010000000f05bf01000000b8e70000000f0576657472613a2072756e74696d6520747261702028756e726561636861626c65290a	stub, 70 bytes: write(2,"vetra: runtime trap (unreachable)\n"); exit_group(1)

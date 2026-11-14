@@ -1,0 +1,25 @@
+$fn:"deep"(int64 n, int64 a1, int64 a2, int64 a3, int64 a4, int64 a5, int64 a6, int64 a7, int64 a8, int64 a9, int64 a10, int64 a11) -> int64 {
+    $if (n == 0) {
+        $ret a11;
+    }
+    $ret deep(n - 1, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 + 1);
+}
+$buf[uint8:32] pb;
+$fn:"put"(int64 v) -> int64 {
+    $var: int64 pos <- 30;
+    store_u8(pb + 31, 10);
+    $if (v == 0) {
+        store_u8(pb + pos, 48);
+        pos <- pos - 1;
+    }
+    $while (v != 0) {
+        store_u8(pb + pos, 48 + v % 10);
+        v <- v // 10;
+        pos <- pos - 1;
+    }
+    $ret $sys_write(1, pb + pos + 1, 31 - pos);
+}
+$fn:"main"() -> int64 {
+    put(deep(5000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7));
+    $ret 0;
+}

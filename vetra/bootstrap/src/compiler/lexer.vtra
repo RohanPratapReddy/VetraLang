@@ -21,6 +21,12 @@
 # flags: TF_FIRST when the token is the first on its physical line, TF_SPACE when white space or a comment precedes it.
 #
 # Every lexical error is fatal: tag 1, the message and line of the primitive lexer. Lines count LF only (CR is white space).
+#
+# Language levels: lexer_extensions (xl_*) and token_extensions (xk_*) add the lexemes of the levels above the primitive one through the
+# hooks xl_begin (lx_begin), xl_note (lx_finish), xl_oper and xl_char (lx_oper), xl_prefixed and xl_path (lx_scan), xl_number_tail
+# (lx_number) and xl_walk (lx_str_walk); all of them answer "not mine" at level 0. Token text offsets count from SL_LX_BASE (the source
+# start of the unit being scanned, or of the root when the units loader merges several units). Bits 24 to 31 of token word 0 carry the
+# suffix code of an integer literal.
 
 # ---- character classes
 
@@ -76,6 +82,7 @@ $fn:"lx_begin"(ptr src, int64 len, int64 unit) -> int64 {
     st_set(SL_LX_TLEN, 0);
     st_set(SL_LX_TFLAGS, 0);
     st_set(SL_CUR_LINE, 1);
+    xl_begin();
     $ret 0;
 }
 
@@ -109,6 +116,7 @@ $fn:"lx_finish"(int64 cur, int64 virt) -> int64 {
         }
         st_set(SL_LX_FIRST, 0);
         st_set(SL_LX_SPACE, 0);
+        flags <- flags | xl_note(kind);
     }
     st_set(SL_LX_TFLAGS, flags);
     st_set(SL_LX_CUR, cur);
@@ -278,9 +286,9 @@ $fn:"lx_ident"(int64 cur) -> int64 {
     hash <- hs_fnv(cur, n);
     kw <- tk_kw_lookup(hash, cur, n);
     $if (kw != 0) {
-        lx_put(kw, 0, cur - st_get(SL_LX_SRC), n);
+        lx_put(kw, 0, cur - st_get(SL_LX_BASE), n);
     } $else {
-        lx_put(TK_IDENT, hash, cur - st_get(SL_LX_SRC), n);
+        lx_put(TK_IDENT, hash, cur - st_get(SL_LX_BASE), n);
     }
     $ret p;
 }
@@ -310,7 +318,7 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
     $if (kw == 0) {
         dg_fail_id(MSG_UNKNOWN_KEYWORD, st_get(SL_LX_TLINE));
     }
-    lx_put(kw, 0, cur - st_get(SL_LX_SRC), n);
+    lx_put(kw, 0, cur - st_get(SL_LX_BASE), n);
     $ret p;
 }
 
@@ -377,10 +385,13 @@ $fn:"lx_number"(int64 cur) -> int64 {
             p <- p + 1;
         }
     }
+    $if (cnt != 0 && p < end && lx_isid(load_u8(p)) != 0) {
+        p <- xl_number_tail(p, val, tl);
+    }
     $if (cnt == 0 || (p < end && lx_isid(load_u8(p)) != 0)) {
         dg_fail_id(MSG_MALFORMED_INTEGER_LITERAL, tl);
     }
-    lx_put(TK_INT, val, cur - st_get(SL_LX_SRC), p - cur);
+    lx_put(TK_INT, val, cur - st_get(SL_LX_BASE), p - cur);
     $ret p;
 }
 
@@ -436,6 +447,9 @@ $fn:"lx_str_walk"(int64 start, int64 dst) -> int64 {
     $var: int64 c <- 0;
     $var: int64 esc <- 0;
     $var: int64 done <- 0;
+    $if (lv_on(FT_LITERALS) != 0) {
+        $ret xl_walk(start, dst);
+    }
     $while (done == 0) {
         $if (p >= end) {
             dg_fail_id(MSG_UNTERMINATED_STRING_LITERAL, tl);
@@ -478,7 +492,7 @@ $fn:"lx_string"(int64 cur) -> int64 {
     store_i64(entry, n);
     lx_str_walk(cur + 1, entry + STR_HEAD);
     store_u8(entry + STR_HEAD + n, 0);
-    lx_put(TK_STR, entry - ar_base(RG_STR), cur - st_get(SL_LX_SRC), last - cur);
+    lx_put(TK_STR, entry - ar_base(RG_STR), cur - st_get(SL_LX_BASE), last - cur);
     $ret last;
 }
 
@@ -565,6 +579,13 @@ $fn:"lx_oper"(int64 cur) -> int64 {
     $var: int64 kind <- 0;
     $var: int64 n <- 1;
     $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 ext <- xl_oper(cur);
+    $if (ext == 0) {
+        ext <- xl_char(cur);
+    }
+    $if (ext != 0) {
+        $ret ext;
+    }
     $if (c == CH_MINUS) {
         kind <- TK_OP_MINUS;
         $if (c2 == CH_GT) {
@@ -628,7 +649,7 @@ $fn:"lx_oper"(int64 cur) -> int64 {
             lx_bad_byte(c, tl);
         }
     }
-    lx_put(kind, 0, cur - st_get(SL_LX_SRC), n);
+    lx_put(kind, 0, cur - st_get(SL_LX_BASE), n);
     $ret cur + n;
 }
 
@@ -647,13 +668,18 @@ $fn:"lx_scan"() -> int64 {
         lx_put(TK_OP_SEMI, 0, 0, 0);
         virt <- 1;
     } $else $if (res == 2) {
-        lx_put(TK_EOF, 0, cur - st_get(SL_LX_SRC), 0);
+        lx_put(TK_EOF, 0, cur - st_get(SL_LX_BASE), 0);
     } $else {
         c <- load_u8(cur);
-        $if (c >= CH_0 && c <= CH_9) {
+        $if (st_get(SL_XL_PATHMODE) != 0) {
+            nxt <- xl_path(cur);
+        } $else $if (c >= CH_0 && c <= CH_9) {
             nxt <- lx_number(cur);
         } $else $if (c == CH_UNDERSCORE || lx_isalpha(c) != 0) {
-            nxt <- lx_ident(cur);
+            nxt <- xl_prefixed(cur);
+            $if (nxt == 0) {
+                nxt <- lx_ident(cur);
+            }
         } $else $if (c == CH_DOLLAR) {
             nxt <- lx_dollar(cur);
         } $else $if (c == CH_QUOTE) {
@@ -707,7 +733,7 @@ $fn:"lx_kind_at"(int64 idx) -> int64 {
 
 # lx_flags_at(idx) -> the TF_* flag bits of token idx, shifted back to their place (TF_FIRST, TF_SPACE).
 $fn:"lx_flags_at"(int64 idx) -> int64 {
-    $ret load_i64(lx_rec(idx)) & ~KIND_MASK;
+    $ret load_i64(lx_rec(idx)) & (TF_FIRST | TF_SPACE);
 }
 
 # lx_line_at(idx) -> line of token idx.

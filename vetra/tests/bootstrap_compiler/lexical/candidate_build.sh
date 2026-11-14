@@ -8,7 +8,7 @@ BOOT=$(cd "$HERE/../../../bootstrap" && pwd)
 OUT=${1:?usage: candidate_build.sh OUTDIR}
 mkdir -p "$OUT" || exit 99
 ORDER=$OUT/candidate_order.txt
-printf '%s\n' state strings syscalls hashing messages diagnostics regions tokens lexer token_dump > "$ORDER"
+printf '%s\n' state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions token_dump > "$ORDER"
 sh "$BOOT/tools/amalgam.sh" --order "$ORDER" --out "$OUT/candidate_unit.vtra" >/dev/null || { echo "candidate_build: amalgam failed" >&2; exit 1; }
 awk -f "$BOOT/tools/subst_consts.awk" -v table="$BOOT/src/compiler/constants.tbl" "$HERE/candidate_main.vtra" > "$OUT/candidate_main_subst.vtra" \
     || { echo "candidate_build: constant substitution failed" >&2; exit 1; }

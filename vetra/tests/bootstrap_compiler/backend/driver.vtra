@@ -1,7 +1,7 @@
 # driver.vtra : test main of the back end layer (appended to the amalgam of the compiler parts by run.sh; constants substituted).
 # It reads a hook script (FORMAT.md), calls the code generation hooks line by line, finishes and writes the image.
 #   driver <hooks> <output|-> [--arena-mb N] [--dump-code]
-# Test-only ops: `line N` (SL_CUR_LINE), `raw N` (N zero bytes into the code), `slots N` (forces the slot count of the open function),
+# Test-only ops: `line N` (SL_CUR_LINE), `raw N` (N zero bytes into the code), `bytes HEX` (the bytes of the hex string into the code), `slots N` (forces the slot count of the open function),
 # `bssres N` (prints the result of cg_buf_declare(N)), `labelname L NAME` is `fn_name`. A failed hook ends the process through the
 # compiler's own diagnostic path, which is what the tests look at.
 
@@ -215,10 +215,42 @@ $fn:"t_exec_d"(int64 n) -> int64 {
     $else $if (t_op(0, "line")) { st_set(SL_CUR_LINE, t_dec(1)); }
     $else $if (t_op(0, "slots")) { st_set(SL_CG_SLOTS, t_dec(1)); }
     $else $if (t_op(0, "raw")) { t_raw(t_dec(1)); }
+    $else $if (t_op(0, "bytes")) { em_bytes(t_sbuf, t_unhex(t_tok_addr(1), t_tok_len(1) // 2, t_sbuf)); }
     $else $if (t_op(0, "bssres")) {
         sy_put_i64(FD_STDOUT, cg_buf_declare(t_dec(1)));
         sy_put_nl(FD_STDOUT);
     }
+    $else { done <- 0; }
+    $ret done;
+}
+
+# t_exec_e(n) -> 1 when the line was a hook of language level 1a (or the test-only ops `lang N` and `xt NAME [hex]`): loops, switch, traps,
+# calls with stack arguments. Hex arguments are 64-bit patterns.
+$fn:"t_exec_e"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "lang")) { st_set(SL_LANG, t_dec(1)); }
+    $else $if (t_op(0, "xt")) { t_xt(n); }
+    $else $if (t_op(0, "loop_open")) { xg_loop_open(); }
+    $else $if (t_op(0, "loop_close")) { xg_loop_close(); }
+    $else $if (t_op(0, "for_open")) { xg_for_open(); }
+    $else $if (t_op(0, "for_test")) { xg_for_test(); }
+    $else $if (t_op(0, "for_next")) { xg_for_next(); }
+    $else $if (t_op(0, "for_last")) { xg_for_last(); }
+    $else $if (t_op(0, "for_close")) { xg_for_close(); }
+    $else $if (t_op(0, "switch_open")) { xg_switch_open(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "switch_label")) { xg_switch_label(t_dec(1), t_hex(2), t_hex(3)); }
+    $else $if (t_op(0, "switch_dispatch_end")) { xg_switch_dispatch_end(); }
+    $else $if (t_op(0, "switch_arm")) { xg_switch_arm(t_dec(1)); }
+    $else $if (t_op(0, "switch_arm_end")) { xg_switch_arm_end(); }
+    $else $if (t_op(0, "switch_else")) { xg_switch_else(); }
+    $else $if (t_op(0, "switch_close")) { xg_switch_close(); }
+    $else $if (t_op(0, "panic")) { xg_panic(); }
+    $else $if (t_op(0, "unreachable")) { xg_unreachable(); }
+    $else $if (t_op(0, "assert_open")) { xg_assert_open(); }
+    $else $if (t_op(0, "assert_close")) { xg_assert_close(); }
+    $else $if (t_op(0, "call_open")) { xg_call_open(t_dec(1)); }
+    $else $if (t_op(0, "call_stack_arg")) { xg_call_stack_arg(t_dec(1)); }
+    $else $if (t_op(0, "xcall")) { xg_call(t_dec(1), t_dec(2)); }
     $else { done <- 0; }
     $ret done;
 }
@@ -255,7 +287,7 @@ $fn:"t_line"(ptr line, int64 len) -> int64 {
         n <- 0;
     }
     $if (n > 0) {
-        $if (t_exec_a(n) == 0 && t_exec_b(n) == 0 && t_exec_c(n) == 0 && t_exec_d(n) == 0) {
+        $if (t_exec_a(n) == 0 && t_exec_b(n) == 0 && t_exec_c(n) == 0 && t_exec_d(n) == 0 && t_exec_e(n) == 0) {
             t_fail("unknown hook op");
         }
     }

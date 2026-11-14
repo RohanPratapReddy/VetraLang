@@ -126,11 +126,22 @@ $fn:"td_token"(int64 kind, int64 line, int64 val, int64 off, int64 len, int64 ba
     } $else $if (kind == TK_INT) {
         td_byte(CH_SPACE);
         td_dec(val);
-    } $else $if (kind == TK_STR) {
+        $if (xk_scratch_suffix() != 0) {
+            td_byte(CH_SPACE);
+            td_cstr(xk_suffix_name(xk_scratch_suffix()));
+        }
+    } $else $if (kind == TK_STR || kind == TK_BYTESTR || kind == TK_CSTR) {
         td_byte(CH_SPACE);
         td_dec(lx_str_len(val));
         td_cstr(" \"");
         td_escape(lx_str_ptr(val), lx_str_len(val));
+        td_byte(CH_QUOTE);
+    } $else $if (kind == TK_CHAR) {
+        td_byte(CH_SPACE);
+        td_dec(val);
+    } $else $if (kind == TK_PATH) {
+        td_cstr(" \"");
+        td_mem(base + off, len);
         td_byte(CH_QUOTE);
     }
     td_byte(CH_LF);
@@ -158,6 +169,7 @@ $fn:"td_stored"(int64 first, int64 base, int64 fd) -> int64 {
     st_set(SL_TD_FD, fd);
     $while (kind != TK_EOF) {
         kind <- lx_kind_at(idx);
+        st_set(SL_LX_TFLAGS, lx_flags_at(idx) | (xk_rec_suffix(lx_rec(idx)) <&s SFX_SHIFT));
         td_token(kind, lx_line_at(idx), lx_value_at(idx), lx_text_at(idx), lx_rawlen_at(idx), base);
         idx <- idx + 1;
     }

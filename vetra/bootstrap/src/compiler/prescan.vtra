@@ -1,7 +1,7 @@
 # PART prescan
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,hashing,diagnostics,regions,symbols,types,token_cursor
+# REQUIRES state,strings,hashing,diagnostics,regions,levels,symbols,sized_integers,types,constants_evaluator,token_cursor
 # PROVIDES ps_*
 # prescan.vtra : the declaration pre-scan (spec/primitive_language.md section 4.3). A token-only walk over the whole unit, run twice,
 # registers every struct, every function signature and every buffer before the main pass starts, so functions may be called, structs
@@ -89,9 +89,13 @@ $fn:"ps_buf_head"() -> int64 {
     tc_next();
     $if (tc_kind() != TK_OP_COLON) { $ret 0; }
     tc_next();
-    $if (tc_kind() != TK_INT) { $ret 0; }
-    st_set(SL_FE_BUFSZ, tc_value());
-    tc_next();
+    $if (lv_on(FT_CONSTANTS) != 0) {
+        $if (ce_size_or_fail() == 0) { $ret 0; }
+    } $else {
+        $if (tc_kind() != TK_INT) { $ret 0; }
+        st_set(SL_FE_BUFSZ, tc_value());
+        tc_next();
+    }
     $if (tc_kind() != TK_OP_RBRACK) { $ret 0; }
     tc_next();
     $ret 1;
@@ -108,6 +112,7 @@ $fn:"ps_buf"(int64 pass) -> int64 {
     $if (ps_buf_head() == 0 || tc_kind() != TK_IDENT) { $ret 0; }
     size <- st_get(SL_FE_BUFSZ);
     $if (ty_is_typename(tc_ptr(), tc_len()) != 0) { $ret 0; }
+    ce_yield(tc_value(), tc_ptr(), tc_len());
     $if (sm_find(tc_value(), 0, tc_ptr(), tc_len()) != 0) { $ret 0; }
     $if (size == 0 || size > BUF_LIMIT) { $ret 0; }
     off <- (st_get(SL_FE_BSS) + 15) & -16;
@@ -124,12 +129,15 @@ $fn:"ps_buf"(int64 pass) -> int64 {
 # name}  up to and including the closing parenthesis is readable (the cursor is left after it); -1 when it is not.
 $fn:"ps_params"() -> int64 {
     $var: int64 count <- 0;
+    $var: int64 tw <- 0;
     $if (tc_kind() == TK_OP_RPAREN) {
         tc_next();
         $ret 0;
     }
     $while (1) {
-        $if (ty_lenient() == 0 || tc_kind() != TK_IDENT) { $ret -1; }
+        tw <- ty_lenient();
+        $if (tw == 0 || tc_kind() != TK_IDENT) { $ret -1; }
+        sz_param_note(count, tw);
         tc_next();
         count <- count + 1;
         $if (tc_kind() != TK_OP_COMMA) {
@@ -172,11 +180,41 @@ $fn:"ps_fn"(int64 pass) -> int64 {
         $if (rtype == 0) { $ret 0; }
     }
     $if (tc_kind() != TK_OP_LBRACE) { $ret 0; }
+    ce_yield(hash, name, len);
     $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
     rec <- sm_fn_new(hash, name, len);
     sm_set(rec, SM_NPARAM, count);
     sm_set(rec, SM_TYPE, rtype);
     sm_flag(rec, SYF_SIGKNOWN);
+    sz_param_commit(rec, count);
+    $ret 0;
+}
+
+# ps_const(pass) -> 0; the cursor stands on $const at entry (language level 1a). Pass 0 registers  $const : type [:] name <- ...  as a
+# constant record that remembers the first token of its initializer; the value is computed later, on first use. Nothing is registered
+# when the declaration is unreadable, its type is not an integer or bool, or the name is taken (the main pass reports).
+$fn:"ps_const"(int64 pass) -> int64 {
+    $var: int64 tw <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 hash <- 0;
+    tc_next();
+    $if (pass != 0 || lv_on(FT_CONSTANTS) == 0) { $ret 0; }
+    $if (tc_kind() != TK_OP_COLON) { $ret 0; }
+    tc_next();
+    tw <- ty_lenient();
+    $if (tw == 0) { $ret 0; }
+    $if (tc_kind() == TK_OP_COLON) {
+        tc_next();
+    }
+    $if (tc_kind() != TK_IDENT) { $ret 0; }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    $if (tc_kind() != TK_OP_ASSIGN) { $ret 0; }
+    tc_next();
+    ce_register(hash, name, len, tw, tc_mark());
     $ret 0;
 }
 
@@ -191,6 +229,8 @@ $fn:"ps_scan"(int64 pass) -> int64 {
             depth <- ps_fn(pass);
         } $else $if (depth == 0 && kind == TK_KW_BUF) {
             depth <- ps_buf(pass);
+        } $else $if (depth == 0 && kind == TK_KW_CONST) {
+            depth <- ps_const(pass);
         } $else {
             $if (kind == TK_OP_LBRACE) {
                 depth <- depth + 1;

@@ -22,7 +22,7 @@ REFERENCE=${REFERENCE:-$PRIMITIVE}
 
 # the parts of the front end and everything it requires, in dependency order (a subset of order.txt; the full order may hold parts of
 # other owners that are not needed here)
-PARTS=${FRONTEND_PARTS:-"state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor nodes symbols types attribution intrinsics prescan expression_parser statement_parser declaration_parser driver_check"}
+PARTS=${FRONTEND_PARTS:-"state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator prescan expression_parser expression_extensions statement_parser statement_extensions declaration_parser declaration_extensions driver_check"}
 
 # build_unit OUT.vtra MAIN.vtra [parts...] : amalgamates the parts, appends the main, writes the complete program
 build_unit() {

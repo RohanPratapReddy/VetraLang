@@ -117,6 +117,52 @@ $fn:"mg_text_d"(int64 id) -> ptr {
     $if (id == 92) { $ret "cannot write output file"; }
     $if (id == 93) { $ret "internal error: arena rewind beyond the allocation cursor"; }
     $if (id == 94) { $ret "internal error: arena alignment is not a power of two up to 4096"; }
+    $if (id == 95) { $ret "the language level pragma must be the first statement of the root unit"; }
+    $if (id == 96) { $ret "malformed language level pragma"; }
+    $if (id == 97) { $ret "language level is not available in this compiler"; }
+    $if (id == 98) { $ret "language level pragma exceeds --lang"; }
+    $if (id == 99) { $ret "unit level differs from the root"; }
+    $if (id == 100) { $ret "invalid import path"; }
+    $if (id == 101) { $ret "unsupported import form"; }
+    $if (id == 102) { $ret "unknown import root"; }
+    $if (id == 103) { $ret "import cycle"; }
+    $if (id == 104) { $ret "imports nested deeper than 64 levels"; }
+    $if (id == 105) { $ret "more than 4096 units"; }
+    $if (id == 106) { $ret "cannot read imported unit"; }
+    $if (id == 107) { $ret "malformed $export statement"; }
+    $if (id == 108) { $ret "a constant must have an integer or bool type"; }
+    $if (id == 109) { $ret "not a constant expression"; }
+    $if (id == 110) { $ret "constant definition cycle"; }
+    $if (id == 111) { $ret "division by zero or overflow in a constant expression"; }
+    $if (id == 112) { $ret "constant value does not fit the declared type"; }
+    $if (id == 113) { $ret "E1042 implicit narrowing conversion; use an explicit cast"; }
+    $if (id == 114) { $ret "integer literal does not fit the type"; }
+    $if (id == 115) { $ret "integer literal does not fit its suffix type"; }
+    $if (id == 116) { $ret "invalid cast"; }
+    $if (id == 117) { $ret "empty character literal"; }
+    $if (id == 118) { $ret "character literal has more than one character"; }
+    $if (id == 119) { $ret "unterminated character literal"; }
+    $if (id == 120) { $ret "newline in character literal"; }
+    $ret "unknown message";
+}
+
+# mg_text_e(id) -> address of the text of ids 121..150, or the unknown-message text.
+$fn:"mg_text_e"(int64 id) -> ptr {
+    $if (id == 121) { $ret "invalid escape sequence in character literal"; }
+    $if (id == 122) { $ret "invalid UTF-8 in character literal"; }
+    $if (id == 123) { $ret "invalid unicode escape"; }
+    $if (id == 124) { $ret "non-ASCII byte in a byte string literal"; }
+    $if (id == 125) { $ret "NUL byte in a c-string literal"; }
+    $if (id == 126) { $ret "for-loop bound does not fit the type of the loop variable"; }
+    $if (id == 127) { $ret "switch on a value that is not an integer"; }
+    $if (id == 128) { $ret "more than one else arm in a switch"; }
+    $if (id == 129) { $ret "expected $case or else in a switch"; }
+    $if (id == 130) { $ret "case label does not fit the type of the scrutinee"; }
+    $if (id == 131) { $ret "case range is empty"; }
+    $if (id == 132) { $ret "duplicate or overlapping case label"; }
+    $if (id == 133) { $ret "$case is only allowed inside a $switch"; }
+    $if (id == 134) { $ret "more than 255 parameters"; }
+    $if (id == 135) { $ret "more than 255 call arguments"; }
     $ret "unknown message";
 }
 
@@ -125,14 +171,15 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 1 && id <= 30) { $ret mg_text_a(id); }
     $if (id >= 31 && id <= 60) { $ret mg_text_b(id); }
     $if (id >= 61 && id <= 90) { $ret mg_text_c(id); }
-    $if (id >= 91 && id <= 94) { $ret mg_text_d(id); }
+    $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
+    $if (id >= 121 && id <= 135) { $ret mg_text_e(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
     $if (id < 1 || id > MSG_COUNT) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01" + (id - 1));
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).

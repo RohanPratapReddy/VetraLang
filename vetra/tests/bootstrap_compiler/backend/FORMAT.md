@@ -42,3 +42,15 @@ One line per failure `FAIL backend/<name>: <detail>`, a line with the symbol est
 ## Self-test
 
 `sh selftest.sh` mutates one thing at a time in a copy of the parts (a template byte, the signed comparison condition, the alignment pad parity, the literal form, the writable segment address, the data address, the entry point, the loop limit, the frame rounding, the `$break` target) and a copy of the table (one wrong byte); each must make `run.sh` fail with the named failure; the untouched parts must pass.
+
+## Language level 1a groups (`ladder_group.sh`, `ladder/`, `asm_oracle.sh`, `stubs/`, `prelude.asm`)
+
+The parts `template_extensions`, `codegen_extensions` and `runtime_stubs` are part of the driver unit, and the driver knows the extra ops `lang N` (sets the effective level; the new hooks do nothing without it), `xt NAME [hex]` (emits the template function of a row of the ladder table and fills its hole), `bytes HEX`, and one op per new hook (`loop_open`, `for_test`, `switch_label ARM LO HI` with hexadecimal 64-bit patterns, `panic`, `assert_open`, `call_open N`, `call_stack_arg I`, `xcall LABEL N`, ...; a stack parameter is `fn_param I KIND` with I of 6 or more). Every expectation comes from GNU as, never from the parts: `asm_oracle.sh` turns an Intel syntax listing into bytes (labels, rel32 jumps filled from the label offsets, `.bytes` for the one encoding as will not produce, `{STR+K}` for the address of a string, `.stub NAME` for the runtime stubs assembled from `stubs/NAME.s`, the 93 byte prelude from `prelude.asm` with `--prelude`).
+
+| Group | Names | Check |
+| :--- | :--- | :--- |
+| generator | `generator_ladder_tamper/*`, `generator_ladder_stale` | the generator rejects ladder tables with an odd hex string, an unknown hole kind, a short panic stub, a duplicate row and an empty text; `--check` notices a part that lacks a row |
+| rows | `ladder_row/<id>` | every row of `spec/ladder_templates.table`: the row bytes (with the hole filled) equal the text column assembled by as (the two stubs: `stubs/*.s`) and equal what the template function emits |
+| hook scripts | `ladder/<name>` | `ladder/NAME.hooks` through the driver equals `NAME.asm` (the file named in `NAME.oracle`, the listings of `../ladder_levels/cases/byte_templates`) assembled by as; with `NAME.run` the image is also executed (`NAME.err`, `NAME.out` are the expected stderr and stdout, `NAME.run` the exit status) |
+| calls | `ladder_call/<mode>_<params>_<index>_p<pending>_f<forward>` | generated functions of 7 to 255 parameters called with distinct arguments, executed: the result is one parameter or a weighted sum; the callee runs `movaps xmm0, [rsp]`, which faults unless the stack is 16 byte aligned inside the callee |
+| limits | `ladder_limit/*` | 64 nested `$loop` and `$for` pass and the 65th is the loop depth message, the loop kinds share the counter, 2048 nested switches and stack-argument calls pass and the next one is "nesting too deep"; every hook of the new constructs emits nothing without the level |

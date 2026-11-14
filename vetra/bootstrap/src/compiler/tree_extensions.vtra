@@ -1,0 +1,191 @@
+# PART tree_extensions
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,levels,symbols,types,nodes,codegen,codegen_extensions,tree_emitter
+# PROVIDES xw_*
+# tree_extensions.vtra : the walker of tree_emitter.vtra for the node kinds of language level 1a (contract: LADDER_INTERFACES.md sections 6.3 and
+# 6.4; lowering: spec/level_one_a_semantics.md section 7). tree_emitter calls these functions at its hook points; each starts with the test of the
+# effective level and returns 0 (not mine) at level 0, so a level-0 tree is walked exactly as before. The statements are emitted through the hooks of
+# codegen.vtra and codegen_extensions.vtra in the order the lowering table gives.
+
+# xw_narrow(kind) -> the narrowing kind (NK_*) of a type kind: the five new integer kinds convert, every other kind does not (te_narrow asks first
+# for the kinds of the primitive level).
+$fn:"xw_narrow"(int64 kind) -> int64 {
+    $if (kind == TY_INT8) { $ret NK_INT8; }
+    $if (kind == TY_INT16) { $ret NK_INT16; }
+    $if (kind == TY_INT32) { $ret NK_INT32; }
+    $if (kind == TY_UINT16) { $ret NK_UINT16; }
+    $if (kind == TY_UINT32) { $ret NK_UINT32; }
+    $ret NK_NONE;
+}
+
+# xw_signed(kind) -> 1 for the signed integer kinds (int8, int16, int32, int64), else 0: the signedness of the comparisons of a loop variable.
+$fn:"xw_signed"(int64 kind) -> int64 {
+    $if (kind == TY_INT64 || kind == TY_INT8 || kind == TY_INT16 || kind == TY_INT32) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# xw_expr(node) -> 1 when handled; ND_CAST: the operand, then the narrowing of the target type (nothing for 64-bit and pointer targets).
+$fn:"xw_expr"(int64 node) -> int64 {
+    $if (st_get(SL_LANG) < 1 || nd_get(node, NF_KIND) != ND_CAST) {
+        $ret 0;
+    }
+    te_expr(nd_get(node, NF_A));
+    cg_narrow(te_narrow(nd_get(node, NF_TYPE)));
+    $ret 1;
+}
+
+# xw_call(node) -> 1 when handled; a call with more than six arguments: the stack area is opened before the first argument, the first six arguments
+# are pushed, the others stored into the area, then the call. A call with six arguments or fewer is left to te_call.
+$fn:"xw_call"(int64 node) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 arg <- nd_get(node, NF_B);
+    $if (st_get(SL_LANG) < 1) {
+        $ret 0;
+    }
+    $while (arg != 0) {
+        count <- count + 1;
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $if (count <= MAX_ARGS) {
+        $ret 0;
+    }
+    xg_call_open(count);
+    arg <- nd_get(node, NF_B);
+    count <- 0;
+    $while (arg != 0) {
+        count <- count + 1;
+        te_expr(arg);
+        $if (count <= MAX_ARGS) {
+            cg_call_arg();
+        } $else {
+            xg_call_stack_arg(count);
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    xg_call(sm_label(nd_get(node, NF_A)), count);
+    $ret 1;
+}
+
+# xw_for(node) -> 0; $for: both bounds are stored (the loop variable, then the hidden end), the head tests variable < end (or <= for the inclusive
+# form), the body, the continue point, the equality exit of the inclusive form, then variable <- variable + 1 narrowed to the loop type.
+$fn:"xw_for"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 sgn <- xw_signed(ty_kind(tw));
+    $var: int64 slot <- 0;
+    $var: int64 hid <- 0;
+    $var: int64 op <- BOP_LT;
+    te_expr(nd_get(node, NF_A));
+    cg_narrow(te_narrow(tw));
+    slot <- cg_slot_new();
+    cg_local_store(slot);
+    te_expr(nd_get(node, NF_B));
+    hid <- cg_slot_new();
+    cg_local_store(hid);
+    xg_for_open();
+    cg_local_load(slot);
+    cg_binary_begin();
+    cg_local_load(hid);
+    $if (nd_get(node, NF_KIND) == ND_FOR_INCLUSIVE) {
+        op <- BOP_LE;
+    }
+    cg_binary_end(op, sgn);
+    xg_for_test();
+    te_stmts(nd_get(nd_get(node, NF_C), NF_A));
+    xg_for_next();
+    $if (op == BOP_LE) {
+        cg_local_load(slot);
+        cg_binary_begin();
+        cg_local_load(hid);
+        cg_binary_end(BOP_EQ, 0);
+        xg_for_last();
+    }
+    cg_local_load(slot);
+    cg_binary_begin();
+    cg_int(1);
+    cg_binary_end(BOP_ADD, 0);
+    cg_narrow(te_narrow(tw));
+    cg_local_store(slot);
+    xg_for_close();
+    $ret 0;
+}
+
+# xw_switch_signed(node) -> the signedness flag of the labels of a switch (the first label found; 0 for a switch without labels).
+$fn:"xw_switch_signed"(int64 node) -> int64 {
+    $var: int64 arm <- nd_get(node, NF_B);
+    $while (arm != 0) {
+        $if (nd_get(arm, NF_A) != 0) {
+            $ret nd_get(nd_get(arm, NF_A), NF_C);
+        }
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# xw_switch(node) -> 0; $switch: the scrutinee, the tests of every label arm by arm, the jump past the arms, then each arm block and the else block.
+$fn:"xw_switch"(int64 node) -> int64 {
+    $var: int64 arm <- nd_get(node, NF_B);
+    $var: int64 label <- 0;
+    $var: int64 count <- 0;
+    $var: int64 other <- nd_get(node, NF_C);
+    te_expr(nd_get(node, NF_A));
+    $while (arm != 0) {
+        count <- count + 1;
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    xg_switch_open(count, xw_switch_signed(node));
+    arm <- nd_get(node, NF_B);
+    count <- 0;
+    $while (arm != 0) {
+        label <- nd_get(arm, NF_A);
+        $while (label != 0) {
+            xg_switch_label(count, nd_get(label, NF_A), nd_get(label, NF_B));
+            label <- nd_get(label, NF_NEXT);
+        }
+        count <- count + 1;
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    xg_switch_dispatch_end();
+    arm <- nd_get(node, NF_B);
+    count <- 0;
+    $while (arm != 0) {
+        xg_switch_arm(count);
+        te_stmts(nd_get(nd_get(arm, NF_B), NF_A));
+        xg_switch_arm_end();
+        count <- count + 1;
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    $if (other != 0) {
+        xg_switch_else();
+        te_stmts(nd_get(other, NF_A));
+    }
+    xg_switch_close();
+    $ret 0;
+}
+
+# xw_stmt(node) -> 1 when handled; the statement kinds of language level 1a: $loop, $for, $switch, $panic, $assert, $unreachable.
+$fn:"xw_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (st_get(SL_LANG) < 1 || kind < ND_LOOP || kind > ND_UNREACHABLE) {
+        $ret 0;
+    }
+    $if (kind == ND_LOOP) {
+        xg_loop_open();
+        te_stmts(nd_get(nd_get(node, NF_B), NF_A));
+        xg_loop_close();
+    }
+    $if (kind == ND_FOR || kind == ND_FOR_INCLUSIVE) { xw_for(node); }
+    $if (kind == ND_SWITCH) { xw_switch(node); }
+    $if (kind == ND_PANIC) { te_expr(nd_get(node, NF_A)); xg_panic(); }
+    $if (kind == ND_ASSERT) {
+        te_expr(nd_get(node, NF_A));
+        xg_assert_open();
+        te_expr(nd_get(node, NF_B));
+        xg_panic();
+        xg_assert_close();
+    }
+    $if (kind == ND_UNREACHABLE) { xg_unreachable(); }
+    $ret 1;
+}

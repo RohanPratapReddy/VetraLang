@@ -55,6 +55,7 @@ $fn:"dr_args"(int64 argc, ptr argv) -> int64 {
     $var: int64 idx <- DR_ARGV_FIRST;
     $var: int64 mb <- ARENA_MB_DEFAULT;
     $var: ptr arg <- 0;
+    $var: int64 used <- 0;
     $if (argc < DR_ARGV_FIRST) {
         dg_usage();
     }
@@ -77,7 +78,11 @@ $fn:"dr_args"(int64 argc, ptr argv) -> int64 {
                 dg_usage();
             }
         } $else $if (dr_option(arg) == 0) {
-            dg_usage();
+            used <- lv_option(argc, argv, idx - 1);
+            $if (used == 0) {
+                dg_usage();
+            }
+            idx <- idx - 1 + used;
         }
     }
     $ret mb;
@@ -162,20 +167,42 @@ $fn:"dr_dump_code"() -> int64 {
     $ret 0;
 }
 
+# dr_ladder_lex(len) -> 1 when the token dump of a source at a language level above 0 (or with a pragma) was written, else 0 after the units
+# were loaded and merged into the token region (un_load_all instead of lx_unit).
+$fn:"dr_ladder_lex"(int64 len) -> int64 {
+    $var: int64 src <- st_get(SL_DR_SRC);
+    $var: int64 skip <- st_get(SL_LV_SKIP);
+    $if (st_flag(FLAG_DUMP_TOKENS) != 0) {
+        td_stream(src + skip, len - skip, FD_STDOUT);
+        $ret 1;
+    }
+    tk_kw_init();
+    un_load_all(src, len);
+    $ret 0;
+}
+
 # dr_run(argc, argv) -> exit status (never returns on a diagnostic); the whole pipeline.
 $fn:"dr_run"(int64 argc, ptr argv) -> int64 {
     $var: int64 mb <- 0;
     $var: int64 len <- 0;
     st_init(argc, argv);
     mb <- dr_args(argc, argv);
+    lv_select();
     ar_init(mb);
     len <- dr_load(load_i64(argv + 8));
-    $if (st_flag(FLAG_DUMP_TOKENS) != 0) {
-        td_stream(st_get(SL_DR_SRC), len, FD_STDOUT);
-        $ret 0;
+    lv_probe(st_get(SL_DR_SRC), len);
+    $if (lv_level() != 0 || st_get(SL_LV_SKIP) != 0) {
+        $if (dr_ladder_lex(len) != 0) {
+            $ret 0;
+        }
+    } $else {
+        $if (st_flag(FLAG_DUMP_TOKENS) != 0) {
+            td_stream(st_get(SL_DR_SRC), len, FD_STDOUT);
+            $ret 0;
+        }
+        tk_kw_init();
+        lx_unit(st_get(SL_DR_SRC), len, 0);
     }
-    tk_kw_init();
-    lx_unit(st_get(SL_DR_SRC), len, 0);
     cg_init();
     dr_declarations();
     $if (st_flag(FLAG_DUMP_CODE) != 0) {

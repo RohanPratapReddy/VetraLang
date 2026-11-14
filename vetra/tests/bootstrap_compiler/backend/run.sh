@@ -15,7 +15,8 @@ PRIM=$ROOT/tests/primitive
 TR=$HERE/translate_to_hooks.awk
 PARTS=${BACKEND_PARTS:-$ROOT/bootstrap/src/compiler}
 TABLE=${BACKEND_TABLE:-$ROOT/bootstrap/spec/primitive_templates.table}
-UNIT_PARTS="state strings syscalls hashing messages diagnostics regions emitter templates image codegen"
+LADDER_TABLE=${BACKEND_LADDER_TABLE:-$ROOT/bootstrap/spec/ladder_templates.table}
+UNIT_PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs"
 PRELUDE=488b3c24488d742408e84f0000004889c7b8e70000000f05bf02000000488d3518000000ba21000000b8010000000f05bf01000000b8e70000000f0576657472613a2072756e74696d652074726170202861726974686d65746963290a
 PLEN=${#PRELUDE}
 QUICK=${QUICK:-0}
@@ -37,7 +38,16 @@ build_driver() {
     SYMBOLS=$(sed -n 's/^amalgam: symbol budget: \([0-9]*\) of.*/\1/p' "$U/amalgam.log")
     awk -f "$TOOLS/subst_consts.awk" -v table="$U/constants.tbl" "$HERE/driver.vtra" > "$U/main.vtra" 2> "$U/subst.err" ||
         { t_fail build "constants of driver.vtra: $(head -c 200 "$U/subst.err")"; return 1; }
-    cat "$U/unit.vtra" "$U/main.vtra" > "$U/full.vtra"
+    # the test dispatcher of the template functions of language level 1a (one line per row of the ladder table)
+    awk -F'\t' 'BEGIN {
+        print "$fn:\"t_xt\"(int64 n) -> int64 {"; print "    $var: int64 at <- 0;"; print "    $var: int64 size <- 0;"; print "    $var: int64 found <- 0;" }
+        /^#/ || NF < 4 { next }
+        { sz = ($2 == "I32" || $2 == "R32" || $2 == "D32") ? 4 : ($2 == "I64" ? 8 : ($2 == "D8" ? 1 : 0))
+          printf "    $if (t_op(1, \"%s\")) { at <- xt_%s(); size <- %d; found <- 1; }\n", $1, $1, sz }
+        END { print "    $if (found == 0) { t_fail(\"unknown template name\"); }"
+              print "    $if (n > 2 && size > 0) { em_put(at, t_hex(2), size); }"; print "    $ret 0;"; print "}" }' "$LADDER_TABLE" > "$U/xt_dispatch.vtra" ||
+        { t_fail build "ladder dispatcher"; return 1; }
+    cat "$U/unit.vtra" "$U/main.vtra" "$U/xt_dispatch.vtra" > "$U/full.vtra"
     if ! "$PRIMITIVE" "$U/full.vtra" -o "$T_DIR/driver" --arena-mb 48 > "$T_DIR/pc.out" 2> "$T_DIR/pc.err"; then
         t_fail build "the primitive compiler rejects the unit: $(head -c 300 "$T_DIR/pc.err")"; return 1
     fi
@@ -72,6 +82,9 @@ awk -F'\t' 'BEGIN { OFS = "\t" } /^binary_add\t/ { sub(/4801D8/, "4801D9", $2) }
 if cmp -s "$TABLE" "$T_DIR/table.bad"; then t_fail generator_tamper "tamper step changed nothing"
 elif sh "$TOOLS/generate_templates.sh" --table "$T_DIR/table.bad" --stdout > /dev/null 2> "$T_DIR/g.err"; then t_fail generator_tamper "generator accepted a tampered table"
 else t_pass generator_tamper; fi
+
+# ================================================================= language level 1a: ladder table, templates, hook scripts
+. "$HERE/ladder_group.sh"
 
 # ================================================================= template rows: every row of the table, byte for byte
 mkdir -p "$T_DIR/rows"

@@ -1,0 +1,128 @@
+# sized_probe.vtra : test main of the part sized_integers (appended after the generated unit by mkunit.sh).
+# Usage: sized_probe FILE   FILE holds one command per line, fields separated by single spaces, every field a hexadecimal number
+# (no prefix; 64-bit patterns are written with 16 digits). Every command prints one line of 16-digit hexadecimal fields.
+#   1 K P          fits and canonical extension of the pattern P in the kind K:      <fits> <extend>
+#   2 OP L R S A   sz_arith(OP, L, R, S, A) with the token kind OP:                  <value> <trap>
+#   3 D S          conversion rule and cast rule for the kinds D and S:              <conv_ok> <cast_ok>
+#   4 OP K         unary result kind of the operator OP over the kind K:             <kind or ffff..ff>
+#   5 N            suffix code N -> type word of the suffix:                          <type>
+#   6 K            width, signedness, is_int, is_sized, const_type_ok of the kind K:  five fields
+# The level is set to the first rung with every feature on, as the driver does after the command line.
+
+$buf[uint8:4194304] tq_io;
+
+# tq_hex(p, end, out) -> the address after the field starting at p (leading spaces skipped); the value is stored at out.
+$fn:"tq_hex"(ptr p, ptr end, ptr out) -> ptr {
+    $var: ptr cur <- p;
+    $var: ptr start <- 0;
+    $var: int64 v <- 0;
+    $while (cur < end && load_u8(cur) == 32) {
+        cur <- cur + 1;
+    }
+    start <- cur;
+    $while (cur < end && sr_hex_digit(load_u8(cur)) >= 0) {
+        cur <- cur + 1;
+    }
+    $if (sr_parse_hex(start, cur - start, addr_of(v)) != 0) {
+        sy_puts(FD_STDERR, "probe: bad hexadecimal field\n");
+        sy_exit(98);
+    }
+    store_i64(out, v);
+    $ret cur;
+}
+
+# tq_field(v) -> 0; prints a field and a space.
+$fn:"tq_field"(int64 v) -> int64 {
+    sy_put_hex(FD_STDOUT, v, 16);
+    $ret sy_puts(FD_STDOUT, " ");
+}
+
+# tq_line(cmd, a, b, c, d, e) -> 0; executes one command and prints its result line.
+$fn:"tq_line"(int64 cmd, int64 a, int64 b, int64 c, int64 d, int64 e) -> int64 {
+    $if (cmd == 1) {
+        tq_field(sz_fits(a, b));
+        tq_field(sz_extend(a, b));
+    }
+    $if (cmd == 2) {
+        tq_field(sz_arith(a, b, c, d, e));
+        tq_field(st_get(SL_SZ_TRAP));
+    }
+    $if (cmd == 3) {
+        tq_field(sz_conv_ok(a, b));
+        tq_field(sz_cast_ok(a, b));
+    }
+    $if (cmd == 4) {
+        tq_field(sz_unary_kind(a, b));
+    }
+    $if (cmd == 5) {
+        tq_field(sz_suffix_type(a));
+    }
+    $if (cmd == 6) {
+        tq_field(sz_width(a));
+        tq_field(sz_signed(a));
+        tq_field(sz_is_int(a));
+        tq_field(sz_is_sized(a));
+        tq_field(sz_const_type_ok(a));
+    }
+    $ret sy_put_nl(FD_STDOUT);
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 0;
+    $var: ptr cur <- tq_io;
+    $var: ptr end <- 0;
+    $var: int64 cmd <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $var: int64 d <- 0;
+    $var: int64 e <- 0;
+    st_set(SL_LANG, 1);
+    st_set(SL_LV_FEATURES, LV_ALL_FEATURES);
+    n <- sy_read_file(load_i64(argv + 8), tq_io, 4000000);
+    $if (n < 0) {
+        sy_puts(FD_STDERR, "probe: cannot read the command file\n");
+        $ret 98;
+    }
+    end <- tq_io + n;
+    $while (cur < end) {
+        cmd <- 0; a <- 0; b <- 0; c <- 0; d <- 0; e <- 0;
+        cur <- tq_hex(cur, end, addr_of(cmd));
+        $while (cur < end && load_u8(cur) == 32) {
+            cur <- cur + 1;
+        }
+        $if (cur < end && load_u8(cur) != 10) {
+            cur <- tq_hex(cur, end, addr_of(a));
+        }
+        $while (cur < end && load_u8(cur) == 32) {
+            cur <- cur + 1;
+        }
+        $if (cur < end && load_u8(cur) != 10) {
+            cur <- tq_hex(cur, end, addr_of(b));
+        }
+        $while (cur < end && load_u8(cur) == 32) {
+            cur <- cur + 1;
+        }
+        $if (cur < end && load_u8(cur) != 10) {
+            cur <- tq_hex(cur, end, addr_of(c));
+        }
+        $while (cur < end && load_u8(cur) == 32) {
+            cur <- cur + 1;
+        }
+        $if (cur < end && load_u8(cur) != 10) {
+            cur <- tq_hex(cur, end, addr_of(d));
+        }
+        $while (cur < end && load_u8(cur) == 32) {
+            cur <- cur + 1;
+        }
+        $if (cur < end && load_u8(cur) != 10) {
+            cur <- tq_hex(cur, end, addr_of(e));
+        }
+        tq_line(cmd, a, b, c, d, e);
+        $while (cur < end && load_u8(cur) != 10) {
+            cur <- cur + 1;
+        }
+        cur <- cur + 1;
+    }
+    $ret 0;
+}

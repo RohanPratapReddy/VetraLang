@@ -16,8 +16,9 @@ $fn:"tc_init"() -> int64 {
     $var: int64 count <- st_get(SL_LX_UCOUNT);
     st_set(SL_TC_FIRST, ar_at(RG_TOK, first * TOK_BYTES));
     st_set(SL_TC_LAST, ar_at(RG_TOK, (first + count - 1) * TOK_BYTES));
-    st_set(SL_TC_SRC, st_get(SL_LX_SRC));
+    st_set(SL_TC_SRC, st_get(SL_LX_BASE));
     st_set(SL_TC_CUR, st_get(SL_TC_FIRST));
+    un_sync(st_get(SL_TC_CUR));
     st_set(SL_CUR_LINE, load_i64(st_get(SL_TC_CUR) + TOK_W1) & LINE_MASK);
     $ret 0;
 }
@@ -68,6 +69,7 @@ $fn:"tc_next"() -> int64 {
     $var: int64 cur <- st_get(SL_TC_CUR);
     $if (cur < st_get(SL_TC_LAST)) {
         cur <- st_set(SL_TC_CUR, cur + TOK_BYTES);
+        un_sync(cur);
     }
     st_set(SL_CUR_LINE, load_i64(cur + TOK_W1) & LINE_MASK);
     $ret load_i64(cur) & KIND_MASK;
@@ -90,6 +92,7 @@ $fn:"tc_mark"() -> int64 {
 # tc_reset(mark) -> 0; puts the cursor back on the token it was on at tc_mark (tokens are never consumed).
 $fn:"tc_reset"(int64 mark) -> int64 {
     st_set(SL_TC_CUR, mark);
+    un_sync(mark);
     st_set(SL_CUR_LINE, load_i64(mark + TOK_W1) & LINE_MASK);
     $ret 0;
 }
@@ -121,6 +124,7 @@ $fn:"tc_spelling"(int64 kind) -> ptr {
     $if (kind >= TK_KW_STRUCT && kind <= TK_KW_FALSE) { $ret tc_spelling_keyword(kind); }
     $if (kind >= TK_KW_SYS_OPEN && kind <= TK_KW_SYS_EXIT) { $ret tc_spelling_sys(kind); }
     $if (kind >= TK_OP_PLUS && kind <= TK_OP_DOT) { $ret tc_spelling_operator(kind); }
+    $if (kind >= TK_LADDER_FIRST && kind < TK_LADDER_END) { $ret xk_spelling(kind); }
     $ret "?";
 }
 

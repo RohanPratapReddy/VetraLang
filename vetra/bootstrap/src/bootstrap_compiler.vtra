@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_dump token_cursor nodes symbols types attribution intrinsics prescan expression_parser statement_parser declaration_parser emitter templates image codegen tree_emitter driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator prescan expression_parser expression_extensions statement_parser statement_extensions declaration_parser declaration_extensions emitter templates template_extensions image codegen codegen_extensions runtime_stubs tree_emitter tree_extensions driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -813,6 +813,52 @@ $fn:"mg_text_d"(int64 id) -> ptr {
     $if (id == 92) { $ret "cannot write output file"; }
     $if (id == 93) { $ret "internal error: arena rewind beyond the allocation cursor"; }
     $if (id == 94) { $ret "internal error: arena alignment is not a power of two up to 4096"; }
+    $if (id == 95) { $ret "the language level pragma must be the first statement of the root unit"; }
+    $if (id == 96) { $ret "malformed language level pragma"; }
+    $if (id == 97) { $ret "language level is not available in this compiler"; }
+    $if (id == 98) { $ret "language level pragma exceeds --lang"; }
+    $if (id == 99) { $ret "unit level differs from the root"; }
+    $if (id == 100) { $ret "invalid import path"; }
+    $if (id == 101) { $ret "unsupported import form"; }
+    $if (id == 102) { $ret "unknown import root"; }
+    $if (id == 103) { $ret "import cycle"; }
+    $if (id == 104) { $ret "imports nested deeper than 64 levels"; }
+    $if (id == 105) { $ret "more than 4096 units"; }
+    $if (id == 106) { $ret "cannot read imported unit"; }
+    $if (id == 107) { $ret "malformed $export statement"; }
+    $if (id == 108) { $ret "a constant must have an integer or bool type"; }
+    $if (id == 109) { $ret "not a constant expression"; }
+    $if (id == 110) { $ret "constant definition cycle"; }
+    $if (id == 111) { $ret "division by zero or overflow in a constant expression"; }
+    $if (id == 112) { $ret "constant value does not fit the declared type"; }
+    $if (id == 113) { $ret "E1042 implicit narrowing conversion; use an explicit cast"; }
+    $if (id == 114) { $ret "integer literal does not fit the type"; }
+    $if (id == 115) { $ret "integer literal does not fit its suffix type"; }
+    $if (id == 116) { $ret "invalid cast"; }
+    $if (id == 117) { $ret "empty character literal"; }
+    $if (id == 118) { $ret "character literal has more than one character"; }
+    $if (id == 119) { $ret "unterminated character literal"; }
+    $if (id == 120) { $ret "newline in character literal"; }
+    $ret "unknown message";
+}
+
+# mg_text_e(id) -> address of the text of ids 121..150, or the unknown-message text.
+$fn:"mg_text_e"(int64 id) -> ptr {
+    $if (id == 121) { $ret "invalid escape sequence in character literal"; }
+    $if (id == 122) { $ret "invalid UTF-8 in character literal"; }
+    $if (id == 123) { $ret "invalid unicode escape"; }
+    $if (id == 124) { $ret "non-ASCII byte in a byte string literal"; }
+    $if (id == 125) { $ret "NUL byte in a c-string literal"; }
+    $if (id == 126) { $ret "for-loop bound does not fit the type of the loop variable"; }
+    $if (id == 127) { $ret "switch on a value that is not an integer"; }
+    $if (id == 128) { $ret "more than one else arm in a switch"; }
+    $if (id == 129) { $ret "expected $case or else in a switch"; }
+    $if (id == 130) { $ret "case label does not fit the type of the scrutinee"; }
+    $if (id == 131) { $ret "case range is empty"; }
+    $if (id == 132) { $ret "duplicate or overlapping case label"; }
+    $if (id == 133) { $ret "$case is only allowed inside a $switch"; }
+    $if (id == 134) { $ret "more than 255 parameters"; }
+    $if (id == 135) { $ret "more than 255 call arguments"; }
     $ret "unknown message";
 }
 
@@ -821,19 +867,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 1 && id <= 30) { $ret mg_text_a(id); }
     $if (id >= 31 && id <= 60) { $ret mg_text_b(id); }
     $if (id >= 61 && id <= 90) { $ret mg_text_c(id); }
-    $if (id >= 91 && id <= 94) { $ret mg_text_d(id); }
+    $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
+    $if (id >= 121 && id <= 135) { $ret mg_text_e(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 94) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01" + (id - 1));
+    $if (id < 1 || id > 135) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 94;
+    $ret 135;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1219,6 +1266,381 @@ $fn:"ar_report"(int64 fd) -> int64 {
     }
     $ret rc;
 }
+# ---- part: levels ----
+# PART levels
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,messages,diagnostics
+# PROVIDES lv_*
+# levels.vtra : effective language level, feature mask, pragma probe and the ladder options (contract: LADDER_INTERFACES.md section 5).
+# The level is the state slot SL_LANG. The options --lang, --feat and --root are recognised by lv_option and stored; lv_select turns
+# them into the starting level and feature mask; lv_probe reads the pragma at the head of the root source and fixes the level.
+# Nothing here runs at level 0 unless an option or a pragma asks for it.
+
+$buf[uint8:512] lv_roots;
+
+# lv_level() -> the effective language level.
+$fn:"lv_level"() -> int64 {
+    $ret st_get(7);
+}
+
+# lv_feature(id) -> 1 when the feature id is in the mask, whatever the level.
+$fn:"lv_feature"(int64 id) -> int64 {
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_on(id) -> 1 when the level is at least the first rung and the feature id is on; the guard of every hook.
+$fn:"lv_on"(int64 id) -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
+# lv_idc(c) -> 1 for a byte of an identifier.
+$fn:"lv_idc"(int64 c) -> int64 {
+    $var: int64 low <- c | 32;
+    $ret (low >= 97 && low <= 122) || (c >= 48 && c <= 57) || c == 95;
+}
+
+# lv_number(text, len) -> the decimal value (saturating at LV_NUM_CAP), or -1 when the text is empty or holds a byte that is no digit.
+$fn:"lv_number"(ptr text, int64 len) -> int64 {
+    $var: int64 val <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $if (len <= 0) {
+        $ret -1;
+    }
+    $while (idx < len) {
+        c <- load_u8(text + idx);
+        $if (c < 48 || c > 57) {
+            $ret -1;
+        }
+        $if (val < 100000) {
+            val <- val * 10 + (c - 48);
+        }
+        idx <- idx + 1;
+    }
+    $ret val;
+}
+
+# lv_feature_id(text, len) -> the feature id (1 .. 12) named by F1.01 .. F1.12 or by the feature name, else 0.
+$fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0";
+    $var: int64 at <- 0;
+    $var: int64 id <- 1;
+    $var: int64 nl <- 0;
+    $var: int64 num <- 0;
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 1 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 12) {
+            $ret num;
+        }
+        $ret 0;
+    }
+    $while (id <= 12) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret id;
+        }
+        at <- at + nl + 1;
+        id <- id + 1;
+    }
+    $ret 0;
+}
+
+# lv_feat_list(text) -> the feature mask of a comma separated list, 0 when an item is empty or unknown.
+$fn:"lv_feat_list"(ptr text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $var: int64 start <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 mask <- 0;
+    $var: int64 id <- 0;
+    $while (idx <= n) {
+        $if (idx == n || load_u8(text + idx) == 44) {
+            id <- lv_feature_id(text + start, idx - start);
+            $if (id == 0) {
+                $ret 0;
+            }
+            mask <- mask | (1 <&s id);
+            start <- idx + 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret mask;
+}
+
+# lv_root_add(text) -> 0; records the entry NAME=DIR of --root (a bad entry or a seventeenth one is the usage error).
+$fn:"lv_root_add"(ptr text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $var: int64 eq <- sr_find_byte(text, n, 61);
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $var: int64 count <- st_get(323);
+    $var: int64 rec <- 0;
+    $if (eq < 1 || eq + 1 >= n || count >= 16) {
+        dg_usage();
+    }
+    $while (idx < eq) {
+        c <- load_u8(text + idx);
+        $if (lv_idc(c) == 0) {
+            dg_usage();
+        }
+        idx <- idx + 1;
+    }
+    rec <- lv_roots + count * 32;
+    store_i64(rec, text);
+    store_i64(rec + 8, eq);
+    store_i64(rec + 16, text + eq + 1);
+    store_i64(rec + 24, n - eq - 1);
+    st_set(323, count + 1);
+    $ret 0;
+}
+
+# lv_roots_find(name, len) -> the address of the NUL-terminated directory of the root with this name (the last entry of that name
+# wins), or 0.
+$fn:"lv_roots_find"(ptr name, int64 len) -> int64 {
+    $var: int64 idx <- st_get(323);
+    $var: int64 rec <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        rec <- lv_roots + idx * 32;
+        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
+            $ret load_i64(rec + 16);
+        }
+    }
+    $ret 0;
+}
+
+# lv_roots_dirlen(name, len) -> the length of the directory found by lv_roots_find for the same name.
+$fn:"lv_roots_dirlen"(ptr name, int64 len) -> int64 {
+    $var: int64 idx <- st_get(323);
+    $var: int64 rec <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        rec <- lv_roots + idx * 32;
+        $if (load_i64(rec + 8) == len && sr_eq(load_i64(rec), name, len) != 0) {
+            $ret load_i64(rec + 24);
+        }
+    }
+    $ret 0;
+}
+
+# lv_option(argc, argv, idx) -> the number of arguments consumed from idx (2), or 0 when argument idx is no ladder option. --lang N takes a
+# decimal 0 .. LV_MAX, --feat LIST the feature ids, --root NAME=DIR a root; a missing or bad value is the usage error.
+$fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
+    $var: ptr arg <- load_i64(argv + idx * 8);
+    $var: ptr val <- 0;
+    $var: int64 num <- 0;
+    $var: int64 mask <- 0;
+    $var: int64 isl <- sr_eq_str(arg, "--lang");
+    $var: int64 isf <- sr_eq_str(arg, "--feat");
+    $var: int64 isr <- sr_eq_str(arg, "--root");
+    $if (isl == 0 && isf == 0 && isr == 0) {
+        $ret 0;
+    }
+    $if (idx + 1 >= argc) {
+        dg_usage();
+    }
+    val <- load_i64(argv + (idx + 1) * 8);
+    $if (isl != 0) {
+        num <- lv_number(val, sr_len(val));
+        $if (num < 0 || num > 1) {
+            dg_usage();
+        }
+        st_set(1553, num + 1);
+    } $else $if (isf != 0) {
+        mask <- lv_feat_list(val);
+        $if (mask == 0) {
+            dg_usage();
+        }
+        st_set(1554, mask | 1);
+    } $else {
+        lv_root_add(val);
+    }
+    $ret 2;
+}
+
+# lv_select() -> 0; after the command line: the starting level is the --lang value (0 when absent), the feature mask the --feat list
+# (every feature when absent), no pragma consumed yet.
+$fn:"lv_select"() -> int64 {
+    $var: int64 opt <- st_get(1553);
+    $var: int64 fopt <- st_get(1554);
+    st_set(7, 0);
+    $if (opt > 0) {
+        st_set(7, opt - 1);
+    }
+    st_set(320, 8190);
+    $if (fopt != 0) {
+        st_set(320, fopt & ~1);
+    }
+    st_set(321, 0);
+    st_set(322, 1);
+    $ret 0;
+}
+
+# lv_lines(src, pos) -> the number of line feeds in the bytes from src up to pos.
+$fn:"lv_lines"(int64 src, int64 pos) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 p <- src;
+    $while (p < pos) {
+        $if (load_u8(p) == 10) {
+            n <- n + 1;
+        }
+        p <- p + 1;
+    }
+    $ret n;
+}
+
+# lv_block(p, end) -> the cursor after the block comment that starts at p, or -1 when it is not terminated or holds a NUL byte.
+$fn:"lv_block"(int64 p, int64 end) -> int64 {
+    $var: int64 q <- p + 2;
+    $var: int64 c <- 0;
+    $while (q + 1 < end) {
+        c <- load_u8(q);
+        $if (c == 0) {
+            $ret -1;
+        }
+        $if (c == 63 && load_u8(q + 1) == 47) {
+            $ret q + 2;
+        }
+        q <- q + 1;
+    }
+    $ret -1;
+}
+
+# lv_blank(p, end) -> the cursor after the white space and comments that start at p; -1 when a comment is malformed (the lexer then
+# reports it).
+$fn:"lv_blank"(int64 p, int64 end) -> int64 {
+    $var: int64 c <- 0;
+    $var: int64 done <- 0;
+    $while (done == 0 && p < end) {
+        c <- load_u8(p);
+        $if (c == 32 || c == 9 || c == 13 || c == 10) {
+            p <- p + 1;
+        } $else $if (c == 35) {
+            p <- p + 1;
+            $while (p < end && load_u8(p) != 10) {
+                $if (load_u8(p) == 0) {
+                    $ret -1;
+                }
+                p <- p + 1;
+            }
+        } $else $if (c == 47 && p + 1 < end && load_u8(p + 1) == 63) {
+            p <- lv_block(p, end);
+            $if (p < 0) {
+                $ret -1;
+            }
+        } $else {
+            done <- 1;
+        }
+    }
+    $ret p;
+}
+
+# lv_tail(p, end) -> the cursor of the end of the pragma statement that follows the value, or -1: a semicolon (the cursor is at it), or, under
+# --eol-semicolons, the line end (the cursor is at the line feed, a comment or the end of the source).
+$fn:"lv_tail"(int64 p, int64 end) -> int64 {
+    $var: int64 q <- p;
+    $var: int64 c <- 0;
+    $if (st_flag(1) == 0) {
+        q <- lv_blank(p, end);
+        $if (q < 0 || q >= end || load_u8(q) != 59) {
+            $ret -1;
+        }
+        $ret q;
+    }
+    $while (q < end && (load_u8(q) == 32 || load_u8(q) == 9 || load_u8(q) == 13)) {
+        q <- q + 1;
+    }
+    $if (q >= end) {
+        $ret q;
+    }
+    c <- load_u8(q);
+    $if (c == 59 || c == 10 || c == 35) {
+        $ret q;
+    }
+    $ret -1;
+}
+
+# lv_pragma(src, len) -> the number of source bytes the pragma at the head of the source occupies (the cursor after its semicolon), 0
+# when the source has no pragma or the level feature is off. A source whose first token is $lang but is no well formed pragma is the
+# error malformed pragma. Leaves the value in SL_LV_PVAL, the line of the keyword in SL_LV_PLINE, the line the lexer continues on
+# in SL_LV_PEND. Changes nothing else.
+$fn:"lv_pragma"(ptr src, int64 len) -> int64 {
+    $var: int64 end <- src + len;
+    $var: int64 p <- 0;
+    $var: int64 q <- 0;
+    $var: int64 val <- 0;
+    $var: int64 line <- 0;
+    $var: int64 stop <- 0;
+    $if (lv_feature(1) == 0) {
+        $ret 0;
+    }
+    p <- lv_blank(src, end);
+    $if (p < 0 || p + 5 > end) {
+        $ret 0;
+    }
+    $if (sr_eq(p, "$lang", 5) == 0) {
+        $ret 0;
+    }
+    $if (p + 5 < end && lv_idc(load_u8(p + 5)) != 0) {
+        $ret 0;
+    }
+    line <- lv_lines(src, p) + 1;
+    p <- lv_blank(p + 5, end);
+    $if (p < 0 || p >= end || load_u8(p) != 58) {
+        dg_fail_id(96, line);
+    }
+    p <- lv_blank(p + 1, end);
+    $if (p < 0 || p >= end) {
+        dg_fail_id(96, line);
+    }
+    q <- p;
+    $while (q < end && load_u8(q) >= 48 && load_u8(q) <= 57) {
+        $if (val < 100000) {
+            val <- val * 10 + load_u8(q) - 48;
+        }
+        q <- q + 1;
+    }
+    $if (q == p || (q < end && lv_idc(load_u8(q)) != 0)) {
+        dg_fail_id(96, line);
+    }
+    stop <- lv_tail(q, end);
+    $if (stop < 0) {
+        dg_fail_id(96, line);
+    }
+    st_set(324, val);
+    st_set(325, line);
+    st_set(326, lv_lines(src, stop) + 1);
+    $if (stop < end && load_u8(stop) == 59) {
+        stop <- stop + 1;
+    }
+    $ret stop - src;
+}
+
+# lv_probe(src, len) -> the byte offset after the pragma (0 when none); sets SL_LANG (the pragma value, else the --lang value), SL_LV_SKIP
+# and SL_LV_LINE. A pragma above LV_MAX is language level not available; above an explicit --lang it is the exceeds error.
+$fn:"lv_probe"(ptr src, int64 len) -> int64 {
+    $var: int64 skip <- lv_pragma(src, len);
+    $var: int64 opt <- st_get(1553);
+    $var: int64 val <- 0;
+    st_set(321, skip);
+    st_set(322, 1);
+    $if (skip == 0) {
+        $ret 0;
+    }
+    val <- st_get(324);
+    $if (val > 1) {
+        dg_fail_id(97, st_get(325));
+    }
+    $if (opt > 0 && val > opt - 1) {
+        dg_fail_id(98, st_get(325));
+    }
+    st_set(7, val);
+    st_set(322, st_get(326));
+    $ret skip;
+}
 # ---- part: tokens ----
 # PART tokens
 # LEVEL L0
@@ -1267,7 +1689,8 @@ $fn:"tk_kw_init"() -> int64 {
 }
 
 # tk_kw_lookup(hash, text, len) -> the keyword kind of the lexeme (FNV-1a hash of its bytes, address, length), or 0 when it is none.
-# A $-lexeme is looked up with its dollar; true and false without.
+# A $-lexeme is looked up with its dollar; true and false without. The keywords of the language levels (as, in and the extra $-words)
+# are answered by xk_lookup of token_extensions, which returns 0 at level 0.
 $fn:"tk_kw_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $var: int64 i <- 0;
     $var: int64 rec <- 0;
@@ -1280,7 +1703,7 @@ $fn:"tk_kw_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         }
         i <- i + 1;
     }
-    $ret 0;
+    $ret xk_lookup(hash, text, len);
 }
 
 # tk_group(kind) -> the name list that holds the kind, or 0 when the kind has no name. Each list is NUL-separated names in kind order.
@@ -1320,6 +1743,9 @@ $fn:"tk_name"(int64 kind) -> ptr {
     $var: ptr list <- 0;
     $var: int64 skip <- 0;
     $var: int64 at <- 0;
+    $if (kind >= 128 && kind < 192) {
+        $ret xk_name(kind);
+    }
     $if (kind < 0 || kind >= 96) {
         $ret "?";
     }
@@ -1339,7 +1765,246 @@ $fn:"tk_name"(int64 kind) -> ptr {
 # || && + - * <- -> , .  Every other kind terminates the statement.
 $fn:"tk_continues"(int64 kind) -> int64 {
     $ret kind == 82 || kind == 81 || kind == 64 || kind == 65 || kind == 66
-        || kind == 84 || kind == 85 || kind == 92 || kind == 95;
+        || kind == 84 || kind == 85 || kind == 92 || kind == 95 || xk_continues(kind) != 0;
+}
+# ---- part: token_extensions ----
+# PART token_extensions
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,hashing,levels,tokens
+# PROVIDES xk_*
+# token_extensions.vtra : names, spellings and tables of the token kinds of the language levels (kinds TK_LADDER_FIRST up to
+# TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
+# spelling of every new kind. Every lookup answers "not mine" at level 0.
+
+$buf[uint8:448] xk_kwtab;
+
+# xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
+$fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
+    $var: int64 rec <- xk_kwtab + slot * 32;
+    $var: int64 len <- sr_len(text);
+    store_i64(rec, hs_fnv(text, len));
+    store_i64(rec + 8, kind);
+    store_i64(rec + 16, len);
+    store_i64(rec + 24, text);
+    $ret 0;
+}
+
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in.
+$fn:"xk_init"() -> int64 {
+    xk_add(0, 128, "$lang");
+    xk_add(1, 129, "$import");
+    xk_add(2, 130, "$export");
+    xk_add(3, 131, "$const");
+    xk_add(4, 134, "$loop");
+    xk_add(5, 135, "$for");
+    xk_add(6, 136, "$switch");
+    xk_add(7, 137, "$case");
+    xk_add(8, 139, "$panic");
+    xk_add(9, 140, "$assert");
+    xk_add(10, 141, "$unreachable");
+    xk_add(11, 151, "$all");
+    xk_add(12, 149, "as");
+    xk_add(13, 150, "in");
+    $ret 0;
+}
+
+# xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
+$fn:"xk_feature"(int64 kind) -> int64 {
+    $if (kind == 128) {
+        $ret 1;
+    }
+    $if (kind == 129 || kind == 130 || kind == 151) {
+        $ret 2;
+    }
+    $if (kind == 131) {
+        $ret 3;
+    }
+    $if (kind == 134 || kind == 135 || kind == 150) {
+        $ret 9;
+    }
+    $if (kind == 136 || kind == 137) {
+        $ret 10;
+    }
+    $if (kind == 149) {
+        $ret 5;
+    }
+    $ret 12;
+}
+
+# xk_lookup(hash, text, len) -> the keyword kind of the lexeme ($-lexemes with the dollar, as and in without), 0 when it is none, when the
+# level is 0 or when the feature of the keyword is off.
+$fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $while (idx < 14) {
+        rec <- xk_kwtab + idx * 32;
+        $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
+            kind <- load_i64(rec + 8);
+            $if (lv_on(xk_feature(kind)) != 0) {
+                $ret kind;
+            }
+            $ret 0;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# xk_name(kind) -> the NUL-terminated dump name of a kind of the language levels ("KW_LOOP", "OP_PLUSEQ", "CHAR", "PATH"), "?" for any
+# other number.
+$fn:"xk_name"(int64 kind) -> ptr {
+    $if (kind == 128) { $ret "KW_LANG"; }
+    $if (kind == 129) { $ret "KW_IMPORT"; }
+    $if (kind == 130) { $ret "KW_EXPORT"; }
+    $if (kind == 131) { $ret "KW_CONST"; }
+    $if (kind == 134) { $ret "KW_LOOP"; }
+    $if (kind == 135) { $ret "KW_FOR"; }
+    $if (kind == 136) { $ret "KW_SWITCH"; }
+    $if (kind == 137) { $ret "KW_CASE"; }
+    $if (kind == 139) { $ret "KW_PANIC"; }
+    $if (kind == 140) { $ret "KW_ASSERT"; }
+    $if (kind == 141) { $ret "KW_UNREACHABLE"; }
+    $if (kind == 149) { $ret "KW_AS"; }
+    $if (kind == 150) { $ret "KW_IN"; }
+    $if (kind == 151) { $ret "KW_ALL"; }
+    $if (kind == 160) { $ret "OP_DOTDOT"; }
+    $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
+    $if (kind == 166) { $ret "OP_PLUSEQ"; }
+    $if (kind == 167) { $ret "OP_MINUSEQ"; }
+    $if (kind == 168) { $ret "OP_STAREQ"; }
+    $if (kind == 169) { $ret "OP_FLOORDIVEQ"; }
+    $if (kind == 170) { $ret "OP_PERCENTEQ"; }
+    $if (kind == 171) { $ret "OP_AMPEQ"; }
+    $if (kind == 172) { $ret "OP_PIPEEQ"; }
+    $if (kind == 173) { $ret "OP_CARETEQ"; }
+    $if (kind == 174) { $ret "OP_SHLEQ"; }
+    $if (kind == 175) { $ret "OP_SHREQ"; }
+    $if (kind == 180) { $ret "CHAR"; }
+    $if (kind == 181) { $ret "BYTESTR"; }
+    $if (kind == 182) { $ret "CSTR"; }
+    $if (kind == 184) { $ret "PATH"; }
+    $ret "?";
+}
+
+# xk_spelling(kind) -> the NUL-terminated spelling used in "expected X" messages: the quoted source spelling of a keyword or operator,
+# the class name of a literal; "?" for any other number.
+$fn:"xk_spelling"(int64 kind) -> ptr {
+    $if (kind == 128) { $ret "'$lang'"; }
+    $if (kind == 129) { $ret "'$import'"; }
+    $if (kind == 130) { $ret "'$export'"; }
+    $if (kind == 131) { $ret "'$const'"; }
+    $if (kind == 134) { $ret "'$loop'"; }
+    $if (kind == 135) { $ret "'$for'"; }
+    $if (kind == 136) { $ret "'$switch'"; }
+    $if (kind == 137) { $ret "'$case'"; }
+    $if (kind == 139) { $ret "'$panic'"; }
+    $if (kind == 140) { $ret "'$assert'"; }
+    $if (kind == 141) { $ret "'$unreachable'"; }
+    $if (kind == 149) { $ret "'as'"; }
+    $if (kind == 150) { $ret "'in'"; }
+    $if (kind == 151) { $ret "'$all'"; }
+    $if (kind == 160) { $ret "'..'"; }
+    $if (kind == 161) { $ret "'..='"; }
+    $if (kind == 166) { $ret "'+='"; }
+    $if (kind == 167) { $ret "'-='"; }
+    $if (kind == 168) { $ret "'*='"; }
+    $if (kind == 169) { $ret "'//='"; }
+    $if (kind == 170) { $ret "'%='"; }
+    $if (kind == 171) { $ret "'&='"; }
+    $if (kind == 172) { $ret "'|='"; }
+    $if (kind == 173) { $ret "'^='"; }
+    $if (kind == 174) { $ret "'<&s='"; }
+    $if (kind == 175) { $ret "'>&s='"; }
+    $if (kind == 180) { $ret "character literal"; }
+    $if (kind == 181) { $ret "byte string literal"; }
+    $if (kind == 182) { $ret "c string literal"; }
+    $if (kind == 184) { $ret "import path"; }
+    $ret "?";
+}
+
+# xk_suffix_names() -> the NUL-separated suffix spellings in code order (code 1 first).
+$fn:"xk_suffix_names"() -> ptr {
+    $ret "u8\0i8\0u16\0i16\0u32\0i32\0u64\0i64\0usize\0isize\0";
+}
+
+# xk_suffix(text, len) -> the suffix code (SFX_*) of an identifier run that is exactly one of the ten suffixes, else 0.
+$fn:"xk_suffix"(ptr text, int64 len) -> int64 {
+    $var: ptr names <- xk_suffix_names();
+    $var: int64 at <- 0;
+    $var: int64 code <- 1;
+    $var: int64 nl <- 0;
+    $while (code <= 10) {
+        nl <- sr_len(names + at);
+        $if (nl == len && sr_eq(names + at, text, len) != 0) {
+            $ret code;
+        }
+        at <- at + nl + 1;
+        code <- code + 1;
+    }
+    $ret 0;
+}
+
+# xk_suffix_name(code) -> the NUL-terminated spelling of a suffix code ("u8", "isize"); the empty string for SFX_NONE or an unknown code.
+$fn:"xk_suffix_name"(int64 code) -> ptr {
+    $var: ptr names <- xk_suffix_names();
+    $var: int64 at <- 0;
+    $var: int64 idx <- 1;
+    $if (code < 1 || code > 10) {
+        $ret "";
+    }
+    $while (idx < code) {
+        at <- at + sr_len(names + at) + 1;
+        idx <- idx + 1;
+    }
+    $ret names + at;
+}
+
+# xk_suffix_type(code) -> the type word of a suffixed literal: the type kind of the suffix (usize is uint64, isize is int64); 0 for SFX_NONE.
+$fn:"xk_suffix_type"(int64 code) -> int64 {
+    $if (code == 1) { $ret 3; }
+    $if (code == 2) { $ret 9; }
+    $if (code == 3) { $ret 12; }
+    $if (code == 4) { $ret 10; }
+    $if (code == 5) { $ret 13; }
+    $if (code == 6) { $ret 11; }
+    $if (code == 7 || code == 9) { $ret 2; }
+    $if (code == 8 || code == 10) { $ret 1; }
+    $ret 0;
+}
+
+# xk_suffix_bits(code) -> the width in bits of a suffix type (8, 16, 32, 64); 0 for SFX_NONE.
+$fn:"xk_suffix_bits"(int64 code) -> int64 {
+    $if (code == 1 || code == 2) { $ret 8; }
+    $if (code == 3 || code == 4) { $ret 16; }
+    $if (code == 5 || code == 6) { $ret 32; }
+    $if (code >= 7 && code <= 10) { $ret 64; }
+    $ret 0;
+}
+
+# xk_suffix_signed(code) -> 1 when the suffix type is signed (i8 i16 i32 i64 isize).
+$fn:"xk_suffix_signed"(int64 code) -> int64 {
+    $ret code == 2 || code == 4 || code == 6 || code == 8 || code == 10;
+}
+
+# xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
+# range operators, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
+$fn:"xk_continues"(int64 kind) -> int64 {
+    $ret kind == 149 || (kind >= 160 && kind <= 175);
+}
+
+# xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).
+$fn:"xk_rec_suffix"(int64 rec) -> int64 {
+    $ret (load_i64(rec) >&s 24) & 255;
+}
+
+# xk_scratch_suffix() -> the suffix code of the scratch token (the INT token scanned last), read from its flag word.
+$fn:"xk_scratch_suffix"() -> int64 {
+    $ret (st_get(270) >&s 24) & 255;
 }
 # ---- part: lexer ----
 # PART lexer
@@ -1365,6 +2030,12 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # flags: TF_FIRST when the token is the first on its physical line, TF_SPACE when white space or a comment precedes it.
 #
 # Every lexical error is fatal: tag 1, the message and line of the primitive lexer. Lines count LF only (CR is white space).
+#
+# Language levels: lexer_extensions (xl_*) and token_extensions (xk_*) add the lexemes of the levels above the primitive one through the
+# hooks xl_begin (lx_begin), xl_note (lx_finish), xl_oper and xl_char (lx_oper), xl_prefixed and xl_path (lx_scan), xl_number_tail
+# (lx_number) and xl_walk (lx_str_walk); all of them answer "not mine" at level 0. Token text offsets count from SL_LX_BASE (the source
+# start of the unit being scanned, or of the root when the units loader merges several units). Bits 24 to 31 of token word 0 carry the
+# suffix code of an integer literal.
 
 # ---- character classes
 
@@ -1420,6 +2091,7 @@ $fn:"lx_begin"(ptr src, int64 len, int64 unit) -> int64 {
     st_set(269, 0);
     st_set(270, 0);
     st_set(6, 1);
+    xl_begin();
     $ret 0;
 }
 
@@ -1453,6 +2125,7 @@ $fn:"lx_finish"(int64 cur, int64 virt) -> int64 {
         }
         st_set(263, 0);
         st_set(264, 0);
+        flags <- flags | xl_note(kind);
     }
     st_set(270, flags);
     st_set(258, cur);
@@ -1622,9 +2295,9 @@ $fn:"lx_ident"(int64 cur) -> int64 {
     hash <- hs_fnv(cur, n);
     kw <- tk_kw_lookup(hash, cur, n);
     $if (kw != 0) {
-        lx_put(kw, 0, cur - st_get(256), n);
+        lx_put(kw, 0, cur - st_get(276), n);
     } $else {
-        lx_put(1, hash, cur - st_get(256), n);
+        lx_put(1, hash, cur - st_get(276), n);
     }
     $ret p;
 }
@@ -1654,7 +2327,7 @@ $fn:"lx_dollar"(int64 cur) -> int64 {
     $if (kw == 0) {
         dg_fail_id(46, st_get(266));
     }
-    lx_put(kw, 0, cur - st_get(256), n);
+    lx_put(kw, 0, cur - st_get(276), n);
     $ret p;
 }
 
@@ -1721,10 +2394,13 @@ $fn:"lx_number"(int64 cur) -> int64 {
             p <- p + 1;
         }
     }
+    $if (cnt != 0 && p < end && lx_isid(load_u8(p)) != 0) {
+        p <- xl_number_tail(p, val, tl);
+    }
     $if (cnt == 0 || (p < end && lx_isid(load_u8(p)) != 0)) {
         dg_fail_id(35, tl);
     }
-    lx_put(2, val, cur - st_get(256), p - cur);
+    lx_put(2, val, cur - st_get(276), p - cur);
     $ret p;
 }
 
@@ -1780,6 +2456,9 @@ $fn:"lx_str_walk"(int64 start, int64 dst) -> int64 {
     $var: int64 c <- 0;
     $var: int64 esc <- 0;
     $var: int64 done <- 0;
+    $if (lv_on(6) != 0) {
+        $ret xl_walk(start, dst);
+    }
     $while (done == 0) {
         $if (p >= end) {
             dg_fail_id(53, tl);
@@ -1822,7 +2501,7 @@ $fn:"lx_string"(int64 cur) -> int64 {
     store_i64(entry, n);
     lx_str_walk(cur + 1, entry + 8);
     store_u8(entry + 8 + n, 0);
-    lx_put(3, entry - ar_base(6), cur - st_get(256), last - cur);
+    lx_put(3, entry - ar_base(6), cur - st_get(276), last - cur);
     $ret last;
 }
 
@@ -1909,6 +2588,13 @@ $fn:"lx_oper"(int64 cur) -> int64 {
     $var: int64 kind <- 0;
     $var: int64 n <- 1;
     $var: int64 tl <- st_get(266);
+    $var: int64 ext <- xl_oper(cur);
+    $if (ext == 0) {
+        ext <- xl_char(cur);
+    }
+    $if (ext != 0) {
+        $ret ext;
+    }
     $if (c == 45) {
         kind <- 65;
         $if (c2 == 62) {
@@ -1972,7 +2658,7 @@ $fn:"lx_oper"(int64 cur) -> int64 {
             lx_bad_byte(c, tl);
         }
     }
-    lx_put(kind, 0, cur - st_get(256), n);
+    lx_put(kind, 0, cur - st_get(276), n);
     $ret cur + n;
 }
 
@@ -1991,13 +2677,18 @@ $fn:"lx_scan"() -> int64 {
         lx_put(93, 0, 0, 0);
         virt <- 1;
     } $else $if (res == 2) {
-        lx_put(0, 0, cur - st_get(256), 0);
+        lx_put(0, 0, cur - st_get(276), 0);
     } $else {
         c <- load_u8(cur);
-        $if (c >= 48 && c <= 57) {
+        $if (st_get(416) != 0) {
+            nxt <- xl_path(cur);
+        } $else $if (c >= 48 && c <= 57) {
             nxt <- lx_number(cur);
         } $else $if (c == 95 || lx_isalpha(c) != 0) {
-            nxt <- lx_ident(cur);
+            nxt <- xl_prefixed(cur);
+            $if (nxt == 0) {
+                nxt <- lx_ident(cur);
+            }
         } $else $if (c == 36) {
             nxt <- lx_dollar(cur);
         } $else $if (c == 34) {
@@ -2051,7 +2742,7 @@ $fn:"lx_kind_at"(int64 idx) -> int64 {
 
 # lx_flags_at(idx) -> the TF_* flag bits of token idx, shifted back to their place (TF_FIRST, TF_SPACE).
 $fn:"lx_flags_at"(int64 idx) -> int64 {
-    $ret load_i64(lx_rec(idx)) & ~0xFFFF;
+    $ret load_i64(lx_rec(idx)) & (65536 | 131072);
 }
 
 # lx_line_at(idx) -> line of token idx.
@@ -2137,6 +2828,1158 @@ $fn:"lx_save"() -> int64 {
 # undone).
 $fn:"lx_restore"(int64 mark) -> int64 {
     $ret st_set(271, mark);
+}
+# ---- part: lexer_extensions ----
+# PART lexer_extensions
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
+# PROVIDES xl_*
+# lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of spec/level_one_a_grammar.md): character
+# literals, byte and c strings, integer suffixes, unicode escapes, the range and compound assignment operators and the import path. The
+# lexer calls these through the hooks of LADDER_INTERFACES.md section 7; every one answers "not mine" (0) at level 0 or when the feature of
+# its lexeme is off, so a level-0 compile executes only the early returns.
+
+# xl_begin() -> 0; the end of lx_begin: builds the extended keyword table, sets the base the text offsets count from (the source start,
+# unless the units loader set it), clears the path, suffix and string modes and starts the root unit on the line after its pragma.
+$fn:"xl_begin"() -> int64 {
+    xk_init();
+    $if (st_get(352) == 0) {
+        st_set(276, st_get(256));
+    }
+    st_set(416, 0);
+    st_set(417, 0);
+    st_set(418, 0);
+    st_set(419, 0);
+    st_set(420, 0);
+    $if (st_get(262) == 0 && st_get(322) > 1) {
+        st_set(259, st_get(322));
+        st_set(266, st_get(322));
+        st_set(6, st_get(322));
+    }
+    $ret 0;
+}
+
+# xl_note(kind) -> the suffix bits for the flag word of the token just finished; keeps the kinds of the previous two real tokens and
+# starts path mode after $import and a colon. Clears the suffix.
+$fn:"xl_note"(int64 kind) -> int64 {
+    $var: int64 prev <- st_get(417);
+    $var: int64 sfx <- st_get(419);
+    st_set(418, prev);
+    st_set(417, kind);
+    $if (prev == 129 && kind == 94 && lv_on(2) != 0) {
+        st_set(416, 1);
+    }
+    st_set(419, 0);
+    $ret sfx;
+}
+
+# ---- operators
+
+# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none.
+$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == 46 && c2 == 46 && lv_on(6) != 0) {
+        $if (c3 == 61) {
+            $ret 161 + 768;
+        }
+        $ret 160 + 512;
+    }
+    $if (lv_on(7) == 0) {
+        $ret 0;
+    }
+    $if (c == 47 && c2 == 47 && c3 == 61) {
+        $ret 169 + 768;
+    }
+    $if (c == 60 && c2 == 38 && c3 == 115 && c4 == 61) {
+        $ret 174 + 1024;
+    }
+    $if (c == 62 && c2 == 38 && c3 == 115 && c4 == 61) {
+        $ret 175 + 1024;
+    }
+    $if (c2 != 61) {
+        $ret 0;
+    }
+    $if (c == 43) { $ret 166 + 512; }
+    $if (c == 45) { $ret 167 + 512; }
+    $if (c == 42) { $ret 168 + 512; }
+    $if (c == 37) { $ret 170 + 512; }
+    $if (c == 38) { $ret 171 + 512; }
+    $if (c == 124) { $ret 172 + 512; }
+    $if (c == 94) { $ret 173 + 512; }
+    $ret 0;
+}
+
+# xl_oper(cur) -> the cursor after the range or compound assignment operator at cur (the token is put in the scratch slots), or 0.
+$fn:"xl_oper"(int64 cur) -> int64 {
+    $var: int64 res <- 0;
+    $var: int64 len <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3));
+    $if (res == 0) {
+        $ret 0;
+    }
+    len <- res >&s 8;
+    lx_put(res & 255, 0, cur - st_get(276), len);
+    $ret cur + len;
+}
+
+# ---- unicode escapes and UTF-8
+
+# xl_utf8(cp, dst, n) -> the number of bytes of the UTF-8 form of the code point; they are stored at dst + n unless dst is 0.
+$fn:"xl_utf8"(int64 cp, int64 dst, int64 n) -> int64 {
+    $if (cp < 128) {
+        $if (dst != 0) {
+            store_u8(dst + n, cp);
+        }
+        $ret 1;
+    }
+    $if (cp < 2048) {
+        $if (dst != 0) {
+            store_u8(dst + n, 192 | (cp >&s 6));
+            store_u8(dst + n + 1, 128 | (cp & 63));
+        }
+        $ret 2;
+    }
+    $if (cp < 65536) {
+        $if (dst != 0) {
+            store_u8(dst + n, 224 | (cp >&s 12));
+            store_u8(dst + n + 1, 128 | ((cp >&s 6) & 63));
+            store_u8(dst + n + 2, 128 | (cp & 63));
+        }
+        $ret 3;
+    }
+    $if (dst != 0) {
+        store_u8(dst + n, 240 | (cp >&s 18));
+        store_u8(dst + n + 1, 128 | ((cp >&s 12) & 63));
+        store_u8(dst + n + 2, 128 | ((cp >&s 6) & 63));
+        store_u8(dst + n + 3, 128 | (cp & 63));
+    }
+    $ret 4;
+}
+
+# xl_unicode(p) -> 1 when a well formed \u{H..H} escape starts at the backslash at p (one to six hex digits, a Unicode scalar value), with
+# the code point in SL_XL_CP and its length in source bytes in SL_XL_LEN; else 0.
+$fn:"xl_unicode"(int64 p) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 q <- p + 3;
+    $var: int64 cp <- 0;
+    $var: int64 digits <- 0;
+    $var: int64 dv <- 0;
+    $if (lx_byte(p + 2) != 123) {
+        $ret 0;
+    }
+    $while (q < end) {
+        dv <- lx_dval(load_u8(q));
+        $if (dv >= 16) {
+            $break;
+        }
+        digits <- digits + 1;
+        $if (digits > 6) {
+            $ret 0;
+        }
+        cp <- cp * 16 + dv;
+        q <- q + 1;
+    }
+    $if (digits == 0 || q >= end || load_u8(q) != 125) {
+        $ret 0;
+    }
+    $if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        $ret 0;
+    }
+    st_set(421, cp);
+    st_set(422, q + 1 - p);
+    $ret 1;
+}
+
+# xl_escape(p, tl) -> the decoding of the escape sequence of a string literal that starts at the backslash at p: byte + 256 * length for a
+# one-byte escape (\n \t \r \\ \" \0 \xHH), ESC_UNI + code point * 65536 + length * 256 for \u{...}. Any other escape is the invalid escape
+# error on line tl (an escape cut off by the end of the source is an unterminated string).
+$fn:"xl_escape"(int64 p, int64 tl) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 e <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (p + 1 >= end) {
+        dg_fail_id(53, tl);
+    }
+    e <- load_u8(p + 1);
+    $if (e == 110) { $ret 10 + 512; }
+    $if (e == 116) { $ret 9 + 512; }
+    $if (e == 114) { $ret 13 + 512; }
+    $if (e == 92) { $ret 92 + 512; }
+    $if (e == 34) { $ret 34 + 512; }
+    $if (e == 48) { $ret 512; }
+    $if (e == 120 && p + 3 < end) {
+        hi <- lx_dval(load_u8(p + 2));
+        lo <- lx_dval(load_u8(p + 3));
+        $if (hi < 16 && lo < 16) {
+            $ret hi * 16 + lo + 1024;
+        }
+    }
+    $if (e == 117) {
+        $if (xl_unicode(p) == 0) {
+            dg_fail_id(123, tl);
+        }
+        $ret 0x1000000000000 + st_get(421) * 65536 + st_get(422) * 256;
+    }
+    dg_fail_id(34, tl);
+    $ret 0;
+}
+
+# ---- string literals (plain, byte and c strings)
+
+# xl_walk(start, dst) -> the number of decoded bytes of the string literal whose first byte after the opening quote is at start, as
+# lx_str_walk but for a level with literals: \u{...} is decoded to UTF-8; in a byte string (SL_XL_STRMODE 1) a raw byte of 128 or more
+# and a unicode escape above 127 are errors; in a c string (mode 2) a NUL byte from an escape is an error. The address after the closing
+# quote is left in SL_LX_STREND; with dst 0 it only checks and measures.
+$fn:"xl_walk"(int64 start, int64 dst) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 mode <- st_get(420);
+    $var: int64 p <- start;
+    $var: int64 n <- 0;
+    $var: int64 c <- 0;
+    $var: int64 esc <- 0;
+    $var: int64 uni <- 0;
+    $var: int64 done <- 0;
+    $while (done == 0) {
+        $if (p >= end) {
+            dg_fail_id(53, tl);
+        }
+        c <- load_u8(p);
+        $if (c == 34) {
+            done <- 1;
+            p <- p + 1;
+        } $else {
+            $if (c == 10 || c == 13) {
+                dg_fail_id(41, tl);
+            }
+            $if (c == 0) {
+                dg_fail_id(6, tl);
+            }
+            uni <- -1;
+            $if (c == 92) {
+                esc <- xl_escape(p, tl);
+                $if (esc >= 0x1000000000000) {
+                    uni <- (esc >&s 16) & 2097151;
+                    p <- p + ((esc >&s 8) & 255);
+                } $else {
+                    c <- esc & 255;
+                    p <- p + (esc >&s 8);
+                }
+            } $else {
+                $if (mode == 1 && c >= 128) {
+                    dg_fail_id(124, tl);
+                }
+                p <- p + 1;
+            }
+            $if (uni < 0) {
+                $if (mode == 2 && c == 0) {
+                    dg_fail_id(125, tl);
+                }
+                $if (dst != 0) {
+                    store_u8(dst + n, c);
+                }
+                n <- n + 1;
+            } $else {
+                $if (mode == 1 && uni > 127) {
+                    dg_fail_id(123, tl);
+                }
+                $if (mode == 2 && uni == 0) {
+                    dg_fail_id(125, tl);
+                }
+                n <- n + xl_utf8(uni, dst, n);
+            }
+        }
+    }
+    st_set(274, p);
+    $ret n;
+}
+
+# xl_prefixed(cur) -> the cursor after the byte string b"..." or c string c"..." at cur (token TK_BYTESTR or TK_CSTR, decoded bytes in the
+# string region like a plain string), or 0 when cur does not start one (the prefix must touch the quote).
+$fn:"xl_prefixed"(int64 cur) -> int64 {
+    $var: int64 c <- load_u8(cur);
+    $var: int64 n <- 0;
+    $var: int64 last <- 0;
+    $var: int64 entry <- 0;
+    $var: int64 kind <- 181;
+    $if (st_get(7) < 1 || lv_on(6) == 0) {
+        $ret 0;
+    }
+    $if ((c != 98 && c != 99) || lx_byte(cur + 1) != 34) {
+        $ret 0;
+    }
+    st_set(420, 1);
+    $if (c == 99) {
+        kind <- 182;
+        st_set(420, 2);
+    }
+    n <- lx_str_walk(cur + 2, 0);
+    last <- st_get(274);
+    entry <- ar_alloc(6, 8 + n + 1);
+    store_i64(entry, n);
+    lx_str_walk(cur + 2, entry + 8);
+    store_u8(entry + 8 + n, 0);
+    st_set(420, 0);
+    lx_put(kind, entry - ar_base(6), cur - st_get(276), last - cur);
+    $ret last;
+}
+
+# ---- character literals
+
+# xl_utf8_read(p) -> 0; decodes the UTF-8 sequence that starts at p (shortest form, no surrogate, at most U+10FFFF) into SL_XL_CP and its
+# length into SL_XL_LEN; anything else is the invalid UTF-8 error on the line of the literal.
+$fn:"xl_utf8_read"(int64 p) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 c <- load_u8(p);
+    $var: int64 need <- 0;
+    $var: int64 cp <- 0;
+    $var: int64 lo <- 128;
+    $var: int64 hi <- 191;
+    $var: int64 idx <- 1;
+    $var: int64 b <- 0;
+    $if (c >= 194 && c <= 223) {
+        need <- 1;
+        cp <- c & 31;
+    } $else $if (c >= 224 && c <= 239) {
+        need <- 2;
+        cp <- c & 15;
+        $if (c == 224) {
+            lo <- 160;
+        }
+        $if (c == 237) {
+            hi <- 159;
+        }
+    } $else $if (c >= 240 && c <= 244) {
+        need <- 3;
+        cp <- c & 7;
+        $if (c == 240) {
+            lo <- 144;
+        }
+        $if (c == 244) {
+            hi <- 143;
+        }
+    } $else {
+        dg_fail_id(122, st_get(266));
+    }
+    $while (idx <= need) {
+        $if (p + idx >= end) {
+            dg_fail_id(122, st_get(266));
+        }
+        b <- load_u8(p + idx);
+        $if (b < lo || b > hi) {
+            dg_fail_id(122, st_get(266));
+        }
+        cp <- cp * 64 + (b & 63);
+        lo <- 128;
+        hi <- 191;
+        idx <- idx + 1;
+    }
+    st_set(421, cp);
+    st_set(422, need + 1);
+    $ret 0;
+}
+
+# xl_char_escape(p) -> 0; decodes the escape of a character literal that starts at the backslash at p (\n \t \r \\ \' \" \0 \xHH \u{...}) into
+# SL_XL_CP and SL_XL_LEN. A bad escape is the escape error, a bad \u is the unicode error, the end of the source an unterminated literal.
+$fn:"xl_char_escape"(int64 p) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 e <- 0;
+    $var: int64 cp <- 0 - 1;
+    $var: int64 len <- 2;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (p + 1 >= end) {
+        dg_fail_id(119, tl);
+    }
+    e <- load_u8(p + 1);
+    $if (e == 110) { cp <- 10; }
+    $if (e == 116) { cp <- 9; }
+    $if (e == 114) { cp <- 13; }
+    $if (e == 92 || e == 34 || e == 39) { cp <- e; }
+    $if (e == 48) { cp <- 0; }
+    $if (e == 120 && p + 3 < end) {
+        hi <- lx_dval(load_u8(p + 2));
+        lo <- lx_dval(load_u8(p + 3));
+        $if (hi < 16 && lo < 16) {
+            cp <- hi * 16 + lo;
+            len <- 4;
+        }
+    }
+    $if (e == 117) {
+        $if (xl_unicode(p) == 0) {
+            dg_fail_id(123, tl);
+        }
+        cp <- st_get(421);
+        len <- st_get(422);
+    }
+    $if (cp < 0) {
+        dg_fail_id(121, tl);
+    }
+    st_set(421, cp);
+    st_set(422, len);
+    $ret 0;
+}
+
+# xl_char(cur) -> the cursor after the character literal at cur (token TK_CHAR, value = code point), or 0 when cur is not a quote or the
+# literals are off. One source character or one escape between the quotes, all on one line.
+$fn:"xl_char"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 p <- cur + 1;
+    $var: int64 c <- 0;
+    $if (st_get(7) < 1 || load_u8(cur) != 39 || lv_on(6) == 0) {
+        $ret 0;
+    }
+    $if (p >= end) {
+        dg_fail_id(119, tl);
+    }
+    c <- load_u8(p);
+    $if (c == 39) {
+        dg_fail_id(117, tl);
+    }
+    $if (c == 10 || c == 13) {
+        dg_fail_id(120, tl);
+    }
+    $if (c == 0) {
+        dg_fail_id(6, tl);
+    }
+    $if (c == 92) {
+        xl_char_escape(p);
+    } $else $if (c >= 128) {
+        xl_utf8_read(p);
+    } $else {
+        st_set(421, c);
+        st_set(422, 1);
+    }
+    p <- p + st_get(422);
+    $if (p >= end) {
+        dg_fail_id(119, tl);
+    }
+    c <- load_u8(p);
+    $if (c == 10 || c == 13) {
+        dg_fail_id(120, tl);
+    }
+    $if (c == 0) {
+        dg_fail_id(6, tl);
+    }
+    $if (c != 39) {
+        dg_fail_id(118, tl);
+    }
+    lx_put(180, st_get(421), cur - st_get(276), p + 1 - cur);
+    $ret p + 1;
+}
+
+# ---- integer suffixes
+
+# xl_number_tail(p, val, tl) -> the cursor after an integer suffix at p (the digits end there), the suffix code kept for the token flags,
+# or p unchanged when the identifier run at p is not exactly a suffix (the caller then reports the malformed literal). A value that does
+# not fit the suffix type is the suffix range error on line tl.
+$fn:"xl_number_tail"(int64 p, uint64 val, int64 tl) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 q <- p;
+    $var: int64 code <- 0;
+    $var: int64 bits <- 0;
+    $var: uint64 lim <- 0;
+    $if (st_get(7) < 1 || lv_on(6) == 0) {
+        $ret p;
+    }
+    $while (q < end && lx_isid(load_u8(q)) != 0) {
+        q <- q + 1;
+    }
+    code <- xk_suffix(p, q - p);
+    $if (code == 0) {
+        $ret p;
+    }
+    bits <- xk_suffix_bits(code);
+    $if (bits < 64 || xk_suffix_signed(code) != 0) {
+        lim <- 1 <&s bits;
+        $if (xk_suffix_signed(code) != 0) {
+            lim <- 1 <&s (bits - 1);
+        }
+        $if (val >= lim) {
+            dg_fail_id(115, tl);
+        }
+    }
+    st_set(419, code <&s 24);
+    $ret q;
+}
+
+# ---- import paths
+
+# xl_path_byte(c) -> 1 for a byte allowed in an import path: letters, digits, _ . / $ :
+$fn:"xl_path_byte"(int64 c) -> int64 {
+    $ret lx_isid(c) != 0 || c == 46 || c == 47 || c == 36 || c == 58;
+}
+
+# xl_path(cur) -> the cursor after the import path at cur (token TK_PATH): all bytes up to the next semicolon (up to the line end under
+# --eol-semicolons), without the white space at its end. An empty path, a path longer than MAX_PATH bytes and a path with a line feed or
+# a byte outside letters, digits and _ . / $ : (blanks and { } , excepted: those spell the import forms the loader rejects) is the invalid
+# path error.
+$fn:"xl_path"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 p <- cur;
+    $var: int64 last <- 0;
+    $var: int64 c <- 0;
+    $var: int64 eol <- st_flag(1);
+    st_set(416, 0);
+    $while (p < end) {
+        c <- load_u8(p);
+        $if (c == 59 || (eol != 0 && c == 10)) {
+            $break;
+        }
+        p <- p + 1;
+    }
+    last <- p;
+    $while (last > cur && (load_u8(last - 1) == 32 || load_u8(last - 1) == 9 || load_u8(last - 1) == 13 || load_u8(last - 1) == 10)) {
+        last <- last - 1;
+    }
+    $if (last == cur || last - cur > 1024) {
+        dg_fail_id(100, tl);
+    }
+    p <- cur;
+    $while (p < last) {
+        c <- load_u8(p);
+        $if (c == 0) {
+            dg_fail_id(6, tl);
+        }
+        $if (xl_path_byte(c) == 0 && c != 32 && c != 9 && c != 123 && c != 125 && c != 44) {
+            dg_fail_id(100, tl);
+        }
+        p <- p + 1;
+    }
+    lx_put(184, 0, cur - st_get(276), last - cur);
+    $ret last;
+}
+# ---- part: units_loader ----
+# PART units_loader
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,syscalls,messages,diagnostics,regions,levels,tokens,token_extensions,lexer,lexer_extensions
+# PROVIDES un_*
+# units_loader.vtra : the $import loader (rules unit.* of spec/level_one_a_semantics.md): textual, once only, post-order, paths relative to
+# the importing unit, depth and unit limits, cycle detection, diagnostics that name the unit and line of the statement.
+#
+# un_load_all(src, len) lexes the root, then every imported unit depth first: each unit is lexed once for discovery (no tokens kept; the
+# import and export statements at the top level are noted and checked) and its imports are opened in source order; the order of completion
+# is the post-order. A second pass lexes every unit in that order and appends its tokens to the token region without the import and export
+# statements and without the end-of-file token of every unit but the root, which is last. All units sit back to back in the source region;
+# token text offsets count from SL_UN_BASE, the start of the root. Every token keeps its unit number; un_sync switches the name the
+# diagnostics print when the parser moves into another unit.
+
+$buf[uint8:294912] un_tab;
+$buf[uint8:32768] un_ord;
+
+# un_get(unit, field) -> a field (UN_*) of the unit record.
+$fn:"un_get"(int64 unit, int64 field) -> int64 {
+    $ret load_i64(un_tab + unit * 72 + field * 8);
+}
+
+# un_put(unit, field, val) -> val.
+$fn:"un_put"(int64 unit, int64 field, int64 val) -> int64 {
+    store_i64(un_tab + unit * 72 + field * 8, val);
+    $ret val;
+}
+
+# un_name(unit) -> the NUL-terminated name of a unit as diagnostics print it (the root: argv[1] verbatim).
+$fn:"un_name"(int64 unit) -> int64 {
+    $ret un_get(unit, 0);
+}
+
+# un_sync(rec) -> 0; the cursor moved to the token record at rec: when it belongs to another unit than the current one the source name
+# of the diagnostics follows. A no-op until imports were loaded.
+$fn:"un_sync"(int64 rec) -> int64 {
+    $var: int64 unit <- 0;
+    $if (st_get(352) == 0) {
+        $ret 0;
+    }
+    unit <- load_i64(rec + 8) >&s 40;
+    $if (unit != st_get(353)) {
+        dg_set_source(un_name(unit));
+        st_set(353, unit);
+    }
+    $ret 0;
+}
+
+# un_fail(unit, id, line) -> never returns; the message id at the line of a statement of the unit, naming that unit.
+$fn:"un_fail"(int64 unit, int64 id, int64 line) -> int64 {
+    dg_set_source(un_name(unit));
+    $ret dg_fail_id(id, line);
+}
+
+# un_dup(text, len) -> the address of a NUL-terminated copy in the unit string region.
+$fn:"un_dup"(int64 text, int64 len) -> int64 {
+    $var: int64 copy <- ar_alloc(12, len + 1);
+    sr_copy(copy, text, len);
+    store_u8(copy + len, 0);
+    $ret copy;
+}
+
+# ---- path handling
+
+# un_dirlen(text) -> the length of the directory part of a path: the bytes up to and including the last slash (0 when there is none).
+$fn:"un_dirlen"(int64 text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $while (n > 0 && load_u8(text + n - 1) != 47) {
+        n <- n - 1;
+    }
+    $ret n;
+}
+
+# un_normalize(dst, text, len) -> the length of the normalized path written to dst (NUL terminated, dst has room for len + 1 bytes): "."
+# segments and repeated slashes removed, "x/.." pairs removed, a leading ".." and the root slash kept.
+$fn:"un_normalize"(int64 dst, int64 text, int64 len) -> int64 {
+    $var: int64 ol <- 0;
+    $var: int64 base <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 start <- 0;
+    $var: int64 sl <- 0;
+    $var: int64 ls <- 0;
+    $var: int64 pop <- 0;
+    $if (len > 0 && load_u8(text) == 47) {
+        store_u8(dst, 47);
+        ol <- 1;
+        base <- 1;
+    }
+    $while (idx < len) {
+        start <- idx;
+        $while (idx < len && load_u8(text + idx) != 47) {
+            idx <- idx + 1;
+        }
+        sl <- idx - start;
+        idx <- idx + 1;
+        pop <- 0;
+        $if (sl == 2 && load_u8(text + start) == 46 && load_u8(text + start + 1) == 46 && ol > base) {
+            ls <- ol;
+            $while (ls > base && load_u8(dst + ls - 1) != 47) {
+                ls <- ls - 1;
+            }
+            pop <- 1;
+            $if (ol - ls == 2 && load_u8(dst + ls) == 46 && load_u8(dst + ls + 1) == 46) {
+                pop <- 0;
+            }
+        }
+        $if (sl == 0 || (sl == 1 && load_u8(text + start) == 46)) {
+            $continue;
+        }
+        $if (pop != 0) {
+            ol <- base;
+            $if (ls > base) {
+                ol <- ls - 1;
+            }
+            $continue;
+        }
+        $if (ol > base) {
+            store_u8(dst + ol, 47);
+            ol <- ol + 1;
+        }
+        sr_copy(dst + ol, text + start, sl);
+        ol <- ol + sl;
+    }
+    store_u8(dst + ol, 0);
+    $ret ol;
+}
+
+# un_seg_ok(text, from, to) -> 1 when the segment text[from, to) is a usable file name part: not empty, not "." and not "..".
+$fn:"un_seg_ok"(int64 text, int64 from, int64 to) -> int64 {
+    $var: int64 n <- to - from;
+    $if (n <= 0) {
+        $ret 0;
+    }
+    $if (n == 1 && load_u8(text + from) == 46) {
+        $ret 0;
+    }
+    $if (n == 2 && load_u8(text + from) == 46 && load_u8(text + from + 1) == 46) {
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# un_form_check(unit, path, plen, line) -> 0; a path that holds a blank, a brace or a comma spells an alias or a brace list: the
+# unsupported import form.
+$fn:"un_form_check"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $while (idx < plen) {
+        c <- load_u8(path + idx);
+        $if (c == 32 || c == 9 || c == 123 || c == 125 || c == 44) {
+            un_fail(unit, 101, line);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_root_path(unit, path, plen, line) -> the address of the joined text of a $name::a::b path (DIR/a/b, length in SL_UN_JLEN) in the
+# scratch region. $std and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
+$fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 q <- 1;
+    $var: int64 nlen <- 0;
+    $var: int64 dir <- 0;
+    $var: int64 dlen <- 0;
+    $var: int64 out <- 0;
+    $var: int64 ol <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 seg <- 0;
+    $var: int64 c <- 0;
+    $while (q < plen && load_u8(path + q) != 58) {
+        q <- q + 1;
+    }
+    nlen <- q - 1;
+    $if (nlen == 0 || q + 1 >= plen || load_u8(path + q + 1) != 58) {
+        un_fail(unit, 100, line);
+    }
+    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 || sr_eq(path + 1, "lib", 3) != 0)) {
+        un_fail(unit, 101, line);
+    }
+    dir <- lv_roots_find(path + 1, nlen);
+    $if (dir == 0) {
+        un_fail(unit, 102, line);
+    }
+    dlen <- lv_roots_dirlen(path + 1, nlen);
+    out <- ar_alloc(11, dlen + plen + 8);
+    sr_copy(out, dir, dlen);
+    store_u8(out + dlen, 47);
+    ol <- dlen + 1;
+    seg <- ol;
+    idx <- q + 2;
+    $while (idx < plen) {
+        c <- load_u8(path + idx);
+        $if (c == 58) {
+            $if (idx + 1 >= plen || load_u8(path + idx + 1) != 58 || un_seg_ok(out, seg, ol) == 0) {
+                un_fail(unit, 100, line);
+            }
+            store_u8(out + ol, 47);
+            ol <- ol + 1;
+            seg <- ol;
+            idx <- idx + 2;
+        } $else {
+            $if (lx_isid(c) == 0 && c != 46) {
+                un_fail(unit, 100, line);
+            }
+            store_u8(out + ol, c);
+            ol <- ol + 1;
+            idx <- idx + 1;
+        }
+    }
+    $if (un_seg_ok(out, seg, ol) == 0) {
+        un_fail(unit, 100, line);
+    }
+    st_set(365, ol);
+    $ret out;
+}
+
+# un_rel_path(unit, path, plen, line) -> the address of the joined text of a ./a/b or ../a/b path (the directory of the importing unit
+# followed by the file part, length in SL_UN_JLEN) in the scratch region. A tail ::Symbol after the file part is ignored.
+$fn:"un_rel_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 file <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 ls <- 0;
+    $var: int64 key <- un_get(unit, 1);
+    $var: int64 dl <- un_dirlen(key);
+    $var: int64 out <- 0;
+    $var: int64 c <- 0;
+    $if ((plen < 2 || load_u8(path) != 46 || load_u8(path + 1) != 47)
+        && (plen < 3 || load_u8(path) != 46 || load_u8(path + 1) != 46 || load_u8(path + 2) != 47)) {
+        un_fail(unit, 100, line);
+    }
+    file <- plen;
+    idx <- 0;
+    $while (idx < plen) {
+        $if (load_u8(path + idx) == 58) {
+            file <- idx;
+            $break;
+        }
+        idx <- idx + 1;
+    }
+    $if (file < plen) {
+        $if (file + 2 >= plen || load_u8(path + file + 1) != 58) {
+            un_fail(unit, 100, line);
+        }
+        idx <- file + 2;
+        $while (idx < plen) {
+            $if (lx_isid(load_u8(path + idx)) == 0) {
+                un_fail(unit, 100, line);
+            }
+            idx <- idx + 1;
+        }
+    }
+    idx <- 0;
+    $while (idx < file) {
+        c <- load_u8(path + idx);
+        $if (lx_isid(c) == 0 && c != 46 && c != 47) {
+            un_fail(unit, 100, line);
+        }
+        idx <- idx + 1;
+    }
+    ls <- file;
+    $while (ls > 0 && load_u8(path + ls - 1) != 47) {
+        ls <- ls - 1;
+    }
+    $if (un_seg_ok(path, ls, file) == 0) {
+        un_fail(unit, 100, line);
+    }
+    out <- ar_alloc(11, dl + file + 8);
+    sr_copy(out, key, dl);
+    sr_copy(out + dl, path, file);
+    st_set(365, dl + file);
+    $ret out;
+}
+
+# un_find(key, klen) -> the index of the unit whose normalized path is the text, or -1.
+$fn:"un_find"(int64 key, int64 klen) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 other <- 0;
+    $while (idx < st_get(354)) {
+        other <- un_get(idx, 1);
+        $if (sr_len(other) == klen && sr_eq(other, key, klen) != 0) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# ---- reading a unit
+
+# un_read(importer, line, key) -> the new unit index; opens and reads the file into the source region (after every unit read so far),
+# checks its pragma against the effective level and records it. A file that cannot be opened or read is the host error with the errno
+# on the line of the import in the importing unit.
+$fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
+    $var: int64 unit <- st_get(354);
+    $var: int64 fd <- sy_open_retry(key, 0, 0);
+    $var: int64 start <- ar_mark(0);
+    $var: int64 base <- 0;
+    $var: int64 got <- 0;
+    $var: int64 src <- 0;
+    $var: int64 skip <- 0;
+    $if (fd < 0) {
+        dg_set_source(un_name(importer));
+        dg_fail_errno(6, mg_text(106), 0 - fd, line);
+    }
+    base <- ar_alloc(0, 8);
+    got <- sy_read_all(fd, base, ar_left(0) + 8);
+    sy_close(fd);
+    $if (got == (-4096)) {
+        st_set(6, line);
+        dg_set_source(un_name(importer));
+        dg_fail_region(0, 0);
+    }
+    $if (got < 0) {
+        dg_set_source(un_name(importer));
+        dg_fail_errno(6, mg_text(106), 0 - got, line);
+    }
+    ar_rewind(0, start);
+    src <- ar_alloc(0, got);
+    st_set(354, unit + 1);
+    un_put(unit, 0, key);
+    un_put(unit, 1, key);
+    un_put(unit, 2, src);
+    un_put(unit, 3, got);
+    un_put(unit, 4, 0);
+    un_put(unit, 6, 0);
+    un_put(unit, 7, 0);
+    un_put(unit, 8, 1);
+    dg_set_source(key);
+    skip <- lv_pragma(src, got);
+    $if (skip > 0) {
+        $if (st_get(324) != st_get(7)) {
+            dg_fail_id(99, st_get(325));
+        }
+        un_put(unit, 8, st_get(326));
+    }
+    un_put(unit, 5, skip);
+    $ret unit;
+}
+
+# un_resolve(importer, path, plen, line, depth) -> the index of a newly read unit for the import path of a statement of the importing unit,
+# or -1 when that unit is already loaded; an unit still being loaded is an import cycle. depth is the nesting depth the new unit would have.
+$fn:"un_resolve"(int64 importer, int64 path, int64 plen, int64 line, int64 depth) -> int64 {
+    $var: int64 mark <- ar_mark(11);
+    $var: int64 joined <- 0;
+    $var: int64 norm <- 0;
+    $var: int64 nlen <- 0;
+    $var: int64 found <- 0;
+    $var: int64 key <- 0;
+    $var: int64 unit <- 0;
+    un_form_check(importer, path, plen, line);
+    $if (load_u8(path) == 36) {
+        joined <- un_root_path(importer, path, plen, line);
+    } $else {
+        joined <- un_rel_path(importer, path, plen, line);
+    }
+    norm <- ar_alloc(11, st_get(365) + 16);
+    nlen <- un_normalize(norm, joined, st_get(365));
+    sr_copy(norm + nlen, ".vtra", 5 + 1);
+    nlen <- nlen + 5;
+    found <- un_find(norm, nlen);
+    $if (found >= 0) {
+        $if (un_get(found, 4) == 1) {
+            un_fail(importer, 103, line);
+        }
+        ar_rewind(11, mark);
+        $ret -1;
+    }
+    $if (depth > 64) {
+        un_fail(importer, 104, line);
+    }
+    $if (st_get(354) >= 4096) {
+        un_fail(importer, 105, line);
+    }
+    key <- un_dup(norm, nlen);
+    ar_rewind(11, mark);
+    unit <- un_read(importer, line, key);
+    $ret unit;
+}
+
+# ---- discovery
+
+# un_set_line(unit) -> 0; the lexer just started on the unit: continue on the line after its pragma.
+$fn:"un_set_line"(int64 unit) -> int64 {
+    $var: int64 line <- un_get(unit, 8);
+    $if (line > 1) {
+        st_set(259, line);
+        st_set(266, line);
+        st_set(6, line);
+    }
+    $ret 0;
+}
+
+# un_scan_import(line) -> 0; the scratch token is the $import at the top level of the unit being scanned: reads the colon, the path and the
+# semicolon and appends an import record. Anything else is the level-0 "expected" error.
+$fn:"un_scan_import"(int64 line) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $var: int64 rec <- 0;
+    $if (kind != 94) {
+        dg_fail_expected("':'", st_get(266));
+    }
+    kind <- lx_scan();
+    $if (kind != 184) {
+        dg_fail_expected(xk_spelling(184), st_get(266));
+    }
+    rec <- ar_alloc(12, 24);
+    store_i64(rec, st_get(276) + st_get(268));
+    store_i64(rec + 8, st_get(269));
+    store_i64(rec + 16, line);
+    $if (st_get(358) == 0) {
+        st_set(359, rec);
+    }
+    st_add(358, 1);
+    kind <- lx_scan();
+    $if (kind != 93) {
+        dg_fail_expected("';'", st_get(266));
+    }
+    $ret 0;
+}
+
+# un_scan_export(unit, line) -> 0; the scratch token is the $export at the top level: checks the shape colon, ($all or a brace block),
+# semicolon. The statement has no effect.
+$fn:"un_scan_export"(int64 unit, int64 line) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $var: int64 depth <- 0;
+    $if (kind != 94) {
+        un_fail(unit, 107, line);
+    }
+    kind <- lx_scan();
+    $if (kind == 88) {
+        depth <- 1;
+        $while (depth > 0) {
+            kind <- lx_scan();
+            $if (kind == 0) {
+                un_fail(unit, 107, line);
+            }
+            $if (kind == 88) {
+                depth <- depth + 1;
+            }
+            $if (kind == 89) {
+                depth <- depth - 1;
+            }
+        }
+    } $else $if (kind != 151) {
+        un_fail(unit, 107, line);
+    }
+    kind <- lx_scan();
+    $if (kind != 93) {
+        un_fail(unit, 107, line);
+    }
+    $ret 0;
+}
+
+# un_scan(unit) -> 0; lexes the whole unit without keeping tokens (every lexical error ends the run here, naming the unit) and records the
+# import statements at its top level.
+$fn:"un_scan"(int64 unit) -> int64 {
+    $var: int64 skip <- un_get(unit, 5);
+    $var: int64 kind <- 1;
+    $var: int64 depth <- 0;
+    $var: int64 line <- 0;
+    $var: int64 mark <- ar_mark(6);
+    dg_set_source(un_name(unit));
+    st_set(276, st_get(356));
+    lx_begin(un_get(unit, 2) + skip, un_get(unit, 3) - skip, unit);
+    un_set_line(unit);
+    st_set(358, 0);
+    st_set(359, 0);
+    $while (kind != 0) {
+        kind <- lx_scan();
+        line <- st_get(266);
+        $if (kind == 88) {
+            depth <- depth + 1;
+        }
+        $if (kind == 89 && depth > 0) {
+            depth <- depth - 1;
+        }
+        $if (depth == 0 && kind == 129) {
+            un_scan_import(line);
+        }
+        $if (depth == 0 && kind == 130) {
+            un_scan_export(unit, line);
+        }
+    }
+    ar_rewind(6, mark);
+    un_put(unit, 6, st_get(359));
+    un_put(unit, 7, st_get(358));
+    $ret 0;
+}
+
+# un_visit(unit, depth) -> 0; discovery of one unit: scan it, then open its imports in source order (each new unit recursively), then
+# append it to the post-order.
+$fn:"un_visit"(int64 unit, int64 depth) -> int64 {
+    $var: int64 nimp <- 0;
+    $var: int64 imps <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 child <- 0;
+    un_put(unit, 4, 1);
+    un_scan(unit);
+    nimp <- un_get(unit, 7);
+    imps <- un_get(unit, 6);
+    $while (idx < nimp) {
+        rec <- imps + idx * 24;
+        child <- un_resolve(unit, load_i64(rec), load_i64(rec + 8), load_i64(rec + 16), depth + 1);
+        $if (child >= 0) {
+            un_visit(child, depth + 1);
+        }
+        idx <- idx + 1;
+    }
+    un_put(unit, 4, 2);
+    store_i64(un_ord + st_get(355) * 8, unit);
+    st_add(355, 1);
+    $ret 0;
+}
+
+# ---- the storing pass
+
+# un_drop(kind) -> 1 when the token of the store pass belongs to an import or export statement at the top level (it is not kept); keeps the
+# brace depth and the statement state in the slots.
+$fn:"un_drop"(int64 kind) -> int64 {
+    $var: int64 drop <- st_get(360);
+    $if (drop == 1) {
+        $if (kind == 93) {
+            st_set(360, 0);
+        }
+        $ret 1;
+    }
+    $if (drop == 2) {
+        $if (kind == 88) {
+            st_add(361, 1);
+        }
+        $if (kind == 89) {
+            st_add(361, -1);
+        }
+        $if (kind == 93 && st_get(361) == 0) {
+            st_set(360, 0);
+        }
+        $ret 1;
+    }
+    $if (kind == 88) {
+        st_add(362, 1);
+    }
+    $if (kind == 89 && st_get(362) > 0) {
+        st_add(362, -1);
+    }
+    $if (st_get(362) == 0 && kind == 129) {
+        st_set(360, 1);
+        $ret 1;
+    }
+    $if (st_get(362) == 0 && kind == 130) {
+        st_set(360, 2);
+        st_set(361, 0);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# un_store(unit, last) -> 0; lexes the unit again and appends its tokens to the token region, without its import and export statements and,
+# unless last is 1, without its end-of-file token.
+$fn:"un_store"(int64 unit, int64 last) -> int64 {
+    $var: int64 skip <- un_get(unit, 5);
+    $var: int64 kind <- 1;
+    $var: int64 keep <- 0;
+    st_set(360, 0);
+    st_set(361, 0);
+    st_set(362, 0);
+    dg_set_source(un_name(unit));
+    st_set(276, st_get(356));
+    lx_begin(un_get(unit, 2) + skip, un_get(unit, 3) - skip, unit);
+    un_set_line(unit);
+    $while (kind != 0) {
+        kind <- lx_scan();
+        keep <- 1 - un_drop(kind);
+        $if (kind == 0 && last == 0) {
+            keep <- 0;
+        }
+        $if (keep != 0) {
+            lx_store();
+            st_add(364, 1);
+        }
+    }
+    $ret 0;
+}
+
+# un_load_all(src, len) -> the index of the first token; the root is already in the source region at src (len bytes, its pragma, if any,
+# is the first SL_LV_SKIP bytes). Loads the imports, merges every unit in post-order into the token region and leaves SL_LX_UFIRST and
+# SL_LX_UCOUNT as lx_unit does.
+$fn:"un_load_all"(int64 src, int64 len) -> int64 {
+    $var: int64 arg <- load_i64(st_get(2) + 8);
+    $var: int64 mark <- ar_mark(11);
+    $var: int64 tmp <- ar_alloc(11, sr_len(arg) + 16);
+    $var: int64 nl <- un_normalize(tmp, arg, sr_len(arg));
+    $var: int64 first <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 total <- 0;
+    un_put(0, 0, arg);
+    un_put(0, 1, un_dup(tmp, nl));
+    ar_rewind(11, mark);
+    un_put(0, 2, src);
+    un_put(0, 3, len);
+    un_put(0, 4, 0);
+    un_put(0, 5, st_get(321));
+    un_put(0, 8, st_get(322));
+    st_set(354, 1);
+    st_set(355, 0);
+    st_set(356, src);
+    st_set(352, 1);
+    un_visit(0, 0);
+    first <- ar_used(1) // 32;
+    total <- st_get(355);
+    st_set(364, 0);
+    $while (idx < total) {
+        un_store(load_i64(un_ord + idx * 8), idx == total - 1);
+        idx <- idx + 1;
+    }
+    st_set(272, first);
+    st_set(273, st_get(364));
+    dg_set_source(un_name(0));
+    st_set(353, 0);
+    $if (st_get(354) == 1) {
+        st_set(352, 0);
+    }
+    $ret first;
 }
 # ---- part: token_dump ----
 # PART token_dump
@@ -2267,11 +4110,22 @@ $fn:"td_token"(int64 kind, int64 line, int64 val, int64 off, int64 len, int64 ba
     } $else $if (kind == 2) {
         td_byte(32);
         td_dec(val);
-    } $else $if (kind == 3) {
+        $if (xk_scratch_suffix() != 0) {
+            td_byte(32);
+            td_cstr(xk_suffix_name(xk_scratch_suffix()));
+        }
+    } $else $if (kind == 3 || kind == 181 || kind == 182) {
         td_byte(32);
         td_dec(lx_str_len(val));
         td_cstr(" \"");
         td_escape(lx_str_ptr(val), lx_str_len(val));
+        td_byte(34);
+    } $else $if (kind == 180) {
+        td_byte(32);
+        td_dec(val);
+    } $else $if (kind == 184) {
+        td_cstr(" \"");
+        td_mem(base + off, len);
         td_byte(34);
     }
     td_byte(10);
@@ -2299,6 +4153,7 @@ $fn:"td_stored"(int64 first, int64 base, int64 fd) -> int64 {
     st_set(289, fd);
     $while (kind != 0) {
         kind <- lx_kind_at(idx);
+        st_set(270, lx_flags_at(idx) | (xk_rec_suffix(lx_rec(idx)) <&s 24));
         td_token(kind, lx_line_at(idx), lx_value_at(idx), lx_text_at(idx), lx_rawlen_at(idx), base);
         idx <- idx + 1;
     }
@@ -2323,8 +4178,9 @@ $fn:"tc_init"() -> int64 {
     $var: int64 count <- st_get(273);
     st_set(513, ar_at(1, first * 32));
     st_set(514, ar_at(1, (first + count - 1) * 32));
-    st_set(515, st_get(256));
+    st_set(515, st_get(276));
     st_set(512, st_get(513));
+    un_sync(st_get(512));
     st_set(6, load_i64(st_get(512) + 8) & 0xFFFFFFFFFF);
     $ret 0;
 }
@@ -2375,6 +4231,7 @@ $fn:"tc_next"() -> int64 {
     $var: int64 cur <- st_get(512);
     $if (cur < st_get(514)) {
         cur <- st_set(512, cur + 32);
+        un_sync(cur);
     }
     st_set(6, load_i64(cur + 8) & 0xFFFFFFFFFF);
     $ret load_i64(cur) & 0xFFFF;
@@ -2397,6 +4254,7 @@ $fn:"tc_mark"() -> int64 {
 # tc_reset(mark) -> 0; puts the cursor back on the token it was on at tc_mark (tokens are never consumed).
 $fn:"tc_reset"(int64 mark) -> int64 {
     st_set(512, mark);
+    un_sync(mark);
     st_set(6, load_i64(mark + 8) & 0xFFFFFFFFFF);
     $ret 0;
 }
@@ -2428,6 +4286,7 @@ $fn:"tc_spelling"(int64 kind) -> ptr {
     $if (kind >= 16 && kind <= 27) { $ret tc_spelling_keyword(kind); }
     $if (kind >= 32 && kind <= 37) { $ret tc_spelling_sys(kind); }
     $if (kind >= 64 && kind <= 95) { $ret tc_spelling_operator(kind); }
+    $if (kind >= 128 && kind < 192) { $ret xk_spelling(kind); }
     $ret "?";
 }
 
@@ -2854,11 +4713,346 @@ $fn:"sm_fn_new"(int64 hash, ptr name, int64 len) -> int64 {
 $fn:"sm_label"(int64 rec) -> int64 {
     $ret load_i64(rec + 3 * 8);
 }
+# ---- part: sized_integers ----
+# PART sized_integers
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,messages,diagnostics,regions,levels,nodes,symbols
+# PROVIDES sz_*
+# sized_integers.vtra : the sized integer types of language level 1a (int8 int16 int32 uint16 uint32; usize and isize are the names of
+# uint64 and int64): widths, signedness, the fit test of a value, canonical narrowing, the implicit conversion check of a store, the cast
+# rule, the shared 64-bit operator semantics of the run-time language (also used by the constants evaluator) and the parameter type table
+# that the pre-scan fills and call checking reads (spec/level_one_a_semantics.md sections 2 and 3; contract LADDER_INTERFACES.md 6.2).
+# Every function that a level-0 compile can reach tests the level first and returns the "not mine" value, so a level-0 compile executes
+# the old code plus a few early returns. Pure helpers (widths, fit, extension, operators) carry no level test: they only ever see the
+# eight level-0 kinds at level 0.
+# A value of a sized type is held canonical: zero-extended for the unsigned kinds, sign-extended for the signed kinds.
+
+$buf[uint8:2048] sz_pending;
+
+# sz_is(name, len, text) -> 1 when the name bytes equal the NUL-terminated text.
+$fn:"sz_is"(ptr name, int64 len, ptr text) -> int64 {
+    $ret sr_eq_slice(name, len, text, sr_len(text));
+}
+
+# sz_builtin(name, len) -> the type kind of int8 int16 int32 uint16 uint32 usize isize (usize and isize are uint64 and int64) when the
+# sized feature is on, else 0.
+$fn:"sz_builtin"(ptr name, int64 len) -> int64 {
+    $if (lv_on(4) == 0) { $ret 0; }
+    $if (sz_is(name, len, "int8") != 0) { $ret 9; }
+    $if (sz_is(name, len, "int16") != 0) { $ret 10; }
+    $if (sz_is(name, len, "int32") != 0) { $ret 11; }
+    $if (sz_is(name, len, "uint16") != 0) { $ret 12; }
+    $if (sz_is(name, len, "uint32") != 0) { $ret 13; }
+    $if (sz_is(name, len, "usize") != 0) { $ret 2; }
+    $if (sz_is(name, len, "isize") != 0) { $ret 1; }
+    $ret 0;
+}
+
+# sz_reserved(name, len) -> 1 when the name is one of the seven names that no struct, buffer, function or constant may take.
+$fn:"sz_reserved"(ptr name, int64 len) -> int64 {
+    $ret sz_builtin(name, len) != 0;
+}
+
+# sz_unsupported_hide(name, len) -> 1 when a name that level 0 reports as an unsupported Language-1 type is a supported type now.
+$fn:"sz_unsupported_hide"(ptr name, int64 len) -> int64 {
+    $ret sz_builtin(name, len) != 0;
+}
+
+# sz_width(kind) -> the width in bits: 8 for uint8, bool and int8, 16, 32, else 64.
+$fn:"sz_width"(int64 kind) -> int64 {
+    $if (kind == 3 || kind == 4 || kind == 9) { $ret 8; }
+    $if (kind == 10 || kind == 12) { $ret 16; }
+    $if (kind == 11 || kind == 13) { $ret 32; }
+    $ret 64;
+}
+
+# sz_signed(kind) -> 1 for the five signed integer kinds int8 int16 int32 int64 (and nothing else).
+$fn:"sz_signed"(int64 kind) -> int64 {
+    $ret kind == 1 || (kind >= 9 && kind <= 11);
+}
+
+# sz_is_sized(kind) -> 1 for the five kinds that language level 1a adds.
+$fn:"sz_is_sized"(int64 kind) -> int64 {
+    $ret kind >= 9 && kind <= 13;
+}
+
+# sz_is_int(kind) -> 1 for every integer kind (the three of level 0 that are integers and the five new ones; not bool, ptr, struct).
+$fn:"sz_is_int"(int64 kind) -> int64 {
+    $ret kind == 1 || kind == 2 || kind == 3 || (kind >= 9 && kind <= 13);
+}
+
+# sz_const_type_ok(kind) -> 1 when a constant may have the kind: an integer kind or bool.
+$fn:"sz_const_type_ok"(int64 kind) -> int64 {
+    $ret sz_is_int(kind) != 0 || kind == 4;
+}
+
+# sz_base_set(kind) -> 1 for the kinds of level 0 between which every store is accepted: int64 uint64 uint8 bool ptr struct.
+$fn:"sz_base_set"(int64 kind) -> int64 {
+    $ret kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 7;
+}
+
+# sz_suffix_type(code) -> the type word of an integer literal suffix code (SFX_*); TY_LIT for no suffix.
+$fn:"sz_suffix_type"(int64 code) -> int64 {
+    $if (code == 1) { $ret 3; }
+    $if (code == 2) { $ret 9; }
+    $if (code == 3) { $ret 12; }
+    $if (code == 4) { $ret 10; }
+    $if (code == 5) { $ret 13; }
+    $if (code == 6) { $ret 11; }
+    $if (code == 7 || code == 9) { $ret 2; }
+    $if (code == 8 || code == 10) { $ret 1; }
+    $ret 8;
+}
+
+# sz_extend(kind, val) -> the canonical value of the 64-bit pattern in the kind: truncated to the width, then zero-extended (unsigned) or
+# sign-extended (signed); bool becomes 0 or 1; a 64-bit kind keeps the pattern.
+$fn:"sz_extend"(int64 kind, int64 val) -> int64 {
+    $var: int64 w <- sz_width(kind);
+    $var: uint64 u <- 0;
+    $if (kind == 4) { $ret val != 0; }
+    $if (w >= 64) { $ret val; }
+    $if (sz_signed(kind) != 0) {
+        $ret (val <&s (64 - w)) >&s (64 - w);
+    }
+    u <- val <&s (64 - w);
+    $ret u >&s (64 - w);
+}
+
+# sz_fits(kind, pattern) -> 1 when the 64-bit pattern is a value of the kind (const.range): signed kinds read the pattern as signed, the
+# unsigned kinds of less than 64 bits need pattern < 2^width, bool is 0 or 1, the 64-bit kinds and every non-integer kind take any pattern.
+$fn:"sz_fits"(int64 kind, int64 pattern) -> int64 {
+    $if (kind == 4) { $ret pattern == 0 || pattern == 1; }
+    $if (sz_is_int(kind) == 0 || sz_width(kind) >= 64) { $ret 1; }
+    $ret sz_extend(kind, pattern) == pattern;
+}
+
+# sz_unary_kind(op, ck) -> the result kind of - and ~ over an operand of kind ck for the new kinds (uint16 and uint32 give int64, the
+# signed ones keep their kind), -1 for every kind of level 0 (the level-0 rule applies).
+$fn:"sz_unary_kind"(int64 op, int64 ck) -> int64 {
+    $if (ck < 9 || ck > 13) { $ret -1; }
+    $if (ck == 12 || ck == 13) { $ret 1; }
+    $ret ck;
+}
+
+# sz_compare(op, l, r, sgn) -> 0 or 1: the comparison operator token kind over the two patterns, signed when sgn is 1, else unsigned.
+$fn:"sz_compare"(int64 op, int64 l, int64 r, int64 sgn) -> int64 {
+    $var: uint64 ul <- l;
+    $var: uint64 ur <- r;
+    $if (op == 75) { $ret l == r; }
+    $if (op == 76) { $ret l != r; }
+    $if (sgn != 0) {
+        $if (op == 77) { $ret l < r; }
+        $if (op == 78) { $ret l <= r; }
+        $if (op == 79) { $ret l > r; }
+        $ret l >= r;
+    }
+    $if (op == 77) { $ret ul < ur; }
+    $if (op == 78) { $ret ul <= ur; }
+    $if (op == 79) { $ret ul > ur; }
+    $ret ul >= ur;
+}
+
+# sz_divide(op, l, r, sgn) -> the quotient (op is //) or the remainder (op is %) of the patterns: floor semantics when sgn is 1, else
+# unsigned. A zero divisor, and the minimum by -1 when signed, set SL_SZ_TRAP to 1 and return 0.
+$fn:"sz_divide"(int64 op, int64 l, int64 r, int64 sgn) -> int64 {
+    $var: uint64 ul <- l;
+    $var: uint64 ur <- r;
+    $if (r == 0) {
+        st_set(577, 1);
+        $ret 0;
+    }
+    $if (sgn != 0) {
+        $if (r == -1 && l == 0x8000000000000000) {
+            st_set(577, 1);
+            $ret 0;
+        }
+        $if (op == 67) { $ret l // r; }
+        $ret l % r;
+    }
+    $if (op == 67) { $ret ul // ur; }
+    $ret ul % ur;
+}
+
+# sz_arith(op, l, r, sgn, arith) -> the value of the binary operator token kind op over the 64-bit patterns l and r with the decisions of
+# the node: sgn 1 = signed comparison, // and %; arith 1 = arithmetic >&s. + - * wrap modulo 2^64, shift counts are masked to 6 bits,
+# comparisons and && || give 0 or 1 (both sides are always evaluated). SL_SZ_TRAP is 1 afterwards when a division trapped.
+$fn:"sz_arith"(int64 op, int64 l, int64 r, int64 sgn, int64 arith) -> int64 {
+    $var: uint64 ul <- l;
+    st_set(577, 0);
+    $if (op == 64) { $ret l + r; }
+    $if (op == 65) { $ret l - r; }
+    $if (op == 66) { $ret l * r; }
+    $if (op == 69) { $ret l & r; }
+    $if (op == 70) { $ret l | r; }
+    $if (op == 71) { $ret l ^ r; }
+    $if (op == 73) { $ret l <&s (r & 63); }
+    $if (op == 74) {
+        $if (arith != 0) { $ret l >&s (r & 63); }
+        $ret ul >&s (r & 63);
+    }
+    $if (op == 67 || op == 68) { $ret sz_divide(op, l, r, sgn); }
+    $if (op == 81) { $ret l != 0 && r != 0; }
+    $if (op == 82) { $ret l != 0 || r != 0; }
+    $ret sz_compare(op, l, r, sgn);
+}
+
+# sz_lit_eval(node) -> the 64-bit value of an expression tree of flexible literals (integer and character literals, - and ~, the arithmetic
+# operators; every decision is the signed one of the literal-literal rule). SL_SZ_UNKNOWN becomes 1 when a part is not known at compile
+# time (a shift count that is a variable, a division by zero) and the value is then meaningless.
+$fn:"sz_lit_eval"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 op <- 0;
+    $if (kind == 1) { $ret nd_get(node, 3); }
+    $if (kind == 7) {
+        a <- sz_lit_eval(nd_get(node, 3));
+        op <- nd_get(node, 4);
+        $if (op == 65) { $ret -a; }
+        $if (op == 72) { $ret ~a; }
+    }
+    $if (kind == 8) {
+        a <- sz_lit_eval(nd_get(node, 3));
+        b <- sz_lit_eval(nd_get(node, 4));
+        op <- nd_get(node, 5);
+        $if (st_get(578) != 0) { $ret 0; }
+        a <- sz_arith(op, a, b, 1, 1);
+        $if (st_get(577) != 0) {
+            st_set(578, 1);
+        }
+        $ret a;
+    }
+    st_set(578, 1);
+    $ret 0;
+}
+
+# sz_conv_ok(dk, sk) -> 1 when a value of kind sk may be stored into a target of kind dk without a cast (typ1.convert, without the literal
+# case): equal kinds; integers of the same signedness and a source that is not wider; any two kinds of the level-0 set; bool into any
+# integer.
+$fn:"sz_conv_ok"(int64 dk, int64 sk) -> int64 {
+    $if (dk == sk) { $ret 1; }
+    $if (sz_is_int(dk) != 0 && sz_is_int(sk) != 0) {
+        $if (sz_signed(dk) == sz_signed(sk) && sz_width(sk) <= sz_width(dk)) { $ret 1; }
+    }
+    $if (sz_base_set(dk) != 0 && sz_base_set(sk) != 0) { $ret 1; }
+    $if (sk == 4 && sz_is_int(dk) != 0) { $ret 1; }
+    $ret 0;
+}
+
+# sz_check_store(dst, node, line) -> 0; the implicit conversion check of a store site: the value of the expression node is stored into a
+# target of the type word dst. Fatal E1042 (implicit narrowing) or "integer literal does not fit the type", at line (the line of the first
+# token of the converted expression, which the caller knows). A no-op unless the sized feature is on and a new kind is involved.
+$fn:"sz_check_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 dk <- dst & 0xFFFFFFFF;
+    $var: int64 sk <- 0;
+    $var: int64 val <- 0;
+    $if (lv_on(4) == 0) { $ret 0; }
+    sk <- nd_get(node, 1) & 0xFFFFFFFF;
+    $if (sz_is_sized(dk) == 0 && sz_is_sized(sk) == 0) { $ret 0; }
+    $if (sk == 8) {
+        st_set(578, 0);
+        val <- sz_lit_eval(node);
+        $if (st_get(578) == 0 && sz_fits(dk, val) == 0) {
+            dg_fail_id(114, line);
+        }
+        $ret 0;
+    }
+    $if (sz_conv_ok(dk, sk) == 0) {
+        dg_fail_id(113, line);
+    }
+    $ret 0;
+}
+
+# sz_cast_ok(dst, src) -> 1 when  e as T  is legal for the target type word dst and the source type word src (typ1.cast): the source is an
+# integer, bool, ptr, struct or a flexible literal; the target an integer, ptr or struct (so never bool or void).
+$fn:"sz_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- dst & 0xFFFFFFFF;
+    $var: int64 sk <- src & 0xFFFFFFFF;
+    $if (sz_is_int(dk) == 0 && dk != 5 && dk != 7) { $ret 0; }
+    $ret sz_is_int(sk) != 0 || sk == 4 || sk == 5 || sk == 7 || sk == 8;
+}
+
+# sz_param_table() -> the address of the table of parameter lists (one word per global symbol index: the address of the function's list of
+# type words, 0 when it has none), allocated on first use.
+$fn:"sz_param_table"() -> int64 {
+    $var: int64 tab <- st_get(576);
+    $if (tab == 0) {
+        tab <- st_set(576, ar_alloc_zero(13, 65536 * 8));
+    }
+    $ret tab;
+}
+
+# sz_param_note(index, tw) -> 0; the pre-scan reads a parameter list before the function record exists: the type word of parameter index is
+# kept here until sz_param_commit stores the list. No-op unless the sized feature is on.
+$fn:"sz_param_note"(int64 index, int64 tw) -> int64 {
+    $if (lv_on(4) == 0 || index < 0 || index >= 255) { $ret 0; }
+    store_i64(sz_pending + index * 8, tw);
+    $ret 0;
+}
+
+# sz_param_commit(rec, count) -> 0; gives the function record the list of the first count parameter types noted since the list began.
+$fn:"sz_param_commit"(int64 rec, int64 count) -> int64 {
+    $var: int64 num <- count;
+    $var: int64 list <- 0;
+    $if (lv_on(4) == 0) { $ret 0; }
+    $if (num > 255) {
+        num <- 255;
+    }
+    $if (num <= 0) { $ret 0; }
+    list <- ar_alloc(13, num * 8);
+    sr_copy(list, sz_pending, num * 8);
+    store_i64(sz_param_table() + sm_index_of(rec) * 8, list);
+    $ret 0;
+}
+
+# sz_param_set(rec, index, tw) -> 0; sets the type word of parameter index of the function record (a list of MAX_PARAMS_LADDER words is
+# created when the record has none).
+$fn:"sz_param_set"(int64 rec, int64 index, int64 tw) -> int64 {
+    $var: int64 slot <- 0;
+    $var: int64 list <- 0;
+    $if (lv_on(4) == 0 || index < 0 || index >= 255) { $ret 0; }
+    slot <- sz_param_table() + sm_index_of(rec) * 8;
+    list <- load_i64(slot);
+    $if (list == 0) {
+        list <- ar_alloc_zero(13, 255 * 8);
+        store_i64(slot, list);
+    }
+    store_i64(list + index * 8, tw);
+    $ret 0;
+}
+
+# sz_param_get(rec, index) -> the type word of parameter index of the function record, 0 when none is recorded (level 0, sized feature off,
+# a function whose signature the pre-scan could not read, an index beyond the parameters).
+$fn:"sz_param_get"(int64 rec, int64 index) -> int64 {
+    $var: int64 tab <- st_get(576);
+    $var: int64 list <- 0;
+    $if (lv_on(4) == 0 || tab == 0 || index < 0 || index >= 255) { $ret 0; }
+    $if (index >= sm_get(rec, 4)) { $ret 0; }
+    list <- load_i64(tab + sm_index_of(rec) * 8);
+    $if (list == 0) { $ret 0; }
+    $ret load_i64(list + index * 8);
+}
+
+# sz_check_param(rec, index, node, line) -> 0; the conversion check of argument number index (0-based) of a call of the function record: the
+# argument node is checked against the parameter type of the pre-scan (sz_check_store).
+$fn:"sz_check_param"(int64 rec, int64 index, int64 node, int64 line) -> int64 {
+    $var: int64 tw <- sz_param_get(rec, index);
+    $if (tw == 0) { $ret 0; }
+    $ret sz_check_store(tw, node, line);
+}
+
+# sz_reset() -> 0; forgets the parameter table (development drivers that compile more than one unit in one process).
+$fn:"sz_reset"() -> int64 {
+    st_set(576, 0);
+    ar_reset(13);
+    $ret 0;
+}
 # ---- part: types ----
 # PART types
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,diagnostics,symbols,token_cursor
+# REQUIRES state,strings,diagnostics,symbols,token_cursor,sized_integers
 # PROVIDES ty_*
 # types.vtra : type words and the type grammar of the primitive level.
 # A type word is an int64: the low half is the type kind (TY_*), the high half is 1 + the slot index of the struct record for a struct
@@ -2901,12 +5095,12 @@ $fn:"ty_builtin"(ptr name, int64 len) -> int64 {
     $if (ty_is(name, len, "bool") != 0) { $ret 4; }
     $if (ty_is(name, len, "ptr") != 0) { $ret 5; }
     $if (ty_is(name, len, "void") != 0) { $ret 6; }
-    $ret 0;
+    $ret sz_builtin(name, len);
 }
 
 # ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).
 $fn:"ty_is_typename"(ptr name, int64 len) -> int64 {
-    $ret ty_builtin(name, len) != 0;
+    $ret ty_builtin(name, len) != 0 || sz_reserved(name, len) != 0;
 }
 
 # ty_resolve(hash, name, len) -> the type word of the builtin type or of the declared struct of that name, or 0 when there is none.
@@ -2926,6 +5120,7 @@ $fn:"ty_resolve"(int64 hash, ptr name, int64 len) -> int64 {
 # ty_unsupported(name, len) -> 1 for a scalar type name of the wider language (float32 float64 float int8 int16 int32 uint16 uint32
 # string), which is rejected with a message of its own.
 $fn:"ty_unsupported"(ptr name, int64 len) -> int64 {
+    $if (sz_unsupported_hide(name, len) != 0) { $ret 0; }
     $if (ty_is(name, len, "float32") != 0 || ty_is(name, len, "float64") != 0 || ty_is(name, len, "float") != 0) { $ret 1; }
     $if (ty_is(name, len, "int8") != 0 || ty_is(name, len, "int16") != 0 || ty_is(name, len, "int32") != 0) { $ret 1; }
     $if (ty_is(name, len, "uint16") != 0 || ty_is(name, len, "uint32") != 0 || ty_is(name, len, "string") != 0) { $ret 1; }
@@ -2975,11 +5170,25 @@ $fn:"ty_parse"() -> int64 {
     tc_fail(49);
     $ret 0;
 }
+
+# ty_parse_cast() -> the type word of the type after `as` at the cursor, consuming it. As ty_parse, except that a `<` after the type name
+# is not a generic type argument but the relational operator that follows the cast (`x as uint16 < y`).
+$fn:"ty_parse_cast"() -> int64 {
+    $var: int64 tw <- 0;
+    $if (tc_kind() == 1) {
+        tw <- ty_resolve(tc_value(), tc_ptr(), tc_len());
+        $if (tw != 0) {
+            tc_next();
+            $ret tw;
+        }
+    }
+    $ret ty_parse();
+}
 # ---- part: attribution ----
 # PART attribution
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,symbols,types
+# REQUIRES state,strings,symbols,sized_integers,types
 # PROVIDES at_*
 # attribution.vtra : the typing rules of the primitive level (spec/primitive_language.md section 5). There is no type checker: a type only
 # selects instructions and decides the result type of an expression. These functions take type words and return type words or decisions;
@@ -3028,15 +5237,15 @@ $fn:"at_flag_right"(int64 flags) -> int64 {
     $ret (flags >&s 16) & 255;
 }
 
-# at_signed(flags) -> 1 when a relational operator, // or % of the node uses the signed form (effective type int64).
+# at_signed(flags) -> 1 when a relational operator, // or % of the node uses the signed form (effective type int64, or one of the signed sized kinds from language level 1a: sz_signed).
 $fn:"at_signed"(int64 flags) -> int64 {
-    $ret at_flag_eff(flags) == 1;
+    $ret sz_signed(at_flag_eff(flags));
 }
 
-# at_shift_arith(flags) -> 1 when a >&s of the node is the arithmetic shift (left type int64 or literal).
+# at_shift_arith(flags) -> 1 when a >&s of the node is the arithmetic shift (left type a signed kind or literal).
 $fn:"at_shift_arith"(int64 flags) -> int64 {
     $var: int64 ltk <- at_flag_left(flags);
-    $ret ltk == 1 || ltk == 8;
+    $ret sz_signed(ltk) != 0 || ltk == 8;
 }
 
 # at_is_pointer(kind) -> 1 for the kinds that hold an address and take part in pointer arithmetic: ptr and struct.
@@ -3081,11 +5290,14 @@ $fn:"at_binary"(int64 op, int64 lt, int64 rt) -> int64 {
 }
 
 # at_unary(op, ct) -> the type word of the unary operator token kind op over an operand of type word ct: ! gives bool; - and ~ give
-# int64 for a bool or uint8 operand and keep the type (a literal stays a literal) otherwise.
+# int64 for a bool or uint8 operand and keep the type (a literal stays a literal) otherwise (language level 1a: uint16 and uint32 give int64 like uint8, int8 int16 int32 keep their type: sz_unary_kind).
 $fn:"at_unary"(int64 op, int64 ct) -> int64 {
     $var: int64 ck <- ty_kind(ct);
     $if (op == 83) {
         $ret 4;
+    }
+    $if (sz_unary_kind(op, ck) >= 0) {
+        $ret sz_unary_kind(op, ck);
     }
     $if (ck == 4 || ck == 3) {
         $ret 1;
@@ -3149,11 +5361,382 @@ $fn:"in_sys_arity"(int64 kind) -> int64 {
     $if (kind == 32 || kind == 33 || kind == 34) { $ret 3; }
     $ret 1;
 }
+# ---- part: constants_evaluator ----
+# PART constants_evaluator
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,symbols,sized_integers,types,attribution,intrinsics
+# PROVIDES ce_*
+# constants_evaluator.vtra : the constant expression evaluator and the records of named constants (spec/level_one_a_semantics.md section 3,
+# contract LADDER_INTERFACES.md 6.2). An initializer of a $const, a $buf size and a $case label are evaluated here, at the token cursor,
+# with the typing and the 64-bit arithmetic of run-time expressions (the type decisions come from attribution, the operators from
+# sized_integers, so the compiler has one rule for both); ordinary expressions are never folded. Operands: integer, character, true and
+# false literals, other constants, parentheses, as, and the operators of the run-time grammar; anything else is "not a constant
+# expression". The precedence climb and the order of checks follow expression_parser.
+# Two modes. Strict (the main pass): the first error is fatal with the level-0 style line of the offending token. Lenient (the pre-scan,
+# SL_CE_LENIENT = 1): nothing is ever reported; the failure message id is left in SL_CE_FAIL, the functions return 0 and unwind, and the
+# cursor stands anywhere inside the initializer (the pre-scan skips tokens anyway).
+# A constant record (SK_CONST) holds the declared type word (SM_TYPE), the address of the first token of its initializer (SM_NPARAM), the
+# evaluation state (SM_SIZE: CS_NEW, CS_EVALUATING, CS_DONE, CS_FAILED) and, once done, the value (SM_ADDR, a 64-bit pattern that fits
+# the type). A value is computed once, on the first use or at its declaration, whichever the main pass reaches first.
+# Error lines: the offending token for not-a-constant, division and cycle (the reference that closes the cycle), the operator for a
+# division, the type name for a cast, and the first token of the initializer for a value that does not fit the declared type.
+
+# ce_fail(id, line) -> 0; strict mode ends the compilation with the message id at the line, lenient mode records the first failure.
+$fn:"ce_fail"(int64 id, int64 line) -> int64 {
+    $if (st_get(609) == 0) {
+        dg_fail_id(id, line);
+    }
+    $if (st_get(610) == 0) {
+        st_set(610, id);
+    }
+    $ret 0;
+}
+
+# ce_failed() -> 1 when a lenient evaluation has failed.
+$fn:"ce_failed"() -> int64 {
+    $ret st_get(610) != 0;
+}
+
+# ce_enter() -> 1; one level of the evaluator's nesting counter (parentheses, prefix operators, climb levels, constant references).
+# Beyond the limit of the parser the evaluation fails with "nesting too deep" and the result is 0.
+$fn:"ce_enter"() -> int64 {
+    $if (st_add(611, 1) > 2000) {
+        ce_fail(75, tc_line());
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# ce_leave() -> 0; leaves one level.
+$fn:"ce_leave"() -> int64 {
+    st_add(611, -1);
+    $ret 0;
+}
+
+# ce_suffix() -> the integer literal suffix code of the current token (SFX_*, 0 for none).
+$fn:"ce_suffix"() -> int64 {
+    $ret (load_i64(st_get(512)) >&s 24) & 255;
+}
+
+# ce_expect(kind) -> 0; consumes the token of the kind; else strict: "expected X", lenient: a failure.
+$fn:"ce_expect"(int64 kind) -> int64 {
+    $if (tc_kind() == kind) {
+        tc_next();
+        $ret 0;
+    }
+    $if (st_get(609) == 0) {
+        tc_expect(kind);
+    }
+    $ret ce_fail(21, tc_line());
+}
+
+# ce_ident(line) -> the value of the constant named by the identifier at the cursor (consumed), its declared type in SL_CE_TYPE. A local or
+# parameter (it shadows a constant), a buffer, a function, a struct or an intrinsic name is not constant; an unknown name is "unknown name".
+$fn:"ce_ident"(int64 line) -> int64 {
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 rec <- 0;
+    $var: int64 val <- 0;
+    $if (sm_local_find(hash, name, len) != 0) {
+        $ret ce_fail(109, line);
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0) {
+        $if (in_lookup(name, len) != 0) {
+            $ret ce_fail(109, line);
+        }
+        $ret ce_fail(47, line);
+    }
+    $if (sm_kind(rec) != 7) {
+        $ret ce_fail(109, line);
+    }
+    val <- ce_value(rec);
+    $if (ce_failed() != 0) {
+        $ret 0;
+    }
+    st_set(608, sm_get(rec, 7));
+    tc_next();
+    $ret val;
+}
+
+# ce_primary() -> the value of an integer, character, true or false literal, a parenthesized expression or a constant name; any other token
+# that can start an operand (string forms, $sys_ forms) is not constant, any other token is "expected an expression".
+$fn:"ce_primary"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 line <- tc_line();
+    $var: int64 val <- 0;
+    $if (kind == 2) {
+        val <- tc_value();
+        st_set(608, sz_suffix_type(ce_suffix()));
+        tc_next();
+        $if (tc_kind() == 95) {
+            $ret ce_fail(50, tc_line());
+        }
+        $ret val;
+    }
+    $if (kind == 180) {
+        val <- tc_value();
+        st_set(608, 8);
+        tc_next();
+        $ret val;
+    }
+    $if (kind == 26 || kind == 27) {
+        st_set(608, 4);
+        tc_next();
+        $ret kind == 26;
+    }
+    $if (kind == 86) {
+        tc_next();
+        val <- ce_climb(1);
+        $if (ce_failed() != 0) { $ret 0; }
+        ce_expect(87);
+        $ret val;
+    }
+    $if (kind == 1) {
+        $ret ce_ident(line);
+    }
+    $if (kind == 3 || kind == 181 || kind == 182 || (kind >= 32 && kind <= 37)) {
+        $ret ce_fail(109, line);
+    }
+    $ret ce_fail(21, line);
+}
+
+# ce_unary() -> a chain of prefix operators - ! ~ over a primary; the result type is the one attribution gives the run-time expression.
+$fn:"ce_unary"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 val <- 0;
+    $var: int64 ct <- 0;
+    $if (kind != 65 && kind != 83 && kind != 72) {
+        $ret ce_primary();
+    }
+    $if (ce_enter() == 0) { $ret 0; }
+    tc_next();
+    val <- ce_unary();
+    $if (ce_failed() != 0) { $ret 0; }
+    ct <- st_get(608);
+    st_set(608, at_unary(kind, ct));
+    ce_leave();
+    $if (kind == 65) { $ret -val; }
+    $if (kind == 72) { $ret ~val; }
+    $ret val == 0;
+}
+
+# ce_cast() -> a unary chain followed by any number of  as T  (the cast binds tighter than every binary operator). T must be an integer
+# type; the value is narrowed to it (truncate, then extend by its signedness) and the type becomes T. bool, void, a struct and ptr targets
+# are an invalid cast or not constant.
+$fn:"ce_cast"() -> int64 {
+    $var: int64 val <- ce_unary();
+    $var: int64 tw <- 0;
+    $var: int64 tline <- 0;
+    $if (ce_failed() != 0) { $ret 0; }
+    $while (tc_kind() == 149 && lv_on(5) != 0) {
+        tc_next();
+        tline <- tc_line();
+        $if (st_get(609) == 0) {
+            tw <- ty_parse_cast();
+        } $else {
+            tw <- ty_lenient();
+            $if (tw == 0) { $ret ce_fail(116, tline); }
+        }
+        $if (sz_cast_ok(tw, st_get(608)) == 0) {
+            $ret ce_fail(116, tline);
+        }
+        $if (sz_is_int(ty_kind(tw)) == 0) {
+            $ret ce_fail(109, tline);
+        }
+        val <- sz_extend(ty_kind(tw), val);
+        st_set(608, tw);
+    }
+    $ret val;
+}
+
+# ce_apply(op, l, lt, r, rt, line) -> the value of  l op r  for the operands of the type words lt and rt, its type in SL_CE_TYPE. The
+# decisions (signed comparison, // and %, arithmetic shift) are those of the run-time node; a zero divisor or the minimum by -1 in a
+# signed division is "division by zero or overflow" at the operator's line.
+$fn:"ce_apply"(int64 op, int64 l, int64 lt, int64 r, int64 rt, int64 line) -> int64 {
+    $var: int64 flags <- at_flags(lt, rt);
+    $var: int64 res <- sz_arith(op, l, r, at_signed(flags), at_shift_arith(flags));
+    $if (st_get(577) != 0) {
+        $ret ce_fail(111, line);
+    }
+    st_set(608, at_binary(op, lt, rt));
+    $ret res;
+}
+
+# ce_climb(minprec) -> the value of the expression whose binary operators all have a precedence of at least minprec (1 .. 10), as pe_climb:
+# left associative, a second relational operator at one level is "comparison operators cannot be chained", && and || evaluate both sides.
+$fn:"ce_climb"(int64 minprec) -> int64 {
+    $var: int64 left <- 0;
+    $var: int64 lt <- 0;
+    $var: int64 right <- 0;
+    $var: int64 op <- 0;
+    $var: int64 prec <- 0;
+    $var: int64 rel <- 0;
+    $var: int64 line <- 0;
+    $if (ce_enter() == 0) { $ret 0; }
+    left <- ce_cast();
+    $if (ce_failed() != 0) { $ret 0; }
+    lt <- st_get(608);
+    $while (1) {
+        op <- tc_kind();
+        prec <- at_precedence(op);
+        $if (prec == 0 || prec < minprec) {
+            $break;
+        }
+        $if (prec == 7) {
+            $if (rel != 0) {
+                $ret ce_fail(16, tc_line());
+            }
+            rel <- 1;
+        } $else {
+            rel <- 0;
+        }
+        line <- tc_line();
+        tc_next();
+        right <- ce_climb(prec + 1);
+        $if (ce_failed() != 0) { $ret 0; }
+        left <- ce_apply(op, left, lt, right, st_get(608), line);
+        $if (ce_failed() != 0) { $ret 0; }
+        lt <- st_get(608);
+    }
+    st_set(608, lt);
+    ce_leave();
+    $ret left;
+}
+
+# ce_expr() -> the value of the constant expression at the cursor (the cursor ends after it), its type word in SL_CE_TYPE. Strict unless
+# SL_CE_LENIENT is 1; then a failure leaves its message id in SL_CE_FAIL and the result is 0.
+$fn:"ce_expr"() -> int64 {
+    $var: int64 depth <- st_get(611);
+    $var: int64 val <- ce_climb(1);
+    st_set(611, depth);
+    $ret val;
+}
+
+# ce_eval_record(rec) -> 0; evaluates the initializer at the cursor for the constant record (strict or lenient as set), checks that the value
+# fits the declared type and stores it. The cursor ends after the initializer. A lenient failure marks the record CS_FAILED.
+$fn:"ce_eval_record"(int64 rec) -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 val <- 0;
+    sm_set(rec, 3, 1);
+    val <- ce_expr();
+    $if (ce_failed() == 0 && sz_fits(ty_kind(sm_get(rec, 7)), val) == 0) {
+        ce_fail(112, line);
+    }
+    $if (ce_failed() != 0) {
+        sm_set(rec, 3, 3);
+        $ret 0;
+    }
+    sm_set(rec, 2, val);
+    sm_set(rec, 3, 2);
+    $ret 0;
+}
+
+# ce_value(rec) -> the value of the constant record, evaluating its initializer on the first request (the cursor is put back). Re-entering
+# a record that is being evaluated is "constant definition cycle" at the line of the reference under the cursor. A record that failed
+# in the lenient pre-scan fails again leniently at once and is evaluated again, strictly, by the main pass.
+$fn:"ce_value"(int64 rec) -> int64 {
+    $var: int64 state <- sm_get(rec, 3);
+    $var: int64 mark <- 0;
+    $var: int64 depth <- st_get(611);
+    $if (state == 2) {
+        $ret sm_get(rec, 2);
+    }
+    $if (state == 1) {
+        $ret ce_fail(110, tc_line());
+    }
+    $if (state == 3 && st_get(609) != 0) {
+        $ret ce_fail(109, tc_line());
+    }
+    mark <- tc_mark();
+    tc_reset(sm_get(rec, 4));
+    ce_eval_record(rec);
+    tc_reset(mark);
+    st_set(611, depth);
+    $if (ce_failed() != 0) {
+        $ret 0;
+    }
+    $ret sm_get(rec, 2);
+}
+
+# ce_declare(rec) -> the value; the main pass stands on the first token of the initializer of the declaration that owns the record: the
+# initializer is evaluated here (strictly) unless a use before the declaration did it already, and the cursor ends after it.
+$fn:"ce_declare"(int64 rec) -> int64 {
+    $if (sm_get(rec, 3) == 2) {
+        ce_expr();
+        $ret sm_get(rec, 2);
+    }
+    ce_eval_record(rec);
+    $ret sm_get(rec, 2);
+}
+
+# ce_check_type(tw, line) -> 0; ends the compilation with "a constant must have an integer or bool type" at the line (of the type name)
+# unless the type word is an integer type or bool.
+$fn:"ce_check_type"(int64 tw, int64 line) -> int64 {
+    $if (sz_const_type_ok(ty_kind(tw)) == 0) {
+        dg_fail_id(108, line);
+    }
+    $ret 0;
+}
+
+# ce_register(hash, name, len, tw, firsttok) -> the new SK_CONST record, or 0 when none is made: the type is not an integer or bool, the
+# name is a type name or taken. Never fatal (the pre-scan calls it; the main pass reports what the pre-scan left alone).
+$fn:"ce_register"(int64 hash, ptr name, int64 len, int64 tw, int64 firsttok) -> int64 {
+    $var: int64 rec <- 0;
+    $if (tw == 0 || sz_const_type_ok(ty_kind(tw)) == 0 || ty_is_typename(name, len) != 0) {
+        $ret 0;
+    }
+    $if (sm_find(hash, 0, name, len) != 0) {
+        $ret 0;
+    }
+    rec <- sm_insert(7, hash, 0, name, len);
+    sm_set(rec, 7, tw);
+    sm_set(rec, 4, firsttok);
+    $ret rec;
+}
+
+# ce_owner(rec, firsttok) -> 1 when the record is the constant whose initializer starts at the token record firsttok (so a second
+# declaration of the same name is told from the first).
+$fn:"ce_owner"(int64 rec, int64 firsttok) -> int64 {
+    $ret sm_kind(rec) == 7 && sm_get(rec, 4) == firsttok;
+}
+
+# ce_yield(hash, name, len) -> 1 when the pre-scan, standing on a function or buffer declaration, found the name held by a constant that is
+# declared LATER in the source: the constant gives the name up (it is made invisible) so that the earlier declaration owns it and the later
+# one reports "name is already declared", as for every other clash.
+$fn:"ce_yield"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- 0;
+    $if (lv_on(3) == 0) { $ret 0; }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 7 && sm_get(rec, 4) > tc_mark()) {
+        sm_flag(rec, 2048);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# ce_size_or_fail() -> 1 when the tokens at the cursor are a constant expression that the pre-scan can evaluate (leniently): the value is
+# left in SL_FE_BUFSZ and the cursor stands after it; 0 otherwise (no diagnostic; the main pass reports).
+$fn:"ce_size_or_fail"() -> int64 {
+    $var: int64 val <- 0;
+    st_set(609, 1);
+    st_set(610, 0);
+    val <- ce_expr();
+    st_set(609, 0);
+    $if (st_get(610) != 0) {
+        st_set(610, 0);
+        $ret 0;
+    }
+    st_set(533, val);
+    $ret 1;
+}
 # ---- part: prescan ----
 # PART prescan
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,hashing,diagnostics,regions,symbols,types,token_cursor
+# REQUIRES state,strings,hashing,diagnostics,regions,levels,symbols,sized_integers,types,constants_evaluator,token_cursor
 # PROVIDES ps_*
 # prescan.vtra : the declaration pre-scan (spec/primitive_language.md section 4.3). A token-only walk over the whole unit, run twice,
 # registers every struct, every function signature and every buffer before the main pass starts, so functions may be called, structs
@@ -3241,9 +5824,13 @@ $fn:"ps_buf_head"() -> int64 {
     tc_next();
     $if (tc_kind() != 94) { $ret 0; }
     tc_next();
-    $if (tc_kind() != 2) { $ret 0; }
-    st_set(533, tc_value());
-    tc_next();
+    $if (lv_on(3) != 0) {
+        $if (ce_size_or_fail() == 0) { $ret 0; }
+    } $else {
+        $if (tc_kind() != 2) { $ret 0; }
+        st_set(533, tc_value());
+        tc_next();
+    }
     $if (tc_kind() != 91) { $ret 0; }
     tc_next();
     $ret 1;
@@ -3260,6 +5847,7 @@ $fn:"ps_buf"(int64 pass) -> int64 {
     $if (ps_buf_head() == 0 || tc_kind() != 1) { $ret 0; }
     size <- st_get(533);
     $if (ty_is_typename(tc_ptr(), tc_len()) != 0) { $ret 0; }
+    ce_yield(tc_value(), tc_ptr(), tc_len());
     $if (sm_find(tc_value(), 0, tc_ptr(), tc_len()) != 0) { $ret 0; }
     $if (size == 0 || size > 0xFFFFFFFF) { $ret 0; }
     off <- (st_get(521) + 15) & -16;
@@ -3276,12 +5864,15 @@ $fn:"ps_buf"(int64 pass) -> int64 {
 # name}  up to and including the closing parenthesis is readable (the cursor is left after it); -1 when it is not.
 $fn:"ps_params"() -> int64 {
     $var: int64 count <- 0;
+    $var: int64 tw <- 0;
     $if (tc_kind() == 87) {
         tc_next();
         $ret 0;
     }
     $while (1) {
-        $if (ty_lenient() == 0 || tc_kind() != 1) { $ret -1; }
+        tw <- ty_lenient();
+        $if (tw == 0 || tc_kind() != 1) { $ret -1; }
+        sz_param_note(count, tw);
         tc_next();
         count <- count + 1;
         $if (tc_kind() != 92) {
@@ -3324,11 +5915,41 @@ $fn:"ps_fn"(int64 pass) -> int64 {
         $if (rtype == 0) { $ret 0; }
     }
     $if (tc_kind() != 88) { $ret 0; }
+    ce_yield(hash, name, len);
     $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
     rec <- sm_fn_new(hash, name, len);
     sm_set(rec, 4, count);
     sm_set(rec, 7, rtype);
     sm_flag(rec, 1024);
+    sz_param_commit(rec, count);
+    $ret 0;
+}
+
+# ps_const(pass) -> 0; the cursor stands on $const at entry (language level 1a). Pass 0 registers  $const : type [:] name <- ...  as a
+# constant record that remembers the first token of its initializer; the value is computed later, on first use. Nothing is registered
+# when the declaration is unreadable, its type is not an integer or bool, or the name is taken (the main pass reports).
+$fn:"ps_const"(int64 pass) -> int64 {
+    $var: int64 tw <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 hash <- 0;
+    tc_next();
+    $if (pass != 0 || lv_on(3) == 0) { $ret 0; }
+    $if (tc_kind() != 94) { $ret 0; }
+    tc_next();
+    tw <- ty_lenient();
+    $if (tw == 0) { $ret 0; }
+    $if (tc_kind() == 94) {
+        tc_next();
+    }
+    $if (tc_kind() != 1) { $ret 0; }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    $if (tc_kind() != 84) { $ret 0; }
+    tc_next();
+    ce_register(hash, name, len, tw, tc_mark());
     $ret 0;
 }
 
@@ -3343,6 +5964,8 @@ $fn:"ps_scan"(int64 pass) -> int64 {
             depth <- ps_fn(pass);
         } $else $if (depth == 0 && kind == 19) {
             depth <- ps_buf(pass);
+        } $else $if (depth == 0 && kind == 131) {
+            depth <- ps_const(pass);
         } $else {
             $if (kind == 88) {
                 depth <- depth + 1;
@@ -3414,7 +6037,7 @@ $fn:"pe_climb"(int64 minprec) -> int64 {
     $var: int64 rel <- 0;
     $var: int64 line <- 0;
     nd_nest_enter();
-    left <- pe_unary();
+    left <- xe_cast(pe_unary());
     $while (1) {
         op <- tc_kind();
         prec <- at_precedence(op);
@@ -3458,7 +6081,10 @@ $fn:"pe_unary"() -> int64 {
 $fn:"pe_primary"() -> int64 {
     $var: int64 kind <- tc_kind();
     $var: int64 line <- tc_line();
-    $var: int64 node <- 0;
+    $var: int64 node <- xe_primary(kind, line);
+    $if (node != 0) {
+        $ret node;
+    }
     $if (kind == 2) {
         node <- nd_new_full(1, line, 8, tc_value(), 0, 0);
         tc_next();
@@ -3520,6 +6146,9 @@ $fn:"pe_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         dg_fail_id(47, line);
     }
     kind <- sm_kind(rec);
+    $if (kind == 7) {
+        $ret xe_name(rec, line);
+    }
     $if (kind == 4 || kind == 5) {
         $ret nd_new_full(4, line, sm_get(rec, 7), sm_get(rec, 2), 0, 0);
     }
@@ -3565,13 +6194,17 @@ $fn:"pe_args"() -> int64 {
     $var: int64 last <- 0;
     $var: int64 count <- 0;
     $var: int64 arg <- 0;
+    $var: int64 callee <- xe_callee_take();
+    $var: int64 aline <- 0;
     tc_expect(86);
     $if (tc_kind() != 87) {
         $while (1) {
-            $if (count >= 6) {
-                tc_fail(37);
+            $if (count >= xe_arg_limit()) {
+                tc_fail(xe_arg_message());
             }
+            aline <- tc_line();
             arg <- pe_expr();
+            xe_arg_check(callee, count, arg, aline);
             $if (head == 0) {
                 head <- arg;
             }
@@ -3609,6 +6242,7 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (sm_kind(rec) != 1) {
         dg_fail_id(15, line);
     }
+    xe_callee(rec);
     args <- pe_args();
     $if (st_get(527) != sm_get(rec, 4)) {
         tc_fail(58);
@@ -3672,6 +6306,139 @@ $fn:"pe_sys"(int64 kind, int64 line) -> int64 {
         tc_fail(57);
     }
     $ret nd_new_full(14, line, 1, kind, args, st_get(527));
+}
+# ---- part: expression_extensions ----
+# PART expression_extensions
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,diagnostics,regions,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,expression_parser
+# PROVIDES xe_*
+# expression_extensions.vtra : casts, the new literals, constant references, the argument limit and the conversion checks at store sites
+# (contract: LADDER_INTERFACES.md sections 6.3 and 7). Every function is reached through a hook of expression_parser and answers "not mine"
+# (zero, the unchanged node, the level-zero limit) when the level or the feature is off, so a level-zero compile never gets past the first
+# statement of any of them.
+
+# xe_cast(node) -> the node with every  as T  suffix at the cursor applied: ND_CAST (type = target, a = operand). The suffixes bind
+# tighter than any binary operator and looser than the prefix chain (the caller passes the finished prefix chain). An unusable pair is
+# "invalid cast" at the line of the type name.
+$fn:"xe_cast"(int64 node) -> int64 {
+    $var: int64 cur <- node;
+    $var: int64 line <- 0;
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $if (lv_on(5) == 0 || tc_kind() != 149) {
+        $ret node;
+    }
+    $while (tc_kind() == 149) {
+        line <- tc_line();
+        tc_next();
+        tline <- tc_line();
+        tw <- ty_parse_cast();
+        $if (sz_cast_ok(tw, nd_get(cur, 1)) == 0) {
+            dg_fail_id(116, tline);
+        }
+        cur <- nd_new_full(40, line, tw, cur, 0, 0);
+    }
+    $ret cur;
+}
+
+# xe_suffix_code() -> the integer suffix code (bits of the first word of the current token above the kind), zero for none.
+$fn:"xe_suffix_code"() -> int64 {
+    $ret (load_i64(st_get(512)) >&s 24) & 255;
+}
+
+# xe_primary(kind, line) -> the node of a primary the primitive grammar does not know, with the token consumed: a character literal (a
+# flexible literal), a byte string or c string (a ptr to the decoded bytes), an integer with a suffix (typed by the suffix); zero when the
+# token at the cursor is none of these.
+$fn:"xe_primary"(int64 kind, int64 line) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 code <- 0;
+    $var: int64 entry <- 0;
+    $if (lv_on(6) == 0) {
+        $ret 0;
+    }
+    $if (kind == 2) {
+        code <- xe_suffix_code();
+        $if (code == 0) {
+            $ret 0;
+        }
+        node <- nd_new_full(1, line, sz_suffix_type(code), tc_value(), 0, 0);
+        tc_next();
+        $if (tc_kind() == 95) {
+            tc_fail(50);
+        }
+        $ret node;
+    }
+    $if (kind == 180) {
+        node <- nd_new_full(1, line, 8, tc_value(), 0, 0);
+        tc_next();
+        $ret node;
+    }
+    $if (kind == 181 || kind == 182) {
+        entry <- ar_at(6, tc_value());
+        node <- nd_new_full(2, line, 5, entry + 8, load_i64(entry), 0);
+        tc_next();
+        $ret node;
+    }
+    $ret 0;
+}
+
+# xe_name(rec, line) -> the node of a plain use of a constant: an integer node of the constant's declared type holding its value
+# (evaluated on first use, memoized); zero when the record is no constant.
+$fn:"xe_name"(int64 rec, int64 line) -> int64 {
+    $if (sm_kind(rec) != 7) {
+        $ret 0;
+    }
+    $ret nd_new_full(1, line, sm_get(rec, 7), ce_value(rec), 0, 0);
+}
+
+# xe_arg_limit() -> the most arguments one call takes: the level-zero limit, or the extended one with the feature on.
+$fn:"xe_arg_limit"() -> int64 {
+    $if (lv_on(11) != 0) {
+        $ret 255;
+    }
+    $ret 6;
+}
+
+# xe_arg_message() -> the message id that goes with xe_arg_limit.
+$fn:"xe_arg_message"() -> int64 {
+    $if (lv_on(11) != 0) {
+        $ret 135;
+    }
+    $ret 37;
+}
+
+# xe_callee(rec) -> 0; remembers the function record whose argument list is about to be parsed; pe_args takes it (so the checks of
+# xe_arg_check know the parameter types, and a nested call cannot disturb the outer one).
+$fn:"xe_callee"(int64 rec) -> int64 {
+    $ret st_set(640, rec);
+}
+
+# xe_callee_take() -> the remembered callee (zero when none) and forgets it.
+$fn:"xe_callee_take"() -> int64 {
+    $var: int64 rec <- st_get(640);
+    $if (rec != 0) {
+        st_set(640, 0);
+    }
+    $ret rec;
+}
+
+# xe_store(dst, node, line) -> 0; the implicit conversion rule at a store site (initializer, assignment, return value): a value of the
+# type of node stored into the type word dst. The line is the line of the first token of the converted expression.
+$fn:"xe_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $if (lv_on(4) == 0) {
+        $ret 0;
+    }
+    $ret sz_check_store(dst, node, line);
+}
+
+# xe_arg_check(callee, index, node, line) -> 0; the same rule for argument number index (zero based) of a call of the function record
+# callee, against the parameter type the pre-scan recorded. Extra arguments are left to the arity check.
+$fn:"xe_arg_check"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
+    $if (callee == 0) {
+        $ret 0;
+    }
+    $ret sz_check_param(callee, index, node, line);
 }
 # ---- part: statement_parser ----
 # PART statement_parser
@@ -3756,6 +6523,10 @@ $fn:"pt_stmt"() -> int64 {
 # pt_other(kind) -> the node of a statement that starts with neither a statement keyword nor an identifier: an expression statement,
 # unless the token is $else, a declaration keyword or { , which have messages of their own.
 $fn:"pt_other"(int64 kind) -> int64 {
+    $var: int64 ext <- xs_stmt(kind);
+    $if (ext != 0) {
+        $ret ext;
+    }
     $if (kind == 21) {
         tc_fail(3);
     }
@@ -3788,8 +6559,13 @@ $fn:"pt_var"() -> int64 {
     $var: int64 len <- 0;
     $var: int64 init <- 0;
     $var: int64 rec <- 0;
+    $var: int64 iline <- 0;
     tc_next();
     tc_expect(94);
+    rec <- xs_var(line);
+    $if (rec != 0) {
+        $ret rec;
+    }
     tw <- ty_parse();
     $if (ty_kind(tw) == 6) {
         tc_fail(56);
@@ -3805,7 +6581,9 @@ $fn:"pt_var"() -> int64 {
     }
     tc_next();
     tc_expect(84);
+    iline <- tc_line();
     init <- pe_expr();
+    xe_store(tw, init, iline);
     rec <- sm_local_insert(4, hash, name, len);
     sm_set(rec, 2, st_get(524));
     sm_set(rec, 7, tw);
@@ -3892,6 +6670,7 @@ $fn:"pt_ret"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 rtype <- sm_get(st_get(525), 7);
     $var: int64 expr <- 0;
+    $var: int64 eline <- 0;
     tc_next();
     $if (tc_kind() == 93) {
         $if (ty_kind(rtype) != 6) {
@@ -3901,7 +6680,9 @@ $fn:"pt_ret"() -> int64 {
         $if (ty_kind(rtype) == 6) {
             tc_fail(11);
         }
+        eline <- tc_line();
         expr <- pe_expr();
+        xe_store(rtype, expr, eline);
     }
     tc_expect(93);
     $ret nd_new_full(27, line, rtype, expr, 0, 0);
@@ -3925,6 +6706,9 @@ $fn:"pt_assign_form"() -> int64 {
         }
     }
     tc_reset(mark);
+    $if (form == 0) {
+        form <- xs_assign_op_form();
+    }
     $ret form;
 }
 
@@ -3946,6 +6730,9 @@ $fn:"pt_ident"() -> int64 {
     $if (kind != 4 && kind != 5) {
         tc_fail(44);
     }
+    $if (form >= 3) {
+        $ret xs_assign_op(form, rec, line);
+    }
     tc_next();
     $if (form == 2) {
         $ret pt_field_assign(rec, line);
@@ -3958,7 +6745,9 @@ $fn:"pt_ident"() -> int64 {
 # closing semicolon. ND_ASSIGN: a = slot, b = value; ND_FIELDSET: a = slot of the struct variable, b = value, c = field offset; the type
 # word is the type of the target (the narrowing site: uint8 and bool targets convert the value).
 $fn:"pt_finish_assign"(int64 kind, int64 line, int64 type, int64 slot, int64 offset) -> int64 {
+    $var: int64 vline <- tc_line();
     $var: int64 value <- pe_expr();
+    xe_store(type, value, vline);
     tc_expect(93);
     $ret nd_new_full(kind, line, type, slot, value, offset);
 }
@@ -3977,6 +6766,551 @@ $fn:"pt_field_assign"(int64 rec, int64 line) -> int64 {
     tc_next();
     tc_expect(84);
     $ret pt_finish_assign(22, line, sm_get(fld, 7), sm_get(rec, 2), sm_get(fld, 2));
+}
+# ---- part: statement_extensions ----
+# PART statement_extensions
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,expression_parser,expression_extensions,statement_parser
+# PROVIDES xs_*
+# statement_extensions.vtra : all statements that only exist above level zero (contract: LADDER_INTERFACES.md sections 6.3 and 7):
+#   $loop {..}   $for (i in a..b) {..}   $for (i in a..=b) {..}   $switch (e) { $case l, a..b: {..} else: {..} }
+#   $panic(m);   $assert(c, m);   $unreachable();   x op= e;   s.f op= e;   $var: x <- e;
+# The statements are attributed while they are parsed, like every statement of the primitive level, so the first error found is the one
+# reported. Keywords that exist only above level zero never occur in a level-zero token stream, so a level-zero compile reaches none of
+# these functions except through the hooks that test the level first.
+# Node operands (kinds of constants.tbl): ND_LOOP b = block. ND_FOR and ND_FOR_INCLUSIVE: type = type word of the loop variable, a = start,
+# b = end, c = body block, d = frame slot of the variable (the hidden end slot is the next one). ND_SWITCH: type = type word of the scrutinee
+# (a literal counts as int64), a = scrutinee, b = first arm, c = the else block or zero, d = number of arms. ND_CASE: a = first label, b = body
+# block, siblings through NF_NEXT. ND_CASE_LABEL: a = low value, b = high value (both 64-bit patterns), c = one when the comparisons are
+# signed, siblings through NF_NEXT. ND_PANIC: a = message. ND_ASSERT: a = condition, b = message. ND_UNREACHABLE: none.
+
+# xs_ule(a, b) -> 1 when a <= b as unsigned numbers.
+$fn:"xs_ule"(uint64 a, uint64 b) -> int64 {
+    $ret a <= b;
+}
+
+# xs_le(a, b, sgn) -> 1 when a <= b, as signed numbers when sgn is set, else as unsigned numbers.
+$fn:"xs_le"(int64 a, int64 b, int64 sgn) -> int64 {
+    $if (sgn != 0) {
+        $ret a <= b;
+    }
+    $ret xs_ule(a, b);
+}
+
+# xs_loop_depth_enter(line) -> the new loop depth; one more nested loop. The sixty-fifth is reported at its keyword with the capacity tag,
+# exactly as $while does; $loop and $for share the counter with $while.
+$fn:"xs_loop_depth_enter"(int64 line) -> int64 {
+    $if (st_get(523) >= 64) {
+        dg_fail_id(74, line);
+    }
+    $ret st_add(523, 1);
+}
+
+# xs_loop_depth_leave() -> the new loop depth.
+$fn:"xs_loop_depth_leave"() -> int64 {
+    $ret st_add(523, -1);
+}
+
+# xs_loop() -> the ND_LOOP node of  $loop block  (the cursor stands on the keyword).
+$fn:"xs_loop"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 body <- 0;
+    xs_loop_depth_enter(line);
+    tc_next();
+    body <- pt_block();
+    xs_loop_depth_leave();
+    $ret nd_new_full(41, line, 0, 0, body, 0);
+}
+
+# xs_for_type(start, end) -> the type word of the loop variable: the type of the start unless it is a literal, then the type of the
+# end unless that is a literal too, then int64; both typed integers with a wider end give the type of the end.
+$fn:"xs_for_type"(int64 start, int64 end) -> int64 {
+    $var: int64 at <- nd_get(start, 1);
+    $var: int64 bt <- nd_get(end, 1);
+    $var: int64 ak <- ty_kind(at);
+    $var: int64 bk <- ty_kind(bt);
+    $if (ak != 8) {
+        $if (bk != 8 && sz_is_int(ak) != 0 && sz_is_int(bk) != 0 && sz_width(bk) > sz_width(ak)) {
+            $ret bt;
+        }
+        $ret at;
+    }
+    $if (bk != 8) {
+        $ret bt;
+    }
+    $ret 1;
+}
+
+# xs_for_bound(tw, node, line) -> 0; a literal bound that does not fit the type of the loop variable is "for-loop bound does not fit".
+$fn:"xs_for_bound"(int64 tw, int64 node, int64 line) -> int64 {
+    $var: int64 val <- 0;
+    $if (ty_kind(nd_get(node, 1)) != 8) {
+        $ret 0;
+    }
+    st_set(578, 0);
+    val <- sz_lit_eval(node);
+    $if (st_get(578) == 0 && sz_fits(ty_kind(tw), val) == 0) {
+        dg_fail_id(126, line);
+    }
+    $ret 0;
+}
+
+# xs_for() -> the node of  $for ( name in start .. end ) block  or with  ..=  (the cursor stands on the keyword). The variable is
+# declared in a scope of its own that holds the body block, so it is visible in the body only; it takes the next frame slot and the
+# hidden end value the one after it. The name must not be visible anywhere in the function (checked before the bounds are parsed).
+$fn:"xs_for"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 sline <- 0;
+    $var: int64 eline <- 0;
+    $var: int64 start <- 0;
+    $var: int64 end <- 0;
+    $var: int64 inclusive <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 body <- 0;
+    $var: int64 node <- 0;
+    xs_loop_depth_enter(line);
+    tc_next();
+    tc_expect(86);
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    $if (sm_local_find(hash, name, len) != 0) {
+        tc_fail(43);
+    }
+    tc_next();
+    tc_expect(150);
+    sline <- tc_line();
+    start <- pe_expr();
+    $if (tc_kind() != 160 && tc_kind() != 161) {
+        tc_expect(160);
+    }
+    inclusive <- tc_kind() == 161;
+    tc_next();
+    eline <- tc_line();
+    end <- pe_expr();
+    tw <- xs_for_type(start, end);
+    xs_for_bound(tw, start, sline);
+    xs_for_bound(tw, end, eline);
+    tc_expect(87);
+    sm_block_open();
+    rec <- sm_local_insert(4, hash, name, len);
+    sm_set(rec, 2, st_get(524));
+    sm_set(rec, 7, tw);
+    st_add(524, 2);
+    body <- pt_block();
+    sm_block_close();
+    xs_loop_depth_leave();
+    node <- 42;
+    $if (inclusive != 0) {
+        node <- 43;
+    }
+    node <- nd_new_full(node, line, tw, start, end, body);
+    nd_set(node, 6, sm_get(rec, 2));
+    $ret node;
+}
+
+# xs_switch_ok(kind) -> 1 when a value of the kind may be switched on: an integer, bool, ptr or a literal.
+$fn:"xs_switch_ok"(int64 kind) -> int64 {
+    $ret sz_is_int(kind) != 0 || kind == 4 || kind == 5 || kind == 8;
+}
+
+# xs_overlap(sw, lo, hi, sgn) -> 1 when the range lo .. hi shares a value with a label of any arm parsed so far (the arm being built
+# included), comparing as signed numbers when sgn is set.
+$fn:"xs_overlap"(int64 sw, int64 lo, int64 hi, int64 sgn) -> int64 {
+    $var: int64 arm <- nd_get(sw, 4);
+    $var: int64 lab <- 0;
+    $while (arm != 0) {
+        lab <- nd_get(arm, 3);
+        $while (lab != 0) {
+            $if (xs_le(lo, nd_get(lab, 4), sgn) != 0 && xs_le(nd_get(lab, 3), hi, sgn) != 0) {
+                $ret 1;
+            }
+            lab <- nd_get(lab, 7);
+        }
+        arm <- nd_get(arm, 7);
+    }
+    $ret 0;
+}
+
+# xs_clear(lo, hi, sgn) -> 1 when no label of the switch so far can overlap the range lo .. hi: there is none yet, or the range lies wholly
+# above the highest or wholly below the lowest value seen. Tables written in ascending or descending order are therefore checked in
+# constant time per label; only a label inside the span of the earlier ones is compared with each of them.
+$fn:"xs_clear"(int64 lo, int64 hi, int64 sgn) -> int64 {
+    $if (st_get(642) == 0) {
+        $ret 1;
+    }
+    $ret xs_le(lo, st_get(644), sgn) == 0 || xs_le(st_get(643), hi, sgn) == 0;
+}
+
+# xs_span(lo, hi, sgn) -> 0; widens the span of the labels seen so far by the range lo .. hi.
+$fn:"xs_span"(int64 lo, int64 hi, int64 sgn) -> int64 {
+    $if (st_get(642) == 0) {
+        st_set(643, lo);
+        st_set(644, hi);
+        st_set(642, 1);
+        $ret 0;
+    }
+    $if (xs_le(lo, st_get(643), sgn) != 0) {
+        st_set(643, lo);
+    }
+    $if (xs_le(st_get(644), hi, sgn) != 0) {
+        st_set(644, hi);
+    }
+    $ret 0;
+}
+
+# xs_label(sw, arm, last, kind, sgn) -> the ND_CASE_LABEL node of  cexpr [ .. cexpr ]  at the cursor, appended to the labels of the arm
+# (last is the arm's last label or zero). Checked in token order: the low value against the type of the scrutinee, then the high value,
+# then an empty range, then overlap with every earlier label.
+$fn:"xs_label"(int64 sw, int64 arm, int64 last, int64 kind, int64 sgn) -> int64 {
+    $var: int64 lline <- tc_line();
+    $var: int64 hline <- 0;
+    $var: int64 lo <- ce_expr();
+    $var: int64 hi <- lo;
+    $var: int64 lab <- 0;
+    $if (sz_fits(kind, lo) == 0) {
+        dg_fail_id(130, lline);
+    }
+    $if (tc_kind() == 160) {
+        tc_next();
+        hline <- tc_line();
+        hi <- ce_expr();
+        $if (sz_fits(kind, hi) == 0) {
+            dg_fail_id(130, hline);
+        }
+        $if (xs_le(lo, hi, sgn) == 0) {
+            dg_fail_id(131, lline);
+        }
+    }
+    $if (xs_clear(lo, hi, sgn) == 0 && xs_overlap(sw, lo, hi, sgn) != 0) {
+        dg_fail_id(132, lline);
+    }
+    xs_span(lo, hi, sgn);
+    lab <- nd_new_full(46, lline, 0, lo, hi, sgn);
+    $if (last == 0) {
+        nd_set(arm, 3, lab);
+    } $else {
+        nd_set(last, 7, lab);
+    }
+    $ret lab;
+}
+
+# xs_case(sw, arm, kind) -> 0; parses  label {, label} : block  of one arm, the cursor on $case.
+$fn:"xs_case"(int64 sw, int64 arm, int64 kind) -> int64 {
+    $var: int64 sgn <- sz_signed(kind);
+    $var: int64 last <- 0;
+    $var: int64 any <- 0;
+    $var: int64 low <- 0;
+    $var: int64 high <- 0;
+    tc_next();
+    $while (1) {
+        last <- xs_label(sw, arm, last, kind, sgn);
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    tc_expect(94);
+    any <- st_get(642);
+    low <- st_get(643);
+    high <- st_get(644);
+    nd_set(arm, 4, pt_block());
+    st_set(642, any);
+    st_set(643, low);
+    st_set(644, high);
+    $ret 0;
+}
+
+# xs_is_else() -> 1 when the token at the cursor is the identifier else (the label of the default arm; it is no keyword).
+$fn:"xs_is_else"() -> int64 {
+    $ret tc_kind() == 1 && ty_is(tc_ptr(), tc_len(), "else") != 0;
+}
+
+# xs_arms(sw, kind) -> 0; the arms of a switch up to its closing brace (not consumed): any number of $case arms, then at most one else
+# arm, which must come last. A second else and an arm after else are "more than one else arm", anything else is "expected $case or else".
+$fn:"xs_arms"(int64 sw, int64 kind) -> int64 {
+    $var: int64 tok <- 0;
+    $var: int64 last <- 0;
+    $var: int64 arm <- 0;
+    $var: int64 seen <- 0;
+    $var: int64 count <- 0;
+    $while (1) {
+        tok <- tc_kind();
+        $if (tok == 89) {
+            $break;
+        }
+        $if (tok == 0) {
+            tc_fail(45);
+        }
+        $if (xs_is_else() != 0) {
+            $if (seen != 0) {
+                tc_fail(128);
+            }
+            seen <- 1;
+            tc_next();
+            tc_expect(94);
+            nd_set(sw, 5, pt_block());
+        } $else $if (tok == 137) {
+            $if (seen != 0) {
+                tc_fail(128);
+            }
+            arm <- nd_new(45, tc_line());
+            $if (last == 0) {
+                nd_set(sw, 4, arm);
+            } $else {
+                nd_set(last, 7, arm);
+            }
+            last <- arm;
+            count <- count + 1;
+            nd_set(sw, 6, count);
+            xs_case(sw, arm, kind);
+        } $else {
+            tc_fail(129);
+        }
+    }
+    $ret 0;
+}
+
+# xs_switch() -> the ND_SWITCH node of  $switch ( expr ) { arms }  (the cursor stands on the keyword). The scrutinee must be an
+# integer, bool or ptr value (reported at its first token); a literal scrutinee is typed int64.
+$fn:"xs_switch"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 sline <- 0;
+    $var: int64 scrut <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 sw <- 0;
+    tc_next();
+    tc_expect(86);
+    sline <- tc_line();
+    scrut <- pe_expr();
+    tw <- nd_get(scrut, 1);
+    $if (xs_switch_ok(ty_kind(tw)) == 0) {
+        dg_fail_id(127, sline);
+    }
+    $if (ty_kind(tw) == 8) {
+        tw <- 1;
+    }
+    tc_expect(87);
+    tc_expect(88);
+    sw <- nd_new_full(44, line, tw, scrut, 0, 0);
+    st_set(642, 0);
+    xs_arms(sw, ty_kind(tw));
+    tc_expect(89);
+    $ret sw;
+}
+
+# xs_panic() -> the ND_PANIC node of  $panic ( expr ) ;  (the cursor stands on the keyword).
+$fn:"xs_panic"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 msg <- 0;
+    tc_next();
+    tc_expect(86);
+    msg <- pe_expr();
+    tc_expect(87);
+    tc_expect(93);
+    $ret nd_new_full(47, line, 0, msg, 0, 0);
+}
+
+# xs_assert() -> the ND_ASSERT node of  $assert ( cond , msg ) ;  (the cursor stands on the keyword).
+$fn:"xs_assert"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 cond <- 0;
+    $var: int64 msg <- 0;
+    tc_next();
+    tc_expect(86);
+    cond <- pe_expr();
+    tc_expect(92);
+    msg <- pe_expr();
+    tc_expect(87);
+    tc_expect(93);
+    $ret nd_new_full(48, line, 0, cond, msg, 0);
+}
+
+# xs_unreachable() -> the ND_UNREACHABLE node of  $unreachable ( ) ;  (the cursor stands on the keyword).
+$fn:"xs_unreachable"() -> int64 {
+    $var: int64 line <- tc_line();
+    tc_next();
+    tc_expect(86);
+    tc_expect(87);
+    tc_expect(93);
+    $ret nd_new(49, line);
+}
+
+# xs_stmt(kind) -> the node of the statement that starts with a keyword of the language levels, zero when the token is none (the caller
+# then goes on with the primitive rules). A declaration keyword or $case inside a body has its own message.
+$fn:"xs_stmt"(int64 kind) -> int64 {
+    $if (kind < 128) {
+        $ret 0;
+    }
+    $if (kind == 134 && lv_on(9) != 0) {
+        $ret xs_loop();
+    }
+    $if (kind == 135 && lv_on(9) != 0) {
+        $ret xs_for();
+    }
+    $if (kind == 136 && lv_on(10) != 0) {
+        $ret xs_switch();
+    }
+    $if (kind == 139 && lv_on(12) != 0) {
+        $ret xs_panic();
+    }
+    $if (kind == 140 && lv_on(12) != 0) {
+        $ret xs_assert();
+    }
+    $if (kind == 141 && lv_on(12) != 0) {
+        $ret xs_unreachable();
+    }
+    $if (kind == 137 && lv_on(10) != 0) {
+        tc_fail(133);
+    }
+    $if (kind == 131 || kind == 129 || kind == 130 || kind == 128) {
+        tc_fail(17);
+    }
+    $ret 0;
+}
+
+# xs_infer(node, line) -> the type word of the variable that  $var: name <- expr  declares: the type of the value, int64 for a flexible
+# literal; a value without a type (a call of a void function) is "void is not a valid variable type" at the line of the value.
+$fn:"xs_infer"(int64 node, int64 line) -> int64 {
+    $var: int64 tw <- nd_get(node, 1);
+    $if (ty_kind(tw) == 8) {
+        $ret 1;
+    }
+    $if (ty_kind(tw) == 6) {
+        dg_fail_id(56, line);
+    }
+    $ret tw;
+}
+
+# xs_var(line) -> the ND_VAR node of the inferred form  $var : name <- expr ;  when the cursor (after the colon) stands on an identifier
+# followed by <- and the name is no type name (a type name there is the explicit form with a missing variable name, which pt_var rejects as level zero does); zero for the explicit form, which pt_var parses itself. The name is checked before the value is parsed and declared
+# after it, like the explicit form.
+$fn:"xs_var"(int64 line) -> int64 {
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 init <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 rec <- 0;
+    $if (lv_on(8) == 0 || tc_kind() != 1 || tc_peek() != 84) {
+        $ret 0;
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    $if (ty_resolve(hash, name, len) != 0) {
+        $ret 0;
+    }
+    $if (sm_local_find(hash, name, len) != 0) {
+        tc_fail(43);
+    }
+    tc_next();
+    tc_next();
+    vline <- tc_line();
+    init <- pe_expr();
+    tw <- xs_infer(init, vline);
+    rec <- sm_local_insert(4, hash, name, len);
+    sm_set(rec, 2, st_get(524));
+    sm_set(rec, 7, tw);
+    st_add(524, 1);
+    tc_expect(93);
+    $ret nd_new_full(20, line, tw, sm_get(rec, 2), init, 0);
+}
+
+# xs_is_assop(kind) -> 1 for the ten compound assignment operator kinds.
+$fn:"xs_is_assop"(int64 kind) -> int64 {
+    $ret kind >= 166 && kind <= 175;
+}
+
+# xs_assop_binary(kind) -> the binary operator kind of a compound assignment operator kind (+= gives +, <&s= gives <&s, ...).
+$fn:"xs_assop_binary"(int64 kind) -> int64 {
+    $if (kind == 166) { $ret 64; }
+    $if (kind == 167) { $ret 65; }
+    $if (kind == 168) { $ret 66; }
+    $if (kind == 169) { $ret 67; }
+    $if (kind == 170) { $ret 68; }
+    $if (kind == 171) { $ret 69; }
+    $if (kind == 172) { $ret 70; }
+    $if (kind == 173) { $ret 71; }
+    $if (kind == 174) { $ret 73; }
+    $ret 74;
+}
+
+# xs_assign_op_form() -> 3 when the tokens at the cursor are  IDENT assop , 4 for  IDENT . IDENT assop , else 0 (the cursor is put back).
+# The values 1 and 2 belong to the plain assignment forms of pt_assign_form.
+$fn:"xs_assign_op_form"() -> int64 {
+    $var: int64 mark <- 0;
+    $var: int64 form <- 0;
+    $if (lv_on(7) == 0) {
+        $ret 0;
+    }
+    mark <- tc_mark();
+    tc_next();
+    $if (xs_is_assop(tc_kind()) != 0) {
+        form <- 3;
+    } $else $if (tc_kind() == 95) {
+        tc_next();
+        $if (tc_kind() == 1) {
+            tc_next();
+            $if (xs_is_assop(tc_kind()) != 0) {
+                form <- 4;
+            }
+        }
+    }
+    tc_reset(mark);
+    $ret form;
+}
+
+# xs_assign_op(form, rec, line) -> the node of  x op= e ;  (form 3) or  s.f op= e ;  (form 4) with the cursor on the identifier of the
+# record rec: exactly  x <- x op e ;  (the whole right side is the right operand): an ND_ASSIGN or ND_FIELDSET whose value is the ND_BINARY
+# of the target as it is read, the operator and the expression, typed by the rules of the operator. No store conversion check applies.
+$fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, 7);
+    $var: int64 slot <- sm_get(rec, 2);
+    $var: int64 off <- 0;
+    $var: int64 left <- 0;
+    $var: int64 right <- 0;
+    $var: int64 bin <- 0;
+    $var: int64 op <- 0;
+    $var: int64 oline <- 0;
+    $var: int64 fld <- 0;
+    tc_next();
+    $if (form == 4) {
+        $if (ty_kind(tw) != 7) {
+            tc_fail(24);
+        }
+        tc_next();
+        fld <- sm_field_find(ty_struct(tw), tc_value(), tc_ptr(), tc_len());
+        $if (fld == 0) {
+            tc_fail(48);
+        }
+        tc_next();
+        tw <- sm_get(fld, 7);
+        off <- sm_get(fld, 2);
+        left <- nd_new_full(6, line, tw, slot, off, 0);
+    } $else {
+        left <- nd_new_full(4, line, tw, slot, 0, 0);
+    }
+    op <- xs_assop_binary(tc_kind());
+    oline <- tc_line();
+    tc_next();
+    right <- pe_expr();
+    tc_expect(93);
+    bin <- nd_new_full(8, oline, at_binary(op, tw, nd_get(right, 1)), left, right, op);
+    nd_set(bin, 6, at_flags(tw, nd_get(right, 1)));
+    $if (form == 4) {
+        $ret nd_new_full(22, line, tw, slot, bin, off);
+    }
+    $ret nd_new_full(21, line, tw, slot, bin, 0);
 }
 # ---- part: declaration_parser ----
 # PART declaration_parser
@@ -4047,6 +7381,10 @@ $fn:"pd_next"() -> int64 {
     $if (kind == 17) {
         st_set(530, pd_fn());
         $ret 3;
+    }
+    kind <- xd_next(kind);
+    $if (kind != 0) {
+        $ret kind;
     }
     tc_fail(20);
     $ret 0;
@@ -4158,11 +7496,15 @@ $fn:"pd_buf"() -> int64 {
     }
     tc_next();
     tc_expect(94);
-    $if (tc_kind() != 2) {
-        tc_expect(2);
+    $if (xd_buf_wanted() != 0) {
+        size <- xd_buf_size();
+    } $else {
+        $if (tc_kind() != 2) {
+            tc_expect(2);
+        }
+        size <- tc_value();
+        tc_next();
     }
-    size <- tc_value();
-    tc_next();
     tc_expect(91);
     $if (tc_kind() != 1) {
         tc_expect(1);
@@ -4220,8 +7562,8 @@ $fn:"pd_params"() -> int64 {
     $var: int64 rec <- 0;
     $if (tc_kind() != 87) {
         $while (1) {
-            $if (count >= 6) {
-                tc_fail(38);
+            $if (count >= xd_param_limit()) {
+                tc_fail(xd_param_message());
             }
             tw <- ty_parse();
             $if (ty_kind(tw) == 6) {
@@ -4330,6 +7672,7 @@ $fn:"pd_fn"() -> int64 {
         rtype <- ty_parse();
     }
     rec <- pd_fn_record(hash, name, len, st_get(524), rtype);
+    xd_param_types(rec, params);
     sm_flag(rec, 256 | 1024);
     st_set(534, rec);
     st_set(525, rec);
@@ -4368,6 +7711,152 @@ $fn:"pd_record"() -> int64 {
 # pd_is_main(rec) -> 1 when the function record is named main (the entry point; no signature is checked).
 $fn:"pd_is_main"(int64 rec) -> int64 {
     $ret sm_get(rec, 6) == 4 && sr_eq(sm_get(rec, 5), "main", 4) != 0;
+}
+# ---- part: declaration_extensions ----
+# PART declaration_extensions
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,expression_parser,expression_extensions,statement_parser,statement_extensions,declaration_parser
+# PROVIDES xd_*
+# declaration_extensions.vtra : the declarations that only exist above level zero, and the places where the declaration parser changes
+# its rules (contract: LADDER_INTERFACES.md sections 6.3 and 7):
+#   $const : T NAME <- cexpr ;   $const : T : NAME <- cexpr ;   $buf [ uint8 : cexpr ] name ;   more parameters than the primitive level
+# A constant is a global declaration: the pre-scan registered its record (name, declared type, first token of the initializer) so that
+# it can be used before its declaration; the main pass finds the record again, evaluates it (once, memoized by the evaluator), checks the
+# value against the declared type and marks it defined. Errors surface in the order of the main pass.
+
+# xd_const_claim(rec) -> one when the name resolves to a function or struct that a later declaration owns (that record is flagged, the
+# constant gets no record of its own and is only checked); zero for no record or the record of a constant. A name already taken by an
+# earlier declaration is "name is already declared".
+$fn:"xd_const_claim"(int64 rec) -> int64 {
+    $if (rec == 0 || sm_kind(rec) == 7) {
+        $ret 0;
+    }
+    $ret pd_buf_claim(rec);
+}
+
+# xd_const_evaluate(rec, first, hash, name, len, tw) -> 0; the initializer at the cursor (its first token record is first) is evaluated
+# and the cursor left after it. A record that is the declaration's own (the pre-scan made it, or it is made here when the pre-scan left
+# the name alone) is evaluated and checked by the evaluator, memoized, and marked defined; a second constant of a taken name is "name is
+# already declared" at the line of the name.
+$fn:"xd_const_evaluate"(int64 rec, int64 first, int64 hash, ptr name, int64 len, int64 tw) -> int64 {
+    $var: int64 own <- rec;
+    $if (own == 0) {
+        own <- ce_register(hash, name, len, tw, first);
+    }
+    $if (own == 0 || ce_owner(own, first) == 0) {
+        dg_fail_id(40, st_get(641));
+    }
+    ce_declare(own);
+    sm_flag(own, 256);
+    $ret 0;
+}
+
+# xd_const() -> 0; parses  $const : type [:] name <- cexpr ;  with the cursor on the keyword. Order of the checks: the type (unknown names
+# as the type grammar reports them, then "a constant must have an integer or bool type" at the type name), a reserved name, a name taken
+# by a function, struct or buffer, the initializer (evaluated and checked against the declared type), the semicolon.
+$fn:"xd_const"() -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 tline <- 0;
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 claimed <- 0;
+    $var: int64 line <- 0;
+    $var: int64 val <- 0;
+    tc_next();
+    tc_expect(94);
+    tline <- tc_line();
+    tw <- ty_parse();
+    ce_check_type(tw, tline);
+    $if (tc_kind() == 94) {
+        tc_next();
+    }
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    $if (ty_is_typename(name, len) != 0) {
+        tc_fail(39);
+    }
+    st_set(641, tc_line());
+    rec <- sm_find(hash, 0, name, len);
+    claimed <- xd_const_claim(rec);
+    tc_next();
+    tc_expect(84);
+    line <- tc_line();
+    $if (claimed != 0) {
+        val <- ce_expr();
+        $if (sz_fits(ty_kind(tw), val) == 0) {
+            dg_fail_id(112, line);
+        }
+    } $else {
+        xd_const_evaluate(rec, tc_mark(), hash, name, len, tw);
+    }
+    tc_expect(93);
+    $ret 0;
+}
+
+# xd_next(kind) -> the declaration kind (DK_CONST) of the declaration the primitive parser does not know, zero when the token is none.
+# A constant is parsed here; the language pragma anywhere but the first statement of the root unit is "must be the first statement".
+$fn:"xd_next"(int64 kind) -> int64 {
+    $if (kind < 128) {
+        $ret 0;
+    }
+    $if (kind == 131 && lv_on(3) != 0) {
+        xd_const();
+        $ret 4;
+    }
+    $if (kind == 128) {
+        tc_fail(95);
+    }
+    $ret 0;
+}
+
+# xd_param_limit() -> the most parameters one function takes: the level-zero limit, or the extended one with the feature on.
+$fn:"xd_param_limit"() -> int64 {
+    $if (lv_on(11) != 0) {
+        $ret 255;
+    }
+    $ret 6;
+}
+
+# xd_param_message() -> the message id that goes with xd_param_limit.
+$fn:"xd_param_message"() -> int64 {
+    $if (lv_on(11) != 0) {
+        $ret 134;
+    }
+    $ret 38;
+}
+
+# xd_buf_wanted() -> 1 when the size of a buffer is a constant expression (level above zero with constants on), else 0.
+$fn:"xd_buf_wanted"() -> int64 {
+    $ret lv_on(3);
+}
+
+# xd_buf_size() -> the size of a buffer: the constant expression at the cursor, the cursor left after it.
+$fn:"xd_buf_size"() -> int64 {
+    $ret ce_expr();
+}
+
+# xd_param_types(rec, first) -> 0; records the declared type of every parameter of the function record (the parameter nodes start at
+# first) in the parameter type table, the table the call checks read. The pre-scan wrote the same words; this keeps them right when it
+# could not read the signature.
+$fn:"xd_param_types"(int64 rec, int64 first) -> int64 {
+    $var: int64 node <- first;
+    $var: int64 index <- 0;
+    $if (lv_on(4) == 0) {
+        $ret 0;
+    }
+    $while (node != 0) {
+        sz_param_set(rec, index, nd_get(node, 1));
+        index <- index + 1;
+        node <- nd_get(node, 7);
+    }
+    $ret 0;
 }
 # ---- part: emitter ----
 # PART emitter
@@ -5010,6 +8499,151 @@ $fn:"tp_start_tail"() -> int64 {
 $fn:"tp_trap_stub"() -> int64 {
     $ret em_bytes("\xBF\x02\x00\x00\x00\x48\x8D\x35\x18\x00\x00\x00\xBA\x21\x00\x00\x00\xB8\x01\x00\x00\x00\x0F\x05\xBF\x01\x00\x00\x00\xB8\xE7\x00\x00\x00\x0F\x05\x76\x65\x74\x72\x61\x3A\x20\x72\x75\x6E\x74\x69\x6D\x65\x20\x74\x72\x61\x70\x20\x28\x61\x72\x69\x74\x68\x6D\x65\x74\x69\x63\x29\x0A", 69);
 }
+# ---- part: template_extensions ----
+# PART template_extensions
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,emitter,templates
+# PROVIDES xt_*
+# template_extensions.vtra : GENERATED by tools/generate_templates.sh from spec/ladder_templates.table; do not edit by hand.
+# One function per row: it emits the row bytes followed by zero bytes for the hole (an immediate, a displacement or a rel32 that the
+# caller patches with em_put or threads into a jump chain) and returns the code offset of the hole, or of the first byte when the row
+# has no hole. Every row was assembled with GNU as and decoded with objdump when the table was written; the tests assemble them again.
+
+# xt_narrow_int8() -> offset of the first byte; movsx rax, al (4 bytes)
+$fn:"xt_narrow_int8"() -> int64 {
+    $ret em_bytes("\x48\x0f\xbe\xc0", 4);
+}
+
+# xt_narrow_uint16() -> offset of the first byte; movzx eax, ax (3 bytes)
+$fn:"xt_narrow_uint16"() -> int64 {
+    $ret em_bytes("\x0f\xb7\xc0", 3);
+}
+
+# xt_narrow_int16() -> offset of the first byte; movsx rax, ax (4 bytes)
+$fn:"xt_narrow_int16"() -> int64 {
+    $ret em_bytes("\x48\x0f\xbf\xc0", 4);
+}
+
+# xt_narrow_uint32() -> offset of the first byte; mov eax, eax (2 bytes)
+$fn:"xt_narrow_uint32"() -> int64 {
+    $ret em_bytes("\x89\xc0", 2);
+}
+
+# xt_narrow_int32() -> offset of the first byte; movsxd rax, eax (3 bytes)
+$fn:"xt_narrow_int32"() -> int64 {
+    $ret em_bytes("\x48\x63\xc0", 3);
+}
+
+# xt_cmp_rax_imm32() -> offset of the hole; cmp rax, imm32 (6 bytes, hole I32 of 4 bytes at +2)
+$fn:"xt_cmp_rax_imm32"() -> int64 {
+    $ret em_bytes("\x48\x3d\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_mov_rcx_imm64() -> offset of the hole; mov rcx, imm64 (10 bytes, hole I64 of 8 bytes at +2)
+$fn:"xt_mov_rcx_imm64"() -> int64 {
+    $ret em_bytes("\x48\xb9\x00\x00\x00\x00\x00\x00\x00\x00", 10) + 2;
+}
+
+# xt_cmp_rax_rcx() -> offset of the first byte; cmp rax, rcx (3 bytes)
+$fn:"xt_cmp_rax_rcx"() -> int64 {
+    $ret em_bytes("\x48\x39\xc8", 3);
+}
+
+# xt_je_rel32() -> offset of the hole; je rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_je_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x84\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_jne_rel32() -> offset of the hole; jne rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_jne_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x85\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_jl_rel32() -> offset of the hole; jl rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_jl_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x8c\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_jle_rel32() -> offset of the hole; jle rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_jle_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x8e\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_jb_rel32() -> offset of the hole; jb rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_jb_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x82\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_jbe_rel32() -> offset of the hole; jbe rel32 (6 bytes, hole R32 of 4 bytes at +2)
+$fn:"xt_jbe_rel32"() -> int64 {
+    $ret em_bytes("\x0f\x86\x00\x00\x00\x00", 6) + 2;
+}
+
+# xt_load_stack_param_d8() -> offset of the hole; mov rax, [rbp+disp8] (4 bytes, hole D8 of 1 bytes at +3)
+$fn:"xt_load_stack_param_d8"() -> int64 {
+    $ret em_bytes("\x48\x8b\x45\x00", 4) + 3;
+}
+
+# xt_load_stack_param_d32() -> offset of the hole; mov rax, [rbp+disp32] (7 bytes, hole D32 of 4 bytes at +3)
+$fn:"xt_load_stack_param_d32"() -> int64 {
+    $ret em_bytes("\x48\x8b\x85\x00\x00\x00\x00", 7) + 3;
+}
+
+# xt_store_stack_arg_d8() -> offset of the hole; mov [rsp+disp8], rax (5 bytes, hole D8 of 1 bytes at +4)
+$fn:"xt_store_stack_arg_d8"() -> int64 {
+    $ret em_bytes("\x48\x89\x44\x24\x00", 5) + 4;
+}
+
+# xt_store_stack_arg_d32() -> offset of the hole; mov [rsp+disp32], rax (8 bytes, hole D32 of 4 bytes at +4)
+$fn:"xt_store_stack_arg_d32"() -> int64 {
+    $ret em_bytes("\x48\x89\x84\x24\x00\x00\x00\x00", 8) + 4;
+}
+
+# xt_stack_area_open_d8() -> offset of the hole; sub rsp, imm8 (4 bytes, hole D8 of 1 bytes at +3)
+$fn:"xt_stack_area_open_d8"() -> int64 {
+    $ret em_bytes("\x48\x83\xec\x00", 4) + 3;
+}
+
+# xt_stack_area_close_d8() -> offset of the hole; add rsp, imm8 (4 bytes, hole D8 of 1 bytes at +3)
+$fn:"xt_stack_area_close_d8"() -> int64 {
+    $ret em_bytes("\x48\x83\xc4\x00", 4) + 3;
+}
+
+# xt_stack_area_open_d32() -> offset of the hole; sub rsp, imm32 (an area of more than 127 bytes) (7 bytes, hole D32 of 4 bytes at +3)
+$fn:"xt_stack_area_open_d32"() -> int64 {
+    $ret em_bytes("\x48\x81\xec\x00\x00\x00\x00", 7) + 3;
+}
+
+# xt_stack_area_close_d32() -> offset of the hole; add rsp, imm32 (an area of more than 127 bytes) (7 bytes, hole D32 of 4 bytes at +3)
+$fn:"xt_stack_area_close_d32"() -> int64 {
+    $ret em_bytes("\x48\x81\xc4\x00\x00\x00\x00", 7) + 3;
+}
+
+# xt_assert_skip() -> offset of the hole; test rax, rax ; jne rel32 (9 bytes, hole R32 of 4 bytes at +5)
+$fn:"xt_assert_skip"() -> int64 {
+    $ret em_bytes("\x48\x85\xc0\x0f\x85\x00\x00\x00\x00", 9) + 5;
+}
+
+# xt_panic_jump() -> offset of the hole; jmp rel32 (to rt_panic or rt_unreachable) (5 bytes, hole R32 of 4 bytes at +1)
+$fn:"xt_panic_jump"() -> int64 {
+    $ret em_bytes("\xe9\x00\x00\x00\x00", 5) + 1;
+}
+
+# xt_loop_back_jump() -> offset of the hole; jmp rel32 (5 bytes, hole R32 of 4 bytes at +1)
+$fn:"xt_loop_back_jump"() -> int64 {
+    $ret em_bytes("\xe9\x00\x00\x00\x00", 5) + 1;
+}
+
+# xt_rt_panic() -> offset of the first byte; stub, 111 bytes: r8 = message, r9 = its length by scan; write(2,"vetra: panic: "); write(2,msg,len); write(2,"\n"); exit_group(1) (111 bytes)
+$fn:"xt_rt_panic"() -> int64 {
+    $ret em_bytes("\x49\x89\xc0\x45\x31\xc9\x43\x80\x3c\x08\x00\x74\x05\x49\xff\xc1\xeb\xf4\xbf\x02\x00\x00\x00\x48\x8d\x35\x42\x00\x00\x00\xba\x0e\x00\x00\x00\xb8\x01\x00\x00\x00\x0f\x05\xbf\x02\x00\x00\x00\x4c\x89\xc6\x4c\x89\xca\xb8\x01\x00\x00\x00\x0f\x05\xbf\x02\x00\x00\x00\x48\x8d\x35\x26\x00\x00\x00\xba\x01\x00\x00\x00\xb8\x01\x00\x00\x00\x0f\x05\xbf\x01\x00\x00\x00\xb8\xe7\x00\x00\x00\x0f\x05\x76\x65\x74\x72\x61\x3a\x20\x70\x61\x6e\x69\x63\x3a\x20\x0a", 111);
+}
+
+# xt_rt_unreachable() -> offset of the first byte; stub, 70 bytes: write(2,"vetra: runtime trap (unreachable)\n"); exit_group(1) (70 bytes)
+$fn:"xt_rt_unreachable"() -> int64 {
+    $ret em_bytes("\xbf\x02\x00\x00\x00\x48\x8d\x35\x18\x00\x00\x00\xba\x22\x00\x00\x00\xb8\x01\x00\x00\x00\x0f\x05\xbf\x01\x00\x00\x00\xb8\xe7\x00\x00\x00\x0f\x05\x76\x65\x74\x72\x61\x3a\x20\x72\x75\x6e\x74\x69\x6d\x65\x20\x74\x72\x61\x70\x20\x28\x75\x6e\x72\x65\x61\x63\x68\x61\x62\x6c\x65\x29\x0a", 70);
+}
 # ---- part: image ----
 # PART image
 # LEVEL L0
@@ -5395,8 +9029,11 @@ $fn:"cg_field_store"(int64 slot, int64 index) -> int64 {
     $ret 0;
 }
 
-# cg_narrow(kind) -> 0; converts rax to the target type: NK_UINT8 movzx eax, al; NK_BOOL test, setne, movzx; NK_NONE nothing.
+# cg_narrow(kind) -> 0; converts rax to the target type: NK_UINT8 movzx eax, al; NK_BOOL test, setne, movzx; NK_NONE nothing; the kinds of language level 1a go to xg_narrow.
 $fn:"cg_narrow"(int64 kind) -> int64 {
+    $if (kind >= 3) {
+        $ret xg_narrow(kind);
+    }
     $if (kind == 1) {
         tp_movzx_al();
     }
@@ -5662,6 +9299,9 @@ $fn:"cg_fn_begin"(int64 label, int64 ismain) -> int64 {
 # cg_fn_param(index, kind) -> 0; spills argument register index into slot index; a uint8 or bool parameter (kind NK_UINT8, NK_BOOL) is
 # then reloaded, narrowed and stored back. Call for the parameters in order, directly after cg_fn_begin.
 $fn:"cg_fn_param"(int64 index, int64 kind) -> int64 {
+    $if (index >= 6 && xg_param(index, kind) != 0) {
+        $ret 0;
+    }
     em_spill(index, index);
     $if (kind != 0) {
         em_local(0x8B, index);
@@ -5801,6 +9441,9 @@ $fn:"cg_break"() -> int64 {
 # cg_continue() -> 0; $continue: jmp rel32 back to the head of the innermost loop (known, patched at once).
 $fn:"cg_continue"() -> int64 {
     $var: ptr fr <- 0;
+    $if (xg_continue() != 0) {
+        $ret 0;
+    }
     $if (st_get(1044) < 1) {
         dg_fail_id(2, st_get(6));
     }
@@ -5818,8 +9461,465 @@ $fn:"cg_finish"() -> int64 {
     $if (st_get(1046) != 0) {
         cg_internal("internal error: end of input inside a function");
     }
+    rs_emit_all();
     im_layout();
     im_resolve();
+    $ret 0;
+}
+# ---- part: codegen_extensions ----
+# PART codegen_extensions
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,codegen
+# PROVIDES xg_*
+# codegen_extensions.vtra : code generation for the constructs of language level 1a (contract: LADDER_INTERFACES.md sections 6.4 and 7;
+# lowering: spec/level_one_a_semantics.md section 7). Every function is reached from codegen.vtra or from the walker of tree_extensions.vtra
+# and starts with the test of the effective level, so a level-0 compile returns at once and its bytes do not change. Fixed byte sequences
+# come from the template functions of template_extensions.vtra (xt_*), which return the offset of the hole the caller fills; jump
+# targets use the threaded chains of emitter.vtra. A jump to a runtime stub is threaded by rs_use of runtime_stubs.vtra (a forward call).
+#
+# State: loops reuse the loop stack of codegen.vtra (head, break chain, exit chain) and keep a marker and the chain of their $continue
+# jumps in a side table indexed like that stack. A switch keeps a frame in xg_switches: the address of its arm chain heads (one word
+# per arm, in the scratch region, marked and rewound), the arm count, the signedness of its comparisons, the chain of jumps to the end
+# and the chain of the jump taken when no label matches. A call with stack arguments keeps its alignment pad in xg_pads.
+
+$buf[uint8:114688] xg_switches;
+$buf[uint8:16384] xg_pads;
+$buf[uint8:1024] xg_loops;
+
+# xg_narrow(kind) -> 0; converts rax to a new integer kind (NK_INT8 .. NK_UINT32): the sign or zero extension of its width.
+$fn:"xg_narrow"(int64 kind) -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $if (kind == 3) { xt_narrow_int8(); }
+    $if (kind == 4) { xt_narrow_int16(); }
+    $if (kind == 5) { xt_narrow_int32(); }
+    $if (kind == 6) { xt_narrow_uint16(); }
+    $if (kind == 7) { xt_narrow_uint32(); }
+    $ret 0;
+}
+
+# xg_param(index, kind) -> 1 when handled; the parameter at index 6 or more arrives on the stack at [rbp + 16 + 8 * (index - 6)]: it is
+# loaded, spilled into slot index and narrowed like a register parameter. Returns 0 (not mine) at level 0 or for an index outside 6 .. 254.
+$fn:"xg_param"(int64 index, int64 kind) -> int64 {
+    $var: int64 disp <- 16 + 8 * (index - 6);
+    $var: int64 hole <- 0;
+    $if (st_get(7) < 1 || index < 6 || index >= 255) {
+        $ret 0;
+    }
+    $if (disp <= 127) {
+        hole <- xt_load_stack_param_d8();
+        em_put(hole, disp, 1);
+    } $else {
+        hole <- xt_load_stack_param_d32();
+        em_put(hole, disp, 4);
+    }
+    em_local(0x89, index);
+    $if (kind != 0) {
+        em_local(0x8B, index);
+        cg_narrow(kind);
+        em_local(0x89, index);
+    }
+    st_set(1041, index + 1);
+    $ret 1;
+}
+
+# ---- loops
+
+# xg_loop_side() -> address of the side entry {marker, continue chain} of the innermost open loop.
+$fn:"xg_loop_side"() -> ptr {
+    $ret xg_loops + (st_get(1044) - 1) * 16;
+}
+
+# xg_loop_open() -> 0; $loop: the loop head is here (the frame of $while, without a condition).
+$fn:"xg_loop_open"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    cg_while_open();
+    store_i64(xg_loop_side(), 0);
+    store_i64(xg_loop_side() + 8, 0);
+    $ret 0;
+}
+
+# xg_loop_close() -> 0; the body ended: jmp back to the head, then every $break lands here.
+$fn:"xg_loop_close"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- cg_loop_top();
+    em_patch_rel32(xt_loop_back_jump(), load_i64(fr));
+    em_chain_resolve(load_i64(fr + 8), em_cur());
+    st_add(1044, -1);
+    $ret 0;
+}
+
+# xg_for_open() -> 0; $for after both bounds are stored: the loop head is here and the loop is marked as one with a continue chain.
+$fn:"xg_for_open"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    cg_while_open();
+    store_i64(xg_loop_side(), 1);
+    store_i64(xg_loop_side() + 8, 0);
+    $ret 0;
+}
+
+# xg_for_test() -> 0; the comparison is in rax: test rax, rax ; je exit (threaded on the exit chain of the loop frame).
+$fn:"xg_for_test"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- cg_loop_top();
+    tp_test_rax_rax();
+    store_i64(fr + 16, em_chain_push(load_i64(fr + 16), em_jcc(4)));
+    $ret 0;
+}
+
+# xg_for_next() -> 0; the end of the body: every $continue lands here.
+$fn:"xg_for_next"() -> int64 {
+    $var: ptr side <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    side <- xg_loop_side();
+    em_chain_resolve(load_i64(side + 8), em_cur());
+    store_i64(side + 8, 0);
+    $ret 0;
+}
+
+# xg_for_last() -> 0; inclusive loops: the comparison variable == end is in rax: test rax, rax ; jne exit.
+$fn:"xg_for_last"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- cg_loop_top();
+    store_i64(fr + 16, em_chain_push(load_i64(fr + 16), xt_assert_skip()));
+    $ret 0;
+}
+
+# xg_for_close() -> 0; the increment is stored: jmp back to the head, then the exit jumps and every $break land here.
+$fn:"xg_for_close"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- cg_loop_top();
+    em_patch_rel32(xt_loop_back_jump(), load_i64(fr));
+    em_chain_resolve(load_i64(fr + 16), em_cur());
+    em_chain_resolve(load_i64(fr + 8), em_cur());
+    store_i64(xg_loop_side(), 0);
+    st_add(1044, -1);
+    $ret 0;
+}
+
+# xg_continue() -> 1 when handled; $continue inside a $for loop: jmp rel32 threaded on the continue chain. 0 for every other loop (the
+# caller jumps to the head) and when no loop is open (the caller reports it).
+$fn:"xg_continue"() -> int64 {
+    $var: ptr side <- 0;
+    $if (st_get(7) < 1 || st_get(1044) < 1) {
+        $ret 0;
+    }
+    side <- xg_loop_side();
+    $if (load_i64(side) != 1) {
+        $ret 0;
+    }
+    store_i64(side + 8, em_chain_push(load_i64(side + 8), em_jmp()));
+    $ret 1;
+}
+
+# ---- $switch
+
+# xg_switch_top() -> address of the frame of the innermost open switch.
+$fn:"xg_switch_top"() -> ptr {
+    $var: int64 n <- st_get(1152);
+    $if (n < 1) {
+        cg_internal("internal error: no open switch");
+    }
+    $ret xg_switches + (n - 1) * 56;
+}
+
+# xg_switch_open(narms, signed) -> 0; the scrutinee is in rax: a frame with narms arm chain heads (zeroed, in the scratch region) and the
+# signedness of the comparisons. More than XG_NEST_MAX open switches is "nesting too deep" (tag 2).
+$fn:"xg_switch_open"(int64 narms, int64 signed) -> int64 {
+    $var: int64 n <- st_get(1152);
+    $var: ptr fr <- xg_switches + n * 56;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $if (n >= 2048) {
+        dg_fail_id(75, st_get(6));
+    }
+    store_i64(fr + 40, ar_mark(11));
+    store_i64(fr, ar_alloc_zero(11, narms * 8));
+    store_i64(fr + 8, narms);
+    store_i64(fr + 16, signed);
+    store_i64(fr + 24, 0);
+    store_i64(fr + 32, 0);
+    st_set(1152, n + 1);
+    $ret 0;
+}
+
+# xg_switch_compare(v) -> 0; compares rax with the 64-bit pattern v: cmp rax, imm32 when v is a sign extended 32-bit value, else
+# mov rcx, imm64 ; cmp rax, rcx.
+$fn:"xg_switch_compare"(int64 v) -> int64 {
+    $var: int64 hole <- 0;
+    $if (v >= -2147483648 && v <= 2147483647) {
+        hole <- xt_cmp_rax_imm32();
+        em_put(hole, v, 4);
+    } $else {
+        hole <- xt_mov_rcx_imm64();
+        em_put(hole, v, 8);
+        xt_cmp_rax_rcx();
+    }
+    $ret 0;
+}
+
+# xg_switch_label(arm, lo, hi) -> 0; the tests of one label of arm arm, in source order: a single label is cmp ; je arm; a range is
+# cmp lo ; jl next ; cmp hi ; jle arm ; next: (jb and jbe when the comparisons are unsigned). Jumps to an arm are threaded on its chain.
+$fn:"xg_switch_label"(int64 arm, int64 lo, int64 hi) -> int64 {
+    $var: ptr fr <- 0;
+    $var: ptr head <- 0;
+    $var: int64 skip <- 0;
+    $var: int64 site <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    head <- load_i64(fr) + arm * 8;
+    xg_switch_compare(lo);
+    $if (lo == hi) {
+        site <- xt_je_rel32();
+    } $else {
+        $if (load_i64(fr + 16) != 0) { skip <- xt_jl_rel32(); } $else { skip <- xt_jb_rel32(); }
+        xg_switch_compare(hi);
+        $if (load_i64(fr + 16) != 0) { site <- xt_jle_rel32(); } $else { site <- xt_jbe_rel32(); }
+    }
+    store_i64(head, em_chain_push(load_i64(head), site));
+    $if (skip != 0) {
+        em_patch_here(skip);
+    }
+    $ret 0;
+}
+
+# xg_switch_dispatch_end() -> 0; every label was tested: jmp to the else block or the end (threaded on the no-match chain). A switch
+# without arms emits nothing.
+$fn:"xg_switch_dispatch_end"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    $if (load_i64(fr + 8) > 0) {
+        store_i64(fr + 32, em_chain_push(load_i64(fr + 32), em_jmp()));
+    }
+    $ret 0;
+}
+
+# xg_switch_arm(arm) -> 0; the block of arm arm starts here: every jump of its labels lands here.
+$fn:"xg_switch_arm"(int64 arm) -> int64 {
+    $var: ptr fr <- 0;
+    $var: ptr head <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    head <- load_i64(fr) + arm * 8;
+    em_chain_resolve(load_i64(head), em_cur());
+    store_i64(head, 0);
+    $ret 0;
+}
+
+# xg_switch_arm_end() -> 0; the block of an arm ended: jmp to the end (threaded on the end chain).
+$fn:"xg_switch_arm_end"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    store_i64(fr + 24, em_chain_push(load_i64(fr + 24), em_jmp()));
+    $ret 0;
+}
+
+# xg_switch_else() -> 0; the else block starts here: the jump taken when no label matched lands here.
+$fn:"xg_switch_else"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    em_chain_resolve(load_i64(fr + 32), em_cur());
+    store_i64(fr + 32, 0);
+    $ret 0;
+}
+
+# xg_switch_close() -> 0; the switch ended: a still pending no-match jump and every jump to the end land here; the chain heads are released.
+$fn:"xg_switch_close"() -> int64 {
+    $var: ptr fr <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    fr <- xg_switch_top();
+    em_chain_resolve(load_i64(fr + 32), em_cur());
+    em_chain_resolve(load_i64(fr + 24), em_cur());
+    ar_rewind(11, load_i64(fr + 40));
+    st_add(1152, -1);
+    $ret 0;
+}
+
+# ---- traps
+
+# xg_panic() -> 0; the address of the message is in rax: jmp rel32 to the panic stub (threaded by rs_use).
+$fn:"xg_panic"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    rs_use(0);
+    $ret 0;
+}
+
+# xg_unreachable() -> 0; jmp rel32 to the unreachable stub.
+$fn:"xg_unreachable"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    rs_use(1);
+    $ret 0;
+}
+
+# xg_assert_open() -> 0; the condition is in rax: test rax, rax ; jne skip (pending until xg_assert_close).
+$fn:"xg_assert_open"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    st_set(1154, xt_assert_skip());
+    $ret 0;
+}
+
+# xg_assert_close() -> 0; the message was evaluated and the panic jump emitted: the skip jump lands here.
+$fn:"xg_assert_close"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    em_patch_here(st_get(1154));
+    $ret 0;
+}
+
+# ---- calls with more than six arguments
+
+# xg_call_open(nargs) -> 0; before the first argument of a call with nargs > 6: reserves the area of the s = nargs - 6 stack arguments,
+# plus a pad slot when the count of waiting temporaries and s is odd, with sub rsp, imm8 or imm32; the waiting-temporary count rises by
+# the slots of the area so that the alignment rule of cg_call finds an even count at the call.
+$fn:"xg_call_open"(int64 nargs) -> int64 {
+    $var: int64 s <- nargs - 6;
+    $var: int64 n <- st_get(1153);
+    $var: int64 pad <- (cg_depth() + s) & 1;
+    $var: int64 hole <- 0;
+    $if (st_get(7) < 1 || s < 1) {
+        $ret 0;
+    }
+    $if (n >= 2048) {
+        dg_fail_id(75, st_get(6));
+    }
+    store_i64(xg_pads + n * 8, pad);
+    st_set(1153, n + 1);
+    $if (8 * (s + pad) <= 127) {
+        hole <- xt_stack_area_open_d8();
+        em_put(hole, 8 * (s + pad), 1);
+    } $else {
+        hole <- xt_stack_area_open_d32();
+        em_put(hole, 8 * (s + pad), 4);
+    }
+    st_add(1040, s + pad);
+    $ret 0;
+}
+
+# xg_call_stack_arg(index) -> 0; the value of argument number index (7 or more, counted from 1) is in rax: it is stored into the area,
+# above the six pushed register arguments: mov [rsp + 8 * 6 + 8 * (index - 7)], rax.
+$fn:"xg_call_stack_arg"(int64 index) -> int64 {
+    $var: int64 disp <- 8 * 6 + 8 * (index - 6 - 1);
+    $var: int64 hole <- 0;
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $if (disp <= 127) {
+        hole <- xt_store_stack_arg_d8();
+        em_put(hole, disp, 1);
+    } $else {
+        hole <- xt_store_stack_arg_d32();
+        em_put(hole, disp, 4);
+    }
+    $ret 0;
+}
+
+# xg_call(label, nargs) -> 0; the last argument was handled: pops the six register arguments, calls (cg_call with six arguments: no pad,
+# the count is even), then frees the area with add rsp, imm8 or imm32.
+$fn:"xg_call"(int64 label, int64 nargs) -> int64 {
+    $var: int64 s <- nargs - 6;
+    $var: int64 n <- st_get(1153) - 1;
+    $var: int64 slots <- 0;
+    $var: int64 hole <- 0;
+    $if (st_get(7) < 1 || s < 1) {
+        $ret 0;
+    }
+    $if (n < 0) {
+        cg_internal("internal error: call area closed without being opened");
+    }
+    slots <- s + load_i64(xg_pads + n * 8);
+    cg_call(label, 6);
+    $if (8 * slots <= 127) {
+        hole <- xt_stack_area_close_d8();
+        em_put(hole, 8 * slots, 1);
+    } $else {
+        hole <- xt_stack_area_close_d32();
+        em_put(hole, 8 * slots, 4);
+    }
+    st_add(1040, 0 - slots);
+    st_set(1153, n);
+    $ret 0;
+}
+# ---- part: runtime_stubs ----
+# PART runtime_stubs
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,emitter,templates,template_extensions,codegen
+# PROVIDES rs_*
+# runtime_stubs.vtra : the trap routines of language level 1a, appended after the last function and only when a program jumps to them
+# (contract: LADDER_INTERFACES.md section 6.4). The panic stub reads the NUL terminated message whose address the jumping code left in
+# rax, writes "vetra: panic: ", the message and a line feed to descriptor 2 and exits with status 1; the unreachable stub writes its
+# fixed line and exits with status 1. A jump to a stub is a rel32 threaded on a chain whose head lives in SL_RS_HEAD + stub; the chains are
+# resolved when the stubs are placed at the end of the compilation. A program that never panics gets no stub, so its bytes are unchanged.
+
+# rs_use(stub) -> code offset of the rel32 of the jump; emits jmp rel32 and threads it into the chain of the stub (STUB_PANIC or STUB_UNREACHABLE).
+$fn:"rs_use"(int64 stub) -> int64 {
+    $var: int64 site <- 0;
+    $if (stub < 0 || stub >= 2) {
+        cg_internal("internal error: unknown runtime stub");
+    }
+    site <- xt_panic_jump();
+    st_set(1184 + stub, em_chain_push(st_get(1184 + stub), site));
+    $ret site;
+}
+
+# rs_emit_all() -> 0; at the start of cg_finish: appends every referenced stub, panic first, and lands the jumps of its chain on it.
+$fn:"rs_emit_all"() -> int64 {
+    $var: int64 at <- 0;
+    $if (st_get(1184 + 0) != 0) {
+        at <- em_cur();
+        xt_rt_panic();
+        em_chain_resolve(st_get(1184 + 0), at);
+        st_set(1184 + 0, 0);
+    }
+    $if (st_get(1184 + 1) != 0) {
+        at <- em_cur();
+        xt_rt_unreachable();
+        em_chain_resolve(st_get(1184 + 1), at);
+        st_set(1184 + 1, 0);
+    }
     $ret 0;
 }
 # ---- part: tree_emitter ----
@@ -5843,7 +9943,7 @@ $fn:"te_narrow"(int64 tw) -> int64 {
     $if (kind == 4) {
         $ret 2;
     }
-    $ret 0;
+    $ret xw_narrow(kind);
 }
 
 # te_binary_op(tok) -> the back end's binary operator (BOP_*) of the operator token kind.
@@ -5937,6 +10037,7 @@ $fn:"te_expr"(int64 node) -> int64 {
     $if (kind == 11) { te_call(node); }
     $if (kind == 12) { te_intrinsic(node); }
     $if (kind == 14) { cg_sys(nd_get(node, 3) - 32, te_args(nd_get(node, 4))); }
+    $if (kind >= 40) { xw_expr(node); }
     $ret 0;
 }
 
@@ -5963,6 +10064,9 @@ $fn:"te_logical"(int64 node) -> int64 {
 
 # te_call(node) -> 0; the arguments are pushed in source order, then the call to the label of the callee.
 $fn:"te_call"(int64 node) -> int64 {
+    $if (xw_call(node) != 0) {
+        $ret 0;
+    }
     $var: int64 count <- te_args(nd_get(node, 4));
     cg_call(sm_label(nd_get(node, 3)), count);
     $ret 0;
@@ -6018,6 +10122,7 @@ $fn:"te_stmt"(int64 node) -> int64 {
     $if (kind == 26) { cg_continue(); }
     $if (kind == 23) { te_if(node); }
     $if (kind == 24) { te_while(node); }
+    $if (kind >= 40) { xw_stmt(node); }
     $ret 0;
 }
 
@@ -6074,6 +10179,198 @@ $fn:"te_finish"() -> int64 {
     pd_finish();
     cg_finish();
     $ret 0;
+}
+# ---- part: tree_extensions ----
+# PART tree_extensions
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,levels,symbols,types,nodes,codegen,codegen_extensions,tree_emitter
+# PROVIDES xw_*
+# tree_extensions.vtra : the walker of tree_emitter.vtra for the node kinds of language level 1a (contract: LADDER_INTERFACES.md sections 6.3 and
+# 6.4; lowering: spec/level_one_a_semantics.md section 7). tree_emitter calls these functions at its hook points; each starts with the test of the
+# effective level and returns 0 (not mine) at level 0, so a level-0 tree is walked exactly as before. The statements are emitted through the hooks of
+# codegen.vtra and codegen_extensions.vtra in the order the lowering table gives.
+
+# xw_narrow(kind) -> the narrowing kind (NK_*) of a type kind: the five new integer kinds convert, every other kind does not (te_narrow asks first
+# for the kinds of the primitive level).
+$fn:"xw_narrow"(int64 kind) -> int64 {
+    $if (kind == 9) { $ret 3; }
+    $if (kind == 10) { $ret 4; }
+    $if (kind == 11) { $ret 5; }
+    $if (kind == 12) { $ret 6; }
+    $if (kind == 13) { $ret 7; }
+    $ret 0;
+}
+
+# xw_signed(kind) -> 1 for the signed integer kinds (int8, int16, int32, int64), else 0: the signedness of the comparisons of a loop variable.
+$fn:"xw_signed"(int64 kind) -> int64 {
+    $if (kind == 1 || kind == 9 || kind == 10 || kind == 11) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# xw_expr(node) -> 1 when handled; ND_CAST: the operand, then the narrowing of the target type (nothing for 64-bit and pointer targets).
+$fn:"xw_expr"(int64 node) -> int64 {
+    $if (st_get(7) < 1 || nd_get(node, 0) != 40) {
+        $ret 0;
+    }
+    te_expr(nd_get(node, 3));
+    cg_narrow(te_narrow(nd_get(node, 1)));
+    $ret 1;
+}
+
+# xw_call(node) -> 1 when handled; a call with more than six arguments: the stack area is opened before the first argument, the first six arguments
+# are pushed, the others stored into the area, then the call. A call with six arguments or fewer is left to te_call.
+$fn:"xw_call"(int64 node) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 arg <- nd_get(node, 4);
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $while (arg != 0) {
+        count <- count + 1;
+        arg <- nd_get(arg, 7);
+    }
+    $if (count <= 6) {
+        $ret 0;
+    }
+    xg_call_open(count);
+    arg <- nd_get(node, 4);
+    count <- 0;
+    $while (arg != 0) {
+        count <- count + 1;
+        te_expr(arg);
+        $if (count <= 6) {
+            cg_call_arg();
+        } $else {
+            xg_call_stack_arg(count);
+        }
+        arg <- nd_get(arg, 7);
+    }
+    xg_call(sm_label(nd_get(node, 3)), count);
+    $ret 1;
+}
+
+# xw_for(node) -> 0; $for: both bounds are stored (the loop variable, then the hidden end), the head tests variable < end (or <= for the inclusive
+# form), the body, the continue point, the equality exit of the inclusive form, then variable <- variable + 1 narrowed to the loop type.
+$fn:"xw_for"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, 1);
+    $var: int64 sgn <- xw_signed(ty_kind(tw));
+    $var: int64 slot <- 0;
+    $var: int64 hid <- 0;
+    $var: int64 op <- 11;
+    te_expr(nd_get(node, 3));
+    cg_narrow(te_narrow(tw));
+    slot <- cg_slot_new();
+    cg_local_store(slot);
+    te_expr(nd_get(node, 4));
+    hid <- cg_slot_new();
+    cg_local_store(hid);
+    xg_for_open();
+    cg_local_load(slot);
+    cg_binary_begin();
+    cg_local_load(hid);
+    $if (nd_get(node, 0) == 43) {
+        op <- 12;
+    }
+    cg_binary_end(op, sgn);
+    xg_for_test();
+    te_stmts(nd_get(nd_get(node, 5), 3));
+    xg_for_next();
+    $if (op == 12) {
+        cg_local_load(slot);
+        cg_binary_begin();
+        cg_local_load(hid);
+        cg_binary_end(9, 0);
+        xg_for_last();
+    }
+    cg_local_load(slot);
+    cg_binary_begin();
+    cg_int(1);
+    cg_binary_end(1, 0);
+    cg_narrow(te_narrow(tw));
+    cg_local_store(slot);
+    xg_for_close();
+    $ret 0;
+}
+
+# xw_switch_signed(node) -> the signedness flag of the labels of a switch (the first label found; 0 for a switch without labels).
+$fn:"xw_switch_signed"(int64 node) -> int64 {
+    $var: int64 arm <- nd_get(node, 4);
+    $while (arm != 0) {
+        $if (nd_get(arm, 3) != 0) {
+            $ret nd_get(nd_get(arm, 3), 5);
+        }
+        arm <- nd_get(arm, 7);
+    }
+    $ret 0;
+}
+
+# xw_switch(node) -> 0; $switch: the scrutinee, the tests of every label arm by arm, the jump past the arms, then each arm block and the else block.
+$fn:"xw_switch"(int64 node) -> int64 {
+    $var: int64 arm <- nd_get(node, 4);
+    $var: int64 label <- 0;
+    $var: int64 count <- 0;
+    $var: int64 other <- nd_get(node, 5);
+    te_expr(nd_get(node, 3));
+    $while (arm != 0) {
+        count <- count + 1;
+        arm <- nd_get(arm, 7);
+    }
+    xg_switch_open(count, xw_switch_signed(node));
+    arm <- nd_get(node, 4);
+    count <- 0;
+    $while (arm != 0) {
+        label <- nd_get(arm, 3);
+        $while (label != 0) {
+            xg_switch_label(count, nd_get(label, 3), nd_get(label, 4));
+            label <- nd_get(label, 7);
+        }
+        count <- count + 1;
+        arm <- nd_get(arm, 7);
+    }
+    xg_switch_dispatch_end();
+    arm <- nd_get(node, 4);
+    count <- 0;
+    $while (arm != 0) {
+        xg_switch_arm(count);
+        te_stmts(nd_get(nd_get(arm, 4), 3));
+        xg_switch_arm_end();
+        count <- count + 1;
+        arm <- nd_get(arm, 7);
+    }
+    $if (other != 0) {
+        xg_switch_else();
+        te_stmts(nd_get(other, 3));
+    }
+    xg_switch_close();
+    $ret 0;
+}
+
+# xw_stmt(node) -> 1 when handled; the statement kinds of language level 1a: $loop, $for, $switch, $panic, $assert, $unreachable.
+$fn:"xw_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $if (st_get(7) < 1 || kind < 41 || kind > 49) {
+        $ret 0;
+    }
+    $if (kind == 41) {
+        xg_loop_open();
+        te_stmts(nd_get(nd_get(node, 4), 3));
+        xg_loop_close();
+    }
+    $if (kind == 42 || kind == 43) { xw_for(node); }
+    $if (kind == 44) { xw_switch(node); }
+    $if (kind == 47) { te_expr(nd_get(node, 3)); xg_panic(); }
+    $if (kind == 48) {
+        te_expr(nd_get(node, 3));
+        xg_assert_open();
+        te_expr(nd_get(node, 4));
+        xg_panic();
+        xg_assert_close();
+    }
+    $if (kind == 49) { xg_unreachable(); }
+    $ret 1;
 }
 # ---- part: driver ----
 # PART driver
@@ -6133,6 +10430,7 @@ $fn:"dr_args"(int64 argc, ptr argv) -> int64 {
     $var: int64 idx <- 4;
     $var: int64 mb <- 17;
     $var: ptr arg <- 0;
+    $var: int64 used <- 0;
     $if (argc < 4) {
         dg_usage();
     }
@@ -6155,7 +10453,11 @@ $fn:"dr_args"(int64 argc, ptr argv) -> int64 {
                 dg_usage();
             }
         } $else $if (dr_option(arg) == 0) {
-            dg_usage();
+            used <- lv_option(argc, argv, idx - 1);
+            $if (used == 0) {
+                dg_usage();
+            }
+            idx <- idx - 1 + used;
         }
     }
     $ret mb;
@@ -6240,20 +10542,42 @@ $fn:"dr_dump_code"() -> int64 {
     $ret 0;
 }
 
+# dr_ladder_lex(len) -> 1 when the token dump of a source at a language level above 0 (or with a pragma) was written, else 0 after the units
+# were loaded and merged into the token region (un_load_all instead of lx_unit).
+$fn:"dr_ladder_lex"(int64 len) -> int64 {
+    $var: int64 src <- st_get(1536);
+    $var: int64 skip <- st_get(321);
+    $if (st_flag(2) != 0) {
+        td_stream(src + skip, len - skip, 1);
+        $ret 1;
+    }
+    tk_kw_init();
+    un_load_all(src, len);
+    $ret 0;
+}
+
 # dr_run(argc, argv) -> exit status (never returns on a diagnostic); the whole pipeline.
 $fn:"dr_run"(int64 argc, ptr argv) -> int64 {
     $var: int64 mb <- 0;
     $var: int64 len <- 0;
     st_init(argc, argv);
     mb <- dr_args(argc, argv);
+    lv_select();
     ar_init(mb);
     len <- dr_load(load_i64(argv + 8));
-    $if (st_flag(2) != 0) {
-        td_stream(st_get(1536), len, 1);
-        $ret 0;
+    lv_probe(st_get(1536), len);
+    $if (lv_level() != 0 || st_get(321) != 0) {
+        $if (dr_ladder_lex(len) != 0) {
+            $ret 0;
+        }
+    } $else {
+        $if (st_flag(2) != 0) {
+            td_stream(st_get(1536), len, 1);
+            $ret 0;
+        }
+        tk_kw_init();
+        lx_unit(st_get(1536), len, 0);
     }
-    tk_kw_init();
-    lx_unit(st_get(1536), len, 0);
     cg_init();
     dr_declarations();
     $if (st_flag(16) != 0) {

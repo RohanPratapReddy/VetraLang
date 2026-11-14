@@ -227,8 +227,49 @@ MSG_READ_SOURCE_FAILED 91
 MSG_WRITE_OUTPUT_FAILED 92
 MSG_INTERNAL_ARENA_REWIND 93
 MSG_INTERNAL_ARENA_ALIGNMENT 94
+MSG_LANG_PRAGMA_MISPLACED 95
+MSG_LANG_PRAGMA_MALFORMED 96
+MSG_LANG_LEVEL_UNAVAILABLE 97
+MSG_LANG_PRAGMA_EXCEEDS_OPTION 98
+MSG_UNIT_LEVEL_DIFFERS_FROM_THE_ROOT 99
+MSG_IMPORT_PATH_INVALID 100
+MSG_IMPORT_FORM_UNSUPPORTED 101
+MSG_IMPORT_ROOT_UNKNOWN 102
+MSG_IMPORT_CYCLE 103
+MSG_IMPORTS_NESTED_TOO_DEEP 104
+MSG_TOO_MANY_UNITS 105
+MSG_CANNOT_READ_IMPORTED_UNIT 106
+MSG_EXPORT_MALFORMED 107
+MSG_CONST_TYPE_INVALID 108
+MSG_CONST_NOT_CONSTANT 109
+MSG_CONST_CYCLE 110
+MSG_CONST_DIVISION 111
+MSG_CONST_RANGE 112
+MSG_IMPLICIT_NARROWING 113
+MSG_LITERAL_DOES_NOT_FIT 114
+MSG_LITERAL_SUFFIX_RANGE 115
+MSG_CAST_INVALID 116
+MSG_CHAR_EMPTY 117
+MSG_CHAR_MULTI 118
+MSG_CHAR_UNTERMINATED 119
+MSG_CHAR_NEWLINE 120
+MSG_CHAR_ESCAPE 121
+MSG_CHAR_UTF8 122
+MSG_UNICODE_ESCAPE 123
+MSG_BYTE_STRING_NON_ASCII 124
+MSG_CSTRING_NUL 125
+MSG_FOR_BOUND_RANGE 126
+MSG_SWITCH_VALUE 127
+MSG_SWITCH_ELSE_TWICE 128
+MSG_SWITCH_EXPECTED_ARM 129
+MSG_CASE_LABEL_RANGE 130
+MSG_CASE_RANGE_EMPTY 131
+MSG_CASE_OVERLAP 132
+MSG_CASE_OUTSIDE_SWITCH 133
+MSG_MORE_THAN_255_PARAMETERS 134
+MSG_MORE_THAN_255_CALL_ARGUMENTS 135
 @end
-MSG_COUNT 94
+MSG_COUNT 135
 # ==== section messages end
 
 # ==== section lexer begin
@@ -643,3 +684,268 @@ DR_DUMP_LINE 32                   # bytes per line of the --dump-code output
 DR_LINE_BYTES 80                  # room for one line of that output
 DR_ARGV_FIRST 4                   # index of the first option on the command line
 # ==== section driver end
+# ==== section ladder lexer begin
+# (owner: lexer and units author; the shared values below were written by the integrator from LADDER_INTERFACES.md section 3)
+# ---- token kinds of the language levels (distinct among themselves; 128..191)
+TK_LADDER_FIRST 128
+TK_LADDER_END 192
+@group ladder_token_kinds
+TK_KW_LANG 128
+TK_KW_IMPORT 129
+TK_KW_EXPORT 130
+TK_KW_CONST 131
+TK_KW_LOOP 134
+TK_KW_FOR 135
+TK_KW_SWITCH 136
+TK_KW_CASE 137
+TK_KW_PANIC 139
+TK_KW_ASSERT 140
+TK_KW_UNREACHABLE 141
+TK_KW_AS 149
+TK_KW_IN 150
+TK_KW_ALL 151
+TK_OP_DOTDOT 160
+TK_OP_DOTDOTEQ 161
+TK_OP_PLUSEQ 166
+TK_OP_MINUSEQ 167
+TK_OP_STAREQ 168
+TK_OP_FLOORDIVEQ 169
+TK_OP_PERCENTEQ 170
+TK_OP_AMPEQ 171
+TK_OP_PIPEEQ 172
+TK_OP_CARETEQ 173
+TK_OP_SHLEQ 174
+TK_OP_SHREQ 175
+TK_CHAR 180
+TK_BYTESTR 181
+TK_CSTR 182
+TK_PATH 184
+@end
+# ---- integer suffix codes (bits 24..31 of token word 0)
+@group ladder_suffixes
+SFX_NONE 0
+SFX_U8 1
+SFX_I8 2
+SFX_U16 3
+SFX_I16 4
+SFX_U32 5
+SFX_I32 6
+SFX_U64 7
+SFX_I64 8
+SFX_USIZE 9
+SFX_ISIZE 10
+@end
+SFX_SHIFT 24
+# ---- feature ids (bit n of the feature mask)
+@group ladder_features
+FT_LEVEL 1
+FT_IMPORTS 2
+FT_CONSTANTS 3
+FT_SIZED 4
+FT_CASTS 5
+FT_LITERALS 6
+FT_ASSIGNOPS 7
+FT_INFERENCE 8
+FT_LOOPS 9
+FT_SWITCH 10
+FT_MANYPARAMS 11
+FT_TRAPS 12
+@end
+# ---- limits
+LV_MAX 1                       # highest language level this compiler implements
+MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
+MAX_IMPORT_DEPTH 64
+MAX_UNITS 4096
+MAX_ROOTS 16
+MAX_PATH 1024
+# ---- state slot ranges of the lexer family (inside SL_RANGE_LEXER; owner fills names inside its range)
+SL_LX_BASE SL_RANGE_LEXER + 20 # address that token text offsets are relative to for the unit being scanned
+SL_LV_FIRST SL_RANGE_LEXER + 64   # levels and token extensions: + 64 .. + 95
+SL_UN_FIRST SL_RANGE_LEXER + 96   # units loader: + 96 .. + 159
+SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
+# ---- regions
+# RG_SPARE_A: unit table strings and normalized paths (units loader)
+# ---- levels (levels.vtra)
+LV_ALL_FEATURES 8190           # feature bits 1 .. 12
+LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
+LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
+LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
+@group levels_slots
+SL_LV_FEATURES SL_LV_FIRST + 0 # feature mask of the effective level (bit n = feature id n)
+SL_LV_SKIP SL_LV_FIRST + 1     # bytes of the root source that the pragma consumed (0 = none)
+SL_LV_LINE SL_LV_FIRST + 2     # line the lexer starts at (lines consumed by the pragma + 1)
+SL_LV_ROOTS SL_LV_FIRST + 3    # number of --root entries
+SL_LV_PVAL SL_LV_FIRST + 4     # value of the pragma found last
+SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
+SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
+@end
+# ---- token extensions (token_extensions.vtra)
+XK_COUNT 14                    # entries of the extended keyword table
+XK_REC 32                      # bytes of one entry: hash, kind, length, text address
+XK_TABLE_BYTES 448             # XK_COUNT * XK_REC
+# ---- lexer extensions (lexer_extensions.vtra)
+@group lexer_ext_slots
+SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
+SL_XL_PREV SL_XL_FIRST + 1     # kind of the previous real token
+SL_XL_PREV2 SL_XL_FIRST + 2    # kind of the real token before it
+SL_XL_SFX SL_XL_FIRST + 3      # suffix of the integer literal scanned last, already shifted into token word 0
+SL_XL_STRMODE SL_XL_FIRST + 4  # string walker mode: 0 plain, 1 byte string, 2 c string
+SL_XL_CP SL_XL_FIRST + 5       # scratch: code point of the escape or character read last
+SL_XL_LEN SL_XL_FIRST + 6      # scratch: bytes of source consumed by the escape or character read last
+@end
+CH_SQUOTE 39
+CH_DOT 46
+CH_SEMI 59
+CH_COLON 58
+CH_PLUS 43
+CH_STAR 42
+CH_PERCENT 37
+CH_CARET 94
+CH_SMALL_C 99
+CH_SMALL_U 117
+CH_LBRACE 123
+CH_RBRACE 125
+CH_BIG_F 70
+CH_SMALL_F 102
+CH_SMALL_A 97
+CH_SMALL_Z 122
+CH_BIG_A 65
+CH_BIG_Z 90
+CH_COMMA 44
+CP_MAX 0x10FFFF                # largest Unicode scalar value
+CP_SURR_LOW 0xD800
+CP_SURR_HIGH 0xDFFF
+ESC_UNI 0x1000000000000        # flag of an escape result that carries a code point (lexer escape decoding)
+# ---- units loader (units_loader.vtra)
+@group units_slots
+SL_UN_ACTIVE SL_UN_FIRST + 0   # 1 once imports were loaded: the cursor then switches source names per unit
+SL_UN_CURRENT SL_UN_FIRST + 1  # unit number whose name the diagnostics currently print
+SL_UN_COUNT SL_UN_FIRST + 2    # units known so far
+SL_UN_ORDERN SL_UN_FIRST + 3   # units appended to the post-order so far
+SL_UN_BASE SL_UN_FIRST + 4     # address the text offsets of every unit count from (the start of the root source)
+SL_UN_LAST SL_UN_FIRST + 5     # scratch: result of the last path resolution (unit index)
+SL_UN_IMPN SL_UN_FIRST + 6     # scratch: imports found in the unit scanned last
+SL_UN_IMPL SL_UN_FIRST + 7     # scratch: address of the import records of the unit scanned last
+SL_UN_DROP SL_UN_FIRST + 8     # store pass: 0 keep tokens, 1 inside an import statement, 2 inside an export statement
+SL_UN_BRACE SL_UN_FIRST + 9    # store pass: brace depth inside an export statement
+SL_UN_TDEPTH SL_UN_FIRST + 10  # brace depth of the unit being scanned or stored
+SL_UN_FIRSTTOK SL_UN_FIRST + 11 # index of the first stored token
+SL_UN_TOTAL SL_UN_FIRST + 12   # tokens stored so far
+SL_UN_JLEN SL_UN_FIRST + 13    # scratch: length of the joined import path
+@end
+UN_REC_WORDS 9                 # words of a unit record: name, key, source, length, state, skip, imports, import count, line
+UN_REC_BYTES 72
+UN_TABLE_BYTES 294912          # MAX_UNITS * UN_REC_BYTES
+UN_ORDER_BYTES 32768           # MAX_UNITS * 8
+@group unit_fields
+UN_NAME 0                      # address of the NUL-terminated display name
+UN_KEY 1                       # address of the NUL-terminated normalized path (identity of the unit)
+UN_SRC 2                       # address of the source bytes
+UN_LEN 3                       # number of source bytes
+UN_STATE 4                     # 1 while the unit is being loaded, 2 when done
+UN_SKIP 5                      # bytes of the source consumed by its pragma
+UN_IMPS 6                      # address of the import records of the unit
+UN_NIMP 7                      # number of import records
+UN_LINE 8                      # line the lexer starts at (after the pragma of the unit)
+@end
+UN_IMP_BYTES 24                # an import record: path address, path length, line
+UN_PATH_SLACK 16
+UN_EXT_LEN 5                   # length of the file name extension .vtra
+# ==== section ladder lexer end
+# ==== section ladder types begin
+# (owner: types and constants author)
+# ---- type kinds added by sized integers (usize and isize resolve to TY_UINT64 and TY_INT64)
+@group ladder_type_kinds
+TY_INT8 9
+TY_INT16 10
+TY_INT32 11
+TY_UINT16 12
+TY_UINT32 13
+@end
+# ---- symbol kind of a named constant (words: SM_TYPE declared type, SM_ADDR value once SM_SIZE is 2, SM_SIZE state, SM_NPARAM initializer token)
+SK_CONST 7
+# ---- state slot ranges (inside SL_RANGE_FRONT)
+SL_SZ_FIRST SL_RANGE_FRONT + 64   # sized integers: + 64 .. + 95
+SL_CE_FIRST SL_RANGE_FRONT + 96   # constants evaluator: + 96 .. + 127
+# RG_SPARE_B: parameter type table, one word per symbol index (the word is the address of the function's list of type words)
+# ---- sized integers: state slots
+SL_SZ_TABLE SL_SZ_FIRST + 0       # address of the parameter table (0 until the first function with typed parameters)
+SL_SZ_TRAP SL_SZ_FIRST + 1        # 1 when the last sz_arith division trapped (zero divisor or the minimum by -1)
+SL_SZ_UNKNOWN SL_SZ_FIRST + 2     # 1 when a literal tree holds a value that is not known at compile time
+SZ_PENDING_BYTES 2048             # type words of the parameter list being read by the pre-scan (256 words)
+# ---- constants evaluator: state slots and the evaluation states of a constant record (SM_SIZE)
+SL_CE_TYPE SL_CE_FIRST + 0        # type word of the value the last evaluation returned
+SL_CE_LENIENT SL_CE_FIRST + 1     # 1 while the pre-scan evaluates (no diagnostic is raised)
+SL_CE_FAIL SL_CE_FIRST + 2        # message id of the failure of a lenient evaluation (0 = none)
+SL_CE_DEPTH SL_CE_FIRST + 3       # nesting counter of the evaluator
+@group constant_states
+CS_NEW 0
+CS_EVALUATING 1
+CS_DONE 2
+CS_FAILED 3
+@end
+# ==== section ladder types end
+# ==== section ladder front begin
+# (owner: parser and attribution author)
+# ---- node kinds of the language levels (distinct among themselves)
+ND_LADDER_FIRST 40
+@group ladder_node_kinds
+ND_CAST 40
+ND_LOOP 41
+ND_FOR 42
+ND_FOR_INCLUSIVE 43
+ND_SWITCH 44
+ND_CASE 45
+ND_CASE_LABEL 46
+ND_PANIC 47
+ND_ASSERT 48
+ND_UNREACHABLE 49
+@end
+# ---- declaration kind returned by pd_next for a constant declaration
+DK_CONST 4
+# ---- state slot range of the parser extensions (inside SL_RANGE_FRONT): + 128 .. + 191
+SL_XP_FIRST SL_RANGE_FRONT + 128
+SL_XE_CALLEE SL_RANGE_FRONT + 128 # callee record whose arguments are being parsed (set by xe_callee, taken by pe_args)
+SL_XD_LINE SL_RANGE_FRONT + 129 # line of the name of the constant being declared
+SL_XS_ANY SL_RANGE_FRONT + 130 # 1 once the switch being parsed has a label (the bounds below are valid)
+SL_XS_MIN SL_RANGE_FRONT + 131 # lowest label value of the switch being parsed, in the order of its scrutinee
+SL_XS_MAX SL_RANGE_FRONT + 132 # highest label value of the switch being parsed
+# ==== section ladder front end
+# ==== section ladder back begin
+# (owner: back end author)
+# ---- narrow kinds of the new integer types
+@group ladder_narrow_kinds
+NK_INT8 3
+NK_INT16 4
+NK_INT32 5
+NK_UINT16 6
+NK_UINT32 7
+@end
+# ---- runtime stubs
+@group ladder_stubs
+STUB_PANIC 0
+STUB_UNREACHABLE 1
+@end
+STUB_COUNT 2
+# ---- state slot range of the back end extensions (inside SL_RANGE_BACK): + 128 .. + 191
+SL_XG_FIRST SL_RANGE_BACK + 128
+SL_XG_SWITCHES SL_XG_FIRST        # switches open now
+SL_XG_CALLS SL_XG_FIRST + 1       # calls with stack arguments open now
+SL_XG_ASSERT SL_XG_FIRST + 2      # code offset of the rel32 of the pending assert skip jump
+SL_RS_HEAD SL_XG_FIRST + 32       # + 0 .. + 1: head of the pending jump chain of each runtime stub (0 = the stub is not referenced)
+# ---- nesting limits and side tables of the extension parts
+XG_NEST_MAX 2048                  # switches (and calls with stack arguments) open at once; deeper is "nesting too deep"
+XG_SWITCH_STRIDE 56               # bytes of a switch frame: heads address, arm count, signed flag, end chain, no-match chain, region mark, spare
+XG_SWITCH_BYTES XG_NEST_MAX * XG_SWITCH_STRIDE
+XG_CALL_BYTES XG_NEST_MAX * 8     # one word per open call with stack arguments: the alignment pad slots of its argument area
+XG_LOOP_BYTES LOOP_MAX * 16       # per open loop: marker (1 = a $for loop) and head of its pending $continue jumps
+XG_IMM8_MAX 127                   # largest displacement or area size of the one byte forms
+# RG_TMP: switch arm chain heads, marked and rewound by the switch open and close functions
+# ==== section ladder back end
+# ==== section ladder driver begin
+# (owner: lexer and units author)
+# ---- state slot range of the driver extensions (inside SL_RANGE_DRIVER): + 16 .. + 31
+SL_DR_LADDER SL_RANGE_DRIVER + 16
+SL_DR_LANGOPT SL_RANGE_DRIVER + 17 # --lang value plus one (0 = not given)
+SL_DR_FEATOPT SL_RANGE_DRIVER + 18 # --feat mask with bit 0 set (0 = not given)
+# ==== section ladder driver end

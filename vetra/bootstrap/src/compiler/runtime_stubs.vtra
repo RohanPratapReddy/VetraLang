@@ -1,0 +1,39 @@
+# PART runtime_stubs
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,emitter,templates,template_extensions,codegen
+# PROVIDES rs_*
+# runtime_stubs.vtra : the trap routines of language level 1a, appended after the last function and only when a program jumps to them
+# (contract: LADDER_INTERFACES.md section 6.4). The panic stub reads the NUL terminated message whose address the jumping code left in
+# rax, writes "vetra: panic: ", the message and a line feed to descriptor 2 and exits with status 1; the unreachable stub writes its
+# fixed line and exits with status 1. A jump to a stub is a rel32 threaded on a chain whose head lives in SL_RS_HEAD + stub; the chains are
+# resolved when the stubs are placed at the end of the compilation. A program that never panics gets no stub, so its bytes are unchanged.
+
+# rs_use(stub) -> code offset of the rel32 of the jump; emits jmp rel32 and threads it into the chain of the stub (STUB_PANIC or STUB_UNREACHABLE).
+$fn:"rs_use"(int64 stub) -> int64 {
+    $var: int64 site <- 0;
+    $if (stub < 0 || stub >= STUB_COUNT) {
+        cg_internal("internal error: unknown runtime stub");
+    }
+    site <- xt_panic_jump();
+    st_set(SL_RS_HEAD + stub, em_chain_push(st_get(SL_RS_HEAD + stub), site));
+    $ret site;
+}
+
+# rs_emit_all() -> 0; at the start of cg_finish: appends every referenced stub, panic first, and lands the jumps of its chain on it.
+$fn:"rs_emit_all"() -> int64 {
+    $var: int64 at <- 0;
+    $if (st_get(SL_RS_HEAD + STUB_PANIC) != 0) {
+        at <- em_cur();
+        xt_rt_panic();
+        em_chain_resolve(st_get(SL_RS_HEAD + STUB_PANIC), at);
+        st_set(SL_RS_HEAD + STUB_PANIC, 0);
+    }
+    $if (st_get(SL_RS_HEAD + STUB_UNREACHABLE) != 0) {
+        at <- em_cur();
+        xt_rt_unreachable();
+        em_chain_resolve(st_get(SL_RS_HEAD + STUB_UNREACHABLE), at);
+        st_set(SL_RS_HEAD + STUB_UNREACHABLE, 0);
+    }
+    $ret 0;
+}

@@ -46,7 +46,7 @@ $fn:"pe_climb"(int64 minprec) -> int64 {
     $var: int64 rel <- 0;
     $var: int64 line <- 0;
     nd_nest_enter();
-    left <- pe_unary();
+    left <- xe_cast(pe_unary());
     $while (1) {
         op <- tc_kind();
         prec <- at_precedence(op);
@@ -90,7 +90,10 @@ $fn:"pe_unary"() -> int64 {
 $fn:"pe_primary"() -> int64 {
     $var: int64 kind <- tc_kind();
     $var: int64 line <- tc_line();
-    $var: int64 node <- 0;
+    $var: int64 node <- xe_primary(kind, line);
+    $if (node != 0) {
+        $ret node;
+    }
     $if (kind == TK_INT) {
         node <- nd_new_full(ND_INT, line, TY_LIT, tc_value(), 0, 0);
         tc_next();
@@ -152,6 +155,9 @@ $fn:"pe_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         dg_fail_id(MSG_UNKNOWN_NAME, line);
     }
     kind <- sm_kind(rec);
+    $if (kind == SK_CONST) {
+        $ret xe_name(rec, line);
+    }
     $if (kind == SK_LOCAL || kind == SK_PARAM) {
         $ret nd_new_full(ND_LOCAL, line, sm_get(rec, SM_TYPE), sm_get(rec, SM_ADDR), 0, 0);
     }
@@ -197,13 +203,17 @@ $fn:"pe_args"() -> int64 {
     $var: int64 last <- 0;
     $var: int64 count <- 0;
     $var: int64 arg <- 0;
+    $var: int64 callee <- xe_callee_take();
+    $var: int64 aline <- 0;
     tc_expect(TK_OP_LPAREN);
     $if (tc_kind() != TK_OP_RPAREN) {
         $while (1) {
-            $if (count >= MAX_PARAMS) {
-                tc_fail(MSG_MORE_THAN_6_CALL_ARGUMENTS);
+            $if (count >= xe_arg_limit()) {
+                tc_fail(xe_arg_message());
             }
+            aline <- tc_line();
             arg <- pe_expr();
+            xe_arg_check(callee, count, arg, aline);
             $if (head == 0) {
                 head <- arg;
             }
@@ -241,6 +251,7 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (sm_kind(rec) != SK_FN) {
         dg_fail_id(MSG_CALLED_NAME_IS_NOT_A_FUNCTION, line);
     }
+    xe_callee(rec);
     args <- pe_args();
     $if (st_get(SL_FE_ARGC) != sm_get(rec, SM_NPARAM)) {
         tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL);

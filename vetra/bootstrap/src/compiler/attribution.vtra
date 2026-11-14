@@ -1,7 +1,7 @@
 # PART attribution
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,symbols,types
+# REQUIRES state,strings,symbols,sized_integers,types
 # PROVIDES at_*
 # attribution.vtra : the typing rules of the primitive level (spec/primitive_language.md section 5). There is no type checker: a type only
 # selects instructions and decides the result type of an expression. These functions take type words and return type words or decisions;
@@ -50,15 +50,15 @@ $fn:"at_flag_right"(int64 flags) -> int64 {
     $ret (flags >&s 16) & 255;
 }
 
-# at_signed(flags) -> 1 when a relational operator, // or % of the node uses the signed form (effective type int64).
+# at_signed(flags) -> 1 when a relational operator, // or % of the node uses the signed form (effective type int64, or one of the signed sized kinds from language level 1a: sz_signed).
 $fn:"at_signed"(int64 flags) -> int64 {
-    $ret at_flag_eff(flags) == TY_INT64;
+    $ret sz_signed(at_flag_eff(flags));
 }
 
-# at_shift_arith(flags) -> 1 when a >&s of the node is the arithmetic shift (left type int64 or literal).
+# at_shift_arith(flags) -> 1 when a >&s of the node is the arithmetic shift (left type a signed kind or literal).
 $fn:"at_shift_arith"(int64 flags) -> int64 {
     $var: int64 ltk <- at_flag_left(flags);
-    $ret ltk == TY_INT64 || ltk == TY_LIT;
+    $ret sz_signed(ltk) != 0 || ltk == TY_LIT;
 }
 
 # at_is_pointer(kind) -> 1 for the kinds that hold an address and take part in pointer arithmetic: ptr and struct.
@@ -103,11 +103,14 @@ $fn:"at_binary"(int64 op, int64 lt, int64 rt) -> int64 {
 }
 
 # at_unary(op, ct) -> the type word of the unary operator token kind op over an operand of type word ct: ! gives bool; - and ~ give
-# int64 for a bool or uint8 operand and keep the type (a literal stays a literal) otherwise.
+# int64 for a bool or uint8 operand and keep the type (a literal stays a literal) otherwise (language level 1a: uint16 and uint32 give int64 like uint8, int8 int16 int32 keep their type: sz_unary_kind).
 $fn:"at_unary"(int64 op, int64 ct) -> int64 {
     $var: int64 ck <- ty_kind(ct);
     $if (op == TK_OP_BANG) {
         $ret TY_BOOL;
+    }
+    $if (sz_unary_kind(op, ck) >= 0) {
+        $ret sz_unary_kind(op, ck);
     }
     $if (ck == TY_BOOL || ck == TY_UINT8) {
         $ret TY_INT64;

@@ -1,0 +1,13 @@
+# a level-0 program: the dump at level 1 equals the primitive compiler's dump
+$struct:"pair" { int64 first; uint8 second; }
+$buf[uint8:16] cells;
+$fn:"add"(int64 a, int64 b) -> int64 {
+    $var: int64 sum <- a + b * 2 // 3 % 5;
+    $if (sum <= 4 && !(a == b) || a >= 1) {
+        sum <- sum <&s 2 | (sum >&s 1) & 255 ^ 7;
+    } $else {
+        $while (sum != 0) { sum <- sum - 1; $break; }
+    }
+    $ret sum;
+}
+$fn:"main"() -> int64 { $ret add(1, 2) + load_u8("a\x41\n"); }

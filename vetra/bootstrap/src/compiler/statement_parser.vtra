@@ -80,6 +80,10 @@ $fn:"pt_stmt"() -> int64 {
 # pt_other(kind) -> the node of a statement that starts with neither a statement keyword nor an identifier: an expression statement,
 # unless the token is $else, a declaration keyword or { , which have messages of their own.
 $fn:"pt_other"(int64 kind) -> int64 {
+    $var: int64 ext <- xs_stmt(kind);
+    $if (ext != 0) {
+        $ret ext;
+    }
     $if (kind == TK_KW_ELSE) {
         tc_fail(MSG_ELSE_WITHOUT_A_MATCHING_IF);
     }
@@ -112,8 +116,13 @@ $fn:"pt_var"() -> int64 {
     $var: int64 len <- 0;
     $var: int64 init <- 0;
     $var: int64 rec <- 0;
+    $var: int64 iline <- 0;
     tc_next();
     tc_expect(TK_OP_COLON);
+    rec <- xs_var(line);
+    $if (rec != 0) {
+        $ret rec;
+    }
     tw <- ty_parse();
     $if (ty_kind(tw) == TY_VOID) {
         tc_fail(MSG_VOID_IS_NOT_A_VALID_VARIABLE_TYPE);
@@ -129,7 +138,9 @@ $fn:"pt_var"() -> int64 {
     }
     tc_next();
     tc_expect(TK_OP_ASSIGN);
+    iline <- tc_line();
     init <- pe_expr();
+    xe_store(tw, init, iline);
     rec <- sm_local_insert(SK_LOCAL, hash, name, len);
     sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
     sm_set(rec, SM_TYPE, tw);
@@ -216,6 +227,7 @@ $fn:"pt_ret"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 rtype <- sm_get(st_get(SL_FE_CURFN), SM_TYPE);
     $var: int64 expr <- 0;
+    $var: int64 eline <- 0;
     tc_next();
     $if (tc_kind() == TK_OP_SEMI) {
         $if (ty_kind(rtype) != TY_VOID) {
@@ -225,7 +237,9 @@ $fn:"pt_ret"() -> int64 {
         $if (ty_kind(rtype) == TY_VOID) {
             tc_fail(MSG_A_VOID_FUNCTION_CANNOT_RETURN_A_VALUE);
         }
+        eline <- tc_line();
         expr <- pe_expr();
+        xe_store(rtype, expr, eline);
     }
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(ND_RET, line, rtype, expr, 0, 0);
@@ -249,6 +263,9 @@ $fn:"pt_assign_form"() -> int64 {
         }
     }
     tc_reset(mark);
+    $if (form == 0) {
+        form <- xs_assign_op_form();
+    }
     $ret form;
 }
 
@@ -270,6 +287,9 @@ $fn:"pt_ident"() -> int64 {
     $if (kind != SK_LOCAL && kind != SK_PARAM) {
         tc_fail(MSG_THE_LEFT_SIDE_OF_ARROW_MUST_BE_A_VARIABLE_OR_A_STRUCT_FIELD);
     }
+    $if (form >= 3) {
+        $ret xs_assign_op(form, rec, line);
+    }
     tc_next();
     $if (form == 2) {
         $ret pt_field_assign(rec, line);
@@ -282,7 +302,9 @@ $fn:"pt_ident"() -> int64 {
 # closing semicolon. ND_ASSIGN: a = slot, b = value; ND_FIELDSET: a = slot of the struct variable, b = value, c = field offset; the type
 # word is the type of the target (the narrowing site: uint8 and bool targets convert the value).
 $fn:"pt_finish_assign"(int64 kind, int64 line, int64 type, int64 slot, int64 offset) -> int64 {
+    $var: int64 vline <- tc_line();
     $var: int64 value <- pe_expr();
+    xe_store(type, value, vline);
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(kind, line, type, slot, value, offset);
 }

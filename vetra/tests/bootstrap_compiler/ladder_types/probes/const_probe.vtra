@@ -1,0 +1,151 @@
+# const_probe.vtra : test main of the parts constants_evaluator and prescan (appended after the generated unit by mkunit.sh).
+# Usage: const_probe FILE [lenient]     FILE is a source of constant statements, lexed by the lexer of level zero; two identifier spellings are
+# turned into the language-level tokens after lexing (the probe has no language-level lexer): `as` into the cast keyword and `const_kw`
+# into the constant keyword. Statements, in file order, at the top level:
+#   const_kw : T [:] NAME <- cexpr ;   the main pass of a declaration: type check, find or register the record, evaluate, define; prints
+#                                      "const NAME <value as 16 hex digits> <kind number>"
+#   cexpr ;                            a constant expression: prints "value <16 hex digits> <kind number>"
+#   $buf ... ;                         a buffer declaration: skipped (the pre-scan registered it, so it is a name that is not constant)
+#   buf_size cexpr ;                   the pre-scan form: prints "size <16 hex digits>" when the lenient evaluator accepts it, else "size none"
+# The pre-scan (ps_run) runs first, so constants may be used before their declaration. A fatal diagnostic ends the probe with the compiler's
+# own line on standard error and status 1. With a second argument the whole file is evaluated in the level-zero configuration (level 0).
+
+$buf[uint8:64] tr_name;
+
+# tr_patch() -> 0; turns the identifiers `as` and `const_kw` into the language-level keyword tokens.
+$fn:"tr_patch"() -> int64 {
+    $var: int64 cur <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- ar_at(RG_TOK, (st_get(SL_LX_UFIRST) + st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES);
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $while (cur <= last) {
+        $if ((load_i64(cur) & KIND_MASK) == TK_IDENT) {
+            name <- st_get(SL_LX_SRC) + (load_i64(cur + TOK_W3) & TEXT_MASK);
+            len <- load_i64(cur + TOK_W3) >&s TOK_SHIFT;
+            $if (ty_is(name, len, "as") != 0) {
+                store_i64(cur, (load_i64(cur) & ~KIND_MASK) | TK_KW_AS);
+            }
+            $if (ty_is(name, len, "const_kw") != 0) {
+                store_i64(cur, (load_i64(cur) & ~KIND_MASK) | TK_KW_CONST);
+            }
+        }
+        cur <- cur + TOK_BYTES;
+    }
+    $ret 0;
+}
+
+# tr_print(label, value) -> 0; prints  label <hex16> <kind>  and a line feed (the kind of the last evaluation).
+$fn:"tr_print"(ptr label, int64 value) -> int64 {
+    sy_puts(FD_STDOUT, label);
+    sy_puts(FD_STDOUT, " ");
+    sy_put_hex(FD_STDOUT, value, 16);
+    sy_puts(FD_STDOUT, " ");
+    sy_put_u64(FD_STDOUT, ty_kind(st_get(SL_CE_TYPE)));
+    $ret sy_put_nl(FD_STDOUT);
+}
+
+# tr_const() -> 0; one declaration with the cursor on the keyword, as the main pass of a declaration parser does it.
+$fn:"tr_const"() -> int64 {
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 val <- 0;
+    tc_next();
+    tc_expect(TK_OP_COLON);
+    tline <- tc_line();
+    tw <- ty_parse();
+    ce_check_type(tw, tline);
+    $if (tc_kind() == TK_OP_COLON) {
+        tc_next();
+    }
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    $if (ty_is_typename(name, len) != 0) {
+        tc_fail(MSG_NAME_IS_A_RESERVED_TYPE_NAME);
+    }
+    rec <- sm_find(hash, 0, name, len);
+    tc_next();
+    tc_expect(TK_OP_ASSIGN);
+    $if (rec != 0 && (sm_kind(rec) != SK_CONST || sm_has(rec, SYF_DEFINED) != 0 || ce_owner(rec, tc_mark()) == 0)) {
+        tc_fail(MSG_NAME_IS_ALREADY_DECLARED);
+    }
+    $if (rec == 0) {
+        rec <- ce_register(hash, name, len, tw, tc_mark());
+    }
+    val <- ce_declare(rec);
+    sm_flag(rec, SYF_DEFINED);
+    tc_expect(TK_OP_SEMI);
+    sy_puts(FD_STDOUT, "const ");
+    sy_write_all(FD_STDOUT, name, len);
+    st_set(SL_CE_TYPE, tw);
+    sy_puts(FD_STDOUT, " ");
+    sy_put_hex(FD_STDOUT, val, 16);
+    sy_puts(FD_STDOUT, " ");
+    sy_put_u64(FD_STDOUT, ty_kind(tw));
+    $ret sy_put_nl(FD_STDOUT);
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 mb <- 48;
+    $var: int64 fd <- 0;
+    $var: int64 got <- 0;
+    $var: int64 base <- 0;
+    $var: int64 val <- 0;
+    $var: int64 kind <- 0;
+    st_init(argc, argv);
+    ar_init(mb);
+    dg_set_source(load_i64(argv + 8));
+    fd <- sy_open_retry(load_i64(argv + 8), OPEN_READ, 0);
+    base <- ar_alloc(RG_SRC, 8);
+    got <- sy_read_all(fd, base, ar_left(RG_SRC) + 8);
+    sy_close(fd);
+    ar_rewind(RG_SRC, 0);
+    base <- ar_alloc(RG_SRC, got);
+    tk_kw_init();
+    lx_unit(base, got, 0);
+    tr_patch();
+    $if (argc < 3) {
+        st_set(SL_LANG, 1);
+        st_set(SL_LV_FEATURES, LV_ALL_FEATURES);
+    }
+    sm_init();
+    tc_init();
+    ps_run();
+    kind <- tc_kind();
+    $while (kind != TK_EOF) {
+        $if (kind == TK_KW_CONST) {
+            tr_const();
+        } $else $if (kind == TK_KW_BUF) {
+            $while (tc_kind() != TK_OP_SEMI && tc_kind() != TK_EOF) {
+                tc_next();
+            }
+            tc_expect(TK_OP_SEMI);
+        } $else $if (kind == TK_IDENT && ty_is(tc_ptr(), tc_len(), "buf_size") != 0) {
+            tc_next();
+            $if (ce_size_or_fail() != 0) {
+                sy_puts(FD_STDOUT, "size ");
+                sy_put_hex(FD_STDOUT, st_get(SL_FE_BUFSZ), 16);
+                sy_put_nl(FD_STDOUT);
+            } $else {
+                sy_puts(FD_STDOUT, "size none\n");
+                $while (tc_kind() != TK_OP_SEMI && tc_kind() != TK_EOF) {
+                    tc_next();
+                }
+            }
+            tc_expect(TK_OP_SEMI);
+        } $else {
+            val <- ce_expr();
+            tr_print("value", val);
+            tc_expect(TK_OP_SEMI);
+        }
+        kind <- tc_kind();
+    }
+    $ret 0;
+}

@@ -1,7 +1,7 @@
 # PART types
 # LEVEL L0
 # OWNER bootstrap-frontend
-# REQUIRES state,strings,diagnostics,symbols,token_cursor
+# REQUIRES state,strings,diagnostics,symbols,token_cursor,sized_integers
 # PROVIDES ty_*
 # types.vtra : type words and the type grammar of the primitive level.
 # A type word is an int64: the low half is the type kind (TY_*), the high half is 1 + the slot index of the struct record for a struct
@@ -44,12 +44,12 @@ $fn:"ty_builtin"(ptr name, int64 len) -> int64 {
     $if (ty_is(name, len, "bool") != 0) { $ret TY_BOOL; }
     $if (ty_is(name, len, "ptr") != 0) { $ret TY_PTR; }
     $if (ty_is(name, len, "void") != 0) { $ret TY_VOID; }
-    $ret 0;
+    $ret sz_builtin(name, len);
 }
 
 # ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).
 $fn:"ty_is_typename"(ptr name, int64 len) -> int64 {
-    $ret ty_builtin(name, len) != 0;
+    $ret ty_builtin(name, len) != 0 || sz_reserved(name, len) != 0;
 }
 
 # ty_resolve(hash, name, len) -> the type word of the builtin type or of the declared struct of that name, or 0 when there is none.
@@ -69,6 +69,7 @@ $fn:"ty_resolve"(int64 hash, ptr name, int64 len) -> int64 {
 # ty_unsupported(name, len) -> 1 for a scalar type name of the wider language (float32 float64 float int8 int16 int32 uint16 uint32
 # string), which is rejected with a message of its own.
 $fn:"ty_unsupported"(ptr name, int64 len) -> int64 {
+    $if (sz_unsupported_hide(name, len) != 0) { $ret 0; }
     $if (ty_is(name, len, "float32") != 0 || ty_is(name, len, "float64") != 0 || ty_is(name, len, "float") != 0) { $ret 1; }
     $if (ty_is(name, len, "int8") != 0 || ty_is(name, len, "int16") != 0 || ty_is(name, len, "int32") != 0) { $ret 1; }
     $if (ty_is(name, len, "uint16") != 0 || ty_is(name, len, "uint32") != 0 || ty_is(name, len, "string") != 0) { $ret 1; }
@@ -117,4 +118,18 @@ $fn:"ty_parse"() -> int64 {
     }
     tc_fail(MSG_UNKNOWN_TYPE_NAME);
     $ret 0;
+}
+
+# ty_parse_cast() -> the type word of the type after `as` at the cursor, consuming it. As ty_parse, except that a `<` after the type name
+# is not a generic type argument but the relational operator that follows the cast (`x as uint16 < y`).
+$fn:"ty_parse_cast"() -> int64 {
+    $var: int64 tw <- 0;
+    $if (tc_kind() == TK_IDENT) {
+        tw <- ty_resolve(tc_value(), tc_ptr(), tc_len());
+        $if (tw != 0) {
+            tc_next();
+            $ret tw;
+        }
+    }
+    $ret ty_parse();
 }

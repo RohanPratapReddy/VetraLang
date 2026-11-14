@@ -45,7 +45,8 @@ $fn:"tk_kw_init"() -> int64 {
 }
 
 # tk_kw_lookup(hash, text, len) -> the keyword kind of the lexeme (FNV-1a hash of its bytes, address, length), or 0 when it is none.
-# A $-lexeme is looked up with its dollar; true and false without.
+# A $-lexeme is looked up with its dollar; true and false without. The keywords of the language levels (as, in and the extra $-words)
+# are answered by xk_lookup of token_extensions, which returns 0 at level 0.
 $fn:"tk_kw_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $var: int64 i <- 0;
     $var: int64 rec <- 0;
@@ -58,7 +59,7 @@ $fn:"tk_kw_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         }
         i <- i + 1;
     }
-    $ret 0;
+    $ret xk_lookup(hash, text, len);
 }
 
 # tk_group(kind) -> the name list that holds the kind, or 0 when the kind has no name. Each list is NUL-separated names in kind order.
@@ -98,6 +99,9 @@ $fn:"tk_name"(int64 kind) -> ptr {
     $var: ptr list <- 0;
     $var: int64 skip <- 0;
     $var: int64 at <- 0;
+    $if (kind >= TK_LADDER_FIRST && kind < TK_LADDER_END) {
+        $ret xk_name(kind);
+    }
     $if (kind < 0 || kind >= TK_MAX) {
         $ret "?";
     }
@@ -117,5 +121,5 @@ $fn:"tk_name"(int64 kind) -> ptr {
 # || && + - * <- -> , .  Every other kind terminates the statement.
 $fn:"tk_continues"(int64 kind) -> int64 {
     $ret kind == TK_OP_OROR || kind == TK_OP_ANDAND || kind == TK_OP_PLUS || kind == TK_OP_MINUS || kind == TK_OP_STAR
-        || kind == TK_OP_ASSIGN || kind == TK_OP_ARROW || kind == TK_OP_COMMA || kind == TK_OP_DOT;
+        || kind == TK_OP_ASSIGN || kind == TK_OP_ARROW || kind == TK_OP_COMMA || kind == TK_OP_DOT || xk_continues(kind) != 0;
 }

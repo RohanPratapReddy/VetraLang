@@ -1,0 +1,624 @@
+# PART units_loader
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,syscalls,messages,diagnostics,regions,levels,tokens,token_extensions,lexer,lexer_extensions
+# PROVIDES un_*
+# units_loader.vtra : the $import loader (rules unit.* of spec/level_one_a_semantics.md): textual, once only, post-order, paths relative to
+# the importing unit, depth and unit limits, cycle detection, diagnostics that name the unit and line of the statement.
+#
+# un_load_all(src, len) lexes the root, then every imported unit depth first: each unit is lexed once for discovery (no tokens kept; the
+# import and export statements at the top level are noted and checked) and its imports are opened in source order; the order of completion
+# is the post-order. A second pass lexes every unit in that order and appends its tokens to the token region without the import and export
+# statements and without the end-of-file token of every unit but the root, which is last. All units sit back to back in the source region;
+# token text offsets count from SL_UN_BASE, the start of the root. Every token keeps its unit number; un_sync switches the name the
+# diagnostics print when the parser moves into another unit.
+
+$buf[uint8:UN_TABLE_BYTES] un_tab;
+$buf[uint8:UN_ORDER_BYTES] un_ord;
+
+# un_get(unit, field) -> a field (UN_*) of the unit record.
+$fn:"un_get"(int64 unit, int64 field) -> int64 {
+    $ret load_i64(un_tab + unit * UN_REC_BYTES + field * 8);
+}
+
+# un_put(unit, field, val) -> val.
+$fn:"un_put"(int64 unit, int64 field, int64 val) -> int64 {
+    store_i64(un_tab + unit * UN_REC_BYTES + field * 8, val);
+    $ret val;
+}
+
+# un_name(unit) -> the NUL-terminated name of a unit as diagnostics print it (the root: argv[1] verbatim).
+$fn:"un_name"(int64 unit) -> int64 {
+    $ret un_get(unit, UN_NAME);
+}
+
+# un_sync(rec) -> 0; the cursor moved to the token record at rec: when it belongs to another unit than the current one the source name
+# of the diagnostics follows. A no-op until imports were loaded.
+$fn:"un_sync"(int64 rec) -> int64 {
+    $var: int64 unit <- 0;
+    $if (st_get(SL_UN_ACTIVE) == 0) {
+        $ret 0;
+    }
+    unit <- load_i64(rec + TOK_W1) >&s TOK_SHIFT;
+    $if (unit != st_get(SL_UN_CURRENT)) {
+        dg_set_source(un_name(unit));
+        st_set(SL_UN_CURRENT, unit);
+    }
+    $ret 0;
+}
+
+# un_fail(unit, id, line) -> never returns; the message id at the line of a statement of the unit, naming that unit.
+$fn:"un_fail"(int64 unit, int64 id, int64 line) -> int64 {
+    dg_set_source(un_name(unit));
+    $ret dg_fail_id(id, line);
+}
+
+# un_dup(text, len) -> the address of a NUL-terminated copy in the unit string region.
+$fn:"un_dup"(int64 text, int64 len) -> int64 {
+    $var: int64 copy <- ar_alloc(RG_SPARE_A, len + 1);
+    sr_copy(copy, text, len);
+    store_u8(copy + len, 0);
+    $ret copy;
+}
+
+# ---- path handling
+
+# un_dirlen(text) -> the length of the directory part of a path: the bytes up to and including the last slash (0 when there is none).
+$fn:"un_dirlen"(int64 text) -> int64 {
+    $var: int64 n <- sr_len(text);
+    $while (n > 0 && load_u8(text + n - 1) != CH_SLASH) {
+        n <- n - 1;
+    }
+    $ret n;
+}
+
+# un_normalize(dst, text, len) -> the length of the normalized path written to dst (NUL terminated, dst has room for len + 1 bytes): "."
+# segments and repeated slashes removed, "x/.." pairs removed, a leading ".." and the root slash kept.
+$fn:"un_normalize"(int64 dst, int64 text, int64 len) -> int64 {
+    $var: int64 ol <- 0;
+    $var: int64 base <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 start <- 0;
+    $var: int64 sl <- 0;
+    $var: int64 ls <- 0;
+    $var: int64 pop <- 0;
+    $if (len > 0 && load_u8(text) == CH_SLASH) {
+        store_u8(dst, CH_SLASH);
+        ol <- 1;
+        base <- 1;
+    }
+    $while (idx < len) {
+        start <- idx;
+        $while (idx < len && load_u8(text + idx) != CH_SLASH) {
+            idx <- idx + 1;
+        }
+        sl <- idx - start;
+        idx <- idx + 1;
+        pop <- 0;
+        $if (sl == 2 && load_u8(text + start) == CH_DOT && load_u8(text + start + 1) == CH_DOT && ol > base) {
+            ls <- ol;
+            $while (ls > base && load_u8(dst + ls - 1) != CH_SLASH) {
+                ls <- ls - 1;
+            }
+            pop <- 1;
+            $if (ol - ls == 2 && load_u8(dst + ls) == CH_DOT && load_u8(dst + ls + 1) == CH_DOT) {
+                pop <- 0;
+            }
+        }
+        $if (sl == 0 || (sl == 1 && load_u8(text + start) == CH_DOT)) {
+            $continue;
+        }
+        $if (pop != 0) {
+            ol <- base;
+            $if (ls > base) {
+                ol <- ls - 1;
+            }
+            $continue;
+        }
+        $if (ol > base) {
+            store_u8(dst + ol, CH_SLASH);
+            ol <- ol + 1;
+        }
+        sr_copy(dst + ol, text + start, sl);
+        ol <- ol + sl;
+    }
+    store_u8(dst + ol, 0);
+    $ret ol;
+}
+
+# un_seg_ok(text, from, to) -> 1 when the segment text[from, to) is a usable file name part: not empty, not "." and not "..".
+$fn:"un_seg_ok"(int64 text, int64 from, int64 to) -> int64 {
+    $var: int64 n <- to - from;
+    $if (n <= 0) {
+        $ret 0;
+    }
+    $if (n == 1 && load_u8(text + from) == CH_DOT) {
+        $ret 0;
+    }
+    $if (n == 2 && load_u8(text + from) == CH_DOT && load_u8(text + from + 1) == CH_DOT) {
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# un_form_check(unit, path, plen, line) -> 0; a path that holds a blank, a brace or a comma spells an alias or a brace list: the
+# unsupported import form.
+$fn:"un_form_check"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 c <- 0;
+    $while (idx < plen) {
+        c <- load_u8(path + idx);
+        $if (c == CH_SPACE || c == CH_TAB || c == CH_LBRACE || c == CH_RBRACE || c == CH_COMMA) {
+            un_fail(unit, MSG_IMPORT_FORM_UNSUPPORTED, line);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_root_path(unit, path, plen, line) -> the address of the joined text of a $name::a::b path (DIR/a/b, length in SL_UN_JLEN) in the
+# scratch region. $std and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
+$fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 q <- 1;
+    $var: int64 nlen <- 0;
+    $var: int64 dir <- 0;
+    $var: int64 dlen <- 0;
+    $var: int64 out <- 0;
+    $var: int64 ol <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 seg <- 0;
+    $var: int64 c <- 0;
+    $while (q < plen && load_u8(path + q) != CH_COLON) {
+        q <- q + 1;
+    }
+    nlen <- q - 1;
+    $if (nlen == 0 || q + 1 >= plen || load_u8(path + q + 1) != CH_COLON) {
+        un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+    }
+    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 || sr_eq(path + 1, "lib", 3) != 0)) {
+        un_fail(unit, MSG_IMPORT_FORM_UNSUPPORTED, line);
+    }
+    dir <- lv_roots_find(path + 1, nlen);
+    $if (dir == 0) {
+        un_fail(unit, MSG_IMPORT_ROOT_UNKNOWN, line);
+    }
+    dlen <- lv_roots_dirlen(path + 1, nlen);
+    out <- ar_alloc(RG_TMP, dlen + plen + 8);
+    sr_copy(out, dir, dlen);
+    store_u8(out + dlen, CH_SLASH);
+    ol <- dlen + 1;
+    seg <- ol;
+    idx <- q + 2;
+    $while (idx < plen) {
+        c <- load_u8(path + idx);
+        $if (c == CH_COLON) {
+            $if (idx + 1 >= plen || load_u8(path + idx + 1) != CH_COLON || un_seg_ok(out, seg, ol) == 0) {
+                un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+            }
+            store_u8(out + ol, CH_SLASH);
+            ol <- ol + 1;
+            seg <- ol;
+            idx <- idx + 2;
+        } $else {
+            $if (lx_isid(c) == 0 && c != CH_DOT) {
+                un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+            }
+            store_u8(out + ol, c);
+            ol <- ol + 1;
+            idx <- idx + 1;
+        }
+    }
+    $if (un_seg_ok(out, seg, ol) == 0) {
+        un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+    }
+    st_set(SL_UN_JLEN, ol);
+    $ret out;
+}
+
+# un_rel_path(unit, path, plen, line) -> the address of the joined text of a ./a/b or ../a/b path (the directory of the importing unit
+# followed by the file part, length in SL_UN_JLEN) in the scratch region. A tail ::Symbol after the file part is ignored.
+$fn:"un_rel_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
+    $var: int64 file <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 ls <- 0;
+    $var: int64 key <- un_get(unit, UN_KEY);
+    $var: int64 dl <- un_dirlen(key);
+    $var: int64 out <- 0;
+    $var: int64 c <- 0;
+    $if ((plen < 2 || load_u8(path) != CH_DOT || load_u8(path + 1) != CH_SLASH)
+        && (plen < 3 || load_u8(path) != CH_DOT || load_u8(path + 1) != CH_DOT || load_u8(path + 2) != CH_SLASH)) {
+        un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+    }
+    file <- plen;
+    idx <- 0;
+    $while (idx < plen) {
+        $if (load_u8(path + idx) == CH_COLON) {
+            file <- idx;
+            $break;
+        }
+        idx <- idx + 1;
+    }
+    $if (file < plen) {
+        $if (file + 2 >= plen || load_u8(path + file + 1) != CH_COLON) {
+            un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+        }
+        idx <- file + 2;
+        $while (idx < plen) {
+            $if (lx_isid(load_u8(path + idx)) == 0) {
+                un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+            }
+            idx <- idx + 1;
+        }
+    }
+    idx <- 0;
+    $while (idx < file) {
+        c <- load_u8(path + idx);
+        $if (lx_isid(c) == 0 && c != CH_DOT && c != CH_SLASH) {
+            un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+        }
+        idx <- idx + 1;
+    }
+    ls <- file;
+    $while (ls > 0 && load_u8(path + ls - 1) != CH_SLASH) {
+        ls <- ls - 1;
+    }
+    $if (un_seg_ok(path, ls, file) == 0) {
+        un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
+    }
+    out <- ar_alloc(RG_TMP, dl + file + 8);
+    sr_copy(out, key, dl);
+    sr_copy(out + dl, path, file);
+    st_set(SL_UN_JLEN, dl + file);
+    $ret out;
+}
+
+# un_find(key, klen) -> the index of the unit whose normalized path is the text, or -1.
+$fn:"un_find"(int64 key, int64 klen) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 other <- 0;
+    $while (idx < st_get(SL_UN_COUNT)) {
+        other <- un_get(idx, UN_KEY);
+        $if (sr_len(other) == klen && sr_eq(other, key, klen) != 0) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# ---- reading a unit
+
+# un_read(importer, line, key) -> the new unit index; opens and reads the file into the source region (after every unit read so far),
+# checks its pragma against the effective level and records it. A file that cannot be opened or read is the host error with the errno
+# on the line of the import in the importing unit.
+$fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
+    $var: int64 unit <- st_get(SL_UN_COUNT);
+    $var: int64 fd <- sy_open_retry(key, OPEN_READ, 0);
+    $var: int64 start <- ar_mark(RG_SRC);
+    $var: int64 base <- 0;
+    $var: int64 got <- 0;
+    $var: int64 src <- 0;
+    $var: int64 skip <- 0;
+    $if (fd < 0) {
+        dg_set_source(un_name(importer));
+        dg_fail_errno(TAG_HOST, mg_text(MSG_CANNOT_READ_IMPORTED_UNIT), 0 - fd, line);
+    }
+    base <- ar_alloc(RG_SRC, 8);
+    got <- sy_read_all(fd, base, ar_left(RG_SRC) + 8);
+    sy_close(fd);
+    $if (got == IO_TOOBIG) {
+        st_set(SL_CUR_LINE, line);
+        dg_set_source(un_name(importer));
+        dg_fail_region(RG_SRC, 0);
+    }
+    $if (got < 0) {
+        dg_set_source(un_name(importer));
+        dg_fail_errno(TAG_HOST, mg_text(MSG_CANNOT_READ_IMPORTED_UNIT), 0 - got, line);
+    }
+    ar_rewind(RG_SRC, start);
+    src <- ar_alloc(RG_SRC, got);
+    st_set(SL_UN_COUNT, unit + 1);
+    un_put(unit, UN_NAME, key);
+    un_put(unit, UN_KEY, key);
+    un_put(unit, UN_SRC, src);
+    un_put(unit, UN_LEN, got);
+    un_put(unit, UN_STATE, 0);
+    un_put(unit, UN_IMPS, 0);
+    un_put(unit, UN_NIMP, 0);
+    un_put(unit, UN_LINE, 1);
+    dg_set_source(key);
+    skip <- lv_pragma(src, got);
+    $if (skip > 0) {
+        $if (st_get(SL_LV_PVAL) != st_get(SL_LANG)) {
+            dg_fail_id(MSG_UNIT_LEVEL_DIFFERS_FROM_THE_ROOT, st_get(SL_LV_PLINE));
+        }
+        un_put(unit, UN_LINE, st_get(SL_LV_PEND));
+    }
+    un_put(unit, UN_SKIP, skip);
+    $ret unit;
+}
+
+# un_resolve(importer, path, plen, line, depth) -> the index of a newly read unit for the import path of a statement of the importing unit,
+# or -1 when that unit is already loaded; an unit still being loaded is an import cycle. depth is the nesting depth the new unit would have.
+$fn:"un_resolve"(int64 importer, int64 path, int64 plen, int64 line, int64 depth) -> int64 {
+    $var: int64 mark <- ar_mark(RG_TMP);
+    $var: int64 joined <- 0;
+    $var: int64 norm <- 0;
+    $var: int64 nlen <- 0;
+    $var: int64 found <- 0;
+    $var: int64 key <- 0;
+    $var: int64 unit <- 0;
+    un_form_check(importer, path, plen, line);
+    $if (load_u8(path) == CH_DOLLAR) {
+        joined <- un_root_path(importer, path, plen, line);
+    } $else {
+        joined <- un_rel_path(importer, path, plen, line);
+    }
+    norm <- ar_alloc(RG_TMP, st_get(SL_UN_JLEN) + 16);
+    nlen <- un_normalize(norm, joined, st_get(SL_UN_JLEN));
+    sr_copy(norm + nlen, ".vtra", UN_EXT_LEN + 1);
+    nlen <- nlen + UN_EXT_LEN;
+    found <- un_find(norm, nlen);
+    $if (found >= 0) {
+        $if (un_get(found, UN_STATE) == 1) {
+            un_fail(importer, MSG_IMPORT_CYCLE, line);
+        }
+        ar_rewind(RG_TMP, mark);
+        $ret -1;
+    }
+    $if (depth > MAX_IMPORT_DEPTH) {
+        un_fail(importer, MSG_IMPORTS_NESTED_TOO_DEEP, line);
+    }
+    $if (st_get(SL_UN_COUNT) >= MAX_UNITS) {
+        un_fail(importer, MSG_TOO_MANY_UNITS, line);
+    }
+    key <- un_dup(norm, nlen);
+    ar_rewind(RG_TMP, mark);
+    unit <- un_read(importer, line, key);
+    $ret unit;
+}
+
+# ---- discovery
+
+# un_set_line(unit) -> 0; the lexer just started on the unit: continue on the line after its pragma.
+$fn:"un_set_line"(int64 unit) -> int64 {
+    $var: int64 line <- un_get(unit, UN_LINE);
+    $if (line > 1) {
+        st_set(SL_LX_LINE, line);
+        st_set(SL_LX_TLINE, line);
+        st_set(SL_CUR_LINE, line);
+    }
+    $ret 0;
+}
+
+# un_scan_import(line) -> 0; the scratch token is the $import at the top level of the unit being scanned: reads the colon, the path and the
+# semicolon and appends an import record. Anything else is the level-0 "expected" error.
+$fn:"un_scan_import"(int64 line) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $var: int64 rec <- 0;
+    $if (kind != TK_OP_COLON) {
+        dg_fail_expected("':'", st_get(SL_LX_TLINE));
+    }
+    kind <- lx_scan();
+    $if (kind != TK_PATH) {
+        dg_fail_expected(xk_spelling(TK_PATH), st_get(SL_LX_TLINE));
+    }
+    rec <- ar_alloc(RG_SPARE_A, UN_IMP_BYTES);
+    store_i64(rec, st_get(SL_LX_BASE) + st_get(SL_LX_TOFF));
+    store_i64(rec + 8, st_get(SL_LX_TLEN));
+    store_i64(rec + 16, line);
+    $if (st_get(SL_UN_IMPN) == 0) {
+        st_set(SL_UN_IMPL, rec);
+    }
+    st_add(SL_UN_IMPN, 1);
+    kind <- lx_scan();
+    $if (kind != TK_OP_SEMI) {
+        dg_fail_expected("';'", st_get(SL_LX_TLINE));
+    }
+    $ret 0;
+}
+
+# un_scan_export(unit, line) -> 0; the scratch token is the $export at the top level: checks the shape colon, ($all or a brace block),
+# semicolon. The statement has no effect.
+$fn:"un_scan_export"(int64 unit, int64 line) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $var: int64 depth <- 0;
+    $if (kind != TK_OP_COLON) {
+        un_fail(unit, MSG_EXPORT_MALFORMED, line);
+    }
+    kind <- lx_scan();
+    $if (kind == TK_OP_LBRACE) {
+        depth <- 1;
+        $while (depth > 0) {
+            kind <- lx_scan();
+            $if (kind == TK_EOF) {
+                un_fail(unit, MSG_EXPORT_MALFORMED, line);
+            }
+            $if (kind == TK_OP_LBRACE) {
+                depth <- depth + 1;
+            }
+            $if (kind == TK_OP_RBRACE) {
+                depth <- depth - 1;
+            }
+        }
+    } $else $if (kind != TK_KW_ALL) {
+        un_fail(unit, MSG_EXPORT_MALFORMED, line);
+    }
+    kind <- lx_scan();
+    $if (kind != TK_OP_SEMI) {
+        un_fail(unit, MSG_EXPORT_MALFORMED, line);
+    }
+    $ret 0;
+}
+
+# un_scan(unit) -> 0; lexes the whole unit without keeping tokens (every lexical error ends the run here, naming the unit) and records the
+# import statements at its top level.
+$fn:"un_scan"(int64 unit) -> int64 {
+    $var: int64 skip <- un_get(unit, UN_SKIP);
+    $var: int64 kind <- 1;
+    $var: int64 depth <- 0;
+    $var: int64 line <- 0;
+    $var: int64 mark <- ar_mark(RG_STR);
+    dg_set_source(un_name(unit));
+    st_set(SL_LX_BASE, st_get(SL_UN_BASE));
+    lx_begin(un_get(unit, UN_SRC) + skip, un_get(unit, UN_LEN) - skip, unit);
+    un_set_line(unit);
+    st_set(SL_UN_IMPN, 0);
+    st_set(SL_UN_IMPL, 0);
+    $while (kind != TK_EOF) {
+        kind <- lx_scan();
+        line <- st_get(SL_LX_TLINE);
+        $if (kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (kind == TK_OP_RBRACE && depth > 0) {
+            depth <- depth - 1;
+        }
+        $if (depth == 0 && kind == TK_KW_IMPORT) {
+            un_scan_import(line);
+        }
+        $if (depth == 0 && kind == TK_KW_EXPORT) {
+            un_scan_export(unit, line);
+        }
+    }
+    ar_rewind(RG_STR, mark);
+    un_put(unit, UN_IMPS, st_get(SL_UN_IMPL));
+    un_put(unit, UN_NIMP, st_get(SL_UN_IMPN));
+    $ret 0;
+}
+
+# un_visit(unit, depth) -> 0; discovery of one unit: scan it, then open its imports in source order (each new unit recursively), then
+# append it to the post-order.
+$fn:"un_visit"(int64 unit, int64 depth) -> int64 {
+    $var: int64 nimp <- 0;
+    $var: int64 imps <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 child <- 0;
+    un_put(unit, UN_STATE, 1);
+    un_scan(unit);
+    nimp <- un_get(unit, UN_NIMP);
+    imps <- un_get(unit, UN_IMPS);
+    $while (idx < nimp) {
+        rec <- imps + idx * UN_IMP_BYTES;
+        child <- un_resolve(unit, load_i64(rec), load_i64(rec + 8), load_i64(rec + 16), depth + 1);
+        $if (child >= 0) {
+            un_visit(child, depth + 1);
+        }
+        idx <- idx + 1;
+    }
+    un_put(unit, UN_STATE, 2);
+    store_i64(un_ord + st_get(SL_UN_ORDERN) * 8, unit);
+    st_add(SL_UN_ORDERN, 1);
+    $ret 0;
+}
+
+# ---- the storing pass
+
+# un_drop(kind) -> 1 when the token of the store pass belongs to an import or export statement at the top level (it is not kept); keeps the
+# brace depth and the statement state in the slots.
+$fn:"un_drop"(int64 kind) -> int64 {
+    $var: int64 drop <- st_get(SL_UN_DROP);
+    $if (drop == 1) {
+        $if (kind == TK_OP_SEMI) {
+            st_set(SL_UN_DROP, 0);
+        }
+        $ret 1;
+    }
+    $if (drop == 2) {
+        $if (kind == TK_OP_LBRACE) {
+            st_add(SL_UN_BRACE, 1);
+        }
+        $if (kind == TK_OP_RBRACE) {
+            st_add(SL_UN_BRACE, -1);
+        }
+        $if (kind == TK_OP_SEMI && st_get(SL_UN_BRACE) == 0) {
+            st_set(SL_UN_DROP, 0);
+        }
+        $ret 1;
+    }
+    $if (kind == TK_OP_LBRACE) {
+        st_add(SL_UN_TDEPTH, 1);
+    }
+    $if (kind == TK_OP_RBRACE && st_get(SL_UN_TDEPTH) > 0) {
+        st_add(SL_UN_TDEPTH, -1);
+    }
+    $if (st_get(SL_UN_TDEPTH) == 0 && kind == TK_KW_IMPORT) {
+        st_set(SL_UN_DROP, 1);
+        $ret 1;
+    }
+    $if (st_get(SL_UN_TDEPTH) == 0 && kind == TK_KW_EXPORT) {
+        st_set(SL_UN_DROP, 2);
+        st_set(SL_UN_BRACE, 0);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# un_store(unit, last) -> 0; lexes the unit again and appends its tokens to the token region, without its import and export statements and,
+# unless last is 1, without its end-of-file token.
+$fn:"un_store"(int64 unit, int64 last) -> int64 {
+    $var: int64 skip <- un_get(unit, UN_SKIP);
+    $var: int64 kind <- 1;
+    $var: int64 keep <- 0;
+    st_set(SL_UN_DROP, 0);
+    st_set(SL_UN_BRACE, 0);
+    st_set(SL_UN_TDEPTH, 0);
+    dg_set_source(un_name(unit));
+    st_set(SL_LX_BASE, st_get(SL_UN_BASE));
+    lx_begin(un_get(unit, UN_SRC) + skip, un_get(unit, UN_LEN) - skip, unit);
+    un_set_line(unit);
+    $while (kind != TK_EOF) {
+        kind <- lx_scan();
+        keep <- 1 - un_drop(kind);
+        $if (kind == TK_EOF && last == 0) {
+            keep <- 0;
+        }
+        $if (keep != 0) {
+            lx_store();
+            st_add(SL_UN_TOTAL, 1);
+        }
+    }
+    $ret 0;
+}
+
+# un_load_all(src, len) -> the index of the first token; the root is already in the source region at src (len bytes, its pragma, if any,
+# is the first SL_LV_SKIP bytes). Loads the imports, merges every unit in post-order into the token region and leaves SL_LX_UFIRST and
+# SL_LX_UCOUNT as lx_unit does.
+$fn:"un_load_all"(int64 src, int64 len) -> int64 {
+    $var: int64 arg <- load_i64(st_get(SL_ARGV) + 8);
+    $var: int64 mark <- ar_mark(RG_TMP);
+    $var: int64 tmp <- ar_alloc(RG_TMP, sr_len(arg) + 16);
+    $var: int64 nl <- un_normalize(tmp, arg, sr_len(arg));
+    $var: int64 first <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 total <- 0;
+    un_put(0, UN_NAME, arg);
+    un_put(0, UN_KEY, un_dup(tmp, nl));
+    ar_rewind(RG_TMP, mark);
+    un_put(0, UN_SRC, src);
+    un_put(0, UN_LEN, len);
+    un_put(0, UN_STATE, 0);
+    un_put(0, UN_SKIP, st_get(SL_LV_SKIP));
+    un_put(0, UN_LINE, st_get(SL_LV_LINE));
+    st_set(SL_UN_COUNT, 1);
+    st_set(SL_UN_ORDERN, 0);
+    st_set(SL_UN_BASE, src);
+    st_set(SL_UN_ACTIVE, 1);
+    un_visit(0, 0);
+    first <- ar_used(RG_TOK) // TOK_BYTES;
+    total <- st_get(SL_UN_ORDERN);
+    st_set(SL_UN_TOTAL, 0);
+    $while (idx < total) {
+        un_store(load_i64(un_ord + idx * 8), idx == total - 1);
+        idx <- idx + 1;
+    }
+    st_set(SL_LX_UFIRST, first);
+    st_set(SL_LX_UCOUNT, st_get(SL_UN_TOTAL));
+    dg_set_source(un_name(0));
+    st_set(SL_UN_CURRENT, 0);
+    $if (st_get(SL_UN_COUNT) == 1) {
+        st_set(SL_UN_ACTIVE, 0);
+    }
+    $ret first;
+}

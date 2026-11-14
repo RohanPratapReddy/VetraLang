@@ -10,7 +10,7 @@ t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; 
 export PRIMITIVE
 SRC=$ROOT/bootstrap/src/compiler
 TABLE=$ROOT/bootstrap/spec/primitive_templates.table
-PARTS="state strings syscalls hashing messages diagnostics regions emitter templates image codegen constants"
+PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs constants"
 
 # mutant NAME FILE SED-EXPRESSION EXPECTED-FAILURE-REGEX
 mutant() {
@@ -38,6 +38,21 @@ mutant entry_point constants.tbl 's/^ELF_ENTRY 0x4000B0/ELF_ENTRY 0x4000B1/' '^F
 mutant loop_limit constants.tbl 's/^LOOP_MAX 64 /LOOP_MAX 65 /' '^FAIL backend/case/loops_too_deep'
 mutant frame_rounding codegen.vtra 's/(slots \* 8 + 15) \& ~15/(slots * 8 + 7) \& ~7/' '^FAIL backend/row/frame_nine_slots_rounds_to_eighty'
 mutant break_target codegen.vtra 's/em_chain_resolve(load_i64(fr + 8), em_cur());/em_chain_resolve(load_i64(fr + 8), load_i64(fr));/' '^FAIL backend/row/statement_break_continue'
+
+# language level 1a: defects in the new parts must be caught by the ladder groups
+mutant ladder_template_byte template_extensions.vtra 's/\\x48\\x0f\\xbe\\xc0/\\x48\\x0f\\xbe\\xc1/' '^FAIL backend/ladder_row/narrow_int8'
+mutant ladder_signed_range codegen_extensions.vtra 's/skip <- xt_jl_rel32();/skip <- xt_jb_rel32();/' '^FAIL backend/ladder/switch_signed_range_with_a_negative_bound'
+mutant ladder_call_pad codegen_extensions.vtra 's/\$var: int64 pad <- (cg_depth() + s) \& 1;/$var: int64 pad <- 0;/' '^FAIL backend/ladder_call/'
+mutant ladder_stack_store codegen_extensions.vtra 's/\$var: int64 disp <- 8 \* MAX_ARGS + 8/$var: int64 disp <- 8 * 5 + 8/' '^FAIL backend/ladder(_call)?/'
+mutant ladder_stub_target runtime_stubs.vtra 's/em_chain_resolve(st_get(SL_RS_HEAD + STUB_PANIC), at);/em_chain_resolve(st_get(SL_RS_HEAD + STUB_PANIC), at + 1);/' '^FAIL backend/ladder/panic_with_a_string_literal'
+mutant ladder_for_continue codegen_extensions.vtra 's/em_chain_resolve(load_i64(side + 8), em_cur());/em_chain_resolve(load_i64(side + 8), em_cur() + 1);/' '^FAIL backend/ladder/for_(inclusive_)?continue'
+mutant ladder_for_last_condition codegen_extensions.vtra 's/xt_assert_skip()));/xt_je_rel32()));/' '^FAIL backend/ladder/for_inclusive'
+mutant ladder_param_displacement codegen_extensions.vtra 's/\$var: int64 disp <- 16 + 8/$var: int64 disp <- 24 + 8/' '^FAIL backend/ladder/stack_parameter'
+
+# a deliberately wrong ladder table: one wrong byte in one row must fail that row against GNU as
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "narrow_int8" { $3 = "480fbec1" } { print }' "$ROOT/bootstrap/spec/ladder_templates.table" > "$T_DIR/ladder.bad"
+BACKEND_LADDER_TABLE=$T_DIR/ladder.bad QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
+if [ $? != 0 ] && grep -q '^FAIL backend/ladder_row/narrow_int8' "$T_DIR/m.out"; then t_pass wrong_ladder_row; else t_fail wrong_ladder_row "run.sh did not fail on a wrong ladder table byte"; fi
 
 # a deliberately wrong expectation: a template table with one wrong byte must fail the rows
 awk -F'\t' 'BEGIN { OFS = "\t" } /^binary_add\t/ { sub(/4801D8/, "4801D9", $2) } { print }' "$TABLE" > "$T_DIR/table.bad"

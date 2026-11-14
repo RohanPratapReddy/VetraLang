@@ -1,0 +1,88 @@
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
+    }
+    $if (v < 0) { neg <- 1; }
+    $while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$buf[uint8:1024] arr;
+$buf[uint8:4096] stk;
+$fn:"sort"(int64 n) -> int64 {
+    $var: int64 sp <- 0;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 p <- 0;
+    $var: int64 t <- 0;
+    store_i64(stk, 0);
+    store_i64(stk + 8, n - 1);
+    sp <- 2;
+    $while (sp > 0) {
+        sp <- sp - 2;
+        lo <- load_i64(stk + sp * 8);
+        hi <- load_i64(stk + sp * 8 + 8);
+        $if (lo < hi) {
+            p <- load_u8(arr + ((lo + hi) // 2));
+            i <- lo;
+            j <- hi;
+            $while (i <= j) {
+                $while (load_u8(arr + i) < p) { i <- i + 1; }
+                $while (load_u8(arr + j) > p) { j <- j - 1; }
+                $if (i <= j) {
+                    t <- load_u8(arr + i);
+                    store_u8(arr + i, load_u8(arr + j));
+                    store_u8(arr + j, t);
+                    i <- i + 1;
+                    j <- j - 1;
+                }
+            }
+            store_i64(stk + sp * 8, lo);
+            store_i64(stk + sp * 8 + 8, j);
+            store_i64(stk + sp * 8 + 16, i);
+            store_i64(stk + sp * 8 + 24, hi);
+            sp <- sp + 4;
+        }
+    }
+    $ret 0;
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 400;
+    $var: int64 x <- 9;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        x <- (x * 75 + 74) % 65537;
+        store_u8(arr + i, x % 256);
+        i <- i + 1;
+    }
+    sort(n);
+    i <- 0;
+    $while (i < n) {
+        put_i64(load_u8(arr + i));
+        $if (i % 20 == 19) { put_nl(); } $else { $sys_write(1, " ", 1); }
+        i <- i + 1;
+    }
+    put_nl();
+    $ret 0;
+}

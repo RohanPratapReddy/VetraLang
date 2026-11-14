@@ -1,0 +1,526 @@
+# PART lexer_extensions
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
+# PROVIDES xl_*
+# lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of spec/level_one_a_grammar.md): character
+# literals, byte and c strings, integer suffixes, unicode escapes, the range and compound assignment operators and the import path. The
+# lexer calls these through the hooks of LADDER_INTERFACES.md section 7; every one answers "not mine" (0) at level 0 or when the feature of
+# its lexeme is off, so a level-0 compile executes only the early returns.
+
+# xl_begin() -> 0; the end of lx_begin: builds the extended keyword table, sets the base the text offsets count from (the source start,
+# unless the units loader set it), clears the path, suffix and string modes and starts the root unit on the line after its pragma.
+$fn:"xl_begin"() -> int64 {
+    xk_init();
+    $if (st_get(SL_UN_ACTIVE) == 0) {
+        st_set(SL_LX_BASE, st_get(SL_LX_SRC));
+    }
+    st_set(SL_XL_PATHMODE, 0);
+    st_set(SL_XL_PREV, 0);
+    st_set(SL_XL_PREV2, 0);
+    st_set(SL_XL_SFX, 0);
+    st_set(SL_XL_STRMODE, 0);
+    $if (st_get(SL_LX_UNIT) == 0 && st_get(SL_LV_LINE) > 1) {
+        st_set(SL_LX_LINE, st_get(SL_LV_LINE));
+        st_set(SL_LX_TLINE, st_get(SL_LV_LINE));
+        st_set(SL_CUR_LINE, st_get(SL_LV_LINE));
+    }
+    $ret 0;
+}
+
+# xl_note(kind) -> the suffix bits for the flag word of the token just finished; keeps the kinds of the previous two real tokens and
+# starts path mode after $import and a colon. Clears the suffix.
+$fn:"xl_note"(int64 kind) -> int64 {
+    $var: int64 prev <- st_get(SL_XL_PREV);
+    $var: int64 sfx <- st_get(SL_XL_SFX);
+    st_set(SL_XL_PREV2, prev);
+    st_set(SL_XL_PREV, kind);
+    $if (prev == TK_KW_IMPORT && kind == TK_OP_COLON && lv_on(FT_IMPORTS) != 0) {
+        st_set(SL_XL_PATHMODE, 1);
+    }
+    st_set(SL_XL_SFX, 0);
+    $ret sfx;
+}
+
+# ---- operators
+
+# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none.
+$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == CH_DOT && c2 == CH_DOT && lv_on(FT_LITERALS) != 0) {
+        $if (c3 == CH_EQ) {
+            $ret TK_OP_DOTDOTEQ + 768;
+        }
+        $ret TK_OP_DOTDOT + 512;
+    }
+    $if (lv_on(FT_ASSIGNOPS) == 0) {
+        $ret 0;
+    }
+    $if (c == CH_SLASH && c2 == CH_SLASH && c3 == CH_EQ) {
+        $ret TK_OP_FLOORDIVEQ + 768;
+    }
+    $if (c == CH_LT && c2 == CH_AMP && c3 == CH_SMALL_S && c4 == CH_EQ) {
+        $ret TK_OP_SHLEQ + 1024;
+    }
+    $if (c == CH_GT && c2 == CH_AMP && c3 == CH_SMALL_S && c4 == CH_EQ) {
+        $ret TK_OP_SHREQ + 1024;
+    }
+    $if (c2 != CH_EQ) {
+        $ret 0;
+    }
+    $if (c == CH_PLUS) { $ret TK_OP_PLUSEQ + 512; }
+    $if (c == CH_MINUS) { $ret TK_OP_MINUSEQ + 512; }
+    $if (c == CH_STAR) { $ret TK_OP_STAREQ + 512; }
+    $if (c == CH_PERCENT) { $ret TK_OP_PERCENTEQ + 512; }
+    $if (c == CH_AMP) { $ret TK_OP_AMPEQ + 512; }
+    $if (c == CH_PIPE) { $ret TK_OP_PIPEEQ + 512; }
+    $if (c == CH_CARET) { $ret TK_OP_CARETEQ + 512; }
+    $ret 0;
+}
+
+# xl_oper(cur) -> the cursor after the range or compound assignment operator at cur (the token is put in the scratch slots), or 0.
+$fn:"xl_oper"(int64 cur) -> int64 {
+    $var: int64 res <- 0;
+    $var: int64 len <- 0;
+    $if (st_get(SL_LANG) < 1) {
+        $ret 0;
+    }
+    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3));
+    $if (res == 0) {
+        $ret 0;
+    }
+    len <- res >&s 8;
+    lx_put(res & 255, 0, cur - st_get(SL_LX_BASE), len);
+    $ret cur + len;
+}
+
+# ---- unicode escapes and UTF-8
+
+# xl_utf8(cp, dst, n) -> the number of bytes of the UTF-8 form of the code point; they are stored at dst + n unless dst is 0.
+$fn:"xl_utf8"(int64 cp, int64 dst, int64 n) -> int64 {
+    $if (cp < 128) {
+        $if (dst != 0) {
+            store_u8(dst + n, cp);
+        }
+        $ret 1;
+    }
+    $if (cp < 2048) {
+        $if (dst != 0) {
+            store_u8(dst + n, 192 | (cp >&s 6));
+            store_u8(dst + n + 1, 128 | (cp & 63));
+        }
+        $ret 2;
+    }
+    $if (cp < 65536) {
+        $if (dst != 0) {
+            store_u8(dst + n, 224 | (cp >&s 12));
+            store_u8(dst + n + 1, 128 | ((cp >&s 6) & 63));
+            store_u8(dst + n + 2, 128 | (cp & 63));
+        }
+        $ret 3;
+    }
+    $if (dst != 0) {
+        store_u8(dst + n, 240 | (cp >&s 18));
+        store_u8(dst + n + 1, 128 | ((cp >&s 12) & 63));
+        store_u8(dst + n + 2, 128 | ((cp >&s 6) & 63));
+        store_u8(dst + n + 3, 128 | (cp & 63));
+    }
+    $ret 4;
+}
+
+# xl_unicode(p) -> 1 when a well formed \u{H..H} escape starts at the backslash at p (one to six hex digits, a Unicode scalar value), with
+# the code point in SL_XL_CP and its length in source bytes in SL_XL_LEN; else 0.
+$fn:"xl_unicode"(int64 p) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 q <- p + 3;
+    $var: int64 cp <- 0;
+    $var: int64 digits <- 0;
+    $var: int64 dv <- 0;
+    $if (lx_byte(p + 2) != CH_LBRACE) {
+        $ret 0;
+    }
+    $while (q < end) {
+        dv <- lx_dval(load_u8(q));
+        $if (dv >= 16) {
+            $break;
+        }
+        digits <- digits + 1;
+        $if (digits > 6) {
+            $ret 0;
+        }
+        cp <- cp * 16 + dv;
+        q <- q + 1;
+    }
+    $if (digits == 0 || q >= end || load_u8(q) != CH_RBRACE) {
+        $ret 0;
+    }
+    $if (cp > CP_MAX || (cp >= CP_SURR_LOW && cp <= CP_SURR_HIGH)) {
+        $ret 0;
+    }
+    st_set(SL_XL_CP, cp);
+    st_set(SL_XL_LEN, q + 1 - p);
+    $ret 1;
+}
+
+# xl_escape(p, tl) -> the decoding of the escape sequence of a string literal that starts at the backslash at p: byte + 256 * length for a
+# one-byte escape (\n \t \r \\ \" \0 \xHH), ESC_UNI + code point * 65536 + length * 256 for \u{...}. Any other escape is the invalid escape
+# error on line tl (an escape cut off by the end of the source is an unterminated string).
+$fn:"xl_escape"(int64 p, int64 tl) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 e <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (p + 1 >= end) {
+        dg_fail_id(MSG_UNTERMINATED_STRING_LITERAL, tl);
+    }
+    e <- load_u8(p + 1);
+    $if (e == CH_SMALL_N) { $ret CH_LF + 512; }
+    $if (e == CH_SMALL_T) { $ret CH_TAB + 512; }
+    $if (e == CH_SMALL_R) { $ret CH_CR + 512; }
+    $if (e == CH_BSLASH) { $ret CH_BSLASH + 512; }
+    $if (e == CH_QUOTE) { $ret CH_QUOTE + 512; }
+    $if (e == CH_0) { $ret 512; }
+    $if (e == CH_SMALL_X && p + 3 < end) {
+        hi <- lx_dval(load_u8(p + 2));
+        lo <- lx_dval(load_u8(p + 3));
+        $if (hi < 16 && lo < 16) {
+            $ret hi * 16 + lo + 1024;
+        }
+    }
+    $if (e == CH_SMALL_U) {
+        $if (xl_unicode(p) == 0) {
+            dg_fail_id(MSG_UNICODE_ESCAPE, tl);
+        }
+        $ret ESC_UNI + st_get(SL_XL_CP) * 65536 + st_get(SL_XL_LEN) * 256;
+    }
+    dg_fail_id(MSG_INVALID_ESCAPE_SEQUENCE_IN_STRING_LITERAL, tl);
+    $ret 0;
+}
+
+# ---- string literals (plain, byte and c strings)
+
+# xl_walk(start, dst) -> the number of decoded bytes of the string literal whose first byte after the opening quote is at start, as
+# lx_str_walk but for a level with literals: \u{...} is decoded to UTF-8; in a byte string (SL_XL_STRMODE 1) a raw byte of 128 or more
+# and a unicode escape above 127 are errors; in a c string (mode 2) a NUL byte from an escape is an error. The address after the closing
+# quote is left in SL_LX_STREND; with dst 0 it only checks and measures.
+$fn:"xl_walk"(int64 start, int64 dst) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 mode <- st_get(SL_XL_STRMODE);
+    $var: int64 p <- start;
+    $var: int64 n <- 0;
+    $var: int64 c <- 0;
+    $var: int64 esc <- 0;
+    $var: int64 uni <- 0;
+    $var: int64 done <- 0;
+    $while (done == 0) {
+        $if (p >= end) {
+            dg_fail_id(MSG_UNTERMINATED_STRING_LITERAL, tl);
+        }
+        c <- load_u8(p);
+        $if (c == CH_QUOTE) {
+            done <- 1;
+            p <- p + 1;
+        } $else {
+            $if (c == CH_LF || c == CH_CR) {
+                dg_fail_id(MSG_NEWLINE_IN_STRING_LITERAL, tl);
+            }
+            $if (c == 0) {
+                dg_fail_id(MSG_NUL_BYTE_IN_SOURCE, tl);
+            }
+            uni <- -1;
+            $if (c == CH_BSLASH) {
+                esc <- xl_escape(p, tl);
+                $if (esc >= ESC_UNI) {
+                    uni <- (esc >&s 16) & 2097151;
+                    p <- p + ((esc >&s 8) & 255);
+                } $else {
+                    c <- esc & 255;
+                    p <- p + (esc >&s 8);
+                }
+            } $else {
+                $if (mode == 1 && c >= CH_HIGH) {
+                    dg_fail_id(MSG_BYTE_STRING_NON_ASCII, tl);
+                }
+                p <- p + 1;
+            }
+            $if (uni < 0) {
+                $if (mode == 2 && c == 0) {
+                    dg_fail_id(MSG_CSTRING_NUL, tl);
+                }
+                $if (dst != 0) {
+                    store_u8(dst + n, c);
+                }
+                n <- n + 1;
+            } $else {
+                $if (mode == 1 && uni > 127) {
+                    dg_fail_id(MSG_UNICODE_ESCAPE, tl);
+                }
+                $if (mode == 2 && uni == 0) {
+                    dg_fail_id(MSG_CSTRING_NUL, tl);
+                }
+                n <- n + xl_utf8(uni, dst, n);
+            }
+        }
+    }
+    st_set(SL_LX_STREND, p);
+    $ret n;
+}
+
+# xl_prefixed(cur) -> the cursor after the byte string b"..." or c string c"..." at cur (token TK_BYTESTR or TK_CSTR, decoded bytes in the
+# string region like a plain string), or 0 when cur does not start one (the prefix must touch the quote).
+$fn:"xl_prefixed"(int64 cur) -> int64 {
+    $var: int64 c <- load_u8(cur);
+    $var: int64 n <- 0;
+    $var: int64 last <- 0;
+    $var: int64 entry <- 0;
+    $var: int64 kind <- TK_BYTESTR;
+    $if (st_get(SL_LANG) < 1 || lv_on(FT_LITERALS) == 0) {
+        $ret 0;
+    }
+    $if ((c != CH_SMALL_B && c != CH_SMALL_C) || lx_byte(cur + 1) != CH_QUOTE) {
+        $ret 0;
+    }
+    st_set(SL_XL_STRMODE, 1);
+    $if (c == CH_SMALL_C) {
+        kind <- TK_CSTR;
+        st_set(SL_XL_STRMODE, 2);
+    }
+    n <- lx_str_walk(cur + 2, 0);
+    last <- st_get(SL_LX_STREND);
+    entry <- ar_alloc(RG_STR, STR_HEAD + n + 1);
+    store_i64(entry, n);
+    lx_str_walk(cur + 2, entry + STR_HEAD);
+    store_u8(entry + STR_HEAD + n, 0);
+    st_set(SL_XL_STRMODE, 0);
+    lx_put(kind, entry - ar_base(RG_STR), cur - st_get(SL_LX_BASE), last - cur);
+    $ret last;
+}
+
+# ---- character literals
+
+# xl_utf8_read(p) -> 0; decodes the UTF-8 sequence that starts at p (shortest form, no surrogate, at most U+10FFFF) into SL_XL_CP and its
+# length into SL_XL_LEN; anything else is the invalid UTF-8 error on the line of the literal.
+$fn:"xl_utf8_read"(int64 p) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 c <- load_u8(p);
+    $var: int64 need <- 0;
+    $var: int64 cp <- 0;
+    $var: int64 lo <- 128;
+    $var: int64 hi <- 191;
+    $var: int64 idx <- 1;
+    $var: int64 b <- 0;
+    $if (c >= 194 && c <= 223) {
+        need <- 1;
+        cp <- c & 31;
+    } $else $if (c >= 224 && c <= 239) {
+        need <- 2;
+        cp <- c & 15;
+        $if (c == 224) {
+            lo <- 160;
+        }
+        $if (c == 237) {
+            hi <- 159;
+        }
+    } $else $if (c >= 240 && c <= 244) {
+        need <- 3;
+        cp <- c & 7;
+        $if (c == 240) {
+            lo <- 144;
+        }
+        $if (c == 244) {
+            hi <- 143;
+        }
+    } $else {
+        dg_fail_id(MSG_CHAR_UTF8, st_get(SL_LX_TLINE));
+    }
+    $while (idx <= need) {
+        $if (p + idx >= end) {
+            dg_fail_id(MSG_CHAR_UTF8, st_get(SL_LX_TLINE));
+        }
+        b <- load_u8(p + idx);
+        $if (b < lo || b > hi) {
+            dg_fail_id(MSG_CHAR_UTF8, st_get(SL_LX_TLINE));
+        }
+        cp <- cp * 64 + (b & 63);
+        lo <- 128;
+        hi <- 191;
+        idx <- idx + 1;
+    }
+    st_set(SL_XL_CP, cp);
+    st_set(SL_XL_LEN, need + 1);
+    $ret 0;
+}
+
+# xl_char_escape(p) -> 0; decodes the escape of a character literal that starts at the backslash at p (\n \t \r \\ \' \" \0 \xHH \u{...}) into
+# SL_XL_CP and SL_XL_LEN. A bad escape is the escape error, a bad \u is the unicode error, the end of the source an unterminated literal.
+$fn:"xl_char_escape"(int64 p) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 e <- 0;
+    $var: int64 cp <- 0 - 1;
+    $var: int64 len <- 2;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (p + 1 >= end) {
+        dg_fail_id(MSG_CHAR_UNTERMINATED, tl);
+    }
+    e <- load_u8(p + 1);
+    $if (e == CH_SMALL_N) { cp <- CH_LF; }
+    $if (e == CH_SMALL_T) { cp <- CH_TAB; }
+    $if (e == CH_SMALL_R) { cp <- CH_CR; }
+    $if (e == CH_BSLASH || e == CH_QUOTE || e == CH_SQUOTE) { cp <- e; }
+    $if (e == CH_0) { cp <- 0; }
+    $if (e == CH_SMALL_X && p + 3 < end) {
+        hi <- lx_dval(load_u8(p + 2));
+        lo <- lx_dval(load_u8(p + 3));
+        $if (hi < 16 && lo < 16) {
+            cp <- hi * 16 + lo;
+            len <- 4;
+        }
+    }
+    $if (e == CH_SMALL_U) {
+        $if (xl_unicode(p) == 0) {
+            dg_fail_id(MSG_UNICODE_ESCAPE, tl);
+        }
+        cp <- st_get(SL_XL_CP);
+        len <- st_get(SL_XL_LEN);
+    }
+    $if (cp < 0) {
+        dg_fail_id(MSG_CHAR_ESCAPE, tl);
+    }
+    st_set(SL_XL_CP, cp);
+    st_set(SL_XL_LEN, len);
+    $ret 0;
+}
+
+# xl_char(cur) -> the cursor after the character literal at cur (token TK_CHAR, value = code point), or 0 when cur is not a quote or the
+# literals are off. One source character or one escape between the quotes, all on one line.
+$fn:"xl_char"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 p <- cur + 1;
+    $var: int64 c <- 0;
+    $if (st_get(SL_LANG) < 1 || load_u8(cur) != CH_SQUOTE || lv_on(FT_LITERALS) == 0) {
+        $ret 0;
+    }
+    $if (p >= end) {
+        dg_fail_id(MSG_CHAR_UNTERMINATED, tl);
+    }
+    c <- load_u8(p);
+    $if (c == CH_SQUOTE) {
+        dg_fail_id(MSG_CHAR_EMPTY, tl);
+    }
+    $if (c == CH_LF || c == CH_CR) {
+        dg_fail_id(MSG_CHAR_NEWLINE, tl);
+    }
+    $if (c == 0) {
+        dg_fail_id(MSG_NUL_BYTE_IN_SOURCE, tl);
+    }
+    $if (c == CH_BSLASH) {
+        xl_char_escape(p);
+    } $else $if (c >= CH_HIGH) {
+        xl_utf8_read(p);
+    } $else {
+        st_set(SL_XL_CP, c);
+        st_set(SL_XL_LEN, 1);
+    }
+    p <- p + st_get(SL_XL_LEN);
+    $if (p >= end) {
+        dg_fail_id(MSG_CHAR_UNTERMINATED, tl);
+    }
+    c <- load_u8(p);
+    $if (c == CH_LF || c == CH_CR) {
+        dg_fail_id(MSG_CHAR_NEWLINE, tl);
+    }
+    $if (c == 0) {
+        dg_fail_id(MSG_NUL_BYTE_IN_SOURCE, tl);
+    }
+    $if (c != CH_SQUOTE) {
+        dg_fail_id(MSG_CHAR_MULTI, tl);
+    }
+    lx_put(TK_CHAR, st_get(SL_XL_CP), cur - st_get(SL_LX_BASE), p + 1 - cur);
+    $ret p + 1;
+}
+
+# ---- integer suffixes
+
+# xl_number_tail(p, val, tl) -> the cursor after an integer suffix at p (the digits end there), the suffix code kept for the token flags,
+# or p unchanged when the identifier run at p is not exactly a suffix (the caller then reports the malformed literal). A value that does
+# not fit the suffix type is the suffix range error on line tl.
+$fn:"xl_number_tail"(int64 p, uint64 val, int64 tl) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 q <- p;
+    $var: int64 code <- 0;
+    $var: int64 bits <- 0;
+    $var: uint64 lim <- 0;
+    $if (st_get(SL_LANG) < 1 || lv_on(FT_LITERALS) == 0) {
+        $ret p;
+    }
+    $while (q < end && lx_isid(load_u8(q)) != 0) {
+        q <- q + 1;
+    }
+    code <- xk_suffix(p, q - p);
+    $if (code == 0) {
+        $ret p;
+    }
+    bits <- xk_suffix_bits(code);
+    $if (bits < 64 || xk_suffix_signed(code) != 0) {
+        lim <- 1 <&s bits;
+        $if (xk_suffix_signed(code) != 0) {
+            lim <- 1 <&s (bits - 1);
+        }
+        $if (val >= lim) {
+            dg_fail_id(MSG_LITERAL_SUFFIX_RANGE, tl);
+        }
+    }
+    st_set(SL_XL_SFX, code <&s SFX_SHIFT);
+    $ret q;
+}
+
+# ---- import paths
+
+# xl_path_byte(c) -> 1 for a byte allowed in an import path: letters, digits, _ . / $ :
+$fn:"xl_path_byte"(int64 c) -> int64 {
+    $ret lx_isid(c) != 0 || c == CH_DOT || c == CH_SLASH || c == CH_DOLLAR || c == CH_COLON;
+}
+
+# xl_path(cur) -> the cursor after the import path at cur (token TK_PATH): all bytes up to the next semicolon (up to the line end under
+# --eol-semicolons), without the white space at its end. An empty path, a path longer than MAX_PATH bytes and a path with a line feed or
+# a byte outside letters, digits and _ . / $ : (blanks and { } , excepted: those spell the import forms the loader rejects) is the invalid
+# path error.
+$fn:"xl_path"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 p <- cur;
+    $var: int64 last <- 0;
+    $var: int64 c <- 0;
+    $var: int64 eol <- st_flag(FLAG_EOL_SEMI);
+    st_set(SL_XL_PATHMODE, 0);
+    $while (p < end) {
+        c <- load_u8(p);
+        $if (c == CH_SEMI || (eol != 0 && c == CH_LF)) {
+            $break;
+        }
+        p <- p + 1;
+    }
+    last <- p;
+    $while (last > cur && (load_u8(last - 1) == CH_SPACE || load_u8(last - 1) == CH_TAB || load_u8(last - 1) == CH_CR || load_u8(last - 1) == CH_LF)) {
+        last <- last - 1;
+    }
+    $if (last == cur || last - cur > MAX_PATH) {
+        dg_fail_id(MSG_IMPORT_PATH_INVALID, tl);
+    }
+    p <- cur;
+    $while (p < last) {
+        c <- load_u8(p);
+        $if (c == 0) {
+            dg_fail_id(MSG_NUL_BYTE_IN_SOURCE, tl);
+        }
+        $if (xl_path_byte(c) == 0 && c != CH_SPACE && c != CH_TAB && c != CH_LBRACE && c != CH_RBRACE && c != CH_COMMA) {
+            dg_fail_id(MSG_IMPORT_PATH_INVALID, tl);
+        }
+        p <- p + 1;
+    }
+    lx_put(TK_PATH, 0, cur - st_get(SL_LX_BASE), last - cur);
+    $ret last;
+}

@@ -67,6 +67,10 @@ $fn:"pd_next"() -> int64 {
         st_set(SL_FE_FNNODE, pd_fn());
         $ret DK_FN;
     }
+    kind <- xd_next(kind);
+    $if (kind != 0) {
+        $ret kind;
+    }
     tc_fail(MSG_EXPECTED_A_DECLARATION_LPAREN_STRUCT_BUF_OR_FN_RPAREN_AT);
     $ret DK_EOF;
 }
@@ -177,11 +181,15 @@ $fn:"pd_buf"() -> int64 {
     }
     tc_next();
     tc_expect(TK_OP_COLON);
-    $if (tc_kind() != TK_INT) {
-        tc_expect(TK_INT);
+    $if (xd_buf_wanted() != 0) {
+        size <- xd_buf_size();
+    } $else {
+        $if (tc_kind() != TK_INT) {
+            tc_expect(TK_INT);
+        }
+        size <- tc_value();
+        tc_next();
     }
-    size <- tc_value();
-    tc_next();
     tc_expect(TK_OP_RBRACK);
     $if (tc_kind() != TK_IDENT) {
         tc_expect(TK_IDENT);
@@ -239,8 +247,8 @@ $fn:"pd_params"() -> int64 {
     $var: int64 rec <- 0;
     $if (tc_kind() != TK_OP_RPAREN) {
         $while (1) {
-            $if (count >= MAX_PARAMS) {
-                tc_fail(MSG_MORE_THAN_6_PARAMETERS);
+            $if (count >= xd_param_limit()) {
+                tc_fail(xd_param_message());
             }
             tw <- ty_parse();
             $if (ty_kind(tw) == TY_VOID) {
@@ -349,6 +357,7 @@ $fn:"pd_fn"() -> int64 {
         rtype <- ty_parse();
     }
     rec <- pd_fn_record(hash, name, len, st_get(SL_FE_LOCALS), rtype);
+    xd_param_types(rec, params);
     sm_flag(rec, SYF_DEFINED | SYF_SIGKNOWN);
     st_set(SL_FE_LASTREC, rec);
     st_set(SL_FE_CURFN, rec);

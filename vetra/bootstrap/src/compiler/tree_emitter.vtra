@@ -18,7 +18,7 @@ $fn:"te_narrow"(int64 tw) -> int64 {
     $if (kind == TY_BOOL) {
         $ret NK_BOOL;
     }
-    $ret NK_NONE;
+    $ret xw_narrow(kind);
 }
 
 # te_binary_op(tok) -> the back end's binary operator (BOP_*) of the operator token kind.
@@ -112,6 +112,7 @@ $fn:"te_expr"(int64 node) -> int64 {
     $if (kind == ND_CALL) { te_call(node); }
     $if (kind == ND_INTRIN) { te_intrinsic(node); }
     $if (kind == ND_SYS) { cg_sys(nd_get(node, NF_A) - TK_KW_SYS_OPEN, te_args(nd_get(node, NF_B))); }
+    $if (kind >= ND_LADDER_FIRST) { xw_expr(node); }
     $ret 0;
 }
 
@@ -138,6 +139,9 @@ $fn:"te_logical"(int64 node) -> int64 {
 
 # te_call(node) -> 0; the arguments are pushed in source order, then the call to the label of the callee.
 $fn:"te_call"(int64 node) -> int64 {
+    $if (xw_call(node) != 0) {
+        $ret 0;
+    }
     $var: int64 count <- te_args(nd_get(node, NF_B));
     cg_call(sm_label(nd_get(node, NF_A)), count);
     $ret 0;
@@ -193,6 +197,7 @@ $fn:"te_stmt"(int64 node) -> int64 {
     $if (kind == ND_CONTINUE) { cg_continue(); }
     $if (kind == ND_IF) { te_if(node); }
     $if (kind == ND_WHILE) { te_while(node); }
+    $if (kind >= ND_LADDER_FIRST) { xw_stmt(node); }
     $ret 0;
 }
 
