@@ -1,0 +1,42 @@
+# Long fuzz campaign for the Stage-0 bootstrap compiler (weekly and on demand).
+name: stage0-fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: "FUZZ_ITER"
+        default: "20000"
+      seed:
+        description: "FUZZ_SEED"
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gawk
+      - name: Build release
+        run: sh vetra/bootstrap/stage0/build.sh release build
+      - name: Fuzz
+        env:
+          FUZZ_ITER: ${{ github.event.inputs.iterations || '20000' }}
+          FUZZ_SEED: ${{ github.event.inputs.seed || github.run_number }}
+        run: |
+          export STAGE0="$PWD/build/stage0_x86_64" TMPDIR="$RUNNER_TEMP"
+          cd vetra/tests/stage0/fuzz && sh run.sh
+      - name: Upload crashers
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage0-fuzz-crashers
+          path: vetra/tests/stage0/fuzz/crashers/
+          if-no-files-found: ignore
