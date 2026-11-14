@@ -1,5 +1,5 @@
 #!/bin/sh
-# gen.sh : regenerates every e2e case (*.vtra, *.out, *.rc, optional *.in *.args *.dat *.err) in this directory.
+# gen.sh : regenerates every end_to_end case (*.vtra, *.out, *.rc, optional *.in *.args *.dat *.err) in this directory.
 # Expected results are derived INDEPENDENTLY of the compiler: hand-computed, or computed here with awk/shell/coreutils
 # (exact 64-bit arithmetic comes from ../arith/u64.awk). Run:  sh gen.sh   (from anywhere). Idempotent and deterministic.
 # POSIX sh + awk + coreutils only. Library fragments (lib/*.vt) are spliced into programs at "#@lib <name>" lines, so

@@ -1,10 +1,10 @@
-# tests/stage0/e2e : end-to-end run tests (plan layer L5)
+# tests/primitive/end_to_end : end-to-end run tests 
 
 Each case `<name>` is a self-contained Vetra-0 program plus its expectation:
 
 | file | meaning |
 | :-- | :-- |
-| `<name>.vtra` | the program (compiled with `$STAGE0 <name>.vtra -o <exe>`; must exit 0) |
+| `<name>.vtra` | the program (compiled with `$PRIMITIVE <name>.vtra -o <exe>`; must exit 0) |
 | `<name>.out` | exact expected stdout (`cmp`, byte for byte) |
 | `<name>.rc` | expected exit status (decimal; `main`'s return value `& 0xFF`, or the status of `$sys_exit`) |
 | `<name>.in` | optional stdin (default `/dev/null`) |
@@ -25,7 +25,7 @@ compiler defect if the assumption is in the spec):
 * names are declared before use except functions (forward calls allowed); a local name is declared once per function;
 * every non-void function ends with `$ret`;
 * `//` and `%` trap (exit 1, stderr `vetra: runtime trap (arithmetic)`) for a zero divisor and for `INT64_MIN` with divisor -1
-  (the plan applies the check to both operators; `trap_min_mod_m1` encodes that choice);
+  (the design applies the check to both operators; `trap_min_mod_m1` encodes that choice);
 * arguments of calls are never relied on to be evaluated in a particular order;
 * hexadecimal and binary literals use a lowercase prefix (`0x`, `0b`) as in master 15.1; `007` leading zeros are fine;
 * operands of one operator have the same declared signedness (signed `int64`/`ptr`, unsigned `uint64`/`uint8`);
@@ -33,4 +33,4 @@ compiler defect if the assumption is in the spec):
 
 Validation of the corpus itself: every program was also run through an independent Vetra-0 -> C++ translator (scratch only,
 not in the repo) and all 156 results matched the expectation files before any real compiler existed.
-`E2E_REGEN_CHECK=1 sh run.sh` verifies that the committed files equal the `gen.sh` output.
+`END_TO_END_REGEN_CHECK=1 sh run.sh` verifies that the committed files equal the `gen.sh` output.

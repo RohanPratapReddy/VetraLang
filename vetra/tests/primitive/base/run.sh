@@ -1,18 +1,18 @@
 #!/bin/sh
-# tests/stage0/base/run.sh : layer "base" = modules 01..06 and 15 (start, sys, errors, arena, strings, hash, out file).
+# tests/primitive/base/run.sh : layer "base" = modules 01..06 and 15 (start, sys, errors, arena, strings, hash, out file).
 # Everything here works at every build stage: the success paths use the DEBUG-only test flags
 #   --dump-source-len : print the source byte count, exit 0 (read_source + arena only)
-#   --write-source    : copy the source bytes to the -o file through s0_out_file (open 0x241/0600, write, fchmod 0755, close), exit 0
-# so s0_out_file / s0_read_source are tested without any later pipeline stage. Once the full pipeline exists, the same
-# properties are re-checked end to end by the e2e layer (output mode under umask 000/077/777 via a real compile).
+#   --write-source    : copy the source bytes to the -o file through prim_out_file (open 0x241/0600, write, fchmod 0755, close), exit 0
+# so prim_out_file / prim_read_source are tested without any later pipeline stage. Once the full pipeline exists, the same
+# properties are re-checked end to end by the end_to_end layer (output mode under umask 000/077/777 via a real compile).
 # Failure injection (EINTR, EIO, ENOMEM ...) uses `strace -e inject=` and is skipped when ptrace/inject is unavailable.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init base
 D=$T_DIR
-R=$STAGE0
-B=$STAGE0_DEBUG
-S=$STAGE0_SELFTEST
+R=$PRIMITIVE
+B=$PRIMITIVE_DEBUG
+S=$PRIMITIVE_SELFTEST
 
 # ---------------------------------------------------------------- fixtures
 printf 'hello\n' > "$D/hello.src"
@@ -320,7 +320,7 @@ else
     t_skip limit.ulimit_v "ulimit -v not enforced here"
 fi
 
-# ---------------------------------------------------------------- 7. syscall audit of the release binary (plan 9.5)
+# ---------------------------------------------------------------- 7. syscall audit of the release binary 
 if t_have_strace; then
     allowed=" execve mmap openat read write close fstat fchmod exit_group "
     audit() { # audit <label> <expect_mmap_count> <cmd...>
@@ -374,7 +374,7 @@ if grep -aq 'dump-source-len' "$R"; then t_fail release.no_debug_options "option
 if grep -aq 'dump-source-len' "$B"; then t_pass debug.has_debug_options; else t_fail debug.has_debug_options; fi
 if grep -aq 'SELFTEST' "$R"; then t_fail release.no_selftest "selftest text found in the release binary"; else t_pass release.no_selftest; fi
 
-# ---------------------------------------------------------------- 9. output file mode is 0755 whatever the umask (s0_out_file via --write-source)
+# ---------------------------------------------------------------- 9. output file mode is 0755 whatever the umask (prim_out_file via --write-source)
 for um in 000 022 077 277 377 577 777; do
     rm -f "$D/mode.out"
     ( umask $um; "$B" "$D/hello.src" -o "$D/mode.out" --write-source ) >/dev/null 2>"$D/err" </dev/null
@@ -421,7 +421,7 @@ rm -f "$D/o"
 # ---------------------------------------------------------------- 11. output to a device node must not change its mode (review D1)
 printf '$fn:"main"() -> int64 { $ret 0; }\n' > "$D/okmain.vtra"
 if mknod "$D/devnull" c 1 3 2>/dev/null && chmod 666 "$D/devnull" 2>/dev/null; then
-    "${STAGE0:?}" "$D/okmain.vtra" -o "$D/devnull" >/dev/null 2>&1 </dev/null
+    "${PRIMITIVE:?}" "$D/okmain.vtra" -o "$D/devnull" >/dev/null 2>&1 </dev/null
     m=$(stat -c %a "$D/devnull")
     if [ "$m" = 666 ]; then t_pass out.device_mode_untouched; else t_fail out.device_mode_untouched "mode became $m"; fi
 else

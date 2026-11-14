@@ -1,6 +1,6 @@
 # Lexer test layer: `--dump-tokens` format and file layout
 
-`stage0 NAME.vtra -o out --dump-tokens [--eol-semicolons]` prints one line per token to stdout and ends with an `EOF` line.
+`primitive NAME.vtra -o out --dump-tokens [--eol-semicolons]` prints one line per token to stdout and ends with an `EOF` line.
 Fields are separated by single spaces:
 
 | Token | Line |
@@ -16,7 +16,7 @@ Lines count LF only (CR is whitespace, so CRLF == LF). With `--eol-semicolons` v
 Files: `NAME.vtra` source; `NAME.tok` expected stdout (exit 0, empty stderr); `NAME.err` expected stderr line
 `[ERR_BOOT_001] <message> (NAME.vtra:<line>)` (exit 1); `NAME.flags` extra options. `gen_cases.sh` regenerates all of them
 (expected output hand-written; only FNV hashes computed, by an independent shell implementation). `run.sh` also runs generated
-inputs up to 4 MiB-1 bytes, the CRLF/LF pair check, a determinism re-run per case, and the lexer selftest if `STAGE0_SELFTEST` is set.
+inputs up to 4 MiB-1 bytes, the CRLF/LF pair check, a determinism re-run per case, and the lexer selftest if `PRIMITIVE_SELFTEST` is set.
 
 Rules fixed where master 15.1 is silent: NUL rejected everywhere; control bytes (other than TAB/CR/LF) rejected outside strings;
 raw CR/LF inside a string rejected; `_` in numbers only between digits; number followed by identifier char is malformed;

@@ -1,8 +1,8 @@
 #!/bin/sh
-# lib.sh : assert helpers shared by every tests/stage0/<layer>/run.sh   (POSIX sh + coreutils + binutils + awk only)
+# lib.sh : assert helpers shared by every tests/primitive/<layer>/run.sh   (POSIX sh + coreutils + binutils + awk only)
 # Usage in a layer script:   HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../lib.sh"; t_init <layer>; ...; t_summary
-# Environment (set by tests/stage0/run.sh, or built on demand by t_need_binaries):
-#   STAGE0 = release binary, STAGE0_DEBUG = debug binary, STAGE0_SELFTEST = selftest binary, TMPDIR = scratch root.
+# Environment (set by tests/primitive/run.sh, or built on demand by t_need_binaries):
+#   PRIMITIVE = release binary, PRIMITIVE_DEBUG = debug binary, PRIMITIVE_SELFTEST = selftest binary, TMPDIR = scratch root.
 # Output contract: one line per failure ("FAIL <name>: <detail>"), skips as "SKIP <name>: <why>", PASS lines only with T_VERBOSE=1.
 
 T_PASS=0
@@ -28,18 +28,18 @@ t_cleanup() {
     return 0
 }
 
-# t_need_binaries: ensure STAGE0, STAGE0_DEBUG, STAGE0_SELFTEST exist; build the missing ones with build.sh into $T_DIR/build.
+# t_need_binaries: ensure PRIMITIVE, PRIMITIVE_DEBUG, PRIMITIVE_SELFTEST exist; build the missing ones with build.sh into $T_DIR/build.
 t_need_binaries() {
-    if [ -n "${STAGE0:-}" ] && [ -n "${STAGE0_DEBUG:-}" ] && [ -n "${STAGE0_SELFTEST:-}" ]; then
+    if [ -n "${PRIMITIVE:-}" ] && [ -n "${PRIMITIVE_DEBUG:-}" ] && [ -n "${PRIMITIVE_SELFTEST:-}" ]; then
         return 0
     fi
     T_ROOT=$(cd "$T_LIB_DIR/../.." && pwd)            # .../vetra
-    T_BUILD=$T_ROOT/bootstrap/stage0/build.sh
+    T_BUILD=$T_ROOT/bootstrap/primitive/build.sh
     [ -f "$T_BUILD" ] || { echo "FAIL $T_LAYER: build.sh not found at $T_BUILD"; exit 99; }
-    [ -n "${STAGE0:-}" ]          || STAGE0=$(sh "$T_BUILD" release  "$T_DIR/build") || { echo "FAIL build release"; exit 99; }
-    [ -n "${STAGE0_DEBUG:-}" ]    || STAGE0_DEBUG=$(sh "$T_BUILD" debug "$T_DIR/build") || { echo "FAIL build debug"; exit 99; }
-    [ -n "${STAGE0_SELFTEST:-}" ] || STAGE0_SELFTEST=$(sh "$T_BUILD" selftest "$T_DIR/build") || { echo "FAIL build selftest"; exit 99; }
-    export STAGE0 STAGE0_DEBUG STAGE0_SELFTEST
+    [ -n "${PRIMITIVE:-}" ]          || PRIMITIVE=$(sh "$T_BUILD" release  "$T_DIR/build") || { echo "FAIL build release"; exit 99; }
+    [ -n "${PRIMITIVE_DEBUG:-}" ]    || PRIMITIVE_DEBUG=$(sh "$T_BUILD" debug "$T_DIR/build") || { echo "FAIL build debug"; exit 99; }
+    [ -n "${PRIMITIVE_SELFTEST:-}" ] || PRIMITIVE_SELFTEST=$(sh "$T_BUILD" selftest "$T_DIR/build") || { echo "FAIL build selftest"; exit 99; }
+    export PRIMITIVE PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 }
 
 # t_pass <name> / t_fail <name> [detail] / t_skip <name> [why]

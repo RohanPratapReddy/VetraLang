@@ -1,9 +1,9 @@
 # VETRA BOOTSTRAP ARCHITECTURE: ARM64 / AArch64 RISC SPECIFICATION
 
-- **NOTE**: This specification defines the complete, concrete **ARM64 / AArch64 RISC assembly architecture** for bootstrapping Vetra from raw machine code (`stage0_aarch64.s`) to self-hosting (`stage1_vetrac` $\to$ `stage2_vetrac`).
+- **NOTE**: This specification defines the complete, concrete **ARM64 / AArch64 RISC assembly architecture** for bootstrapping Vetra from raw machine code (`primitive_aarch64.s`) to self-hosting (`stage1_vetrac` $\to$ `stage2_vetrac`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). The `__pipeline__` symbol is privileged strictly to internal Ring-0 supervisor execution.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
-- **NOTE (assembly-rooted, LLVM-free)**: The trust root of the AArch64 bootstrap is the hand-written `stage0_aarch64.s` (about 2,000 instructions) assembled once by any conforming A64 assembler; there is no C, Rust or IR seed anywhere in the chain. External assemblers/disassemblers (GNU `as`/`objdump`, vendor tools) are used **only as differential oracles** in the test plan (Section 8.5): every encoding in this document was cross-checked against an independent assembler, and none of them is a build dependency of `stage1_vetrac`/`stage2_vetrac`.
+- **NOTE (assembly-rooted, LLVM-free)**: The trust root of the AArch64 bootstrap is the hand-written `primitive_aarch64.s` (about 2,000 instructions) assembled once by any conforming A64 assembler; there is no C, Rust or IR seed anywhere in the chain. External assemblers/disassemblers (GNU `as`/`objdump`, vendor tools) are used **only as differential oracles** in the test plan (Section 8.5): every encoding in this document was cross-checked against an independent assembler, and none of them is a build dependency of `stage1_vetrac`/`stage2_vetrac`.
 - **NOTE**: Related specifications:
   - Master Bootstrap Spec: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md)
   - x86-64 Architecture: [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md)
@@ -121,7 +121,7 @@ Other Linux numbers used by later stages (the generic `asm-generic/unistd.h` num
 
 ```gas
 // =============================================================================
-// Vetra Stage-0 AArch64 Syscall Dispatcher (stage0_aarch64.s)  -- Linux ELF64
+// Vetra Stage-0 AArch64 Syscall Dispatcher (primitive_aarch64.s)  -- Linux ELF64
 // =============================================================================
 .global _start
 .text
@@ -681,7 +681,7 @@ Execution class: `ASYNC` at the Vetra API level (`$std::linalg_vm` GEMM returns 
 
 ## 4.3 SHA-256 and CRC32C for the Stage-2 == Stage-3 Gate
 
-The self-hosting verification hashes two multi-megabyte binaries; on A64 with `FEAT_SHA256` (`AT_HWCAP` bit 6, all Apple silicon) the compression function runs on the crypto extension, otherwise on a scalar path in `stage1_boot.vtra`. Both produce identical digests (the digest is part of the attestation seal, `ERR_BOOT_016`).
+The self-hosting verification hashes two multi-megabyte binaries; on A64 with `FEAT_SHA256` (`AT_HWCAP` bit 6, all Apple silicon) the compression function runs on the crypto extension, otherwise on a scalar path in `bootstrap_compiler.vtra`. Both produce identical digests (the digest is part of the attestation seal, `ERR_BOOT_016`).
 
 ```gas
 // One 4-round group of SHA-256 with message-schedule extension. State: v0 = ABCD, v1 = EFGH.
@@ -982,7 +982,7 @@ State semantics (the `ldaxp_stlxp_verified` flag records that the self-test of *
 
 | State | Entry condition | Failure edge condition → `ERR_BOOT_*` tag |
 | :--- | :--- | :--- |
-| `$state_arm_seed_init` | `stage0_aarch64.s` assembled; 16 MiB arena mapped | `mmap` error window → `ERR_BOOT_002`; host not `aarch64-*-{linux,darwin}` → `ERR_BOOT_006` |
+| `$state_arm_seed_init` | `primitive_aarch64.s` assembled; 16 MiB arena mapped | `mmap` error window → `ERR_BOOT_002`; host not `aarch64-*-{linux,darwin}` → `ERR_BOOT_006` |
 | `$state_arm_stage1_lex` | source buffer read (≤ 4 MiB) | source > 4 MiB → `ERR_BOOT_002` |
 | `$state_arm_vir_codegen` | codegen bytes emitted, all fixups resolved | any `FIX_*` out of range → `ERR_BOOT_004` |
 | `$state_arm_ring0_ready` | ring + tagged-list self tests pass | self-test mismatch → `ERR_BOOT_010` |
@@ -1058,7 +1058,7 @@ $test: "isa_gate_prefers_sme_then_sve2_then_neon" {
 ## 8.4 Performance, Platform & Test Guidance
 
 - **Performance notes**: Align Ring-0 `__pipeline__` slots to 64 bytes (one cache line; Apple performance cores have **128-byte** lines, so the descriptor groups use 128-byte separation when `CTR_EL0`/`hw.cachelinesize` reports 128) and use `DC ZVA` for zero-initialising large `$vmem` slabs (block size from `DCZID_EL0`). Prefer `casal` over `ldxr`/`stxr` under contention; prefer `ldp`/`stp` of `Q` registers for 32/64-byte record copies; keep loop-carried NEON accumulators in registers (`V16..V31` are caller-saved and free for kernels).
-- **Test & verification** (Section 8.5 lists the oracle matrix): Verify Stage-0 `stage0_aarch64.s` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`), and test SME/SVE2 under QEMU user-mode (`qemu-aarch64 -cpu max,sve512=on,sme=on`; QEMU implements SVE2 and SME with configurable vector lengths) and on real hardware (Neoverse N2/V2, Graviton3/4, Apple M4).
+- **Test & verification** (Section 8.5 lists the oracle matrix): Verify Stage-0 `primitive_aarch64.s` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`), and test SME/SVE2 under QEMU user-mode (`qemu-aarch64 -cpu max,sve512=on,sme=on`; QEMU implements SVE2 and SME with configurable vector lengths) and on real hardware (Neoverse N2/V2, Graviton3/4, Apple M4).
 
 ## 8.5 Verification Matrix and Encoding Oracles
 
@@ -1097,7 +1097,7 @@ Per-operation classification used throughout this document:
 
 | C / C++ / Rust / Java / Python construct | Vetra equivalent |
 | :--- | :--- |
-| GNU `as` directives (`.global`, `.align`, `.quad`, `.macro`) in a hand-written seed | the same directives in `stage0_aarch64.s` only; no assembly outside `docs/vetra/` and the seed |
+| GNU `as` directives (`.global`, `.align`, `.quad`, `.macro`) in a hand-written seed | the same directives in `primitive_aarch64.s` only; no assembly outside `docs/vetra/` and the seed |
 | C inline asm (`asm volatile`), Rust `core::arch::asm!`, `core::arch::aarch64::*` intrinsics, C `<arm_neon.h>`/`<arm_sve.h>`/`<arm_sme.h>` | `$std::simd` types (`f32x4`, scalable vector types pending R2-G1-10/11) lowered by `vetrac` to the instructions in Section 4; no user-visible inline assembly |
 | `__builtin_cpu_supports`, `getauxval`, Rust `is_aarch64_feature_detected!` | `$std::compiler::target_has("sve2")` (const-evaluable, PENDING R2-A1-14) and the runtime `decode_aarch64_caps` above |
 | `__clear_cache`, Java `Unsafe`/Panama code-cache flush, CPython JIT `ffi` | `vetra_clear_icache` (Section 5.5) invoked by the JIT tier |

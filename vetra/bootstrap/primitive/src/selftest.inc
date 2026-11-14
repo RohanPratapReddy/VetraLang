@@ -1,14 +1,14 @@
 # =============================================================================
-# 17_selftest.inc : in-binary self-test driver (only assembled with -defsym SELFTEST=1)
+# selftest.inc : in-binary self-test driver (only assembled with -defsym SELFTEST=1)
 # Each module defines, inside its own file under `.ifdef SELFTEST`, a routine
-#     s0_st_<module>: runs its known-answer tests, prints one line per test through s0_st_report,
+#     prim_st_<module>: runs its known-answer tests, prints one line per test through prim_st_report,
 #                     returns EAX = number of FAILED tests.
 # Modules: base (02..06,15), lex (07), emit (08,09), parse (10..14).  Missing modules are skipped.
-# s0_st_report: RDI = pointer to NUL-terminated test name, ESI = 1 pass / 0 fail. Prints "PASS name\n" / "FAIL name\n" to fd 1.
-# s0_selftest_main: runs all modules, prints "SELFTEST <failures> failures", exits 0 if none else 1.
+# prim_st_report: RDI = pointer to NUL-terminated test name, ESI = 1 pass / 0 fail. Prints "PASS name\n" / "FAIL name\n" to fd 1.
+# prim_selftest_main: runs all modules, prints "SELFTEST <failures> failures", exits 0 if none else 1.
 # =============================================================================
 .text
-s0_st_report:
+prim_st_report:
     push rbx
     push r12
     mov  r12, rdi
@@ -43,22 +43,22 @@ s0_st_report:
     pop  rbx
     ret
 
-s0_selftest_main:
+prim_selftest_main:
     xor  r12d, r12d
-.ifdef s0_st_base
-    call s0_st_base
+.ifdef prim_st_base
+    call prim_st_base
     add  r12d, eax
 .endif
-.ifdef s0_st_lex
-    call s0_st_lex
+.ifdef prim_st_lex
+    call prim_st_lex
     add  r12d, eax
 .endif
-.ifdef s0_st_emit
-    call s0_st_emit
+.ifdef prim_st_emit
+    call prim_st_emit
     add  r12d, eax
 .endif
-.ifdef s0_st_parse
-    call s0_st_parse
+.ifdef prim_st_parse
+    call prim_st_parse
     add  r12d, eax
 .endif
     mov  edi, 1

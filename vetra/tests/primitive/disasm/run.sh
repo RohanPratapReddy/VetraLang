@@ -1,7 +1,7 @@
 #!/bin/sh
-# tests/stage0/disasm/run.sh : layer "disasm" = independent decoding of the emitted machine code + native execution.
+# tests/primitive/disasm/run.sh : layer "disasm" = independent decoding of the emitted machine code + native execution.
 # For every NAME.vtra (composite programs, gen_cases.py):
-#   1. compile with $STAGE0_DEBUG (also --dump-code, to learn the code length N);
+#   1. compile with $PRIMITIVE_DEBUG (also --dump-code, to learn the code length N);
 #   2. decode the ELF text (file offset 0xB0+93 (after the runtime prelude), N-93 bytes) with
 #        objdump -b binary -m i386:x86-64 -M intel -D --start-address=0xB0+93 --stop-address=0xB0+N
 #      and normalize: drop the address/byte columns, print "<code offset hex 4 digits>  <instruction>" and rewrite the
@@ -13,7 +13,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init disasm
-. "$HERE/../e2e/common.sh"
+. "$HERE/../end_to_end/common.sh"
 if ! command -v objdump >/dev/null 2>&1; then t_skip all "objdump not available"; t_summary; exit $?; fi
 norm() {   # stdin: objdump -D output -> normalized listing
     awk -F'\t' '
@@ -29,7 +29,7 @@ norm() {   # stdin: objdump -D output -> normalized listing
 }
 for src in "$HERE"/*.vtra; do
     n=$(basename "$src" .vtra)
-    t_exec "$STAGE0_DEBUG" "$src" -o "$T_DIR/$n.bin" --dump-code
+    t_exec "$PRIMITIVE_DEBUG" "$src" -o "$T_DIR/$n.bin" --dump-code
     if [ "$T_RC" != 0 ]; then t_fail "$n" "compile failed rc=$T_RC: $(head -c 200 "$T_DIR/err" | tr '\n' '|')"; continue; fi
     nhex=$(tr -d '\n ' < "$T_DIR/out" | wc -c)
     len=$((nhex / 2))

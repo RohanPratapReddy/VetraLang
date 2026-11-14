@@ -1,7 +1,7 @@
 #!/bin/sh
-# tests/stage0/lex/run.sh : lexer layer (L2 token goldens + diagnostics + generated big inputs).
-# Environment (set by tests/stage0/run.sh): STAGE0_DEBUG = debug binary (has --dump-tokens), STAGE0_SELFTEST
-# (optional) = selftest binary, TMPDIR.  Without STAGE0_DEBUG the debug binary is built from this tree.
+# tests/primitive/lex/run.sh : lexer layer (L2 token goldens + diagnostics + generated big inputs).
+# Environment (set by tests/primitive/run.sh): PRIMITIVE_DEBUG = debug binary (has --dump-tokens), PRIMITIVE_SELFTEST
+# (optional) = selftest binary, TMPDIR.  Without PRIMITIVE_DEBUG the debug binary is built from this tree.
 # One line per failure on stdout, a summary line at the end, exit 0 iff everything passed.
 # POSIX sh + coreutils + binutils + awk only.
 set -u
@@ -9,9 +9,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)                 # .../vetra
 T=$(mktemp -d "${TMPDIR:-/tmp}/lexrun.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
-BIN=${STAGE0_DEBUG:-}
+BIN=${PRIMITIVE_DEBUG:-}
 if [ -z "$BIN" ]; then
-    BIN=$("$ROOT/bootstrap/stage0/build.sh" debug "$T/build") || { echo "FAIL build of the debug binary"; exit 1; }
+    BIN=$("$ROOT/bootstrap/primitive/build.sh" debug "$T/build") || { echo "FAIL build of the debug binary"; exit 1; }
 fi
 [ -x "$BIN" ] || { echo "FAIL no executable debug binary: $BIN"; exit 1; }
 
@@ -122,8 +122,8 @@ printf 'STR 1 100000 "%s"\nEOF 2\n' "$S1" > "$T/exp"
 gen_check str-100000-bytes
 
 # ---- in-binary selftest of the lexer ---------------------------------------------------------------------------
-if [ -n "${STAGE0_SELFTEST:-}" ] && [ -x "${STAGE0_SELFTEST}" ]; then
-    "$STAGE0_SELFTEST" "$HERE/prog-hello.vtra" -o "$T/a.out" > "$T/st.out" 2> "$T/st.err"
+if [ -n "${PRIMITIVE_SELFTEST:-}" ] && [ -x "${PRIMITIVE_SELFTEST}" ]; then
+    "$PRIMITIVE_SELFTEST" "$HERE/prog-hello.vtra" -o "$T/a.out" > "$T/st.out" 2> "$T/st.err"
     np=$(grep -c '^PASS lex-' "$T/st.out")
     nf=$(grep -c '^FAIL lex-' "$T/st.out")
     if [ "$nf" -eq 0 ] && [ "$np" -ge 20 ]; then pass=$((pass + np)); else bad "selftest: lex PASS=$np FAIL=$nf"; grep '^FAIL lex-' "$T/st.out"; fi

@@ -1,16 +1,16 @@
-# tests/stage0/arith : arithmetic differential corpus (plan layer L6)
+# tests/primitive/arith : arithmetic differential corpus 
 
 `sh gen.sh <outdir> [seed] [nrand]` (defaults: seed 1, 120 random pairs per operator; env `ARITH_SEED`, `ARITH_NRAND`) writes,
 for every category X, three files: `X.vtra` (a Vetra-0 program printing one decimal result per line with its own `put_i64`
-routine, taken from `../e2e/lib/itoa.vt`), `X.exp` (expected stdout) and `X.cases` (one human-readable case per output line,
-used by run.sh to say which case failed). `run.sh` generates into a temp dir, compiles each program with `$STAGE0`, runs it
+routine, taken from `../end_to_end/lib/itoa.vt`), `X.exp` (expected stdout) and `X.cases` (one human-readable case per output line,
+used by run.sh to say which case failed). `run.sh` generates into a temp dir, compiles each program with `$PRIMITIVE`, runs it
 and compares with `cmp`. The default corpus has 30 categories and about 62,000 cases (the minimum is 400).
 
 Oracle: `u64.awk`, an exact 64-bit integer library in plain awk (values are 16-digit hex strings; add/mul on 16-bit limbs,
 bitwise ops through digit tables, shifts on the bit string, long division by restoring shift-subtract). It does not use awk
 doubles beyond 2^48, bc or dc, and runs identically in gawk and mawk (verified: byte-identical corpora). Semantics encoded:
 two's complement wraparound for `+ - *`, unary `-` and `~`; `//` floor division and `%` with the sign of the divisor
-(`r = a - floor(a/b)*b`; `INT64_MIN // -1` and a zero divisor are excluded, they are runtime traps covered by e2e);
+(`r = a - floor(a/b)*b`; `INT64_MIN // -1` and a zero divisor are excluded, they are runtime traps covered by end_to_end);
 shift counts masked to 6 bits (so counts 64, 65, 127, 200, -1 are exercised); `>&s` arithmetic on `int64` and logical on
 `uint64`; `<&s` the same on both; signed comparisons for `int64`, unsigned for `uint64`; `&&`, `||`, `!` yield 0/1.
 

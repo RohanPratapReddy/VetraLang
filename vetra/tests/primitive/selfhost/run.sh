@@ -1,16 +1,16 @@
 #!/bin/sh
-# tests/stage0/stage1/run.sh : layer "stage1" = seed workloads for Stage-1 bring-up (plan L11). See FORMAT.md.
-# Each workload is a Vetra-0 program compiled by $STAGE0 and run on several inputs; stdout is compared with the expectation
+# tests/primitive/selfhost/run.sh : layer "selfhost" = seed workloads for self-hosting bring-up . See FORMAT.md.
+# Each workload is a Vetra-0 program compiled by $PRIMITIVE and run on several inputs; stdout is compared with the expectation
 # computed independently by gen.sh (awk lexer / exact 64-bit awk arithmetic / hand-written header bytes).
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
-t_init stage1
-. "$HERE/../e2e/common.sh"
+t_init selfhost
+. "$HERE/../end_to_end/common.sh"
 D=$T_DIR
 
 build() { # build <name>  -> $D/<name>.exe
     vt_compile "$HERE/$1.vtra" "$D/$1.exe"
-    if [ "$C_RC" != 0 ]; then t_fail "$1.compile" "stage0 exit $C_RC: $(head -c 200 "$D/cerr" | tr '\n' '|')"; return 1; fi
+    if [ "$C_RC" != 0 ]; then t_fail "$1.compile" "primitive exit $C_RC: $(head -c 200 "$D/cerr" | tr '\n' '|')"; return 1; fi
     vt_elf_ok "$D/$1.exe" || { t_fail "$1.elf" "not an ELF64"; return 1; }
     return 0
 }

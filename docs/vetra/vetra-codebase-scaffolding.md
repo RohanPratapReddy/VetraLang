@@ -1,7 +1,7 @@
 # PURE-VETRA CODEBASE SCAFFOLDING SPECIFICATION (`d:\MODEL PLATFORM\Vetra\vetra\`)
 
 - **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **181** classic specification documents (the 194 counted documents = 181 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 194**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/phase0/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/engine_controls/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
 - **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 194. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
 
@@ -57,7 +57,7 @@ $profiles:
   $baremetal: { $opt: 3, $no_os: true, $vmem_tiers: [0, 1, 2] }
 
 $members:
-  - "phase0"
+  - "engine_controls"
   - "compiler/*"
   - "cli"
   - "engines/*"
@@ -78,15 +78,15 @@ Notes on the manifest: `$vmem_tiers: [0, 1, 2]` in `$baremetal` selects the firs
 ```text
 vetra/
 ├── registrar.pkg.yml                            # Root workspace manifest & build profiles
-├── build.vtramk                                 # Root .vtramk Makefile (top-of-file Phase-0 __mk_*__ + $mk_* DAG)
+├── build.vtramk                                 # Root .vtramk Makefile (top-of-file __mk_*__ engine controls + $mk_* DAG)
 │
-├── phase0/                                      # Phase-0 compiler-first __xxx__ bootstrap engine
+├── engine_controls/                             # compiler-first __xxx__ engine controls (the Phase-0 dunder engine of the conventions)
 │   ├── registrar.pkg.yml
 │   └── src/
-│       ├── phase0_registry.vtra                 # Closed registry (__comp_opt__, __vmem_tiers__, __tc_rings__, ...)
-│       ├── phase0_width_validator.vtra          # 12/28/60-char bit-width law (E0806) & legacy dunder ban (E0807)
-│       ├── phase0_dunder_eval.vtra              # Pre-AST Phase-0 evaluator & 1-to-1 engine mutation lock
-│       └── phase0_vmem_boot.vtra                # Tier 0..5 & $boot_hot_ckpt_zone startup reservation
+│       ├── control_registry.vtra                # Closed registry (__comp_opt__, __vmem_tiers__, __tc_rings__, ...)
+│       ├── width_validator.vtra                 # 12/28/60-char bit-width law (E0806) & legacy dunder ban (E0807)
+│       ├── dunder_evaluator.vtra                # Pre-AST engine-control evaluator & 1-to-1 engine mutation lock
+│       └── vmem_startup.vtra                    # Tier 0..5 & $boot_hot_ckpt_zone startup reservation
 │
 ├── compiler/                                    # Pure-Vetra compiler pipeline (vetrac)
 │   ├── diagnostics/src/
@@ -273,18 +273,18 @@ vetra/
 │
 ├── bootstrap/                                   # 6-step ASM-rooted Stage 0 -> 1 -> 2 -> 3 self-hosting (see vetra-asm-self-hosting-bootstrap.md)
 │   ├── registrar.pkg.yml
-│   ├── stage0/                                  # Step 2: Base ASM Host Compilers (no C/Rust/Python/LLVM)
-│   │   ├── stage0_x86_64.asm                    # BUILT (Linux): x86-64 Stage-0 host compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
-│   │   ├── src/                                 # 00_defs 01_start 02_sys 03_errors 04_arena 05_strings 06_hash 07_lexer 08_symtab 09_emit 10_expr 11_stmt 12_decl 13_intrinsics 14_elf 15_out 16_dump 17_selftest (.inc)
-│   │   ├── INTERFACES.md  README.md  build.sh   # module contract, decisions/deviations, `build.sh release|debug|selftest`
-│   │   └── stage0_aarch64.s                     # ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
+│   ├── primitive/                               # Step 2: the primitive host compilers in assembly (no C/Rust/Python/LLVM)
+│   │   ├── primitive_x86_64.asm                 # BUILT (Linux): x86-64 primitive compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
+│   │   ├── src/                                 # definitions entry syscalls diagnostics arena strings hash lexer symbols emitter expressions statements declarations intrinsics elf_writer output debug_dump selftest (.inc)
+│   │   ├── INTERFACES.md  README.md  VERSION  build.sh   # module contract, decisions/deviations, release version, `build.sh release|debug|selftest`
+│   │   └── primitive_aarch64.s                  # ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
 │   └── src/
-│       ├── stage1_boot.vtra                     # Step 3: Stage-1 compiler written strictly in Vetra-0 (Language-0)
-│       ├── stage2_rehost.vtra                   # Step 5: Compiles full Language-1 compiler/engines/std using Stage-1
-│       └── stage3_verify_sha256.vtra            # Step 6: Bit-identical Stage 2 == Stage 3 SHA-256 self-hosting test
+│       ├── bootstrap_compiler.vtra                 # Step 3: the bootstrap compiler written strictly in Vetra-0 (Language-0)
+│       ├── rehost_compiler.vtra                    # Step 5: Compiles full Language-1 compiler/engines/std using the bootstrap compiler
+│       └── verify_reproducibility.vtra             # Step 6: Bit-identical Stage 2 == Stage 3 SHA-256 self-hosting test
 │
 ├── tests/                                       # Pure-Vetra verification suites
-│   ├── stage0/                                  # BUILT: x86-64 Stage-0 suite, 14 layers run by run.sh: base lex symtab bytes parse codegen disasm e2e arith diag limits fuzz determinism stage1
+│   ├── primitive/                               # BUILT: suite of the x86-64 primitive compiler, 14 layers run by run.sh: base lex symtab bytes parse codegen disasm end_to_end arith diag limits fuzz determinism selfhost
 │   ├── conventions/                             # Phase-0, anti-dunder, $stmac $state_*, $export guard tests
 │   ├── backends/                                # one suite per targets.md target: x86_64, ARM_64, NVIDIA_GPU, AMD_GPU, INTEL_GPU, GOOGLE_TPU,
 │   │                                            #   AWS_TRAINIUM_INFERENTIA, QUALCOMM_SNAPDRAGON, INTEL_APPLE_CHIP, APPLE_SILICON; + ELF64/PE32+/Mach-O/HSACO/SPIR-V/NEFF container tests
@@ -316,7 +316,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `compiler/ast/src/containers_linalg.vtra`, `compiler/sema/src/linalg_type_checker.vtra`, `std/core/src/linalg_containers.vtra` |
 | [`datatypes,buffers,registers-and-containers.md`](../conventions/datatypes,buffers,registers-and-containers.md) | `compiler/lexer/src/scalars.vtra`, `compiler/vir/src/vir_nodes.vtra` |
 | [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) | `compiler/parser/src/parser_cfg.vtra`, `vetra/registrar.pkg.yml` |
-| [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) | `phase0/src/*.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
+| [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) | `engine_controls/src/*.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
 | [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) | `compiler/diagnostics/src/*.vtra`, `std/core/src/errors.vtra` |
 | [`imports-and-exports.md`](../conventions/imports-and-exports.md) | `compiler/ast/src/modules.vtra`, `compiler/sema/src/export_guard.vtra` |
 | [`language-keywords-and-state-machines-reference.md`](../conventions/language-keywords-and-state-machines-reference.md) | `compiler/lexer/src/tokens.vtra`, `compiler/sema/src/stmac_checker.vtra` |
@@ -669,7 +669,7 @@ The shared `lookup_index.vtra` holds the exponent-bit index, the interpolation s
 # 4. BUILD DAG, `$ScaffoldingBuildFSM` & BOOTSTRAP VERIFICATION
 
 ## 4.1 Deterministic Build Dependency DAG
-1. **Layer 0 (`phase0/`)**: Evaluate `__comp_opt__`, `__vmem_tiers__`, `__vmem_addrs__`, `__tc_rings__` before AST lowering.
+1. **Layer 0 (`engine_controls/`)**: Evaluate `__comp_opt__`, `__vmem_tiers__`, `__vmem_addrs__`, `__tc_rings__` before AST lowering.
 2. **Layer 1 (`compiler/{diagnostics,lexer,ast,parser}`)**: Tokenize and build typed ASTs with `@cfg` pruning.
 3. **Layer 2 (`compiler/{sema,vir}`)**: Enforce `$stmac` `$state_*` (`E4001`), anti-dunder (`E0809`/`E0810`), `$export` (`ERR_MOD_501`), `$borrow_checker` (`E0382`), and lower to SSA VIR.
 4. **Layer 3 (`compiler/{backends,obj,driver}`)**: Emit `x86_64`, `aarch64`, `riscv64`, `gpu_ptx_spirv`, `gpu_amdgcn`, `tpu_soc`, `neuron`, `npu_mpu` + ELF64/PE32+/Mach-O/HSACO/SPIR-V/PTX/TPU-Bin/NEFF/Hexagon/metallib images (`vetrac`), link and seal them (Section 4.4).
@@ -679,7 +679,7 @@ The shared `lookup_index.vtra` holds the exponent-bit index, the interpolation s
 
 ## 4.2 `$ScaffoldingBuildFSM` (`$stmac`)
 ```vetra
-$struct: $state_phase0_ready { $var: comp_flags: uint64; $var: vmem_ready: bool; }
+$struct: $state_controls_ready { $var: comp_flags: uint64; $var: vmem_ready: bool; }
 $struct: $state_frontend_ast { $var: module_count: uint32; }
 $struct: $state_sema_verified { $var: stmac_checked: uint32; $var: borrow_clean: bool; }
 $struct: $state_backend_emitted { $var: target_arch: string; $var: obj_sha256: string; }
@@ -688,12 +688,12 @@ $struct: $state_build_failed { $var: err_code: string; $var: diag_msg: string; }
 
 $stmac: $ScaffoldingBuildFSM {
     $states: [
-        $state_phase0_ready, $state_frontend_ast, $state_sema_verified,
+        $state_controls_ready, $state_frontend_ast, $state_sema_verified,
         $state_backend_emitted, $state_bootstrapped, $state_build_failed
     ];
-    $initial: $state_phase0_ready;
+    $initial: $state_controls_ready;
     $transitions: [
-        $state_phase0_ready -> $state_frontend_ast,
+        $state_controls_ready -> $state_frontend_ast,
         $state_frontend_ast -> $state_sema_verified,
         $state_sema_verified -> $state_backend_emitted,
         $state_backend_emitted -> $state_bootstrapped,
@@ -1169,7 +1169,7 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 5. **Case-insensitive file systems** (macOS default, Windows): two module paths that differ only by case are rejected at manifest load (`ERR_MOD_CASE_COLLISION`) so a Linux-built tree builds identically elsewhere.
 6. **Catalog edited, container stale**: the tree-container header stores the catalog SHA-256; a mismatch fails the `data/` build node (`E12600..E12979` slice errors of the individual tree), never silently rebuilds.
 7. **Non-ASCII identifiers in paths**: module paths are NFC-normalised at manifest load; two NFC-equal paths collide (error as in item 5).
-8. **Stage-0 only seeds**: nothing under `vetra/bootstrap/stage0/` is compiled by `vetrac`; it is assembled by an assembler once and then *retired* (master spec Section 6.2).
+8. **Stage-0 only seeds**: nothing under `vetra/bootstrap/primitive/` is compiled by `vetrac`; it is assembled by an assembler once and then *retired* (master spec Section 6.2).
 
 ## 6.4 Pure-Vetra Workspace Gate Example
 

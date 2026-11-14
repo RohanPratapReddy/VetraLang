@@ -179,13 +179,13 @@ Vetra eliminates compiler supply-chain vulnerabilities by bootstrapping from bas
 [Step 1] Define Vetra-0: Minimal variables, arithmetic, loops, $struct, $fn, raw syscalls
     │
     ▼
-[Step 2] Write Stage-0 Host Compiler in Base Assembly (stage0_x86_64.asm & stage0_aarch64.s)
+[Step 2] Write Stage-0 Host Compiler in Base Assembly (primitive_x86_64.asm & primitive_aarch64.s)
     │    (Translates Vetra-0 directly to native ELF64 / PE32+ / Mach-O machine code)
     ▼
-[Step 3] Write Stage-1 Bootstrap Compiler in Vetra-0 (stage1_boot.vtra)
+[Step 3] Write Stage-1 Bootstrap Compiler in Vetra-0 (bootstrap_compiler.vtra)
     │    (Implements Phase-0, Lexer, AST, $stmac, Anti-Dunder, VIR SSA, x86/ARM emitters)
     ▼
-[Step 4] Compile stage1_boot.vtra using Stage-0 ASM Host -> standalone native `stage1_vetrac`
+[Step 4] Compile bootstrap_compiler.vtra using Stage-0 ASM Host -> standalone native `stage1_vetrac`
     │
     ▼
 [Step 5] Write Final Full Compiler in Vetra (vetra/compiler/ + engines/ + std/ + non_std/)

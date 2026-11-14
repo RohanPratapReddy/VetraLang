@@ -1,1 +1,1 @@
-# 16_dump.inc : (stub, to be written; see plan)
+# debug_dump.inc : (reserved for debug-only dump helpers)

@@ -1,24 +1,24 @@
 # =============================================================================
-# drv.asm : private test driver for 08_symtab.inc / 09_emit.inc (layers tests/stage0/symtab and tests/stage0/bytes).
-# Independent of the other modules: it supplies stub s0_fatal / s0_fail_region (same output contract as 03_errors.inc:
+# drv.asm : private test driver for symbols.inc / emitter.inc (layers tests/primitive/symtab and tests/primitive/bytes).
+# Independent of the other modules: it supplies stub prim_fatal / prim_fail_region (same output contract as diagnostics.inc:
 # "[ERR_BOOT_00n] <message>\n" on fd 2, exit 1) and its own scratch memory.  Usage:  drv <scenario>
-#   selftest      run s0_selftest_main (the in-binary s0_st_emit; needs -defsym SELFTEST=1)
+#   selftest      run prim_selftest_main (the in-binary prim_st_emit; needs -defsym SELFTEST=1)
 #   code-full | code-full-straddle | fix-full | sym-full | sym-exact | patch-overflow | patch-bad-site |
 #   unresolved-fn | unresolved-main | frame-big | field-big | spill-bad | dump
-# Build: as --64 -defsym DEBUG=1 [-defsym SELFTEST=1] -I <stage0>/src -I <this dir> -I <tests/stage0/bytes> drv.asm
+# Build: as --64 -defsym DEBUG=1 [-defsym SELFTEST=1] -I <primitive>/src -I <this dir> -I <tests/primitive/bytes> drv.asm
 # =============================================================================
 .intel_syntax noprefix
-.include "00_defs.inc"
-.include "06_hash.inc"
-.include "08_symtab.inc"
-.include "09_emit.inc"
+.include "definitions.inc"
+.include "hash.inc"
+.include "symbols.inc"
+.include "emitter.inc"
 .ifdef SELFTEST
-.include "17_selftest.inc"
+.include "selftest.inc"
 .endif
 
 .text
-# s0_fatal (stub): EDI = tag, RSI = message -> "[ERR_BOOT_00n] <msg>\n" to fd 2, exit(1)
-s0_fatal:
+# prim_fatal (stub): EDI = tag, RSI = message -> "[ERR_BOOT_00n] <msg>\n" to fd 2, exit(1)
+prim_fatal:
     mov   r12d, edi
     mov   r13, rsi
     lea   rsi, [rip + .Ldrv_pre]
@@ -57,12 +57,12 @@ s0_fatal:
     mov   eax, SYS_exit_group
     syscall
 
-# s0_fail_region (stub): EDI = REG_* -> "[ERR_BOOT_002] <region> full; --arena-mb hint"
-s0_fail_region:
+# prim_fail_region (stub): EDI = REG_* -> "[ERR_BOOT_002] <region> full; --arena-mb hint"
+prim_fail_region:
     lea   rax, [rip + .Ldrv_regmsgs]
     mov   rsi, qword ptr [rax + rdi*8]
     mov   edi, 2
-    jmp   s0_fatal
+    jmp   prim_fatal
 
 .section .rodata
 .Ldrv_pre:    .ascii "[ERR_BOOT_00"
@@ -160,23 +160,23 @@ _start:
 .Ldrv_S0save: .skip 8
 .text
 
-# .Ldrv_init : RDI = code buffer size in bytes.  Points S0 at the scratch regions (symbols 32768 slots, patch 65536).
+# .Ldrv_init : RDI = code buffer size in bytes.  Points STATE at the scratch regions (symbols 32768 slots, patch 65536).
 .Ldrv_init:
     lea   rax, [rip + .Ldrv_code]
-    STS   S0_code_base, rax
-    STS   S0_code_cur, rax
+    STS   ST_code_base, rax
+    STS   ST_code_cur, rax
     add   rax, rdi
-    STS   S0_code_end, rax
+    STS   ST_code_end, rax
     lea   rax, [rip + .Ldrv_sym]
-    STS   S0_sym_base, rax
+    STS   ST_sym_base, rax
     mov   eax, 32768
-    STS   S0_sym_cap, rax
+    STS   ST_sym_cap, rax
     lea   rax, [rip + .Ldrv_patch]
-    STS   S0_patch_base, rax
+    STS   ST_patch_base, rax
     mov   eax, 65536
-    STS   S0_patch_cap, rax
+    STS   ST_patch_cap, rax
     lea   rax, [rip + .Ldrv_src]
-    STS   S0_src_base, rax
+    STS   ST_src_base, rax
     ret
 
 # .Ldrv_ins : EDI = kind, ESI = source offset of the name, EDX = length, ECX = scope -> RAX = record (hash = FNV of text)
@@ -192,14 +192,14 @@ _start:
     lea   rdi, [rip + .Ldrv_src]
     add   rdi, r13
     mov   rsi, r14
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rsi, rax
     mov   edi, r12d
     mov   edx, ebx
     lea   rcx, [rip + .Ldrv_src]
     add   rcx, r13
     mov   r8, r14
-    call  s0_sym_insert
+    call  prim_sym_insert
     pop   r14
     pop   r13
     pop   r12
@@ -208,7 +208,7 @@ _start:
 
 .Ldrv_selftest:
 .ifdef SELFTEST
-    jmp   s0_selftest_main
+    jmp   prim_selftest_main
 .else
     mov   edi, 3
     mov   eax, SYS_exit_group
@@ -220,11 +220,11 @@ _start:
     mov   edi, 16
     call  .Ldrv_init
     xor   edi, edi
-    call  s0_emit_u64
+    call  prim_emit_u64
     xor   edi, edi
-    call  s0_emit_u64
+    call  prim_emit_u64
     xor   edi, edi
-    call  s0_emit_u8                       # fatal: ERR_BOOT_002
+    call  prim_emit_u8                       # fatal: ERR_BOOT_002
     ret
 
 # 3 bytes of room, a 10-byte mov rax, imm64 does not fit (nothing is partially written)
@@ -232,7 +232,7 @@ _start:
     mov   edi, 3
     call  .Ldrv_init
     mov   rdi, -1
-    call  s0_e_mov_rax_imm64
+    call  prim_e_mov_rax_imm64
     ret
 
 .Ldrv_fix_full:
@@ -242,13 +242,13 @@ _start:
 .Ldrv_ff:
     lea   rdi, [rip + .Ldrv_code]
     mov   esi, 1
-    call  s0_fix_add
+    call  prim_fix_add
     inc   r12d
     cmp   r12d, 65536
     jb    .Ldrv_ff
     lea   rdi, [rip + .Ldrv_code]
     mov   esi, 1
-    call  s0_fix_add                       # the 65,537th: fatal ERR_BOOT_002
+    call  prim_fix_add                       # the 65,537th: fatal ERR_BOOT_002
     ret
 
 # 16,384 inserts are fine
@@ -262,7 +262,7 @@ _start:
     xor   edx, edx
     lea   rcx, [rip + .Ldrv_src]
     mov   r8d, 1
-    call  s0_sym_insert
+    call  prim_sym_insert
     inc   r12d
     cmp   r12d, 16384
     jb    .Ldrv_se
@@ -276,26 +276,26 @@ _start:
     xor   edx, edx
     lea   rcx, [rip + .Ldrv_src]
     mov   r8d, 1
-    call  s0_sym_insert
+    call  prim_sym_insert
     ret
 
 .Ldrv_patch_ovf:
     mov   edi, 64
     call  .Ldrv_init
-    call  s0_e_call_rel32
+    call  prim_e_call_rel32
     mov   rdi, rax
     mov   rsi, 0x80000000
     lea   rsi, [rdi + 4 + rsi]
-    call  s0_patch_rel32
+    call  prim_patch_rel32
     ret
 
 .Ldrv_patch_bad:
     mov   edi, 64
     call  .Ldrv_init
-    call  s0_e_call_rel32
+    call  prim_e_call_rel32
     lea   rdi, [rax + 100]                 # site beyond the emitted code
     mov   rsi, rax
-    call  s0_patch_rel32
+    call  prim_patch_rel32
     ret
 
 .Ldrv_unres_fn:
@@ -310,37 +310,37 @@ _start:
     call  .Ldrv_ins
     mov   qword ptr [rax + SYM_ADDR], -1
     mov   rdi, rax
-    call  s0_sym_index_of
+    call  prim_sym_index_of
     mov   r12, rax
-    call  s0_e_call_rel32
+    call  prim_e_call_rel32
     mov   rdi, rax
     mov   rsi, r12
-    call  s0_fix_add
-    call  s0_fix_resolve_all
+    call  prim_fix_add
+    call  prim_fix_resolve_all
     ret
 
 .Ldrv_unres_main:
     mov   edi, 64
     call  .Ldrv_init
-    call  s0_e_call_rel32
+    call  prim_e_call_rel32
     mov   rdi, rax
     mov   esi, LABEL_MAIN
-    call  s0_fix_add
-    call  s0_fix_resolve_all
+    call  prim_fix_add
+    call  prim_fix_resolve_all
     ret
 
 .Ldrv_frame_big:
     mov   edi, 64
     call  .Ldrv_init
     mov   edi, 0x10000000
-    call  s0_e_load_local
+    call  prim_e_load_local
     ret
 
 .Ldrv_field_big:
     mov   edi, 64
     call  .Ldrv_init
     mov   edi, 0x10000000
-    call  s0_e_load_field
+    call  prim_e_load_field
     ret
 
 .Ldrv_spill_bad:
@@ -348,7 +348,7 @@ _start:
     call  .Ldrv_init
     mov   edi, 6
     xor   esi, esi
-    call  s0_e_spill_param
+    call  prim_e_spill_param
     ret
 
 # dump: main(fn, addr 16, 2 params, type 1), struct P {x, y}, buf "buf" (addr 4096 size 64), local "loc" in scope 1
@@ -379,20 +379,20 @@ _start:
     lea   rax, [rip + .Ldrv_src]
     lea   rdi, [rax + 5]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rsi, rax
     mov   rdi, r12
     lea   rdx, [rip + .Ldrv_src + 5]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     lea   rdi, [rip + .Ldrv_src + 6]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rsi, rax
     mov   rdi, r12
     lea   rdx, [rip + .Ldrv_src + 6]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     mov   edi, SYM_BUF
     mov   esi, 7
     mov   edx, 3
@@ -407,10 +407,10 @@ _start:
     call  .Ldrv_ins
     mov   qword ptr [rax + SYM_ADDR], 2
     mov   qword ptr [rax + SYM_TYPE], TY_INT64
-    call  s0_dump_symbols
+    call  prim_dump_symbols
     ret
 
 .bss
 .balign 4096
-.globl S0
-S0:  .skip S0_SIZE
+.globl STATE
+STATE:  .skip ST_SIZE

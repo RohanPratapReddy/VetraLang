@@ -1,6 +1,6 @@
 # VETRA BOOTSTRAP ARCHITECTURE: x86-64 CISC SPECIFICATION
 
-- **NOTE**: This specification defines the complete, concrete **x86-64 CISC assembly architecture** for bootstrapping Vetra from raw machine code (`stage0_x86_64.asm`) to self-hosting (`stage1_vetrac` $\to$ `stage2_vetrac`). Sources of truth for instruction semantics: Intel SDM Vols. 1-4 (cited as `SDM`), AMD64 APM Vols. 1-5 (`APM`), System V AMD64 psABI 1.0 (`psABI`), Microsoft x64 ABI documentation, and the Linux x86-64 syscall table.
+- **NOTE**: This specification defines the complete, concrete **x86-64 CISC assembly architecture** for bootstrapping Vetra from raw machine code (`primitive_x86_64.asm`) to self-hosting (`stage1_vetrac` $\to$ `stage2_vetrac`). Sources of truth for instruction semantics: Intel SDM Vols. 1-4 (cited as `SDM`), AMD64 APM Vols. 1-5 (`APM`), System V AMD64 psABI 1.0 (`psABI`), Microsoft x64 ABI documentation, and the Linux x86-64 syscall table.
 - **NOTE**: The bootstrap is **assembly-rooted and LLVM-free**: no LLVM IR, C, Rust or Python seed exists anywhere in this lineage. Every byte emitted by Stage 0 is produced by the hand-written emitters in Section 2; the only external tools allowed in the *verification* path are two independent assemblers (`nasm`, GNU `as`) and `objdump`/`ndisasm` as disassembly cross-checks (Section 10).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). The `__pipeline__` symbol is privileged strictly to internal Ring-0 supervisor execution.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
@@ -191,7 +191,7 @@ On x86-64 Linux the number goes in `RAX`, arguments in `RDI, RSI, RDX, R10, R8, 
 
 ```nasm
 ; ------------------------------------------------------------------------------
-; Left-to-Right Single-Pass x86-64 Machine-Code Emitter (stage0_x86_64.asm)
+; Left-to-Right Single-Pass x86-64 Machine-Code Emitter (primitive_x86_64.asm)
 ; R15 points to codegen memory; advances monotonically.
 ; ------------------------------------------------------------------------------
 emit_byte:
@@ -769,8 +769,8 @@ $test: "x86_gate_requires_xcr0" {
 
 ## 9.4 Performance, Platform & Test Guidance
 
-- **Performance notes**: Use `VMOVDQU64`/`MOVNTDQ` for 64-byte Ring-0 `__pipeline__` transfers; keep hot `__stackpointer__` loops free of `MFENCE` where TSO store-load order suffices. A Stage-0 compile of `stage1_boot.vtra` is dominated by `$sys_read`/`$sys_write` and the symbol-table probe; there is no I/O buffering other than the arenas.
-- **Test & verification**: Verify Stage-0 `stage0_x86_64.asm` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on Linux ELF64 and Windows PE32+, and test AMX/AVX-512 under Intel SDE (`sde64`).
+- **Performance notes**: Use `VMOVDQU64`/`MOVNTDQ` for 64-byte Ring-0 `__pipeline__` transfers; keep hot `__stackpointer__` loops free of `MFENCE` where TSO store-load order suffices. A Stage-0 compile of `bootstrap_compiler.vtra` is dominated by `$sys_read`/`$sys_write` and the symbol-table probe; there is no I/O buffering other than the arenas.
+- **Test & verification**: Verify Stage-0 `primitive_x86_64.asm` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on Linux ELF64 and Windows PE32+, and test AMX/AVX-512 under Intel SDE (`sde64`).
 - **Benchmark example**:
 
 ```vetra

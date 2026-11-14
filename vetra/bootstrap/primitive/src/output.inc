@@ -1,45 +1,45 @@
 # =============================================================================
-# 15_out.inc : output file creation (contract: INTERFACES.md 15_out; plan 5.8)
+# output.inc : output file creation (contract: INTERFACES.md output)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 5 (vt_fs_write_file), master 15.4 rule 4.
-# Also hosts s0_st_base, the selftest entry of the base layer (02..06, 15).
+# Also hosts prim_st_base, the selftest entry of the base layer (02..06, 15).
 # =============================================================================
 .text
 
 # ---------------------------------------------------------------------------------------------
-# s0_out_file: RDI = ptr, RSI = len  ->  RAX = 0. Writes the bytes to the file named S0_outname:
-#   openat(AT_FDCWD, name, O_WRONLY|O_CREAT|O_TRUNC = 0x241, 0600) (EINTR retried), s0_write_all (EINTR/short writes),
-#   fchmod(fd, 0755) so the final mode does not depend on the umask, close. S0_outfd holds the fd while open.
+# prim_out_file: RDI = ptr, RSI = len  ->  RAX = 0. Writes the bytes to the file named ST_outname:
+#   openat(AT_FDCWD, name, O_WRONLY|O_CREAT|O_TRUNC = 0x241, 0600) (EINTR retried), prim_write_all (EINTR/short writes),
+#   fchmod(fd, 0755) so the final mode does not depend on the umask, close. ST_outfd holds the fd while open.
 # Errors, all ERR_BOOT_006 with the errno in the message: "cannot create output file", "cannot write output file",
 # "cannot chmod output file", "cannot close output file". A partial file stays on disk after a write failure.
 # len = 0 creates an empty 0755 file. Clobbers all scratch registers.
 # ---------------------------------------------------------------------------------------------
-s0_out_file:
+prim_out_file:
     push  rbx
     push  r12
     push  r13
     mov   r12, rdi                      # data
     mov   r13, rsi                      # length
-    LDS   rdi, S0_outname
+    LDS   rdi, ST_outname
     mov   esi, O_WRONLY_CREAT_TRUNC
     mov   edx, 0600
-    call  s0_open_file
+    call  prim_open_file
     test  rax, rax
     js    .Lout_open_fail
     mov   ebx, eax
-    STS   S0_outfd, rax
+    STS   ST_outfd, rax
     mov   edi, ebx
     mov   rsi, r12
     mov   rdx, r13
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     js    .Lout_write_fail
     mov   edi, ebx
     mov   esi, 0755
-    call  s0_sys_fchmod
+    call  prim_sys_fchmod
     test  rax, rax
     js    .Lout_chmod_fail
     mov   edi, ebx
-    call  s0_sys_close
+    call  prim_sys_close
     test  rax, rax
     js    .Lout_close_fail
     pop   r13
@@ -62,7 +62,7 @@ s0_out_file:
     neg   rax
     mov   rdx, rax
     mov   edi, ERR_BOOT_006
-    jmp   s0_fatal_errno
+    jmp   prim_fatal_errno
 
 .section .rodata
 .Lout_m_open:  .asciz "cannot create output file"
@@ -73,38 +73,38 @@ s0_out_file:
 
 .ifdef SELFTEST
 # ---------------------------------------------------------------------------------------------
-# s0_stb_hash: FNV-1a 64 known answers: "" -> 0xCBF29CE484222325, "a" -> 0xAF63DC4C8601EC8C, "foobar" -> 0x85944171F73967E8,
+# prim_stb_hash: FNV-1a 64 known answers: "" -> 0xCBF29CE484222325, "a" -> 0xAF63DC4C8601EC8C, "foobar" -> 0x85944171F73967E8,
 # streaming update equals one-shot, hash_mix with scope 0 is the identity. Returns EAX = failures.
 # ---------------------------------------------------------------------------------------------
-s0_stb_hash:
+prim_stb_hash:
     push  rbx
     push  r12
     push  r13
     xor   r12d, r12d
     lea   rdi, [rip + .Lstb_empty]
     xor   esi, esi
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     STB_EQ rax, 0xCBF29CE484222325, "hash.fnv1a64.empty"
     lea   rdi, [rip + .Lstb_a]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     STB_EQ rax, 0xAF63DC4C8601EC8C, "hash.fnv1a64.a"
     lea   rdi, [rip + .Lstb_foobar]
     mov   esi, 6
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     STB_EQ rax, 0x85944171F73967E8, "hash.fnv1a64.foobar"
     mov   rdi, 0xCBF29CE484222325
     lea   rsi, [rip + .Lstb_foobar]
     mov   edx, 3
-    call  s0_fnv1a64_update
+    call  prim_fnv1a64_update
     mov   rdi, rax
     lea   rsi, [rip + .Lstb_foobar + 3]
     mov   edx, 3
-    call  s0_fnv1a64_update
+    call  prim_fnv1a64_update
     STB_EQ rax, 0x85944171F73967E8, "hash.fnv1a64.update_split"
     mov   rdi, 0x1234
     xor   esi, esi
-    call  s0_hash_mix
+    call  prim_hash_mix
     STB_EQ rax, 0x1234, "hash.mix.scope0_identity"
     mov   eax, r12d
     pop   r13
@@ -117,20 +117,20 @@ s0_stb_hash:
 .text
 
 # ---------------------------------------------------------------------------------------------
-# s0_st_base: selftest entry of the base layer: sys, strings, hash, arena. Returns EAX = number of failed tests.
+# prim_st_base: selftest entry of the base layer: sys, strings, hash, arena. Returns EAX = number of failed tests.
 # Preserves RBX, R12-R15 (the caller keeps its failure counter in R12D).
 # ---------------------------------------------------------------------------------------------
-s0_st_base:
+prim_st_base:
     push  rbx
     push  r12
     xor   ebx, ebx
-    call  s0_stb_sys
+    call  prim_stb_sys
     add   ebx, eax
-    call  s0_stb_strings
+    call  prim_stb_strings
     add   ebx, eax
-    call  s0_stb_hash
+    call  prim_stb_hash
     add   ebx, eax
-    call  s0_stb_arena
+    call  prim_stb_arena
     add   ebx, eax
     mov   eax, ebx
     pop   r12

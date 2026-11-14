@@ -1,7 +1,7 @@
 #!/bin/sh
-# common.sh : helpers shared by the e2e, arith, limits, determinism, stage1 and fuzz layers (sourced after ../lib.sh).
+# common.sh : helpers shared by the end_to_end, arith, limits, determinism, selfhost and fuzz layers (sourced after ../lib.sh).
 # POSIX sh + coreutils only.
-#   vt_compile <src> <out> [stage0 options...]   -> C_RC (exit status of stage0), stderr in $T_DIR/cerr; timeout 20
+#   vt_compile <src> <out> [primitive options...]   -> C_RC (exit status of primitive), stderr in $T_DIR/cerr; timeout 20
 #   vt_run <exe> [args...]                       -> R_RC, stdout $T_DIR/rout, stderr $T_DIR/rerr
 #        runs in a fresh private directory $T_DIR/w.N, under `timeout 5` and `ulimit -v 1048576`; stdin from $VT_STDIN
 #        (default /dev/null); files in $VT_FILES (space separated paths) are copied into the work directory first.
@@ -9,7 +9,7 @@
 VT_N=0
 vt_compile() {
     _s=$1; _o=$2; shift 2
-    timeout 20 "$STAGE0" "$_s" -o "$_o" "$@" >"$T_DIR/cout" 2>"$T_DIR/cerr" </dev/null
+    timeout 20 "$PRIMITIVE" "$_s" -o "$_o" "$@" >"$T_DIR/cout" 2>"$T_DIR/cerr" </dev/null
     C_RC=$?
     return 0
 }

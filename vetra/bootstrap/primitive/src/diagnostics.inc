@@ -1,27 +1,27 @@
 # =============================================================================
-# 03_errors.inc : diagnostics, usage, region-full reporting (contract: INTERFACES.md 03_errors; plan 5.9)
-# Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 1 (vt_err_boot_line), 2-conventions-cli.md snippet 8 (s0_fail).
-# Diagnostic line (stderr):  [ERR_BOOT_0nn] <message> (<srcname>:<S0_tok_line>)\n   then exit(1).
+# diagnostics.inc : diagnostics, usage, region-full reporting (contract: INTERFACES.md diagnostics)
+# Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 1 (vt_err_boot_line), 2-conventions-cli.md snippet 8 (prim_fail).
+# Diagnostic line (stderr):  [ERR_BOOT_0nn] <message> (<srcname>:<ST_tok_line>)\n   then exit(1).
 # With an errno:             [ERR_BOOT_0nn] <message>: errno <N> (<srcname>:<line>)\n
-# srcname is S0_srcname, or "<args>" while it is still unset. The line is S0_tok_line (0 for file-level errors).
+# srcname is ST_srcname, or "<args>" while it is still unset. The line is ST_tok_line (0 for file-level errors).
 # All text is fixed or derived deterministically (no addresses, no time, no environment).
 # =============================================================================
 .text
 
 # ---------------------------------------------------------------------------------------------
-# s0_fatal: EDI = ERR_BOOT number (1..99), RSI = NUL-terminated message  ->  never returns (exit 1).
-# Target of the FAIL macro. Equivalent to s0_fatal_errno with errno 0. Messages longer than 300 bytes are cut.
+# prim_fatal: EDI = ERR_BOOT number (1..99), RSI = NUL-terminated message  ->  never returns (exit 1).
+# Target of the FAIL macro. Equivalent to prim_fatal_errno with errno 0. Messages longer than 300 bytes are cut.
 # ---------------------------------------------------------------------------------------------
-s0_fatal:
+prim_fatal:
     xor   edx, edx
     # fallthrough
 
 # ---------------------------------------------------------------------------------------------
-# s0_fatal_errno: EDI = ERR_BOOT number, RSI = message, RDX = errno (positive; 0 = none; a negative value is negated)
+# prim_fatal_errno: EDI = ERR_BOOT number, RSI = message, RDX = errno (positive; 0 = none; a negative value is negated)
 #   ->  never returns (exit 1). Builds the whole line in a 1 KiB stack buffer (prefix 15 + message <= 300 + errno 28 +
-#   source name <= 400 + line <= 20 + 4 fits), writes it to fd 2 with s0_write_all, then exit_group(1).
+#   source name <= 400 + line <= 20 + 4 fits), writes it to fd 2 with prim_write_all, then exit_group(1).
 # ---------------------------------------------------------------------------------------------
-s0_fatal_errno:
+prim_fatal_errno:
     sub   rsp, 1024
     mov   r13d, edi                     # tag
     mov   r14, rsi                      # message
@@ -67,7 +67,7 @@ s0_fatal_errno:
     mov   edx, 4
     call  .Lerr_put
     mov   r12, rax
-    LDS   rsi, S0_srcname
+    LDS   rsi, ST_srcname
     test  rsi, rsi
     jnz   .Lerr_have_name
     lea   rsi, [rip + .Lerr_noname]
@@ -77,7 +77,7 @@ s0_fatal_errno:
     call  .Lerr_put
     mov   byte ptr [rax], ':'
     lea   rdi, [rax + 1]
-    LDS   rsi, S0_tok_line
+    LDS   rsi, ST_tok_line
     call  .Lerr_dec
     mov   word ptr [rax], 0x0A29        # ")\n"
     add   rax, 2
@@ -85,9 +85,9 @@ s0_fatal_errno:
     sub   rdx, rsp
     mov   rsi, rsp
     mov   edi, 2
-    call  s0_write_all
+    call  prim_write_all
     mov   edi, EXIT_DIAG
-    jmp   s0_sys_exit
+    jmp   prim_sys_exit
 
 # .Lerr_put (private): RDI = dst, RSI = NUL-terminated src, RDX = max bytes  ->  RAX = dst + bytes copied (NUL not copied)
 #   Control bytes (< 0x20 and 0x7F) are copied as '?' (no log-line injection through names). When the source is longer than
@@ -124,44 +124,44 @@ s0_fatal_errno:
     push  rdi
     mov   rdi, rsi
     mov   rsi, qword ptr [rsp]
-    call  s0_utoa
+    call  prim_utoa
     pop   rdi
     add   rax, rdi
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_usage: no inputs; prints the usage text to fd 2 and exit(2). Never returns.
+# prim_usage: no inputs; prints the usage text to fd 2 and exit(2). Never returns.
 # ---------------------------------------------------------------------------------------------
-s0_usage:
+prim_usage:
     mov   edi, 2
     lea   rsi, [rip + .Lerr_usage_text]
     mov   edx, .Lerr_usage_end - .Lerr_usage_text
-    call  s0_write_all
+    call  prim_write_all
     mov   edi, EXIT_USAGE
-    jmp   s0_sys_exit
+    jmp   prim_sys_exit
 
 # ---------------------------------------------------------------------------------------------
-# s0_fail_region: RDI = region index (REG_*)  ->  never returns. Same as s0_fail_region_need with an unknown need (RSI = 0).
+# prim_fail_region: RDI = region index (REG_*)  ->  never returns. Same as prim_fail_region_need with an unknown need (RSI = 0).
 # ---------------------------------------------------------------------------------------------
-s0_fail_region:
+prim_fail_region:
     xor   esi, esi
     # fallthrough
 
 # ---------------------------------------------------------------------------------------------
-# s0_fail_region_need: RDI = region index (REG_*), RSI = bytes needed (0 = unknown)  ->  never returns. ERR_BOOT_002.
-#   N = current --arena-mb (S0_arena_mb, 17 if unset); size_i(M) = round_up_4096(default_i * M / 17) exactly as s0_arena_init.
+# prim_fail_region_need: RDI = region index (REG_*), RSI = bytes needed (0 = unknown)  ->  never returns. ERR_BOOT_002.
+#   N = current --arena-mb (ST_arena_mb, 17 if unset); size_i(M) = round_up_4096(default_i * M / 17) exactly as prim_arena_init.
 #   The hint number is only printed when it is TRUE:
 #   * source buffer, need known (the whole input was measured): smallest M in N+1..64 with size_src(M) >= need ->
 #       "source buffer full; --arena-mb M would suffice"; none -> "source is S bytes; --arena-mb 64 is the maximum and is not enough"
 #   * symbol table: need unknown (the program may simply have more symbols), so no sufficiency is claimed: K = smallest M in N+1..64
-#     whose S0_sym_cap (largest power of two <= size/64) exceeds the current one, i.e. size_sym(M) >= 128 * current S0_sym_cap ->
+#     whose ST_sym_cap (largest power of two <= size/64) exceeds the current one, i.e. size_sym(M) >= 128 * current ST_sym_cap ->
 #     "symbol table full; --arena-mb K enlarges it" (K = 34 for N < 34); none (N >= 34) -> "symbol table full (maximum 32768 live symbols)"
 #   * any other region (code, patch, data) or unknown need: the need is not known at the point of overflow, so no sufficiency is
 #     claimed: smallest M with size(M) >= 2*size(N), else 64 when N < 64 ->  "<name> full; --arena-mb M enlarges it"; N = 64 ->
 #     "<name> full; --arena-mb 64 is the maximum"
 #   Region names: source buffer, symbol table, code buffer, patch table, data buffer (index >= NREGIONS: "region").
 # ---------------------------------------------------------------------------------------------
-s0_fail_region_need:
+prim_fail_region_need:
     sub   rsp, 224
     mov   rbx, rdi                      # region index
     mov   r15, rsi                      # bytes needed
@@ -180,16 +180,16 @@ s0_fail_region_need:
     xor   ebx, ebx
     xor   r15d, r15d
 .Lerr_fr_idx_ok:
-    LDS   r13, S0_arena_mb
+    LDS   r13, ST_arena_mb
     test  r13, r13
     jnz   .Lerr_fr_mb
     mov   r13d, ARENA_MB_DEFAULT
 .Lerr_fr_mb:
     xor   r14d, r14d                    # 1 = exact (a printed number really suffices)
-    lea   r10, [rip + S0]
+    lea   r10, [rip + STATE]
     cmp   rbx, REG_SYM
     jne   .Lerr_fr_notsym
-    mov   r15, qword ptr [r10 + S0_sym_cap]
+    mov   r15, qword ptr [r10 + ST_sym_cap]
     shl   r15, 7                        # size needed for the next power-of-two capacity: 64 * 2 * cap
     jmp   .Lerr_fr_search               # not exact: more capacity does not guarantee the program fits
 .Lerr_fr_notsym:
@@ -200,7 +200,7 @@ s0_fail_region_need:
     mov   r14d, 1
     jmp   .Lerr_fr_search
 .Lerr_fr_approx:
-    mov   r15, qword ptr [r10 + S0_reg_size + rbx*8]
+    mov   r15, qword ptr [r10 + ST_reg_size + rbx*8]
     add   r15, r15                      # at least double the current region
 .Lerr_fr_search:
     lea   r9, [rip + .Larena_defaults]
@@ -285,7 +285,7 @@ s0_fail_region_need:
     mov   byte ptr [rax], 0
     mov   edi, ERR_BOOT_002
     mov   rsi, rsp
-    jmp   s0_fatal
+    jmp   prim_fatal
 
 .section .rodata
 .Lerr_prefix:   .asciz "[ERR_BOOT_0"
@@ -308,7 +308,7 @@ s0_fail_region_need:
 .balign 8
 .Lerr_rnames:   .quad .Lerr_rname0, .Lerr_rname1, .Lerr_rname2, .Lerr_rname3, .Lerr_rname4
 .Lerr_usage_text:
-    .ascii "usage: stage0_x86_64 <source> -o <output> [--arena-mb N] [--eol-semicolons]\n"
+    .ascii "usage: primitive_x86_64 <source> -o <output> [--arena-mb N] [--eol-semicolons]\n"
     .ascii "  <source> is argv[1]; -o must be argv[2]; <output> is argv[3]; options follow.\n"
     .ascii "  --arena-mb N : arena size in MiB, 17..64 (default 17)\n"
 .Lerr_usage_end:

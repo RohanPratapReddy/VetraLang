@@ -118,7 +118,7 @@ Domain split handled by *this* document: `std/core` = 33, `std/file` = 12 (total
 | **42** | [`std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) (`$std:$file:binaryfmt`) | Stage 2 | Flat TSV / raw binary record array | Embedded SQLite3 engine & HDF5 multidimensional store | B-Tree page decoding over memory-mapped files | Direct HDF5 chunk loading into GPU tensor memory |
 | **43** | [`std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) (`$std:$file:textdoc`) | Stage 2 | Raw ASCII string line reader | CommonMark / GFM parser, AST generator, HTML emitter | State-machine character scanner loop | CPU-rendered markdown AST into UI textures |
 | **44** | [`std-file-xml-html-library.md`](../std/file/std-file-xml-html-library.md) (`$std:$file:markup`) | Stage 2 | Minimal tag-stripping scalar loops | Full XML/HTML5 compliant streaming DOM parser | AVX-512 vectorized tag delimiter search | Parallel document tree parsing on CPU worker pool |
-| **45** | [`std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) (`$std:$file:config`) | Stage 2 | Fixed key-value line scanner in `stage1_boot.vtra` | YAML 1.2, TOML v1.0, and INI configuration parsers | Indentation stack tracking + hash table insertion | Offline config parsing into static runtime constants |
+| **45** | [`std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) (`$std:$file:config`) | Stage 2 | Fixed key-value line scanner in `bootstrap_compiler.vtra` | YAML 1.2, TOML v1.0, and INI configuration parsers | Indentation stack tracking + hash table insertion | Offline config parsing into static runtime constants |
 
 ---
 
@@ -187,8 +187,8 @@ For every spec in Sections 1 and 2: the concrete instructions `vetrac` emits (x8
 
 | Stage | What must exist | Library surface allowed | Execution class |
 | :-: | :--- | :--- | :--- |
-| 0 (assembly seed) | `stage0_x86_64.asm`, `stage0_aarch64.s` | none (only 6 raw intrinsics `$sys_open/read/write/close/mmap/exit`) | seed-synchronous |
-| 1 (`stage1_boot.vtra`, `Vetra-0`) | `$std::errors` (value-only subset), `$std::mem` (bump arena), `$std::strings` (byte slices), `$std::io` (raw read/write), `$std::fs` (open/read/write/close), `$std::hash` (FNV-1a + SHA-256), `$std::utilities` (`min/max/clamp/swap`) | monomorphic, no generics/traits/closures | seed-synchronous |
+| 0 (assembly seed) | `primitive_x86_64.asm`, `primitive_aarch64.s` | none (only 6 raw intrinsics `$sys_open/read/write/close/mmap/exit`) | seed-synchronous |
+| 1 (`bootstrap_compiler.vtra`, `Vetra-0`) | `$std::errors` (value-only subset), `$std::mem` (bump arena), `$std::strings` (byte slices), `$std::io` (raw read/write), `$std::fs` (open/read/write/close), `$std::hash` (FNV-1a + SHA-256), `$std::utilities` (`min/max/clamp/swap`) | monomorphic, no generics/traits/closures | seed-synchronous |
 | 2 (full `Language-1`) | everything else in `std/core` and all of `std/file` | full library | Hyper-Async (`ASYNC` everywhere except the SYNC-GATE list of Section 6.3) |
 | 3 (self-verification) | same as 2, rebuilt by Stage 2 | same | same; output hashes must equal Stage 2's |
 

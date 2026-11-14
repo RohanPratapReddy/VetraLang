@@ -8,4 +8,4 @@ OUT=${1:?usage: gen.sh <outdir> [seed] [nrand]}
 SEED=${2:-${ARITH_SEED:-1}}
 NRAND=${3:-${ARITH_NRAND:-120}}
 mkdir -p "$OUT" || exit 1
-awk -v OUT="$OUT" -v SEED="$SEED" -v NRAND="$NRAND" -v LIBDIR="$HERE/../e2e/lib" -f "$HERE/u64.awk" -f "$HERE/gen.awk" /dev/null
+awk -v OUT="$OUT" -v SEED="$SEED" -v NRAND="$NRAND" -v LIBDIR="$HERE/../end_to_end/lib" -f "$HERE/u64.awk" -f "$HERE/gen.awk" /dev/null

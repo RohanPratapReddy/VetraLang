@@ -724,7 +724,7 @@ $ vetrac build main.vtra -O3 --lto=thin --deterministic --remap-path-prefix=$PWD
 
 # 11. MULTI-STAGE SELF-HOSTING COMPILER BOOTSTRAPPING PIPELINE
 
-> **Correction (round 2)**: earlier revisions of this section described a *four-stage* pipeline seeded by "a minimal portable interpreter or legacy C-based seed compiler". The authoritative design is the **assembly-rooted six-step pipeline** of [`vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md): there is **no C compiler and no interpreter in the trust root**; the seed is a hand-written x86-64 / AArch64 assembly program (`stage0_x86_64.asm`, `stage0_aarch64.s`). This section is rewritten accordingly; the stage-comparison rule (`Stage 2 == Stage 3`) is unchanged.
+> **Correction (round 2)**: earlier revisions of this section described a *four-stage* pipeline seeded by "a minimal portable interpreter or legacy C-based seed compiler". The authoritative design is the **assembly-rooted six-step pipeline** of [`vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md): there is **no C compiler and no interpreter in the trust root**; the seed is a hand-written x86-64 / AArch64 assembly program (`primitive_x86_64.asm`, `primitive_aarch64.s`). This section is rewritten accordingly; the stage-comparison rule (`Stage 2 == Stage 3`) is unchanged.
 
 ## 11.1 Multi-Stage Self-Hosting Pipeline Architecture (6 steps, Stages 0-3)
 The Vetra compiler (`vetrac`) is self-hosting: the compiler front-end, mid-end SSA optimizer, and back-end code generators are written entirely in Vetra itself. To establish a self-contained compiler toolchain from scratch on any host, the pipeline is:
@@ -733,13 +733,13 @@ The Vetra compiler (`vetrac`) is self-hosting: the compiler front-end, mid-end S
 [Step 1] Define Vetra-0 (Language-0): minimal variables, arithmetic, loops, $struct, $fn, raw syscalls
     |
     v
-[Step 2] Stage-0 host compiler in base assembly: stage0_x86_64.asm / stage0_aarch64.s
+[Step 2] Stage-0 host compiler in base assembly: primitive_x86_64.asm / primitive_aarch64.s
     |        (compiles Vetra-0 -> native ELF64 / PE32+ / Mach-O machine code directly; no optimizer)
     v
-[Step 3] Stage-1 bootstrap compiler written in Vetra-0: stage1_boot.vtra
+[Step 3] Stage-1 bootstrap compiler written in Vetra-0: bootstrap_compiler.vtra
     |        (Phase-0, lexer, parser, $stmac, VIR, x86-64 + AArch64 back ends)
     v
-[Step 4] Stage-0 compiles stage1_boot.vtra  ->  stage1_vetrac  (native, unoptimized)
+[Step 4] Stage-0 compiles bootstrap_compiler.vtra  ->  stage1_vetrac  (native, unoptimized)
     |
     v
 [Step 5] Final compiler in full Vetra (Language-1): compiler/ + engines/ + std/ + non_std/
@@ -764,7 +764,7 @@ Bootstrapping transformations are formally described by Tombstone Diagrams (T-Di
  Pass A (Step 4):                          Pass B (Step 6, twice):
    Vetra-0 --> x86-64                          Vetra --> x86-64            Vetra --> x86-64
         \  Stage-0 @ x86-64 asm  /                \  Stage-1 @ x86-64 /       \  Stage-2 @ x86-64 /
-   input: stage1_boot.vtra (Vetra-0)          input: Final Compiler (Vetra)  input: Final Compiler (Vetra)
+   input: bootstrap_compiler.vtra (Vetra-0)          input: Final Compiler (Vetra)  input: Final Compiler (Vetra)
    output: Stage-1 = C[Vetra -> x86-64]@x86-64  output: Stage-2              output: Stage-3
    ---------------------------------------------------------------------------------------------
    Fixed point:  Stage-2 == Stage-3  (byte-identical)  =>  C[Vetra -> x86-64]@x86-64 reproduces itself
@@ -889,7 +889,7 @@ $impl: CompilerBootstrapper {
 
     # ASYNC: each stage is a build subprocess; `await` parks only the caller.
     $async $fn:"run_full_bootstrap_cycle"() -> Result[bool, CompileError] {
-        await $cslf.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles stage1_boot.vtra
+        await $cslf.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles bootstrap_compiler.vtra
         await $cslf.compile_stage(1, 2)?;     # Stage 1 compiles the Final Compiler (optimizing)
         await $cslf.compile_stage(2, 3)?;     # Stage 2 compiles the same sources (validation)
         $ret Ok($cslf.verify_reproducibility());

@@ -1,5 +1,5 @@
 # gen.awk : arithmetic differential corpus generator (run through gen.sh). Needs u64.awk (exact 64-bit arithmetic).
-# Variables: OUT (directory), SEED, NRAND (random pairs per operator), LIBDIR (directory with ../e2e/lib/itoa.vt)
+# Variables: OUT (directory), SEED, NRAND (random pairs per operator), LIBDIR (directory with ../end_to_end/lib/itoa.vt)
 # Emits per category:  <name>.vtra  (Vetra-0 program printing one decimal result per line)
 #                      <name>.exp   (expected stdout, from the exact 64-bit routines)
 #                      <name>.cases (one description per output line, used in failure messages)

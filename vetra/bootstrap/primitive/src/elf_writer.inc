@@ -1,6 +1,6 @@
 # =============================================================================
-# 14_elf.inc : runtime prelude (_start stub, rt_trap), image layout, ELF64 writer
-# Spec: arch 3.1 (two PT_LOAD, no section headers, entry 0x4000B0), master 3.2, plan 5.8, 8.5, 8.6, decision D-9.
+# elf_writer.inc : runtime prelude (_start stub, rt_trap), image layout, ELF64 writer
+# Spec: arch 3.1 (two PT_LOAD, no section headers, entry 0x4000B0), master 3.2, decision D-9.
 # Output image layout (every output):
 #   file 0x000  Elf64_Ehdr (64) | Phdr0 (56) | Phdr1 (56)         = 176 bytes
 #   file 0x0B0  code buffer: [_start stub][rt_trap][user functions in definition order]     (entry = 0x4000B0)
@@ -12,87 +12,87 @@
 .text
 
 # ----------------------------------------------------------------------------------------------
-# s0_emit_runtime_prelude : emit `_start` and `rt_trap` at code offset 0. Call exactly once, before the first function.
+# prim_emit_runtime_prelude : emit `_start` and `rt_trap` at code offset 0. Call exactly once, before the first function.
 #   _start: mov rdi,[rsp]; lea rsi,[rsp+8]; call main (fix-up LABEL_MAIN); mov rdi,rax; mov eax,231; syscall
-#   rt_trap: write(2, msg, len); exit_group(1)       (S0_trap_off = its code offset)
+#   rt_trap: write(2, msg, len); exit_group(1)       (ST_trap_off = its code offset)
 # Clobbers all scratch registers. Errors: ERR_BOOT_002 if the code buffer is full (from the emitters).
 # ----------------------------------------------------------------------------------------------
-s0_emit_runtime_prelude:
+prim_emit_runtime_prelude:
     lea   rsi, [rip + .Lelf_start_a]
     mov   ecx, offset ELF_START_A_LEN
-    call  s0_emit_bytes
-    call  s0_e_call_rel32                 # RAX = address of the rel32 field
+    call  prim_emit_bytes
+    call  prim_e_call_rel32                 # RAX = address of the rel32 field
     mov   rdi, rax
     mov   esi, LABEL_MAIN
-    call  s0_fix_add
+    call  prim_fix_add
     lea   rsi, [rip + .Lelf_start_b]
     mov   ecx, offset ELF_START_B_LEN
-    call  s0_emit_bytes
-    LDS   rax, S0_code_cur
-    LDS   rcx, S0_code_base
+    call  prim_emit_bytes
+    LDS   rax, ST_code_cur
+    LDS   rcx, ST_code_base
     sub   rax, rcx
-    STS   S0_trap_off, rax
+    STS   ST_trap_off, rax
     lea   rsi, [rip + .Lelf_trap_tmpl]
     mov   ecx, offset ELF_TRAP_LEN
-    call  s0_emit_bytes
+    call  prim_emit_bytes
     ret
 
 # ----------------------------------------------------------------------------------------------
-# s0_note_fn_defined : RDI = function symbol record whose body start (SYM_ADDR = code offset) is final.
-#   If the function is named `main`, resolves LABEL_MAIN (the call in _start) and records S0_main_sym.
+# prim_note_fn_defined : RDI = function symbol record whose body start (SYM_ADDR = code offset) is final.
+#   If the function is named `main`, resolves LABEL_MAIN (the call in _start) and records ST_main_sym.
 # Clobbers all scratch registers.
 # ----------------------------------------------------------------------------------------------
-s0_note_fn_defined:
+prim_note_fn_defined:
     cmp   qword ptr [rdi + SYM_NAMELEN], 4
     jne   .Lelf_nfd_ret
-    LDS   rcx, S0_src_base
+    LDS   rcx, ST_src_base
     add   rcx, qword ptr [rdi + SYM_NAMEOFF]
     cmp   dword ptr [rcx], 0x6E69616D     # "main" little-endian
     jne   .Lelf_nfd_ret
-    STS   S0_main_sym, rdi
-    LDS   rsi, S0_code_base
+    STS   ST_main_sym, rdi
+    LDS   rsi, ST_code_base
     add   rsi, qword ptr [rdi + SYM_ADDR]
     mov   edi, LABEL_MAIN
-    call  s0_fix_resolve_label
+    call  prim_fix_resolve_label
 .Lelf_nfd_ret:
     ret
 
 # ----------------------------------------------------------------------------------------------
-# s0_elf_layout : compute the final image layout (call after the last function, before s0_fix_resolve_all).
-#   Sets S0_text_size, S0_rodata_off, S0_rodata_vaddr, S0_seg1_filesz, S0_bss_vaddr.
+# prim_elf_layout : compute the final image layout (call after the last function, before prim_fix_resolve_all).
+#   Sets ST_text_size, ST_rodata_off, ST_rodata_vaddr, ST_seg1_filesz, ST_bss_vaddr.
 # Clobbers RAX, RCX, RDX.
 # ----------------------------------------------------------------------------------------------
-s0_elf_layout:
-    LDS   rax, S0_code_cur
-    LDS   rcx, S0_code_base
+prim_elf_layout:
+    LDS   rax, ST_code_cur
+    LDS   rcx, ST_code_base
     sub   rax, rcx
-    STS   S0_text_size, rax
+    STS   ST_text_size, rax
     add   rax, ELF_HDR_SIZE + 15
     and   rax, -16
-    STS   S0_rodata_off, rax
+    STS   ST_rodata_off, rax
     lea   rcx, [rax + ELF_BASE]
-    STS   S0_rodata_vaddr, rcx
-    LDS   rcx, S0_data_cur
-    LDS   rdx, S0_data_base
+    STS   ST_rodata_vaddr, rcx
+    LDS   rcx, ST_data_cur
+    LDS   rdx, ST_data_base
     sub   rcx, rdx                        # rodata length
     add   rax, rcx
     add   rax, 15
     and   rax, -16
-    STS   S0_seg1_filesz, rax
+    STS   ST_seg1_filesz, rax
     lea   rcx, [rax + ELF_BASE + 0xFFF]
     and   rcx, -0x1000
     mov   edx, eax
     and   edx, 0xFFF
     add   rcx, rdx
-    STS   S0_bss_vaddr, rcx
+    STS   ST_bss_vaddr, rcx
     ret
 
 # ----------------------------------------------------------------------------------------------
-# s0_elf_write : write the output executable (requires s0_elf_layout and s0_fix_resolve_all done).
+# prim_elf_write : write the output executable (requires prim_elf_layout and prim_fix_resolve_all done).
 #   open(outname, O_WRONLY|O_CREAT|O_TRUNC, 0600); header; code; pad; rodata; pad; fchmod 0755; close.
 # Errors: ERR_BOOT_006 if the file cannot be created/written.
 # ----------------------------------------------------------------------------------------------
-s0_elf_write:
+prim_elf_write:
     push  rbx
     push  r12
     sub   rsp, 8
@@ -100,16 +100,16 @@ s0_elf_write:
     lea   rdi, [rip + .Lelf_hdr_buf]
     lea   rsi, [rip + .Lelf_hdr_tmpl]
     mov   edx, ELF_HDR_SIZE
-    call  s0_mem_copy
+    call  prim_mem_copy
     lea   rdi, [rip + .Lelf_hdr_buf]
-    LDS   rax, S0_seg1_filesz
+    LDS   rax, ST_seg1_filesz
     mov   qword ptr [rdi + 96], rax       # phdr0.p_filesz
     mov   qword ptr [rdi + 104], rax      # phdr0.p_memsz
     mov   qword ptr [rdi + 128], rax      # phdr1.p_offset
-    LDS   rax, S0_bss_vaddr
+    LDS   rax, ST_bss_vaddr
     mov   qword ptr [rdi + 136], rax      # phdr1.p_vaddr
     mov   qword ptr [rdi + 144], rax      # phdr1.p_paddr
-    LDS   rax, S0_bss_size
+    LDS   rax, ST_bss_size
     add   rax, 15
     and   rax, -16
     cmp   rax, 0x1000
@@ -118,63 +118,63 @@ s0_elf_write:
 .Lelf_memsz_ok:
     mov   qword ptr [rdi + 160], rax      # phdr1.p_memsz
     # ---- create the file
-    mov   qword ptr [rip + S0 + S0_tok_line], 0   # output-stage diagnostics are file-level: line 0
-    LDS   rdi, S0_outname
+    mov   qword ptr [rip + STATE + ST_tok_line], 0   # output-stage diagnostics are file-level: line 0
+    LDS   rdi, ST_outname
     mov   esi, O_WRONLY_CREAT_TRUNC
     mov   edx, 0600
-    call  s0_open_file                     # openat with EINTR retry
+    call  prim_open_file                     # openat with EINTR retry
     test  rax, rax
     js    .Lelf_openfail
     mov   ebx, eax                        # fd
-    STS   S0_outfd, rax
+    STS   ST_outfd, rax
     # header
     mov   edi, ebx
     lea   rsi, [rip + .Lelf_hdr_buf]
     mov   edx, ELF_HDR_SIZE
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     js    .Lelf_wrfail
     # code
     mov   edi, ebx
-    LDS   rsi, S0_code_base
-    LDS   rdx, S0_text_size
-    call  s0_write_all
+    LDS   rsi, ST_code_base
+    LDS   rdx, ST_text_size
+    call  prim_write_all
     test  rax, rax
     js    .Lelf_wrfail
     # pad: rodata_off - (176 + text_size)
-    LDS   rdx, S0_rodata_off
-    LDS   rax, S0_text_size
+    LDS   rdx, ST_rodata_off
+    LDS   rax, ST_text_size
     add   rax, ELF_HDR_SIZE
     sub   rdx, rax
     jz    .Lelf_nopad1
     mov   edi, ebx
     lea   rsi, [rip + .Lelf_zero16]
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     js    .Lelf_wrfail
 .Lelf_nopad1:
     # rodata
-    LDS   rdx, S0_data_cur
-    LDS   rsi, S0_data_base
+    LDS   rdx, ST_data_cur
+    LDS   rsi, ST_data_base
     sub   rdx, rsi
     jz    .Lelf_norodata
     mov   edi, ebx
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     js    .Lelf_wrfail
 .Lelf_norodata:
     # pad: seg1_filesz - (rodata_off + rodata_len)
-    LDS   rdx, S0_seg1_filesz
-    LDS   rax, S0_rodata_off
+    LDS   rdx, ST_seg1_filesz
+    LDS   rax, ST_rodata_off
     sub   rdx, rax
-    LDS   rax, S0_data_cur
-    LDS   rcx, S0_data_base
+    LDS   rax, ST_data_cur
+    LDS   rcx, ST_data_base
     sub   rax, rcx
     sub   rdx, rax
     jz    .Lelf_nopad2
     mov   edi, ebx
     lea   rsi, [rip + .Lelf_zero16]
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     js    .Lelf_wrfail
 .Lelf_nopad2:
@@ -191,12 +191,12 @@ s0_elf_write:
     jne   .Lelf_skipchmod
     mov   edi, ebx
     mov   esi, 0755
-    call  s0_sys_fchmod
+    call  prim_sys_fchmod
     test  rax, rax
     js    .Lelf_chmodfail
 .Lelf_skipchmod:
     mov   edi, ebx
-    call  s0_sys_close
+    call  prim_sys_close
     test  rax, rax
     js    .Lelf_closefail
     add   rsp, 8
@@ -222,18 +222,18 @@ s0_elf_write:
     mov   rdx, rax
     neg   rdx
     mov   edi, ERR_BOOT_006
-    jmp   s0_fatal_errno
+    jmp   prim_fatal_errno
 
 .ifndef RELEASE
 # ----------------------------------------------------------------------------------------------
-# s0_dump_code : debug aid (--dump-code). Writes the code buffer (S0_code_base .. S0_code_cur) as lowercase hex, 32 bytes per line, to fd 1.
+# prim_dump_code : debug aid (--dump-code). Writes the code buffer (ST_code_base .. ST_code_cur) as lowercase hex, 32 bytes per line, to fd 1.
 # ----------------------------------------------------------------------------------------------
-s0_dump_code:
+prim_dump_code:
     push  rbx
     push  r12
     push  r13
-    LDS   rbx, S0_code_base
-    LDS   r12, S0_code_cur
+    LDS   rbx, ST_code_base
+    LDS   r12, ST_code_cur
 .Lelf_dc_line:
     cmp   rbx, r12
     jae   .Lelf_dc_done
@@ -264,7 +264,7 @@ s0_dump_code:
     mov   rdx, rdi
     sub   rdx, rsi
     mov   edi, 1
-    call  s0_write_all
+    call  prim_write_all
     jmp   .Lelf_dc_line
 .Lelf_dc_done:
     pop   r13

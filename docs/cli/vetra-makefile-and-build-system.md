@@ -120,7 +120,7 @@ $mk_target: "all" {
 }
 
 $mk_target: "build/vetrac" {
-    $mk_depends: ["compiler/**/*.vtra", "engines/**/*.vtra", "phase0/**/*.vtra", "cli/**/*.vtra"];
+    $mk_depends: ["compiler/**/*.vtra", "engines/**/*.vtra", "engine_controls/**/*.vtra", "cli/**/*.vtra"];
     $mk_order_only: ["build/dirs"];
     $mk_outputs: ["build/vetrac"];
     $mk_inputs_sha256: true;

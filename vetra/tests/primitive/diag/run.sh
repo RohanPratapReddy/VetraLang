@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/stage0/diag/run.sh : layer "diag" = exact diagnostics (plan L7). See FORMAT.md.
+# tests/primitive/diag/run.sh : layer "diag" = exact diagnostics . See FORMAT.md.
 # For every row "<name> <TAG> <line>" of diag.tbl: compile <name>.vtra (cwd = this directory, so the reported source name is
 # "<name>.vtra"), require exit status 1, no output file, exactly one stderr line of the form
 #   [ERR_BOOT_nnn] <message> (<name>.vtra:<line>)
@@ -15,7 +15,7 @@ while read -r name tag line; do
     [ -n "$name" ] || continue
     checked=$((checked + 1))
     rm -f "$D/out.bin"
-    ( cd "$HERE" && timeout 10 "$STAGE0" "$name.vtra" -o "$D/out.bin" ) >"$D/out" 2>"$D/err" </dev/null
+    ( cd "$HERE" && timeout 10 "$PRIMITIVE" "$name.vtra" -o "$D/out.bin" ) >"$D/out" 2>"$D/err" </dev/null
     rc=$?
     if [ "$rc" != 1 ]; then t_fail "$name" "exit status $rc, want 1 (stderr: $(head -c 150 "$D/err" | tr '\n' '|'))"; continue; fi
     if [ -e "$D/out.bin" ]; then t_fail "$name" "output file was created despite the error"; continue; fi
@@ -41,7 +41,7 @@ while read -r name tag line; do
         missing=$((missing + 1))
     fi
     # determinism: the same diagnostic a second time, and under an empty environment
-    ( cd "$HERE" && env -i timeout 10 "$STAGE0" "$name.vtra" -o "$D/out.bin" ) >/dev/null 2>"$D/err2" </dev/null
+    ( cd "$HERE" && env -i timeout 10 "$PRIMITIVE" "$name.vtra" -o "$D/out.bin" ) >/dev/null 2>"$D/err2" </dev/null
     if ! cmp -s "$D/err" "$D/err2"; then t_fail "$name.determinism" "stderr differs between runs"; continue; fi
     t_pass "$name"
 done < "$HERE/diag.tbl"
@@ -55,7 +55,7 @@ cp "$HERE/ok_min.vtra" "$U/ok.vtra"
 usage_case() { # usage_case <name> <args...>
     _n=$1; shift
     rm -f "$U/o"
-    ( cd "$U" && timeout 10 "$STAGE0" "$@" ) >"$D/out" 2>"$D/err" </dev/null
+    ( cd "$U" && timeout 10 "$PRIMITIVE" "$@" ) >"$D/out" 2>"$D/err" </dev/null
     T_RC=$?
     if [ "$T_RC" != 2 ]; then t_fail "usage.$_n" "exit status $T_RC, want 2 (stderr: $(head -c 100 "$D/err" | tr '\n' '|'))"; return 0; fi
     if ! grep -q '^usage: ' "$D/err"; then t_fail "usage.$_n" "no 'usage: ' line on stderr"; return 0; fi
@@ -79,7 +79,7 @@ usage_case two_sources ok.vtra ok.vtra -o o
 # ---- host/I-O failures: ERR_BOOT_006 (exit 1)
 io_case() { # io_case <name> <regex-for-message> <args...>
     _n=$1; _re=$2; shift 2
-    ( cd "$U" && timeout 10 "$STAGE0" "$@" ) >"$D/out" 2>"$D/err" </dev/null
+    ( cd "$U" && timeout 10 "$PRIMITIVE" "$@" ) >"$D/out" 2>"$D/err" </dev/null
     T_RC=$?
     if [ "$T_RC" != 1 ]; then t_fail "io.$_n" "exit status $T_RC, want 1 (stderr: $(head -c 100 "$D/err" | tr '\n' '|'))"; return 0; fi
     if ! grep -Eq "^\[ERR_BOOT_006\] $_re" "$D/err"; then t_fail "io.$_n" "stderr is not ERR_BOOT_006 /$_re/: $(head -c 200 "$D/err" | tr '\n' '|')"; return 0; fi

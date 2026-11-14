@@ -331,7 +331,7 @@ $struct: $state_p0_cls_anti_du_audited  { $id: 4; $inherit_$__blocked: bool; $ob
 $struct: $state_p0_engine_vmem_applied  { $id: 5; $comp_updated: bool; $vmem_arrays_updated: bool; }
 $struct: $state_p0_compile_error_halted { $id: 6; $error_code: uint16; $aborted: bool; }
 
-$stmac: ($name <- "dunder_phase0_registry_fsm"; $model <- "finite-state-machines") {
+$stmac: ($name <- "dunder_control_registry_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_p0_dunder_scanned;
 
     $transition: ($from <- &$state_p0_dunder_scanned, $to <- &$state_p0_width_verified, $guard <- (inner_len <= max_for_mode)) {
@@ -593,7 +593,7 @@ Every registry entry except `__pipeline__` has an engine default, so an absent a
 | Bootstrap stage | Dunders honoured | Effect of any other registered dunder |
 | :--- | :--- | :--- |
 | Seed (assembly, x86-64/ARM64) | none (no Phase-0 engine) | not applicable; the seed accepts only the Vetra-0 subset |
-| Vetra-0 (first self-hosted subset) | `__comp_opt__`, `__comp_isa__`, `__par_dep__`, `__dep_delta__` | accepted and **ignored** with warning `W_PHASE0_IGNORED_STAGE0` (not an error) |
+| Vetra-0 (first self-hosted subset) | `__comp_opt__`, `__comp_isa__`, `__par_dep__`, `__dep_delta__` | accepted and **ignored** with warning `W_PHASE0_IGNORED_PRIMITIVE` (not an error) |
 | Vetra-1 (full) | whole registry | normal |
 
 ## 10.5 Determinism and cross-compilation

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/stage0/fuzz/run.sh : layer "fuzz" = seeded, reproducible fuzzing of the compiler (plan L9). See FORMAT.md.
+# tests/primitive/fuzz/run.sh : layer "fuzz" = seeded, reproducible fuzzing of the compiler . See FORMAT.md.
 # Env: FUZZ_ITER (iterations, default 300; the full campaign is 20000), FUZZ_SEED (default 1), FUZZ_CRASH_DIR (default ./crashers).
 # Invariants for every input: the compiler never dies from a signal, never hangs (timeout 10), exits with 0, 1 or 2;
 # exit 1 prints exactly one "[ERR_BOOT_nnn] ... (file:line)" line; exit 0 writes a valid ELF (readelf -h) with mode 0755 that a
@@ -8,7 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init fuzz
-. "$HERE/../e2e/common.sh"
+. "$HERE/../end_to_end/common.sh"
 D=$T_DIR
 ITER=${FUZZ_ITER:-300}
 SEED=${FUZZ_SEED:-1}
@@ -18,9 +18,9 @@ export LC_ALL=C
 AWKP="$HERE/prng.awk"
 nfail=0
 
-# corpus: every small e2e / diag program
+# corpus: every small end_to_end / diag program
 : > "$D/corpus.lst"
-for f in "$HERE"/../e2e/*.vtra; do [ "$(wc -c < "$f")" -le 20000 ] && echo "$f" >> "$D/corpus.lst"; done
+for f in "$HERE"/../end_to_end/*.vtra; do [ "$(wc -c < "$f")" -le 20000 ] && echo "$f" >> "$D/corpus.lst"; done
 nE=$(wc -l < "$D/corpus.lst" | tr -d ' ')
 for f in "$HERE"/../diag/*.vtra; do [ "$(wc -c < "$f")" -le 20000 ] && echo "$f" >> "$D/corpus.lst"; done
 nC=$(wc -l < "$D/corpus.lst" | tr -d ' ')

@@ -211,7 +211,7 @@ binary('op-eq-bool', 'bool', 'a == b', setcc(4, 'e'))
 
 
 def divblock(a, signed, trap_disp_fn=None):
-    """the floor-division block of plan 8.4 (signed) / zero-check + div (unsigned); a = Asm positioned at its start"""
+    """the floor-division block of the design (signed) / zero-check + div (unsigned); a = Asm positioned at its start"""
     def trap(site_opcode_end_off):
         return le32(TRAP_OFF - site_opcode_end_off).upper()
     if signed:

@@ -1,6 +1,6 @@
-# tests/stage0/determinism : the output is a pure function of the source text (plan layer L10, master 15.4)
+# tests/primitive/determinism : the output is a pure function of the source text (master 15.4)
 
-25 programs from `../e2e` (listed in `run.sh`: `PROGS`) are compiled once as the reference image. Every scenario below
+25 programs from `../end_to_end` (listed in `run.sh`: `PROGS`) are compiled once as the reference image. Every scenario below
 must give a file that is `cmp`-identical to the reference and has mode exactly 0755:
 
 repeat x3 (second/third compile into the same path) - overwrite of an existing 1 MiB file with mode 0600 - `env -i` -

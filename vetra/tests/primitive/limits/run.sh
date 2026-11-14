@@ -1,19 +1,19 @@
 #!/bin/sh
-# tests/stage0/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments (plan L8). See FORMAT.md.
+# tests/primitive/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments . See FORMAT.md.
 # Every program is generated here (sh + awk) into the private temp dir; nothing large is committed.
 # Env: LIMITS_QUICK=1 skips the multi-megabyte cases (source 4 MiB, code overflow, 100,000 strings, 64 MiB buffers).
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init limits
-. "$HERE/../e2e/common.sh"
+. "$HERE/../end_to_end/common.sh"
 D=$T_DIR
-LIB=$HERE/../e2e/lib
+LIB=$HERE/../end_to_end/lib
 G=$D/g
 mkdir -p "$G"
 HINT_K=
 
 # ---------------------------------------------------------------- helpers
-# lim_ok <name> <src> <want-stdout-file> <want-rc> [stage0 options...] : must compile (rc 0, valid ELF), run, match
+# lim_ok <name> <src> <want-stdout-file> <want-rc> [primitive options...] : must compile (rc 0, valid ELF), run, match
 lim_skipped() { case " ${LIMITS_SKIP:-} " in *" ${1%%.*} "*) t_skip "$1" "LIMITS_SKIP"; return 0 ;; esac; return 1; }
 lim_ok() {
     lo_n=$1; lo_s=$2; lo_w=$3; lo_r=$4; shift 4
@@ -48,7 +48,7 @@ lim_hint() {
 # compile under a virtual-memory ulimit (kilobytes); sets C_RC
 vt_compile_ulimit() {
     _kb=$1; _s=$2; _o=$3; shift 3
-    timeout 20 sh -c 'ulimit -v "$1"; shift; exec "$@"' sh "$_kb" "$STAGE0" "$_s" -o "$_o" "$@" >"$D/cout" 2>"$D/cerr" </dev/null
+    timeout 20 sh -c 'ulimit -v "$1"; shift; exec "$@"' sh "$_kb" "$PRIMITIVE" "$_s" -o "$_o" "$@" >"$D/cout" 2>"$D/cerr" </dev/null
     C_RC=$?
 }
 rep() { awk -v n="$1" -v c="$2" 'BEGIN{ for (i = 0; i < n; i++) printf "%s", c }'; }
@@ -100,7 +100,7 @@ for kind in fns locals bufs; do
     fi
     lim_ok "sym.$kind.16385.arena64" "$G/sym.vtra" "$D/zero.out" $rc --arena-mb 64
 done
-# more symbols than any arena can hold (S0_sym_cap is a power of two: 65536 slots, 32768 live symbols, at every arena >= 34):
+# more symbols than any arena can hold (ST_sym_cap is a power of two: 65536 slots, 32768 live symbols, at every arena >= 34):
 # the hint is only "enlarges it" (never "would suffice"), and from 34 on the maximum is stated instead of a number
 mk_syms_bufs "$G/sym.vtra" 40000
 if lim_fail sym.bufs.40000 "$G/sym.vtra" ERR_BOOT_002 '--arena-mb'; then
@@ -127,7 +127,7 @@ mk_fixups() { # <file> <n>   (no string literals, no $buf references: those are 
     } > "$1"
 }
 # the _start stub holds one pending record (the call to main, LABEL_MAIN) until main is complete, so the table of 65,536 records
-# accepts 65,535 forward calls (decision recorded in bootstrap/stage0/README.md)
+# accepts 65,535 forward calls (decision recorded in bootstrap/primitive/README.md)
 for n in 1000 65000 65535; do
     mk_fixups "$G/fix.vtra" $n
     lim_ok "fixups.$n" "$G/fix.vtra" "$D/zero.out" 7

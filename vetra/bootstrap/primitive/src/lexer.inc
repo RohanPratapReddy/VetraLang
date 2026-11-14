@@ -1,22 +1,22 @@
 # =============================================================================
-# 07_lexer.inc : Stage-0 lexer (master 15.1; plan 5.5; INTERFACES.md "07_lexer.inc")
+# lexer.inc : primitive lexer (master 15.1; INTERFACES.md "lexer.inc")
 #
 # Public API (all described again in the routine headers):
-#   s0_lex_init     s0_lex_next     s0_lex_peek     s0_lex_save     s0_lex_restore
-#   s0_tok_name     s0_dump_tokens (.ifndef RELEASE)     s0_st_lex (.ifdef SELFTEST)
+#   prim_lex_init     prim_lex_next     prim_lex_peek     prim_lex_save     prim_lex_restore
+#   prim_tok_name     prim_dump_tokens (.ifndef RELEASE)     prim_st_lex (.ifdef SELFTEST)
 #
 # Design notes
-#   * The lexer state is S0_src_cur / S0_line (cursor) + S0_tok_* (current token) + S0_peek_*
+#   * The lexer state is ST_src_cur / ST_line (cursor) + ST_tok_* (current token) + ST_peek_*
 #     (one token of lookahead).  Private extra state (EOL rule depth / last token kind, keyword table,
-#     dump buffer) lives in this file's own .bss; s0_lex_save snapshots all of it (16 qwords).
-#   * Every read of the source is bounds-checked against S0_src_base + S0_src_len.  The source is
+#     dump buffer) lives in this file's own .bss; prim_lex_save snapshots all of it (16 qwords).
+#   * Every read of the source is bounds-checked against ST_src_base + ST_src_len.  The source is
 #     never assumed to be NUL terminated.
-#   * String literals are decoded into the data region at S0_data_cur (bounds-checked against
-#     S0_data_end, region-full => s0_fail_region(REG_DATA)); the token value is the byte offset from
-#     S0_data_base, ptr/len are the address / decoded length.  s0_lex_restore does NOT give string-pool
+#   * String literals are decoded into the data region at ST_data_cur (bounds-checked against
+#     ST_data_end, region-full => prim_fail_region(REG_DATA)); the token value is the byte offset from
+#     ST_data_base, ptr/len are the address / decoded length.  prim_lex_restore does NOT give string-pool
 #     bytes back (a re-scanned literal is simply appended again; tokens already handed out stay valid).
-#   * Lexical errors set S0_tok_line to the offending line first and then FAIL ERR_BOOT_001.
-#   * Rules decided here where master 15.1 is silent (also in tests/stage0/lex/FORMAT.md):
+#   * Lexical errors set ST_tok_line to the offending line first and then FAIL ERR_BOOT_001.
+#   * Rules decided here where master 15.1 is silent (also in tests/primitive/lex/FORMAT.md):
 #       - NUL bytes are rejected everywhere (also inside comments and strings).
 #       - Control bytes other than \t \n \r are rejected outside strings/comments; inside a string every
 #         byte except NUL, CR, LF, `"` and `\` is literal (bytes >= 0x80 are literal there).
@@ -170,33 +170,33 @@
 .text
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_lex_init
-#   purpose : reset the lexer: cursor = S0_src_base, line = 1, peek invalid, current token = EOF line 1,
+# prim_lex_init
+#   purpose : reset the lexer: cursor = ST_src_base, line = 1, peek invalid, current token = EOF line 1,
 #             EOL state cleared, keyword table (18 entries) built by hashing the literal strings.
-#   inputs  : S0_src_base / S0_src_len already set (by s0_read_source). Idempotent.
+#   inputs  : ST_src_base / ST_src_len already set (by prim_read_source). Idempotent.
 #   outputs : none.   clobbers: RAX RCX RDX RSI RDI R8-R11.   errors: none.
 # ---------------------------------------------------------------------------------------------------------------
-s0_lex_init:
+prim_lex_init:
     push  rbx
     push  r12
     push  r13
-    LDS   rax, S0_src_base
-    STS   S0_src_cur, rax
+    LDS   rax, ST_src_base
+    STS   ST_src_cur, rax
     mov   eax, 1
-    STS   S0_line, rax
+    STS   ST_line, rax
     xor   eax, eax
-    STS   S0_peek_valid, rax
-    STS   S0_peek_kind, rax
-    STS   S0_peek_line, rax
-    STS   S0_peek_value, rax
-    STS   S0_peek_ptr, rax
-    STS   S0_peek_len, rax
-    STS   S0_tok_kind, rax
-    STS   S0_tok_value, rax
-    STS   S0_tok_ptr, rax
-    STS   S0_tok_len, rax
+    STS   ST_peek_valid, rax
+    STS   ST_peek_kind, rax
+    STS   ST_peek_line, rax
+    STS   ST_peek_value, rax
+    STS   ST_peek_ptr, rax
+    STS   ST_peek_len, rax
+    STS   ST_tok_kind, rax
+    STS   ST_tok_value, rax
+    STS   ST_tok_ptr, rax
+    STS   ST_tok_len, rax
     mov   eax, 1
-    STS   S0_tok_line, rax
+    STS   ST_tok_line, rax
     mov   qword ptr [rip + .Llex_priv + LP_depth], 0
     mov   qword ptr [rip + .Llex_priv + LP_last], 0
     lea   rbx, [rip + .Llex_kwsrc]
@@ -218,7 +218,7 @@ s0_lex_init:
     mov   [r12 + 24], rdi               # ptr
     mov   [r12 + 8], r13                # kind
     lea   rbx, [rbx + rsi + 1]          # next record
-    call  s0_fnv1a64                    # RDI = ptr, RSI = len
+    call  prim_fnv1a64                    # RDI = ptr, RSI = len
     mov   [r12], rax
     add   r12, 32
     jmp   .Llex_init_kw
@@ -333,8 +333,8 @@ s0_lex_init:
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# .Llex_scan (internal): scan the next token starting at S0_src_cur.
-#   outputs : scratch token in .Llex_priv (LP_kind/line/value/ptr/len), RAX = kind; S0_src_cur, S0_line and the
+# .Llex_scan (internal): scan the next token starting at ST_src_cur.
+#   outputs : scratch token in .Llex_priv (LP_kind/line/value/ptr/len), RAX = kind; ST_src_cur, ST_line and the
 #             EOL state advanced.
 #   errors  : ERR_BOOT_001 (lexical), ERR_BOOT_002 (string pool full).
 #   regs    : RBX cursor, R12 source end, R13 current line, R14 token line, R15 scratch (value / string out ptr)
@@ -349,11 +349,11 @@ s0_lex_init:
     push  r14
     push  r15
     sub   rsp, 16
-    LDS   rbx, S0_src_cur
-    LDS   r12, S0_src_base
-    LDS   rax, S0_src_len
+    LDS   rbx, ST_src_cur
+    LDS   r12, ST_src_base
+    LDS   rax, ST_src_len
     add   r12, rax
-    LDS   r13, S0_line
+    LDS   r13, ST_line
 
 .Llex_skip:
     cmp   rbx, r12
@@ -401,7 +401,7 @@ s0_lex_init:
     mov   r14, r13                      # line that just ended
     inc   r13
 .Llex_eolchk:                           # R14 = line to give a virtual terminator
-    LDS   rax, S0_flags
+    LDS   rax, ST_flags
     test  al, FLAG_EOL_SEMI
     jz    .Llex_skip
     mov   rsi, [rip + .Llex_priv + LP_last]
@@ -445,19 +445,19 @@ s0_lex_init:
     jmp   .Llex_eolchk                  # a block comment holding a LF counts as a line break
 .Llex_bc_nul:
     lea   rcx, [r14 + rsi]
-    STS   S0_tok_line, rcx
+    STS   ST_tok_line, rcx
     FAIL  ERR_BOOT_001, "NUL byte in source"
 .Llex_bc_unterm:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "unterminated block comment"
 .Llex_nul:
-    STS   S0_tok_line, r13
+    STS   ST_tok_line, r13
     FAIL  ERR_BOOT_001, "NUL byte in source"
 
 # end of input: the last physical line may need its terminator, then EOF (repeatable)
 .Llex_at_eof:
     mov   r14, r13
-    LDS   rax, S0_flags
+    LDS   rax, ST_flags
     test  al, FLAG_EOL_SEMI
     jz    .Llex_eof_tok
     mov   rsi, [rip + .Llex_priv + LP_last]
@@ -521,7 +521,7 @@ s0_lex_init:
 .Llex_id_ok:
     mov   rdi, r15
     mov   rsi, [rbp - 48]
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   [rbp - 56], rax
     mov   rdi, rax
     mov   rsi, r15
@@ -541,10 +541,10 @@ s0_lex_init:
     mov   r8, [rbp - 48]
     jmp   .Llex_ret_tok
 .Llex_id_long:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "identifier longer than 60 bytes"
 .Llex_id_dunder:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "dunder identifier (__x__) is not allowed in Vetra-0"
 
 # ---- $keyword ------------------------------------------------------------------------------------------------
@@ -576,7 +576,7 @@ s0_lex_init:
     ja    .Llex_id_long
     mov   rdi, r15
     mov   rsi, rax
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rdi, rax
     mov   rsi, r15
     mov   rdx, [rbp - 48]
@@ -584,7 +584,7 @@ s0_lex_init:
     test  eax, eax
     jnz   .Llex_id_kw
 .Llex_dl_bad:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "unknown $-keyword"
 
 # ---- integer literals ---------------------------------------------------------------------------------------
@@ -678,16 +678,16 @@ s0_lex_init:
     xor   r8d, r8d
     jmp   .Llex_ret_tok
 .Llex_num_bad:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "malformed integer literal"
 .Llex_num_ovf:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "integer literal does not fit in 64 bits"
 
 # ---- string literals ----------------------------------------------------------------------------------------
 # R15 = next output byte in the data region, [rbp-48] = start of the decoded string
 .Llex_string:
-    LDS   r15, S0_data_cur
+    LDS   r15, ST_data_cur
     mov   [rbp - 48], r15
     inc   rbx
 .Llex_str_loop:
@@ -706,7 +706,7 @@ s0_lex_init:
     jz    .Llex_str_nul
     inc   rbx
 .Llex_str_put:                          # AL = byte to append (room for it and the final NUL is required)
-    LDS   rcx, S0_data_end
+    LDS   rcx, ST_data_end
     lea   rdx, [r15 + 1]
     cmp   rdx, rcx
     jae   .Llex_str_full
@@ -757,36 +757,36 @@ s0_lex_init:
     jmp   .Llex_str_put
 .Llex_str_close:
     inc   rbx
-    LDS   rcx, S0_data_end
+    LDS   rcx, ST_data_end
     cmp   r15, rcx
     jae   .Llex_str_full
     mov   byte ptr [r15], 0
     lea   rdx, [r15 + 1]
-    STS   S0_data_cur, rdx
+    STS   ST_data_cur, rdx
     mov   rdx, [rbp - 48]               # ptr
     mov   r8, r15
     sub   r8, rdx                       # decoded length
     mov   rdi, rdx
-    LDS   rax, S0_data_base
+    LDS   rax, ST_data_base
     sub   rdi, rax                      # value = offset in the data region
     mov   esi, T_STR
     jmp   .Llex_ret_tok
 .Llex_str_unterm:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "unterminated string literal"
 .Llex_str_nl:
-    STS   S0_tok_line, r13
+    STS   ST_tok_line, r13
     FAIL  ERR_BOOT_001, "newline in string literal"
 .Llex_str_nul:
-    STS   S0_tok_line, r13
+    STS   ST_tok_line, r13
     FAIL  ERR_BOOT_001, "NUL byte in source"
 .Llex_str_badesc:
-    STS   S0_tok_line, r13
+    STS   ST_tok_line, r13
     FAIL  ERR_BOOT_001, "invalid escape sequence in string literal"
 .Llex_str_full:
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     mov   edi, REG_DATA
-    jmp   s0_fail_region
+    jmp   prim_fail_region
 
 # ---- operators and punctuation (longest match) ----------------------------------------------------------------
 # EAX = first byte, EDX = second byte (0 at end of input), R8D = third byte
@@ -846,7 +846,7 @@ s0_lex_init:
     cmp   edx, 0x2F
     mov   esi, T_OP_FLOORDIV
     je    .Llex_op2
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "'/' is not an operator in Vetra-0; use // for floor division"
 .Llex_op_nslash:
     cmp   eax, 0x3D                     # =
@@ -854,7 +854,7 @@ s0_lex_init:
     cmp   edx, 0x3D
     mov   esi, T_OP_EQ
     je    .Llex_op2
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     FAIL  ERR_BOOT_001, "'=' is not an operator in Vetra-0; use <- to assign and == to compare"
 .Llex_op_neq:
     cmp   eax, 0x21                     # !
@@ -926,7 +926,7 @@ s0_lex_init:
     cmp   eax, 0x2E
     mov   esi, T_OP_DOT
     je    .Llex_op1
-    STS   S0_tok_line, r14
+    STS   ST_tok_line, r14
     test  eax, eax
     jz    .Llex_op_nul
     cmp   eax, 0x80
@@ -981,8 +981,8 @@ s0_lex_init:
     mov   [r9 + LP_value], rdi
     mov   [r9 + LP_ptr], rdx
     mov   [r9 + LP_len], r8
-    STS   S0_src_cur, rbx
-    STS   S0_line, r13
+    STS   ST_src_cur, rbx
+    STS   ST_line, r13
     mov   eax, esi
     add   rsp, 16
     pop   r15
@@ -994,105 +994,105 @@ s0_lex_init:
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_lex_next
-#   purpose : advance: the current token (S0_tok_kind/line/value/ptr/len) becomes the lookahead token if one is
+# prim_lex_next
+#   purpose : advance: the current token (ST_tok_kind/line/value/ptr/len) becomes the lookahead token if one is
 #             pending, else the next scanned token.
 #   outputs : RAX = kind of the new current token (T_EOF repeatedly at the end).
 #   clobbers: RCX RDX RSI RDI R8-R11.   errors: lexical errors (ERR_BOOT_001), string pool full (ERR_BOOT_002).
 # ---------------------------------------------------------------------------------------------------------------
-s0_lex_next:
-    LDS   rax, S0_peek_valid
+prim_lex_next:
+    LDS   rax, ST_peek_valid
     test  rax, rax
     jz    .Llex_next_scan
-    LDS   rax, S0_peek_kind
-    STS   S0_tok_kind, rax
-    LDS   rcx, S0_peek_line
-    STS   S0_tok_line, rcx
-    LDS   rcx, S0_peek_value
-    STS   S0_tok_value, rcx
-    LDS   rcx, S0_peek_ptr
-    STS   S0_tok_ptr, rcx
-    LDS   rcx, S0_peek_len
-    STS   S0_tok_len, rcx
+    LDS   rax, ST_peek_kind
+    STS   ST_tok_kind, rax
+    LDS   rcx, ST_peek_line
+    STS   ST_tok_line, rcx
+    LDS   rcx, ST_peek_value
+    STS   ST_tok_value, rcx
+    LDS   rcx, ST_peek_ptr
+    STS   ST_tok_ptr, rcx
+    LDS   rcx, ST_peek_len
+    STS   ST_tok_len, rcx
     xor   ecx, ecx
-    STS   S0_peek_valid, rcx
+    STS   ST_peek_valid, rcx
     ret
 .Llex_next_scan:
     call  .Llex_scan
     lea   r9, [rip + .Llex_priv]
     mov   rax, [r9 + LP_kind]
-    STS   S0_tok_kind, rax
+    STS   ST_tok_kind, rax
     mov   rcx, [r9 + LP_line]
-    STS   S0_tok_line, rcx
+    STS   ST_tok_line, rcx
     mov   rcx, [r9 + LP_value]
-    STS   S0_tok_value, rcx
+    STS   ST_tok_value, rcx
     mov   rcx, [r9 + LP_ptr]
-    STS   S0_tok_ptr, rcx
+    STS   ST_tok_ptr, rcx
     mov   rcx, [r9 + LP_len]
-    STS   S0_tok_len, rcx
+    STS   ST_tok_len, rcx
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_lex_peek
-#   purpose : look at the next token without consuming it (scans into S0_peek_* once; repeated calls are free).
-#   outputs : RAX = kind of the next token.   clobbers/errors: as s0_lex_next.
+# prim_lex_peek
+#   purpose : look at the next token without consuming it (scans into ST_peek_* once; repeated calls are free).
+#   outputs : RAX = kind of the next token.   clobbers/errors: as prim_lex_next.
 # ---------------------------------------------------------------------------------------------------------------
-s0_lex_peek:
-    LDS   rax, S0_peek_valid
+prim_lex_peek:
+    LDS   rax, ST_peek_valid
     test  rax, rax
     jz    .Llex_peek_scan
-    LDS   rax, S0_peek_kind
+    LDS   rax, ST_peek_kind
     ret
 .Llex_peek_scan:
     call  .Llex_scan
     lea   r9, [rip + .Llex_priv]
     mov   rax, [r9 + LP_kind]
-    STS   S0_peek_kind, rax
+    STS   ST_peek_kind, rax
     mov   rcx, [r9 + LP_line]
-    STS   S0_peek_line, rcx
+    STS   ST_peek_line, rcx
     mov   rcx, [r9 + LP_value]
-    STS   S0_peek_value, rcx
+    STS   ST_peek_value, rcx
     mov   rcx, [r9 + LP_ptr]
-    STS   S0_peek_ptr, rcx
+    STS   ST_peek_ptr, rcx
     mov   rcx, [r9 + LP_len]
-    STS   S0_peek_len, rcx
+    STS   ST_peek_len, rcx
     mov   ecx, 1
-    STS   S0_peek_valid, rcx
+    STS   ST_peek_valid, rcx
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_lex_save / s0_lex_restore
+# prim_lex_save / prim_lex_restore
 #   RDI = buffer of 16 qwords: [0] cursor [1] line [2..6] current kind,line,value,ptr,len [7] peek_valid
 #   [8..12] peek kind,line,value,ptr,len [13] EOL depth [14] EOL last-kind [15] reserved (0).
 #   restore reinstates exactly that state (string-pool bytes appended meanwhile are not released).
 #   clobbers: RAX.  errors: none.
 # ---------------------------------------------------------------------------------------------------------------
-s0_lex_save:
-    LDS   rax, S0_src_cur
+prim_lex_save:
+    LDS   rax, ST_src_cur
     mov   [rdi], rax
-    LDS   rax, S0_line
+    LDS   rax, ST_line
     mov   [rdi + 8], rax
-    LDS   rax, S0_tok_kind
+    LDS   rax, ST_tok_kind
     mov   [rdi + 16], rax
-    LDS   rax, S0_tok_line
+    LDS   rax, ST_tok_line
     mov   [rdi + 24], rax
-    LDS   rax, S0_tok_value
+    LDS   rax, ST_tok_value
     mov   [rdi + 32], rax
-    LDS   rax, S0_tok_ptr
+    LDS   rax, ST_tok_ptr
     mov   [rdi + 40], rax
-    LDS   rax, S0_tok_len
+    LDS   rax, ST_tok_len
     mov   [rdi + 48], rax
-    LDS   rax, S0_peek_valid
+    LDS   rax, ST_peek_valid
     mov   [rdi + 56], rax
-    LDS   rax, S0_peek_kind
+    LDS   rax, ST_peek_kind
     mov   [rdi + 64], rax
-    LDS   rax, S0_peek_line
+    LDS   rax, ST_peek_line
     mov   [rdi + 72], rax
-    LDS   rax, S0_peek_value
+    LDS   rax, ST_peek_value
     mov   [rdi + 80], rax
-    LDS   rax, S0_peek_ptr
+    LDS   rax, ST_peek_ptr
     mov   [rdi + 88], rax
-    LDS   rax, S0_peek_len
+    LDS   rax, ST_peek_len
     mov   [rdi + 96], rax
     mov   rax, [rip + .Llex_priv + LP_depth]
     mov   [rdi + 104], rax
@@ -1101,33 +1101,33 @@ s0_lex_save:
     mov   qword ptr [rdi + 120], 0
     ret
 
-s0_lex_restore:
+prim_lex_restore:
     mov   rax, [rdi]
-    STS   S0_src_cur, rax
+    STS   ST_src_cur, rax
     mov   rax, [rdi + 8]
-    STS   S0_line, rax
+    STS   ST_line, rax
     mov   rax, [rdi + 16]
-    STS   S0_tok_kind, rax
+    STS   ST_tok_kind, rax
     mov   rax, [rdi + 24]
-    STS   S0_tok_line, rax
+    STS   ST_tok_line, rax
     mov   rax, [rdi + 32]
-    STS   S0_tok_value, rax
+    STS   ST_tok_value, rax
     mov   rax, [rdi + 40]
-    STS   S0_tok_ptr, rax
+    STS   ST_tok_ptr, rax
     mov   rax, [rdi + 48]
-    STS   S0_tok_len, rax
+    STS   ST_tok_len, rax
     mov   rax, [rdi + 56]
-    STS   S0_peek_valid, rax
+    STS   ST_peek_valid, rax
     mov   rax, [rdi + 64]
-    STS   S0_peek_kind, rax
+    STS   ST_peek_kind, rax
     mov   rax, [rdi + 72]
-    STS   S0_peek_line, rax
+    STS   ST_peek_line, rax
     mov   rax, [rdi + 80]
-    STS   S0_peek_value, rax
+    STS   ST_peek_value, rax
     mov   rax, [rdi + 88]
-    STS   S0_peek_ptr, rax
+    STS   ST_peek_ptr, rax
     mov   rax, [rdi + 96]
-    STS   S0_peek_len, rax
+    STS   ST_peek_len, rax
     mov   rax, [rdi + 104]
     mov   [rip + .Llex_priv + LP_depth], rax
     mov   rax, [rdi + 112]
@@ -1135,12 +1135,12 @@ s0_lex_restore:
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_tok_name
+# prim_tok_name
 #   purpose : name of a token kind for dumps/diagnostics ("EOF" "IDENT" "INT" "STR" "KW_FN" "OP_PLUS" ...,
 #             the T_* constant names without the T_ prefix; unknown kinds give "?").
 #   inputs  : RDI = kind.   outputs: RAX = pointer to a NUL-terminated string (read-only).   clobbers: RDI.
 # ---------------------------------------------------------------------------------------------------------------
-s0_tok_name:
+prim_tok_name:
     cmp   rdi, T_MAX
     jb    .Llex_tn_ok
     mov   edi, 4                        # a "?" slot
@@ -1152,7 +1152,7 @@ s0_tok_name:
 
 .ifndef RELEASE
 # ---------------------------------------------------------------------------------------------------------------
-# dump helpers (debug builds).  Output is buffered in .Llex_dbuf and flushed through s0_write_all(1, ...).
+# dump helpers (debug builds).  Output is buffered in .Llex_dbuf and flushed through prim_write_all(1, ...).
 # ---------------------------------------------------------------------------------------------------------------
 # .Llex_dflush: write the buffer to fd 1 and empty it. Failure => ERR_BOOT_006.
 .Llex_dflush:
@@ -1162,7 +1162,7 @@ s0_tok_name:
     mov   qword ptr [rip + .Llex_dn], 0
     mov   edi, 1
     lea   rsi, [rip + .Llex_dbuf]
-    call  s0_write_all
+    call  prim_write_all
     test  rax, rax
     jnz   .Llex_dfl_fail
 .Llex_dfl_done:
@@ -1354,27 +1354,27 @@ s0_tok_name:
     ret
 
 # ---------------------------------------------------------------------------------------------------------------
-# s0_dump_tokens (debug builds, --dump-tokens)
-#   purpose : initialise the lexer (s0_lex_init) and print every token, one per line, to fd 1, then the final EOF
-#             line (format: tests/stage0/lex/FORMAT.md).  Lexical errors exit through s0_fatal as usual; the
+# prim_dump_tokens (debug builds, --dump-tokens)
+#   purpose : initialise the lexer (prim_lex_init) and print every token, one per line, to fd 1, then the final EOF
+#             line (format: tests/primitive/lex/FORMAT.md).  Lexical errors exit through prim_fatal as usual; the
 #             diagnostic goes to stderr, the exit status is 1 and tokens still buffered are not written.
 #   outputs : none (returns after the EOF line).   clobbers: caller-saved registers.
 # ---------------------------------------------------------------------------------------------------------------
-s0_dump_tokens:
+prim_dump_tokens:
     push  rbx
     push  r12
     mov   qword ptr [rip + .Llex_dn], 0
-    call  s0_lex_init
+    call  prim_lex_init
 .Llex_dt_loop:
-    call  s0_lex_next
+    call  prim_lex_next
     mov   ebx, eax
     mov   edi, ebx
-    call  s0_tok_name
+    call  prim_tok_name
     mov   rdi, rax
     call  .Llex_dcstr
     mov   edi, 0x20
     call  .Llex_dputb
-    LDS   rdi, S0_tok_line
+    LDS   rdi, ST_tok_line
     call  .Llex_ddec
     cmp   ebx, T_IDENT
     je    .Llex_dt_ident
@@ -1398,31 +1398,31 @@ s0_dump_tokens:
     call  .Llex_dputb
     mov   edi, 0x78
     call  .Llex_dputb
-    LDS   rdi, S0_tok_value
+    LDS   rdi, ST_tok_value
     call  .Llex_dhex16
     mov   edi, 0x20
     call  .Llex_dputb
-    LDS   rdi, S0_tok_ptr
-    LDS   rsi, S0_tok_len
+    LDS   rdi, ST_tok_ptr
+    LDS   rsi, ST_tok_len
     call  .Llex_draw
     jmp   .Llex_dt_eol
 .Llex_dt_int:
     mov   edi, 0x20
     call  .Llex_dputb
-    LDS   rdi, S0_tok_value
+    LDS   rdi, ST_tok_value
     call  .Llex_ddec
     jmp   .Llex_dt_eol
 .Llex_dt_str:
     mov   edi, 0x20
     call  .Llex_dputb
-    LDS   rdi, S0_tok_len
+    LDS   rdi, ST_tok_len
     call  .Llex_ddec
     mov   edi, 0x20
     call  .Llex_dputb
     mov   edi, 0x22
     call  .Llex_dputb
-    LDS   rdi, S0_tok_ptr
-    LDS   rsi, S0_tok_len
+    LDS   rdi, ST_tok_ptr
+    LDS   rsi, ST_tok_len
     call  .Llex_desc
     mov   edi, 0x22
     call  .Llex_dputb
@@ -1431,9 +1431,9 @@ s0_dump_tokens:
 
 .ifdef SELFTEST
 # =============================================================================================================
-# s0_st_lex : lexer known-answer tests (run by s0_selftest_main).  Returns EAX = number of failed tests.
-# The tests drive the lexer on in-memory sources (S0 src fields and a private 4 KiB data pool are set up by
-# .Lst_setup); failing inputs cannot be tested in-process (s0_fatal exits) and are covered by tests/stage0/lex.
+# prim_st_lex : lexer known-answer tests (run by prim_selftest_main).  Returns EAX = number of failed tests.
+# The tests drive the lexer on in-memory sources (STATE src fields and a private 4 KiB data pool are set up by
+# .Lst_setup); failing inputs cannot be tested in-process (prim_fatal exits) and are covered by tests/primitive/lex.
 # =============================================================================================================
 .bss
 .balign 16
@@ -1463,15 +1463,15 @@ s0_dump_tokens:
 
 # .Lst_setup: RDI = source ptr, RSI = length, RDX = flags -> lexer initialised on that source
 .Lst_setup:
-    STS   S0_src_base, rdi
-    STS   S0_src_len, rsi
-    STS   S0_flags, rdx
+    STS   ST_src_base, rdi
+    STS   ST_src_len, rsi
+    STS   ST_flags, rdx
     lea   rax, [rip + .Lstlx_pool]
-    STS   S0_data_base, rax
-    STS   S0_data_cur, rax
+    STS   ST_data_base, rax
+    STS   ST_data_cur, rax
     add   rax, 4096
-    STS   S0_data_end, rax
-    jmp   s0_lex_init
+    STS   ST_data_end, rax
+    jmp   prim_lex_init
 
 # .Lst_expect: RDI = src, RSI = len, RDX = flags, RCX = kind list (bytes, 0-terminated; the 0 is the EOF kind)
 #   -> EAX = 1 when the token kinds match one by one (and the stream ends with EOF)
@@ -1480,7 +1480,7 @@ s0_dump_tokens:
     mov   rbx, rcx
     call  .Lst_setup
 .Lst_ex_l:
-    call  s0_lex_next
+    call  prim_lex_next
     movzx ecx, byte ptr [rbx]
     inc   rbx
     cmp   eax, ecx
@@ -1500,14 +1500,14 @@ s0_dump_tokens:
     push  rbx
     mov   rbx, 0xCBF29CE484222325
 .Lst_sig_l:
-    call  s0_lex_next
+    call  prim_lex_next
     mov   rcx, rax
     xor   rbx, rax
     imul  rbx, rbx, 0x1B3
-    LDS   rax, S0_tok_line
+    LDS   rax, ST_tok_line
     xor   rbx, rax
     imul  rbx, rbx, 0x1B3
-    LDS   rax, S0_tok_value
+    LDS   rax, ST_tok_value
     xor   rbx, rax
     imul  rbx, rbx, 0x1B3
     test  rcx, rcx
@@ -1521,7 +1521,7 @@ s0_dump_tokens:
     mov   esi, eax
     xor   eax, 1
     add   r12d, eax
-    jmp   s0_st_report
+    jmp   prim_st_report
 
 # LEXT name, flags, "source" (GAS string escapes), kind, kind, ... : lex and compare the kind stream
 .macro LEXT tname, flags, src, kinds:vararg
@@ -1557,7 +1557,7 @@ s0_dump_tokens:
     call  .Lst_setup
 .endm
 
-s0_st_lex:
+prim_st_lex:
     push  rbx
     push  r12
     push  r13
@@ -1576,14 +1576,14 @@ s0_st_lex:
 
     # IDENT value == FNV-1a64 of the name; known answer FNV("a") = 0xAF63DC4C8601EC8C
     SETUP .Lstx_a, 0
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_IDENT
     jne   .Lstx_h_bad
-    LDS   rax, S0_tok_value
+    LDS   rax, ST_tok_value
     mov   rcx, 0xAF63DC4C8601EC8C
     cmp   rax, rcx
     jne   .Lstx_h_bad
-    LDS   rax, S0_tok_len
+    LDS   rax, ST_tok_len
     cmp   rax, 1
     jne   .Lstx_h_bad
     mov   eax, 1
@@ -1596,32 +1596,32 @@ s0_st_lex:
 
     # integer values: 0xFFFF_FFFF_FFFF_FFFF, 0b1010_1010, 2^63, 2^64-1, 007, 0
     SETUP .Lstx_i, 0
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     cmp   rax, -1
     jne   .Lstx_i_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     cmp   rax, 170
     jne   .Lstx_i_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     mov   rcx, 0x8000000000000000
     cmp   rax, rcx
     jne   .Lstx_i_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     cmp   rax, -1
     jne   .Lstx_i_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     cmp   rax, 7
     jne   .Lstx_i_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_value
+    call  prim_lex_next
+    LDS   rax, ST_tok_value
     test  rax, rax
     jnz   .Lstx_i_bad
-    call  s0_lex_next
+    call  prim_lex_next
     test  eax, eax
     jnz   .Lstx_i_bad
     mov   eax, 1
@@ -1634,15 +1634,15 @@ s0_st_lex:
 
     # string decoding, NUL termination, pool offsets
     SETUP .Lstx_s, 0
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_STR
     jne   .Lstx_s_bad
-    LDS   rax, S0_tok_len
+    LDS   rax, ST_tok_len
     cmp   rax, 9
     jne   .Lstx_s_bad
-    LDS   rsi, S0_tok_ptr
-    LDS   rax, S0_tok_value
-    LDS   rdx, S0_data_base
+    LDS   rsi, ST_tok_ptr
+    LDS   rax, ST_tok_value
+    LDS   rdx, ST_data_base
     add   rdx, rax
     cmp   rsi, rdx
     jne   .Lstx_s_bad
@@ -1655,17 +1655,17 @@ s0_st_lex:
     inc   rcx
     cmp   rcx, 10                        # 9 bytes + NUL
     jb    .Lstx_s_cmp
-    call  s0_lex_next                    # ""
+    call  prim_lex_next                    # ""
     cmp   eax, T_STR
     jne   .Lstx_s_bad
-    LDS   rax, S0_tok_len
+    LDS   rax, ST_tok_len
     test  rax, rax
     jnz   .Lstx_s_bad
-    LDS   rax, S0_tok_value
+    LDS   rax, ST_tok_value
     cmp   rax, 10                        # right after the first string + its NUL
     jne   .Lstx_s_bad
-    call  s0_lex_next                    # "z"
-    LDS   rax, S0_tok_value
+    call  prim_lex_next                    # "z"
+    LDS   rax, ST_tok_value
     cmp   rax, 11
     jne   .Lstx_s_bad
     mov   eax, 1
@@ -1691,12 +1691,12 @@ s0_st_lex:
 
     # line numbers across comments: ident on line 5, EOF on line 6
     SETUP .Lstx_ln, 0
-    call  s0_lex_next
-    LDS   rax, S0_tok_line
+    call  prim_lex_next
+    LDS   rax, ST_tok_line
     cmp   rax, 5
     jne   .Lstx_ln_bad
-    call  s0_lex_next
-    LDS   rax, S0_tok_line
+    call  prim_lex_next
+    LDS   rax, ST_tok_line
     cmp   rax, 6
     jne   .Lstx_ln_bad
     mov   eax, 1
@@ -1709,59 +1709,59 @@ s0_st_lex:
 
     # peek / next / save / restore consistency on "a <- b\n;"
     SETUP .Lstx_p, 0
-    call  s0_lex_peek
+    call  prim_lex_peek
     cmp   eax, T_IDENT
     jne   .Lstx_p_bad
-    call  s0_lex_peek                    # idempotent
+    call  prim_lex_peek                    # idempotent
     cmp   eax, T_IDENT
     jne   .Lstx_p_bad
-    call  s0_lex_next                    # consumes the peeked IDENT
+    call  prim_lex_next                    # consumes the peeked IDENT
     cmp   eax, T_IDENT
     jne   .Lstx_p_bad
-    LDS   rax, S0_peek_valid
+    LDS   rax, ST_peek_valid
     test  rax, rax
     jnz   .Lstx_p_bad
     lea   rdi, [rip + .Lstlx_save]
-    call  s0_lex_save                    # state: current = a, nothing peeked
-    call  s0_lex_peek                    # peek "<-"
+    call  prim_lex_save                    # state: current = a, nothing peeked
+    call  prim_lex_peek                    # peek "<-"
     cmp   eax, T_OP_ASSIGN
     jne   .Lstx_p_bad
     lea   rdi, [rip + .Lstlx_save2]
-    call  s0_lex_save                    # state: current = a, peek = <-
-    call  s0_lex_next                    # <-
-    call  s0_lex_next                    # b
-    LDS   rax, S0_tok_len
+    call  prim_lex_save                    # state: current = a, peek = <-
+    call  prim_lex_next                    # <-
+    call  prim_lex_next                    # b
+    LDS   rax, ST_tok_len
     cmp   rax, 1
     jne   .Lstx_p_bad
     lea   rdi, [rip + .Lstlx_save2]
-    call  s0_lex_restore
-    call  s0_lex_next
+    call  prim_lex_restore
+    call  prim_lex_next
     cmp   eax, T_OP_ASSIGN
     jne   .Lstx_p_bad
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_IDENT
     jne   .Lstx_p_bad
     lea   rdi, [rip + .Lstlx_save]
-    call  s0_lex_restore                 # back to "current = a, no peek"
-    LDS   rax, S0_tok_kind
+    call  prim_lex_restore                 # back to "current = a, no peek"
+    LDS   rax, ST_tok_kind
     cmp   rax, T_IDENT
     jne   .Lstx_p_bad
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_OP_ASSIGN
     jne   .Lstx_p_bad
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_IDENT
     jne   .Lstx_p_bad
-    call  s0_lex_next
+    call  prim_lex_next
     cmp   eax, T_OP_SEMI
     jne   .Lstx_p_bad
-    LDS   rax, S0_tok_line
+    LDS   rax, ST_tok_line
     cmp   rax, 2
     jne   .Lstx_p_bad
-    call  s0_lex_next
+    call  prim_lex_next
     test  eax, eax
     jnz   .Lstx_p_bad
-    call  s0_lex_next                    # EOF repeats
+    call  prim_lex_next                    # EOF repeats
     test  eax, eax
     jnz   .Lstx_p_bad
     mov   eax, 1
@@ -1781,7 +1781,7 @@ s0_st_lex:
 
     # token names
     mov   edi, T_KW_FN
-    call  s0_tok_name
+    call  prim_tok_name
     lea   rdi, [rip + .Lstx_nm_fn]
     mov   rsi, rax
     xor   ecx, ecx

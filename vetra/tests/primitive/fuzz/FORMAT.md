@@ -1,8 +1,8 @@
-# tests/stage0/fuzz : seeded, reproducible fuzzing (plan layer L9)
+# tests/primitive/fuzz : seeded, reproducible fuzzing 
 
 `FUZZ_ITER=<n> FUZZ_SEED=<s> sh run.sh` (defaults 300 / 1; the full campaign is `FUZZ_ITER=20000`). Iteration `i` of seed `s`
 uses PRNG seed `s*1000003+i`, so any failure is reproducible with the same two variables (the label contains both).
-Iteration kinds (`i mod 6`): 0 byte-mutation of a random e2e/diag program, 1 byte-mutation of a diag program, 2 a generated
+Iteration kinds (`i mod 6`): 0 byte-mutation of a random end_to_end/diag program, 1 byte-mutation of a diag program, 2 a generated
 valid program (`gen_prog.awk`), 3 random bytes (`gen_bytes.awk`), 4 token soup (`gen_soup.awk`), 5 byte-mutation of a generated
 program.
 

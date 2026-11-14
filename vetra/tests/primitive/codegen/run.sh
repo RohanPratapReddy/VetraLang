@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/stage0/codegen/run.sh : layer "codegen" = byte-level goldens of the emitted code (debug flag --dump-code).
-# NAME.vtra is compiled with $STAGE0_DEBUG ... --dump-code; stdout is the code buffer as hex.  NAME.hex holds the expected
+# tests/primitive/codegen/run.sh : layer "codegen" = byte-level goldens of the emitted code (debug flag --dump-code).
+# NAME.vtra is compiled with $PRIMITIVE_DEBUG ... --dump-code; stdout is the code buffer as hex.  NAME.hex holds the expected
 # bytes of everything AFTER the 93-byte runtime prelude (annotated `HEX # instruction` lines, see gen_cases.py; the
 # annotations are stripped here).  The prelude itself (_start stub + rt_trap) is checked once (test "prelude").
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,7 @@ first=1
 for src in "$HERE"/*.vtra; do
     n=$(basename "$src" .vtra)
     [ -f "$HERE/$n.hex" ] || { t_fail "$n" "no .hex golden"; continue; }
-    t_exec_in "$HERE" "$STAGE0_DEBUG" "$n.vtra" -o "$T_DIR/o.bin" --dump-code
+    t_exec_in "$HERE" "$PRIMITIVE_DEBUG" "$n.vtra" -o "$T_DIR/o.bin" --dump-code
     if [ "$T_RC" != 0 ]; then t_fail "$n" "compile failed rc=$T_RC: $(head -c 200 "$T_DIR/err" | tr '\n' '|')"; continue; fi
     got=$(tr -d '\n ' < "$T_DIR/out")
     want=$(sed 's/#.*//' "$HERE/$n.hex" | tr -d '\n \t' | tr 'A-F' 'a-f')

@@ -1,47 +1,47 @@
 # =============================================================================
-# 08_symtab.inc : symbol table (open addressing), scopes, struct/field records (master 15.3, plan 5.4, D-3)
+# symbols.inc : symbol table (open addressing), scopes, struct/field records (master 15.3, D-3)
 #
-# Table: S0_sym_base, S0_sym_cap 64-byte slots (cap is a power of two), linear probing, never deletes.
+# Table: ST_sym_base, ST_sym_cap 64-byte slots (cap is a power of two), linear probing, never deletes.
 # A slot is EMPTY iff its SYM_KIND qword is 0 (the arena is zero-filled); every inserted record therefore has a
-# non-zero kind (SYM_FN..SYM_FIELD).  Load factor is capped at 50%: inserting when S0_sym_count >= cap/2 is
+# non-zero kind (SYM_FN..SYM_FIELD).  Load factor is capped at 50%: inserting when ST_sym_count >= cap/2 is
 # ERR_BOOT_002 (region message with the --arena-mb hint), so a probe always meets an empty slot.
 #
-# Key of a symbol = s0_hash_mix(name hash, scope) (hash ^ scope*golden; scope 0 = globals keeps the hash).  The KEY
+# Key of a symbol = prim_hash_mix(name hash, scope) (hash ^ scope*golden; scope 0 = globals keeps the hash).  The KEY
 # is what SYM_HASH holds.  Two names are the same symbol iff key AND length AND the identifier TEXT are equal; the
-# text is compared against the source region (SYM_NAMEOFF is an offset from S0_src_base), never the hash alone.
+# text is compared against the source region (SYM_NAMEOFF is an offset from ST_src_base), never the hash alone.
 # Same name + same key implies same scope (the mix multiplier is odd, so scope -> mix is injective).
 #
 # Scope ids: 0 = global; function ordinal (small, from 1) for locals/params; STRUCT scope for the fields of a struct
-# = 2^32 + (slot index of the struct record) (s0_scope_of_struct), so the two id spaces can never collide.
-# The "symbol id" of a record is its slot index (s0_sym_index_of); it is stable (no deletion, no rehash) and
+# = 2^32 + (slot index of the struct record) (prim_scope_of_struct), so the two id spaces can never collide.
+# The "symbol id" of a record is its slot index (prim_sym_index_of); it is stable (no deletion, no rehash) and
 # deterministic (FNV is fixed), and it is what SYM_TYPE's high 32 bits / fix-up function label ids refer to.
 #
-# Local labels: .Lsy_*   Tests: s0_st_symtab_part (SELFTEST, called by s0_st_emit in 09_emit.inc).
+# Local labels: .Lsy_*   Tests: prim_st_symtab_part (SELFTEST, called by prim_st_emit in emitter.inc).
 # =============================================================================
 .text
 
-# s0_sym_find : RDI = name hash (FNV-1a64), RSI = scope id, RDX = name ptr (source text), RCX = name length
+# prim_sym_find : RDI = name hash (FNV-1a64), RSI = scope id, RDX = name ptr (source text), RCX = name length
 #   -> RAX = record address, or 0 when absent.
-#   Probes from s0_sym_index(key, cap) linearly; stops at the first empty slot.  Name text compared bytewise.
+#   Probes from prim_sym_index(key, cap) linearly; stops at the first empty slot.  Name text compared bytewise.
 #   Clobbers RCX RDX RSI RDI R8-R11 (callee-saved registers preserved).  Errors: none.
-s0_sym_find:
+prim_sym_find:
     push  rbx
     push  r12
     push  r13
     mov   r12, rdx                      # name ptr
-    mov   r9, rcx                       # name len (s0_hash_mix / s0_sym_index do not touch R9)
-    call  s0_hash_mix                   # RAX = key
+    mov   r9, rcx                       # name len (prim_hash_mix / prim_sym_index do not touch R9)
+    call  prim_hash_mix                   # RAX = key
     mov   rbx, rax
-    LDS   rsi, S0_sym_cap
+    LDS   rsi, ST_sym_cap
     test  rsi, rsi
     jz    .Lsy_f_none
     mov   r13, rsi                      # probe budget = cap
     mov   rdi, rbx
-    call  s0_sym_index                  # RAX = initial slot
-    LDS   r10, S0_sym_base
-    LDS   r11, S0_sym_cap
+    call  prim_sym_index                  # RAX = initial slot
+    LDS   r10, ST_sym_base
+    LDS   r11, ST_sym_cap
     dec   r11                           # slot mask
-    LDS   r8, S0_src_base
+    LDS   r8, ST_src_base
 .Lsy_f_probe:
     mov   rdx, rax
     shl   rdx, 6
@@ -79,20 +79,20 @@ s0_sym_find:
     pop   rbx
     ret
 
-# s0_sym_insert : RDI = kind (SYM_FN..SYM_FIELD, must be non-zero), RSI = name hash, RDX = scope id,
+# prim_sym_insert : RDI = kind (SYM_FN..SYM_FIELD, must be non-zero), RSI = name hash, RDX = scope id,
 #   RCX = name ptr (pointer INTO the source region), R8 = name length
-#   -> RAX = the new record: all qwords zero except SYM_HASH (= key), SYM_KIND, SYM_NAMEOFF (= ptr - S0_src_base),
-#   SYM_NAMELEN.  S0_sym_count is incremented.  The caller checks for redefinition with s0_sym_find first.
-#   Errors: S0_sym_count >= S0_sym_cap/2 (50% load) -> ERR_BOOT_002 (region SYM full, --arena-mb hint), before any store.
+#   -> RAX = the new record: all qwords zero except SYM_HASH (= key), SYM_KIND, SYM_NAMEOFF (= ptr - ST_src_base),
+#   SYM_NAMELEN.  ST_sym_count is incremented.  The caller checks for redefinition with prim_sym_find first.
+#   Errors: ST_sym_count >= ST_sym_cap/2 (50% load) -> ERR_BOOT_002 (region SYM full, --arena-mb hint), before any store.
 #   Clobbers RCX RDX RSI RDI R8-R11.
-s0_sym_insert:
+prim_sym_insert:
     push  rbx
     push  r12
     push  r13
     push  r14
-    LDS   rax, S0_sym_cap
+    LDS   rax, ST_sym_cap
     shr   rax, 1
-    LDS   r9, S0_sym_count
+    LDS   r9, ST_sym_count
     cmp   r9, rax
     jae   .Lsy_i_full
     mov   r12, rdi                      # kind
@@ -100,13 +100,13 @@ s0_sym_insert:
     mov   r14, r8                       # name len
     mov   rdi, rsi                      # hash
     mov   rsi, rdx                      # scope
-    call  s0_hash_mix
+    call  prim_hash_mix
     mov   rbx, rax                      # key
-    LDS   rsi, S0_sym_cap
+    LDS   rsi, ST_sym_cap
     mov   rdi, rbx
-    call  s0_sym_index                  # RAX = initial slot
-    LDS   r10, S0_sym_base
-    LDS   r11, S0_sym_cap
+    call  prim_sym_index                  # RAX = initial slot
+    LDS   r10, ST_sym_base
+    LDS   r11, ST_sym_cap
     dec   r11
 .Lsy_i_probe:
     mov   rdx, rax
@@ -125,13 +125,13 @@ s0_sym_insert:
     mov   qword ptr [rdx + SYM_TYPE], rax
     mov   qword ptr [rdx + SYM_HASH], rbx
     mov   qword ptr [rdx + SYM_KIND], r12
-    LDS   rax, S0_src_base
+    LDS   rax, ST_src_base
     sub   r13, rax
     mov   qword ptr [rdx + SYM_NAMEOFF], r13
     mov   qword ptr [rdx + SYM_NAMELEN], r14
-    LDS   rax, S0_sym_count
+    LDS   rax, ST_sym_count
     inc   rax
-    STS   S0_sym_count, rax
+    STS   ST_sym_count, rax
     mov   rax, rdx
     pop   r14
     pop   r13
@@ -140,74 +140,74 @@ s0_sym_insert:
     ret
 .Lsy_i_full:
     mov   edi, REG_SYM
-    jmp   s0_fail_region                # never returns
+    jmp   prim_fail_region                # never returns
 
-# s0_sym_lookup : RDI = name hash, RSI = name ptr, RDX = name length
-#   -> RAX = record found in scope S0_scope, else in scope 0 (globals), else 0.
+# prim_sym_lookup : RDI = name hash, RSI = name ptr, RDX = name length
+#   -> RAX = record found in scope ST_scope, else in scope 0 (globals), else 0.
 #   Clobbers RCX RDX RSI RDI R8-R11.  Errors: none.
-s0_sym_lookup:
+prim_sym_lookup:
     push  r12
     push  r13
     push  r14
     mov   r12, rdi
     mov   r13, rsi
     mov   r14, rdx
-    LDS   rsi, S0_scope
+    LDS   rsi, ST_scope
     mov   rdx, r13
     mov   rcx, r14
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     jnz   .Lsy_l_ret
-    LDS   rsi, S0_scope
+    LDS   rsi, ST_scope
     test  rsi, rsi
     jz    .Lsy_l_ret                    # already searched scope 0
     mov   rdi, r12
     xor   esi, esi
     mov   rdx, r13
     mov   rcx, r14
-    call  s0_sym_find
+    call  prim_sym_find
 .Lsy_l_ret:
     pop   r14
     pop   r13
     pop   r12
     ret
 
-# s0_sym_index_of : RDI = record -> RAX = symbol id (slot index of the record).  Clobbers RAX only.
-s0_sym_index_of:
+# prim_sym_index_of : RDI = record -> RAX = symbol id (slot index of the record).  Clobbers RAX only.
+prim_sym_index_of:
     mov   rax, rdi
-    LDS   rdx, S0_sym_base
+    LDS   rdx, ST_sym_base
     sub   rax, rdx
     shr   rax, 6
     ret
 
-# s0_sym_rec_at : RDI = symbol id (slot index) -> RAX = record address, or 0 if id >= S0_sym_cap.
-#   The record may be empty (kind 0); callers use ids obtained from s0_sym_index_of.  Clobbers RDX.
-s0_sym_rec_at:
+# prim_sym_rec_at : RDI = symbol id (slot index) -> RAX = record address, or 0 if id >= ST_sym_cap.
+#   The record may be empty (kind 0); callers use ids obtained from prim_sym_index_of.  Clobbers RDX.
+prim_sym_rec_at:
     xor   eax, eax
-    LDS   rdx, S0_sym_cap
+    LDS   rdx, ST_sym_cap
     cmp   rdi, rdx
     jae   .Lsy_r_ret
     mov   rax, rdi
     shl   rax, 6
-    LDS   rdx, S0_sym_base
+    LDS   rdx, ST_sym_base
     add   rax, rdx
 .Lsy_r_ret:
     ret
 
-# s0_scope_of_struct : RDI = struct record -> RAX = scope id of its fields = 2^32 + symbol id (never equals a
+# prim_scope_of_struct : RDI = struct record -> RAX = scope id of its fields = 2^32 + symbol id (never equals a
 #   function ordinal).  Clobbers RDX.
-s0_scope_of_struct:
-    call  s0_sym_index_of
+prim_scope_of_struct:
+    call  prim_sym_index_of
     mov   rdx, 0x100000000
     or    rax, rdx
     ret
 
-# s0_struct_add_field : RDI = struct record, RSI = field name hash, RDX = name ptr, RCX = name length
+# prim_struct_add_field : RDI = struct record, RSI = field name hash, RDX = name ptr, RCX = name length
 #   -> RAX = new SYM_FIELD record (in the struct's scope), or 0 when the struct already has a field of that name.
 #   The field gets SYM_ADDR = byte offset = struct SYM_SIZE before the call (8 * field index; fields are 8 bytes,
 #   master 2.1); struct SYM_SIZE += 8 and SYM_NPARAM (field count) += 1.  SYM_TYPE of the field is left 0 for the caller.
 #   Errors: table full -> ERR_BOOT_002.  Clobbers RCX RDX RSI RDI R8-R11.
-s0_struct_add_field:
+prim_struct_add_field:
     push  rbx
     push  r12
     push  r13
@@ -217,13 +217,13 @@ s0_struct_add_field:
     mov   r12, rsi
     mov   r13, rdx
     mov   r14, rcx
-    call  s0_scope_of_struct
+    call  prim_scope_of_struct
     mov   r15, rax                      # field scope
     mov   rdi, r12
     mov   rsi, r15
     mov   rdx, r13
     mov   rcx, r14
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     jnz   .Lsy_a_dup
     mov   edi, SYM_FIELD
@@ -231,7 +231,7 @@ s0_struct_add_field:
     mov   rdx, r15
     mov   rcx, r13
     mov   r8, r14
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   rcx, qword ptr [rbx + SYM_SIZE]
     mov   qword ptr [rax + SYM_ADDR], rcx
     add   rcx, 8
@@ -248,32 +248,32 @@ s0_struct_add_field:
     pop   rbx
     ret
 
-# s0_struct_find_field : RDI = struct record, RSI = field name hash, RDX = name ptr, RCX = name length
+# prim_struct_find_field : RDI = struct record, RSI = field name hash, RDX = name ptr, RCX = name length
 #   -> RAX = field record or 0.  Clobbers RCX RDX RSI RDI R8-R11.
-s0_struct_find_field:
+prim_struct_find_field:
     push  r12
     push  r13
     push  r14
     mov   r12, rsi
     mov   r13, rdx
     mov   r14, rcx
-    call  s0_scope_of_struct
+    call  prim_scope_of_struct
     mov   rdi, r12
     mov   rsi, rax
     mov   rdx, r13
     mov   rcx, r14
-    call  s0_sym_find
+    call  prim_sym_find
     pop   r14
     pop   r13
     pop   r12
     ret
 
 .ifndef RELEASE
-# s0_dump_symbols : debug dump to fd 1 of every live symbol, in SLOT order (deterministic: fixed hash), one line:
+# prim_dump_symbols : debug dump to fd 1 of every live symbol, in SLOT order (deterministic: fixed hash), one line:
 #   <kind> <name> key=0x<16 hex> addr=<signed dec> size=<dec> np=<dec> type=<dec>\n
 #   kind is fn|struct|buf|local|param|field (or k<number>).  Used by --dump-symbols (the integrator wires it).
 #   Clobbers everything caller-saved.  Errors: none (a failed write ends the dump).
-s0_dump_symbols:
+prim_dump_symbols:
     push  rbx
     push  r12
     push  r13
@@ -281,12 +281,12 @@ s0_dump_symbols:
     sub   rsp, 320
     xor   r12d, r12d                    # slot index
 .Lsy_d_slot:
-    LDS   rax, S0_sym_cap
+    LDS   rax, ST_sym_cap
     cmp   r12, rax
     jae   .Lsy_d_done
     mov   rbx, r12
     shl   rbx, 6
-    LDS   rax, S0_sym_base
+    LDS   rax, ST_sym_base
     add   rbx, rax                      # record
     inc   r12
     mov   rax, qword ptr [rbx + SYM_KIND]
@@ -318,7 +318,7 @@ s0_dump_symbols:
     jbe   .Lsy_d_nl
     mov   ecx, 96
 .Lsy_d_nl:
-    LDS   rsi, S0_src_base
+    LDS   rsi, ST_src_base
     add   rsi, qword ptr [rbx + SYM_NAMEOFF]
     xor   edx, edx
 .Lsy_d_nc:
@@ -471,10 +471,10 @@ s0_dump_symbols:
 .endif
 
 # -----------------------------------------------------------------------------
-# Self-test of the symbol table (SELFTEST only).  s0_st_symtab_part -> EAX = number of failed tests.
-# Uses a private scratch table and scratch source buffer (.bss at the end of this file) and points S0_sym_*,
-# S0_src_base, S0_scope at them; s0_st_emit (09_emit.inc) saves/restores the whole S0 block around the call.
-# The fatal cases (table full, 16,385th insert) are exercised by tests/stage0/symtab/run.sh through the driver.
+# Self-test of the symbol table (SELFTEST only).  prim_st_symtab_part -> EAX = number of failed tests.
+# Uses a private scratch table and scratch source buffer (.bss at the end of this file) and points ST_sym_*,
+# ST_src_base, ST_scope at them; prim_st_emit (emitter.inc) saves/restores the whole STATE block around the call.
+# The fatal cases (table full, 16,385th insert) are exercised by tests/primitive/symtab/run.sh through the driver.
 # -----------------------------------------------------------------------------
 .ifdef SELFTEST
 .set SYT_CAP, 32768                       # slots (2 MiB) = default symbol region at --arena-mb 17
@@ -498,13 +498,13 @@ s0_dump_symbols:
     .popsection
 .endm
 
-# .Lsyt_check : EDI = 1 pass / 0 fail, RSI = test name -> prints via s0_st_report, counts failures. Preserves RBX R12-R15.
+# .Lsyt_check : EDI = 1 pass / 0 fail, RSI = test name -> prints via prim_st_report, counts failures. Preserves RBX R12-R15.
 .Lsyt_check:
     push  rbx
     mov   ebx, edi
     mov   rdi, rsi
     mov   esi, ebx
-    call  s0_st_report
+    call  prim_st_report
     test  ebx, ebx
     jnz   .Lsyt_c_ok
     inc   qword ptr [rip + .Lsyt_fails]
@@ -512,7 +512,7 @@ s0_dump_symbols:
     pop   rbx
     ret
 
-# .Lsyt_reset : zero the scratch table and point S0 at it (empty table, scope 0, scratch source).
+# .Lsyt_reset : zero the scratch table and point STATE at it (empty table, scope 0, scratch source).
 .Lsyt_reset:
     lea   rdi, [rip + .Lsyt_table]
     mov   ecx, SYT_CAP * 8
@@ -522,14 +522,14 @@ s0_dump_symbols:
     dec   ecx
     jnz   .Lsyt_z
     lea   rax, [rip + .Lsyt_table]
-    STS   S0_sym_base, rax
+    STS   ST_sym_base, rax
     mov   eax, SYT_CAP
-    STS   S0_sym_cap, rax
+    STS   ST_sym_cap, rax
     xor   eax, eax
-    STS   S0_sym_count, rax
-    STS   S0_scope, rax
+    STS   ST_sym_count, rax
+    STS   ST_scope, rax
     lea   rax, [rip + .Lsyt_src]
-    STS   S0_src_base, rax
+    STS   ST_src_base, rax
     ret
 
 # .Lsyt_name : RDI = index, RSI = destination -> RAX = length of the text "n<decimal index>" written there.
@@ -573,7 +573,7 @@ s0_dump_symbols:
     pop   rdi
     xor   edx, edx
     lea   rcx, [r13 + r14]
-    jmp   s0_sym_insert
+    jmp   prim_sym_insert
 
 # .Lsyt_find_forced : find "n<R12>" at src + R14 with forced hash RSI (scope 0) -> RAX.
 .Lsyt_find_forced:
@@ -585,9 +585,9 @@ s0_dump_symbols:
     pop   rdi
     xor   esi, esi
     lea   rdx, [r13 + r14]
-    jmp   s0_sym_find
+    jmp   prim_sym_find
 
-s0_st_symtab_part:
+prim_st_symtab_part:
     push  rbx
     push  r12
     push  r13
@@ -602,16 +602,16 @@ s0_st_symtab_part:
     mov   word ptr [r13 + 4], 0x7a79          # "yz"
     mov   rdi, r13
     mov   esi, 4
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   r14, rax                            # hash("empx")
     mov   edi, SYM_FN
     mov   rsi, r14
     xor   edx, edx
     mov   rcx, r13
     mov   r8d, 4
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   r15, rax                            # record "empx" (global)
-    LDS   rax, S0_sym_count
+    LDS   rax, ST_sym_count
     cmp   rax, 1
     RPT_E count1
     xor   edi, edi
@@ -634,14 +634,14 @@ s0_st_symtab_part:
     xor   esi, esi
     mov   rdx, r13
     mov   ecx, 4
-    call  s0_sym_find
+    call  prim_sym_find
     cmp   rax, r15
     RPT_E find_hit
     mov   rdi, r14                            # same hash, other text and length
     xor   esi, esi
     lea   rdx, [r13 + 4]
     mov   ecx, 2
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E find_absent_len
     # same length, same hash, different text
@@ -650,7 +650,7 @@ s0_st_symtab_part:
     xor   esi, esi
     lea   rdx, [r13 + 16]
     mov   ecx, 4
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E find_absent_text
     # two names with an IDENTICAL hash value are both stored and found by text
@@ -659,7 +659,7 @@ s0_st_symtab_part:
     xor   edx, edx
     lea   rcx, [r13 + 4]
     mov   r8d, 2
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   r12, rax                            # "yz" with the hash of "empx"
     xor   edi, edi
     cmp   r12, r15
@@ -669,14 +669,14 @@ s0_st_symtab_part:
     xor   esi, esi
     lea   rdx, [r13 + 4]
     mov   ecx, 2
-    call  s0_sym_find
+    call  prim_sym_find
     cmp   rax, r12
     RPT_E samehash_find_second
     mov   rdi, r14
     xor   esi, esi
     mov   rdx, r13
     mov   ecx, 4
-    call  s0_sym_find
+    call  prim_sym_find
     cmp   rax, r15
     RPT_E samehash_find_first
     # ---- scope mixing --------------------------------------------------------------------------------------
@@ -685,7 +685,7 @@ s0_st_symtab_part:
     mov   edx, 3
     mov   rcx, r13
     mov   r8d, 4
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   r12, rax                            # "empx" in scope 3
     cmp   r12, r15
     setne al
@@ -695,54 +695,54 @@ s0_st_symtab_part:
     mov   esi, 3
     mov   rdx, r13
     mov   ecx, 4
-    call  s0_sym_find
+    call  prim_sym_find
     cmp   rax, r12
     RPT_E scope3_find
     mov   rdi, r14
     mov   esi, 5
     mov   rdx, r13
     mov   ecx, 4
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E scope5_find_none
     mov   eax, 3
-    STS   S0_scope, rax
+    STS   ST_scope, rax
     mov   rdi, r14
     mov   rsi, r13
     mov   edx, 4
-    call  s0_sym_lookup
+    call  prim_sym_lookup
     cmp   rax, r12
     RPT_E lookup_local_first
     mov   eax, 4
-    STS   S0_scope, rax
+    STS   ST_scope, rax
     mov   rdi, r14
     mov   rsi, r13
     mov   edx, 4
-    call  s0_sym_lookup
+    call  prim_sym_lookup
     cmp   rax, r15
     RPT_E lookup_falls_to_global
     xor   eax, eax
-    STS   S0_scope, rax
+    STS   ST_scope, rax
     mov   rdi, r14
     mov   rsi, r13
     mov   edx, 4
-    call  s0_sym_lookup
+    call  prim_sym_lookup
     cmp   rax, r15
     RPT_E lookup_scope0
     mov   edi, 0x1234
     mov   rsi, r13
     mov   edx, 4
-    call  s0_sym_lookup
+    call  prim_sym_lookup
     test  rax, rax
     RPT_E lookup_miss
     mov   rdi, r15
-    call  s0_sym_index_of
+    call  prim_sym_index_of
     mov   rdi, rax
-    call  s0_sym_rec_at
+    call  prim_sym_rec_at
     cmp   rax, r15
     RPT_E index_rec_roundtrip
     mov   edi, SYT_CAP
-    call  s0_sym_rec_at
+    call  prim_sym_rec_at
     test  rax, rax
     RPT_E rec_at_out_of_range
 
@@ -753,41 +753,41 @@ s0_st_symtab_part:
     mov   byte ptr [r13 + 4], 'Q'
     lea   rdi, [r13]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   edi, SYM_STRUCT
     mov   rsi, rax
     xor   edx, edx
     mov   rcx, r13
     mov   r8d, 1
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   r15, rax                            # struct P
     lea   rdi, [r13 + 4]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   edi, SYM_STRUCT
     mov   rsi, rax
     xor   edx, edx
     lea   rcx, [r13 + 4]
     mov   r8d, 1
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   r12, rax                            # struct Q
     lea   rdi, [r13 + 1]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   qword ptr [rip + .Lsyt_hx], rax
     lea   rdi, [r13 + 2]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   qword ptr [rip + .Lsyt_hy], rax
     lea   rdi, [r13 + 3]
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   qword ptr [rip + .Lsyt_hz], rax
     mov   rdi, r15
     mov   rsi, qword ptr [rip + .Lsyt_hx]
     lea   rdx, [r13 + 1]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     xor   edi, edi
     test  rax, rax
     jz    .Lsyt_s1
@@ -802,7 +802,7 @@ s0_st_symtab_part:
     mov   rsi, qword ptr [rip + .Lsyt_hy]
     lea   rdx, [r13 + 2]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     xor   edi, edi
     test  rax, rax
     jz    .Lsyt_s2
@@ -815,7 +815,7 @@ s0_st_symtab_part:
     mov   rsi, qword ptr [rip + .Lsyt_hz]
     lea   rdx, [r13 + 3]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     xor   edi, edi
     test  rax, rax
     jz    .Lsyt_s3
@@ -836,7 +836,7 @@ s0_st_symtab_part:
     mov   rsi, qword ptr [rip + .Lsyt_hy]
     lea   rdx, [r13 + 2]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     xor   edi, edi
     test  rax, rax
     jnz   .Lsyt_s5
@@ -849,7 +849,7 @@ s0_st_symtab_part:
     mov   rsi, qword ptr [rip + .Lsyt_hy]
     lea   rdx, [r13 + 2]
     mov   ecx, 1
-    call  s0_struct_add_field
+    call  prim_struct_add_field
     xor   edi, edi
     test  rax, rax
     jz    .Lsyt_s6
@@ -862,7 +862,7 @@ s0_st_symtab_part:
     mov   rsi, qword ptr [rip + .Lsyt_hy]
     lea   rdx, [r13 + 2]
     mov   ecx, 1
-    call  s0_struct_find_field
+    call  prim_struct_find_field
     xor   edi, edi
     test  rax, rax
     jz    .Lsyt_s7
@@ -875,21 +875,21 @@ s0_st_symtab_part:
     xor   esi, esi
     lea   rdx, [r13 + 1]
     mov   ecx, 1
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E field_not_global
     mov   rdi, r12                            # Q has no x
     mov   rsi, qword ptr [rip + .Lsyt_hx]
     lea   rdx, [r13 + 1]
     mov   ecx, 1
-    call  s0_struct_find_field
+    call  prim_struct_find_field
     test  rax, rax
     RPT_E field_absent_in_other
     mov   rdi, r15
-    call  s0_scope_of_struct
+    call  prim_scope_of_struct
     mov   r14, rax
     mov   rdi, r12
-    call  s0_scope_of_struct
+    call  prim_scope_of_struct
     xor   edi, edi
     cmp   rax, r14
     je    .Lsyt_s8
@@ -914,18 +914,18 @@ s0_st_symtab_part:
     mov   r15, rax
     lea   rdi, [r13 + r14]
     mov   rsi, r15
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rsi, rax
     mov   edi, SYM_BUF
     xor   edx, edx
     lea   rcx, [r13 + r14]
     mov   r8, r15
-    call  s0_sym_insert
+    call  prim_sym_insert
     add   r14, 16
     inc   r12
     cmp   r12, 16384
     jb    .Lsyt_fill
-    LDS   rax, S0_sym_count
+    LDS   rax, ST_sym_count
     cmp   rax, 16384
     RPT_E fill_16384_count
     xor   r12d, r12d
@@ -938,12 +938,12 @@ s0_st_symtab_part:
     mov   rbx, rax
     lea   rdi, [r13 + r14]
     mov   rsi, rbx
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rdi, rax
     xor   esi, esi
     lea   rdx, [r13 + r14]
     mov   rcx, rbx
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     jnz   .Lsyt_fa_hit
     inc   r15
@@ -968,17 +968,17 @@ s0_st_symtab_part:
     mov   rbx, rax
     mov   rdi, r13
     mov   rsi, rbx
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   rdi, rax
     xor   esi, esi
     mov   rdx, r13
     mov   rcx, rbx
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E fill_absent_not_found
 
     # ---- collision torture 1: 8,000 symbols whose KEYS all start probing at the same slot ------------------
-    #      key = (i << 32) | (i ^ 0x123)  ->  s0_sym_index folds to 0x123 for every i
+    #      key = (i << 32) | (i ^ 0x123)  ->  prim_sym_index folds to 0x123 for every i
     call  .Lsyt_reset
     lea   r13, [rip + .Lsyt_src]
     xor   r12d, r12d
@@ -1050,7 +1050,7 @@ s0_st_symtab_part:
     xor   esi, esi
     lea   rdx, [r13 + 8000*16 + 64]
     mov   ecx, 2
-    call  s0_sym_find
+    call  prim_sym_find
     test  rax, rax
     RPT_E torture_same_key_other_text
 
@@ -1099,7 +1099,7 @@ s0_st_symtab_part:
     mov   byte ptr [r13], 'v'
     mov   rdi, r13
     mov   esi, 1
-    call  s0_fnv1a64
+    call  prim_fnv1a64
     mov   r14, rax
     xor   r12d, r12d                          # scope
     xor   r15d, r15d                          # failures
@@ -1109,13 +1109,13 @@ s0_st_symtab_part:
     mov   rdx, r12
     mov   rcx, r13
     mov   r8d, 1
-    call  s0_sym_insert
+    call  prim_sym_insert
     mov   rbx, rax
     mov   rdi, r14
     mov   rsi, r12
     mov   rdx, r13
     mov   ecx, 1
-    call  s0_sym_find
+    call  prim_sym_find
     cmp   rax, rbx
     je    .Lsyt_sc_ok
     inc   r15
@@ -1123,7 +1123,7 @@ s0_st_symtab_part:
     inc   r12
     cmp   r12, 64
     jb    .Lsyt_sc
-    LDS   rax, S0_sym_count
+    LDS   rax, ST_sym_count
     cmp   rax, 64
     jne   .Lsyt_sc_bad
     test  r15, r15

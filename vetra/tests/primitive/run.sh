@@ -1,17 +1,17 @@
 #!/bin/sh
-# tests/stage0/run.sh : the single Stage-0 test runner (POSIX sh + coreutils + binutils + awk).
-# Usage: sh tests/stage0/run.sh [layer ...]          (default: every tests/stage0/*/run.sh, in name order)
-# Builds release/debug/selftest binaries with bootstrap/stage0/build.sh into a temp dir unless STAGE0, STAGE0_DEBUG and
-# STAGE0_SELFTEST are all preset (any single preset one is kept, the others are built). Exports STAGE0, STAGE0_DEBUG,
-# STAGE0_SELFTEST and TMPDIR (a private scratch dir, removed on exit). Prints each layer's failures and a summary.
+# tests/primitive/run.sh : the single primitive test runner (POSIX sh + coreutils + binutils + awk).
+# Usage: sh tests/primitive/run.sh [layer ...]          (default: every tests/primitive/*/run.sh, in name order)
+# Builds release/debug/selftest binaries with bootstrap/primitive/build.sh into a temp dir unless PRIMITIVE, PRIMITIVE_DEBUG and
+# PRIMITIVE_SELFTEST are all preset (any single preset one is kept, the others are built). Exports PRIMITIVE, PRIMITIVE_DEBUG,
+# PRIMITIVE_SELFTEST and TMPDIR (a private scratch dir, removed on exit). Prints each layer's failures and a summary.
 # Exit 0 only if every layer exited 0 and at least one layer ran.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-BUILD=$ROOT/bootstrap/stage0/build.sh
+BUILD=$ROOT/bootstrap/primitive/build.sh
 
 base_tmp=${TMPDIR:-/tmp}
 mkdir -p "$base_tmp" || exit 99
-RUN_DIR=$(mktemp -d "$base_tmp/stage0-tests.XXXXXX") || exit 99
+RUN_DIR=$(mktemp -d "$base_tmp/primitive-tests.XXXXXX") || exit 99
 trap 'rm -rf "$RUN_DIR"' EXIT
 trap 'exit 130' INT TERM
 TMPDIR=$RUN_DIR/tmp
@@ -19,16 +19,16 @@ mkdir -p "$TMPDIR"
 export TMPDIR
 
 [ -f "$BUILD" ] || { echo "run.sh: build.sh not found at $BUILD" >&2; exit 99; }
-if [ -z "${STAGE0:-}" ]; then
-    STAGE0=$(sh "$BUILD" release "$RUN_DIR/build") || { echo "run.sh: release build FAILED" >&2; exit 1; }
+if [ -z "${PRIMITIVE:-}" ]; then
+    PRIMITIVE=$(sh "$BUILD" release "$RUN_DIR/build") || { echo "run.sh: release build FAILED" >&2; exit 1; }
 fi
-if [ -z "${STAGE0_DEBUG:-}" ]; then
-    STAGE0_DEBUG=$(sh "$BUILD" debug "$RUN_DIR/build") || { echo "run.sh: debug build FAILED" >&2; exit 1; }
+if [ -z "${PRIMITIVE_DEBUG:-}" ]; then
+    PRIMITIVE_DEBUG=$(sh "$BUILD" debug "$RUN_DIR/build") || { echo "run.sh: debug build FAILED" >&2; exit 1; }
 fi
-if [ -z "${STAGE0_SELFTEST:-}" ]; then
-    STAGE0_SELFTEST=$(sh "$BUILD" selftest "$RUN_DIR/build") || { echo "run.sh: selftest build FAILED" >&2; exit 1; }
+if [ -z "${PRIMITIVE_SELFTEST:-}" ]; then
+    PRIMITIVE_SELFTEST=$(sh "$BUILD" selftest "$RUN_DIR/build") || { echo "run.sh: selftest build FAILED" >&2; exit 1; }
 fi
-export STAGE0 STAGE0_DEBUG STAGE0_SELFTEST
+export PRIMITIVE PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 
 if [ "$#" -gt 0 ]; then
     LAYERS=$*

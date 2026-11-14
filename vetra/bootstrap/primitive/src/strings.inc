@@ -1,15 +1,15 @@
 # =============================================================================
-# 05_strings.inc : string/memory primitives and decimal conversion (contract: INTERFACES.md 05_strings)
+# strings.inc : string/memory primitives and decimal conversion (contract: INTERFACES.md strings)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 3 (vt_strlen, vt_mem_*, vt_utoa, vt_parse_u64).
 # Deviation from the snippet: strlen/mem_eq are plain loops (no `repne scasb`/`repe cmpsb`, contract rule 7); `rep` string
-# instructions appear only in s0_mem_copy / s0_mem_move / s0_mem_set. Direction flag is always clear on entry and exit.
+# instructions appear only in prim_mem_copy / prim_mem_move / prim_mem_set. Direction flag is always clear on entry and exit.
 # =============================================================================
 .text
 
 # ---------------------------------------------------------------------------------------------
-# s0_strlen: RDI = NUL-terminated string  ->  RAX = length (without the NUL).  Clobbers nothing else.
+# prim_strlen: RDI = NUL-terminated string  ->  RAX = length (without the NUL).  Clobbers nothing else.
 # ---------------------------------------------------------------------------------------------
-s0_strlen:
+prim_strlen:
     xor   eax, eax
 .Lstr_len_loop:
     cmp   byte ptr [rdi + rax], 0
@@ -20,20 +20,20 @@ s0_strlen:
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_mem_copy: RDI = dst, RSI = src, RDX = n (regions must not overlap)  ->  RAX = dst.  Clobbers RCX, RSI, RDI.
+# prim_mem_copy: RDI = dst, RSI = src, RDX = n (regions must not overlap)  ->  RAX = dst.  Clobbers RCX, RSI, RDI.
 # The caller guarantees dst..dst+n lies inside a region (callers check region bounds before copying).
 # ---------------------------------------------------------------------------------------------
-s0_mem_copy:
+prim_mem_copy:
     mov   rax, rdi
     mov   rcx, rdx
     rep movsb
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_mem_move: RDI = dst, RSI = src, RDX = n (overlap allowed)  ->  RAX = dst. Copies backwards (std/cld) only when
+# prim_mem_move: RDI = dst, RSI = src, RDX = n (overlap allowed)  ->  RAX = dst. Copies backwards (std/cld) only when
 # dst lies inside (src, src+n). Clobbers RCX, RSI, RDI, R8. DF is cleared again before return.
 # ---------------------------------------------------------------------------------------------
-s0_mem_move:
+prim_mem_move:
     mov   rax, rdi
     mov   rcx, rdx
     cmp   rdi, rsi
@@ -55,9 +55,9 @@ s0_mem_move:
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_mem_set: RDI = dst, ESI = byte (low 8 bits used), RDX = n  ->  RAX = dst.  Clobbers RCX, RDI, R8.
+# prim_mem_set: RDI = dst, ESI = byte (low 8 bits used), RDX = n  ->  RAX = dst.  Clobbers RCX, RDI, R8.
 # ---------------------------------------------------------------------------------------------
-s0_mem_set:
+prim_mem_set:
     mov   r8, rdi
     mov   eax, esi
     mov   rcx, rdx
@@ -66,10 +66,10 @@ s0_mem_set:
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_mem_eq: RDI = a, RSI = b, RDX = n  ->  EAX = 1 when the n bytes are equal, else 0 (stops at the first difference,
+# prim_mem_eq: RDI = a, RSI = b, RDX = n  ->  EAX = 1 when the n bytes are equal, else 0 (stops at the first difference,
 # so it never reads past a mismatching NUL). n = 0 gives 1. Clobbers RCX, RDX only.
 # ---------------------------------------------------------------------------------------------
-s0_mem_eq:
+prim_mem_eq:
     xor   ecx, ecx
 .Lstr_eq_loop:
     cmp   rcx, rdx
@@ -87,10 +87,10 @@ s0_mem_eq:
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_utoa: RDI = unsigned value, RSI = out buffer (>= 20 bytes)  ->  RAX = digits written (decimal, no sign, no NUL).
+# prim_utoa: RDI = unsigned value, RSI = out buffer (>= 20 bytes)  ->  RAX = digits written (decimal, no sign, no NUL).
 # Counts the digits first, then fills from the end (no temporary buffer). Clobbers RCX, RDX, R8, R9, R10.
 # ---------------------------------------------------------------------------------------------
-s0_utoa:
+prim_utoa:
     mov   rax, rdi
     mov   ecx, 1
     mov   r8d, 10
@@ -117,26 +117,26 @@ s0_utoa:
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_itoa: RDI = signed value, RSI = out buffer (>= 21 bytes)  ->  RAX = bytes written ('-' for negatives, no NUL).
-# INT64_MIN works (negation wraps to 2^63, printed as unsigned). Clobbers as s0_utoa.
+# prim_itoa: RDI = signed value, RSI = out buffer (>= 21 bytes)  ->  RAX = bytes written ('-' for negatives, no NUL).
+# INT64_MIN works (negation wraps to 2^63, printed as unsigned). Clobbers as prim_utoa.
 # ---------------------------------------------------------------------------------------------
-s0_itoa:
+prim_itoa:
     test  rdi, rdi
-    jns   s0_utoa
+    jns   prim_utoa
     mov   byte ptr [rsi], '-'
     neg   rdi
     inc   rsi
-    call  s0_utoa
+    call  prim_utoa
     inc   rax
     ret
 
 # ---------------------------------------------------------------------------------------------
-# s0_parse_decimal: RDI = ptr, RSI = len  ->  RAX = value, RDX = status: 0 ok, 1 invalid, 2 overflow of 64 bits.
+# prim_parse_decimal: RDI = ptr, RSI = len  ->  RAX = value, RDX = status: 0 ok, 1 invalid, 2 overflow of 64 bits.
 # Only the digits 0-9 are accepted (no sign, no blanks, no underscores); leading zeros allowed; empty input is invalid.
 # An invalid byte anywhere gives status 1 even if an earlier prefix already overflowed. RAX = 0 unless status 0.
 # Clobbers RCX, RDX, R8-R11.
 # ---------------------------------------------------------------------------------------------
-s0_parse_decimal:
+prim_parse_decimal:
     xor   eax, eax
     xor   r8d, r8d                      # overflow seen
     test  rsi, rsi
@@ -182,7 +182,7 @@ s0_parse_decimal:
     mov   rdi, rsp
     lea   rsi, [rip + .Lstbs\@]
     mov   edx, .Lstbe\@ - .Lstbs\@
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "\name"
 .endm
@@ -194,15 +194,15 @@ s0_parse_decimal:
     .popsection
     lea   rdi, [rip + .Lstbp\@]
     mov   esi, .Lstbpe\@ - .Lstbp\@
-    call  s0_parse_decimal
+    call  prim_parse_decimal
     mov   r13, rdx
     STB_EQ rax, \val, "\name\().value"
     cmp   r13, \st
     STB_ZF "\name\().status"
 .endm
 
-# s0_stb_strings: known-answer tests for strlen, mem_*, utoa, itoa, parse_decimal. Returns EAX = failures.
-s0_stb_strings:
+# prim_stb_strings: known-answer tests for strlen, mem_*, utoa, itoa, parse_decimal. Returns EAX = failures.
+prim_stb_strings:
     push  rbx
     push  r12
     push  r13
@@ -210,81 +210,81 @@ s0_stb_strings:
     xor   r12d, r12d
     # strlen
     lea   rdi, [rip + .Lstb_hello]
-    call  s0_strlen
+    call  prim_strlen
     cmp   rax, 5
     STB_ZF "str.strlen.hello"
     lea   rdi, [rip + .Lstb_empty]
-    call  s0_strlen
+    call  prim_strlen
     test  rax, rax
     STB_ZF "str.strlen.empty"
     # mem_set / mem_copy / mem_eq
     mov   rdi, rsp
     mov   esi, 0x41
     mov   edx, 8
-    call  s0_mem_set
+    call  prim_mem_set
     mov   byte ptr [rsp + 8], 0x7E      # canary past the set range
     mov   rdi, rsp
     mov   esi, 0x42
     mov   edx, 8
-    call  s0_mem_set
+    call  prim_mem_set
     cmp   byte ptr [rsp + 8], 0x7E
     STB_ZF "str.mem_set.bounds"
     STB_BUF "str.mem_set.fill", "BBBBBBBB"
     lea   rdi, [rsp + 16]
     lea   rsi, [rip + .Lstb_hello]
     mov   edx, 6
-    call  s0_mem_copy
+    call  prim_mem_copy
     lea   rdi, [rsp + 16]
     lea   rsi, [rip + .Lstb_hello]
     mov   edx, 6
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "str.mem_copy.eq"
     lea   rdi, [rsp + 16]
     lea   rsi, [rip + .Lstb_hellp]
     mov   edx, 5
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 0
     STB_ZF "str.mem_eq.differs_last"
     lea   rdi, [rsp + 16]
     lea   rsi, [rip + .Lstb_hellp]
     mov   edx, 4
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "str.mem_eq.prefix_equal"
     lea   rdi, [rsp + 16]
     lea   rsi, [rip + .Lstb_hellp]
     xor   edx, edx
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "str.mem_eq.zero_len"
     # mem_move forward overlap (dst < src) and backward overlap (dst > src)
     lea   rdi, [rsp + 32]
     lea   rsi, [rip + .Lstb_alpha]
     mov   edx, 9
-    call  s0_mem_copy                   # [rsp+32] = "ABCDEFGH\0"
+    call  prim_mem_copy                   # [rsp+32] = "ABCDEFGH\0"
     lea   rdi, [rsp + 32]
     lea   rsi, [rsp + 34]
     mov   edx, 6
-    call  s0_mem_move                   # -> "CDEFGHGH"
+    call  prim_mem_move                   # -> "CDEFGHGH"
     lea   rdi, [rsp + 32]
     lea   rsi, [rip + .Lstb_mv1]
     mov   edx, 8
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "str.mem_move.forward"
     lea   rdi, [rsp + 48]
     lea   rsi, [rip + .Lstb_alpha]
     mov   edx, 9
-    call  s0_mem_copy
+    call  prim_mem_copy
     lea   rdi, [rsp + 50]
     lea   rsi, [rsp + 48]
     mov   edx, 6
-    call  s0_mem_move                   # -> "ABABCDEF"
+    call  prim_mem_move                   # -> "ABABCDEF"
     lea   rdi, [rsp + 48]
     lea   rsi, [rip + .Lstb_mv2]
     mov   edx, 8
-    call  s0_mem_eq
+    call  prim_mem_eq
     cmp   eax, 1
     STB_ZF "str.mem_move.backward"
     pushfq
@@ -294,43 +294,43 @@ s0_stb_strings:
     # utoa
     xor   edi, edi
     mov   rsi, rsp
-    call  s0_utoa
+    call  prim_utoa
     STB_EQ rax, 1, "str.utoa.0.count"
     STB_BUF "str.utoa.0", "0"
     mov   edi, 10
     mov   rsi, rsp
-    call  s0_utoa
+    call  prim_utoa
     STB_EQ rax, 2, "str.utoa.10.count"
     STB_BUF "str.utoa.10", "10"
     mov   rdi, 1234567890
     mov   rsi, rsp
-    call  s0_utoa
+    call  prim_utoa
     STB_EQ rax, 10, "str.utoa.1234567890.count"
     STB_BUF "str.utoa.1234567890", "1234567890"
     mov   rdi, -1
     mov   rsi, rsp
-    call  s0_utoa
+    call  prim_utoa
     STB_EQ rax, 20, "str.utoa.u64max.count"
     STB_BUF "str.utoa.u64max", "18446744073709551615"
     # itoa
     mov   rdi, -1
     mov   rsi, rsp
-    call  s0_itoa
+    call  prim_itoa
     STB_EQ rax, 2, "str.itoa.-1.count"
     STB_BUF "str.itoa.-1", "-1"
     mov   rdi, 0x8000000000000000
     mov   rsi, rsp
-    call  s0_itoa
+    call  prim_itoa
     STB_EQ rax, 20, "str.itoa.min.count"
     STB_BUF "str.itoa.min", "-9223372036854775808"
     mov   rdi, 0x7FFFFFFFFFFFFFFF
     mov   rsi, rsp
-    call  s0_itoa
+    call  prim_itoa
     STB_EQ rax, 19, "str.itoa.max.count"
     STB_BUF "str.itoa.max", "9223372036854775807"
     xor   edi, edi
     mov   rsi, rsp
-    call  s0_itoa
+    call  prim_itoa
     STB_EQ rax, 1, "str.itoa.0.count"
     STB_BUF "str.itoa.0", "0"
     # parse_decimal
