@@ -1,6 +1,6 @@
 # VETRA x86-64 PHASE-0 CONVERSION TABLE: `std/math`, `std/ml-dl` & `adv-math-calc` (GROUP D, 80 DOCUMENTS)
 
-- **NOTE**: x86-64-only conversion table for every document of [`../../std/math/`](../../std/math/std-math-library.md) (17), [`../../std/ml-dl/`](../../std/ml-dl/std-ml-library.md) (15) and [`../../adv-math-calc/`](../../adv-math-calc/calculus/grad/gradient-tree-container.md) (48: 23 tree containers, 23 catalogs, 2 supporting documents). It deepens the multi-architecture table [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) for x86-64 only and does not copy its other columns. Index: [`00-index.md`](00-index.md); language-construct table: [`01-seed-contract.md`](01-seed-contract.md).
+- **NOTE**: x86-64-only conversion table for every document of [`../../std/math/`](../../std/math/std-math-library.md) (17), [`../../std/ml-dl/`](../../std/ml-dl/std-ml-library.md) (15) and [`../../adv-math-calc/`](../../adv-math-calc/calculus/grad/gradient-tree-container.md) (48: 23 tree containers, 23 catalogs, 2 supporting documents). It deepens the multi-architecture table [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) for x86-64 only and does not copy its other columns. Index: [`0-index.md`](0-index.md); language-construct table: [`1-seed-contract.md`](1-seed-contract.md).
 - **NOTE (phase 0)**: phase 0 is the Stage-0 assembly host compiler plus `Vetra-0` ([`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) §3, §15, §16). `Vetra-0` has no floating point (§2.2), so NONE of the 80 rows has a phase-0 presence; every row says so and names the smallest x86-64 primitive its first use needs. Platform baseline: [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) (register roles §1.1, syscalls §2.1.1, AVX-512/AMX §5, memory model §6).
 - **NOTE (PROVISIONAL)**: the 48 `adv-math-calc` rows (numbers 33-80) are PROVISIONAL. That tree is owner-managed and locked (another session is editing it); it was read, never modified, and the rows are revised when the owner unlocks it. Gap G6 lists inconsistencies already visible in it.
 - **NOTE (conventions)**: `$xxx` syntax; Apache-2.0; assembly only in `asm` fences (Intel syntax, `#` comments, GNU `as --64`); the snippets of Section 5 were assembled and, where the host CPU allows, executed against C references (bignum, reductions, CRC32C, perfect-hash lookup, FNV-1a, wide multiply, Horner, VNNI dot). The AMX and BF16 snippets (this host has no AMX or AVX512_BF16) were assembled only. Error names reuse `ERR_BOOT_001..016` or the library enums quoted from each spec; nothing new is invented.
@@ -22,7 +22,7 @@
 
 ## 1.1 Feature gates named in the tables
 
-A gate is the CPUID bit **and**, for vector and tile state, the `XCR0` bits read with `XGETBV` ([`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) §5.1, [`01-seed-contract.md`](01-seed-contract.md) §4). Snippet 2 computes the mask once; gated kernels are selected by a table of function pointers filled at start-up.
+A gate is the CPUID bit **and**, for vector and tile state, the `XCR0` bits read with `XGETBV` ([`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) §5.1, [`1-seed-contract.md`](1-seed-contract.md) §4). Snippet 2 computes the mask once; gated kernels are selected by a table of function pointers filled at start-up.
 
 | Gate name | CPUID bit | OS state (`XCR0`) | Used by |
 | :--- | :--- | :--- | :--- |
@@ -947,7 +947,7 @@ $fn:"verify_x86_numeric_gate"(bool mxcsr_default, bool x87_free, bool tree_sha_e
 - **G6c (file extensions)**: the multi-architecture table names `.vgt/.vit/.vft/.vlt` as examples; the containers actually define 23 different extensions and magics (listed in rows 33-55), and some magics carry a version digit (`VGT1`, `VIT1`, `VFT1`, `VLT1`, `VZT1`) while the others do not.
 - **G6d (stale numbers)**: the multi-architecture table quotes generation-time catalog sizes (for example 2065 non-empty lines for `derivatives.md`) that no longer match the catalog (14 930 entries); this file quotes no sizes and points to each container NOTE.
 - **G7 (lowering detail the specs leave open)**: `gradient-tree-container.md` §10.1 says the reader pin is "1 atomic store"; on x86-TSO a plain `MOV` store can be reordered after a later load, so the pin must be `XCHG` (arch doc §6, `store(SeqCst)`); snippet 6 does this. The perfect-hash reductions are written `%` in the spec; they are lowered to `DIV` (not multiply-shift) to keep slot numbers identical.
-- **G8 (link)**: `00-index.md` did not exist when this file was written, so the validator reports its link as broken until the controller writes it.
+- **G8 (link)**: `0-index.md` did not exist when this file was written, so the validator reports its link as broken until the controller writes it.
 
 ---
 
@@ -957,4 +957,4 @@ Computed from `.dmp/.oth/round3/x86/inventory.json` (group D) when this file was
 
 ## Cross-Links
 
-[`00-index.md`](00-index.md) · [`01-seed-contract.md`](01-seed-contract.md) · [`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) · [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) · [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) · [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md)
+[`0-index.md`](0-index.md) · [`1-seed-contract.md`](1-seed-contract.md) · [`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) · [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) · [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) · [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md)
