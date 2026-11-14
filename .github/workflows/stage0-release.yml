@@ -1,8 +1,10 @@
-# Release the Stage-0 bootstrap compiler.
-# Trigger: push a tag `stage0-v<version>` whose version equals vetra/bootstrap/stage0/VERSION
-#          (git tag stage0-v0.1.0 && git push origin stage0-v0.1.0), or run manually (dry run unless `publish` is true).
+# Release the Stage-0 bootstrap compiler. Branch model: dev -> main (CI and tests) -> v0.0.0 (all releases).
+# Merging into v0.0.0 does NOT publish anything by itself. A release is created by either
+#   (a) pushing a tag `stage0-v<version>` that points at a commit reachable from the branch v0.0.0
+#       (the version must equal vetra/bootstrap/stage0/VERSION), or
+#   (b) running this workflow manually on the branch v0.0.0 (input `publish`).
 # Produces: vetra-stage0-<version>-x86_64-linux.tar.gz (static ELF binary + docs), the bare binary, SHA256SUMS,
-#           a build-provenance attestation, and a GitHub Release with generated notes.
+#           a build-provenance attestation, and a GitHub Release with notes (tag stage0-v<version>).
 name: stage0-release
 
 on:
@@ -14,10 +16,14 @@ on:
       publish:
         description: "Create the GitHub Release (otherwise artifacts only)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
+
+concurrency:
+  group: stage0-release
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -28,14 +34,20 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Resolve version and check the tag
+      - name: Resolve the version; releases are cut from v0.0.0 only
         id: ver
         run: |
           v=$(cat vetra/bootstrap/stage0/VERSION)
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          git fetch -q origin v0.0.0
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             test "${GITHUB_REF_NAME}" = "stage0-v$v" || { echo "tag ${GITHUB_REF_NAME} does not match VERSION $v"; exit 1; }
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/v0.0.0 || { echo "the tagged commit is not on branch v0.0.0 (merge dev -> main -> v0.0.0 first)"; exit 1; }
+          else
+            test "${GITHUB_REF}" = "refs/heads/v0.0.0" || { echo "run this workflow on the v0.0.0 branch (ref: ${GITHUB_REF})"; exit 1; }
           fi
 
       - name: Install test tools
@@ -103,7 +115,7 @@ jobs:
   release:
     name: publish GitHub Release
     needs: [verify, package]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    if: github.ref_type == 'tag' || inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,9 +133,10 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           tag="stage0-v${VERSION}"
+          target="${GITHUB_SHA}"
           notes=$(printf 'Vetra Stage-0 bootstrap compiler %s (x86-64 Linux, static ELF, GNU as source).\n\nIt compiles the Vetra-0 language to a static ELF64 executable and is the first link of the self-hosting chain. Install: download the tarball, verify with `sha256sum -c SHA256SUMS`, run `stage0_x86_64 prog.vtra -o prog`. Docs: vetra/bootstrap/stage0/README.md.\n' "$VERSION")
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" out/* --clobber
+            echo "release $tag already exists: bump vetra/bootstrap/stage0/VERSION for a new release"
           else
-            gh release create "$tag" out/* --title "Stage-0 bootstrap compiler ${VERSION}" --notes "$notes" --target "$GITHUB_SHA" --prerelease
+            gh release create "$tag" out/* --title "Stage-0 bootstrap compiler ${VERSION}" --notes "$notes" --target "$target" --prerelease
           fi

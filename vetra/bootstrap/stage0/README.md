@@ -58,6 +58,10 @@ Deviations from the plan, found while building (each is covered by tests):
 - **Input:** the source is read to EOF; a FIFO with no writer therefore blocks like any compiler reading a pipe (use a regular file). The output file is `fchmod(0755)`-ed only when it is a regular file (devices such as `/dev/null` keep their mode), which is why `fstat` is in the allowed-syscall set of the release binary (`execve mmap openat read write close fstat fchmod exit_group`).
 - **Budgets measured:** release `.text` 21.7 KiB (< 64 KiB), `.bss` 6.2 KiB (budget raised to 8 KiB), about 8,900 source lines including debug, selftest and test hooks.
 
+## Branches, CI and releases
+
+Work flows `dev` -> `main` -> `v0.0.0`, in that order only. CI, tests and the long fuzz campaign (`.github/workflows/stage0-ci.yml`, `stage0-fuzz.yml`) run on `main`; releases (`stage0-release.yml`) are cut from `v0.0.0`. Merging into `v0.0.0` publishes nothing by itself: to release, bump `VERSION` on `dev`, merge `dev` -> `main` -> `v0.0.0`, then either push the tag `stage0-v<version>` on a `v0.0.0` commit or run the release workflow manually on `v0.0.0`. The release carries a tarball (static binary, README, INTERFACES, LICENSE), the bare binary, `SHA256SUMS` and a build-provenance attestation.
+
 ## Not done in this component
 
 The Stage-1 compiler `stage1_boot.vtra`, the Stage 2 compiler and the Stage 2 == Stage 3 hash gate belong to the next plans; `tests/stage0/stage1/` holds three Vetra-0 workloads (a lexer that lexes its own source, a symbol table with FNV-1a, an ELF-header writer) that Stage 0 compiles and runs correctly. Win64 PE32+ and macOS Mach-O output (plan M13/M14) are not implemented.
