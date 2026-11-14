@@ -59,7 +59,7 @@ Advanced Hankel Table:
 Hankel Transform of Order nu (Standard Kernel): H_nu{f}(k) = F_nu(k) = int_(0..inf) f(r)*J_nu(k*r)*r dr (weight r dr, J_nu Bessel function of the first kind, order nu > -1); the inverse transform has the identical form f(r) = int_(0..inf) F_nu(k)*J_nu(k*r)*k dk
 Inversion Theorem (Hankel's Repeated Integral): nu >= -1/2, f piecewise smooth on (0, inf) with int_(0..inf) abs(f(r))*sqrt(r) dr < inf => (f(r+) + f(r-))/2 = int_(0..inf) k*J_nu(k*r) dk int_(0..inf) f(s)*J_nu(k*s)*s ds (equals f(r) at continuity points)
 Plancherel Theorem: H_nu is a unitary involution on L**2((0, inf), r dr) (nu > -1): int abs(f)**2 r dr = int abs(F_nu)**2 k dk and H_nu**2 = I; the spectrum is {+1, -1}
-Hankel Transform Existence: f in L**1((0, inf), r dr) and nu >= 0 => F_nu is bounded, continuous, F_nu(k) -> 0 as k -> inf (Riemann-Lebesgue for Hankel), and F_nu(0) = int f r dr for nu = 0 and 0 for nu > 0
+Hankel Transform Existence: f in L**1((0, inf), r dr) and nu >= 0 => F_nu is bounded, continuous, F_nu(k) tends to 0 as k tends to inf (Riemann-Lebesgue for Hankel), and F_nu(0) = int f r dr for nu = 0 and 0 for nu > 0
 Asymmetric (Unitary on L**2(dr)) Convention: tilde H_nu{g}(k) = int_(0..inf) g(r)*J_nu(k*r)*sqrt(k*r) dr, related to the standard one by g(r) = sqrt(r)*f(r), G(k) = sqrt(k)*F_nu(k); self-inverse on L**2((0, inf), dr)
 Frequency Convention (Cycles, Order 0): F(rho) = 2*pi * int_(0..inf) f(r)*J_0(2*pi*rho*r)*r dr is the 2D Fourier transform in ordinary frequency rho = k/(2*pi); its inverse has the same form (self-reciprocal)
 Radial Fourier Convention (2D Angular Frequency): F_2{f}(k) = int_(R**2) f(abs(x))*e**(-i*k.x) dx = 2*pi * H_0{f}(k) and the inverse is f(r) = (1/(2*pi)) * H_0{F_2}(r) (since the 2D inverse has measure dk/(2*pi)**2)
@@ -151,7 +151,7 @@ Extended Hankel Transform Pairs Table:
 | J_nu(a*r)/r**2 (nu > 0) | (1/(2*nu))*(min(k, a)/max(k, a))**nu |
 | (2*J_1(a*r)/(a*r))**2 (Airy intensity, nu = 0) | (4/(pi*a**2))*(arccos(k/(2*a)) - (k/(2*a))*sqrt(1 - (k/(2*a))**2)) for k < 2*a, 0 otherwise (diffraction-limited OTF up to normalization) |
 | 2*J_1(a*r)/(a*r) (jinc, nu = 0) | (2/a**2)*H(a - k) |
-| J_0(a*r)/(r**2 + b**2) (nu = 0) | I_0(a_<*...) = I_0(min(a, k)*b)*K_0(max(a, k)*b) (Hankel-Weber addition) |
+| J_0(a*r)/(r**2 + b**2) (nu = 0) | I_0(b*min(a, k))*K_0(b*max(a, k)) (Hankel-Weber addition) |
 | **Half-integer orders (sine and cosine reductions)** | |
 | r**(-1/2)*e**(-a*r) (nu = 1/2) | sqrt(2*k/pi)/(k**2 + a**2) |
 | r**(-1/2)*e**(-a*r) (nu = -1/2) | sqrt(2/(pi*k))*a/(k**2 + a**2) |
@@ -283,12 +283,12 @@ Meijer Transform: F(s) = int_0^inf sqrt(s*x)*K_nu(s*x)*f(x) dx, a Laplace-type t
 Bessel-Type Transform Family Relations: Hankel, Kontorovich-Lebedev, Mehler-Fock, Weber and Meijer transforms are the spectral transforms of the Bessel operator on different domains and boundary conditions (singular Sturm-Liouville theory, Weyl-Titchmarsh-Kodaira)
 Hankel-Type Generalization (Meijer G and Fox H Kernels): kernels G_(p,q)^(m,n)(x) or H_(p,q)^(m,n)(x) in place of J_nu(x) give Mellin-multiplier transforms (Bessel is a special Meijer G), including the Struve, Lommel and Whittaker transforms
 Modified Hankel Transform (Index Transform in the Kernel I_nu or K_nu): int_0^inf f(r)*I_nu(k*r)*r dr, int_0^inf f(r)*K_nu(k*r)*r dr arise for exponentially growing or decaying kernels (Laplace-type, imaginary k)
-Struve and Lommel Transforms: Hankel transform of r**mu*e**(-a*r) with general mu gives Legendre functions; int_0^inf e**(-a*r)*r**mu*J_nu(k*r) dr = (k/2)**nu*Gamma(nu + mu + 1)/(a**(nu+mu+1)*Gamma(nu + 1)) * 2F1((nu + mu + 1)/2, (nu + mu + 2)/2; nu + 1; -k**2/a**2) (Re(mu + nu) > -1)
-Hankel Transform of Power times Exponential (2F1 Form): int_0^inf r**(mu-1)*e**(-a*r**2)*J_nu(k*r) dr = (k**nu*Gamma((nu + mu)/2)/(2**(nu+1)*a**((nu+mu)/2)*Gamma(nu + 1))) * 1F1((nu + mu)/2; nu + 1; -k**2/(4*a)) (Re(nu + mu) > 0)
+Hankel Transform of Power times Exponential (2F1 Form): Hankel transform of r**mu*e**(-a*r) with general mu gives Legendre functions; int_0^inf e**(-a*r)*r**mu*J_nu(k*r) dr = (k/2)**nu*Gamma(nu + mu + 1)/(a**(nu+mu+1)*Gamma(nu + 1)) * 2F1((nu + mu + 1)/2, (nu + mu + 2)/2; nu + 1; -k**2/a**2) (Re(mu + nu) > -1)
+Hankel Transform of Power times Gaussian (1F1 Form): int_0^inf r**(mu-1)*e**(-a*r**2)*J_nu(k*r) dr = (k**nu*Gamma((nu + mu)/2)/(2**(nu+1)*a**((nu+mu)/2)*Gamma(nu + 1))) * 1F1((nu + mu)/2; nu + 1; -k**2/(4*a)) (Re(nu + mu) > 0)
 Laguerre-Gauss Expansion: any radial f in L**2(r dr) expands as sum_n a_n*r**nu*e**(-r**2/2)*L_n^(nu)(r**2) with Hankel transform sum_n (-1)**n*a_n*k**nu*e**(-k**2/2)*L_n^(nu)(k**2) (exact for the Gauss-Laguerre basis)
 Zernike Radial Polynomial Hankel Pairs: R_n^m(r)*H(1 - r) has H_m-transform (-1)**((n-m)/2)*J_(n+1)(k)/k (n - m even, nonnegative), basis for wavefront aberration analysis
 Fourier-Bessel Basis in Neural Operators and Signal Processing: expansions in J_nu(j_(nu,m)*r/R) give rotation-equivariant radial bases on disks (steerable filters), Fourier-Bessel coefficients as features, DHT-based spectral layers in axisymmetric neural operators
-Spectral Convergence: Fourier-Bessel coefficients of a function smooth on [0, R] with f(R) = 0 decay like m**(-3/2) (and faster with higher boundary compatibility), compared with the algebraic rate m**(-1/2) when f(R) != 0
+Spectral Convergence: Fourier-Bessel coefficients of a function smooth on [0, R] with f(R) = 0 decay like m**(-5/2) (and faster with higher boundary compatibility), compared with the algebraic rate m**(-1/2) when f(R) != 0
 
 Fourier-Bessel and Hankel Series Table:
 

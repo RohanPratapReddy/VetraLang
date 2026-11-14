@@ -571,7 +571,7 @@ An analyzed function with **no** binding and no shape match is `Opaque` (4.5).
 
 The regex patterns for every catalog entry are **generated, not hand-written**, and are expected to live beside this spec in the same layout as the derivative engine ([`derivatives-regex.md`](../grad/derivatives-regex.md), [`derivatives-id-map.md`](../grad/derivatives-id-map.md)): `residues-regex.csv`, `residues-regex-sets.csv`, `residues-id-map.md`. **These files are not produced by this specification** (design only).
 
-**Permanent ids (design).** `residues.md` has no id column, so the RST allocates ids by the word layout `word32 = bank << 16 | pid` with `bank = 0x0000` for the core catalog and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 18 chapters, in catalog order, take blocks `0x00..0x11`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P03.C03, 160 leaves) fits in one 256-slot block, leaving blocks `0x12..0xFF` (238 blocks) for growth. A regex hit carries the permanent id, resolved through the Residue Tree's `pid_to_leaf[]` table.
+**Permanent ids (design).** `residues.md` has no id column, so the RST allocates ids by the word layout `word32 = bank << 16 | pid` with `bank = 0x0004` for the core catalog (the derivative engine owns `0x0000`; bank table in [`fourier-shadow-tree-engine.md`](../../transforms/fourier/fourier-shadow-tree-engine.md) 3.2) and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 18 chapters, in catalog order, take blocks `0x00..0x11`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P03.C03, 160 leaves) fits in one 256-slot block, leaving blocks `0x12..0xFF` (238 blocks) for growth. A regex hit carries the permanent id, resolved through the Residue Tree's `pid_to_leaf[]` table.
 
 | Shard kind | Input | Output | Used by |
 | :--- | :--- | :--- | :--- |
@@ -925,16 +925,16 @@ $struct: SeriesRequest { u32 expr; u32 var; f64 center_re; f64 center_im; u8 wan
 $struct: SeriesReply   { u32 coeff_program; f64 radius; f64 tail_bound; u8 tail_rigorous; u32 leading_coeff; i32 leading_exp; u8 status; }
 ```
 
-The RST requests `want = Laurent` at a complex centre (the series engine's own request carries a real centre in the IST dialect; **PENDING CONVENTION** `center_im` is the proposed complex extension). The reply's `radius` is the convergence radius and bounds the verify circle (7.15); `leading_exp < 0` is the pole order (`-leading_exp = m`), cross-checking the limits hand-off (7.3). `want = Taylor` of the holomorphic cofactor gives `g^(m-1)(a)/(m-1)!` as the residue of `g/(z - a)**m` (the Derivative Form). The sequences engine supplies closed forms of coefficients (`F_(n+1)`, Catalan) for the generating-function rows.
+The RST requests `want = Laurent` at a complex centre; the series engine adopted `center_im` (with `point_kind` 3-4 and `point_im`) in its unified `SeriesRequest` ([`series-shadow-tree-engine.md`](../../math/series/series-shadow-tree-engine.md) 10.3, `center_re` = its `center`). The reply's `radius` is the convergence radius and bounds the verify circle (7.15); `leading_exp < 0` is the pole order (`-leading_exp = m`), cross-checking the limits hand-off (7.3). `want = Taylor` of the holomorphic cofactor gives `g^(m-1)(a)/(m-1)!` as the residue of `g/(z - a)**m` (the Derivative Form). The sequences engine supplies closed forms of coefficients (`F_(n+1)`, Catalan) for the generating-function rows.
 
 ## 10.3 Limits engine (singularity type, endpoint behaviour)
 
 ```vetra
-$struct: LimitRequest { u32 expr; u32 var; u8 point_kind; f64 point_re; f64 point_im; u8 side; u64 tc; }   # point_kind 0 finite real, 1 +inf, 2 -inf, 3 finite complex, 4 complex infinity (modulus -> inf along direction `side` degrees)
+$struct: LimitRequest { u32 expr; u32 var; u8 point_kind; f64 point_re; f64 point_im; u8 side; u64 tc; }   # point_kind 0 finite real, 1 +inf, 2 -inf, 3 finite complex, 4 complex infinity (modulus -> inf along the ray at `point_re` degrees, side = Radial)
 $struct: LimitReply   { u8 kind; u32 value; u32 leading_coeff; i32 leading_exp; u8 rigorous; u8 status; }   # kind 0 finite, 1 infinite, 2 does not exist, 3 oscillating bounded
 ```
 
-Used for: `lim (z - a)**k f(z)` (7.3 classification), `lim z f(z)` at infinity (7.7), growth `leading_exp` of `M(R)` for the estimation/Jordan guards (7.11), the removable-singularity value, the `(z - a) f -> c` small-arc test, and the sector-wise limit for Phragmen-Lindeloef type bounds. `kind = 2` on every ray means essential or accumulation behaviour (Casorati-Weierstrass), `kind = 1` along every ray means pole. **PENDING CONVENTION**: `point_kind` values 3-4 and the `_im` field extend the limits dialect to the complex plane.
+Used for: `lim (z - a)**k f(z)` (7.3 classification), `lim z f(z)` at infinity (7.7), growth `leading_exp` of `M(R)` for the estimation/Jordan guards (7.11), the removable-singularity value, the `(z - a) f -> c` small-arc test, and the sector-wise limit for Phragmen-Lindeloef type bounds. `kind = 2` on every ray means essential or accumulation behaviour (Casorati-Weierstrass), `kind = 1` along every ray means pole. The limits engine adopted `point_kind` 3-4 and the imaginary field (`point_im`) in its `LimitRequest` ([`limits-shadow-tree-engine.md`](../limits/limits-shadow-tree-engine.md) section 14, `LimitRequest`: the wire code 4 carries the ray angle in `point`, side = Radial); real-only requests are unchanged.
 
 ## 10.4 Partial-fractions engine
 
@@ -1388,7 +1388,7 @@ Second text: `"int_(0..2*pi) 1/(a + b*cos(t)) dt"` with `a = 2`, `b = 1`: `T`-cl
 
 1. **Request spelling** (`residue`, `$res`, `contour_integral`, `winding`) and the attribute `@res_rule` are not in the convention documents (PENDING CONVENTION).
 2. **Error registry row** for `E16021..E16028` and the **opcode range** `0xB0..0xBF` have no registry entry.
-3. **Complex-point extensions** of the limits and series request dialects (`point_kind` 3-4, `center_im`) must be adopted by the sibling engines (10.2, 10.3).
+3. **Complex-point extensions** of the limits and series request dialects (`point_kind` 3-4, `center_im`) are adopted by both sibling engines (10.2, 10.3); the remaining mismatch is the `LimitReply.kind` coding (this engine: 0 finite, 1 infinite, 2 does not exist, 3 oscillating; the limits engine: 0 finite, 1 +inf, 2 -inf, 3 unsigned inf, 4 DNE, 5 oscillating, 6 undetermined, 7 mode).
 4. **Permanent id map** (`residues-id-map.md`, `residues-regex*.csv`) is specified (6.8) but not generated.
 5. **Route classes** (5.4) are a group-level binding; the `AS`, `PH`, `TR` classes contain theory rules that only give structural contours, not values.
 6. **Riemann-surface and multivariable global theory** (Riemann-Roch, Abel, period matrices, Grothendieck global residue) is outside the executable boundary (7.16); whether to add a symbolic algebraic-geometry peer is a scope decision.

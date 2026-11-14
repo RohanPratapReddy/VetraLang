@@ -571,7 +571,7 @@ A static table mapping **request heads, library functions, activation names and 
 
 The regex patterns for every catalog entry are **generated, not hand-written**, and are expected to live beside this spec in the same layout as the derivative engine ([`derivatives-regex.md`](../grad/derivatives-regex.md), [`derivatives-id-map.md`](../grad/derivatives-id-map.md)): `limits-regex.csv`, `limits-regex-sets.csv`, `limits-id-map.md`. **These files are not produced by this specification** (design only); their schema follows the derivative companion files.
 
-**Permanent ids (design).** `limits.md` has no id column, so the LST allocates ids by the word layout `word32 = bank << 16 | pid` with `bank = 0x0000` for the core catalog and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 33 chapters, in catalog order, take blocks `0x00..0x20`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P04.C03, 108 leaves) fits in one 256-slot block, leaving blocks `0x21..0xFF` (223 blocks) for later additions. A pattern is bound to its permanent id, not to the leaf ordinal, so catalog edits renumber ordinals without invalidating cached plans.
+**Permanent ids (design).** `limits.md` has no id column, so the LST allocates ids by the word layout `word32 = bank << 16 | pid` with `bank = 0x0002` for the core catalog (the derivative engine owns `0x0000`; bank table in [`fourier-shadow-tree-engine.md`](../../transforms/fourier/fourier-shadow-tree-engine.md) 3.2) and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 33 chapters, in catalog order, take blocks `0x00..0x20`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P04.C03, 108 leaves) fits in one 256-slot block, leaving blocks `0x21..0xFF` (223 blocks) for later additions. A pattern is bound to its permanent id, not to the leaf ordinal, so catalog edits renumber ordinals without invalidating cached plans.
 
 | Shard kind | Input | Output | Used by |
 | :--- | :--- | :--- | :--- |
@@ -1095,7 +1095,14 @@ $cls: "LimPlanGuard" {                     # RAII pin of a plan version (EBR)
     $mtd:"plan"($self_ref) -> &LimPlan;
 }
 
-$struct: LimitRequest { u32 expr; u32 var; u8 point_kind; f64 point; u8 side; u64 tc; }          # point_kind: LstPoint; side: LstSide (the IST's request shape, section 10.3 there)
+$struct: LimitRequest { u32 expr; u32 var; u8 point_kind; f64 point; f64 point_im; u8 side; u64 tc; }   # point_kind: wire codes below; side: LstSide (the IST's request shape, section 10.3 there, plus the complex-point fields of the residue engine, residues 10.3)
+# point_kind (wire): 0 finite real (= LstPoint.Finite), 1 +inf (PlusInf), 2 -inf (MinusInf), 3 finite complex point (point = Re, point_im = Im),
+#                    4 complex infinity along a ray (modulus -> inf, direction = angle in degrees in `point`, side = Radial); an unqualified complex infinity (LstPoint.ComplexInf) is sent as kind 4 with side = Complex
+```
+
+**Complex-point fields.** `point_kind` 3-4 and `point_im` are the fields the residue engine uses ([`residues-shadow-tree-engine.md`](../residues/residues-shadow-tree-engine.md) 10.3); real-only requests (`point_kind` 0-2, `point_im = 0`) behave exactly as before. The wire codes 3-4 are request codes only: the internal `LstPoint` values 3-6 (`ComplexInf`, `Origin`, `Vector`, `Sequence`) keep their meaning inside the engine (`Origin` is sent as kind 0 with `point = 0`; `Vector` and `Sequence` points are not sent over this request).
+
+```vetra
 $struct: LimitReply   { u8 kind; u32 value; u32 leading_coeff; i32 leading_exp; u8 rigorous; u8 status; }   # kind: LimValueKind (0 finite, 1 +inf, 2 -inf, 3 unsigned inf, 4 DNE, 5 oscillating, 6 undetermined, 7 mode)
 $struct: LstStats { u64 functions; u64 requests; u64 tend_resolved; u64 phf_hits; u64 regex_candidates; u64 regex_verified; u64 handoffs; u64 handoff_timeouts;
                     u64 lh_applied; u64 lh_guard_trips; u64 series_calls; u64 dne_witnessed; u64 extrapolated; u64 stamp_failures; u64 plan_cache_hits; }

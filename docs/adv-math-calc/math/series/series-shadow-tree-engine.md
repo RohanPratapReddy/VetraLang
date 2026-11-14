@@ -582,7 +582,7 @@ An expression intrinsic with **no** binding and no shape match is `Opaque` (4.5)
 
 The regex patterns for every catalog entry are **generated, not hand-written**, and are expected to live beside this spec in the same layout as the derivative engine ([`derivatives-regex.md`](../../calculus/grad/derivatives-regex.md), [`derivatives-id-map.md`](../../calculus/grad/derivatives-id-map.md)): `series-regex.csv`, `series-regex-sets.csv`, `series-id-map.md`. **These files are not produced by this specification** (design only); their schema follows the derivative companion files.
 
-**Permanent ids (design).** `series.md` has no id column, so the SST allocates ids by the same word layout `word32 = bank << 16 | pid` with `bank = 0x0000` for the core catalog and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 23 chapters, in catalog order, take blocks `0x00..0x16`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P04.C01, 134 leaves) fits in one 256-slot block, leaving blocks `0x17..0xFF` (233 blocks) for growth and new chapters. A regex hit carries the permanent id, resolved to the leaf through the Series Tree's `pid_to_leaf[]` table, then to the 8-byte hot leaf; ordinals change on rebuild, ids do not. **Key32 note** (*computed*): the FNV-1a keys reproduce the container's keys exactly (0 mismatches), 1305 distinct keys occur over the 1327 leaves; 21 keys occur more than once (43 leaves), resolved by branch scope exactly as the container prescribes.
+**Permanent ids (design).** `series.md` has no id column, so the SST allocates ids by the same word layout `word32 = bank << 16 | pid` with `bank = 0x0003` for the core catalog (the derivative engine owns `0x0000`; bank table in [`fourier-shadow-tree-engine.md`](../../transforms/fourier/fourier-shadow-tree-engine.md) 3.2) and `pid = block << 8 | slot`, where **`block` = global chapter index** (the 23 chapters, in catalog order, take blocks `0x00..0x16`) and `slot` = position of the leaf in its chapter, appended **never reused**. The largest chapter (P04.C01, 134 leaves) fits in one 256-slot block, leaving blocks `0x17..0xFF` (233 blocks) for growth and new chapters. A regex hit carries the permanent id, resolved to the leaf through the Series Tree's `pid_to_leaf[]` table, then to the 8-byte hot leaf; ordinals change on rebuild, ids do not. **Key32 note** (*computed*): the FNV-1a keys reproduce the container's keys exactly (0 mismatches), 1305 distinct keys occur over the 1327 leaves; 21 keys occur more than once (43 leaves), resolved by branch scope exactly as the container prescribes.
 
 | Shard kind | Input | Output | Used by |
 | :--- | :--- | :--- | :--- |
@@ -917,7 +917,7 @@ $struct: SstHandoff {
 }
 ```
 
-A reply that arrives after its deadline is **ignored for this plan** but kept in the memo cache. A peer SHA change invalidates exactly the plans that recorded that peer's rule ordinals. The peer files below follow the `<catalog>-shadow-tree-engine.md` convention; the engines are written in parallel and their names are **PENDING CONVENTION** until all exist.
+A reply that arrives after its deadline is **ignored for this plan** but kept in the memo cache. A peer SHA change invalidates exactly the plans that recorded that peer's rule ordinals. The peer files below follow the `<catalog>-shadow-tree-engine.md` convention; the engines now all exist under these file names.
 
 | # | Peer engine | Document |
 | :-: | :--- | :--- |
@@ -955,7 +955,7 @@ $struct: SeriesRequest {
     u32 expr; u32 var;
     u8  kind;                           # SrsReqKind; LST kind 0 Taylor, 1 Laurent, 2 Puiseux/asymptotic at inf, 3 with ln-terms -> Taylor, Laurent, AsymptoticInf, AsymptoticPoint;
                                         #           IST want 0 Taylor, 1 Laurent, 2 asymptotic at inf, 3 Puiseux leading term -> Taylor, Laurent, AsymptoticInf, Puiseux
-    u8  point_kind; f64 point; u8 side; f64 center;      # LST: point_kind 0 finite, 1 +inf, 2 -inf, side 0 both / 1 right / 2 left; IST: center
+    u8  point_kind; f64 point; f64 point_im; u8 side; f64 center; f64 center_im;   # LST: point_kind 0 finite, 1 +inf, 2 -inf, side 0 both / 1 right / 2 left; IST: center (real part; center_im its imaginary part); complex-point fields of the residue engine: point_kind 3 finite complex (point + i*point_im), 4 complex infinity along the ray at `point` degrees
     u8  want;                           # 0 jet, 1 leading term only, 2 region/radius only, 3 value with remainder, 4 convergence verdict
     u16 order; u8 order_lo; u8 order_hi; f64 tol;         # IST: order, tol; LST: order_lo..order_hi
     SrsRegion region;                   # IST: validity constraint on the result
@@ -969,6 +969,8 @@ $struct: SeriesReply {
     u8  conv;                           # ConvKind for want = 4
 }
 ```
+
+**Complex-point fields.** `point_kind` 3-4, `point_im` and `center_im` are the fields the residue engine uses ([`residues-shadow-tree-engine.md`](../../calculus/residues/residues-shadow-tree-engine.md) 10.2, `SeriesRequest { center_re; center_im; ... }`, `want` 0 Taylor, 1 Laurent, 2 asymptotic at infinity, 3 Puiseux leading term; the residue engine's `center_re` is this struct's `center`); real-only requests (`point_kind` 0-2, `point_im = 0`, `center_im = 0`) behave exactly as before. The `want` of the residue engine maps to `kind` as the IST's `want` does.
 
 For the **LST's order-tracking loop** (`order_lo..order_hi`, increase by `order_step` until the first non-vanishing coefficient appears): the SST expands numerator and denominator by 7.3 at order `order_lo`, applies the **valuation re-computation after cancellation**, and returns `order_reached`, the first non-vanishing `(leading_coeff, leading_exp)`, the remainder bound (`rigorous` only for a proved bound, upgrading the LST stamp to `SeriesProved`) and the radius. In the other direction the SST asks the **limits engine** ([`LimitRequest`/`LimitReply`](../../calculus/integral/integral-shadow-tree-engine.md), IST 10.3 definitions) for the limits of terms and ratios (Z1, Z4, Z7-Z9, the Abel limit of 7.12), for the asymptotic leading term `a_n ~ c n**(-p) (ln n)**(-q)` of a summand via its real-variable extension (Z2/Z3), and for the Tauberian coefficient bound `n a_n = O(1)` (7.11); **`limsup`/`liminf`** (root test, Cauchy-Hadamard, abscissae) are owned by the sequences engine (10.5), which uses the limits engine for the real-variable extension.
 
@@ -987,10 +989,12 @@ The SST **owns the radius decision and the contour condition** (as the IST owns 
 ## 10.5 Sequences engine: summands, partial sums, `limsup`
 
 ```vetra
-$struct: SeqLimitRequest { u32 term; u32 index; u8 which; u64 tc; }         # which: 0 lim, 1 limsup, 2 liminf, 3 lim of ratio, 4 lim of root; (**PENDING CONVENTION**: until the sequences engine is adopted)
+$struct: SeqLimitRequest { u32 term; u32 index; u8 which; u64 tc; }         # which: 0 lim, 1 limsup, 2 liminf, 3 lim of ratio, 4 lim of root; (adopted unchanged by the sequences engine, [`sequences-shadow-tree-engine.md`](../sequences/sequences-shadow-tree-engine.md) 10.4, SST layout `view = 1`)
 $struct: SeqLimitReply   { u8 kind; u32 value; u8 rigorous; u8 status; }    # kind as LimitReply: 0 finite, 1 +inf, 2 -inf, 3 does not exist, 4 oscillating bounded
-$struct: SeqInfoRequest  { u32 term; u32 index; u8 want; u64 tc; }          # want: 0 monotonicity from N0, 1 recurrence (holonomic), 2 partial-sum asymptotics, 3 Stolz-Cesaro quotient
+$struct: SeqInfoRequest  { u32 term; u32 index; u8 want; u64 tc; }          # want: 0 monotonicity from N0, 1 recurrence (holonomic), 2 partial-sum asymptotics, 3 Stolz-Cesaro quotient   (adopted unchanged, sequences 10.4)
 ```
+
+The reply to `SeqInfoRequest` is the sequences engine's `SeqInfoReply { monotone; n0; n0_proved; rec_order; rec_degree; rec_prog; asym; rigorous; status }` ([sequences 10.4](../sequences/sequences-shadow-tree-engine.md)); `SeqLimitReply` above is identical there. **Acceleration** (rung Y9, 7.11) is served by the sequences engine's `SeqAccelRequest` / `SeqAccelReply` (same section: `kind`, `order`, `require_proved_mode`, `tol`; reply `transformed`, `mode`, `valid`, `antilimit`, `err_estimate`, `rigorous`, `status`); `antilimit = 1` means the input was divergent, so the SST returns `Summable(method)` and never a sum (7.11).
 
 Used for: `limsup`/`liminf` in Cauchy-Hadamard, the root test and the abscissae; **monotonicity from an index** (the *proved* thresholds of Z4, Z6, Z11, 7.15); the recurrence of a holonomic term (X4: coefficients of a function defined by `P(x) f' = Q(x) f`); partial-sum asymptotics and Stolz-Cesaro for `PartialSums` requests. The sequences engine owns **sequences**; the SST owns **series, region and summability**; the sequences engine asks the SST for the sum of a series, a summability value of a divergent sequence, and generating functions (rules 954-956).
 
@@ -1442,7 +1446,7 @@ Second text: `"sum n!*x**n"`: the `conv` row (radius 0). Z4 ratio: `|a_(n+1)/a_n
 - Rule catalog and container: [`series.md`](./series.md), [`series-tree-container.md`](./series-tree-container.md)
 - Model documents and derivative companions: [`gradient-shadow-tree-engine.md`](../../calculus/grad/gradient-shadow-tree-engine.md), [`derivatives-regex.md`](../../calculus/grad/derivatives-regex.md), [`derivatives-id-map.md`](../../calculus/grad/derivatives-id-map.md); finished engines used as models: [`integral-shadow-tree-engine.md`](../../calculus/integral/integral-shadow-tree-engine.md), [`limits-shadow-tree-engine.md`](../../calculus/limits/limits-shadow-tree-engine.md)
 - Peer catalogs: [`sequences.md`](../sequences/sequences.md), [`partial-fractions.md`](../partial-fractions/partial-fractions.md), [`functional-approx.md`](../functional-approx/functional-approx.md), [`residues.md`](../../calculus/residues/residues.md), [`limits.md`](../../calculus/limits/limits.md), [`integrals.md`](../../calculus/integral/integrals.md), [`fourier-transforms.md`](../../transforms/fourier/fourier-transforms.md), [`laplace-transforms.md`](../../transforms/laplacian/laplace-transforms.md), [`z-transforms.md`](../../transforms/z-tranform/z-transforms.md), [`mellin-transforms.md`](../../transforms/mellin-transform/mellin-transforms.md), [`hankel-transforms.md`](../../transforms/hankel-transform/hankel-transforms.md)
-- Peer shadow-tree engines: see the table of section 10 (file names PENDING CONVENTION until written)
+- Peer shadow-tree engines: see the table of section 10 (all written; sequences interface: [`sequences-shadow-tree-engine.md`](../sequences/sequences-shadow-tree-engine.md) 10.4)
 
 ## 18.6 Open items
 
@@ -1450,7 +1454,7 @@ Second text: `"sum n!*x**n"`: the `conv` row (radius 0). Z4 ratio: `|a_(n+1)/a_n
 2. **Error registry row** for `E16031..E16038`, the **opcode range** `0xA0..0xAF` and the **phase number 5.8** have no registry entry and may collide with sibling engines proposed in parallel.
 3. **Permanent id map** (`series-id-map.md`, `series-regex*.csv`) is specified (6.8) but not generated.
 4. **Class heuristic**: the `tay/named/conv/...` split of 5.4 is textual; the 27 `General` rows are assigned by keyword and the flat/name split (502/467) is a spelling heuristic.
-5. **Sequences-engine interface**: `SeqLimitRequest` (`limsup`, `liminf`, ratio/root limits) is defined here and must be reconciled with the sequences engine when it is written.
+5. **Sequences-engine interface** (resolved): `SeqLimitRequest`, `SeqLimitReply` and `SeqInfoRequest` are adopted unchanged by [sequences 10.4](../sequences/sequences-shadow-tree-engine.md); the sequences engine adds `SeqInfoReply` and serves acceleration through `SeqAccelRequest`. Remaining: the wire spelling is **PENDING CONVENTION** like every request type.
 6. **Decision scope**: Gosper/Zeilberger/Petkovsek are specified as the decided boundary for hypergeometric sums; whether to add the holonomic (D-finite) closure properties for products and compositions of P-recursive sequences beyond the catalog is a scope decision. Algebraic-function singularity analysis beyond the Newton polygon (Darboux/transfer asymptotics of coefficients) is only a residue-engine hand-off.
 7. **Budgets and spot-check parameters** (`order_max`, `ladder_budget`, `K`, `n_points`, `fft_threshold`) are design targets to be tuned by the benchmark plan.
 8. **Multivariate series** carry a log-convex polyradius family only as a design; coefficient extraction for more than two variables is not specified beyond Lagrange-Good.
