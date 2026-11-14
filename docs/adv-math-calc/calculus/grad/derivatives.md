@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**44,269 entries** in **397 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**44,911 entries** in **410 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -24,9 +24,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 | Domain | Name | Id range | Assigned | In overflow | Capacity |
 |:---|:---|:---|---:|---:|---:|
-| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,290 | 0 | 3,072 |
-| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,596 | 0 | 3,072 |
-| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,394 | 0 | 4,096 |
+| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,549 | 0 | 3,072 |
+| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,952 | 0 | 3,072 |
+| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,421 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **44,269** patterns; 42,844 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **44,911** patterns; 43,486 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -458,6 +458,19 @@ Assigned **44,269** patterns; 42,844 sit in their domain block and **1,425** are
 | 395 | [Electrochemistry, ionic transport and electrochemical engineering](#part-395--electrochemistry-ionic-transport-and-electrochemical-engineering) | 1 | 64 |
 | 396 | [Process dynamics and control: transfer functions, responses, Pid tuning rules, stability and control structures](#part-396--process-dynamics-and-control-transfer-functions-responses-pid-tuning-rules-stability-and-control-structures) | 1 | 74 |
 | 397 | [Bioreactors, polymerization, catalysis, combustion and process-calculation relations](#part-397--bioreactors-polymerization-catalysis-combustion-and-process-calculation-relations) | 1 | 60 |
+| 398 | [Hypergeometric families: summation theorems, contiguous relations, transformations, closed-form reductions and Clausen/Thomae identities](#part-398--hypergeometric-families-summation-theorems-contiguous-relations-transformations-closed-form-reductions-and-clausenthomae-identities) | 2 | 50 |
+| 399 | [Orthogonal polynomials: weights, norms, leading coefficients, recurrence coefficients, kernels, quadrature, zeros and Askey-scheme families](#part-399--orthogonal-polynomials-weights-norms-leading-coefficients-recurrence-coefficients-kernels-quadrature-zeros-and-askey-scheme-families) | 2 | 58 |
+| 400 | [Askey scheme: Wilson, Racah, continuous dual Hahn, continuous Hahn, Hahn, dual Hahn, Krawtchouk, Meixner, Charlier, Meixner-Pollaczek and q-analogues](#part-400--askey-scheme-wilson-racah-continuous-dual-hahn-continuous-hahn-hahn-dual-hahn-krawtchouk-meixner-charlier-meixner-pollaczek-and-q-analogues) | 2 | 43 |
+| 401 | [Bessel, Airy, Struve and modified Bessel functions: integral representations, Laplace and Mellin integrals, zeros, asymptotics, sums, addition and multiplication theorems](#part-401--bessel-airy-struve-and-modified-bessel-functions-integral-representations-laplace-and-mellin-integrals-zeros-asymptotics-sums-addition-and-multiplication-theorems) | 2 | 61 |
+| 402 | [Elliptic integrals, Jacobi elliptic functions, theta functions, Weierstrass functions and modular forms: special values, transformations, series and product formulas](#part-402--elliptic-integrals-jacobi-elliptic-functions-theta-functions-weierstrass-functions-and-modular-forms-special-values-transformations-series-and-product-formulas) | 3 | 68 |
+| 403 | [Gamma, digamma, dilogarithm, polylogarithm, Clausen, Lerch and zeta families: identities, special values, expansions and asymptotics](#part-403--gamma-digamma-dilogarithm-polylogarithm-clausen-lerch-and-zeta-families-identities-special-values-expansions-and-asymptotics) | 3 | 39 |
+| 404 | [Mathieu, Lame, Coulomb and spheroidal eigenfunctions, Painleve solutions, Airy connection formulas, Lambert W and inverse-function series](#part-404--mathieu-lame-coulomb-and-spheroidal-eigenfunctions-painleve-solutions-airy-connection-formulas-lambert-w-and-inverse-function-series) | 2 | 37 |
+| 405 | [Named limits of functions: removable singularities, exponential and logarithmic forms, indeterminate powers, behaviour at infinity and Gamma/zeta limits](#part-405--named-limits-of-functions-removable-singularities-exponential-and-logarithmic-forms-indeterminate-powers-behaviour-at-infinity-and-gammazeta-limits) | 1 | 76 |
+| 406 | [Maclaurin and Laurent series of standard functions with radius of convergence: trigonometric, inverse, Bernoulli/Euler, generating functions of combinatorial sequences, special functions](#part-406--maclaurin-and-laurent-series-of-standard-functions-with-radius-of-convergence-trigonometric-inverse-bernoullieuler-generating-functions-of-combinatorial-sequences-special-functions) | 1 | 42 |
+| 407 | [Mean value type theorems, differentiation techniques, Bell polynomial and Faa di Bruno forms, derivatives of towers and exotic functions, pathological functions, differential operator identities](#part-407--mean-value-type-theorems-differentiation-techniques-bell-polynomial-and-faa-di-bruno-forms-derivatives-of-towers-and-exotic-functions-pathological-functions-differential-operator-identities) | 3 | 56 |
+| 408 | [Fractional integrals and derivatives of standard functions, Mittag-Leffler special values, q-derivatives and Jackson integrals, finite differences of named functions](#part-408--fractional-integrals-and-derivatives-of-standard-functions-mittag-leffler-special-values-q-derivatives-and-jackson-integrals-finite-differences-of-named-functions) | 3 | 48 |
+| 409 | [Fast derivative methods: forward and reverse cost, complex step, implicit and adjoint differentiation, non-smooth and black-box gradients, Hessian-free second order, jets, sparsity and checkpointing](#part-409--fast-derivative-methods-forward-and-reverse-cost-complex-step-implicit-and-adjoint-differentiation-non-smooth-and-black-box-gradients-hessian-free-second-order-jets-sparsity-and-checkpointing) | 1 | 37 |
+| 410 | [Compiler-level automatic differentiation: Ssa adjoint rules, native dual types, register allocation and code emission](#part-410--compiler-level-automatic-differentiation-ssa-adjoint-rules-native-dual-types-register-allocation-and-code-emission) | 1 | 27 |
 
 ---
 
@@ -59316,3 +59329,1086 @@ Assigned **44,269** patterns; 42,844 sit in their domain block and **1,425** are
 | `0xD699` | `Cost scaling (six-tenths rule)` | `C_2 = C_1 (S_2/S_1)**n with n about 0.6 (0.5-0.8); Lang factor total plant cost about 3-5 times purchased equipment` |
 | `0xD69A` | `Chemical Engineering Plant Cost Index` | `cost at time 2 = cost at time 1 times CEPCI_2/CEPCI_1` |
 | `0xD69B` | `Net present value` | `NPV = sum CF_t/(1 + i)**t; payback and ROI as simple criteria` |
+
+---
+
+## Part 398 — Hypergeometric families: summation theorems, contiguous relations, transformations, closed-form reductions and Clausen/Thomae identities
+
+### 398.1 Hypergeometric summation theorems at special arguments (DLMF 15.4, 16.4; Bailey; Andrews-Askey-Roy; conditions are convergence conditions)
+
+#### 398.1.1 Summations of 2F1 and 3F2 beyond Gauss, Kummer and Saalschutz
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x123C` | `Gauss second summation theorem, 2F1(a, b; (a + b + 1)/2; 1/2)` | `sqrt(pi)*Gamma((a + b + 1)/2)/(Gamma((a + 1)/2)*Gamma((b + 1)/2))` |
+| `0x123D` | `Bailey summation theorem, 2F1(a, 1 - a; c; 1/2)` | `Gamma(c/2)*Gamma((c + 1)/2)/(Gamma((c + a)/2)*Gamma((1 + c - a)/2))` |
+| `0x123E` | `Dixon summation theorem, 3F2(a, b, c; 1 + a - b, 1 + a - c; 1)` | `Gamma(1 + a/2)*Gamma(1 + a - b)*Gamma(1 + a - c)*Gamma(1 + a/2 - b - c)/(Gamma(1 + a)*Gamma(1 + a/2 - b)*Gamma(1 + a/2 - c)*Gamma(1 + a - b - c)), Re(a/2 - b - c) > -1` |
+| `0x123F` | `Watson summation theorem, 3F2(a, b, c; (a + b + 1)/2, 2c; 1)` | `sqrt(pi)*Gamma(c + 1/2)*Gamma((a + b + 1)/2)*Gamma(c - (a + b - 1)/2)/(Gamma((a + 1)/2)*Gamma((b + 1)/2)*Gamma(c - (a - 1)/2)*Gamma(c - (b - 1)/2)), Re(2c - a - b) > -1` |
+| `0x1240` | `Whipple summation theorem, 3F2(a, 1 - a, c; e, 1 + 2c - e; 1)` | `pi*2**(1 - 2c)*Gamma(e)*Gamma(1 + 2c - e)/(Gamma((a + e)/2)*Gamma((a + 1 + 2c - e)/2)*Gamma((1 - a + e)/2)*Gamma((2 - a + 2c - e)/2)), Re(c) > 0` |
+| `0x1241` | `Dougall 5F4 well-poised summation, 5F4(a, 1 + a/2, b, c, d; a/2, 1 + a - b, 1 + a - c, 1 + a - d; 1)` | `Gamma(1 + a - b)*Gamma(1 + a - c)*Gamma(1 + a - d)*Gamma(1 + a - b - c - d)/(Gamma(1 + a)*Gamma(1 + a - b - c)*Gamma(1 + a - b - d)*Gamma(1 + a - c - d)), Re(b + c + d - a) < 1` |
+| `0x1242` | `Dougall 7F6 terminating well-poised summation, 7F6(a, 1 + a/2, b, c, d, e, -n; a/2, 1 + a - b, 1 + a - c, 1 + a - d, 1 + a - e, 1 + a + n; 1) with 1 + 2a = b + c + d + e - n` | `(1 + a)_n*(1 + a - b - c)_n*(1 + a - b - d)_n*(1 + a - c - d)_n/((1 + a - b)_n*(1 + a - c)_n*(1 + a - d)_n*(1 + a - b - c - d)_n)` |
+| `0x1243` | `Thomae transformation of 3F2 at unit argument, s = d + e - a - b - c` | `3F2(a, b, c; d, e; 1) = Gamma(d)*Gamma(e)*Gamma(s)/(Gamma(a)*Gamma(s + b)*Gamma(s + c)) * 3F2(d - a, e - a, s; s + b, s + c; 1), Re(s) > 0` |
+| `0x1244` | `Kummer second transformation, 1F1(a; 2a; z)` | `e**(z/2)*0F1(; a + 1/2; z**2/16)` |
+| `0x1245` | `Kummer first transformation of 1F1` | `1F1(a; b; z) = e**z*1F1(b - a; b; -z)` |
+| `0x1246` | `Clausen formula` | `2F1(a, b; a + b + 1/2; z)**2 = 3F2(2a, 2b, a + b; 2a + 2b, a + b + 1/2; z), \\|z\\| < 1` |
+| `0x1247` | `Orr-type square of a Bessel function J_nu` | `J_nu(z)**2 = (z/2)**(2*nu)/Gamma(nu + 1)**2 * 1F2(nu + 1/2; nu + 1, 2*nu + 1; -z**2)` |
+| `0x1248` | `Product of two Bessel functions of the same argument` | `J_mu(z)*J_nu(z) = (z/2)**(mu + nu)/(Gamma(mu + 1)*Gamma(nu + 1)) * 2F3((mu + nu + 1)/2, (mu + nu + 2)/2; mu + 1, nu + 1, mu + nu + 1; -z**2)` |
+
+#### 398.1.2 Gauss contiguous relations (F = 2F1(a, b; c; z); F(a+) = 2F1(a + 1, b; c; z), etc.)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1249` | `Contiguous relation in a, three terms` | `(c - a)*F(a-) + (2*a - c + (b - a)*z)*F + a*(z - 1)*F(a+) = 0` |
+| `0x124A` | `Contiguous relation in c, three terms` | `c*(c - 1)*(z - 1)*F(c-) + c*(c - 1 - (2*c - a - b - 1)*z)*F + (c - a)*(c - b)*z*F(c+) = 0` |
+| `0x124B` | `Contiguous relation in a and b` | `(b - a)*F + a*F(a+) - b*F(b+) = 0` |
+| `0x124C` | `Contiguous relation in a and c` | `(c - a - 1)*F + a*F(a+) - (c - 1)*F(c-) = 0` |
+| `0x124D` | `Contiguous relation in b and c` | `(c - b - 1)*F + b*F(b+) - (c - 1)*F(c-) = 0` |
+| `0x124E` | `Contiguous relation in a- and b-` | `(b - a)*(1 - z)*F - (c - a)*F(a-) + (c - b)*F(b-) = 0` |
+| `0x124F` | `Difference form of the contiguous shift` | `2F1(a + 1, b; c; z) - 2F1(a, b; c; z) = (b*z/c)*2F1(a + 1, b + 1; c + 1; z)` |
+| `0x1250` | `Hypergeometric degenerate case a = c` | `2F1(a, b; a; z) = (1 - z)**(-b); contiguous relations then reduce to the binomial recurrence` |
+
+#### 398.1.3 Transformations of the variable
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1251` | `Euler transformation` | `2F1(a, b; c; z) = (1 - z)**(c - a - b)*2F1(c - a, c - b; c; z), \\|z\\| < 1` |
+| `0x1252` | `Pfaff transformation in the second parameter` | `2F1(a, b; c; z) = (1 - z)**(-b)*2F1(c - a, b; c; z/(z - 1)), z not in [1, inf)` |
+| `0x1253` | `Pfaff transformation in the first parameter, continuation to z < -1` | `2F1(a, b; c; z) = (1 - z)**(-a)*2F1(a, c - b; c; z/(z - 1)); the new argument lies in (0, 1) for z < 0, giving a convergent series` |
+| `0x1254` | `Connection formula z -> 1 - z` | `2F1(a, b; c; z) = Gamma(c)*Gamma(c - a - b)/(Gamma(c - a)*Gamma(c - b)) * 2F1(a, b; a + b - c + 1; 1 - z) + (1 - z)**(c - a - b)*Gamma(c)*Gamma(a + b - c)/(Gamma(a)*Gamma(b)) * 2F1(c - a, c - b; c - a - b + 1; 1 - z), c - a - b not an integer` |
+| `0x1255` | `Connection formula z -> 1/z` | `2F1(a, b; c; z) = Gamma(c)*Gamma(b - a)/(Gamma(b)*Gamma(c - a))*(-z)**(-a)*2F1(a, a - c + 1; a - b + 1; 1/z) + Gamma(c)*Gamma(a - b)/(Gamma(a)*Gamma(c - b))*(-z)**(-b)*2F1(b, b - c + 1; b - a + 1; 1/z), a - b not an integer, z not in [0, 1]` |
+| `0x1256` | `Gauss continued fraction` | `2F1(a, b + 1; c + 1; z)/2F1(a, b; c; z) = 1/(1 + k_1*z/(1 + k_2*z/(1 + ...))), k_(2n+1) = -(a + n)*(c - b + n)/((c + 2n)*(c + 2n + 1)), k_(2n) = -(b + n)*(c - a + n)/((c + 2n - 1)*(c + 2n))` |
+| `0x1257` | `Euler integral representation` | `2F1(a, b; c; z) = Gamma(c)/(Gamma(b)*Gamma(c - b)) * integral(0..1) t**(b - 1)*(1 - t)**(c - b - 1)*(1 - z*t)**(-a) dt, Re(c) > Re(b) > 0, z not in [1, inf)` |
+| `0x1258` | `Local solution at z = 0 for the second exponent 1 - c` | `z**(1 - c)*2F1(a - c + 1, b - c + 1; 2 - c; z) solves the hypergeometric equation z*(1 - z)*w'' + (c - (a + b + 1)*z)*w' - a*b*w = 0 (c not an integer)` |
+| `0x1259` | `Local exponents of the hypergeometric equation (Riemann scheme)` | `z = 0: {0, 1 - c}; z = 1: {0, c - a - b}; z = infinity: {a, b}; exponents sum to 1` |
+
+### 398.2 Quadratic, cubic and trigonometric transformations of 2F1 (DLMF 15.8(iii)-(v); Erdelyi 2.11; Goursat; Ramanujan)
+
+#### 398.2.1 Quadratic transformations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x125A` | `Quadratic transformation, c = 2b, first form` | `2F1(a, b; 2b; z) = (1 - z)**(-a/2)*2F1(a/2, b - a/2; b + 1/2; z**2/(4*z - 4)), z not in [1, inf)` |
+| `0x125B` | `Quadratic transformation, c = 2b, second form` | `2F1(a, b; 2b; z) = (1 - z/2)**(-a)*2F1(a/2, (a + 1)/2; b + 1/2; (z/(2 - z))**2)` |
+| `0x125C` | `Quadratic transformation, c = a - b + 1, first form` | `2F1(a, b; a - b + 1; z) = (1 + z)**(-a)*2F1(a/2, (a + 1)/2; a - b + 1; 4*z/(1 + z)**2), \\|z\\| < 1` |
+| `0x125D` | `Quadratic transformation, c = a - b + 1, second form` | `2F1(a, b; a - b + 1; z) = (1 - z)**(-a)*2F1(a/2, (a + 1)/2 - b; a - b + 1; -4*z/(1 - z)**2), \\|z\\| < 1` |
+| `0x125E` | `Quadratic transformation, c = (a + b + 1)/2` | `2F1(a, b; (a + b + 1)/2; z) = 2F1(a/2, b/2; (a + b + 1)/2; 4*z*(1 - z)), Re(z) < 1/2` |
+| `0x125F` | `Quadratic transformation, c = a + b + 1/2 (doubling)` | `2F1(2a, 2b; a + b + 1/2; z) = 2F1(a, b; a + b + 1/2; 4*z*(1 - z)), Re(z) < 1/2` |
+| `0x1260` | `Quadratic transformation, square-root argument` | `2F1(a, b; a + b + 1/2; z) = 2F1(2a, 2b; a + b + 1/2; (1 - sqrt(1 - z))/2)` |
+| `0x1261` | `Quadratic transformation of 2F1(a, a + 1/2; c; z)` | `2F1(a, a + 1/2; c; z) = (2/(1 + sqrt(1 - z)))**(2a)*2F1(2a, 2a - c + 1; c; (1 - sqrt(1 - z))/(1 + sqrt(1 - z)))` |
+| `0x1262` | `Quadratic transformation of 2F1(a, b; a - b + 1; z) in sqrt form (Kummer)` | `2F1(a, b; a - b + 1; z) = (1 + sqrt(z))**(-2a)*2F1(a, a - b + 1/2; 2a - 2b + 1; 4*sqrt(z)/(1 + sqrt(z))**2)` |
+| `0x1263` | `Landen-type quadratic transformation for 2F1(a, b; 2b; z)` | `2F1(a, b; 2b; z) = (1 + sqrt(1 - z))**(-2a)*2**(2a)*2F1(a, a - b + 1/2; b + 1/2; ((1 - sqrt(1 - z))/(1 + sqrt(1 - z)))**2)` |
+
+#### 398.2.2 Cubic transformation and trigonometric closed forms
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1264` | `Ramanujan cubic transformation` | `2F1(1/3, 2/3; 1; 1 - ((1 - x)/(1 + 2*x))**3) = (1 + 2*x)*2F1(1/3, 2/3; 1; x**3), 0 <= x < 1` |
+| `0x1265` | `2F1(a, -a; 1/2; sin(x)**2) in cosine form` | `cos(2*a*x), 0 <= x <= pi/2` |
+| `0x1266` | `2F1(a, 1 - a; 1/2; sin(x)**2)` | `cos((2*a - 1)*x)/cos(x), 0 <= x < pi/2` |
+| `0x1267` | `2F1(a, 1 - a; 3/2; sin(x)**2)` | `sin((2*a - 1)*x)/((2*a - 1)*sin(x)), 0 < x < pi/2, a != 1/2` |
+| `0x1268` | `2F1(a, -a; 1/2; -sinh(x)**2)` | `cosh(2*a*x)` |
+| `0x1269` | `2F1((1 + a)/2, (1 - a)/2; 3/2; z**2)` | `sin(a*arcsin(z))/(a*z), \\|z\\| < 1` |
+| `0x126A` | `2F1(a/2, -a/2; 1/2; z**2)` | `cos(a*arcsin(z)), \\|z\\| < 1` |
+| `0x126B` | `2F1(1, 1; 3/2; sin(x)**2)` | `x/(sin(x)*cos(x)), 0 < x < pi/2` |
+| `0x126C` | `2F1(1/2, 1; 3/2; z**2)` | `ln((1 + z)/(1 - z))/(2*z), \\|z\\| < 1` |
+| `0x126D` | `2F1(1/2, 1/2; 1/2; z) = (1 - z)**(-1/2) as the case b = c of the binomial series` | `1/sqrt(1 - z), \\|z\\| < 1` |
+
+---
+
+## Part 399 — Orthogonal polynomials: weights, norms, leading coefficients, recurrence coefficients, kernels, quadrature, zeros and Askey-scheme families
+
+### 399.1 Classical orthogonal polynomials: weights, norms and leading coefficients (DLMF 18.3, 18.9; Koekoek-Lesky-Swarttouw; n, m nonnegative integers)
+
+#### 399.1.1 Orthogonality relations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x126E` | `Jacobi orthogonality, weight (1 - x)**alpha*(1 + x)**beta on (-1, 1), alpha, beta > -1` | `integral(-1..1) (1 - x)**alpha*(1 + x)**beta*P_n^(alpha,beta)(x)*P_m^(alpha,beta)(x) dx = delta_(n,m)*2**(alpha + beta + 1)*Gamma(n + alpha + 1)*Gamma(n + beta + 1)/((2*n + alpha + beta + 1)*Gamma(n + alpha + beta + 1)*n!)` |
+| `0x126F` | `Legendre orthogonality` | `integral(-1..1) P_n(x)*P_m(x) dx = 2*delta_(n,m)/(2*n + 1)` |
+| `0x1270` | `Gegenbauer orthogonality, weight (1 - x**2)**(lambda - 1/2), lambda > -1/2` | `integral(-1..1) (1 - x**2)**(lambda - 1/2)*C_n^(lambda)(x)*C_m^(lambda)(x) dx = delta_(n,m)*pi*2**(1 - 2*lambda)*Gamma(n + 2*lambda)/(n!*(n + lambda)*Gamma(lambda)**2)` |
+| `0x1271` | `Chebyshev T orthogonality, weight (1 - x**2)**(-1/2)` | `integral(-1..1) T_n(x)*T_m(x)/sqrt(1 - x**2) dx = pi*delta_(n,m) for n = 0 and (pi/2)*delta_(n,m) for n >= 1` |
+| `0x1272` | `Chebyshev U orthogonality, weight (1 - x**2)**(1/2)` | `integral(-1..1) U_n(x)*U_m(x)*sqrt(1 - x**2) dx = (pi/2)*delta_(n,m)` |
+| `0x1273` | `Hermite (physicists) orthogonality` | `integral(-inf..inf) e**(-x**2)*H_n(x)*H_m(x) dx = sqrt(pi)*2**n*n!*delta_(n,m)` |
+| `0x1274` | `Hermite (probabilists) orthogonality` | `integral(-inf..inf) e**(-x**2/2)*He_n(x)*He_m(x) dx = sqrt(2*pi)*n!*delta_(n,m)` |
+| `0x1275` | `Laguerre orthogonality, weight x**alpha*e**(-x) on (0, inf), alpha > -1` | `integral(0..inf) x**alpha*e**(-x)*L_n^(alpha)(x)*L_m^(alpha)(x) dx = Gamma(n + alpha + 1)/n!*delta_(n,m)` |
+
+#### 399.1.2 Leading coefficients, mean and square-sum of zeros
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1276` | `Leading coefficient of the Jacobi polynomial` | `k_n = Gamma(2*n + alpha + beta + 1)/(2**n*n!*Gamma(n + alpha + beta + 1)) for P_n^(alpha,beta)(x) = k_n*x**n + ...` |
+| `0x1277` | `Leading coefficient of the Gegenbauer polynomial` | `2**n*(lambda)_n/n! for C_n^(lambda)(x)` |
+| `0x1278` | `Leading coefficient of the Legendre polynomial` | `(2*n)!/(2**n*(n!)**2) = (2*n - 1)!!/n!` |
+| `0x1279` | `Leading coefficient of Chebyshev T_n and U_n` | `2**(n - 1) for T_n (n >= 1) and 2**n for U_n` |
+| `0x127A` | `Leading coefficient of Hermite polynomials` | `2**n for H_n and 1 for He_n` |
+| `0x127B` | `Leading coefficient of the Laguerre polynomial` | `(-1)**n/n! for L_n^(alpha)(x)` |
+| `0x127C` | `Sum of the zeros of L_n^(alpha)` | `sum_k x_k = n*(n + alpha)` |
+| `0x127D` | `Sum of squares of the zeros of P_n` | `sum_k x_k**2 = n*(n - 1)/(2*n - 1)` |
+| `0x127E` | `Sum of squares of the zeros of He_n and H_n` | `sum_k x_k**2 = n*(n - 1) for He_n and n*(n - 1)/2 for H_n` |
+| `0x127F` | `Discriminant of He_n` | `prod_(j=1..n) j**j (He_2 = x**2 - 1 has discriminant 4, He_3 = x**3 - 3*x has discriminant 108)` |
+
+#### 399.1.3 Three-term recurrence of monic orthogonal polynomials p_n (x*p_n = p_(n+1) + b_n*p_n + a_n*p_(n-1))
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1280` | `Monic Jacobi recurrence, coefficients b_n and a_n (n >= 1)` | `b_n = (beta**2 - alpha**2)/((2*n + alpha + beta)*(2*n + alpha + beta + 2)), a_n = 4*n*(n + alpha)*(n + beta)*(n + alpha + beta)/((2*n + alpha + beta)**2*(2*n + alpha + beta + 1)*(2*n + alpha + beta - 1))` |
+| `0x1281` | `Monic Legendre recurrence` | `b_n = 0, a_n = n**2/(4*n**2 - 1)` |
+| `0x1282` | `Monic Chebyshev T recurrence` | `b_n = 0, a_1 = 1/2, a_n = 1/4 for n >= 2` |
+| `0x1283` | `Monic Hermite recurrences` | `x*p_n = p_(n+1) + (n/2)*p_(n-1) for monic physicists' H_n/2**n, and x*p_n = p_(n+1) + n*p_(n-1) for He_n` |
+| `0x1284` | `Monic Laguerre recurrence` | `b_n = 2*n + alpha + 1, a_n = n*(n + alpha) for the monic polynomial (-1)**n*n!*L_n^(alpha)` |
+
+### 399.2 Kernels, generating functions, integral representations and quadrature rules of classical orthogonal polynomials (DLMF 18.12, 18.17, 18.33; Szego; Gautschi)
+
+#### 399.2.1 Kernels and generating functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1285` | `Christoffel-Darboux formula (Legendre case, h_n = 2/(2n + 1), k_n = (2n)!/(2**n*n!**2))` | `sum_(k=0..n) (2*k + 1)/2 * P_k(x)*P_k(y) = ((n + 1)/2)*(P_(n+1)(x)*P_n(y) - P_n(x)*P_(n+1)(y))/(x - y), x != y` |
+| `0x1286` | `Christoffel-Darboux formula (general)` | `sum_(k=0..n) p_k(x)*p_k(y)/h_k = (k_n/(k_(n+1)*h_n))*(p_(n+1)(x)*p_n(y) - p_n(x)*p_(n+1)(y))/(x - y), p_k orthogonal with norms h_k and leading coefficients k_k` |
+| `0x1287` | `Mehler formula for Hermite polynomials` | `sum_(n=0..inf) H_n(x)*H_n(y)*(t/2)**n/n! = (1 - t**2)**(-1/2)*exp((2*x*y*t - (x**2 + y**2)*t**2)/(1 - t**2)), \\|t\\| < 1` |
+| `0x1288` | `Hille-Hardy formula for Laguerre polynomials` | `sum_(n=0..inf) n!/Gamma(n + alpha + 1)*L_n^(alpha)(x)*L_n^(alpha)(y)*t**n = (x*y*t)**(-alpha/2)/(1 - t)*exp(-(x + y)*t/(1 - t))*I_alpha(2*sqrt(x*y*t)/(1 - t)), 0 < t < 1, alpha > -1` |
+| `0x1289` | `Poisson kernel for Chebyshev polynomials of the first kind` | `sum_(n=0..inf) t**n*T_n(x) = (1 - t*x)/(1 - 2*t*x + t**2), \\|t\\| < 1` |
+| `0x128A` | `Generating function of Chebyshev polynomials of the second kind` | `sum_(n=0..inf) t**n*U_n(x) = 1/(1 - 2*t*x + t**2), \\|t\\| < 1` |
+| `0x128B` | `Exponential generating function of Chebyshev T` | `sum_(n=0..inf) T_n(x)*t**n/n! = e**(x*t)*cos(t*sqrt(1 - x**2)), \\|x\\| <= 1` |
+| `0x128C` | `Generating function of Gegenbauer polynomials in Rodrigues form of the Poisson kernel` | `sum_(n=0..inf) ((n + lambda)/lambda)*C_n^(lambda)(x)*t**n = (1 - t**2)/(1 - 2*x*t + t**2)**(lambda + 1)` |
+| `0x128D` | `Generating function of Laguerre polynomials in Bessel form` | `sum_(n=0..inf) L_n^(alpha)(x)*t**n/Gamma(n + alpha + 1) = e**t*(x*t)**(-alpha/2)*J_alpha(2*sqrt(x*t))` |
+| `0x128E` | `Generating function of Hermite polynomials in exponential form` | `sum_(n=0..inf) H_n(x)*t**n/n! = e**(2*x*t - t**2); sum_(n=0..inf) He_n(x)*t**n/n! = e**(x*t - t**2/2)` |
+| `0x128F` | `Generating function of Jacobi polynomials` | `sum_(n=0..inf) P_n^(alpha,beta)(x)*t**n = 2**(alpha + beta)*R**(-1)*(1 - t + R)**(-alpha)*(1 + t + R)**(-beta), R = sqrt(1 - 2*x*t + t**2), \\|t\\| < 1` |
+
+#### 399.2.2 Integral representations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1290` | `Laplace first integral for Legendre polynomials` | `P_n(x) = (1/pi)*integral(0..pi) (x + sqrt(x**2 - 1)*cos(phi))**n dphi, x > 1 or via complex continuation` |
+| `0x1291` | `Laplace second integral for Legendre polynomials` | `P_n(x) = (1/pi)*integral(0..pi) dphi/(x + sqrt(x**2 - 1)*cos(phi))**(n + 1), x > 1` |
+| `0x1292` | `Dirichlet-Mehler integral for Legendre polynomials` | `P_n(cos(theta)) = (sqrt(2)/pi)*integral(0..theta) cos((n + 1/2)*phi)/sqrt(cos(phi) - cos(theta)) dphi, 0 < theta < pi` |
+| `0x1293` | `Hermite polynomial as a Gaussian integral` | `H_n(x) = (2**n/sqrt(pi))*integral(-inf..inf) (x + i*t)**n*e**(-t**2) dt` |
+| `0x1294` | `Chebyshev polynomial as a cosine: T_n(cos(theta))` | `cos(n*theta); U_n(cos(theta)) = sin((n + 1)*theta)/sin(theta)` |
+| `0x1295` | `Legendre polynomial as a finite cosine sum` | `P_n(cos(theta)) = sum_(k=0..n) ((1/2)_k*(1/2)_(n-k)/(k!*(n - k)!))*cos((n - 2*k)*theta)` |
+
+#### 399.2.3 Gauss quadrature rules and nodes
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1296` | `Gauss-Legendre rule, n = 2` | `nodes +-1/sqrt(3), weights 1, 1; exact for polynomials of degree <= 3 on [-1, 1]` |
+| `0x1297` | `Gauss-Legendre rule, n = 3` | `nodes 0, +-sqrt(3/5), weights 8/9, 5/9, 5/9; exact for degree <= 5` |
+| `0x1298` | `Gauss-Hermite rule, n = 2 for the weight e**(-x**2)` | `nodes +-1/sqrt(2), weights sqrt(pi)/2 each; exact for degree <= 3` |
+| `0x1299` | `Gauss-Hermite rule, n = 3 for the weight e**(-x**2)` | `nodes 0, +-sqrt(3/2), weights 2*sqrt(pi)/3, sqrt(pi)/6, sqrt(pi)/6` |
+| `0x129A` | `Gauss-Laguerre rule, n = 2 for the weight e**(-x) on (0, inf)` | `nodes 2 - sqrt(2), 2 + sqrt(2), weights (2 + sqrt(2))/4, (2 - sqrt(2))/4; exact for degree <= 3` |
+| `0x129B` | `Gauss-Chebyshev rule of the first kind` | `integral(-1..1) f(x)/sqrt(1 - x**2) dx ~ (pi/n)*sum_(k=1..n) f(cos((2*k - 1)*pi/(2*n))), exact for degree <= 2n - 1` |
+| `0x129C` | `Gauss-Chebyshev rule of the second kind` | `integral(-1..1) f(x)*sqrt(1 - x**2) dx ~ (pi/(n + 1))*sum_(k=1..n) sin(k*pi/(n + 1))**2*f(cos(k*pi/(n + 1))), exact for degree <= 2n - 1` |
+| `0x129D` | `Clenshaw-Curtis rule, n = 2` | `nodes -1, 0, 1 with weights 1/3, 4/3, 1/3 (Simpson's rule); in general nodes x_k = cos(k*pi/n), k = 0..n, the extrema of T_n, exact for degree <= n` |
+| `0x129E` | `Gauss-Lobatto-Legendre nodes` | `the zeros of (1 - x**2)*P_(n-1)'(x), weights 2/(n*(n - 1)*P_(n-1)(x_k)**2); exact for degree <= 2n - 3` |
+| `0x129F` | `Gauss quadrature weight formula (Christoffel numbers)` | `w_k = h_(n-1)*k_n/(k_(n-1)*p_n'(x_k)*p_(n-1)(x_k)) in terms of the orthogonal polynomials, zero x_k of p_n; for Gauss-Legendre w_k = 2/((1 - x_k**2)*P_n'(x_k)**2)` |
+
+#### 399.2.4 Asymptotics of zeros and extremal values
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12A0` | `Tricomi asymptotics for the zeros of P_n` | `x_k = cos(theta_k), theta_k = (k - 1/4)*pi/(n + 1/2) + O(n**(-2)), k = 1..n counted from x = 1` |
+| `0x12A1` | `Largest zero of the Hermite polynomial H_n` | `x_max ~ sqrt(2*n + 1) - 1.8557571*(2*n + 1)**(-1/6) + ..., the oscillatory region ends at sqrt(2*n + 1)` |
+| `0x12A2` | `Smallest zero of the Laguerre polynomial L_n^(alpha)` | `x_1 ~ j_(alpha,1)**2/(4*n + 2*alpha + 2), j_(alpha,1) the first zero of J_alpha` |
+| `0x12A3` | `Mehler-Heine formula for Jacobi polynomials` | `lim_(n->inf) n**(-alpha)*P_n^(alpha,beta)(cos(z/n)) = (z/2)**(-alpha)*J_alpha(z), uniformly for z in bounded subsets of the complex plane` |
+| `0x12A4` | `Mehler-Heine formula for Laguerre polynomials` | `lim_(n->inf) n**(-alpha)*L_n^(alpha)(z/n) = z**(-alpha/2)*J_alpha(2*sqrt(z))` |
+| `0x12A5` | `Bernstein inequality for Legendre polynomials` | `(sin(theta))**(1/2)*\\|P_n(cos(theta))\\| < sqrt(2/pi)*n**(-1/2) for all n >= 1, 0 <= theta <= pi` |
+| `0x12A6` | `Szego inequality for Gegenbauer norms at the endpoint` | `max_(-1<=x<=1) \\|C_n^(lambda)(x)\\| = C_n^(lambda)(1) = (2*lambda)_n/n! for lambda > 0` |
+| `0x12A7` | `Szego inequality for Jacobi polynomials` | `max_(-1<=x<=1) \\|P_n^(alpha,beta)(x)\\| = P_n^(alpha,beta)(1) = (alpha + 1)_n/n! for alpha >= beta, alpha >= -1/2` |
+
+---
+
+## Part 400 — Askey scheme: Wilson, Racah, continuous dual Hahn, continuous Hahn, Hahn, dual Hahn, Krawtchouk, Meixner, Charlier, Meixner-Pollaczek and q-analogues
+
+> **Sources.** Rogers-Szego, little q-Jacobi, continuous q-Hermite, Askey-Wilson
+
+### 400.1 Hypergeometric orthogonal polynomials of the Askey scheme: definitions, weights and norms (Koekoek-Lesky-Swarttouw ch. 1.1-1.12; DLMF 18.19-18.26; x real, parameters real and positive unless stated)
+
+#### 400.1.1 Continuous families with Gamma-function weights
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12A8` | `Continuous dual Hahn polynomial S_n(x**2; a, b, c)` | `S_n(x**2; a, b, c)/((a + b)_n*(a + c)_n) = 3F2(-n, a + i*x, a - i*x; a + b, a + c; 1)` |
+| `0x12A9` | `Continuous dual Hahn weight and total mass` | `(1/(2*pi))*integral(0..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)/Gamma(2*i*x)\\|**2 dx = Gamma(a + b)*Gamma(a + c)*Gamma(b + c)` |
+| `0x12AA` | `Continuous dual Hahn norm` | `(1/(2*pi))*integral(0..inf) w(x)*S_m(x**2)*S_n(x**2) dx = delta_(m,n)*Gamma(n + a + b)*Gamma(n + a + c)*Gamma(n + b + c)*n!, w = \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)/Gamma(2*i*x)\\|**2` |
+| `0x12AB` | `Wilson polynomial W_n(x**2; a, b, c, d)` | `W_n(x**2)/((a + b)_n*(a + c)_n*(a + d)_n) = 4F3(-n, n + a + b + c + d - 1, a + i*x, a - i*x; a + b, a + c, a + d; 1)` |
+| `0x12AC` | `Wilson weight and total mass (Wilson integral)` | `(1/(2*pi))*integral(0..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)*Gamma(d + i*x)/Gamma(2*i*x)\\|**2 dx = Gamma(a + b)*Gamma(a + c)*Gamma(a + d)*Gamma(b + c)*Gamma(b + d)*Gamma(c + d)/Gamma(a + b + c + d)` |
+| `0x12AD` | `Wilson norm` | `(1/(2*pi))*integral(0..inf) w(x)*W_m(x**2)*W_n(x**2) dx = delta_(m,n)*n!*(n + a + b + c + d - 1)_n*Gamma(n + a + b)*Gamma(n + a + c)*Gamma(n + a + d)*Gamma(n + b + c)*Gamma(n + b + d)*Gamma(n + c + d)/Gamma(2*n + a + b + c + d)` |
+| `0x12AE` | `Continuous Hahn polynomial p_n(x; a, b, c, d)` | `p_n(x; a, b, c, d) = i**n*(a + c)_n*(a + d)_n/n! * 3F2(-n, n + a + b + c + d - 1, a + i*x; a + c, a + d; 1)` |
+| `0x12AF` | `Continuous Hahn weight and norm (real case c = a, d = b)` | `integral(-inf..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)\\|**2*p_m*p_n dx = delta_(m,n)*2*pi*Gamma(n + 2*a)*Gamma(n + a + b)**2*Gamma(n + 2*b)/((2*n + 2*a + 2*b - 1)*Gamma(n + 2*a + 2*b - 1)*n!)` |
+| `0x12B0` | `Meixner-Pollaczek polynomial P_n^(lambda)(x; phi)` | `((2*lambda)_n/n!)*e**(i*n*phi)*2F1(-n, lambda + i*x; 2*lambda; 1 - e**(-2*i*phi)), lambda > 0, 0 < phi < pi` |
+| `0x12B1` | `Meixner-Pollaczek weight and norm` | `integral(-inf..inf) \\|Gamma(lambda + i*x)\\|**2*e**((2*phi - pi)*x)*P_m^(lambda)(x; phi)*P_n^(lambda)(x; phi) dx = delta_(m,n)*2*pi*Gamma(n + 2*lambda)/((2*sin(phi))**(2*lambda)*n!)` |
+| `0x12B2` | `Meixner-Pollaczek generating function` | `sum_(n=0..inf) P_n^(lambda)(x; phi)*t**n = (1 - e**(i*phi)*t)**(-lambda + i*x)*(1 - e**(-i*phi)*t)**(-lambda - i*x), \\|t\\| < 1` |
+
+#### 400.1.2 Discrete families on finite or infinite lattices
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12B3` | `Hahn polynomial Q_n(x; alpha, beta, N)` | `3F2(-n, n + alpha + beta + 1, -x; alpha + 1, -N; 1), n = 0..N` |
+| `0x12B4` | `Hahn weight and norm` | `sum_(x=0..N) C(alpha + x, x)*C(beta + N - x, N - x)*Q_m(x)*Q_n(x) = delta_(m,n)*(-1)**n*(n + alpha + beta + 1)_(N+1)*(beta + 1)_n*n!/((2*n + alpha + beta + 1)*(alpha + 1)_n*(-N)_n*N!)` |
+| `0x12B5` | `Dual Hahn polynomial R_n(lambda(x); gamma, delta, N)` | `3F2(-n, -x, x + gamma + delta + 1; gamma + 1, -N; 1), lambda(x) = x*(x + gamma + delta + 1)` |
+| `0x12B6` | `Dual Hahn norm` | `sum_(x=0..N) w(x)*R_m(lambda(x))*R_n(lambda(x)) = delta_(m,n)/(C(gamma + n, n)*C(delta + N - n, N - n)), w(x) = (2*x + gamma + delta + 1)*(gamma + 1)_x*(-N)_x*N!/((-1)**x*(x + gamma + delta + 1)_(N+1)*(delta + 1)_x*x!)` |
+| `0x12B7` | `Krawtchouk polynomial K_n(x; p, N)` | `2F1(-n, -x; -N; 1/p), n = 0..N` |
+| `0x12B8` | `Krawtchouk weight and norm` | `sum_(x=0..N) C(N, x)*p**x*(1 - p)**(N - x)*K_m(x)*K_n(x) = delta_(m,n)*((1 - p)/p)**n/C(N, n)` |
+| `0x12B9` | `Meixner polynomial M_n(x; beta, c)` | `2F1(-n, -x; beta; 1 - 1/c), beta > 0, 0 < c < 1` |
+| `0x12BA` | `Meixner weight and norm` | `sum_(x=0..inf) (beta)_x*c**x/x!*M_m(x)*M_n(x) = delta_(m,n)*c**(-n)*n!/((beta)_n*(1 - c)**beta)` |
+| `0x12BB` | `Charlier polynomial C_n(x; a)` | `2F0(-n, -x; ; -1/a), a > 0` |
+| `0x12BC` | `Charlier weight and norm` | `sum_(x=0..inf) a**x/x!*C_m(x; a)*C_n(x; a) = delta_(m,n)*a**(-n)*e**a*n!` |
+| `0x12BD` | `Charlier as a limit of Meixner and Krawtchouk` | `lim_(beta->inf) M_n(x; beta, a/(a + beta)) = C_n(x; a); lim_(N->inf) K_n(x; a/N, N) = C_n(x; a)` |
+| `0x12BE` | `Laguerre as a limit of Jacobi` | `lim_(beta->inf) P_n^(alpha,beta)(1 - 2*x/beta) = L_n^(alpha)(x)` |
+| `0x12BF` | `Hermite as a limit of Gegenbauer` | `lim_(lambda->inf) lambda**(-n/2)*C_n^(lambda)(x/sqrt(lambda)) = H_n(x)/n!` |
+
+### 400.2 q-orthogonal polynomials and basic hypergeometric identities (Koekoek-Lesky-Swarttouw ch. 3.1-3.14; Gasper-Rahman; 0 < q < 1; (a; q)_n = prod_(k=0..n-1) (1 - a*q**k))
+
+#### 400.2.1 Basic hypergeometric summations and transformations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12C0` | `q-Gauss summation` | `2phi1(a, b; c; q, c/(a*b)) = (c/a, c/b; q)_inf/(c, c/(a*b); q)_inf, \\|c/(a*b)\\| < 1` |
+| `0x12C1` | `Heine transformation of 2phi1` | `2phi1(a, b; c; q, z) = (b, a*z; q)_inf/(c, z; q)_inf * 2phi1(c/b, z; a*z; q, b), \\|z\\| < 1, \\|b\\| < 1` |
+| `0x12C2` | `q-Kummer (Bailey-Daum) summation` | `2phi1(a, b; a*q/b; q, -q/b) = (-q; q)_inf*(a*q, a*q**2/b**2; q**2)_inf/((a*q/b, -q/b; q)_inf), \\|q/b\\| < 1` |
+| `0x12C3` | `q-exponential functions, Euler's two identities` | `e_q(z) = sum_(n>=0) z**n/(q; q)_n = 1/(z; q)_inf, \\|z\\| < 1; E_q(z) = sum_(n>=0) q**(n*(n - 1)/2)*z**n/(q; q)_n = (-z; q)_inf` |
+| `0x12C4` | `Ramanujan 1psi1 sum` | `sum_(n=-inf..inf) (a; q)_n/(b; q)_n*z**n = (q, b/a, a*z, q/(a*z); q)_inf/((b, q/a, z, b/(a*z); q)_inf), \\|b/a\\| < \\|z\\| < 1` |
+| `0x12C5` | `Jacobi triple product in the base q` | `sum_(n=-inf..inf) q**(n**2)*z**n = (q**2, -q*z, -q/z; q**2)_inf` |
+| `0x12C6` | `Euler partition identities` | `1/(z; q)_inf = sum_(n>=0) z**n/(q; q)_n and (z; q)_inf = sum_(n>=0) (-1)**n*q**(n*(n - 1)/2)*z**n/(q; q)_n` |
+| `0x12C7` | `Gauss q-binomial coefficient recurrence (q-Pascal)` | `[n choose k]_q = [n - 1 choose k - 1]_q + q**k*[n - 1 choose k]_q = q**(n - k)*[n - 1 choose k - 1]_q + [n - 1 choose k]_q` |
+
+#### 400.2.2 q-orthogonal families
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12C8` | `Askey-Wilson integral` | `(1/(2*pi))*integral(0..pi) \\|(e**(2*i*theta); q)_inf/((a*e**(i*theta), b*e**(i*theta), c*e**(i*theta), d*e**(i*theta); q)_inf)\\|**2 dtheta = (a*b*c*d; q)_inf/((q, a*b, a*c, a*d, b*c, b*d, c*d; q)_inf), \\|a\\|, \\|b\\|, \\|c\\|, \\|d\\| < 1` |
+| `0x12C9` | `Askey-Wilson polynomial p_n(cos(theta); a, b, c, d \\| q)` | `a**(-n)*(a*b, a*c, a*d; q)_n * 4phi3(q**(-n), a*b*c*d*q**(n - 1), a*e**(i*theta), a*e**(-i*theta); a*b, a*c, a*d; q, q)` |
+| `0x12CA` | `Askey-Wilson norm` | `(1/(2*pi))*integral(0..pi) w(theta)*p_m*p_n dtheta = delta_(m,n)*(a*b*c*d*q**(n - 1); q)_n*(a*b*c*d*q**(2*n); q)_inf/((q**(n + 1), a*b*q**n, a*c*q**n, a*d*q**n, b*c*q**n, b*d*q**n, c*d*q**n; q)_inf)` |
+| `0x12CB` | `Continuous q-Hermite polynomial H_n(cos(theta) \\| q)` | `H_n(cos(theta) \\| q) = sum_(k=0..n) [n choose k]_q*e**(i*(n - 2*k)*theta); recurrence 2*x*H_n = H_(n+1) + (1 - q**n)*H_(n-1), H_0 = 1, H_1 = 2*x` |
+| `0x12CC` | `Continuous q-Hermite orthogonality` | `(1/(2*pi))*integral(0..pi) H_m(cos(theta) \\| q)*H_n(cos(theta) \\| q)*\\|(e**(2*i*theta); q)_inf\\|**2 dtheta = delta_(m,n)*(q; q)_n/(q; q)_inf` |
+| `0x12CD` | `Continuous q-Hermite as the q -> 1 limit` | `lim_(q->1) H_n(x*sqrt((1 - q)/2) \\| q)*((1 - q)/2)**(-n/2) = H_n(x) (physicists' Hermite)` |
+| `0x12CE` | `Rogers-Szego polynomial h_n(x \\| q)` | `h_n(x \\| q) = sum_(k=0..n) [n choose k]_q*x**k, h_(n+1) = (1 + x)*h_n - x*(1 - q**n)*h_(n-1)` |
+| `0x12CF` | `Rogers-Szego generating function` | `sum_(n=0..inf) h_n(x \\| q)*t**n/(q; q)_n = 1/((t; q)_inf*(x*t; q)_inf), \\|t\\| < 1, \\|x*t\\| < 1` |
+| `0x12D0` | `Little q-Jacobi polynomial p_n(x; a, b \\| q)` | `2phi1(q**(-n), a*b*q**(n + 1); a*q; q, q*x); a = b = 1 gives the little q-Legendre polynomial` |
+| `0x12D1` | `Little q-Jacobi orthogonality, n = m = 0` | `sum_(k=0..inf) (b*q; q)_k/(q; q)_k*(a*q)**k = (a*b*q**2; q)_inf/(a*q; q)_inf, 0 < a*q < 1, b*q < 1 (q-binomial theorem)` |
+| `0x12D2` | `Little q-Jacobi orthogonality, n = m = 1` | `sum_(k=0..inf) (b*q; q)_k/(q; q)_k*(a*q)**k*p_1(q**k)**2 = (a*b*q**2; q)_inf/(a*q; q)_inf*(a*q)*(1 - a*b*q)/(1 - a*b*q**3)*(1 - q)*(1 - b*q)/((1 - a*q)*(1 - a*b*q))` |
+
+---
+
+## Part 401 — Bessel, Airy, Struve and modified Bessel functions: integral representations, Laplace and Mellin integrals, zeros, asymptotics, sums, addition and multiplication theorems
+
+### 401.1 Bessel and modified Bessel functions: integral representations and definite integrals (DLMF 10.9, 10.32, 10.22; Watson; nu real unless stated)
+
+#### 401.1.1 Integral representations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12D3` | `Bessel integral for integer order` | `J_n(z) = (1/pi)*integral(0..pi) cos(n*theta - z*sin(theta)) dtheta, n integer` |
+| `0x12D4` | `Poisson integral for J_nu` | `J_nu(z) = (z/2)**nu/(sqrt(pi)*Gamma(nu + 1/2)) * integral(-1..1) (1 - t**2)**(nu - 1/2)*e**(i*z*t) dt, Re(nu) > -1/2` |
+| `0x12D5` | `Modified Bessel integral for integer order` | `I_n(z) = (1/pi)*integral(0..pi) e**(z*cos(theta))*cos(n*theta) dtheta` |
+| `0x12D6` | `Integral representation of K_nu` | `K_nu(z) = integral(0..inf) e**(-z*cosh(t))*cosh(nu*t) dt, Re(z) > 0` |
+| `0x12D7` | `Basset-type integral for K_nu` | `K_nu(z) = sqrt(pi)*(z/2)**nu/Gamma(nu + 1/2) * integral(1..inf) e**(-z*t)*(t**2 - 1)**(nu - 1/2) dt, Re(nu) > -1/2, Re(z) > 0` |
+| `0x12D8` | `Fourier cosine representation of K_0` | `K_0(x) = integral(0..inf) cos(x*t)/sqrt(1 + t**2) dt, x > 0` |
+| `0x12D9` | `Sonine first finite integral` | `J_(mu+nu+1)(z) = z**(nu + 1)/(2**nu*Gamma(nu + 1)) * integral(0..pi/2) J_mu(z*sin(theta))*sin(theta)**(mu + 1)*cos(theta)**(2*nu + 1) dtheta, Re(mu) > -1, Re(nu) > -1` |
+| `0x12DA` | `Gegenbauer finite integral for Bessel functions` | `integral(0..pi) e**(i*z*cos(theta))*sin(theta)**(2*nu) dtheta = sqrt(pi)*Gamma(nu + 1/2)*(2/z)**nu*J_nu(z), Re(nu) > -1/2` |
+
+#### 401.1.2 Laplace, Mellin and Hankel-type integrals over (0, inf)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12DB` | `Mellin-type integral of J_nu` | `integral(0..inf) J_nu(t) dt = 1 and integral(0..inf) J_nu(t)/t dt = 1/nu, Re(nu) > 0 (conditionally convergent)` |
+| `0x12DC` | `Laplace transform of J_nu` | `integral(0..inf) e**(-p*t)*J_nu(t) dt = (sqrt(p**2 + 1) - p)**nu/sqrt(p**2 + 1), Re(p) > 0, Re(nu) > -1` |
+| `0x12DD` | `Laplace transform of I_nu` | `integral(0..inf) e**(-p*t)*I_nu(t) dt = (p - sqrt(p**2 - 1))**nu/sqrt(p**2 - 1), Re(p) > 1` |
+| `0x12DE` | `Laplace transform of J_nu(t)/t` | `integral(0..inf) e**(-p*t)*J_nu(t)/t dt = (sqrt(p**2 + 1) - p)**nu/nu, Re(p) > 0, Re(nu) > 0` |
+| `0x12DF` | `Weber integral for J_nu with a Gaussian` | `integral(0..inf) e**(-a**2*t**2)*J_nu(b*t)*t**(nu + 1) dt = b**nu/(2*a**2)**(nu + 1)*e**(-b**2/(4*a**2)), Re(nu) > -1, Re(a**2) > 0` |
+| `0x12E0` | `Hankel-Bessel pair for the Gaussian, nu = 0` | `integral(0..inf) e**(-p**2*t**2)*J_0(b*t)*t dt = e**(-b**2/(4*p**2))/(2*p**2)` |
+| `0x12E1` | `Lipschitz-Hankel integral for J_0 and an exponential` | `integral(0..inf) e**(-a*t)*J_0(b*t) dt = 1/sqrt(a**2 + b**2), Re(a) > \\|Im(b)\\|` |
+| `0x12E2` | `Mellin transform of K_nu` | `integral(0..inf) K_nu(t)*t**(s - 1) dt = 2**(s - 2)*Gamma((s - nu)/2)*Gamma((s + nu)/2), Re(s) > \\|Re(nu)\\|` |
+| `0x12E3` | `Integral of t*K_0 and of K_0` | `integral(0..inf) t*K_0(t) dt = 1 and integral(0..inf) K_0(t) dt = pi/2` |
+| `0x12E4` | `Weber-Schafheitlin discontinuous integral, simplest case` | `integral(0..inf) J_mu(t)*J_nu(t)/t dt = 2*sin(pi*(mu - nu)/2)/(pi*(mu**2 - nu**2)), Re(mu + nu) > 0, mu != nu` |
+| `0x12E5` | `Lommel integral of the square of J_nu` | `integral(0..z) t*J_nu(t)**2 dt = (z**2/2)*(J_nu(z)**2 - J_(nu-1)(z)*J_(nu+1)(z))` |
+| `0x12E6` | `Indefinite integral of t**(nu + 1)*J_nu` | `integral z**(nu + 1)*J_nu(z) dz = z**(nu + 1)*J_(nu+1)(z) + C and integral z**(-nu + 1)*J_nu(z) dz = -z**(-nu + 1)*J_(nu-1)(z) + C` |
+| `0x12E7` | `Fourier-Bessel orthogonality of J_nu on (0, 1)` | `integral(0..1) t*J_nu(j_(nu,k)*t)*J_nu(j_(nu,l)*t) dt = delta_(k,l)*J_(nu+1)(j_(nu,k))**2/2` |
+
+#### 401.1.3 Values at special points and zeros
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12E8` | `Zeros of J_nu with exact closed form for half-odd order` | `j_(1/2,k) = k*pi since J_(1/2)(z) = sqrt(2/(pi*z))*sin(z); j_(3/2,k) are the positive roots of tan(z) = z` |
+| `0x12E9` | `First zeros of J_0, J_1, J_2` | `j_(0,1) = 2.404825557695773, j_(0,2) = 5.520078110286311, j_(1,1) = 3.831705970207512, j_(1,2) = 7.015586669815619, j_(2,1) = 5.135622301840683` |
+| `0x12EA` | `McMahon asymptotic expansion of the zeros of J_nu` | `j_(nu,k) ~ b - (m - 1)/(8*b) - 4*(m - 1)*(7*m - 31)/(3*(8*b)**3) - ..., b = (k + nu/2 - 1/4)*pi, m = 4*nu**2, k -> inf` |
+| `0x12EB` | `Rayleigh sum for the zeros of J_nu, second power` | `sum_(k=1..inf) j_(nu,k)**(-2) = 1/(4*(nu + 1)), Re(nu) > -1` |
+| `0x12EC` | `Hadamard product of J_nu` | `J_nu(z) = ((z/2)**nu/Gamma(nu + 1))*prod_(k=1..inf) (1 - z**2/j_(nu,k)**2), Re(nu) > -1` |
+| `0x12ED` | `Rayleigh sum, fourth power` | `sum_(k=1..inf) j_(nu,k)**(-4) = 1/(16*(nu + 1)**2*(nu + 2))` |
+| `0x12EE` | `Zeros of the Airy functions Ai and Bi on the negative axis` | `a_1 = -2.338107410459767, a_2 = -4.087949444130970, a_3 = -5.520559828095551 (zeros of Ai); b_1 = -1.173713222709128, b_2 = -3.271093302836353 (zeros of Bi)` |
+| `0x12EF` | `Airy zero asymptotics` | `a_k ~ -T(3*pi*(4*k - 1)/8), b_k ~ -T(3*pi*(4*k - 3)/8), T(t) = t**(2/3)*(1 + 5/(48*t**2) - 5/(36*t**4) + ...)` |
+
+### 401.2 Asymptotics, sums, addition and multiplication theorems for cylinder functions (DLMF 10.17, 10.19, 10.23, 10.44; Watson)
+
+#### 401.2.1 Asymptotic expansions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x12F0` | `Hankel expansion of J_nu for large real z` | `J_nu(z) ~ sqrt(2/(pi*z))*(cos(w)*P(z) - sin(w)*Q(z)), w = z - nu*pi/2 - pi/4, P ~ 1 - (m - 1)*(m - 9)/(2!*(8*z)**2) + ..., Q ~ (m - 1)/(8*z) - (m - 1)*(m - 9)*(m - 25)/(3!*(8*z)**3) + ..., m = 4*nu**2` |
+| `0x12F1` | `Large-argument expansion of I_nu` | `I_nu(z) ~ e**z/sqrt(2*pi*z)*(1 - (m - 1)/(8*z) + (m - 1)*(m - 9)/(2!*(8*z)**2) - ...), m = 4*nu**2, z -> +inf` |
+| `0x12F2` | `Large-argument expansion of K_nu` | `K_nu(z) ~ sqrt(pi/(2*z))*e**(-z)*(1 + (m - 1)/(8*z) + (m - 1)*(m - 9)/(2!*(8*z)**2) + ...), m = 4*nu**2, z -> +inf` |
+| `0x12F3` | `Debye uniform expansion of I_nu(nu*z), leading term` | `I_nu(nu*z) ~ e**(nu*eta)/(sqrt(2*pi*nu)*(1 + z**2)**(1/4)), eta = sqrt(1 + z**2) + ln(z/(1 + sqrt(1 + z**2))), nu -> inf uniformly in z > 0` |
+| `0x12F4` | `Small-argument behaviour of J_nu and K_nu` | `J_nu(z) ~ (z/2)**nu/Gamma(nu + 1) as z -> 0 (nu not a negative integer); K_nu(z) ~ Gamma(nu)*(2/z)**nu/2 for Re(nu) > 0` |
+| `0x12F5` | `Small-argument behaviour of K_0` | `K_0(z) ~ -ln(z/2) - gamma_E as z -> 0+` |
+| `0x12F6` | `Asymptotics of the Airy function Ai for x -> +inf` | `Ai(x) ~ e**(-zeta)/(2*sqrt(pi)*x**(1/4))*(1 - 5/(72*zeta) + ...), zeta = (2/3)*x**(3/2)` |
+| `0x12F7` | `Asymptotics of Ai on the negative axis` | `Ai(-x) ~ (1/(sqrt(pi)*x**(1/4)))*(sin(zeta + pi/4) - (5/(72*zeta))*cos(zeta + pi/4) + ...), zeta = (2/3)*x**(3/2), x -> +inf` |
+| `0x12F8` | `Asymptotics of Bi for x -> +inf` | `Bi(x) ~ e**zeta/(sqrt(pi)*x**(1/4))*(1 + 5/(72*zeta) + ...), zeta = (2/3)*x**(3/2)` |
+| `0x12F9` | `Airy functions as Bessel functions of order 1/3, negative argument` | `Ai(-x) = (sqrt(x)/3)*(J_(1/3)(zeta) + J_(-1/3)(zeta)), Bi(-x) = sqrt(x/3)*(J_(-1/3)(zeta) - J_(1/3)(zeta)), zeta = (2/3)*x**(3/2), x > 0` |
+| `0x12FA` | `Airy functions as modified Bessel functions of order 1/3, positive argument` | `Ai(x) = (sqrt(x)/3)*(I_(-1/3)(zeta) - I_(1/3)(zeta)) = (1/pi)*sqrt(x/3)*K_(1/3)(zeta); Bi(x) = sqrt(x/3)*(I_(-1/3)(zeta) + I_(1/3)(zeta))` |
+| `0x12FB` | `Airy integral representation` | `Ai(x) = (1/pi)*integral(0..inf) cos(t**3/3 + x*t) dt (conditionally convergent)` |
+| `0x12FC` | `Integrals of the Airy function` | `integral(-inf..inf) Ai(x) dx = 1, integral(0..inf) Ai(x) dx = 1/3, integral(-inf..0) Ai(x) dx = 2/3` |
+| `0x12FD` | `Laplace-type integral of the Airy function` | `integral(-inf..inf) Ai(x)*e**(p*x) dx = e**(p**3/3), p > 0` |
+| `0x12FE` | `Airy square integral on the positive axis` | `integral(0..inf) Ai(x)**2 dx = Ai'(0)**2 = 3**(-2/3)/Gamma(1/3)**2` |
+| `0x12FF` | `Airy Wronskian-type identity for the squares` | `d/dx (Ai'(x)**2 - x*Ai(x)**2) = -Ai(x)**2` |
+
+#### 401.2.2 Struve functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1300` | `Struve function series` | `H_nu(z) = sum_(k=0..inf) (-1)**k*(z/2)**(2*k + nu + 1)/(Gamma(k + 3/2)*Gamma(k + nu + 3/2))` |
+| `0x1301` | `Struve functions of half-integer order` | `H_(1/2)(z) = sqrt(2/(pi*z))*(1 - cos(z)), H_(-1/2)(z) = sqrt(2/(pi*z))*sin(z)` |
+| `0x1302` | `Struve integral representation` | `H_nu(z) = 2*(z/2)**nu/(sqrt(pi)*Gamma(nu + 1/2))*integral(0..1) (1 - t**2)**(nu - 1/2)*sin(z*t) dt, Re(nu) > -1/2` |
+| `0x1303` | `Struve recurrence` | `H_(nu-1)(z) + H_(nu+1)(z) = (2*nu/z)*H_nu(z) + (z/2)**nu/(sqrt(pi)*Gamma(nu + 3/2))` |
+| `0x1304` | `Struve derivative relation` | `H_(nu-1)(z) - H_(nu+1)(z) = 2*H_nu'(z) - (z/2)**nu/(sqrt(pi)*Gamma(nu + 3/2))` |
+| `0x1305` | `Struve function H_0 at the origin and its derivative` | `H_0(z) ~ 2*z/pi as z -> 0, and d/dz (z*H_1(z)) = z*H_0(z)` |
+
+#### 401.2.3 Sums, addition theorems and multiplication theorem
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1306` | `Neumann addition theorem for J_0` | `J_0(sqrt(a**2 + b**2 - 2*a*b*cos(phi))) = sum_(n=-inf..inf) J_n(a)*J_n(b)*e**(i*n*phi)` |
+| `0x1307` | `Sum rules for J_n` | `sum_(n=-inf..inf) J_n(z) = 1 and sum_(n=-inf..inf) J_n(z)**2 = 1` |
+| `0x1308` | `Alternating even-order sum rule` | `J_0(z) + 2*sum_(k=1..inf) (-1)**k*J_(2k)(z) = cos(z)` |
+| `0x1309` | `Odd-order sum rule` | `2*sum_(k=0..inf) (-1)**k*J_(2k+1)(z) = sin(z)` |
+| `0x130A` | `Jacobi-Anger expansion of cos(z*sin(theta))` | `cos(z*sin(theta)) = J_0(z) + 2*sum_(k=1..inf) J_(2k)(z)*cos(2*k*theta), sin(z*sin(theta)) = 2*sum_(k=0..inf) J_(2k+1)(z)*sin((2*k + 1)*theta)` |
+| `0x130B` | `Multiplication theorem for J_nu` | `J_nu(lambda*z) = lambda**nu*sum_(k=0..inf) ((1 - lambda**2)*z/2)**k/k! * J_(nu+k)(z)` |
+| `0x130C` | `Multiplication theorem for K_nu` | `K_nu(lambda*z) = lambda**nu*sum_(k=0..inf) ((1 - lambda**2)*z/2)**k/k! * K_(nu+k)(z), \\|lambda**2 - 1\\| < 1` |
+| `0x130D` | `Bessel function of a sum of two arguments (Graf in the integer-order case)` | `J_n(x + y) = sum_(k=-inf..inf) J_k(x)*J_(n-k)(y)` |
+| `0x130E` | `Neumann series for the exponential` | `e**(i*z*cos(theta)) = J_0(z) + 2*sum_(n=1..inf) i**n*J_n(z)*cos(n*theta)` |
+| `0x130F` | `Product formula J_nu(z)**2 + Y_nu(z)**2 (Nicholson) in integral form` | `J_nu(z)**2 + Y_nu(z)**2 = (8/pi**2)*integral(0..inf) K_0(2*z*sinh(t))*cosh(2*nu*t) dt, Re(z) > 0` |
+
+---
+
+## Part 402 — Elliptic integrals, Jacobi elliptic functions, theta functions, Weierstrass functions and modular forms: special values, transformations, series and product formulas
+
+### 402.1 Complete elliptic integrals: special values, transformations, nome and AGM (DLMF 19.5-19.8, 19.12, 22.2; Borwein-Borwein Pi and the AGM; modulus k, k' = sqrt(1 - k**2), K'(k) = K(k'))
+
+#### 402.1.1 Special values and singular moduli
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1310` | `Lemniscatic values of K and E` | `K(1/sqrt(2)) = Gamma(1/4)**2/(4*sqrt(pi)) and E(1/sqrt(2)) = Gamma(1/4)**2/(8*sqrt(pi)) + pi**(3/2)/Gamma(1/4)**2` |
+| `0x1311` | `Singular moduli for K'/K = sqrt(r)` | `k_1 = 1/sqrt(2), k_2 = sqrt(2) - 1, k_3 = (sqrt(6) - sqrt(2))/4, k_4 = 3 - 2*sqrt(2)` |
+| `0x1312` | `Closed form of K at the modulus k_3` | `K(k_3) = 3**(1/4)*Gamma(1/3)**3/(2**(7/3)*pi), k_3 = (sqrt(6) - sqrt(2))/4` |
+| `0x1313` | `Closed form of K at the modulus k_2` | `K(sqrt(2) - 1) = sqrt(sqrt(2) + 1)*Gamma(1/8)*Gamma(3/8)/(2**(13/4)*sqrt(pi))` |
+| `0x1314` | `Equianharmonic modulus` | `K(sin(pi/12)) = 3**(1/4)*Gamma(1/3)**3/(2**(7/3)*pi) and K'(sin(pi/12))/K(sin(pi/12)) = sqrt(3)` |
+
+#### 402.1.2 Transformations, AGM, nome and limits
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1315` | `Gauss AGM formula for K` | `K(k) = pi/(2*AGM(1, k')), AGM(a, b) = lim a_n with a_(n+1) = (a_n + b_n)/2, b_(n+1) = sqrt(a_n*b_n)` |
+| `0x1316` | `AGM series for E` | `E(k) = K(k)*(1 - sum_(n=0..inf) 2**(n - 1)*c_n**2), c_0 = k, c_(n+1) = (a_n - b_n)/2, a_0 = 1, b_0 = k'` |
+| `0x1317` | `Descending Landen transformation of K` | `K(k) = (2/(1 + k'))*K((1 - k')/(1 + k'))` |
+| `0x1318` | `Ascending Landen transformation of K` | `K(k) = (1/(1 + k))*K(2*sqrt(k)/(1 + k))` |
+| `0x1319` | `Landen transformation of E` | `E(k) = (1 + k')*E((1 - k')/(1 + k')) - k'*K(k)` |
+| `0x131A` | `Nome as a series in the modulus` | `q = eps + 2*eps**5 + 15*eps**9 + 150*eps**13 + ..., eps = (1/2)*(1 - sqrt(k'))/(1 + sqrt(k'))` |
+| `0x131B` | `Nome and theta functions` | `K(k) = (pi/2)*theta_3(0, q)**2, k = (theta_2(0, q)/theta_3(0, q))**2, k' = (theta_4(0, q)/theta_3(0, q))**2, q = e**(-pi*K'/K)` |
+| `0x131C` | `Behaviour of K and E near k = 1` | `K(k) = ln(4/k') + (k'**2/4)*(ln(4/k') - 1) + O(k'**4*ln k'), E(k) = 1 + (k'**2/2)*(ln(4/k') - 1/2) + O(k'**4*ln k')` |
+| `0x131D` | `Behaviour of K and E near k = 0` | `K(k) = (pi/2)*(1 + k**2/4 + 9*k**4/64 + ...), E(k) = (pi/2)*(1 - k**2/4 - 3*k**4/64 - ...)` |
+| `0x131E` | `Perimeter of an ellipse as a complete elliptic integral` | `perimeter = 4*a*E(e) = 2*pi*a*(1 - e**2/4 - 3*e**4/64 - 5*e**6/256 - 175*e**8/16384 - ...), e the eccentricity` |
+| `0x131F` | `Complete elliptic integral of the third kind` | `Pi(n, k) = integral(0..pi/2) dtheta/((1 - n*sin(theta)**2)*sqrt(1 - k**2*sin(theta)**2)), n < 1, Pi(0, k) = K(k), Pi(k**2, k) = E(k)/k'**2` |
+
+### 402.2 Jacobi elliptic functions: addition, transformations, special moduli and Fourier series (DLMF 22.4-22.11, 22.16; u real or complex, modulus 0 < k < 1, K = K(k), K' = K(k'))
+
+#### 402.2.1 Addition theorems and relations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1320` | `Addition theorem for sn` | `sn(u + v) = (sn(u)*cn(v)*dn(v) + sn(v)*cn(u)*dn(u))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| `0x1321` | `Addition theorem for cn` | `cn(u + v) = (cn(u)*cn(v) - sn(u)*sn(v)*dn(u)*dn(v))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| `0x1322` | `Addition theorem for dn` | `dn(u + v) = (dn(u)*dn(v) - k**2*sn(u)*sn(v)*cn(u)*cn(v))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| `0x1323` | `Fundamental identities` | `sn**2 + cn**2 = 1 and dn**2 + k**2*sn**2 = 1 and dn**2 - k**2*cn**2 = k'**2` |
+| `0x1324` | `Duplication formulas` | `sn(2u) = 2*sn*cn*dn/(1 - k**2*sn**4), cn(2u) = (cn**2 - sn**2*dn**2)/(1 - k**2*sn**4), dn(2u) = (dn**2 - k**2*sn**2*cn**2)/(1 - k**2*sn**4)` |
+| `0x1325` | `Half-argument formula for sn**2` | `sn(u/2)**2 = (1 - cn(u))/(1 + dn(u))` |
+| `0x1326` | `Quarter-period values` | `sn(K/2) = 1/sqrt(1 + k'), cn(K/2) = sqrt(k')/sqrt(1 + k'), dn(K/2) = sqrt(k')` |
+| `0x1327` | `Periods and half-period shifts` | `sn(u + 2K) = -sn(u), cn(u + 2K) = -cn(u), dn(u + 2K) = dn(u); sn(u + 4K) = sn(u), cn(u + 4K) = cn(u)` |
+| `0x1328` | `Reciprocal modulus transformation` | `sn(u, 1/k) = k*sn(u/k, k), cn(u, 1/k) = dn(u/k, k), dn(u, 1/k) = cn(u/k, k), 0 < k < 1` |
+| `0x1329` | `Jacobi imaginary transformation` | `sn(i*u, k) = i*sc(u, k'), cn(i*u, k) = nc(u, k'), dn(i*u, k) = dc(u, k')` |
+| `0x132A` | `Shift by the imaginary quarter period` | `sn(u + i*K') = 1/(k*sn(u)), cn(u + i*K') = -i*dn(u)/(k*sn(u)), dn(u + i*K') = -i*cn(u)/sn(u)` |
+| `0x132B` | `Degenerate moduli` | `k = 0: sn = sin, cn = cos, dn = 1; k = 1: sn = tanh, cn = dn = sech` |
+| `0x132C` | `Landen (descending) transformation of sn` | `sn(u, k) = (1 + k1)*sn(u/(1 + k1), k1)/(1 + k1*sn(u/(1 + k1), k1)**2), k1 = (1 - k')/(1 + k')` |
+| `0x132D` | `Inverse of sn as an elliptic integral` | `u = integral(0..sn(u)) dt/sqrt((1 - t**2)*(1 - k**2*t**2)) = F(arcsin(sn(u)), k)` |
+| `0x132E` | `Amplitude function` | `am(u, k) = arcsin(sn(u, k)) with am'(u) = dn(u, k), am(u + 2K) = am(u) + pi, am(K) = pi/2` |
+
+#### 402.2.2 Fourier series and nome expansions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x132F` | `Fourier series of sn` | `sn(u, k) = (2*pi/(k*K))*sum_(n=0..inf) q**(n + 1/2)/(1 - q**(2*n + 1))*sin((2*n + 1)*pi*u/(2*K))` |
+| `0x1330` | `Fourier series of cn` | `cn(u, k) = (2*pi/(k*K))*sum_(n=0..inf) q**(n + 1/2)/(1 + q**(2*n + 1))*cos((2*n + 1)*pi*u/(2*K))` |
+| `0x1331` | `Fourier series of dn` | `dn(u, k) = pi/(2*K) + (2*pi/K)*sum_(n=1..inf) q**n/(1 + q**(2*n))*cos(n*pi*u/K)` |
+| `0x1332` | `Taylor series of sn at the origin` | `sn(u) = u - (1 + k**2)*u**3/6 + (1 + 14*k**2 + k**4)*u**5/120 - (1 + 135*k**2 + 135*k**4 + k**6)*u**7/5040 + (1 + 1228*k**2 + 5478*k**4 + 1228*k**6 + k**8)*u**9/362880 - ...` |
+| `0x1333` | `Taylor series of cn and dn at the origin` | `cn(u) = 1 - u**2/2 + (1 + 4*k**2)*u**4/24 - ..., dn(u) = 1 - k**2*u**2/2 + k**2*(4 + k**2)*u**4/24 - ...` |
+| `0x1334` | `Differential equation satisfied by sn` | `sn'' = -(1 + k**2)*sn + 2*k**2*sn**3 and (sn')**2 = (1 - sn**2)*(1 - k**2*sn**2)` |
+| `0x1335` | `Pendulum period via K` | `T = 4*sqrt(L/g)*K(sin(theta_0/2)) and the angle is theta(t) = 2*arcsin(k*sn(sqrt(g/L)*t + K, k)), k = sin(theta_0/2)` |
+
+### 402.3 Theta functions, Weierstrass functions and modular forms: values, products, transformations and expansions (DLMF 20.2-20.9, 23.3-23.6, 23.15; q = e**(i*pi*tau) real unless stated, 0 < q < 1)
+
+#### 402.3.1 Theta functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1336` | `Jacobi triple product forms` | `theta_3(z, q) = prod_(n>=1) (1 - q**(2n))*(1 + 2*q**(2n - 1)*cos(2*z) + q**(4n - 2)); theta_4(z, q) = prod_(n>=1) (1 - q**(2n))*(1 - 2*q**(2n - 1)*cos(2*z) + q**(4n - 2))` |
+| `0x1337` | `Product forms of theta_1 and theta_2` | `theta_1(z, q) = 2*q**(1/4)*sin(z)*prod_(n>=1) (1 - q**(2n))*(1 - 2*q**(2n)*cos(2*z) + q**(4n)); theta_2(z, q) = 2*q**(1/4)*cos(z)*prod_(n>=1) (1 - q**(2n))*(1 + 2*q**(2n)*cos(2*z) + q**(4n))` |
+| `0x1338` | `Derivative of theta_1 at the origin` | `theta_1'(0, q) = theta_2(0, q)*theta_3(0, q)*theta_4(0, q) = 2*q**(1/4)*prod_(n>=1) (1 - q**(2n))**3` |
+| `0x1339` | `Modular inversion of theta_3` | `theta_3(0, e**(-pi/t)) = sqrt(t)*theta_3(0, e**(-pi*t)), t > 0` |
+| `0x133A` | `Modular inversion of theta_2 and theta_4` | `theta_2(0, e**(-pi/t)) = sqrt(t)*theta_4(0, e**(-pi*t)), theta_4(0, e**(-pi/t)) = sqrt(t)*theta_2(0, e**(-pi*t))` |
+| `0x133B` | `Special value of theta_3 at q = e**(-pi)` | `theta_3(0, e**(-pi)) = pi**(1/4)/Gamma(3/4); theta_2(0, e**(-pi)) = theta_4(0, e**(-pi)) = 2**(-1/4)*theta_3(0, e**(-pi))` |
+| `0x133C` | `Special value of theta_3 at q = e**(-2*pi)` | `theta_3(0, e**(-2*pi)) = (sqrt(2 + sqrt(2))/2)*pi**(1/4)/Gamma(3/4)` |
+| `0x133D` | `Heat equation of theta_3` | `d**2 theta_3/dz**2 = -4*q*d theta_3/dq, that is theta_zz = 4*i*pi*d theta_3/d tau for q = e**(i*pi*tau)` |
+| `0x133E` | `Duplication of the argument` | `theta_3(z, q)*theta_3(w, q) = theta_3(z + w, q**2)*theta_3(z - w, q**2) + theta_2(z + w, q**2)*theta_2(z - w, q**2)` |
+| `0x133F` | `Landen identities for theta constants` | `theta_3(0, q)**2 + theta_4(0, q)**2 = 2*theta_3(0, q**2)**2 and theta_3(0, q)**2 - theta_4(0, q)**2 = 2*theta_2(0, q**2)**2` |
+| `0x1340` | `Jacobi product identity for theta_4` | `theta_4(0, q)**2*theta_4(x + y, q)*theta_4(x - y, q) = theta_4(x, q)**2*theta_4(y, q)**2 - theta_1(x, q)**2*theta_1(y, q)**2` |
+| `0x1341` | `Lambert series for the sum of four squares` | `theta_3(0, q)**4 = 1 + 8*sum_(n>=1) n*q**n/(1 + (-q)**n)` |
+| `0x1342` | `Lambert series for the sum of two squares` | `theta_3(0, q)**2 = 1 + 4*sum_(n>=0) (-1)**n*q**(2n + 1)/(1 - q**(2n + 1))` |
+| `0x1343` | `Logarithmic derivative of theta_1 (Jacobi zeta series)` | `theta_1'(z, q)/theta_1(z, q) = cot(z) + 4*sum_(n>=1) q**(2n)/(1 - q**(2n))*sin(2*n*z)` |
+
+#### 402.3.2 Weierstrass functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1344` | `Weierstrass differential equation and cubic` | `P'(z)**2 = 4*P(z)**3 - g2*P(z) - g3 = 4*(P - e_1)*(P - e_2)*(P - e_3), g2 = -4*(e_1*e_2 + e_1*e_3 + e_2*e_3), g3 = 4*e_1*e_2*e_3` |
+| `0x1345` | `Weierstrass second derivative` | `P''(z) = 6*P(z)**2 - g2/2` |
+| `0x1346` | `Weierstrass discriminant` | `Delta = g2**3 - 27*g3**2 = 16*(e_1 - e_2)**2*(e_1 - e_3)**2*(e_2 - e_3)**2` |
+| `0x1347` | `P in terms of sn` | `P(z) = e_3 + (e_1 - e_3)/sn(z*sqrt(e_1 - e_3), k)**2, k**2 = (e_2 - e_3)/(e_1 - e_3), real e_1 > e_2 > e_3` |
+| `0x1348` | `Duplication formula for P` | `P(2z) = (1/4)*(P''(z)/P'(z))**2 - 2*P(z)` |
+| `0x1349` | `Real half-period for the equianharmonic lattice (g2 = 0, g3 = 1)` | `omega_1 = integral(e_1..inf) dx/sqrt(4*x**3 - 1) = Gamma(1/3)**3/(4*pi), e_1 = 4**(-1/3)` |
+| `0x134A` | `Real half-period for the lemniscatic lattice (g2 = 1, g3 = 0)` | `omega_1 = integral(1/2..inf) dx/sqrt(4*x**3 - x) = Gamma(1/4)**2/(4*sqrt(pi)), e_1 = 1/2` |
+| `0x134B` | `Weierstrass P at a half period of the lemniscatic lattice` | `for g2 = 1, g3 = 0 the roots are e_1 = 1/2, e_2 = 0, e_3 = -1/2 and P(omega_1) = 1/2, P(i*omega_1) = -1/2` |
+| `0x134C` | `Weierstrass zeta function and sigma function series` | `zeta(z) = 1/z - sum_(k>=2) c_k*z**(2k - 1), sigma(z) = z - g2*z**5/240 - g3*z**7/840 + ..., c_2 = g2/60, c_3 = g3/140` |
+
+#### 402.3.3 Modular forms and the j-invariant
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x134D` | `Eisenstein series at tau = i` | `E_4(i) = 3*Gamma(1/4)**8/(2*pi)**6 and E_6(i) = 0` |
+| `0x134E` | `Klein invariant at tau = i` | `j(i) = 1728*E_4(i)**3/(E_4(i)**3 - E_6(i)**2) = 1728` |
+| `0x134F` | `q-expansion of the j-invariant` | `j(tau) = 1/q + 744 + 196884*q + 21493760*q**2 + 864299970*q**3 + 20245856256*q**4 + 333202640600*q**5 + ..., q = e**(2*pi*i*tau)` |
+| `0x1350` | `Dedekind eta at tau = i` | `eta(i) = Gamma(1/4)/(2*pi**(3/4)), eta(tau) = q**(1/24)*prod_(n>=1) (1 - q**n), q = e**(2*pi*i*tau)` |
+| `0x1351` | `Value of the discriminant at tau = i` | `Delta(i) = Gamma(1/4)**24/(2**24*pi**18) in the normalization Delta = q*prod_(n>=1) (1 - q**n)**24, q = e**(-2*pi)` |
+| `0x1352` | `Ramanujan tau function from the discriminant` | `Delta(tau) = sum_(n>=1) tau(n)*q**n with tau(1) = 1, tau(2) = -24, tau(3) = 252, tau(4) = -1472, tau(5) = 4830, tau(6) = -6048` |
+| `0x1353` | `Hecke multiplicativity of tau` | `tau(m*n) = tau(m)*tau(n) for gcd(m, n) = 1; e.g. tau(6) = tau(2)*tau(3) = -24*252 = -6048` |
+
+---
+
+## Part 403 — Gamma, digamma, dilogarithm, polylogarithm, Clausen, Lerch and zeta families: identities, special values, expansions and asymptotics
+
+### 403.1 Gamma and digamma functions: Gauss digamma theorem, Stirling series and Bernoulli/Euler asymptotics (DLMF 5.11, 5.15, 24.10; Gauss 1812; z real positive)
+
+#### 403.1.1 Digamma at rational arguments and Stirling-type series
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1354` | `Gauss digamma theorem` | `psi(p/q) = -gamma_E - ln(2*q) - (pi/2)*cot(pi*p/q) + 2*sum_(n=1..floor((q - 1)/2)) cos(2*pi*n*p/q)*ln(sin(pi*n/q)), 0 < p < q` |
+| `0x1355` | `Digamma at one third and one quarter` | `psi(1/3) = -gamma_E - pi/(2*sqrt(3)) - (3/2)*ln(3); psi(1/4) = -gamma_E - pi/2 - 3*ln(2)` |
+| `0x1356` | `Digamma at one sixth` | `psi(1/6) = -gamma_E - (sqrt(3)/2)*pi - 2*ln(2) - (3/2)*ln(3)` |
+| `0x1357` | `Stirling series for ln Gamma` | `ln Gamma(z) ~ (z - 1/2)*ln(z) - z + (1/2)*ln(2*pi) + sum_(k>=1) B_(2k)/(2k*(2k - 1)*z**(2k - 1)), z -> +inf (asymptotic, error smaller than the first omitted term for z > 0)` |
+| `0x1358` | `Stirling series for the digamma function` | `psi(z) ~ ln(z) - 1/(2*z) - sum_(k>=1) B_(2k)/(2*k*z**(2k)), z -> +inf` |
+| `0x1359` | `Stirling series for the trigamma function` | `psi'(z) ~ 1/z + 1/(2*z**2) + sum_(k>=1) B_(2k)/z**(2k + 1), z -> +inf` |
+| `0x135A` | `Gamma function of a ratio: Wendel inequality` | `for 0 < s < 1, x > 0: (x/(x + s))**(1 - s) <= Gamma(x + s)/(x**s*Gamma(x)) <= 1` |
+| `0x135B` | `Bernoulli numbers: asymptotic growth` | `\\|B_(2n)\\| ~ 4*sqrt(pi*n)*(n/(pi*e))**(2n), n -> inf` |
+| `0x135C` | `Euler numbers: asymptotic growth` | `\\|E_(2n)\\| ~ 8*sqrt(n/pi)*(4*n/(pi*e))**(2n), n -> inf` |
+| `0x135D` | `Bernoulli numbers via zeta` | `B_(2n) = (-1)**(n+1)*2*(2n)!*zeta(2n)/(2*pi)**(2n)` |
+| `0x135E` | `Euler numbers via the Dirichlet beta function` | `E_(2n) = (-1)**n*2*(2*n)!*beta(2n + 1)*(2/pi)**(2n + 1) with beta(s) = sum_(k>=0) (-1)**k/(2k + 1)**s` |
+
+### 403.2 Dilogarithm, trilogarithm, Clausen and Rogers functions: functional equations and special values (Lewin; DLMF 25.12; Li_2(x) = sum x**n/n**2)
+
+#### 403.2.1 Functional equations of Li_2
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x135F` | `Euler reflection formula` | `Li_2(x) + Li_2(1 - x) = pi**2/6 - ln(x)*ln(1 - x), 0 < x < 1` |
+| `0x1360` | `Landen identity` | `Li_2(x) + Li_2(x/(x - 1)) = -(1/2)*ln(1 - x)**2, x < 1` |
+| `0x1361` | `Inversion formula for negative argument` | `Li_2(-x) + Li_2(-1/x) = -pi**2/6 - (1/2)*ln(x)**2, x > 0` |
+| `0x1362` | `Dilogarithm duplication formula` | `Li_2(x**2) = 2*(Li_2(x) + Li_2(-x)), \\|x\\| <= 1` |
+| `0x1363` | `Dilogarithm at the golden ratio` | `Li_2(1/phi) = pi**2/10 - ln(phi)**2, Li_2(1/phi**2) = pi**2/15 - ln(phi)**2, phi = (1 + sqrt(5))/2` |
+| `0x1364` | `Dilogarithm at minus the golden ratio and its inverse` | `Li_2(-1/phi) = -pi**2/15 + ln(phi)**2/2, Li_2(-phi) = -pi**2/10 - ln(phi)**2` |
+| `0x1365` | `Rogers dilogarithm` | `L(x) = Li_2(x) + (1/2)*ln(x)*ln(1 - x), L(x) + L(1 - x) = pi**2/6, L(1/2) = pi**2/12, 0 < x < 1` |
+| `0x1366` | `Trilogarithm at one half` | `Li_3(1/2) = 7*zeta(3)/8 - pi**2*ln(2)/12 + ln(2)**3/6` |
+| `0x1367` | `Polylogarithm at negative integer order` | `Li_(-1)(z) = z/(1 - z)**2, Li_(-2)(z) = z*(1 + z)/(1 - z)**3, Li_(-3)(z) = z*(1 + 4*z + z**2)/(1 - z)**4` |
+| `0x1368` | `Polylogarithm recurrence by differentiation` | `z*d/dz Li_s(z) = Li_(s-1)(z)` |
+| `0x1369` | `Expansion of Li_2 at z = 1` | `Li_2(e**mu) = pi**2/6 + mu*(1 - ln(-mu)) - mu**2/4 - mu**3/72 + mu**5/14400 - ..., mu < 0` |
+
+#### 403.2.2 Clausen function and Lerch transcendent
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x136A` | `Clausen function integral form` | `Cl_2(theta) = sum_(k>=1) sin(k*theta)/k**2 = -integral(0..theta) ln(2*sin(t/2)) dt, 0 < theta < 2*pi` |
+| `0x136B` | `Clausen function special values` | `Cl_2(pi/2) = G (Catalan's constant 0.915965594177219), Cl_2(pi/3) = 1.014941606409653 (the maximum), Cl_2(pi) = 0` |
+| `0x136C` | `Clausen duplication formula` | `Cl_2(2*theta) = 2*Cl_2(theta) - 2*Cl_2(pi - theta)` |
+| `0x136D` | `Lerch transcendent definition and shift` | `Phi(z, s, a) = sum_(k>=0) z**k/(k + a)**s = a**(-s) + z*Phi(z, s, a + 1)` |
+| `0x136E` | `Lerch transcendent special cases` | `Phi(z, s, 1) = Li_s(z)/z; Phi(1, s, a) = zeta(s, a); Phi(-1, s, 1/2) = 2**s*beta(s) (Dirichlet beta)` |
+| `0x136F` | `Lerch integral representation` | `Phi(z, s, a) = (1/Gamma(s))*integral(0..inf) t**(s - 1)*e**(-a*t)/(1 - z*e**(-t)) dt, Re(a) > 0, Re(s) > 0, z in [-1, 1)` |
+| `0x1370` | `Hurwitz zeta shift and derivative` | `zeta(s, a) = a**(-s) + zeta(s, a + 1); d/da zeta(s, a) = -s*zeta(s + 1, a)` |
+| `0x1371` | `Hurwitz zeta at a = 1/2 and a = 1/4 + 3/4` | `zeta(s, 1/2) = (2**s - 1)*zeta(s); zeta(s, 1/4) + zeta(s, 3/4) = 2**s*(2**s - 1)*zeta(s)` |
+
+### 403.3 Riemann zeta function: values, zeros and Apery-type series (DLMF 25; Borwein-Bradley; zeta evaluated by Euler-Maclaurin summation in the checks)
+
+#### 403.3.1 Special values and continuation
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1372` | `Values of zeta at 0, -1, -2, 1/2` | `zeta(0) = -1/2, zeta(-1) = -1/12, zeta(-2) = 0, zeta(1/2) = -1.4603545088095868` |
+| `0x1373` | `Derivative of zeta at 0` | `zeta'(0) = -(1/2)*ln(2*pi)` |
+| `0x1374` | `Zeros of zeta on the critical line` | `zeta(1/2 + i*t_k) = 0 for t_1 = 14.134725141734693, t_2 = 21.022039638771555, t_3 = 25.010857580145688, t_4 = 30.424876125859513, t_5 = 32.935061587739189` |
+| `0x1375` | `Riemann xi function symmetry` | `xi(s) = (1/2)*s*(s - 1)*pi**(-s/2)*Gamma(s/2)*zeta(s) = xi(1 - s), entire, xi(0) = xi(1) = 1/2` |
+| `0x1376` | `Apery-type series for zeta(2) and zeta(3)` | `zeta(2) = 3*sum_(n>=1) 1/(n**2*C(2n, n)); zeta(3) = (5/2)*sum_(n>=1) (-1)**(n+1)/(n**3*C(2n, n))` |
+| `0x1377` | `Apery-type series for zeta(4)` | `zeta(4) = (36/17)*sum_(n>=1) 1/(n**4*C(2n, n))` |
+| `0x1378` | `Zeta(3) as a binary integral` | `zeta(3) = (1/2)*integral(0..1) ln(x)**2/(1 - x) dx = integral(0..1) integral(0..1) integral(0..1) dx dy dz/(1 - x*y*z)` |
+| `0x1379` | `Zeta of even arguments via the Euler product of sines` | `sin(pi*x)/(pi*x) = prod_(n>=1) (1 - x**2/n**2), whence zeta(2) = pi**2/6 and sum_(n>=1) 1/(n**2 - x**2) = (1 - pi*x*cot(pi*x))/(2*x**2)` |
+| `0x137A` | `Partial zeta sums and Euler-Maclaurin remainder` | `zeta(s) = sum_(n=1..N-1) n**(-s) + N**(1 - s)/(s - 1) + N**(-s)/2 + s*N**(-s - 1)/12 - s*(s + 1)*(s + 2)*N**(-s - 3)/720 + O(N**(-s - 5))` |
+
+---
+
+## Part 404 — Mathieu, Lame, Coulomb and spheroidal eigenfunctions, Painleve solutions, Airy connection formulas, Lambert W and inverse-function series
+
+### 404.1 Mathieu, Lame, Coulomb and spheroidal wave functions: characteristic values, closed-form solutions and expansions (DLMF 28.6, 29.3, 30.9, 33.2; q real, 0 < q small unless stated)
+
+#### 404.1.1 Mathieu characteristic values and Lame polynomials
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x137B` | `Mathieu equation and characteristic values` | `w'' + (a - 2*q*cos(2*z))*w = 0; periodic solutions exist only for a = a_n(q) (even, ce_n) and a = b_n(q) (odd, se_n); a_n(0) = n**2, b_n(0) = n**2` |
+| `0x137C` | `Small-q expansion of a_0` | `a_0(q) = -q**2/2 + 7*q**4/128 - 29*q**6/2304 + ...` |
+| `0x137D` | `Small-q expansions of a_1 and b_1` | `a_1(q) = 1 + q - q**2/8 - q**3/64 - q**4/1536 + ..., b_1(q) = 1 - q - q**2/8 + q**3/64 - q**4/1536 + ...` |
+| `0x137E` | `Small-q expansion of b_2 and a_2` | `b_2(q) = 4 - q**2/12 + 5*q**4/13824 + ..., a_2(q) = 4 + 5*q**2/12 - 763*q**4/13824 + ...` |
+| `0x137F` | `Symmetry of the characteristic values in q` | `a_(2n)(-q) = a_(2n)(q), b_(2n)(-q) = b_(2n)(q), a_(2n+1)(-q) = b_(2n+1)(q)` |
+| `0x1380` | `Continued fraction for a_0` | `a - 2*q**2/(a - 4 - q**2/(a - 16 - q**2/(a - 36 - ...))) = 0 for a = a_0(q)` |
+| `0x1381` | `Large-q asymptotics of the lowest Mathieu value` | `a_0(q) ~ -2*q + 2*sqrt(q) - 1/4 - 1/(32*sqrt(q)) + ..., q -> +inf` |
+| `0x1382` | `Lame equation` | `w'' + (h - n*(n + 1)*k**2*sn(u, k)**2)*w = 0; for n = 1: w = sn(u) with h = 1 + k**2, w = cn(u) with h = 1, w = dn(u) with h = k**2` |
+| `0x1383` | `Lame polynomial solutions for n = 2` | `sn(u)*cn(u) with h = 4 + k**2; sn(u)*dn(u) with h = 1 + 4*k**2; cn(u)*dn(u) with h = 1 + k**2 (equation w'' + (h - 6*k**2*sn**2)*w = 0)` |
+
+#### 404.1.2 Coulomb and spheroidal wave functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1384` | `Coulomb wave equation` | `u'' + (1 - 2*eta/rho - L*(L + 1)/rho**2)*u = 0; regular solution F_L(eta, rho) = C_L(eta)*rho**(L + 1)*(1 + ...), C_L(eta) = 2**L*e**(-pi*eta/2)*\\|Gamma(L + 1 + i*eta)\\|/(2*L + 1)!` |
+| `0x1385` | `Gamow factor` | `C_0(eta)**2 = 2*pi*eta/(e**(2*pi*eta) - 1)` |
+| `0x1386` | `Power series of the regular Coulomb function for L = 0` | `F_0(eta, rho) = C_0(eta)*sum_(k>=1) A_k*rho**k with A_1 = 1, A_2 = eta, k*(k - 1)*A_k = 2*eta*A_(k-1) - A_(k-2)` |
+| `0x1387` | `Coulomb function at zero charge` | `F_0(0, rho) = sin(rho), G_0(0, rho) = cos(rho); F_L(0, rho) = rho*j_L(rho) (spherical Bessel)` |
+| `0x1388` | `Asymptotics of F_0 for large rho` | `F_0(eta, rho) ~ sin(rho - eta*ln(2*rho) + sigma_0(eta)), sigma_0(eta) = arg Gamma(1 + i*eta), rho -> inf` |
+| `0x1389` | `Spheroidal eigenvalue for small gamma` | `lambda_n^m(gamma**2) = n*(n + 1) + gamma**2*(2*n*(n + 1) - 2*m**2 - 1)/((2*n - 1)*(2*n + 3)) + O(gamma**4) (prolate case, angular equation (1 - x**2)*w'' - 2*x*w' + (lambda + gamma**2*(1 - x**2) - m**2/(1 - x**2))*w = 0, sign convention of DLMF 30.2)` |
+
+### 404.2 Painleve transcendents: explicit solutions, Hamiltonian and pole structure (Clarkson; DLMF 32.2-32.10; ' = d/dt)
+
+#### 404.2.1 Solutions of PI and PII
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x138A` | `Painleve I Hamiltonian system` | `y'' = 6*y**2 + t; with q = y, p = y' and H = p**2/2 - 2*q**3 - t*q: q' = dH/dp = p, p' = -dH/dq = 6*q**2 + t` |
+| `0x138B` | `Laurent expansion of PI at a movable pole t_0` | `y = (t - t_0)**(-2) - (t_0/10)*(t - t_0)**2 - (t - t_0)**3/6 + h*(t - t_0)**4 + ..., h arbitrary` |
+| `0x138C` | `Rational solutions of PII` | `alpha = 0: y = 0; alpha = 1: y = -1/t; alpha = 2: y = 1/t - 3*t**2/(t**3 + 4)` |
+| `0x138D` | `Airy solutions of PII for alpha = 1/2` | `y = -d/dt ln phi(t), phi(t) = Ai(-2**(-1/3)*t) (and linear combinations of Ai, Bi): y'' = 2*y**3 + t*y + 1/2` |
+| `0x138E` | `Backlund transformation of PII` | `y_(alpha+1) = -y_alpha - (2*alpha + 1)/(2*y_alpha**2 + 2*y_alpha' + t), mapping solutions with parameter alpha to alpha + 1; applied to y_0 = 0 it gives y_1 = -1/t` |
+| `0x138F` | `Tracy-Widom moments` | `mean and variance of F_2 (GUE): -1.7710868 and 0.8131947928; of F_1 (GOE): -1.2065335745 and 1.6077810345; of F_4 (GSE): -2.3068848 and 0.5177237207` |
+| `0x1390` | `PI tritronquee leading behaviour` | `on the sectors where the solution is algebraically bounded, y ~ -sqrt(-t/6) as t -> inf (balance 6*y**2 + t = 0 in y'' = 6*y**2 + t)` |
+| `0x1391` | `PI pole counting` | `every solution of PI is meromorphic in the whole complex plane with only double poles of residue 0 and leading behaviour (t - t_0)**(-2)` |
+
+#### 404.2.2 Airy connection formulas and Lambert W expansions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x1392` | `Airy functions on the rotated rays` | `Ai(z) + omega*Ai(omega*z) + omega**2*Ai(omega**2*z) = 0, omega = e**(2*pi*i/3)` |
+| `0x1393` | `Bi in terms of Ai` | `Bi(z) = e**(i*pi/6)*Ai(z*e**(2*pi*i/3)) + e**(-i*pi/6)*Ai(z*e**(-2*pi*i/3))` |
+| `0x1394` | `Ai at rotated argument` | `Ai(z*e**(-+2*pi*i/3)) = (1/2)*e**(-+pi*i/3)*(Ai(z) +- i*Bi(z))` |
+| `0x1395` | `Airy values at zero` | `Ai(0) = 3**(-2/3)/Gamma(2/3) = 0.3550280538878172, Ai'(0) = -3**(-1/3)/Gamma(1/3) = -0.2588194037928068, Bi(0) = sqrt(3)*Ai(0), Bi'(0) = -sqrt(3)*Ai'(0)` |
+| `0x1396` | `Lambert W special values` | `W_0(0) = 0, W_0(e) = 1, W_0(-1/e) = W_(-1)(-1/e) = -1, W_0(1) = Omega = 0.5671432904097838` |
+| `0x1397` | `Lambert W branch -1` | `W_(-1)(x) is real for -1/e <= x < 0 with W_(-1)(x) <= -1; W_(-1)(-0.1) = -3.577152063957297` |
+| `0x1398` | `Lambert W near the branch point` | `W(x) = -1 + p - p**2/3 + 11*p**3/72 - 43*p**4/540 + ..., p = sqrt(2*(e*x + 1)) (W_0 for + sign, W_(-1) for the negative root)` |
+| `0x1399` | `Lambert W asymptotics at infinity` | `W_0(x) = L_1 - L_2 + L_2/L_1 + L_2*(L_2 - 2)/(2*L_1**2) + ..., L_1 = ln(x), L_2 = ln(ln(x)), x -> +inf` |
+| `0x139A` | `Lambert W derivative and integral` | `W'(x) = W/(x*(1 + W)) = 1/(e**W*(1 + W)); integral W(x) dx = x*(W - 1 + 1/W) + C` |
+
+#### 404.2.3 Inverse-function series
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x139B` | `Lagrange-Burmann inversion` | `if y = f(x) = x/phi(x) with phi analytic, phi(0) != 0, then [y**n] f^(-1)(y) = (1/n)*[x**(n-1)] phi(x)**n; for f = sin: [y**5] arcsin(y) = (1/5)*[x**4] (x/sin(x))**5 = 3/40` |
+| `0x139C` | `Inverse error function series` | `erfinv(y) = (sqrt(pi)/2)*(y + pi*y**3/12 + 7*pi**2*y**5/480 + 127*pi**3*y**7/40320 + 4369*pi**4*y**9/5806080 + ...), \\|y\\| < 1` |
+| `0x139D` | `Kepler equation, Bessel series solution` | `E - e*sin(E) = M has the solution E = M + 2*sum_(n>=1) J_n(n*e)*sin(n*M)/n, 0 <= e < 1` |
+| `0x139E` | `Kepler equation, power series in the eccentricity` | `E = M + e*sin(M) + (e**2/2)*sin(2*M) + (e**3/8)*(3*sin(3*M) - sin(M)) + (e**4/6)*(2*sin(4*M) - sin(2*M)) + ...` |
+| `0x139F` | `Kepler equation, derivatives` | `dE/dM = 1/(1 - e*cos(E)), dE/de = sin(E)/(1 - e*cos(E)), d**2E/dM**2 = -e*sin(E)/(1 - e*cos(E))**3` |
+
+---
+
+## Part 405 — Named limits of functions: removable singularities, exponential and logarithmic forms, indeterminate powers, behaviour at infinity and Gamma/zeta limits
+
+### 405.1 Standard limits as x -> 0, with the value and the leading Taylor argument that proves it (all limits two-sided unless x -> 0+ is written)
+
+#### 405.1.1 Trigonometric and hyperbolic limits at 0
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x050A` | `lim_(x->0) (x - sin(x))/x**3` | `1/6` |
+| `0x050B` | `lim_(x->0) (tan(x) - x)/x**3` | `1/3` |
+| `0x050C` | `lim_(x->0) (tan(x) - sin(x))/x**3` | `1/2` |
+| `0x050D` | `lim_(x->0) (sin(x) - x*cos(x))/x**3` | `1/3` |
+| `0x050E` | `lim_(x->0) (cos(x) - 1 + x**2/2)/x**4` | `1/24` |
+| `0x050F` | `lim_(x->0) (arcsin(x) - x)/x**3` | `1/6` |
+| `0x0510` | `lim_(x->0) (x - arctan(x))/x**3` | `1/3` |
+| `0x0511` | `lim_(x->0) (sinh(x) - x)/x**3` | `1/6` |
+| `0x0512` | `lim_(x->0) (x - sin(x))/(x - tan(x))` | `-1/2` |
+| `0x0513` | `lim_(x->0) (arctan(x) - arcsin(x))/x**3` | `-1/2` |
+| `0x0514` | `lim_(x->0) (tan(tan(x)) - sin(sin(x)))/(tan(x) - sin(x))` | `2` |
+| `0x0515` | `lim_(x->0) (1 - cos(x))/(x*sin(x))` | `1/2 (the quotient equals tan(x/2)/x)` |
+| `0x0516` | `lim_(x->0) x*cot(x)` | `1` |
+| `0x0517` | `lim_(x->0) (1/sin(x)**2 - 1/x**2)` | `1/3` |
+| `0x0518` | `lim_(x->0) (1/x - cot(x))/x` | `1/3` |
+| `0x0519` | `lim_(x->0) (1/sin(x) - 1/x)/x` | `1/6` |
+| `0x051A` | `lim_(x->0) (cosh(x) - cos(x))/x**2` | `1` |
+| `0x051B` | `lim_(x->0) sin(a*x)/sin(b*x)` | `a/b (b != 0)` |
+| `0x051C` | `lim_(x->0) tan(a*x)/(b*x)` | `a/b` |
+| `0x051D` | `lim_(x->0) (cos(a*x) - cos(b*x))/x**2` | `(b**2 - a**2)/2` |
+| `0x051E` | `lim_(x->0) sin(x)/x with x in degrees (x*pi/180)` | `pi/180` |
+| `0x051F` | `lim_(x->0) (sin(x)/x)**(1/x**2)` | `e**(-1/6)` |
+| `0x0520` | `lim_(x->0) (tan(x)/x)**(1/x**2)` | `e**(1/3)` |
+| `0x0521` | `lim_(x->0) cos(x)**(1/x**2)` | `e**(-1/2)` |
+| `0x0522` | `lim_(x->0) cosh(x)**(1/x**2)` | `e**(1/2)` |
+
+#### 405.1.2 Exponential, logarithmic and power limits at 0
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0523` | `lim_(x->0) (e**x - 1 - x)/x**2` | `1/2` |
+| `0x0524` | `lim_(x->0) (e**x - 1 - x - x**2/2)/x**3` | `1/6` |
+| `0x0525` | `lim_(x->0) (x - ln(1 + x))/x**2` | `1/2` |
+| `0x0526` | `lim_(x->0) (ln(1 + x) - x + x**2/2)/x**3` | `1/3` |
+| `0x0527` | `lim_(x->0) (a**x - b**x)/x` | `ln(a/b), a, b > 0` |
+| `0x0528` | `lim_(x->0) ((1 + x)**alpha - 1)/x` | `alpha` |
+| `0x0529` | `lim_(x->0) (1 + a*x)**(1/x)` | `e**a` |
+| `0x052A` | `lim_(x->0) (e**x - e**(sin(x)))/(x - sin(x))` | `1` |
+| `0x052B` | `lim_(x->0) (e**x - 1)/(e**(2*x) - 1)` | `1/2` |
+| `0x052C` | `lim_(x->0) 1/(e**x - 1) - 1/x` | `-1/2` |
+| `0x052D` | `lim_(x->0) 1/ln(1 + x) - 1/x` | `1/2` |
+| `0x052E` | `lim_(x->0) (1/x - 1/sinh(x))/x` | `1/6` |
+| `0x052F` | `lim_(x->0) x**x and lim_(x->0+) x*ln(x)` | `1 and 0` |
+| `0x0530` | `lim_(x->0+) x**sin(x) and lim_(x->0+) sin(x)**x` | `1 and 1` |
+| `0x0531` | `lim_(x->0+) (x**x - 1)/(x*ln(x))` | `1` |
+| `0x0532` | `lim_(x->0+) x**alpha*ln(x) for alpha > 0` | `0` |
+| `0x0533` | `lim_(x->0+) (1 + x)**(1/x) - e over x` | `-e/2` |
+| `0x0534` | `lim_(x->0) (1 + x**2)**(1/(x*sin(x)))` | `e` |
+| `0x0535` | `lim_(x->0) (ln(cos(a*x)))/(ln(cos(b*x)))` | `a**2/b**2` |
+| `0x0536` | `lim_(x->0) ((1 + x)**(1/x) - e + e*x/2)/x**2` | `11*e/24` |
+| `0x0537` | `lim_(x->0) (sqrt(1 + x) - 1 - x/2)/x**2` | `-1/8` |
+| `0x0538` | `lim_(x->0) (1 + sin(x))**(1/x)` | `e` |
+| `0x0539` | `lim_(x->0) (cos(x))**(cot(x)**2)` | `e**(-1/2)` |
+| `0x053A` | `lim_(x->0) ((a**x + b**x)/2)**(1/x)` | `sqrt(a*b)` |
+| `0x053B` | `lim_(x->0) (sum_(i=1..n) a_i**x/n)**(1/x)` | `(a_1*a_2*...*a_n)**(1/n) (power mean limit)` |
+
+#### 405.1.3 Limits at infinity
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x053C` | `lim_(x->inf) (1 + 1/x)**x` | `e` |
+| `0x053D` | `lim_(x->inf) (1 + a/x)**(b*x)` | `e**(a*b)` |
+| `0x053E` | `lim_(x->inf) x*(sqrt(x**2 + 1) - x)` | `1/2` |
+| `0x053F` | `lim_(x->inf) sqrt(x**2 + a*x + b) - x` | `a/2` |
+| `0x0540` | `lim_(x->inf) x**2*(1 - cos(1/x))` | `1/2` |
+| `0x0541` | `lim_(x->inf) x*sin(1/x), x*(e**(1/x) - 1), x*ln(1 + 1/x)` | `1, 1, 1` |
+| `0x0542` | `lim_(x->inf) x**2*ln(cos(1/x))` | `-1/2` |
+| `0x0543` | `lim_(x->inf) (x/(x + 1))**x` | `1/e` |
+| `0x0544` | `lim_(x->inf) ((x + 1)/(x - 1))**x` | `e**2` |
+| `0x0545` | `lim_(x->inf) (1 + 1/x)**(x**2)/e**x` | `e**(-1/2)` |
+| `0x0546` | `lim_(x->inf) x**(1/x) and lim_(x->inf) ln(x)/x**alpha (alpha > 0)` | `1 and 0` |
+| `0x0547` | `lim_(x->inf) x**alpha*e**(-x)` | `0 for every real alpha` |
+| `0x0548` | `lim_(x->inf) (e**x - x**n over e**x) with fixed n` | `1` |
+| `0x0549` | `lim_(x->inf) (ln(x + 1) - ln(x)) * x` | `1` |
+| `0x054A` | `lim_(x->inf) arctan(x) and lim_(x->inf) x*(pi/2 - arctan(x))` | `pi/2 and 1` |
+| `0x054B` | `lim_(x->inf) tanh(x), e**(-x)*cosh(x)` | `1 and 1/2` |
+
+#### 405.1.4 Gamma-function, zeta and number-theoretic limits
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x054C` | `lim_(x->inf) Gamma(x + a)/(Gamma(x)*x**a)` | `1` |
+| `0x054D` | `lim_(x->inf) Gamma(x + 1)/(sqrt(2*pi*x)*(x/e)**x)` | `1` |
+| `0x054E` | `lim_(x->0) (Gamma(x) - 1/x)` | `-gamma_E` |
+| `0x054F` | `lim_(x->0) (Gamma(1 + x) - 1)/x` | `-gamma_E` |
+| `0x0550` | `lim_(x->0+) x*Gamma(x)` | `1` |
+| `0x0551` | `lim_(n->inf) (H_n - ln(n))` | `gamma_E` |
+| `0x0552` | `lim_(x->inf) psi(x) - ln(x)` | `0` |
+| `0x0553` | `lim_(x->0) (1/x - 1/(e**x - 1) - 1/2)/x` | `-1/12` |
+| `0x0554` | `lim_(s->1+) (s - 1)*zeta(s)` | `1` |
+| `0x0555` | `lim_(x->inf) erf(x)` | `1` |
+
+---
+
+## Part 406 — Maclaurin and Laurent series of standard functions with radius of convergence: trigonometric, inverse, Bernoulli/Euler, generating functions of combinatorial sequences, special functions
+
+### 406.1 Power series at the origin with explicit coefficients (B_n Bernoulli numbers with b_1 = -1/2, E_n Euler numbers with e_0 = 1, e_2 = -1, e_4 = 5; x = 0.3 is used in the numerical checks)
+
+#### 406.1.1 Trigonometric and hyperbolic functions with Bernoulli and Euler numbers
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0556` | `tan(x) series` | `sum_(n>=1) (-1)**(n-1)*2**(2n)*(2**(2n) - 1)*B_(2n)*x**(2n-1)/(2n)! = x + x**3/3 + 2*x**5/15 + 17*x**7/315 + ..., radius pi/2` |
+| `0x0557` | `cot(x) series` | `1/x + sum_(n>=1) (-1)**n*2**(2n)*B_(2n)*x**(2n-1)/(2n)! = 1/x - x/3 - x**3/45 - 2*x**5/945 - ..., 0 < \\|x\\| < pi` |
+| `0x0558` | `csc(x) series` | `1/x + sum_(n>=1) (-1)**(n+1)*(2**(2n) - 2)*B_(2n)*x**(2n-1)/(2n)! = 1/x + x/6 + 7*x**3/360 + 31*x**5/15120 + ..., 0 < \\|x\\| < pi` |
+| `0x0559` | `sec(x) series` | `sum_(n>=0) (-1)**n*E_(2n)*x**(2n)/(2n)! = 1 + x**2/2 + 5*x**4/24 + 61*x**6/720 + ..., radius pi/2` |
+| `0x055A` | `tanh(x) series` | `sum_(n>=1) 2**(2n)*(2**(2n) - 1)*B_(2n)*x**(2n-1)/(2n)! = x - x**3/3 + 2*x**5/15 - 17*x**7/315 + ..., radius pi/2` |
+| `0x055B` | `sech(x) series` | `sum_(n>=0) E_(2n)*x**(2n)/(2n)! = 1 - x**2/2 + 5*x**4/24 - 61*x**6/720 + ..., radius pi/2` |
+| `0x055C` | `coth(x) series` | `1/x + sum_(n>=1) 2**(2n)*B_(2n)*x**(2n-1)/(2n)! = 1/x + x/3 - x**3/45 + 2*x**5/945 - ..., 0 < \\|x\\| < pi` |
+| `0x055D` | `x/sin(x) series` | `sum_(n>=0) (-1)**(n+1)*(2**(2n) - 2)*B_(2n)*x**(2n)/(2n)! = 1 + x**2/6 + 7*x**4/360 + 31*x**6/15120 + ..., radius pi` |
+| `0x055E` | `x/(e**x - 1) series` | `sum_(n>=0) B_n*x**n/n! = 1 - x/2 + x**2/12 - x**4/720 + x**6/30240 - ..., radius 2*pi` |
+| `0x055F` | `x/(e**x + 1) series with Euler-type coefficients` | `x/(e**x + 1) = x/2 - x**2/4 + x**4/48 - x**6/480 + ..., radius pi` |
+| `0x0560` | `ln(cos(x)) series` | `-sum_(n>=1) 2**(2n - 1)*(2**(2n) - 1)*\\|B_(2n)\\|*x**(2n)/(n*(2n)!) = -x**2/2 - x**4/12 - x**6/45 - 17*x**8/2520 - ..., radius pi/2` |
+| `0x0561` | `ln(sin(x)/x) series` | `-sum_(n>=1) 2**(2n - 1)*\\|B_(2n)\\|*x**(2n)/(n*(2n)!) = -x**2/6 - x**4/180 - x**6/2835 - ..., radius pi` |
+
+#### 406.1.2 Inverse trigonometric and inverse hyperbolic functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0562` | `arcsin(x) series` | `sum_(n>=0) (1/2)_n*x**(2n+1)/(n!*(2n+1)) = x + x**3/6 + 3*x**5/40 + 5*x**7/112 + ..., \\|x\\| <= 1` |
+| `0x0563` | `arsinh(x) series` | `sum_(n>=0) (-1)**n*(1/2)_n*x**(2n+1)/(n!*(2n+1)) = x - x**3/6 + 3*x**5/40 - ..., \\|x\\| <= 1` |
+| `0x0564` | `arcsin(x)**2 series` | `(1/2)*sum_(n>=1) (2x)**(2n)/(n**2*C(2n, n)) = x**2 + x**4/3 + 8*x**6/45 + 4*x**8/35 + ..., \\|x\\| <= 1` |
+| `0x0565` | `arcsin(x)/sqrt(1 - x**2) series` | `sum_(n>=0) 2**(2n)*(n!)**2*x**(2n+1)/(2n + 1)! = x + 2*x**3/3 + 8*x**5/15 + 16*x**7/35 + ..., \\|x\\| < 1` |
+| `0x0566` | `arctan(x)/(1 + x**2) series` | `sum_(n>=0) (-1)**n*(sum_(k=0..n) 1/(2k + 1))*x**(2n+1) = x - 4*x**3/3 + 23*x**5/15 - ..., \\|x\\| < 1` |
+| `0x0567` | `arctanh(x)/x series` | `sum_(n>=0) x**(2n)/(2n + 1) = 1 + x**2/3 + x**4/5 + ..., \\|x\\| < 1` |
+| `0x0568` | `Series of ln(x + sqrt(1 + x**2)) times 1/sqrt(1 + x**2)` | `sum_(n>=0) (-1)**n*2**(2n)*(n!)**2*x**(2n+1)/(2n + 1)! = x - 2*x**3/3 + 8*x**5/15 - ..., \\|x\\| < 1` |
+
+#### 406.1.3 Logarithmic and binomial-type generating functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0569` | `ln(1 + x)/(1 + x) series` | `sum_(n>=1) (-1)**(n+1)*H_n*x**n, H_n harmonic numbers, \\|x\\| < 1` |
+| `0x056A` | `-ln(1 - x)/(1 - x) series` | `sum_(n>=1) H_n*x**n, \\|x\\| < 1` |
+| `0x056B` | `ln(1 - x)**2 series` | `2*sum_(n>=2) H_(n-1)*x**n/n, \\|x\\| < 1` |
+| `0x056C` | `ln(1 + x)**2 series` | `2*sum_(n>=2) (-1)**n*H_(n-1)*x**n/n, \\|x\\| < 1` |
+| `0x056D` | `x/ln(1 + x) series (Gregory coefficients)` | `x/ln(1 + x) = 1 + x/2 - x**2/12 + x**3/24 - 19*x**4/720 + 3*x**5/160 - ..., radius 1` |
+| `0x056E` | `(1 - x)**(-1/2) and (1 - 4x)**(-1/2)` | `(1 - x)**(-1/2) = sum_(n>=0) C(2n, n)*(x/4)**n; 1/sqrt(1 - 4x) = sum_(n>=0) C(2n, n)*x**n, radius 1/4` |
+| `0x056F` | `Central trinomial coefficients generating function` | `1/sqrt(1 - 2x - 3x**2) = sum_(n>=0) T_n*x**n with T_n = 1, 1, 3, 7, 19, 51, 141, 393, ..., radius 1/3` |
+| `0x0570` | `Exponential generating function of Bell numbers` | `e**(e**x - 1) = sum_(n>=0) Bell_n*x**n/n!, Bell_n = 1, 1, 2, 5, 15, 52, 203, ..., entire` |
+| `0x0571` | `Exponential generating function of Fubini (ordered Bell) numbers` | `1/(2 - e**x) = sum_(n>=0) a(n)*x**n/n!, a(n) = 1, 1, 3, 13, 75, 541, 4683, ..., radius ln(2)` |
+| `0x0572` | `Exponential generating function of involutions` | `e**(x + x**2/2) = sum_(n>=0) I_n*x**n/n!, I_n = 1, 1, 2, 4, 10, 26, 76, 232, ..., entire` |
+| `0x0573` | `Lambert W series` | `W(x) = sum_(n>=1) (-n)**(n-1)*x**n/n! = x - x**2 + 3*x**3/2 - 8*x**4/3 + ..., radius 1/e` |
+| `0x0574` | `Tree function series` | `T(x) = sum_(n>=1) n**(n-1)*x**n/n! with T = x*e**T, radius 1/e` |
+
+#### 406.1.4 Special functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0575` | `Error function series` | `erf(x) = (2/sqrt(pi))*sum_(n>=0) (-1)**n*x**(2n+1)/(n!*(2n+1))` |
+| `0x0576` | `Sine integral series` | `Si(x) = sum_(n>=0) (-1)**n*x**(2n+1)/((2n + 1)*(2n + 1)!)` |
+| `0x0577` | `Cosine integral series` | `Ci(x) = gamma_E + ln(x) + sum_(n>=1) (-1)**n*x**(2n)/(2n*(2n)!), x > 0` |
+| `0x0578` | `Exponential integral series` | `Ei(x) = gamma_E + ln(\\|x\\|) + sum_(n>=1) x**n/(n*n!)` |
+| `0x0579` | `Reciprocal Gamma series` | `1/Gamma(z) = sum_(k>=1) c_k*z**k, c_1 = 1, c_2 = gamma_E, c_3 = (gamma_E**2 - pi**2/6)/2 = -0.6558780715, c_4 = -0.0420026350, c_5 = 0.1665386114, c_6 = -0.0421977346, entire` |
+| `0x057A` | `ln Gamma(1 + z) series` | `-gamma_E*z + sum_(k>=2) zeta(k)*(-z)**k/k, \\|z\\| < 1` |
+| `0x057B` | `Digamma series` | `psi(1 + z) = -gamma_E + sum_(k>=2) (-1)**k*zeta(k)*z**(k-1), \\|z\\| < 1` |
+| `0x057C` | `Riemann zeta Laurent series at s = 1` | `zeta(s) = 1/(s - 1) + sum_(n>=0) (-1)**n*gamma_n*(s - 1)**n/n!, gamma_0 = gamma_E = 0.5772156649, gamma_1 = -0.0728158455, gamma_2 = -0.0096903632` |
+| `0x057D` | `Bessel J_0 power series` | `J_0(x) = sum_(n>=0) (-1)**n*(x/2)**(2n)/(n!)**2 = 1 - x**2/4 + x**4/64 - x**6/2304 + ...` |
+| `0x057E` | `Dawson function series` | `F(x) = sum_(n>=0) (-1)**n*2**n*x**(2n+1)/(2n + 1)!! = x - 2*x**3/3 + 4*x**5/15 - ..., entire` |
+| `0x057F` | `Dilogarithm series` | `Li_2(x) = sum_(n>=1) x**n/n**2, \\|x\\| <= 1` |
+
+---
+
+## Part 407 — Mean value type theorems, differentiation techniques, Bell polynomial and Faa di Bruno forms, derivatives of towers and exotic functions, pathological functions, differential operator identities
+
+### 407.1 Mean value type theorems and inequalities for derivatives (Rudin; Rubel; Pompeu 1946; Flett 1958; Hermite-Genocchi; f real on [a, b] unless stated)
+
+#### 407.1.1 Variants of the mean value theorem
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0580` | `Pompeu mean value theorem` | `f continuous on [a, b], differentiable on (a, b), 0 not in [a, b]: for 0 < a < b there is xi in (a, b) with (b*f(a) - a*f(b))/(b - a) = f(xi) - xi*f'(xi)` |
+| `0x0581` | `Flett mean value theorem` | `f differentiable on [a, b] with f'(a) = f'(b): there is eta in (a, b) with f(eta) - f(a) = (eta - a)*f'(eta)` |
+| `0x0582` | `Lagrange mean point for a power function` | `f(x) = x**p, 0 < a < b, p != 0, 1: xi = ((b**p - a**p)/(p*(b - a)))**(1/(p - 1))` |
+| `0x0583` | `Lagrange mean point for the exponential` | `f(x) = e**x: xi = ln((e**b - e**a)/(b - a)), lying strictly between a and b` |
+| `0x0584` | `Cauchy mean value point for sin and cos` | `f = sin, g = cos on [a, b] in [0, pi/2]: (sin(b) - sin(a))/(cos(b) - cos(a)) = -cot((a + b)/2) = f'(xi)/g'(xi) = -cot(xi), so xi = (a + b)/2` |
+| `0x0585` | `Hermite-Genocchi formula, n = 1` | `f[x_0, x_1] = integral(0..1) f'(x_0 + t*(x_1 - x_0)) dt = (f(x_1) - f(x_0))/(x_1 - x_0)` |
+| `0x0586` | `Hermite-Genocchi formula, n = 2 and the mean value form of the second divided difference` | `f[x_0, x_1, x_2] = integral_(t_1,t_2 >= 0, t_1 + t_2 <= 1) f''(x_0 + t_1*(x_1 - x_0) + t_2*(x_2 - x_0)) dt = f''(xi)/2, xi in the convex hull; for f = x**3, f[x_0, x_1, x_2] = x_0 + x_1 + x_2` |
+| `0x0587` | `Hadamard lemma` | `f in C**1 near a: f(x) - f(a) = (x - a)*g(x), g(x) = integral(0..1) f'(a + t*(x - a)) dt, g continuous, g(a) = f'(a)` |
+| `0x0588` | `Second mean value theorem for integrals (Bonnet)` | `f >= 0 decreasing, g integrable: integral(a..b) f*g = f(a)*integral(a..xi) g for some xi in [a, b]` |
+| `0x0589` | `Rolle theorem for polynomials with only real zeros` | `if P has n real zeros counted with multiplicity then P' has n - 1 real zeros interlacing them (Laguerre-Polya class closed under differentiation)` |
+| `0x058A` | `Derivative limit theorem` | `if f is continuous at a, differentiable near a and f'(x) -> L as x -> a, then f'(a) = L; fails without continuity at a (f(x) = x**2*sin(1/x) has f'(0) = 0 but f' has no limit)` |
+| `0x058B` | `Three chord lemma for convex f` | `for x < y < z: (f(y) - f(x))/(y - x) <= (f(z) - f(x))/(z - x) <= (f(z) - f(y))/(z - y)` |
+| `0x058C` | `One-sided derivative bounds for convex f` | `f'(x) <= (f(y) - f(x))/(y - x) <= f'(y) for x < y` |
+| `0x058D` | `Markov inequality for polynomials` | `deg p <= n: max_(\\|x\\|<=1) \\|p'(x)\\| <= n**2*max_(\\|x\\|<=1) \\|p(x)\\|, equality for p = T_n at x = +-1` |
+| `0x058E` | `Bernstein inequality for trigonometric polynomials` | `deg T <= n: max \\|T'(x)\\| <= n*max \\|T(x)\\|, equality for cos(n*x + c)` |
+| `0x058F` | `Landau-Kolmogorov inequality on the line` | `f, f'' bounded on R: \\|\\|f'\\|\\|_inf**2 <= 2*\\|\\|f\\|\\|_inf*\\|\\|f''\\|\\|_inf, sharp (the constant 2 is attained by a spline)` |
+| `0x0590` | `Taylor remainder bound for the exponential` | `\\|e**x - sum_(k=0..n) x**k/k!\\| <= e**(max(x, 0))*\\|x\\|**(n+1)/(n + 1)!` |
+
+### 407.2 Differentiation techniques: logarithmic, tower, implicit and Bell polynomial forms (all numerical checks use central differences or complex contour derivatives)
+
+#### 407.2.1 Logarithmic differentiation and power towers
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0591` | `Derivative of a general product of power factors` | `d/dx prod_i f_i(x)**(a_i) = prod_i f_i**(a_i) * sum_i a_i*f_i'/f_i, f_i > 0` |
+| `0x0592` | `Derivative of x**(x**x)` | `y = x**(x**x): y' = y*x**x*((1 + ln(x))*ln(x) + 1/x), x > 0` |
+| `0x0593` | `Derivative of the general power tower f**(g**h)` | `y = f**(g**h): y' = y*(g**h*(h'*ln(g) + h*g'/g)*ln(f) + g**h*f'/f), f, g > 0` |
+| `0x0594` | `Infinite power tower` | `h(x) = x**(x**(x**...)) = x**h, defined for e**(-e) <= x <= e**(1/e): h' = h**2/(x*(1 - h*ln(x)))` |
+| `0x0595` | `Infinite power tower value` | `h(x) = W(-ln(x))/(-ln(x)) with W the Lambert W function, h(sqrt(2)) = 2, h(e**(1/e)) = e` |
+| `0x0596` | `Derivative of x**(1/x)` | `x**(1/x)*(1 - ln(x))/x**2, maximum at x = e where x**(1/x) = e**(1/e)` |
+| `0x0597` | `Derivative of the nested radical a_n = sqrt(x + a_(n-1)) at its limit` | `a = (1 + sqrt(1 + 4x))/2, a' = 1/sqrt(1 + 4x)` |
+| `0x0598` | `Derivative of the continued fraction x + 1/(x + 1/(x + ...))` | `y = (x + sqrt(x**2 + 4))/2, y' = y/sqrt(x**2 + 4) = (1 + x/sqrt(x**2 + 4))/2` |
+
+#### 407.2.2 Implicit differentiation of classical relations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x0599` | `Implicit derivative of x**y = y**x` | `y' = (y/x - ln(y))/(x/y - ln(x)) on the branch through (2, 4)` |
+| `0x059A` | `Implicit derivative of x**3 + y**3 = 6*x*y at the point (3, 3)` | `dy/dx = (2*y - x**2)/(y**2 - 2*x) = -1` |
+| `0x059B` | `Implicit derivative of sin(x*y) = x + y` | `y' = (1 - y*cos(x*y))/(x*cos(x*y) - 1) at points on the curve` |
+| `0x059C` | `Implicit second derivative formula` | `F(x, y) = 0: y'' = -(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3` |
+| `0x059D` | `Derivative of a function defined by an integral equation (Leibniz)` | `y(x) = integral(0..x) sqrt(1 + t**2) dt: y' = sqrt(1 + x**2), y'' = x/sqrt(1 + x**2)` |
+| `0x059E` | `Logarithmic derivative of the Gamma function product` | `d/dx ln(Gamma(x)*Gamma(1 - x)) = psi(x) - psi(1 - x) = -pi*cot(pi*x)` |
+
+#### 407.2.3 Complete Bell polynomials, Faa di Bruno and operator forms of higher derivatives
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x059F` | `Partial Bell polynomials at x_j = 1` | `B_(n,k)(1, 1, 1, ...) = S(n, k), the Stirling numbers of the second kind` |
+| `0x05A0` | `Partial Bell polynomials at x_j = j!` | `B_(n,k)(1!, 2!, 3!, ...) = L(n, k) = C(n - 1, k - 1)*n!/k! (unsigned Lah numbers)` |
+| `0x05A1` | `Partial Bell polynomials at x_j = (j - 1)!` | `B_(n,k)(0!, 1!, 2!, ...) = c(n, k), the unsigned Stirling numbers of the first kind` |
+| `0x05A2` | `Faa di Bruno for the exponential` | `d**n/dx**n e**(f(x)) = e**(f(x))*Y_n(f', f'', ..., f^(n)), Y_n = sum_k B_(n,k) the complete Bell polynomial; Y_3 = a_1**3 + 3*a_1*a_2 + a_3` |
+| `0x05A3` | `Faa di Bruno with f = ln: d**n/dx**n ln(g(x))` | `sum_(k=1..n) (-1)**(k-1)*(k - 1)!*B_(n,k)(g', g'', ...)/g**k` |
+| `0x05A4` | `Higher derivative of an exponential times a function` | `d**n/dx**n (e**(a*x)*f(x)) = e**(a*x)*(D + a)**n f = e**(a*x)*sum_k C(n, k)*a**(n-k)*f^(k)(x)` |
+| `0x05A5` | `Bol type identity for the derivative of the inversion` | `d**n/dx**n (x**(n-1)*f(1/x)) = (-1)**n*x**(-n-1)*f^(n)(1/x)` |
+| `0x05A6` | `Euler operator and falling factorial form` | `x**n*D**n = theta*(theta - 1)*...*(theta - n + 1) and D**n*x**n = (theta + 1)*(theta + 2)*...*(theta + n), theta = x*d/dx` |
+| `0x05A7` | `Stirling-number expansion of the Euler operator` | `theta**n = (x*d/dx)**n = sum_(k=1..n) S(n, k)*x**k*D**k` |
+| `0x05A8` | `Taylor translation operator` | `e**(a*D) f(x) = f(x + a) for entire f of exponential type; e**(a*D) x**n = sum_k C(n, k)*a**k*x**(n-k) = (x + a)**n` |
+| `0x05A9` | `Gaussian smoothing operator and Hermite polynomials` | `e**(-D**2/2) x**n = He_n(x) (probabilists' Hermite polynomial) and e**(D**2/2) He_n(x) = x**n` |
+| `0x05AA` | `Commutator rules` | `[D, x] = 1, [D**n, x] = n*D**(n-1), [D, f(x)] = f'(x), [theta, x**k*D**m] = (k - m)*x**k*D**m` |
+
+### 407.3 Derivatives of exotic named functions and pathological examples
+
+#### 407.3.1 Smooth named functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05AB` | `Gudermannian function` | `gd(x) = 2*arctan(tanh(x/2)) = arctan(sinh(x)): gd' = sech(x); inverse gd^(-1)(t) = ln(tan(pi/4 + t/2)) with derivative sec(t)` |
+| `0x05AC` | `Normalized sinc function` | `d/dx sin(pi*x)/(pi*x) = (cos(pi*x) - sinc(pi*x))/x, x != 0` |
+| `0x05AD` | `Inverse error function` | `d/dy erfinv(y) = (sqrt(pi)/2)*e**(erfinv(y)**2), \\|y\\| < 1` |
+| `0x05AE` | `Smoothstep polynomials` | `S_1(x) = 3*x**2 - 2*x**3 has S_1' = 6*x*(1 - x); S_2(x) = 6*x**5 - 15*x**4 + 10*x**3 has S_2' = 30*x**2*(1 - x)**2` |
+| `0x05AF` | `Standard bump function` | `phi(x) = e**(-1/(1 - x**2)) for \\|x\\| < 1, else 0: C-infinity with all derivatives 0 at x = +-1; phi'(x) = -2*x*phi(x)/(1 - x**2)**2` |
+| `0x05B0` | `Flat function e**(-1/x)` | `f(x) = e**(-1/x) for x > 0, f(x) = 0 for x <= 0 is C-infinity with f^(n)(0) = 0 for every n; f^(n)(x) = P_n(1/x)*e**(-1/x) with P_(n+1)(t) = t**2*(P_n(t) - P_n'(t)), P_0 = 1` |
+| `0x05B1` | `Derivative of the sigmoid-type tanh(x/2) relation` | `sigma(x) = 1/(1 + e**(-x)) = (1 + tanh(x/2))/2, sigma' = sigma*(1 - sigma), sigma'' = sigma*(1 - sigma)*(1 - 2*sigma)` |
+
+#### 407.3.2 Nowhere differentiable and singular functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05B2` | `Takagi function` | `T(x) = sum_(n>=0) dist(2**n*x, Z)/2**n: continuous, nowhere differentiable, T(1/2) = 1/2, max T = 2/3` |
+| `0x05B3` | `Riemann function` | `R(x) = sum_(n>=1) sin(n**2*x)/n**2 is differentiable exactly at x in pi*Q with odd numerator and denominator and at no other point (Hardy, Gerver, Itatsu)` |
+| `0x05B4` | `Minkowski question-mark function` | `?(x) is continuous, strictly increasing, with ?'(x) = 0 almost everywhere (Salem), ?(1/2) = 1/2, ?(1/3) = 1/4, ?(2/3) = 3/4` |
+| `0x05B5` | `Thomae function` | `t(x) = 1/q for x = p/q in lowest terms, t(x) = 0 for irrational x: continuous exactly at the irrationals and differentiable nowhere` |
+| `0x05B6` | `Volterra function` | `V is differentiable everywhere with bounded derivative, V' is not Riemann integrable (the discontinuity set of V' has positive measure)` |
+| `0x05B7` | `Differentiability of f(x) = x**2*sin(1/x**2)` | `f'(0) = 0 but f' is unbounded near 0, so f' is not Lebesgue integrable on [0, 1] in the usual sense` |
+
+---
+
+## Part 408 — Fractional integrals and derivatives of standard functions, Mittag-Leffler special values, q-derivatives and Jackson integrals, finite differences of named functions
+
+### 408.1 Riemann-Liouville and Caputo operators of standard functions (I**a f(x) = (1/Gamma(a))*integral(0..x) (x - t)**(a - 1)*f(t) dt, lower terminal 0, 0 < a < 1; e_(a,b) the Mittag-Leffler function)
+
+#### 408.1.1 Fractional integrals (Riemann-Liouville, lower terminal 0)
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05B8` | `Fractional integral of the exponential` | `I**a e**(lambda*x) = x**a*E_(1,a+1)(lambda*x)` |
+| `0x05B9` | `Fractional integral of sine` | `I**a sin(omega*x) = omega*x**(a+1)*E_(2,a+2)(-omega**2*x**2)` |
+| `0x05BA` | `Fractional integral of cosine` | `I**a cos(omega*x) = x**a*E_(2,a+1)(-omega**2*x**2)` |
+| `0x05BB` | `Fractional integral of sinh and cosh` | `I**a sinh(omega*x) = omega*x**(a+1)*E_(2,a+2)(omega**2*x**2), I**a cosh(omega*x) = x**a*E_(2,a+1)(omega**2*x**2)` |
+| `0x05BC` | `Fractional integral of a power times an exponential` | `I**a (x**b*e**(lambda*x)) = Gamma(b + 1)/Gamma(a + b + 1)*x**(a + b)*1F1(b + 1; a + b + 1; lambda*x), b > -1` |
+| `0x05BD` | `Fractional integral of a power` | `I**a x**b = Gamma(b + 1)/Gamma(a + b + 1)*x**(a + b), b > -1` |
+| `0x05BE` | `Semigroup property of fractional integrals` | `I**a I**b f = I**(a + b) f; for f(x) = x: I**(0.3) I**(0.4) x = x**(1.7)/Gamma(2.7)` |
+| `0x05BF` | `Half-order fractional integrals of 1 and x` | `I**(1/2) 1 = 2*sqrt(x/pi), I**(1/2) x = 4*x**(3/2)/(3*sqrt(pi))` |
+
+#### 408.1.2 Caputo derivatives (0 < a < 1, C D**a f = I**(1 - a) f')
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05C0` | `Caputo derivative of the exponential` | `C D**a e**(lambda*x) = lambda*x**(1 - a)*E_(1,2-a)(lambda*x)` |
+| `0x05C1` | `Caputo derivative of sine` | `C D**a sin(omega*x) = omega*x**(1 - a)*E_(2,2-a)(-omega**2*x**2)` |
+| `0x05C2` | `Caputo derivative of cosine` | `C D**a cos(omega*x) = -omega**2*x**(2 - a)*E_(2,3-a)(-omega**2*x**2)` |
+| `0x05C3` | `Caputo derivative of a quadratic` | `C D**a x**2 = 2*x**(2 - a)/Gamma(3 - a); C D**a of a constant is 0` |
+| `0x05C4` | `Caputo derivative of a power` | `C D**a x**b = Gamma(b + 1)/Gamma(b + 1 - a)*x**(b - a) for b > 0 (b = 0 gives 0)` |
+| `0x05C5` | `Caputo-Riemann-Liouville difference` | `R D**a f(x) = C D**a f(x) + f(0)*x**(-a)/Gamma(1 - a), 0 < a < 1` |
+
+#### 408.1.3 Mittag-Leffler function: special values and relations
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05C6` | `Mittag-Leffler at integer index` | `E_(2,1)(z**2) = cosh(z), E_(2,2)(z**2) = sinh(z)/z, E_(1,3)(z) = (e**z - 1 - z)/z**2` |
+| `0x05C7` | `Mittag-Leffler with index 3 and 4` | `E_(3,1)(z) = (1/3)*(e**(w) + 2*e**(-w/2)*cos(sqrt(3)*w/2)), w = z**(1/3); E_(4,1)(z) = (cos(z**(1/4)) + cosh(z**(1/4)))/2 for z > 0` |
+| `0x05C8` | `Mittag-Leffler differentiation relation` | `E_(a,b)(z) = b*E_(a,b+1)(z) + a*z*d/dz E_(a,b+1)(z)` |
+| `0x05C9` | `Large-argument decay of E_(a,1)(-x)` | `E_(a,1)(-x) ~ 1/(Gamma(1 - a)*x) as x -> +inf for 0 < a < 1 (algebraic decay; for a = 1/2 the left side is e**(x**2)*erfc(x))` |
+
+### 408.2 q-derivatives and Jackson integrals of standard functions (D_q f(x) = (f(q*x) - f(x))/((q - 1)*x), 0 < q < 1, [n]_q = (1 - q**n)/(1 - q); numerical checks at q = 0.4)
+
+#### 408.2.1 Jackson derivative of named functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05CA` | `D_q of a real power` | `D_q x**m = [m]_q*x**(m - 1) for every real m; for m = -1, [-1]_q = -1/q and D_q (1/x) = -1/(q*x**2)` |
+| `0x05CB` | `D_q of the logarithm` | `D_q ln(x) = ln(q)/((q - 1)*x)` |
+| `0x05CC` | `D_q of the q-exponential e_q(x) = 1/(x; q)_inf` | `D_q e_q(x) = e_q(x)/(1 - q), \\|x\\| < 1` |
+| `0x05CD` | `D_q of the q-exponential E_q(x) = (-x; q)_inf` | `D_q E_q(x) = E_q(q*x)/(1 - q)` |
+| `0x05CE` | `D_q of the infinite q-Pochhammer symbol` | `D_q (x; q)_inf = -(q*x; q)_inf/(1 - q)` |
+| `0x05CF` | `Product of the two q-exponentials` | `e_q(x)*E_q(-x) = 1 for \\|x\\| < 1` |
+| `0x05D0` | `q-chain rule for a power substitution` | `D_q [f(x**a)] = [a]_q*x**(a - 1)*(D_(q**a) f)(x**a), a > 0` |
+| `0x05D1` | `D_q of a scaled argument` | `D_q [f(c*x)] = c*(D_q f)(c*x)` |
+| `0x05D2` | `D_q of a finite q-Pochhammer symbol` | `D_q (x; q)_n = -[n]_q*(q*x; q)_(n-1)` |
+| `0x05D3` | `Jackson integral of a power` | `integral(0..1) x**m d_q x = (1 - q)*sum_(k>=0) q**(k*(m + 1)) = 1/[m + 1]_q for m > -1` |
+| `0x05D4` | `q-fundamental theorem` | `integral(0..x) D_q f(t) d_q t = f(x) - f(0) for f continuous at 0` |
+| `0x05D5` | `q-integration by parts` | `integral(0..x) f(t)*D_q g(t) d_q t = [f g]_0^x - integral(0..x) g(q*t)*D_q f(t) d_q t` |
+| `0x05D6` | `q-number limits` | `[n]_q -> n as q -> 1, and [n]_q -> 1/(1 - q) as n -> inf for 0 < q < 1` |
+| `0x05D7` | `q-factorial and q-binomial relation` | `[n]_q! = prod_(k=1..n) [k]_q = (q; q)_n/(1 - q)**n and [n choose k]_q = [n]_q!/([k]_q!*[n - k]_q!)` |
+
+### 408.3 Finite differences of named functions (Delta f(x) = f(x + 1) - f(x), Delta_h f(x) = f(x + h) - f(x), nabla, central delta)
+
+#### 408.3.1 Differences of gamma-type and trigonometric functions
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05D8` | `Delta of the Gamma function` | `Delta Gamma(x) = (x - 1)*Gamma(x), x > 0` |
+| `0x05D9` | `Delta of a Gamma ratio` | `Delta [Gamma(x + a)/Gamma(x + b)] = (a - b)*Gamma(x + a)/Gamma(x + b + 1)` |
+| `0x05DA` | `Delta of ln Gamma and of the Hurwitz zeta function` | `Delta ln Gamma(x) = ln(x); Delta zeta(s, x) = -x**(-s)` |
+| `0x05DB` | `Delta of sine and cosine` | `Delta sin(a*x + b) = 2*sin(a/2)*cos(a*x + b + a/2); Delta cos(a*x + b) = -2*sin(a/2)*sin(a*x + b + a/2)` |
+| `0x05DC` | `n-th difference of sine` | `Delta**n sin(a*x + b) = (2*sin(a/2))**n*sin(a*x + b + n*(a + pi)/2)` |
+| `0x05DD` | `Central difference of sine` | `delta_h**2 sin(x) = f(x + h) - 2*f(x) + f(x - h) = -4*sin(h/2)**2*sin(x); mu*delta_h sin(x) = sin(h)*cos(x)` |
+| `0x05DE` | `Difference of an alternating-sign factor` | `Delta [(-1)**x*f(x)] = (-1)**(x + 1)*(f(x + 1) + f(x)), x integer` |
+| `0x05DF` | `n-th difference of the monomial` | `Delta_h**n x**n = n!*h**n for all x; Delta_h**(n+1) x**n = 0` |
+| `0x05E0` | `Mean value theorem for differences` | `Delta_h**n f(x) = h**n*f^(n)(xi) for some xi in (x, x + n*h); for f = e**x, 1 < (e**h - 1)**n/h**n < e**(n*h)` |
+
+#### 408.3.2 Newton series and summation formulas
+
+| ID | Expression | Result |
+|:---|:---|:---|
+| `0x05E1` | `Newton series of the exponential` | `a**x = sum_(k>=0) (a - 1)**k*C(x, k) for integer x >= 0 and all real a` |
+| `0x05E2` | `Newton series of monomials` | `x**n = sum_(k=0..n) k!*S(n, k)*C(x, k)` |
+| `0x05E3` | `Bernoulli numbers from Stirling numbers` | `B_n = sum_(k=0..n) (-1)**k*k!*S(n, k)/(k + 1) with B_1 = -1/2` |
+| `0x05E4` | `Hockey-stick summation` | `sum_(k=0..n-1) C(a + k, m) = C(a + n, m + 1) - C(a, m + 1) for real a` |
+| `0x05E5` | `Summation of a Gamma ratio` | `sum_(k=0..n-1) Gamma(k + a)/Gamma(k + b) = (Gamma(n + a)/Gamma(n + b - 1) - Gamma(a)/Gamma(b - 1))/(a - b + 1), a - b + 1 != 0` |
+| `0x05E6` | `Sum of k*k!` | `sum_(k=1..n) k*k! = (n + 1)! - 1 (Delta (k)! = k*k!)` |
+| `0x05E7` | `Indefinite sum of the Fibonacci numbers` | `sum_(k=1..n) F_k = F_(n+2) - 1, and Delta F_(n+2) = F_(n+1)` |
+
+---
+
+## Part 409 — Fast derivative methods: forward and reverse cost, complex step, implicit and adjoint differentiation, non-smooth and black-box gradients, Hessian-free second order, jets, sparsity and checkpointing
+
+### 409.1 Methods for exact or near-exact derivatives of explicit, implicit and non-smooth programs at low compute and memory; numerical checks cover the worked examples, the implicit-function formulas, complex step, Hessian-vector products, Spsa, the straight-through surrogate, jets, coloring and the exponent-polynomial errors; cost statements are standard literature results
+
+#### 409.1.1 Cost and memory of the AD modes
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x05E8` | `Forward-mode AD cost` | `one Jacobian-vector product costs a small constant multiple of one evaluation of f and no tape; the full Jacobian of f: R**n -> R**m needs n passes, one per seed direction e_i` |
+| `0x05E9` | `Reverse-mode AD cost` | `one vector-Jacobian product costs a small constant multiple of one evaluation of f (Baur-Strassen: the gradient of a scalar function costs at most 4 times its arithmetic operations, independent of n); the full Jacobian needs m passes; memory grows with the recorded intermediates unless checkpointed` |
+| `0x05EA` | `Mode choice by shape` | `forward mode when n <= m (tall Jacobian), reverse mode when m < n (wide Jacobian, scalar loss with many parameters), mixed or sparse-coloured modes in between` |
+| `0x05EB` | `Seeded forward pass` | `seeding the tangent with v returns the Jacobian-vector product J v; seeding with e_i returns column i of the Jacobian` |
+| `0x05EC` | `Seeded reverse pass` | `seeding the output adjoint with w returns the vector-Jacobian product w**T J; seeding 1 for a scalar output returns the gradient` |
+| `0x05ED` | `Dual number register layout` | `a dual number (u, du) stored as one 128-bit vector [primal, tangent]; addition is one packed add, multiplication (u*v, u*dv + du*v) needs a lane swap, two packed multiplies and one add` |
+| `0x05EE` | `Dual number division` | `(u, du)/(v, dv) = (u/v, (du*v - u*dv)/v**2)` |
+
+#### 409.1.2 Complex-step differentiation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x05EF` | `Complex-step derivative` | `f'(x) = Im f(x + i h)/h + h**2 f'''(x)/6 + ..., no subtraction in the numerator, so h = 1e-100 gives full double precision from one complex evaluation` |
+| `0x05F0` | `Complex-step example` | `f(x) = e**x sin(x) at x = 1: complex step gives 3.7560492270947 (error 4e-16) while forward differences with h = 1e-8 have error 2.2e-8` |
+| `0x05F1` | `Complex-step requirements` | `f analytic and evaluated with complex arithmetic; operations such as abs, max, comparisons or conjugation that use only the real part break it; gradient of n inputs needs n complex evaluations` |
+
+#### 409.1.3 Implicit function differentiation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x05F2` | `Implicit function theorem, scalar` | `F(x, y) = 0 with F_y != 0 at the root: dy/dx = -F_x/F_y, both partials from one dual-number evaluation each; cost independent of how many solver iterations found y` |
+| `0x05F3` | `Implicit function theorem, vector` | `F(x, y) = 0, F_y invertible: dy/dx = -F_y**(-1) F_x` |
+| `0x05F4` | `Adjoint form for a scalar objective` | `for L(x, y(x)) solve F_y**T lambda = L_y**T once, then dL/dx = L_x - lambda**T F_x with one vector-Jacobian product; no matrix inverse and no stored solver iterates` |
+| `0x05F5` | `Implicit example with a corrected root` | `F = y**3 + y sin(x) - x**2 = 0 at x = 1 has the root y = 0.7286498 (Newton) and dy/dx = -(y cos x - 2x)/(3 y**2 + sin x) = 0.6598750, equal to the finite-difference value; the root 0.6823278 belongs to y**3 + y - 1 = 0 and gives F = -0.108 here` |
+| `0x05F6` | `Implicit example y**3 + y = x` | `dy/dx = 1/(3 y**2 + 1); at x = 2 the root is y = 1 and dy/dx = 1/4` |
+| `0x05F7` | `No differentiation through solver loops` | `storing every Newton step costs memory proportional to the iteration count; the implicit formula needs only the converged root and a residual-small error in y gives a first-order error in the derivative` |
+| `0x05F8` | `Matrix-free adjoint solve` | `solve F_y**T lambda = L_y**T by GMRES (or conjugate gradients when F_y is symmetric positive definite) with the matrix-vector product u -> F_y**T u supplied by a vector-Jacobian product; k Krylov iterations cost k such products and F_y is never formed` |
+| `0x05F9` | `Fixed-point differentiation` | `y = G(x, y): (I - G_y)**T lambda = L_y**T and dL/dx = L_x + lambda**T G_x; the Neumann series lambda = sum_k (G_y**T)**k L_y**T converges when the spectral radius of G_y is below 1` |
+| `0x05FA` | `Richardson adjoint iteration` | `lambda_(k+1) = lambda_k - alpha (F_y**T lambda_k - L_y**T) converges iff the spectral radius of I - alpha F_y**T is below 1; a fixed count of steps with fixed alpha has no general guarantee` |
+
+#### 409.1.4 Non-smooth, discrete and black-box functions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x05FB` | `Branching programs` | `forward and reverse AD differentiate the executed branch; at a switching point they return one element of the Clarke subdifferential (a convention)` |
+| `0x05FC` | `Step and argmax gradients` | `the exact derivative of a step, round or argmax is 0 almost everywhere, which stalls gradient methods and motivates surrogates` |
+| `0x05FD` | `Straight-through estimator` | `forward pass keeps the exact discrete function, backward pass replaces its derivative by a smooth surrogate s(x); a biased but useful estimator, not a derivative` |
+| `0x05FE` | `Rational step surrogate` | `s(x) = beta/(1 + abs(beta x))**2 is the derivative of beta x/(1 + abs(beta x)), whose range is (-1, 1); for a step with range (0, 1) the matching smoothing 0.5 (1 + beta x/(1 + abs(beta x))) has surrogate 0.5 beta/(1 + abs(beta x))**2, half as large (checked at beta = 10)` |
+| `0x05FF` | `SPSA gradient estimate` | `g_i = (f(x + c d) - f(x - c d))/(2 c d_i) with Rademacher d_i = +-1: two evaluations for any dimension n; E g_i = df/dx_i + O(c**2)` |
+| `0x0600` | `SPSA variance` | `a single sample has error sum_(j != i) (df/dx_j) d_j/d_i, so its mean-square error is sum_(j != i) (df/dx_j)**2 and averaging over samples is needed (checked on a 3-variable example against the exact enumeration of all sign vectors)` |
+
+#### 409.1.5 Second order without the Hessian
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x0601` | `Hessian-vector product` | `H v = d/dt grad f(x + t v) at t = 0, computed as a forward-mode derivative of the reverse-mode gradient ("forward-over-reverse"); memory O(n), cost a constant multiple of one gradient; checked against finite differences of the gradient to 2e-10` |
+| `0x0602` | `Dense Hessian memory` | `n variables need n**2 doubles: 10**6 variables need 8 TB` |
+| `0x0603` | `Matrix-free second-order methods` | `Newton-CG, trust-region and Lanczos eigenvalue estimates need only products H v, never the matrix` |
+| `0x0604` | `Sparse Hessian by colouring` | `group columns with disjoint row patterns into p colours; p Hessian-vector products with colour-indicator seeds recover all entries; a tridiagonal Hessian needs 3 colours (checked exact recovery)` |
+| `0x0605` | `Sparse Jacobian by colouring` | `structurally orthogonal column groups: p forward passes recover the whole Jacobian; the number of colours is at least the largest row count` |
+
+#### 409.1.6 Taylor jets and checkpointing
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x0606` | `Taylor jet propagation` | `carry the truncated series u(t) = u_0 + u_1 t + ... + u_K t**K through the program; the k-th directional derivative is D**k f(x)[v, ..., v] = k! times the coefficient of t**k in f(x + t v)` |
+| `0x0607` | `Jet recurrences for exp, sin and cos` | `e = exp(u): e_k = (1/k) sum_(j=1..k) j u_j e_(k-j); s = sin u, c = cos u: s_k = (1/k) sum_(j=1..k) j u_j c_(k-j), c_k = -(1/k) sum_(j=1..k) j u_j s_(k-j)` |
+| `0x0608` | `Jet recurrence for log and product` | `l = log u: l_k = (u_k - (1/k) sum_(j=1..k-1) j l_j u_(k-j))/u_0; product: Cauchy convolution (u v)_k = sum_j u_j v_(k-j)` |
+| `0x0609` | `Jet cost versus nested duals` | `one jet operation costs O(K**2) (O(K log K) with FFT convolution) against exponential growth in K for nested dual numbers` |
+| `0x060A` | `Binomial checkpointing` | `with s snapshots and each step recomputed at most r times, an adjoint sweep over up to C(s + r, s) steps is possible (Griewank-Walther); s = 20, r = 8 covers C(28, 8) = 3108105 steps` |
+| `0x060B` | `Checkpointing overhead` | `logarithmic memory costs a logarithmic factor of extra forward steps; a claimed overhead below 30 percent for log memory is not supported by this bound` |
+| `0x060C` | `Uniform checkpointing` | `storing every sqrt(N)-th state uses about 2 sqrt(N) states and one extra forward sweep` |
+
+---
+
+## Part 410 — Compiler-level automatic differentiation: Ssa adjoint rules, native dual types, register allocation and code emission
+
+### 410.1 Source-transformation AD inside a compiler, with exact rules and checked numerical facts for exp range reduction; machine-encoding rows are standard architecture facts
+
+#### 410.1.1 Source transformation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x215A` | `Source-to-source reverse mode` | `the program is differentiated after optimisation (Enzyme on LLVM IR, Tapenade, JAX/XLA): loops and branches are replayed as executed with no runtime tape objects` |
+| `0x215B` | `Adjoint rules for SSA arithmetic` | `y = x1 + x2: x1b += yb, x2b += yb; y = x1 - x2: x1b += yb, x2b -= yb; y = x1*x2: x1b += yb*x2, x2b += yb*x1; y = x1/x2: x1b += yb/x2, x2b -= yb*y/x2` |
+| `0x215C` | `Adjoint rules for SSA elementary functions` | `y = sin x: xb += yb cos x; y = exp x: xb += yb y; y = log x: xb += yb/x; y = sqrt x: xb += yb/(2 y); y = max(x1, x2): the adjoint goes to the selected operand` |
+| `0x215D` | `Reverse sweep order` | `process instructions in reverse topological order; phi nodes become adjoint selects on the taken edge; adjoints accumulate with +=` |
+| `0x215E` | `Activity analysis` | `only values that depend on an input and influence an output receive adjoints; the rest is dropped` |
+| `0x215F` | `Skipping zero adjoints` | `skipping an instruction when its adjoint is exactly 0 saves work but also drops NaN and infinity propagation from the other operand` |
+| `0x2160` | `Cleanup after the AD pass` | `constant folding, dead-code elimination and common-subexpression elimination remove the many 1.0*x and 0.0 + y terms the transform emits` |
+| `0x2161` | `Implicit-solve intrinsic` | `a function marked implicit with residual F(x, y) is differentiated by ignoring its solver loop and emitting the implicit-function-theorem adjoint at the return site` |
+| `0x2162` | `Forward-over-reverse by type promotion` | `run the reverse pass to get the gradient program, retype its values from real to dual, seed the inputs with (x_i, v_i): every output carries (gradient, Hessian-vector product) in one pass` |
+
+#### 410.1.2 Representation and code generation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2163` | `Eight-byte SSA instruction` | `opcode u8, type u8, dst u16, src1 u16, src2 u16 = 8 bytes: 65536 virtual registers, 8 instructions per 64-byte cache line` |
+| `0x2164` | `Linear-scan register allocation` | `one pass in O(N) after a backward pass computing each value's last use; a 16-bit free mask with trailing-zero count to take a register and bit-set to release it` |
+| `0x2165` | `Spill requirement` | `when no register is free a correct allocator must store one live value and reload it later; reusing a physical register without saving its owner loses that value` |
+| `0x2166` | `Exponential by range reduction` | `exp(u) = 2**n exp(f) with n = round(u log2 e) and f = u - n ln 2 in [-ln 2/2, ln 2/2]; 2**n is built from the exponent field (n + 1023) shifted left by 52` |
+| `0x2167` | `Accuracy of the Taylor polynomial on the reduced range` | `maximum relative error on \|f\| <= ln 2/2: degree 4 gives 5.6e-5, degree 5 gives 3.2e-6, degree 6 gives 1.6e-7, degree 7 gives 7.0e-9, degree 10 gives 3.0e-13, degree 11 gives 8.7e-15 (checked), so a degree-4 polynomial is not double precision` |
+| `0x2168` | `Dual exponential` | `(u, du) -> (exp u, exp(u) du)` |
+| `0x2169` | `ELF64 header sizes` | `ELF header 64 bytes plus one 56-byte program header = 120 bytes; e_machine 0x3E x86-64, 0xB7 AArch64, 0xF3 RISC-V; RISC-V e_flags 0x5 = compressed instructions plus the double-float ABI` |
+| `0x216A` | `Fixed-width encodings` | `AArch64 and RISC-V use 32-bit words built by OR-ing register fields into an opcode template; AArch64 Rm at bit 16, Rn at bit 5, Rd at bit 0; RISC-V rs2 at bit 20, rs1 at bit 15, rd at bit 7` |
+| `0x216B` | `Floating add and multiply encodings` | `AArch64 fadd d = 0x1E602800, fmul d = 0x1E600800 (plus fields); RISC-V fadd.d = 0x02007053, fmul.d = 0x12007053 (plus fields); x86-64 addsd = F2 0F 58 /r, mulsd = F2 0F 59 /r, addpd = 66 0F 58 /r, ret = C3` |
+| `0x216C` | `Bootstrap fixed point` | `a self-hosting compiler is verified by compiling its own source twice more: the stage-2 and stage-3 binaries must have equal hashes` |
+
+#### 410.1.3 Dispatch of derivative method by function class
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x216D` | `Explicit univariate function` | `forward dual pass, one evaluation, O(1) extra memory` |
+| `0x216E` | `Explicit multivariate, tall Jacobian` | `forward passes, one per input direction (or one wide SIMD pass)` |
+| `0x216F` | `Explicit multivariate, wide Jacobian` | `one forward plus one reverse pass, memory for intermediates or checkpoints` |
+| `0x2170` | `Implicit univariate` | `untracked Newton loop, then two dual evaluations and one division` |
+| `0x2171` | `Implicit multivariate` | `untracked solver, then matrix-free adjoint solve and one vector-Jacobian product` |
+| `0x2172` | `Higher order` | `Hessian-vector products by forward-over-reverse, k-th order by Taylor jets` |
+| `0x2173` | `Discontinuous or piecewise` | `active branch plus subgradient convention or a straight-through surrogate` |
+| `0x2174` | `Black-box analytic` | `complex step; black-box noisy: SPSA or finite differences with averaging` |

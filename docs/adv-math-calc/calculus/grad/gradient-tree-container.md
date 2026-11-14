@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 44269 entries** of [`derivatives.md`](./derivatives.md) (42932 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 44911 entries** of [`derivatives.md`](./derivatives.md) (43574 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(44269 entries, source of truth)"]
+    CAT["derivatives.md<br/>(44911 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 397 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 758 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2329 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 44269 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 410 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 784 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2396 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 44911 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3485**.
+Total branch records (levels 1-3 plus root): **3591**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 42932 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 43574 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 373024 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 379324 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **44269** |
-| Branch records `B` | root + parts + chapters + groups | **3485** |
-| Hot leaf array | `8 * N` bytes | **354152 B** |
-| Branch records | `16 * B` bytes | **55760 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **317264 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **727176 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4534016 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1623615 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 43451 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **44911** |
+| Branch records `B` | root + parts + chapters + groups | **3591** |
+| Hot leaf array | `8 * N` bytes | **359288 B** |
+| Branch records | `16 * B` bytes | **57456 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **321868 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **738612 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 4613308 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1650764 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 44089 distinct, 1554 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `727176` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`373024` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `738612` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`379324` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 44269 leaves have **9842 distinct derived head symbols**; the mean head-bucket size is **4.50** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (373), `aten` (367), `x` (285), `Euler` (278), `Space` (236), `Number` (212). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 44911 leaves have **9868 distinct derived head symbols**; the mean head-bucket size is **4.55** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (374), `aten` (367), `x` (289), `Euler` (285), `Space` (236), `Number` (212). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (44269); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (44911); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(44269u32, t.$_leaf_count_$);                 # 42932 rows + 1337 rule lines
-    assert_eq(3485u32, t.$_branch_count_$);                # root + 397 parts + 758 chapters + 2329 groups
+    assert_eq(44911u32, t.$_leaf_count_$);                 # 43574 rows + 1337 rule lines
+    assert_eq(3591u32, t.$_branch_count_$);                # root + 410 parts + 784 chapters + 2396 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 44269u32), all);
+    assert_eq((0u32, 44911u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2173,17 +2173,56 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P396.C01 | Plant models (K process gain, tau time constant, theta dead time, zeta damping ratio, omega_n natural frequency) | 44135 | 44209 | 74 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P397** | **Bioreactors, polymerization, catalysis, combustion and process-calculation relations** | 44209 | 44269 | 60 |  |  |  |  |
 | P397.C01 | Rules | 44209 | 44269 | 60 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P398** | **Hypergeometric families: summation theorems, contiguous relations, transformations, closed-form reductions and Clausen/Thomae identities** | 44269 | 44319 | 50 |  |  |  |  |
+| P398.C01 | Hypergeometric summation theorems at special arguments (DLMF 15.4, 16.4; Bailey; Andrews-Askey-Roy; conditions are convergence conditions) | 44269 | 44299 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P398.C02 | Quadratic, cubic and trigonometric transformations of 2F1 (DLMF 15.8(iii)-(v); Erdelyi 2.11; Goursat; Ramanujan) | 44299 | 44319 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P399** | **Orthogonal polynomials: weights, norms, leading coefficients, recurrence coefficients, kernels, quadrature, zeros and Askey-scheme families** | 44319 | 44377 | 58 |  |  |  |  |
+| P399.C01 | Classical orthogonal polynomials: weights, norms and leading coefficients (DLMF 18.3, 18.9; Koekoek-Lesky-Swarttouw; n, m nonnegative integers) | 44319 | 44342 | 23 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P399.C02 | Kernels, generating functions, integral representations and quadrature rules of classical orthogonal polynomials (DLMF 18.12, 18.17, 18.33; Szego; Gautschi) | 44342 | 44377 | 35 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P400** | **Askey scheme: Wilson, Racah, continuous dual Hahn, continuous Hahn, Hahn, dual Hahn, Krawtchouk, Meixner, Charlier, Meixner-Pollaczek and q-analogues** | 44377 | 44420 | 43 |  |  |  |  |
+| P400.C01 | Hypergeometric orthogonal polynomials of the Askey scheme: definitions, weights and norms (Koekoek-Lesky-Swarttouw ch. 1.1-1.12; DLMF 18.19-18.26; x real, parameters real and positive unless stated) | 44377 | 44401 | 24 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P400.C02 | q-orthogonal polynomials and basic hypergeometric identities (Koekoek-Lesky-Swarttouw ch. 3.1-3.14; Gasper-Rahman; 0 < q < 1; (a; q)_n = prod_(k=0..n-1) (1 - a*q**k)) | 44401 | 44420 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P401** | **Bessel, Airy, Struve and modified Bessel functions: integral representations, Laplace and Mellin integrals, zeros, asymptotics, sums, addition and multiplication theorems** | 44420 | 44481 | 61 |  |  |  |  |
+| P401.C01 | Bessel and modified Bessel functions: integral representations and definite integrals (DLMF 10.9, 10.32, 10.22; Watson; nu real unless stated) | 44420 | 44449 | 29 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P401.C02 | Asymptotics, sums, addition and multiplication theorems for cylinder functions (DLMF 10.17, 10.19, 10.23, 10.44; Watson) | 44449 | 44481 | 32 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P402** | **Elliptic integrals, Jacobi elliptic functions, theta functions, Weierstrass functions and modular forms: special values, transformations, series and product formulas** | 44481 | 44549 | 68 |  |  |  |  |
+| P402.C01 | Complete elliptic integrals: special values, transformations, nome and AGM (DLMF 19.5-19.8, 19.12, 22.2; Borwein-Borwein Pi and the AGM; modulus k, k' = sqrt(1 - k**2), K'(k) = K(k')) | 44481 | 44497 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P402.C02 | Jacobi elliptic functions: addition, transformations, special moduli and Fourier series (DLMF 22.4-22.11, 22.16; u real or complex, modulus 0 < k < 1, K = K(k), K' = K(k')) | 44497 | 44519 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P402.C03 | Theta functions, Weierstrass functions and modular forms: values, products, transformations and expansions (DLMF 20.2-20.9, 23.3-23.6, 23.15; q = e**(i*pi*tau) real unless stated, 0 < q < 1) | 44519 | 44549 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P403** | **Gamma, digamma, dilogarithm, polylogarithm, Clausen, Lerch and zeta families: identities, special values, expansions and asymptotics** | 44549 | 44588 | 39 |  |  |  |  |
+| P403.C01 | Gamma and digamma functions: Gauss digamma theorem, Stirling series and Bernoulli/Euler asymptotics (DLMF 5.11, 5.15, 24.10; Gauss 1812; z real positive) | 44549 | 44560 | 11 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P403.C02 | Dilogarithm, trilogarithm, Clausen and Rogers functions: functional equations and special values (Lewin; DLMF 25.12; Li_2(x) = sum x**n/n**2) | 44560 | 44579 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P403.C03 | Riemann zeta function: values, zeros and Apery-type series (DLMF 25; Borwein-Bradley; zeta evaluated by Euler-Maclaurin summation in the checks) | 44579 | 44588 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P404** | **Mathieu, Lame, Coulomb and spheroidal eigenfunctions, Painleve solutions, Airy connection formulas, Lambert W and inverse-function series** | 44588 | 44625 | 37 |  |  |  |  |
+| P404.C01 | Mathieu, Lame, Coulomb and spheroidal wave functions: characteristic values, closed-form solutions and expansions (DLMF 28.6, 29.3, 30.9, 33.2; q real, 0 < q small unless stated) | 44588 | 44603 | 15 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P404.C02 | Painleve transcendents: explicit solutions, Hamiltonian and pole structure (Clarkson; DLMF 32.2-32.10; ' = d/dt) | 44603 | 44625 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P405** | **Named limits of functions: removable singularities, exponential and logarithmic forms, indeterminate powers, behaviour at infinity and Gamma/zeta limits** | 44625 | 44701 | 76 |  |  |  |  |
+| P405.C01 | Standard limits as x -> 0, with the value and the leading Taylor argument that proves it (all limits two-sided unless x -> 0+ is written) | 44625 | 44701 | 76 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P406** | **Maclaurin and Laurent series of standard functions with radius of convergence: trigonometric, inverse, Bernoulli/Euler, generating functions of combinatorial sequences, special functions** | 44701 | 44743 | 42 |  |  |  |  |
+| P406.C01 | Power series at the origin with explicit coefficients (B_n Bernoulli numbers with b_1 = -1/2, E_n Euler numbers with e_0 = 1, e_2 = -1, e_4 = 5; x = 0.3 is used in the numerical checks) | 44701 | 44743 | 42 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P407** | **Mean value type theorems, differentiation techniques, Bell polynomial and Faa di Bruno forms, derivatives of towers and exotic functions, pathological functions, differential operator identities** | 44743 | 44799 | 56 |  |  |  |  |
+| P407.C01 | Mean value type theorems and inequalities for derivatives (Rudin; Rubel; Pompeu 1946; Flett 1958; Hermite-Genocchi; f real on [a, b] unless stated) | 44743 | 44760 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P407.C02 | Differentiation techniques: logarithmic, tower, implicit and Bell polynomial forms (all numerical checks use central differences or complex contour derivatives) | 44760 | 44786 | 26 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P407.C03 | Derivatives of exotic named functions and pathological examples | 44786 | 44799 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P408** | **Fractional integrals and derivatives of standard functions, Mittag-Leffler special values, q-derivatives and Jackson integrals, finite differences of named functions** | 44799 | 44847 | 48 |  |  |  |  |
+| P408.C01 | Riemann-Liouville and Caputo operators of standard functions (I**a f(x) = (1/Gamma(a))*integral(0..x) (x - t)**(a - 1)*f(t) dt, lower terminal 0, 0 < a < 1; e_(a,b) the Mittag-Leffler function) | 44799 | 44817 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P408.C02 | q-derivatives and Jackson integrals of standard functions (D_q f(x) = (f(q*x) - f(x))/((q - 1)*x), 0 < q < 1, [n]_q = (1 - q**n)/(1 - q); numerical checks at q = 0.4) | 44817 | 44831 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P408.C03 | Finite differences of named functions (Delta f(x) = f(x + 1) - f(x), Delta_h f(x) = f(x + h) - f(x), nabla, central delta) | 44831 | 44847 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P409** | **Fast derivative methods: forward and reverse cost, complex step, implicit and adjoint differentiation, non-smooth and black-box gradients, Hessian-free second order, jets, sparsity and checkpointing** | 44847 | 44884 | 37 |  |  |  |  |
+| P409.C01 | Methods for exact or near-exact derivatives of explicit, implicit and non-smooth programs at low compute and memory; numerical checks cover the worked examples, the implicit-function formulas, complex step, Hessian-vector products, Spsa, the straight-through surrogate, jets, coloring and the exponent-polynomial errors; cost statements are standard literature results | 44847 | 44884 | 37 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P410** | **Compiler-level automatic differentiation: Ssa adjoint rules, native dual types, register allocation and code emission** | 44884 | 44911 | 27 |  |  |  |  |
+| P410.C01 | Source-transformation AD inside a compiler, with exact rules and checked numerical facts for exp range reduction; machine-encoding rows are standard architecture facts | 44884 | 44911 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 59319 lines, SHA-256 `ff391de14064f229f8769ac4221c04d38265194129310e55e2ef11f3c9d21856` |
-| Table rows parsed | 42932 |
+| Source file | `derivatives.md`, 60415 lines, SHA-256 `dea5da088059a51f0b5eccd768a00d107cb1e30650ea25615e9872d350113875` |
+| Table rows parsed | 43574 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **44269** |
-| Source pipe-lines accounted for | 48927 = 42932 rows + 1337 rule rows + 2329 header rows + 2329 separator rows |
+| **Leaves emitted below** | **44911** |
+| Source pipe-lines accounted for | 49703 = 43574 rows + 1337 rule rows + 2396 header rows + 2396 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 44269 of 44269 |
+| Entries present in the output | 44911 of 44911 |
 
 ## 16.2 Reading the catalog
 
@@ -54538,6 +54577,910 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 44266 | `0xD699` | `1d1fcfed` | `Row` | `Cost scaling (six-tenths rule)` | `C_2 = C_1 (S_2/S_1)**n with n about 0.6 (0.5-0.8); Lang factor total plant cost about 3-5 times purchased equipment` |
 | 44267 | `0xD69A` | `8a1b1e58` | `Row` | `Chemical Engineering Plant Cost Index` | `cost at time 2 = cost at time 1 times CEPCI_2/CEPCI_1` |
 | 44268 | `0xD69B` | `3aa7c6c0` | `Row` | `Net present value` | `NPV = sum CF_t/(1 + i)**t; payback and ROI as simple criteria` |
+
+
+### Part P398 — Hypergeometric families: summation theorems, contiguous relations, transformations, closed-form reductions and Clausen/Thomae identities  (leaves 44269..44318)
+
+
+#### P398.C01 Hypergeometric summation theorems at special arguments (DLMF 15.4, 16.4; Bailey; Andrews-Askey-Roy; conditions are convergence conditions)  (leaves 44269..44298, 30 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Summations of 2F1 and 3F2 beyond Gauss, Kummer and Saalschutz** | |
+| 44269 | `0x123C` | `044f282e` | `Row` | `Gauss second summation theorem, 2F1(a, b; (a + b + 1)/2; 1/2)` | `sqrt(pi)*Gamma((a + b + 1)/2)/(Gamma((a + 1)/2)*Gamma((b + 1)/2))` |
+| 44270 | `0x123D` | `72293f97` | `Row` | `Bailey summation theorem, 2F1(a, 1 - a; c; 1/2)` | `Gamma(c/2)*Gamma((c + 1)/2)/(Gamma((c + a)/2)*Gamma((1 + c - a)/2))` |
+| 44271 | `0x123E` | `67c45bba` | `Row` | `Dixon summation theorem, 3F2(a, b, c; 1 + a - b, 1 + a - c; 1)` | `Gamma(1 + a/2)*Gamma(1 + a - b)*Gamma(1 + a - c)*Gamma(1 + a/2 - b - c)/(Gamma(1 + a)*Gamma(1 + a/2 - b)*Gamma(1 + a/2 - c)*Gamma(1 + a - b - c)), Re(a/2 - b - c) > -1` |
+| 44272 | `0x123F` | `bcbeb860` | `Row` | `Watson summation theorem, 3F2(a, b, c; (a + b + 1)/2, 2c; 1)` | `sqrt(pi)*Gamma(c + 1/2)*Gamma((a + b + 1)/2)*Gamma(c - (a + b - 1)/2)/(Gamma((a + 1)/2)*Gamma((b + 1)/2)*Gamma(c - (a - 1)/2)*Gamma(c - (b - 1)/2)), Re(2c - a - b) > -1` |
+| 44273 | `0x1240` | `6b5e84a9` | `Row` | `Whipple summation theorem, 3F2(a, 1 - a, c; e, 1 + 2c - e; 1)` | `pi*2**(1 - 2c)*Gamma(e)*Gamma(1 + 2c - e)/(Gamma((a + e)/2)*Gamma((a + 1 + 2c - e)/2)*Gamma((1 - a + e)/2)*Gamma((2 - a + 2c - e)/2)), Re(c) > 0` |
+| 44274 | `0x1241` | `ee25f41c` | `Row` | `Dougall 5F4 well-poised summation, 5F4(a, 1 + a/2, b, c, d; a/2, 1 + a - b, 1 + a - c, 1 + a - d; 1)` | `Gamma(1 + a - b)*Gamma(1 + a - c)*Gamma(1 + a - d)*Gamma(1 + a - b - c - d)/(Gamma(1 + a)*Gamma(1 + a - b - c)*Gamma(1 + a - b - d)*Gamma(1 + a - c - d)), Re(b + c + d - a) < 1` |
+| 44275 | `0x1242` | `ae05ebe5` | `Row` | `Dougall 7F6 terminating well-poised summation, 7F6(a, 1 + a/2, b, c, d, e, -n; a/2, 1 + a - b, 1 + a - c, 1 + a - d, 1 + a - e, 1 + a + n; 1) with 1 + 2a = b + c + d + e - n` | `(1 + a)_n*(1 + a - b - c)_n*(1 + a - b - d)_n*(1 + a - c - d)_n/((1 + a - b)_n*(1 + a - c)_n*(1 + a - d)_n*(1 + a - b - c - d)_n)` |
+| 44276 | `0x1243` | `669e69d9` | `Row` | `Thomae transformation of 3F2 at unit argument, s = d + e - a - b - c` | `3F2(a, b, c; d, e; 1) = Gamma(d)*Gamma(e)*Gamma(s)/(Gamma(a)*Gamma(s + b)*Gamma(s + c)) * 3F2(d - a, e - a, s; s + b, s + c; 1), Re(s) > 0` |
+| 44277 | `0x1244` | `cb96e224` | `Row` | `Kummer second transformation, 1F1(a; 2a; z)` | `e**(z/2)*0F1(; a + 1/2; z**2/16)` |
+| 44278 | `0x1245` | `7af40820` | `Row` | `Kummer first transformation of 1F1` | `1F1(a; b; z) = e**z*1F1(b - a; b; -z)` |
+| 44279 | `0x1246` | `8e153314` | `Row` | `Clausen formula` | `2F1(a, b; a + b + 1/2; z)**2 = 3F2(2a, 2b, a + b; 2a + 2b, a + b + 1/2; z), \\|z\\| < 1` |
+| 44280 | `0x1247` | `146b372a` | `Row` | `Orr-type square of a Bessel function J_nu` | `J_nu(z)**2 = (z/2)**(2*nu)/Gamma(nu + 1)**2 * 1F2(nu + 1/2; nu + 1, 2*nu + 1; -z**2)` |
+| 44281 | `0x1248` | `5a32f591` | `Row` | `Product of two Bessel functions of the same argument` | `J_mu(z)*J_nu(z) = (z/2)**(mu + nu)/(Gamma(mu + 1)*Gamma(nu + 1)) * 2F3((mu + nu + 1)/2, (mu + nu + 2)/2; mu + 1, nu + 1, mu + nu + 1; -z**2)` |
+| | | | | **Gauss contiguous relations (F = 2F1(a, b; c; z); F(a+) = 2F1(a + 1, b; c; z), etc.)** | |
+| 44282 | `0x1249` | `ad66cda4` | `Row` | `Contiguous relation in a, three terms` | `(c - a)*F(a-) + (2*a - c + (b - a)*z)*F + a*(z - 1)*F(a+) = 0` |
+| 44283 | `0x124A` | `d3eeeebe` | `Row` | `Contiguous relation in c, three terms` | `c*(c - 1)*(z - 1)*F(c-) + c*(c - 1 - (2*c - a - b - 1)*z)*F + (c - a)*(c - b)*z*F(c+) = 0` |
+| 44284 | `0x124B` | `d51377d0` | `Row` | `Contiguous relation in a and b` | `(b - a)*F + a*F(a+) - b*F(b+) = 0` |
+| 44285 | `0x124C` | `d6137963` | `Row` | `Contiguous relation in a and c` | `(c - a - 1)*F + a*F(a+) - (c - 1)*F(c-) = 0` |
+| 44286 | `0x124D` | `cfd5311e` | `Row` | `Contiguous relation in b and c` | `(c - b - 1)*F + b*F(b+) - (c - 1)*F(c-) = 0` |
+| 44287 | `0x124E` | `b20b2d30` | `Row` | `Contiguous relation in a- and b-` | `(b - a)*(1 - z)*F - (c - a)*F(a-) + (c - b)*F(b-) = 0` |
+| 44288 | `0x124F` | `af3f8470` | `Row` | `Difference form of the contiguous shift` | `2F1(a + 1, b; c; z) - 2F1(a, b; c; z) = (b*z/c)*2F1(a + 1, b + 1; c + 1; z)` |
+| 44289 | `0x1250` | `d72a4659` | `Row` | `Hypergeometric degenerate case a = c` | `2F1(a, b; a; z) = (1 - z)**(-b); contiguous relations then reduce to the binomial recurrence` |
+| | | | | **Transformations of the variable** | |
+| 44290 | `0x1251` | `adc7decb` | `Row` | `Euler transformation` | `2F1(a, b; c; z) = (1 - z)**(c - a - b)*2F1(c - a, c - b; c; z), \\|z\\| < 1` |
+| 44291 | `0x1252` | `3a49db3a` | `Row` | `Pfaff transformation in the second parameter` | `2F1(a, b; c; z) = (1 - z)**(-b)*2F1(c - a, b; c; z/(z - 1)), z not in [1, inf)` |
+| 44292 | `0x1253` | `36b33c8c` | `Row` | `Pfaff transformation in the first parameter, continuation to z < -1` | `2F1(a, b; c; z) = (1 - z)**(-a)*2F1(a, c - b; c; z/(z - 1)); the new argument lies in (0, 1) for z < 0, giving a convergent series` |
+| 44293 | `0x1254` | `96b68a1e` | `Row` | `Connection formula z -> 1 - z` | `2F1(a, b; c; z) = Gamma(c)*Gamma(c - a - b)/(Gamma(c - a)*Gamma(c - b)) * 2F1(a, b; a + b - c + 1; 1 - z) + (1 - z)**(c - a - b)*Gamma(c)*Gamma(a + b - c)/(Gamma(a)*Gamma(b)) * 2F1(c - a, c - b; c - a - b + 1; 1 - z), c - a - b not an integer` |
+| 44294 | `0x1255` | `9ebb13e4` | `Row` | `Connection formula z -> 1/z` | `2F1(a, b; c; z) = Gamma(c)*Gamma(b - a)/(Gamma(b)*Gamma(c - a))*(-z)**(-a)*2F1(a, a - c + 1; a - b + 1; 1/z) + Gamma(c)*Gamma(a - b)/(Gamma(a)*Gamma(c - b))*(-z)**(-b)*2F1(b, b - c + 1; b - a + 1; 1/z), a - b not an integer, z not in [0, 1]` |
+| 44295 | `0x1256` | `d3cde427` | `Row` | `Gauss continued fraction` | `2F1(a, b + 1; c + 1; z)/2F1(a, b; c; z) = 1/(1 + k_1*z/(1 + k_2*z/(1 + ...))), k_(2n+1) = -(a + n)*(c - b + n)/((c + 2n)*(c + 2n + 1)), k_(2n) = -(b + n)*(c - a + n)/((c + 2n - 1)*(c + 2n))` |
+| 44296 | `0x1257` | `438337f7` | `Row` | `Euler integral representation` | `2F1(a, b; c; z) = Gamma(c)/(Gamma(b)*Gamma(c - b)) * integral(0..1) t**(b - 1)*(1 - t)**(c - b - 1)*(1 - z*t)**(-a) dt, Re(c) > Re(b) > 0, z not in [1, inf)` |
+| 44297 | `0x1258` | `eca69923` | `Row` | `Local solution at z = 0 for the second exponent 1 - c` | `z**(1 - c)*2F1(a - c + 1, b - c + 1; 2 - c; z) solves the hypergeometric equation z*(1 - z)*w'' + (c - (a + b + 1)*z)*w' - a*b*w = 0 (c not an integer)` |
+| 44298 | `0x1259` | `d75f657f` | `Row` | `Local exponents of the hypergeometric equation (Riemann scheme)` | `z = 0: {0, 1 - c}; z = 1: {0, c - a - b}; z = infinity: {a, b}; exponents sum to 1` |
+
+
+#### P398.C02 Quadratic, cubic and trigonometric transformations of 2F1 (DLMF 15.8(iii)-(v); Erdelyi 2.11; Goursat; Ramanujan)  (leaves 44299..44318, 20 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Quadratic transformations** | |
+| 44299 | `0x125A` | `a26ff5d4` | `Row` | `Quadratic transformation, c = 2b, first form` | `2F1(a, b; 2b; z) = (1 - z)**(-a/2)*2F1(a/2, b - a/2; b + 1/2; z**2/(4*z - 4)), z not in [1, inf)` |
+| 44300 | `0x125B` | `47b1da3e` | `Row` | `Quadratic transformation, c = 2b, second form` | `2F1(a, b; 2b; z) = (1 - z/2)**(-a)*2F1(a/2, (a + 1)/2; b + 1/2; (z/(2 - z))**2)` |
+| 44301 | `0x125C` | `d03d21f0` | `Row` | `Quadratic transformation, c = a - b + 1, first form` | `2F1(a, b; a - b + 1; z) = (1 + z)**(-a)*2F1(a/2, (a + 1)/2; a - b + 1; 4*z/(1 + z)**2), \\|z\\| < 1` |
+| 44302 | `0x125D` | `3bc39a92` | `Row` | `Quadratic transformation, c = a - b + 1, second form` | `2F1(a, b; a - b + 1; z) = (1 - z)**(-a)*2F1(a/2, (a + 1)/2 - b; a - b + 1; -4*z/(1 - z)**2), \\|z\\| < 1` |
+| 44303 | `0x125E` | `64ef6b24` | `Row` | `Quadratic transformation, c = (a + b + 1)/2` | `2F1(a, b; (a + b + 1)/2; z) = 2F1(a/2, b/2; (a + b + 1)/2; 4*z*(1 - z)), Re(z) < 1/2` |
+| 44304 | `0x125F` | `aa3e1a72` | `Row` | `Quadratic transformation, c = a + b + 1/2 (doubling)` | `2F1(2a, 2b; a + b + 1/2; z) = 2F1(a, b; a + b + 1/2; 4*z*(1 - z)), Re(z) < 1/2` |
+| 44305 | `0x1260` | `975efa1d` | `Row` | `Quadratic transformation, square-root argument` | `2F1(a, b; a + b + 1/2; z) = 2F1(2a, 2b; a + b + 1/2; (1 - sqrt(1 - z))/2)` |
+| 44306 | `0x1261` | `3047cab9` | `Row` | `Quadratic transformation of 2F1(a, a + 1/2; c; z)` | `2F1(a, a + 1/2; c; z) = (2/(1 + sqrt(1 - z)))**(2a)*2F1(2a, 2a - c + 1; c; (1 - sqrt(1 - z))/(1 + sqrt(1 - z)))` |
+| 44307 | `0x1262` | `60d9ab75` | `Row` | `Quadratic transformation of 2F1(a, b; a - b + 1; z) in sqrt form (Kummer)` | `2F1(a, b; a - b + 1; z) = (1 + sqrt(z))**(-2a)*2F1(a, a - b + 1/2; 2a - 2b + 1; 4*sqrt(z)/(1 + sqrt(z))**2)` |
+| 44308 | `0x1263` | `e64b09e9` | `Row` | `Landen-type quadratic transformation for 2F1(a, b; 2b; z)` | `2F1(a, b; 2b; z) = (1 + sqrt(1 - z))**(-2a)*2**(2a)*2F1(a, a - b + 1/2; b + 1/2; ((1 - sqrt(1 - z))/(1 + sqrt(1 - z)))**2)` |
+| | | | | **Cubic transformation and trigonometric closed forms** | |
+| 44309 | `0x1264` | `3a1cfd53` | `Row` | `Ramanujan cubic transformation` | `2F1(1/3, 2/3; 1; 1 - ((1 - x)/(1 + 2*x))**3) = (1 + 2*x)*2F1(1/3, 2/3; 1; x**3), 0 <= x < 1` |
+| 44310 | `0x1265` | `c4ddb1e1` | `Row` | `2F1(a, -a; 1/2; sin(x)**2) in cosine form` | `cos(2*a*x), 0 <= x <= pi/2` |
+| 44311 | `0x1266` | `61e74d84` | `Row` | `2F1(a, 1 - a; 1/2; sin(x)**2)` | `cos((2*a - 1)*x)/cos(x), 0 <= x < pi/2` |
+| 44312 | `0x1267` | `97b69812` | `Row` | `2F1(a, 1 - a; 3/2; sin(x)**2)` | `sin((2*a - 1)*x)/((2*a - 1)*sin(x)), 0 < x < pi/2, a != 1/2` |
+| 44313 | `0x1268` | `8638ffd6` | `Row` | `2F1(a, -a; 1/2; -sinh(x)**2)` | `cosh(2*a*x)` |
+| 44314 | `0x1269` | `f9b86255` | `Row` | `2F1((1 + a)/2, (1 - a)/2; 3/2; z**2)` | `sin(a*arcsin(z))/(a*z), \\|z\\| < 1` |
+| 44315 | `0x126A` | `06a6ea1c` | `Row` | `2F1(a/2, -a/2; 1/2; z**2)` | `cos(a*arcsin(z)), \\|z\\| < 1` |
+| 44316 | `0x126B` | `4991f244` | `Row` | `2F1(1, 1; 3/2; sin(x)**2)` | `x/(sin(x)*cos(x)), 0 < x < pi/2` |
+| 44317 | `0x126C` | `2ded16fa` | `Row` | `2F1(1/2, 1; 3/2; z**2)` | `ln((1 + z)/(1 - z))/(2*z), \\|z\\| < 1` |
+| 44318 | `0x126D` | `74ce88f0` | `Row` | `2F1(1/2, 1/2; 1/2; z) = (1 - z)**(-1/2) as the case b = c of the binomial series` | `1/sqrt(1 - z), \\|z\\| < 1` |
+
+
+### Part P399 — Orthogonal polynomials: weights, norms, leading coefficients, recurrence coefficients, kernels, quadrature, zeros and Askey-scheme families  (leaves 44319..44376)
+
+
+#### P399.C01 Classical orthogonal polynomials: weights, norms and leading coefficients (DLMF 18.3, 18.9; Koekoek-Lesky-Swarttouw; n, m nonnegative integers)  (leaves 44319..44341, 23 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Orthogonality relations** | |
+| 44319 | `0x126E` | `30c09bdb` | `Row` | `Jacobi orthogonality, weight (1 - x)**alpha*(1 + x)**beta on (-1, 1), alpha, beta > -1` | `integral(-1..1) (1 - x)**alpha*(1 + x)**beta*P_n^(alpha,beta)(x)*P_m^(alpha,beta)(x) dx = delta_(n,m)*2**(alpha + beta + 1)*Gamma(n + alpha + 1)*Gamma(n + beta + 1)/((2*n + alpha + beta + 1)*Gamma(n + alpha + beta + 1)*n!)` |
+| 44320 | `0x126F` | `b6383392` | `Row` | `Legendre orthogonality` | `integral(-1..1) P_n(x)*P_m(x) dx = 2*delta_(n,m)/(2*n + 1)` |
+| 44321 | `0x1270` | `e660c057` | `Row` | `Gegenbauer orthogonality, weight (1 - x**2)**(lambda - 1/2), lambda > -1/2` | `integral(-1..1) (1 - x**2)**(lambda - 1/2)*C_n^(lambda)(x)*C_m^(lambda)(x) dx = delta_(n,m)*pi*2**(1 - 2*lambda)*Gamma(n + 2*lambda)/(n!*(n + lambda)*Gamma(lambda)**2)` |
+| 44322 | `0x1271` | `f6894cc2` | `Row` | `Chebyshev T orthogonality, weight (1 - x**2)**(-1/2)` | `integral(-1..1) T_n(x)*T_m(x)/sqrt(1 - x**2) dx = pi*delta_(n,m) for n = 0 and (pi/2)*delta_(n,m) for n >= 1` |
+| 44323 | `0x1272` | `19c18acc` | `Row` | `Chebyshev U orthogonality, weight (1 - x**2)**(1/2)` | `integral(-1..1) U_n(x)*U_m(x)*sqrt(1 - x**2) dx = (pi/2)*delta_(n,m)` |
+| 44324 | `0x1273` | `30a58ba2` | `Row` | `Hermite (physicists) orthogonality` | `integral(-inf..inf) e**(-x**2)*H_n(x)*H_m(x) dx = sqrt(pi)*2**n*n!*delta_(n,m)` |
+| 44325 | `0x1274` | `6e4c7fc3` | `Row` | `Hermite (probabilists) orthogonality` | `integral(-inf..inf) e**(-x**2/2)*He_n(x)*He_m(x) dx = sqrt(2*pi)*n!*delta_(n,m)` |
+| 44326 | `0x1275` | `0d251469` | `Row` | `Laguerre orthogonality, weight x**alpha*e**(-x) on (0, inf), alpha > -1` | `integral(0..inf) x**alpha*e**(-x)*L_n^(alpha)(x)*L_m^(alpha)(x) dx = Gamma(n + alpha + 1)/n!*delta_(n,m)` |
+| | | | | **Leading coefficients, mean and square-sum of zeros** | |
+| 44327 | `0x1276` | `9a41130a` | `Row` | `Leading coefficient of the Jacobi polynomial` | `k_n = Gamma(2*n + alpha + beta + 1)/(2**n*n!*Gamma(n + alpha + beta + 1)) for P_n^(alpha,beta)(x) = k_n*x**n + ...` |
+| 44328 | `0x1277` | `e946caf5` | `Row` | `Leading coefficient of the Gegenbauer polynomial` | `2**n*(lambda)_n/n! for C_n^(lambda)(x)` |
+| 44329 | `0x1278` | `5482e824` | `Row` | `Leading coefficient of the Legendre polynomial` | `(2*n)!/(2**n*(n!)**2) = (2*n - 1)!!/n!` |
+| 44330 | `0x1279` | `e72631e6` | `Row` | `Leading coefficient of Chebyshev T_n and U_n` | `2**(n - 1) for T_n (n >= 1) and 2**n for U_n` |
+| 44331 | `0x127A` | `08ac0882` | `Row` | `Leading coefficient of Hermite polynomials` | `2**n for H_n and 1 for He_n` |
+| 44332 | `0x127B` | `51ae4fb5` | `Row` | `Leading coefficient of the Laguerre polynomial` | `(-1)**n/n! for L_n^(alpha)(x)` |
+| 44333 | `0x127C` | `bf63fd0a` | `Row` | `Sum of the zeros of L_n^(alpha)` | `sum_k x_k = n*(n + alpha)` |
+| 44334 | `0x127D` | `1564734e` | `Row` | `Sum of squares of the zeros of P_n` | `sum_k x_k**2 = n*(n - 1)/(2*n - 1)` |
+| 44335 | `0x127E` | `21b531fd` | `Row` | `Sum of squares of the zeros of He_n and H_n` | `sum_k x_k**2 = n*(n - 1) for He_n and n*(n - 1)/2 for H_n` |
+| 44336 | `0x127F` | `0873840f` | `Row` | `Discriminant of He_n` | `prod_(j=1..n) j**j (He_2 = x**2 - 1 has discriminant 4, He_3 = x**3 - 3*x has discriminant 108)` |
+| | | | | **Three-term recurrence of monic orthogonal polynomials p_n (x*p_n = p_(n+1) + b_n*p_n + a_n*p_(n-1))** | |
+| 44337 | `0x1280` | `05136ec0` | `Row` | `Monic Jacobi recurrence, coefficients b_n and a_n (n >= 1)` | `b_n = (beta**2 - alpha**2)/((2*n + alpha + beta)*(2*n + alpha + beta + 2)), a_n = 4*n*(n + alpha)*(n + beta)*(n + alpha + beta)/((2*n + alpha + beta)**2*(2*n + alpha + beta + 1)*(2*n + alpha + beta - 1))` |
+| 44338 | `0x1281` | `8b6787bb` | `Row` | `Monic Legendre recurrence` | `b_n = 0, a_n = n**2/(4*n**2 - 1)` |
+| 44339 | `0x1282` | `20c3792a` | `Row` | `Monic Chebyshev T recurrence` | `b_n = 0, a_1 = 1/2, a_n = 1/4 for n >= 2` |
+| 44340 | `0x1283` | `af44d644` | `Row` | `Monic Hermite recurrences` | `x*p_n = p_(n+1) + (n/2)*p_(n-1) for monic physicists' H_n/2**n, and x*p_n = p_(n+1) + n*p_(n-1) for He_n` |
+| 44341 | `0x1284` | `dc595f22` | `Row` | `Monic Laguerre recurrence` | `b_n = 2*n + alpha + 1, a_n = n*(n + alpha) for the monic polynomial (-1)**n*n!*L_n^(alpha)` |
+
+
+#### P399.C02 Kernels, generating functions, integral representations and quadrature rules of classical orthogonal polynomials (DLMF 18.12, 18.17, 18.33; Szego; Gautschi)  (leaves 44342..44376, 35 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Kernels and generating functions** | |
+| 44342 | `0x1285` | `2b3c14e3` | `Row` | `Christoffel-Darboux formula (Legendre case, h_n = 2/(2n + 1), k_n = (2n)!/(2**n*n!**2))` | `sum_(k=0..n) (2*k + 1)/2 * P_k(x)*P_k(y) = ((n + 1)/2)*(P_(n+1)(x)*P_n(y) - P_n(x)*P_(n+1)(y))/(x - y), x != y` |
+| 44343 | `0x1286` | `e199d4ed` | `Row` | `Christoffel-Darboux formula (general)` | `sum_(k=0..n) p_k(x)*p_k(y)/h_k = (k_n/(k_(n+1)*h_n))*(p_(n+1)(x)*p_n(y) - p_n(x)*p_(n+1)(y))/(x - y), p_k orthogonal with norms h_k and leading coefficients k_k` |
+| 44344 | `0x1287` | `d12f9048` | `Row` | `Mehler formula for Hermite polynomials` | `sum_(n=0..inf) H_n(x)*H_n(y)*(t/2)**n/n! = (1 - t**2)**(-1/2)*exp((2*x*y*t - (x**2 + y**2)*t**2)/(1 - t**2)), \\|t\\| < 1` |
+| 44345 | `0x1288` | `2f669aaf` | `Row` | `Hille-Hardy formula for Laguerre polynomials` | `sum_(n=0..inf) n!/Gamma(n + alpha + 1)*L_n^(alpha)(x)*L_n^(alpha)(y)*t**n = (x*y*t)**(-alpha/2)/(1 - t)*exp(-(x + y)*t/(1 - t))*I_alpha(2*sqrt(x*y*t)/(1 - t)), 0 < t < 1, alpha > -1` |
+| 44346 | `0x1289` | `43a68292` | `Row` | `Poisson kernel for Chebyshev polynomials of the first kind` | `sum_(n=0..inf) t**n*T_n(x) = (1 - t*x)/(1 - 2*t*x + t**2), \\|t\\| < 1` |
+| 44347 | `0x128A` | `022c6f70` | `Row` | `Generating function of Chebyshev polynomials of the second kind` | `sum_(n=0..inf) t**n*U_n(x) = 1/(1 - 2*t*x + t**2), \\|t\\| < 1` |
+| 44348 | `0x128B` | `40d935ec` | `Row` | `Exponential generating function of Chebyshev T` | `sum_(n=0..inf) T_n(x)*t**n/n! = e**(x*t)*cos(t*sqrt(1 - x**2)), \\|x\\| <= 1` |
+| 44349 | `0x128C` | `3fb18ad5` | `Row` | `Generating function of Gegenbauer polynomials in Rodrigues form of the Poisson kernel` | `sum_(n=0..inf) ((n + lambda)/lambda)*C_n^(lambda)(x)*t**n = (1 - t**2)/(1 - 2*x*t + t**2)**(lambda + 1)` |
+| 44350 | `0x128D` | `f28da63b` | `Row` | `Generating function of Laguerre polynomials in Bessel form` | `sum_(n=0..inf) L_n^(alpha)(x)*t**n/Gamma(n + alpha + 1) = e**t*(x*t)**(-alpha/2)*J_alpha(2*sqrt(x*t))` |
+| 44351 | `0x128E` | `f04e6cf3` | `Row` | `Generating function of Hermite polynomials in exponential form` | `sum_(n=0..inf) H_n(x)*t**n/n! = e**(2*x*t - t**2); sum_(n=0..inf) He_n(x)*t**n/n! = e**(x*t - t**2/2)` |
+| 44352 | `0x128F` | `8b1c4131` | `Row` | `Generating function of Jacobi polynomials` | `sum_(n=0..inf) P_n^(alpha,beta)(x)*t**n = 2**(alpha + beta)*R**(-1)*(1 - t + R)**(-alpha)*(1 + t + R)**(-beta), R = sqrt(1 - 2*x*t + t**2), \\|t\\| < 1` |
+| | | | | **Integral representations** | |
+| 44353 | `0x1290` | `575fc3c3` | `Row` | `Laplace first integral for Legendre polynomials` | `P_n(x) = (1/pi)*integral(0..pi) (x + sqrt(x**2 - 1)*cos(phi))**n dphi, x > 1 or via complex continuation` |
+| 44354 | `0x1291` | `b5a79a87` | `Row` | `Laplace second integral for Legendre polynomials` | `P_n(x) = (1/pi)*integral(0..pi) dphi/(x + sqrt(x**2 - 1)*cos(phi))**(n + 1), x > 1` |
+| 44355 | `0x1292` | `3276c737` | `Row` | `Dirichlet-Mehler integral for Legendre polynomials` | `P_n(cos(theta)) = (sqrt(2)/pi)*integral(0..theta) cos((n + 1/2)*phi)/sqrt(cos(phi) - cos(theta)) dphi, 0 < theta < pi` |
+| 44356 | `0x1293` | `97103dcd` | `Row` | `Hermite polynomial as a Gaussian integral` | `H_n(x) = (2**n/sqrt(pi))*integral(-inf..inf) (x + i*t)**n*e**(-t**2) dt` |
+| 44357 | `0x1294` | `30824ae0` | `Row` | `Chebyshev polynomial as a cosine: T_n(cos(theta))` | `cos(n*theta); U_n(cos(theta)) = sin((n + 1)*theta)/sin(theta)` |
+| 44358 | `0x1295` | `2f718201` | `Row` | `Legendre polynomial as a finite cosine sum` | `P_n(cos(theta)) = sum_(k=0..n) ((1/2)_k*(1/2)_(n-k)/(k!*(n - k)!))*cos((n - 2*k)*theta)` |
+| | | | | **Gauss quadrature rules and nodes** | |
+| 44359 | `0x1296` | `cda30216` | `Row` | `Gauss-Legendre rule, n = 2` | `nodes +-1/sqrt(3), weights 1, 1; exact for polynomials of degree <= 3 on [-1, 1]` |
+| 44360 | `0x1297` | `cea303a9` | `Row` | `Gauss-Legendre rule, n = 3` | `nodes 0, +-sqrt(3/5), weights 8/9, 5/9, 5/9; exact for degree <= 5` |
+| 44361 | `0x1298` | `02d44ab9` | `Row` | `Gauss-Hermite rule, n = 2 for the weight e**(-x**2)` | `nodes +-1/sqrt(2), weights sqrt(pi)/2 each; exact for degree <= 3` |
+| 44362 | `0x1299` | `dc537216` | `Row` | `Gauss-Hermite rule, n = 3 for the weight e**(-x**2)` | `nodes 0, +-sqrt(3/2), weights 2*sqrt(pi)/3, sqrt(pi)/6, sqrt(pi)/6` |
+| 44363 | `0x129A` | `e6139fa1` | `Row` | `Gauss-Laguerre rule, n = 2 for the weight e**(-x) on (0, inf)` | `nodes 2 - sqrt(2), 2 + sqrt(2), weights (2 + sqrt(2))/4, (2 - sqrt(2))/4; exact for degree <= 3` |
+| 44364 | `0x129B` | `4b26a6e2` | `Row` | `Gauss-Chebyshev rule of the first kind` | `integral(-1..1) f(x)/sqrt(1 - x**2) dx ~ (pi/n)*sum_(k=1..n) f(cos((2*k - 1)*pi/(2*n))), exact for degree <= 2n - 1` |
+| 44365 | `0x129C` | `0c0bab48` | `Row` | `Gauss-Chebyshev rule of the second kind` | `integral(-1..1) f(x)*sqrt(1 - x**2) dx ~ (pi/(n + 1))*sum_(k=1..n) sin(k*pi/(n + 1))**2*f(cos(k*pi/(n + 1))), exact for degree <= 2n - 1` |
+| 44366 | `0x129D` | `f7b79f08` | `Row` | `Clenshaw-Curtis rule, n = 2` | `nodes -1, 0, 1 with weights 1/3, 4/3, 1/3 (Simpson's rule); in general nodes x_k = cos(k*pi/n), k = 0..n, the extrema of T_n, exact for degree <= n` |
+| 44367 | `0x129E` | `a172854e` | `Row` | `Gauss-Lobatto-Legendre nodes` | `the zeros of (1 - x**2)*P_(n-1)'(x), weights 2/(n*(n - 1)*P_(n-1)(x_k)**2); exact for degree <= 2n - 3` |
+| 44368 | `0x129F` | `b9f22b8a` | `Row` | `Gauss quadrature weight formula (Christoffel numbers)` | `w_k = h_(n-1)*k_n/(k_(n-1)*p_n'(x_k)*p_(n-1)(x_k)) in terms of the orthogonal polynomials, zero x_k of p_n; for Gauss-Legendre w_k = 2/((1 - x_k**2)*P_n'(x_k)**2)` |
+| | | | | **Asymptotics of zeros and extremal values** | |
+| 44369 | `0x12A0` | `399ce335` | `Row` | `Tricomi asymptotics for the zeros of P_n` | `x_k = cos(theta_k), theta_k = (k - 1/4)*pi/(n + 1/2) + O(n**(-2)), k = 1..n counted from x = 1` |
+| 44370 | `0x12A1` | `6e96407e` | `Row` | `Largest zero of the Hermite polynomial H_n` | `x_max ~ sqrt(2*n + 1) - 1.8557571*(2*n + 1)**(-1/6) + ..., the oscillatory region ends at sqrt(2*n + 1)` |
+| 44371 | `0x12A2` | `a83e4667` | `Row` | `Smallest zero of the Laguerre polynomial L_n^(alpha)` | `x_1 ~ j_(alpha,1)**2/(4*n + 2*alpha + 2), j_(alpha,1) the first zero of J_alpha` |
+| 44372 | `0x12A3` | `35bbda44` | `Row` | `Mehler-Heine formula for Jacobi polynomials` | `lim_(n->inf) n**(-alpha)*P_n^(alpha,beta)(cos(z/n)) = (z/2)**(-alpha)*J_alpha(z), uniformly for z in bounded subsets of the complex plane` |
+| 44373 | `0x12A4` | `c372e181` | `Row` | `Mehler-Heine formula for Laguerre polynomials` | `lim_(n->inf) n**(-alpha)*L_n^(alpha)(z/n) = z**(-alpha/2)*J_alpha(2*sqrt(z))` |
+| 44374 | `0x12A5` | `8629d718` | `Row` | `Bernstein inequality for Legendre polynomials` | `(sin(theta))**(1/2)*\\|P_n(cos(theta))\\| < sqrt(2/pi)*n**(-1/2) for all n >= 1, 0 <= theta <= pi` |
+| 44375 | `0x12A6` | `d7f1d4a8` | `Row` | `Szego inequality for Gegenbauer norms at the endpoint` | `max_(-1<=x<=1) \\|C_n^(lambda)(x)\\| = C_n^(lambda)(1) = (2*lambda)_n/n! for lambda > 0` |
+| 44376 | `0x12A7` | `4c3c4cea` | `Row` | `Szego inequality for Jacobi polynomials` | `max_(-1<=x<=1) \\|P_n^(alpha,beta)(x)\\| = P_n^(alpha,beta)(1) = (alpha + 1)_n/n! for alpha >= beta, alpha >= -1/2` |
+
+
+### Part P400 — Askey scheme: Wilson, Racah, continuous dual Hahn, continuous Hahn, Hahn, dual Hahn, Krawtchouk, Meixner, Charlier, Meixner-Pollaczek and q-analogues  (leaves 44377..44419)
+
+
+#### P400.C01 Hypergeometric orthogonal polynomials of the Askey scheme: definitions, weights and norms (Koekoek-Lesky-Swarttouw ch. 1.1-1.12; DLMF 18.19-18.26; x real, parameters real and positive unless stated)  (leaves 44377..44400, 24 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Continuous families with Gamma-function weights** | |
+| 44377 | `0x12A8` | `6dd70e61` | `Row` | `Continuous dual Hahn polynomial S_n(x**2; a, b, c)` | `S_n(x**2; a, b, c)/((a + b)_n*(a + c)_n) = 3F2(-n, a + i*x, a - i*x; a + b, a + c; 1)` |
+| 44378 | `0x12A9` | `651a9784` | `Row` | `Continuous dual Hahn weight and total mass` | `(1/(2*pi))*integral(0..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)/Gamma(2*i*x)\\|**2 dx = Gamma(a + b)*Gamma(a + c)*Gamma(b + c)` |
+| 44379 | `0x12AA` | `28e516cf` | `Row` | `Continuous dual Hahn norm` | `(1/(2*pi))*integral(0..inf) w(x)*S_m(x**2)*S_n(x**2) dx = delta_(m,n)*Gamma(n + a + b)*Gamma(n + a + c)*Gamma(n + b + c)*n!, w = \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)/Gamma(2*i*x)\\|**2` |
+| 44380 | `0x12AB` | `cec016e9` | `Row` | `Wilson polynomial W_n(x**2; a, b, c, d)` | `W_n(x**2)/((a + b)_n*(a + c)_n*(a + d)_n) = 4F3(-n, n + a + b + c + d - 1, a + i*x, a - i*x; a + b, a + c, a + d; 1)` |
+| 44381 | `0x12AC` | `30005d53` | `Row` | `Wilson weight and total mass (Wilson integral)` | `(1/(2*pi))*integral(0..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)*Gamma(c + i*x)*Gamma(d + i*x)/Gamma(2*i*x)\\|**2 dx = Gamma(a + b)*Gamma(a + c)*Gamma(a + d)*Gamma(b + c)*Gamma(b + d)*Gamma(c + d)/Gamma(a + b + c + d)` |
+| 44382 | `0x12AD` | `a2cbe7ab` | `Row` | `Wilson norm` | `(1/(2*pi))*integral(0..inf) w(x)*W_m(x**2)*W_n(x**2) dx = delta_(m,n)*n!*(n + a + b + c + d - 1)_n*Gamma(n + a + b)*Gamma(n + a + c)*Gamma(n + a + d)*Gamma(n + b + c)*Gamma(n + b + d)*Gamma(n + c + d)/Gamma(2*n + a + b + c + d)` |
+| 44383 | `0x12AE` | `201a9f98` | `Row` | `Continuous Hahn polynomial p_n(x; a, b, c, d)` | `p_n(x; a, b, c, d) = i**n*(a + c)_n*(a + d)_n/n! * 3F2(-n, n + a + b + c + d - 1, a + i*x; a + c, a + d; 1)` |
+| 44384 | `0x12AF` | `7699906d` | `Row` | `Continuous Hahn weight and norm (real case c = a, d = b)` | `integral(-inf..inf) \\|Gamma(a + i*x)*Gamma(b + i*x)\\|**2*p_m*p_n dx = delta_(m,n)*2*pi*Gamma(n + 2*a)*Gamma(n + a + b)**2*Gamma(n + 2*b)/((2*n + 2*a + 2*b - 1)*Gamma(n + 2*a + 2*b - 1)*n!)` |
+| 44385 | `0x12B0` | `bd6e71d5` | `Row` | `Meixner-Pollaczek polynomial P_n^(lambda)(x; phi)` | `((2*lambda)_n/n!)*e**(i*n*phi)*2F1(-n, lambda + i*x; 2*lambda; 1 - e**(-2*i*phi)), lambda > 0, 0 < phi < pi` |
+| 44386 | `0x12B1` | `e0a3bee6` | `Row` | `Meixner-Pollaczek weight and norm` | `integral(-inf..inf) \\|Gamma(lambda + i*x)\\|**2*e**((2*phi - pi)*x)*P_m^(lambda)(x; phi)*P_n^(lambda)(x; phi) dx = delta_(m,n)*2*pi*Gamma(n + 2*lambda)/((2*sin(phi))**(2*lambda)*n!)` |
+| 44387 | `0x12B2` | `76c5b81f` | `Row` | `Meixner-Pollaczek generating function` | `sum_(n=0..inf) P_n^(lambda)(x; phi)*t**n = (1 - e**(i*phi)*t)**(-lambda + i*x)*(1 - e**(-i*phi)*t)**(-lambda - i*x), \\|t\\| < 1` |
+| | | | | **Discrete families on finite or infinite lattices** | |
+| 44388 | `0x12B3` | `9cf2ec10` | `Row` | `Hahn polynomial Q_n(x; alpha, beta, N)` | `3F2(-n, n + alpha + beta + 1, -x; alpha + 1, -N; 1), n = 0..N` |
+| 44389 | `0x12B4` | `9a5ddaeb` | `Row` | `Hahn weight and norm` | `sum_(x=0..N) C(alpha + x, x)*C(beta + N - x, N - x)*Q_m(x)*Q_n(x) = delta_(m,n)*(-1)**n*(n + alpha + beta + 1)_(N+1)*(beta + 1)_n*n!/((2*n + alpha + beta + 1)*(alpha + 1)_n*(-N)_n*N!)` |
+| 44390 | `0x12B5` | `2887bf7a` | `Row` | `Dual Hahn polynomial R_n(lambda(x); gamma, delta, N)` | `3F2(-n, -x, x + gamma + delta + 1; gamma + 1, -N; 1), lambda(x) = x*(x + gamma + delta + 1)` |
+| 44391 | `0x12B6` | `a22e3888` | `Row` | `Dual Hahn norm` | `sum_(x=0..N) w(x)*R_m(lambda(x))*R_n(lambda(x)) = delta_(m,n)/(C(gamma + n, n)*C(delta + N - n, N - n)), w(x) = (2*x + gamma + delta + 1)*(gamma + 1)_x*(-N)_x*N!/((-1)**x*(x + gamma + delta + 1)_(N+1)*(delta + 1)_x*x!)` |
+| 44392 | `0x12B7` | `b3fdfb2e` | `Row` | `Krawtchouk polynomial K_n(x; p, N)` | `2F1(-n, -x; -N; 1/p), n = 0..N` |
+| 44393 | `0x12B8` | `3a1146a3` | `Row` | `Krawtchouk weight and norm` | `sum_(x=0..N) C(N, x)*p**x*(1 - p)**(N - x)*K_m(x)*K_n(x) = delta_(m,n)*((1 - p)/p)**n/C(N, n)` |
+| 44394 | `0x12B9` | `43d5f6a4` | `Row` | `Meixner polynomial M_n(x; beta, c)` | `2F1(-n, -x; beta; 1 - 1/c), beta > 0, 0 < c < 1` |
+| 44395 | `0x12BA` | `38b694e2` | `Row` | `Meixner weight and norm` | `sum_(x=0..inf) (beta)_x*c**x/x!*M_m(x)*M_n(x) = delta_(m,n)*c**(-n)*n!/((beta)_n*(1 - c)**beta)` |
+| 44396 | `0x12BB` | `b397c4a0` | `Row` | `Charlier polynomial C_n(x; a)` | `2F0(-n, -x; ; -1/a), a > 0` |
+| 44397 | `0x12BC` | `dde4bcc0` | `Row` | `Charlier weight and norm` | `sum_(x=0..inf) a**x/x!*C_m(x; a)*C_n(x; a) = delta_(m,n)*a**(-n)*e**a*n!` |
+| 44398 | `0x12BD` | `97d76b6e` | `Row` | `Charlier as a limit of Meixner and Krawtchouk` | `lim_(beta->inf) M_n(x; beta, a/(a + beta)) = C_n(x; a); lim_(N->inf) K_n(x; a/N, N) = C_n(x; a)` |
+| 44399 | `0x12BE` | `b612e731` | `Row` | `Laguerre as a limit of Jacobi` | `lim_(beta->inf) P_n^(alpha,beta)(1 - 2*x/beta) = L_n^(alpha)(x)` |
+| 44400 | `0x12BF` | `e4123d5f` | `Row` | `Hermite as a limit of Gegenbauer` | `lim_(lambda->inf) lambda**(-n/2)*C_n^(lambda)(x/sqrt(lambda)) = H_n(x)/n!` |
+
+
+#### P400.C02 q-orthogonal polynomials and basic hypergeometric identities (Koekoek-Lesky-Swarttouw ch. 3.1-3.14; Gasper-Rahman; 0 < q < 1; (a; q)_n = prod_(k=0..n-1) (1 - a*q**k))  (leaves 44401..44419, 19 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Basic hypergeometric summations and transformations** | |
+| 44401 | `0x12C0` | `9c9cda2f` | `Row` | `q-Gauss summation` | `2phi1(a, b; c; q, c/(a*b)) = (c/a, c/b; q)_inf/(c, c/(a*b); q)_inf, \\|c/(a*b)\\| < 1` |
+| 44402 | `0x12C1` | `347a0adc` | `Row` | `Heine transformation of 2phi1` | `2phi1(a, b; c; q, z) = (b, a*z; q)_inf/(c, z; q)_inf * 2phi1(c/b, z; a*z; q, b), \\|z\\| < 1, \\|b\\| < 1` |
+| 44403 | `0x12C2` | `879d29b8` | `Row` | `q-Kummer (Bailey-Daum) summation` | `2phi1(a, b; a*q/b; q, -q/b) = (-q; q)_inf*(a*q, a*q**2/b**2; q**2)_inf/((a*q/b, -q/b; q)_inf), \\|q/b\\| < 1` |
+| 44404 | `0x12C3` | `95d9ad48` | `Row` | `q-exponential functions, Euler's two identities` | `e_q(z) = sum_(n>=0) z**n/(q; q)_n = 1/(z; q)_inf, \\|z\\| < 1; E_q(z) = sum_(n>=0) q**(n*(n - 1)/2)*z**n/(q; q)_n = (-z; q)_inf` |
+| 44405 | `0x12C4` | `21942fb3` | `Row` | `Ramanujan 1psi1 sum` | `sum_(n=-inf..inf) (a; q)_n/(b; q)_n*z**n = (q, b/a, a*z, q/(a*z); q)_inf/((b, q/a, z, b/(a*z); q)_inf), \\|b/a\\| < \\|z\\| < 1` |
+| 44406 | `0x12C5` | `6a532da0` | `Row` | `Jacobi triple product in the base q` | `sum_(n=-inf..inf) q**(n**2)*z**n = (q**2, -q*z, -q/z; q**2)_inf` |
+| 44407 | `0x12C6` | `a39e1ea2` | `Row` | `Euler partition identities` | `1/(z; q)_inf = sum_(n>=0) z**n/(q; q)_n and (z; q)_inf = sum_(n>=0) (-1)**n*q**(n*(n - 1)/2)*z**n/(q; q)_n` |
+| 44408 | `0x12C7` | `db455929` | `Row` | `Gauss q-binomial coefficient recurrence (q-Pascal)` | `[n choose k]_q = [n - 1 choose k - 1]_q + q**k*[n - 1 choose k]_q = q**(n - k)*[n - 1 choose k - 1]_q + [n - 1 choose k]_q` |
+| | | | | **q-orthogonal families** | |
+| 44409 | `0x12C8` | `7333daf3` | `Row` | `Askey-Wilson integral` | `(1/(2*pi))*integral(0..pi) \\|(e**(2*i*theta); q)_inf/((a*e**(i*theta), b*e**(i*theta), c*e**(i*theta), d*e**(i*theta); q)_inf)\\|**2 dtheta = (a*b*c*d; q)_inf/((q, a*b, a*c, a*d, b*c, b*d, c*d; q)_inf), \\|a\\|, \\|b\\|, \\|c\\|, \\|d\\| < 1` |
+| 44410 | `0x12C9` | `2466b15f` | `Row` | `Askey-Wilson polynomial p_n(cos(theta); a, b, c, d \\| q)` | `a**(-n)*(a*b, a*c, a*d; q)_n * 4phi3(q**(-n), a*b*c*d*q**(n - 1), a*e**(i*theta), a*e**(-i*theta); a*b, a*c, a*d; q, q)` |
+| 44411 | `0x12CA` | `d86ee0bd` | `Row` | `Askey-Wilson norm` | `(1/(2*pi))*integral(0..pi) w(theta)*p_m*p_n dtheta = delta_(m,n)*(a*b*c*d*q**(n - 1); q)_n*(a*b*c*d*q**(2*n); q)_inf/((q**(n + 1), a*b*q**n, a*c*q**n, a*d*q**n, b*c*q**n, b*d*q**n, c*d*q**n; q)_inf)` |
+| 44412 | `0x12CB` | `be1ed145` | `Row` | `Continuous q-Hermite polynomial H_n(cos(theta) \\| q)` | `H_n(cos(theta) \\| q) = sum_(k=0..n) [n choose k]_q*e**(i*(n - 2*k)*theta); recurrence 2*x*H_n = H_(n+1) + (1 - q**n)*H_(n-1), H_0 = 1, H_1 = 2*x` |
+| 44413 | `0x12CC` | `2466e14b` | `Row` | `Continuous q-Hermite orthogonality` | `(1/(2*pi))*integral(0..pi) H_m(cos(theta) \\| q)*H_n(cos(theta) \\| q)*\\|(e**(2*i*theta); q)_inf\\|**2 dtheta = delta_(m,n)*(q; q)_n/(q; q)_inf` |
+| 44414 | `0x12CD` | `f35f29a5` | `Row` | `Continuous q-Hermite as the q -> 1 limit` | `lim_(q->1) H_n(x*sqrt((1 - q)/2) \\| q)*((1 - q)/2)**(-n/2) = H_n(x) (physicists' Hermite)` |
+| 44415 | `0x12CE` | `4b19f819` | `Row` | `Rogers-Szego polynomial h_n(x \\| q)` | `h_n(x \\| q) = sum_(k=0..n) [n choose k]_q*x**k, h_(n+1) = (1 + x)*h_n - x*(1 - q**n)*h_(n-1)` |
+| 44416 | `0x12CF` | `5eac49ee` | `Row` | `Rogers-Szego generating function` | `sum_(n=0..inf) h_n(x \\| q)*t**n/(q; q)_n = 1/((t; q)_inf*(x*t; q)_inf), \\|t\\| < 1, \\|x*t\\| < 1` |
+| 44417 | `0x12D0` | `e0017960` | `Row` | `Little q-Jacobi polynomial p_n(x; a, b \\| q)` | `2phi1(q**(-n), a*b*q**(n + 1); a*q; q, q*x); a = b = 1 gives the little q-Legendre polynomial` |
+| 44418 | `0x12D1` | `c273d2ab` | `Row` | `Little q-Jacobi orthogonality, n = m = 0` | `sum_(k=0..inf) (b*q; q)_k/(q; q)_k*(a*q)**k = (a*b*q**2; q)_inf/(a*q; q)_inf, 0 < a*q < 1, b*q < 1 (q-binomial theorem)` |
+| 44419 | `0x12D2` | `c173d118` | `Row` | `Little q-Jacobi orthogonality, n = m = 1` | `sum_(k=0..inf) (b*q; q)_k/(q; q)_k*(a*q)**k*p_1(q**k)**2 = (a*b*q**2; q)_inf/(a*q; q)_inf*(a*q)*(1 - a*b*q)/(1 - a*b*q**3)*(1 - q)*(1 - b*q)/((1 - a*q)*(1 - a*b*q))` |
+
+
+### Part P401 — Bessel, Airy, Struve and modified Bessel functions: integral representations, Laplace and Mellin integrals, zeros, asymptotics, sums, addition and multiplication theorems  (leaves 44420..44480)
+
+
+#### P401.C01 Bessel and modified Bessel functions: integral representations and definite integrals (DLMF 10.9, 10.32, 10.22; Watson; nu real unless stated)  (leaves 44420..44448, 29 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Integral representations** | |
+| 44420 | `0x12D3` | `5ea6d860` | `Row` | `Bessel integral for integer order` | `J_n(z) = (1/pi)*integral(0..pi) cos(n*theta - z*sin(theta)) dtheta, n integer` |
+| 44421 | `0x12D4` | `1b1a102d` | `Row` | `Poisson integral for J_nu` | `J_nu(z) = (z/2)**nu/(sqrt(pi)*Gamma(nu + 1/2)) * integral(-1..1) (1 - t**2)**(nu - 1/2)*e**(i*z*t) dt, Re(nu) > -1/2` |
+| 44422 | `0x12D5` | `96d36749` | `Row` | `Modified Bessel integral for integer order` | `I_n(z) = (1/pi)*integral(0..pi) e**(z*cos(theta))*cos(n*theta) dtheta` |
+| 44423 | `0x12D6` | `5786936e` | `Row` | `Integral representation of K_nu` | `K_nu(z) = integral(0..inf) e**(-z*cosh(t))*cosh(nu*t) dt, Re(z) > 0` |
+| 44424 | `0x12D7` | `db95bd26` | `Row` | `Basset-type integral for K_nu` | `K_nu(z) = sqrt(pi)*(z/2)**nu/Gamma(nu + 1/2) * integral(1..inf) e**(-z*t)*(t**2 - 1)**(nu - 1/2) dt, Re(nu) > -1/2, Re(z) > 0` |
+| 44425 | `0x12D8` | `84253586` | `Row` | `Fourier cosine representation of K_0` | `K_0(x) = integral(0..inf) cos(x*t)/sqrt(1 + t**2) dt, x > 0` |
+| 44426 | `0x12D9` | `13518c68` | `Row` | `Sonine first finite integral` | `J_(mu+nu+1)(z) = z**(nu + 1)/(2**nu*Gamma(nu + 1)) * integral(0..pi/2) J_mu(z*sin(theta))*sin(theta)**(mu + 1)*cos(theta)**(2*nu + 1) dtheta, Re(mu) > -1, Re(nu) > -1` |
+| 44427 | `0x12DA` | `1d13841d` | `Row` | `Gegenbauer finite integral for Bessel functions` | `integral(0..pi) e**(i*z*cos(theta))*sin(theta)**(2*nu) dtheta = sqrt(pi)*Gamma(nu + 1/2)*(2/z)**nu*J_nu(z), Re(nu) > -1/2` |
+| | | | | **Laplace, Mellin and Hankel-type integrals over (0, inf)** | |
+| 44428 | `0x12DB` | `4943dcd4` | `Row` | `Mellin-type integral of J_nu` | `integral(0..inf) J_nu(t) dt = 1 and integral(0..inf) J_nu(t)/t dt = 1/nu, Re(nu) > 0 (conditionally convergent)` |
+| 44429 | `0x12DC` | `f6b77274` | `Row` | `Laplace transform of J_nu` | `integral(0..inf) e**(-p*t)*J_nu(t) dt = (sqrt(p**2 + 1) - p)**nu/sqrt(p**2 + 1), Re(p) > 0, Re(nu) > -1` |
+| 44430 | `0x12DD` | `9750de03` | `Row` | `Laplace transform of I_nu` | `integral(0..inf) e**(-p*t)*I_nu(t) dt = (p - sqrt(p**2 - 1))**nu/sqrt(p**2 - 1), Re(p) > 1` |
+| 44431 | `0x12DE` | `4260b8e8` | `Row` | `Laplace transform of J_nu(t)/t` | `integral(0..inf) e**(-p*t)*J_nu(t)/t dt = (sqrt(p**2 + 1) - p)**nu/nu, Re(p) > 0, Re(nu) > 0` |
+| 44432 | `0x12DF` | `48927155` | `Row` | `Weber integral for J_nu with a Gaussian` | `integral(0..inf) e**(-a**2*t**2)*J_nu(b*t)*t**(nu + 1) dt = b**nu/(2*a**2)**(nu + 1)*e**(-b**2/(4*a**2)), Re(nu) > -1, Re(a**2) > 0` |
+| 44433 | `0x12E0` | `8b21c280` | `Row` | `Hankel-Bessel pair for the Gaussian, nu = 0` | `integral(0..inf) e**(-p**2*t**2)*J_0(b*t)*t dt = e**(-b**2/(4*p**2))/(2*p**2)` |
+| 44434 | `0x12E1` | `d26a7d90` | `Row` | `Lipschitz-Hankel integral for J_0 and an exponential` | `integral(0..inf) e**(-a*t)*J_0(b*t) dt = 1/sqrt(a**2 + b**2), Re(a) > \\|Im(b)\\|` |
+| 44435 | `0x12E2` | `29af890e` | `Row` | `Mellin transform of K_nu` | `integral(0..inf) K_nu(t)*t**(s - 1) dt = 2**(s - 2)*Gamma((s - nu)/2)*Gamma((s + nu)/2), Re(s) > \\|Re(nu)\\|` |
+| 44436 | `0x12E3` | `0cbc9546` | `Row` | `Integral of t*K_0 and of K_0` | `integral(0..inf) t*K_0(t) dt = 1 and integral(0..inf) K_0(t) dt = pi/2` |
+| 44437 | `0x12E4` | `934dc8cf` | `Row` | `Weber-Schafheitlin discontinuous integral, simplest case` | `integral(0..inf) J_mu(t)*J_nu(t)/t dt = 2*sin(pi*(mu - nu)/2)/(pi*(mu**2 - nu**2)), Re(mu + nu) > 0, mu != nu` |
+| 44438 | `0x12E5` | `952485a9` | `Row` | `Lommel integral of the square of J_nu` | `integral(0..z) t*J_nu(t)**2 dt = (z**2/2)*(J_nu(z)**2 - J_(nu-1)(z)*J_(nu+1)(z))` |
+| 44439 | `0x12E6` | `3b93da27` | `Row` | `Indefinite integral of t**(nu + 1)*J_nu` | `integral z**(nu + 1)*J_nu(z) dz = z**(nu + 1)*J_(nu+1)(z) + C and integral z**(-nu + 1)*J_nu(z) dz = -z**(-nu + 1)*J_(nu-1)(z) + C` |
+| 44440 | `0x12E7` | `755f4c83` | `Row` | `Fourier-Bessel orthogonality of J_nu on (0, 1)` | `integral(0..1) t*J_nu(j_(nu,k)*t)*J_nu(j_(nu,l)*t) dt = delta_(k,l)*J_(nu+1)(j_(nu,k))**2/2` |
+| | | | | **Values at special points and zeros** | |
+| 44441 | `0x12E8` | `b322dc7e` | `Row` | `Zeros of J_nu with exact closed form for half-odd order` | `j_(1/2,k) = k*pi since J_(1/2)(z) = sqrt(2/(pi*z))*sin(z); j_(3/2,k) are the positive roots of tan(z) = z` |
+| 44442 | `0x12E9` | `2c95718b` | `Row` | `First zeros of J_0, J_1, J_2` | `j_(0,1) = 2.404825557695773, j_(0,2) = 5.520078110286311, j_(1,1) = 3.831705970207512, j_(1,2) = 7.015586669815619, j_(2,1) = 5.135622301840683` |
+| 44443 | `0x12EA` | `318f7206` | `Row` | `McMahon asymptotic expansion of the zeros of J_nu` | `j_(nu,k) ~ b - (m - 1)/(8*b) - 4*(m - 1)*(7*m - 31)/(3*(8*b)**3) - ..., b = (k + nu/2 - 1/4)*pi, m = 4*nu**2, k -> inf` |
+| 44444 | `0x12EB` | `2a4b5c16` | `Row` | `Rayleigh sum for the zeros of J_nu, second power` | `sum_(k=1..inf) j_(nu,k)**(-2) = 1/(4*(nu + 1)), Re(nu) > -1` |
+| 44445 | `0x12EC` | `b05b19eb` | `Row` | `Hadamard product of J_nu` | `J_nu(z) = ((z/2)**nu/Gamma(nu + 1))*prod_(k=1..inf) (1 - z**2/j_(nu,k)**2), Re(nu) > -1` |
+| 44446 | `0x12ED` | `a4a0f04a` | `Row` | `Rayleigh sum, fourth power` | `sum_(k=1..inf) j_(nu,k)**(-4) = 1/(16*(nu + 1)**2*(nu + 2))` |
+| 44447 | `0x12EE` | `e42df40c` | `Row` | `Zeros of the Airy functions Ai and Bi on the negative axis` | `a_1 = -2.338107410459767, a_2 = -4.087949444130970, a_3 = -5.520559828095551 (zeros of Ai); b_1 = -1.173713222709128, b_2 = -3.271093302836353 (zeros of Bi)` |
+| 44448 | `0x12EF` | `04b4e1f2` | `Row` | `Airy zero asymptotics` | `a_k ~ -T(3*pi*(4*k - 1)/8), b_k ~ -T(3*pi*(4*k - 3)/8), T(t) = t**(2/3)*(1 + 5/(48*t**2) - 5/(36*t**4) + ...)` |
+
+
+#### P401.C02 Asymptotics, sums, addition and multiplication theorems for cylinder functions (DLMF 10.17, 10.19, 10.23, 10.44; Watson)  (leaves 44449..44480, 32 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Asymptotic expansions** | |
+| 44449 | `0x12F0` | `d985415a` | `Row` | `Hankel expansion of J_nu for large real z` | `J_nu(z) ~ sqrt(2/(pi*z))*(cos(w)*P(z) - sin(w)*Q(z)), w = z - nu*pi/2 - pi/4, P ~ 1 - (m - 1)*(m - 9)/(2!*(8*z)**2) + ..., Q ~ (m - 1)/(8*z) - (m - 1)*(m - 9)*(m - 25)/(3!*(8*z)**3) + ..., m = 4*nu**2` |
+| 44450 | `0x12F1` | `effd2999` | `Row` | `Large-argument expansion of I_nu` | `I_nu(z) ~ e**z/sqrt(2*pi*z)*(1 - (m - 1)/(8*z) + (m - 1)*(m - 9)/(2!*(8*z)**2) - ...), m = 4*nu**2, z -> +inf` |
+| 44451 | `0x12F2` | `558f5c3b` | `Row` | `Large-argument expansion of K_nu` | `K_nu(z) ~ sqrt(pi/(2*z))*e**(-z)*(1 + (m - 1)/(8*z) + (m - 1)*(m - 9)/(2!*(8*z)**2) + ...), m = 4*nu**2, z -> +inf` |
+| 44452 | `0x12F3` | `886b9517` | `Row` | `Debye uniform expansion of I_nu(nu*z), leading term` | `I_nu(nu*z) ~ e**(nu*eta)/(sqrt(2*pi*nu)*(1 + z**2)**(1/4)), eta = sqrt(1 + z**2) + ln(z/(1 + sqrt(1 + z**2))), nu -> inf uniformly in z > 0` |
+| 44453 | `0x12F4` | `87c387de` | `Row` | `Small-argument behaviour of J_nu and K_nu` | `J_nu(z) ~ (z/2)**nu/Gamma(nu + 1) as z -> 0 (nu not a negative integer); K_nu(z) ~ Gamma(nu)*(2/z)**nu/2 for Re(nu) > 0` |
+| 44454 | `0x12F5` | `b2706280` | `Row` | `Small-argument behaviour of K_0` | `K_0(z) ~ -ln(z/2) - gamma_E as z -> 0+` |
+| 44455 | `0x12F6` | `45a9ada8` | `Row` | `Asymptotics of the Airy function Ai for x -> +inf` | `Ai(x) ~ e**(-zeta)/(2*sqrt(pi)*x**(1/4))*(1 - 5/(72*zeta) + ...), zeta = (2/3)*x**(3/2)` |
+| 44456 | `0x12F7` | `c9336f84` | `Row` | `Asymptotics of Ai on the negative axis` | `Ai(-x) ~ (1/(sqrt(pi)*x**(1/4)))*(sin(zeta + pi/4) - (5/(72*zeta))*cos(zeta + pi/4) + ...), zeta = (2/3)*x**(3/2), x -> +inf` |
+| 44457 | `0x12F8` | `e77f1c5b` | `Row` | `Asymptotics of Bi for x -> +inf` | `Bi(x) ~ e**zeta/(sqrt(pi)*x**(1/4))*(1 + 5/(72*zeta) + ...), zeta = (2/3)*x**(3/2)` |
+| 44458 | `0x12F9` | `ce3e0992` | `Row` | `Airy functions as Bessel functions of order 1/3, negative argument` | `Ai(-x) = (sqrt(x)/3)*(J_(1/3)(zeta) + J_(-1/3)(zeta)), Bi(-x) = sqrt(x/3)*(J_(-1/3)(zeta) - J_(1/3)(zeta)), zeta = (2/3)*x**(3/2), x > 0` |
+| 44459 | `0x12FA` | `aa4b8639` | `Row` | `Airy functions as modified Bessel functions of order 1/3, positive argument` | `Ai(x) = (sqrt(x)/3)*(I_(-1/3)(zeta) - I_(1/3)(zeta)) = (1/pi)*sqrt(x/3)*K_(1/3)(zeta); Bi(x) = sqrt(x/3)*(I_(-1/3)(zeta) + I_(1/3)(zeta))` |
+| 44460 | `0x12FB` | `a6093b9f` | `Row` | `Airy integral representation` | `Ai(x) = (1/pi)*integral(0..inf) cos(t**3/3 + x*t) dt (conditionally convergent)` |
+| 44461 | `0x12FC` | `7985066d` | `Row` | `Integrals of the Airy function` | `integral(-inf..inf) Ai(x) dx = 1, integral(0..inf) Ai(x) dx = 1/3, integral(-inf..0) Ai(x) dx = 2/3` |
+| 44462 | `0x12FD` | `47ca35d7` | `Row` | `Laplace-type integral of the Airy function` | `integral(-inf..inf) Ai(x)*e**(p*x) dx = e**(p**3/3), p > 0` |
+| 44463 | `0x12FE` | `eef5fe89` | `Row` | `Airy square integral on the positive axis` | `integral(0..inf) Ai(x)**2 dx = Ai'(0)**2 = 3**(-2/3)/Gamma(1/3)**2` |
+| 44464 | `0x12FF` | `cc5916e9` | `Row` | `Airy Wronskian-type identity for the squares` | `d/dx (Ai'(x)**2 - x*Ai(x)**2) = -Ai(x)**2` |
+| | | | | **Struve functions** | |
+| 44465 | `0x1300` | `f5b690e7` | `Row` | `Struve function series` | `H_nu(z) = sum_(k=0..inf) (-1)**k*(z/2)**(2*k + nu + 1)/(Gamma(k + 3/2)*Gamma(k + nu + 3/2))` |
+| 44466 | `0x1301` | `1616d360` | `Row` | `Struve functions of half-integer order` | `H_(1/2)(z) = sqrt(2/(pi*z))*(1 - cos(z)), H_(-1/2)(z) = sqrt(2/(pi*z))*sin(z)` |
+| 44467 | `0x1302` | `a327393f` | `Row` | `Struve integral representation` | `H_nu(z) = 2*(z/2)**nu/(sqrt(pi)*Gamma(nu + 1/2))*integral(0..1) (1 - t**2)**(nu - 1/2)*sin(z*t) dt, Re(nu) > -1/2` |
+| 44468 | `0x1303` | `2ceef6a8` | `Row` | `Struve recurrence` | `H_(nu-1)(z) + H_(nu+1)(z) = (2*nu/z)*H_nu(z) + (z/2)**nu/(sqrt(pi)*Gamma(nu + 3/2))` |
+| 44469 | `0x1304` | `a925cd5f` | `Row` | `Struve derivative relation` | `H_(nu-1)(z) - H_(nu+1)(z) = 2*H_nu'(z) - (z/2)**nu/(sqrt(pi)*Gamma(nu + 3/2))` |
+| 44470 | `0x1305` | `240992c9` | `Row` | `Struve function H_0 at the origin and its derivative` | `H_0(z) ~ 2*z/pi as z -> 0, and d/dz (z*H_1(z)) = z*H_0(z)` |
+| | | | | **Sums, addition theorems and multiplication theorem** | |
+| 44471 | `0x1306` | `c5d7230b` | `Row` | `Neumann addition theorem for J_0` | `J_0(sqrt(a**2 + b**2 - 2*a*b*cos(phi))) = sum_(n=-inf..inf) J_n(a)*J_n(b)*e**(i*n*phi)` |
+| 44472 | `0x1307` | `e28d2c39` | `Row` | `Sum rules for J_n` | `sum_(n=-inf..inf) J_n(z) = 1 and sum_(n=-inf..inf) J_n(z)**2 = 1` |
+| 44473 | `0x1308` | `b5b46dac` | `Row` | `Alternating even-order sum rule` | `J_0(z) + 2*sum_(k=1..inf) (-1)**k*J_(2k)(z) = cos(z)` |
+| 44474 | `0x1309` | `90642f38` | `Row` | `Odd-order sum rule` | `2*sum_(k=0..inf) (-1)**k*J_(2k+1)(z) = sin(z)` |
+| 44475 | `0x130A` | `631c7202` | `Row` | `Jacobi-Anger expansion of cos(z*sin(theta))` | `cos(z*sin(theta)) = J_0(z) + 2*sum_(k=1..inf) J_(2k)(z)*cos(2*k*theta), sin(z*sin(theta)) = 2*sum_(k=0..inf) J_(2k+1)(z)*sin((2*k + 1)*theta)` |
+| 44476 | `0x130B` | `62481346` | `Row` | `Multiplication theorem for J_nu` | `J_nu(lambda*z) = lambda**nu*sum_(k=0..inf) ((1 - lambda**2)*z/2)**k/k! * J_(nu+k)(z)` |
+| 44477 | `0x130C` | `367ce68b` | `Row` | `Multiplication theorem for K_nu` | `K_nu(lambda*z) = lambda**nu*sum_(k=0..inf) ((1 - lambda**2)*z/2)**k/k! * K_(nu+k)(z), \\|lambda**2 - 1\\| < 1` |
+| 44478 | `0x130D` | `ab334d09` | `Row` | `Bessel function of a sum of two arguments (Graf in the integer-order case)` | `J_n(x + y) = sum_(k=-inf..inf) J_k(x)*J_(n-k)(y)` |
+| 44479 | `0x130E` | `b77226cd` | `Row` | `Neumann series for the exponential` | `e**(i*z*cos(theta)) = J_0(z) + 2*sum_(n=1..inf) i**n*J_n(z)*cos(n*theta)` |
+| 44480 | `0x130F` | `46796551` | `Row` | `Product formula J_nu(z)**2 + Y_nu(z)**2 (Nicholson) in integral form` | `J_nu(z)**2 + Y_nu(z)**2 = (8/pi**2)*integral(0..inf) K_0(2*z*sinh(t))*cosh(2*nu*t) dt, Re(z) > 0` |
+
+
+### Part P402 — Elliptic integrals, Jacobi elliptic functions, theta functions, Weierstrass functions and modular forms: special values, transformations, series and product formulas  (leaves 44481..44548)
+
+
+#### P402.C01 Complete elliptic integrals: special values, transformations, nome and AGM (DLMF 19.5-19.8, 19.12, 22.2; Borwein-Borwein Pi and the AGM; modulus k, k' = sqrt(1 - k**2), K'(k) = K(k'))  (leaves 44481..44496, 16 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Special values and singular moduli** | |
+| 44481 | `0x1310` | `da80d73d` | `Row` | `Lemniscatic values of K and E` | `K(1/sqrt(2)) = Gamma(1/4)**2/(4*sqrt(pi)) and E(1/sqrt(2)) = Gamma(1/4)**2/(8*sqrt(pi)) + pi**(3/2)/Gamma(1/4)**2` |
+| 44482 | `0x1311` | `51e09f69` | `Row` | `Singular moduli for K'/K = sqrt(r)` | `k_1 = 1/sqrt(2), k_2 = sqrt(2) - 1, k_3 = (sqrt(6) - sqrt(2))/4, k_4 = 3 - 2*sqrt(2)` |
+| 44483 | `0x1312` | `a568fb4d` | `Row` | `Closed form of K at the modulus k_3` | `K(k_3) = 3**(1/4)*Gamma(1/3)**3/(2**(7/3)*pi), k_3 = (sqrt(6) - sqrt(2))/4` |
+| 44484 | `0x1313` | `a468f9ba` | `Row` | `Closed form of K at the modulus k_2` | `K(sqrt(2) - 1) = sqrt(sqrt(2) + 1)*Gamma(1/8)*Gamma(3/8)/(2**(13/4)*sqrt(pi))` |
+| 44485 | `0x1314` | `ffbc8b4e` | `Row` | `Equianharmonic modulus` | `K(sin(pi/12)) = 3**(1/4)*Gamma(1/3)**3/(2**(7/3)*pi) and K'(sin(pi/12))/K(sin(pi/12)) = sqrt(3)` |
+| | | | | **Transformations, AGM, nome and limits** | |
+| 44486 | `0x1315` | `f00466dd` | `Row` | `Gauss AGM formula for K` | `K(k) = pi/(2*AGM(1, k')), AGM(a, b) = lim a_n with a_(n+1) = (a_n + b_n)/2, b_(n+1) = sqrt(a_n*b_n)` |
+| 44487 | `0x1316` | `32a974a3` | `Row` | `AGM series for E` | `E(k) = K(k)*(1 - sum_(n=0..inf) 2**(n - 1)*c_n**2), c_0 = k, c_(n+1) = (a_n - b_n)/2, a_0 = 1, b_0 = k'` |
+| 44488 | `0x1317` | `a54e018e` | `Row` | `Descending Landen transformation of K` | `K(k) = (2/(1 + k'))*K((1 - k')/(1 + k'))` |
+| 44489 | `0x1318` | `eb0be17c` | `Row` | `Ascending Landen transformation of K` | `K(k) = (1/(1 + k))*K(2*sqrt(k)/(1 + k))` |
+| 44490 | `0x1319` | `b76891aa` | `Row` | `Landen transformation of E` | `E(k) = (1 + k')*E((1 - k')/(1 + k')) - k'*K(k)` |
+| 44491 | `0x131A` | `53772745` | `Row` | `Nome as a series in the modulus` | `q = eps + 2*eps**5 + 15*eps**9 + 150*eps**13 + ..., eps = (1/2)*(1 - sqrt(k'))/(1 + sqrt(k'))` |
+| 44492 | `0x131B` | `7ae26634` | `Row` | `Nome and theta functions` | `K(k) = (pi/2)*theta_3(0, q)**2, k = (theta_2(0, q)/theta_3(0, q))**2, k' = (theta_4(0, q)/theta_3(0, q))**2, q = e**(-pi*K'/K)` |
+| 44493 | `0x131C` | `bc4ac5e3` | `Row` | `Behaviour of K and E near k = 1` | `K(k) = ln(4/k') + (k'**2/4)*(ln(4/k') - 1) + O(k'**4*ln k'), E(k) = 1 + (k'**2/2)*(ln(4/k') - 1/2) + O(k'**4*ln k')` |
+| 44494 | `0x131D` | `bb4ac450` | `Row` | `Behaviour of K and E near k = 0` | `K(k) = (pi/2)*(1 + k**2/4 + 9*k**4/64 + ...), E(k) = (pi/2)*(1 - k**2/4 - 3*k**4/64 - ...)` |
+| 44495 | `0x131E` | `ea0effde` | `Row` | `Perimeter of an ellipse as a complete elliptic integral` | `perimeter = 4*a*E(e) = 2*pi*a*(1 - e**2/4 - 3*e**4/64 - 5*e**6/256 - 175*e**8/16384 - ...), e the eccentricity` |
+| 44496 | `0x131F` | `97d61163` | `Row` | `Complete elliptic integral of the third kind` | `Pi(n, k) = integral(0..pi/2) dtheta/((1 - n*sin(theta)**2)*sqrt(1 - k**2*sin(theta)**2)), n < 1, Pi(0, k) = K(k), Pi(k**2, k) = E(k)/k'**2` |
+
+
+#### P402.C02 Jacobi elliptic functions: addition, transformations, special moduli and Fourier series (DLMF 22.4-22.11, 22.16; u real or complex, modulus 0 < k < 1, K = K(k), K' = K(k'))  (leaves 44497..44518, 22 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Addition theorems and relations** | |
+| 44497 | `0x1320` | `85be64c7` | `Row` | `Addition theorem for sn` | `sn(u + v) = (sn(u)*cn(v)*dn(v) + sn(v)*cn(u)*dn(u))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| 44498 | `0x1321` | `65e541d7` | `Row` | `Addition theorem for cn` | `cn(u + v) = (cn(u)*cn(v) - sn(u)*sn(v)*dn(u)*dn(v))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| 44499 | `0x1322` | `63f20aa4` | `Row` | `Addition theorem for dn` | `dn(u + v) = (dn(u)*dn(v) - k**2*sn(u)*sn(v)*cn(u)*cn(v))/(1 - k**2*sn(u)**2*sn(v)**2)` |
+| 44500 | `0x1323` | `e8b8e5f2` | `Row` | `Fundamental identities` | `sn**2 + cn**2 = 1 and dn**2 + k**2*sn**2 = 1 and dn**2 - k**2*cn**2 = k'**2` |
+| 44501 | `0x1324` | `8d7e7cf0` | `Row` | `Duplication formulas` | `sn(2u) = 2*sn*cn*dn/(1 - k**2*sn**4), cn(2u) = (cn**2 - sn**2*dn**2)/(1 - k**2*sn**4), dn(2u) = (dn**2 - k**2*sn**2*cn**2)/(1 - k**2*sn**4)` |
+| 44502 | `0x1325` | `08ae8f72` | `Row` | `Half-argument formula for sn**2` | `sn(u/2)**2 = (1 - cn(u))/(1 + dn(u))` |
+| 44503 | `0x1326` | `5f889fcd` | `Row` | `Quarter-period values` | `sn(K/2) = 1/sqrt(1 + k'), cn(K/2) = sqrt(k')/sqrt(1 + k'), dn(K/2) = sqrt(k')` |
+| 44504 | `0x1327` | `fc3a629e` | `Row` | `Periods and half-period shifts` | `sn(u + 2K) = -sn(u), cn(u + 2K) = -cn(u), dn(u + 2K) = dn(u); sn(u + 4K) = sn(u), cn(u + 4K) = cn(u)` |
+| 44505 | `0x1328` | `e7176fc3` | `Row` | `Reciprocal modulus transformation` | `sn(u, 1/k) = k*sn(u/k, k), cn(u, 1/k) = dn(u/k, k), dn(u, 1/k) = cn(u/k, k), 0 < k < 1` |
+| 44506 | `0x1329` | `42c2c531` | `Row` | `Jacobi imaginary transformation` | `sn(i*u, k) = i*sc(u, k'), cn(i*u, k) = nc(u, k'), dn(i*u, k) = dc(u, k')` |
+| 44507 | `0x132A` | `0a9c6bd3` | `Row` | `Shift by the imaginary quarter period` | `sn(u + i*K') = 1/(k*sn(u)), cn(u + i*K') = -i*dn(u)/(k*sn(u)), dn(u + i*K') = -i*cn(u)/sn(u)` |
+| 44508 | `0x132B` | `5801a7b9` | `Row` | `Degenerate moduli` | `k = 0: sn = sin, cn = cos, dn = 1; k = 1: sn = tanh, cn = dn = sech` |
+| 44509 | `0x132C` | `a9f531d7` | `Row` | `Landen (descending) transformation of sn` | `sn(u, k) = (1 + k1)*sn(u/(1 + k1), k1)/(1 + k1*sn(u/(1 + k1), k1)**2), k1 = (1 - k')/(1 + k')` |
+| 44510 | `0x132D` | `b8e1eaae` | `Row` | `Inverse of sn as an elliptic integral` | `u = integral(0..sn(u)) dt/sqrt((1 - t**2)*(1 - k**2*t**2)) = F(arcsin(sn(u)), k)` |
+| 44511 | `0x132E` | `c8ecbab6` | `Row` | `Amplitude function` | `am(u, k) = arcsin(sn(u, k)) with am'(u) = dn(u, k), am(u + 2K) = am(u) + pi, am(K) = pi/2` |
+| | | | | **Fourier series and nome expansions** | |
+| 44512 | `0x132F` | `3908ee32` | `Row` | `Fourier series of sn` | `sn(u, k) = (2*pi/(k*K))*sum_(n=0..inf) q**(n + 1/2)/(1 - q**(2*n + 1))*sin((2*n + 1)*pi*u/(2*K))` |
+| 44513 | `0x1330` | `58e07e22` | `Row` | `Fourier series of cn` | `cn(u, k) = (2*pi/(k*K))*sum_(n=0..inf) q**(n + 1/2)/(1 + q**(2*n + 1))*cos((2*n + 1)*pi*u/(2*K))` |
+| 44514 | `0x1331` | `5af1ca69` | `Row` | `Fourier series of dn` | `dn(u, k) = pi/(2*K) + (2*pi/K)*sum_(n=1..inf) q**n/(1 + q**(2*n))*cos(n*pi*u/K)` |
+| 44515 | `0x1332` | `7d4c329f` | `Row` | `Taylor series of sn at the origin` | `sn(u) = u - (1 + k**2)*u**3/6 + (1 + 14*k**2 + k**4)*u**5/120 - (1 + 135*k**2 + 135*k**4 + k**6)*u**7/5040 + (1 + 1228*k**2 + 5478*k**4 + 1228*k**6 + k**8)*u**9/362880 - ...` |
+| 44516 | `0x1333` | `2da80a84` | `Row` | `Taylor series of cn and dn at the origin` | `cn(u) = 1 - u**2/2 + (1 + 4*k**2)*u**4/24 - ..., dn(u) = 1 - k**2*u**2/2 + k**2*(4 + k**2)*u**4/24 - ...` |
+| 44517 | `0x1334` | `6d8545ce` | `Row` | `Differential equation satisfied by sn` | `sn'' = -(1 + k**2)*sn + 2*k**2*sn**3 and (sn')**2 = (1 - sn**2)*(1 - k**2*sn**2)` |
+| 44518 | `0x1335` | `5a80c22f` | `Row` | `Pendulum period via K` | `T = 4*sqrt(L/g)*K(sin(theta_0/2)) and the angle is theta(t) = 2*arcsin(k*sn(sqrt(g/L)*t + K, k)), k = sin(theta_0/2)` |
+
+
+#### P402.C03 Theta functions, Weierstrass functions and modular forms: values, products, transformations and expansions (DLMF 20.2-20.9, 23.3-23.6, 23.15; q = e**(i*pi*tau) real unless stated, 0 < q < 1)  (leaves 44519..44548, 30 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Theta functions** | |
+| 44519 | `0x1336` | `b39133c5` | `Row` | `Jacobi triple product forms` | `theta_3(z, q) = prod_(n>=1) (1 - q**(2n))*(1 + 2*q**(2n - 1)*cos(2*z) + q**(4n - 2)); theta_4(z, q) = prod_(n>=1) (1 - q**(2n))*(1 - 2*q**(2n - 1)*cos(2*z) + q**(4n - 2))` |
+| 44520 | `0x1337` | `7216d990` | `Row` | `Product forms of theta_1 and theta_2` | `theta_1(z, q) = 2*q**(1/4)*sin(z)*prod_(n>=1) (1 - q**(2n))*(1 - 2*q**(2n)*cos(2*z) + q**(4n)); theta_2(z, q) = 2*q**(1/4)*cos(z)*prod_(n>=1) (1 - q**(2n))*(1 + 2*q**(2n)*cos(2*z) + q**(4n))` |
+| 44521 | `0x1338` | `fccc203f` | `Row` | `Derivative of theta_1 at the origin` | `theta_1'(0, q) = theta_2(0, q)*theta_3(0, q)*theta_4(0, q) = 2*q**(1/4)*prod_(n>=1) (1 - q**(2n))**3` |
+| 44522 | `0x1339` | `e70680c3` | `Row` | `Modular inversion of theta_3` | `theta_3(0, e**(-pi/t)) = sqrt(t)*theta_3(0, e**(-pi*t)), t > 0` |
+| 44523 | `0x133A` | `ce5e390c` | `Row` | `Modular inversion of theta_2 and theta_4` | `theta_2(0, e**(-pi/t)) = sqrt(t)*theta_4(0, e**(-pi*t)), theta_4(0, e**(-pi/t)) = sqrt(t)*theta_2(0, e**(-pi*t))` |
+| 44524 | `0x133B` | `8a2d3c33` | `Row` | `Special value of theta_3 at q = e**(-pi)` | `theta_3(0, e**(-pi)) = pi**(1/4)/Gamma(3/4); theta_2(0, e**(-pi)) = theta_4(0, e**(-pi)) = 2**(-1/4)*theta_3(0, e**(-pi))` |
+| 44525 | `0x133C` | `7b75bf1b` | `Row` | `Special value of theta_3 at q = e**(-2*pi)` | `theta_3(0, e**(-2*pi)) = (sqrt(2 + sqrt(2))/2)*pi**(1/4)/Gamma(3/4)` |
+| 44526 | `0x133D` | `1817cb12` | `Row` | `Heat equation of theta_3` | `d**2 theta_3/dz**2 = -4*q*d theta_3/dq, that is theta_zz = 4*i*pi*d theta_3/d tau for q = e**(i*pi*tau)` |
+| 44527 | `0x133E` | `6c2a976e` | `Row` | `Duplication of the argument` | `theta_3(z, q)*theta_3(w, q) = theta_3(z + w, q**2)*theta_3(z - w, q**2) + theta_2(z + w, q**2)*theta_2(z - w, q**2)` |
+| 44528 | `0x133F` | `20dcf511` | `Row` | `Landen identities for theta constants` | `theta_3(0, q)**2 + theta_4(0, q)**2 = 2*theta_3(0, q**2)**2 and theta_3(0, q)**2 - theta_4(0, q)**2 = 2*theta_2(0, q**2)**2` |
+| 44529 | `0x1340` | `be45d706` | `Row` | `Jacobi product identity for theta_4` | `theta_4(0, q)**2*theta_4(x + y, q)*theta_4(x - y, q) = theta_4(x, q)**2*theta_4(y, q)**2 - theta_1(x, q)**2*theta_1(y, q)**2` |
+| 44530 | `0x1341` | `c938882b` | `Row` | `Lambert series for the sum of four squares` | `theta_3(0, q)**4 = 1 + 8*sum_(n>=1) n*q**n/(1 + (-q)**n)` |
+| 44531 | `0x1342` | `720d1c9f` | `Row` | `Lambert series for the sum of two squares` | `theta_3(0, q)**2 = 1 + 4*sum_(n>=0) (-1)**n*q**(2n + 1)/(1 - q**(2n + 1))` |
+| 44532 | `0x1343` | `1952c544` | `Row` | `Logarithmic derivative of theta_1 (Jacobi zeta series)` | `theta_1'(z, q)/theta_1(z, q) = cot(z) + 4*sum_(n>=1) q**(2n)/(1 - q**(2n))*sin(2*n*z)` |
+| | | | | **Weierstrass functions** | |
+| 44533 | `0x1344` | `01dec259` | `Row` | `Weierstrass differential equation and cubic` | `P'(z)**2 = 4*P(z)**3 - g2*P(z) - g3 = 4*(P - e_1)*(P - e_2)*(P - e_3), g2 = -4*(e_1*e_2 + e_1*e_3 + e_2*e_3), g3 = 4*e_1*e_2*e_3` |
+| 44534 | `0x1345` | `5968dd5a` | `Row` | `Weierstrass second derivative` | `P''(z) = 6*P(z)**2 - g2/2` |
+| 44535 | `0x1346` | `0a0df756` | `Row` | `Weierstrass discriminant` | `Delta = g2**3 - 27*g3**2 = 16*(e_1 - e_2)**2*(e_1 - e_3)**2*(e_2 - e_3)**2` |
+| 44536 | `0x1347` | `b48bb3ff` | `Row` | `P in terms of sn` | `P(z) = e_3 + (e_1 - e_3)/sn(z*sqrt(e_1 - e_3), k)**2, k**2 = (e_2 - e_3)/(e_1 - e_3), real e_1 > e_2 > e_3` |
+| 44537 | `0x1348` | `35b0ee62` | `Row` | `Duplication formula for P` | `P(2z) = (1/4)*(P''(z)/P'(z))**2 - 2*P(z)` |
+| 44538 | `0x1349` | `c03eacd5` | `Row` | `Real half-period for the equianharmonic lattice (g2 = 0, g3 = 1)` | `omega_1 = integral(e_1..inf) dx/sqrt(4*x**3 - 1) = Gamma(1/3)**3/(4*pi), e_1 = 4**(-1/3)` |
+| 44539 | `0x134A` | `11b83cb7` | `Row` | `Real half-period for the lemniscatic lattice (g2 = 1, g3 = 0)` | `omega_1 = integral(1/2..inf) dx/sqrt(4*x**3 - x) = Gamma(1/4)**2/(4*sqrt(pi)), e_1 = 1/2` |
+| 44540 | `0x134B` | `0210cc1f` | `Row` | `Weierstrass P at a half period of the lemniscatic lattice` | `for g2 = 1, g3 = 0 the roots are e_1 = 1/2, e_2 = 0, e_3 = -1/2 and P(omega_1) = 1/2, P(i*omega_1) = -1/2` |
+| 44541 | `0x134C` | `04f7ed8c` | `Row` | `Weierstrass zeta function and sigma function series` | `zeta(z) = 1/z - sum_(k>=2) c_k*z**(2k - 1), sigma(z) = z - g2*z**5/240 - g3*z**7/840 + ..., c_2 = g2/60, c_3 = g3/140` |
+| | | | | **Modular forms and the j-invariant** | |
+| 44542 | `0x134D` | `4b459b08` | `Row` | `Eisenstein series at tau = i` | `E_4(i) = 3*Gamma(1/4)**8/(2*pi)**6 and E_6(i) = 0` |
+| 44543 | `0x134E` | `c3ca2bc5` | `Row` | `Klein invariant at tau = i` | `j(i) = 1728*E_4(i)**3/(E_4(i)**3 - E_6(i)**2) = 1728` |
+| 44544 | `0x134F` | `45ac24a7` | `Row` | `q-expansion of the j-invariant` | `j(tau) = 1/q + 744 + 196884*q + 21493760*q**2 + 864299970*q**3 + 20245856256*q**4 + 333202640600*q**5 + ..., q = e**(2*pi*i*tau)` |
+| 44545 | `0x1350` | `b8a22b7c` | `Row` | `Dedekind eta at tau = i` | `eta(i) = Gamma(1/4)/(2*pi**(3/4)), eta(tau) = q**(1/24)*prod_(n>=1) (1 - q**n), q = e**(2*pi*i*tau)` |
+| 44546 | `0x1351` | `3c4bd772` | `Row` | `Value of the discriminant at tau = i` | `Delta(i) = Gamma(1/4)**24/(2**24*pi**18) in the normalization Delta = q*prod_(n>=1) (1 - q**n)**24, q = e**(-2*pi)` |
+| 44547 | `0x1352` | `ef578f18` | `Row` | `Ramanujan tau function from the discriminant` | `Delta(tau) = sum_(n>=1) tau(n)*q**n with tau(1) = 1, tau(2) = -24, tau(3) = 252, tau(4) = -1472, tau(5) = 4830, tau(6) = -6048` |
+| 44548 | `0x1353` | `3524d397` | `Row` | `Hecke multiplicativity of tau` | `tau(m*n) = tau(m)*tau(n) for gcd(m, n) = 1; e.g. tau(6) = tau(2)*tau(3) = -24*252 = -6048` |
+
+
+### Part P403 — Gamma, digamma, dilogarithm, polylogarithm, Clausen, Lerch and zeta families: identities, special values, expansions and asymptotics  (leaves 44549..44587)
+
+
+#### P403.C01 Gamma and digamma functions: Gauss digamma theorem, Stirling series and Bernoulli/Euler asymptotics (DLMF 5.11, 5.15, 24.10; Gauss 1812; z real positive)  (leaves 44549..44559, 11 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Digamma at rational arguments and Stirling-type series** | |
+| 44549 | `0x1354` | `438085f6` | `Row` | `Gauss digamma theorem` | `psi(p/q) = -gamma_E - ln(2*q) - (pi/2)*cot(pi*p/q) + 2*sum_(n=1..floor((q - 1)/2)) cos(2*pi*n*p/q)*ln(sin(pi*n/q)), 0 < p < q` |
+| 44550 | `0x1355` | `025203e4` | `Row` | `Digamma at one third and one quarter` | `psi(1/3) = -gamma_E - pi/(2*sqrt(3)) - (3/2)*ln(3); psi(1/4) = -gamma_E - pi/2 - 3*ln(2)` |
+| 44551 | `0x1356` | `3dcc35a6` | `Row` | `Digamma at one sixth` | `psi(1/6) = -gamma_E - (sqrt(3)/2)*pi - 2*ln(2) - (3/2)*ln(3)` |
+| 44552 | `0x1357` | `12311466` | `Row` | `Stirling series for ln Gamma` | `ln Gamma(z) ~ (z - 1/2)*ln(z) - z + (1/2)*ln(2*pi) + sum_(k>=1) B_(2k)/(2k*(2k - 1)*z**(2k - 1)), z -> +inf (asymptotic, error smaller than the first omitted term for z > 0)` |
+| 44553 | `0x1358` | `433b704e` | `Row` | `Stirling series for the digamma function` | `psi(z) ~ ln(z) - 1/(2*z) - sum_(k>=1) B_(2k)/(2*k*z**(2k)), z -> +inf` |
+| 44554 | `0x1359` | `d2f4b9e4` | `Row` | `Stirling series for the trigamma function` | `psi'(z) ~ 1/z + 1/(2*z**2) + sum_(k>=1) B_(2k)/z**(2k + 1), z -> +inf` |
+| 44555 | `0x135A` | `78dcdc2d` | `Row` | `Gamma function of a ratio: Wendel inequality` | `for 0 < s < 1, x > 0: (x/(x + s))**(1 - s) <= Gamma(x + s)/(x**s*Gamma(x)) <= 1` |
+| 44556 | `0x135B` | `04fad665` | `Row` | `Bernoulli numbers: asymptotic growth` | `\\|B_(2n)\\| ~ 4*sqrt(pi*n)*(n/(pi*e))**(2n), n -> inf` |
+| 44557 | `0x135C` | `fed465dc` | `Row` | `Euler numbers: asymptotic growth` | `\\|E_(2n)\\| ~ 8*sqrt(n/pi)*(4*n/(pi*e))**(2n), n -> inf` |
+| 44558 | `0x135D` | `b6eac233` | `Row` | `Bernoulli numbers via zeta` | `B_(2n) = (-1)**(n+1)*2*(2n)!*zeta(2n)/(2*pi)**(2n)` |
+| 44559 | `0x135E` | `b7883109` | `Row` | `Euler numbers via the Dirichlet beta function` | `E_(2n) = (-1)**n*2*(2*n)!*beta(2n + 1)*(2/pi)**(2n + 1) with beta(s) = sum_(k>=0) (-1)**k/(2k + 1)**s` |
+
+
+#### P403.C02 Dilogarithm, trilogarithm, Clausen and Rogers functions: functional equations and special values (Lewin; DLMF 25.12; Li_2(x) = sum x**n/n**2)  (leaves 44560..44578, 19 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Functional equations of Li_2** | |
+| 44560 | `0x135F` | `746ec1f3` | `Row` | `Euler reflection formula` | `Li_2(x) + Li_2(1 - x) = pi**2/6 - ln(x)*ln(1 - x), 0 < x < 1` |
+| 44561 | `0x1360` | `eb861561` | `Row` | `Landen identity` | `Li_2(x) + Li_2(x/(x - 1)) = -(1/2)*ln(1 - x)**2, x < 1` |
+| 44562 | `0x1361` | `bb3c1a23` | `Row` | `Inversion formula for negative argument` | `Li_2(-x) + Li_2(-1/x) = -pi**2/6 - (1/2)*ln(x)**2, x > 0` |
+| 44563 | `0x1362` | `8b7b13f7` | `Row` | `Dilogarithm duplication formula` | `Li_2(x**2) = 2*(Li_2(x) + Li_2(-x)), \\|x\\| <= 1` |
+| 44564 | `0x1363` | `6eb0aaf1` | `Row` | `Dilogarithm at the golden ratio` | `Li_2(1/phi) = pi**2/10 - ln(phi)**2, Li_2(1/phi**2) = pi**2/15 - ln(phi)**2, phi = (1 + sqrt(5))/2` |
+| 44565 | `0x1364` | `cfab9d38` | `Row` | `Dilogarithm at minus the golden ratio and its inverse` | `Li_2(-1/phi) = -pi**2/15 + ln(phi)**2/2, Li_2(-phi) = -pi**2/10 - ln(phi)**2` |
+| 44566 | `0x1365` | `2dad9305` | `Row` | `Rogers dilogarithm` | `L(x) = Li_2(x) + (1/2)*ln(x)*ln(1 - x), L(x) + L(1 - x) = pi**2/6, L(1/2) = pi**2/12, 0 < x < 1` |
+| 44567 | `0x1366` | `e55a6a29` | `Row` | `Trilogarithm at one half` | `Li_3(1/2) = 7*zeta(3)/8 - pi**2*ln(2)/12 + ln(2)**3/6` |
+| 44568 | `0x1367` | `7f8a34ae` | `Row` | `Polylogarithm at negative integer order` | `Li_(-1)(z) = z/(1 - z)**2, Li_(-2)(z) = z*(1 + z)/(1 - z)**3, Li_(-3)(z) = z*(1 + 4*z + z**2)/(1 - z)**4` |
+| 44569 | `0x1368` | `389c5ca6` | `Row` | `Polylogarithm recurrence by differentiation` | `z*d/dz Li_s(z) = Li_(s-1)(z)` |
+| 44570 | `0x1369` | `c8136c84` | `Row` | `Expansion of Li_2 at z = 1` | `Li_2(e**mu) = pi**2/6 + mu*(1 - ln(-mu)) - mu**2/4 - mu**3/72 + mu**5/14400 - ..., mu < 0` |
+| | | | | **Clausen function and Lerch transcendent** | |
+| 44571 | `0x136A` | `7de99b78` | `Row` | `Clausen function integral form` | `Cl_2(theta) = sum_(k>=1) sin(k*theta)/k**2 = -integral(0..theta) ln(2*sin(t/2)) dt, 0 < theta < 2*pi` |
+| 44572 | `0x136B` | `dade316b` | `Row` | `Clausen function special values` | `Cl_2(pi/2) = G (Catalan's constant 0.915965594177219), Cl_2(pi/3) = 1.014941606409653 (the maximum), Cl_2(pi) = 0` |
+| 44573 | `0x136C` | `11c72c44` | `Row` | `Clausen duplication formula` | `Cl_2(2*theta) = 2*Cl_2(theta) - 2*Cl_2(pi - theta)` |
+| 44574 | `0x136D` | `0ae31c0c` | `Row` | `Lerch transcendent definition and shift` | `Phi(z, s, a) = sum_(k>=0) z**k/(k + a)**s = a**(-s) + z*Phi(z, s, a + 1)` |
+| 44575 | `0x136E` | `820d60c6` | `Row` | `Lerch transcendent special cases` | `Phi(z, s, 1) = Li_s(z)/z; Phi(1, s, a) = zeta(s, a); Phi(-1, s, 1/2) = 2**s*beta(s) (Dirichlet beta)` |
+| 44576 | `0x136F` | `4aeb138a` | `Row` | `Lerch integral representation` | `Phi(z, s, a) = (1/Gamma(s))*integral(0..inf) t**(s - 1)*e**(-a*t)/(1 - z*e**(-t)) dt, Re(a) > 0, Re(s) > 0, z in [-1, 1)` |
+| 44577 | `0x1370` | `d08e1800` | `Row` | `Hurwitz zeta shift and derivative` | `zeta(s, a) = a**(-s) + zeta(s, a + 1); d/da zeta(s, a) = -s*zeta(s + 1, a)` |
+| 44578 | `0x1371` | `5f223a07` | `Row` | `Hurwitz zeta at a = 1/2 and a = 1/4 + 3/4` | `zeta(s, 1/2) = (2**s - 1)*zeta(s); zeta(s, 1/4) + zeta(s, 3/4) = 2**s*(2**s - 1)*zeta(s)` |
+
+
+#### P403.C03 Riemann zeta function: values, zeros and Apery-type series (DLMF 25; Borwein-Bradley; zeta evaluated by Euler-Maclaurin summation in the checks)  (leaves 44579..44587, 9 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Special values and continuation** | |
+| 44579 | `0x1372` | `dfa08c5c` | `Row` | `Values of zeta at 0, -1, -2, 1/2` | `zeta(0) = -1/2, zeta(-1) = -1/12, zeta(-2) = 0, zeta(1/2) = -1.4603545088095868` |
+| 44580 | `0x1373` | `d11c324a` | `Row` | `Derivative of zeta at 0` | `zeta'(0) = -(1/2)*ln(2*pi)` |
+| 44581 | `0x1374` | `eb744baa` | `Row` | `Zeros of zeta on the critical line` | `zeta(1/2 + i*t_k) = 0 for t_1 = 14.134725141734693, t_2 = 21.022039638771555, t_3 = 25.010857580145688, t_4 = 30.424876125859513, t_5 = 32.935061587739189` |
+| 44582 | `0x1375` | `cdfae6ac` | `Row` | `Riemann xi function symmetry` | `xi(s) = (1/2)*s*(s - 1)*pi**(-s/2)*Gamma(s/2)*zeta(s) = xi(1 - s), entire, xi(0) = xi(1) = 1/2` |
+| 44583 | `0x1376` | `91067bd7` | `Row` | `Apery-type series for zeta(2) and zeta(3)` | `zeta(2) = 3*sum_(n>=1) 1/(n**2*C(2n, n)); zeta(3) = (5/2)*sum_(n>=1) (-1)**(n+1)/(n**3*C(2n, n))` |
+| 44584 | `0x1377` | `fb00c63c` | `Row` | `Apery-type series for zeta(4)` | `zeta(4) = (36/17)*sum_(n>=1) 1/(n**4*C(2n, n))` |
+| 44585 | `0x1378` | `2595d065` | `Row` | `Zeta(3) as a binary integral` | `zeta(3) = (1/2)*integral(0..1) ln(x)**2/(1 - x) dx = integral(0..1) integral(0..1) integral(0..1) dx dy dz/(1 - x*y*z)` |
+| 44586 | `0x1379` | `8dc0837e` | `Row` | `Zeta of even arguments via the Euler product of sines` | `sin(pi*x)/(pi*x) = prod_(n>=1) (1 - x**2/n**2), whence zeta(2) = pi**2/6 and sum_(n>=1) 1/(n**2 - x**2) = (1 - pi*x*cot(pi*x))/(2*x**2)` |
+| 44587 | `0x137A` | `12794982` | `Row` | `Partial zeta sums and Euler-Maclaurin remainder` | `zeta(s) = sum_(n=1..N-1) n**(-s) + N**(1 - s)/(s - 1) + N**(-s)/2 + s*N**(-s - 1)/12 - s*(s + 1)*(s + 2)*N**(-s - 3)/720 + O(N**(-s - 5))` |
+
+
+### Part P404 — Mathieu, Lame, Coulomb and spheroidal eigenfunctions, Painleve solutions, Airy connection formulas, Lambert W and inverse-function series  (leaves 44588..44624)
+
+
+#### P404.C01 Mathieu, Lame, Coulomb and spheroidal wave functions: characteristic values, closed-form solutions and expansions (DLMF 28.6, 29.3, 30.9, 33.2; q real, 0 < q small unless stated)  (leaves 44588..44602, 15 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Mathieu characteristic values and Lame polynomials** | |
+| 44588 | `0x137B` | `ed05c2e4` | `Row` | `Mathieu equation and characteristic values` | `w'' + (a - 2*q*cos(2*z))*w = 0; periodic solutions exist only for a = a_n(q) (even, ce_n) and a = b_n(q) (odd, se_n); a_n(0) = n**2, b_n(0) = n**2` |
+| 44589 | `0x137C` | `9a08783e` | `Row` | `Small-q expansion of a_0` | `a_0(q) = -q**2/2 + 7*q**4/128 - 29*q**6/2304 + ...` |
+| 44590 | `0x137D` | `202ecdf1` | `Row` | `Small-q expansions of a_1 and b_1` | `a_1(q) = 1 + q - q**2/8 - q**3/64 - q**4/1536 + ..., b_1(q) = 1 - q - q**2/8 + q**3/64 - q**4/1536 + ...` |
+| 44591 | `0x137E` | `6e589bd4` | `Row` | `Small-q expansion of b_2 and a_2` | `b_2(q) = 4 - q**2/12 + 5*q**4/13824 + ..., a_2(q) = 4 + 5*q**2/12 - 763*q**4/13824 + ...` |
+| 44592 | `0x137F` | `67acd50c` | `Row` | `Symmetry of the characteristic values in q` | `a_(2n)(-q) = a_(2n)(q), b_(2n)(-q) = b_(2n)(q), a_(2n+1)(-q) = b_(2n+1)(q)` |
+| 44593 | `0x1380` | `7278390f` | `Row` | `Continued fraction for a_0` | `a - 2*q**2/(a - 4 - q**2/(a - 16 - q**2/(a - 36 - ...))) = 0 for a = a_0(q)` |
+| 44594 | `0x1381` | `3ab81efe` | `Row` | `Large-q asymptotics of the lowest Mathieu value` | `a_0(q) ~ -2*q + 2*sqrt(q) - 1/4 - 1/(32*sqrt(q)) + ..., q -> +inf` |
+| 44595 | `0x1382` | `e855b352` | `Row` | `Lame equation` | `w'' + (h - n*(n + 1)*k**2*sn(u, k)**2)*w = 0; for n = 1: w = sn(u) with h = 1 + k**2, w = cn(u) with h = 1, w = dn(u) with h = k**2` |
+| 44596 | `0x1383` | `166d5bea` | `Row` | `Lame polynomial solutions for n = 2` | `sn(u)*cn(u) with h = 4 + k**2; sn(u)*dn(u) with h = 1 + 4*k**2; cn(u)*dn(u) with h = 1 + k**2 (equation w'' + (h - 6*k**2*sn**2)*w = 0)` |
+| | | | | **Coulomb and spheroidal wave functions** | |
+| 44597 | `0x1384` | `4077f27f` | `Row` | `Coulomb wave equation` | `u'' + (1 - 2*eta/rho - L*(L + 1)/rho**2)*u = 0; regular solution F_L(eta, rho) = C_L(eta)*rho**(L + 1)*(1 + ...), C_L(eta) = 2**L*e**(-pi*eta/2)*\\|Gamma(L + 1 + i*eta)\\|/(2*L + 1)!` |
+| 44598 | `0x1385` | `30e2c471` | `Row` | `Gamow factor` | `C_0(eta)**2 = 2*pi*eta/(e**(2*pi*eta) - 1)` |
+| 44599 | `0x1386` | `626d6f4e` | `Row` | `Power series of the regular Coulomb function for L = 0` | `F_0(eta, rho) = C_0(eta)*sum_(k>=1) A_k*rho**k with A_1 = 1, A_2 = eta, k*(k - 1)*A_k = 2*eta*A_(k-1) - A_(k-2)` |
+| 44600 | `0x1387` | `33c6c4a3` | `Row` | `Coulomb function at zero charge` | `F_0(0, rho) = sin(rho), G_0(0, rho) = cos(rho); F_L(0, rho) = rho*j_L(rho) (spherical Bessel)` |
+| 44601 | `0x1388` | `38b219d6` | `Row` | `Asymptotics of F_0 for large rho` | `F_0(eta, rho) ~ sin(rho - eta*ln(2*rho) + sigma_0(eta)), sigma_0(eta) = arg Gamma(1 + i*eta), rho -> inf` |
+| 44602 | `0x1389` | `2bbc06aa` | `Row` | `Spheroidal eigenvalue for small gamma` | `lambda_n^m(gamma**2) = n*(n + 1) + gamma**2*(2*n*(n + 1) - 2*m**2 - 1)/((2*n - 1)*(2*n + 3)) + O(gamma**4) (prolate case, angular equation (1 - x**2)*w'' - 2*x*w' + (lambda + gamma**2*(1 - x**2) - m**2/(1 - x**2))*w = 0, sign convention of DLMF 30.2)` |
+
+
+#### P404.C02 Painleve transcendents: explicit solutions, Hamiltonian and pole structure (Clarkson; DLMF 32.2-32.10; ' = d/dt)  (leaves 44603..44624, 22 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Solutions of PI and PII** | |
+| 44603 | `0x138A` | `f134bce3` | `Row` | `Painleve I Hamiltonian system` | `y'' = 6*y**2 + t; with q = y, p = y' and H = p**2/2 - 2*q**3 - t*q: q' = dH/dp = p, p' = -dH/dq = 6*q**2 + t` |
+| 44604 | `0x138B` | `bc277018` | `Row` | `Laurent expansion of PI at a movable pole t_0` | `y = (t - t_0)**(-2) - (t_0/10)*(t - t_0)**2 - (t - t_0)**3/6 + h*(t - t_0)**4 + ..., h arbitrary` |
+| 44605 | `0x138C` | `4acaf1e6` | `Row` | `Rational solutions of PII` | `alpha = 0: y = 0; alpha = 1: y = -1/t; alpha = 2: y = 1/t - 3*t**2/(t**3 + 4)` |
+| 44606 | `0x138D` | `a09e2501` | `Row` | `Airy solutions of PII for alpha = 1/2` | `y = -d/dt ln phi(t), phi(t) = Ai(-2**(-1/3)*t) (and linear combinations of Ai, Bi): y'' = 2*y**3 + t*y + 1/2` |
+| 44607 | `0x138E` | `6f00199b` | `Row` | `Backlund transformation of PII` | `y_(alpha+1) = -y_alpha - (2*alpha + 1)/(2*y_alpha**2 + 2*y_alpha' + t), mapping solutions with parameter alpha to alpha + 1; applied to y_0 = 0 it gives y_1 = -1/t` |
+| 44608 | `0x138F` | `ae552218` | `Row` | `Tracy-Widom moments` | `mean and variance of F_2 (GUE): -1.7710868 and 0.8131947928; of F_1 (GOE): -1.2065335745 and 1.6077810345; of F_4 (GSE): -2.3068848 and 0.5177237207` |
+| 44609 | `0x1390` | `4bd82e19` | `Row` | `PI tritronquee leading behaviour` | `on the sectors where the solution is algebraically bounded, y ~ -sqrt(-t/6) as t -> inf (balance 6*y**2 + t = 0 in y'' = 6*y**2 + t)` |
+| 44610 | `0x1391` | `5b42fa09` | `Row` | `PI pole counting` | `every solution of PI is meromorphic in the whole complex plane with only double poles of residue 0 and leading behaviour (t - t_0)**(-2)` |
+| | | | | **Airy connection formulas and Lambert W expansions** | |
+| 44611 | `0x1392` | `5525c55b` | `Row` | `Airy functions on the rotated rays` | `Ai(z) + omega*Ai(omega*z) + omega**2*Ai(omega**2*z) = 0, omega = e**(2*pi*i/3)` |
+| 44612 | `0x1393` | `42eec1c9` | `Row` | `Bi in terms of Ai` | `Bi(z) = e**(i*pi/6)*Ai(z*e**(2*pi*i/3)) + e**(-i*pi/6)*Ai(z*e**(-2*pi*i/3))` |
+| 44613 | `0x1394` | `a6d32954` | `Row` | `Ai at rotated argument` | `Ai(z*e**(-+2*pi*i/3)) = (1/2)*e**(-+pi*i/3)*(Ai(z) +- i*Bi(z))` |
+| 44614 | `0x1395` | `55a4bae3` | `Row` | `Airy values at zero` | `Ai(0) = 3**(-2/3)/Gamma(2/3) = 0.3550280538878172, Ai'(0) = -3**(-1/3)/Gamma(1/3) = -0.2588194037928068, Bi(0) = sqrt(3)*Ai(0), Bi'(0) = -sqrt(3)*Ai'(0)` |
+| 44615 | `0x1396` | `f03b164c` | `Row` | `Lambert W special values` | `W_0(0) = 0, W_0(e) = 1, W_0(-1/e) = W_(-1)(-1/e) = -1, W_0(1) = Omega = 0.5671432904097838` |
+| 44616 | `0x1397` | `14d64ffd` | `Row` | `Lambert W branch -1` | `W_(-1)(x) is real for -1/e <= x < 0 with W_(-1)(x) <= -1; W_(-1)(-0.1) = -3.577152063957297` |
+| 44617 | `0x1398` | `1e94c94e` | `Row` | `Lambert W near the branch point` | `W(x) = -1 + p - p**2/3 + 11*p**3/72 - 43*p**4/540 + ..., p = sqrt(2*(e*x + 1)) (W_0 for + sign, W_(-1) for the negative root)` |
+| 44618 | `0x1399` | `086c586e` | `Row` | `Lambert W asymptotics at infinity` | `W_0(x) = L_1 - L_2 + L_2/L_1 + L_2*(L_2 - 2)/(2*L_1**2) + ..., L_1 = ln(x), L_2 = ln(ln(x)), x -> +inf` |
+| 44619 | `0x139A` | `e13104fb` | `Row` | `Lambert W derivative and integral` | `W'(x) = W/(x*(1 + W)) = 1/(e**W*(1 + W)); integral W(x) dx = x*(W - 1 + 1/W) + C` |
+| | | | | **Inverse-function series** | |
+| 44620 | `0x139B` | `8f71c9b7` | `Row` | `Lagrange-Burmann inversion` | `if y = f(x) = x/phi(x) with phi analytic, phi(0) != 0, then [y**n] f^(-1)(y) = (1/n)*[x**(n-1)] phi(x)**n; for f = sin: [y**5] arcsin(y) = (1/5)*[x**4] (x/sin(x))**5 = 3/40` |
+| 44621 | `0x139C` | `8a04c842` | `Row` | `Inverse error function series` | `erfinv(y) = (sqrt(pi)/2)*(y + pi*y**3/12 + 7*pi**2*y**5/480 + 127*pi**3*y**7/40320 + 4369*pi**4*y**9/5806080 + ...), \\|y\\| < 1` |
+| 44622 | `0x139D` | `81d4b9d4` | `Row` | `Kepler equation, Bessel series solution` | `E - e*sin(E) = M has the solution E = M + 2*sum_(n>=1) J_n(n*e)*sin(n*M)/n, 0 <= e < 1` |
+| 44623 | `0x139E` | `147cdd82` | `Row` | `Kepler equation, power series in the eccentricity` | `E = M + e*sin(M) + (e**2/2)*sin(2*M) + (e**3/8)*(3*sin(3*M) - sin(M)) + (e**4/6)*(2*sin(4*M) - sin(2*M)) + ...` |
+| 44624 | `0x139F` | `96d47852` | `Row` | `Kepler equation, derivatives` | `dE/dM = 1/(1 - e*cos(E)), dE/de = sin(E)/(1 - e*cos(E)), d**2E/dM**2 = -e*sin(E)/(1 - e*cos(E))**3` |
+
+
+### Part P405 — Named limits of functions: removable singularities, exponential and logarithmic forms, indeterminate powers, behaviour at infinity and Gamma/zeta limits  (leaves 44625..44700)
+
+
+#### P405.C01 Standard limits as x -> 0, with the value and the leading Taylor argument that proves it (all limits two-sided unless x -> 0+ is written)  (leaves 44625..44700, 76 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Trigonometric and hyperbolic limits at 0** | |
+| 44625 | `0x050A` | `3a1e70c1` | `Row` | `lim_(x->0) (x - sin(x))/x**3` | `1/6` |
+| 44626 | `0x050B` | `7f6fa82c` | `Row` | `lim_(x->0) (tan(x) - x)/x**3` | `1/3` |
+| 44627 | `0x050C` | `2435f253` | `Row` | `lim_(x->0) (tan(x) - sin(x))/x**3` | `1/2` |
+| 44628 | `0x050D` | `a4039d73` | `Row` | `lim_(x->0) (sin(x) - x*cos(x))/x**3` | `1/3` |
+| 44629 | `0x050E` | `8a07ccb0` | `Row` | `lim_(x->0) (cos(x) - 1 + x**2/2)/x**4` | `1/24` |
+| 44630 | `0x050F` | `63b94bdb` | `Row` | `lim_(x->0) (arcsin(x) - x)/x**3` | `1/6` |
+| 44631 | `0x0510` | `e3b20b0c` | `Row` | `lim_(x->0) (x - arctan(x))/x**3` | `1/3` |
+| 44632 | `0x0511` | `a7ac79e7` | `Row` | `lim_(x->0) (sinh(x) - x)/x**3` | `1/6` |
+| 44633 | `0x0512` | `175e696c` | `Row` | `lim_(x->0) (x - sin(x))/(x - tan(x))` | `-1/2` |
+| 44634 | `0x0513` | `5add4181` | `Row` | `lim_(x->0) (arctan(x) - arcsin(x))/x**3` | `-1/2` |
+| 44635 | `0x0514` | `3288fc32` | `Row` | `lim_(x->0) (tan(tan(x)) - sin(sin(x)))/(tan(x) - sin(x))` | `2` |
+| 44636 | `0x0515` | `ca9671d8` | `Row` | `lim_(x->0) (1 - cos(x))/(x*sin(x))` | `1/2 (the quotient equals tan(x/2)/x)` |
+| 44637 | `0x0516` | `144a7019` | `Row` | `lim_(x->0) x*cot(x)` | `1` |
+| 44638 | `0x0517` | `4c5f3e3b` | `Row` | `lim_(x->0) (1/sin(x)**2 - 1/x**2)` | `1/3` |
+| 44639 | `0x0518` | `701b30e8` | `Row` | `lim_(x->0) (1/x - cot(x))/x` | `1/3` |
+| 44640 | `0x0519` | `7d405402` | `Row` | `lim_(x->0) (1/sin(x) - 1/x)/x` | `1/6` |
+| 44641 | `0x051A` | `80294d35` | `Row` | `lim_(x->0) (cosh(x) - cos(x))/x**2` | `1` |
+| 44642 | `0x051B` | `d5e298c8` | `Row` | `lim_(x->0) sin(a*x)/sin(b*x)` | `a/b (b != 0)` |
+| 44643 | `0x051C` | `8e66e6c7` | `Row` | `lim_(x->0) tan(a*x)/(b*x)` | `a/b` |
+| 44644 | `0x051D` | `b8765a5a` | `Row` | `lim_(x->0) (cos(a*x) - cos(b*x))/x**2` | `(b**2 - a**2)/2` |
+| 44645 | `0x051E` | `d7d15378` | `Row` | `lim_(x->0) sin(x)/x with x in degrees (x*pi/180)` | `pi/180` |
+| 44646 | `0x051F` | `9707da6e` | `Row` | `lim_(x->0) (sin(x)/x)**(1/x**2)` | `e**(-1/6)` |
+| 44647 | `0x0520` | `2b127d17` | `Row` | `lim_(x->0) (tan(x)/x)**(1/x**2)` | `e**(1/3)` |
+| 44648 | `0x0521` | `5e765549` | `Row` | `lim_(x->0) cos(x)**(1/x**2)` | `e**(-1/2)` |
+| 44649 | `0x0522` | `cf7f4667` | `Row` | `lim_(x->0) cosh(x)**(1/x**2)` | `e**(1/2)` |
+| | | | | **Exponential, logarithmic and power limits at 0** | |
+| 44650 | `0x0523` | `b19dbae6` | `Row` | `lim_(x->0) (e**x - 1 - x)/x**2` | `1/2` |
+| 44651 | `0x0524` | `6c350edd` | `Row` | `lim_(x->0) (e**x - 1 - x - x**2/2)/x**3` | `1/6` |
+| 44652 | `0x0525` | `c86373c4` | `Row` | `lim_(x->0) (x - ln(1 + x))/x**2` | `1/2` |
+| 44653 | `0x0526` | `2974c9a9` | `Row` | `lim_(x->0) (ln(1 + x) - x + x**2/2)/x**3` | `1/3` |
+| 44654 | `0x0527` | `8ee53e30` | `Row` | `lim_(x->0) (a**x - b**x)/x` | `ln(a/b), a, b > 0` |
+| 44655 | `0x0528` | `cce8c0af` | `Row` | `lim_(x->0) ((1 + x)**alpha - 1)/x` | `alpha` |
+| 44656 | `0x0529` | `f286a30d` | `Row` | `lim_(x->0) (1 + a*x)**(1/x)` | `e**a` |
+| 44657 | `0x052A` | `94435410` | `Row` | `lim_(x->0) (e**x - e**(sin(x)))/(x - sin(x))` | `1` |
+| 44658 | `0x052B` | `d39a461a` | `Row` | `lim_(x->0) (e**x - 1)/(e**(2*x) - 1)` | `1/2` |
+| 44659 | `0x052C` | `4f1b55c1` | `Row` | `lim_(x->0) 1/(e**x - 1) - 1/x` | `-1/2` |
+| 44660 | `0x052D` | `ede7b0d6` | `Row` | `lim_(x->0) 1/ln(1 + x) - 1/x` | `1/2` |
+| 44661 | `0x052E` | `634718ae` | `Row` | `lim_(x->0) (1/x - 1/sinh(x))/x` | `1/6` |
+| 44662 | `0x052F` | `5fb3d6c0` | `Row` | `lim_(x->0) x**x and lim_(x->0+) x*ln(x)` | `1 and 0` |
+| 44663 | `0x0530` | `2ceee4ee` | `Row` | `lim_(x->0+) x**sin(x) and lim_(x->0+) sin(x)**x` | `1 and 1` |
+| 44664 | `0x0531` | `41e0a6f7` | `Row` | `lim_(x->0+) (x**x - 1)/(x*ln(x))` | `1` |
+| 44665 | `0x0532` | `274bae9b` | `Row` | `lim_(x->0+) x**alpha*ln(x) for alpha > 0` | `0` |
+| 44666 | `0x0533` | `430c040b` | `Row` | `lim_(x->0+) (1 + x)**(1/x) - e over x` | `-e/2` |
+| 44667 | `0x0534` | `89207b26` | `Row` | `lim_(x->0) (1 + x**2)**(1/(x*sin(x)))` | `e` |
+| 44668 | `0x0535` | `ffb8baea` | `Row` | `lim_(x->0) (ln(cos(a*x)))/(ln(cos(b*x)))` | `a**2/b**2` |
+| 44669 | `0x0536` | `25876e1b` | `Row` | `lim_(x->0) ((1 + x)**(1/x) - e + e*x/2)/x**2` | `11*e/24` |
+| 44670 | `0x0537` | `142dd41f` | `Row` | `lim_(x->0) (sqrt(1 + x) - 1 - x/2)/x**2` | `-1/8` |
+| 44671 | `0x0538` | `8c286215` | `Row` | `lim_(x->0) (1 + sin(x))**(1/x)` | `e` |
+| 44672 | `0x0539` | `a385a861` | `Row` | `lim_(x->0) (cos(x))**(cot(x)**2)` | `e**(-1/2)` |
+| 44673 | `0x053A` | `9b3bece2` | `Row` | `lim_(x->0) ((a**x + b**x)/2)**(1/x)` | `sqrt(a*b)` |
+| 44674 | `0x053B` | `9a945190` | `Row` | `lim_(x->0) (sum_(i=1..n) a_i**x/n)**(1/x)` | `(a_1*a_2*...*a_n)**(1/n) (power mean limit)` |
+| | | | | **Limits at infinity** | |
+| 44675 | `0x053C` | `096c659e` | `Row` | `lim_(x->inf) (1 + 1/x)**x` | `e` |
+| 44676 | `0x053D` | `243fb69d` | `Row` | `lim_(x->inf) (1 + a/x)**(b*x)` | `e**(a*b)` |
+| 44677 | `0x053E` | `bc0e9300` | `Row` | `lim_(x->inf) x*(sqrt(x**2 + 1) - x)` | `1/2` |
+| 44678 | `0x053F` | `5cea90dc` | `Row` | `lim_(x->inf) sqrt(x**2 + a*x + b) - x` | `a/2` |
+| 44679 | `0x0540` | `3843d276` | `Row` | `lim_(x->inf) x**2*(1 - cos(1/x))` | `1/2` |
+| 44680 | `0x0541` | `6be8b912` | `Row` | `lim_(x->inf) x*sin(1/x), x*(e**(1/x) - 1), x*ln(1 + 1/x)` | `1, 1, 1` |
+| 44681 | `0x0542` | `e47ad13e` | `Row` | `lim_(x->inf) x**2*ln(cos(1/x))` | `-1/2` |
+| 44682 | `0x0543` | `794c209e` | `Row` | `lim_(x->inf) (x/(x + 1))**x` | `1/e` |
+| 44683 | `0x0544` | `0604705f` | `Row` | `lim_(x->inf) ((x + 1)/(x - 1))**x` | `e**2` |
+| 44684 | `0x0545` | `600965f5` | `Row` | `lim_(x->inf) (1 + 1/x)**(x**2)/e**x` | `e**(-1/2)` |
+| 44685 | `0x0546` | `c2ec082a` | `Row` | `lim_(x->inf) x**(1/x) and lim_(x->inf) ln(x)/x**alpha (alpha > 0)` | `1 and 0` |
+| 44686 | `0x0547` | `fa668f1a` | `Row` | `lim_(x->inf) x**alpha*e**(-x)` | `0 for every real alpha` |
+| 44687 | `0x0548` | `886a3c81` | `Row` | `lim_(x->inf) (e**x - x**n over e**x) with fixed n` | `1` |
+| 44688 | `0x0549` | `1f0ad24b` | `Row` | `lim_(x->inf) (ln(x + 1) - ln(x)) * x` | `1` |
+| 44689 | `0x054A` | `c2fe3118` | `Row` | `lim_(x->inf) arctan(x) and lim_(x->inf) x*(pi/2 - arctan(x))` | `pi/2 and 1` |
+| 44690 | `0x054B` | `0d7ae880` | `Row` | `lim_(x->inf) tanh(x), e**(-x)*cosh(x)` | `1 and 1/2` |
+| | | | | **Gamma-function, zeta and number-theoretic limits** | |
+| 44691 | `0x054C` | `93d42ab4` | `Row` | `lim_(x->inf) Gamma(x + a)/(Gamma(x)*x**a)` | `1` |
+| 44692 | `0x054D` | `971128ec` | `Row` | `lim_(x->inf) Gamma(x + 1)/(sqrt(2*pi*x)*(x/e)**x)` | `1` |
+| 44693 | `0x054E` | `85c85c2a` | `Row` | `lim_(x->0) (Gamma(x) - 1/x)` | `-gamma_E` |
+| 44694 | `0x054F` | `4c49c1d4` | `Row` | `lim_(x->0) (Gamma(1 + x) - 1)/x` | `-gamma_E` |
+| 44695 | `0x0550` | `bd544c9d` | `Row` | `lim_(x->0+) x*Gamma(x)` | `1` |
+| 44696 | `0x0551` | `e2cd1be1` | `Row` | `lim_(n->inf) (H_n - ln(n))` | `gamma_E` |
+| 44697 | `0x0552` | `7654adbc` | `Row` | `lim_(x->inf) psi(x) - ln(x)` | `0` |
+| 44698 | `0x0553` | `fe126d9c` | `Row` | `lim_(x->0) (1/x - 1/(e**x - 1) - 1/2)/x` | `-1/12` |
+| 44699 | `0x0554` | `a145f94b` | `Row` | `lim_(s->1+) (s - 1)*zeta(s)` | `1` |
+| 44700 | `0x0555` | `2be6c6ad` | `Row` | `lim_(x->inf) erf(x)` | `1` |
+
+
+### Part P406 — Maclaurin and Laurent series of standard functions with radius of convergence: trigonometric, inverse, Bernoulli/Euler, generating functions of combinatorial sequences, special functions  (leaves 44701..44742)
+
+
+#### P406.C01 Power series at the origin with explicit coefficients (B_n Bernoulli numbers with b_1 = -1/2, E_n Euler numbers with e_0 = 1, e_2 = -1, e_4 = 5; x = 0.3 is used in the numerical checks)  (leaves 44701..44742, 42 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Trigonometric and hyperbolic functions with Bernoulli and Euler numbers** | |
+| 44701 | `0x0556` | `c779daca` | `Row` | `tan(x) series` | `sum_(n>=1) (-1)**(n-1)*2**(2n)*(2**(2n) - 1)*B_(2n)*x**(2n-1)/(2n)! = x + x**3/3 + 2*x**5/15 + 17*x**7/315 + ..., radius pi/2` |
+| 44702 | `0x0557` | `62787975` | `Row` | `cot(x) series` | `1/x + sum_(n>=1) (-1)**n*2**(2n)*B_(2n)*x**(2n-1)/(2n)! = 1/x - x/3 - x**3/45 - 2*x**5/945 - ..., 0 < \\|x\\| < pi` |
+| 44703 | `0x0558` | `e767fbf2` | `Row` | `csc(x) series` | `1/x + sum_(n>=1) (-1)**(n+1)*(2**(2n) - 2)*B_(2n)*x**(2n-1)/(2n)! = 1/x + x/6 + 7*x**3/360 + 31*x**5/15120 + ..., 0 < \\|x\\| < pi` |
+| 44704 | `0x0559` | `ce83de6c` | `Row` | `sec(x) series` | `sum_(n>=0) (-1)**n*E_(2n)*x**(2n)/(2n)! = 1 + x**2/2 + 5*x**4/24 + 61*x**6/720 + ..., radius pi/2` |
+| 44705 | `0x055A` | `8b86d812` | `Row` | `tanh(x) series` | `sum_(n>=1) 2**(2n)*(2**(2n) - 1)*B_(2n)*x**(2n-1)/(2n)! = x - x**3/3 + 2*x**5/15 - 17*x**7/315 + ..., radius pi/2` |
+| 44706 | `0x055B` | `3bf1d540` | `Row` | `sech(x) series` | `sum_(n>=0) E_(2n)*x**(2n)/(2n)! = 1 - x**2/2 + 5*x**4/24 - 61*x**6/720 + ..., radius pi/2` |
+| 44707 | `0x055C` | `e821c12f` | `Row` | `coth(x) series` | `1/x + sum_(n>=1) 2**(2n)*B_(2n)*x**(2n-1)/(2n)! = 1/x + x/3 - x**3/45 + 2*x**5/945 - ..., 0 < \\|x\\| < pi` |
+| 44708 | `0x055D` | `354e2aec` | `Row` | `x/sin(x) series` | `sum_(n>=0) (-1)**(n+1)*(2**(2n) - 2)*B_(2n)*x**(2n)/(2n)! = 1 + x**2/6 + 7*x**4/360 + 31*x**6/15120 + ..., radius pi` |
+| 44709 | `0x055E` | `bb082bcf` | `Row` | `x/(e**x - 1) series` | `sum_(n>=0) B_n*x**n/n! = 1 - x/2 + x**2/12 - x**4/720 + x**6/30240 - ..., radius 2*pi` |
+| 44710 | `0x055F` | `fc8e0a37` | `Row` | `x/(e**x + 1) series with Euler-type coefficients` | `x/(e**x + 1) = x/2 - x**2/4 + x**4/48 - x**6/480 + ..., radius pi` |
+| 44711 | `0x0560` | `2a8409cb` | `Row` | `ln(cos(x)) series` | `-sum_(n>=1) 2**(2n - 1)*(2**(2n) - 1)*\\|B_(2n)\\|*x**(2n)/(n*(2n)!) = -x**2/2 - x**4/12 - x**6/45 - 17*x**8/2520 - ..., radius pi/2` |
+| 44712 | `0x0561` | `4d208baf` | `Row` | `ln(sin(x)/x) series` | `-sum_(n>=1) 2**(2n - 1)*\\|B_(2n)\\|*x**(2n)/(n*(2n)!) = -x**2/6 - x**4/180 - x**6/2835 - ..., radius pi` |
+| | | | | **Inverse trigonometric and inverse hyperbolic functions** | |
+| 44713 | `0x0562` | `0f91584b` | `Row` | `arcsin(x) series` | `sum_(n>=0) (1/2)_n*x**(2n+1)/(n!*(2n+1)) = x + x**3/6 + 3*x**5/40 + 5*x**7/112 + ..., \\|x\\| <= 1` |
+| 44714 | `0x0563` | `b4316c12` | `Row` | `arsinh(x) series` | `sum_(n>=0) (-1)**n*(1/2)_n*x**(2n+1)/(n!*(2n+1)) = x - x**3/6 + 3*x**5/40 - ..., \\|x\\| <= 1` |
+| 44715 | `0x0564` | `8287b4e9` | `Row` | `arcsin(x)**2 series` | `(1/2)*sum_(n>=1) (2x)**(2n)/(n**2*C(2n, n)) = x**2 + x**4/3 + 8*x**6/45 + 4*x**8/35 + ..., \\|x\\| <= 1` |
+| 44716 | `0x0565` | `d5bbb8b7` | `Row` | `arcsin(x)/sqrt(1 - x**2) series` | `sum_(n>=0) 2**(2n)*(n!)**2*x**(2n+1)/(2n + 1)! = x + 2*x**3/3 + 8*x**5/15 + 16*x**7/35 + ..., \\|x\\| < 1` |
+| 44717 | `0x0566` | `f4243a0e` | `Row` | `arctan(x)/(1 + x**2) series` | `sum_(n>=0) (-1)**n*(sum_(k=0..n) 1/(2k + 1))*x**(2n+1) = x - 4*x**3/3 + 23*x**5/15 - ..., \\|x\\| < 1` |
+| 44718 | `0x0567` | `87aaeb9f` | `Row` | `arctanh(x)/x series` | `sum_(n>=0) x**(2n)/(2n + 1) = 1 + x**2/3 + x**4/5 + ..., \\|x\\| < 1` |
+| 44719 | `0x0568` | `1dc79f63` | `Row` | `Series of ln(x + sqrt(1 + x**2)) times 1/sqrt(1 + x**2)` | `sum_(n>=0) (-1)**n*2**(2n)*(n!)**2*x**(2n+1)/(2n + 1)! = x - 2*x**3/3 + 8*x**5/15 - ..., \\|x\\| < 1` |
+| | | | | **Logarithmic and binomial-type generating functions** | |
+| 44720 | `0x0569` | `5626cf93` | `Row` | `ln(1 + x)/(1 + x) series` | `sum_(n>=1) (-1)**(n+1)*H_n*x**n, H_n harmonic numbers, \\|x\\| < 1` |
+| 44721 | `0x056A` | `d9e703c8` | `Row` | `-ln(1 - x)/(1 - x) series` | `sum_(n>=1) H_n*x**n, \\|x\\| < 1` |
+| 44722 | `0x056B` | `62a2e27b` | `Row` | `ln(1 - x)**2 series` | `2*sum_(n>=2) H_(n-1)*x**n/n, \\|x\\| < 1` |
+| 44723 | `0x056C` | `0963ee81` | `Row` | `ln(1 + x)**2 series` | `2*sum_(n>=2) (-1)**n*H_(n-1)*x**n/n, \\|x\\| < 1` |
+| 44724 | `0x056D` | `d07b4624` | `Row` | `x/ln(1 + x) series (Gregory coefficients)` | `x/ln(1 + x) = 1 + x/2 - x**2/12 + x**3/24 - 19*x**4/720 + 3*x**5/160 - ..., radius 1` |
+| 44725 | `0x056E` | `dd715912` | `Row` | `(1 - x)**(-1/2) and (1 - 4x)**(-1/2)` | `(1 - x)**(-1/2) = sum_(n>=0) C(2n, n)*(x/4)**n; 1/sqrt(1 - 4x) = sum_(n>=0) C(2n, n)*x**n, radius 1/4` |
+| 44726 | `0x056F` | `6eeb749d` | `Row` | `Central trinomial coefficients generating function` | `1/sqrt(1 - 2x - 3x**2) = sum_(n>=0) T_n*x**n with T_n = 1, 1, 3, 7, 19, 51, 141, 393, ..., radius 1/3` |
+| 44727 | `0x0570` | `4c600d32` | `Row` | `Exponential generating function of Bell numbers` | `e**(e**x - 1) = sum_(n>=0) Bell_n*x**n/n!, Bell_n = 1, 1, 2, 5, 15, 52, 203, ..., entire` |
+| 44728 | `0x0571` | `76699a6f` | `Row` | `Exponential generating function of Fubini (ordered Bell) numbers` | `1/(2 - e**x) = sum_(n>=0) a(n)*x**n/n!, a(n) = 1, 1, 3, 13, 75, 541, 4683, ..., radius ln(2)` |
+| 44729 | `0x0572` | `ba07f441` | `Row` | `Exponential generating function of involutions` | `e**(x + x**2/2) = sum_(n>=0) I_n*x**n/n!, I_n = 1, 1, 2, 4, 10, 26, 76, 232, ..., entire` |
+| 44730 | `0x0573` | `1037636e` | `Row` | `Lambert W series` | `W(x) = sum_(n>=1) (-n)**(n-1)*x**n/n! = x - x**2 + 3*x**3/2 - 8*x**4/3 + ..., radius 1/e` |
+| 44731 | `0x0574` | `ca96f584` | `Row` | `Tree function series` | `T(x) = sum_(n>=1) n**(n-1)*x**n/n! with T = x*e**T, radius 1/e` |
+| | | | | **Special functions** | |
+| 44732 | `0x0575` | `0ffda380` | `Row` | `Error function series` | `erf(x) = (2/sqrt(pi))*sum_(n>=0) (-1)**n*x**(2n+1)/(n!*(2n+1))` |
+| 44733 | `0x0576` | `8b898461` | `Row` | `Sine integral series` | `Si(x) = sum_(n>=0) (-1)**n*x**(2n+1)/((2n + 1)*(2n + 1)!)` |
+| 44734 | `0x0577` | `f34be58b` | `Row` | `Cosine integral series` | `Ci(x) = gamma_E + ln(x) + sum_(n>=1) (-1)**n*x**(2n)/(2n*(2n)!), x > 0` |
+| 44735 | `0x0578` | `778db071` | `Row` | `Exponential integral series` | `Ei(x) = gamma_E + ln(\\|x\\|) + sum_(n>=1) x**n/(n*n!)` |
+| 44736 | `0x0579` | `e5732dc3` | `Row` | `Reciprocal Gamma series` | `1/Gamma(z) = sum_(k>=1) c_k*z**k, c_1 = 1, c_2 = gamma_E, c_3 = (gamma_E**2 - pi**2/6)/2 = -0.6558780715, c_4 = -0.0420026350, c_5 = 0.1665386114, c_6 = -0.0421977346, entire` |
+| 44737 | `0x057A` | `b241440c` | `Row` | `ln Gamma(1 + z) series` | `-gamma_E*z + sum_(k>=2) zeta(k)*(-z)**k/k, \\|z\\| < 1` |
+| 44738 | `0x057B` | `222408ce` | `Row` | `Digamma series` | `psi(1 + z) = -gamma_E + sum_(k>=2) (-1)**k*zeta(k)*z**(k-1), \\|z\\| < 1` |
+| 44739 | `0x057C` | `45104a37` | `Row` | `Riemann zeta Laurent series at s = 1` | `zeta(s) = 1/(s - 1) + sum_(n>=0) (-1)**n*gamma_n*(s - 1)**n/n!, gamma_0 = gamma_E = 0.5772156649, gamma_1 = -0.0728158455, gamma_2 = -0.0096903632` |
+| 44740 | `0x057D` | `3ad672ac` | `Row` | `Bessel J_0 power series` | `J_0(x) = sum_(n>=0) (-1)**n*(x/2)**(2n)/(n!)**2 = 1 - x**2/4 + x**4/64 - x**6/2304 + ...` |
+| 44741 | `0x057E` | `dc64bc48` | `Row` | `Dawson function series` | `F(x) = sum_(n>=0) (-1)**n*2**n*x**(2n+1)/(2n + 1)!! = x - 2*x**3/3 + 4*x**5/15 - ..., entire` |
+| 44742 | `0x057F` | `adb2aa0c` | `Row` | `Dilogarithm series` | `Li_2(x) = sum_(n>=1) x**n/n**2, \\|x\\| <= 1` |
+
+
+### Part P407 — Mean value type theorems, differentiation techniques, Bell polynomial and Faa di Bruno forms, derivatives of towers and exotic functions, pathological functions, differential operator identities  (leaves 44743..44798)
+
+
+#### P407.C01 Mean value type theorems and inequalities for derivatives (Rudin; Rubel; Pompeu 1946; Flett 1958; Hermite-Genocchi; f real on [a, b] unless stated)  (leaves 44743..44759, 17 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Variants of the mean value theorem** | |
+| 44743 | `0x0580` | `7167fd6d` | `Row` | `Pompeu mean value theorem` | `f continuous on [a, b], differentiable on (a, b), 0 not in [a, b]: for 0 < a < b there is xi in (a, b) with (b*f(a) - a*f(b))/(b - a) = f(xi) - xi*f'(xi)` |
+| 44744 | `0x0581` | `92513fb0` | `Row` | `Flett mean value theorem` | `f differentiable on [a, b] with f'(a) = f'(b): there is eta in (a, b) with f(eta) - f(a) = (eta - a)*f'(eta)` |
+| 44745 | `0x0582` | `17b7cc34` | `Row` | `Lagrange mean point for a power function` | `f(x) = x**p, 0 < a < b, p != 0, 1: xi = ((b**p - a**p)/(p*(b - a)))**(1/(p - 1))` |
+| 44746 | `0x0583` | `c8264966` | `Row` | `Lagrange mean point for the exponential` | `f(x) = e**x: xi = ln((e**b - e**a)/(b - a)), lying strictly between a and b` |
+| 44747 | `0x0584` | `193cbb75` | `Row` | `Cauchy mean value point for sin and cos` | `f = sin, g = cos on [a, b] in [0, pi/2]: (sin(b) - sin(a))/(cos(b) - cos(a)) = -cot((a + b)/2) = f'(xi)/g'(xi) = -cot(xi), so xi = (a + b)/2` |
+| 44748 | `0x0585` | `b42a5d08` | `Row` | `Hermite-Genocchi formula, n = 1` | `f[x_0, x_1] = integral(0..1) f'(x_0 + t*(x_1 - x_0)) dt = (f(x_1) - f(x_0))/(x_1 - x_0)` |
+| 44749 | `0x0586` | `9bb5f15f` | `Row` | `Hermite-Genocchi formula, n = 2 and the mean value form of the second divided difference` | `f[x_0, x_1, x_2] = integral_(t_1,t_2 >= 0, t_1 + t_2 <= 1) f''(x_0 + t_1*(x_1 - x_0) + t_2*(x_2 - x_0)) dt = f''(xi)/2, xi in the convex hull; for f = x**3, f[x_0, x_1, x_2] = x_0 + x_1 + x_2` |
+| 44750 | `0x0587` | `fb0ba0ff` | `Row` | `Hadamard lemma` | `f in C**1 near a: f(x) - f(a) = (x - a)*g(x), g(x) = integral(0..1) f'(a + t*(x - a)) dt, g continuous, g(a) = f'(a)` |
+| 44751 | `0x0588` | `7ddc012e` | `Row` | `Second mean value theorem for integrals (Bonnet)` | `f >= 0 decreasing, g integrable: integral(a..b) f*g = f(a)*integral(a..xi) g for some xi in [a, b]` |
+| 44752 | `0x0589` | `dbe65956` | `Row` | `Rolle theorem for polynomials with only real zeros` | `if P has n real zeros counted with multiplicity then P' has n - 1 real zeros interlacing them (Laguerre-Polya class closed under differentiation)` |
+| 44753 | `0x058A` | `842b7ff5` | `Row` | `Derivative limit theorem` | `if f is continuous at a, differentiable near a and f'(x) -> L as x -> a, then f'(a) = L; fails without continuity at a (f(x) = x**2*sin(1/x) has f'(0) = 0 but f' has no limit)` |
+| 44754 | `0x058B` | `5270104f` | `Row` | `Three chord lemma for convex f` | `for x < y < z: (f(y) - f(x))/(y - x) <= (f(z) - f(x))/(z - x) <= (f(z) - f(y))/(z - y)` |
+| 44755 | `0x058C` | `4935eaad` | `Row` | `One-sided derivative bounds for convex f` | `f'(x) <= (f(y) - f(x))/(y - x) <= f'(y) for x < y` |
+| 44756 | `0x058D` | `7f50c108` | `Row` | `Markov inequality for polynomials` | `deg p <= n: max_(\\|x\\|<=1) \\|p'(x)\\| <= n**2*max_(\\|x\\|<=1) \\|p(x)\\|, equality for p = T_n at x = +-1` |
+| 44757 | `0x058E` | `77a5479e` | `Row` | `Bernstein inequality for trigonometric polynomials` | `deg T <= n: max \\|T'(x)\\| <= n*max \\|T(x)\\|, equality for cos(n*x + c)` |
+| 44758 | `0x058F` | `fb068cb1` | `Row` | `Landau-Kolmogorov inequality on the line` | `f, f'' bounded on R: \\|\\|f'\\|\\|_inf**2 <= 2*\\|\\|f\\|\\|_inf*\\|\\|f''\\|\\|_inf, sharp (the constant 2 is attained by a spline)` |
+| 44759 | `0x0590` | `5e52f554` | `Row` | `Taylor remainder bound for the exponential` | `\\|e**x - sum_(k=0..n) x**k/k!\\| <= e**(max(x, 0))*\\|x\\|**(n+1)/(n + 1)!` |
+
+
+#### P407.C02 Differentiation techniques: logarithmic, tower, implicit and Bell polynomial forms (all numerical checks use central differences or complex contour derivatives)  (leaves 44760..44785, 26 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Logarithmic differentiation and power towers** | |
+| 44760 | `0x0591` | `e52d8e65` | `Row` | `Derivative of a general product of power factors` | `d/dx prod_i f_i(x)**(a_i) = prod_i f_i**(a_i) * sum_i a_i*f_i'/f_i, f_i > 0` |
+| 44761 | `0x0592` | `fe1adbb8` | `Row` | `Derivative of x**(x**x)` | `y = x**(x**x): y' = y*x**x*((1 + ln(x))*ln(x) + 1/x), x > 0` |
+| 44762 | `0x0593` | `a15a1f46` | `Row` | `Derivative of the general power tower f**(g**h)` | `y = f**(g**h): y' = y*(g**h*(h'*ln(g) + h*g'/g)*ln(f) + g**h*f'/f), f, g > 0` |
+| 44763 | `0x0594` | `0c351b3b` | `Row` | `Infinite power tower` | `h(x) = x**(x**(x**...)) = x**h, defined for e**(-e) <= x <= e**(1/e): h' = h**2/(x*(1 - h*ln(x)))` |
+| 44764 | `0x0595` | `f00b4818` | `Row` | `Infinite power tower value` | `h(x) = W(-ln(x))/(-ln(x)) with W the Lambert W function, h(sqrt(2)) = 2, h(e**(1/e)) = e` |
+| 44765 | `0x0596` | `77baf43a` | `Row` | `Derivative of x**(1/x)` | `x**(1/x)*(1 - ln(x))/x**2, maximum at x = e where x**(1/x) = e**(1/e)` |
+| 44766 | `0x0597` | `d2d1658b` | `Row` | `Derivative of the nested radical a_n = sqrt(x + a_(n-1)) at its limit` | `a = (1 + sqrt(1 + 4x))/2, a' = 1/sqrt(1 + 4x)` |
+| 44767 | `0x0598` | `f2a2d442` | `Row` | `Derivative of the continued fraction x + 1/(x + 1/(x + ...))` | `y = (x + sqrt(x**2 + 4))/2, y' = y/sqrt(x**2 + 4) = (1 + x/sqrt(x**2 + 4))/2` |
+| | | | | **Implicit differentiation of classical relations** | |
+| 44768 | `0x0599` | `8b9a6419` | `Row` | `Implicit derivative of x**y = y**x` | `y' = (y/x - ln(y))/(x/y - ln(x)) on the branch through (2, 4)` |
+| 44769 | `0x059A` | `9d518e21` | `Row` | `Implicit derivative of x**3 + y**3 = 6*x*y at the point (3, 3)` | `dy/dx = (2*y - x**2)/(y**2 - 2*x) = -1` |
+| 44770 | `0x059B` | `59ca5499` | `Row` | `Implicit derivative of sin(x*y) = x + y` | `y' = (1 - y*cos(x*y))/(x*cos(x*y) - 1) at points on the curve` |
+| 44771 | `0x059C` | `97d3a517` | `Row` | `Implicit second derivative formula` | `F(x, y) = 0: y'' = -(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3` |
+| 44772 | `0x059D` | `c0f1f337` | `Row` | `Derivative of a function defined by an integral equation (Leibniz)` | `y(x) = integral(0..x) sqrt(1 + t**2) dt: y' = sqrt(1 + x**2), y'' = x/sqrt(1 + x**2)` |
+| 44773 | `0x059E` | `29bb0ac7` | `Row` | `Logarithmic derivative of the Gamma function product` | `d/dx ln(Gamma(x)*Gamma(1 - x)) = psi(x) - psi(1 - x) = -pi*cot(pi*x)` |
+| | | | | **Complete Bell polynomials, Faa di Bruno and operator forms of higher derivatives** | |
+| 44774 | `0x059F` | `eeddaf02` | `Row` | `Partial Bell polynomials at x_j = 1` | `B_(n,k)(1, 1, 1, ...) = S(n, k), the Stirling numbers of the second kind` |
+| 44775 | `0x05A0` | `5282fd82` | `Row` | `Partial Bell polynomials at x_j = j!` | `B_(n,k)(1!, 2!, 3!, ...) = L(n, k) = C(n - 1, k - 1)*n!/k! (unsigned Lah numbers)` |
+| 44776 | `0x05A1` | `17734295` | `Row` | `Partial Bell polynomials at x_j = (j - 1)!` | `B_(n,k)(0!, 1!, 2!, ...) = c(n, k), the unsigned Stirling numbers of the first kind` |
+| 44777 | `0x05A2` | `ecfdbf3d` | `Row` | `Faa di Bruno for the exponential` | `d**n/dx**n e**(f(x)) = e**(f(x))*Y_n(f', f'', ..., f^(n)), Y_n = sum_k B_(n,k) the complete Bell polynomial; Y_3 = a_1**3 + 3*a_1*a_2 + a_3` |
+| 44778 | `0x05A3` | `0d4fee5d` | `Row` | `Faa di Bruno with f = ln: d**n/dx**n ln(g(x))` | `sum_(k=1..n) (-1)**(k-1)*(k - 1)!*B_(n,k)(g', g'', ...)/g**k` |
+| 44779 | `0x05A4` | `5a5f33cd` | `Row` | `Higher derivative of an exponential times a function` | `d**n/dx**n (e**(a*x)*f(x)) = e**(a*x)*(D + a)**n f = e**(a*x)*sum_k C(n, k)*a**(n-k)*f^(k)(x)` |
+| 44780 | `0x05A5` | `f118564a` | `Row` | `Bol type identity for the derivative of the inversion` | `d**n/dx**n (x**(n-1)*f(1/x)) = (-1)**n*x**(-n-1)*f^(n)(1/x)` |
+| 44781 | `0x05A6` | `250ee9d7` | `Row` | `Euler operator and falling factorial form` | `x**n*D**n = theta*(theta - 1)*...*(theta - n + 1) and D**n*x**n = (theta + 1)*(theta + 2)*...*(theta + n), theta = x*d/dx` |
+| 44782 | `0x05A7` | `104e56a7` | `Row` | `Stirling-number expansion of the Euler operator` | `theta**n = (x*d/dx)**n = sum_(k=1..n) S(n, k)*x**k*D**k` |
+| 44783 | `0x05A8` | `b413f6d5` | `Row` | `Taylor translation operator` | `e**(a*D) f(x) = f(x + a) for entire f of exponential type; e**(a*D) x**n = sum_k C(n, k)*a**k*x**(n-k) = (x + a)**n` |
+| 44784 | `0x05A9` | `88ff2770` | `Row` | `Gaussian smoothing operator and Hermite polynomials` | `e**(-D**2/2) x**n = He_n(x) (probabilists' Hermite polynomial) and e**(D**2/2) He_n(x) = x**n` |
+| 44785 | `0x05AA` | `71a8500b` | `Row` | `Commutator rules` | `[D, x] = 1, [D**n, x] = n*D**(n-1), [D, f(x)] = f'(x), [theta, x**k*D**m] = (k - m)*x**k*D**m` |
+
+
+#### P407.C03 Derivatives of exotic named functions and pathological examples  (leaves 44786..44798, 13 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Smooth named functions** | |
+| 44786 | `0x05AB` | `63c4a5de` | `Row` | `Gudermannian function` | `gd(x) = 2*arctan(tanh(x/2)) = arctan(sinh(x)): gd' = sech(x); inverse gd^(-1)(t) = ln(tan(pi/4 + t/2)) with derivative sec(t)` |
+| 44787 | `0x05AC` | `7adbce43` | `Row` | `Normalized sinc function` | `d/dx sin(pi*x)/(pi*x) = (cos(pi*x) - sinc(pi*x))/x, x != 0` |
+| 44788 | `0x05AD` | `e2bd8deb` | `Row` | `Inverse error function` | `d/dy erfinv(y) = (sqrt(pi)/2)*e**(erfinv(y)**2), \\|y\\| < 1` |
+| 44789 | `0x05AE` | `7ae36ab8` | `Row` | `Smoothstep polynomials` | `S_1(x) = 3*x**2 - 2*x**3 has S_1' = 6*x*(1 - x); S_2(x) = 6*x**5 - 15*x**4 + 10*x**3 has S_2' = 30*x**2*(1 - x)**2` |
+| 44790 | `0x05AF` | `6db10b14` | `Row` | `Standard bump function` | `phi(x) = e**(-1/(1 - x**2)) for \\|x\\| < 1, else 0: C-infinity with all derivatives 0 at x = +-1; phi'(x) = -2*x*phi(x)/(1 - x**2)**2` |
+| 44791 | `0x05B0` | `0f746475` | `Row` | `Flat function e**(-1/x)` | `f(x) = e**(-1/x) for x > 0, f(x) = 0 for x <= 0 is C-infinity with f^(n)(0) = 0 for every n; f^(n)(x) = P_n(1/x)*e**(-1/x) with P_(n+1)(t) = t**2*(P_n(t) - P_n'(t)), P_0 = 1` |
+| 44792 | `0x05B1` | `b08ea5ee` | `Row` | `Derivative of the sigmoid-type tanh(x/2) relation` | `sigma(x) = 1/(1 + e**(-x)) = (1 + tanh(x/2))/2, sigma' = sigma*(1 - sigma), sigma'' = sigma*(1 - sigma)*(1 - 2*sigma)` |
+| | | | | **Nowhere differentiable and singular functions** | |
+| 44793 | `0x05B2` | `73653256` | `Row` | `Takagi function` | `T(x) = sum_(n>=0) dist(2**n*x, Z)/2**n: continuous, nowhere differentiable, T(1/2) = 1/2, max T = 2/3` |
+| 44794 | `0x05B3` | `84b3be1d` | `Row` | `Riemann function` | `R(x) = sum_(n>=1) sin(n**2*x)/n**2 is differentiable exactly at x in pi*Q with odd numerator and denominator and at no other point (Hardy, Gerver, Itatsu)` |
+| 44795 | `0x05B4` | `c981379f` | `Row` | `Minkowski question-mark function` | `?(x) is continuous, strictly increasing, with ?'(x) = 0 almost everywhere (Salem), ?(1/2) = 1/2, ?(1/3) = 1/4, ?(2/3) = 3/4` |
+| 44796 | `0x05B5` | `349902fb` | `Row` | `Thomae function` | `t(x) = 1/q for x = p/q in lowest terms, t(x) = 0 for irrational x: continuous exactly at the irrationals and differentiable nowhere` |
+| 44797 | `0x05B6` | `7ee62b5c` | `Row` | `Volterra function` | `V is differentiable everywhere with bounded derivative, V' is not Riemann integrable (the discontinuity set of V' has positive measure)` |
+| 44798 | `0x05B7` | `6586d873` | `Row` | `Differentiability of f(x) = x**2*sin(1/x**2)` | `f'(0) = 0 but f' is unbounded near 0, so f' is not Lebesgue integrable on [0, 1] in the usual sense` |
+
+
+### Part P408 — Fractional integrals and derivatives of standard functions, Mittag-Leffler special values, q-derivatives and Jackson integrals, finite differences of named functions  (leaves 44799..44846)
+
+
+#### P408.C01 Riemann-Liouville and Caputo operators of standard functions (I**a f(x) = (1/Gamma(a))*integral(0..x) (x - t)**(a - 1)*f(t) dt, lower terminal 0, 0 < a < 1; e_(a,b) the Mittag-Leffler function)  (leaves 44799..44816, 18 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fractional integrals (Riemann-Liouville, lower terminal 0)** | |
+| 44799 | `0x05B8` | `a4418839` | `Row` | `Fractional integral of the exponential` | `I**a e**(lambda*x) = x**a*E_(1,a+1)(lambda*x)` |
+| 44800 | `0x05B9` | `82ff0302` | `Row` | `Fractional integral of sine` | `I**a sin(omega*x) = omega*x**(a+1)*E_(2,a+2)(-omega**2*x**2)` |
+| 44801 | `0x05BA` | `4c6939ac` | `Row` | `Fractional integral of cosine` | `I**a cos(omega*x) = x**a*E_(2,a+1)(-omega**2*x**2)` |
+| 44802 | `0x05BB` | `c98d133f` | `Row` | `Fractional integral of sinh and cosh` | `I**a sinh(omega*x) = omega*x**(a+1)*E_(2,a+2)(omega**2*x**2), I**a cosh(omega*x) = x**a*E_(2,a+1)(omega**2*x**2)` |
+| 44803 | `0x05BC` | `763c12f7` | `Row` | `Fractional integral of a power times an exponential` | `I**a (x**b*e**(lambda*x)) = Gamma(b + 1)/Gamma(a + b + 1)*x**(a + b)*1F1(b + 1; a + b + 1; lambda*x), b > -1` |
+| 44804 | `0x05BD` | `339684e3` | `Row` | `Fractional integral of a power` | `I**a x**b = Gamma(b + 1)/Gamma(a + b + 1)*x**(a + b), b > -1` |
+| 44805 | `0x05BE` | `b717341a` | `Row` | `Semigroup property of fractional integrals` | `I**a I**b f = I**(a + b) f; for f(x) = x: I**(0.3) I**(0.4) x = x**(1.7)/Gamma(2.7)` |
+| 44806 | `0x05BF` | `9b6cf106` | `Row` | `Half-order fractional integrals of 1 and x` | `I**(1/2) 1 = 2*sqrt(x/pi), I**(1/2) x = 4*x**(3/2)/(3*sqrt(pi))` |
+| | | | | **Caputo derivatives (0 < a < 1, C D**a f = I**(1 - a) f')** | |
+| 44807 | `0x05C0` | `b8b764a9` | `Row` | `Caputo derivative of the exponential` | `C D**a e**(lambda*x) = lambda*x**(1 - a)*E_(1,2-a)(lambda*x)` |
+| 44808 | `0x05C1` | `dde4aa12` | `Row` | `Caputo derivative of sine` | `C D**a sin(omega*x) = omega*x**(1 - a)*E_(2,2-a)(-omega**2*x**2)` |
+| 44809 | `0x05C2` | `4f68297c` | `Row` | `Caputo derivative of cosine` | `C D**a cos(omega*x) = -omega**2*x**(2 - a)*E_(2,3-a)(-omega**2*x**2)` |
+| 44810 | `0x05C3` | `088af72c` | `Row` | `Caputo derivative of a quadratic` | `C D**a x**2 = 2*x**(2 - a)/Gamma(3 - a); C D**a of a constant is 0` |
+| 44811 | `0x05C4` | `1cab2d33` | `Row` | `Caputo derivative of a power` | `C D**a x**b = Gamma(b + 1)/Gamma(b + 1 - a)*x**(b - a) for b > 0 (b = 0 gives 0)` |
+| 44812 | `0x05C5` | `da787953` | `Row` | `Caputo-Riemann-Liouville difference` | `R D**a f(x) = C D**a f(x) + f(0)*x**(-a)/Gamma(1 - a), 0 < a < 1` |
+| | | | | **Mittag-Leffler function: special values and relations** | |
+| 44813 | `0x05C6` | `388392cb` | `Row` | `Mittag-Leffler at integer index` | `E_(2,1)(z**2) = cosh(z), E_(2,2)(z**2) = sinh(z)/z, E_(1,3)(z) = (e**z - 1 - z)/z**2` |
+| 44814 | `0x05C7` | `e1ce7136` | `Row` | `Mittag-Leffler with index 3 and 4` | `E_(3,1)(z) = (1/3)*(e**(w) + 2*e**(-w/2)*cos(sqrt(3)*w/2)), w = z**(1/3); E_(4,1)(z) = (cos(z**(1/4)) + cosh(z**(1/4)))/2 for z > 0` |
+| 44815 | `0x05C8` | `8c356901` | `Row` | `Mittag-Leffler differentiation relation` | `E_(a,b)(z) = b*E_(a,b+1)(z) + a*z*d/dz E_(a,b+1)(z)` |
+| 44816 | `0x05C9` | `0301769e` | `Row` | `Large-argument decay of E_(a,1)(-x)` | `E_(a,1)(-x) ~ 1/(Gamma(1 - a)*x) as x -> +inf for 0 < a < 1 (algebraic decay; for a = 1/2 the left side is e**(x**2)*erfc(x))` |
+
+
+#### P408.C02 q-derivatives and Jackson integrals of standard functions (D_q f(x) = (f(q*x) - f(x))/((q - 1)*x), 0 < q < 1, [n]_q = (1 - q**n)/(1 - q); numerical checks at q = 0.4)  (leaves 44817..44830, 14 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Jackson derivative of named functions** | |
+| 44817 | `0x05CA` | `79060b22` | `Row` | `D_q of a real power` | `D_q x**m = [m]_q*x**(m - 1) for every real m; for m = -1, [-1]_q = -1/q and D_q (1/x) = -1/(q*x**2)` |
+| 44818 | `0x05CB` | `5cae3f28` | `Row` | `D_q of the logarithm` | `D_q ln(x) = ln(q)/((q - 1)*x)` |
+| 44819 | `0x05CC` | `2ec7ee3a` | `Row` | `D_q of the q-exponential e_q(x) = 1/(x; q)_inf` | `D_q e_q(x) = e_q(x)/(1 - q), \\|x\\| < 1` |
+| 44820 | `0x05CD` | `92eea493` | `Row` | `D_q of the q-exponential E_q(x) = (-x; q)_inf` | `D_q E_q(x) = E_q(q*x)/(1 - q)` |
+| 44821 | `0x05CE` | `b5e559e7` | `Row` | `D_q of the infinite q-Pochhammer symbol` | `D_q (x; q)_inf = -(q*x; q)_inf/(1 - q)` |
+| 44822 | `0x05CF` | `c388072c` | `Row` | `Product of the two q-exponentials` | `e_q(x)*E_q(-x) = 1 for \\|x\\| < 1` |
+| 44823 | `0x05D0` | `b5404118` | `Row` | `q-chain rule for a power substitution` | `D_q [f(x**a)] = [a]_q*x**(a - 1)*(D_(q**a) f)(x**a), a > 0` |
+| 44824 | `0x05D1` | `189cd558` | `Row` | `D_q of a scaled argument` | `D_q [f(c*x)] = c*(D_q f)(c*x)` |
+| 44825 | `0x05D2` | `e66616b8` | `Row` | `D_q of a finite q-Pochhammer symbol` | `D_q (x; q)_n = -[n]_q*(q*x; q)_(n-1)` |
+| 44826 | `0x05D3` | `079fed5b` | `Row` | `Jackson integral of a power` | `integral(0..1) x**m d_q x = (1 - q)*sum_(k>=0) q**(k*(m + 1)) = 1/[m + 1]_q for m > -1` |
+| 44827 | `0x05D4` | `020bfc72` | `Row` | `q-fundamental theorem` | `integral(0..x) D_q f(t) d_q t = f(x) - f(0) for f continuous at 0` |
+| 44828 | `0x05D5` | `c535e11c` | `Row` | `q-integration by parts` | `integral(0..x) f(t)*D_q g(t) d_q t = [f g]_0^x - integral(0..x) g(q*t)*D_q f(t) d_q t` |
+| 44829 | `0x05D6` | `fc52b4d6` | `Row` | `q-number limits` | `[n]_q -> n as q -> 1, and [n]_q -> 1/(1 - q) as n -> inf for 0 < q < 1` |
+| 44830 | `0x05D7` | `86b21e4c` | `Row` | `q-factorial and q-binomial relation` | `[n]_q! = prod_(k=1..n) [k]_q = (q; q)_n/(1 - q)**n and [n choose k]_q = [n]_q!/([k]_q!*[n - k]_q!)` |
+
+
+#### P408.C03 Finite differences of named functions (Delta f(x) = f(x + 1) - f(x), Delta_h f(x) = f(x + h) - f(x), nabla, central delta)  (leaves 44831..44846, 16 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Differences of gamma-type and trigonometric functions** | |
+| 44831 | `0x05D8` | `c05f97f4` | `Row` | `Delta of the Gamma function` | `Delta Gamma(x) = (x - 1)*Gamma(x), x > 0` |
+| 44832 | `0x05D9` | `517b204f` | `Row` | `Delta of a Gamma ratio` | `Delta [Gamma(x + a)/Gamma(x + b)] = (a - b)*Gamma(x + a)/Gamma(x + b + 1)` |
+| 44833 | `0x05DA` | `867d9f3b` | `Row` | `Delta of ln Gamma and of the Hurwitz zeta function` | `Delta ln Gamma(x) = ln(x); Delta zeta(s, x) = -x**(-s)` |
+| 44834 | `0x05DB` | `ca8f3249` | `Row` | `Delta of sine and cosine` | `Delta sin(a*x + b) = 2*sin(a/2)*cos(a*x + b + a/2); Delta cos(a*x + b) = -2*sin(a/2)*sin(a*x + b + a/2)` |
+| 44835 | `0x05DC` | `7a6b69fb` | `Row` | `n-th difference of sine` | `Delta**n sin(a*x + b) = (2*sin(a/2))**n*sin(a*x + b + n*(a + pi)/2)` |
+| 44836 | `0x05DD` | `6e39ace1` | `Row` | `Central difference of sine` | `delta_h**2 sin(x) = f(x + h) - 2*f(x) + f(x - h) = -4*sin(h/2)**2*sin(x); mu*delta_h sin(x) = sin(h)*cos(x)` |
+| 44837 | `0x05DE` | `9a9d95fe` | `Row` | `Difference of an alternating-sign factor` | `Delta [(-1)**x*f(x)] = (-1)**(x + 1)*(f(x + 1) + f(x)), x integer` |
+| 44838 | `0x05DF` | `f0d7a889` | `Row` | `n-th difference of the monomial` | `Delta_h**n x**n = n!*h**n for all x; Delta_h**(n+1) x**n = 0` |
+| 44839 | `0x05E0` | `e469de9a` | `Row` | `Mean value theorem for differences` | `Delta_h**n f(x) = h**n*f^(n)(xi) for some xi in (x, x + n*h); for f = e**x, 1 < (e**h - 1)**n/h**n < e**(n*h)` |
+| | | | | **Newton series and summation formulas** | |
+| 44840 | `0x05E1` | `8531bba0` | `Row` | `Newton series of the exponential` | `a**x = sum_(k>=0) (a - 1)**k*C(x, k) for integer x >= 0 and all real a` |
+| 44841 | `0x05E2` | `13491d83` | `Row` | `Newton series of monomials` | `x**n = sum_(k=0..n) k!*S(n, k)*C(x, k)` |
+| 44842 | `0x05E3` | `4c55ad7b` | `Row` | `Bernoulli numbers from Stirling numbers` | `B_n = sum_(k=0..n) (-1)**k*k!*S(n, k)/(k + 1) with B_1 = -1/2` |
+| 44843 | `0x05E4` | `403e5c60` | `Row` | `Hockey-stick summation` | `sum_(k=0..n-1) C(a + k, m) = C(a + n, m + 1) - C(a, m + 1) for real a` |
+| 44844 | `0x05E5` | `6fe7b1ec` | `Row` | `Summation of a Gamma ratio` | `sum_(k=0..n-1) Gamma(k + a)/Gamma(k + b) = (Gamma(n + a)/Gamma(n + b - 1) - Gamma(a)/Gamma(b - 1))/(a - b + 1), a - b + 1 != 0` |
+| 44845 | `0x05E6` | `164fe204` | `Row` | `Sum of k*k!` | `sum_(k=1..n) k*k! = (n + 1)! - 1 (Delta (k)! = k*k!)` |
+| 44846 | `0x05E7` | `863e5ec9` | `Row` | `Indefinite sum of the Fibonacci numbers` | `sum_(k=1..n) F_k = F_(n+2) - 1, and Delta F_(n+2) = F_(n+1)` |
+
+
+### Part P409 — Fast derivative methods: forward and reverse cost, complex step, implicit and adjoint differentiation, non-smooth and black-box gradients, Hessian-free second order, jets, sparsity and checkpointing  (leaves 44847..44883)
+
+
+#### P409.C01 Methods for exact or near-exact derivatives of explicit, implicit and non-smooth programs at low compute and memory; numerical checks cover the worked examples, the implicit-function formulas, complex step, Hessian-vector products, Spsa, the straight-through surrogate, jets, coloring and the exponent-polynomial errors; cost statements are standard literature results  (leaves 44847..44883, 37 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cost and memory of the AD modes** | |
+| 44847 | `0x05E8` | `c826813e` | `Row` | `Forward-mode AD cost` | `one Jacobian-vector product costs a small constant multiple of one evaluation of f and no tape; the full Jacobian of f: R**n -> R**m needs n passes, one per seed direction e_i` |
+| 44848 | `0x05E9` | `038b13cf` | `Row` | `Reverse-mode AD cost` | `one vector-Jacobian product costs a small constant multiple of one evaluation of f (Baur-Strassen: the gradient of a scalar function costs at most 4 times its arithmetic operations, independent of n); the full Jacobian needs m passes; memory grows with the recorded intermediates unless checkpointed` |
+| 44849 | `0x05EA` | `97aa8035` | `Row` | `Mode choice by shape` | `forward mode when n <= m (tall Jacobian), reverse mode when m < n (wide Jacobian, scalar loss with many parameters), mixed or sparse-coloured modes in between` |
+| 44850 | `0x05EB` | `0b259de3` | `Row` | `Seeded forward pass` | `seeding the tangent with v returns the Jacobian-vector product J v; seeding with e_i returns column i of the Jacobian` |
+| 44851 | `0x05EC` | `bd744f40` | `Row` | `Seeded reverse pass` | `seeding the output adjoint with w returns the vector-Jacobian product w**T J; seeding 1 for a scalar output returns the gradient` |
+| 44852 | `0x05ED` | `007eb30d` | `Row` | `Dual number register layout` | `a dual number (u, du) stored as one 128-bit vector [primal, tangent]; addition is one packed add, multiplication (u*v, u*dv + du*v) needs a lane swap, two packed multiplies and one add` |
+| 44853 | `0x05EE` | `9bc8b8e9` | `Row` | `Dual number division` | `(u, du)/(v, dv) = (u/v, (du*v - u*dv)/v**2)` |
+| | | | | **Complex-step differentiation** | |
+| 44854 | `0x05EF` | `fabe3485` | `Row` | `Complex-step derivative` | `f'(x) = Im f(x + i h)/h + h**2 f'''(x)/6 + ..., no subtraction in the numerator, so h = 1e-100 gives full double precision from one complex evaluation` |
+| 44855 | `0x05F0` | `2b5ca332` | `Row` | `Complex-step example` | `f(x) = e**x sin(x) at x = 1: complex step gives 3.7560492270947 (error 4e-16) while forward differences with h = 1e-8 have error 2.2e-8` |
+| 44856 | `0x05F1` | `97050f8c` | `Row` | `Complex-step requirements` | `f analytic and evaluated with complex arithmetic; operations such as abs, max, comparisons or conjugation that use only the real part break it; gradient of n inputs needs n complex evaluations` |
+| | | | | **Implicit function differentiation** | |
+| 44857 | `0x05F2` | `7c57ed06` | `Row` | `Implicit function theorem, scalar` | `F(x, y) = 0 with F_y != 0 at the root: dy/dx = -F_x/F_y, both partials from one dual-number evaluation each; cost independent of how many solver iterations found y` |
+| 44858 | `0x05F3` | `e2ef1ef5` | `Row` | `Implicit function theorem, vector` | `F(x, y) = 0, F_y invertible: dy/dx = -F_y**(-1) F_x` |
+| 44859 | `0x05F4` | `e7f9f43f` | `Row` | `Adjoint form for a scalar objective` | `for L(x, y(x)) solve F_y**T lambda = L_y**T once, then dL/dx = L_x - lambda**T F_x with one vector-Jacobian product; no matrix inverse and no stored solver iterates` |
+| 44860 | `0x05F5` | `eb8fcada` | `Row` | `Implicit example with a corrected root` | `F = y**3 + y sin(x) - x**2 = 0 at x = 1 has the root y = 0.7286498 (Newton) and dy/dx = -(y cos x - 2x)/(3 y**2 + sin x) = 0.6598750, equal to the finite-difference value; the root 0.6823278 belongs to y**3 + y - 1 = 0 and gives F = -0.108 here` |
+| 44861 | `0x05F6` | `a4a51c65` | `Row` | `Implicit example y**3 + y = x` | `dy/dx = 1/(3 y**2 + 1); at x = 2 the root is y = 1 and dy/dx = 1/4` |
+| 44862 | `0x05F7` | `f34bdaae` | `Row` | `No differentiation through solver loops` | `storing every Newton step costs memory proportional to the iteration count; the implicit formula needs only the converged root and a residual-small error in y gives a first-order error in the derivative` |
+| 44863 | `0x05F8` | `30bab143` | `Row` | `Matrix-free adjoint solve` | `solve F_y**T lambda = L_y**T by GMRES (or conjugate gradients when F_y is symmetric positive definite) with the matrix-vector product u -> F_y**T u supplied by a vector-Jacobian product; k Krylov iterations cost k such products and F_y is never formed` |
+| 44864 | `0x05F9` | `54c3e513` | `Row` | `Fixed-point differentiation` | `y = G(x, y): (I - G_y)**T lambda = L_y**T and dL/dx = L_x + lambda**T G_x; the Neumann series lambda = sum_k (G_y**T)**k L_y**T converges when the spectral radius of G_y is below 1` |
+| 44865 | `0x05FA` | `4693860e` | `Row` | `Richardson adjoint iteration` | `lambda_(k+1) = lambda_k - alpha (F_y**T lambda_k - L_y**T) converges iff the spectral radius of I - alpha F_y**T is below 1; a fixed count of steps with fixed alpha has no general guarantee` |
+| | | | | **Non-smooth, discrete and black-box functions** | |
+| 44866 | `0x05FB` | `14fe1aca` | `Row` | `Branching programs` | `forward and reverse AD differentiate the executed branch; at a switching point they return one element of the Clarke subdifferential (a convention)` |
+| 44867 | `0x05FC` | `365ab72f` | `Row` | `Step and argmax gradients` | `the exact derivative of a step, round or argmax is 0 almost everywhere, which stalls gradient methods and motivates surrogates` |
+| 44868 | `0x05FD` | `70c3d38f` | `Row` | `Straight-through estimator` | `forward pass keeps the exact discrete function, backward pass replaces its derivative by a smooth surrogate s(x); a biased but useful estimator, not a derivative` |
+| 44869 | `0x05FE` | `1c54ca0d` | `Row` | `Rational step surrogate` | `s(x) = beta/(1 + abs(beta x))**2 is the derivative of beta x/(1 + abs(beta x)), whose range is (-1, 1); for a step with range (0, 1) the matching smoothing 0.5 (1 + beta x/(1 + abs(beta x))) has surrogate 0.5 beta/(1 + abs(beta x))**2, half as large (checked at beta = 10)` |
+| 44870 | `0x05FF` | `97175ba0` | `Row` | `SPSA gradient estimate` | `g_i = (f(x + c d) - f(x - c d))/(2 c d_i) with Rademacher d_i = +-1: two evaluations for any dimension n; E g_i = df/dx_i + O(c**2)` |
+| 44871 | `0x0600` | `951480cd` | `Row` | `SPSA variance` | `a single sample has error sum_(j != i) (df/dx_j) d_j/d_i, so its mean-square error is sum_(j != i) (df/dx_j)**2 and averaging over samples is needed (checked on a 3-variable example against the exact enumeration of all sign vectors)` |
+| | | | | **Second order without the Hessian** | |
+| 44872 | `0x0601` | `1b5f4fe7` | `Row` | `Hessian-vector product` | `H v = d/dt grad f(x + t v) at t = 0, computed as a forward-mode derivative of the reverse-mode gradient ("forward-over-reverse"); memory O(n), cost a constant multiple of one gradient; checked against finite differences of the gradient to 2e-10` |
+| 44873 | `0x0602` | `1a40f854` | `Row` | `Dense Hessian memory` | `n variables need n**2 doubles: 10**6 variables need 8 TB` |
+| 44874 | `0x0603` | `384c7f52` | `Row` | `Matrix-free second-order methods` | `Newton-CG, trust-region and Lanczos eigenvalue estimates need only products H v, never the matrix` |
+| 44875 | `0x0604` | `ae2d71b7` | `Row` | `Sparse Hessian by colouring` | `group columns with disjoint row patterns into p colours; p Hessian-vector products with colour-indicator seeds recover all entries; a tridiagonal Hessian needs 3 colours (checked exact recovery)` |
+| 44876 | `0x0605` | `cc480b77` | `Row` | `Sparse Jacobian by colouring` | `structurally orthogonal column groups: p forward passes recover the whole Jacobian; the number of colours is at least the largest row count` |
+| | | | | **Taylor jets and checkpointing** | |
+| 44877 | `0x0606` | `7991cb35` | `Row` | `Taylor jet propagation` | `carry the truncated series u(t) = u_0 + u_1 t + ... + u_K t**K through the program; the k-th directional derivative is D**k f(x)[v, ..., v] = k! times the coefficient of t**k in f(x + t v)` |
+| 44878 | `0x0607` | `2e171a87` | `Row` | `Jet recurrences for exp, sin and cos` | `e = exp(u): e_k = (1/k) sum_(j=1..k) j u_j e_(k-j); s = sin u, c = cos u: s_k = (1/k) sum_(j=1..k) j u_j c_(k-j), c_k = -(1/k) sum_(j=1..k) j u_j s_(k-j)` |
+| 44879 | `0x0608` | `14a4440d` | `Row` | `Jet recurrence for log and product` | `l = log u: l_k = (u_k - (1/k) sum_(j=1..k-1) j l_j u_(k-j))/u_0; product: Cauchy convolution (u v)_k = sum_j u_j v_(k-j)` |
+| 44880 | `0x0609` | `34b4a18b` | `Row` | `Jet cost versus nested duals` | `one jet operation costs O(K**2) (O(K log K) with FFT convolution) against exponential growth in K for nested dual numbers` |
+| 44881 | `0x060A` | `1236c566` | `Row` | `Binomial checkpointing` | `with s snapshots and each step recomputed at most r times, an adjoint sweep over up to C(s + r, s) steps is possible (Griewank-Walther); s = 20, r = 8 covers C(28, 8) = 3108105 steps` |
+| 44882 | `0x060B` | `52324751` | `Row` | `Checkpointing overhead` | `logarithmic memory costs a logarithmic factor of extra forward steps; a claimed overhead below 30 percent for log memory is not supported by this bound` |
+| 44883 | `0x060C` | `e525335f` | `Row` | `Uniform checkpointing` | `storing every sqrt(N)-th state uses about 2 sqrt(N) states and one extra forward sweep` |
+
+
+### Part P410 — Compiler-level automatic differentiation: Ssa adjoint rules, native dual types, register allocation and code emission  (leaves 44884..44910)
+
+
+#### P410.C01 Source-transformation AD inside a compiler, with exact rules and checked numerical facts for exp range reduction; machine-encoding rows are standard architecture facts  (leaves 44884..44910, 27 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Source transformation** | |
+| 44884 | `0x215A` | `749c8dc5` | `Row` | `Source-to-source reverse mode` | `the program is differentiated after optimisation (Enzyme on LLVM IR, Tapenade, JAX/XLA): loops and branches are replayed as executed with no runtime tape objects` |
+| 44885 | `0x215B` | `8f8b299b` | `Row` | `Adjoint rules for SSA arithmetic` | `y = x1 + x2: x1b += yb, x2b += yb; y = x1 - x2: x1b += yb, x2b -= yb; y = x1*x2: x1b += yb*x2, x2b += yb*x1; y = x1/x2: x1b += yb/x2, x2b -= yb*y/x2` |
+| 44886 | `0x215C` | `311dbffe` | `Row` | `Adjoint rules for SSA elementary functions` | `y = sin x: xb += yb cos x; y = exp x: xb += yb y; y = log x: xb += yb/x; y = sqrt x: xb += yb/(2 y); y = max(x1, x2): the adjoint goes to the selected operand` |
+| 44887 | `0x215D` | `d85aaae5` | `Row` | `Reverse sweep order` | `process instructions in reverse topological order; phi nodes become adjoint selects on the taken edge; adjoints accumulate with +=` |
+| 44888 | `0x215E` | `476062ce` | `Row` | `Activity analysis` | `only values that depend on an input and influence an output receive adjoints; the rest is dropped` |
+| 44889 | `0x215F` | `5e3fe904` | `Row` | `Skipping zero adjoints` | `skipping an instruction when its adjoint is exactly 0 saves work but also drops NaN and infinity propagation from the other operand` |
+| 44890 | `0x2160` | `91ab8c8e` | `Row` | `Cleanup after the AD pass` | `constant folding, dead-code elimination and common-subexpression elimination remove the many 1.0*x and 0.0 + y terms the transform emits` |
+| 44891 | `0x2161` | `c29aec13` | `Row` | `Implicit-solve intrinsic` | `a function marked implicit with residual F(x, y) is differentiated by ignoring its solver loop and emitting the implicit-function-theorem adjoint at the return site` |
+| 44892 | `0x2162` | `17016522` | `Row` | `Forward-over-reverse by type promotion` | `run the reverse pass to get the gradient program, retype its values from real to dual, seed the inputs with (x_i, v_i): every output carries (gradient, Hessian-vector product) in one pass` |
+| | | | | **Representation and code generation** | |
+| 44893 | `0x2163` | `59dbeb4a` | `Row` | `Eight-byte SSA instruction` | `opcode u8, type u8, dst u16, src1 u16, src2 u16 = 8 bytes: 65536 virtual registers, 8 instructions per 64-byte cache line` |
+| 44894 | `0x2164` | `ecf8b729` | `Row` | `Linear-scan register allocation` | `one pass in O(N) after a backward pass computing each value's last use; a 16-bit free mask with trailing-zero count to take a register and bit-set to release it` |
+| 44895 | `0x2165` | `c4ec4f90` | `Row` | `Spill requirement` | `when no register is free a correct allocator must store one live value and reload it later; reusing a physical register without saving its owner loses that value` |
+| 44896 | `0x2166` | `3e6a58af` | `Row` | `Exponential by range reduction` | `exp(u) = 2**n exp(f) with n = round(u log2 e) and f = u - n ln 2 in [-ln 2/2, ln 2/2]; 2**n is built from the exponent field (n + 1023) shifted left by 52` |
+| 44897 | `0x2167` | `74f205f8` | `Row` | `Accuracy of the Taylor polynomial on the reduced range` | `maximum relative error on \|f\| <= ln 2/2: degree 4 gives 5.6e-5, degree 5 gives 3.2e-6, degree 6 gives 1.6e-7, degree 7 gives 7.0e-9, degree 10 gives 3.0e-13, degree 11 gives 8.7e-15 (checked), so a degree-4 polynomial is not double precision` |
+| 44898 | `0x2168` | `99f7a7c2` | `Row` | `Dual exponential` | `(u, du) -> (exp u, exp(u) du)` |
+| 44899 | `0x2169` | `53ac9801` | `Row` | `ELF64 header sizes` | `ELF header 64 bytes plus one 56-byte program header = 120 bytes; e_machine 0x3E x86-64, 0xB7 AArch64, 0xF3 RISC-V; RISC-V e_flags 0x5 = compressed instructions plus the double-float ABI` |
+| 44900 | `0x216A` | `975c65a2` | `Row` | `Fixed-width encodings` | `AArch64 and RISC-V use 32-bit words built by OR-ing register fields into an opcode template; AArch64 Rm at bit 16, Rn at bit 5, Rd at bit 0; RISC-V rs2 at bit 20, rs1 at bit 15, rd at bit 7` |
+| 44901 | `0x216B` | `b030f4bf` | `Row` | `Floating add and multiply encodings` | `AArch64 fadd d = 0x1E602800, fmul d = 0x1E600800 (plus fields); RISC-V fadd.d = 0x02007053, fmul.d = 0x12007053 (plus fields); x86-64 addsd = F2 0F 58 /r, mulsd = F2 0F 59 /r, addpd = 66 0F 58 /r, ret = C3` |
+| 44902 | `0x216C` | `b1fb3a79` | `Row` | `Bootstrap fixed point` | `a self-hosting compiler is verified by compiling its own source twice more: the stage-2 and stage-3 binaries must have equal hashes` |
+| | | | | **Dispatch of derivative method by function class** | |
+| 44903 | `0x216D` | `e01480a7` | `Row` | `Explicit univariate function` | `forward dual pass, one evaluation, O(1) extra memory` |
+| 44904 | `0x216E` | `81b16fa0` | `Row` | `Explicit multivariate, tall Jacobian` | `forward passes, one per input direction (or one wide SIMD pass)` |
+| 44905 | `0x216F` | `0bd5579c` | `Row` | `Explicit multivariate, wide Jacobian` | `one forward plus one reverse pass, memory for intermediates or checkpoints` |
+| 44906 | `0x2170` | `5af45ebc` | `Row` | `Implicit univariate` | `untracked Newton loop, then two dual evaluations and one division` |
+| 44907 | `0x2171` | `f2503615` | `Row` | `Implicit multivariate` | `untracked solver, then matrix-free adjoint solve and one vector-Jacobian product` |
+| 44908 | `0x2172` | `d5869a66` | `Row` | `Higher order` | `Hessian-vector products by forward-over-reverse, k-th order by Taylor jets` |
+| 44909 | `0x2173` | `37a72cd9` | `Row` | `Discontinuous or piecewise` | `active branch plus subgradient convention or a straight-through surrogate` |
+| 44910 | `0x2174` | `2e085e9f` | `Row` | `Black-box analytic` | `complex step; black-box noisy: SPSA or finite differences with averaging` |
 
 
 # 17. REGENERATION
