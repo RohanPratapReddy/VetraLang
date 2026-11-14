@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 40629 entries** of [`derivatives.md`](./derivatives.md) (39292 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 42584 entries** of [`derivatives.md`](./derivatives.md) (41247 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(40629 entries, source of truth)"]
+    CAT["derivatives.md<br/>(42584 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 328 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 681 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2052 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 40629 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 363 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 716 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2196 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 42584 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3062**.
+Total branch records (levels 1-3 plus root): **3276**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 39292 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41247 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 340172 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 357604 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **40629** |
-| Branch records `B` | root + parts + chapters + groups | **3062** |
-| Hot leaf array | `8 * N` bytes | **325032 B** |
-| Branch records | `16 * B` bytes | **48992 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **291180 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **665204 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4060719 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1438287 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 39852 distinct, 1467 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **42584** |
+| Branch records `B` | root + parts + chapters + groups | **3276** |
+| Hot leaf array | `8 * N` bytes | **340672 B** |
+| Branch records | `16 * B` bytes | **52416 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **305188 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **698276 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 4314523 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1531567 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 41766 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `665204` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`340172` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `698276` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`357604` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 40629 leaves have **9074 distinct derived head symbols**; the mean head-bucket size is **4.48** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (265), `Space` (234), `Derivative` (177). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 42584 leaves have **9410 distinct derived head symbols**; the mean head-bucket size is **4.53** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (370), `aten` (367), `x` (285), `Euler` (275), `Space` (234), `Number` (209). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (40629); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (42584); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(40629u32, t.$_leaf_count_$);                 # 39292 rows + 1337 rule lines
-    assert_eq(3062u32, t.$_branch_count_$);                # root + 328 parts + 681 chapters + 2052 groups
+    assert_eq(42584u32, t.$_leaf_count_$);                 # 41247 rows + 1337 rule lines
+    assert_eq(3276u32, t.$_branch_count_$);                # root + 363 parts + 716 chapters + 2196 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 40629u32), all);
+    assert_eq((0u32, 42584u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2027,17 +2027,87 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P327.C01 | Rules | 40577 | 40617 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P328** | **Riemannian and Lorentzian named metrics II: warped products, static metrics, Kaluza-Klein reduction, Taub-Nut, homogeneous cosmologies, conformally flat families (machine-checked)** | 40617 | 40629 | 12 |  |  |  |  |
 | P328.C01 | Rules | 40617 | 40629 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P329** | **Group theory I: basic theorems, actions, Sylow, series, classification statements** | 40629 | 40715 | 86 |  |  |  |  |
+| P329.C01 | General finite and abstract group theory (G a group, H, N subgroups, N normal; statements are standard theorems with their hypotheses) | 40629 | 40715 | 86 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P330** | **Group theory II: cyclic, abelian, dihedral, quaternion, symmetric and alternating groups** | 40715 | 40795 | 80 |  |  |  |  |
+| P330.C01 | Named groups and their structure (n, k positive integers; counts machine-checked by brute force for small n where noted) | 40715 | 40795 | 80 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P331** | **Group theory III: matrix groups over finite fields, groups of Lie type, sporadic groups, free and presented groups** | 40795 | 40877 | 82 |  |  |  |  |
+| P331.C01 | Orders and structure of linear groups over F_q (q a prime power) and named finite simple groups; sporadic orders cross-checked against the Wikipedia Sporadic group table | 40795 | 40877 | 82 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P332** | **Representation and character theory of finite groups** | 40877 | 40953 | 76 |  |  |  |  |
+| P332.C01 | Complex representations of a finite group G (characters chi, irreducibles chi_1..chi_k, k = number of conjugacy classes; tables machine-checked for orthogonality) | 40877 | 40953 | 76 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P333** | **Rings and ideals: domains, factorization, Noetherian rings, localization, completion** | 40953 | 41046 | 93 |  |  |  |  |
+| P333.C01 | Ring theory (rings commutative with 1 unless stated; R a ring, I, J ideals, k a field) | 40953 | 41046 | 93 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P334** | **Modules and homological algebra** | 41046 | 41113 | 67 |  |  |  |  |
+| P334.C01 | Modules over a ring R (left modules unless stated), exact sequences, tensor/Hom/Tor/Ext, categories-light statements | 41046 | 41113 | 67 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P335** | **Field extensions and Galois theory** | 41113 | 41202 | 89 |  |  |  |  |
+| P335.C01 | Field theory (K, L, F fields; [L:K] the degree; machine-checked items are marked) | 41113 | 41202 | 89 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P336** | **Finite fields and polynomials over finite fields** | 41202 | 41246 | 44 |  |  |  |  |
+| P336.C01 | Finite fields F_q (q = p**n), irreducible and primitive polynomials, Frobenius, character sums and counting (checked by brute force for small q) | 41202 | 41246 | 44 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P337** | **Polynomial algebra I: roots, symmetric polynomials, Newton identities, discriminants, solving cubics and quartics** | 41246 | 41332 | 86 |  |  |  |  |
+| P337.C01 | Univariate polynomials f = a_n x**n + ... + a_0 with roots r_1, ..., r_n (with multiplicity) over a field of characteristic 0 unless stated; identities machine-checked on random roots | 41246 | 41332 | 86 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P338** | **Polynomial algebra II: root location, stability, Mahler measure, special polynomials and integer polynomials** | 41332 | 41377 | 45 |  |  |  |  |
+| P338.C01 | Root bounds and location theorems for f = a_n x**n + ... + a_0 in C[x] (a_n a_0 != 0), stability criteria, height and Mahler measure | 41332 | 41377 | 45 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P339** | **Multivariate polynomials, monomial orders and Groebner bases** | 41377 | 41437 | 60 |  |  |  |  |
+| P339.C01 | Polynomial ideals in k[x_1..x_n] (k a field); every worked basis below was produced by an exact rational Buchberger implementation and re-checked (generators reduce to 0, all S-pairs reduce to 0) | 41377 | 41437 | 60 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P340** | **Algebraic geometry basics: varieties, Nullstellensatz, projective geometry, Hilbert polynomials, curves and surfaces** | 41437 | 41516 | 79 |  |  |  |  |
+| P340.C01 | Classical algebraic geometry over an algebraically closed field k (varieties, intersection theory and invariants; integer data machine-checked where marked) | 41437 | 41516 | 79 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P341** | **Symmetric functions: Schur functions, Kostka and Littlewood-Richardson, Cauchy identities, Hall inner product** | 41516 | 41558 | 42 |  |  |  |  |
+| P341.C01 | The ring Lambda of symmetric functions over Z (lambda, mu partitions; n(lambda) = sum (i-1) lambda_i; Schur and Lr examples machine-checked in 4 variables) | 41516 | 41558 | 42 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P342** | **Invariant theory: Molien series, reflection groups, binary forms, first and second fundamental theorems** | 41558 | 41622 | 64 |  |  |  |  |
+| P342.C01 | Invariants of finite and algebraic groups acting on polynomial rings over C (Hilbert series from Molien's formula machine-checked by summing over the group) | 41558 | 41622 | 64 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P343** | **Associative algebras, division algebras, Brauer groups, quadratic forms and real algebra** | 41622 | 41695 | 73 |  |  |  |  |
+| P343.C01 | Noncommutative ring theory, central simple algebras, quadratic forms over fields and ordered/real fields (F a field, A a finite-dimensional algebra) | 41622 | 41695 | 73 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P344** | **Lattices, Boolean algebras, semigroups, universal algebra and finite algebraic structure counts** | 41695 | 41778 | 83 |  |  |  |  |
+| P344.C01 | Order and lattice algebra, Boolean algebras, semigroup theory, universal algebra, and counts of finite algebraic structures (counts from Oeis cross-checked; small cases machine-checked by brute force) | 41695 | 41778 | 83 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P345** | **Group theory IV: automorphisms, subgroup counts, derived data, wreath products and p-groups** | 41778 | 41841 | 63 |  |  |  |  |
+| P345.C01 | Specific numerical and structural data on finite groups (all small cases machine-checked by brute-force enumeration on explicit permutation models) | 41778 | 41841 | 63 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P346** | **Algebraic geometry II: schemes, Chow rings, Schubert calculus, cohomology of projective space, zeta functions, enumerative counts** | 41841 | 41907 | 66 |  |  |  |  |
+| P346.C01 | Scheme-theoretic basics and enumerative geometry (counts of lines, conics and curves; Betti numbers machine-checked via Gaussian binomials) | 41841 | 41907 | 66 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P347** | **Cyclotomic fields in detail: Gaussian periods, minimal polynomials of 2 cos(2 pi/n), factorization patterns over finite fields** | 41907 | 41954 | 47 |  |  |  |  |
+| P347.C01 | Computed data on subfields of cyclotomic fields (period polynomials and cosine minimal polynomials computed from the roots and checked to have integer coefficients; factorizations over F_p found by exhaustive trial division) | 41907 | 41954 | 47 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P348** | **Commutative algebra III: determinantal ideals, free resolutions, Betti numbers, monomial and Stanley-Reisner ideals** | 41954 | 41998 | 44 |  |  |  |  |
+| P348.C01 | Homological and combinatorial commutative algebra over S = k[x_1..x_n] (Betti numbers beta_(i,j), Hilbert series, resolutions) | 41954 | 41998 | 44 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P349** | **Lie algebras II: enveloping algebras, Verma modules, Kac-Moody and affine algebras, Virasoro, quantum groups, small Lie algebras** | 41998 | 42056 | 58 |  |  |  |  |
+| P349.C01 | Algebraic structure of Lie algebras beyond root-data tables (k a field of characteristic 0 unless stated; machine-checked commutators noted) | 41998 | 42056 | 58 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P350** | **Valuations, Witt vectors, algebraic K-theory, derived functors, tensor algebras and group cohomology values** | 42056 | 42114 | 58 |  |  |  |  |
+| P350.C01 | Further algebraic structures: valued fields, Witt vectors, k_0 and k_1, derived functor and spectral sequence statements, tensor/symmetric/exterior algebra dimensions, and cohomology values of finite groups | 42056 | 42114 | 58 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P351** | **Examples and counterexamples: algebraic surfaces, finite rings, small groups, ring spectra and field degrees** | 42114 | 42171 | 57 |  |  |  |  |
+| P351.C01 | Specific named examples with machine-checked integer data (Noether formula, Oeis ring counts, order formulas, degree computations) | 42114 | 42171 | 57 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P352** | **Discrete wavelets: multiresolution conditions, orthogonal families and filter coefficients** | 42171 | 42230 | 59 |  |  |  |  |
+| P352.C01 | Orthonormal multiresolution analysis and the standard compactly supported discrete wavelets (scaling filter h normalized to sum(h) = sqrt(2); m0(w) = (1/sqrt(2)) sum_k h_k e**(-i*k*w); g_k = (-1)**k * h_(N-1-k) is the wavelet filter; every numeric coefficient below was checked for double-shift orthonormality and vanishing moments) | 42171 | 42230 | 59 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P353** | **Continuous wavelet families, spline and band-limited orthonormal wavelets, geometric multiscale transforms** | 42230 | 42270 | 40 |  |  |  |  |
+| P353.C01 | Continuous wavelet families with their Fourier-side forms and constants, orthonormal wavelets with closed-form spectra, wavelet frames and directional multiscale systems (F f(w) = integral f(t) e**(-i*w*t) dt; psi_(a,b)(t) = a**(-1/2) psi((t - b)/a) unless stated; constants checked numerically where marked) | 42230 | 42270 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P354** | **Analog filter prototypes: Butterworth, Chebyshev, Bessel, elliptic, Legendre, Linkwitz-Riley and second-order sections** | 42270 | 42329 | 59 |  |  |  |  |
+| P354.C01 | Normalized low-pass prototypes (passband edge or cutoff 1 rad/s unless stated, s = i*w, N = order, t_n the Chebyshev polynomial); coefficients, poles, Q factors, -3 dB frequencies, group delays and ladder values were recomputed numerically | 42270 | 42329 | 59 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P355** | **Digital biquads, spectral transformations, comb, Dc-blocking and fractional-delay filters** | 42329 | 42356 | 27 |  |  |  |  |
+| P355.C01 | Digital second-order sections H(z) = (b0 + b1 z**(-1) + b2 z**(-2))/(a0 + a1 z**(-1) + a2 z**(-2)) in the audio-Eq cookbook (Bristow-Johnson) parametrization: w0 = 2*pi*f0/fs, alpha = sin(w0)/(2*Q), c = cos(w0); every gain statement below was verified by evaluating H(e**(i*w)) numerically | 42329 | 42356 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P356** | **Fir design, linear-phase types, Savitzky-Golay, Nyquist pulses and multirate relations** | 42356 | 42397 | 41 |  |  |  |  |
+| P356.C01 | Finite-impulse-response design facts (N taps h[0..n-1], order M = N - 1, normalized frequency w in rad/sample); Savitzky-Golay integers were recomputed by exact least squares and the pulse-shaping identities by numerical convolution | 42356 | 42397 | 41 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P357** | **Discrete orthogonal transforms: Dct and Dst families, boundary conditions, Hadamard-Walsh orderings, Haar, Mdct windows** | 42397 | 42438 | 41 |  |  |  |  |
+| P357.C01 | Orthonormal discrete transforms of length N with matrix forms, boundary-condition meaning and construction facts (orthogonality of every listed normalized matrix was checked numerically for N = 8; the Hadamard constructions were checked by exact integer computation) | 42397 | 42438 | 41 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P358** | **Additional window functions, closed-form window constants and overlap-correlation values** | 42438 | 42458 | 20 |  |  |  |  |
+| P358.C01 | Window facts not tabulated elsewhere (periodic windows of length N = 64 for sidelobe numbers, bins = 1/n cycles per sample, values computed numerically from the DFT; coherent gain Cg = sum(w)/n, Enbw = N*sum(w**2)/sum(w)**2 in bins) | 42438 | 42458 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P359** | **Orthogonal-polynomial transforms: Legendre, Chebyshev, Gegenbauer, Laguerre, Hermite; Weierstrass, Bargmann, Riesz, spherical harmonic transforms** | 42458 | 42498 | 40 |  |  |  |  |
+| P359.C01 | Expansion transforms on finite or half-infinite intervals and related smoothing or phase-space transforms (P_n Legendre, T_n and U_n Chebyshev of the first and second kind, C_n^nu Gegenbauer, L_n Laguerre, H_n physicists' Hermite; J_n and I_n Bessel and modified Bessel, i_n modified spherical Bessel; coefficient tables and generating-function identities were verified by quadrature or series summation) | 42458 | 42498 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P360** | **Interpolation kernels, hold circuits and reconstruction filters** | 42498 | 42516 | 18 |  |  |  |  |
+| P360.C01 | Resampling and reconstruction kernels with their node values, reproduction properties and frequency responses (x = distance in samples; kernels verified for interpolation at nodes, partition of unity and polynomial reproduction numerically) | 42498 | 42516 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P361** | **Sequences and codes with flat or two-valued spectra: Barker, m-sequences, Gold, Golay, chirps** | 42516 | 42543 | 27 |  |  |  |  |
+| P361.C01 | Binary and polyphase sequences used as probing signals with their autocorrelation and spectral properties (aperiodic autocorrelation C_k = sum_n x_n x_(n+k); periodic autocorrelation uses indices mod N; every claim below was verified by exact integer computation unless marked) | 42516 | 42543 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P362** | **Perceptual frequency scales, standard weighting curves and equalization responses** | 42543 | 42554 | 11 |  |  |  |  |
+| P362.C01 | Standardized frequency responses and scales of audio and acoustic signal processing (f in Hz; values evaluated numerically, weighting values re-derived from the analytic definitions) | 42543 | 42554 | 11 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P363** | **Fractional Fourier special cases, Wigner distributions of standard states, Cohen kernels and Radon pairs** | 42554 | 42584 | 30 |  |  |  |  |
+| P363.C01 | Closed-form special cases of phase-space transforms (fractional Fourier kernel K_a(t, u) = sqrt((1 - i*cot(a))/(2*pi)) * exp(i*(t**2 + u**2)*cot(a)/2 - i*t*u/sin(a)); Wigner distribution W_f(t, w) = (1/(2*pi)) integral f(t + y/2) conj(f(t - y/2)) e**(-i*w*y) dy unless the row states the dimensionless x, p form; numeric checks by quadrature) | 42554 | 42584 | 30 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 53801 lines, SHA-256 `9d618a404bcd87f16496d39865a6c10572e9f323c9c7b904d5d77c3382c26002` |
-| Table rows parsed | 39292 |
+| Source file | `derivatives.md`, 56713 lines, SHA-256 `03e97df65c29695afde2430caf5b7d225bb87297634fceac815586b19393965a` |
+| Table rows parsed | 41247 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **40629** |
-| Source pipe-lines accounted for | 44733 = 39292 rows + 1337 rule rows + 2052 header rows + 2052 separator rows |
+| **Leaves emitted below** | **42584** |
+| Source pipe-lines accounted for | 46976 = 41247 rows + 1337 rule rows + 2196 header rows + 2196 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 40629 of 40629 |
+| Entries present in the output | 42584 of 42584 |
 
 ## 16.2 Reading the catalog
 
@@ -49100,8 +49170,6 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 
 #### P313.C01 Rules  (leaves 40119..40194, 76 leaves)
 
-*Source note*: Conventions: R^a_bcd = d_c Gamma^a_db - d_d Gamma^a_cb + Gamma^a_ce Gamma^e_db - Gamma^a_de Gamma^e_cb, Ricci R_bd = R^a_bad, K = Gaussian curvature; only nonzero Christoffel symbols are listed (Gamma^k_ij = Gamma^k_ji); coordinate names are the symbols spelled out. Every row was verified at random points by 4th-order finite differences of the metric.
-
 | ord | pid | key | kind | expression | Nonzero Christoffel symbols, curvature |
 |---:|:---|:---|:---|:---|:---|
 | | | | | **2-D surfaces and constant-curvature models** | |
@@ -49804,6 +49872,2420 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 40626 | `0x3A6F` | `7b74ba54` | `Row` | `Bianchi II (Heisenberg) cosmology -dt**2 + a**2 dx**2 + b**2 dy**2 + c**2 (dz - x dy)**2 with a, b, c functions of t: spatial part Nil` | `constant a, b, c: scalar curvature of the spatial slices R = -c**2/(2 a**2 b**2) (negative: Nil; a = b = c = 1 gives -1/2)` |
 | 40627 | `0x3A70` | `df19daff` | `Row` | `Sol type: ds**2 = e**(2 a z) dx**2 + e**(-2 a z) dy**2 + dz**2 (rescaled Sol)` | `scalar curvature -2 a**2 and Ricci eigenvalues (0, 0, -2 a**2); a = 1 is the Sol geometry` |
 | 40628 | `0x3A71` | `e6dfc853` | `Row` | `Conformally flat metric delta_ij/(1 + x**2 + y**2 + z**2)**2 on R**3` | `metric 4 (dx**2 + ...)/(1 + r**2)**2 is the unit S**3 (K = 1) and the metric (dx**2 + ...)/(1 + r**2)**2 itself has K = 4: scalar curvature 24 for the latter, Ricci = 8 g (round S**3 of radius 1/2)` |
+
+
+### Part P329 — Group theory I: basic theorems, actions, Sylow, series, classification statements  (leaves 40629..40714)
+
+
+#### P329.C01 General finite and abstract group theory (G a group, H, N subgroups, N normal; statements are standard theorems with their hypotheses)  (leaves 40629..40714, 86 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Subgroups and cosets** | |
+| 40629 | `0x7158` | `010aeea0` | `Row` | `Lagrange theorem` | `G finite, H <= G: \|G\| = [G:H] \|H\|, so \|H\| divides \|G\|` |
+| 40630 | `0x7159` | `6d851778` | `Row` | `Index tower law` | `K <= H <= G: [G:K] = [G:H][H:K] (also for infinite index as cardinals)` |
+| 40631 | `0x715A` | `0c81c0ea` | `Row` | `Poincare index bound` | `[G : H cap K] <= [G:H][G:K] for subgroups H, K of G` |
+| 40632 | `0x715B` | `2bd2c8bb` | `Row` | `Subgroup criterion` | `nonempty H is a subgroup iff a b**(-1) in H for all a, b in H` |
+| 40633 | `0x715C` | `04040719` | `Row` | `Order of element divides group order` | `G finite, g in G: ord(g) divides \|G\| and g**\|G\| = 1` |
+| 40634 | `0x715D` | `dd725587` | `Row` | `Commuting elements of coprime order` | `gh = hg, gcd(ord g, ord h) = 1: ord(gh) = ord(g) ord(h)` |
+| 40635 | `0x715E` | `2158baba` | `Row` | `Order of product of commuting elements` | `gh = hg: ord(gh) divides lcm(ord g, ord h)` |
+| 40636 | `0x715F` | `3504e770` | `Row` | `Index 2 subgroups are normal` | `[G:H] = 2 implies H is normal in G` |
+| 40637 | `0x7160` | `badfcb8e` | `Row` | `Smallest prime index normal` | `H <= G of index p, p the smallest prime dividing \|G\|: H is normal in G` |
+| 40638 | `0x7161` | `d185b70f` | `Row` | `Groups of exponent 2` | `g**2 = 1 for all g implies G abelian (elementary abelian 2-group)` |
+| 40639 | `0x7162` | `f23ed23d` | `Row` | `Union of subgroups` | `a group is never the union of two proper subgroups; it is a union of three proper subgroups iff it has a quotient isomorphic to the Klein four-group` |
+| 40640 | `0x7163` | `89677146` | `Row` | `Cauchy theorem` | `prime p divides \|G\| implies G has an element of order p` |
+| 40641 | `0x7164` | `02d7920a` | `Row` | `Cayley theorem` | `every group G embeds in Sym(G); a finite group of order n embeds in S_n` |
+| | | | | **Isomorphism theorems** | |
+| 40642 | `0x7165` | `7e85955d` | `Row` | `First isomorphism theorem` | `phi: G -> K homomorphism: G/ker(phi) isomorphic to im(phi)` |
+| 40643 | `0x7166` | `5d20ea91` | `Row` | `Second isomorphism theorem` | `N normal in G, H <= G: H/(H cap N) isomorphic to HN/N` |
+| 40644 | `0x7167` | `10086d3a` | `Row` | `Third isomorphism theorem` | `N <= M both normal in G: (G/N)/(M/N) isomorphic to G/M` |
+| 40645 | `0x7168` | `2a5cb22d` | `Row` | `Correspondence theorem` | `subgroups of G/N correspond bijectively to subgroups of G containing N, preserving normality and index` |
+| 40646 | `0x7169` | `bd19e14f` | `Row` | `Zassenhaus butterfly lemma` | `for H, K subgroups with normal H', K': H'(H cap K)/H'(H cap K') isomorphic to K'(H cap K)/K'(H' cap K)` |
+| 40647 | `0x716A` | `dd501f2b` | `Row` | `Schreier refinement theorem` | `any two subnormal series of G have equivalent refinements` |
+| 40648 | `0x716B` | `95e4bebc` | `Row` | `Jordan-Holder theorem` | `any two composition series of a finite group have the same length and the same multiset of simple factors up to isomorphism` |
+| 40649 | `0x716C` | `2dcdca0c` | `Row` | `Composition length multiplicativity` | `cl(G) = cl(N) + cl(G/N) for N normal in finite G` |
+| 40650 | `0x716D` | `f477b679` | `Row` | `Extension problem` | `extensions of N by Q with N abelian are classified by H**2(Q, N) once the action Q -> Aut(N) is fixed` |
+| 40651 | `0x716E` | `7d780a42` | `Row` | `Schur-Zassenhaus theorem` | `N normal in finite G with gcd(\|N\|, [G:N]) = 1: G = N semidirect H for a complement H, and all complements are conjugate` |
+| | | | | **Group actions** | |
+| 40652 | `0x716F` | `258c0ad5` | `Row` | `Class equation` | `\|G\| = \|Z(G)\| + sum [G : C_G(g_i)] over representatives g_i of noncentral conjugacy classes` |
+| 40653 | `0x7170` | `1f8bacfb` | `Row` | `Fixed-point congruence for p-groups` | `P a p-group acting on a finite set X: \|X\| = \|X**P\| mod p` |
+| 40654 | `0x7171` | `bb795a82` | `Row` | `Center of a p-group` | `a nontrivial finite p-group has nontrivial center` |
+| 40655 | `0x7172` | `28edebd2` | `Row` | `Groups of order p**2` | `every group of order p**2 is abelian: Z/p**2 or (Z/p)**2` |
+| 40656 | `0x7173` | `eaf5f5c8` | `Row` | `Inner automorphism group` | `Inn(G) isomorphic to G/Z(G)` |
+| 40657 | `0x7174` | `dfea55d6` | `Row` | `G/Z(G) cyclic` | `G/Z(G) cyclic implies G abelian` |
+| 40658 | `0x7175` | `2a905d9f` | `Row` | `Commuting probability` | `probability two random elements commute = k(G)/\|G\| (k number of conjugacy classes)` |
+| 40659 | `0x7176` | `e36210ad` | `Row` | `Commuting probability bound` | `G nonabelian: k(G)/\|G\| <= 5/8 (Gustafson), equality for D_4 and Q_8` |
+| 40660 | `0x7177` | `b35547d6` | `Row` | `Number of conjugates` | `\|class of g\| = [G : C_G(g)], divides \|G\|` |
+| 40661 | `0x7178` | `569bd71f` | `Row` | `Normalizer of a subgroup` | `number of conjugates of H = [G : N_G(H)]` |
+| 40662 | `0x7179` | `436d98a5` | `Row` | `Normal core` | `core_G(H) = intersection of all conjugates of H; kernel of the action on G/H; [G : core] divides [G:H]!` |
+| 40663 | `0x717A` | `72ecc180` | `Row` | `Subgroup of small index` | `H <= G of index n >= 2 with G simple (or core trivial): G embeds in S_n, so \|G\| divides n!` |
+| 40664 | `0x717B` | `cb9b1380` | `Row` | `Transitive action degree` | `transitive G on n points with point stabilizer H: n = [G : H]` |
+| 40665 | `0x717C` | `615ef5ca` | `Row` | `Regular representation` | `left multiplication gives a faithful regular action with trivial point stabilizers and one orbit` |
+| 40666 | `0x717D` | `bbb81db1` | `Row` | `Frobenius group` | `transitive non-regular action where only identity fixes two points: kernel K = (elements without fixed points plus 1) is a normal subgroup (Frobenius theorem) with G = K semidirect H` |
+| 40667 | `0x717E` | `3c381e3f` | `Row` | `Jordan theorem on fixed-point-free elements` | `a transitive action on n >= 2 points has an element with no fixed point (derangement)` |
+| 40668 | `0x717F` | `d8ff5978` | `Row` | `Orbit counting for conjugation` | `number of conjugacy classes = (1/\|G\|) sum_(g in G) \|C_G(g)\|` |
+| | | | | **Sylow theory** | |
+| 40669 | `0x7180` | `6711fb0c` | `Row` | `Sylow I` | `\|G\| = p**a m with p not dividing m: G has a subgroup of order p**a (Sylow p-subgroup); also subgroups of each order p**k, k <= a` |
+| 40670 | `0x7181` | `864e8d9f` | `Row` | `Sylow II` | `all Sylow p-subgroups are conjugate` |
+| 40671 | `0x7182` | `43a947e2` | `Row` | `Sylow III` | `the number n_p of Sylow p-subgroups satisfies n_p = 1 mod p and n_p divides m = \|G\|/p**a` |
+| 40672 | `0x7183` | `9c1cdf6f` | `Row` | `Sylow count via normalizer` | `n_p = [G : N_G(P)]` |
+| 40673 | `0x7184` | `9bf67173` | `Row` | `Normal Sylow criterion` | `P is the unique Sylow p-subgroup iff P is normal in G` |
+| 40674 | `0x7185` | `9070a5a5` | `Row` | `Frattini argument` | `N normal in G, P Sylow in N: G = N N_G(P)` |
+| 40675 | `0x7186` | `8d5391c8` | `Row` | `Burnside transfer theorem` | `P Sylow p-subgroup with P <= Z(N_G(P)): G has a normal p-complement` |
+| 40676 | `0x7187` | `71880944` | `Row` | `Cyclic Sylow 2-subgroup` | `G has cyclic Sylow 2-subgroup implies G has a normal subgroup of index 2 (normal 2-complement)` |
+| 40677 | `0x7188` | `d01fe2cb` | `Row` | `Groups of order pq` | `primes p < q: one group (cyclic) unless p divides q - 1, in which case two (cyclic and the nonabelian Z/q semidirect Z/p)` |
+| 40678 | `0x7189` | `1f85c733` | `Row` | `Burnside p**a q**b nonsimplicity` | `no group of order p**a q**b is simple (Burnside p**a q**b theorem: such groups are solvable)` |
+| 40679 | `0x718A` | `b7604c95` | `Row` | `Order 8 groups` | `five groups: Z/8, Z/4 x Z/2, (Z/2)**3, D_4, Q_8` |
+| 40680 | `0x718B` | `8ffceb92` | `Row` | `Simple groups of order less than 60` | `the only simple group of order < 60 is cyclic of prime order; A_5 of order 60 is the smallest nonabelian simple group` |
+| 40681 | `0x718C` | `c4af89dc` | `Row` | `Order 168` | `PSL(2,7) isomorphic to GL(3,2), simple of order 168, the second smallest nonabelian simple group` |
+| 40682 | `0x718D` | `a6f4e068` | `Row` | `Frobenius theorem on solutions of x**n = 1` | `n divides \|G\|: the number of solutions of x**n = 1 is a multiple of n` |
+| 40683 | `0x718E` | `e02ae39e` | `Row` | `Hall theorem` | `G finite solvable, \|G\| = a b with gcd(a, b) = 1: G has a subgroup of order a, and these Hall subgroups are conjugate` |
+| 40684 | `0x718F` | `36c76863` | `Row` | `Hall converse` | `a finite group with Hall pi-subgroups for every set pi of primes is solvable` |
+| | | | | **Normal series and classes of groups** | |
+| 40685 | `0x7190` | `f40ac36c` | `Row` | `Solvable group` | `a group with a normal series whose factors are abelian; equivalently the derived series reaches 1` |
+| 40686 | `0x7191` | `3aee85cf` | `Row` | `Derived series` | `G**(0) = G, G**(k+1) = [G**(k), G**(k)]; G solvable iff G**(n) = 1 for some n` |
+| 40687 | `0x7192` | `cd45f4df` | `Row` | `Nilpotent group` | `upper central series reaches G; equivalently lower central series gamma_(k+1) = [gamma_k, G] reaches 1` |
+| 40688 | `0x7193` | `3b261fe6` | `Row` | `Finite nilpotent characterisations` | `finite G is nilpotent iff G is the direct product of its Sylow subgroups iff every Sylow subgroup is normal iff every maximal subgroup is normal` |
+| 40689 | `0x7194` | `00d89d1b` | `Row` | `p-groups are nilpotent` | `every finite p-group is nilpotent, hence solvable` |
+| 40690 | `0x7195` | `c61496f0` | `Row` | `Nilpotent normalizer growth` | `in a nilpotent group, proper subgroups are properly contained in their normalizers` |
+| 40691 | `0x7196` | `88bc6cb6` | `Row` | `Sylow subgroup of a nilpotent group` | `a nilpotent finite group has a unique Sylow p-subgroup for each prime p` |
+| 40692 | `0x7197` | `4767da9b` | `Row` | `Frattini subgroup` | `Phi(G) = intersection of maximal subgroups = set of non-generators; it is nilpotent for finite G` |
+| 40693 | `0x7198` | `6a91f4c5` | `Row` | `Burnside basis theorem` | `P finite p-group: P/Phi(P) is elementary abelian (Z/p)**d with d the minimal number of generators` |
+| 40694 | `0x7199` | `68058ed5` | `Row` | `Fitting subgroup` | `F(G) = largest normal nilpotent subgroup of finite G = product of O_p(G) over primes p` |
+| 40695 | `0x719A` | `f6198590` | `Row` | `Fitting theorem` | `the product of two normal nilpotent subgroups is nilpotent` |
+| 40696 | `0x719B` | `1c22b089` | `Row` | `Solvable implies C_G(F(G)) <= F(G)` | `for finite solvable G the centralizer of the Fitting subgroup lies inside it` |
+| 40697 | `0x719C` | `dced0ca4` | `Row` | `Feit-Thompson theorem` | `every finite group of odd order is solvable` |
+| 40698 | `0x719D` | `389b1b2b` | `Row` | `Burnside p**a q**b` | `every group of order p**a q**b (p, q prime) is solvable` |
+| 40699 | `0x719E` | `fca3d39e` | `Row` | `Solvability of subgroups` | `subgroups and quotients of solvable groups are solvable; an extension of a solvable by a solvable group is solvable` |
+| 40700 | `0x719F` | `a2b21d37` | `Row` | `Abelian derived quotient` | `G/[G,G] is the largest abelian quotient (abelianization) of G` |
+| 40701 | `0x71A0` | `6cd93cc1` | `Row` | `Perfect group` | `G = [G,G]; nonabelian simple groups are perfect` |
+| 40702 | `0x71A1` | `ee5538fe` | `Row` | `Smallest nonsolvable group` | `A_5 of order 60 is the smallest nonsolvable group; SL(2,5) of order 120 is the smallest perfect group other than 1 and A_5` |
+| 40703 | `0x71A2` | `994fd5c8` | `Row` | `Supersolvable` | `a group with a normal series of cyclic factors; supersolvable implies solvable, nilpotent implies supersolvable (finite case)` |
+| 40704 | `0x71A3` | `a51d6624` | `Row` | `Sylow tower for supersolvable groups` | `finite supersolvable groups have a Sylow tower: normal Sylow subgroup for the largest prime dividing the order` |
+| 40705 | `0x71A4` | `274370d9` | `Row` | `Classification of finite simple groups` | `every finite simple group is cyclic of prime order, alternating A_n (n >= 5), of Lie type (16 infinite families), one of 26 sporadic groups, or the Tits group by convention counted with the Lie type` |
+| 40706 | `0x71A5` | `05652b79` | `Row` | `Odd-order simple` | `the only simple groups of odd order are Z/p (Feit-Thompson)` |
+| 40707 | `0x71A6` | `a63fdcc1` | `Row` | `Simple groups with order divisible by few primes` | `a nonabelian finite simple group has order divisible by at least three distinct primes (Burnside)` |
+| 40708 | `0x71A7` | `86532fa4` | `Row` | `Schreier conjecture` | `the outer automorphism group of every finite simple group is solvable (consequence of the classification)` |
+| 40709 | `0x71A8` | `3bb4df4f` | `Row` | `Ore conjecture` | `every element of a finite nonabelian simple group is a commutator (Liebeck-O'Brien-Shalev-Tiep)` |
+| 40710 | `0x71A9` | `a939ff3e` | `Row` | `Wielandt-Kegel` | `a finite group that is the product of two nilpotent subgroups is solvable (Kegel-Wielandt)` |
+| 40711 | `0x71AA` | `f0173acf` | `Row` | `Burnside problem negative answer` | `finitely generated torsion groups need not be finite for large odd exponent (Novikov-Adian)` |
+| 40712 | `0x71AB` | `191a7a31` | `Row` | `Restricted Burnside problem` | `for fixed generator count d and exponent n there is a largest finite d-generator group of exponent n (Zelmanov)` |
+| 40713 | `0x71AC` | `5484369b` | `Row` | `Ito theorem` | `G = AB with A, B abelian implies G is metabelian (G'' = 1)` |
+| 40714 | `0x71AD` | `31d45589` | `Row` | `Number of elements of order p` | `the number of elements of order p in G is a multiple of p - 1 (and of order p**k in a p-group counts as a multiple of p**(k-1)(p-1))` |
+
+
+### Part P330 — Group theory II: cyclic, abelian, dihedral, quaternion, symmetric and alternating groups  (leaves 40715..40794)
+
+
+#### P330.C01 Named groups and their structure (n, k positive integers; counts machine-checked by brute force for small n where noted)  (leaves 40715..40794, 80 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cyclic and abelian groups** | |
+| 40715 | `0x71AE` | `c96807e7` | `Row` | `Subgroups of a cyclic group` | `Z/n has exactly one subgroup of each order d dividing n, so tau(n) subgroups in total; it is generated by n/d` |
+| 40716 | `0x71AF` | `ba04015d` | `Row` | `Generators of Z/n` | `phi(n) generators (the units k with gcd(k,n) = 1)` |
+| 40717 | `0x71B0` | `3568ee99` | `Row` | `Characterization of cyclic by element counts` | `a finite group of order n is cyclic iff for each d dividing n it has at most d solutions of x**d = 1` |
+| 40718 | `0x71B1` | `0daa2d68` | `Row` | `Automorphisms of Z/n` | `Aut(Z/n) isomorphic to (Z/n)* of order phi(n)` |
+| 40719 | `0x71B2` | `dcd7f562` | `Row` | `Chinese remainder for groups` | `Z/m x Z/n isomorphic to Z/mn iff gcd(m,n) = 1` |
+| 40720 | `0x71B3` | `9ab385f5` | `Row` | `Unit group of Z/n is cyclic` | `(Z/n)* is cyclic iff n = 1, 2, 4, p**k or 2 p**k with p an odd prime (primitive roots exist)` |
+| 40721 | `0x71B4` | `3a56d5a3` | `Row` | `Unit group of Z/2**k` | `(Z/2**k)* isomorphic to Z/2 x Z/2**(k-2) for k >= 3 (generated by -1 and 5)` |
+| 40722 | `0x71B5` | `10ca9618` | `Row` | `Finite subgroups of a field` | `every finite subgroup of the multiplicative group of a field is cyclic` |
+| 40723 | `0x71B6` | `3eeeabf0` | `Row` | `Fundamental theorem of finite abelian groups` | `a finite abelian group is a product of cyclic groups of prime power order, unique up to order of factors (elementary divisors)` |
+| 40724 | `0x71B7` | `a1d58436` | `Row` | `Invariant factor form` | `finite abelian group = Z/d_1 x ... x Z/d_k with d_1 \| d_2 \| ... \| d_k, uniquely determined` |
+| 40725 | `0x71B8` | `2f50d4a2` | `Row` | `Number of abelian groups of order n` | `prod over prime powers p**a exactly dividing n of p(a), p the partition function (OEIS A000688)` |
+| 40726 | `0x71B9` | `692b8660` | `Row` | `Finitely generated abelian groups` | `Z**r x finite abelian group, r the rank (Betti number), torsion part unique` |
+| 40727 | `0x71BA` | `708962ce` | `Row` | `Hom between cyclic groups` | `Hom(Z/m, Z/n) isomorphic to Z/gcd(m,n)` |
+| 40728 | `0x71BB` | `a6a48cba` | `Row` | `Pontryagin dual of finite abelian` | `dual group of a finite abelian A is isomorphic to A (noncanonically); characters number \|A\|` |
+| 40729 | `0x71BC` | `fe00ec55` | `Row` | `Quasi-cyclic group` | `Prufer group Z(p**inf) = union of Z/p**k, divisible, every proper subgroup finite cyclic` |
+| 40730 | `0x71BD` | `ed802090` | `Row` | `Divisible groups` | `Q, Q/Z, Z(p**inf) are divisible; a divisible abelian group is injective as a Z-module and is a sum of copies of Q and Z(p**inf)` |
+| 40731 | `0x71BE` | `0f757bc4` | `Row` | `Subgroups of Z**n` | `every subgroup of Z**n is free of rank <= n (index finite iff rank n; index = \|det\| of a basis matrix)` |
+| 40732 | `0x71BF` | `e5203be7` | `Row` | `Smith normal form for lattices` | `a subgroup L of Z**n of full rank has Z**n/L isomorphic to Z/d_1 x ... x Z/d_n with d_1 \| ... \| d_n the Smith invariants of a basis matrix` |
+| 40733 | `0x71C0` | `781f931d` | `Row` | `Number of subgroups of index n in Z**2` | `sigma(n) (sum of divisors)` |
+| 40734 | `0x71C1` | `9cc1423d` | `Row` | `Number of sublattices of index n in Z**k` | `sum over d_1 d_2 ... d_k = n of d_2 d_3**2 ... d_k**(k-1) (Hermite normal form count)` |
+| 40735 | `0x71C2` | `a0ca9b97` | `Row` | `Torsion-free rank-one` | `torsion-free abelian groups of rank 1 are subgroups of Q, classified by type (Baer)` |
+| | | | | **Dihedral groups D_n (order 2n, symmetries of the regular n-gon, n >= 3)** | |
+| 40736 | `0x71C3` | `9ecf6439` | `Row` | `Presentation` | `D_n = < r, s \| r**n = s**2 = 1, s r s = r**(-1) >` |
+| 40737 | `0x71C4` | `0236f8ec` | `Row` | `Elements` | `n rotations r**k and n reflections s r**k; (s r**k)**2 = 1` |
+| 40738 | `0x71C5` | `b8ff1d0e` | `Row` | `Center of D_n` | `trivial for n odd; {1, r**(n/2)} of order 2 for n even` |
+| 40739 | `0x71C6` | `958f9d0c` | `Row` | `Conjugacy classes of D_n` | `(n + 3)/2 classes for n odd, (n + 6)/2 for n even (machine-checked)` |
+| 40740 | `0x71C7` | `22179e69` | `Row` | `Number of subgroups of D_n` | `tau(n) + sigma(n) (machine-checked for n = 3..24)` |
+| 40741 | `0x71C8` | `1b00a319` | `Row` | `Commutator subgroup` | `[D_n, D_n] = < r**2 >: of index 2 for n even, equal to < r > for n odd` |
+| 40742 | `0x71C9` | `4227c684` | `Row` | `Automorphism group of D_n` | `order n phi(n) for n >= 3, isomorphic to Z/n semidirect (Z/n)* (the holomorph Hol(Z/n))` |
+| 40743 | `0x71CA` | `d448418f` | `Row` | `Outer automorphisms of D_n` | `\|Out(D_n)\| = phi(n)/2 for n >= 3 odd and phi(n) for n >= 4 even (since \|Inn\| = 2n resp. n)` |
+| 40744 | `0x71CB` | `09073c37` | `Row` | `Dihedral isomorphisms` | `D_3 = S_3, D_6 = S_3 x Z/2, D_4 of order 8 is a Sylow 2-subgroup of S_4, D_2 = Z/2 x Z/2 (Klein)` |
+| 40745 | `0x71CC` | `5cdf9504` | `Row` | `D_n as semidirect product` | `D_n = Z/n semidirect Z/2 with the inversion action` |
+| 40746 | `0x71CD` | `20560d89` | `Row` | `Dihedral irreps` | `D_n has 2 one-dimensional and (n-1)/2 two-dimensional irreps for n odd; 4 one-dimensional and (n-2)/2 two-dimensional for n even` |
+| 40747 | `0x71CE` | `d8c897c9` | `Row` | `Infinite dihedral group` | `D_inf = Z semidirect Z/2 = Z/2 * Z/2 (free product), the symmetry group of the integer lattice on a line` |
+| | | | | **Quaternion and dicyclic groups** | |
+| 40748 | `0x71CF` | `cb636ba8` | `Row` | `Quaternion group Q_8` | `order 8, elements +-1, +-i, +-j, +-k with i**2 = j**2 = k**2 = ijk = -1; the smallest Hamiltonian (nonabelian, all subgroups normal) group` |
+| 40749 | `0x71D0` | `ec3accfe` | `Row` | `Center and abelianization of Q_8` | `Z(Q_8) = {+-1}, Q_8/Z(Q_8) = Klein four-group, [Q_8,Q_8] = {+-1}` |
+| 40750 | `0x71D1` | `828233e5` | `Row` | `Conjugacy classes of Q_8` | `5 classes: {1}, {-1}, {+-i}, {+-j}, {+-k}` |
+| 40751 | `0x71D2` | `c2ef10f1` | `Row` | `Dicyclic / generalized quaternion Dic_n` | `order 4n: < a, x \| a**(2n) = 1, x**2 = a**n, x a x**(-1) = a**(-1) >; Q_8 = Dic_2; generalized quaternion Q_(2**m) = Dic_(2**(m-2))` |
+| 40752 | `0x71D3` | `ac68431b` | `Row` | `Hamiltonian groups` | `nonabelian groups where every subgroup is normal: Q_8 x (Z/2)**k x (odd order abelian) (Dedekind-Baer)` |
+| 40753 | `0x71D4` | `e9bab43b` | `Row` | `Unique involution` | `a finite 2-group with exactly one involution is cyclic or generalized quaternion` |
+| 40754 | `0x71D5` | `80f88572` | `Row` | `Binary polyhedral groups` | `the double covers of the rotation groups in SU(2): binary dihedral Dic_n, binary tetrahedral 2T of order 24, octahedral 2O of order 48, icosahedral 2I of order 120 = SL(2,5)` |
+| 40755 | `0x71D6` | `3aaf4056` | `Row` | `McKay correspondence` | `finite subgroups of SU(2) correspond to affine ADE Dynkin diagrams (cyclic A, binary dihedral D, 2T E_6, 2O E_7, 2I E_8)` |
+| | | | | **Symmetric group S_n** | |
+| 40756 | `0x71D7` | `ddbfb5c5` | `Row` | `Order and generation of S_n` | `\|S_n\| = n!, generated by transpositions (i i+1) (Coxeter generators) or by (1 2) and (1 2 ... n)` |
+| 40757 | `0x71D8` | `dfe54823` | `Row` | `Coxeter presentation` | `S_n = < s_1..s_(n-1) \| s_i**2 = 1, (s_i s_(i+1))**3 = 1, (s_i s_j)**2 = 1 for \|i-j\| >= 2 >` |
+| 40758 | `0x71D9` | `a794d1ae` | `Row` | `Conjugacy classes` | `classes of S_n correspond to partitions of n (cycle type); number = p(n) (machine-checked n <= 8)` |
+| 40759 | `0x71DA` | `9bd97b12` | `Row` | `Centralizer of a permutation` | `order prod_k k**(m_k) m_k!` |
+| 40760 | `0x71DB` | `66919f3f` | `Row` | `Center and normal subgroups of S_n` | `Z(S_n) = 1 for n >= 3; normal subgroups of S_n for n >= 5 are 1, A_n, S_n; S_4 additionally has V_4` |
+| 40761 | `0x71DC` | `3b4c42db` | `Row` | `Automorphisms of S_n` | `Aut(S_n) = Inn(S_n) isomorphic to S_n for n != 2, 6; Out(S_6) = Z/2 (exceptional outer automorphism exchanging transpositions with triple transpositions)` |
+| 40762 | `0x71DD` | `8af61bbe` | `Row` | `Abelianization of S_n` | `S_n/A_n = Z/2 for n >= 2` |
+| 40763 | `0x71DE` | `cf6783a9` | `Row` | `Number of involutions` | `I(n) = I(n-1) + (n-1) I(n-2) with I(0) = I(1) = 1: 1, 1, 2, 4, 10, 26, 76, 232 (machine-checked)` |
+| 40764 | `0x71DF` | `9abf918a` | `Row` | `Number of elements with sigma**k = 1` | `generating function exp(sum_(d \| k) x**d/d) (the coefficient of x**n times n!)` |
+| 40765 | `0x71E0` | `bbe71213` | `Row` | `Derangement count in S_n` | `D_n = n! sum_(j=0..n) (-1)**j/j! (permutations without fixed points), D_n = nearest integer to n!/e` |
+| 40766 | `0x71E1` | `96f483ec` | `Row` | `Sylow 2-subgroup of S_n` | `order 2**(n - s_2(n)) (s_2 binary digit sum), an iterated wreath product of Z/2` |
+| 40767 | `0x71E2` | `d0fe493f` | `Row` | `Maximal order of element (Landau)` | `g(n) = max lcm of a partition of n: 1, 2, 3, 4, 6, 6, 12, 15 (n = 1..8)` |
+| 40768 | `0x71E3` | `671be587` | `Row` | `Young subgroups` | `S_lambda = S_(lambda_1) x ... x S_(lambda_k), index n!/prod lambda_i!` |
+| 40769 | `0x71E4` | `aad1d4d7` | `Row` | `Regular representation embedding` | `S_n contains every group of order <= n` |
+| 40770 | `0x71E5` | `4dbe7978` | `Row` | `Transposition generation` | `a set of transpositions generates S_n iff its graph on {1..n} is connected` |
+| 40771 | `0x71E6` | `67229a8d` | `Row` | `Cayley graph diameter` | `the Cayley graph of S_n with adjacent transpositions has diameter n(n-1)/2 (reduced word length of w_0)` |
+| | | | | **Alternating group A_n** | |
+| 40772 | `0x71E7` | `84ed17cb` | `Row` | `Order and generation of A_n` | `\|A_n\| = n!/2, generated by 3-cycles (for n >= 3)` |
+| 40773 | `0x71E8` | `696abd24` | `Row` | `Simplicity` | `A_n is simple for n = 3 and n >= 5; A_4 is not simple (normal subgroup V_4)` |
+| 40774 | `0x71E9` | `29d3b5ca` | `Row` | `Abelian cases` | `A_3 = Z/3 (abelian); A_4 has order 12 with no subgroup of order 6` |
+| 40775 | `0x71EA` | `2d2102d9` | `Row` | `Normal subgroups of A_n` | `for n >= 5 only 1 and A_n; A_4 has 1, V_4, A_4` |
+| 40776 | `0x71EB` | `dd285e13` | `Row` | `Conjugacy classes of A_n` | `a class of S_n inside A_n splits into two iff its cycle type consists of distinct odd lengths; sizes halve` |
+| 40777 | `0x71EC` | `3628ea2e` | `Row` | `Conjugacy classes of A_5` | `5 classes of sizes 1, 15, 20, 12, 12 (identity, (12)(34), 3-cycles, two classes of 5-cycles) (machine-checked)` |
+| 40778 | `0x71ED` | `4cefb3fc` | `Row` | `A_5 character degrees` | `1, 3, 3, 4, 5 with 1 + 9 + 9 + 16 + 25 = 60` |
+| 40779 | `0x71EE` | `477a5a35` | `Row` | `Isomorphisms among small simple groups` | `A_5 = PSL(2,4) = PSL(2,5); A_6 = PSL(2,9); A_8 = PSL(4,2) = GL(4,2); PSL(2,7) = GL(3,2)` |
+| 40780 | `0x71EF` | `23fecb98` | `Row` | `Geometric realisations` | `A_4 = rotations of the regular tetrahedron, S_4 = rotations of the cube/octahedron, A_5 = rotations of the icosahedron/dodecahedron` |
+| 40781 | `0x71F0` | `5fee876f` | `Row` | `S_4 normal series` | `1 < V_4 < A_4 < S_4 with quotients Z/2, Z/3, Z/2 and S_4/V_4 = S_3` |
+| 40782 | `0x71F1` | `74bbc56f` | `Row` | `Minimal index in A_n` | `for n >= 5 a proper subgroup of A_n has index >= n; A_6 has two conjugacy classes of index-6 subgroups (both isomorphic to A_5, swapped by the outer automorphism)` |
+| 40783 | `0x71F2` | `b5a226d7` | `Row` | `Jordan theorem on 3-cycles` | `a primitive permutation group containing a 3-cycle contains A_n` |
+| 40784 | `0x71F3` | `a4e5f7e1` | `Row` | `Sign of cycle` | `a k-cycle has sign (-1)**(k-1), so even iff k is odd` |
+| | | | | **Small group counts (OEIS A000001; Wikipedia list of small groups)** | |
+| 40785 | `0x71F4` | `ec6514ec` | `Row` | `Groups of order 16, 24, 32` | `14, 15, 51` |
+| 40786 | `0x71F5` | `46b2ae8a` | `Row` | `Groups of order 48, 64` | `52, 267` |
+| 40787 | `0x71F6` | `96a9510e` | `Row` | `Groups of order 60, 72, 96` | `13, 50, 231` |
+| 40788 | `0x71F7` | `ae8b9098` | `Row` | `Groups of order 120, 128` | `47, 2328` |
+| 40789 | `0x71F8` | `14e62fcc` | `Row` | `Groups of order 168, 192, 256` | `57, 1543, 56092` |
+| 40790 | `0x71F9` | `1a04cbe2` | `Row` | `Groups of order 360, 384, 512` | `162, 20169, 10494213` |
+| 40791 | `0x71FA` | `ed39c6c6` | `Row` | `Groups of order 720, 1024` | `840, 49487367289` |
+| 40792 | `0x71FB` | `b455f9b6` | `Row` | `Groups of order p, p**2` | `1 and 2 for every prime p` |
+| 40793 | `0x71FC` | `29eded65` | `Row` | `Groups of order p**3` | `5 for p = 2 (Z/8, Z/4 x Z/2, (Z/2)**3, D_4, Q_8), 5 for each odd prime p (three abelian, Heisenberg of exponent p, and the exponent p**2 extraspecial)` |
+| 40794 | `0x71FD` | `1b359190` | `Row` | `Groups of order n with unique group` | `n with exactly one group are those with gcd(n, phi(n)) = 1 (cyclic numbers, OEIS A003277)` |
+
+
+### Part P331 — Group theory III: matrix groups over finite fields, groups of Lie type, sporadic groups, free and presented groups  (leaves 40795..40876)
+
+
+#### P331.C01 Orders and structure of linear groups over F_q (q a prime power) and named finite simple groups; sporadic orders cross-checked against the Wikipedia Sporadic group table  (leaves 40795..40876, 82 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Classical groups over F_q** | |
+| 40795 | `0x71FE` | `92a776a3` | `Row` | `Order of PSL(n,q)` | `\|SL(n,q)\|/gcd(n, q - 1)` |
+| 40796 | `0x71FF` | `c29e6700` | `Row` | `Simplicity of PSL(n,q)` | `PSL(n,q) is simple except PSL(2,2) = S_3 and PSL(2,3) = A_4 (Jordan-Dickson)` |
+| 40797 | `0x7200` | `b2e96ab4` | `Row` | `Orders PSL(2,q), q = 4, 5, 7, 8, 9, 11` | `60, 60, 168, 504, 360, 660` |
+| 40798 | `0x7201` | `6a2a7df0` | `Row` | `Orders PSL(3,2), PSL(3,3), PSL(3,4), PSL(4,2)` | `168, 5616, 20160, 20160 (PSL(3,4) and A_8 = PSL(4,2) share an order but are not isomorphic)` |
+| 40799 | `0x7202` | `3ef51153` | `Row` | `Order of Sp(2n,q)` | `q**(n**2) prod_(i=1..n) (q**(2i) - 1)` |
+| 40800 | `0x7203` | `eb340d67` | `Row` | `Order of PSp(2n,q)` | `\|Sp(2n,q)\|/gcd(2, q - 1)` |
+| 40801 | `0x7204` | `4cf5c848` | `Row` | `Isomorphism Sp(4,2) = S_6` | `\|Sp(4,2)\| = 720; Sp(4,2)' = A_6` |
+| 40802 | `0x7205` | `ee11be4b` | `Row` | `Order of the unitary group U(n,q)` | `q**(n(n-1)/2) prod_(i=1..n) (q**i - (-1)**i)` |
+| 40803 | `0x7206` | `4eefbdda` | `Row` | `Order of SU(n,q)` | `\|U(n,q)\|/(q + 1)` |
+| 40804 | `0x7207` | `81e53115` | `Row` | `Orthogonal groups O(2n+1,q)` | `order 2 q**(n**2) prod_(i=1..n) (q**(2i) - 1) (q odd)` |
+| 40805 | `0x7208` | `5da812bd` | `Row` | `Orthogonal groups O+-(2n,q)` | `order 2 q**(n(n-1)) (q**n -+ 1) prod_(i=1..n-1) (q**(2i) - 1)` |
+| 40806 | `0x7209` | `35eb3850` | `Row` | `Number of invertible n x n matrices over F_2` | `n = 1..5: 1, 6, 168, 20160, 9999360` |
+| 40807 | `0x720A` | `ad73fc86` | `Row` | `Borel subgroup of GL(n,q)` | `upper triangular matrices of order (q - 1)**n q**(n(n-1)/2); index in GL(n,q) is the Poincare polynomial of S_n at q` |
+| 40808 | `0x720B` | `3c1855b0` | `Row` | `Bruhat decomposition` | `G = disjoint union over w in S_n of B w B; \|G\| = \|B\| sum_(w in S_n) q**(l(w))` |
+| 40809 | `0x720C` | `9d95fb8d` | `Row` | `Sylow p-subgroup of GL(n,q) (p = char)` | `unitriangular matrices U of order q**(n(n-1)/2)` |
+| 40810 | `0x720D` | `606df74d` | `Row` | `Singer cycle` | `F_(q**n)* embeds in GL(n,q) as a cyclic subgroup of order q**n - 1 acting regularly on nonzero vectors` |
+| 40811 | `0x720E` | `da73dff0` | `Row` | `Conjugacy classes of GL(2,q)` | `q**2 - 1 classes: q - 1 central, q - 1 nonsemisimple, (q - 1)(q - 2)/2 split semisimple, q(q - 1)/2 elliptic` |
+| 40812 | `0x720F` | `06653bc9` | `Row` | `Dickson invariants` | `the invariant ring of GL(n,q) acting on F_q[x_1..x_n] is a polynomial ring on n Dickson invariants of degrees q**n - q**i, i = 0..n-1` |
+| 40813 | `0x7210` | `294739ac` | `Row` | `Projective line action` | `PGL(2,q) acts sharply 3-transitively on the q + 1 points of the projective line; PSL(2,q) is 2-transitive` |
+| 40814 | `0x7211` | `0cb7bd32` | `Row` | `Affine group AGL(1,q)` | `F_q semidirect F_q* of order q(q - 1); sharply 2-transitive on F_q` |
+| 40815 | `0x7212` | `c8738f21` | `Row` | `Heisenberg group over F_p` | `upper unitriangular 3 x 3 matrices, order p**3, center of order p; exponent p for p odd, nonabelian` |
+| | | | | **Groups of Lie type (exceptional), order formulas** | |
+| 40816 | `0x7213` | `4aae5a20` | `Row` | `Order of G_2(q)` | `q**6 (q**6 - 1)(q**2 - 1)` |
+| 40817 | `0x7214` | `6e98d96f` | `Row` | `Order of F_4(q)` | `q**24 (q**12 - 1)(q**8 - 1)(q**6 - 1)(q**2 - 1)` |
+| 40818 | `0x7215` | `526cef83` | `Row` | `Order of E_6(q) (adjoint, simple quotient)` | `q**36 (q**12 - 1)(q**9 - 1)(q**8 - 1)(q**6 - 1)(q**5 - 1)(q**2 - 1)/gcd(3, q - 1)` |
+| 40819 | `0x7216` | `c37c21ab` | `Row` | `Order of E_7(q)` | `q**63 (q**18 - 1)(q**14 - 1)(q**12 - 1)(q**10 - 1)(q**8 - 1)(q**6 - 1)(q**2 - 1)/gcd(2, q - 1)` |
+| 40820 | `0x7217` | `a9267b44` | `Row` | `Order of E_8(q)` | `q**120 (q**30 - 1)(q**24 - 1)(q**20 - 1)(q**18 - 1)(q**14 - 1)(q**12 - 1)(q**8 - 1)(q**2 - 1)` |
+| 40821 | `0x7218` | `81e2ba6d` | `Row` | `Suzuki groups Sz(q)` | `q = 2**(2m+1) >= 8: order q**2 (q**2 + 1)(q - 1); Sz(8) has order 29120` |
+| 40822 | `0x7219` | `c4a7eb29` | `Row` | `Ree groups 2G_2(q)` | `q = 3**(2m+1): order q**3 (q**3 + 1)(q - 1); 2G_2(3) = PSL(2,8) semidirect Z/3` |
+| 40823 | `0x721A` | `5f895d46` | `Row` | `Steinberg groups 3D_4(q)` | `order q**12 (q**8 + q**4 + 1)(q**6 - 1)(q**2 - 1)` |
+| 40824 | `0x721B` | `8b7bf357` | `Row` | `Tits group 2F_4(2)'` | `simple of order 17971200 = 2**11 3**3 5**2 13, index 2 in 2F_4(2)` |
+| 40825 | `0x721C` | `2a205cd0` | `Row` | `Chevalley group order from degrees` | `\|G(q)\| = q**N prod_i (q**(d_i) - 1) with N the number of positive roots and d_i the fundamental degrees of the Weyl group (adjoint/simply connected up to center)` |
+| 40826 | `0x721D` | `5603a695` | `Row` | `W(E_6) isomorphism` | `W(E_6) has index 2 subgroup isomorphic to PSp(4,3) = PSU(4,2), the simple group of order 25920` |
+| | | | | **The 26 sporadic simple groups (order)** | |
+| 40827 | `0x721E` | `43c7db6e` | `Row` | `Mathieu M_11` | `7920 = 2**4 3**2 5 11, 4-transitive on 11 points` |
+| 40828 | `0x721F` | `42c7d9db` | `Row` | `Mathieu M_12` | `95040 = 2**6 3**3 5 11, sharply 5-transitive on 12 points` |
+| 40829 | `0x7220` | `48ca21e4` | `Row` | `Mathieu M_22` | `443520 = 2**7 3**2 5 7 11` |
+| 40830 | `0x7221` | `49ca2377` | `Row` | `Mathieu M_23` | `10200960 = 2**7 3**2 5 7 11 23, 4-transitive on 23 points` |
+| 40831 | `0x7222` | `46ca1ebe` | `Row` | `Mathieu M_24` | `244823040 = 2**10 3**3 5 7 11 23, 5-transitive on 24 points, automorphism group of the extended binary Golay code` |
+| 40832 | `0x7223` | `1c8dffd6` | `Row` | `Janko J_1` | `175560 = 2**3 3 5 7 11 19` |
+| 40833 | `0x7224` | `3322d7af` | `Row` | `Janko J_2 (Hall-Janko)` | `604800 = 2**7 3**3 5**2 7` |
+| 40834 | `0x7225` | `1a8dfcb0` | `Row` | `Janko J_3` | `50232960 = 2**7 3**5 5 17 19` |
+| 40835 | `0x7226` | `218e07b5` | `Row` | `Janko J_4` | `86775571046077562880 = 2**21 3**3 5 7 11**3 23 29 31 37 43` |
+| 40836 | `0x7227` | `5e9d0821` | `Row` | `Higman-Sims HS` | `44352000 = 2**9 3**2 5**3 7 11` |
+| 40837 | `0x7228` | `cb016c6f` | `Row` | `McLaughlin McL` | `898128000 = 2**7 3**6 5**3 7 11` |
+| 40838 | `0x7229` | `c4ec1485` | `Row` | `Held He` | `4030387200 = 2**10 3**3 5**2 7**3 17` |
+| 40839 | `0x722A` | `aa29f47e` | `Row` | `Rudvalis Ru` | `145926144000 = 2**14 3**3 5**3 7 13 29` |
+| 40840 | `0x722B` | `9931d52a` | `Row` | `Suzuki Suz` | `448345497600 = 2**13 3**7 5**2 7 11 13` |
+| 40841 | `0x722C` | `1e777d5c` | `Row` | `O'Nan O'N` | `460815505920 = 2**9 3**4 5 7**3 11 19 31` |
+| 40842 | `0x722D` | `8a46fa86` | `Row` | `Conway Co_3` | `495766656000 = 2**10 3**7 5**3 7 11 23` |
+| 40843 | `0x722E` | `8b46fc19` | `Row` | `Conway Co_2` | `42305421312000 = 2**18 3**6 5**3 7 11 23` |
+| 40844 | `0x722F` | `8846f760` | `Row` | `Conway Co_1` | `4157776806543360000 = 2**21 3**9 5**4 7**2 11 13 23` |
+| 40845 | `0x7230` | `81ba79fd` | `Row` | `Fischer Fi_22` | `64561751654400 = 2**17 3**9 5**2 7 11 13` |
+| 40846 | `0x7231` | `80ba786a` | `Row` | `Fischer Fi_23` | `4089470473293004800 = 2**18 3**13 5**2 7 11 13 17 23` |
+| 40847 | `0x7232` | `727f5ec4` | `Row` | `Fischer Fi_24'` | `1255205709190661721292800 = 2**21 3**16 5**2 7**3 11 13 17 23 29` |
+| 40848 | `0x7233` | `cd82e339` | `Row` | `Harada-Norton HN` | `273030912000000 = 2**14 3**6 5**6 7 11 19` |
+| 40849 | `0x7234` | `5e3369c3` | `Row` | `Lyons Ly` | `51765179004000000 = 2**8 3**7 5**6 7 11 31 37 67` |
+| 40850 | `0x7235` | `94188849` | `Row` | `Thompson Th` | `90745943887872000 = 2**15 3**10 5**3 7**2 13 19 31` |
+| 40851 | `0x7236` | `99ef6be5` | `Row` | `Baby Monster B` | `4154781481226426191177580544000000 = 2**41 3**13 5**6 7**2 11 13 17 19 23 31 47` |
+| 40852 | `0x7237` | `6061bd34` | `Row` | `Monster M` | `808017424794512875886459904961710757005754368000000000 = 2**46 3**20 5**9 7**6 11**2 13**3 17 19 23 29 31 41 47 59 71` |
+| 40853 | `0x7238` | `8972080b` | `Row` | `Pariahs` | `the six sporadic groups not involved in the Monster are J_1, J_3, J_4, Ru, ON, Ly (Griess)` |
+| 40854 | `0x7239` | `8abdf35d` | `Row` | `Happy family` | `the 20 sporadic groups that are subquotients of the Monster, in three generations (5 Mathieu, 7 Leech-lattice groups, 8 other)` |
+| 40855 | `0x723A` | `65b5809e` | `Row` | `Schur multiplier of A_n` | `Z/2 for n >= 4, n != 6, 7; Z/6 for n = 6, 7 (n >= 4)` |
+| 40856 | `0x723B` | `608e9faa` | `Row` | `Schur multipliers of Mathieu groups` | `M_11, M_23, M_24 trivial; M_12 = Z/2; M_22 = Z/12; the multiplier of A_5 = PSL(2,5) is Z/2 (cover SL(2,5))` |
+| | | | | **Free groups and presentations** | |
+| 40857 | `0x723C` | `25be0466` | `Row` | `Free group universal property` | `any map from the basis X of F(X) into a group G extends uniquely to a homomorphism F(X) -> G` |
+| 40858 | `0x723D` | `9b18eecb` | `Row` | `Nielsen-Schreier theorem` | `every subgroup of a free group is free` |
+| 40859 | `0x723E` | `63e4e662` | `Row` | `Schreier index formula` | `a subgroup of index m in a free group of rank r is free of rank 1 + m(r - 1)` |
+| 40860 | `0x723F` | `078d2458` | `Row` | `Free group abelianization` | `F_n/[F_n,F_n] = Z**n; F_m isomorphic to F_n iff m = n` |
+| 40861 | `0x7240` | `8d193c27` | `Row` | `Hopfian property` | `finitely generated free groups are Hopfian: a surjective endomorphism is an automorphism` |
+| 40862 | `0x7241` | `c0f9d6f2` | `Row` | `Free product` | `G * H has the universal property of the coproduct; normal form of alternating words; Z/2 * Z/3 = PSL(2,Z)` |
+| 40863 | `0x7242` | `f8d9470a` | `Row` | `Presentation of PSL(2,Z)` | `< a, b \| a**2 = b**3 = 1 > (modular group), and SL(2,Z) = < s, t \| s**4 = 1, s**2 = (s t)**3 >` |
+| 40864 | `0x7243` | `435fb77c` | `Row` | `Presentation of braid group B_n` | `< s_1..s_(n-1) \| s_i s_(i+1) s_i = s_(i+1) s_i s_(i+1), s_i s_j = s_j s_i for \|i-j\| >= 2 >; B_n maps onto S_n with kernel the pure braid group` |
+| 40865 | `0x7244` | `3866c43c` | `Row` | `Tietze transformations` | `any two finite presentations of the same group are related by adding/removing relators and generators` |
+| 40866 | `0x7245` | `5625e3dc` | `Row` | `Dehn problems` | `word, conjugacy and isomorphism problems are undecidable for finitely presented groups (Novikov-Boone; Adian-Rabin for isomorphism)` |
+| 40867 | `0x7246` | `7572e96e` | `Row` | `Todd-Coxeter algorithm` | `enumerates cosets of a finitely generated subgroup of a finitely presented group; terminates iff the index is finite (when it does terminate)` |
+| 40868 | `0x7247` | `18f2d54d` | `Row` | `Free product with amalgamation` | `normal form theorem; G_1 *_A G_2 is the pushout; Bass-Serre tree action` |
+| 40869 | `0x7248` | `1fe1fff8` | `Row` | `HNN extension` | `G *_phi = < G, t \| t a t**(-1) = phi(a) > embeds G (Higman-Neumann-Neumann)` |
+| 40870 | `0x7249` | `03a15967` | `Row` | `Von Dyck theorem` | `if a presentation's relators hold in G, then G is a quotient of the presented group` |
+| 40871 | `0x724A` | `0f6262ec` | `Row` | `Triangle group` | `Delta(l,m,n) = < a, b, c \| a**l = b**m = c**n = abc = 1 >: spherical iff 1/l + 1/m + 1/n > 1, Euclidean = 1, hyperbolic < 1` |
+| 40872 | `0x724B` | `95606084` | `Row` | `Spherical triangle groups` | `Delta(2,2,n) = D_n, Delta(2,3,3) = A_4, Delta(2,3,4) = S_4, Delta(2,3,5) = A_5 (orders 2n, 12, 24, 60)` |
+| 40873 | `0x724C` | `bec07dca` | `Row` | `Coxeter group` | `W = < s_i \| (s_i s_j)**(m_ij) = 1 > with m_ii = 1; finite iff the form is positive definite` |
+| 40874 | `0x724D` | `4fa0e2dc` | `Row` | `Finite irreducible Coxeter groups` | `A_n, B_n, D_n, E_6, E_7, E_8, F_4, H_3, H_4, I_2(m) (dihedral)` |
+| 40875 | `0x724E` | `37f3e35e` | `Row` | `Orders of H_3, H_4` | `\|H_3\| = 120 (full icosahedral), \|H_4\| = 14400` |
+| 40876 | `0x724F` | `0e468707` | `Row` | `Longest element` | `in a finite Coxeter group w_0 has length equal to the number of reflections N = (rank)(h)/2 with h the Coxeter number` |
+
+
+### Part P332 — Representation and character theory of finite groups  (leaves 40877..40952)
+
+
+#### P332.C01 Complex representations of a finite group G (characters chi, irreducibles chi_1..chi_k, k = number of conjugacy classes; tables machine-checked for orthogonality)  (leaves 40877..40952, 76 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General theorems** | |
+| 40877 | `0x7250` | `088c1871` | `Row` | `Maschke theorem` | `G finite, char K does not divide \|G\|: every K G-module is completely reducible (semisimple group algebra)` |
+| 40878 | `0x7251` | `ae2966da` | `Row` | `Schur lemma` | `between irreducibles over C: Hom_G(V, W) = C if V isomorphic to W and 0 otherwise; over any field End_G(V) is a division algebra` |
+| 40879 | `0x7252` | `6b8ab455` | `Row` | `Number of irreducible characters` | `equals the number of conjugacy classes of G (over C)` |
+| 40880 | `0x7253` | `95d82ce7` | `Row` | `Sum of squares of degrees` | `sum_i (dim V_i)**2 = \|G\|` |
+| 40881 | `0x7254` | `be50f6d6` | `Row` | `Degrees divide the order` | `dim V_i divides \|G\| (Frobenius); dim V_i divides [G : Z(G)] (Ito/Schur)` |
+| 40882 | `0x7255` | `fd6256d0` | `Row` | `Degrees and normal abelian subgroups` | `A abelian normal in G: dim V_i divides [G : A] (Ito)` |
+| 40883 | `0x7256` | `e402db3f` | `Row` | `Group algebra decomposition` | `C[G] = product_i M_(d_i)(C) (Artin-Wedderburn), d_i = dim V_i` |
+| 40884 | `0x7257` | `8d6c6f59` | `Row` | `Center of the group algebra` | `dim Z(C[G]) = number of conjugacy classes, with basis the class sums` |
+| 40885 | `0x7258` | `329fa966` | `Row` | `First orthogonality` | `(1/\|G\|) sum_g chi_i(g) conj(chi_j(g)) = delta_ij` |
+| 40886 | `0x7259` | `db83eafa` | `Row` | `Second orthogonality` | `sum_i chi_i(g) conj(chi_i(h)) = \|C_G(g)\| if g, h conjugate and 0 otherwise` |
+| 40887 | `0x725A` | `6f382a31` | `Row` | `Character is a class function` | `chi(h g h**(-1)) = chi(g); chi(1) = dim; chi(g**(-1)) = conj(chi(g)); \|chi(g)\| <= chi(1)` |
+| 40888 | `0x725B` | `c03d8c77` | `Row` | `Kernel of a character` | `ker(chi) = {g : chi(g) = chi(1)}; the intersection of kernels of all irreducibles is trivial` |
+| 40889 | `0x725C` | `e3ccf074` | `Row` | `Irreducibility criterion` | `a character chi is irreducible iff <chi, chi> = 1; <chi, chi> = sum n_i**2 for chi = sum n_i chi_i` |
+| 40890 | `0x725D` | `e8c3a4be` | `Row` | `Regular character` | `chi_reg(1) = \|G\|, chi_reg(g) = 0 for g != 1; chi_reg = sum_i chi_i(1) chi_i` |
+| 40891 | `0x725E` | `7a20bb48` | `Row` | `Multiplicity of trivial` | `dim V**G = (1/\|G\|) sum_g chi_V(g) (averaging projector)` |
+| 40892 | `0x725F` | `9fe150f4` | `Row` | `Character of tensor products` | `chi_(V tensor W) = chi_V chi_W; chi_(V*) = conj(chi_V)` |
+| 40893 | `0x7260` | `79bfc5e9` | `Row` | `Symmetric and exterior squares` | `chi_(Sym**2 V)(g) = (chi(g)**2 + chi(g**2))/2, chi_(Lambda**2 V)(g) = (chi(g)**2 - chi(g**2))/2` |
+| 40894 | `0x7261` | `f00a140b` | `Row` | `Frobenius-Schur indicator` | `nu(chi) = (1/\|G\|) sum_g chi(g**2) in {1, 0, -1} for real, complex, quaternionic type` |
+| 40895 | `0x7262` | `361b5e73` | `Row` | `Count of square roots` | `number of solutions of x**2 = g equals sum_i nu(chi_i) chi_i(g)` |
+| 40896 | `0x7263` | `9ed5a8e3` | `Row` | `Number of involutions plus one` | `1 + number of involutions = sum_i nu(chi_i) chi_i(1)` |
+| 40897 | `0x7264` | `7f8d522d` | `Row` | `Central character` | `for g in the center z acts on V_i by a scalar omega_i(g) = chi_i(g)/chi_i(1) (a linear character of Z(G))` |
+| 40898 | `0x7265` | `be5c0987` | `Row` | `Class sum eigenvalue` | `class sum K acts on V_i by the scalar \|K\| chi_i(g_K)/chi_i(1), an algebraic integer` |
+| 40899 | `0x7266` | `13da97a4` | `Row` | `Linear characters` | `linear characters of G correspond to characters of G/[G,G]: their number is [G : G']` |
+| 40900 | `0x7267` | `34eaa189` | `Row` | `Dimension counting for abelian` | `G abelian: k = \|G\| irreducibles, all of dimension 1, forming the dual group` |
+| 40901 | `0x7268` | `8381e338` | `Row` | `Induction` | `Ind_H**G(psi)(g) = (1/\|H\|) sum_(x in G) psi_0(x**(-1) g x) (psi_0 = psi outside H); degree [G:H] psi(1)` |
+| 40902 | `0x7269` | `587d18f5` | `Row` | `Frobenius reciprocity` | `<Ind_H**G psi, chi>_G = <psi, Res_H**G chi>_H` |
+| 40903 | `0x726A` | `7b8d6fc7` | `Row` | `Mackey formula` | `Res_K Ind_H**G W = sum over double cosets KgH of Ind_(K cap gHg**(-1))**K of (conjugated restriction of W)` |
+| 40904 | `0x726B` | `6942f86e` | `Row` | `Mackey irreducibility criterion` | `Ind_H**G W is irreducible iff W irreducible and for each g not in H the representations of H cap gHg**(-1) from W and W**g are disjoint` |
+| 40905 | `0x726C` | `de951c58` | `Row` | `Clifford theorem on normal subgroups` | `N normal in G, V irreducible: Res_N V is a sum of G-conjugate irreducible N-modules with equal multiplicities` |
+| 40906 | `0x726D` | `7441b098` | `Row` | `Artin induction theorem` | `every rational character is a Q-linear combination of characters induced from cyclic subgroups` |
+| 40907 | `0x726E` | `aa1e7b89` | `Row` | `Brauer induction theorem` | `every character is a Z-linear combination of characters induced from elementary subgroups` |
+| 40908 | `0x726F` | `68360034` | `Row` | `Brauer characterization of characters` | `a class function is a generalized character iff its restriction to each elementary subgroup is one` |
+| 40909 | `0x7270` | `eadeadc2` | `Row` | `Tensor product of representations of G x H` | `irreducibles of G x H are V tensor W with V, W irreducible of G, H` |
+| 40910 | `0x7271` | `97bb6af6` | `Row` | `Real vs complex type` | `number of real irreducible characters = number of real conjugacy classes (classes with g conjugate to g**(-1))` |
+| 40911 | `0x7272` | `e094c481` | `Row` | `Burnside-Brauer theorem` | `if chi is faithful with r distinct values then every irreducible character occurs in chi**0, ..., chi**(r-1)` |
+| 40912 | `0x7273` | `79e1c9b7` | `Row` | `McKay conjecture (theorem)` | `for every prime p the number of irreducible characters of p'-degree of G equals that of N_G(P), P a Sylow p-subgroup (proved, Cabanes-Spath 2024)` |
+| 40913 | `0x7274` | `3dc0afb4` | `Row` | `Brauer height zero conjecture (theorem)` | `all irreducible characters in a p-block have height zero iff the defect group is abelian (Kessar-Malle 2013 and Gluck-Wolf)` |
+| 40914 | `0x7275` | `4c0cbc6c` | `Row` | `Frobenius determinant (group determinant)` | `det(x_(g h**(-1))) = prod_i det(sum_g x_g rho_i(g))**(d_i) (Dedekind-Frobenius)` |
+| 40915 | `0x7276` | `fbb026bc` | `Row` | `Brauer characters` | `for char p, p-regular classes count the number of irreducible Brauer characters = number of simple modules` |
+| 40916 | `0x7277` | `38158341` | `Row` | `Decomposition matrix` | `ordinary characters reduce mod p as nonnegative combinations of Brauer characters; the Cartan matrix is C = D**T D` |
+| 40917 | `0x7278` | `c05f367c` | `Row` | `Projective modules count` | `the number of projective indecomposable modules equals the number of simple modules; dim of projective cover is divisible by the p-part of \|G\|` |
+| 40918 | `0x7279` | `9ca72a2a` | `Row` | `Representation ring` | `the Green ring of finite-dimensional representations; the Grothendieck ring R(G) is the free abelian group on the irreducibles with tensor product` |
+| | | | | **Character tables (rows are irreducible characters; columns are classes with sizes)** | |
+| 40919 | `0x727A` | `ea8390d8` | `Row` | `Cyclic group Z/n` | `chi_j(g**k) = exp(2 pi i j k/n), j = 0..n-1 (the n linear characters)` |
+| 40920 | `0x727B` | `4265ec65` | `Row` | `S_3 degrees` | `1, 1, 2: trivial, sign, standard; classes e, (12) size 3, (123) size 2; standard character (2, 0, -1)` |
+| 40921 | `0x727C` | `f2878c1e` | `Row` | `S_3 sign-twisted` | `chi_std tensor sign = chi_std; chi_std tensor chi_std = trivial + sign + chi_std` |
+| 40922 | `0x727D` | `ed5886e8` | `Row` | `A_4 degrees` | `1, 1, 1, 3: three linear characters from A_4/V_4 = Z/3 and the 3-dimensional rotation representation (3, -1, 0, 0)` |
+| 40923 | `0x727E` | `2aa9d772` | `Row` | `S_4 degrees` | `1, 1, 2, 3, 3 with 1 + 1 + 4 + 9 + 9 = 24; classes e, (12) size 6, (12)(34) size 3, (123) size 8, (1234) size 6` |
+| 40924 | `0x727F` | `b12f8c50` | `Row` | `S_4 character table` | `trivial (1,1,1,1,1), sign (1,-1,1,1,-1), 2-dim (2,0,2,-1,0), standard (3,1,-1,0,-1), standard times sign (3,-1,-1,0,1) over classes (e, (12), (12)(34), (123), (1234))` |
+| 40925 | `0x7280` | `6cf85acf` | `Row` | `Dihedral D_4 table` | `five irreducibles 1,1,1,1,2; the 2-dim character is (2, -2, 0, 0, 0) on classes {1}, {r**2}, {r,r**3}, {s,sr**2}, {sr,sr**3}` |
+| 40926 | `0x7281` | `4ed7a86d` | `Row` | `Quaternion Q_8 table` | `four linear characters and one 2-dim (2, -2, 0, 0, 0) of quaternionic type (indicator -1); D_4 and Q_8 have identical character tables` |
+| 40927 | `0x7282` | `f20be84d` | `Row` | `A_5 table rows` | `(1,1,1,1,1), (3,-1,0,(1+sqrt5)/2,(1-sqrt5)/2), (3,-1,0,(1-sqrt5)/2,(1+sqrt5)/2), (4,0,1,-1,-1), (5,1,-1,0,0)` |
+| 40928 | `0x7283` | `7c583a7f` | `Row` | `PSL(2,7) degrees` | `1, 3, 3-bar, 6, 7, 8 with 1 + 9 + 9 + 36 + 49 + 64 = 168; the two 3-dim characters involve (-1 +- sqrt(-7))/2` |
+| 40929 | `0x7284` | `561cf728` | `Row` | `PSL(2,q) degrees, q = 1 mod 4` | `1, q, two of degree (q+1)/2, (q-5)/4 of degree q+1 and (q-1)/4 of degree q-1 (machine-checked sum of squares for q = 5, 9, 13, 17)` |
+| 40930 | `0x7285` | `fea7e942` | `Row` | `PSL(2,q) degrees, q = 3 mod 4` | `1, q, two of degree (q-1)/2, (q-3)/4 of degree q+1 and (q-3)/4 of degree q-1 (machine-checked for q = 7, 11, 19, 23)` |
+| 40931 | `0x7286` | `6e2135e0` | `Row` | `Heisenberg group of order p**3` | `p**2 linear characters and p - 1 irreducibles of degree p (total p**2 + p - 1 classes)` |
+| 40932 | `0x7287` | `09020c89` | `Row` | `Extraspecial group of order p**(2n+1)` | `p**(2n) linear characters and p - 1 irreducibles of degree p**n` |
+| 40933 | `0x7288` | `d402e0c1` | `Row` | `Frobenius group Z/p semidirect Z/m (m divides p - 1)` | `m linear characters and (p - 1)/m irreducibles of degree m` |
+| 40934 | `0x7289` | `c728e5f9` | `Row` | `AGL(1,F_q)` | `q - 1 linear characters and one irreducible of degree q - 1` |
+| 40935 | `0x728A` | `3ca44fde` | `Row` | `Wreath product Z/2 wr S_n (hyperoctahedral B_n)` | `irreps indexed by pairs of partitions (lambda, mu) with \|lambda\| + \|mu\| = n` |
+| | | | | **Symmetric group representation theory** | |
+| 40936 | `0x728B` | `f6d35901` | `Row` | `Irreps of S_n` | `Specht modules S**lambda indexed by partitions lambda of n; dim = f**lambda = number of standard Young tableaux` |
+| 40937 | `0x728C` | `3fb6f281` | `Row` | `Conjugate partition` | `S**(lambda') = S**lambda tensor sign; f**(lambda') = f**lambda` |
+| 40938 | `0x728D` | `3a856165` | `Row` | `Branching rule` | `Res_(S_(n-1)) S**lambda = direct sum over removals of a corner of S**(lambda minus corner)` |
+| 40939 | `0x728E` | `8e6fc95d` | `Row` | `Young rule` | `the permutation module M**mu = Ind_(S_mu)**(S_n) 1 has Specht multiplicities given by Kostka numbers K_(lambda mu)` |
+| 40940 | `0x728F` | `3dd8363b` | `Row` | `Frobenius characteristic map` | `ch: R(S_n) -> Lambda**n sending chi**lambda to the Schur function s_lambda and the permutation module M**mu to h_mu` |
+| 40941 | `0x7290` | `3747d1bc` | `Row` | `Degrees of S_n irreps, n = 4, 5, 6` | `S_4: 1, 3, 2, 3, 1; S_5: 1, 4, 5, 6, 5, 4, 1; S_6: 1, 5, 9, 10, 5, 16, 10, 5, 9, 5, 1 (partitions in reverse-lexicographic order, machine-checked by the hook length formula)` |
+| 40942 | `0x7291` | `26ca6434` | `Row` | `Young-Frobenius via determinant` | `f**lambda = n! det(1/(lambda_i - i + j)!) (Frobenius determinantal formula)` |
+| 40943 | `0x7292` | `4e3216d8` | `Row` | `Longest increasing subsequence limit` | `Schensted/RSK: shape of a random permutation has first row ~ 2 sqrt(n) (Vershik-Kerov, Logan-Shepp)` |
+| 40944 | `0x7293` | `f09e3940` | `Row` | `Spectrum of the top-to-random shuffle` | `eigenvalues j/n for j in {0, ..., n-2, n}; the multiplicity of j/n equals the number of permutations in S_n with exactly j fixed points` |
+| 40945 | `0x7294` | `5f3b82fc` | `Row` | `Hecke algebra H_n(q)` | `deformation of C[S_n] with (T_i - q)(T_i + 1) = 0 and braid relations; semisimple for q not a root of unity of order <= n` |
+| | | | | **Modular and other** | |
+| 40946 | `0x7295` | `9900ad8c` | `Row` | `Characteristic p Specht modules` | `simple modules D**mu of S_n over F_p are indexed by p-regular partitions mu (James)` |
+| 40947 | `0x7296` | `4324afb7` | `Row` | `James conjecture` | `decomposition numbers of S_n in char p are independent of p when p > weight w (open in general)` |
+| 40948 | `0x7297` | `b559f5dc` | `Row` | `Number of simple modules of S_n in char p` | `number of p-regular partitions = number of partitions without p equal parts` |
+| 40949 | `0x7298` | `4c30adb0` | `Row` | `Brauer tree` | `blocks with cyclic defect group have decomposition matrix described by a tree` |
+| 40950 | `0x7299` | `036a71e3` | `Row` | `Blocks` | `the principal block of G in char p contains the trivial module; blocks correspond to p-block idempotents of Z(F G)` |
+| 40951 | `0x729A` | `21eb0c97` | `Row` | `Defect group` | `for a block B a minimal subgroup D with B relatively D-projective; the Sylow p-subgroup contains a defect group` |
+| 40952 | `0x729B` | `0ccc7476` | `Row` | `Green correspondence` | `indecomposable F G-modules with vertex Q correspond to N_G(Q)-modules with vertex Q (Q a p-subgroup with defect condition)` |
+
+
+### Part P333 — Rings and ideals: domains, factorization, Noetherian rings, localization, completion  (leaves 40953..41045)
+
+
+#### P333.C01 Ring theory (rings commutative with 1 unless stated; R a ring, I, J ideals, k a field)  (leaves 40953..41045, 93 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Ideals and quotients** | |
+| 40953 | `0x729C` | `d91784d0` | `Row` | `Ring isomorphism theorems` | `R/ker(f) isomorphic to im(f); (R/I)/(J/I) isomorphic to R/J for I <= J; (A + I)/I isomorphic to A/(A cap I)` |
+| 40954 | `0x729D` | `15afe559` | `Row` | `Chinese remainder theorem` | `I, J comaximal (I + J = R): R/(I cap J) isomorphic to R/I x R/J; I cap J = IJ` |
+| 40955 | `0x729E` | `2e4d7bcd` | `Row` | `Chinese remainder for integers` | `Z/mn isomorphic to Z/m x Z/n iff gcd(m,n) = 1` |
+| 40956 | `0x729F` | `494049d4` | `Row` | `Prime and maximal ideals` | `I prime iff R/I domain; I maximal iff R/I field; maximal implies prime` |
+| 40957 | `0x72A0` | `c8f849d1` | `Row` | `Existence of maximal ideals` | `every proper ideal lies in a maximal ideal (Zorn lemma)` |
+| 40958 | `0x72A1` | `18a9372a` | `Row` | `Radical ideal` | `sqrt(I) = {r : r**n in I for some n} = intersection of prime ideals containing I` |
+| 40959 | `0x72A2` | `02667f0e` | `Row` | `Nilradical` | `nil(R) = sqrt(0) = intersection of all prime ideals` |
+| 40960 | `0x72A3` | `71ba099a` | `Row` | `Jacobson radical` | `J(R) = intersection of all maximal ideals = {x : 1 - xy is a unit for all y}` |
+| 40961 | `0x72A4` | `06f4e33a` | `Row` | `Units in a polynomial ring` | `R[x]: f is a unit iff f_0 is a unit and f_1, ..., f_n are nilpotent; nilpotents of R[x] are polynomials with nilpotent coefficients` |
+| 40962 | `0x72A5` | `3a02be07` | `Row` | `Zero divisors in R[x]` | `f is a zero divisor iff there is c != 0 in R with c f = 0 (McCoy theorem)` |
+| 40963 | `0x72A6` | `37f1315c` | `Row` | `Ideal operations` | `IJ <= I cap J; I + J; (I : J) = {r : rJ <= I}; sqrt(IJ) = sqrt(I cap J) = sqrt(I) cap sqrt(J)` |
+| 40964 | `0x72A7` | `2442cd66` | `Row` | `Prime avoidance` | `an ideal contained in a finite union of ideals, all but at most two prime, is contained in one of them` |
+| 40965 | `0x72A8` | `52f5da72` | `Row` | `Finite integral domain` | `a finite integral domain is a field` |
+| 40966 | `0x72A9` | `497db011` | `Row` | `Wedderburn little theorem` | `every finite division ring is commutative, hence a finite field` |
+| 40967 | `0x72AA` | `6c646ee0` | `Row` | `Characteristic of a domain` | `characteristic is 0 or a prime p; the prime subfield is Q or F_p` |
+| 40968 | `0x72AB` | `d19d7899` | `Row` | `Frobenius endomorphism` | `in characteristic p, x -> x**p is a ring homomorphism: (a + b)**p = a**p + b**p` |
+| 40969 | `0x72AC` | `b653b5b0` | `Row` | `Binomial theorem mod p` | `(a + b)**(p**k) = a**(p**k) + b**(p**k) in characteristic p` |
+| 40970 | `0x72AD` | `03f12c17` | `Row` | `Idempotents` | `e**2 = e: R = eR x (1 - e)R; connected rings have only 0, 1 as idempotents` |
+| 40971 | `0x72AE` | `a485a521` | `Row` | `Boolean ring` | `x**2 = x for all x implies characteristic 2 and commutative; correspond to Boolean algebras (Stone)` |
+| 40972 | `0x72AF` | `41665562` | `Row` | `Local ring` | `unique maximal ideal m; elements outside m are units; k = R/m the residue field` |
+| 40973 | `0x72B0` | `e5d9fb35` | `Row` | `Hensel for p-adic` | `f in Z_p[x], f(a) = 0 mod p**(2 k + 1) with v_p(f'(a)) = k: unique root b with b = a mod p**(k+1)` |
+| | | | | **Euclidean domains, PIDs, UFDs** | |
+| 40974 | `0x72B1` | `8a9678c8` | `Row` | `Hierarchy` | `fields < Euclidean domains < PIDs < UFDs < integral domains (all inclusions strict)` |
+| 40975 | `0x72B2` | `28fc70de` | `Row` | `Examples of Euclidean domains` | `Z, k[x], Z[i], Z[omega] (omega = e**(2 pi i/3)), Z[sqrt 2], Z[sqrt 3], Z[sqrt -2], Z[(1 + sqrt 5)/2]` |
+| 40976 | `0x72B3` | `36eb782e` | `Row` | `Non-Euclidean PID` | `Z[(1 + sqrt(-19))/2] is a PID but not Euclidean (Motzkin)` |
+| 40977 | `0x72B4` | `05cc7390` | `Row` | `Not a UFD, polynomial` | `k[x**2, x**3]: x**6 = (x**2)**3 = (x**3)**2` |
+| 40978 | `0x72B5` | `45bda29e` | `Row` | `Not a PID` | `Z[x] and k[x, y] are UFDs but not PIDs: (2, x) and (x, y) are not principal` |
+| 40979 | `0x72B6` | `178cf9a9` | `Row` | `Prime implies irreducible` | `in an integral domain every prime element is irreducible; the converse holds in UFDs and PIDs` |
+| 40980 | `0x72B7` | `3ba80d2b` | `Row` | `UFD characterization` | `integral domain is a UFD iff every nonzero prime ideal contains a prime element (Kaplansky)` |
+| 40981 | `0x72B8` | `f364ba56` | `Row` | `Gauss lemma` | `R a UFD: a product of primitive polynomials in R[x] is primitive; a primitive polynomial irreducible in R[x] is irreducible in K[x] and conversely` |
+| 40982 | `0x72B9` | `eb7a66da` | `Row` | `Gauss theorem` | `R a UFD implies R[x] is a UFD; hence Z[x], k[x_1..x_n] are UFDs` |
+| 40983 | `0x72BA` | `14256e17` | `Row` | `Content multiplicativity` | `c(fg) = c(f) c(g) up to units over a UFD` |
+| 40984 | `0x72BB` | `9c0e5bc9` | `Row` | `Reduction criterion` | `f primitive in Z[x] with irreducible reduction mod p of the same degree is irreducible over Q` |
+| 40985 | `0x72BC` | `f7aa8c46` | `Row` | `Perron criterion` | `x**n + a_(n-1) x**(n-1) + ... + a_0 with a_0 != 0 and \|a_(n-1)\| > 1 + \|a_(n-2)\| + ... + \|a_0\| is irreducible` |
+| 40986 | `0x72BD` | `d4d1758c` | `Row` | `Cohn criterion` | `if a prime p has decimal expansion p = sum a_i 10**i then sum a_i x**i is irreducible in Z[x]; the same holds in any base b >= 2 (Brillhart-Filaseta-Odlyzko)` |
+| 40987 | `0x72BE` | `c29028fc` | `Row` | `Schoenemann product criterion` | `for distinct integers a_1, ..., a_n the polynomial (x - a_1)(x - a_2)...(x - a_n) - 1 is irreducible over Q` |
+| 40988 | `0x72BF` | `5200dec1` | `Row` | `Rational root theorem` | `rational root p/q in lowest terms of a_n x**n + ... + a_0 in Z[x] has p \| a_0 and q \| a_n` |
+| 40989 | `0x72C0` | `f811d506` | `Row` | `gcd in a UFD` | `exists; lcm(a,b) gcd(a,b) = ab up to units; gcd of coprime elements; Bezout identity holds in PIDs` |
+| 40990 | `0x72C1` | `0ac03c16` | `Row` | `Bezout domain` | `every finitely generated ideal is principal; a Bezout domain that is Noetherian is a PID` |
+| 40991 | `0x72C2` | `ee022b54` | `Row` | `Ideals of Z` | `every ideal is (n); (m) + (n) = (gcd), (m) cap (n) = (lcm), (m)(n) = (mn)` |
+| 40992 | `0x72C3` | `345e4e44` | `Row` | `Extended Euclid` | `for a, b in a Euclidean domain there are s, t with s a + t b = gcd(a,b); iteration of remainders computes s, t` |
+| | | | | **Noetherian and Artinian rings** | |
+| 40993 | `0x72C4` | `dc0e585b` | `Row` | `Noetherian equivalences` | `ascending chain condition on ideals iff every ideal is finitely generated iff every nonempty set of ideals has a maximal element` |
+| 40994 | `0x72C5` | `c741c9a7` | `Row` | `Hilbert basis theorem` | `R Noetherian implies R[x] and R[[x]] Noetherian; k[x_1..x_n] Noetherian` |
+| 40995 | `0x72C6` | `b1abcdb4` | `Row` | `Quotients and localizations` | `quotients and localizations of Noetherian rings are Noetherian` |
+| 40996 | `0x72C7` | `2ffb3dfe` | `Row` | `Cohen theorem` | `a ring is Noetherian iff every prime ideal is finitely generated` |
+| 40997 | `0x72C8` | `33faa668` | `Row` | `Eakin-Nagata` | `if R is a subring of a Noetherian ring B and B is a finitely generated R-module, then R is Noetherian` |
+| 40998 | `0x72C9` | `80dab722` | `Row` | `Artinian rings` | `descending chain condition on ideals; Artinian implies Noetherian (commutative Hopkins-Levitzki); Artinian ring = finite product of Artinian local rings` |
+| 40999 | `0x72CA` | `70b214f8` | `Row` | `Artinian local ring` | `the maximal ideal is nilpotent and prime = maximal; length of R is finite` |
+| 41000 | `0x72CB` | `d7d4fca6` | `Row` | `Krull intersection theorem` | `R Noetherian, I proper (and in J(R) or R a domain): intersection of I**n = 0` |
+| 41001 | `0x72CC` | `7fd9ecc4` | `Row` | `Krull principal ideal theorem` | `a minimal prime over a principal ideal (a) in a Noetherian ring has height <= 1` |
+| 41002 | `0x72CD` | `4e7a00e8` | `Row` | `Krull height theorem` | `a minimal prime over an ideal generated by n elements has height <= n` |
+| 41003 | `0x72CE` | `feb5e0b1` | `Row` | `Krull dimension` | `dim R = sup of lengths of chains of prime ideals; dim k = 0, dim Z = dim k[x] = 1, dim k[x_1..x_n] = n, dim Z[x] = 2` |
+| 41004 | `0x72CF` | `c3ddbec1` | `Row` | `Krull dimension of local ring` | `dim R <= number of generators of m (= embedding dimension bound); regular iff equality dim R = dim_k(m/m**2)` |
+| 41005 | `0x72D0` | `4573da2d` | `Row` | `Regular local rings` | `regular local rings are domains and UFDs (Auslander-Buchsbaum) and have finite global dimension (Serre)` |
+| 41006 | `0x72D1` | `fcca97ef` | `Row` | `Lasker-Noether` | `in a Noetherian ring every ideal is a finite intersection of primary ideals (primary decomposition); the minimal primes and embedded primes are unique` |
+| 41007 | `0x72D2` | `6df73dea` | `Row` | `Primary decomposition example` | `(x**2, xy) = (x) cap (x**2, y) in k[x,y]: (x) prime, (x**2, y) primary to (x,y)` |
+| 41008 | `0x72D3` | `4941d767` | `Row` | `Associated primes` | `Ass(R/I) is the finite set of primes of the form (I : f); minimal primes of I belong to it` |
+| 41009 | `0x72D4` | `0e0f9e3f` | `Row` | `Nilpotent elements in Noetherian ring` | `nilradical nilpotent: nil(R)**n = 0 for some n in a Noetherian ring` |
+| 41010 | `0x72D5` | `1c9582c3` | `Row` | `Zero divisors are in associated primes` | `the set of zero divisors on a finitely generated module over a Noetherian ring is the union of its associated primes` |
+| 41011 | `0x72D6` | `33156f0a` | `Row` | `Dimension of polynomial ring` | `dim R[x] = dim R + 1 for R Noetherian` |
+| 41012 | `0x72D7` | `49375d47` | `Row` | `Noether normalization` | `a finitely generated k-algebra A of dimension d is a finite module over a polynomial subring k[y_1..y_d]` |
+| 41013 | `0x72D8` | `204a6f75` | `Row` | `Krull dimension of affine algebra` | `dim A = transcendence degree of Frac(A) over k when A is a finitely generated k-domain` |
+| 41014 | `0x72D9` | `7a0ab85a` | `Row` | `Catenary and height formula` | `for a finitely generated k-domain A and prime P: ht P + dim A/P = dim A` |
+| | | | | **Localization** | |
+| 41015 | `0x72DA` | `d97dd63f` | `Row` | `Universal property` | `S**(-1)R is the initial R-algebra in which elements of S become units` |
+| 41016 | `0x72DB` | `977c419e` | `Row` | `Ideals under localization` | `primes of S**(-1)R correspond to primes of R disjoint from S; ideals extend and contract with I**e**c = union of (I : s)` |
+| 41017 | `0x72DC` | `f9f172f3` | `Row` | `Localization at a prime` | `R_p is local with maximal ideal pR_p and residue field Frac(R/p)` |
+| 41018 | `0x72DD` | `b7e5ae78` | `Row` | `Local-global principle` | `M = 0 iff M_m = 0 for every maximal ideal m; a map is injective/surjective/bijective iff it is so at every maximal ideal` |
+| 41019 | `0x72DE` | `7b11429d` | `Row` | `Fraction field` | `Frac(R) = localization at nonzero elements; universal embedding of a domain into a field` |
+| 41020 | `0x72DF` | `3393be44` | `Row` | `Nakayama lemma` | `M finitely generated, I <= J(R), IM = M implies M = 0; also M = N + IM implies M = N` |
+| 41021 | `0x72E0` | `c7e0d059` | `Row` | `Nakayama, local version` | `local R, M f.g.: minimal generators of M correspond to a basis of M/mM over k` |
+| 41022 | `0x72E1` | `8e06339d` | `Row` | `Cayley-Hamilton for modules` | `f.g. M generated by n elements and phi an endomorphism with phi(M) <= IM: phi**n + a_1 phi**(n-1) + ... + a_n = 0 with a_i in I**i` |
+| 41023 | `0x72E2` | `3f2f83bf` | `Row` | `Determinant trick` | `a f.g. R-module M with a surjective endomorphism is bijective; f.g. modules over commutative rings are Hopfian` |
+| 41024 | `0x72E3` | `adf48622` | `Row` | `Integral extension` | `b is integral over A iff A[b] is a finitely generated A-module iff contained in a f.g. A-subalgebra; integral elements form a ring` |
+| 41025 | `0x72E4` | `030fa52b` | `Row` | `Lying over, going up` | `A <= B integral: every prime of A is the contraction of a prime of B, chains lift (Cohen-Seidenberg); going down needs A integrally closed and B a domain` |
+| 41026 | `0x72E5` | `e1a0677a` | `Row` | `Integral closure` | `integrally closed domain: equals its integral closure in Frac(R); UFDs and regular local rings are integrally closed` |
+| 41027 | `0x72E6` | `e813397c` | `Row` | `Dimension under integral extension` | `dim A = dim B for integral extensions A <= B` |
+| 41028 | `0x72E7` | `8ad31d9f` | `Row` | `Normal domains` | `a Noetherian normal domain is the intersection of its localizations at height-one primes (Krull domain)` |
+| 41029 | `0x72E8` | `0df731c7` | `Row` | `Dedekind domain` | `Noetherian, integrally closed, dimension <= 1; equivalently every nonzero ideal factors uniquely into primes` |
+| 41030 | `0x72E9` | `a85252c5` | `Row` | `Ideal class group` | `Cl(R) = fractional ideals / principal ones; trivial iff Dedekind domain is a PID; Cl(O_K) finite for number fields` |
+| 41031 | `0x72EA` | `fb808bf7` | `Row` | `Discrete valuation ring` | `local PID that is not a field; Noetherian local domain of dimension 1 that is integrally closed; every nonzero element = unit * pi**n` |
+| 41032 | `0x72EB` | `fa80c3fa` | `Row` | `Valuation ring` | `a domain where a divides b or b divides a for all nonzero a, b; ideals totally ordered; value group is totally ordered abelian` |
+| 41033 | `0x72EC` | `9ae33e4a` | `Row` | `Examples of DVRs` | `Z_(p), k[x]_(x), Z_p, k[[x]], the p-adic integers, k[x]_(f) for irreducible f` |
+| 41034 | `0x72ED` | `a0fbae2c` | `Row` | `p-adic integers` | `Z_p = inverse limit of Z/p**n, a DVR with uniformizer p and residue field F_p; units are the elements with nonzero residue` |
+| 41035 | `0x72EE` | `5f5d3261` | `Row` | `Power series ring` | `k[[x]] is a DVR; f is a unit iff f(0) != 0; k[[x_1..x_n]] is a regular local ring of dimension n and a UFD` |
+| 41036 | `0x72EF` | `bd319404` | `Row` | `Weierstrass preparation` | `f in k[[x_1..x_n]] regular in x_n of order d: f = unit * (x_n**d + a_(d-1) x_n**(d-1) + ... + a_0) with a_i in the maximal ideal of k[[x_1..x_(n-1)]]` |
+| 41037 | `0x72F0` | `393fd6fc` | `Row` | `Weierstrass division` | `for f regular of order d in x_n every g = q f + r with r a polynomial of degree < d in x_n, unique` |
+| 41038 | `0x72F1` | `eb58d4c7` | `Row` | `Completion` | `R-hat = inverse limit of R/I**n; for Noetherian local R it is a flat local ring with the same residue field and dimension, regular iff R is` |
+| 41039 | `0x72F2` | `90f7ec4d` | `Row` | `Cohen structure theorem` | `a complete Noetherian local ring containing a field is a quotient of k[[x_1..x_n]]` |
+| 41040 | `0x72F3` | `d973de73` | `Row` | `Artin-Rees lemma` | `R Noetherian, M f.g., N <= M: I**n M cap N = I**(n-c) (I**c M cap N) for n >= c` |
+| 41041 | `0x72F4` | `878bb944` | `Row` | `Associated graded ring` | `gr_I(R) = sum I**n/I**(n+1); for the m-adic filtration of a regular local ring gr = polynomial ring` |
+| 41042 | `0x72F5` | `53af31dd` | `Row` | `Hilbert-Samuel polynomial` | `length(R/m**n) is a polynomial of degree d = dim R for large n; leading coefficient e/d! with e the multiplicity` |
+| 41043 | `0x72F6` | `356f5fa2` | `Row` | `Multiplicity of regular local ring` | `e(R) = 1 for regular local rings` |
+| 41044 | `0x72F7` | `8551f8e4` | `Row` | `Krull-Akizuki theorem` | `a one-dimensional Noetherian domain's integral closure in a finite extension of its fraction field is Noetherian of dimension <= 1` |
+| 41045 | `0x72F8` | `03d7032a` | `Row` | `Zariski lemma` | `a field finitely generated as a k-algebra is a finite extension of k` |
+
+
+### Part P334 — Modules and homological algebra  (leaves 41046..41112)
+
+
+#### P334.C01 Modules over a ring R (left modules unless stated), exact sequences, tensor/Hom/Tor/Ext, categories-light statements  (leaves 41046..41112, 67 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Structure theorems** | |
+| 41046 | `0x72F9` | `a1285c2c` | `Row` | `Structure theorem over a PID` | `a finitely generated module over a PID is free of rank r plus torsion R/(d_1) + ... + R/(d_k) with d_1 \| d_2 \| ... \| d_k (invariant factors), unique` |
+| 41047 | `0x72FA` | `88903875` | `Row` | `Elementary divisor form` | `f.g. torsion module over a PID is a direct sum of R/(p_i**e_i) with p_i primes, unique up to order` |
+| 41048 | `0x72FB` | `be8e7173` | `Row` | `Smith normal form of an integer example` | `the matrix (2 4; 6 8) has Smith form diag(2, 4) (d_1 = gcd of entries = 2, d_1 d_2 = \|det\| = 8)` |
+| 41049 | `0x72FC` | `8fe08888` | `Row` | `Smith form of a companion pair` | `cokernel of x I - A over k[x] is the k[x]-module k**n with x acting as A; its invariant factors are the invariant factors of A` |
+| 41050 | `0x72FD` | `a9d9971e` | `Row` | `Jordan normal form` | `over an algebraically closed field a matrix is similar to a block diagonal of Jordan blocks J_m(lambda); number of blocks of size >= j for lambda = rank differences of (A - lambda)**j` |
+| 41051 | `0x72FE` | `7230188e` | `Row` | `Cyclic decomposition of linear maps` | `k[x]-module structure on V by A; V = direct sum of cyclic modules k[x]/(f_i)` |
+| 41052 | `0x72FF` | `f7a451f7` | `Row` | `Torsion submodule` | `for a domain the torsion submodule is a submodule; M/tors(M) is torsion-free; over a PID f.g. torsion-free means free` |
+| 41053 | `0x7300` | `f3fa924b` | `Row` | `Free module bases` | `R commutative: rank of a free module is well defined (invariant basis number); R**m isomorphic to R**n implies m = n` |
+| 41054 | `0x7301` | `b94ebbfd` | `Row` | `Projective modules` | `M projective iff direct summand of a free module iff Hom(M, -) exact; over a local ring f.g. projective means free (Kaplansky)` |
+| 41055 | `0x7302` | `1c906680` | `Row` | `Quillen-Suslin` | `f.g. projective modules over k[x_1..x_n] are free (Serre conjecture)` |
+| 41056 | `0x7303` | `340fec27` | `Row` | `Injective modules` | `Q injective iff Hom(-, Q) exact; Baer criterion: injective iff extends from ideals; over a PID injective iff divisible` |
+| 41057 | `0x7304` | `0401732f` | `Row` | `Flat modules` | `M flat iff M tensor - exact; projective implies flat; over a PID flat iff torsion-free; Q is flat but not projective over Z` |
+| 41058 | `0x7305` | `8c4da570` | `Row` | `Schanuel lemma` | `0 -> K -> P -> M -> 0 and 0 -> K' -> P' -> M -> 0 with P, P' projective give K + P' isomorphic to K' + P` |
+| 41059 | `0x7306` | `c5953b7b` | `Row` | `Short five lemma` | `0 -> A -> B -> C -> 0 maps to another with f, h isomorphisms implies g is an isomorphism` |
+| 41060 | `0x7307` | `d44c2d4d` | `Row` | `Snake lemma` | `commutative diagram with exact rows gives a connecting map ker(h) -> coker(f) fitting into an exact 6-term sequence` |
+| 41061 | `0x7308` | `e50862ab` | `Row` | `Five lemma` | `in a commutative diagram with exact rows, if the four outer maps are isomorphisms (or the correct mono/epi pattern) then the middle map is an isomorphism` |
+| 41062 | `0x7309` | `6d57b09d` | `Row` | `Splitting lemma` | `0 -> A -> B -> C -> 0 splits iff A -> B has a retraction iff B -> C has a section iff B isomorphic to A + C` |
+| 41063 | `0x730A` | `7e8fe7ed` | `Row` | `Hom is left exact` | `0 -> Hom(M, A) -> Hom(M, B) -> Hom(M, C) exact for 0 -> A -> B -> C exact; contravariant in the first argument` |
+| 41064 | `0x730B` | `092bc479` | `Row` | `Tensor right exact` | `A tensor - preserves cokernels; A tensor (B/C) = (A tensor B)/image(A tensor C)` |
+| 41065 | `0x730C` | `54f85a04` | `Row` | `Tensor-Hom adjunction` | `Hom(A tensor B, C) isomorphic to Hom(A, Hom(B, C)) naturally` |
+| 41066 | `0x730D` | `415d40d7` | `Row` | `Tensor of cyclic modules` | `R/I tensor R/J = R/(I + J); Z/m tensor Z/n = Z/gcd(m,n)` |
+| 41067 | `0x730E` | `3b0c83a2` | `Row` | `Tensor of Z modules` | `Q tensor_Z Q = Q, Q tensor Z/n = 0, Z/m tensor Q/Z = 0` |
+| 41068 | `0x730F` | `cfc5699c` | `Row` | `Tensor of free modules` | `R**m tensor R**n = R**(mn); dimension of V tensor W is dim V dim W over a field` |
+| 41069 | `0x7310` | `efd00e47` | `Row` | `Tensor with a polynomial ring` | `k[x] tensor_k k[y] = k[x, y]; A tensor_k B is the coproduct of commutative k-algebras` |
+| 41070 | `0x7311` | `007905d0` | `Row` | `Base change` | `S tensor_R M is an S-module; for localization S**(-1) tensor M = S**(-1)M` |
+| 41071 | `0x7312` | `2ab5d7ae` | `Row` | `Hom of cyclic modules` | `Hom(R/I, M) = {m : I m = 0}; Hom(Z/m, Z/n) = Z/gcd(m,n); Hom(Z, A) = A` |
+| 41072 | `0x7313` | `ec1a84cd` | `Row` | `Hom over Z` | `Hom(Q, Z) = 0; Hom(Q/Z, Q/Z) = Z-hat (profinite integers); Hom(Z/n, Q/Z) = Z/n` |
+| | | | | **Tor and Ext** | |
+| 41073 | `0x7314` | `fa833e0f` | `Row` | `Tor_0 and Ext**0` | `Tor_0(A, B) = A tensor B and Ext**0(A, B) = Hom(A, B)` |
+| 41074 | `0x7315` | `7f3016de` | `Row` | `Tor over Z` | `Tor_1(Z/m, Z/n) = Z/gcd(m,n); Tor_1(Z/n, A) = {a in A : n a = 0}; Tor_k = 0 for k >= 2 over Z` |
+| 41075 | `0x7316` | `16eb8ef4` | `Row` | `Ext over Z` | `Ext**1(Z/m, Z/n) = Z/gcd(m,n); Ext**1(Z/n, A) = A/nA; Ext**1(Z, A) = 0` |
+| 41076 | `0x7317` | `0ec1111b` | `Row` | `Ext and extensions` | `Ext**1(C, A) classifies extensions 0 -> A -> B -> C -> 0 up to equivalence (Yoneda), the zero element being the split extension` |
+| 41077 | `0x7318` | `50b42eab` | `Row` | `Long exact sequence for Tor` | `from 0 -> A -> B -> C -> 0: ... -> Tor_1(M, C) -> M tensor A -> M tensor B -> M tensor C -> 0` |
+| 41078 | `0x7319` | `e3122d25` | `Row` | `Long exact sequence for Ext` | `... -> Hom(M, B) -> Hom(M, C) -> Ext**1(M, A) -> Ext**1(M, B) -> ...` |
+| 41079 | `0x731A` | `12862df8` | `Row` | `Flatness via Tor` | `M flat iff Tor_1(M, R/I) = 0 for all (f.g.) ideals I iff Tor_k(M, N) = 0 for all N, k >= 1` |
+| 41080 | `0x731B` | `ba6ef8ac` | `Row` | `Tor symmetry` | `Tor_n(A, B) isomorphic to Tor_n(B, A) over a commutative ring` |
+| 41081 | `0x731C` | `53eba359` | `Row` | `Universal coefficient theorem` | `H_n(C tensor G) fits into 0 -> H_n(C) tensor G -> H_n(C tensor G) -> Tor_1(H_(n-1)(C), G) -> 0 (C free chain complex over a PID)` |
+| 41082 | `0x731D` | `f692b91c` | `Row` | `Kunneth theorem` | `H_n(C tensor D) = sum_(i + j = n) H_i(C) tensor H_j(D) plus sum_(i + j = n - 1) Tor_1(H_i(C), H_j(D)) over a PID` |
+| 41083 | `0x731E` | `f0ca1468` | `Row` | `Projective dimension` | `pd(M) = least length of a projective resolution; pd R/(x) = 1 for x a nonzerodivisor` |
+| 41084 | `0x731F` | `9a8dda5e` | `Row` | `Global dimension` | `gl.dim R = sup pd M; gl.dim k = 0 for a field (and semisimple rings); gl.dim of a PID that is not a field = 1; gl.dim k[x_1..x_n] = n` |
+| 41085 | `0x7320` | `2d86b398` | `Row` | `Hilbert syzygy theorem` | `every f.g. graded module over k[x_1..x_n] has a free resolution of length <= n` |
+| 41086 | `0x7321` | `b60e292b` | `Row` | `Auslander-Buchsbaum formula` | `R Noetherian local, M f.g. with finite projective dimension: pd(M) + depth(M) = depth(R)` |
+| 41087 | `0x7322` | `55266730` | `Row` | `Serre theorem` | `a Noetherian local ring is regular iff it has finite global dimension; then gl.dim R = dim R` |
+| 41088 | `0x7323` | `a45164d1` | `Row` | `Koszul complex` | `for x_1..x_n in R the complex K(x) is exact iff x_1..x_n is a regular sequence (when (x) is proper, R Noetherian local)` |
+| 41089 | `0x7324` | `d070218a` | `Row` | `Depth` | `depth(M) = length of a maximal M-regular sequence in the maximal ideal; depth <= dim; equal for Cohen-Macaulay modules` |
+| 41090 | `0x7325` | `0531f1f3` | `Row` | `Cohen-Macaulay rings` | `regular rings and complete intersections are Cohen-Macaulay; k[x,y]/(x**2, xy) is not (depth 0, dim 1)` |
+| 41091 | `0x7326` | `f290c878` | `Row` | `Gorenstein rings` | `a Noetherian local ring with finite injective dimension as a module over itself; Gorenstein implies Cohen-Macaulay, and complete intersection implies Gorenstein` |
+| 41092 | `0x7327` | `37f6e54d` | `Row` | `Cohomology of finite cyclic group` | `H**n(Z/m; A) = A**G/N A for n even > 0, ker N/(g - 1)A for n odd, periodic of period 2 (N = norm)` |
+| 41093 | `0x7328` | `c3df6385` | `Row` | `Group cohomology low degrees` | `H**0(G, A) = A**G; H**1(G, A) = crossed homomorphisms modulo principal; H**2(G, A) classifies extensions with abelian kernel A` |
+| 41094 | `0x7329` | `35e3e00d` | `Row` | `Schur multiplier` | `M(G) = H_2(G, Z) = H**2(G, C*) for finite G; M(Z/n) = 0, M(Z/m x Z/n) = Z/gcd(m,n), M(S_n) = Z/2 for n >= 4, M(D_n) = Z/2 for n even, 0 for n odd` |
+| 41095 | `0x732A` | `07ad20e4` | `Row` | `Schur multiplier of Q_8` | `M(Q_8) = 0 (Q_8 has trivial Schur multiplier)` |
+| 41096 | `0x732B` | `a5502c8f` | `Row` | `Exactness of localization` | `S**(-1) is an exact functor; localization commutes with tensor, Hom for finitely presented source, Tor, Ext` |
+| | | | | **Exact sequences of known groups** | |
+| 41097 | `0x732C` | `fdba2387` | `Row` | `Z to Q exact sequence` | `0 -> Z -> Q -> Q/Z -> 0 does not split; Ext**1(Q/Z, Z) = Z-hat` |
+| 41098 | `0x732D` | `3749aa00` | `Row` | `Multiplication by n` | `0 -> Z -> Z -> Z/n -> 0; gives Tor_1(Z/n, A) = A[n] and Z/n tensor A = A/nA` |
+| 41099 | `0x732E` | `3756b21e` | `Row` | `Prufer sequence` | `0 -> Z/p**n -> Z(p**inf) -> Z(p**inf) -> 0 (multiplication by p**n is onto)` |
+| 41100 | `0x732F` | `7a5e577d` | `Row` | `Kernel-cokernel for multiplication` | `0 -> A[n] -> A -> A -> A/nA -> 0 exact for any abelian group A` |
+| 41101 | `0x7330` | `caa84bca` | `Row` | `Projective resolution of Z/n` | `0 -> Z -n-> Z -> Z/n -> 0, length 1` |
+| 41102 | `0x7331` | `5333e9e5` | `Row` | `Resolution of k over k[x_1..x_n]` | `the Koszul complex gives 0 -> Lambda**n -> ... -> Lambda**1 -> k[x_1..x_n] -> k -> 0 with ranks C(n, i)` |
+| | | | | **Categories (light)** | |
+| 41103 | `0x7332` | `13198cc9` | `Row` | `Yoneda lemma` | `natural transformations Hom(A, -) -> F correspond bijectively to elements of F(A)` |
+| 41104 | `0x7333` | `5208df44` | `Row` | `Adjoint functors` | `F left adjoint to G iff Hom(F A, B) = Hom(A, G B) naturally; left adjoints preserve colimits and right adjoints preserve limits` |
+| 41105 | `0x7334` | `68951714` | `Row` | `Free-forgetful adjunctions` | `free group functor is left adjoint to the forgetful functor Grp -> Set; tensor algebra is left adjoint to the forgetful functor Alg -> Vect` |
+| 41106 | `0x7335` | `28383a9a` | `Row` | `Abelianization adjunction` | `G -> G/[G,G] is left adjoint to the inclusion Ab -> Grp` |
+| 41107 | `0x7336` | `cc94204e` | `Row` | `Product and coproduct` | `in Ab the finite product and coproduct agree (direct sum); in Grp the coproduct is the free product` |
+| 41108 | `0x7337` | `d9cac3b8` | `Row` | `Equivalence of Morita type` | `R and M_n(R) have equivalent module categories; two rings are Morita equivalent iff related by a progenerator` |
+| 41109 | `0x7338` | `31a71469` | `Row` | `Abelian categories` | `Mod-R, sheaves of abelian groups; Freyd-Mitchell embedding theorem for small abelian categories into Mod-R` |
+| 41110 | `0x7339` | `764cde7a` | `Row` | `Grothendieck group K_0(R)` | `K_0(field) = Z, K_0(PID) = Z, K_0(Dedekind) = Z + Cl(R) (Steinitz)` |
+| 41111 | `0x733A` | `e8d7ddfd` | `Row` | `Steinitz class` | `a f.g. projective module over a Dedekind domain is R**(n-1) + I, determined by n and the ideal class of I` |
+| 41112 | `0x733B` | `6bc18482` | `Row` | `Hom functor exactness` | `Hom(P, -) is exact iff P projective; Hom(-, I) exact iff I injective; M tensor - exact iff flat` |
+
+
+### Part P335 — Field extensions and Galois theory  (leaves 41113..41201)
+
+
+#### P335.C01 Field theory (K, L, F fields; [L:K] the degree; machine-checked items are marked)  (leaves 41113..41201, 89 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Extensions, degrees, minimal polynomials** | |
+| 41113 | `0x733C` | `9000a992` | `Row` | `Tower law` | `K <= L <= M: [M:K] = [M:L][L:K]` |
+| 41114 | `0x733D` | `c683eed7` | `Row` | `Degree of simple extension` | `K(a)/K has degree deg(minimal polynomial of a) if a is algebraic, infinite if transcendental` |
+| 41115 | `0x733E` | `1271cac0` | `Row` | `Minimal polynomial divides` | `the minimal polynomial m_a divides every polynomial in K[x] vanishing at a; it is monic irreducible` |
+| 41116 | `0x733F` | `0571bd7a` | `Row` | `Algebraic closure of algebraic elements` | `the set of elements of L algebraic over K is a subfield; a finite extension is algebraic` |
+| 41117 | `0x7340` | `fb51e052` | `Row` | `Algebraic extensions are transitive` | `M/L and L/K algebraic implies M/K algebraic` |
+| 41118 | `0x7341` | `87cc946c` | `Row` | `Kronecker construction` | `for irreducible f in K[x], K[x]/(f) is a field extension of degree deg f containing a root of f` |
+| 41119 | `0x7342` | `34a9f0b5` | `Row` | `Splitting field` | `the splitting field of f over K exists, is unique up to K-isomorphism and has degree dividing (deg f)!` |
+| 41120 | `0x7343` | `1cd96a44` | `Row` | `Algebraic closure` | `every field has an algebraic closure, unique up to isomorphism; C is algebraically closed (fundamental theorem of algebra)` |
+| 41121 | `0x7344` | `fa12285d` | `Row` | `Steinitz theorem` | `an algebraically closed field is determined up to isomorphism by its characteristic and transcendence degree` |
+| 41122 | `0x7345` | `ede9a2a0` | `Row` | `Transcendence degree` | `all transcendence bases of L/K have the same cardinality; additive in towers` |
+| 41123 | `0x7346` | `a942117f` | `Row` | `Luroth theorem` | `every field K <= L <= K(t) with L != K is K(f) for a rational function f, i.e. isomorphic to K(t)` |
+| 41124 | `0x7347` | `6d8195a3` | `Row` | `Degree of Q(sqrt 2, sqrt 3)` | `[Q(sqrt 2, sqrt 3):Q] = 4 and Q(sqrt 2 + sqrt 3) = Q(sqrt 2, sqrt 3) (machine-checked)` |
+| 41125 | `0x7348` | `7b8489d5` | `Row` | `Minimal polynomial of sqrt 2 + sqrt 3` | `x**4 - 10 x**2 + 1 (machine-checked)` |
+| 41126 | `0x7349` | `1fce00af` | `Row` | `Minimal polynomial of sqrt 2 + sqrt 3 + sqrt 5` | `degree 8: x**8 - 40 x**6 + 352 x**4 - 960 x**2 + 576 (machine-checked)` |
+| 41127 | `0x734A` | `12d39575` | `Row` | `Minimal polynomial of 2**(1/3)` | `x**3 - 2, degree 3 over Q` |
+| 41128 | `0x734B` | `a55c2729` | `Row` | `Minimal polynomial of 2**(1/3) + sqrt 3` | `x**6 - 9 x**4 - 4 x**3 + 27 x**2 - 36 x - 23, degree 6 (machine-checked: the six conjugates are distinct and the coefficients are integers)` |
+| 41129 | `0x734C` | `59a708a6` | `Row` | `Minimal polynomial of cos(2 pi/5)` | `4 x**2 + 2 x - 1, roots (-1 +- sqrt 5)/4 (machine-checked)` |
+| 41130 | `0x734D` | `f5ac7b68` | `Row` | `Minimal polynomial of cos(2 pi/7)` | `8 x**3 + 4 x**2 - 4 x - 1 (machine-checked)` |
+| 41131 | `0x734E` | `de1287d5` | `Row` | `Minimal polynomial of 2 cos(2 pi/n)` | `the minimal polynomial Psi_n(x) of degree phi(n)/2 (n >= 3), obtained from Phi_n(x) by y = x + 1/x` |
+| 41132 | `0x734F` | `e59f3c86` | `Row` | `Minimal polynomial of the golden ratio` | `x**2 - x - 1, degree 2` |
+| 41133 | `0x7350` | `6cfb55b5` | `Row` | `Minimal polynomial of i + sqrt 2` | `x**4 - 2 x**2 + 9 (machine-checked)` |
+| 41134 | `0x7351` | `0ebbdaa4` | `Row` | `Degree of cyclotomic field` | `[Q(zeta_n):Q] = phi(n) since Phi_n is irreducible over Q` |
+| 41135 | `0x7352` | `e8a027e5` | `Row` | `Small cyclotomic fields` | `Q(zeta_3) = Q(sqrt -3), Q(zeta_4) = Q(i), Q(zeta_5) has degree 4, Q(zeta_8) = Q(i, sqrt 2), Q(zeta_12) = Q(i, sqrt 3), the latter two of degree 4` |
+| 41136 | `0x7353` | `46aa4ffa` | `Row` | `Q(zeta_n) contains sqrt of a discriminant` | `Q(zeta_p) contains Q(sqrt(p*)) with p* = (-1)**((p-1)/2) p (quadratic Gauss sum)` |
+| 41137 | `0x7354` | `0a7cdc48` | `Row` | `Constructible numbers` | `a real number is constructible by ruler and compass iff it lies in a tower of quadratic extensions; its degree over Q is a power of 2` |
+| 41138 | `0x7355` | `83acfe10` | `Row` | `Impossibility of cube doubling` | `2**(1/3) has degree 3, not constructible` |
+| 41139 | `0x7356` | `2323f562` | `Row` | `Impossibility of angle trisection` | `cos 20 degrees is a root of 8 x**3 - 6 x - 1, irreducible over Q: a 60 degree angle cannot be trisected` |
+| 41140 | `0x7357` | `e6425af4` | `Row` | `Squaring the circle` | `pi is transcendental (Lindemann), so sqrt pi is not constructible` |
+| 41141 | `0x7358` | `ad73fdde` | `Row` | `Regular 17-gon` | `cos(2 pi/17) is a nested quadratic expression with four square roots (Gauss 1796)` |
+| | | | | **Separable, normal, Galois** | |
+| 41142 | `0x7359` | `4338dbd6` | `Row` | `Separable polynomial` | `no repeated roots in a splitting field iff gcd(f, f') = 1; irreducible f is separable iff f' != 0` |
+| 41143 | `0x735A` | `f8c06cde` | `Row` | `Characteristic zero` | `every algebraic extension is separable` |
+| 41144 | `0x735B` | `a41a7db5` | `Row` | `Inseparable example` | `x**p - t over F_p(t) is irreducible and inseparable` |
+| 41145 | `0x735C` | `615d4a8b` | `Row` | `Perfect fields` | `char 0, all finite fields, algebraically closed fields; a field of char p is perfect iff x -> x**p is surjective` |
+| 41146 | `0x735D` | `3266af2a` | `Row` | `Primitive element theorem` | `a finite separable extension is simple: L = K(a); a finite extension is simple iff it has finitely many intermediate fields` |
+| 41147 | `0x735E` | `0fe26623` | `Row` | `Normal extension` | `L/K normal iff L is the splitting field of a family of polynomials iff every irreducible polynomial with a root in L splits in L` |
+| 41148 | `0x735F` | `16159309` | `Row` | `Galois extension` | `finite L/K is Galois iff normal and separable iff \|Aut(L/K)\| = [L:K] iff L is the splitting field of a separable polynomial` |
+| 41149 | `0x7360` | `5159df43` | `Row` | `Artin theorem` | `for a finite group G of automorphisms of L, [L : L**G] = \|G\| and L/L**G is Galois with group G` |
+| 41150 | `0x7361` | `ac5358c1` | `Row` | `Fundamental theorem of Galois theory` | `for finite Galois L/K with group G, the maps H -> L**H and M -> Gal(L/M) are inclusion-reversing inverse bijections between subgroups and intermediate fields; [L:L**H] = \|H\|, [L**H:K] = [G:H]` |
+| 41151 | `0x7362` | `1f6aa071` | `Row` | `Normal subgroups and normal subfields` | `H normal in G iff L**H/K is Galois, with Gal(L**H/K) = G/H` |
+| 41152 | `0x7363` | `75b98feb` | `Row` | `Compositum` | `if L_1, L_2 are Galois over K then Gal(L_1 L_2/K) is the fibre product G_1 x_(G_12) G_2 of G_1 = Gal(L_1/K) and G_2 = Gal(L_2/K) over their common quotient Gal(L_1 cap L_2/K)` |
+| 41153 | `0x7364` | `b4bef221` | `Row` | `Natural irrationalities` | `if L/K Galois and F/K arbitrary then Gal(LF/F) = Gal(L/L cap F)` |
+| 41154 | `0x7365` | `3e17775d` | `Row` | `Infinite Galois theory` | `Gal(L/K) is a profinite group with Krull topology; closed subgroups correspond to intermediate fields` |
+| 41155 | `0x7366` | `c7422035` | `Row` | `Absolute Galois group of F_q` | `the profinite completion Z-hat generated by the Frobenius x -> x**q` |
+| 41156 | `0x7367` | `26b44301` | `Row` | `Artin-Schreier theorem on finite absolute Galois groups` | `if the absolute Galois group of K is finite and nontrivial then it has order 2 and K is real closed; Gal(C/R) = Z/2` |
+| 41157 | `0x7368` | `b2e5cf7c` | `Row` | `Dedekind independence of characters` | `distinct field automorphisms are linearly independent over L` |
+| 41158 | `0x7369` | `db2d0485` | `Row` | `Trace and norm` | `Tr(a) = sum_(sigma in Gal) sigma(a), N(a) = prod sigma(a); Tr and N of an element equal minus the coefficient and (-1)**n times the constant term of the characteristic polynomial` |
+| 41159 | `0x736A` | `3c8a6287` | `Row` | `Trace form nondegenerate` | `L/K finite separable: (a, b) -> Tr(ab) is a nondegenerate K-bilinear form; its discriminant is the discriminant of the extension` |
+| 41160 | `0x736B` | `689c5328` | `Row` | `Normal basis theorem` | `L/K finite Galois: L has a K-basis {sigma(a)} with sigma over Gal(L/K), i.e. L is free of rank 1 over K[G]` |
+| 41161 | `0x736C` | `a8a05a9f` | `Row` | `Hilbert theorem 90 (multiplicative)` | `cyclic L/K with generator sigma: N(a) = 1 iff a = b/sigma(b)` |
+| 41162 | `0x736D` | `f10b8d29` | `Row` | `Hilbert theorem 90 (additive)` | `cyclic L/K: Tr(a) = 0 iff a = b - sigma(b)` |
+| 41163 | `0x736E` | `27aa144b` | `Row` | `Artin-Schreier polynomial` | `x**p - x - c is irreducible over F_q (q = p**m) iff Tr_(F_q/F_p)(c) != 0` |
+| 41164 | `0x736F` | `75d932b1` | `Row` | `Galois closure` | `the smallest normal extension containing L; its group is the permutation group of the roots of the minimal polynomial` |
+| 41165 | `0x7370` | `fd256e16` | `Row` | `Frobenius element` | `for an unramified prime p of Z in a Galois extension of Q the Frobenius element is the unique conjugacy class with sigma(x) = x**p mod P` |
+| | | | | **Galois groups of specific polynomials** | |
+| 41166 | `0x7371` | `4e74b5b1` | `Row` | `Galois group of x**2 - d` | `Z/2 over Q for d not a square` |
+| 41167 | `0x7372` | `f3f55d20` | `Row` | `Galois group of x**3 - 2` | `S_3 over Q; splitting field Q(2**(1/3), omega) of degree 6 (machine-checked: 2**(1/3) + omega has six distinct conjugates with minimal polynomial x**6 + 3 x**5 + 6 x**4 + 3 x**3 + 9 x + 9)` |
+| 41168 | `0x7373` | `1ddd70d5` | `Row` | `Galois group of x**4 - 2` | `D_4 of order 8; splitting field Q(2**(1/4), i)` |
+| 41169 | `0x7374` | `16ce5b46` | `Row` | `Galois group of x**4 + 1` | `Klein four group Z/2 x Z/2 over Q: splitting field Q(zeta_8) = Q(i, sqrt 2)` |
+| 41170 | `0x7375` | `4d21c23a` | `Row` | `Galois group of x**4 + x**3 + x**2 + x + 1` | `Z/4 over Q: Gal(Q(zeta_5)/Q) = (Z/5)*` |
+| 41171 | `0x7376` | `2c7a3d61` | `Row` | `Galois group of x**p - 2` | `the affine group Z/p semidirect (Z/p)* = AGL(1,p) of order p(p - 1) over Q` |
+| 41172 | `0x7377` | `5e7cd4d6` | `Row` | `Galois group of x**n - 1` | `(Z/n)* of order phi(n) acting on the primitive roots` |
+| 41173 | `0x7378` | `d2af827a` | `Row` | `Galois group of x**5 - x - 1` | `S_5 (irreducible over Q, resolvent facts via reduction mod 2 and 3) (machine-checked cycle types)` |
+| 41174 | `0x7379` | `f6acdb65` | `Row` | `Galois group of x**5 - 4 x + 2` | `S_5: irreducible by Eisenstein at 2, with exactly 3 real roots, hence a transposition (complex conjugation)` |
+| 41175 | `0x737A` | `f144f8b4` | `Row` | `Galois group of x**5 - 6 x + 3` | `S_5 (Eisenstein at 3, three real roots)` |
+| 41176 | `0x737B` | `f0f29e6d` | `Row` | `Galois group of x**3 - 3 x + 1` | `Z/3 (discriminant 81 is a square); roots 2 cos(2 pi/9), 2 cos(8 pi/9), 2 cos(14 pi/9)` |
+| 41177 | `0x737C` | `dcf6fc1f` | `Row` | `Galois group of x**3 - 3 x - 1` | `Z/3 (disc 81), roots 2 cos(pi/9), 2 cos(5 pi/9), 2 cos(7 pi/9)` |
+| 41178 | `0x737D` | `80cef4e8` | `Row` | `Galois group of x**3 - x - 1` | `S_3 (disc -23)` |
+| 41179 | `0x737E` | `85bcf21c` | `Row` | `Galois group of x**4 - 4 x**2 + 2` | `Z/4 (cyclic quartic; roots 2 cos(pi/8) and conjugates in Q(zeta_16))` |
+| 41180 | `0x737F` | `09fe083a` | `Row` | `Galois group of x**4 + 4 x**2 + 2` | `Z/4` |
+| 41181 | `0x7380` | `739022f2` | `Row` | `Galois group of x**4 - 10 x**2 + 1` | `Klein four group (splitting field Q(sqrt 2, sqrt 3))` |
+| 41182 | `0x7381` | `cfe52f8d` | `Row` | `Galois group of x**4 + x + 1` | `S_4: discriminant 229 is not a square and the resolvent cubic y**3 - 4 y - 1 has no rational root (machine-checked)` |
+| 41183 | `0x7382` | `c7b3de31` | `Row` | `Quartic Galois classification` | `via the resolvent cubic and discriminant D: S_4 if resolvent irreducible and D nonsquare; A_4 if resolvent irreducible and D square; D_4 or Z/4 or V_4 if resolvent has exactly one or three rational roots` |
+| 41184 | `0x7383` | `79010414` | `Row` | `Cubic Galois classification` | `irreducible cubic over Q: A_3 = Z/3 iff the discriminant is a square, otherwise S_3` |
+| 41185 | `0x7384` | `23c4e850` | `Row` | `Quintic solvable groups` | `an irreducible quintic of prime degree 5 over Q is solvable by radicals iff its Galois group is Z/5, D_5 or F_20 = AGL(1,5)` |
+| 41186 | `0x7385` | `901a8472` | `Row` | `Prime degree solvability (Galois)` | `an irreducible polynomial of prime degree over Q is solvable by radicals iff its splitting field is generated by any two of its roots` |
+| 41187 | `0x7386` | `f42540f7` | `Row` | `Generic polynomial group` | `the general polynomial of degree n over K(a_1..a_n) has Galois group S_n` |
+| 41188 | `0x7387` | `31feea39` | `Row` | `Abel-Ruffini theorem` | `the general polynomial equation of degree n >= 5 is not solvable by radicals, since S_n is not solvable for n >= 5` |
+| 41189 | `0x7388` | `8ef54b75` | `Row` | `Galois solvability criterion` | `f is solvable by radicals over a field of char 0 iff its Galois group is solvable` |
+| 41190 | `0x7389` | `fd5144d5` | `Row` | `Solvable by real radicals (casus irreducibilis)` | `an irreducible cubic over Q with three real roots cannot be solved with real radicals only` |
+| 41191 | `0x738A` | `e604cce5` | `Row` | `Inverse Galois problem` | `every finite group is the Galois group of some extension of Q: known for solvable groups (Shafarevich), S_n and A_n (Hilbert), many sporadic groups; open in general` |
+| 41192 | `0x738B` | `41f8cdfb` | `Row` | `Hilbert irreducibility theorem` | `for irreducible f(t, x) over Q(t, x) there are infinitely many integers t_0 with f(t_0, x) irreducible over Q` |
+| 41193 | `0x738C` | `cbaaccbc` | `Row` | `Galois group of x**n - x - t over Q(t)` | `S_n (n >= 2; Serre)` |
+| 41194 | `0x738D` | `85da8ddb` | `Row` | `Galois group over finite fields` | `the splitting field of an irreducible degree n polynomial over F_q is F_(q**n) with cyclic group Z/n generated by Frobenius` |
+| 41195 | `0x738E` | `663b8605` | `Row` | `Discriminant and A_n` | `for a separable polynomial of degree n over a field of char != 2 the Galois group lies in A_n iff the discriminant is a square in K` |
+| 41196 | `0x738F` | `9c523fab` | `Row` | `Cycle type and factorization mod p` | `for p not dividing the discriminant, the factorization pattern of f mod p gives the cycle type of the Frobenius in the Galois group (Dedekind)` |
+| 41197 | `0x7390` | `40bf23d9` | `Row` | `Jordan lemma on Galois groups` | `a transitive subgroup of S_p (p prime) containing a transposition is S_p` |
+| 41198 | `0x7391` | `81c6b2ed` | `Row` | `Transitive subgroups of S_4` | `five: Z/4, V_4, D_4, A_4, S_4` |
+| 41199 | `0x7392` | `80c6b15a` | `Row` | `Transitive subgroups of S_5` | `five: Z/5, D_5, F_20, A_5, S_5` |
+| 41200 | `0x7393` | `7fc6afc7` | `Row` | `Transitive subgroups of S_6` | `sixteen up to conjugacy; of S_7 seven; of S_8 fifty; S_9 thirty-four (OEIS A002106: 1, 1, 2, 5, 5, 16, 7, 50, 34, 45)` |
+| 41201 | `0x7394` | `60386fe9` | `Row` | `Resolvent cubic of the quartic x**4 + a x**2 + b x + c` | `y**3 - a y**2 - 4 c y + (4 a c - b**2) has roots x_1 x_2 + x_3 x_4, x_1 x_3 + x_2 x_4, x_1 x_4 + x_2 x_3 (machine-checked)` |
+
+
+### Part P336 — Finite fields and polynomials over finite fields  (leaves 41202..41245)
+
+
+#### P336.C01 Finite fields F_q (q = p**n), irreducible and primitive polynomials, Frobenius, character sums and counting (checked by brute force for small q)  (leaves 41202..41245, 44 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Structure** | |
+| 41202 | `0x7395` | `d4df785c` | `Row` | `Existence and uniqueness` | `there is a field of order q iff q is a prime power p**n, and it is unique up to isomorphism: F_q is the splitting field of x**q - x over F_p` |
+| 41203 | `0x7396` | `9029cb0c` | `Row` | `Subfields` | `F_(p**m) is a subfield of F_(p**n) iff m divides n; the subfield lattice is the divisor lattice of n` |
+| 41204 | `0x7397` | `8685efca` | `Row` | `Multiplicative group` | `F_q* is cyclic of order q - 1, so it has phi(q - 1) generators (primitive elements)` |
+| 41205 | `0x7398` | `32b3ae6d` | `Row` | `Polynomial x**q - x` | `x**q - x = prod_(a in F_q) (x - a); and x**(q**n) - x is the product of all monic irreducible polynomials over F_q of degree dividing n` |
+| 41206 | `0x7399` | `704ad11c` | `Row` | `Frobenius automorphism` | `sigma(x) = x**p generates Gal(F_(p**n)/F_p) = Z/n; fixed field of sigma**k is F_(p**gcd(k,n))` |
+| 41207 | `0x739A` | `ba67033a` | `Row` | `Conjugates` | `the conjugates of a in F_(q**n) over F_q are a, a**q, a**(q**2), ..., a**(q**(d-1)) with d the degree of its minimal polynomial` |
+| 41208 | `0x739B` | `b41a48dd` | `Row` | `Degree of an element` | `the degree of a over F_q is the least d with a**(q**d) = a, equal to the multiplicative-order-type quantity ord_(ord(a))(q)` |
+| 41209 | `0x739C` | `1ce40524` | `Row` | `Number of elements of each degree` | `F_(q**n) contains sum_(d \| n) mu(n/d) q**d elements of degree exactly n over F_q (Mobius inversion)` |
+| 41210 | `0x739D` | `85555992` | `Row` | `Asymptotics of irreducible counts` | `N_q(n) = q**n/n + O(q**(n/2)/n); the probability a random monic degree n polynomial is irreducible is about 1/n` |
+| 41211 | `0x739E` | `cd93d329` | `Row` | `Primitive polynomials` | `the number of monic primitive polynomials of degree n over F_q is phi(q**n - 1)/n` |
+| 41212 | `0x739F` | `0babeeeb` | `Row` | `Order of an irreducible polynomial` | `for irreducible f of degree n over F_q with f(0) != 0 the order of f equals the multiplicative order of any root in F_(q**n)*, divides q**n - 1, and f is primitive iff the order is q**n - 1` |
+| 41213 | `0x73A0` | `1cc4a10a` | `Row` | `Cyclotomic factorization over F_q` | `for gcd(n, q) = 1, Phi_n splits over F_q into phi(n)/d irreducible factors of degree d = ord_n(q)` |
+| 41214 | `0x73A1` | `9963678b` | `Row` | `x**n - 1 over F_q` | `for gcd(n, q) = 1 it factors into the Phi_d (d divides n) each splitting into phi(d)/ord_d(q) irreducibles of degree ord_d(q)` |
+| 41215 | `0x73A2` | `efe47f6e` | `Row` | `Repeated roots in characteristic p` | `x**(p m) - 1 = (x**m - 1)**p over F_p` |
+| 41216 | `0x73A3` | `046cc39f` | `Row` | `Cyclotomic polynomial mod p` | `Phi_n(x) = Phi_m(x)**(p**k - p**(k-1)) mod p for n = m p**k with p not dividing m` |
+| 41217 | `0x73A4` | `3510ce9e` | `Row` | `Irreducibility test (Rabin)` | `f of degree n is irreducible over F_q iff f divides x**(q**n) - x and gcd(f, x**(q**(n/r)) - x) = 1 for every prime r dividing n` |
+| 41218 | `0x73A5` | `97f189e0` | `Row` | `Ben-Or test` | `f has no factor of degree <= n/2 iff gcd(f, x**(q**i) - x) = 1 for 1 <= i <= n/2 (distinct degree factorization)` |
+| 41219 | `0x73A6` | `f31bb6a2` | `Row` | `Berlekamp subalgebra` | `the number of irreducible factors of squarefree f of degree n is the dimension of the kernel of the Frobenius matrix Q - I` |
+| 41220 | `0x73A7` | `253ee68e` | `Row` | `Cantor-Zassenhaus` | `equal-degree factorization: gcd(f, g**((q**d - 1)/2) - 1) splits f nontrivially with probability about 1/2 for random g (q odd)` |
+| 41221 | `0x73A8` | `67761239` | `Row` | `Distinct-degree factorization` | `gcd(f, x**(q**i) - x) collects the product of all irreducible factors of degree i` |
+| 41222 | `0x73A9` | `543806e5` | `Row` | `Squarefree factorization` | `f/gcd(f, f') in characteristic 0; in characteristic p handle f' = 0 by taking p-th roots` |
+| 41223 | `0x73AA` | `c0bba9ef` | `Row` | `Hensel lifting of factorization` | `a squarefree factorization mod p lifts to mod p**k (quadratic or linear lifting), used in Zassenhaus/LLL factorization over Z` |
+| 41224 | `0x73AB` | `26f8e74e` | `Row` | `Trace` | `Tr(a) = a + a**q + ... + a**(q**(n-1)) from F_(q**n) to F_q, F_q-linear and surjective; Tr(a) = -(coefficient of x**(n-1) of the characteristic polynomial)` |
+| 41225 | `0x73AC` | `2831d64f` | `Row` | `Norm` | `N(a) = a**((q**n - 1)/(q - 1)) in F_q, multiplicative and surjective onto F_q*` |
+| 41226 | `0x73AD` | `8746bd75` | `Row` | `Normal basis theorem (finite fields)` | `F_(q**n) has a normal basis {a, a**q, ..., a**(q**(n-1))} over F_q` |
+| 41227 | `0x73AE` | `8a2656ef` | `Row` | `Number of normal elements` | `number of normal elements in F_(q**n) over F_q is the Euler function of the polynomial x**n - 1 over F_q, Phi_q(x**n - 1)` |
+| 41228 | `0x73AF` | `cdc9226d` | `Row` | `Linearized polynomials` | `q-polynomials L(x) = sum a_i x**(q**i) are F_q-linear maps; composition corresponds to the symbolic product in the skew polynomial ring` |
+| 41229 | `0x73B0` | `b946248d` | `Row` | `Conway polynomials` | `for each prime p and n a canonical primitive polynomial C_(p,n) with compatible roots: over F_2: x + 1, x**2 + x + 1, x**3 + x + 1, x**4 + x**3 + 1, x**5 + x**2 + 1; over F_3: x + 1, x**2 + 2 x + 2` |
+| 41230 | `0x73B1` | `3d38c344` | `Row` | `AES field` | `F_256 = F_2[x]/(x**8 + x**4 + x**3 + x + 1): the modulus is irreducible but not primitive (x has order 51), while x + 1 is a generator (machine-checked)` |
+| 41231 | `0x73B2` | `2d4b63af` | `Row` | `Small field polynomials` | `F_4 = F_2[x]/(x**2 + x + 1), F_8 = F_2[x]/(x**3 + x + 1), F_9 = F_3[x]/(x**2 + 1), F_16 = F_2[x]/(x**4 + x + 1), F_25 = F_5[x]/(x**2 + 2)` |
+| 41232 | `0x73B3` | `8c81040b` | `Row` | `Zech logarithms` | `Z(n) defined by 1 + g**n = g**(Z(n)) for a primitive element g; turns addition in F_q into table lookup` |
+| 41233 | `0x73B4` | `fe4d2ebb` | `Row` | `Degrees with an irreducible trinomial over F_2` | `x**n + x**k + 1 (0 < k < n) is irreducible for some k for n = 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 17, 18, 20, 21, 22, 23, 25, 28, 29, 30, 31; for n = 8, 13, 16, 19, 24, 26, 27 no irreducible trinomial exists (machine-checked for n <= 31)` |
+| 41234 | `0x73B5` | `88905e4b` | `Row` | `Stickelberger-Swan` | `a squarefree f over F_q of degree n with r irreducible factors satisfies (-1)**(n - r) = chi(disc f) with chi the quadratic character of F_q (q odd)` |
+| | | | | **Counting and sums** | |
+| 41235 | `0x73B6` | `eb196de0` | `Row` | `Points on a line, conic` | `a nondegenerate conic over F_q has q + 1 projective points; a line has q + 1` |
+| 41236 | `0x73B7` | `42921618` | `Row` | `Points on affine plane curve y**2 = f(x)` | `#points = q + sum_(x in F_q) chi(f(x)) with chi the quadratic character` |
+| 41237 | `0x73B8` | `24bda45b` | `Row` | `Chevalley-Warning` | `f_1..f_r in F_q[x_1..x_n] with sum deg f_i < n: the number of common zeros is divisible by p; in particular if there is a trivial zero there is another` |
+| 41238 | `0x73B9` | `d7b368f0` | `Row` | `Number of solutions of x**d = a` | `for gcd(d, q - 1) = g: g solutions if a**((q-1)/g) = 1 (a != 0) and 0 otherwise` |
+| 41239 | `0x73BA` | `045f8533` | `Row` | `Number of squares` | `F_q (q odd) has (q + 1)/2 squares including 0 and (q - 1)/2 nonzero squares` |
+| 41240 | `0x73BB` | `07294ad4` | `Row` | `Quadratic character` | `chi(a) = a**((q - 1)/2) in {1, -1}; sum_(a in F_q) chi(a) = 0, sum chi(a) chi(a + b) = -1 for b != 0` |
+| 41241 | `0x73BC` | `e3f8ec77` | `Row` | `Jacobsthal sum` | `the sum over x of chi(x) chi(x + 1) equals -1; sum_(x) chi(x**2 + a x + b) = -1 if a**2 != 4b and q - 1 if a**2 = 4 b` |
+| 41242 | `0x73BD` | `5d3594ff` | `Row` | `Points on x**2 + y**2 = 1` | `for odd prime p there are p - (-1/p) affine points over F_p, (-1/p) the Legendre symbol (machine-checked)` |
+| 41243 | `0x73BE` | `1b5cd778` | `Row` | `Number of subspaces total` | `the number of all subspaces of F_q**n is the Galois number G_n(q) = sum_k [n choose k]_q: for q = 2, n = 1..6: 2, 5, 16, 67, 374, 2825 (machine-checked)` |
+| 41244 | `0x73BF` | `9ec4f8ea` | `Row` | `Brauer group of a finite field` | `Br(F_q) = 0; every central simple algebra over F_q is a matrix algebra` |
+| 41245 | `0x73C0` | `4bc60c9d` | `Row` | `Discrete logarithm` | `log_g: F_q* -> Z/(q - 1) is an isomorphism; Pohlig-Hellman reduces it to prime-order subgroups` |
+
+
+### Part P337 — Polynomial algebra I: roots, symmetric polynomials, Newton identities, discriminants, solving cubics and quartics  (leaves 41246..41331)
+
+
+#### P337.C01 Univariate polynomials f = a_n x**n + ... + a_0 with roots r_1, ..., r_n (with multiplicity) over a field of characteristic 0 unless stated; identities machine-checked on random roots  (leaves 41246..41331, 86 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Division, factor and interpolation** | |
+| 41246 | `0x73C1` | `2ba9b433` | `Row` | `Division algorithm` | `f = q g + r with deg r < deg g (g with invertible leading coefficient), q and r unique` |
+| 41247 | `0x73C2` | `53966a36` | `Row` | `Remainder and factor theorem` | `f(x) = (x - a) q(x) + f(a); (x - a) divides f iff f(a) = 0` |
+| 41248 | `0x73C3` | `93f01de1` | `Row` | `Squarefree part` | `f/gcd(f, f') has the same roots as f, all simple (characteristic 0)` |
+| 41249 | `0x73C4` | `c9ae36ce` | `Row` | `Number of roots` | `a nonzero polynomial of degree n over a domain has at most n roots; over C exactly n with multiplicity` |
+| 41250 | `0x73C5` | `f04c3026` | `Row` | `Lagrange interpolation` | `the unique polynomial of degree <= n through (x_i, y_i), i = 0..n distinct x_i, is sum_i y_i prod_(j != i) (x - x_j)/(x_i - x_j)` |
+| 41251 | `0x73C6` | `8b490f37` | `Row` | `Newton divided differences` | `p(x) = sum_k f[x_0, ..., x_k] prod_(j < k) (x - x_j), f[x_0..x_k] = (f[x_1..x_k] - f[x_0..x_(k-1)])/(x_k - x_0)` |
+| 41252 | `0x73C7` | `16518ed4` | `Row` | `Divided difference symmetric form` | `f[x_0, ..., x_n] = sum_i f(x_i)/prod_(j != i) (x_i - x_j)` |
+| 41253 | `0x73C8` | `fc917cd1` | `Row` | `Hermite interpolation` | `the polynomial of degree < sum (m_i) matching values and derivatives up to order m_i - 1 at x_i is unique` |
+| 41254 | `0x73C9` | `74fd3c75` | `Row` | `Polynomial Chinese remainder` | `for pairwise coprime moduli m_i in k[x], k[x]/(prod m_i) is isomorphic to prod k[x]/(m_i)` |
+| 41255 | `0x73CA` | `35b13ea9` | `Row` | `Partial fractions` | `p/q with deg p < deg q and q = prod (x - a_i)**m_i: p/q = sum_i sum_(j <= m_i) c_(ij)/(x - a_i)**j; simple poles c_i = p(a_i)/q'(a_i)` |
+| 41256 | `0x73CB` | `a4704aea` | `Row` | `Taylor shift` | `f(x + a) = sum_k (f**(k)(a)/k!) x**k; Horner scheme computes f(a) and the quotient with n multiplications` |
+| 41257 | `0x73CC` | `c828819b` | `Row` | `Polynomial gcd` | `Euclid algorithm in k[x]; gcd(f, g) = s f + t g (Bezout); gcd(x**m - 1, x**n - 1) = x**gcd(m,n) - 1` |
+| 41258 | `0x73CD` | `40aad63c` | `Row` | `Polynomial difference` | `f(x + 1) - f(x) = (Delta f)(x) of degree n - 1; Delta binom(x, k) = binom(x, k - 1) (Newton forward form)` |
+| 41259 | `0x73CE` | `638507df` | `Row` | `Rational function degree` | `for p/q in lowest terms the degree of the map P**1 -> P**1 is max(deg p, deg q)` |
+| | | | | **Vieta, symmetric polynomials** | |
+| 41260 | `0x73CF` | `1bb40afb` | `Row` | `Vieta formulas` | `a_(n-k)/a_n = (-1)**k e_k(r_1, ..., r_n)` |
+| 41261 | `0x73D0` | `a4475d51` | `Row` | `Elementary symmetric polynomials` | `e_k = sum_(i_1 < ... < i_k) r_(i_1) ... r_(i_k); E(t) = prod (1 + r_i t) = sum e_k t**k` |
+| 41262 | `0x73D1` | `ab83c33b` | `Row` | `Fundamental theorem of symmetric polynomials` | `every symmetric polynomial in R[x_1..x_n] is uniquely a polynomial in e_1, ..., e_n with coefficients in R; the invariant ring is R[e_1..e_n]` |
+| 41263 | `0x73D2` | `c834a4cc` | `Row` | `Dimension of symmetric polynomials` | `the space of homogeneous symmetric polynomials of degree d in n variables has dimension equal to the number of partitions of d with at most n parts` |
+| 41264 | `0x73D3` | `3cb24b3c` | `Row` | `Complete homogeneous symmetric polynomial` | `h_k = sum_(i_1 <= ... <= i_k) r_(i_1) ... r_(i_k); H(t) = prod 1/(1 - r_i t) = sum h_k t**k` |
+| 41265 | `0x73D4` | `47466cc4` | `Row` | `Fundamental relation` | `E(-t) H(t) = 1, i.e. sum_(i=0..k) (-1)**i e_i h_(k-i) = 0 for k >= 1` |
+| 41266 | `0x73D5` | `9aa44202` | `Row` | `Power sum symmetric polynomial` | `p_k = sum r_i**k; generating function P(t) = sum_(k >= 1) p_k t**k = t H'(t)/H(t)` |
+| 41267 | `0x73D6` | `68eb0789` | `Row` | `Newton identities in h` | `k h_k = sum_(i=1..k) h_(k-i) p_i` |
+| 41268 | `0x73D7` | `ffa9a99c` | `Row` | `p_2 in terms of e` | `p_2 = e_1**2 - 2 e_2` |
+| 41269 | `0x73D8` | `085fcacb` | `Row` | `p_3 in terms of e` | `p_3 = e_1**3 - 3 e_1 e_2 + 3 e_3` |
+| 41270 | `0x73D9` | `68beb276` | `Row` | `p_4 in terms of e` | `p_4 = e_1**4 - 4 e_1**2 e_2 + 2 e_2**2 + 4 e_1 e_3 - 4 e_4` |
+| 41271 | `0x73DA` | `cc5e68c9` | `Row` | `e in terms of p` | `e_2 = (p_1**2 - p_2)/2, e_3 = (p_1**3 - 3 p_1 p_2 + 2 p_3)/6, e_4 = (p_1**4 - 6 p_1**2 p_2 + 3 p_2**2 + 8 p_1 p_3 - 6 p_4)/24` |
+| 41272 | `0x73DB` | `60c66555` | `Row` | `h in terms of e` | `h_2 = e_1**2 - e_2, h_3 = e_1**3 - 2 e_1 e_2 + e_3` |
+| 41273 | `0x73DC` | `4bc64446` | `Row` | `h in terms of p` | `h_2 = (p_1**2 + p_2)/2, h_3 = (p_1**3 + 3 p_1 p_2 + 2 p_3)/6` |
+| 41274 | `0x73DD` | `a70d8fa3` | `Row` | `Girard-Waring formula` | `p_k = sum over (m_1, ..., m_k) with sum i m_i = k of (-1)**(k - sum m_i) k (sum m_i - 1)!/prod m_i! prod e_i**(m_i)` |
+| 41275 | `0x73DE` | `f21ebd75` | `Row` | `Explicit e from p (cycle index)` | `e_k = sum over partitions lambda of k of epsilon_lambda z_lambda**(-1) p_lambda with epsilon = (-1)**(k - l(lambda)) and z_lambda = prod i**(m_i) m_i!` |
+| 41276 | `0x73DF` | `40a4b78d` | `Row` | `Explicit h from p` | `h_k = sum over partitions lambda of k of z_lambda**(-1) p_lambda` |
+| 41277 | `0x73E0` | `b628b751` | `Row` | `Sum of powers of roots recursion` | `for monic f, p_k = -(a_(n-1) p_(k-1) + ... + a_(n-k+1) p_1 + k a_(n-k)) for k <= n, and p_k = -(a_(n-1) p_(k-1) + ... + a_0 p_(k-n)) for k > n` |
+| 41278 | `0x73E1` | `8eb27248` | `Row` | `Distinct roots by Newton sums` | `over a field of char 0 the number of distinct roots of f equals the rank of the n x n Hankel matrix (p_(i+j)), i, j = 0..n-1 (p_0 = n)` |
+| 41279 | `0x73E2` | `b8e0bad2` | `Row` | `Alternant formula` | `the antisymmetric polynomials are the Vandermonde product prod_(i<j) (x_i - x_j) times symmetric polynomials` |
+| 41280 | `0x73E3` | `8968a581` | `Row` | `Vandermonde determinant` | `det(x_i**(j-1)) = prod_(i<j) (x_j - x_i)` |
+| 41281 | `0x73E4` | `e0747829` | `Row` | `Elementary symmetric functions of the n-th roots of unity` | `e_k = 0 for 0 < k < n and e_n = (-1)**(n-1), since x**n - 1 = sum (-1)**k e_k x**(n-k)` |
+| 41282 | `0x73E5` | `6f604ec5` | `Row` | `Roots of unity power sums` | `sum_(k=0..n-1) zeta_n**(k m) = n if n \| m else 0` |
+| | | | | **Discriminants** | |
+| 41283 | `0x73E6` | `525f0251` | `Row` | `Definition of the discriminant` | `disc(f) = a_n**(2n - 2) prod_(i < j) (r_i - r_j)**2; zero iff f has a repeated root (field char 0)` |
+| 41284 | `0x73E7` | `725a1cd3` | `Row` | `Discriminant of a product` | `disc(f g) = disc(f) disc(g) Res(f, g)**2` |
+| 41285 | `0x73E8` | `6a384114` | `Row` | `Discriminant under shift and scaling` | `disc(f(x + c)) = disc(f); disc(f(lambda x)) = lambda**(n(n-1)) disc(f)` |
+| 41286 | `0x73E9` | `7f37625d` | `Row` | `Discriminant of reversed polynomial` | `disc(x**n f(1/x)) = disc(f)` |
+| 41287 | `0x73EA` | `5ead4b91` | `Row` | `Discriminant of quadratic` | `b**2 - 4 a c` |
+| 41288 | `0x73EB` | `33ffd235` | `Row` | `Discriminant of cubic` | `b**2 c**2 - 4 a c**3 - 4 b**3 d - 27 a**2 d**2 + 18 a b c d for a x**3 + b x**2 + c x + d (machine-checked)` |
+| 41289 | `0x73EC` | `fcd4ae0e` | `Row` | `Discriminant of depressed cubic` | `x**3 + p x + q: -4 p**3 - 27 q**2 (machine-checked)` |
+| 41290 | `0x73ED` | `f13c14f8` | `Row` | `Discriminant of quartic` | `for x**4 + b x**3 + c x**2 + d x + e: 256 e**3 - 192 b d e**2 - 128 c**2 e**2 + 144 c d**2 e - 27 d**4 + 144 b**2 c e**2 - 6 b**2 d**2 e - 80 b c**2 d e + 18 b c d**3 + 16 c**4 e - 4 c**3 d**2 - 27 b**4 e**2 + 18 b**3 c d e - 4 b**3 d**3 - 4 b**2 c**3 e + b**2 c**2 d**2 (machine-checked)` |
+| 41291 | `0x73EE` | `45acb427` | `Row` | `Discriminant of x**5 + a x + b` | `5**5 b**4 + 4**4 a**5 = 3125 b**4 + 256 a**5 (machine-checked)` |
+| 41292 | `0x73EF` | `b29873a6` | `Row` | `Number of real roots` | `for real f with disc != 0 the number of complex-conjugate pairs of roots s satisfies sign(disc) = (-1)**s` |
+| 41293 | `0x73F0` | `e01e20c1` | `Row` | `Cubic root classification` | `real cubic: disc > 0 three distinct real roots; disc = 0 multiple root; disc < 0 one real and two complex conjugate roots` |
+| 41294 | `0x73F1` | `7c168168` | `Row` | `Quartic root classification` | `real quartic with disc > 0: four distinct real roots if P < 0 and D < 0, otherwise two pairs of nonreal roots, where P = 8 a c - 3 b**2 and D = 64 a**3 e - 16 a**2 c**2 + 16 a b**2 c - 16 a**2 b d - 3 b**4; disc < 0 gives two real and two nonreal roots` |
+| 41295 | `0x73F2` | `e970e0cd` | `Row` | `Stickelberger discriminant congruence` | `the discriminant of an algebraic number field is congruent to 0 or 1 modulo 4` |
+| 41296 | `0x73F3` | `497cca0e` | `Row` | `Discriminant of an order` | `disc(Z[alpha]) = disc(minimal polynomial of alpha) = [O_K : Z[alpha]]**2 disc(O_K)` |
+| 41297 | `0x73F4` | `948a1300` | `Row` | `Discriminant of quadratic number field` | `disc(Q(sqrt d)) = d if d = 1 mod 4, 4 d otherwise (d squarefree)` |
+| | | | | **Resultants** | |
+| 41298 | `0x73F5` | `23cf8592` | `Row` | `Definition of the resultant` | `for f = a_m prod (x - r_i), g = b_n prod (x - s_j): Res(f, g) = a_m**n b_n**m prod_(i,j) (r_i - s_j) = a_m**n prod_i g(r_i)` |
+| 41299 | `0x73F6` | `fb9455e3` | `Row` | `Sylvester matrix` | `Res(f, g) = det of the (m + n) x (m + n) Sylvester matrix of the coefficient strips of f (n rows) and g (m rows) (machine-checked)` |
+| 41300 | `0x73F7` | `c3305f76` | `Row` | `Vanishing` | `Res(f, g) = 0 iff f and g have a common root (a common nonconstant factor)` |
+| 41301 | `0x73F8` | `6669633b` | `Row` | `Antisymmetry` | `Res(g, f) = (-1)**(m n) Res(f, g)` |
+| 41302 | `0x73F9` | `1431b820` | `Row` | `Multiplicativity` | `Res(f, g h) = Res(f, g) Res(f, h)` |
+| 41303 | `0x73FA` | `6e6a32da` | `Row` | `Resultant with a linear factor` | `Res(x - a, g) = g(a)` |
+| 41304 | `0x73FB` | `bc3624ec` | `Row` | `Resultant with a constant` | `Res(f, c) = c**m for deg f = m` |
+| 41305 | `0x73FC` | `52a90a33` | `Row` | `Reduction mod g` | `f = q g + r with deg f = m, deg g = n, leading coefficient b_n of g: Res(g, f) = b_n**(m - deg r) Res(g, r), giving a Euclidean algorithm for resultants` |
+| 41306 | `0x73FD` | `d1b36a56` | `Row` | `Resultant of x**m - 1 and x**n - 1` | `0, since x = 1 is a common root` |
+| 41307 | `0x73FE` | `50080da2` | `Row` | `Resultant as elimination` | `the resultant with respect to y of f(x, y) and g(x, y) is a polynomial in x vanishing exactly at the x-coordinates of common zeros (plus leading coefficient degeneracy)` |
+| 41308 | `0x73FF` | `0d2aaf1f` | `Row` | `Bezout number` | `two plane curves of degrees d and e with no common component meet in at most d e points; the resultant of the defining polynomials has degree <= d e` |
+| 41309 | `0x7400` | `9cdda7a0` | `Row` | `Resultant of homogeneous forms` | `Res(f, g) of binary forms of degrees m, n is homogeneous of degree n in the coefficients of f and m in those of g and is invariant under SL_2` |
+| 41310 | `0x7401` | `bc6adf12` | `Row` | `Macaulay resultant` | `n + 1 homogeneous polynomials in n + 1 variables have a common projective zero iff Res = 0; Res is of degree prod_(j != i) d_j in the coefficients of f_i` |
+| 41311 | `0x7402` | `a28bb465` | `Row` | `Subresultant` | `the j-th subresultant S_j(f, g) has degree <= j; gcd(f, g) has degree d iff S_0 = ... = S_(d-1) = 0 and S_d != 0, and then S_d is proportional to gcd` |
+| 41312 | `0x7403` | `0117f565` | `Row` | `Sturm sequence` | `p_0 = f, p_1 = f', p_(k+1) = -rem(p_(k-1), p_k): the number of distinct real roots in (a, b] is V(a) - V(b), V the sign-change count` |
+| 41313 | `0x7404` | `fb5ce0ed` | `Row` | `Sturm count over R` | `the number of distinct real roots of f is V(-inf) - V(+inf)` |
+| 41314 | `0x7405` | `0e42f00f` | `Row` | `Hermite theorem` | `the number of distinct real roots equals the signature of the Hankel form (p_(i+j-2)), and the number of distinct complex roots equals its rank` |
+| | | | | **Solving cubics** | |
+| 41315 | `0x7406` | `ffc461fe` | `Row` | `Depressed cubic` | `x**3 + a x**2 + b x + c with x = t - a/3 becomes t**3 + p t + q with p = b - a**2/3, q = 2 a**3/27 - a b/3 + c` |
+| 41316 | `0x7407` | `14d43781` | `Row` | `Cardano formula` | `t**3 + p t + q = 0 has root t = u + v with u**3, v**3 = -q/2 +- sqrt(q**2/4 + p**3/27) and u v = -p/3 (machine-checked)` |
+| 41317 | `0x7408` | `ed22dc40` | `Row` | `Cardano discriminant` | `q**2/4 + p**3/27 = -disc/108: positive gives one real root, zero a multiple root, negative three real roots (casus irreducibilis)` |
+| 41318 | `0x7409` | `ad5d66c3` | `Row` | `Viete trigonometric solution` | `for t**3 + p t + q with p < 0 and 4 p**3 + 27 q**2 < 0: t_k = 2 sqrt(-p/3) cos((1/3) arccos((3 q/(2 p)) sqrt(-3/p)) - 2 pi k/3), k = 0, 1, 2 (machine-checked)` |
+| 41319 | `0x740A` | `6e0a3cd6` | `Row` | `Hyperbolic solution of cubic` | `for p > 0: t = -2 sqrt(p/3) sinh((1/3) arsinh((3 q/(2 p)) sqrt(3/p))) is the unique real root of t**3 + p t + q (machine-checked)` |
+| 41320 | `0x740B` | `081cb368` | `Row` | `Lagrange resolvent of a cubic` | `for omega = e**(2 pi i/3) and s_j = (r_1 + omega**j r_2 + omega**(2 j) r_3)**3: s_1 + s_2 and s_1 s_2 are rational in the coefficients, so s_1, s_2 solve a quadratic; then r_k = (e_1 + omega**(-k) s_1**(1/3) + omega**k s_2**(1/3))/3` |
+| 41321 | `0x740C` | `22bd6722` | `Row` | `Casus irreducibilis` | `an irreducible cubic over Q with three real roots has no expression by real radicals (Holder, Wantzel)` |
+| | | | | **Solving quartics** | |
+| 41322 | `0x740D` | `8b38128b` | `Row` | `Depressed quartic` | `x**4 + a x**3 + b x**2 + c x + d with x = t - a/4 becomes t**4 + p t**2 + q t + r` |
+| 41323 | `0x740E` | `15be81e2` | `Row` | `Ferrari resolvent cubic` | `t**4 + p t**2 + q t + r = (t**2 + p/2 + m)**2 - (2 m t**2 - q t + m**2 + m p + p**2/4 - r) with m a root of 8 m**3 + 8 p m**2 + (2 p**2 - 8 r) m - q**2 = 0 (machine-checked)` |
+| 41324 | `0x740F` | `6ca8fa3f` | `Row` | `Ferrari factorization` | `t**4 + p t**2 + q t + r = (t**2 + sqrt(2m) t + p/2 + m - q/(2 sqrt(2m))) (t**2 - sqrt(2m) t + p/2 + m + q/(2 sqrt(2m))) for m != 0 a root of the resolvent` |
+| 41325 | `0x7410` | `f195567b` | `Row` | `Euler quartic resolution` | `the roots of t**4 + p t**2 + q t + r are (+-sqrt(z_1) +- sqrt(z_2) +- sqrt(z_3))/2 with z_i the roots of z**3 + 2 p z**2 + (p**2 - 4 r) z - q**2 = 0 and signs chosen with product sqrt(z_1) sqrt(z_2) sqrt(z_3) = -q` |
+| 41326 | `0x7411` | `4c6c9ee2` | `Row` | `Biquadratic` | `x**4 + p x**2 + r = 0: x**2 = (-p +- sqrt(p**2 - 4 r))/2` |
+| 41327 | `0x7412` | `4f08dce7` | `Row` | `Reciprocal (palindromic) quartic` | `a x**4 + b x**3 + c x**2 + b x + a = 0: y = x + 1/x gives a y**2 + b y + c - 2 a = 0` |
+| | | | | **Quintic and beyond** | |
+| 41328 | `0x7413` | `e8cb219a` | `Row` | `Bring-Jerrard form` | `every quintic reduces by a Tschirnhaus transformation to x**5 + a x + b (and with scaling to x**5 + x + c)` |
+| 41329 | `0x7414` | `35c52236` | `Row` | `Hermite solution of quintic` | `the roots of x**5 - x - a are expressible by elliptic modular functions (Hermite-Kronecker-Brioschi)` |
+| 41330 | `0x7415` | `0d232f93` | `Row` | `Brioschi quintic` | `x**5 - 10 C x**3 + 45 C**2 x - C**2 = 0, the normal form used in the Hermite-Kronecker-Brioschi solution of the quintic by modular functions` |
+| 41331 | `0x7416` | `1f43a9f7` | `Row` | `Generalized binomial series (Lambert)` | `the series solution of x = 1 + z x**m is x = sum_(k >= 0) binom(m k, k) z**k/((m - 1) k + 1), converging for \|z\| < (m - 1)**(m-1)/m**m (machine-checked for m = 2, 3)` |
+
+
+### Part P338 — Polynomial algebra II: root location, stability, Mahler measure, special polynomials and integer polynomials  (leaves 41332..41376)
+
+
+#### P338.C01 Root bounds and location theorems for f = a_n x**n + ... + a_0 in C[x] (a_n a_0 != 0), stability criteria, height and Mahler measure  (leaves 41332..41376, 45 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Root bounds** | |
+| 41332 | `0x7417` | `fdfd028f` | `Row` | `Cauchy bound, lower` | `every root has \|z\| > \|a_0\|/(\|a_0\| + max_(k >= 1) \|a_k\|)` |
+| 41333 | `0x7418` | `fdc1b678` | `Row` | `Lagrange bound` | `\|z\| <= max(1, sum_(k < n) \|a_k/a_n\|)` |
+| 41334 | `0x7419` | `7e23b2e1` | `Row` | `Cauchy radius via Cauchy polynomial` | `the unique positive root R of \|a_n\| x**n = \|a_(n-1)\| x**(n-1) + ... + \|a_0\| bounds all roots: \|z\| <= R` |
+| 41335 | `0x741A` | `0446f33b` | `Row` | `Enestrom-Kakeya theorem` | `positive coefficients a_0, ..., a_n > 0: all roots lie in the annulus min(a_k/a_(k+1)) <= \|z\| <= max(a_k/a_(k+1)); for a_0 <= a_1 <= ... <= a_n all roots satisfy \|z\| <= 1` |
+| 41336 | `0x741B` | `09c182c5` | `Row` | `Gauss-Lucas theorem` | `the roots of f' lie in the convex hull of the roots of f` |
+| 41337 | `0x741C` | `fa2a3b54` | `Row` | `Jensen theorem` | `for real f every nonreal root of f' lies in a closed disc whose diameter is the segment joining a pair of complex-conjugate roots of f` |
+| 41338 | `0x741D` | `1f83f1a4` | `Row` | `Descartes rule of signs` | `the number of positive real roots (with multiplicity) is the number of sign changes in the coefficient sequence minus an even nonnegative integer` |
+| 41339 | `0x741E` | `14b013fc` | `Row` | `Descartes for negative roots` | `apply the rule to f(-x)` |
+| 41340 | `0x741F` | `08e7c206` | `Row` | `Budan-Fourier theorem` | `the number of real roots in (a, b] is at most V(a) - V(b), with V the sign variation of (f(x), f'(x), ..., f**(n)(x)), differing by an even number` |
+| 41341 | `0x7420` | `11ba3f43` | `Row` | `Laguerre inequality` | `a real polynomial with only real roots satisfies f'**2 - f f'' >= 0 on R` |
+| 41342 | `0x7421` | `4d947fad` | `Row` | `Newton inequalities` | `for a polynomial with only real roots, e_k**2/C(n,k)**2 >= e_(k-1) e_(k+1)/(C(n,k-1) C(n,k+1)) (normalised elementary symmetric means)` |
+| 41343 | `0x7422` | `c12a3930` | `Row` | `Maclaurin inequalities` | `for positive reals the means e_1/n >= (e_2/C(n,2))**(1/2) >= ... >= (e_n)**(1/n); AM-GM is the extreme case` |
+| 41344 | `0x7423` | `05e87559` | `Row` | `Hurwitz stability` | `all roots of a real polynomial with a_n > 0 lie in the open left half-plane iff all leading principal minors of the Hurwitz matrix are positive` |
+| 41345 | `0x7424` | `a1762551` | `Row` | `Routh-Hurwitz necessary condition` | `all coefficients of a Hurwitz-stable polynomial have the same sign` |
+| 41346 | `0x7425` | `ccde3774` | `Row` | `Hurwitz condition, n = 4` | `s**4 + a_3 s**3 + a_2 s**2 + a_1 s + a_0 stable iff a_i > 0 and a_3 a_2 a_1 > a_1**2 + a_3**2 a_0` |
+| 41347 | `0x7426` | `3f690894` | `Row` | `Lienard-Chipart` | `the Hurwitz minors can be reduced to about half: a_0 > 0, a_2 > 0, ... and alternate minors Delta_1 > 0, Delta_3 > 0, ...` |
+| 41348 | `0x7427` | `021e10ec` | `Row` | `Schur-Cohn criterion` | `all roots of f lie in the open unit disc iff the Schur-Cohn matrix is positive definite (Jury test is the practical form)` |
+| 41349 | `0x7428` | `e215f91c` | `Row` | `Kharitonov theorem` | `an interval family of real polynomials is Hurwitz stable iff four Kharitonov polynomials are` |
+| 41350 | `0x7429` | `305e6067` | `Row` | `Hermite-Biehler` | `a real polynomial is Hurwitz iff the even and odd parts have interlacing real simple roots with positive leading coefficients` |
+| 41351 | `0x742A` | `c221dcf7` | `Row` | `Hermite-Kakeya-Obreschkoff` | `for real f, g: all combinations a f + b g have only real roots iff roots of f, g are real, simple and interlace` |
+| 41352 | `0x742B` | `d91619fd` | `Row` | `Interlacing` | `f, g with real simple roots interlace iff the Wronskian f' g - f g' has constant sign on R` |
+| 41353 | `0x742C` | `8b0de73d` | `Row` | `Orthogonal polynomial roots` | `the n roots of the degree n orthogonal polynomial for a positive measure are real, simple and interlace those of degree n - 1` |
+| 41354 | `0x742D` | `23861033` | `Row` | `Polya-Schur multiplier theorem` | `a sequence gamma_k preserves real-rootedness (x**k -> gamma_k x**k) iff sum gamma_k x**k/k! is an entire function of Laguerre-Polya class up to the sign convention` |
+| | | | | **Height and Mahler measure** | |
+| 41355 | `0x742E` | `5cce8a3c` | `Row` | `Mahler measure` | `M(f) = \|a_n\| prod_i max(1, \|r_i\|) = exp(integral(0..1) ln \|f(e**(2 pi i t))\| dt) (Jensen formula)` |
+| 41356 | `0x742F` | `c918261e` | `Row` | `Mahler measure multiplicative` | `M(f g) = M(f) M(g); M(f) >= 1 for f in Z[x] with M = 1 iff f = +-x**k times a product of cyclotomic polynomials` |
+| 41357 | `0x7430` | `a3a5c793` | `Row` | `Kronecker theorem` | `an algebraic integer all of whose conjugates have absolute value <= 1 is 0 or a root of unity` |
+| 41358 | `0x7431` | `d79dc697` | `Row` | `Lehmer number` | `the smallest known Mahler measure > 1 is M(x**10 + x**9 - x**7 - x**6 - x**5 - x**4 - x**3 + x + 1) = 1.17628081826 (Lehmer 1933) (machine-checked)` |
+| 41359 | `0x7432` | `a760976a` | `Row` | `Lehmer conjecture` | `there exists c > 1 such that every integer polynomial with M(f) > 1 has M(f) >= c; Lehmer's polynomial is conjectured extremal` |
+| 41360 | `0x7433` | `c4415c76` | `Row` | `Dobrowolski bound` | `for an irreducible noncyclotomic f in Z[x] of degree n >= 2, M(f) > 1 + (1/1200)(ln ln n/ln n)**3 (1979)` |
+| 41361 | `0x7434` | `554abe10` | `Row` | `Smyth theorem` | `for a nonreciprocal irreducible integer polynomial M(f) >= M(x**3 - x - 1) = 1.3247179572 (the plastic number)` |
+| 41362 | `0x7435` | `80b25863` | `Row` | `Smallest Salem number` | `Lehmer's number 1.17628081826 is the smallest known Salem number` |
+| 41363 | `0x7436` | `9cb601a6` | `Row` | `Pisot numbers` | `an algebraic integer > 1 whose other conjugates lie in the open unit disc; the powers theta**n approach integers (distance to Z tends to 0 geometrically)` |
+| 41364 | `0x7437` | `26ceb805` | `Row` | `Salem numbers` | `an algebraic integer > 1 with conjugates theta**(-1) and others on the unit circle` |
+| 41365 | `0x7438` | `8791523a` | `Row` | `Golden ratio as Pisot` | `phi = (1 + sqrt 5)/2 is Pisot with phi**n + (-1/phi)**n = Lucas number L_n` |
+| 41366 | `0x7439` | `72ba0975` | `Row` | `Landau inequality` | `M(f) <= \|f\|_2 = (sum \|a_k\|**2)**(1/2)` |
+| 41367 | `0x743A` | `831557d7` | `Row` | `Mahler inequality` | `\|a_k\| <= binom(n, k) M(f); and M(f) >= \|a_n\|` |
+| 41368 | `0x743B` | `99cedd9a` | `Row` | `Mignotte bound` | `a factor g = sum b_j x**j of degree m of f in Z[x] has \|b_j\| <= binom(m, j) M(f), so its coefficients are at most 2**m times the Euclidean norm of f` |
+| 41369 | `0x743C` | `37b0b710` | `Row` | `Mahler separation bound` | `distinct roots of a squarefree f in Z[x] of degree n satisfy \|r_i - r_j\| > sqrt 3 n**(-(n+2)/2) M(f)**(-(n-1))` |
+| 41370 | `0x743D` | `dc304639` | `Row` | `Height bounded by Mahler measure` | `max \|a_k\| <= binom(n, floor(n/2)) M(f)` |
+| 41371 | `0x743E` | `e0e21097` | `Row` | `Weil height` | `h(alpha) = (1/d) (ln \|a_d\| + sum ln max(1, \|alpha_i\|)) = (ln M(f))/d for minimal polynomial f of degree d` |
+| 41372 | `0x743F` | `5307415a` | `Row` | `Northcott theorem` | `there are finitely many algebraic numbers of bounded degree and bounded Weil height` |
+| 41373 | `0x7440` | `3e7fd115` | `Row` | `Mahler measure of x - a` | `M(x - a) = max(1, \|a\|); M(x**n - 1) = 1` |
+| 41374 | `0x7441` | `8dac1847` | `Row` | `Mahler measure of 1 + x + y type` | `m(1 + x + y) = (3 sqrt 3/(4 pi)) L(chi_(-3), 2) = L'(chi_(-3), -1) = 0.3230659472 (Smyth)` |
+| | | | | **Special integer-coefficient polynomials** | |
+| 41375 | `0x7442` | `e984929d` | `Row` | `Plastic polynomial` | `x**3 - x - 1 has discriminant -23, one real root 1.3247 and Galois group S_3` |
+| 41376 | `0x7443` | `4ee97969` | `Row` | `Chebyshev minimal polynomial` | `2 cos(2 pi/n) is a root of an integer monic polynomial of degree phi(n)/2 whose roots are all real in (-2, 2)` |
+
+
+### Part P339 — Multivariate polynomials, monomial orders and Groebner bases  (leaves 41377..41436)
+
+
+#### P339.C01 Polynomial ideals in k[x_1..x_n] (k a field); every worked basis below was produced by an exact rational Buchberger implementation and re-checked (generators reduce to 0, all S-pairs reduce to 0)  (leaves 41377..41436, 60 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Monomial orders and leading terms** | |
+| 41377 | `0x7444` | `a35a0dbb` | `Row` | `Monomial order` | `a total order on monomials compatible with multiplication with 1 smallest (a well-order); lex, grlex, grevlex are the standard ones` |
+| 41378 | `0x7445` | `fb11122f` | `Row` | `Lexicographic order` | `x**a > x**b iff the first nonzero entry of a - b is positive` |
+| 41379 | `0x7446` | `faf5728e` | `Row` | `Graded lexicographic order` | `compare total degree first, ties by lex` |
+| 41380 | `0x7447` | `f34573f4` | `Row` | `Graded reverse lexicographic order` | `compare total degree, ties broken by the last nonzero entry of a - b being negative` |
+| 41381 | `0x7448` | `79b17107` | `Row` | `Elimination order property` | `lex with x_1 > ... > x_n is an elimination order for every initial segment of variables` |
+| 41382 | `0x7449` | `2acf5ac8` | `Row` | `Weight orders` | `every monomial order is a weight order with real weights after refinement (Robbiano classification)` |
+| 41383 | `0x744A` | `751717b1` | `Row` | `Multivariate division` | `for f and an ordered tuple (g_1..g_s) there are q_i and r with f = sum q_i g_i + r, no term of r divisible by any LT(g_i) and LT(q_i g_i) <= LT(f)` |
+| 41384 | `0x744B` | `a59acf3a` | `Row` | `Remainder not unique` | `division by a tuple that is not a Groebner basis can give different remainders for different orderings of the divisors; zero remainder is sufficient but not necessary for membership` |
+| 41385 | `0x744C` | `b7e6dfec` | `Row` | `Dickson lemma` | `every set of monomials has a finite subset generating the same monomial ideal; monomial ideals are finitely generated` |
+| 41386 | `0x744D` | `2f204c14` | `Row` | `Initial ideal` | `in(I) = (LT(f) : f in I); I and in(I) have the same Hilbert function (Macaulay)` |
+| 41387 | `0x744E` | `93b4ef82` | `Row` | `Macaulay basis theorem` | `the monomials not in in(I) form a k-basis of k[x]/I` |
+| 41388 | `0x744F` | `83fccbb8` | `Row` | `Hilbert basis theorem (via Groebner)` | `every ideal of k[x_1..x_n] is finitely generated, and a finite Groebner basis exists` |
+| | | | | **Buchberger theory** | |
+| 41389 | `0x7450` | `dcbaa883` | `Row` | `Groebner basis` | `G subset I with (LT(g) : g in G) = in(I); equivalently every f in I reduces to 0 modulo G` |
+| 41390 | `0x7451` | `9326b71b` | `Row` | `S-polynomial` | `S(f, g) = (L/LT(f)) f - (L/LT(g)) g with L = lcm(LM(f), LM(g))` |
+| 41391 | `0x7452` | `a21694f5` | `Row` | `Buchberger criterion` | `G is a Groebner basis iff every S(g_i, g_j) reduces to 0 modulo G` |
+| 41392 | `0x7453` | `b34d720b` | `Row` | `Product criterion` | `if LM(f) and LM(g) are coprime then S(f, g) reduces to 0 (the pair can be skipped)` |
+| 41393 | `0x7454` | `86a408d5` | `Row` | `Chain criterion` | `the pair (f, h) can be skipped if LM(g) divides lcm(LM(f), LM(h)) and the pairs (f, g), (g, h) are processed` |
+| 41394 | `0x7455` | `3cbac6e3` | `Row` | `Buchberger algorithm` | `repeatedly adjoin nonzero remainders of S-polynomials; it terminates by Dickson/Hilbert basis` |
+| 41395 | `0x7456` | `a753a387` | `Row` | `Reduced Groebner basis` | `monic, minimal, with no term of g_i divisible by LT(g_j), j != i: unique for I and the order` |
+| 41396 | `0x7457` | `de8c27c6` | `Row` | `Ideal membership` | `f in I iff the remainder of f modulo a Groebner basis of I is 0` |
+| 41397 | `0x7458` | `568fe7e6` | `Row` | `Ideal equality` | `two ideals coincide iff they have the same reduced Groebner basis` |
+| 41398 | `0x7459` | `4e16890b` | `Row` | `Syzygy criterion` | `S-pair reductions give the generators of the syzygy module (Schreyer theorem)` |
+| 41399 | `0x745A` | `cdf67f29` | `Row` | `Complexity` | `Groebner basis degrees can be doubly exponential in n in the worst case (Mayr-Meyer), singly exponential for zero-dimensional ideals` |
+| 41400 | `0x745B` | `780b13c0` | `Row` | `Zero-dimensional ideal` | `I is zero-dimensional iff for each variable x_i some power x_i**m is a leading term; dim k[x]/I = number of standard monomials = number of solutions over the closure with multiplicity` |
+| 41401 | `0x745C` | `0cb71dbe` | `Row` | `Shape lemma` | `for a radical zero-dimensional ideal in generic coordinates the lex Groebner basis is {x_1 - h_1(x_n), ..., x_(n-1) - h_(n-1)(x_n), h(x_n)}` |
+| 41402 | `0x745D` | `c8b3fb3d` | `Row` | `FGLM` | `changes the monomial order of a zero-dimensional Groebner basis in O(n D**3) operations, D = dim k[x]/I` |
+| 41403 | `0x745E` | `c08a6490` | `Row` | `F4, F5` | `matrix based (linear algebra) and signature based Groebner basis algorithms (Faugere)` |
+| 41404 | `0x745F` | `174bd62c` | `Row` | `Hilbert function of a monomial ideal` | `dim of degree-d part of k[x]/I = number of monomials of degree d not in I` |
+| 41405 | `0x7460` | `e25576ae` | `Row` | `Groebner walk` | `converts a Groebner basis between monomial orders by following a path in the Groebner fan` |
+| 41406 | `0x7461` | `cde8233c` | `Row` | `Groebner fan` | `the cones of weight vectors with the same initial ideal form a complete polyhedral fan; an ideal has finitely many reduced Groebner bases` |
+| | | | | **Elimination and applications** | |
+| 41407 | `0x7462` | `9a85bc86` | `Row` | `Elimination theorem` | `G a lex (or elimination order) Groebner basis of I: G cap k[x_(l+1)..x_n] is a Groebner basis of the elimination ideal I cap k[x_(l+1)..x_n]` |
+| 41408 | `0x7463` | `b9c243a6` | `Row` | `Extension theorem` | `a partial solution (a_2, ..., a_n) of the elimination ideal extends to a solution when the leading coefficient of some generator in x_1 does not vanish at it (over C)` |
+| 41409 | `0x7464` | `95eb7d0e` | `Row` | `Closure theorem` | `the Zariski closure of the projection of V(I) onto the last n - l coordinates is V(I cap k[x_(l+1)..x_n])` |
+| 41410 | `0x7465` | `a5b621ce` | `Row` | `Implicitization` | `the image of (x_i = f_i(t)) is dense in V(I cap k[x]) for I = (x_i - f_i(t))` |
+| 41411 | `0x7466` | `462bbb4f` | `Row` | `Intersection of ideals` | `I cap J = (t I + (1 - t) J) cap k[x] by elimination of t` |
+| 41412 | `0x7467` | `415bef4f` | `Row` | `Ideal quotient` | `(I : f) = (1/f)(I cap (f)) computed through generators of I cap (f)` |
+| 41413 | `0x7468` | `82d0c4f5` | `Row` | `Radical membership (Rabinowitsch)` | `f in sqrt(I) iff 1 in (I, 1 - y f) in k[x, y]` |
+| 41414 | `0x7469` | `e29ab1a9` | `Row` | `Saturation` | `(I : f**inf) = (I, 1 - y f) cap k[x] gives the Zariski closure of V(I) minus V(f)` |
+| 41415 | `0x746A` | `9c52840b` | `Row` | `Hilbert Nullstellensatz test` | `V(I) over the algebraic closure is empty iff the reduced Groebner basis of I is {1}` |
+| 41416 | `0x746B` | `0bb49a33` | `Row` | `Solving systems` | `the lex basis of a zero-dimensional ideal is triangular, solved by successive univariate root finding and back substitution` |
+| 41417 | `0x746C` | `f4b19a1a` | `Row` | `Graph coloring` | `a graph is 3-colorable iff the ideal (x_i**3 - 1, x_i**2 + x_i x_j + x_j**2 for edges) has Groebner basis != {1} (Bayer)` |
+| | | | | **Worked reduced Groebner bases (all machine-computed)** | |
+| 41418 | `0x746D` | `3dc18d16` | `Row` | `(x**2 + y**2 - 1, x - y), lex x > y` | `{x - y, y**2 - 1/2}` |
+| 41419 | `0x746E` | `48069630` | `Row` | `(x y - 1, x**2 + y**2 - 4), lex x > y` | `{x + y**3 - 4 y, y**4 - 4 y**2 + 1}` |
+| 41420 | `0x746F` | `c5c68dff` | `Row` | `(x**2 + y**2 - 1, x y - 1), lex x > y` | `{x + y**3 - y, y**4 - y**2 + 1}, no real points` |
+| 41421 | `0x7470` | `4a6b656c` | `Row` | `(x**2 - y, y**2 - x), lex x > y` | `{x - y**2, y**4 - y}: four points (0,0), (1,1), (w, w**2), (w**2, w) with w a primitive cube root of 1` |
+| 41422 | `0x7471` | `5a71804d` | `Row` | `(x**2 - y, y**2 - x), grevlex` | `already a Groebner basis {x**2 - y, y**2 - x}; standard monomials 1, x, y, x y give dimension 4` |
+| 41423 | `0x7472` | `3ab98a29` | `Row` | `(x**2 + y + z - 1, x + y**2 + z - 1, x + y + z**2 - 1), lex x > y > z` | `{x + y + z**2 - 1, y**2 - y - z**2 + z, y z**2 + z**4/2 - z**2/2, z**6 - 4 z**4 + 4 z**3 - z**2} (Cox-Little-O'Shea)` |
+| 41424 | `0x7473` | `7b693646` | `Row` | `(y - x**2, z - x**3), lex x > y > z` | `{x**2 - y, x y - z, x z - y**2, y**3 - z**2}: the twisted cubic` |
+| 41425 | `0x7474` | `86f16c4b` | `Row` | `(y - x**2, z - x**3), grevlex` | `{x**2 - y, x y - z, y**2 - x z}: the three 2 x 2 minors of the matrix (1 x y; x y z)` |
+| 41426 | `0x7475` | `8ae93510` | `Row` | `(x - t**2, y - t**3), lex t > x > y` | `{t**2 - x, t x - y, t y - x**2, x**3 - y**2}; the cuspidal cubic y**2 = x**3` |
+| 41427 | `0x7476` | `0d185172` | `Row` | `(x**2 y - 1, x y**2 - x), lex` | `{x**2 - y, y**2 - 1}` |
+| 41428 | `0x7477` | `c2884d71` | `Row` | `(x**2 + y**2 + z**2 - 1, x**2 + y**2 - z, x - y), lex` | `{x - y, y**2 - z/2, z**2 + z - 1}` |
+| 41429 | `0x7478` | `a0c3bd43` | `Row` | `(x + y + z, x y + y z + z x, x y z - 1), lex` | `{x + y + z, y**2 + y z + z**2, z**3 - 1}: roots of unity cube, 6 solutions` |
+| 41430 | `0x7479` | `59a9e167` | `Row` | `(x**2 - 1, y**2 - 1, x y - z), lex x > y > z` | `{x - y z, y**2 - 1, z**2 - 1}: 4 points` |
+| 41431 | `0x747A` | `b23881a2` | `Row` | `(x y, x z, y z), any order` | `already Groebner; the ideal is radical, the union of the three coordinate axes` |
+| 41432 | `0x747B` | `27650377` | `Row` | `(x**3 + y**3 - 1, x + y - 1), lex` | `{x + y - 1, y**2 - y}: points (1,0) and (0,1) (Fermat cubic meets a line)` |
+| 41433 | `0x747C` | `b9940f4d` | `Row` | `(x**3 - 2 x y, x**2 y - 2 y**2 + x), grlex` | `{x**2, x y, y**2 - x/2} (CLO example): the quotient has basis 1, x, y` |
+| 41434 | `0x747D` | `67342d7b` | `Row` | `(x**4 + x**3 + x**2 + x + 1, x**5 - 1)` | `{x**4 + x**3 + x**2 + x + 1}: gcd in the univariate case` |
+| 41435 | `0x747E` | `d918f50a` | `Row` | `(x**2 + 1, x y + 1), lex` | `{x - y, y**2 + 1}` |
+| 41436 | `0x747F` | `c3b684df` | `Row` | `(x (x - 1), x y, (x - 1) y), lex` | `{x**2 - x, y}: two points (0,0), (1,0)` |
+
+
+### Part P340 — Algebraic geometry basics: varieties, Nullstellensatz, projective geometry, Hilbert polynomials, curves and surfaces  (leaves 41437..41515)
+
+
+#### P340.C01 Classical algebraic geometry over an algebraically closed field k (varieties, intersection theory and invariants; integer data machine-checked where marked)  (leaves 41437..41515, 79 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Affine varieties and the Nullstellensatz** | |
+| 41437 | `0x7480` | `86da80ef` | `Row` | `Weak Nullstellensatz` | `I proper ideal of k[x_1..x_n], k algebraically closed: V(I) is nonempty; maximal ideals are (x_1 - a_1, ..., x_n - a_n)` |
+| 41438 | `0x7481` | `01feb316` | `Row` | `Strong Nullstellensatz` | `I(V(J)) = sqrt(J); radical ideals correspond bijectively to closed subsets and prime ideals to irreducible ones` |
+| 41439 | `0x7482` | `e9a789ff` | `Row` | `Zariski topology` | `closed sets are V(S); finite unions and arbitrary intersections of closed sets are closed; the topology is Noetherian and not Hausdorff (for dim > 0)` |
+| 41440 | `0x7483` | `77e31cbd` | `Row` | `Coordinate ring` | `k[V] = k[x]/I(V); morphisms V -> W correspond to k-algebra maps k[W] -> k[V] (contravariant equivalence of varieties and reduced finitely generated algebras)` |
+| 41441 | `0x7484` | `0d434bcf` | `Row` | `Dimension of a variety` | `dim V = Krull dimension of k[V] = transcendence degree of k(V) = length of the longest chain of irreducible closed subsets` |
+| 41442 | `0x7485` | `52b558dc` | `Row` | `Hypersurface dimension` | `a nonconstant polynomial defines a variety of dimension n - 1 in A**n; n polynomials generally cut out dimension >= 0` |
+| 41443 | `0x7486` | `94ba70ca` | `Row` | `Krull-type dimension theorem` | `every component of V(f_1..f_r) in A**n has dimension >= n - r` |
+| 41444 | `0x7487` | `e505cceb` | `Row` | `Dimension of a fibre` | `for dominant f: X -> Y of irreducible varieties every component of a fibre has dimension >= dim X - dim Y, with equality on an open set` |
+| 41445 | `0x7488` | `411f41d8` | `Row` | `Irreducible decomposition` | `every closed set is a finite union of irreducible components, uniquely (Noetherian)` |
+| 41446 | `0x7489` | `1d3681f0` | `Row` | `Rational maps` | `a rational map is a morphism on a dense open set; birational equivalence corresponds to isomorphism of function fields` |
+| 41447 | `0x748A` | `e1971cdc` | `Row` | `Smooth points` | `P is nonsingular on V iff dim T_P V = dim V iff rank of the Jacobian at P equals n - dim V` |
+| 41448 | `0x748B` | `96774233` | `Row` | `Jacobian criterion` | `for V = V(f_1..f_r) with I(V) = (f_1..f_r): P singular iff rank (df_i/dx_j (P)) < n - dim V` |
+| 41449 | `0x748C` | `633286be` | `Row` | `Singular locus` | `the singular points form a proper closed subset of an irreducible variety (char 0 or perfect field)` |
+| 41450 | `0x748D` | `060fbb2c` | `Row` | `Tangent space` | `T_P V = {v : sum (df/dx_i)(P) v_i = 0 for all f in I(V)} = (m_P/m_P**2)*` |
+| 41451 | `0x748E` | `b2616be8` | `Row` | `Multiplicity of a point` | `mult_P(f) is the order of the lowest nonzero homogeneous part of f at P; P is a smooth point of V(f) iff mult = 1` |
+| 41452 | `0x748F` | `07d45a22` | `Row` | `Singular plane curves` | `y**2 = x**3 has a cusp at the origin, y**2 = x**2 (x + 1) a node, y**2 = x**4 (two parabolas y = +-x**2) a tacnode` |
+| 41453 | `0x7490` | `e698d71c` | `Row` | `Cuspidal cubic` | `y**2 = x**3 is parametrized by t -> (t**2, t**3), singular at the origin with delta-invariant 1` |
+| 41454 | `0x7491` | `a115999f` | `Row` | `Nodal cubic` | `y**2 = x**2 (x + 1) is parametrized by t -> (t**2 - 1, t (t**2 - 1)) with node at the origin` |
+| 41455 | `0x7492` | `877ae091` | `Row` | `Twisted cubic` | `image of t -> (t, t**2, t**3), projectively [1 : t : t**2 : t**3], ideal generated by the 2 x 2 minors of (x_0 x_1 x_2; x_1 x_2 x_3), degree 3 in P**3` |
+| 41456 | `0x7493` | `b71be2c0` | `Row` | `Segre embedding` | `P**m x P**n -> P**((m+1)(n+1) - 1) with image the rank one matrices: dimension m + n, degree binom(m + n, m)` |
+| 41457 | `0x7494` | `1e82b337` | `Row` | `Veronese embedding` | `P**n -> P**(binom(n + d, d) - 1) by all degree d monomials, image of degree d**n` |
+| 41458 | `0x7495` | `05aac1e9` | `Row` | `Veronese surface` | `P**2 -> P**5 by quadrics, degree 4, its secant variety is the cubic hypersurface det of the symmetric 3 x 3 matrix` |
+| 41459 | `0x7496` | `1024d6d7` | `Row` | `Rational normal curve` | `the image of P**1 under degree d monomials in P**d: degree d, ideal of 2 x 2 minors of a 2 x d matrix` |
+| 41460 | `0x7497` | `e9fd4a4a` | `Row` | `Plucker embedding` | `Gr(k, n) -> P**(binom(n, k) - 1) with Plucker relations; dim Gr(k, n) = k (n - k)` |
+| 41461 | `0x7498` | `ad96b70c` | `Row` | `Degree of Grassmannian` | `deg Gr(2, n) = Catalan number C_(n-2) = (2 n - 4)!/((n - 2)! (n - 1)!); deg Gr(2,4) = 2 (quadric in P**5), deg Gr(2,5) = 5, deg Gr(2,6) = 14 (machine-checked)` |
+| 41462 | `0x7499` | `7eee6659` | `Row` | `Plucker relation` | `for Gr(2,4): p_12 p_34 - p_13 p_24 + p_14 p_23 = 0 (machine-checked)` |
+| 41463 | `0x749A` | `16d39330` | `Row` | `Hilbert degree of Grassmannian` | `deg Gr(k, n) = (k (n - k))! prod_(i=0..k-1) i!/(n - k + i)! (hook length formula of the k x (n - k) rectangle)` |
+| | | | | **Projective geometry** | |
+| 41464 | `0x749B` | `ae246b2a` | `Row` | `Projective space` | `P**n(k) = (k**(n+1) minus 0)/k*; points have homogeneous coordinates [x_0 : ... : x_n]` |
+| 41465 | `0x749C` | `56ecc968` | `Row` | `Homogeneous ideals and projective Nullstellensatz` | `projective varieties correspond to homogeneous radical ideals not containing the irrelevant ideal (x_0..x_n)` |
+| 41466 | `0x749D` | `4d0c289e` | `Row` | `Bezout theorem` | `plane curves of degrees d, e without common component meet in exactly d e points over an algebraically closed field counted with multiplicity` |
+| 41467 | `0x749E` | `e2cb3edb` | `Row` | `Bezout in P**n` | `n hypersurfaces of degrees d_1..d_n meeting in finitely many points have d_1 ... d_n points counted with multiplicity` |
+| 41468 | `0x749F` | `b928ee07` | `Row` | `Intersection multiplicity` | `I_P(F, G) = dim_k O_P/(F, G); additive, I_P = 1 iff the curves are transversal at a smooth point` |
+| 41469 | `0x74A0` | `75ce2dac` | `Row` | `Cayley-Bacharach` | `two plane cubics meet in 9 points; every cubic through 8 of them passes through the 9th` |
+| 41470 | `0x74A1` | `da210f97` | `Row` | `Dimension of linear systems` | `the space of degree d plane curves has projective dimension d(d + 3)/2` |
+| 41471 | `0x74A2` | `405b4fae` | `Row` | `Dimension of hypersurfaces of degree d in P**n` | `binom(n + d, d) - 1` |
+| 41472 | `0x74A3` | `207b0ff6` | `Row` | `Conics through five points` | `five general points of the plane lie on a unique conic` |
+| 41473 | `0x74A4` | `69010625` | `Row` | `Number of lines on a cubic surface` | `27 lines on every smooth cubic surface in P**3 (Cayley-Salmon); 45 tritangent planes` |
+| 41474 | `0x74A5` | `9f759d72` | `Row` | `Lines on a quartic surface` | `a smooth quartic surface in P**3 contains at most 64 lines (Rams-Schutt 2015; attained by Schur's quartic)` |
+| 41475 | `0x74A6` | `cb99c8e4` | `Row` | `Double sixes` | `the 27 lines contain 36 double-sixes` |
+| 41476 | `0x74A7` | `4f2edefe` | `Row` | `Del Pezzo surfaces` | `the blow-up of P**2 at r <= 8 general points has anticanonical degree 9 - r and (-1)-curves numbering 1, 3, 6, 10, 16, 27, 56, 240 for r = 1, 2, ..., 8` |
+| 41477 | `0x74A8` | `8f843869` | `Row` | `Blow-up` | `blowing up a smooth point of a surface replaces it by P**1 with self-intersection -1; K_(X~) = pi*** K_X + E, K**2 decreases by 1` |
+| 41478 | `0x74A9` | `3a02bb11` | `Row` | `Genus of a curve in P**1 x P**1` | `a smooth curve of bidegree (a, b) has genus (a - 1)(b - 1)` |
+| 41479 | `0x74AA` | `643a88df` | `Row` | `Canonical class` | `K_(P**n) = O(-n - 1); K_X for a smooth hypersurface of degree d in P**n is O(d - n - 1)` |
+| 41480 | `0x74AB` | `2d7654a6` | `Row` | `Adjunction formula` | `for a smooth divisor D on a smooth variety X: K_D = (K_X + D)\|_D; 2 g - 2 = D (D + K) on a surface` |
+| 41481 | `0x74AC` | `2a12a562` | `Row` | `Euler characteristic of a smooth plane curve` | `chi_top = 2 - 2 g = 3 d - d**2` |
+| 41482 | `0x74AD` | `af5062f0` | `Row` | `Degree of a smooth hypersurface` | `degree d (= degree of the defining form); its topological Euler characteristic is ((1 - d)**(n+1) - 1)/d + n + 1 for a hypersurface in P**n` |
+| 41483 | `0x74AE` | `6d39ae86` | `Row` | `Chern numbers of P**2` | `c_1**2 = 9, c_2 = 3, and Noether chi(O) = (c_1**2 + c_2)/12 = 1` |
+| 41484 | `0x74AF` | `d2c5642e` | `Row` | `Euler characteristic of a smooth cubic surface` | `chi_top = 9 (P**2 blown up at 6 points: 3 + 6)` |
+| 41485 | `0x74B0` | `47479d72` | `Row` | `Euler characteristic of a K3 surface` | `chi_top = 24, chi(O) = 2, c_1 = 0` |
+| 41486 | `0x74B1` | `7f51eba4` | `Row` | `Noether formula` | `chi(O_S) = (K**2 + chi_top)/12 for a smooth projective surface S` |
+| 41487 | `0x74B2` | `bce49905` | `Row` | `Hodge diamond of a K3 surface` | `h**(0,0) = h**(2,2) = h**(0,2) = h**(2,0) = 1, h**(1,1) = 20, b_2 = 22` |
+| 41488 | `0x74B3` | `f1c6727d` | `Row` | `Quartic surface in P**3` | `a smooth quartic is a K3 surface: p_g = 1, q = 0, K = 0` |
+| | | | | **Hilbert polynomials** | |
+| 41489 | `0x74B4` | `21da9576` | `Row` | `Hilbert function of P**n` | `h(d) = dim k[x_0..x_n]_d = binom(n + d, n)` |
+| 41490 | `0x74B5` | `81dd6d77` | `Row` | `Hilbert polynomial` | `for a projective variety X of dimension r, h_X(d) = deg(X) d**r/r! + lower terms for d >> 0` |
+| 41491 | `0x74B6` | `37667b8c` | `Row` | `Hilbert polynomial of a hypersurface` | `for a form of degree e in n + 1 variables: h(d) = binom(n + d, n) - binom(n + d - e, n)` |
+| 41492 | `0x74B7` | `41e14510` | `Row` | `Hilbert polynomial of a plane curve` | `degree e plane curve: h(d) = e d + 1 - (e - 1)(e - 2)/2 = e d + 1 - g` |
+| 41493 | `0x74B8` | `1e66655a` | `Row` | `Hilbert polynomial of twisted cubic` | `h(d) = 3 d + 1 (degree 3, genus 0)` |
+| 41494 | `0x74B9` | `3534c373` | `Row` | `Hilbert polynomial of a complete intersection` | `of forms of degrees e_1, ..., e_c in P**n: coefficient of t**d in prod (1 - t**(e_i))/(1 - t)**(n+1)` |
+| 41495 | `0x74BA` | `bd430784` | `Row` | `Hilbert series` | `for a standard graded k-algebra: H(t) = sum dim A_d t**d = Q(t)/(1 - t)**(dim A); Q(1) = degree` |
+| 41496 | `0x74BB` | `cde168a8` | `Row` | `Hilbert series of the polynomial ring` | `1/(1 - t)**n` |
+| 41497 | `0x74BC` | `178a9ffd` | `Row` | `Hilbert series of k[x_1..x_n]/(f), deg f = e` | `(1 - t**e)/(1 - t)**n` |
+| 41498 | `0x74BD` | `4bed0491` | `Row` | `Hilbert series of k[x,y]/(x**2, x y, y**2)` | `1 + 2 t, finite length 3` |
+| 41499 | `0x74BE` | `e4f6e55e` | `Row` | `Hilbert series of a complete intersection` | `prod_i (1 - t**(e_i))/(1 - t)**n` |
+| 41500 | `0x74BF` | `7d461425` | `Row` | `Degree of a variety` | `the number of points of intersection with a general linear subspace of complementary dimension; multiplicative for Segre, d**n for Veronese images` |
+| 41501 | `0x74C0` | `10901fd1` | `Row` | `Degree of a complete intersection` | `e_1 e_2 ... e_c` |
+| 41502 | `0x74C1` | `f26ff048` | `Row` | `Degree of the Veronese variety` | `the d-th Veronese of P**n has degree d**n` |
+| 41503 | `0x74C2` | `ccb12e38` | `Row` | `Degree of Segre variety` | `deg(P**m x P**n) = binom(m + n, m)` |
+| 41504 | `0x74C3` | `505e1632` | `Row` | `Macaulay's bound` | `h(d + 1) <= h(d)**<d> where the d-th Macaulay representation gives the maximal growth of the Hilbert function` |
+| 41505 | `0x74C4` | `85d60fec` | `Row` | `Castelnuovo bound` | `a nondegenerate irreducible curve of degree d in P**r has genus at most pi(d, r) = m (m - 1)(r - 1)/2 + m epsilon with d - 1 = m (r - 1) + epsilon` |
+| 41506 | `0x74C5` | `1f884da7` | `Row` | `Clifford theorem on special divisors` | `a special effective divisor D on a smooth curve satisfies 2 dim\|D\| <= deg D, with equality only for D = 0, D = K, or on a hyperelliptic curve` |
+| 41507 | `0x74C6` | `426d005b` | `Row` | `Weierstrass gap theorem` | `for P on a curve of genus g exactly g gap values lie in {1, ..., 2g - 1}; the number of Weierstrass points is finite with total weight g**3 - g` |
+| 41508 | `0x74C7` | `159ec312` | `Row` | `Gonality` | `a general curve of genus g has gonality floor((g + 3)/2) (Brill-Noether)` |
+| 41509 | `0x74C8` | `76f5ae01` | `Row` | `Brill-Noether number` | `rho = g - (r + 1)(g - d + r): the variety G**r_d of linear series has dimension rho for a general curve when nonempty, and is nonempty iff rho >= 0` |
+| 41510 | `0x74C9` | `7c97f27f` | `Row` | `Plane curve gonality` | `a smooth plane curve of degree d >= 2 has gonality d - 1` |
+| 41511 | `0x74CA` | `25b13de7` | `Row` | `Hyperelliptic curves` | `y**2 = f(x) with deg f = 2 g + 1 or 2 g + 2 squarefree has genus g; canonical map is 2:1 onto a rational normal curve` |
+| 41512 | `0x74CB` | `31755888` | `Row` | `Fermat curves` | `x**d + y**d = z**d has genus (d - 1)(d - 2)/2 and 3 d flexes each of order d - 2 (over C)` |
+| 41513 | `0x74CC` | `c956986e` | `Row` | `Number of flexes` | `a smooth plane curve of degree d has 3 d (d - 2) inflection points counted with multiplicity (Hessian)` |
+| 41514 | `0x74CD` | `c2fbd932` | `Row` | `Plucker formulas` | `for a plane curve of degree d with delta nodes and kappa cusps: dual degree d* = d (d - 1) - 2 delta - 3 kappa and flexes i = 3 d (d - 2) - 6 delta - 8 kappa` |
+| 41515 | `0x74CE` | `1e3c2d02` | `Row` | `Bitangents` | `a smooth plane quartic has exactly 28 bitangents, a smooth cubic has 9 flexes` |
+
+
+### Part P341 — Symmetric functions: Schur functions, Kostka and Littlewood-Richardson, Cauchy identities, Hall inner product  (leaves 41516..41557)
+
+
+#### P341.C01 The ring Lambda of symmetric functions over Z (lambda, mu partitions; n(lambda) = sum (i-1) lambda_i; Schur and Lr examples machine-checked in 4 variables)  (leaves 41516..41557, 42 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Bases and transitions** | |
+| 41516 | `0x74CF` | `fba169a2` | `Row` | `Ring of symmetric functions` | `Lambda = Z[e_1, e_2, ...] = Z[h_1, h_2, ...] (free polynomial rings); Lambda_Q = Q[p_1, p_2, ...]; rank of Lambda**n equals the number of partitions of n` |
+| 41517 | `0x74D0` | `a3ce3fd4` | `Row` | `Monomial symmetric function` | `m_lambda = sum of all distinct monomials x**alpha with alpha a rearrangement of lambda` |
+| 41518 | `0x74D1` | `781c59b0` | `Row` | `Five classical bases` | `m_lambda, e_lambda, h_lambda, p_lambda (over Q), s_lambda indexed by partitions of n` |
+| 41519 | `0x74D2` | `48585ce7` | `Row` | `Involution omega` | `omega(e_k) = h_k, omega(h_k) = e_k, omega(p_k) = (-1)**(k-1) p_k, omega(s_lambda) = s_(lambda')` |
+| 41520 | `0x74D3` | `1729c9a4` | `Row` | `s_(n), s_(1**n)` | `s_(n) = h_n and s_(1**n) = e_n` |
+| 41521 | `0x74D4` | `fef4680d` | `Row` | `s_(2,1)` | `s_(2,1) = m_(2,1) + 2 m_(1,1,1) = h_2 h_1 - h_3 = e_1 e_2 - e_3 (machine-checked)` |
+| 41522 | `0x74D5` | `3ff652ee` | `Row` | `Schur in power sums` | `s_lambda = sum_(mu) z_mu**(-1) chi**lambda(mu) p_mu (character values of S_n)` |
+| 41523 | `0x74D6` | `e927348f` | `Row` | `Schur from Kostka` | `h_mu = sum_lambda K_(lambda mu) s_lambda and s_lambda = sum_mu K_(lambda mu) m_mu` |
+| 41524 | `0x74D7` | `d173a64d` | `Row` | `Kostka unitriangularity` | `the matrix K is unitriangular for dominance order, hence s_lambda form a Z-basis of Lambda` |
+| 41525 | `0x74D8` | `a83287e8` | `Row` | `Kostka numbers example` | `K_((2,1),(1,1,1)) = 2, K_((3),(1,1,1)) = 1, K_((2,2),(2,1,1)) = 1, K_((3,1),(2,1,1)) = 2` |
+| 41526 | `0x74D9` | `e56e3f1f` | `Row` | `e in the Schur basis` | `e_mu = sum_lambda K_(lambda' mu) s_lambda` |
+| 41527 | `0x74DA` | `407c9ca4` | `Row` | `Principal specialization` | `s_lambda(1, q, ..., q**(n-1)) = q**(n(lambda)) prod_(cells) (1 - q**(n + c))/(1 - q**h)` |
+| 41528 | `0x74DB` | `b5313ea9` | `Row` | `Exponential specialization` | `the specialization p_1 -> t, p_k -> 0 for k > 1 gives s_lambda -> f**lambda t**n/n!` |
+| 41529 | `0x74DC` | `746dd554` | `Row` | `Number of SSYT of staircase` | `s_(2,1)(1**3) = 8 (adjoint of GL_3), s_(2,2)(1**3) = 6, s_(3,1)(1**3) = 15 (machine-checked)` |
+| | | | | **Cauchy and related identities** | |
+| 41530 | `0x74DD` | `03f9aea4` | `Row` | `Littlewood identity (even columns)` | `sum over lambda' even of s_lambda = prod_(i < j) 1/(1 - x_i x_j)` |
+| 41531 | `0x74DE` | `f4b9a9d2` | `Row` | `Cauchy kernel as exponential` | `prod 1/(1 - x_i y_j) = exp(sum_(k >= 1) p_k(x) p_k(y)/k)` |
+| 41532 | `0x74DF` | `5feeb425` | `Row` | `Euler-type` | `prod (1 + x_i) = sum e_k and prod 1/(1 - x_i) = sum h_k; E(t) H(-t) = 1` |
+| 41533 | `0x74E0` | `79740021` | `Row` | `Hall inner product` | `<s_lambda, s_mu> = delta; <h_lambda, m_mu> = delta; <p_lambda, p_mu> = z_lambda delta; <e_lambda, f_mu> = delta with f the forgotten functions` |
+| 41534 | `0x74E1` | `aec2b04f` | `Row` | `Self duality` | `Lambda is a graded self-dual Hopf algebra under the Hall inner product; omega is an isometry` |
+| 41535 | `0x74E2` | `304ffe83` | `Row` | `Hopf coproduct` | `Delta(p_k) = p_k tensor 1 + 1 tensor p_k (primitive), Delta(h_n) = sum h_i tensor h_(n-i), Delta(e_n) = sum e_i tensor e_(n-i), Delta(s_lambda) = sum_(mu) s_mu tensor s_(lambda/mu)` |
+| 41536 | `0x74E3` | `9ba0c6ec` | `Row` | `Skew Schur function` | `s_(lambda/mu) = sum_nu c**lambda_(mu nu) s_nu; Jacobi-Trudi: det(h_(lambda_i - mu_j - i + j))` |
+| | | | | **Pieri and Littlewood-Richardson** | |
+| 41537 | `0x74E4` | `ffdbe15a` | `Row` | `Pieri example` | `s_(1) s_(1) = s_(2) + s_(1,1); s_(2) s_(1) = s_(3) + s_(2,1); s_(2,1) s_(1) = s_(3,1) + s_(2,2) + s_(2,1,1) (machine-checked)` |
+| 41538 | `0x74E5` | `3295fb55` | `Row` | `LR symmetries` | `c**lambda_(mu nu) = c**lambda_(nu mu) = c**(lambda')_(mu' nu'); c**lambda_(mu nu) is nonzero only if mu, nu <= lambda and \|lambda\| = \|mu\| + \|nu\|` |
+| 41539 | `0x74E6` | `24d675b4` | `Row` | `LR for (2,1) times (2,1)` | `s_(2,1)**2 = s_(4,2) + s_(4,1,1) + s_(3,3) + 2 s_(3,2,1) + s_(3,1,1,1) + s_(2,2,2) + s_(2,2,1,1) (machine-checked)` |
+| 41540 | `0x74E7` | `7b668940` | `Row` | `LR for (2) times (2)` | `s_(2)**2 = s_(4) + s_(3,1) + s_(2,2) (machine-checked)` |
+| 41541 | `0x74E8` | `77400bff` | `Row` | `LR for (2,1) times (1,1)` | `s_(2,1) s_(1,1) = s_(3,2) + s_(3,1,1) + s_(2,2,1) + s_(2,1,1,1) (machine-checked)` |
+| 41542 | `0x74E9` | `01390ec6` | `Row` | `Littlewood-Richardson saturation` | `c**(N lambda)_(N mu, N nu) != 0 for some N iff c**lambda_(mu nu) != 0 (Knutson-Tao)` |
+| 41543 | `0x74EA` | `ca50e3cb` | `Row` | `Horn inequalities` | `the possible eigenvalue triples of Hermitian A + B = C are given by Horn inequalities from nonzero LR coefficients (Klyachko, Knutson-Tao)` |
+| 41544 | `0x74EB` | `45cbd283` | `Row` | `Hive / honeycomb model` | `LR coefficients count integer points in hive polytopes (Knutson-Tao)` |
+| 41545 | `0x74EC` | `ded71a68` | `Row` | `Tensor product multiplicities` | `for GL_n: V_mu tensor V_nu = sum c**lambda_(mu nu) V_lambda with l(lambda) <= n` |
+| 41546 | `0x74ED` | `25fb2191` | `Row` | `Restriction and Pieri` | `Res**(S_n)_(S_(n-1)) S**lambda = sum S**(lambda - box) is Pieri for s_1 = p_1` |
+| | | | | **Further families** | |
+| 41547 | `0x74EE` | `b8d1ffa3` | `Row` | `Hall-Littlewood polynomials` | `P_lambda(x; t) interpolate Schur (t = 0) and monomial (t = 1) functions; P_lambda(x; 0) = s_lambda, P_lambda(x; 1) = m_lambda` |
+| 41548 | `0x74EF` | `ee5cac55` | `Row` | `Jack polynomials` | `J_lambda**(alpha) with alpha = 1 giving Schur, alpha = 2 zonal, alpha -> infinity monomial` |
+| 41549 | `0x74F0` | `dbd5b18b` | `Row` | `Macdonald polynomials` | `P_lambda(x; q, t): t = q gives Schur, q = 0 gives Hall-Littlewood, q = 1 gives e_(lambda')` |
+| 41550 | `0x74F1` | `fdc34ba0` | `Row` | `Zonal polynomials` | `spherical functions of GL_n(R)/O(n) (Jack alpha = 2)` |
+| 41551 | `0x74F2` | `a12f96ed` | `Row` | `Schur Q-functions` | `Q_lambda for strict partitions: projective representations of S_n` |
+| 41552 | `0x74F3` | `4caadcde` | `Row` | `Quasisymmetric functions` | `QSym has basis M_alpha, F_alpha (fundamental) indexed by compositions; dimension 2**(n-1) in degree n` |
+| 41553 | `0x74F4` | `69d87232` | `Row` | `Noncommutative symmetric functions` | `NSym is dual to QSym with ribbon Schur functions` |
+| 41554 | `0x74F5` | `0da2a9d5` | `Row` | `Stanley symmetric functions` | `F_w = sum over reduced words of w of fundamental quasisymmetric functions; Schur positive` |
+| 41555 | `0x74F6` | `58ac53b2` | `Row` | `Schubert polynomials` | `S_w(x) with Lascoux-Schutzenberger divided difference; S_(w_0) = x_1**(n-1) x_2**(n-2) ... x_(n-1)` |
+| 41556 | `0x74F7` | `eae37917` | `Row` | `Divided difference operator` | `partial_i f = (f - s_i f)/(x_i - x_(i+1)); partial_i x_i = 1, partial_i of a symmetric f in x_i, x_(i+1) is 0` |
+| 41557 | `0x74F8` | `45834eba` | `Row` | `Number of reduced words` | `the number of reduced words of w_0 in S_n is f**(staircase (n-1, n-2, ..., 1)) = binom(n,2)!/prod (2k-1)**(n-k) (Stanley)` |
+
+
+### Part P342 — Invariant theory: Molien series, reflection groups, binary forms, first and second fundamental theorems  (leaves 41558..41621)
+
+
+#### P342.C01 Invariants of finite and algebraic groups acting on polynomial rings over C (Hilbert series from Molien's formula machine-checked by summing over the group)  (leaves 41558..41621, 64 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Finite groups: general theorems** | |
+| 41558 | `0x74F9` | `607b43bd` | `Row` | `Molien formula` | `for a finite G acting linearly on V = C**n the Hilbert series of C[V]**G is (1/\|G\|) sum_(g in G) 1/det(1 - t g)` |
+| 41559 | `0x74FA` | `0443d35d` | `Row` | `Molien with characters` | `the multiplicity series of an irreducible representation chi in C[V] is (1/\|G\|) sum_g conj(chi(g))/det(1 - t g)` |
+| 41560 | `0x74FB` | `61e307bf` | `Row` | `Hilbert finiteness theorem` | `the invariant ring of a finite group (and of a reductive group) acting on a polynomial ring is finitely generated` |
+| 41561 | `0x74FC` | `6b05942a` | `Row` | `Noether degree bound` | `in characteristic 0 the invariant ring of a finite group G is generated by invariants of degree at most \|G\|` |
+| 41562 | `0x74FD` | `d2757201` | `Row` | `Cohen-Macaulay property` | `for finite G in characteristic 0 (or p not dividing \|G\|) C[V]**G is Cohen-Macaulay (Hochster-Eagon)` |
+| 41563 | `0x74FE` | `52185b0b` | `Row` | `Hironaka decomposition` | `C[V]**G = free module over a polynomial subring C[f_1..f_n] (homogeneous system of parameters) with basis of secondary invariants` |
+| 41564 | `0x74FF` | `0fdfa5fd` | `Row` | `Degree of Hilbert series pole` | `the Hilbert series of C[V]**G has a pole of order n at t = 1 with leading coefficient 1/\|G\|` |
+| 41565 | `0x7500` | `78634a13` | `Row` | `Second Laurent coefficient` | `for a finite real reflection group with r reflections the Hilbert series of the invariants is 1/(\|G\| (1 - t)**n) + r/(2 \|G\| (1 - t)**(n-1)) + ... (checked for S_3: 1/4 at n = 3)` |
+| 41566 | `0x7501` | `a56802c3` | `Row` | `Invariants of a cyclic group acting by scalar` | `Z/m acting by zeta on C**n: C[V]**G is spanned by the monomials of degree divisible by m; Hilbert series (1/m) sum_(j) 1/(1 - zeta**j t)**n` |
+| 41567 | `0x7502` | `817ff246` | `Row` | `Sign action` | `G = Z/2 acting by -1 on C**n: C[V]**G has Hilbert series ((1 - t)**(-n) + (1 + t)**(-n))/2` |
+| 41568 | `0x7503` | `847f3b74` | `Row` | `Invariants of Z/m with weights (1, -1)` | `C[x, y]**(Z/m) = C[x y, x**m, y**m] with relation (x**m)(y**m) = (x y)**m; Hilbert series (1 - t**(2m))/((1 - t**2)(1 - t**m)**2) (machine-checked for m = 5)` |
+| 41569 | `0x7504` | `940d4513` | `Row` | `Invariants of S_n on C**n` | `C[x_1..x_n]**(S_n) = C[e_1, ..., e_n]; Hilbert series prod_(i=1..n) 1/(1 - t**i) (machine-checked)` |
+| 41570 | `0x7505` | `783a2fb5` | `Row` | `Invariants of A_n on C**n` | `C[x]**(A_n) = C[e_1..e_n] + Delta C[e_1..e_n] with Delta the Vandermonde product, Delta**2 = discriminant` |
+| 41571 | `0x7506` | `2e4043d5` | `Row` | `Invariants of the hyperoctahedral group B_n` | `C[x_1..x_n]**(B_n) = C[x_1**2, ..., x_n**2]**(S_n) = C[p_2, p_4, ..., p_(2n)]; degrees 2, 4, ..., 2n (machine-checked n = 3)` |
+| 41572 | `0x7507` | `5dba77b6` | `Row` | `Invariants of D_n (Weyl)` | `degrees 2, 4, ..., 2n - 2 and n (generators p_2, ..., p_(2n-2) and x_1 x_2 ... x_n) (machine-checked n = 4)` |
+| | | | | **Reflection groups** | |
+| 41573 | `0x7508` | `87cb6e9c` | `Row` | `Chevalley-Shephard-Todd theorem` | `for finite G <= GL(V) in char 0 the following are equivalent: G is generated by pseudoreflections; C[V]**G is a polynomial ring; C[V] is free over C[V]**G` |
+| 41574 | `0x7509` | `556bb2bb` | `Row` | `Degrees d_1..d_n` | `the degrees of the polynomial generators of C[V]**G satisfy prod d_i = \|G\| and sum (d_i - 1) = number of reflections` |
+| 41575 | `0x750A` | `75491faf` | `Row` | `Coinvariant algebra` | `C[V]/(C[V]**G_+) has dimension \|G\| and carries the regular representation (Chevalley)` |
+| 41576 | `0x750B` | `95e898b1` | `Row` | `Exponents and degrees` | `exponents m_i = d_i - 1; the number of reflections equals sum m_i and the Coxeter number h = d_n = max degree for irreducible W` |
+| 41577 | `0x750C` | `fd7f8220` | `Row` | `Solomon theorem` | `the invariants of W in C[V] tensor Lambda(V) form the exterior algebra on the differentials df_1, ..., df_n` |
+| 41578 | `0x750D` | `104a2fec` | `Row` | `Jacobian of basic invariants` | `for a real reflection group det(partial f_i/partial x_j) equals a nonzero constant times the product of the linear forms of the reflecting hyperplanes` |
+| 41579 | `0x750E` | `38c5f9d5` | `Row` | `Degrees of G_2` | `2, 6 (dihedral group of order 12)` |
+| 41580 | `0x750F` | `2decdff8` | `Row` | `Degrees of F_4` | `2, 6, 8, 12 (order 1152)` |
+| 41581 | `0x7510` | `8e750c5f` | `Row` | `Degrees of E_6` | `2, 5, 6, 8, 9, 12 (order 51840)` |
+| 41582 | `0x7511` | `8d750acc` | `Row` | `Degrees of E_7` | `2, 6, 8, 10, 12, 14, 18 (order 2903040)` |
+| 41583 | `0x7512` | `947515d1` | `Row` | `Degrees of E_8` | `2, 8, 12, 14, 18, 20, 24, 30 (order 696729600)` |
+| 41584 | `0x7513` | `5b3d08a7` | `Row` | `Degrees of H_3` | `2, 6, 10 (order 120)` |
+| 41585 | `0x7514` | `583d03ee` | `Row` | `Degrees of H_4` | `2, 12, 20, 30 (order 14400)` |
+| 41586 | `0x7515` | `a9e9f4a4` | `Row` | `Degrees of dihedral I_2(m)` | `2, m` |
+| 41587 | `0x7516` | `ddf01d51` | `Row` | `Complex reflection groups G(m,p,n)` | `order m**n n!/p (p divides m); degrees m, 2m, ..., (n - 1) m and n m/p (machine-checked)` |
+| 41588 | `0x7517` | `def9e8f0` | `Row` | `Shephard-Todd classification` | `the irreducible finite complex reflection groups are the infinite family G(m,p,n) and 34 exceptional groups G_4, ..., G_37` |
+| 41589 | `0x7518` | `d22b456e` | `Row` | `Springer theory` | `for a regular element g of order d in a well-generated reflection group the dimension of its maximal eigenspace is the number of degrees divisible by d` |
+| 41590 | `0x7519` | `5d469f3a` | `Row` | `Orlik-Solomon algebra` | `the cohomology of the complement of a reflection arrangement has Poincare polynomial prod (1 + m_i t) with m_i the exponents (coexponents for complex groups) (Orlik-Solomon, Brieskorn)` |
+| 41591 | `0x751A` | `ec56894a` | `Row` | `Hyperplane arrangement counting` | `the number of regions of the braid arrangement x_i = x_j in R**n is n!; its characteristic polynomial is t(t - 1)...(t - n + 1)` |
+| | | | | **Subgroups of SU(2) (binary polyhedral groups)** | |
+| 41592 | `0x751B` | `748a05af` | `Row` | `Invariants of binary dihedral group of order 4 n` | `generated by invariants of degrees 4, 2 n, 2 n + 2 with one relation in degree 4 n + 4; Hilbert series (1 + t**(2 n + 2))/((1 - t**4)(1 - t**(2 n))) (machine-checked n = 2..5)` |
+| 41593 | `0x751C` | `412641e3` | `Row` | `Invariants of Q_8` | `degrees 4, 4, 6 with relation in degree 12; Hilbert series (1 + t**6)/(1 - t**4)**2 (machine-checked)` |
+| 41594 | `0x751D` | `a9318f70` | `Row` | `Invariants of binary tetrahedral group (order 24)` | `degrees 6, 8, 12 with relation in degree 24; series (1 + t**12)/((1 - t**6)(1 - t**8)) (machine-checked)` |
+| 41595 | `0x751E` | `9b95087f` | `Row` | `Invariants of binary octahedral group (order 48)` | `degrees 8, 12, 18 with relation in degree 36 (machine-checked series)` |
+| 41596 | `0x751F` | `7df1d7a8` | `Row` | `Invariants of binary icosahedral group (order 120)` | `degrees 12, 20, 30 with relation in degree 60 (machine-checked series): Klein icosahedral invariants` |
+| 41597 | `0x7520` | `9c3fd28f` | `Row` | `Klein icosahedral relation` | `with f of degree 12, H of degree 20, T of degree 30: T**2 + H**3 = 1728 f**5 (Klein)` |
+| 41598 | `0x7521` | `30f4e1c1` | `Row` | `Kleinian singularities` | `C**2/G for G subset SU(2) is the hypersurface x**2 + y**2 + z**(n+1) = 0 (A_n), x**2 + y**2 z + z**(n-1) = 0 (D_n), x**2 + y**3 + z**4 = 0 (E_6), x**2 + y**3 + y z**3 = 0 (E_7), x**2 + y**3 + z**5 = 0 (E_8)` |
+| 41599 | `0x7522` | `12c51df2` | `Row` | `Cyclic quotient singularity` | `C**2/(Z/n) acting by (zeta, zeta**(-1)) is the surface x y = z**n (the A_(n-1) singularity)` |
+| | | | | **Binary forms (classical invariant theory)** | |
+| 41600 | `0x7523` | `fa3379dd` | `Row` | `Invariant ring of binary quadratic` | `C[disc] with disc = b**2 - 4 a c` |
+| 41601 | `0x7524` | `243b1441` | `Row` | `Invariant ring of binary cubic` | `generated by the discriminant (degree 4); covariants f, Hessian H (degree 2, order 2), cubic covariant T (degree 3, order 3) with one syzygy` |
+| 41602 | `0x7525` | `df3e0e8a` | `Row` | `Binary quartic invariants` | `for a x**4 + 4 b x**3 y + 6 c x**2 y**2 + 4 d x y**3 + e y**4: I = a e - 4 b d + 3 c**2 and J = a c e + 2 b c d - a d**2 - b**2 e - c**3 generate the invariants; discriminant = 256 (I**3 - 27 J**2) (machine-checked)` |
+| 41603 | `0x7526` | `eaccba5e` | `Row` | `Binary quintic invariants` | `the ring of invariants is generated by four invariants of degrees 4, 8, 12, 18 (Sylvester, Hermite)` |
+| 41604 | `0x7527` | `1c6e5e0d` | `Row` | `Binary sextic invariants` | `five generators of degrees 2, 4, 6, 10, 15 (Clebsch)` |
+| 41605 | `0x7528` | `2d756650` | `Row` | `Binary octavic invariants` | `nine generators of degrees 2, 3, 4, 5, 6, 7, 8, 9, 10 (Shioda)` |
+| 41606 | `0x7529` | `51940c3a` | `Row` | `Gordan theorem` | `the algebra of covariants of binary forms of fixed degree is finitely generated (Gordan 1868)` |
+| 41607 | `0x752A` | `c5b54471` | `Row` | `Hilbert's 14th problem` | `whether the invariant ring of any subgroup of GL_n is finitely generated; answered negatively by Nagata (1959) with a unipotent group action` |
+| 41608 | `0x752B` | `e7f8f0f0` | `Row` | `Transvectant` | `(f, g)_k = sum_(i=0..k) (-1)**i binom(k, i) (partial**k f/partial x**(k-i) partial y**i)(partial**k g/partial x**i partial y**(k-i)) is a covariant of f, g of degree (1, 1)` |
+| 41609 | `0x752C` | `1850d73f` | `Row` | `Hessian covariant` | `H = f_xx f_yy - f_xy**2 = (f, f)_2/2 for a binary form f, of degree 2 in the coefficients and order 2(n - 2)` |
+| 41610 | `0x752D` | `70f3f4a2` | `Row` | `Cayley Omega process` | `Omega = partial_(x_1) partial_(y_2) - partial_(x_2) partial_(y_1); the k-th transvectant is (f, g)_k = Omega**k (f(x_1, y_1) g(x_2, y_2)) restricted to x_1 = x_2, y_1 = y_2` |
+| | | | | **Algebraic groups (first and second fundamental theorems)** | |
+| 41611 | `0x752E` | `dfbcb510` | `Row` | `FFT for GL_n` | `the invariants of GL_n on k vectors and l covectors (V**k tensor V*-**l) are generated by the pairings <f_i, v_j>` |
+| 41612 | `0x752F` | `8c061c9c` | `Row` | `FFT for SL_n` | `invariants of SL_n on vectors and covectors are generated by pairings and the determinants det(v_(i_1)..v_(i_n)), det(f_(j_1)..f_(j_n))` |
+| 41613 | `0x7530` | `c52c718e` | `Row` | `FFT for O_n` | `the invariants of O_n on k vectors are generated by the inner products (v_i, v_j); SFT: relations are generated by the (n + 1) x (n + 1) minors of the Gram matrix` |
+| 41614 | `0x7531` | `486bcee1` | `Row` | `FFT for SO_n` | `generated by the inner products and the n x n determinants` |
+| 41615 | `0x7532` | `99bb418e` | `Row` | `FFT for Sp_2n` | `generated by symplectic pairings omega(v_i, v_j) (Pfaffian relations in size 2n + 2 as SFT)` |
+| 41616 | `0x7533` | `5a8f9533` | `Row` | `Hilbert-Mumford criterion` | `a point x is unstable iff some one-parameter subgroup lambda has lim_(t->0) lambda(t) x = 0; the foundation of geometric invariant theory` |
+| 41617 | `0x7534` | `6e50e394` | `Row` | `Reductive group invariants` | `for G reductive acting on affine X: k[X]**G is finitely generated and the quotient map X -> X//G is surjective with closed orbits separated` |
+| 41618 | `0x7535` | `656c0c61` | `Row` | `Reynolds operator` | `R: k[V] -> k[V]**G is the G-equivariant projection (average over the group) in the reductive case` |
+| 41619 | `0x7536` | `5d294cf8` | `Row` | `Weitzenbock theorem` | `the ring of invariants of the additive group G_a acting linearly on a polynomial ring in char 0 is finitely generated` |
+| 41620 | `0x7537` | `d9a93ec2` | `Row` | `Invariants of torus` | `for a torus T acting diagonally with weights, k[V]**T is spanned by monomials of weight 0 (a normal affine semigroup ring)` |
+| 41621 | `0x7538` | `f21a59ed` | `Row` | `Polarization` | `the invariants of S_n acting on k copies of C**n are generated by polarized power sums p_(a)(x**(1), ..., x**(k)) = sum_i prod_j (x_i**(j))**(a_j) with total degree <= n (Weyl)` |
+
+
+### Part P343 — Associative algebras, division algebras, Brauer groups, quadratic forms and real algebra  (leaves 41622..41694)
+
+
+#### P343.C01 Noncommutative ring theory, central simple algebras, quadratic forms over fields and ordered/real fields (F a field, A a finite-dimensional algebra)  (leaves 41622..41694, 73 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Semisimple and simple algebras** | |
+| 41622 | `0x7539` | `b8c6e800` | `Row` | `Jacobson radical of an algebra` | `J(A) is the largest nilpotent two-sided ideal when A is Artinian; A/J(A) is semisimple` |
+| 41623 | `0x753A` | `df4b2c87` | `Row` | `Artin-Wedderburn structure` | `a semisimple Artinian ring is a finite product of matrix rings M_(n_i)(D_i) over division rings D_i, with n_i and D_i uniquely determined` |
+| 41624 | `0x753B` | `a4939eef` | `Row` | `Simple algebra dimension` | `a central simple algebra A over F has dimension a square: dim_F A = n**2 with n the degree` |
+| 41625 | `0x753C` | `b18ada43` | `Row` | `Wedderburn theorem on simple algebras` | `every central simple F-algebra is M_r(D) for a unique central division F-algebra D; deg A = r deg D` |
+| 41626 | `0x753D` | `600c85f3` | `Row` | `Index and exponent` | `ind(A) = deg D, exp(A) = order of [A] in Br(F); exp divides ind and they have the same prime factors` |
+| 41627 | `0x753E` | `dceee29f` | `Row` | `Double centralizer theorem` | `for a simple subalgebra B of a central simple algebra A: dim B dim C_A(B) = dim A and C_A(C_A(B)) = B` |
+| 41628 | `0x753F` | `db7936ca` | `Row` | `Skolem-Noether theorem` | `any two homomorphisms of a simple algebra B into a central simple algebra A are conjugate by a unit of A` |
+| 41629 | `0x7540` | `69369cd8` | `Row` | `Tensor products` | `the tensor product of central simple algebras is central simple; A tensor A**op = M_(n**2)(F)` |
+| 41630 | `0x7541` | `ad8607b2` | `Row` | `Splitting fields` | `a maximal subfield of a central division algebra of degree n has degree n over F and splits it; a field of degree n over F splits a central simple algebra of degree n iff it embeds in it` |
+| 41631 | `0x7542` | `df24922b` | `Row` | `Brauer group` | `Br(F) = Morita classes of central simple F-algebras under tensor product, with inverse the opposite algebra` |
+| 41632 | `0x7543` | `75fcd764` | `Row` | `Brauer group of R` | `Br(R) = Z/2 generated by the Hamilton quaternions` |
+| 41633 | `0x7544` | `0428528e` | `Row` | `Brauer group of C and finite fields` | `Br(C) = 0 and Br(F_q) = 0 (Wedderburn little theorem), Br of any algebraically closed field is 0` |
+| 41634 | `0x7545` | `cb253cfc` | `Row` | `Brauer group of local fields` | `Br(K) = Q/Z via the invariant for K a finite extension of Q_p; Br(R) = (1/2)Z/Z` |
+| 41635 | `0x7546` | `41637262` | `Row` | `Albert-Brauer-Hasse-Noether` | `for a number field K the sequence 0 -> Br(K) -> sum_v Br(K_v) -> Q/Z -> 0 is exact; a central simple algebra splits iff it splits at every place` |
+| 41636 | `0x7547` | `8caab564` | `Row` | `Exponent versus index` | `exp(A) divides ind(A) with the same prime divisors; over number fields exp(A) = ind(A) (Albert-Brauer-Hasse-Noether)` |
+| 41637 | `0x7548` | `5884073f` | `Row` | `Brauer group and Galois cohomology` | `Br(F) = H**2(Gal(F_sep/F), F_sep*), and the relative group Br(L/F) = H**2(Gal(L/F), L*)` |
+| 41638 | `0x7549` | `e4fa6bf2` | `Row` | `Cyclic algebra` | `for cyclic Galois L/F of degree n with generator sigma and a in F*: (L/F, sigma, a) = sum L u**i with u**n = a and u x = sigma(x) u, a central simple algebra of degree n, split iff a is a norm from L` |
+| 41639 | `0x754A` | `4dc50c0f` | `Row` | `Quaternion algebra` | `(a, b)_F with basis 1, i, j, k, i**2 = a, j**2 = b, i j = -j i: a central simple algebra of degree 2 for char != 2` |
+| 41640 | `0x754B` | `1be09c27` | `Row` | `Quaternion norm` | `N(x + y i + z j + w k) = x**2 - a y**2 - b z**2 + a b w**2 is multiplicative (machine-checked)` |
+| 41641 | `0x754C` | `bd1d9d8e` | `Row` | `Split quaternion criterion` | `(a, b)_F is split (isomorphic to M_2(F)) iff b is a norm from F(sqrt a) iff the conic a x**2 + b y**2 = z**2 has a rational point; over a local field iff the Hilbert symbol (a, b) = 1` |
+| 41642 | `0x754D` | `538bab0a` | `Row` | `Hamilton quaternions` | `(-1, -1)_R = H is a division algebra; (1, 1)_R = M_2(R); (-1, -1)_Q ramified at 2 and infinity` |
+| 41643 | `0x754E` | `1d5c07ea` | `Row` | `Quaternion algebra ramified at 2 and infinity` | `(-1, -1)_Q is the unique rational quaternion algebra ramified exactly at {2, infinity}` |
+| 41644 | `0x754F` | `910e4086` | `Row` | `Number of ramified places` | `a quaternion algebra over a number field is ramified at an even number of places, and any such finite set is realized (reciprocity law)` |
+| 41645 | `0x7550` | `df029610` | `Row` | `Hurwitz composition theorem` | `normed unital composition algebras over a field are of dimension 1, 2, 4, 8: the base field, quadratic etale algebras, quaternion algebras and octonion algebras` |
+| 41646 | `0x7551` | `2ec072dc` | `Row` | `Hurwitz sum of squares` | `identities (x_1**2 + ... + x_n**2)(y_1**2 + ... + y_n**2) = z_1**2 + ... + z_n**2 with bilinear z exist only for n = 1, 2, 4, 8` |
+| 41647 | `0x7552` | `3dd0195c` | `Row` | `Radon-Hurwitz number` | `the maximum number of linearly independent vector fields on S**(n-1) is rho(n) - 1 (Adams)` |
+| 41648 | `0x7553` | `0cf471af` | `Row` | `Octonion properties` | `O is nonassociative, alternative, a composition algebra of dimension 8, and its automorphism group is the exceptional group G_2` |
+| 41649 | `0x7554` | `63dc1e37` | `Row` | `Frobenius algebras` | `a finite-dimensional algebra with a nondegenerate associative bilinear form; group algebras k G and truncated polynomial rings k[x]/(x**n) are Frobenius` |
+| 41650 | `0x7555` | `9867805f` | `Row` | `Hereditary algebras` | `path algebras kQ of finite quivers are hereditary; kQ has finite representation type iff Q is a Dynkin quiver (Gabriel)` |
+| 41651 | `0x7556` | `e75bb04b` | `Row` | `Gabriel theorem` | `the indecomposable representations of a Dynkin quiver correspond bijectively to positive roots of the root system; dimension vectors are the roots` |
+| 41652 | `0x7557` | `41a3b3b6` | `Row` | `Path algebra dimension` | `dim kQ is finite iff Q has no oriented cycle, and equals the number of paths (including trivial ones)` |
+| 41653 | `0x7558` | `4d43f9eb` | `Row` | `Matrix algebra facts` | `M_n(R) is simple Artinian with unique simple module R**n; two-sided ideals of M_n(R) are M_n(I)` |
+| 41654 | `0x7559` | `d9a983bd` | `Row` | `Group algebra of Z/p over F_p` | `F_p[Z/p] = F_p[x]/(x - 1)**p is local with nilpotent radical of index p` |
+| 41655 | `0x755A` | `a9fe2f14` | `Row` | `Weyl algebra` | `A_1 = k<x, d>/(d x - x d - 1) is a simple Noetherian domain (char 0) with Gelfand-Kirillov dimension 2 and a basis x**i d**j` |
+| 41656 | `0x755B` | `015b76a4` | `Row` | `Quantum plane` | `k_q[x, y] = k<x, y>/(y x - q x y) has PBW basis x**i y**j and is a Noetherian domain; for q a root of unity it has big center` |
+| 41657 | `0x755C` | `5a3e4ac1` | `Row` | `Polynomial identities` | `M_n(F) satisfies the standard identity s_(2n) (Amitsur-Levitzki) and no identity of lower degree; Kaplansky: PI-primitive algebras are finite-dimensional over their center` |
+| 41658 | `0x755D` | `6d5902f4` | `Row` | `Ore condition` | `a domain satisfying the Ore condition has a skew field of fractions; Noetherian domains are Ore domains (Goldie)` |
+| 41659 | `0x755E` | `e3041def` | `Row` | `Goldie theorem` | `a semiprime right Goldie ring has a semisimple classical ring of quotients; a prime Goldie ring has a simple Artinian quotient ring` |
+| 41660 | `0x755F` | `802e541e` | `Row` | `Hopkins-Levitzki` | `a right Artinian ring is right Noetherian and has nilpotent Jacobson radical` |
+| 41661 | `0x7560` | `d22e319e` | `Row` | `Nakayama lemma (noncommutative)` | `for a finitely generated right module M over a ring R: M J(R) = M implies M = 0` |
+| 41662 | `0x7561` | `8029626a` | `Row` | `Krull-Schmidt theorem` | `a module of finite length decomposes into indecomposables uniquely up to isomorphism and order` |
+| 41663 | `0x7562` | `36c6435c` | `Row` | `Fitting lemma` | `for an endomorphism f of a module of finite length, M = ker f**n + im f**n for large n` |
+| 41664 | `0x7563` | `03867534` | `Row` | `Jordan-Holder for modules` | `composition series of a module of finite length are unique up to equivalence; length is additive on exact sequences` |
+| | | | | **Quadratic forms over fields** | |
+| 41665 | `0x7564` | `fe531fd2` | `Row` | `Diagonalization` | `in char != 2 every quadratic form over F is isometric to <a_1, ..., a_n> = a_1 x_1**2 + ... + a_n x_n**2` |
+| 41666 | `0x7565` | `5e1978b2` | `Row` | `Isometry classes over C` | `nondegenerate quadratic forms over C of rank n are all isometric to <1, ..., 1>` |
+| 41667 | `0x7566` | `6f199375` | `Row` | `Isometry classes over R` | `Sylvester law of inertia: nondegenerate real forms are classified by the signature (p, q) with p + q = n` |
+| 41668 | `0x7567` | `df55c563` | `Row` | `Isometry classes over finite fields` | `for odd q nondegenerate forms of rank n are classified by the discriminant mod squares, 2 classes for each rank` |
+| 41669 | `0x7568` | `b3e9b456` | `Row` | `Witt cancellation` | `in char != 2 if q_1 + q = q_2 + q (orthogonal sums) then q_1 isometric to q_2` |
+| 41670 | `0x7569` | `e4c47cd0` | `Row` | `Witt decomposition` | `every form is a sum of a hyperbolic part and an anisotropic part, the latter unique up to isometry` |
+| 41671 | `0x756A` | `4a3c1b83` | `Row` | `Witt ring` | `W(F) = isometry classes of nondegenerate forms modulo hyperbolic planes under orthogonal sum and tensor product; W(C) = Z/2, W(R) = Z, W(F_q) = Z/4 for q = 3 mod 4 and Z/2 x Z/2 for q = 1 mod 4` |
+| 41672 | `0x756B` | `cb12dab5` | `Row` | `Witt ring of Q` | `W(Q) = W(Z) + sum_p W(F_p) = Z + Z/2 + sum_(p odd) W(F_p) (Milnor)` |
+| 41673 | `0x756C` | `46dad20c` | `Row` | `Pfister form` | `an n-fold Pfister form <<a_1, ..., a_n>> = <1, -a_1> tensor ... tensor <1, -a_n> of rank 2**n is either hyperbolic or anisotropic; it is multiplicative (represents a group of values)` |
+| 41674 | `0x756D` | `215224f8` | `Row` | `Pfister level` | `the level s(F) of a nonreal field is a power of 2 (Pfister): s(F) in {1, 2, 4, 8, ...}; s(F_q) = 1 for q = 1 mod 4 and 2 for q = 3 mod 4; s(Q_p) is 1, 2 or 4` |
+| 41675 | `0x756E` | `5df3626f` | `Row` | `Cassels-Pfister` | `if a polynomial f in F[x] is represented by a form over F(x), then it is represented by a polynomial vector over F[x]` |
+| 41676 | `0x756F` | `1a46e96d` | `Row` | `Quadratic forms over finite fields have zeros` | `every quadratic form in at least 3 variables over a finite field has a nontrivial zero (Chevalley-Warning)` |
+| 41677 | `0x7570` | `25cd2ca5` | `Row` | `Hasse invariant` | `the local invariant c_p(q) = prod_(i<j) (a_i, a_j)_p of <a_1..a_n> together with discriminant and signature classifies forms over Q` |
+| 41678 | `0x7571` | `e32a92a9` | `Row` | `Orthogonal group of a form` | `O(q) for nondegenerate q is generated by reflections (Cartan-Dieudonne): at most n reflections for rank n` |
+| 41679 | `0x7572` | `768f7efa` | `Row` | `Clifford algebra of a form` | `C(q) has dimension 2**n, is Z/2-graded, and is central simple over F for n even and q nondegenerate; its even part is C_0(q)` |
+| 41680 | `0x7573` | `6205033b` | `Row` | `Brauer-Wall` | `the Brauer-Wall group BW(F) classifies graded central simple algebras, BW(R) = Z/8 (real Clifford periodicity), BW(C) = Z/2` |
+| | | | | **Ordered and real fields** | |
+| 41681 | `0x7574` | `493f9a92` | `Row` | `Ordered field` | `a field with a total order compatible with addition and positive multiplication; contains Q and has characteristic 0; squares are nonnegative` |
+| 41682 | `0x7575` | `cd503a96` | `Row` | `Artin-Schreier (real)` | `a field is formally real (-1 not a sum of squares) iff it admits an ordering; F is real closed iff F(i) is algebraically closed and F != F(i)` |
+| 41683 | `0x7576` | `1c0e20d4` | `Row` | `Real closed fields` | `in a real closed field every positive element is a square, every odd degree polynomial has a root, and the order is unique` |
+| 41684 | `0x7577` | `2ba68540` | `Row` | `Tarski-Seidenberg` | `the image of a semialgebraic set under a polynomial map is semialgebraic; first order theory of real closed fields has quantifier elimination` |
+| 41685 | `0x7578` | `5d849d56` | `Row` | `Hilbert's 17th problem` | `a positive semidefinite rational function over R is a sum of squares of rational functions (Artin 1927)` |
+| 41686 | `0x7579` | `0568b069` | `Row` | `Motzkin polynomial` | `M(x, y) = x**4 y**2 + x**2 y**4 - 3 x**2 y**2 + 1 is nonnegative on R**2 (AM-GM) but not a sum of squares of polynomials` |
+| 41687 | `0x757A` | `251f1e10` | `Row` | `Hilbert 1888` | `nonnegative forms of degree 2d in n variables are sums of squares exactly for n = 2, or 2d = 2, or (n, 2d) = (3, 4)` |
+| 41688 | `0x757B` | `19a7ce8e` | `Row` | `Pythagoras number` | `p(F) is the least m such that every sum of squares in F is a sum of m squares; p(R) = 1, p(Q) = 4, p(R(x)) = 2, p(R(x, y)) = 4 (Cassels-Ellison-Pfister)` |
+| 41689 | `0x757C` | `55d3e7c7` | `Row` | `Positivstellensatz (Stengle)` | `f > 0 on the semialgebraic set {g_1 >= 0, ..., g_m >= 0} iff f s = 1 + t for some s, t in the preordering generated by the g_i` |
+| 41690 | `0x757D` | `62a46bc3` | `Row` | `Schmudgen theorem` | `a compact basic semialgebraic set {g_1 >= 0, ..., g_m >= 0}: every polynomial positive on it lies in the preordering generated by the g_i` |
+| 41691 | `0x757E` | `766409e2` | `Row` | `Putinar theorem` | `under the Archimedean property, a polynomial positive on the set belongs to the quadratic module sigma_0 + sum sigma_i g_i with sigma_i sums of squares` |
+| 41692 | `0x757F` | `6df1b16a` | `Row` | `Sums of squares and SDP` | `f is a sum of squares of polynomials of degree d iff f = z**T Q z with Q positive semidefinite for z the vector of monomials of degree d` |
+| 41693 | `0x7580` | `44c27863` | `Row` | `Real Nullstellensatz` | `f vanishes on the real zero set of an ideal I iff f**(2m) + s in I for a sum of squares s and some m >= 1 (real radical)` |
+| 41694 | `0x7581` | `ecd7a125` | `Row` | `Hurwitz integers` | `the ring of Hurwitz quaternions Z<i, j, (1 + i + j + k)/2> has 24 units and a left and right Euclidean algorithm, with class number 1` |
+
+
+### Part P344 — Lattices, Boolean algebras, semigroups, universal algebra and finite algebraic structure counts  (leaves 41695..41777)
+
+
+#### P344.C01 Order and lattice algebra, Boolean algebras, semigroup theory, universal algebra, and counts of finite algebraic structures (counts from Oeis cross-checked; small cases machine-checked by brute force)  (leaves 41695..41777, 83 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Lattices** | |
+| 41695 | `0x7582` | `f362740c` | `Row` | `Lattice axioms` | `a set with meet and join that are commutative, associative and satisfy absorption a v (a ^ b) = a and a ^ (a v b) = a; equivalently a poset where every pair has a supremum and infimum` |
+| 41696 | `0x7583` | `216414e0` | `Row` | `Distributive laws are equivalent` | `a ^ (b v c) = (a ^ b) v (a ^ c) for all a, b, c iff a v (b ^ c) = (a v b) ^ (a v c) for all a, b, c` |
+| 41697 | `0x7584` | `015612a7` | `Row` | `Modular law` | `a <= c implies a v (b ^ c) = (a v b) ^ c; distributive implies modular` |
+| 41698 | `0x7585` | `711e16c2` | `Row` | `Pentagon and diamond` | `a lattice is modular iff it has no sublattice isomorphic to the pentagon N_5; distributive iff it has no sublattice isomorphic to N_5 or the diamond M_3 (Dedekind, Birkhoff)` |
+| 41699 | `0x7586` | `f3071503` | `Row` | `Birkhoff representation` | `a finite distributive lattice L is isomorphic to the lattice of down-sets of the poset J(L) of its join-irreducible elements; L and J(L) determine each other` |
+| 41700 | `0x7587` | `1c9c2624` | `Row` | `Distributive lattice height` | `for a finite distributive lattice the length of a maximal chain equals the number of join-irreducibles \|J(L)\|` |
+| 41701 | `0x7588` | `a36b9502` | `Row` | `Jordan-Dedekind chain condition` | `in a finite modular lattice all maximal chains between a and b have the same length, and the rank is a valuation r(a) + r(b) = r(a v b) + r(a ^ b)` |
+| 41702 | `0x7589` | `7e9d76a1` | `Row` | `Complemented modular lattices` | `a finite complemented modular lattice is a product of Boolean lattices and subspace lattices of projective geometries (Birkhoff, von Neumann coordinatization)` |
+| 41703 | `0x758A` | `4886defe` | `Row` | `Lattice of subgroups of Z/n` | `the subgroup lattice of the cyclic group Z/n is isomorphic to the divisor lattice of n; it is Boolean iff n is squarefree` |
+| 41704 | `0x758B` | `7e805601` | `Row` | `Partition lattice` | `Pi_n of set partitions ordered by refinement has Bell(n) elements and is a geometric lattice of rank n - 1` |
+| 41705 | `0x758C` | `d9d90490` | `Row` | `Mobius function of the partition lattice` | `mu(0, 1) in Pi_n equals (-1)**(n-1) (n - 1)! (machine-checked for n <= 6)` |
+| 41706 | `0x758D` | `5dc28ece` | `Row` | `Mobius function of the Boolean lattice` | `mu(S, T) = (-1)**\|T minus S\| for S subseteq T` |
+| 41707 | `0x758E` | `e84c61a9` | `Row` | `Mobius function of divisor lattice` | `mu(d, n) = mu(n/d) with the number theoretic Mobius function` |
+| 41708 | `0x758F` | `34b17fa9` | `Row` | `Free distributive lattice` | `the free distributive lattice on n generators (without bounds) has D(n) - 2 elements with D the Dedekind numbers: 1, 4, 18, 166, 7579 for n = 1..5` |
+| 41709 | `0x7590` | `c517b79b` | `Row` | `Free modular lattice` | `the free modular lattice on 3 generators is finite with 28 elements (Dedekind), on 4 generators it is infinite` |
+| 41710 | `0x7591` | `d8bf483b` | `Row` | `Free lattice` | `the free lattice on 3 generators is infinite; Whitman condition solves the word problem` |
+| 41711 | `0x7592` | `2fb3fe3c` | `Row` | `Complete lattice` | `every subset has a join and meet; Knaster-Tarski: a monotone map on a complete lattice has a complete lattice of fixed points, least fixed point = meet of pre-fixed points` |
+| 41712 | `0x7593` | `c88596b3` | `Row` | `Closure operators` | `cl: P -> P extensive, monotone, idempotent; the closed sets form a complete lattice; subgroup generation, topological closure, convex hull are closure operators` |
+| 41713 | `0x7594` | `e6c9ee94` | `Row` | `Galois connection` | `f: P -> Q and g: Q -> P with f(p) <= q iff p <= g(q); then g f is a closure operator on P and f g an interior operator on Q, with dual isomorphic fixed point posets` |
+| 41714 | `0x7595` | `7eed314f` | `Row` | `Heyting algebra` | `a bounded lattice with implication a -> b the largest c with a ^ c <= b; the open sets of a topological space form a Heyting algebra; intuitionistic logic's Lindenbaum algebra` |
+| 41715 | `0x7596` | `9f5ffac4` | `Row` | `Dedekind-MacNeille completion` | `every poset embeds in a smallest complete lattice preserving all existing joins and meets` |
+| 41716 | `0x7597` | `40d8c7f0` | `Row` | `Number of lattices on n unlabeled points` | `n = 1..10: 1, 1, 1, 2, 5, 15, 53, 222, 1078, 5994 (OEIS A006966)` |
+| 41717 | `0x7598` | `14e48394` | `Row` | `Number of distributive lattices` | `n = 1..12: 1, 1, 1, 2, 3, 5, 8, 15, 26, 47, 82, 151 (OEIS A006982)` |
+| | | | | **Boolean algebras and Boolean functions** | |
+| 41718 | `0x7599` | `153a2eb9` | `Row` | `Boolean algebra` | `a complemented distributive lattice; every finite Boolean algebra is isomorphic to the power set of its atoms, so has 2**n elements` |
+| 41719 | `0x759A` | `a68c2f6d` | `Row` | `Boolean algebra as Boolean ring` | `a ring with x**2 = x; every Boolean algebra becomes a Boolean ring with a + b = (a v b) ^ not(a ^ b) (symmetric difference) and a b = a ^ b, and conversely` |
+| 41720 | `0x759B` | `0054b60f` | `Row` | `Stone representation` | `every Boolean algebra is isomorphic to the algebra of clopen sets of its Stone space (a compact totally disconnected Hausdorff space)` |
+| 41721 | `0x759C` | `9f0c436b` | `Row` | `Subalgebras of a finite Boolean algebra` | `for n atoms the subalgebras correspond to partitions of the atom set, so there are Bell(n) of them` |
+| 41722 | `0x759D` | `645e24bb` | `Row` | `De Morgan laws` | `not(a v b) = not a ^ not b and not(a ^ b) = not a v not b` |
+| 41723 | `0x759E` | `ec914a98` | `Row` | `Number of Boolean functions` | `there are 2**(2**n) Boolean functions of n variables (4, 16, 256, 65536 for n = 1..4)` |
+| 41724 | `0x759F` | `5ad3107b` | `Row` | `Number of monotone Boolean functions` | `the Dedekind numbers D(n): 3, 6, 20, 168, 7581, 7828354, 2414682040998 for n = 1..7` |
+| 41725 | `0x75A0` | `51694011` | `Row` | `Self-dual Boolean functions` | `2**(2**(n-1)) self-dual functions of n variables (f(not x) = not f(x))` |
+| 41726 | `0x75A1` | `a6cabf5f` | `Row` | `Linear and affine Boolean functions` | `2**(n+1) affine functions f(x) = a.x + b over F_2` |
+| 41727 | `0x75A2` | `a1402532` | `Row` | `Algebraic normal form` | `every Boolean function is uniquely a polynomial in F_2[x_1..x_n]/(x_i**2 - x_i); the degree of the ANF is the algebraic degree` |
+| 41728 | `0x75A3` | `783b1c46` | `Row` | `Post functional completeness` | `a set of Boolean functions generates all functions iff it is not contained in any of T_0, T_1, monotone, self-dual, affine (Post's five classes)` |
+| 41729 | `0x75A4` | `cef8486f` | `Row` | `Sheffer functions` | `NAND and NOR each alone are functionally complete; a binary connective is Sheffer iff it is NAND or NOR` |
+| 41730 | `0x75A5` | `54ece03b` | `Row` | `Boolean function weight` | `a bent function exists only for n even, with nonlinearity 2**(n-1) - 2**(n/2 - 1) and weight 2**(n-1) +- 2**(n/2 - 1)` |
+| 41731 | `0x75A6` | `cef7139a` | `Row` | `Bent function counts` | `the number of bent functions of 2, 4, 6 variables is 8, 896, 5425430528` |
+| 41732 | `0x75A7` | `cf1e0afc` | `Row` | `Walsh transform` | `W_f(a) = sum_x (-1)**(f(x) + a.x); Parseval sum_a W_f(a)**2 = 2**(2n)` |
+| 41733 | `0x75A8` | `1dc98744` | `Row` | `Poset counts` | `there are 1, 1, 2, 5, 16, 63, 318, 2045 unlabeled posets on n = 0..7 points` |
+| 41734 | `0x75A9` | `b697cf4a` | `Row` | `Number of Boolean algebras of a given size` | `exactly one up to isomorphism of each order 2**n, none of other orders` |
+| | | | | **Semigroups and monoids** | |
+| 41735 | `0x75AA` | `5fec6bb7` | `Row` | `Semigroup, monoid, group` | `associative magma; with identity a monoid; a monoid where each element is invertible is a group; finite cancellative semigroups are groups` |
+| 41736 | `0x75AB` | `d5f18270` | `Row` | `Cayley theorem for monoids` | `every monoid M embeds in the monoid of transformations of M by left multiplication, so embeds in T_\|M\| (full transformation monoid)` |
+| 41737 | `0x75AC` | `337e5057` | `Row` | `Full transformation monoid` | `\|T_n\| = n**n; its group of units is S_n` |
+| 41738 | `0x75AD` | `b46df531` | `Row` | `Idempotents in T_n` | `the number of idempotent maps on n points is sum_(k=1..n) binom(n, k) k**(n-k): 1, 3, 10, 41, 196, 1057 (machine-checked)` |
+| 41739 | `0x75AE` | `f29de29e` | `Row` | `Symmetric inverse monoid` | `I_n of partial bijections has sum_(k=0..n) binom(n, k)**2 k! elements: 2, 7, 34, 209, 1546 for n = 1..5 (machine-checked)` |
+| 41740 | `0x75AF` | `8f1d3d12` | `Row` | `Binary relation monoid` | `the monoid of binary relations on n points under composition has 2**(n**2) elements` |
+| 41741 | `0x75B0` | `a63cfa57` | `Row` | `Wagner-Preston theorem` | `every inverse semigroup embeds in a symmetric inverse monoid` |
+| 41742 | `0x75B1` | `3098bfa4` | `Row` | `Inverse semigroup` | `a regular semigroup in which idempotents commute, equivalently each element has a unique inverse x**(-1) with x x**(-1) x = x` |
+| 41743 | `0x75B2` | `f5e52707` | `Row` | `Green's relations` | `L, R, J, H, D defined by principal ideals: a L b iff S a = S b, a R b iff a S = b S; D = L o R = R o L and J = D for finite (or periodic) semigroups` |
+| 41744 | `0x75B3` | `d1abed6b` | `Row` | `Eggbox picture` | `in a D-class of a finite semigroup the R-classes and L-classes intersect in H-classes, all of the same size` |
+| 41745 | `0x75B4` | `6cd94eb4` | `Row` | `Regular D-class` | `a D-class containing an idempotent contains only regular elements, each H-class containing an idempotent is a maximal subgroup, all isomorphic` |
+| 41746 | `0x75B5` | `24d3ada4` | `Row` | `Rees theorem` | `a completely 0-simple semigroup is a Rees matrix semigroup M^0[G; I, Lambda; P] over a group G with a sandwich matrix P` |
+| 41747 | `0x75B6` | `ec9c2579` | `Row` | `Clifford theorem on regular semigroups` | `a regular semigroup that is a union of groups with central idempotents is a semilattice of groups (Clifford semigroup)` |
+| 41748 | `0x75B7` | `0203d135` | `Row` | `Krohn-Rhodes theorem` | `every finite semigroup divides an iterated wreath product of finite simple groups and the three-element flip-flop monoid U_2` |
+| 41749 | `0x75B8` | `32242d40` | `Row` | `Schutzenberger theorem` | `a regular language is star-free iff its syntactic monoid is aperiodic (contains no nontrivial subgroups)` |
+| 41750 | `0x75B9` | `b5a83103` | `Row` | `Syntactic monoid` | `the quotient of A* by the Myhill-Nerode congruence; a language is regular iff its syntactic monoid is finite` |
+| 41751 | `0x75BA` | `e94ce2a9` | `Row` | `Free monoid and free semigroup` | `A* with concatenation is the free monoid on A; Levi lemma: uv = xy implies u = x w and y = w v or the symmetric case` |
+| 41752 | `0x75BB` | `458d008d` | `Row` | `Free commutative monoid` | `N**n with addition; Dickson lemma gives that every submonoid-ideal of N**n is finitely generated` |
+| 41753 | `0x75BC` | `30520eb9` | `Row` | `Rees quotient` | `S/I for an ideal I identifies I to a zero; a finite semigroup is nilpotent iff it has a zero and some power of S is {0}` |
+| 41754 | `0x75BD` | `0d8fc6ec` | `Row` | `Number of semigroups of order n` | `1, 5, 24, 188, 1915, 28634, 1627672, 3684030417 for n = 1..8 (OEIS A027851)` |
+| 41755 | `0x75BE` | `103165ce` | `Row` | `Semigroups up to anti-isomorphism` | `1, 4, 18, 126, 1160, 15973, 836021, 1843120128 for n = 1..8 (OEIS A001423)` |
+| 41756 | `0x75BF` | `c1250db8` | `Row` | `Number of monoids` | `1, 2, 7, 35, 228, 2237, 31559, 1668997 for n = 1..8 (OEIS A058129)` |
+| 41757 | `0x75C0` | `e18f81a8` | `Row` | `Number of semigroups of order 2` | `5 (null semigroup, left zero, right zero, semilattice, and the group Z/2)` |
+| | | | | **Magmas, quasigroups, loops** | |
+| 41758 | `0x75C1` | `860f592d` | `Row` | `Quasigroup` | `a magma where each equation a x = b and y a = b has a unique solution; the multiplication table is a Latin square` |
+| 41759 | `0x75C2` | `b8bed539` | `Row` | `Quasigroups of order n` | `1, 1, 5, 35, 1411, 1130531 for n = 1..6 (OEIS A057991, up to isomorphism)` |
+| 41760 | `0x75C3` | `93edc1df` | `Row` | `Loops of order n` | `1, 1, 1, 2, 6, 109, 23746 for n = 1..7 (OEIS A057771)` |
+| 41761 | `0x75C4` | `23e1dce2` | `Row` | `Lagrange theorem for loops` | `fails for general loops (a subloop order need not divide the loop order) but holds for Moufang loops (Grishkov-Zavarnitsine 2005)` |
+| 41762 | `0x75C5` | `f21a7cf5` | `Row` | `Octonion units` | `the 16 units +-1, +-e_i of the octonions form a Moufang loop of order 16` |
+| 41763 | `0x75C6` | `8751753b` | `Row` | `Associativity for quasigroups` | `a quasigroup satisfying associativity is a group (identity exists automatically)` |
+| 41764 | `0x75C7` | `17120cfa` | `Row` | `Magma counts` | `the number of magmas of order 2 is 10 up to isomorphism, 16 on a labeled 2-element set` |
+| | | | | **Universal algebra** | |
+| 41765 | `0x75C8` | `21eab187` | `Row` | `Birkhoff HSP theorem` | `a class of algebras of a fixed signature is a variety (equationally definable) iff it is closed under homomorphic images, subalgebras and products` |
+| 41766 | `0x75C9` | `afb70861` | `Row` | `Subdirect representation` | `every algebra is a subdirect product of subdirectly irreducible algebras (Birkhoff)` |
+| 41767 | `0x75CA` | `21bedc04` | `Row` | `Congruence lattice` | `the congruences of an algebra form an algebraic lattice, and every algebraic lattice is the congruence lattice of some algebra (Gratzer-Schmidt)` |
+| 41768 | `0x75CB` | `b4430c9d` | `Row` | `Finite lattice representation` | `every finite distributive lattice is the congruence lattice of a finite lattice (Dilworth); whether every finite lattice is the congruence lattice of a finite algebra is open` |
+| 41769 | `0x75CC` | `2bba0755` | `Row` | `Free algebra` | `the free algebra F_V(X) of a variety V on X has the universal property; its elements are terms modulo identities of V` |
+| 41770 | `0x75CD` | `71304c9d` | `Row` | `Mal'cev condition` | `a variety has permuting congruences iff it has a ternary term p with p(x, x, y) = y and p(x, y, y) = x` |
+| 41771 | `0x75CE` | `4f1b02d8` | `Row` | `Majority term` | `congruence distributive varieties (Jonsson terms); a variety with a majority term m(x, x, y) = m(x, y, x) = m(y, x, x) = x is congruence distributive` |
+| 41772 | `0x75CF` | `bebc3683` | `Row` | `Clones` | `a clone is a set of operations containing projections and closed under composition; on a 2-element set there are countably many clones (Post lattice)` |
+| 41773 | `0x75D0` | `66a1a04f` | `Row` | `Post lattice` | `the clones on {0, 1} form a countable lattice (Post 1941) with the five maximal clones T_0, T_1, M, D, L` |
+| 41774 | `0x75D1` | `87ce6899` | `Row` | `Primal algebras` | `a finite algebra is primal iff every operation on its universe is a term operation; the two-element Boolean algebra is primal` |
+| 41775 | `0x75D2` | `18688026` | `Row` | `Rosenberg theorem` | `a clone on a finite set of size k >= 2 is maximal iff it is the polymorphism clone of one of six types of relations` |
+| 41776 | `0x75D3` | `3fba297b` | `Row` | `Boolean algebras as a variety` | `the variety of Boolean algebras is generated by the primal two-element Boolean algebra` |
+| 41777 | `0x75D4` | `e26bc999` | `Row` | `Jonsson lemma` | `in a congruence distributive variety generated by a finite family K, the subdirectly irreducibles lie in HS(K)` |
+
+
+### Part P345 — Group theory IV: automorphisms, subgroup counts, derived data, wreath products and p-groups  (leaves 41778..41840)
+
+
+#### P345.C01 Specific numerical and structural data on finite groups (all small cases machine-checked by brute-force enumeration on explicit permutation models)  (leaves 41778..41840, 63 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Automorphism groups** | |
+| 41778 | `0x75D5` | `9fa9cea6` | `Row` | `Aut of Z/p**k` | `Aut(Z/n) = (Z/n)* of order phi(n); Aut(Z/p**k) is cyclic of order p**(k-1)(p - 1) for odd p` |
+| 41779 | `0x75D6` | `7f41915c` | `Row` | `Aut of elementary abelian groups` | `Aut((Z/p)**n) = GL(n, p); Aut(Z/2 x Z/2) = S_3 and Aut((Z/2)**3) = GL(3,2) of order 168 (machine-checked)` |
+| 41780 | `0x75D7` | `92fa6693` | `Row` | `Aut of S_3` | `Aut(S_3) = Inn(S_3) = S_3 of order 6 (complete group) (machine-checked)` |
+| 41781 | `0x75D8` | `e0004377` | `Row` | `Aut of D_4` | `Aut(D_4) = D_4 of order 8, Out(D_4) = Z/2 (machine-checked)` |
+| 41782 | `0x75D9` | `450e2db4` | `Row` | `Aut of Q_8` | `Aut(Q_8) = S_4 of order 24 and Out(Q_8) = S_3 (machine-checked)` |
+| 41783 | `0x75DA` | `89053a00` | `Row` | `Aut of A_4` | `Aut(A_4) = S_4 of order 24 (machine-checked)` |
+| 41784 | `0x75DB` | `97fa6e72` | `Row` | `Aut of S_4` | `Aut(S_4) = S_4 of order 24 (complete group) (machine-checked)` |
+| 41785 | `0x75DC` | `48d4ec72` | `Row` | `Complete groups` | `a group with trivial center and no outer automorphisms; S_n (n != 2, 6) and the automorphism group of any centerless group are complete (Holder, Burnside-Wielandt)` |
+| 41786 | `0x75DD` | `e6806885` | `Row` | `Aut of A_n and S_n` | `Aut(A_n) = S_n for n >= 4, n != 6; Aut(A_6) = Aut(S_6) = PGammaL(2,9) of order 1440; Out(A_6) = Z/2 x Z/2` |
+| 41787 | `0x75DE` | `f6bb8f8b` | `Row` | `Outer automorphisms of PSL(2,q)` | `Out(PSL(2, p**f)) = Z/d x Z/f with d = gcd(2, p - 1); PGammaL(2, q) = Aut(PSL(2,q))` |
+| 41788 | `0x75DF` | `86366851` | `Row` | `Holomorph` | `Hol(G) = G semidirect Aut(G); Hol(Z/n) = AGL(1, Z/n) of order n phi(n); for n = p prime it is the Frobenius group of order p(p - 1)` |
+| 41789 | `0x75E0` | `a2a36ee6` | `Row` | `Inner automorphisms` | `Inn(G) = G/Z(G); the map G -> Aut(G) has kernel Z(G); Aut(G) acts on the set of conjugacy classes` |
+| 41790 | `0x75E1` | `947a0ab2` | `Row` | `Aut of Z/m x Z/n coprime` | `Aut(Z/m x Z/n) = Aut(Z/m) x Aut(Z/n) for gcd(m, n) = 1` |
+| 41791 | `0x75E2` | `a2a6c830` | `Row` | `Aut of Q (additive)` | `Aut(Q, +) = Q*; Aut(Z, +) = {+-1}; Aut(Z**n) = GL(n, Z)` |
+| 41792 | `0x75E3` | `35cf0511` | `Row` | `Aut of free group` | `Aut(F_2) acts on the abelianization via GL(2, Z) with kernel Inn(F_2) (Nielsen); Out(F_2) = GL(2, Z)` |
+| 41793 | `0x75E4` | `4242b247` | `Row` | `Aut of the symmetric group S_6` | `the outer automorphism sends a transposition to a product of three disjoint transpositions and 3-cycles to products of two 3-cycles` |
+| | | | | **Counts of subgroups** | |
+| 41794 | `0x75E5` | `30e14762` | `Row` | `Subgroups of (Z/p)**2` | `p + 3 subgroups: trivial, p + 1 of order p, whole group (machine-checked p = 3, 5)` |
+| 41795 | `0x75E6` | `e4e0cfbe` | `Row` | `Subgroups of (Z/p)**n` | `sum_(k=0..n) [n choose k]_p; for p = 2, n = 3 this is 16 (machine-checked)` |
+| 41796 | `0x75E7` | `afd96c8d` | `Row` | `Subgroups of Z/m x Z/n` | `sum over a \| m and b \| n of gcd(a, b) (machine-checked: Z/4 x Z/4 has 15, Z/2 x Z/6 has 10, Z/3 x Z/9 has 10)` |
+| 41797 | `0x75E8` | `ab4922da` | `Row` | `Subgroups of Z/2 x Z/4` | `8 subgroups (machine-checked)` |
+| 41798 | `0x75E9` | `8187439c` | `Row` | `Subgroups of S_3, A_4, D_4, Q_8` | `6, 10, 10, 6 subgroups (machine-checked)` |
+| 41799 | `0x75EA` | `fc5ba9f2` | `Row` | `Subgroups of S_4` | `30 subgroups in 11 conjugacy classes (machine-checked count 30)` |
+| 41800 | `0x75EB` | `ee667713` | `Row` | `Subgroups of A_5` | `59 subgroups: 1 trivial, 15 of order 2, 10 of order 3, 5 of order 4, 6 of order 5, 10 of order 6, 6 of order 10, 5 of order 12, 1 of order 60 (machine-checked total)` |
+| 41801 | `0x75EC` | `610bd7ac` | `Row` | `Number of cyclic subgroups` | `sum_(d \| \|G\|) (number of elements of order d)/phi(d); for Z/n it is tau(n)` |
+| 41802 | `0x75ED` | `e0dc3d37` | `Row` | `Subgroups of dihedral group D_n` | `tau(n) + sigma(n) subgroups (machine-checked)` |
+| 41803 | `0x75EE` | `ede7118f` | `Row` | `Subgroup counts of S_n` | `the number of subgroups of S_n, n = 1..8, is 1, 2, 6, 30, 156, 1455, 11300, 151221 (OEIS A005432)` |
+| 41804 | `0x75EF` | `028c4bcb` | `Row` | `Conjugacy classes of subgroups` | `S_n has 1, 2, 4, 11, 19, 56, 96, 296 conjugacy classes of subgroups for n = 1..8 (OEIS A000638)` |
+| 41805 | `0x75F0` | `938ffe89` | `Row` | `Number of normal subgroups of S_4` | `4: 1, V_4, A_4, S_4` |
+| 41806 | `0x75F1` | `8cc69050` | `Row` | `Normal subgroups of A_4 and Q_8` | `A_4 has 3 (1, V_4, A_4); every subgroup of Q_8 is normal, giving 6` |
+| 41807 | `0x75F2` | `c0303d60` | `Row` | `Maximal subgroups of A_5` | `A_4 (5 conjugates), D_5 (6), S_3 (10) of orders 12, 10, 6` |
+| 41808 | `0x75F3` | `d0257365` | `Row` | `Maximal subgroups of S_4` | `A_4, three D_4, four S_3` |
+| 41809 | `0x75F4` | `b4d5f72c` | `Row` | `Sylow counts in S_4` | `n_2 = 3 (the three D_4), n_3 = 4` |
+| 41810 | `0x75F5` | `5569e0a1` | `Row` | `Sylow counts in A_5` | `n_2 = 5, n_3 = 10, n_5 = 6` |
+| 41811 | `0x75F6` | `b5d5f8bf` | `Row` | `Sylow counts in S_5` | `n_2 = 15, n_3 = 10, n_5 = 6` |
+| 41812 | `0x75F7` | `5650a561` | `Row` | `Sylow counts in PSL(2,7)` | `n_2 = 21, n_3 = 28, n_7 = 8` |
+| | | | | **Derived series, centers and nilpotency** | |
+| 41813 | `0x75F8` | `501226ba` | `Row` | `Commutator subgroups of symmetric groups` | `[S_n, S_n] = A_n and [A_n, A_n] = A_n for n >= 5, so S_n is not solvable for n >= 5; derived length of S_4 is 3` |
+| 41814 | `0x75F9` | `f7976005` | `Row` | `Derived subgroup of Q_8, D_4` | `[Q_8, Q_8] = {+-1} of order 2 and [D_4, D_4] = Z(D_4) of order 2 (machine-checked); S_4 has derived subgroup A_4 of order 12` |
+| 41815 | `0x75FA` | `128e6aac` | `Row` | `Derived subgroup of GL(n,F)` | `[GL(n,F), GL(n,F)] = SL(n,F) except GL(2,F_2); SL(n,F) is perfect except SL(2,F_2) and SL(2,F_3)` |
+| 41816 | `0x75FB` | `05a944a0` | `Row` | `Center of linear groups` | `Z(GL(n,F)) = scalars F*, Z(SL(n,F)) = mu_n(F); PSL(n,F) has trivial center` |
+| 41817 | `0x75FC` | `cc6d9e35` | `Row` | `Center of S_n, A_n` | `trivial for n >= 3 and for n >= 4 respectively` |
+| 41818 | `0x75FD` | `1b93cfcb` | `Row` | `Center of unitriangular group` | `Z(UT_n(F)) = matrices I + t E_(1n), isomorphic to F` |
+| 41819 | `0x75FE` | `b8b29a0e` | `Row` | `Heisenberg group` | `Z = [G, G] = F for the 3 x 3 unitriangular group; nilpotency class 2` |
+| 41820 | `0x75FF` | `ec8841bc` | `Row` | `Nilpotency class of 2-groups` | `D_(2**n), Q_(2**n) and the semidihedral groups SD_(2**n) of order 2**n have maximal class n - 1` |
+| 41821 | `0x7600` | `cbd89ee0` | `Row` | `Nilpotency class bound` | `a group of order p**n has nilpotency class at most n - 1 for n >= 2` |
+| 41822 | `0x7601` | `28426f03` | `Row` | `Upper central series of D_4` | `1 < Z(D_4) = Z/2 < D_4, so class 2` |
+| 41823 | `0x7602` | `701cf64d` | `Row` | `Unitriangular group class` | `UT_n(F) is nilpotent of class n - 1` |
+| 41824 | `0x7603` | `5dd6d92f` | `Row` | `Groups of maximal class` | `a 2-group whose abelianization has order 4 is dihedral, semidihedral or generalized quaternion (Taussky)` |
+| 41825 | `0x7604` | `86ef77c4` | `Row` | `Extraspecial groups` | `extraspecial p-groups have order p**(2n+1) with center of order p; for each odd p two of each order (exponent p and p**2), for p = 2 two of each order (2_+^(1+2n) and 2_-^(1+2n))` |
+| 41826 | `0x7605` | `7c764045` | `Row` | `Extraspecial of order 8` | `D_4 = 2_+^(1+2) and Q_8 = 2_-^(1+2) are the two extraspecial groups of order 8` |
+| 41827 | `0x7606` | `e035b480` | `Row` | `Extraspecial of order 27` | `the Heisenberg group of order 27 (exponent 3) and the group of exponent 9` |
+| | | | | **Wreath products and semidirect products** | |
+| 41828 | `0x7607` | `43c7abd3` | `Row` | `Wreath product order` | `\|A wr_n B\| = \|A\|**n \|B\| for B acting on n points (restricted wreath product A**n semidirect B)` |
+| 41829 | `0x7608` | `a3182d67` | `Row` | `Sylow subgroup of S_(p**k)` | `P_k = P_(k-1) wr Z/p = Z/p wr Z/p wr ... wr Z/p, of order p**((p**k - 1)/(p - 1))` |
+| 41830 | `0x7609` | `e7d78e2e` | `Row` | `Sylow p-subgroup of S_n` | `direct product of P_(k_i) over the base-p digits of n; order p**(v_p(n!)) with v_p(n!) = (n - s_p(n))/(p - 1) (Legendre)` |
+| 41831 | `0x760A` | `f2259cd8` | `Row` | `Wreath Z/2 wr S_n` | `the hyperoctahedral group B_n of order 2**n n!` |
+| 41832 | `0x760B` | `8e9eb218` | `Row` | `Z/p wr Z/p` | `order p**(p+1), the Sylow p-subgroup of S_(p**2)` |
+| 41833 | `0x760C` | `48d0028f` | `Row` | `Semidirect product of cyclic groups` | `Z/n semidirect_phi Z/m with phi(1) = multiplication by a unit u of order dividing m: presentation < r, s \| r**n = s**m = 1, s r s**(-1) = r**u >` |
+| 41834 | `0x760D` | `498c073d` | `Row` | `Dihedral as semidirect` | `D_n = Z/n semidirect Z/2 with u = -1; dicyclic Dic_n is a nonsplit extension` |
+| 41835 | `0x760E` | `2b558f8d` | `Row` | `Frobenius group Z/p semidirect Z/m` | `for m dividing p - 1 it is a Frobenius group of order p m, with kernel Z/p and complement Z/m` |
+| 41836 | `0x760F` | `0efa3ec3` | `Row` | `Sylow subgroup of GL(n, p)` | `the unitriangular group UT_n(F_p) of order p**(n(n-1)/2)` |
+| 41837 | `0x7610` | `ccc1cca9` | `Row` | `Semidirect product test` | `G = N semidirect H iff there is a section H -> G, equivalently G has a normal subgroup N and subgroup H with N cap H = 1 and NH = G` |
+| 41838 | `0x7611` | `acdba60e` | `Row` | `Direct product criterion` | `G = N x H iff N, H normal with N cap H = 1 and NH = G, equivalent to both being normal with commuting elements` |
+| 41839 | `0x7612` | `94ac627b` | `Row` | `Subdirect and fibre products` | `G is a subdirect product of its quotients G/N_i iff the intersection of the N_i is trivial; Goursat lemma describes subgroups of a direct product` |
+| 41840 | `0x7613` | `62197360` | `Row` | `Goursat lemma` | `subgroups of A x B correspond to quintuples (A_1 >= A_2, B_1 >= B_2, isomorphism A_1/A_2 = B_1/B_2) with A_2, B_2 normal` |
+
+
+### Part P346 — Algebraic geometry II: schemes, Chow rings, Schubert calculus, cohomology of projective space, zeta functions, enumerative counts  (leaves 41841..41906)
+
+
+#### P346.C01 Scheme-theoretic basics and enumerative geometry (counts of lines, conics and curves; Betti numbers machine-checked via Gaussian binomials)  (leaves 41841..41906, 66 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Schemes and sheaves** | |
+| 41841 | `0x7614` | `822e5810` | `Row` | `Spec of a ring` | `Spec R = set of prime ideals with the Zariski topology and structure sheaf; closed points correspond to maximal ideals; dim Spec R = Krull dimension of R` |
+| 41842 | `0x7615` | `da6b2909` | `Row` | `Spec examples` | `dim Spec Z = 1 with closed points the primes p and generic point (0); Spec k[x] is the affine line with closed points the irreducible polynomials; Spec k[x, y] has dimension 2` |
+| 41843 | `0x7616` | `c28c02aa` | `Row` | `Affine schemes equivalence` | `the functor R -> Spec R is a contravariant equivalence between commutative rings and affine schemes` |
+| 41844 | `0x7617` | `ba3fb626` | `Row` | `Global sections` | `Gamma(Spec R, O) = R; Gamma(P**n, O) = k and Gamma(P**n, O(d)) has dimension binom(n + d, n) for d >= 0` |
+| 41845 | `0x7618` | `d360714f` | `Row` | `Gluing` | `P**n is glued from n + 1 copies of A**n = Spec k[x_0/x_i, ..., x_n/x_i] along the standard open sets D_+(x_i)` |
+| 41846 | `0x7619` | `eb05102b` | `Row` | `Proj construction` | `Proj S for a graded ring S = k[x_0..x_n]/I is the projective scheme; O(1) is the twisting sheaf with sections the degree-one forms` |
+| 41847 | `0x761A` | `81476bd2` | `Row` | `Reduced and integral` | `a scheme is integral iff reduced and irreducible; Spec R is integral iff R is a domain; nilradical sheaf measures non-reducedness` |
+| 41848 | `0x761B` | `4a96fb02` | `Row` | `Fibre product` | `Spec A x_(Spec R) Spec B = Spec (A tensor_R B); points of a fibre product are given by compatible maps` |
+| 41849 | `0x761C` | `dd29cc70` | `Row` | `Properness` | `projective morphisms are proper; a proper variety over C is compact in the analytic topology; valuative criterion: proper iff every DVR-valued point extends` |
+| 41850 | `0x761D` | `87be7811` | `Row` | `Flatness` | `a finitely presented module over a local ring is flat iff free; flat families have constant Hilbert polynomial (Hartshorne)` |
+| 41851 | `0x761E` | `e3111550` | `Row` | `Smoothness` | `a scheme of finite type over a field k is smooth over k iff geometrically regular; relative Jacobian criterion rank (partial f_i/partial x_j) = n - dim` |
+| 41852 | `0x761F` | `dac43d2a` | `Row` | `Normalization` | `the normalization of an integral scheme is finite birational; normal and 1-dimensional implies regular (Dedekind); normal curves are smooth` |
+| 41853 | `0x7620` | `825ad0de` | `Row` | `Divisors and line bundles` | `on a smooth variety Cl(X) = Pic(X); Pic(P**n) = Z generated by O(1); Pic(A**n) = 0; Cl(A**n) = 0` |
+| 41854 | `0x7621` | `59f694a8` | `Row` | `Class group of a hypersurface cone` | `the class group of the quadric cone x y = z**2 is Z/2 and of the cone xy = zw is Z` |
+| 41855 | `0x7622` | `e77be0e6` | `Row` | `Picard group of curves` | `Pic(C) for a smooth projective curve of genus g fits into 0 -> Pic**0(C) -> Pic(C) -> Z -> 0 with Pic**0 the Jacobian of dimension g` |
+| 41856 | `0x7623` | `9b903d6e` | `Row` | `Picard group of an elliptic curve` | `Pic**0(E) = E(k)` |
+| 41857 | `0x7624` | `47a94b5f` | `Row` | `Blow-up of a point` | `Bl_P(A**2) = {((x, y), [u : v]) : x v = y u}; the exceptional divisor E is a P**1 with E**2 = -1 and K = pi*K_0 + E` |
+| 41858 | `0x7625` | `def49cde` | `Row` | `Kodaira dimension` | `kappa(X) in {-infinity, 0, 1, ..., dim X}; P**n and rational varieties have kappa = -infinity; K3 and abelian varieties have kappa = 0` |
+| 41859 | `0x7626` | `8a211011` | `Row` | `Enriques-Kodaira classification` | `smooth projective surfaces are classified by kappa and invariants: rational, ruled, K3, Enriques, abelian, bielliptic, elliptic, general type` |
+| 41860 | `0x7627` | `70b3889b` | `Row` | `Castelnuovo criterion` | `a smooth projective surface is rational iff q = P_2 = 0 (over C)` |
+| 41861 | `0x7628` | `1932f3e9` | `Row` | `Noether inequality` | `for a minimal surface of general type K**2 >= 2 p_g - 4 and Bogomolov-Miyaoka-Yau K**2 <= 9 chi(O)` |
+| | | | | **Cohomology of line bundles** | |
+| 41862 | `0x7629` | `488023a0` | `Row` | `Cohomology of P**n` | `H**i(P**n, O(d)) = 0 for 0 < i < n; H**0 has dimension binom(n + d, n) for d >= 0; H**n has dimension binom(-d - 1, n) for d <= -n - 1` |
+| 41863 | `0x762A` | `b1d1b2de` | `Row` | `Euler characteristic of O(d)` | `chi(P**n, O(d)) = binom(n + d, n) = (d + 1)(d + 2)...(d + n)/n! as a polynomial in d` |
+| 41864 | `0x762B` | `7ef5141b` | `Row` | `Euler characteristic of the structure sheaf` | `chi(P**n, O) = 1` |
+| 41865 | `0x762C` | `7db28a96` | `Row` | `Serre duality` | `for a smooth projective variety X of dimension n and a vector bundle E: H**i(X, E) is dual to H**(n-i)(X, E* tensor omega_X)` |
+| 41866 | `0x762D` | `11400021` | `Row` | `Serre vanishing` | `for ample L and coherent F: H**i(X, F tensor L**m) = 0 for i > 0 and m >> 0` |
+| 41867 | `0x762E` | `5a1bee4f` | `Row` | `Kodaira vanishing` | `H**i(X, omega_X tensor L) = 0 for i > 0 and L ample on a smooth projective variety over C` |
+| 41868 | `0x762F` | `9d621983` | `Row` | `Riemann-Roch for line bundles on surfaces` | `chi(L) = chi(O) + L (L - K)/2 on a smooth projective surface` |
+| 41869 | `0x7630` | `c62204c7` | `Row` | `Hirzebruch-Riemann-Roch` | `chi(X, E) = integral_X ch(E) td(X) on a smooth projective variety` |
+| 41870 | `0x7631` | `fad9eac5` | `Row` | `Hodge numbers of P**n` | `h**(p,q) = 1 if p = q and 0 otherwise for 0 <= p, q <= n` |
+| 41871 | `0x7632` | `fb8129b3` | `Row` | `Hodge diamond of an elliptic curve` | `h**(0,0) = h**(1,1) = 1, h**(1,0) = h**(0,1) = 1 (b_1 = 2)` |
+| 41872 | `0x7633` | `dd2f8a14` | `Row` | `Betti numbers of a curve` | `b_0 = b_2 = 1, b_1 = 2 g for a smooth projective curve of genus g` |
+| 41873 | `0x7634` | `66113fb5` | `Row` | `Lefschetz hyperplane theorem` | `for a smooth hyperplane section Y of a smooth projective X of dimension n, H**i(X) -> H**i(Y) is an isomorphism for i < n - 1 and injective for i = n - 1` |
+| 41874 | `0x7635` | `0a5be0f0` | `Row` | `Bertini theorem` | `a general hyperplane section of a smooth projective variety over an algebraically closed field of char 0 is smooth` |
+| | | | | **Chow rings and Schubert calculus** | |
+| 41875 | `0x7636` | `90b6f601` | `Row` | `Chow ring of P**n` | `A(P**n) = Z[H]/(H**(n+1)) with H the hyperplane class; a linear subspace of codimension k has class H**k` |
+| 41876 | `0x7637` | `fa3c37e1` | `Row` | `Chow ring of a product` | `A(P**m x P**n) = Z[H_1, H_2]/(H_1**(m+1), H_2**(n+1))` |
+| 41877 | `0x7638` | `d1dc3ca9` | `Row` | `Chow ring of the blow-up of P**2 at a point` | `A = Z[H, E]/(H E, H**2 + E**2) with H**2 = 1 and E**2 = -1` |
+| 41878 | `0x7639` | `0df28ca5` | `Row` | `Intersection numbers on P**2` | `H**2 = 1; a degree d curve has class d H and two curves meet in d e points` |
+| 41879 | `0x763A` | `1af4d285` | `Row` | `Schubert varieties` | `Schubert cells of Gr(k, n) are indexed by partitions in a k x (n - k) box; the cell of lambda has dimension \|lambda\|` |
+| 41880 | `0x763B` | `3ba02f43` | `Row` | `Betti numbers of Grassmannians` | `the Poincare polynomial of Gr(k, n) is the Gaussian binomial [n choose k]_(t**2); b_(2i) = number of partitions of i in a k x (n - k) box (machine-checked for Gr(2,4))` |
+| 41881 | `0x763C` | `e70432fe` | `Row` | `Euler characteristic of Grassmannian` | `chi(Gr(k, n)) = binom(n, k); chi(P**n) = n + 1; chi(Fl(n)) = n!` |
+| 41882 | `0x763D` | `705bbab9` | `Row` | `Poincare polynomial of flag variety` | `Fl(n) has Poincare polynomial prod_(i=1..n) (1 + t**2 + ... + t**(2(i-1))) = sum_w t**(2 l(w))` |
+| 41883 | `0x763E` | `b85fad68` | `Row` | `Schubert calculus on Gr(2,4)` | `sigma_1**2 = sigma_2 + sigma_(1,1), sigma_1 sigma_2 = sigma_1 sigma_(1,1) = sigma_(2,1), sigma_1**4 = 2 sigma_(2,2); sigma_(2,2) = point (machine-checked)` |
+| 41884 | `0x763F` | `88e2c11c` | `Row` | `Lines meeting four lines` | `four general lines in P**3 are met by exactly 2 lines (sigma_1**4 = 2 on Gr(2,4))` |
+| 41885 | `0x7640` | `abe88d8f` | `Row` | `Pieri formula in the Chow ring` | `sigma_k sigma_lambda = sum sigma_mu over mu with mu/lambda a horizontal k-strip inside the box` |
+| 41886 | `0x7641` | `86d19c51` | `Row` | `Giambelli formula` | `sigma_lambda = det(sigma_(lambda_i + j - i)) in terms of special Schubert classes` |
+| 41887 | `0x7642` | `e30f0d52` | `Row` | `Number of lines on a quintic threefold` | `2875 lines on a general smooth quintic in P**4 (Schubert, Hilbert-Hunt count)` |
+| 41888 | `0x7643` | `c3a1b233` | `Row` | `Conics on a quintic` | `609250 smooth conics on a general quintic threefold (Katz)` |
+| 41889 | `0x7644` | `05d3ac63` | `Row` | `Chasles conics` | `3264 smooth conics are tangent to 5 general conics in P**2 (Chasles 1864)` |
+| 41890 | `0x7645` | `287003c6` | `Row` | `Twisted cubics` | `80160 twisted cubics meet 12 general lines (Schubert); 5819539783680 twisted cubics tangent to 12 quadrics (Schubert; Hilbert)` |
+| 41891 | `0x7646` | `38223587` | `Row` | `Lines meeting a curve` | `the lines meeting a curve of degree d in P**3 form a divisor of class d sigma_1 in Gr(2,4)` |
+| 41892 | `0x7647` | `c0774857` | `Row` | `Degree of dual hypersurface` | `the dual variety of a smooth degree d hypersurface in P**n has degree d (d - 1)**(n - 1)` |
+| 41893 | `0x7648` | `e5fe7842` | `Row` | `Degree of the discriminant` | `the discriminant hypersurface of degree d forms in n + 1 variables has degree (n + 1)(d - 1)**n` |
+| 41894 | `0x7649` | `0a5c6d76` | `Row` | `Degree of secant variety` | `the secant variety of a curve of degree d and genus g in P**n (n >= 4) has degree binom(d - 1, 2) - g` |
+| | | | | **Zeta functions over finite fields** | |
+| 41895 | `0x764A` | `7ce0e51c` | `Row` | `Zeta function of P**n` | `Z(P**n/F_q, T) = 1/((1 - T)(1 - q T)...(1 - q**n T))` |
+| 41896 | `0x764B` | `cf2273e4` | `Row` | `Zeta function of a point count` | `Z(X/F_q, T) = exp(sum_(m >= 1) #X(F_(q**m)) T**m/m)` |
+| 41897 | `0x764C` | `b4fd3495` | `Row` | `Zeta function of A**n` | `Z(A**n/F_q, T) = 1/(1 - q**n T)` |
+| 41898 | `0x764D` | `4e1d9cd8` | `Row` | `Zeta function of a curve` | `Z(C/F_q, T) = P(T)/((1 - T)(1 - q T)) with P of degree 2 g, P(T) = prod (1 - alpha_i T), \|alpha_i\| = sqrt q` |
+| 41899 | `0x764E` | `a6639f9a` | `Row` | `Zeta function of an elliptic curve` | `Z(E/F_q, T) = (1 - a T + q T**2)/((1 - T)(1 - q T)) with a = q + 1 - #E(F_q)` |
+| 41900 | `0x764F` | `bae5d4dd` | `Row` | `Point counts on Grassmannians` | `#Gr(k, n)(F_q) = [n choose k]_q; #P**n(F_q) = (q**(n+1) - 1)/(q - 1); #Fl(n)(F_q) = prod_(i=1..n) (q**i - 1)/(q - 1)` |
+| 41901 | `0x7650` | `0e6e66ed` | `Row` | `Weil conjectures` | `rationality, functional equation Z(1/(q**n T)) = +-q**(n E/2) T**E Z(T), and the Riemann hypothesis \|alpha\| = q**(i/2) for the Frobenius eigenvalues on H**i (Dwork, Grothendieck, Deligne)` |
+| 41902 | `0x7651` | `8b16e408` | `Row` | `Number of points on a smooth plane cubic` | `between q + 1 - 2 sqrt q and q + 1 + 2 sqrt q (Hasse)` |
+| 41903 | `0x7652` | `da813684` | `Row` | `Counting quadrics` | `the number of F_q-points of the smooth quadric surface in P**3 is (q + 1)**2 (hyperbolic) or q**2 + 1 (elliptic)` |
+| 41904 | `0x7653` | `a9d534d6` | `Row` | `Number of points on a smooth quadric in P**n` | `n odd = 2m + 1: hyperbolic quadric has (q**(m+1) - 1)(q**m + 1)/(q - 1) points; elliptic has (q**(m+1) + 1)(q**m - 1)/(q - 1)` |
+| 41905 | `0x7654` | `de7721b2` | `Row` | `Points of the Segre variety` | `#(P**m x P**n)(F_q) = (q**(m+1) - 1)(q**(n+1) - 1)/(q - 1)**2` |
+| 41906 | `0x7655` | `0e9d4216` | `Row` | `Characteristic numbers of conics` | `the number of conics through a general points and tangent to b general lines (a + b = 5) is 1, 2, 4, 4, 2, 1 for a = 5, 4, 3, 2, 1, 0 (de Jonquieres)` |
+
+
+### Part P347 — Cyclotomic fields in detail: Gaussian periods, minimal polynomials of 2 cos(2 pi/n), factorization patterns over finite fields  (leaves 41907..41953)
+
+
+#### P347.C01 Computed data on subfields of cyclotomic fields (period polynomials and cosine minimal polynomials computed from the roots and checked to have integer coefficients; factorizations over F_p found by exhaustive trial division)  (leaves 41907..41953, 47 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Gaussian periods (eta_j = sum of zeta_p**k over a coset of the subgroup of index e in (Z/p)*)** | |
+| 41907 | `0x7656` | `6a097ab1` | `Row` | `Quadratic periods` | `for odd prime p the two periods are roots of x**2 + x - (p - 1)/4 if p = 1 mod 4 and x**2 + x + (p + 1)/4 if p = 3 mod 4, with (-1 +- sqrt(p*))/2 where p* = (-1)**((p-1)/2) p` |
+| 41908 | `0x7657` | `8ac1ff41` | `Row` | `Periods p = 5, e = 2` | `x**2 + x - 1, roots (-1 +- sqrt 5)/2` |
+| 41909 | `0x7658` | `a78efb87` | `Row` | `Periods p = 7, e = 2` | `x**2 + x + 2, roots (-1 +- sqrt(-7))/2` |
+| 41910 | `0x7659` | `a68ef9f4` | `Row` | `Periods p = 7, e = 3` | `x**3 + x**2 - 2 x - 1 (roots 2 cos(2 pi/7), 2 cos(4 pi/7), 2 cos(6 pi/7))` |
+| 41911 | `0x765A` | `c183f969` | `Row` | `Periods p = 11, e = 5` | `x**5 + x**4 - 4 x**3 - 3 x**2 + 3 x + 1 (roots 2 cos(2 pi k/11))` |
+| 41912 | `0x765B` | `f7b10079` | `Row` | `Periods p = 13, e = 3` | `x**3 + x**2 - 4 x + 1` |
+| 41913 | `0x765C` | `f8b1020c` | `Row` | `Periods p = 13, e = 4` | `x**4 + x**3 + 2 x**2 - 4 x + 3` |
+| 41914 | `0x765D` | `fab10532` | `Row` | `Periods p = 13, e = 6` | `x**6 + x**5 - 5 x**4 - 4 x**3 + 6 x**2 + 3 x - 1 (roots 2 cos(2 pi k/13))` |
+| 41915 | `0x765E` | `ba5e7ca0` | `Row` | `Periods p = 17, e = 4` | `x**4 + x**3 - 6 x**2 - x + 1` |
+| 41916 | `0x765F` | `c65e8f84` | `Row` | `Periods p = 17, e = 8` | `x**8 + x**7 - 7 x**6 - 6 x**5 + 15 x**4 + 10 x**3 - 10 x**2 - 4 x + 1 (roots 2 cos(2 pi k/17), Gauss' construction of the 17-gon)` |
+| 41917 | `0x7660` | `6d5c10e7` | `Row` | `Periods p = 19, e = 3` | `x**3 + x**2 - 6 x - 7` |
+| 41918 | `0x7661` | `685c0908` | `Row` | `Periods p = 19, e = 6` | `x**6 + x**5 + 2 x**4 - 8 x**3 - x**2 + 5 x + 7` |
+| 41919 | `0x7662` | `675c0775` | `Row` | `Periods p = 19, e = 9` | `x**9 + x**8 - 8 x**7 - 7 x**6 + 21 x**5 + 15 x**4 - 20 x**3 - 10 x**2 + 5 x + 1` |
+| 41920 | `0x7663` | `7d984ac4` | `Row` | `Periods p = 29, e = 7` | `x**7 + x**6 - 12 x**5 - 7 x**4 + 28 x**3 + 14 x**2 - 9 x + 1` |
+| 41921 | `0x7664` | `d61373c1` | `Row` | `Periods p = 31, e = 3` | `x**3 + x**2 - 10 x - 8` |
+| 41922 | `0x7665` | `d81376e7` | `Row` | `Periods p = 31, e = 5` | `x**5 + x**4 - 12 x**3 - 21 x**2 + x + 5` |
+| 41923 | `0x7666` | `19f5d5c3` | `Row` | `Periods p = 37, e = 3` | `x**3 + x**2 - 12 x + 11` |
+| 41924 | `0x7667` | `f5711a7b` | `Row` | `Cubic periods general` | `for p = 1 mod 3 write 4 p = L**2 + 27 M**2 with L = 1 mod 3: the cubic periods are roots of x**3 + x**2 - ((p - 1)/3) x - (p (L + 3) - 1)/27 (Gauss)` |
+| 41925 | `0x7668` | `d730c239` | `Row` | `Sum of periods` | `the e periods sum to -1 (the trace of zeta_p over Q is -1), so the coefficient of x**(e-1) in the period polynomial is +1; they form a normal basis of the degree e subfield` |
+| 41926 | `0x7669` | `1384decb` | `Row` | `Periods generate the subfield` | `Q(eta) is the unique subfield of Q(zeta_p) of degree e over Q, fixed by the subgroup of index e in (Z/p)*` |
+| | | | | **Minimal polynomials of 2 cos(2 pi/n)** | |
+| 41927 | `0x766A` | `9fa93a98` | `Row` | `2 cos(2 pi/5)` | `x**2 + x - 1` |
+| 41928 | `0x766B` | `43a42c96` | `Row` | `2 cos(2 pi/7)` | `x**3 + x**2 - 2 x - 1` |
+| 41929 | `0x766C` | `239d3e71` | `Row` | `2 cos(2 pi/8)` | `x**2 - 2, value sqrt 2` |
+| 41930 | `0x766D` | `479fb5b4` | `Row` | `2 cos(2 pi/9)` | `x**3 - 3 x + 1` |
+| 41931 | `0x766E` | `a41d712c` | `Row` | `2 cos(2 pi/12)` | `x**2 - 3, value sqrt 3` |
+| 41932 | `0x766F` | `9c0c1b73` | `Row` | `2 cos(2 pi/15)` | `x**4 - x**3 - 4 x**2 + 4 x + 1` |
+| 41933 | `0x7670` | `1c13a0b8` | `Row` | `2 cos(2 pi/16)` | `x**4 - 4 x**2 + 2` |
+| 41934 | `0x7671` | `dd15187f` | `Row` | `2 cos(2 pi/20)` | `x**4 - 5 x**2 + 5` |
+| 41935 | `0x7672` | `01178fc2` | `Row` | `2 cos(2 pi/21)` | `x**6 - x**5 - 6 x**4 + 6 x**3 + 8 x**2 - 8 x + 1` |
+| 41936 | `0x7673` | `550b480b` | `Row` | `2 cos(2 pi/24)` | `x**4 - 4 x**2 + 1` |
+| 41937 | `0x7674` | `790dbf4e` | `Row` | `2 cos(2 pi/25)` | `x**10 - 10 x**8 + 35 x**6 + x**5 - 50 x**4 - 5 x**3 + 25 x**2 + 5 x - 1` |
+| 41938 | `0x7675` | `dd28a037` | `Row` | `2 cos(2 pi/28)` | `x**6 - 7 x**4 + 14 x**2 - 7` |
+| 41939 | `0x7676` | `6ae9c934` | `Row` | `2 cos(2 pi/30)` | `x**4 + x**3 - 4 x**2 - 4 x + 1` |
+| 41940 | `0x7677` | `46da85fe` | `Row` | `2 cos(2 pi/36)` | `x**6 - 6 x**4 + 9 x**2 - 3` |
+| 41941 | `0x7678` | `1802670c` | `Row` | `Degree of 2 cos(2 pi/n)` | `phi(n)/2 for n >= 3; all roots real in (-2, 2); the field Q(zeta_n + zeta_n**(-1)) is the maximal real subfield of Q(zeta_n)` |
+| | | | | **Factorization of x**n - 1 and x**4 + 1 over F_p** | |
+| 41942 | `0x7679` | `0952db9a` | `Row` | `x**4 + 1 modulo small primes` | `mod 2: (x + 1)**4; mod 3: (x**2 + x + 2)(x**2 + 2 x + 2); mod 5: (x**2 + 2)(x**2 + 3); mod 7: (x**2 + 3 x + 1)(x**2 + 4 x + 1); mod 17: four linear factors; reducible modulo every prime although irreducible over Q` |
+| 41943 | `0x767A` | `5b97024f` | `Row` | `x**7 - 1 over F_2` | `(x + 1)(x**3 + x + 1)(x**3 + x**2 + 1)` |
+| 41944 | `0x767B` | `e1337f35` | `Row` | `x**9 - 1 over F_2` | `(x + 1)(x**2 + x + 1)(x**6 + x**3 + 1)` |
+| 41945 | `0x767C` | `30b9675c` | `Row` | `x**15 - 1 over F_2` | `(x + 1)(x**2 + x + 1)(x**4 + x + 1)(x**4 + x**3 + 1)(x**4 + x**3 + x**2 + x + 1)` |
+| 41946 | `0x767D` | `861d7d23` | `Row` | `x**5 - 1 over F_11` | `five linear factors: (x + 2)(x + 6)(x + 7)(x + 8)(x + 10) since 5 divides 11 - 1` |
+| 41947 | `0x767E` | `e7a80e2e` | `Row` | `x**8 - 1 over F_17` | `eight linear factors (x + 1)(x + 2)(x + 4)(x + 8)(x + 9)(x + 13)(x + 15)(x + 16)` |
+| 41948 | `0x767F` | `f049c6d1` | `Row` | `x**3 - 2 modulo primes` | `mod 5: (x + 2)(x**2 + 3 x + 4); mod 7: irreducible; mod 13: irreducible (cycle type of Frobenius in S_3: transposition for p = 5, 3-cycle for p = 7, 13)` |
+| 41949 | `0x7680` | `deb0d855` | `Row` | `x**2 + 1 modulo primes` | `mod 5: (x + 2)(x + 3); mod 13: (x + 5)(x + 8); splits iff p = 1 mod 4` |
+| 41950 | `0x7681` | `f3c4c5e7` | `Row` | `x**5 - x - 1 modulo primes` | `mod 2: (x**2 + x + 1)(x**3 + x**2 + 1); mod 3: irreducible; mod 5 irreducible (Artin-Schreier); mod 7 degrees 2 + 3` |
+| 41951 | `0x7682` | `95639a2a` | `Row` | `Cyclotomic Phi_5 modulo primes` | `mod 11: (x + 2)(x + 6)(x + 7)(x + 8) (11 = 1 mod 5); irreducible modulo p whenever p has order 4 in (Z/5)*, e.g. p = 2, 3` |
+| 41952 | `0x7683` | `c0f793e9` | `Row` | `Cyclotomic Phi_7 modulo 29` | `six linear factors since 29 = 1 mod 7` |
+| 41953 | `0x7684` | `b83df6ed` | `Row` | `Phi_n splitting rule` | `for p not dividing n, Phi_n modulo p factors into phi(n)/f irreducibles of degree f = ord_n(p)` |
+
+
+### Part P348 — Commutative algebra III: determinantal ideals, free resolutions, Betti numbers, monomial and Stanley-Reisner ideals  (leaves 41954..41997)
+
+
+#### P348.C01 Homological and combinatorial commutative algebra over S = k[x_1..x_n] (Betti numbers beta_(i,j), Hilbert series, resolutions)  (leaves 41954..41997, 44 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Free resolutions and Betti numbers** | |
+| 41954 | `0x7685` | `6873b57c` | `Row` | `Minimal free resolution` | `every f.g. graded S-module has a unique minimal graded free resolution; beta_(i,j)(M) = dim Tor_i(M, k)_j` |
+| 41955 | `0x7686` | `9a18efea` | `Row` | `Hilbert series from Betti numbers` | `H_M(t) = (sum_(i,j) (-1)**i beta_(i,j) t**j)/(1 - t)**n` |
+| 41956 | `0x7687` | `5ca5f091` | `Row` | `Betti numbers of a point` | `k = S/(x_1..x_n) has resolution given by the Koszul complex with beta_i = binom(n, i)` |
+| 41957 | `0x7688` | `a0b7b0b2` | `Row` | `Betti table of a hypersurface` | `S/(f) with deg f = d has resolution 0 -> S(-d) -> S with Betti numbers beta_0 = 1, beta_(1,d) = 1` |
+| 41958 | `0x7689` | `4b3961cd` | `Row` | `Betti table of a complete intersection` | `S/(f_1..f_c) is resolved by the Koszul complex with beta_i = binom(c, i) and degrees sums of i of the d_j` |
+| 41959 | `0x768A` | `cc75dc73` | `Row` | `Twisted cubic resolution` | `S/I has resolution 0 -> S(-3)**2 -> S(-2)**3 -> S, Betti numbers 1, 3, 2 (codimension 2 perfect ideal of 2 x 2 minors of a 2 x 3 matrix)` |
+| 41960 | `0x768B` | `7942e472` | `Row` | `Hilbert-Burch theorem` | `an ideal I of grade 2 with pd S/I = 2 has resolution 0 -> S**(r-1) -> S**r -> I -> 0 and I = a . I_(r-1)(A) for the (r - 1)-minors of the r x (r - 1) matrix A` |
+| 41961 | `0x768C` | `46f1b088` | `Row` | `Buchsbaum-Eisenbud criterion` | `a complex of free modules 0 -> F_n -> ... -> F_1 -> F_0 is exact iff rank condition rank phi_i + rank phi_(i+1) = rank F_i and grade I(phi_i) >= i` |
+| 41962 | `0x768D` | `70c26afe` | `Row` | `Buchsbaum-Eisenbud Gorenstein codimension 3` | `Gorenstein ideals of codimension 3 are generated by the 2m x 2m Pfaffians of a (2m + 1) x (2m + 1) skew-symmetric matrix` |
+| 41963 | `0x768E` | `a3d248a7` | `Row` | `Eagon-Northcott complex` | `for a generic 2 x n matrix the ideal of 2 x 2 minors (codimension n - 1) is resolved by the Eagon-Northcott complex of length n - 1` |
+| 41964 | `0x768F` | `3a5c80c0` | `Row` | `Determinantal ideal codimension` | `for an m x n generic matrix the ideal I_t of t x t minors is prime of codimension (m - t + 1)(n - t + 1)` |
+| 41965 | `0x7690` | `f59a4bc3` | `Row` | `Rank variety dimension` | `the variety of m x n matrices of rank at most r has dimension r (m + n - r)` |
+| 41966 | `0x7691` | `7c915d3e` | `Row` | `Degree of determinantal variety` | `rank <= r matrices of size m x n form a variety of degree prod_(i=0..n-r-1) binom(m + i, r)/binom(r + i, r) (Giambelli-Thom-Porteous)` |
+| 41967 | `0x7692` | `ffe6d656` | `Row` | `Degree of the determinantal hypersurface` | `det of an n x n generic matrix has degree n; rank <= n - 1 locus in P**(n**2-1) has degree n` |
+| 41968 | `0x7693` | `cf1cabce` | `Row` | `Determinantal ideals are Cohen-Macaulay` | `I_t of a generic matrix is perfect, Cohen-Macaulay and normal (Hochster-Eagon, Hochster-Huneke)` |
+| 41969 | `0x7694` | `9e1283ff` | `Row` | `Plucker algebra` | `the homogeneous coordinate ring of the Grassmannian is the quotient of the polynomial ring in binom(n, k) Plucker coordinates by the Plucker relations; it is Cohen-Macaulay, Gorenstein, a domain, normal` |
+| 41970 | `0x7695` | `6d2876ed` | `Row` | `Castelnuovo-Mumford regularity` | `reg M = max (j - i : beta_(i,j) != 0); it controls the degrees of generators and syzygies and the vanishing of cohomology` |
+| 41971 | `0x7696` | `b5f61e51` | `Row` | `Regularity of a complete intersection` | `reg S/(f_1..f_c) = sum (d_i - 1)` |
+| 41972 | `0x7697` | `6495274e` | `Row` | `Regularity of a hypersurface` | `reg S/(f) = d - 1` |
+| 41973 | `0x7698` | `00137496` | `Row` | `Eisenbud-Goto conjecture` | `reg(I_X) <= deg X - codim X + 1 for a nondegenerate projective variety; true for curves (Gruson-Lazarsfeld-Peskine) and false in general (McCullough-Peeva counterexamples)` |
+| 41974 | `0x7699` | `9ed57934` | `Row` | `Green conjecture` | `the Betti numbers of canonical curves are determined by the Clifford index (Voisin proved generic cases)` |
+| 41975 | `0x769A` | `d7477de2` | `Row` | `Eliahou-Kervaire` | `the Betti numbers of a stable monomial ideal I are beta_i(I) = sum_(u in G(I)) binom(max(u) - 1, i)` |
+| 41976 | `0x769B` | `c2285aaf` | `Row` | `Betti numbers of m**d` | `the ideal (x_1..x_n)**d in n variables has beta_i(m**d) = binom(n + d - 1, d + i) binom(d + i - 1, i) (Eliahou-Kervaire)` |
+| | | | | **Monomial ideals and Stanley-Reisner theory** | |
+| 41977 | `0x769C` | `865252f6` | `Row` | `Monomial ideal` | `an ideal generated by monomials; membership of a monomial is divisibility by a generator; every monomial ideal has a unique minimal generating set` |
+| 41978 | `0x769D` | `839d5f7c` | `Row` | `Operations on monomial ideals` | `I cap J is generated by lcm(u, v), I J by products, (I : m) by u/gcd(u, m)` |
+| 41979 | `0x769E` | `5871d22c` | `Row` | `Radical of a monomial ideal` | `sqrt(I) is generated by the squarefree parts of the generators` |
+| 41980 | `0x769F` | `68841693` | `Row` | `Stanley-Reisner ideal` | `for a simplicial complex Delta on [n]: I_Delta = (x_F : F not in Delta) generated by squarefree monomials of minimal nonfaces; k[Delta] = S/I_Delta` |
+| 41981 | `0x76A0` | `e446b1aa` | `Row` | `Hilbert series of k[Delta]` | `sum_(i=0..d) f_(i-1) t**i/(1 - t)**i = h(t)/(1 - t)**d with h-vector (h_0, ..., h_d) and f the face numbers, d = dim Delta + 1` |
+| 41982 | `0x76A1` | `719826db` | `Row` | `h-vector from f-vector` | `sum_(i=0..d) h_i t**(d-i) = sum_(i=0..d) f_(i-1) (t - 1)**(d-i)` |
+| 41983 | `0x76A2` | `67e5d358` | `Row` | `Dimension of a Stanley-Reisner ring` | `dim k[Delta] = d = dim Delta + 1 (one more than the dimension of Delta)` |
+| 41984 | `0x76A3` | `e0379990` | `Row` | `Reisner criterion` | `k[Delta] is Cohen-Macaulay iff reduced homology of every link vanishes below the top dimension: H~_i(lk F; k) = 0 for i < dim lk F` |
+| 41985 | `0x76A4` | `c6f44d57` | `Row` | `Stanley theorem` | `the h-vector of a Cohen-Macaulay Stanley-Reisner ring is nonnegative; shellable complexes are Cohen-Macaulay` |
+| 41986 | `0x76A5` | `ec1fe2d3` | `Row` | `Upper bound theorem` | `a simplicial sphere (or polytope) of dimension d - 1 with n vertices has at most as many faces of each dimension as the cyclic d-polytope with n vertices (McMullen for polytopes, Stanley for spheres)` |
+| 41987 | `0x76A6` | `10996d0f` | `Row` | `g-theorem` | `a vector is the h-vector of a simplicial polytope iff it is symmetric and g_i = h_i - h_(i-1) (i <= d/2) is an M-sequence (Stanley, Billera-Lee)` |
+| 41988 | `0x76A7` | `95efc1c3` | `Row` | `Hochster formula` | `the Betti numbers of k[Delta] are beta_(i,sigma)(k[Delta]) = dim H~_(\|sigma\| - i - 1)(Delta_sigma; k) over induced subcomplexes` |
+| 41989 | `0x76A8` | `8c44b87a` | `Row` | `Stanley-Reisner of the boundary of a simplex` | `the boundary of the (n - 1)-simplex has I = (x_1 x_2 ... x_n), a hypersurface, with h-vector (1, 1, ..., 1)` |
+| 41990 | `0x76A9` | `c8fc3f61` | `Row` | `Stanley-Reisner of the n-gon` | `the boundary of a polygon on n vertices has n(n - 3)/2 nonedge generators x_i x_j and h-vector (1, n - 2, 1)` |
+| 41991 | `0x76AA` | `fad8f225` | `Row` | `Alexander duality` | `I_(Delta**vee) is the Alexander dual of I_Delta; pd(S/I_Delta) = reg(I_(Delta**vee)) (Terai)` |
+| 41992 | `0x76AB` | `bbcd6d47` | `Row` | `Cohen-Macaulay and Alexander dual` | `S/I_Delta is Cohen-Macaulay iff I_(Delta**vee) has a linear resolution (Eagon-Reiner)` |
+| 41993 | `0x76AC` | `750a40f1` | `Row` | `Edge ideal` | `for a graph G the edge ideal is I(G) = (x_i x_j : ij in E); its minimal primes correspond to minimal vertex covers` |
+| 41994 | `0x76AD` | `fc5c7bd4` | `Row` | `Binomial and toric ideals` | `the toric ideal I_A = (x**u - x**v : A u = A v) of an integer matrix A is prime and is the kernel of S -> k[t**a_j]; for the twisted cubic A = (1 1 1 1; 0 1 2 3)` |
+| 41995 | `0x76AE` | `fc8ccce5` | `Row` | `Toric ideal of the twisted cubic` | `generated by x_0 x_2 - x_1**2, x_1 x_3 - x_2**2, x_0 x_3 - x_1 x_2` |
+| 41996 | `0x76AF` | `6ab587b6` | `Row` | `Gordan lemma` | `the semigroup of lattice points in a rational polyhedral cone is finitely generated` |
+| 41997 | `0x76B0` | `d5a06e26` | `Row` | `Normal semigroup rings` | `the semigroup ring of a normal affine semigroup is normal and Cohen-Macaulay (Hochster)` |
+
+
+### Part P349 — Lie algebras II: enveloping algebras, Verma modules, Kac-Moody and affine algebras, Virasoro, quantum groups, small Lie algebras  (leaves 41998..42055)
+
+
+#### P349.C01 Algebraic structure of Lie algebras beyond root-data tables (k a field of characteristic 0 unless stated; machine-checked commutators noted)  (leaves 41998..42055, 58 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Enveloping algebras and structure** | |
+| 41998 | `0x76B1` | `2dbd56c5` | `Row` | `Poincare-Birkhoff-Witt` | `for a Lie algebra g with ordered basis x_i over a field, the ordered monomials x_(i_1)**a_1 ... x_(i_k)**a_k form a basis of U(g); gr U(g) = Sym(g)` |
+| 41999 | `0x76B2` | `9403ecba` | `Row` | `Universal property of the enveloping algebra` | `Lie algebra homomorphisms g -> A (A associative, with commutator bracket) correspond to algebra homomorphisms U(g) -> A` |
+| 42000 | `0x76B3` | `e88f95a8` | `Row` | `Enveloping algebra of abelian g` | `U(g) = Sym(g) = polynomial ring on a basis of g` |
+| 42001 | `0x76B4` | `699bf71c` | `Row` | `Enveloping algebra of the Heisenberg algebra` | `U(h_3) with [x, y] = z central is the algebra k<x, y>/([x,[x,y]], [y,[x,y]]); quotient by z - 1 is the Weyl algebra` |
+| 42002 | `0x76B5` | `a8aedd65` | `Row` | `Enveloping algebra of sl_2` | `generated by e, f, h with [h, e] = 2 e, [h, f] = -2 f, [e, f] = h; center generated by the Casimir C = e f + f e + h**2/2` |
+| 42003 | `0x76B6` | `901f8664` | `Row` | `Harish-Chandra isomorphism` | `the center Z(U(g)) of a semisimple g is isomorphic to the W-invariants S(h)**W of the Cartan subalgebra under the shifted action, a polynomial ring in rank g generators of degrees d_i` |
+| 42004 | `0x76B7` | `b85a5b32` | `Row` | `Degrees of Casimirs` | `the degrees of the central generators of U(g) equal the degrees of the invariants of the Weyl group: 2, 3, ..., n + 1 for sl_(n+1)` |
+| 42005 | `0x76B8` | `76c15f5c` | `Row` | `Verma module` | `M(lambda) = U(g) tensor_(U(b)) k_lambda is a highest weight module with character e**lambda prod_(alpha > 0) 1/(1 - e**(-alpha)); the Kostant partition function counts weight multiplicities` |
+| 42006 | `0x76B9` | `991b5f29` | `Row` | `Kostant partition function` | `P(mu) = number of ways to write mu as a nonnegative integer combination of positive roots; for sl_2, P(n alpha) = 1` |
+| 42007 | `0x76BA` | `42bc1522` | `Row` | `Simple quotient` | `each Verma module M(lambda) has a unique simple quotient L(lambda); L(lambda) is finite dimensional iff lambda is dominant integral` |
+| 42008 | `0x76BB` | `a3f936f9` | `Row` | `BGG resolution` | `for dominant integral lambda: 0 -> M(w_0 . lambda) -> ... -> sum_(l(w) = 1) M(w . lambda) -> M(lambda) -> L(lambda) -> 0` |
+| 42009 | `0x76BC` | `d0d90ccc` | `Row` | `Linkage principle` | `M(lambda) and M(mu) have composition factors in common only if mu is in the dot-orbit W . lambda; blocks of category O correspond to dot-orbits` |
+| 42010 | `0x76BD` | `02cc8ffa` | `Row` | `Weyl dimension for sl_3` | `dim V(a, b) = (a + 1)(b + 1)(a + b + 2)/2` |
+| 42011 | `0x76BE` | `a28e5e68` | `Row` | `Weyl dimension for sp_4 = so_5` | `dim V(a, b) = (a + 1)(b + 1)(a + b + 2)(2 a + b + 3)/6 with a the vector (dimension 5) weight and b the spinor (dimension 4) weight: 1, 5, 4, 14, 10, 16 for (0,0), (1,0), (0,1), (2,0), (0,2), (1,1) (machine-checked)` |
+| 42012 | `0x76BF` | `e9a6acfd` | `Row` | `Weyl dimension for G_2` | `dim V(a, b) = (a + 1)(b + 1)(a + b + 2)(a + 2 b + 3)(a + 3 b + 4)(2 a + 3 b + 5)/120 up to labelling of the two fundamental weights; dimensions 1, 7, 14, 27, 64, 77` |
+| 42013 | `0x76C0` | `bb7c81c0` | `Row` | `Clebsch-Gordan for sl_2` | `V_m tensor V_n = V_(m+n) + V_(m+n-2) + ... + V_(\|m-n\|); dimension (m + 1)(n + 1)` |
+| 42014 | `0x76C1` | `6e18c7d7` | `Row` | `Symmetric powers for sl_2` | `Sym**k(V_1) = V_k; Sym**2(V_n) = V_(2n) + V_(2n-4) + V_(2n-8) + ...; Lambda**2(V_n) = V_(2n-2) + V_(2n-6) + ...` |
+| 42015 | `0x76C2` | `1b586f76` | `Row` | `Weights of V_n` | `n, n - 2, ..., -n each of multiplicity 1; with v_k = f**k v_0: h v_k = (n - 2k) v_k and e v_k = k (n - k + 1) v_(k-1)` |
+| 42016 | `0x76C3` | `66aea591` | `Row` | `Casimir on V_n` | `C acts by n(n + 2)/2 with C = e f + f e + h**2/2 (value j(j + 1) times 2 with j = n/2)` |
+| 42017 | `0x76C4` | `df9b43a1` | `Row` | `Complete reducibility` | `Weyl theorem: finite-dimensional representations of semisimple Lie algebras in char 0 are completely reducible` |
+| 42018 | `0x76C5` | `ebc85443` | `Row` | `Ado theorem` | `every finite-dimensional Lie algebra over a field of characteristic 0 has a faithful finite-dimensional representation` |
+| 42019 | `0x76C6` | `1d6599ea` | `Row` | `Engel theorem` | `a Lie algebra of nilpotent operators on a finite-dimensional space is simultaneously strictly upper triangularizable; g is nilpotent iff ad x is nilpotent for all x` |
+| 42020 | `0x76C7` | `61097037` | `Row` | `Lie theorem` | `a solvable Lie algebra over an algebraically closed field of char 0 acting on V stabilizes a full flag; [g, g] acts nilpotently` |
+| 42021 | `0x76C8` | `f02bc0fd` | `Row` | `Cartan solvability criterion` | `g is solvable iff tr(ad x ad y) = 0 for all x in [g, g] and y in g` |
+| 42022 | `0x76C9` | `20138c36` | `Row` | `Cartan semisimplicity criterion` | `g is semisimple iff the Killing form is nondegenerate` |
+| 42023 | `0x76CA` | `8e9358bc` | `Row` | `Casimir element and Whitehead lemmas` | `for semisimple g: H**1(g, V) = H**2(g, V) = 0 for every finite-dimensional module V (Whitehead lemmas)` |
+| 42024 | `0x76CB` | `e0504936` | `Row` | `Lie algebra cohomology of sl_n` | `H***(sl_n) is an exterior algebra on generators of degrees 3, 5, ..., 2n - 1 (primitive classes)` |
+| | | | | **Low-dimensional Lie algebras** | |
+| 42025 | `0x76CC` | `9fda16d0` | `Row` | `Two-dimensional Lie algebras` | `up to isomorphism exactly two over any field: abelian and the nonabelian [x, y] = y (the affine algebra aff(1))` |
+| 42026 | `0x76CD` | `51647f38` | `Row` | `Three-dimensional complex Lie algebras` | `abelian, the Heisenberg algebra h_3, r_(3,lambda) with [x, y] = y, [x, z] = lambda z (lambda = 0 gives aff(1) + C), the Jordan type [x, y] = y, [x, z] = y + z, and sl_2 = so_3` |
+| 42027 | `0x76CE` | `a5ce3840` | `Row` | `Real forms of dimension 3` | `so(3) = su(2) (compact), sl_2(R) = su(1,1) = so(2,1), and the Bianchi types` |
+| 42028 | `0x76CF` | `76903900` | `Row` | `Filiform Lie algebras` | `L_n: [x_1, x_i] = x_(i+1) for 2 <= i <= n - 1 has maximal nilpotency class n - 1` |
+| 42029 | `0x76D0` | `0fa4a0df` | `Row` | `Witt algebra` | `W = Der C[z, z**(-1)] with basis L_n = -z**(n+1) d/dz and [L_m, L_n] = (m - n) L_(m+n) (machine-checked)` |
+| 42030 | `0x76D1` | `d36f3d70` | `Row` | `Virasoro algebra` | `the unique nontrivial central extension of the Witt algebra: [L_m, L_n] = (m - n) L_(m+n) + (c/12)(m**3 - m) delta_(m+n,0) with central c` |
+| 42031 | `0x76D2` | `012906e2` | `Row` | `Virasoro subalgebra` | `L_(-1), L_0, L_1 span sl_2 inside W (and Vir with the central term vanishing: m**3 - m = 0 for m = 0, +-1)` |
+| 42032 | `0x76D3` | `0918ae01` | `Row` | `Heisenberg algebra` | `[p, q] = i hbar central; oscillator algebra [a, a**dagger] = 1; the Stone-von Neumann theorem gives the unique irreducible unitary representation` |
+| 42033 | `0x76D4` | `7bd5ac00` | `Row` | `Affine Lie algebra` | `g^ = g tensor C[t, t**(-1)] + C c + C d with [x t**m, y t**n] = [x, y] t**(m+n) + m (x, y) delta_(m+n,0) c` |
+| 42034 | `0x76D5` | `ecec4a42` | `Row` | `Affine Cartan matrix of A_1` | `[[2, -2], [-2, 2]], determinant 0, corank 1` |
+| 42035 | `0x76D6` | `ebec48af` | `Row` | `Affine Cartan matrix of A_2` | `[[2, -1, -1], [-1, 2, -1], [-1, -1, 2]] (triangle Dynkin diagram), corank 1` |
+| 42036 | `0x76D7` | `8852343d` | `Row` | `Kac-Moody classification` | `indecomposable generalized Cartan matrices are of finite type (positive definite), affine type (positive semidefinite, corank 1) or indefinite type` |
+| 42037 | `0x76D8` | `c2e072bb` | `Row` | `Affine Dynkin diagrams` | `affine types A_n^(1), B_n^(1), C_n^(1), D_n^(1), E_6^(1), E_7^(1), E_8^(1), F_4^(1), G_2^(1) and twisted types A_(2n)^(2), A_(2n-1)^(2), D_(n+1)^(2), E_6^(2), D_4^(3)` |
+| 42038 | `0x76D9` | `90930c13` | `Row` | `Imaginary roots` | `the imaginary roots of an affine algebra are the nonzero integer multiples of delta, each of multiplicity equal to the rank of the finite part` |
+| 42039 | `0x76DA` | `c9c1ed58` | `Row` | `Dual Coxeter number` | `h^vee of g is the level shift in the Sugawara construction; c = k dim g/(k + h^vee) is the Virasoro central charge of the level k WZW model` |
+| 42040 | `0x76DB` | `46a20879` | `Row` | `Sugawara central charge` | `at level k the affine algebra g^ has Sugawara Virasoro algebra with c = k dim g/(k + h^vee) (for su(2): c = 3 k/(k + 2))` |
+| 42041 | `0x76DC` | `1d16deb6` | `Row` | `Macdonald identities` | `the Weyl-Kac denominator formula of an affine algebra gives Macdonald identities, e.g. for A_1^(1) the Jacobi triple product` |
+| 42042 | `0x76DD` | `a400d653` | `Row` | `Borcherds algebra` | `generalized Kac-Moody algebras allow imaginary simple roots; the Monster Lie algebra gives the denominator identity of the j-function` |
+| | | | | **Quantum groups** | |
+| 42043 | `0x76DE` | `6a853023` | `Row` | `q-numbers` | `[n]_q = (q**n - q**(-n))/(q - q**(-1)) = q**(n-1) + q**(n-3) + ... + q**(-(n-1)); [n]_q -> n as q -> 1` |
+| 42044 | `0x76DF` | `768598c6` | `Row` | `q-factorial and binomial` | `[n]_q! = [1]_q ... [n]_q; [n choose k]_q = [n]_q!/([k]_q! [n-k]_q!) (symmetric Gaussian binomial)` |
+| 42045 | `0x76E0` | `e7143bc9` | `Row` | `U_q(sl_2)` | `generated by E, F, K**(+-1) with K E K**(-1) = q**2 E, K F K**(-1) = q**(-2) F, [E, F] = (K - K**(-1))/(q - q**(-1))` |
+| 42046 | `0x76E1` | `64e6e58a` | `Row` | `Quantum dimension` | `for U_q(sl_2) the quantum dimension of V_n is [n + 1]_q; at q = e**(i pi/(r+2)) it vanishes for n = r + 1 (fusion truncation)` |
+| 42047 | `0x76E2` | `6d4cb69f` | `Row` | `Coproduct of U_q(sl_2)` | `Delta(E) = E tensor K + 1 tensor E, Delta(F) = F tensor 1 + K**(-1) tensor F, Delta(K) = K tensor K` |
+| 42048 | `0x76E3` | `be1c8fb3` | `Row` | `Hopf algebra axioms` | `an algebra with coalgebra structure (Delta, epsilon) and antipode S satisfying m(S tensor id)Delta = eta epsilon = m(id tensor S)Delta` |
+| 42049 | `0x76E4` | `06675b31` | `Row` | `Group algebra as Hopf algebra` | `Delta(g) = g tensor g, epsilon(g) = 1, S(g) = g**(-1); U(g) has primitive generators Delta(x) = x tensor 1 + 1 tensor x, S(x) = -x` |
+| 42050 | `0x76E5` | `ed6c3c1c` | `Row` | `Taft algebra` | `for q a primitive n-th root of unity the Taft algebra T_n generated by g, x with g**n = 1, x**n = 0, g x = q x g has dimension n**2 and is a non-semisimple Hopf algebra` |
+| 42051 | `0x76E6` | `36af53f1` | `Row` | `R-matrix` | `a solution of the Yang-Baxter equation R_12 R_13 R_23 = R_23 R_13 R_12; U_q(sl_2) has a universal R-matrix in a completion` |
+| 42052 | `0x76E7` | `d91df1f6` | `Row` | `Jones polynomial from R-matrix` | `the Jones polynomial arises from the Kauffman bracket representation of U_q(sl_2) with q = t**(1/2)` |
+| 42053 | `0x76E8` | `68c34981` | `Row` | `Hecke algebra relation` | `the braid generators of U_q(sl_n) tensor representations satisfy (T - q)(T + q**(-1)) = 0 (Hecke algebra of S_n)` |
+| 42054 | `0x76E9` | `683a5ef2` | `Row` | `Dimension of Hecke algebra` | `H_n(q) has dimension n! and specializes to C[S_n] at q = 1 (Schur-Weyl-Jimbo duality)` |
+| 42055 | `0x76EA` | `d5cc3af2` | `Row` | `Schur-Weyl duality` | `(C**N)**(tensor n) = sum_(lambda tau n) V_lambda tensor S**lambda as GL_N x S_n bimodule with l(lambda) <= N; the commutant of GL_N on the n-fold tensor power is the image of C[S_n]` |
+
+
+### Part P350 — Valuations, Witt vectors, algebraic K-theory, derived functors, tensor algebras and group cohomology values  (leaves 42056..42113)
+
+
+#### P350.C01 Further algebraic structures: valued fields, Witt vectors, k_0 and k_1, derived functor and spectral sequence statements, tensor/symmetric/exterior algebra dimensions, and cohomology values of finite groups  (leaves 42056..42113, 58 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Valuations and valued fields** | |
+| 42056 | `0x76EB` | `08bbbc20` | `Row` | `Valuation` | `v: K* -> Gamma (ordered abelian group) with v(ab) = v(a) + v(b) and v(a + b) >= min(v(a), v(b)); the valuation ring O_v = {x : v(x) >= 0} has maximal ideal m_v = {v > 0}` |
+| 42057 | `0x76EC` | `cbbdcfd9` | `Row` | `Strong triangle inequality` | `v(a) != v(b) implies v(a + b) = min(v(a), v(b))` |
+| 42058 | `0x76ED` | `2ddb16d2` | `Row` | `Absolute values` | `a non-archimedean absolute value \|x\| = c**(-v(x)) satisfies \|a + b\| <= max(\|a\|, \|b\|); an absolute value is non-archimedean iff \|n\| is bounded on the integers` |
+| 42059 | `0x76EE` | `b87e6176` | `Row` | `Hensel lemma for complete valued fields` | `a monic f in O[x] with a root of f mod m that is simple lifts to a root in O (O complete, residue field arbitrary)` |
+| 42060 | `0x76EF` | `b0fcd67b` | `Row` | `Krasner lemma` | `if b is closer to a than any other conjugate of a over a complete field K, then K(a) is contained in K(b)` |
+| 42061 | `0x76F0` | `b93628ef` | `Row` | `Extension of valuations` | `every valuation of K extends to any algebraic extension L; for finite separable L/K and complete K the extension is unique and given by \|x\|_L = \|N(x)\|_K**(1/[L:K])` |
+| 42062 | `0x76F1` | `7008f8ed` | `Row` | `Ramification index and residue degree` | `for a finite extension of local fields e f = n with e the ramification index and f the degree of the residue extension (complete discretely valued case)` |
+| 42063 | `0x76F2` | `a9122069` | `Row` | `Ramified and unramified extensions` | `Q_p(zeta_(p**n - 1)) is the unramified extension of degree n of Q_p; Q_p(p**(1/n)) is totally ramified of degree n` |
+| 42064 | `0x76F3` | `19ef9aff` | `Row` | `Eisenstein polynomials` | `a root of an Eisenstein polynomial over a local field generates a totally ramified extension and its root is a uniformizer` |
+| 42065 | `0x76F4` | `bed7e1ac` | `Row` | `Newton polygon theorem` | `the slopes of the Newton polygon of f over a valued field give the valuations of the roots, with multiplicities equal to the horizontal lengths of the segments` |
+| 42066 | `0x76F5` | `7e4f77c8` | `Row` | `Puiseux theorem` | `the field of Puiseux series union_n C((t**(1/n))) is algebraically closed of characteristic 0` |
+| 42067 | `0x76F6` | `905147ed` | `Row` | `Hahn series` | `the field k((t**Gamma)) of Hahn series is a maximally complete valued field; with Gamma divisible and k algebraically closed it is algebraically closed` |
+| 42068 | `0x76F7` | `1ad0f394` | `Row` | `Completions of fields` | `the completion of Q at p is Q_p; of k(t) at t is k((t)); of Q at infinity is R` |
+| 42069 | `0x76F8` | `6eeccdd9` | `Row` | `Chevalley extension theorem` | `every homomorphism from a subring A of a field K to an algebraically closed field extends to a valuation ring of K` |
+| 42070 | `0x76F9` | `385a1b25` | `Row` | `Riemann-Zariski space` | `the valuation rings of K containing k form a quasi-compact space whose points correspond to valuations` |
+| 42071 | `0x76FA` | `67cf0284` | `Row` | `Rank of a valuation` | `the rank is the Krull dimension of the valuation ring; discrete valuations have rank 1 and value group Z; rational rank is dim_Q(Gamma tensor Q)` |
+| | | | | **Witt vectors** | |
+| 42072 | `0x76FB` | `d2942fdb` | `Row` | `Witt vectors` | `W(A) is the ring of sequences (a_0, a_1, ...) with ghost components w_n = sum_(i=0..n) p**i a_i**(p**(n-i)); the ghost map W(A) -> A**N is a ring homomorphism` |
+| 42073 | `0x76FC` | `e8063b6f` | `Row` | `Witt vectors of F_p` | `W(F_p) = Z_p and W_n(F_p) = Z/p**n` |
+| 42074 | `0x76FD` | `6890ccb2` | `Row` | `Teichmuller lift` | `the multiplicative map [a] = (a, 0, 0, ...) lifts F_q* to the (q - 1)-th roots of unity in W(F_q); every element is sum_(n >= 0) p**n [a_n]` |
+| 42075 | `0x76FE` | `9d39d241` | `Row` | `Witt addition` | `(a_0, a_1) + (b_0, b_1) = (a_0 + b_0, a_1 + b_1 - sum_(0 < i < p) (1/p) binom(p, i) a_0**i b_0**(p - i))` |
+| 42076 | `0x76FF` | `f30f074a` | `Row` | `Frobenius and Verschiebung` | `F(a_0, a_1, ...) = (a_0**p, a_1**p, ...) in char p and V(a_0, a_1, ...) = (0, a_0, a_1, ...) with F V = V F = p` |
+| | | | | **Algebraic K-theory** | |
+| 42077 | `0x7700` | `f969ceb7` | `Row` | `K_0 of a field and PID` | `K_0(F) = Z, K_0(PID) = Z via the rank` |
+| 42078 | `0x7701` | `a02c7117` | `Row` | `K_0 of Dedekind domains` | `K_0(O_K) = Z + Cl(O_K) (Steinitz), so K_0(Z[sqrt -5]) = Z + Z/2` |
+| 42079 | `0x7702` | `8abcee6a` | `Row` | `K_1 of a field` | `K_1(F) = F* via the determinant; K_1(R) = R* for local rings and Euclidean domains, K_1(Z) = {+-1}` |
+| 42080 | `0x7703` | `16a3a5ab` | `Row` | `K_2 of a field` | `K_2(F) is generated by Steinberg symbols {a, b} with bilinearity, {a, 1 - a} = 1 (Matsumoto); K_2(F_q) = 0 and K_2(Q) = Z/2 + sum_(p odd) F_p* (Tate)` |
+| 42081 | `0x7704` | `50b93dde` | `Row` | `K-groups of finite fields` | `K_(2i-1)(F_q) = Z/(q**i - 1) and K_(2i)(F_q) = 0 for i >= 1 (Quillen)` |
+| 42082 | `0x7705` | `9b7f9633` | `Row` | `K_0 of a polynomial ring` | `K_0(R[x]) = K_0(R) for regular R (Grothendieck) and K_i(R[x]) = K_i(R)` |
+| 42083 | `0x7706` | `82271c91` | `Row` | `Bass-Heller-Swan` | `K_n(R[t, t**(-1)]) = K_n(R) + K_(n-1)(R) + NK terms; for regular R the NK terms vanish` |
+| 42084 | `0x7707` | `87bacdd3` | `Row` | `Whitehead group` | `Wh(G) = K_1(Z G)/(+-G**ab); Wh(G) = 0 for finite cyclic groups of order 1, 2, 3, 4, 6 and has rank r_R - r_Q for finite G (Bass)` |
+| 42085 | `0x7708` | `c04b76fc` | `Row` | `Swan theorem` | `for a finite group G the reduced projective class group of Z G is finite` |
+| 42086 | `0x7709` | `37cada15` | `Row` | `Topological K-theory` | `K**0(S**2) = Z + Z (Bott), K**0(pt) = Z; Bott periodicity: K**(n+2)(X) = K**n(X)` |
+| | | | | **Derived functors and spectral sequences** | |
+| 42087 | `0x770A` | `ef175856` | `Row` | `Derived functors` | `for a right exact functor F the left derived functors L_i F are computed by projective resolutions; Tor_i(A, -) = L_i(A tensor -)` |
+| 42088 | `0x770B` | `a8056c5f` | `Row` | `Ext as derived Hom` | `Ext**n(A, B) = H**n(Hom(P_*, B)) = H**n(Hom(A, I**.)) for projective and injective resolutions` |
+| 42089 | `0x770C` | `85118e39` | `Row` | `Universal coefficient for Ext` | `for a complex of free abelian groups: 0 -> Ext(H_(n-1)(C), G) -> H**n(Hom(C, G)) -> Hom(H_n(C), G) -> 0` |
+| 42090 | `0x770D` | `9812a88b` | `Row` | `Euler characteristic of a complex` | `sum (-1)**i rank C_i = sum (-1)**i rank H_i(C) for finite complexes of f.g. free modules over a domain` |
+| 42091 | `0x770E` | `a885a97f` | `Row` | `Grothendieck spectral sequence` | `for composable F, G with G sending injectives to F-acyclics: E_2**(p,q) = (R**p F)(R**q G)(A) => R**(p+q)(F G)(A)` |
+| 42092 | `0x770F` | `b7bfc9ed` | `Row` | `Lyndon-Hochschild-Serre` | `for N normal in G: E_2**(p,q) = H**p(G/N, H**q(N, A)) => H**(p+q)(G, A)` |
+| 42093 | `0x7710` | `97b95650` | `Row` | `Five-term exact sequence` | `0 -> H**1(G/N, A**N) -> H**1(G, A) -> H**1(N, A)**(G/N) -> H**2(G/N, A**N) -> H**2(G, A) from the LHS spectral sequence` |
+| 42094 | `0x7711` | `076d076a` | `Row` | `Inflation-restriction` | `for N normal in G: 0 -> H**1(G/N, A**N) -> H**1(G, A) -> H**1(N, A)**(G/N) is exact` |
+| 42095 | `0x7712` | `dcb49f6d` | `Row` | `Cohomology of cyclic groups` | `H**n(Z/m, Z) = Z (n = 0), Z/m (n even > 0), 0 (n odd); H**n(Z/m, Z/m) = Z/m for all n >= 0` |
+| 42096 | `0x7713` | `a1db410f` | `Row` | `Homology of cyclic groups` | `H_n(Z/m, Z) = Z/m for n odd and 0 for n even > 0` |
+| 42097 | `0x7714` | `d6557522` | `Row` | `Cohomology of Z**n` | `H**k(Z**n, Z) = Z**binom(n, k), exterior algebra on n generators of degree 1 (torus)` |
+| 42098 | `0x7715` | `c9445c46` | `Row` | `Cohomology of Klein four group` | `H**n((Z/2)**2, F_2) has dimension n + 1, ring F_2[x, y]` |
+| 42099 | `0x7716` | `0c7a94ea` | `Row` | `Cohomology of (Z/2)**n` | `H**(*)((Z/2)**n, F_2) = F_2[x_1, ..., x_n] with all generators in degree 1` |
+| 42100 | `0x7717` | `e2b3a4e3` | `Row` | `Homology of S_n and abelianization` | `H_1(S_n, Z) = Z/2 for n >= 2; H_2(S_n, Z) = Z/2 for n >= 4 (Schur multiplier)` |
+| 42101 | `0x7718` | `5a091d2b` | `Row` | `Homology of finite abelian` | `H_2(Z/m x Z/n, Z) = Z/gcd(m, n)` |
+| 42102 | `0x7719` | `a015fca7` | `Row` | `Tate cohomology` | `for finite G: H^_n(G, Z) with periodicity for cyclic groups of period 2; groups with periodic cohomology are those with all Sylow subgroups cyclic or generalized quaternion` |
+| | | | | **Tensor, symmetric and exterior algebras** | |
+| 42103 | `0x771A` | `1d07985d` | `Row` | `Dimension of Sym and Lambda` | `dim Sym**k(V) = binom(n + k - 1, k), dim Lambda**k(V) = binom(n, k), dim Lambda(V) = 2**n for dim V = n` |
+| 42104 | `0x771B` | `869990a6` | `Row` | `Dimension of tensor algebra pieces` | `dim V**(tensor k) = n**k; V tensor V = Sym**2 V + Lambda**2 V in char != 2` |
+| 42105 | `0x771C` | `31a5e6b7` | `Row` | `Universal properties` | `Sym(V) is the universal commutative algebra generated by V, Lambda(V) the universal algebra with v**2 = 0, T(V) the universal associative algebra` |
+| 42106 | `0x771D` | `b4e7e35e` | `Row` | `Free associative algebra` | `T(V) on n generators has dimension n**k in degree k; it is a free ideal ring (fir)` |
+| 42107 | `0x771E` | `1aa496fd` | `Row` | `Polynomial functor decomposition` | `in char 0, V**(tensor k) = sum_(lambda tau k) S_lambda(V) tensor S**lambda with S_lambda Schur functors (Schur-Weyl)` |
+| 42108 | `0x771F` | `7a153aaf` | `Row` | `Exterior power of direct sum` | `Lambda**k(V + W) = sum_(i + j = k) Lambda**i V tensor Lambda**j W` |
+| 42109 | `0x7720` | `e1c03ac3` | `Row` | `Determinant and top exterior power` | `det(f) is the scalar by which f acts on Lambda**n(V); Lambda**k f has matrix of k x k minors (compound matrix)` |
+| 42110 | `0x7721` | `c43b3a38` | `Row` | `Clifford algebra dimension` | `for dim V = n the Clifford algebra C(V, q) has dimension 2**n, filtered with associated graded Lambda(V)` |
+| 42111 | `0x7722` | `ecbab81b` | `Row` | `Cayley-Hamilton via exterior powers` | `for f in End(V): sum_k (-1)**k tr(Lambda**k f) f**(n-k) = 0 (the characteristic polynomial is built from exterior powers)` |
+| 42112 | `0x7723` | `820d3ee8` | `Row` | `Newton-Girard from traces` | `tr(Lambda**k f) = e_k of the eigenvalues and tr(Sym**k f) = h_k` |
+| 42113 | `0x7724` | `dd1c29b6` | `Row` | `Dimensions of Schur functors` | `dim S_lambda(C**n) = prod_(cells) (n + c)/h (hook content); S_(k) = Sym**k and S_(1**k) = Lambda**k` |
+
+
+### Part P351 — Examples and counterexamples: algebraic surfaces, finite rings, small groups, ring spectra and field degrees  (leaves 42114..42170)
+
+
+#### P351.C01 Specific named examples with machine-checked integer data (Noether formula, Oeis ring counts, order formulas, degree computations)  (leaves 42114..42170, 57 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Surfaces and threefolds: numerical invariants** | |
+| 42114 | `0x7725` | `f01ee1e3` | `Row` | `Smooth surface of degree d in P**3` | `Euler number e = d (d**2 - 4 d + 6), K**2 = d (d - 4)**2, p_g = binom(d - 1, 3), chi(O) = 1 + p_g; Noether (K**2 + e)/12 = chi(O) holds (machine-checked d <= 7)` |
+| 42115 | `0x7726` | `b854d0d9` | `Row` | `Quartic, quintic, sextic surfaces` | `e = 24, 55, 108 and p_g = 1, 4, 10 for d = 4, 5, 6 (machine-checked)` |
+| 42116 | `0x7727` | `b614d3d5` | `Row` | `Hirzebruch surface F_n` | `F_n = P(O + O(-n)) over P**1 has a section E with E**2 = -n, K**2 = 8, e = 4; F_0 = P**1 x P**1, F_1 = Bl_pt(P**2)` |
+| 42117 | `0x7728` | `6ff91185` | `Row` | `P**1 x P**1` | `e = 4, K**2 = 8, Pic = Z**2 with intersection form (0 1; 1 0), K = O(-2, -2)` |
+| 42118 | `0x7729` | `6f7bad2c` | `Row` | `Enriques surface` | `p_g = q = 0, 2 K = 0 (K numerically trivial), e = 12, chi(O) = 1, pi_1 = Z/2` |
+| 42119 | `0x772A` | `26fe85c0` | `Row` | `Abelian surface` | `K = 0, e = 0, chi(O) = 0, h**(1,0) = 2, h**(2,0) = 1, h**(1,1) = 4` |
+| 42120 | `0x772B` | `88725da9` | `Row` | `Quintic Calabi-Yau threefold` | `smooth quintic in P**4: Euler number e = -200, Hodge numbers h**(1,1) = 1 and h**(2,1) = 101` |
+| 42121 | `0x772C` | `c90854a3` | `Row` | `Fermat quartic` | `x_0**4 + x_1**4 + x_2**4 + x_3**4 = 0 is a K3 surface with Picard number 20 and 48 lines` |
+| 42122 | `0x772D` | `f2e204dc` | `Row` | `Hilbert scheme of points` | `S**[n] of a smooth surface is smooth projective of dimension 2 n (Fogarty); Gottsche: sum_n e(S**[n]) q**n = prod_(k >= 1) (1 - q**k)**(-e(S))` |
+| 42123 | `0x772E` | `d6bf8020` | `Row` | `Euler number of Hilbert schemes` | `e((C**2)**[n]) = p(n) the partition number; for P**2: e((P**2)**[n]) counts triples of partitions of total size n` |
+| 42124 | `0x772F` | `f1f3f0c0` | `Row` | `Gromov-Witten numbers of P**2` | `the number of rational plane curves of degree d through 3 d - 1 points is 1, 1, 12, 620, 87304 for d = 1, ..., 5 (Kontsevich recursion)` |
+| 42125 | `0x7730` | `b6568028` | `Row` | `Gromov-Witten of the quintic` | `the numbers of rational curves of degree 1, 2, 3 on the quintic threefold are 2875, 609250, 317206375 (Candelas-de la Ossa-Green-Parkes mirror prediction)` |
+| 42126 | `0x7731` | `e72c9074` | `Row` | `Singular members of a cubic pencil` | `a general pencil of plane cubics contains 12 nodal members, since e(Bl_9 P**2) = 12 is the sum of the Euler numbers of the singular fibres` |
+| 42127 | `0x7732` | `946aa091` | `Row` | `Genus of a complete intersection` | `a smooth complete intersection curve of type (d_1, ..., d_(n-1)) in P**n has genus 1 + (d_1 ... d_(n-1)(sum d_i - n - 1))/2` |
+| | | | | **Finite rings** | |
+| 42128 | `0x7733` | `ac15208f` | `Row` | `Rings with identity of order p` | `only F_p; rings of order p (not necessarily unital): F_p and the zero ring` |
+| 42129 | `0x7734` | `6aacb9fe` | `Row` | `Unital rings of order p**2` | `exactly four: F_(p**2), Z/p**2, F_p x F_p and F_p[x]/(x**2)` |
+| 42130 | `0x7735` | `d75ba4a3` | `Row` | `Number of rings of order n` | `for n = 4, 8, 9, 16 the numbers of rings (not necessarily unital) are 11, 52, 11, 390 (OEIS A027623)` |
+| 42131 | `0x7736` | `769f4ace` | `Row` | `Unital rings of order 8 and 16` | `11 and 50 unital rings, of which 10 and 37 are commutative (OEIS A037291, A127707); the noncommutative one of order 8 is the ring of upper triangular 2 x 2 matrices over F_2` |
+| 42132 | `0x7737` | `1bd113ef` | `Row` | `Unital rings of order 27` | `12 unital rings of order 27, 11 of them commutative (OEIS A037291, A127707)` |
+| 42133 | `0x7738` | `890ae324` | `Row` | `Local rings of order p**2` | `F_(p**2), Z/p**2 and F_p[x]/(x**2) are the local rings of order p**2` |
+| 42134 | `0x7739` | `8ff32a45` | `Row` | `Smallest noncommutative ring` | `the ring of upper triangular 2 x 2 matrices over F_2 (order 8), and M_2(F_2) of order 16 is the smallest simple noncommutative ring` |
+| 42135 | `0x773A` | `daa505c7` | `Row` | `Z/n as product` | `Z/n = prod Z/p**k over the prime powers dividing n; Z/n is a field iff n is prime and a local ring iff n is a prime power` |
+| 42136 | `0x773B` | `08e7f79d` | `Row` | `Characteristic of a finite ring` | `the characteristic divides the order; for a finite field of order p**n it is p` |
+| | | | | **Spectra of familiar rings** | |
+| 42137 | `0x773C` | `458a2f5e` | `Row` | `Spec Z[x]` | `the primes are (0), (f) for f irreducible in Z[x], (p), and (p, f) with p prime and f irreducible mod p; (p, f) are the maximal ideals` |
+| 42138 | `0x773D` | `94401952` | `Row` | `Spec k[x, y]` | `over an algebraically closed field the primes are (0), (f) for f irreducible, and the maximal ideals (x - a, y - b)` |
+| 42139 | `0x773E` | `c5ac5d62` | `Row` | `Spec of a DVR` | `exactly two points: the closed point and the generic point` |
+| 42140 | `0x773F` | `08656ccc` | `Row` | `Spec Z` | `the points are (0) and (p) for primes p; Zariski topology with finite sets closed` |
+| 42141 | `0x7740` | `12003c7d` | `Row` | `Spec k[x]/(x**2)` | `one point with nonreduced structure; Spec of a field is a point` |
+| 42142 | `0x7741` | `5343d65a` | `Row` | `Spec of Z/n` | `the primes dividing n, discrete finite space` |
+| | | | | **Standard examples and counterexamples** | |
+| 42143 | `0x7742` | `406729ea` | `Row` | `Non-Noetherian ring` | `k[x_1, x_2, ...] with (x_1, x_2, ...) not finitely generated; also the ring of continuous functions on [0, 1]` |
+| 42144 | `0x7743` | `bcb976c1` | `Row` | `Not integrally closed` | `k[x**2, x**3] has fraction field k(x) with x = x**3/x**2 integral over it but not in the ring` |
+| 42145 | `0x7744` | `4e9d6235` | `Row` | `Integrally closed non-UFD` | `Z[sqrt -5] is integrally closed (Dedekind) but not a UFD` |
+| 42146 | `0x7745` | `ae05734b` | `Row` | `Prime ideal not maximal` | `(x) in Z[x] is prime, (2) in Z[x] is prime, the quotient Z[x]/(x) = Z is a domain not a field` |
+| 42147 | `0x7746` | `b0f56e76` | `Row` | `Maximal ideal not principal` | `(2, x) in Z[x] and (x, y) in k[x, y]` |
+| 42148 | `0x7747` | `5c78dfc5` | `Row` | `Noetherian ring of infinite Krull dimension` | `Nagata's example: localize k[x_1, x_2, ...] at the complement of a union of primes generated by consecutive blocks of variables of increasing size` |
+| 42149 | `0x7748` | `bb57803b` | `Row` | `Reduced non-domain` | `k x k or k[x, y]/(x y)` |
+| 42150 | `0x7749` | `42109e88` | `Row` | `Local domain not a DVR` | `k[[x, y]] (dimension 2) and k[x, y] localized at (x, y)` |
+| 42151 | `0x774A` | `c3600db2` | `Row` | `Non-normal Noetherian local domain` | `k[[t**2, t**3]] with normalization k[[t]]` |
+| | | | | **Field degrees and subfields** | |
+| 42152 | `0x774B` | `0b4ca529` | `Row` | `Splitting field of x**n - 2` | `degree n phi(n) over Q when 8 does not divide n and n phi(n)/2 when 8 divides n (since sqrt 2 lies in Q(zeta_8)): 2, 6, 8, 20, 12, 42 for n = 2..7 and 16 for n = 8` |
+| 42153 | `0x774C` | `0f4725aa` | `Row` | `Degree of a multiquadratic field` | `[Q(sqrt p_1, ..., sqrt p_n):Q] = 2**n for distinct primes p_i, with Galois group (Z/2)**n and exactly 2**n - 1 quadratic subfields Q(sqrt d), d a nonempty product of distinct p_i` |
+| 42154 | `0x774D` | `5d5211db` | `Row` | `Subfields of the splitting field of x**3 - 2` | `six subfields: Q, Q(omega), the three conjugate cubic fields Q(omega**k 2**(1/3)), and the splitting field` |
+| 42155 | `0x774E` | `a46794d1` | `Row` | `Subfields of Q(2**(1/4), i)` | `ten subfields (one for each of the ten subgroups of D_4)` |
+| 42156 | `0x774F` | `d5790ca0` | `Row` | `Subfields of Q(2**(1/4))` | `exactly three: Q, Q(sqrt 2), Q(2**(1/4))` |
+| 42157 | `0x7750` | `53d3f1d0` | `Row` | `Subfields of Q(zeta_p)` | `tau(p - 1) subfields (one per divisor of p - 1), one of each degree dividing p - 1` |
+| 42158 | `0x7751` | `e0ef78f3` | `Row` | `Subfields of F_(p**n)` | `tau(n) subfields, one of each order p**d for d dividing n` |
+| 42159 | `0x7752` | `f1ace087` | `Row` | `Primitive elements` | `Q(sqrt 2, sqrt 3) = Q(sqrt 2 + sqrt 3) and Q(2**(1/3), omega) = Q(2**(1/3) + omega); a generic linear combination of generators is primitive` |
+| 42160 | `0x7753` | `cfc5516e` | `Row` | `Equal cyclotomic fields` | `Q(zeta_n) = Q(zeta_m) iff n = m or {n, m} = {k, 2 k} with k odd` |
+| | | | | **Small groups: extremal first cases** | |
+| 42161 | `0x7754` | `67b6575e` | `Row` | `Smallest nonabelian group` | `S_3 = D_3 of order 6` |
+| 42162 | `0x7755` | `5d18facd` | `Row` | `Smallest group failing the converse of Lagrange` | `A_4 of order 12 has no subgroup of order 6` |
+| 42163 | `0x7756` | `bc00a6dc` | `Row` | `Smallest nilpotent nonabelian groups` | `D_4 and Q_8 of order 8 (the nonabelian groups of order p**3)` |
+| 42164 | `0x7757` | `b1fbbc18` | `Row` | `Smallest nonsolvable and smallest nonabelian simple` | `A_5 of order 60 for both` |
+| 42165 | `0x7758` | `87218489` | `Row` | `Smallest perfect nontrivial groups` | `A_5 of order 60 is the smallest perfect group; the next is SL(2,5) of order 120` |
+| 42166 | `0x7759` | `2e410c92` | `Row` | `Commutators not forming a subgroup` | `the smallest groups in which the set of commutators is not closed under products have order 96 (Guralnick 1982)` |
+| 42167 | `0x775A` | `4e67de86` | `Row` | `Smallest group with a non-normal subgroup` | `S_3 of order 6; every subgroup of Q_8 is normal` |
+| 42168 | `0x775B` | `ba8a1c86` | `Row` | `Groups with an exceptional order coincidence` | `A_8 = PSL(4,2) and PSL(3,4) both have order 20160 but are not isomorphic; PSp(4,3) = PSU(4,2) has order 25920` |
+| 42169 | `0x775C` | `18e6da29` | `Row` | `Simple groups of order 5616 and 6048` | `PSL(3,3) of order 5616 and PSU(3,3) = G_2(2)' of order 6048 (machine-checked against the OEIS list of simple orders)` |
+| 42170 | `0x775D` | `045c9924` | `Row` | `Orders of nonabelian simple groups` | `60, 168, 360, 504, 660, 1092, 2448, 2520, 3420, 4080, 5616, 6048, 6072, 7800, 7920, 9828 (OEIS A001034), all of the form PSL(2,q), A_n, PSL(3,3), PSU(3,3) or M_11` |
+
+
+### Part P352 — Discrete wavelets: multiresolution conditions, orthogonal families and filter coefficients  (leaves 42171..42229)
+
+
+#### P352.C01 Orthonormal multiresolution analysis and the standard compactly supported discrete wavelets (scaling filter h normalized to sum(h) = sqrt(2); m0(w) = (1/sqrt(2)) sum_k h_k e**(-i*k*w); g_k = (-1)**k * h_(N-1-k) is the wavelet filter; every numeric coefficient below was checked for double-shift orthonormality and vanishing moments)  (leaves 42171..42229, 59 leaves)
+
+| ord | pid | key | kind | expression | Statement or coefficients |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Multiresolution analysis relations** | |
+| 42171 | `0xE200` | `242089b4` | `Row` | `two-scale (refinement) equation` | `phi(t) = sqrt(2) * sum_k h_k * phi(2*t - k); Phi(w) = m0(w/2) * Phi(w/2); Phi(w) = prod_(j>=1) m0(w/2**j) (Phi(0) = 1) for a convergent infinite product` |
+| 42172 | `0xE201` | `4bf79d90` | `Row` | `wavelet two-scale equation` | `psi(t) = sqrt(2) * sum_k g_k * phi(2*t - k); Psi(w) = m1(w/2) * Phi(w/2) with m1(w) = e**(-i*w) * conj(m0(w + pi)) (alternating flip, one valid sign and shift convention)` |
+| 42173 | `0xE202` | `003409a6` | `Row` | `orthonormality of integer shifts` | `sum_(k in Z) \|Phi(w + 2*pi*k)\|**2 = 1 for a.e. w if and only if the integer translates of phi are orthonormal` |
+| 42174 | `0xE203` | `070c49d5` | `Row` | `quadrature mirror (Smith-Barnwell) condition` | `\|m0(w)\|**2 + \|m0(w + pi)\|**2 = 1 (equivalent to sum_k h_k * h_(k+2*m) = delta_(m,0) for finitely supported h); necessary for orthonormal shifts` |
+| 42175 | `0xE204` | `3a5b075e` | `Row` | `conjugate-filter completeness` | `\|m0(w)\|**2 + \|m1(w)\|**2 = 1 and m0(w)*conj(m1(w)) + m0(w + pi)*conj(m1(w + pi)) = 0 (paraunitary 2x2 modulation matrix)` |
+| 42176 | `0xE205` | `271c94c2` | `Row` | `low-pass normalization` | `m0(0) = 1 (sum_k h_k = sqrt(2)); the QMF condition then forces m0(pi) = 0, i.e. sum_k (-1)**k h_k = 0, so the low-pass filter has at least one vanishing moment at pi` |
+| 42177 | `0xE206` | `9a335521` | `Row` | `Cohen condition for orthonormality` | `m0 trigonometric polynomial with m0(0) = 1 and QMF: shifts of phi are orthonormal iff there is a compact set K containing a neighbourhood of 0, with \|K + 2*pi*k\| disjoint cover and m0(2**(-j)*w) != 0 on K for all j >= 1` |
+| 42178 | `0xE207` | `eb021a3d` | `Row` | `Lawton condition` | `transition operator T f(w) = \|m0(w/2)\|**2 f(w/2) + \|m0(w/2 + pi)\|**2 f(w/2 + pi) has eigenvalue 1 simple and all other eigenvalues of modulus < 1 iff phi has orthonormal shifts (finite filter)` |
+| 42179 | `0xE208` | `856f3722` | `Row` | `vanishing moments via the filter` | `psi has p vanishing moments, integral t**l psi(t) dt = 0 for l < p, iff m0 has a zero of order p at w = pi iff sum_k (-1)**k k**l h_k = 0 for l = 0..p-1 (compact support, orthonormal case)` |
+| 42180 | `0xE209` | `2be24dc7` | `Row` | `polynomial reproduction (Strang-Fix)` | `with p vanishing moments the integer translates of phi reproduce all polynomials of degree < p exactly: t**l = sum_k c_(l,k) phi(t - k)` |
+| 42181 | `0xE20A` | `94cafd05` | `Row` | `factored form of m0` | `m0(w) = ((1 + e**(-i*w))/2)**p * L(w) with L a trigonometric polynomial, L(0) = 1; support of phi and psi is contained in [0, N - 1] for N filter taps` |
+| 42182 | `0xE20B` | `ae7c01ae` | `Row` | `orthonormal compact support length bound` | `p vanishing moments require at least 2p filter taps (support length of phi at least 2p - 1)` |
+| 42183 | `0xE20C` | `83dede56` | `Row` | `Daubechies polynomial identity` | `with y = sin(w/2)**2: (1 - y)**p * P(y) + y**p * P(1 - y) = 1, minimal solution P_p(y) = sum_(k=0..p-1) binomial(p - 1 + k, k) * y**k` |
+| 42184 | `0xE20D` | `c45c2258` | `Row` | `Daubechies squared modulus` | `\|m0(w)\|**2 = cos(w/2)**(2*p) * sum_(k=0..p-1) binomial(p - 1 + k, k) * sin(w/2)**(2*k) (maximal flatness at w = pi among filters of N = 2p taps)` |
+| 42185 | `0xE20E` | `ba7d1f8f` | `Row` | `spectral factorization (Fejer-Riesz)` | `any nonnegative trigonometric polynomial q(w) = \|p(e**(i*w))\|**2 of degree n has a polynomial square root p of degree n; choosing all roots inside the unit disk gives the extremal-phase (minimum phase) Daubechies filter` |
+| 42186 | `0xE20F` | `7dbaaec2` | `Row` | `number of Daubechies solutions` | `the spectral factor of P_p has 2**(p-1) root-selection choices (up to complex-conjugate pairing); the least asymmetric (symlet) choice selects roots to make the phase as linear as possible` |
+| 42187 | `0xE210` | `006bc9f6` | `Row` | `mean of scaling function` | `integral phi(t) dt = 1 and, for an orthonormal MRA, \|\|phi\|\|_2 = 1` |
+| | | | | **Haar and the Daubechies family (scaling filter h_0..h_(N-1), sum = sqrt(2))** | |
+| 42188 | `0xE211` | `c4c42ae1` | `Row` | `Haar (db1, D2)` | `h = (1/sqrt(2), 1/sqrt(2)); phi = indicator of [0, 1), psi = +1 on [0, 1/2), -1 on [1/2, 1); 1 vanishing moment; the only compactly supported orthonormal wavelet that is symmetric (Daubechies)` |
+| 42189 | `0xE212` | `4287472b` | `Row` | `Daubechies D4 (db2) closed form` | `h = ((1 + sqrt(3)), (3 + sqrt(3)), (3 - sqrt(3)), (1 - sqrt(3)))/(4*sqrt(2)) = (0.482962913, 0.836516304, 0.224143868, -0.129409523); 2 vanishing moments; support [0, 3]` |
+| 42190 | `0xE213` | `1f1a2d85` | `Row` | `D4 filter identities` | `sum h = sqrt(2); sum h**2 = 1; h_0*h_2 + h_1*h_3 = 0; h_0 - h_1 + h_2 - h_3 = 0; -h_1 + 2*h_2 - 3*h_3 = 0 (the two vanishing-moment equations)` |
+| 42191 | `0xE214` | `c7d3069a` | `Row` | `D4 transfer function` | `m0(w) = ((1 + e**(-i*w))/2)**2 * ((1 + sqrt(3))/2 + ((1 - sqrt(3))/2) * e**(-i*w))` |
+| 42192 | `0xE215` | `c007001f` | `Row` | `D4 Holder regularity` | `phi_D4 is Holder continuous with exponent alpha = 2 - log2(1 + sqrt(3)) = 0.55001 (not differentiable; sharp for the extremal-phase D4)` |
+| 42193 | `0xE216` | `f8a589ba` | `Row` | `Daubechies D6 (db3)` | `h = (0.332670553, 0.806891509, 0.459877502, -0.135011020, -0.085441274, 0.035226292); 3 vanishing moments; support [0, 5]; double-shift orthogonality sum h_k h_(k+2) = 0 etc. verified` |
+| 42194 | `0xE217` | `9278f2cf` | `Row` | `Daubechies D8 (db4)` | `h = (0.230377813, 0.714846571, 0.630880768, -0.027983769, -0.187034812, 0.030841382, 0.032883012, -0.010597402); 4 vanishing moments; support [0, 7]` |
+| 42195 | `0xE218` | `316de2a5` | `Row` | `Daubechies D10 (db5)` | `h = (0.160102398, 0.603829270, 0.724308528, 0.138428146, -0.242294887, -0.032244870, 0.077571494, -0.006241490, -0.012580752, 0.003335725); 5 vanishing moments; support [0, 9]` |
+| 42196 | `0xE219` | `ba4dc17a` | `Row` | `Daubechies naming conventions` | `D_N counts taps (N = 2p), db_p counts vanishing moments p (db1 = D2 = Haar, db2 = D4); wavelet support length 2p - 1, scaling filter length 2p` |
+| 42197 | `0xE21A` | `2da38b1d` | `Row` | `Daubechies regularity growth` | `Holder/Sobolev regularity of phi_(db p) grows linearly in p, about 0.2*p asymptotically (Daubechies, Ten Lectures, ch. 7: s ~ p*(1 - log2(3)/2) = 0.2075*p) for the extremal-phase family` |
+| 42198 | `0xE21B` | `d2aa15be` | `Row` | `Daubechies wavelet symmetry` | `no nontrivial compactly supported orthonormal wavelet is symmetric or antisymmetric (Haar excepted); extremal phase concentrates energy at small indices, symlets reduce the asymmetry` |
+| | | | | **Symlets and coiflets** | |
+| 42199 | `0xE21C` | `d88f1fd6` | `Row` | `Symlet sym4 (least asymmetric D8)` | `h = (-0.075765715, -0.029635528, 0.497618668, 0.803738752, 0.297857796, -0.099219544, -0.012603967, 0.032223101); 4 vanishing moments, support [0, 7], nearly linear phase` |
+| 42200 | `0xE21D` | `266349db` | `Row` | `Symlets sym2, sym3` | `sym2 = db2 and sym3 = db3 (the root choice gives the same filter up to reversal for p = 2, 3); differences start at p = 4` |
+| 42201 | `0xE21E` | `09bb939e` | `Row` | `Coiflet condition (L = 2*p)` | `psi has 2*p vanishing moments and phi has vanishing moments of order 1..2*p - 1: integral t**l phi(t) dt = 0 for l = 1..2*p - 1 (with integral phi = 1); filter length 6*p` |
+| 42202 | `0xE21F` | `ec4d7b65` | `Row` | `Coiflet coif1 closed form` | `h = ((sqrt(7) - 3), (1 - sqrt(7)), (14 - 2*sqrt(7)), (14 + 2*sqrt(7)), (5 + sqrt(7)), (1 - sqrt(7)))/(16*sqrt(2)); numerically (-0.015655728, -0.072732620, 0.384864847, 0.852572020, 0.337897662, -0.072732620); 2 vanishing moments of psi` |
+| 42203 | `0xE220` | `8a9e45cd` | `Row` | `Coiflet coif1 moment check` | `sum_k k**l h_k for l = 0, 1, 2 equals sqrt(2), 3*sqrt(2), 9*sqrt(2) in this indexing (the shifted-moment relation sum (k - t0)**l h_k = 0 with t0 = 3 for l = 1,2)` |
+| 42204 | `0xE221` | `8755ae94` | `Row` | `Coiflet vs Daubechies support` | `at equal number of psi vanishing moments p, coiflet support is 3p - 1 versus 2p - 1 for Daubechies; the gain is interpolatory behaviour: scaling coefficients approximate samples f(k/2**j)/2**(j/2) with error O(2**(-j*L))` |
+| | | | | **Biorthogonal wavelets** | |
+| 42205 | `0xE222` | `f9ecdcfe` | `Row` | `biorthogonality condition` | `m0(w)*conj(m0_tilde(w)) + m0(w + pi)*conj(m0_tilde(w + pi)) = 1; dual filters h, h_tilde; synthesis wavelet filter g_k = (-1)**k h_tilde_(1-k), analysis wavelet filter g_tilde_k = (-1)**k h_(1-k)` |
+| 42206 | `0xE223` | `ca104088` | `Row` | `biorthogonal perfect reconstruction (polyphase)` | `H_p(z) * G_p~(z)' = I for the polyphase matrix pair (det H_p(z) = c*z**(-d)); equivalently alias cancellation plus distortion-free conditions of a two-channel filter bank` |
+| 42207 | `0xE224` | `d8ce7dcc` | `Row` | `Cohen-Daubechies-Feauveau construction` | `for each A there is a unique Q_A of degree A - 1 with (1 - X/2)**A * Q_A(X) + (X/2)**A * Q_A(2 - X) = 1; factor Q_A = q_prim * q_dual, then a(Z) = 2*Z**d * ((1 + Z)/2)**A * q(1 - (Z + 1/Z)/2)` |
+| 42208 | `0xE225` | `e550aeb6` | `Row` | `CDF Q_A for A = 2` | `Q_2(X) = 1 + X, factor q_prim = 1, q_dual = 1 + X: gives the LeGall 5/3 wavelet (primal scaling function = hat function)` |
+| 42209 | `0xE226` | `e750b1dc` | `Row` | `CDF Q_A for A = 4` | `Q_4(X) = 1 + 2*X + (5/2)*X**2 + (5/2)*X**3, one real root, quadratic times linear factor 1 - c*X: gives the 9/7 CDF wavelet (JPEG 2000 lossy)` |
+| 42210 | `0xE227` | `cdb9ab06` | `Row` | `LeGall 5/3 filters` | `analysis low-pass (-1/8, 1/4, 3/4, 1/4, -1/8) (sum 1, DC gain 1); analysis high-pass (-1/2, 1, -1/2); synthesis low (1/2, 1, 1/2); both symmetric` |
+| 42211 | `0xE228` | `2e70c2e8` | `Row` | `LeGall 5/3 integer lifting (JPEG 2000 reversible)` | `d_n = x_(2n+1) - floor((x_(2n) + x_(2n+2))/2); s_n = x_(2n) + floor((d_(n-1) + d_n + 2)/4); exactly invertible in integer arithmetic` |
+| 42212 | `0xE229` | `86b19452` | `Row` | `CDF 9/7 analysis low-pass (sum 1)` | `(0.026748757, -0.016864118, -0.078223267, 0.266864118, 0.602949018, 0.266864118, -0.078223267, -0.016864118, 0.026748757) (centre tap 0.602949018); high-pass of the dual has 4 vanishing moments` |
+| 42213 | `0xE22A` | `3bd42ae1` | `Row` | `CDF 9/7 lifting constants` | `alpha = -1.586134342, beta = -0.052980119, gamma = 0.882911076, delta = 0.443506852, K = 1.230174105: x_odd += alpha*(x_even neighbours); x_even += beta*(odd neighbours); x_odd += gamma*(...); x_even += delta*(...); low-pass scaled by 1/K, high-pass by K` |
+| 42214 | `0xE22B` | `354af9b8` | `Row` | `9/7 vanishing moments` | `primal wavelet has 4 and dual wavelet 4 vanishing moments (factor choice 4,4 rather than the trivial 6,2 of the same length)` |
+| 42215 | `0xE22C` | `999bc0a6` | `Row` | `spline biorthogonal family (CDF with q_prim = 1)` | `primal scaling function is the cardinal B-spline of order A - 1 (hat function for A = 2), the dual generator has the maximal smoothness for its length; all filters symmetric, linear phase` |
+| 42216 | `0xE22D` | `76f725d5` | `Row` | `lifting factorization theorem (Daubechies-Sweldens)` | `every finite biorthogonal wavelet filter bank factors into a finite number of elementary lifting (predict/update) steps and one diagonal scaling, polyphase matrix of determinant 1` |
+| 42217 | `0xE22E` | `4fc0d8d7` | `Row` | `lifting step structure` | `predict d_n = x_(2n+1) - P(x_even); update s_n = x_(2n) + U(d); inverse by reversing the order and signs; cost per step one add and one multiply per output sample` |
+| 42218 | `0xE22F` | `e5a49f30` | `Row` | `Haar as lifting` | `d = x_odd - x_even; s = x_even + d/2 (mean preserving); unnormalized Haar` |
+| | | | | **Fast wavelet transform (Mallat algorithm)** | |
+| 42219 | `0xE230` | `07793778` | `Row` | `decomposition recursion` | `a_(j+1)[k] = sum_n h[n - 2*k] a_j[n]; d_(j+1)[k] = sum_n g[n - 2*k] a_j[n]; filtering with downsampling by 2` |
+| 42220 | `0xE231` | `7510b00f` | `Row` | `reconstruction recursion` | `a_j[n] = sum_k h[n - 2*k] a_(j+1)[k] + sum_k g[n - 2*k] d_(j+1)[k]; upsampling by 2 and filtering (orthonormal case)` |
+| 42221 | `0xE232` | `8ce10017` | `Row` | `Mallat transform cost` | `total cost at most 2*L*N multiply-adds for a signal of length N and filters of length L (linear in N): geometric sum N + N/2 + N/4 + ...` |
+| 42222 | `0xE233` | `da7f65d4` | `Row` | `discrete wavelet orthonormal matrix` | `the J-level DWT with periodized boundaries is an orthogonal N x N matrix (N = 2**J0 length); Parseval sum \|x\|**2 = sum a_J**2 + sum_j sum d_j**2` |
+| 42223 | `0xE234` | `6f307023` | `Row` | `stationary (undecimated, a trous) wavelet transform` | `filters h_j, g_j with 2**j - 1 zeros inserted; translation invariant; redundancy J + 1 coefficients per sample; frame, not orthonormal basis` |
+| 42224 | `0xE235` | `d1cb30b8` | `Row` | `wavelet packet decomposition` | `split both a and d recursively; full binary tree of depth J has A_J admissible orthonormal bases with A_0 = 1, A_(J+1) = A_J**2 + 1 (A_1 = 2, A_2 = 5, A_3 = 26, A_4 = 677)` |
+| 42225 | `0xE236` | `1495705b` | `Row` | `best-basis algorithm (Coifman-Wickerhauser)` | `minimize an additive cost (entropy -sum p_i log p_i, p_i = \|c_i\|**2/\|\|c\|\|**2) over the packet tree by bottom-up comparison; cost O(N log N)` |
+| 42226 | `0xE237` | `94f45f3a` | `Row` | `best M-term wavelet approximation` | `f in the Sobolev space H**s(R) with a wavelet of regularity and more than s vanishing moments: \|\|f - f_M\|\|_2 <= C * M**(-s) * \|\|f\|\|_(H**s), f_M keeps the M largest wavelet coefficients` |
+| 42227 | `0xE238` | `94a23c19` | `Row` | `Donoho-Johnstone universal threshold` | `lambda = sigma * sqrt(2*log N) for hard/soft thresholding of i.i.d. N(0, sigma**2) noise in orthonormal wavelet coefficients; risk within a factor (2*log N + 1) of the ideal` |
+| 42228 | `0xE239` | `1a4479fe` | `Row` | `soft thresholding rule` | `eta_lambda(c) = sign(c) * max(\|c\| - lambda, 0) (prox of lambda*\|c\|); hard thresholding c * 1[\|c\| > lambda]` |
+| 42229 | `0xE23A` | `97f812b8` | `Row` | `noise estimate by median` | `sigma_hat = median(\|d_1[k]\|)/0.6745 (finest-scale detail coefficients; 0.6745 = Phi**(-1)(3/4) of the standard normal)` |
+
+
+### Part P353 — Continuous wavelet families, spline and band-limited orthonormal wavelets, geometric multiscale transforms  (leaves 42230..42269)
+
+
+#### P353.C01 Continuous wavelet families with their Fourier-side forms and constants, orthonormal wavelets with closed-form spectra, wavelet frames and directional multiscale systems (F f(w) = integral f(t) e**(-i*w*t) dt; psi_(a,b)(t) = a**(-1/2) psi((t - b)/a) unless stated; constants checked numerically where marked)  (leaves 42230..42269, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Continuous wavelet families** | |
+| 42230 | `0xE23B` | `417c113c` | `Row` | `Gaussian-derivative (DOG) family, order m` | `psi_m(t) = ((-1)**(m+1)/sqrt(Gamma(m + 1/2))) * d**m/dt**m e**(-t**2/2); Psi_m(w) = (-1)**(m+1) * i**m * sqrt(2*pi/Gamma(m + 1/2)) * w**m * e**(-w**2/2) (m = 2 is the Marr or Mexican-hat wavelet)` |
+| 42231 | `0xE23C` | `21dc6fca` | `Row` | `DOG admissibility constant` | `C_psi = integral \|Psi(w)\|**2/\|w\| dw = 2*pi*Gamma(m)/Gamma(m + 1/2): m = 1 gives 7.0898, m = 2 gives 4.7265, m = 3 gives 3.7812 (quadrature checked)` |
+| 42232 | `0xE23D` | `ec3883eb` | `Row` | `DOG number of vanishing moments` | `exactly m (and Psi(w) ~ w**m at w = 0); the Fourier peak is at w = sqrt(m) and the Fourier wavelength at scale s is 2*pi*s/sqrt(m + 1/2) (Torrence-Compo definition)` |
+| 42233 | `0xE23E` | `32bb3f85` | `Row` | `Morlet wavelet with admissibility correction` | `psi(t) = pi**(-1/4) * (e**(i*w0*t) - e**(-w0**2/2)) * e**(-t**2/2); the correction has size e**(-w0**2/2) = 3.7e-6 (w0 = 5), 1.5e-8 (w0 = 6), 1.3e-14 (w0 = 8), negligible for w0 >= 5` |
+| 42234 | `0xE23F` | `7dffbf1b` | `Row` | `Morlet Fourier wavelength` | `scale s corresponds to Fourier period lambda = 4*pi*s/(w0 + sqrt(2 + w0**2)); w0 = 6 gives lambda = 1.0330*s (Torrence-Compo)` |
+| 42235 | `0xE240` | `88bc7c4a` | `Row` | `complex Morlet (Gabor) wavelet, bandwidth fb and centre fc` | `psi(t) = (pi*fb)**(-1/2) * e**(2*pi*i*fc*t) * e**(-t**2/fb); Psi(f) = e**(-pi**2*fb*(f - fc)**2) (frequency f in cycles); \|\|psi\|\|_2**2 = 1/sqrt(2*pi*fb) (the convention is not unit norm)` |
+| 42236 | `0xE241` | `bf61863c` | `Row` | `complex Shannon wavelet` | `psi(t) = sqrt(fb) * sinc(fb*t) * e**(2*pi*i*fc*t) with sinc(x) = sin(pi*x)/(pi*x); Psi(f) = (1/sqrt(fb)) * 1[\|f - fc\| <= fb/2]; \|\|psi\|\|_2 = 1` |
+| 42237 | `0xE242` | `04562ad2` | `Row` | `Paul wavelet of order m (Poisson/Cauchy wavelet up to normalization)` | `psi(t) = (2**m * i**m * m!/sqrt(pi*(2*m)!)) * (1 - i*t)**(-(m + 1)); Psi(w) = (2**m/sqrt(m*(2*m - 1)!)) * w**m * e**(-w) for w > 0, 0 for w <= 0 (analytic, \|\|Psi\|\|_2 = 1 in dw; peak at w = m; Fourier wavelength 4*pi*s/(2*m + 1))` |
+| 42238 | `0xE243` | `34bfc604` | `Row` | `generalized Morse wavelets (beta, gamma)` | `Psi(w) = U(w) * a_(beta,gamma) * w**beta * e**(-w**gamma) for w > 0 (U unit step); peak frequency w_p = (beta/gamma)**(1/gamma); gamma = 1 gives the Paul wavelet, gamma = 3 the near-symmetric Airy wavelets, gamma = 2 the analytic Gaussian-like family` |
+| 42239 | `0xE244` | `c568e60c` | `Row` | `Hermitian wavelets (Hermite-Gaussian)` | `psi_n(t) = (-1)**n * d**n/dt**n e**(-t**2/2) = He_n(t) * e**(-t**2/2) with probabilists' Hermite polynomial He_n; same as the DOG order n (up to normalization)` |
+| 42240 | `0xE245` | `879e7f21` | `Row` | `Mexican hat in R**2 (Marr)` | `psi(x) = (1/(pi*sigma**4)) * (1 - \|x\|**2/(2*sigma**2)) * e**(-\|x\|**2/(2*sigma**2)) (negative Laplacian of a Gaussian, isotropic, zero mean)` |
+| 42241 | `0xE246` | `f65a19b8` | `Row` | `wavelet transform of a Dirac mass` | `for f = delta(t - t0): W f(a, b) = a**(-1/2) * conj(psi((t0 - b)/a)), a copy of the wavelet shrinking with a (cone of influence \|b - t0\| <= C*a)` |
+| 42242 | `0xE247` | `0a7732ab` | `Row` | `self-similarity of the CWT` | `f(lambda*t) = lambda**alpha * f(t) (homogeneous of degree alpha) implies W f(lambda*a, lambda*b) = lambda**(alpha + 1/2) * W f(a, b) for the L2-normalized wavelet` |
+| 42243 | `0xE248` | `22680cc3` | `Row` | `wavelet transform of a pure tone` | `f(t) = e**(i*w*t) with analytic psi gives W f(a, b) = sqrt(a) * conj(Psi(a*w)) * e**(i*w*b) (up to the transform sign convention); the modulus peaks at the scale a = w_p/w` |
+| 42244 | `0xE249` | `280d7208` | `Row` | `Jaffard Lipschitz criterion` | `if f is Lipschitz alpha at t0 (0 < alpha < number of vanishing moments) then \|W f(a, b)\| <= A * a**(alpha + 1/2) * (1 + \|b - t0\|/a)**alpha in a neighbourhood; the converse holds uniformly (Jaffard 1989)` |
+| 42245 | `0xE24A` | `47efb0b1` | `Row` | `wavelet modulus maxima` | `the local extrema of \|W f(a, .)\| along scale lines converging to t0 as a -> 0 characterize singularities; slope of log\|W f\| against log a equals alpha + 1/2 (Mallat-Hwang)` |
+| 42246 | `0xE24B` | `51c30e99` | `Row` | `Heisenberg cell of psi_(a,b)` | `time spread a*sigma_t, frequency spread sigma_w/a around w_0/a: the cell area sigma_t*sigma_w >= 1/2 is scale independent (constant-Q analysis, Q = w_0/sigma_w fixed)` |
+| | | | | **Band-limited and spline orthonormal wavelets** | |
+| 42247 | `0xE24C` | `4b4e9063` | `Row` | `Meyer auxiliary function` | `nu(x) = 0 for x <= 0, x**4*(35 - 84*x + 70*x**2 - 20*x**3) for 0 <= x <= 1, 1 for x >= 1; satisfies nu(x) + nu(1 - x) = 1 and is C**3 (identity checked numerically)` |
+| 42248 | `0xE24D` | `dcab8a80` | `Row` | `Meyer scaling function (Fourier side)` | `Phi(w) = (2*pi)**(-1/2) for \|w\| <= 2*pi/3; (2*pi)**(-1/2) * cos((pi/2)*nu(3*\|w\|/(2*pi) - 1)) for 2*pi/3 <= \|w\| <= 4*pi/3; 0 otherwise; sum_k 2*pi*\|Phi(w + 2*pi*k)\|**2 = 1 (checked)` |
+| 42249 | `0xE24E` | `bb6d7995` | `Row` | `Meyer wavelet (Fourier side)` | `Psi(w) = (2*pi)**(-1/2) * e**(i*w/2) * sin((pi/2)*nu(3*\|w\|/(2*pi) - 1)) for 2*pi/3 <= \|w\| <= 4*pi/3, and (2*pi)**(-1/2) * e**(i*w/2) * cos((pi/2)*nu(3*\|w\|/(4*pi) - 1)) for 4*pi/3 <= \|w\| <= 8*pi/3; \|\|Psi\|\|_2 = 1 (checked)` |
+| 42250 | `0xE24F` | `ea96481d` | `Row` | `Meyer wavelet regularity` | `psi is C**infinity with faster than polynomial decay (but not compactly supported in time), Fourier transform compactly supported in 2*pi/3 <= \|w\| <= 8*pi/3` |
+| 42251 | `0xE250` | `c1369da6` | `Row` | `compact support versus smoothness` | `there is no orthonormal wavelet basis with psi both compactly supported and C**infinity (Daubechies: smoothness of compactly supported wavelets grows linearly with support length, never infinite)` |
+| 42252 | `0xE251` | `09a4a3e9` | `Row` | `Battle-Lemarie scaling function of spline order m` | `Phi(w) = (sin(w/2)/(w/2))**(m + 1) / sqrt(sum_(k in Z) (sin(w/2 + pi*k)/(w/2 + pi*k))**(2*m + 2)) (orthonormalized cardinal B-spline of degree m; shifts orthonormal by construction)` |
+| 42253 | `0xE252` | `7c22f86d` | `Row` | `Battle-Lemarie special cases` | `m = 0 gives the Haar scaling function (denominator = 1); m = 1 gives the Franklin system (orthonormal piecewise linear, C**0); degree m splines give C**(m-1) wavelets with exponential decay` |
+| 42254 | `0xE253` | `9e9d3cb4` | `Row` | `Stromberg wavelet` | `orthonormal spline wavelet with knots at half integers built from the semi-orthogonal splines, continuous splines of degree m, exponential decay; first example of a smooth orthonormal wavelet basis` |
+| 42255 | `0xE254` | `476cd6ab` | `Row` | `semi-orthogonal spline wavelets (Chui-Wang)` | `scaling function the cardinal B-spline N_m, wavelet psi_m(t) = sum_k q_k N_m(2*t - k) of minimal support [0, 2*m - 1]; orthogonal across scales but not within a scale (needs dual functions)` |
+| 42256 | `0xE255` | `18e5f6d4` | `Row` | `cardinal B-spline refinement` | `N_m(t) = sum_(k=0..m) 2**(1 - m) * binomial(m, k) * N_m(2*t - k) (B-spline of order m, support [0, m]); its filter is ((1 + z)/2)**m up to normalization` |
+| 42257 | `0xE256` | `0712769d` | `Row` | `cardinal B-spline Fourier transform` | `F N_m(w) = ((1 - e**(-i*w))/(i*w))**m = e**(-i*m*w/2) * (sin(w/2)/(w/2))**m` |
+| | | | | **Frames and multi-dimensional wavelets** | |
+| 42258 | `0xE257` | `3dc1a7e1` | `Row` | `wavelet frame inequality` | `A * \|\|f\|\|**2 <= sum_(j,k) \|<f, psi_(j,k)>\|**2 <= B * \|\|f\|\|**2; tight if A = B, then f = (1/A) * sum <f, psi_(j,k)> psi_(j,k)` |
+| 42259 | `0xE258` | `99ecc375` | `Row` | `frame algorithm (Daubechies)` | `f = (2/(A + B)) * sum_n <f, psi_n> psi_n + R*f with \|\|R\|\| <= (B - A)/(B + A) < 1; iterating converges geometrically with rate (B - A)/(B + A)` |
+| 42260 | `0xE259` | `057de3f9` | `Row` | `separable 2D wavelets` | `one scaling phi(x)*phi(y) and three wavelets phi(x)*psi(y) (horizontal detail), psi(x)*phi(y) (vertical), psi(x)*psi(y) (diagonal); in R**d there are 2**d - 1 wavelets per scale` |
+| 42261 | `0xE25A` | `a2cf819f` | `Row` | `2D Mallat decomposition` | `LL, LH, HL, HH bands from separable filters; each level reduces the number of LL samples by a factor 4; Parseval holds for orthonormal wavelets` |
+| 42262 | `0xE25B` | `1f693b66` | `Row` | `non-separable quincunx wavelets` | `dilation matrix D = [[1, 1], [1, -1]] with det = -2; one wavelet per scale (2 - 1)` |
+| 42263 | `0xE25C` | `6b954beb` | `Row` | `ridgelet transform` | `R f(a, u, b) = integral f(x) * a**(-1/2) * psi((u.x - b)/a) dx for u in S**(d-1): a 1D wavelet transform of the Radon projections; efficient for ridge functions and straight-line singularities` |
+| 42264 | `0xE25D` | `744aa589` | `Row` | `curvelet parabolic scaling` | `at scale 2**(-j) a curvelet has length about 2**(-j/2) and width 2**(-j) (width = length**2), with orientation spacing 2**(-j/2)` |
+| 42265 | `0xE25E` | `450c6bb7` | `Row` | `curvelet approximation rate (Candes-Donoho)` | `for f piecewise C**2 with C**2 edges the best M-term curvelet approximation obeys \|\|f - f_M\|\|_2**2 <= C*M**(-2)*(log M)**3, versus M**(-1) for wavelets and the optimal rate M**(-2) up to the log factor` |
+| 42266 | `0xE25F` | `db45e49e` | `Row` | `shearlet system` | `psi_(a,s,t)(x) = a**(-3/4) * psi(A_a**(-1) * S_s**(-1) * (x - t)) with A_a = diag(a, sqrt(a)), S_s = [[1, s], [0, 1]]; a in (0, 1], s in R, t in R**2; parabolic dilation plus shear` |
+| 42267 | `0xE260` | `1e1c4e8e` | `Row` | `shearlet transform of an edge` | `the shearlet coefficients of a cartoon-like function decay like a**(3/4) as a -> 0 at an edge point with the shear s matching the normal direction, and faster than any power of a away from the edge or at the wrong shear (Kutyniok-Labate): location and orientation detection` |
+| 42268 | `0xE261` | `7b316ace` | `Row` | `steerable pyramid` | `oriented band-pass subbands with the directional steering property f_theta = sum_j k_j(theta) f_(theta_j) for a finite number of basis filters (Freeman-Adelson); overcomplete` |
+| 42269 | `0xE262` | `591d7e7f` | `Row` | `Gabor filter in 2D` | `g(x, y) = e**(-(x'**2 + gamma**2 * y'**2)/(2*sigma**2)) * cos(2*pi*x'/lambda + psi), x' = x*cos(theta) + y*sin(theta), y' = -x*sin(theta) + y*cos(theta)` |
+
+
+### Part P354 — Analog filter prototypes: Butterworth, Chebyshev, Bessel, elliptic, Legendre, Linkwitz-Riley and second-order sections  (leaves 42270..42328)
+
+
+#### P354.C01 Normalized low-pass prototypes (passband edge or cutoff 1 rad/s unless stated, s = i*w, N = order, t_n the Chebyshev polynomial); coefficients, poles, Q factors, -3 dB frequencies, group delays and ladder values were recomputed numerically  (leaves 42270..42328, 59 leaves)
+
+| ord | pid | key | kind | expression | Formula, value or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Butterworth: coefficients, Q and derivatives** | |
+| 42270 | `0xE263` | `c6f66537` | `Row` | `Butterworth denominator polynomial coefficients` | `B_N(s) = sum_(k=0..N) a_k s**k with a_0 = 1, a_(k+1) = a_k * cos(k*g)/sin((k + 1)*g), g = pi/(2*N); the coefficients are palindromic (a_k = a_(N-k))` |
+| 42271 | `0xE264` | `d3d59b0c` | `Row` | `Butterworth N = 4` | `B_4(s) = s**4 + 2.61313*s**3 + 3.41421*s**2 + 2.61313*s + 1 = (s**2 + 0.76537*s + 1)*(s**2 + 1.84776*s + 1)` |
+| 42272 | `0xE265` | `d4d59c9f` | `Row` | `Butterworth N = 5` | `B_5(s) = s**5 + 3.23607*s**4 + 5.23607*s**3 + 5.23607*s**2 + 3.23607*s + 1 = (s + 1)*(s**2 + 0.61803*s + 1)*(s**2 + 1.61803*s + 1)` |
+| 42273 | `0xE266` | `d5d59e32` | `Row` | `Butterworth N = 6` | `B_6(s) = s**6 + 3.86370*s**5 + 7.46410*s**4 + 9.14162*s**3 + 7.46410*s**2 + 3.86370*s + 1` |
+| 42274 | `0xE267` | `9b7cc347` | `Row` | `Butterworth quadratic factors` | `B_N(s) = prod_(k=1..floor(N/2)) (s**2 + 2*sin((2*k - 1)*pi/(2*N))*s + 1) times (s + 1) if N is odd` |
+| 42275 | `0xE268` | `7b83a3b9` | `Row` | `Butterworth section Q values` | `Q_k = 1/(2*sin((2*k - 1)*pi/(2*N))): N = 4 gives 0.5412 and 1.3066; N = 5 gives 0.6180 and 1.6180 (plus a real pole); N = 6 gives 0.5176, 0.7071, 1.9319` |
+| 42276 | `0xE269` | `0b726973` | `Row` | `Butterworth group delay at DC` | `tau(0) = 1/(w_c*sin(pi/(2*N))): N = 2: 1.4142, N = 3: 2, N = 4: 2.6131, N = 5: 3.2361, N = 6: 3.8637 (in units 1/w_c)` |
+| 42277 | `0xE26A` | `a2accf63` | `Row` | `Butterworth corner slope` | `d/d(ln x) of 10*log10(1 + x**(2*N)) at x = w/w_c = 1 equals 10*N/ln(10) = 4.343*N dB per e-fold = 3.0103*N dB/octave at the cutoff (half of the asymptotic 6.0206*N dB/octave)` |
+| 42278 | `0xE26B` | `0941fe68` | `Row` | `Butterworth stopband attenuation at ratio r` | `A(r) = 10*log10(1 + r**(2*N)) dB, approximately 20*N*log10(r) for r >> 1` |
+| 42279 | `0xE26C` | `4a3d3de4` | `Row` | `Butterworth step overshoot` | `N = 2: 4.32 percent (exactly e**(-pi)); N = 3: 8.15 percent; N = 4: 10.83 percent (numerical ODE integration)` |
+| 42280 | `0xE26D` | `f3e0040d` | `Row` | `Butterworth ladder element values` | `g_0 = g_(N+1) = 1 and g_k = 2*sin((2*k - 1)*pi/(2*N)), k = 1..N: N = 3 gives (1, 2, 1); N = 5 gives (0.6180, 1.6180, 2, 1.6180, 0.6180)` |
+| | | | | **Chebyshev type I** | |
+| 42281 | `0xE26E` | `5083bee0` | `Row` | `Chebyshev I ripple parameter` | `passband ripple R dB gives epsilon = sqrt(10**(R/10) - 1) (R = 0.5: 0.34931; R = 1: 0.50885; R = 3: 0.99763); \|H\|**2 ranges between 1/(1 + epsilon**2) and 1 in the passband` |
+| 42282 | `0xE26F` | `ea4f3626` | `Row` | `Chebyshev I poles` | `s_k = -sinh(a)*sin(theta_k) + i*cosh(a)*cos(theta_k), theta_k = (2*k - 1)*pi/(2*N), a = (1/N)*arcsinh(1/epsilon); the poles lie on an ellipse with semi-axes sinh(a) (real) and cosh(a) (imaginary)` |
+| 42283 | `0xE270` | `30664d59` | `Row` | `Chebyshev I DC gain` | `H(0) = 1 for odd N and 1/sqrt(1 + epsilon**2) for even N (the passband ripple starts at its minimum for even N)` |
+| 42284 | `0xE271` | `21244cd5` | `Row` | `Chebyshev I -3 dB frequency` | `w_3dB = cosh((1/N)*arccosh(1/epsilon)) times the ripple edge (valid for epsilon < 1); R = 1 dB: N = 2 gives 1.2176, N = 3 gives 1.0949, N = 4 gives 1.0530` |
+| 42285 | `0xE272` | `5175cdce` | `Row` | `Chebyshev I N = 2, R = 1 dB` | `H(s) = 0.98261/(s**2 + 1.09773*s + 1.10251); pole Q = 0.9565` |
+| 42286 | `0xE273` | `b063058d` | `Row` | `Chebyshev I N = 3, R = 1 dB` | `H(s) = 0.49131/(s**3 + 0.98834*s**2 + 1.23841*s + 0.49131)` |
+| 42287 | `0xE274` | `24bb4f33` | `Row` | `Chebyshev I N = 3, R = 0.5 dB` | `H(s) = 0.71569/(s**3 + 1.25291*s**2 + 1.53490*s + 0.71569)` |
+| 42288 | `0xE275` | `7d2667d0` | `Row` | `Chebyshev I N = 4, R = 1 dB` | `H(s) = 0.24565/(s**4 + 0.95281*s**3 + 1.45392*s**2 + 0.74262*s + 0.27563); section Qs 0.7845 and 3.5590` |
+| 42289 | `0xE276` | `c81deeef` | `Row` | `Chebyshev I pole Q growth` | `the highest pole Q increases rapidly with the ripple and order, e.g. 2.0177 (N = 3, R = 1 dB), 3.5590 (N = 4, R = 1 dB)` |
+| 42290 | `0xE277` | `fa36f5bf` | `Row` | `Chebyshev I ladder element values` | `g_1 = 2*a_1/gamma, g_k = 4*a_(k-1)*a_k/(b_(k-1)*g_(k-1)), a_k = sin((2*k - 1)*pi/(2*N)), b_k = gamma**2 + sin(k*pi/N)**2, beta = ln(coth(R/17.37)), gamma = sinh(beta/(2*N)); g_(N+1) = 1 (N odd) or coth(beta/4)**2 (N even)` |
+| 42291 | `0xE278` | `3466fe87` | `Row` | `Chebyshev I ladder, R = 0.5 dB` | `N = 3: g = (1.5963, 1.0967, 1.5963, 1); N = 4: g = (1.6704, 1.1926, 2.3662, 0.8419, 1.9841)` |
+| 42292 | `0xE279` | `bfcc850b` | `Row` | `Chebyshev I ladder, R = 3 dB` | `N = 3: g = (3.3489, 0.7117, 3.3489, 1)` |
+| 42293 | `0xE27A` | `7eb18d6b` | `Row` | `Chebyshev I ladder, R = 0.1 dB` | `N = 5: g = (1.1468, 1.3712, 1.9750, 1.3712, 1.1468, 1)` |
+| | | | | **Chebyshev type II and Legendre-Papoulis** | |
+| 42294 | `0xE27B` | `cfa47db9` | `Row` | `Chebyshev II zeros` | `s = i*w_s/cos(theta_k), theta_k = (2*k - 1)*pi/(2*N), omitting the term with cos(theta_k) = 0 (odd N): N zeros for even N, N - 1 for odd N, all on the imaginary axis` |
+| 42295 | `0xE27C` | `ac874ef9` | `Row` | `Chebyshev II poles` | `s_k = w_s/(-sinh(a)*sin(theta_k) + i*cosh(a)*cos(theta_k)) with a = (1/N)*arcsinh(sqrt(10**(A_s/10) - 1)) (the stopband edge w_s gets the attenuation A_s dB exactly)` |
+| 42296 | `0xE27D` | `6db44dc3` | `Row` | `Chebyshev II checks` | `N = 3, A_s = 40 dB: zeros at +-1.1547*i (w_s = 1), \|H(i*1)\| = -40 dB, DC gain 1; N = 4, A_s = 60 dB: zeros at +-1.0824*i and +-2.6131*i, \|H(i*1)\| = -60 dB, -66.02 dB at w = 2 (numerical)` |
+| 42297 | `0xE27E` | `9116b8a1` | `Row` | `Legendre (Papoulis, optimum-L) filter` | `\|H(i*w)\|**2 = 1/(1 + epsilon**2*L_N(w**2)) with L_N(x) monotone and L_N(1) = 1, chosen for the steepest possible slope at the cutoff among monotone all-pole responses` |
+| 42298 | `0xE27F` | `4e208e11` | `Row` | `Papoulis polynomials` | `L_1 = w**2, L_2 = w**4, L_3 = 3*w**6 - 3*w**4 + w**2, L_4 = 6*w**8 - 8*w**6 + 3*w**4 (as polynomials in w; L_N(1) = 1)` |
+| 42299 | `0xE280` | `da7e2da7` | `Row` | `Papoulis monotonicity structure` | `L_3'(w) = 2*w*(3*w**2 - 1)**2 >= 0 and L_4'(w) = 12*w**3*(2*w**2 - 1)**2 >= 0: the derivative has a double zero inside the band (maximally flat turning points)` |
+| | | | | **Bessel-Thomson and Gaussian filters** | |
+| 42300 | `0xE281` | `3acb5d43` | `Row` | `reverse Bessel polynomial recurrence` | `theta_0 = 1, theta_1 = s + 1, theta_n(s) = (2*n - 1)*theta_(n-1)(s) + s**2*theta_(n-2)(s)` |
+| 42301 | `0xE282` | `04ddc83d` | `Row` | `reverse Bessel polynomials theta_4 and theta_5 (explicit)` | `theta_2 = s**2 + 3*s + 3; theta_3 = s**3 + 6*s**2 + 15*s + 15; theta_4 = s**4 + 10*s**3 + 45*s**2 + 105*s + 105; theta_5 = s**5 + 15*s**4 + 105*s**3 + 420*s**2 + 945*s + 945` |
+| 42302 | `0xE283` | `fdce8a83` | `Row` | `reverse Bessel polynomial constant term` | `theta_n(0) = (2*n)!/(2**n * n!) = (2*n - 1)!!: 1, 3, 15, 105, 945 for n = 1..5` |
+| 42303 | `0xE284` | `53734908` | `Row` | `Bessel polynomial closed forms` | `theta_n(s) = s**n * y_n(1/s) with y_n(x) = sum_(k=0..n) ((n + k)!/((n - k)!*k!)) * (x/2)**k, and y_n(x) = sqrt(2/pi) * x**(n + 1/2) * e**x * K_(n + 1/2)(x) (K modified Bessel of the second kind)` |
+| 42304 | `0xE285` | `0b56d166` | `Row` | `Bessel filter transfer function` | `H(s) = theta_n(0)/theta_n(s) with unit delay normalization: group delay at DC equals 1 s and the first n - 1 even derivatives of the delay vanish (maximally flat delay)` |
+| 42305 | `0xE286` | `0376b961` | `Row` | `Bessel filter -3 dB frequency (unit-delay normalization)` | `n = 2: 1.3617 rad/s; n = 3: 1.7557; n = 4: 2.1139; n = 5: 2.4274 (numerical, group delay at 0 = 1 checked)` |
+| 42306 | `0xE287` | `3c789521` | `Row` | `Bessel second-order section` | `n = 2: theta_2 = s**2 + 3*s + 3 gives w_0 = sqrt(3), Q = 1/sqrt(3) = 0.5774 (unit-delay normalization); damping 1/(2*Q) = 0.866 gives a step overshoot e**(-pi*0.866/0.5) = 0.43 percent` |
+| 42307 | `0xE288` | `132aa2ea` | `Row` | `Bessel step overshoot` | `n = 2: 0.433 percent; n = 3: 0.754 percent; n = 4: 0.835 percent (numerical), versus 4.3, 8.1 and 10.8 percent for Butterworth of the same order; the price is a slow magnitude roll-off` |
+| 42308 | `0xE289` | `afd57db0` | `Row` | `Gaussian filter` | `H(f) = exp(-(ln 2/2)*(f/f_3)**2) with f_3 the -3 dB frequency; impulse response Gaussian of standard deviation sigma_t = sqrt(ln 2)/(2*pi*f_3) = 0.1325/f_3` |
+| 42309 | `0xE28A` | `8137dcbc` | `Row` | `Gaussian filter rise time` | `10-90 percent rise time t_r = 2*1.28155*sigma_t = 0.3396/f_3, no overshoot, step response (1 + erf(t/(sqrt(2)*sigma_t)))/2` |
+| 42310 | `0xE28B` | `67e522e8` | `Row` | `first-order low-pass rise time` | `RC low-pass: t_r(10-90) = ln(9)*R*C = 2.197*R*C and t_r*f_3 = ln(9)/(2*pi) = 0.3497 (the rule of thumb t_r*B = 0.35)` |
+| 42311 | `0xE28C` | `53e77974` | `Row` | `cascade of N identical first-order sections` | `H = (1 + s/w_0)**(-N): w_3dB = w_0*sqrt(2**(1/N) - 1) (shrinkage factor 1, 0.6436, 0.5098 for N = 1, 2, 3)` |
+| | | | | **Elliptic (Cauer) filter** | |
+| 42312 | `0xE28D` | `05f2dd1c` | `Row` | `elliptic rational function property` | `R_N(xi, x) is a rational function of degree N with \|R_N\| <= 1 and N + 1 equal extrema +-1 on \|x\| <= 1, R_N(xi, 1) = 1, R_N(xi, xi) = L, and \|R_N\| >= L for \|x\| >= xi (equiripple in both bands)` |
+| 42313 | `0xE28E` | `ccdecf30` | `Row` | `elliptic discrimination and selectivity` | `L = sqrt((10**(A_s/10) - 1)/(10**(A_p/10) - 1)) and xi = w_s/w_p; for a minimal order N the degree equation holds` |
+| 42314 | `0xE28F` | `915b3afd` | `Row` | `elliptic degree equation` | `N = K(1/xi)*K'(1/L)/(K'(1/xi)*K(1/L)) with K the complete elliptic integral of the first kind and K'(k) = K(sqrt(1 - k**2)); the order is the ceiling of the right side for given specifications` |
+| 42315 | `0xE290` | `fdcf7a90` | `Row` | `elliptic filter special limits` | `as the stopband ripple tends to zero the elliptic filter tends to Chebyshev type I; as the passband ripple tends to zero it tends to Chebyshev type II; as both tend to zero it tends to Butterworth` |
+| 42316 | `0xE291` | `65a9f996` | `Row` | `elliptic minimal order` | `for given (A_p, A_s, xi) the elliptic filter attains the minimum possible order among all filters with rational squared magnitude of that degree (Cauer optimality)` |
+| 42317 | `0xE292` | `769bcb80` | `Row` | `elliptic filter complete elliptic integral by AGM` | `K(k) = pi/(2*AGM(1, sqrt(1 - k**2))); K'(k)/K(k) = ratio used for the nome q = exp(-pi*K'/K) in the pole computation` |
+| 42318 | `0xE293` | `69f995a5` | `Row` | `elliptic filter pole and zero count` | `N poles in the left half-plane (one real pole if N is odd) and N finite imaginary-axis zeros (N - 1 zeros if N is odd, plus a zero at infinity)` |
+| | | | | **Second-order sections and crossover filters** | |
+| 42319 | `0xE294` | `dd8117b8` | `Row` | `second-order low-pass` | `H(s) = w_0**2/(s**2 + (w_0/Q)*s + w_0**2); DC gain 1; group delay at DC 1/(Q*w_0)` |
+| 42320 | `0xE295` | `cf50e755` | `Row` | `second-order low-pass magnitude peak` | `for Q > 1/sqrt(2) the response peaks at w_p = w_0*sqrt(1 - 1/(2*Q**2)) with \|H\|_max = Q/sqrt(1 - 1/(4*Q**2)) (Q = 1.2: peak at 0.8079*w_0, gain 1.3200; Q = 3: 3.0426); no peak for Q <= 1/sqrt(2)` |
+| 42321 | `0xE296` | `3e4dc398` | `Row` | `second-order low-pass -3 dB frequency` | `w_3dB = w_0*sqrt((1 - 1/(2*Q**2)) + sqrt((1 - 1/(2*Q**2))**2 + 1)): Q = 0.8: 1.1146*w_0; Q = 1.2: 1.3590*w_0; Q = 1/sqrt(2): w_0 exactly` |
+| 42322 | `0xE297` | `188b374f` | `Row` | `second-order band-pass` | `H(s) = (w_0/Q)*s/(s**2 + (w_0/Q)*s + w_0**2); peak gain 1 at w_0; -3 dB bandwidth w_0/Q exactly (w_2 - w_1 = w_0/Q, w_1*w_2 = w_0**2)` |
+| 42323 | `0xE298` | `48a25614` | `Row` | `second-order notch and all-pass` | `notch (s**2 + w_0**2)/(s**2 + (w_0/Q)*s + w_0**2); all-pass (s**2 - (w_0/Q)*s + w_0**2)/(s**2 + (w_0/Q)*s + w_0**2) with \|H\| = 1 and group delay 2/(Q*w_0) at DC` |
+| 42324 | `0xE299` | `2b32f553` | `Row` | `Sallen-Key unity-gain low-pass` | `H = 1/(R1*R2*C1*C2*s**2 + C2*(R1 + R2)*s + 1) (C2 to ground): w_0 = 1/sqrt(R1*R2*C1*C2), Q = sqrt(R1*R2*C1*C2)/(C2*(R1 + R2)); equal resistors give Q = (1/2)*sqrt(C1/C2)` |
+| 42325 | `0xE29A` | `5f17b8af` | `Row` | `Linkwitz-Riley 2nd order` | `low-pass 1/(s + 1)**2, high-pass s**2/(s + 1)**2 (Q = 1/2); the low-pass minus the high-pass is the all-pass (1 - s)/(1 + s); crossover level -6 dB` |
+| 42326 | `0xE29B` | `ca2eec77` | `Row` | `Linkwitz-Riley 4th order` | `low-pass 1/(s**2 + sqrt(2)*s + 1)**2 (a squared 2nd-order Butterworth), high-pass s**4/(s**2 + sqrt(2)*s + 1)**2; the sum is the all-pass (s**2 - sqrt(2)*s + 1)/(s**2 + sqrt(2)*s + 1) with unit magnitude; each branch is -6.02 dB at the crossover (checked numerically)` |
+| 42327 | `0xE29C` | `53a395ce` | `Row` | `Linkwitz-Riley construction` | `LR(2*m) is the square of the m-th order Butterworth response; for LR4 the sum low-pass + high-pass is all-pass, for LR2 it is the difference low-pass - high-pass (high-pass polarity inverted)` |
+| 42328 | `0xE29D` | `5805cd19` | `Row` | `rise time of cascaded stages` | `for non-overshooting, nearly Gaussian stages t_r(total) = sqrt(sum_i t_(r,i)**2) (root-sum-square rule, exact in the Gaussian limit)` |
+
+
+### Part P355 — Digital biquads, spectral transformations, comb, Dc-blocking and fractional-delay filters  (leaves 42329..42355)
+
+
+#### P355.C01 Digital second-order sections H(z) = (b0 + b1 z**(-1) + b2 z**(-2))/(a0 + a1 z**(-1) + a2 z**(-2)) in the audio-Eq cookbook (Bristow-Johnson) parametrization: w0 = 2*pi*f0/fs, alpha = sin(w0)/(2*Q), c = cos(w0); every gain statement below was verified by evaluating H(e**(i*w)) numerically  (leaves 42329..42355, 27 leaves)
+
+| ord | pid | key | kind | expression | Coefficients and gains |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Cookbook biquads** | |
+| 42329 | `0xE29E` | `d78f6cf3` | `Row` | `biquad low-pass` | `b = ((1 - c)/2, 1 - c, (1 - c)/2), a = (1 + alpha, -2*c, 1 - alpha); H(1) = 1 (DC), H(-1) = 0, \|H(e**(i*w0))\| = Q` |
+| 42330 | `0xE29F` | `d39ada3f` | `Row` | `biquad high-pass` | `b = ((1 + c)/2, -(1 + c), (1 + c)/2), a as above; H(-1) = 1 (Nyquist), H(1) = 0, \|H(e**(i*w0))\| = Q` |
+| 42331 | `0xE2A0` | `71c32333` | `Row` | `biquad band-pass, constant 0 dB peak` | `b = (alpha, 0, -alpha), a as above; \|H(e**(i*w0))\| = 1, H(1) = H(-1) = 0` |
+| 42332 | `0xE2A1` | `9b24f8f2` | `Row` | `biquad band-pass, constant skirt gain` | `b = (Q*alpha, 0, -Q*alpha) = (sin(w0)/2, 0, -sin(w0)/2), a as above; peak gain Q at w0 (verified), H(1) = H(-1) = 0` |
+| 42333 | `0xE2A2` | `04cc251f` | `Row` | `biquad notch` | `b = (1, -2*c, 1), a as above; exact zeros at e**(+-i*w0), H(1) = H(-1) = 1` |
+| 42334 | `0xE2A3` | `4ca214fc` | `Row` | `biquad all-pass` | `b = (1 - alpha, -2*c, 1 + alpha), a = (1 + alpha, -2*c, 1 - alpha); \|H\| = 1 at every frequency, phase -pi at w0` |
+| 42335 | `0xE2A4` | `25aea844` | `Row` | `peaking EQ, gain dB_gain, A = 10**(dB_gain/40)` | `b = (1 + alpha*A, -2*c, 1 - alpha*A), a = (1 + alpha/A, -2*c, 1 - alpha/A); gain A**2 (= dB_gain dB) exactly at w0 and 0 dB at DC and Nyquist` |
+| 42336 | `0xE2A5` | `9925f88b` | `Row` | `low-shelf (shelf slope S)` | `alpha = (sin(w0)/2)*sqrt((A + 1/A)*(1/S - 1) + 2); b0 = A*((A + 1) - (A - 1)*c + 2*sqrt(A)*alpha), b1 = 2*A*((A - 1) - (A + 1)*c), b2 = A*((A + 1) - (A - 1)*c - 2*sqrt(A)*alpha); a0 = (A + 1) + (A - 1)*c + 2*sqrt(A)*alpha, a1 = -2*((A - 1) + (A + 1)*c), a2 = (A + 1) + (A - 1)*c - 2*sqrt(A)*alpha` |
+| 42337 | `0xE2A6` | `c9ef4448` | `Row` | `low-shelf gains` | `DC gain A**2, Nyquist gain 1, gain A at w0 (the geometric mean, dB_gain/2); verified for +6 dB and -9 dB` |
+| 42338 | `0xE2A7` | `eb4d830f` | `Row` | `high-shelf (shelf slope S)` | `b0 = A*((A + 1) + (A - 1)*c + 2*sqrt(A)*alpha), b1 = -2*A*((A - 1) + (A + 1)*c), b2 = A*((A + 1) + (A - 1)*c - 2*sqrt(A)*alpha); a0 = (A + 1) - (A - 1)*c + 2*sqrt(A)*alpha, a1 = 2*((A - 1) - (A + 1)*c), a2 = (A + 1) - (A - 1)*c - 2*sqrt(A)*alpha; DC gain 1, Nyquist gain A**2` |
+| 42339 | `0xE2A8` | `3c70f4cf` | `Row` | `cookbook bandwidth form` | `alpha = sin(w0)*sinh((ln 2/2)*BW*w0/sin(w0)) with BW the bandwidth in octaves between the -3 dB (or half-dB-gain) points` |
+| 42340 | `0xE2A9` | `fe10f866` | `Row` | `biquad pole location` | `product of pole magnitudes r**2 = a2/a0 = (1 - alpha)/(1 + alpha); for complex poles cos(theta) = -a1/(2*sqrt(a0*a2)) = c/sqrt(1 - alpha**2), poles at r*e**(+-i*theta)` |
+| | | | | **Spectral transformations of IIR designs** | |
+| 42341 | `0xE2AA` | `9b8d117e` | `Row` | `analog low-pass to high-pass` | `s -> w_c/s (cutoff unchanged); poles p -> w_c/p, zeros at infinity move to the origin` |
+| 42342 | `0xE2AB` | `dd0f6a5f` | `Row` | `analog low-pass to band-pass` | `s -> (s**2 + w_1*w_2)/(s*(w_2 - w_1)) for band edges w_1 < w_2: order doubles, geometric centre sqrt(w_1*w_2)` |
+| 42343 | `0xE2AC` | `c7bf8226` | `Row` | `analog low-pass to band-stop` | `s -> s*(w_2 - w_1)/(s**2 + w_1*w_2): order doubles, notch at the geometric centre` |
+| 42344 | `0xE2AD` | `9e0cdbbf` | `Row` | `digital low-pass to low-pass (Constantinides)` | `z**(-1) -> (z**(-1) - a)/(1 - a*z**(-1)) with a = sin((theta - w)/2)/sin((theta + w)/2) (old cutoff theta, new cutoff w); first-order all-pass, maps the unit circle to itself` |
+| 42345 | `0xE2AE` | `0d27e5e9` | `Row` | `digital low-pass to high-pass (Constantinides)` | `z**(-1) -> -(z**(-1) + a)/(1 + a*z**(-1)) with a = -cos((theta + w)/2)/cos((theta - w)/2); the cutoff theta of the prototype lands at the new cutoff w` |
+| | | | | **Resonators, comb and DC-blocking filters** | |
+| 42346 | `0xE2AF` | `68d93392` | `Row` | `digital resonator` | `H(z) = 1/(1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)), poles at r*e**(+-i*w0), r < 1; peak near w0 for r close to 1 and -3 dB bandwidth about 2*(1 - r) rad/sample` |
+| 42347 | `0xE2B0` | `68fb367a` | `Row` | `DC blocker` | `H(z) = (1 - z**(-1))/(1 - R*z**(-1)) with R < 1: zero at z = 1, pole at z = R; -3 dB frequency cos(w_c) = (3 - R**2)/(4 - 2*R), for R = 0.995 this gives w_c = 0.004988, approximately 1 - R` |
+| 42348 | `0xE2B1` | `f57d7af6` | `Row` | `feed-forward comb filter` | `y[n] = x[n] + g*x[n - M]: \|H(e**(i*w))\|**2 = 1 + g**2 + 2*g*cos(M*w); peaks 1 + g at w = 2*pi*k/M, minima 1 - g at w = (2*k + 1)*pi/M; M zeros on the circle \|z\| = \|g\|**(1/M)` |
+| 42349 | `0xE2B2` | `ba1809c5` | `Row` | `feedback comb filter` | `y[n] = x[n] + g*y[n - M]: \|H\|**2 = 1/(1 + g**2 - 2*g*cos(M*w)); peaks 1/(1 - g) at w = 2*pi*k/M (0 < g < 1), M poles on \|z\| = g**(1/M); stable iff \|g\| < 1` |
+| 42350 | `0xE2B3` | `c892b213` | `Row` | `all-pass comb (Schroeder)` | `H(z) = (-g + z**(-M))/(1 - g*z**(-M)) with real \|g\| < 1: \|H(e**(i*w))\| = 1 for all w, M poles on \|z\| = \|g\|**(1/M); the building block of Schroeder reverberators` |
+| 42351 | `0xE2B4` | `df07965d` | `Row` | `notch filter pole-zero placement` | `zeros at e**(+-i*w0), poles at r*e**(+-i*w0): H(z) = (1 - 2*cos(w0)*z**(-1) + z**(-2))/(1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)); 3 dB notch width about 2*(1 - r)` |
+| | | | | **Fractional-delay filters** | |
+| 42352 | `0xE2B5` | `4c07f5eb` | `Row` | `Lagrange fractional delay FIR` | `h[n] = prod_(k=0..N, k != n) (D - k)/(n - k), n = 0..N, for delay D samples; sum_n h[n] = 1 and exact for polynomials up to degree N; N = 3, D = 1.3 gives h = (-0.0595, 0.7735, 0.3315, -0.0455)` |
+| 42353 | `0xE2B6` | `5ae569af` | `Row` | `Thiran first order` | `N = 1: a_1 = -(D - 1)/(D + 1) i.e. H(z) = (a_1 + z**(-1))/(1 + a_1*z**(-1)), delay D = 1.4 gives a_1 = -1/6 (group delay at DC 1.4 verified)` |
+| 42354 | `0xE2B7` | `3da7fe1d` | `Row` | `Thiran second and third order` | `N = 2, D = 2.3: A = 1 - 0.18182*z**(-1) + 0.02748*z**(-2); N = 3, D = 3.4: A = 1 - 0.27273*z**(-1) + 0.07071*z**(-2) - 0.00884*z**(-3) (group delay at DC equals D, verified)` |
+| 42355 | `0xE2B8` | `4af9964b` | `Row` | `Farrow structure` | `h[n; mu] = sum_(m=0..M) c_m[n] * mu**m for fractional offset mu in [0, 1): a bank of fixed FIR sub-filters combined by Horner evaluation in mu; allows time-varying delay without recomputing taps` |
+
+
+### Part P356 — Fir design, linear-phase types, Savitzky-Golay, Nyquist pulses and multirate relations  (leaves 42356..42396)
+
+
+#### P356.C01 Finite-impulse-response design facts (N taps h[0..n-1], order M = N - 1, normalized frequency w in rad/sample); Savitzky-Golay integers were recomputed by exact least squares and the pulse-shaping identities by numerical convolution  (leaves 42356..42396, 41 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear-phase FIR types** | |
+| 42356 | `0xE2B9` | `3986c0f0` | `Row` | `generalized linear phase condition` | `h[n] = +-h[M - n]: H(e**(i*w)) = e**(-i*w*M/2) * A(w) for symmetric h and H = -i * e**(-i*w*M/2) * A(w) for antisymmetric h, with A real; constant group delay M/2 samples` |
+| 42357 | `0xE2BA` | `0113f971` | `Row` | `linear-phase Type I` | `symmetric h, odd length N (M even): A(w) = h[M/2] + 2*sum_(k=1..M/2) h[M/2 - k]*cos(k*w); no forced zeros, all filter shapes possible` |
+| 42358 | `0xE2BB` | `ea715328` | `Row` | `linear-phase Type II` | `symmetric h, even length N (M odd): A(w) = 2*sum_(k=1..N/2) h[N/2 - k]*cos((k - 1/2)*w); forced zero at w = pi (z = -1), so no high-pass or band-stop` |
+| 42359 | `0xE2BC` | `716641b3` | `Row` | `linear-phase Type III` | `antisymmetric h, odd length: A(w) = 2*sum_(k=1..M/2) h[M/2 + k]*sin(k*w); zeros at w = 0 and w = pi; suited to Hilbert transformers and differentiators` |
+| 42360 | `0xE2BD` | `d9713865` | `Row` | `linear-phase Type IV` | `antisymmetric h, even length: A(w) = 2*sum_(k=1..N/2) h[N/2 + k - 1]*sin((k - 1/2)*w); forced zero at w = 0 (z = 1), no low-pass; used for Hilbert transformers and differentiators` |
+| 42361 | `0xE2BE` | `6e6fd875` | `Row` | `zero reciprocity of linear-phase FIR` | `if z0 is a zero then 1/z0 (and conj(z0)) is also a zero: zeros occur in quadruples z0, 1/z0, conj(z0), 1/conj(z0), pairs on the unit circle or real axis` |
+| | | | | **Window-method design and order estimates** | |
+| 42362 | `0xE2BF` | `9b9ffab2` | `Row` | `FIR design target: ideal low-pass impulse response and Gibbs error` | `h_d[n] = sin(w_c*n)/(pi*n) for n != 0 and w_c/pi for n = 0; the truncated (rectangular window) design has a peak passband and stopband error of about 9 percent (21 dB) independent of N (Gibbs)` |
+| 42363 | `0xE2C0` | `c346fb43` | `Row` | `window method peak error and transition width (Oppenheim-Schafer, order M)` | `rectangular -21 dB, Bartlett -25 dB, Hann -44 dB, Hamming -53 dB, Blackman -74 dB peak approximation error; corresponding transition widths about 0.9, 3.05, 3.1, 3.3, 5.5 divided by M (cycles/sample), i.e. 1.8*pi/M, 6.1*pi/M, 6.2*pi/M, 6.6*pi/M, 11*pi/M rad/sample` |
+| 42364 | `0xE2C1` | `0d2d03db` | `Row` | `Kaiser FIR order estimate` | `N - 1 = (A - 7.95)/(2.285*Delta_w) = (A - 7.95)/(14.36*Delta_f/fs) for stopband attenuation A dB and transition width Delta_w rad/sample (Kaiser 1974); beta from the Kaiser design formula` |
+| 42365 | `0xE2C2` | `3ebd0b4b` | `Row` | `Parks-McClellan alternation theorem` | `the unique best weighted Chebyshev approximation by a cosine polynomial with r free coefficients has at least r + 1 extremal frequencies with alternating error signs (equiripple); the Remez exchange iteration finds them` |
+| 42366 | `0xE2C3` | `2354e94a` | `Row` | `Kaiser equiripple order estimate` | `N approximately (-10*log10(delta_p*delta_s) - 13)/(14.6*Delta_f) + 1 with Delta_f the transition width in cycles/sample (Kaiser, equiripple designs)` |
+| 42367 | `0xE2C4` | `790c56f5` | `Row` | `half-band FIR` | `H(w) + H(pi - w) = 1 for the zero-phase response, so h[2*k] = 0 for k != 0 and h[0] = 1/2; ideal h[n] = sin(pi*n/2)/(pi*n) (values 1/2, +-1/pi = 0.3183, 0, -+1/(3*pi) = -0.1061, 0, ...); nearly half the taps vanish` |
+| 42368 | `0xE2C5` | `045a4c9b` | `Row` | `Hilbert transformer FIR (Type III)` | `ideal h[n] = (2/(pi*n))*sin(pi*n/2)**2 = 2/(pi*n) for odd n and 0 for even n, with frequency response -i*sgn(w) on (-pi, pi); realized as an odd-length antisymmetric filter delayed by M/2` |
+| 42369 | `0xE2C6` | `33acba48` | `Row` | `FIR differentiator (Type III or IV)` | `ideal H(w) = i*w for \|w\| < pi: h[n] = cos(pi*n)/n for n != 0 and 0 for n = 0` |
+| 42370 | `0xE2C7` | `c75435b3` | `Row` | `frequency-sampling design` | `choose H[k] at w_k = 2*pi*k/N with Hermitian symmetry and set h = IDFT(H); the response between the samples interpolates by the Dirichlet kernel (typical stopband about -20 dB without transition samples)` |
+| | | | | **Savitzky-Golay filters (least squares polynomial smoothing)** | |
+| 42371 | `0xE2C8` | `8650d3b1` | `Row` | `Savitzky-Golay principle` | `fit a degree-p polynomial to 2*m + 1 points by least squares and take its value (or d-th derivative) at the centre; the result is a fixed FIR filter with c_j symmetric (smoothing) or antisymmetric (odd derivative)` |
+| 42372 | `0xE2C9` | `37b45166` | `Row` | `smoothing, window 5, degree 2 or 3` | `c = (-3, 12, 17, 12, -3)/35 (sum 1; noise variance gain c_0 = 17/35 = 0.4857)` |
+| 42373 | `0xE2CA` | `652b9bb4` | `Row` | `smoothing, window 7, degree 2 or 3` | `c = (-2, 3, 6, 7, 6, 3, -2)/21 (noise gain 7/21 = 1/3)` |
+| 42374 | `0xE2CB` | `8e29e550` | `Row` | `smoothing, window 9, degree 2` | `c = (-21, 14, 39, 54, 59, 54, 39, 14, -21)/231` |
+| 42375 | `0xE2CC` | `6f13daf5` | `Row` | `smoothing, degree 2 closed form (half-width m)` | `c_j = 3*(3*m**2 + 3*m - 1 - 5*j**2)/((2*m + 3)*(2*m + 1)*(2*m - 1)), j = -m..m (for degree 2 and 3 alike)` |
+| 42376 | `0xE2CD` | `dbab20ee` | `Row` | `smoothing noise gain` | `the variance of the smoothed value equals sigma**2 * sum_j c_j**2 = sigma**2 * c_0 (the least-squares hat matrix is idempotent)` |
+| 42377 | `0xE2CE` | `c39fed21` | `Row` | `first derivative, window 5, degree 2` | `c = (-2, -1, 0, 1, 2)/10 (derivative per unit sample spacing)` |
+| 42378 | `0xE2CF` | `44fc4fbb` | `Row` | `first derivative, window 7, degree 2` | `c = (-3, -2, -1, 0, 1, 2, 3)/28` |
+| 42379 | `0xE2D0` | `c29feb8e` | `Row` | `first derivative, window 5, degree 3` | `c = (1, -8, 0, 8, -1)/12 (the fourth-order central difference)` |
+| 42380 | `0xE2D1` | `43fc4e28` | `Row` | `first derivative, window 7, degree 3` | `c = (22, -67, -58, 0, 58, 67, -22)/252` |
+| 42381 | `0xE2D2` | `e618d355` | `Row` | `second derivative, window 5, degree 2` | `c = (2, -1, -2, -1, 2)/7 (second differences per unit spacing squared)` |
+| 42382 | `0xE2D3` | `0caec3c4` | `Row` | `Savitzky-Golay frequency response` | `the smoothing filter of polynomial degree p is maximally flat at w = 0: 1 - H(w) = O(w**(2*floor(p/2) + 2)), with a poor stopband (large sidelobes) compared with windowed designs` |
+| | | | | **Nyquist pulses and pulse shaping** | |
+| 42383 | `0xE2D4` | `426e2f28` | `Row` | `Nyquist (zero-ISI) criterion` | `pulse g(t) with g(k*T) = delta_(k,0) iff sum_(k in Z) G(f - k/T) = T (periodic sum of the spectrum is constant), band at least 1/(2*T)` |
+| 42384 | `0xE2D5` | `eefc2d0e` | `Row` | `raised-cosine pulse in time` | `h(t) = sinc(t/T)*cos(pi*beta*t/T)/(1 - 4*beta**2*t**2/T**2) (sinc(x) = sin(pi*x)/(pi*x)), value 1 at t = 0, zeros at t = k*T, k != 0; at t = +-T/(2*beta) the value is (pi/4)*sinc(1/(2*beta))` |
+| 42385 | `0xE2D6` | `667c0a20` | `Row` | `raised-cosine spectrum` | `H(f) = T for \|f\| <= (1 - beta)/(2*T); (T/2)*(1 + cos((pi*T/beta)*(\|f\| - (1 - beta)/(2*T)))) for (1 - beta)/(2*T) < \|f\| <= (1 + beta)/(2*T); 0 beyond; bandwidth (1 + beta)/(2*T) (excess bandwidth beta in [0, 1])` |
+| 42386 | `0xE2D7` | `51cacba9` | `Row` | `root-raised-cosine pulse` | `h(t) = (1/sqrt(T)) * (sin(pi*(t/T)*(1 - beta)) + 4*beta*(t/T)*cos(pi*(t/T)*(1 + beta)))/(pi*(t/T)*(1 - (4*beta*t/T)**2)); h(0) = (1 - beta + 4*beta/pi)/sqrt(T)` |
+| 42387 | `0xE2D8` | `5a12706b` | `Row` | `root-raised-cosine special point` | `at t = +-T/(4*beta): h = (beta/sqrt(2*T))*((1 + 2/pi)*sin(pi/(4*beta)) + (1 - 2/pi)*cos(pi/(4*beta)))` |
+| 42388 | `0xE2D9` | `9b38f7e4` | `Row` | `root-raised-cosine matched pair` | `h * h (self-convolution, the matched-filter cascade) equals the raised-cosine pulse; verified numerically for beta = 0.35: (h*h)(k*T) = 1, 0, 0, 0 for k = 0..3` |
+| 42389 | `0xE2DA` | `26ca27b1` | `Row` | `symbol rate and occupied bandwidth` | `symbol rate R_s = 1/T: one-sided baseband bandwidth (1 + beta)*R_s/2, occupied passband bandwidth (1 + beta)*R_s; beta = 0 is the Nyquist minimum R_s/2` |
+| | | | | **Multirate relations** | |
+| 42390 | `0xE2DB` | `a8296ac9` | `Row` | `noble identities` | `filtering by H(z**M) followed by decimation by M equals decimation followed by H(z); expansion by L followed by H(z**L) equals H(z) followed by expansion` |
+| 42391 | `0xE2DC` | `b2797e29` | `Row` | `polyphase decomposition` | `H(z) = sum_(k=0..M-1) z**(-k) * E_k(z**M), E_k(z) = sum_n h[n*M + k] z**(-n) (type-1); type-2 uses R_k = E_(M-1-k)` |
+| 42392 | `0xE2DD` | `b094c2dd` | `Row` | `decimation spectrum` | `y[n] = x[M*n]: Y(e**(i*w)) = (1/M) sum_(k=0..M-1) X(e**(i*(w - 2*pi*k)/M)) (aliasing of M copies)` |
+| 42393 | `0xE2DE` | `cef9248d` | `Row` | `expansion spectrum` | `y[n] = x[n/L] when L divides n, else 0: Y(e**(i*w)) = X(e**(i*L*w)) (L images, imaging filter needed)` |
+| 42394 | `0xE2DF` | `ad239947` | `Row` | `rational rate conversion L/M` | `upsample by L, low-pass with cutoff min(pi/L, pi/M) and gain L, downsample by M; polyphase cost per output sample about N/L taps` |
+| 42395 | `0xE2E0` | `d4269f38` | `Row` | `two-channel QMF alias cancellation` | `H_1(z) = H_0(-z), G_0(z) = H_0(z), G_1(z) = -H_1(z): aliasing cancelled; distortion T(z) = (H_0(z)**2 - H_0(-z)**2)/2 is exactly a pure delay only for the trivial Haar-type case` |
+| 42396 | `0xE2E1` | `57c6d884` | `Row` | `conjugate quadrature filter (CQF)` | `H_1(z) = z**(-(N-1)) * H_0(-1/z) (time-reversed alternating flip), G_0(z) = H_0(1/z)*z**(-(N-1)); gives power-complementary perfect reconstruction when \|H_0(w)\|**2 + \|H_0(w + pi)\|**2 = 2` |
+
+
+### Part P357 — Discrete orthogonal transforms: Dct and Dst families, boundary conditions, Hadamard-Walsh orderings, Haar, Mdct windows  (leaves 42397..42437)
+
+
+#### P357.C01 Orthonormal discrete transforms of length N with matrix forms, boundary-condition meaning and construction facts (orthogonality of every listed normalized matrix was checked numerically for N = 8; the Hadamard constructions were checked by exact integer computation)  (leaves 42397..42437, 41 leaves)
+
+| ord | pid | key | kind | expression | Definition and facts |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Orthonormal DCT and DST matrices (k = row, n = column, indices 0..N-1)** | |
+| 42397 | `0xE2E2` | `ffc1a683` | `Row` | `orthonormal DCT-I` | `C[k,n] = sqrt(2/(N-1)) * e_k * e_n * cos(pi*k*n/(N - 1)) with e_0 = e_(N-1) = 1/sqrt(2), otherwise 1; symmetric orthogonal, self-inverse` |
+| 42398 | `0xE2E3` | `67d98ffe` | `Row` | `orthonormal DCT-II` | `C[k,n] = sqrt(2/N) * e_k * cos(pi*k*(2*n + 1)/(2*N)), e_0 = 1/sqrt(2), otherwise 1; inverse is the transpose, the orthonormal DCT-III` |
+| 42399 | `0xE2E4` | `72d9a14f` | `Row` | `orthonormal DCT-IV` | `C[k,n] = sqrt(2/N) * cos(pi*(2*k + 1)*(2*n + 1)/(4*N)); symmetric orthogonal, hence self-inverse` |
+| 42400 | `0xE2E5` | `eca0f5b3` | `Row` | `orthonormal DST-I` | `S[k,n] = sqrt(2/(N + 1)) * sin(pi*(k + 1)*(n + 1)/(N + 1)); symmetric orthogonal, self-inverse` |
+| 42401 | `0xE2E6` | `7b63388e` | `Row` | `orthonormal DST-II` | `S[k,n] = sqrt(2/N) * f_k * sin(pi*(k + 1)*(2*n + 1)/(2*N)) with f_(N-1) = 1/sqrt(2), otherwise 1; inverse is the DST-III` |
+| 42402 | `0xE2E7` | `6663177f` | `Row` | `orthonormal DST-IV` | `S[k,n] = sqrt(2/N) * sin(pi*(2*k + 1)*(2*n + 1)/(4*N)); symmetric orthogonal, self-inverse` |
+| 42403 | `0xE2E8` | `919fe37e` | `Row` | `DCT-VIII (VVC transform)` | `T[k,n] = (2/sqrt(2*N + 1)) * cos(pi*(2*k + 1)*(2*n + 1)/(4*N + 2)); orthogonal` |
+| 42404 | `0xE2E9` | `4b33d6f6` | `Row` | `DST-VII (HEVC and VVC transform)` | `T[k,n] = (2/sqrt(2*N + 1)) * sin(pi*(k + 1)*(2*n + 1)/(2*N + 1)); orthogonal; for N = 4 it models the residual after intra prediction (increasing variance away from the reference edge)` |
+| 42405 | `0xE2EA` | `8169703b` | `Row` | `number of even/odd DCT and DST types` | `8 DCTs and 8 DSTs: each boundary is even or odd (2 choices) and symmetric about a sample or the midpoint between samples (2 choices) per end, 16 combinations in all; types I-IV are the common ones` |
+| 42406 | `0xE2EB` | `251c9ac6` | `Row` | `DCT types I to IV boundary conditions` | `DCT-I: even about n = 0 and n = N - 1; DCT-II: even about n = -1/2 and N - 1/2; DCT-III: even about n = 0 and odd about N; DCT-IV: even about n = -1/2 and odd about N - 1/2` |
+| 42407 | `0xE2EC` | `3fb2f336` | `Row` | `DST types I to IV boundary conditions` | `DST-I: odd about n = -1 and N; DST-II: odd about n = -1/2 and even about N - 1/2; DST-III: odd about n = -1 and even about N - 1; DST-IV: odd about n = -1/2 and even about N - 1/2` |
+| 42408 | `0xE2ED` | `23fde1e5` | `Row` | `DCT-II eigenvector property` | `the vectors v_k[n] = cos(pi*k*(n + 1/2)/N) are eigenvectors of the N x N matrix A = tridiag(-1, 2, -1) with A[0,0] = A[N-1,N-1] = 1 (Neumann ends), eigenvalues 2 - 2*cos(pi*k/N) (checked)` |
+| 42409 | `0xE2EE` | `c7a9c784` | `Row` | `DST-I eigenvector property` | `the vectors sin(pi*(k + 1)*(n + 1)/(N + 1)) are eigenvectors of A = tridiag(-1, 2, -1) (Dirichlet ends), eigenvalues 2 - 2*cos(pi*(k + 1)/(N + 1)) (checked)` |
+| 42410 | `0xE2EF` | `d188497e` | `Row` | `DCT-II matrix for N = 4` | `rows (a, a, a, a), (b, c, -c, -b), (a, -a, -a, a), (c, -b, b, -c) with a = 1/2, b = cos(pi/8)/sqrt(2) = 0.653281, c = cos(3*pi/8)/sqrt(2) = 0.270598` |
+| 42411 | `0xE2F0` | `94fd0875` | `Row` | `DCT-II for N = 2` | `C = (1/sqrt(2)) * [[1, 1], [1, -1]], the same as the length-2 Haar and Hadamard-Walsh transform` |
+| 42412 | `0xE2F1` | `c96bf615` | `Row` | `fast 8-point DCT arithmetic` | `the Loeffler-Ligtenberg-Moschytz algorithm needs 11 multiplications and 29 additions; the Arai-Agui-Nakajima (AAN) scaled form needs 5 multiplications and 29 additions with the 8 scale factors folded into quantization` |
+| 42413 | `0xE2F2` | `891942a8` | `Row` | `multiplicative complexity of the DCT` | `a 1D DCT-II of length 2**m needs at least 2**(m + 1) - m - 2 multiplications (Duhamel-Hollmann, Heideman): 11 for N = 8` |
+| 42414 | `0xE2F3` | `33921edf` | `Row` | `JPEG block DCT` | `8 x 8 separable DCT-II applied to level-shifted samples, then quantized; the DC coefficient equals 8 times the block mean with the orthonormal scaling` |
+| 42415 | `0xE2F4` | `21cd0a63` | `Row` | `energy compaction of the DCT` | `for a first-order autoregressive process with correlation coefficient rho the DCT-II approaches the Karhunen-Loeve transform (eigenvectors of the covariance matrix) as rho -> 1 and N grows` |
+| | | | | **MDCT windows and TDAC** | |
+| 42416 | `0xE2F5` | `5b13f7fb` | `Row` | `Princen-Bradley condition` | `a window w of length 2*N for the MDCT with 50 percent overlap gives perfect reconstruction iff w[n] = w[2*N - 1 - n] (symmetric) and w[n]**2 + w[n + N]**2 = 1 for 0 <= n < N` |
+| 42417 | `0xE2F6` | `8216dab8` | `Row` | `sine window for the MDCT` | `w[n] = sin(pi*(n + 1/2)/(2*N)), n = 0..2*N - 1; satisfies Princen-Bradley exactly (checked)` |
+| 42418 | `0xE2F7` | `1ed6110f` | `Row` | `Vorbis power-sine window` | `w[n] = sin((pi/2)*sin(pi*(n + 1/2)/(2*N))**2); satisfies Princen-Bradley exactly (checked)` |
+| 42419 | `0xE2F8` | `72694323` | `Row` | `Kaiser-Bessel-derived (KBD) window` | `w[n] = sqrt(sum_(j=0..n) v[j]/sum_(j=0..N) v[j]) for 0 <= n < N (mirrored for n >= N), v[j] = I_0(pi*alpha*sqrt(1 - (2*j/N - 1)**2)) the Kaiser window of length N + 1; satisfies Princen-Bradley exactly (checked for alpha = 4); alpha = 4 in AAC long blocks` |
+| 42420 | `0xE2F9` | `1c437a11` | `Row` | `MDCT as a lapped orthogonal transform` | `the MDCT with a Princen-Bradley window defines a critically sampled orthogonal lapped transform (TDAC: the time-domain aliasing terms of adjacent blocks cancel)` |
+| 42421 | `0xE2FA` | `d04d02c4` | `Row` | `MDCT folding to DCT-IV` | `the 2*N input samples (a, b, c, d) of quarter length N/2 fold to (-c_r - d, a - b_r), after which a DCT-IV of length N gives the MDCT coefficients` |
+| | | | | **Hadamard and Walsh transforms** | |
+| 42422 | `0xE2FB` | `10726b22` | `Row` | `Sylvester Hadamard matrices` | `H_1 = (1), H_(2*m) = [[H_m, H_m], [H_m, -H_m]] = H_2 (tensor) H_m; entries +-1, H*H^T = N*I for N = 2**n` |
+| 42423 | `0xE2FC` | `779db979` | `Row` | `determinant of a Hadamard matrix` | `\|det H_N\| = N**(N/2), the maximum possible for an N x N matrix with entries of modulus at most 1 (Hadamard's bound); for N = 8 it equals 4096` |
+| 42424 | `0xE2FD` | `de0a0ad2` | `Row` | `existence of Hadamard matrices` | `a Hadamard matrix of order N > 2 requires N = 0 mod 4; whether one exists for every N = 4*k is the Hadamard conjecture (smallest open order 668 as of recent records)` |
+| 42425 | `0xE2FE` | `f3413960` | `Row` | `Paley construction I` | `q prime power with q = 3 mod 4: with the Jacobsthal matrix Q[i,j] = chi(i - j) (chi the quadratic character) the matrix of order q + 1 with first row all ones and rows (-1, Q + I) is Hadamard (q = 7 gives order 8, q = 11 order 12, both verified exactly)` |
+| 42426 | `0xE2FF` | `18acfb8b` | `Row` | `Paley construction II` | `q prime power with q = 1 mod 4: replace entries 0, +1, -1 of the symmetric conference matrix of order q + 1 by 2 x 2 blocks, giving a Hadamard matrix of order 2*(q + 1) (q = 5 gives order 12, verified exactly)` |
+| 42427 | `0xE300` | `4a130cfd` | `Row` | `Walsh function from Rademacher functions` | `r_k(x) = sign(sin(2**k * pi * x)); Wal_n(x) = prod_(k) r_(k+1)(x)**(b_k) for n = sum b_k 2**k in binary (Paley ordering uses the binary digits, Walsh ordering the Gray code)` |
+| 42428 | `0xE301` | `67b35999` | `Row` | `Walsh sequency` | `the sequency of a Walsh function is its number of sign changes per unit interval (the analogue of frequency); for N = 8 the natural (Hadamard) row order has sequencies (0, 7, 3, 4, 1, 6, 2, 5)` |
+| 42429 | `0xE302` | `04257a62` | `Row` | `ordering relations` | `the sequency-ordered row s is natural row bitreverse(gray(s)), with gray(s) = s xor (s >> 1); the dyadic (Paley) order is the bit-reversed natural order (verified for N = 8)` |
+| 42430 | `0xE303` | `e61395ec` | `Row` | `Walsh-Hadamard transform cost` | `the fast WHT needs N*log2(N) additions and no multiplications (log2 N butterfly stages of (a, b) -> (a + b, a - b))` |
+| 42431 | `0xE304` | `9200e31c` | `Row` | `WHT convolution theorem` | `dyadic convolution (x * y)[n] = sum_m x[m] y[n xor m] transforms to the pointwise product of WHTs, with the unnormalized forward WHT and inverse scaled by 1/N` |
+| 42432 | `0xE305` | `432ba774` | `Row` | `WHT of a single sample` | `the WHT of the unit impulse at position m is the m-th column of H_N, a +-1 sequence of magnitude 1 (flat spectrum)` |
+| | | | | **Haar transform and Hartley transform matrices** | |
+| 42433 | `0xE306` | `ac3227b5` | `Row` | `orthonormal Haar matrix for N = 4` | `rows (1/2, 1/2, 1/2, 1/2), (1/2, 1/2, -1/2, -1/2), (1/sqrt(2), -1/sqrt(2), 0, 0), (0, 0, 1/sqrt(2), -1/sqrt(2)); orthogonal (checked)` |
+| 42434 | `0xE307` | `4bafd5ce` | `Row` | `Haar transform cost` | `the fast Haar transform needs 2*(N - 1) additions/subtractions (N + N/2 + ... terms); O(N)` |
+| 42435 | `0xE308` | `d452a263` | `Row` | `Haar versus Walsh localization` | `Haar functions are localized in time and scale (the discrete Haar wavelet), Walsh functions are global in time with sequency localization` |
+| 42436 | `0xE309` | `138b7ca8` | `Row` | `DHT matrix identity` | `with the matrix cas(2*pi*j*k/N), the discrete Hartley transform satisfies H**2 = N*I, so H/sqrt(N) is orthogonal, symmetric and self-inverse with eigenvalues +-1` |
+| 42437 | `0xE30A` | `ebc87fd3` | `Row` | `DHT from DCT or DFT` | `DHT[k] = Re DFT[k] - Im DFT[k] for real x; DFT[k] = (DHT[k] + DHT[N-k])/2 - i*(DHT[k] - DHT[N-k])/2` |
+
+
+### Part P358 — Additional window functions, closed-form window constants and overlap-correlation values  (leaves 42438..42457)
+
+
+#### P358.C01 Window facts not tabulated elsewhere (periodic windows of length N = 64 for sidelobe numbers, bins = 1/n cycles per sample, values computed numerically from the DFT; coherent gain Cg = sum(w)/n, Enbw = N*sum(w**2)/sum(w)**2 in bins)  (leaves 42438..42457, 20 leaves)
+
+| ord | pid | key | kind | expression | Definition and constants |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Closed-form constants of cosine-sum windows** | |
+| 42438 | `0xE30B` | `deea4fcd` | `Row` | `coherent gain of a cosine-sum window` | `w[n] = sum_(k=0..K) (-1)**k a_k cos(2*pi*k*n/N) (periodic) has CG = a_0 exactly` |
+| 42439 | `0xE30C` | `2e5feb5e` | `Row` | `ENBW of a cosine-sum window` | `ENBW = 1 + sum_(k=1..K) a_k**2/(2*a_0**2) bins (exact for periodic windows); Hann 1.5, Hamming 1.3628, Blackman 1.7268, Blackman-Harris 4-term 2.0044 (formula checked against the direct sum)` |
+| 42440 | `0xE30D` | `6c012b0f` | `Row` | `spectral lobes of a cosine-sum window` | `the main lobe of a K-term cosine-sum window is 2*(K + 1) bins wide between first nulls (rectangular 2, Hann 4, Blackman 6, 4-term windows 8)` |
+| 42441 | `0xE30E` | `f0595d86` | `Row` | `sidelobe decay rule` | `if the window (zero outside its support) has w and its first j - 1 derivatives continuous but the j-th derivative jumping at the ends, the sidelobes decay at 6*(j + 1) dB/octave: rectangular and Hamming (j = 0) 6, Bartlett (j = 1) 12, Hann and Blackman (j = 2) 18, Nuttall 4-term 18, sin**3 (j = 3) 24, sin**4 (j = 4) 30, sin**6 (j = 6) 42` |
+| | | | | **Further cosine-sum windows (coefficients a_0, a_1, a_2, a_3)** | |
+| 42442 | `0xE30F` | `d129563e` | `Row` | `Blackman-Harris 3-term` | `a = (0.42323, 0.49755, 0.07922): CG = 0.4232, ENBW = 1.709, 3 dB bandwidth 1.623 bins, highest sidelobe -69.7 dB (numerical, N = 64)` |
+| 42443 | `0xE310` | `cc99be09` | `Row` | `Nuttall 3-term (minimum sidelobe)` | `a = (0.4243801, 0.4973406, 0.0782793): CG = 0.4244, ENBW = 1.704, 3 dB bandwidth 1.619, highest sidelobe -69.6 dB` |
+| 42444 | `0xE311` | `ce9d71a4` | `Row` | `Blackman-Nuttall 4-term` | `a = (0.3635819, 0.4891775, 0.1365995, 0.0106411): CG = 0.3636, ENBW = 1.976, 3 dB bandwidth 1.872, highest sidelobe -93.6 dB` |
+| 42445 | `0xE312` | `85722dc3` | `Row` | `Hann squared (cos**4)` | `w[n] = sin(pi*n/N)**4 = 0.375 - 0.5*cos(2*pi*n/N) + 0.125*cos(4*pi*n/N): CG = 0.375, ENBW = 1.944, 3 dB bandwidth 1.852, highest sidelobe -46.8 dB, decay 30 dB/octave` |
+| 42446 | `0xE313` | `508afa77` | `Row` | `Hann cubed (cos**6)` | `w[n] = sin(pi*n/N)**6, a = (10, 15, 6, 1)/32: CG = 0.3125, ENBW = 2.310, 3 dB bandwidth 2.192, highest sidelobe -61.0 dB, decay 42 dB/octave` |
+| 42447 | `0xE314` | `61670cca` | `Row` | `power-of-sine window` | `w[n] = sin(pi*n/N)**p; p = 1 sine (-23 dB), p = 2 Hann (-31.5 dB), p = 3: CG = 0.4244 (= 4/(3*pi)), ENBW = 1.735, highest sidelobe -39.3 dB, decay 24 dB/octave, p = 4 as above` |
+| 42448 | `0xE315` | `d7c5140f` | `Row` | `integer power-of-sine coherent gain` | `CG_p = (1/pi) * B(1/2, (p + 1)/2) = Gamma((p + 1)/2)/(sqrt(pi)*Gamma(p/2 + 1)): p = 1: 2/pi, p = 2: 1/2, p = 3: 4/(3*pi), p = 4: 3/8` |
+| | | | | **Other windows** | |
+| 42449 | `0xE316` | `079d5ce3` | `Row` | `Bartlett-Hann window` | `w[n] = 0.62 - 0.48*abs(n/N - 1/2) - 0.38*cos(2*pi*n/N): CG = 0.5, ENBW = 1.456, 3 dB bandwidth 1.396, highest sidelobe -35.9 dB` |
+| 42450 | `0xE317` | `1b7e2d20` | `Row` | `Planck-taper window (epsilon = 0.1)` | `w = 1/(exp(epsilon/x - epsilon/(epsilon - x)) + 1) for 0 < x < epsilon (x = n/(N-1)), 1 for epsilon <= x <= 1 - epsilon, mirrored; C**infinity at the edges: CG = 0.886, ENBW = 1.105, highest sidelobe -13.4 dB (numerical)` |
+| 42451 | `0xE318` | `e74ae966` | `Row` | `Vorbis window` | `w[n] = sin((pi/2)*sin(pi*(n + 1/2)/N)**2), n = 0..N-1: CG = 0.602, ENBW = 1.379, highest sidelobe -20.6 dB; with N replaced by the 2*N frame length it satisfies the Princen-Bradley condition exactly` |
+| 42452 | `0xE319` | `88ff356c` | `Row` | `symmetric versus periodic windows` | `the symmetric form uses N - 1 in the denominator (cos(2*pi*n/(N - 1))) and suits filter design, the periodic (DFT-even) form uses N and suits spectral analysis; their ENBW differs by O(1/N)` |
+| | | | | **Overlap-correlation of window segments (Welch averaging)** | |
+| 42453 | `0xE31A` | `8a80d125` | `Row` | `overlap correlation definition` | `rho(R) = sum_n w[n]*w[n + R]/sum_n w[n]**2 for segments overlapping by N - R samples; the variance of the averaged periodogram is reduced by 1/K only for rho = 0` |
+| 42454 | `0xE31B` | `685beeb3` | `Row` | `Hann overlap correlation` | `50 percent overlap: 0.1667 (exactly 1/6); 75 percent: 0.6592; 66.7 percent: 0.4719 (numerical, large N)` |
+| 42455 | `0xE31C` | `f205e9f9` | `Row` | `Hamming overlap correlation` | `50 percent: 0.2338; 75 percent: 0.7069; 66.7 percent: 0.5367` |
+| 42456 | `0xE31D` | `27c2a341` | `Row` | `Blackman overlap correlation` | `50 percent: 0.0896; 75 percent: 0.5667; 66.7 percent: 0.3597` |
+| 42457 | `0xE31E` | `8d53b536` | `Row` | `rectangular overlap correlation` | `rho = 1 - R/N exactly (50 percent: 0.5, 75 percent: 0.75)` |
+
+
+### Part P359 — Orthogonal-polynomial transforms: Legendre, Chebyshev, Gegenbauer, Laguerre, Hermite; Weierstrass, Bargmann, Riesz, spherical harmonic transforms  (leaves 42458..42497)
+
+
+#### P359.C01 Expansion transforms on finite or half-infinite intervals and related smoothing or phase-space transforms (P_n Legendre, T_n and U_n Chebyshev of the first and second kind, C_n^nu Gegenbauer, L_n Laguerre, H_n physicists' Hermite; J_n and I_n Bessel and modified Bessel, i_n modified spherical Bessel; coefficient tables and generating-function identities were verified by quadrature or series summation)  (leaves 42458..42497, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fourier-Legendre transform on [-1, 1]** | |
+| 42458 | `0xE31F` | `2aee38d0` | `Row` | `Legendre transform and inverse` | `a_n = integral(-1..1) f(x) P_n(x) dx; f(x) = sum_(n>=0) ((2*n + 1)/2) * a_n * P_n(x) (L**2 convergence, pointwise at points of Dini continuity)` |
+| 42459 | `0xE320` | `61a9e5cd` | `Row` | `Legendre Parseval identity` | `integral(-1..1) \|f\|**2 dx = sum_(n>=0) (2/(2*n + 1)) * \|c_n\|**2 for f = sum c_n P_n (c_n = (2*n + 1)*a_n/2)` |
+| 42460 | `0xE321` | `f0968af1` | `Row` | `Legendre expansion of \|x\|` | `\|x\| = 1/2*P_0 + 5/8*P_2 - 3/16*P_4 + 13/128*P_6 - ... (only even terms; coefficients checked by quadrature)` |
+| 42461 | `0xE322` | `539cf230` | `Row` | `Legendre expansion of sgn(x)` | `sgn(x) = (3/2)*P_1 - (7/8)*P_3 + (11/16)*P_5 - (75/128)*P_7 + ... (odd terms only; convergence slow, Gibbs overshoot as for Fourier series)` |
+| 42462 | `0xE323` | `3aaef4e6` | `Row` | `Legendre expansion of e**(a*x)` | `e**(a*x) = sum_(n>=0) (2*n + 1) * i_n(a) * P_n(x) with the modified spherical Bessel function i_n(a) = sqrt(pi/(2*a)) * I_(n+1/2)(a) (checked for a = 1.3, n = 0..3)` |
+| 42463 | `0xE324` | `baeba009` | `Row` | `plane-wave expansion (Legendre)` | `e**(i*z*x) = sum_(n>=0) (2*n + 1) * i**n * j_n(z) * P_n(x) with the spherical Bessel function j_n; the Rayleigh expansion with x = cos(angle)` |
+| 42464 | `0xE325` | `8df14090` | `Row` | `Legendre coefficient decay` | `f analytic inside the Bernstein ellipse of parameter rho (foci +-1, semi-axis sum rho) gives \|a_n\| = O(n**(1/2) * rho**(-n)); geometric convergence on [-1, 1] with rate 1/rho` |
+| | | | | **Chebyshev transform and polynomial interpolation** | |
+| 42465 | `0xE326` | `4df299a5` | `Row` | `Chebyshev transform as a cosine series` | `f(cos(t)) is an even 2*pi-periodic function with cosine series sum c_k cos(k*t); the Chebyshev transform is the Fourier cosine transform of the pulled-back function` |
+| 42466 | `0xE327` | `24ba2fde` | `Row` | `Chebyshev-Gauss (roots) nodes and DCT-II` | `with x_j = cos(pi*(j + 1/2)/N), j = 0..N-1: c_k = (2/N) * sum_j f(x_j) cos(pi*k*(j + 1/2)/N) is a DCT-II (discrete orthogonality of T_0..T_(N-1); coefficients of degree >= N alias into the computed ones)` |
+| 42467 | `0xE328` | `28ceca26` | `Row` | `Chebyshev-Lobatto (extrema) nodes and DCT-I` | `with x_j = cos(pi*j/N), j = 0..N: c_k = (2/N) * sum_j'' f(x_j) cos(pi*k*j/N) (double prime halves the first and last terms) is a DCT-I of length N + 1` |
+| 42468 | `0xE329` | `2c417213` | `Row` | `Chebyshev product formula` | `T_m(x)*T_n(x) = (T_(m+n)(x) + T_(\|m-n\|)(x))/2; U_n(cos t) = sin((n + 1)*t)/sin(t)` |
+| 42469 | `0xE32A` | `6b36b977` | `Row` | `Chebyshev derivative in coefficient space` | `for f = sum c_k T_k and f' = sum d_k T_k: d_(k-1) = d_(k+1) + 2*k*c_k going downward from d_(N+1) = d_N = 0 (with d_0 halved at the end); checked numerically` |
+| 42470 | `0xE32B` | `b9aae098` | `Row` | `Chebyshev integration in coefficient space` | `integral T_n = (1/2)*(T_(n+1)/(n + 1) - T_(n-1)/(n - 1)) for n >= 2; integral T_0 = T_1; integral T_1 = (T_2 + T_0)/4 up to a constant` |
+| 42471 | `0xE32C` | `f2cb8bde` | `Row` | `Jacobi-Anger as a Chebyshev series` | `e**(i*z*cos(t)) = J_0(z) + 2*sum_(n>=1) i**n * J_n(z) * cos(n*t); equivalently e**(i*z*x) = J_0(z) + 2*sum i**n J_n(z) T_n(x) (checked)` |
+| 42472 | `0xE32D` | `3d9a290e` | `Row` | `Chebyshev series of e**(z*x)` | `e**(z*x) = I_0(z) + 2*sum_(n>=1) I_n(z) * T_n(x) (checked numerically at z = 2.7, x = 0.3)` |
+| 42473 | `0xE32E` | `c04f6dcc` | `Row` | `Chebyshev series of \|x\|` | `\|x\| = 2/pi + (4/pi) * sum_(k>=1) (-1)**(k+1) * T_(2*k)(x)/(4*k**2 - 1) (checked; coefficient decay O(k**(-2)))` |
+| 42474 | `0xE32F` | `0d0b5305` | `Row` | `Chebyshev coefficient decay` | `f analytic in the Bernstein ellipse E_rho: \|c_k\| <= 2*M*rho**(-k); f with a jump discontinuity: c_k = O(1/k); f in C**r with bounded r-th variation: O(k**(-r-1))` |
+| 42475 | `0xE330` | `3de13a46` | `Row` | `Lebesgue constant of Chebyshev nodes` | `the interpolation operator at N + 1 Chebyshev points has norm at most (2/pi)*ln(N + 1) + 1 (logarithmic growth), while equispaced nodes grow like 2**N/(e*N*ln N)` |
+| | | | | **Gegenbauer, Laguerre and Hermite transforms** | |
+| 42476 | `0xE331` | `9816685d` | `Row` | `Gegenbauer plane-wave expansion` | `e**(i*z*cos(t)) = Gamma(nu)*(z/2)**(-nu) * sum_(n>=0) (n + nu)*i**n*J_(n+nu)(z)*C_n^(nu)(cos t); nu = 1/2 gives the Legendre expansion and nu = 1 gives (2/z)*sum (n + 1) i**n J_(n+1)(z) U_n(x), checked for nu = 1` |
+| 42477 | `0xE332` | `42a78985` | `Row` | `Gegenbauer orthogonality` | `integral(-1..1) C_n^(nu)(x) C_m^(nu)(x) (1 - x**2)**(nu - 1/2) dx = pi*2**(1 - 2*nu)*Gamma(n + 2*nu)/(n!*(n + nu)*Gamma(nu)**2) * delta_(nm)` |
+| 42478 | `0xE333` | `512e70d4` | `Row` | `Laguerre transform` | `a_n = integral(0..inf) f(x) L_n(x) e**(-x) dx, f = sum a_n L_n(x) (L**2 with weight e**(-x)); L_n**2 norm 1` |
+| 42479 | `0xE334` | `b752160d` | `Row` | `Laguerre transform of an exponential` | `integral(0..inf) e**(-x) L_n(x) e**(-a*x) dx = a**n/(1 + a)**(n + 1), a > -1 (checked for a = 0.7, n = 0, 2, 4)` |
+| 42480 | `0xE335` | `0c4b2ec6` | `Row` | `Laguerre generating function (alpha = 0) and its Laplace consequence` | `sum_(n>=0) L_n(x) t**n = e**(-x*t/(1 - t))/(1 - t), \|t\| < 1; relation to the Laplace transform: Laplace of L_n(t) is (s - 1)**n/s**(n+1)` |
+| 42481 | `0xE336` | `fd6b8b37` | `Row` | `Hermite transform` | `a_n = (1/(2**n*n!*sqrt(pi))) * integral H_n(x) f(x) e**(-x**2) dx, f = sum a_n H_n(x) (weight e**(-x**2)); H_n orthogonality integral H_n H_m e**(-x**2) dx = 2**n*n!*sqrt(pi)*delta_(nm)` |
+| 42482 | `0xE337` | `e6225f7f` | `Row` | `Hermite generating function and the expansion of an exponential` | `e**(2*x*t - t**2) = sum_(n>=0) H_n(x) t**n/n!; expansion of e**(a*x): e**(a*x) = e**(a**2/4) * sum_n (a/2)**n H_n(x)/n!` |
+| 42483 | `0xE338` | `b6aff08e` | `Row` | `Hermite functions and the Fourier transform` | `the functions psi_n(x) = H_n(x) e**(-x**2/2)/sqrt(2**n*n!*sqrt(pi)) are orthonormal and F psi_n = (-i)**n psi_n (unitary FT), so the Fourier transform has the four eigenvalues 1, -i, -1, i` |
+| | | | | **Weierstrass, Bargmann and Riesz transforms** | |
+| 42484 | `0xE339` | `286bb07e` | `Row` | `Weierstrass (Gauss-Weierstrass) transform` | `W_t f(x) = (4*pi*t)**(-1/2) * integral f(y) e**(-(x - y)**2/(4*t)) dy = e**(t*d**2/dx**2) f: the solution of the heat equation u_t = u_xx at time t` |
+| 42485 | `0xE33A` | `da57a8dc` | `Row` | `Weierstrass transform of exponentials` | `W_t[e**(a*y)](x) = e**(a*x + a**2*t); W_t[sin(w*y)](x) = e**(-w**2*t)*sin(w*x) (checked); W_t[y**2](x) = x**2 + 2*t (checked)` |
+| 42486 | `0xE33B` | `0dd36fb9` | `Row` | `Weierstrass transform of the step` | `W_t[H](x) = (1/2)*(1 + erf(x/(2*sqrt(t)))) (Heaviside input, cumulative normal with variance 2*t)` |
+| 42487 | `0xE33C` | `7fe39cd4` | `Row` | `Weierstrass inversion` | `formal inverse W_t**(-1) = e**(-t*d**2/dx**2) (maps x**n to the Hermite-type polynomial of degree n with heat-kernel variance 2*t); unbounded on L**2, severe ill-posedness (backward heat equation)` |
+| 42488 | `0xE33D` | `2bf8094b` | `Row` | `Weierstrass semigroup and Fourier symbol` | `W_s W_t = W_(s+t); on the Fourier side multiplication by e**(-t*w**2)` |
+| 42489 | `0xE33E` | `6a67bc4b` | `Row` | `Bargmann transform` | `B f(z) = pi**(-1/4) * integral e**(-z**2/2 + sqrt(2)*z*x - x**2/2) f(x) dx, an isometry of L**2(R) onto the Fock space of entire functions with norm integral \|F(z)\|**2 e**(-\|z\|**2) dA(z)/pi` |
+| 42490 | `0xE33F` | `56d920c1` | `Row` | `Bargmann transform of Hermite functions` | `B psi_n(z) = z**n/sqrt(n!) for the normalized Hermite functions psi_n (B psi_0 = 1 checked); the number operator acts as z*d/dz` |
+| 42491 | `0xE340` | `bfad845f` | `Row` | `Riesz transforms` | `R_j f = F**(-1)(-i*xi_j/\|xi\| * F f), kernel c_d * x_j/\|x\|**(d+1) (principal value) with c_d = Gamma((d + 1)/2)/pi**((d + 1)/2); R_j is bounded on L**p for 1 < p < infinity and for d = 1 it is the Hilbert transform` |
+| 42492 | `0xE341` | `517da660` | `Row` | `Riesz transform identities` | `sum_j R_j**2 = -I, R_j R_k = d_j d_k (-Laplacian)**(-1) (symbol -xi_j*xi_k/\|xi\|**2), and the second derivatives satisfy \|\|d_j d_k u\|\|_p <= C_p*\|\|Laplacian u\|\|_p (Calderon-Zygmund)` |
+| 42493 | `0xE342` | `f5156348` | `Row` | `Sokhotski-Plemelj formula` | `for the Cauchy integral C f(z) = (1/(2*pi*i)) * integral f(t)/(t - z) dt the boundary values are C**+-f(x) = +-(1/2)*f(x) + (1/(2*pi*i)) * P.V. integral f(t)/(t - x) dt, so C**+ - C**- = f` |
+| | | | | **Spherical harmonic transform on S**2** | |
+| 42494 | `0xE343` | `39b39b07` | `Row` | `addition theorem` | `sum_(m=-l..l) Y_(lm)(x) * conj(Y_(lm)(y)) = ((2*l + 1)/(4*pi)) * P_l(x.y) for unit vectors x, y` |
+| 42495 | `0xE344` | `be392454` | `Row` | `Funk-Hecke formula` | `for a kernel K on [-1, 1]: integral(S**2) K(x.y) Y_l(y) dOmega(y) = lambda_l * Y_l(x), lambda_l = 2*pi * integral(-1..1) K(t) P_l(t) dt (for K(t) = t and l = 1 this gives 4*pi/3)` |
+| 42496 | `0xE345` | `dbecc3e5` | `Row` | `Rayleigh plane-wave expansion in 3D` | `e**(i*k.x) = 4*pi * sum_(l>=0) i**l * j_l(k*r) * sum_(m=-l..l) conj(Y_(lm)(k_hat)) * Y_(lm)(x_hat)` |
+| 42497 | `0xE346` | `5feb1795` | `Row` | `angular power spectrum` | `C_l = (1/(2*l + 1)) * sum_(m=-l..l) \|a_(lm)\|**2; for an isotropic random field the a_(lm) are uncorrelated with variance C_l; the two-point function is sum_l ((2*l + 1)/(4*pi))*C_l*P_l(cos(angle))` |
+
+
+### Part P360 — Interpolation kernels, hold circuits and reconstruction filters  (leaves 42498..42515)
+
+
+#### P360.C01 Resampling and reconstruction kernels with their node values, reproduction properties and frequency responses (x = distance in samples; kernels verified for interpolation at nodes, partition of unity and polynomial reproduction numerically)  (leaves 42498..42515, 18 leaves)
+
+| ord | pid | key | kind | expression | Definition and properties |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Hold circuits and linear interpolation** | |
+| 42498 | `0xE347` | `0b25cd68` | `Row` | `zero-order hold response` | `H(f) = T*sinc(f*T)*e**(-i*pi*f*T) with sinc(x) = sin(pi*x)/(pi*x); droop at the Nyquist frequency f = 1/(2*T): sinc(1/2) = 2/pi, i.e. -3.92 dB; zeros at f = k/T, k != 0` |
+| 42499 | `0xE348` | `12c4c930` | `Row` | `first-order hold (non-causal linear interpolation)` | `triangle kernel of half-width T: H(f) = T*sinc(f*T)**2 (zero phase); droop at Nyquist (2/pi)**2 = -7.84 dB` |
+| 42500 | `0xE349` | `2efcfe8a` | `Row` | `causal first-order hold` | `H(s) = ((1 + s*T)/T) * ((1 - e**(-s*T))/s)**2: the prediction hold extrapolating the line through the last two samples (delay T)` |
+| 42501 | `0xE34A` | `d3526782` | `Row` | `D/A sinc compensation` | `an inverse sinc FIR equalizer 1/sinc(f*T) up to the Nyquist frequency restores the zero-order-hold droop (+3.92 dB at Nyquist)` |
+| 42502 | `0xE34B` | `8abaffc8` | `Row` | `linear interpolation error bound` | `for f in C**2 with spacing h: \|f(x) - p_1(x)\| <= (h**2/8) * max \|f''\|` |
+| | | | | **Cubic convolution and spline kernels** | |
+| 42503 | `0xE34C` | `3b210321` | `Row` | `Keys cubic convolution kernel (parameter a)` | `k(x) = (a + 2)*\|x\|**3 - (a + 3)*\|x\|**2 + 1 for \|x\| < 1; a*\|x\|**3 - 5*a*\|x\|**2 + 8*a*\|x\| - 4*a for 1 <= \|x\| < 2; 0 otherwise; interpolating (k(0) = 1, k(+-1) = k(+-2) = 0), C**1` |
+| 42504 | `0xE34D` | `73e6c6f7` | `Row` | `Keys kernel with a = -1/2 (Catmull-Rom)` | `reproduces polynomials up to degree 2 and gives third-order convergence O(h**3); partition of unity sum_k k(x - k) = 1 (checked)` |
+| 42505 | `0xE34E` | `9d8a6e0a` | `Row` | `Mitchell-Netravali family (B, C)` | `k(x) = (1/6)*((12 - 9*B - 6*C)*\|x\|**3 + (-18 + 12*B + 6*C)*\|x\|**2 + (6 - 2*B)) for \|x\| < 1; (1/6)*((-B - 6*C)*\|x\|**3 + (6*B + 30*C)*\|x\|**2 + (-12*B - 48*C)*\|x\| + (8*B + 24*C)) for 1 <= \|x\| < 2; B = 0, C = 1/2 is Catmull-Rom, B = 1, C = 0 the cubic B-spline, B = C = 1/3 the Mitchell filter (k(0) = 8/9, k(1) = 1/18, partition of unity, checked)` |
+| 42506 | `0xE34F` | `c2c1882c` | `Row` | `cubic B-spline kernel` | `beta_3(x) = 2/3 - x**2 + \|x\|**3/2 for \|x\| < 1, (2 - \|x\|)**3/6 for 1 <= \|x\| < 2; beta_3(0) = 2/3, beta_3(+-1) = 1/6 (not interpolating); FT sinc(f)**4` |
+| 42507 | `0xE350` | `e5baddc3` | `Row` | `cardinal cubic spline prefilter` | `interpolation by cubic B-splines needs the recursive prefilter with pole z_1 = sqrt(3) - 2 = -0.26795, root of z**2 + 4*z + 1 = 0 (causal and anti-causal first-order sections with gain 6)` |
+| 42508 | `0xE351` | `f2378717` | `Row` | `B-spline interpolation prefilter poles` | `the interpolation filter 1/B_n(z) of the degree-n B-spline has real poles in (-1, 0): degree 2: z = 2*sqrt(2) - 3 = -0.17157; degree 3: -0.26795; degree 4: -0.36134 and -0.013725; degree 5: -0.43058 and -0.043096 (roots of the integer-sample polynomials (1, 6, 1), (1, 4, 1), (1, 76, 230, 76, 1), (1, 26, 66, 26, 1), checked)` |
+| 42509 | `0xE352` | `a34157ba` | `Row` | `Lanczos kernel` | `L_a(x) = sinc(x)*sinc(x/a) for \|x\| < a, 0 otherwise (a = 2 or 3); approximately partition of unity (the a = 3 sum at offset 0.37 is 0.9951, not exactly 1)` |
+| 42510 | `0xE353` | `c6e0de80` | `Row` | `Whittaker-Shannon interpolation formula` | `x(t) = sum_n x[n] * sinc((t - n*T)/T) exactly for signals band-limited to \|f\| < 1/(2*T); truncation of the series to M terms has error decaying only like 1/M` |
+| 42511 | `0xE354` | `22e0fd5b` | `Row` | `sinc interpolation with a window` | `x(t) approx sum_(\|n\| <= M) x[n] sinc(t/T - n) * w(t/T - n) with a window w (Kaiser or Hann) of half-length M: error decays exponentially with M for oversampled signals` |
+| 42512 | `0xE355` | `48af9b21` | `Row` | `Hermite cubic interpolation` | `on [x_k, x_(k+1)] with values and derivatives: p(t) = (2*t**3 - 3*t**2 + 1)*y_k + (t**3 - 2*t**2 + t)*h*m_k + (-2*t**3 + 3*t**2)*y_(k+1) + (t**3 - t**2)*h*m_(k+1), t = (x - x_k)/h; Catmull-Rom uses m_k = (y_(k+1) - y_(k-1))/(2*h)` |
+| 42513 | `0xE356` | `eb909abc` | `Row` | `cubic spline interpolation error` | `natural or complete cubic spline interpolant of f in C**4 on a uniform mesh of spacing h: \|\|f - s\|\|_infinity <= (5/384)*h**4*\|\|f''''\|\|_infinity (complete spline)` |
+| | | | | **Frequency-domain images and bandwidth** | |
+| 42514 | `0xE357` | `5b491114` | `Row` | `imaging replicas` | `reconstruction with a hold of response H(f) leaves images of the baseband around k*f_s attenuated by \|H(k*f_s +- f)\|; the ZOH attenuates the first image of a tone at f_s/4 by 20*log10((sin(3*pi/4)/(3*pi/4))/(sin(pi/4)/(pi/4))) = -9.54 dB relative to the baseband tone` |
+| 42515 | `0xE358` | `8c8934c9` | `Row` | `oversampling relaxes the reconstruction filter` | `an L-times oversampled DAC needs an analog filter transition between the band edge f_b and L*f_s - f_b instead of f_s - f_b` |
+
+
+### Part P361 — Sequences and codes with flat or two-valued spectra: Barker, m-sequences, Gold, Golay, chirps  (leaves 42516..42542)
+
+
+#### P361.C01 Binary and polyphase sequences used as probing signals with their autocorrelation and spectral properties (aperiodic autocorrelation C_k = sum_n x_n x_(n+k); periodic autocorrelation uses indices mod N; every claim below was verified by exact integer computation unless marked)  (leaves 42516..42542, 27 leaves)
+
+| ord | pid | key | kind | expression | Property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Barker sequences** | |
+| 42516 | `0xE359` | `b4bc9ab0` | `Row` | `Barker code definition` | `a binary sequence of length N with aperiodic autocorrelation sidelobes \|C_k\| <= 1 for all k != 0; the main peak is N` |
+| 42517 | `0xE35A` | `be202f1e` | `Row` | `known Barker lengths` | `N = 2, 3, 4, 5, 7, 11, 13 are the only known lengths; none exists for odd N > 13 (Turyn-Storer), and an even-length code with N > 4 would need N = 4*m**2 (none found in extensive searches)` |
+| 42518 | `0xE35B` | `8d5ca9b5` | `Row` | `Barker code of length 3` | `(+, +, -): C = (3, 0, -1)` |
+| 42519 | `0xE35C` | `865c9eb0` | `Row` | `Barker code of length 4` | `(+, +, -, +): C = (4, -1, 0, 1)` |
+| 42520 | `0xE35D` | `875ca043` | `Row` | `Barker code of length 5` | `(+, +, +, -, +): C = (5, 0, 1, 0, 1)` |
+| 42521 | `0xE35E` | `895ca369` | `Row` | `Barker code of length 7` | `(+, +, +, -, -, +, -): C = (7, 0, -1, 0, -1, 0, -1)` |
+| 42522 | `0xE35F` | `20da7d1a` | `Row` | `Barker code of length 11` | `(+, +, +, -, -, -, +, -, -, +, -): C = (11, 0, -1, 0, -1, 0, -1, 0, -1, 0, -1)` |
+| 42523 | `0xE360` | `1eda79f4` | `Row` | `Barker code of length 13` | `(+, +, +, +, +, -, -, +, +, -, +, -, +): C = (13, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1); peak sidelobe ratio 20*log10(1/13) = -22.3 dB` |
+| 42524 | `0xE361` | `1dbd1b07` | `Row` | `Barker peak sidelobe ratio` | `PSL = 20*log10(1/N): N = 7 gives -16.9 dB, N = 11 gives -20.8 dB, N = 13 gives -22.3 dB (all verified)` |
+| 42525 | `0xE362` | `ffcfd30d` | `Row` | `Barker sequence merit factor` | `F = N**2/(2*sum_(k>=1) C_k**2): N = 13 gives 14.08 (the largest known for any length with the Barker property), N = 11 gives 12.1, N = 7 gives 8.17` |
+| | | | | **Maximal-length (m-) sequences** | |
+| 42526 | `0xE363` | `351b0fcf` | `Row` | `m-sequence period` | `a linear feedback shift register of degree n with a primitive characteristic polynomial over GF(2) has period N = 2**n - 1 and contains 2**(n-1) ones and 2**(n-1) - 1 zeros (checked for n = 4, 5, 7)` |
+| 42527 | `0xE364` | `6bdbfeac` | `Row` | `m-sequence periodic autocorrelation` | `for the +-1 mapping the periodic autocorrelation equals N at lag 0 and -1 at every other lag (two-valued, checked for N = 15, 31, 127); equivalently \|X[k]\|**2 = N + 1 for k != 0 and 1 for k = 0 (checked for N = 31)` |
+| 42528 | `0xE365` | `b44885c4` | `Row` | `m-sequence run structure` | `run lengths: one run of n ones, one run of n - 1 zeros, and 2**(n - 2 - r) runs of length r for 1 <= r <= n - 2 of each symbol` |
+| 42529 | `0xE366` | `74fcee04` | `Row` | `m-sequence shift-and-add` | `the sum modulo 2 of an m-sequence and any cyclic shift of itself is another cyclic shift of the same sequence` |
+| 42530 | `0xE367` | `595ece7b` | `Row` | `number of m-sequences` | `there are phi(2**n - 1)/n primitive polynomials of degree n (phi Euler), e.g. 2 for n = 3, 2 for n = 4, 6 for n = 5, 6 for n = 6, 18 for n = 7` |
+| | | | | **Gold and Kasami codes** | |
+| 42531 | `0xE368` | `41bfc0be` | `Row` | `Gold code family` | `for a preferred pair of m-sequences of period N = 2**n - 1 (n not divisible by 4), the N + 2 sequences (the two m-sequences and their N shifted sums) have three-valued cross-correlations {-1, -t(n), t(n) - 2} with t(n) = 1 + 2**((n + 1)/2) for odd n and 1 + 2**((n + 2)/2) for n = 2 mod 4` |
+| 42532 | `0xE369` | `e9bea6a2` | `Row` | `Gold code n = 5` | `N = 31, t(5) = 9: cross-correlation values {-1, -9, 7}, verified for a preferred pair found by search (so peak cross-correlation about 0.29 N)` |
+| 42533 | `0xE36A` | `dd3cd3b4` | `Row` | `Welch bound` | `a set of M sequences of length N with unit-magnitude entries has maximum correlation magnitude at least N*sqrt((M - 1)/(M*N - 1)) (asymptotically sqrt(N))` |
+| 42534 | `0xE36B` | `6166eeb2` | `Row` | `Kasami small set` | `for even n, N = 2**n - 1: 2**(n/2) sequences with correlation values {-1, -(2**(n/2) + 1), 2**(n/2) - 1}, meeting the Welch bound` |
+| | | | | **Golay complementary pairs** | |
+| 42535 | `0xE36C` | `836bc572` | `Row` | `Golay pair definition` | `a pair of +-1 sequences a, b of length N whose aperiodic autocorrelations add to zero at every nonzero lag: C_k(a) + C_k(b) = 0 for k != 0` |
+| 42536 | `0xE36D` | `e900281c` | `Row` | `Golay pair doubling construction` | `(a, b) -> (a \|\| b, a \|\| -b) (concatenation) gives a Golay pair of length 2*N; starting from ((+, +), (+, -)) this yields all lengths 2**m (checked for N = 16: the sum of the autocorrelations equals 32 at lag 0 and 0 elsewhere)` |
+| 42537 | `0xE36E` | `102af5a9` | `Row` | `Golay pair spectra` | `the power spectra of a Golay pair add to the constant 2*N: \|A(w)\|**2 + \|B(w)\|**2 = 2*N (Fourier-domain statement of the autocorrelation condition)` |
+| 42538 | `0xE36F` | `48d32375` | `Row` | `Golay pair existence` | `lengths of the form 2**a * 10**b * 26**c exist; necessary: N must be a sum of two squares (no pairs for N = 3, 6, 7, 11, 14...)` |
+| | | | | **Chirps and pulse compression** | |
+| 42539 | `0xE370` | `11313c2d` | `Row` | `linear FM (chirp) pulse` | `s(t) = rect(t/T) * exp(i*pi*(B/T)*t**2): swept bandwidth B, time-bandwidth product T*B, instantaneous frequency (B/T)*t` |
+| 42540 | `0xE371` | `96c98d3e` | `Row` | `LFM matched-filter output` | `for T*B >> 1 the compressed pulse is approximately T*sinc(B*t) (envelope of the autocorrelation): 3 dB width 0.886/B, first sidelobe -13.26 dB (sinc sidelobe), compression ratio T*B` |
+| 42541 | `0xE372` | `0f418099` | `Row` | `LFM spectrum` | `for T*B >> 1 the spectrum is nearly rectangular of width B with Fresnel ripples; stationary-phase approximation gives amplitude proportional to 1/sqrt(B/T) inside the band` |
+| 42542 | `0xE373` | `4a0f37ac` | `Row` | `weighted chirp sidelobes` | `a Hamming taper on the compressed pulse lowers the first sidelobe from -13.3 dB to about -42.5 dB, widens the 3 dB width from 0.886/B to about 1.30/B and costs 10*log10(ENBW) = 1.34 dB of SNR` |
+
+
+### Part P362 — Perceptual frequency scales, standard weighting curves and equalization responses  (leaves 42543..42553)
+
+
+#### P362.C01 Standardized frequency responses and scales of audio and acoustic signal processing (f in Hz; values evaluated numerically, weighting values re-derived from the analytic definitions)  (leaves 42543..42553, 11 leaves)
+
+| ord | pid | key | kind | expression | Definition and values |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Frequency weighting (IEC 61672 analytic forms)** | |
+| 42543 | `0xE374` | `cae92f69` | `Row` | `A-weighting magnitude` | `R_A(f) = 12194**2 * f**4/((f**2 + 20.6**2) * sqrt((f**2 + 107.7**2)*(f**2 + 737.9**2)) * (f**2 + 12194**2)); A(f) = 20*log10(R_A(f)) + 2.00 dB (normalizes to 0 dB at 1 kHz)` |
+| 42544 | `0xE375` | `8d9515df` | `Row` | `A-weighting values` | `A(31.5 Hz) = -39.5 dB, A(100 Hz) = -19.1 dB, A(1 kHz) = 0, A(4 kHz) = +0.96 dB, A(10 kHz) = -2.5 dB` |
+| 42545 | `0xE376` | `0adbddbb` | `Row` | `C-weighting magnitude` | `R_C(f) = 12194**2 * f**2/((f**2 + 20.6**2)*(f**2 + 12194**2)); C(f) = 20*log10(R_C(f)) + 0.06 dB; C(31.5 Hz) = -3.0 dB, C(100 Hz) = -0.3 dB, C(4 kHz) = -0.83 dB, C(10 kHz) = -4.4 dB` |
+| 42546 | `0xE377` | `0ec43569` | `Row` | `weighting pole frequencies` | `A-weighting has six real poles (double at 20.6 Hz, single at 107.7 Hz and 737.9 Hz, double at 12194 Hz) and a fourth-order zero at the origin; C-weighting has double poles at 20.6 Hz and 12194 Hz and a second-order zero at the origin` |
+| | | | | **Perceptual frequency scales** | |
+| 42547 | `0xE378` | `3398b1ce` | `Row` | `mel scale (O'Shaughnessy)` | `m = 2595*log10(1 + f/700) = 1127*ln(1 + f/700); inverse f = 700*(10**(m/2595) - 1); m(1000 Hz) = 999.99 (the scale is anchored to 1000 mel at 1 kHz); dm/df = 1127/(700 + f)` |
+| 42548 | `0xE379` | `95f846f2` | `Row` | `ERB bandwidth (Glasberg-Moore)` | `ERB(f) = 24.7*(4.37*f/1000 + 1) Hz: 132.6 Hz at 1 kHz` |
+| 42549 | `0xE37A` | `a941755d` | `Row` | `ERB-rate scale` | `E(f) = 21.4*log10(4.37*f/1000 + 1): E(1 kHz) = 15.62 ERB units; dE/df = 0.0406/(4.37*f/1000 + 1) per Hz, within 0.3 percent of 1/ERB(f) (E is the integral of 1/ERB to that accuracy)` |
+| 42550 | `0xE37B` | `a2d41ed7` | `Row` | `Bark scale (Zwicker)` | `critical-band rate z(f) = 13*arctan(0.00076*f) + 3.5*arctan((f/7500)**2) Bark; the audible range maps to 24 critical bands` |
+| | | | | **Equalization and emphasis networks** | |
+| 42551 | `0xE37C` | `ca9c652b` | `Row` | `RIAA playback equalization` | `H(s) = (1 + s*t2)/((1 + s*t1)*(1 + s*t3)) with t1 = 3180 us, t2 = 318 us, t3 = 75 us (corner frequencies 50.05 Hz, 500.5 Hz, 2122 Hz); relative to 1 kHz: +19.27 dB at 20 Hz, +16.95 dB at 50 Hz, +13.09 dB at 100 Hz, +2.65 dB at 500 Hz, -2.87 dB at 2122 Hz, -8.21 dB at 5 kHz, -19.62 dB at 20 kHz` |
+| 42552 | `0xE37D` | `6ca0c5c6` | `Row` | `first-order pre-emphasis` | `H(z) = 1 - a*z**(-1) with a = 0.95 to 0.97 for speech: zero at z = a, gain 1 - a at DC and 1 + a at Nyquist; de-emphasis 1/(1 - a*z**(-1)) is its inverse` |
+| 42553 | `0xE37E` | `5cfd86de` | `Row` | `broadcast and CD emphasis time constants` | `FM broadcast pre-emphasis 75 us (US) or 50 us (Europe): H(s) = 1 + s*tau, corner 1/(2*pi*tau) = 2122 Hz or 3183 Hz; CD emphasis is (1 + s*50 us)/(1 + s*15 us) with the zero at 3183 Hz and the pole at 10610 Hz` |
+
+
+### Part P363 — Fractional Fourier special cases, Wigner distributions of standard states, Cohen kernels and Radon pairs  (leaves 42554..42583)
+
+
+#### P363.C01 Closed-form special cases of phase-space transforms (fractional Fourier kernel K_a(t, u) = sqrt((1 - i*cot(a))/(2*pi)) * exp(i*(t**2 + u**2)*cot(a)/2 - i*t*u/sin(a)); Wigner distribution W_f(t, w) = (1/(2*pi)) integral f(t + y/2) conj(f(t - y/2)) e**(-i*w*y) dy unless the row states the dimensionless x, p form; numeric checks by quadrature)  (leaves 42554..42583, 30 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fractional Fourier transform special values** | |
+| 42554 | `0xE37F` | `8b38ffcd` | `Row` | `FrFT kernel at the special angles` | `a = 0: K = delta(t - u) (identity); a = pi/2: K = e**(-i*u*t)/sqrt(2*pi) (Fourier transform); a = pi: K = delta(t + u) (parity); a = -pi/2 the inverse Fourier transform` |
+| 42555 | `0xE380` | `a3350f91` | `Row` | `FrFT of the constant function` | `F_a[1](u) = sqrt(1 + i*tan(a)) * e**(-i*u**2*tan(a)/2) for a != pi/2 mod pi (checked numerically at a = 0.7, u = 0.9 with a convergence factor)` |
+| 42556 | `0xE381` | `ce51d05c` | `Row` | `FrFT of a Dirac mass` | `F_a[delta(t - t0)](u) = sqrt((1 - i*cot(a))/(2*pi)) * e**(i*(t0**2 + u**2)*cot(a)/2 - i*t0*u/sin(a)) (the kernel itself)` |
+| 42557 | `0xE382` | `0059f08f` | `Row` | `FrFT of the standard Gaussian` | `F_a[e**(-t**2/2)](u) = e**(-u**2/2) for every angle a (the Gaussian is the zeroth Hermite-Gauss eigenfunction with eigenvalue 1; magnitude and phase checked)` |
+| 42558 | `0xE383` | `430b4e09` | `Row` | `FrFT of Hermite-Gauss functions` | `F_a[h_n] = e**(-i*n*a) * h_n; for h_1(t) = t*e**(-t**2/2) the ratio F_a[h_1]/h_1 equals e**(-i*a) (checked numerically at a = 0.7)` |
+| 42559 | `0xE384` | `119cee6a` | `Row` | `FrFT index additivity and periodicity` | `F_a F_b = F_(a+b), F_(2*pi) = I, F_pi f(t) = f(-t); F_a is unitary on L**2(R) for every real a` |
+| 42560 | `0xE385` | `61fbcbf9` | `Row` | `FrFT of a linear chirp as a rotation` | `a chirp e**(i*c*t**2/2) concentrates into a delta at the angle a with cot(a) = -c (Wigner line rotated onto the frequency axis)` |
+| | | | | **Wigner distribution of standard functions** | |
+| 42561 | `0xE386` | `8802096b` | `Row` | `Wigner distribution of Hermite functions` | `with dimensionless variables and psi_n the normalized Hermite functions: W_n(x, p) = ((-1)**n/pi) * e**(-(x**2 + p**2)) * L_n(2*(x**2 + p**2)); n = 0 gives the Gaussian (1/pi)*e**(-(x**2 + p**2)), n = 1 the value -1/pi at the origin (checked by quadrature)` |
+| 42562 | `0xE387` | `f7fdf483` | `Row` | `negativity of the Wigner distribution` | `W_1(0, 0) = -1/pi: the Wigner distribution of the first excited state is negative near the origin` |
+| 42563 | `0xE388` | `2b468d56` | `Row` | `Hudson theorem` | `the Wigner distribution of a pure state f is nonnegative everywhere if and only if f is a generalized Gaussian e**(-a*t**2 + b*t + c) with Re(a) > 0 (Gaussian with a complex chirp)` |
+| 42564 | `0xE389` | `9eb6f9c8` | `Row` | `Wigner distribution of a Gaussian` | `f(t) = e**(-t**2/(2*s**2)): W(t, w) proportional to e**(-t**2/s**2 - s**2*w**2), a product of Gaussians of variances s**2/2 and 1/(2*s**2) (minimum uncertainty)` |
+| 42565 | `0xE38A` | `063884fd` | `Row` | `Wigner distribution of a pure tone` | `f(t) = e**(i*w0*t): W(t, w) = delta(w - w0) independent of t (frequency line)` |
+| 42566 | `0xE38B` | `cf72411a` | `Row` | `Wigner distribution of a Dirac mass` | `f = delta(t - t0): W(t, w) = (1/(2*pi)) * delta(t - t0) (time line)` |
+| 42567 | `0xE38C` | `474a5201` | `Row` | `quadratic superposition (cross terms)` | `W_(f+g) = W_f + W_g + 2*Re W_(f,g): two components at separation d produce an interference term with oscillation frequency proportional to d located at the midpoint` |
+| | | | | **Cohen-class kernels Phi(theta, tau) (C(t, w) = (1/(4*pi**2)) triple integral e**(-i*theta*t - i*tau*w + i*theta*u) Phi(theta, tau) f(u + tau/2) conj(f(u - tau/2)) du dtau dtheta)** | |
+| 42568 | `0xE38D` | `28b57e9e` | `Row` | `Wigner kernel` | `Phi = 1: the Wigner distribution (Weyl symbol of the projection onto f), which satisfies Moyal's formula and both marginals` |
+| 42569 | `0xE38E` | `eb1bcd12` | `Row` | `Choi-Williams kernel` | `Phi(theta, tau) = e**(-theta**2*tau**2/sigma): reduces cross terms between components that differ in both time and frequency; sigma -> infinity gives the Wigner kernel, small sigma gives strong smoothing` |
+| 42570 | `0xE38F` | `4c75af02` | `Row` | `Born-Jordan kernel` | `Phi(theta, tau) = sin(theta*tau/2)/(theta*tau/2) (sinc kernel); satisfies both marginals and suppresses cross terms lying along the time and frequency axes` |
+| 42571 | `0xE390` | `f60ae30b` | `Row` | `Rihaczek kernel` | `Phi(theta, tau) = e**(i*theta*tau/2): complex-valued distribution C(t, w) = (1/sqrt(2*pi)) f(t) conj(F(w)) e**(-i*w*t) (F the unitary Fourier transform of f) with exact marginals` |
+| 42572 | `0xE391` | `1a103872` | `Row` | `Margenau-Hill kernel` | `Phi(theta, tau) = cos(theta*tau/2): the real part of the Rihaczek distribution` |
+| 42573 | `0xE392` | `075c7533` | `Row` | `spectrogram kernel` | `Phi(theta, tau) = A_h(theta, -tau), the ambiguity function of the analysis window h, giving the squared modulus of the STFT` |
+| 42574 | `0xE393` | `3c73a60d` | `Row` | `marginal conditions on the kernel` | `the time marginal is satisfied iff Phi(theta, 0) = 1 for all theta and the frequency marginal iff Phi(0, tau) = 1 for all tau (satisfied by Wigner, Choi-Williams, Born-Jordan, Rihaczek and Margenau-Hill; violated by the spectrogram)` |
+| 42575 | `0xE394` | `08bc8adf` | `Row` | `shift covariance condition` | `translations in time and frequency are covariant (C of the shifted signal is the shifted C) for every kernel that does not depend on t or w, which is the definition of the class` |
+| | | | | **Radon transform: standard pairs and operators** | |
+| 42576 | `0xE395` | `d369bbe1` | `Row` | `Radon transform of a Gaussian in R**n` | `f(x) = e**(-\|x\|**2/(2*sigma**2)) gives R f(theta, s) = (2*pi*sigma**2)**((n - 1)/2) * e**(-s**2/(2*sigma**2)); in R**2: sqrt(2*pi)*sigma*e**(-s**2/(2*sigma**2))` |
+| 42577 | `0xE396` | `cc37a150` | `Row` | `Radon transform of a ball` | `indicator of the ball of radius rho: R f(theta, s) = 2*sqrt(rho**2 - s**2) in R**2 (chord length) and pi*(rho**2 - s**2) in R**3 (disc area), 0 for \|s\| > rho` |
+| 42578 | `0xE397` | `f347bd60` | `Row` | `Radon transform of a Dirac mass` | `f = delta(x - x0): R f(theta, s) = delta(s - x0.theta); the sinogram of a point at polar coordinates (r, phi) is the sinusoid s = r*cos(theta - phi)` |
+| 42579 | `0xE398` | `d4bdfd0a` | `Row` | `Radon adjoint (back-projection)` | `R**\*g(x) = integral_(S**(n-1)) g(theta, x.theta) dtheta, with <R f, g> = <f, R**\*g> (L**2 pairing over theta in S**(n-1) and s in R)` |
+| 42580 | `0xE399` | `6303e056` | `Row` | `back-projection of a projection in R**2` | `R**\*R f = 2 * (f convolved with 1/\|x\|) for theta over the full circle (checked: at x = 0 for the Gaussian both sides equal 2*pi*sqrt(2*pi)); in Fourier space the multiplier is 4*pi/\|xi\|` |
+| 42581 | `0xE39A` | `7060abb4` | `Row` | `filtered back-projection as a ramp` | `f = (1/(4*pi)) * (-Laplacian)**(1/2) * R**\*R f in R**2 (theta over the full circle): the half-Laplacian is the Fourier multiplier \|xi\| (ramp filter)` |
+| 42582 | `0xE39B` | `acbb786f` | `Row` | `angular sampling requirement` | `parallel-beam CT with N_d detector samples needs about N_theta = (pi/2)*N_d projection angles over [0, pi) to avoid aliasing in the reconstruction of a band-limited slice` |
+| 42583 | `0xE39C` | `adf69db2` | `Row` | `data sufficiency in cone-beam CT (Tuy-Kirillov)` | `an exact reconstruction at x is possible iff every plane through x intersects the source trajectory at least once` |
 
 
 # 17. REGENERATION
