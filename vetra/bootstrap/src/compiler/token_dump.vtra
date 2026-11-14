@@ -1,0 +1,165 @@
+# PART token_dump
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,syscalls,messages,diagnostics,regions,tokens,lexer
+# PROVIDES td_*
+# token_dump.vtra : the --dump-tokens output, byte for byte the primitive compiler's format (tests/primitive/lex/FORMAT.md):
+#   IDENT <line> 0x<16 hex digits of the hash> <name>      INT <line> <decimal>      STR <line> <decoded length> "<escaped text>"
+#   <KIND> <line>  for keywords and operators              EOF <line>  as the last line
+# Output is buffered in 4096 bytes and written when the buffer is exactly full and at the end, as the primitive compiler does, so a
+# lexical error leaves the same bytes on standard output. td_stream scans token by token and prints; td_stored prints the records
+# of a unit already scanned into the token region (the two give identical output).
+
+$buf[uint8:TD_BUF_BYTES] td_buf;
+$buf[uint8:32] td_num;
+
+# td_flush() -> 0; writes the buffered bytes to the dump descriptor. A failed write is a host error.
+$fn:"td_flush"() -> int64 {
+    $var: int64 n <- st_get(SL_TD_COUNT);
+    $if (n > 0) {
+        st_set(SL_TD_COUNT, 0);
+        $if (sy_write_all(st_get(SL_TD_FD), td_buf, n) != 0) {
+            dg_fail_id(MSG_CANNOT_WRITE_THE_TOKEN_DUMP_TO_STDOUT, 0);
+        }
+    }
+    $ret 0;
+}
+
+# td_byte(b) -> 0; appends one byte, flushing when the buffer becomes full.
+$fn:"td_byte"(int64 b) -> int64 {
+    $var: int64 n <- st_get(SL_TD_COUNT);
+    store_u8(td_buf + n, b);
+    n <- st_set(SL_TD_COUNT, n + 1);
+    $if (n >= TD_BUF_BYTES) {
+        td_flush();
+    }
+    $ret 0;
+}
+
+# td_mem(p, len) -> 0; appends len raw bytes.
+$fn:"td_mem"(ptr p, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < len) {
+        td_byte(load_u8(p + i));
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# td_cstr(s) -> 0; appends the NUL-terminated string.
+$fn:"td_cstr"(ptr s) -> int64 {
+    $ret td_mem(s, sr_len(s));
+}
+
+# td_dec(val) -> 0; appends val as an unsigned decimal.
+$fn:"td_dec"(int64 val) -> int64 {
+    $ret td_mem(td_num, sr_fmt_u64(val, td_num));
+}
+
+# td_hex16(val) -> 0; appends val as 16 lowercase hexadecimal digits.
+$fn:"td_hex16"(int64 val) -> int64 {
+    $ret td_mem(td_num, sr_fmt_hex(val, td_num, 16));
+}
+
+# td_hexbyte(b) -> 0; appends \xHH with uppercase digits.
+$fn:"td_hexbyte"(int64 b) -> int64 {
+    $var: int64 hi <- b >&s 4;
+    $var: int64 lo <- b & 15;
+    td_byte(CH_BSLASH);
+    td_byte(CH_SMALL_X);
+    $if (hi < 10) {
+        td_byte(48 + hi);
+    } $else {
+        td_byte(55 + hi);
+    }
+    $if (lo < 10) {
+        td_byte(48 + lo);
+    } $else {
+        td_byte(55 + lo);
+    }
+    $ret 0;
+}
+
+# td_escape(p, len) -> 0; appends the bytes as escaped text: \n \t \r \\ \" \0, other bytes below 0x20, 0x7F and from 0x80 as \xHH.
+$fn:"td_escape"(ptr p, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 b <- 0;
+    $var: int64 two <- 0;
+    $while (i < len) {
+        b <- load_u8(p + i);
+        two <- 0;
+        $if (b == CH_LF) {
+            two <- CH_SMALL_N;
+        } $else $if (b == CH_TAB) {
+            two <- CH_SMALL_T;
+        } $else $if (b == CH_CR) {
+            two <- CH_SMALL_R;
+        } $else $if (b == CH_BSLASH || b == CH_QUOTE) {
+            two <- b;
+        } $else $if (b == 0) {
+            two <- CH_0;
+        }
+        $if (two != 0) {
+            td_byte(CH_BSLASH);
+            td_byte(two);
+        } $else $if (b < CH_SPACE || b >= CH_DEL) {
+            td_hexbyte(b);
+        } $else {
+            td_byte(b);
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# td_token(kind, line, val, off, len, base) -> 0; appends the dump line of one token. base is the address the text offsets count
+# from (the source start given to the lexer).
+$fn:"td_token"(int64 kind, int64 line, int64 val, int64 off, int64 len, int64 base) -> int64 {
+    td_cstr(tk_name(kind));
+    td_byte(CH_SPACE);
+    td_dec(line);
+    $if (kind == TK_IDENT) {
+        td_cstr(" 0x");
+        td_hex16(val);
+        td_byte(CH_SPACE);
+        td_mem(base + off, len);
+    } $else $if (kind == TK_INT) {
+        td_byte(CH_SPACE);
+        td_dec(val);
+    } $else $if (kind == TK_STR) {
+        td_byte(CH_SPACE);
+        td_dec(lx_str_len(val));
+        td_cstr(" \"");
+        td_escape(lx_str_ptr(val), lx_str_len(val));
+        td_byte(CH_QUOTE);
+    }
+    td_byte(CH_LF);
+    $ret 0;
+}
+
+# td_stream(src, len, fd) -> 0; scans the source token by token and prints every token and the EOF line to descriptor fd.
+$fn:"td_stream"(ptr src, int64 len, int64 fd) -> int64 {
+    $var: int64 kind <- 1;
+    st_set(SL_TD_COUNT, 0);
+    st_set(SL_TD_FD, fd);
+    lx_begin(src, len, 0);
+    $while (kind != TK_EOF) {
+        kind <- lx_scan();
+        td_token(kind, st_get(SL_LX_TLINE), st_get(SL_LX_TVAL), st_get(SL_LX_TOFF), st_get(SL_LX_TLEN), src);
+    }
+    $ret td_flush();
+}
+
+# td_stored(first, base, fd) -> 0; prints the token records from index first to the end-of-file token of its unit.
+$fn:"td_stored"(int64 first, int64 base, int64 fd) -> int64 {
+    $var: int64 idx <- first;
+    $var: int64 kind <- 1;
+    st_set(SL_TD_COUNT, 0);
+    st_set(SL_TD_FD, fd);
+    $while (kind != TK_EOF) {
+        kind <- lx_kind_at(idx);
+        td_token(kind, lx_line_at(idx), lx_value_at(idx), lx_text_at(idx), lx_rawlen_at(idx), base);
+        idx <- idx + 1;
+    }
+    $ret td_flush();
+}

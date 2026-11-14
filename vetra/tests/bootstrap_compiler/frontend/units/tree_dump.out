@@ -1,0 +1,43 @@
+decl struct
+decl buf bss=16
+FUNCTION f ret=int64 slots=2
+ PARAM type=int64 slot=0
+ PARAM type=uint8 slot=1
+ RET type=int64
+  BINARY type=int64 op=OP_PLUS eff=int64 left=int64 right=uint8
+   LOCAL type=int64 slot=0
+   LOCAL type=uint8 slot=1
+FUNCTION main ret=int64 slots=2
+ VAR type=int64 slot=0
+  BINARY type=int64 op=OP_STAR eff=int64 left=int64 right=lit
+   CALL type=int64 callee=f argc=2
+    INT type=lit value=1
+    INT type=lit value=2
+   INT type=lit value=3
+ VAR type=struct slot=1
+  BUF type=ptr offset=0
+ FIELDSET type=uint8 slot=1 offset=8
+  LOCAL type=int64 slot=0
+ IF
+  BINARY type=bool op=OP_LT eff=int64 left=int64 right=lit
+   LOCAL type=int64 slot=0
+   INT type=lit value=10
+  BLOCK
+   ASSIGN type=int64 slot=0
+    UNARY type=int64 op=OP_MINUS
+     LOCAL type=int64 slot=0
+ ELSE
+  BLOCK
+   WHILE
+    LOCAL type=int64 slot=0
+    BLOCK
+     BREAK
+ RET type=int64
+  BINARY type=int64 op=OP_PLUS eff=int64 left=int64 right=int64
+   BINARY type=int64 op=OP_PLUS eff=int64 left=int64 right=uint8
+    FIELD type=int64 slot=1 offset=0
+    INTRIN type=uint8 id=1 argc=1
+     BUF type=ptr offset=0
+   SYS type=int64 kind=KW_SYS_EXIT argc=1
+    LOCAL type=int64 slot=0
+done

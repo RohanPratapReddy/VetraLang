@@ -1,0 +1,44 @@
+# backend: the code generator of the bootstrap compiler against the primitive compiler
+
+`run.sh` tests the parts `emitter`, `templates`, `image` and `codegen` (contract: `bootstrap/src/compiler/BACKEND_INTERFACES.md`) without a parser. It builds a driver from the compiler parts that the back end needs plus `driver.vtra` (compiled by the release primitive compiler), feeds it hook scripts, and compares what comes out with the primitive compiler's own output. Nothing here is taken from the code under test: expected bytes come from `bootstrap/spec/primitive_templates.table`, from the primitive compiler's files, from `readelf`, and from the primitive test corpus's committed expectations.
+
+## Files
+
+| File | Role |
+| :--- | :--- |
+| `run.sh` | the layer; `QUICK=1` keeps every eighth corpus program and every eighth generated arithmetic program |
+| `selftest.sh` | proof that the layer can fail: mutated parts and a tampered table must make `run.sh` fail with a named failure |
+| `driver.vtra` | the test main: reads a hook script, calls the `cg_*` hooks, finishes, writes the image |
+| `translate_to_hooks.awk` | the test front end: translates a VALID primitive-language program into a hook script (tokens, pre-scan, precedence climbing, the typing rules that select code, block scopes for slots); no error checking |
+| `cases/` | hand-written hook scripts with expectations (below) |
+
+## Hook scripts
+
+One hook per line, tokens separated by single spaces, no comments. `init` first, `finish` last; between them the hooks of `BACKEND_INTERFACES.md` section 4 by their short name (`fn_begin 1 1`, `int 2a`, `binary_end ADD 0`, `call 1 3`, `if_test`, `string 616263 3`). Argument forms: counts, slots, labels and flags are decimal; `int` takes the literal's 64-bit pattern in lowercase hexadecimal; `string` takes the decoded bytes in hexadecimal (`-` for an empty string) and the byte count; kinds are named (`ADD SUB MUL AND OR XOR SHL SHR EQ NE LT LE GT GE DIV MOD`, `NEG NOT LNOT`, `OPEN READ WRITE CLOSE MMAP EXIT`, `U8 I64`). The translator also writes the values it expects the back end to return (`slot_new 3`, `buf_declare 10 0`): the driver checks them.
+
+Driver: `driver <hooks> <output|-> [--arena-mb N] [--dump-code]` (`-` writes no file; `--dump-code` prints the code as `em_dump_hex` does). Test-only ops: `line N` (sets `SL_CUR_LINE`, the line a failure reports), `raw N` (N zero bytes into the code), `slots N` (forces the slot count of the open function), `bssres N` (prints the result of `cg_buf_declare(N)`), `rep N <hook line>` (executes the rest of the line N times). A failure ends the driver through the compiler's diagnostic path: one line on standard error, source name `hooks`, line = `SL_CUR_LINE` (or the script line for a malformed script), exit status 1.
+
+## What `run.sh` checks
+
+| Group | Names | Check |
+| :--- | :--- | :--- |
+| build | `build` | the parts and the driver pass `amalgam.sh` (headers, order, names, budget) and the primitive compiler accepts the unit |
+| generator | `generator_current`, `generator_tamper` | `tools/generate_templates.sh --check` is current; the generator rejects a table copy with one wrong byte |
+| rows | `row/<name>` (118) | the micro-program of each row of the template table goes through translator and driver; the code after the 93 prelude bytes equals the row's bytes exactly (the call displacement of the prelude is the only masked field: it depends on the position of `main`); string and buffer addresses are NOT masked, the layout must match |
+| corpus | `codegen/`, `disasm/`, `end_to_end/`, `parse/a-*`, `selfhost/` | the image written through the hooks is byte identical to the file the primitive compiler writes (header, code, padding, data) |
+| run | `run/<name>` | every end-to-end image runs: stdout and exit status equal the committed `.out` and `.rc` (stdin, arguments and data files as in the primitive layer) |
+| arith | `arith/<category>`, `arith-run/<category>` | the 30 generated arithmetic programs (seed 1, 10 random pairs): image identity and the committed expected results |
+| cases | `case/<name>` | `cases/NAME.hooks` with `NAME.args` (driver options), `NAME.rc` (exit status, default 0), `NAME.want` (the exact standard error, default empty), `NAME.out` (exact standard output), `NAME.output` (output path, default a scratch file), `NAME.oracle` (a `codegen/<case>` golden of the primitive layer: the code after the prelude must equal its hexadecimal body). A failing case must leave no output file. |
+| limits | `limits/*` | 64 nested loops and 4096 nested conditionals work; the data pool takes eight 1 MiB strings at `--arena-mb 17` and refuses the ninth |
+| elf | `elf/<name>` | `readelf -h -l` accepts the image without a warning and shows `EXEC`, x86-64, entry `0x4000b0`, two `LOAD` segments (`R E`, `RW`, align `0x1000`), no section headers, and prints exactly what it prints for the primitive compiler's file |
+| determinism | `determinism/<name>` | the same hook script under `env -i`, another working directory and `--arena-mb 17` and 64 gives the same bytes |
+
+Case inventory (all in `cases/`): the missing and the undefined function, frame size boundaries (`0x0FFFFFF0` slots pass, one more fails; slot and field index `0x0FFFFFFF` pass, one more fails), seven parameters, seven call arguments, a system call with the wrong argument count, loops and conditionals nested too deep, `$break` and `$continue` outside a loop, code buffer exactly full and one byte over, patch table exactly full and one record over (the prelude's call to `main` is a record), label table boundary, `$buf` reservations at the 4 GiB boundary, output file creation failure, a malformed script, and 18 hand-written reproductions of primitive `codegen` goldens (`NAME.oracle`).
+
+## Output
+
+One line per failure `FAIL backend/<name>: <detail>`, a line with the symbol estimate of the unit, and a last line `backend: N passed, M failed, K skipped`. Exit status 0 only when nothing failed. `T_VERBOSE=1` also prints the passes.
+
+## Self-test
+
+`sh selftest.sh` mutates one thing at a time in a copy of the parts (a template byte, the signed comparison condition, the alignment pad parity, the literal form, the writable segment address, the data address, the entry point, the loop limit, the frame rounding, the `$break` target) and a copy of the table (one wrong byte); each must make `run.sh` fail with the named failure; the untouched parts must pass.

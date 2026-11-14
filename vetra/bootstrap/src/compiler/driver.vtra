@@ -1,0 +1,188 @@
+# PART driver
+# LEVEL L0
+# OWNER bootstrap-integration
+# REQUIRES state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_dump,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,emitter,templates,image,codegen,tree_emitter
+# PROVIDES dr_*
+# driver.vtra : the command line and the pipeline of the bootstrap compiler, the same command line as the primitive compiler:
+#   bootstrap_compiler <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-code] [--no-emit]
+# <source> is argv[1], -o must be argv[2], <output> is argv[3], options follow from argv[4]; any other shape is the usage error (exit 2,
+# the usage text of the primitive compiler). --arena-mb takes a decimal 17 .. 64. --dump-tokens prints the token dump of the source
+# and ends with status 0; --dump-code prints the code buffer as lowercase hex (32 bytes per line) after the layout and the address
+# resolution and then writes the output as usual; --no-emit runs the whole pipeline but never creates the output file (a check-only
+# run). The output file is created only after the whole compilation succeeded, with mode 0755 reduced by the umask (waiver W1).
+# Pipeline: arguments, regions, read the source (size cap with the exact arena hint), [token dump], lexer, back end start, declarations
+# (pre-scan and one check-while-parse declaration at a time, each function walked into the back end by tree_emitter), end of unit
+# (main check, layout, address resolution), [code dump], output file. Exit status: 0 success, 1 diagnostic, 2 usage error.
+# The unit's `main` is appended by tools/amalgam.sh and returns dr_run(argc, argv).
+
+$buf[uint8:DR_LINE_BYTES] dr_line;
+
+# dr_arena_arg(text) -> the value of the --arena-mb argument, or 0 when the text is not a decimal number in 17 .. 64.
+$fn:"dr_arena_arg"(ptr text) -> int64 {
+    $var: int64 val <- 0;
+    $if (sr_parse_u64(text, sr_len(text), addr_of(val)) != 0) {
+        $ret 0;
+    }
+    $if (val < ARENA_MB_MIN || val > ARENA_MB_MAX) {
+        $ret 0;
+    }
+    $ret val;
+}
+
+# dr_option(arg) -> 1 when the option sets a flag (and sets it); 0 when the argument is not a flag option.
+$fn:"dr_option"(ptr arg) -> int64 {
+    $if (sr_eq_str(arg, "--eol-semicolons") != 0) {
+        st_flag_set(FLAG_EOL_SEMI);
+        $ret 1;
+    }
+    $if (sr_eq_str(arg, "--dump-tokens") != 0) {
+        st_flag_set(FLAG_DUMP_TOKENS);
+        $ret 1;
+    }
+    $if (sr_eq_str(arg, "--dump-code") != 0) {
+        st_flag_set(FLAG_DUMP_CODE);
+        $ret 1;
+    }
+    $if (sr_eq_str(arg, "--no-emit") != 0) {
+        st_set(SL_DR_NOEMIT, 1);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# dr_args(argc, argv) -> the arena size in MiB; records the source name, the output name and the flags. Any other shape is the usage error.
+$fn:"dr_args"(int64 argc, ptr argv) -> int64 {
+    $var: int64 idx <- DR_ARGV_FIRST;
+    $var: int64 mb <- ARENA_MB_DEFAULT;
+    $var: ptr arg <- 0;
+    $if (argc < DR_ARGV_FIRST) {
+        dg_usage();
+    }
+    $if (sr_eq_str(load_i64(argv + 16), "-o") == 0) {
+        dg_usage();
+    }
+    dg_set_source(load_i64(argv + 8));
+    st_set(SL_OUTNAME, load_i64(argv + 24));
+    st_set(SL_DR_OUT, load_i64(argv + 24));
+    $while (idx < argc) {
+        arg <- load_i64(argv + idx * 8);
+        idx <- idx + 1;
+        $if (sr_eq_str(arg, "--arena-mb") != 0) {
+            $if (idx >= argc) {
+                dg_usage();
+            }
+            mb <- dr_arena_arg(load_i64(argv + idx * 8));
+            idx <- idx + 1;
+            $if (mb == 0) {
+                dg_usage();
+            }
+        } $else $if (dr_option(arg) == 0) {
+            dg_usage();
+        }
+    }
+    $ret mb;
+}
+
+# dr_drain(fd, have) -> the total size of the input: have bytes already consumed plus the rest, read into the (still unused) code region
+# as scratch and discarded. A read failure is the host error (read source file, errno, line 0).
+$fn:"dr_drain"(int64 fd, int64 have) -> int64 {
+    $var: int64 total <- have;
+    $var: int64 got <- 1;
+    $var: ptr scratch <- ar_alloc(RG_CODE, ar_left(RG_CODE));
+    $while (got > 0) {
+        got <- sy_read_retry(fd, scratch, ar_cap(RG_CODE));
+        $if (got < 0) {
+            dg_fail_errno(TAG_HOST, mg_text(MSG_READ_SOURCE_FAILED), -got, 0);
+        }
+        total <- total + got;
+    }
+    $ret total;
+}
+
+# dr_load(path) -> the number of source bytes; reads the whole file into the source region. A file that cannot be opened or read is the
+# host error with the errno at line 0; one larger than the region is the capacity error with the exact arena hint of the whole size.
+$fn:"dr_load"(ptr path) -> int64 {
+    $var: int64 fd <- sy_open_retry(path, OPEN_READ, 0);
+    $var: int64 start <- ar_mark(RG_SRC);
+    $var: int64 base <- 0;
+    $var: int64 got <- 0;
+    $var: int64 total <- 0;
+    $if (fd < 0) {
+        dg_fail_errno(TAG_HOST, mg_text(MSG_OPEN_SOURCE_FAILED), -fd, 0);
+    }
+    base <- ar_alloc(RG_SRC, 8);
+    got <- sy_read_all(fd, base, ar_left(RG_SRC) + 8);
+    $if (got == IO_TOOBIG) {
+        total <- dr_drain(fd, ar_cap(RG_SRC) + 1);
+        sy_close(fd);
+        dg_fail_region(RG_SRC, total);
+    }
+    sy_close(fd);
+    $if (got < 0) {
+        dg_fail_errno(TAG_HOST, mg_text(MSG_READ_SOURCE_FAILED), -got, 0);
+    }
+    ar_rewind(RG_SRC, start);
+    st_set(SL_DR_SRC, ar_alloc(RG_SRC, got));
+    st_set(SL_DR_LEN, got);
+    $ret got;
+}
+
+# dr_declarations() -> 0; the pre-scan and the main pass over every declaration; each function and buffer goes to the back end.
+$fn:"dr_declarations"() -> int64 {
+    $var: int64 kind <- 1;
+    pd_init();
+    $while (kind != DK_EOF) {
+        kind <- pd_next();
+        $if (kind == DK_FN) {
+            te_function(pd_function());
+        } $else $if (kind == DK_BUF) {
+            te_buffer(pd_record());
+        }
+    }
+    $ret te_finish();
+}
+
+# dr_dump_code() -> 0; the code buffer as lowercase hex, 32 bytes per line, on standard output (the primitive compiler's --dump-code).
+$fn:"dr_dump_code"() -> int64 {
+    $var: int64 pos <- 0;
+    $var: int64 end <- em_cur();
+    $var: int64 col <- 0;
+    $var: int64 byte <- 0;
+    $while (pos < end) {
+        col <- 0;
+        $while (col < DR_DUMP_LINE && pos < end) {
+            byte <- load_u8(em_base() + pos);
+            sr_fmt_hex(byte, dr_line + col * 2, 2);
+            col <- col + 1;
+            pos <- pos + 1;
+        }
+        store_u8(dr_line + col * 2, 10);
+        sy_write_all(FD_STDOUT, dr_line, col * 2 + 1);
+    }
+    $ret 0;
+}
+
+# dr_run(argc, argv) -> exit status (never returns on a diagnostic); the whole pipeline.
+$fn:"dr_run"(int64 argc, ptr argv) -> int64 {
+    $var: int64 mb <- 0;
+    $var: int64 len <- 0;
+    st_init(argc, argv);
+    mb <- dr_args(argc, argv);
+    ar_init(mb);
+    len <- dr_load(load_i64(argv + 8));
+    $if (st_flag(FLAG_DUMP_TOKENS) != 0) {
+        td_stream(st_get(SL_DR_SRC), len, FD_STDOUT);
+        $ret 0;
+    }
+    tk_kw_init();
+    lx_unit(st_get(SL_DR_SRC), len, 0);
+    cg_init();
+    dr_declarations();
+    $if (st_flag(FLAG_DUMP_CODE) != 0) {
+        dr_dump_code();
+    }
+    $if (st_get(SL_DR_NOEMIT) == 0) {
+        im_write(st_get(SL_DR_OUT));
+    }
+    $ret 0;
+}

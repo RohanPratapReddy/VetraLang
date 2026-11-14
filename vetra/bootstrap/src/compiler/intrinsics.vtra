@@ -1,0 +1,40 @@
+# PART intrinsics
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES strings,symbols,types
+# PROVIDES in_*
+# intrinsics.vtra : the five memory intrinsics (load_u8, load_i64, store_u8, store_i64, addr_of) and the six system call forms
+# ($sys_open, $sys_read, $sys_write, $sys_close, $sys_mmap, $sys_exit): names, argument counts and result types. Parsing of the
+# argument lists is done by the expression parser; the back end maps the same ids to its templates.
+# An intrinsic name is an ordinary identifier that the expression parser recognizes before a user function of that name, and that no
+# function may declare. The result of a $sys_* form is int64 (the raw result, a negative errno on failure).
+
+# in_lookup(name, len) -> the intrinsic id (IN_*) of the identifier, or 0 when it is not an intrinsic.
+$fn:"in_lookup"(ptr name, int64 len) -> int64 {
+    $if (ty_is(name, len, "load_u8") != 0) { $ret IN_LOAD_U8; }
+    $if (ty_is(name, len, "load_i64") != 0) { $ret IN_LOAD_I64; }
+    $if (ty_is(name, len, "store_u8") != 0) { $ret IN_STORE_U8; }
+    $if (ty_is(name, len, "store_i64") != 0) { $ret IN_STORE_I64; }
+    $if (ty_is(name, len, "addr_of") != 0) { $ret IN_ADDR_OF; }
+    $ret 0;
+}
+
+# in_type(id) -> the result type word of the intrinsic: uint8, int64, void, void, ptr.
+$fn:"in_type"(int64 id) -> int64 {
+    $if (id == IN_LOAD_U8) { $ret TY_UINT8; }
+    $if (id == IN_LOAD_I64) { $ret TY_INT64; }
+    $if (id == IN_ADDR_OF) { $ret TY_PTR; }
+    $ret TY_VOID;
+}
+
+# in_arity(id) -> the argument count of the intrinsic (1 for loads and addr_of, 2 for stores).
+$fn:"in_arity"(int64 id) -> int64 {
+    $if (id == IN_STORE_U8 || id == IN_STORE_I64) { $ret 2; }
+    $ret 1;
+}
+
+# in_sys_arity(kind) -> the argument count of the system call keyword kind (TK_KW_SYS_*): 3 for open, read and write, 1 for the others.
+$fn:"in_sys_arity"(int64 kind) -> int64 {
+    $if (kind == TK_KW_SYS_OPEN || kind == TK_KW_SYS_READ || kind == TK_KW_SYS_WRITE) { $ret 3; }
+    $ret 1;
+}

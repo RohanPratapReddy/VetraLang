@@ -2,16 +2,39 @@
 # Format (documented in tools/subst_consts.awk):  NAME VALUE [# comment]   |   @group NAME ... @end   |   @allow WORD
 # VALUE: decimal, hex, binary, char or an expression of earlier constants over + - * <&s >&s | & and parentheses.
 # tools/amalgam.sh substitutes these textually; the primitive compiler never sees a constant name.
+#
+# Ownership: the core author owns this file. Every other part owner has ONE section below, between its begin and end marker lines
+# ("# ==== section <name> begin" ... "# ==== section <name> end"), and adds constants only inside that section (insert before the end
+# marker). Slot numbers of a section are written as <range base> + offset so that sections can never collide. Constants of the core
+# sections (core state, regions, io, hash, diagnostics, messages) are changed only by the core author on request.
+
+# ==== section core begin
+# ---- numbers every part uses
+MIB 1048576                    # bytes in one mebibyte
+INT64_MIN 0x8000000000000000   # as a bit pattern; in an int64 expression this is the most negative value
+INT64_MAX 0x7FFFFFFFFFFFFFFF
+UINT64_MAX 0xFFFFFFFFFFFFFFFF
 
 # ---- state block: 8-byte slots addressed through st_get / st_set (state.vtra)
 ST_SLOTS 8192                  # number of 8-byte slots in the state block
 ST_BYTES ST_SLOTS * 8          # size of the state block in bytes
 @group state_slots
-SL_FLAGS 0                     # option flags (bit set)
+SL_FLAGS 0                     # option flags (bit set), see option_flags
 SL_ARGC 1                      # argument count of the compiler's own command line
 SL_ARGV 2                      # address of its argument vector
 SL_EXIT 3                      # pending exit status
-SL_USER 16                     # first slot free for later parts
+SL_ARENA_MB 4                  # the validated --arena-mb value (0 until ar_init ran)
+SL_SRCNAME 5                   # address of the NUL-terminated source name printed in diagnostics (0 = "<args>")
+SL_CUR_LINE 6                  # line used by diagnostics raised from deep helpers (the arena); the lexer and parser keep it current
+SL_LANG 7                      # selected language level (driver)
+SL_OUTNAME 8                   # address of the NUL-terminated output path (driver)
+SL_USER 16                     # slots 16..63: free for tests and small experiments, never used by a part
+SL_REGTAB 64                   # region table: NREGIONS * REG_STRIDE slots (64..191)
+SL_RANGE_LEXER 256             # slots 256..511 belong to the lexer and unit parts
+SL_RANGE_FRONT 512             # slots 512..1023: nodes, types, symbols, pre-scan, constant evaluation, parsers, attribution
+SL_RANGE_BACK 1024             # slots 1024..1535: emitter, code generation, ELF writer
+SL_RANGE_DRIVER 1536           # slots 1536..1791: command line, pipeline driver
+SL_RANGE_SPARE 2048            # slots 2048..8191: unassigned
 @end
 
 # ---- option flag bits stored in SL_FLAGS
@@ -19,5 +42,604 @@ SL_USER 16                     # first slot free for later parts
 FLAG_EOL_SEMI 1                # --eol-semicolons
 FLAG_DUMP_TOKENS 1 <&s 1       # --dump-tokens
 FLAG_DUMP_SYMBOLS 1 <&s 2      # --dump-symbols
-FLAG_POISON 1 <&s 3            # fill fresh memory with a poison byte
+FLAG_POISON 1 <&s 3            # fill fresh arena memory with POISON_BYTE
+FLAG_DUMP_CODE 1 <&s 4         # --dump-code
 @end
+
+# ---- regions of the arena (regions.vtra, state.vtra); sizes are the capacity at --arena-mb 64, scaled by arena-mb / 64
+ARENA_MB_MIN 17
+ARENA_MB_MAX 64
+ARENA_MB_DEFAULT 17
+POISON_BYTE 0xA5
+NREGIONS 16                    # entries of the region table
+REG_STRIDE 8                   # slots per region table entry
+@group region_ids
+RG_SRC 0                       # all source units back to back
+RG_TOK 1                       # token array
+RG_PERM 2                      # permanent nodes (generic templates)
+RG_FN 3                        # per-declaration nodes, rewound after each declaration
+RG_SYM 4                       # symbol table
+RG_TYPE 5                      # type records
+RG_STR 6                       # names and decoded string literals
+RG_INTERN 7                    # intern and instance hash slots
+RG_CODE 8                      # code buffer
+RG_DATA 9                      # read-only data pool
+RG_FIX 10                      # fix-up records
+RG_TMP 11                      # scratch
+RG_SPARE_A 12                  # unassigned (ask the core author)
+RG_SPARE_B 13
+RG_SPARE_C 14
+RG_SPARE_D 15
+@end
+@group region_fields
+RF_MAX 0                       # capacity in bytes at --arena-mb 64 (set by st_init)
+RF_NAME 1                      # address of the NUL-terminated region name used in diagnostics (set by st_init)
+RF_BASE 2                      # base address, 0 until the first allocation maps the region
+RF_CAP 3                       # capacity in bytes for the current --arena-mb (0 until ar_init)
+RF_CUR 4                       # bump cursor, an offset from the base
+RF_HIGH 5                      # highest cursor ever reached (bytes at or above it are still zero pages)
+RF_FLAGS 6                     # reserved
+RF_SPARE 7                     # reserved
+@end
+RGSZ_SRC 48 * MIB
+RGSZ_TOK 128 * MIB
+RGSZ_PERM 96 * MIB
+RGSZ_FN 32 * MIB
+RGSZ_SYM 32 * MIB
+RGSZ_TYPE 16 * MIB
+RGSZ_STR 32 * MIB
+RGSZ_INTERN 16 * MIB
+RGSZ_CODE 64 * MIB
+RGSZ_DATA 32 * MIB
+RGSZ_FIX 64 * MIB
+RGSZ_TMP 16 * MIB
+RGSZ_SPARE 16 * MIB
+
+# ---- diagnostics (diagnostics.vtra)
+@group diag_tags
+TAG_GENERAL 1                  # ERR_BOOT_001 lexical, grammar, name, arity, redefinition, unsupported construct
+TAG_CAPACITY 2                 # ERR_BOOT_002 capacity, nesting, arena
+TAG_UNRESOLVED 4               # ERR_BOOT_004 unresolved function, main missing
+TAG_HOST 6                     # ERR_BOOT_006 host input and output
+@end
+DG_MSG_MAX 300                 # message bytes kept before the "..." marker
+DG_NAME_MAX 400                # source name bytes kept before the "..." marker
+DG_LINE_BYTES 1024             # size of the buffer that holds one diagnostic line
+
+# ---- system calls (syscalls.vtra)
+@group io_constants
+FD_STDIN 0
+FD_STDOUT 1
+FD_STDERR 2
+@end
+ERRNO_INTR 4
+ERRNO_IO 5
+ERRNO_BADF 9
+ERRNO_NOMEM 12
+ERRNO_ISDIR 21
+IO_TOOBIG -4096                # sy_read_all / sy_read_file: more input remains after the cap (distinct from every -errno)
+IO_ERRNO_LIMIT -4095           # a raw result r is an error when IO_ERRNO_LIMIT <= r and r < 0, that is r >= -4095 and r < 0
+OPEN_READ 0                    # O_RDONLY
+OPEN_WRITE_NEW 0x241           # O_WRONLY | O_CREAT | O_TRUNC
+MODE_EXEC 0x1ED                # 0755
+MODE_PRIVATE 0x180             # 0600
+
+# ---- hashing (hashing.vtra)
+FNV_OFFSET 0xcbf29ce484222325  # FNV-1a 64-bit offset basis
+FNV_PRIME 0x100000001b3        # FNV-1a 64-bit prime
+HASH_GOLDEN 0x9E3779B97F4A7C15 # scope mixing multiplier of the symbol key
+# ==== section core end
+
+# ==== section messages begin
+# generated by tools/gen_messages.sh from spec/primitive_messages.table and src/compiler/messages_extra.table; do not edit by hand
+@group message_ids
+MSG_BREAK_OUTSIDE_OF_A_LOOP 1
+MSG_CONTINUE_OUTSIDE_OF_A_LOOP 2
+MSG_ELSE_WITHOUT_A_MATCHING_IF 3
+MSG_SLASH_IS_NOT_AN_OPERATOR_IN_VETRA_0_SEMICOLON_USE_FLOOR 4
+MSG_EQUALS_IS_NOT_AN_OPERATOR_IN_VETRA_0_SEMICOLON_USE_ARROW_TO 5
+MSG_NUL_BYTE_IN_SOURCE 6
+MSG_A_BARE_BLOCK_IS_NOT_A_STATEMENT 7
+MSG_A_FUNCTION_NAME_IS_NOT_A_VALUE_LPAREN_CALL_IT_WITH 8
+MSG_A_NON_VOID_FUNCTION_MUST_RETURN_A_VALUE 9
+MSG_A_STRUCT_NAME_IS_NOT_A_VALUE 10
+MSG_A_VOID_FUNCTION_CANNOT_RETURN_A_VALUE 11
+MSG_ADDR_OF_NEEDS_THE_NAME_OF_A_LOCAL_VARIABLE_OR_PARAMETER 12
+MSG_BUFFER_ELEMENT_TYPE_MUST_BE_UINT8 13
+MSG_BUFFER_SIZE_MUST_BE_AT_LEAST_1 14
+MSG_CALLED_NAME_IS_NOT_A_FUNCTION 15
+MSG_COMPARISON_OPERATORS_CANNOT_BE_CHAINED 16
+MSG_DECLARATIONS_ARE_NOT_ALLOWED_INSIDE_A_FUNCTION_BODY 17
+MSG_DUNDER_IDENTIFIER_LPAREN_X_RPAREN_IS_NOT_ALLOWED_IN_VETRA_0 18
+MSG_DUPLICATE_STRUCT_FIELD 19
+MSG_EXPECTED_A_DECLARATION_LPAREN_STRUCT_BUF_OR_FN_RPAREN_AT 20
+MSG_EXPECTED_AN_EXPRESSION 21
+MSG_EXPECTED_LBRACE_OR_IF_AFTER_ELSE 22
+MSG_FIELD_ACCESS_ON_A_VALUE_THAT_IS_NOT_A_STRUCT 23
+MSG_FIELD_ASSIGNMENT_ON_A_VALUE_THAT_IS_NOT_A_STRUCT 24
+MSG_FUNCTION_IS_DEFINED_TWICE 25
+MSG_FUNCTION_NAME_IS_ALREADY_DECLARED_AS_SOMETHING_ELSE 26
+MSG_FUNCTION_NAME_IS_NOT_A_VALID_IDENTIFIER 27
+MSG_FUNCTION_NAME_IS_RESERVED_FOR_AN_INTRINSIC 28
+MSG_IDENTIFIER_LONGER_THAN_60_BYTES 29
+MSG_INTEGER_LITERAL_DOES_NOT_FIT_IN_64_BITS 30
+MSG_INTERNAL_ERROR_COLON_BUFFER_DIFFERS_FROM_THE_DECLARATION 31
+MSG_INTERNAL_ERROR_COLON_FUNCTION_SIGNATURE_DIFFERS_FROM_THE 32
+MSG_INVALID_CHARACTER_IN_SOURCE 33
+MSG_INVALID_ESCAPE_SEQUENCE_IN_STRING_LITERAL 34
+MSG_MALFORMED_INTEGER_LITERAL 35
+MSG_MISSING_RETURN_AT_THE_END_OF_A_NON_VOID_FUNCTION 36
+MSG_MORE_THAN_6_CALL_ARGUMENTS 37
+MSG_MORE_THAN_6_PARAMETERS 38
+MSG_NAME_IS_A_RESERVED_TYPE_NAME 39
+MSG_NAME_IS_ALREADY_DECLARED 40
+MSG_NEWLINE_IN_STRING_LITERAL 41
+MSG_NON_ASCII_BYTE_OUTSIDE_A_STRING_LITERAL_OR_COMMENT 42
+MSG_REDEFINITION_OF_A_PARAMETER_OR_LOCAL_VARIABLE_IN_THE_SAME 43
+MSG_THE_LEFT_SIDE_OF_ARROW_MUST_BE_A_VARIABLE_OR_A_STRUCT_FIELD 44
+MSG_UNEXPECTED_END_OF_FILE_INSIDE_A_BLOCK_LPAREN_MISSING_RBRACE 45
+MSG_UNKNOWN_KEYWORD 46
+MSG_UNKNOWN_NAME 47
+MSG_UNKNOWN_STRUCT_FIELD 48
+MSG_UNKNOWN_TYPE_NAME 49
+MSG_UNSUPPORTED_LANGUAGE_1_CONSTRUCT_COLON_FLOATING_POINT 50
+MSG_UNSUPPORTED_LANGUAGE_1_CONSTRUCT_COLON_GENERIC_TYPE 51
+MSG_UNTERMINATED_BLOCK_COMMENT 52
+MSG_UNTERMINATED_STRING_LITERAL 53
+MSG_VOID_IS_NOT_A_VALID_FIELD_TYPE 54
+MSG_VOID_IS_NOT_A_VALID_PARAMETER_TYPE 55
+MSG_VOID_IS_NOT_A_VALID_VARIABLE_TYPE 56
+MSG_WRONG_NUMBER_OF_ARGUMENTS_FOR_AN_INTRINSIC 57
+MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL 58
+MSG_EXPECTED_LPAREN 59
+MSG_EXPECTED_RPAREN 60
+MSG_EXPECTED_COLON 61
+MSG_EXPECTED_SEMICOLON 62
+MSG_EXPECTED_ARROW 63
+MSG_EXPECTED_LBRACKET 64
+MSG_EXPECTED_RBRACKET 65
+MSG_EXPECTED_LBRACE 66
+MSG_EXPECTED_IDENTIFIER 67
+MSG_EXPECTED_INTEGER_LITERAL 68
+MSG_EXPECTED_STRING_LITERAL 69
+MSG_UNSUPPORTED_LANGUAGE_1_TYPE_COLON_FLOAT32 70
+MSG_UNSUPPORTED_LANGUAGE_1_TYPE_COLON_FLOAT64 71
+MSG_FUNCTION_FRAME_TOO_LARGE 72
+MSG_FUNCTION_NAME_POOL_FULL_LPAREN_FIXED_1_MIB_SEMICOLON_SPLIT 73
+MSG_LOOPS_NESTED_DEEPER_THAN_64_LEVELS 74
+MSG_NESTING_TOO_DEEP 75
+MSG_STRUCT_FIELD_INDEX_TOO_LARGE 76
+MSG_TOTAL_BUF_SIZE_EXCEEDS_4_GIB 77
+MSG_MAP_ARENA_FAILED_MEMORY 78
+MSG_CORRUPT_FIX_UP_RECORD 79
+MSG_FUNCTION_MAIN_IS_NOT_DEFINED 80
+MSG_REL32_DISPLACEMENT_OUT_OF_RANGE 81
+MSG_FUNCTION_B_IS_NOT_DEFINED 82
+MSG_FUNCTION_NOSUCH_IS_NOT_DEFINED 83
+MSG_FUNCTION_NOWHERE_IS_NOT_DEFINED 84
+MSG_CANNOT_WRITE_THE_TOKEN_DUMP_TO_STDOUT 85
+MSG_CHMOD_OUTPUT_FAILED 86
+MSG_CLOSE_OUTPUT_FAILED 87
+MSG_CREATE_OUTPUT_FAILED 88
+MSG_MAP_ARENA_FAILED_HOST 89
+MSG_OPEN_SOURCE_FAILED 90
+MSG_READ_SOURCE_FAILED 91
+MSG_WRITE_OUTPUT_FAILED 92
+MSG_INTERNAL_ARENA_REWIND 93
+MSG_INTERNAL_ARENA_ALIGNMENT 94
+@end
+MSG_COUNT 94
+# ==== section messages end
+
+# ==== section lexer begin
+# (owner: lexer author) token kinds, character classes, lexer slots inside SL_RANGE_LEXER
+# ---- token kinds: the primitive compiler's numbers, so the token dump needs no mapping
+@group token_kinds
+TK_EOF 0
+TK_IDENT 1
+TK_INT 2
+TK_STR 3
+TK_KW_STRUCT 16
+TK_KW_FN 17
+TK_KW_VAR 18
+TK_KW_BUF 19
+TK_KW_IF 20
+TK_KW_ELSE 21
+TK_KW_WHILE 22
+TK_KW_BREAK 23
+TK_KW_CONTINUE 24
+TK_KW_RET 25
+TK_KW_TRUE 26
+TK_KW_FALSE 27
+TK_KW_SYS_OPEN 32
+TK_KW_SYS_READ 33
+TK_KW_SYS_WRITE 34
+TK_KW_SYS_CLOSE 35
+TK_KW_SYS_MMAP 36
+TK_KW_SYS_EXIT 37
+TK_OP_PLUS 64
+TK_OP_MINUS 65
+TK_OP_STAR 66
+TK_OP_FLOORDIV 67
+TK_OP_PERCENT 68
+TK_OP_AMP 69
+TK_OP_PIPE 70
+TK_OP_CARET 71
+TK_OP_TILDE 72
+TK_OP_SHL 73                   # <&s
+TK_OP_SHR 74                   # >&s
+TK_OP_EQ 75
+TK_OP_NE 76
+TK_OP_LT 77
+TK_OP_LE 78
+TK_OP_GT 79
+TK_OP_GE 80
+TK_OP_ANDAND 81
+TK_OP_OROR 82
+TK_OP_BANG 83
+TK_OP_ASSIGN 84                # <-
+TK_OP_ARROW 85                 # ->
+TK_OP_LPAREN 86
+TK_OP_RPAREN 87
+TK_OP_LBRACE 88
+TK_OP_RBRACE 89
+TK_OP_LBRACK 90
+TK_OP_RBRACK 91
+TK_OP_COMMA 92
+TK_OP_SEMI 93
+TK_OP_COLON 94
+TK_OP_DOT 95
+@end
+TK_MAX 96                      # one past the largest kind
+# ---- token record in the token region: 4 words of 8 bytes
+TOK_BYTES 32                   # bytes of one token record
+TOK_W0 0                       # kind | flags << 16
+TOK_W1 8                       # line | unit << 40
+TOK_W2 16                      # value: INT the number, IDENT the FNV-1a hash, STR the string entry offset in the string region
+TOK_W3 24                      # text offset (from the unit's source start) | raw length << 40
+TF_FIRST 65536                 # flag bit 16: first token on its physical line
+TF_SPACE 131072                # flag bit 17: white space or a comment before the token
+KW_COUNT 18                    # entries of the keyword table
+KW_REC 32                      # bytes of one keyword table entry: hash, kind, length, text address
+KW_TABLE_BYTES 576             # KW_COUNT * KW_REC
+MAX_IDENT 60                   # longest identifier
+MAX_DOLLAR 61                  # longest $ lexeme including the dollar
+DEC_LIMIT 1844674407370955161  # (2^64 - 1) // 10: a decimal accumulator above it overflows on the next digit
+DEC_LAST 5                     # (2^64 - 1) % 10
+STR_HEAD 8                     # bytes of the length word that starts a string entry
+KIND_MASK 0xFFFF               # kind bits of token word 0
+LINE_MASK 0xFFFFFFFFFF         # line bits of token word 1 (the unit number sits above bit 40)
+TEXT_MASK 0xFFFFFFFFFF         # text offset bits of token word 3 (the raw length sits above bit 40)
+TOK_SHIFT 40                   # shift of the unit number and of the raw length
+# ---- character codes
+CH_LF 10
+CH_TAB 9
+CH_CR 13
+CH_SPACE 32
+CH_QUOTE 34
+CH_HASH 35
+CH_DOLLAR 36
+CH_BSLASH 92
+CH_UNDERSCORE 95
+CH_0 48
+CH_9 57
+CH_BIG_X 88
+CH_SMALL_X 120
+CH_SMALL_B 98
+CH_SMALL_S 115
+CH_SMALL_N 110
+CH_SMALL_T 116
+CH_SMALL_R 114
+CH_QMARK 63
+CH_SLASH 47
+CH_MINUS 45
+CH_GT 62
+CH_LT 60
+CH_EQ 61
+CH_AMP 38
+CH_PIPE 124
+CH_BANG 33
+CH_DEL 127
+CH_HIGH 128
+# ---- lexer state slots (inside SL_RANGE_LEXER; every part of the lexer family uses accessors, no other part touches them)
+@group lexer_slots
+SL_LX_SRC SL_RANGE_LEXER + 0   # address of the first source byte of the unit being scanned
+SL_LX_END SL_RANGE_LEXER + 1   # address one past the last source byte
+SL_LX_CUR SL_RANGE_LEXER + 2   # scan cursor (address)
+SL_LX_LINE SL_RANGE_LEXER + 3  # current line (LF count + 1)
+SL_LX_DEPTH SL_RANGE_LEXER + 4 # parenthesis and bracket depth of the end-of-line rule
+SL_LX_LAST SL_RANGE_LEXER + 5  # kind of the last token on the current physical line (0 = none)
+SL_LX_UNIT SL_RANGE_LEXER + 6  # unit number stored in token records
+SL_LX_FIRST SL_RANGE_LEXER + 7 # 1 while no token was produced on the current physical line
+SL_LX_SPACE SL_RANGE_LEXER + 8 # 1 after white space or a comment since the last token
+SL_LX_TKIND SL_RANGE_LEXER + 9 # scratch token: kind
+SL_LX_TLINE SL_RANGE_LEXER + 10 # scratch token: line
+SL_LX_TVAL SL_RANGE_LEXER + 11 # scratch token: value
+SL_LX_TOFF SL_RANGE_LEXER + 12 # scratch token: text offset from the unit's source start
+SL_LX_TLEN SL_RANGE_LEXER + 13 # scratch token: raw length in bytes
+SL_LX_TFLAGS SL_RANGE_LEXER + 14 # scratch token: flag bits (TF_*), already shifted into place
+SL_LX_POS SL_RANGE_LEXER + 15  # parser cursor: index of the current token
+SL_LX_UFIRST SL_RANGE_LEXER + 16 # index of the first token of the unit lexed last
+SL_LX_UCOUNT SL_RANGE_LEXER + 17 # number of tokens of the unit lexed last, the end-of-file token included
+SL_LX_STREND SL_RANGE_LEXER + 18 # address after the closing quote of the string measured last
+SL_LX_LFS SL_RANGE_LEXER + 19  # line feeds crossed by the block comment skipped last
+SL_TD_COUNT SL_RANGE_LEXER + 32 # bytes waiting in the token dump buffer
+SL_TD_FD SL_RANGE_LEXER + 33   # descriptor of the token dump
+@end
+TD_BUF_BYTES 4096              # token dump buffer; flushed exactly when full, as the primitive compiler does
+# ==== section lexer end
+
+# ==== section front begin
+# (owner: types, symbols and parser author) node kinds, type kinds, symbol kinds, slots inside SL_RANGE_FRONT
+# ---- state slots of the front end (SL_RANGE_FRONT + k)
+@group front_slots
+SL_TC_CUR SL_RANGE_FRONT + 0   # token cursor: address of the current token record
+SL_TC_FIRST SL_RANGE_FRONT + 1 # address of the first token record
+SL_TC_LAST SL_RANGE_FRONT + 2  # address of the end-of-file token record
+SL_TC_SRC SL_RANGE_FRONT + 3   # address of the first source byte (token text offsets are relative to it)
+SL_SM_GBASE SL_RANGE_FRONT + 4 # base address of the global symbol table
+SL_SM_GCOUNT SL_RANGE_FRONT + 5 # live records of the global table
+SL_SM_LBASE SL_RANGE_FRONT + 6 # base address of the local table of the current function
+SL_SM_LCOUNT SL_RANGE_FRONT + 7 # records of the local table (live and dead)
+SL_SM_DEPTH SL_RANGE_FRONT + 8 # number of open scopes of the current function (the function itself counts one)
+SL_FE_BSS SL_RANGE_FRONT + 9   # running size of the buffer segment in bytes
+SL_FE_NEST SL_RANGE_FRONT + 10 # combined nesting counter
+SL_FE_LOOP SL_RANGE_FRONT + 11 # open loops of the current function
+SL_FE_LOCALS SL_RANGE_FRONT + 12 # frame slots handed out in the current function (parameters first)
+SL_FE_CURFN SL_RANGE_FRONT + 13 # symbol record of the function being parsed
+SL_FE_LASTRET SL_RANGE_FRONT + 14 # 1 when the last statement parsed was a return
+SL_FE_ARGC SL_RANGE_FRONT + 15 # argument count left by the last argument list
+SL_FE_MAIN SL_RANGE_FRONT + 16 # symbol record of main once defined
+SL_FE_FNMARK SL_RANGE_FRONT + 17 # region mark of the function node region before the first declaration
+SL_FE_FNNODE SL_RANGE_FRONT + 18 # root node of the function parsed last
+SL_FE_FNCOUNT SL_RANGE_FRONT + 19 # functions parsed so far
+SL_FE_DECLS SL_RANGE_FRONT + 20 # declarations parsed so far
+SL_FE_BUFSZ SL_RANGE_FRONT + 21 # size read from a buffer head by the pre-scan
+SL_FE_LASTREC SL_RANGE_FRONT + 22 # symbol record of the struct, buffer or function declared last (0 when none)
+SL_FE_LABELS SL_RANGE_FRONT + 23 # function labels handed out so far (1, 2, ...)
+SL_DC_NOEMIT SL_RANGE_FRONT + 32 # check-only driver: 1 when no code is generated
+SL_DC_SRC SL_RANGE_FRONT + 33 # address of the source bytes read by the check-only driver
+@end
+# ---- type kinds (the low half of a type word; the high half is 1 + the index of the struct record, 0 for none)
+@group type_kinds
+TY_NONE 0
+TY_INT64 1
+TY_UINT64 2
+TY_UINT8 3
+TY_BOOL 4
+TY_PTR 5
+TY_VOID 6
+TY_STRUCT 7
+TY_LIT 8                       # the flexible type of an integer literal
+@end
+TY_KIND_MASK 0xFFFFFFFF
+TY_SHIFT 32
+# ---- symbol kinds, record layout and flags
+@group symbol_kinds
+SK_FN 1
+SK_STRUCT 2
+SK_BUF 3
+SK_LOCAL 4
+SK_PARAM 5
+SK_FIELD 6
+@end
+@group symbol_words
+SM_KEY 0                       # hash mixed with the scope
+SM_KIND 1                      # kind in the low byte, flags above
+SM_ADDR 2                      # fn: code offset or -1; buf: segment offset; local, param: slot; field: byte offset
+SM_SIZE 3                      # struct: bytes; buf: bytes
+SM_NPARAM 4                    # fn: parameters; struct: fields
+SM_NAME 5                      # address of the name bytes
+SM_NAMELEN 6
+SM_TYPE 7                      # type word
+@end
+SM_BYTES 64
+SM_KIND_MASK 0xFF
+@group symbol_flags
+SYF_DEFINED 256                # defined by the main pass
+SYF_CLAIMED 512                # a later declaration of another kind reports the clash
+SYF_SIGKNOWN 1024              # signature registered by the pre-scan
+SYF_DEAD 2048                  # local whose block has closed
+@end
+SM_GSLOTS 65536                # slots of the global table (a power of two); half may be live
+SM_LSLOTS 65536                # slots of the local table
+SM_LSTACK_BYTES 524288         # 8 bytes per local record
+SM_BSTACK_BYTES 16384          # 8 bytes per open scope
+SM_FIELD_SCOPE 0x100000000     # scope of the fields of a struct is this plus the struct's index
+# ---- limits copied from the language
+NEST_LIMIT 2000
+MAX_LOOP_DEPTH 64
+MAX_PARAMS 6
+BUF_LIMIT 0xFFFFFFFF
+# ---- syntax tree nodes
+ND_BYTES 64
+@group node_words
+NF_KIND 0
+NF_TYPE 1                      # type word of the value of an expression; declared type for declarations
+NF_LINE 2
+NF_A 3
+NF_B 4
+NF_C 5
+NF_D 6
+NF_NEXT 7                      # next sibling of a statement, argument or parameter
+@end
+@group node_kinds
+ND_INT 1
+ND_STR 2
+ND_BOOL 3
+ND_LOCAL 4
+ND_BUF 5
+ND_FIELD 6
+ND_UNARY 7
+ND_BINARY 8
+ND_AND 9
+ND_OR 10
+ND_CALL 11
+ND_INTRIN 12
+ND_ADDROF 13
+ND_SYS 14
+ND_VAR 20
+ND_ASSIGN 21
+ND_FIELDSET 22
+ND_IF 23
+ND_WHILE 24
+ND_BREAK 25
+ND_CONTINUE 26
+ND_RET 27
+ND_EXPR 28
+ND_BLOCK 29
+ND_FUNCTION 30
+ND_PARAM 31
+@end
+# ---- intrinsics
+@group intrinsic_ids
+IN_LOAD_U8 1
+IN_LOAD_I64 2
+IN_STORE_U8 3
+IN_STORE_I64 4
+IN_ADDR_OF 5
+@end
+# ---- declaration kinds reported by pd_next
+@group declaration_kinds
+DK_EOF 0
+DK_STRUCT 1
+DK_BUF 2
+DK_FN 3
+@end
+# ==== section front end
+
+# ==== section back begin
+# (owner: back end author) template ids, fix-up kinds, ELF layout numbers, slots inside SL_RANGE_BACK
+# ---- state slots of the back end (emitter, image, code generation)
+@group back_slots
+SL_EM_BASE SL_RANGE_BACK + 0   # address of the code buffer (first byte of the code; offsets are relative to it)
+SL_EM_CUR SL_RANGE_BACK + 1    # code cursor: bytes emitted so far (an offset)
+SL_EM_CAP SL_RANGE_BACK + 2    # capacity of the code buffer in bytes
+SL_FX_BASE SL_RANGE_BACK + 3   # address of the fix-up record array
+SL_FX_COUNT SL_RANGE_BACK + 4  # records in use
+SL_FX_CAP SL_RANGE_BACK + 5    # record capacity
+SL_DT_BASE SL_RANGE_BACK + 6   # address of the data pool (string literals)
+SL_DT_CUR SL_RANGE_BACK + 7    # bytes in the data pool
+SL_DT_CAP SL_RANGE_BACK + 8    # capacity of the data pool
+SL_IM_BSS_END SL_RANGE_BACK + 9 # end of the last $buf object reserved so far (bytes of the writable segment in use)
+SL_IM_TEXT SL_RANGE_BACK + 10  # layout: code size T
+SL_IM_RODATA SL_RANGE_BACK + 11 # layout: R, offset of the data pool in the file and image
+SL_IM_FILESZ SL_RANGE_BACK + 12 # layout: F, size of the file and of segment 0
+SL_IM_BSS_ADDR SL_RANGE_BACK + 13 # layout: B, virtual address of the writable segment
+SL_IM_BSS_SIZE SL_RANGE_BACK + 14 # layout: M, memory size of the writable segment
+SL_IM_LAID SL_RANGE_BACK + 15  # 1 once the layout was computed
+SL_CG_DEPTH SL_RANGE_BACK + 16 # temporaries waiting on the machine stack (parity decides the call alignment pad)
+SL_CG_SLOTS SL_RANGE_BACK + 17 # frame slots of the current function (parameters and locals)
+SL_CG_FRAME_FIX SL_RANGE_BACK + 18 # code offset of the imm32 of the current prologue's sub rsp
+SL_CG_RET_CHAIN SL_RANGE_BACK + 19 # head of the pending jumps of $ret statements (threaded through their displacement fields)
+SL_CG_LOOPS SL_RANGE_BACK + 20 # open loops
+SL_CG_CTLS SL_RANGE_BACK + 21  # open control frames (conditionals and logical operators)
+SL_CG_IN_FN SL_RANGE_BACK + 22 # 1 while a function body is open
+@end
+
+# ---- emitter: labels, fix-ups
+LABEL_MAX 16384                # function labels 1..LABEL_MAX - 1 (label 0 is the call from the start stub to main)
+LABEL_STRIDE 24                # bytes of a label record: code offset + 1 (0 = undefined), pending chain, name address
+LABEL_BYTES LABEL_MAX * LABEL_STRIDE
+FX_REC_BYTES 24                # a fix-up record: site, kind | label <&s 8, next pending record + 1
+@group fixup_kinds
+FX_CALL 1                      # rel32 of a call to a function not defined yet (resolved when the label is defined)
+FX_DATA 2                      # imm64 holding an offset in the data pool (final: 0x400000 + R + offset)
+FX_BSS 3                       # imm64 holding an offset in the writable segment (final: B + offset)
+@end
+MAIN_LABEL 0                   # label of main as seen from the start stub
+FRAME_SLOT_MAX 0x0FFFFFF0      # a frame of more slots than this is "function frame too large"
+FIELD_INDEX_MAX 0x0FFFFFFF     # a struct field index above this is "struct field index too large"
+SLOT_INDEX_MAX 0x0FFFFFFF      # a frame slot above this is "function frame too large"
+
+# ---- image layout (primitive_code_layout.md section 1)
+ELF_BASE 0x400000
+ELF_HDR_BYTES 176
+ELF_ENTRY 0x4000B0
+ELF_PAGE 0x1000
+PRELUDE_BYTES 93               # start stub (24) + trap stub (69)
+TRAP_OFFSET 24                 # code offset of the trap stub
+BSS_LIMIT 0xFFFFFFFF           # largest end offset of a $buf object
+@group seg_flags
+PF_RX 5
+PF_RW 6
+@end
+
+# ---- condition codes (low four bits of setcc and jcc)
+@group condition_codes
+CC_B 2
+CC_AE 3
+CC_E 4
+CC_NE 5
+CC_BE 6
+CC_A 7
+CC_L 12
+CC_GE 13
+CC_LE 14
+CC_G 15
+@end
+
+# ---- code generation hooks: operator, narrowing, memory and system call kinds
+@group binary_operators
+BOP_ADD 1
+BOP_SUB 2
+BOP_MUL 3
+BOP_AND 4
+BOP_OR 5
+BOP_XOR 6
+BOP_SHL 7
+BOP_SHR 8
+BOP_EQ 9
+BOP_NE 10
+BOP_LT 11
+BOP_LE 12
+BOP_GT 13
+BOP_GE 14
+BOP_DIV 15
+BOP_MOD 16
+@end
+@group unary_operators
+UOP_NEG 1
+UOP_NOT 2
+UOP_LNOT 3
+@end
+@group narrow_kinds
+NK_NONE 0
+NK_UINT8 1
+NK_BOOL 2
+@end
+@group memory_kinds
+MK_U8 0
+MK_I64 1
+@end
+@group system_calls
+SC_OPEN 0
+SC_READ 1
+SC_WRITE 2
+SC_CLOSE 3
+SC_MMAP 4
+SC_EXIT 5
+@end
+@group control_frames
+CTL_AND 1
+CTL_OR 2
+CTL_IF 3
+@end
+LOOP_MAX 64                    # loops nested at most this deep
+CTL_MAX 4096                   # open control frames (expression nesting of logical operators and conditionals)
+CTL_STRIDE 24                  # bytes of a control or loop frame: three slots
+MAX_ARGS 6                     # call arguments and parameters
+CTL_BYTES CTL_MAX * CTL_STRIDE      # size of the control frame stack
+LOOP_BYTES LOOP_MAX * CTL_STRIDE    # size of the loop frame stack
+# ==== section back end
+# ==== section driver begin
+@group driver_slots
+SL_DR_SRC SL_RANGE_DRIVER + 0     # address of the source bytes
+SL_DR_LEN SL_RANGE_DRIVER + 1     # number of source bytes
+SL_DR_NOEMIT SL_RANGE_DRIVER + 2  # 1 when no output file is written (--no-emit)
+SL_DR_OUT SL_RANGE_DRIVER + 3     # address of the output path (argv[3])
+@end
+DR_DUMP_LINE 32                   # bytes per line of the --dump-code output
+DR_LINE_BYTES 80                  # room for one line of that output
+DR_ARGV_FIRST 4                   # index of the first option on the command line
+# ==== section driver end

@@ -1,0 +1,85 @@
+# candidate_main.vtra : the command line of the lexical candidate (a test program, not a part of the compiler).
+#   candidate <source> -o <out> [--dump-tokens] [--dump-tokens-stored] [--eol-semicolons] [--arena-mb N]
+# --dump-tokens prints the token dump while scanning; --dump-tokens-stored scans the whole unit into the token region first and
+# prints the stored records (same output); without a dump option the source is only scanned. The output file is never created.
+# Exit status: 0 scanned, 1 lexical or host error (one line on standard error), 2 usage error.
+
+# t_opt(argv, idx, name) -> 1 when argument idx equals name.
+$fn:"t_opt"(ptr argv, int64 idx, ptr name) -> int64 {
+    $ret sr_eq_str(load_i64(argv + idx * 8), name);
+}
+
+# t_arena(argv, idx) -> the validated --arena-mb value of argument idx (17..64) or a usage error.
+$fn:"t_arena"(ptr argv, int64 idx) -> int64 {
+    $var: ptr text <- load_i64(argv + idx * 8);
+    $var: int64 out <- 0;
+    $var: int64 slot <- st_addr(SL_USER);
+    $if (sr_parse_u64(text, sr_len(text), slot) != 0) {
+        dg_usage();
+    }
+    out <- load_i64(slot);
+    $if (out < ARENA_MB_MIN || out > ARENA_MB_MAX) {
+        dg_usage();
+    }
+    $ret out;
+}
+
+# t_read(path) -> length; reads the whole source file into a fresh block of the source region (address left in slot SL_USER + 1).
+$fn:"t_read"(ptr path) -> int64 {
+    $var: int64 cap <- ar_left(RG_SRC);
+    $var: int64 buf <- ar_alloc(RG_SRC, cap);
+    $var: int64 fd <- sy_open_retry(path, OPEN_READ, 0);
+    $var: int64 got <- 0;
+    $if (fd < 0) {
+        dg_fail_errno(TAG_HOST, "cannot open source file", 0 - fd, 0);
+    }
+    got <- sy_read_all(fd, buf, cap);
+    sy_close(fd);
+    $if (got == IO_TOOBIG) {
+        dg_fail_region(RG_SRC, 0);
+    }
+    $if (got < 0) {
+        dg_fail_errno(TAG_HOST, "cannot read source file", 0 - got, 0);
+    }
+    st_set(SL_USER + 1, buf);
+    $ret got;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- 4;
+    $var: int64 mb <- ARENA_MB_MAX;
+    $var: int64 dump <- 0;
+    $var: int64 len <- 0;
+    $var: int64 first <- 0;
+    st_init(argc, argv);
+    $if (argc < 4 || t_opt(argv, 2, "-o") == 0) {
+        dg_usage();
+    }
+    $while (i < argc) {
+        $if (t_opt(argv, i, "--dump-tokens") != 0) {
+            dump <- 1;
+        } $else $if (t_opt(argv, i, "--dump-tokens-stored") != 0) {
+            dump <- 2;
+        } $else $if (t_opt(argv, i, "--eol-semicolons") != 0) {
+            st_flag_set(FLAG_EOL_SEMI);
+        } $else $if (t_opt(argv, i, "--arena-mb") != 0 && i + 1 < argc) {
+            i <- i + 1;
+            mb <- t_arena(argv, i);
+        } $else {
+            dg_usage();
+        }
+        i <- i + 1;
+    }
+    ar_init(mb);
+    dg_set_source(load_i64(argv + 8));
+    len <- t_read(load_i64(argv + 8));
+    $if (dump == 1) {
+        td_stream(st_get(SL_USER + 1), len, FD_STDOUT);
+    } $else {
+        first <- lx_unit(st_get(SL_USER + 1), len, 0);
+        $if (dump == 2) {
+            td_stored(first, st_get(SL_USER + 1), FD_STDOUT);
+        }
+    }
+    $ret 0;
+}

@@ -3,7 +3,7 @@
 # OWNER bootstrap-core
 # REQUIRES none
 # PROVIDES st_*
-# state.vtra : the compiler's global state block and its accessors.
+# state.vtra : the compiler's global state block, its accessors and the region table (contract: INTERFACES.md sections 2).
 # State lives in one $buf of 8-byte slots; a slot is addressed by a constant from constants.tbl (SL_*), never by a bare number.
 # Every other part reads and writes compiler state only through st_get / st_set, so there are no other globals.
 
@@ -20,6 +20,18 @@ $fn:"st_set"(int64 slot, int64 val) -> int64 {
     $ret val;
 }
 
+# st_add(slot, delta) -> the new value (wraps modulo 2^64).
+$fn:"st_add"(int64 slot, int64 delta) -> int64 {
+    $var: int64 nv <- load_i64(st_blk + slot * 8) + delta;
+    store_i64(st_blk + slot * 8, nv);
+    $ret nv;
+}
+
+# st_addr(slot) -> the address of the slot.
+$fn:"st_addr"(int64 slot) -> int64 {
+    $ret st_blk + slot * 8;
+}
+
 # st_flag(mask) -> 1 when every bit of mask is set in SL_FLAGS, else 0.
 $fn:"st_flag"(int64 mask) -> int64 {
     $ret (st_get(SL_FLAGS) & mask) == mask;
@@ -30,11 +42,66 @@ $fn:"st_flag_set"(int64 mask) -> int64 {
     $ret st_set(SL_FLAGS, st_get(SL_FLAGS) | mask);
 }
 
-# st_init(argc, argv) -> 0; clears the flags and the exit status and records the command line.
+# st_flag_clear(mask) -> the new flag word; clears the bits of mask in SL_FLAGS.
+$fn:"st_flag_clear"(int64 mask) -> int64 {
+    $ret st_set(SL_FLAGS, st_get(SL_FLAGS) & ~mask);
+}
+
+# st_reg_get(region, field) -> a field (RF_*) of the region table entry of region (an RG_* id).
+$fn:"st_reg_get"(int64 region, int64 field) -> int64 {
+    $ret load_i64(st_blk + (SL_REGTAB + region * REG_STRIDE + field) * 8);
+}
+
+# st_reg_set(region, field, val) -> val.
+$fn:"st_reg_set"(int64 region, int64 field, int64 val) -> int64 {
+    store_i64(st_blk + (SL_REGTAB + region * REG_STRIDE + field) * 8, val);
+    $ret val;
+}
+
+# st_reg_size_for(region, mb) -> capacity in bytes of the region at --arena-mb mb: round_up_4096(RF_MAX * mb // ARENA_MB_MAX).
+$fn:"st_reg_size_for"(int64 region, int64 mb) -> int64 {
+    $var: int64 sz <- st_reg_get(region, RF_MAX) * mb // ARENA_MB_MAX;
+    $ret (sz + 4095) & ~4095;
+}
+
+# st_reg_define(region, maxbytes, name) -> 0; sets the capacity at --arena-mb 64 and the diagnostic name of a region.
+$fn:"st_reg_define"(int64 region, int64 maxbytes, ptr name) -> int64 {
+    st_reg_set(region, RF_MAX, maxbytes);
+    st_reg_set(region, RF_NAME, name);
+    $ret 0;
+}
+
+# st_regions_init() -> 0; defines every region of the region table (sizes at --arena-mb 64, names as in diagnostics).
+$fn:"st_regions_init"() -> int64 {
+    st_reg_define(RG_SRC, RGSZ_SRC, "source buffer");
+    st_reg_define(RG_TOK, RGSZ_TOK, "token buffer");
+    st_reg_define(RG_PERM, RGSZ_PERM, "permanent node region");
+    st_reg_define(RG_FN, RGSZ_FN, "function node region");
+    st_reg_define(RG_SYM, RGSZ_SYM, "symbol table");
+    st_reg_define(RG_TYPE, RGSZ_TYPE, "type table");
+    st_reg_define(RG_STR, RGSZ_STR, "string pool");
+    st_reg_define(RG_INTERN, RGSZ_INTERN, "intern table");
+    st_reg_define(RG_CODE, RGSZ_CODE, "code buffer");
+    st_reg_define(RG_DATA, RGSZ_DATA, "data buffer");
+    st_reg_define(RG_FIX, RGSZ_FIX, "patch table");
+    st_reg_define(RG_TMP, RGSZ_TMP, "scratch region");
+    st_reg_define(RG_SPARE_A, RGSZ_SPARE, "spare region a");
+    st_reg_define(RG_SPARE_B, RGSZ_SPARE, "spare region b");
+    st_reg_define(RG_SPARE_C, RGSZ_SPARE, "spare region c");
+    st_reg_define(RG_SPARE_D, RGSZ_SPARE, "spare region d");
+    $ret 0;
+}
+
+# st_init(argc, argv) -> 0; clears the flags, exit status, arena size, source name and current line, records the command line
+# and defines the region table. Slots from SL_USER up are not cleared (call once at program start).
 $fn:"st_init"(int64 argc, int64 argv) -> int64 {
     st_set(SL_FLAGS, 0);
     st_set(SL_EXIT, 0);
     st_set(SL_ARGC, argc);
     st_set(SL_ARGV, argv);
+    st_set(SL_ARENA_MB, 0);
+    st_set(SL_SRCNAME, 0);
+    st_set(SL_CUR_LINE, 0);
+    st_regions_init();
     $ret 0;
 }

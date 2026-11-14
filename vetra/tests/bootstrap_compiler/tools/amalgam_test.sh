@@ -187,26 +187,49 @@ t_assert_err_re over_source_message 'over the source region'
 am "$C6" --budget --arena-mb 48
 t_assert_rc source_fits_larger_arena 0
 
+# ---- the entry: `main` returns the entry function's result; a --dir run appends none unless --entry is given
+C7=$T_DIR/c7; newcomp "$C7" alpha beta
+part "$C7" alpha none 'aa_*' "$BODY_A"
+BODY_C='$fn:"bb_two"() -> int64 { $ret SL_TWO + aa_one(); }
+$fn:"bb_run"(int64 argc, ptr argv) -> int64 { $ret SL_TWO + aa_one(); }'
+part "$C7" beta alpha 'bb_*' "$BODY_C"
+am "$C7"
+t_assert_eq no_entry_by_default "$(grep -c '^\$fn:"main"' "$C7/out.vtra")" 0
+am "$C7" --entry bb_run
+t_assert_rc entry_rc 0
+t_assert_eq entry_appends_one_main "$(grep -c '^\$fn:"main"' "$C7/out.vtra")" 1
+t_assert_eq entry_returns_the_function "$(grep -c 'ret bb_run(argc, argv)' "$C7/out.vtra")" 1
+am "$C7" --entry none
+t_assert_eq entry_none_appends_nothing "$(grep -c '^\$fn:"main"' "$C7/out.vtra")" 0
+am "$C7" --entry missing_function
+t_assert_rc entry_unknown_function_rejected 1
+t_assert_err_re entry_unknown_function_message 'entry function not defined by any part: missing_function'
+am "$C7" --entry 'Bad-Name'
+t_assert_rc entry_bad_name_rejected 1
+if t_primitive; then
+    am "$C7" --entry bb_run
+    "$PRIMITIVE" "$C7/out.vtra" -o "$T_DIR/entry_prog" >/dev/null 2>&1
+    t_exec "$T_DIR/entry_prog"
+    t_assert_rc entry_program_runs_the_function 3
+fi
+
 # ---- the committed tree: generated unit is current, and the toolchain proof compiles and runs with the primitive compiler
 t_exec sh "$AM" --check
 t_assert_rc committed_unit_is_current 0
 if t_primitive; then
-    cat "$ROOT/bootstrap/src/bootstrap_compiler.vtra" > "$T_DIR/proof.vtra"
-    cat >> "$T_DIR/proof.vtra" <<'VT'
-$fn:"main"(int64 argc, ptr argv) -> int64 {
-    st_init(argc, 0);
-    st_flag_set(2);
-    st_flag_set(8);
-    $if (st_flag(10) == 0) { $ret 1; }
-    $if (st_flag(4)) { $ret 2; }
-    st_set(20, 7);
-    $ret st_get(20) + st_get(1) * 10;
-}
-VT
-    t_exec "$PRIMITIVE" "$T_DIR/proof.vtra" -o "$T_DIR/proof" --arena-mb 48
+    # the committed unit carries its own `main` (the entry appended by amalgam.sh): the primitive compiler builds it, the result compiles a
+    # program like the primitive compiler does, and the unit has exactly one entry
+    t_exec "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/proof" --arena-mb 48
     t_assert_rc primitive_compiles_generated_unit 0
-    t_exec "$T_DIR/proof" a b
-    t_assert_rc compiled_state_part_runs 37
+    printf '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret 37 + argc;\n}\n' > "$T_DIR/proof_input.vtra"
+    t_exec "$T_DIR/proof" "$T_DIR/proof_input.vtra" -o "$T_DIR/proof_out"
+    t_assert_rc compiled_unit_compiles_a_program 0
+    t_exec "$T_DIR/proof_out" a b
+    t_assert_rc program_built_by_compiled_unit_runs 40
+    t_exec "$PRIMITIVE" "$T_DIR/proof_input.vtra" -o "$T_DIR/proof_ref"
+    t_assert_cmp program_bytes_equal_primitive "$T_DIR/proof_out" "$T_DIR/proof_ref"
+    n=$(grep -c '^\$fn:"main"' "$ROOT/bootstrap/src/bootstrap_compiler.vtra")
+    t_assert_eq committed_unit_has_one_entry "$n" 1
 else
     t_skip primitive_compiles_generated_unit "primitive compiler unavailable"
 fi

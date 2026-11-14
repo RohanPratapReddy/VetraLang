@@ -1,0 +1,252 @@
+# PART tree_emitter
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,diagnostics,symbols,types,attribution,nodes,declaration_parser,emitter,templates,image,codegen
+# PROVIDES te_*
+# tree_emitter.vtra : the bridge between the front end's syntax tree and the hooks of codegen.vtra (FRONTEND_INTERFACES.md section 6 is its
+# specification). The primitive compiler emits while it parses; this walker visits a checked function tree in the order of that single
+# pass and calls the same hooks at the same points, so the bytes are the primitive compiler's. It decides nothing about types: the
+# narrowing kinds and the signedness flags come from the type words and the decision words stored in the tree.
+# Driver use:  cg_init(); ... pd_next() ...; DK_FN: te_function(pd_function()); DK_BUF: te_buffer(pd_record()); ...; pd_finish(); te_finish().
+
+# te_narrow(tw) -> the narrowing kind (NK_*) of a store or return target of the type word: uint8 and bool convert, every other type does not.
+$fn:"te_narrow"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_UINT8) {
+        $ret NK_UINT8;
+    }
+    $if (kind == TY_BOOL) {
+        $ret NK_BOOL;
+    }
+    $ret NK_NONE;
+}
+
+# te_binary_op(tok) -> the back end's binary operator (BOP_*) of the operator token kind.
+$fn:"te_binary_op"(int64 tok) -> int64 {
+    $if (tok == TK_OP_PLUS) { $ret BOP_ADD; }
+    $if (tok == TK_OP_MINUS) { $ret BOP_SUB; }
+    $if (tok == TK_OP_STAR) { $ret BOP_MUL; }
+    $if (tok == TK_OP_AMP) { $ret BOP_AND; }
+    $if (tok == TK_OP_PIPE) { $ret BOP_OR; }
+    $if (tok == TK_OP_CARET) { $ret BOP_XOR; }
+    $if (tok == TK_OP_SHL) { $ret BOP_SHL; }
+    $if (tok == TK_OP_SHR) { $ret BOP_SHR; }
+    $if (tok == TK_OP_EQ) { $ret BOP_EQ; }
+    $if (tok == TK_OP_NE) { $ret BOP_NE; }
+    $if (tok == TK_OP_LT) { $ret BOP_LT; }
+    $if (tok == TK_OP_LE) { $ret BOP_LE; }
+    $if (tok == TK_OP_GT) { $ret BOP_GT; }
+    $if (tok == TK_OP_GE) { $ret BOP_GE; }
+    $if (tok == TK_OP_FLOORDIV) { $ret BOP_DIV; }
+    $ret BOP_MOD;
+}
+
+# te_flag(tok, flags) -> the flag argument of cg_binary_end for the operator token and the node's decision word: the shift kind for >&s,
+# the signedness for the relational operators, // and %, 0 for the rest.
+$fn:"te_flag"(int64 tok, int64 flags) -> int64 {
+    $if (tok == TK_OP_SHR) {
+        $ret at_shift_arith(flags);
+    }
+    $if (tok >= TK_OP_LT && tok <= TK_OP_GE) {
+        $ret at_signed(flags);
+    }
+    $if (tok == TK_OP_FLOORDIV || tok == TK_OP_PERCENT) {
+        $ret at_signed(flags);
+    }
+    $ret 0;
+}
+
+# te_args(first) -> the number of arguments; emits each argument expression followed by cg_call_arg.
+$fn:"te_args"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 count <- 0;
+    $while (arg != 0) {
+        te_expr(arg);
+        cg_call_arg();
+        count <- count + 1;
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret count;
+}
+
+# te_unary_op(tok) -> UOP_NEG for -, UOP_NOT for ~, UOP_LNOT for !.
+$fn:"te_unary_op"(int64 tok) -> int64 {
+    $if (tok == TK_OP_MINUS) { $ret UOP_NEG; }
+    $if (tok == TK_OP_TILDE) { $ret UOP_NOT; }
+    $ret UOP_LNOT;
+}
+
+# te_intrinsic(node) -> 0; a memory intrinsic call (addr_of has a node of its own).
+$fn:"te_intrinsic"(int64 node) -> int64 {
+    $var: int64 id <- nd_get(node, NF_A);
+    $var: int64 first <- nd_get(node, NF_B);
+    te_expr(first);
+    $if (id == IN_LOAD_U8) {
+        cg_load_u8();
+    } $else $if (id == IN_LOAD_I64) {
+        cg_load_i64();
+    } $else {
+        cg_store_begin();
+        te_expr(nd_get(first, NF_NEXT));
+        $if (id == IN_STORE_U8) {
+            cg_store_end(MK_U8);
+        } $else {
+            cg_store_end(MK_I64);
+        }
+    }
+    $ret 0;
+}
+
+# te_expr(node) -> 0; emits the code that leaves the value of the expression in rax.
+$fn:"te_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (kind == ND_INT) { cg_int(nd_get(node, NF_A)); }
+    $if (kind == ND_STR) { cg_string(nd_get(node, NF_A), nd_get(node, NF_B)); }
+    $if (kind == ND_BOOL) { cg_bool(nd_get(node, NF_A)); }
+    $if (kind == ND_LOCAL) { cg_local_load(nd_get(node, NF_A)); }
+    $if (kind == ND_BUF) { cg_buf_ref(sm_get(nd_get(node, NF_A), SM_ADDR)); }
+    $if (kind == ND_FIELD) { cg_field_load(nd_get(node, NF_A), nd_get(node, NF_B) // 8); }
+    $if (kind == ND_ADDROF) { cg_addr_of(nd_get(node, NF_A)); }
+    $if (kind == ND_UNARY) { te_expr(nd_get(node, NF_A)); cg_unary(te_unary_op(nd_get(node, NF_B))); }
+    $if (kind == ND_BINARY || kind == ND_AND || kind == ND_OR) { te_logical(node); }
+    $if (kind == ND_CALL) { te_call(node); }
+    $if (kind == ND_INTRIN) { te_intrinsic(node); }
+    $if (kind == ND_SYS) { cg_sys(nd_get(node, NF_A) - TK_KW_SYS_OPEN, te_args(nd_get(node, NF_B))); }
+    $ret 0;
+}
+
+# te_logical(node) -> 0; a binary operator or && or ||: the left operand, the first hook, the right operand, the second hook.
+$fn:"te_logical"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 op <- nd_get(node, NF_C);
+    te_expr(nd_get(node, NF_A));
+    $if (kind == ND_AND) {
+        cg_and_left();
+        te_expr(nd_get(node, NF_B));
+        cg_and_right();
+    } $else $if (kind == ND_OR) {
+        cg_or_left();
+        te_expr(nd_get(node, NF_B));
+        cg_or_right();
+    } $else {
+        cg_binary_begin();
+        te_expr(nd_get(node, NF_B));
+        cg_binary_end(te_binary_op(op), te_flag(op, nd_get(node, NF_D)));
+    }
+    $ret 0;
+}
+
+# te_call(node) -> 0; the arguments are pushed in source order, then the call to the label of the callee.
+$fn:"te_call"(int64 node) -> int64 {
+    $var: int64 count <- te_args(nd_get(node, NF_B));
+    cg_call(sm_label(nd_get(node, NF_A)), count);
+    $ret 0;
+}
+
+# te_stmts(first) -> 0; the statements of a list in order.
+$fn:"te_stmts"(int64 first) -> int64 {
+    $var: int64 stmt <- first;
+    $while (stmt != 0) {
+        te_stmt(stmt);
+        stmt <- nd_get(stmt, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# te_if(node) -> 0; an $if statement with its chain: one cg_if_open, a condition test and a block per link, cg_if_else between links,
+# one cg_if_close.
+$fn:"te_if"(int64 node) -> int64 {
+    $var: int64 link <- node;
+    $var: int64 other <- 0;
+    cg_if_open();
+    $while (link != 0) {
+        te_expr(nd_get(link, NF_A));
+        cg_if_test();
+        te_stmts(nd_get(nd_get(link, NF_B), NF_A));
+        other <- nd_get(link, NF_C);
+        $if (other == 0) {
+            link <- 0;
+        } $else {
+            cg_if_else();
+            $if (nd_get(other, NF_KIND) == ND_IF) {
+                link <- other;
+            } $else {
+                te_stmts(nd_get(other, NF_A));
+                link <- 0;
+            }
+        }
+    }
+    cg_if_close();
+    $ret 0;
+}
+
+# te_stmt(node) -> 0; one statement.
+$fn:"te_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $if (kind == ND_VAR) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_local_store(cg_slot_new()); }
+    $if (kind == ND_ASSIGN) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_local_store(nd_get(node, NF_A)); }
+    $if (kind == ND_FIELDSET) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_field_store(nd_get(node, NF_A), nd_get(node, NF_C) // 8); }
+    $if (kind == ND_EXPR) { te_expr(nd_get(node, NF_A)); }
+    $if (kind == ND_RET) { te_return(node); }
+    $if (kind == ND_BREAK) { cg_break(); }
+    $if (kind == ND_CONTINUE) { cg_continue(); }
+    $if (kind == ND_IF) { te_if(node); }
+    $if (kind == ND_WHILE) { te_while(node); }
+    $ret 0;
+}
+
+# te_return(node) -> 0; $ret: the value if there is one, then the narrowing to the return type and the jump to the epilogue.
+$fn:"te_return"(int64 node) -> int64 {
+    $if (nd_get(node, NF_A) != 0) {
+        te_expr(nd_get(node, NF_A));
+    }
+    cg_ret(te_narrow(nd_get(node, NF_TYPE)));
+    $ret 0;
+}
+
+# te_while(node) -> 0; the loop head is before the condition.
+$fn:"te_while"(int64 node) -> int64 {
+    cg_while_open();
+    te_expr(nd_get(node, NF_A));
+    cg_while_test();
+    te_stmts(nd_get(nd_get(node, NF_B), NF_A));
+    cg_while_close();
+    $ret 0;
+}
+
+# te_function(fn) -> 0; the whole function: label and name, prologue, parameter spills, body, epilogue.
+$fn:"te_function"(int64 fn) -> int64 {
+    $var: int64 rec <- nd_get(fn, NF_A);
+    $var: int64 par <- nd_get(fn, NF_B);
+    $var: int64 label <- sm_label(rec);
+    cg_fn_name(label, sm_get(rec, SM_NAME));
+    cg_fn_begin(label, pd_is_main(rec));
+    $while (par != 0) {
+        cg_fn_param(nd_get(par, NF_A), te_narrow(nd_get(par, NF_TYPE)));
+        par <- nd_get(par, NF_NEXT);
+    }
+    te_stmts(nd_get(fn, NF_C));
+    cg_fn_end(ty_kind(nd_get(fn, NF_TYPE)) == TY_VOID);
+    $ret 0;
+}
+
+# te_buffer(rec) -> 0; declares the buffer in the back end's segment; the offset it returns is the record's SM_ADDR for every program the
+# front end accepts (declaration order). A mismatch is an internal error of one of the two parts. Record 0 (a buffer whose name a later declaration
+# owns, which ends the compilation) is ignored.
+$fn:"te_buffer"(int64 rec) -> int64 {
+    $if (rec == 0) {
+        $ret 0;
+    }
+    $if (cg_buf_declare(sm_get(rec, SM_SIZE)) != sm_get(rec, SM_ADDR)) {
+        cg_internal("internal error: buffer offset differs between front end and back end");
+    }
+    $ret 0;
+}
+
+# te_finish() -> 0; the end of the unit: the main check of the front end, then the layout and address resolution of the back end.
+$fn:"te_finish"() -> int64 {
+    pd_finish();
+    cg_finish();
+    $ret 0;
+}

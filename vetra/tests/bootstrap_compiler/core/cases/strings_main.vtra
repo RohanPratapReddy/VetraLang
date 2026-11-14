@@ -1,0 +1,247 @@
+# strings_main.vtra : test program of the parts state, strings and syscalls (number formatting and parsing, string operations).
+# Operations (argv[1]); batch operations take a file (argv[2]) with one case per line:
+#   len cmp find starts ends   text operations ("a<TAB>b" for the two-field ones)
+#   u64 i64 hex                parse a line: prints "<status> <16 hex digits of the stored value>"
+#   fmt_u64 fmt_i64            line = 16 hex digits: prints the unsigned / signed decimal
+#   fmt_hex                    line = "16 hex digits<TAB>mindigits": prints "<digits> <count>"
+#   mem                        self-checking memory operations: prints "copy <n> move <n> set <n> eq <n>" mismatch counts (all 0)
+
+$buf[uint8:256] t_bufa;
+$buf[uint8:256] t_bufb;
+$buf[uint8:256] t_bufc;
+
+# t_line(op, line, len) -> 0; one batch case.
+$fn:"t_line"(int64 op, ptr line, int64 len) -> int64 {
+    $var: int64 tab <- 0;
+    $var: ptr two <- 0;
+    $var: int64 v <- 0;
+    $var: int64 st <- 0;
+    $var: int64 n <- 0;
+    $if (op == 1) {
+        t_put_i(sr_len(line));
+    }
+    $if (op >= 2 && op <= 5) {
+        tab <- t_tab(line, len);
+        store_u8(line + tab, 0);
+        two <- line + tab + 1;
+        $if (op == 2) {
+            t_put_i(sr_cmp_str(line, two));
+            t_put_s(" ");
+            t_put_i(sr_cmp(line, tab, two, len - tab - 1));
+            t_put_s(" ");
+            t_put_i(sr_eq_str(line, two));
+            t_put_s(" ");
+            t_put_i(sr_eq_slice(line, tab, two, len - tab - 1));
+        }
+        $if (op == 3) {
+            t_put_i(sr_find(line, tab, two, len - tab - 1));
+        }
+        $if (op == 4) {
+            t_put_i(sr_starts(line, tab, two, len - tab - 1));
+        }
+        $if (op == 5) {
+            t_put_i(sr_ends(line, tab, two, len - tab - 1));
+        }
+    }
+    $if (op >= 6 && op <= 8) {
+        $if (op == 6) {
+            st <- sr_parse_u64(line, len, addr_of(v));
+        }
+        $if (op == 7) {
+            st <- sr_parse_i64(line, len, addr_of(v));
+        }
+        $if (op == 8) {
+            st <- sr_parse_hex(line, len, addr_of(v));
+        }
+        t_put_i(st);
+        t_put_s(" ");
+        t_hex16(v);
+    }
+    $if (op == 9 || op == 10) {
+        sr_parse_hex(line, len, addr_of(v));
+        $if (op == 9) {
+            sy_put_u64(FD_STDOUT, v);
+        } $else {
+            sy_put_i64(FD_STDOUT, v);
+        }
+    }
+    $if (op == 11) {
+        tab <- t_tab(line, len);
+        store_u8(line + tab, 0);
+        sr_parse_hex(line, tab, addr_of(v));
+        sr_parse_i64(line + tab + 1, len - tab - 1, addr_of(st));
+        n <- sr_fmt_hex(v, t_out, st);
+        sy_write_all(FD_STDOUT, t_out, n);
+        t_put_s(" ");
+        t_put_i(n);
+    }
+    sy_put_nl(FD_STDOUT);
+    $ret 0;
+}
+
+# t_fill(buf, seed) -> 0; fills 256 bytes with a pattern that depends on the seed.
+$fn:"t_fill"(ptr buf, int64 seed) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 256) {
+        store_u8(buf + i, (i * 7 + seed) & 255);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# t_diff(a, b, n) -> 1 when the n bytes differ, else 0 (reference byte loop).
+$fn:"t_diff"(ptr a, ptr b, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (load_u8(a + i) != load_u8(b + i)) {
+            $ret 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# t_mem_copy() -> mismatches of sr_copy against a reference byte loop for lengths 0..48 and offsets 0..8.
+$fn:"t_mem_copy"() -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 n <- 0;
+    $var: int64 so <- 0;
+    $var: int64 dof <- 0;
+    $var: int64 k <- 0;
+    $while (n <= 48) {
+        so <- 0;
+        $while (so < 9) {
+            dof <- 0;
+            $while (dof < 9) {
+                t_fill(t_bufa, 1);
+                t_fill(t_bufb, 1);
+                t_fill(t_bufc, 77);
+                k <- 0;
+                $while (k < n) {
+                    store_u8(t_bufb + 16 + dof + k, load_u8(t_bufc + so + k));
+                    k <- k + 1;
+                }
+                sr_copy(t_bufa + 16 + dof, t_bufc + so, n);
+                bad <- bad + t_diff(t_bufa, t_bufb, 256);
+                dof <- dof + 1;
+            }
+            so <- so + 1;
+        }
+        n <- n + 1;
+    }
+    $ret bad;
+}
+
+# t_mem_move() -> mismatches of sr_move for overlapping regions (all offsets -9..9, lengths 0..40) against a copy through a temporary.
+$fn:"t_mem_move"() -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 n <- 0;
+    $var: int64 d <- 0 - 9;
+    $var: int64 k <- 0;
+    $while (n <= 40) {
+        d <- 0 - 9;
+        $while (d <= 9) {
+            t_fill(t_bufa, 5);
+            t_fill(t_bufb, 5);
+            k <- 0;
+            $while (k < n) {
+                store_u8(t_bufc + k, load_u8(t_bufb + 64 + k));
+                k <- k + 1;
+            }
+            k <- 0;
+            $while (k < n) {
+                store_u8(t_bufb + 64 + d + k, load_u8(t_bufc + k));
+                k <- k + 1;
+            }
+            sr_move(t_bufa + 64 + d, t_bufa + 64, n);
+            bad <- bad + t_diff(t_bufa, t_bufb, 256);
+            d <- d + 1;
+        }
+        n <- n + 1;
+    }
+    $ret bad;
+}
+
+# t_mem_set() -> mismatches of sr_set (lengths 0..48, offsets 0..8, byte values including those above 255) against a byte loop.
+$fn:"t_mem_set"() -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 n <- 0;
+    $var: int64 o <- 0;
+    $var: int64 k <- 0;
+    $var: int64 val <- 0;
+    $while (n <= 48) {
+        o <- 0;
+        $while (o < 9) {
+            val <- n * 5 + o * 31 + 256 * o;
+            t_fill(t_bufa, 9);
+            t_fill(t_bufb, 9);
+            k <- 0;
+            $while (k < n) {
+                store_u8(t_bufb + 8 + o + k, val & 255);
+                k <- k + 1;
+            }
+            sr_set(t_bufa + 8 + o, val, n);
+            bad <- bad + t_diff(t_bufa, t_bufb, 256);
+            o <- o + 1;
+        }
+        n <- n + 1;
+    }
+    $ret bad;
+}
+
+# t_mem_eq() -> mismatches of sr_eq: equal buffers, and a single differing byte at every position of lengths 1..40.
+$fn:"t_mem_eq"() -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 n <- 0;
+    $var: int64 p <- 0;
+    $while (n <= 40) {
+        t_fill(t_bufa, 3);
+        t_fill(t_bufb, 3);
+        $if (sr_eq(t_bufa, t_bufb, n) != 1) {
+            bad <- bad + 1;
+        }
+        p <- 0;
+        $while (p < n) {
+            store_u8(t_bufb + p, load_u8(t_bufb + p) ^ 1);
+            $if (sr_eq(t_bufa, t_bufb, n) != 0) {
+                bad <- bad + 1;
+            }
+            $if (sr_eq(t_bufa, t_bufb, p) != 1) {
+                bad <- bad + 1;
+            }
+            store_u8(t_bufb + p, load_u8(t_bufb + p) ^ 1);
+            p <- p + 1;
+        }
+        n <- n + 1;
+    }
+    $ret bad;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: ptr op <- 0;
+    st_init(argc, argv);
+    $if (argc < 2) {
+        $ret 90;
+    }
+    op <- t_arg(argv, 1);
+    $if (sr_eq_str(op, "len")) { $ret t_batch(argv, 1); }
+    $if (sr_eq_str(op, "cmp")) { $ret t_batch(argv, 2); }
+    $if (sr_eq_str(op, "find")) { $ret t_batch(argv, 3); }
+    $if (sr_eq_str(op, "starts")) { $ret t_batch(argv, 4); }
+    $if (sr_eq_str(op, "ends")) { $ret t_batch(argv, 5); }
+    $if (sr_eq_str(op, "u64")) { $ret t_batch(argv, 6); }
+    $if (sr_eq_str(op, "i64")) { $ret t_batch(argv, 7); }
+    $if (sr_eq_str(op, "hex")) { $ret t_batch(argv, 8); }
+    $if (sr_eq_str(op, "fmt_u64")) { $ret t_batch(argv, 9); }
+    $if (sr_eq_str(op, "fmt_i64")) { $ret t_batch(argv, 10); }
+    $if (sr_eq_str(op, "fmt_hex")) { $ret t_batch(argv, 11); }
+    $if (sr_eq_str(op, "mem")) {
+        t_put_s("copy "); t_put_i(t_mem_copy());
+        t_put_s(" move "); t_put_i(t_mem_move());
+        t_put_s(" set "); t_put_i(t_mem_set());
+        t_put_s(" eq "); t_put_i(t_mem_eq());
+        t_put_s("\n");
+        $ret 0;
+    }
+    $ret 91;
+}

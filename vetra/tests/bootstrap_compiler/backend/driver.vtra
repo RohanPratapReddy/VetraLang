@@ -1,0 +1,326 @@
+# driver.vtra : test main of the back end layer (appended to the amalgam of the compiler parts by run.sh; constants substituted).
+# It reads a hook script (FORMAT.md), calls the code generation hooks line by line, finishes and writes the image.
+#   driver <hooks> <output|-> [--arena-mb N] [--dump-code]
+# Test-only ops: `line N` (SL_CUR_LINE), `raw N` (N zero bytes into the code), `slots N` (forces the slot count of the open function),
+# `bssres N` (prints the result of cg_buf_declare(N)), `labelname L NAME` is `fn_name`. A failed hook ends the process through the
+# compiler's own diagnostic path, which is what the tests look at.
+
+$buf[uint8:256] t_toks;
+$buf[uint8:262144] t_names;
+$buf[uint8:1048576] t_sbuf;
+$buf[uint8:64] t_num;
+
+# t_fail(msg) -> never returns; a malformed script line (tag 1 with the line of the script in the message).
+$fn:"t_fail"(ptr msg) -> int64 {
+    $ret dg_fail(TAG_GENERAL, msg, st_get(SL_USER));
+}
+
+# t_tok_addr(i) / t_tok_len(i) -> address and length of token i of the current line.
+$fn:"t_tok_addr"(int64 i) -> int64 {
+    $ret load_i64(t_toks + i * 16);
+}
+$fn:"t_tok_len"(int64 i) -> int64 {
+    $ret load_i64(t_toks + i * 16 + 8);
+}
+
+# t_split(line, len) -> number of space separated tokens (at most 8) stored in t_toks.
+$fn:"t_split"(ptr line, int64 len) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $var: int64 start <- 0;
+    $while (i < len) {
+        $while (i < len && load_u8(line + i) == 32) {
+            i <- i + 1;
+        }
+        $if (i < len) {
+            start <- i;
+            $while (i < len && load_u8(line + i) != 32) {
+                i <- i + 1;
+            }
+            $if (n >= 8) {
+                t_fail("too many tokens in a hook line");
+            }
+            store_i64(t_toks + n * 16, line + start);
+            store_i64(t_toks + n * 16 + 8, i - start);
+            n <- n + 1;
+        }
+    }
+    $ret n;
+}
+
+# t_op(i, name) -> 1 when token i equals the cstr name.
+$fn:"t_op"(int64 i, ptr name) -> int64 {
+    $ret sr_eq_slice(t_tok_addr(i), t_tok_len(i), name, sr_len(name));
+}
+
+# t_dec(i) -> the decimal value of token i (signed).
+$fn:"t_dec"(int64 i) -> int64 {
+    $var: int64 st <- sr_parse_i64(t_tok_addr(i), t_tok_len(i), t_num);
+    $if (st != 0) {
+        t_fail("bad decimal number in a hook line");
+    }
+    $ret load_i64(t_num);
+}
+
+# t_hex(i) -> the value of the hexadecimal token i (64-bit pattern).
+$fn:"t_hex"(int64 i) -> int64 {
+    $var: int64 st <- sr_parse_hex(t_tok_addr(i), t_tok_len(i), t_num);
+    $if (st != 0) {
+        t_fail("bad hexadecimal number in a hook line");
+    }
+    $ret load_i64(t_num);
+}
+
+# t_kind(i) -> the constant named by token i (operator, unary, system call and store kinds), -1 when unknown.
+$fn:"t_kind"(int64 i) -> int64 {
+    $var: int64 k <- -1;
+    $if (t_op(i, "ADD")) { k <- BOP_ADD; }
+    $if (t_op(i, "SUB")) { k <- BOP_SUB; }
+    $if (t_op(i, "MUL")) { k <- BOP_MUL; }
+    $if (t_op(i, "AND")) { k <- BOP_AND; }
+    $if (t_op(i, "OR")) { k <- BOP_OR; }
+    $if (t_op(i, "XOR")) { k <- BOP_XOR; }
+    $if (t_op(i, "SHL")) { k <- BOP_SHL; }
+    $if (t_op(i, "SHR")) { k <- BOP_SHR; }
+    $if (t_op(i, "EQ")) { k <- BOP_EQ; }
+    $if (t_op(i, "NE")) { k <- BOP_NE; }
+    $if (t_op(i, "LT")) { k <- BOP_LT; }
+    $if (t_op(i, "LE")) { k <- BOP_LE; }
+    $if (t_op(i, "GT")) { k <- BOP_GT; }
+    $if (t_op(i, "GE")) { k <- BOP_GE; }
+    $if (t_op(i, "DIV")) { k <- BOP_DIV; }
+    $if (t_op(i, "MOD")) { k <- BOP_MOD; }
+    $if (t_op(i, "NEG")) { k <- UOP_NEG; }
+    $if (t_op(i, "NOT")) { k <- UOP_NOT; }
+    $if (t_op(i, "LNOT")) { k <- UOP_LNOT; }
+    $if (t_op(i, "OPEN")) { k <- SC_OPEN; }
+    $if (t_op(i, "READ")) { k <- SC_READ; }
+    $if (t_op(i, "WRITE")) { k <- SC_WRITE; }
+    $if (t_op(i, "CLOSE")) { k <- SC_CLOSE; }
+    $if (t_op(i, "MMAP")) { k <- SC_MMAP; }
+    $if (t_op(i, "EXIT")) { k <- SC_EXIT; }
+    $if (t_op(i, "U8")) { k <- MK_U8; }
+    $if (t_op(i, "I64")) { k <- MK_I64; }
+    $if (k < 0) {
+        t_fail("unknown kind name in a hook line");
+    }
+    $ret k;
+}
+
+# t_unhex(src, n, dst) -> bytes written; decodes 2 * n hexadecimal characters.
+$fn:"t_unhex"(ptr src, int64 n, ptr dst) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < n) {
+        st <- sr_parse_hex(src + 2 * i, 2, t_num);
+        $if (st != 0) {
+            t_fail("bad hexadecimal string in a hook line");
+        }
+        store_u8(dst + i, load_i64(t_num));
+        i <- i + 1;
+    }
+    $ret n;
+}
+
+# t_name_copy(i) -> address of a NUL-terminated copy of token i (kept until the end).
+$fn:"t_name_copy"(int64 i) -> ptr {
+    $var: int64 used <- st_get(SL_USER + 1);
+    $var: ptr at <- t_names + used;
+    sr_copy(at, t_tok_addr(i), t_tok_len(i));
+    store_u8(at + t_tok_len(i), 0);
+    st_set(SL_USER + 1, used + t_tok_len(i) + 1);
+    $ret at;
+}
+
+# t_check(got, want) -> 0; a hook result that differs from the translator's expectation.
+$fn:"t_check"(int64 got, int64 want) -> int64 {
+    $if (got != want) {
+        t_fail("a hook returned a value other than the expected one");
+    }
+    $ret 0;
+}
+
+# t_exec_a(n) -> 1 when the line was a function, setup or end op.
+$fn:"t_exec_a"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "init")) { cg_init(); }
+    $else $if (t_op(0, "finish")) { cg_finish(); }
+    $else $if (t_op(0, "buf_declare")) { t_check(cg_buf_declare(t_dec(1)), t_dec(2)); }
+    $else $if (t_op(0, "fn_name")) { cg_fn_name(t_dec(1), t_name_copy(2)); }
+    $else $if (t_op(0, "fn_begin")) { cg_fn_begin(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "fn_param")) { cg_fn_param(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "slot_new")) { t_check(cg_slot_new(), t_dec(1)); }
+    $else $if (t_op(0, "fn_end")) { cg_fn_end(t_dec(1)); }
+    $else { done <- 0; }
+    $ret done;
+}
+
+# t_exec_b(n) -> 1 when the line was an operand op.
+$fn:"t_exec_b"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "int")) { cg_int(t_hex(1)); }
+    $else $if (t_op(0, "bool")) { cg_bool(t_dec(1)); }
+    $else $if (t_op(0, "string")) {
+        $if (t_op(1, "-")) {
+            cg_string(t_sbuf, 0);
+        } $else {
+            cg_string(t_sbuf, t_unhex(t_tok_addr(1), t_tok_len(1) // 2, t_sbuf));
+        }
+    }
+    $else $if (t_op(0, "buf_ref")) { cg_buf_ref(t_dec(1)); }
+    $else $if (t_op(0, "local_load")) { cg_local_load(t_dec(1)); }
+    $else $if (t_op(0, "local_store")) { cg_local_store(t_dec(1)); }
+    $else $if (t_op(0, "addr_of")) { cg_addr_of(t_dec(1)); }
+    $else $if (t_op(0, "field_load")) { cg_field_load(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "field_store")) { cg_field_store(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "narrow")) { cg_narrow(t_dec(1)); }
+    $else $if (t_op(0, "unary")) { cg_unary(t_kind(1)); }
+    $else { done <- 0; }
+    $ret done;
+}
+
+# t_exec_c(n) -> 1 when the line was an operator, call or memory op.
+$fn:"t_exec_c"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "binary_begin")) { cg_binary_begin(); }
+    $else $if (t_op(0, "binary_end")) { cg_binary_end(t_kind(1), t_dec(2)); }
+    $else $if (t_op(0, "and_left")) { cg_and_left(); }
+    $else $if (t_op(0, "and_right")) { cg_and_right(); }
+    $else $if (t_op(0, "or_left")) { cg_or_left(); }
+    $else $if (t_op(0, "or_right")) { cg_or_right(); }
+    $else $if (t_op(0, "call_arg")) { cg_call_arg(); }
+    $else $if (t_op(0, "call")) { cg_call(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "sys")) { cg_sys(t_kind(1), t_dec(2)); }
+    $else $if (t_op(0, "load_u8")) { cg_load_u8(); }
+    $else $if (t_op(0, "load_i64")) { cg_load_i64(); }
+    $else $if (t_op(0, "store_begin")) { cg_store_begin(); }
+    $else $if (t_op(0, "store_end")) { cg_store_end(t_kind(1)); }
+    $else { done <- 0; }
+    $ret done;
+}
+
+# t_exec_d(n) -> 1 when the line was a statement op or a test-only op.
+$fn:"t_exec_d"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "if_open")) { cg_if_open(); }
+    $else $if (t_op(0, "if_test")) { cg_if_test(); }
+    $else $if (t_op(0, "if_else")) { cg_if_else(); }
+    $else $if (t_op(0, "if_close")) { cg_if_close(); }
+    $else $if (t_op(0, "while_open")) { cg_while_open(); }
+    $else $if (t_op(0, "while_test")) { cg_while_test(); }
+    $else $if (t_op(0, "while_close")) { cg_while_close(); }
+    $else $if (t_op(0, "break")) { cg_break(); }
+    $else $if (t_op(0, "continue")) { cg_continue(); }
+    $else $if (t_op(0, "ret")) { cg_ret(t_dec(1)); }
+    $else $if (t_op(0, "line")) { st_set(SL_CUR_LINE, t_dec(1)); }
+    $else $if (t_op(0, "slots")) { st_set(SL_CG_SLOTS, t_dec(1)); }
+    $else $if (t_op(0, "raw")) { t_raw(t_dec(1)); }
+    $else $if (t_op(0, "bssres")) {
+        sy_put_i64(FD_STDOUT, cg_buf_declare(t_dec(1)));
+        sy_put_nl(FD_STDOUT);
+    }
+    $else { done <- 0; }
+    $ret done;
+}
+
+# t_raw(n) -> 0; emits n zero bytes (4096 at a time) to fill the code buffer in the capacity tests.
+$fn:"t_raw"(int64 n) -> int64 {
+    $var: int64 left <- n;
+    $while (left > 0) {
+        $if (left >= 4096) {
+            em_bytes(t_sbuf, 4096);
+            left <- left - 4096;
+        } $else {
+            em_bytes(t_sbuf, left);
+            left <- 0;
+        }
+    }
+    $ret 0;
+}
+
+# t_line(line, len) -> 0; executes one hook line. `rep N op args...` executes the rest of the line N times (capacity tests).
+$fn:"t_line"(ptr line, int64 len) -> int64 {
+    $var: int64 n <- t_split(line, len);
+    $var: int64 count <- 0;
+    $var: ptr rest <- 0;
+    $var: int64 restlen <- 0;
+    $if (n > 2 && t_op(0, "rep")) {
+        count <- t_dec(1);
+        rest <- t_tok_addr(2);
+        restlen <- line + len - rest;
+        $while (count > 0) {
+            t_line(rest, restlen);
+            count <- count - 1;
+        }
+        n <- 0;
+    }
+    $if (n > 0) {
+        $if (t_exec_a(n) == 0 && t_exec_b(n) == 0 && t_exec_c(n) == 0 && t_exec_d(n) == 0) {
+            t_fail("unknown hook op");
+        }
+    }
+    $ret 0;
+}
+
+# t_run(buf, len) -> 0; executes the whole script. SL_USER holds the script line number for t_fail.
+$fn:"t_run"(ptr buf, int64 len) -> int64 {
+    $var: int64 pos <- 0;
+    $var: int64 start <- 0;
+    $while (pos < len) {
+        start <- pos;
+        $while (pos < len && load_u8(buf + pos) != 10) {
+            pos <- pos + 1;
+        }
+        st_add(SL_USER, 1);
+        t_line(buf + start, pos - start);
+        pos <- pos + 1;
+    }
+    $ret 0;
+}
+
+# main(argc, argv) -> exit status; see the header comment.
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 mb <- 64;
+    $var: int64 dump <- 0;
+    $var: int64 i <- 3;
+    $var: int64 len <- 0;
+    $var: ptr buf <- 0;
+    $var: ptr arg <- 0;
+    st_init(argc, argv);
+    dg_set_source("hooks");
+    $if (argc < 3) {
+        dg_fail(TAG_GENERAL, "usage: driver <hooks> <output|-> [--arena-mb N] [--dump-code]", 0);
+    }
+    $while (i < argc) {
+        arg <- load_i64(argv + i * 8);
+        $if (sr_eq_str(arg, "--dump-code")) {
+            dump <- 1;
+        } $else $if (sr_eq_str(arg, "--arena-mb")) {
+            i <- i + 1;
+            mb <- 0;
+            $if (i < argc) {
+                sr_parse_i64(load_i64(argv + i * 8), sr_len(load_i64(argv + i * 8)), t_num);
+                mb <- load_i64(t_num);
+            }
+        } $else {
+            dg_fail(TAG_GENERAL, "unknown option", 0);
+        }
+        i <- i + 1;
+    }
+    ar_init(mb);
+    buf <- ar_alloc(RG_TMP, 3 * MIB);
+    len <- sy_read_file(load_i64(argv + 8), buf, 3 * MIB);
+    $if (len < 0) {
+        dg_fail(TAG_HOST, "cannot read the hook script", 0);
+    }
+    st_set(SL_USER, 0);
+    t_run(buf, len);
+    $if (dump != 0) {
+        em_dump_hex(FD_STDOUT);
+    }
+    arg <- load_i64(argv + 16);
+    $if (sr_eq_str(arg, "-") == 0) {
+        im_write(arg);
+    }
+    $ret 0;
+}

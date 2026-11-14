@@ -1,0 +1,229 @@
+# PART image
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,strings,syscalls,messages,diagnostics,regions,emitter,templates
+# PROVIDES im_*
+# image.vtra : the output file of the compiler: the runtime prelude, the data pool of string literals, the writable segment of the
+# $buf objects, the layout numbers R, F, B and M, the fix-up resolution and the ELF64 writer (spec/primitive_code_layout.md sections 1,
+# 2, 7 and 8). The file is a static ET_EXEC with two PT_LOAD segments, no section headers, 176 header bytes, entry 0x4000B0.
+#   file 0           header (176)  |  code (T bytes)  |  zero padding up to R  |  data pool (D bytes)  |  zero padding up to F
+#   R = round_up(176 + T, 16)      F = round_up(R + D, 16)      B = round_up(0x400000 + F, 0x1000) + F mod 0x1000
+#   M = max(round_up(S, 16), 0x1000)    S = end of the last $buf object (objects are 16-byte aligned, in declaration order)
+
+$buf[uint8:192] im_hdr;
+$buf[uint8:16] im_zero;
+
+# im_init() -> 0; maps the data pool, empties it and the writable segment, clears the layout.
+$fn:"im_init"() -> int64 {
+    ar_alloc(RG_DATA, 0);
+    st_set(SL_DT_BASE, ar_base(RG_DATA));
+    st_set(SL_DT_CAP, ar_cap(RG_DATA));
+    st_set(SL_DT_CUR, 0);
+    st_set(SL_IM_BSS_END, 0);
+    st_set(SL_IM_LAID, 0);
+    $ret 0;
+}
+
+# im_prelude() -> 0; emits the 93 prelude bytes at code offset 0: the 24 byte start stub (argc and argv in rdi and rsi, call main,
+# exit_group with main's result) whose call to main is a pending fix-up of MAIN_LABEL, then the 69 byte trap stub of the division
+# templates (writes the trap message to descriptor 2, exit status 1). Call once, before the first function.
+$fn:"im_prelude"() -> int64 {
+    $var: int64 at <- tp_start_head();
+    $var: int64 site <- em_u32(0);
+    em_fix_add(site, FX_CALL, MAIN_LABEL);
+    tp_start_tail();
+    tp_trap_stub();
+    $if (at != 0 || em_cur() != PRELUDE_BYTES) {
+        dg_fail_id(MSG_CORRUPT_FIX_UP_RECORD, st_get(SL_CUR_LINE));
+    }
+    $ret 0;
+}
+
+# im_data_add(src, n) -> offset of the new entry in the data pool; appends n bytes and one NUL byte (identical literals are not merged,
+# there is no alignment). The capacity of the data region is checked first.
+$fn:"im_data_add"(ptr src, int64 n) -> int64 {
+    $var: int64 at <- st_get(SL_DT_CUR);
+    $if (n < 0 || n + 1 > st_get(SL_DT_CAP) - at) {
+        dg_fail_region(RG_DATA, 0);
+    }
+    sr_copy(st_get(SL_DT_BASE) + at, src, n);
+    store_u8(st_get(SL_DT_BASE) + at + n, 0);
+    st_set(SL_DT_CUR, at + n + 1);
+    $ret at;
+}
+
+# im_data_cur() -> bytes in the data pool.
+$fn:"im_data_cur"() -> int64 {
+    $ret st_get(SL_DT_CUR);
+}
+
+# im_bss_reserve(size) -> offset of a new $buf object in the writable segment (aligned to 16, in call order), or -1 when size is
+# below 1 or the end of the object would pass 4,294,967,295 (the caller reports "total $buf size exceeds 4 GiB"); nothing changes
+# on -1. A buffer of exactly 4,294,967,295 bytes is accepted.
+$fn:"im_bss_reserve"(int64 size) -> int64 {
+    $var: int64 start <- (st_get(SL_IM_BSS_END) + 15) & ~15;
+    $if (size < 1 || size > BSS_LIMIT || start + size > BSS_LIMIT) {
+        $ret -1;
+    }
+    st_set(SL_IM_BSS_END, start + size);
+    $ret start;
+}
+
+# im_layout() -> 0; computes T, R, F, B and M from the code size, the data size and the writable segment size.
+$fn:"im_layout"() -> int64 {
+    $var: int64 text <- st_get(SL_EM_CUR);
+    $var: int64 rodata <- (ELF_HDR_BYTES + text + 15) & ~15;
+    $var: int64 filesz <- (rodata + st_get(SL_DT_CUR) + 15) & ~15;
+    $var: int64 bss <- ((ELF_BASE + filesz + ELF_PAGE - 1) & ~(ELF_PAGE - 1)) + (filesz & (ELF_PAGE - 1));
+    $var: int64 memsz <- (st_get(SL_IM_BSS_END) + 15) & ~15;
+    $if (memsz < ELF_PAGE) {
+        memsz <- ELF_PAGE;
+    }
+    st_set(SL_IM_TEXT, text);
+    st_set(SL_IM_RODATA, rodata);
+    st_set(SL_IM_FILESZ, filesz);
+    st_set(SL_IM_BSS_ADDR, bss);
+    st_set(SL_IM_BSS_SIZE, memsz);
+    st_set(SL_IM_LAID, 1);
+    $ret 0;
+}
+
+# im_resolve() -> number of records patched; call after im_layout. Adds 0x400000 + R to every string address and B to every buffer
+# address, and reports a call whose function was never defined: "function main is not defined" (tag 4) when main is missing, else
+# "function <name> is not defined" in the order of the calls. Every site must lie inside the emitted code.
+$fn:"im_resolve"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 n <- st_get(SL_FX_COUNT);
+    $var: int64 patched <- 0;
+    $var: ptr rec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 site <- 0;
+    $var: ptr name <- 0;
+    $if (st_get(SL_IM_LAID) == 0) {
+        im_layout();
+    }
+    $if (em_label_defined(MAIN_LABEL) == 0) {
+        dg_fail_id(MSG_FUNCTION_MAIN_IS_NOT_DEFINED, st_get(SL_CUR_LINE));
+    }
+    $while (i < n) {
+        rec <- em_fix_rec(i);
+        site <- load_i64(rec);
+        kind <- load_i64(rec + 8) & 255;
+        $if (site < 0 || site + (kind != FX_CALL) * 4 + 4 > st_get(SL_EM_CUR)) {
+            dg_fail_id(MSG_CORRUPT_FIX_UP_RECORD, st_get(SL_CUR_LINE));
+        }
+        $if (kind == FX_DATA) {
+            store_i64(em_base() + site, load_i64(em_base() + site) + ELF_BASE + st_get(SL_IM_RODATA));
+            patched <- patched + 1;
+        }
+        $if (kind == FX_BSS) {
+            store_i64(em_base() + site, load_i64(em_base() + site) + st_get(SL_IM_BSS_ADDR));
+            patched <- patched + 1;
+        }
+        $if (kind == FX_CALL && em_label_defined(load_i64(rec + 8) >&s 8) == 0) {
+            name <- load_i64(em_label_rec(load_i64(rec + 8) >&s 8) + 16);
+            $if (name == 0) {
+                name <- "?";
+            }
+            dg_fail_undefined(name, st_get(SL_CUR_LINE));
+        }
+        i <- i + 1;
+    }
+    $ret patched;
+}
+
+# im_le(off, n, v) -> 0; stores the low n bytes of v little endian into the header buffer at offset off.
+$fn:"im_le"(int64 off, int64 n, int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        store_u8(im_hdr + off + i, v >&s (8 * i));
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# im_header() -> address of the 176 byte header built from the layout (call after im_layout; the buffer is private to this part).
+$fn:"im_header"() -> ptr {
+    $var: int64 filesz <- st_get(SL_IM_FILESZ);
+    sr_set(im_hdr, 0, 192);
+    im_le(0, 8, 0x010102464C457F);
+    im_le(16, 2, 2);
+    im_le(18, 2, 0x3E);
+    im_le(20, 4, 1);
+    im_le(24, 8, ELF_ENTRY);
+    im_le(32, 8, 64);
+    im_le(52, 2, 64);
+    im_le(54, 2, 56);
+    im_le(56, 2, 2);
+    im_le(58, 2, 64);
+    im_le(64, 4, 1);
+    im_le(68, 4, PF_RX);
+    im_le(80, 8, ELF_BASE);
+    im_le(88, 8, ELF_BASE);
+    im_le(96, 8, filesz);
+    im_le(104, 8, filesz);
+    im_le(112, 8, ELF_PAGE);
+    im_le(120, 4, 1);
+    im_le(124, 4, PF_RW);
+    im_le(128, 8, filesz);
+    im_le(136, 8, st_get(SL_IM_BSS_ADDR));
+    im_le(144, 8, st_get(SL_IM_BSS_ADDR));
+    im_le(160, 8, st_get(SL_IM_BSS_SIZE));
+    im_le(168, 8, ELF_PAGE);
+    $ret im_hdr;
+}
+
+# im_pad(fd, n) -> 0 or -errno; writes n zero bytes (n is below 16 for every padding of the image).
+$fn:"im_pad"(int64 fd, int64 n) -> int64 {
+    $var: int64 rc <- 0;
+    $if (n > 0) {
+        rc <- sy_write_all(fd, im_zero, n);
+    }
+    $ret rc;
+}
+
+# im_write_fail(id, err) -> never returns; "<message>: errno <n>" with the tag of the table row, line 0.
+$fn:"im_write_fail"(int64 id, int64 err) -> int64 {
+    $ret dg_fail_errno(mg_tag(id), mg_text(id), 0 - err, 0);
+}
+
+# im_write(path) -> 0; creates the output file (mode 0755 reduced by the umask) and writes header, code, padding, data and padding;
+# every failure is fatal with tag 6 and line 0. Call only after the whole compilation succeeded (the file is created here).
+$fn:"im_write"(ptr path) -> int64 {
+    $var: int64 fd <- 0;
+    $var: int64 rc <- 0;
+    $var: int64 text <- 0;
+    $var: int64 rodata <- 0;
+    $var: int64 dsize <- st_get(SL_DT_CUR);
+    $if (st_get(SL_IM_LAID) == 0) {
+        im_layout();
+    }
+    text <- st_get(SL_IM_TEXT);
+    rodata <- st_get(SL_IM_RODATA);
+    im_header();
+    fd <- sy_open_retry(path, OPEN_WRITE_NEW, MODE_EXEC);
+    $if (fd < 0) {
+        im_write_fail(MSG_CREATE_OUTPUT_FAILED, fd);
+    }
+    rc <- sy_write_all(fd, im_hdr, ELF_HDR_BYTES);
+    $if (rc == 0) {
+        rc <- sy_write_all(fd, em_base(), text);
+    }
+    $if (rc == 0) {
+        rc <- im_pad(fd, rodata - ELF_HDR_BYTES - text);
+    }
+    $if (rc == 0) {
+        rc <- sy_write_all(fd, st_get(SL_DT_BASE), dsize);
+    }
+    $if (rc == 0) {
+        rc <- im_pad(fd, st_get(SL_IM_FILESZ) - rodata - dsize);
+    }
+    $if (rc != 0) {
+        im_write_fail(MSG_WRITE_OUTPUT_FAILED, rc);
+    }
+    rc <- sy_close(fd);
+    $if (rc != 0) {
+        im_write_fail(MSG_CLOSE_OUTPUT_FAILED, rc);
+    }
+    $ret 0;
+}

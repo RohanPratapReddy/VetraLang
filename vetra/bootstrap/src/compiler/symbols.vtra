@@ -1,0 +1,267 @@
+# PART symbols
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,hashing,diagnostics,regions,lexer,token_cursor
+# PROVIDES sm_*
+# symbols.vtra : the symbol tables of the front end.
+#   Global table: functions, structs, buffers and struct fields; open addressing with linear probing over SM_GSLOTS records of
+#     SM_BYTES, never deletes, at most half full. Key = FNV-1a hash of the name mixed with the scope (hs_mix): scope 0 for the
+#     globals, SM_FIELD_SCOPE + the struct's index for its fields. Names are compared by bytes, never by hash alone.
+#   Local table: parameters and locals of the function being parsed, same record layout, keyed by the plain name hash. A local is
+#     visible from its declaration to the end of the innermost enclosing block; when the block closes its records are flagged dead
+#     (they stay in the probe chains until the function ends, when the whole table is cleared). The language has no shadowing, so
+#     a name has at most one visible record.
+# A record is 8 words (SM_*): key, kind | flags, addr, size, nparam, name address, name length, type word.
+# Records are addressed by their address; the index of a global record (its slot number) is stable and is what a type word stores.
+
+$buf[uint8:SM_LSTACK_BYTES] sm_lstack;
+$buf[uint8:SM_BSTACK_BYTES] sm_bstack;
+
+# sm_init() -> 0; allocates and clears both tables and the counters. Call once, before the pre-scan.
+$fn:"sm_init"() -> int64 {
+    st_set(SL_SM_GBASE, ar_alloc_zero(RG_SYM, SM_GSLOTS * SM_BYTES));
+    st_set(SL_SM_LBASE, ar_alloc_zero(RG_SYM, SM_LSLOTS * SM_BYTES));
+    st_set(SL_SM_GCOUNT, 0);
+    st_set(SL_SM_LCOUNT, 0);
+    st_set(SL_SM_DEPTH, 0);
+    $ret 0;
+}
+
+# sm_get(rec, word) -> the word (SM_*) of the record.
+$fn:"sm_get"(int64 rec, int64 word) -> int64 {
+    $ret load_i64(rec + word * 8);
+}
+
+# sm_set(rec, word, val) -> val.
+$fn:"sm_set"(int64 rec, int64 word, int64 val) -> int64 {
+    store_i64(rec + word * 8, val);
+    $ret val;
+}
+
+# sm_kind(rec) -> the kind (SK_*) of the record.
+$fn:"sm_kind"(int64 rec) -> int64 {
+    $ret load_i64(rec + SM_KIND * 8) & SM_KIND_MASK;
+}
+
+# sm_has(rec, mask) -> 1 when any flag bit of mask (SYF_*) is set.
+$fn:"sm_has"(int64 rec, int64 mask) -> int64 {
+    $ret (load_i64(rec + SM_KIND * 8) & mask) != 0;
+}
+
+# sm_flag(rec, mask) -> 0; sets the flag bits of mask.
+$fn:"sm_flag"(int64 rec, int64 mask) -> int64 {
+    store_i64(rec + SM_KIND * 8, load_i64(rec + SM_KIND * 8) | mask);
+    $ret 0;
+}
+
+# sm_index_of(rec) -> slot number of a global record.
+$fn:"sm_index_of"(int64 rec) -> int64 {
+    $ret (rec - st_get(SL_SM_GBASE)) >&s 6;
+}
+
+# sm_rec_at(index) -> address of the global record with the slot number.
+$fn:"sm_rec_at"(int64 index) -> int64 {
+    $ret st_get(SL_SM_GBASE) + index * SM_BYTES;
+}
+
+# sm_same(rec, key, name, len) -> 1 when the record has the key and the name.
+$fn:"sm_same"(int64 rec, int64 key, ptr name, int64 len) -> int64 {
+    $if (load_i64(rec + SM_KEY * 8) != key) {
+        $ret 0;
+    }
+    $if (load_i64(rec + SM_NAMELEN * 8) != len) {
+        $ret 0;
+    }
+    $ret sr_eq(load_i64(rec + SM_NAME * 8), name, len);
+}
+
+# sm_probe(base, slots, key, name, len) -> the first live record with the key and the name in the table, or 0. Dead records are
+# skipped; an empty slot (kind word 0) ends the chain.
+$fn:"sm_probe"(int64 base, int64 slots, int64 key, ptr name, int64 len) -> int64 {
+    $var: int64 idx <- hs_index(key, slots);
+    $var: int64 rec <- 0;
+    $while (1) {
+        rec <- base + idx * SM_BYTES;
+        $if (load_i64(rec + SM_KIND * 8) == 0) {
+            $ret 0;
+        }
+        $if (sm_has(rec, SYF_DEAD) == 0 && sm_same(rec, key, name, len) != 0) {
+            $ret rec;
+        }
+        idx <- hs_next(idx, slots);
+    }
+    $ret 0;
+}
+
+# sm_put(base, slots, kind, key, name, len) -> a fresh record of the kind in the first empty slot of the chain of key.
+$fn:"sm_put"(int64 base, int64 slots, int64 kind, int64 key, ptr name, int64 len) -> int64 {
+    $var: int64 idx <- hs_index(key, slots);
+    $var: int64 rec <- base + idx * SM_BYTES;
+    $while (load_i64(rec + SM_KIND * 8) != 0) {
+        idx <- hs_next(idx, slots);
+        rec <- base + idx * SM_BYTES;
+    }
+    store_i64(rec + SM_KEY * 8, key);
+    store_i64(rec + SM_KIND * 8, kind);
+    store_i64(rec + SM_NAME * 8, name);
+    store_i64(rec + SM_NAMELEN * 8, len);
+    $ret rec;
+}
+
+# sm_find(hash, scope, name, len) -> the global record of the name in the scope, or 0.
+$fn:"sm_find"(int64 hash, int64 scope, ptr name, int64 len) -> int64 {
+    $ret sm_probe(st_get(SL_SM_GBASE), SM_GSLOTS, hs_mix(hash, scope), name, len);
+}
+
+# sm_insert(kind, hash, scope, name, len) -> a new global record (all words zero except key, kind and name). The caller has checked
+# for a clash. A full table ends the compilation with the capacity diagnostic.
+$fn:"sm_insert"(int64 kind, int64 hash, int64 scope, ptr name, int64 len) -> int64 {
+    $var: int64 count <- st_get(SL_SM_GCOUNT);
+    $if (count >= SM_GSLOTS // 2) {
+        dg_fail_region(RG_SYM, 0);
+    }
+    st_set(SL_SM_GCOUNT, count + 1);
+    $ret sm_put(st_get(SL_SM_GBASE), SM_GSLOTS, kind, hs_mix(hash, scope), name, len);
+}
+
+# sm_name_copy(name, len) -> address of a NUL-terminated copy of the name in the string region (function names come from decoded
+# string literals and must outlive them).
+$fn:"sm_name_copy"(ptr name, int64 len) -> ptr {
+    $var: int64 dst <- ar_alloc(RG_STR, len + 1);
+    sr_copy(dst, name, len);
+    store_u8(dst + len, 0);
+    $ret dst;
+}
+
+# sm_field_scope(srec) -> the scope of the fields of the struct record.
+$fn:"sm_field_scope"(int64 srec) -> int64 {
+    $ret SM_FIELD_SCOPE + sm_index_of(srec);
+}
+
+# sm_field_find(srec, hash, name, len) -> the field record of the struct, or 0.
+$fn:"sm_field_find"(int64 srec, int64 hash, ptr name, int64 len) -> int64 {
+    $ret sm_find(hash, sm_field_scope(srec), name, len);
+}
+
+# sm_field_add(srec, hash, name, len) -> a new field record at byte offset 8 * (fields so far), or 0 when the struct has a field of
+# that name. The struct's size grows by 8 and its field count by 1; the field's type word is left 0 for the caller.
+$fn:"sm_field_add"(int64 srec, int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- 0;
+    $if (sm_field_find(srec, hash, name, len) != 0) {
+        $ret 0;
+    }
+    rec <- sm_insert(SK_FIELD, hash, sm_field_scope(srec), name, len);
+    store_i64(rec + SM_ADDR * 8, load_i64(srec + SM_SIZE * 8));
+    store_i64(srec + SM_SIZE * 8, load_i64(srec + SM_SIZE * 8) + 8);
+    store_i64(srec + SM_NPARAM * 8, load_i64(srec + SM_NPARAM * 8) + 1);
+    $ret rec;
+}
+
+# sm_fname_valid(name, len) -> 1 when the decoded bytes are a valid function name: [A-Za-z_][A-Za-z0-9_]{0,59}, not of the dunder
+# form (length >= 5, begins and ends with two underscores, third byte not an underscore).
+$fn:"sm_fname_valid"(ptr name, int64 len) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 ch <- 0;
+    $if (len < 1 || len > MAX_IDENT) {
+        $ret 0;
+    }
+    $while (idx < len) {
+        ch <- load_u8(name + idx);
+        $if (ch != CH_UNDERSCORE && lx_isalpha(ch) == 0 && (idx == 0 || ch < CH_0 || ch > CH_9)) {
+            $ret 0;
+        }
+        idx <- idx + 1;
+    }
+    $if (len >= 5 && load_u8(name) == CH_UNDERSCORE && load_u8(name + 1) == CH_UNDERSCORE) {
+        $if (load_u8(name + len - 1) == CH_UNDERSCORE && load_u8(name + len - 2) == CH_UNDERSCORE && load_u8(name + 2) != CH_UNDERSCORE) {
+            $ret 0;
+        }
+    }
+    $ret 1;
+}
+
+# sm_fn_begin() -> 0; starts a function: empty local table, one open scope (the function body with its parameters).
+$fn:"sm_fn_begin"() -> int64 {
+    st_set(SL_SM_LCOUNT, 0);
+    st_set(SL_SM_DEPTH, 1);
+    store_i64(sm_bstack, 0);
+    $ret 0;
+}
+
+# sm_fn_end() -> 0; ends a function: every local record is cleared so the table is empty again.
+$fn:"sm_fn_end"() -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- st_get(SL_SM_LCOUNT);
+    $while (idx < count) {
+        sr_set(load_i64(sm_lstack + idx * 8), 0, SM_BYTES);
+        idx <- idx + 1;
+    }
+    st_set(SL_SM_LCOUNT, 0);
+    st_set(SL_SM_DEPTH, 0);
+    $ret 0;
+}
+
+# sm_block_open() -> the new depth; opens a nested scope. More open scopes than NEST_LIMIT end the compilation with "nesting too deep".
+$fn:"sm_block_open"() -> int64 {
+    $var: int64 depth <- st_get(SL_SM_DEPTH);
+    $if (depth >= NEST_LIMIT) {
+        dg_fail_id(MSG_NESTING_TOO_DEEP, tc_line());
+    }
+    store_i64(sm_bstack + depth * 8, st_get(SL_SM_LCOUNT));
+    $ret st_set(SL_SM_DEPTH, depth + 1);
+}
+
+# sm_block_close() -> the new depth; closes the innermost scope: its locals become invisible.
+$fn:"sm_block_close"() -> int64 {
+    $var: int64 depth <- st_get(SL_SM_DEPTH) - 1;
+    $var: int64 idx <- load_i64(sm_bstack + depth * 8);
+    $var: int64 count <- st_get(SL_SM_LCOUNT);
+    $while (idx < count) {
+        sm_flag(load_i64(sm_lstack + idx * 8), SYF_DEAD);
+        idx <- idx + 1;
+    }
+    $ret st_set(SL_SM_DEPTH, depth);
+}
+
+# sm_local_find(hash, name, len) -> the visible parameter or local of the name in the current function, or 0.
+$fn:"sm_local_find"(int64 hash, ptr name, int64 len) -> int64 {
+    $ret sm_probe(st_get(SL_SM_LBASE), SM_LSLOTS, hash, name, len);
+}
+
+# sm_local_insert(kind, hash, name, len) -> a new local record (SK_PARAM or SK_LOCAL) in the innermost open scope. The caller has
+# checked that the name is not visible.
+$fn:"sm_local_insert"(int64 kind, int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 count <- st_get(SL_SM_LCOUNT);
+    $var: int64 rec <- 0;
+    $if (count >= SM_LSLOTS // 2) {
+        dg_fail_region(RG_SYM, 0);
+    }
+    rec <- sm_put(st_get(SL_SM_LBASE), SM_LSLOTS, kind, hash, name, len);
+    store_i64(sm_lstack + count * 8, rec);
+    st_set(SL_SM_LCOUNT, count + 1);
+    $ret rec;
+}
+
+# sm_lookup_var(hash, name, len) -> the visible local or parameter of the name, else the global function, struct or buffer of the
+# name, else 0.
+$fn:"sm_lookup_var"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_local_find(hash, name, len);
+    $if (rec != 0) {
+        $ret rec;
+    }
+    $ret sm_find(hash, 0, name, len);
+}
+
+# sm_fn_new(hash, name, len) -> a new global function record; its SM_SIZE word holds the function's label, a small number handed out in order
+# of registration (1, 2, ...) that a back end uses to name the function (sm_label).
+$fn:"sm_fn_new"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_insert(SK_FN, hash, 0, name, len);
+    store_i64(rec + SM_SIZE * 8, st_add(SL_FE_LABELS, 1));
+    store_i64(rec + SM_ADDR * 8, -1);
+    $ret rec;
+}
+
+# sm_label(rec) -> the label of a function record.
+$fn:"sm_label"(int64 rec) -> int64 {
+    $ret load_i64(rec + SM_SIZE * 8);
+}

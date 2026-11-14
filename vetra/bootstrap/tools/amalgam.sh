@@ -1,7 +1,7 @@
 #!/bin/sh
 # amalgam.sh : builds bootstrap/src/bootstrap_compiler.vtra from the part files of bootstrap/src/compiler (POSIX sh + awk).
 #
-# Usage: sh amalgam.sh [--check] [--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N]
+# Usage: sh amalgam.sh [--check] [--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N] [--entry FUNCTION|none]
 #   (no mode)  generate: check the parts, substitute constants, write the generated unit, print the symbol budget
 #   --check    regenerate into a temporary file and compare it with the committed generated unit; exit 1 if it is stale or missing
 #   --budget   run every check and print the budget, write nothing
@@ -10,6 +10,8 @@
 #   --consts   constants table for subst_consts.awk                                            (default <dir>/constants.tbl)
 #   --out      generated unit                                                                  (default bootstrap/src/bootstrap_compiler.vtra)
 #   --arena-mb the --arena-mb the primitive compiler will be given (default 48): sets the symbol ceiling and the source cap
+#   --entry    the function the unit's appended `main` returns (called with argc and argv); `none` appends no main. Default: `dr_run` when the
+#              committed part directory is used (no --dir), otherwise none, so test units add their own main
 #
 # Part header (leading '#' comment lines of every part file, before any code):
 #   # PART <name>              required, equals the file name without .vtra
@@ -32,13 +34,16 @@ OUT=$BOOT/src/bootstrap_compiler.vtra
 MODE=generate
 ARENA=48
 EXTRA_ALLOW=
+ENTRY=
+DIR_GIVEN=
 
-usage() { echo "usage: amalgam.sh [--check|--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N]" >&2; exit 2; }
+usage() { echo "usage: amalgam.sh [--check|--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N] [--entry FUNCTION|none]" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
         --budget) MODE=budget ;;
-        --dir) [ "$#" -ge 2 ] || usage; DIR=$2; shift ;;
+        --dir) [ "$#" -ge 2 ] || usage; DIR=$2; DIR_GIVEN=1; shift ;;
+        --entry) [ "$#" -ge 2 ] || usage; ENTRY=$2; shift ;;
         --order) [ "$#" -ge 2 ] || usage; ORDER=$2; shift ;;
         --consts) [ "$#" -ge 2 ] || usage; CONSTS=$2; shift ;;
         --out) [ "$#" -ge 2 ] || usage; OUT=$2; shift ;;
@@ -141,6 +146,17 @@ while read -r name; do
 done < "$TMP/names"
 [ "$ERRS" -eq 0 ] || exit 1
 
+# ---- the entry: `main` returns the entry function's result (parts cannot provide `main`: the part header grammar needs a prefix)
+[ -n "$ENTRY" ] || { [ -n "$DIR_GIVEN" ] && ENTRY=none || ENTRY=dr_run; }
+if [ "$ENTRY" != none ]; then
+    case $ENTRY in *[!a-z0-9_]*|[!a-z]*) fail "bad --entry name '$ENTRY'" ;; esac
+    grep -q "^\$fn:\"$ENTRY\"" "$TMP/unit" || fail "entry function not defined by any part: $ENTRY"
+    {
+        echo "# ---- entry ----"
+        printf '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret %s(argc, argv);\n}\n' "$ENTRY"
+    } >> "$TMP/unit"
+fi
+[ "$ERRS" -eq 0 ] || exit 1
 PARTS=$(wc -l < "$TMP/names" | tr -d ' ')
 LINES=$(wc -l < "$TMP/unit" | tr -d ' ')
 BYTES=$(wc -c < "$TMP/unit" | tr -d ' ')

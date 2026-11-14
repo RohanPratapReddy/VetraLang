@@ -1,0 +1,214 @@
+# regions_main.vtra : test program of the parts state, diagnostics and regions. Operations (argv[1]):
+#   caps MB             ar_init(MB), prints "<region> <capacity>" for the 16 regions
+#   seq                 allocation sequence on the scratch region: prints offsets, usage, alignment, mark/rewind, stale and zeroed bytes
+#   poison              FLAG_POISON: prints the first and last byte of ar_alloc blocks and of ar_alloc_zero blocks
+#   many                100000 allocations of 24 bytes in the function node region: prints used bytes and the number of distinct blocks
+#   contains            ar_contains cases
+#   report              allocations in three regions, then ar_report(1)
+#   exhaust REG MB SIZE LINE   ar_init(MB), SL_CUR_LINE = LINE, ar_alloc(REG, SIZE): ends with the capacity diagnostic
+#   srcneed MB NEED LINE       ar_init(MB), SL_CUR_LINE = LINE, dg_fail_region(RG_SRC, NEED)
+#   badinit MB          ar_init(MB) with MB out of range: usage error
+#   badrewind / badalign / badregion   fatal internal errors
+#   mapfail             ar_alloc(RG_TOK, 8): used under ulimit -v so that the mapping fails
+#   edge                size 0 and exact-fit allocations: prints results
+
+# t_off(region, addr) -> addr minus the region base.
+$fn:"t_off"(int64 region, int64 addr) -> int64 {
+    $ret addr - ar_base(region);
+}
+
+# t_sum(addr, n) -> the sum of n bytes.
+$fn:"t_sum"(int64 addr, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 s <- 0;
+    $while (i < n) {
+        s <- s + load_u8(addr + i);
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+# t_kv(name, v) -> 0; prints "name v".
+$fn:"t_kv"(ptr name, int64 v) -> int64 {
+    t_put_s(name);
+    t_put_s(" ");
+    t_put_i(v);
+    $ret t_put_s("\n");
+}
+
+# t_seq() -> 0; the allocation sequence.
+$fn:"t_seq"() -> int64 {
+    $var: int64 a <- ar_alloc(RG_TMP, 1);
+    $var: int64 b <- ar_alloc(RG_TMP, 8);
+    $var: int64 c <- ar_alloc(RG_TMP, 9);
+    $var: int64 d <- ar_alloc(RG_TMP, 0);
+    $var: int64 mark <- 0;
+    $var: int64 p <- 0;
+    $var: int64 q <- 0;
+    t_kv("a", t_off(RG_TMP, a));
+    t_kv("b", t_off(RG_TMP, b));
+    t_kv("c", t_off(RG_TMP, c));
+    t_kv("d", t_off(RG_TMP, d));
+    t_kv("used", ar_used(RG_TMP));
+    t_kv("left", ar_left(RG_TMP));
+    t_kv("align64", t_off(RG_TMP, ar_alloc_aligned(RG_TMP, 10, 64)));
+    t_kv("used", ar_used(RG_TMP));
+    t_kv("align4096", t_off(RG_TMP, ar_alloc_aligned(RG_TMP, 1, 4096)));
+    t_kv("align16", t_off(RG_TMP, ar_alloc_aligned(RG_TMP, 24, 16)));
+    t_kv("used", ar_used(RG_TMP));
+    mark <- ar_mark(RG_TMP);
+    p <- ar_alloc(RG_TMP, 64);
+    sr_set(p, 119, 64);
+    ar_rewind(RG_TMP, mark);
+    t_kv("rewound", ar_used(RG_TMP) - mark);
+    q <- ar_alloc(RG_TMP, 64);
+    t_kv("same", q - p);
+    t_kv("stale", load_u8(q + 10));
+    ar_rewind(RG_TMP, mark);
+    q <- ar_alloc_zero(RG_TMP, 64);
+    t_kv("zeroed", t_sum(q, 64));
+    t_kv("zero_below_high", t_sum(q, 64) + (q - p));
+    ar_rewind(RG_TMP, mark);
+    q <- ar_alloc_zero(RG_TMP, 128);
+    t_kv("zero128", t_sum(q, 128));
+    t_kv("used_after", ar_used(RG_TMP) - mark);
+    ar_reset(RG_TMP);
+    t_kv("reset", ar_used(RG_TMP));
+    t_kv("cap", ar_cap(RG_TMP));
+    t_kv("at", ar_at(RG_TMP, 5) - ar_base(RG_TMP));
+    t_kv("other_region_untouched", ar_used(RG_FN) + ar_base(RG_FN));
+    $ret 0;
+}
+
+# t_poison() -> 0; prints bytes of poisoned and zeroed blocks.
+$fn:"t_poison"() -> int64 {
+    $var: int64 p <- 0;
+    st_flag_set(FLAG_POISON);
+    p <- ar_alloc(RG_TMP, 24);
+    t_kv("poison_first", load_u8(p));
+    t_kv("poison_last", load_u8(p + 23));
+    p <- ar_alloc_aligned(RG_TMP, 5, 64);
+    t_kv("aligned_first", load_u8(p));
+    t_kv("aligned_last_rounded", load_u8(p + 7));
+    p <- ar_alloc_zero(RG_TMP, 16);
+    t_kv("zero_first", load_u8(p));
+    t_kv("zero_last", load_u8(p + 15));
+    st_flag_clear(FLAG_POISON);
+    p <- ar_alloc(RG_TMP, 16);
+    t_kv("plain_first", load_u8(p));
+    t_kv("flag", st_flag(FLAG_POISON));
+    $ret 0;
+}
+
+# t_many() -> 0; many small allocations.
+$fn:"t_many"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 first <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 ok <- 1;
+    $while (i < 100000) {
+        cur <- ar_alloc(RG_FN, 24);
+        $if (i == 0) {
+            first <- cur;
+        } $else {
+            $if (cur - prev != 24) {
+                ok <- 0;
+            }
+        }
+        prev <- cur;
+        i <- i + 1;
+    }
+    t_kv("used", ar_used(RG_FN));
+    t_kv("contiguous", ok);
+    t_kv("span", prev - first);
+    $ret 0;
+}
+
+# t_contains() -> 0; bounds helper cases.
+$fn:"t_contains"() -> int64 {
+    $var: int64 base <- ar_base(RG_TMP);
+    $var: int64 p <- ar_alloc(RG_TMP, 100);
+    base <- ar_base(RG_TMP);
+    t_kv("inside", ar_contains(RG_TMP, p, 100));
+    t_kv("inside_rounded", ar_contains(RG_TMP, p, 104));
+    t_kv("one_past", ar_contains(RG_TMP, p, 105));
+    t_kv("below_base", ar_contains(RG_TMP, base - 8, 8));
+    t_kv("empty_at_end", ar_contains(RG_TMP, base + 104, 0));
+    t_kv("past_end", ar_contains(RG_TMP, base + 104, 1));
+    t_kv("negative_len", ar_contains(RG_TMP, p, 0 - 1));
+    t_kv("unmapped_region", ar_contains(RG_TOK, p, 1));
+    $ret 0;
+}
+
+# t_edge() -> 0; size 0 and exact-fit allocations on the scratch region.
+$fn:"t_edge"() -> int64 {
+    $var: int64 cap <- 0;
+    $var: int64 p <- 0;
+    ar_init(17);
+    cap <- ar_cap(RG_TMP);
+    p <- ar_alloc(RG_TMP, 0);
+    t_kv("zero_size_offset", ar_used(RG_TMP));
+    p <- ar_alloc(RG_TMP, cap - 8);
+    t_kv("almost_full_left", ar_left(RG_TMP));
+    p <- ar_alloc(RG_TMP, 8);
+    t_kv("exactly_full_left", ar_left(RG_TMP));
+    t_kv("zero_when_full", ar_alloc(RG_TMP, 0) - p - 8);
+    ar_rewind(RG_TMP, 0);
+    p <- ar_alloc(RG_TMP, cap);
+    t_kv("whole_region_left", ar_left(RG_TMP));
+    $ret 0;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: ptr op <- 0;
+    $var: int64 r <- 0;
+    st_init(argc, argv);
+    $if (argc < 2) {
+        $ret 90;
+    }
+    op <- t_arg(argv, 1);
+    dg_set_source("regions.vtra");
+    $if (sr_eq_str(op, "caps")) {
+        ar_init(t_argint(argv, 2));
+        $while (r < NREGIONS) {
+            t_kv("cap", ar_cap(r));
+            r <- r + 1;
+        }
+        $ret 0;
+    }
+    $if (sr_eq_str(op, "seq")) { ar_init(17); $ret t_seq(); }
+    $if (sr_eq_str(op, "poison")) { ar_init(17); $ret t_poison(); }
+    $if (sr_eq_str(op, "many")) { ar_init(17); $ret t_many(); }
+    $if (sr_eq_str(op, "contains")) { ar_init(17); $ret t_contains(); }
+    $if (sr_eq_str(op, "edge")) { $ret t_edge(); }
+    $if (sr_eq_str(op, "report")) {
+        ar_init(40);
+        ar_alloc(RG_SYM, 4096);
+        ar_alloc(RG_CODE, 100);
+        ar_alloc(RG_STR, 1);
+        $ret ar_report(FD_STDOUT);
+    }
+    $if (sr_eq_str(op, "exhaust")) {
+        ar_init(t_argint(argv, 3));
+        st_set(SL_CUR_LINE, t_argint(argv, 5));
+        ar_alloc(t_argint(argv, 2), t_argint(argv, 4));
+        $ret 0;
+    }
+    $if (sr_eq_str(op, "srcneed")) {
+        ar_init(t_argint(argv, 2));
+        st_set(SL_CUR_LINE, t_argint(argv, 4));
+        dg_fail_region(RG_SRC, t_argint(argv, 3));
+    }
+    $if (sr_eq_str(op, "badinit")) { ar_init(t_argint(argv, 2)); $ret 0; }
+    $if (sr_eq_str(op, "badrewind")) { ar_alloc(RG_TMP, 8); ar_rewind(RG_TMP, 64); $ret 0; }
+    $if (sr_eq_str(op, "badalign")) { ar_alloc_aligned(RG_TMP, 8, 3); $ret 0; }
+    $if (sr_eq_str(op, "badregion")) { ar_alloc(99, 8); $ret 0; }
+    $if (sr_eq_str(op, "mapfail")) { ar_init(64); ar_alloc(RG_TOK, 8); $ret 0; }
+    $ret 91;
+}
+
+# t_line(op, line, len) -> 0; this program has no batch operations (helpers.vtra needs the function).
+$fn:"t_line"(int64 op, ptr line, int64 len) -> int64 {
+    $ret 0;
+}

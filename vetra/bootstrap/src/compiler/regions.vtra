@@ -1,0 +1,190 @@
+# PART regions
+# LEVEL L0
+# OWNER bootstrap-core
+# REQUIRES state,strings,syscalls,diagnostics
+# PROVIDES ar_*
+# regions.vtra : the region allocator of the compiler (contract: INTERFACES.md section 6).
+# Every region of the region table (state.vtra) is one anonymous mapping, made on the first allocation, never unmapped and never
+# executable. Allocation is a bump pointer with exact bounds checks: an allocation that would pass the capacity is a fatal
+# capacity diagnostic (dg_fail_region), never a wrong address. Mark and rewind give per-declaration lifetimes.
+
+$buf[uint8:256] ar_line;
+
+# ar_init(mb) -> 0; validates --arena-mb (17..64, else the usage error, exit 2), stores it and sets the capacity of every region
+# that is not mapped yet to st_reg_size_for(region, mb). Maps nothing. Call before the first allocation.
+$fn:"ar_init"(int64 mb) -> int64 {
+    $var: int64 r <- 0;
+    $if (mb < ARENA_MB_MIN || mb > ARENA_MB_MAX) {
+        dg_usage();
+    }
+    st_set(SL_ARENA_MB, mb);
+    $while (r < NREGIONS) {
+        $if (st_reg_get(r, RF_BASE) == 0) {
+            st_reg_set(r, RF_CAP, st_reg_size_for(r, mb));
+        }
+        r <- r + 1;
+    }
+    $ret 0;
+}
+
+# ar_map(region) -> 0; maps the region (its capacity bytes, lazily committed by the kernel). Failure is fatal:
+# "cannot map arena: errno <n>", tag 2 for ENOMEM, tag 6 otherwise, line 0.
+$fn:"ar_map"(int64 region) -> int64 {
+    $var: int64 r <- sy_mmap(st_reg_get(region, RF_CAP));
+    $if (r < 0) {
+        $if (r == -ERRNO_NOMEM) {
+            dg_fail_errno(mg_tag(MSG_MAP_ARENA_FAILED_MEMORY), mg_text(MSG_MAP_ARENA_FAILED_MEMORY), 0 - r, 0);
+        }
+        dg_fail_errno(mg_tag(MSG_MAP_ARENA_FAILED_HOST), mg_text(MSG_MAP_ARENA_FAILED_HOST), 0 - r, 0);
+    }
+    st_reg_set(region, RF_BASE, r);
+    $ret 0;
+}
+
+# ar_take(region, size, align) -> address of size bytes (rounded up to 8) aligned to align (a power of two up to 4096, relative to
+# the page-aligned base); advances the cursor and the high-water mark. No fill. Fatal on exhaustion.
+$fn:"ar_take"(int64 region, int64 size, int64 align) -> int64 {
+    $var: int64 cur <- 0;
+    $var: int64 start <- 0;
+    $var: int64 sz <- 0;
+    $var: int64 left <- 0;
+    $if (region < 0 || region >= NREGIONS) {
+        dg_fail_region(region, 0);
+    }
+    $if (st_get(SL_ARENA_MB) == 0) {
+        ar_init(ARENA_MB_DEFAULT);
+    }
+    $if (align < 8 || align > 4096 || (align & (align - 1)) != 0) {
+        dg_fail_id(MSG_INTERNAL_ARENA_ALIGNMENT, st_get(SL_CUR_LINE));
+    }
+    cur <- st_reg_get(region, RF_CUR);
+    start <- (cur + align - 1) & ~(align - 1);
+    left <- st_reg_get(region, RF_CAP) - start;
+    $if (size < 0 || left < 0 || size > left) {
+        dg_fail_region(region, 0);
+    }
+    sz <- (size + 7) & ~7;
+    $if (sz > left) {
+        dg_fail_region(region, 0);
+    }
+    $if (st_reg_get(region, RF_BASE) == 0) {
+        ar_map(region);
+    }
+    st_reg_set(region, RF_CUR, start + sz);
+    $if (start + sz > st_reg_get(region, RF_HIGH)) {
+        st_reg_set(region, RF_HIGH, start + sz);
+    }
+    $ret st_reg_get(region, RF_BASE) + start;
+}
+
+# ar_alloc(region, size) -> address of size bytes (rounded up to 8). With FLAG_POISON the block is filled with POISON_BYTE.
+$fn:"ar_alloc"(int64 region, int64 size) -> int64 {
+    $var: int64 addr <- ar_take(region, size, 8);
+    $if (st_flag(FLAG_POISON) && size > 0) {
+        sr_set(addr, POISON_BYTE, (size + 7) & ~7);
+    }
+    $ret addr;
+}
+
+# ar_alloc_zero(region, size) -> address of size zero bytes; zeroes only what lies below the region's high-water mark.
+$fn:"ar_alloc_zero"(int64 region, int64 size) -> int64 {
+    $var: int64 high <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 addr <- 0;
+    $var: int64 zlen <- 0;
+    $if (region >= 0 && region < NREGIONS) {
+        high <- st_reg_get(region, RF_HIGH);
+        cur <- st_reg_get(region, RF_CUR);
+    }
+    addr <- ar_take(region, size, 8);
+    zlen <- high - cur;
+    $if (zlen > size) {
+        zlen <- size;
+    }
+    $if (zlen > 0) {
+        sr_set(addr, 0, zlen);
+    }
+    $ret addr;
+}
+
+# ar_alloc_aligned(region, size, align) -> address aligned to align (power of two, 8..4096); fresh bytes as ar_alloc.
+$fn:"ar_alloc_aligned"(int64 region, int64 size, int64 align) -> int64 {
+    $var: int64 addr <- ar_take(region, size, align);
+    $if (st_flag(FLAG_POISON) && size > 0) {
+        sr_set(addr, POISON_BYTE, (size + 7) & ~7);
+    }
+    $ret addr;
+}
+
+# ar_mark(region) -> the cursor (an offset).
+$fn:"ar_mark"(int64 region) -> int64 {
+    $ret st_reg_get(region, RF_CUR);
+}
+
+# ar_rewind(region, mark) -> 0; sets the cursor back to mark. A mark above the cursor (or negative) is a fatal internal error.
+$fn:"ar_rewind"(int64 region, int64 mark) -> int64 {
+    $if (mark < 0 || mark > st_reg_get(region, RF_CUR)) {
+        dg_fail_id(MSG_INTERNAL_ARENA_REWIND, st_get(SL_CUR_LINE));
+    }
+    st_reg_set(region, RF_CUR, mark);
+    $ret 0;
+}
+
+# ar_reset(region) -> 0; the cursor goes back to the start of the region.
+$fn:"ar_reset"(int64 region) -> int64 {
+    $ret ar_rewind(region, 0);
+}
+
+# ar_used(region) -> bytes allocated (the cursor).
+$fn:"ar_used"(int64 region) -> int64 {
+    $ret st_reg_get(region, RF_CUR);
+}
+
+# ar_left(region) -> bytes still allocatable.
+$fn:"ar_left"(int64 region) -> int64 {
+    $ret st_reg_get(region, RF_CAP) - st_reg_get(region, RF_CUR);
+}
+
+# ar_cap(region) -> capacity in bytes for the current --arena-mb (0 before ar_init).
+$fn:"ar_cap"(int64 region) -> int64 {
+    $ret st_reg_get(region, RF_CAP);
+}
+
+# ar_base(region) -> base address, 0 when the region was never mapped.
+$fn:"ar_base"(int64 region) -> int64 {
+    $ret st_reg_get(region, RF_BASE);
+}
+
+# ar_at(region, off) -> base address + off; the region must be mapped.
+$fn:"ar_at"(int64 region, int64 off) -> int64 {
+    $ret st_reg_get(region, RF_BASE) + off;
+}
+
+# ar_contains(region, addr, len) -> 1 when [addr, addr + len) lies inside the allocated part of the region, else 0.
+$fn:"ar_contains"(int64 region, int64 addr, int64 len) -> int64 {
+    $var: int64 base <- st_reg_get(region, RF_BASE);
+    $if (base == 0 || len < 0 || addr < base) {
+        $ret 0;
+    }
+    $ret (addr - base) <= st_reg_get(region, RF_CUR) - len;
+}
+
+# ar_report(fd) -> 0 or -errno; writes "<name>: <used> of <cap> bytes" for every mapped region, in region order.
+$fn:"ar_report"(int64 fd) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 rc <- 0;
+    $var: ptr p <- ar_line;
+    $while (r < NREGIONS && rc == 0) {
+        $if (st_reg_get(r, RF_BASE) != 0) {
+            p <- sr_copy_str(ar_line, st_reg_get(r, RF_NAME));
+            p <- sr_copy_str(p, ": ");
+            p <- p + sr_fmt_u64(st_reg_get(r, RF_CUR), p);
+            p <- sr_copy_str(p, " of ");
+            p <- p + sr_fmt_u64(st_reg_get(r, RF_CAP), p);
+            p <- sr_copy_str(p, " bytes\n");
+            rc <- sy_write_all(fd, ar_line, p - ar_line);
+        }
+        r <- r + 1;
+    }
+    $ret rc;
+}

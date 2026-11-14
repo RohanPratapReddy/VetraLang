@@ -63,4 +63,20 @@ expect_fail silent_accept 'exit status candidate 0, reference 1' CANDIDATE="$W/s
 printf 'tag ERR_BOOT_001 message W2 selftest waiver\ntag ERR_BOOT_002 message W2 selftest waiver\ntag ERR_BOOT_004 message W2 selftest waiver\n' > "$W/waive_message.list"
 expect_pass waiver_accepts_message_change CANDIDATE="$W/wrong_message" WAIVERS="$W/waive_message.list"
 expect_fail waiver_does_not_hide_tag_change 'tag candidate' CANDIDATE="$W/wrong_tag" WAIVERS="$W/waive_message.list"
+# the fuzz differential must fail for the same wrong candidates and pass for the faithful one
+FSELF=$HERE/fuzz.sh
+fuzz_pass() {
+    n=$1; shift
+    if env FUZZ_ITER=36 PRIMITIVE="$PRIMITIVE" "$@" sh "$FSELF" > "$T_DIR/o" 2>&1; then t_pass "$n"; else t_fail "$n" "fuzz.sh failed: $(head -n 3 "$T_DIR/o" | tr '\n' '|')"; fi
+}
+fuzz_fail() {
+    n=$1; pat=$2; shift 2
+    if env FUZZ_ITER=36 PRIMITIVE="$PRIMITIVE" "$@" sh "$FSELF" > "$T_DIR/o" 2>&1; then t_fail "$n" "fuzz.sh passed a wrong candidate"
+    elif grep -q -- "$pat" "$T_DIR/o"; then t_pass "$n"
+    else t_fail "$n" "fuzz.sh failed but not for the expected reason: $(head -n 3 "$T_DIR/o" | tr '\n' '|')"; fi
+}
+fuzz_pass fuzz_reference_is_candidate
+fuzz_fail fuzz_flipped_output_byte 'output executables differ' CANDIDATE="$W/flip_byte"
+fuzz_fail fuzz_wrong_tag 'diagnostic differs' CANDIDATE="$W/wrong_tag"
+fuzz_fail fuzz_silent_accept 'exit status candidate 0, reference 1' CANDIDATE="$W/silent_accept"
 t_summary

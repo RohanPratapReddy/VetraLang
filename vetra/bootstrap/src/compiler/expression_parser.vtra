@@ -1,0 +1,307 @@
+# PART expression_parser
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,diagnostics,symbols,types,token_cursor,nodes,attribution,intrinsics
+# PROVIDES pe_*
+# expression_parser.vtra : the expression grammar of the primitive level with check-while-parse attribution (spec section 3, 4, 5).
+# Precedence climbing, all binary operators left associative except the relational level (a second relational operator at the same
+# level is "comparison operators cannot be chained"; the check is per climb call, so  a < b + c < d  is rejected and  a < b == c < d
+# is not). Every function returns the address of the node it built; the node carries its type word (NF_TYPE), so the caller reads the
+# type with nd_get(node, NF_TYPE). Errors are fatal and use the lines the primitive compiler uses: the line of the identifier for name
+# errors, the line of the token being examined otherwise (tc_fail).
+# Each climb call, each unary operator and each argument list element takes one unit of the combined nesting counter (nd_nest_enter).
+
+# pe_expr() -> the expression at the cursor.
+$fn:"pe_expr"() -> int64 {
+    $ret pe_climb(1);
+}
+
+# pe_combine(left, op, prec, line) -> the node for  left op right  where the right operand is parsed here (the operator token is
+# already consumed). && and || build their own node kinds and are bool; the other operators carry the decision word of at_flags.
+$fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
+    $var: int64 right <- 0;
+    $var: int64 lt <- nd_get(left, NF_TYPE);
+    $var: int64 rt <- 0;
+    $var: int64 node <- 0;
+    $if (op == TK_OP_ANDAND) {
+        right <- pe_climb(3);
+        $ret nd_new_full(ND_AND, line, TY_BOOL, left, right, 0);
+    }
+    $if (op == TK_OP_OROR) {
+        right <- pe_climb(2);
+        $ret nd_new_full(ND_OR, line, TY_BOOL, left, right, 0);
+    }
+    right <- pe_climb(prec + 1);
+    rt <- nd_get(right, NF_TYPE);
+    node <- nd_new_full(ND_BINARY, line, at_binary(op, lt, rt), left, right, op);
+    nd_set(node, NF_D, at_flags(lt, rt));
+    $ret node;
+}
+
+# pe_climb(minprec) -> the expression whose binary operators all have a precedence of at least minprec (1 .. 10).
+$fn:"pe_climb"(int64 minprec) -> int64 {
+    $var: int64 left <- 0;
+    $var: int64 op <- 0;
+    $var: int64 prec <- 0;
+    $var: int64 rel <- 0;
+    $var: int64 line <- 0;
+    nd_nest_enter();
+    left <- pe_unary();
+    $while (1) {
+        op <- tc_kind();
+        prec <- at_precedence(op);
+        $if (prec == 0 || prec < minprec) {
+            $break;
+        }
+        $if (prec == 7) {
+            $if (rel != 0) {
+                tc_fail(MSG_COMPARISON_OPERATORS_CANNOT_BE_CHAINED);
+            }
+            rel <- 1;
+        } $else {
+            rel <- 0;
+        }
+        line <- tc_line();
+        tc_next();
+        left <- pe_combine(left, op, prec, line);
+    }
+    nd_nest_leave();
+    $ret left;
+}
+
+# pe_unary() -> a chain of prefix operators (- ! ~) applied to a primary.
+$fn:"pe_unary"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 line <- tc_line();
+    $var: int64 child <- 0;
+    $var: int64 node <- 0;
+    $if (kind != TK_OP_MINUS && kind != TK_OP_BANG && kind != TK_OP_TILDE) {
+        $ret pe_primary();
+    }
+    nd_nest_enter();
+    tc_next();
+    child <- pe_unary();
+    node <- nd_new_full(ND_UNARY, line, at_unary(kind, nd_get(child, NF_TYPE)), child, kind, 0);
+    nd_nest_leave();
+    $ret node;
+}
+
+# pe_primary() -> INT | STR | true | false | ( expr ) | $sys_*(...) | an identifier form.
+$fn:"pe_primary"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 line <- tc_line();
+    $var: int64 node <- 0;
+    $if (kind == TK_INT) {
+        node <- nd_new_full(ND_INT, line, TY_LIT, tc_value(), 0, 0);
+        tc_next();
+        $if (tc_kind() == TK_OP_DOT) {
+            tc_fail(MSG_UNSUPPORTED_LANGUAGE_1_CONSTRUCT_COLON_FLOATING_POINT);
+        }
+        $ret node;
+    }
+    $if (kind == TK_STR) {
+        node <- nd_new_full(ND_STR, line, TY_PTR, tc_ptr(), tc_len(), 0);
+        tc_next();
+        $ret node;
+    }
+    $if (kind == TK_KW_TRUE || kind == TK_KW_FALSE) {
+        node <- nd_new_full(ND_BOOL, line, TY_BOOL, kind == TK_KW_TRUE, 0, 0);
+        tc_next();
+        $ret node;
+    }
+    $if (kind == TK_OP_LPAREN) {
+        tc_next();
+        node <- pe_expr();
+        tc_expect(TK_OP_RPAREN);
+        $ret node;
+    }
+    $if (kind == TK_IDENT) {
+        $ret pe_ident();
+    }
+    $if (kind >= TK_KW_SYS_OPEN && kind <= TK_KW_SYS_EXIT) {
+        $ret pe_sys(kind, line);
+    }
+    tc_fail(MSG_EXPECTED_AN_EXPRESSION);
+    $ret 0;
+}
+
+# pe_ident() -> the identifier at the cursor as a variable, a buffer, a field read  s.f  or a call.
+$fn:"pe_ident"() -> int64 {
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 line <- tc_line();
+    $var: int64 kind <- 0;
+    tc_next();
+    kind <- tc_kind();
+    $if (kind == TK_OP_LPAREN) {
+        $ret pe_call(hash, name, len, line);
+    }
+    $if (kind == TK_OP_DOT) {
+        $ret pe_field(hash, name, len, line);
+    }
+    $ret pe_variable(hash, name, len, line);
+}
+
+# pe_variable(hash, name, len, line) -> the node of a plain use of a name: a local or parameter (its declared type), a buffer (a ptr).
+# A function or a struct name used as a value is an error, so is an unknown name; all at the line of the identifier.
+$fn:"pe_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- sm_lookup_var(hash, name, len);
+    $var: int64 kind <- 0;
+    $if (rec == 0) {
+        dg_fail_id(MSG_UNKNOWN_NAME, line);
+    }
+    kind <- sm_kind(rec);
+    $if (kind == SK_LOCAL || kind == SK_PARAM) {
+        $ret nd_new_full(ND_LOCAL, line, sm_get(rec, SM_TYPE), sm_get(rec, SM_ADDR), 0, 0);
+    }
+    $if (kind == SK_BUF) {
+        $ret nd_new_full(ND_BUF, line, TY_PTR, rec, 0, 0);
+    }
+    $if (kind == SK_FN) {
+        dg_fail_id(MSG_A_FUNCTION_NAME_IS_NOT_A_VALUE_LPAREN_CALL_IT_WITH, line);
+    }
+    dg_fail_id(MSG_A_STRUCT_NAME_IS_NOT_A_VALUE, line);
+    $ret 0;
+}
+
+# pe_field(hash, name, len, line) -> the node of  s.f  (the cursor stands on the dot): s must be a local or parameter of struct type,
+# f a field of that struct. Nested access is not part of the language.
+$fn:"pe_field"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- sm_lookup_var(hash, name, len);
+    $var: int64 kind <- 0;
+    $var: int64 fld <- 0;
+    $if (rec == 0) {
+        dg_fail_id(MSG_UNKNOWN_NAME, line);
+    }
+    kind <- sm_kind(rec);
+    $if ((kind != SK_LOCAL && kind != SK_PARAM) || ty_kind(sm_get(rec, SM_TYPE)) != TY_STRUCT) {
+        dg_fail_id(MSG_FIELD_ACCESS_ON_A_VALUE_THAT_IS_NOT_A_STRUCT, line);
+    }
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    fld <- sm_field_find(ty_struct(sm_get(rec, SM_TYPE)), tc_value(), tc_ptr(), tc_len());
+    $if (fld == 0) {
+        tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
+    }
+    tc_next();
+    $ret nd_new_full(ND_FIELD, line, sm_get(fld, SM_TYPE), sm_get(rec, SM_ADDR), sm_get(fld, SM_ADDR), 0);
+}
+
+# pe_args() -> the first argument node of the list  ( [expr {, expr}] )  at the cursor, linked through NF_NEXT; the count is left in
+# SL_FE_ARGC. More than MAX_PARAMS arguments is an error at the token that would start the next one.
+$fn:"pe_args"() -> int64 {
+    $var: int64 head <- 0;
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 arg <- 0;
+    tc_expect(TK_OP_LPAREN);
+    $if (tc_kind() != TK_OP_RPAREN) {
+        $while (1) {
+            $if (count >= MAX_PARAMS) {
+                tc_fail(MSG_MORE_THAN_6_CALL_ARGUMENTS);
+            }
+            arg <- pe_expr();
+            $if (head == 0) {
+                head <- arg;
+            }
+            last <- nd_link(last, arg);
+            count <- count + 1;
+            $if (tc_kind() != TK_OP_COMMA) {
+                $break;
+            }
+            tc_next();
+        }
+    }
+    tc_expect(TK_OP_RPAREN);
+    st_set(SL_FE_ARGC, count);
+    $ret head;
+}
+
+# pe_call(hash, name, len, line) -> the node of a call  name(args) ; the cursor stands on the opening parenthesis. A memory intrinsic
+# takes precedence over a function; a user call always resolves the name as a global function (a local of the same name is ignored).
+# A name that is not a function anywhere in the unit is ERR_BOOT_004 at the line of the name; an arity mismatch is reported at the
+# token after the closing parenthesis.
+$fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 id <- in_lookup(name, len);
+    $var: int64 rec <- 0;
+    $var: int64 args <- 0;
+    $if (id != 0) {
+        $ret pe_intrinsic(id, line);
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0) {
+        $if (sm_lookup_var(hash, name, len) != 0) {
+            dg_fail_id(MSG_CALLED_NAME_IS_NOT_A_FUNCTION, line);
+        }
+        dg_fail_undefined(tc_cstr(name, len), line);
+    }
+    $if (sm_kind(rec) != SK_FN) {
+        dg_fail_id(MSG_CALLED_NAME_IS_NOT_A_FUNCTION, line);
+    }
+    args <- pe_args();
+    $if (st_get(SL_FE_ARGC) != sm_get(rec, SM_NPARAM)) {
+        tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL);
+    }
+    $ret nd_new_full(ND_CALL, line, sm_get(rec, SM_TYPE), rec, args, st_get(SL_FE_ARGC));
+}
+
+# pe_addr_of(line) -> the node of addr_of(name); the cursor stands on the opening parenthesis. The operand must be the name of a local
+# or parameter.
+$fn:"pe_addr_of"(int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    tc_expect(TK_OP_LPAREN);
+    $if (tc_kind() != TK_IDENT) {
+        tc_fail(MSG_ADDR_OF_NEEDS_THE_NAME_OF_A_LOCAL_VARIABLE_OR_PARAMETER);
+    }
+    rec <- sm_lookup_var(tc_value(), tc_ptr(), tc_len());
+    $if (rec == 0) {
+        tc_fail(MSG_ADDR_OF_NEEDS_THE_NAME_OF_A_LOCAL_VARIABLE_OR_PARAMETER);
+    }
+    kind <- sm_kind(rec);
+    $if (kind != SK_LOCAL && kind != SK_PARAM) {
+        tc_fail(MSG_ADDR_OF_NEEDS_THE_NAME_OF_A_LOCAL_VARIABLE_OR_PARAMETER);
+    }
+    tc_next();
+    tc_expect(TK_OP_RPAREN);
+    $ret nd_new_full(ND_ADDROF, line, TY_PTR, sm_get(rec, SM_ADDR), 0, 0);
+}
+
+# pe_intrinsic(id, line) -> the node of an intrinsic call; the cursor stands on the opening parenthesis. A loads takes exactly one
+# argument expression, a store exactly two; any other shape is "wrong number of arguments for an intrinsic" at the token examined.
+$fn:"pe_intrinsic"(int64 id, int64 line) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 second <- 0;
+    $if (id == IN_ADDR_OF) {
+        $ret pe_addr_of(line);
+    }
+    tc_expect(TK_OP_LPAREN);
+    first <- pe_expr();
+    $if (in_arity(id) == 2) {
+        $if (tc_kind() != TK_OP_COMMA) {
+            tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_FOR_AN_INTRINSIC);
+        }
+        tc_next();
+        second <- pe_expr();
+        nd_set(first, NF_NEXT, second);
+    }
+    $if (tc_kind() != TK_OP_RPAREN) {
+        tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_FOR_AN_INTRINSIC);
+    }
+    tc_next();
+    $ret nd_new_full(ND_INTRIN, line, in_type(id), id, first, in_arity(id));
+}
+
+# pe_sys(kind, line) -> the node of a system call form  $sys_x(args) ; the cursor stands on the keyword. The result is int64.
+$fn:"pe_sys"(int64 kind, int64 line) -> int64 {
+    $var: int64 args <- 0;
+    tc_next();
+    args <- pe_args();
+    $if (st_get(SL_FE_ARGC) != in_sys_arity(kind)) {
+        tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_FOR_AN_INTRINSIC);
+    }
+    $ret nd_new_full(ND_SYS, line, TY_INT64, kind, args, st_get(SL_FE_ARGC));
+}

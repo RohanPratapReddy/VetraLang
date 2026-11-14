@@ -1,0 +1,247 @@
+# unit test: the global and local symbol tables (symbols.vtra). Every line printed is "ok <check>"; a failing check prints
+# "BAD <check> got <n> want <n>". The expected values are written down by hand from the rules of spec/primitive_language.md
+# (sections 4.1, 4.2, 5.6) and from the table sizes of constants.tbl, not computed by the code under test.
+
+$buf[uint8:64] t_namebuf;
+
+$fn:"t_check"(ptr label, int64 got, int64 want) -> int64 {
+    $if (got == want) {
+        sy_puts(FD_STDOUT, "ok ");
+        sy_puts(FD_STDOUT, label);
+        sy_put_nl(FD_STDOUT);
+        $ret 0;
+    }
+    sy_puts(FD_STDOUT, "BAD ");
+    sy_puts(FD_STDOUT, label);
+    sy_puts(FD_STDOUT, " got ");
+    sy_put_i64(FD_STDOUT, got);
+    sy_puts(FD_STDOUT, " want ");
+    sy_put_i64(FD_STDOUT, want);
+    sy_put_nl(FD_STDOUT);
+    $ret 1;
+}
+
+
+# t_kind(op, lk, rk) -> the kind of at_binary(op, lk, rk) for operand type words of the plain kinds.
+$fn:"t_kind"(int64 op, int64 lk, int64 rk) -> int64 {
+    $ret ty_kind(at_binary(op, lk, rk));
+}
+
+# t_flags(lk, rk) -> the decision word of a node over two plain kinds.
+$fn:"t_flags"(int64 lk, int64 rk) -> int64 {
+    $ret at_flags(lk, rk);
+}
+
+$fn:"t_type_words"() -> int64 {
+    $var: int64 srec <- sm_insert(SK_STRUCT, hs_fnv("Rec", 3), 0, "Rec", 3);
+    $var: int64 other <- sm_insert(SK_STRUCT, hs_fnv("Other", 5), 0, "Other", 5);
+    $var: int64 tw <- ty_pack(TY_STRUCT, srec);
+    t_check("plain kind packs to itself", ty_pack(TY_INT64, 0), TY_INT64);
+    t_check("struct type word keeps the kind", ty_kind(tw), TY_STRUCT);
+    t_check("struct type word keeps the record", ty_struct(tw) == srec, 1);
+    t_check("another struct has another word", ty_pack(TY_STRUCT, other) != tw, 1);
+    t_check("another struct record round trips", ty_struct(ty_pack(TY_STRUCT, other)) == other, 1);
+    t_check("plain kinds have no struct", ty_struct(TY_PTR), 0);
+    t_check("literal kind", ty_kind(TY_LIT), TY_LIT);
+    t_check("resolve builtin", ty_resolve(hs_fnv("uint64", 6), "uint64", 6), TY_UINT64);
+    t_check("resolve declared struct", ty_resolve(hs_fnv("Rec", 3), "Rec", 3), tw);
+    t_check("resolve unknown", ty_resolve(hs_fnv("Nope", 4), "Nope", 4), 0);
+    sm_insert(SK_BUF, hs_fnv("AsBuf", 5), 0, "AsBuf", 5);
+    t_check("a buffer name is not a type", ty_resolve(hs_fnv("AsBuf", 5), "AsBuf", 5), 0);
+    sm_insert(SK_FN, hs_fnv("AsFn", 4), 0, "AsFn", 4);
+    t_check("a function name is not a type", ty_resolve(hs_fnv("AsFn", 4), "AsFn", 4), 0);
+    $ret 0;
+}
+
+$fn:"t_type_names"() -> int64 {
+    t_check("int64", ty_builtin("int64", 5), TY_INT64);
+    t_check("uint64", ty_builtin("uint64", 6), TY_UINT64);
+    t_check("uint8", ty_builtin("uint8", 5), TY_UINT8);
+    t_check("bool", ty_builtin("bool", 4), TY_BOOL);
+    t_check("ptr", ty_builtin("ptr", 3), TY_PTR);
+    t_check("void", ty_builtin("void", 4), TY_VOID);
+    t_check("case matters", ty_builtin("Int64", 5), 0);
+    t_check("prefix is not a type", ty_builtin("int", 3), 0);
+    t_check("suffix is not a type", ty_builtin("int641", 6), 0);
+    t_check("length matters", ty_builtin("ptr", 2), 0);
+    t_check("typename flag", ty_is_typename("bool", 4), 1);
+    t_check("typename flag negative", ty_is_typename("boolean", 7), 0);
+    t_check("unsupported float32", ty_unsupported("float32", 7), 1);
+    t_check("unsupported float64", ty_unsupported("float64", 7), 1);
+    t_check("unsupported float", ty_unsupported("float", 5), 1);
+    t_check("unsupported int8", ty_unsupported("int8", 4), 1);
+    t_check("unsupported int16", ty_unsupported("int16", 5), 1);
+    t_check("unsupported int32", ty_unsupported("int32", 5), 1);
+    t_check("unsupported uint16", ty_unsupported("uint16", 6), 1);
+    t_check("unsupported uint32", ty_unsupported("uint32", 6), 1);
+    t_check("unsupported string", ty_unsupported("string", 6), 1);
+    t_check("int64 is supported", ty_unsupported("int64", 5), 0);
+    t_check("unsupported is case sensitive", ty_unsupported("Float32", 7), 0);
+    t_check("intrinsic load_u8", in_lookup("load_u8", 7), IN_LOAD_U8);
+    t_check("intrinsic load_i64", in_lookup("load_i64", 8), IN_LOAD_I64);
+    t_check("intrinsic store_u8", in_lookup("store_u8", 8), IN_STORE_U8);
+    t_check("intrinsic store_i64", in_lookup("store_i64", 9), IN_STORE_I64);
+    t_check("intrinsic addr_of", in_lookup("addr_of", 7), IN_ADDR_OF);
+    t_check("not an intrinsic", in_lookup("load_u16", 8), 0);
+    t_check("intrinsic prefix", in_lookup("load", 4), 0);
+    t_check("intrinsic types", in_type(IN_LOAD_U8) * 100 + in_type(IN_LOAD_I64) * 10 + in_type(IN_ADDR_OF), TY_UINT8 * 100 + TY_INT64 * 10 + TY_PTR);
+    t_check("store is void", in_type(IN_STORE_U8) + in_type(IN_STORE_I64), TY_VOID * 2);
+    t_check("arity of loads and addr_of", in_arity(IN_LOAD_U8) + in_arity(IN_LOAD_I64) + in_arity(IN_ADDR_OF), 3);
+    t_check("arity of stores", in_arity(IN_STORE_U8) + in_arity(IN_STORE_I64), 4);
+    t_check("sys open arity", in_sys_arity(TK_KW_SYS_OPEN), 3);
+    t_check("sys read arity", in_sys_arity(TK_KW_SYS_READ), 3);
+    t_check("sys write arity", in_sys_arity(TK_KW_SYS_WRITE), 3);
+    t_check("sys close arity", in_sys_arity(TK_KW_SYS_CLOSE), 1);
+    t_check("sys mmap arity", in_sys_arity(TK_KW_SYS_MMAP), 1);
+    t_check("sys exit arity", in_sys_arity(TK_KW_SYS_EXIT), 1);
+    $ret 0;
+}
+
+$fn:"t_precedence"() -> int64 {
+    t_check("||", at_precedence(TK_OP_OROR), 1);
+    t_check("&&", at_precedence(TK_OP_ANDAND), 2);
+    t_check("|", at_precedence(TK_OP_PIPE), 3);
+    t_check("^", at_precedence(TK_OP_CARET), 4);
+    t_check("&", at_precedence(TK_OP_AMP), 5);
+    t_check("==", at_precedence(TK_OP_EQ), 6);
+    t_check("!=", at_precedence(TK_OP_NE), 6);
+    t_check("<", at_precedence(TK_OP_LT), 7);
+    t_check("<=", at_precedence(TK_OP_LE), 7);
+    t_check(">", at_precedence(TK_OP_GT), 7);
+    t_check(">=", at_precedence(TK_OP_GE), 7);
+    t_check("<&s", at_precedence(TK_OP_SHL), 8);
+    t_check(">&s", at_precedence(TK_OP_SHR), 8);
+    t_check("+", at_precedence(TK_OP_PLUS), 9);
+    t_check("-", at_precedence(TK_OP_MINUS), 9);
+    t_check("*", at_precedence(TK_OP_STAR), 10);
+    t_check("//", at_precedence(TK_OP_FLOORDIV), 10);
+    t_check("%", at_precedence(TK_OP_PERCENT), 10);
+    t_check("~ is not binary", at_precedence(TK_OP_TILDE), 0);
+    t_check("! is not binary", at_precedence(TK_OP_BANG), 0);
+    t_check("<- is not binary", at_precedence(TK_OP_ASSIGN), 0);
+    t_check("identifier is not binary", at_precedence(TK_IDENT), 0);
+    t_check("end of file is not binary", at_precedence(TK_EOF), 0);
+    $ret 0;
+}
+
+$fn:"t_result_types"() -> int64 {
+    t_check("lit + uint64", t_kind(TK_OP_PLUS, TY_LIT, TY_UINT64), TY_UINT64);
+    t_check("uint64 + lit", t_kind(TK_OP_PLUS, TY_UINT64, TY_LIT), TY_UINT64);
+    t_check("lit + lit stays a literal", t_kind(TK_OP_PLUS, TY_LIT, TY_LIT), TY_LIT);
+    t_check("lit * lit stays a literal", t_kind(TK_OP_STAR, TY_LIT, TY_LIT), TY_LIT);
+    t_check("int64 + uint64 is int64", t_kind(TK_OP_PLUS, TY_INT64, TY_UINT64), TY_INT64);
+    t_check("uint64 + int64 is uint64", t_kind(TK_OP_PLUS, TY_UINT64, TY_INT64), TY_UINT64);
+    t_check("ptr + int64", t_kind(TK_OP_PLUS, TY_PTR, TY_INT64), TY_PTR);
+    t_check("int64 + ptr", t_kind(TK_OP_PLUS, TY_INT64, TY_PTR), TY_PTR);
+    t_check("ptr + ptr", t_kind(TK_OP_PLUS, TY_PTR, TY_PTR), TY_PTR);
+    t_check("lit + ptr", t_kind(TK_OP_PLUS, TY_LIT, TY_PTR), TY_PTR);
+    t_check("uint8 + ptr", t_kind(TK_OP_PLUS, TY_UINT8, TY_PTR), TY_PTR);
+    t_check("struct + int64", t_kind(TK_OP_PLUS, TY_STRUCT, TY_INT64), TY_STRUCT);
+    t_check("int64 + struct is int64", t_kind(TK_OP_PLUS, TY_INT64, TY_STRUCT), TY_INT64);
+    t_check("lit + struct is a struct", t_kind(TK_OP_PLUS, TY_LIT, TY_STRUCT), TY_STRUCT);
+    t_check("uint8 + uint8 is not narrowed", t_kind(TK_OP_PLUS, TY_UINT8, TY_UINT8), TY_UINT8);
+    t_check("bool + bool", t_kind(TK_OP_PLUS, TY_BOOL, TY_BOOL), TY_BOOL);
+    t_check("ptr - ptr", t_kind(TK_OP_MINUS, TY_PTR, TY_PTR), TY_INT64);
+    t_check("struct - ptr", t_kind(TK_OP_MINUS, TY_STRUCT, TY_PTR), TY_INT64);
+    t_check("ptr - struct", t_kind(TK_OP_MINUS, TY_PTR, TY_STRUCT), TY_INT64);
+    t_check("struct - struct", t_kind(TK_OP_MINUS, TY_STRUCT, TY_STRUCT), TY_INT64);
+    t_check("ptr - int64", t_kind(TK_OP_MINUS, TY_PTR, TY_INT64), TY_PTR);
+    t_check("ptr - lit", t_kind(TK_OP_MINUS, TY_PTR, TY_LIT), TY_PTR);
+    t_check("int64 - ptr takes the left type", t_kind(TK_OP_MINUS, TY_INT64, TY_PTR), TY_INT64);
+    t_check("uint8 - ptr takes the left type", t_kind(TK_OP_MINUS, TY_UINT8, TY_PTR), TY_UINT8);
+    t_check("lit - ptr is a ptr", t_kind(TK_OP_MINUS, TY_LIT, TY_PTR), TY_PTR);
+    t_check("struct - int64", t_kind(TK_OP_MINUS, TY_STRUCT, TY_INT64), TY_STRUCT);
+    t_check("int64 - struct", t_kind(TK_OP_MINUS, TY_INT64, TY_STRUCT), TY_INT64);
+    t_check("lit - lit stays a literal", t_kind(TK_OP_MINUS, TY_LIT, TY_LIT), TY_LIT);
+    t_check("ptr & int64", t_kind(TK_OP_AMP, TY_PTR, TY_INT64), TY_PTR);
+    t_check("ptr * int64", t_kind(TK_OP_STAR, TY_PTR, TY_INT64), TY_PTR);
+    t_check("lit // uint64", t_kind(TK_OP_FLOORDIV, TY_LIT, TY_UINT64), TY_UINT64);
+    t_check("lit % uint64", t_kind(TK_OP_PERCENT, TY_LIT, TY_UINT64), TY_UINT64);
+    t_check("lit | uint8", t_kind(TK_OP_PIPE, TY_LIT, TY_UINT8), TY_UINT8);
+    t_check("uint64 ^ lit", t_kind(TK_OP_CARET, TY_UINT64, TY_LIT), TY_UINT64);
+    t_check("shift of a literal stays a literal", t_kind(TK_OP_SHL, TY_LIT, TY_UINT64), TY_LIT);
+    t_check("shift of int64", t_kind(TK_OP_SHL, TY_INT64, TY_UINT64), TY_INT64);
+    t_check("shift of uint8", t_kind(TK_OP_SHR, TY_UINT8, TY_INT64), TY_UINT8);
+    t_check("shift of uint64 by lit", t_kind(TK_OP_SHR, TY_UINT64, TY_LIT), TY_UINT64);
+    t_check("shift of ptr", t_kind(TK_OP_SHL, TY_PTR, TY_LIT), TY_PTR);
+    t_check("< is bool", t_kind(TK_OP_LT, TY_UINT64, TY_INT64), TY_BOOL);
+    t_check("<= is bool", t_kind(TK_OP_LE, TY_PTR, TY_PTR), TY_BOOL);
+    t_check("> is bool", t_kind(TK_OP_GT, TY_LIT, TY_LIT), TY_BOOL);
+    t_check(">= is bool", t_kind(TK_OP_GE, TY_STRUCT, TY_INT64), TY_BOOL);
+    t_check("== is bool", t_kind(TK_OP_EQ, TY_UINT8, TY_UINT8), TY_BOOL);
+    t_check("!= is bool", t_kind(TK_OP_NE, TY_PTR, TY_LIT), TY_BOOL);
+    t_check("&& is bool", t_kind(TK_OP_ANDAND, TY_INT64, TY_UINT64), TY_BOOL);
+    t_check("|| is bool", t_kind(TK_OP_OROR, TY_LIT, TY_LIT), TY_BOOL);
+    $ret 0;
+}
+
+$fn:"t_struct_results"() -> int64 {
+    $var: int64 srec <- sm_insert(SK_STRUCT, hs_fnv("Held", 4), 0, "Held", 4);
+    $var: int64 tw <- ty_pack(TY_STRUCT, srec);
+    t_check("struct + int64 keeps the record", ty_struct(at_binary(TK_OP_PLUS, tw, TY_INT64)) == srec, 1);
+    t_check("struct - int64 keeps the record", ty_struct(at_binary(TK_OP_MINUS, tw, TY_LIT)) == srec, 1);
+    t_check("int64 + struct has no record", ty_struct(at_binary(TK_OP_PLUS, TY_LIT, tw)), 0);
+    t_check("struct - struct is plain int64", at_binary(TK_OP_MINUS, tw, tw), TY_INT64);
+    t_check("unary minus keeps the struct", at_unary(TK_OP_MINUS, tw), tw);
+    t_check("unary not is bool", at_unary(TK_OP_BANG, tw), TY_BOOL);
+    $ret 0;
+}
+
+$fn:"t_unary_types"() -> int64 {
+    t_check("-bool", at_unary(TK_OP_MINUS, TY_BOOL), TY_INT64);
+    t_check("-uint8", at_unary(TK_OP_MINUS, TY_UINT8), TY_INT64);
+    t_check("~uint8", at_unary(TK_OP_TILDE, TY_UINT8), TY_INT64);
+    t_check("~bool", at_unary(TK_OP_TILDE, TY_BOOL), TY_INT64);
+    t_check("-literal stays a literal", at_unary(TK_OP_MINUS, TY_LIT), TY_LIT);
+    t_check("~literal stays a literal", at_unary(TK_OP_TILDE, TY_LIT), TY_LIT);
+    t_check("-uint64", at_unary(TK_OP_MINUS, TY_UINT64), TY_UINT64);
+    t_check("-int64", at_unary(TK_OP_MINUS, TY_INT64), TY_INT64);
+    t_check("-ptr", at_unary(TK_OP_MINUS, TY_PTR), TY_PTR);
+    t_check("!literal", at_unary(TK_OP_BANG, TY_LIT), TY_BOOL);
+    t_check("!uint8", at_unary(TK_OP_BANG, TY_UINT8), TY_BOOL);
+    t_check("!ptr", at_unary(TK_OP_BANG, TY_PTR), TY_BOOL);
+    $ret 0;
+}
+
+$fn:"t_decisions"() -> int64 {
+    t_check("int64 < uint64 is signed", at_signed(t_flags(TY_INT64, TY_UINT64)), 1);
+    t_check("uint64 < int64 is unsigned", at_signed(t_flags(TY_UINT64, TY_INT64)), 0);
+    t_check("literal < uint64 is unsigned", at_signed(t_flags(TY_LIT, TY_UINT64)), 0);
+    t_check("uint64 < literal is unsigned", at_signed(t_flags(TY_UINT64, TY_LIT)), 0);
+    t_check("literal < literal is signed", at_signed(t_flags(TY_LIT, TY_LIT)), 1);
+    t_check("literal < int64 is signed", at_signed(t_flags(TY_LIT, TY_INT64)), 1);
+    t_check("int64 < literal is signed", at_signed(t_flags(TY_INT64, TY_LIT)), 1);
+    t_check("ptr < int64 is unsigned", at_signed(t_flags(TY_PTR, TY_INT64)), 0);
+    t_check("struct < int64 is unsigned", at_signed(t_flags(TY_STRUCT, TY_INT64)), 0);
+    t_check("uint8 < int64 is unsigned", at_signed(t_flags(TY_UINT8, TY_INT64)), 0);
+    t_check("bool < int64 is unsigned", at_signed(t_flags(TY_BOOL, TY_INT64)), 0);
+    t_check("literal < ptr is unsigned", at_signed(t_flags(TY_LIT, TY_PTR)), 0);
+    t_check("literal < bool is unsigned", at_signed(t_flags(TY_LIT, TY_BOOL)), 0);
+    t_check("effective kind of lit and lit", at_flag_eff(t_flags(TY_LIT, TY_LIT)), TY_INT64);
+    t_check("effective kind of lit and ptr", at_flag_eff(t_flags(TY_LIT, TY_PTR)), TY_PTR);
+    t_check("left kind recorded", at_flag_left(t_flags(TY_UINT8, TY_PTR)), TY_UINT8);
+    t_check("right kind recorded", at_flag_right(t_flags(TY_UINT8, TY_PTR)), TY_PTR);
+    t_check("int64 >&s is arithmetic", at_shift_arith(t_flags(TY_INT64, TY_UINT64)), 1);
+    t_check("literal >&s is arithmetic", at_shift_arith(t_flags(TY_LIT, TY_UINT64)), 1);
+    t_check("uint8 >&s is logical", at_shift_arith(t_flags(TY_UINT8, TY_INT64)), 0);
+    t_check("uint64 >&s is logical even by int64", at_shift_arith(t_flags(TY_UINT64, TY_INT64)), 0);
+    t_check("bool >&s is logical", at_shift_arith(t_flags(TY_BOOL, TY_LIT)), 0);
+    t_check("ptr >&s is logical", at_shift_arith(t_flags(TY_PTR, TY_LIT)), 0);
+    t_check("struct >&s is logical", at_shift_arith(t_flags(TY_STRUCT, TY_LIT)), 0);
+    t_check("pointer kinds", at_is_pointer(TY_PTR) + at_is_pointer(TY_STRUCT) * 10 + at_is_pointer(TY_INT64) * 100, 11);
+    $ret 0;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    st_init(argc, argv);
+    ar_init(17);
+    sm_init();
+    t_type_words();
+    t_type_names();
+    t_precedence();
+    t_result_types();
+    t_struct_results();
+    t_unary_types();
+    t_decisions();
+    $ret 0;
+}

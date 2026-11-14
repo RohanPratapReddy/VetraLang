@@ -165,6 +165,11 @@ while read -r rel; do
     run_one "$rel" "$dir" "$file" $flags
 done < "$T_DIR/files.run"
 
+# the fuzz differential (fuzz.sh) runs after the corpus when FUZZ_ITER is set (FUZZ_SEED selects the seed); its failures count here
+if [ -n "${FUZZ_ITER:-}" ] && [ "$FUZZ_ITER" -gt 0 ] 2>/dev/null; then
+    if sh "$HERE/fuzz.sh" > "$T_DIR/fuzz.log" 2>&1; then t_pass "fuzz.$FUZZ_ITER"; else t_fail fuzz "$(grep -c '^FAIL' "$T_DIR/fuzz.log") divergence(s); first: $(grep -m1 '^FAIL' "$T_DIR/fuzz.log" | cut -c1-200)"; fi
+fi
+
 # the harness itself needs a corpus: refuse a vacuous pass
 total=$((T_PASS + T_FAIL))
 if [ "$total" -lt 100 ]; then t_fail corpus "only $total files compared"; fi

@@ -48,3 +48,19 @@ Exit status 0 only when nothing failed; a run that compared fewer than 100 files
 a diagnostic tag, one changes the line, one changes the message, one turns a rejection into exit 0. Each must make `run.sh` fail
 with the matching failure text; the faithful candidate and a message-waived candidate must pass; a waiver for messages must not hide
 a tag change.
+
+## Fuzz differential
+
+`fuzz.sh` compiles inputs of the primitive layer's seeded generators (`tests/primitive/fuzz`: mutated corpus programs, generated programs,
+random bytes, token soup) with the reference and the candidate and compares them as the table above does (a capacity diagnostic,
+`ERR_BOOT_002`, only by tag and location). `FUZZ_ITER` (default 300) and `FUZZ_SEED` (default 1) select the campaign; `FUZZ_KEEP_DIR` keeps a
+divergent input. `run.sh` calls it after the corpus when `FUZZ_ITER` is set. The faithful and the wrong wrapper candidates of `selftest.sh`
+are also run through it.
+
+## Running the primitive layers with another compiler
+
+The primitive layers take the compiler under test from `PRIMITIVE` (and, for the dump options, `PRIMITIVE_DEBUG`); both must be set for a layer
+not to build its own: `PRIMITIVE=$B PRIMITIVE_DEBUG=$B PRIMITIVE_SELFTEST=unused sh tests/primitive/end_to_end/run.sh` (the layers `end_to_end`,
+`arith`, `selfhost`, `diag` and `codegen` pass with the bootstrap compiler `$B`). The layers that measure the primitive compiler's own
+capacities and file modes (`limits`, `scale`, the mode checks of `determinism`, the capacity rows of `parse` and `lex`) are not expected to pass:
+the bootstrap compiler has its own region sizes (waiver W2) and creates the output with mode 0755 reduced by the umask (waiver W1).

@@ -1,0 +1,165 @@
+# PART syscalls
+# LEVEL L0
+# OWNER bootstrap-core
+# REQUIRES strings
+# PROVIDES sy_*
+# syscalls.vtra : the operating system interface of the compiler (contract: INTERFACES.md section 4).
+# The process issues only openat, read, write, close, mmap and exit_group. Every raw wrapper returns the kernel result: a negative
+# value is -errno. The loops here retry -EINTR, continue after short reads and writes, and never store beyond a caller's cap.
+
+$buf[uint8:16] sy_scratch;
+$buf[uint8:32] sy_numbuf;
+
+# sy_read(fd, buf, n) -> bytes read or -errno; one read, no retry.
+$fn:"sy_read"(int64 fd, ptr buf, int64 n) -> int64 {
+    $ret $sys_read(fd, buf, n);
+}
+
+# sy_write(fd, buf, n) -> bytes written or -errno; one write, no retry.
+$fn:"sy_write"(int64 fd, ptr buf, int64 n) -> int64 {
+    $ret $sys_write(fd, buf, n);
+}
+
+# sy_open(path, flags, mode) -> fd or -errno; openat relative to the working directory, no retry.
+$fn:"sy_open"(ptr path, int64 flags, int64 mode) -> int64 {
+    $ret $sys_open(path, flags, mode);
+}
+
+# sy_close(fd) -> 0 or -errno; never retried (after an interrupted close the descriptor state is unspecified).
+$fn:"sy_close"(int64 fd) -> int64 {
+    $ret $sys_close(fd);
+}
+
+# sy_mmap(len) -> address or -errno; anonymous, private, read-write, never executable.
+$fn:"sy_mmap"(int64 len) -> int64 {
+    $ret $sys_mmap(len);
+}
+
+# sy_exit(code) -> never returns; ends the process with status code & 255.
+$fn:"sy_exit"(int64 code) -> int64 {
+    $sys_exit(code);
+    $ret 0;
+}
+
+# sy_read_retry(fd, buf, n) -> as sy_read, retrying while the result is -EINTR.
+$fn:"sy_read_retry"(int64 fd, ptr buf, int64 n) -> int64 {
+    $var: int64 r <- $sys_read(fd, buf, n);
+    $while (r == -ERRNO_INTR) {
+        r <- $sys_read(fd, buf, n);
+    }
+    $ret r;
+}
+
+# sy_open_retry(path, flags, mode) -> as sy_open, retrying while the result is -EINTR (a FIFO or slow device can be interrupted).
+$fn:"sy_open_retry"(ptr path, int64 flags, int64 mode) -> int64 {
+    $var: int64 r <- $sys_open(path, flags, mode);
+    $while (r == -ERRNO_INTR) {
+        r <- $sys_open(path, flags, mode);
+    }
+    $ret r;
+}
+
+# sy_write_all(fd, buf, n) -> 0 or -errno; retries -EINTR, continues after short writes; a zero-byte write for n > 0 is -5.
+$fn:"sy_write_all"(int64 fd, ptr buf, int64 n) -> int64 {
+    $var: int64 done <- 0;
+    $var: int64 r <- 0;
+    $while (done < n) {
+        r <- $sys_write(fd, buf + done, n - done);
+        $if (r == -ERRNO_INTR) {
+            $continue;
+        }
+        $if (r < 0) {
+            $ret r;
+        }
+        $if (r == 0) {
+            $ret -ERRNO_IO;
+        }
+        done <- done + r;
+    }
+    $ret 0;
+}
+
+# sy_read_all(fd, buf, cap) -> bytes read until end of file, -errno, or IO_TOOBIG when more input remains after cap bytes.
+# Loops over short reads, retries -EINTR, never stores more than cap bytes. When exactly cap bytes are stored one more byte is read
+# into a private scratch to tell the end of file from an overflow.
+$fn:"sy_read_all"(int64 fd, ptr buf, int64 cap) -> int64 {
+    $var: int64 got <- 0;
+    $var: int64 r <- 0;
+    $var: int64 fin <- 0;
+    $while (fin == 0 && got < cap) {
+        r <- sy_read_retry(fd, buf + got, cap - got);
+        $if (r < 0) {
+            $ret r;
+        }
+        $if (r == 0) {
+            fin <- 1;
+        } $else {
+            got <- got + r;
+        }
+    }
+    $if (fin) {
+        $ret got;
+    }
+    r <- sy_read_retry(fd, sy_scratch, 1);
+    $if (r < 0) {
+        $ret r;
+    }
+    $if (r == 0) {
+        $ret got;
+    }
+    $ret IO_TOOBIG;
+}
+
+# sy_read_file(path, buf, cap) -> bytes, -errno (open or read failure) or IO_TOOBIG; opens, reads everything, closes.
+$fn:"sy_read_file"(ptr path, ptr buf, int64 cap) -> int64 {
+    $var: int64 fd <- sy_open_retry(path, OPEN_READ, 0);
+    $if (fd < 0) {
+        $ret fd;
+    }
+    $var: int64 n <- sy_read_all(fd, buf, cap);
+    sy_close(fd);
+    $ret n;
+}
+
+# sy_write_file(path, buf, n, mode) -> 0 or -errno; creates or truncates path (mode & ~umask), writes everything, closes.
+$fn:"sy_write_file"(ptr path, ptr buf, int64 n, int64 mode) -> int64 {
+    $var: int64 fd <- sy_open_retry(path, OPEN_WRITE_NEW, mode);
+    $if (fd < 0) {
+        $ret fd;
+    }
+    $var: int64 r <- sy_write_all(fd, buf, n);
+    $var: int64 c <- sy_close(fd);
+    $if (r < 0) {
+        $ret r;
+    }
+    $if (c < 0) {
+        $ret c;
+    }
+    $ret 0;
+}
+
+# sy_puts(fd, s) -> 0 or -errno; writes the NUL-terminated string s.
+$fn:"sy_puts"(int64 fd, ptr s) -> int64 {
+    $ret sy_write_all(fd, s, sr_len(s));
+}
+
+# sy_put_u64(fd, val) -> 0 or -errno; unsigned decimal, no newline.
+$fn:"sy_put_u64"(int64 fd, int64 val) -> int64 {
+    $ret sy_write_all(fd, sy_numbuf, sr_fmt_u64(val, sy_numbuf));
+}
+
+# sy_put_i64(fd, val) -> 0 or -errno; signed decimal, no newline.
+$fn:"sy_put_i64"(int64 fd, int64 val) -> int64 {
+    $ret sy_write_all(fd, sy_numbuf, sr_fmt_i64(val, sy_numbuf));
+}
+
+# sy_put_hex(fd, val, mindigits) -> 0 or -errno; lowercase hexadecimal, no prefix, no newline.
+$fn:"sy_put_hex"(int64 fd, int64 val, int64 mindigits) -> int64 {
+    $ret sy_write_all(fd, sy_numbuf, sr_fmt_hex(val, sy_numbuf, mindigits));
+}
+
+# sy_put_nl(fd) -> 0 or -errno; one line feed.
+$fn:"sy_put_nl"(int64 fd) -> int64 {
+    store_u8(sy_numbuf, 10);
+    $ret sy_write_all(fd, sy_numbuf, 1);
+}

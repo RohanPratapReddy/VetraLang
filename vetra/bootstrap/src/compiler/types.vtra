@@ -1,0 +1,120 @@
+# PART types
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,diagnostics,symbols,token_cursor
+# PROVIDES ty_*
+# types.vtra : type words and the type grammar of the primitive level.
+# A type word is an int64: the low half is the type kind (TY_*), the high half is 1 + the slot index of the struct record for a struct
+# type, 0 for every other type. A struct-typed value is a pointer to a record of 8-byte fields; there is no struct size or copy.
+# TY_LIT is the flexible type of an integer literal and is never written in a source. The six type names are not keywords: a local,
+# parameter or field may be named like a type; only a struct, buffer or function may not.
+
+# ty_pack(kind, srec) -> the type word of the kind; srec is the struct record for TY_STRUCT, else 0.
+$fn:"ty_pack"(int64 kind, int64 srec) -> int64 {
+    $if (srec == 0) {
+        $ret kind;
+    }
+    $ret kind | ((sm_index_of(srec) + 1) <&s TY_SHIFT);
+}
+
+# ty_kind(tw) -> the type kind of the type word.
+$fn:"ty_kind"(int64 tw) -> int64 {
+    $ret tw & TY_KIND_MASK;
+}
+
+# ty_struct(tw) -> the struct record of the type word, or 0 when it has none.
+$fn:"ty_struct"(int64 tw) -> int64 {
+    $var: int64 hi <- tw >&s TY_SHIFT;
+    $if (hi == 0) {
+        $ret 0;
+    }
+    $ret sm_rec_at(hi - 1);
+}
+
+# ty_is(name, len, text) -> 1 when the name bytes equal the NUL-terminated text.
+$fn:"ty_is"(ptr name, int64 len, ptr text) -> int64 {
+    $ret sr_eq_slice(name, len, text, sr_len(text));
+}
+
+# ty_builtin(name, len) -> the kind of the builtin type of that name (int64 uint64 uint8 bool ptr void), or 0.
+$fn:"ty_builtin"(ptr name, int64 len) -> int64 {
+    $if (ty_is(name, len, "int64") != 0) { $ret TY_INT64; }
+    $if (ty_is(name, len, "uint64") != 0) { $ret TY_UINT64; }
+    $if (ty_is(name, len, "uint8") != 0) { $ret TY_UINT8; }
+    $if (ty_is(name, len, "bool") != 0) { $ret TY_BOOL; }
+    $if (ty_is(name, len, "ptr") != 0) { $ret TY_PTR; }
+    $if (ty_is(name, len, "void") != 0) { $ret TY_VOID; }
+    $ret 0;
+}
+
+# ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).
+$fn:"ty_is_typename"(ptr name, int64 len) -> int64 {
+    $ret ty_builtin(name, len) != 0;
+}
+
+# ty_resolve(hash, name, len) -> the type word of the builtin type or of the declared struct of that name, or 0 when there is none.
+$fn:"ty_resolve"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 kind <- ty_builtin(name, len);
+    $var: int64 rec <- 0;
+    $if (kind != 0) {
+        $ret kind;
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == SK_STRUCT) {
+        $ret ty_pack(TY_STRUCT, rec);
+    }
+    $ret 0;
+}
+
+# ty_unsupported(name, len) -> 1 for a scalar type name of the wider language (float32 float64 float int8 int16 int32 uint16 uint32
+# string), which is rejected with a message of its own.
+$fn:"ty_unsupported"(ptr name, int64 len) -> int64 {
+    $if (ty_is(name, len, "float32") != 0 || ty_is(name, len, "float64") != 0 || ty_is(name, len, "float") != 0) { $ret 1; }
+    $if (ty_is(name, len, "int8") != 0 || ty_is(name, len, "int16") != 0 || ty_is(name, len, "int32") != 0) { $ret 1; }
+    $if (ty_is(name, len, "uint16") != 0 || ty_is(name, len, "uint32") != 0 || ty_is(name, len, "string") != 0) { $ret 1; }
+    $ret 0;
+}
+
+# ty_lenient() -> the type word of the type the current token names, consuming the identifier; 0 when the identifier is no type.
+# A token that is not an identifier is not consumed and gives 0. Used by the pre-scan, which never reports errors.
+$fn:"ty_lenient"() -> int64 {
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $if (tc_kind() != TK_IDENT) {
+        $ret 0;
+    }
+    tc_next();
+    $ret ty_resolve(hash, name, len);
+}
+
+# ty_parse() -> the type word of the type at the cursor, consuming it; void is a type here (callers reject it where they must).
+# Errors: not an identifier ("expected identifier"), a type name followed by < or an unknown name followed by < ("unsupported
+# Language-1 construct: generic type arguments"), a name of the wider language ("unsupported Language-1 type: <name>"), anything
+# else ("unknown type name").
+$fn:"ty_parse"() -> int64 {
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 line <- tc_line();
+    $var: int64 tw <- 0;
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    tw <- ty_resolve(hash, name, len);
+    $if (tw != 0) {
+        tc_next();
+        $if (tc_kind() == TK_OP_LT) {
+            tc_fail(MSG_UNSUPPORTED_LANGUAGE_1_CONSTRUCT_COLON_GENERIC_TYPE);
+        }
+        $ret tw;
+    }
+    $if (tc_peek() == TK_OP_LT) {
+        tc_fail(MSG_UNSUPPORTED_LANGUAGE_1_CONSTRUCT_COLON_GENERIC_TYPE);
+    }
+    $if (ty_unsupported(name, len) != 0) {
+        dg_fail_unsupported_type(tc_cstr(name, len), line);
+    }
+    tc_fail(MSG_UNKNOWN_TYPE_NAME);
+    $ret 0;
+}
