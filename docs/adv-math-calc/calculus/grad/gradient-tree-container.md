@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 46286 entries** of [`derivatives.md`](./derivatives.md) (44949 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 46801 entries** of [`derivatives.md`](./derivatives.md) (45464 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(46286 entries, source of truth)"]
+    CAT["derivatives.md<br/>(46801 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 438 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 831 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2537 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 46286 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 456 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 850 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2607 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 46801 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3807**.
+Total branch records (levels 1-3 plus root): **3914**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 44949 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 45464 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 392630 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 398038 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **46286** |
-| Branch records `B` | root + parts + chapters + groups | **3807** |
-| Hot leaf array | `8 * N` bytes | **370288 B** |
-| Branch records | `16 * B` bytes | **60912 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **331718 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **762918 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4990562 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1796819 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 45448 distinct, 1584 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **46801** |
+| Branch records `B` | root + parts + chapters + groups | **3914** |
+| Hot leaf array | `8 * N` bytes | **374408 B** |
+| Branch records | `16 * B` bytes | **62624 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **335414 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **772446 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 5047117 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1816299 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 45963 distinct, 1584 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `762918` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`392630` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `772446` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`398038` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 46286 leaves have **10252 distinct derived head symbols**; the mean head-bucket size is **4.51** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (374), `aten` (367), `x` (289), `Euler` (285), `tf` (265), `Space` (236). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 46801 leaves have **10309 distinct derived head symbols**; the mean head-bucket size is **4.54** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (389), `aten` (367), `x` (338), `Euler` (285), `y` (266), `tf` (265). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (46286); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (46801); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(46286u32, t.$_leaf_count_$);                 # 44949 rows + 1337 rule lines
-    assert_eq(3807u32, t.$_branch_count_$);                # root + 438 parts + 831 chapters + 2537 groups
+    assert_eq(46801u32, t.$_leaf_count_$);                 # 45464 rows + 1337 rule lines
+    assert_eq(3914u32, t.$_branch_count_$);                # root + 456 parts + 850 chapters + 2607 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 46286u32), all);
+    assert_eq((0u32, 46801u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2287,17 +2287,54 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | **P438** | **Sentinel custom multimodal bridges, slot pooling and compression stacks (ai/encoder and ai/decoder)** | 46274 | 46286 | 12 |  |  |  |  |
 | P438.C01 | Cross-modal bridges and slot pooling (source read; the masked-softmax behaviour was run on a tiny float32 construction) | 46274 | 46281 | 7 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | P438.C02 | Compression and splitting stacks | 46281 | 46286 | 5 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P439** | **Handbook instances I of first-order equations: linear and Bernoulli equations with closed solutions, including unknown-variable exchange (Kamke, Polyanin-Zaitsev style)** | 46286 | 46322 | 36 |  |  |  |  |
+| P439.C01 | Kamke-style first-order instances, each solution substituted back numerically (y' = dy/dx; C arbitrary constant; domains as stated) | 46286 | 46322 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P440** | **Handbook instances II of first-order equations: homogeneous, linear-fractional, exact, integrating-factor, Riccati with known particular solution, Clairaut, d'Alembert and parametric implicit equations** | 46322 | 46390 | 68 |  |  |  |  |
+| P440.C01 | First-order instances with explicit solutions or invariants (y' = dy/dx; I(x,y) = const checked by integrating the ODE with RK4; C arbitrary constant) | 46322 | 46356 | 34 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P440.C02 | Clairaut, d'Alembert-Lagrange and parametric implicit equations (p = y'; singular solutions are envelopes; par: x(p), y(p) checked by dy = p dx) | 46356 | 46390 | 34 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P441** | **Handbook instances III: second-order linear equations with elementary or error-function solutions, and nonlinear second-order equations with exact integrals** | 46390 | 46427 | 37 |  |  |  |  |
+| P441.C01 | Second-order instances (y' = dy/dx; C1, C2 arbitrary constants; every solution substituted back numerically) | 46390 | 46427 | 37 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P442** | **Named linear equations: Abel-Wronskian laws, normal-form invariants and connection Wronskians (DLMF 10, 13, 14, 15, 18)** | 46427 | 46463 | 36 |  |  |  |  |
+| P442.C01 | Standard form y'' + p(x)*y' + q(x)*y = 0; W = y1*y2' - y1'*y2; Abel law W = W0*exp(-integral p dx) checked by quadrature of p against the closed form; invariant I = q - p'/2 - p**2/4 checked against the closed form | 46427 | 46463 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P443** | **Named chaotic flows II: Lorenz-84, Lorenz-Stenflo, Rikitake, Burke-Shaw, Dadras, Aizawa, jerk systems, Rucklidge, Shimizu-Morioka** | 46463 | 46510 | 47 |  |  |  |  |
+| P443.C01 | Chaotic and dissipative flows with the usual parameters; divergence formulas checked by finite differences and equilibria checked by direct substitution | 46463 | 46510 | 47 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P444** | **Integrable lattices and rigid-body cases with checked first integrals: Kirchhoff, Clebsch, Toda, Volterra, Ablowitz-Ladik, Calogero-Moser, Fpu, Fradkin** | 46510 | 46527 | 17 |  |  |  |  |
+| P444.C01 | Hamiltonian and lattice flows with conserved quantities checked by RK4 integration (drift below 1e-7); indices are cyclic, a = diagonal of A, b = diagonal of B | 46510 | 46527 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P445** | **Existence, comparison, monotone-systems and qualitative-theory theorems** | 46527 | 46566 | 39 |  |  |  |  |
+| P445.C01 | Theorem statements with their exact hypotheses (x' = f(t, x) in R**n unless stated; none is numerically checkable, all are standard textbook results) | 46527 | 46566 | 39 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P446** | **Mathieu characteristic values to high order, band structure, large-q asymptotics, Meissner and Dirac-comb discriminants** | 46566 | 46592 | 26 |  |  |  |  |
+| P446.C01 | Mathieu equation y'' + (a - 2*q*cos(2*x))*y = 0, q real; characteristic values a_n(q) (even solutions ce_n) and b_n(q) (odd solutions se_n); series verified against truncated Fourier-matrix eigenvalues with error scaling of the first omitted order | 46566 | 46592 | 26 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P447** | **Geometric and applied first-order ODEs: curves defined by tangent properties, orthogonal trajectories, pursuit, tractrix, adsorption, innovation diffusion, replicator flows** | 46592 | 46609 | 17 |  |  |  |  |
+| P447.C01 | Curves and models with closed-form solutions (explicit solutions substituted numerically; orthogonality checked from gradients; a, k, p, q parameters) | 46592 | 46609 | 17 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P448** | **Travelling-wave and soliton ODE reductions of named evolution equations with exact profiles and conserved integrals** | 46609 | 46628 | 19 |  |  |  |  |
+| P448.C01 | Travelling waves u(x, t) = f(x - c*t) of named equations reduce to ODEs for f(xi); the profile is substituted back numerically (xi is written as x; c wave speed, decaying or kink boundary conditions as stated) | 46609 | 46628 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P449** | **Higher-order constant-coefficient and Euler equations, resonance and variation-of-parameters particular solutions** | 46628 | 46664 | 36 |  |  |  |  |
+| P449.C01 | Instances with explicit solutions (c1..c4 arbitrary constants; derivatives y', y'', y''', y'''' with respect to x) | 46628 | 46664 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P450** | **Numerical methods IV: theta-methods, modified equations, Pade stability functions, Ssp and Merson schemes, Tr-BDF2, Newmark, Bch and splitting error terms (all checked numerically)** | 46664 | 46704 | 40 |  |  |  |  |
+| P450.C01 | Test equation y' = lambda*y, z = h*lambda; R(z) stability function; orders from convergence rates or exact Taylor matching of Pade tables; unchecked claims are marked in the report | 46664 | 46704 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P451** | **Evolutionary dynamics: replicator equation, evolutionary games, Fisher theorem, hypercycle, May-Leonard, quasispecies** | 46704 | 46720 | 16 |  |  |  |  |
+| P451.C01 | Population shares x_i on the simplex (x_i >= 0, sum x_i = 1), payoff matrix A, mean payoff phi = x.A*x; identities checked by RK4 integration and finite-difference Jacobians | 46704 | 46720 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P452** | **Second-order linear equations generated by the change of variable z(x): y'' -** | 46720 | 46740 | 20 |  |  |  |  |
+| P452.C01 | Substitution y(x) = u(z(x)) with u'' + q*u = 0 gives y'' - (z''/z')*y' + q*(z')**2*y = 0; each instance is substituted back numerically (q > 0 gives cos and sin, q < 0 gives cosh and sinh, q = 0 gives 1 and z(x)); C1, C2 constants | 46720 | 46740 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P453** | **Hypergeometric, Kummer and Weber equations at parameters with elementary or error-function solutions (DLMF 13.6, 15.4, 12.7), and reduction-of-order families** | 46740 | 46762 | 22 |  |  |  |  |
+| P453.C01 | Each equation is the named special-function ODE at the stated parameters; the closed form is substituted back numerically in the stated variable (w or z) | 46740 | 46762 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P454** | **Computed periods and amplitudes of named oscillators: pendulum, hard Duffing, Van der Pol** | 46762 | 46776 | 14 |  |  |  |  |
+| P454.C01 | Periods T from interpolated zero crossings of RK4 trajectories (step 0.002 or smaller, identical to the stated digits when halving the step); K(m) is the complete elliptic integral of the first kind with parameter m | 46762 | 46776 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P455** | **Integrating factors of special types: mu(x), mu(y), mu(x*y), mu(x + y), power and exponential factors, with first integrals (checked by RK4 conservation)** | 46776 | 46787 | 11 |  |  |  |  |
+| P455.C01 | Equation M dx + N dy = 0 written as y' = -m/n; the integrating factor mu makes mu*M dx + mu*N dy exact with potential F, which is constant along solutions (drift below 1e-7 after RK4) | 46776 | 46787 | 11 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P456** | **Taylor-series solutions of classical initial-value problems** | 46787 | 46801 | 14 |  |  |  |  |
+| P456.C01 | Maclaurin coefficients of the solution of the stated initial-value problem (coefficients computed in exact rational arithmetic; the truncated series reproduces RK4 values to better than 1e-12) | 46787 | 46801 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 62727 lines, SHA-256 `8d3bc994d009b3be6b722ba4b2cefa0060de846c3966e882463fc57aab62644e` |
-| Table rows parsed | 44949 |
+| Source file | `derivatives.md`, 63732 lines, SHA-256 `9bffb7c167809085145abbf6242ac51fcababae3c239a5b2e995092373a097e0` |
+| Table rows parsed | 45464 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **46286** |
-| Source pipe-lines accounted for | 51360 = 44949 rows + 1337 rule rows + 2537 header rows + 2537 separator rows |
+| **Leaves emitted below** | **46801** |
+| Source pipe-lines accounted for | 52015 = 45464 rows + 1337 rule rows + 2607 header rows + 2607 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 46286 of 46286 |
+| Entries present in the output | 46801 of 46801 |
 
 ## 16.2 Reading the catalog
 
@@ -57440,6 +57477,759 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 46283 | `0x26D1` | `af6ca249` | `Row` | `Generated square banks (GeneratedSquareBank, ParamVariant)` | `many linear maps are slices of one generated (D, D) matrix computed once per forward from a small generator (2 D r + r**2 numbers), so parameters shrink from c D**2 to the generator size while the materialized matrix costs O(D**2 r) per forward and its gradient is accumulated from every slice into the generator` |
 | 46284 | `0x26D2` | `0ce71f29` | `Row` | `Alternating time and frequency branches (AlternatingDomainBranch, SpectralLatentCompressor)` | `layers alternate between sequence-domain and frequency-domain mixing (FFT, per-bin gain and phase, inverse FFT) while halving the length; the frequency layers mix all positions and are non-causal unless the FFT is switched off` |
 | 46285 | `0x26D3` | `0870785d` | `Row` | `Hierarchical chunk-global attention (sparse/hierarchical_chunk_global.py)` | `tokens are chunked, each chunk summarised into a head vector, global attention runs across chunk heads and the result is injected back into the tokens, so global cost is O((L/c)**2 d) plus local cost O(L c d)` |
+
+
+### Part P439 — Handbook instances I of first-order equations: linear and Bernoulli equations with closed solutions, including unknown-variable exchange (Kamke, Polyanin-Zaitsev style)  (leaves 46286..46321)
+
+
+#### P439.C01 Kamke-style first-order instances, each solution substituted back numerically (y' = dy/dx; C arbitrary constant; domains as stated)  (leaves 46286..46321, 36 leaves)
+
+| ord | pid | key | kind | expression | General solution (and domain) |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear equations with trigonometric and exponential coefficients** | |
+| 46286 | `0x52CA` | `3c741814` | `Row` | `y' + y*tan(x) = 1/cos(x)` | `y = sin(x) + C*cos(x) ; cos(x) != 0` |
+| 46287 | `0x52CB` | `8ef8dc42` | `Row` | `y' - 2*x*y = e**(x**2)` | `y = (x + C)*e**(x**2)` |
+| 46288 | `0x52CC` | `3abf8629` | `Row` | `y' + 2*x*y = x*e**(-x**2)` | `y = (x**2/2 + C)*e**(-x**2)` |
+| 46289 | `0x52CD` | `88b5372d` | `Row` | `x*y' + y = x*ln(x)` | `y = (x/2)*ln(x) - x/4 + C/x ; x > 0` |
+| 46290 | `0x52CE` | `935e04c7` | `Row` | `y' - y/x = x*cos(x)` | `y = x*(sin(x) + C) ; x != 0` |
+| 46291 | `0x52CF` | `39a67e9f` | `Row` | `x*y' + y = sin(x)` | `y = (C - cos(x))/x ; x != 0` |
+| 46292 | `0x52D0` | `29b2b565` | `Row` | `y' + y/(1 + x**2) = atan(x)/(1 + x**2)` | `y = atan(x) - 1 + C*e**(-atan(x))` |
+| 46293 | `0x52D1` | `1a72de66` | `Row` | `(1 + x**2)*y' + 2*x*y = 1/(1 + x**2)` | `y = (atan(x) + C)/(1 + x**2)` |
+| 46294 | `0x52D2` | `b415ef6d` | `Row` | `y' + y*cot(x) = cos(x)` | `y = sin(x)/2 + C/sin(x) ; sin(x) != 0` |
+| 46295 | `0x52D3` | `e3b63299` | `Row` | `y' + y = e**(-x)*cos(x)` | `y = e**(-x)*(sin(x) + C)` |
+| 46296 | `0x52D4` | `3c7b25a5` | `Row` | `y' + 2*y = sin(x)` | `y = (2*sin(x) - cos(x))/5 + C*e**(-2*x)` |
+| 46297 | `0x52D5` | `345bf8be` | `Row` | `y' - 3*y = x**2*e**(3*x)` | `y = e**(3*x)*(x**3/3 + C)` |
+| 46298 | `0x52D6` | `b1bb3473` | `Row` | `x*y' + y = ln(x)` | `y = ln(x) - 1 + C/x ; x > 0` |
+| 46299 | `0x52D7` | `31fb9b90` | `Row` | `x*y' - 2*y = x**3*e**x` | `y = x**2*(e**x + C)` |
+| 46300 | `0x52D8` | `1e7447ee` | `Row` | `y' + y*sin(x) = sin(x)*cos(x)` | `y = cos(x) + 1 + C*e**(cos(x))` |
+| 46301 | `0x52D9` | `b7843385` | `Row` | `y' + y*cos(x) = sin(x)*cos(x)` | `y = sin(x) - 1 + C*e**(-sin(x))` |
+| 46302 | `0x52DA` | `3501b73a` | `Row` | `y' - y*tan(x) = cos(x)` | `y = (x/2 + sin(2*x)/4 + C)/cos(x) ; cos(x) != 0` |
+| 46303 | `0x52DB` | `38bf1f8f` | `Row` | `y' + y/x = x**2` | `y = x**3/4 + C/x ; x != 0` |
+| 46304 | `0x52DC` | `17ce3270` | `Row` | `y' - y/(x*ln(x)) = x*ln(x)` | `y = ln(x)*(x**2/2 + C) ; x > 1` |
+| | | | | **Linear equations solved with unknown and variable exchanged** | |
+| 46305 | `0x52DD` | `e826ddd9` | `Row` | `y' = 1/(x + y**2)` | `x = C*e**y - y**2 - 2*y - 2 ; x as function of y` |
+| 46306 | `0x52DE` | `8927a883` | `Row` | `y' = y/(2*y*ln(y) + y - x)` | `x = y*ln(y) + C/y ; x as function of y, y > 0` |
+| 46307 | `0x52DF` | `a1178089` | `Row` | `y' = 1/(x*cos(y) + sin(2*y))` | `x = C*e**(sin(y)) - 2*sin(y) - 2 ; x as function of y` |
+| 46308 | `0x52E0` | `34e6cc14` | `Row` | `y' = y/(x + y**3)` | `x = y**3/2 + C*y ; x as function of y, y != 0` |
+| 46309 | `0x52E1` | `f8bea6fd` | `Row` | `y' = 1/(x*y + y**3)` | `x = C*e**(y**2/2) - y**2 - 2 ; x as function of y` |
+| | | | | **Bernoulli equations with closed solutions** | |
+| 46310 | `0x52E2` | `8ad959e4` | `Row` | `y' + y/x = x*y**2` | `y = 1/(x*(C - x)) ; also y = 0` |
+| 46311 | `0x52E3` | `87f72028` | `Row` | `y' - y = x*y**3` | `y = 1/sqrt(C*e**(-2*x) - x + 1/2) ; also y = 0` |
+| 46312 | `0x52E4` | `637b7a2e` | `Row` | `y' + 2*y = y**2*e**x` | `y = 1/(e**x + C*e**(2*x)) ; also y = 0` |
+| 46313 | `0x52E5` | `1ae1ef76` | `Row` | `x*y' + y = x**2*y**2*ln(x)` | `y = 1/(x*(C + x - x*ln(x))) ; x > 0, also y = 0` |
+| 46314 | `0x52E6` | `e9b43a7b` | `Row` | `y' = y/x + sqrt(y)` | `y = (x + C*sqrt(x))**2 ; x > 0, x + C*sqrt(x) > 0` |
+| 46315 | `0x52E7` | `878f3996` | `Row` | `y' + y = y**(2/3)` | `y = (1 + C*e**(-x/3))**3` |
+| 46316 | `0x52E8` | `261ef81d` | `Row` | `y' - 2*y/x = -x**2*y**2` | `y = 5*x**2/(x**5 + 5*C) ; also y = 0` |
+| 46317 | `0x52E9` | `f0d4bcf3` | `Row` | `y' + y*tan(x) = y**2*cos(x)` | `y = cos(x)/(C - x/2 - sin(2*x)/4) ; also y = 0` |
+| 46318 | `0x52EA` | `64863a24` | `Row` | `y' = y + y**3` | `y = 1/sqrt(C*e**(-2*x) - 1) ; also y = 0` |
+| 46319 | `0x52EB` | `46e6c3df` | `Row` | `y' = x*y + x**3*y**3` | `y = 1/sqrt(C*e**(-x**2) - x**2 + 1) ; also y = 0` |
+| 46320 | `0x52EC` | `613dfc78` | `Row` | `2*x*y' = y - y**3` | `y = 1/sqrt(1 + C/x) ; also its negative and y = 0` |
+| 46321 | `0x52ED` | `e351ae59` | `Row` | `y' + y/x = y**3` | `y = 1/sqrt(2*x + C*x**2) ; also y = 0` |
+
+
+### Part P440 — Handbook instances II of first-order equations: homogeneous, linear-fractional, exact, integrating-factor, Riccati with known particular solution, Clairaut, d'Alembert and parametric implicit equations  (leaves 46322..46389)
+
+
+#### P440.C01 First-order instances with explicit solutions or invariants (y' = dy/dx; I(x,y) = const checked by integrating the ODE with RK4; C arbitrary constant)  (leaves 46322..46355, 34 leaves)
+
+| ord | pid | key | kind | expression | Solution or first integral |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Homogeneous equations y' = F(y/x)** | |
+| 46322 | `0x52EE` | `83a0c84d` | `Row` | `x*y' = y + sqrt(x**2 - y**2)` | `y = x*sin(ln(x) + C) ; x > 0, also y = +-x` |
+| 46323 | `0x52EF` | `885f2ffa` | `Row` | `y' = 1 + y/x + (y/x)**2` | `y = x*tan(ln(x) + C) ; x > 0` |
+| 46324 | `0x52F0` | `7f62abdf` | `Row` | `y' = 2*x*y/(x**2 - y**2)` | `x**2 + y**2 = C*y (circles through the origin)` |
+| 46325 | `0x52F1` | `2b6d2b98` | `Row` | `y' = (y**2 - x**2)/(2*x*y)` | `x**2 + y**2 = C*x (circles through the origin)` |
+| 46326 | `0x52F2` | `03bedcb4` | `Row` | `y' = 1 + 2*y/x` | `y = C*x**2 - x ; x != 0` |
+| 46327 | `0x52F3` | `5f27e35e` | `Row` | `x*y' = y*ln(y/x)` | `y = x*e**(1 + C*x) ; x > 0` |
+| 46328 | `0x52F4` | `e118c307` | `Row` | `y' = y/x + x/y` | `y**2 = x**2*(2*ln(x) + C) ; x > 0` |
+| 46329 | `0x52F5` | `9cb9f441` | `Row` | `y' = 2*y/x + y**2/x**2` | `y = C*x**2/(1 - C*x) ; also y = 0` |
+| 46330 | `0x52F6` | `87f16b7b` | `Row` | `y' = y/x + tan(y/x)` | `sin(y/x) = C*x ; y = x*asin(C*x)` |
+| 46331 | `0x52F7` | `de670751` | `Row` | `y' = (x + y)/(x - y)` | `ln(sqrt(x**2 + y**2)) = atan(y/x) + C` |
+| 46332 | `0x52F8` | `a46342cd` | `Row` | `y' = (y - x)/(y + x)` | `ln(sqrt(x**2 + y**2)) + atan(y/x) = C` |
+| 46333 | `0x52F9` | `1d3f11ff` | `Row` | `y' = (x**2 + 3*y**2)/(2*x*y)` | `y**2 = C*x**3 - x**2 ; x > 0` |
+| 46334 | `0x52FA` | `a7a90678` | `Row` | `y' = y/x - (y/x)**2` | `y = x/(ln(x) + C) ; x > 0, also y = 0` |
+| 46335 | `0x52FB` | `7ea0bb9b` | `Row` | `y' = (x*y + y**2)/x**2` | `y = x/(C - ln(x)) ; x > 0, also y = 0` |
+| 46336 | `0x52FC` | `bf7dfcea` | `Row` | `x*y' = y + x*e**(y/x)` | `e**(-y/x) = C - ln(x) ; y = -x*ln(C - ln(x))` |
+| | | | | **Exact equations M dx + N dy = 0 (potential F(x,y) = C)** | |
+| 46337 | `0x52FD` | `3667f74f` | `Row` | `y' = -(2*x*y + 3)/(x**2 - 1)` | `x**2*y + 3*x - y = C ; y = (C - 3*x)/(x**2 - 1) ; x != +-1` |
+| 46338 | `0x52FE` | `09e95a06` | `Row` | `y' = -(y*e**(x*y) + 2*x)/(x*e**(x*y))` | `e**(x*y) + x**2 = C ; y = ln(C - x**2)/x` |
+| 46339 | `0x52FF` | `600196af` | `Row` | `y' = -(sin(y) + y*cos(x))/(x*cos(y) + sin(x))` | `x*sin(y) + y*sin(x) = C` |
+| 46340 | `0x5300` | `2ae366a6` | `Row` | `y' = -(2*x*y**2 + 1)/(2*x**2*y)` | `x**2*y**2 + x = C` |
+| 46341 | `0x5301` | `3fd67fe2` | `Row` | `y' = -3*x**2*y/(x**3 + y**2)` | `x**3*y + y**3/3 = C` |
+| 46342 | `0x5302` | `cc85f0ad` | `Row` | `y' = -(y/x + ln(y))/(ln(x) + x/y)` | `y*ln(x) + x*ln(y) = C` |
+| 46343 | `0x5303` | `2b37fe86` | `Row` | `y' = -(e**x*sin(y) + 2*y)/(e**x*cos(y) + 2*x)` | `e**x*sin(y) + 2*x*y = C` |
+| 46344 | `0x5304` | `e743b302` | `Row` | `y' = -(2*x*cos(y) + 3*x**2*y)/(x**3 - x**2*sin(y) - y)` | `x**2*cos(y) + x**3*y - y**2/2 = C` |
+| 46345 | `0x5305` | `3f98d990` | `Row` | `y' = -(x**2 + y**2 + x)/(x*y)` | `not exact; integrating factor mu = x gives x**4/4 + x**2*y**2/2 + x**3/3 = C` |
+| 46346 | `0x5306` | `3c5093ee` | `Row` | `y' = -y/(x**2*y - x)` | `not exact; mu = 1/x**2 gives -y/x + y**2/2 = C` |
+| 46347 | `0x5307` | `f31dd9e6` | `Row` | `y' = -(3*x*y + y**2)/(x**2 + x*y)` | `not exact; mu = x gives x**3*y + x**2*y**2/2 = C` |
+| 46348 | `0x5308` | `949582f6` | `Row` | `y' = -y/(2*x - y*e**y)` | `not exact; mu = y gives x*y**2 - e**y*(y**2 - 2*y + 2) = C` |
+| 46349 | `0x5309` | `e4123c9e` | `Row` | `y' = -(y**2 + 1)/(2*x*y)` | `exact: x*(1 + y**2) = C` |
+| | | | | **Riccati equations with a known particular solution (y = y1 + 1/v)** | |
+| 46350 | `0x530A` | `5cdda686` | `Row` | `y' = y**2 - x**2 - 1` | `y = -x - e**(-x**2)/(C + integral(0..x) e**(-t**2) dt), particular y = -x` |
+| 46351 | `0x530B` | `1a854a64` | `Row` | `y' = y**2 + 1 - x**2` | `y = x - e**(x**2)/(C + integral(0..x) e**(t**2) dt), particular y = x` |
+| 46352 | `0x530C` | `6fb82372` | `Row` | `y' = y**2 - 2/sin(x)**2` | `particular y = 1/(sin(x)*cos(x)); general y = -u'/u, u = cot(x) + K*(x*cot(x) - 1)` |
+| | | | | **Equations y' = f(a*x + b*y + c) and linear-fractional equations** | |
+| 46353 | `0x530D` | `09a205e8` | `Row` | `y' = (2*x + 3*y - 1)/(4*x + 6*y - 5)` | `2*v/7 - (9/49)*ln(abs(7*v - 13)) = x + C with v = 2*x + 3*y` |
+| 46354 | `0x530E` | `bff35f75` | `Row` | `y' = (x + 2*y + 1)/(2*x - y - 3)` | `lines meet at (1, -1); 2*atan((y + 1)/(x - 1)) - (1/2)*ln((x - 1)**2 + (y + 1)**2) = C ; x > 1` |
+| 46355 | `0x530F` | `68dc72cd` | `Row` | `y' = (y - x + 1)**2` | `v = y - x + 1: v' = v**2 - 1 gives y = x - 1 - tanh(x + C)` |
+
+
+#### P440.C02 Clairaut, d'Alembert-Lagrange and parametric implicit equations (p = y'; singular solutions are envelopes; par: x(p), y(p) checked by dy = p dx)  (leaves 46356..46389, 34 leaves)
+
+| ord | pid | key | kind | expression | General solution and singular solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Clairaut equations y = x*y' + f(y') with their singular envelopes** | |
+| 46356 | `0x5310` | `b34c0e44` | `Row` | `y = x*y' + y'**2` | `general y = C*x + C**2 ; singular y = -x**2/4 (x = -2*p, y = -p**2)` |
+| 46357 | `0x5311` | `c526c7a9` | `Row` | `y = x*y' + y'**2 (singular solution)` | `singular envelope y = -x**2/4` |
+| 46358 | `0x5312` | `8f90d51e` | `Row` | `y = x*y' - y'**2` | `general y = C*x - C**2 ; singular y = x**2/4` |
+| 46359 | `0x5313` | `c23e66ed` | `Row` | `y = x*y' + sqrt(1 + y'**2)` | `general y = C*x + sqrt(1 + C**2) ; singular x**2 + y**2 = 1 (unit circle envelope)` |
+| 46360 | `0x5314` | `594874f0` | `Row` | `y = x*y' + sqrt(1 + y'**2) (singular solution)` | `singular envelope x = -p/sqrt(1 + p**2), y = 1/sqrt(1 + p**2)` |
+| 46361 | `0x5315` | `315fb352` | `Row` | `y = x*y' + e**(y')` | `general y = C*x + e**C ; singular y = x*ln(-x) - x, x < 0` |
+| 46362 | `0x5316` | `e1ad810f` | `Row` | `y = x*y' + e**(y') (singular solution)` | `singular envelope x = -e**p, y = (1 - p)*e**p` |
+| 46363 | `0x5317` | `9090d6b1` | `Row` | `y = x*y' - y'**3` | `general y = C*x - C**3 ; singular y**2 = 4*x**3/27 (x = 3*p**2, y = 2*p**3)` |
+| 46364 | `0x5318` | `64ca0de4` | `Row` | `y = x*y' - y'**3 (singular solution)` | `singular envelope` |
+| 46365 | `0x5319` | `20ad79ea` | `Row` | `y = x*y' + 1/y'` | `general y = C*x + 1/C ; singular y**2 = 4*x (x = 1/p**2, y = 2/p)` |
+| 46366 | `0x531A` | `a1636387` | `Row` | `y = x*y' + 1/y' (singular solution)` | `singular parabola` |
+| 46367 | `0x531B` | `f6b704a9` | `Row` | `y = x*y' - ln(y')` | `general y = C*x - ln(C), C > 0 ; singular y = 1 + ln(x), x > 0` |
+| 46368 | `0x531C` | `d4b7e15c` | `Row` | `y = x*y' - ln(y') (singular solution)` | `singular envelope x = 1/p, y = 1 - ln(p)` |
+| 46369 | `0x531D` | `b14c0b1e` | `Row` | `y = x*y' + y'**4` | `general y = C*x + C**4 ; singular x = -4*p**3, y = -3*p**4` |
+| 46370 | `0x531E` | `85088a3b` | `Row` | `y = x*y' + y'**4 (singular solution)` | `singular envelope` |
+| 46371 | `0x531F` | `4f096acd` | `Row` | `y = x*y' - sin(y')` | `general y = C*x - sin(C) ; singular x = cos(p), y = p*cos(p) - sin(p)` |
+| 46372 | `0x5320` | `bfd443d0` | `Row` | `y = x*y' - sin(y') (singular solution)` | `singular envelope` |
+| 46373 | `0x5321` | `869fc830` | `Row` | `y = x*y' + cosh(y')` | `general y = C*x + cosh(C) ; singular x = -sinh(p), y = cosh(p) - p*sinh(p)` |
+| 46374 | `0x5322` | `cbd8c655` | `Row` | `y = x*y' + cosh(y') (singular solution)` | `singular envelope` |
+| 46375 | `0x5323` | `0bdc1684` | `Row` | `y = x*y' + 1/y'**2` | `general y = C*x + 1/C**2 ; singular x = 2/p**3, y = 3/p**2` |
+| 46376 | `0x5324` | `36c4cae9` | `Row` | `y = x*y' + 1/y'**2 (singular solution)` | `singular envelope` |
+| | | | | **d'Alembert-Lagrange equations y = x*f(y') + g(y')** | |
+| 46377 | `0x5325` | `439a65ec` | `Row` | `y = 2*x*y' + y'**2` | `x = -2*p/3 + C/p**2, y = -p**2/3 + 2*C/p (p as parameter); also y = 0` |
+| 46378 | `0x5326` | `5f19a6ea` | `Row` | `y = x*y'**2 + y'` | `x = (ln(p) - p + C)/(1 - p)**2, y = x*p**2 + p; also y = 0 and y = x + 1` |
+| 46379 | `0x5327` | `790995e5` | `Row` | `y = -x*y' + y'**2` | `x = 2*p/3 + C/sqrt(p), y = p**2/3 - C*sqrt(p), p > 0; also y = 0` |
+| | | | | **Equations with x or y solved for y' (parametric quadrature)** | |
+| 46380 | `0x5328` | `581fabb2` | `Row` | `x = y' + ln(y')` | `x = p + ln(p), y = p**2/2 + p + C, p > 0` |
+| 46381 | `0x5329` | `7ad4d185` | `Row` | `y = y'**2 + 2*y'**3` | `x = 2*p + 3*p**2 + C, y = p**2 + 2*p**3` |
+| 46382 | `0x532A` | `10035bb4` | `Row` | `x = y'**3 + y'` | `x = p**3 + p, y = 3*p**4/4 + p**2/2 + C` |
+| 46383 | `0x532B` | `4c2b8811` | `Row` | `y = y'**2*e**(y')` | `x = (1 + p)*e**p + C, y = p**2*e**p` |
+| 46384 | `0x532C` | `b21e82e1` | `Row` | `x = ln(y') + sin(y')` | `x = ln(p) + sin(p), y = p + p*sin(p) + cos(p) + C` |
+| | | | | **Equations quadratic in y' with envelope (singular) solutions** | |
+| 46385 | `0x532D` | `b5f39325` | `Row` | `y'**2 = 4*y` | `y = (x + C)**2 ; singular y = 0 (non-unique through every point of y = 0)` |
+| 46386 | `0x532E` | `41ece485` | `Row` | `y'**2 = y**2 - 1` | `y = cosh(x + C) ; singular (equilibrium) solutions y = +-1` |
+| 46387 | `0x532F` | `cf8e394d` | `Row` | `y'**2 = 1 - y**2` | `y = sin(x + C) ; singular (envelope) solutions y = +-1` |
+| 46388 | `0x5330` | `6da3d7a3` | `Row` | `y'**3 = 27*y**2` | `y = (x + C)**3 ; singular y = 0` |
+| 46389 | `0x5331` | `4cea1bd2` | `Row` | `y'**2 = 4*y**3` | `y = 1/(x + C)**2 ; singular y = 0 (y = 0 is an envelope only in the limit)` |
+
+
+### Part P441 — Handbook instances III: second-order linear equations with elementary or error-function solutions, and nonlinear second-order equations with exact integrals  (leaves 46390..46426)
+
+
+#### P441.C01 Second-order instances (y' = dy/dx; C1, C2 arbitrary constants; every solution substituted back numerically)  (leaves 46390..46426, 37 leaves)
+
+| ord | pid | key | kind | expression | General solution and domain |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear equations reducible to constant coefficients by y = u/x**k or y = u/cos(x)** | |
+| 46390 | `0x5332` | `8541144a` | `Row` | `x*y'' + 2*y' + x*y = 0` | `y = (C1*cos(x) + C2*sin(x))/x ; x != 0` |
+| 46391 | `0x5333` | `f296caa8` | `Row` | `x*y'' + 2*y' - x*y = 0` | `y = (C1*e**x + C2*e**(-x))/x ; x != 0` |
+| 46392 | `0x5334` | `ade392f2` | `Row` | `x**2*y'' + 4*x*y' + (2 + x**2)*y = 0` | `y = (C1*cos(x) + C2*sin(x))/x**2 ; x != 0` |
+| 46393 | `0x5335` | `ebb3e7af` | `Row` | `y'' - 2*y'/x + (1 + 2/x**2)*y = 0` | `y = x*(C1*cos(x) + C2*sin(x))` |
+| 46394 | `0x5336` | `28b433e5` | `Row` | `y'' - 2*tan(x)*y' + 3*y = 0` | `y = (C1*cos(2*x) + C2*sin(2*x))/cos(x) (family k: y'' - 2*tan(x)*y' + (k**2 - 1)*y = 0, y = (C1*cos(k*x) + C2*sin(k*x))/cos(x))` |
+| 46395 | `0x5337` | `30003ecb` | `Row` | `y'' + 2*cot(x)*y' + 8*y = 0` | `y = (C1*cos(3*x) + C2*sin(3*x))/sin(x) (family k: y'' + 2*cot(x)*y' + (k**2 - 1)*y = 0)` |
+| 46396 | `0x5338` | `2dda3185` | `Row` | `y'' + 2*tanh(x)*y' - 3*y = 0` | `y = (C1*cosh(2*x) + C2*sinh(2*x))/cosh(x) (family k: y'' + 2*tanh(x)*y' + (1 - k**2)*y = 0, y = (C1*cosh(k*x) + C2*sinh(k*x))/cosh(x))` |
+| 46397 | `0x5339` | `7a4a976a` | `Row` | `y'' + 2*coth(x)*y' - 3*y = 0` | `y = (C1*cosh(2*x) + C2*sinh(2*x))/sinh(x) (family k: y'' + 2*coth(x)*y' + (1 - k**2)*y = 0)` |
+| | | | | **Linear equations with Gaussian factors (Hermite and Weber cases with elementary or erf solutions)** | |
+| 46398 | `0x533A` | `b190aa8c` | `Row` | `y'' - 2*x*y' - 2*y = 0` | `y = e**(x**2)*(C1 + C2*erf(x))` |
+| 46399 | `0x533B` | `227f38b0` | `Row` | `y'' + 2*x*y' + 2*y = 0` | `y = e**(-x**2)*(C1 + C2*integral(0..x) e**(t**2) dt)` |
+| 46400 | `0x533C` | `c1622728` | `Row` | `y'' - 4*x*y' + (4*x**2 - 2)*y = 0` | `y = e**(x**2)*(C1 + C2*x)` |
+| 46401 | `0x533D` | `a7f8e9ac` | `Row` | `y'' + 4*x*y' + (4*x**2 + 2)*y = 0` | `y = e**(-x**2)*(C1 + C2*x)` |
+| 46402 | `0x533E` | `8711482e` | `Row` | `y'' - (x**2/4 + 1/2)*y = 0` | `y = e**(x**2/4)*(C1 + C2*integral(0..x) e**(-t**2/2) dt) (Weber equation, a = -1/2... see parabolic cylinder)` |
+| 46403 | `0x533F` | `d43da61c` | `Row` | `y'' - (x**2/4 - 1/2)*y = 0` | `y = e**(-x**2/4)*(C1 + C2*integral(0..x) e**(t**2/2) dt)` |
+| 46404 | `0x5340` | `07413ee5` | `Row` | `y'' - 4*a*x*y' + (4*a**2*x**2 - 2*a)*y = 0` | `y = e**(a*x**2)*(C1 + C2*x) (family a, any real a)` |
+| | | | | **Linear equations with polynomial coefficients and elementary solutions** | |
+| 46405 | `0x5341` | `63c50320` | `Row` | `(x**2 + 1)*y'' - 2*y = 0` | `y = C1*(x**2 + 1) + C2*(x + (x**2 + 1)*atan(x))` |
+| 46406 | `0x5342` | `01d02f6f` | `Row` | `(1 - x**2)*y'' - 2*x*y' + 2*y = 0` | `y = C1*x + C2*((x/2)*ln((1 + x)/(1 - x)) - 1) ; \|x\| < 1 (Legendre l = 1)` |
+| 46407 | `0x5343` | `6529c2cb` | `Row` | `(1 - x**2)*y'' - 2*x*y' + 6*y = 0` | `y = C1*(3*x**2 - 1)/2 + C2*((3*x**2 - 1)/4*ln((1 + x)/(1 - x)) - 3*x/2) ; \|x\| < 1 (Legendre l = 2)` |
+| 46408 | `0x5344` | `4bf19198` | `Row` | `x*y'' - (2*x + 1)*y' + (x + 1)*y = 0` | `y = e**x*(C1 + C2*x**2)` |
+| 46409 | `0x5345` | `0f7ff009` | `Row` | `x*y'' - (x + 1)*y' + y = 0` | `y = C1*(x + 1) + C2*e**x ; x != 0` |
+| 46410 | `0x5346` | `b247313c` | `Row` | `x**2*y'' - 2*x*y' + 2*y = 0` | `y = x*(C1 + C2*x) ; x != 0` |
+| 46411 | `0x5347` | `0652d2b7` | `Row` | `x*y'' - y' - x**3*y = 0` | `y = C1*e**(x**2/2) + C2*e**(-x**2/2)` |
+| 46412 | `0x5348` | `1b3f6387` | `Row` | `x*y'' - y' + 4*x**3*y = 0` | `y = C1*cos(x**2) + C2*sin(x**2) ; x != 0` |
+| | | | | **Nonlinear second-order equations with exact integrals** | |
+| 46413 | `0x5349` | `c332e618` | `Row` | `y*y'' = y'**2` | `y = C2*e**(C1*x) ; also y = 0` |
+| 46414 | `0x534A` | `7bb2c05f` | `Row` | `y*y'' + y'**2 = 0` | `y**2 = C1*x + C2 ; y = sqrt(C1*x + C2)` |
+| 46415 | `0x534B` | `04345a4c` | `Row` | `y*y'' - y'**2 = y**2` | `y = C2*exp(x**2/2 + C1*x)` |
+| 46416 | `0x534C` | `ae2896e0` | `Row` | `2*y*y'' = y'**2` | `y = (C1*x + C2)**2` |
+| 46417 | `0x534D` | `05dd70b6` | `Row` | `y'' = k*y'**2` | `y = C2 - ln(C1 - k*x)/k, C1 - k*x > 0 (k != 0)` |
+| 46418 | `0x534E` | `0a3faf82` | `Row` | `y'' = y*y' (first integral y' = y**2/2 + K, K = 0)` | `y = -2/(x + C)` |
+| 46419 | `0x534F` | `09dabefb` | `Row` | `y'' = y*y' (K = k**2/2 > 0)` | `y = k*tan(k*(x + C)/2)` |
+| 46420 | `0x5350` | `cc8bb5d8` | `Row` | `y'' = y*y' (K = -k**2/2 < 0)` | `y = -k*tanh(k*(x + C)/2)` |
+| 46421 | `0x5351` | `0533e061` | `Row` | `y'' = 2*y**3` | `first integral y'**2 = y**4 + K; K = 0: y = 1/(x + C)` |
+| 46422 | `0x5352` | `e04febfa` | `Row` | `y'' = 6*y**2` | `first integral y'**2 = 4*y**3 + K (y = Weierstrass p-function); K = 0: y = 1/(x + C)**2` |
+| 46423 | `0x5353` | `be8caf6f` | `Row` | `y'' = e**y (first integral y'**2 = 2*e**y + K, K = 0)` | `y = ln(2/(x + C)**2)` |
+| 46424 | `0x5354` | `6ddc399c` | `Row` | `y'' = e**y (K = 4*b**2 > 0)` | `y = ln(2*b**2/sinh(b*(x + C))**2)` |
+| 46425 | `0x5355` | `d3f94f55` | `Row` | `y'' = e**y (K = -4*b**2 < 0)` | `y = ln(2*b**2/sin(b*(x + C))**2)` |
+| 46426 | `0x5356` | `0079e20a` | `Row` | `y'' = -e**y` | `Liouville equation: y = ln(2*b**2/cosh(b*(x + C))**2)` |
+
+
+### Part P442 — Named linear equations: Abel-Wronskian laws, normal-form invariants and connection Wronskians (DLMF 10, 13, 14, 15, 18)  (leaves 46427..46462)
+
+
+#### P442.C01 Standard form y'' + p(x)*y' + q(x)*y = 0; W = y1*y2' - y1'*y2; Abel law W = W0*exp(-integral p dx) checked by quadrature of p against the closed form; invariant I = q - p'/2 - p**2/4 checked against the closed form  (leaves 46427..46462, 36 leaves)
+
+| ord | pid | key | kind | expression | Wronskian, invariant or connection formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Abel-Wronskian laws W(x) proportional to exp(-integral p) for the named families** | |
+| 46427 | `0x5357` | `38c281a7` | `Row` | `(1 - x**2)*y'' - 2*x*y' + nu*(nu + 1)*y = 0 (Legendre)` | `W = C/(1 - x**2) ; x != +-1` |
+| 46428 | `0x5358` | `cb78cf64` | `Row` | `y'' - 2*x*y' + 2*n*y = 0 (Hermite, physicists)` | `W = C*e**(x**2)` |
+| 46429 | `0x5359` | `3af37ceb` | `Row` | `y'' - x*y' + n*y = 0 (Hermite, probabilists)` | `W = C*e**(x**2/2)` |
+| 46430 | `0x535A` | `2379a2f1` | `Row` | `x*y'' + (1 - x)*y' + n*y = 0 (Laguerre)` | `W = C*e**x/x ; x > 0` |
+| 46431 | `0x535B` | `53717a21` | `Row` | `x*y'' + (alpha + 1 - x)*y' + n*y = 0 (generalised Laguerre)` | `W = C*x**(-alpha - 1)*e**x ; x > 0` |
+| 46432 | `0x535C` | `c01249ef` | `Row` | `(1 - x**2)*y'' - x*y' + n**2*y = 0 (Chebyshev)` | `W = C/sqrt(1 - x**2) ; \|x\| < 1` |
+| 46433 | `0x535D` | `78e9b77a` | `Row` | `(1 - x**2)*y'' - (2*lam + 1)*x*y' + n*(n + 2*lam)*y = 0 (Gegenbauer)` | `W = C*(1 - x**2)**(-lam - 1/2) ; \|x\| < 1` |
+| 46434 | `0x535E` | `24009b73` | `Row` | `(1 - x**2)*y'' + (beta - alpha - (alpha + beta + 2)*x)*y' + n*(n + alpha + beta + 1)*y = 0 (Jacobi)` | `W = C*(1 - x)**(-alpha - 1)*(1 + x)**(-beta - 1) ; \|x\| < 1` |
+| 46435 | `0x535F` | `67ff3416` | `Row` | `x**2*y'' + x*y' + (x**2 - nu**2)*y = 0 (Bessel, modified Bessel with -x**2)` | `W = C/x` |
+| 46436 | `0x5360` | `6ee39fcf` | `Row` | `x**2*y'' + 2*x*y' + (x**2 - n*(n + 1))*y = 0 (spherical Bessel)` | `W = C/x**2` |
+| 46437 | `0x5361` | `1d755e97` | `Row` | `x*y'' + (nu + 1)*y' + y = 0 (Bessel-Clifford)` | `W = C*x**(-nu - 1)` |
+| 46438 | `0x5362` | `08e8f207` | `Row` | `x*y'' + (b - x)*y' - a*y = 0 (Kummer)` | `W = C*x**(-b)*e**x` |
+| 46439 | `0x5363` | `dc7873d7` | `Row` | `x*(1 - x)*y'' + (c - (a + b + 1)*x)*y' - a*b*y = 0 (Gauss hypergeometric)` | `W = C*x**(-c)*(1 - x)**(c - a - b - 1)` |
+| 46440 | `0x5364` | `3effdb7b` | `Row` | `y'' + (gamma/x + delta/(x - 1) + eps/(x - a))*y' + (alpha*beta*x - q)/(x*(x - 1)*(x - a))*y = 0 (Heun)` | `W = C*x**(-gamma)*(x - 1)**(-delta)*(x - a)**(-eps)` |
+| 46441 | `0x5365` | `2c4435c7` | `Row` | `x**2*y'' + a*x*y' + b*y = 0 (Euler-Cauchy)` | `W = C*x**(-a)` |
+| 46442 | `0x5366` | `0e7acaf4` | `Row` | `y'' + (1/2)*(1/(x - e1) + 1/(x - e2) + 1/(x - e3))*y' + ((n*(n + 1)*x + B)/(4*(x - e1)*(x - e2)*(x - e3)))*y = 0 (algebraic Lame)` | `W = C/sqrt((x - e1)*(x - e2)*(x - e3))` |
+| 46443 | `0x5367` | `4cbfd599` | `Row` | `y'' + cot(x)*y' + nu*(nu + 1)*y = 0 (Legendre in theta = x)` | `W = C/sin(x)` |
+| | | | | **Normal-form invariants I = q - p'/2 - p**2/4 (y = u*exp(-integral p/2), u'' + I*u = 0)** | |
+| 46444 | `0x5368` | `74089ea1` | `Row` | `x**2*y'' + x*y' + (x**2 - nu**2)*y = 0` | `I = 1 - (nu**2 - 1/4)/x**2 ; y = u/sqrt(x)` |
+| 46445 | `0x5369` | `ee67c6f6` | `Row` | `y'' - 2*x*y' + 2*n*y = 0` | `I = 2*n + 1 - x**2 ; y = u*e**(x**2/2)` |
+| 46446 | `0x536A` | `4d4e94c9` | `Row` | `x*y'' + (1 - x)*y' + n*y = 0` | `I = (n + 1/2)/x - 1/4 + 1/(4*x**2) ; y = u*e**(x/2)/sqrt(x)` |
+| 46447 | `0x536B` | `9bfaa0ba` | `Row` | `x*y'' + (alpha + 1 - x)*y' + n*y = 0` | `I = (n + (alpha + 1)/2)/x - 1/4 + (1 - alpha**2)/(4*x**2) ; y = u*x**(-(alpha + 1)/2)*e**(x/2)` |
+| 46448 | `0x536C` | `ea79c14f` | `Row` | `x*y'' + (b - x)*y' - a*y = 0 (Kummer, normal-form invariant)` | `I = -1/4 + (b/2 - a)/x + (1 - (b - 1)**2)/(4*x**2) (Whittaker form, kappa = b/2 - a, mu = (b - 1)/2)` |
+| 46449 | `0x536D` | `530604ba` | `Row` | `y'' + cot(x)*y' + nu*(nu + 1)*y = 0` | `I = (nu + 1/2)**2 + 1/(4*sin(x)**2) ; y = u/sqrt(sin(x))` |
+| 46450 | `0x536E` | `8fdc4f51` | `Row` | `x**2*y'' + a*x*y' + b*y = 0` | `I = (b + a/2 - a**2/4)/x**2 ; y = u*x**(-a/2)` |
+| | | | | **Connection and cross-product Wronskians** | |
+| 46451 | `0x536F` | `e21098fa` | `Row` | `x**2*y'' + x*y' - (x**2 + nu**2)*y = 0 (modified Bessel, nu not an integer)` | `W{I_nu, I_(-nu)} = -2*sin(nu*pi)/(pi*x)` |
+| 46452 | `0x5370` | `ec753eec` | `Row` | `x*y'' + (nu + 1)*y' + y = 0 (Bessel-Clifford, nu not an integer)` | `solutions x**(-nu/2)*J_nu(2*sqrt(x)) and x**(-nu/2)*J_(-nu)(2*sqrt(x)) with W = -sin(nu*pi)/(pi*x**(nu + 1))` |
+| 46453 | `0x5371` | `76013ace` | `Row` | `x**2*y'' + 2*x*y' + (x**2 - n*(n + 1))*y = 0, n = 0 (spherical Bessel)` | `W{j_0, y_0} = 1/x**2 with j_0 = sin(x)/x, y_0 = -cos(x)/x` |
+| 46454 | `0x5372` | `fefaf3f4` | `Row` | `x**2*y'' + 2*x*y' + (x**2 - 2)*y = 0 (spherical Bessel, n = 1)` | `W{j_1, y_1} = 1/x**2 with j_1 = sin(x)/x**2 - cos(x)/x, y_1 = -cos(x)/x**2 - sin(x)/x` |
+| 46455 | `0x5373` | `8d4e5a92` | `Row` | `(1 - x**2)*y'' - 2*x*y' + 2*y = 0 on (-1,1)` | `W{P_1, Q_1} = 1/(1 - x**2) with P_1 = x, Q_1 = (x/2)*ln((1 + x)/(1 - x)) - 1` |
+| 46456 | `0x5374` | `8bd83b6b` | `Row` | `(1 - x**2)*y'' - 2*x*y' + 2*y = 0 on x > 1` | `W{P_1, Q_1} = 1/(1 - x**2) with Q_1 = (x/2)*ln((x + 1)/(x - 1)) - 1` |
+| 46457 | `0x5375` | `d42c3847` | `Row` | `(1 - x**2)*y'' - 2*x*y' + 6*y = 0 on x > 1` | `W{P_2, Q_2} = 1/(1 - x**2) with P_2 = (3*x**2 - 1)/2, Q_2 = (3*x**2 - 1)/4*ln((x + 1)/(x - 1)) - 3*x/2` |
+| 46458 | `0x5376` | `6a1b4925` | `Row` | `x*y'' + (b - x)*y' - a*y = 0 (Kummer, pair M and x**(1 - b)*M(a - b + 1, 2 - b, x))` | `W{M(a,b,x), x**(1 - b)*M(a - b + 1, 2 - b, x)} = (1 - b)*x**(-b)*e**x` |
+| 46459 | `0x5377` | `70409222` | `Row` | `x*y'' + (b - x)*y' - a*y = 0 (Kummer, with the Tricomi function U)` | `W{M(a,b,x), U(a,b,x)} = -Gamma(b)/Gamma(a)*x**(-b)*e**x with U = Gamma(1 - b)/Gamma(a - b + 1)*M(a,b,x) + Gamma(b - 1)/Gamma(a)*x**(1 - b)*M(a - b + 1, 2 - b, x)` |
+| 46460 | `0x5378` | `c0cf32fe` | `Row` | `x*(1 - x)*y'' + (c - (a + b + 1)*x)*y' - a*b*y = 0` | `W{F(a,b;c;x), x**(1 - c)*F(a - c + 1, b - c + 1; 2 - c; x)} = (1 - c)*x**(-c)*(1 - x)**(c - a - b - 1)` |
+| 46461 | `0x5379` | `dd19ee70` | `Row` | `x*(1 - x)*y'' + (c - (a + b + 1)*x)*y' - a*b*y = 0 (connection pair at 0 and 1)` | `W{F(a,b;c;x), F(a,b;a + b - c + 1;1 - x)} = -Gamma(c)*Gamma(a + b - c + 1)/(Gamma(a)*Gamma(b))*x**(-c)*(1 - x)**(c - a - b - 1)` |
+| 46462 | `0x537A` | `46addc5a` | `Row` | `y'' + (-1/4 + kappa/x + (1/4 - mu**2)/x**2)*y = 0 (Whittaker)` | `W{M_(kappa,mu), M_(kappa,-mu)} = -2*mu, M_(kappa,mu)(x) = e**(-x/2)*x**(mu + 1/2)*M(1/2 + mu - kappa, 1 + 2*mu, x)` |
+
+
+### Part P443 — Named chaotic flows II: Lorenz-84, Lorenz-Stenflo, Rikitake, Burke-Shaw, Dadras, Aizawa, jerk systems, Rucklidge, Shimizu-Morioka  (leaves 46463..46509)
+
+
+#### P443.C01 Chaotic and dissipative flows with the usual parameters; divergence formulas checked by finite differences and equilibria checked by direct substitution  (leaves 46463..46509, 47 leaves)
+
+| ord | pid | key | kind | expression | Equations, usual parameters, divergence, equilibria |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 46463 | `0x537B` | `36cdd6ee` | `Row` | `Lorenz-84 general circulation model (equations)` | `x' = -y**2 - z**2 - a*x + a*F, y' = x*y - b*x*z - y + G, z' = b*x*y + x*z - z ; parameters a = 0.25, b = 4, F = 8, G = 1 (usual)` |
+| 46464 | `0x537C` | `46fd8e7d` | `Row` | `Lorenz-84 general circulation model (divergence of the flow)` | `div f = 2*x - a - 2 (state dependent: volume contracts for x < (a + 2)/2)` |
+| 46465 | `0x537D` | `2f5e7494` | `Row` | `Lorenz-Stenflo four-dimensional system (equations)` | `x' = a*(y - x) + d*w, y' = r*x - x*z - y, z' = x*y - b*z, w' = -x - a*w ; parameters a = 1, r = 26, b = 0.7, d = 1.5 (chaotic case)` |
+| 46466 | `0x537E` | `f6553b27` | `Row` | `Lorenz-Stenflo four-dimensional system (divergence of the flow)` | `div f = -(2*a + b + 1) (constant)` |
+| 46467 | `0x537F` | `c9acb3d1` | `Row` | `Rikitake two-disc dynamo (equations)` | `x' = -mu*x + y*z, y' = (z - a)*x - mu*y, z' = 1 - x*y ; parameters mu = 1, a = 5 (usual, reversals of the field)` |
+| 46468 | `0x5380` | `4306cc5a` | `Row` | `Rikitake two-disc dynamo (divergence of the flow)` | `div f = -2*mu (constant)` |
+| 46469 | `0x5381` | `a13e00bd` | `Row` | `Rikitake two-disc dynamo (equilibria)` | `equilibria (x0, 1/x0, mu*x0**2) and (-x0, -1/x0, mu*x0**2) with x0**2 = (a + sqrt(a**2 + 4*mu**2))/(2*mu)` |
+| 46470 | `0x5382` | `8c05ee47` | `Row` | `Burke-Shaw system (equations)` | `x' = -s*(x + y), y' = -y - s*x*z, z' = s*x*y + V ; parameters s = 10, V = 4.272 (usual)` |
+| 46471 | `0x5383` | `35e59cfc` | `Row` | `Burke-Shaw system (divergence of the flow)` | `div f = -(s + 1) (constant)` |
+| 46472 | `0x5384` | `ca453033` | `Row` | `Burke-Shaw system (equilibria)` | `equilibria (+-sqrt(V/s), -+sqrt(V/s), 1/s) for V > 0` |
+| 46473 | `0x5385` | `b299b8e1` | `Row` | `Dadras-Momeni system (equations)` | `x' = y - a*x + b*y*z, y' = c*y - x*z + z, z' = d*x*y - e*z ; parameters a = 3, b = 2.7, c = 1.7, d = 2, e = 9 (usual)` |
+| 46474 | `0x5386` | `c4ebc2ea` | `Row` | `Dadras-Momeni system (divergence of the flow)` | `div f = c - a - e (constant)` |
+| 46475 | `0x5387` | `826ff30d` | `Row` | `Dadras-Momeni system (equilibria)` | `origin is an equilibrium (f(0) = 0)` |
+| 46476 | `0x5388` | `996f2660` | `Row` | `Aizawa attractor (equations)` | `x' = (z - b)*x - d*y, y' = d*x + (z - b)*y, z' = c + a*z - z**3/3 - (x**2 + y**2)*(1 + e*z) + f*z*x**3 ; parameters a = 0.95, b = 0.7, c = 0.6, d = 3.5, e = 0.25, f = 0.1 (usual)` |
+| 46477 | `0x5389` | `b7886913` | `Row` | `Aizawa attractor (divergence of the flow)` | `div f = 2*(z - b) + a - z**2 - e*(x**2 + y**2) + f*x**3 (state dependent)` |
+| 46478 | `0x538A` | `217ff312` | `Row` | `Genesio-Tesi jerk system (equations)` | `x' = y, y' = z, z' = -c*x - b*y - a*z + x**2 ; parameters a = 1.2, b = 2.92, c = 6 (usual)` |
+| 46479 | `0x538B` | `66d05e01` | `Row` | `Genesio-Tesi jerk system (divergence of the flow)` | `div f = -a (constant)` |
+| 46480 | `0x538C` | `370c3664` | `Row` | `Genesio-Tesi jerk system (equilibria)` | `equilibria (0, 0, 0) and (c, 0, 0)` |
+| 46481 | `0x538D` | `5dee4e12` | `Row` | `Newton-Leipnik rigid-body system (equations)` | `x' = -a*x + y + 10*y*z, y' = -x - 0.4*y + 5*x*z, z' = b*z - 5*x*y ; parameters a = 0.4, b = 0.175 (usual)` |
+| 46482 | `0x538E` | `a2691101` | `Row` | `Newton-Leipnik rigid-body system (divergence of the flow)` | `div f = b - a - 0.4 (constant)` |
+| 46483 | `0x538F` | `58c57764` | `Row` | `Newton-Leipnik rigid-body system (equilibria)` | `origin is an equilibrium` |
+| 46484 | `0x5390` | `63e3fc68` | `Row` | `Ueda attractor (forced Duffing oscillator as an autonomous flow) (equations)` | `x' = y, y' = -x**3 - k*y + B*sin(z), z' = 1 ; parameters k = 0.05, B = 7.5 (usual); Lyapunov exponents 0.1034, 0, -0.1534 (Sprott)` |
+| 46485 | `0x5391` | `e19a0eab` | `Row` | `Ueda attractor (forced Duffing oscillator as an autonomous flow) (divergence of the flow)` | `div f = -k (constant); no equilibria because z' = 1` |
+| 46486 | `0x5392` | `af78ea17` | `Row` | `Sprott quadratic jerk flow (equations)` | `x' = y, y' = z, z' = -A*z + y**2 - x ; parameters A = 2.017 (usual); Lyapunov exponents 0.0551, 0, -2.0721; Kaplan-Yorke dimension 2.0266 (Sprott 1997)` |
+| 46487 | `0x5393` | `0c329c0c` | `Row` | `Sprott quadratic jerk flow (divergence of the flow)` | `div f = -A (constant)` |
+| 46488 | `0x5394` | `6277d803` | `Row` | `Sprott quadratic jerk flow (equilibria)` | `single equilibrium at the origin` |
+| 46489 | `0x5395` | `5636b54b` | `Row` | `Linz-Sprott piecewise-linear jerk flow (equations)` | `x' = y, y' = z, z' = -A*z - y - abs(x) + 1 ; parameters A = 0.6 (usual); Lyapunov exponents 0.0362, 0, -0.6362; Kaplan-Yorke dimension 2.0569` |
+| 46490 | `0x5396` | `2ac6b4a0` | `Row` | `Linz-Sprott piecewise-linear jerk flow (divergence of the flow)` | `div f = -A (constant)` |
+| 46491 | `0x5397` | `b09204af` | `Row` | `Linz-Sprott piecewise-linear jerk flow (equilibria)` | `equilibria (1, 0, 0) and (-1, 0, 0)` |
+| 46492 | `0x5398` | `1a064e98` | `Row` | `Rabinovich-Fabrikant system (equations)` | `x' = y*(z - 1 + x**2) + gamma*x, y' = x*(3*z + 1 - x**2) + gamma*y, z' = -2*z*(alpha + x*y) ; parameters alpha = 1.1, gamma = 0.87 (usual)` |
+| 46493 | `0x5399` | `7f34425b` | `Row` | `Rabinovich-Fabrikant system (divergence of the flow)` | `div f = 2*(gamma - alpha) (constant; the x*y terms cancel)` |
+| 46494 | `0x539A` | `d5d25d9a` | `Row` | `Rabinovich-Fabrikant system (equilibria)` | `origin is an equilibrium` |
+| 46495 | `0x539B` | `2c688662` | `Row` | `Liu system (equations)` | `x' = a*(y - x), y' = b*x - k*x*z, z' = -c*z + h*x**2 ; parameters a = 10, b = 40, c = 2.5, k = 1, h = 4 (usual)` |
+| 46496 | `0x539C` | `1be75f51` | `Row` | `Liu system (divergence of the flow)` | `div f = -(a + c) (constant)` |
+| 46497 | `0x539D` | `16666774` | `Row` | `Liu system (equilibria)` | `origin and (+-sqrt(b*c/(k*h)), +-sqrt(b*c/(k*h)), b/k)` |
+| 46498 | `0x539E` | `8c371686` | `Row` | `Rucklidge double-convection system (equations)` | `x' = -k*x + lam*y - y*z, y' = x, z' = -z + y**2 ; parameters k = 2, lam = 6.7 (usual)` |
+| 46499 | `0x539F` | `f74dc465` | `Row` | `Rucklidge double-convection system (divergence of the flow)` | `div f = -(k + 1) (constant)` |
+| 46500 | `0x53A0` | `e4ddee20` | `Row` | `Rucklidge double-convection system (equilibria)` | `origin and (0, +-sqrt(lam), lam)` |
+| 46501 | `0x53A1` | `db369827` | `Row` | `Arneodo-Coullet jerk system (equations)` | `x' = y, y' = z, z' = -a*x - b*y - z + d*x**3 ; parameters a = 5.5, b = 3.5, d = 1 (usual)` |
+| 46502 | `0x53A2` | `a69a005c` | `Row` | `Arneodo-Coullet jerk system (divergence of the flow)` | `div f = -1 (constant)` |
+| 46503 | `0x53A3` | `6dd5a893` | `Row` | `Arneodo-Coullet jerk system (equilibria)` | `origin and (+-sqrt(a/d), 0, 0)` |
+| 46504 | `0x53A4` | `95bf144e` | `Row` | `Shimizu-Morioka system (equations)` | `x' = y, y' = x - lam*y - x*z, z' = -alpha*z + x**2 ; parameters lam = 0.75, alpha = 0.45 (usual)` |
+| 46505 | `0x53A5` | `8b86ea5d` | `Row` | `Shimizu-Morioka system (divergence of the flow)` | `div f = -(lam + alpha) (constant)` |
+| 46506 | `0x53A6` | `b4e0bb08` | `Row` | `Shimizu-Morioka system (equilibria)` | `origin and (+-sqrt(alpha), 0, 1)` |
+| 46507 | `0x53A7` | `d89dd98c` | `Row` | `Lorenz-like T system (Tigan) (equations)` | `x' = a*(y - x), y' = (c - a)*x - x*z, z' = -b*z + x*y ; parameters a = 2.1, b = 0.6, c = 30 (usual)` |
+| 46508 | `0x53A8` | `f4cc952f` | `Row` | `Lorenz-like T system (Tigan) (divergence of the flow)` | `div f = -(a + b) (constant)` |
+| 46509 | `0x53A9` | `bdbc9ce6` | `Row` | `Lorenz-like T system (Tigan) (equilibria)` | `origin and (+-sqrt(b*(c - a)), +-sqrt(b*(c - a)), c - a)` |
+
+
+### Part P444 — Integrable lattices and rigid-body cases with checked first integrals: Kirchhoff, Clebsch, Toda, Volterra, Ablowitz-Ladik, Calogero-Moser, Fpu, Fradkin  (leaves 46510..46526)
+
+
+#### P444.C01 Hamiltonian and lattice flows with conserved quantities checked by RK4 integration (drift below 1e-7); indices are cyclic, a = diagonal of A, b = diagonal of B  (leaves 46510..46526, 17 leaves)
+
+| ord | pid | key | kind | expression | Equations and conserved quantities |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Kirchhoff equations for a rigid body in an ideal fluid** | |
+| 46510 | `0x53AA` | `3eaad1f6` | `Row` | `Kirchhoff equations` | `M' = M x (A*M) + p x (B*p), p' = p x (A*M) with A, B symmetric 3 x 3, H = (M.A*M + p.B*p)/2, six-dimensional phase space (M, p)` |
+| 46511 | `0x53AB` | `83c33408` | `Row` | `Kirchhoff first integrals` | `H = (M.A*M + p.B*p)/2, M.p and p.p are conserved for every A, B; one more independent integral makes the flow integrable (Liouville)` |
+| 46512 | `0x53AC` | `9b321157` | `Row` | `Clebsch integrability condition` | `for diagonal A = diag(a1, a2, a3), B = diag(b1, b2, b3) the flow is integrable when (b2 - b3)/a1 + (b3 - b1)/a2 + (b1 - b2)/a3 = 0` |
+| 46513 | `0x53AD` | `5d78facd` | `Row` | `Clebsch extra integral` | `F = (M1**2 + M2**2 + M3**2)/2 + (c1*p1**2 + c2*p2**2 + c3*p3**2)/2 with a1*(c3 - c2) = b3 - b2, a2*(c1 - c3) = b1 - b3, a3*(c2 - c1) = b2 - b1 (c defined up to an additive constant, which only adds p.p)` |
+| 46514 | `0x53AE` | `a55a6dd2` | `Row` | `Kirchhoff reduction to Euler` | `with B = 0 the p-equation is passive: M' = M x (A*M), the free rigid body (Euler top) with energy M.A*M/2 and Casimir M.M` |
+| | | | | **Toda lattice in Flaschka variables (periodic, N particles)** | |
+| 46515 | `0x53AF` | `b2a57b66` | `Row` | `Flaschka map` | `a_n = (1/2)*e**((q_n - q_(n+1))/2), b_n = -p_n/2 turns H = sum p_n**2/2 + sum e**(q_n - q_(n+1)) into a_n' = a_n*(b_(n+1) - b_n), b_n' = 2*(a_n**2 - a_(n-1)**2)` |
+| 46516 | `0x53B0` | `c67024cd` | `Row` | `Toda Lax matrix` | `L = tridiagonal periodic matrix with diagonal b_n and off-diagonal a_n (corner entries a_N); L' = [B, L] with B = antisymmetric part: B_(n,n+1) = a_n, B_(n+1,n) = -a_n` |
+| 46517 | `0x53B1` | `db0b6084` | `Row` | `Toda integrals` | `tr L**k, k = 1..N, are conserved; N independent integrals in involution give Liouville integrability` |
+| 46518 | `0x53B2` | `cc388c13` | `Row` | `Toda first integrals explicitly` | `tr L = sum b_n, tr L**2 = sum b_n**2 + 2*sum a_n**2 = H/2, tr L**3 = sum b_n**3 + 3*sum a_n**2*(b_n + b_(n+1))` |
+| | | | | **Volterra and Ablowitz-Ladik lattices** | |
+| 46519 | `0x53B3` | `69177c84` | `Row` | `Volterra (Kac-van Moerbeke) lattice` | `a_n' = a_n*(a_(n+1) - a_(n-1)), periodic with N sites; conserves sum a_n and sum (a_n**2/2 + a_n*a_(n+1))` |
+| 46520 | `0x53B4` | `cd959feb` | `Row` | `Ablowitz-Ladik lattice (real reduction)` | `q_n' = (1 - q_n**2)*(q_(n+1) - q_(n-1)), periodic; conserves product (1 - q_n**2) and sum q_n*q_(n+1)` |
+| 46521 | `0x53B5` | `cc7a5b60` | `Row` | `Ablowitz-Ladik product invariant` | `d/dt ln(1 - q_n**2) = -2*q_n*(q_(n+1) - q_(n-1)); the sum over a periodic ring telescopes to zero` |
+| | | | | **Calogero-Moser and Fermi-Pasta-Ulam-Tsingou chains** | |
+| 46522 | `0x53B6` | `abd33c6a` | `Row` | `Calogero-Moser (inverse-square) system` | `H = sum p_i**2/2 + sum_(i<j) g**2/(q_i - q_j)**2; conserved: H and total momentum sum p_i` |
+| 46523 | `0x53B7` | `60ec0564` | `Row` | `Dilation integral of a degree -2 potential` | `for H = p**2/2 + V(q) with V homogeneous of degree -2: d/dt (q.p) = 2*H, so q.p - 2*H*t is constant` |
+| 46524 | `0x53B8` | `0d559840` | `Row` | `FPU-alpha chain` | `H = sum p_i**2/2 + sum (d_i**2/2 + alpha*d_i**3/3), d_i = q_(i+1) - q_i, fixed ends q_0 = q_(N+1) = 0; H conserved, q_i' = p_i` |
+| 46525 | `0x53B9` | `16ae8aeb` | `Row` | `Linear chain normal modes (fixed ends, N masses)` | `eigenvectors sin(k*pi*j/(N + 1)), j = 1..N, frequencies omega_k = 2*sin(k*pi/(2*(N + 1))), k = 1..N` |
+| | | | | **Isotropic oscillator** | |
+| 46526 | `0x53BA` | `867e7f48` | `Row` | `Fradkin tensor of the 3D isotropic oscillator` | `A_ij = p_i*p_j/2 + omega**2*q_i*q_j/2 for q'' = -omega**2*q is conserved for all i, j (six independent entries); with L = q x p gives the su(3) symmetry` |
+
+
+### Part P445 — Existence, comparison, monotone-systems and qualitative-theory theorems  (leaves 46527..46565)
+
+
+#### P445.C01 Theorem statements with their exact hypotheses (x' = f(t, x) in R**n unless stated; none is numerically checkable, all are standard textbook results)  (leaves 46527..46565, 39 leaves)
+
+| ord | pid | key | kind | expression | Statement with conditions |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Existence, uniqueness and integral inequalities** | |
+| 46527 | `0x53BB` | `4858ed74` | `Row` | `Caratheodory existence theorem` | `if f(t, x) is measurable in t, continuous in x and \|f(t, x)\| <= m(t) with m locally integrable, then x(t) = x0 + integral f(s, x(s)) ds has an absolutely continuous solution through (t0, x0), satisfying the ODE almost everywhere` |
+| 46528 | `0x53BC` | `97c79060` | `Row` | `Kamke uniqueness theorem` | `if \|f(t, x) - f(t, y)\| <= w(t, \|x - y\|) with w continuous, w(t, 0) = 0 and u = 0 the only differentiable solution of u' = w(t, u) with u(t0) = 0 and u'(t0) = 0, then solutions of x' = f(t, x) are unique` |
+| 46529 | `0x53BD` | `4017038b` | `Row` | `Gronwall inequality (integral form)` | `u(t) <= a(t) + integral(t0..t) b(s)*u(s) ds with b >= 0 implies u(t) <= a(t) + integral(t0..t) a(s)*b(s)*exp(integral(s..t) b) ds; for nondecreasing a, u(t) <= a(t)*exp(integral(t0..t) b)` |
+| 46530 | `0x53BE` | `d2957451` | `Row` | `Bihari inequality` | `u(t) <= c + integral(t0..t) b(s)*g(u(s)) ds with c > 0, b >= 0, g positive and nondecreasing implies G(u(t)) <= G(c) + integral(t0..t) b ds where G(v) = integral(c..v) dr/g(r), as long as the right side is in the range of G` |
+| 46531 | `0x53BF` | `4f55a456` | `Row` | `Alekseev nonlinear variation of constants` | `for y' = f(t, y) + g(t, y) and the solution x(t, t0, y0) of x' = f(t, x): y(t) = x(t, t0, y0) + integral(t0..t) (d x/d y0)(t, s, y(s))*g(s, y(s)) ds` |
+| 46532 | `0x53C0` | `c76d081c` | `Row` | `Scalar comparison theorem` | `if v' <= f(t, v), w' >= f(t, w) with f continuous and locally Lipschitz in the state and v(t0) <= w(t0), then v(t) <= w(t) for all t >= t0 in the common interval of existence` |
+| 46533 | `0x53C1` | `392734d0` | `Row` | `Kamke-Muller order-preservation condition` | `if f_i(t, x) is nondecreasing in each x_j, j != i (quasi-monotone), and u' <= f(t, u), v' >= f(t, v) componentwise with u(t0) <= v(t0), then u(t) <= v(t) for t >= t0` |
+| 46534 | `0x53C2` | `a8d1f7de` | `Row` | `Picard bound for the two-point problem` | `for y'' = f(x, y, y') on [a, b] with \|f_y\| <= K0, \|f_y'\| <= K1 and l = b - a: if K0*l**2/8 + K1*l/2 < 1 the problem y(a) = A, y(b) = B has exactly one solution` |
+| 46535 | `0x53C3` | `44968d26` | `Row` | `Green function bounds for Dirichlet -y''` | `the Green function of -y'' on [a, b] with Dirichlet conditions satisfies 0 <= G <= l/4 and integral \|G\| ds <= l**2/8, integral \|dG/dx\| ds <= l/2, which give the Picard bound` |
+| 46536 | `0x53C4` | `3e1747bc` | `Row` | `Massera periodicity theorem` | `if x' = f(t, x) with f T-periodic has unique solutions and x is scalar or planar (n = 1, 2) and some solution is bounded for t >= 0, then a T-periodic solution exists (false for n >= 3)` |
+| 46537 | `0x53C5` | `27f2130a` | `Row` | `Levinson (Hartman-Wintner) asymptotic theorem` | `x' = (L + R(t))*x with L = diag(l_1..l_n) constant and R integrable on [0, inf): the system has n solutions x_i(t) = (e_i + o(1))*e**(l_i*t)` |
+| | | | | **Monotone and cooperative systems** | |
+| 46538 | `0x53C6` | `4269f5a4` | `Row` | `Cooperative (Kamke) systems` | `x' = f(x) with df_i/dx_j >= 0 for i != j; the flow preserves the componentwise order and the Jacobian is a Metzler matrix` |
+| 46539 | `0x53C7` | `988536cd` | `Row` | `Perron-Frobenius for Metzler matrices` | `for irreducible Metzler A the semigroup e**(t*A) is entrywise positive, the spectral abscissa s(A) is a simple real eigenvalue with a positive eigenvector and every other eigenvalue has real part < s(A)` |
+| 46540 | `0x53C8` | `53e22cd8` | `Row` | `Hirsch generic convergence` | `for a strongly monotone flow with precompact orbits the set of initial points whose orbit converges to an equilibrium contains an open dense set` |
+| 46541 | `0x53C9` | `c15a1f99` | `Row` | `Poincare-Bendixson for 3D monotone flows` | `a compact omega-limit set of an irreducible cooperative or competitive system in R**3 that contains no equilibrium is a periodic orbit (Hirsch, Smith)` |
+| 46542 | `0x53CA` | `fddd72e3` | `Row` | `Smale competitive embedding` | `for n >= 5 any C**1 flow on the standard (n - 1)-simplex can be realised by the dynamics of an n-species competitive Lotka-Volterra system (Smale 1976)` |
+| | | | | **Planar flows, indices and limit cycles** | |
+| 46543 | `0x53CB` | `5a37fac5` | `Row` | `Poincare index additivity` | `for a Jordan curve gamma containing isolated equilibria, the index of gamma equals the sum of the indices of the enclosed equilibria; nodes, foci and centres have index +1, saddles -1` |
+| 46544 | `0x53CC` | `506eda74` | `Row` | `Index of a periodic orbit` | `a closed orbit has index +1 so it encloses equilibria of total index +1; in particular it cannot enclose only saddles` |
+| 46545 | `0x53CD` | `a451649f` | `Row` | `Peixoto theorem` | `structurally stable C**1 vector fields on a compact orientable surface form an open dense set, characterised by finitely many hyperbolic equilibria and cycles, no saddle connection, and nonwandering set made of these` |
+| 46546 | `0x53CE` | `e11d052d` | `Row` | `Andronov-Pontryagin criterion` | `a planar C**1 field on a closed disc, transverse to the boundary, is structurally stable iff all equilibria and cycles are hyperbolic and no orbit joins two saddles` |
+| 46547 | `0x53CF` | `5ed2e2b4` | `Row` | `Zhang Zhifen uniqueness of Lienard cycles` | `for x'' + f(x)*x' + g(x) = 0 with x*g(x) > 0 and f(x)/g(x) nondecreasing on x < 0 and on x > 0 (not constant near 0): at most one limit cycle, and it is stable` |
+| 46548 | `0x53D0` | `9a362e93` | `Row` | `Hilbert 16th problem lower bounds` | `H(n) is the maximal number of limit cycles of planar polynomial fields of degree n: H(2) >= 4 (Shi 1980), H(3) >= 13 (Li, Liu, Yang 2009), H(n) grows at least like n**2*ln(n) (Christopher-Lloyd 1995)` |
+| 46549 | `0x53D1` | `3d5922b6` | `Row` | `Dulac finiteness theorem` | `a planar polynomial vector field has finitely many limit cycles (Ilyashenko 1991, Ecalle 1992); no uniform bound in the degree is known` |
+| | | | | **Local structure and structural stability** | |
+| 46550 | `0x53D2` | `e8f0088e` | `Row` | `Hartman planar linearisation` | `near a hyperbolic equilibrium of a C**2 vector field in R**2 the flow is C**1 conjugate to its linearisation (Hartman 1960); in R**n only C**0 conjugacy is guaranteed (Hartman-Grobman)` |
+| 46551 | `0x53D3` | `5754fd05` | `Row` | `Shoshitaishvili reduction principle` | `near a nonhyperbolic equilibrium with centre, stable and unstable spaces of dimensions k, s, u, the flow is topologically equivalent to x_c' = g(x_c) (centre-manifold flow), x_s' = -x_s, x_u' = +x_u` |
+| 46552 | `0x53D4` | `a78ffea6` | `Row` | `Kupka-Smale theorem` | `for a residual set of C**r vector fields on a compact manifold all equilibria and periodic orbits are hyperbolic and their stable and unstable manifolds intersect transversally` |
+| 46553 | `0x53D5` | `58b6fafa` | `Row` | `Morse-Smale systems` | `finitely many hyperbolic equilibria and periodic orbits, nonwandering set equal to their union, transversal stable and unstable manifolds; they are structurally stable (Palis-Smale 1970)` |
+| 46554 | `0x53D6` | `0f8e6bb4` | `Row` | `Newhouse-Ruelle-Takens theorem` | `on the torus T**n with n >= 3 a constant quasi-periodic vector field has arbitrarily small C**2 perturbations with a strange attractor, so chaos can follow three Hopf bifurcations` |
+| | | | | **Ergodic theory of flows and attractors** | |
+| 46555 | `0x53D7` | `9fc1f348` | `Row` | `Oseledets multiplicative ergodic theorem` | `for a measure-preserving flow with a cocycle A(t, x) having integrable log norm, there are almost everywhere well-defined Lyapunov exponents l_1 > ... > l_k and an invariant measurable splitting with lim (1/t) ln \|A(t, x) v\| = l_i on the i-th subspace` |
+| 46556 | `0x53D8` | `51043dcd` | `Row` | `Ruelle inequality and Pesin formula` | `for a C**1 diffeomorphism and invariant probability mu, the entropy h(mu) <= integral sum of positive Lyapunov exponents dmu; equality holds for SRB measures of C**2 maps (Pesin formula)` |
+| 46557 | `0x53D9` | `ae8f5b30` | `Row` | `Takens delay-embedding theorem` | `for a compact m-dimensional manifold, a generic C**2 flow and observable h, the delay map x -> (h(x), h(phi_tau x), ..., h(phi_(2*m*tau) x)) is an embedding, using 2*m + 1 coordinates` |
+| 46558 | `0x53DA` | `682d827d` | `Row` | `Tucker theorem on the Lorenz attractor` | `for sigma = 10, r = 28, b = 8/3 the Lorenz flow supports an attractor with the geometric Lorenz structure (robust, with an SRB measure; computer-assisted proof, 2002), settling Smale's 14th problem` |
+| | | | | **Lyapunov theory and converse theorems** | |
+| 46559 | `0x53DB` | `5f666754` | `Row` | `Massera-Kurzweil converse theorem` | `for locally Lipschitz f with f(0) = 0, uniform asymptotic stability of 0 gives a smooth Lyapunov function V with V' negative definite` |
+| 46560 | `0x53DC` | `6e46c9c9` | `Row` | `Converse theorem for exponential stability` | `if x = 0 is exponentially stable for C**1 f on a ball, there is V with c1*\|x\|**2 <= V <= c2*\|x\|**2, V' <= -c3*\|x\|**2 and \|grad V\| <= c4*\|x\|` |
+| 46561 | `0x53DD` | `4ce9015f` | `Row` | `Lyapunov instability theorem` | `if V is C**1 with V(0) = 0, V' positive definite near 0 and V takes positive values arbitrarily near 0, then x = 0 is unstable` |
+| | | | | **Averaging and rotation theory** | |
+| 46562 | `0x53DE` | `0f603709` | `Row` | `Bogoliubov-Krylov averaging theorem` | `for x' = eps*f(t, x) with f T-periodic and Lipschitz, the solution and the solution y of the averaged system y' = eps*(1/T)*integral(0..T) f(s, y) ds with equal data differ by O(eps) on time intervals of length O(1/eps)` |
+| 46563 | `0x53DF` | `c223277d` | `Row` | `Poincare rotation number` | `for an orientation-preserving circle homeomorphism with lift F, rho = lim F**n(x)/n mod 1 exists independent of x; rho is rational iff there is a periodic orbit` |
+| 46564 | `0x53E0` | `540ee81e` | `Row` | `Denjoy theorem` | `a C**1 circle diffeomorphism with derivative of bounded variation and irrational rotation number rho is topologically conjugate to the rotation by rho; there are C**1 counterexamples with a Cantor minimal set` |
+| 46565 | `0x53E1` | `74fdb71b` | `Row` | `Critical circle map staircase` | `at K = 1 the sine circle map has mode-locked intervals of full measure; the complement of the locked set has Hausdorff dimension about 0.870 (Jensen-Bak-Bohr)` |
+
+
+### Part P446 — Mathieu characteristic values to high order, band structure, large-q asymptotics, Meissner and Dirac-comb discriminants  (leaves 46566..46591)
+
+
+#### P446.C01 Mathieu equation y'' + (a - 2*q*cos(2*x))*y = 0, q real; characteristic values a_n(q) (even solutions ce_n) and b_n(q) (odd solutions se_n); series verified against truncated Fourier-matrix eigenvalues with error scaling of the first omitted order  (leaves 46566..46591, 26 leaves)
+
+| ord | pid | key | kind | expression | Expansion, relation or condition |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Small-q power series of characteristic values** | |
+| 46566 | `0x53E2` | `d73eb333` | `Row` | `a_0(q)` | `-q**2/2 + 7*q**4/128 - 29*q**6/2304 + 68687*q**8/18874368 + O(q**10)` |
+| 46567 | `0x53E3` | `22f2e8fe` | `Row` | `a_1(q)` | `1 + q - q**2/8 - q**3/64 - q**4/1536 + 11*q**5/36864 + 49*q**6/589824 + 55*q**7/9437184 + O(q**8)` |
+| 46568 | `0x53E4` | `277b0239` | `Row` | `b_1(q)` | `1 - q - q**2/8 + q**3/64 - q**4/1536 - 11*q**5/36864 + 49*q**6/589824 - 55*q**7/9437184 + O(q**8)` |
+| 46569 | `0x53E5` | `26020145` | `Row` | `a_2(q)` | `4 + 5*q**2/12 - 763*q**4/13824 + 1002401*q**6/79626240 + O(q**8)` |
+| 46570 | `0x53E6` | `6f666b62` | `Row` | `b_2(q)` | `4 - q**2/12 + 5*q**4/13824 - 289*q**6/79626240 + O(q**8)` |
+| 46571 | `0x53E7` | `eca93850` | `Row` | `a_3(q)` | `9 + q**2/16 + q**3/64 + 13*q**4/20480 - 5*q**5/16384 + O(q**6)` |
+| 46572 | `0x53E8` | `be9c0a77` | `Row` | `b_3(q)` | `9 + q**2/16 - q**3/64 + 13*q**4/20480 + 5*q**5/16384 + O(q**6)` |
+| 46573 | `0x53E9` | `fca0ccbf` | `Row` | `mean of a_r and b_r, r >= 3` | `(a_r + b_r)/2 = r**2 + q**2/(2*(r**2 - 1)) + (5*r**2 + 7)*q**4/(32*(r**2 - 1)**3*(r**2 - 4)) + O(q**6)` |
+| 46574 | `0x53EA` | `088e8205` | `Row` | `splitting a_r - b_r` | `a_r(q) - b_r(q) = q**r/(2**(2*r - 3)*((r - 1)!)**2) + O(q**(r + 2)), r >= 1 (width of the r-th instability tongue; r = 1 gives 2*q)` |
+| 46575 | `0x53EB` | `174c1c60` | `Row` | `values at q = 0` | `a_n(0) = b_n(0) = n**2 (cos(n*x) and sin(n*x)), a_0(0) = 0` |
+| | | | | **Symmetries, ordering and stability** | |
+| 46576 | `0x53EC` | `9287d72a` | `Row` | `reflection q -> -q` | `a_(2n)(-q) = a_(2n)(q), b_(2n+2)(-q) = b_(2n+2)(q), a_(2n+1)(-q) = b_(2n+1)(q)` |
+| 46577 | `0x53ED` | `d6e0c8c9` | `Row` | `ordering for q > 0` | `a_0 < b_1 < a_1 < b_2 < a_2 < b_3 < a_3 < ... (strictly increasing in this interleaved order)` |
+| 46578 | `0x53EE` | `ac9cd01c` | `Row` | `stability bands` | `for q > 0 solutions are bounded for a_n(q) < a < b_(n+1)(q) (n >= 0) and for a < a_0(q) they are unbounded; unbounded again for b_n(q) < a < a_n(q) (tongue n >= 1)` |
+| 46579 | `0x53EF` | `6c9f9439` | `Row` | `first tongue` | `b_1(q) < a < a_1(q) i.e. 1 - q - q**2/8 + ... < a < 1 + q - q**2/8 + ...; width 2*q to first order` |
+| | | | | **Three-term Fourier recurrences** | |
+| 46580 | `0x53F0` | `64795601` | `Row` | `ce_(2n), y = sum A_(2k) cos(2*k*x)` | `a*A_0 = q*A_2; (a - 4)*A_2 = q*(2*A_0 + A_4); (a - 4*k**2)*A_(2k) = q*(A_(2k-2) + A_(2k+2)) for k >= 2` |
+| 46581 | `0x53F1` | `7a30e646` | `Row` | `se_(2n+2), y = sum B_(2k) sin(2*k*x)` | `(a - 4)*B_2 = q*B_4; (a - 4*k**2)*B_(2k) = q*(B_(2k-2) + B_(2k+2)) for k >= 2` |
+| 46582 | `0x53F2` | `6db76dd2` | `Row` | `ce_(2n+1), y = sum A_(2k+1) cos((2*k + 1)*x)` | `(a - 1 - q)*A_1 = q*A_3; (a - (2*k + 1)**2)*A_(2k+1) = q*(A_(2k-1) + A_(2k+3)) for k >= 1` |
+| 46583 | `0x53F3` | `e66d22b2` | `Row` | `se_(2n+1), y = sum B_(2k+1) sin((2*k + 1)*x)` | `(a - 1 + q)*B_1 = q*B_3; (a - (2*k + 1)**2)*B_(2k+1) = q*(B_(2k-1) + B_(2k+3)) for k >= 1` |
+| 46584 | `0x53F4` | `396106e3` | `Row` | `leading ce_0 profile` | `ce_0(x, q) proportional to 1 - (q/2)*cos(2*x) + O(q**2) since A_2/A_0 = a_0/q = -q/2 + O(q**3)` |
+| 46585 | `0x53F5` | `c44c2807` | `Row` | `normalisation` | `integral(0..2*pi) ce_n(x, q)**2 dx = integral(0..2*pi) se_n(x, q)**2 dx = pi (DLMF convention), with ce_n, se_n of period 2*pi and the parity ce_n(x + pi) = (-1)**n*ce_n(x)` |
+| | | | | **Large-q asymptotics (DLMF 28.8)** | |
+| 46586 | `0x53F6` | `accbfebf` | `Row` | `a_m and b_(m+1) for q = h**2 -> +inf, s = 2*m + 1` | `a_m(h**2) ~ b_(m+1)(h**2) ~ -2*h**2 + 2*s*h - (s**2 + 1)/8 - (s**3 + 3*s)/(128*h) - (5*s**4 + 34*s**2 + 9)/(4096*h**2) + O(h**(-3))` |
+| 46587 | `0x53F7` | `be46986a` | `Row` | `exponentially small splitting` | `a_m(h**2) - b_(m+1)(h**2) is exponentially small in h for fixed m (the lowest bands are the harmonic-oscillator levels of the cosine well)` |
+| 46588 | `0x53F8` | `63a9d05d` | `Row` | `well picture` | `near x = 0 the potential -2*q*cos(2*x) is the oscillator -2*q + 4*q*x**2, level spacing 4*sqrt(q) between a_m and a_(m+1): a_(m+1) - a_m ~ 4*h` |
+| | | | | **Piecewise-constant and delta-comb Hill equations** | |
+| 46589 | `0x53F9` | `736f030f` | `Row` | `Meissner equation y'' + w1**2*y = 0 on the first half period T/2, w2**2 on the second` | `Hill discriminant Delta = 2*cos(w1*T/2)*cos(w2*T/2) - (w1/w2 + w2/w1)*sin(w1*T/2)*sin(w2*T/2); stable iff \|Delta\| < 2, monodromy has determinant 1` |
+| 46590 | `0x53FA` | `c2a8742a` | `Row` | `Kronig-Penney-Dirac comb y'' + (E - g*sum_n delta(x - n*a))*y = 0, E = k**2` | `Delta = 2*cos(k*a) - (g/k)*sin(k*a); allowed (stable) bands \|2*cos(k*a) - (g/k)*sin(k*a)\| <= 2, Bloch phase cos(theta) = Delta/2` |
+| 46591 | `0x53FB` | `b7542614` | `Row` | `Meissner band edges` | `Delta = +2 gives periodic and Delta = -2 antiperiodic eigenfunctions; for w1 = w2 the discriminant reduces to 2*cos(w*T)` |
+
+
+### Part P447 — Geometric and applied first-order ODEs: curves defined by tangent properties, orthogonal trajectories, pursuit, tractrix, adsorption, innovation diffusion, replicator flows  (leaves 46592..46608)
+
+
+#### P447.C01 Curves and models with closed-form solutions (explicit solutions substituted numerically; orthogonality checked from gradients; a, k, p, q parameters)  (leaves 46592..46608, 17 leaves)
+
+| ord | pid | key | kind | expression | Solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Curves defined by subtangent, subnormal, normal and tangent lengths** | |
+| 46592 | `0x53FC` | `b01139b5` | `Row` | `y/y' = a (constant subtangent)` | `y = C*e**(x/a)` |
+| 46593 | `0x53FD` | `cd60c140` | `Row` | `y*y' = a (constant subnormal)` | `y**2 = 2*a*x + C ; y = sqrt(2*a*x + C) (parabolas with axis the x-axis)` |
+| 46594 | `0x53FE` | `1815efc1` | `Row` | `y*sqrt(1 + y'**2) = a (constant normal length)` | `(x - C)**2 + y**2 = a**2 (circles centred on the x-axis)` |
+| 46595 | `0x53FF` | `6ad1d425` | `Row` | `y*sqrt(1 + y'**2)/y' = -a (constant tangent length)` | `tractrix: x = C + a*ln((a + sqrt(a**2 - y**2))/y) - sqrt(a**2 - y**2) ; y' = -y/sqrt(a**2 - y**2)` |
+| 46596 | `0x5400` | `986e0c91` | `Row` | `r' = r*cot(alpha) (constant angle between radius vector and tangent)` | `r = C*e**(theta*cot(alpha)) (equiangular logarithmic spiral)` |
+| 46597 | `0x5401` | `7d7cd4dc` | `Row` | `x*y'' = lam*sqrt(1 + y'**2) (Bouguer pursuit curve with y(a) = 0, y'(a) = 0, lam = speed of target / speed of pursuer, lam != 1)` | `y = (a/2)*((x/a)**(1 + lam)/(1 + lam) - (x/a)**(1 - lam)/(1 - lam)) + a*lam/(1 - lam**2)` |
+| 46598 | `0x5402` | `91dbb458` | `Row` | `x*y'' = sqrt(1 + y'**2) (pursuit with equal speeds, y(a) = 0, y'(a) = 0)` | `y = (a/4)*((x/a)**2 - 1) - (a/2)*ln(x/a)` |
+| | | | | **Orthogonal trajectories (checked: grad F . grad G = 0 on the whole plane)** | |
+| 46599 | `0x5403` | `58a76640` | `Row` | `family y = C*x**2` | `orthogonal family x**2 + 2*y**2 = K` |
+| 46600 | `0x5404` | `a31d1716` | `Row` | `family x*y = C` | `orthogonal family x**2 - y**2 = K` |
+| 46601 | `0x5405` | `50661c4b` | `Row` | `family x**2 + y**2 = 2*C*x (circles through the origin on the x-axis)` | `orthogonal family x**2 + y**2 = 2*K*y` |
+| 46602 | `0x5406` | `a0575a97` | `Row` | `family y = C*e**x` | `orthogonal family y**2 + 2*x = K` |
+| 46603 | `0x5407` | `87f198bc` | `Row` | `family y = C*x**n (power curves)` | `orthogonal family x**2 + n*y**2 = K` |
+| 46604 | `0x5408` | `82cee6dc` | `Row` | `family y**2 = 4*C*x (parabolas)` | `orthogonal family 2*x**2 + y**2 = K` |
+| 46605 | `0x5409` | `c17a2c27` | `Row` | `family r = C*(1 + cos(theta)) (cardioids)` | `orthogonal family r = K*(1 - cos(theta))` |
+| 46606 | `0x540A` | `e1f59b76` | `Row` | `family r**2 = C*cos(2*theta) (lemniscates)` | `orthogonal family r**2 = K*sin(2*theta)` |
+| | | | | **Adsorption, innovation diffusion and replicator dynamics** | |
+| 46607 | `0x540B` | `4ee3de5f` | `Row` | `theta' = ka*p*(1 - theta) - kd*theta (Langmuir adsorption kinetics in time t)` | `theta(t) = theta_eq + (theta0 - theta_eq)*e**(-(ka*p + kd)*t), theta_eq = ka*p/(ka*p + kd)` |
+| 46608 | `0x540C` | `8fec0f3b` | `Row` | `F' = (p + q*F)*(1 - F) (Bass diffusion model with F(0) = 0)` | `F(t) = (1 - e**(-(p + q)*t))/(1 + (q/p)*e**(-(p + q)*t)) ; adoption rate peaks at t* = ln(q/p)/(p + q), q > p` |
+
+
+### Part P448 — Travelling-wave and soliton ODE reductions of named evolution equations with exact profiles and conserved integrals  (leaves 46609..46627)
+
+
+#### P448.C01 Travelling waves u(x, t) = f(x - c*t) of named equations reduce to ODEs for f(xi); the profile is substituted back numerically (xi is written as x; c wave speed, decaying or kink boundary conditions as stated)  (leaves 46609..46627, 19 leaves)
+
+| ord | pid | key | kind | expression | Exact profile and integrals |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Korteweg-de Vries family** | |
+| 46609 | `0x540D` | `40c006f4` | `Row` | `f'' = c*f - 3*f**2 (KdV u_t + 6*u*u_x + u_xxx = 0, decaying, c > 0)` | `f = (c/2)/cosh(sqrt(c)*x/2)**2 ; (one-soliton; amplitude c/2, width 2/sqrt(c))` |
+| 46610 | `0x540E` | `3ae24601` | `Row` | `f'' = c*f - 2*f**3 (modified KdV u_t + 6*u**2*u_x + u_xxx = 0, decaying, c > 0)` | `f = sqrt(c)/cosh(sqrt(c)*x)` |
+| 46611 | `0x540F` | `146bd577` | `Row` | `f'' = c*f - f**2/2 (generalised KdV u_t + u*u_x + u_xxx = 0 (p = 1))` | `f = 3*c/cosh(sqrt(c)*x/2)**2` |
+| 46612 | `0x5410` | `e4c4018a` | `Row` | `f'' = c*f - f**3/3 (generalised KdV u_t + u**2*u_x + u_xxx = 0 (p = 2))` | `f = sqrt(6*c)/cosh(sqrt(c)*x)` |
+| 46613 | `0x5411` | `37f857da` | `Row` | `f'' = c*f - f**4/4 (generalised KdV u_t + u**3*u_x + u_xxx = 0 (p = 3))` | `f = (10*c)**(1/3)/cosh(3*sqrt(c)*x/2)**(2/3) ; (family p: f = ((p + 1)*(p + 2)*c/2)**(1/p)*sech(p*sqrt(c)*x/2)**(2/p))` |
+| 46614 | `0x5412` | `f6f95d67` | `Row` | `-c*f + f**2 + 2*f*f'' + 2*f'**2 = 0 (Rosenau-Hyman compacton K(2,2): u_t + (u**2)_x + (u**2)_xxx = 0)` | `f = (4*c/3)*cos(x/4)**2 ; for \|x\| <= 2*pi, f = 0 outside (compact support, width 4*pi independent of c)` |
+| | | | | **Burgers, Fisher-KPP, Nagumo and Zeldovich fronts** | |
+| 46615 | `0x5413` | `a9ae63fc` | `Row` | `nu*f' = f**2/2 - c*f + (c**2 - A**2)/2 (Burgers u_t + u*u_x = nu*u_xx, first integral, f -> c +- A at +-infinity)` | `f = c - A*tanh(A*x/(2*nu)) ; (viscous shock of width 2*nu/A, speed c = mean of the states)` |
+| 46616 | `0x5414` | `09d508e0` | `Row` | `f'' + c*f' + f*(1 - f) = 0 (Fisher-KPP u_t = u_xx + u*(1 - u), exact front at c = 5/sqrt(6) (Ablowitz-Zeppetella))` | `f = 1/(1 + e**(x/sqrt(6)))**2 with c = 5/sqrt(6) = 2.0412 > 2 (the minimal speed 2 front is not elementary)` |
+| 46617 | `0x5415` | `ee35210d` | `Row` | `f'' + c*f' + f*(1 - f)*(f - a) = 0 (Nagumo (Zeldovich-Frank-Kamenetskii) u_t = u_xx + u*(1 - u)*(u - a), 0 < a < 1)` | `f = 1/(1 + e**(x/sqrt(2))) with c = (1 - 2*a)/sqrt(2) (front moves right if a < 1/2)` |
+| 46618 | `0x5416` | `6bcd198f` | `Row` | `f'' + c*f' + f**2*(1 - f) = 0 (Zeldovich u_t = u_xx + u**2*(1 - u))` | `f = 1/(1 + e**(x/sqrt(2))) with c = 1/sqrt(2)` |
+| | | | | **Kinks and solitons of Klein-Gordon and Schrodinger type** | |
+| 46619 | `0x5417` | `5c438a64` | `Row` | `f'' = gam**2*sin(f) (sine-Gordon u_tt - u_xx + sin(u) = 0, gam = 1/sqrt(1 - v**2), speed v < 1)` | `f = 4*atan(e**(gam*x)) ; (kink from 0 to 2*pi; antikink with the opposite sign)` |
+| 46620 | `0x5418` | `d1ca7072` | `Row` | `f'' = f**3 - f (phi**4 kink u_tt - u_xx = u - u**3 at rest)` | `f = tanh(x/sqrt(2))` |
+| 46621 | `0x5419` | `1971ecea` | `Row` | `f'' = 2*w*f - 2*f**3 (NLS i*psi_t + psi_xx/2 + abs(psi)**2*psi = 0 bright soliton psi = f*e**(i*w*t))` | `f = sqrt(2*w)/cosh(sqrt(2*w)*x)` |
+| 46622 | `0x541A` | `3cb66ddc` | `Row` | `f'' = 2*f**3 - 2*mu*f (defocusing NLS i*psi_t + psi_xx/2 - abs(psi)**2*psi = 0 dark soliton psi = f*e**(-i*mu*t))` | `f = sqrt(mu)*tanh(sqrt(mu)*x)` |
+| | | | | **Conserved integrals of the profiles (quadrature)** | |
+| 46623 | `0x541B` | `ef5a1329` | `Row` | `KdV soliton f = (c/2)*sech(sqrt(c)*x/2)**2` | `integral f dx = 2*sqrt(c) (mass)` |
+| 46624 | `0x541C` | `bf6070da` | `Row` | `KdV soliton f = (c/2)*sech(sqrt(c)*x/2)**2 (second integral)` | `integral f**2 dx = 2*c**(3/2)/3` |
+| 46625 | `0x541D` | `75389526` | `Row` | `phi**4 kink f = tanh(x/sqrt(2))` | `energy integral (f'**2/2 + (1 - f**2)**2/4) dx = 2*sqrt(2)/3` |
+| 46626 | `0x541E` | `f7cf4e43` | `Row` | `sine-Gordon kink at rest f = 4*atan(e**x)` | `energy integral (f'**2/2 + 1 - cos(f)) dx = 8` |
+| 46627 | `0x541F` | `45a571cb` | `Row` | `NLS bright soliton f = sqrt(2*w)*sech(sqrt(2*w)*x)` | `norm integral f**2 dx = 2*sqrt(2*w)` |
+
+
+### Part P449 — Higher-order constant-coefficient and Euler equations, resonance and variation-of-parameters particular solutions  (leaves 46628..46663)
+
+
+#### P449.C01 Instances with explicit solutions (c1..c4 arbitrary constants; derivatives y', y'', y''', y'''' with respect to x)  (leaves 46628..46663, 36 leaves)
+
+| ord | pid | key | kind | expression | General or particular solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Third- and fourth-order constant-coefficient equations with complex or repeated roots** | |
+| 46628 | `0x5420` | `051cb898` | `Row` | `y''' - y = 0` | `y = C1*e**x + e**(-x/2)*(C2*cos(sqrt(3)*x/2) + C3*sin(sqrt(3)*x/2))` |
+| 46629 | `0x5421` | `7cbe950a` | `Row` | `y''' + y = 0` | `y = C1*e**(-x) + e**(x/2)*(C2*cos(sqrt(3)*x/2) + C3*sin(sqrt(3)*x/2))` |
+| 46630 | `0x5422` | `ca561b0f` | `Row` | `y''' - 3*y'' + 3*y' - y = 0` | `y = e**x*(C1 + C2*x + C3*x**2)` |
+| 46631 | `0x5423` | `93f31f90` | `Row` | `y''' + 3*y'' + 3*y' + y = e**(-x)` | `y = e**(-x)*(C1 + C2*x + C3*x**2 + x**3/6)` |
+| 46632 | `0x5424` | `08b47e57` | `Row` | `y'''' + 4*y = 0` | `y = e**x*(C1*cos(x) + C2*sin(x)) + e**(-x)*(C3*cos(x) + C4*sin(x))` |
+| 46633 | `0x5425` | `0e4e190d` | `Row` | `y'''' + y = 0` | `y = e**(x/sqrt(2))*(C1*cos(x/sqrt(2)) + C2*sin(x/sqrt(2))) + e**(-x/sqrt(2))*(C3*cos(x/sqrt(2)) + C4*sin(x/sqrt(2)))` |
+| 46634 | `0x5426` | `34aa774f` | `Row` | `y'''' - y = 0` | `y = C1*e**x + C2*e**(-x) + C3*cos(x) + C4*sin(x)` |
+| 46635 | `0x5427` | `3bf54c50` | `Row` | `y'''' - k**4*y = 0 (Euler-Bernoulli beam modes)` | `y = C1*cos(k*x) + C2*sin(k*x) + C3*cosh(k*x) + C4*sinh(k*x)` |
+| 46636 | `0x5428` | `0453747f` | `Row` | `y'''' + 2*y'' + y = 0` | `y = (C1 + C2*x)*cos(x) + (C3 + C4*x)*sin(x)` |
+| 46637 | `0x5429` | `33e078a5` | `Row` | `y'''' - 2*y'' + y = 0` | `y = (C1 + C2*x)*e**x + (C3 + C4*x)*e**(-x)` |
+| 46638 | `0x542A` | `3b7d85a0` | `Row` | `y'''' + 5*y'' + 4*y = 0` | `y = C1*cos(x) + C2*sin(x) + C3*cos(2*x) + C4*sin(2*x)` |
+| 46639 | `0x542B` | `e186f526` | `Row` | `y'''' - 5*y'' + 4*y = 0` | `y = C1*e**x + C2*e**(-x) + C3*e**(2*x) + C4*e**(-2*x)` |
+| 46640 | `0x542C` | `31e7af94` | `Row` | `y''' - 3*y' - 2*y = 0` | `y = (C1 + C2*x)*e**(-x) + C3*e**(2*x)` |
+| 46641 | `0x542D` | `c183b25b` | `Row` | `y''' - y'' + y' - y = 0` | `y = C1*e**x + C2*cos(x) + C3*sin(x)` |
+| 46642 | `0x542E` | `486ad0fb` | `Row` | `y''' + y'' + y' + y = 0` | `y = C1*e**(-x) + C2*cos(x) + C3*sin(x)` |
+| | | | | **Euler-Cauchy equations of third and fourth order (y = x**r, ln(x) for repeated roots)** | |
+| 46643 | `0x542F` | `7dce43fe` | `Row` | `x**3*y''' = 6*y` | `y = C1*x**3 + C2*cos(sqrt(2)*ln(x)) + C3*sin(sqrt(2)*ln(x)) ; x > 0` |
+| 46644 | `0x5430` | `f4c0f8fd` | `Row` | `x**3*y''' + 3*x**2*y'' + x*y' = 0` | `y = C1 + C2*ln(x) + C3*ln(x)**2 ; x > 0` |
+| 46645 | `0x5431` | `9f555d19` | `Row` | `x**3*y''' - 3*x**2*y'' + 6*x*y' - 6*y = 0` | `y = x*(C1 + C2*x + C3*x**2)` |
+| 46646 | `0x5432` | `33a7098f` | `Row` | `x**4*y'''' + 6*x**3*y''' + 7*x**2*y'' + x*y' - y = 0` | `y = C1*x + C2/x + C3*cos(ln(x)) + C4*sin(ln(x)) ; x > 0` |
+| 46647 | `0x5433` | `af0f1f63` | `Row` | `x**2*y'' + 3*x*y' + y = 0` | `y = (C1 + C2*ln(x))/x ; x > 0` |
+| 46648 | `0x5434` | `10bee5a4` | `Row` | `x**2*y'' + x*y' + 4*y = 0` | `y = C1*cos(2*ln(x)) + C2*sin(2*ln(x)) ; x > 0` |
+| 46649 | `0x5435` | `ce46ecfc` | `Row` | `x**2*y'' - 3*x*y' + 5*y = x**2 (resonant Euler forcing)` | `y = x**2*(C1*cos(ln(x)) + C2*sin(ln(x)) + 1) ; x > 0` |
+| 46650 | `0x5436` | `61640b61` | `Row` | `(2*x + 1)**2*y'' - 2*(2*x + 1)*y' - 12*y = 0` | `y = C1*(2*x + 1)**3 + C2/(2*x + 1) ; 2*x + 1 > 0 (Legendre-type Euler equation in 2*x + 1)` |
+| | | | | **Resonance and undetermined coefficients** | |
+| 46651 | `0x5437` | `4de1c854` | `Row` | `y'' + w**2*y = cos(w*x) (resonance)` | `y = C1*cos(w*x) + C2*sin(w*x) + x*sin(w*x)/(2*w)` |
+| 46652 | `0x5438` | `a6579216` | `Row` | `y'' + 2*y' + y = e**(-x) (double-root resonance)` | `y = (C1 + C2*x + x**2/2)*e**(-x)` |
+| 46653 | `0x5439` | `f480cebc` | `Row` | `y'' - 3*y' + 2*y = e**x (simple-root resonance)` | `y = C1*e**x + C2*e**(2*x) - x*e**x` |
+| 46654 | `0x543A` | `0901089d` | `Row` | `y'' + 4*y = x*sin(2*x) (polynomial times resonant sinusoid)` | `y = C1*cos(2*x) + C2*sin(2*x) - x**2*cos(2*x)/8 + x*sin(2*x)/16` |
+| 46655 | `0x543B` | `f3719fd8` | `Row` | `y'' - y = x*e**x` | `y = C1*e**x + C2*e**(-x) + e**x*(x**2/4 - x/4)` |
+| 46656 | `0x543C` | `62d97b81` | `Row` | `y'' + y = x*cos(x)` | `y = C1*cos(x) + C2*sin(x) + x**2*sin(x)/4 + x*cos(x)/4` |
+| | | | | **Variation of parameters with non-elementary forcing** | |
+| 46657 | `0x543D` | `ea1f2dc7` | `Row` | `y'' + y = tan(x)` | `y = C1*cos(x) + C2*sin(x) - cos(x)*ln(1/cos(x) + tan(x)) ; \|x\| < pi/2` |
+| 46658 | `0x543E` | `f19ba9af` | `Row` | `y'' + y = 1/cos(x)` | `y = C1*cos(x) + C2*sin(x) + cos(x)*ln(cos(x)) + x*sin(x) ; \|x\| < pi/2` |
+| 46659 | `0x543F` | `5ba07fd4` | `Row` | `y'' + y = 1/sin(x)` | `y = C1*cos(x) + C2*sin(x) - x*cos(x) + sin(x)*ln(sin(x)) ; 0 < x < pi` |
+| 46660 | `0x5440` | `31b7d74a` | `Row` | `y'' - 2*y' + y = e**x/x` | `y = (C1 + C2*x)*e**x + x*e**x*ln(x) - x*e**x ; x > 0` |
+| 46661 | `0x5441` | `ce0a3136` | `Row` | `y'' + 2*y' + y = e**(-x)*ln(x)` | `y = (C1 + C2*x)*e**(-x) + e**(-x)*(x**2*ln(x)/2 - 3*x**2/4) ; x > 0` |
+| 46662 | `0x5442` | `1587bf2c` | `Row` | `y'' - 2*y' + 2*y = e**x/cos(x)` | `y = e**x*(C1*cos(x) + C2*sin(x) + cos(x)*ln(cos(x)) + x*sin(x)) ; \|x\| < pi/2` |
+| 46663 | `0x5443` | `54d71014` | `Row` | `y'' + y = 1/cos(x)**3` | `y = C1*cos(x) + C2*sin(x) + 1/(2*cos(x)) ; \|x\| < pi/2` |
+
+
+### Part P450 — Numerical methods IV: theta-methods, modified equations, Pade stability functions, Ssp and Merson schemes, Tr-BDF2, Newmark, Bch and splitting error terms (all checked numerically)  (leaves 46664..46703)
+
+
+#### P450.C01 Test equation y' = lambda*y, z = h*lambda; R(z) stability function; orders from convergence rates or exact Taylor matching of Pade tables; unchecked claims are marked in the report  (leaves 46664..46703, 40 leaves)
+
+| ord | pid | key | kind | expression | Formula, order or stability property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Theta-methods** | |
+| 46664 | `0x5444` | `0da8a35f` | `Row` | `theta-method` | `y_(n+1) = y_n + h*((1 - theta)*f(y_n) + theta*f(y_(n+1))): theta = 0 explicit Euler, 1/2 trapezoidal rule, 1 implicit Euler` |
+| 46665 | `0x5445` | `bdc6760a` | `Row` | `theta-method stability function` | `R(z) = (1 + (1 - theta)*z)/(1 - theta*z)` |
+| 46666 | `0x5446` | `37a7ca31` | `Row` | `theta-method order` | `order 2 only for theta = 1/2 (local error -h**3*y'''/12 for the trapezoidal rule), order 1 otherwise (local error (1/2 - theta)*h**2*y'')` |
+| 46667 | `0x5447` | `491f82b8` | `Row` | `theta-method A-stability` | `A-stable iff theta >= 1/2; for theta < 1/2 the real stability interval is -2/(1 - 2*theta) <= z <= 0` |
+| 46668 | `0x5448` | `47a90d47` | `Row` | `theta-method L-stability` | `L-stable (R(-inf) = 0) only for theta = 1; for theta = 1/2, R(-inf) = -1 (no damping of stiff modes)` |
+| | | | | **Modified equations (backward error analysis) for y' = lambda*y** | |
+| 46669 | `0x5449` | `f15d2f6b` | `Row` | `explicit Euler, modified equation` | `numerical solution is exact for y' = (ln(1 + h*lambda)/h)*y = lambda*(1 - h*lambda/2 + (h*lambda)**2/3 - ...)*y, i.e. f~ = f - (h/2)*f'*f + (h**2/3)*f'**2*f + ... for linear f` |
+| 46670 | `0x544A` | `c808223c` | `Row` | `implicit Euler, modified equation` | `modified vector field lambda*(1 + h*lambda/2 + (h*lambda)**2/3 + ...), f~ = f + (h/2)*f'*f + ...` |
+| 46671 | `0x544B` | `2e42639f` | `Row` | `trapezoidal and implicit midpoint rules` | `modified vector field lambda*(1 + (h*lambda)**2/12 + ...): second-order, with leading error term +h**2*f**3/12 (linear case)` |
+| 46672 | `0x544C` | `a0fb365f` | `Row` | `general modified-equation recipe` | `for a method of order p the modified field is f~ = f + h**p*f_p + ..., y~' = f~(y~) is satisfied to all orders by the numerical solution (formal series)` |
+| | | | | **Conserved quantities of simple geometric integrators for q'' = -q** | |
+| 46673 | `0x544D` | `5eff293d` | `Row` | `symplectic Euler p_(n+1) = p_n - h*q_n, q_(n+1) = q_n + h*p_(n+1)` | `conserves exactly p**2 + q**2 - h*p*q (a modified energy; the true energy oscillates at O(h))` |
+| 46674 | `0x544E` | `b914f704` | `Row` | `Stormer-Verlet in kick-drift-kick form` | `p_half = p - h*q/2, q_new = q + h*p_half, p_new = p_half - h*q_new/2 conserves exactly p**2 + (1 - h**2/4)*q**2` |
+| 46675 | `0x544F` | `c4bd3726` | `Row` | `leapfrog stability for q'' = -w**2*q` | `trace of the one-step map is 2 - (h*w)**2; bounded iff \|h*w\| < 2` |
+| | | | | **Strong-stability-preserving and error-controlled Runge-Kutta** | |
+| 46676 | `0x5450` | `2888fc58` | `Row` | `SSPRK(3,3) of Shu and Osher` | `u1 = u + h*F(u), u2 = (3/4)*u + (1/4)*(u1 + h*F(u1)), u_new = (1/3)*u + (2/3)*(u2 + h*F(u2)); third order, stability function 1 + z + z**2/2 + z**3/6, SSP coefficient 1` |
+| 46677 | `0x5451` | `85f221f9` | `Row` | `Merson's method (5 stages, order 4)` | `k1 = f(y), k2 = f(y + h*k1/3), k3 = f(y + h*(k1 + k2)/6), k4 = f(y + h*(k1 + 3*k3)/8), k5 = f(y + h*(k1 - 3*k3 + 4*k4)/2), y_new = y + h*(k1 + 4*k4 + k5)/6` |
+| 46678 | `0x5452` | `a547dee3` | `Row` | `Merson error estimate` | `E = h*(2*k1 - 9*k3 + 8*k4 - k5)/30; for y' = y it equals -h**5/720, the leading local error term, and is accurate only for linear problems` |
+| 46679 | `0x5453` | `57bd83f8` | `Row` | `Merson stability function` | `R(z) = 1 + z + z**2/2 + z**3/6 + z**4/24 + z**5/144` |
+| | | | | **TR-BDF2 (Bank et al.) with gamma = 2 - sqrt(2)** | |
+| 46680 | `0x5454` | `bd5e707b` | `Row` | `TR-BDF2 scheme` | `stage y* = y_n + (gamma*h/2)*(f_n + f*) (trapezoidal rule to t_n + gamma*h), then y_(n+1) = y*/(gamma*(2 - gamma)) - (1 - gamma)**2*y_n/(gamma*(2 - gamma)) + ((1 - gamma)/(2 - gamma))*h*f_(n+1) (BDF2)` |
+| 46681 | `0x5455` | `7144f347` | `Row` | `TR-BDF2 stability function` | `R(z) = (a*(1 + gamma*z/2)/(1 - gamma*z/2) + b)/(1 - c*z), a = 1/(gamma*(2 - gamma)), b = -(1 - gamma)**2/(gamma*(2 - gamma)), c = (1 - gamma)/(2 - gamma)` |
+| 46682 | `0x5456` | `6c9b4df1` | `Row` | `TR-BDF2 properties` | `second order (R(z) - e**z = O(z**3)), L-stable: R(z) ~ (2 + 2*sqrt(2))/z -> 0 as z -> -inf (stiff damping)` |
+| | | | | **Pade stability functions R_(k,j)(z) (numerator degree k, denominator degree j)** | |
+| 46683 | `0x5457` | `51d71cab` | `Row` | `Pade coefficients` | `R_(k,j)(z) = (sum_(i=0..k) c_i*z**i)/(sum_(i=0..j) d_i*(-z)**i), c_i = k!*(k + j - i)!/((k + j)!*i!*(k - i)!), d_i = j!*(k + j - i)!/((k + j)!*i!*(j - i)!)` |
+| 46684 | `0x5458` | `5d9972cd` | `Row` | `order of R_(k,j)` | `R_(k,j)(z) = e**z + O(z**(k + j + 1)), exactly k + j terms of the series are matched (checked with exact rational arithmetic up to k + j = 8)` |
+| 46685 | `0x5459` | `65452d94` | `Row` | `R_(1,0) and R_(0,1)` | `1 + z (explicit Euler, order 1) and 1/(1 - z) (implicit Euler, order 1, L-stable)` |
+| 46686 | `0x545A` | `c8893f99` | `Row` | `R_(1,1)` | `(1 + z/2)/(1 - z/2) (trapezoidal and implicit midpoint rules), order 2, A-stable, R(inf) = -1` |
+| 46687 | `0x545B` | `6032b407` | `Row` | `R_(0,2)` | `1/(1 - z + z**2/2), order 2, L-stable (and A-stable)` |
+| 46688 | `0x545C` | `7086767a` | `Row` | `R_(1,2)` | `(1 + z/3)/(1 - 2*z/3 + z**2/6), order 3, L-stable; the stability function of the 2-stage Radau IIA method` |
+| 46689 | `0x545D` | `0876dac1` | `Row` | `R_(2,2)` | `(1 + z/2 + z**2/12)/(1 - z/2 + z**2/12), order 4, A-stable, R(inf) = 1; the stability function of the 2-stage Gauss method` |
+| 46690 | `0x545E` | `6c79b6c4` | `Row` | `R_(2,3)` | `(1 + 2*z/5 + z**2/20)/(1 - 3*z/5 + 3*z**2/20 - z**3/60), order 5, L-stable; the stability function of 3-stage Radau IIA` |
+| 46691 | `0x545F` | `adcea8e8` | `Row` | `Ehle theorem on A-stability of Pade approximants` | `R_(k,j) is A-stable iff j - 2 <= k <= j; verified on sampled left half-planes for (0,1), (0,2), (1,1), (1,2), (1,3), (2,2), (2,3), (2,4), (3,3) and failing for (0,3), (0,4), (1,4), (2,1), (3,2)` |
+| 46692 | `0x5460` | `df89b958` | `Row` | `L-stability of Pade approximants` | `R_(k,j)(inf) = 0 iff k < j, so the L-stable A-stable members are k = j - 1 and k = j - 2` |
+| | | | | **Newmark family for M*u'' + K*u = 0 (beta, gamma) with Omega = h*sqrt(K/M)** | |
+| 46693 | `0x5461` | `48d476a5` | `Row` | `Newmark update` | `u_(n+1) = u_n + h*v_n + h**2*((1/2 - beta)*a_n + beta*a_(n+1)), v_(n+1) = v_n + h*((1 - gamma)*a_n + gamma*a_(n+1))` |
+| 46694 | `0x5462` | `4c693c90` | `Row` | `average acceleration (beta = 1/4, gamma = 1/2)` | `unconditionally stable, second order, spectral radius exactly 1 for all Omega (no numerical damping)` |
+| 46695 | `0x5463` | `e6d98b0d` | `Row` | `central difference (beta = 0, gamma = 1/2)` | `explicit, second order, stable iff Omega <= 2` |
+| 46696 | `0x5464` | `e45b6746` | `Row` | `linear acceleration (beta = 1/6, gamma = 1/2)` | `conditionally stable with Omega_cr = sqrt(12) = 3.4641` |
+| 46697 | `0x5465` | `f916754a` | `Row` | `critical step of the family` | `for gamma >= 1/2 and beta < gamma/2 the method is stable iff Omega <= 1/sqrt(gamma/2 - beta)` |
+| 46698 | `0x5466` | `58cebcc0` | `Row` | `numerically dissipative choice` | `gamma > 1/2, beta = (gamma + 1/2)**2/4 (e.g. gamma = 0.6, beta = 0.3025): unconditionally stable with spectral radius < 1 for high-frequency modes, first-order accurate` |
+| | | | | **Baker-Campbell-Hausdorff and operator splitting (checked on random 3 x 3 matrices)** | |
+| 46699 | `0x5467` | `3c94e077` | `Row` | `BCH series` | `log(e**X*e**Y) = X + Y + [X,Y]/2 + ([X,[X,Y]] + [Y,[Y,X]])/12 - [Y,[X,[X,Y]]]/24 + O(5)` |
+| 46700 | `0x5468` | `b35b70da` | `Row` | `Lie-Trotter splitting error` | `e**(h*(A + B)) - e**(h*A)*e**(h*B) = -(h**2/2)*[A,B] + O(h**3): first order, local error h**2/2*[A,B] in norm` |
+| 46701 | `0x5469` | `b1618723` | `Row` | `Strang splitting exponent` | `log(e**(h*A/2)*e**(h*B)*e**(h*A/2)) = h*(A + B) + h**3*([B,[B,A]]/12 - [A,[A,B]]/24) + O(h**5) (even in h, second order)` |
+| 46702 | `0x546A` | `3ae916f0` | `Row` | `Strang splitting leading error` | `local error h**3*(-[A,[A,B]]/24 + [B,[B,A]]/12) in the modified Hamiltonian/generator` |
+| 46703 | `0x546B` | `d1a6b040` | `Row` | `Forest-Ruth and Yoshida triple jump` | `fourth-order symmetric composition of a second-order symmetric step S(h): S(w1*h)*S(w0*h)*S(w1*h) with w1 = 1/(2 - 2**(1/3)) = 1.35120719, w0 = -2**(1/3)/(2 - 2**(1/3)) = -1.70241438, w0 + 2*w1 = 1` |
+
+
+### Part P451 — Evolutionary dynamics: replicator equation, evolutionary games, Fisher theorem, hypercycle, May-Leonard, quasispecies  (leaves 46704..46719)
+
+
+#### P451.C01 Population shares x_i on the simplex (x_i >= 0, sum x_i = 1), payoff matrix A, mean payoff phi = x.A*x; identities checked by RK4 integration and finite-difference Jacobians  (leaves 46704..46719, 16 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Replicator equation** | |
+| 46704 | `0x546C` | `8b54c9b6` | `Row` | `replicator equation` | `x_i' = x_i*((A*x)_i - x.A*x), i = 1..n; the simplex is invariant (sum x_i = 1 is preserved)` |
+| 46705 | `0x546D` | `1c9ee8cc` | `Row` | `two-strategy replicator` | `with A = [[a, b], [c, d]] and x the share of strategy 1: x' = x*(1 - x)*((a - c)*x + (b - d)*(1 - x))` |
+| 46706 | `0x546E` | `ecf38e59` | `Row` | `interior rest point of the 2 x 2 game` | `x* = (d - b)/((a - c) + (d - b)), in (0, 1) iff (a - c) and (d - b) have the same sign` |
+| 46707 | `0x546F` | `a9e4516c` | `Row` | `stability slope at x*` | `g'(x*) = x*(1 - x*)*(a - c - b + d): x* is stable iff a + d < b + c (anti-coordination), unstable for a + d > b + c (coordination)` |
+| 46708 | `0x5470` | `daec117d` | `Row` | `hawk-dove game` | `A = [[(V - C)/2, V], [0, V/2]] with V < C: stable interior mix of hawks x* = V/C; slope -C/2*x*(1 - x*)` |
+| | | | | **Zero-sum and cyclic games** | |
+| 46709 | `0x5471` | `13d55ba0` | `Row` | `rock-paper-scissors replicator` | `A = [[0, -b, a], [a, 0, -b], [-b, a, 0]]: interior rest point (1/3, 1/3, 1/3)` |
+| 46710 | `0x5472` | `6b52fdfe` | `Row` | `RPS Lyapunov identity` | `d/dt ln(x1*x2*x3) = (a - b)*(1 - 3*(x1*x2 + x2*x3 + x3*x1)) and 1 - 3*q >= 0 on the simplex with equality only at the centre` |
+| 46711 | `0x5473` | `1588f92e` | `Row` | `RPS dichotomy` | `a = b: x1*x2*x3 is a constant of motion and orbits are closed (centre); a > b: x1*x2*x3 increases, the centre is globally stable; a < b: it decreases and orbits approach the boundary heteroclinic cycle` |
+| 46712 | `0x5474` | `c8ba7920` | `Row` | `May-Leonard competition x_i' = x_i*(1 - x_i - alpha*x_(i+1) - beta*x_(i-1)), indices mod 3` | `symmetric rest point x_i = 1/(1 + alpha + beta)` |
+| 46713 | `0x5475` | `79b94e2e` | `Row` | `May-Leonard linearisation` | `eigenvalues at the symmetric point -x*(1 + alpha*w**m + beta*w**(2*m)), w = exp(2*pi*i/3), m = 0, 1, 2; the complex pair has real part -x*(1 - (alpha + beta)/2) and imaginary part of modulus x*(sqrt(3)/2)*\|alpha - beta\|; stable iff alpha + beta < 2` |
+| | | | | **Fisher theorem and Eigen-Schuster systems** | |
+| 46714 | `0x5476` | `407c5e74` | `Row` | `Fisher's fundamental theorem for symmetric A` | `d/dt (x.A*x) = 2*sum_i x_i*((A*x)_i - x.A*x)**2 >= 0: mean payoff rises at twice the payoff variance` |
+| 46715 | `0x5477` | `6b19b8f3` | `Row` | `hypercycle x_i' = x_i*(k_i*x_(i-1) - Phi), Phi = sum_j k_j*x_j*x_(j-1) (indices mod n)` | `the simplex is invariant and the interior rest point is x_i = (1/k_(i+1))/sum_j (1/k_j)` |
+| 46716 | `0x5478` | `e8392497` | `Row` | `hypercycle linearisation for equal k_i = 1` | `eigenvalues exp(-2*pi*i*m/n)/n, m = 1..n-1, on the simplex tangent space; real parts cos(2*pi*m/n)/n` |
+| 46717 | `0x5479` | `0cfe1967` | `Row` | `hypercycle size threshold` | `n <= 3: rest point asymptotically stable; n = 4: purely imaginary pair, nonlinear stability; n >= 5: unstable with an attracting limit cycle (Hopf at n = 4 to 5; Hofbauer-Sigmund)` |
+| 46718 | `0x547A` | `6faac290` | `Row` | `quasispecies equation x_i' = sum_j Q_ij*f_j*x_j - x_i*sum_j f_j*x_j` | `the simplex is preserved, the steady state is the Perron eigenvector of W = Q*diag(f) (Q column stochastic) and the mean fitness equals the dominant eigenvalue of W` |
+| 46719 | `0x547B` | `5ca82ff2` | `Row` | `single-peak error threshold` | `for sequence length L, per-site error rate mu and superiority sigma of the master sequence: master survives iff (1 - mu)**L*sigma > 1, i.e. mu < mu_c ~ ln(sigma)/L for large L` |
+
+
+### Part P452 — Second-order linear equations generated by the change of variable z(x): y'' -  (leaves 46720..46739)
+
+
+#### P452.C01 Substitution y(x) = u(z(x)) with u'' + q*u = 0 gives y'' - (z''/z')*y' + q*(z')**2*y = 0; each instance is substituted back numerically (q > 0 gives cos and sin, q < 0 gives cosh and sinh, q = 0 gives 1 and z(x)); C1, C2 constants  (leaves 46720..46739, 20 leaves)
+
+| ord | pid | key | kind | expression | General solution (domain) |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Algebraic and logarithmic substitutions** | |
+| 46720 | `0x547C` | `1cc3244a` | `Row` | `y'' - y'/x + 4*q*x**2*y = 0 (z = x**2)` | `y = C1*cos(sqrt(q)*x**2) + C2*sin(sqrt(q)*x**2) ; x != 0` |
+| 46721 | `0x547D` | `2e9c7ea4` | `Row` | `y'' - 2*y'/x + 9*q*x**4*y = 0 (z = x**3)` | `y = C1*cos(sqrt(q)*x**3) + C2*sin(sqrt(q)*x**3) ; x != 0` |
+| 46722 | `0x547E` | `64c6eaa6` | `Row` | `y'' + y'/x + q*y/x**2 = 0 (z = ln(x))` | `y = C1*cos(sqrt(q)*ln(x)) + C2*sin(sqrt(q)*ln(x)) ; x > 0` |
+| 46723 | `0x547F` | `920817f6` | `Row` | `y'' + y'/(2*x) + q*y/(4*x) = 0 (z = sqrt(x))` | `y = C1*cos(sqrt(q*x)) + C2*sin(sqrt(q*x)) ; x > 0` |
+| 46724 | `0x5480` | `fb69779f` | `Row` | `y'' + 2*y'/x + q*y/x**4 = 0 (z = 1/x)` | `y = C1*cos(sqrt(q)/x) + C2*sin(sqrt(q)/x) ; x != 0` |
+| 46725 | `0x5481` | `8bb0ebd9` | `Row` | `y'' - ((n - 1)/x)*y' + q*n**2*x**(2*n - 2)*y = 0 (z = x**n (n real, n != 0, x > 0))` | `y = C1*cos(sqrt(q)*x**n) + C2*sin(sqrt(q)*x**n)` |
+| 46726 | `0x5482` | `0f356040` | `Row` | `y'' - y' + q*e**(2*x)*y = 0 (z = e**x)` | `y = C1*cos(sqrt(q)*e**x) + C2*sin(sqrt(q)*e**x)` |
+| 46727 | `0x5483` | `879b7d3d` | `Row` | `y'' - y' - q*e**(2*x)*y = 0 (z = e**x, hyperbolic case)` | `y = C1*cosh(sqrt(q)*e**x) + C2*sinh(sqrt(q)*e**x)` |
+| | | | | **Trigonometric and hyperbolic substitutions** | |
+| 46728 | `0x5484` | `3c0794a8` | `Row` | `y'' + tan(x)*y' + q*cos(x)**2*y = 0 (z = sin(x))` | `y = C1*cos(sqrt(q)*sin(x)) + C2*sin(sqrt(q)*sin(x)) ; cos(x) != 0` |
+| 46729 | `0x5485` | `2f253434` | `Row` | `y'' - 2*tan(x)*y' + q/cos(x)**4*y = 0 (z = tan(x))` | `y = C1*cos(sqrt(q)*tan(x)) + C2*sin(sqrt(q)*tan(x)) ; cos(x) != 0` |
+| 46730 | `0x5486` | `22bb31c2` | `Row` | `y'' + 2*x*y'/(1 + x**2) + q*y/(1 + x**2)**2 = 0 (z = atan(x))` | `y = C1*cos(sqrt(q)*atan(x)) + C2*sin(sqrt(q)*atan(x))` |
+| 46731 | `0x5487` | `3742dca3` | `Row` | `(1 - x**2)*y'' - x*y' + q*y = 0 (z = asin(x), Chebyshev equation with n**2 = q)` | `y = C1*cos(sqrt(q)*asin(x)) + C2*sin(sqrt(q)*asin(x)) ; \|x\| < 1` |
+| 46732 | `0x5488` | `67c3665e` | `Row` | `(x**2 - 1)*y'' + x*y' - q*y = 0 (z = acosh(x), Chebyshev equation for x > 1)` | `y = C1*cosh(sqrt(q)*acosh(x)) + C2*sinh(sqrt(q)*acosh(x)) ; x > 1` |
+| 46733 | `0x5489` | `8add547c` | `Row` | `(1 + x**2)*y'' + x*y' - q*y = 0 (z = asinh(x))` | `y = C1*cosh(sqrt(q)*asinh(x)) + C2*sinh(sqrt(q)*asinh(x))` |
+| 46734 | `0x548A` | `722a205b` | `Row` | `y'' - coth(x)*y' + q*sinh(x)**2*y = 0 (z = cosh(x))` | `y = C1*cos(sqrt(q)*cosh(x)) + C2*sin(sqrt(q)*cosh(x)) ; x != 0` |
+| 46735 | `0x548B` | `b118939e` | `Row` | `y'' - tanh(x)*y' + q*cosh(x)**2*y = 0 (z = sinh(x))` | `y = C1*cos(sqrt(q)*sinh(x)) + C2*sin(sqrt(q)*sinh(x))` |
+| | | | | **Degenerate case q = 0 and first-integral form** | |
+| 46736 | `0x548C` | `b55eb762` | `Row` | `y'' - 2*y'/x = 0 (z = x**3, q = 0)` | `y = C1 + C2*x**3` |
+| 46737 | `0x548D` | `05570023` | `Row` | `y'' + 2*x*y'/(1 + x**2) = 0 (z = atan(x))` | `y = C1 + C2*atan(x)` |
+| 46738 | `0x548E` | `578cd7f7` | `Row` | `y'' + tan(x)*y' = 0 (z = sin(x))` | `y = C1 + C2*sin(x) ; cos(x) != 0` |
+| 46739 | `0x548F` | `5650a735` | `Row` | `y'' - coth(x)*y' = 0 (z = cosh(x))` | `y = C1 + C2*cosh(x) ; x != 0` |
+
+
+### Part P453 — Hypergeometric, Kummer and Weber equations at parameters with elementary or error-function solutions (DLMF 13.6, 15.4, 12.7), and reduction-of-order families  (leaves 46740..46761)
+
+
+#### P453.C01 Each equation is the named special-function ODE at the stated parameters; the closed form is substituted back numerically in the stated variable (w or z)  (leaves 46740..46761, 22 leaves)
+
+| ord | pid | key | kind | expression | Elementary solution and domain |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Gauss hypergeometric equation w*(1 - w)*y'' + (c - (a + b + 1)*w)*y' - a*b*y = 0 with elementary solutions** | |
+| 46740 | `0x5490` | `e6a20886` | `Row` | `w*(1 - w)*y'' + (b - (a + b + 1)*w)*y' - a*b*y = 0 (c = b, any a, b)` | `y = (1 - w)**(-a) ; F(a,b;b;w), w < 1` |
+| 46741 | `0x5491` | `4283fb96` | `Row` | `w*(1 - w)*y'' + (2 - 3*w)*y' - y = 0 (a = b = 1, c = 2)` | `y = -ln(1 - w)/w ; F(1,1;2;w), 0 < w < 1` |
+| 46742 | `0x5492` | `cf3b6299` | `Row` | `w*(1 - w)*y'' + (3/2 - 2*w)*y' - y/4 = 0 (a = b = 1/2, c = 3/2)` | `y = asin(sqrt(w))/sqrt(w) ; F(1/2,1/2;3/2;w), 0 < w < 1` |
+| 46743 | `0x5493` | `81607376` | `Row` | `w*(1 - w)*y'' + (3/2 - 5*w/2)*y' - y/2 = 0 (a = 1/2, b = 1, c = 3/2)` | `y = atanh(sqrt(w))/sqrt(w) ; F(1/2,1;3/2;w), 0 < w < 1` |
+| 46744 | `0x5494` | `c783d323` | `Row` | `w*(1 - w)*y'' + (1/2 - (2*a + 3/2)*w)*y' - a*(a + 1/2)*y = 0 (b = a + 1/2, c = 1/2)` | `y = ((1 + sqrt(w))**(-2*a) + (1 - sqrt(w))**(-2*a))/2 ; F(a,a+1/2;1/2;w), 0 < w < 1` |
+| 46745 | `0x5495` | `24dc3c9b` | `Row` | `w*(1 - w)*y'' + (3/2 - (2*a + 3/2)*w)*y' - a*(a + 1/2)*y = 0 (b = a + 1/2, c = 3/2)` | `y = ((1 + sqrt(w))**(1 - 2*a) - (1 - sqrt(w))**(1 - 2*a))/(2*sqrt(w)*(1 - 2*a)) ; F(a,a+1/2;3/2;w), 0 < w < 1, a != 1/2` |
+| 46746 | `0x5496` | `4526b409` | `Row` | `w*(1 - w)*y'' + (1/2 - 2*w)*y' - a*(1 - a)*y = 0 (b = 1 - a, c = 1/2, w = sin(x)**2)` | `y = cos((2*a - 1)*asin(sqrt(w)))/sqrt(1 - w) ; F(a,1-a;1/2;sin(x)**2) = cos((2*a - 1)*x)/cos(x) ; 0 < w < 1` |
+| 46747 | `0x5497` | `a14a0fd5` | `Row` | `w*(1 - w)*y'' + (3/2 - 2*w)*y' - a*(1 - a)*y = 0 (b = 1 - a, c = 3/2, w = sin(x)**2)` | `y = sin((2*a - 1)*asin(sqrt(w)))/((2*a - 1)*sqrt(w)) ; F(a,1-a;3/2;sin(x)**2) = sin((2*a - 1)*x)/((2*a - 1)*sin(x)) ; 0 < w < 1, a != 1/2` |
+| | | | | **Kummer equation w*y'' + (b - w)*y' - a*y = 0 with elementary solutions** | |
+| 46748 | `0x5498` | `046f28b7` | `Row` | `w*y'' + (b - w)*y' - b*y = 0 (a = b)` | `y = e**w ; M(b,b,w) = e**w` |
+| 46749 | `0x5499` | `35720e27` | `Row` | `w*y'' + (2 - w)*y' - y = 0 (a = 1, b = 2)` | `y = (e**w - 1)/w ; M(1,2,w)` |
+| 46750 | `0x549A` | `fb998ec0` | `Row` | `w*y'' + (3 - w)*y' - 2*y = 0 (a = 2, b = 3)` | `y = 2*(e**w*(w - 1) + 1)/w**2 ; M(2,3,w)` |
+| 46751 | `0x549B` | `648cf70b` | `Row` | `w*y'' + (3/2 - w)*y' - y/2 = 0 (a = 1/2, b = 3/2, for w < 0)` | `y = (sqrt(pi)/2)*erf(sqrt(-w))/sqrt(-w) ; M(1/2,3/2,w) = sqrt(pi)*erf(sqrt(-w))/(2*sqrt(-w))` |
+| | | | | **Kummer and connection identities (checked numerically)** | |
+| 46752 | `0x549C` | `b1113eab` | `Row` | `M(a,b,z) derivative` | `dM/dz = (a/b)*M(a + 1, b + 1, z)` |
+| 46753 | `0x549D` | `91ac0543` | `Row` | `Gauss derivative` | `dF(a,b;c;z)/dz = (a*b/c)*F(a + 1, b + 1; c + 1; z)` |
+| 46754 | `0x549E` | `4ea0c2a3` | `Row` | `Pfaff transformation` | `F(a,b;c;z) = (1 - z)**(-a)*F(a, c - b; c; z/(z - 1))` |
+| 46755 | `0x549F` | `4d1f02cc` | `Row` | `Quadratic transformation` | `F(a,b;2*b;z) = (1 - z/2)**(-a)*F(a/2, a/2 + 1/2; b + 1/2; (z/(2 - z))**2)` |
+| 46756 | `0x54A0` | `92ac94d1` | `Row` | `Contiguous relation` | `(c - a)*F(a - 1,b;c;z) + (2*a - c + (b - a)*z)*F(a,b;c;z) + a*(z - 1)*F(a + 1,b;c;z) = 0` |
+| 46757 | `0x54A1` | `afc2c6f0` | `Row` | `Kummer contiguous relation` | `b*(b - 1)*M(a, b - 1, z) + b*(1 - b - z)*M(a, b, z) + z*(b - a)*M(a, b + 1, z) = 0` |
+| | | | | **Weber (parabolic cylinder) equation y'' + (n + 1/2 - z**2/4)*y = 0** | |
+| 46758 | `0x54A2` | `20d4f727` | `Row` | `y'' + (5/2 - x**2/4)*y = 0 (Weber equation with n = 2)` | `y = (x**2 - 1)*e**(-x**2/4) ; D_2(x)` |
+| 46759 | `0x54A3` | `4f4141a4` | `Row` | `y'' + (7/2 - x**2/4)*y = 0 (Weber equation with n = 3)` | `y = (x**3 - 3*x)*e**(-x**2/4) ; D_3(x)` |
+| 46760 | `0x54A4` | `f10f83a1` | `Row` | `y'' + (9/2 - x**2/4)*y = 0 (Weber equation with n = 4)` | `y = (x**4 - 6*x**2 + 3)*e**(-x**2/4) ; D_4(x)` |
+| 46761 | `0x54A5` | `f020ab1a` | `Row` | `y'' + (-1/2 - x**2/4)*y = 0 (Weber equation with n = -1)` | `y = e**(x**2/4)*sqrt(pi/2)*erfc(x/sqrt(2)) ; D_(-1)(x)` |
+
+
+### Part P454 — Computed periods and amplitudes of named oscillators: pendulum, hard Duffing, Van der Pol  (leaves 46762..46775)
+
+
+#### P454.C01 Periods T from interpolated zero crossings of RK4 trajectories (step 0.002 or smaller, identical to the stated digits when halving the step); K(m) is the complete elliptic integral of the first kind with parameter m  (leaves 46762..46775, 14 leaves)
+
+| ord | pid | key | kind | expression | Period and amplitude data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Pendulum theta'' = -sin(theta), release angle theta0** | |
+| 46762 | `0x54A6` | `42d677f0` | `Row` | `theta0 = 30 degrees` | `T = 4*K(sin(theta0/2)**2) = 6.392568 (compare 2*pi = 6.283185)` |
+| 46763 | `0x54A7` | `592ee9fe` | `Row` | `theta0 = 90 degrees` | `T = 7.416299 = 4*K(1/2) (1.18034 times the small-angle period)` |
+| 46764 | `0x54A8` | `cc13fdde` | `Row` | `theta0 = 120 degrees` | `T = 8.626063` |
+| 46765 | `0x54A9` | `34502423` | `Row` | `theta0 = 150 degrees` | `T = 11.072253` |
+| | | | | **Hard Duffing x'' + x + x**3 = 0, amplitude A** | |
+| 46766 | `0x54AA` | `e83d8210` | `Row` | `A = 0.5` | `T = 4*K(m)/sqrt(1 + A**2) with m = A**2/(2*(1 + A**2)): T = 5.768846` |
+| 46767 | `0x54AB` | `bf790816` | `Row` | `A = 1` | `T = 4.768022 (m = 1/4)` |
+| 46768 | `0x54AC` | `be790683` | `Row` | `A = 2` | `T = 3.179723 (m = 2/5)` |
+| | | | | **Van der Pol x'' - mu*(1 - x**2)*x' + x = 0, stable limit cycle** | |
+| 46769 | `0x54AD` | `4c0714e7` | `Row` | `mu = 0.1` | `T = 6.2871, max x = 2.00010 (small-mu formula 2*pi*(1 + mu**2/16) = 6.2871)` |
+| 46770 | `0x54AE` | `48070e9b` | `Row` | `mu = 0.5` | `T = 6.3807, max x = 2.00249` |
+| 46771 | `0x54AF` | `0eb6115d` | `Row` | `mu = 1` | `T = 6.6633, max x = 2.00862` |
+| 46772 | `0x54B0` | `0bb60ca4` | `Row` | `mu = 2` | `T = 7.6299, max x = 2.01989` |
+| 46773 | `0x54B1` | `0cb60e37` | `Row` | `mu = 3` | `T = 8.8591, max x = 2.02330` |
+| 46774 | `0x54B2` | `0ab60b11` | `Row` | `mu = 5` | `T = 11.6122, max x = 2.02151` |
+| 46775 | `0x54B3` | `959d6e97` | `Row` | `mu = 10` | `T = 19.078, max x = 2.01429 (relaxation regime; (3 - 2*ln 2)*mu + 3*2.338107*mu**(-1/3) = 19.39 is the two-term asymptotic estimate)` |
+
+
+### Part P455 — Integrating factors of special types: mu(x), mu(y), mu(x*y), mu(x + y), power and exponential factors, with first integrals (checked by RK4 conservation)  (leaves 46776..46786)
+
+
+#### P455.C01 Equation M dx + N dy = 0 written as y' = -m/n; the integrating factor mu makes mu*M dx + mu*N dy exact with potential F, which is constant along solutions (drift below 1e-7 after RK4)  (leaves 46776..46786, 11 leaves)
+
+| ord | pid | key | kind | expression | First integral F(x, y) = C |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Factors depending on one variable (M_y - N_x)/N = g(x) or (N_x - M_y)/M = h(y)** | |
+| 46776 | `0x54B4` | `987a2741` | `Row` | `y' = -(3*y + 4*x*y**2)/(2*x + 3*x**2*y) (mu = x**2*y (power factor x**m*y**n))` | `F = x**3*y**2 + x**4*y**3` |
+| 46777 | `0x54B5` | `98b7d939` | `Row` | `y' = -(x**2 + y**2 + 1)/(-2*x*y) ((x**2 + y**2 + 1) dx - 2*x*y dy = 0, mu = 1/x**2)` | `F = x - y**2/x - 1/x` |
+| 46778 | `0x54B6` | `48fef58f` | `Row` | `y' = -(x + y**2)/(-2*x*y) ((x + y**2) dx - 2*x*y dy = 0, mu = 1/x**2)` | `F = ln(x) - y**2/x` |
+| 46779 | `0x54B7` | `2c7bcdf5` | `Row` | `y' = -(2*x*y)/(y**2 - 3*x**2) (2*x*y dx + (y**2 - 3*x**2) dy = 0, mu = 1/y**4)` | `F = x**2/y**3 - 1/y` |
+| 46780 | `0x54B8` | `7379c9b2` | `Row` | `y' = -(2*x*y + x**2*y + y**3/3)/(x**2 + y**2) ((2*x*y + x**2*y + y**3/3) dx + (x**2 + y**2) dy = 0, mu = e**x)` | `F = e**x*(x**2*y + y**3/3)` |
+| 46781 | `0x54B9` | `01a41273` | `Row` | `y' = -(y + x*y**2)/(x - x**2*y) ((y + x*y**2) dx + (x - x**2*y) dy = 0, mu = 1/(2*x**2*y**2))` | `F = -1/(2*x*y) + (ln(x) - ln(y))/2` |
+| 46782 | `0x54BA` | `71e752ca` | `Row` | `y' = -(2*y**2 + 3*x)/(4*x*y) ((2*y**2 + 3*x) dx + 4*x*y dy = 0 is already exact)` | `F = 2*x*y**2 + 3*x**2/2` |
+| 46783 | `0x54BB` | `22e71fcd` | `Row` | `y' = -(x*y - 1)/(x**2 - x*y) ((x*y - 1) dx + (x**2 - x*y) dy = 0, mu = 1/x)` | `F = x*y - ln(x) - y**2/2` |
+| 46784 | `0x54BC` | `931914cb` | `Row` | `y' = -(x**2 - y)/x ((x**2 - y) dx + x dy = 0, mu = 1/x**2)` | `F = x + y/x` |
+| 46785 | `0x54BD` | `7edb2db5` | `Row` | `y' = -(x + y)/(x - y) ((x + y) dx + (x - y) dy = 0 is exact)` | `F = x**2/2 + x*y - y**2/2` |
+| 46786 | `0x54BE` | `441fdf13` | `Row` | `y' = -(2*x*y + 3*y**2)/(x**2 + 6*x*y) ((2*x*y + 3*y**2) dx + (x**2 + 6*x*y) dy = 0, M_y = 2*x + 6*y, N_x = 2*x + 6*y exact)` | `F = x**2*y + 3*x*y**2` |
+
+
+### Part P456 — Taylor-series solutions of classical initial-value problems  (leaves 46787..46800)
+
+
+#### P456.C01 Maclaurin coefficients of the solution of the stated initial-value problem (coefficients computed in exact rational arithmetic; the truncated series reproduces RK4 values to better than 1e-12)  (leaves 46787..46800, 14 leaves)
+
+| ord | pid | key | kind | expression | Maclaurin series of the solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 46787 | `0x54BF` | `45ae57a3` | `Row` | `y' = x**2 + y**2, y(0) = 0` | `y = x**3/3 + x**7/63 + 2*x**11/2079 + 13*x**15/218295 + 46*x**19/12442815 + ... (nonzero terms only at powers 4k + 3; Riccati-Bessel solution)` |
+| 46788 | `0x54C0` | `e938bc11` | `Row` | `y' = x + y**2, y(0) = 0` | `y = x**2/2 + x**5/20 + x**8/160 + 7*x**11/8800 + x**14/9856 + 2169*x**17/167552000 + ... (powers 3k + 2)` |
+| 46789 | `0x54C1` | `a5cf7dbf` | `Row` | `y' = x - y**2, y(0) = 0` | `y = x**2/2 - x**5/20 + x**8/160 - 7*x**11/8800 + x**14/9856 - 2169*x**17/167552000 + ... (alternating version of the previous series)` |
+| 46790 | `0x54C2` | `be43d5d2` | `Row` | `y' = y**2 - x, y(0) = 1` | `y = 1 + x + x**2/2 + 2*x**3/3 + 7*x**4/12 + 11*x**5/20 + ... (blows up near x = 1.1)` |
+| 46791 | `0x54C3` | `55d25a2e` | `Row` | `y' = 1 + y**2, y(0) = 0` | `y = tan(x) = x + x**3/3 + 2*x**5/15 + 17*x**7/315 + 62*x**9/2835 + 1382*x**11/155925 + ...` |
+| 46792 | `0x54C4` | `6349b1c8` | `Row` | `y' = 1 - y**2, y(0) = 0` | `y = tanh(x) = x - x**3/3 + 2*x**5/15 - 17*x**7/315 + 62*x**9/2835 - 1382*x**11/155925 + ...` |
+| 46793 | `0x54C5` | `55876be0` | `Row` | `tangent numbers from y' = 1 + y**2` | `y**(2n+1)(0) = 1, 2, 16, 272, 7936, 353792, 22368256 for n = 0, 1, ..., 6 (the tangent numbers)` |
+| 46794 | `0x54C6` | `144a363a` | `Row` | `y' = y*(1 - y), y(0) = 1/2` | `y = 1/2 + x/4 - x**3/48 + x**5/480 - 17*x**7/80640 + 31*x**9/1451520 + ... (logistic function 1/(1 + e**(-x)) = 1/2 + tanh(x/2)/2)` |
+| 46795 | `0x54C7` | `e135f307` | `Row` | `y' = x*y**2, y(0) = 1` | `y = 1/(1 - x**2/2) = 1 + x**2/2 + x**4/4 + x**6/8 + ... (radius of convergence sqrt(2))` |
+| 46796 | `0x54C8` | `2dcad863` | `Row` | `y'' = y - 2*y**3, y(0) = 1, y'(0) = 0` | `y = sech(x) = 1 - x**2/2 + 5*x**4/24 - 61*x**6/720 + 277*x**8/8064 - 50521*x**10/3628800 + ... (Euler numbers 1, -1, 5, -61, 1385, -50521 as y**(2n)(0))` |
+| 46797 | `0x54C9` | `a7b7d9af` | `Row` | `Painleve I y'' = 6*y**2 + x, y(0) = y'(0) = 0` | `y = x**3/6 + x**8/336 + x**13/26208 + 95*x**18/224550144 + ... (powers 5k + 3, real solution with poles on the positive axis)` |
+| 46798 | `0x54CA` | `020ca072` | `Row` | `y'' = y**2 + x, y(0) = y'(0) = 0` | `y = x**3/6 + x**8/2016 + x**13/943488 + 95*x**18/48502831104 + ...` |
+| 46799 | `0x54CB` | `6f33efb6` | `Row` | `y'' = x*y**2, y(0) = 1, y'(0) = 0` | `y = 1 + x**3/6 + x**6/90 + x**9/1440 + x**12/25920 + x**15/486000 + ...` |
+| 46800 | `0x54CC` | `49104dd5` | `Row` | `y'' = -x*y, y(0) = 1, y'(0) = 0` | `y = 1 - x**3/6 + x**6/180 - x**9/12960 + x**12/1710720 - x**15/359251200 + ... (a combination of Ai(-x) and Bi(-x))` |
 
 
 # 17. REGENERATION
