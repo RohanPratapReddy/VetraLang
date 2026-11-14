@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**31,327 entries** in **235 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of any entry is `ID >> 8` (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**34,371 entries** in **247 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -22,40 +22,40 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Id space (65,536 ids, 16 bits)
 
-| Domain | Name | Id range | Assigned | Capacity |
-|:---|:---|:---|---:|---:|
-| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,290 | 3,072 |
-| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,596 | 3,072 |
-| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,394 | 4,096 |
-| LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 988 | 3,584 |
-| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 628 | 2,560 |
-| GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 3,584 |
-| ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,190 | 2,560 |
-| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,572 | 2,560 |
-| NT | Number theory and prime number theory | `0x6200`-`0x70FF` | 2,937 | 3,840 |
-| ALG | Algebra: polynomials, multivariate algebra, identities | `0x7100`-`0x78FF` | 88 | 2,048 |
-| MV | Multivariable calculus and optimization | `0x7900`-`0x83FF` | 2,717 | 2,816 |
-| COMB | Permutations, combinations and combinatorics | `0x8400`-`0x8CFF` | 1,341 | 2,304 |
-| PROB | Probability and statistics | `0x8D00`-`0x96FF` | 941 | 2,560 |
-| SEQ | Sequences and series | `0x9700`-`0x9EFF` | 493 | 2,048 |
-| P_MECH | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F00`-`0xA7FF` | 1,573 | 2,304 |
-| P_OPT | Physics: optics | `0xA800`-`0xACFF` | 733 | 1,280 |
-| P_THERM | Physics: thermodynamics and statistical mechanics | `0xAD00`-`0xB3FF` | 1,720 | 1,792 |
-| P_ELEC | Physics: electricity and circuits | `0xB400`-`0xB8FF` | 995 | 1,280 |
-| P_EM | Physics: electrodynamics | `0xB900`-`0xBFFF` | 1,438 | 1,792 |
-| P_GRAV | Physics: gravitation, relativity and astrophysics | `0xC000`-`0xC4FF` | 998 | 1,280 |
-| P_QM | Physics: quantum mechanics | `0xC500`-`0xCCFF` | 44 | 2,048 |
-| P_FLUID | Physics: fluids, waves, acoustics, solids and materials | `0xCD00`-`0xD3FF` | 57 | 1,792 |
-| CHEMENG | Chemistry, biology, engineering, control and signals | `0xD400`-`0xD8FF` | 114 | 1,280 |
-| NUM | Numerical analysis and optimization methods | `0xD900`-`0xDEFF` | 978 | 1,536 |
-| FIN | Finance and economics | `0xDF00`-`0xE1FF` | 342 | 768 |
-| TRANS | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE200`-`0xE4FF` | 0 | 768 |
-| ANAL | Analysis: functional, complex, measure, convex, fractional | `0xE500`-`0xE9FF` | 828 | 1,280 |
-| GFX | Computer graphics, robotics, geodesy and navigation | `0xEA00`-`0xECFF` | 108 | 768 |
-| INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 0 | 768 |
-| RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 4,096 |
+| Domain | Name | Id range | Assigned | In overflow | Capacity |
+|:---|:---|:---|---:|---:|---:|
+| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,290 | 0 | 3,072 |
+| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,596 | 0 | 3,072 |
+| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,394 | 0 | 4,096 |
+| LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 988 | 0 | 3,584 |
+| VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 628 | 0 | 2,560 |
+| GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
+| ODE | Ordinary differential equations | `0x4E00`-`0x57FF` | 1,190 | 0 | 2,560 |
+| PDE | Partial differential equations and mathematical physics equations | `0x5800`-`0x61FF` | 1,572 | 0 | 2,560 |
+| NT | Number theory and prime number theory | `0x6200`-`0x70FF` | 2,937 | 0 | 3,840 |
+| ALG | Algebra: polynomials, multivariate algebra, identities | `0x7100`-`0x78FF` | 88 | 0 | 2,048 |
+| MV | Multivariable calculus and optimization | `0x7900`-`0x83FF` | 2,717 | 0 | 2,816 |
+| COMB | Permutations, combinations and combinatorics | `0x8400`-`0x8CFF` | 1,341 | 0 | 2,304 |
+| PROB | Probability and statistics | `0x8D00`-`0x96FF` | 2,560 | 1,425 | 2,560 |
+| SEQ | Sequences and series | `0x9700`-`0x9EFF` | 493 | 0 | 2,048 |
+| P_MECH | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F00`-`0xA7FF` | 1,573 | 0 | 2,304 |
+| P_OPT | Physics: optics | `0xA800`-`0xACFF` | 733 | 0 | 1,280 |
+| P_THERM | Physics: thermodynamics and statistical mechanics | `0xAD00`-`0xB3FF` | 1,720 | 0 | 1,792 |
+| P_ELEC | Physics: electricity and circuits | `0xB400`-`0xB8FF` | 995 | 0 | 1,280 |
+| P_EM | Physics: electrodynamics | `0xB900`-`0xBFFF` | 1,438 | 0 | 1,792 |
+| P_GRAV | Physics: gravitation, relativity and astrophysics | `0xC000`-`0xC4FF` | 998 | 0 | 1,280 |
+| P_QM | Physics: quantum mechanics | `0xC500`-`0xCCFF` | 44 | 0 | 2,048 |
+| P_FLUID | Physics: fluids, waves, acoustics, solids and materials | `0xCD00`-`0xD3FF` | 57 | 0 | 1,792 |
+| CHEMENG | Chemistry, biology, engineering, control and signals | `0xD400`-`0xD8FF` | 114 | 0 | 1,280 |
+| NUM | Numerical analysis and optimization methods | `0xD900`-`0xDEFF` | 978 | 0 | 1,536 |
+| FIN | Finance and economics | `0xDF00`-`0xE1FF` | 342 | 0 | 768 |
+| TRANS | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE200`-`0xE4FF` | 0 | 0 | 768 |
+| ANAL | Analysis: functional, complex, measure, convex, fractional | `0xE500`-`0xE9FF` | 828 | 0 | 1,280 |
+| GFX | Computer graphics, robotics, geodesy and navigation | `0xEA00`-`0xECFF` | 108 | 0 | 768 |
+| INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 0 | 0 | 768 |
+| RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **31,327** of 61,440 core ids (51.0%); `0xF000`-`0xFFFF` (4,096 ids) is reserved for future patterns.
+Assigned **34,371** patterns; 32,946 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -296,6 +296,18 @@ Assigned **31,327** of 61,440 core ids (51.0%); `0xF000`-`0xFFFF` (4,096 ids) is
 | 233 | [Part 17: Functional-analytic theory, Sobolev spaces, regularity, semigroups, calculus of variations](#part-233--part-17-functional-analytic-theory-sobolev-spaces-regularity-semigroups-calculus-of-variations) | 1 | 67 |
 | 234 | [Part 18: PDE and machine learning: PINN, neural operators, score-based models, optimal transport](#part-234--part-18-pde-and-machine-learning-pinn-neural-operators-score-based-models-optimal-transport) | 1 | 54 |
 | 235 | [Part 19: Kinetic equations, geometric flows, Monge-Ampere, minimal surfaces, gauge and gravity field equations, wave systems](#part-235--part-19-kinetic-equations-geometric-flows-monge-ampere-minimal-surfaces-gauge-and-gravity-field-equations-wave-systems) | 1 | 80 |
+| 236 | [Probability foundations, conditioning, independence and measure-theoretic formulas](#part-236--probability-foundations-conditioning-independence-and-measure-theoretic-formulas) | 2 | 122 |
+| 237 | [Discrete distributions: pmf, cdf, moments, generating functions, sampling and relations](#part-237--discrete-distributions-pmf-cdf-moments-generating-functions-sampling-and-relations) | 2 | 313 |
+| 238 | [Continuous distributions I: location-scale, gamma-beta, extreme-value and heavy-tailed families](#part-238--continuous-distributions-i-location-scale-gamma-beta-extreme-value-and-heavy-tailed-families) | 2 | 439 |
+| 239 | [Continuous distributions II: radial, circular, matrix, mixture and copula families](#part-239--continuous-distributions-ii-radial-circular-matrix-mixture-and-copula-families) | 3 | 579 |
+| 240 | [Conjugate priors, Jeffreys priors and distribution relations](#part-240--conjugate-priors-jeffreys-priors-and-distribution-relations) | 2 | 121 |
+| 241 | [Limit theorems, large deviations, extreme values and concentration inequalities](#part-241--limit-theorems-large-deviations-extreme-values-and-concentration-inequalities) | 2 | 137 |
+| 242 | [Markov chains, random walks, Poisson and renewal processes and queueing theory](#part-242--markov-chains-random-walks-poisson-and-renewal-processes-and-queueing-theory) | 2 | 203 |
+| 243 | [Brownian motion, martingales, diffusions, Gaussian processes, branching, random graphs and random matrices](#part-243--brownian-motion-martingales-diffusions-gaussian-processes-branching-random-graphs-and-random-matrices) | 2 | 261 |
+| 244 | [Information theory: entropies, divergences, source and channel coding](#part-244--information-theory-entropies-divergences-source-and-channel-coding) | 2 | 128 |
+| 245 | [Statistics: estimators, tests, intervals, regression, time series, Bayesian computation and nonparametrics](#part-245--statistics-estimators-tests-intervals-regression-time-series-bayesian-computation-and-nonparametrics) | 2 | 402 |
+| 246 | [Survival analysis, learning theory, experimental design, sampling theory and probability puzzles](#part-246--survival-analysis-learning-theory-experimental-design-sampling-theory-and-probability-puzzles) | 2 | 248 |
+| 247 | [Derivatives and sensitivities of cdfs, quantiles, generating functions and divergences](#part-247--derivatives-and-sensitivities-of-cdfs-quantiles-generating-functions-and-divergences) | 2 | 91 |
 
 ---
 
@@ -41176,3 +41188,3906 @@ Assigned **31,327** of 61,440 core ids (51.0%); `0xF000`-`0xFFFF` (4,096 ids) is
 | `0x5E21` | `Chandrasekhar white dwarf equation` | `(1/eta**2) d/d eta (eta**2 d phi/d eta) = -(phi**2 - C)**(3/2) with limiting mass 1.44 solar masses` |
 | `0x5E22` | `Poisson-Boltzmann equation` | `Delta phi = (2 n e/eps) sinh(e phi/(k_B T)); linearized Debye-Huckel Delta phi = kappa**2 phi, kappa = 1/lambda_D, planar Gouy-Chapman solution tanh(e phi/(4 k_B T)) = tanh(e phi_0/(4 k_B T)) e**(-kappa x)` |
 | `0x5E23` | `Gouy-Chapman` | `surface charge sigma = sqrt(8 n eps k_B T) sinh(e phi_0/(2 k_B T))` |
+
+---
+
+## Part 236 — Probability foundations, conditioning, independence and measure-theoretic formulas
+
+### 236.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x90AD` | **Scope of this part** | `axioms and consequences, conditional probability and Bayes, independence, total probability/expectation/variance, conditional expectation properties, sigma-algebra and convergence facts, zero-one laws, divergences between laws.` |
+
+### 236.2 Probability foundations, conditioning, independence and measure-theoretic formulas
+
+#### 236.2.1 Kolmogorov axioms and consequences
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90AE` | `Axioms` | `P(A)>=0; P(Omega)=1; P(union A_i)=sum P(A_i) for countably many disjoint events` |
+| `0x90AF` | `Complement rule` | `P(A**c) = 1-P(A)` |
+| `0x90B0` | `Probability monotonicity` | `A subseteq B implies P(A)<=P(B)` |
+| `0x90B1` | `Probability of the empty set` | `P(emptyset)=0` |
+| `0x90B2` | `Addition rule` | `P(A union B) = P(A)+P(B)-P(A intersect B)` |
+| `0x90B3` | `Inclusion-exclusion for probabilities` | `P(union_(i=1..n) A_i) = sum_k (-1)**(k+1) sum_(i1<...<ik) P(A_i1 intersect ... intersect A_ik)` |
+| `0x90B4` | `Bonferroni inequalities` | `partial sums of inclusion-exclusion alternately over- and under-estimate P(union A_i): S1 >= P >= S1-S2 >= ...` |
+| `0x90B5` | `Boole (union) bound` | `P(union A_i) <= sum P(A_i)` |
+| `0x90B6` | `Bonferroni lower bound` | `P(intersect A_i) >= 1-sum P(A_i**c)` |
+| `0x90B7` | `Continuity from below` | `A_n increasing to A implies P(A_n) -> P(A)` |
+| `0x90B8` | `Continuity from above` | `A_n decreasing to A implies P(A_n) -> P(A) (finite measure)` |
+| `0x90B9` | `Hunter-Worsley inequality` | `P(union A_i) <= sum P(A_i) - sum_((i,j) in T) P(A_i intersect A_j) for any spanning tree T on the indices` |
+| `0x90BA` | `Fatou lemma for events` | `P(liminf A_n) <= liminf P(A_n) <= limsup P(A_n) <= P(limsup A_n)` |
+
+#### 236.2.2 Conditional probability and Bayes
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90BB` | `Conditional probability definition` | `P(A\|B) = P(A intersect B)/P(B), P(B)>0` |
+| `0x90BC` | `Multiplication rule` | `P(A1 intersect ... intersect An) = P(A1) P(A2\|A1) P(A3\|A1 A2) ... P(An\|A1...A(n-1))` |
+| `0x90BD` | `Law of total probability` | `P(A) = sum_i P(A\|B_i) P(B_i) for a partition {B_i}` |
+| `0x90BE` | `Bayes theorem` | `P(B_j\|A) = P(A\|B_j) P(B_j)/sum_i P(A\|B_i) P(B_i)` |
+| `0x90BF` | `Bayes odds form` | `P(H\|E)/P(H**c\|E) = [P(E\|H)/P(E\|H**c)] * [P(H)/P(H**c)] (posterior odds = likelihood ratio x prior odds)` |
+| `0x90C0` | `Log-odds form` | `ln O(H\|E) = ln O(H) + ln LR` |
+| `0x90C1` | `Bayes for densities` | `f(theta\|x) = f(x\|theta) pi(theta)/integral f(x\|t) pi(t) dt` |
+| `0x90C2` | `Sequential updating` | `posterior after data x1 becomes the prior for x2; result independent of order for exchangeable data` |
+| `0x90C3` | `Conditional probability is a probability` | `P(.\|B) satisfies the Kolmogorov axioms` |
+| `0x90C4` | `Chain rule for conditional independence` | `P(A,B\|C) = P(A\|B,C) P(B\|C)` |
+| `0x90C5` | `Positive predictive value` | `PPV = sens*prev/(sens*prev+(1-spec)*(1-prev))` |
+| `0x90C6` | `Negative predictive value` | `NPV = spec*(1-prev)/(spec*(1-prev)+(1-sens)*prev)` |
+| `0x90C7` | `Likelihood ratios of a test` | `LR+ = sens/(1-spec), LR- = (1-sens)/spec` |
+| `0x90C8` | `Simpson paradox` | `an association present in each subpopulation can reverse in the pooled population when group sizes are unbalanced` |
+| `0x90C9` | `Monty Hall (switching)` | `P(win by switching) = 2/3 for the standard host rule` |
+| `0x90CA` | `Two-children problem` | `P(both boys \| at least one boy) = 1/3; P(both boys \| the older is a boy) = 1/2` |
+
+#### 236.2.3 Independence
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90CB` | `Independence of events` | `P(A intersect B) = P(A) P(B)` |
+| `0x90CC` | `Mutual independence` | `P(intersect_(i in S) A_i) = prod_(i in S) P(A_i) for every subset S` |
+| `0x90CD` | `Pairwise independence does not imply mutual independence` | `X,Y independent fair bits and Z = X xor Y are pairwise independent but P(X=Y=Z=1)=0 != 1/8` |
+| `0x90CE` | `Independent random variables` | `P(X in A, Y in B) = P(X in A) P(Y in B); equivalent to F_XY = F_X F_Y` |
+| `0x90CF` | `Independence and expectation` | `E[g(X) h(Y)] = E[g(X)] E[h(Y)] for independent X,Y (when finite)` |
+| `0x90D0` | `Independence and variance` | `Var(X+Y) = Var X + Var Y for independent (or uncorrelated) X,Y` |
+| `0x90D1` | `Conditional independence` | `P(A,B\|C) = P(A\|C) P(B\|C)` |
+| `0x90D2` | `Uncorrelated versus independent` | `independent implies uncorrelated; converse false except jointly Gaussian; example X~N(0,1), Y=X**2` |
+| `0x90D3` | `Factorisation criterion` | `X,Y independent iff the joint density factorises f(x,y)=g(x)h(y) on a product support` |
+| `0x90D4` | `Characteristic function criterion` | `X,Y independent iff phi_(X,Y)(s,t)=phi_X(s) phi_Y(t)` |
+
+#### 236.2.4 Expectation, variance, covariance
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90D5` | `Law of total expectation (tower property)` | `E[X] = E[E[X\|Y]]` |
+| `0x90D6` | `Law of total variance (Eve)` | `Var X = E[Var(X\|Y)] + Var(E[X\|Y])` |
+| `0x90D7` | `Law of total covariance` | `Cov(X,Y) = E[Cov(X,Y\|Z)] + Cov(E[X\|Z],E[Y\|Z])` |
+| `0x90D8` | `Variance of a sum` | `Var(sum X_i) = sum Var X_i + 2 sum_(i<j) Cov(X_i,X_j)` |
+| `0x90D9` | `Variance of linear combination` | `Var(a**T X) = a**T Sigma a` |
+| `0x90DA` | `Covariance bilinearity` | `Cov(aX+b, cY+d) = a c Cov(X,Y)` |
+| `0x90DB` | `Cauchy-Schwarz for covariance` | `abs(Cov(X,Y))**2 <= Var X Var Y; abs(E[XY])**2 <= E[X**2] E[Y**2]` |
+| `0x90DC` | `Correlation bounds` | `-1 <= rho(X,Y) <= 1, equality iff Y is almost surely an affine function of X` |
+| `0x90DD` | `Expectation via survival function` | `E[X] = integral(0..inf) P(X>t) dt for X>=0; E[X]=sum_(n>=1) P(X>=n) for N-valued X` |
+| `0x90DE` | `Moment via survival function` | `E[X**p] = p integral(0..inf) t**(p-1) P(X>t) dt` |
+| `0x90DF` | `Jensen inequality for expectations` | `phi(E[X]) <= E[phi(X)] for convex phi` |
+| `0x90E0` | `Lyapunov moment inequality` | `(E[abs(X)**r])**(1/r) <= (E[abs(X)**s])**(1/s) for 0<r<s` |
+| `0x90E1` | `Holder inequality for expectations` | `E[abs(XY)] <= (E[abs(X)**p])**(1/p) (E[abs(Y)**q])**(1/q), 1/p+1/q=1` |
+| `0x90E2` | `Minkowski inequality for random variables` | `norm(X+Y)_p <= norm(X)_p + norm(Y)_p for p>=1` |
+| `0x90E3` | `Expectation of a product (general)` | `E[XY] = Cov(X,Y)+E[X] E[Y]` |
+| `0x90E4` | `Variance of a product (independent)` | `Var(XY) = Var X Var Y + (E X)**2 Var Y + (E Y)**2 Var X` |
+| `0x90E5` | `Variance via expectation` | `Var X = E[X**2]-(E X)**2` |
+| `0x90E6` | `Mean-variance of random sum (Wald/Blackwell-Girshick)` | `S=sum_(i<=N) X_i: E S = E N E X, Var S = E N Var X + Var N (E X)**2` |
+| `0x90E7` | `Covariance of sample mean` | `Var(xbar) = sigma**2/n for iid; (sigma**2/n)(1+(n-1)rho) for equicorrelated` |
+| `0x90E8` | `Conditional expectation as projection` | `E[X\|G] is the L2 orthogonal projection onto L2(G); minimises E[(X-Z)**2] over G-measurable Z` |
+
+#### 236.2.5 Conditional expectation properties (measure-theoretic)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90E9` | `Conditional expectation linearity` | `E[aX+bY\|G] = a E[X\|G] + b E[Y\|G]` |
+| `0x90EA` | `Taking out what is known` | `E[ZX\|G] = Z E[X\|G] for G-measurable Z (integrability)` |
+| `0x90EB` | `Tower property` | `E[E[X\|G2]\|G1] = E[X\|G1] for G1 subseteq G2` |
+| `0x90EC` | `Independence` | `E[X\|G] = E[X] if X independent of G` |
+| `0x90ED` | `Conditional expectation monotonicity` | `X<=Y implies E[X\|G]<=E[Y\|G] a.s.` |
+| `0x90EE` | `Conditional Jensen` | `phi(E[X\|G]) <= E[phi(X)\|G]` |
+| `0x90EF` | `Conditional monotone convergence` | `X_n increasing to X implies E[X_n\|G] increasing to E[X\|G]` |
+| `0x90F0` | `Conditional Fatou` | `E[liminf X_n\|G] <= liminf E[X_n\|G] for X_n>=0` |
+| `0x90F1` | `Conditional dominated convergence` | `X_n -> X, abs(X_n)<=Y integrable implies E[X_n\|G] -> E[X\|G]` |
+| `0x90F2` | `Conditional expectation defining relation` | `integral_A E[X\|G] dP = integral_A X dP for all A in G` |
+| `0x90F3` | `Radon-Nikodym derivative` | `E[X\|G] = d(nu)/d(P\|G) where nu(A)=integral_A X dP` |
+| `0x90F4` | `Doob-Dynkin lemma` | `G-measurable Z = sigma(Y)-measurable iff Z = h(Y) for a Borel function h` |
+| `0x90F5` | `Conditional variance` | `Var(X\|G) = E[(X-E[X\|G])**2\|G] = E[X**2\|G]-(E[X\|G])**2` |
+| `0x90F6` | `Bivariate normal conditional mean` | `E[X\|Y=y] = mu_X + rho sigma_X (y-mu_Y)/sigma_Y` |
+| `0x90F7` | `Bivariate normal conditional variance` | `Var(X\|Y=y) = sigma_X**2 (1-rho**2)` |
+| `0x90F8` | `Regular conditional distribution` | `exists on Polish spaces; P(X in A\|Y=y) = kernel K(y,A)` |
+| `0x90F9` | `Disintegration` | `P(X in A, Y in B) = integral_B K(y,A) P_Y(dy)` |
+
+#### 236.2.6 Sigma-algebra and measure facts
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x90FA` | `Sigma-algebra axioms` | `contains Omega; closed under complement and countable union` |
+| `0x90FB` | `Generated sigma-algebra` | `sigma(C) = smallest sigma-algebra containing the class C` |
+| `0x90FC` | `Borel sigma-algebra` | `generated by open sets of R; also by intervals (-inf,x]` |
+| `0x90FD` | `Dynkin pi-lambda theorem` | `if a pi-system P is contained in a lambda-system L then sigma(P) subseteq L` |
+| `0x90FE` | `Uniqueness of measures` | `two probability measures agreeing on a pi-system agree on the generated sigma-algebra` |
+| `0x90FF` | `Caratheodory extension` | `a sigma-additive pre-measure on an algebra extends uniquely (sigma-finite case) to its generated sigma-algebra` |
+| `0x9100` | `Monotone class theorem` | `the smallest monotone class containing an algebra is the generated sigma-algebra` |
+| `0x9101` | `Distribution function characterisation` | `F is a cdf iff nondecreasing, right-continuous, F(-inf)=0, F(inf)=1` |
+| `0x9102` | `Lebesgue decomposition` | `P = P_ac + P_sing; P_ac has a density by Radon-Nikodym` |
+| `0x9103` | `Radon-Nikodym theorem` | `if mu << nu (sigma-finite) then mu(A) = integral_A (d mu/d nu) d nu` |
+| `0x9104` | `Expectation change of variables` | `E[g(X)] = integral g(x) dP_X(x)` |
+| `0x9105` | `Density of g(X), g monotone differentiable` | `f_Y(y) = f_X(g**(-1)(y)) abs(d g**(-1)/dy)` |
+| `0x9106` | `Density transform in R**n` | `f_Y(y) = f_X(g**(-1)(y)) abs(det J_(g**(-1))(y))` |
+| `0x9107` | `Convolution` | `density of X+Y (independent) f(z) = integral f_X(x) f_Y(z-x) dx` |
+| `0x9108` | `Product density` | `f_(XY)(z) = integral f_X(x) f_Y(z/x) dx/abs(x)` |
+| `0x9109` | `Ratio density` | `f_(X/Y)(z) = integral f_X(zy) f_Y(y) abs(y) dy` |
+| `0x910A` | `Max/min of independent` | `F_max = prod F_i; 1-F_min = prod (1-F_i)` |
+| `0x910B` | `Probability integral transform` | `F(X)~Uniform(0,1) for continuous cdf F; F**(-1)(U) has cdf F` |
+| `0x910C` | `Fubini-Tonelli` | `E[integral g(x,Y) dx] = integral E[g(x,Y)] dx for nonnegative g` |
+| `0x910D` | `Convergence modes` | `almost sure => in probability => in distribution; Lp => in probability; in probability => a.s. along a subsequence` |
+| `0x910E` | `Skorokhod representation` | `distributional convergence on a separable space is realised as almost sure convergence on some probability space` |
+| `0x910F` | `Portmanteau theorem` | `X_n => X iff E f(X_n) -> E f(X) for bounded continuous f iff limsup P(X_n in F)<=P(X in F) for closed F` |
+| `0x9110` | `Levy continuity theorem` | `X_n => X iff characteristic functions converge pointwise to one continuous at 0` |
+| `0x9111` | `Slutsky theorem` | `X_n => X and Y_n -> c in probability imply X_n+Y_n => X+c and X_n Y_n => cX` |
+| `0x9112` | `Continuous mapping theorem` | `X_n => X implies g(X_n) => g(X) for g continuous a.s. under law of X` |
+| `0x9113` | `Uniform integrability` | `family is UI iff sup E[abs(X) 1(abs(X)>M)] -> 0 as M -> inf; with convergence in probability gives L1 convergence` |
+| `0x9114` | `Scheffe lemma` | `if densities f_n -> f pointwise then total variation distance -> 0` |
+| `0x9115` | `Prokhorov theorem` | `tight families of measures on a Polish space are relatively compact in the weak topology` |
+| `0x9116` | `Borel-Cantelli lemma 1` | `sum P(A_n) < inf implies P(A_n infinitely often)=0` |
+| `0x9117` | `Borel-Cantelli lemma 2` | `independent events with sum P(A_n) = inf have P(A_n i.o.)=1` |
+| `0x9118` | `Kolmogorov zero-one law` | `a tail event of independent random variables has probability 0 or 1` |
+| `0x9119` | `Hewitt-Savage zero-one law` | `an event invariant under finite permutations of iid variables has probability 0 or 1` |
+| `0x911A` | `Levy zero-one law` | `P(A\|F_n) -> 1_A almost surely for A in F_infinity` |
+| `0x911B` | `Kolmogorov three-series theorem` | `sum X_n converges a.s. iff for some c: sum P(abs(X_n)>c), sum E[X_n 1(abs(X_n)<=c)], sum Var(X_n 1(abs(X_n)<=c)) all converge` |
+| `0x911C` | `Kolmogorov extension theorem` | `consistent finite-dimensional distributions define a process on R**T` |
+| `0x911D` | `Kolmogorov continuity theorem` | `E[abs(X_t-X_s)**a] <= C abs(t-s)**(1+b) implies a continuous modification (Holder exponent < b/a)` |
+| `0x911E` | `De Finetti theorem` | `an infinite exchangeable binary sequence is a mixture of iid Bernoulli(p) with mixing measure on [0,1]` |
+| `0x911F` | `Total variation distance` | `TV(P,Q) = sup_A abs(P(A)-Q(A)) = (1/2) integral abs(p-q)` |
+| `0x9120` | `Hellinger distance` | `H**2(P,Q) = (1/2) integral (sqrt p - sqrt q)**2 = 1-BC; H**2 <= TV <= H sqrt(2-H**2)` |
+| `0x9121` | `Pinsker inequality` | `TV(P,Q) <= sqrt(KL(P\|\|Q)/2)` |
+| `0x9122` | `Bretagnolle-Huber inequality` | `1 - TV(P,Q) >= (1/2) exp(-KL(P\|\|Q))` |
+| `0x9123` | `Coupling inequality` | `TV(P,Q) = min P(X != Y) over couplings (X,Y) of P and Q` |
+| `0x9124` | `Wasserstein-1 duality` | `W1(P,Q) = sup_(Lip(f)<=1) (E_P f - E_Q f) (Kantorovich-Rubinstein)` |
+| `0x9125` | `Wasserstein-1 on the line` | `W1(P,Q) = integral abs(F_P(x)-F_Q(x)) dx` |
+| `0x9126` | `Wasserstein-p on the line` | `W_p(P,Q)**p = integral(0..1) abs(F_P**(-1)(u)-F_Q**(-1)(u))**p du` |
+
+---
+
+## Part 237 — Discrete distributions: pmf, cdf, moments, generating functions, sampling and relations
+
+### 237.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x9127` | **Scope of this part** | `conventions in this part: Ibeta(x,a,b)=I_x(a,b) regularized incomplete beta; P(a,x) and Q(a,x)=1-P(a,x) regularized lower/upper incomplete gamma; Gamma, psi (digamma), zeta (Riemann), Iv/I_n (modified Bessel I), K_n (modified Bessel K); e = Euler number, gamma = Euler-Mascheroni constant; x! factorial. Every moment formula was checked numerically by summation or quadrature.` |
+
+### 237.2 Discrete distribution zoo
+
+#### 237.2.1 Bernoulli(p)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9128` | `Bernoulli(p) parameters` | `0<p<1` |
+| `0x9129` | `Bernoulli(p) pmf` | `p**x*(1-p)**(1-x) (x in {0,1})` |
+| `0x912A` | `Bernoulli(p) cdf` | `(1-p) (0<=x<1 (0 for x<0, 1 for x>=1))` |
+| `0x912B` | `Bernoulli(p) mean` | `p` |
+| `0x912C` | `Bernoulli(p) variance` | `p*(1-p)` |
+| `0x912D` | `Bernoulli(p) skewness` | `(1-2*p)/sqrt(p*(1-p))` |
+| `0x912E` | `Bernoulli(p) excess kurtosis` | `(1-6*p*(1-p))/(p*(1-p))` |
+| `0x912F` | `Bernoulli(p) entropy` | `-p*ln(p)-(1-p)*ln(1-p)` |
+| `0x9130` | `Bernoulli(p) moment generating function` | `1-p+p*e**t` |
+| `0x9131` | `Bernoulli(p) characteristic function` | `1-p+p*e**(i*t)` |
+| `0x9132` | `Bernoulli(p) probability generating function` | `1-p+p*t` |
+| `0x9133` | `Bernoulli(p) median` | `0 if p<1/2, 1 if p>1/2, any value in [0,1] if p=1/2` |
+| `0x9134` | `Bernoulli(p) mode` | `1 if p>1/2, 0 if p<1/2` |
+| `0x9135` | `Bernoulli(p) sampling` | `X = 1 if U<p else 0 with U uniform on (0,1)` |
+| `0x9136` | `Bernoulli(p) MLE of p` | `sample mean; unbiased, variance p(1-p)/n` |
+| `0x9137` | `Bernoulli(p) Jeffreys prior` | `Beta(1/2,1/2), proportional to p**(-1/2)*(1-p)**(-1/2)` |
+| `0x9138` | `Bernoulli(p) sum of n iid` | `Binomial(n,p)` |
+| `0x9139` | `Bernoulli(p) variance maximised` | `at p=1/2 with value 1/4` |
+| `0x913A` | `Bernoulli(p) derivative of variance in p` | `1-2*p` |
+
+#### 237.2.2 Binomial(n,p)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x913B` | `Binomial(n,p) parameters` | `n in {0,1,2,...}, 0<p<1` |
+| `0x913C` | `Binomial(n,p) pmf` | `C(n,x)*p**x*(1-p)**(n-x) (x=0..n)` |
+| `0x913D` | `Binomial(n,p) cdf` | `Ibeta(1-p,n-x,x+1) (x=0..n-1, regularized incomplete beta I_(1-p)(n-x,x+1))` |
+| `0x913E` | `Binomial(n,p) mean` | `n*p` |
+| `0x913F` | `Binomial(n,p) variance` | `n*p*(1-p)` |
+| `0x9140` | `Binomial(n,p) skewness` | `(1-2*p)/sqrt(n*p*(1-p))` |
+| `0x9141` | `Binomial(n,p) excess kurtosis` | `(1-6*p*(1-p))/(n*p*(1-p))` |
+| `0x9142` | `Binomial(n,p) mode` | `floor((n+1)*p) ((also ceil((n+1)p)-1 when (n+1)p is an integer))` |
+| `0x9143` | `Binomial(n,p) moment generating function` | `(1-p+p*e**t)**n` |
+| `0x9144` | `Binomial(n,p) characteristic function` | `(1-p+p*e**(i*t))**n` |
+| `0x9145` | `Binomial(n,p) probability generating function` | `(1-p+p*t)**n` |
+| `0x9146` | `Binomial(n,p) median` | `floor(n*p) or ceil(n*p) (any median m satisfies floor(np)<=m<=ceil(np))` |
+| `0x9147` | `Binomial(n,p) entropy` | `(1/2)*ln(2*pi*e*n*p*(1-p)) + O(1/n) as n -> inf (no closed form)` |
+| `0x9148` | `Binomial(n,p) sum closure` | `Binomial(n1,p)+Binomial(n2,p) = Binomial(n1+n2,p) for independent summands with the same p` |
+| `0x9149` | `Binomial(n,p) Poisson limit` | `n*p -> lambda, n -> inf: Binomial(n,p) -> Poisson(lambda)` |
+| `0x914A` | `Binomial(n,p) de Moivre-Laplace` | `(X-n*p)/sqrt(n*p*(1-p)) -> N(0,1) in distribution` |
+| `0x914B` | `Binomial(n,p) conditional on a sum` | `X1 given X1+X2=m with X_i ~ Poisson(lambda_i) is Binomial(m,lambda1/(lambda1+lambda2))` |
+| `0x914C` | `Binomial(n,p) MLE of p (n known)` | `X/n, unbiased with variance p(1-p)/n, attains the Cramer-Rao bound` |
+| `0x914D` | `Binomial(n,p) d pmf / dp` | `pmf*(x/p-(n-x)/(1-p)) = pmf*(x-n*p)/(p*(1-p))` |
+| `0x914E` | `Binomial(n,p) d cdf / dp` | `-n*C(n-1,x)*p**x*(1-p)**(n-x-1) (x=0..n-1)` |
+| `0x914F` | `Binomial(n,p) recurrence of pmf` | `P(x+1)/P(x) = (n-x)*p/((x+1)*(1-p))` |
+| `0x9150` | `Binomial(n,p) Clopper-Pearson interval` | `lower = Beta(alpha/2; x, n-x+1) quantile, upper = Beta(1-alpha/2; x+1, n-x) quantile` |
+| `0x9151` | `Binomial(n,p) sampling` | `sum of n independent Bernoulli(p); or inversion with the recurrence of the pmf` |
+| `0x9152` | `Binomial(n,p) Chernoff bound` | `P(X>=a*n) <= e**(-n*D(a\|\|p)) for a>p, D(a\|\|p)=a*ln(a/p)+(1-a)*ln((1-a)/(1-p))` |
+
+#### 237.2.3 Geometric(p), trials
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9153` | `Geometric(p), trials parameters` | `0<p<=1 (number of trials up to and including the first success)` |
+| `0x9154` | `Geometric(p), trials pmf` | `(1-p)**(x-1)*p (x=1,2,...)` |
+| `0x9155` | `Geometric(p), trials cdf` | `1-(1-p)**x (x=1,2,...)` |
+| `0x9156` | `Geometric(p), trials mean` | `1/p` |
+| `0x9157` | `Geometric(p), trials variance` | `(1-p)/p**2` |
+| `0x9158` | `Geometric(p), trials skewness` | `(2-p)/sqrt(1-p)` |
+| `0x9159` | `Geometric(p), trials excess kurtosis` | `6+p**2/(1-p)` |
+| `0x915A` | `Geometric(p), trials mode` | `1` |
+| `0x915B` | `Geometric(p), trials entropy` | `(-(1-p)*ln(1-p)-p*ln(p))/p` |
+| `0x915C` | `Geometric(p), trials moment generating function` | `p*e**t/(1-(1-p)*e**t) (t<-ln(1-p))` |
+| `0x915D` | `Geometric(p), trials characteristic function` | `p*e**(i*t)/(1-(1-p)*e**(i*t))` |
+| `0x915E` | `Geometric(p), trials probability generating function` | `p*t/(1-(1-p)*t) (t<1/(1-p))` |
+| `0x915F` | `Geometric(p), trials median` | `ceil(-ln(2)/ln(1-p))` |
+| `0x9160` | `Geometric(p), trials memorylessness` | `P(X>m+n \| X>m) = P(X>n) for m,n>=0; the only discrete memoryless law on {1,2,...}` |
+| `0x9161` | `Geometric(p), trials quantile` | `ceil(ln(1-u)/ln(1-p)) for u in (0,1)` |
+| `0x9162` | `Geometric(p), trials sampling` | `X = 1 + floor(ln(U)/ln(1-p)) with U uniform on (0,1)` |
+| `0x9163` | `Geometric(p), trials MLE of p` | `1/(sample mean)` |
+| `0x9164` | `Geometric(p), trials tail P(X>x)` | `(1-p)**x (x=0,1,2,...)` |
+| `0x9165` | `Geometric(p), trials hazard rate` | `constant p` |
+| `0x9166` | `Geometric(p), trials sum of r iid` | `negative binomial: number of trials until the r-th success, mean r/p` |
+| `0x9167` | `Geometric(p), trials minimum of independent Geometric(p_i)` | `Geometric(1-prod(1-p_i))` |
+| `0x9168` | `Geometric(p), trials exponential connection` | `if T ~ Exponential(rate lambda) then ceil(T) ~ Geometric(1-e**(-lambda))` |
+| `0x9169` | `Geometric(p), trials d mean / dp` | `-1/p**2` |
+
+#### 237.2.4 Geometric(p), failures
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x916A` | `Geometric(p), failures parameters` | `0<p<=1 (number of failures before the first success)` |
+| `0x916B` | `Geometric(p), failures pmf` | `(1-p)**x*p (x=0,1,2,...)` |
+| `0x916C` | `Geometric(p), failures cdf` | `1-(1-p)**(x+1) (x=0,1,2,...)` |
+| `0x916D` | `Geometric(p), failures mean` | `(1-p)/p` |
+| `0x916E` | `Geometric(p), failures variance` | `(1-p)/p**2` |
+| `0x916F` | `Geometric(p), failures skewness` | `(2-p)/sqrt(1-p)` |
+| `0x9170` | `Geometric(p), failures excess kurtosis` | `6+p**2/(1-p)` |
+| `0x9171` | `Geometric(p), failures mode` | `0` |
+| `0x9172` | `Geometric(p), failures moment generating function` | `p/(1-(1-p)*e**t) (t<-ln(1-p))` |
+| `0x9173` | `Geometric(p), failures characteristic function` | `p/(1-(1-p)*e**(i*t))` |
+| `0x9174` | `Geometric(p), failures probability generating function` | `p/(1-(1-p)*t) (t<1/(1-p))` |
+| `0x9175` | `Geometric(p), failures relation to the trials version` | `Y = X+1 where X counts failures and Y counts trials` |
+
+#### 237.2.5 Negative binomial NB(r,p), failures
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9176` | `Negative binomial NB(r,p), failures parameters` | `r>0 (real allowed), 0<p<=1 (failures before the r-th success)` |
+| `0x9177` | `Negative binomial NB(r,p), failures pmf` | `Gamma(x+r)/(x!*Gamma(r))*p**r*(1-p)**x (x=0,1,2,...)` |
+| `0x9178` | `Negative binomial NB(r,p), failures cdf` | `Ibeta(p,r,x+1) (x=0,1,2,..., regularized incomplete beta I_p(r,x+1))` |
+| `0x9179` | `Negative binomial NB(r,p), failures mean` | `r*(1-p)/p` |
+| `0x917A` | `Negative binomial NB(r,p), failures variance` | `r*(1-p)/p**2` |
+| `0x917B` | `Negative binomial NB(r,p), failures skewness` | `(2-p)/sqrt(r*(1-p))` |
+| `0x917C` | `Negative binomial NB(r,p), failures excess kurtosis` | `6/r+p**2/(r*(1-p))` |
+| `0x917D` | `Negative binomial NB(r,p), failures mode` | `floor((r-1)*(1-p)/p) (r>1)` |
+| `0x917E` | `Negative binomial NB(r,p), failures moment generating function` | `(p/(1-(1-p)*e**t))**r (t<-ln(1-p))` |
+| `0x917F` | `Negative binomial NB(r,p), failures characteristic function` | `(p/(1-(1-p)*e**(i*t)))**r` |
+| `0x9180` | `Negative binomial NB(r,p), failures probability generating function` | `(p/(1-(1-p)*t))**r (t<1/(1-p))` |
+| `0x9181` | `Negative binomial NB(r,p), failures Poisson-gamma mixture` | `if lambda ~ Gamma(shape r, scale (1-p)/p) and X \| lambda ~ Poisson(lambda) then X ~ NB(r,p)` |
+| `0x9182` | `Negative binomial NB(r,p), failures Poisson limit` | `r -> inf with r*(1-p)/p = mu fixed: NB -> Poisson(mu)` |
+| `0x9183` | `Negative binomial NB(r,p), failures overdispersion` | `variance/mean = 1/p > 1` |
+| `0x9184` | `Negative binomial NB(r,p), failures sum closure` | `NB(r1,p)+NB(r2,p) = NB(r1+r2,p) for independent summands` |
+| `0x9185` | `Negative binomial NB(r,p), failures mean-dispersion form` | `mean mu, variance mu+mu**2/r (NB2 parametrisation, p=r/(r+mu))` |
+| `0x9186` | `Negative binomial NB(r,p), failures sampling` | `X ~ Poisson(L) with L ~ Gamma(r, scale (1-p)/p), or sum of r Geometric(p) failure counts for integer r` |
+| `0x9187` | `Negative binomial NB(r,p), failures recurrence of pmf` | `P(x+1)/P(x) = (x+r)*(1-p)/(x+1)` |
+| `0x9188` | `Negative binomial NB(r,p), failures MLE of p (r known)` | `r/(r+sample mean)` |
+| `0x9189` | `Negative binomial NB(r,p), failures Pascal distribution` | `NB with integer r` |
+| `0x918A` | `Negative binomial NB(r,p), failures d pmf / dp` | `pmf*(r/p-x/(1-p))` |
+
+#### 237.2.6 Poisson(lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x918B` | `Poisson(lambda) parameters` | `lambda>0` |
+| `0x918C` | `Poisson(lambda) pmf` | `lambda**x*e**(-lambda)/x! (x=0,1,2,...)` |
+| `0x918D` | `Poisson(lambda) cdf` | `1-P(x+1,lambda) (x=0,1,..., P regularized lower incomplete gamma, so the cdf is Gamma(x+1,lambda)/x! (upper incomplete gamma))` |
+| `0x918E` | `Poisson(lambda) mean` | `lambda` |
+| `0x918F` | `Poisson(lambda) variance` | `lambda` |
+| `0x9190` | `Poisson(lambda) skewness` | `1/sqrt(lambda)` |
+| `0x9191` | `Poisson(lambda) excess kurtosis` | `1/lambda` |
+| `0x9192` | `Poisson(lambda) mode` | `floor(lambda) ((also lambda-1 when lambda is an integer))` |
+| `0x9193` | `Poisson(lambda) moment generating function` | `e**(lambda*(e**t-1))` |
+| `0x9194` | `Poisson(lambda) characteristic function` | `e**(lambda*(e**(i*t)-1))` |
+| `0x9195` | `Poisson(lambda) probability generating function` | `e**(lambda*(t-1))` |
+| `0x9196` | `Poisson(lambda) median` | `approximately floor(lambda+1/3-0.02/lambda)` |
+| `0x9197` | `Poisson(lambda) entropy` | `lambda*(1-ln(lambda))+e**(-lambda)*sum_(k=0..inf) lambda**k*ln(k!)/k!  (large lambda: (1/2)ln(2*pi*e*lambda)-1/(12*lambda)-...)` |
+| `0x9198` | `Poisson(lambda) sum closure` | `Poisson(l1)+Poisson(l2) = Poisson(l1+l2) for independent summands` |
+| `0x9199` | `Poisson(lambda) thinning` | `if N ~ Poisson(lambda) and each point is kept independently with probability q, the kept count is Poisson(q*lambda), independent of the discarded count Poisson((1-q)*lambda)` |
+| `0x919A` | `Poisson(lambda) Raikov` | `a sum of independent random variables that is Poisson has Poisson summands` |
+| `0x919B` | `Poisson(lambda) conditional given sum` | `(X1,...,Xk) given sum = m is Multinomial(m; lambda_i/sum lambda)` |
+| `0x919C` | `Poisson(lambda) recurrence of pmf` | `P(x+1)/P(x) = lambda/(x+1)` |
+| `0x919D` | `Poisson(lambda) d pmf / d lam` | `pmf*(x/lambda-1) = P(x-1)-P(x)` |
+| `0x919E` | `Poisson(lambda) d cdf / d lam` | `-pmf at x (d/d lambda P(X<=x) = -P(X=x))` |
+| `0x919F` | `Poisson(lambda) MLE of lam` | `sample mean; unbiased, variance lambda/n` |
+| `0x91A0` | `Poisson(lambda) conjugate prior` | `Gamma(shape a, rate b): posterior Gamma(a+sum x_i, b+n)` |
+| `0x91A1` | `Poisson(lambda) Poisson tail Chernoff bound` | `P(X>=a) <= e**(-lambda)*(e*lambda/a)**a for a>lambda` |
+| `0x91A2` | `Poisson(lambda) Stein-Chen identity` | `E[lambda*f(X+1)-X*f(X)]=0 for bounded f` |
+| `0x91A3` | `Poisson(lambda) Le Cam inequality` | `total variation distance between sum of independent Bernoulli(p_i) and Poisson(sum p_i) <= sum p_i**2` |
+| `0x91A4` | `Poisson(lambda) sampling (Knuth)` | `multiply uniforms until product < e**(-lambda); count is Poisson(lambda)` |
+| `0x91A5` | `Poisson(lambda) Poisson to normal` | `(X-lambda)/sqrt(lambda) -> N(0,1) as lambda -> inf` |
+| `0x91A6` | `Poisson(lambda) Poisson-gamma relation` | `P(Poisson(lambda)<=k) = P(Gamma(k+1,1)>lambda) = P(chi-square(2k+2)>2*lambda)` |
+| `0x91A7` | `Poisson(lambda) inter-arrival link` | `N(t) ~ Poisson(lambda*t) iff arrival gaps are iid Exponential(lambda)` |
+| `0x91A8` | `Poisson(lambda) factorial moments` | `E[X(X-1)...(X-k+1)] = lambda**k` |
+| `0x91A9` | `Poisson(lambda) Poisson moments` | `E[X**k] = sum_j S(k,j)*lambda**j (Touchard polynomials)` |
+| `0x91AA` | `Poisson(lambda) cumulants` | `all cumulants equal lambda` |
+
+#### 237.2.7 Discrete uniform U{a..b}
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91AB` | `Discrete uniform U{a..b} parameters` | `integers a<=b, n=b-a+1` |
+| `0x91AC` | `Discrete uniform U{a..b} pmf` | `1/n (x=a..b)` |
+| `0x91AD` | `Discrete uniform U{a..b} cdf` | `(floor(x)-a+1)/n (a<=x<=b)` |
+| `0x91AE` | `Discrete uniform U{a..b} mean` | `(a+b)/2` |
+| `0x91AF` | `Discrete uniform U{a..b} variance` | `(n**2-1)/12` |
+| `0x91B0` | `Discrete uniform U{a..b} skewness` | `0` |
+| `0x91B1` | `Discrete uniform U{a..b} excess kurtosis` | `-6*(n**2+1)/(5*(n**2-1))` |
+| `0x91B2` | `Discrete uniform U{a..b} entropy` | `ln(n)` |
+| `0x91B3` | `Discrete uniform U{a..b} moment generating function` | `(e**(a*t)-e**((b+1)*t))/(n*(1-e**t))` |
+| `0x91B4` | `Discrete uniform U{a..b} characteristic function` | `(e**(i*a*t)-e**(i*(b+1)*t))/(n*(1-e**(i*t)))` |
+| `0x91B5` | `Discrete uniform U{a..b} probability generating function` | `(t**a-t**(b+1))/(n*(1-t))` |
+| `0x91B6` | `Discrete uniform U{a..b} median` | `(a+b)/2` |
+| `0x91B7` | `Discrete uniform U{a..b} sampling` | `a + floor(n*U) with U uniform on [0,1)` |
+| `0x91B8` | `Discrete uniform U{a..b} sum of two` | `triangular distribution on a1+a2..b1+b2 when both have the same n` |
+
+#### 237.2.8 Zipf(s,N)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91B9` | `Zipf(s,N) parameters` | `s>=0, N a positive integer` |
+| `0x91BA` | `Zipf(s,N) pmf` | `x**(-s)/HN (x=1..N, HN = sum_(k=1..N) k**(-s))` |
+| `0x91BB` | `Zipf(s,N) cdf` | `H(x,s)/H(N,s), generalized harmonic numbers` |
+| `0x91BC` | `Zipf(s,N) mean` | `H(N,s-1)/H(N,s)` |
+| `0x91BD` | `Zipf(s,N) normalisation constant` | `generalized harmonic number H(N,s) = sum_(k=1..N) k**(-s)` |
+| `0x91BE` | `Zipf(s,N) entropy` | `s*sum_k ln(k)*k**(-s)/H(N,s) + ln(H(N,s))` |
+| `0x91BF` | `Zipf(s,N) rank-frequency` | `frequency of rank k is proportional to k**(-s)` |
+| `0x91C0` | `Zipf(s,N) mgf` | `sum_(k=1..N) k**(-s)*e**(t*k)/H(N,s)` |
+
+#### 237.2.9 Zeta (Zipf) distribution Zeta(s)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91C1` | `Zeta (Zipf) distribution Zeta(s) parameters` | `s>1` |
+| `0x91C2` | `Zeta (Zipf) distribution Zeta(s) pmf` | `x**(-s)/z (x=1,2,..., z=zeta(s) (Riemann zeta))` |
+| `0x91C3` | `Zeta (Zipf) distribution Zeta(s) mean` | `zeta(s-1)/zeta(s) (s>2)` |
+| `0x91C4` | `Zeta (Zipf) distribution Zeta(s) variance` | `zeta(s-2)/zeta(s)-(zeta(s-1)/zeta(s))**2 (s>3)` |
+| `0x91C5` | `Zeta (Zipf) distribution Zeta(s) mode` | `1` |
+| `0x91C6` | `Zeta (Zipf) distribution Zeta(s) moments` | `E[X**k] = zeta(s-k)/zeta(s) finite iff s>k+1` |
+| `0x91C7` | `Zeta (Zipf) distribution Zeta(s) pgf` | `Li_s(t)/zeta(s), polylogarithm Li_s` |
+| `0x91C8` | `Zeta (Zipf) distribution Zeta(s) multiplicative structure` | `the exponents of the primes p in X are independent Geometric with P(exponent=j)=(1-p**(-s))*p**(-j*s)` |
+| `0x91C9` | `Zeta (Zipf) distribution Zeta(s) probability that two independent Zeta(s) variables are coprime` | `1/zeta(s)` |
+| `0x91CA` | `Zeta (Zipf) distribution Zeta(s) entropy` | `s*(-zeta'(s)/zeta(s)) + ln(zeta(s))` |
+| `0x91CB` | `Zeta (Zipf) distribution Zeta(s) cdf` | `sum_(k<=x) k**(-s)/zeta(s)` |
+
+#### 237.2.10 Logarithmic(p)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91CC` | `Logarithmic(p) parameters` | `0<p<1` |
+| `0x91CD` | `Logarithmic(p) pmf` | `-p**x/(x*ln(1-p)) (x=1,2,...)` |
+| `0x91CE` | `Logarithmic(p) mean` | `-p/((1-p)*ln(1-p))` |
+| `0x91CF` | `Logarithmic(p) variance` | `-(p**2+p*ln(1-p))/((1-p)**2*ln(1-p)**2)` |
+| `0x91D0` | `Logarithmic(p) mode` | `1` |
+| `0x91D1` | `Logarithmic(p) moment generating function` | `ln(1-p*e**t)/ln(1-p) (t<-ln(p))` |
+| `0x91D2` | `Logarithmic(p) characteristic function` | `ln(1-p*e**(i*t))/ln(1-p)` |
+| `0x91D3` | `Logarithmic(p) probability generating function` | `ln(1-p*t)/ln(1-p) (t<1/p)` |
+| `0x91D4` | `Logarithmic(p) compound Poisson` | `a Poisson(-r*ln(1-p)) number of iid Logarithmic(p) summands is NB(r,1-p)` |
+| `0x91D5` | `Logarithmic(p) Fisher's log-series` | `species abundance model with p = x/(x+alpha)` |
+
+#### 237.2.11 Skellam(mu1,mu2)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91D6` | `Skellam(mu1,mu2) parameters` | `mu1,mu2>0 (difference of independent Poisson(mu1) and Poisson(mu2))` |
+| `0x91D7` | `Skellam(mu1,mu2) pmf` | `e**(-(mu1+mu2))*(mu1/mu2)**(x/2)*Iv(abs(x),2*sqrt(mu1*mu2)) (x integer, Iv = modified Bessel I_abs(x))` |
+| `0x91D8` | `Skellam(mu1,mu2) mean` | `mu1-mu2` |
+| `0x91D9` | `Skellam(mu1,mu2) variance` | `mu1+mu2` |
+| `0x91DA` | `Skellam(mu1,mu2) skewness` | `(mu1-mu2)/(mu1+mu2)**1.5` |
+| `0x91DB` | `Skellam(mu1,mu2) excess kurtosis` | `1/(mu1+mu2)` |
+| `0x91DC` | `Skellam(mu1,mu2) moment generating function` | `e**(-(mu1+mu2)+mu1*e**t+mu2*e**(-t))` |
+| `0x91DD` | `Skellam(mu1,mu2) characteristic function` | `e**(-(mu1+mu2)+mu1*e**(i*t)+mu2*e**(-i*t))` |
+| `0x91DE` | `Skellam(mu1,mu2) symmetry` | `P(X=-k) = (mu2/mu1)**k * P(X=k)` |
+| `0x91DF` | `Skellam(mu1,mu2) cumulants` | `kappa_n = mu1+(-1)**n*mu2` |
+
+#### 237.2.12 Beta-binomial(n,alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91E0` | `Beta-binomial(n,alpha,beta) parameters` | `n integer, alpha,beta>0` |
+| `0x91E1` | `Beta-binomial(n,alpha,beta) pmf` | `C(n,x)*Beta(x+alpha,n-x+beta)/Beta(alpha,beta) (x=0..n)` |
+| `0x91E2` | `Beta-binomial(n,alpha,beta) mean` | `n*alpha/(alpha+beta)` |
+| `0x91E3` | `Beta-binomial(n,alpha,beta) variance` | `n*alpha*beta*(alpha+beta+n)/((alpha+beta)**2*(alpha+beta+1))` |
+| `0x91E4` | `Beta-binomial(n,alpha,beta) skewness` | `(alpha+beta+2*n)*(beta-alpha)/(alpha+beta+2)*sqrt((1+alpha+beta)/(n*alpha*beta*(n+alpha+beta)))` |
+| `0x91E5` | `Beta-binomial(n,alpha,beta) hierarchical definition` | `p ~ Beta(alpha,beta), X \| p ~ Binomial(n,p)` |
+| `0x91E6` | `Beta-binomial(n,alpha,beta) overdispersion factor` | `Var/(n*mean-form binomial variance) = (alpha+beta+n)/(alpha+beta+1)` |
+| `0x91E7` | `Beta-binomial(n,alpha,beta) intraclass correlation` | `rho = 1/(alpha+beta+1), variance = n*p*(1-p)*(1+(n-1)*rho) with p=alpha/(alpha+beta)` |
+| `0x91E8` | `Beta-binomial(n,alpha,beta) limit` | `alpha,beta -> inf with alpha/(alpha+beta)=p: Binomial(n,p)` |
+| `0x91E9` | `Beta-binomial(n,alpha,beta) Polya urn` | `Beta-binomial is the law of the number of red draws in n draws of a Polya urn starting with alpha red, beta blue` |
+
+#### 237.2.13 Yule-Simon(rho)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91EA` | `Yule-Simon(rho) parameters` | `rho>0` |
+| `0x91EB` | `Yule-Simon(rho) pmf` | `rho*Beta(x,rho+1) (x=1,2,...)` |
+| `0x91EC` | `Yule-Simon(rho) mean` | `rho/(rho-1) (rho>1)` |
+| `0x91ED` | `Yule-Simon(rho) variance` | `rho**2/((rho-1)**2*(rho-2)) (rho>2)` |
+| `0x91EE` | `Yule-Simon(rho) mode` | `1` |
+| `0x91EF` | `Yule-Simon(rho) tail` | `P(X>k) = k*Beta(k,rho+1) ~ Gamma(rho+1)*k**(-rho)` |
+| `0x91F0` | `Yule-Simon(rho) exponential mixture` | `X is geometric with success probability e**(-W), W ~ Exponential(rho)` |
+| `0x91F1` | `Yule-Simon(rho) pmf ratio` | `P(k+1)/P(k) = k/(k+rho+1)` |
+| `0x91F2` | `Yule-Simon(rho) Simon model` | `preferential attachment with new-species probability alpha gives rho = 1/(1-alpha)` |
+
+#### 237.2.14 Borel(mu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91F3` | `Borel(mu) parameters` | `0<=mu<=1 (total progeny of a Galton-Watson process with Poisson(mu) offspring)` |
+| `0x91F4` | `Borel(mu) pmf` | `e**(-mu*x)*(mu*x)**(x-1)/x! (x=1,2,...)` |
+| `0x91F5` | `Borel(mu) mean` | `1/(1-mu)` |
+| `0x91F6` | `Borel(mu) variance` | `mu/(1-mu)**3` |
+| `0x91F7` | `Borel(mu) mode` | `1` |
+| `0x91F8` | `Borel(mu) total progeny` | `Borel(mu) is the law of the total number of nodes of a subcritical Galton-Watson tree with Poisson(mu) offspring` |
+| `0x91F9` | `Borel(mu) tail asymptotics` | `P(X=n) ~ e**(-n*(mu-1-ln(mu)))/(mu*sqrt(2*pi)*n**(3/2)) for mu != 1` |
+| `0x91FA` | `Borel(mu) critical case mu=1` | `P(X=n) ~ 1/(sqrt(2*pi)*n**(3/2)); mean infinite` |
+| `0x91FB` | `Borel(mu) M/D/1 busy period` | `the number of customers served in a busy period of an M/D/1 queue with traffic intensity mu<1 is Borel(mu)` |
+
+#### 237.2.15 Gauss-Kuzmin
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x91FC` | `Gauss-Kuzmin parameters` | `none` |
+| `0x91FD` | `Gauss-Kuzmin pmf` | `-log2(1-1/(x+1)**2) (x=1,2,... (law of the n-th continued-fraction partial quotient as n -> inf))` |
+| `0x91FE` | `Gauss-Kuzmin cdf` | `1-log2(1+1/(k+1)) = 1-log2((k+2)/(k+1)) at x>=1 with k=floor(x)` |
+| `0x91FF` | `Gauss-Kuzmin mean` | `infinite` |
+| `0x9200` | `Gauss-Kuzmin geometric mean (Khinchin)` | `K0 = prod_(k>=1) (1+1/(k*(k+2)))**(log2 k) = 2.6854520010...` |
+| `0x9201` | `Gauss-Kuzmin P(X=1)` | `log2(4/3) = 0.4150375` |
+
+#### 237.2.16 Benford (first digit, base b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9202` | `Benford (first digit, base b) parameters` | `integer base b>=2` |
+| `0x9203` | `Benford (first digit, base b) pmf` | `log(1+1/x)/log(b) (x=1..b-1 (leading digit))` |
+| `0x9204` | `Benford (first digit, base b) first digit, base 10` | `P(d) = log10(1+1/d); P(1)=0.30103, P(2)=0.17609, P(9)=0.04576` |
+| `0x9205` | `Benford (first digit, base b) significand law` | `P(S<=s) = log10(s) for 1<=s<10` |
+| `0x9206` | `Benford (first digit, base b) scale invariance` | `the Benford significand law is the unique scale-invariant law on significands` |
+| `0x9207` | `Benford (first digit, base b) second digit` | `P(d2=j) = sum_(d=1..9) log10(1+1/(10*d+j)) for j=0..9` |
+| `0x9208` | `Benford (first digit, base b) generalised first-two-digits` | `P(d1 d2 = m) = log10(1+1/m) for m=10..99` |
+
+#### 237.2.17 Rademacher
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9209` | `Rademacher parameters` | `none` |
+| `0x920A` | `Rademacher pmf` | `1/2 (x in {-1,+1})` |
+| `0x920B` | `Rademacher mean and variance` | `0 and 1` |
+| `0x920C` | `Rademacher mgf` | `cosh(t)` |
+| `0x920D` | `Rademacher characteristic function` | `cos(t)` |
+| `0x920E` | `Rademacher kurtosis` | `excess kurtosis -2 (minimum possible)` |
+| `0x920F` | `Rademacher Khinchin inequality` | `E[abs(sum a_i*eps_i)**p] is equivalent to (sum a_i**2)**(p/2) up to constants A_p,B_p` |
+| `0x9210` | `Rademacher sampling` | `2*Bernoulli(1/2)-1` |
+
+#### 237.2.18 Zero-truncated Poisson
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9211` | `Zero-truncated Poisson parameters` | `lambda>0` |
+| `0x9212` | `Zero-truncated Poisson pmf` | `lambda**x/((e**lambda-1)*x!) (x=1,2,...)` |
+| `0x9213` | `Zero-truncated Poisson mean` | `lambda/(1-e**(-lambda))` |
+| `0x9214` | `Zero-truncated Poisson variance` | `lambda*(1+lambda-lambda/(1-e**(-lambda)))/(1-e**(-lambda))` |
+| `0x9215` | `Zero-truncated Poisson moment generating function` | `(e**(lambda*e**t)-1)/(e**lambda-1)` |
+| `0x9216` | `Zero-truncated Poisson derivation` | `Poisson(lambda) conditioned on X>=1` |
+
+#### 237.2.19 Hermite(a1,a2)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9217` | `Hermite(a1,a2) parameters` | `a1,a2>=0` |
+| `0x9218` | `Hermite(a1,a2) pmf` | `e**(-(a1+a2))*sum_(j=0..floor(x/2)) a1**(x-2*j)*a2**j/((x-2*j)!*j!)` |
+| `0x9219` | `Hermite(a1,a2) mean` | `a1+2*a2` |
+| `0x921A` | `Hermite(a1,a2) variance` | `a1+4*a2` |
+| `0x921B` | `Hermite(a1,a2) probability generating function` | `e**(a1*(t-1)+a2*(t**2-1))` |
+| `0x921C` | `Hermite(a1,a2) construction` | `X = Y1 + 2*Y2 with Y1 ~ Poisson(a1), Y2 ~ Poisson(a2) independent` |
+| `0x921D` | `Hermite(a1,a2) use` | `counts with overdispersion (variance/mean up to 2)` |
+
+#### 237.2.20 Waring (Yule) distribution
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x921E` | `Waring (Yule) distribution parameters` | `alpha>0, beta>0 (shape alpha, support x>=0)` |
+| `0x921F` | `Waring (Yule) distribution pmf` | `alpha*Gamma(beta+alpha)*Gamma(beta+x)/(Gamma(beta)*Gamma(beta+alpha+x+1)) (x=0,1,2,...)` |
+| `0x9220` | `Waring (Yule) distribution mean` | `beta/(alpha-1) (alpha>1)` |
+| `0x9221` | `Waring (Yule) distribution variance` | `beta*(alpha+beta-1)*alpha/((alpha-1)**2*(alpha-2)) (alpha>2)` |
+| `0x9222` | `Waring (Yule) distribution tail` | `P(X=x) ~ x**(-(alpha+1)) (power law)` |
+
+#### 237.2.21 Negative hypergeometric(N,K,r)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9223` | `Negative hypergeometric(N,K,r) parameters` | `population N, K successes, r failures target` |
+| `0x9224` | `Negative hypergeometric(N,K,r) pmf` | `C(x+r-1,x)*C(N-r-x,K-x)/C(N,K) (x=0..K (successes before r-th failure))` |
+| `0x9225` | `Negative hypergeometric(N,K,r) mean` | `K*r/(N-K+1)` |
+| `0x9226` | `Negative hypergeometric(N,K,r) variance` | `K*r*(N+1)*(N-K-r+1)/((N-K+1)**2*(N-K+2))` |
+| `0x9227` | `Negative hypergeometric(N,K,r) sampling` | `draw without replacement until r failures` |
+
+#### 237.2.22 Hypergeometric(N,K,n)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9228` | `Hypergeometric(N,K,n) parameters` | `N>=0, 0<=K<=N, 0<=n<=N` |
+| `0x9229` | `Hypergeometric(N,K,n) pmf` | `C(K,x)*C(N-K,n-x)/C(N,n) (max(0,n+K-N)<=x<=min(n,K))` |
+| `0x922A` | `Hypergeometric(N,K,n) mean` | `n*K/N` |
+| `0x922B` | `Hypergeometric(N,K,n) variance` | `n*(K/N)*(1-K/N)*(N-n)/(N-1)` |
+| `0x922C` | `Hypergeometric(N,K,n) skewness` | `(N-2*K)*sqrt(N-1)*(N-2*n)/(sqrt(n*K*(N-K)*(N-n))*(N-2))` |
+| `0x922D` | `Hypergeometric(N,K,n) mode` | `floor((n+1)*(K+1)/(N+2))` |
+| `0x922E` | `Hypergeometric(N,K,n) finite population correction` | `variance = binomial variance n*p*(1-p) times (N-n)/(N-1) with p=K/N` |
+| `0x922F` | `Hypergeometric(N,K,n) binomial limit` | `N -> inf with K/N=p fixed: Hypergeometric -> Binomial(n,p)` |
+| `0x9230` | `Hypergeometric(N,K,n) symmetry` | `Hyper(N,K,n) pmf of x equals pmf of n-x with K replaced by N-K; also roles of K and n interchange` |
+| `0x9231` | `Hypergeometric(N,K,n) Fisher exact test` | `P(table) = C(a+b,a)*C(c+d,c)/C(n,a+c) under independence, row sums fixed` |
+| `0x9232` | `Hypergeometric(N,K,n) pmf ratio` | `P(x+1)/P(x) = (K-x)*(n-x)/((x+1)*(N-K-n+x+1))` |
+| `0x9233` | `Hypergeometric(N,K,n) mgf` | `C(N-K,n)/C(N,n) * 2F1(-n,-K;N-K-n+1;e**t)` |
+| `0x9234` | `Hypergeometric(N,K,n) sampling without replacement` | `number of marked items among n drawn without replacement from N with K marked` |
+| `0x9235` | `Hypergeometric(N,K,n) capture-recapture estimate` | `Lincoln-Petersen N_hat = K*n/x, Chapman N_hat = (K+1)(n+1)/(x+1)-1` |
+
+#### 237.2.23 Conway-Maxwell-Poisson(lambda,nu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9236` | `Conway-Maxwell-Poisson(lambda,nu) parameters` | `lambda>0, nu>=0` |
+| `0x9237` | `Conway-Maxwell-Poisson(lambda,nu) pmf` | `lambda**x/((x!)**nu*Z(lambda,nu)) (x=0,1,..., Z(lambda,nu)=sum_(j=0..inf) lambda**j/(j!)**nu)` |
+| `0x9238` | `Conway-Maxwell-Poisson(lambda,nu) special cases` | `nu=1: Poisson(lambda); nu=0: Geometric (lambda<1); nu -> inf: Bernoulli(lambda/(1+lambda))` |
+| `0x9239` | `Conway-Maxwell-Poisson(lambda,nu) mgf` | `Z(e**t*lambda,nu)/Z(lambda,nu)` |
+| `0x923A` | `Conway-Maxwell-Poisson(lambda,nu) mean via normalising constant` | `E[X] = lambda*d ln Z/d lambda` |
+| `0x923B` | `Conway-Maxwell-Poisson(lambda,nu) variance via normalising constant` | `Var[X] = lambda*d E[X]/d lambda = lambda*d/d lambda (lambda*d ln Z/d lambda)` |
+| `0x923C` | `Conway-Maxwell-Poisson(lambda,nu) dispersion` | `nu<1 overdispersed, nu>1 underdispersed relative to Poisson` |
+| `0x923D` | `Conway-Maxwell-Poisson(lambda,nu) asymptotic mean` | `E[X] ~ lambda**(1/nu) - (nu-1)/(2*nu) for large lambda or small nu` |
+| `0x923E` | `Conway-Maxwell-Poisson(lambda,nu) ratio of consecutive pmf` | `P(x+1)/P(x) = lambda/(x+1)**nu` |
+
+#### 237.2.24 Poisson binomial
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x923F` | `Poisson binomial parameters` | `success probabilities p_1..p_n` |
+| `0x9240` | `Poisson binomial definition` | `number of successes in n independent Bernoulli(p_i) trials with different p_i` |
+| `0x9241` | `Poisson binomial mean` | `sum_i p_i` |
+| `0x9242` | `Poisson binomial variance` | `sum_i p_i*(1-p_i)` |
+| `0x9243` | `Poisson binomial pgf` | `prod_(i=1..n) (1-p_i+p_i*t)` |
+| `0x9244` | `Poisson binomial variance vs binomial` | `Var <= n*pbar*(1-pbar) with pbar the mean of the p_i (Hoeffding 1956)` |
+| `0x9245` | `Poisson binomial pmf recursion` | `P_k(n) = P_k(n-1)*(1-p_n)+P_(k-1)(n-1)*p_n` |
+| `0x9246` | `Poisson binomial Poisson approximation error` | `d_TV <= sum p_i**2 (Le Cam), and <= (1-e**(-lambda))/lambda * sum p_i**2 (Barbour-Hall)` |
+| `0x9247` | `Poisson binomial log-concavity` | `the pmf is log-concave (ultra-log-concave)` |
+
+#### 237.2.25 Multinomial(n;p_1..p_k)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9248` | `Multinomial(n;p_1..p_k) parameters` | `n integer, p_i>=0, sum p_i=1` |
+| `0x9249` | `Multinomial(n;p_1..p_k) pmf` | `n!/(x_1!...x_k!)*p_1**x_1...p_k**x_k (x_i>=0, sum x_i=n)` |
+| `0x924A` | `Multinomial(n;p_1..p_k) mean of X_i` | `n*p_i` |
+| `0x924B` | `Multinomial(n;p_1..p_k) variance of X_i` | `n*p_i*(1-p_i)` |
+| `0x924C` | `Multinomial(n;p_1..p_k) covariance` | `Cov(X_i,X_j) = -n*p_i*p_j for i != j` |
+| `0x924D` | `Multinomial(n;p_1..p_k) correlation` | `corr(X_i,X_j) = -sqrt(p_i*p_j/((1-p_i)*(1-p_j)))` |
+| `0x924E` | `Multinomial(n;p_1..p_k) marginal` | `X_i ~ Binomial(n,p_i)` |
+| `0x924F` | `Multinomial(n;p_1..p_k) conditional` | `X_1 \| X_2=m is Binomial(n-m,p_1/(1-p_2))` |
+| `0x9250` | `Multinomial(n;p_1..p_k) covariance matrix` | `n*(diag(p)-p*p**T) (singular, rank k-1)` |
+| `0x9251` | `Multinomial(n;p_1..p_k) mgf` | `(sum_i p_i*e**(t_i))**n` |
+| `0x9252` | `Multinomial(n;p_1..p_k) pgf` | `(sum_i p_i*s_i)**n` |
+| `0x9253` | `Multinomial(n;p_1..p_k) Poissonisation` | `if n ~ Poisson(lambda) then X_i are independent Poisson(lambda*p_i)` |
+| `0x9254` | `Multinomial(n;p_1..p_k) MLE of p` | `x_i/n` |
+| `0x9255` | `Multinomial(n;p_1..p_k) Pearson chi-square` | `sum_i (x_i-n*p_i)**2/(n*p_i) -> chi-square(k-1)` |
+| `0x9256` | `Multinomial(n;p_1..p_k) sampling` | `sequential conditional binomials: X_1~Bin(n,p_1), X_2~Bin(n-X_1,p_2/(1-p_1)), ...` |
+| `0x9257` | `Multinomial(n;p_1..p_k) lumping` | `merging categories gives a multinomial with summed probabilities` |
+
+#### 237.2.26 Dirichlet-multinomial(n;alpha)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9258` | `Dirichlet-multinomial(n;alpha) parameters` | `n integer, alpha_i>0, alpha0=sum alpha_i` |
+| `0x9259` | `Dirichlet-multinomial(n;alpha) pmf` | `n!*Gamma(alpha0)/Gamma(n+alpha0) * prod_i Gamma(x_i+alpha_i)/(x_i!*Gamma(alpha_i))` |
+| `0x925A` | `Dirichlet-multinomial(n;alpha) mean` | `n*alpha_i/alpha0` |
+| `0x925B` | `Dirichlet-multinomial(n;alpha) variance` | `n*(alpha_i/alpha0)*(1-alpha_i/alpha0)*(n+alpha0)/(1+alpha0)` |
+| `0x925C` | `Dirichlet-multinomial(n;alpha) covariance` | `-n*(alpha_i*alpha_j/alpha0**2)*(n+alpha0)/(1+alpha0)` |
+| `0x925D` | `Dirichlet-multinomial(n;alpha) hierarchical definition` | `p ~ Dirichlet(alpha), X \| p ~ Multinomial(n,p)` |
+| `0x925E` | `Dirichlet-multinomial(n;alpha) posterior predictive` | `Dirichlet prior with multinomial likelihood: predictive of the next draw = (alpha_i+x_i)/(alpha0+n)` |
+| `0x925F` | `Dirichlet-multinomial(n;alpha) Polya urn` | `sampling with replacement and adding one extra ball of the drawn colour` |
+
+---
+
+## Part 238 — Continuous distributions I: location-scale, gamma-beta, extreme-value and heavy-tailed families
+
+### 238.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x9260` | **Scope of this part** | `pdf, cdf, quantile, mean, variance, skewness, excess kurtosis, mode, median, differential entropy, mgf and characteristic function with relations and sampling; formulas checked numerically by quadrature.` |
+
+### 238.2 Continuous distribution zoo: classical families
+
+#### 238.2.1 Uniform(a,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9261` | `Uniform(a,b) parameters` | `a<b, support [a,b]` |
+| `0x9262` | `Uniform(a,b) pdf` | `1/(b-a) (a<=x<=b)` |
+| `0x9263` | `Uniform(a,b) cdf` | `(x-a)/(b-a) (a<=x<=b)` |
+| `0x9264` | `Uniform(a,b) quantile function` | `a+u*(b-a)` |
+| `0x9265` | `Uniform(a,b) mean` | `(a+b)/2` |
+| `0x9266` | `Uniform(a,b) variance` | `(b-a)**2/12` |
+| `0x9267` | `Uniform(a,b) skewness` | `0` |
+| `0x9268` | `Uniform(a,b) excess kurtosis` | `-6/5` |
+| `0x9269` | `Uniform(a,b) median` | `(a+b)/2` |
+| `0x926A` | `Uniform(a,b) differential entropy` | `ln(b-a)` |
+| `0x926B` | `Uniform(a,b) moment generating function` | `(e**(t*b)-e**(t*a))/(t*(b-a)) (t != 0 (equals 1 at t=0))` |
+| `0x926C` | `Uniform(a,b) characteristic function` | `(e**(i*t*b)-e**(i*t*a))/(i*t*(b-a))` |
+| `0x926D` | `Uniform(a,b) mode` | `any point of [a,b]` |
+| `0x926E` | `Uniform(a,b) sampling` | `X = a+(b-a)*U with U uniform on (0,1)` |
+| `0x926F` | `Uniform(a,b) probability integral transform` | `F(X) is Uniform(0,1) for any continuous X with cdf F` |
+| `0x9270` | `Uniform(a,b) sum of two iid` | `triangular distribution on [2a,2b]` |
+| `0x9271` | `Uniform(a,b) order statistics` | `k-th smallest of n iid Uniform(0,1) is Beta(k,n-k+1)` |
+| `0x9272` | `Uniform(a,b) max of n iid Uniform(0,theta)` | `cdf (x/theta)**n, mean n*theta/(n+1); UMVUE of theta is (n+1)/n*max` |
+| `0x9273` | `Uniform(a,b) moments` | `E[X**k] = (b**(k+1)-a**(k+1))/((k+1)*(b-a))` |
+| `0x9274` | `Uniform(a,b) MLE of (a,b)` | `(min x_i, max x_i); biased` |
+
+#### 238.2.2 Normal N(mu,sigma**2)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9275` | `Normal N(mu,sigma**2) parameters` | `mu real, sigma>0` |
+| `0x9276` | `Normal N(mu,sigma**2) pdf` | `e**(-(x-mu)**2/(2*sigma**2))/(sigma*sqrt(2*pi))` |
+| `0x9277` | `Normal N(mu,sigma**2) cdf` | `Phi((x-mu)/sigma) (equals (1+erf((x-mu)/(sigma*sqrt(2))))/2)` |
+| `0x9278` | `Normal N(mu,sigma**2) quantile function` | `mu+sigma*sqrt(2)*erfinv(2*u-1)` |
+| `0x9279` | `Normal N(mu,sigma**2) mean` | `mu` |
+| `0x927A` | `Normal N(mu,sigma**2) variance` | `sigma**2` |
+| `0x927B` | `Normal N(mu,sigma**2) skewness` | `0` |
+| `0x927C` | `Normal N(mu,sigma**2) excess kurtosis` | `0` |
+| `0x927D` | `Normal N(mu,sigma**2) mode` | `mu` |
+| `0x927E` | `Normal N(mu,sigma**2) median` | `mu` |
+| `0x927F` | `Normal N(mu,sigma**2) differential entropy` | `(1/2)*ln(2*pi*e*sigma**2)` |
+| `0x9280` | `Normal N(mu,sigma**2) moment generating function` | `e**(mu*t+sigma**2*t**2/2)` |
+| `0x9281` | `Normal N(mu,sigma**2) characteristic function` | `e**(i*mu*t-sigma**2*t**2/2)` |
+| `0x9282` | `Normal N(mu,sigma**2) sampling Box-Muller` | `Z1=sqrt(-2*ln(U1))*cos(2*pi*U2), Z2=sqrt(-2*ln(U1))*sin(2*pi*U2) are independent N(0,1)` |
+| `0x9283` | `Normal N(mu,sigma**2) sampling Marsaglia polar` | `draw (u,v) uniform in the unit disc, s=u**2+v**2, Z=u*sqrt(-2*ln(s)/s)` |
+| `0x9284` | `Normal N(mu,sigma**2) sum closure` | `N(m1,s1**2)+N(m2,s2**2) = N(m1+m2,s1**2+s2**2) for independent summands` |
+| `0x9285` | `Normal N(mu,sigma**2) linear transform` | `a*X+b ~ N(a*mu+b,a**2*sigma**2)` |
+| `0x9286` | `Normal N(mu,sigma**2) raw moments` | `E[X**n] = sum_(k=0..floor(n/2)) n!/(k!(n-2k)!)*mu**(n-2k)*(sigma**2/2)**k` |
+| `0x9287` | `Normal N(mu,sigma**2) central moments` | `E[(X-mu)**(2k)] = (2k-1)!!*sigma**(2k), odd ones vanish` |
+| `0x9288` | `Normal N(mu,sigma**2) cumulants` | `kappa_1=mu, kappa_2=sigma**2, all higher cumulants zero` |
+| `0x9289` | `Normal N(mu,sigma**2) Stein lemma` | `E[(X-mu)*g(X)] = sigma**2*E[g'(X)]` |
+| `0x928A` | `Normal N(mu,sigma**2) Cramer theorem` | `if X+Y is normal with X,Y independent then X and Y are normal` |
+| `0x928B` | `Normal N(mu,sigma**2) max entropy` | `among all densities with given mean and variance the normal has maximal differential entropy` |
+| `0x928C` | `Normal N(mu,sigma**2) quantiles` | `P(abs(Z)<=1)=0.6827, P(abs(Z)<=2)=0.9545, P(abs(Z)<=3)=0.9973; z_0.975 = 1.95996` |
+| `0x928D` | `Normal N(mu,sigma**2) Mills ratio bounds` | `x/(1+x**2)*phi(x) < 1-Phi(x) < phi(x)/x for x>0` |
+| `0x928E` | `Normal N(mu,sigma**2) tail asymptotic` | `1-Phi(x) ~ phi(x)/x*(1-1/x**2+3/x**4-...) as x -> inf` |
+| `0x928F` | `Normal N(mu,sigma**2) mean absolute deviation` | `E[abs(X-mu)] = sigma*sqrt(2/pi)` |
+| `0x9290` | `Normal N(mu,sigma**2) pdf derivative in x` | `-(x-mu)/sigma**2*pdf` |
+| `0x9291` | `Normal N(mu,sigma**2) Gaussian integral` | `integral(-inf..inf) e**(-a*x**2) dx = sqrt(pi/a) for a>0` |
+| `0x9292` | `Normal N(mu,sigma**2) MLE` | `mu_hat = sample mean, sigma2_hat = (1/n)*sum (x_i-xbar)**2 (biased); unbiased s**2 uses n-1` |
+| `0x9293` | `Normal N(mu,sigma**2) independence of xbar and s**2` | `for iid normal samples the sample mean and sample variance are independent (Cochran)` |
+| `0x9294` | `Normal N(mu,sigma**2) (n-1)*s**2/sigma**2` | `chi-square with n-1 degrees of freedom` |
+
+#### 238.2.3 Log-normal(mu,sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9295` | `Log-normal(mu,sigma) parameters` | `mu real, sigma>0, support x>0` |
+| `0x9296` | `Log-normal(mu,sigma) pdf` | `e**(-(ln(x)-mu)**2/(2*sigma**2))/(x*sigma*sqrt(2*pi))` |
+| `0x9297` | `Log-normal(mu,sigma) cdf` | `Phi((ln(x)-mu)/sigma)` |
+| `0x9298` | `Log-normal(mu,sigma) quantile function` | `e**(mu+sigma*sqrt(2)*erfinv(2*u-1))` |
+| `0x9299` | `Log-normal(mu,sigma) mean` | `e**(mu+sigma**2/2)` |
+| `0x929A` | `Log-normal(mu,sigma) variance` | `(e**(sigma**2)-1)*e**(2*mu+sigma**2)` |
+| `0x929B` | `Log-normal(mu,sigma) skewness` | `(e**(sigma**2)+2)*sqrt(e**(sigma**2)-1)` |
+| `0x929C` | `Log-normal(mu,sigma) excess kurtosis` | `e**(4*sigma**2)+2*e**(3*sigma**2)+3*e**(2*sigma**2)-6` |
+| `0x929D` | `Log-normal(mu,sigma) mode` | `e**(mu-sigma**2)` |
+| `0x929E` | `Log-normal(mu,sigma) median` | `e**mu` |
+| `0x929F` | `Log-normal(mu,sigma) differential entropy` | `mu+(1/2)*ln(2*pi*e*sigma**2)` |
+| `0x92A0` | `Log-normal(mu,sigma) raw moments` | `E[X**k] = e**(k*mu+k**2*sigma**2/2) for all real k` |
+| `0x92A1` | `Log-normal(mu,sigma) mgf` | `does not exist for t>0 (moment problem is indeterminate)` |
+| `0x92A2` | `Log-normal(mu,sigma) product closure` | `LN(m1,s1**2)*LN(m2,s2**2) = LN(m1+m2,s1**2+s2**2) for independent factors` |
+| `0x92A3` | `Log-normal(mu,sigma) reciprocal` | `1/X ~ LN(-mu,sigma**2)` |
+| `0x92A4` | `Log-normal(mu,sigma) power` | `X**a ~ LN(a*mu,a**2*sigma**2)` |
+| `0x92A5` | `Log-normal(mu,sigma) geometric mean and geometric standard deviation` | `e**mu and e**sigma` |
+| `0x92A6` | `Log-normal(mu,sigma) coefficient of variation` | `sqrt(e**(sigma**2)-1)` |
+| `0x92A7` | `Log-normal(mu,sigma) sampling` | `X = e**(mu+sigma*Z) with Z ~ N(0,1)` |
+| `0x92A8` | `Log-normal(mu,sigma) MLE` | `mu_hat = mean of ln x_i, sigma2_hat = (1/n)*sum (ln x_i-mu_hat)**2` |
+| `0x92A9` | `Log-normal(mu,sigma) Fenton-Wilkinson approximation` | `sum of independent log-normals approximated by one log-normal matching the first two moments` |
+| `0x92AA` | `Log-normal(mu,sigma) pdf derivative in x` | `-(1+(ln(x)-mu)/sigma**2)/x*pdf` |
+
+#### 238.2.4 Exponential(lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x92AB` | `Exponential(lambda) parameters` | `rate lambda>0, support x>=0` |
+| `0x92AC` | `Exponential(lambda) pdf` | `lambda*e**(-lambda*x)` |
+| `0x92AD` | `Exponential(lambda) cdf` | `1-e**(-lambda*x)` |
+| `0x92AE` | `Exponential(lambda) quantile function` | `-ln(1-u)/lambda` |
+| `0x92AF` | `Exponential(lambda) mean` | `1/lambda` |
+| `0x92B0` | `Exponential(lambda) variance` | `1/lambda**2` |
+| `0x92B1` | `Exponential(lambda) skewness` | `2` |
+| `0x92B2` | `Exponential(lambda) excess kurtosis` | `6` |
+| `0x92B3` | `Exponential(lambda) mode` | `0` |
+| `0x92B4` | `Exponential(lambda) median` | `ln(2)/lambda` |
+| `0x92B5` | `Exponential(lambda) differential entropy` | `1-ln(lambda)` |
+| `0x92B6` | `Exponential(lambda) moment generating function` | `lambda/(lambda-t) (t<lambda)` |
+| `0x92B7` | `Exponential(lambda) characteristic function` | `lambda/(lambda-i*t)` |
+| `0x92B8` | `Exponential(lambda) memoryless property` | `P(X>s+t \| X>s) = P(X>t); the only continuous memoryless law on (0,inf)` |
+| `0x92B9` | `Exponential(lambda) hazard rate` | `constant lambda` |
+| `0x92BA` | `Exponential(lambda) minimum of independent Exp(l_i)` | `Exp(sum l_i); the index of the minimum is i with probability l_i/sum l_j, independent of the minimum` |
+| `0x92BB` | `Exponential(lambda) sum of n iid` | `Erlang(n,lambda) = Gamma(n,1/lambda)` |
+| `0x92BC` | `Exponential(lambda) sampling` | `X = -ln(U)/lambda` |
+| `0x92BD` | `Exponential(lambda) Poisson process link` | `iid Exp(lambda) interarrival times give N(t) ~ Poisson(lambda*t)` |
+| `0x92BE` | `Exponential(lambda) difference of two iid` | `Laplace(0,1/lambda)` |
+| `0x92BF` | `Exponential(lambda) ratio` | `X1/X2 of iid exponentials has pdf 1/(1+r)**2` |
+| `0x92C0` | `Exponential(lambda) MLE` | `lambda_hat = 1/xbar; unbiased estimator (n-1)/(n*xbar)` |
+| `0x92C1` | `Exponential(lambda) order statistics (Renyi)` | `X_(k) = sum_(j=1..k) E_j/((n-j+1)*lambda) with iid E_j ~ Exp(1)` |
+| `0x92C2` | `Exponential(lambda) moments` | `E[X**k] = k!/lambda**k` |
+
+#### 238.2.5 Gamma(k,theta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x92C3` | `Gamma(k,theta) parameters` | `shape k>0, scale theta>0 (rate beta=1/theta)` |
+| `0x92C4` | `Gamma(k,theta) pdf` | `x**(k-1)*e**(-x/theta)/(Gamma(k)*theta**k)` |
+| `0x92C5` | `Gamma(k,theta) cdf` | `P(k,x/theta) (regularized lower incomplete gamma)` |
+| `0x92C6` | `Gamma(k,theta) quantile function` | `theta*Pinv(k,u)` |
+| `0x92C7` | `Gamma(k,theta) mean` | `k*theta` |
+| `0x92C8` | `Gamma(k,theta) variance` | `k*theta**2` |
+| `0x92C9` | `Gamma(k,theta) skewness` | `2/sqrt(k)` |
+| `0x92CA` | `Gamma(k,theta) excess kurtosis` | `6/k` |
+| `0x92CB` | `Gamma(k,theta) mode` | `(k-1)*theta (k>=1)` |
+| `0x92CC` | `Gamma(k,theta) differential entropy` | `k+ln(theta)+ln(Gamma(k))+(1-k)*psi(k)` |
+| `0x92CD` | `Gamma(k,theta) moment generating function` | `(1-theta*t)**(-k) (t<1/theta)` |
+| `0x92CE` | `Gamma(k,theta) characteristic function` | `(1-i*theta*t)**(-k)` |
+| `0x92CF` | `Gamma(k,theta) sum closure` | `Gamma(k1,theta)+Gamma(k2,theta) = Gamma(k1+k2,theta) for independent summands with the same scale` |
+| `0x92D0` | `Gamma(k,theta) scaling` | `c*X ~ Gamma(k,c*theta)` |
+| `0x92D1` | `Gamma(k,theta) chi-square special case` | `chi-square(nu) = Gamma(nu/2, 2)` |
+| `0x92D2` | `Gamma(k,theta) exponential special case` | `Gamma(1,theta) = Exponential(rate 1/theta)` |
+| `0x92D3` | `Gamma(k,theta) Erlang special case` | `Gamma(n,theta) with integer n` |
+| `0x92D4` | `Gamma(k,theta) beta-gamma algebra` | `X/(X+Y) ~ Beta(k1,k2) independent of X+Y ~ Gamma(k1+k2) for independent Gamma(k1,theta), Gamma(k2,theta)` |
+| `0x92D5` | `Gamma(k,theta) sampling Marsaglia-Tsang` | `k>=1: d=k-1/3, c=1/sqrt(9d); v=(1+c*Z)**3, accept if ln(U)<Z**2/2+d-d*v+d*ln(v); X = theta*d*v` |
+| `0x92D6` | `Gamma(k,theta) sampling k<1` | `Gamma(k)=Gamma(k+1)*U**(1/k)` |
+| `0x92D7` | `Gamma(k,theta) log moment` | `E[ln X] = psi(k)+ln(theta)` |
+| `0x92D8` | `Gamma(k,theta) moments` | `E[X**s] = theta**s*Gamma(k+s)/Gamma(k) for s>-k` |
+| `0x92D9` | `Gamma(k,theta) MLE` | `k solves ln(k)-psi(k) = ln(xbar)-mean(ln x_i); theta_hat = xbar/k` |
+| `0x92DA` | `Gamma(k,theta) Minka approximation` | `k_hat ~ (3-s+sqrt((s-3)**2+24*s))/(12*s), s=ln(xbar)-mean(ln x_i)` |
+| `0x92DB` | `Gamma(k,theta) derivative of pdf in x` | `pdf*((k-1)/x-1/theta)` |
+| `0x92DC` | `Gamma(k,theta) derivative of cdf in k` | `no elementary form; d/dk P(k,x) is expressed with the Meijer G function` |
+| `0x92DD` | `Gamma(k,theta) Poisson-gamma identity` | `P(Gamma(n,1)<=x) = P(Poisson(x)>=n)` |
+
+#### 238.2.6 Chi-square(k)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x92DE` | `Chi-square(k) parameters` | `degrees of freedom k>0` |
+| `0x92DF` | `Chi-square(k) pdf` | `x**(k/2-1)*e**(-x/2)/(2**(k/2)*Gamma(k/2))` |
+| `0x92E0` | `Chi-square(k) cdf` | `P(k/2,x/2)` |
+| `0x92E1` | `Chi-square(k) quantile function` | `2*Pinv(k/2,u)` |
+| `0x92E2` | `Chi-square(k) mean` | `k` |
+| `0x92E3` | `Chi-square(k) variance` | `2*k` |
+| `0x92E4` | `Chi-square(k) skewness` | `sqrt(8/k)` |
+| `0x92E5` | `Chi-square(k) excess kurtosis` | `12/k` |
+| `0x92E6` | `Chi-square(k) mode` | `max(k-2,0)` |
+| `0x92E7` | `Chi-square(k) differential entropy` | `k/2+ln(2*Gamma(k/2))+(1-k/2)*psi(k/2)` |
+| `0x92E8` | `Chi-square(k) moment generating function` | `(1-2*t)**(-k/2) (t<1/2)` |
+| `0x92E9` | `Chi-square(k) characteristic function` | `(1-2*i*t)**(-k/2)` |
+| `0x92EA` | `Chi-square(k) definition` | `sum of squares of k independent N(0,1) variables` |
+| `0x92EB` | `Chi-square(k) median approximation` | `k*(1-2/(9*k))**3` |
+| `0x92EC` | `Chi-square(k) Wilson-Hilferty` | `(X/k)**(1/3) is approximately N(1-2/(9k), 2/(9k))` |
+| `0x92ED` | `Chi-square(k) sum closure` | `chi-square(k1)+chi-square(k2) = chi-square(k1+k2) for independent summands` |
+| `0x92EE` | `Chi-square(k) k=2` | `Exponential with mean 2` |
+| `0x92EF` | `Chi-square(k) sample variance` | `(n-1)*s**2/sigma**2 ~ chi-square(n-1) for a normal sample` |
+| `0x92F0` | `Chi-square(k) Pearson statistic` | `sum (O-E)**2/E -> chi-square(cells-1-estimated parameters)` |
+| `0x92F1` | `Chi-square(k) Cochran theorem` | `orthogonal quadratic forms of a normal vector are independent chi-squares with rank degrees of freedom` |
+| `0x92F2` | `Chi-square(k) quadratic form` | `Z**T A Z ~ chi-square(rank A) iff A is symmetric idempotent for Z ~ N(0,I)` |
+| `0x92F3` | `Chi-square(k) Fisher approximation` | `sqrt(2*X) approx N(sqrt(2k-1),1)` |
+| `0x92F4` | `Chi-square(k) critical values` | `chi-square_0.95(1)=3.841, (2)=5.991, (3)=7.815` |
+
+#### 238.2.7 Chi(k)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x92F5` | `Chi(k) parameters` | `degrees of freedom k>0` |
+| `0x92F6` | `Chi(k) pdf` | `2**(1-k/2)*x**(k-1)*e**(-x**2/2)/Gamma(k/2)` |
+| `0x92F7` | `Chi(k) cdf` | `P(k/2,x**2/2)` |
+| `0x92F8` | `Chi(k) mean` | `sqrt(2)*Gamma((k+1)/2)/Gamma(k/2)` |
+| `0x92F9` | `Chi(k) variance` | `k-2*(Gamma((k+1)/2)/Gamma(k/2))**2` |
+| `0x92FA` | `Chi(k) mode` | `sqrt(k-1) (k>=1)` |
+| `0x92FB` | `Chi(k) differential entropy` | `ln(Gamma(k/2))+(1/2)*(k-ln(2)-(k-1)*psi(k/2))` |
+| `0x92FC` | `Chi(k) definition` | `Euclidean norm of a N(0,I_k) vector` |
+| `0x92FD` | `Chi(k) special cases` | `k=1 half-normal, k=2 Rayleigh(1), k=3 Maxwell-Boltzmann(1)` |
+| `0x92FE` | `Chi(k) raw moments` | `E[X**s] = 2**(s/2)*Gamma((k+s)/2)/Gamma(k/2) for s>-k` |
+
+#### 238.2.8 Inverse-gamma(alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x92FF` | `Inverse-gamma(alpha,beta) parameters` | `shape alpha>0, scale beta>0` |
+| `0x9300` | `Inverse-gamma(alpha,beta) pdf` | `beta**alpha/Gamma(alpha)*x**(-alpha-1)*e**(-beta/x)` |
+| `0x9301` | `Inverse-gamma(alpha,beta) cdf` | `Q(alpha,beta/x) (regularized upper incomplete gamma)` |
+| `0x9302` | `Inverse-gamma(alpha,beta) mean` | `beta/(alpha-1) (alpha>1)` |
+| `0x9303` | `Inverse-gamma(alpha,beta) variance` | `beta**2/((alpha-1)**2*(alpha-2)) (alpha>2)` |
+| `0x9304` | `Inverse-gamma(alpha,beta) skewness` | `4*sqrt(alpha-2)/(alpha-3) (alpha>3)` |
+| `0x9305` | `Inverse-gamma(alpha,beta) excess kurtosis` | `6*(5*alpha-11)/((alpha-3)*(alpha-4)) (alpha>4)` |
+| `0x9306` | `Inverse-gamma(alpha,beta) mode` | `beta/(alpha+1)` |
+| `0x9307` | `Inverse-gamma(alpha,beta) differential entropy` | `alpha+ln(beta*Gamma(alpha))-(1+alpha)*psi(alpha)` |
+| `0x9308` | `Inverse-gamma(alpha,beta) definition` | `1/X ~ Gamma(shape alpha, rate beta) when X ~ Inverse-gamma(alpha,beta)` |
+| `0x9309` | `Inverse-gamma(alpha,beta) conjugate prior` | `for the variance of a normal with known mean: posterior alpha+n/2, beta+sum (x_i-mu)**2/2` |
+| `0x930A` | `Inverse-gamma(alpha,beta) scaled inverse chi-square` | `Inv-chi-square(nu,tau2) = Inverse-gamma(nu/2, nu*tau2/2)` |
+| `0x930B` | `Inverse-gamma(alpha,beta) moments` | `E[X**s] = beta**s*Gamma(alpha-s)/Gamma(alpha) for s<alpha` |
+| `0x930C` | `Inverse-gamma(alpha,beta) E[ln X]` | `ln(beta)-psi(alpha)` |
+
+#### 238.2.9 Beta(alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x930D` | `Beta(alpha,beta) parameters` | `alpha,beta>0, support [0,1]` |
+| `0x930E` | `Beta(alpha,beta) pdf` | `x**(alpha-1)*(1-x)**(beta-1)/Beta(alpha,beta)` |
+| `0x930F` | `Beta(alpha,beta) cdf` | `Ibeta(x,alpha,beta) (regularized incomplete beta I_x(alpha,beta))` |
+| `0x9310` | `Beta(alpha,beta) quantile function` | `Ibinv(u,alpha,beta) (inverse of I_x(alpha,beta))` |
+| `0x9311` | `Beta(alpha,beta) mean` | `alpha/(alpha+beta)` |
+| `0x9312` | `Beta(alpha,beta) variance` | `alpha*beta/((alpha+beta)**2*(alpha+beta+1))` |
+| `0x9313` | `Beta(alpha,beta) skewness` | `2*(beta-alpha)*sqrt(alpha+beta+1)/((alpha+beta+2)*sqrt(alpha*beta))` |
+| `0x9314` | `Beta(alpha,beta) excess kurtosis` | `6*((alpha-beta)**2*(alpha+beta+1)-alpha*beta*(alpha+beta+2))/(alpha*beta*(alpha+beta+2)*(alpha+beta+3))` |
+| `0x9315` | `Beta(alpha,beta) mode` | `(alpha-1)/(alpha+beta-2) (alpha,beta>1)` |
+| `0x9316` | `Beta(alpha,beta) differential entropy` | `ln(Beta(alpha,beta))-(alpha-1)*psi(alpha)-(beta-1)*psi(beta)+(alpha+beta-2)*psi(alpha+beta)` |
+| `0x9317` | `Beta(alpha,beta) mgf` | `1F1(alpha;alpha+beta;t) (Kummer confluent hypergeometric)` |
+| `0x9318` | `Beta(alpha,beta) raw moments` | `E[X**k] = prod_(r=0..k-1) (alpha+r)/(alpha+beta+r)` |
+| `0x9319` | `Beta(alpha,beta) reflection` | `1-X ~ Beta(beta,alpha)` |
+| `0x931A` | `Beta(alpha,beta) special cases` | `Beta(1,1)=Uniform(0,1); Beta(1/2,1/2)=arcsine; Beta(2,2) parabolic` |
+| `0x931B` | `Beta(alpha,beta) gamma ratio` | `X/(X+Y) ~ Beta(a,b) for independent X~Gamma(a), Y~Gamma(b) with common scale` |
+| `0x931C` | `Beta(alpha,beta) order statistics` | `k-th smallest of n iid Uniform(0,1) ~ Beta(k,n-k+1)` |
+| `0x931D` | `Beta(alpha,beta) Student/F relation` | `if X~Beta(d1/2,d2/2) then d2*X/(d1*(1-X)) ~ F(d1,d2)` |
+| `0x931E` | `Beta(alpha,beta) beta-binomial` | `Binomial(n,p) with p~Beta(alpha,beta) gives Beta-binomial` |
+| `0x931F` | `Beta(alpha,beta) conjugacy` | `Binomial likelihood with Beta(alpha,beta) prior: posterior Beta(alpha+x,beta+n-x)` |
+| `0x9320` | `Beta(alpha,beta) E[ln X]` | `psi(alpha)-psi(alpha+beta)` |
+| `0x9321` | `Beta(alpha,beta) method of moments` | `alpha = m*(m*(1-m)/v-1), beta=(1-m)*(m*(1-m)/v-1) from mean m and variance v` |
+| `0x9322` | `Beta(alpha,beta) log-concavity` | `pdf is log-concave iff alpha>=1 and beta>=1` |
+| `0x9323` | `Beta(alpha,beta) d pdf / dx` | `pdf*((alpha-1)/x-(beta-1)/(1-x))` |
+| `0x9324` | `Beta(alpha,beta) d pdf / d alpha` | `pdf*(ln(x)-psi(alpha)+psi(alpha+beta))` |
+| `0x9325` | `Beta(alpha,beta) d pdf / d beta` | `pdf*(ln(1-x)-psi(beta)+psi(alpha+beta))` |
+| `0x9326` | `Beta(alpha,beta) d cdf / dx` | `pdf` |
+| `0x9327` | `Beta(alpha,beta) sampling` | `Gamma ratio, or Jonk's / Cheng's rejection algorithms` |
+
+#### 238.2.10 Beta prime(alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9328` | `Beta prime(alpha,beta) parameters` | `alpha,beta>0, support x>0` |
+| `0x9329` | `Beta prime(alpha,beta) pdf` | `x**(alpha-1)*(1+x)**(-alpha-beta)/Beta(alpha,beta)` |
+| `0x932A` | `Beta prime(alpha,beta) cdf` | `Ibeta(x/(1+x),alpha,beta)` |
+| `0x932B` | `Beta prime(alpha,beta) mean` | `alpha/(beta-1) (beta>1)` |
+| `0x932C` | `Beta prime(alpha,beta) variance` | `alpha*(alpha+beta-1)/((beta-2)*(beta-1)**2) (beta>2)` |
+| `0x932D` | `Beta prime(alpha,beta) skewness` | `2*(2*alpha+beta-1)/(beta-3)*sqrt((beta-2)/(alpha*(alpha+beta-1))) (beta>3)` |
+| `0x932E` | `Beta prime(alpha,beta) mode` | `(alpha-1)/(beta+1) (alpha>=1)` |
+| `0x932F` | `Beta prime(alpha,beta) relations` | `X/(1-X)~BetaPrime(a,b) for X~Beta(a,b); X/Y~BetaPrime(a,b) for independent X~Gamma(a), Y~Gamma(b); F(d1,d2) = (d2/d1)*BetaPrime(d1/2,d2/2)` |
+| `0x9330` | `Beta prime(alpha,beta) inversion` | `1/X ~ BetaPrime(beta,alpha)` |
+
+#### 238.2.11 Kumaraswamy(a,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9331` | `Kumaraswamy(a,b) parameters` | `a,b>0, support [0,1]` |
+| `0x9332` | `Kumaraswamy(a,b) pdf` | `a*b*x**(a-1)*(1-x**a)**(b-1)` |
+| `0x9333` | `Kumaraswamy(a,b) cdf` | `1-(1-x**a)**b` |
+| `0x9334` | `Kumaraswamy(a,b) quantile function` | `(1-(1-u)**(1/b))**(1/a)` |
+| `0x9335` | `Kumaraswamy(a,b) mean` | `b*Gamma(1+1/a)*Gamma(b)/Gamma(1+1/a+b)` |
+| `0x9336` | `Kumaraswamy(a,b) variance` | `b*Beta(1+2/a,b)-(b*Beta(1+1/a,b))**2` |
+| `0x9337` | `Kumaraswamy(a,b) mode` | `((a-1)/(a*b-1))**(1/a) (a>=1, b>=1, ab>1)` |
+| `0x9338` | `Kumaraswamy(a,b) median` | `(1-2**(-1/b))**(1/a)` |
+| `0x9339` | `Kumaraswamy(a,b) differential entropy` | `(1-1/b)+(1-1/a)*(psi(b+1)+gammaE)-ln(a*b)` |
+| `0x933A` | `Kumaraswamy(a,b) raw moments` | `E[X**n] = b*Beta(1+n/a,b)` |
+| `0x933B` | `Kumaraswamy(a,b) closed-form quantile` | `advantage over Beta: simulation by inversion` |
+| `0x933C` | `Kumaraswamy(a,b) relation to beta` | `if Y~Beta(1,b) then Y**(1/a) ~ Kumaraswamy(a,b)` |
+
+#### 238.2.12 Weibull(k,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x933D` | `Weibull(k,lambda) parameters` | `shape k>0, scale lambda>0, support x>=0` |
+| `0x933E` | `Weibull(k,lambda) pdf` | `(k/lambda)*(x/lambda)**(k-1)*e**(-(x/lambda)**k)` |
+| `0x933F` | `Weibull(k,lambda) cdf` | `1-e**(-(x/lambda)**k)` |
+| `0x9340` | `Weibull(k,lambda) quantile function` | `lambda*(-ln(1-u))**(1/k)` |
+| `0x9341` | `Weibull(k,lambda) mean` | `lambda*Gamma(1+1/k)` |
+| `0x9342` | `Weibull(k,lambda) variance` | `lambda**2*(Gamma(1+2/k)-Gamma(1+1/k)**2)` |
+| `0x9343` | `Weibull(k,lambda) skewness` | `(Gamma(1+3/k)-3*Gamma(1+1/k)*Gamma(1+2/k)+2*Gamma(1+1/k)**3)/(Gamma(1+2/k)-Gamma(1+1/k)**2)**(3/2)` |
+| `0x9344` | `Weibull(k,lambda) excess kurtosis` | `(Gamma(1+4/k)-4*Gamma(1+1/k)*Gamma(1+3/k)+6*Gamma(1+1/k)**2*Gamma(1+2/k)-3*Gamma(1+1/k)**4)/(Gamma(1+2/k)-Gamma(1+1/k)**2)**2-3` |
+| `0x9345` | `Weibull(k,lambda) mode` | `lambda*((k-1)/k)**(1/k) (k>1)` |
+| `0x9346` | `Weibull(k,lambda) median` | `lambda*ln(2)**(1/k)` |
+| `0x9347` | `Weibull(k,lambda) differential entropy` | `gammaE*(1-1/k)+ln(lambda/k)+1` |
+| `0x9348` | `Weibull(k,lambda) hazard rate` | `(k/lambda)*(x/lambda)**(k-1): decreasing k<1, constant k=1, increasing k>1` |
+| `0x9349` | `Weibull(k,lambda) raw moments` | `E[X**s] = lambda**s*Gamma(1+s/k)` |
+| `0x934A` | `Weibull(k,lambda) special cases` | `k=1 exponential; k=2 Rayleigh with sigma=lambda/sqrt(2)` |
+| `0x934B` | `Weibull(k,lambda) sampling` | `X = lambda*(-ln U)**(1/k)` |
+| `0x934C` | `Weibull(k,lambda) power transform` | `if X~Exponential(1) then lambda*X**(1/k) ~ Weibull(k,lambda)` |
+| `0x934D` | `Weibull(k,lambda) minimum closure` | `min of n iid Weibull(k,lambda) is Weibull(k,lambda*n**(-1/k))` |
+| `0x934E` | `Weibull(k,lambda) Gumbel link` | `ln X of a Weibull is Gumbel-min with scale 1/k` |
+| `0x934F` | `Weibull(k,lambda) MLE` | `k solves sum x**k*ln x/sum x**k - 1/k - mean(ln x) = 0; lambda_hat = (mean of x**k)**(1/k)` |
+| `0x9350` | `Weibull(k,lambda) survival function` | `exp(-(x/lambda)**k)` |
+| `0x9351` | `Weibull(k,lambda) cumulative hazard` | `(x/lambda)**k` |
+| `0x9352` | `Weibull(k,lambda) Weibull plot` | `ln(-ln(1-F)) is linear in ln x with slope k` |
+
+#### 238.2.13 Frechet(alpha,s)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9353` | `Frechet(alpha,s) parameters` | `shape alpha>0, scale s>0, support x>0` |
+| `0x9354` | `Frechet(alpha,s) pdf` | `(alpha/s)*(x/s)**(-1-alpha)*e**(-(x/s)**(-alpha))` |
+| `0x9355` | `Frechet(alpha,s) cdf` | `e**(-(x/s)**(-alpha))` |
+| `0x9356` | `Frechet(alpha,s) quantile function` | `s*(-ln(u))**(-1/alpha)` |
+| `0x9357` | `Frechet(alpha,s) mean` | `s*Gamma(1-1/alpha) (alpha>1)` |
+| `0x9358` | `Frechet(alpha,s) variance` | `s**2*(Gamma(1-2/alpha)-Gamma(1-1/alpha)**2) (alpha>2)` |
+| `0x9359` | `Frechet(alpha,s) mode` | `s*(alpha/(1+alpha))**(1/alpha)` |
+| `0x935A` | `Frechet(alpha,s) median` | `s/ln(2)**(1/alpha)` |
+| `0x935B` | `Frechet(alpha,s) differential entropy` | `1+gammaE/alpha+gammaE+ln(s/alpha)` |
+| `0x935C` | `Frechet(alpha,s) domain of attraction` | `maximum of iid Pareto(alpha) variables normalised by n**(1/alpha) converges to Frechet(alpha,1)` |
+| `0x935D` | `Frechet(alpha,s) inverse Weibull` | `1/X ~ Weibull(shape alpha, scale 1/s)` |
+| `0x935E` | `Frechet(alpha,s) tail` | `1-F(x) ~ (s/x)**alpha as x -> inf` |
+| `0x935F` | `Frechet(alpha,s) raw moments` | `E[X**r] = s**r*Gamma(1-r/alpha), r<alpha` |
+
+#### 238.2.14 Gumbel(mu,beta) (maximum type)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9360` | `Gumbel(mu,beta) (maximum type) parameters` | `location mu, scale beta>0` |
+| `0x9361` | `Gumbel(mu,beta) (maximum type) pdf` | `(1/beta)*e**(-((x-mu)/beta+e**(-(x-mu)/beta)))` |
+| `0x9362` | `Gumbel(mu,beta) (maximum type) cdf` | `e**(-e**(-(x-mu)/beta))` |
+| `0x9363` | `Gumbel(mu,beta) (maximum type) quantile function` | `mu-beta*ln(-ln(u))` |
+| `0x9364` | `Gumbel(mu,beta) (maximum type) mean` | `mu+beta*gammaE` |
+| `0x9365` | `Gumbel(mu,beta) (maximum type) variance` | `pi**2*beta**2/6` |
+| `0x9366` | `Gumbel(mu,beta) (maximum type) skewness` | `12*sqrt(6)*zeta(3)/pi**3` |
+| `0x9367` | `Gumbel(mu,beta) (maximum type) excess kurtosis` | `12/5` |
+| `0x9368` | `Gumbel(mu,beta) (maximum type) mode` | `mu` |
+| `0x9369` | `Gumbel(mu,beta) (maximum type) median` | `mu-beta*ln(ln(2))` |
+| `0x936A` | `Gumbel(mu,beta) (maximum type) differential entropy` | `ln(beta)+gammaE+1` |
+| `0x936B` | `Gumbel(mu,beta) (maximum type) moment generating function` | `Gamma(1-beta*t)*e**(mu*t) (t<1/beta)` |
+| `0x936C` | `Gumbel(mu,beta) (maximum type) characteristic function` | `Gamma(1-i*beta*t)*e**(i*mu*t)` |
+| `0x936D` | `Gumbel(mu,beta) (maximum type) skewness value` | `1.1395470994...` |
+| `0x936E` | `Gumbel(mu,beta) (maximum type) minimum type` | `Gumbel-min cdf 1-exp(-exp((x-mu)/beta)); mean mu-beta*gammaE` |
+| `0x936F` | `Gumbel(mu,beta) (maximum type) domain of attraction` | `maximum of n iid Exponential(1) minus ln n -> Gumbel(0,1)` |
+| `0x9370` | `Gumbel(mu,beta) (maximum type) difference of two iid` | `Logistic(0,beta)` |
+| `0x9371` | `Gumbel(mu,beta) (maximum type) Gumbel-max trick` | `argmax_i (log p_i + G_i) with iid Gumbel(0,1) G_i is Categorical(p)` |
+| `0x9372` | `Gumbel(mu,beta) (maximum type) cumulants` | `kappa_1=mu+gammaE*beta, kappa_n=beta**n*(n-1)!*zeta(n) for n>=2` |
+| `0x9373` | `Gumbel(mu,beta) (maximum type) MLE` | `beta solves beta = xbar - sum x e**(-x/beta)/sum e**(-x/beta); mu=-beta*ln(mean e**(-x/beta))` |
+| `0x9374` | `Gumbel(mu,beta) (maximum type) pdf derivative` | `-(1/beta)*(1-e**(-z))*pdf with z=(x-mu)/beta` |
+
+#### 238.2.15 Generalized extreme value GEV(mu,sigma,xi)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9375` | `Generalized extreme value GEV(mu,sigma,xi) parameters` | `xi != 0: support 1+xi*(x-mu)/sigma>0` |
+| `0x9376` | `Generalized extreme value GEV(mu,sigma,xi) pdf` | `(1/sigma)*(1+xi*(x-mu)/sigma)**(-1/xi-1)*e**(-(1+xi*(x-mu)/sigma)**(-1/xi))` |
+| `0x9377` | `Generalized extreme value GEV(mu,sigma,xi) cdf` | `e**(-(1+xi*(x-mu)/sigma)**(-1/xi))` |
+| `0x9378` | `Generalized extreme value GEV(mu,sigma,xi) quantile function` | `mu+sigma*((-ln(u))**(-xi)-1)/xi` |
+| `0x9379` | `Generalized extreme value GEV(mu,sigma,xi) mean` | `mu+sigma*(Gamma(1-xi)-1)/xi (xi<1)` |
+| `0x937A` | `Generalized extreme value GEV(mu,sigma,xi) variance` | `sigma**2*(Gamma(1-2*xi)-Gamma(1-xi)**2)/xi**2 (xi<1/2)` |
+| `0x937B` | `Generalized extreme value GEV(mu,sigma,xi) mode` | `mu+sigma*((1+xi)**(-xi)-1)/xi` |
+| `0x937C` | `Generalized extreme value GEV(mu,sigma,xi) median` | `mu+sigma*(ln(2)**(-xi)-1)/xi` |
+| `0x937D` | `Generalized extreme value GEV(mu,sigma,xi) differential entropy` | `ln(sigma)+gammaE*xi+gammaE+1` |
+| `0x937E` | `Generalized extreme value GEV(mu,sigma,xi) types` | `xi>0 Frechet, xi=0 Gumbel (limit), xi<0 reversed Weibull with finite upper end mu-sigma/xi` |
+| `0x937F` | `Generalized extreme value GEV(mu,sigma,xi) xi=0 form` | `cdf exp(-exp(-(x-mu)/sigma))` |
+| `0x9380` | `Generalized extreme value GEV(mu,sigma,xi) Fisher-Tippett-Gnedenko` | `if normalised block maxima of iid variables converge, the limit is GEV` |
+| `0x9381` | `Generalized extreme value GEV(mu,sigma,xi) return level` | `z_T = mu+sigma*((-ln(1-1/T))**(-xi)-1)/xi for xi != 0; mu-sigma*ln(-ln(1-1/T)) for xi=0` |
+| `0x9382` | `Generalized extreme value GEV(mu,sigma,xi) tail index` | `xi = 1/alpha for the Frechet case` |
+| `0x9383` | `Generalized extreme value GEV(mu,sigma,xi) max-stability` | `the max of n iid GEV(mu,sigma,xi) is GEV with mu_n=mu+sigma*(n**xi-1)/xi, sigma_n=sigma*n**xi` |
+| `0x9384` | `Generalized extreme value GEV(mu,sigma,xi) moments exist` | `k-th moment finite iff xi<1/k` |
+| `0x9385` | `Generalized extreme value GEV(mu,sigma,xi) skewness` | `sign(xi)*(g3-3*g1*g2+2*g1**3)/(g2-g1**2)**1.5 with g_k=Gamma(1-k*xi)` |
+
+#### 238.2.16 Pareto type I(xm,alpha)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9386` | `Pareto type I(xm,alpha) parameters` | `scale xm>0, shape alpha>0, support x>=xm` |
+| `0x9387` | `Pareto type I(xm,alpha) pdf` | `alpha*xm**alpha/x**(alpha+1)` |
+| `0x9388` | `Pareto type I(xm,alpha) cdf` | `1-(xm/x)**alpha` |
+| `0x9389` | `Pareto type I(xm,alpha) quantile function` | `xm*(1-u)**(-1/alpha)` |
+| `0x938A` | `Pareto type I(xm,alpha) mean` | `alpha*xm/(alpha-1) (alpha>1)` |
+| `0x938B` | `Pareto type I(xm,alpha) variance` | `xm**2*alpha/((alpha-1)**2*(alpha-2)) (alpha>2)` |
+| `0x938C` | `Pareto type I(xm,alpha) skewness` | `2*(1+alpha)/(alpha-3)*sqrt((alpha-2)/alpha) (alpha>3)` |
+| `0x938D` | `Pareto type I(xm,alpha) excess kurtosis` | `6*(alpha**3+alpha**2-6*alpha-2)/(alpha*(alpha-3)*(alpha-4)) (alpha>4)` |
+| `0x938E` | `Pareto type I(xm,alpha) mode` | `xm` |
+| `0x938F` | `Pareto type I(xm,alpha) median` | `xm*2**(1/alpha)` |
+| `0x9390` | `Pareto type I(xm,alpha) differential entropy` | `ln(xm/alpha)+1/alpha+1` |
+| `0x9391` | `Pareto type I(xm,alpha) moments` | `E[X**s] = alpha*xm**s/(alpha-s) for s<alpha` |
+| `0x9392` | `Pareto type I(xm,alpha) log relation` | `ln(X/xm) ~ Exponential(alpha)` |
+| `0x9393` | `Pareto type I(xm,alpha) 80-20 rule` | `alpha = ln5/ln4 = 1.161 gives 20 percent holding 80 percent of the mass` |
+| `0x9394` | `Pareto type I(xm,alpha) Lorenz curve` | `L(p) = 1-(1-p)**(1-1/alpha) for alpha>1` |
+| `0x9395` | `Pareto type I(xm,alpha) Gini coefficient` | `1/(2*alpha-1)` |
+| `0x9396` | `Pareto type I(xm,alpha) MLE` | `alpha_hat = n/sum ln(x_i/xm_hat), xm_hat=min x_i` |
+| `0x9397` | `Pareto type I(xm,alpha) sampling` | `X = xm*U**(-1/alpha)` |
+| `0x9398` | `Pareto type I(xm,alpha) mean excess function` | `E[X-u \| X>u] = u/(alpha-1) linear in u` |
+| `0x9399` | `Pareto type I(xm,alpha) Hill estimator` | `1/alpha_hat = (1/k)*sum_(i=1..k) ln(x_(n-i+1)/x_(n-k))` |
+| `0x939A` | `Pareto type I(xm,alpha) hazard rate` | `alpha/x` |
+
+#### 238.2.17 Generalized Pareto GPD(mu,sigma,xi)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x939B` | `Generalized Pareto GPD(mu,sigma,xi) parameters` | `sigma>0; support x>=mu (and x<=mu-sigma/xi if xi<0)` |
+| `0x939C` | `Generalized Pareto GPD(mu,sigma,xi) pdf` | `(1/sigma)*(1+xi*(x-mu)/sigma)**(-1/xi-1)` |
+| `0x939D` | `Generalized Pareto GPD(mu,sigma,xi) cdf` | `1-(1+xi*(x-mu)/sigma)**(-1/xi)` |
+| `0x939E` | `Generalized Pareto GPD(mu,sigma,xi) quantile function` | `mu+sigma*((1-u)**(-xi)-1)/xi` |
+| `0x939F` | `Generalized Pareto GPD(mu,sigma,xi) mean` | `mu+sigma/(1-xi) (xi<1)` |
+| `0x93A0` | `Generalized Pareto GPD(mu,sigma,xi) variance` | `sigma**2/((1-xi)**2*(1-2*xi)) (xi<1/2)` |
+| `0x93A1` | `Generalized Pareto GPD(mu,sigma,xi) skewness` | `2*(1+xi)*sqrt(1-2*xi)/(1-3*xi) (xi<1/3)` |
+| `0x93A2` | `Generalized Pareto GPD(mu,sigma,xi) excess kurtosis` | `3*(1-2*xi)*(2*xi**2+xi+3)/((1-3*xi)*(1-4*xi))-3 (xi<1/4)` |
+| `0x93A3` | `Generalized Pareto GPD(mu,sigma,xi) median` | `mu+sigma*(2**xi-1)/xi` |
+| `0x93A4` | `Generalized Pareto GPD(mu,sigma,xi) differential entropy` | `ln(sigma)+xi+1` |
+| `0x93A5` | `Generalized Pareto GPD(mu,sigma,xi) special cases` | `xi=0 exponential, xi=-1 uniform, xi>0 Pareto-type (Lomax)` |
+| `0x93A6` | `Generalized Pareto GPD(mu,sigma,xi) Pickands-Balkema-de Haan` | `excess over a high threshold of a distribution in the GEV domain converges to GPD` |
+| `0x93A7` | `Generalized Pareto GPD(mu,sigma,xi) threshold stability` | `excess over threshold u>mu of GPD(mu,sigma,xi) is GPD(0,sigma+xi*(u-mu),xi)` |
+| `0x93A8` | `Generalized Pareto GPD(mu,sigma,xi) mean excess function` | `E[X-u \| X>u] = (sigma+xi*(u-mu))/(1-xi), linear in u` |
+| `0x93A9` | `Generalized Pareto GPD(mu,sigma,xi) return level` | `x_m = u+(sigma/xi)*((m*zeta_u)**xi-1) with exceedance rate zeta_u` |
+| `0x93AA` | `Generalized Pareto GPD(mu,sigma,xi) probability weighted moment estimates` | `xi=2-a0/(a0-2*a1), sigma=2*a0*a1/(a0-2*a1) (Hosking-Wallis)` |
+| `0x93AB` | `Generalized Pareto GPD(mu,sigma,xi) hazard` | `1/(sigma+xi*(x-mu))` |
+
+#### 238.2.18 Lomax(lambda,alpha)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x93AC` | `Lomax(lambda,alpha) parameters` | `scale lambda>0, shape alpha>0, support x>=0` |
+| `0x93AD` | `Lomax(lambda,alpha) pdf` | `alpha/lambda*(1+x/lambda)**(-alpha-1)` |
+| `0x93AE` | `Lomax(lambda,alpha) cdf` | `1-(1+x/lambda)**(-alpha)` |
+| `0x93AF` | `Lomax(lambda,alpha) quantile function` | `lambda*((1-u)**(-1/alpha)-1)` |
+| `0x93B0` | `Lomax(lambda,alpha) mean` | `lambda/(alpha-1) (alpha>1)` |
+| `0x93B1` | `Lomax(lambda,alpha) variance` | `lambda**2*alpha/((alpha-1)**2*(alpha-2)) (alpha>2)` |
+| `0x93B2` | `Lomax(lambda,alpha) median` | `lambda*(2**(1/alpha)-1)` |
+| `0x93B3` | `Lomax(lambda,alpha) relation` | `Lomax is Pareto shifted to start at 0: X+lambda ~ Pareto(lambda,alpha)` |
+| `0x93B4` | `Lomax(lambda,alpha) mixture` | `Exponential with rate Gamma(alpha, scale 1/lambda) distributed is Lomax(lambda,alpha)` |
+
+#### 238.2.19 Cauchy(x0,gamma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x93B5` | `Cauchy(x0,gamma) parameters` | `location x0, scale gamma>0` |
+| `0x93B6` | `Cauchy(x0,gamma) pdf` | `1/(pi*g*(1+((x-x0)/g)**2))` |
+| `0x93B7` | `Cauchy(x0,gamma) cdf` | `1/2+atan((x-x0)/g)/pi` |
+| `0x93B8` | `Cauchy(x0,gamma) quantile function` | `x0+g*tan(pi*(u-1/2))` |
+| `0x93B9` | `Cauchy(x0,gamma) mode` | `x0` |
+| `0x93BA` | `Cauchy(x0,gamma) median` | `x0` |
+| `0x93BB` | `Cauchy(x0,gamma) differential entropy` | `ln(4*pi*g)` |
+| `0x93BC` | `Cauchy(x0,gamma) mean and variance` | `undefined (the integral of x*pdf diverges); no moments of order >=1` |
+| `0x93BD` | `Cauchy(x0,gamma) characteristic function` | `e**(i*x0*t-g*abs(t))` |
+| `0x93BE` | `Cauchy(x0,gamma) stable` | `Cauchy is stable with alpha=1, beta=0: the mean of n iid Cauchy variables is again Cauchy with the same law` |
+| `0x93BF` | `Cauchy(x0,gamma) sampling` | `X = x0+g*tan(pi*(U-1/2)); or ratio of two independent N(0,1)` |
+| `0x93C0` | `Cauchy(x0,gamma) ratio` | `Z1/Z2 of independent standard normals is Cauchy(0,1)` |
+| `0x93C1` | `Cauchy(x0,gamma) Student t` | `Cauchy(0,1) = Student t with 1 degree of freedom` |
+| `0x93C2` | `Cauchy(x0,gamma) hazard` | `not monotone` |
+| `0x93C3` | `Cauchy(x0,gamma) MLE` | `no closed form; the score equation sum (x_i-x0)/(g**2+(x_i-x0)**2) = 0` |
+| `0x93C4` | `Cauchy(x0,gamma) interquartile range` | `2*g` |
+| `0x93C5` | `Cauchy(x0,gamma) harmonic measure` | `hitting distribution of a Brownian motion on the real axis from height g is Cauchy(0,g)` |
+
+#### 238.2.20 Student t(nu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x93C6` | `Student t(nu) parameters` | `degrees of freedom nu>0` |
+| `0x93C7` | `Student t(nu) pdf` | `Gamma((nu+1)/2)/(sqrt(nu*pi)*Gamma(nu/2))*(1+x**2/nu)**(-(nu+1)/2)` |
+| `0x93C8` | `Student t(nu) cdf` | `1-Ibeta(nu/(x**2+nu),nu/2,1/2)/2 (x>0 (and 1 minus this for x<0))` |
+| `0x93C9` | `Student t(nu) mean` | `0 (nu>1)` |
+| `0x93CA` | `Student t(nu) variance` | `nu/(nu-2) (nu>2)` |
+| `0x93CB` | `Student t(nu) skewness` | `0 (nu>3)` |
+| `0x93CC` | `Student t(nu) excess kurtosis` | `6/(nu-4) (nu>4)` |
+| `0x93CD` | `Student t(nu) mode` | `0` |
+| `0x93CE` | `Student t(nu) median` | `0` |
+| `0x93CF` | `Student t(nu) differential entropy` | `(nu+1)/2*(psi((nu+1)/2)-psi(nu/2))+ln(sqrt(nu)*Beta(nu/2,1/2))` |
+| `0x93D0` | `Student t(nu) definition` | `Z/sqrt(V/nu) with Z~N(0,1), V~chi-square(nu) independent` |
+| `0x93D1` | `Student t(nu) scale mixture` | `normal with variance sigma**2/W, W~Gamma(nu/2, rate nu/2)` |
+| `0x93D2` | `Student t(nu) limit` | `nu -> inf gives N(0,1); nu=1 Cauchy` |
+| `0x93D3` | `Student t(nu) moments` | `E[abs(T)**s] finite iff s<nu` |
+| `0x93D4` | `Student t(nu) one-sample t statistic` | `(xbar-mu)/(s/sqrt(n)) ~ t(n-1)` |
+| `0x93D5` | `Student t(nu) two-sample pooled t` | `(x1bar-x2bar)/(sp*sqrt(1/n1+1/n2)) ~ t(n1+n2-2)` |
+| `0x93D6` | `Student t(nu) t**2` | `T**2 ~ F(1,nu)` |
+| `0x93D7` | `Student t(nu) tail` | `P(T>x) ~ C*x**(-nu) as x -> inf` |
+| `0x93D8` | `Student t(nu) location-scale form` | `mu+sigma*T has pdf (1/sigma)*f_nu((x-mu)/sigma)` |
+| `0x93D9` | `Student t(nu) pdf derivative in x` | `-(nu+1)*x/(nu+x**2)*pdf` |
+| `0x93DA` | `Student t(nu) quantiles` | `t_0.975(1)=12.706, (5)=2.571, (10)=2.228, (30)=2.042, (inf)=1.960` |
+| `0x93DB` | `Student t(nu) sampling` | `Z/sqrt(chi-square(nu)/nu)` |
+| `0x93DC` | `Student t(nu) cdf for odd nu=1` | `1/2+atan(x)/pi` |
+| `0x93DD` | `Student t(nu) cdf for nu=2` | `1/2+x/(2*sqrt(2+x**2))` |
+
+#### 238.2.21 Snedecor F(d1,d2)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x93DE` | `Snedecor F(d1,d2) parameters` | `d1,d2>0, support x>0` |
+| `0x93DF` | `Snedecor F(d1,d2) pdf` | `sqrt((d1*x)**d1*d2**d2/(d1*x+d2)**(d1+d2))/(x*Beta(d1/2,d2/2))` |
+| `0x93E0` | `Snedecor F(d1,d2) cdf` | `Ibeta(d1*x/(d1*x+d2),d1/2,d2/2)` |
+| `0x93E1` | `Snedecor F(d1,d2) mean` | `d2/(d2-2) (d2>2)` |
+| `0x93E2` | `Snedecor F(d1,d2) variance` | `2*d2**2*(d1+d2-2)/(d1*(d2-2)**2*(d2-4)) (d2>4)` |
+| `0x93E3` | `Snedecor F(d1,d2) skewness` | `(2*d1+d2-2)*sqrt(8*(d2-4))/((d2-6)*sqrt(d1*(d1+d2-2))) (d2>6)` |
+| `0x93E4` | `Snedecor F(d1,d2) excess kurtosis` | `12*(d1*(5*d2-22)*(d1+d2-2)+(d2-4)*(d2-2)**2)/(d1*(d2-6)*(d2-8)*(d1+d2-2)) (d2>8)` |
+| `0x93E5` | `Snedecor F(d1,d2) mode` | `d2*(d1-2)/(d1*(d2+2)) (d1>2)` |
+| `0x93E6` | `Snedecor F(d1,d2) definition` | `(U/d1)/(V/d2) with independent U~chi-square(d1), V~chi-square(d2)` |
+| `0x93E7` | `Snedecor F(d1,d2) reciprocal` | `1/X ~ F(d2,d1)` |
+| `0x93E8` | `Snedecor F(d1,d2) t relation` | `t(nu)**2 ~ F(1,nu)` |
+| `0x93E9` | `Snedecor F(d1,d2) beta relation` | `d1*X/(d1*X+d2) ~ Beta(d1/2,d2/2)` |
+| `0x93EA` | `Snedecor F(d1,d2) limit` | `d2 -> inf: d1*X -> chi-square(d1)` |
+| `0x93EB` | `Snedecor F(d1,d2) ANOVA statistic` | `F = MSB/MSW ~ F(k-1,N-k) under H0` |
+| `0x93EC` | `Snedecor F(d1,d2) variance ratio test` | `s1**2/s2**2 ~ F(n1-1,n2-1) when the variances are equal` |
+| `0x93ED` | `Snedecor F(d1,d2) regression F` | `F = ((RSS0-RSS1)/q)/(RSS1/(n-p)) ~ F(q,n-p) under H0` |
+| `0x93EE` | `Snedecor F(d1,d2) median of F(d,d)` | `1` |
+
+#### 238.2.22 Laplace(mu,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x93EF` | `Laplace(mu,b) parameters` | `location mu, scale b>0` |
+| `0x93F0` | `Laplace(mu,b) pdf` | `e**(-abs(x-mu)/b)/(2*b)` |
+| `0x93F1` | `Laplace(mu,b) cdf` | `1/2+sign(x-mu)*(1-e**(-abs(x-mu)/b))/2` |
+| `0x93F2` | `Laplace(mu,b) quantile function` | `mu-b*sign(u-1/2)*ln(1-2*abs(u-1/2))` |
+| `0x93F3` | `Laplace(mu,b) mean` | `mu` |
+| `0x93F4` | `Laplace(mu,b) variance` | `2*b**2` |
+| `0x93F5` | `Laplace(mu,b) skewness` | `0` |
+| `0x93F6` | `Laplace(mu,b) excess kurtosis` | `3` |
+| `0x93F7` | `Laplace(mu,b) mode` | `mu` |
+| `0x93F8` | `Laplace(mu,b) median` | `mu` |
+| `0x93F9` | `Laplace(mu,b) differential entropy` | `1+ln(2*b)` |
+| `0x93FA` | `Laplace(mu,b) moment generating function` | `e**(mu*t)/(1-b**2*t**2) (abs(t)<1/b)` |
+| `0x93FB` | `Laplace(mu,b) characteristic function` | `e**(i*mu*t)/(1+b**2*t**2)` |
+| `0x93FC` | `Laplace(mu,b) difference of exponentials` | `Exp(rate 1/b) minus an independent Exp(rate 1/b) is Laplace(0,b)` |
+| `0x93FD` | `Laplace(mu,b) scale mixture` | `normal with exponential variance: N(mu, W) with W~Exp(mean 2*b**2)` |
+| `0x93FE` | `Laplace(mu,b) MLE` | `mu_hat = sample median, b_hat = mean abs(x_i-mu_hat)` |
+| `0x93FF` | `Laplace(mu,b) least absolute deviations` | `minimising sum abs(x_i-m) over m gives the median` |
+| `0x9400` | `Laplace(mu,b) sampling` | `mu-b*sign(U-1/2)*ln(1-2*abs(U-1/2))` |
+| `0x9401` | `Laplace(mu,b) mean absolute deviation` | `E[abs(X-mu)]=b` |
+| `0x9402` | `Laplace(mu,b) pdf derivative in x` | `-sign(x-mu)/b*pdf (x != mu)` |
+
+#### 238.2.23 Logistic(mu,s)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9403` | `Logistic(mu,s) parameters` | `location mu, scale s>0` |
+| `0x9404` | `Logistic(mu,s) pdf` | `e**(-(x-mu)/s)/(s*(1+e**(-(x-mu)/s))**2)` |
+| `0x9405` | `Logistic(mu,s) cdf` | `1/(1+e**(-(x-mu)/s))` |
+| `0x9406` | `Logistic(mu,s) quantile function` | `mu+s*ln(u/(1-u))` |
+| `0x9407` | `Logistic(mu,s) mean` | `mu` |
+| `0x9408` | `Logistic(mu,s) variance` | `s**2*pi**2/3` |
+| `0x9409` | `Logistic(mu,s) skewness` | `0` |
+| `0x940A` | `Logistic(mu,s) excess kurtosis` | `6/5` |
+| `0x940B` | `Logistic(mu,s) mode` | `mu` |
+| `0x940C` | `Logistic(mu,s) median` | `mu` |
+| `0x940D` | `Logistic(mu,s) differential entropy` | `ln(s)+2` |
+| `0x940E` | `Logistic(mu,s) moment generating function` | `e**(mu*t)*Beta(1-s*t,1+s*t) (abs(t)<1/s)` |
+| `0x940F` | `Logistic(mu,s) characteristic function` | `e**(i*mu*t)*pi*s*t/sinh(pi*s*t)` |
+| `0x9410` | `Logistic(mu,s) pdf in terms of cdf` | `f = F*(1-F)/s` |
+| `0x9411` | `Logistic(mu,s) logit link` | `F**(-1)(p) = mu+s*ln(p/(1-p)); logistic regression uses the standard logistic cdf as inverse link` |
+| `0x9412` | `Logistic(mu,s) difference of Gumbels` | `difference of two iid Gumbel(0,s) is Logistic(0,s)` |
+| `0x9413` | `Logistic(mu,s) sech form` | `pdf = 1/(4*s)*sech(z/2)**2 with z=(x-mu)/s` |
+| `0x9414` | `Logistic(mu,s) sampling` | `mu+s*ln(U/(1-U))` |
+| `0x9415` | `Logistic(mu,s) MLE` | `no closed form; solved by Newton iteration` |
+| `0x9416` | `Logistic(mu,s) cdf derivative in x` | `F*(1-F)/s` |
+
+---
+
+## Part 239 — Continuous distributions II: radial, circular, matrix, mixture and copula families
+
+### 239.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x9417` | **Scope of this part** | `Rayleigh/Rice/Nakagami/Levy, von Mises, stable, Johnson, hyperbolic family, noncentral laws, phase-type, order statistics, multivariate normal/t, Dirichlet, Wishart, Tracy-Widom, Tweedie, Gaussian and Archimedean copulas.` |
+
+### 239.2 Continuous distribution zoo: specialised families
+
+#### 239.2.1 Rayleigh(sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9418` | `Rayleigh(sigma) parameters` | `scale sigma>0, support x>=0` |
+| `0x9419` | `Rayleigh(sigma) pdf` | `x/sigma**2*e**(-x**2/(2*sigma**2))` |
+| `0x941A` | `Rayleigh(sigma) cdf` | `1-e**(-x**2/(2*sigma**2))` |
+| `0x941B` | `Rayleigh(sigma) quantile function` | `sigma*sqrt(-2*ln(1-u))` |
+| `0x941C` | `Rayleigh(sigma) mean` | `sigma*sqrt(pi/2)` |
+| `0x941D` | `Rayleigh(sigma) variance` | `(4-pi)/2*sigma**2` |
+| `0x941E` | `Rayleigh(sigma) skewness` | `2*sqrt(pi)*(pi-3)/(4-pi)**(3/2)` |
+| `0x941F` | `Rayleigh(sigma) excess kurtosis` | `-(6*pi**2-24*pi+16)/(4-pi)**2` |
+| `0x9420` | `Rayleigh(sigma) mode` | `sigma` |
+| `0x9421` | `Rayleigh(sigma) median` | `sigma*sqrt(2*ln(2))` |
+| `0x9422` | `Rayleigh(sigma) differential entropy` | `1+ln(sigma/sqrt(2))+gammaE/2` |
+| `0x9423` | `Rayleigh(sigma) definition` | `sqrt(X**2+Y**2) for independent N(0,sigma**2) X,Y` |
+| `0x9424` | `Rayleigh(sigma) chi-square link` | `X**2/sigma**2 ~ chi-square(2); X**2 ~ Exponential(mean 2*sigma**2)` |
+| `0x9425` | `Rayleigh(sigma) MLE` | `sigma2_hat = (1/(2n))*sum x_i**2` |
+| `0x9426` | `Rayleigh(sigma) Weibull` | `Rayleigh(sigma)=Weibull(k=2, lambda=sigma*sqrt(2))` |
+| `0x9427` | `Rayleigh(sigma) raw moments` | `E[X**s] = sigma**s*2**(s/2)*Gamma(1+s/2)` |
+| `0x9428` | `Rayleigh(sigma) Rician special case` | `Rice(nu=0,sigma)` |
+| `0x9429` | `Rayleigh(sigma) sampling` | `sigma*sqrt(-2*ln U)` |
+
+#### 239.2.2 Maxwell-Boltzmann(a)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x942A` | `Maxwell-Boltzmann(a) parameters` | `scale a>0, support x>=0` |
+| `0x942B` | `Maxwell-Boltzmann(a) pdf` | `sqrt(2/pi)*x**2*e**(-x**2/(2*a**2))/a**3` |
+| `0x942C` | `Maxwell-Boltzmann(a) cdf` | `erf(x/(sqrt(2)*a))-sqrt(2/pi)*x*e**(-x**2/(2*a**2))/a` |
+| `0x942D` | `Maxwell-Boltzmann(a) mean` | `2*a*sqrt(2/pi)` |
+| `0x942E` | `Maxwell-Boltzmann(a) variance` | `a**2*(3*pi-8)/pi` |
+| `0x942F` | `Maxwell-Boltzmann(a) skewness` | `2*sqrt(2)*(16-5*pi)/(3*pi-8)**(3/2)` |
+| `0x9430` | `Maxwell-Boltzmann(a) excess kurtosis` | `4*(-96+40*pi-3*pi**2)/(3*pi-8)**2` |
+| `0x9431` | `Maxwell-Boltzmann(a) mode` | `sqrt(2)*a` |
+| `0x9432` | `Maxwell-Boltzmann(a) differential entropy` | `ln(a*sqrt(2*pi))+gammaE-1/2` |
+| `0x9433` | `Maxwell-Boltzmann(a) physical meaning` | `speed distribution of a gas with a=sqrt(k*T/m)` |
+| `0x9434` | `Maxwell-Boltzmann(a) rms speed` | `sqrt(3)*a` |
+| `0x9435` | `Maxwell-Boltzmann(a) mean speed` | `2*a*sqrt(2/pi)` |
+| `0x9436` | `Maxwell-Boltzmann(a) most probable speed` | `sqrt(2)*a` |
+| `0x9437` | `Maxwell-Boltzmann(a) chi relation` | `Chi(3) scaled by a` |
+| `0x9438` | `Maxwell-Boltzmann(a) energy` | `kinetic energy m*v**2/2 ~ Gamma(3/2, k*T)` |
+
+#### 239.2.3 Nakagami(m,Omega)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9439` | `Nakagami(m,Omega) parameters` | `shape m>=1/2, spread Omega>0, support x>0` |
+| `0x943A` | `Nakagami(m,Omega) pdf` | `2*m**m/(Gamma(m)*Omega**m)*x**(2*m-1)*e**(-m*x**2/Omega)` |
+| `0x943B` | `Nakagami(m,Omega) cdf` | `P(m,m*x**2/Omega)` |
+| `0x943C` | `Nakagami(m,Omega) mean` | `Gamma(m+1/2)/Gamma(m)*sqrt(Omega/m)` |
+| `0x943D` | `Nakagami(m,Omega) variance` | `Omega*(1-(1/m)*(Gamma(m+1/2)/Gamma(m))**2)` |
+| `0x943E` | `Nakagami(m,Omega) mode` | `sqrt((2*m-1)*Omega/(2*m)) (m>=1/2)` |
+| `0x943F` | `Nakagami(m,Omega) gamma relation` | `X**2 ~ Gamma(shape m, scale Omega/m)` |
+| `0x9440` | `Nakagami(m,Omega) special cases` | `m=1/2 half-normal, m=1 Rayleigh` |
+| `0x9441` | `Nakagami(m,Omega) fading model` | `amplitude of a multipath-faded wireless channel` |
+| `0x9442` | `Nakagami(m,Omega) second moment` | `E[X**2]=Omega` |
+
+#### 239.2.4 Levy(c)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9443` | `Levy(c) parameters` | `scale c>0, support x>0` |
+| `0x9444` | `Levy(c) pdf` | `sqrt(c/(2*pi))*e**(-c/(2*x))/x**(3/2)` |
+| `0x9445` | `Levy(c) cdf` | `1-erf(sqrt(c/(2*x)))` |
+| `0x9446` | `Levy(c) quantile function` | `c/(2*erfinv(1-u)**2)` |
+| `0x9447` | `Levy(c) mode` | `c/3` |
+| `0x9448` | `Levy(c) median` | `c/(2*erfinv(1/2)**2)` |
+| `0x9449` | `Levy(c) differential entropy` | `(1+3*gammaE+ln(16*pi*c**2))/2` |
+| `0x944A` | `Levy(c) moments` | `mean and variance infinite` |
+| `0x944B` | `Levy(c) stable` | `stable law with alpha=1/2, beta=1` |
+| `0x944C` | `Levy(c) first passage time` | `time for a standard Brownian motion to reach level a is Levy(a**2)` |
+| `0x944D` | `Levy(c) relation to normal` | `1/Z**2 scaled: X = c/Z**2 with Z~N(0,1)` |
+| `0x944E` | `Levy(c) characteristic function` | `e**(-sqrt(-2*i*c*t))` |
+| `0x944F` | `Levy(c) laplace transform` | `E[e**(-s*X)] = e**(-sqrt(2*c*s))` |
+| `0x9450` | `Levy(c) tail` | `P(X>x) ~ sqrt(2*c/(pi*x))` |
+
+#### 239.2.5 Half-normal(sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9451` | `Half-normal(sigma) parameters` | `sigma>0, support x>=0` |
+| `0x9452` | `Half-normal(sigma) pdf` | `sqrt(2)/(sigma*sqrt(pi))*e**(-x**2/(2*sigma**2))` |
+| `0x9453` | `Half-normal(sigma) cdf` | `erf(x/(sigma*sqrt(2)))` |
+| `0x9454` | `Half-normal(sigma) mean` | `sigma*sqrt(2/pi)` |
+| `0x9455` | `Half-normal(sigma) variance` | `sigma**2*(1-2/pi)` |
+| `0x9456` | `Half-normal(sigma) skewness` | `sqrt(2)*(4-pi)/(pi-2)**(3/2)` |
+| `0x9457` | `Half-normal(sigma) excess kurtosis` | `8*(pi-3)/(pi-2)**2` |
+| `0x9458` | `Half-normal(sigma) mode` | `0` |
+| `0x9459` | `Half-normal(sigma) median` | `sigma*sqrt(2)*erfinv(1/2)` |
+| `0x945A` | `Half-normal(sigma) differential entropy` | `(1/2)*ln(pi*e*sigma**2/2)` |
+| `0x945B` | `Half-normal(sigma) definition` | `abs(Z)*sigma with Z~N(0,1)` |
+| `0x945C` | `Half-normal(sigma) MLE` | `sigma2_hat = mean(x_i**2)` |
+| `0x945D` | `Half-normal(sigma) Chi(1)` | `half-normal with sigma=1 is Chi(1)` |
+
+#### 239.2.6 Half-Cauchy(gamma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x945E` | `Half-Cauchy(gamma) parameters` | `scale gamma>0, support x>=0` |
+| `0x945F` | `Half-Cauchy(gamma) pdf` | `2/(pi*g*(1+(x/g)**2))` |
+| `0x9460` | `Half-Cauchy(gamma) cdf` | `2/pi*atan(x/g)` |
+| `0x9461` | `Half-Cauchy(gamma) quantile function` | `g*tan(pi*u/2)` |
+| `0x9462` | `Half-Cauchy(gamma) mode` | `0` |
+| `0x9463` | `Half-Cauchy(gamma) median` | `g` |
+| `0x9464` | `Half-Cauchy(gamma) moments` | `none finite` |
+| `0x9465` | `Half-Cauchy(gamma) use` | `weakly informative prior for scale parameters (Gelman)` |
+
+#### 239.2.7 Reciprocal (log-uniform)(a,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9466` | `Reciprocal (log-uniform)(a,b) parameters` | `0<a<b, support [a,b]` |
+| `0x9467` | `Reciprocal (log-uniform)(a,b) pdf` | `1/(x*ln(b/a))` |
+| `0x9468` | `Reciprocal (log-uniform)(a,b) cdf` | `ln(x/a)/ln(b/a)` |
+| `0x9469` | `Reciprocal (log-uniform)(a,b) quantile function` | `a*(b/a)**u` |
+| `0x946A` | `Reciprocal (log-uniform)(a,b) mean` | `(b-a)/ln(b/a)` |
+| `0x946B` | `Reciprocal (log-uniform)(a,b) variance` | `(b**2-a**2)/(2*ln(b/a))-((b-a)/ln(b/a))**2` |
+| `0x946C` | `Reciprocal (log-uniform)(a,b) median` | `sqrt(a*b)` |
+| `0x946D` | `Reciprocal (log-uniform)(a,b) differential entropy` | `ln(ln(b/a))+(ln(a)+ln(b))/2` |
+| `0x946E` | `Reciprocal (log-uniform)(a,b) scale invariance` | `ln X is Uniform(ln a, ln b)` |
+| `0x946F` | `Reciprocal (log-uniform)(a,b) Benford link` | `first-digit law for the log-uniform distribution on a decade is Benford` |
+
+#### 239.2.8 Generalized gamma(a,d,p)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9470` | `Generalized gamma(a,d,p) parameters` | `a,d,p>0, support x>0` |
+| `0x9471` | `Generalized gamma(a,d,p) pdf` | `(p/a**d)*x**(d-1)*e**(-(x/a)**p)/Gamma(d/p)` |
+| `0x9472` | `Generalized gamma(a,d,p) mean` | `a*Gamma((d+1)/p)/Gamma(d/p)` |
+| `0x9473` | `Generalized gamma(a,d,p) variance` | `a**2*(Gamma((d+2)/p)/Gamma(d/p)-(Gamma((d+1)/p)/Gamma(d/p))**2)` |
+| `0x9474` | `Generalized gamma(a,d,p) mode` | `a*((d-1)/p)**(1/p) (d>1)` |
+| `0x9475` | `Generalized gamma(a,d,p) special cases` | `p=1 gamma; d=p Weibull; d=p=1 exponential; d=2,p=2 Rayleigh-type (chi); d=1,p=2 half-normal` |
+| `0x9476` | `Generalized gamma(a,d,p) raw moments` | `E[X**s] = a**s*Gamma((d+s)/p)/Gamma(d/p)` |
+| `0x9477` | `Generalized gamma(a,d,p) lognormal limit` | `d -> inf with suitable rescaling gives the log-normal` |
+
+#### 239.2.9 Burr XII(c,k)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9478` | `Burr XII(c,k) parameters` | `c,k>0, support x>0` |
+| `0x9479` | `Burr XII(c,k) pdf` | `c*k*x**(c-1)/(1+x**c)**(k+1)` |
+| `0x947A` | `Burr XII(c,k) cdf` | `1-(1+x**c)**(-k)` |
+| `0x947B` | `Burr XII(c,k) quantile function` | `((1-u)**(-1/k)-1)**(1/c)` |
+| `0x947C` | `Burr XII(c,k) mean` | `k*Beta(k-1/c,1+1/c) (c*k>1)` |
+| `0x947D` | `Burr XII(c,k) variance` | `k*Beta(k-2/c,1+2/c)-(k*Beta(k-1/c,1+1/c))**2 (c*k>2)` |
+| `0x947E` | `Burr XII(c,k) mode` | `((c-1)/(c*k+1))**(1/c) (c>1)` |
+| `0x947F` | `Burr XII(c,k) median` | `(2**(1/k)-1)**(1/c)` |
+| `0x9480` | `Burr XII(c,k) raw moments` | `E[X**r] = k*Beta(k-r/c,1+r/c) for r<c*k` |
+| `0x9481` | `Burr XII(c,k) special cases` | `c=1 Lomax with scale 1; k -> inf with scaling gives Weibull; c=1,k=1 log-logistic type` |
+| `0x9482` | `Burr XII(c,k) Lomax link` | `X**c ~ Lomax(1,k)` |
+| `0x9483` | `Burr XII(c,k) insurance use` | `heavy tailed claim sizes with tail index c*k` |
+
+#### 239.2.10 Dagum(p,a,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9484` | `Dagum(p,a,b) parameters` | `shapes p,a>0, scale b>0, support x>0` |
+| `0x9485` | `Dagum(p,a,b) pdf` | `a*p/x*(x/b)**(a*p)/((x/b)**a+1)**(p+1)` |
+| `0x9486` | `Dagum(p,a,b) cdf` | `(1+(x/b)**(-a))**(-p)` |
+| `0x9487` | `Dagum(p,a,b) quantile function` | `b*(u**(-1/p)-1)**(-1/a)` |
+| `0x9488` | `Dagum(p,a,b) mean` | `b*Gamma(1-1/a)*Gamma(p+1/a)/Gamma(p) (a>1)` |
+| `0x9489` | `Dagum(p,a,b) mode` | `b*((a*p-1)/(a+1))**(1/a) (a*p>1)` |
+| `0x948A` | `Dagum(p,a,b) median` | `b*(2**(1/p)-1)**(-1/a)` |
+| `0x948B` | `Dagum(p,a,b) relation to Burr` | `1/X is Burr III-inverse: if X~Dagum(p,a,b) then 1/X ~ Burr XII-type (Singh-Maddala) with scale 1/b` |
+| `0x948C` | `Dagum(p,a,b) income model` | `fits personal income distributions` |
+| `0x948D` | `Dagum(p,a,b) raw moments` | `E[X**r] = b**r*Gamma(p+r/a)*Gamma(1-r/a)/Gamma(p) for r<a` |
+
+#### 239.2.11 Log-logistic (Fisk)(alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x948E` | `Log-logistic (Fisk)(alpha,beta) parameters` | `scale alpha>0, shape beta>0, support x>0` |
+| `0x948F` | `Log-logistic (Fisk)(alpha,beta) pdf` | `(beta/alpha)*(x/alpha)**(beta-1)/(1+(x/alpha)**beta)**2` |
+| `0x9490` | `Log-logistic (Fisk)(alpha,beta) cdf` | `1/(1+(x/alpha)**(-beta))` |
+| `0x9491` | `Log-logistic (Fisk)(alpha,beta) quantile function` | `alpha*(u/(1-u))**(1/beta)` |
+| `0x9492` | `Log-logistic (Fisk)(alpha,beta) mean` | `alpha*(pi/beta)/sin(pi/beta) (beta>1)` |
+| `0x9493` | `Log-logistic (Fisk)(alpha,beta) variance` | `alpha**2*(2*(pi/beta)/sin(2*pi/beta)-((pi/beta)/sin(pi/beta))**2) (beta>2)` |
+| `0x9494` | `Log-logistic (Fisk)(alpha,beta) mode` | `alpha*((beta-1)/(beta+1))**(1/beta) (beta>1)` |
+| `0x9495` | `Log-logistic (Fisk)(alpha,beta) median` | `alpha` |
+| `0x9496` | `Log-logistic (Fisk)(alpha,beta) logistic link` | `ln X ~ Logistic(ln alpha, 1/beta)` |
+| `0x9497` | `Log-logistic (Fisk)(alpha,beta) hazard` | `(beta/alpha)*(x/alpha)**(beta-1)/(1+(x/alpha)**beta)` |
+| `0x9498` | `Log-logistic (Fisk)(alpha,beta) raw moments` | `E[X**r] = alpha**r*(r*pi/beta)/sin(r*pi/beta) for r<beta` |
+
+#### 239.2.12 Inverse Gaussian(mu,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9499` | `Inverse Gaussian(mu,lambda) parameters` | `mean mu>0, shape lambda>0, support x>0` |
+| `0x949A` | `Inverse Gaussian(mu,lambda) pdf` | `sqrt(lambda/(2*pi*x**3))*e**(-lambda*(x-mu)**2/(2*mu**2*x))` |
+| `0x949B` | `Inverse Gaussian(mu,lambda) cdf` | `Phi(sqrt(lambda/x)*(x/mu-1))+e**(2*lambda/mu)*Phi(-sqrt(lambda/x)*(x/mu+1))` |
+| `0x949C` | `Inverse Gaussian(mu,lambda) mean` | `mu` |
+| `0x949D` | `Inverse Gaussian(mu,lambda) variance` | `mu**3/lambda` |
+| `0x949E` | `Inverse Gaussian(mu,lambda) skewness` | `3*sqrt(mu/lambda)` |
+| `0x949F` | `Inverse Gaussian(mu,lambda) excess kurtosis` | `15*mu/lambda` |
+| `0x94A0` | `Inverse Gaussian(mu,lambda) mode` | `mu*(sqrt(1+9*mu**2/(4*lambda**2))-3*mu/(2*lambda))` |
+| `0x94A1` | `Inverse Gaussian(mu,lambda) moment generating function` | `e**(lambda/mu*(1-sqrt(1-2*mu**2*t/lambda))) (t<lambda/(2*mu**2))` |
+| `0x94A2` | `Inverse Gaussian(mu,lambda) characteristic function` | `e**(lambda/mu*(1-sqrt(1-2*i*mu**2*t/lambda)))` |
+| `0x94A3` | `Inverse Gaussian(mu,lambda) first passage time` | `time for Brownian motion with drift nu>0 and unit variance to reach level a is IG(a/nu, a**2)` |
+| `0x94A4` | `Inverse Gaussian(mu,lambda) sum closure` | `IG(mu,lambda) scaled: sum of n iid is IG(n*mu,n**2*lambda)` |
+| `0x94A5` | `Inverse Gaussian(mu,lambda) scaling` | `c*X ~ IG(c*mu,c*lambda)` |
+| `0x94A6` | `Inverse Gaussian(mu,lambda) MLE` | `mu_hat = xbar, 1/lambda_hat = mean(1/x_i - 1/xbar)` |
+| `0x94A7` | `Inverse Gaussian(mu,lambda) Tweedie` | `IG is Tweedie with variance power 3` |
+| `0x94A8` | `Inverse Gaussian(mu,lambda) Wald distribution` | `IG with mu=1` |
+| `0x94A9` | `Inverse Gaussian(mu,lambda) Michael-Schucany-Haas sampling` | `transformation with a chi-square(1) variate then acceptance by mu/(mu+x)` |
+
+#### 239.2.13 Skew-normal(xi,omega,alpha)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94AA` | `Skew-normal(xi,omega,alpha) parameters` | `location xi, scale omega>0, shape alpha, delta=alpha/sqrt(1+alpha**2)` |
+| `0x94AB` | `Skew-normal(xi,omega,alpha) pdf` | `2/omega*phi((x-xi)/omega)*Phi(alpha*(x-xi)/omega)` |
+| `0x94AC` | `Skew-normal(xi,omega,alpha) mean` | `xi+omega*delta*sqrt(2/pi)` |
+| `0x94AD` | `Skew-normal(xi,omega,alpha) variance` | `omega**2*(1-2*delta**2/pi)` |
+| `0x94AE` | `Skew-normal(xi,omega,alpha) skewness` | `(4-pi)/2*(delta*sqrt(2/pi))**3/(1-2*delta**2/pi)**(3/2)` |
+| `0x94AF` | `Skew-normal(xi,omega,alpha) excess kurtosis` | `2*(pi-3)*(delta*sqrt(2/pi))**4/(1-2*delta**2/pi)**2` |
+| `0x94B0` | `Skew-normal(xi,omega,alpha) moment generating function` | `2*e**(xi*t+omega**2*t**2/2)*Phi(omega*delta*t)` |
+| `0x94B1` | `Skew-normal(xi,omega,alpha) cdf` | `Phi(z)-2*T(z,alpha) with z=(x-xi)/omega and Owen T function` |
+| `0x94B2` | `Skew-normal(xi,omega,alpha) alpha=0` | `normal N(xi,omega**2)` |
+| `0x94B3` | `Skew-normal(xi,omega,alpha) alpha -> inf` | `half-normal` |
+| `0x94B4` | `Skew-normal(xi,omega,alpha) stochastic representation` | `X = xi+omega*(delta*abs(Z0)+sqrt(1-delta**2)*Z1) with Z0,Z1 iid N(0,1)` |
+| `0x94B5` | `Skew-normal(xi,omega,alpha) square` | `Z**2 of a skew-normal(0,1,alpha) is chi-square(1)` |
+| `0x94B6` | `Skew-normal(xi,omega,alpha) skewness range` | `abs(gamma1)<0.9953` |
+
+#### 239.2.14 Asymmetric Laplace(m,lambda,kappa)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94B7` | `Asymmetric Laplace(m,lambda,kappa) parameters` | `location m, rate lambda>0, asymmetry kappa>0` |
+| `0x94B8` | `Asymmetric Laplace(m,lambda,kappa) pdf` | `lambda/(kappa+1/kappa)*e**(-(x-m)*lambda*sign(x-m)*kappa**sign(x-m))` |
+| `0x94B9` | `Asymmetric Laplace(m,lambda,kappa) mean` | `m+(1-kappa**2)/(lambda*kappa)` |
+| `0x94BA` | `Asymmetric Laplace(m,lambda,kappa) variance` | `(1+kappa**4)/(lambda**2*kappa**2)` |
+| `0x94BB` | `Asymmetric Laplace(m,lambda,kappa) moment generating function` | `e**(m*t)/((1-t/(lambda*kappa))*(1+t*kappa/lambda)) (-lambda/kappa<t<lambda*kappa)` |
+| `0x94BC` | `Asymmetric Laplace(m,lambda,kappa) quantile loss link` | `maximising the likelihood in m is quantile regression at level tau=kappa**2/(1+kappa**2)` |
+| `0x94BD` | `Asymmetric Laplace(m,lambda,kappa) kappa=1` | `symmetric Laplace(m,1/lambda)` |
+
+#### 239.2.15 Exponential power / generalized normal(mu,alpha,beta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94BE` | `Exponential power / generalized normal(mu,alpha,beta) parameters` | `location mu, scale alpha>0, shape beta>0` |
+| `0x94BF` | `Exponential power / generalized normal(mu,alpha,beta) pdf` | `beta/(2*alpha*Gamma(1/beta))*e**(-(abs(x-mu)/alpha)**beta)` |
+| `0x94C0` | `Exponential power / generalized normal(mu,alpha,beta) cdf` | `1/2+sign(x-mu)*P(1/beta,(abs(x-mu)/alpha)**beta)/2` |
+| `0x94C1` | `Exponential power / generalized normal(mu,alpha,beta) mean` | `mu` |
+| `0x94C2` | `Exponential power / generalized normal(mu,alpha,beta) variance` | `alpha**2*Gamma(3/beta)/Gamma(1/beta)` |
+| `0x94C3` | `Exponential power / generalized normal(mu,alpha,beta) excess kurtosis` | `Gamma(5/beta)*Gamma(1/beta)/Gamma(3/beta)**2-3` |
+| `0x94C4` | `Exponential power / generalized normal(mu,alpha,beta) differential entropy` | `1/beta-ln(beta/(2*alpha*Gamma(1/beta)))` |
+| `0x94C5` | `Exponential power / generalized normal(mu,alpha,beta) special cases` | `beta=1 Laplace, beta=2 normal with sigma=alpha/sqrt(2), beta -> inf uniform on [mu-alpha,mu+alpha]` |
+| `0x94C6` | `Exponential power / generalized normal(mu,alpha,beta) sampling` | `mu+alpha*sign(U-1/2)*G**(1/beta) with G~Gamma(1/beta,1)` |
+| `0x94C7` | `Exponential power / generalized normal(mu,alpha,beta) generalized Gaussian use` | `image priors, kurtosis control` |
+
+#### 239.2.16 Johnson SU(gamma,delta,xi,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94C8` | `Johnson SU(gamma,delta,xi,lambda) parameters` | `shape gamma real, delta>0, location xi, scale lambda>0` |
+| `0x94C9` | `Johnson SU(gamma,delta,xi,lambda) pdf` | `delta/(lambda*sqrt(2*pi))/sqrt(1+((x-xi)/lambda)**2)*e**(-(gamma+delta*asinh((x-xi)/lambda))**2/2)` |
+| `0x94CA` | `Johnson SU(gamma,delta,xi,lambda) cdf` | `Phi(gamma+delta*asinh((x-xi)/lambda))` |
+| `0x94CB` | `Johnson SU(gamma,delta,xi,lambda) quantile function` | `xi+lambda*sinh((sqrt(2)*erfinv(2*u-1)-gamma)/delta)` |
+| `0x94CC` | `Johnson SU(gamma,delta,xi,lambda) mean` | `xi-lambda*e**(1/(2*delta**2))*sinh(gamma/delta)` |
+| `0x94CD` | `Johnson SU(gamma,delta,xi,lambda) variance` | `lambda**2/2*(e**(1/delta**2)-1)*(e**(1/delta**2)*cosh(2*gamma/delta)+1)` |
+| `0x94CE` | `Johnson SU(gamma,delta,xi,lambda) definition` | `Z=gamma+delta*asinh((X-xi)/lambda) is N(0,1)` |
+| `0x94CF` | `Johnson SU(gamma,delta,xi,lambda) use` | `fits unbounded skewed, heavy-tailed data by moment matching` |
+
+#### 239.2.17 Johnson SB(gamma,delta,xi,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94D0` | `Johnson SB(gamma,delta,xi,lambda) parameters` | `shape gamma real, delta>0, support xi<x<xi+lambda` |
+| `0x94D1` | `Johnson SB(gamma,delta,xi,lambda) pdf` | `delta/(lambda*sqrt(2*pi))*lambda**2/((x-xi)*(xi+lambda-x))*e**(-(gamma+delta*ln((x-xi)/(xi+lambda-x)))**2/2)` |
+| `0x94D2` | `Johnson SB(gamma,delta,xi,lambda) cdf` | `Phi(gamma+delta*ln((x-xi)/(xi+lambda-x)))` |
+| `0x94D3` | `Johnson SB(gamma,delta,xi,lambda) quantile function` | `xi+lambda/(1+e**(-(sqrt(2)*erfinv(2*u-1)-gamma)/delta))` |
+| `0x94D4` | `Johnson SB(gamma,delta,xi,lambda) definition` | `Z=gamma+delta*ln((X-xi)/(xi+lambda-X)) is N(0,1): logit-normal on a bounded interval` |
+| `0x94D5` | `Johnson SB(gamma,delta,xi,lambda) logit-normal` | `xi=0, lambda=1 gives the logit-normal distribution` |
+
+#### 239.2.18 Hyperbolic(alpha,beta,delta,mu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94D6` | `Hyperbolic(alpha,beta,delta,mu) parameters` | `alpha>abs(beta)>=0, delta>0, mu real` |
+| `0x94D7` | `Hyperbolic(alpha,beta,delta,mu) pdf` | `sqrt(alpha**2-beta**2)/(2*alpha*delta*K1(delta*sqrt(alpha**2-beta**2)))*e**(-alpha*sqrt(delta**2+(x-mu)**2)+beta*(x-mu))` |
+| `0x94D8` | `Hyperbolic(alpha,beta,delta,mu) log-density` | `is a hyperbola in x (asymptotes slopes -(alpha-beta), alpha+beta)` |
+| `0x94D9` | `Hyperbolic(alpha,beta,delta,mu) generalised hyperbolic` | `special case lambda=1 of the GH family; NIG is lambda=-1/2` |
+
+#### 239.2.19 Normal-inverse Gaussian NIG(alpha,beta,mu,delta)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94DA` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) parameters` | `alpha>abs(beta)>=0, delta>0, gamma=sqrt(alpha**2-beta**2)` |
+| `0x94DB` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) pdf` | `alpha*delta*K1(alpha*sqrt(delta**2+(x-mu)**2))/(pi*sqrt(delta**2+(x-mu)**2))*e**(delta*gamma+beta*(x-mu))` |
+| `0x94DC` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) mean` | `mu+delta*beta/gamma` |
+| `0x94DD` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) variance` | `delta*alpha**2/gamma**3` |
+| `0x94DE` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) skewness` | `3*beta/(alpha*sqrt(delta*gamma))` |
+| `0x94DF` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) excess kurtosis` | `3*(1+4*beta**2/alpha**2)/(delta*gamma)` |
+| `0x94E0` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) moment generating function` | `e**(mu*t+delta*(gamma-sqrt(alpha**2-(beta+t)**2))) (abs(beta+t)<alpha)` |
+| `0x94E1` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) characteristic function` | `e**(i*mu*t+delta*(gamma-sqrt(alpha**2-(beta+i*t)**2)))` |
+| `0x94E2` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) mixture` | `X \| W ~ N(mu+beta*W, W) with W ~ IG(delta/gamma, delta**2): normal variance-mean mixture` |
+| `0x94E3` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) convolution closure` | `NIG(alpha,beta,mu1,delta1)*NIG(alpha,beta,mu2,delta2) = NIG(alpha,beta,mu1+mu2,delta1+delta2)` |
+| `0x94E4` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) Levy process` | `NIG Levy process has independent increments with NIG(alpha,beta,mu*t,delta*t) law` |
+| `0x94E5` | `Normal-inverse Gaussian NIG(alpha,beta,mu,delta) tail` | `pdf ~ abs(x)**(-3/2)*e**(-alpha*abs(x)+beta*x) as abs(x) -> inf (semi-heavy tails)` |
+
+#### 239.2.20 Variance-gamma(lambda,alpha,beta,mu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94E6` | `Variance-gamma(lambda,alpha,beta,mu) parameters` | `lambda,alpha>0, abs(beta)<alpha, gamma**2=alpha**2-beta**2` |
+| `0x94E7` | `Variance-gamma(lambda,alpha,beta,mu) pdf` | `gamma**(2*lambda)*abs(x-mu)**(lambda-1/2)*Kv(lambda-1/2,alpha*abs(x-mu))*e**(beta*(x-mu))/(sqrt(pi)*Gamma(lambda)*(2*alpha)**(lambda-1/2))` |
+| `0x94E8` | `Variance-gamma(lambda,alpha,beta,mu) mean` | `mu+2*beta*lambda/gamma**2` |
+| `0x94E9` | `Variance-gamma(lambda,alpha,beta,mu) variance` | `2*lambda*(1+2*beta**2/gamma**2)/gamma**2` |
+| `0x94EA` | `Variance-gamma(lambda,alpha,beta,mu) moment generating function` | `e**(mu*t)*(gamma**2/(alpha**2-(beta+t)**2))**lambda (abs(beta+t)<alpha)` |
+| `0x94EB` | `Variance-gamma(lambda,alpha,beta,mu) mixture` | `X = mu+beta*W+sqrt(W)*Z with W~Gamma(lambda, rate gamma**2/2)` |
+| `0x94EC` | `Variance-gamma(lambda,alpha,beta,mu) finance` | `Madan-Seneta VG model for log-returns; Brownian motion with drift time-changed by a gamma subordinator` |
+| `0x94ED` | `Variance-gamma(lambda,alpha,beta,mu) closure` | `VG(lambda1,alpha,beta,mu1)*VG(lambda2,alpha,beta,mu2) = VG(lambda1+lambda2,alpha,beta,mu1+mu2)` |
+
+#### 239.2.21 Generalized inverse Gaussian GIG(a,b,p)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94EE` | `Generalized inverse Gaussian GIG(a,b,p) parameters` | `a,b>0, p real, support x>0` |
+| `0x94EF` | `Generalized inverse Gaussian GIG(a,b,p) pdf` | `(a/b)**(p/2)/(2*Kv(p,sqrt(a*b)))*x**(p-1)*e**(-(a*x+b/x)/2)` |
+| `0x94F0` | `Generalized inverse Gaussian GIG(a,b,p) mean` | `sqrt(b/a)*Kv(p+1,sqrt(a*b))/Kv(p,sqrt(a*b))` |
+| `0x94F1` | `Generalized inverse Gaussian GIG(a,b,p) mode` | `((p-1)+sqrt((p-1)**2+a*b))/a` |
+| `0x94F2` | `Generalized inverse Gaussian GIG(a,b,p) special cases` | `p=-1/2 inverse Gaussian; b -> 0 gamma; a -> 0 inverse gamma` |
+| `0x94F3` | `Generalized inverse Gaussian GIG(a,b,p) raw moments` | `E[X**s] = (b/a)**(s/2)*K_(p+s)(sqrt(ab))/K_p(sqrt(ab))` |
+| `0x94F4` | `Generalized inverse Gaussian GIG(a,b,p) use` | `mixing law for the generalised hyperbolic family` |
+
+#### 239.2.22 Triangular(a,b,c)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x94F5` | `Triangular(a,b,c) parameters` | `a<=c<=b, mode c` |
+| `0x94F6` | `Triangular(a,b,c) pdf` | `2*(x-a)/((b-a)*(c-a)) if x<c else 2*(b-x)/((b-a)*(b-c))` |
+| `0x94F7` | `Triangular(a,b,c) cdf` | `(x-a)**2/((b-a)*(c-a)) for x<=c; 1-(b-x)**2/((b-a)*(b-c)) for x>=c` |
+| `0x94F8` | `Triangular(a,b,c) mean` | `(a+b+c)/3` |
+| `0x94F9` | `Triangular(a,b,c) variance` | `(a**2+b**2+c**2-a*b-a*c-b*c)/18` |
+| `0x94FA` | `Triangular(a,b,c) skewness` | `sqrt(2)*(a+b-2*c)*(2*a-b-c)*(a-2*b+c)/(5*(a**2+b**2+c**2-a*b-a*c-b*c)**(3/2))` |
+| `0x94FB` | `Triangular(a,b,c) excess kurtosis` | `-3/5` |
+| `0x94FC` | `Triangular(a,b,c) mode` | `c` |
+| `0x94FD` | `Triangular(a,b,c) differential entropy` | `1/2+ln((b-a)/2)` |
+| `0x94FE` | `Triangular(a,b,c) moment generating function` | `2*((b-c)*e**(a*t)-(b-a)*e**(c*t)+(c-a)*e**(b*t))/((b-a)*(c-a)*(b-c)*t**2) (t != 0)` |
+| `0x94FF` | `Triangular(a,b,c) median` | `a+sqrt((b-a)*(c-a)/2) if c>=(a+b)/2, b-sqrt((b-a)*(b-c)/2) otherwise` |
+| `0x9500` | `Triangular(a,b,c) quantile` | `a+sqrt(u*(b-a)*(c-a)) for u<(c-a)/(b-a); b-sqrt((1-u)*(b-a)*(b-c)) otherwise` |
+| `0x9501` | `Triangular(a,b,c) sum of two iid uniforms` | `symmetric triangular on [2a,2b]` |
+| `0x9502` | `Triangular(a,b,c) sampling` | `inverse cdf, or a+(b-a)*(U1+U2)/2 for the symmetric case` |
+
+#### 239.2.23 Trapezoidal(a,b,c,d)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9503` | `Trapezoidal(a,b,c,d) parameters` | `a<=b<=c<=d, a<d` |
+| `0x9504` | `Trapezoidal(a,b,c,d) pdf` | `2/(d+c-b-a)*((x-a)/(b-a) if x<b else (1 if x<c else (d-x)/(d-c)))` |
+| `0x9505` | `Trapezoidal(a,b,c,d) mean` | `((d**3-c**3)/(d-c)-(b**3-a**3)/(b-a))/(3*(d+c-b-a))` |
+| `0x9506` | `Trapezoidal(a,b,c,d) plateau height` | `h = 2/(d+c-a-b)` |
+| `0x9507` | `Trapezoidal(a,b,c,d) special cases` | `b=c triangular; a=b, c=d uniform` |
+| `0x9508` | `Trapezoidal(a,b,c,d) fuzzy sets` | `membership function of a trapezoidal fuzzy number` |
+
+#### 239.2.24 Arcsine on [a,b]
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9509` | `Arcsine on [a,b] parameters` | `a<b` |
+| `0x950A` | `Arcsine on [a,b] pdf` | `1/(pi*sqrt((x-a)*(b-x)))` |
+| `0x950B` | `Arcsine on [a,b] cdf` | `2/pi*asin(sqrt((x-a)/(b-a)))` |
+| `0x950C` | `Arcsine on [a,b] quantile function` | `a+(b-a)*sin(pi*u/2)**2` |
+| `0x950D` | `Arcsine on [a,b] mean` | `(a+b)/2` |
+| `0x950E` | `Arcsine on [a,b] variance` | `(b-a)**2/8` |
+| `0x950F` | `Arcsine on [a,b] skewness` | `0` |
+| `0x9510` | `Arcsine on [a,b] excess kurtosis` | `-3/2` |
+| `0x9511` | `Arcsine on [a,b] median` | `(a+b)/2` |
+| `0x9512` | `Arcsine on [a,b] differential entropy` | `ln(pi*(b-a)/4)` |
+| `0x9513` | `Arcsine on [a,b] equals Beta(1/2,1/2) on [a,b]` | `density minimal at the midpoint, infinite at the endpoints` |
+| `0x9514` | `Arcsine on [a,b] characteristic function` | `e**(i*t*(a+b)/2)*J0(t*(b-a)/2)` |
+| `0x9515` | `Arcsine on [a,b] Levy arcsine laws` | `the time of the last zero before 1, the occupation time of the positive half-line, and the time of the maximum of a Brownian motion on [0,1] are standard arcsine` |
+| `0x9516` | `Arcsine on [a,b] random walk` | `fraction of time a symmetric random walk spends positive is asymptotically arcsine` |
+| `0x9517` | `Arcsine on [a,b] Jeffreys prior` | `arcsine on [0,1] is the Jeffreys prior of the Bernoulli parameter` |
+| `0x9518` | `Arcsine on [a,b] sine of uniform` | `sin(U*2*pi) for uniform U is arcsine on [-1,1]` |
+| `0x9519` | `Arcsine on [a,b] mode` | `none (bimodal at the endpoints)` |
+
+#### 239.2.25 Wigner semicircle(R)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x951A` | `Wigner semicircle(R) parameters` | `radius R>0, support [-R,R]` |
+| `0x951B` | `Wigner semicircle(R) pdf` | `2/(pi*R**2)*sqrt(R**2-x**2)` |
+| `0x951C` | `Wigner semicircle(R) cdf` | `1/2+x*sqrt(R**2-x**2)/(pi*R**2)+asin(x/R)/pi` |
+| `0x951D` | `Wigner semicircle(R) mean` | `0` |
+| `0x951E` | `Wigner semicircle(R) variance` | `R**2/4` |
+| `0x951F` | `Wigner semicircle(R) skewness` | `0` |
+| `0x9520` | `Wigner semicircle(R) excess kurtosis` | `-1` |
+| `0x9521` | `Wigner semicircle(R) mode` | `0` |
+| `0x9522` | `Wigner semicircle(R) median` | `0` |
+| `0x9523` | `Wigner semicircle(R) differential entropy` | `ln(pi*R)-1/2` |
+| `0x9524` | `Wigner semicircle(R) moment generating function` | `2*I1(R*t)/(R*t)` |
+| `0x9525` | `Wigner semicircle(R) characteristic function` | `2*J1(R*t)/(R*t)` |
+| `0x9526` | `Wigner semicircle(R) moments` | `E[X**(2k)] = Catalan(k)*(R/2)**(2k), odd moments 0` |
+| `0x9527` | `Wigner semicircle(R) Wigner theorem` | `empirical spectral distribution of a Wigner matrix scaled by 1/sqrt(n) converges to the semicircle with R=2*sigma` |
+| `0x9528` | `Wigner semicircle(R) Stieltjes transform` | `m(z) = (-z+sqrt(z**2-R**2))*2/R**2` |
+| `0x9529` | `Wigner semicircle(R) free CLT` | `limit law of normalised free sums is the semicircle` |
+| `0x952A` | `Wigner semicircle(R) free cumulants` | `only the second free cumulant is nonzero (equal to R**2/4)` |
+
+#### 239.2.26 Marchenko-Pastur(y) with sigma**2=1
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x952B` | `Marchenko-Pastur(y) with sigma**2=1 parameters` | `ratio y=p/n in (0,1], support [a,b], a=(1-sqrt(y))**2, b=(1+sqrt(y))**2` |
+| `0x952C` | `Marchenko-Pastur(y) with sigma**2=1 pdf` | `sqrt((b-x)*(x-a))/(2*pi*y*x)` |
+| `0x952D` | `Marchenko-Pastur(y) with sigma**2=1 mean` | `1` |
+| `0x952E` | `Marchenko-Pastur(y) with sigma**2=1 variance` | `y` |
+| `0x952F` | `Marchenko-Pastur(y) with sigma**2=1 skewness` | `sqrt(y)` |
+| `0x9530` | `Marchenko-Pastur(y) with sigma**2=1 y>1` | `an atom of mass 1-1/y at 0 plus the density sqrt((b-x)(x-a))/(2*pi*y*x) with total mass 1/y` |
+| `0x9531` | `Marchenko-Pastur(y) with sigma**2=1 meaning` | `limiting eigenvalue distribution of the sample covariance (1/n)*X*X**T of a p x n matrix with iid unit-variance entries, p/n -> y` |
+| `0x9532` | `Marchenko-Pastur(y) with sigma**2=1 second moment` | `1+y` |
+| `0x9533` | `Marchenko-Pastur(y) with sigma**2=1 moments` | `E[X**k] = sum_(r=0..k-1) (1/(r+1))*C(k,r)*C(k-1,r)*y**r (Narayana-type formula)` |
+| `0x9534` | `Marchenko-Pastur(y) with sigma**2=1 Stieltjes transform` | `m(z) = (1-y-z+sqrt((z-1-y)**2-4*y))/(2*y*z)` |
+| `0x9535` | `Marchenko-Pastur(y) with sigma**2=1 general sigma**2` | `scale by sigma**2: support [sigma**2*a,sigma**2*b]` |
+| `0x9536` | `Marchenko-Pastur(y) with sigma**2=1 Tracy-Widom edge` | `largest eigenvalue fluctuates on scale n**(-2/3) with Tracy-Widom beta=1 law (real case)` |
+
+#### 239.2.27 Gompertz(eta,b)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9537` | `Gompertz(eta,b) parameters` | `eta,b>0, support x>=0` |
+| `0x9538` | `Gompertz(eta,b) pdf` | `b*eta*e**(eta+b*x-eta*e**(b*x))` |
+| `0x9539` | `Gompertz(eta,b) cdf` | `1-e**(-eta*(e**(b*x)-1))` |
+| `0x953A` | `Gompertz(eta,b) quantile function` | `ln(1-ln(1-u)/eta)/b` |
+| `0x953B` | `Gompertz(eta,b) mode` | `ln(1/eta)/b (eta<1 (else mode 0))` |
+| `0x953C` | `Gompertz(eta,b) median` | `ln(1+ln(2)/eta)/b` |
+| `0x953D` | `Gompertz(eta,b) hazard` | `b*eta*e**(b*x), exponentially increasing` |
+| `0x953E` | `Gompertz(eta,b) mean` | `e**eta*E1(eta)/b with exponential integral E1` |
+| `0x953F` | `Gompertz(eta,b) use` | `adult human mortality (Gompertz law), tumour growth` |
+
+#### 239.2.28 Noncentral chi-square(k,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9540` | `Noncentral chi-square(k,lambda) parameters` | `k>0, noncentrality lambda>=0` |
+| `0x9541` | `Noncentral chi-square(k,lambda) pdf` | `1/2*e**(-(x+lambda)/2)*(x/lambda)**(k/4-1/2)*Iv(k/2-1,sqrt(lambda*x))` |
+| `0x9542` | `Noncentral chi-square(k,lambda) mean` | `k+lambda` |
+| `0x9543` | `Noncentral chi-square(k,lambda) variance` | `2*(k+2*lambda)` |
+| `0x9544` | `Noncentral chi-square(k,lambda) skewness` | `2**(3/2)*(k+3*lambda)/(k+2*lambda)**(3/2)` |
+| `0x9545` | `Noncentral chi-square(k,lambda) excess kurtosis` | `12*(k+4*lambda)/(k+2*lambda)**2` |
+| `0x9546` | `Noncentral chi-square(k,lambda) moment generating function` | `e**(lambda*t/(1-2*t))/(1-2*t)**(k/2) (t<1/2)` |
+| `0x9547` | `Noncentral chi-square(k,lambda) characteristic function` | `e**(i*lambda*t/(1-2*i*t))/(1-2*i*t)**(k/2)` |
+| `0x9548` | `Noncentral chi-square(k,lambda) definition` | `sum of squares of independent N(mu_i,1), lambda=sum mu_i**2` |
+| `0x9549` | `Noncentral chi-square(k,lambda) Poisson mixture` | `chi-square(k+2J) with J~Poisson(lambda/2)` |
+| `0x954A` | `Noncentral chi-square(k,lambda) cdf` | `sum_(j>=0) e**(-lambda/2)*(lambda/2)**j/j!*P((k+2j)/2,x/2); also Marcum Q: 1-F = Q_(k/2)(sqrt(lambda),sqrt(x))` |
+| `0x954B` | `Noncentral chi-square(k,lambda) power function` | `power of chi-square tests under local alternatives uses lambda` |
+
+#### 239.2.29 Noncentral t(nu,mu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x954C` | `Noncentral t(nu,mu) parameters` | `nu>0, noncentrality mu` |
+| `0x954D` | `Noncentral t(nu,mu) definition` | `(Z+mu)/sqrt(V/nu), Z~N(0,1), V~chi-square(nu)` |
+| `0x954E` | `Noncentral t(nu,mu) mean` | `mu*sqrt(nu/2)*Gamma((nu-1)/2)/Gamma(nu/2) for nu>1` |
+| `0x954F` | `Noncentral t(nu,mu) variance` | `nu*(1+mu**2)/(nu-2)-mu**2*nu/2*(Gamma((nu-1)/2)/Gamma(nu/2))**2 for nu>2` |
+| `0x9550` | `Noncentral t(nu,mu) power of one-sample t test` | `power = P(T'(n-1,delta*sqrt(n)) > t_(1-alpha,n-1)) with delta=effect size` |
+| `0x9551` | `Noncentral t(nu,mu) cdf at 0` | `Phi(-mu)` |
+
+#### 239.2.30 Noncentral F(d1,d2,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9552` | `Noncentral F(d1,d2,lambda) parameters` | `d1,d2>0, lambda>=0` |
+| `0x9553` | `Noncentral F(d1,d2,lambda) definition` | `(U/d1)/(V/d2) with U~noncentral chi-square(d1,lambda), V~chi-square(d2)` |
+| `0x9554` | `Noncentral F(d1,d2,lambda) mean` | `d2*(d1+lambda)/(d1*(d2-2)) for d2>2` |
+| `0x9555` | `Noncentral F(d1,d2,lambda) variance` | `2*(d2/d1)**2*((d1+lambda)**2+(d1+2*lambda)*(d2-2))/((d2-2)**2*(d2-4)) for d2>4` |
+| `0x9556` | `Noncentral F(d1,d2,lambda) ANOVA power` | `power of the F test = P(F'(d1,d2,lambda)>F_crit) with lambda=sum n_i*(mu_i-mubar)**2/sigma**2` |
+
+#### 239.2.31 Irwin-Hall(n) and Bates
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9557` | `Irwin-Hall(n) and Bates parameters` | `n a positive integer` |
+| `0x9558` | `Irwin-Hall(n) and Bates Irwin-Hall definition` | `sum of n iid Uniform(0,1)` |
+| `0x9559` | `Irwin-Hall(n) and Bates Irwin-Hall pdf` | `(1/(n-1)!)*sum_(k=0..floor(x)) (-1)**k*C(n,k)*(x-k)**(n-1) for 0<=x<=n` |
+| `0x955A` | `Irwin-Hall(n) and Bates Irwin-Hall mean and variance` | `n/2 and n/12` |
+| `0x955B` | `Irwin-Hall(n) and Bates Irwin-Hall cdf` | `(1/n!)*sum_(k=0..floor(x)) (-1)**k*C(n,k)*(x-k)**n` |
+| `0x955C` | `Irwin-Hall(n) and Bates Bates definition` | `mean of n iid Uniform(0,1) = Irwin-Hall/n` |
+| `0x955D` | `Irwin-Hall(n) and Bates Bates mean and variance` | `1/2 and 1/(12*n)` |
+| `0x955E` | `Irwin-Hall(n) and Bates n=12 normal approximation` | `sum of 12 uniforms minus 6 is approximately N(0,1) (classical generator)` |
+
+#### 239.2.32 Erlang(k,lambda)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x955F` | `Erlang(k,lambda) parameters` | `integer shape k>=1, rate lambda>0` |
+| `0x9560` | `Erlang(k,lambda) pdf` | `lambda**k*x**(k-1)*e**(-lambda*x)/k-1!` |
+| `0x9561` | `Erlang(k,lambda) cdf` | `1-sum_(n=0..k-1) e**(-lambda*x)*(lambda*x)**n/n!` |
+| `0x9562` | `Erlang(k,lambda) mean` | `k/lambda` |
+| `0x9563` | `Erlang(k,lambda) variance` | `k/lambda**2` |
+| `0x9564` | `Erlang(k,lambda) skewness` | `2/sqrt(k)` |
+| `0x9565` | `Erlang(k,lambda) excess kurtosis` | `6/k` |
+| `0x9566` | `Erlang(k,lambda) mode` | `(k-1)/lambda` |
+| `0x9567` | `Erlang(k,lambda) definition` | `sum of k iid Exponential(lambda)` |
+| `0x9568` | `Erlang(k,lambda) Poisson link` | `P(Erlang(k,lambda)>t) = P(Poisson(lambda*t)<=k-1)` |
+| `0x9569` | `Erlang(k,lambda) phase-type` | `Erlang is the phase-type law of a chain with k stages each of rate lambda; squared coefficient of variation 1/k` |
+| `0x956A` | `Erlang(k,lambda) limit k -> inf` | `with mean fixed the law concentrates (deterministic delay)` |
+| `0x956B` | `Erlang(k,lambda) laplace transform` | `(lambda/(lambda+s))**k` |
+
+#### 239.2.33 Hypoexponential (two rates)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x956C` | `Hypoexponential (two rates) parameters` | `rates l1 != l2 > 0` |
+| `0x956D` | `Hypoexponential (two rates) pdf` | `l1*l2/(l2-l1)*(e**(-l1*x)-e**(-l2*x))` |
+| `0x956E` | `Hypoexponential (two rates) cdf` | `1-(l2*e**(-l1*x)-l1*e**(-l2*x))/(l2-l1)` |
+| `0x956F` | `Hypoexponential (two rates) mean` | `1/l1+1/l2` |
+| `0x9570` | `Hypoexponential (two rates) variance` | `1/l1**2+1/l2**2` |
+| `0x9571` | `Hypoexponential (two rates) moment generating function` | `l1*l2/((l1-t)*(l2-t)) (t<min(l1,l2))` |
+| `0x9572` | `Hypoexponential (two rates) general case` | `sum of independent Exponential(l_i) with distinct rates: pdf = sum_i (prod_(j != i) l_j/(l_j-l_i)) * l_i*e**(-l_i*x)` |
+| `0x9573` | `Hypoexponential (two rates) coefficient of variation` | `less than 1 (more regular than exponential)` |
+| `0x9574` | `Hypoexponential (two rates) laplace transform` | `prod_i l_i/(l_i+s)` |
+
+#### 239.2.34 Hyperexponential
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9575` | `Hyperexponential parameters` | `mixture weights p_i>0 summing to 1, rates l_i>0` |
+| `0x9576` | `Hyperexponential pdf` | `sum_i p_i*l_i*e**(-l_i*x)` |
+| `0x9577` | `Hyperexponential mean` | `sum_i p_i/l_i` |
+| `0x9578` | `Hyperexponential second moment` | `2*sum_i p_i/l_i**2` |
+| `0x9579` | `Hyperexponential coefficient of variation` | `at least 1 (more variable than exponential)` |
+| `0x957A` | `Hyperexponential laplace transform` | `sum_i p_i*l_i/(l_i+s)` |
+
+#### 239.2.35 Coxian distribution
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x957B` | `Coxian distribution parameters` | `phase rates mu_i, continuation probabilities a_i` |
+| `0x957C` | `Coxian distribution definition` | `time to absorption in a chain 1 -> 2 -> ... -> n where from phase i the process leaves with probability 1-a_i after Exp(mu_i)` |
+| `0x957D` | `Coxian distribution laplace transform` | `sum_(k=1..n) (prod_(j<k) a_j) (1-a_k) prod_(j<=k) mu_j/(s+mu_j) with a_n=0` |
+| `0x957E` | `Coxian distribution generality` | `every phase-type law with acyclic generator has a Coxian representation (Cumani)` |
+
+#### 239.2.36 Phase-type distribution PH(alpha,S)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x957F` | `Phase-type distribution PH(alpha,S) parameters` | `initial vector alpha (row), sub-generator S (n x n) with exit vector s=-S*1` |
+| `0x9580` | `Phase-type distribution PH(alpha,S) pdf` | `alpha*e**(S*x)*s = alpha*exp(S*x)*(-S*1), x>=0` |
+| `0x9581` | `Phase-type distribution PH(alpha,S) cdf` | `1-alpha*exp(S*x)*1` |
+| `0x9582` | `Phase-type distribution PH(alpha,S) mean` | `-alpha*S**(-1)*1` |
+| `0x9583` | `Phase-type distribution PH(alpha,S) k-th raw moment` | `(-1)**k*k!*alpha*S**(-k)*1` |
+| `0x9584` | `Phase-type distribution PH(alpha,S) laplace transform` | `alpha*(s*I-S)**(-1)*s_exit` |
+| `0x9585` | `Phase-type distribution PH(alpha,S) closure` | `closed under mixtures, convolution, minimum, maximum, and finite sums` |
+| `0x9586` | `Phase-type distribution PH(alpha,S) dense in distributions` | `phase-type laws are dense (weak convergence) in the set of distributions on [0,inf)` |
+| `0x9587` | `Phase-type distribution PH(alpha,S) Erlang, hypoexponential, hyperexponential, Coxian` | `all special cases` |
+| `0x9588` | `Phase-type distribution PH(alpha,S) order` | `dimension n of S is the order of the representation` |
+
+#### 239.2.37 Gamma-Poisson and related mixtures
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9589` | `Gamma-Poisson and related mixtures parameters` | `mixing identities` |
+| `0x958A` | `Gamma-Poisson and related mixtures Gamma-Poisson` | `Poisson(L) with L~Gamma(shape r, scale theta) is NB(r, p=1/(1+theta))` |
+| `0x958B` | `Gamma-Poisson and related mixtures Gamma-exponential` | `Exponential(rate L) with L~Gamma(alpha, rate beta) is Lomax(beta,alpha)` |
+| `0x958C` | `Gamma-Poisson and related mixtures Normal-gamma scale` | `N(mu, 1/W) with W~Gamma(nu/2, rate nu/2) is Student t(nu) scaled by 1` |
+| `0x958D` | `Gamma-Poisson and related mixtures Normal-exponential scale` | `N(0,W) with W~Exp(1/(2*b**2) rate) is Laplace(0,b)` |
+| `0x958E` | `Gamma-Poisson and related mixtures Beta-binomial` | `Binomial(n,P) with P~Beta` |
+| `0x958F` | `Gamma-Poisson and related mixtures Poisson-lognormal` | `Poisson with lognormal mean: no closed form pmf` |
+| `0x9590` | `Gamma-Poisson and related mixtures Poisson-inverse Gaussian` | `Poisson with IG mean: heavy-tailed counts, pmf via Bessel K` |
+
+#### 239.2.38 Order statistics of n iid samples with cdf F and pdf f
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9591` | `Order statistics of n iid samples with cdf F and pdf f parameters` | `X_(1)<=...<=X_(n)` |
+| `0x9592` | `Order statistics of n iid samples with cdf F and pdf f pdf of k-th order statistic` | `n!/((k-1)!(n-k)!)*F(x)**(k-1)*(1-F(x))**(n-k)*f(x)` |
+| `0x9593` | `Order statistics of n iid samples with cdf F and pdf f cdf of k-th order statistic` | `sum_(j=k..n) C(n,j)*F(x)**j*(1-F(x))**(n-j) = I_(F(x))(k,n-k+1)` |
+| `0x9594` | `Order statistics of n iid samples with cdf F and pdf f maximum` | `cdf F(x)**n, pdf n*F(x)**(n-1)*f(x)` |
+| `0x9595` | `Order statistics of n iid samples with cdf F and pdf f minimum` | `cdf 1-(1-F(x))**n, pdf n*(1-F(x))**(n-1)*f(x)` |
+| `0x9596` | `Order statistics of n iid samples with cdf F and pdf f joint pdf of (X_(j),X_(k))` | `n!/((j-1)!(k-j-1)!(n-k)!)*F(x)**(j-1)*(F(y)-F(x))**(k-j-1)*(1-F(y))**(n-k)*f(x)*f(y) for x<y` |
+| `0x9597` | `Order statistics of n iid samples with cdf F and pdf f joint pdf of all order statistics` | `n!*prod f(x_i) on x_1<...<x_n` |
+| `0x9598` | `Order statistics of n iid samples with cdf F and pdf f range` | `pdf n(n-1) integral f(x)*f(x+r)*(F(x+r)-F(x))**(n-2) dx` |
+| `0x9599` | `Order statistics of n iid samples with cdf F and pdf f uniform order statistics` | `U_(k) ~ Beta(k,n-k+1) with mean k/(n+1) and variance k*(n-k+1)/((n+1)**2*(n+2))` |
+| `0x959A` | `Order statistics of n iid samples with cdf F and pdf f exponential order statistics` | `spacings (n-k+1)*(X_(k)-X_(k-1)) are iid Exponential(lambda) (Renyi)` |
+| `0x959B` | `Order statistics of n iid samples with cdf F and pdf f expected maximum of n standard normals` | `~ sqrt(2*ln(n)) - (ln(ln(n))+ln(4*pi))/(2*sqrt(2*ln(n)))` |
+| `0x959C` | `Order statistics of n iid samples with cdf F and pdf f sample median asymptotics` | `sqrt(n)*(median-m) -> N(0, 1/(4*f(m)**2))` |
+| `0x959D` | `Order statistics of n iid samples with cdf F and pdf f sample quantile asymptotics` | `sqrt(n)*(Q_p_hat-Q_p) -> N(0,p*(1-p)/f(Q_p)**2)` |
+| `0x959E` | `Order statistics of n iid samples with cdf F and pdf f Bahadur representation` | `Q_p_hat-Q_p = (p-F_n(Q_p))/f(Q_p)+O(n**(-3/4)*(ln n)**(3/4)) a.s.` |
+
+### 239.3 Multivariate, matrix-variate, circular and copula families
+
+#### 239.3.1 von Mises(mu,kappa)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x959F` | `von Mises(mu,kappa) parameters` | `mean direction mu, concentration kappa>=0, support one period of length 2*pi` |
+| `0x95A0` | `von Mises(mu,kappa) pdf` | `e**(kappa*cos(x-mu))/(2*pi*I0(kappa))` |
+| `0x95A1` | `von Mises(mu,kappa) mode` | `mu` |
+| `0x95A2` | `von Mises(mu,kappa) differential entropy` | `-kappa*I1(kappa)/I0(kappa)+ln(2*pi*I0(kappa))` |
+| `0x95A3` | `von Mises(mu,kappa) trigonometric moments` | `E[e**(i*n*X)] = e**(i*n*mu)*I_n(kappa)/I_0(kappa)` |
+| `0x95A4` | `von Mises(mu,kappa) mean resultant length` | `R = I_1(kappa)/I_0(kappa)` |
+| `0x95A5` | `von Mises(mu,kappa) circular variance` | `1-I_1(kappa)/I_0(kappa)` |
+| `0x95A6` | `von Mises(mu,kappa) circular standard deviation` | `sqrt(-2*ln R)` |
+| `0x95A7` | `von Mises(mu,kappa) cdf` | `1/2+(1/(2*pi*I_0(kappa)))*(x*I_0(kappa)+2*sum_(j>=1) I_j(kappa)*sin(j*x)/j) for x in [-pi,pi] with mu=0` |
+| `0x95A8` | `von Mises(mu,kappa) limits` | `kappa=0 uniform on the circle; kappa -> inf: N(mu,1/kappa)` |
+| `0x95A9` | `von Mises(mu,kappa) MLE` | `mu_hat = atan2(sum sin x_i, sum cos x_i); kappa_hat solves I_1(k)/I_0(k) = Rbar` |
+| `0x95AA` | `von Mises(mu,kappa) Fisher approximation` | `kappa_hat ~ Rbar*(2-Rbar**2)/(1-Rbar**2) (Banerjee et al., dimension 2)` |
+| `0x95AB` | `von Mises(mu,kappa) sampling` | `Best-Fisher rejection algorithm using a wrapped Cauchy proposal` |
+| `0x95AC` | `von Mises(mu,kappa) maximum entropy` | `von Mises maximises entropy on the circle for a fixed mean resultant vector` |
+| `0x95AD` | `von Mises(mu,kappa) mode and antimode` | `mode at mu, minimum at mu+pi` |
+
+#### 239.3.2 Rice(nu,sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95AE` | `Rice(nu,sigma) parameters` | `nu>=0, sigma>0, support x>=0` |
+| `0x95AF` | `Rice(nu,sigma) pdf` | `x/sigma**2*e**(-(x**2+nu**2)/(2*sigma**2))*I0(x*nu/sigma**2)` |
+| `0x95B0` | `Rice(nu,sigma) definition` | `sqrt(X**2+Y**2) with X~N(nu*cos(a),sigma**2), Y~N(nu*sin(a),sigma**2) independent` |
+| `0x95B1` | `Rice(nu,sigma) mean` | `sigma*sqrt(pi/2)*L_(1/2)(-nu**2/(2*sigma**2)) with Laguerre L_(1/2)` |
+| `0x95B2` | `Rice(nu,sigma) second moment` | `2*sigma**2+nu**2` |
+| `0x95B3` | `Rice(nu,sigma) variance` | `2*sigma**2+nu**2-(mean)**2` |
+| `0x95B4` | `Rice(nu,sigma) cdf` | `1-Q_1(nu/sigma,x/sigma) with Marcum Q function` |
+| `0x95B5` | `Rice(nu,sigma) nu=0` | `Rayleigh(sigma)` |
+| `0x95B6` | `Rice(nu,sigma) large nu/sigma` | `approximately N(sqrt(nu**2+sigma**2),sigma**2)` |
+| `0x95B7` | `Rice(nu,sigma) noncentral chi` | `(X/sigma) ~ noncentral chi with 2 degrees of freedom and noncentrality nu/sigma` |
+| `0x95B8` | `Rice(nu,sigma) MRI magnitude noise` | `magnitude of a complex Gaussian signal with true amplitude nu: Rician bias E[X**2]-2*sigma**2 = nu**2` |
+
+#### 239.3.3 Stable distribution S(alpha,beta,c,mu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95B9` | `Stable distribution S(alpha,beta,c,mu) parameters` | `stability alpha in (0,2], skewness beta in [-1,1], scale c>0, location mu` |
+| `0x95BA` | `Stable distribution S(alpha,beta,c,mu) characteristic function alpha != 1` | `exp(i*mu*t-abs(c*t)**alpha*(1-i*beta*sign(t)*tan(pi*alpha/2)))` |
+| `0x95BB` | `Stable distribution S(alpha,beta,c,mu) characteristic function alpha = 1` | `exp(i*mu*t-c*abs(t)*(1+i*beta*(2/pi)*sign(t)*ln(abs(t))))` |
+| `0x95BC` | `Stable distribution S(alpha,beta,c,mu) stability` | `X1+X2 ~ S with the same alpha,beta; sum of n iid has scale c*n**(1/alpha)` |
+| `0x95BD` | `Stable distribution S(alpha,beta,c,mu) special cases` | `alpha=2 normal N(mu,2*c**2); alpha=1,beta=0 Cauchy(mu,c); alpha=1/2,beta=1 Levy` |
+| `0x95BE` | `Stable distribution S(alpha,beta,c,mu) moments` | `E[abs(X)**p] finite iff p<alpha (alpha<2); mean exists iff alpha>1; variance infinite for alpha<2` |
+| `0x95BF` | `Stable distribution S(alpha,beta,c,mu) tail` | `P(X>x) ~ C_alpha*(1+beta)/2*c**alpha*x**(-alpha), C_alpha = Gamma(alpha)*sin(pi*alpha/2)/pi` |
+| `0x95C0` | `Stable distribution S(alpha,beta,c,mu) generalised CLT` | `normalised sums of iid heavy-tailed variables with tail index alpha<2 converge to a stable law` |
+| `0x95C1` | `Stable distribution S(alpha,beta,c,mu) density` | `no closed form except alpha=2,1,1/2; symmetric alpha=1/3 and 2/3 via special functions` |
+| `0x95C2` | `Stable distribution S(alpha,beta,c,mu) Chambers-Mallows-Stuck sampling (symmetric)` | `X = sin(alpha*V)/cos(V)**(1/alpha)*(cos((1-alpha)*V)/W)**((1-alpha)/alpha), V uniform on (-pi/2,pi/2), W~Exp(1)` |
+| `0x95C3` | `Stable distribution S(alpha,beta,c,mu) self-similar Levy process` | `the stable process has X(t) distributed as t**(1/alpha)*X(1)` |
+
+#### 239.3.4 Wrapped normal and wrapped Cauchy
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95C4` | `Wrapped normal and wrapped Cauchy parameters` | `circle distributions on [0,2*pi)` |
+| `0x95C5` | `Wrapped normal and wrapped Cauchy wrapped normal pdf` | `(1/(2*pi))*sum_(n=-inf..inf) rho**(n**2)*e**(i*n*(x-mu)) = (1/(2*pi))*(1+2*sum_(n>=1) rho**(n**2)*cos(n*(x-mu))), rho=e**(-sigma**2/2)` |
+| `0x95C6` | `Wrapped normal and wrapped Cauchy wrapped normal mean resultant length` | `e**(-sigma**2/2)` |
+| `0x95C7` | `Wrapped normal and wrapped Cauchy wrapped Cauchy pdf` | `(1/(2*pi))*(1-rho**2)/(1+rho**2-2*rho*cos(x-mu)), 0<=rho<1` |
+| `0x95C8` | `Wrapped normal and wrapped Cauchy wrapped Cauchy trigonometric moments` | `E[e**(i*n*X)] = rho**n*e**(i*n*mu)` |
+| `0x95C9` | `Wrapped normal and wrapped Cauchy wrapped Cauchy rho from Cauchy` | `rho = e**(-gamma) when wrapping Cauchy(mu,gamma)` |
+| `0x95CA` | `Wrapped normal and wrapped Cauchy wrapped stable` | `wrapping a stable law gives the wrapped stable with trigonometric moments rho**(n**alpha)` |
+
+#### 239.3.5 Tracy-Widom distributions F_beta
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95CB` | `Tracy-Widom distributions F_beta parameters` | `beta in {1,2,4} (GOE, GUE, GSE edge), cdf F_beta(s)` |
+| `0x95CC` | `Tracy-Widom distributions F_beta definition F_2` | `F_2(s) = det(1-K_Ai on L2(s,inf)) = exp(-integral(s..inf) (x-s)*q(x)**2 dx) with Painleve II q''=x*q+2*q**3, q(x)~Ai(x) at +inf` |
+| `0x95CD` | `Tracy-Widom distributions F_beta F_1 and F_4 from F_2` | `F_1(s)**2 = F_2(s)*exp(-integral(s..inf) q(x) dx); F_4(s/sqrt(2))**2 = F_2(s)*(cosh(integral(s..inf) q(x) dx))**2` |
+| `0x95CE` | `Tracy-Widom distributions F_beta mean and variance beta=1` | `-1.2065335745820 and 1.6077810345810` |
+| `0x95CF` | `Tracy-Widom distributions F_beta mean and variance beta=2` | `-1.7710868074116 and 0.8131947928329` |
+| `0x95D0` | `Tracy-Widom distributions F_beta mean and variance beta=4` | `-2.3068848932410 and 0.5177237207726` |
+| `0x95D1` | `Tracy-Widom distributions F_beta meaning` | `largest eigenvalue of GOE/GUE/GSE: (lambda_max-2*sqrt(n))*n**(1/6) -> TW_beta (unit variance entries scaling)` |
+| `0x95D2` | `Tracy-Widom distributions F_beta Wishart edge` | `(lambda_max-mu_n)/sigma_n -> TW_1 for real Wishart with mu_n=(sqrt(n-1)+sqrt(p))**2` |
+| `0x95D3` | `Tracy-Widom distributions F_beta right tail` | `1-F_2(s) ~ e**(-(4/3)*s**(3/2))/(16*pi*s**(3/2)) as s -> inf` |
+| `0x95D4` | `Tracy-Widom distributions F_beta left tail` | `F_2(s) ~ tau_2*e**(-abs(s)**3/12)*abs(s)**(-1/8) as s -> -inf` |
+| `0x95D5` | `Tracy-Widom distributions F_beta longest increasing subsequence` | `(L_n-2*sqrt(n))/n**(1/6) -> TW_2 (Baik-Deift-Johansson)` |
+
+#### 239.3.6 Multivariate normal N(mu,Sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95D6` | `Multivariate normal N(mu,Sigma) parameters` | `mu in R**k, Sigma symmetric positive definite k x k` |
+| `0x95D7` | `Multivariate normal N(mu,Sigma) pdf` | `(2*pi)**(-k/2)*det(Sigma)**(-1/2)*exp(-(1/2)*(x-mu)**T*Sigma**(-1)*(x-mu))` |
+| `0x95D8` | `Multivariate normal N(mu,Sigma) characteristic function` | `exp(i*t**T*mu-(1/2)*t**T*Sigma*t)` |
+| `0x95D9` | `Multivariate normal N(mu,Sigma) mgf` | `exp(t**T*mu+(1/2)*t**T*Sigma*t)` |
+| `0x95DA` | `Multivariate normal N(mu,Sigma) entropy` | `(1/2)*ln((2*pi*e)**k*det(Sigma))` |
+| `0x95DB` | `Multivariate normal N(mu,Sigma) affine map` | `A*X+b ~ N(A*mu+b, A*Sigma*A**T)` |
+| `0x95DC` | `Multivariate normal N(mu,Sigma) marginals` | `any sub-vector is normal with the corresponding sub-mean and sub-covariance` |
+| `0x95DD` | `Multivariate normal N(mu,Sigma) conditional` | `X1 \| X2=x2 ~ N(mu1+S12*S22**(-1)*(x2-mu2), S11-S12*S22**(-1)*S21)` |
+| `0x95DE` | `Multivariate normal N(mu,Sigma) Mahalanobis` | `(X-mu)**T*Sigma**(-1)*(X-mu) ~ chi-square(k)` |
+| `0x95DF` | `Multivariate normal N(mu,Sigma) independence` | `components are independent iff uncorrelated (block-diagonal Sigma)` |
+| `0x95E0` | `Multivariate normal N(mu,Sigma) sampling` | `mu+L*Z with Sigma=L*L**T (Cholesky), Z~N(0,I)` |
+| `0x95E1` | `Multivariate normal N(mu,Sigma) precision form` | `pdf proportional to exp(-(1/2)*x**T*Lambda*x+eta**T*x) with Lambda=Sigma**(-1), eta=Lambda*mu` |
+| `0x95E2` | `Multivariate normal N(mu,Sigma) KL divergence` | `(1/2)*(tr(S1**(-1)*S0)+(m1-m0)**T*S1**(-1)*(m1-m0)-k+ln(det S1/det S0)) for KL(N0\|\|N1)` |
+| `0x95E3` | `Multivariate normal N(mu,Sigma) Wasserstein-2` | `sqrt(abs(m1-m2)**2+tr(S1+S2-2*(S2**(1/2)*S1*S2**(1/2))**(1/2)))` |
+| `0x95E4` | `Multivariate normal N(mu,Sigma) Hellinger squared` | `1-det(S1)**(1/4)*det(S2)**(1/4)/det((S1+S2)/2)**(1/2)*exp(-(1/8)*(m1-m2)**T*((S1+S2)/2)**(-1)*(m1-m2))` |
+| `0x95E5` | `Multivariate normal N(mu,Sigma) MLE` | `mu_hat=xbar, Sigma_hat=(1/n)*sum (x_i-xbar)*(x_i-xbar)**T` |
+| `0x95E6` | `Multivariate normal N(mu,Sigma) Isserlis theorem` | `E[X1*X2*X3*X4] = sum over the 3 pairings of products of covariances (zero-mean case)` |
+| `0x95E7` | `Multivariate normal N(mu,Sigma) Stein lemma multivariate` | `E[(X-mu)*g(X)] = Sigma*E[grad g(X)]` |
+| `0x95E8` | `Multivariate normal N(mu,Sigma) Gaussian integral` | `integral exp(-(1/2)*x**T*A*x+b**T*x) dx = (2*pi)**(k/2)*det(A)**(-1/2)*exp((1/2)*b**T*A**(-1)*b)` |
+
+#### 239.3.7 Multivariate Student t(nu,mu,Sigma)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95E9` | `Multivariate Student t(nu,mu,Sigma) parameters` | `nu>0, mu in R**k, Sigma positive definite` |
+| `0x95EA` | `Multivariate Student t(nu,mu,Sigma) pdf` | `Gamma((nu+k)/2)/(Gamma(nu/2)*nu**(k/2)*pi**(k/2)*det(Sigma)**(1/2))*(1+(x-mu)**T*Sigma**(-1)*(x-mu)/nu)**(-(nu+k)/2)` |
+| `0x95EB` | `Multivariate Student t(nu,mu,Sigma) mean` | `mu for nu>1` |
+| `0x95EC` | `Multivariate Student t(nu,mu,Sigma) covariance` | `nu/(nu-2)*Sigma for nu>2` |
+| `0x95ED` | `Multivariate Student t(nu,mu,Sigma) scale mixture` | `X = mu+Z/sqrt(W/nu) with Z~N(0,Sigma), W~chi-square(nu) independent` |
+| `0x95EE` | `Multivariate Student t(nu,mu,Sigma) Mahalanobis law` | `(X-mu)**T*Sigma**(-1)*(X-mu)/k ~ F(k,nu)` |
+| `0x95EF` | `Multivariate Student t(nu,mu,Sigma) marginals` | `each sub-vector is multivariate t with the same nu` |
+| `0x95F0` | `Multivariate Student t(nu,mu,Sigma) not independent when uncorrelated` | `uncorrelated components of a multivariate t are dependent` |
+| `0x95F1` | `Multivariate Student t(nu,mu,Sigma) tail dependence` | `coefficients positive (heavy joint tails)` |
+
+#### 239.3.8 Dirichlet(alpha)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x95F2` | `Dirichlet(alpha) parameters` | `alpha_i>0, alpha0=sum alpha_i, support simplex sum x_i=1` |
+| `0x95F3` | `Dirichlet(alpha) pdf` | `Gamma(alpha0)/prod Gamma(alpha_i)*prod x_i**(alpha_i-1)` |
+| `0x95F4` | `Dirichlet(alpha) mean` | `alpha_i/alpha0` |
+| `0x95F5` | `Dirichlet(alpha) variance` | `alpha_i*(alpha0-alpha_i)/(alpha0**2*(alpha0+1))` |
+| `0x95F6` | `Dirichlet(alpha) covariance` | `-alpha_i*alpha_j/(alpha0**2*(alpha0+1)) for i != j` |
+| `0x95F7` | `Dirichlet(alpha) mode` | `(alpha_i-1)/(alpha0-K) when all alpha_i>1` |
+| `0x95F8` | `Dirichlet(alpha) marginal` | `X_i ~ Beta(alpha_i, alpha0-alpha_i)` |
+| `0x95F9` | `Dirichlet(alpha) aggregation` | `merging components sums their alphas` |
+| `0x95FA` | `Dirichlet(alpha) gamma construction` | `X_i = G_i/sum G_j with independent G_i~Gamma(alpha_i,1)` |
+| `0x95FB` | `Dirichlet(alpha) entropy` | `ln B(alpha)+(alpha0-K)*psi(alpha0)-sum (alpha_i-1)*psi(alpha_i)` |
+| `0x95FC` | `Dirichlet(alpha) E[ln X_i]` | `psi(alpha_i)-psi(alpha0)` |
+| `0x95FD` | `Dirichlet(alpha) conjugacy` | `multinomial likelihood: posterior Dirichlet(alpha+counts)` |
+| `0x95FE` | `Dirichlet(alpha) Dirichlet process` | `Dirichlet(alpha*G(A_1),...,alpha*G(A_K)) are the finite-dimensional laws of DP(alpha,G)` |
+| `0x95FF` | `Dirichlet(alpha) stick breaking` | `X_1=V_1, X_k=V_k*prod_(j<k)(1-V_j) with V_k~Beta(alpha_k, sum_(j>k) alpha_j)` |
+| `0x9600` | `Dirichlet(alpha) KL divergence` | `ln(Gamma(a0)/Gamma(b0))+sum ln(Gamma(b_i)/Gamma(a_i))+sum (a_i-b_i)*(psi(a_i)-psi(a0))` |
+| `0x9601` | `Dirichlet(alpha) symmetric Dirichlet` | `all alpha_i = a: concentration parameter a, uniform on simplex for a=1` |
+| `0x9602` | `Dirichlet(alpha) normaliser Beta function` | `B(alpha)=prod Gamma(alpha_i)/Gamma(alpha0)` |
+
+#### 239.3.9 Wishart W_p(V,n)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9603` | `Wishart W_p(V,n) parameters` | `n>=p degrees of freedom, V positive definite p x p scale` |
+| `0x9604` | `Wishart W_p(V,n) definition` | `sum_(i=1..n) X_i*X_i**T for iid X_i~N(0,V)` |
+| `0x9605` | `Wishart W_p(V,n) pdf` | `det(W)**((n-p-1)/2)*exp(-tr(V**(-1)*W)/2)/(2**(n*p/2)*det(V)**(n/2)*Gamma_p(n/2))` |
+| `0x9606` | `Wishart W_p(V,n) multivariate gamma` | `Gamma_p(a) = pi**(p*(p-1)/4)*prod_(j=1..p) Gamma(a+(1-j)/2)` |
+| `0x9607` | `Wishart W_p(V,n) mean` | `n*V` |
+| `0x9608` | `Wishart W_p(V,n) covariance of entries` | `Cov(W_ij,W_kl) = n*(V_ik*V_jl+V_il*V_jk)` |
+| `0x9609` | `Wishart W_p(V,n) mgf` | `det(I-2*Theta*V)**(-n/2)` |
+| `0x960A` | `Wishart W_p(V,n) E[W**(-1)]` | `V**(-1)/(n-p-1) for n>p+1` |
+| `0x960B` | `Wishart W_p(V,n) E[ln det W]` | `sum_(j=1..p) psi((n+1-j)/2)+p*ln 2+ln det V` |
+| `0x960C` | `Wishart W_p(V,n) sum closure` | `W_p(V,n1)+W_p(V,n2)=W_p(V,n1+n2)` |
+| `0x960D` | `Wishart W_p(V,n) congruence` | `A*W*A**T ~ W_q(A*V*A**T,n)` |
+| `0x960E` | `Wishart W_p(V,n) Bartlett decomposition` | `W=L*A*A**T*L**T with V=L*L**T, A lower triangular, A_ii**2~chi-square(n-i+1), A_ij~N(0,1)` |
+| `0x960F` | `Wishart W_p(V,n) diagonal` | `W_ii/V_ii ~ chi-square(n)` |
+| `0x9610` | `Wishart W_p(V,n) p=1` | `V*chi-square(n)` |
+| `0x9611` | `Wishart W_p(V,n) Hotelling T-squared` | `n*(xbar-mu)**T*S**(-1)*(xbar-mu) relates to F: (n-p)/(p*(n-1))*T**2 ~ F(p,n-p)` |
+| `0x9612` | `Wishart W_p(V,n) sample covariance` | `(n-1)*S ~ W_p(Sigma,n-1) for a normal sample` |
+
+#### 239.3.10 Inverse-Wishart(Psi,nu)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9613` | `Inverse-Wishart(Psi,nu) parameters` | `nu>p-1, Psi positive definite p x p` |
+| `0x9614` | `Inverse-Wishart(Psi,nu) definition` | `X**(-1) ~ Inverse-Wishart(Psi,nu) when X ~ Wishart(Psi**(-1),nu)` |
+| `0x9615` | `Inverse-Wishart(Psi,nu) pdf` | `det(Psi)**(nu/2)*det(X)**(-(nu+p+1)/2)*exp(-tr(Psi*X**(-1))/2)/(2**(nu*p/2)*Gamma_p(nu/2))` |
+| `0x9616` | `Inverse-Wishart(Psi,nu) mean` | `Psi/(nu-p-1) for nu>p+1` |
+| `0x9617` | `Inverse-Wishart(Psi,nu) mode` | `Psi/(nu+p+1)` |
+| `0x9618` | `Inverse-Wishart(Psi,nu) conjugate prior` | `for the covariance of a multivariate normal with known mean: posterior Inverse-Wishart(Psi+S, nu+n) with S the scatter matrix` |
+| `0x9619` | `Inverse-Wishart(Psi,nu) variance of entries` | `((nu-p+1)*Psi_ij**2+(nu-p-1)*Psi_ii*Psi_jj)/((nu-p)*(nu-p-1)**2*(nu-p-3))` |
+| `0x961A` | `Inverse-Wishart(Psi,nu) p=1` | `Inverse-gamma(nu/2, Psi/2)` |
+
+#### 239.3.11 Matrix-variate normal MN(M,U,V)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x961B` | `Matrix-variate normal MN(M,U,V) parameters` | `mean M (n x p), row covariance U (n x n), column covariance V (p x p)` |
+| `0x961C` | `Matrix-variate normal MN(M,U,V) pdf` | `exp(-(1/2)*tr(V**(-1)*(X-M)**T*U**(-1)*(X-M)))/((2*pi)**(n*p/2)*det(V)**(n/2)*det(U)**(p/2))` |
+| `0x961D` | `Matrix-variate normal MN(M,U,V) vectorisation` | `vec(X) ~ N(vec(M), V kron U)` |
+| `0x961E` | `Matrix-variate normal MN(M,U,V) marginal rows` | `each row of X is N(M_i, U_ii*V)` |
+| `0x961F` | `Matrix-variate normal MN(M,U,V) linear map` | `A*X*B ~ MN(A*M*B, A*U*A**T, B**T*V*B)` |
+| `0x9620` | `Matrix-variate normal MN(M,U,V) MLE flip-flop` | `U_hat=(1/p)*sum (X_i-M)*V**(-1)*(X_i-M)**T, V_hat=(1/n)*sum (X_i-M)**T*U**(-1)*(X_i-M) iterated` |
+| `0x9621` | `Matrix-variate normal MN(M,U,V) identifiability` | `(U,V) identified only up to c*U, V/c` |
+
+#### 239.3.12 Tweedie exponential dispersion family
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9622` | `Tweedie exponential dispersion family parameters` | `power p, mean mu, dispersion phi` |
+| `0x9623` | `Tweedie exponential dispersion family variance function` | `Var(Y) = phi*mu**p` |
+| `0x9624` | `Tweedie exponential dispersion family p=0` | `normal` |
+| `0x9625` | `Tweedie exponential dispersion family p=1` | `Poisson (scaled: phi*Poisson(mu/phi))` |
+| `0x9626` | `Tweedie exponential dispersion family 1<p<2` | `compound Poisson-gamma: point mass at 0 plus a continuous positive part; used for insurance pure premium` |
+| `0x9627` | `Tweedie exponential dispersion family p=2` | `gamma` |
+| `0x9628` | `Tweedie exponential dispersion family p=3` | `inverse Gaussian` |
+| `0x9629` | `Tweedie exponential dispersion family 2<p<3 and p>3` | `positive stable` |
+| `0x962A` | `Tweedie exponential dispersion family no member for 0<p<1` | `the Tweedie class is empty for 0<p<1` |
+| `0x962B` | `Tweedie exponential dispersion family compound Poisson-gamma parameters` | `N~Poisson(lambda), Y=sum_(i<=N) G_i with G_i~Gamma(alpha,gamma): p=(alpha+2)/(alpha+1), mu=lambda*alpha*gamma` |
+| `0x962C` | `Tweedie exponential dispersion family probability of zero (1<p<2)` | `P(Y=0)=exp(-mu**(2-p)/(phi*(2-p)))` |
+| `0x962D` | `Tweedie exponential dispersion family deviance contribution (p != 1,2)` | `2*(y**(2-p)/((1-p)*(2-p))-y*mu**(1-p)/(1-p)+mu**(2-p)/(2-p))` |
+| `0x962E` | `Tweedie exponential dispersion family canonical link` | `theta = mu**(1-p)/(1-p)` |
+
+#### 239.3.13 Gaussian copula and Student-t copula
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x962F` | `Gaussian copula and Student-t copula parameters` | `correlation matrix R, degrees of freedom nu` |
+| `0x9630` | `Gaussian copula and Student-t copula Gaussian copula` | `C(u1,...,ud) = Phi_R(Phi**(-1)(u1),...,Phi**(-1)(ud))` |
+| `0x9631` | `Gaussian copula and Student-t copula Gaussian copula density` | `c(u)=det(R)**(-1/2)*exp(-(1/2)*z**T*(R**(-1)-I)*z) with z_i=Phi**(-1)(u_i)` |
+| `0x9632` | `Gaussian copula and Student-t copula Gaussian Kendall tau` | `(2/pi)*arcsin(rho)` |
+| `0x9633` | `Gaussian copula and Student-t copula Gaussian Spearman rho` | `(6/pi)*arcsin(rho/2)` |
+| `0x9634` | `Gaussian copula and Student-t copula Gaussian tail dependence` | `0 for rho<1` |
+| `0x9635` | `Gaussian copula and Student-t copula Student-t copula` | `C(u) = T_(R,nu)(t_nu**(-1)(u1),...,t_nu**(-1)(ud))` |
+| `0x9636` | `Gaussian copula and Student-t copula t copula tail dependence` | `lambda = 2*t_(nu+1)(-sqrt((nu+1)*(1-rho)/(1+rho)))` |
+| `0x9637` | `Gaussian copula and Student-t copula t copula Kendall tau` | `(2/pi)*arcsin(rho) (same as Gaussian)` |
+| `0x9638` | `Gaussian copula and Student-t copula elliptical copulas` | `Kendall tau = (2/pi)*arcsin(rho) for every elliptical family with finite scatter` |
+| `0x9639` | `Gaussian copula and Student-t copula Sklar theorem` | `H(x1,...,xd)=C(F_1(x1),...,F_d(xd)); C unique for continuous margins` |
+| `0x963A` | `Gaussian copula and Student-t copula Frechet-Hoeffding bounds` | `max(sum u_i-d+1,0) <= C(u) <= min(u_i)` |
+| `0x963B` | `Gaussian copula and Student-t copula independence copula` | `C(u,v)=u*v; comonotone M=min(u,v); countermonotone W=max(u+v-1,0)` |
+
+#### 239.3.14 Archimedean copulas
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x963C` | `Archimedean copulas parameters` | `generator phi, C(u,v)=phi**(-1)(phi(u)+phi(v))` |
+| `0x963D` | `Archimedean copulas Kendall tau of an Archimedean copula` | `tau = 1+4*integral(0..1) phi(t)/phi'(t) dt` |
+| `0x963E` | `Archimedean copulas Clayton copula` | `phi(t)=(t**(-theta)-1)/theta, C=(u**(-theta)+v**(-theta)-1)**(-1/theta), theta>0` |
+| `0x963F` | `Archimedean copulas Clayton Kendall tau` | `theta/(theta+2)` |
+| `0x9640` | `Archimedean copulas Clayton lower tail dependence` | `2**(-1/theta); upper tail dependence 0` |
+| `0x9641` | `Archimedean copulas Clayton density` | `(1+theta)*(u*v)**(-1-theta)*(u**(-theta)+v**(-theta)-1)**(-2-1/theta)` |
+| `0x9642` | `Archimedean copulas Gumbel copula` | `phi(t)=(-ln t)**theta, C=exp(-((-ln u)**theta+(-ln v)**theta)**(1/theta)), theta>=1` |
+| `0x9643` | `Archimedean copulas Gumbel Kendall tau` | `1-1/theta` |
+| `0x9644` | `Archimedean copulas Gumbel upper tail dependence` | `2-2**(1/theta); lower 0` |
+| `0x9645` | `Archimedean copulas Frank copula` | `phi(t)=-ln((e**(-theta*t)-1)/(e**(-theta)-1)), C=-(1/theta)*ln(1+(e**(-theta*u)-1)*(e**(-theta*v)-1)/(e**(-theta)-1)), theta != 0` |
+| `0x9646` | `Archimedean copulas Frank Kendall tau` | `1-4*(1-D_1(theta))/theta with Debye function D_1(theta)=(1/theta)*integral(0..theta) t/(e**t-1) dt` |
+| `0x9647` | `Archimedean copulas Frank Spearman rho` | `1-12*(D_1(theta)-D_2(theta))/theta with D_2(theta)=(2/theta**2)*integral(0..theta) t**2/(e**t-1) dt` |
+| `0x9648` | `Archimedean copulas Frank tail dependence` | `0 in both tails` |
+| `0x9649` | `Archimedean copulas Joe copula` | `phi(t)=-ln(1-(1-t)**theta), C=1-((1-u)**theta+(1-v)**theta-(1-u)**theta*(1-v)**theta)**(1/theta), theta>=1` |
+| `0x964A` | `Archimedean copulas Joe Kendall tau` | `1-4*sum_(k>=1) 1/(k*(theta*k+2)*(theta*(k-1)+2))` |
+| `0x964B` | `Archimedean copulas Joe upper tail dependence` | `2-2**(1/theta)` |
+| `0x964C` | `Archimedean copulas Ali-Mikhail-Haq copula` | `C=u*v/(1-theta*(1-u)*(1-v)), -1<=theta<1` |
+| `0x964D` | `Archimedean copulas AMH Kendall tau` | `(3*theta-2)/(3*theta)-2*(1-theta)**2*ln(1-theta)/(3*theta**2)` |
+| `0x964E` | `Archimedean copulas Farlie-Gumbel-Morgenstern copula` | `C=u*v*(1+theta*(1-u)*(1-v)), abs(theta)<=1` |
+| `0x964F` | `Archimedean copulas FGM Kendall tau and Spearman rho` | `2*theta/9 and theta/3` |
+| `0x9650` | `Archimedean copulas Marshall-Olkin copula` | `C(u,v)=min(u**(1-a)*v, u*v**(1-b)); Kendall tau a*b/(a+b-a*b)` |
+| `0x9651` | `Archimedean copulas Kendall tau of a copula` | `tau = 4*integral integral C dC - 1` |
+| `0x9652` | `Archimedean copulas Spearman rho of a copula` | `rho_S = 12*integral integral C(u,v) du dv - 3` |
+| `0x9653` | `Archimedean copulas upper tail dependence` | `lambda_U = lim_(u->1) (1-2u+C(u,u))/(1-u)` |
+| `0x9654` | `Archimedean copulas lower tail dependence` | `lambda_L = lim_(u->0) C(u,u)/u` |
+| `0x9655` | `Archimedean copulas Clayton generator inverse` | `phi**(-1)(s)=(1+theta*s)**(-1/theta)` |
+| `0x9656` | `Archimedean copulas Gumbel generator inverse` | `phi**(-1)(s)=exp(-s**(1/theta))` |
+| `0x9657` | `Archimedean copulas tail dependence via generator` | `lambda_L = lim_(s->inf) 2*phi**(-1)'(2s)/phi**(-1)'(s)` |
+| `0x9658` | `Archimedean copulas Archimedean generator condition` | `phi continuous strictly decreasing convex with phi(1)=0; d-variate needs phi**(-1) d-monotone` |
+| `0x9659` | `Archimedean copulas Clayton conditional copula` | `C_(v\|u)(v\|u)=u**(-theta-1)*(u**(-theta)+v**(-theta)-1)**(-1/theta-1); inverse gives sampling` |
+
+---
+
+## Part 240 — Conjugate priors, Jeffreys priors and distribution relations
+
+### 240.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x965A` | **Scope of this part** | `posterior parameter updates, predictive laws, Jeffreys and reference priors, sum/product/ratio closure and transformation relations between families.` |
+
+### 240.2 Conjugate priors, Jeffreys priors and distribution relations
+
+#### 240.2.1 Conjugate prior pairs (prior -> posterior)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x965B` | `Bernoulli/binomial with Beta(a,b) prior` | `after x successes in n trials: Beta(a+x, b+n-x); posterior mean (a+x)/(a+b+n)` |
+| `0x965C` | `Beta-Bernoulli posterior predictive` | `P(next success) = (a+x)/(a+b+n) (Laplace rule of succession for a=b=1: (x+1)/(n+2))` |
+| `0x965D` | `Binomial posterior predictive for m future trials` | `Beta-binomial(m, a+x, b+n-x)` |
+| `0x965E` | `Geometric (trials, p) with Beta(a,b) prior` | `after n observations with sum s: Beta(a+n, b+s-n)` |
+| `0x965F` | `Negative binomial (r known, p) with Beta(a,b) prior` | `after n observations x_i (failures before the r-th success): Beta(a+n*r, b+sum x_i)` |
+| `0x9660` | `Poisson(lambda) with Gamma(shape a, rate b) prior` | `after n counts with sum s: Gamma(a+s, b+n)` |
+| `0x9661` | `Poisson-gamma posterior predictive` | `negative binomial NB(r=a+s, p=(b+n)/(b+n+1))` |
+| `0x9662` | `Exponential(rate lambda) with Gamma(a,b) prior` | `Gamma(a+n, b+sum x_i)` |
+| `0x9663` | `Exponential-gamma posterior predictive` | `Lomax(scale b+sum x, shape a+n)` |
+| `0x9664` | `Gamma (shape k known, rate) with Gamma(a,b) prior` | `Gamma(a+n*k, b+sum x_i)` |
+| `0x9665` | `Weibull (shape k known) with Inverse-gamma prior on lambda**k` | `Inverse-gamma(a+n, b+sum x_i**k)` |
+| `0x9666` | `Normal, known variance sigma2, N(mu0,tau0**2) prior on mean` | `precision tau_n**(-2)=tau0**(-2)+n/sigma2; mean mu_n=(mu0/tau0**2+n*xbar/sigma2)/tau_n**(-2)` |
+| `0x9667` | `Normal known-variance posterior predictive` | `N(mu_n, sigma2+tau_n**2)` |
+| `0x9668` | `Normal, known mean mu, Inverse-gamma(a,b) prior on sigma2` | `Inverse-gamma(a+n/2, b+sum (x_i-mu)**2/2)` |
+| `0x9669` | `Normal, known mean, Gamma(a,b) prior on precision` | `Gamma(a+n/2, b+sum (x_i-mu)**2/2)` |
+| `0x966A` | `Normal-inverse-gamma (unknown mu,sigma2)` | `prior (mu0,kappa0,a0,b0): kappa_n=kappa0+n, mu_n=(kappa0*mu0+n*xbar)/kappa_n, a_n=a0+n/2, b_n=b0+(1/2)sum (x_i-xbar)**2+kappa0*n*(xbar-mu0)**2/(2*kappa_n)` |
+| `0x966B` | `Normal-inverse-gamma posterior predictive` | `Student t with 2*a_n degrees of freedom, location mu_n, scale**2 = b_n*(kappa_n+1)/(a_n*kappa_n)` |
+| `0x966C` | `Normal-gamma (precision parametrisation)` | `same update with lambda=1/sigma2~Gamma(a,b) and mu\|lambda~N(mu0,1/(kappa0*lambda))` |
+| `0x966D` | `Multivariate normal known covariance, N(mu0,Sigma0) prior` | `Sigma_n**(-1)=Sigma0**(-1)+n*Sigma**(-1); mu_n = Sigma_n*(Sigma0**(-1)*mu0+n*Sigma**(-1)*xbar)` |
+| `0x966E` | `Multivariate normal known mean, Inverse-Wishart(Psi,nu) prior` | `Inverse-Wishart(Psi+sum (x_i-mu)*(x_i-mu)**T, nu+n)` |
+| `0x966F` | `Normal-inverse-Wishart (unknown mean, covariance)` | `kappa_n=kappa0+n, nu_n=nu0+n, mu_n=(kappa0*mu0+n*xbar)/kappa_n, Psi_n=Psi0+S+kappa0*n/kappa_n*(xbar-mu0)*(xbar-mu0)**T` |
+| `0x9670` | `Multinomial/categorical with Dirichlet(alpha) prior` | `Dirichlet(alpha+counts)` |
+| `0x9671` | `Dirichlet-multinomial posterior predictive` | `P(next=k) = (alpha_k+n_k)/(alpha0+n)` |
+| `0x9672` | `Uniform(0,theta) with Pareto(xm,k) prior` | `Pareto(max(xm,max x_i), k+n)` |
+| `0x9673` | `Pareto (known xm, shape alpha) with Gamma(a,b) prior on alpha` | `Gamma(a+n, b+sum ln(x_i/xm))` |
+| `0x9674` | `Inverse-gamma (known shape) with Gamma prior on the scale` | `Gamma(a+n*alpha, b+sum 1/x_i)` |
+| `0x9675` | `Laplace (known mean) with Inverse-gamma prior on scale b` | `Inverse-gamma(a+n, beta+sum abs(x_i-mu))` |
+| `0x9676` | `Von Mises (known concentration) with von Mises prior on mean` | `von Mises with resultant of prior and data vectors` |
+| `0x9677` | `Rayleigh with Inverse-gamma prior on sigma**2` | `Inverse-gamma(a+n, b+sum x_i**2/2)` |
+| `0x9678` | `Log-normal with Normal-inverse-gamma prior` | `apply the normal conjugate update to ln x_i` |
+| `0x9679` | `Exponential family conjugate prior form` | `p(theta) proportional to exp(eta(theta)**T chi - nu A(theta)); posterior chi+sum T(x_i), nu+n` |
+| `0x967A` | `Pseudo-observation interpretation` | `conjugate prior hyperparameters equal counts of prior pseudo-data: Beta(a,b) = a-1 successes and b-1 failures (up to a shift)` |
+| `0x967B` | `Posterior mean as a shrinkage` | `E[theta\|x] = w*prior mean + (1-w)*MLE with w = prior weight/(prior weight + n) for exponential families with linear mean` |
+
+#### 240.2.2 Jeffreys and reference priors
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x967C` | `Jeffreys prior definition` | `pi(theta) proportional to sqrt(det I(theta)); invariant under reparametrisation` |
+| `0x967D` | `Jeffreys prior Bernoulli/binomial` | `Beta(1/2,1/2): p**(-1/2)*(1-p)**(-1/2)` |
+| `0x967E` | `Jeffreys prior Poisson rate` | `lambda**(-1/2), improper Gamma(1/2,0)` |
+| `0x967F` | `Jeffreys prior exponential rate` | `1/lambda` |
+| `0x9680` | `Jeffreys prior normal mean (known variance)` | `constant` |
+| `0x9681` | `Jeffreys prior normal scale sigma (known mean)` | `1/sigma` |
+| `0x9682` | `Jeffreys prior (mu,sigma) normal joint` | `proportional to 1/sigma**2 (reference prior 1/sigma)` |
+| `0x9683` | `Jeffreys prior normal precision` | `1/tau` |
+| `0x9684` | `Jeffreys prior for the multinomial` | `Dirichlet(1/2,...,1/2)` |
+| `0x9685` | `Jeffreys prior for the geometric` | `p**(-1)*(1-p)**(-1/2)` |
+| `0x9686` | `Jeffreys prior for negative binomial (r known)` | `p**(-1)*(1-p)**(-1/2)` |
+| `0x9687` | `Jeffreys prior for uniform(0,theta)` | `1/theta (not from Fisher information, which does not exist)` |
+| `0x9688` | `Jeffreys prior for the Pareto shape` | `1/alpha` |
+| `0x9689` | `Jeffreys prior for Weibull scale` | `1/lambda` |
+| `0x968A` | `Jeffreys prior for a location parameter` | `constant (Haar measure of the translation group)` |
+| `0x968B` | `Jeffreys prior for a scale parameter` | `1/sigma (Haar measure of the scaling group)` |
+| `0x968C` | `Jeffreys prior for the correlation of a bivariate normal (variances known)` | `proportional to sqrt(1+rho**2)/(1-rho**2) since I(rho)=(1+rho**2)/(1-rho**2)**2` |
+| `0x968D` | `Jeffreys prior for the correlation (means and variances unknown)` | `proportional to (1-rho**2)**(-3/2)` |
+| `0x968E` | `Right Haar prior` | `prior invariant under right action of the group; gives frequentist-coverage-exact credible sets for location-scale models` |
+| `0x968F` | `Reference prior (Bernardo)` | `maximises the expected KL divergence between posterior and prior asymptotically` |
+| `0x9690` | `Probability matching prior` | `pi proportional to sqrt(I(theta)) in one dimension (agrees with Jeffreys)` |
+| `0x9691` | `Zellner g-prior` | `beta ~ N(0, g*sigma2*(X**T X)**(-1)); posterior mean g/(1+g) beta_OLS` |
+| `0x9692` | `Laplace rule of succession` | `P(success next) = (s+1)/(n+2) under uniform prior` |
+| `0x9693` | `Haldane prior` | `Beta(0,0): p**(-1)*(1-p)**(-1) (improper)` |
+| `0x9694` | `Maximum entropy priors` | `uniform on a bounded set; exponential on (0,inf) with fixed mean; normal with fixed mean and variance` |
+
+#### 240.2.3 Relations and closure properties of distributions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x9695` | `Sum of independent normals` | `N(m1,s1**2)+N(m2,s2**2) = N(m1+m2,s1**2+s2**2)` |
+| `0x9696` | `Sum of independent gammas (common scale)` | `Gamma(k1,theta)+Gamma(k2,theta) = Gamma(k1+k2,theta)` |
+| `0x9697` | `Sum of independent Poissons` | `Poisson(l1)+Poisson(l2) = Poisson(l1+l2)` |
+| `0x9698` | `Sum of independent binomials (common p)` | `Bin(n1,p)+Bin(n2,p) = Bin(n1+n2,p)` |
+| `0x9699` | `Sum of independent negative binomials (common p)` | `NB(r1,p)+NB(r2,p) = NB(r1+r2,p)` |
+| `0x969A` | `Sum of independent chi-squares` | `chi-square(k1)+chi-square(k2) = chi-square(k1+k2)` |
+| `0x969B` | `Sum of independent Cauchy` | `Cauchy(a1,g1)+Cauchy(a2,g2) = Cauchy(a1+a2,g1+g2)` |
+| `0x969C` | `Sum of independent inverse Gaussian (common lambda/mu**2)` | `IG(mu_i,lam_i) with lam_i proportional to mu_i**2 sums to IG(sum mu_i, (sum sqrt(lam_i))**2)` |
+| `0x969D` | `Sum of independent stable (common alpha,beta)` | `scale c**alpha adds` |
+| `0x969E` | `Minimum of independent exponentials` | `Exp(l1)... min = Exp(sum l_i)` |
+| `0x969F` | `Maximum of independent exponentials` | `hypoexponential-type: max of n iid Exp(l) = sum_(j=1..n) Exp(j*l)` |
+| `0x96A0` | `Product of independent lognormals` | `LN(m1+m2,s1**2+s2**2)` |
+| `0x96A1` | `Ratio of independent chi-squares over dof` | `F distribution` |
+| `0x96A2` | `Normal/chi ratio` | `Student t = Z/sqrt(chi-square(nu)/nu)` |
+| `0x96A3` | `Ratio of independent standard normals` | `Cauchy(0,1)` |
+| `0x96A4` | `Ratio of independent exponentials` | `Lomax / beta-prime: X1/X2 pdf (l1/l2)/(1+(l1/l2)*r)**2` |
+| `0x96A5` | `Gamma ratio` | `X/(X+Y) ~ Beta(a,b) for independent Gamma(a),Gamma(b) common scale; X/Y ~ BetaPrime(a,b)` |
+| `0x96A6` | `Square of standard normal` | `Z**2 ~ chi-square(1)` |
+| `0x96A7` | `Square of Student t` | `t(nu)**2 ~ F(1,nu)` |
+| `0x96A8` | `Exponential transform` | `-ln U ~ Exp(1) for U~Uniform(0,1)` |
+| `0x96A9` | `Exponential to gamma` | `sum_(i=1..n) Exp(l) = Gamma(n,1/l) = Erlang` |
+| `0x96AA` | `Exponential power to Weibull` | `X**(1/k) with X~Exp(1) is Weibull(k,1)` |
+| `0x96AB` | `Uniform to exponential` | `-ln(U)/lambda ~ Exp(lambda)` |
+| `0x96AC` | `Normal to log-normal` | `e**X for X~N(mu,sigma**2)` |
+| `0x96AD` | `Normal to chi-square` | `sum of squares of k iid N(0,1)` |
+| `0x96AE` | `Chi-square to exponential` | `chi-square(2)/2 ~ Exp(1)` |
+| `0x96AF` | `Exponential-Poisson duality` | `gaps Exp(l) iff counts Poisson(l*t)` |
+| `0x96B0` | `Poisson to normal` | `(Poisson(l)-l)/sqrt(l) => N(0,1) as l -> inf` |
+| `0x96B1` | `Binomial to Poisson` | `Bin(n,l/n) => Poisson(l)` |
+| `0x96B2` | `Binomial to normal` | `(Bin(n,p)-np)/sqrt(npq) => N(0,1)` |
+| `0x96B3` | `Hypergeometric to binomial` | `N -> inf, K/N -> p` |
+| `0x96B4` | `Negative binomial to Poisson` | `r -> inf, mean fixed` |
+| `0x96B5` | `Geometric to exponential` | `p*Geom(p) => Exp(1) as p -> 0` |
+| `0x96B6` | `Student t to normal` | `nu -> inf` |
+| `0x96B7` | `Chi-square to normal` | `(chi-square(k)-k)/sqrt(2k) => N(0,1) as k -> inf` |
+| `0x96B8` | `Gamma to normal` | `(Gamma(k)-k)/sqrt(k) => N(0,1) as k -> inf` |
+| `0x96B9` | `Beta to normal` | `for large alpha, beta` |
+| `0x96BA` | `Student t as a scale mixture` | `N(0,1/W), W~Gamma(nu/2,nu/2)` |
+| `0x96BB` | `Laplace as a scale mixture` | `N(0,W), W~Exp` |
+| `0x96BC` | `Pareto-exponential link` | `ln(X/xm) ~ Exp(alpha) for X~Pareto(xm,alpha)` |
+| `0x96BD` | `Weibull-Gumbel link` | `-ln X of Weibull(k,lam) is Gumbel with scale 1/k` |
+| `0x96BE` | `Gumbel difference` | `Gumbel(m1,b) minus an independent Gumbel(m2,b) is Logistic(m1-m2,b)` |
+| `0x96BF` | `Exponential difference` | `Exp(l) minus an independent Exp(l) is Laplace(0,1/l)` |
+| `0x96C0` | `Uniform sum` | `Uniform(0,1)+Uniform(0,1) is triangular on (0,2)` |
+| `0x96C1` | `Beta-Binomial mixture` | `Binomial with Beta-distributed p` |
+| `0x96C2` | `Gamma-Poisson mixture` | `Poisson with Gamma-distributed mean is negative binomial` |
+| `0x96C3` | `Binomial thinning of Poisson` | `Poisson(l) thinned with prob q is Poisson(q*l)` |
+| `0x96C4` | `Dirichlet-Gamma link` | `G_i/sum G_j ~ Dirichlet(alpha) for independent G_i~Gamma(alpha_i)` |
+| `0x96C5` | `Order statistics-Beta link` | `U_(k) ~ Beta(k,n-k+1)` |
+| `0x96C6` | `Rayleigh-chi-square link` | `Rayleigh(sigma)**2/sigma**2 ~ chi-square(2)` |
+| `0x96C7` | `Rice-noncentral chi-square link` | `(Rice/sigma)**2 ~ noncentral chi-square(2, nu**2/sigma**2)` |
+| `0x96C8` | `Wishart-chi-square link` | `W_11/V_11 ~ chi-square(n)` |
+| `0x96C9` | `Hotelling T-squared-F link` | `(n-p)/(p(n-1)) * T**2 ~ F(p,n-p)` |
+| `0x96CA` | `Beta-F link` | `(d2/d1) X/(1-X) ~ F(d1,d2) for X~Beta(d1/2,d2/2)` |
+| `0x96CB` | `t-Cauchy link` | `t(1) = Cauchy(0,1)` |
+| `0x96CC` | `Cauchy tangent link` | `tan(pi*(U-1/2)) is Cauchy(0,1)` |
+| `0x96CD` | `Logistic-exponential link` | `ln(U/(1-U)) is standard logistic` |
+| `0x96CE` | `Skellam` | `difference of independent Poisson variables` |
+| `0x96CF` | `Mixture mean and variance` | `sum p_i f_i has mean sum p_i m_i and variance sum p_i (v_i+m_i**2) - (sum p_i m_i)**2` |
+| `0x96D0` | `Truncated distribution` | `f(x)/(F(b)-F(a)) on (a,b); truncated normal mean mu + sigma*(phi(alpha)-phi(beta))/(Phi(beta)-Phi(alpha)) with alpha=(a-mu)/sigma, beta=(b-mu)/sigma` |
+| `0x96D1` | `Truncated normal variance` | `sigma**2*(1+(alpha phi(alpha)-beta phi(beta))/Z-((phi(alpha)-phi(beta))/Z)**2) with Z=Phi(beta)-Phi(alpha)` |
+| `0x96D2` | `Folded normal` | `abs(X) for X~N(mu,sigma**2): mean sigma sqrt(2/pi) e**(-mu**2/(2 sigma**2)) + mu (1-2 Phi(-mu/sigma))` |
+
+---
+
+## Part 241 — Limit theorems, large deviations, extreme values and concentration inequalities
+
+### 241.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0x96D3` | **Scope of this part** | `LLN/CLT with Berry-Esseen constants, Edgeworth and Cornish-Fisher expansions, Cramer/Sanov, Fisher-Tippett-Gnedenko and POT, Markov/Chebyshev/Chernoff/Bernstein/Bennett/Azuma/McDiarmid/Talagrand, sub-Gaussian calculus and maximal inequalities.` |
+
+### 241.2 Limit theorems, large deviations, extreme values and concentration inequalities
+
+#### 241.2.1 Laws of large numbers and central limit theorems
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x96D4` | `Weak law (Chebyshev)` | `for uncorrelated X_i with Var X_i<=C: P(abs(xbar_n-E xbar_n)>eps) <= C/(n eps**2) -> 0` |
+| `0x96D5` | `Khinchin weak law` | `iid with finite mean m: xbar_n -> m in probability` |
+| `0x96D6` | `Kolmogorov strong law` | `iid X_i: xbar_n -> m almost surely iff E abs(X_1) < inf` |
+| `0x96D7` | `Kolmogorov criterion for independent variables` | `sum Var(X_n)/n**2 < inf implies SLLN` |
+| `0x96D8` | `Etemadi strong law` | `pairwise independent identically distributed with finite mean obey the SLLN` |
+| `0x96D9` | `Marcinkiewicz-Zygmund law` | `(S_n-n m)/n**(1/p) -> 0 a.s. for 1<=p<2 iff E abs(X)**p < inf` |
+| `0x96DA` | `Classical CLT (Levy-Lindeberg)` | `iid with mean m, variance s**2>0: sqrt(n)(xbar_n-m)/s => N(0,1)` |
+| `0x96DB` | `Lindeberg condition` | `for every eps: (1/s_n**2) sum_k E[(X_k-m_k)**2 1(abs(X_k-m_k)>eps s_n)] -> 0 implies CLT for independent X_k` |
+| `0x96DC` | `Lindeberg-Feller theorem` | `under uniform asymptotic negligibility Lindeberg condition is necessary and sufficient for the CLT` |
+| `0x96DD` | `Lyapunov condition` | `sum E abs(X_k-m_k)**(2+d) / s_n**(2+d) -> 0 for some d>0 implies Lindeberg` |
+| `0x96DE` | `Multivariate CLT` | `sqrt(n)(xbar_n-mu) => N(0,Sigma)` |
+| `0x96DF` | `CLT for m-dependent sequences` | `variance s**2 = gamma_0+2 sum_(k=1..m) gamma_k` |
+| `0x96E0` | `CLT for martingale differences` | `sum d_k/sqrt(n) => N(0,s**2) if conditional variances average to s**2 and Lindeberg holds` |
+| `0x96E1` | `Anscombe theorem` | `CLT remains valid at a random index N_n/n -> c in probability` |
+| `0x96E2` | `Donsker invariance principle` | `the rescaled partial-sum path S_(floor(nt))/(s sqrt(n)) => standard Brownian motion in C[0,1]` |
+| `0x96E3` | `Functional LIL (Strassen)` | `the path S_(nt)/sqrt(2 n ln ln n) is relatively compact with limit set the Strassen ball` |
+| `0x96E4` | `Law of the iterated logarithm (Hartman-Wintner)` | `limsup S_n/sqrt(2 n s**2 ln ln n) = 1 a.s. for iid mean 0 variance s**2` |
+| `0x96E5` | `Glivenko-Cantelli theorem` | `sup_x abs(F_n(x)-F(x)) -> 0 almost surely` |
+| `0x96E6` | `DKW inequality` | `P(sup abs(F_n-F) > eps) <= 2 exp(-2 n eps**2) (Massart constant)` |
+| `0x96E7` | `Kolmogorov-Smirnov limit` | `sqrt(n) D_n => sup_t abs(B(t)) with P(K<=x) = 1-2 sum_(k>=1) (-1)**(k-1) e**(-2 k**2 x**2)` |
+| `0x96E8` | `Berry-Esseen theorem` | `sup_x abs(F_n(x)-Phi(x)) <= C rho/(s**3 sqrt(n)), rho=E abs(X-m)**3` |
+| `0x96E9` | `Berry-Esseen constant (iid)` | `best known upper bound C<=0.4748 (Shevtsova) and lower bound (sqrt(10)+3)/(6 sqrt(2 pi)) = 0.40973` |
+| `0x96EA` | `Berry-Esseen refinement` | `sup abs(F_n-Phi) <= 0.33554 (rho+0.415 s**3)/(s**3 sqrt(n))` |
+| `0x96EB` | `Esseen lower bound constant` | `C0 >= (sqrt(10)+3)/(6 sqrt(2 pi)) = 0.4097` |
+| `0x96EC` | `Berry-Esseen non-identically distributed` | `sup abs(F_n-Phi) <= C0 sum E abs(X_i)**3/(sum Var X_i)**(3/2)` |
+| `0x96ED` | `Berry-Esseen sharpness` | `the rate 1/sqrt(n) cannot be improved: for symmetric Bernoulli and n even, sup abs(F_n-Phi) ~ 1/sqrt(2 pi n) from the lattice jump` |
+| `0x96EE` | `Poisson limit (law of rare events)` | `n p_n -> lambda implies Bin(n,p_n) => Poisson(lambda)` |
+| `0x96EF` | `de Moivre-Laplace local theorem` | `C(n,k) p**k q**(n-k) ~ exp(-(k-np)**2/(2npq))/sqrt(2 pi npq)` |
+| `0x96F0` | `Stirling formula` | `n! ~ sqrt(2 pi n) (n/e)**n` |
+| `0x96F1` | `Stirling with bounds` | `sqrt(2 pi n)(n/e)**n e**(1/(12n+1)) < n! < sqrt(2 pi n)(n/e)**n e**(1/(12n))` |
+| `0x96F2` | `Edgeworth expansion` | `F_n(x) = Phi(x) - phi(x)[gamma1/(6 sqrt(n)) He_2(x) + (1/n)(gamma2/24 He_3(x) + gamma1**2/72 He_5(x))] + O(n**(-3/2))` |
+| `0x96F3` | `Edgeworth density` | `f_n(x) = phi(x)[1+gamma1 He_3(x)/(6 sqrt(n)) + (gamma2 He_4(x)/24 + gamma1**2 He_6(x)/72)/n + ...]` |
+| `0x96F4` | `Cornish-Fisher expansion` | `z_p + (z_p**2-1) g1/6 + (z_p**3-3 z_p) g2/24 - (2 z_p**3-5 z_p) g1**2/36 approximates the quantile of a standardised variable with skewness g1, excess kurtosis g2` |
+| `0x96F5` | `Gram-Charlier A series` | `f(x) = phi(x) sum c_k He_k(x) with c_k=E[He_k(X)]/k!` |
+| `0x96F6` | `Saddlepoint approximation` | `f(x) ~ exp(K(s)-s x)/sqrt(2 pi K''(s)) with K'(s)=x` |
+| `0x96F7` | `Lugannani-Rice formula` | `P(X>x) ~ 1-Phi(w)+phi(w)(1/u-1/w), w=sign(s) sqrt(2(s x-K(s))), u=s sqrt(K''(s))` |
+| `0x96F8` | `Stein's method (Wasserstein)` | `d_W(W,N(0,1)) <= sup over Lipschitz-solution class of abs(E[f'(W)-W f(W)]); for normalised iid sums d_W <= E abs(X-m)**3/(s**3 sqrt(n))` |
+| `0x96F9` | `Poisson approximation (Chen-Stein, independent Bernoulli)` | `d_TV(W,Poisson(l)) <= min(1,1/l) sum_i p_i**2 with l = sum p_i` |
+| `0x96FA` | `Lindeberg swapping principle` | `replace X_i by Gaussians one at a time; error bounded by sum of third moments` |
+| `0x96FB` | `Multivariate Berry-Esseen (convex sets)` | `sup_(A convex) abs(P(W in A)-P(Z in A)) <= C d**(1/4) sum E norm(X_i)**3` |
+| `0x96FC` | `CLT for U-statistics` | `sqrt(n)(U_n-theta) => N(0, m**2 zeta_1) with m the kernel degree and zeta_1=Var(h_1(X))` |
+| `0x96FD` | `Hoeffding decomposition` | `U-statistic = theta + m/n sum h_1(X_i) + degenerate terms; variance of U_n ~ m**2 zeta_1/n` |
+| `0x96FE` | `CLT for the sample median` | `sqrt(n)(med-m) => N(0, 1/(4 f(m)**2))` |
+| `0x96FF` | `CLT for the sample quantile` | `sqrt(n)(Q_p_hat-Q_p) => N(0, p(1-p)/f(Q_p)**2)` |
+| `0xF000` | `Asymptotic distribution of sample variance` | `sqrt(n)(s**2-sigma**2) => N(0, mu_4-sigma**4)` |
+| `0xF001` | `Asymptotic distribution of sample correlation` | `sqrt(n)(r-rho) => N(0,(1-rho**2)**2) for bivariate normal` |
+| `0xF002` | `Fisher z-transform` | `z=atanh(r) approx N(atanh(rho), 1/(n-3))` |
+| `0xF003` | `Variance stabilising transforms` | `Poisson: sqrt(X) has variance ~1/4; binomial: arcsin(sqrt(p_hat)) variance 1/(4n); correlation: atanh r; exponential/log: ln` |
+
+#### 241.2.2 Large deviations
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF004` | `Cramer theorem` | `P(xbar_n >= a) = exp(-n I(a)+o(n)) with I(a)=sup_t (t a - K(t)), K the cumulant generating function` |
+| `0xF005` | `Rate function of N(m,s**2)` | `I(a) = (a-m)**2/(2 s**2)` |
+| `0xF006` | `Rate function of Bernoulli(p)` | `I(a) = a ln(a/p) + (1-a) ln((1-a)/(1-p)) (relative entropy)` |
+| `0xF007` | `Rate function of Poisson(l)` | `I(a) = a ln(a/l) - a + l` |
+| `0xF008` | `Rate function of Exponential(l)` | `I(a) = l a - 1 - ln(l a) for a>0` |
+| `0xF009` | `Bahadur-Rao refinement` | `P(xbar_n >= a) ~ exp(-n I(a))/(t* s* sqrt(2 pi n)) for non-lattice` |
+| `0xF00A` | `Sanov theorem` | `P(empirical measure in A) = exp(-n inf_(Q in A) KL(Q\|\|P) + o(n))` |
+| `0xF00B` | `Gartner-Ellis theorem` | `if (1/n) ln E exp(n t Z_n) -> Lambda(t) (differentiable), then Z_n obeys an LDP with rate Lambda* (Legendre transform)` |
+| `0xF00C` | `Varadhan lemma` | `(1/n) ln E exp(n F(Z_n)) -> sup_z (F(z)-I(z))` |
+| `0xF00D` | `Contraction principle` | `image LDP under continuous g: J(y)=inf_(g(x)=y) I(x)` |
+| `0xF00E` | `Schilder theorem` | `Brownian paths sqrt(e) B obey LDP with rate (1/2) integral norm(phi')**2 dt` |
+| `0xF00F` | `Freidlin-Wentzell` | `small-noise SDE paths obey LDP with action (1/2) integral norm(phi'-b(phi))**2 / sigma**2 dt` |
+| `0xF010` | `Chernoff bound (general)` | `P(X>=a) <= inf_(t>0) e**(-t a) M(t)` |
+| `0xF011` | `Large deviation rate of a random walk exit` | `P(max_(k<=n) S_k >= n a) = exp(-n I(a)+o(n))` |
+| `0xF012` | `Cramer-Lundberg ruin` | `psi(u) <= e**(-R u) with R solving lambda(M_X(R)-1)=c R (adjustment coefficient)` |
+| `0xF013` | `Ruin probability for exponential claims` | `psi(u) = (1/(1+theta)) exp(-theta u/((1+theta) mu)) with mean claim mu and relative safety loading theta (c = (1+theta) lambda mu)` |
+
+#### 241.2.3 Extreme-value theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF014` | `Fisher-Tippett-Gnedenko theorem` | `if (M_n-b_n)/a_n converges, the limit is Frechet, Gumbel or reversed Weibull (GEV)` |
+| `0xF015` | `Gumbel domain: exponential` | `M_n - ln n => Gumbel(0,1) for iid Exp(1)` |
+| `0xF016` | `Gumbel domain: normal` | `a_n = 1/sqrt(2 ln n), b_n = sqrt(2 ln n) - (ln ln n + ln 4 pi)/(2 sqrt(2 ln n))` |
+| `0xF017` | `Frechet domain: Pareto` | `M_n/n**(1/alpha) => Frechet(alpha,1) for Pareto(1,alpha)` |
+| `0xF018` | `Weibull domain: uniform` | `n(1-M_n) => Exp(1) for Uniform(0,1)` |
+| `0xF019` | `Gnedenko criterion for Frechet` | `1-F regularly varying with index -alpha` |
+| `0xF01A` | `Von Mises condition` | `lim_(x->x_F) d/dx (1-F)/f = xi (xi tail parameter) gives the GEV with shape xi` |
+| `0xF01B` | `Pickands-Balkema-de Haan` | `excesses over threshold u converge to GPD` |
+| `0xF01C` | `Hill estimator` | `1/alpha_hat = (1/k) sum_(i=1..k) ln(X_(n-i+1)/X_(n-k))` |
+| `0xF01D` | `Pickands estimator` | `xi_hat = (1/ln 2) ln((X_(n-k+1)-X_(n-2k+1))/(X_(n-2k+1)-X_(n-4k+1)))` |
+| `0xF01E` | `Moment (Dekkers-Einmahl-de Haan) estimator` | `xi_hat = M1 + 1 - (1/2)(1-M1**2/M2)**(-1) with M_j=(1/k) sum (ln X_(n-i+1)-ln X_(n-k))**j` |
+| `0xF01F` | `Return level (GEV)` | `z_T = mu - (sigma/xi)(1-(-ln(1-1/T))**(-xi))` |
+| `0xF020` | `Return level (peaks over threshold)` | `x_T = u + (sigma/xi)((T n_y zeta_u)**xi - 1)` |
+| `0xF021` | `Extremal index` | `theta = 1/(mean cluster size); max of n dependent variables ~ max of n*theta independent` |
+| `0xF022` | `Maximum of n iid standard normals` | `E max ~ sqrt(2 ln n), concentration width 1/sqrt(2 ln n)` |
+| `0xF023` | `Expected maximum of n iid Exp(1)` | `H_n = sum_(k=1..n) 1/k ~ ln n + gamma` |
+| `0xF024` | `Expected maximum of n iid Uniform(0,1)` | `n/(n+1)` |
+| `0xF025` | `Expected range of n iid Uniform(0,1)` | `(n-1)/(n+1)` |
+| `0xF026` | `Max of Gaussian vector (Gaussian concentration)` | `P(max_i X_i >= E max + t) <= e**(-t**2/(2 sigma_max**2))` |
+| `0xF027` | `Sudakov minoration` | `E sup_t X_t >= c eps sqrt(ln N(T,d,eps))` |
+| `0xF028` | `Dudley entropy integral` | `E sup_t X_t <= C integral(0..inf) sqrt(ln N(T,d,eps)) d eps` |
+| `0xF029` | `Talagrand generic chaining` | `E sup_t X_t is comparable to gamma_2(T,d) for Gaussian processes (majorizing measures theorem)` |
+| `0xF02A` | `Slepian lemma` | `if E X_s X_t <= E Y_s Y_t and equal variances then P(max X > u) >= P(max Y > u)` |
+| `0xF02B` | `Sudakov-Fernique inequality` | `E(X_s-X_t)**2 <= E(Y_s-Y_t)**2 implies E max X <= E max Y` |
+
+#### 241.2.4 Concentration inequalities
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF02C` | `Markov inequality` | `P(X>=a) <= E X/a for X>=0, a>0` |
+| `0xF02D` | `Chebyshev inequality` | `P(abs(X-m)>=k s) <= 1/k**2` |
+| `0xF02E` | `Cantelli (one-sided Chebyshev)` | `P(X-m>=t) <= s**2/(s**2+t**2)` |
+| `0xF02F` | `Chebyshev-Markov for monotone g` | `P(X>=a) <= E g(X)/g(a)` |
+| `0xF030` | `Additive Chernoff-Hoeffding for Bernoulli` | `P(S/n >= p+t) <= e**(-n D(p+t\|\|p)) <= e**(-2 n t**2)` |
+| `0xF031` | `Hoeffding lemma` | `E e**(t(X-E X)) <= e**(t**2 (b-a)**2/8) for X in [a,b]` |
+| `0xF032` | `Bernstein inequality` | `abs(X_i-E X_i)<=M, v=sum Var X_i: P(S-E S>=t) <= exp(-t**2/(2(v+M t/3)))` |
+| `0xF033` | `Bennett inequality` | `P(S-E S>=t) <= exp(-(v/M**2) h(M t/v)), h(u)=(1+u) ln(1+u)-u` |
+| `0xF034` | `Bennett to Bernstein` | `h(u) >= u**2/(2(1+u/3))` |
+| `0xF035` | `Freedman inequality` | `martingale increments <= R with predictable quadratic variation <= v: P(M_n>=t) <= exp(-t**2/(2(v+R t/3)))` |
+| `0xF036` | `McDiarmid (bounded differences)` | `f with bounded differences c_i: P(f-E f>=t) <= exp(-2 t**2/sum c_i**2)` |
+| `0xF037` | `Efron-Stein inequality` | `Var f(X) <= (1/2) sum_i E[(f(X)-f(X_i'))**2]` |
+| `0xF038` | `Efron-Stein (one-sided form)` | `Var f <= sum_i E[Var_i f]` |
+| `0xF039` | `Poincare inequality (Gaussian)` | `Var f(Z) <= E norm(grad f(Z))**2` |
+| `0xF03A` | `Gaussian concentration (Tsirelson-Ibragimov-Sudakov)` | `f L-Lipschitz, Z~N(0,I): P(f(Z)-E f>=t) <= exp(-t**2/(2 L**2))` |
+| `0xF03B` | `Gaussian isoperimetric inequality` | `P(Z in A_t) >= Phi(Phi**(-1)(P(A))+t) for the t-enlargement A_t` |
+| `0xF03C` | `Gaussian log-Sobolev inequality` | `Ent(f**2) <= 2 E norm(grad f)**2` |
+| `0xF03D` | `Herbst argument` | `log-Sobolev implies sub-Gaussian tail of Lipschitz functions` |
+| `0xF03E` | `Talagrand convex distance inequality` | `P(A) P(d_T(x,A)>=t) <= e**(-t**2/4) on a product space` |
+| `0xF03F` | `Talagrand T2 transport inequality` | `W2(nu,gamma)**2 <= 2 KL(nu\|\|gamma) for the standard Gaussian gamma` |
+| `0xF040` | `Bobkov-Gotze` | `T1 inequality iff sub-Gaussian concentration` |
+| `0xF041` | `Marton inequality` | `transportation cost bound W1(nu,mu)**2 <= (n/2) KL(nu\|\|mu) on product spaces with Hamming metric` |
+| `0xF042` | `Sub-Gaussian norm` | `norm(X)_(psi2) = inf{t>0: E exp(X**2/t**2)<=2}` |
+| `0xF043` | `Sub-exponential norm` | `norm(X)_(psi1) = inf{t>0: E exp(abs(X)/t)<=2}` |
+| `0xF044` | `Sub-Gaussian equivalent forms` | `tail 2 exp(-t**2/K1**2), moments (E abs(X)**p)**(1/p) <= K2 sqrt(p), mgf E e**(t X) <= e**(K3**2 t**2)` |
+| `0xF045` | `Sub-Gaussian Hoeffding (general)` | `P(abs(sum a_i X_i)>=t) <= 2 exp(-c t**2/(K**2 sum a_i**2))` |
+| `0xF046` | `Bernstein for sub-exponential` | `P(abs(sum X_i)>=t) <= 2 exp(-c min(t**2/(K**2 n), t/K))` |
+| `0xF047` | `Hanson-Wright inequality` | `P(abs(X**T A X - E X**T A X) > t) <= 2 exp(-c min(t**2/(K**4 norm(A)_F**2), t/(K**2 norm(A)_2)))` |
+| `0xF048` | `Matrix Bernstein` | `independent self-adjoint X_i, norm(X_i)<=R: P(lambda_max(sum X_i)>=t) <= d exp(-t**2/(2(sigma**2+R t/3))) with sigma**2=norm(sum E X_i**2)` |
+| `0xF049` | `Matrix Chernoff` | `P(lambda_max(sum X_i)>=(1+d) mu_max) <= d (e**d/(1+d)**(1+d))**(mu_max/R)` |
+| `0xF04A` | `Matrix Azuma` | `analogous with dimensional factor d` |
+| `0xF04B` | `Ahlswede-Winter` | `matrix Laplace transform method with Golden-Thompson inequality` |
+| `0xF04C` | `Lieb concavity theorem (matrix Laplace transform)` | `A -> tr exp(H+ln A) concave, giving Tropp's master bound` |
+| `0xF04D` | `Johnson-Lindenstrauss lemma` | `n points embed into k >= 8 ln(n)/eps**2 dimensions with distortion in [1-eps,1+eps]` |
+| `0xF04E` | `Kolmogorov inequality` | `independent mean-0: P(max_(k<=n) abs(S_k)>=a) <= Var(S_n)/a**2` |
+| `0xF04F` | `Hajek-Renyi inequality` | `weighted extension of Kolmogorov with nonincreasing weights` |
+| `0xF050` | `Doob maximal inequality (submartingale)` | `P(max_(k<=n) X_k >= a) <= E[X_n**+]/a` |
+| `0xF051` | `Doob Lp inequality` | `norm(max_(k<=n) abs(M_k))_p <= p/(p-1) norm(M_n)_p for p>1` |
+| `0xF052` | `Doob L1 inequality` | `E max abs(M_k) <= (e/(e-1))(1+E[abs(M_n) ln**+ abs(M_n)])` |
+| `0xF053` | `Doob upcrossing inequality` | `E[U_n[a,b]] <= E[(M_n-a)**-]/(b-a)` |
+| `0xF054` | `Burkholder-Davis-Gundy` | `c_p E[[M]_n**(p/2)] <= E[max abs(M_k)**p] <= C_p E[[M]_n**(p/2)]` |
+| `0xF055` | `Khinchin inequality` | `for Rademacher e_i: A_p norm(a)_2 <= norm(sum a_i e_i)_p <= B_p norm(a)_2` |
+| `0xF056` | `Khinchin constant (Haagerup)` | `A_1 = 1/sqrt(2) for p=1` |
+| `0xF057` | `Kahane-Khinchine` | `equivalence of all Lp norms of Rademacher sums in Banach spaces` |
+| `0xF058` | `Maurer-Pontil empirical Bernstein` | `P(E X - xbar >= sqrt(2 s_n**2 ln(2/d)/n) + 7 ln(2/d)/(3(n-1))) <= d` |
+| `0xF059` | `Two-sided Gaussian tail` | `P(abs(Z)>t) <= 2 phi(t)/t for t>0` |
+| `0xF05A` | `Gaussian tail bounds` | `t/(1+t**2) phi(t) <= 1-Phi(t) <= phi(t)/t ; also 1-Phi(t) <= (1/2) e**(-t**2/2)` |
+| `0xF05B` | `Bounds for sums of Bernoulli (Slud)` | `P(Bin(n,p)>=k) >= 1-Phi((k-np)/sqrt(npq)) for p<=1/2 and np<=k<=n(1-p)` |
+
+---
+
+## Part 242 — Markov chains, random walks, Poisson and renewal processes and queueing theory
+
+### 242.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF05C` | **Scope of this part** | `transition-matrix identities, hitting and absorption times, mixing bounds, gambler ruin, random walk laws, Poisson process calculus, Hawkes processes, renewal theorems, M/M/c, Erlang B and C, M/G/1, Kingman, Jackson networks, CTMCs.` |
+
+### 242.2 Markov chains, random walks, Poisson and renewal processes, queueing theory
+
+#### 242.2.1 Discrete-time Markov chains
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF05D` | `Markov property` | `P(X_(n+1)=j\|X_n=i,X_(n-1),...,X_0) = P_ij` |
+| `0xF05E` | `Chapman-Kolmogorov (n-step matrices)` | `P(n+m) = P(n) P(m); n-step matrix is P**n` |
+| `0xF05F` | `Marginal after n steps` | `pi_n = pi_0 P**n` |
+| `0xF060` | `Markov chain stationary distribution equation` | `pi P = pi, sum pi_i = 1` |
+| `0xF061` | `Stationary distribution existence and uniqueness` | `an irreducible finite chain has a unique stationary distribution pi_i>0` |
+| `0xF062` | `Mean return time` | `E_i[T_i] = 1/pi_i for positive recurrent states` |
+| `0xF063` | `Fundamental matrix of an ergodic chain` | `Z = (I-P+1 pi)**(-1)` |
+| `0xF064` | `Mean first passage time` | `m_ij = (z_jj - z_ij)/pi_j for i != j` |
+| `0xF065` | `Kemeny constant` | `sum_j pi_j m_ij is independent of i and equals trace(Z)-1` |
+| `0xF066` | `Detailed balance` | `pi_i P_ij = pi_j P_ji implies pi stationary (reversible chain)` |
+| `0xF067` | `Kolmogorov cycle criterion` | `chain reversible iff product of P along any cycle equals product in reverse` |
+| `0xF068` | `Convergence theorem` | `irreducible aperiodic positive recurrent: P_ij(n) -> pi_j for all i` |
+| `0xF069` | `Ergodic theorem` | `(1/n) sum_(k<n) f(X_k) -> sum_i pi_i f(i) almost surely` |
+| `0xF06A` | `Period of a state` | `d(i) = gcd{n: P_ii(n)>0}; period is a class property` |
+| `0xF06B` | `Recurrence criterion` | `state i recurrent iff sum_n P_ii(n) = inf` |
+| `0xF06C` | `Class property` | `recurrence, transience, period and positive recurrence are class properties` |
+| `0xF06D` | `Hitting probabilities` | `h_i = P_i(hit A) is the minimal nonnegative solution of h_i=1 (i in A), h_i = sum_j P_ij h_j otherwise` |
+| `0xF06E` | `Expected hitting time` | `k_i = E_i[T_A] minimal nonnegative solution of k_i=0 (i in A), k_i = 1+sum_j P_ij k_j` |
+| `0xF06F` | `Absorbing chain canonical form` | `P = [[Q,R],[0,I]]; N=(I-Q)**(-1) fundamental matrix` |
+| `0xF070` | `Expected visits before absorption` | `N_ij = expected visits to transient j from transient i` |
+| `0xF071` | `Expected time to absorption` | `t = N 1` |
+| `0xF072` | `Absorption probabilities` | `B = N R` |
+| `0xF073` | `Variance of absorption time` | `(2N-I) t - t_sq with t_sq the componentwise square of t` |
+| `0xF074` | `Two-state chain n-step` | `P(n) = pi-matrix + (1-a-b)**n * deviation, with P=[[1-a,a],[b,1-b]], pi=(b,a)/(a+b)` |
+| `0xF075` | `Two-state second eigenvalue` | `lambda_2 = 1-a-b` |
+| `0xF076` | `Spectral gap and mixing` | `for reversible ergodic chains: norm(P**t(x,.)-pi)_TV <= (1/2) sqrt((1-pi(x))/pi(x)) lambda_*(t) with lambda_* second largest absolute eigenvalue` |
+| `0xF077` | `Relaxation time` | `t_rel = 1/(1-lambda_*)` |
+| `0xF078` | `Mixing time bounds` | `(t_rel-1) ln(1/(2 eps)) <= t_mix(eps) <= t_rel ln(1/(eps pi_min))` |
+| `0xF079` | `Total variation distance to stationarity` | `d(t) = max_x norm(P**t(x,.)-pi)_TV, t_mix = min{t: d(t)<=1/4}` |
+| `0xF07A` | `Cheeger inequality` | `Phi**2/2 <= 1-lambda_2 <= 2 Phi with conductance Phi = min_(pi(S)<=1/2) Q(S,S**c)/pi(S)` |
+| `0xF07B` | `Coupling bound` | `d(t) <= max_(x,y) P(T_couple > t)` |
+| `0xF07C` | `Strong stationary time` | `d(t) <= P(T>t) for a strong stationary time T` |
+| `0xF07D` | `Doeblin condition` | `P**m(x,.) >= delta nu(.) implies geometric convergence d(t) <= (1-delta)**floor(t/m)` |
+| `0xF07E` | `Random walk on a graph` | `pi(v) = deg(v)/(2 card E); reversible` |
+| `0xF07F` | `Simple random walk on a cycle Z_n` | `eigenvalues cos(2 pi k/n); t_rel ~ n**2/(2 pi**2)` |
+| `0xF080` | `Lazy walk on hypercube {0,1}**d (resample a uniformly chosen coordinate)` | `eigenvalues 1-k/d with multiplicity C(d,k); t_mix ~ (1/2) d ln d (cutoff)` |
+| `0xF081` | `Random transposition shuffle` | `t_mix ~ (1/2) n ln n (Diaconis-Shahshahani cutoff)` |
+| `0xF082` | `Riffle shuffle (Bayer-Diaconis)` | `(3/2) log2(n) shuffles to randomise a deck of n cards` |
+| `0xF083` | `Top-to-random shuffle` | `t_mix ~ n ln n (strong stationary time = coupon collector type)` |
+| `0xF084` | `Metropolis chain` | `P_ij = q_ij min(1, pi_j q_ji/(pi_i q_ij)); reversible w.r.t. pi` |
+| `0xF085` | `Ehrenfest urn` | `stationary Binomial(N,1/2); eigenvalues 1-2k/N` |
+| `0xF086` | `Birth-death chain stationary law` | `pi_k = pi_0 prod_(j=1..k) (p_(j-1)/q_j)` |
+| `0xF087` | `Birth-death recurrence` | `recurrent iff sum_k prod_(j<=k) (q_j/p_j) = inf` |
+| `0xF088` | `Gambler ruin win probability (fair)` | `P_i(reach N before 0) = i/N` |
+| `0xF089` | `Gambler ruin win probability (p != q)` | `(1-(q/p)**i)/(1-(q/p)**N)` |
+| `0xF08A` | `Gambler ruin expected duration (fair)` | `i (N-i)` |
+| `0xF08B` | `Gambler ruin expected duration (p != q)` | `i/(q-p) - (N/(q-p)) (1-(q/p)**i)/(1-(q/p)**N)` |
+| `0xF08C` | `Ruin of infinite-capital opponent` | `P(ruin from i) = (q/p)**i for p>q, 1 for p<=q` |
+| `0xF08D` | `Galton board / Bernoulli walk` | `S_n = 2 Bin(n,p)-n; E S_n = n(2p-1), Var S_n = 4 n p q` |
+
+#### 242.2.2 Random walks
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF08E` | `Simple symmetric walk position` | `P(S_n=k) = C(n,(n+k)/2) 2**(-n) for n+k even` |
+| `0xF08F` | `Return probability to origin` | `P(S_(2n)=0) = C(2n,n) 4**(-n) ~ 1/sqrt(pi n)` |
+| `0xF090` | `Polya recurrence theorem` | `simple random walk on Z**d is recurrent for d<=2 and transient for d>=3` |
+| `0xF091` | `Return probability constants` | `P(return) = 1 in d=1,2; 0.3405 in d=3; 0.1932 in d=4; 0.1352 in d=5; 0.1047 in d=6` |
+| `0xF092` | `Watson integral (d=3 lattice Green)` | `u(3) = 1.516386...; return probability 1-1/u` |
+| `0xF093` | `First return time law (d=1)` | `P(T_0=2n) = C(2n,n)/((2n-1) 4**n) = Catalan(n-1)/2**(2n-1); infinite mean` |
+| `0xF094` | `Reflection principle for lattice paths` | `#paths from a to b touching level c is the number of paths from a to the reflection of b about c` |
+| `0xF095` | `Bertrand ballot count` | `paths from 0 with a up-steps, b down-steps staying positive: (a-b)/(a+b) C(a+b,a)` |
+| `0xF096` | `Max of simple walk` | `P(max_(k<=n) S_k >= r) = P(S_n>=r) + P(S_n>r)` |
+| `0xF097` | `Distribution of the maximum` | `P(M_n = r) = P(S_n=r) + P(S_n=r+1)` |
+| `0xF098` | `Hitting time of level a>0` | `P(T_a = n) = (a/n) P(S_n=a) (hitting time theorem)` |
+| `0xF099` | `Expected hitting time of level a` | `infinite for the symmetric walk` |
+| `0xF09A` | `Lévy arcsine law for the last zero` | `P(last zero before 2n is 2k) = u_(2k) u_(2n-2k), u_(2k)=C(2k,k)4**(-k); limit density 1/(pi sqrt(x(1-x)))` |
+| `0xF09B` | `Arcsine law for time spent positive` | `fraction of time positive has density 1/(pi sqrt(x(1-x))) (Levy/Erdos-Kac)` |
+| `0xF09C` | `Sparre Andersen theorem` | `P(S_1>0,...,S_n>0) = C(2n,n) 4**(-n) for symmetric continuous steps` |
+| `0xF09D` | `Spitzer identity` | `sum_(n>=0) t**n E[e**(i s M_n)] = (1-t)**(-1) exp(sum_(n>=1) (t**n/n)(E[e**(i s S_n**+)]-1)) with M_n=max_(k<=n) S_k` |
+| `0xF09E` | `Chung-Fuchs theorem` | `a walk with mean zero in R is recurrent; in R**2 with finite second moment recurrent; transient in R**d, d>=3` |
+| `0xF09F` | `Expected number of distinct sites (d=1)` | `E R_n ~ sqrt(8 n/pi)` |
+| `0xF0A0` | `Expected number of distinct sites (d=2)` | `E R_n ~ pi n/ln n` |
+| `0xF0A1` | `Expected number of distinct sites (d>=3)` | `E R_n ~ (1-gamma_d) n with gamma_d the return probability` |
+| `0xF0A2` | `Mean squared displacement` | `E abs(S_n)**2 = n for unit steps in any dimension` |
+| `0xF0A3` | `Expected maximum of simple walk` | `E M_n ~ sqrt(2 n/pi)` |
+| `0xF0A4` | `Self-avoiding walk growth` | `c_n ~ mu**n n**(gamma-1); mu(square lattice) = 2.638158; gamma=43/32 in d=2` |
+| `0xF0A5` | `Loop-erased random walk` | `scaling exponent 5/4 in d=2` |
+| `0xF0A6` | `Cover time of a graph` | `at most 2 card E (card V - 1) (Aleliunas et al.); cover time of K_n ~ n ln n; of cycle n(n-1)/2` |
+| `0xF0A7` | `Commute time identity` | `E_u T_v + E_v T_u = 2 card E R_eff(u,v)` |
+| `0xF0A8` | `Hitting time via resistance` | `E_a T_b = card E R_eff(a,b) + sum_x deg(x)/2 (R_eff(b,x) - R_eff(a,x))` |
+| `0xF0A9` | `Doyle-Snell` | `harmonic functions on graphs = voltages; escape probability = C_eff/deg` |
+
+#### 242.2.3 Poisson process
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF0AA` | `Poisson process definition` | `N(0)=0, independent stationary increments, N(t+h)-N(t) ~ Poisson(lambda h)` |
+| `0xF0AB` | `Count law` | `P(N(t)=n) = e**(-lambda t) (lambda t)**n/n!` |
+| `0xF0AC` | `Interarrival times` | `iid Exponential(lambda)` |
+| `0xF0AD` | `Arrival time law` | `T_n ~ Gamma(n,1/lambda) (Erlang)` |
+| `0xF0AE` | `Conditional uniformity` | `given N(t)=n, arrival times are order statistics of n iid Uniform(0,t)` |
+| `0xF0AF` | `Poisson process superposition` | `independent Poisson processes with rates l_i superpose to a Poisson process of rate sum l_i` |
+| `0xF0B0` | `Thinning` | `independent retention with probability p gives a Poisson process of rate p lambda, independent of the discarded process` |
+| `0xF0B1` | `Marking theorem` | `iid marks give independent Poisson processes on the mark space` |
+| `0xF0B2` | `Competing exponentials` | `first event is type i with probability l_i/sum l_j` |
+| `0xF0B3` | `Covariance of a Poisson process` | `Cov(N(s),N(t)) = lambda min(s,t)` |
+| `0xF0B4` | `Non-homogeneous Poisson process` | `N(t) ~ Poisson(Lambda(t)), Lambda(t)=integral(0..t) lambda(s) ds` |
+| `0xF0B5` | `Time change` | `N(Lambda**(-1)(t)) is a unit-rate Poisson process` |
+| `0xF0B6` | `Lewis-Shedler thinning` | `simulate with rate lambda_max, accept an event at s with probability lambda(s)/lambda_max` |
+| `0xF0B7` | `Compound Poisson process` | `S(t)=sum_(i<=N(t)) Y_i; E S(t) = lambda t E Y; Var S(t) = lambda t E[Y**2]` |
+| `0xF0B8` | `Compound Poisson characteristic function` | `exp(lambda t (phi_Y(u)-1))` |
+| `0xF0B9` | `Campbell theorem` | `E sum_(x in N) f(x) = integral f(x) lambda(x) dx; Var sum f = integral f(x)**2 lambda(x) dx` |
+| `0xF0BA` | `Mecke formula` | `E sum_(x in N) g(x,N) = integral E[g(x,N+delta_x)] lambda(x) dx` |
+| `0xF0BB` | `Poisson point process void probability` | `P(N(A)=0) = e**(-Lambda(A))` |
+| `0xF0BC` | `Cox (doubly stochastic) process` | `Poisson given a random intensity; Var N(A) = E Lambda(A) + Var Lambda(A)` |
+| `0xF0BD` | `Mixed Poisson` | `N~Poisson(Lambda) with random Lambda: overdispersed with variance E Lambda + Var Lambda` |
+| `0xF0BE` | `Hawkes self-exciting process` | `intensity lambda(t) = mu + sum_(t_i<t) h(t-t_i); stationary iff branching ratio n = integral h < 1` |
+| `0xF0BF` | `Hawkes mean intensity` | `E lambda = mu/(1-n)` |
+| `0xF0C0` | `Hawkes exponential kernel` | `h(u)=alpha beta e**(-beta u): n=alpha, mean intensity mu/(1-alpha)` |
+| `0xF0C1` | `Hawkes cluster representation` | `immigrants Poisson(mu); each event spawns Poisson offspring with mean n; total cluster size Borel(n)` |
+| `0xF0C2` | `Hawkes compensator` | `Lambda(t) = integral(0..t) lambda(s) ds; time-rescaling makes N(Lambda**(-1)) unit Poisson` |
+| `0xF0C3` | `Hawkes log-likelihood` | `sum_i ln lambda(t_i) - integral(0..T) lambda(s) ds` |
+
+#### 242.2.4 Renewal theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF0C4` | `Renewal function` | `m(t) = E N(t) = sum_(n>=1) F**(*n)(t)` |
+| `0xF0C5` | `Renewal equation` | `m(t) = F(t) + integral(0..t) m(t-s) dF(s)` |
+| `0xF0C6` | `Elementary renewal theorem` | `m(t)/t -> 1/mu as t -> inf (mu mean interarrival)` |
+| `0xF0C7` | `Renewal reward theorem` | `(1/t) integral(0..t) reward -> E[R]/E[X] almost surely` |
+| `0xF0C8` | `Strong law for renewals` | `N(t)/t -> 1/mu almost surely` |
+| `0xF0C9` | `Renewal CLT` | `(N(t)-t/mu)/sqrt(t s**2/mu**3) => N(0,1)` |
+| `0xF0CA` | `Blackwell theorem` | `m(t+h)-m(t) -> h/mu for non-lattice F` |
+| `0xF0CB` | `Key renewal theorem` | `integral(0..t) g(t-s) dm(s) -> (1/mu) integral g for directly Riemann integrable g` |
+| `0xF0CC` | `Wald identity` | `E[S_N] = E[N] E[X] for a stopping time N with finite mean` |
+| `0xF0CD` | `Wald second identity` | `E[(S_N-N m)**2] = sigma**2 E[N]` |
+| `0xF0CE` | `Residual life (forward recurrence) limit density` | `(1-F(x))/mu` |
+| `0xF0CF` | `Age (backward recurrence) limit density` | `(1-F(x))/mu (same)` |
+| `0xF0D0` | `Inspection paradox` | `length of the interval covering t has limit density x f(x)/mu, mean E[X**2]/mu >= mu` |
+| `0xF0D1` | `Mean residual life limit` | `E[X**2]/(2 mu)` |
+| `0xF0D2` | `Poisson renewal` | `exponential interarrival: m(t)=lambda t, residual life Exp(lambda), covering interval Gamma(2,lambda)` |
+| `0xF0D3` | `Renewal function of Erlang(2,lambda)` | `m(t) = lambda t/2 - (1-e**(-2 lambda t))/4` |
+| `0xF0D4` | `Delayed and stationary renewal processes` | `stationary version has first interval with density (1-F(x))/mu` |
+| `0xF0D5` | `Alternating renewal process` | `long-run availability = E[up]/(E[up]+E[down])` |
+| `0xF0D6` | `Cramer-Lundberg model` | `compound Poisson claims; ruin probability psi(u); Pollaczek-Khinchine: psi(u) = (1-rho) sum_n rho**n (1-F_I**(*n)(u))` |
+
+#### 242.2.5 Queueing theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF0D7` | `Little law` | `L = lambda W (also L_q = lambda W_q)` |
+| `0xF0D8` | `Utilisation` | `rho = lambda/(c mu) for c servers` |
+| `0xF0D9` | `PASTA` | `Poisson arrivals see time averages` |
+| `0xF0DA` | `M/M/1 stationary` | `P(N=n) = (1-rho) rho**n, rho=lambda/mu<1` |
+| `0xF0DB` | `M/M/1 mean number in system` | `L = rho/(1-rho)` |
+| `0xF0DC` | `M/M/1 mean number in queue` | `L_q = rho**2/(1-rho)` |
+| `0xF0DD` | `M/M/1 mean sojourn time` | `W = 1/(mu-lambda)` |
+| `0xF0DE` | `M/M/1 mean waiting time` | `W_q = rho/(mu-lambda)` |
+| `0xF0DF` | `M/M/1 sojourn time law` | `Exponential(mu-lambda) (FCFS)` |
+| `0xF0E0` | `M/M/1 waiting time law` | `P(W_q>t) = rho e**(-(mu-lambda) t)` |
+| `0xF0E1` | `M/M/1 busy period` | `mean 1/(mu-lambda)` |
+| `0xF0E2` | `M/M/1 queue length variance` | `rho/(1-rho)**2` |
+| `0xF0E3` | `M/M/1/K blocking` | `P_K = (1-rho) rho**K/(1-rho**(K+1))` |
+| `0xF0E4` | `M/M/c stationary p0` | `p0 = [sum_(k=0..c-1) a**k/k! + a**c/(c!(1-rho))]**(-1), a=lambda/mu, rho=a/c` |
+| `0xF0E5` | `Erlang C (probability of waiting)` | `C(c,a) = (a**c/(c!(1-rho))) p0` |
+| `0xF0E6` | `M/M/c mean wait` | `W_q = C(c,a)/(c mu-lambda)` |
+| `0xF0E7` | `M/M/c mean queue length` | `L_q = C(c,a) rho/(1-rho)` |
+| `0xF0E8` | `Erlang B (loss)` | `B(c,a) = (a**c/c!)/sum_(k=0..c) a**k/k!` |
+| `0xF0E9` | `Erlang B recursion` | `B(c,a) = a B(c-1,a)/(c+a B(c-1,a)), B(0,a)=1` |
+| `0xF0EA` | `Erlang C from Erlang B` | `C(c,a) = c B(c,a)/(c-a(1-B(c,a)))` |
+| `0xF0EB` | `M/M/inf stationary` | `Poisson(lambda/mu)` |
+| `0xF0EC` | `M/M/c/c (Erlang loss)` | `blocking = Erlang B; insensitive to service distribution` |
+| `0xF0ED` | `Engset formula` | `blocking for finite sources: (C(N-1,c) (lambda/mu)**c)/sum_(k=0..c) C(N-1,k)(lambda/mu)**k` |
+| `0xF0EE` | `M/G/1 Pollaczek-Khinchine mean wait` | `W_q = lambda E[S**2]/(2(1-rho))` |
+| `0xF0EF` | `M/G/1 mean number in queue` | `L_q = (rho**2 + lambda**2 Var S)/(2(1-rho))` |
+| `0xF0F0` | `M/G/1 mean sojourn` | `W = E S + lambda E[S**2]/(2(1-rho))` |
+| `0xF0F1` | `M/G/1 Pollaczek-Khinchine transform` | `E e**(-s W_q) = (1-rho) s/(s-lambda+lambda S*(s)) with S*(s) Laplace transform of service` |
+| `0xF0F2` | `M/G/1 queue length pgf` | `P(z) = (1-rho)(1-z) S*(lambda(1-z))/(S*(lambda(1-z))-z)` |
+| `0xF0F3` | `M/D/1 mean wait` | `W_q = rho/(2 mu (1-rho)) (half of M/M/1)` |
+| `0xF0F4` | `M/D/1 mean number in queue` | `L_q = rho**2/(2(1-rho))` |
+| `0xF0F5` | `M/G/1 with exponential service` | `reduces to M/M/1 (E[S**2]=2/mu**2)` |
+| `0xF0F6` | `M/G/1 with Erlang-k service` | `W_q = (1+1/k) rho/(2 mu (1-rho))` |
+| `0xF0F7` | `M/G/1 busy period` | `mean E S/(1-rho)` |
+| `0xF0F8` | `M/G/1 busy period transform` | `B*(s) = S*(s+lambda-lambda B*(s))` |
+| `0xF0F9` | `M/G/1 with vacations (decomposition)` | `W_q = lambda E[S**2]/(2(1-rho)) + E[V**2]/(2 E V)` |
+| `0xF0FA` | `M/G/1 priority (non-preemptive)` | `W_q,k = W_0/((1-sigma_(k-1))(1-sigma_k)) with W_0=lambda E S**2/2, sigma_k=sum_(i<=k) rho_i` |
+| `0xF0FB` | `M/G/1 processor sharing` | `mean sojourn E S/(1-rho) independent of service law; conditional T(x)=x/(1-rho)` |
+| `0xF0FC` | `M/G/1 LCFS-PR` | `mean sojourn E S/(1-rho)` |
+| `0xF0FD` | `G/M/1 stationary` | `geometric with ratio sigma solving sigma = A*(mu(1-sigma))` |
+| `0xF0FE` | `G/M/1 waiting time` | `P(W_q>t) = sigma e**(-mu(1-sigma) t)` |
+| `0xF0FF` | `Kingman formula (G/G/1 heavy traffic)` | `E W_q ~ (rho/(1-rho)) ((c_a**2+c_s**2)/2) E S, c = coefficient of variation` |
+| `0xF100` | `Kingman bound` | `W_q <= lambda (sigma_a**2+sigma_s**2)/(2(1-rho))` |
+| `0xF101` | `Lindley recursion` | `W_(n+1) = max(0, W_n + S_n - A_n)` |
+| `0xF102` | `G/G/1 waiting time as a random walk maximum` | `W =d max_(n>=0) (S_1+...+S_n - A_1-...-A_n)` |
+| `0xF103` | `Wiener-Hopf for G/G/1` | `P(W<=x) solved by spectral factorisation of 1-phi_S(s)phi_A(-s)` |
+| `0xF104` | `Heavy traffic limit (Kingman)` | `as rho -> 1 the stationary waiting time is approximately exponential with mean lambda (sigma_a**2+sigma_s**2)/(2(1-rho))` |
+| `0xF105` | `Burke theorem` | `M/M/c departure process of a stable queue is Poisson(lambda)` |
+| `0xF106` | `Reversibility of birth-death queues` | `M/M/c stationary queue is reversible` |
+| `0xF107` | `Jackson network product form` | `pi(n) = prod_i pi_i(n_i) with pi_i M/M/c_i stationary at effective rate lambda_i` |
+| `0xF108` | `Jackson traffic equations` | `lambda_i = gamma_i + sum_j lambda_j r_ji` |
+| `0xF109` | `Gordon-Newell closed network` | `pi(n) = (1/G(N)) prod_i (rho_i**(n_i)/a_i(n_i))` |
+| `0xF10A` | `Buzen convolution algorithm` | `G(n,m) = G(n,m-1)+rho_m G(n-1,m) for single-server stations` |
+| `0xF10B` | `BCMP networks` | `product form for FCFS exponential, PS, LCFS-PR, IS stations with general service` |
+| `0xF10C` | `Mean value analysis` | `R_i(n) = (1/mu_i)(1+L_i(n-1)), X(n)=n/sum V_i R_i(n), L_i(n)=X(n) V_i R_i(n)` |
+| `0xF10D` | `Fluid limit of a queue` | `Q(t) = (Q(0)+(lambda-mu) t)**+` |
+| `0xF10E` | `Reflected Brownian motion` | `stationary law Exp(2 abs(m)/s**2) for drift m<0, variance s**2` |
+| `0xF10F` | `Square-root staffing (Halfin-Whitt)` | `c = a + beta sqrt(a); P(wait) -> [1+beta Phi(beta)/phi(beta)]**(-1)` |
+| `0xF110` | `Little law in networks` | `L = lambda W holds for any stable system at the level of any sub-system` |
+| `0xF111` | `Pollaczek-Khinchine ruin identity` | `M/G/1 waiting time law equals ruin probability law for compound Poisson risk` |
+| `0xF112` | `Continuous-time Markov chain generator` | `Q = (q_ij), q_ii=-sum_(j != i) q_ij; P(t)=e**(Q t)` |
+| `0xF113` | `Kolmogorov forward equation` | `P'(t) = P(t) Q` |
+| `0xF114` | `CTMC Kolmogorov backward equation` | `P'(t) = Q P(t)` |
+| `0xF115` | `CTMC stationary` | `pi Q = 0, sum pi = 1` |
+| `0xF116` | `CTMC holding time` | `state i held for Exp(q_i), q_i=-q_ii; jump chain P_ij=q_ij/q_i` |
+| `0xF117` | `Uniformisation` | `P(t) = sum_n e**(-Lt) (Lt)**n/n! (I+Q/L)**n for L>=max q_i` |
+| `0xF118` | `Birth-death CTMC stationary` | `pi_k proportional to prod_(j=1..k) lambda_(j-1)/mu_j` |
+| `0xF119` | `Pure birth (Yule)` | `N(t) ~ Geometric(e**(-lambda t)) from N(0)=1` |
+| `0xF11A` | `Pure death` | `binomial survival: N(t)~Bin(N(0),e**(-mu t))` |
+| `0xF11B` | `Linear birth-death mean` | `E N(t) = N0 e**((lambda-mu) t)` |
+| `0xF11C` | `Linear birth-death extinction probability` | `min(1,mu/lambda) per individual` |
+| `0xF11D` | `Linear birth-death extinction by time t` | `P(N(t)=0) = ((mu(e**((lambda-mu)t)-1))/(lambda e**((lambda-mu)t)-mu))**N0 for lambda != mu` |
+| `0xF11E` | `Time-dependent M/M/1` | `transition probabilities via Bessel functions: P_0n(t) involves e**(-(lambda+mu)t) I_n(2 t sqrt(lambda mu))` |
+| `0xF11F` | `Semi-Markov process` | `sojourn times with general law; embedded chain P_ij; stationary pi_i m_i/sum pi_j m_j` |
+| `0xF120` | `Markov reward process value` | `v = (I-gamma P)**(-1) r for discounted rewards` |
+| `0xF121` | `Poisson equation for Markov chains` | `(I-P) h = f - pi(f) 1` |
+| `0xF122` | `Perron-Frobenius` | `the leading eigenvalue of a nonnegative irreducible matrix is simple and positive with positive eigenvector` |
+| `0xF123` | `Quasi-stationary distribution` | `left eigenvector of the substochastic matrix Q on transient states for the Perron root` |
+| `0xF124` | `Hidden Markov forward recursion` | `alpha_t(j) = (sum_i alpha_(t-1)(i) A_ij) b_j(y_t)` |
+| `0xF125` | `Viterbi recursion` | `delta_t(j) = max_i delta_(t-1)(i) A_ij b_j(y_t)` |
+| `0xF126` | `Baum-Welch update of A` | `A_ij_new = sum_t xi_t(i,j)/sum_t gamma_t(i)` |
+
+---
+
+## Part 243 — Brownian motion, martingales, diffusions, Gaussian processes, branching, random graphs and random matrices
+
+### 243.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF127` | **Scope of this part** | `Brownian path laws and hitting times, martingale convergence and optional stopping, diffusion laws, Gaussian-process kernels and posterior formulas, Galton-Watson, percolation and random-graph thresholds, Wigner/Marchenko-Pastur/circular laws.` |
+
+### 243.2 Brownian motion, martingales, diffusions, Gaussian processes, branching, random graphs and random matrices
+
+#### 243.2.1 Brownian motion
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF128` | `Brownian motion definition` | `B_0=0, independent increments B_t-B_s ~ N(0,t-s), continuous paths` |
+| `0xF129` | `Covariance` | `E[B_s B_t] = min(s,t)` |
+| `0xF12A` | `Scaling` | `c**(-1/2) B_(c t) is a Brownian motion` |
+| `0xF12B` | `Time inversion` | `t B_(1/t) is a Brownian motion` |
+| `0xF12C` | `Time reversal` | `B_(T-t)-B_T is a Brownian motion on [0,T]` |
+| `0xF12D` | `Brownian motion symmetry` | `-B is a Brownian motion` |
+| `0xF12E` | `Brownian quadratic variation` | `[B]_t = t; sum (B_(t_(k+1))-B_(t_k))**2 -> t in L2 along refining partitions` |
+| `0xF12F` | `Nowhere differentiability` | `almost surely paths are nowhere differentiable, Holder exponent < 1/2` |
+| `0xF130` | `Levy modulus of continuity` | `limsup_(h->0) sup_(t) abs(B_(t+h)-B_t)/sqrt(2 h ln(1/h)) = 1` |
+| `0xF131` | `Law of the iterated logarithm` | `limsup_(t->inf) B_t/sqrt(2 t ln ln t) = 1 a.s.` |
+| `0xF132` | `Brownian Markov property` | `B_(t+s)-B_t independent of the past F_t` |
+| `0xF133` | `Strong Markov property` | `at stopping time T<inf, B_(T+t)-B_T is a Brownian motion independent of F_T` |
+| `0xF134` | `Brownian reflection principle` | `P(max_(s<=t) B_s >= a) = 2 P(B_t >= a) = P(abs(B_t) >= a) for a>0` |
+| `0xF135` | `Joint law of B_t and its maximum` | `P(M_t>=a, B_t<=b) = P(B_t >= 2a-b) for b<=a` |
+| `0xF136` | `Density of the maximum` | `f_(M_t)(m) = (2/sqrt(2 pi t)) e**(-m**2/(2t)), m>=0` |
+| `0xF137` | `Joint density (M_t,B_t)` | `f(m,b) = 2(2m-b)/sqrt(2 pi t**3) e**(-(2m-b)**2/(2t)) for m>=0, b<=m` |
+| `0xF138` | `Hitting time T_a of level a>0` | `P(T_a<=t) = 2(1-Phi(a/sqrt(t))) = P(abs(B_t)>=a)` |
+| `0xF139` | `Laplace transform of T_a` | `E e**(-s T_a) = e**(-a sqrt(2 s))` |
+| `0xF13A` | `Infinite mean of T_a` | `E T_a = inf though T_a<inf a.s.` |
+| `0xF13B` | `Probability that drifted BM ever reaches a>0` | `e**(2 m a) for m<0, 1 for m>=0` |
+| `0xF13C` | `Laplace transform of drifted hitting time` | `E e**(-s T_a) = exp(a(m-sqrt(m**2+2 s)))` |
+| `0xF13D` | `Exit time of interval (-a,a)` | `E T = a**2; E e**(-s T) = 1/cosh(a sqrt(2 s))` |
+| `0xF13E` | `Exit probabilities with drift` | `P(hit b before -a) = (1-e**(2 m a))/(e**(-2 m b)-e**(2 m a))` |
+| `0xF13F` | `Arcsine law for last zero before t` | `density 1/(pi sqrt(s(t-s))) on (0,t)` |
+| `0xF140` | `Arcsine law for time of maximum` | `time at which max_(s<=t) B_s is attained has density 1/(pi sqrt(s(t-s)))` |
+| `0xF141` | `Arcsine law for occupation time` | `time spent positive in [0,t], divided by t, is standard arcsine` |
+| `0xF142` | `Zero set` | `the zero set of B is a perfect set of Lebesgue measure 0 and Hausdorff dimension 1/2` |
+| `0xF143` | `Levy theorem (reflected)` | `M_t-B_t and abs(B_t) are both reflected Brownian motions (equal in law as processes)` |
+| `0xF144` | `Levy theorem for local time` | `(M_t - B_t, M_t) =d (abs(B_t), L_t) with L the local time at 0` |
+| `0xF145` | `Tanaka formula` | `abs(B_t) = integral(0..t) sign(B_s) dB_s + L_t` |
+| `0xF146` | `Local time occupation density` | `integral(0..t) f(B_s) ds = integral f(x) L_t**x dx` |
+| `0xF147` | `Trotter theorem` | `local time L_t**x is jointly continuous in (t,x)` |
+| `0xF148` | `Levy characterisation` | `a continuous local martingale M with [M]_t=t is a Brownian motion` |
+| `0xF149` | `Dambis-Dubins-Schwarz` | `a continuous local martingale M is a time-changed Brownian motion M_t = W_([M]_t)` |
+| `0xF14A` | `Cameron-Martin` | `shift by h in the Cameron-Martin space has density exp(integral h' dB - (1/2) integral h'**2)` |
+| `0xF14B` | `Brownian bridge covariance (standard)` | `X_t = B_t - t B_1, E[X_s X_t] = min(s,t)-s t, 0<=s,t<=1` |
+| `0xF14C` | `Bridge as conditioned BM` | `law of B conditioned on B_1=0` |
+| `0xF14D` | `Bridge SDE` | `dX_t = -X_t/(1-t) dt + dW_t` |
+| `0xF14E` | `Bridge from a to b on [0,T]` | `X_t = a + (b-a)t/T + (B_t - t B_T/T)` |
+| `0xF14F` | `Kolmogorov-Smirnov distribution` | `sup_t abs(bridge) has cdf 1-2 sum_(k>=1) (-1)**(k-1) e**(-2 k**2 x**2)` |
+| `0xF150` | `Max of Brownian bridge` | `P(max X >= x) = e**(-2 x**2)` |
+| `0xF151` | `Brownian meander` | `BM conditioned to stay positive on [0,1]; endpoint has Rayleigh density x e**(-x**2/2)` |
+| `0xF152` | `Brownian excursion` | `positive bridge; endpoint-free law has Airy-type maxima with E max = sqrt(pi/2)` |
+| `0xF153` | `Max of Brownian excursion` | `P(max<=x) = sum_(k=-inf..inf) (1-4 k**2 x**2) e**(-2 k**2 x**2)` |
+| `0xF154` | `Area under Brownian excursion` | `mean sqrt(pi/8), Airy distribution` |
+| `0xF155` | `Brownian motion in R**d` | `independent coordinates; E abs(B_t)**2 = d t` |
+| `0xF156` | `Recurrence of BM` | `recurrent in d=1, neighbourhood-recurrent in d=2, transient for d>=3` |
+| `0xF157` | `Hitting probability of a sphere (d>=3)` | `P(hit ball radius r from distance x>r) = (r/abs(x))**(d-2)` |
+| `0xF158` | `Bessel process SDE` | `R_t = abs(B_t) in R**d satisfies dR = ((d-1)/(2 R)) dt + dW` |
+| `0xF159` | `Squared Bessel process` | `dX = d dt + 2 sqrt(X) dW; BESQ(d) additivity BESQ(d1)+BESQ(d2)=BESQ(d1+d2)` |
+| `0xF15A` | `BESQ Laplace transform` | `E_x e**(-s X_t) = (1+2 s t)**(-d/2) exp(-s x/(1+2 s t))` |
+| `0xF15B` | `Bessel process transition density` | `involves I_(nu)(x y/t) with index nu=d/2-1` |
+| `0xF15C` | `Bessel hitting 0` | `BES(d) hits 0 iff d<2 (d=2 does not hit); polar for d>=2` |
+| `0xF15D` | `Skorokhod embedding` | `any centered law with finite variance equals B_T at a stopping time; E T = variance` |
+| `0xF15E` | `Skorokhod reflection` | `X = W+ sup_(s<=t)(-W_s)**+ is the reflection of W at 0` |
+| `0xF15F` | `Fractional Brownian motion covariance` | `Gaussian, E[B_H(s)B_H(t)] = (1/2)(s**(2H)+t**(2H)-abs(t-s)**(2H))` |
+| `0xF160` | `Hurst exponent` | `H in (0,1); H=1/2 BM; H>1/2 long-range dependent increments` |
+| `0xF161` | `Fractional Gaussian noise autocovariance` | `gamma(k) = (1/2)(abs(k+1)**(2H)-2 abs(k)**(2H)+abs(k-1)**(2H))` |
+| `0xF162` | `Brownian sheet` | `E[W(s,t)W(s',t')] = min(s,s') min(t,t')` |
+| `0xF163` | `White noise` | `dB/dt in the sense of distributions; E[xi(t)xi(s)] = delta(t-s)` |
+| `0xF164` | `Wiener integral isometry` | `E[(integral f dB)**2] = integral f**2 dt` |
+| `0xF165` | `Cameron-Martin-Girsanov Radon-Nikodym of drift` | `exp(m B_T - m**2 T/2)` |
+| `0xF166` | `Exponential martingale` | `exp(a B_t - a**2 t/2) is a martingale` |
+| `0xF167` | `Brownian martingales` | `B_t, B_t**2-t, B_t**3-3 t B_t, B_t**4-6 t B_t**2+3 t**2 (Hermite He_n scaled)` |
+| `0xF168` | `Hermite martingale` | `t**(n/2) He_n(B_t/sqrt(t)) is a martingale` |
+| `0xF169` | `Max of BM and local time` | `M_t =d L_t =d abs(B_t) at fixed t` |
+| `0xF16A` | `Feynman-Kac for Brownian motion` | `u(t,x)=E_x[f(B_t) exp(integral(0..t) V(B_s) ds)] solves u_t = (1/2) u_xx + V u` |
+| `0xF16B` | `Heat kernel` | `p_t(x,y) = (2 pi t)**(-1/2) e**(-(x-y)**2/(2t))` |
+| `0xF16C` | `Absorbed heat kernel on (0,inf)` | `p_t(x,y)-p_t(x,-y) (method of images)` |
+| `0xF16D` | `Reflected heat kernel on (0,inf)` | `p_t(x,y)+p_t(x,-y)` |
+| `0xF16E` | `Donsker-Varadhan` | `occupation measure of BM obeys an LDP with the Dirichlet energy rate` |
+| `0xF16F` | `Brownian motion on a manifold` | `generator is half the Laplace-Beltrami operator` |
+| `0xF170` | `Winding number` | `angular part of planar BM; Spitzer law: 2 theta_t/ln t => Cauchy(0,1)` |
+| `0xF171` | `Levy stochastic area` | `A_t=(1/2) integral(0..t) (B1 dB2-B2 dB1) has E e**(i s A_t) = 1/cosh(s t/2)` |
+
+#### 243.2.2 Martingales and stopping
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF172` | `Martingale definition` | `E[M_(n+1)\|F_n] = M_n` |
+| `0xF173` | `Submartingale / supermartingale` | `E[M_(n+1)\|F_n] >= / <= M_n` |
+| `0xF174` | `Doob decomposition` | `X_n = M_n + A_n with A predictable increasing for a submartingale` |
+| `0xF175` | `Optional stopping (bounded)` | `E M_T = E M_0 for bounded stopping time T` |
+| `0xF176` | `Optional stopping (uniformly integrable)` | `E M_T = E M_0 if M is UI and T<inf a.s.` |
+| `0xF177` | `Wald identity (first)` | `E[S_T] = m E[T] if E T<inf` |
+| `0xF178` | `Wald identity (second)` | `E[(S_T-m T)**2] = sigma**2 E[T]` |
+| `0xF179` | `Wald exponential identity` | `E[e**(theta S_T)/phi(theta)**T] = 1 under conditions` |
+| `0xF17A` | `Doob martingale convergence` | `an L1-bounded martingale converges almost surely` |
+| `0xF17B` | `L2 convergence` | `L2-bounded martingale converges a.s. and in L2` |
+| `0xF17C` | `Levy upward theorem` | `E[X\|F_n] -> E[X\|F_infinity] a.s. and in L1` |
+| `0xF17D` | `Levy downward theorem` | `E[X\|F_n] -> E[X\|F_inf] for decreasing sigma-fields` |
+| `0xF17E` | `Backward martingale SLLN proof` | `xbar_n = E[X_1\|exchangeable sigma-field] converges a.s.` |
+| `0xF17F` | `Martingale from branching` | `Z_n/m**n is a martingale (m=mean offspring)` |
+| `0xF180` | `Polya urn martingale` | `the proportion of red balls is a bounded martingale; limit Beta(a,b)` |
+| `0xF181` | `Likelihood ratio martingale` | `L_n = prod q(X_i)/p(X_i) is a P-martingale; converges to 0 if q != p` |
+| `0xF182` | `Doob h-transform` | `conditioning a Markov process on a harmonic function h: P^h_ij = P_ij h_j/h_i` |
+| `0xF183` | `Martingale from random walk` | `S_n - n m; (S_n-n m)**2 - n sigma**2; ((q/p)**S_n) for the biased walk` |
+| `0xF184` | `Azuma for gambler walk` | `P(S_n>=t) <= e**(-t**2/(2n)) for simple symmetric steps` |
+| `0xF185` | `Optional stopping for gambler ruin` | `E[S_T]=0 gives P(hit N before 0)=i/N` |
+| `0xF186` | `Stopping time facts` | `min and max of stopping times are stopping times; F_T = {A: A inter {T<=n} in F_n}` |
+| `0xF187` | `Ito integral` | `integral H dB defined for adapted H with E integral H**2 < inf; is a martingale` |
+| `0xF188` | `Doleans exponential` | `E(M)_t = exp(M_t-[M]_t/2) solves dZ = Z dM` |
+| `0xF189` | `Novikov condition` | `E exp((1/2)[M]_T) < inf implies E(M) is a true martingale` |
+
+#### 243.2.3 Diffusions: SDE solutions and stationary laws
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF18A` | `OU spectral density` | `S(w) = integral Cov(tau) e**(-i w tau) dtau = sigma**2/(w**2+theta**2)` |
+| `0xF18B` | `OU exact discretisation` | `X_(n+1) = mu + (X_n-mu) e**(-theta h) + sigma sqrt((1-e**(-2 theta h))/(2 theta)) Z` |
+| `0xF18C` | `GBM log-return law` | `ln(S_t/S_0) ~ N((mu-sigma**2/2) t, sigma**2 t)` |
+| `0xF18D` | `GBM median` | `S_0 e**((mu-sigma**2/2) t)` |
+| `0xF18E` | `Black-Scholes risk-neutral GBM` | `dS = r S dt + sigma S dW_Q` |
+| `0xF18F` | `CIR mean and variance` | `E X_t = theta+(x0-theta)e**(-kappa t); Var X_t = x0 sigma**2/kappa (e**(-kappa t)-e**(-2 kappa t)) + theta sigma**2/(2 kappa)(1-e**(-kappa t))**2` |
+| `0xF190` | `Squared Bessel as CIR` | `BESQ(d) is CIR with kappa=0, sigma=2, drift d` |
+| `0xF191` | `Pearson diffusions` | `dX = -theta(X-mu) dt + sqrt(2 theta (a X**2+b X+c)) dW; stationary laws form the Pearson system` |
+| `0xF192` | `Speed measure and scale function` | `s'(x) = exp(-integral 2 b/sigma**2), m(dx)=2 dx/(sigma**2(x) s'(x))` |
+| `0xF193` | `Exit probabilities via scale function` | `P_x(hit b before a) = (s(x)-s(a))/(s(b)-s(a))` |
+| `0xF194` | `Expected exit time` | `solves (1/2) sigma**2 u'' + b u' = -1 with u=0 at the boundary` |
+| `0xF195` | `Overdamped Langevin discretisation (ULA)` | `X_(k+1) = X_k - h grad U(X_k) + sqrt(2 h) Z` |
+| `0xF196` | `Heun/Stratonovich scheme` | `predictor-corrector converging to Stratonovich solution` |
+| `0xF197` | `CEV density` | `related to noncentral chi-square for beta<1` |
+| `0xF198` | `Feller branching diffusion` | `dX = r X dt + sigma sqrt(X) dW: E X_t = x e**(r t); P(X_t=0) = exp(-2 r x/(sigma**2 (1-e**(-r t)))) for r != 0, exp(-2 x/(sigma**2 t)) for r=0` |
+
+#### 243.2.4 Gaussian processes
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF199` | `Gaussian process definition` | `all finite-dimensional laws Gaussian; determined by mean m(x) and kernel k(x,x')` |
+| `0xF19A` | `Kernel validity` | `k positive semidefinite: sum c_i c_j k(x_i,x_j) >= 0 (Mercer)` |
+| `0xF19B` | `Squared exponential (RBF) kernel` | `k(r) = s**2 exp(-r**2/(2 l**2)), r=abs(x-x'); infinitely differentiable samples` |
+| `0xF19C` | `RBF spectral density (1-D)` | `S(w) = s**2 sqrt(2 pi) l exp(-l**2 w**2/2) with convention k(r) = (1/(2 pi)) integral S(w) e**(i w r) dw` |
+| `0xF19D` | `Matern kernel` | `k(r) = s**2 (2**(1-nu)/Gamma(nu)) (sqrt(2 nu) r/l)**nu K_nu(sqrt(2 nu) r/l)` |
+| `0xF19E` | `Matern nu=1/2` | `k(r) = s**2 exp(-r/l) (OU process)` |
+| `0xF19F` | `Matern nu=3/2` | `k(r) = s**2 (1+sqrt(3) r/l) exp(-sqrt(3) r/l)` |
+| `0xF1A0` | `Matern nu=5/2` | `k(r) = s**2 (1+sqrt(5) r/l+5 r**2/(3 l**2)) exp(-sqrt(5) r/l)` |
+| `0xF1A1` | `Matern spectral density (d dims)` | `S(w) = s**2 (2 sqrt(pi))**d Gamma(nu+d/2) (2 nu)**nu/(Gamma(nu) l**(2 nu)) (2 nu/l**2+norm(w)**2)**(-(nu+d/2))` |
+| `0xF1A2` | `Matern limit` | `nu -> inf gives the RBF kernel` |
+| `0xF1A3` | `Sample path differentiability` | `Matern(nu) samples are ceil(nu)-1 times mean-square differentiable` |
+| `0xF1A4` | `Periodic kernel` | `k(r) = s**2 exp(-2 sin**2(pi r/p)/l**2)` |
+| `0xF1A5` | `Rational quadratic kernel` | `k(r) = s**2 (1+r**2/(2 a l**2))**(-a); scale mixture of RBF kernels with Gamma(a) precisions; a -> inf gives RBF` |
+| `0xF1A6` | `Linear kernel` | `k(x,x') = s_b**2 + s_v**2 (x-c)(x'-c)` |
+| `0xF1A7` | `Polynomial kernel` | `k(x,x') = (x**T x' + c)**p` |
+| `0xF1A8` | `Cosine kernel` | `k(r) = s**2 cos(2 pi r/p)` |
+| `0xF1A9` | `Spectral mixture kernel` | `k(tau) = sum_q w_q exp(-2 pi**2 tau**2 v_q) cos(2 pi tau mu_q)` |
+| `0xF1AA` | `Wiener process kernel` | `k(s,t) = s2 min(s,t)` |
+| `0xF1AB` | `Brownian bridge kernel` | `k(s,t) = min(s,t)-s t` |
+| `0xF1AC` | `Bochner theorem` | `stationary kernel k(tau)=integral e**(i w tau) S(w) dw with S>=0` |
+| `0xF1AD` | `Wiener-Khinchin theorem` | `spectral density S(w) is the Fourier transform of the autocovariance` |
+| `0xF1AE` | `Kernel closure` | `sums and products of kernels are kernels; k(g(x),g(x')) is a kernel` |
+| `0xF1AF` | `GP regression posterior mean` | `m_*(x) = k_***T (K+s_n**2 I)**(-1) y` |
+| `0xF1B0` | `GP regression posterior covariance` | `k_**(x,x') = k(x,x') - k_x**T (K+s_n**2 I)**(-1) k_x'` |
+| `0xF1B1` | `GP predictive variance` | `k_**(x,x) + s_n**2 for noisy observations` |
+| `0xF1B2` | `GP log marginal likelihood` | `-(1/2) y**T (K+s_n**2 I)**(-1) y - (1/2) ln det(K+s_n**2 I) - (n/2) ln(2 pi)` |
+| `0xF1B3` | `GP marginal likelihood gradient` | `(1/2) tr((alpha alpha**T - K_y**(-1)) dK_y/d theta), alpha=K_y**(-1) y` |
+| `0xF1B4` | `GP regression equals kernel ridge` | `posterior mean = kernel ridge regression solution with lambda=s_n**2` |
+| `0xF1B5` | `Equivalent kernel` | `posterior mean at x is a weighted average of y with weights h(x)=(K+s_n**2 I)**(-1) k_x` |
+| `0xF1B6` | `Leave-one-out predictive` | `mu_(-i) = y_i - [K_y**(-1) y]_i/[K_y**(-1)]_ii, s_(-i)**2 = 1/[K_y**(-1)]_ii` |
+| `0xF1B7` | `Sparse GP (FITC/Titsias)` | `variational bound ELBO = ln N(y\|0, Q_nn+s_n**2 I) - tr(K_nn-Q_nn)/(2 s_n**2), Q=K_nm K_mm**(-1) K_mn` |
+| `0xF1B8` | `GP classification Laplace` | `posterior mode f_hat = K (grad ln p(y\|f_hat)), W=-hessian` |
+| `0xF1B9` | `Karhunen-Loeve expansion` | `X_t = sum_k sqrt(lambda_k) xi_k phi_k(t), xi_k iid N(0,1), (lambda_k,phi_k) eigenpairs of the covariance operator` |
+| `0xF1BA` | `KL expansion of Brownian motion` | `lambda_k = 1/((k-1/2)**2 pi**2), phi_k(t)=sqrt(2) sin((k-1/2) pi t)` |
+| `0xF1BB` | `KL expansion of Brownian bridge` | `lambda_k = 1/(k**2 pi**2), phi_k(t)=sqrt(2) sin(k pi t)` |
+| `0xF1BC` | `Gaussian process derivative` | `derivative of a GP with kernel k has kernel d**2 k/(dx dx')` |
+| `0xF1BD` | `Cross-covariance of f and f'` | `Cov(f(x),f'(x')) = partial k/partial x'` |
+| `0xF1BE` | `Kriging (simple)` | `weights w = K**(-1) k_x; variance k(x,x)-k_x**T K**(-1) k_x` |
+| `0xF1BF` | `Ordinary kriging` | `weights with unbiasedness constraint sum w_i=1 using Lagrange multiplier` |
+| `0xF1C0` | `Variogram` | `gamma(h) = (1/2) E[(Z(x+h)-Z(x))**2] = C(0)-C(h) for stationary processes` |
+| `0xF1C1` | `Exponential variogram` | `gamma(h) = c0 + c (1-e**(-h/a))` |
+| `0xF1C2` | `Spherical variogram` | `gamma(h) = c0 + c (3h/(2a)-h**3/(2 a**3)) for h<=a` |
+| `0xF1C3` | `Gaussian variogram` | `gamma(h) = c0 + c (1-e**(-h**2/a**2))` |
+| `0xF1C4` | `Mean square continuity` | `process mean-square continuous iff k continuous on the diagonal` |
+| `0xF1C5` | `Mean square differentiability` | `iff the mixed second derivative of k exists on the diagonal` |
+| `0xF1C6` | `Rice formula (zero crossings)` | `expected number of upcrossings of level u per unit time = (1/(2 pi)) sqrt(lambda_2/lambda_0) e**(-u**2/(2 lambda_0))` |
+| `0xF1C7` | `Expected number of zero crossings of a stationary GP` | `(1/pi) sqrt(-k''(0)/k(0)) per unit time` |
+| `0xF1C8` | `Euler characteristic heuristic` | `P(max_t X_t>u) ~ E[Euler characteristic of excursion set] for large u` |
+| `0xF1C9` | `Adler-Taylor` | `E chi(A_u) = sum_j L_j(T) rho_j(u) with Lipschitz-Killing curvatures` |
+| `0xF1CA` | `Borell-TIS inequality` | `P(sup X - E sup X > u) <= e**(-u**2/(2 sigma_T**2))` |
+| `0xF1CB` | `Fernique theorem` | `a Gaussian norm has E e**(a norm**2) < inf for small a` |
+| `0xF1CC` | `Cameron-Martin space` | `RKHS H_k of the covariance; shifts by h in H_k give equivalent Gaussian measures` |
+| `0xF1CD` | `Feldman-Hajek dichotomy` | `two Gaussian measures are equivalent or mutually singular` |
+
+#### 243.2.5 Branching processes and random trees
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF1CE` | `Galton-Watson process` | `Z_(n+1) = sum_(i<=Z_n) xi_(n,i), iid offspring with pgf f` |
+| `0xF1CF` | `Mean` | `E Z_n = m**n with m=E xi` |
+| `0xF1D0` | `Variance of Z_n` | `Var Z_n = sigma**2 m**(n-1)(m**n-1)/(m-1) for m != 1; n sigma**2 for m=1` |
+| `0xF1D1` | `Generating function recursion` | `f_n(s) = f(f_(n-1)(s))` |
+| `0xF1D2` | `Extinction probability` | `smallest root q in [0,1] of q = f(q)` |
+| `0xF1D3` | `Criticality` | `q=1 iff m<=1 (subcritical, critical); q<1 iff m>1 (supercritical)` |
+| `0xF1D4` | `Poisson(m) offspring extinction` | `q solves q = e**(m(q-1))` |
+| `0xF1D5` | `Binary splitting extinction` | `offspring 0 or 2 with probabilities 1-p,p: q = (1-p)/p for p>1/2` |
+| `0xF1D6` | `Geometric offspring extinction` | `offspring Geometric on {0,1,..} with mean m: q=1/m for m>1` |
+| `0xF1D7` | `Kesten-Stigum theorem` | `Z_n/m**n -> W a.s.; W nondegenerate iff E[xi ln**+ xi] < inf (m>1)` |
+| `0xF1D8` | `Total progeny (subcritical)` | `E total = 1/(1-m)` |
+| `0xF1D9` | `Total progeny law` | `Otter-Dwass: P(T=n)=(1/n) P(xi_1+...+xi_n = n-1)` |
+| `0xF1DA` | `Yule process` | `pure birth at rate lambda per individual: Geometric(e**(-lambda t)) population, E N=e**(lambda t)` |
+| `0xF1DB` | `Critical branching survival` | `P(Z_n>0) ~ 2/(sigma**2 n) (Kolmogorov)` |
+| `0xF1DC` | `Yaglom theorem` | `Z_n/n given survival => Exp(mean sigma**2/2) in the critical case` |
+| `0xF1DD` | `Multi-type branching` | `extinction probability vector q solves q=f(q); extinction iff Perron root rho of mean matrix <=1` |
+| `0xF1DE` | `Branching random walk speed` | `max displacement ~ c* n with c* = inf_(t>0) ln(m phi(t))/t` |
+| `0xF1DF` | `Coalescent (Kingman)` | `coalescence time of k lineages ~ Exp(C(k,2)); E T_MRCA = 2(1-1/n) in units of N generations` |
+| `0xF1E0` | `Kingman coalescent` | `total tree length E L_n = 2 sum_(k=1..n-1) 1/k` |
+| `0xF1E1` | `Pitman-Yor process` | `new table prob (theta+d K)/(n+theta), existing (n_k-d)/(n+theta); number of tables ~ n**d` |
+| `0xF1E2` | `Stick-breaking (GEM)` | `V_k ~ Beta(1,alpha); p_k = V_k prod_(j<k)(1-V_j)` |
+
+#### 243.2.6 Random graphs and percolation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF1E3` | `Erdos-Renyi G(n,p)` | `each edge independently with probability p` |
+| `0xF1E4` | `Expected number of edges` | `C(n,2) p` |
+| `0xF1E5` | `Degree distribution` | `Binomial(n-1,p) -> Poisson(c) for p=c/n` |
+| `0xF1E6` | `Giant component threshold` | `p=c/n: c<1 all components O(ln n); c>1 giant component of size ~ beta n` |
+| `0xF1E7` | `Giant component size` | `beta solves beta = 1 - e**(-c beta)` |
+| `0xF1E8` | `Critical window` | `p = 1/n + lambda n**(-4/3): component sizes of order n**(2/3)` |
+| `0xF1E9` | `Subcritical largest component` | `~ (1/(c-1-ln c)) ln n` |
+| `0xF1EA` | `Clustering coefficient` | `p for G(n,p)` |
+| `0xF1EB` | `Threshold for a subgraph H` | `p = n**(-1/m(H)) with m(H)=max e(H')/v(H') (Bollobas)` |
+| `0xF1EC` | `Threshold for K_k` | `n**(-2/(k-1))` |
+| `0xF1ED` | `Threshold for a Hamilton cycle` | `p = (ln n + ln ln n + c)/n` |
+| `0xF1EE` | `Chromatic number of G(n,1/2)` | `~ n/(2 log2 n) (Bollobas)` |
+| `0xF1EF` | `Clique number of G(n,1/2)` | `~ 2 log2 n` |
+| `0xF1F0` | `Diameter of G(n,c/n)` | `~ ln n/ln c` |
+| `0xF1F1` | `Independence number of G(n,c/n)` | `~ (2 ln c/c) n for large c` |
+| `0xF1F2` | `Configuration model` | `degree sequence fixed; giant component iff sum d(d-2) n_d > 0 (Molloy-Reed)` |
+| `0xF1F3` | `Molloy-Reed criterion` | `E[D(D-2)] > 0` |
+| `0xF1F4` | `Epidemic threshold on networks` | `R0 = E[D(D-1)]/E[D] times transmissibility` |
+| `0xF1F5` | `Watts-Strogatz small world` | `rewiring probability p; clustering C(p) ~ C(0)(1-p)**3, path length drops at p ~ 1/n` |
+| `0xF1F6` | `Barabasi-Albert model` | `degree distribution P(k) ~ 2 m**2 k**(-3)` |
+| `0xF1F7` | `Preferential attachment with initial attractiveness a` | `P(k) ~ k**(-(3+a/m))` |
+| `0xF1F8` | `Scale-free network diameter` | `~ ln ln n for 2<gamma<3 (ultra-small world); ~ ln n/ln ln n for gamma=3; ~ ln n for gamma>3` |
+| `0xF1F9` | `Random regular graph` | `spectral gap: second eigenvalue ~ 2 sqrt(d-1) (Friedman)` |
+| `0xF1FA` | `Kesten-McKay law` | `spectral density of the d-regular tree: sqrt(4(d-1)-x**2) d/(2 pi (d**2-x**2)) on abs(x)<=2 sqrt(d-1)` |
+| `0xF1FB` | `Bond percolation Z**2` | `critical probability 1/2 (Kesten)` |
+| `0xF1FC` | `Site percolation Z**2` | `critical probability approx 0.5927` |
+| `0xF1FD` | `Bond percolation triangular lattice` | `2 sin(pi/18) = 0.3473` |
+| `0xF1FE` | `Bond percolation honeycomb lattice` | `1-2 sin(pi/18) = 0.6527` |
+| `0xF1FF` | `Percolation on a tree (branching number b)` | `p_c = 1/b; on the d-regular tree p_c = 1/(d-1)` |
+| `0xF200` | `Percolation critical exponents (2-D)` | `beta=5/36, gamma=43/18, nu=4/3, correlation length ~ abs(p-p_c)**(-4/3)` |
+| `0xF201` | `Percolation mean-field exponents` | `beta=1, gamma=1, nu=1/2 above d=6` |
+| `0xF202` | `Russo-Seymour-Welsh` | `crossing probabilities of rectangles are bounded away from 0 and 1 at p_c` |
+| `0xF203` | `Harris-FKG inequality for percolation` | `increasing events are positively correlated` |
+| `0xF204` | `BK inequality` | `disjoint occurrence: P(A box B) <= P(A) P(B)` |
+| `0xF205` | `Stochastic block model threshold` | `exact recovery iff (sqrt(a)-sqrt(b))**2 > 2 for p=a ln n/n, q=b ln n/n` |
+| `0xF206` | `Kesten-Stigum threshold for SBM` | `(a-b)**2 > 2(a+b) for detection with two groups and edge probabilities a/n, b/n` |
+| `0xF207` | `Random geometric graph connectivity` | `n pi r**2 = ln n + c: P(connected) -> exp(-e**(-c))` |
+
+#### 243.2.7 Random matrices
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF208` | `Wigner matrix` | `symmetric n x n with iid entries of variance 1 (off-diagonal)` |
+| `0xF209` | `Wigner semicircle law` | `eigenvalue distribution of W/sqrt(n) -> semicircle on [-2,2] with density sqrt(4-x**2)/(2 pi)` |
+| `0xF20A` | `Largest eigenvalue of Wigner` | `lambda_max/sqrt(n) -> 2 a.s.; fluctuations n**(2/3)(lambda_max/sqrt(n)-2) => TW_beta` |
+| `0xF20B` | `Marchenko-Pastur law` | `sample covariance eigenvalues with ratio y=p/n converge to MP(y)` |
+| `0xF20C` | `Sample covariance edge` | `lambda_max -> (1+sqrt(y))**2 sigma**2 (Bai-Yin)` |
+| `0xF20D` | `Bai-Yin` | `smallest eigenvalue -> (1-sqrt(y))**2 sigma**2 for y<1` |
+| `0xF20E` | `Circular law` | `eigenvalues of A/sqrt(n) with iid entries variance 1 converge to uniform law on the unit disc` |
+| `0xF20F` | `Girko law` | `pdf 1/pi on the unit disc` |
+| `0xF210` | `Ginibre ensemble` | `joint eigenvalue density proportional to prod abs(z_i-z_j)**2 exp(-sum abs(z_i)**2)` |
+| `0xF211` | `GOE joint eigenvalue density` | `proportional to prod_(i<j) abs(l_i-l_j) exp(-sum l_i**2/4)` |
+| `0xF212` | `GUE joint eigenvalue density` | `proportional to prod_(i<j) (l_i-l_j)**2 exp(-sum l_i**2/2)` |
+| `0xF213` | `GSE joint density` | `proportional to prod_(i<j) abs(l_i-l_j)**4 exp(-sum l_i**2)` |
+| `0xF214` | `Dyson index` | `beta=1,2,4 with repulsion abs(l_i-l_j)**beta` |
+| `0xF215` | `Wigner surmise (GOE spacing)` | `p(s) = (pi/2) s exp(-pi s**2/4)` |
+| `0xF216` | `Wigner surmise (GUE spacing)` | `p(s) = (32/pi**2) s**2 exp(-4 s**2/pi)` |
+| `0xF217` | `Wigner surmise (GSE spacing)` | `p(s) = (2**18/(3**6 pi**3)) s**4 exp(-64 s**2/(9 pi))` |
+| `0xF218` | `Poisson spacing` | `p(s) = e**(-s) (uncorrelated levels)` |
+| `0xF219` | `Random matrix level repulsion` | `p(s) ~ s**beta as s -> 0` |
+| `0xF21A` | `Sine kernel` | `K(x,y) = sin(pi(x-y))/(pi(x-y)) bulk correlation kernel of GUE` |
+| `0xF21B` | `Pair correlation of GUE` | `R_2(s) = 1-(sin(pi s)/(pi s))**2` |
+| `0xF21C` | `Montgomery conjecture` | `normalised zeta zero spacing has GUE pair correlation 1-(sin(pi s)/(pi s))**2` |
+| `0xF21D` | `Dyson Brownian motion` | `dlambda_i = sqrt(2/(beta n)) dB_i + (1/n) sum_(j != i) dt/(lambda_i-lambda_j)` |
+| `0xF21E` | `Stieltjes transform` | `m(z)=integral d mu(x)/(x-z); semicircle: m = (-z+sqrt(z**2-4))/2 solves m**2+z m+1=0` |
+| `0xF21F` | `Marchenko-Pastur Stieltjes equation` | `y z m**2 + (z+y-1) m + 1 = 0` |
+| `0xF220` | `R-transform` | `R_(mu boxplus nu) = R_mu + R_nu for free additive convolution` |
+| `0xF221` | `Free convolution of semicirles` | `semicircle variances add` |
+| `0xF222` | `Free CLT` | `free sums of centered variables converge to the semicircle` |
+| `0xF223` | `Free Poisson law` | `Marchenko-Pastur is the free Poisson distribution with rate 1/y` |
+| `0xF224` | `Spiked covariance (BBP transition)` | `spike l>1+sqrt(y): top eigenvalue -> l(1+y/(l-1)); below threshold sticks to the edge (1+sqrt y)**2` |
+| `0xF225` | `BBP eigenvector overlap` | `squared cosine -> (1-y/(l-1)**2)/(1+y/(l-1)) above the threshold` |
+| `0xF226` | `Wigner moments` | `E tr (W/sqrt n)**(2k)/n -> Catalan(k)` |
+| `0xF227` | `Rank-one perturbation (Wigner)` | `spike theta>1: lambda_max -> theta+1/theta` |
+| `0xF228` | `Haar-distributed unitary entry` | `E abs(U_11)**2 = 1/n; Weingarten calculus gives higher moments` |
+| `0xF229` | `Eigenvalue density of CUE` | `proportional to prod abs(e**(i t_j)-e**(i t_k))**2` |
+| `0xF22A` | `Wishart eigenvalue density` | `proportional to prod l_i**((n-p-1)/2) e**(-l_i/2) prod_(i<j) abs(l_i-l_j)` |
+| `0xF22B` | `Smallest singular value (square Gaussian)` | `n s_min => law with density (1+sqrt(x))/(2 sqrt(x)) e**(-(x/2+sqrt(x))) (Edelman)` |
+
+---
+
+## Part 244 — Information theory: entropies, divergences, source and channel coding
+
+### 244.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF22C` | **Scope of this part** | `entropy and divergence calculus, f-divergences, typical sets, Kraft and Huffman, rate-distortion, channel capacities (BSC, BEC, AWGN, MIMO), dispersion, Hamming-type bounds, Kelly betting.` |
+
+### 244.2 Information theory: entropies, divergences, channel capacities and coding
+
+#### 244.2.1 Entropy and divergence definitions
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF22D` | `Shannon entropy` | `H(X) = -sum p(x) log p(x) >= 0; equality iff X deterministic` |
+| `0xF22E` | `Maximum entropy of a finite alphabet` | `H(X) <= log card(X), equality for the uniform law` |
+| `0xF22F` | `Binary entropy second derivative` | `h''(p) = -1/(p (1-p) ln 2)` |
+| `0xF230` | `Binary entropy inverse bound` | `h(p) >= 4 p (1-p) and h(p) <= 2 sqrt(p (1-p))` |
+| `0xF231` | `Joint entropy` | `H(X,Y) = -sum p(x,y) log p(x,y)` |
+| `0xF232` | `Conditional entropy` | `H(Y\|X) = H(X,Y)-H(X) = sum p(x) H(Y\|X=x)` |
+| `0xF233` | `Chain rule for entropy` | `H(X1,...,Xn) = sum_i H(Xi\|X1,...,X(i-1))` |
+| `0xF234` | `Conditioning reduces entropy` | `H(X\|Y) <= H(X), equality iff independent` |
+| `0xF235` | `Conditional mutual information` | `I(X;Y\|Z) = H(X\|Z)-H(X\|Y,Z)` |
+| `0xF236` | `Chain rule for mutual information` | `I(X1..Xn;Y) = sum_i I(Xi;Y\|X1..X(i-1))` |
+| `0xF237` | `KL asymmetry` | `KL(P\|\|Q) != KL(Q\|\|P) in general; not a metric` |
+| `0xF238` | `KL chain rule` | `KL(P(x,y)\|\|Q(x,y)) = KL(P(x)\|\|Q(x)) + E_P KL(P(y\|x)\|\|Q(y\|x))` |
+| `0xF239` | `KL of product measures` | `KL(P1 x P2\|\|Q1 x Q2) = KL(P1\|\|Q1)+KL(P2\|\|Q2)` |
+| `0xF23A` | `Joint convexity of KL` | `KL((lP1+(1-l)P2)\|\|(lQ1+(1-l)Q2)) <= l KL(P1\|\|Q1)+(1-l) KL(P2\|\|Q2)` |
+| `0xF23B` | `Cross-entropy` | `H(P,Q) = H(P)+KL(P\|\|Q) = -sum p log q` |
+| `0xF23C` | `Jensen-Shannon divergence` | `JS(P,Q) = (1/2) KL(P\|\|M)+(1/2) KL(Q\|\|M), M=(P+Q)/2; 0<=JS<=ln 2; sqrt(JS) is a metric` |
+| `0xF23D` | `Chi-square divergence` | `chi2(P\|\|Q) = sum (p-q)**2/q = sum p**2/q - 1` |
+| `0xF23E` | `KL versus chi-square` | `KL(P\|\|Q) <= ln(1+chi2(P\|\|Q)) <= chi2(P\|\|Q)` |
+| `0xF23F` | `Total variation` | `TV(P,Q) = (1/2) sum abs(p-q)` |
+| `0xF240` | `f-divergence` | `D_f(P\|\|Q) = sum q f(p/q) with f convex, f(1)=0` |
+| `0xF241` | `f-divergence data processing` | `D_f(PK\|\|QK) <= D_f(P\|\|Q) for any channel K` |
+| `0xF242` | `KL generator` | `f(t) = t ln t` |
+| `0xF243` | `Reverse KL generator` | `f(t) = -ln t` |
+| `0xF244` | `Squared Hellinger generator` | `f(t) = (sqrt t-1)**2` |
+| `0xF245` | `Total variation generator` | `f(t) = abs(t-1)/2` |
+| `0xF246` | `Chi-square generator` | `f(t) = (t-1)**2` |
+| `0xF247` | `Renyi entropy monotone` | `H_a is nonincreasing in a` |
+| `0xF248` | `Renyi divergence` | `D_a(P\|\|Q) = (1/(a-1)) ln sum p**a q**(1-a); a -> 1 gives KL` |
+| `0xF249` | `Tsallis entropy of the uniform law` | `(n**(1-q)-1)/(1-q)` |
+| `0xF24A` | `Differential entropy` | `h(X) = -integral f ln f; can be negative; changes under scaling by ln abs(a)` |
+| `0xF24B` | `Differential entropy under affine map` | `h(aX+b) = h(X)+ln abs(a); h(AX) = h(X)+ln abs(det A)` |
+| `0xF24C` | `Gaussian maximises differential entropy` | `h(X) <= (1/2) ln(2 pi e sigma**2) for variance sigma**2` |
+| `0xF24D` | `Multivariate Gaussian maximum entropy` | `h(X) <= (1/2) ln((2 pi e)**n det K) for covariance K` |
+| `0xF24E` | `Uniform maximises entropy on interval` | `h <= ln(b-a)` |
+| `0xF24F` | `Exponential maximises entropy on (0,inf) with mean m` | `h <= 1+ln m` |
+| `0xF250` | `Laplace maximises entropy for fixed E abs(X)` | `h <= 1+ln(2 b) with b=E abs(X)` |
+| `0xF251` | `Entropy power` | `N(X) = e**(2 h(X)/n)/(2 pi e)` |
+| `0xF252` | `Fisher information (location)` | `J(X) = integral f'**2/f; Stam: N(X) J(X) >= n` |
+| `0xF253` | `I-MMSE relation` | `d/dsnr I(X;sqrt(snr) X+Z) = (1/2) mmse(snr)` |
+| `0xF254` | `Guo-Shamai-Verdu` | `for Gaussian channels I'(snr) = mmse(snr)/2` |
+| `0xF255` | `Differential entropy of common laws (nats)` | `uniform ln(b-a); normal (1/2) ln(2 pi e s**2); exponential 1-ln l; Laplace 1+ln(2b); logistic ln s+2; Cauchy ln(4 pi g)` |
+| `0xF256` | `Entropy of the geometric law` | `(-(1-p) ln(1-p)-p ln p)/p` |
+| `0xF257` | `Entropy of Poisson (large lambda)` | `(1/2) ln(2 pi e lambda)-1/(12 lambda)+O(lambda**(-2))` |
+| `0xF258` | `Entropy of binomial` | `(1/2) ln(2 pi e n p q)+O(1/n)` |
+| `0xF259` | `Mutual information of bivariate Gaussian` | `I(X;Y) = -(1/2) ln(1-rho**2)` |
+| `0xF25A` | `Mutual information Gaussian vectors` | `I(X;Y) = (1/2) ln(det K_X det K_Y/det K_(XY))` |
+
+#### 244.2.2 Inequalities and structure
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF25B` | `Data processing inequality` | `X -> Y -> Z Markov implies I(X;Z) <= I(X;Y)` |
+| `0xF25C` | `Fano inequality` | `H(X\|Y) <= h(P_e)+P_e log(card X-1)` |
+| `0xF25D` | `Fano weak form` | `P_e >= (H(X\|Y)-1)/log card(X)` |
+| `0xF25E` | `Sufficient statistic characterisation` | `I(theta;T(X)) = I(theta;X) iff T sufficient` |
+| `0xF25F` | `Log-sum inequality` | `sum a_i log(a_i/b_i) >= (sum a_i) log(sum a_i/sum b_i)` |
+| `0xF260` | `Shearer lemma` | `if each index is covered at least k times by the family F: H(X_[n]) <= (1/k) sum_(S in F) H(X_S)` |
+| `0xF261` | `Csiszar-Kullback-Pinsker` | `TV <= sqrt(KL/2)` |
+| `0xF262` | `Gibbs variational principle` | `ln E e**f = sup_Q (E_Q f - KL(Q\|\|P)) (Donsker-Varadhan)` |
+| `0xF263` | `Donsker-Varadhan representation` | `KL(P\|\|Q) = sup_f (E_P f - ln E_Q e**f)` |
+| `0xF264` | `Variational form of mutual information` | `I(X;Y) >= E[f(X,Y)] - ln E[e**(f(X,Y'))] (MINE bound)` |
+| `0xF265` | `InfoNCE bound` | `I(X;Y) >= ln K + E[ln (e**(f(x,y))/sum_(k=1..K) e**(f(x,y_k)))]` |
+| `0xF266` | `Entropy of a function` | `H(g(X)) <= H(X)` |
+| `0xF267` | `Typical set` | `A_eps = {x: abs(-(1/n) log p(x)-H) <= eps}; P(A_eps)>1-eps, card A_eps <= 2**(n(H+eps))` |
+| `0xF268` | `AEP` | `-(1/n) log p(X1..Xn) -> H(X) in probability (a.s. under Shannon-McMillan-Breiman)` |
+| `0xF269` | `Shannon-McMillan-Breiman` | `-(1/n) log p(X1..Xn) -> entropy rate a.s. for stationary ergodic sources` |
+| `0xF26A` | `Entropy rate (stationary)` | `H = lim H(Xn\|X1..X(n-1)) = lim H(X1..Xn)/n` |
+| `0xF26B` | `Entropy rate of a Markov chain` | `H = -sum_i pi_i sum_j P_ij log P_ij` |
+| `0xF26C` | `Entropy rate of a two-state chain` | `pi_0 h(a)+pi_1 h(b) with flip probabilities a,b` |
+| `0xF26D` | `Entropy rate of simple random walk on a graph` | `sum_v (deg v/(2 card E)) log deg v` |
+
+#### 244.2.3 Source coding
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF26E` | `Kraft inequality` | `prefix code lengths satisfy sum D**(-l_i) <= 1; conversely lengths exist if it holds` |
+| `0xF26F` | `McMillan inequality` | `uniquely decodable codes also satisfy Kraft` |
+| `0xF270` | `Shannon source coding bound` | `H_D(X) <= E[l] < H_D(X)+1 for the optimal prefix code` |
+| `0xF271` | `Shannon-Fano code lengths` | `l_i = ceil(-log_D p_i) satisfy Kraft with E[l] < H+1` |
+| `0xF272` | `Huffman coding` | `optimal prefix code; E[l] <= H+1; merge the two least probable symbols recursively` |
+| `0xF273` | `Block coding` | `n-symbol blocks give H <= E[l]/n < H+1/n` |
+| `0xF274` | `Redundancy of a mismatched code` | `coding with q costs E[l] >= H(P)+KL(P\|\|Q)` |
+| `0xF275` | `Arithmetic coding length` | `ceil(-log2 p(x^n))+1 bits for sequence x^n` |
+| `0xF276` | `Elias gamma code length` | `2 floor(log2 n)+1 bits for the integer n` |
+| `0xF277` | `Universal coding (Lempel-Ziv)` | `LZ78/LZ77 code lengths per symbol -> entropy rate for stationary ergodic sources` |
+| `0xF278` | `Minimum description length (two-part)` | `L(D) = L(model)+L(data\|model)` |
+| `0xF279` | `Normalised maximum likelihood` | `NML length = -ln p(x;theta_hat(x)) + ln C_n, C_n=sum_x p(x;theta_hat(x))` |
+| `0xF27A` | `Parametric complexity` | `ln C_n ~ (k/2) ln(n/(2 pi)) + ln integral sqrt(det I(theta)) dtheta` |
+| `0xF27B` | `Rissanen asymptotic` | `stochastic complexity = -ln p(x\|theta_hat)+(k/2) ln n+O(1) (BIC)` |
+| `0xF27C` | `Rate-distortion function` | `R(D) = min_(p(xhat\|x): E d<=D) I(X;Xhat)` |
+| `0xF27D` | `Rate-distortion Gaussian` | `R(D) = (1/2) log2(sigma**2/D) for 0<D<=sigma**2` |
+| `0xF27E` | `Rate-distortion Bernoulli (Hamming)` | `R(D) = h(p)-h(D) for 0<=D<=min(p,1-p)` |
+| `0xF27F` | `Rate-distortion of independent Gaussians (reverse water-filling)` | `D_i = min(theta, sigma_i**2), R = sum (1/2) log(sigma_i**2/D_i)` |
+| `0xF280` | `Slepian-Wolf region` | `R1>=H(X\|Y), R2>=H(Y\|X), R1+R2>=H(X,Y)` |
+
+#### 244.2.4 Channel capacity
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF281` | `Channel capacity` | `C = max_(p(x)) I(X;Y)` |
+| `0xF282` | `Binary symmetric channel` | `C = 1 - h(p) bits per use` |
+| `0xF283` | `Binary erasure channel` | `C = 1 - epsilon` |
+| `0xF284` | `Z-channel` | `C = log2(1+(1-p) p**(p/(1-p)))` |
+| `0xF285` | `Noiseless channel` | `C = log2 card(alphabet)` |
+| `0xF286` | `M-ary symmetric channel` | `C = log2 M - h(p) - p log2(M-1)` |
+| `0xF287` | `Additive Gaussian noise (AWGN)` | `C = (1/2) log2(1+P/N) bits per real use` |
+| `0xF288` | `AWGN complex` | `C = log2(1+SNR) bits per complex use` |
+| `0xF289` | `Band-limited AWGN (Shannon-Hartley)` | `C = B log2(1+P/(N0 B))` |
+| `0xF28A` | `Low-SNR limit` | `C -> (P/N0) log2 e as B -> inf: minimum Eb/N0 = ln 2 = -1.59 dB` |
+| `0xF28B` | `Parallel Gaussian channels` | `C = sum (1/2) log(1+(nu-N_i)**+/N_i) (water filling)` |
+| `0xF28C` | `Gaussian channel with feedback` | `feedback increases capacity by at most 1/2 bit (Cover-Pombra)` |
+| `0xF28D` | `MIMO channel capacity` | `C = log2 det(I+(SNR/n_t) H H**H)` |
+| `0xF28E` | `Fading channel ergodic capacity` | `E[log2(1+SNR abs(h)**2)]` |
+| `0xF28F` | `Shannon channel coding theorem` | `rates R<C achievable with vanishing error; R>C not achievable` |
+| `0xF290` | `Strong converse` | `for R>C error probability -> 1` |
+| `0xF291` | `Random coding exponent` | `P_e <= exp(-n E_r(R)), E_r(R) = max_(0<=rho<=1) (E_0(rho)-rho R) (Gallager)` |
+| `0xF292` | `Sphere packing bound` | `P_e >= exp(-n(E_sp(R)+o(1)))` |
+| `0xF293` | `Channel dispersion` | `log M*(n,eps) = n C - sqrt(n V) Q**(-1)(eps) + O(log n) (Polyanskiy-Poor-Verdu)` |
+| `0xF294` | `Dispersion of the BSC` | `V = p(1-p) (log2((1-p)/p))**2` |
+| `0xF295` | `Dispersion of the BEC` | `V = eps(1-eps)` |
+| `0xF296` | `Dispersion of the AWGN` | `V = (SNR(SNR+2)/(2 (SNR+1)**2)) (log2 e)**2` |
+| `0xF297` | `Source-channel separation` | `lossless transmission possible iff H(source) <= C (per symbol)` |
+| `0xF298` | `Capacity of the binary asymmetric channel` | `C = max_q (h(q(1-p1)+(1-q) p0)-q h(p1)-(1-q) h(p0))` |
+| `0xF299` | `Hamming bound` | `2**k * sum_(i<=t) C(n,i) <= 2**n for a t-error-correcting binary code` |
+| `0xF29A` | `Singleton bound` | `d <= n-k+1` |
+| `0xF29B` | `Gilbert-Varshamov bound` | `exists code with 2**k >= 2**n / sum_(i<=d-2) C(n-1,i)` |
+| `0xF29C` | `Plotkin bound` | `for d>n/2: M <= 2 floor(d/(2d-n))` |
+| `0xF29D` | `Hamming code` | `[2**r-1, 2**r-1-r, 3]; perfect single-error-correcting` |
+| `0xF29E` | `Golay code` | `perfect [23,12,7] binary code` |
+| `0xF29F` | `Reed-Solomon code` | `[n,k,n-k+1] MDS code over GF(q), n<=q` |
+| `0xF2A0` | `Shannon limit for rate R coding` | `Eb/N0 >= (2**(2R)-1)/(2R) for real AWGN with spectral efficiency 2R` |
+| `0xF2A1` | `Mutual information of a channel with input constraint` | `C(P) = max_(E x**2<=P) I(X;Y), concave increasing in P` |
+| `0xF2A2` | `Blahut-Arimoto iteration` | `p_(k+1)(x) proportional to p_k(x) exp(KL(W(.\|x)\|\|q_k)) with q_k the output marginal` |
+| `0xF2A3` | `Channel capacity as min-max` | `C = min_q max_x KL(W(.\|x)\|\|q) (radius of the output set)` |
+| `0xF2A4` | `Information bottleneck` | `min_(p(t\|x)) I(X;T) - beta I(T;Y)` |
+| `0xF2A5` | `Kelly criterion (binary bet)` | `f* = (b p - q)/b = p - q/b with win probability p, net odds b` |
+| `0xF2A6` | `Kelly growth rate` | `g(f) = p ln(1+b f)+q ln(1-f), maximised at f*` |
+| `0xF2A7` | `Horse race` | `bet proportionally b=p; doubling rate W* = sum p_i log(o_i) - H(p)` |
+| `0xF2A8` | `Gambling and side information` | `value of side information Y equals I(X;Y)` |
+| `0xF2A9` | `Han inequality (averages)` | `(1/C(n,k)) sum_(card S=k) H(X_S)/k is nonincreasing in k` |
+| `0xF2AA` | `Kelly growth for fair odds` | `optimal doubling rate with m-for-1 odds on n outcomes with bets b_i = p_i: W* = log m - H(p)` |
+| `0xF2AB` | `Entropy of a sum of independent discrete variables` | `H(X+Y) >= max(H(X),H(Y))` |
+
+---
+
+## Part 245 — Statistics: estimators, tests, intervals, regression, time series, Bayesian computation and nonparametrics
+
+### 245.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF2AC` | **Scope of this part** | `descriptive and unbiased estimators, MLE and moment estimators for the standard families, Cramer-Rao and relatives, test statistics and power, confidence intervals, OLS/ridge/lasso/GLM formulas, ARMA/GARCH, MCMC scaling results, bootstrap, KDE and robust statistics.` |
+
+### 245.2 Statistics: estimators, bounds, tests, intervals, regression, Bayesian computation, resampling and nonparametrics
+
+#### 245.2.1 Descriptive statistics and unbiased estimators
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF2AD` | `Sample mean` | `xbar = (1/n) sum x_i; E xbar = mu; Var xbar = sigma**2/n` |
+| `0xF2AE` | `Unbiased sample variance` | `s**2 = (1/(n-1)) sum (x_i-xbar)**2; E s**2 = sigma**2` |
+| `0xF2AF` | `Variance of the sample variance (normal)` | `Var s**2 = 2 sigma**4/(n-1)` |
+| `0xF2B0` | `Variance of the sample variance (general)` | `Var s**2 = (1/n)(mu_4-(n-3)/(n-1) sigma**4)` |
+| `0xF2B1` | `Biased MLE variance` | `(1/n) sum (x_i-xbar)**2 has bias -sigma**2/n and MSE (2n-1) sigma**4/n**2 (normal)` |
+| `0xF2B2` | `Minimum MSE variance estimator (normal)` | `(1/(n+1)) sum (x_i-xbar)**2` |
+| `0xF2B3` | `Bessel correction` | `E sum (x_i-xbar)**2 = (n-1) sigma**2` |
+| `0xF2B4` | `Sample standard deviation bias` | `E s = sigma c4(n), c4 = sqrt(2/(n-1)) Gamma(n/2)/Gamma((n-1)/2)` |
+| `0xF2B5` | `Sample covariance` | `s_xy = (1/(n-1)) sum (x_i-xbar)(y_i-ybar), unbiased` |
+| `0xF2B6` | `Sample correlation` | `r = s_xy/(s_x s_y) = sum (x_i-xbar)(y_i-ybar)/sqrt(sum (x_i-xbar)**2 sum (y_i-ybar)**2)` |
+| `0xF2B7` | `Sample correlation bias` | `E r ~ rho (1-(1-rho**2)/(2n)); Olkin-Pratt unbiased estimator r(1+(1-r**2)/(2(n-3))) approx` |
+| `0xF2B8` | `Density of r (bivariate normal, rho=0)` | `f(r) = Gamma((n-1)/2)/(sqrt(pi) Gamma((n-2)/2)) (1-r**2)**((n-4)/2)` |
+| `0xF2B9` | `t statistic for correlation` | `t = r sqrt(n-2)/sqrt(1-r**2) ~ t(n-2) under rho=0` |
+| `0xF2BA` | `Skewness estimator` | `g1 = m3/m2**(3/2); adjusted G1 = g1 sqrt(n(n-1))/(n-2)` |
+| `0xF2BB` | `Kurtosis estimator` | `g2 = m4/m2**2-3; adjusted G2 = ((n+1) g2+6)(n-1)/((n-2)(n-3))` |
+| `0xF2BC` | `Variance of sample skewness (normal)` | `6 n(n-1)/((n-2)(n+1)(n+3))` |
+| `0xF2BD` | `Variance of sample excess kurtosis (normal)` | `24 n (n-1)**2/((n-3)(n-2)(n+3)(n+5))` |
+| `0xF2BE` | `Jarque-Bera statistic` | `JB = (n/6)(g1**2 + g2**2/4) ~ chi-square(2) asymptotically` |
+| `0xF2BF` | `Median and quartiles` | `sample median is the middle order statistic; R type-7 quantile at h=(n-1)p+1 interpolates linearly` |
+| `0xF2C0` | `Interquartile range of a normal` | `1.349 sigma; MAD = 0.6745 sigma (MAD = median abs deviation); sigma_hat = 1.4826 MAD` |
+| `0xF2C1` | `Mean absolute deviation (normal)` | `sigma sqrt(2/pi) = 0.7979 sigma` |
+| `0xF2C2` | `Pooled variance` | `s_p**2 = ((n1-1) s1**2+(n2-1) s2**2)/(n1+n2-2)` |
+| `0xF2C3` | `Welford online update` | `mean_n = mean_(n-1)+(x_n-mean_(n-1))/n; M2_n = M2_(n-1)+(x_n-mean_(n-1))(x_n-mean_n)` |
+| `0xF2C4` | `Standard error of the mean` | `s/sqrt(n)` |
+| `0xF2C5` | `Standard error of a proportion` | `sqrt(p(1-p)/n)` |
+| `0xF2C6` | `Standard error of difference of means` | `sqrt(s1**2/n1+s2**2/n2)` |
+| `0xF2C7` | `Welch-Satterthwaite degrees of freedom` | `nu = (s1**2/n1+s2**2/n2)**2/((s1**2/n1)**2/(n1-1)+(s2**2/n2)**2/(n2-1))` |
+| `0xF2C8` | `Weighted mean and variance` | `mu_w = sum w_i x_i/sum w_i; effective sample size (sum w)**2/sum w**2` |
+| `0xF2C9` | `Rao-Blackwell` | `E[T\|S] for sufficient S has no larger MSE than T` |
+| `0xF2CA` | `Lehmann-Scheffe` | `an unbiased estimator that is a function of a complete sufficient statistic is the unique UMVUE` |
+| `0xF2CB` | `Neyman-Fisher factorisation` | `S sufficient iff f(x;theta) = g(S(x),theta) h(x)` |
+| `0xF2CC` | `Basu theorem` | `a complete sufficient statistic is independent of every ancillary statistic` |
+| `0xF2CD` | `Completeness of exponential families` | `full-rank exponential family natural statistic is complete` |
+| `0xF2CE` | `Cramer-Rao multiparameter` | `Cov(T) >= D I(theta)**(-1) D**T with D = dE T/d theta` |
+| `0xF2CF` | `Bhattacharyya bounds` | `Var(T) >= b**T B**(-1) b with higher derivatives of the likelihood; improves Cramer-Rao` |
+| `0xF2D0` | `Chapman-Robbins bound` | `Var(T) >= sup_h (E_(theta+h)T-E_theta T)**2/chi2(P_(theta+h)\|\|P_theta); needs no regularity` |
+| `0xF2D1` | `Efficiency` | `e(T) = (1/I(theta))/Var T <= 1` |
+| `0xF2D2` | `Exponential family efficiency` | `the MLE of the mean parameter is efficient` |
+| `0xF2D3` | `Asymptotic MLE` | `sqrt(n)(theta_hat-theta) => N(0,I(theta)**(-1))` |
+| `0xF2D4` | `Observed vs expected information` | `J(theta_hat) = -sum d**2 ln f/d theta**2 at theta_hat; J/n -> I` |
+| `0xF2D5` | `Wald confidence interval` | `theta_hat +- z_(1-a/2)/sqrt(J(theta_hat))` |
+| `0xF2D6` | `Invariance of MLE` | `MLE of g(theta) is g(theta_hat)` |
+| `0xF2D7` | `MLE Bernoulli/binomial` | `p_hat = x/n` |
+| `0xF2D8` | `MLE Poisson` | `lambda_hat = xbar` |
+| `0xF2D9` | `MLE geometric` | `p_hat = 1/xbar (trials)` |
+| `0xF2DA` | `MLE exponential` | `lambda_hat = 1/xbar` |
+| `0xF2DB` | `MLE normal` | `mu_hat=xbar, sigma2_hat=(1/n) sum (x_i-xbar)**2` |
+| `0xF2DC` | `MLE uniform(0,theta)` | `theta_hat = max x_i; E = n theta/(n+1); UMVUE (n+1)/n max x_i` |
+| `0xF2DD` | `MLE uniform(a,b)` | `(min x_i, max x_i)` |
+| `0xF2DE` | `MLE gamma` | `k solves ln k - psi(k) = ln xbar - mean(ln x_i); theta = xbar/k` |
+| `0xF2DF` | `MLE Weibull (shape k)` | `k solves 1/k + mean(ln x) - sum x**k ln x/sum x**k = 0` |
+| `0xF2E0` | `MLE Pareto` | `alpha_hat = n/sum ln(x_i/x_min), xm_hat = min x_i` |
+| `0xF2E1` | `MLE Laplace` | `location = median, scale = mean abs deviation about median` |
+| `0xF2E2` | `MLE multinomial` | `p_hat_i = n_i/n` |
+| `0xF2E3` | `MLE multivariate normal` | `mu_hat = xbar, Sigma_hat = S_n (divisor n)` |
+| `0xF2E4` | `MLE log-normal` | `from mean and variance of ln x_i` |
+| `0xF2E5` | `MLE beta` | `solves psi(a)-psi(a+b) = mean ln x, psi(b)-psi(a+b) = mean ln(1-x)` |
+| `0xF2E6` | `MLE negative binomial (r known)` | `p_hat = r/(r+xbar)` |
+| `0xF2E7` | `MLE Rayleigh` | `sigma2_hat = (1/(2n)) sum x_i**2` |
+| `0xF2E8` | `MLE inverse Gaussian` | `mu_hat = xbar, 1/lambda_hat = mean(1/x_i-1/xbar)` |
+| `0xF2E9` | `MLE von Mises` | `mu_hat = atan2(sum sin, sum cos); I1(k)/I0(k)=Rbar` |
+| `0xF2EA` | `MLE Cauchy` | `no closed form; Fisher information 1/(2 gamma**2) location` |
+| `0xF2EB` | `Method of moments normal` | `same as MLE (mu=xbar, sigma2 = second central moment)` |
+| `0xF2EC` | `Method of moments gamma` | `k_hat = xbar**2/m2, theta_hat = m2/xbar` |
+| `0xF2ED` | `Method of moments beta` | `alpha = xbar(xbar(1-xbar)/m2-1), beta=(1-xbar)(xbar(1-xbar)/m2-1)` |
+| `0xF2EE` | `Method of moments uniform(a,b)` | `a = xbar - sqrt(3 m2), b = xbar+sqrt(3 m2)` |
+| `0xF2EF` | `Method of moments negative binomial` | `r = xbar**2/(s2-xbar), p = xbar/s2` |
+| `0xF2F0` | `Method of moments Weibull` | `solve cv**2 = Gamma(1+2/k)/Gamma(1+1/k)**2-1 for k` |
+| `0xF2F1` | `L-moments` | `lambda_1 = E X, lambda_2 = E(X_(2:2)-X_(1:2))/2, ratios tau_3, tau_4` |
+| `0xF2F2` | `Probability weighted moments` | `beta_r = E[X F(X)**r]` |
+| `0xF2F3` | `Stein unbiased risk estimate (SURE)` | `SURE = -n sigma**2 + norm(y-f(y))**2 + 2 sigma**2 div f(y)` |
+| `0xF2F4` | `Bias-variance decomposition` | `MSE = Var + bias**2` |
+| `0xF2F5` | `Bias-variance for a regression prediction` | `E(y-fhat)**2 = bias**2 + Var(fhat) + sigma**2` |
+| `0xF2F6` | `Cramer-Rao for the normal mean` | `Var >= sigma**2/n, attained by xbar` |
+| `0xF2F7` | `Cramer-Rao for the normal variance` | `Var >= 2 sigma**4/n (MLE); s**2 has 2 sigma**4/(n-1)` |
+| `0xF2F8` | `Location-scale equivariance` | `Pitman estimators minimise risk among equivariant ones` |
+
+#### 245.2.2 Hypothesis tests and test statistics
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF2F9` | `One-sample z test` | `z = (xbar-mu0)/(sigma/sqrt n) ~ N(0,1)` |
+| `0xF2FA` | `One-sample t test` | `t = (xbar-mu0)/(s/sqrt n) ~ t(n-1)` |
+| `0xF2FB` | `Two-sample pooled t test` | `t = (x1bar-x2bar)/(s_p sqrt(1/n1+1/n2)) ~ t(n1+n2-2)` |
+| `0xF2FC` | `Welch t test` | `t = (x1bar-x2bar)/sqrt(s1**2/n1+s2**2/n2), df Welch-Satterthwaite` |
+| `0xF2FD` | `Paired t test` | `t = dbar/(s_d/sqrt n) ~ t(n-1)` |
+| `0xF2FE` | `One-sample variance test` | `(n-1) s**2/sigma0**2 ~ chi-square(n-1)` |
+| `0xF2FF` | `F test for variances` | `F = s1**2/s2**2 ~ F(n1-1,n2-1)` |
+| `0xF300` | `Proportion z test` | `z = (p_hat-p0)/sqrt(p0(1-p0)/n)` |
+| `0xF301` | `Two-proportion z test` | `z = (p1-p2)/sqrt(p(1-p)(1/n1+1/n2)) with pooled p` |
+| `0xF302` | `Chi-square goodness of fit` | `X**2 = sum (O_i-E_i)**2/E_i ~ chi-square(k-1-m)` |
+| `0xF303` | `Chi-square test of independence` | `X**2 = sum (O_ij-E_ij)**2/E_ij, E_ij=r_i c_j/n, df=(r-1)(c-1)` |
+| `0xF304` | `Cramer V` | `V = sqrt(X**2/(n min(r-1,c-1)))` |
+| `0xF305` | `Phi coefficient (2x2)` | `phi = (ad-bc)/sqrt((a+b)(c+d)(a+c)(b+d)); X**2=n phi**2` |
+| `0xF306` | `Yates correction` | `X**2 = sum (abs(O-E)-1/2)**2/E` |
+| `0xF307` | `Fisher exact test` | `P(a) = C(a+b,a) C(c+d,c)/C(n,a+c) (hypergeometric)` |
+| `0xF308` | `McNemar test` | `X**2 = (b-c)**2/(b+c) ~ chi-square(1)` |
+| `0xF309` | `G test (likelihood ratio)` | `G = 2 sum O ln(O/E) ~ chi-square` |
+| `0xF30A` | `Cochran-Mantel-Haenszel` | `X**2 = (sum (a_k-E a_k))**2/sum Var a_k` |
+| `0xF30B` | `Odds ratio` | `OR = ad/(bc); ln OR has standard error sqrt(1/a+1/b+1/c+1/d)` |
+| `0xF30C` | `Relative risk` | `RR = (a/(a+b))/(c/(c+d)); se(ln RR) = sqrt(1/a-1/(a+b)+1/c-1/(c+d))` |
+| `0xF30D` | `One-way ANOVA` | `F = [SSB/(k-1)]/[SSW/(N-k)] ~ F(k-1,N-k)` |
+| `0xF30E` | `ANOVA decomposition` | `SST = SSB+SSW, SSB = sum n_i (ybar_i-ybar)**2` |
+| `0xF30F` | `Two-way ANOVA (balanced, with interaction)` | `SS = SSA+SSB+SSAB+SSE; df = a-1, b-1, (a-1)(b-1), ab(n-1)` |
+| `0xF310` | `Eta squared / omega squared` | `eta2 = SSB/SST; omega2 = (SSB-(k-1) MSW)/(SST+MSW)` |
+| `0xF311` | `Tukey HSD` | `q = (ybar_i-ybar_j)/sqrt(MSW/n) studentised range with k and N-k df` |
+| `0xF312` | `Bonferroni correction` | `reject if p <= alpha/m (controls FWER)` |
+| `0xF313` | `Holm step-down` | `order p_(1)<=...<=p_(m), reject while p_(i) <= alpha/(m-i+1)` |
+| `0xF314` | `Hochberg step-up` | `find largest i with p_(i) <= alpha/(m-i+1), reject 1..i` |
+| `0xF315` | `Sidak correction` | `alpha_per = 1-(1-alpha)**(1/m)` |
+| `0xF316` | `Benjamini-Hochberg` | `reject p_(1..k) with k = max{i: p_(i) <= i alpha/m}; controls FDR <= alpha m0/m under independence/PRDS` |
+| `0xF317` | `Benjamini-Yekutieli` | `use alpha/sum_(i=1..m) (1/i) for arbitrary dependence` |
+| `0xF318` | `Storey q-value` | `pi0 = #{p>lambda}/(m(1-lambda)); q(p)=pi0 m p/#{p_i<=p}` |
+| `0xF319` | `Local false discovery rate` | `fdr(z) = pi0 f0(z)/f(z)` |
+| `0xF31A` | `Fisher combination` | `-2 sum ln p_i ~ chi-square(2k) under the global null` |
+| `0xF31B` | `Stouffer combination` | `sum z_i/sqrt k ~ N(0,1)` |
+| `0xF31C` | `Simes test` | `reject global null if some p_(i) <= i alpha/m` |
+| `0xF31D` | `Wilcoxon signed-rank` | `W+ = sum rank(abs d_i) 1(d_i>0); E = n(n+1)/4, Var = n(n+1)(2n+1)/24` |
+| `0xF31E` | `Mann-Whitney U` | `U = R1 - n1(n1+1)/2; E U = n1 n2/2; Var U = n1 n2 (n1+n2+1)/12` |
+| `0xF31F` | `Mann-Whitney AUC link` | `U/(n1 n2) estimates P(X>Y)+P(X=Y)/2` |
+| `0xF320` | `Kruskal-Wallis` | `H = (12/(N(N+1))) sum R_i**2/n_i - 3(N+1) ~ chi-square(k-1)` |
+| `0xF321` | `Friedman test` | `Q = (12/(b k(k+1))) sum R_j**2 - 3 b (k+1) ~ chi-square(k-1)` |
+| `0xF322` | `Sign test` | `number of positives ~ Bin(n,1/2) under H0` |
+| `0xF323` | `Spearman rank correlation` | `rho_S = 1-6 sum d_i**2/(n(n**2-1)) without ties` |
+| `0xF324` | `Kendall tau` | `tau = (concordant-discordant)/C(n,2); Var under H0 = 2(2n+5)/(9n(n-1))` |
+| `0xF325` | `Kolmogorov-Smirnov statistic` | `D_n = sup abs(F_n-F0); critical value ~ 1.358/sqrt n at 5 percent` |
+| `0xF326` | `Two-sample KS` | `D = sup abs(F_n-G_m); reject if D > c(alpha) sqrt((n+m)/(n m)), c(0.05)=1.358` |
+| `0xF327` | `Anderson-Darling statistic` | `A**2 = -n - (1/n) sum (2i-1)(ln F(x_(i))+ln(1-F(x_(n+1-i))))` |
+| `0xF328` | `Cramer-von Mises statistic` | `W**2 = 1/(12 n) + sum (F(x_(i))-(2i-1)/(2n))**2` |
+| `0xF329` | `Shapiro-Wilk statistic` | `W = (sum a_i x_(i))**2/sum (x_i-xbar)**2, a = m**T V**(-1)/norm(V**(-1) m)` |
+| `0xF32A` | `Lilliefors` | `KS with estimated mean and variance; own critical values` |
+| `0xF32B` | `Likelihood ratio test` | `Lambda = 2(l(theta_hat)-l(theta_0)) => chi-square(dim difference) (Wilks)` |
+| `0xF32C` | `Wald test` | `W = (theta_hat-theta0)**2 I(theta_hat) => chi-square(1)` |
+| `0xF32D` | `Score (Rao) test` | `S = U(theta0)**2/I(theta0) => chi-square(1)` |
+| `0xF32E` | `Neyman-Pearson lemma` | `the likelihood-ratio test f1/f0 > c is most powerful for simple H0 vs H1` |
+| `0xF32F` | `Karlin-Rubin` | `UMP test exists for one-sided hypotheses with monotone likelihood ratio` |
+| `0xF330` | `p-value under H0` | `uniform on (0,1) for continuous test statistics` |
+| `0xF331` | `Power of the one-sided z test` | `1-Phi(z_(1-a)-delta sqrt n/sigma)` |
+| `0xF332` | `Power of the two-sided z test` | `1-Phi(z_(1-a/2)-d)+Phi(-z_(1-a/2)-d), d=delta sqrt n/sigma` |
+| `0xF333` | `Sample size one-sample mean` | `n = ((z_(1-a/2)+z_(1-b)) sigma/delta)**2` |
+| `0xF334` | `Sample size two-sample means` | `n per group = 2 ((z_(1-a/2)+z_(1-b)) sigma/delta)**2` |
+| `0xF335` | `Sample size two proportions` | `n = (z_(1-a/2) sqrt(2 pbar qbar)+z_(1-b) sqrt(p1 q1+p2 q2))**2/(p1-p2)**2` |
+| `0xF336` | `Sample size for a proportion CI` | `n = z**2 p(1-p)/E**2 (worst case p=1/2: n = z**2/(4 E**2))` |
+| `0xF337` | `Cohen d` | `d = (m1-m2)/s_p; Hedges g = d (1-3/(4(n1+n2)-9))` |
+| `0xF338` | `Noncentrality for t tests` | `delta = d sqrt(n/2) (two-sample), d sqrt n (one-sample)` |
+| `0xF339` | `Power of ANOVA` | `noncentral F with lambda = sum n_i (mu_i-mubar)**2/sigma**2` |
+| `0xF33A` | `Cohen f squared` | `f2 = R2/(1-R2)` |
+| `0xF33B` | `Type I/II errors` | `alpha = P(reject\|H0), beta = P(accept\|H1), power = 1-beta` |
+| `0xF33C` | `Permutation test p-value` | `(1+#{T_perm >= T_obs})/(1+B)` |
+
+#### 245.2.3 Confidence intervals
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF33D` | `Normal mean, sigma known` | `xbar +- z_(1-a/2) sigma/sqrt n` |
+| `0xF33E` | `Normal mean, sigma unknown` | `xbar +- t_(1-a/2,n-1) s/sqrt n` |
+| `0xF33F` | `Normal variance` | `((n-1)s**2/chi2_(1-a/2,n-1), (n-1)s**2/chi2_(a/2,n-1))` |
+| `0xF340` | `Difference of means (Welch)` | `(x1bar-x2bar) +- t_(nu,1-a/2) sqrt(s1**2/n1+s2**2/n2)` |
+| `0xF341` | `Ratio of variances` | `(s1**2/(s2**2 F_(1-a/2)), s1**2/(s2**2 F_(a/2))) with F(n1-1,n2-1)` |
+| `0xF342` | `Wald binomial interval` | `p_hat +- z sqrt(p_hat(1-p_hat)/n) (poor coverage for small n or extreme p)` |
+| `0xF343` | `Wilson score interval` | `(p_hat+z**2/(2n) +- z sqrt(p_hat(1-p_hat)/n+z**2/(4n**2)))/(1+z**2/n)` |
+| `0xF344` | `Agresti-Coull interval` | `ptilde +- z sqrt(ptilde(1-ptilde)/ntilde), ntilde=n+z**2, ptilde=(x+z**2/2)/ntilde` |
+| `0xF345` | `Clopper-Pearson (exact) interval` | `lower B(a/2; x, n-x+1), upper B(1-a/2; x+1, n-x) beta quantiles` |
+| `0xF346` | `Jeffreys interval` | `quantiles of Beta(x+1/2, n-x+1/2)` |
+| `0xF347` | `Rule of three` | `zero events in n trials: 95 percent upper bound ~ 3/n` |
+| `0xF348` | `Poisson exact interval` | `lower chi2_(a/2)(2x)/2, upper chi2_(1-a/2)(2(x+1))/2` |
+| `0xF349` | `Poisson rate with exposure t` | `divide the above by t` |
+| `0xF34A` | `Exponential mean interval` | `(2 n xbar/chi2_(1-a/2)(2n), 2 n xbar/chi2_(a/2)(2n))` |
+| `0xF34B` | `Correlation interval (Fisher z)` | `tanh(atanh r +- z_(1-a/2)/sqrt(n-3))` |
+| `0xF34C` | `Pivotal quantity` | `function of data and parameter with parameter-free law: (xbar-mu)/(s/sqrt n)` |
+| `0xF34D` | `Prediction interval for a new normal observation` | `xbar +- t_(1-a/2,n-1) s sqrt(1+1/n)` |
+| `0xF34E` | `Tolerance interval (normal)` | `xbar +- k s with k from noncentral chi-square` |
+| `0xF34F` | `Confidence interval for the median` | `order statistics x_(l), x_(u) with Bin(n,1/2) coverage` |
+| `0xF350` | `Bootstrap percentile interval` | `(theta*_(a/2), theta*_(1-a/2))` |
+| `0xF351` | `Bootstrap BCa interval` | `percentiles alpha1 = Phi(z0+(z0+z_a)/(1-acc(z0+z_a))), acc from jackknife skewness` |
+| `0xF352` | `Bootstrap-t interval` | `theta_hat - t*_(1-a/2) se, theta_hat - t*_(a/2) se` |
+| `0xF353` | `Credible interval` | `central posterior quantiles; HPD interval has shortest length` |
+| `0xF354` | `Confidence band for the cdf (DKW)` | `F_n +- sqrt(ln(2/alpha)/(2n))` |
+| `0xF355` | `Bonferroni simultaneous intervals` | `use alpha/m per interval` |
+| `0xF356` | `Scheffe simultaneous intervals` | `contrasts: +- sqrt((k-1) F_(1-a,k-1,N-k)) se` |
+
+#### 245.2.4 Regression
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF357` | `Ordinary least squares` | `beta_hat = (X**T X)**(-1) X**T y` |
+| `0xF358` | `Gauss-Markov theorem` | `OLS is BLUE under E eps=0, Var eps = sigma**2 I` |
+| `0xF359` | `OLS covariance` | `Var beta_hat = sigma**2 (X**T X)**(-1)` |
+| `0xF35A` | `Residual variance` | `s**2 = RSS/(n-p) unbiased` |
+| `0xF35B` | `Distribution of OLS (normal errors)` | `beta_hat ~ N(beta, sigma**2 (X**T X)**(-1)); RSS/sigma**2 ~ chi-square(n-p), independent` |
+| `0xF35C` | `t statistic for a coefficient` | `t_j = beta_hat_j/(s sqrt((X**T X)**(-1)_jj)) ~ t(n-p)` |
+| `0xF35D` | `Hat matrix` | `H = X (X**T X)**(-1) X**T, symmetric idempotent, trace p` |
+| `0xF35E` | `Leverage` | `h_ii = H_ii in [1/n,1], sum h_ii = p` |
+| `0xF35F` | `Residuals` | `e = (I-H) y; Var e = sigma**2 (I-H)` |
+| `0xF360` | `Internally studentised residual` | `r_i = e_i/(s sqrt(1-h_ii))` |
+| `0xF361` | `Externally studentised residual` | `t_i = e_i/(s_(-i) sqrt(1-h_ii)) ~ t(n-p-1)` |
+| `0xF362` | `Cook distance` | `D_i = (e_i**2/(p s**2)) h_ii/(1-h_ii)**2 = r_i**2 h_ii/(p(1-h_ii))` |
+| `0xF363` | `DFFITS` | `DFFITS_i = t_i sqrt(h_ii/(1-h_ii))` |
+| `0xF364` | `Leave-one-out residual` | `e_i/(1-h_ii) (PRESS residual); PRESS = sum (e_i/(1-h_ii))**2` |
+| `0xF365` | `Sherman-Morrison downdate` | `beta_(-i) = beta_hat - (X**T X)**(-1) x_i e_i/(1-h_ii)` |
+| `0xF366` | `R squared` | `R2 = 1-RSS/TSS = ESS/TSS` |
+| `0xF367` | `Adjusted R squared` | `1-(1-R2)(n-1)/(n-p)` |
+| `0xF368` | `F statistic for regression` | `F = (R2/(p-1))/((1-R2)/(n-p)) ~ F(p-1,n-p)` |
+| `0xF369` | `General linear F test` | `F = ((RSS_0-RSS_1)/q)/(RSS_1/(n-p))` |
+| `0xF36A` | `Partial correlation` | `r_xy.z = (r_xy-r_xz r_yz)/sqrt((1-r_xz**2)(1-r_yz**2))` |
+| `0xF36B` | `Variance inflation factor` | `VIF_j = 1/(1-R_j**2)` |
+| `0xF36C` | `Mallows Cp` | `Cp = RSS_p/s_full**2-n+2p` |
+| `0xF36D` | `AIC` | `-2 l+2k` |
+| `0xF36E` | `AICc` | `AIC+2k(k+1)/(n-k-1)` |
+| `0xF36F` | `BIC` | `-2 l+k ln n` |
+| `0xF370` | `Generalised cross-validation` | `GCV = n RSS/(n-tr H)**2` |
+| `0xF371` | `Ridge regression` | `beta = (X**T X+lambda I)**(-1) X**T y` |
+| `0xF372` | `Ridge via SVD` | `shrinks the i-th component by d_i**2/(d_i**2+lambda)` |
+| `0xF373` | `Ridge degrees of freedom` | `df = sum d_i**2/(d_i**2+lambda)` |
+| `0xF374` | `Ridge bias` | `-lambda (X**T X+lambda I)**(-1) beta` |
+| `0xF375` | `Lasso (orthonormal design)` | `beta_j = sign(z_j)(abs(z_j)-lambda)**+ (soft thresholding)` |
+| `0xF376` | `Lasso KKT` | `X_j**T (y-X beta) = lambda sign(beta_j) for beta_j != 0; abs <= lambda otherwise` |
+| `0xF377` | `Elastic net (orthonormal)` | `beta_j = soft(z_j,lambda1)/(1+lambda2)` |
+| `0xF378` | `Lasso degrees of freedom` | `df = E[number of nonzero coefficients] (Zou-Hastie-Tibshirani)` |
+| `0xF379` | `lambda_max for the lasso` | `lambda_max = max_j abs(X_j**T y)/n (all coefficients zero above this)` |
+| `0xF37A` | `Hard thresholding` | `beta_j = z_j 1(abs(z_j)>lambda)` |
+| `0xF37B` | `Universal threshold` | `sigma sqrt(2 ln p) (Donoho-Johnstone)` |
+| `0xF37C` | `Principal component regression` | `regress on top-k principal components; shrinkage 1 for kept, 0 for dropped` |
+| `0xF37D` | `Generalised least squares` | `beta = (X**T Omega**(-1) X)**(-1) X**T Omega**(-1) y` |
+| `0xF37E` | `Newey-West HAC` | `S = Gamma_0+sum_(l=1..L) (1-l/(L+1))(Gamma_l+Gamma_l**T)` |
+| `0xF37F` | `Durbin-Watson` | `d = sum (e_t-e_(t-1))**2/sum e_t**2 ~ 2(1-r1)` |
+| `0xF380` | `Breusch-Pagan` | `LM = n R2 of e**2 on regressors ~ chi-square` |
+| `0xF381` | `White test` | `regress e**2 on regressors, squares and cross products` |
+| `0xF382` | `Frisch-Waugh-Lovell` | `coefficient on X1 in the full model equals that from regressing residualised y on residualised X1` |
+| `0xF383` | `Omitted variable bias` | `E beta_1 = beta_1+(X1**T X1)**(-1) X1**T X2 beta_2` |
+| `0xF384` | `Instrumental variables (2SLS)` | `beta = (X**T P_Z X)**(-1) X**T P_Z y with P_Z=Z(Z**T Z)**(-1) Z**T` |
+| `0xF385` | `IV estimator (just identified)` | `beta = (Z**T X)**(-1) Z**T y` |
+| `0xF386` | `Hausman test` | `H = (b_IV-b_OLS)**T [Var b_IV-Var b_OLS]**(-1) (b_IV-b_OLS) ~ chi-square` |
+| `0xF387` | `Fixed-effects (within) estimator` | `OLS on demeaned data` |
+| `0xF388` | `First-difference estimator` | `OLS on Delta y, Delta X` |
+| `0xF389` | `Random-effects GLS` | `quasi-demeaning with theta = 1-sqrt(sigma_e**2/(sigma_e**2+T sigma_u**2))` |
+| `0xF38A` | `Polynomial regression` | `design with columns 1,x,...,x**d; orthogonal polynomials reduce collinearity` |
+| `0xF38B` | `Local linear regression` | `solve weighted LS with kernel weights K((x_i-x)/h)` |
+| `0xF38C` | `Nadaraya-Watson` | `m(x) = sum K((x-x_i)/h) y_i/sum K((x-x_i)/h)` |
+| `0xF38D` | `Smoothing spline` | `minimise sum (y_i-f(x_i))**2+lambda integral f''**2; hat matrix S_lambda` |
+| `0xF38E` | `Logistic regression` | `P(y=1\|x) = 1/(1+e**(-x**T beta)); log-likelihood sum y x**T b - ln(1+e**(x**T b))` |
+| `0xF38F` | `Logistic regression gradient` | `X**T (y-p)` |
+| `0xF390` | `IRLS (Fisher scoring)` | `beta_new = (X**T W X)**(-1) X**T W z, W=diag(p(1-p)), z = X beta+W**(-1)(y-p)` |
+| `0xF391` | `Logistic odds ratio` | `exp(beta_j) is the multiplicative change in odds per unit x_j` |
+| `0xF392` | `Poisson regression` | `E y = exp(x**T beta); score X**T (y-mu); information X**T diag(mu) X` |
+| `0xF393` | `GLM deviance` | `D = 2 sum (l_sat - l_fit); for Poisson 2 sum (y ln(y/mu)-(y-mu))` |
+| `0xF394` | `GLM Pearson statistic` | `X**2 = sum (y-mu)**2/V(mu)` |
+| `0xF395` | `Binomial deviance` | `2 sum (y ln(y/(n p))+(n-y) ln((n-y)/(n(1-p))))` |
+| `0xF396` | `Gaussian deviance` | `RSS` |
+| `0xF397` | `Gamma deviance` | `2 sum (-ln(y/mu)+(y-mu)/mu)` |
+| `0xF398` | `Dispersion estimate` | `phi_hat = X**2/(n-p)` |
+| `0xF399` | `Hosmer-Lemeshow` | `chi-square with g-2 df on grouped predicted probabilities` |
+| `0xF39A` | `McFadden pseudo R2` | `1-l(model)/l(null)` |
+| `0xF39B` | `Nagelkerke R2` | `(1-(L0/L)**(2/n))/(1-L0**(2/n))` |
+| `0xF39C` | `Probit regression` | `P(y=1\|x) = Phi(x**T beta)` |
+| `0xF39D` | `Multinomial logit` | `P(y=k\|x)=e**(x**T b_k)/sum_j e**(x**T b_j)` |
+| `0xF39E` | `Ordinal logit (proportional odds)` | `logit P(y<=k) = theta_k - x**T beta` |
+| `0xF39F` | `Tobit model` | `y* = x**T b+eps, y = max(0,y*); likelihood mixes Phi and phi terms` |
+| `0xF3A0` | `Heckman selection` | `E[y\|selected] = x**T b+rho sigma lambda(z**T g), lambda = phi/Phi inverse Mills ratio` |
+
+#### 245.2.5 Time series
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF3A1` | `AR(1)` | `X_t = phi X_(t-1) + e_t: autocovariance gamma(h) = sigma**2 phi**abs(h)/(1-phi**2)` |
+| `0xF3A2` | `AR(1) stationary variance` | `sigma**2/(1-phi**2), abs(phi)<1` |
+| `0xF3A3` | `AR(1) spectral density` | `f(w) = sigma**2/(2 pi (1-2 phi cos w+phi**2))` |
+| `0xF3A4` | `AR(1) partial autocorrelation` | `alpha(1)=phi, alpha(h)=0 for h>=2` |
+| `0xF3A5` | `AR(p) Yule-Walker` | `Gamma_p phi = gamma_p, sigma**2 = gamma(0)-phi**T gamma_p` |
+| `0xF3A6` | `AR(p) stationarity` | `roots of 1-phi_1 z-...-phi_p z**p outside the unit circle` |
+| `0xF3A7` | `AR(2) autocorrelation` | `rho(1)=phi1/(1-phi2); rho(h)=phi1 rho(h-1)+phi2 rho(h-2)` |
+| `0xF3A8` | `AR(2) stationarity region` | `phi1+phi2<1, phi2-phi1<1, abs(phi2)<1` |
+| `0xF3A9` | `MA(1)` | `X_t = e_t+theta e_(t-1): gamma(0)=sigma**2(1+theta**2), gamma(1)=sigma**2 theta, rho(1)=theta/(1+theta**2)` |
+| `0xF3AA` | `MA(1) invertibility and bound` | `abs(theta)<1; abs(rho(1)) <= 1/2` |
+| `0xF3AB` | `MA(q) autocovariance` | `gamma(h) = sigma**2 sum_(j=0..q-h) theta_j theta_(j+h), zero for h>q` |
+| `0xF3AC` | `MA(1) spectral density` | `f(w) = sigma**2(1+2 theta cos w+theta**2)/(2 pi)` |
+| `0xF3AD` | `ARMA(p,q) spectral density` | `f(w) = sigma**2 abs(theta(e**(-iw)))**2/(2 pi abs(phi(e**(-iw)))**2)` |
+| `0xF3AE` | `ARMA causality and invertibility` | `AR roots and MA roots outside the unit circle` |
+| `0xF3AF` | `ARMA(1,1) autocorrelation` | `rho(1) = (1+phi theta)(phi+theta)/(1+2 phi theta+theta**2), rho(h)=phi rho(h-1) for h>=2` |
+| `0xF3B0` | `Wold decomposition` | `X_t = sum psi_j e_(t-j) + deterministic, sum psi_j**2<inf` |
+| `0xF3B1` | `Autocorrelation function` | `rho(h)=gamma(h)/gamma(0)` |
+| `0xF3B2` | `Sample autocorrelation` | `r(h) = sum (x_t-xbar)(x_(t+h)-xbar)/sum (x_t-xbar)**2` |
+| `0xF3B3` | `Bartlett bands` | `r(h) approx N(0,1/n) for white noise: bands +- 1.96/sqrt n` |
+| `0xF3B4` | `Ljung-Box statistic` | `Q = n(n+2) sum_(h=1..m) r(h)**2/(n-h) ~ chi-square(m-p-q)` |
+| `0xF3B5` | `Box-Pierce statistic` | `Q = n sum r(h)**2` |
+| `0xF3B6` | `Durbin-Levinson recursion` | `phi_(n,n) = (gamma(n)-sum_(k<n) phi_(n-1,k) gamma(n-k))/v_(n-1), v_n = v_(n-1)(1-phi_(n,n)**2)` |
+| `0xF3B7` | `Innovations algorithm` | `theta_(n,n-k) = (gamma(n-k)-sum_(j<k) theta_(k,k-j) theta_(n,n-j) v_j)/v_k` |
+| `0xF3B8` | `Random walk` | `X_t=X_(t-1)+e_t: Var X_t = t sigma**2, nonstationary` |
+| `0xF3B9` | `ARIMA(p,d,q)` | `(1-B)**d X_t is ARMA(p,q)` |
+| `0xF3BA` | `ARIMA(0,1,1) and exponential smoothing` | `with MA coefficient -a (0<a<1) the one-step forecast is (1-a) sum_(j>=0) a**j x_(t-j), i.e. simple exponential smoothing with alpha=1-a` |
+| `0xF3BB` | `Simple exponential smoothing` | `l_t = alpha x_t+(1-alpha) l_(t-1)` |
+| `0xF3BC` | `Holt linear trend` | `l_t = alpha x_t+(1-alpha)(l_(t-1)+b_(t-1)); b_t = beta(l_t-l_(t-1))+(1-beta) b_(t-1)` |
+| `0xF3BD` | `Holt-Winters additive` | `adds seasonal s_t = gamma(x_t-l_t)+(1-gamma) s_(t-m)` |
+| `0xF3BE` | `Dickey-Fuller test` | `regress Delta x_t on x_(t-1); statistic t = (rho_hat-1)/se; unit-root nonstandard law` |
+| `0xF3BF` | `Cointegration (Engle-Granger)` | `residual of regressing I(1) series is I(0) if cointegrated` |
+| `0xF3C0` | `Johansen trace statistic` | `-T sum ln(1-lambda_i) over the smallest eigenvalues` |
+| `0xF3C1` | `Vector autoregression` | `y_t = c+A_1 y_(t-1)+...+A_p y_(t-p)+e_t; stable iff det(I-sum A_i z**i) != 0 for abs z<=1` |
+| `0xF3C2` | `VAR(1) stationary covariance` | `vec Gamma_0 = (I-A kron A)**(-1) vec Sigma` |
+| `0xF3C3` | `Granger causality` | `F test of the lagged cross terms in the VAR equation` |
+| `0xF3C4` | `ARCH(1)` | `e_t = sigma_t z_t, sigma_t**2 = a0+a1 e_(t-1)**2; variance a0/(1-a1); kurtosis 3(1-a1**2)/(1-3 a1**2) for 3 a1**2<1` |
+| `0xF3C5` | `GARCH(1,1)` | `sigma_t**2 = w+a e_(t-1)**2+b sigma_(t-1)**2` |
+| `0xF3C6` | `GARCH(1,1) unconditional variance` | `w/(1-a-b) for a+b<1` |
+| `0xF3C7` | `GARCH(1,1) kurtosis` | `3(1-(a+b)**2)/(1-(a+b)**2-2 a**2) when finite (normal innovations)` |
+| `0xF3C8` | `GARCH(1,1) squared residual ARMA form` | `e_t**2 is ARMA(1,1) with AR coefficient a+b` |
+| `0xF3C9` | `IGARCH / RiskMetrics` | `a+b=1, w=0: EWMA sigma_t**2 = (1-lambda) e_(t-1)**2+lambda sigma_(t-1)**2` |
+| `0xF3CA` | `GARCH h-step variance forecast` | `sigma**2+(a+b)**(h-1)(sigma_(t+1)**2-sigma**2)` |
+| `0xF3CB` | `GJR-GARCH` | `adds gamma e_(t-1)**2 1(e_(t-1)<0)` |
+| `0xF3CC` | `EGARCH` | `ln sigma_t**2 = w+b ln sigma_(t-1)**2+a(abs(z)-E abs z)+g z` |
+| `0xF3CD` | `Stochastic volatility (log-AR)` | `ln sigma_t**2 = mu+phi(ln sigma_(t-1)**2-mu)+eta eta_t` |
+| `0xF3CE` | `State-space (linear Gaussian)` | `x_t = F x_(t-1)+w_t, y_t = H x_t+v_t` |
+| `0xF3CF` | `Periodogram` | `I(w_k) = (1/n) abs(sum x_t e**(-i w_k t))**2; E I ~ 2 pi f(w)` |
+| `0xF3D0` | `Spectral density` | `f(w)=(1/2 pi) sum gamma(h) e**(-i h w)` |
+| `0xF3D1` | `Spectral representation` | `gamma(h) = integral(-pi..pi) e**(i h w) f(w) dw` |
+| `0xF3D2` | `White noise spectrum` | `f(w) = sigma**2/(2 pi)` |
+| `0xF3D3` | `Fisher g test` | `max periodogram ordinate/sum tests for a hidden periodicity` |
+| `0xF3D4` | `Whittle likelihood` | `-sum_k (ln f(w_k)+I(w_k)/f(w_k))` |
+| `0xF3D5` | `Long memory ARFIMA(0,d,0)` | `autocorrelation rho(h) ~ C h**(2d-1); spectral density ~ w**(-2d)` |
+| `0xF3D6` | `ARFIMA(0,d,0) autocorrelation` | `rho(h)=Gamma(h+d)Gamma(1-d)/(Gamma(h-d+1)Gamma(d))` |
+| `0xF3D7` | `Hurst exponent of ARFIMA(0,d,0)` | `H = d+1/2` |
+| `0xF3D8` | `Cross-correlation` | `rho_xy(h) = gamma_xy(h)/sqrt(gamma_x(0) gamma_y(0))` |
+| `0xF3D9` | `Coherence` | `C(w)**2 = abs(f_xy(w))**2/(f_x(w) f_y(w))` |
+| `0xF3DA` | `Partial autocorrelation` | `alpha(h) = last coefficient phi_(h,h) of the best linear predictor` |
+| `0xF3DB` | `Forecast error variance of AR(1)` | `sigma**2(1-phi**(2h))/(1-phi**2)` |
+| `0xF3DC` | `AR(1) h-step forecast` | `phi**h x_t` |
+
+#### 245.2.6 Bayesian computation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF3DD` | `Laplace approximation` | `integral e**(n h(theta)) dtheta ~ e**(n h(theta_0)) (2 pi/n)**(k/2) det(-H)**(-1/2)` |
+| `0xF3DE` | `Bayesian information criterion` | `BIC = -2 ln L + k ln n ~ -2 ln p(y)` |
+| `0xF3DF` | `DIC` | `D(theta_bar)+2 p_D, p_D = Dbar-D(theta_bar)` |
+| `0xF3E0` | `WAIC` | `-2(lppd-p_WAIC), p_WAIC = sum Var_post(ln p(y_i\|theta))` |
+| `0xF3E1` | `LOO-CV via PSIS` | `elpd_loo = sum ln sum w_s p(y_i\|theta_s) with Pareto-smoothed importance weights` |
+| `0xF3E2` | `Bayes factor` | `BF_12 = p(y\|M1)/p(y\|M2); posterior odds = BF x prior odds` |
+| `0xF3E3` | `Savage-Dickey density ratio` | `BF_01 = p(theta0\|y)/p(theta0) for nested models` |
+| `0xF3E4` | `Marginal likelihood (conjugate normal)` | `y ~ N(m0 1, sigma**2 I+tau**2 1 1**T)` |
+| `0xF3E5` | `Posterior predictive` | `p(y_new\|y) = integral p(y_new\|theta) p(theta\|y) dtheta` |
+| `0xF3E6` | `Credible region` | `posterior mass 1-alpha; HPD region = {theta: p(theta\|y) >= c}` |
+| `0xF3E7` | `Metropolis-Hastings acceptance` | `a = min(1, pi(y) q(x\|y)/(pi(x) q(y\|x)))` |
+| `0xF3E8` | `Metropolis (symmetric proposal)` | `a = min(1, pi(y)/pi(x))` |
+| `0xF3E9` | `Gibbs sampler` | `sample each coordinate from its full conditional; acceptance 1` |
+| `0xF3EA` | `Random walk Metropolis optimal scaling` | `proposal variance l**2/d with l=2.38; acceptance rate 0.234 as d -> inf (Roberts-Gelman-Gilks)` |
+| `0xF3EB` | `MALA optimal scaling` | `acceptance rate 0.574 with step h ~ d**(-1/3)` |
+| `0xF3EC` | `HMC optimal acceptance` | `about 0.651 with step size h ~ d**(-1/4)` |
+| `0xF3ED` | `HMC acceptance` | `min(1, exp(H(q,p)-H(q',p'))) with H = U(q)+norm(p)**2/2` |
+| `0xF3EE` | `Leapfrog properties` | `symplectic, volume-preserving, reversible; energy error O(h**2)` |
+| `0xF3EF` | `Slice sampling` | `sample u~U(0,f(x)), then x uniformly from {x: f(x)>u}` |
+| `0xF3F0` | `Importance sampling estimator` | `(1/N) sum w_i f(x_i), w=p/q, x_i~q` |
+| `0xF3F1` | `Self-normalised importance sampling` | `sum w_i f(x_i)/sum w_i; bias O(1/N)` |
+| `0xF3F2` | `Optimal importance density` | `q* proportional to abs(f(x)) p(x); variance (E abs f)**2-(E f)**2 over N` |
+| `0xF3F3` | `Importance sampling variance` | `(1/N) Var_q(w f)` |
+| `0xF3F4` | `Effective sample size (weights)` | `ESS = (sum w)**2/sum w**2` |
+| `0xF3F5` | `Rejection sampling` | `accept x~q with probability p(x)/(M q(x)); acceptance rate 1/M` |
+| `0xF3F6` | `Autocorrelation ESS (MCMC)` | `ESS = N/(1+2 sum_(k>=1) rho_k)` |
+| `0xF3F7` | `MCMC asymptotic variance` | `sigma**2_as = Var f (1+2 sum rho_k)` |
+| `0xF3F8` | `MCMC standard error` | `sqrt(sigma**2_as/N)` |
+| `0xF3F9` | `Gelman-Rubin R-hat` | `R = sqrt(((n-1)/n W+B/n)/W) with within W and between B chain variances` |
+| `0xF3FA` | `Geweke diagnostic` | `z = (mean_A-mean_B)/sqrt(S_A/n_A+S_B/n_B)` |
+| `0xF3FB` | `Sequential Monte Carlo weights` | `w_t proportional to w_(t-1) p(y_t\|x_t) p(x_t\|x_(t-1))/q(x_t\|x_(t-1),y_t)` |
+| `0xF3FC` | `Bootstrap particle filter` | `proposal = transition, weight = p(y_t\|x_t)` |
+| `0xF3FD` | `SMC marginal likelihood estimate` | `prod_t (1/N) sum_i w_t**i, unbiased` |
+| `0xF3FE` | `Particle filter degeneracy` | `ESS < N/2 triggers resampling` |
+| `0xF3FF` | `Systematic resampling` | `u_i = (U+i-1)/N, invert the cumulative weights` |
+| `0xF400` | `Annealed importance sampling` | `weights prod_k f_k(x_(k-1))/f_(k-1)(x_(k-1)) along a temperature ladder` |
+| `0xF401` | `Mean-field coordinate update` | `ln q_j(theta_j) = E_(-j) ln p(y,theta) + const` |
+| `0xF402` | `Reparameterisation gradient` | `grad_phi E_q[f(z)] = E_eps[grad f(g(eps,phi)) grad_phi g]` |
+| `0xF403` | `Score-function gradient` | `grad_phi E_q f = E_q[f grad_phi ln q]` |
+| `0xF404` | `EM algorithm` | `E-step Q(theta\|theta_t) = E_(z\|y,theta_t) ln p(y,z\|theta); M-step maximise` |
+| `0xF405` | `EM monotonicity` | `ln p(y\|theta_(t+1)) >= ln p(y\|theta_t)` |
+| `0xF406` | `EM for Gaussian mixture` | `responsibilities r_ik = pi_k N(x_i\|mu_k,S_k)/sum_j pi_j N(x_i\|mu_j,S_j); pi_k=N_k/N, mu_k = sum r_ik x_i/N_k` |
+
+#### 245.2.7 Resampling and nonparametrics
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF407` | `Bootstrap standard error` | `se_B = sqrt((1/(B-1)) sum (theta*_b-theta*bar)**2)` |
+| `0xF408` | `Bootstrap bias estimate` | `bias_B = theta*bar - theta_hat` |
+| `0xF409` | `Bootstrap expected sample content` | `a bootstrap sample omits an observation with probability (1-1/n)**n -> 1/e = 0.368` |
+| `0xF40A` | `Bootstrap sample distinct count` | `expected distinct fraction 1-(1-1/n)**n -> 0.632` |
+| `0xF40B` | `.632 estimator` | `Err = 0.368 err_train+0.632 err_oob` |
+| `0xF40C` | `Jackknife estimate` | `theta_(i) delete-one estimates; bias_J = (n-1)(theta_dot-theta_hat); se_J = sqrt((n-1)/n sum (theta_(i)-theta_dot)**2)` |
+| `0xF40D` | `Jackknife bias corrected` | `theta_J = n theta_hat-(n-1) theta_dot` |
+| `0xF40E` | `Jackknife pseudo-values` | `theta~_i = n theta_hat-(n-1) theta_(i)` |
+| `0xF40F` | `Infinitesimal jackknife / influence function` | `IF(x;T,F) = lim_(e->0) (T((1-e)F+e delta_x)-T(F))/e` |
+| `0xF410` | `Influence function of the mean` | `IF(x) = x-mu` |
+| `0xF411` | `Influence function of the variance` | `IF(x) = (x-mu)**2-sigma**2` |
+| `0xF412` | `Influence function of the median` | `IF(x) = sign(x-m)/(2 f(m))` |
+| `0xF413` | `Asymptotic variance via IF` | `Var = E[IF**2]` |
+| `0xF414` | `Breakdown point` | `mean 0, median 1/2, trimmed mean alpha, MAD 1/2` |
+| `0xF415` | `Huber efficiency` | `k=1.345 gives 95 percent efficiency at the normal` |
+| `0xF416` | `Tukey biweight` | `psi(u) = u(1-(u/c)**2)**2 for abs(u)<=c, c=4.685 (95 percent efficiency)` |
+| `0xF417` | `Hampel estimator` | `redescending psi with three thresholds` |
+| `0xF418` | `M-estimator equation` | `sum psi(x_i-theta)=0; asymptotic variance E psi**2/(E psi')**2` |
+| `0xF419` | `Trimmed mean` | `average after discarding fraction alpha from each tail` |
+| `0xF41A` | `Winsorised mean` | `replace the alpha tails by the nearest retained values` |
+| `0xF41B` | `Hodges-Lehmann estimator` | `median of Walsh averages (x_i+x_j)/2; efficiency 3/pi=0.955 at the normal` |
+| `0xF41C` | `Asymptotic relative efficiency median vs mean (normal)` | `2/pi = 0.637` |
+| `0xF41D` | `Pitman efficiency Wilcoxon vs t (normal)` | `3/pi = 0.955; at least 0.864 for any distribution` |
+| `0xF41E` | `Sen-Theil slope` | `median of pairwise slopes (y_j-y_i)/(x_j-x_i)` |
+| `0xF41F` | `KDE bias and variance` | `bias ~ (h**2/2) mu_2(K) f''(x); Var ~ f(x) R(K)/(n h), R(K)=integral K**2` |
+| `0xF420` | `AMISE of KDE` | `(1/4) h**4 mu_2(K)**2 R(f'')+R(K)/(n h)` |
+| `0xF421` | `Optimal KDE bandwidth` | `h* = (R(K)/(mu_2(K)**2 R(f'') n))**(1/5); AMISE ~ n**(-4/5)` |
+| `0xF422` | `Silverman rule of thumb` | `h = 0.9 min(s, IQR/1.34) n**(-1/5)` |
+| `0xF423` | `Scott rule (normal reference)` | `h = 1.06 s n**(-1/5) (Gaussian kernel)` |
+| `0xF424` | `Normal reference bandwidth (derivation)` | `h = (4/(3n))**(1/5) s` |
+| `0xF425` | `Histogram optimal bin width (Scott)` | `h = 3.49 s n**(-1/3)` |
+| `0xF426` | `Freedman-Diaconis rule` | `h = 2 IQR n**(-1/3)` |
+| `0xF427` | `Sturges rule` | `number of bins k = 1+log2 n` |
+| `0xF428` | `Epanechnikov kernel` | `K(u) = (3/4)(1-u**2) on abs(u)<=1; optimal AMISE kernel, efficiency 1` |
+| `0xF429` | `Kernel efficiencies` | `Gaussian 0.951, biweight 0.994, uniform 0.930 relative to Epanechnikov` |
+| `0xF42A` | `Likelihood cross-validation` | `maximise sum ln f_(-i)(x_i)` |
+| `0xF42B` | `Least-squares cross-validation` | `LSCV(h) = integral f_h**2 - (2/n) sum f_(h,-i)(x_i)` |
+| `0xF42C` | `Empirical process` | `G_n = sqrt(n)(F_n-F) => F-Brownian bridge B(F) (Donsker)` |
+| `0xF42D` | `Empirical cdf variance` | `Var F_n(x) = F(x)(1-F(x))/n` |
+| `0xF42E` | `Empirical cdf covariance` | `Cov(F_n(x),F_n(y)) = (F(min(x,y))-F(x)F(y))/n` |
+| `0xF42F` | `DKW inequality (Massart)` | `P(sup abs(F_n-F)>eps) <= 2 exp(-2 n eps**2)` |
+| `0xF430` | `Vapnik-Chervonenkis inequality` | `P(sup_A abs(P_n(A)-P(A))>eps) <= 8 S(A,n) exp(-n eps**2/32)` |
+| `0xF431` | `Kolmogorov distribution mean` | `sqrt(pi/2) ln 2 = 0.8687` |
+| `0xF432` | `Bahadur representation` | `Q_hat_p - Q_p = (p-F_n(Q_p))/f(Q_p) + R_n, R_n=O(n**(-3/4)(ln n)**(3/4)) a.s.` |
+| `0xF433` | `Isotonic regression` | `pool adjacent violators: block averages minimising squared error under monotonicity` |
+| `0xF434` | `Rate for monotone density (Grenander)` | `n**(1/3)(f_hat-f)(x0) => (4 f(x0) abs(f'(x0)))**(1/3) argmax_t (W(t)-t**2)` |
+| `0xF435` | `Minimax rate for smoothness beta` | `n**(-2 beta/(2 beta+d)) for the squared L2 risk` |
+| `0xF436` | `Curse of dimensionality for kernel regression` | `MSE ~ n**(-4/(4+d))` |
+| `0xF437` | `Fano method` | `minimax risk >= s**2 (1-(I+ln 2)/ln M) over a 2s-separated packing of size M` |
+| `0xF438` | `Le Cam two-point method` | `minimax risk >= (delta/2) (1-TV(P0,P1)) for two hypotheses whose parameters are delta-separated in the loss` |
+| `0xF439` | `Assouad lemma` | `over a hypercube of m coordinates with Hamming-separated losses: minimax risk >= (m delta/2) min over neighbouring vertices of (1-TV)` |
+| `0xF43A` | `Local level model` | `y_t = mu_t+v_t, mu_t = mu_(t-1)+w_t: steady-state Kalman filter is simple exponential smoothing with alpha determined by q=sigma_w**2/sigma_v**2` |
+| `0xF43B` | `Wald SPRT boundaries` | `with log likelihood ratio sum Z_i, Z=ln(f1/f0): stop and accept H1 if sum Z >= A=ln((1-b)/a), accept H0 if sum Z <= B=ln(b/(1-a))` |
+| `0xF43C` | `Wald SPRT expected sample size` | `E_0 N ~ ((1-a) B + a A)/E_0[Z] and E_1 N ~ (b B + (1-b) A)/E_1[Z]` |
+| `0xF43D` | `Confidence interval for a quantile` | `P(X_(r) <= Q_p <= X_(s)) = sum_(j=r..s-1) C(n,j) p**j (1-p)**(n-j)` |
+
+---
+
+## Part 246 — Survival analysis, learning theory, experimental design, sampling theory and probability puzzles
+
+### 246.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF43E` | **Scope of this part** | `hazard relations, Kaplan-Meier and log-rank, PAC/VC/Rademacher bounds, calibration and ROC formulas, factorial designs, survey estimators and variances, closed-form combinatorial probability.` |
+
+### 246.2 Survival analysis, machine-learning statistics, design of experiments, sampling theory and combinatorial probability
+
+#### 246.2.1 Survival analysis
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF43F` | `Survival function` | `S(t) = P(T>t) = 1-F(t)` |
+| `0xF440` | `Hazard rate` | `h(t) = f(t)/S(t) = -d ln S/dt` |
+| `0xF441` | `Cumulative hazard` | `H(t) = integral(0..t) h = -ln S(t); S = e**(-H)` |
+| `0xF442` | `Mean via survival` | `E T = integral(0..inf) S(t) dt` |
+| `0xF443` | `Exponential hazard` | `h = lambda constant; S = e**(-lambda t)` |
+| `0xF444` | `Weibull hazard` | `h(t) = (k/lam)(t/lam)**(k-1); S = e**(-(t/lam)**k); H=(t/lam)**k` |
+| `0xF445` | `Gompertz hazard` | `h(t) = b eta e**(b t)` |
+| `0xF446` | `Gompertz-Makeham hazard` | `h(t) = lambda+a e**(b t)` |
+| `0xF447` | `Log-normal hazard` | `h = phi(z)/(t sigma (1-Phi(z))), z=(ln t-mu)/sigma; rises then falls` |
+| `0xF448` | `Log-logistic hazard` | `h = (b/a)(t/a)**(b-1)/(1+(t/a)**b); nonmonotone for b>1` |
+| `0xF449` | `Gamma hazard` | `h(t) = f(t)/Q(k,t/theta); increasing for k>1, tends to 1/theta` |
+| `0xF44A` | `Pareto hazard` | `h(t) = alpha/t` |
+| `0xF44B` | `Rayleigh hazard` | `h(t) = t/sigma**2 (linear)` |
+| `0xF44C` | `Inverse Gaussian hazard` | `rises then falls to lambda/(2 mu**2)` |
+| `0xF44D` | `Bathtub hazard` | `decreasing, flat, then increasing phases (competing Weibull/Gompertz)` |
+| `0xF44E` | `Competing risks` | `h(t) = sum_j h_j(t); S(t) = prod S_j(t) for independent causes` |
+| `0xF44F` | `Cause-specific incidence` | `F_j(t) = integral(0..t) h_j(u) S(u) du` |
+| `0xF450` | `Proportional hazards` | `h(t\|x) = h0(t) e**(x**T beta); S(t\|x) = S0(t)**(e**(x**T beta))` |
+| `0xF451` | `Hazard ratio` | `HR = e**(beta) per unit covariate` |
+| `0xF452` | `Kaplan-Meier estimator` | `S_hat(t) = prod_(t_i<=t) (1-d_i/n_i)` |
+| `0xF453` | `Nelson-Aalen variance` | `sum d_i/n_i**2` |
+| `0xF454` | `Log-log confidence interval for S` | `S_hat**exp(+-z se_loglog) with se_loglog = sqrt(sum d/(n(n-d)))/abs(ln S_hat)` |
+| `0xF455` | `Fleming-Harrington relation` | `S = e**(-H_hat) is close to KM` |
+| `0xF456` | `Median survival` | `smallest t with S_hat(t)<=1/2` |
+| `0xF457` | `Restricted mean survival time` | `RMST(tau) = integral(0..tau) S(t) dt` |
+| `0xF458` | `Log-rank test` | `Z = sum (d_1i-E_1i)/sqrt(sum V_i), E_1i=d_i n_1i/n_i, V_i = d_i (n_1i/n_i)(1-n_1i/n_i)(n_i-d_i)/(n_i-1)` |
+| `0xF459` | `Gehan-Breslow weights` | `weight n_i in the weighted log-rank test` |
+| `0xF45A` | `Fleming-Harrington G(rho,gamma)` | `weights S_hat(t-)**rho (1-S_hat(t-))**gamma` |
+| `0xF45B` | `Schoenfeld sample size` | `events d = 4 (z_(1-a/2)+z_(1-b))**2/(ln HR)**2 for 1:1 allocation` |
+| `0xF45C` | `Right censoring likelihood` | `L = prod f(t_i)**delta_i S(t_i)**(1-delta_i)` |
+| `0xF45D` | `Exponential MLE with censoring` | `lambda_hat = d/sum t_i (events over total exposure)` |
+| `0xF45E` | `Exponential censored variance` | `Var lambda_hat ~ lambda**2/d` |
+| `0xF45F` | `Weibull AFT form` | `ln T = mu + sigma W, W standard minimum extreme value; sigma=1/k` |
+| `0xF460` | `Accelerated failure time` | `S(t\|x) = S0(t e**(-x**T b))` |
+| `0xF461` | `Cox-Snell residuals` | `r_i = H_hat(t_i\|x_i) ~ Exp(1) if the model fits` |
+| `0xF462` | `Martingale residual` | `M_i = delta_i - H_hat(t_i\|x_i)` |
+| `0xF463` | `Schoenfeld residual` | `x_i - weighted mean covariate over the risk set at the event time` |
+| `0xF464` | `Frailty model` | `h(t\|z) = z h0(t); gamma frailty with variance theta: S(t) = (1+theta H0)**(-1/theta)` |
+| `0xF465` | `Cure fraction model` | `S(t) = pi+(1-pi) S_u(t)` |
+| `0xF466` | `Aalen additive hazards` | `h(t\|x) = beta_0(t)+x**T beta(t)` |
+| `0xF467` | `Life table actuarial estimate` | `q_x = d_x/(n_x - c_x/2)` |
+| `0xF468` | `Reliability: parallel system` | `R(t) = 1-prod (1-R_i(t))` |
+| `0xF469` | `Reliability: k-out-of-n (identical)` | `R = sum_(j=k..n) C(n,j) r**j (1-r)**(n-j)` |
+| `0xF46A` | `MTTF of parallel exponential system` | `(1/lambda) sum_(j=1..n) 1/j` |
+| `0xF46B` | `Weibull plot` | `ln(-ln(1-F)) = k ln t - k ln lam` |
+
+#### 246.2.2 Machine-learning statistics and learning theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF46C` | `Bias-variance decomposition (squared loss)` | `E[(y-fhat(x))**2] = (E fhat-f)**2 + Var fhat + sigma**2` |
+| `0xF46D` | `PAC bound (finite class, realisable)` | `n >= (1/eps)(ln card H + ln(1/delta)) ensures error <= eps with prob >= 1-delta` |
+| `0xF46E` | `PAC bound (finite class, agnostic)` | `n >= (1/(2 eps**2))(ln card H + ln(2/delta)) gives uniform deviation <= eps` |
+| `0xF46F` | `Generalisation bound (finite class)` | `R(h) <= Rhat(h) + sqrt((ln card H + ln(1/delta))/(2n))` |
+| `0xF470` | `Occam bound` | `R(h) <= Rhat(h) + sqrt((ln(1/P(h)) + ln(1/delta))/(2n))` |
+| `0xF471` | `VC dimension of halfspaces in R**d` | `d+1` |
+| `0xF472` | `VC dimension of intervals on the line` | `2` |
+| `0xF473` | `VC dimension of axis-aligned rectangles in R**2` | `4` |
+| `0xF474` | `VC dimension of sine classifiers sign(sin(a x))` | `infinite` |
+| `0xF475` | `Sauer-Shelah lemma` | `growth function Pi_H(n) <= sum_(i<=d) C(n,i) <= (e n/d)**d for n>=d` |
+| `0xF476` | `VC generalisation bound` | `R(h) <= Rhat(h) + sqrt((8/n)(d ln(2 e n/d)+ln(4/delta)))` |
+| `0xF477` | `VC sample complexity (realisable)` | `n = O((d ln(1/eps)+ln(1/delta))/eps)` |
+| `0xF478` | `VC sample complexity (agnostic)` | `n = Theta((d+ln(1/delta))/eps**2)` |
+| `0xF479` | `Rademacher complexity` | `R_n(F) = E sup_(f) (1/n) sum sigma_i f(x_i)` |
+| `0xF47A` | `Rademacher generalisation bound` | `R(f) <= Rhat(f) + 2 R_n(F) + sqrt(ln(1/delta)/(2n))` |
+| `0xF47B` | `Massart finite class lemma` | `R_n(F) <= r sqrt(2 ln card F/n) with r = max norm of the vector (f(x_i)) /sqrt n` |
+| `0xF47C` | `Rademacher of linear class (L2 ball)` | `R_n <= B R/sqrt n for norm(w)<=B, norm(x)<=R` |
+| `0xF47D` | `Rademacher of linear class (L1 ball)` | `R_n <= B R_inf sqrt(2 ln(2d)/n)` |
+| `0xF47E` | `Talagrand contraction lemma` | `R_n(phi o F) <= L R_n(F) for L-Lipschitz phi` |
+| `0xF47F` | `Margin bound` | `0-1 risk <= (1/n) sum 1(y f(x)<gamma) + (2/gamma) R_n(F) + sqrt(ln(1/delta)/(2n))` |
+| `0xF480` | `Covering-number bound (Dudley)` | `R_n(F) <= 12 integral(0..inf) sqrt(ln N(eps,F,L2(P_n))/n) d eps` |
+| `0xF481` | `Fat-shattering / pseudo-dimension` | `analogues of VC for real-valued classes` |
+| `0xF482` | `Stability bound (Bousquet-Elisseeff)` | `uniform beta-stability gives R <= Rhat + 2 beta + (4 n beta+M) sqrt(ln(1/delta)/(2n))` |
+| `0xF483` | `PAC-Bayes bound (McAllester)` | `E_Q R <= E_Q Rhat + sqrt((KL(Q\|\|P)+ln(2 sqrt n/delta))/(2n))` |
+| `0xF484` | `PAC-Bayes-kl (Seeger)` | `kl(E_Q Rhat\|\|E_Q R) <= (KL(Q\|\|P)+ln(2 sqrt n/delta))/n` |
+| `0xF485` | `Bias-variance of k-NN` | `variance ~ sigma**2/k, bias ~ (k/n)**(2/d)` |
+| `0xF486` | `Bias-variance of ridge regression` | `bias**2 = lambda**2 beta**T (X**T X+lambda I)**(-2) beta (fixed design)` |
+| `0xF487` | `Double descent peak` | `interpolation threshold at p = n for least squares; test risk blows up as p/n -> 1` |
+| `0xF488` | `Effective rank` | `r_0(Sigma)=tr(Sigma)/norm(Sigma)_op controls benign overfitting` |
+| `0xF489` | `No free lunch` | `averaged over all target functions, every learner has the same off-training-set accuracy` |
+| `0xF48A` | `Cross-validation estimator` | `CV_k = (1/n) sum_i L(y_i, fhat_(-fold(i))(x_i))` |
+| `0xF48B` | `LOO for linear smoothers` | `CV = (1/n) sum ((y_i-fhat_i)/(1-S_ii))**2` |
+| `0xF48C` | `Hoeffding for holdout estimate` | `P(abs(Rhat_test - R) > eps) <= 2 exp(-2 m eps**2)` |
+| `0xF48D` | `Empirical risk minimisation excess risk` | `R(hat h)-R(h*) <= 2 sup abs(Rhat-R)` |
+| `0xF48E` | `Calibration: expected calibration error` | `ECE = sum_b (n_b/n) abs(acc_b - conf_b)` |
+| `0xF48F` | `Brier score` | `BS = (1/n) sum (p_i-y_i)**2; proper scoring rule; decomposes into reliability - resolution + uncertainty` |
+| `0xF490` | `Brier decomposition (Murphy)` | `BS = REL - RES + UNC, UNC = ybar(1-ybar)` |
+| `0xF491` | `Log score (cross-entropy)` | `-(1/n) sum (y ln p+(1-y) ln(1-p)); strictly proper` |
+| `0xF492` | `Proper scoring rule` | `expected score minimised by reporting the true probability` |
+| `0xF493` | `Reliability diagram` | `plot of conditional frequency E[y\|p_hat=p] against p` |
+| `0xF494` | `ROC curve` | `TPR(t) = P(score>t\|y=1) versus FPR(t)=P(score>t\|y=0)` |
+| `0xF495` | `AUC as probability` | `AUC = P(s(X1)>s(X0)) + (1/2) P(s(X1)=s(X0))` |
+| `0xF496` | `AUC Mann-Whitney form` | `AUC = U/(n1 n0) = (sum ranks of positives - n1(n1+1)/2)/(n1 n0)` |
+| `0xF497` | `AUC variance (Hanley-McNeil)` | `Var(AUC) = (A(1-A)+(n1-1)(Q1-A**2)+(n0-1)(Q2-A**2))/(n1 n0), Q1=A/(2-A), Q2=2A**2/(1+A)` |
+| `0xF498` | `AUC for equal-variance binormal` | `AUC = Phi(d'/sqrt 2), d'=(mu1-mu0)/sigma` |
+| `0xF499` | `AUC for exponential scores` | `rates l1,l0 for positive and negative scores: AUC = l0/(l0+l1) when score = Exp` |
+| `0xF49A` | `Gini coefficient from AUC` | `Gini = 2 AUC - 1` |
+| `0xF49B` | `Precision` | `TP/(TP+FP); recall = TP/(TP+FN)` |
+| `0xF49C` | `F1 score` | `2 P R/(P+R) = 2 TP/(2 TP+FP+FN)` |
+| `0xF49D` | `F-beta` | `(1+b**2) P R/(b**2 P+R)` |
+| `0xF49E` | `Matthews correlation` | `MCC = (TP TN-FP FN)/sqrt((TP+FP)(TP+FN)(TN+FP)(TN+FN))` |
+| `0xF49F` | `Cohen kappa` | `kappa = (p_o-p_e)/(1-p_e)` |
+| `0xF4A0` | `Youden index` | `J = sens+spec-1` |
+| `0xF4A1` | `Average precision` | `AP = sum_n (R_n-R_(n-1)) P_n` |
+| `0xF4A2` | `Lift` | `precision at k / base rate` |
+| `0xF4A3` | `Log-loss derivative` | `for sigmoid output p=sigma(z): d/dz (-y ln p-(1-y) ln(1-p)) = p-y` |
+| `0xF4A4` | `Hinge loss` | `max(0,1-y f); subgradient -y 1(y f<1)` |
+| `0xF4A5` | `Exponential loss (AdaBoost)` | `e**(-y f); population minimiser f=(1/2) ln(P(y=1\|x)/P(y=-1\|x))` |
+| `0xF4A6` | `Logistic loss population minimiser` | `f = ln(p/(1-p))` |
+| `0xF4A7` | `AdaBoost weight` | `alpha_t = (1/2) ln((1-err_t)/err_t); training error <= prod 2 sqrt(err_t(1-err_t))` |
+| `0xF4A8` | `Random forest variance` | `Var = rho s**2+(1-rho) s**2/B for B trees with pairwise correlation rho` |
+| `0xF4A9` | `Bagging variance reduction` | `Var(mean of B iid estimators) = s**2/B` |
+| `0xF4AA` | `Out-of-bag fraction` | `each tree omits (1-1/n)**n -> 0.368 of the data` |
+| `0xF4AB` | `Gradient boosting step` | `f_m = f_(m-1)+nu h_m with h_m fitted to negative gradient -dL/df` |
+| `0xF4AC` | `Newton boosting leaf weight` | `w* = -sum g_i/(sum h_i+lambda); gain 1/2 [G_L**2/(H_L+l)+G_R**2/(H_R+l)-G**2/(H+l)]` |
+| `0xF4AD` | `Johnson-Lindenstrauss` | `k = O(ln n/eps**2) dimensions preserve distances within 1+-eps` |
+| `0xF4AE` | `Random projection variance` | `E norm(Rx)**2 = norm(x)**2 for R_ij~N(0,1/k)` |
+| `0xF4AF` | `Mutual information estimator bias` | `plug-in bias ~ (K_x-1)(K_y-1)/(2n) nats (Miller-Madow style)` |
+| `0xF4B0` | `Miller-Madow entropy correction` | `H_hat+(K-1)/(2n)` |
+| `0xF4B1` | `Sample complexity of density estimation (discrete)` | `n = Theta(K/eps**2) for TV error eps over K symbols` |
+| `0xF4B2` | `Differential privacy (Gaussian mechanism)` | `sigma >= Delta_2 sqrt(2 ln(1.25/delta))/eps gives (eps,delta)-DP` |
+| `0xF4B3` | `Laplace mechanism` | `noise Laplace(Delta_1/eps) gives eps-DP` |
+
+#### 246.2.3 Design of experiments
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF4B4` | `Completely randomised design` | `y_ij = mu+tau_i+e_ij, sum tau_i=0` |
+| `0xF4B5` | `Randomised block design` | `y_ij = mu+tau_i+beta_j+e_ij; df error (a-1)(b-1)` |
+| `0xF4B6` | `Latin square` | `y_ijk = mu+a_i+b_j+t_k+e; error df (p-1)(p-2)` |
+| `0xF4B7` | `Main effect in 2**k` | `(ybar at high - ybar at low)` |
+| `0xF4B8` | `Fractional factorial 2**(k-p)` | `resolution = shortest word length in the defining relation` |
+| `0xF4B9` | `Resolution III / IV / V` | `main effects aliased with 2-factor / 2-factor effects aliased with each other / no main-2fi aliasing` |
+| `0xF4BA` | `Plackett-Burman` | `N=4m runs for up to N-1 two-level factors` |
+| `0xF4BB` | `Optimal design criteria` | `D: maximise det(X**T X); A: minimise tr (X**T X)**(-1); E: maximise lambda_min; G: minimise max leverage` |
+| `0xF4BC` | `Kiefer-Wolfowitz equivalence` | `D-optimal iff G-optimal: max_x x**T M(xi)**(-1) x = p` |
+| `0xF4BD` | `Efficiency of a design` | `eff_D = (det M/det M*)**(1/p)` |
+| `0xF4BE` | `Replication variance` | `pure error SS with df sum (n_i-1)` |
+| `0xF4BF` | `Split-plot error structure` | `whole-plot error and subplot error with separate df` |
+| `0xF4C0` | `Fisher information for linear model` | `X**T X/sigma**2` |
+| `0xF4C1` | `Box-Behnken / central composite design` | `CCD axial distance alpha = (2**k)**(1/4) for rotatability` |
+| `0xF4C2` | `Response surface optimum` | `stationary point x_s = -(1/2) B**(-1) b for y = b0+b**T x+x**T B x` |
+| `0xF4C3` | `Canonical analysis` | `eigenvalues of B classify the stationary point (all negative max, all positive min, mixed saddle)` |
+| `0xF4C4` | `Taguchi signal-to-noise (larger-the-better)` | `SN = -10 log10((1/n) sum 1/y_i**2)` |
+| `0xF4C5` | `Taguchi signal-to-noise (smaller-the-better)` | `SN = -10 log10((1/n) sum y_i**2)` |
+| `0xF4C6` | `Blocking efficiency` | `relative efficiency RE = ((b-1) MS_blocks+b(t-1) MSE)/((bt-1) MSE)` |
+| `0xF4C7` | `Power for ANOVA design` | `noncentrality lambda = n sum tau_i**2/sigma**2` |
+| `0xF4C8` | `Bonferroni vs Tukey comparisons` | `Tukey HSD narrower for all pairwise comparisons` |
+| `0xF4C9` | `Crossover design` | `period, sequence and carryover effects; AB/BA design analysed with paired t on period differences` |
+| `0xF4CA` | `A/B test sample size (conversion rates)` | `n per arm = 16 p(1-p)/delta**2 at 80 percent power, 5 percent two-sided` |
+| `0xF4CB` | `Sequential A/B (always valid)` | `mixture SPRT p-value p_n = min over n of 1/Lambda_n with Lambda_n likelihood ratio martingale` |
+| `0xF4CC` | `Ville inequality` | `P(sup_n M_n >= 1/alpha) <= alpha for a nonnegative supermartingale with M_0=1` |
+| `0xF4CD` | `Confidence sequence (Robbins)` | `uniform in n interval from a mixture martingale; width ~ sqrt(ln ln n/n)` |
+| `0xF4CE` | `CUPED variance reduction` | `Var(Y-theta X) = Var Y (1-rho**2) at theta=Cov(X,Y)/Var X` |
+| `0xF4CF` | `Difference in differences` | `tau = (Y_T,post-Y_T,pre)-(Y_C,post-Y_C,pre)` |
+| `0xF4D0` | `Inverse probability weighting` | `ATE = E[Z Y/e(X)-(1-Z) Y/(1-e(X))]` |
+| `0xF4D1` | `Propensity score` | `e(x)=P(Z=1\|X=x); balancing score` |
+| `0xF4D2` | `Regression discontinuity` | `tau = lim_(x downarrow c) E[Y\|x]-lim_(x uparrow c) E[Y\|x]` |
+| `0xF4D3` | `Instrumental variable Wald estimator` | `beta = Cov(Y,Z)/Cov(X,Z) = (E[Y\|Z=1]-E[Y\|Z=0])/(E[X\|Z=1]-E[X\|Z=0])` |
+
+#### 246.2.4 Sampling theory
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF4D4` | `Simple random sample (SRS) variance of the mean` | `Var(ybar) = (1-n/N) S**2/n with S**2 the finite-population variance` |
+| `0xF4D5` | `Finite population correction` | `1-n/N` |
+| `0xF4D6` | `SRS total estimator` | `N ybar; variance N**2 (1-n/N) S**2/n` |
+| `0xF4D7` | `Stratified estimator` | `ybar_st = sum W_h ybar_h; Var = sum W_h**2 (1-f_h) S_h**2/n_h` |
+| `0xF4D8` | `Proportional allocation` | `n_h = n W_h` |
+| `0xF4D9` | `Neyman optimal allocation` | `n_h proportional to W_h S_h (and to N_h S_h/sqrt(c_h) with costs)` |
+| `0xF4DA` | `Design effect` | `deff = Var_design/Var_SRS` |
+| `0xF4DB` | `Cluster sampling design effect` | `deff = 1+(m-1) rho (m cluster size, rho intraclass correlation)` |
+| `0xF4DC` | `Systematic sampling` | `variance depends on intraclass correlation between elements in the same sample` |
+| `0xF4DD` | `Ratio estimator` | `R_hat = ybar/xbar; bias O(1/n); Var ~ (1-f)/(n xbar_pop**2) (S_y**2-2 R S_xy+R**2 S_x**2)` |
+| `0xF4DE` | `Regression estimator` | `ybar_lr = ybar+b(Xbar-xbar), Var ~ (1-f) S_y**2 (1-rho**2)/n` |
+| `0xF4DF` | `Horvitz-Thompson estimator` | `T_hat = sum_(i in s) y_i/pi_i; unbiased` |
+| `0xF4E0` | `Horvitz-Thompson variance` | `sum_i sum_j (pi_ij-pi_i pi_j) (y_i/pi_i)(y_j/pi_j)` |
+| `0xF4E1` | `Sen-Yates-Grundy variance` | `(1/2) sum_(i != j) (pi_i pi_j-pi_ij)(y_i/pi_i-y_j/pi_j)**2` |
+| `0xF4E2` | `Hansen-Hurwitz (with replacement)` | `T_hat = (1/n) sum y_i/p_i` |
+| `0xF4E3` | `Poisson sampling` | `independent inclusion with probabilities pi_i` |
+| `0xF4E4` | `Sampling proportional to size (PPS)` | `inclusion probability n x_i/sum x` |
+| `0xF4E5` | `Two-stage sampling variance` | `(1-f1) S_1**2/n + f1 (1-f2) S_2**2/(n m)` |
+| `0xF4E6` | `Optimal cluster size` | `m_opt = sqrt(c1 (1-rho)/(c2 rho)) (cost c1 per cluster, c2 per element)` |
+| `0xF4E7` | `Sample size for a mean` | `n = n0/(1+n0/N), n0 = (z S/E)**2` |
+| `0xF4E8` | `Sample size for a proportion` | `n0 = z**2 p(1-p)/E**2; finite population n=n0/(1+(n0-1)/N)` |
+| `0xF4E9` | `Non-response weighting` | `weight = 1/(inclusion prob x response prob)` |
+| `0xF4EA` | `Post-stratification` | `weights N_h/n_h on stratum means` |
+| `0xF4EB` | `Raking (iterative proportional fitting)` | `alternately rescale rows and columns to match margins` |
+| `0xF4EC` | `Capture-recapture (Lincoln-Petersen)` | `N_hat = n1 n2/m` |
+| `0xF4ED` | `Chapman estimator` | `N_hat = (n1+1)(n2+1)/(m+1)-1; Var ~ (n1+1)(n2+1)(n1-m)(n2-m)/((m+1)**2 (m+2))` |
+| `0xF4EE` | `Survey margin of error` | `MOE = z sqrt(p(1-p)/n) * sqrt(deff)` |
+| `0xF4EF` | `Effective sample size from deff` | `n_eff = n/deff` |
+| `0xF4F0` | `Kish effective sample size` | `n_eff = (sum w)**2/sum w**2` |
+
+#### 246.2.5 Combinatorial probability puzzles
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF4F1` | `Birthday for N days` | `n ~ 1.1774 sqrt(N) for a 50 percent collision chance` |
+| `0xF4F2` | `Generalised birthday (k-fold match)` | `n ~ (k! N**(k-1) ln 2)**(1/k) for k-fold coincidences` |
+| `0xF4F3` | `Expected number of colliding pairs` | `C(n,2)/N` |
+| `0xF4F4` | `Coupon collector with unequal probabilities` | `E T = integral(0..inf) (1-prod (1-e**(-p_i t))) dt` |
+| `0xF4F5` | `Sultan's dowry asymptotics` | `P_n -> 1/e = 0.3679` |
+| `0xF4F6` | `Buffon-Laplace needle (grid)` | `P(cross a line of the grid a x b, l<=min(a,b)) = (2 l (a+b)-l**2)/(pi a b)` |
+| `0xF4F7` | `Bertrand paradox: random chord (random endpoints)` | `P(chord longer than the triangle side) = 1/3` |
+| `0xF4F8` | `Bertrand paradox: random radius` | `P = 1/2` |
+| `0xF4F9` | `Bertrand paradox: random midpoint` | `P = 1/4` |
+| `0xF4FA` | `Probability that a random integer is squarefree` | `6/pi**2` |
+| `0xF4FB` | `Probability that k random integers are coprime` | `1/zeta(k)` |
+| `0xF4FC` | `Waiting time for pattern (Conway leading numbers)` | `E T = sum over self-overlaps of 2**(length)` |
+| `0xF4FD` | `Waiting for HHH` | `14 tosses` |
+| `0xF4FE` | `Waiting for HTH` | `10 tosses` |
+| `0xF4FF` | `Waiting time for first success` | `geometric: mean 1/p, variance (1-p)/p**2` |
+| `0xF500` | `Expected tosses to get n heads in a row` | `2**(n+1)-2` |
+| `0xF501` | `Number of runs` | `expected number of runs in n tosses of a fair coin is (n+1)/2` |
+| `0xF502` | `Probability of k heads in n fair tosses` | `C(n,k)/2**n` |
+| `0xF503` | `Probability of equalising in 2n tosses` | `C(2n,n)/4**n ~ 1/sqrt(pi n)` |
+| `0xF504` | `St Petersburg paradox` | `payoff 2**k with probability 2**(-k): expectation infinite; with log utility the value is 2 ln 2` |
+| `0xF505` | `Two envelopes` | `switching paradox arises from an improper prior` |
+| `0xF506` | `Kelly vs expected value` | `maximising log wealth gives f* = p-q/b` |
+| `0xF507` | `Prisoners and boxes (100 prisoners)` | `cycle strategy success ~ 1-ln 2 = 0.3069` |
+| `0xF508` | `Occupancy: expected distinct values` | `n(1-(1-1/n)**m)` |
+| `0xF509` | `Poisson approximation to occupancy` | `number of balls in a bin ~ Poisson(m/n)` |
+| `0xF50A` | `Random 2-colouring (probabilistic method)` | `expected monochromatic edges E = m 2**(1-k) for k-uniform hypergraphs` |
+| `0xF50B` | `Erdos lower bound for Ramsey numbers` | `R(k,k) > 2**(k/2) for k>=3` |
+| `0xF50C` | `Random variable on the circle` | `n random points on a circle: probability that all lie in a semicircle = n/2**(n-1)` |
+| `0xF50D` | `Random triangle containing the centre` | `probability 1/4 for three uniform points on a circle` |
+| `0xF50E` | `Probability three random points form an acute triangle (circle)` | `1/4` |
+| `0xF50F` | `Mean distance in unit disc` | `128/(45 pi) = 0.9054` |
+| `0xF510` | `Broken stick (triangle)` | `P(three pieces form a triangle) = 1/4` |
+| `0xF511` | `Broken stick order statistics` | `expected length of the k-th smallest of n pieces of a unit stick = (1/n) sum_(j=1..k) 1/(n-j+1)` |
+| `0xF512` | `Random sum of dice` | `sum of two dice: P(7)=1/6; E=7, Var=35/6` |
+| `0xF513` | `Expected maximum of n dice rolls` | `6 - sum_(k=1..5) (k/6)**n` |
+| `0xF514` | `Expected number of rolls to see all six faces` | `6 H_6 = 14.7` |
+| `0xF515` | `Probability of at least one six in n rolls` | `1-(5/6)**n; n=4 gives 0.5177` |
+| `0xF516` | `De Mere problem` | `24 rolls of two dice to get a double six: 1-(35/36)**24 = 0.4914` |
+| `0xF517` | `Poker hand probabilities` | `royal flush 4/2598960; straight flush (excl. royal) 36/2598960; four of a kind 624/2598960; full house 3744/2598960; flush 5108/2598960` |
+| `0xF518` | `Poker: one pair` | `1098240/2598960 = 0.4226` |
+| `0xF519` | `Number of 5-card hands` | `C(52,5) = 2598960` |
+| `0xF51A` | `Bridge hands` | `C(52,13) = 635013559600` |
+| `0xF51B` | `Lottery 6 of 49` | `jackpot probability 1/C(49,6) = 1/13983816` |
+| `0xF51C` | `Lottery matching exactly k of 6` | `C(6,k) C(43,6-k)/C(49,6)` |
+| `0xF51D` | `Hypergeometric lottery` | `P(match k)= C(K,k) C(N-K,n-k)/C(N,n)` |
+| `0xF51E` | `Simpson paradox example` | `rates 0.8 vs 0.7 in each of two strata can reverse in aggregate` |
+| `0xF51F` | `Sleeping Beauty (thirder)` | `credence in Heads at awakening 1/3 under the thirder rule` |
+| `0xF520` | `Three prisoners` | `P(A pardoned \| B named) = 1/3` |
+| `0xF521` | `Boy-girl paradox` | `P(two girls\| at least one girl born on Tuesday) = 13/27` |
+| `0xF522` | `Gambler's ruin at roulette` | `bankroll b, target t, p=18/38: P(reach t) = (1-(q/p)**b)/(1-(q/p)**t) with q/p=20/18` |
+| `0xF523` | `Expected position of the first ace` | `53/5 = 10.6` |
+| `0xF524` | `Temperature scaling` | `p = softmax(z/T) with T fitted on validation data by minimising the negative log-likelihood; T>1 softens, T<1 sharpens` |
+| `0xF525` | `Effect estimate in a 2**k factorial` | `effect of factor A = (1/(N/2)) (sum of responses at A high - sum at A low), N total runs; Var(effect) = 4 sigma**2/N` |
+| `0xF526` | `Buffon needle (long needle, l>d)` | `P(cross) = (2/pi)(arccos(d/l) + (l/d)(1-sqrt(1-(d/l)**2)))` |
+| `0xF527` | `Longest head run in n fair tosses` | `grows like log2 n (Erdos-Renyi law); expected value ~ log2 n - 2/3 + gamma/ln 2` |
+| `0xF528` | `Series system reliability` | `R(t) = prod_i R_i(t)` |
+| `0xF529` | `Conditional reliability` | `R(t+x\|t) = R(t+x)/R(t)` |
+| `0xF52A` | `Mean distance between two uniform points in the unit square` | `(2+sqrt 2+5 ln(1+sqrt 2))/15 = 0.5214` |
+| `0xF52B` | `Expected number of cards to the first ace` | `(52+1)/(4+1) = 10.6 for a shuffled deck (position of the first ace)` |
+| `0xF52C` | `Monty Hall with n doors` | `after the host opens n-2 goat doors, switching wins with probability (n-1)/n` |
+| `0xF52D` | `Prosecutor fallacy` | `P(guilty\|match) = P(match\|guilty) P(guilty)/P(match); confusing it with P(match\|innocent) is the fallacy` |
+| `0xF52E` | `Waiting time for HH versus HT` | `E T(HH)=6 tosses, E T(HT)=4 tosses for a fair coin` |
+| `0xF52F` | `Conway leading-number formula` | `E T(pattern) = sum over k such that the first k letters equal the last k letters of 2**k` |
+| `0xF530` | `Hat problem (2 players)` | `agree that each guesses the same/opposite colour: success probability 1/2 for at least one correct guess` |
+| `0xF531` | `Minimum-norm interpolation risk (isotropic, Gaussian)` | `variance term sigma**2 p/(n-p-1) for p<n and sigma**2 n/(p-n-1) for p>n` |
+| `0xF532` | `Random walk on the cube: expected hitting time of the opposite vertex` | `on the 3-cube the simple random walk takes 10 steps on average` |
+| `0xF533` | `Ridge regression stability` | `uniform stability constant beta = O(L**2 kappa**2/(lambda n)) for an L-Lipschitz loss and kernel bound kappa` |
+| `0xF534` | `Doubly robust (AIPW) estimator` | `ATE_hat = (1/n) sum [m1(X)-m0(X)+Z (Y-m1(X))/e(X)-(1-Z)(Y-m0(X))/(1-e(X))]` |
+| `0xF535` | `Mean distance between two uniform points in the unit cube` | `0.6617071822... (Robbins constant)` |
+
+---
+
+## Part 247 — Derivatives and sensitivities of cdfs, quantiles, generating functions and divergences
+
+### 247.1 Rules
+
+| ID | Rule | Statement |
+|:---|:---|:---|
+| `0xF536` | **Scope of this part** | `parameter derivatives of cdfs, sensitivities of quantiles, derivatives of mgfs, pgfs and exponential families, KL/Jensen-Shannon/entropy gradients, Gaussian smoothing identities, risk-measure derivatives.` |
+
+### 247.2 Derivatives and sensitivities of distribution functions, moment generating functions, quantiles and divergences
+
+#### 247.2.1 Derivatives of cdfs and densities with respect to parameters
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF537` | `d/dx of a cdf` | `F'(x) = f(x)` |
+| `0xF538` | `d/dx of the survival function` | `S'(x) = -f(x)` |
+| `0xF539` | `d/dx of a quantile function` | `Q'(p) = 1/f(Q(p)) (quantile density)` |
+| `0xF53A` | `Second derivative of quantile function` | `Q''(p) = -f'(Q(p))/f(Q(p))**3` |
+| `0xF53B` | `Normal cdf derivative in mu` | `d Phi((x-mu)/s)/d mu = -phi((x-mu)/s)/s` |
+| `0xF53C` | `Normal cdf derivative in sigma` | `d Phi((x-mu)/s)/d s = -((x-mu)/s**2) phi((x-mu)/s)` |
+| `0xF53D` | `Normal quantile derivative in p` | `d z_p/dp = 1/phi(z_p) = sqrt(2 pi) e**(z_p**2/2)` |
+| `0xF53E` | `Normal quantile sensitivity to mu and sigma` | `d Q/d mu = 1, d Q/d sigma = z_p for Q = mu+sigma z_p` |
+| `0xF53F` | `Log-normal quantile sensitivity` | `d Q/d mu = Q, d Q/d sigma = z_p Q for Q=e**(mu+sigma z_p)` |
+| `0xF540` | `Exponential quantile sensitivity` | `d Q/d lambda = ln(1-p)/lambda**2 = -Q/lambda for Q = -ln(1-p)/lambda` |
+| `0xF541` | `Weibull quantile sensitivity` | `d Q/d lam = Q/lam; d Q/d k = -(Q/k**2) ln(-ln(1-p))` |
+| `0xF542` | `Pareto quantile sensitivity` | `for Q = xm (1-p)**(-1/alpha): d Q/d alpha = Q ln(1-p)/alpha**2 (negative); d Q/d xm = Q/xm` |
+| `0xF543` | `GPD quantile sensitivity to xi` | `d/d xi [sigma((1-p)**(-xi)-1)/xi] = sigma[(-ln(1-p))(1-p)**(-xi)/xi - ((1-p)**(-xi)-1)/xi**2]` |
+| `0xF544` | `Exponential cdf derivative in lambda` | `d(1-e**(-lam x))/d lam = x e**(-lam x)` |
+| `0xF545` | `Gamma cdf derivative in x` | `d P(k,x/theta)/dx = f(x)` |
+| `0xF546` | `Gamma cdf derivative in theta` | `d P(k,x/theta)/d theta = -(x/theta) f(x) = -x**k e**(-x/theta)/(theta**(k+1) Gamma(k))` |
+| `0xF547` | `Gamma cdf derivative in rate beta` | `d P(k,beta x)/d beta = x**k e**(-beta x) beta**(k-1)/Gamma(k) = (x/beta) f(x)` |
+| `0xF548` | `Poisson cdf derivative in lambda` | `d P(X<=n)/d lam = -P(X=n)` |
+| `0xF549` | `Poisson survival derivative` | `d P(X>=n)/d lam = P(X=n-1)` |
+| `0xF54A` | `Binomial cdf derivative in p` | `d P(X<=k)/dp = -n C(n-1,k) p**k (1-p)**(n-k-1)` |
+| `0xF54B` | `Negative binomial cdf derivative in p` | `d I_p(r,k+1)/dp = p**(r-1)(1-p)**k/Beta(r,k+1)` |
+| `0xF54C` | `Regularised incomplete beta in x` | `d I_x(a,b)/dx = x**(a-1)(1-x)**(b-1)/B(a,b)` |
+| `0xF54D` | `Beta pdf score in alpha` | `d ln f/d alpha = ln x - psi(alpha) + psi(alpha+beta)` |
+| `0xF54E` | `Student t cdf derivative in nu` | `no elementary form; d ln f/d nu = (1/2)(psi((nu+1)/2)-psi(nu/2)) - 1/(2 nu) - (1/2) ln(1+x**2/nu)+(nu+1) x**2/(2 nu**2 (1+x**2/nu))` |
+| `0xF54F` | `Chi-square cdf derivative in x` | `f_k(x) = x**(k/2-1) e**(-x/2)/(2**(k/2) Gamma(k/2))` |
+| `0xF550` | `Chi-square density recurrence` | `f_(k+2)(x) = (x/k) f_k(x); and F_(k+2)(x) = F_k(x) - 2 f_(k+2)(x)` |
+| `0xF551` | `Noncentral chi-square derivative in lambda` | `d F_(k,lam)(x)/d lam = -(1/2)(F_(k,lam)(x)-F_(k+2,lam)(x))` |
+| `0xF552` | `Noncentral chi-square cdf in x` | `f_(k,lam)(x)` |
+| `0xF553` | `Cauchy cdf derivative in x0` | `-g/(pi(g**2+(x-x0)**2))` |
+| `0xF554` | `Logistic cdf derivative in mu` | `-F(1-F)/s` |
+| `0xF555` | `Laplace cdf derivative in b` | `for x>mu: d/db [1-(1/2)e**(-(x-mu)/b)] = -((x-mu)/(2 b**2)) e**(-(x-mu)/b)` |
+| `0xF556` | `Uniform cdf derivative in b` | `d/db ((x-a)/(b-a)) = -(x-a)/(b-a)**2` |
+| `0xF557` | `Gumbel cdf derivative in mu` | `-f(x); in beta: -((x-mu)/beta) f(x)` |
+| `0xF558` | `Location-family cdf derivative` | `d F(x-mu)/d mu = -f(x-mu)` |
+| `0xF559` | `Scale-family cdf derivative` | `d F(x/s)/d s = -(x/s**2) f(x/s)` |
+| `0xF55A` | `Score function` | `s(theta;x) = d ln f(x;theta)/d theta; E s = 0` |
+| `0xF55B` | `Score of location family` | `-f'(x-mu)/f(x-mu)` |
+| `0xF55C` | `Score of scale family` | `for f(x/s)/s: d ln f/d s = -(1/s)(1+z f'(z)/f(z)) with z=x/s` |
+| `0xF55D` | `Hazard derivative wrt parameter` | `d h/d theta = (d f/d theta)/S + f (d F/d theta)/S**2` |
+| `0xF55E` | `Weibull hazard derivative in t` | `h'(t) = (k(k-1)/lam**2)(t/lam)**(k-2)` |
+| `0xF55F` | `Hazard derivative sign` | `h'(t) > 0 iff f'/f > -h` |
+
+#### 247.2.2 Moment and cumulant generating function derivatives
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF560` | `mgf derivatives` | `M^(n)(0) = E[X**n]` |
+| `0xF561` | `Cumulant generating function derivatives` | `K'(0)=mean, K''(0)=variance, K'''(0)=third central moment, K''''(0) = fourth cumulant` |
+| `0xF562` | `Fourth cumulant relation` | `kappa_4 = mu_4 - 3 sigma**4` |
+| `0xF563` | `Characteristic function derivatives` | `phi^(n)(0) = i**n E[X**n]` |
+| `0xF564` | `mgf of normal` | `M'(t) = (mu+sigma**2 t) M(t); M''(t)=((mu+sigma**2 t)**2+sigma**2) M(t)` |
+| `0xF565` | `mgf of Poisson` | `M'(t) = lam e**t M(t); K(t)=lam(e**t-1) all cumulants lam` |
+| `0xF566` | `mgf of gamma` | `M'(t) = k theta (1-theta t)**(-k-1)` |
+| `0xF567` | `mgf of exponential` | `M(t)=lam/(lam-t), M'(t)=lam/(lam-t)**2, M^(n)(0)=n!/lam**n` |
+| `0xF568` | `mgf of binomial` | `M'(t) = n p e**t (1-p+p e**t)**(n-1)` |
+| `0xF569` | `pgf derivatives` | `G^(k)(1) = E[X(X-1)...(X-k+1)] factorial moments` |
+| `0xF56A` | `pgf at 0` | `P(X=k) = G^(k)(0)/k!` |
+| `0xF56B` | `Variance from pgf` | `Var X = G''(1)+G'(1)-G'(1)**2` |
+| `0xF56C` | `Derivative of the mgf in parameter` | `for exponential families d M/d eta = E[T e**(t T)]-type; K(t;eta)=A(eta+t)-A(eta)` |
+| `0xF56D` | `Exponential family derivative` | `d A/d eta = E T, d**2 A/d eta**2 = Var T` |
+| `0xF56E` | `Natural parameter score` | `T(x) - E T = T(x)-A'(eta)` |
+| `0xF56F` | `Log-partition Hessian` | `Cov(T) = A''(eta) positive definite` |
+| `0xF570` | `Mean parameterisation` | `mu = A'(eta); d eta/d mu = 1/A''(eta) = 1/V(mu)` |
+| `0xF571` | `Variance function` | `V(mu) = A''(A'**(-1)(mu)); Poisson mu, binomial mu(1-mu), gamma mu**2, inverse Gaussian mu**3` |
+| `0xF572` | `Canonical link derivative` | `d eta/d mu = 1/V(mu)` |
+| `0xF573` | `Logit derivative` | `d logit(p)/dp = 1/(p(1-p))` |
+| `0xF574` | `Complementary log-log derivative` | `d ln(-ln(1-p))/dp = 1/((1-p)(-ln(1-p)))` |
+
+#### 247.2.3 Gradients of divergences and entropies
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0xF575` | `Gradient of KL wrt logits` | `for q=softmax(z): d KL(p\|\|q)/d z = q - p` |
+| `0xF576` | `Gradient of cross-entropy wrt logits` | `d H(p,q)/d z = q-p` |
+| `0xF577` | `Gradient of reverse KL wrt logits` | `d KL(q\|\|p)/d z_k = q_k (ln(q_k/p_k) - KL(q\|\|p))` |
+| `0xF578` | `KL between Bernoullis` | `KL(p\|\|q)=p ln(p/q)+(1-p) ln((1-p)/(1-q)); d/dp = ln(p/q)-ln((1-p)/(1-q)); d/dq = -p/q+(1-p)/(1-q)` |
+| `0xF579` | `KL between Poissons` | `l0 ln(l0/l1)-l0+l1; d/dl1 = 1-l0/l1` |
+| `0xF57A` | `KL between exponentials` | `KL(Exp(l0)\|\|Exp(l1)) = ln(l0/l1)+l1/l0-1; d/dl1 = 1/l0-1/l1` |
+| `0xF57B` | `KL between gammas (same shape k, rates b0,b1)` | `k ln(b0/b1)+k (b1-b0)/b0; d/db1 = k(1/b0-1/b1)` |
+| `0xF57C` | `KL between Dirichlets` | `ln Gamma(a0)-ln Gamma(b0)+sum (ln Gamma(b_i)-ln Gamma(a_i))+sum (a_i-b_i)(psi(a_i)-psi(a0))` |
+| `0xF57D` | `KL between betas` | `ln B(b1,b2)-ln B(a1,a2)+(a1-b1)psi(a1)+(a2-b2)psi(a2)+(b1-a1+b2-a2)psi(a1+a2)` |
+| `0xF57E` | `Fisher-Rao metric` | `g_ij(theta) = E[d_i ln f d_j ln f] = Hessian of KL at theta` |
+| `0xF57F` | `KL second-order expansion` | `KL(theta\|\|theta+d) = (1/2) d**T I(theta) d + O(d**3)` |
+| `0xF580` | `Entropy gradient wrt logits` | `d H/d z_k = -p_k (ln p_k + H)` |
+| `0xF581` | `Mutual information gradient (Gaussian)` | `d/d rho [-(1/2) ln(1-rho**2)] = rho/(1-rho**2)` |
+| `0xF582` | `Gaussian differential entropy derivative in sigma` | `d/d sigma (1/2) ln(2 pi e sigma**2) = 1/sigma` |
+| `0xF583` | `Binary entropy derivative` | `d h/dp = ln((1-p)/p) (nats)` |
+| `0xF584` | `Jensen-Shannon gradient` | `d JS(P,Q)/d q_i = (1/2) ln(2 q_i/(p_i+q_i))` |
+| `0xF585` | `Wasserstein-2 between Gaussians gradient wrt m1` | `2(m1-m2) for the squared distance` |
+| `0xF586` | `Stein identity gradient form` | `d E f(mu+sigma z)/d sigma = sigma E f''(.) (heat equation in sigma)` |
+| `0xF587` | `Gaussian smoothing heat equation` | `u(t,x)=E f(x+sqrt t Z) satisfies u_t = (1/2) u_xx` |
+| `0xF588` | `Derivative of a mixture log-density` | `d ln sum pi_k f_k/d theta_k = r_k d ln f_k/d theta_k with responsibility r_k` |
+| `0xF589` | `Derivative of order-statistic cdf` | `d/dx F_(k)(x) = n!/((k-1)!(n-k)!) F**(k-1)(1-F)**(n-k) f` |
+| `0xF58A` | `Derivative of the maximum cdf` | `d F**n/dx = n F**(n-1) f` |
+| `0xF58B` | `Derivative of the empirical risk of a quantile` | `d/dq E[rho_tau(X-q)] = F(q)-tau` |
+| `0xF58C` | `Derivative of expected shortfall` | `d ES_p/dp = (ES_p-VaR_p)/(1-p) >= 0` |
+| `0xF58D` | `Derivative of value-at-risk wrt parameter` | `d VaR_p/d theta = -(d F/d theta)(VaR_p)/f(VaR_p) (implicit function)` |
+| `0xF58E` | `Derivative of CVaR w.r.t. weights (Rockafellar-Uryasev)` | `CVaR_a = min_t (t+E(L-t)**+/(1-a)); gradient E[grad L \| L>=VaR]` |
+| `0xF58F` | `Chi-square cdf derivative in k` | `d F_k(x)/dk has no elementary form; F_k(x)-F_(k+2)(x) = 2 f_(k+2)(x) gives the finite difference in steps of 2` |
+| `0xF590` | `Incomplete beta derivative in a` | `d I_x(a,b)/da has no elementary closed form (expressible through 3F2); the pdf score in a is ln x-psi(a)+psi(a+b)` |

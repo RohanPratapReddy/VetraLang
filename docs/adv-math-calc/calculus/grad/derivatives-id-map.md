@@ -33,40 +33,40 @@ $fn:"pattern_slot"(u16 pid) -> u8 { $ret (pid & 0x00FFu16) as u8; }    # slot in
 
 The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 29 domains below (sizes chosen for the expected size of each field); the last 16 blocks are reserved.
 
-| Domain | Name | Blocks | Id range | Capacity | Assigned | Free | Filled |
-|:---|:---|---:|:---|---:|---:|---:|---:|
-| `CALC` | Calculus rules and elementary functions | `0x00`-`0x0B` | `0x0000`-`0x0BFF` | 3,072 | 1,290 | 1,782 | 42.0% |
-| `SPEC` | Special functions | `0x0C`-`0x17` | `0x0C00`-`0x17FF` | 3,072 | 1,596 | 1,476 | 52.0% |
-| `ML` | Machine learning, autodiff and framework rules | `0x18`-`0x27` | `0x1800`-`0x27FF` | 4,096 | 2,394 | 1,702 | 58.4% |
-| `LA` | Vectors, matrices and tensors | `0x28`-`0x35` | `0x2800`-`0x35FF` | 3,584 | 988 | 2,596 | 27.6% |
-| `VC` | Vector calculus, tensor calculus and coordinate systems | `0x36`-`0x3F` | `0x3600`-`0x3FFF` | 2,560 | 628 | 1,932 | 24.5% |
-| `GEO` | Geometry: curves, surfaces, conics, polytopes, transformations | `0x40`-`0x4D` | `0x4000`-`0x4DFF` | 3,584 | 3,224 | 360 | 90.0% |
-| `ODE` | Ordinary differential equations | `0x4E`-`0x57` | `0x4E00`-`0x57FF` | 2,560 | 1,190 | 1,370 | 46.5% |
-| `PDE` | Partial differential equations and mathematical physics equations | `0x58`-`0x61` | `0x5800`-`0x61FF` | 2,560 | 1,572 | 988 | 61.4% |
-| `NT` | Number theory and prime number theory | `0x62`-`0x70` | `0x6200`-`0x70FF` | 3,840 | 2,937 | 903 | 76.5% |
-| `ALG` | Algebra: polynomials, multivariate algebra, identities | `0x71`-`0x78` | `0x7100`-`0x78FF` | 2,048 | 88 | 1,960 | 4.3% |
-| `MV` | Multivariable calculus and optimization | `0x79`-`0x83` | `0x7900`-`0x83FF` | 2,816 | 2,717 | 99 | 96.5% |
-| `COMB` | Permutations, combinations and combinatorics | `0x84`-`0x8C` | `0x8400`-`0x8CFF` | 2,304 | 1,341 | 963 | 58.2% |
-| `PROB` | Probability and statistics | `0x8D`-`0x96` | `0x8D00`-`0x96FF` | 2,560 | 941 | 1,619 | 36.8% |
-| `SEQ` | Sequences and series | `0x97`-`0x9E` | `0x9700`-`0x9EFF` | 2,048 | 493 | 1,555 | 24.1% |
-| `P_MECH` | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F`-`0xA7` | `0x9F00`-`0xA7FF` | 2,304 | 1,573 | 731 | 68.3% |
-| `P_OPT` | Physics: optics | `0xA8`-`0xAC` | `0xA800`-`0xACFF` | 1,280 | 733 | 547 | 57.3% |
-| `P_THERM` | Physics: thermodynamics and statistical mechanics | `0xAD`-`0xB3` | `0xAD00`-`0xB3FF` | 1,792 | 1,720 | 72 | 96.0% |
-| `P_ELEC` | Physics: electricity and circuits | `0xB4`-`0xB8` | `0xB400`-`0xB8FF` | 1,280 | 995 | 285 | 77.7% |
-| `P_EM` | Physics: electrodynamics | `0xB9`-`0xBF` | `0xB900`-`0xBFFF` | 1,792 | 1,438 | 354 | 80.2% |
-| `P_GRAV` | Physics: gravitation, relativity and astrophysics | `0xC0`-`0xC4` | `0xC000`-`0xC4FF` | 1,280 | 998 | 282 | 78.0% |
-| `P_QM` | Physics: quantum mechanics | `0xC5`-`0xCC` | `0xC500`-`0xCCFF` | 2,048 | 44 | 2,004 | 2.1% |
-| `P_FLUID` | Physics: fluids, waves, acoustics, solids and materials | `0xCD`-`0xD3` | `0xCD00`-`0xD3FF` | 1,792 | 57 | 1,735 | 3.2% |
-| `CHEMENG` | Chemistry, biology, engineering, control and signals | `0xD4`-`0xD8` | `0xD400`-`0xD8FF` | 1,280 | 114 | 1,166 | 8.9% |
-| `NUM` | Numerical analysis and optimization methods | `0xD9`-`0xDE` | `0xD900`-`0xDEFF` | 1,536 | 978 | 558 | 63.7% |
-| `FIN` | Finance and economics | `0xDF`-`0xE1` | `0xDF00`-`0xE1FF` | 768 | 342 | 426 | 44.5% |
-| `TRANS` | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE2`-`0xE4` | `0xE200`-`0xE4FF` | 768 | 0 | 768 | 0.0% |
-| `ANAL` | Analysis: functional, complex, measure, convex, fractional | `0xE5`-`0xE9` | `0xE500`-`0xE9FF` | 1,280 | 828 | 452 | 64.7% |
-| `GFX` | Computer graphics, robotics, geodesy and navigation | `0xEA`-`0xEC` | `0xEA00`-`0xECFF` | 768 | 108 | 660 | 14.1% |
-| `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 0 | 768 | 0.0% |
-| `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 4,096 | 0.0% |
+| Domain | Name | Blocks | Id range | Capacity | In block | In overflow | Free in block | Filled |
+|:---|:---|---:|:---|---:|---:|---:|---:|---:|
+| `CALC` | Calculus rules and elementary functions | `0x00`-`0x0B` | `0x0000`-`0x0BFF` | 3,072 | 1,290 | 0 | 1,782 | 42.0% |
+| `SPEC` | Special functions | `0x0C`-`0x17` | `0x0C00`-`0x17FF` | 3,072 | 1,596 | 0 | 1,476 | 52.0% |
+| `ML` | Machine learning, autodiff and framework rules | `0x18`-`0x27` | `0x1800`-`0x27FF` | 4,096 | 2,394 | 0 | 1,702 | 58.4% |
+| `LA` | Vectors, matrices and tensors | `0x28`-`0x35` | `0x2800`-`0x35FF` | 3,584 | 988 | 0 | 2,596 | 27.6% |
+| `VC` | Vector calculus, tensor calculus and coordinate systems | `0x36`-`0x3F` | `0x3600`-`0x3FFF` | 2,560 | 628 | 0 | 1,932 | 24.5% |
+| `GEO` | Geometry: curves, surfaces, conics, polytopes, transformations | `0x40`-`0x4D` | `0x4000`-`0x4DFF` | 3,584 | 3,224 | 0 | 360 | 90.0% |
+| `ODE` | Ordinary differential equations | `0x4E`-`0x57` | `0x4E00`-`0x57FF` | 2,560 | 1,190 | 0 | 1,370 | 46.5% |
+| `PDE` | Partial differential equations and mathematical physics equations | `0x58`-`0x61` | `0x5800`-`0x61FF` | 2,560 | 1,572 | 0 | 988 | 61.4% |
+| `NT` | Number theory and prime number theory | `0x62`-`0x70` | `0x6200`-`0x70FF` | 3,840 | 2,937 | 0 | 903 | 76.5% |
+| `ALG` | Algebra: polynomials, multivariate algebra, identities | `0x71`-`0x78` | `0x7100`-`0x78FF` | 2,048 | 88 | 0 | 1,960 | 4.3% |
+| `MV` | Multivariable calculus and optimization | `0x79`-`0x83` | `0x7900`-`0x83FF` | 2,816 | 2,717 | 0 | 99 | 96.5% |
+| `COMB` | Permutations, combinations and combinatorics | `0x84`-`0x8C` | `0x8400`-`0x8CFF` | 2,304 | 1,341 | 0 | 963 | 58.2% |
+| `PROB` | Probability and statistics | `0x8D`-`0x96` | `0x8D00`-`0x96FF` | 2,560 | 2,560 | 1,425 | 0 | 100.0% |
+| `SEQ` | Sequences and series | `0x97`-`0x9E` | `0x9700`-`0x9EFF` | 2,048 | 493 | 0 | 1,555 | 24.1% |
+| `P_MECH` | Physics: classical mechanics, kinematics (translational and rotational), dynamics | `0x9F`-`0xA7` | `0x9F00`-`0xA7FF` | 2,304 | 1,573 | 0 | 731 | 68.3% |
+| `P_OPT` | Physics: optics | `0xA8`-`0xAC` | `0xA800`-`0xACFF` | 1,280 | 733 | 0 | 547 | 57.3% |
+| `P_THERM` | Physics: thermodynamics and statistical mechanics | `0xAD`-`0xB3` | `0xAD00`-`0xB3FF` | 1,792 | 1,720 | 0 | 72 | 96.0% |
+| `P_ELEC` | Physics: electricity and circuits | `0xB4`-`0xB8` | `0xB400`-`0xB8FF` | 1,280 | 995 | 0 | 285 | 77.7% |
+| `P_EM` | Physics: electrodynamics | `0xB9`-`0xBF` | `0xB900`-`0xBFFF` | 1,792 | 1,438 | 0 | 354 | 80.2% |
+| `P_GRAV` | Physics: gravitation, relativity and astrophysics | `0xC0`-`0xC4` | `0xC000`-`0xC4FF` | 1,280 | 998 | 0 | 282 | 78.0% |
+| `P_QM` | Physics: quantum mechanics | `0xC5`-`0xCC` | `0xC500`-`0xCCFF` | 2,048 | 44 | 0 | 2,004 | 2.1% |
+| `P_FLUID` | Physics: fluids, waves, acoustics, solids and materials | `0xCD`-`0xD3` | `0xCD00`-`0xD3FF` | 1,792 | 57 | 0 | 1,735 | 3.2% |
+| `CHEMENG` | Chemistry, biology, engineering, control and signals | `0xD4`-`0xD8` | `0xD400`-`0xD8FF` | 1,280 | 114 | 0 | 1,166 | 8.9% |
+| `NUM` | Numerical analysis and optimization methods | `0xD9`-`0xDE` | `0xD900`-`0xDEFF` | 1,536 | 978 | 0 | 558 | 63.7% |
+| `FIN` | Finance and economics | `0xDF`-`0xE1` | `0xDF00`-`0xE1FF` | 768 | 342 | 0 | 426 | 44.5% |
+| `TRANS` | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE2`-`0xE4` | `0xE200`-`0xE4FF` | 768 | 0 | 0 | 768 | 0.0% |
+| `ANAL` | Analysis: functional, complex, measure, convex, fractional | `0xE5`-`0xE9` | `0xE500`-`0xE9FF` | 1,280 | 828 | 0 | 452 | 64.7% |
+| `GFX` | Computer graphics, robotics, geodesy and navigation | `0xEA`-`0xEC` | `0xEA00`-`0xECFF` | 768 | 108 | 0 | 660 | 14.1% |
+| `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 0 | 0 | 768 | 0.0% |
+| `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **31,327** patterns assigned of **61,440** core ids (51.0%); **30,113** core ids free; **4,096** reserved.
+Totals: **34,371** patterns; **32,946** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 
@@ -83,7 +83,7 @@ Totals: **31,327** patterns assigned of **61,440** core ids (51.0%); **30,113** 
 1. **Ids are permanent.** Once assigned an id is never changed and never reused. Correcting the text of an entry keeps its id.
 2. **Retirement.** An entry that is withdrawn keeps its id as a tombstone (the registry row stays, `kind` = `Retired`); the id is not reassigned.
 3. **New patterns** take the next free id in the block range of their domain (`first_pid` upward). Ids inside a domain are therefore ordered by arrival, not by topic.
-4. **Overflow.** When a domain is full, new patterns of that domain go to the reserved range `0xF000`-`0xF7FF`, or into the same domain of the next bank (`bank + 1`), whichever the consumer supports; the registry records the actual id.
+4. **Overflow.** When a domain is full, new patterns of that domain take the next free id in the reserved range `0xF000`-`0xF7FF` (ids are never moved: published ids stay valid). The logical domain of an overflow id is the `domain` column of the registry (`derivatives.csv`); consumers that decode the domain from `pid >> 8` must treat `0xF0`-`0xF7` as 'look up in the registry'. Alternatively a later bank (`bank + 1`) may re-lay-out the blocks.
 5. **Aliases.** A second name for an existing pattern gets no new id; it is recorded as a row in the registry pointing at the canonical id (system range `0xFF00`+ is for alias markers when a distinct id is needed).
 6. **Domain of a pattern** is the domain of its primary subject. Cross-domain patterns are stored once and cross-referenced from the other chapters.
 7. **Bank changes.** A new bank is created only by adding a new registry file with the same schema; ids in bank 0 are not touched.
