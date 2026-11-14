@@ -92,11 +92,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `inv-laplace-transforms.md`, 1001 lines, SHA-256 `b535169163b7ce608e70192ee65456aa10a2237b94b7ce75893002531ee8bc14` |
+| Source file | `inv-laplace-transforms.md`, 1001 lines, SHA-256 `a29820b0addd9c873624129a52c10a2e3faed78e4201aa720da561bb7f5173ec` |
 | Table rows parsed | 747 |
 | Rule lines parsed | 173 |
 | **Leaves emitted below** | **920** |
-| Source pipe-lines accounted for | 784 = 747 rows + 29 group rows + 4 header rows + 4 separator rows |
+| Source pipe-lines accounted for | 784 = 747 rows + 173 rule rows + 4 header rows + 4 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 920 of 920 |
 
@@ -166,7 +166,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 40 | `addfcc5e` | `Row` | `-ln(s) / s - gamma_E / s` | `ln(t) * H(t)` |
 | 41 | `289abb7a` | `Row` | `ln((s + a) / (s + b))` | `(e**(-b*t) - e**(-a*t)) / t * H(t)` |
 | 42 | `05a25d00` | `Row` | `ln((s**2 + a**2) / s**2)` | `2 * (1 - cos(a*t)) / t * H(t)` |
-| 43 | `f8f5c904` | `Row` | `ln((s + a) / (s - a)) (Re(s) > \|a\|)` | `2 * sinh(a*t) / t * H(t)` |
+| 43 | `71c7ae1a` | `Row` | `ln((s + a) / (s - a)) (Re(s) > \|a\|)` | `2 * sinh(a*t) / t * H(t)` |
 | | | | **Trigonometric and damped oscillatory** | |
 | 44 | `1b419e25` | `Row` | `1 / (s**2 + w**2)` | `sin(w*t) / w * H(t)` |
 | 45 | `6b676b2b` | `Row` | `s / (s**2 + w**2)` | `cos(w*t) * H(t)` |
@@ -177,14 +177,14 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 50 | `6f785665` | `Row` | `1 / (s**2 + w**2)**2` | `(sin(w*t) - w*t*cos(w*t)) / (2*w**3) * H(t)` |
 | 51 | `99028db3` | `Row` | `atan(w / s)` | `sin(w*t) / t * H(t)` |
 | | | | **Hyperbolic** | |
-| 52 | `11620670` | `Row` | `1 / (s**2 - a**2) (Re(s) > \|a\|)` | `sinh(a*t) / a * H(t)` |
-| 53 | `2ce6ac8e` | `Row` | `s / (s**2 - a**2) (Re(s) > \|a\|)` | `cosh(a*t) * H(t)` |
+| 52 | `2656d4a6` | `Row` | `1 / (s**2 - a**2) (Re(s) > \|a\|)` | `sinh(a*t) / a * H(t)` |
+| 53 | `b3369ad4` | `Row` | `s / (s**2 - a**2) (Re(s) > \|a\|)` | `cosh(a*t) * H(t)` |
 | 54 | `1c81d583` | `Row` | `1 / ((s + b)**2 - a**2)` | `e**(-b*t) * sinh(a*t) / a * H(t)` |
 | 55 | `f6aa5c3b` | `Row` | `(s + b) / ((s + b)**2 - a**2)` | `e**(-b*t) * cosh(a*t) * H(t)` |
 | | | | **Special functions and diffusion kernels** | |
 | 56 | `d07bd069` | `Row` | `1 / sqrt(s**2 + a**2)` | `J_0(a*t) * H(t)` |
 | 57 | `578c0dd1` | `Row` | `(sqrt(s**2 + a**2) - s)**n / sqrt(s**2 + a**2)` | `a**n * J_n(a*t) * H(t)` |
-| 58 | `eefb3b2a` | `Row` | `1 / sqrt(s**2 - a**2) (Re(s) > \|a\|)` | `I_0(a*t) * H(t)` |
+| 58 | `e3955f60` | `Row` | `1 / sqrt(s**2 - a**2) (Re(s) > \|a\|)` | `I_0(a*t) * H(t)` |
 | 59 | `9efa141b` | `Row` | `e**(-a * sqrt(s)) (a > 0)` | `a * e**(-a**2 / (4*t)) / (2*sqrt(pi)*t**(3/2)) * H(t)` |
 | 60 | `ae62f45a` | `Row` | `e**(-a * sqrt(s)) / s (a >= 0)` | `erfc(a / (2*sqrt(t))) * H(t)` |
 | 61 | `716e0a89` | `Row` | `e**(-a * sqrt(s)) / sqrt(s) (a >= 0)` | `e**(-a**2 / (4*t)) / sqrt(pi*t) * H(t)` |

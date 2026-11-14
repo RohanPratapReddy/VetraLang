@@ -81,7 +81,7 @@ Mellin Transform of Distributions: M{delta(x - a)}(s) = a**(s - 1) (entire); M{d
 Mellin Operational Rules:
 
 Scaling Property (Both Directions): M{f(a*x)}(s) = a**(-s)*F(s) and M{f(x/a)}(s) = a**s*F(s) for a > 0 (strip unchanged)
-Power Scaling (Dilation by Power): M{f(x**p)}(s) = (1/abs(p))*F(s/p) (p != 0; strip divided by p, reversed for p < 0)
+Power Scaling (Dilation by Power): M{f(x**p)}(s) = (1/abs(p))*F(s/p) (p != 0; the strip (alpha, beta) of F becomes p*(alpha, beta), reflected for p < 0)
 Inversion x -> 1/x: M{f(1/x)}(s) = F(-s); strip (-beta, -alpha)
 Power Multiplication: M{x**a*f(x)}(s) = F(s + a) (strip shifted by -a); a may be complex
 Logarithm Multiplication: M{(ln x)**n * f(x)}(s) = F**(n)(s) (derivative in s); e.g. M{ln(x)*e**(-x)}(s) = Gamma'(s) = Gamma(s)*psi(s)

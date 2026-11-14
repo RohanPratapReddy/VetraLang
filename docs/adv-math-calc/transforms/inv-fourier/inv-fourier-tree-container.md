@@ -133,11 +133,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `afe6310e9846036415fac50888de59161d606c6a0878277445e7c29f7eaa42e3` |
+| Source file | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `6acc053718414278f0646fd75cc7cb7a349d1372f6215ff4dff7086fbd519aac` |
 | Table rows parsed | 995 |
 | Rule lines parsed | 114 |
 | **Leaves emitted below** | **1109** |
-| Source pipe-lines accounted for | 1040 = 995 rows + 7 group rows + 19 header rows + 19 separator rows |
+| Source pipe-lines accounted for | 1040 = 995 rows + 114 rule rows + 19 header rows + 19 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 1109 of 1109 |
 
@@ -196,8 +196,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 29 | `d34fc4af` | `Row` | `Dirichlet kernel D_N(t) = sum_(k=-N..N) e**(i*k*t)` | `sin((N + 1/2)*t) / sin(t/2); F**(-1) of discrete boxcar [-N..N]` |
 | 30 | `e550f0ff` | `Row` | `Continuous Dirichlet kernel (1/(2*pi)) * integral(-W..W) e**(i*w*t) dw` | `W / pi * sin(W*t) / (W*t) = (W / pi) * sinc_norm(W*t / pi)` |
 | 31 | `e9f4f5e0` | `Row` | `Fejer kernel F_N(t) = (1/N) * sum_(n=0..N-1) D_n(t)` | `(1/N) * (sin(N*t/2) / sin(t/2))**2 >= 0 (non-negative Cesaro kernel)` |
-| 32 | `ee4c48b3` | `Row` | `Continuous Fejer kernel (1/(2*pi)) * integral(-W..W) (1 - \|w\|/W)*e**(i*w*t) dw` | `(W / (2*pi)) * (sin(W*t/2) / (W*t/2))**2 >= 0` |
-| 33 | `b8d9eaff` | `Row` | `Poisson kernel P_r(t) = sum_(n=-inf..inf) r**\|n\| * e**(i*n*t) (0 <= r < 1)` | `(1 - r**2) / (1 - 2*r*cos(t) + r**2)` |
+| 32 | `74eab55d` | `Row` | `Continuous Fejer kernel (1/(2*pi)) * integral(-W..W) (1 - \|w\|/W)*e**(i*w*t) dw` | `(W / (2*pi)) * (sin(W*t/2) / (W*t/2))**2 >= 0` |
+| 33 | `9cfd2137` | `Row` | `Poisson kernel P_r(t) = sum_(n=-inf..inf) r**\|n\| * e**(i*n*t) (0 <= r < 1)` | `(1 - r**2) / (1 - 2*r*cos(t) + r**2)` |
 | 34 | `78c6f48b` | `Row` | `Lanczos sigma-factor (Gibbs damping): sinc(w / W)` | `smooths step-response overshoot via windowing` |
 | 35 | `1855e1fc` | `Row` | `Raised-cosine spectrum (roll-off beta)` | `sinc(t/T) * cos(pi*beta*t/T) / (1 - (2*beta*t/T)**2)` |
 | 36 | `2199a26d` | `Row` | `Ideal low-pass filter H_LP(w) = rect(w / (2*W))` | `(W / pi) * sin(W*t) / (W*t)` |
@@ -218,9 +218,9 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 50 | `aebbf546` | `Row` | `1/(i*w) + pi*delta(w)` | `H(t) (Heaviside step)` |
 | 51 | `5d89e70c` | `Row` | `2 / (i*w) (P.V.)` | `sign(t)` |
 | 52 | `c875b841` | `Row` | `-i*pi * sign(w)` | `1 / t (P.V.)` |
-| 53 | `3bc5812e` | `Row` | `-pi * \|w\|` | `1 / t**2` |
+| 53 | `4c96070c` | `Row` | `-pi * \|w\|` | `1 / t**2` |
 | 54 | `d2306d3e` | `Row` | `-2 / w**2` | `\|t\|` |
-| 55 | `f0270291` | `Row` | `sqrt(2*pi / \|w\|)` | `1 / sqrt(\|t\|)` |
+| 55 | `bd68a15b` | `Row` | `sqrt(2*pi / \|w\|)` | `1 / sqrt(\|t\|)` |
 | 56 | `22a4158a` | `Row` | `T * sin(w*T/2) / (w*T/2)` | `rect(t / T)` |
 | 57 | `9fb2c007` | `Row` | `T * (sin(w*T/2) / (w*T/2))**2` | `tri(t / T)` |
 | 58 | `5fac976f` | `Row` | `(2*pi/T) * sum_k delta(w - 2*pi*k/T)` | `III_T(t) = sum_n delta(t - n*T) (Dirac comb)` |
@@ -233,10 +233,10 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 64 | `43185cc1` | `Row` | `n! / (a + i*w)**(n+1) (Re(a) > 0)` | `t**n * e**(-a*t) * H(t)` |
 | 65 | `aeb78954` | `Row` | `sqrt(pi / a) * e**(-w**2 / (4*a))` | `e**(-a*t**2)` |
 | 66 | `8eebe33e` | `Row` | `e**(-w**2 / 2)` | `(1 / sqrt(2*pi)) * e**(-t**2 / 2)` |
-| 67 | `2907d1f4` | `Row` | `(pi / a) * e**(-a*\|w\|) (a > 0)` | `1 / (t**2 + a**2)` |
-| 68 | `92255e6e` | `Row` | `-i*pi * sign(w) * e**(-a*\|w\|) (a > 0)` | `t / (t**2 + a**2)` |
+| 67 | `14f52606` | `Row` | `(pi / a) * e**(-a*\|w\|) (a > 0)` | `1 / (t**2 + a**2)` |
+| 68 | `3cc3a0a0` | `Row` | `-i*pi * sign(w) * e**(-a*\|w\|) (a > 0)` | `t / (t**2 + a**2)` |
 | 69 | `158190d5` | `Row` | `2*pi * e**(a*w) * H(-w) (a > 0)` | `1 / (a + i*t)` |
-| 70 | `827a5831` | `Row` | `(pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|)` | `1 / (t**2 + a**2)**2` |
+| 70 | `efccfe99` | `Row` | `(pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|)` | `1 / (t**2 + a**2)**2` |
 | | | | **Trigonometric, Hyperbolic, and Special** | |
 | 71 | `4dfec964` | `Row` | `pi * (delta(w - w0) + delta(w + w0))` | `cos(w0*t)` |
 | 72 | `710693cc` | `Row` | `-i*pi * (delta(w - w0) - delta(w + w0))` | `sin(w0*t)` |
@@ -304,12 +304,12 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 110 | `d0ff2c44` | `Row` | `e**(-i*mu*w - (1/2)*sigma**2*w**2)` | `Normal(mu, sigma) PDF` |
 | 111 | `9ef4da08` | `Row` | `lambda / (lambda + i*w)` | `Exponential(lambda) PDF = lambda*e**(-lambda*t)*H(t)` |
 | 112 | `c2260e8b` | `Row` | `(1 + i*w/beta)**(-alpha)` | `Gamma(alpha, beta) PDF` |
-| 113 | `01795fc9` | `Row` | `e**(-i*x0*w - gamma*\|w\|)` | `Cauchy(x0, gamma) PDF` |
+| 113 | `d2b63013` | `Row` | `e**(-i*x0*w - gamma*\|w\|)` | `Cauchy(x0, gamma) PDF` |
 | 114 | `49bebe79` | `Row` | `e**(-i*mu*w) / (1 + b**2*w**2)` | `Laplace(mu, b) PDF` |
 | 115 | `3b287c09` | `Row` | `(e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b-a))` | `Uniform(a, b) PDF` |
-| 116 | `ec956d2c` | `Row` | `e**(-\|c*w\|**alpha)` | `Symmetric alpha-Stable PDF` |
-| 117 | `dda0d3be` | `Row` | `4*pi / \|\|k\|\|**2 (3D)` | `1 / \|\|x\|\| (Newtonian potential)` |
-| 118 | `18dc4c2d` | `Row` | `4*pi / (\|\|k\|\|**2 + m**2) (3D)` | `e**(-m*\|\|x\|\|) / \|\|x\|\| (Yukawa potential)` |
+| 116 | `518f92ac` | `Row` | `e**(-\|c*w\|**alpha)` | `Symmetric alpha-Stable PDF` |
+| 117 | `77a5046e` | `Row` | `4*pi / \|\|k\|\|**2 (3D)` | `1 / \|\|x\|\| (Newtonian potential)` |
+| 118 | `8f110485` | `Row` | `4*pi / (\|\|k\|\|**2 + m**2) (3D)` | `e**(-m*\|\|x\|\|) / \|\|x\|\| (Yukawa potential)` |
 | 119 | `7aa1d60b` | `Row` | `(i*w*I - A)**(-1) (Hurwitz A)` | `e**(t*A) * H(t) (matrix exponential)` |
 | 120 | `58ba0ead` | `Row` | `2 * (-i)**n * j_n(w)` | `P_n(t) * rect(t / 2)` |
 | 121 | `b3fabdcc` | `Row` | `pi * (-i)**n * J_n(w)` | `T_n(t) / sqrt(1 - t**2) * rect(t / 2)` |
@@ -857,9 +857,9 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **General** | |
 | 635 | `92dae1fc` | `Row` | `IFFT(FFT(p) * FFT(q))` | `exact polynomial product p(t) * q(t) in O(N log N)` |
-| 636 | `5e566002` | `Row` | `U(k) = rho_hat(k) / \|\|k\|\|**2 (3D)` | `Poisson solution u(x) = (1/(4*pi)) * iiint rho(y)/\|\|x-y\|\| d^3 y` |
-| 637 | `872512d4` | `Row` | `U(t, k) = U(0, k) * e**(-alpha*\|\|k\|\|**2*t)` | `Heat kernel convolution u(t, x) = (4*pi*alpha*t)**(-n/2) * integral e**(-\|\|x-y\|\|**2/(4*alpha*t)) u_0(y) d^n y` |
-| 638 | `2312f020` | `Row` | `U(t, k) = U(0, k) * e**(-i*\|\|k\|\|**2*t/2)` | `Schrodinger free propagator evolution` |
+| 636 | `72c9aaf2` | `Row` | `U(k) = rho_hat(k) / \|\|k\|\|**2 (3D)` | `Poisson solution u(x) = (1/(4*pi)) * iiint rho(y)/\|\|x-y\|\| d^3 y` |
+| 637 | `1647bb44` | `Row` | `U(t, k) = U(0, k) * e**(-alpha*\|\|k\|\|**2*t)` | `Heat kernel convolution u(t, x) = (4*pi*alpha*t)**(-n/2) * integral e**(-\|\|x-y\|\|**2/(4*alpha*t)) u_0(y) d^n y` |
+| 638 | `dc994f48` | `Row` | `U(t, k) = U(0, k) * e**(-i*\|\|k\|\|**2*t/2)` | `Schrodinger free propagator evolution` |
 | 639 | `14375b40` | `Row` | `IFFT_nD(X_hat)` | `exact nD tensor x[n_1..n_r]` |
 | 640 | `cf616f8c` | `Row` | `F* * diag(lambda) * F` | `circulant matrix C(IFFT(lambda))` |
 | 641 | `f2639d78` | `Row` | `H(i*w) = C * (i*w*I - A)**(-1) * B + D` | `LTI impulse response h(t) = C * e**(t*A) * B * H(t) + D * delta(t)` |

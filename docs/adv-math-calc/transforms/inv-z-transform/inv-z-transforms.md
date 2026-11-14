@@ -27,29 +27,29 @@ Inverse Z-Transforms Table:
 | 1 | delta[n] |
 | z**(-k) (k >= 0) | delta[n - k] |
 | z**k (k > 0) | delta[n + k] |
-| 1 / (1 - z**(-1)) = z / (z - 1) (|z| > 1) | u[n] |
-| 1 / (1 - z**(-1)) (|z| < 1) | -u[-n - 1] |
+| 1 / (1 - z**(-1)) = z / (z - 1) (\|z\| > 1) | u[n] |
+| 1 / (1 - z**(-1)) (\|z\| < 1) | -u[-n - 1] |
 | (1 - z**(-N)) / (1 - z**(-1)) | u[n] - u[n - N] (rectangular pulse 0..N-1) |
-| z**(-1) / (1 - z**(-1))**2 = z / (z - 1)**2 (|z| > 1) | n * u[n] |
-| z*(z + 1) / (z - 1)**3 (|z| > 1) | n**2 * u[n] |
-| 1 / (1 - a*z**(-1)) = z / (z - a) (|z| > |a|) | a**n * u[n] |
-| 1 / (1 - a*z**(-1)) (|z| < |a|) | -a**n * u[-n - 1] |
-| a*z**(-1) / (1 - a*z**(-1))**2 = a*z / (z - a)**2 (|z| > |a|) | n * a**n * u[n] |
-| 1 / (1 - a*z**(-1))**k (|z| > |a|) | C(n + k - 1, k - 1) * a**n * u[n] |
-| (1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)) (|a| < |z| < 1/|a|) | a**|n| |
+| z**(-1) / (1 - z**(-1))**2 = z / (z - 1)**2 (\|z\| > 1) | n * u[n] |
+| z*(z + 1) / (z - 1)**3 (\|z\| > 1) | n**2 * u[n] |
+| 1 / (1 - a*z**(-1)) = z / (z - a) (\|z\| > \|a\|) | a**n * u[n] |
+| 1 / (1 - a*z**(-1)) (\|z\| < \|a\|) | -a**n * u[-n - 1] |
+| a*z**(-1) / (1 - a*z**(-1))**2 = a*z / (z - a)**2 (\|z\| > \|a\|) | n * a**n * u[n] |
+| 1 / (1 - a*z**(-1))**k (\|z\| > \|a\|) | C(n + k - 1, k - 1) * a**n * u[n] |
+| (1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)) (\|a\| < \|z\| < 1/\|a\|) | a**\|n\| |
 | **Exponentials, logarithms, and trig** | |
-| e**(a / z) (|z| > 0) | a**n / n! * u[n] |
-| -ln(1 - z**(-1)) = ln(z / (z - 1)) (|z| > 1) | 1 / n * u[n - 1] |
-| ln(z / (z - a)) (|z| > |a|) | a**n / n * u[n - 1] |
-| (1 - cos(w0)*z**(-1)) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (|z| > 1) | cos(w0*n) * u[n] |
-| sin(w0)*z**(-1) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (|z| > 1) | sin(w0*n) * u[n] |
-| (1 - r*cos(w0)*z**(-1)) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (|z| > |r|) | r**n * cos(w0*n) * u[n] |
-| r*sin(w0)*z**(-1) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (|z| > |r|) | r**n * sin(w0*n) * u[n] |
+| e**(a / z) (\|z\| > 0) | a**n / n! * u[n] |
+| -ln(1 - z**(-1)) = ln(z / (z - 1)) (\|z\| > 1) | 1 / n * u[n - 1] |
+| ln(z / (z - a)) (\|z\| > \|a\|) | a**n / n * u[n - 1] |
+| (1 - cos(w0)*z**(-1)) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1) | cos(w0*n) * u[n] |
+| sin(w0)*z**(-1) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1) | sin(w0*n) * u[n] |
+| (1 - r*cos(w0)*z**(-1)) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|) | r**n * cos(w0*n) * u[n] |
+| r*sin(w0)*z**(-1) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|) | r**n * sin(w0*n) * u[n] |
 | **Matrix, Generating Function, and Special Sequences** | |
-| z * (z*I - A)**(-1) (|z| > rho(A)) | A**n * u[n] (matrix power) |
+| z * (z*I - A)**(-1) (\|z\| > rho(A)) | A**n * u[n] (matrix power) |
 | C * (z*I - A)**(-1) * B + D | C * A**(n-1) * B * u[n - 1] + D * delta[n] (LTI impulse response) |
-| z / (z**2 - z - 1) (|z| > phi) | F_n * u[n] (Fibonacci) |
-| e**((a/2)*(z + 1/z)) (|z| > 0) | I_n(a) (Modified Bessel) |
+| z / (z**2 - z - 1) (\|z\| > phi) | F_n * u[n] (Fibonacci) |
+| e**((a/2)*(z + 1/z)) (\|z\| > 0) | I_n(a) (Modified Bessel) |
 | (1 + z**(-1))**N | C(N, n) * u[n] |
 
 ==================== INVERTED Z-TRANSFORM CATALOG COVERAGE ====================

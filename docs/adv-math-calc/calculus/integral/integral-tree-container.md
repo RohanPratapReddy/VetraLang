@@ -523,11 +523,11 @@ Complements `GradientTree` (`$std::tree::grad`) and replaces ad-hoc Risch/Rubi l
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `integrals.md`, 3130 lines, SHA-256 `6f67567efa44693073453029ad66047b7e969d109257f0ee7b161a183994a887` |
+| Source file | `integrals.md`, 3130 lines, SHA-256 `fe250b1d954c95b5c6c7e348ddd37cd0140366d6a5f48331267cf1b2702fbeae` |
 | Table rows parsed | 2625 |
 | Rule lines parsed | 65 |
 | **Leaves emitted below** | **2690** |
-| Source pipe-lines accounted for | 2849 = 2625 rows + 110 group rows + 57 header rows + 57 separator rows |
+| Source pipe-lines accounted for | 2849 = 2625 rows + 65 rule rows + 57 header rows + 57 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 2690 of 2690 |
 
@@ -540,7 +540,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 
 #### P01.C01 Core rules  (leaves 0..19, 20 leaves)
 
-> Scope: antiderivatives, definite/surface/volume integrals, potentials, inverse variational functionals, discrete/q-/time-scale summation opposites, and stochastic integrals matching every domain in derivatives.md Part 5.
+> Scope: antiderivatives (indefinite integrals) and Fundamental Theorem opposites of all 318 Sentinel activation families from derivatives.md. Format: | RegistryName: formula | integral and notes |
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
@@ -604,7 +604,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 48 | `bcd0b8ad` | `Row` | `x**x` | `no elementary closed form; series sum_(n=0..inf) integral(x**n * ln(x)**n / n! dx)` |
 | | | | **Logarithms** | |
 | 49 | `29453cfa` | `Row` | `ln(x)` | `x * ln(x) - x + C` |
-| 50 | `d9b8de92` | `Row` | `ln(\|x\|)` | `x * ln(\|x\|) - x + C` |
+| 50 | `4c21ebda` | `Row` | `ln(\|x\|)` | `x * ln(\|x\|) - x + C` |
 | 51 | `51430fe3` | `Row` | `ln(k*x)` | `x * ln(k*x) - x + C` |
 | 52 | `9b03d5b6` | `Row` | `ln(x) + 1` | `x * ln(x) + C` |
 | 53 | `ebcb7a2f` | `Row` | `f'(x) / f(x)` | `ln(\|f(x)\|) + C` |
@@ -648,8 +648,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 89 | `20aa65d1` | `Row` | `-1 / sqrt(1 - x**2)` | `acos(x) + C` |
 | 90 | `5c65fa6c` | `Row` | `1 / (1 + x**2)` | `atan(x) + C` |
 | 91 | `c72d22bd` | `Row` | `-1 / (1 + x**2)` | `acot(x) + C` |
-| 92 | `b29acbd3` | `Row` | `1 / (\|x\| * sqrt(x**2 - 1))` | `asec(x) + C` |
-| 93 | `7623a1aa` | `Row` | `-1 / (\|x\| * sqrt(x**2 - 1))` | `acsc(x) + C` |
+| 92 | `29719dcb` | `Row` | `1 / (\|x\| * sqrt(x**2 - 1))` | `asec(x) + C` |
+| 93 | `030f728a` | `Row` | `-1 / (\|x\| * sqrt(x**2 - 1))` | `acsc(x) + C` |
 | 94 | `6582a972` | `Row` | `f'(x) / sqrt(1 - f(x)**2)` | `asin(f(x)) + C` |
 | 95 | `ad23006a` | `Row` | `f'(x) / (1 + f(x)**2)` | `atan(f(x)) + C` |
 | | | | **Hyperbolic** | |
@@ -679,11 +679,11 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 118 | `c3656e08` | `Row` | `1 / sqrt(x**2 - 1)` | `acosh(x) + C = ln(\|x + sqrt(x**2 - 1)\|) + C` |
 | 119 | `3fd8c286` | `Row` | `1 / (1 - x**2)` | `atanh(x) + C (\|x\| < 1); acoth(x) + C (\|x\| > 1); (1/2)*ln(\|(1+x)/(1-x)\|) + C` |
 | 120 | `6ca763cf` | `Row` | `1 / (x * sqrt(1 - x**2))` | `-asech(x) + C, 0 < x < 1` |
-| 121 | `564a2335` | `Row` | `1 / (\|x\| * sqrt(1 + x**2))` | `-acsch(x) + C, x != 0` |
+| 121 | `d236e6cd` | `Row` | `1 / (\|x\| * sqrt(1 + x**2))` | `-acsch(x) + C, x != 0` |
 | | | | **Absolute value, sign, rounding** | |
-| 122 | `13f3acdf` | `Row` | `\|x\|` | `x * \|x\| / 2 + C = (1/2) * sign(x) * x**2 + C` |
+| 122 | `a841c6e7` | `Row` | `\|x\|` | `x * \|x\| / 2 + C = (1/2) * sign(x) * x**2 + C` |
 | 123 | `50e59907` | `Row` | `sign(x)` | `\|x\| + C` |
-| 124 | `e5c59ce0` | `Row` | `x / \|x\|` | `\|x\| + C` |
+| 124 | `a09eaed0` | `Row` | `x / \|x\|` | `\|x\| + C` |
 | 125 | `5cfd6714` | `Row` | `floor(x)` | `x * floor(x) - floor(x) * (floor(x) + 1) / 2 + C` |
 | 126 | `54385933` | `Row` | `ceil(x)` | `x * ceil(x) - ceil(x) * (ceil(x) - 1) / 2 + C` |
 | 127 | `44c6adde` | `Row` | `round(x)` | `piecewise linear antiderivative on half-integer intervals` |
@@ -809,8 +809,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 221 | `f3c8981c` | `Row` | `Swish-beta(x) = x * s(beta*x)` | `(x/beta)*ln(1 + e**(beta*x)) + Li_2(-e**(beta*x))/beta**2 + C` |
 | 222 | `f9514081` | `Row` | `Mish(x) = x * tanh(softplus(x))` | `no elementary closed form; numeric quadrature` |
 | 223 | `c57aa92d` | `Row` | `Softplus(x) = ln(1 + e**x)` | `-Li_2(-e**x) + C` |
-| 224 | `c772bcba` | `Row` | `Softsign(x) = x / (1 + \|x\|)` | `\|x\| - ln(1 + \|x\|) + C` |
-| 225 | `f3d77926` | `Row` | `1 / (1 + \|x\|)**2` | `x / (1 + \|x\|) + C` |
+| 224 | `ad9504a2` | `Row` | `Softsign(x) = x / (1 + \|x\|)` | `\|x\| - ln(1 + \|x\|) + C` |
+| 225 | `e7fd44de` | `Row` | `1 / (1 + \|x\|)**2` | `x / (1 + \|x\|) + C` |
 | 226 | `75f92d91` | `Row` | `Hardtanh(x) = clip(x, -1, 1)` | `-x - 1/2 (x<-1); x**2/2 (-1<=x<=1); x - 1/2 (x>1) + C` |
 | 227 | `e3f9397e` | `Row` | `Hardsigmoid(x) = clip((x+3)/6, 0, 1)` | `0 (x<-3); (x+3)**2/12 (-3<=x<=3); x (x>3) + C` |
 | 228 | `54929f6c` | `Row` | `Hardswish(x) = x * Hardsigmoid(x)` | `0 (x<-3); x**3/18 + x**2/4 + 3/4 (-3<=x<=3); x**2/2 (x>3) + C` |
@@ -825,11 +825,11 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 237 | `a815417c` | `Row` | `Sinusoid(x) = sin(x)` | `-cos(x) + C` |
 | 238 | `1d8d0a2a` | `Row` | `Sinc(x) = sin(x) / x` | `Si(x) + C` |
 | 239 | `2dddfaa2` | `Row` | `Cosine(x) = cos(x)` | `sin(x) + C` |
-| 240 | `9269e71a` | `Row` | `Absolute(x) = \|x\|` | `(1/2) * x * \|x\| + C` |
+| 240 | `eec1349a` | `Row` | `Absolute(x) = \|x\|` | `(1/2) * x * \|x\| + C` |
 | 241 | `16e3b7a4` | `Row` | `LogSigmoid(x) = -softplus(-x)` | `-Li_2(-e**(-x)) + C` |
 | 242 | `b7790c18` | `Row` | `Tanhshrink(x) = x - tanh(x)` | `x**2 / 2 - ln(cosh(x)) + C` |
-| 243 | `43bca34e` | `Row` | `Softshrink(x, l) = sign(x)*max(\|x\|-l, 0)` | `sign(x)*(max(\|x\|-l, 0)**2)/2 + C` |
-| 244 | `bcb6623f` | `Row` | `Hardshrink(x, l) = x if \|x\|>l else 0` | `x**2/2 if \|x\|>l else 0 (up to jump constants) + C` |
+| 243 | `92668ace` | `Row` | `Softshrink(x, l) = sign(x)*max(\|x\|-l, 0)` | `sign(x)*(max(\|x\|-l, 0)**2)/2 + C` |
+| 244 | `8667f93f` | `Row` | `Hardshrink(x, l) = x if \|x\|>l else 0` | `x**2/2 if \|x\|>l else 0 (up to jump constants) + C` |
 | 245 | `a36fdec6` | `Row` | `Threshold(x, th, val)` | `x**2/2 if x>th else val*x + C` |
 | 246 | `9850ba86` | `Row` | `RReLU(x)` | `x**2/2 if x>=0 else (a/2)*x**2 + C` |
 | 247 | `b6f1339f` | `Row` | `GLU(a, b) = a * s(b)` | `wrt a: (a**2/2)*s(b) + C; wrt b: a*ln(1+e**b) + C` |
@@ -860,21 +860,21 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 258 | `d4375815` | `Row` | `2 * (y_hat - y) (MSE gradient)` | `(y_hat - y)**2 + C` |
 | 259 | `e504c539` | `Row` | `(y_hat - y)**2 (MSE)` | `(y_hat - y)**3 / 3 + C` |
 | 260 | `7f0ced36` | `Row` | `sign(y_hat - y) (MAE subgradient)` | `\|y_hat - y\| + C` |
-| 261 | `147d063e` | `Row` | `\|y_hat - y\| (MAE)` | `(y_hat - y) * \|y_hat - y\| / 2 + C` |
-| 262 | `344e19f7` | `Row` | `Huber'(e, d) = e if \|e\|<=d else d*sign(e)` | `Huber(e, d) + C = (e**2/2 if \|e\|<=d else d*(\|e\| - d/2)) + C` |
+| 261 | `fce95a34` | `Row` | `\|y_hat - y\| (MAE)` | `(y_hat - y) * \|y_hat - y\| / 2 + C` |
+| 262 | `1a14ba31` | `Row` | `Huber'(e, d) = e if \|e\|<=d else d*sign(e)` | `Huber(e, d) + C = (e**2/2 if \|e\|<=d else d*(\|e\| - d/2)) + C` |
 | 263 | `98030167` | `Row` | `Huber(e, d)` | `e**3/6 (\|e\|<=d); sign(e)*d*(e**2/2 - d*\|e\|/2 + d**2/6) (\|e\|>d) + C` |
 | 264 | `39d93ae4` | `Row` | `tanh(e) (LogCosh gradient)` | `ln(cosh(e)) + C` |
 | 265 | `93eed0c9` | `Row` | `ln(cosh(e)) (LogCosh)` | `(1/2)*e**2 - e*ln(2) + (1/2)*Li_2(-e**(-2*e)) + C (e >= 0)` |
 | 266 | `74f10f76` | `Row` | `s(z) - y (BCE with logits gradient)` | `-(y*z - ln(1 + e**z)) + C` |
 | 267 | `9f6d019f` | `Row` | `-(y/p - (1-y)/(1-p)) (BCE gradient)` | `-(y*ln(p) + (1-y)*ln(1-p)) + C` |
 | 268 | `79a21db1` | `Row` | `-(y/p) (Cross-Entropy gradient wrt p)` | `-y * ln(p) + C` |
-| 269 | `e7f17bd1` | `Row` | `ln(p / q) + 1 (KL(p\|\|q) gradient wrt p)` | `p * ln(p / q) + C` |
-| 270 | `d87e4e89` | `Row` | `-q / p (KL(q\|\|p) gradient wrt p)` | `-q * ln(p) + C` |
+| 269 | `a94004f1` | `Row` | `ln(p / q) + 1 (KL(p\|\|q) gradient wrt p)` | `p * ln(p / q) + C` |
+| 270 | `bc93f1b1` | `Row` | `-q / p (KL(q\|\|p) gradient wrt p)` | `-q * ln(p) + C` |
 | 271 | `922b06ad` | `Row` | `Hinge(y, z) = max(0, 1 - y*z)` | `-(1 - y*z)**2 / (2*y) if 1 - y*z > 0 else 0 + C` |
 | 272 | `82454346` | `Row` | `SquaredHinge(y, z) = max(0, 1 - y*z)**2` | `-(1 - y*z)**3 / (3*y) if 1 - y*z > 0 else 0 + C` |
 | 273 | `1b83768f` | `Row` | `Wasserstein-1 (1D empirical)` | `integral(-inf..inf) \|F_P(x) - F_Q(x)\| dx` |
 | 274 | `292d1f68` | `Row` | `Wasserstein-p (1D)` | `(integral(0..1) \|F_P**(-1)(u) - F_Q**(-1)(u)\|**p du)**(1/p)` |
-| 275 | `9d0beb78` | `Row` | `Cosine similarity loss 1 - <u,v>/(\|\|u\|\| \|\|v\|\|)` | `gradient integral wrt u recovers 1 - cos_sim(u, v) + C` |
+| 275 | `78714408` | `Row` | `Cosine similarity loss 1 - <u,v>/(\|\|u\|\| \|\|v\|\|)` | `gradient integral wrt u recovers 1 - cos_sim(u, v) + C` |
 | 276 | `8cbe1573` | `Row` | `Charbonnier sqrt(e**2 + eps**2)` | `(e/2)*sqrt(e**2 + eps**2) + (eps**2/2)*asinh(e/eps) + C` |
 
 
@@ -893,7 +893,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 284 | `b3587c9f` | `Row` | `Gamma(alpha, beta) PDF` | `gamma_inc(alpha, beta*x) / Gamma(alpha) + C (x >= 0)` |
 | 285 | `b8578d40` | `Row` | `Beta(alpha, beta) PDF` | `I_x(alpha, beta) + C = B(x; alpha, beta) / B(alpha, beta) + C` |
 | 286 | `0b4eb12c` | `Row` | `Cauchy(x0, gamma) PDF = 1/(pi*gamma*(1 + ((x-x0)/gamma)**2))` | `(1/pi) * atan((x - x0)/gamma) + 1/2 + C` |
-| 287 | `9eddedd8` | `Row` | `Laplace(mu, b) PDF = (1/(2b))*e**(-\|x-mu\|/b)` | `1/2 + (1/2)*sign(x-mu)*(1 - e**(-\|x-mu\|/b)) + C` |
+| 287 | `525b47d6` | `Row` | `Laplace(mu, b) PDF = (1/(2b))*e**(-\|x-mu\|/b)` | `1/2 + (1/2)*sign(x-mu)*(1 - e**(-\|x-mu\|/b)) + C` |
 | 288 | `85162f31` | `Row` | `Logistic(mu, s) PDF` | `1 / (1 + e**(-(x - mu)/s)) + C` |
 | 289 | `4fe46e50` | `Row` | `Weibull(k, lambda) PDF` | `1 - e**(-(x/lambda)**k) + C (x >= 0)` |
 | 290 | `de776e7a` | `Row` | `Pareto(xm, alpha) PDF = alpha*xm**alpha / x**(alpha+1)` | `1 - (xm/x)**alpha + C (x >= xm)` |
@@ -903,7 +903,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 294 | `4ac847aa` | `Row` | `Moment Generating Function M_X(t)` | `integral(-inf..inf) e**(t*x) * f_X(x) dx` |
 | 295 | `6b701cbf` | `Row` | `Characteristic Function phi_X(t)` | `integral(-inf..inf) e**(i*t*x) * f_X(x) dx` |
 | 296 | `80bffbe4` | `Row` | `Expectation E[g(X)]` | `integral(-inf..inf) g(x) * dF_X(x)` |
-| 297 | `168457a4` | `Row` | `KL Divergence D_KL(P \|\| Q)` | `integral p(x) * ln(p(x) / q(x)) dx` |
+| 297 | `01f912b4` | `Row` | `KL Divergence D_KL(P \|\| Q)` | `integral p(x) * ln(p(x) / q(x)) dx` |
 | 298 | `9251d840` | `Row` | `Fisher Information I(theta)` | `integral ((d/dtheta ln p(x\|theta))**2) * p(x\|theta) dx` |
 
 
@@ -974,14 +974,14 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | | | | **General** | |
 | 352 | `cc752317` | `Row` | `a (constant vector field wrt x)` | `a^T * x + C` |
 | 353 | `1e944c7b` | `Row` | `2 * x (wrt x)` | `x^T * x + C = \|\|x\|\|_2**2 + C` |
-| 354 | `15b0c691` | `Row` | `x / \|\|x\|\|_2 (wrt x)` | `\|\|x\|\|_2 + C` |
-| 355 | `43f326c8` | `Row` | `p * \|\|x\|\|_2**(p-2) * x (wrt x)` | `\|\|x\|\|_2**p + C` |
+| 354 | `4a0fc8a1` | `Row` | `x / \|\|x\|\|_2 (wrt x)` | `\|\|x\|\|_2 + C` |
+| 355 | `c8ad48e8` | `Row` | `p * \|\|x\|\|_2**(p-2) * x (wrt x)` | `\|\|x\|\|_2**p + C` |
 | 356 | `73a4cba3` | `Row` | `sign(x) (wrt x)` | `\|\|x\|\|_1 + C` |
 | 357 | `8859c909` | `Row` | `(A + A^T) * x (wrt x)` | `x^T * A * x + C` |
 | 358 | `60e92ce5` | `Row` | `A * y (wrt x)` | `x^T * A * y + C` |
 | 359 | `5fd4f079` | `Row` | `A^T * (A*x - b) (wrt x)` | `(1/2) * \|\|A*x - b\|\|_2**2 + C` |
-| 360 | `a7eb35aa` | `Row` | `-(x - a) / \|\|x - a\|\|_2**3 (wrt x)` | `1 / \|\|x - a\|\|_2 + C (Newtonian potential)` |
-| 361 | `e12ee4c1` | `Row` | `x / \|\|x\|\|_2**2 (wrt x)` | `ln(\|\|x\|\|_2) + C` |
+| 360 | `92938a82` | `Row` | `-(x - a) / \|\|x - a\|\|_2**3 (wrt x)` | `1 / \|\|x - a\|\|_2 + C (Newtonian potential)` |
+| 361 | `0bcdfcd1` | `Row` | `x / \|\|x\|\|_2**2 (wrt x)` | `ln(\|\|x\|\|_2) + C` |
 | 362 | `d5fc5de9` | `Row` | `A^T (constant matrix wrt X)` | `tr(A * X) + C` |
 | 363 | `7d06f19f` | `Row` | `A (constant matrix wrt X)` | `tr(X^T * A) + C` |
 | 364 | `aa897049` | `Row` | `(A + A^T) * X (wrt X)` | `tr(X^T * A * X) + C` |
@@ -1680,7 +1680,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | | | | **General** | |
 | 898 | `f7ae29c0` | `Row` | `Euler-Lagrange inverse (from ODE to action)` | `S[q] = integral(t0..t1) L(t, q, q') dt where dL/dq - d/dt(dL/dq') = 0` |
 | 899 | `1e415da7` | `Row` | `Dirichlet energy (inverse of -Laplacian u = f)` | `J[u] = integral_Omega ((1/2)*\|\|grad u\|\|**2 - f*u) dx` |
-| 900 | `7875bad6` | `Row` | `p-Laplacian energy (inverse of -div(\|grad u\|^(p-2) grad u))` | `J_p[u] = (1/p) * integral_Omega \|\|grad u\|\|**p dx` |
+| 900 | `6c0a11f4` | `Row` | `p-Laplacian energy (inverse of -div(\|grad u\|^(p-2) grad u))` | `J_p[u] = (1/p) * integral_Omega \|\|grad u\|\|**p dx` |
 | 901 | `52a296b7` | `Row` | `Total variation functional` | `TV(u) = integral_Omega \|\|grad u\|\| dx (or sup integral u div phi dx, \|\|phi\|\|_inf <= 1)` |
 | 902 | `f59f28e7` | `Row` | `Dirac delta delta(x)` | `antiderivative: H(x) + C (Heaviside step); integral(-inf..inf) f(x)*delta(x - a) dx = f(a)` |
 | 903 | `ea3cc586` | `Row` | `Heaviside step H(x)` | `antiderivative: max(0, x) + C = x * H(x) + C` |

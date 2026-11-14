@@ -419,7 +419,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of the catalog and the container
 
-*Computed* from [`mellin-transforms.md`](./mellin-transforms.md) (SHA-256 `ef9c3acc...c227`, 444 lines by the helper, 371 leaves = 264 rows + 107 rules, 5 parts, 13 chapters, 24 groups, 0 parser anomalies, **371 distinct container keys**) and [`mellin-tree-container.md`](./mellin-tree-container.md) (SHA-256 `6c0dc660...178d`, 599 lines). There is **one** tree and **one** catalog (no inverse catalog): both directions run on the same 371 leaves.
+*Computed* from [`mellin-transforms.md`](./mellin-transforms.md) (SHA-256 `78b72516...c227`, 444 lines by the helper, 371 leaves = 264 rows + 107 rules, 5 parts, 13 chapters, 24 groups, 0 parser anomalies, **371 distinct container keys**) and [`mellin-tree-container.md`](./mellin-tree-container.md) (SHA-256 `6c0dc660...178d`, 599 lines). There is **one** tree and **one** catalog (no inverse catalog): both directions run on the same 371 leaves.
 
 **Route legend** (how the MST reaches the leaves; 17 routes). The route of each leaf is a chapter/group-level assignment with an explicit ordinal list (5.4 totals below), **not** a semantic proof.
 
@@ -1740,7 +1740,7 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `mellin-transforms.md`, 444 lines by the helper (443 newline-terminated), SHA-256 `ef9c3acca1cd9e539c64a2b863ebdfd84f924b1868224f2f4c5a9852c82ac227` (identical to the container's coverage proof) |
+| Catalog source | `mellin-transforms.md`, 444 lines by the helper (443 newline-terminated), SHA-256 `78b725162238403e1ed6ccf6e65c2639d84ea5ccaa7045779fec815f09c912cf` (identical to the container's coverage proof) |
 | Container (for the automaton key) | `mellin-tree-container.md`, 599 lines, SHA-256 `6c0dc6605779ea609f1b9141a95c84ceb6168dfc86c318b7199530aa4d36178d` |
 | Catalog leaves | 371 = 264 rows + 107 rules; 5 parts, 13 chapters, 24 groups; helper anomalies 0; pipe-lines 295 = 264 rows + 17 group rows + 7 headers + 7 separators |
 | Route totals (5.4) | `TBL` 92, `SPF` 41, `VAL` 30, `PRB` 26, `OPR` 25, `MBA` 24, `DIR` 22, `DEF` 18, `NTH` 18, `SCI` 16, `REL` 14, `ASY` 12, `NUM` 11, `OPS` 7, `DST` 6, `ZRG` 5, `CNT` 4 (sum 371) |

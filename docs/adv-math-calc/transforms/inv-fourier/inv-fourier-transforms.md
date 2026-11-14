@@ -39,8 +39,8 @@ Inverse Fourier Transforms & Special Signals Table:
 | Dirichlet kernel D_N(t) = sum_(k=-N..N) e**(i*k*t) | sin((N + 1/2)*t) / sin(t/2); F**(-1) of discrete boxcar [-N..N] |
 | Continuous Dirichlet kernel (1/(2*pi)) * integral(-W..W) e**(i*w*t) dw | W / pi * sin(W*t) / (W*t) = (W / pi) * sinc_norm(W*t / pi) |
 | Fejer kernel F_N(t) = (1/N) * sum_(n=0..N-1) D_n(t) | (1/N) * (sin(N*t/2) / sin(t/2))**2 >= 0 (non-negative Cesaro kernel) |
-| Continuous Fejer kernel (1/(2*pi)) * integral(-W..W) (1 - |w|/W)*e**(i*w*t) dw | (W / (2*pi)) * (sin(W*t/2) / (W*t/2))**2 >= 0 |
-| Poisson kernel P_r(t) = sum_(n=-inf..inf) r**|n| * e**(i*n*t) (0 <= r < 1) | (1 - r**2) / (1 - 2*r*cos(t) + r**2) |
+| Continuous Fejer kernel (1/(2*pi)) * integral(-W..W) (1 - \|w\|/W)*e**(i*w*t) dw | (W / (2*pi)) * (sin(W*t/2) / (W*t/2))**2 >= 0 |
+| Poisson kernel P_r(t) = sum_(n=-inf..inf) r**\|n\| * e**(i*n*t) (0 <= r < 1) | (1 - r**2) / (1 - 2*r*cos(t) + r**2) |
 | Lanczos sigma-factor (Gibbs damping): sinc(w / W) | smooths step-response overshoot via windowing |
 | Raised-cosine spectrum (roll-off beta) | sinc(t/T) * cos(pi*beta*t/T) / (1 - (2*beta*t/T)**2) |
 | Ideal low-pass filter H_LP(w) = rect(w / (2*W)) | (W / pi) * sin(W*t) / (W*t) |
@@ -61,9 +61,9 @@ Inverse Fourier Transforms & Special Signals Table:
 | 1/(i*w) + pi*delta(w) | H(t) (Heaviside step) |
 | 2 / (i*w) (P.V.) | sign(t) |
 | -i*pi * sign(w) | 1 / t (P.V.) |
-| -pi * |w| | 1 / t**2 |
-| -2 / w**2 | |t| |
-| sqrt(2*pi / |w|) | 1 / sqrt(|t|) |
+| -pi * \|w\| | 1 / t**2 |
+| -2 / w**2 | \|t\| |
+| sqrt(2*pi / \|w\|) | 1 / sqrt(\|t\|) |
 | T * sin(w*T/2) / (w*T/2) | rect(t / T) |
 | T * (sin(w*T/2) / (w*T/2))**2 | tri(t / T) |
 | (2*pi/T) * sum_k delta(w - 2*pi*k/T) | III_T(t) = sum_n delta(t - n*T) (Dirac comb) |
@@ -71,15 +71,15 @@ Inverse Fourier Transforms & Special Signals Table:
 | 2*pi * delta(w - w0) | e**(i*w0*t) |
 | 1 / (a + i*w) (Re(a) > 0) | e**(-a*t) * H(t) |
 | 1 / (a - i*w) (Re(a) > 0) | e**(a*t) * H(-t) |
-| 2*a / (a**2 + w**2) (Re(a) > 0) | e**(-a*|t|) |
+| 2*a / (a**2 + w**2) (Re(a) > 0) | e**(-a*\|t\|) |
 | 1 / (a + i*w)**2 (Re(a) > 0) | t * e**(-a*t) * H(t) |
 | n! / (a + i*w)**(n+1) (Re(a) > 0) | t**n * e**(-a*t) * H(t) |
 | sqrt(pi / a) * e**(-w**2 / (4*a)) | e**(-a*t**2) |
 | e**(-w**2 / 2) | (1 / sqrt(2*pi)) * e**(-t**2 / 2) |
-| (pi / a) * e**(-a*|w|) (a > 0) | 1 / (t**2 + a**2) |
-| -i*pi * sign(w) * e**(-a*|w|) (a > 0) | t / (t**2 + a**2) |
+| (pi / a) * e**(-a*\|w\|) (a > 0) | 1 / (t**2 + a**2) |
+| -i*pi * sign(w) * e**(-a*\|w\|) (a > 0) | t / (t**2 + a**2) |
 | 2*pi * e**(a*w) * H(-w) (a > 0) | 1 / (a + i*t) |
-| (pi / (2*a**3)) * (1 + a*|w|) * e**(-a*|w|) | 1 / (t**2 + a**2)**2 |
+| (pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|) | 1 / (t**2 + a**2)**2 |
 | **Trigonometric, Hyperbolic, and Special** | |
 | pi * (delta(w - w0) + delta(w + w0)) | cos(w0*t) |
 | -i*pi * (delta(w - w0) - delta(w + w0)) | sin(w0*t) |
@@ -90,7 +90,7 @@ Inverse Fourier Transforms & Special Signals Table:
 | -(i*pi / a) * csch(pi*w / (2*a)) | tanh(a*t) |
 | -(i*pi / a) * tanh(pi*w / (2*a)) | csch(a*t) |
 | 2 * rect(w/(2*a)) / sqrt(a**2 - w**2) | J_0(a*t) |
-| pi / sqrt(w**2 + a**2) | K_0(a*|t|) |
+| pi / sqrt(w**2 + a**2) | K_0(a*\|t\|) |
 | (2 / (i*w)) * e**(-w**2 / (4*a**2)) | erf(a*t) |
 | e**(i * w**3 / 3) | Ai(t) (Airy function) |
 | -(i*pi / w) * rect(w / (2*a)) | Si(a*t) |
@@ -138,12 +138,12 @@ Activation, Loss, Probability, Special, and Vector/Matrix Inverse Spectra:
 | e**(-i*mu*w - (1/2)*sigma**2*w**2) | Normal(mu, sigma) PDF |
 | lambda / (lambda + i*w) | Exponential(lambda) PDF = lambda*e**(-lambda*t)*H(t) |
 | (1 + i*w/beta)**(-alpha) | Gamma(alpha, beta) PDF |
-| e**(-i*x0*w - gamma*|w|) | Cauchy(x0, gamma) PDF |
+| e**(-i*x0*w - gamma*\|w\|) | Cauchy(x0, gamma) PDF |
 | e**(-i*mu*w) / (1 + b**2*w**2) | Laplace(mu, b) PDF |
 | (e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b-a)) | Uniform(a, b) PDF |
-| e**(-|c*w|**alpha) | Symmetric alpha-Stable PDF |
-| 4*pi / ||k||**2 (3D) | 1 / ||x|| (Newtonian potential) |
-| 4*pi / (||k||**2 + m**2) (3D) | e**(-m*||x||) / ||x|| (Yukawa potential) |
+| e**(-\|c*w\|**alpha) | Symmetric alpha-Stable PDF |
+| 4*pi / \|\|k\|\|**2 (3D) | 1 / \|\|x\|\| (Newtonian potential) |
+| 4*pi / (\|\|k\|\|**2 + m**2) (3D) | e**(-m*\|\|x\|\|) / \|\|x\|\| (Yukawa potential) |
 | (i*w*I - A)**(-1) (Hurwitz A) | e**(t*A) * H(t) (matrix exponential) |
 | 2 * (-i)**n * j_n(w) | P_n(t) * rect(t / 2) |
 | pi * (-i)**n * J_n(w) | T_n(t) / sqrt(1 - t**2) * rect(t / 2) |
@@ -676,7 +676,7 @@ Activation Inverse Rules:
 |------------|---------------------------|
 | Tempered spectrum F{ReLU_family}(w) | exact piecewise linear/ReLU activation (Cesaro-regularized at kink z=0) |
 | Tempered spectrum F{Sigmoid_family}(w) | exact smooth sigmoid/tanh/softplus activation via contour/residue poles at w = i*n |
-| Bandlimited activation spectrum F(w)*rect(w/(2*W)) | Gibbs-oscillating approximation; Fejer window (1-|w|/W) restores positivity/monotonicity |
+| Bandlimited activation spectrum F(w)*rect(w/(2*W)) | Gibbs-oscillating approximation; Fejer window (1-\|w\|/W) restores positivity/monotonicity |
 | Windowed STFT/FFT activation spectrum | overlap-add IFFT reconstruction with O(N log N) complexity |
 
 ==================== POLYNOMIAL, VECTOR, TENSOR, MATRIX, NUMBER THEORY, AND BEYOND ====================
@@ -686,9 +686,9 @@ Inverse Spectral Transforms across Advanced Domains:
 | expression | inverse fourier transform |
 |------------|---------------------------|
 | IFFT(FFT(p) * FFT(q)) | exact polynomial product p(t) * q(t) in O(N log N) |
-| U(k) = rho_hat(k) / ||k||**2 (3D) | Poisson solution u(x) = (1/(4*pi)) * iiint rho(y)/||x-y|| d^3 y |
-| U(t, k) = U(0, k) * e**(-alpha*||k||**2*t) | Heat kernel convolution u(t, x) = (4*pi*alpha*t)**(-n/2) * integral e**(-||x-y||**2/(4*alpha*t)) u_0(y) d^n y |
-| U(t, k) = U(0, k) * e**(-i*||k||**2*t/2) | Schrodinger free propagator evolution |
+| U(k) = rho_hat(k) / \|\|k\|\|**2 (3D) | Poisson solution u(x) = (1/(4*pi)) * iiint rho(y)/\|\|x-y\|\| d^3 y |
+| U(t, k) = U(0, k) * e**(-alpha*\|\|k\|\|**2*t) | Heat kernel convolution u(t, x) = (4*pi*alpha*t)**(-n/2) * integral e**(-\|\|x-y\|\|**2/(4*alpha*t)) u_0(y) d^n y |
+| U(t, k) = U(0, k) * e**(-i*\|\|k\|\|**2*t/2) | Schrodinger free propagator evolution |
 | IFFT_nD(X_hat) | exact nD tensor x[n_1..n_r] |
 | F* * diag(lambda) * F | circulant matrix C(IFFT(lambda)) |
 | H(i*w) = C * (i*w*I - A)**(-1) * B + D | LTI impulse response h(t) = C * e**(t*A) * B * H(t) + D * delta(t) |

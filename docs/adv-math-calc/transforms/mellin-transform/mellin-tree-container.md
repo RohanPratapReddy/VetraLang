@@ -93,11 +93,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `mellin-transforms.md`, 444 lines, SHA-256 `ef9c3acca1cd9e539c64a2b863ebdfd84f924b1868224f2f4c5a9852c82ac227` |
+| Source file | `mellin-transforms.md`, 444 lines, SHA-256 `78b725162238403e1ed6ccf6e65c2639d84ea5ccaa7045779fec815f09c912cf` |
 | Table rows parsed | 264 |
 | Rule lines parsed | 107 |
 | **Leaves emitted below** | **371** |
-| Source pipe-lines accounted for | 295 = 264 rows + 17 group rows + 7 header rows + 7 separator rows |
+| Source pipe-lines accounted for | 295 = 264 rows + 107 rule rows + 7 header rows + 7 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 371 of 371 |
 
@@ -214,7 +214,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
 | 55 | `68452067` | `Rule` | `Scaling Property (Both Directions)` | `M{f(a*x)}(s) = a**(-s)*F(s) and M{f(x/a)}(s) = a**s*F(s) for a > 0 (strip unchanged)` |
-| 56 | `258acff6` | `Rule` | `Power Scaling (Dilation by Power)` | `M{f(x**p)}(s) = (1/abs(p))*F(s/p) (p != 0; strip divided by p, reversed for p < 0)` |
+| 56 | `258acff6` | `Rule` | `Power Scaling (Dilation by Power)` | `M{f(x**p)}(s) = (1/abs(p))*F(s/p) (p != 0; the strip (alpha, beta) of F becomes p*(alpha, beta), reflected for p < 0)` |
 | 57 | `90afde23` | `Rule` | `Inversion x -> 1/x` | `M{f(1/x)}(s) = F(-s); strip (-beta, -alpha)` |
 | 58 | `a47b92fc` | `Rule` | `Power Multiplication` | `M{x**a*f(x)}(s) = F(s + a) (strip shifted by -a); a may be complex` |
 | 59 | `436bb17e` | `Rule` | `Logarithm Multiplication` | `M{(ln x)**n * f(x)}(s) = F**(n)(s) (derivative in s); e.g. M{ln(x)*e**(-x)}(s) = Gamma'(s) = Gamma(s)*psi(s)` |

@@ -38,18 +38,18 @@ Fourier Transforms Table:
 | H(t) (Heaviside step) | 1/(i*w) + pi*delta(w) |
 | sign(t) | 2 / (i*w) = -2*i / w (P.V.) |
 | 1 / t (P.V.) | -i*pi * sign(w) |
-| 1 / t**2 | -pi * |w| |
-| |t| | -2 / w**2 (tempered distribution) |
-| 1 / sqrt(|t|) | sqrt(2*pi / |w|) |
-| |t|**(-a) (0 < a < 1) | 2 * Gamma(1-a) * sin(pi*a/2) * |w|**(a-1) |
-| rect(t / T) (1 for |t|<T/2, 0 else) | T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi)) |
-| tri(t / T) (1-|t|/T for |t|<T) | T * (sin(w*T/2) / (w*T/2))**2 |
+| 1 / t**2 | -pi * \|w\| |
+| \|t\| | -2 / w**2 (tempered distribution) |
+| 1 / sqrt(\|t\|) | sqrt(2*pi / \|w\|) |
+| \|t\|**(-a) (0 < a < 1) | 2 * Gamma(1-a) * sin(pi*a/2) * \|w\|**(a-1) |
+| rect(t / T) (1 for \|t\|<T/2, 0 else) | T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi)) |
+| tri(t / T) (1-\|t\|/T for \|t\|<T) | T * (sin(w*T/2) / (w*T/2))**2 |
 | III_T(t) = sum_n delta(t - n*T) (Dirac comb) | (2*pi/T) * sum_k delta(w - 2*pi*k/T) |
 | **Exponentials** | |
 | e**(i*w0*t) | 2*pi * delta(w - w0) |
 | e**(-a*t) * H(t) (Re(a) > 0) | 1 / (a + i*w) |
 | e**(a*t) * H(-t) (Re(a) > 0) | 1 / (a - i*w) |
-| e**(-a*|t|) (Re(a) > 0) | 2*a / (a**2 + w**2) |
+| e**(-a*\|t\|) (Re(a) > 0) | 2*a / (a**2 + w**2) |
 | t * e**(-a*t) * H(t) (Re(a) > 0) | 1 / (a + i*w)**2 |
 | t**n * e**(-a*t) * H(t) (Re(a) > 0) | n! / (a + i*w)**(n+1) |
 | e**(-a*t**2) (Re(a) > 0) | sqrt(pi / a) * e**(-w**2 / (4*a)) |
@@ -59,13 +59,13 @@ Fourier Transforms Table:
 | e**(-a*t) * sin(w0*t) * H(t) | w0 / ((a + i*w)**2 + w0**2) |
 | e**(-a*t) * cos(w0*t) * H(t) | (a + i*w) / ((a + i*w)**2 + w0**2) |
 | **Logarithms and rational forms** | |
-| 1 / (t**2 + a**2) (a > 0) | (pi / a) * e**(-a*|w|) |
-| t / (t**2 + a**2) (a > 0) | -i*pi * sign(w) * e**(-a*|w|) |
+| 1 / (t**2 + a**2) (a > 0) | (pi / a) * e**(-a*\|w\|) |
+| t / (t**2 + a**2) (a > 0) | -i*pi * sign(w) * e**(-a*\|w\|) |
 | 1 / (a + i*t) (a > 0) | 2*pi * e**(a*w) * H(-w) |
 | 1 / (a - i*t) (a > 0) | 2*pi * e**(-a*w) * H(w) |
-| 1 / (t**2 + a**2)**2 (a > 0) | (pi / (2*a**3)) * (1 + a*|w|) * e**(-a*|w|) |
-| ln(|t|) | -pi / |w| - 2*pi*gamma_E * delta(w) |
-| ln(t**2 + a**2) (a > 0) | -2*pi * e**(-a*|w|) / |w| (for w != 0) |
+| 1 / (t**2 + a**2)**2 (a > 0) | (pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|) |
+| ln(\|t\|) | -pi / \|w\| - 2*pi*gamma_E * delta(w) |
+| ln(t**2 + a**2) (a > 0) | -2*pi * e**(-a*\|w\|) / \|w\| (for w != 0) |
 | **Trigonometric** | |
 | cos(w0*t) | pi * (delta(w - w0) + delta(w + w0)) |
 | sin(w0*t) | -i*pi * (delta(w - w0) - delta(w + w0)) |
@@ -76,8 +76,8 @@ Fourier Transforms Table:
 | cos(a*t**2) (a > 0) | sqrt(pi / (2*a)) * (cos(w**2/(4*a)) + sin(w**2/(4*a))) |
 | sin(a*t**2) (a > 0) | sqrt(pi / (2*a)) * (cos(w**2/(4*a)) - sin(w**2/(4*a))) |
 | **Inverse trigonometric** | |
-| atan(a*t) (a > 0) | -i*pi * e**(-|w|/a) / w (P.V.) |
-| atan(1 / t) | -i*pi * (1 - e**(-|w|)) / w (P.V.) |
+| atan(a*t) (a > 0) | -i*pi * e**(-\|w\|/a) / w (P.V.) |
+| atan(1 / t) | -i*pi * (1 - e**(-\|w\|)) / w (P.V.) |
 | **Hyperbolic** | |
 | sech(a*t) (a > 0) | (pi / a) * sech(pi*w / (2*a)) |
 | sech(a*t)**2 (a > 0) | (pi*w / a**2) * csch(pi*w / (2*a)) |
@@ -85,18 +85,18 @@ Fourier Transforms Table:
 | tanh(a*t) (a > 0, P.V.) | -(i*pi / a) * csch(pi*w / (2*a)) |
 | coth(a*t) (a > 0, P.V.) | -(i*pi / a) * coth(pi*w / (2*a)) |
 | **Absolute value, sign, rounding** | |
-| |t| | -2 / w**2 |
+| \|t\| | -2 / w**2 |
 | sign(t) | 2 / (i*w) |
 | floor(t) - t + 1/2 (sawtooth) | -sum_(k != 0) (i / k) * delta(w - 2*pi*k) |
 | frac(t) - 1/2 | sum_(k != 0) (i / k) * delta(w - 2*pi*k) |
 | **Special functions** | |
 | J_0(a*t) (a > 0) | 2 / sqrt(a**2 - w**2) * rect(w / (2*a)) |
 | J_n(a*t) (a > 0, n >= 0) | 2*(-i)**n * T_n(w/a) / sqrt(a**2 - w**2) * rect(w / (2*a)) |
-| K_0(a*|t|) (a > 0) | pi / sqrt(w**2 + a**2) |
+| K_0(a*\|t\|) (a > 0) | pi / sqrt(w**2 + a**2) |
 | erf(a*t) (a > 0) | (2 / (i*w)) * e**(-w**2 / (4*a**2)) (P.V.) |
 | Ai(t) (Airy) | e**(i * w**3 / 3) |
 | Si(a*t) (a > 0) | -(i*pi / w) * rect(w / (2*a)) |
-| Ci(a*|t|) (a > 0) | -pi / |w| * (1 - rect(w / (2*a))) |
+| Ci(a*\|t\|) (a > 0) | -pi / \|w\| * (1 - rect(w / (2*a))) |
 
 Higher-order patterns (nth derivative / nth moment in Fourier domain):
 
@@ -158,17 +158,17 @@ Activation Functions (machine learning, tempered distribution / spectral forms):
 | Sinc(x) = sin(x) / x | pi * rect(w / 2) |
 | Sinusoid(x) = sin(x) | -i*pi * (delta(w - 1) - delta(w + 1)) |
 | Cosine(x) = cos(x) | pi * (delta(w - 1) + delta(w + 1)) |
-| Absolute(x) = |x| | -2 / w**2 |
-| Softsign(x) = x / (1 + |x|) | -2*i*sign(w) * (1/|w| - Ci(|w|)*sin(|w|) - (pi/2 - Si(|w|))*cos(w)) (P.V.) |
+| Absolute(x) = \|x\| | -2 / w**2 |
+| Softsign(x) = x / (1 + \|x\|) | -2*i*sign(w) * (1/\|w\| - Ci(\|w\|)*sin(\|w\|) - (pi/2 - Si(\|w\|))*cos(w)) (P.V.) |
 
 Softmax & Loss Functions (spectral domain):
 
 | expression | fourier transform / spectral form |
 |------------|-----------------------------------|
-| MSE(y_hat, y) = integral |y_hat(t) - y(t)|**2 dt | (1/(2*pi)) * integral |Y_hat(w) - Y(w)|**2 dw (Parseval) |
-| L2 Sobolev loss ||D**s(y_hat - y)||**2 | (1/(2*pi)) * integral |w|**(2*s) * |Y_hat(w) - Y(w)|**2 dw |
-| Spectral Convergence Loss | || |Y_hat(w)| - |Y(w)| ||_F / || |Y(w)| ||_F |
-| Characteristic Function MMD Loss | integral |phi_P(w) - phi_Q(w)|**2 * mu(dw) |
+| MSE(y_hat, y) = integral \|y_hat(t) - y(t)\|**2 dt | (1/(2*pi)) * integral \|Y_hat(w) - Y(w)\|**2 dw (Parseval) |
+| L2 Sobolev loss \|\|D**s(y_hat - y)\|\|**2 | (1/(2*pi)) * integral \|w\|**(2*s) * \|Y_hat(w) - Y(w)\|**2 dw |
+| Spectral Convergence Loss | \|\| \|Y_hat(w)\| - \|Y(w)\| \|\|_F / \|\| \|Y(w)\| \|\|_F |
+| Characteristic Function MMD Loss | integral \|phi_P(w) - phi_Q(w)\|**2 * mu(dw) |
 | Huber'(x, d) (clipped linear) | -2*i * sin(w*d) / w**2 |
 
 Statistics and Probability (Characteristic Functions phi_X(w) = F{f_X}(-w) = E[e**(i*w*X)]):
@@ -179,16 +179,16 @@ Statistics and Probability (Characteristic Functions phi_X(w) = F{f_X}(-w) = E[e
 | Exponential(lambda) PDF | lambda / (lambda + i*w) |
 | Gamma(alpha, beta) PDF | (1 + i*w/beta)**(-alpha) |
 | Chi-squared(k) PDF | (1 + 2*i*w)**(-k/2) |
-| Cauchy(x0, gamma) PDF | e**(-i*x0*w - gamma*|w|) |
+| Cauchy(x0, gamma) PDF | e**(-i*x0*w - gamma*\|w\|) |
 | Laplace(mu, b) PDF | e**(-i*mu*w) / (1 + b**2*w**2) |
 | Uniform(a, b) PDF | (e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b - a)) |
 | Triangular(-a, a) PDF | (sin(w*a/2) / (w*a/2))**2 |
 | Poisson(lambda) PMF | e**(lambda * (e**(-i*w) - 1)) |
 | Binomial(n, p) PMF | (1 - p + p*e**(-i*w))**n |
 | Geometric(p) PMF | p / (1 - (1-p)*e**(-i*w)) |
-| Alpha-Stable(alpha, c) symmetric | e**(-|c*w|**alpha) |
+| Alpha-Stable(alpha, c) symmetric | e**(-\|c*w\|**alpha) |
 | Beta(a, b) PDF | 1F1(a; a+b; -i*w) |
-| Student-t(nu) PDF | (K_(nu/2)(sqrt(nu)*|w|) * (sqrt(nu)*|w|)**(nu/2)) / (Gamma(nu/2) * 2**(nu/2 - 1)) |
+| Student-t(nu) PDF | (K_(nu/2)(sqrt(nu)*\|w\|) * (sqrt(nu)*\|w\|)**(nu/2)) / (Gamma(nu/2) * 2**(nu/2 - 1)) |
 
 Special Functions:
 
@@ -198,7 +198,7 @@ Special Functions:
 | J_n(a*t) (a > 0) | 2*(-i)**n * T_n(w/a) * rect(w/(2*a)) / sqrt(a**2 - w**2) |
 | j_0(a*t) = sin(a*t)/(a*t) | (pi / a) * rect(w / (2*a)) |
 | j_n(a*t) (spherical Bessel) | (pi / a) * (-i)**n * P_n(w/a) * rect(w / (2*a)) |
-| K_0(a*|t|) (a > 0) | pi / sqrt(w**2 + a**2) |
+| K_0(a*\|t\|) (a > 0) | pi / sqrt(w**2 + a**2) |
 | Ai(t) (Airy) | e**(i * w**3 / 3) |
 | P_n(t) * rect(t/2) (Legendre) | 2 * (-i)**n * j_n(w) |
 | T_n(t) / sqrt(1-t**2) * rect(t/2) (Chebyshev) | pi * (-i)**n * J_n(w) |
@@ -216,10 +216,10 @@ Vector and Matrix Calculus (k-space / spectral forms):
 | grad f(x) | i * k * F(k) |
 | div V(x) | i * k . V_hat(k) |
 | curl V(x) (R**3) | i * k x V_hat(k) |
-| Laplacian f(x) | -||k||**2 * F(k) |
-| 1 / ||x|| (3D Newtonian kernel) | 4*pi / ||k||**2 |
-| e**(-m*||x||) / ||x|| (3D Yukawa kernel) | 4*pi / (||k||**2 + m**2) |
-| Helmholtz decomposition in k-space | V_hat_long = (k . V_hat)*k / ||k||**2; V_hat_trans = V_hat - V_hat_long |
+| Laplacian f(x) | -\|\|k\|\|**2 * F(k) |
+| 1 / \|\|x\|\| (3D Newtonian kernel) | 4*pi / \|\|k\|\|**2 |
+| e**(-m*\|\|x\|\|) / \|\|x\|\| (3D Yukawa kernel) | 4*pi / (\|\|k\|\|**2 + m**2) |
+| Helmholtz decomposition in k-space | V_hat_long = (k . V_hat)*k / \|\|k\|\|**2; V_hat_trans = V_hat - V_hat_long |
 | e**(t*A) * H(t) (matrix exponential) | (i*w*I - A)**(-1) (for Hurwitz A) |
 
 ==================== FOURIER TRANSFORM CALCULATOR COVERAGE ====================
@@ -251,21 +251,21 @@ Basic and Algebraic:
 | sign(t) | 2 / (i*w) |
 | rect(t / T) | T * sin(w*T/2) / (w*T/2) |
 | tri(t / T) | T * (sin(w*T/2) / (w*T/2))**2 |
-| 1 / (t**2 + a**2) | (pi / a) * e**(-a*|w|) |
-| t / (t**2 + a**2) | -i*pi * sign(w) * e**(-a*|w|) |
+| 1 / (t**2 + a**2) | (pi / a) * e**(-a*\|w\|) |
+| t / (t**2 + a**2) | -i*pi * sign(w) * e**(-a*\|w\|) |
 | 1 / t | -i*pi * sign(w) |
-| |t|**(-1/2) | sqrt(2*pi / |w|) |
+| \|t\|**(-1/2) | sqrt(2*pi / \|w\|) |
 
 Exponentials and Logarithms:
 
 | expression | fourier transform F(w) |
 |------------|------------------------|
 | e**(-a*t) * H(t) | 1 / (a + i*w) |
-| e**(-a*|t|) | 2*a / (a**2 + w**2) |
+| e**(-a*\|t\|) | 2*a / (a**2 + w**2) |
 | t**n * e**(-a*t) * H(t) | n! / (a + i*w)**(n+1) |
 | e**(-a*t**2) | sqrt(pi/a) * e**(-w**2 / (4*a)) |
 | e**(i*w0*t) | 2*pi * delta(w - w0) |
-| ln(|t|) | -pi / |w| - 2*pi*gamma_E * delta(w) |
+| ln(\|t\|) | -pi / \|w\| - 2*pi*gamma_E * delta(w) |
 
 Trigonometry:
 
@@ -282,7 +282,7 @@ Inverse Trigonometry:
 
 | expression | fourier transform F(w) |
 |------------|------------------------|
-| atan(a*t) | -i*pi * e**(-|w|/a) / w |
+| atan(a*t) | -i*pi * e**(-\|w\|/a) / w |
 
 Hyperbolic:
 
@@ -298,7 +298,7 @@ Inverse Hyperbolic:
 
 | expression | fourier transform F(w) |
 |------------|------------------------|
-| asinh(t) (tempered dist.) | -(2*i / w) * K_0(|w|) (P.V., via derivative 1/sqrt(t**2+1) -> 2*K_0(|w|)) |
+| asinh(t) (tempered dist.) | -(2*i / w) * K_0(\|w\|) (P.V., via derivative 1/sqrt(t**2+1) -> 2*K_0(\|w\|)) |
 
 Error Functions:
 
@@ -313,15 +313,15 @@ Gamma and Beta:
 | expression | fourier transform F(w) |
 |------------|------------------------|
 | t**(alpha-1) * H(t) (0 < Re(alpha) < 1) | Gamma(alpha) * (i*w)**(-alpha) |
-| |t|**(alpha-1) (0 < Re(alpha) < 1) | 2 * Gamma(alpha) * cos(pi*alpha/2) * |w|**(-alpha) |
+| \|t\|**(alpha-1) (0 < Re(alpha) < 1) | 2 * Gamma(alpha) * cos(pi*alpha/2) * \|w\|**(-alpha) |
 
 Lambert W, Polygamma and Integral Functions:
 
 | expression | fourier transform F(w) |
 |------------|------------------------|
 | Si(a*t) | -(i*pi / w) * rect(w / (2*a)) |
-| Ci(a*|t|) | -pi / |w| * (1 - rect(w / (2*a))) |
-| 1 / sqrt(t**2 + a**2) | 2 * K_0(a*|w|) |
+| Ci(a*\|t\|) | -pi / \|w\| * (1 - rect(w / (2*a))) |
+| 1 / sqrt(t**2 + a**2) | 2 * K_0(a*\|w\|) |
 | 1 / sqrt(a**2 - t**2) * rect(t / (2*a)) | pi * J_0(a*w) |
 
 
@@ -334,8 +334,8 @@ Activations: NonAdaptive ReLU / Sigmoid / Weighted-Sigmoid families (base activa
 | expression | fourier transform F(w) |
 |------------|------------------------|
 | **ReLU family (z = ai*x+bi; derivatives are wrt x; Parametric* variants identical with per-channel ai,bi)** | |
-| ReLU (=ReLUActivation): max(0,z); z=ai*x+bi | (1/|ai|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + i*pi*delta'(w/ai)) (tempered distribution) |
-| ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi | (1/|ai|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + 1/(a*(1 + i*w/ai)) + ...) (tempered distribution) |
+| ReLU (=ReLUActivation): max(0,z); z=ai*x+bi | (1/\|ai\|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + i*pi*delta'(w/ai)) (tempered distribution) |
+| ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi | (1/\|ai\|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + 1/(a*(1 + i*w/ai)) + ...) (tempered distribution) |
 | SLU: a*z if z>=0 else b*log(1+exp(z))-c; z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SLU) |
 | ReSP: a*z+log(2) if z>=0 else log(1+exp(z)); z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ReSP) |
 | PReNU: z-a*log(z+1) if z>=0 else 0; z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PReNU |
@@ -352,12 +352,12 @@ Activations: NonAdaptive ReLU / Sigmoid / Weighted-Sigmoid families (base activa
 | OAF: max(0,z)+z*sigma(z); z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for OAF) |
 | FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FlattedTSwish) |
 | RePU: z**p if z>=0 else 0; z=ai*x+bi | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePU |
-| LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) | -(2*i / w) * ((pi/2 - Si(|w|))*sin(|w|) - Ci(|w|)*cos(w)) (tempered distribution via LogLU' = 1/(1+|x|)) |
+| LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) | -(2*i / w) * ((pi/2 - Si(\|w\|))*sin(\|w\|) - Ci(\|w\|)*cos(w)) (tempered distribution via LogLU' = 1/(1+\|x\|)) |
 | **Sigmoid family** | |
 | Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta) | gain * e**(-i*w*alpha) * (pi*delta(w) - i*pi*beta*csch(pi*beta*w)) |
 | GainSigmoidActivation: gain/(1+alpha*exp(-beta*x)) | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GainSigmoidActivation) |
-| Tanh / TanhActivation: gain*tanh(a*x+b) | (gain/|a|)*e**(i*w*b/a) * (-i*pi*csch(pi*w/(2*a))) |
-| ArcTanActivation: gain*atan(a*x+b) | (gain/|a|)*e**(i*w*b/a) * (-i*pi*e**(-|w/a|)/(w/a)) (P.V.) |
+| Tanh / TanhActivation: gain*tanh(a*x+b) | (gain/\|a\|)*e**(i*w*b/a) * (-i*pi*csch(pi*w/(2*a))) |
+| ArcTanActivation: gain*atan(a*x+b) | (gain/\|a\|)*e**(i*w*b/a) * (-i*pi*e**(-\|w/a\|)/(w/a)) (P.V.) |
 | SigmoidAlgebraic: sigma(t) | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SigmoidAlgebraic) |
 | TripleStateSigmoidActivation: gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b)) | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TripleStateSigmoidActivation) |
 | SRSActivation: x/(x/a+exp(-x/b)) | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SRSActivation |
@@ -728,12 +728,12 @@ Vector Space and Vector Calculus (Euclidean R**n unless noted):
 | grad f(x) | i * k * F(k) |
 | div V(x) | i * k . V_hat(k) |
 | curl V(x) (R**3) | i * k x V_hat(k) |
-| Laplacian f(x) | -||k||**2 * F(k) |
-| Poisson equation Laplacian u = -rho | U(k) = rho_hat(k) / ||k||**2 |
-| Helmholtz equation (Laplacian + k0**2) u = -f | U(k) = F(k) / (||k||**2 - k0**2) |
-| Heat equation du/dt = alpha * Laplacian u | U(t, k) = U(0, k) * e**(-alpha * ||k||**2 * t) |
-| Wave equation d2u/dt2 = c**2 * Laplacian u | U(t, k) = U(0,k)*cos(c*||k||*t) + U_t(0,k)*sin(c*||k||*t)/(c*||k||) |
-| Schrodinger i*du/dt = -(1/2)*Laplacian u | U(t, k) = U(0, k) * e**(-i * ||k||**2 * t / 2) |
+| Laplacian f(x) | -\|\|k\|\|**2 * F(k) |
+| Poisson equation Laplacian u = -rho | U(k) = rho_hat(k) / \|\|k\|\|**2 |
+| Helmholtz equation (Laplacian + k0**2) u = -f | U(k) = F(k) / (\|\|k\|\|**2 - k0**2) |
+| Heat equation du/dt = alpha * Laplacian u | U(t, k) = U(0, k) * e**(-alpha * \|\|k\|\|**2 * t) |
+| Wave equation d2u/dt2 = c**2 * Laplacian u | U(t, k) = U(0,k)*cos(c*\|\|k\|\|*t) + U_t(0,k)*sin(c*\|\|k\|\|*t)/(c*\|\|k\|\|) |
+| Schrodinger i*du/dt = -(1/2)*Laplacian u | U(t, k) = U(0, k) * e**(-i * \|\|k\|\|**2 * t / 2) |
 | Radon Transform R f(theta, s) (Fourier Slice) | F_1D{R f(theta, .)}(w) = F_nD(w * theta) |
 
 Function Spaces and Tempered Distributions:
@@ -743,9 +743,9 @@ Function Spaces and Tempered Distributions:
 | Schwartz space S(R**n) | F: S(R**n) -> S(R**n) is a topological isomorphism |
 | L**2(R**n) (Plancherel) | F: L**2 -> L**2 is unitary up to (2*pi)**(n/2) |
 | Tempered distributions S'(R**n) | <F{T}, phi> = <T, F{phi}> |
-| Sobolev space H**s(R**n) | f in H**s <=> (1 + ||k||**2)**(s/2) * F(k) in L**2(R**n) |
+| Sobolev space H**s(R**n) | f in H**s <=> (1 + \|\|k\|\|**2)**(s/2) * F(k) in L**2(R**n) |
 | P.V.(1 / x) | -i*pi * sign(w) |
-| |x|**(alpha - n) (Riesz potential, 0 < alpha < n) | c_(n,alpha) * ||k||**(-alpha) |
+| \|x\|**(alpha - n) (Riesz potential, 0 < alpha < n) | c_(n,alpha) * \|\|k\|\|**(-alpha) |
 
 Tensors (nD FFT and spectral tensor fields):
 
@@ -783,13 +783,13 @@ Discrete, q-, Time-Scale and Stochastic Calculus:
 |------------|-------------------|
 | DTFT of x[n] | X(e**(i*w)) = sum_(n=-inf..inf) x[n] * e**(-i*w*n) |
 | DTFT of delta[n - n0] | e**(-i*w*n0) |
-| DTFT of a**n * u[n] (|a| < 1) | 1 / (1 - a*e**(-i*w)) |
+| DTFT of a**n * u[n] (\|a\| < 1) | 1 / (1 - a*e**(-i*w)) |
 | DTFT of rect_N[n] (0 <= n < N) | e**(-i*w*(N-1)/2) * sin(w*N/2) / sin(w/2) |
-| Z-Transform on unit circle z = e**(i*w) | X(z)|_(z=e**(i*w)) = DTFT{x[n]}(w) |
+| Z-Transform on unit circle z = e**(i*w) | X(z)\|_(z=e**(i*w)) = DTFT{x[n]}(w) |
 | Walsh-Hadamard Transform on F_2**n | f_hat(u) = sum_(x in F_2**n) f(x) * (-1)**(u . x) |
-| Stationary process X_t (Cramer spectral rep.) | X_t = integral(-inf..inf) e**(i*w*t) dZ(w), E[|dZ(w)|**2] = dF_X(w) |
+| Stationary process X_t (Cramer spectral rep.) | X_t = integral(-inf..inf) e**(i*w*t) dZ(w), E[\|dZ(w)\|**2] = dF_X(w) |
 | Levy process characteristic exponent | E[e**(i*w*X_t)] = e**(t * psi(w)) (Levy-Khintchine formula) |
-| Fractional Brownian Motion H in (0,1) | spectral density S(w) ~ |w|**(-(2*H + 1)) |
+| Fractional Brownian Motion H in (0,1) | spectral density S(w) ~ \|w\|**(-(2*H + 1)) |
 
 ==================== CONVENTIONS, THEOREMS AND PROPERTIES (EXTENDED) ====================
 

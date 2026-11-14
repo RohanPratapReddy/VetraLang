@@ -46,7 +46,7 @@ Laplace Transforms Table:
 | t**p * e**(-a*t) (p > -1) | Gamma(p + 1) / (s + a)**(p+1), Re(s) > -Re(a) |
 | e**(-a*t**2) (causal, a > 0) | (1/2)*sqrt(pi/a)*e**(s**2/(4*a))*erfc(s/(2*sqrt(a))), all s |
 | e**(-a*t**2) (bilateral, a > 0) | sqrt(pi/a) * e**(s**2 / (4*a)), all s |
-| e**(-a*|t|) (bilateral, a > 0) | 2*a / (a**2 - s**2), -a < Re(s) < a |
+| e**(-a*\|t\|) (bilateral, a > 0) | 2*a / (a**2 - s**2), -a < Re(s) < a |
 | (e**(a*t) - e**(b*t)) / (a - b) | 1 / ((s - a)*(s - b)), Re(s) > max(Re(a), Re(b)) |
 | **Logarithms** | |
 | ln(t) | -(ln(s) + gamma_E) / s, Re(s) > 0 |
@@ -64,23 +64,23 @@ Laplace Transforms Table:
 | sin(w*t)**2 | 2*w**2 / (s * (s**2 + 4*w**2)), Re(s) > 0 |
 | cos(w*t)**2 | (s**2 + 2*w**2) / (s * (s**2 + 4*w**2)), Re(s) > 0 |
 | **Hyperbolic** | |
-| sinh(a*t) | a / (s**2 - a**2), Re(s) > |Re(a)| |
-| cosh(a*t) | s / (s**2 - a**2), Re(s) > |Re(a)| |
-| e**(-b*t) * sinh(a*t) | a / ((s + b)**2 - a**2), Re(s) > |Re(a)| - Re(b) |
-| e**(-b*t) * cosh(a*t) | (s + b) / ((s + b)**2 - a**2), Re(s) > |Re(a)| - Re(b) |
+| sinh(a*t) | a / (s**2 - a**2), Re(s) > \|Re(a)\| |
+| cosh(a*t) | s / (s**2 - a**2), Re(s) > \|Re(a)\| |
+| e**(-b*t) * sinh(a*t) | a / ((s + b)**2 - a**2), Re(s) > \|Re(a)\| - Re(b) |
+| e**(-b*t) * cosh(a*t) | (s + b) / ((s + b)**2 - a**2), Re(s) > \|Re(a)\| - Re(b) |
 | tanh(a*t) | (1/(2*a))*(psi((s+2*a)/(4*a)) - psi(s/(4*a))) - 1/s, Re(s) > 0 |
 | sech(a*t) | (1/(2*a))*(psi((s+3*a)/(4*a)) - psi((s+a)/(4*a))), Re(s) > -a |
 | **Absolute value, sign, rounding** | |
-| |t| (causal = t) | 1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t) |
+| \|t\| (causal = t) | 1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t) |
 | sign(t) (causal = 1) | 1 / s, Re(s) > 0; bilateral: 2/s on imaginary axis P.V. |
 | floor(t) | e**(-s) / (s * (1 - e**(-s))), Re(s) > 0 |
 | ceil(t) | 1 / (s * (1 - e**(-s))), Re(s) > 0 |
 | frac(t) = t - floor(t) | 1/s**2 - e**(-s)/(s*(1 - e**(-s))), Re(s) > 0 |
 | **Special functions** | |
-| J_0(a*t) (Bessel 1st kind) | 1 / sqrt(s**2 + a**2), Re(s) > |Im(a)| |
-| J_n(a*t) (n >= 0) | (sqrt(s**2 + a**2) - s)**n / (a**n * sqrt(s**2 + a**2)), Re(s) > |Im(a)| |
-| I_0(a*t) (Modified Bessel) | 1 / sqrt(s**2 - a**2), Re(s) > |Re(a)| |
-| I_n(a*t) (n >= 0) | (s - sqrt(s**2 - a**2))**n / (a**n * sqrt(s**2 - a**2)), Re(s) > |Re(a)| |
+| J_0(a*t) (Bessel 1st kind) | 1 / sqrt(s**2 + a**2), Re(s) > \|Im(a)\| |
+| J_n(a*t) (n >= 0) | (sqrt(s**2 + a**2) - s)**n / (a**n * sqrt(s**2 + a**2)), Re(s) > \|Im(a)\| |
+| I_0(a*t) (Modified Bessel) | 1 / sqrt(s**2 - a**2), Re(s) > \|Re(a)\| |
+| I_n(a*t) (n >= 0) | (s - sqrt(s**2 - a**2))**n / (a**n * sqrt(s**2 - a**2)), Re(s) > \|Re(a)\| |
 | K_0(a*t) | acosh(s / a) / sqrt(s**2 - a**2) (s > a > 0) |
 | erf(a*t) | (1 / s) * e**(s**2 / (4*a**2)) * erfc(s / (2*a)), Re(s) > 0 |
 | erf(sqrt(a*t)) | sqrt(a) / (s * sqrt(s + a)), Re(s) > 0 |
@@ -89,7 +89,7 @@ Laplace Transforms Table:
 | Ci(t) | -ln(1 + s**2) / (2 * s), Re(s) > 0 |
 | Ei(-a*t) (a > 0) | -ln(1 + s/a) / s, Re(s) > 0 |
 | L_n(t) (Laguerre polynomial) | (s - 1)**n / s**(n+1), Re(s) > 0 |
-| E_alpha(-a*t**alpha) (Mittag-Leffler) | s**(alpha - 1) / (s**alpha + a), Re(s) > |a|**(1/alpha) |
+| E_alpha(-a*t**alpha) (Mittag-Leffler) | s**(alpha - 1) / (s**alpha + a), Re(s) > \|a\|**(1/alpha) |
 
 Higher-order patterns (nth derivative / nth power):
 
@@ -157,7 +157,7 @@ Additional Calculator Pairs:
 | sin(a*sqrt(t)) | sqrt(pi)*a / (2*s**(3/2)) * e**(-a**2 / (4*s)) |
 | cos(a*sqrt(t)) / sqrt(pi*t) | e**(-a**2 / (4*s)) / sqrt(s) |
 | t**(n - 1/2) | Gamma(n + 1/2) / s**(n + 1/2) |
-| sinh(a*t) / t | (1/2) * ln((s + a) / (s - a)), Re(s) > |a| |
+| sinh(a*t) / t | (1/2) * ln((s + a) / (s - a)), Re(s) > \|a\| |
 | (e**(a*t) - e**(b*t)) / t | ln((s - b) / (s - a)), Re(s) > max(a, b) |
 | (cos(a*t) - cos(b*t)) / t | (1/2) * ln((s**2 + b**2) / (s**2 + a**2)), Re(s) > 0 |
 

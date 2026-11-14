@@ -32,7 +32,7 @@ Integrals Table:
 | x**2 | x**3 / 3 + C |
 | x**3 | x**4 / 4 + C |
 | x**n (n != -1) | x**(n+1) / (n+1) + C |
-| 1 / x | ln(|x|) + C |
+| 1 / x | ln(\|x\|) + C |
 | 1 / x**2 | -1 / x + C |
 | 1 / x**n (n != 1) | -1 / ((n-1) * x**(n-1)) + C |
 | sqrt(x) | (2/3) * x**(3/2) + C |
@@ -57,33 +57,33 @@ Integrals Table:
 | x**x | no elementary closed form; series sum_(n=0..inf) integral(x**n * ln(x)**n / n! dx) |
 | **Logarithms** | |
 | ln(x) | x * ln(x) - x + C |
-| ln(|x|) | x * ln(|x|) - x + C |
+| ln(\|x\|) | x * ln(\|x\|) - x + C |
 | ln(k*x) | x * ln(k*x) - x + C |
 | ln(x) + 1 | x * ln(x) + C |
-| f'(x) / f(x) | ln(|f(x)|) + C |
+| f'(x) / f(x) | ln(\|f(x)\|) + C |
 | ln(x**n) | n * (x * ln(x) - x) + C |
 | log_b(x) | (x * ln(x) - x) / ln(b) + C |
-| 1 / (x * ln(b)) | log_b(|x|) + C |
+| 1 / (x * ln(b)) | log_b(\|x\|) + C |
 | log10(x) | (x * ln(x) - x) / ln(10) + C |
 | log2(x) | (x * ln(x) - x) / ln(2) + C |
-| 1 / (x * ln(x)) | ln(|ln(x)|) + C |
+| 1 / (x * ln(x)) | ln(\|ln(x)\|) + C |
 | ln(ln(x)) | x * ln(ln(x)) - li(x) + C |
 | x * ln(x) | (x**2 / 2) * ln(x) - x**2 / 4 + C |
 | ln(x)**2 | x * ln(x)**2 - 2*x*ln(x) + 2*x + C |
 | **Trigonometric** | |
 | sin(x) | -cos(x) + C |
 | cos(x) | sin(x) + C |
-| tan(x) | -ln(|cos(x)|) + C = ln(|sec(x)|) + C |
-| cot(x) | ln(|sin(x)|) + C |
-| sec(x) | ln(|sec(x) + tan(x)|) + C |
-| csc(x) | -ln(|csc(x) + cot(x)|) + C = ln(|tan(x/2)|) + C |
+| tan(x) | -ln(\|cos(x)\|) + C = ln(\|sec(x)\|) + C |
+| cot(x) | ln(\|sin(x)\|) + C |
+| sec(x) | ln(\|sec(x) + tan(x)\|) + C |
+| csc(x) | -ln(\|csc(x) + cot(x)\|) + C = ln(\|tan(x/2)\|) + C |
 | sec(x)**2 | tan(x) + C |
 | csc(x)**2 | -cot(x) + C |
 | sec(x) * tan(x) | sec(x) + C |
 | csc(x) * cot(x) | -csc(x) + C |
 | sin(k*x) | -cos(k*x) / k + C |
 | cos(k*x) | sin(k*x) / k + C |
-| tan(k*x) | -ln(|cos(k*x)|) / k + C |
+| tan(k*x) | -ln(\|cos(k*x)\|) / k + C |
 | f'(x) * cos(f(x)) | sin(f(x)) + C |
 | f'(x) * sin(f(x)) | -cos(f(x)) + C |
 | f'(x) * sec(f(x))**2 | tan(f(x)) + C |
@@ -95,23 +95,23 @@ Integrals Table:
 | acos(x) | x * acos(x) - sqrt(1 - x**2) + C |
 | atan(x) | x * atan(x) - (1/2) * ln(1 + x**2) + C |
 | acot(x) | x * acot(x) + (1/2) * ln(1 + x**2) + C |
-| asec(x) | x * asec(x) - sign(x) * ln(|x + sqrt(x**2 - 1)|) + C |
-| acsc(x) | x * acsc(x) + sign(x) * ln(|x + sqrt(x**2 - 1)|) + C |
+| asec(x) | x * asec(x) - sign(x) * ln(\|x + sqrt(x**2 - 1)\|) + C |
+| acsc(x) | x * acsc(x) + sign(x) * ln(\|x + sqrt(x**2 - 1)\|) + C |
 | 1 / sqrt(1 - x**2) | asin(x) + C |
 | -1 / sqrt(1 - x**2) | acos(x) + C |
 | 1 / (1 + x**2) | atan(x) + C |
 | -1 / (1 + x**2) | acot(x) + C |
-| 1 / (|x| * sqrt(x**2 - 1)) | asec(x) + C |
-| -1 / (|x| * sqrt(x**2 - 1)) | acsc(x) + C |
+| 1 / (\|x\| * sqrt(x**2 - 1)) | asec(x) + C |
+| -1 / (\|x\| * sqrt(x**2 - 1)) | acsc(x) + C |
 | f'(x) / sqrt(1 - f(x)**2) | asin(f(x)) + C |
 | f'(x) / (1 + f(x)**2) | atan(f(x)) + C |
 | **Hyperbolic** | |
 | sinh(x) | cosh(x) + C |
 | cosh(x) | sinh(x) + C |
 | tanh(x) | ln(cosh(x)) + C |
-| coth(x) | ln(|sinh(x)|) + C |
+| coth(x) | ln(\|sinh(x)\|) + C |
 | sech(x) | atan(sinh(x)) + C = 2 * atan(e**x) + C |
-| csch(x) | ln(|tanh(x/2)|) + C |
+| csch(x) | ln(\|tanh(x/2)\|) + C |
 | sech(x)**2 | tanh(x) + C |
 | csch(x)**2 | -coth(x) + C |
 | sech(x) * tanh(x) | -sech(x) + C |
@@ -124,19 +124,19 @@ Integrals Table:
 | **Inverse hyperbolic** | |
 | asinh(x) | x * asinh(x) - sqrt(x**2 + 1) + C |
 | acosh(x) | x * acosh(x) - sqrt(x**2 - 1) + C, x > 1 |
-| atanh(x) | x * atanh(x) + (1/2) * ln(1 - x**2) + C, |x| < 1 |
-| acoth(x) | x * acoth(x) + (1/2) * ln(x**2 - 1) + C, |x| > 1 |
+| atanh(x) | x * atanh(x) + (1/2) * ln(1 - x**2) + C, \|x\| < 1 |
+| acoth(x) | x * acoth(x) + (1/2) * ln(x**2 - 1) + C, \|x\| > 1 |
 | asech(x) | x * asech(x) + asin(x) + C, 0 < x < 1 |
 | acsch(x) | x * acsch(x) + sign(x) * asinh(x) + C, x != 0 |
 | 1 / sqrt(x**2 + 1) | asinh(x) + C = ln(x + sqrt(x**2 + 1)) + C |
-| 1 / sqrt(x**2 - 1) | acosh(x) + C = ln(|x + sqrt(x**2 - 1)|) + C |
-| 1 / (1 - x**2) | atanh(x) + C (|x| < 1); acoth(x) + C (|x| > 1); (1/2)*ln(|(1+x)/(1-x)|) + C |
+| 1 / sqrt(x**2 - 1) | acosh(x) + C = ln(\|x + sqrt(x**2 - 1)\|) + C |
+| 1 / (1 - x**2) | atanh(x) + C (\|x\| < 1); acoth(x) + C (\|x\| > 1); (1/2)*ln(\|(1+x)/(1-x)\|) + C |
 | 1 / (x * sqrt(1 - x**2)) | -asech(x) + C, 0 < x < 1 |
-| 1 / (|x| * sqrt(1 + x**2)) | -acsch(x) + C, x != 0 |
+| 1 / (\|x\| * sqrt(1 + x**2)) | -acsch(x) + C, x != 0 |
 | **Absolute value, sign, rounding** | |
-| |x| | x * |x| / 2 + C = (1/2) * sign(x) * x**2 + C |
-| sign(x) | |x| + C |
-| x / |x| | |x| + C |
+| \|x\| | x * \|x\| / 2 + C = (1/2) * sign(x) * x**2 + C |
+| sign(x) | \|x\| + C |
+| x / \|x\| | \|x\| + C |
 | floor(x) | x * floor(x) - floor(x) * (floor(x) + 1) / 2 + C |
 | ceil(x) | x * ceil(x) - ceil(x) * (ceil(x) - 1) / 2 + C |
 | round(x) | piecewise linear antiderivative on half-integer intervals |
@@ -164,20 +164,20 @@ Integrals Table:
 | tan(x) / x | no elementary closed form; series sum_(n=1..inf) (-1)**(n-1) * 2**(2n)*(2**(2n)-1)*B_(2n) * x**(2n-1) / ((2n-1)*(2n)!) + C |
 | ln(x) / x | ln(x)**2 / 2 + C |
 | 1 / (x + 1)**2 | -1 / (x + 1) + C = x / (x + 1) + C' |
-| x / (x + 1) | x - ln(|x + 1|) + C |
+| x / (x + 1) | x - ln(\|x + 1\|) + C |
 | 1 / (1 + x**2)**2 | x / (2*(1 + x**2)) + (1/2) * atan(x) + C |
 | x / sqrt(x**2 + 1) | sqrt(x**2 + 1) + C |
 | sqrt(x**2 + 1) | (x/2) * sqrt(x**2 + 1) + (1/2) * asinh(x) + C |
 | -x / sqrt(1 - x**2) | sqrt(1 - x**2) + C |
 | sqrt(1 - x**2) | (x/2) * sqrt(1 - x**2) + (1/2) * asin(x) + C |
 | f'(x) / (2 * sqrt(f(x))) | sqrt(f(x)) + C |
-| 1 / (sin(x) * cos(x)) | ln(|tan(x)|) + C |
+| 1 / (sin(x) * cos(x)) | ln(\|tan(x)\|) + C |
 | 1 / (1 + e**(-x)) (sigmoid) | ln(1 + e**x) + C = softplus(x) + C |
 | s(x) * (1 - s(x)) | s(x) + C |
 | ln(1 + e**x) (softplus) | -Li_2(-e**x) + C |
 | 1 - tanh(x)**2 | tanh(x) + C |
 | 1 / (a**2 + x**2) | (1/a) * atan(x/a) + C |
-| 1 / (x**2 - a**2) | (1/(2*a)) * ln(|(x - a)/(x + a)|) + C |
+| 1 / (x**2 - a**2) | (1/(2*a)) * ln(\|(x - a)/(x + a)\|) + C |
 | 1 / sqrt(a**2 - x**2) | asin(x/a) + C |
 | sqrt(a**2 - x**2) | (x/2) * sqrt(a**2 - x**2) + (a**2 / 2) * asin(x/a) + C |
 
@@ -190,7 +190,7 @@ Higher-order patterns (n-fold repeated integral):
 | e**(k*x) | e**(k*x) / k**n + polynomial of degree n-1 |
 | C**x | C**x / ln(C)**n + polynomial of degree n-1 |
 | ln(x) | x**n / n! * (ln(x) - H_n) + polynomial of degree n-1 |
-| 1 / x (for n >= 1) | x**(n-1) / (n-1)! * (ln(|x|) - H_(n-1)) + polynomial of degree n-1 |
+| 1 / x (for n >= 1) | x**(n-1) / (n-1)! * (ln(\|x\|) - H_(n-1)) + polynomial of degree n-1 |
 | sin(x) | sin(x - n*pi/2) + polynomial of degree n-1 |
 | cos(x) | cos(x - n*pi/2) + polynomial of degree n-1 |
 | sinh(x) | sinh(x) for even n, cosh(x) for odd n (+ polynomial of degree n-1) |
@@ -257,8 +257,8 @@ Activation Functions (machine learning):
 | Swish-beta(x) = x * s(beta*x) | (x/beta)*ln(1 + e**(beta*x)) + Li_2(-e**(beta*x))/beta**2 + C |
 | Mish(x) = x * tanh(softplus(x)) | no elementary closed form; numeric quadrature |
 | Softplus(x) = ln(1 + e**x) | -Li_2(-e**x) + C |
-| Softsign(x) = x / (1 + |x|) | |x| - ln(1 + |x|) + C |
-| 1 / (1 + |x|)**2 | x / (1 + |x|) + C |
+| Softsign(x) = x / (1 + \|x\|) | \|x\| - ln(1 + \|x\|) + C |
+| 1 / (1 + \|x\|)**2 | x / (1 + \|x\|) + C |
 | Hardtanh(x) = clip(x, -1, 1) | -x - 1/2 (x<-1); x**2/2 (-1<=x<=1); x - 1/2 (x>1) + C |
 | Hardsigmoid(x) = clip((x+3)/6, 0, 1) | 0 (x<-3); (x+3)**2/12 (-3<=x<=3); x (x>3) + C |
 | Hardswish(x) = x * Hardsigmoid(x) | 0 (x<-3); x**3/18 + x**2/4 + 3/4 (-3<=x<=3); x**2/2 (x>3) + C |
@@ -273,11 +273,11 @@ Activation Functions (machine learning):
 | Sinusoid(x) = sin(x) | -cos(x) + C |
 | Sinc(x) = sin(x) / x | Si(x) + C |
 | Cosine(x) = cos(x) | sin(x) + C |
-| Absolute(x) = |x| | (1/2) * x * |x| + C |
+| Absolute(x) = \|x\| | (1/2) * x * \|x\| + C |
 | LogSigmoid(x) = -softplus(-x) | -Li_2(-e**(-x)) + C |
 | Tanhshrink(x) = x - tanh(x) | x**2 / 2 - ln(cosh(x)) + C |
-| Softshrink(x, l) = sign(x)*max(|x|-l, 0) | sign(x)*(max(|x|-l, 0)**2)/2 + C |
-| Hardshrink(x, l) = x if |x|>l else 0 | x**2/2 if |x|>l else 0 (up to jump constants) + C |
+| Softshrink(x, l) = sign(x)*max(\|x\|-l, 0) | sign(x)*(max(\|x\|-l, 0)**2)/2 + C |
+| Hardshrink(x, l) = x if \|x\|>l else 0 | x**2/2 if \|x\|>l else 0 (up to jump constants) + C |
 | Threshold(x, th, val) | x**2/2 if x>th else val*x + C |
 | RReLU(x) | x**2/2 if x>=0 else (a/2)*x**2 + C |
 | GLU(a, b) = a * s(b) | wrt a: (a**2/2)*s(b) + C; wrt b: a*ln(1+e**b) + C |
@@ -292,7 +292,7 @@ Softmax Family (vector z, s = softmax(z), s_i = e**(z_i) / sum_k e**(z_k)):
 | line integral integral_C softmax(z) . dz | ln(sum_k e**(z_k(b))) - ln(sum_k e**(z_k(a))) |
 | s_i * (delta_ij - s_j) (softmax Jacobian wrt z_j) | s_i(z) + C |
 | softmax(z / T) (temperature T) | T * ln(sum_k e**(z_k / T)) + C |
-| sparsemax(z) | (1/2) * (||z||**2 - ||z - sparsemax(z)||**2) + C (convex conjugate potential) |
+| sparsemax(z) | (1/2) * (\|\|z\|\|**2 - \|\|z - sparsemax(z)\|\|**2) + C (convex conjugate potential) |
 | entmax_alpha(z) | Tsallis entropy conjugate Omega_alpha*(z) + C |
 | log_softmax(z)_i = z_i - logsumexp(z) | line integral wrt z_i: z_i**2/2 - integral logsumexp(z) dz_i |
 | s_i - y_i (cross-entropy gradient wrt z) | CE(y, s(z)) + C = -sum_i y_i * z_i + logsumexp(z) + C |
@@ -303,22 +303,22 @@ Loss Functions:
 |------------|----------|
 | 2 * (y_hat - y) (MSE gradient) | (y_hat - y)**2 + C |
 | (y_hat - y)**2 (MSE) | (y_hat - y)**3 / 3 + C |
-| sign(y_hat - y) (MAE subgradient) | |y_hat - y| + C |
-| |y_hat - y| (MAE) | (y_hat - y) * |y_hat - y| / 2 + C |
-| Huber'(e, d) = e if |e|<=d else d*sign(e) | Huber(e, d) + C = (e**2/2 if |e|<=d else d*(|e| - d/2)) + C |
-| Huber(e, d) | e**3/6 (|e|<=d); sign(e)*d*(e**2/2 - d*|e|/2 + d**2/6) (|e|>d) + C |
+| sign(y_hat - y) (MAE subgradient) | \|y_hat - y\| + C |
+| \|y_hat - y\| (MAE) | (y_hat - y) * \|y_hat - y\| / 2 + C |
+| Huber'(e, d) = e if \|e\|<=d else d*sign(e) | Huber(e, d) + C = (e**2/2 if \|e\|<=d else d*(\|e\| - d/2)) + C |
+| Huber(e, d) | e**3/6 (\|e\|<=d); sign(e)*d*(e**2/2 - d*\|e\|/2 + d**2/6) (\|e\|>d) + C |
 | tanh(e) (LogCosh gradient) | ln(cosh(e)) + C |
 | ln(cosh(e)) (LogCosh) | (1/2)*e**2 - e*ln(2) + (1/2)*Li_2(-e**(-2*e)) + C (e >= 0) |
 | s(z) - y (BCE with logits gradient) | -(y*z - ln(1 + e**z)) + C |
 | -(y/p - (1-y)/(1-p)) (BCE gradient) | -(y*ln(p) + (1-y)*ln(1-p)) + C |
 | -(y/p) (Cross-Entropy gradient wrt p) | -y * ln(p) + C |
-| ln(p / q) + 1 (KL(p||q) gradient wrt p) | p * ln(p / q) + C |
-| -q / p (KL(q||p) gradient wrt p) | -q * ln(p) + C |
+| ln(p / q) + 1 (KL(p\|\|q) gradient wrt p) | p * ln(p / q) + C |
+| -q / p (KL(q\|\|p) gradient wrt p) | -q * ln(p) + C |
 | Hinge(y, z) = max(0, 1 - y*z) | -(1 - y*z)**2 / (2*y) if 1 - y*z > 0 else 0 + C |
 | SquaredHinge(y, z) = max(0, 1 - y*z)**2 | -(1 - y*z)**3 / (3*y) if 1 - y*z > 0 else 0 + C |
-| Wasserstein-1 (1D empirical) | integral(-inf..inf) |F_P(x) - F_Q(x)| dx |
-| Wasserstein-p (1D) | (integral(0..1) |F_P**(-1)(u) - F_Q**(-1)(u)|**p du)**(1/p) |
-| Cosine similarity loss 1 - <u,v>/(||u|| ||v||) | gradient integral wrt u recovers 1 - cos_sim(u, v) + C |
+| Wasserstein-1 (1D empirical) | integral(-inf..inf) \|F_P(x) - F_Q(x)\| dx |
+| Wasserstein-p (1D) | (integral(0..1) \|F_P**(-1)(u) - F_Q**(-1)(u)\|**p du)**(1/p) |
+| Cosine similarity loss 1 - <u,v>/(\|\|u\|\| \|\|v\|\|) | gradient integral wrt u recovers 1 - cos_sim(u, v) + C |
 | Charbonnier sqrt(e**2 + eps**2) | (e/2)*sqrt(e**2 + eps**2) + (eps**2/2)*asinh(e/eps) + C |
 
 Statistics and Probability:
@@ -335,7 +335,7 @@ Statistics and Probability:
 | Gamma(alpha, beta) PDF | gamma_inc(alpha, beta*x) / Gamma(alpha) + C (x >= 0) |
 | Beta(alpha, beta) PDF | I_x(alpha, beta) + C = B(x; alpha, beta) / B(alpha, beta) + C |
 | Cauchy(x0, gamma) PDF = 1/(pi*gamma*(1 + ((x-x0)/gamma)**2)) | (1/pi) * atan((x - x0)/gamma) + 1/2 + C |
-| Laplace(mu, b) PDF = (1/(2b))*e**(-|x-mu|/b) | 1/2 + (1/2)*sign(x-mu)*(1 - e**(-|x-mu|/b)) + C |
+| Laplace(mu, b) PDF = (1/(2b))*e**(-\|x-mu\|/b) | 1/2 + (1/2)*sign(x-mu)*(1 - e**(-\|x-mu\|/b)) + C |
 | Logistic(mu, s) PDF | 1 / (1 + e**(-(x - mu)/s)) + C |
 | Weibull(k, lambda) PDF | 1 - e**(-(x/lambda)**k) + C (x >= 0) |
 | Pareto(xm, alpha) PDF = alpha*xm**alpha / x**(alpha+1) | 1 - (xm/x)**alpha + C (x >= xm) |
@@ -345,8 +345,8 @@ Statistics and Probability:
 | Moment Generating Function M_X(t) | integral(-inf..inf) e**(t*x) * f_X(x) dx |
 | Characteristic Function phi_X(t) | integral(-inf..inf) e**(i*t*x) * f_X(x) dx |
 | Expectation E[g(X)] | integral(-inf..inf) g(x) * dF_X(x) |
-| KL Divergence D_KL(P || Q) | integral p(x) * ln(p(x) / q(x)) dx |
-| Fisher Information I(theta) | integral ((d/dtheta ln p(x|theta))**2) * p(x|theta) dx |
+| KL Divergence D_KL(P \|\| Q) | integral p(x) * ln(p(x) / q(x)) dx |
+| Fisher Information I(theta) | integral ((d/dtheta ln p(x\|theta))**2) * p(x\|theta) dx |
 
 Special Functions:
 
@@ -411,15 +411,15 @@ Vector and Matrix Calculus (antiderivatives and scalar potentials):
 | expression | integral / potential |
 |------------|----------------------|
 | a (constant vector field wrt x) | a^T * x + C |
-| 2 * x (wrt x) | x^T * x + C = ||x||_2**2 + C |
-| x / ||x||_2 (wrt x) | ||x||_2 + C |
-| p * ||x||_2**(p-2) * x (wrt x) | ||x||_2**p + C |
-| sign(x) (wrt x) | ||x||_1 + C |
+| 2 * x (wrt x) | x^T * x + C = \|\|x\|\|_2**2 + C |
+| x / \|\|x\|\|_2 (wrt x) | \|\|x\|\|_2 + C |
+| p * \|\|x\|\|_2**(p-2) * x (wrt x) | \|\|x\|\|_2**p + C |
+| sign(x) (wrt x) | \|\|x\|\|_1 + C |
 | (A + A^T) * x (wrt x) | x^T * A * x + C |
 | A * y (wrt x) | x^T * A * y + C |
-| A^T * (A*x - b) (wrt x) | (1/2) * ||A*x - b||_2**2 + C |
-| -(x - a) / ||x - a||_2**3 (wrt x) | 1 / ||x - a||_2 + C (Newtonian potential) |
-| x / ||x||_2**2 (wrt x) | ln(||x||_2) + C |
+| A^T * (A*x - b) (wrt x) | (1/2) * \|\|A*x - b\|\|_2**2 + C |
+| -(x - a) / \|\|x - a\|\|_2**3 (wrt x) | 1 / \|\|x - a\|\|_2 + C (Newtonian potential) |
+| x / \|\|x\|\|_2**2 (wrt x) | ln(\|\|x\|\|_2) + C |
 | A^T (constant matrix wrt X) | tr(A * X) + C |
 | A (constant matrix wrt X) | tr(X^T * A) + C |
 | (A + A^T) * X (wrt X) | tr(X^T * A * X) + C |
@@ -460,28 +460,28 @@ Basic and Algebraic:
 | a * x + b | a * x**2 / 2 + b * x + C |
 | x**n (n != -1) | x**(n+1) / (n+1) + C |
 | (a*x + b)**n (n != -1) | (a*x + b)**(n+1) / (a * (n+1)) + C |
-| 1 / (a*x + b) | ln(|a*x + b|) / a + C |
+| 1 / (a*x + b) | ln(\|a*x + b\|) / a + C |
 | 1 / (a*x + b)**n (n != 1) | -1 / (a * (n-1) * (a*x + b)**(n-1)) + C |
 | 1 / (x**2 + a**2) | (1/a) * atan(x/a) + C |
-| 1 / (x**2 - a**2) | (1/(2*a)) * ln(|(x - a)/(x + a)|) + C |
-| 1 / (a**2 - x**2) | (1/(2*a)) * ln(|(a + x)/(a - x)|) + C |
+| 1 / (x**2 - a**2) | (1/(2*a)) * ln(\|(x - a)/(x + a)\|) + C |
+| 1 / (a**2 - x**2) | (1/(2*a)) * ln(\|(a + x)/(a - x)\|) + C |
 | x / (x**2 + a**2) | (1/2) * ln(x**2 + a**2) + C |
-| x / (x**2 - a**2) | (1/2) * ln(|x**2 - a**2|) + C |
-| 1 / ((x - a)*(x - b)) (a != b) | (1/(a - b)) * ln(|(x - a)/(x - b)|) + C |
+| x / (x**2 - a**2) | (1/2) * ln(\|x**2 - a**2\|) + C |
+| 1 / ((x - a)*(x - b)) (a != b) | (1/(a - b)) * ln(\|(x - a)/(x - b)\|) + C |
 | 1 / (x**2 + a**2)**2 | x / (2*a**2*(x**2 + a**2)) + (1/(2*a**3)) * atan(x/a) + C |
 | sqrt(a*x + b) | (2 / (3*a)) * (a*x + b)**(3/2) + C |
 | 1 / sqrt(a*x + b) | (2/a) * sqrt(a*x + b) + C |
 | 1 / sqrt(a**2 - x**2) | asin(x/a) + C (a > 0) |
 | 1 / sqrt(x**2 + a**2) | asinh(x/a) + C = ln(x + sqrt(x**2 + a**2)) + C |
-| 1 / sqrt(x**2 - a**2) | ln(|x + sqrt(x**2 - a**2)|) + C |
+| 1 / sqrt(x**2 - a**2) | ln(\|x + sqrt(x**2 - a**2)\|) + C |
 | sqrt(a**2 - x**2) | (x/2) * sqrt(a**2 - x**2) + (a**2 / 2) * asin(x/a) + C |
 | sqrt(x**2 + a**2) | (x/2) * sqrt(x**2 + a**2) + (a**2 / 2) * ln(x + sqrt(x**2 + a**2)) + C |
-| sqrt(x**2 - a**2) | (x/2) * sqrt(x**2 - a**2) - (a**2 / 2) * ln(|x + sqrt(x**2 - a**2)|) + C |
-| 1 / (x * sqrt(x**2 - a**2)) | (1/a) * asec(|x|/a) + C |
-| 1 / (x * sqrt(a**2 - x**2)) | -(1/a) * ln((a + sqrt(a**2 - x**2))/|x|) + C |
-| 1 / (x * sqrt(x**2 + a**2)) | -(1/a) * ln((a + sqrt(x**2 + a**2))/|x|) + C |
+| sqrt(x**2 - a**2) | (x/2) * sqrt(x**2 - a**2) - (a**2 / 2) * ln(\|x + sqrt(x**2 - a**2)\|) + C |
+| 1 / (x * sqrt(x**2 - a**2)) | (1/a) * asec(\|x\|/a) + C |
+| 1 / (x * sqrt(a**2 - x**2)) | -(1/a) * ln((a + sqrt(a**2 - x**2))/\|x\|) + C |
+| 1 / (x * sqrt(x**2 + a**2)) | -(1/a) * ln((a + sqrt(x**2 + a**2))/\|x\|) + C |
 | u'(x) * u(x)**n (n != -1) | u(x)**(n+1) / (n+1) + C |
-| u'(x) / u(x) | ln(|u(x)|) + C |
+| u'(x) / u(x) | ln(\|u(x)\|) + C |
 | u'(x) / sqrt(u(x)) | 2 * sqrt(u(x)) + C |
 | x**x * (ln(x) + 1) | x**x + C |
 
@@ -501,13 +501,13 @@ Exponentials and Logarithms:
 | e**(a*x) * sin(b*x) | e**(a*x) * (a*sin(b*x) - b*cos(b*x)) / (a**2 + b**2) + C |
 | e**(a*x) * cos(b*x) | e**(a*x) * (a*cos(b*x) + b*sin(b*x)) / (a**2 + b**2) + C |
 | 1 / (1 + e**x) | x - ln(1 + e**x) + C |
-| 1 / (a + b*e**(c*x)) | x/a - ln(|a + b*e**(c*x)|)/(a*c) + C |
+| 1 / (a + b*e**(c*x)) | x/a - ln(\|a + b*e**(c*x)\|)/(a*c) + C |
 | ln(x) | x * ln(x) - x + C |
 | ln(a*x + b) | ((a*x + b)/a) * ln(a*x + b) - x + C |
 | x**n * ln(x) (n != -1) | x**(n+1) / (n+1) * (ln(x) - 1/(n+1)) + C |
 | ln(x) / x | ln(x)**2 / 2 + C |
 | ln(x)**n / x (n != -1) | ln(x)**(n+1) / (n+1) + C |
-| 1 / (x * ln(x)) | ln(|ln(x)|) + C |
+| 1 / (x * ln(x)) | ln(\|ln(x)\|) + C |
 | log_b(x) | (x * ln(x) - x) / ln(b) + C |
 | ln(x)**n | x * sum_(k=0..n) (-1)**k * n!/(n-k)! * ln(x)**(n-k) + C |
 
@@ -517,10 +517,10 @@ Trigonometry (u = u(x)):
 |------------|----------|
 | sin(x) | -cos(x) + C |
 | cos(x) | sin(x) + C |
-| tan(x) | -ln(|cos(x)|) + C |
-| cot(x) | ln(|sin(x)|) + C |
-| sec(x) | ln(|sec(x) + tan(x)|) + C |
-| csc(x) | -ln(|csc(x) + cot(x)|) + C |
+| tan(x) | -ln(\|cos(x)\|) + C |
+| cot(x) | ln(\|sin(x)\|) + C |
+| sec(x) | ln(\|sec(x) + tan(x)\|) + C |
+| csc(x) | -ln(\|csc(x) + cot(x)\|) + C |
 | sec(x)**2 | tan(x) + C |
 | csc(x)**2 | -cot(x) + C |
 | sec(x) * tan(x) | sec(x) + C |
@@ -529,8 +529,8 @@ Trigonometry (u = u(x)):
 | cos(x)**2 | x/2 + sin(2*x)/4 + C |
 | tan(x)**2 | tan(x) - x + C |
 | cot(x)**2 | -cot(x) - x + C |
-| sec(x)**3 | (1/2) * (sec(x)*tan(x) + ln(|sec(x) + tan(x)|)) + C |
-| csc(x)**3 | -(1/2) * (csc(x)*cot(x) + ln(|csc(x) + cot(x)|)) + C |
+| sec(x)**3 | (1/2) * (sec(x)*tan(x) + ln(\|sec(x) + tan(x)\|)) + C |
+| csc(x)**3 | -(1/2) * (csc(x)*cot(x) + ln(\|csc(x) + cot(x)\|)) + C |
 | sin(x)**n (reduction) | -(1/n)*sin(x)**(n-1)*cos(x) + ((n-1)/n)*integral(sin(x)**(n-2) dx) |
 | cos(x)**n (reduction) | (1/n)*cos(x)**(n-1)*sin(x) + ((n-1)/n)*integral(cos(x)**(n-2) dx) |
 | tan(x)**n (reduction) | tan(x)**(n-1)/(n-1) - integral(tan(x)**(n-2) dx) |
@@ -550,8 +550,8 @@ Inverse Trigonometry:
 | acos(x) | x * acos(x) - sqrt(1 - x**2) + C |
 | atan(x) | x * atan(x) - (1/2) * ln(1 + x**2) + C |
 | acot(x) | x * acot(x) + (1/2) * ln(1 + x**2) + C |
-| asec(x) | x * asec(x) - sign(x) * ln(|x + sqrt(x**2 - 1)|) + C |
-| acsc(x) | x * acsc(x) + sign(x) * ln(|x + sqrt(x**2 - 1)|) + C |
+| asec(x) | x * asec(x) - sign(x) * ln(\|x + sqrt(x**2 - 1)\|) + C |
+| acsc(x) | x * acsc(x) + sign(x) * ln(\|x + sqrt(x**2 - 1)\|) + C |
 | asin(x/a) | x * asin(x/a) + sqrt(a**2 - x**2) + C (a > 0) |
 | atan(x/a) | x * atan(x/a) - (a/2) * ln(a**2 + x**2) + C |
 | x * atan(x) | ((x**2 + 1)/2) * atan(x) - x/2 + C |
@@ -566,9 +566,9 @@ Hyperbolic:
 | sinh(x) | cosh(x) + C |
 | cosh(x) | sinh(x) + C |
 | tanh(x) | ln(cosh(x)) + C |
-| coth(x) | ln(|sinh(x)|) + C |
+| coth(x) | ln(\|sinh(x)\|) + C |
 | sech(x) | atan(sinh(x)) + C = 2*atan(e**x) + C |
-| csch(x) | ln(|tanh(x/2)|) + C |
+| csch(x) | ln(\|tanh(x/2)\|) + C |
 | sech(x)**2 | tanh(x) + C |
 | csch(x)**2 | -coth(x) + C |
 | sech(x) * tanh(x) | -sech(x) + C |
@@ -586,13 +586,13 @@ Inverse Hyperbolic:
 |------------|----------|
 | asinh(x) | x * asinh(x) - sqrt(x**2 + 1) + C |
 | acosh(x) | x * acosh(x) - sqrt(x**2 - 1) + C (x > 1) |
-| atanh(x) | x * atanh(x) + (1/2) * ln(1 - x**2) + C (|x| < 1) |
-| acoth(x) | x * acoth(x) + (1/2) * ln(x**2 - 1) + C (|x| > 1) |
+| atanh(x) | x * atanh(x) + (1/2) * ln(1 - x**2) + C (\|x\| < 1) |
+| acoth(x) | x * acoth(x) + (1/2) * ln(x**2 - 1) + C (\|x\| > 1) |
 | asech(x) | x * asech(x) + asin(x) + C (0 < x < 1) |
 | acsch(x) | x * acsch(x) + sign(x) * asinh(x) + C (x != 0) |
 | u'(x) / sqrt(u(x)**2 + 1) | asinh(u(x)) + C |
 | u'(x) / sqrt(u(x)**2 - 1) | acosh(u(x)) + C |
-| u'(x) / (1 - u(x)**2) | atanh(u(x)) + C (|u| < 1) |
+| u'(x) / (1 - u(x)**2) | atanh(u(x)) + C (\|u\| < 1) |
 
 Error Functions (erf family; z = z(x)):
 
@@ -688,7 +688,7 @@ Activations: NonAdaptive ReLU / Sigmoid / Weighted-Sigmoid families (base activa
 | OAF: max(0,z)+z*sigma(z); z=ai*x+bi | (1/ai) * ((0.5*z**2 if z>0 else 0) + z*log(1+exp(z)) + Li_2(-exp(z))) + C; inverse FTC: integral(f'(x) dx) = OAF(x) + C |
 | FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi | (1/ai) * ((z*log(1+exp(z)) + Li_2(-exp(z)) + T*z) if z>0 else T*z) + C; inverse FTC: integral(f'(x) dx) = FlattedTSwish(x) + C |
 | RePU: z**p if z>=0 else 0; z=ai*x+bi | (1/ai) * (z**(p+1)/(p+1) if z>=0 else 0) + C (p != -1); inverse FTC: integral(f'(x) dx) = RePU(x) + C |
-| LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) | sign(x) * ((1+|x|)*log(1+|x|) - |x|) + C; inverse FTC: integral(f'(x) dx) = LogLU(x) + C |
+| LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) | sign(x) * ((1+\|x\|)*log(1+\|x\|) - \|x\|) + C; inverse FTC: integral(f'(x) dx) = LogLU(x) + C |
 | **Sigmoid family** | |
 | Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta) | gain * beta * log(1 + exp((x-alpha)/beta)) + C; inverse FTC: integral(f'(x) dx) = Sigmoid(x) + C |
 | GainSigmoidActivation: gain/(1+alpha*exp(-beta*x)) | (gain/beta) * log(alpha + exp(beta*x)) + C; inverse FTC: integral(f'(x) dx) = GainSigmoidActivation(x) + C |
@@ -1020,8 +1020,8 @@ Activations: Adaptive ReLU / SAVE / Sigmoid / Softmax / SquareRoot / WeightedSig
 | ComplexGLU: f = a*sigma(b), z split along dim into complex halves (a,b) | log(1+exp(.)) / Li_2(-exp(.)) / Gauss-Kronrod quadrature antiderivative; inverse FTC: integral(f'(x) dx) = ComplexGLU(x) + C |
 | ComplexLogSigmoid: z - ln(e**z + 1) = -ln(1+e**(-z)) (principal complex log) | -Li_2(-exp(-z)) + C (holomorphic); inverse FTC: integral(f'(x) dx) = ComplexLogSigmoid(x) + C |
 | ComplexSinc: sin(pi*z)/(pi*z) (holomorphic, entire) | Si(pi*z) / pi + C (entire); inverse FTC: integral(f'(x) dx) = ComplexSinc(x) + C |
-| ComplexSoftmax: f_k = z_k*p_k/r_k, p=softmax(abs(z)) over dim (magnitude softmax, phase kept) | logsumexp(|z|) potential in magnitude; phase-preserving; inverse FTC: integral(f'(x) dx) = ComplexSoftmax(x) + C |
-| ComplexLogSoftmax: f_k = log_softmax(abs(z))_k (real-valued, imaginary part 0) | line integral wrt |z|; logsumexp(|z|) potential; inverse FTC: integral(f'(x) dx) = ComplexLogSoftmax(x) + C |
+| ComplexSoftmax: f_k = z_k*p_k/r_k, p=softmax(abs(z)) over dim (magnitude softmax, phase kept) | logsumexp(\|z\|) potential in magnitude; phase-preserving; inverse FTC: integral(f'(x) dx) = ComplexSoftmax(x) + C |
+| ComplexLogSoftmax: f_k = log_softmax(abs(z))_k (real-valued, imaginary part 0) | line integral wrt \|z\|; logsumexp(\|z\|) potential; inverse FTC: integral(f'(x) dx) = ComplexLogSoftmax(x) + C |
 | ComplexCustomStringActivationLayer: eval of user expression over complex linear maps x_k = W_k*z + b_k (real/imag Linear pair), activations A_k, parameters w_k,b_k | complex contour / Wirtinger antiderivative (path-independent if d f/dz* = 0); inverse FTC: integral(f'(z) dz) = ComplexCustomStringActivationLayer(z) + C |
 | **ConvolutionActivations** | |
 | ConvolutionActivation: u = W_in*x; (x1,x2) = split(u) (alternate or block); g=W_g*x1, v=W_u*x2; a=f1(g); c = central crop (start (n-1)//2, length n) of the linear convolution a*v computed by FFT with pad 2n-1; y = f2(c) (optional W_out) | antiderivative F(x) via Gauss-Kronrod quadrature / symbolic reduction; inverse FTC: integral(f'(x) dx) = ConvolutionActivation(x) + C |
@@ -1073,11 +1073,11 @@ Vector Space and Vector Calculus (Euclidean R**n unless noted):
 | Linear map L(x) = A x | line integral along r(t): integral(0..1) (A*r(t)) . r'(t) dt; potential (1/2)*x^T*A*x if A symmetric |
 | Conservative vector field F = grad phi | integral_C F . dr = phi(b) - phi(a) (path-independent); phi(x) = integral(0..1) F(t*x) . x dt |
 | Exactness / Poincare lemma (star-shaped domain) | dF_i/dx_j = dF_j/dx_i (curl F = 0 in R**3) <=> F = grad phi |
-| Arc length of curve r(t), t in [a, b] | L = integral(a..b) ||r'(t)|| dt |
-| Scalar line integral integral_C f ds | integral(a..b) f(r(t)) * ||r'(t)|| dt |
+| Arc length of curve r(t), t in [a, b] | L = integral(a..b) \|\|r'(t)\|\| dt |
+| Scalar line integral integral_C f ds | integral(a..b) f(r(t)) * \|\|r'(t)\|\| dt |
 | Vector line integral (work / circulation) integral_C F . dr | integral(a..b) F(r(t)) . r'(t) dt |
-| Surface area of r(u, v) over D | iint_D ||r_u x r_v|| du dv |
-| Scalar surface integral iint_S f dS | iint_D f(r(u, v)) * ||r_u x r_v|| du dv |
+| Surface area of r(u, v) over D | iint_D \|\|r_u x r_v\|\| du dv |
+| Scalar surface integral iint_S f dS | iint_D f(r(u, v)) * \|\|r_u x r_v\|\| du dv |
 | Vector flux integral iint_S F . dS | iint_D F(r(u, v)) . (r_u x r_v) du dv |
 | Green's Theorem (2D) | oint_dD (P dx + Q dy) = iint_D (dQ/dx - dP/dy) dx dy |
 | Green's Area Formula | Area(D) = (1/2) * oint_dD (x dy - y dx) = oint_dD x dy = -oint_dD y dx |
@@ -1085,9 +1085,9 @@ Vector Space and Vector Calculus (Euclidean R**n unless noted):
 | Gauss Divergence Theorem (R**n) | iiint_V (div F) dV = oiint_dV F . n dS |
 | Green's First Identity | iiint_V (u * Laplacian v + grad u . grad v) dV = oiint_dV u * (grad v . n) dS |
 | Green's Second Identity | iiint_V (u * Laplacian v - v * Laplacian u) dV = oiint_dV (u * dv/dn - v * du/dn) dS |
-| Helmholtz Decomposition (decaying F in R**3) | F = -grad phi + curl A, where phi(x) = (1/(4*pi)) * iiint div F(y)/||x-y|| dV, A(x) = (1/(4*pi)) * iiint curl F(y)/||x-y|| dV |
-| Biot-Savart Law (inverse of curl B = mu_0 J) | B(x) = (mu_0/(4*pi)) * iiint (J(y) x (x-y)) / ||x-y||**3 dV |
-| Newtonian / Coulomb Potential (inverse of Laplacian phi = -rho) | phi(x) = (1/(4*pi)) * iiint rho(y) / ||x-y|| dV (in R**3) |
+| Helmholtz Decomposition (decaying F in R**3) | F = -grad phi + curl A, where phi(x) = (1/(4*pi)) * iiint div F(y)/\|\|x-y\|\| dV, A(x) = (1/(4*pi)) * iiint curl F(y)/\|\|x-y\|\| dV |
+| Biot-Savart Law (inverse of curl B = mu_0 J) | B(x) = (mu_0/(4*pi)) * iiint (J(y) x (x-y)) / \|\|x-y\|\|**3 dV |
+| Newtonian / Coulomb Potential (inverse of Laplacian phi = -rho) | phi(x) = (1/(4*pi)) * iiint rho(y) / \|\|x-y\|\| dV (in R**3) |
 | Generalized Stokes' Theorem (differential forms) | integral_M d omega = integral_(dM) omega |
 | Spherical coordinates Jacobian | dV = r**2 * sin(theta) dr dtheta dphi |
 | Cylindrical coordinates Jacobian | dV = r dr dtheta dz |
@@ -1097,9 +1097,9 @@ Function Spaces and Functional Integrals (Calculus of Variations, Distributions)
 | expression | integral / analogue |
 |------------|---------------------|
 | Euler-Lagrange inverse (from ODE to action) | S[q] = integral(t0..t1) L(t, q, q') dt where dL/dq - d/dt(dL/dq') = 0 |
-| Dirichlet energy (inverse of -Laplacian u = f) | J[u] = integral_Omega ((1/2)*||grad u||**2 - f*u) dx |
-| p-Laplacian energy (inverse of -div(|grad u|^(p-2) grad u)) | J_p[u] = (1/p) * integral_Omega ||grad u||**p dx |
-| Total variation functional | TV(u) = integral_Omega ||grad u|| dx (or sup integral u div phi dx, ||phi||_inf <= 1) |
+| Dirichlet energy (inverse of -Laplacian u = f) | J[u] = integral_Omega ((1/2)*\|\|grad u\|\|**2 - f*u) dx |
+| p-Laplacian energy (inverse of -div(\|grad u\|^(p-2) grad u)) | J_p[u] = (1/p) * integral_Omega \|\|grad u\|\|**p dx |
+| Total variation functional | TV(u) = integral_Omega \|\|grad u\|\| dx (or sup integral u div phi dx, \|\|phi\|\|_inf <= 1) |
 | Dirac delta delta(x) | antiderivative: H(x) + C (Heaviside step); integral(-inf..inf) f(x)*delta(x - a) dx = f(a) |
 | Heaviside step H(x) | antiderivative: max(0, x) + C = x * H(x) + C |
 | delta'(x) (distributional derivative of delta) | antiderivative: delta(x) + C; integral f(x)*delta'(x-a) dx = -f'(a) |
@@ -1108,7 +1108,7 @@ Function Spaces and Functional Integrals (Calculus of Variations, Distributions)
 | Hilbert Transform H[f](x) | (1/pi) * P.V. integral(-inf..inf) f(t) / (x - t) dt |
 | Weak antiderivative in Sobolev space W**(1,p) | u(x) = u(a) + integral(a..x) u'(t) dt (absolutely continuous representative) |
 | Lebesgue integral integral f d mu | sup { sum c_i * mu(E_i) : 0 <= sum c_i * 1_(E_i) <= f } |
-| Bochner integral (Banach-space valued) | limit of integrals of simple Banach-valued functions; ||integral f d mu|| <= integral ||f|| d mu |
+| Bochner integral (Banach-space valued) | limit of integrals of simple Banach-valued functions; \|\|integral f d mu\|\| <= integral \|\|f\|\| d mu |
 | Haar integral on compact group G | unique left-invariant Radon probability measure integral_G f(g*x) d mu(x) = integral_G f(x) d mu(x) |
 | Wiener path integral | integral_(C[0,T]) F(w) dW(w) (Brownian bridge / Feynman-Kac formula) |
 | Feynman path integral (formal) | integral D[q] exp((i/hbar) * S[q]) |
@@ -1117,8 +1117,8 @@ Tensors (index notation, Einstein summation; T, S tensors, g = metric):
 
 | expression | integral / analogue |
 |------------|---------------------|
-| Riemannian volume integral | integral_M f * sqrt(|det g|) d^n x |
-| Divergence theorem on Riemannian manifold | integral_M (nabla_i V^i) sqrt(|det g|) d^n x = integral_(dM) V^i n_i dS |
+| Riemannian volume integral | integral_M f * sqrt(\|det g\|) d^n x |
+| Divergence theorem on Riemannian manifold | integral_M (nabla_i V^i) sqrt(\|det g\|) d^n x = integral_(dM) V^i n_i dS |
 | Gauss-Bonnet Theorem (2D closed surface M) | integral_M K dA = 2 * pi * chi(M) (K = Gaussian curvature, chi = Euler characteristic) |
 | Einstein-Hilbert Action | S_EH[g] = (1/(16*pi*G)) * integral_M (R - 2*Lambda) * sqrt(-det g) d^4 x |
 | Yang-Mills Action | S_YM[A] = -(1/4) * integral tr(F_(mu nu) F^(mu nu)) * sqrt(-det g) d^4 x |
@@ -1165,7 +1165,7 @@ Number Theory and Discrete Structures:
 | Inverse Mellin Transform | (1/(2*pi*i)) * integral(c-i*inf..c+i*inf) x**(-s) * M[f](s) ds |
 | Volkenborn p-adic integral | integral_(Z_p) f(x) dx = lim_(n->inf) p**(-n) * sum_(j=0..p**n-1) f(j) |
 | Cauchy Coefficient Extraction integral | [z**n] f(z) = (1/(2*pi*i)) * oint f(z) / z**(n+1) dz |
-| Mobius Inversion (discrete integral/derivative pair) | g(n) = sum_(d|n) f(d) <=> f(n) = sum_(d|n) mu(d) * g(n/d) |
+| Mobius Inversion (discrete integral/derivative pair) | g(n) = sum_(d\|n) f(d) <=> f(n) = sum_(d\|n) mu(d) * g(n/d) |
 
 Discrete, q-, Time-Scale and Stochastic Calculus:
 

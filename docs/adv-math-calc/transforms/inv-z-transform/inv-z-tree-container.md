@@ -90,11 +90,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `inv-z-transforms.md`, 915 lines, SHA-256 `561b877ed37b022733e9fcd9bcd5dc2aa63150de6a7f3e4ee88737b4ae8ea732` |
+| Source file | `inv-z-transforms.md`, 915 lines, SHA-256 `9bc7b4faa0615bd335215426a1503ce6aae856d46bdce05c3a4dc08aa19b3885` |
 | Table rows parsed | 627 |
 | Rule lines parsed | 216 |
 | **Leaves emitted below** | **843** |
-| Source pipe-lines accounted for | 655 = 627 rows + 22 group rows + 3 header rows + 3 separator rows |
+| Source pipe-lines accounted for | 655 = 627 rows + 216 rule rows + 3 header rows + 3 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 843 of 843 |
 
@@ -139,29 +139,29 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 17 | `340ca71c` | `Row` | `1` | `delta[n]` |
 | 18 | `71ff947d` | `Row` | `z**(-k) (k >= 0)` | `delta[n - k]` |
 | 19 | `99ee3280` | `Row` | `z**k (k > 0)` | `delta[n + k]` |
-| 20 | `53732db6` | `Row` | `1 / (1 - z**(-1)) = z / (z - 1) (\|z\| > 1)` | `u[n]` |
-| 21 | `91621c79` | `Row` | `1 / (1 - z**(-1)) (\|z\| < 1)` | `-u[-n - 1]` |
+| 20 | `d6d2ef3a` | `Row` | `1 / (1 - z**(-1)) = z / (z - 1) (\|z\| > 1)` | `u[n]` |
+| 21 | `81c412b9` | `Row` | `1 / (1 - z**(-1)) (\|z\| < 1)` | `-u[-n - 1]` |
 | 22 | `ca852dbd` | `Row` | `(1 - z**(-N)) / (1 - z**(-1))` | `u[n] - u[n - N] (rectangular pulse 0..N-1)` |
-| 23 | `5756e384` | `Row` | `z**(-1) / (1 - z**(-1))**2 = z / (z - 1)**2 (\|z\| > 1)` | `n * u[n]` |
-| 24 | `5c99ab2f` | `Row` | `z*(z + 1) / (z - 1)**3 (\|z\| > 1)` | `n**2 * u[n]` |
-| 25 | `b3e3ff9d` | `Row` | `1 / (1 - a*z**(-1)) = z / (z - a) (\|z\| > \|a\|)` | `a**n * u[n]` |
-| 26 | `38ec75b2` | `Row` | `1 / (1 - a*z**(-1)) (\|z\| < \|a\|)` | `-a**n * u[-n - 1]` |
-| 27 | `aee30711` | `Row` | `a*z**(-1) / (1 - a*z**(-1))**2 = a*z / (z - a)**2 (\|z\| > \|a\|)` | `n * a**n * u[n]` |
-| 28 | `b58fed13` | `Row` | `1 / (1 - a*z**(-1))**k (\|z\| > \|a\|)` | `C(n + k - 1, k - 1) * a**n * u[n]` |
-| 29 | `aca2c1db` | `Row` | `(1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)) (\|a\| < \|z\| < 1/\|a\|)` | `a**\|n\|` |
+| 23 | `b34c0be0` | `Row` | `z**(-1) / (1 - z**(-1))**2 = z / (z - 1)**2 (\|z\| > 1)` | `n * u[n]` |
+| 24 | `6bacd06f` | `Row` | `z*(z + 1) / (z - 1)**3 (\|z\| > 1)` | `n**2 * u[n]` |
+| 25 | `a88657e7` | `Row` | `1 / (1 - a*z**(-1)) = z / (z - a) (\|z\| > \|a\|)` | `a**n * u[n]` |
+| 26 | `cf0faedc` | `Row` | `1 / (1 - a*z**(-1)) (\|z\| < \|a\|)` | `-a**n * u[-n - 1]` |
+| 27 | `5be089eb` | `Row` | `a*z**(-1) / (1 - a*z**(-1))**2 = a*z / (z - a)**2 (\|z\| > \|a\|)` | `n * a**n * u[n]` |
+| 28 | `5655df2d` | `Row` | `1 / (1 - a*z**(-1))**k (\|z\| > \|a\|)` | `C(n + k - 1, k - 1) * a**n * u[n]` |
+| 29 | `eb6b675b` | `Row` | `(1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)) (\|a\| < \|z\| < 1/\|a\|)` | `a**\|n\|` |
 | | | | **Exponentials, logarithms, and trig** | |
-| 30 | `df8140e0` | `Row` | `e**(a / z) (\|z\| > 0)` | `a**n / n! * u[n]` |
-| 31 | `1b07d232` | `Row` | `-ln(1 - z**(-1)) = ln(z / (z - 1)) (\|z\| > 1)` | `1 / n * u[n - 1]` |
-| 32 | `aa3de3a4` | `Row` | `ln(z / (z - a)) (\|z\| > \|a\|)` | `a**n / n * u[n - 1]` |
-| 33 | `ebb34f09` | `Row` | `(1 - cos(w0)*z**(-1)) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1)` | `cos(w0*n) * u[n]` |
-| 34 | `4ccf8c11` | `Row` | `sin(w0)*z**(-1) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1)` | `sin(w0*n) * u[n]` |
-| 35 | `ab657810` | `Row` | `(1 - r*cos(w0)*z**(-1)) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|)` | `r**n * cos(w0*n) * u[n]` |
-| 36 | `af6cfdc8` | `Row` | `r*sin(w0)*z**(-1) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|)` | `r**n * sin(w0*n) * u[n]` |
+| 30 | `372ef6a0` | `Row` | `e**(a / z) (\|z\| > 0)` | `a**n / n! * u[n]` |
+| 31 | `a7cf8fb6` | `Row` | `-ln(1 - z**(-1)) = ln(z / (z - 1)) (\|z\| > 1)` | `1 / n * u[n - 1]` |
+| 32 | `c795e97e` | `Row` | `ln(z / (z - a)) (\|z\| > \|a\|)` | `a**n / n * u[n - 1]` |
+| 33 | `efed8a79` | `Row` | `(1 - cos(w0)*z**(-1)) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1)` | `cos(w0*n) * u[n]` |
+| 34 | `da1daa81` | `Row` | `sin(w0)*z**(-1) / (1 - 2*cos(w0)*z**(-1) + z**(-2)) (\|z\| > 1)` | `sin(w0*n) * u[n]` |
+| 35 | `3edfe140` | `Row` | `(1 - r*cos(w0)*z**(-1)) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|)` | `r**n * cos(w0*n) * u[n]` |
+| 36 | `4aa76778` | `Row` | `r*sin(w0)*z**(-1) / (1 - 2*r*cos(w0)*z**(-1) + r**2*z**(-2)) (\|z\| > \|r\|)` | `r**n * sin(w0*n) * u[n]` |
 | | | | **Matrix, Generating Function, and Special Sequences** | |
-| 37 | `50dff8bc` | `Row` | `z * (z*I - A)**(-1) (\|z\| > rho(A))` | `A**n * u[n] (matrix power)` |
+| 37 | `ed1e8908` | `Row` | `z * (z*I - A)**(-1) (\|z\| > rho(A))` | `A**n * u[n] (matrix power)` |
 | 38 | `8a74ed3e` | `Row` | `C * (z*I - A)**(-1) * B + D` | `C * A**(n-1) * B * u[n - 1] + D * delta[n] (LTI impulse response)` |
-| 39 | `1d09096c` | `Row` | `z / (z**2 - z - 1) (\|z\| > phi)` | `F_n * u[n] (Fibonacci)` |
-| 40 | `b4caf6b3` | `Row` | `e**((a/2)*(z + 1/z)) (\|z\| > 0)` | `I_n(a) (Modified Bessel)` |
+| 39 | `f343e508` | `Row` | `z / (z**2 - z - 1) (\|z\| > phi)` | `F_n * u[n] (Fibonacci)` |
+| 40 | `5427e137` | `Row` | `e**((a/2)*(z + 1/z)) (\|z\| > 0)` | `I_n(a) (Modified Bessel)` |
 | 41 | `1e881f0d` | `Row` | `(1 + z**(-1))**N` | `C(N, n) * u[n]` |
 
 

@@ -136,11 +136,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `laplace-transforms.md`, 1234 lines, SHA-256 `262f2925cafa8f7391a30eea24e699d6a371e406c0c4e46b3cfa73b52d23a75f` |
+| Source file | `laplace-transforms.md`, 1234 lines, SHA-256 `3aedde3b29d043a94a08e57110256a94fb7456be62cf01992769d9ae8670ca12` |
 | Table rows parsed | 778 |
 | Rule lines parsed | 264 |
 | **Leaves emitted below** | **1042** |
-| Source pipe-lines accounted for | 873 = 778 rows + 69 group rows + 13 header rows + 13 separator rows |
+| Source pipe-lines accounted for | 873 = 778 rows + 264 rule rows + 13 header rows + 13 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 1042 of 1042 |
 
@@ -206,7 +206,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 35 | `5ce835b8` | `Row` | `t**p * e**(-a*t) (p > -1)` | `Gamma(p + 1) / (s + a)**(p+1), Re(s) > -Re(a)` |
 | 36 | `c2a5f12e` | `Row` | `e**(-a*t**2) (causal, a > 0)` | `(1/2)*sqrt(pi/a)*e**(s**2/(4*a))*erfc(s/(2*sqrt(a))), all s` |
 | 37 | `8d29d633` | `Row` | `e**(-a*t**2) (bilateral, a > 0)` | `sqrt(pi/a) * e**(s**2 / (4*a)), all s` |
-| 38 | `6e9d02e5` | `Row` | `e**(-a*\|t\|) (bilateral, a > 0)` | `2*a / (a**2 - s**2), -a < Re(s) < a` |
+| 38 | `948515fd` | `Row` | `e**(-a*\|t\|) (bilateral, a > 0)` | `2*a / (a**2 - s**2), -a < Re(s) < a` |
 | 39 | `18363dba` | `Row` | `(e**(a*t) - e**(b*t)) / (a - b)` | `1 / ((s - a)*(s - b)), Re(s) > max(Re(a), Re(b))` |
 | | | | **Logarithms** | |
 | 40 | `a127e4ce` | `Row` | `ln(t)` | `-(ln(s) + gamma_E) / s, Re(s) > 0` |
@@ -231,7 +231,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 57 | `5be47564` | `Row` | `tanh(a*t)` | `(1/(2*a))*(psi((s+2*a)/(4*a)) - psi(s/(4*a))) - 1/s, Re(s) > 0` |
 | 58 | `96a3707a` | `Row` | `sech(a*t)` | `(1/(2*a))*(psi((s+3*a)/(4*a)) - psi((s+a)/(4*a))), Re(s) > -a` |
 | | | | **Absolute value, sign, rounding** | |
-| 59 | `3da32634` | `Row` | `\|t\| (causal = t)` | `1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t)` |
+| 59 | `1f330364` | `Row` | `\|t\| (causal = t)` | `1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t)` |
 | 60 | `d8dd16f5` | `Row` | `sign(t) (causal = 1)` | `1 / s, Re(s) > 0; bilateral: 2/s on imaginary axis P.V.` |
 | 61 | `3507b578` | `Row` | `floor(t)` | `e**(-s) / (s * (1 - e**(-s))), Re(s) > 0` |
 | 62 | `7c2e0acf` | `Row` | `ceil(t)` | `1 / (s * (1 - e**(-s))), Re(s) > 0` |

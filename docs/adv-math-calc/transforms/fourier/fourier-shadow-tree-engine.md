@@ -411,7 +411,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of both catalogs and both containers
 
-*Computed* from [`fourier-transforms.md`](./fourier-transforms.md) (SHA-256 `a589a05d...`, 1513 leaves = 1350 rows + 163 rules, 53 chapters, 6 parts) and [`inv-fourier-transforms.md`](../inv-fourier/inv-fourier-transforms.md) (SHA-256 `afe6310e...`, 1109 leaves = 995 rows + 114 rules, 23 chapters, 6 parts): **2622 leaves, 76 chapters**. Column `dist` counts leaves whose text carries a distribution marker (`delta(`, `delta'`, `delta^`, `III_`, `Dirac comb`, `P.V.`, `PV `, `tempered`, `distribution`), a **heuristic text count**; `route` is the chapter-level route legend below.
+*Computed* from [`fourier-transforms.md`](./fourier-transforms.md) (SHA-256 `39669e46...`, 1513 leaves = 1350 rows + 163 rules, 53 chapters, 6 parts) and [`inv-fourier-transforms.md`](../inv-fourier/inv-fourier-transforms.md) (SHA-256 `6acc0537...`, 1109 leaves = 995 rows + 114 rules, 23 chapters, 6 parts): **2622 leaves, 76 chapters**. Column `dist` counts leaves whose text carries a distribution marker (`delta(`, `delta'`, `delta^`, `III_`, `Dirac comb`, `P.V.`, `PV `, `tempered`, `distribution`), a **heuristic text count**; `route` is the chapter-level route legend below.
 
 **Route legend** (how the FST reaches the leaves of a chapter):
 
@@ -1814,8 +1814,8 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Forward catalog source | `fourier-transforms.md`, 1871 lines, SHA-256 `a589a05d555b091e40a63b908c1322466e598caba415ccaba4be3edef1b88e07` (identical to the container's coverage proof) |
-| Inverse catalog source | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `afe6310e9846036415fac50888de59161d606c6a0878277445e7c29f7eaa42e3` (identical to the container's coverage proof) |
+| Forward catalog source | `fourier-transforms.md`, 1871 lines, SHA-256 `39669e460b7c0f748ea7c21b0c613f64d5a0d4585a555baf139506667d5bc45d` (identical to the container's coverage proof) |
+| Inverse catalog source | `inv-fourier-transforms.md`, 1246 lines, SHA-256 `6acc053718414278f0646fd75cc7cb7a349d1372f6215ff4dff7086fbd519aac` (identical to the container's coverage proof) |
 | Container files (for the automaton key) | `fourier-tree-container.md` SHA-256 `3074a2bfeb9fc7b3b646648527f588f046d81cde8f0733fe25390057e49ea01f`; `inv-fourier-tree-container.md` SHA-256 `c54542c80e766316566c374edba385830a7d4dd34cfcd7a351b1ade78d921b4d` |
 | Catalog leaves | forward 1513 (1350 rows + 163 rules), 53 chapters, 6 parts; inverse 1109 (995 rows + 114 rules), 23 chapters, 6 parts; **2622 leaves, 76 chapters** |
 | Route totals (section 5.4) | forward `TBL` 436, `NAM` 318, `DSC` 216, `PRP` 163, `APP` 106, `DST` 67, `PDE` 52, `WIN` 38, `TFA` 37, `SMP` 31, `GRP` 28, `SPD` 21; inverse `MIR` 507, `TBL` 250, `ILL` 113, `PRP` 92, `DST` 34, `DSC` 31, `TFA` 29, `NUM` 27, `CTR` 22, `NAM` 4 |

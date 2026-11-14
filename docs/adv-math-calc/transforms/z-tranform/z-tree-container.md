@@ -104,11 +104,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `z-transforms.md`, 1276 lines, SHA-256 `4133ab6aebc613b42b4cf804f0cc8fd87c26eae05e8da8237d53ada7a98219e8` |
+| Source file | `z-transforms.md`, 1276 lines, SHA-256 `ecf4726b0f3a3e820acb522199e8d815627324f5eadff2af1a6510bb42bdbd92` |
 | Table rows parsed | 587 |
 | Rule lines parsed | 531 |
 | **Leaves emitted below** | **1118** |
-| Source pipe-lines accounted for | 653 = 587 rows + 48 group rows + 9 header rows + 9 separator rows |
+| Source pipe-lines accounted for | 653 = 587 rows + 531 rule rows + 9 header rows + 9 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 1118 of 1118 |
 
@@ -169,7 +169,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 30 | `e65451c9` | `Row` | `a**n * u[n]` | `1 / (1 - a*z**(-1)) = z / (z - a), \|z\| > \|a\|` |
 | 31 | `bffd55e5` | `Row` | `-a**n * u[-n - 1]` | `1 / (1 - a*z**(-1)), \|z\| < \|a\|` |
 | 32 | `cfde7acd` | `Row` | `n * a**n * u[n]` | `a*z**(-1) / (1 - a*z**(-1))**2 = a*z / (z - a)**2, \|z\| > \|a\|` |
-| 33 | `cc13a85b` | `Row` | `a**\|n\| (\|a\| < 1)` | `(1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)), \|a\| < \|z\| < 1/\|a\|` |
+| 33 | `0e7caaf5` | `Row` | `a**\|n\| (\|a\| < 1)` | `(1 - a**2) / ((1 - a*z**(-1))*(1 - a*z)), \|a\| < \|z\| < 1/\|a\|` |
 | 34 | `123272e5` | `Row` | `a**n / n! * u[n]` | `e**(a / z), \|z\| > 0` |
 | 35 | `dfc9ee32` | `Row` | `1 / n * u[n - 1]` | `-ln(1 - z**(-1)) = ln(z / (z - 1)), \|z\| > 1` |
 | 36 | `0fa04b68` | `Row` | `a**n / n * u[n - 1]` | `ln(z / (z - a)), \|z\| > \|a\|` |

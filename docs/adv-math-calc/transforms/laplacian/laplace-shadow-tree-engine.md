@@ -425,7 +425,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of both catalogs and both containers
 
-*Computed* from [`laplace-transforms.md`](./laplace-transforms.md) (SHA-256 `262f2925...`, 1042 leaves = 778 rows + 264 rules, 22 chapters, 10 parts) and [`inv-laplace-transforms.md`](../inv-laplacian/inv-laplace-transforms.md) (SHA-256 `b5351691...`, 920 leaves = 747 rows + 173 rules, 10 chapters, 7 parts): **1962 leaves, 32 chapters**. Leaf ordinals are the containers' (`laplace-tree-container.md` 0..1041, `inv-laplace-tree-container.md` 0..919). **Ordinal convention for the whole document:** a bare ordinal is a **forward** container ordinal, except inside sections 7.12-7.15 (the inversion sections), where a bare ordinal is an **inverse** container ordinal; the prefixes `F` and `I` override (`I495` is always the inverse leaf `Necessary Conditions On F`, `F495` the forward leaf 495).
+*Computed* from [`laplace-transforms.md`](./laplace-transforms.md) (SHA-256 `3aedde3b...`, 1042 leaves = 778 rows + 264 rules, 22 chapters, 10 parts) and [`inv-laplace-transforms.md`](../inv-laplacian/inv-laplace-transforms.md) (SHA-256 `a29820b0...`, 920 leaves = 747 rows + 173 rules, 10 chapters, 7 parts): **1962 leaves, 32 chapters**. Leaf ordinals are the containers' (`laplace-tree-container.md` 0..1041, `inv-laplace-tree-container.md` 0..919). **Ordinal convention for the whole document:** a bare ordinal is a **forward** container ordinal, except inside sections 7.12-7.15 (the inversion sections), where a bare ordinal is an **inverse** container ordinal; the prefixes `F` and `I` override (`I495` is always the inverse leaf `Necessary Conditions On F`, `F495` the forward leaf 495).
 
 **Route legend** (how the LST reaches the leaves of a chapter):
 
@@ -1837,8 +1837,8 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Forward catalog source | `laplace-transforms.md`, 1233 lines, SHA-256 `262f2925cafa8f7391a30eea24e699d6a371e406c0c4e46b3cfa73b52d23a75f` |
-| Inverse catalog source | `inv-laplace-transforms.md`, 1000 lines, SHA-256 `b535169163b7ce608e70192ee65456aa10a2237b94b7ce75893002531ee8bc14` |
+| Forward catalog source | `laplace-transforms.md`, 1233 lines, SHA-256 `3aedde3b29d043a94a08e57110256a94fb7456be62cf01992769d9ae8670ca12` |
+| Inverse catalog source | `inv-laplace-transforms.md`, 1000 lines, SHA-256 `a29820b0addd9c873624129a52c10a2e3faed78e4201aa720da561bb7f5173ec` |
 | Container files (for the automaton key) | `laplace-tree-container.md` SHA-256 `bf946fc7cf4bc60b0f61c15954fdde438c430c568525b9fc440e4d5f5059be46`; `inv-laplace-tree-container.md` SHA-256 `9e97837d568755c880c9313ff96d2dc1c4593dcda714f35f4b71b817fe14511c` |
 | Catalog leaves | forward 1042 (778 rows + 264 rules), 22 chapters, 10 parts; inverse 920 (747 rows + 173 rules), 10 chapters, 7 parts; **1962 leaves, 32 chapters** (containers: 82 + 37 groups) |
 | Route totals (section 5.4) | forward `TBL` 371, `NAM` 318, `PRP` 77, `ROC` 61, `CTL` 51, `ODE` 39, `TAU` 31, `CIR` 29, `STO` 24, `PDE` 21, `BRG` 20; inverse `MIR` 413, `TBL` 334, `CTR` 52, `NUM` 38, `REC` 33, `ILL` 26, `PRP` 24 |

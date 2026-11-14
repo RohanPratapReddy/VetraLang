@@ -44,7 +44,7 @@ flowchart LR
 | 1 | **Part** | 6 |
 | 2 | **Chapter** | 53 |
 | 3 | **Group** | 103 |
-| 4 | **Leaf** (53 rules + 531 rows) | 1513 |
+| 4 | **Leaf** (163 rules + 1350 rows) | 1513 |
 
 Total branch records: **163**.
 
@@ -253,11 +253,11 @@ $export: {
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `fourier-transforms.md`, 1871 lines, SHA-256 `a589a05d555b091e40a63b908c1322466e598caba415ccaba4be3edef1b88e07` |
+| Source file | `fourier-transforms.md`, 1871 lines, SHA-256 `39669e460b7c0f748ea7c21b0c613f64d5a0d4585a555baf139506667d5bc45d` |
 | Table rows parsed | 1350 |
 | Rule lines parsed | 163 |
 | **Leaves emitted below** | **1513** |
-| Source pipe-lines accounted for | 1511 = 1350 rows + 63 group rows + 49 header rows + 49 separator rows |
+| Source pipe-lines accounted for | 1511 = 1350 rows + 163 rule rows + 49 header rows + 49 separator rows |
 | Unparsed / dropped lines | 0 |
 | Entries present in the output | 1513 of 1513 |
 
@@ -270,7 +270,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 
 #### P01.C01 Core rules  (leaves 0..19, 20 leaves)
 
-> Scope: extended handbook coverage of the continuous Fourier transform on R and R**n: all normalization and sign conventions with conversion rules, existence/inversion/Plancherel/Hausdorff-Young/Paley-Wiener/Bochner/Wiener theorems, every standard property and symmetry rule, moments and uncertainty principles, exhaustive pair tables (algebraic, exponential, Gaussian, trigonometric, windows, special functions, generalized functions), characteristic functions and Levy-Khintchine, multidimensional/radial transforms, sine/cosine/Hartley/Hilbert transforms, DTFT/DFT/FFT with operation counts, Fourier series, Poisson summation and sampling, time-frequency analysis, Fourier analysis on groups, spectral estimation, PDE/ODE kernels, optics/NMR/crystallography/quantum bridges and machine-learning bridges. Default convention (unless stated): F(w) = integral f(t)*e**(-i*w*t) dt, f(t) = (1/(2*pi)) integral F(w) e**(i*w*t) dw.
+> Scope: Fourier transforms (tempered-distribution, spectral, and windowed-FFT forms) of all 318 Sentinel activation families from derivatives.md and integrals.md.
 
 *Source note*: Convention: F{f(t)}(w) = F(w) = integral(-inf..inf) f(t) * e**(-i*w*t) dt; Inverse: f(t) = (1/(2*pi)) * integral(-inf..inf) F(w) * e**(i*w*t) dw. (Ordinary frequency f = w/(2*pi): replace w -> 2*pi*f; unitary: multiply by 1/sqrt(2*pi)).
 
@@ -316,17 +316,17 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 29 | `48c7775b` | `Row` | `sign(t)` | `2 / (i*w) = -2*i / w (P.V.)` |
 | 30 | `8d123196` | `Row` | `1 / t (P.V.)` | `-i*pi * sign(w)` |
 | 31 | `92d19d2f` | `Row` | `1 / t**2` | `-pi * \|w\|` |
-| 32 | `1411c1f3` | `Row` | `\|t\|` | `-2 / w**2 (tempered distribution)` |
-| 33 | `d5842c8a` | `Row` | `1 / sqrt(\|t\|)` | `sqrt(2*pi / \|w\|)` |
-| 34 | `d138b929` | `Row` | `\|t\|**(-a) (0 < a < 1)` | `2 * Gamma(1-a) * sin(pi*a/2) * \|w\|**(a-1)` |
-| 35 | `df887664` | `Row` | `rect(t / T) (1 for \|t\|<T/2, 0 else)` | `T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi))` |
-| 36 | `89d5b8eb` | `Row` | `tri(t / T) (1-\|t\|/T for \|t\|<T)` | `T * (sin(w*T/2) / (w*T/2))**2` |
+| 32 | `8c4773a3` | `Row` | `\|t\|` | `-2 / w**2 (tempered distribution)` |
+| 33 | `1cd0508a` | `Row` | `1 / sqrt(\|t\|)` | `sqrt(2*pi / \|w\|)` |
+| 34 | `306e7d39` | `Row` | `\|t\|**(-a) (0 < a < 1)` | `2 * Gamma(1-a) * sin(pi*a/2) * \|w\|**(a-1)` |
+| 35 | `673fe8a4` | `Row` | `rect(t / T) (1 for \|t\|<T/2, 0 else)` | `T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi))` |
+| 36 | `be77d8b3` | `Row` | `tri(t / T) (1-\|t\|/T for \|t\|<T)` | `T * (sin(w*T/2) / (w*T/2))**2` |
 | 37 | `b094d95a` | `Row` | `III_T(t) = sum_n delta(t - n*T) (Dirac comb)` | `(2*pi/T) * sum_k delta(w - 2*pi*k/T)` |
 | | | | **Exponentials** | |
 | 38 | `dda1287d` | `Row` | `e**(i*w0*t)` | `2*pi * delta(w - w0)` |
 | 39 | `b764c332` | `Row` | `e**(-a*t) * H(t) (Re(a) > 0)` | `1 / (a + i*w)` |
 | 40 | `c72bb1c4` | `Row` | `e**(a*t) * H(-t) (Re(a) > 0)` | `1 / (a - i*w)` |
-| 41 | `2227e9cf` | `Row` | `e**(-a*\|t\|) (Re(a) > 0)` | `2*a / (a**2 + w**2)` |
+| 41 | `63ea4bc7` | `Row` | `e**(-a*\|t\|) (Re(a) > 0)` | `2*a / (a**2 + w**2)` |
 | 42 | `971426bc` | `Row` | `t * e**(-a*t) * H(t) (Re(a) > 0)` | `1 / (a + i*w)**2` |
 | 43 | `e2254be0` | `Row` | `t**n * e**(-a*t) * H(t) (Re(a) > 0)` | `n! / (a + i*w)**(n+1)` |
 | 44 | `b7867801` | `Row` | `e**(-a*t**2) (Re(a) > 0)` | `sqrt(pi / a) * e**(-w**2 / (4*a))` |
@@ -341,7 +341,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 52 | `59c8ab61` | `Row` | `1 / (a + i*t) (a > 0)` | `2*pi * e**(a*w) * H(-w)` |
 | 53 | `5762cd17` | `Row` | `1 / (a - i*t) (a > 0)` | `2*pi * e**(-a*w) * H(w)` |
 | 54 | `a5eb20ce` | `Row` | `1 / (t**2 + a**2)**2 (a > 0)` | `(pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|)` |
-| 55 | `ed13c17e` | `Row` | `ln(\|t\|)` | `-pi / \|w\| - 2*pi*gamma_E * delta(w)` |
+| 55 | `706a7d4e` | `Row` | `ln(\|t\|)` | `-pi / \|w\| - 2*pi*gamma_E * delta(w)` |
 | 56 | `4ed36d2a` | `Row` | `ln(t**2 + a**2) (a > 0)` | `-2*pi * e**(-a*\|w\|) / \|w\| (for w != 0)` |
 | | | | **Trigonometric** | |
 | 57 | `dfa0ef1c` | `Row` | `cos(w0*t)` | `pi * (delta(w - w0) + delta(w + w0))` |
@@ -362,18 +362,18 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 70 | `416749a0` | `Row` | `tanh(a*t) (a > 0, P.V.)` | `-(i*pi / a) * csch(pi*w / (2*a))` |
 | 71 | `088fefa5` | `Row` | `coth(a*t) (a > 0, P.V.)` | `-(i*pi / a) * coth(pi*w / (2*a))` |
 | | | | **Absolute value, sign, rounding** | |
-| 72 | `1411c1f3` | `Row` | `\|t\|` | `-2 / w**2` |
+| 72 | `8c4773a3` | `Row` | `\|t\|` | `-2 / w**2` |
 | 73 | `48c7775b` | `Row` | `sign(t)` | `2 / (i*w)` |
 | 74 | `0aabc4d8` | `Row` | `floor(t) - t + 1/2 (sawtooth)` | `-sum_(k != 0) (i / k) * delta(w - 2*pi*k)` |
 | 75 | `f9ea8373` | `Row` | `frac(t) - 1/2` | `sum_(k != 0) (i / k) * delta(w - 2*pi*k)` |
 | | | | **Special functions** | |
 | 76 | `d0cb39d2` | `Row` | `J_0(a*t) (a > 0)` | `2 / sqrt(a**2 - w**2) * rect(w / (2*a))` |
 | 77 | `7d29bd51` | `Row` | `J_n(a*t) (a > 0, n >= 0)` | `2*(-i)**n * T_n(w/a) / sqrt(a**2 - w**2) * rect(w / (2*a))` |
-| 78 | `bc6dda69` | `Row` | `K_0(a*\|t\|) (a > 0)` | `pi / sqrt(w**2 + a**2)` |
+| 78 | `1c29ec11` | `Row` | `K_0(a*\|t\|) (a > 0)` | `pi / sqrt(w**2 + a**2)` |
 | 79 | `2fce8630` | `Row` | `erf(a*t) (a > 0)` | `(2 / (i*w)) * e**(-w**2 / (4*a**2)) (P.V.)` |
 | 80 | `ec2761dc` | `Row` | `Ai(t) (Airy)` | `e**(i * w**3 / 3)` |
 | 81 | `5f788615` | `Row` | `Si(a*t) (a > 0)` | `-(i*pi / w) * rect(w / (2*a))` |
-| 82 | `2ee81aed` | `Row` | `Ci(a*\|t\|) (a > 0)` | `-pi / \|w\| * (1 - rect(w / (2*a)))` |
+| 82 | `bf938365` | `Row` | `Ci(a*\|t\|) (a > 0)` | `-pi / \|w\| * (1 - rect(w / (2*a)))` |
 
 
 #### P01.C03 Higher-order patterns (nth derivative / nth moment in Fourier domain)  (leaves 83..88, 6 leaves)
@@ -442,8 +442,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 124 | `1d8d0a2a` | `Row` | `Sinc(x) = sin(x) / x` | `pi * rect(w / 2)` |
 | 125 | `a815417c` | `Row` | `Sinusoid(x) = sin(x)` | `-i*pi * (delta(w - 1) - delta(w + 1))` |
 | 126 | `2dddfaa2` | `Row` | `Cosine(x) = cos(x)` | `pi * (delta(w - 1) + delta(w + 1))` |
-| 127 | `9269e71a` | `Row` | `Absolute(x) = \|x\|` | `-2 / w**2` |
-| 128 | `c772bcba` | `Row` | `Softsign(x) = x / (1 + \|x\|)` | `-2*i*sign(w) * (1/\|w\| - Ci(\|w\|)*sin(\|w\|) - (pi/2 - Si(\|w\|))*cos(w)) (P.V.)` |
+| 127 | `eec1349a` | `Row` | `Absolute(x) = \|x\|` | `-2 / w**2` |
+| 128 | `ad9504a2` | `Row` | `Softsign(x) = x / (1 + \|x\|)` | `-2*i*sign(w) * (1/\|w\| - Ci(\|w\|)*sin(\|w\|) - (pi/2 - Si(\|w\|))*cos(w)) (P.V.)` |
 
 
 #### P02.C03 Softmax & Loss Functions (spectral domain)  (leaves 129..133, 5 leaves)
@@ -451,8 +451,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | ord | key | kind | expression | fourier transform / spectral form |
 |---:|:---|:---|:---|:---|
 | | | | **General** | |
-| 129 | `7aa7ffff` | `Row` | `MSE(y_hat, y) = integral \|y_hat(t) - y(t)\|**2 dt` | `(1/(2*pi)) * integral \|Y_hat(w) - Y(w)\|**2 dw (Parseval)` |
-| 130 | `535c6ecb` | `Row` | `L2 Sobolev loss \|\|D**s(y_hat - y)\|\|**2` | `(1/(2*pi)) * integral \|w\|**(2*s) * \|Y_hat(w) - Y(w)\|**2 dw` |
+| 129 | `fc03da85` | `Row` | `MSE(y_hat, y) = integral \|y_hat(t) - y(t)\|**2 dt` | `(1/(2*pi)) * integral \|Y_hat(w) - Y(w)\|**2 dw (Parseval)` |
+| 130 | `ee38c4db` | `Row` | `L2 Sobolev loss \|\|D**s(y_hat - y)\|\|**2` | `(1/(2*pi)) * integral \|w\|**(2*s) * \|Y_hat(w) - Y(w)\|**2 dw` |
 | 131 | `bae9564d` | `Row` | `Spectral Convergence Loss` | `\|\| \|Y_hat(w)\| - \|Y(w)\| \|\|_F / \|\| \|Y(w)\| \|\|_F` |
 | 132 | `b9dd7f75` | `Row` | `Characteristic Function MMD Loss` | `integral \|phi_P(w) - phi_Q(w)\|**2 * mu(dw)` |
 | 133 | `023b6350` | `Row` | `Huber'(x, d) (clipped linear)` | `-2*i * sin(w*d) / w**2` |
@@ -488,7 +488,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 149 | `7422cad8` | `Row` | `J_n(a*t) (a > 0)` | `2*(-i)**n * T_n(w/a) * rect(w/(2*a)) / sqrt(a**2 - w**2)` |
 | 150 | `97d67cd8` | `Row` | `j_0(a*t) = sin(a*t)/(a*t)` | `(pi / a) * rect(w / (2*a))` |
 | 151 | `ebb4d37c` | `Row` | `j_n(a*t) (spherical Bessel)` | `(pi / a) * (-i)**n * P_n(w/a) * rect(w / (2*a))` |
-| 152 | `bc6dda69` | `Row` | `K_0(a*\|t\|) (a > 0)` | `pi / sqrt(w**2 + a**2)` |
+| 152 | `1c29ec11` | `Row` | `K_0(a*\|t\|) (a > 0)` | `pi / sqrt(w**2 + a**2)` |
 | 153 | `ec2761dc` | `Row` | `Ai(t) (Airy)` | `e**(i * w**3 / 3)` |
 | 154 | `c79114f2` | `Row` | `P_n(t) * rect(t/2) (Legendre)` | `2 * (-i)**n * j_n(w)` |
 | 155 | `aa500f0f` | `Row` | `T_n(t) / sqrt(1-t**2) * rect(t/2) (Chebyshev)` | `pi * (-i)**n * J_n(w)` |
@@ -509,8 +509,8 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 163 | `61625d79` | `Row` | `div V(x)` | `i * k . V_hat(k)` |
 | 164 | `41f433f0` | `Row` | `curl V(x) (R**3)` | `i * k x V_hat(k)` |
 | 165 | `99abd83b` | `Row` | `Laplacian f(x)` | `-\|\|k\|\|**2 * F(k)` |
-| 166 | `0c081869` | `Row` | `1 / \|\|x\|\| (3D Newtonian kernel)` | `4*pi / \|\|k\|\|**2` |
-| 167 | `0f92780b` | `Row` | `e**(-m*\|\|x\|\|) / \|\|x\|\| (3D Yukawa kernel)` | `4*pi / (\|\|k\|\|**2 + m**2)` |
+| 166 | `17b39a89` | `Row` | `1 / \|\|x\|\| (3D Newtonian kernel)` | `4*pi / \|\|k\|\|**2` |
+| 167 | `2d296f2b` | `Row` | `e**(-m*\|\|x\|\|) / \|\|x\|\| (3D Yukawa kernel)` | `4*pi / (\|\|k\|\|**2 + m**2)` |
 | 168 | `0fbc2edc` | `Row` | `Helmholtz decomposition in k-space` | `V_hat_long = (k . V_hat)*k / \|\|k\|\|**2; V_hat_trans = V_hat - V_hat_long` |
 | 169 | `f530ee8c` | `Row` | `e**(t*A) * H(t) (matrix exponential)` | `(i*w*I - A)**(-1) (for Hurwitz A)` |
 
@@ -550,7 +550,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 187 | `6a1974d0` | `Row` | `1 / (t**2 + a**2)` | `(pi / a) * e**(-a*\|w\|)` |
 | 188 | `337c1fd3` | `Row` | `t / (t**2 + a**2)` | `-i*pi * sign(w) * e**(-a*\|w\|)` |
 | 189 | `3544cf07` | `Row` | `1 / t` | `-i*pi * sign(w)` |
-| 190 | `75317fbd` | `Row` | `\|t\|**(-1/2)` | `sqrt(2*pi / \|w\|)` |
+| 190 | `c04b1b2d` | `Row` | `\|t\|**(-1/2)` | `sqrt(2*pi / \|w\|)` |
 
 
 #### P03.C03 Exponentials and Logarithms  (leaves 191..196, 6 leaves)
@@ -559,11 +559,11 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **General** | |
 | 191 | `1dc2d09c` | `Row` | `e**(-a*t) * H(t)` | `1 / (a + i*w)` |
-| 192 | `f37459c3` | `Row` | `e**(-a*\|t\|)` | `2*a / (a**2 + w**2)` |
+| 192 | `54085adb` | `Row` | `e**(-a*\|t\|)` | `2*a / (a**2 + w**2)` |
 | 193 | `3409752e` | `Row` | `t**n * e**(-a*t) * H(t)` | `n! / (a + i*w)**(n+1)` |
 | 194 | `15b26c69` | `Row` | `e**(-a*t**2)` | `sqrt(pi/a) * e**(-w**2 / (4*a))` |
 | 195 | `dda1287d` | `Row` | `e**(i*w0*t)` | `2*pi * delta(w - w0)` |
-| 196 | `ed13c17e` | `Row` | `ln(\|t\|)` | `-pi / \|w\| - 2*pi*gamma_E * delta(w)` |
+| 196 | `706a7d4e` | `Row` | `ln(\|t\|)` | `-pi / \|w\| - 2*pi*gamma_E * delta(w)` |
 
 
 #### P03.C04 Trigonometry  (leaves 197..202, 6 leaves)
@@ -623,7 +623,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **General** | |
 | 213 | `c6d2f8b9` | `Row` | `t**(alpha-1) * H(t) (0 < Re(alpha) < 1)` | `Gamma(alpha) * (i*w)**(-alpha)` |
-| 214 | `e1b1995e` | `Row` | `\|t\|**(alpha-1) (0 < Re(alpha) < 1)` | `2 * Gamma(alpha) * cos(pi*alpha/2) * \|w\|**(-alpha)` |
+| 214 | `a6d76a8e` | `Row` | `\|t\|**(alpha-1) (0 < Re(alpha) < 1)` | `2 * Gamma(alpha) * cos(pi*alpha/2) * \|w\|**(-alpha)` |
 
 
 #### P03.C10 Lambert W, Polygamma and Integral Functions  (leaves 215..218, 4 leaves)
@@ -632,7 +632,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 |---:|:---|:---|:---|:---|
 | | | | **General** | |
 | 215 | `62b6c293` | `Row` | `Si(a*t)` | `-(i*pi / w) * rect(w / (2*a))` |
-| 216 | `932bbf4b` | `Row` | `Ci(a*\|t\|)` | `-pi / \|w\| * (1 - rect(w / (2*a)))` |
+| 216 | `1b256283` | `Row` | `Ci(a*\|t\|)` | `-pi / \|w\| * (1 - rect(w / (2*a)))` |
 | 217 | `84684302` | `Row` | `1 / sqrt(t**2 + a**2)` | `2 * K_0(a*\|w\|)` |
 | 218 | `d46c3f1e` | `Row` | `1 / sqrt(a**2 - t**2) * rect(t / (2*a))` | `pi * J_0(a*w)` |
 
@@ -1055,7 +1055,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 556 | `bda095a1` | `Row` | `Tempered distributions S'(R**n)` | `<F{T}, phi> = <T, F{phi}>` |
 | 557 | `5be3e85d` | `Row` | `Sobolev space H**s(R**n)` | `f in H**s <=> (1 + \|\|k\|\|**2)**(s/2) * F(k) in L**2(R**n)` |
 | 558 | `57bf2802` | `Row` | `P.V.(1 / x)` | `-i*pi * sign(w)` |
-| 559 | `d69f2101` | `Row` | `\|x\|**(alpha - n) (Riesz potential, 0 < alpha < n)` | `c_(n,alpha) * \|\|k\|\|**(-alpha)` |
+| 559 | `cbfb47d9` | `Row` | `\|x\|**(alpha - n) (Riesz potential, 0 < alpha < n)` | `c_(n,alpha) * \|\|k\|\|**(-alpha)` |
 
 
 #### P05.C04 Tensors (nD FFT and spectral tensor fields)  (leaves 560..562, 3 leaves)
@@ -1101,7 +1101,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | | | | **General** | |
 | 575 | `2beaba92` | `Row` | `DTFT of x[n]` | `X(e**(i*w)) = sum_(n=-inf..inf) x[n] * e**(-i*w*n)` |
 | 576 | `11805225` | `Row` | `DTFT of delta[n - n0]` | `e**(-i*w*n0)` |
-| 577 | `8756aa91` | `Row` | `DTFT of a**n * u[n] (\|a\| < 1)` | `1 / (1 - a*e**(-i*w))` |
+| 577 | `3f92d577` | `Row` | `DTFT of a**n * u[n] (\|a\| < 1)` | `1 / (1 - a*e**(-i*w))` |
 | 578 | `66574633` | `Row` | `DTFT of rect_N[n] (0 <= n < N)` | `e**(-i*w*(N-1)/2) * sin(w*N/2) / sin(w/2)` |
 | 579 | `41b03e08` | `Row` | `Z-Transform on unit circle z = e**(i*w)` | `X(z)\|_(z=e**(i*w)) = DTFT{x[n]}(w)` |
 | 580 | `1d8587ff` | `Row` | `Walsh-Hadamard Transform on F_2**n` | `f_hat(u) = sum_(x in F_2**n) f(x) * (-1)**(u . x)` |

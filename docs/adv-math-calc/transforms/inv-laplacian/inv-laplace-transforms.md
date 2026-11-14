@@ -46,13 +46,13 @@ Inverse Laplace Transforms Table:
 | 1 / (s + a)**p (p > 0) | t**(p-1) * e**(-a*t) / Gamma(p) * H(t) |
 | 1 / ((s - a)*(s - b)) (a != b) | (e**(a*t) - e**(b*t)) / (a - b) * H(t) |
 | s / ((s - a)*(s - b)) (a != b) | (a*e**(a*t) - b*e**(b*t)) / (a - b) * H(t) |
-| 2*a / (a**2 - s**2) (-a < Re(s) < a, bilateral) | e**(-a*|t|) |
+| 2*a / (a**2 - s**2) (-a < Re(s) < a, bilateral) | e**(-a*\|t\|) |
 | sqrt(pi/a) * e**(s**2 / (4*a)) (bilateral) | e**(-a*t**2) |
 | **Logarithms and branch cuts** | |
 | -ln(s) / s - gamma_E / s | ln(t) * H(t) |
 | ln((s + a) / (s + b)) | (e**(-b*t) - e**(-a*t)) / t * H(t) |
 | ln((s**2 + a**2) / s**2) | 2 * (1 - cos(a*t)) / t * H(t) |
-| ln((s + a) / (s - a)) (Re(s) > |a|) | 2 * sinh(a*t) / t * H(t) |
+| ln((s + a) / (s - a)) (Re(s) > \|a\|) | 2 * sinh(a*t) / t * H(t) |
 | **Trigonometric and damped oscillatory** | |
 | 1 / (s**2 + w**2) | sin(w*t) / w * H(t) |
 | s / (s**2 + w**2) | cos(w*t) * H(t) |
@@ -63,14 +63,14 @@ Inverse Laplace Transforms Table:
 | 1 / (s**2 + w**2)**2 | (sin(w*t) - w*t*cos(w*t)) / (2*w**3) * H(t) |
 | atan(w / s) | sin(w*t) / t * H(t) |
 | **Hyperbolic** | |
-| 1 / (s**2 - a**2) (Re(s) > |a|) | sinh(a*t) / a * H(t) |
-| s / (s**2 - a**2) (Re(s) > |a|) | cosh(a*t) * H(t) |
+| 1 / (s**2 - a**2) (Re(s) > \|a\|) | sinh(a*t) / a * H(t) |
+| s / (s**2 - a**2) (Re(s) > \|a\|) | cosh(a*t) * H(t) |
 | 1 / ((s + b)**2 - a**2) | e**(-b*t) * sinh(a*t) / a * H(t) |
 | (s + b) / ((s + b)**2 - a**2) | e**(-b*t) * cosh(a*t) * H(t) |
 | **Special functions and diffusion kernels** | |
 | 1 / sqrt(s**2 + a**2) | J_0(a*t) * H(t) |
 | (sqrt(s**2 + a**2) - s)**n / sqrt(s**2 + a**2) | a**n * J_n(a*t) * H(t) |
-| 1 / sqrt(s**2 - a**2) (Re(s) > |a|) | I_0(a*t) * H(t) |
+| 1 / sqrt(s**2 - a**2) (Re(s) > \|a\|) | I_0(a*t) * H(t) |
 | e**(-a * sqrt(s)) (a > 0) | a * e**(-a**2 / (4*t)) / (2*sqrt(pi)*t**(3/2)) * H(t) |
 | e**(-a * sqrt(s)) / s (a >= 0) | erfc(a / (2*sqrt(t))) * H(t) |
 | e**(-a * sqrt(s)) / sqrt(s) (a >= 0) | e**(-a**2 / (4*t)) / sqrt(pi*t) * H(t) |
