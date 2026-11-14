@@ -1,6 +1,6 @@
 # GRADIENT SHADOW TREE (`GST`) — AST-ALIGNED DERIVATIVE TRAVERSAL, REGEX-DRIVEN RULE MATCHING & ASYNC BACKPROPAGATION-PLAN COMPILATION
 
-- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 22100 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
+- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 26504 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
 - **NOTE**: Everything is **asynchronous by default** (per-function `$async` queries, lane-sharded matching, no global barrier). The only synchronous gates are the ones that already exist in the host engines (module DAG gate, symbol-table epoch commit, the atomic publish of a finished plan, the WUBE `@param.chg` commit gate).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Phase-0 engine dunders (`__wube_*__`) appear only at top level and are only *consumed* here; **this specification introduces no new dunders**. In the state machine every individual state is an individual `$struct: $state_*`.
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by the generator that built this file from `derivatives.md` (§18); *target* numbers are design budgets to be asserted by the benchmark plan (§17.4), **not measurements**.
@@ -332,15 +332,15 @@ All members of `GstStmtKind` (§3) are handled as described in §4.3-§4.5: decl
 
 ## 5.4 Catalog binding: every chapter of `derivatives.md` / the Gradient Tree
 
-*Computed*: classification of the 22100 catalog leaves by the form of their *expression text* (a heuristic applied by the generator: `call` = starts with `name(`; `operator` = starts with an operand/operator form such as `x**n`, `1/x`, `-u`; `named` = Sentinel activation-library registry names; `rule` = rule lines; `descr` = remaining descriptive entries). `call + operator + named + rule` leaves are reachable by **automatic matching**; `descr` leaves are reachable through the **intrinsic binding table** (below) or by explicit rule name, never by guessing.
+*Computed*: classification of the 26504 catalog leaves by the form of their *expression text* (a heuristic applied by the generator: `call` = starts with `name(`; `operator` = starts with an operand/operator form such as `x**n`, `1/x`, `-u`; `named` = Sentinel activation-library registry names; `rule` = rule lines; `descr` = remaining descriptive entries). `call + operator + named + rule` leaves are reachable by **automatic matching**; `descr` leaves are reachable through the **intrinsic binding table** (below) or by explicit rule name, never by guessing.
 
 | Class | Leaves (*computed*) | How the GST reaches them |
 | :--- | :-: | :--- |
-| `call` | 2830 | head/shape PHF lookup (`PhfExact`) |
-| `operator` | 5882 | operator head (`pow`, `div`, `neg`, ...) + shape PHF |
+| `call` | 2898 | head/shape PHF lookup (`PhfExact`) |
+| `operator` | 6586 | operator head (`pow`, `div`, `neg`, ...) + shape PHF |
 | `named` | 305 | `lookup_name(registry name)` from a class / factory reference (`NamedClass`) |
 | `rule` | 1121 | structural combinators invoked by the matcher/planner at operator, call, composition, loop, implicit and stochastic nodes (`Structural`) |
-| `descr` | 11962 | **intrinsic binding table** `GstBindingTable` (§6.7): language intrinsic / library function name -> leaf; otherwise explicit `@grad_rule("<leaf name>")` |
+| `descr` | 15594 | **intrinsic binding table** `GstBindingTable` (§6.7): language intrinsic / library function name -> leaf; otherwise explicit `@grad_rule("<leaf name>")` |
 
 Chapter-level binding (generated from the Gradient Tree outline; counts *computed*):
 
@@ -759,6 +759,64 @@ Chapter-level binding (generated from the Gradient Tree outline; counts *compute
 | P101.C07 | Regular hyperbolic tilings {p, q} | 38 | 0 | 0 | 0 | 0 | 38 | Regular hyperbolic tilings {p, q} (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 | P101.C08 | Regular spherical tilings | 15 | 0 | 0 | 0 | 0 | 15 | Regular spherical tilings (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 | P101.C09 | Vertex degrees and face configurations of the Catalan solids | 22 | 0 | 0 | 0 | 0 | 22 | Vertex degrees and face configurations of the Catalan solids (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P102.C01 | Kinematics of a point particle: position r(t), velocity v = dr/dt, acc | 56 | 0 | 6 | 0 | 0 | 50 | Kinematics of a point particle: position r(t), velocity v = dr/dt, acceleration a = dv/dt, (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P103.C01 | Rules | 56 | 0 | 4 | 0 | 0 | 52 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P104.C01 | Rules | 59 | 1 | 5 | 0 | 0 | 53 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P105.C01 | Rules | 59 | 1 | 8 | 0 | 0 | 50 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P106.C01 | Rules | 76 | 1 | 4 | 0 | 0 | 71 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P107.C01 | Rules | 63 | 0 | 14 | 0 | 0 | 49 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P108.C01 | Rules | 54 | 3 | 7 | 0 | 0 | 44 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P109.C01 | Rules | 45 | 1 | 3 | 0 | 0 | 41 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P110.C01 | Rules | 57 | 1 | 8 | 0 | 0 | 48 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P111.C01 | Moments are about the stated axis through the center of mass unless st | 59 | 5 | 3 | 0 | 0 | 51 | Moments are about the stated axis through the center of mass unless stated otherwise; M ma (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P112.C01 | Rules | 56 | 1 | 7 | 0 | 0 | 48 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P113.C01 | Rules | 87 | 1 | 17 | 0 | 0 | 69 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P114.C01 | Rules | 39 | 1 | 13 | 0 | 0 | 25 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P115.C01 | Rules | 84 | 1 | 5 | 0 | 0 | 78 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P116.C01 | Beam of length L, flexural rigidity E I, deflection w(x) downward posi | 128 | 3 | 18 | 0 | 0 | 107 | Beam of length L, flexural rigidity E I, deflection w(x) downward positive for downward lo (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P117.C01 | Rules | 64 | 2 | 7 | 0 | 0 | 55 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P118.C01 | Rules | 56 | 0 | 8 | 0 | 0 | 48 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P119.C01 | Rules | 38 | 0 | 3 | 0 | 0 | 35 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P120.C01 | Rules | 90 | 2 | 7 | 0 | 0 | 81 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P121.C01 | Rules | 72 | 1 | 6 | 0 | 0 | 65 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P122.C01 | Rules | 67 | 1 | 20 | 0 | 0 | 46 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P123.C01 | Rules | 92 | 2 | 11 | 0 | 0 | 79 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P124.C01 | Rules | 71 | 0 | 10 | 0 | 0 | 61 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P125.C01 | Rules | 75 | 0 | 15 | 0 | 0 | 60 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P126.C01 | Rules | 74 | 0 | 19 | 0 | 0 | 55 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P127.C01 | Rules | 81 | 0 | 11 | 0 | 0 | 70 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P128.C01 | Rules | 67 | 1 | 12 | 0 | 0 | 54 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P129.C01 | Rules | 18 | 4 | 0 | 0 | 0 | 14 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P130.C01 | Rules | 59 | 1 | 14 | 0 | 0 | 44 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P131.C01 | Rules | 58 | 0 | 15 | 0 | 0 | 43 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P132.C01 | Rules | 52 | 0 | 5 | 0 | 0 | 47 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P133.C01 | Electrostatic fields and potentials | 87 | 0 | 9 | 0 | 0 | 78 | Electrostatic fields and potentials (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P134.C01 | Multipole expansions and separable solutions of nabla**2 phi = 0 | 76 | 1 | 7 | 0 | 0 | 68 | Multipole expansions and separable solutions of nabla**2 phi = 0 (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P135.C01 | Conductors, image charges, capacitance and virtual work | 76 | 0 | 4 | 0 | 0 | 72 | Conductors, image charges, capacitance and virtual work (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P136.C01 | Linear and nonlinear dielectrics | 81 | 0 | 17 | 0 | 0 | 64 | Linear and nonlinear dielectrics (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P137.C01 | Magnetic fields of steady currents | 66 | 1 | 11 | 0 | 0 | 54 | Magnetic fields of steady currents (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P138.C01 | Magnetic dipoles, magnetized matter, inductance and magnetic energy | 86 | 0 | 1 | 0 | 0 | 85 | Magnetic dipoles, magnetized matter, inductance and magnetic energy (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P139.C01 | Maxwell theory | 68 | 4 | 9 | 0 | 0 | 55 | Maxwell theory (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P140.C01 | Energy, momentum and angular momentum of the electromagnetic field | 57 | 0 | 9 | 0 | 0 | 48 | Energy, momentum and angular momentum of the electromagnetic field (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P141.C01 | Retarded fields and radiation | 55 | 0 | 14 | 0 | 0 | 41 | Retarded fields and radiation (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P142.C01 | Radiating systems | 87 | 0 | 16 | 0 | 0 | 71 | Radiating systems (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P143.C01 | Radiation by fast charges | 50 | 0 | 10 | 0 | 0 | 40 | Radiation by fast charges (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P144.C01 | Plane waves and interfaces | 91 | 0 | 12 | 0 | 0 | 79 | Plane waves and interfaces (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P145.C01 | Guided waves | 68 | 0 | 3 | 0 | 0 | 65 | Guided waves (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P146.C01 | Distributed-element lines | 93 | 0 | 14 | 0 | 0 | 79 | Distributed-element lines (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P147.C01 | Plasma and dispersive media | 88 | 3 | 14 | 0 | 0 | 71 | Plasma and dispersive media (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P148.C01 | Particle dynamics in fields | 74 | 1 | 5 | 0 | 0 | 68 | Particle dynamics in fields (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P149.C01 | Special-relativistic electrodynamics | 66 | 0 | 9 | 0 | 0 | 57 | Special-relativistic electrodynamics (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P150.C01 | Electromagnetic properties of materials and numerical methods | 128 | 3 | 18 | 0 | 0 | 107 | Electromagnetic properties of materials and numerical methods (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P151.C01 | Resistive networks | 85 | 2 | 5 | 0 | 0 | 78 | Resistive networks (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P152.C01 | Sinusoidal steady state | 90 | 1 | 16 | 0 | 0 | 73 | Sinusoidal steady state (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P153.C01 | Linear filters | 101 | 4 | 47 | 0 | 0 | 50 | Linear filters (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P154.C01 | Two-ports and transients | 115 | 5 | 14 | 0 | 0 | 96 | Two-ports and transients (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P155.C01 | Device equations | 113 | 0 | 24 | 0 | 0 | 89 | Device equations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P156.C01 | Op-amp circuits and feedback | 115 | 4 | 33 | 0 | 0 | 78 | Op-amp circuits and feedback (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P157.C01 | Switching converters | 102 | 1 | 35 | 0 | 0 | 66 | Switching converters (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P158.C01 | Digital Cmos timing and power, adc/dac and noise | 113 | 2 | 26 | 0 | 0 | 85 | Digital Cmos timing and power, adc/dac and noise (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P159.C01 | Applied electrical engineering relations | 161 | 2 | 37 | 0 | 0 | 122 | Applied electrical engineering relations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 
 ---
 
@@ -827,7 +885,7 @@ transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priorit
 - **Pattern regex** is anchored (`^...$`), ASCII, with `RegexFlags::ASCII_ONLY | MULTILINE`. A child position accepts a *set* of class symbols (alternation, e.g. `[XPUM]`); `U` accepts any differentiable class.
 - **Priority** = number of non-placeholder tokens (more specific pattern wins); ties by catalog order (deterministic). This mirrors the regex engine's leftmost-first / priority-ordered fork semantics.
 - **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>` tokens, equality marker truth, shape/dtype constraints, and the Gradient Tree `DomainGuard`. A regex hit alone never decides a match (prefilter + verify, per the engine's strategy ladder).
-- **Set size**: the hot `RegexSet` holds only the transitions for the *fusion-trigger* heads (tens to low hundreds of patterns). The full-catalog text automaton (§6.6) covers 10138 automatically matchable leaves, which exceeds the engine default `RegexLimits.max_set_patterns = 4096`, so it is built as `ceil(10138 / 4096)` = 3 shards partitioned by head family (each shard a separate `RegexSet`, each node line tested only against the shard of its head; `ERR_RGX_SET_TOO_LARGE` is reported if a single head family alone exceeds the limit, in which case the deployment raises `max_set_patterns` for that shard). Shard assignment is by `head_sym`, so it is deterministic and independent of lane count.
+- **Set size**: the hot `RegexSet` holds only the transitions for the *fusion-trigger* heads (tens to low hundreds of patterns). The full-catalog text automaton (§6.6) covers 10910 automatically matchable leaves, which exceeds the engine default `RegexLimits.max_set_patterns = 4096`, so it is built as `ceil(10910 / 4096)` = 3 shards partitioned by head family (each shard a separate `RegexSet`, each node line tested only against the shard of its head; `ERR_RGX_SET_TOO_LARGE` is reported if a single head family alone exceeds the limit, in which case the deployment raises `max_set_patterns` for that shard). Shard assignment is by `head_sym`, so it is deterministic and independent of lane count.
 - **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and is `Send + Sync`, so every function task uses the same automaton. The compiled bytes are stored next to the `.vgt` file and keyed by the Gradient Tree SHA-256.
 
 ### Built-in fusion families (examples; each target is a catalog leaf)
@@ -1347,10 +1405,10 @@ Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `Ph
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `derivatives.md`, SHA-256 `ee950fa7da5c8b827bc1852cf141107cf0dbbd694dd0dab7b893870d4dd87d6e` |
-| Catalog leaves | 22100 (20979 rows + 1121 rules), 413 chapters in 101 parts |
-| Auto-matchable leaves (`call`+`operator`+`named`+`rule`) | 10138 |
-| Binding-table / explicit-rule leaves (`descr`) | 11962 |
-| `RegexSet` capacity check | 10138 automatic leaves vs `max_set_patterns` 4096 -> 3 shards by head family |
+| Catalog source | `derivatives.md`, SHA-256 `9017cc65a668f86fa618c4515abb6066d430daedd890ef00e9f03461f39a3530` |
+| Catalog leaves | 26504 (25383 rows + 1121 rules), 471 chapters in 159 parts |
+| Auto-matchable leaves (`call`+`operator`+`named`+`rule`) | 10910 |
+| Binding-table / explicit-rule leaves (`descr`) | 15594 |
+| `RegexSet` capacity check | 10910 automatic leaves vs `max_set_patterns` 4096 -> 3 shards by head family |
 
 The `class` column of §5.4 is a **heuristic text classification**, not a semantic proof; it exists to make the automatic-vs-bound split explicit and reproducible. Regenerate this record whenever `derivatives.md` changes (its SHA-256 is embedded above).
