@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48058 entries** of [`derivatives.md`](./derivatives.md) (46721 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48520 entries** of [`derivatives.md`](./derivatives.md) (47183 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(48058 entries, source of truth)"]
+    CAT["derivatives.md<br/>(48520 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 522 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 933 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2805 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 48058 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 534 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 972 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2882 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 48520 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **4261**.
+Total branch records (levels 1-3 plus root): **4389**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 46721 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 47183 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 412594 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 417956 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **48058** |
-| Branch records `B` | root + parts + chapters + groups | **4261** |
-| Hot leaf array | `8 * N` bytes | **384464 B** |
-| Branch records | `16 * B` bytes | **68176 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **344418 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **797058 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 5280341 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1907249 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 47185 distinct, 1649 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **48520** |
+| Branch records `B` | root + parts + chapters + groups | **4389** |
+| Hot leaf array | `8 * N` bytes | **388160 B** |
+| Branch records | `16 * B` bytes | **70224 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **347732 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **806116 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 5362941 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1936396 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 47647 distinct, 1649 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `797058` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`412594` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `806116` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`417956` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 48058 leaves have **10514 distinct derived head symbols**; the mean head-bucket size is **4.57** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (389), `aten` (367), `x` (338), `Euler` (297), `y` (266), `tf` (265). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 48520 leaves have **10558 distinct derived head symbols**; the mean head-bucket size is **4.60** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (389), `aten` (367), `x` (340), `Euler` (298), `y` (266), `tf` (265). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (48058); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (48520); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(48058u32, t.$_leaf_count_$);                 # 46721 rows + 1337 rule lines
-    assert_eq(4261u32, t.$_branch_count_$);                # root + 522 parts + 933 chapters + 2805 groups
+    assert_eq(48520u32, t.$_leaf_count_$);                 # 47183 rows + 1337 rule lines
+    assert_eq(4389u32, t.$_branch_count_$);                # root + 534 parts + 972 chapters + 2882 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 48058u32), all);
+    assert_eq((0u32, 48520u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2473,17 +2473,68 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P521.C01 | Coordinate identities for the metric determinant and Christoffel symbols (g = det(g_ij), checked on the left-invariant metric (sigma_1**2 + 1.4**2*sigma_2**2 + 0.7**2*sigma_3**2)/4 in Euler angles at random points) | 48051 | 48054 | 3 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P522** | **Kahler geometry and complex-analytic constructions of constant curvature: Kahler potentials of Fubini-Study and Bergman metrics with their Einstein constants, Liouville pullback metrics of curvature plus and minus one (machine-checked)** | 48054 | 48058 | 4 |  |  |  |  |
 | P522.C01 | Kahler potentials and conformal pullbacks (ds**2 = sum g_(j kbar) dz_j dzbar_k with g_(j kbar) = d_j d_kbar K; Ricci tensor and scalar curvature compared with finite differences of the real metric on C**2 at random points) | 48054 | 48058 | 4 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P523** | **Species, cycle index series, mappings, block decompositions and transfer-matrix counts** | 48058 | 48117 | 59 |  |  |  |  |
+| P523.C01 | Species and cycle index series (Joyal; Bergeron-Labelle-Leroux) | 48058 | 48079 | 21 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P523.C02 | Lagrange inversion and the tree function, exact coefficient forms | 48079 | 48089 | 10 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P523.C03 | Transfer matrices, pattern-avoiding words and waiting times (Guibas-Odlyzko, Conway, Goulden-Jackson) | 48089 | 48113 | 24 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P523.C04 | Permutations avoiding a consecutive pattern (David-Barton, Elizalde-Noy; machine-checked n <= 8) | 48113 | 48117 | 4 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P524** | **Designs, difference sets, Steiner and Witt systems, finite planes, Mols, orthogonal arrays and Hadamard matrices** | 48117 | 48168 | 51 |  |  |  |  |
+| P524.C01 | Block designs, difference sets and symmetric designs (parameters machine-checked on explicit sets) | 48117 | 48129 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P524.C02 | Steiner systems, Witt designs and the Golay codes (machine-checked) | 48129 | 48141 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P524.C03 | Finite planes, arcs, mutually orthogonal Latin squares and cap sets (machine-checked on constructed objects) | 48141 | 48164 | 23 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P524.C04 | Hadamard matrices (machine-checked constructions) | 48164 | 48168 | 4 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P525** | **Chromatic, Tutte and flow polynomials of named graphs, spanning-tree counts, matroid Tutte polynomials and arrangement characteristic polynomials** | 48168 | 48231 | 63 |  |  |  |  |
+| P525.C01 | Tutte, chromatic and flow polynomials of named small graphs (colourings counted for k = 1..4, T(1,1) = Laplacian determinant, T(2,0) = acyclic orientations) | 48168 | 48211 | 43 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P525.C02 | Spanning-tree counts of named graphs (Laplacian determinant, exact) | 48211 | 48219 | 8 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P525.C03 | Matroid Tutte polynomials and hyperplane arrangement characteristic polynomials (machine-checked) | 48219 | 48231 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P526** | **Posets and lattices: Mobius functions, zeta and order polynomials, linear extensions, interval counts and poset enumeration** | 48231 | 48273 | 42 |  |  |  |  |
+| P526.C01 | Mobius functions of named lattices and subgroup lattices (machine-checked) | 48231 | 48247 | 16 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P526.C02 | Enumeration of posets, lattices, topologies and matroids (n small values machine-checked, larger from Oeis) | 48247 | 48256 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P526.C03 | Zeta polynomials, order polynomials and linear extensions (machine-checked) | 48256 | 48270 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P526.C04 | Interval counts of lattices on permutations and Dyck paths (machine-checked) | 48270 | 48273 | 3 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P527** | **Lattice walks, self-avoiding walks and polyominoes, q,t-Catalan numbers, Ehrhart theory of Birkhoff and small polytopes, permutation-class and matrix counts over finite fields** | 48273 | 48311 | 38 |  |  |  |  |
+| P527.C01 | Walks in the quarter plane and Dyck-type walk models (machine-checked by dynamic programming) | 48273 | 48278 | 5 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P527.C02 | Self-avoiding walks, polyominoes and polyhexes (exhaustive enumeration) | 48278 | 48284 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P527.C03 | q,t-Catalan numbers and parking functions (symmetry machine-checked n <= 6) | 48284 | 48289 | 5 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P527.C04 | Ehrhart polynomials of the Birkhoff polytope, cross-polytopes, cubes, hypersimplex and the Reeve tetrahedron (machine-checked) | 48289 | 48299 | 10 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P527.C05 | Permutation peaks, Landau function, Boolean function classes, alkanes and matrices over finite fields (machine-checked) | 48299 | 48311 | 12 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P528** | **Extremal numbers, shadows, graph enumeration by edges, symmetric-group character tables, Kostka numbers, hook formulas and random-graph numerics** | 48311 | 48376 | 65 |  |  |  |  |
+| P528.C01 | Extremal numbers, Vc dimension and Kruskal-Katona shadows (machine-checked) | 48311 | 48316 | 5 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P528.C02 | Unlabelled graphs by number of edges and further graph counts (Burnside; n = 5 brute-forced) | 48316 | 48325 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P528.C03 | Character tables of symmetric groups from the Murnaghan-Nakayama rule (orthogonality and degrees verified) | 48325 | 48366 | 41 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P528.C04 | Kostka numbers, q-hook formula and shifted tableaux (machine-checked) | 48366 | 48372 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P528.C05 | Random graph and percolation numerics (checked by fixed-point iteration) | 48372 | 48376 | 4 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P529** | **Elliptic curves of small conductor: torsion, rank and isogeny statistics and named curves** | 48376 | 48416 | 40 |  |  |  |  |
+| P529.C01 | Torsion, rank and isogeny statistics of the curves in Cremona's tables (conductor < 10000; 64687 curves in 38042 isogeny classes; torsion structures recomputed from the data) | 48376 | 48397 | 21 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P529.C02 | Named elliptic curves with minimal model, discriminant, j-invariant, rank, torsion and a_p (a_p = p + 1 - #E(F_p) computed by point counting, Hasse bound and torsion divisibility checked) | 48397 | 48416 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P530** | **Class numbers, fundamental units and small number fields: complete tables, discriminants and splitting (machine-checked)** | 48416 | 48443 | 27 |  |  |  |  |
+| P530.C01 | Class numbers of quadratic fields (all fundamental discriminants enumerated by reduced forms and by the sine-product formula) | 48416 | 48435 | 19 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P530.C02 | Small-degree number fields with discriminants, signatures and splitting of primes (polynomial discriminants computed by resultants) | 48435 | 48443 | 8 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P531** | **Computed prime statistics to 2*10**8: record gaps, constellation counts against Hardy-Littlewood, residue-class counts, almost primes, smooth numbers, lattice-circle counts and Euler-product constants** | 48443 | 48473 | 30 |  |  |  |  |
+| P531.C01 | Prime gaps, constellations and residue classes (sieve of Eratosthenes to 2*10**8, pi(2*10**8) = 11078937) | 48443 | 48457 | 14 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P531.C02 | Almost primes, smooth numbers and lattice points of the circle (exact counts) | 48457 | 48466 | 9 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P531.C03 | Euler-product and prime-sum constants (numerical, products over primes below 2*10**6 with tail error below 10**-6) | 48466 | 48473 | 7 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P532** | **Modular forms: eta-quotient newforms, Gamma_0(N) dimension formulas, theta series, level-N Eisenstein series and the j-function (machine-checked)** | 48473 | 48492 | 19 |  |  |  |  |
+| P532.C01 | Eta-quotient eigenforms and their q-expansions (Hecke multiplicativity, Hecke recursion at good primes and the Deligne bound verified for n <= 60) | 48473 | 48480 | 7 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P532.C02 | Dimension formulas for Gamma_0(N) and small-level rings (Riemann-Roch, checked against known genera and sl_2(Z) dimensions) | 48480 | 48486 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P532.C03 | Theta series, level-N Eisenstein series and the elliptic modular function j (checked by lattice counting and series arithmetic) | 48486 | 48492 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P533** | **Diophantine equations with machine-checked solution sets: Ramanujan-Nagell, Pillai, Ljunggren, Thue, Fermat-Catalan, Pell records, Waring tables** | 48492 | 48507 | 15 |  |  |  |  |
+| P533.C01 | Exponential and polynomial equations (exhaustive search within the stated box; finiteness theorems quoted) | 48492 | 48505 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P533.C02 | Waring tables (exact minimal numbers of powers by dynamic programming) | 48505 | 48507 | 2 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P534** | **Computed arithmetic statistics: Wieferich bases, pseudoprime counts, Artin densities, least primitive roots, totient multiplicity, amicable, abundant and weird numbers** | 48507 | 48520 | 13 |  |  |  |  |
+| P534.C01 | Congruence and primality statistics (exhaustive computation below the stated bound) | 48507 | 48515 | 8 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| P534.C02 | Divisor-sum statistics for amicable, abundant, primitive abundant and weird numbers (sigma sieve to 3*10**6) | 48515 | 48520 | 5 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 66473 lines, SHA-256 `6c31e29c0aa2e80a134ef22751866a62efd182b2a04cd69595ff3b5c206b6303` |
-| Table rows parsed | 46721 |
+| Source file | `derivatives.md`, 67410 lines, SHA-256 `62a08af193dd01b0531ed111f883a578a947d9c240f042b4b84feeacb1215887` |
+| Table rows parsed | 47183 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **48058** |
-| Source pipe-lines accounted for | 53668 = 46721 rows + 1337 rule rows + 2805 header rows + 2805 separator rows |
+| **Leaves emitted below** | **48520** |
+| Source pipe-lines accounted for | 54284 = 47183 rows + 1337 rule rows + 2882 header rows + 2882 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 48058 of 48058 |
+| Entries present in the output | 48520 of 48520 |
 
 ## 16.2 Reading the catalog
 
@@ -60530,6 +60581,815 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 48055 | `0x3AD3` | `a3bbc47c` | `Row` | `Bergman metric of the unit ball in C**n from K = -ln(1 - \\|z\\|**2) (complex hyperbolic space, holomorphic sectional curvature -4)` | `g_(j kbar) = delta_jk/(1 - \\|z\\|**2) + conj(z_j)*z_k/(1 - \\|z\\|**2)**2; Kahler-Einstein with Ric = -2*(n + 1)*g and scalar curvature -4*n*(n + 1) (n = 2: Ric = -6*g, R = -24; checked); n = 1 is the Poincare disc of curvature -4` |
 | 48056 | `0x3AD4` | `be9ada0d` | `Row` | `Liouville pullback metric of curvature -1 on the unit disc` | `for f holomorphic with \\|f\\| < 1 and f' != 0: g = 4*\\|f'\\|**2*\\|dz\\|**2/(1 - \\|f\\|**2)**2 has Gaussian curvature -1 (pullback of the Poincare metric by the local isometry f); checked for f = z**2 + z; every metric of constant curvature -1 is locally of this form (Liouville)` |
 | 48057 | `0x3AD5` | `8c20fda0` | `Row` | `Liouville pullback metric of curvature +1` | `g = 4*\\|f'\\|**2*\\|dz\\|**2/(1 + \\|f\\|**2)**2 has Gaussian curvature +1 for f holomorphic or meromorphic with f' != 0 (pullback of the round sphere under the stereographic coordinate f; checked for f = z**2 + z); curvature 0 for g = \\|f'\\|**2*\\|dz\\|**2` |
+
+
+### Part P523 — Species, cycle index series, mappings, block decompositions and transfer-matrix counts  (leaves 48058..48116)
+
+
+#### P523.C01 Species and cycle index series (Joyal; Bergeron-Labelle-Leroux)  (leaves 48058..48078, 21 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Definitions** | |
+| 48058 | `0x893D` | `7474b98d` | `Row` | `Species F` | `functor from finite sets with bijections to finite sets; structures on [n] form F[n]; EGF F(x) = sum_(n>=0) \|F[n]\| x**n/n!; type generating function F~(x) = sum_(n>=0) \|F[n]/S_n\| x**n counts unlabelled structures (isomorphism types)` |
+| 48059 | `0x893E` | `ed6f45fe` | `Row` | `Cycle index series` | `Z_F(p_1,p_2,...) = sum_(n>=0) (1/n!) sum_(sigma in S_n) fix F[sigma] p_1**(c_1(sigma)) p_2**(c_2(sigma)) ... (c_k = number of k-cycles); then F(x) = Z_F(x,0,0,...) and F~(x) = Z_F(x,x**2,x**3,...)` |
+| 48060 | `0x893F` | `7a6cfd0a` | `Row` | `Cycle index of sets E` | `Z_E = exp(sum_(k>=1) p_k/k) = sum_(n>=0) h_n (complete homogeneous symmetric functions in power-sum variables); EGF e**x, type GF 1/(1-x)` |
+| 48061 | `0x8940` | `20d357c2` | `Row` | `Cycle index of cycles C` | `Z_C = sum_(k>=1) (phi(k)/k) ln(1/(1 - p_k)) = sum_(n>=1) (1/n) sum_(d \| n) phi(d) p_d**(n/d); EGF ln(1/(1-x)), type GF x/(1-x)` |
+| 48062 | `0x8941` | `5dd7f7e2` | `Row` | `Cycle index of linear orders L` | `Z_L = 1/(1 - p_1); EGF = type GF = 1/(1-x) (a linear order has no nontrivial automorphism)` |
+| 48063 | `0x8942` | `ce64a574` | `Row` | `Cycle index of permutations S` | `Z_S = prod_(k>=1) 1/(1 - p_k) (S = E o C); EGF 1/(1-x), type GF prod_(k>=1) 1/(1-x**k) (conjugacy classes = partitions)` |
+| 48064 | `0x8943` | `ddd427b4` | `Row` | `Cycle index of E_2 and C_3` | `Z_(E_2) = (p_1**2 + p_2)/2; Z_(C_3) = (p_1**3 + 2 p_3)/3` |
+| | | | | **Operations** | |
+| 48065 | `0x8944` | `7231358d` | `Row` | `Sum and product of species` | `Z_(F+G) = Z_F + Z_G; Z_(F G) = Z_F Z_G (partitional product of the label set)` |
+| 48066 | `0x8945` | `3f665a28` | `Row` | `Composition (plethysm)` | `Z_(F o G) = Z_F o Z_G with (p_k o Z_G)(p_1,p_2,...) = Z_G(p_k,p_(2k),p_(3k),...); EGF composes F(G(x)), type GF is F~ evaluated through Z_F(G~(x),G~(x**2),...)` |
+| 48067 | `0x8946` | `e3bfc8ee` | `Row` | `Derivative species` | `F'[U] = F[U + {*}]; Z_(F') = d Z_F/d p_1; EGF derivative; examples E' = E, C' = L, L' = L**2` |
+| 48068 | `0x8947` | `8fd2352f` | `Row` | `Pointing` | `F^bullet = X F' (a distinguished point); EGF x F'(x); number of pointed structures on [n] is n \|F[n]\|` |
+| 48069 | `0x8948` | `d489c3d7` | `Row` | `Set partitions Par = E o E_+` | `EGF e**(e**x - 1) (Bell numbers); type GF prod_(k>=1) (1 - x**k)**(-1) (partition numbers p(n)); cycle index Z_E o (Z_E - 1)` |
+| 48070 | `0x8949` | `9b838ff9` | `Row` | `Surjections and ordered set partitions` | `L o E_+ has EGF 1/(2 - e**x) (Fubini numbers 1,1,3,13,75,541,...) and type GF 1/(1 - x/(1-x)) = (1 - x)/(1 - 2x) (compositions, 2**(n-1))` |
+| 48071 | `0x894A` | `2cd9ab5b` | `Row` | `Permutations as sets of cycles` | `S = E o C: EGF exp(ln(1/(1-x))) = 1/(1-x) gives n! permutations; E o C_(>=2) has EGF e**(-x)/(1-x) (derangements)` |
+| 48072 | `0x894B` | `0b6ffc42` | `Row` | `Rooted trees A = X E(A)` | `EGF T(x) = x e**T(x) = sum n**(n-1) x**n/n!; type GF A(x) = x exp(sum_(k>=1) A(x**k)/k) (Polya-Otter, 1,1,2,4,9,20,48,115,...)` |
+| 48073 | `0x894C` | `534f592f` | `Row` | `Endofunctions (mappings) = E o (C o A)` | `EGF exp(ln(1/(1-T(x)))) = 1/(1 - T(x)) = sum n**n x**n/n!; connected mappings C o A have EGF ln(1/(1-T(x)))` |
+| 48074 | `0x894D` | `0ffe5ace` | `Row` | `Connected mappings count` | `c_n = (n-1)! sum_(j=0..n-1) n**j/j! = 1,3,17,142,1569,... (exact, Lagrange inversion applied to ln(1/(1-w)), w = x e**w); c_n/n**n ~ sqrt(pi/(2 n))` |
+| 48075 | `0x894E` | `2bd5a48f` | `Row` | `Cyclic points of mappings` | `number of mappings of [n] with exactly k cyclic nodes = C(n,k) k! k n**(n-k-1) = n! k n**(n-k-1)/(n-k)!; sum over k gives n**n` |
+| 48076 | `0x894F` | `7f44e026` | `Row` | `Unlabelled functional digraphs` | `type GF = exp(sum_(m>=1) K(x**m)/m) with K(x) = sum_(k>=1) (phi(k)/k) ln(1/(1 - A(x**k))), A rooted trees; counts 1,3,7,19,47,130,343,951,2615,7318 (n = 1..10); connected ones (K) 1,2,4,9,20,51,125,329` |
+| 48077 | `0x8950` | `de384e68` | `Row` | `Labelled connected block graphs (Husimi graphs, every block a clique)` | `rooted EGF R(x) = x exp(e**R(x) - 1); number of labelled block graphs on [n] is n! [x**n]R/n; values 1,1,4,29,311,4447 (n = 1..6)` |
+| 48078 | `0x8951` | `3a11f17a` | `Row` | `Labelled 2-connected graphs (blocks, K_2 included)` | `with C(x) the EGF of connected graphs and B(y) of blocks: C'(x) = exp(B'(x C'(x))); values for n = 2..9: 1,1,10,238,11368,1014888,166537616,50680432112` |
+
+
+#### P523.C02 Lagrange inversion and the tree function, exact coefficient forms  (leaves 48079..48088, 10 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Lagrange-Burmann forms** | |
+| 48079 | `0x8952` | `6bda79fe` | `Row` | `Lagrange inversion, power form` | `w = x phi(w), phi(0) != 0 formal: [x**n] w**k = (k/n) [u**(n-k)] phi(u)**n for 1 <= k <= n` |
+| 48080 | `0x8953` | `bb839dcc` | `Row` | `Lagrange inversion, general composite` | `[x**n] H(w) = (1/n) [u**(n-1)] H'(u) phi(u)**n (n >= 1); equivalent second form [x**n] H(w) = [u**n] H(u) phi(u)**(n-1) (phi(u) - u phi'(u))` |
+| 48081 | `0x8954` | `03335f20` | `Row` | `Lagrange inversion for 1/(1 - u phi'(u)/phi(u))` | `1/(1 - x phi'(w)) = sum_(n>=0) x**n [u**n] phi(u)**n (diagonal of the powers of phi); counts excursions of weighted lattice walks` |
+| | | | | **Tree function T(x) = x e**T(x)** | |
+| 48082 | `0x8955` | `932b964d` | `Row` | `Powers of the tree function` | `[x**n] T(x)**k = k n**(n-k-1)/(n-k)! (1 <= k <= n); k = 1: n**(n-1)/n!; k = 2: 2 n**(n-3)/(n-2)!` |
+| 48083 | `0x8956` | `d3f2f369` | `Row` | `Exponential of the tree function (Abel)` | `[x**n] e**(alpha T(x)) = alpha (alpha + n)**(n-1)/n! for any alpha (n >= 1); alpha = 1 gives T(x)/x coefficients (n+1)**(n-1)/n!` |
+| 48084 | `0x8957` | `cce8d91b` | `Row` | `Tree function geometric series` | `1/(1 - T(x)) = sum_(n>=0) n**n x**n/n! (endofunctions); T(x)/(1 - T(x)) = sum_(n>=1) n**n x**n/n! as the pointed-mapping series` |
+| 48085 | `0x8958` | `93a7a9ea` | `Row` | `Logarithm of 1/(1 - T)` | `[x**n] ln(1/(1 - T(x))) = (1/n) sum_(j=0..n-1) n**j/j!; n! times this is (n-1)! sum_(j<n) n**j/j! (connected mappings)` |
+| 48086 | `0x8959` | `6c2b2d7f` | `Row` | `Ramanujan Q function` | `Q(n) = sum_(k=1..n) n!/((n-k)! n**k) = 1 + (n-1)/n + (n-1)(n-2)/n**2 + ...; Q(n) ~ sqrt(pi n/2) - 1/3 + (1/12) sqrt(pi/(2 n)) - ... (Ramanujan; expected cyclic points of a random mapping)` |
+| 48087 | `0x895A` | `675cbfcc` | `Row` | `Singularity of the tree function` | `T(x) = 1 - sqrt(2) sqrt(1 - e x) + (2/3)(1 - e x) - ... near x = 1/e; hence n**(n-1)/n! ~ e**n/(sqrt(2 pi) n**(3/2)) (Stirling) and radius of convergence 1/e` |
+| 48088 | `0x895B` | `2f1fb2d7` | `Row` | `Cycle lemma proof of Lagrange` | `among the n cyclic shifts of a sequence with sum -k, exactly k (counted with multiplicity) have all proper prefix sums nonnegative; gives (k/n) [u**(n-k)] phi**n` |
+
+
+#### P523.C03 Transfer matrices, pattern-avoiding words and waiting times (Guibas-Odlyzko, Conway, Goulden-Jackson)  (leaves 48089..48112, 24 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Transfer matrix method** | |
+| 48089 | `0x895C` | `2d51742e` | `Row` | `Walk counts from the adjacency matrix` | `number of walks of length n from i to j in a digraph with adjacency matrix A is (A**n)[i][j]; closed walks of length n total trace(A**n) = sum lambda_i**n; sum_n A**n x**n = (I - x A)**(-1) is rational with denominator det(I - x A)` |
+| 48090 | `0x895D` | `7e46e198` | `Row` | `Rational generating function of a finite automaton` | `language accepted by a deterministic automaton with transfer matrix A, initial vector u, final vector v has counts u A**n v^T with rational GF u (I - x A)**(-1) v^T; growth rate = Perron eigenvalue of A (Perron-Frobenius for irreducible A >= 0)` |
+| 48091 | `0x895E` | `4fd095b2` | `Row` | `Cyclic words and the trace formula` | `number of cyclic binary words of length n with no two adjacent 1 (cyclically) = trace of [[1,1],[1,0]]**n = Lucas number L_n (n >= 1)` |
+| | | | | **Independent sets of grid strips (hard-square model, machine-checked)** | |
+| 48092 | `0x895F` | `6b24924a` | `Row` | `Independent sets of the strip P_2 x P_n` | `a(n) for n = 0..8: 1,3,7,17,41,99,239,577,1393; recurrence a(n) = 2 a(n-1) + a(n-2) (n >= 2)` |
+| 48093 | `0x8960` | `49d4e68d` | `Row` | `Independent sets of the strip P_3 x P_n` | `a(n) for n = 0..8: 1,5,17,63,227,827,2999,10897,39561; recurrence a(n) = 2 a(n-1) + 6 a(n-2) - a(n-4) (n >= 4)` |
+| 48094 | `0x8961` | `48ebffa4` | `Row` | `Independent sets of the strip P_4 x P_n` | `a(n) for n = 0..8: 1,8,41,227,1234,6743,36787,200798,1095851; recurrence a(n) = 4 a(n-1) + 9 a(n-2) - 5 a(n-3) - 4 a(n-4) + a(n-5) (n >= 5)` |
+| | | | | **Tilings of strips (machine-checked)** | |
+| 48095 | `0x8962` | `e132b6d0` | `Row` | `2 x n board by dominoes and L-trominoes` | `a(n) = 2 a(n-1) + a(n-3), a(0..8) = 1,1,2,5,11,24,53,117,258` |
+| 48096 | `0x8963` | `e4512bcc` | `Row` | `3 x n board by L-trominoes` | `zero for n odd; 2**(n/2) for n even (3 x 2, 3 x 4, 3 x 6: 2, 4, 8); the 2 x 3n board has 2**n tilings` |
+| 48097 | `0x8964` | `8c0a16af` | `Row` | `2 x n board by monominoes and dominoes` | `a(n) = 3 a(n-1) + a(n-2) - a(n-3), a(0..8) = 1,2,7,22,71,228,733,2356,7573 (= matchings of the ladder P_2 x P_n)` |
+| | | | | **Words avoiding a single pattern** | |
+| 48098 | `0x8965` | `3cab86eb` | `Row` | `Guibas-Odlyzko generating function` | `words over a q-letter alphabet avoiding a fixed word p of length k: sum a_n x**n = c(x)/(x**k + (1 - q x) c(x)), c(x) = sum_(i=0..k-1) c_i x**i, c_i = 1 iff p[i..k-1] = p[0..k-1-i] (autocorrelation polynomial)` |
+| 48099 | `0x8966` | `4b60e056` | `Row` | `Words over 2 letters avoiding 11` | `GF (1 + x)/(1 - x - x**2); counts n = 0..10: 1,2,3,5,8,13,21,34,55,89,144` |
+| 48100 | `0x8967` | `10814225` | `Row` | `Words over 2 letters avoiding 111` | `GF (1 + x + x**2)/(1 - x - x**2 - x**3); counts n = 0..10: 1,2,4,7,13,24,44,81,149,274,504` |
+| 48101 | `0x8968` | `14838708` | `Row` | `Words over 2 letters avoiding 101` | `GF (1 + x**2)/(1 - 2 x + x**2 - x**3); counts n = 0..10: 1,2,4,7,12,21,37,65,114,200,351` |
+| 48102 | `0x8969` | `4e4f08e2` | `Row` | `Words over 2 letters avoiding 0110` | `GF (1 + x**3)/(1 - 2 x + x**3 - x**4); counts n = 0..10: 1,2,4,8,15,28,52,97,181,338,631` |
+| 48103 | `0x896A` | `9cee6a79` | `Row` | `Words over 2 letters avoiding 010` | `GF (1 + x**2)/(1 - 2 x + x**2 - x**3); counts n = 0..10: 1,2,4,7,12,21,37,65,114,200,351` |
+| 48104 | `0x896B` | `0993d2ee` | `Row` | `Words over 3 letters avoiding 12` | `GF (1)/(1 - 3 x + x**2); counts n = 0..10: 1,3,8,21,55,144,377,987,2584,6765,17711` |
+| 48105 | `0x896C` | `731456ed` | `Row` | `Smirnov words (no two equal adjacent letters)` | `q (q-1)**(n-1) words of length n over q letters (n >= 1); GF (1 + x)/(1 - (q-1) x)` |
+| 48106 | `0x896D` | `73d57788` | `Row` | `Goulden-Jackson cluster method` | `words avoiding a set F of forbidden factors: sum a_n x**n = 1/(1 - q x - C(x)), C(x) = sum over clusters (overlapping chains of forbidden words) of (-1)**(number of words) x**(length); example F = {11}, q = 2: C = -x**2/(1+x) giving (1+x)/(1 - x - x**2)` |
+| | | | | **Waiting times and Penney's game (fair coin, exact)** | |
+| 48107 | `0x896E` | `618f81f1` | `Row` | `Expected waiting time for a pattern (Conway leading numbers)` | `E[T_p] = sum over k with p[0..k-1] = p[len-k..len-1] of q**k for a uniform q-letter alphabet; HH 6, HT 4, HHH 14, HTH 10, HHT 8, HTHT 20, HHHH 30, HHTHH 38` |
+| 48108 | `0x896F` | `51976115` | `Row` | `Waiting time for three equal letters over a 3-letter alphabet` | `pattern 11: 3 + 9 = 12; pattern 121 over 3 letters: 27 + 3 = 30` |
+| 48109 | `0x8970` | `b6406cda` | `Row` | `Conway's odds (Penney)` | `with [X,Y] = sum_(k) 2**(k-1) over k such that the last k letters of X equal the first k letters of Y, the probability that B appears before A is ([A,A] - [A,B])/(([A,A] - [A,B]) + ([B,B] - [B,A]))` |
+| 48110 | `0x8971` | `2a14270d` | `Row` | `Penney's game best replies, HHH and TTT` | `against HHH choose THH (wins with probability 7/8); against TTT choose HTT (7/8)` |
+| 48111 | `0x8972` | `e2383743` | `Row` | `Penney's game best replies, runs of two equal` | `against HHT choose THH (3/4); against TTH choose HTT (3/4); against THH choose TTH (2/3); against HTT choose HHT (2/3)` |
+| 48112 | `0x8973` | `820ef4bb` | `Row` | `Penney's game best replies, alternating` | `against HTH choose HHT (2/3); against THT choose TTH (2/3); the second player always has a pattern beating the first, the relation is non-transitive` |
+
+
+#### P523.C04 Permutations avoiding a consecutive pattern (David-Barton, Elizalde-Noy; machine-checked n <= 8)  (leaves 48113..48116, 4 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48113 | `0x8974` | `30ceb0b3` | `Row` | `Permutations with no increasing run of length m` | `EGF = (sum_(k>=0) (x**(km)/(km)! - x**(km+1)/(km+1)!))**(-1); m = 2 gives e**x (only the decreasing permutation), m = 3 counts consecutive-123-avoiders` |
+| 48114 | `0x8975` | `f68b1ab4` | `Row` | `Consecutive 123 (= 321) avoiders` | `counts n = 0..8: 1,1,2,5,17,70,349,2017,13358; EGF (sqrt(3)/2) e**(x/2)/cos(sqrt(3) x/2 + pi/6)` |
+| 48115 | `0x8976` | `4259143d` | `Row` | `Consecutive 132 avoiders (= 231, 213, 312 by symmetry)` | `counts n = 0..8: 1,1,2,5,16,63,296,1623,10176; the length-3 consecutive patterns form exactly two Wilf classes {123,321} and {132,231,213,312}` |
+| 48116 | `0x8977` | `48300c5d` | `Row` | `No increasing run of length 4` | `counts n = 0..8: 1,1,2,6,23,111,642,4326,33333` |
+
+
+### Part P524 — Designs, difference sets, Steiner and Witt systems, finite planes, Mols, orthogonal arrays and Hadamard matrices  (leaves 48117..48167)
+
+
+#### P524.C01 Block designs, difference sets and symmetric designs (parameters machine-checked on explicit sets)  (leaves 48117..48128, 12 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Parameter relations** | |
+| 48117 | `0x8978` | `8612745b` | `Row` | `2-(v,k,lambda) design` | `v points, blocks of size k, every pair in exactly lambda blocks: each point in r = lambda (v-1)/(k-1) blocks, b = v r/k blocks, b k = v r; Fisher inequality b >= v (k < v)` |
+| 48118 | `0x8979` | `c64c6116` | `Row` | `Symmetric design` | `b = v (so r = k): k (k-1) = lambda (v-1); any two blocks meet in exactly lambda points; dual of a symmetric design is symmetric` |
+| 48119 | `0x897A` | `c197b87d` | `Row` | `Bruck-Ryser-Chowla theorem` | `symmetric 2-(v,k,lambda) with v even requires k - lambda a perfect square; with v odd requires x**2 = (k-lambda) y**2 + (-1)**((v-1)/2) lambda z**2 to have a nontrivial integer solution; excludes projective planes of order 6, 14, 21, 22` |
+| 48120 | `0x897B` | `7b96cb21` | `Row` | `Complement, residual and derived designs` | `complement of 2-(v,k,lambda) has block size v-k and lambda' = b - 2r + lambda; residual of symmetric 2-(v,k,lambda) w.r.t. a block is 2-(v-k, k-lambda, lambda); derived is 2-(k, lambda, lambda-1)` |
+| 48121 | `0x897C` | `9aed72a3` | `Row` | `Hadamard 2-designs` | `2-(4t-1, 2t-1, t-1) designs correspond to Hadamard matrices of order 4t (delete normalised first row and column, map +1 to blocks); complements 2-(4t-1, 2t, t)` |
+| | | | | **Difference sets (verified: every nonzero residue occurs lambda times as a difference)** | |
+| 48122 | `0x897D` | `7a4b3bdf` | `Row` | `Difference set (v,k,lambda)` | `D subset of a group G of order v with every non-identity g written as d1 d2**(-1) exactly lambda times; k (k-1) = lambda (v-1); translates form a symmetric 2-(v,k,lambda) design` |
+| 48123 | `0x897E` | `8d3052b3` | `Row` | `Cyclic (7,3,1) and (13,4,1)` | `{1,2,4} mod 7 (Fano plane); {0,1,3,9} mod 13 (projective plane of order 3)` |
+| 48124 | `0x897F` | `ca2a45df` | `Row` | `Cyclic (21,5,1) and (31,6,1)` | `{3,6,7,12,14} mod 21 (plane of order 4); {1,5,11,24,25,27} mod 31 (plane of order 5)` |
+| 48125 | `0x8980` | `1e7ec6df` | `Row` | `Cyclic (15,7,3)` | `{0,1,2,4,5,8,10} mod 15: points and hyperplanes of PG(3,2)` |
+| 48126 | `0x8981` | `f90af782` | `Row` | `Paley difference sets` | `for a prime p = 3 mod 4 the nonzero squares mod p form a (p, (p-1)/2, (p-3)/4) difference set (verified p = 7, 11, 19, 23, 31, 43); (11,5,2) = {1,3,4,5,9} is the biplane` |
+| 48127 | `0x8982` | `8100caff` | `Row` | `Singer difference sets` | `points of a hyperplane in PG(d,q) under a Singer cycle give a ((q**(d+1)-1)/(q-1), (q**d-1)/(q-1), (q**(d-1)-1)/(q-1)) difference set in Z_((q**(d+1)-1)/(q-1)); d = 2 gives the cyclic planes (q**2+q+1, q+1, 1)` |
+| 48128 | `0x8983` | `2567e5b0` | `Row` | `Multiplier theorem (Hall)` | `if (v,k,lambda) is a cyclic difference set, prime p \| n = k - lambda, p > lambda, gcd(p,v) = 1, then p is a multiplier: pD = D + g` |
+
+
+#### P524.C02 Steiner systems, Witt designs and the Golay codes (machine-checked)  (leaves 48129..48140, 12 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Steiner systems S(t,k,v)** | |
+| 48129 | `0x8984` | `e3412ca5` | `Row` | `Steiner system S(t,k,v)` | `k-subsets (blocks) of a v-set such that every t-subset lies in exactly one block; necessary: C(v-i, t-i)/C(k-i, t-i) integer for 0 <= i < t; number of blocks C(v,t)/C(k,t)` |
+| 48130 | `0x8985` | `ecbb45fa` | `Row` | `Steiner triple systems S(2,3,v)` | `exist iff v = 1 or 3 mod 6 (Kirkman 1847); b = v(v-1)/6, each point in (v-1)/2 triples` |
+| 48131 | `0x8986` | `8e8a617e` | `Row` | `Labelled STS counts` | `labelled STS(7): 7!/168 = 30; labelled STS(9): 9!/432 = 840 (exhaustive exact-cover search); labelled STS(v) = v!/\|Aut\| summed over isomorphism types` |
+| 48132 | `0x8987` | `02cff3b3` | `Row` | `Non-isomorphic STS(v)` | `v = 7: 1, v = 9: 1, v = 13: 2, v = 15: 80, v = 19: 11084874829 (Handbook of Combinatorial Designs); STS(21) = 14796207517873771 (Kaski-Ostergard, not machine-checked here)` |
+| 48133 | `0x8988` | `828889cc` | `Row` | `Kirkman triple systems` | `resolvable STS(v) exist iff v = 3 mod 6 (Ray-Chaudhuri-Wilson 1971); KTS(9) unique; KTS(15) (Kirkman schoolgirl problem) has 7 non-isomorphic solutions (not machine-checked here)` |
+| 48134 | `0x8989` | `079e53e1` | `Row` | `Affine and projective planes as Steiner systems` | `AG(2,q) = S(2,q,q**2), PG(2,q) = S(2,q+1,q**2+q+1); AG(3,2) = S(3,4,8); inversive plane of order q is S(3,q+1,q**2+1) with q(q**2+1) blocks (q = 5: S(3,6,26), 130 blocks)` |
+| | | | | **Witt designs and Mathieu groups (Golay code weight enumerators verified by enumeration)** | |
+| 48135 | `0x898A` | `6f9c330d` | `Row` | `Extended binary Golay code G24` | `[24,12,8] code from the quadratic-residue code mod 23 plus parity; weight enumerator 1 + 759 x**8 + 2576 x**12 + 759 x**16 + x**24 (verified over all 4096 words)` |
+| 48136 | `0x898B` | `2990d803` | `Row` | `Steiner system S(5,8,24)` | `the 759 octads (weight-8 words of G24): every 5-subset of the 24 points lies in exactly one octad (verified: 759 * C(8,5) = C(24,5) = 42504, all 5-sets covered once); automorphism group M24 of order 244823040 = 24 23 22 21 20 48` |
+| 48137 | `0x898C` | `7a91af5f` | `Row` | `Steiner systems S(4,7,23) and S(3,6,22)` | `derived from S(5,8,24): 253 heptads (octads through a point, point removed) and 77 hexads (octads through two points); groups M23 (order 10200960) and M22 (order 443520)` |
+| 48138 | `0x898D` | `83480266` | `Row` | `Ternary Golay codes` | `[11,6,5] cyclic code with generator x**5 + x**4 - x**3 + x**2 - 1 over F_3: weights 1 + 132 y**5 + 132 y**6 + 330 y**8 + 110 y**9 + 24 y**11; extended [12,6,6]: 1 + 264 y**6 + 440 y**9 + 24 y**12 (verified over 729 words)` |
+| 48139 | `0x898E` | `059e2ed1` | `Row` | `Steiner systems S(5,6,12) and S(4,5,11)` | `the 132 supports of weight-6 words of the extended ternary Golay code: every 5-subset of 12 points in exactly one block (verified: 132 * 6 = 792 = C(12,5), every 5-set covered once); derived S(4,5,11) has 66 blocks; groups M12 (order 95040 = 12 11 10 9 8, sharply 5-transitive) and M11 (order 7920 = 11 10 9 8)` |
+| 48140 | `0x898F` | `3c8699cc` | `Row` | `Witt design block counts` | `S(5,8,24): 759; S(4,7,23): 253; S(3,6,22): 77; S(5,6,12): 132; S(4,5,11): 66; S(3,4,10): 30; all satisfy the integrality conditions` |
+
+
+#### P524.C03 Finite planes, arcs, mutually orthogonal Latin squares and cap sets (machine-checked on constructed objects)  (leaves 48141..48163, 23 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Projective planes** | |
+| 48141 | `0x8990` | `ae29ef73` | `Row` | `PG(2,q) constructed over GF(q)` | `points = 1-dimensional subspaces of GF(q)**3, lines = 2-dimensional: q**2+q+1 points and lines, q+1 points per line, two points on one line, two lines meet in one point (verified q = 2,3,4,5,7,8,9)` |
+| 48142 | `0x8991` | `7cf45c79` | `Row` | `Collineation group of PG(2,q), q = p**h` | `\|PGammaL(3,q)\| = h q**3 (q**3-1) (q**2-1): q = 2: 168, 3: 5616, 4: 120960, 5: 372000, 7: 5630688, 8: 49448448, 9: 84913920; \|PGL(3,q)\| is the case h = 1 factor` |
+| 48143 | `0x8992` | `d9d3c518` | `Row` | `Existence of projective planes` | `exist for every prime power order; order 6 impossible (Tarry 1900 / Bruck-Ryser), order 10 impossible (Lam-Thiel-Swiercz 1989, exhaustive computer search); order 12 open; no plane of non-prime-power order is known` |
+| 48144 | `0x8993` | `fc67379e` | `Row` | `Number of planes of small order` | `unique (Desarguesian) for orders 2,3,4,5,7,8; order 9 has exactly 4 planes (Desarguesian, Hughes, Hall, dual Hall)` |
+| 48145 | `0x8994` | `1e4e46fe` | `Row` | `Affine plane of order q` | `delete a line of PG(2,q): q**2 points, q**2+q lines, q+1 parallel classes; exists iff a projective plane of order q exists iff q-1 mutually orthogonal Latin squares of order q exist` |
+| | | | | **Arcs and ovals** | |
+| 48146 | `0x8995` | `cc3b5116` | `Row` | `Maximum arcs in PG(2,q)` | `largest set with no three collinear: q+1 for q odd (oval), q+2 for q even (hyperoval); exhaustive search gives 4, 4, 6, 6 for q = 2, 3, 4, 5 (hyperoval in PG(2,4) has 6 points)` |
+| 48147 | `0x8996` | `6f90450d` | `Row` | `Segre theorem` | `in PG(2,q) with q odd every oval (q+1 points, no three collinear) is a conic (Segre 1955); for q even every oval has a nucleus and extends to a hyperoval` |
+| | | | | **Mutually orthogonal Latin squares and orthogonal arrays** | |
+| 48148 | `0x8997` | `8b5c4cb0` | `Row` | `MOLS bound` | `N(n) <= n - 1 with equality iff a projective plane of order n exists; complete set from a field: L_a(i,j) = a i + j (a != 0), verified orthogonal for q = 3,4,5,7,8,9,11,13` |
+| 48149 | `0x8998` | `74a13c35` | `Row` | `MacNeish bound` | `N(n) >= min over prime-power factors p_i**e_i of n of (p_i**e_i - 1); in particular N(n) >= 2 for odd n and n = 0 mod 4` |
+| 48150 | `0x8999` | `8973a2c2` | `Row` | `Euler spoilers (Bose-Shrikhande-Parker 1959-60)` | `pairs of orthogonal Latin squares exist for all orders n except 2 and 6 (Euler conjectured none for n = 2 mod 4); order 10: N(10) is between 2 and 8; smallest order with undetermined complete set is 12` |
+| 48151 | `0x899A` | `fb546feb` | `Row` | `Asymptotic MOLS (Wilson, Beth)` | `N(n) > n**(1/14.8) for n large enough; N(n) -> infinity` |
+| 48152 | `0x899B` | `88be7630` | `Row` | `Orthogonal array OA(N,k,s,t)` | `N x k array over s symbols such that every N x t subarray has each t-tuple exactly N/s**t times; Rao bound N >= sum_(i=0..t/2) C(k,i) (s-1)**i for even t (t = 2: N >= 1 + k (s-1))` |
+| 48153 | `0x899C` | `2f09cc8d` | `Row` | `OA from MOLS and affine planes` | `OA(s**2, k, s, 2) is equivalent to k-2 MOLS of order s; maximal k = s+1 iff an affine plane of order s exists (verified OA(q**2,q+1,q,2) for q = 3,4,5 with strength exactly 2)` |
+| 48154 | `0x899D` | `3b031b2d` | `Row` | `OA from Hadamard matrices` | `normalised Hadamard matrix of order 4t gives OA(4t, 4t-1, 2, 2) (strength exactly 2 verified for 8 x 7); [H; -H] gives OA(8t, 4t, 2, 3) (verified 16 x 8, strength 3)` |
+| 48155 | `0x899E` | `374f4bb3` | `Row` | `Bush (Reed-Solomon) orthogonal arrays` | `OA(q**t, q+1, q, t) for t <= q, rows = (f(x))_(x in F_q) together with the leading coefficient, f of degree < t (verified q = 5, t = 3: 125 x 6 with strength 3, and q = 4, t = 3)` |
+| | | | | **Latin squares: further counts** | |
+| 48156 | `0x899F` | `6426dd6b` | `Row` | `Latin squares of order n up to isotopy` | `n = 1..11: 1,1,1,2,2,22,564,1676267,115618721533,208904371354363006,12216177315369229261482540 (OEIS A040082; Norton 563 vs correct 564 for n = 7)` |
+| 48157 | `0x89A0` | `33c3616a` | `Row` | `Main classes (species) of Latin squares` | `n = 1..11: 1,1,1,2,2,12,147,283657,19270853541,34817397894749939,2036029552582883134196099 (OEIS A003090); each main class contains 1, 2, 3 or 6 isotopy classes` |
+| 48158 | `0x89A1` | `f33af9ad` | `Row` | `Reduced Latin squares recomputed` | `exhaustive backtracking for n = 4,5,6 gives 4, 56, 9408 reduced squares, hence 576, 161280, 812851200 squares in total (n! (n-1)! times reduced)` |
+| 48159 | `0x89A2` | `0c7bcfab` | `Row` | `Transversals of cyclic Latin squares` | `number of transversals of the Cayley table of Z_n for n = 1..9: 1, 0, 3, 0, 15, 0, 133, 0, 2025 (OEIS A006717; zero for even n)` |
+| 48160 | `0x89A3` | `a2bd6383` | `Row` | `Hall-Paige theorem` | `the Cayley table of a finite group G has a transversal (G has a complete mapping) iff the Sylow 2-subgroups are trivial or non-cyclic (conjectured 1955, proved Wilcox, Evans, Bray 2009); cyclic groups of even order have none` |
+| 48161 | `0x89A4` | `8d27eea6` | `Row` | `Ryser-Brualdi-Stein conjecture` | `every Latin square of order n has a partial transversal of length n-1, and a full transversal when n is odd (Ryser); partial transversal of length n - o(n) known (Keevash-Pokrovskiy-Sudakov-Yepremyan 2022); full n-1 proved for large n (Montgomery 2023)` |
+| | | | | **Cap sets** | |
+| 48162 | `0x89A5` | `be340c71` | `Row` | `Cap sets in AG(n,3)` | `no three collinear = no solution of x + y + z = 0 with distinct x, y, z; maximum sizes for n = 1..6: 2, 4, 9, 20, 45, 112 (exhaustive search verified for n = 1,2,3 only)` |
+| 48163 | `0x89A6` | `4d4c3229` | `Row` | `Ellenberg-Gijswijt upper bound` | `cap sets in F_3**n have size O(c**n) with c = min_(0<t<1) (1+t+t**2)/t**(2/3) = (3/8)(207 + 33 sqrt(33))**(1/3) = 2.755104...; slice-rank method of Tao (verified numerically)` |
+
+
+#### P524.C04 Hadamard matrices (machine-checked constructions)  (leaves 48164..48167, 4 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48164 | `0x89A7` | `cd97d078` | `Row` | `Hadamard matrix` | `n x n matrix of +-1 with H H**T = n I; exists only for n = 1, 2 or n = 0 mod 4; the Hadamard conjecture asserts existence for every n = 0 mod 4` |
+| 48165 | `0x89A8` | `362058e8` | `Row` | `Number of Hadamard matrices of order 4` | `exactly 768 = 2**7 * 6 (exhaustive enumeration of the 2**16 sign matrices): 2**7 sign patterns of rows and columns times the 6 matrices with first row and column all +1, which are the 3! row permutations of one matrix` |
+| 48166 | `0x89A9` | `99160a02` | `Row` | `Inequivalent Hadamard matrices` | `up to row/column permutations and sign changes: orders 1,2,4,8,12: 1 class; order 16: 5; order 20: 3; order 24: 60; order 28: 487 (Wanless 2005; Wikipedia Hadamard matrix)` |
+| 48167 | `0x89AA` | `956add74` | `Row` | `Hadamard determinant bound` | `\|det M\| <= n**(n/2) for any n x n matrix with entries of absolute value <= 1, equality iff M is Hadamard (Hadamard 1893); maximal determinants of n x n +-1 matrices for n = 1..5: 1, 2, 4, 16, 48 (exhaustive)` |
+
+
+### Part P525 — Chromatic, Tutte and flow polynomials of named graphs, spanning-tree counts, matroid Tutte polynomials and arrangement characteristic polynomials  (leaves 48168..48230)
+
+
+#### P525.C01 Tutte, chromatic and flow polynomials of named small graphs (colourings counted for k = 1..4, T(1,1) = Laplacian determinant, T(2,0) = acyclic orientations)  (leaves 48168..48210, 43 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **diamond K4 - e** | |
+| 48168 | `0x89AB` | `7a3e25cb` | `Row` | `Tutte polynomial of diamond K4 - e` | `T(x,y) = x**3 + 2 x**2 + 2 x y + y**2 + x + y (n = 4, m = 5); T(1,1) = 8 spanning trees, T(2,0) = 18 acyclic orientations, T(2,2) = 2**5` |
+| 48169 | `0x89AC` | `4f94edef` | `Row` | `Chromatic polynomial of diamond K4 - e` | `P(G,k) = k**4 - 5 k**3 + 8 k**2 - 4 k` |
+| 48170 | `0x89AD` | `42e1341b` | `Row` | `Flow polynomial of diamond K4 - e` | `F(G,k) = k**2 - 3 k + 2; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 6, 5-flows F(G,5) = 12` |
+| | | | | **paw** | |
+| 48171 | `0x89AE` | `16c3a04a` | `Row` | `Tutte polynomial of paw` | `T(x,y) = x**3 + x**2 + x y (n = 4, m = 4); T(1,1) = 3 spanning trees, T(2,0) = 12 acyclic orientations, T(2,2) = 2**4` |
+| 48172 | `0x89AF` | `92c3a576` | `Row` | `Chromatic polynomial of paw` | `P(G,k) = k**4 - 4 k**3 + 5 k**2 - 2 k` |
+| | | | | **bull** | |
+| 48173 | `0x89B0` | `c984221b` | `Row` | `Tutte polynomial of bull` | `T(x,y) = x**4 + x**3 + x**2 y (n = 5, m = 5); T(1,1) = 3 spanning trees, T(2,0) = 24 acyclic orientations, T(2,2) = 2**5` |
+| 48174 | `0x89B1` | `141d22bf` | `Row` | `Chromatic polynomial of bull` | `P(G,k) = k**5 - 5 k**4 + 9 k**3 - 7 k**2 + 2 k` |
+| | | | | **house** | |
+| 48175 | `0x89B2` | `20e465d6` | `Row` | `Tutte polynomial of house` | `T(x,y) = x**4 + 2 x**3 + x**2 y + 2 x**2 + 2 x y + y**2 + x + y (n = 5, m = 6); T(1,1) = 11 spanning trees, T(2,0) = 42 acyclic orientations, T(2,2) = 2**6` |
+| 48176 | `0x89B3` | `17260da2` | `Row` | `Chromatic polynomial of house` | `P(G,k) = k**5 - 6 k**4 + 14 k**3 - 15 k**2 + 6 k` |
+| 48177 | `0x89B4` | `60cadb46` | `Row` | `Flow polynomial of house` | `F(G,k) = k**2 - 3 k + 2; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 6, 5-flows F(G,5) = 12` |
+| | | | | **bowtie (butterfly)** | |
+| 48178 | `0x89B5` | `5970d7ea` | `Row` | `Tutte polynomial of bowtie (butterfly)` | `T(x,y) = x**4 + 2 x**3 + 2 x**2 y + x**2 + 2 x y + y**2 (n = 5, m = 6); T(1,1) = 9 spanning trees, T(2,0) = 36 acyclic orientations, T(2,2) = 2**6` |
+| 48179 | `0x89B6` | `f47cd2de` | `Row` | `Chromatic polynomial of bowtie (butterfly)` | `P(G,k) = k**5 - 6 k**4 + 13 k**3 - 12 k**2 + 4 k` |
+| 48180 | `0x89B7` | `e11cfa3a` | `Row` | `Flow polynomial of bowtie (butterfly)` | `F(G,k) = k**2 - 2 k + 1; nowhere-zero Z_3-flows F(G,3) = 4, 4-flows F(G,4) = 9, 5-flows F(G,5) = 16` |
+| | | | | **gem (fan F_4)** | |
+| 48181 | `0x89B8` | `37ef37e0` | `Row` | `Tutte polynomial of gem (fan F_4)` | `T(x,y) = x**4 + 3 x**3 + 3 x**2 y + 2 x y**2 + y**3 + 3 x**2 + 4 x y + 2 y**2 + x + y (n = 5, m = 7); T(1,1) = 21 spanning trees, T(2,0) = 54 acyclic orientations, T(2,2) = 2**7` |
+| 48182 | `0x89B9` | `ae8e8f84` | `Row` | `Chromatic polynomial of gem (fan F_4)` | `P(G,k) = k**5 - 7 k**4 + 18 k**3 - 20 k**2 + 8 k` |
+| 48183 | `0x89BA` | `47534fd0` | `Row` | `Flow polynomial of gem (fan F_4)` | `F(G,k) = k**3 - 5 k**2 + 8 k - 4; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 12, 5-flows F(G,5) = 36` |
+| | | | | **K_(2,3)** | |
+| 48184 | `0x89BB` | `a8d7981a` | `Row` | `Tutte polynomial of K_(2,3)` | `T(x,y) = x**4 + 2 x**3 + 3 x**2 + 3 x y + y**2 + x + y (n = 5, m = 6); T(1,1) = 12 spanning trees, T(2,0) = 46 acyclic orientations, T(2,2) = 2**6` |
+| 48185 | `0x89BC` | `a1fc3b7e` | `Row` | `Chromatic polynomial of K_(2,3)` | `P(G,k) = k**5 - 6 k**4 + 15 k**3 - 17 k**2 + 7 k` |
+| 48186 | `0x89BD` | `048868aa` | `Row` | `Flow polynomial of K_(2,3)` | `F(G,k) = k**2 - 3 k + 2; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 6, 5-flows F(G,5) = 12` |
+| | | | | **K_(3,3)** | |
+| 48187 | `0x89BE` | `f779fe07` | `Row` | `Tutte polynomial of K_(3,3)` | `T(x,y) = x**5 + 4 x**4 + y**4 + 10 x**3 + 9 x**2 y + 6 x y**2 + 5 y**3 + 11 x**2 + 15 x y + 9 y**2 + 5 x + 5 y (n = 6, m = 9); T(1,1) = 81 spanning trees, T(2,0) = 230 acyclic orientations, T(2,2) = 2**9` |
+| 48188 | `0x89BF` | `36f1ceab` | `Row` | `Chromatic polynomial of K_(3,3)` | `P(G,k) = k**6 - 9 k**5 + 36 k**4 - 75 k**3 + 78 k**2 - 31 k` |
+| 48189 | `0x89C0` | `997dfbd7` | `Row` | `Flow polynomial of K_(3,3)` | `F(G,k) = k**4 - 9 k**3 + 30 k**2 - 42 k + 20; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 12, 5-flows F(G,5) = 60` |
+| | | | | **K_5** | |
+| 48190 | `0x89C1` | `1ee29717` | `Row` | `Tutte polynomial of K_5` | `T(x,y) = y**6 + 4 y**5 + x**4 + 5 x y**3 + 10 y**4 + 6 x**3 + 10 x**2 y + 15 x y**2 + 15 y**3 + 11 x**2 + 20 x y + 15 y**2 + 6 x + 6 y (n = 5, m = 10); T(1,1) = 125 spanning trees, T(2,0) = 120 acyclic orientations, T(2,2) = 2**10` |
+| 48191 | `0x89C2` | `c667345b` | `Row` | `Chromatic polynomial of K_5` | `P(G,k) = k**5 - 10 k**4 + 35 k**3 - 50 k**2 + 24 k` |
+| 48192 | `0x89C3` | `2721f607` | `Row` | `Flow polynomial of K_5` | `F(G,k) = k**6 - 10 k**5 + 45 k**4 - 115 k**3 + 175 k**2 - 147 k + 51; nowhere-zero Z_3-flows F(G,3) = 24, 4-flows F(G,4) = 279, 5-flows F(G,5) = 1816` |
+| | | | | **K_5 - e** | |
+| 48193 | `0x89C4` | `4e7573b1` | `Row` | `Tutte polynomial of K_5 - e` | `T(x,y) = y**5 + x**4 + 2 x y**3 + 4 y**4 + 5 x**3 + 7 x**2 y + 9 x y**2 + 8 y**3 + 8 x**2 + 13 x y + 9 y**2 + 4 x + 4 y (n = 5, m = 9); T(1,1) = 75 spanning trees, T(2,0) = 96 acyclic orientations, T(2,2) = 2**9` |
+| 48194 | `0x89C5` | `614095e5` | `Row` | `Chromatic polynomial of K_5 - e` | `P(G,k) = k**5 - 9 k**4 + 29 k**3 - 39 k**2 + 18 k` |
+| 48195 | `0x89C6` | `c1928da1` | `Row` | `Flow polynomial of K_5 - e` | `F(G,k) = k**5 - 9 k**4 + 34 k**3 - 67 k**2 + 67 k - 26; nowhere-zero Z_3-flows F(G,3) = 4, 4-flows F(G,4) = 66, 5-flows F(G,5) = 384` |
+| | | | | **triangular prism C_3 x K_2** | |
+| 48196 | `0x89C7` | `98dbc2af` | `Row` | `Tutte polynomial of triangular prism C_3 x K_2` | `T(x,y) = x**5 + 4 x**4 + 2 x**3 y + y**4 + 8 x**3 + 9 x**2 y + 7 x y**2 + 5 y**3 + 9 x**2 + 13 x y + 8 y**2 + 4 x + 4 y (n = 6, m = 9); T(1,1) = 75 spanning trees, T(2,0) = 204 acyclic orientations, T(2,2) = 2**9` |
+| 48197 | `0x89C8` | `cc52d6cb` | `Row` | `Chromatic polynomial of triangular prism C_3 x K_2` | `P(G,k) = k**6 - 9 k**5 + 34 k**4 - 67 k**3 + 67 k**2 - 26 k` |
+| 48198 | `0x89C9` | `4da9797f` | `Row` | `Flow polynomial of triangular prism C_3 x K_2` | `F(G,k) = k**4 - 9 k**3 + 29 k**2 - 39 k + 18; nowhere-zero Z_3-flows F(G,3) = 0, 4-flows F(G,4) = 6, 5-flows F(G,5) = 48` |
+| | | | | **wheel W_5 (hub + 5-cycle)** | |
+| 48199 | `0x89CA` | `9758c36d` | `Row` | `Tutte polynomial of wheel W_5 (hub + 5-cycle)` | `T(x,y) = x**5 + y**5 + 5 x**4 + 5 x**3 y + 5 x**2 y**2 + 5 x y**3 + 5 y**4 + 10 x**3 + 15 x**2 y + 15 x y**2 + 10 y**3 + 10 x**2 + 16 x y + 10 y**2 + 4 x + 4 y (n = 6, m = 10); T(1,1) = 121 spanning trees, T(2,0) = 240 acyclic orientations, T(2,2) = 2**10` |
+| 48200 | `0x89CB` | `2c66e071` | `Row` | `Chromatic polynomial of wheel W_5 (hub + 5-cycle)` | `P(G,k) = k**6 - 10 k**5 + 40 k**4 - 80 k**3 + 79 k**2 - 30 k` |
+| 48201 | `0x89CC` | `0d5fa3fd` | `Row` | `Flow polynomial of wheel W_5 (hub + 5-cycle)` | `F(G,k) = k**5 - 10 k**4 + 40 k**3 - 80 k**2 + 79 k - 30; nowhere-zero Z_3-flows F(G,3) = 0, 4-flows F(G,4) = 30, 5-flows F(G,5) = 240` |
+| | | | | **Wagner graph (Moebius ladder M_8)** | |
+| 48202 | `0x89CD` | `e3cea009` | `Row` | `Tutte polynomial of Wagner graph (Moebius ladder M_8)` | `T(x,y) = x**7 + 5 x**6 + 15 x**5 + 4 x**4 y + y**5 + 31 x**4 + 24 x**3 y + 12 x**2 y**2 + 8 x y**3 + 7 y**4 + 42 x**3 + 52 x**2 y + 38 x y**2 + 20 y**3 + 34 x**2 + 48 x y + 26 y**2 + 12 x + 12 y (n = 8, m = 12); T(1,1) = 392 spanning trees, T(2,0) = 1920 acyclic orientations, T(2,2) = 2**12` |
+| 48203 | `0x89CE` | `4f5c85a5` | `Row` | `Chromatic polynomial of Wagner graph (Moebius ladder M_8)` | `P(G,k) = k**8 - 12 k**7 + 66 k**6 - 216 k**5 + 451 k**4 - 592 k**3 + 442 k**2 - 140 k` |
+| 48204 | `0x89CF` | `b674ee19` | `Row` | `Flow polynomial of Wagner graph (Moebius ladder M_8)` | `F(G,k) = k**5 - 12 k**4 + 58 k**3 - 138 k**2 + 157 k - 66; nowhere-zero Z_3-flows F(G,3) = 0, 4-flows F(G,4) = 18, 5-flows F(G,5) = 144` |
+| | | | | **cube Q_3** | |
+| 48205 | `0x89D0` | `b09f4a48` | `Row` | `Tutte polynomial of cube Q_3` | `T(x,y) = x**7 + 5 x**6 + 15 x**5 + 6 x**4 y + y**5 + 29 x**4 + 24 x**3 y + 12 x**2 y**2 + 8 x y**3 + 7 y**4 + 40 x**3 + 52 x**2 y + 39 x y**2 + 20 y**3 + 32 x**2 + 46 x y + 25 y**2 + 11 x + 11 y (n = 8, m = 12); T(1,1) = 384 spanning trees, T(2,0) = 1862 acyclic orientations, T(2,2) = 2**12` |
+| 48206 | `0x89D1` | `3d2e99b8` | `Row` | `Flow polynomial of cube Q_3` | `F(G,k) = k**5 - 12 k**4 + 58 k**3 - 137 k**2 + 154 k - 64; nowhere-zero Z_3-flows F(G,3) = 2, 4-flows F(G,4) = 24, 5-flows F(G,5) = 156` |
+| | | | | **pentagonal prism C_5 x K_2** | |
+| 48207 | `0x89D2` | `e5d92469` | `Row` | `Tutte polynomial of pentagonal prism C_5 x K_2` | `T(x,y) = x**9 + 6 x**8 + 21 x**7 + 5 x**6 y + 51 x**6 + 27 x**5 y + 5 x**4 y**2 + y**6 + 94 x**5 + 80 x**4 y + 35 x**3 y**2 + 15 x**2 y**3 + 10 x y**4 + 9 y**5 + 135 x**4 + 165 x**3 y + 115 x**2 y**2 + 70 x y**3 + 35 y**4 + 140 x**3 + 210 x**2 y + 161 x y**2 + 70 y**3 + 90 x**2 + 133 x y + 69 y**2 + 26 x + 26 y (n = 10, m = 15); T(1,1) = 1805 spanning trees, T(2,0) = 14700 acyclic orientations, T(2,2) = 2**15` |
+| 48208 | `0x89D3` | `3e84001d` | `Row` | `Chromatic polynomial of pentagonal prism C_5 x K_2` | `P(G,k) = k**10 - 15 k**9 + 105 k**8 - 450 k**7 + 1303 k**6 - 2651 k**5 + 3795 k**4 - 3670 k**3 + 2146 k**2 - 564 k` |
+| 48209 | `0x89D4` | `bdd9b3f9` | `Row` | `Flow polynomial of pentagonal prism C_5 x K_2` | `F(G,k) = k**6 - 15 k**5 + 95 k**4 - 320 k**3 + 594 k**2 - 565 k + 210; nowhere-zero Z_3-flows F(G,3) = 0, 4-flows F(G,4) = 30, 5-flows F(G,5) = 360` |
+| 48210 | `0x89D5` | `0d049fd7` | `Row` | `Flow-colouring duality (Tutte)` | `for a connected plane graph G with dual G*, F(G,k) = P(G*,k)/k; e.g. F(K_4,k) = (k-1)(k-2)(k-3) = P(K_4,k)/k since K_4 is self-dual` |
+
+
+#### P525.C02 Spanning-tree counts of named graphs (Laplacian determinant, exact)  (leaves 48211..48218, 8 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48211 | `0x89D6` | `afc2ed4b` | `Row` | `Spanning trees of the icosahedron (12 vertices, 30 edges)` | `5184000` |
+| 48212 | `0x89D7` | `1ec01ad3` | `Row` | `Spanning trees of the dodecahedron (20 vertices, 30 edges)` | `5184000; equals the dual Platonic solid (same count for the icosahedron and dodecahedron)` |
+| 48213 | `0x89D8` | `9156d332` | `Row` | `Spanning trees of the Heawood graph (Fano incidence graph, 14 vertices)` | `50421` |
+| 48214 | `0x89D9` | `65f545d6` | `Row` | `Spanning trees of the Clebsch graph (16 vertices, 5-regular, srg(16,5,0,2))` | `2147483648` |
+| 48215 | `0x89DA` | `61436f0d` | `Row` | `Spanning trees of the Paley graph P(13) (srg(13,6,2,3))` | `270672597` |
+| 48216 | `0x89DB` | `071fe77b` | `Row` | `Spanning trees of the 4 x 4 rook graph K_4 box K_4 (srg(16,6,2,2))` | `34359738368; the same count as the Shrikhande graph (cospectral, equal Laplacian spectra)` |
+| 48217 | `0x89DC` | `36577bb0` | `Row` | `Spanning trees of the Shrikhande graph (srg(16,6,2,2))` | `34359738368` |
+| 48218 | `0x89DD` | `56e63d7b` | `Row` | `Spanning trees of the cocktail party graph K_(2,...,2) (m parts)` | `(2m)**(m-2) (2m-2)**m (Laplacian eigenvalues 0, 2m (m-1 times), 2m-2 (m times)); m = 2..5: 4, 384 (octahedron), 82944, 32768000 (determinant-verified)` |
+
+
+#### P525.C03 Matroid Tutte polynomials and hyperplane arrangement characteristic polynomials (machine-checked)  (leaves 48219..48230, 12 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Tutte polynomials from the rank function T(x,y) = sum_A (x-1)**(r(E)-r(A)) (y-1)**(\|A\|-r(A))** | |
+| 48219 | `0x89DE` | `73be6afb` | `Row` | `Fano matroid F_7` | `T = y**4 + x**3 + 3 y**3 + 4 x**2 + 7 x y + 6 y**2 + 3 x + 3 y; T(1,1) = 28 bases, T(2,2) = 128; characteristic polynomial chi(t) = t**3 - 7 t**2 + 14 t - 8 = (t-1)(t-2)(t-4) (critical exponent 3 over GF(2))` |
+| 48220 | `0x89DF` | `6103df18` | `Row` | `Non-Fano matroid F_7^-` | `F_7 with one line relaxed (6 collinear triples): T = y**4 + x**3 + 3 y**3 + 4 x**2 + 6 x y + 6 y**2 + 4 x + 4 y; T(1,1) = 29 bases (35 triples minus 6 lines)` |
+| 48221 | `0x89E0` | `b79e01d4` | `Row` | `Vamos matroid V_8` | `rank 4 on 8 elements, 4 pairs, non-bases = five unions of two pairs: T = x**4 + y**4 + 4 x**3 + 4 y**3 + 10 x**2 + 5 x y + 10 y**2 + 15 x + 15 y; 65 bases; not representable over any field (Ingleton inequality fails)` |
+| 48222 | `0x89E1` | `34528bf9` | `Row` | `Uniform matroid U_(k,n)` | `T(x,y) = sum_(i=1..k) C(n-i-1, k-i) x**i + sum_(j=1..n-k) C(n-j-1, k-1) y**j (0 < k < n); bases C(n,k); verified for (k,n) = (2,4),(2,5),(3,5),(2,6),(3,6)` |
+| 48223 | `0x89E2` | `3b543bfc` | `Row` | `Graphic matroid of K_n` | `bases = spanning trees n**(n-2); characteristic polynomial chi(t) = P(K_n,t)/t = (t-1)(t-2)...(t-n+1); lattice of flats = partition lattice` |
+| | | | | **Arrangements: characteristic polynomials (finite-field method, verified by counting points over F_q for primes q = 11, 13)** | |
+| 48224 | `0x89E3` | `6bd00fa8` | `Row` | `Braid arrangement A_(n-1): x_i = x_j` | `chi(t) = t(t-1)...(t-n+1); regions n!; (Weyl group S_n; exponents 1,...,n-1)` |
+| 48225 | `0x89E4` | `195eb3d5` | `Row` | `Boolean arrangement` | `x_i = 0: chi(t) = (t-1)**n, 2**n regions` |
+| 48226 | `0x89E5` | `8f79337c` | `Row` | `Coxeter arrangement B_n` | `x_i = +-x_j, x_i = 0: chi(t) = (t-1)(t-3)...(t-(2n-1)); regions 2**n n! (verified n = 3)` |
+| 48227 | `0x89E6` | `4928e372` | `Row` | `Coxeter arrangement D_n` | `x_i = +-x_j: chi(t) = (t-1)(t-3)...(t-(2n-3))(t-n+1); regions 2**(n-1) n! (verified n = 4: (t-1)(t-3)(t-5)(t-3))` |
+| 48228 | `0x89E7` | `d37accdb` | `Row` | `Shi arrangement` | `x_i - x_j in {0,1}, i < j: chi(t) = t (t-n)**(n-1); regions (n+1)**(n-1), parking functions (Shi 1986; Stanley; verified n = 3, 4)` |
+| 48229 | `0x89E8` | `4320f223` | `Row` | `Catalan arrangement` | `x_i - x_j in {-1,0,1}: chi(t) = t (t-n-1)(t-n-2)...(t-2n+1); regions n! C_n (verified n = 3: t (t-4)(t-5))` |
+| 48230 | `0x89E9` | `c47b3bb3` | `Row` | `Zaslavsky theorem` | `regions of a real arrangement = \|chi(-1)\|; bounded regions = \|chi(1)\| for essential arrangements; chi(t) = sum_(x in L) mu(0,x) t**(dim x)` |
+
+
+### Part P526 — Posets and lattices: Mobius functions, zeta and order polynomials, linear extensions, interval counts and poset enumeration  (leaves 48231..48272)
+
+
+#### P526.C01 Mobius functions of named lattices and subgroup lattices (machine-checked)  (leaves 48231..48246, 16 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48231 | `0x89EA` | `d43d0c4a` | `Row` | `Noncrossing partition lattice NC_n` | `mu(0,1) = (-1)**(n-1) C_(n-1) (Catalan number); NC_n has C_n elements, is a lattice, self-dual; values 1, -1, 2, -5, 14 for n = 1..5 verified by computing mu on all noncrossing partitions` |
+| 48232 | `0x89EB` | `b098d8ea` | `Row` | `Right weak order on S_n` | `mu(e, w_0) = (-1)**(n-1) (verified n = 2,3,4); general Edelman theorem: mu(u,w) = (-1)**\|J\| if w = u w_0(J) for a subset J of simple reflections, and 0 otherwise` |
+| 48233 | `0x89EC` | `c09b0546` | `Row` | `Bruhat order on S_n` | `mu(u,w) = (-1)**(l(w) - l(u)) (Verma 1971), verified mu(e,w) for every w in S_2, S_3, S_4; every interval is Eulerian` |
+| 48234 | `0x89ED` | `6fb95b29` | `Row` | `Mobius function of Young's lattice` | `mu(mu,lambda) = (-1)**\|lambda/mu\| if the skew shape lambda/mu has no two cells in one row or column (disjoint union of single boxes), else 0 (verified for 230 pairs with \|lambda\| <= 6); special case of Stanley's theorem for distributive lattices J(P): mu(I,J) = (-1)**\|J - I\| iff J - I is an antichain` |
+| | | | | **Subgroup lattices, mu(1,G) in the lattice of all subgroups (Hall 1936; enumerated by closure)** | |
+| 48235 | `0x89EE` | `a3d48c0e` | `Row` | `Mobius function of the subgroup lattice of cyclic group C_6` | `order 6, 4 subgroups, mu(1,G) = 1` |
+| 48236 | `0x89EF` | `b7713400` | `Row` | `Mobius function of the subgroup lattice of Klein four-group V_4` | `order 4, 5 subgroups, mu(1,G) = 2` |
+| 48237 | `0x89F0` | `5f2313a5` | `Row` | `Mobius function of the subgroup lattice of symmetric group S_3` | `order 6, 6 subgroups, mu(1,G) = 3` |
+| 48238 | `0x89F1` | `1a35cd9e` | `Row` | `Mobius function of the subgroup lattice of dihedral group D_4 (order 8)` | `order 8, 10 subgroups, mu(1,G) = 0` |
+| 48239 | `0x89F2` | `1978690a` | `Row` | `Mobius function of the subgroup lattice of quaternion group Q_8 (regular action)` | `order 8, 6 subgroups, mu(1,G) = 0` |
+| 48240 | `0x89F3` | `718ec668` | `Row` | `Mobius function of the subgroup lattice of alternating group A_4` | `order 12, 10 subgroups, mu(1,G) = 4` |
+| 48241 | `0x89F4` | `582308a0` | `Row` | `Mobius function of the subgroup lattice of symmetric group S_4` | `order 24, 30 subgroups, mu(1,G) = -12` |
+| 48242 | `0x89F5` | `728ec7fb` | `Row` | `Mobius function of the subgroup lattice of alternating group A_5` | `order 60, 59 subgroups, mu(1,G) = -60` |
+| 48243 | `0x89F6` | `3a88affa` | `Row` | `Mobius function of the subgroup lattice of C_2 x C_4` | `order 8, 8 subgroups, mu(1,G) = 0` |
+| 48244 | `0x89F7` | `96c9c0d4` | `Row` | `Mobius function of the subgroup lattice of elementary abelian C_3 x C_3` | `order 9, 6 subgroups, mu(1,G) = 3` |
+| 48245 | `0x89F8` | `ed6d957f` | `Row` | `Hall: p-groups` | `for a finite p-group mu(1,G) = 0 unless G is elementary abelian of rank r, when mu(1,G) = (-1)**r p**(r(r-1)/2); examples verified: D_4, Q_8, C_2 x C_4 give 0, V_4 gives 2, C_3 x C_3 gives 3; cyclic groups give the arithmetic mu(n)` |
+| 48246 | `0x89F9` | `3b338e4d` | `Row` | `Hall: symmetric and alternating groups` | `mu(1,S_3) = 3, mu(1,S_4) = -12, mu(1,A_4) = 4, mu(1,A_5) = -60 (P_G(s) = sum_(H <= G) mu(H,G) \|H\|**s counts ordered s-tuples generating G; computed: A_5 has 2280 generating pairs, S_4 has 216)` |
+
+
+#### P526.C02 Enumeration of posets, lattices, topologies and matroids (n small values machine-checked, larger from Oeis)  (leaves 48247..48255, 9 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48247 | `0x89FA` | `853c60ce` | `Row` | `Labelled posets` | `n = 0..8: 1,1,3,19,219,4231,130023,6129859,431723379 (A001035); n <= 6 verified as the sum of n!/\|Aut\| over isomorphism types` |
+| 48248 | `0x89FB` | `ebb94089` | `Row` | `Unlabelled posets` | `n = 0..10: 1,1,2,5,16,63,318,2045,16999,183231,2567284 (A000112); n <= 6 verified by canonical form over all permutations; Kleitman-Rothschild: almost all are 3-level` |
+| 48249 | `0x89FC` | `2dcb129e` | `Row` | `Naturally labelled posets` | `partial orders on [n] contained in the usual order: n = 0..8: 1,1,2,7,40,357,4824,96428,2800472 (A006455); n <= 6 verified by adding a maximal element above every down-closed set` |
+| 48250 | `0x89FD` | `0bf9d3e3` | `Row` | `Labelled topologies (quasi-orders) on n points` | `n = 0..8: 1,1,4,29,355,6942,209527,9535241,642779354 (A000798); = sum_k S(n,k) P_lab(k) (S = Stirling second kind, P_lab labelled posets), verified n <= 6; T0 topologies up to homeomorphism = unlabelled posets` |
+| 48251 | `0x89FE` | `fe8e8332` | `Row` | `Unlabelled lattices` | `n = 0..10: 1,1,1,1,2,5,15,53,222,1078,5994 (A006966); n <= 6 verified from the enumerated posets (bounded, all joins and meets exist)` |
+| 48252 | `0x89FF` | `4ec5dd18` | `Row` | `Unlabelled distributive lattices` | `n = 1..8 nodes: 1,1,1,2,3,5,8,15 (A006982: 1,1,1,1,2,3,5,8,15,26,47,82,...); by Birkhoff = posets P with exactly n order ideals, verified from the enumerated posets` |
+| 48253 | `0x8A00` | `3eb60db6` | `Row` | `Unlabelled modular lattices` | `n = 0..10: 1,1,1,1,2,4,8,16,34,72,157 (A006981, OEIS; not recomputed)` |
+| 48254 | `0x8A01` | `f0cde76e` | `Row` | `Unlabelled matroids on n points` | `n = 0..10: 1,2,4,8,17,38,98,306,1724,383172,3232000741644 (A055545, OEIS); Mayhew-Newman-Welsh-Whittle: almost all matroids are paving (asymptotic conjecture)` |
+| 48255 | `0x8A02` | `102a6ad3` | `Row` | `Labelled matroids on n points` | `n = 0..8: 1,2,5,16,68,406,3807,75164,10607540 (A058673, OEIS); Knuth (1974): log2 log2 of the count is at least n - (3/2) log2 n - O(1)` |
+
+
+#### P526.C03 Zeta polynomials, order polynomials and linear extensions (machine-checked)  (leaves 48256..48269, 14 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48256 | `0x8A03` | `b082afc9` | `Row` | `Zeta polynomial` | `Z(P,m) = number of multichains x_1 <= ... <= x_(m-1) in P (a polynomial in m of degree = rank): Z(P,2) = \|P\|, Z(P,3) = number of intervals; for bounded P equals zeta**m(0,1) with m convolution powers` |
+| 48257 | `0x8A04` | `1d3f355d` | `Row` | `Zeta polynomial of the Boolean lattice` | `Z(B_n,m) = m**n (each element chooses the first step at which it appears or never); verified n <= 4, m <= 4` |
+| 48258 | `0x8A05` | `3fdca052` | `Row` | `Zeta polynomial of the noncrossing partition lattice` | `Z(NC_n,m) = (1/n) C(m n, n-1) (Fuss-Catalan; Kreweras 1972): m = 2 gives Catalan C_n, m = 3 gives (1/n)C(3n,n-1) (ternary trees); verified n <= 5, m <= 4` |
+| 48259 | `0x8A06` | `fc3f445b` | `Row` | `Zeta polynomial of the partition lattice` | `Z(Pi_3,m) = m (3m-1)/2; Z(Pi_4,m) = m (2m-1)(3m-1)/2; Z(Pi_5,m) = (15/2) m**4 - (65/6) m**3 + 5 m**2 - (2/3) m (computed by interpolation from multichain counts; leading coefficient = number of maximal chains/(n-1)!)` |
+| 48260 | `0x8A07` | `64858f61` | `Row` | `Order polynomial` | `Omega(P,m) = number of order-preserving maps P -> [m]; polynomial of degree \|P\| with leading coefficient e(P)/\|P\|! (e = number of linear extensions); Omega(P,m) = sum_k C(m,k) (number of surjective order-preserving maps onto [k])` |
+| 48261 | `0x8A08` | `6944404c` | `Row` | `Stanley reciprocity for order polynomials` | `Omega(P,-m) = (-1)**\|P\| Omega_strict(P,m), Omega_strict = number of strictly order-preserving maps to [m] (verified on six small posets)` |
+| 48262 | `0x8A09` | `5a3b9ff3` | `Row` | `Order polynomial of the chain of 3 elements` | `Omega(m) = (1/6) m**3 + (1/2) m**2 + (1/3) m; strict version (1/6) m**3 - (1/2) m**2 + (1/3) m; e(P) = 1` |
+| 48263 | `0x8A0A` | `08f9af27` | `Row` | `Order polynomial of the antichain of 3 elements` | `Omega(m) = m**3; strict version m**3; e(P) = 6` |
+| 48264 | `0x8A0B` | `380cebad` | `Row` | `Order polynomial of the V poset (one minimum below two elements)` | `Omega(m) = (1/3) m**3 + (1/2) m**2 + (1/6) m; strict version (1/3) m**3 - (1/2) m**2 + (1/6) m; e(P) = 2` |
+| 48265 | `0x8A0C` | `36160c04` | `Row` | `Order polynomial of the N poset (a<c, b<c, b<d)` | `Omega(m) = (5/24) m**4 + (5/12) m**3 + (7/24) m**2 + (1/12) m; strict version (5/24) m**4 - (5/12) m**3 + (7/24) m**2 - (1/12) m; e(P) = 5` |
+| 48266 | `0x8A0D` | `33e3812e` | `Row` | `Order polynomial of the Boolean lattice B_2 (square)` | `Omega(m) = (1/12) m**4 + (1/3) m**3 + (5/12) m**2 + (1/6) m; strict version (1/12) m**4 - (1/3) m**3 + (5/12) m**2 - (1/6) m; e(P) = 2` |
+| 48267 | `0x8A0E` | `ca9de3d7` | `Row` | `Order polynomial of the bowtie 2+2 (a,b < c,d)` | `Omega(m) = (1/6) m**4 + (1/3) m**3 + (1/3) m**2 + (1/6) m; strict version (1/6) m**4 - (1/3) m**3 + (1/3) m**2 - (1/6) m; e(P) = 4` |
+| 48268 | `0x8A0F` | `0a0a5726` | `Row` | `Linear extensions of Boolean lattices` | `e(B_n), n = 0..5: 1,1,2,48,1680384,14807804035657359360 (ideal-lattice DP, A046873)` |
+| 48269 | `0x8A10` | `f8afe8de` | `Row` | `Hook length formula for forests (Knuth)` | `for a rooted forest poset (each element below its ancestors in the order of the root), e(F) = \|F\|!/prod_v h_v with h_v the size of the subtree rooted at v (verified on 20 random forests of up to 9 vertices)` |
+
+
+#### P526.C04 Interval counts of lattices on permutations and Dyck paths (machine-checked)  (leaves 48270..48272, 3 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48270 | `0x8A11` | `48cfe79c` | `Row` | `Intervals of the Tamari lattice (Chapoton 2006)` | `number of pairs x <= y in T_n = 2 (4n+1)!/((n+1)! (3n+2)!) = 1,3,13,68,399,2530,16965 (n = 1..7; also rooted 3-connected triangulations); verified n <= 6 with bracket-vector order` |
+| 48271 | `0x8A12` | `0ea2f417` | `Row` | `Intervals of the Stanley (Dyck) lattice` | `pointwise height order on Dyck paths of semilength n: 6 (2n)! (2n+2)!/(n! (n+1)! (n+2)! (n+3)!) = 1,3,14,84,594,4719 (n = 1..6; equals C_n C_(n+2) - C_(n+1)**2); verified` |
+| 48272 | `0x8A13` | `f3c38b04` | `Row` | `Intervals of the weak order on S_n` | `pairs u <= w: 1, 3, 17, 151, 1899 for n = 1..5 (A007767); intervals of Bruhat order: 1, 3, 19, 213, 3781 for n = 1..5` |
+
+
+### Part P527 — Lattice walks, self-avoiding walks and polyominoes, q,t-Catalan numbers, Ehrhart theory of Birkhoff and small polytopes, permutation-class and matrix counts over finite fields  (leaves 48273..48310)
+
+
+#### P527.C01 Walks in the quarter plane and Dyck-type walk models (machine-checked by dynamic programming)  (leaves 48273..48277, 5 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48273 | `0x8A14` | `b9d539ac` | `Row` | `Kreweras walks (steps W, S, NE)` | `excursions of length 3n in the quarter plane: 4**n/((n+1)(2n+1)) C(3n,n) = 1,2,16,192,2816,46592,835584 (n = 0..6; Kreweras 1965, Bousquet-Melou 2005)` |
+| 48274 | `0x8A15` | `80c21449` | `Row` | `Gessel walks (steps E, W, NE, SW)` | `excursions of length 2n: 16**n (5/6)_n (1/2)_n/((5/3)_n (2)_n) = 1,2,11,85,782,8004,88044,1020162 (n = 0..7; conjectured Gessel, proved Kauers-Koutschan-Zeilberger 2009)` |
+| 48275 | `0x8A16` | `aeea8c49` | `Row` | `Simple walks in the quarter plane` | `closed walks of length 2n staying in x, y >= 0 (steps E, W, N, S): C_n C_(n+1) = 1,2,10,70,588,5544,56628,613470 (n = 0..7; Guy-Krattenthaler-Sagan, ballot-type product of Catalan numbers)` |
+| 48276 | `0x8A17` | `f3445aaa` | `Row` | `Gouyou-Beauchamps walks (steps E, W, NW, SE)` | `excursions of length 2n in the quarter plane: 6 (2n)! (2n+2)!/(n! (n+1)! (n+2)! (n+3)!) = C_n C_(n+2) - C_(n+1)**2 = 1,1,3,14,84,594,4719,40898 (n = 0..7); equals the number of intervals of the Stanley lattice` |
+| 48277 | `0x8A18` | `cbd31b42` | `Row` | `Classification of small-step quadrant models` | `of the 79 inherently different models with steps in {-1,0,1}**2 exactly 23 have a finite group and D-finite generating function (Bousquet-Melou-Mishna 2010, Bostan-Kauers); the other 56 have non-D-finite series (Kurkova-Raschel 2012)` |
+
+
+#### P527.C02 Self-avoiding walks, polyominoes and polyhexes (exhaustive enumeration)  (leaves 48278..48283, 6 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48278 | `0x8A19` | `27fc8c88` | `Row` | `Self-avoiding walks on Z**2` | `c_n, n = 0..11: 1,4,12,36,100,284,780,2172,5916,16268,44100,120292 (A001411); sub-multiplicative c_(n+m) <= c_n c_m, connective constant mu = lim c_n**(1/n) = 2.638158530...; c_(n+2)/c_n -> mu**2 (Kesten 1963); conjectured c_n ~ A mu**n n**(11/32) (Nienhuis)` |
+| 48279 | `0x8A1A` | `bc410867` | `Row` | `Self-avoiding walks on the honeycomb lattice` | `c_n, n = 0..12: 1,3,6,12,24,48,90,174,336,648,1218,2328,4416 (A001668); mu = sqrt(2 + sqrt(2)) = 1.847759... (Duminil-Copin and Smirnov 2012)` |
+| 48280 | `0x8A1B` | `72177585` | `Row` | `Fixed polyomino counts, n = 1..9 (enumerated)` | `a_n for n = 1..9: 1,2,6,19,63,216,760,2725,9910 (A001168; each polyomino grown cell by cell and normalised by translation; a_9 = 9910)` |
+| 48281 | `0x8A1C` | `0f029c73` | `Row` | `Free polyominoes` | `n = 1..9: 1,1,2,5,12,35,108,369,1285 (A000105; up to rotation and reflection: 1 monomino, 1 domino, 2 trominoes, 5 tetrominoes, 12 pentominoes, 35 hexominoes)` |
+| 48282 | `0x8A1D` | `5bf2399b` | `Row` | `One-sided polyominoes` | `up to rotation only: n = 1..9: 1,1,2,7,18,60,196,704,2500 (A000988; chiral pairs counted twice)` |
+| 48283 | `0x8A1E` | `d22adc27` | `Row` | `Fixed and free polyhexes` | `fixed n = 1..7: 1,3,11,44,186,814,3652 (A001207); free n = 1..7: 1,1,3,7,22,82,333 (A000228; free = up to the 12 symmetries of the hexagonal lattice)` |
+
+
+#### P527.C03 q,t-Catalan numbers and parking functions (symmetry machine-checked n <= 6)  (leaves 48284..48288, 5 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48284 | `0x8A1F` | `a42a3a88` | `Row` | `q,t-Catalan number (Garsia-Haiman, Haglund)` | `C_n(q,t) = sum over Dyck paths pi of t**area(pi) q**dinv(pi), area = sum of the area sequence, dinv = number of pairs i < j with a_i = a_j or a_i = a_j + 1; C_n(q,t) = C_n(t,q) (Garsia-Haglund 2002), C_n(1,1) = Catalan number` |
+| 48285 | `0x8A20` | `c2381981` | `Row` | `C_3 and C_4` | `C_3(q,t) = q**3 + q**2 t + q t + q t**2 + t**3; C_4(q,t) = q**6 + q**5 t + q**4 t + q**4 t**2 + q**3 t + q**3 t**2 + q**3 t**3 + q**2 t**2 + q**2 t**3 + q**2 t**4 + q t**3 + q t**4 + q t**5 + t**6` |
+| 48286 | `0x8A21` | `80962425` | `Row` | `Specialisations of C_n(q,t)` | `C_n(q,1) = C_n(1,q) is the Carlitz-Riordan q-Catalan number (area statistic) and also the MacMahon (major index) version; C_n(q,q**(-1)) q**(C(n,2)) = (1/[n+1]_q) [2n choose n]_q (Haiman)` |
+| 48287 | `0x8A22` | `014d3bf3` | `Row` | `Haiman diagonal coinvariants` | `the diagonal coinvariant ring DR_n has dimension (n+1)**(n-1) and its alternating component has bigraded Hilbert series C_n(q,t) (Haiman 2002, via Hilbert scheme of points)` |
+| 48288 | `0x8A23` | `932a891c` | `Row` | `Parking functions` | `sequences with sorted a_i <= i: exactly (n+1)**(n-1) of length n (Pollak circle argument; verified n <= 6 by enumeration)` |
+
+
+#### P527.C04 Ehrhart polynomials of the Birkhoff polytope, cross-polytopes, cubes, hypersimplex and the Reeve tetrahedron (machine-checked)  (leaves 48289..48298, 10 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48289 | `0x8A24` | `15a4a7b1` | `Row` | `Ehrhart theorem and reciprocity` | `for a lattice polytope P of dimension d, L_P(t) = \|tP intersect Z**d\| is a polynomial of degree d in t >= 0 with leading coefficient vol(P); L_P(-t) = (-1)**d \|interior(tP) intersect Z**d\| (Ehrhart-Macdonald)` |
+| 48290 | `0x8A25` | `4cf6e1af` | `Row` | `Ehrhart h*-vector` | `sum_(t>=0) L_P(t) x**t = h*(x)/(1-x)**(d+1), h* nonnegative integer coefficients (Stanley), sum h*_i = normalised volume d! vol(P), h*_d = interior points of P` |
+| 48291 | `0x8A26` | `2735c6a5` | `Row` | `Ehrhart polynomial of the unit cube and its h*-vector` | `L(t) = (t+1)**d; h* = Eulerian numbers A(d,k): d = 3: (1,4,1), d = 4: (1,11,11,1) (verified by solving the h* system)` |
+| 48292 | `0x8A27` | `1be3ea24` | `Row` | `Ehrhart polynomial of the cross-polytope` | `L(t) = sum_(k=0..d) 2**k C(d,k) C(t,k) for the polytope sum \|x_i\| <= 1; h*_k = C(d,k) (d = 3: 1,3,3,1; verified by counting points)` |
+| 48293 | `0x8A28` | `4486b8d6` | `Row` | `Hypersimplex Delta(2,4) (octahedron)` | `L(t) = (t+1)(2t**2+4t+3)/3, L(1) = 6 vertices; counted for t <= 5` |
+| 48294 | `0x8A29` | `d0dafa28` | `Row` | `Ehrhart polynomial of the Reeve tetrahedron` | `conv{(0,0,0),(1,0,0),(0,1,0),(1,1,r)}: L(t) = (r/6) t**3 + t**2 + (2 - r/6) t + 1 (verified r = 1,2,3,5,7, t <= 3): same lattice points for all r but volume r/6, so volume is not determined by vertices or point counts` |
+| 48295 | `0x8A2A` | `4ee2e0d1` | `Row` | `Birkhoff polytope B_n` | `doubly stochastic n x n matrices, dimension (n-1)**2, vertices the n! permutation matrices (Birkhoff-von Neumann); L_(B_n)(r) = H_n(r) = number of n x n nonnegative integer matrices with all row and column sums r` |
+| 48296 | `0x8A2B` | `8f524c33` | `Row` | `Ehrhart polynomial of B_3 (semi-magic squares)` | `H_3(r) = (r+1)(r+2)(r**2+3r+4)/8 = 1,6,21,55,120,231,... (verified r <= 8 by dynamic programming); H_3(-r-3) = H_3(r)` |
+| 48297 | `0x8A2C` | `aced9871` | `Row` | `Ehrhart polynomial of B_4` | `H_4(r) = 1, 24, 282, 2008, 10147, 40176,... for r = 0..5; degree 9 polynomial with leading coefficient 11/11340 = 352/9!, so normalised volume 352 (interpolated from r = 0..9, checked at r = 10, 11 and reciprocity H_4(-r-4) = -H_4(r))` |
+| 48298 | `0x8A2D` | `9124354d` | `Row` | `Normalised volumes of Birkhoff polytopes` | `n = 1..6: 1, 1, 3, 352, 4718075, 14666561365176 (Beck-Pixton 2003; values n <= 4 verified here, n = 5, 6 quoted)` |
+
+
+#### P527.C05 Permutation peaks, Landau function, Boolean function classes, alkanes and matrices over finite fields (machine-checked)  (leaves 48299..48310, 12 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Permutation statistics** | |
+| 48299 | `0x8A2E` | `580af503` | `Row` | `Peaks of permutations` | `P(n,k) = number of permutations of [n] with k interior peaks (p_(i-1) < p_i > p_(i+1)): P(n+1,k) = (2k+2) P(n,k) + (n-2k+1) P(n,k-1), P(n,0) = 2**(n-1) (verified n <= 8)` |
+| 48300 | `0x8A2F` | `24621086` | `Row` | `Peak table` | `n = 5: 16, 88, 16; n = 6: 32, 416, 272; n = 7: 64, 1824, 2880, 272; n = 8: 128, 7680, 24576, 7936 (k = 0,1,...); valleys have the same distribution` |
+| 48301 | `0x8A30` | `b153ba30` | `Row` | `Landau function g(n)` | `maximal order of an element of S_n = max lcm of a partition of n; g(1..30) = 1,2,3,4,6,6,12,15,20,30,30,60,60,84,105,140,210,210,420,420,420,420,840,840,1260,1260,1540,2310,2520,4620 (A000793, computed from prime-power partitions); ln g(n) ~ sqrt(n ln n) (Landau 1903)` |
+| | | | | **Counting classes of structures** | |
+| 48302 | `0x8A31` | `47dedb72` | `Row` | `Boolean functions up to permutation of variables (P-classes)` | `n = 0..5: 2,4,12,80,3984,37333248 (Burnside over S_n acting on {0,1}**n; fixed functions 2**cycles)` |
+| 48303 | `0x8A32` | `56f88df6` | `Row` | `Boolean functions up to input negation and permutation (NP-classes)` | `n = 0..5: 2,3,6,22,402,1228158` |
+| 48304 | `0x8A33` | `a2291fb8` | `Row` | `Boolean functions up to NPN equivalence` | `n = 0..6: 1,2,4,14,222,616126,200253952527184 (negation of output also allowed; group of order 2**(n+1) n!)` |
+| 48305 | `0x8A34` | `716e84f4` | `Row` | `Alkane isomers (trees of maximum degree 4)` | `number of constitutional isomers of C_nH_(2n+2), n = 1..22: 1,1,1,2,3,5,9,18,35,75,159,355,802,1858,4347,10359,24894,60523,148284,366319,910726,2278658 (A000602; Cayley 1875, Henze-Blair 1931; computed via the dissymmetry theorem: unrooted = vertex-rooted - edge-rooted + symmetric-edge trees)` |
+| 48306 | `0x8A35` | `4786605a` | `Row` | `Rooted radicals (branches of valency at most 3)` | `n = 1..11: 1,1,2,4,8,17,39,89,211,507,1238 (A000598); generating function R(x) = x (1 + R + (R(x)**2 + R(x**2))/2 + (R**3 + 3 R(x) R(x**2) + 2 R(x**3))/6)` |
+| | | | | **Matrices over finite fields (brute-force verified over F_2 and F_3)** | |
+| 48307 | `0x8A36` | `ddbfd2db` | `Row` | `Matrices of given rank` | `number of m x n matrices of rank r over F_q: prod_(i=0..r-1) (q**m - q**i)(q**n - q**i)/(q**r - q**i) (verified for sizes 2x3, 3x3, 2x2 over F_2, F_3)` |
+| 48308 | `0x8A37` | `b5843ba6` | `Row` | `Nilpotent matrices (Fine-Herstein)` | `number of nilpotent n x n matrices over F_q is q**(n(n-1)) (verified (n,q) = (2,2),(2,3),(3,2),(3,3))` |
+| 48309 | `0x8A38` | `dbb32790` | `Row` | `Invertible symmetric matrices` | `q**(n(n+1)/2) prod_(i=1..ceil(n/2)) (1 - q**(1-2i)) (MacWilliams; verified (n,q) = (2,2),(3,2),(2,3),(3,3))` |
+| 48310 | `0x8A39` | `3b184d32` | `Row` | `Conjugacy classes of GL_n(F_q)` | `q-1, q**2-1, q**3-q for n = 1, 2, 3; verified by orbit computation: GL_2(F_2) (order 6) has 3 classes, GL_2(F_3) (order 48) has 8, GL_3(F_2) (order 168) has 6` |
+
+
+### Part P528 — Extremal numbers, shadows, graph enumeration by edges, symmetric-group character tables, Kostka numbers, hook formulas and random-graph numerics  (leaves 48311..48375)
+
+
+#### P528.C01 Extremal numbers, Vc dimension and Kruskal-Katona shadows (machine-checked)  (leaves 48311..48315, 5 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48311 | `0x8A3A` | `2536070d` | `Row` | `Extremal number ex(n,C_4) small values` | `n = 2..8: 1,3,4,6,7,9,11 (exhaustive search over C_4-free graphs; A006855 continues 13, 16, 18, 21, 24 for n = 9..13, not recomputed here); ex(n,C_4) ~ n**(3/2)/2 (Reiman, Brown, Erdos-Renyi-Sos); ex(q**2+q+1,C_4) = q (q+1)**2/2 for prime powers q (polarity graph, Furedi)` |
+| 48312 | `0x8A3B` | `2b20cd66` | `Row` | `Erdos-Gallai matching theorem` | `maximum number of edges of an n-vertex graph with no matching of size k+1: max{C(2k+1,2), C(k,2) + k(n-k)} (clique on 2k+1 vertices or k universal vertices); verified exhaustively for n = 5,6 and k = 1,2` |
+| 48313 | `0x8A3C` | `df72a345` | `Row` | `Sauer-Shelah-Perles-Vapnik-Chervonenkis lemma` | `a family F of subsets of [n] shattering no (d+1)-set has \|F\| <= sum_(i=0..d) C(n,i); equality for the Hamming ball; verified on 60 random families (VC dimension computed exactly)` |
+| 48314 | `0x8A3D` | `da56c4af` | `Row` | `Kruskal-Katona cascade` | `write m = C(a_k,k) + C(a_(k-1),k-1) + ... with a_k > a_(k-1) > ...; the minimum shadow of m k-sets has size C(a_k,k-1) + C(a_(k-1),k-2) + ...; attained by the first m k-sets in colex order` |
+| 48315 | `0x8A3E` | `06f2b92b` | `Row` | `Kruskal-Katona numbers for k = 3` | `minimum shadow sizes of m triples, m = 1..10: 3, 5, 6, 6, 8, 9, 9, 10, 10, 10 (m = 5..10 verified by brute force over all families in [6]); m = 20 = C(6,3) has shadow C(6,2) = 15` |
+
+
+#### P528.C02 Unlabelled graphs by number of edges and further graph counts (Burnside; n = 5 brute-forced)  (leaves 48316..48324, 9 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48316 | `0x8A3F` | `abb20ff9` | `Row` | `Burnside generating polynomial for graphs` | `sum_(G unlabelled on n vertices) x**e(G) = (1/n!) sum over sigma in S_n of prod over cycles of sigma acting on the pairs of (1 + x**(cycle length)); a cycle of length a gives floor(a/2) pair cycles (of length a, except the a/2 diameters of length a/2 for even a) and two cycles of lengths a, b give gcd(a,b) pair cycles of length lcm(a,b)` |
+| 48317 | `0x8A40` | `ab8b834d` | `Row` | `Unlabelled graphs on 4 vertices by number of edges` | `e = 0..6: 1,1,2,3,2,1,1 (total 11; symmetric under complementation)` |
+| 48318 | `0x8A41` | `7fc801a0` | `Row` | `Unlabelled graphs on 5 vertices by number of edges` | `e = 0..10: 1,1,2,4,6,6,6,4,2,1,1 (total 34; symmetric under complementation)` |
+| 48319 | `0x8A42` | `a5a94e0f` | `Row` | `Unlabelled graphs on 6 vertices by number of edges` | `e = 0..15: 1,1,2,5,9,15,21,24,24,21,15,9,5,2,1,1 (total 156; symmetric under complementation)` |
+| 48320 | `0x8A43` | `858c852a` | `Row` | `Unlabelled graphs on 7 vertices by number of edges` | `e = 0..21: 1,1,2,5,10,21,41,65,97,131,148,148,131,97,65,41,21,10,5,2,1,1 (total 1044; symmetric under complementation)` |
+| 48321 | `0x8A44` | `787bea60` | `Row` | `Unlabelled planar graphs` | `n = 0..10: 1,1,2,4,11,33,142,822,6966,79853,1140916 (A005470; n = 5: 33 = 34 - 1 because K_5 is the only non-planar graph on 5 vertices)` |
+| 48322 | `0x8A45` | `679627ef` | `Row` | `Labelled planar graphs` | `n = 0..8: 1,1,2,8,64,1023,32071,1823707,163947848 (A066537; n = 5: 2**10 - 1 = 1023); Gimenez-Noy: count ~ g n**(-7/2) gamma**n n! with gamma = 27.2269...` |
+| 48323 | `0x8A46` | `50efb48a` | `Row` | `Unlabelled 2-connected graphs` | `n = 1..8: 0,1,1,3,10,56,468,7123 (A002218; blocks with K_2 counted for n = 2)` |
+| 48324 | `0x8A47` | `3cb86f3c` | `Row` | `Connected 4-regular graphs` | `n = 5..14: 1,1,2,6,16,59,265,1544,10778,88168 (A006820)` |
+
+
+#### P528.C03 Character tables of symmetric groups from the Murnaghan-Nakayama rule (orthogonality and degrees verified)  (leaves 48325..48365, 41 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **S_3: classes (cycle types) 3; 2 1; 1 1 1 with sizes 2, 3, 1** | |
+| 48325 | `0x8A48` | `a8a4ba02` | `Row` | `Character chi**(3) of S_3` | `values on the classes in the order above: 1, 1, 1 (degree 1)` |
+| 48326 | `0x8A49` | `5cd3e98a` | `Row` | `Character chi**(2 1) of S_3` | `values on the classes in the order above: -1, 0, 2 (degree 2)` |
+| 48327 | `0x8A4A` | `7565ab2a` | `Row` | `Character chi**(1 1 1) of S_3` | `values on the classes in the order above: 1, -1, 1 (degree 1)` |
+| | | | | **S_4: classes (cycle types) 4; 3 1; 2 2; 2 1 1; 1 1 1 1 with sizes 6, 8, 3, 6, 1** | |
+| 48328 | `0x8A4B` | `58fba12a` | `Row` | `Character chi**(4) of S_4` | `values on the classes in the order above: 1, 1, 1, 1, 1 (degree 1)` |
+| 48329 | `0x8A4C` | `d6ac278e` | `Row` | `Character chi**(3 1) of S_4` | `values on the classes in the order above: -1, 0, -1, 1, 3 (degree 3)` |
+| 48330 | `0x8A4D` | `3efec29e` | `Row` | `Character chi**(2 2) of S_4` | `values on the classes in the order above: 0, -1, 2, 0, 2 (degree 2)` |
+| 48331 | `0x8A4E` | `19324866` | `Row` | `Character chi**(2 1 1) of S_4` | `values on the classes in the order above: 1, 0, -1, -1, 3 (degree 3)` |
+| 48332 | `0x8A4F` | `91120706` | `Row` | `Character chi**(1 1 1 1) of S_4` | `values on the classes in the order above: -1, 1, 1, -1, 1 (degree 1)` |
+| | | | | **S_5: classes (cycle types) 5; 4 1; 3 2; 3 1 1; 2 2 1; 2 1 1 1; 1 1 1 1 1 with sizes 24, 30, 20, 20, 15, 10, 1** | |
+| 48333 | `0x8A50` | `a3c1a642` | `Row` | `Character chi**(5) of S_5` | `values on the classes in the order above: 1, 1, 1, 1, 1, 1, 1 (degree 1)` |
+| 48334 | `0x8A51` | `ef8a10be` | `Row` | `Character chi**(4 1) of S_5` | `values on the classes in the order above: -1, 0, -1, 1, 0, 2, 4 (degree 4)` |
+| 48335 | `0x8A52` | `acc8ff48` | `Row` | `Character chi**(3 2) of S_5` | `values on the classes in the order above: 0, -1, 1, -1, 1, 1, 5 (degree 5)` |
+| 48336 | `0x8A53` | `b42805ba` | `Row` | `Character chi**(3 1 1) of S_5` | `values on the classes in the order above: 1, 0, 0, 0, -2, 0, 6 (degree 6)` |
+| 48337 | `0x8A54` | `a5ef414a` | `Row` | `Character chi**(2 2 1) of S_5` | `values on the classes in the order above: 0, 1, -1, -1, 1, -1, 5 (degree 5)` |
+| 48338 | `0x8A55` | `8dd59e22` | `Row` | `Character chi**(2 1 1 1) of S_5` | `values on the classes in the order above: -1, 0, 1, 1, 0, -2, 4 (degree 4)` |
+| 48339 | `0x8A56` | `ac3d2e42` | `Row` | `Character chi**(1 1 1 1 1) of S_5` | `values on the classes in the order above: 1, -1, -1, 1, 1, -1, 1 (degree 1)` |
+| | | | | **S_6: classes (cycle types) 6; 5 1; 4 2; 4 1 1; 3 3; 3 2 1; 3 1 1 1; 2 2 2; 2 2 1 1; 2 1 1 1 1; 1 1 1 1 1 1 with sizes 120, 144, 90, 90, 40, 120, 40, 15, 45, 15, 1** | |
+| 48340 | `0x8A57` | `2766fb22` | `Row` | `Character chi**(6) of S_6` | `values on the classes in the order above: 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 (degree 1)` |
+| 48341 | `0x8A58` | `cce56f1a` | `Row` | `Character chi**(5 1) of S_6` | `values on the classes in the order above: -1, 0, -1, 1, -1, 0, 2, -1, 1, 3, 5 (degree 5)` |
+| 48342 | `0x8A59` | `7b1e253e` | `Row` | `Character chi**(4 2) of S_6` | `values on the classes in the order above: 0, -1, 1, -1, 0, 0, 0, 3, 1, 3, 9 (degree 9)` |
+| 48343 | `0x8A5A` | `dd0f515e` | `Row` | `Character chi**(4 1 1) of S_6` | `values on the classes in the order above: 1, 0, 0, 0, 1, -1, 1, -2, -2, 2, 10 (degree 10)` |
+| 48344 | `0x8A5B` | `8ccd81b6` | `Row` | `Character chi**(3 3) of S_6` | `values on the classes in the order above: 0, 0, -1, -1, 2, 1, -1, -3, 1, 1, 5 (degree 5)` |
+| 48345 | `0x8A5C` | `5cc8b130` | `Row` | `Character chi**(3 2 1) of S_6` | `values on the classes in the order above: 0, 1, 0, 0, -2, 0, -2, 0, 0, 0, 16 (degree 16)` |
+| 48346 | `0x8A5D` | `d48349e2` | `Row` | `Character chi**(3 1 1 1) of S_6` | `values on the classes in the order above: -1, 0, 0, 0, 1, 1, 1, 2, -2, -2, 10 (degree 10)` |
+| 48347 | `0x8A5E` | `98ee648a` | `Row` | `Character chi**(2 2 2) of S_6` | `values on the classes in the order above: 0, 0, -1, 1, 2, -1, -1, 3, 1, -1, 5 (degree 5)` |
+| 48348 | `0x8A5F` | `f541fe32` | `Row` | `Character chi**(2 2 1 1) of S_6` | `values on the classes in the order above: 0, -1, 1, 1, 0, 0, 0, -3, 1, -3, 9 (degree 9)` |
+| 48349 | `0x8A60` | `4b06a1fa` | `Row` | `Character chi**(2 1 1 1 1) of S_6` | `values on the classes in the order above: 1, 0, -1, -1, -1, 0, 2, 1, 1, -3, 5 (degree 5)` |
+| 48350 | `0x8A61` | `275c871a` | `Row` | `Character chi**(1 1 1 1 1 1) of S_6` | `values on the classes in the order above: -1, 1, 1, -1, 1, -1, 1, -1, 1, -1, 1 (degree 1)` |
+| | | | | **S_7: classes (cycle types) 7; 6 1; 5 2; 5 1 1; 4 3; 4 2 1; 4 1 1 1; 3 3 1; 3 2 2; 3 2 1 1; 3 1 1 1 1; 2 2 2 1; 2 2 1 1 1; 2 1 1 1 1 1; 1 1 1 1 1 1 1 with sizes 720, 840, 504, 504, 420, 630, 210, 280, 210, 420, 70, 105, 105, 21, 1** | |
+| 48351 | `0x8A62` | `b05474ea` | `Row` | `Character chi**(7) of S_7` | `values on the classes in the order above: 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 (degree 1)` |
+| 48352 | `0x8A63` | `f09a980a` | `Row` | `Character chi**(6 1) of S_7` | `values on the classes in the order above: -1, 0, -1, 1, -1, 0, 2, 0, -1, 1, 3, 0, 2, 4, 6 (degree 6)` |
+| 48353 | `0x8A64` | `56090574` | `Row` | `Character chi**(5 2) of S_7` | `values on the classes in the order above: 0, -1, 1, -1, 0, 0, 0, -1, 2, 0, 2, 2, 2, 6, 14 (degree 14)` |
+| 48354 | `0x8A65` | `a0fe4732` | `Row` | `Character chi**(5 1 1) of S_7` | `values on the classes in the order above: 1, 0, 0, 0, 1, -1, 1, 0, -1, -1, 3, -3, -1, 5, 15 (degree 15)` |
+| 48355 | `0x8A66` | `261e2876` | `Row` | `Character chi**(4 3) of S_7` | `values on the classes in the order above: 0, 0, -1, -1, 1, 0, -2, 2, -1, 1, -1, 0, 2, 4, 14 (degree 14)` |
+| 48356 | `0x8A67` | `9254507e` | `Row` | `Character chi**(4 2 1) of S_7` | `values on the classes in the order above: 0, 1, 0, 0, -1, 1, -1, -1, -1, -1, -1, 1, -1, 5, 35 (degree 35)` |
+| 48357 | `0x8A68` | `1d84e69e` | `Row` | `Character chi**(4 1 1 1) of S_7` | `values on the classes in the order above: -1, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 0, -4, 0, 20 (degree 20)` |
+| 48358 | `0x8A69` | `829adca6` | `Row` | `Character chi**(3 3 1) of S_7` | `values on the classes in the order above: 0, 0, 1, 1, -1, -1, -1, 0, 1, 1, -3, -3, 1, 1, 21 (degree 21)` |
+| 48359 | `0x8A6A` | `cefb5e96` | `Row` | `Character chi**(3 2 2) of S_7` | `values on the classes in the order above: 0, 0, -1, 1, 1, -1, 1, 0, 1, -1, -3, 3, 1, -1, 21 (degree 21)` |
+| 48360 | `0x8A6B` | `606a79ec` | `Row` | `Character chi**(3 2 1 1) of S_7` | `values on the classes in the order above: 0, -1, 0, 0, 1, 1, 1, -1, -1, 1, -1, -1, -1, -5, 35 (degree 35)` |
+| 48361 | `0x8A6C` | `6c27c54a` | `Row` | `Character chi**(3 1 1 1 1) of S_7` | `values on the classes in the order above: 1, 0, 0, 0, -1, -1, -1, 0, -1, 1, 3, 3, -1, -5, 15 (degree 15)` |
+| 48362 | `0x8A6D` | `b1c5bf62` | `Row` | `Character chi**(2 2 2 1) of S_7` | `values on the classes in the order above: 0, 0, 1, -1, -1, 0, 2, 2, -1, -1, -1, 0, 2, -4, 14 (degree 14)` |
+| 48363 | `0x8A6E` | `302d015a` | `Row` | `Character chi**(2 2 1 1 1) of S_7` | `values on the classes in the order above: 0, 1, -1, -1, 0, 0, 0, -1, 2, 0, 2, -2, 2, -6, 14 (degree 14)` |
+| 48364 | `0x8A6F` | `ad73db92` | `Row` | `Character chi**(2 1 1 1 1 1) of S_7` | `values on the classes in the order above: -1, 0, 1, 1, 1, 0, -2, 0, -1, -1, 3, 0, 2, -4, 6 (degree 6)` |
+| 48365 | `0x8A70` | `0a790f32` | `Row` | `Character chi**(1 1 1 1 1 1 1) of S_7` | `values on the classes in the order above: 1, -1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1 (degree 1)` |
+
+
+#### P528.C04 Kostka numbers, q-hook formula and shifted tableaux (machine-checked)  (leaves 48366..48371, 6 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48366 | `0x8A71` | `fddd9524` | `Row` | `Kostka numbers K_(lambda,mu) for n = 4` | `columns mu = (4), (3,1), (2,2), (2,1,1), (1,1,1,1): lambda = (4): 1,1,1,1,1; lambda = (3 1): 0,1,1,2,3; lambda = (2 2): 0,0,1,1,2; lambda = (2 1 1): 0,0,0,1,3; lambda = (1 1 1 1): 0,0,0,0,1 (K_(lambda,1**n) = f**lambda; triangular in dominance order)` |
+| 48367 | `0x8A72` | `fedd96b7` | `Row` | `Kostka numbers K_(lambda,mu) for n = 5` | `columns mu = (5), (4,1), (3,2), (3,1,1), (2,2,1), (2,1,1,1), (1,1,1,1,1): lambda = (5): 1,1,1,1,1,1,1; lambda = (4 1): 0,1,1,2,2,3,4; lambda = (3 2): 0,0,1,1,2,3,5; lambda = (3 1 1): 0,0,0,1,1,3,6; lambda = (2 2 1): 0,0,0,0,1,2,5; lambda = (2 1 1 1): 0,0,0,0,0,1,4; lambda = (1 1 1 1 1): 0,0,0,0,0,0,1 (unitriangular: K_(lambda,lambda) = 1, K_(lambda,mu) = 0 unless lambda dominates mu)` |
+| 48368 | `0x8A73` | `7e5c50c7` | `Row` | `q-hook length formula (Stanley)` | `sum over standard Young tableaux T of shape lambda of q**maj(T) = q**n(lambda) [n]_q!/prod_(cells) [h(c)]_q with n(lambda) = sum (i-1) lambda_i and maj = sum of i with i+1 in a lower row; verified at q = 2,3,5 for shapes (3,2,1), (3,3), (4,2), (4,2,1), (3,2,2)` |
+| 48369 | `0x8A74` | `4bed944f` | `Row` | `Shifted standard tableaux (Schur)` | `for a strict partition lambda of n, g**lambda = n!/(prod_i lambda_i!) prod_(i<j) (lambda_i - lambda_j)/(lambda_i + lambda_j); verified against exhaustive counting for all strict partitions of n <= 10` |
+| 48370 | `0x8A75` | `99169a47` | `Row` | `Shifted staircase counts` | `g of the strict staircase (k, k-1, ..., 1) for k = 1..4: 1, 1, 2, 12 (counting shifted standard tableaux)` |
+| 48371 | `0x8A76` | `fa0969c6` | `Row` | `Shifted Young tableaux identity` | `sum over strict partitions lambda of n of 2**(n - l(lambda)) (g**lambda)**2 = n! (Schur Q-function analogue of sum f**2 = n!; verified n <= 10)` |
+
+
+#### P528.C05 Random graph and percolation numerics (checked by fixed-point iteration)  (leaves 48372..48375, 4 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48372 | `0x8A77` | `3c7f42b9` | `Row` | `Giant component size in G(n,c/n)` | `for c > 1 the giant component has a fraction beta of the vertices, beta = 1 - e**(-c beta) (positive root): beta(1.5) = 0.5828116, beta(2) = 0.7968121, beta(3) = 0.9404798, beta(4) = 0.9801726; 1 - beta is the extinction probability of the Poisson(c) branching process (fixed-point iteration)` |
+| 48373 | `0x8A78` | `7838997b` | `Row` | `Critical window of G(n,p)` | `p = 1/n + lambda n**(-4/3): the largest component has order n**(2/3) (Bollobas, Luczak); for p = c/n with c < 1 the largest component has (1/alpha)(ln n - (5/2) ln ln n) vertices, alpha = c - 1 - ln c` |
+| 48374 | `0x8A79` | `1a15ee28` | `Row` | `Bond percolation thresholds` | `square lattice Z**2: p_c = 1/2 (Kesten 1980); triangular lattice p_c = 2 sin(pi/18) = 0.3472963553; honeycomb lattice p_c = 1 - 2 sin(pi/18) = 0.6527036447 (Sykes-Essam); Bethe lattice of degree d: 1/(d-1)` |
+| 48375 | `0x8A7A` | `7a9bd23b` | `Row` | `Diameter and k-connectivity thresholds of G(n,p)` | `diameter 2 at p = sqrt(2 ln n/n) (Bollobas); minimum degree k and k-connectivity coincide at p = (ln n + (k-1) ln ln n + omega(n))/n; perfect matching and Hamilton cycle at p = (ln n + ln ln n + omega(n))/n` |
+
+
+### Part P529 — Elliptic curves of small conductor: torsion, rank and isogeny statistics and named curves  (leaves 48376..48415)
+
+
+#### P529.C01 Torsion, rank and isogeny statistics of the curves in Cremona's tables (conductor < 10000; 64687 curves in 38042 isogeny classes; torsion structures recomputed from the data)  (leaves 48376..48396, 21 leaves)
+
+| ord | pid | key | kind | expression | Data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Mazur's fifteen torsion groups: smallest conductor and a curve realising it** | |
+| 48376 | `0x6D79` | `55eac3ce` | `Row` | `Smallest conductor with E(Q)_tors = Z/1` | `N = 11, curve 11a2 with a-invariants [0,-1,1,-7820,-263580] (rank 0)` |
+| 48377 | `0x6D7A` | `54eac23b` | `Row` | `Smallest conductor with E(Q)_tors = Z/2` | `N = 14, curve 14a3 with a-invariants [1,0,1,-171,-874] (rank 0)` |
+| 48378 | `0x6D7B` | `53eac0a8` | `Row` | `Smallest conductor with E(Q)_tors = Z/3` | `N = 19, curve 19a1 with a-invariants [0,1,1,-9,-15] (rank 0)` |
+| 48379 | `0x6D7C` | `5aeacbad` | `Row` | `Smallest conductor with E(Q)_tors = Z/4` | `N = 15, curve 15a7 with a-invariants [1,1,1,-80,242] (rank 0)` |
+| 48380 | `0x6D7D` | `59eaca1a` | `Row` | `Smallest conductor with E(Q)_tors = Z/5` | `N = 11, curve 11a1 with a-invariants [0,-1,1,-10,-20] (rank 0)` |
+| 48381 | `0x6D7E` | `58eac887` | `Row` | `Smallest conductor with E(Q)_tors = Z/6` | `N = 14, curve 14a1 with a-invariants [1,0,1,4,-6] (rank 0)` |
+| 48382 | `0x6D7F` | `57eac6f4` | `Row` | `Smallest conductor with E(Q)_tors = Z/7` | `N = 26, curve 26b1 with a-invariants [1,-1,1,-3,3] (rank 0)` |
+| 48383 | `0x6D80` | `4eeab8c9` | `Row` | `Smallest conductor with E(Q)_tors = Z/8` | `N = 15, curve 15a4 with a-invariants [1,1,1,35,-28] (rank 0)` |
+| 48384 | `0x6D81` | `4deab736` | `Row` | `Smallest conductor with E(Q)_tors = Z/9` | `N = 54, curve 54b3 with a-invariants [1,-1,1,-14,29] (rank 0)` |
+| 48385 | `0x6D82` | `3e9288da` | `Row` | `Smallest conductor with E(Q)_tors = Z/10` | `N = 66, curve 66c1 with a-invariants [1,0,0,-45,81] (rank 0)` |
+| 48386 | `0x6D83` | `3c9285b4` | `Row` | `Smallest conductor with E(Q)_tors = Z/12` | `N = 90, curve 90c3 with a-invariants [1,-1,1,-122,1721] (rank 0)` |
+| 48387 | `0x6D84` | `17b14e90` | `Row` | `Smallest conductor with E(Q)_tors = Z/2 x Z/2` | `N = 15, curve 15a2 with a-invariants [1,1,1,-135,-660] (rank 0)` |
+| 48388 | `0x6D85` | `1db15802` | `Row` | `Smallest conductor with E(Q)_tors = Z/2 x Z/4` | `N = 15, curve 15a1 with a-invariants [1,1,1,-10,-10] (rank 0)` |
+| 48389 | `0x6D86` | `1bb154dc` | `Row` | `Smallest conductor with E(Q)_tors = Z/2 x Z/6` | `N = 30, curve 30a2 with a-invariants [1,0,1,-19,26] (rank 0)` |
+| 48390 | `0x6D87` | `21b15e4e` | `Row` | `Smallest conductor with E(Q)_tors = Z/2 x Z/8` | `N = 210, curve 210e2 with a-invariants [1,0,0,-1070,7812] (rank 0)` |
+| | | | | **Rank and positive-rank torsion** | |
+| 48391 | `0x6D88` | `03d24525` | `Row` | `Smallest conductors by rank` | `rank 0: N = 11 (11a1); rank 1: N = 37 (37a1); rank 2: N = 389 (389a1); rank 3: N = 5077 (5077a1, only curve of rank 3 with N < 10000); rank 4: N = 234446 (not in this range)` |
+| 48392 | `0x6D89` | `ab0123c2` | `Row` | `Rank distribution below conductor 10000` | `rank 0: 30427, rank 1: 31871, rank 2: 2388, rank 3: 1 curves` |
+| 48393 | `0x6D8A` | `229fbd5b` | `Row` | `Smallest conductor of a positive-rank curve with torsion of order n` | `n = 2: 65a1, n = 3: 91b1, n = 4: 117a1, n = 5: 123a1, n = 6: 130a1, n = 7: 574i1, n = 8: 336e4, n = 9: 1482l1, n = 10: 6270r1, n = 12: 2310g2 (order 5: 123a1, order 7: 574i1 ...; computed from the tables)` |
+| 48394 | `0x6D8B` | `0742e229` | `Row` | `Isogeny class sizes` | `number of isogeny classes 38042; sizes 1: 21085, 2: 12526, 3: 474, 4: 3431, 6: 402, 8: 124 (class size: count); sizes 1,2,3,4,6,8 only occur (Kenku); 15a, 30a, 45a are the smallest classes of 8 curves` |
+| 48395 | `0x6D8C` | `58acbb16` | `Row` | `Torsion order histogram below conductor 10000` | `order 1: 27319, order 2: 28379, order 3: 2375, order 4: 5529, order 5: 142, order 6: 666, order 7: 17, order 8: 215, order 9: 6, order 10: 10, order 12: 28, order 16: 1 (only orders allowed by Mazur occur; the single curve with torsion Z/2 x Z/8 is 210e2)` |
+| 48396 | `0x6D8D` | `fa09fc58` | `Row` | `Conductors with many curves` | `most curves per conductor below 10000: N = 6720 with 280 curves, N = 4800 with 192, N = 8400 with 186` |
+
+
+#### P529.C02 Named elliptic curves with minimal model, discriminant, j-invariant, rank, torsion and a_p (a_p = p + 1 - #E(F_p) computed by point counting, Hasse bound and torsion divisibility checked)  (leaves 48397..48415, 19 leaves)
+
+| ord | pid | key | kind | expression | Data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48397 | `0x6D8E` | `d4ebc960` | `Row` | `Curve 11a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,-1,1,-10,-20]; conductor 11; Delta = -11**5; j = -122023936/161051; rank 0; torsion Z/5; a_2 = -2, a_3 = -1, a_5 = 1, a_7 = -2, a_11 = 1, a_13 = 4` |
+| 48398 | `0x6D8F` | `8cf52493` | `Row` | `Curve 14a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,0,1,4,-6]; conductor 14; Delta = -2**6 7**3; j = 9938375/21952; rank 0; torsion Z/6; a_2 = -1, a_3 = -2, a_5 = 0, a_7 = 1, a_11 = 0, a_13 = -4` |
+| 48399 | `0x6D90` | `38b22f94` | `Row` | `Curve 15a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,1,1,-10,-10]; conductor 15; Delta = 3**4 5**4; j = 111284641/50625; rank 0; torsion Z/2 x Z/4; a_2 = -1, a_3 = -1, a_5 = 1, a_7 = 0, a_11 = -4, a_13 = -2` |
+| 48400 | `0x6D91` | `5b83959e` | `Row` | `Curve 17a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,-1,1,-1,-14]; conductor 17; Delta = -17**4; j = -35937/83521; rank 0; torsion Z/4; a_2 = -1, a_3 = 0, a_5 = -2, a_7 = 4, a_11 = 0, a_13 = -2` |
+| 48401 | `0x6D92` | `7e54fba8` | `Row` | `Curve 19a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,1,1,-9,-15]; conductor 19; Delta = -19**3; j = -89915392/6859; rank 0; torsion Z/3; a_2 = 0, a_3 = -2, a_5 = 3, a_7 = -1, a_11 = 3, a_13 = -4` |
+| 48402 | `0x6D93` | `c914e6dc` | `Row` | `Curve 20a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,1,0,4,4]; conductor 20; Delta = -2**8 5**2; j = 21296/25; rank 0; torsion Z/6; a_2 = 0, a_3 = -2, a_5 = -1, a_7 = 2, a_11 = 0, a_13 = 2` |
+| 48403 | `0x6D94` | `bdf6a87b` | `Row` | `Curve 21a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,0,0,-4,-1]; conductor 21; Delta = 3**4 7**2; j = 7189057/3969; rank 0; torsion Z/2 x Z/4; a_2 = -1, a_3 = 1, a_5 = -2, a_7 = -1, a_11 = 4, a_13 = -2` |
+| 48404 | `0x6D95` | `a8bde9d2` | `Row` | `Curve 26a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,0,1,-5,-8]; conductor 26; Delta = -2**3 13**3; j = -10218313/17576; rank 0; torsion Z/3; a_2 = -1, a_3 = 1, a_5 = -3, a_7 = -1, a_11 = 6, a_13 = 1` |
+| 48405 | `0x6D96` | `9d9fab71` | `Row` | `Curve 27a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,0,1,0,-7]; conductor 27; Delta = -3**9; j = 0; rank 0; torsion Z/3; a_2 = 0, a_3 = 0, a_5 = 0, a_7 = -1, a_11 = 0, a_13 = 5` |
+| 48406 | `0x6D97` | `65bf7061` | `Row` | `Curve 30a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,0,1,1,2]; conductor 30; Delta = -2**4 3**3 5; j = 357911/2160; rank 0; torsion Z/6; a_2 = -1, a_3 = 1, a_5 = -1, a_7 = -4, a_11 = 0, a_13 = 2` |
+| 48407 | `0x6D98` | `45687357` | `Row` | `Curve 32a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,0,0,4,0]; conductor 32; Delta = -2**12; j = 1728; rank 0; torsion Z/4; a_2 = 0, a_3 = 0, a_5 = -2, a_7 = 0, a_11 = 0, a_13 = 6` |
+| 48408 | `0x6D99` | `24457977` | `Row` | `Curve 37b1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,1,1,-23,-50]; conductor 37; Delta = 37**3; j = 1404928000/50653; rank 0; torsion Z/3; a_2 = 0, a_3 = 1, a_5 = 0, a_7 = -1, a_11 = 3, a_13 = -4` |
+| 48409 | `0x6D9A` | `11dbd3eb` | `Row` | `Curve 43a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,1,1,0,0]; conductor 43; Delta = -43; j = -4096/43; rank 1; torsion Z/1; a_2 = -2, a_3 = -2, a_5 = -4, a_7 = 0, a_11 = 3, a_13 = -5` |
+| 48410 | `0x6D9B` | `15303206` | `Row` | `Curve 53a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,-1,1,0,0]; conductor 53; Delta = -53; j = 3375/53; rank 1; torsion Z/1; a_2 = -1, a_3 = -3, a_5 = 0, a_7 = -4, a_11 = 0, a_13 = -3` |
+| 48411 | `0x6D9C` | `d207cef2` | `Row` | `Curve 57a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [0,-1,1,-2,2]; conductor 57; Delta = -3**2 19; j = -1404928/171; rank 1; torsion Z/1; a_2 = -2, a_3 = -1, a_5 = -3, a_7 = -5, a_11 = 1, a_13 = 2` |
+| 48412 | `0x6D9D` | `4051c453` | `Row` | `Curve 58a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,-1,0,-1,1]; conductor 58; Delta = -2**2 29; j = -185193/116; rank 1; torsion Z/1; a_2 = -1, a_3 = -3, a_5 = -3, a_7 = -2, a_11 = -1, a_13 = 3` |
+| 48413 | `0x6D9E` | `5e5896e4` | `Row` | `Curve 433a1` | `y**2 + a1 x y + a3 y = x**3 + a2 x**2 + a4 x + a6 with [a1,a2,a3,a4,a6] = [1,0,0,0,1]; conductor 433; Delta = -433; j = -1/433; rank 2; torsion Z/1; a_2 = -1, a_3 = -2, a_5 = -4, a_7 = -3, a_11 = -4, a_13 = -5` |
+| 48414 | `0x6D9F` | `3240241b` | `Row` | `Prime conductor and discriminant` | `for the prime-conductor curves above the minimal discriminant is +-N**k: 11a1: -11**5, 19a1: -19**3, 37b1: 37**3, 37a1: 37, 43a1: -43, 53a1: -53, 389a1: 389, 433a1: -433, 5077a1: 5077 (semistable curves)` |
+| 48415 | `0x6DA0` | `55ebefc6` | `Row` | `Isogeny class 11a` | `curves 11a1, 11a2, 11a3 have the same a_p (a_2 = -2, a_3 = -1, a_5 = 1, a_7 = -2, a_11 = 1, a_13 = 4); torsion Z/5, trivial, Z/5; discriminants -11**5, -11, -11; the 5-isogeny graph is the path 11a3 - 11a1 - 11a2 (11a1 = X_0(11), 11a3 = X_1(11))` |
+
+
+### Part P530 — Class numbers, fundamental units and small number fields: complete tables, discriminants and splitting (machine-checked)  (leaves 48416..48442)
+
+
+#### P530.C01 Class numbers of quadratic fields (all fundamental discriminants enumerated by reduced forms and by the sine-product formula)  (leaves 48416..48434, 19 leaves)
+
+| ord | pid | key | kind | expression | Data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Imaginary quadratic fields** | |
+| 48416 | `0x6DA1` | `6483d2ea` | `Row` | `Number of imaginary quadratic fields with class number h` | `h = 1..10: 9, 18, 16, 54, 25, 51, 31, 131, 34, 87 (all fundamental discriminants -14000 <= D < 0 enumerated; Watkins 2004: complete up to h = 100)` |
+| 48417 | `0x6DA2` | `07d63c4e` | `Row` | `Largest \|D\| with class number h` | `h = 1..10: 163, 427, 907, 1555, 2683, 3763, 5923, 6307, 10627, 13843 (Watkins; reproduced by enumeration)` |
+| 48418 | `0x6DA3` | `715036be` | `Row` | `Imaginary quadratic fields of class number 3` | `D = -23, -31, -59, -83, -107, -139, -211, -283, -307, -331, -379, -499, -547, -643, -883, -907 (16 fields)` |
+| 48419 | `0x6DA4` | `5ddc9c78` | `Row` | `Imaginary quadratic fields of class number 4, smallest` | `D = -39, -55, -56, -68, -84, -120, -132, -136, -155, -168, -184, -195,... (54 fields in all; largest -1555)` |
+| 48420 | `0x6DA5` | `735039e4` | `Row` | `Imaginary quadratic fields of class number 5` | `D = -47, -79, -103, -127, -131, -179, -227, -347, -443, -523, -571, -619, -683, -691, -739, -787, -947, -1051, -1123, -1723, -1747, -1867, -2203, -2347, -2683 (25 fields; largest -2683)` |
+| | | | | **Real quadratic fields** | |
+| 48421 | `0x6DA6` | `0f9f65ee` | `Row` | `Dirichlet class number formula via sines` | `for a real quadratic field of discriminant D with Kronecker character chi_D: h R = -(1/2) sum_(b=1..D-1) chi_D(b) ln sin(pi b/D), R = ln epsilon; yields an integer h for every d < 400 (verified)` |
+| 48422 | `0x6DA7` | `5ab99dc6` | `Row` | `Real quadratic fields Q(sqrt d), d < 200, with class number > 1` | `53 fields: 10, 15, 26, 30, 34, 35, 39, 42, 51, 55, 58, 65, 66, 70, 74, 78, 79, 82, 85, 87, 91, 95, 102, 105, 106, 110, 111, 114, 115, 119, 122, 123, 130, 138, 142, 143, 145, 146, 154, 155, 159, 165, 170, 174, 178, 182, 183, 185, 186, 187, 190, 194, 195 (h = 2 except h(79) = h(142) = 3, h(82) = h(130) = h(145) = h(170) = h(195) = 4)` |
+| 48423 | `0x6DA8` | `2d9a5edf` | `Row` | `Real quadratic fields of class number 3, 4, 5 (d < 400)` | `h = 3: d = 79, 142, 223, 229, 254, 257, 321, 326, 359; h = 4: d = 82, 130, 145, 170, 195, 210, 219, 231, 255, 274, 290, 291, 322, 323, 330, 370, 390; h = 5: d = none` |
+| 48424 | `0x6DA9` | `ae7ef465` | `Row` | `Gauss conjecture, prime discriminants` | `among the 37 primes p = 1 mod 4 below 400, 35 give class number 1; the exceptions are p = 229 and 257 (h = 3); the Cohen-Lenstra prediction for the proportion of class number 1 is 0.7544 (heuristic)` |
+| 48425 | `0x6DAA` | `9664da72` | `Row` | `Fundamental unit and class number of Q(sqrt(19))` | `epsilon = 170 + 39 sqrt(19), N(epsilon) = 1, regulator ln(epsilon) = 5.828937, class number h = 1, discriminant 76` |
+| 48426 | `0x6DAB` | `8b6568c9` | `Row` | `Fundamental unit and class number of Q(sqrt(29))` | `epsilon = (5 + 1 sqrt(29))/2, N(epsilon) = -1, regulator ln(epsilon) = 1.647231, class number h = 1, discriminant 29` |
+| 48427 | `0x6DAC` | `188eff6e` | `Row` | `Fundamental unit and class number of Q(sqrt(46))` | `epsilon = 24335 + 3588 sqrt(46), N(epsilon) = 1, regulator ln(epsilon) = 10.792818, class number h = 1, discriminant 184` |
+| 48428 | `0x6DAD` | `ea40502c` | `Row` | `Fundamental unit and class number of Q(sqrt(53))` | `epsilon = (7 + 1 sqrt(53))/2, N(epsilon) = -1, regulator ln(epsilon) = 1.965720, class number h = 1, discriminant 53` |
+| 48429 | `0x6DAE` | `0862b82d` | `Row` | `Fundamental unit and class number of Q(sqrt(58))` | `epsilon = 99 + 13 sqrt(58), N(epsilon) = -1, regulator ln(epsilon) = 5.288293, class number h = 2, discriminant 232` |
+| 48430 | `0x6DAF` | `c8f72e7f` | `Row` | `Fundamental unit and class number of Q(sqrt(67))` | `epsilon = 48842 + 5967 sqrt(67), N(epsilon) = 1, regulator ln(epsilon) = 11.489493, class number h = 1, discriminant 268` |
+| 48431 | `0x6DB0` | `214f0e1e` | `Row` | `Fundamental unit and class number of Q(sqrt(73))` | `epsilon = (2136 + 250 sqrt(73))/2, N(epsilon) = -1, regulator ln(epsilon) = 7.666690, class number h = 1, discriminant 73` |
+| 48432 | `0x6DB1` | `17714a9c` | `Row` | `Fundamental unit and class number of Q(sqrt(97))` | `epsilon = (11208 + 1138 sqrt(97))/2, N(epsilon) = -1, regulator ln(epsilon) = 9.324383, class number h = 1, discriminant 97` |
+| 48433 | `0x6DB2` | `0fb1fe3b` | `Row` | `Fundamental unit and class number of Q(sqrt(139))` | `epsilon = 77563250 + 6578829 sqrt(139), N(epsilon) = 1, regulator ln(epsilon) = 18.859751, class number h = 1, discriminant 556` |
+| 48434 | `0x6DB3` | `2d588891` | `Row` | `Fundamental unit and class number of Q(sqrt(199))` | `epsilon = 16266196520 + 1153080099 sqrt(199), N(epsilon) = 1, regulator ln(epsilon) = 24.205502, class number h = 1, discriminant 796` |
+
+
+#### P530.C02 Small-degree number fields with discriminants, signatures and splitting of primes (polynomial discriminants computed by resultants)  (leaves 48435..48442, 8 leaves)
+
+| ord | pid | key | kind | expression | Data |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48435 | `0x6DB4` | `979ec016` | `Row` | `Totally real cubic fields of small discriminant` | `x**3 - 3x + 1: d = 81 (Q(zeta_9)^+, cyclic); x**3 - x**2 - 3x + 1: d = 148; x**3 - 4x - 1: d = 229 (prime, so Z[alpha] is the full ring of integers); 49 (x**3 - x**2 - 2x + 1) is the smallest; all three have 3 real roots (verified by sign changes)` |
+| 48436 | `0x6DB5` | `dcae9232` | `Row` | `Quartic fields: smallest discriminants` | `x**4 - x**3 - x**2 + x + 1: d = 117 = 9 * 13 (totally complex, no real roots); x**4 - x**3 - 3 x**2 + x + 1: d = 725 = 5**2 * 29 (totally real, 4 real roots); x**4 - x - 1: d = -283 (signature (2,1), prime discriminant); computed by resultant` |
+| 48437 | `0x6DB6` | `6382b9d4` | `Row` | `Quintic x**5 - x - 1` | `discriminant 2869 = 19 * 151 (squarefree so Z[alpha] is maximal), Galois group S_5, one real root` |
+| 48438 | `0x6DB7` | `5fe3babc` | `Row` | `Minimal absolute discriminants by degree` | `n = 2..7: 3, 23, 117, 1609, 9747, 184607; totally real: n = 2..7: 5, 49, 725, 14641, 300125, 20134393 (Odlyzko-Poitou tables; not recomputed)` |
+| 48439 | `0x6DB8` | `23cb021d` | `Row` | `Pure cubic fields Q(m**(1/3)), m squarefree, m != 1` | `discriminant -27 m**2 if m != +-1 mod 9, and -3 m**2 if m = +-1 mod 9; the element (1 + e t + t**2)/3 with t**3 = m and e = +-1 (m = +-1 mod 9) is an algebraic integer (checked on m = 10, 17, 19, 26, 28, 35; for m = 2,3,5,6,7,11 it is not); examples d(Q(2**(1/3))) = -108, d(Q(3**(1/3))) = -243, d(Q(10**(1/3))) = -300` |
+| 48440 | `0x6DB9` | `4f2cd7d1` | `Row` | `Splitting of p in Q(2**(1/3)) (Galois closure S_3)` | `p = 2, 3 ramified; p = 2 mod 3 factors as a linear times an irreducible quadratic (x**3 - 2 has exactly one root mod p; p = 5, 11, 17, 23, 29, 41, 47, 53, ...); p = 1 mod 3 splits completely iff 2 is a cube mod p iff p = x**2 + 27 y**2, else x**3 - 2 stays irreducible` |
+| 48441 | `0x6DBA` | `dba302b0` | `Row` | `Primes splitting completely in Q(2**(1/3), zeta_3)` | `p = 31, 43, 109, 127, 157, 223, 229, 277, 283, 307, 397, ... (all p < 400 checked; density 1/6 by Chebotarev)` |
+| 48442 | `0x6DBB` | `28c011b7` | `Row` | `Primes with x**3 - 2 irreducible mod p` | `p = 7, 13, 19, 37, 61, 67, 73, 79, 97, 103, 139, 151, ... (p = 1 mod 3 with 2 not a cube; density 1/3)` |
+
+
+### Part P531 — Computed prime statistics to 2*10**8: record gaps, constellation counts against Hardy-Littlewood, residue-class counts, almost primes, smooth numbers, lattice-circle counts and Euler-product constants  (leaves 48443..48472)
+
+
+#### P531.C01 Prime gaps, constellations and residue classes (sieve of Eratosthenes to 2*10**8, pi(2*10**8) = 11078937)  (leaves 48443..48456, 14 leaves)
+
+| ord | pid | key | kind | expression | Value |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Maximal prime gaps** | |
+| 48443 | `0x6DBC` | `a4f60365` | `Row` | `Records among gaps up to 2*10**8` | `record gaps (gap: starting prime): 1: 2; 2: 3; 4: 7; 6: 23; 8: 89; 14: 113; 18: 523; 20: 887; 22: 1129; 34: 1327; 36: 9551; 44: 15683; 52: 19609; 72: 31397; 86: 155921; 96: 360653; 112: 370261; 114: 492113; 118: 1349533; 132: 1357201; 148: 2010733; 154: 4652353; 180: 17051707; 210: 20831323; 220: 47326693; 222: 122164747; 234: 189695659; 248: 191912783` |
+| | | | | **Hardy-Littlewood prime constellations at x = 10**8 (count, singular series C, prediction C * integral_2^x dt/ln(t)**k)** | |
+| 48444 | `0x6DBD` | `992c9bcc` | `Row` | `Twin primes: count and Hardy-Littlewood prediction` | `count up to 10**8 = 440312; singular series C = 1.320324; predicted 440368 (ratio 0.9999)` |
+| 48445 | `0x6DBE` | `e1f16861` | `Row` | `Cousin primes: count and Hardy-Littlewood prediction` | `count up to 10**8 = 440258; singular series C = 1.320324; predicted 440368 (ratio 0.9998)` |
+| 48446 | `0x6DBF` | `5fbdc1f1` | `Row` | `Sexy primes (p, p+6) with both prime: count and Hardy-Littlewood prediction` | `count up to 10**8 = 879908; singular series C = 2.640647; predicted 880736 (ratio 0.9991)` |
+| 48447 | `0x6DC0` | `51417cc5` | `Row` | `Prime triplets (p, p+2, p+6): count and Hardy-Littlewood prediction` | `count up to 10**8 = 55600; singular series C = 2.858249; predicted 55491 (ratio 1.0020)` |
+| 48448 | `0x6DC1` | `63e08429` | `Row` | `Prime quadruplets: count and Hardy-Littlewood prediction` | `count up to 10**8 = 4768; singular series C = 4.151182; predicted 4735 (ratio 1.0070)` |
+| 48449 | `0x6DC2` | `518ccb43` | `Row` | `Prime quintuplets (p, p+2, p+6, p+8, p+12): count and Hardy-Littlewood prediction` | `count up to 10**8 = 697; singular series C = 10.131798; predicted 711 (ratio 0.9803)` |
+| 48450 | `0x6DC3` | `caabfba1` | `Row` | `Constants of the constellation conjecture` | `C_2 = prod_(p>2) (1 - 1/(p-1)**2) = 0.660162; twin and cousin primes both have C = 2 C_2 = 1.320324; sexy primes C = 4 C_2 = 2.640647; (p,p+2,p+6) 2.858249; (p,p+2,p+6,p+8) 4.151181; (p,p+2,p+6,p+8,p+12) 10.131798 (products over p < 2*10**6)` |
+| | | | | **Residue classes** | |
+| 48451 | `0x6DC4` | `8e2ba5c1` | `Row` | `Chebyshev bias mod 4` | `pi(x;4,1) first exceeds pi(x;4,3) at x = 26861 (Leech 1957), the lead of 3 mod 4 over 1 mod 4 occurs at all earlier x; ties pi(x;4,1) = pi(x;4,3) at primes 5, 17, 41, 461, 26833 ...; pi(10**7;4,1) = 332180, pi(10**7;4,3) = 332398` |
+| 48452 | `0x6DC5` | `008afc2e` | `Row` | `Primes up to 10**7 by residue class mod 3` | `a = 1: 332194, a = 2: 332384 (equidistribution: pi(x;q,a) ~ pi(x)/phi(q) with 664579 primes in all)` |
+| 48453 | `0x6DC6` | `028aff54` | `Row` | `Primes up to 10**7 by residue class mod 5` | `a = 1: 166104, a = 2: 166212, a = 3: 166230, a = 4: 166032 (equidistribution: pi(x;q,a) ~ pi(x)/phi(q) with 664579 primes in all)` |
+| 48454 | `0x6DC7` | `f78aee03` | `Row` | `Primes up to 10**7 by residue class mod 8` | `a = 1: 165976, a = 3: 166161, a = 5: 166204, a = 7: 166237 (equidistribution: pi(x;q,a) ~ pi(x)/phi(q) with 664579 primes in all)` |
+| 48455 | `0x6DC8` | `eec6564e` | `Row` | `Primes up to 10**7 by residue class mod 12` | `a = 1: 166011, a = 5: 166169, a = 7: 166183, a = 11: 166214 (equidistribution: pi(x;q,a) ~ pi(x)/phi(q) with 664579 primes in all)` |
+| 48456 | `0x6DC9` | `78dbdd08` | `Row` | `Primes up to 10**7 by residue class mod 7 and mod 10` | `mod 7: a = 1: 110653, a = 2: 110771, a = 3: 110815, a = 4: 110776, a = 5: 110787, a = 6: 110776; mod 10: a = 1: 166104, a = 3: 166230, a = 7: 166211, a = 9: 166032` |
+
+
+#### P531.C02 Almost primes, smooth numbers and lattice points of the circle (exact counts)  (leaves 48457..48465, 9 leaves)
+
+| ord | pid | key | kind | expression | Value |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48457 | `0x6DCA` | `60e274a6` | `Row` | `Counts of n <= 10**6 with Omega(n) = k` | `k = 1..7: 78498, 210035, 250853, 198062, 124465, 68963, 35585 (primes 78498, semiprimes 210035; sum over all k up to 19 is 999999)` |
+| 48458 | `0x6DCB` | `ea0639c9` | `Row` | `Counts of n <= 10**7 with Omega(n) = k` | `k = 1,2,3: 664579, 1904324, 2444359 (primes 664579, semiprimes 1904324, 3-almost primes 2444359)` |
+| 48459 | `0x6DCC` | `7fbf6edd` | `Row` | `Landau asymptotic for k-almost primes versus exact counts` | `pi_k(x) ~ x (ln ln x)**(k-1)/((k-1)! ln x): at x = 10**6 this gives 72382, 190061, 249531 for k = 1, 2, 3 against exact 78498, 210035, 250853 (slow convergence; Sathe-Selberg gives the uniform correction)` |
+| 48460 | `0x6DCD` | `9205535e` | `Row` | `Dickman function values` | `rho(2) = 1 - ln 2 = 0.30685282, rho(3) = 0.04860839, rho(4) = 0.00491093, rho(5) = 3.54725e-4 (delay equation u rho'(u) = -rho(u-1), numerical integration agreeing to 2e-6 with the literature values)` |
+| 48461 | `0x6DCE` | `7001b627` | `Row` | `Smooth numbers Psi(10**7, 10)` | `exact count 2155 of n <= 10**7 with all prime factors <= 10 (u = 7.000); x rho(u) = 8` |
+| 48462 | `0x6DCF` | `dc73f27f` | `Row` | `Smooth numbers Psi(10**7, 100)` | `exact count 269882 of n <= 10**7 with all prime factors <= 100 (u = 3.500); x rho(u) = 162295` |
+| 48463 | `0x6DD0` | `dcbf9927` | `Row` | `Smooth numbers Psi(10**7, 1000)` | `exact count 2028358 of n <= 10**7 with all prime factors <= 1000 (u = 2.333); x rho(u) = 1754701` |
+| 48464 | `0x6DD1` | `0b604b7f` | `Row` | `Smooth numbers Psi(10**7, 10000)` | `exact count 4699661 of n <= 10**7 with all prime factors <= 10000 (u = 1.750); x rho(u) = 4403842` |
+| 48465 | `0x6DD2` | `d1f33cfc` | `Row` | `Lattice points in a circle` | `N(r) = #{(x,y): x**2 + y**2 <= r**2}: r = 1, 2, 3, 5, 10, 100, 1000, 10**4, 10**5 gives 5, 13, 29, 81, 317, 31417, 3141549, 314159053, 31415925457 (exact; N(r) - pi r**2 = O(r**(131/208)) Huxley, conjectured r**(1/2+eps))` |
+
+
+#### P531.C03 Euler-product and prime-sum constants (numerical, products over primes below 2*10**6 with tail error below 10**-6)  (leaves 48466..48472, 7 leaves)
+
+| ord | pid | key | kind | expression | Value and definition |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48466 | `0x6DD3` | `049904d1` | `Row` | `Feller-Tornier constant` | `1/2 + (1/2) prod_p (1 - 2/p**2) = 0.6613170...: density of integers n for which the number of primes p with p**2 dividing n is even (computed 0.6613171; direct count up to 10**7 gives 0.6613)` |
+| 48467 | `0x6DD4` | `3b551a20` | `Row` | `Stephens' constant` | `prod_p (1 - p/(p**3 - 1)) = 0.5759599... (Stephens); computed 0.5759600` |
+| 48468 | `0x6DD5` | `3088dfa3` | `Row` | `Sarnak's constant` | `prod_(p > 2) (1 - (p+2)/p**3) = 0.7236484... (Sarnak); computed 0.7236484` |
+| 48469 | `0x6DD6` | `7e63b79b` | `Row` | `Sum of 1/(p (p-1)) over primes` | `sum_p 1/(p(p-1)) = 0.7731566...; computed 0.7731566` |
+| 48470 | `0x6DD7` | `761d9e2c` | `Row` | `Sum of ln p/(p (p-1)) over primes` | `sum_p ln p/(p(p-1)) = 0.7553661...; computed 0.7553661; Mertens: sum_(p <= x) ln p/p = ln x - gamma - sum_p ln p/(p(p-1)) + o(1) = ln x - 1.33258... + o(1) (checked numerically at x = 2*10**6)` |
+| 48471 | `0x6DD8` | `ac09cc85` | `Row` | `Erdos-Borwein constant` | `E = sum_(n>=1) 1/(2**n - 1) = sum_(n>=1) d(n)/2**n = 1.6066951524152917 (irrational, Erdos 1948)` |
+| 48472 | `0x6DD9` | `c1ad535f` | `Row` | `Niven's constant` | `lim of the average of the largest exponent in the prime factorisation = 1 + sum_(k>=2) (1 - 1/zeta(k)) = 1.7052111401 (computed 1.70521114010)` |
+
+
+### Part P532 — Modular forms: eta-quotient newforms, Gamma_0(N) dimension formulas, theta series, level-N Eisenstein series and the j-function (machine-checked)  (leaves 48473..48491)
+
+
+#### P532.C01 Eta-quotient eigenforms and their q-expansions (Hecke multiplicativity, Hecke recursion at good primes and the Deligne bound verified for n <= 60)  (leaves 48473..48479, 7 leaves)
+
+| ord | pid | key | kind | expression | Q-expansion and properties |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48473 | `0x6DDA` | `bfb5e9ee` | `Row` | `eta(2 tau)**4 eta(4 tau)**4 (weight 4, level 8)` | `q - 4 q**3 - 2 q**5 + 24 q**7 - 11 q**9 - 44 q**11 + 22 q**13 + 8 q**15 + ...; newform of S_4(Gamma_0(8)) (1-dimensional space)` |
+| 48474 | `0x6DDB` | `161c478c` | `Row` | `eta(2 tau)**12 (weight 6, level 4)` | `q - 12 q**3 + 54 q**5 - 88 q**7 - 99 q**9 + 540 q**11 - 418 q**13 - 648 q**15 + ...; newform of S_6(Gamma_0(4)) (1-dimensional space)` |
+| 48475 | `0x6DDC` | `74a1e812` | `Row` | `eta(tau)**8 eta(2 tau)**8 (weight 8, level 2)` | `q - 8 q**2 + 12 q**3 + 64 q**4 - 210 q**5 - 96 q**6 + 1016 q**7 - 512 q**8 - 2043 q**9 + 1680 q**10 + 1092 q**11 + 768 q**12 + 1382 q**13 - 8128 q**14 - 2520 q**15 + 4096 q**16 + ...; newform of S_8(Gamma_0(2)) (1-dimensional space)` |
+| 48476 | `0x6DDD` | `e2abe538` | `Row` | `eta(tau)**6 eta(3 tau)**6 (weight 6, level 3)` | `q - 6 q**2 + 9 q**3 + 4 q**4 + 6 q**5 - 54 q**6 - 40 q**7 + 168 q**8 + 81 q**9 - 36 q**10 - 564 q**11 + 36 q**12 + 638 q**13 + 240 q**14 + 54 q**15 - 1136 q**16 + ...; newform of S_6(Gamma_0(3)) (1-dimensional space)` |
+| 48477 | `0x6DDE` | `f221b2dd` | `Row` | `eta(3 tau)**8 (weight 4, level 9)` | `q - 8 q**4 + 20 q**7 - 70 q**13 + 64 q**16 + ...; newform of S_4(Gamma_0(9)), CM by Q(sqrt(-3))` |
+| 48478 | `0x6DDF` | `6046a6eb` | `Row` | `eta(4 tau)**6 (weight 3, level 16)` | `q - 6 q**5 + 9 q**9 + 10 q**13 + ...; CM newform of S_3(Gamma_0(16), chi_(-4)) with CM by Q(i): a_p = 0 for p = 3 mod 4` |
+| 48479 | `0x6DE0` | `ad3a6df4` | `Row` | `eta(2 tau)**3 eta(6 tau)**3 (weight 3, level 12)` | `q - 3 q**3 + 2 q**7 + 9 q**9 - 22 q**13 + ...; CM newform of S_3(Gamma_0(12), chi_(-3)) with CM by Q(sqrt(-3)): a_p = 0 for p = 2 mod 3` |
+
+
+#### P532.C02 Dimension formulas for Gamma_0(N) and small-level rings (Riemann-Roch, checked against known genera and sl_2(Z) dimensions)  (leaves 48480..48485, 6 leaves)
+
+| ord | pid | key | kind | expression | Formula and values |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48480 | `0x6DE1` | `25a1b5ee` | `Row` | `Invariants of Gamma_0(N)` | `index mu = N prod_(p \| N) (1 + 1/p); elliptic points nu_2 = prod (1 + (-4/p)) (0 if 4 \| N), nu_3 = prod (1 + (-3/p)) (0 if 9 \| N); cusps nu_inf = sum_(d \| N) phi(gcd(d,N/d)); genus g = 1 + mu/12 - nu_2/4 - nu_3/3 - nu_inf/2` |
+| 48481 | `0x6DE2` | `31ab3d59` | `Row` | `Dimension of S_k(Gamma_0(N)), even k >= 4` | `dim S_k = (k-1)(g-1) + floor(k/4) nu_2 + floor(k/3) nu_3 + (k/2 - 1) nu_inf; dim M_k = dim S_k + nu_inf; for k = 2: dim S_2 = g, dim M_2 = g + nu_inf - 1 (N > 1)` |
+| 48482 | `0x6DE3` | `72fe0399` | `Row` | `Genus zero and genus one levels` | `X_0(N) has genus 0 for N = 1..10, 12, 13, 16, 18, 25 and genus 1 for N = 11, 14, 15, 17, 19, 20, 21, 24, 27, 32, 36 (verified from the formula); genus of X_0(389) = 32` |
+| 48483 | `0x6DE4` | `9ff8721e` | `Row` | `Modular forms on Gamma_0(2)` | `ring of even-weight forms is C[E_2^(2), E_4] with weights 2 and 4: sum_k dim M_k(Gamma_0(2)) x**k = 1/((1-x**2)(1-x**4)); dims for k = 2..20: 1, 2, 2, 3, 3, 4, 4, 5, 5, 6` |
+| 48484 | `0x6DE5` | `dd019485` | `Row` | `Modular forms on Gamma_0(3) and Gamma_0(4)` | `dim M_k(Gamma_0(3)) = floor(k/3) + 1 and dim M_k(Gamma_0(4)) = k/2 + 1 for even k >= 2 (ring C[theta**4, F] on Gamma_0(4)); verified k <= 40` |
+| 48485 | `0x6DE6` | `554250fe` | `Row` | `Dimensions of M_k(Gamma_0(N)) and S_k(Gamma_0(N)) for k = 2,4,...,12` | `N = 5: M = 1,3,3,5,5,7, S = 0,1,1,3,3,5; N = 6: M = 3,5,7,9,11,13, S = 0,1,3,5,7,9; N = 7: M = 1,3,5,5,7,9, S = 0,1,3,3,5,7; N = 8: M = 3,5,7,9,11,13, S = 0,1,3,5,7,9; N = 9: M = 3,5,7,9,11,13, S = 0,1,3,5,7,9; N = 11: M = 2,4,6,8,10,12, S = 1,2,4,6,8,10; N = 13: M = 1,5,7,9,11,15, S = 0,3,5,7,9,13; N = 23: M = 3,7,11,15,19,23, S = 2,5,9,13,17,21; N = 37: M = 3,11,17,23,29,37, S = 2,9,15,21,27,35` |
+
+
+#### P532.C03 Theta series, level-N Eisenstein series and the elliptic modular function j (checked by lattice counting and series arithmetic)  (leaves 48486..48491, 6 leaves)
+
+| ord | pid | key | kind | expression | Identity and values |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48486 | `0x6DE7` | `71871a9d` | `Row` | `Theta series of the D_4 lattice` | `D_4 = {x in Z**4 : sum x_i even}; number of vectors of norm 2n is 24 sigma_odd(n) = 24 sum_(d \| n, d odd) d (n >= 1): theta_(D_4) = 1 + 24 sum_(n>=1) sigma_odd(n) q**n = 1, 24, 24, 96, 24, 144, 96, 192, 24, 312, 144, 288, 96 (counted exactly for n <= 12)` |
+| 48487 | `0x6DE8` | `14e3cb8f` | `Row` | `Weight-2 Eisenstein series of level 2` | `E_2^(2)(tau) = (2 E_2(2 tau) - E_2(tau)) = 1 + 24 sum_(n>=1) (sigma(n) - 2 sigma(n/2)) q**n = 1 + 24 sum sigma_odd(n) q**n, the generator of weight 2 on Gamma_0(2); equals theta_(D_4)` |
+| 48488 | `0x6DE9` | `13e3c9fc` | `Row` | `Weight-2 Eisenstein series of level 3` | `(3 E_2(3 tau) - E_2(tau))/2 = 1 + 12 sum_(n>=1) (sigma(n) - 3 sigma(n/3)) q**n (verified to n = 20)` |
+| 48489 | `0x6DEA` | `12e3c869` | `Row` | `Weight-2 Eisenstein series of level 4` | `(4 E_2(4 tau) - E_2(tau))/3 = 1 + 8 sum_(n>=1) (sigma(n) - 4 sigma(n/4)) q**n = theta(tau)**4 (Jacobi four-square theorem; verified to n = 20)` |
+| 48490 | `0x6DEB` | `6c5cf550` | `Row` | `Coefficients of the j-function` | `j(tau) = E_4**3/Delta = q**(-1) + 744 + 196884 q + 21493760 q**2 + 864299970 q**3 + 20245856256 q**4 + 333202640600 q**5 + 4252023300096 q**6 + 44656994071935 q**7 + 401490886656000 q**8 + 3176440229784420 q**9 (series division, exact)` |
+| 48491 | `0x6DEC` | `1943d90b` | `Row` | `Monstrous moonshine for the first coefficients` | `with Monster irreducible dimensions 1, 196883, 21296876, 842609326: 196884 = 1 + 196883; 21493760 = 1 + 196883 + 21296876; 864299970 = 2*1 + 2*196883 + 21296876 + 842609326 (arithmetic verified)` |
+
+
+### Part P533 — Diophantine equations with machine-checked solution sets: Ramanujan-Nagell, Pillai, Ljunggren, Thue, Fermat-Catalan, Pell records, Waring tables  (leaves 48492..48506)
+
+
+#### P533.C01 Exponential and polynomial equations (exhaustive search within the stated box; finiteness theorems quoted)  (leaves 48492..48504, 13 leaves)
+
+| ord | pid | key | kind | expression | Solutions and theorem |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48492 | `0x6DED` | `a909dfbb` | `Row` | `Ramanujan-Nagell equation x**2 + 7 = 2**n` | `exactly five solutions (x,n) = (1,3), (3,4), (5,5), (11,7), (181,15) (Nagell 1948; checked for n <= 120); equivalently the triangular numbers of the form 2**m - 1 are exactly 0, 1, 3, 15, 4095 (m = 0, 1, 2, 4, 12) since 8 T_k + 1 = (2k+1)**2` |
+| 48493 | `0x6DEE` | `d9c963f0` | `Row` | `x**2 + D = 2**n for D = 1..40` | `D with a solution (number of solutions x >= 0, n <= 120): D = 1 (2), D = 2 (1), D = 3 (1), D = 4 (2), D = 7 (5), D = 8 (1), D = 12 (1), D = 15 (2), D = 16 (2), D = 23 (2), D = 28 (5), D = 31 (2), D = 32 (1), D = 39 (1); D = 28 repeats D = 7 scaled by 4, so five solutions` |
+| 48494 | `0x6DEF` | `f39ba9b9` | `Row` | `Pillai equation 2**x - 3**y = c, \|c\| <= 40` | `solutions (x,y) with x,y >= 0 and x <= 150: c = -26: (0,3); c = -25: (1,3); c = -23: (2,3); c = -19: (3,3); c = -17: (6,4); c = -11: (4,3); c = -8: (0,2); c = -7: (1,2); c = -5: (2,2); c = -2: (0,1); c = -1: (1,1) (3,2); c = 1: (1,0) (2,1); c = 3: (2,0); c = 5: (3,1) (5,3); c = 7: (3,0) (4,2); c = 13: (4,1) (8,5); c = 15: (4,0); c = 23: (5,2); c = 29: (5,1); c = 31: (5,0); c = 37: (6,3) (each c has finitely many solutions, Pillai 1931; c = 1 and c = -1 have exactly two)` |
+| 48495 | `0x6DF0` | `a1d89498` | `Row` | `Ljunggren: x**2 - 2 y**4 = -1` | `only (x,y) = (1,1) and (239,13) in positive integers (Ljunggren 1942; verified for y <= 100000); 239**2 + 1 = 2 * 13**4` |
+| 48496 | `0x6DF1` | `5414c0a6` | `Row` | `Ljunggren: (x**n - 1)/(x - 1) = y**2` | `only (x,n,y) = (3,5,11) and (7,4,20) with n >= 3 (Ljunggren 1943; verified x <= 2000, n < 25): (3**5 - 1)/2 = 11**2, (7**4 - 1)/6 = 20**2` |
+| 48497 | `0x6DF2` | `a319d105` | `Row` | `Thue equation x**3 - 2 y**3 = 1` | `integer solutions (1,0) and (-1,-1) only (Delone-Nagell; none further for \|x\|, \|y\| <= 2000)` |
+| 48498 | `0x6DF3` | `b8b2d1b6` | `Row` | `Thue equation x**3 - 3 x y**2 + y**3 = 1` | `six solutions (x,y) = (1,0), (0,1), (-1,-1), (-3,-2), (1,3), (2,-1) in \|x\|, \|y\| <= 300 (cyclic cubic field of discriminant 81; Baker/Thue finiteness)` |
+| 48499 | `0x6DF4` | `3032af8e` | `Row` | `x**4 - 2 y**4 = 1 and x**3 + y**3 = 1` | `x**4 - 2 y**4 = 1 has only (+-1,0); x**3 + y**3 = 1 has only (1,0), (0,1) (Euler); searched in \|x\|, \|y\| <= 300` |
+| 48500 | `0x6DF5` | `21a2fb4c` | `Row` | `Fermat-Catalan conjecture: known solutions of a**p + b**q = c**r` | `with gcd(a,b,c) = 1 and 1/p + 1/q + 1/r < 1 (plus the family 1 + 2**3 = 3**2): 2**5 + 7**2 = 3**4; 7**3 + 13**2 = 2**9; 2**7 + 17**3 = 71**2; 3**5 + 11**4 = 122**2; 33**8 + 1549034**2 = 15613**3; 1414**3 + 2213459**2 = 65**7; 9262**3 + 15312283**2 = 113**7; 17**7 + 76271**3 = 21063928**2; 43**8 + 96222**3 = 30042907**2 (all identities verified exactly); conjecture: finitely many` |
+| 48501 | `0x6DF6` | `7c698969` | `Row` | `Brocard equation n! + 1 = m**2` | `solutions n = 4, 5, 7 (m = 5, 11, 71); none for 8 <= n <= 300 here, none up to 10**9 (Berndt-Galway 2000); finite under the abc conjecture (Overholt)` |
+| 48502 | `0x6DF7` | `41385226` | `Row` | `Pell equation fundamental solution records` | `values of D < 3000 at which the minimal solution of x**2 - D y**2 = 1 exceeds that of all smaller D: 2, 5, 10, 13, 29, 46, 53, 61, 109, 181, 277, 397, 409, 421, 541, 661, 1021, 1069, 1381, 1549, 1621, 2389; x_1 has 21 digits at D = 277, 34 at 421, 48 at 1021, 87 at 2389` |
+| 48503 | `0x6DF8` | `3704dde8` | `Row` | `Primitive Pythagorean triples with hypotenuse <= N` | `N = 10, 10**2, ..., 10**6: 1, 16, 158, 1593, 15919, 159139 (Lehmer 1900: asymptotically N/(2 pi) = 159155 at 10**6)` |
+| 48504 | `0x6DF9` | `ed343a7f` | `Row` | `Primitive Pythagorean triples with perimeter <= N` | `N = 10, 10**2, ..., 10**6: 0, 7, 70, 703, 7026, 70229 (asymptotically N ln 2/pi**2 = 70229 at 10**6)` |
+
+
+#### P533.C02 Waring tables (exact minimal numbers of powers by dynamic programming)  (leaves 48505..48506, 2 leaves)
+
+| ord | pid | key | kind | expression | Values |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48505 | `0x6DFA` | `921e928a` | `Row` | `Representations by cubes of nonnegative integers` | `up to 10**5 the least number of cubes needed is at most 9; exactly 9 cubes: only 23 and 239 (g(3) = 9); exactly 8: 15, 22, 50, 114, 167, 175, 186, 212, 231, 238, 303, 364, 420, 428, 454 (15 numbers, largest 454); the largest n <= 10**5 needing 7 cubes is 8042 (conjecturally the largest overall, G(3) <= 7)` |
+| 48506 | `0x6DFB` | `aa0336b6` | `Row` | `Representations by fourth powers` | `up to 10**6: exactly 19 fourth powers needed for 79, 159, 239, 319, 399, 479, 559 (g(4) = 19, Balasubramanian-Dress-Deshouillers); 18 needed for 24 numbers (largest 1248); 17 needed for 65 numbers (largest 13792); numbers needing 16 include 31 * 16**m (G(4) = 16, Davenport 1939)` |
+
+
+### Part P534 — Computed arithmetic statistics: Wieferich bases, pseudoprime counts, Artin densities, least primitive roots, totient multiplicity, amicable, abundant and weird numbers  (leaves 48507..48519)
+
+
+#### P534.C01 Congruence and primality statistics (exhaustive computation below the stated bound)  (leaves 48507..48514, 8 leaves)
+
+| ord | pid | key | kind | expression | Value |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48507 | `0x6DFC` | `81d8a2e1` | `Row` | `Wieferich primes to bases other than 2` | `primes p < 3*10**6 with a**(p-1) = 1 mod p**2: base 3: 11, 1006003; base 5: 2, 20771, 40487; base 6: 66161, 534851; base 7: 5, 491531; base 10: 3, 487; base 11: 71; base 12: 2693, 123653; base 13: 2, 863, 1747591 (base 2: 1093, 3511)` |
+| 48508 | `0x6DFD` | `40b2179b` | `Row` | `Pseudoprime counts to 10**7` | `at x = 10**3, 10**4, 10**5, 10**6, 10**7: odd Fermat pseudoprimes base 2: 3, 22, 78, 245, 750; strong pseudoprimes base 2: 0, 5, 16, 46, 162; Fermat pseudoprimes base 3: 5, 22, 76, 243, 749; Carmichael numbers: 1, 7, 16, 43, 105 (Korselt criterion checked on every base-2 pseudoprime)` |
+| 48509 | `0x6DFE` | `1b3f98a7` | `Row` | `First twelve Carmichael numbers` | `561, 1105, 1729, 2465, 2821, 6601, 8911, 10585, 15841, 29341, 41041, 46657 (all squarefree with p - 1 \| n - 1 for every prime factor p)` |
+| 48510 | `0x6DFF` | `00f502d7` | `Row` | `Artin's conjecture, measured densities` | `fraction of the 78497 odd primes p < 10**6 for which a is a primitive root: a = 2: 0.37378; a = 3: 0.37443; a = 6: 0.37387; a = 7: 0.37496; a = 10 (full reptend primes): 0.37581; a = 12: 0.37582; Artin constant 0.3739558136` |
+| 48511 | `0x6E00` | `ea5bcc73` | `Row` | `Artin density for a = 5 (correction for discriminant 5)` | `predicted density A (1 + 1/19) = 0.39363 because 5 = 1 mod 4 is squarefree (Q(sqrt 5) lies in the cyclotomic tower); measured 0.39344 for p < 10**6` |
+| 48512 | `0x6E01` | `76f4cf35` | `Row` | `Records of the least primitive root g(p)` | `odd primes at which the least primitive root sets a new record, (p, g(p)): (3,2), (7,3), (23,5), (41,6), (71,7), (191,19), (409,21), (2161,23), (5881,31), (36721,37), (55441,38), (71761,44), (110881,69), (760321,73) (all primes < 10**6)` |
+| 48513 | `0x6E02` | `59acf919` | `Row` | `Smallest m with exactly k solutions of phi(n) = m` | `k: m pairs 2: 1, 3: 2, 4: 4, 5: 8, 6: 12, 7: 32, 8: 36, 9: 40, 10: 24, 11: 48, 12: 160, 13: 396, 14: 2268, 15: 704, 16: 312 (smallest m <= 5*10**5 with exactly k solutions n <= 3*10**6; e.g. phi(n) = 24 has 10 solutions); no m has exactly one solution in this range (Carmichael's conjecture; Ford: true unless a counterexample exceeds 10**(10**10))` |
+| 48514 | `0x6E03` | `c964a582` | `Row` | `Maximum multiplicity of phi` | `among m <= 5*10**5 the equation phi(n) = m has at most 1485 solutions, attained at m = 483840` |
+
+
+#### P534.C02 Divisor-sum statistics for amicable, abundant, primitive abundant and weird numbers (sigma sieve to 3*10**6)  (leaves 48515..48519, 5 leaves)
+
+| ord | pid | key | kind | expression | Value |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 48515 | `0x6E04` | `a253923b` | `Row` | `Amicable pair counts and the first twelve pairs` | `s(m) = n, s(n) = m with m < n; first twelve: (220,284), (1184,1210), (2620,2924), (5020,5564), (6232,6368), (10744,10856), (12285,14595), (17296,18416), (63020,76084), (66928,66992), (67095,71145), (69615,87633); 42 pairs with m < 10**6, 62 pairs with n <= 3*10**6` |
+| 48516 | `0x6E05` | `c4351f1b` | `Row` | `Abundant numbers up to 10**6` | `247545 numbers n <= 10**6 with sigma(n) > 2n (density 0.2475; Davenport density A = 0.2476...); smallest odd abundant number 945 = 3**3 * 5 * 7; 1996 odd abundant numbers below 10**6` |
+| 48517 | `0x6E06` | `0205c62f` | `Row` | `Count of primitive abundant numbers below 50000` | `1598 abundant numbers all of whose proper divisors are deficient lie below 50000 (counted by testing every proper divisor)` |
+| 48518 | `0x6E07` | `1875b5d7` | `Row` | `Complete list of weird numbers below 20000` | `abundant numbers that are not semiperfect: 70, 836, 4030, 5830, 7192, 7912, 9272, 10430, 10570, 10792, 10990, 11410, 11690, 12110, 12530, 12670, 13370, 13510, 13790, 13930, 14770, 15610, 15890, 16030, 16310, 16730, 16870, 17272, 17570, 17990, 18410, 18830, 18970, 19390, 19670, 19810 (36 numbers; subset-sum check on the divisors)` |
+| 48519 | `0x6E08` | `b6c7ee4d` | `Row` | `Perfect numbers below 3*10**6` | `6, 28, 496, 8128 (sigma(n) = 2n by sieve; the next perfect number 33550336 is beyond the range)` |
 
 
 # 17. REGENERATION
