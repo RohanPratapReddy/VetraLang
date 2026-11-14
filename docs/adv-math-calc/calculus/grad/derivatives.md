@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**34,371 entries** in **247 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**37,459 entries** in **267 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -44,8 +44,8 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | P_ELEC | Physics: electricity and circuits | `0xB400`-`0xB8FF` | 995 | 0 | 1,280 |
 | P_EM | Physics: electrodynamics | `0xB900`-`0xBFFF` | 1,438 | 0 | 1,792 |
 | P_GRAV | Physics: gravitation, relativity and astrophysics | `0xC000`-`0xC4FF` | 998 | 0 | 1,280 |
-| P_QM | Physics: quantum mechanics | `0xC500`-`0xCCFF` | 44 | 0 | 2,048 |
-| P_FLUID | Physics: fluids, waves, acoustics, solids and materials | `0xCD00`-`0xD3FF` | 57 | 0 | 1,792 |
+| P_QM | Physics: quantum mechanics | `0xC500`-`0xCCFF` | 1,795 | 0 | 2,048 |
+| P_FLUID | Physics: fluids, waves, acoustics, solids and materials | `0xCD00`-`0xD3FF` | 1,394 | 0 | 1,792 |
 | CHEMENG | Chemistry, biology, engineering, control and signals | `0xD400`-`0xD8FF` | 114 | 0 | 1,280 |
 | NUM | Numerical analysis and optimization methods | `0xD900`-`0xDEFF` | 978 | 0 | 1,536 |
 | FIN | Finance and economics | `0xDF00`-`0xE1FF` | 342 | 0 | 768 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 0 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **34,371** patterns; 32,946 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **37,459** patterns; 36,034 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -308,6 +308,26 @@ Assigned **34,371** patterns; 32,946 sit in their domain block and **1,425** are
 | 245 | [Statistics: estimators, tests, intervals, regression, time series, Bayesian computation and nonparametrics](#part-245--statistics-estimators-tests-intervals-regression-time-series-bayesian-computation-and-nonparametrics) | 2 | 402 |
 | 246 | [Survival analysis, learning theory, experimental design, sampling theory and probability puzzles](#part-246--survival-analysis-learning-theory-experimental-design-sampling-theory-and-probability-puzzles) | 2 | 248 |
 | 247 | [Derivatives and sensitivities of cdfs, quantiles, generating functions and divergences](#part-247--derivatives-and-sensitivities-of-cdfs-quantiles-generating-functions-and-divergences) | 2 | 91 |
+| 248 | [Quantum mechanics: formalism, commutators, uncertainty, pictures, density matrices, measurement](#part-248--quantum-mechanics-formalism-commutators-uncertainty-pictures-density-matrices-measurement) | 2 | 180 |
+| 249 | [Quantum mechanics: angular momentum, spin, Pauli algebra, Clebsch-Gordan, Wigner functions, spherical harmonics](#part-249--quantum-mechanics-angular-momentum-spin-pauli-algebra-clebsch-gordan-wigner-functions-spherical-harmonics) | 1 | 179 |
+| 250 | [Quantum mechanics: one-dimensional potentials, wells, barriers, tunneling, harmonic oscillator, coherent states, Wkb](#part-250--quantum-mechanics-one-dimensional-potentials-wells-barriers-tunneling-harmonic-oscillator-coherent-states-wkb) | 1 | 193 |
+| 251 | [Quantum mechanics: hydrogen atom, fine structure, hyperfine, Zeeman, Stark, central potentials, molecules rotations/vibrations](#part-251--quantum-mechanics-hydrogen-atom-fine-structure-hyperfine-zeeman-stark-central-potentials-molecules-rotationsvibrations) | 1 | 175 |
+| 252 | [Quantum mechanics: identical particles, second quantization, perturbation theory, variational, adiabatic, scattering](#part-252--quantum-mechanics-identical-particles-second-quantization-perturbation-theory-variational-adiabatic-scattering) | 1 | 175 |
+| 253 | [Quantum mechanics: atoms, term symbols, radiative transitions, spectroscopy, ionization data](#part-253--quantum-mechanics-atoms-term-symbols-radiative-transitions-spectroscopy-ionization-data) | 1 | 115 |
+| 254 | [Quantum mechanics: solid-state quantum formulas](#part-254--quantum-mechanics-solid-state-quantum-formulas) | 1 | 133 |
+| 255 | [Quantum mechanics: relativistic quantum mechanics, Dirac equation, gamma-matrix identities, quantum field theory basics](#part-255--quantum-mechanics-relativistic-quantum-mechanics-dirac-equation-gamma-matrix-identities-quantum-field-theory-basics) | 1 | 175 |
+| 256 | [Quantum mechanics: quantum information, entanglement, error correction, open quantum systems, light-matter models](#part-256--quantum-mechanics-quantum-information-entanglement-error-correction-open-quantum-systems-light-matter-models) | 1 | 188 |
+| 257 | [Quantum mechanics: fundamental constants](#part-257--quantum-mechanics-fundamental-constants) | 2 | 109 |
+| 258 | [Quantum mechanics: nuclear and particle physics quick formulas](#part-258--quantum-mechanics-nuclear-and-particle-physics-quick-formulas) | 1 | 129 |
+| 259 | [Fluid statics, atmosphere models, buoyancy, kinematics, stream function and potential flows](#part-259--fluid-statics-atmosphere-models-buoyancy-kinematics-stream-function-and-potential-flows) | 1 | 165 |
+| 260 | [Conservation laws, Navier-Stokes in coordinates, Bernoulli variants, vorticity dynamics, exact viscous solutions](#part-260--conservation-laws-navier-stokes-in-coordinates-bernoulli-variants-vorticity-dynamics-exact-viscous-solutions) | 1 | 131 |
+| 261 | [Dimensionless numbers, boundary layers, turbulent wall flow, pipe friction, drag coefficients](#part-261--dimensionless-numbers-boundary-layers-turbulent-wall-flow-pipe-friction-drag-coefficients) | 1 | 151 |
+| 262 | [Compressible flow: isentropic relations, shocks, expansion fans, Fanno and Rayleigh flow, nozzles, detonation](#part-262--compressible-flow-isentropic-relations-shocks-expansion-fans-fanno-and-rayleigh-flow-nozzles-detonation) | 1 | 113 |
+| 263 | [Waves in fluids: surface and internal waves, solitons, shallow water, instabilities, Rossby waves](#part-263--waves-in-fluids-surface-and-internal-waves-solitons-shallow-water-instabilities-rossby-waves) | 1 | 120 |
+| 264 | [Acoustics: sound speed, impedance, levels, resonators, room acoustics, absorption, ultrasonics](#part-264--acoustics-sound-speed-impedance-levels-resonators-room-acoustics-absorption-ultrasonics) | 1 | 138 |
+| 265 | [Turbulence, multiphase and interfacial flow, bubbles, porous media, non-Newtonian fluids and rheology](#part-265--turbulence-multiphase-and-interfacial-flow-bubbles-porous-media-non-newtonian-fluids-and-rheology) | 1 | 175 |
+| 266 | [Solid mechanics: Hooke's law and moduli, stress and strain transformations, yield criteria, beams, torsion, pressure vessels, plates](#part-266--solid-mechanics-hookes-law-and-moduli-stress-and-strain-transformations-yield-criteria-beams-torsion-pressure-vessels-plates) | 1 | 149 |
+| 267 | [Solid mechanics: fracture, fatigue, vibrations of continuous systems, elastic waves, hyperelasticity, material properties](#part-267--solid-mechanics-fracture-fatigue-vibrations-of-continuous-systems-elastic-waves-hyperelasticity-material-properties) | 1 | 195 |
 
 ---
 
@@ -45091,3 +45111,3809 @@ Assigned **34,371** patterns; 32,946 sit in their domain block and **1,425** are
 | `0xF58E` | `Derivative of CVaR w.r.t. weights (Rockafellar-Uryasev)` | `CVaR_a = min_t (t+E(L-t)**+/(1-a)); gradient E[grad L \| L>=VaR]` |
 | `0xF58F` | `Chi-square cdf derivative in k` | `d F_k(x)/dk has no elementary form; F_k(x)-F_(k+2)(x) = 2 f_(k+2)(x) gives the finite difference in steps of 2` |
 | `0xF590` | `Incomplete beta derivative in a` | `d I_x(a,b)/da has no elementary closed form (expressible through 3F2); the pdf score in a is ln x-psi(a)+psi(a+b)` |
+
+---
+
+## Part 248 — Quantum mechanics: formalism, commutators, uncertainty, pictures, density matrices, measurement
+
+### 248.1 Postulates and Dirac notation (hbar reduced Planck constant; states normalized unless stated)
+
+#### 248.1.1 Dirac notation identities
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC52C` | `Inner product conjugate symmetry` | `<phi\|psi> = <psi\|phi>*` |
+| `0xC52D` | `Norm positivity` | `<psi\|psi> >= 0, equality iff \|psi> = 0` |
+| `0xC52E` | `Completeness (discrete basis)` | `sum_n \|n><n\| = 1 for an orthonormal complete basis {\|n>}` |
+| `0xC52F` | `Completeness (continuous basis)` | `integral \|x><x\| dx = 1, <x\|x'> = delta(x - x')` |
+| `0xC530` | `Expansion coefficients` | `\|psi> = sum_n c_n \|n>, c_n = <n\|psi>, sum_n \|c_n\|**2 = 1` |
+| `0xC531` | `Position wavefunction` | `psi(x) = <x\|psi>, <x\|p> = e**(i p x/hbar)/sqrt(2 pi hbar) (1D)` |
+| `0xC532` | `Momentum wavefunction` | `phi(p) = <p\|psi> = (2 pi hbar)**(-1/2) integral psi(x) e**(-i p x/hbar) dx` |
+| `0xC533` | `Adjoint of product` | `(A B)^dagger = B^dagger A^dagger` |
+| `0xC534` | `Adjoint of ket-bra` | `(\|a><b\|)^dagger = \|b><a\|` |
+| `0xC535` | `Matrix element of adjoint` | `<phi\|A^dagger\|psi> = <psi\|A\|phi>*` |
+| `0xC536` | `Projector` | `P = \|n><n\|, P**2 = P = P^dagger, Tr P = 1` |
+| `0xC537` | `Trace in basis` | `Tr A = sum_n <n\|A\|n>, basis independent` |
+| `0xC538` | `Cyclic trace` | `Tr(ABC) = Tr(BCA) = Tr(CAB)` |
+| `0xC539` | `Trace of ket-bra` | `Tr(\|a><b\|) = <b\|a>` |
+| `0xC53A` | `Hermitian operator` | `A = A^dagger: real eigenvalues, orthogonal eigenvectors for distinct eigenvalues` |
+| `0xC53B` | `Unitary operator` | `U^dagger U = U U^dagger = 1, preserves inner products, eigenvalues e**(i theta)` |
+| `0xC53C` | `Spectral theorem` | `A = sum_a a P_a for Hermitian A with spectral projectors P_a` |
+| `0xC53D` | `Function of operator` | `f(A) = sum_a f(a) P_a` |
+| `0xC53E` | `Exponential of Hermitian` | `e**(i A) is unitary when A = A^dagger` |
+| `0xC53F` | `Determinant of exponential` | `det(e**A) = e**(Tr A)` |
+| `0xC540` | `Position-space operator` | `x -> x, p -> -i hbar d/dx` |
+| `0xC541` | `Momentum-space operator` | `p -> p, x -> i hbar d/dp` |
+| `0xC542` | `Translation operator` | `T(a) = e**(-i p a/hbar), T(a) psi(x) = psi(x - a)` |
+| `0xC543` | `Parity operator` | `Pi psi(x) = psi(-x), Pi**2 = 1, eigenvalues +1 and -1` |
+| `0xC544` | `Momentum shift operator` | `e**(i p0 x/hbar) psi(x) has momentum shifted by p0` |
+| `0xC545` | `Generalized translation of operator` | `e**(i p a/hbar) x e**(-i p a/hbar) = x + a` |
+
+#### 248.1.2 Basic commutators
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC546` | `Three-dimensional canonical` | `[x_i, p_j] = i hbar delta_ij, [x_i, x_j] = 0, [p_i, p_j] = 0` |
+| `0xC547` | `Commutator of x with function of p` | `[x, f(p)] = i hbar f'(p)` |
+| `0xC548` | `Commutator of p with function of x` | `[p, f(x)] = -i hbar f'(x)` |
+| `0xC549` | `Commutator x**n` | `[p, x**n] = -i hbar n x**(n-1)` |
+| `0xC54A` | `Commutator p**2 with x` | `[x, p**2] = 2 i hbar p` |
+| `0xC54B` | `Commutator x**2 with p` | `[x**2, p] = 2 i hbar x` |
+| `0xC54C` | `Commutator H with x` | `[x, p**2/(2m) + V] = i hbar p/m` |
+| `0xC54D` | `Commutator H with p` | `[p, p**2/(2m) + V] = -i hbar V'(x)` |
+| `0xC54E` | `Position-momentum symmetric product` | `[x p + p x, x] = -2 i hbar x` |
+| `0xC54F` | `Dilatation generator` | `D = (x p + p x)/2, [D, x] = -i hbar x, [D, p] = i hbar p` |
+| `0xC550` | `Commutator antisymmetry` | `[A, B] = -[B, A]` |
+| `0xC551` | `Leibniz rule` | `[A, BC] = [A,B] C + B [A,C]` |
+| `0xC552` | `Second Leibniz rule` | `[AB, C] = A [B,C] + [A,C] B` |
+| `0xC553` | `Hermitian adjoint of commutator` | `[A,B]^dagger = [B^dagger, A^dagger]` |
+| `0xC554` | `Commutator of Hermitian operators` | `[A,B] for Hermitian A, B is anti-Hermitian, i[A,B] is Hermitian` |
+| `0xC555` | `Anticommutator identity` | `{A,B} = AB + BA, AB = ([A,B] + {A,B})/2` |
+| `0xC556` | `Anticommutator with product` | `[A, BC] = {A,B} C - B {A,C}` |
+| `0xC557` | `Trace of commutator` | `Tr [A,B] = 0 for finite dimension (so [x,p] = i hbar needs infinite dimension)` |
+| `0xC558` | `Baker-Campbell-Hausdorff (series)` | `e**A B e**(-A) = B + [A,B] + [A,[A,B]]/2! + [A,[A,[A,B]]]/3! + ...` |
+| `0xC559` | `BCH Zassenhaus-type for central commutator` | `e**(A+B) = e**A e**B e**(-[A,B]/2) when [A,B] commutes with A and B` |
+| `0xC55A` | `Weyl form of CCR` | `e**(i a p/hbar) e**(i b x/hbar) = e**(i a b/hbar) e**(i b x/hbar) e**(i a p/hbar)` |
+| `0xC55B` | `Derivative of exponential` | `d/dt e**(A(t)) = integral(0..1) e**(s A) A' e**((1-s) A) ds` |
+| `0xC55C` | `Glauber formula derivative` | `e**(t A) B e**(-t A) has derivative [A, e**(tA) B e**(-tA)] with respect to t` |
+| `0xC55D` | `Commutator via derivative` | `[A, f(B)] = [A,B] f'(B) when [A,B] commutes with B` |
+
+#### 248.1.3 Uncertainty relations
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC55E` | `Variance` | `(Delta A)**2 = <A**2> - <A>**2 = <(A - <A>)**2>` |
+| `0xC55F` | `Robertson relation` | `Delta A Delta B >= (1/2) \|<[A,B]>\|` |
+| `0xC560` | `Schrodinger-Robertson relation` | `(Delta A)**2 (Delta B)**2 >= (<{A - <A>, B - <B>}>/2)**2 + (<[A,B]>/(2i))**2` |
+| `0xC561` | `Heisenberg position-momentum` | `Delta x Delta p >= hbar/2` |
+| `0xC562` | `Angular momentum uncertainty` | `Delta J_x Delta J_y >= (hbar/2) \|<J_z>\|` |
+| `0xC563` | `Energy-time relation (Mandelstam-Tamm)` | `Delta E Delta t >= hbar/2 with Delta t = Delta A/\|d<A>/dt\|` |
+| `0xC564` | `Number-phase` | `Delta N Delta phi >= 1/2 (heuristic; phase operator subtleties)` |
+| `0xC565` | `Minimum-uncertainty condition` | `(A - <A>)\|psi> = i lambda (B - <B>)\|psi> with real lambda, equality in Robertson when <{A',B'}> = 0` |
+| `0xC566` | `Gaussian wave packet width` | `psi = (2 pi sigma**2)**(-1/4) e**(-x**2/(4 sigma**2)): Delta x = sigma, Delta p = hbar/(2 sigma)` |
+| `0xC567` | `Entropic uncertainty (Bialynicki-Birula-Mycielski)` | `h(x) + h(p) >= ln(pi e hbar) differential entropies` |
+| `0xC568` | `Maassen-Uffink` | `H(A) + H(B) >= -2 ln max_(a,b) \|<a\|b>\|` |
+| `0xC569` | `Kennard inequality` | `sigma_x sigma_p >= hbar/2 (Kennard 1927)` |
+| `0xC56A` | `Heisenberg bound for energy of oscillator` | `E >= (Delta p)**2/(2m) + m omega**2 (Delta x)**2/2 >= hbar omega/2` |
+| `0xC56B` | `Hydrogen estimate from uncertainty` | `E(r) = hbar**2/(2 m r**2) - e**2/(4 pi eps0 r), minimum -m e**4/(2 (4 pi eps0)**2 hbar**2)` |
+| `0xC56C` | `Variance of number operator (coherent state)` | `Delta N = sqrt(\|alpha\|**2) (Poisson)` |
+| `0xC56D` | `Uncertainty for Pauli components` | `Delta sigma_x Delta sigma_y >= \|<sigma_z>\|` |
+| `0xC56E` | `Time derivative of variance` | `d/dt (Delta x)**2 = <x p + p x>/m - 2 <x><p>/m for free particle` |
+| `0xC56F` | `Free Gaussian spreading` | `sigma(t) = sigma0 sqrt(1 + (hbar t/(2 m sigma0**2))**2)` |
+
+### 248.2 Time evolution, pictures, density matrices, measurement
+
+#### 248.2.1 Time evolution and pictures
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC570` | `Time-dependent Schrodinger equation` | `i hbar d/dt \|psi(t)> = H \|psi(t)>` |
+| `0xC571` | `Time-independent Schrodinger equation` | `H \|E> = E \|E>; -hbar**2/(2m) psi'' + V psi = E psi (1D)` |
+| `0xC572` | `Evolution operator, time-independent H` | `U(t) = e**(-i H t/hbar)` |
+| `0xC573` | `Evolution operator, time-dependent H` | `U(t,t0) = T exp(-(i/hbar) integral(t0..t) H(t') dt'), T time ordering` |
+| `0xC574` | `Dyson series` | `U = 1 + sum_(n>=1) (-i/hbar)**n integral_(t0<t_n<...<t_1<t) H(t_1)...H(t_n) dt_n...dt_1` |
+| `0xC575` | `Group property` | `U(t2,t1) U(t1,t0) = U(t2,t0), U(t0,t0) = 1` |
+| `0xC576` | `Stationary-state evolution` | `\|psi(t)> = sum_n c_n e**(-i E_n t/hbar) \|n>` |
+| `0xC577` | `Heisenberg picture operator` | `A_H(t) = U^dagger A_S U` |
+| `0xC578` | `Heisenberg: position of free particle` | `x(t) = x(0) + p t/m` |
+| `0xC579` | `Heisenberg: oscillator position` | `x(t) = x(0) cos(omega t) + (p(0)/(m omega)) sin(omega t)` |
+| `0xC57A` | `Heisenberg: oscillator momentum` | `p(t) = p(0) cos(omega t) - m omega x(0) sin(omega t)` |
+| `0xC57B` | `Heisenberg: ladder operator of oscillator` | `a(t) = a(0) e**(-i omega t)` |
+| `0xC57C` | `Heisenberg: uniform force` | `p(t) = p(0) + F t, x(t) = x(0) + p(0) t/m + F t**2/(2m)` |
+| `0xC57D` | `Interaction picture state` | `\|psi_I(t)> = e**(i H0 t/hbar) \|psi_S(t)>` |
+| `0xC57E` | `Interaction picture operator` | `A_I(t) = e**(i H0 t/hbar) A_S e**(-i H0 t/hbar)` |
+| `0xC57F` | `Interaction picture equation` | `i hbar d/dt \|psi_I> = V_I(t) \|psi_I>, V_I = e**(i H0 t/hbar) V e**(-i H0 t/hbar)` |
+| `0xC580` | `Ehrenfest theorem (position)` | `d<x>/dt = <p>/m` |
+| `0xC581` | `Ehrenfest theorem (momentum)` | `d<p>/dt = -<V'(x)>` |
+| `0xC582` | `Ehrenfest general` | `d<A>/dt = (i/hbar) <[H,A]> + <dA/dt>` |
+| `0xC583` | `Conservation law` | `d<A>/dt = 0 for all states iff [H,A] = 0 and A has no explicit time dependence` |
+| `0xC584` | `Virial theorem (stationary states)` | `2 <T> = <x dV/dx> (1D); for V ~ r**n, 2<T> = n <V>` |
+| `0xC585` | `Coulomb virial` | `<V> = 2 E, <T> = -E for V = -k/r` |
+| `0xC586` | `Oscillator virial` | `<T> = <V> = E/2` |
+| `0xC587` | `Probability density continuity` | `d rho/dt + div j = 0, rho = \|psi\|**2` |
+| `0xC588` | `Current with vector potential` | `j = (hbar/m) Im(psi* grad psi) - (q/m) A \|psi\|**2` |
+| `0xC589` | `Probability current of plane wave` | `psi = A e**(i k x): j = (hbar k/m) \|A\|**2` |
+| `0xC58A` | `Madelung transformation` | `psi = sqrt(rho) e**(i S/hbar), v = grad S/m` |
+| `0xC58B` | `Quantum potential` | `Q = -(hbar**2/(2m)) Laplacian sqrt(rho)/sqrt(rho)` |
+| `0xC58C` | `Quantum Hamilton-Jacobi` | `dS/dt + \|grad S\|**2/(2m) + V + Q = 0` |
+| `0xC58D` | `Time derivative of expectation of energy` | `d<H>/dt = <dH/dt>` |
+| `0xC58E` | `Quantum speed limit (Margolus-Levitin)` | `tau >= pi hbar/(2 <E - E0>)` |
+| `0xC58F` | `Unified speed limit` | `tau >= max(pi hbar/(2 Delta E), pi hbar/(2 (<E> - E0)))` |
+| `0xC590` | `Survival amplitude` | `A(t) = <psi(0)\|psi(t)> = integral rho(E) e**(-i E t/hbar) dE` |
+| `0xC591` | `Short-time survival probability` | `P(t) = 1 - (Delta E)**2 t**2/hbar**2 + O(t**4)` |
+| `0xC592` | `Quantum Zeno effect` | `N measurements at intervals t/N give P -> 1 as N -> inf, P ~ 1 - (Delta E t)**2/(N hbar**2)` |
+| `0xC593` | `Gauge transformation of wavefunction` | `psi' = e**(i q chi/hbar) psi, A' = A + grad chi, phi' = phi - d chi/dt` |
+| `0xC594` | `Minimal coupling Hamiltonian` | `H = (p - q A)**2/(2m) + q phi` |
+| `0xC595` | `Flux quantum (single charge)` | `h/e = 4.135667696e-15 Wb (exact in SI-2019), superconducting h/(2e) = 2.067833848e-15 Wb` |
+| `0xC596` | `Time reversal operator` | `T = U K antiunitary, T i T^-1 = -i, T x T^-1 = x, T p T^-1 = -p` |
+| `0xC597` | `Time reversal squared` | `T**2 = (-1)**(2j) for angular momentum j; T**2 = -1 for spin-1/2 (Kramers)` |
+| `0xC598` | `Wigner theorem` | `symmetry transformations are unitary or antiunitary` |
+| `0xC599` | `Kramers degeneracy` | `time-reversal-invariant system with odd number of electrons has all levels at least twofold degenerate` |
+| `0xC59A` | `Parity and eigenfunction` | `symmetric V(x) = V(-x): eigenstates can be chosen with definite parity` |
+| `0xC59B` | `Hellmann-Feynman theorem` | `dE_n/dlambda = <n\|dH/dlambda\|n>` |
+| `0xC59C` | `Hellmann-Feynman second derivative` | `d**2E_n/dlambda**2 = <n\|d**2H/dlambda**2\|n> + 2 sum_(m != n) \|<m\|dH/dlambda\|n>\|**2/(E_n - E_m)` |
+| `0xC59D` | `Feynman-Hellmann for oscillator frequency` | `dE_n/d omega = (n + 1/2) hbar, <p**2>-based: m omega <x**2> = (n + 1/2) hbar` |
+| `0xC59E` | `Feynman-Hellmann for mass` | `dE/dm = -<p**2>/(2 m**2) for H = p**2/(2m) + V` |
+| `0xC59F` | `Feynman-Hellmann for nuclear charge in Coulomb` | `dE/dZ = -<Ze**2/(4 pi eps0 r)>/Z for H = p**2/2m - Z e**2/(4 pi eps0 r)` |
+| `0xC5A0` | `Energy derivative for linear coupling` | `dE_n/dF = -<n\|x\|n> for H = H0 - F x` |
+
+#### 248.2.2 Density matrices
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC5A1` | `Density operator definition` | `rho = sum_i p_i \|psi_i><psi_i\|, p_i >= 0, sum p_i = 1` |
+| `0xC5A2` | `Density matrix properties` | `rho = rho^dagger, rho >= 0, Tr rho = 1` |
+| `0xC5A3` | `Pure state criterion` | `Tr rho**2 = 1 iff pure; rho**2 = rho` |
+| `0xC5A4` | `Purity bounds` | `1/d <= Tr rho**2 <= 1 for dimension d` |
+| `0xC5A5` | `Maximally mixed state` | `rho = 1/d, Tr rho**2 = 1/d, S = ln d` |
+| `0xC5A6` | `Expectation value (density matrix)` | `<A> = Tr(rho A)` |
+| `0xC5A7` | `Von Neumann equation` | `d rho/dt = -(i/hbar) [H, rho]` |
+| `0xC5A8` | `Entropy bounds` | `0 <= S(rho) <= ln d, S = 0 iff pure` |
+| `0xC5A9` | `Entropy of unitary transform` | `S(U rho U^dagger) = S(rho)` |
+| `0xC5AA` | `Subadditivity` | `S(rho_AB) <= S(rho_A) + S(rho_B)` |
+| `0xC5AB` | `Araki-Lieb` | `\|S(rho_A) - S(rho_B)\| <= S(rho_AB)` |
+| `0xC5AC` | `Entropy of pure bipartite state` | `S(rho_A) = S(rho_B) for \|psi>_AB` |
+| `0xC5AD` | `Concavity of entropy` | `S(sum p_i rho_i) >= sum p_i S(rho_i)` |
+| `0xC5AE` | `Upper bound for mixtures` | `S(sum p_i rho_i) <= sum p_i S(rho_i) + H(p)` |
+| `0xC5AF` | `Linear entropy` | `S_L = 1 - Tr rho**2 (or d/(d-1) times this)` |
+| `0xC5B0` | `Min-entropy` | `S_inf = -ln lambda_max(rho)` |
+| `0xC5B1` | `Partial trace` | `rho_A = Tr_B rho_AB = sum_j (1 (x) <j\|_B) rho_AB (1 (x) \|j>_B)` |
+| `0xC5B2` | `Partial trace of product state` | `Tr_B(rho_A (x) rho_B) = rho_A Tr rho_B = rho_A` |
+| `0xC5B3` | `Schmidt decomposition` | `\|psi>_AB = sum_i sqrt(p_i) \|a_i>\|b_i>, number of nonzero terms <= min(d_A, d_B)` |
+| `0xC5B4` | `Reduced state of Schmidt form` | `rho_A = sum_i p_i \|a_i><a_i\|` |
+| `0xC5B5` | `Purification` | `every rho_A has purification \|psi>_AB with ancilla dimension >= rank rho_A` |
+| `0xC5B6` | `Bloch vector for qubit` | `rho = (1 + r . sigma)/2, \|r\| <= 1` |
+| `0xC5B7` | `Bloch components` | `r_i = Tr(rho sigma_i)` |
+| `0xC5B8` | `Qubit purity` | `Tr rho**2 = (1 + \|r\|**2)/2` |
+| `0xC5B9` | `Qubit eigenvalues` | `lambda_(+-) = (1 +- \|r\|)/2` |
+| `0xC5BA` | `Qubit entropy` | `S = -((1+r)/2) ln((1+r)/2) - ((1-r)/2) ln((1-r)/2), r = \|r\|` |
+| `0xC5BB` | `Pure qubit on Bloch sphere` | `\|psi> = cos(theta/2)\|0> + e**(i phi) sin(theta/2)\|1>, r = (sin theta cos phi, sin theta sin phi, cos theta)` |
+| `0xC5BC` | `Bloch equation for qubit` | `dr/dt = Omega x r for H = (hbar/2) Omega . sigma` |
+| `0xC5BD` | `Bloch sphere state overlap` | `\|<psi\|phi>\|**2 = (1 + r_psi . r_phi)/2` |
+| `0xC5BE` | `Thermal state` | `rho = e**(-beta H)/Z, Z = Tr e**(-beta H)` |
+| `0xC5BF` | `Thermal qubit` | `r_z = -tanh(beta hbar omega/2) for H = (hbar omega/2) sigma_z` |
+| `0xC5C0` | `Mixed-state Schrodinger-Heisenberg` | `Tr(rho A_H(t)) = Tr(rho(t) A)` |
+| `0xC5C1` | `Wigner function` | `W(x,p) = (1/(pi hbar)) integral psi*(x + y) psi(x - y) e**(2 i p y/hbar) dy` |
+| `0xC5C2` | `Wigner marginals` | `integral W dp = \|psi(x)\|**2, integral W dx = \|phi(p)\|**2` |
+| `0xC5C3` | `Wigner overlap` | `Tr(rho1 rho2) = 2 pi hbar integral W1 W2 dx dp` |
+| `0xC5C4` | `Wigner function of oscillator ground state` | `W = (1/(pi hbar)) e**(-(m omega x**2 + p**2/(m omega))/hbar)` |
+| `0xC5C5` | `Wigner function of oscillator Fock state n` | `W_n = ((-1)**n/(pi hbar)) e**(-2 H/(hbar omega)) L_n(4 H/(hbar omega)), H = p**2/2m + m omega**2 x**2/2 (scaled)` |
+| `0xC5C6` | `Moyal bracket` | `dW/dt = {{H, W}}_Moyal = {H,W}_PB + O(hbar**2)` |
+| `0xC5C7` | `Husimi Q function` | `Q(alpha) = <alpha\|rho\|alpha>/pi, integral Q d**2alpha = 1` |
+| `0xC5C8` | `Glauber-Sudarshan P function` | `rho = integral P(alpha) \|alpha><alpha\| d**2alpha` |
+
+#### 248.2.3 Measurement
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC5C9` | `Born rule` | `P(a) = \|<a\|psi>\|**2 for nondegenerate eigenvalue a` |
+| `0xC5CA` | `Born rule density matrix` | `P(a) = Tr(P_a rho)` |
+| `0xC5CB` | `Projective measurement collapse` | `\|psi> -> P_a \|psi>/sqrt(<psi\|P_a\|psi>)` |
+| `0xC5CC` | `Post-measurement density matrix` | `rho -> P_a rho P_a/Tr(P_a rho)` |
+| `0xC5CD` | `Non-selective measurement` | `rho -> sum_a P_a rho P_a` |
+| `0xC5CE` | `Expectation value (spectral sum)` | `<A> = sum_a a P(a) = <psi\|A\|psi>` |
+| `0xC5CF` | `Variance via spectrum` | `(Delta A)**2 = sum_a (a - <A>)**2 P(a)` |
+| `0xC5D0` | `POVM elements` | `E_m >= 0, sum_m E_m = 1, P(m) = Tr(E_m rho)` |
+| `0xC5D1` | `Kraus operators of measurement` | `E_m = M_m^dagger M_m, rho -> M_m rho M_m^dagger/Tr(E_m rho)` |
+| `0xC5D2` | `Naimark dilation` | `any POVM is a projective measurement on a larger space` |
+| `0xC5D3` | `Trine POVM` | `E_k = (2/3) \|psi_k><psi_k\| with qubit states 120 degrees apart on Bloch sphere` |
+| `0xC5D4` | `Helstrom bound` | `P_err = (1/2)(1 - \|\|p1 rho1 - p2 rho2\|\|_1) for priors p1 + p2 = 1 (trace norm)` |
+| `0xC5D5` | `Unambiguous discrimination (IDP)` | `P_fail >= \|<psi1\|psi2>\| for equal priors` |
+| `0xC5D6` | `Compatible observables` | `[A,B] = 0 implies simultaneous eigenbasis` |
+| `0xC5D7` | `Complete set of commuting observables` | `maximal commuting set with nondegenerate joint spectrum` |
+| `0xC5D8` | `Stern-Gerlach splitting` | `spin-1/2 beam splits into two with deflection force F_z = mu_z dB_z/dz` |
+| `0xC5D9` | `Expectation of spin in direction n` | `<S . n> = (hbar/2) r . n` |
+| `0xC5DA` | `Probability of spin-up along n for state r` | `P(+n) = (1 + r . n)/2` |
+| `0xC5DB` | `Malus-law analog for spin-1/2` | `P = cos**2(theta/2) between analyzer axes` |
+| `0xC5DC` | `Quantum Fisher information (pure state)` | `F_Q = 4 (<d psi\|d psi> - \|<psi\|d psi>\|**2)` |
+| `0xC5DD` | `Quantum Cramer-Rao bound` | `Var(theta_est) >= 1/(M F_Q) for M repetitions` |
+| `0xC5DE` | `Fisher information for phase on generator G` | `F_Q = 4 (Delta G)**2` |
+| `0xC5DF` | `Heisenberg limit` | `Delta theta ~ 1/N for N entangled probes (optimal), versus shot-noise limit Delta theta ~ 1/sqrt(N) for product probes` |
+
+---
+
+## Part 249 — Quantum mechanics: angular momentum, spin, Pauli algebra, Clebsch-Gordan, Wigner functions, spherical harmonics
+
+### 249.1 Angular momentum and spin (J generic angular momentum, L orbital, S spin; Condon-Shortley phase convention)
+
+#### 249.1.1 Orbital angular momentum
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC5E0` | `Orbital angular momentum definition` | `L = r x p, L_i = eps_ijk x_j p_k` |
+| `0xC5E1` | `Commutators` | `[L_i, L_j] = i hbar eps_ijk L_k` |
+| `0xC5E2` | `Total square commutes` | `[L**2, L_i] = 0` |
+| `0xC5E3` | `Commutator with position` | `[L_i, x_j] = i hbar eps_ijk x_k` |
+| `0xC5E4` | `Commutator with momentum` | `[L_i, p_j] = i hbar eps_ijk p_k` |
+| `0xC5E5` | `Commutator with r**2 and p**2` | `[L_i, r**2] = [L_i, p**2] = 0` |
+| `0xC5E6` | `L_z in spherical coordinates` | `L_z = -i hbar d/d phi` |
+| `0xC5E7` | `L_x in spherical coordinates` | `L_x = i hbar (sin phi d/d theta + cot theta cos phi d/d phi)` |
+| `0xC5E8` | `L_y in spherical coordinates` | `L_y = i hbar (-cos phi d/d theta + cot theta sin phi d/d phi)` |
+| `0xC5E9` | `L**2 in spherical coordinates` | `L**2 = -hbar**2 [(1/sin theta) d/d theta (sin theta d/d theta) + (1/sin**2 theta) d**2/d phi**2]` |
+| `0xC5EA` | `Kinetic energy radial split` | `p**2 = p_r**2 + L**2/r**2, p_r = -i hbar (d/dr + 1/r)` |
+| `0xC5EB` | `Laplacian decomposition` | `Laplacian = (1/r**2) d/dr (r**2 d/dr) - L**2/(hbar**2 r**2)` |
+| `0xC5EC` | `Orbital L**2 eigenvalues` | `L**2 Y_lm = hbar**2 l(l+1) Y_lm, l = 0,1,2,...` |
+| `0xC5ED` | `L_z eigenvalues` | `L_z Y_lm = hbar m Y_lm, m = -l..l` |
+| `0xC5EE` | `Number of states of given l` | `2 l + 1` |
+| `0xC5EF` | `Rotation generator` | `R(n, phi) = e**(-i phi n . J/hbar)` |
+| `0xC5F0` | `Orbital rotation of wavefunction` | `e**(-i phi L_z/hbar) psi(r, theta, phi0) = psi(r, theta, phi0 - phi)` |
+
+#### 249.1.2 Abstract angular momentum algebra
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC5F1` | `Commutation relations` | `[J_i, J_j] = i hbar eps_ijk J_k` |
+| `0xC5F2` | `Casimir` | `J**2 = J_x**2 + J_y**2 + J_z**2, [J**2, J_i] = 0` |
+| `0xC5F3` | `Eigenvalues` | `J**2\|j,m> = hbar**2 j(j+1)\|j,m>, J_z\|j,m> = hbar m\|j,m>, j = 0,1/2,1,3/2,..., m = -j..j` |
+| `0xC5F4` | `Angular momentum ladder operators` | `J_(+-) = J_x +- i J_y` |
+| `0xC5F5` | `Ladder commutators` | `[J_z, J_(+-)] = +- hbar J_(+-), [J_+, J_-] = 2 hbar J_z` |
+| `0xC5F6` | `Ladder products` | `J_+ J_- = J**2 - J_z**2 + hbar J_z, J_- J_+ = J**2 - J_z**2 - hbar J_z` |
+| `0xC5F7` | `Angular momentum ladder action` | `J_(+-)\|j,m> = hbar sqrt(j(j+1) - m(m+-1))\|j,m+-1>` |
+| `0xC5F8` | `Ladder matrix element` | `<j,m+1\|J_+\|j,m> = hbar sqrt((j - m)(j + m + 1))` |
+| `0xC5F9` | `Expectation <J_x**2> in \|j,m>` | `<J_x**2> = <J_y**2> = hbar**2 (j(j+1) - m**2)/2` |
+| `0xC5FA` | `Expectation of J_x, J_y in \|j,m>` | `<J_x> = <J_y> = 0` |
+| `0xC5FB` | `Maximal aligned state uncertainty` | `Delta J_x Delta J_y = hbar**2 j/2 for m = j` |
+| `0xC5FC` | `Dimension of irreps` | `2 j + 1` |
+| `0xC5FD` | `Spin-1 matrices S_z` | `hbar diag(1, 0, -1)` |
+| `0xC5FE` | `Spin-1 matrices S_x` | `(hbar/sqrt 2)[[0,1,0],[1,0,1],[0,1,0]]` |
+| `0xC5FF` | `Spin-1 matrices S_y` | `(hbar/(sqrt 2))[[0,-i,0],[i,0,-i],[0,i,0]]` |
+| `0xC600` | `Spin-1 square` | `S**2 = 2 hbar**2 identity` |
+| `0xC601` | `Spin-1 S_z cubic relation` | `S_z**3 = hbar**2 S_z (for j = 1)` |
+| `0xC602` | `Spin-3/2 S_z` | `(hbar/2) diag(3, 1, -1, -3)` |
+| `0xC603` | `Spin-j Casimir sum` | `sum_m m**2 = j(j+1)(2j+1)/3` |
+| `0xC604` | `Spin-j trace of J_z**2` | `Tr J_z**2 = hbar**2 j(j+1)(2j+1)/3` |
+| `0xC605` | `Holstein-Primakoff (spin-S)` | `S_+ = hbar sqrt(2S) sqrt(1 - n/(2S)) a, S_z = hbar (S - n)` |
+| `0xC606` | `Schwinger boson` | `J_+ = hbar a^dagger b, J_- = hbar b^dagger a, J_z = (hbar/2)(a^dagger a - b^dagger b), j = (n_a + n_b)/2` |
+| `0xC607` | `Jordan-Wigner transform` | `sigma_j^+ = (prod_(k<j) (-sigma_k^z)) c_j^dagger (fermions)` |
+
+#### 249.1.3 Spin-1/2 and Pauli matrices
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC608` | `Pauli sigma_x` | `[[0,1],[1,0]]` |
+| `0xC609` | `Pauli sigma_y` | `[[0,-i],[i,0]]` |
+| `0xC60A` | `Pauli sigma_z` | `[[1,0],[0,-1]]` |
+| `0xC60B` | `Spin operator` | `S = (hbar/2) sigma` |
+| `0xC60C` | `Square of Pauli` | `sigma_i**2 = 1` |
+| `0xC60D` | `Product of Pauli` | `sigma_i sigma_j = delta_ij + i eps_ijk sigma_k` |
+| `0xC60E` | `Commutator of Pauli` | `[sigma_i, sigma_j] = 2 i eps_ijk sigma_k` |
+| `0xC60F` | `Anticommutator of Pauli` | `{sigma_i, sigma_j} = 2 delta_ij` |
+| `0xC610` | `Product sigma_x sigma_y sigma_z` | `sigma_x sigma_y sigma_z = i * identity` |
+| `0xC611` | `Trace of Pauli` | `Tr sigma_i = 0, Tr(sigma_i sigma_j) = 2 delta_ij` |
+| `0xC612` | `Determinant of Pauli` | `det sigma_i = -1` |
+| `0xC613` | `Dirac identity` | `(sigma . a)(sigma . b) = a . b + i sigma . (a x b)` |
+| `0xC614` | `Square of sigma . n` | `(sigma . n)**2 = 1 for unit n` |
+| `0xC615` | `Exponential of sigma . n` | `e**(i theta sigma . n) = cos theta + i sigma . n sin theta` |
+| `0xC616` | `Rotation of spinor` | `U(n, phi) = e**(-i phi sigma . n/2) = cos(phi/2) - i sin(phi/2) sigma . n` |
+| `0xC617` | `Spinor rotation by 2 pi` | `U(n, 2 pi) = -1, U(n, 4 pi) = +1` |
+| `0xC618` | `SU(2) to SO(3) map` | `U sigma_i U^dagger = R_ij sigma_j, 2-to-1 homomorphism` |
+| `0xC619` | `Basis completeness` | `any 2x2 matrix M = (Tr M/2) 1 + sum_i (Tr(M sigma_i)/2) sigma_i` |
+| `0xC61A` | `Eigenstates of sigma_z` | `\|up> = (1,0), \|down> = (0,1)` |
+| `0xC61B` | `Eigenstates of sigma_x` | `(1,1)/sqrt 2 (eigenvalue +1), (1,-1)/sqrt 2 (eigenvalue -1)` |
+| `0xC61C` | `Eigenstates of sigma_y` | `(1, i)/sqrt 2 (+1), (1,-i)/sqrt 2 (-1)` |
+| `0xC61D` | `Spinor along n(theta,phi)` | `\|+n> = (cos(theta/2), e**(i phi) sin(theta/2))` |
+| `0xC61E` | `Spin precession frequency` | `Omega = -gamma B, H = -gamma S . B, gamma = g q/(2m)` |
+| `0xC61F` | `Larmor frequency` | `omega_L = q B/(2 m) (orbital), omega = g q B/(2 m) (spin)` |
+| `0xC620` | `Spin-1/2 in magnetic field energies` | `E = -+ gamma hbar B/2` |
+| `0xC621` | `Electron spin magnetic moment` | `mu_s = -g_s mu_B S/hbar, g_s ~ 2.00231930436` |
+| `0xC622` | `Orbital magnetic moment` | `mu_L = -mu_B L/hbar (electron)` |
+| `0xC623` | `Landau g factor` | `g_J = 1 + (J(J+1) + S(S+1) - L(L+1))/(2 J(J+1)) for g_s = 2` |
+| `0xC624` | `Pauli matrices lambda form` | `sigma_+ = (sigma_x + i sigma_y)/2 = [[0,1],[0,0]], sigma_- = [[0,0],[1,0]]` |
+| `0xC625` | `Hadamard relation` | `H sigma_x H = sigma_z, H sigma_z H = sigma_x, H sigma_y H = -sigma_y` |
+| `0xC626` | `Spin singlet` | `(\|up down> - \|down up>)/sqrt 2, S_total = 0` |
+| `0xC627` | `Spin triplet` | `\|up up>, (\|up down> + \|down up>)/sqrt 2, \|down down>, S_total = 1` |
+| `0xC628` | `Spin exchange operator` | `P_12 = (1 + sigma_1 . sigma_2)/2` |
+| `0xC629` | `Heisenberg exchange eigenvalues` | `S_1 . S_2 = (hbar**2/4) for triplet, -(3 hbar**2/4) for singlet` |
+| `0xC62A` | `sigma_1 . sigma_2 eigenvalues` | `+1 (triplet, multiplicity 3), -3 (singlet)` |
+| `0xC62B` | `Spin-orbit operator` | `L . S = (J**2 - L**2 - S**2)/2` |
+| `0xC62C` | `L . S eigenvalues` | `(hbar**2/2) [j(j+1) - l(l+1) - s(s+1)]` |
+| `0xC62D` | `L.S for s = 1/2, j = l + 1/2` | `(hbar**2/2) l` |
+| `0xC62E` | `L.S for s = 1/2, j = l - 1/2` | `-(hbar**2/2)(l + 1)` |
+| `0xC62F` | `Spin-orbit Hamiltonian (hydrogenic)` | `H_SO = (1/(2 m**2 c**2))(1/r)(dV/dr) L . S` |
+| `0xC630` | `Thomas precession factor` | `spin-orbit coupling carries factor 1/2 relative to naive evaluation` |
+
+#### 249.1.4 Addition of angular momenta
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC631` | `Allowed total j` | `j = \|j1 - j2\|, \|j1 - j2\| + 1, ..., j1 + j2` |
+| `0xC632` | `Dimension check` | `(2 j1 + 1)(2 j2 + 1) = sum_j (2 j + 1)` |
+| `0xC633` | `Magnetic quantum number` | `m = m1 + m2` |
+| `0xC634` | `Two spin-1/2` | `1/2 (x) 1/2 = 1 (+) 0` |
+| `0xC635` | `Spin-1 with spin-1/2` | `1 (x) 1/2 = 3/2 (+) 1/2` |
+| `0xC636` | `Two spin-1` | `1 (x) 1 = 2 (+) 1 (+) 0` |
+| `0xC637` | `Three spin-1/2` | `1/2 (x) 1/2 (x) 1/2 = 3/2 (+) 1/2 (+) 1/2` |
+| `0xC638` | `Clebsch-Gordan orthogonality` | `sum_(m1,m2) <j1 m1 j2 m2\|J M><j1 m1 j2 m2\|J' M'> = delta_JJ' delta_MM'` |
+| `0xC639` | `CG symmetry (swap)` | `<j2 m2 j1 m1\|J M> = (-1)**(j1 + j2 - J) <j1 m1 j2 m2\|J M>` |
+| `0xC63A` | `CG symmetry (sign flip)` | `<j1 -m1 j2 -m2\|J -M> = (-1)**(j1 + j2 - J) <j1 m1 j2 m2\|J M>` |
+| `0xC63B` | `CG stretched state` | `<j1 j1 j2 j2\|j1+j2, j1+j2> = 1` |
+| `0xC63C` | `CG with j2 = 0` | `<j1 m1 0 0\|j1 m1> = 1` |
+| `0xC63D` | `CG for singlet` | `<j m j -m\|0 0> = (-1)**(j - m)/sqrt(2j + 1)` |
+| `0xC63E` | `CG 1/2 x 1/2, J=1, M=0` | `\|1,0> = (\|up down> + \|down up>)/sqrt 2` |
+| `0xC63F` | `CG 1/2 x 1/2, J=0` | `\|0,0> = (\|up down> - \|down up>)/sqrt 2` |
+| `0xC640` | `CG 1 x 1/2, \|3/2, 3/2>` | `\|1,1>\|up>` |
+| `0xC641` | `CG 1 x 1/2, \|3/2, 1/2>` | `sqrt(1/3) \|1,1>\|down> + sqrt(2/3) \|1,0>\|up>` |
+| `0xC642` | `CG 1 x 1/2, \|3/2, -1/2>` | `sqrt(2/3) \|1,0>\|down> + sqrt(1/3) \|1,-1>\|up>` |
+| `0xC643` | `CG 1 x 1/2, \|1/2, 1/2>` | `sqrt(2/3) \|1,1>\|down> - sqrt(1/3) \|1,0>\|up>` |
+| `0xC644` | `CG 1 x 1/2, \|1/2, -1/2>` | `sqrt(1/3) \|1,0>\|down> - sqrt(2/3) \|1,-1>\|up>` |
+| `0xC645` | `CG 1 x 1, \|2, 1>` | `(\|1,0> + \|0,1>)/sqrt 2` |
+| `0xC646` | `CG 1 x 1, \|2, 0>` | `(\|1,-1> + 2 \|0,0> + \|-1,1>)/sqrt 6` |
+| `0xC647` | `CG 1 x 1, \|1, 1>` | `(\|1,0> - \|0,1>)/sqrt 2` |
+| `0xC648` | `CG 1 x 1, \|1, 0>` | `(\|1,-1> - \|-1,1>)/sqrt 2` |
+| `0xC649` | `CG 1 x 1, \|0, 0>` | `(\|1,-1> - \|0,0> + \|-1,1>)/sqrt 3` |
+| `0xC64A` | `CG l x 1/2, j = l + 1/2` | `\|j, m> = sqrt((l + m + 1/2)/(2l + 1)) \|m - 1/2, up> + sqrt((l - m + 1/2)/(2l + 1)) \|m + 1/2, down>` |
+| `0xC64B` | `CG l x 1/2, j = l - 1/2` | `\|j, m> = -sqrt((l - m + 1/2)/(2l + 1)) \|m - 1/2, up> + sqrt((l + m + 1/2)/(2l + 1)) \|m + 1/2, down>` |
+| `0xC64C` | `Wigner 3j definition` | `(j1 j2 j3; m1 m2 m3) = (-1)**(j1 - j2 - m3)/sqrt(2 j3 + 1) <j1 m1 j2 m2\|j3 -m3>` |
+| `0xC64D` | `3j selection rules` | `nonzero only if m1 + m2 + m3 = 0 and triangle \|j1 - j2\| <= j3 <= j1 + j2` |
+| `0xC64E` | `3j even permutation` | `invariant under cyclic permutation of columns` |
+| `0xC64F` | `3j odd permutation` | `factor (-1)**(j1 + j2 + j3) under swap of two columns` |
+| `0xC650` | `3j sign flip` | `(j1 j2 j3; -m1 -m2 -m3) = (-1)**(j1 + j2 + j3) (j1 j2 j3; m1 m2 m3)` |
+| `0xC651` | `3j orthogonality` | `sum_(m1,m2) (2 j3 + 1)(j1 j2 j3; m1 m2 m3)(j1 j2 j3'; m1 m2 m3') = delta_(j3 j3') delta_(m3 m3')` |
+| `0xC652` | `3j sum rule` | `sum_(j3,m3) (2 j3 + 1) (j1 j2 j3; m1 m2 m3)(j1 j2 j3; m1' m2' m3) = delta_(m1 m1') delta_(m2 m2')` |
+| `0xC653` | `3j zero entries` | `(j j 0; m -m 0) = (-1)**(j - m)/sqrt(2 j + 1)` |
+| `0xC654` | `Wigner 6j symmetries` | `invariant under column permutations and exchange of upper/lower in two columns` |
+| `0xC655` | `6j orthogonality` | `sum_x (2x + 1)(2f + 1) {a b x; c d f}{a b x; c d g} = delta_fg (triangle)` |
+| `0xC656` | `6j with a zero` | `{a b c; 0 c b} = (-1)**(a + b + c)/sqrt((2b + 1)(2c + 1))` |
+| `0xC657` | `6j in recoupling` | `<(j1 j2) J12, j3; J\|j1, (j2 j3) J23; J> = (-1)**(j1 + j2 + j3 + J) sqrt((2 J12 + 1)(2 J23 + 1)) {j1 j2 J12; j3 J J23}` |
+| `0xC658` | `Racah W relation` | `W(abcd; ef) = (-1)**(a + b + c + d) {a b e; d c f}` |
+| `0xC659` | `9j symbol` | `transformation between LS and jj coupling schemes, invariant under reflections across diagonals up to (-1)**(sum of all nine) for odd permutations` |
+| `0xC65A` | `Gaunt coefficient` | `integral Y_(l1 m1) Y_(l2 m2) Y_(l3 m3) d Omega = sqrt((2l1+1)(2l2+1)(2l3+1)/(4 pi)) (l1 l2 l3; 0 0 0)(l1 l2 l3; m1 m2 m3)` |
+| `0xC65B` | `Parity selection for Gaunt` | `nonzero only if l1 + l2 + l3 even` |
+| `0xC65C` | `Wigner-Eckart theorem` | `<j' m'\|T^k_q\|j m> = (-1)**(j' - m') (j' k j; -m' q m) <j'\|\|T^k\|\|j>` |
+| `0xC65D` | `Reduced matrix element of J` | `<j\|\|J\|\|j> = hbar sqrt(j(j+1)(2j+1))` |
+| `0xC65E` | `Projection theorem` | `<j m\|V\|j m'> = <J . V>/(hbar**2 j(j+1)) <j m\|J\|j m'>` |
+| `0xC65F` | `Spherical tensor components of vector` | `T^1_(+-1) = -+(V_x +- i V_y)/sqrt 2, T^1_0 = V_z` |
+
+#### 249.1.5 Rotation matrices
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC660` | `Wigner D definition` | `D^j_(m'm)(alpha,beta,gamma) = <j m'\|e**(-i alpha J_z/hbar) e**(-i beta J_y/hbar) e**(-i gamma J_z/hbar)\|j m>` |
+| `0xC661` | `Factorization` | `D^j_(m'm) = e**(-i m' alpha) d^j_(m'm)(beta) e**(-i m gamma)` |
+| `0xC662` | `Wigner d unitary` | `sum_m' d^j_(m'm)(beta) d^j_(m'm'')(beta) = delta_(m m'') (real orthogonal)` |
+| `0xC663` | `Wigner d symmetry` | `d^j_(m'm)(beta) = (-1)**(m - m') d^j_(mm')(beta) = d^j_(-m,-m')(beta)` |
+| `0xC664` | `Wigner d at pi` | `d^j_(m'm)(pi) = (-1)**(j - m) delta_(m', -m)` |
+| `0xC665` | `Wigner d negative angle` | `d^j_(m'm)(-beta) = d^j_(mm')(beta)` |
+| `0xC666` | `Group composition` | `D^j(R1 R2) = D^j(R1) D^j(R2)` |
+| `0xC667` | `d for spin-1/2` | `d^(1/2)(beta) = [[cos(beta/2), -sin(beta/2)],[sin(beta/2), cos(beta/2)]]` |
+| `0xC668` | `d^1_00` | `cos beta` |
+| `0xC669` | `d^1_11` | `(1 + cos beta)/2` |
+| `0xC66A` | `d^1_(1,-1)` | `(1 - cos beta)/2` |
+| `0xC66B` | `d^1_10` | `-sin beta/sqrt 2` |
+| `0xC66C` | `d^1_01` | `sin beta/sqrt 2` |
+| `0xC66D` | `d^3/2_(3/2,3/2)` | `cos**3(beta/2)` |
+| `0xC66E` | `d^3/2_(3/2,1/2)` | `-sqrt 3 cos**2(beta/2) sin(beta/2)` |
+| `0xC66F` | `d^2_00` | `(3 cos**2 beta - 1)/2` |
+| `0xC670` | `d^2_22` | `((1 + cos beta)/2)**2` |
+| `0xC671` | `d^l_00` | `P_l(cos beta)` |
+| `0xC672` | `d^j_(m0) and spherical harmonics` | `D^l_(m0)(alpha,beta,gamma)* = sqrt(4 pi/(2l + 1)) Y_lm(beta, alpha)` |
+| `0xC673` | `Derivative of d^j wrt beta` | `d/d beta d^j_(m'm) = (1/2)(sqrt((j+m)(j-m+1)) d^j_(m',m-1) - sqrt((j-m)(j+m+1)) d^j_(m',m+1))` |
+| `0xC674` | `Characters of rotation` | `chi^j(phi) = sum_(m=-j..j) e**(-i m phi) = sin((j + 1/2) phi)/sin(phi/2)` |
+| `0xC675` | `Character at zero rotation` | `chi^j(0) = 2 j + 1` |
+| `0xC676` | `Orthogonality of D` | `integral(0..2pi) integral(0..pi) integral(0..2pi) D^j_(m'm)* D^j'_(n'n) sin beta d alpha d beta d gamma = 8 pi**2/(2j + 1) delta delta delta (integer j; for half-integer j integrate gamma over 0..4pi, giving 16 pi**2/(2j+1))` |
+| `0xC677` | `Clebsch-Gordan series` | `D^j1_(m1' m1) D^j2_(m2' m2) = sum_J <j1 m1' j2 m2'\|J M'><j1 m1 j2 m2\|J M> D^J_(M'M)` |
+| `0xC678` | `Rotation of angular momentum vector` | `U^dagger J_i U = R_ij J_j` |
+
+#### 249.1.6 Spherical harmonics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC679` | `Spherical harmonics definition` | `Y_lm(theta,phi) = (-1)**m sqrt((2l+1)(l-m)!/(4 pi (l+m)!)) P_l^m(cos theta) e**(i m phi) (m >= 0, Condon-Shortley)` |
+| `0xC67A` | `Complex conjugation` | `Y_lm* = (-1)**m Y_(l,-m)` |
+| `0xC67B` | `Spherical harmonic parity` | `Y_lm(pi - theta, phi + pi) = (-1)**l Y_lm(theta,phi)` |
+| `0xC67C` | `Y_00` | `1/sqrt(4 pi)` |
+| `0xC67D` | `Y_10` | `sqrt(3/(4 pi)) cos theta` |
+| `0xC67E` | `Y_21` | `-sqrt(15/(8 pi)) sin theta cos theta e**(i phi)` |
+| `0xC67F` | `Y_22` | `sqrt(15/(32 pi)) sin**2 theta e**(2 i phi)` |
+| `0xC680` | `Y_30` | `sqrt(7/(16 pi)) (5 cos**3 theta - 3 cos theta)` |
+| `0xC681` | `Y_31` | `-sqrt(21/(64 pi)) sin theta (5 cos**2 theta - 1) e**(i phi)` |
+| `0xC682` | `Y_32` | `sqrt(105/(32 pi)) sin**2 theta cos theta e**(2 i phi)` |
+| `0xC683` | `Y_33` | `-sqrt(35/(64 pi)) sin**3 theta e**(3 i phi)` |
+| `0xC684` | `Addition theorem` | `sum_m Y_lm*(n1) Y_lm(n2) = ((2l+1)/(4 pi)) P_l(n1 . n2)` |
+| `0xC685` | `Sum rule at same point` | `sum_m \|Y_lm\|**2 = (2l+1)/(4 pi)` |
+| `0xC686` | `Plane wave expansion` | `e**(i k . r) = 4 pi sum_(l,m) i**l j_l(k r) Y_lm*(k^) Y_lm(r^)` |
+| `0xC687` | `Legendre expansion of plane wave` | `e**(i k r cos theta) = sum_l (2l+1) i**l j_l(k r) P_l(cos theta)` |
+| `0xC688` | `Laplace series completeness` | `sum_(lm) Y_lm(n) Y_lm*(n') = delta(n - n')` |
+| `0xC689` | `Raising by L_+` | `L_+ Y_lm = hbar sqrt((l - m)(l + m + 1)) Y_(l,m+1)` |
+| `0xC68A` | `Lowering by L_-` | `L_- Y_lm = hbar sqrt((l + m)(l - m + 1)) Y_(l,m-1)` |
+| `0xC68B` | `Angular derivative of Y_lm` | `d Y_lm/d phi = i m Y_lm` |
+| `0xC68C` | `Theta derivative of Y_lm` | `d Y_lm/d theta = (m cot theta) Y_lm + sqrt((l - m)(l + m + 1)) e**(-i phi) Y_(l,m+1)` |
+| `0xC68D` | `Laplacian eigenvalue on sphere` | `Laplacian_S2 Y_lm = -l(l+1) Y_lm` |
+| `0xC68E` | `Cos theta recursion` | `cos theta Y_lm = sqrt(((l+1)**2 - m**2)/((2l+1)(2l+3))) Y_(l+1,m) + sqrt((l**2 - m**2)/((2l-1)(2l+1))) Y_(l-1,m)` |
+| `0xC68F` | `Real spherical harmonics (p orbitals)` | `p_z = sqrt(3/(4pi)) cos theta, p_x = sqrt(3/(4 pi)) sin theta cos phi, p_y = sqrt(3/(4 pi)) sin theta sin phi` |
+| `0xC690` | `Real d_z2 orbital` | `sqrt(5/(16 pi))(3 cos**2 theta - 1)` |
+| `0xC691` | `Surface integral of Y_l0` | `integral Y_l0 d Omega = sqrt(4 pi) delta_l0` |
+| `0xC692` | `Mean of cos**2 theta over Y_lm` | `<cos**2 theta> = (2 l(l+1) - 2 m**2 - 1)/((2l - 1)(2l + 3))` |
+
+---
+
+## Part 250 — Quantum mechanics: one-dimensional potentials, wells, barriers, tunneling, harmonic oscillator, coherent states, Wkb
+
+### 250.1 Standard Schrodinger-equation solutions (m particle mass, width L, depth V0; E measured as stated)
+
+#### 250.1.1 Free particle
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC693` | `Free particle plane wave` | `psi = A e**(i(k x - omega t)), omega = hbar k**2/(2m)` |
+| `0xC694` | `Phase velocity` | `v_ph = omega/k = hbar k/(2m)` |
+| `0xC695` | `Group velocity` | `v_g = d omega/dk = hbar k/m = p/m` |
+| `0xC696` | `Dispersion curvature` | `d**2 omega/dk**2 = hbar/m` |
+| `0xC697` | `Free propagator 3D` | `K = (m/(2 pi i hbar t))**(3/2) exp(i m \|r - r'\|**2/(2 hbar t))` |
+| `0xC698` | `Free Gaussian packet amplitude` | `psi(x,t) = (2 pi sigma0**2)**(-1/4) (1 + i hbar t/(2 m sigma0**2))**(-1/2) exp(-x**2/(4 sigma0**2 (1 + i hbar t/(2 m sigma0**2))))` |
+| `0xC699` | `Free Gaussian width` | `sigma(t) = sigma0 sqrt(1 + (hbar t/(2 m sigma0**2))**2)` |
+| `0xC69A` | `Spreading rate` | `d sigma/dt = (hbar/(2 m sigma0)) tau/sqrt(1 + tau**2) with tau = hbar t/(2 m sigma0**2); asymptotically d sigma/dt -> hbar/(2 m sigma0)` |
+| `0xC69B` | `Spreading time scale` | `t_s = 2 m sigma0**2/hbar` |
+| `0xC69C` | `Wave packet center` | `<x>(t) = x0 + <p> t/m` |
+| `0xC69D` | `Density of states, 1D hard-wall box` | `g(E) = (L/(pi hbar)) sqrt(m/(2 E)), spinless, k = n pi/L` |
+| `0xC69E` | `Box quantization of momentum` | `k = 2 pi n/L (periodic boundary), k = n pi/L (hard walls)` |
+
+#### 250.1.2 Infinite square well, 0 < x < L
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC69F` | `Energies` | `E_n = n**2 pi**2 hbar**2/(2 m L**2), n = 1,2,3,...` |
+| `0xC6A0` | `Eigenfunctions` | `psi_n = sqrt(2/L) sin(n pi x/L)` |
+| `0xC6A1` | `Well centered at 0, odd/even` | `psi_n = sqrt(2/L) cos(n pi x/L) (n odd), sqrt(2/L) sin(n pi x/L) (n even) on -L/2 < x < L/2` |
+| `0xC6A2` | `Infinite well mean position` | `<x> = L/2` |
+| `0xC6A3` | `Mean square position` | `<x**2> = L**2 (1/3 - 1/(2 n**2 pi**2))` |
+| `0xC6A4` | `Position variance` | `(Delta x)**2 = L**2 (1/12 - 1/(2 n**2 pi**2))` |
+| `0xC6A5` | `Mean square momentum` | `<p**2> = (n pi hbar/L)**2` |
+| `0xC6A6` | `Infinite well uncertainty product` | `Delta x Delta p = (hbar/2) sqrt(n**2 pi**2/3 - 2)` |
+| `0xC6A7` | `Energy spacing` | `E_(n+1) - E_n = (2n + 1) pi**2 hbar**2/(2 m L**2)` |
+| `0xC6A8` | `Derivative of E with respect to L` | `dE_n/dL = -2 E_n/L (wall force F = 2 E_n/L)` |
+| `0xC6A9` | `Derivative of E with respect to m` | `dE_n/dm = -E_n/m` |
+| `0xC6AA` | `Wall pressure (force on wall)` | `F = n**2 pi**2 hbar**2/(m L**3)` |
+| `0xC6AB` | `Overlap of eigenfunctions` | `integral(0..L) psi_n psi_m dx = delta_nm` |
+| `0xC6AC` | `Matrix element of x` | `<m\|x\|n> = (L/pi**2)(((-1)**(m+n) - 1)(1/(m-n)**2 - 1/(m+n)**2)) (m != n)` |
+| `0xC6AD` | `Time-evolved revival time` | `T_rev = 4 m L**2/(pi hbar) (full revival of any state)` |
+| `0xC6AE` | `Classical period of the n-th state` | `T_cl = 2 L/v_n = 2 m L**2/(n pi hbar) = T_rev/(2 n), v_n = n pi hbar/(m L)` |
+| `0xC6AF` | `Particle in box 2D rectangle` | `E = (pi**2 hbar**2/(2m))(n_x**2/L_x**2 + n_y**2/L_y**2), psi = (2/sqrt(L_x L_y)) sin(n_x pi x/L_x) sin(n_y pi y/L_y)` |
+| `0xC6B0` | `Particle in 3D box` | `E = (pi**2 hbar**2/(2m))(n_x**2/L_x**2 + n_y**2/L_y**2 + n_z**2/L_z**2), n_i >= 1` |
+| `0xC6B1` | `Cubic box energy` | `E = (pi**2 hbar**2/(2 m L**2))(n_x**2 + n_y**2 + n_z**2)` |
+| `0xC6B2` | `Cubic box degeneracy of (1,1,2)` | `3 (permutations) at E = 6 E_1 where E_1 = pi**2 hbar**2/(2 m L**2)` |
+| `0xC6B3` | `Cubic box accidental degeneracy` | `(3,3,3) and (5,1,1) both have n**2 = 27` |
+| `0xC6B4` | `Weyl law for 3D box` | `N(E) ~ V (2 m E)**(3/2)/(6 pi**2 hbar**3) - S (2 m E)/(16 pi hbar**2) + ...` |
+| `0xC6B5` | `Circular infinite well 2D` | `psi = J_m(k r) e**(i m phi), E = hbar**2 j_(m,n)**2/(2 m R**2), j_(m,n) zero of Bessel J_m` |
+| `0xC6B6` | `Ground state circular well` | `j_(0,1) = 2.404826, E = hbar**2 (2.404826)**2/(2 m R**2)` |
+| `0xC6B7` | `Infinite spherical well` | `psi = j_l(k r) Y_lm, E = hbar**2 x_(ln)**2/(2 m R**2), x_(ln) zero of spherical Bessel j_l` |
+| `0xC6B8` | `Spherical well s-states` | `x_(0n) = n pi, E_n = n**2 pi**2 hbar**2/(2 m R**2)` |
+| `0xC6B9` | `Spherical well first p zero` | `x_(1,1) = 4.493409 (tan x = x)` |
+
+#### 250.1.3 Finite square well
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC6BA` | `Parameters` | `V = -V0 for \|x\| < a, 0 else; z0 = a sqrt(2 m V0)/hbar; z = k a, k = sqrt(2 m (E + V0))/hbar` |
+| `0xC6BB` | `Even states` | `z tan z = sqrt(z0**2 - z**2)` |
+| `0xC6BC` | `Odd states` | `-z cot z = sqrt(z0**2 - z**2)` |
+| `0xC6BD` | `Decay constant` | `kappa = sqrt(-2 m E)/hbar, kappa a = sqrt(z0**2 - z**2)` |
+| `0xC6BE` | `Number of bound states` | `N = ceil(2 z0/pi) (at least one in 1D)` |
+| `0xC6BF` | `Threshold for n-th state` | `z0 = (n - 1) pi/2 for state n to exist` |
+| `0xC6C0` | `Deep well limit` | `z_n -> n pi/2 as z0 -> inf, recovering infinite well width 2a` |
+| `0xC6C1` | `Shallow well bound state (1D)` | `kappa ~ m V0 (2a)/hbar**2 when z0 << 1, E ~ -m (2 a V0)**2/(2 hbar**2)` |
+| `0xC6C2` | `Shallow well binding energy (3D)` | `s-wave bound state requires z0 >= pi/2 for 3D spherical well with radius a` |
+| `0xC6C3` | `3D spherical well s-wave condition` | `k cot(k a) = -kappa, with k**2 + kappa**2 = 2 m V0/hbar**2` |
+| `0xC6C4` | `3D deuteron-like estimate` | `ground state exists iff V0 a**2 >= pi**2 hbar**2/(8 m)` |
+| `0xC6C5` | `Half-line well with hard wall` | `odd-state conditions apply: -k cot(k a) = kappa` |
+| `0xC6C6` | `Transmission above finite well` | `T = 1/(1 + (V0**2/(4 E (E + V0))) sin**2(2 k a)), k a-resonances at 2 k a = n pi` |
+
+#### 250.1.4 Step, barrier and tunneling
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC6C7` | `Step potential wave numbers` | `k1 = sqrt(2 m E)/hbar, k2 = sqrt(2 m (E - V0))/hbar` |
+| `0xC6C8` | `Step reflection amplitude` | `r = (k1 - k2)/(k1 + k2)` |
+| `0xC6C9` | `Step transmission amplitude` | `t = 2 k1/(k1 + k2)` |
+| `0xC6CA` | `Step reflection probability` | `R = ((k1 - k2)/(k1 + k2))**2` |
+| `0xC6CB` | `Step transmission probability` | `T = 4 k1 k2/(k1 + k2)**2, R + T = 1` |
+| `0xC6CC` | `Step with E < V0` | `R = 1, evanescent kappa = sqrt(2 m (V0 - E))/hbar, penetration depth 1/kappa` |
+| `0xC6CD` | `Phase shift on total reflection` | `r = (k1 - i kappa)/(k1 + i kappa) = e**(-2 i arctan(kappa/k1))` |
+| `0xC6CE` | `Rectangular barrier E > V0` | `T = 1/(1 + V0**2 sin**2(k2 a)/(4 E (E - V0)))` |
+| `0xC6CF` | `Barrier at E = V0` | `T = 1/(1 + m V0 a**2/(2 hbar**2))` |
+| `0xC6D0` | `Barrier resonances` | `T = 1 when k2 a = n pi (E > V0)` |
+| `0xC6D1` | `Thick barrier approximation` | `T ~ (16 E (V0 - E)/V0**2) e**(-2 kappa a) for kappa a >> 1` |
+| `0xC6D2` | `Delta-barrier limit of rectangular barrier` | `V0 -> inf, a -> 0 with g = V0 a fixed gives T = 1/(1 + m g**2/(2 hbar**2 E))` |
+| `0xC6D3` | `Transmission derivative in width` | `d ln T/d a ~ -2 kappa for thick barrier` |
+| `0xC6D4` | `Transmission derivative in energy` | `d ln T/dE ~ 2 m a/(hbar**2 kappa) for thick barrier (kappa = sqrt(2 m (V0 - E))/hbar)` |
+| `0xC6D5` | `Transfer matrix for step` | `(A,B)^T = (1/(2 k1)) [[k1 + k2, k1 - k2],[k1 - k2, k1 + k2]] (C,D)^T, left coefficients (e**(i k1 x), e**(-i k1 x)) from right coefficients` |
+| `0xC6D6` | `Gamow factor` | `G = (1/hbar) integral(r1..r2) sqrt(2 m (V(r) - E)) dr, T = e**(-2 G)` |
+| `0xC6D7` | `Coulomb barrier Gamow factor` | `G = (pi Z1 Z2 e**2/(4 pi eps0 hbar v)) for r1 << r2: T ~ exp(-2 pi eta), eta = Z1 Z2 e**2/(4 pi eps0 hbar v)` |
+| `0xC6D8` | `Sommerfeld parameter` | `eta = Z1 Z2 alpha c/v = Z1 Z2 alpha/beta` |
+| `0xC6D9` | `Alpha decay rate (Gamow)` | `lambda = f exp(-2 G), f ~ v/(2 R) assault frequency` |
+| `0xC6DA` | `Geiger-Nuttall law` | `log10 lambda = a(Z) - b(Z)/sqrt(Q_alpha)` |
+| `0xC6DB` | `Gamow peak` | `E_0 = (E_G (k T)**2/4)**(1/3)` |
+| `0xC6DC` | `Gamow peak width` | `Delta = 4 sqrt(E_0 k T/3)` |
+| `0xC6DD` | `Fowler-Nordheim (triangular barrier, no image charge)` | `J = (e**3 F**2/(16 pi**2 hbar phi)) exp(-4 sqrt(2 m) phi**(3/2)/(3 e hbar F)), work function phi in joules, field F` |
+| `0xC6DE` | `Double-well splitting` | `Delta E ~ (hbar omega/pi) exp(-S/hbar) with instanton action S = integral sqrt(2m (V - E)) dx (leading)` |
+
+#### 250.1.5 Delta potential
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC6DF` | `Attractive delta bound state` | `V = -alpha delta(x): kappa = m alpha/hbar**2, E = -m alpha**2/(2 hbar**2)` |
+| `0xC6E0` | `Delta bound wavefunction` | `psi = sqrt(kappa) e**(-kappa \|x\|)` |
+| `0xC6E1` | `Derivative jump condition` | `psi'(0+) - psi'(0-) = (2 m alpha/hbar**2) psi(0) for V = alpha delta(x)` |
+| `0xC6E2` | `Delta scattering amplitudes` | `t = 1/(1 + i m alpha/(hbar**2 k)), r = -i m alpha/(hbar**2 k)/(1 + i m alpha/(hbar**2 k))` |
+| `0xC6E3` | `Delta scattering pole` | `pole of t at k = -i m alpha/hbar**2, i.e. k = i kappa on the positive imaginary axis for alpha < 0 (bound state)` |
+| `0xC6E4` | `Double delta (attractive)` | `transcendental: kappa = (m alpha/hbar**2)(1 +- e**(-kappa d)), E = -hbar**2 kappa**2/(2m)` |
+| `0xC6E5` | `Double-delta even state` | `kappa = (m alpha/hbar**2)(1 + e**(-kappa d)), ground state of H2+ toy model` |
+| `0xC6E6` | `Delta in 3D` | `no bound state for a single delta (needs regularization)` |
+| `0xC6E7` | `Delta shell` | `V = -g delta(r - a): s-wave bound state requires g > hbar**2/(2 m a)` |
+
+#### 250.1.6 Kronig-Penney and periodic potentials
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC6E8` | `Delta comb Kronig-Penney` | `cos(k a_L) = cos(K a_L) + P sin(K a_L)/(K a_L), P = m g a_L/hbar**2, K = sqrt(2mE)/hbar` |
+| `0xC6E9` | `Allowed band condition` | `\|cos(K a_L) + P sin(K a_L)/(K a_L)\| <= 1` |
+| `0xC6EA` | `Kronig-Penney square` | `cos(k a_L) = cos(q w) cosh(kappa b) + ((kappa**2 - q**2)/(2 q kappa)) sin(q w) sinh(kappa b), a_L = w + b` |
+| `0xC6EB` | `Bloch theorem (1D Floquet form)` | `psi_k(x + a_L) = e**(i k a_L) psi_k(x)` |
+| `0xC6EC` | `Floquet statement` | `psi(x) = e**(i k x) u_k(x), u_k(x + a_L) = u_k(x)` |
+| `0xC6ED` | `Nearly-free-electron gap` | `E_g = 2 \|V_G\| at Brillouin zone boundary k = G/2` |
+| `0xC6EE` | `Band edge near gap` | `E(k) = (E_0 + E_1)/2 +- sqrt(((E_0 - E_1)/2)**2 + \|V_G\|**2) two-wave model` |
+| `0xC6EF` | `Effective mass` | `1/m* = (1/hbar**2) d**2E/dk**2` |
+| `0xC6F0` | `Mathieu equation` | `V = V0 cos(2 pi x/a_L) leads to psi'' + (a - 2 q cos 2z) psi = 0` |
+
+#### 250.1.7 Harmonic oscillator 1D
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC6F1` | `Oscillator Hamiltonian` | `H = p**2/(2m) + m omega**2 x**2/2` |
+| `0xC6F2` | `Energy levels` | `E_n = hbar omega (n + 1/2), n = 0,1,2,...` |
+| `0xC6F3` | `Wavefunctions` | `psi_n(x) = (m omega/(pi hbar))**(1/4) (2**n n!)**(-1/2) H_n(xi) e**(-xi**2/2), xi = sqrt(m omega/hbar) x` |
+| `0xC6F4` | `Ground state` | `psi_0 = (m omega/(pi hbar))**(1/4) e**(-m omega x**2/(2 hbar))` |
+| `0xC6F5` | `First excited` | `psi_1 = (m omega/(pi hbar))**(1/4) sqrt(2) xi e**(-xi**2/2)` |
+| `0xC6F6` | `Second excited` | `psi_2 = (m omega/(pi hbar))**(1/4) (2 xi**2 - 1)/sqrt 2 e**(-xi**2/2)` |
+| `0xC6F7` | `Third excited` | `psi_3 = (m omega/(pi hbar))**(1/4) (2 xi**3 - 3 xi)/sqrt 3 e**(-xi**2/2)` |
+| `0xC6F8` | `Ladder commutator` | `[a, a^dagger] = 1` |
+| `0xC6F9` | `Hamiltonian in ladder form` | `H = hbar omega (a^dagger a + 1/2)` |
+| `0xC6FA` | `Position operator` | `x = sqrt(hbar/(2 m omega)) (a + a^dagger)` |
+| `0xC6FB` | `Momentum operator` | `p = i sqrt(m hbar omega/2) (a^dagger - a)` |
+| `0xC6FC` | `Oscillator ladder action` | `a\|n> = sqrt(n)\|n-1>, a^dagger\|n> = sqrt(n+1)\|n+1>` |
+| `0xC6FD` | `Oscillator number operator` | `N = a^dagger a, N\|n> = n\|n>` |
+| `0xC6FE` | `Fock state from vacuum` | `\|n> = (a^dagger)**n \|0>/sqrt(n!)` |
+| `0xC6FF` | `Ground-state annihilation` | `a\|0> = 0, i.e. (x + (hbar/(m omega)) d/dx) psi_0 = 0` |
+| `0xC700` | `Commutator H with a` | `[H, a] = -hbar omega a, [H, a^dagger] = hbar omega a^dagger` |
+| `0xC701` | `Commutator N with a` | `[N, a] = -a, [N, a^dagger] = a^dagger` |
+| `0xC702` | `Matrix element x` | `<n+1\|x\|n> = sqrt(hbar (n+1)/(2 m omega))` |
+| `0xC703` | `Matrix element p` | `<n+1\|p\|n> = i sqrt(m hbar omega (n+1)/2)` |
+| `0xC704` | `<x**2>` | `(n + 1/2) hbar/(m omega)` |
+| `0xC705` | `<p**2>` | `(n + 1/2) m hbar omega` |
+| `0xC706` | `<x**4>` | `(3/4)(hbar/(m omega))**2 (2 n**2 + 2 n + 1)` |
+| `0xC707` | `<x**3> and odd moments` | `0 for all n` |
+| `0xC708` | `Potential and kinetic means` | `<V> = <T> = E_n/2` |
+| `0xC709` | `Oscillator uncertainty product` | `Delta x Delta p = (n + 1/2) hbar` |
+| `0xC70A` | `Classical turning points` | `x_n = +- sqrt(2 hbar (n + 1/2)/(m omega))` |
+| `0xC70B` | `Zero-point energy` | `E_0 = hbar omega/2` |
+| `0xC70C` | `Hermite recursion for x` | `xi psi_n = sqrt(n/2) psi_(n-1) + sqrt((n+1)/2) psi_(n+1)` |
+| `0xC70D` | `Derivative of eigenfunction` | `d psi_n/d xi = sqrt(n/2) psi_(n-1) - sqrt((n+1)/2) psi_(n+1)` |
+| `0xC70E` | `Energy derivative in omega` | `dE_n/d omega = hbar (n + 1/2) = E_n/omega` |
+| `0xC70F` | `Energy derivative in m (via omega)` | `dE_n/dm = 0 at fixed omega; at fixed spring constant k, dE_n/dm = -E_n/(2 m)` |
+| `0xC710` | `Hellmann-Feynman check` | `dE_n/d omega = m omega <x**2> = <V>*2/omega = E_n/omega` |
+| `0xC711` | `Mehler propagator` | `K = sqrt(m omega/(2 pi i hbar sin omega t)) exp(i m omega ((x**2 + x'**2) cos omega t - 2 x x')/(2 hbar sin omega t))` |
+| `0xC712` | `Mehler kernel (thermal)` | `rho(x,x';beta) = sqrt(m omega/(2 pi hbar sinh beta hbar omega)) exp(-m omega ((x**2 + x'**2) cosh(beta hbar omega) - 2 x x')/(2 hbar sinh(beta hbar omega)))` |
+| `0xC713` | `Thermal partition function` | `Z = 1/(2 sinh(beta hbar omega/2))` |
+| `0xC714` | `Thermal mean occupation` | `<n> = 1/(e**(beta hbar omega) - 1) (Bose-Einstein)` |
+| `0xC715` | `Thermal energy` | `<E> = (hbar omega/2) coth(beta hbar omega/2)` |
+| `0xC716` | `Thermal position variance` | `<x**2> = (hbar/(2 m omega)) coth(beta hbar omega/2)` |
+| `0xC717` | `Time evolution of x operator` | `x(t) = x cos omega t + (p/(m omega)) sin omega t` |
+| `0xC718` | `Time evolution of <x>` | `<x>(t) = <x>_0 cos omega t + <p>_0 sin omega t/(m omega)` |
+| `0xC719` | `Revival of oscillator` | `exp(-i H t/hbar) at t = 2 pi/omega equals -1 (global phase), so every state returns to itself; at t = pi/omega the state returns reflected, psi(x) -> psi(-x)` |
+| `0xC71A` | `Driven oscillator (force F(t))` | `final state is coherent with alpha = -(i/sqrt(2 m hbar omega)) integral F(t) e**(i omega t) dt, Poisson number distribution` |
+| `0xC71B` | `Driven oscillator energy transfer` | `<E> = hbar omega \|alpha\|**2 = \|integral F e**(i omega t) dt\|**2/(2 m)` |
+| `0xC71C` | `Isotropic 2D oscillator` | `E = hbar omega (n_x + n_y + 1), degeneracy N + 1 for N = n_x + n_y` |
+| `0xC71D` | `2D oscillator in polar` | `E = hbar omega (2 n_r + \|m\| + 1)` |
+| `0xC71E` | `Isotropic 3D oscillator` | `E = hbar omega (N + 3/2), degeneracy (N + 1)(N + 2)/2` |
+| `0xC71F` | `3D oscillator spherical` | `E = hbar omega (2 n_r + l + 3/2), l = N, N-2, ..., 1 or 0` |
+| `0xC720` | `Anisotropic oscillator` | `E = sum_i hbar omega_i (n_i + 1/2)` |
+| `0xC721` | `Anharmonic perturbation x**4` | `E_n^(1) = lambda <n\|x**4\|n> = (3 lambda/4)(hbar/(m omega))**2 (2 n**2 + 2 n + 1)` |
+| `0xC722` | `Cubic perturbation x**3 (second order)` | `E_n^(2) = -(g**2/(hbar omega))(hbar/(2 m omega))**3 (30 n**2 + 30 n + 11) for H' = g x**3` |
+| `0xC723` | `Linear perturbation F x` | `E_n = hbar omega (n + 1/2) - F**2/(2 m omega**2) (exact)` |
+| `0xC724` | `Shifted oscillator` | `x -> x - F/(m omega**2), ground state displaced by F/(m omega**2)` |
+| `0xC725` | `Quadratic perturbation` | `omega -> omega sqrt(1 + 2 lambda/(m omega**2)) for H' = lambda x**2 (exact)` |
+| `0xC726` | `Parity of eigenstates` | `psi_n(-x) = (-1)**n psi_n(x)` |
+| `0xC727` | `Number of nodes` | `n zeros of psi_n` |
+| `0xC728` | `Classically forbidden probability (ground state)` | `P = erfc(1) ~ 0.1573` |
+
+#### 250.1.8 Coherent states
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC729` | `Coherent state definition` | `a\|alpha> = alpha\|alpha>, alpha complex` |
+| `0xC72A` | `Fock expansion` | `\|alpha> = e**(-\|alpha\|**2/2) sum_n alpha**n/sqrt(n!) \|n>` |
+| `0xC72B` | `Displacement operator` | `D(alpha) = exp(alpha a^dagger - alpha* a), \|alpha> = D(alpha)\|0>` |
+| `0xC72C` | `Displacement action on operators` | `D^dagger(alpha) a D(alpha) = a + alpha` |
+| `0xC72D` | `Displacement composition` | `D(alpha) D(beta) = exp((alpha beta* - alpha* beta)/2) D(alpha + beta)` |
+| `0xC72E` | `Overlap` | `<alpha\|beta> = exp(-\|alpha\|**2/2 - \|beta\|**2/2 + alpha* beta)` |
+| `0xC72F` | `Overlap magnitude` | `\|<alpha\|beta>\|**2 = exp(-\|alpha - beta\|**2)` |
+| `0xC730` | `Resolution of identity` | `(1/pi) integral \|alpha><alpha\| d**2alpha = 1 (overcomplete)` |
+| `0xC731` | `Photon number distribution` | `P(n) = e**(-\|alpha\|**2) \|alpha\|**(2n)/n! (Poisson)` |
+| `0xC732` | `Mean and variance of N` | `<N> = \|alpha\|**2, (Delta N)**2 = \|alpha\|**2` |
+| `0xC733` | `Coherent state mean position` | `<x> = sqrt(2 hbar/(m omega)) Re(alpha)` |
+| `0xC734` | `Mean momentum` | `<p> = sqrt(2 m hbar omega) Im(alpha)` |
+| `0xC735` | `Minimum uncertainty` | `Delta x = sqrt(hbar/(2 m omega)), Delta p = sqrt(m hbar omega/2), product hbar/2` |
+| `0xC736` | `Time evolution` | `\|alpha(t)> = e**(-i omega t/2)\|alpha e**(-i omega t)>` |
+| `0xC737` | `Coherent state wavefunction` | `psi_alpha(x) = (m omega/(pi hbar))**(1/4) exp(-(m omega/(2 hbar))(x - x_0)**2 + i p_0 x/hbar + i phi)` |
+| `0xC738` | `Mandel Q parameter` | `Q = ((Delta N)**2 - <N>)/<N> = 0 for coherent, -1 for Fock, +<n> for thermal` |
+| `0xC739` | `Second-order coherence` | `g2(0) = <a^dagger**2 a**2>/<N>**2 = 1 coherent, 2 thermal, 1 - 1/n for Fock n` |
+| `0xC73A` | `Cat states` | `\|cat_+-> = N_+- (\|alpha> +- \|-alpha>), N_+- = (2 (1 +- e**(-2\|alpha\|**2)))**(-1/2)` |
+| `0xC73B` | `Squeeze operator` | `S(zeta) = exp((zeta* a**2 - zeta a^dagger**2)/2), zeta = r e**(i theta)` |
+| `0xC73C` | `Squeezing transformation` | `S^dagger a S = a cosh r - a^dagger e**(i theta) sinh r` |
+| `0xC73D` | `Squeezed vacuum mean photon number` | `<N> = sinh**2 r` |
+| `0xC73E` | `Squeezed vacuum quadrature variances` | `(Delta X)**2 = e**(-2r)/4, (Delta P)**2 = e**(2r)/4 (theta = 0, X = (a + a^dagger)/2)` |
+| `0xC73F` | `Squeezed vacuum photon pairs` | `\|zeta> = (cosh r)**(-1/2) sum_n (-e**(i theta) tanh r)**n sqrt((2n)!)/(2**n n!) \|2n>` |
+| `0xC740` | `Two-mode squeezing` | `S_2 = exp(r (a b - a^dagger b^dagger)), \|psi> = sech r sum_n (-tanh r)**n \|n,n>` |
+| `0xC741` | `Husimi Q of coherent state` | `Q_beta(alpha) = e**(-\|alpha - beta\|**2)/pi` |
+
+#### 250.1.9 WKB and semiclassical
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC742` | `WKB wavefunction` | `psi ~ (C/sqrt(p(x))) exp(+- (i/hbar) integral p dx), p = sqrt(2 m (E - V))` |
+| `0xC743` | `WKB forbidden region` | `psi ~ (C/sqrt(\|p\|)) exp(+- (1/hbar) integral \|p\| dx)` |
+| `0xC744` | `WKB validity condition` | `\|d lambda_dB/dx\| << 1, i.e. \|m hbar V'/p**3\| << 1` |
+| `0xC745` | `Bohr-Sommerfeld (two soft turning points)` | `integral(a..b) p dx = (n + 1/2) pi hbar, n = 0,1,...` |
+| `0xC746` | `Bohr-Sommerfeld one hard wall` | `integral(0..b) p dx = (n + 3/4) pi hbar, n = 0,1,...` |
+| `0xC747` | `Bohr-Sommerfeld two hard walls` | `integral(0..L) p dx = (n + 1) pi hbar, n = 0,1,...` |
+| `0xC748` | `Quantization via phase-space area` | `oint p dx = 2 pi hbar (n + mu/4), mu Maslov index` |
+| `0xC749` | `WKB for oscillator` | `E_n = hbar omega (n + 1/2) exactly` |
+| `0xC74A` | `WKB for linear potential V = F x, x > 0 hard wall` | `E_n = ((3 pi/2)(n - 1/4))**(2/3) (hbar**2 F**2/(2 m))**(1/3), n = 1,2,...` |
+| `0xC74B` | `WKB for power-law potential \|x\|**nu` | `E_n proportional to (n + 1/2)**(2 nu/(nu + 2)) for large n` |
+| `0xC74C` | `Connection formula (turning point on right)` | `(2/sqrt p) cos(integral_x^b p dx/hbar - pi/4) <-> (1/sqrt \|p\|) exp(-integral_b^x \|p\| dx/hbar)` |
+| `0xC74D` | `Connection formula (decaying vs growing)` | `(1/sqrt p) sin(integral_x^b p dx/hbar - pi/4) <-> -(1/sqrt \|p\|) exp(+integral_b^x \|p\| dx/hbar)` |
+| `0xC74E` | `Airy function at turning point` | `allowed region x < x_t with V' = F > 0: psi ~ Ai((2 m F/hbar**2)**(1/3) (x - x_t))` |
+| `0xC74F` | `Langer correction` | `l(l + 1) -> (l + 1/2)**2 in the radial WKB centrifugal term` |
+| `0xC750` | `Mean level density semiclassical` | `dN/dE = T(E)/(2 pi hbar) with T(E) the classical period of bound 1D motion` |
+| `0xC751` | `Level spacing semiclassical` | `E_(n+1) - E_n = 2 pi hbar/T(E) = hbar omega(E)` |
+| `0xC752` | `Einstein-Brillouin-Keller` | `oint_(gamma_i) p . dq = 2 pi hbar (n_i + mu_i/4) on each torus cycle` |
+| `0xC753` | `Thomas-Fermi screening` | `k_TF**2 = 4 pi e**2 g(E_F)/(4 pi eps0) with g(E_F) density of states` |
+
+---
+
+## Part 251 — Quantum mechanics: hydrogen atom, fine structure, hyperfine, Zeeman, Stark, central potentials, molecules rotations/vibrations
+
+### 251.1 Hydrogen-like atoms (nuclear charge Z, reduced mass mu, a0 = 4 pi eps0 hbar**2/(m_e e**2) = hbar/(m_e c alpha), alpha fine-structure constant)
+
+#### 251.1.1 Bohr model and energies
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC754` | `Bohr radius with reduced mass` | `a_mu = a0 m_e/mu` |
+| `0xC755` | `Bohr orbit radius` | `r_n = n**2 a0/Z` |
+| `0xC756` | `Bohr orbit speed` | `v_n = Z alpha c/n` |
+| `0xC757` | `Bohr orbit angular momentum` | `L = n hbar` |
+| `0xC758` | `Bohr energy levels` | `E_n = -mu e**4 Z**2/(2 (4 pi eps0)**2 hbar**2 n**2) = -Z**2 alpha**2 mu c**2/(2 n**2)` |
+| `0xC759` | `Hydrogen energies in eV` | `E_n = -13.605693 eV/n**2 (infinite nuclear mass)` |
+| `0xC75A` | `Ionization energy` | `E_I = Z**2 alpha**2 m_e c**2/2 = Z**2 Ry_energy` |
+| `0xC75B` | `Hartree energy` | `E_h = alpha**2 m_e c**2 = 2 Ry = 27.211386246 eV` |
+| `0xC75C` | `Rydberg constant` | `R_inf = alpha**2 m_e c/(2 h) = 10973731.568157 m**-1 (CODATA 2022)` |
+| `0xC75D` | `Rydberg with finite mass` | `R_M = R_inf/(1 + m_e/M)` |
+| `0xC75E` | `Rydberg formula` | `1/lambda = R Z**2 (1/n_1**2 - 1/n_2**2), n_2 > n_1` |
+| `0xC75F` | `Lyman alpha wavelength` | `1/lambda = (3/4) R_H, lambda = 121.568 nm (vacuum)` |
+| `0xC760` | `Balmer alpha wavelength` | `lambda = 656.47 nm vacuum (656.28 nm in air) from 1/lambda = (5/36) R_H` |
+| `0xC761` | `Balmer series limit` | `lambda = 4/R_H = 364.7 nm (vacuum)` |
+| `0xC762` | `Paschen alpha wavelength` | `1/lambda = (7/144) R_H, lambda = 1875.63 nm (vacuum)` |
+| `0xC763` | `Series limit relation` | `1/lambda_limit = R/n_1**2` |
+| `0xC764` | `Lyman series` | `n_1 = 1; Balmer n_1 = 2; Paschen n_1 = 3; Brackett n_1 = 4; Pfund n_1 = 5` |
+| `0xC765` | `Principal quantum numbers` | `n = 1,2,..., l = 0..n-1, m = -l..l` |
+| `0xC766` | `Degeneracy` | `n**2 orbital (2 n**2 with spin)` |
+| `0xC767` | `Isotope shift (H vs D)` | `R_D/R_H = (1 + m_e/m_p)/(1 + m_e/m_d) ~ 1 + 2.72e-4` |
+| `0xC768` | `Positronium energies` | `E_n = -6.8029 eV/n**2 (reduced mass m_e/2)` |
+| `0xC769` | `Muonic hydrogen scaling` | `E_n scales with reduced mass: factor mu_mu/m_e ~ 185.84` |
+| `0xC76A` | `Rydberg state size` | `<r> ~ (3/2) n**2 a0 for l = 0 large n` |
+| `0xC76B` | `Rydberg state energy spacing` | `E_(n+1) - E_n ~ 2 Ry/n**3` |
+| `0xC76C` | `Rydberg orbital period` | `T_n = 2 pi n**3 hbar/(2 Ry) = n**3 * 1.52e-16 s` |
+| `0xC76D` | `Correspondence principle` | `transition frequency (E_n - E_(n-1))/h -> orbital frequency as n -> inf` |
+
+#### 251.1.2 Radial equation and wavefunctions
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC76E` | `Hydrogen Hamiltonian` | `H = p**2/(2 mu) - Z e**2/(4 pi eps0 r)` |
+| `0xC76F` | `Separation` | `psi_nlm = R_nl(r) Y_lm(theta,phi)` |
+| `0xC770` | `Effective potential` | `V_eff = V + hbar**2 l(l+1)/(2 mu r**2)` |
+| `0xC771` | `General radial function` | `R_nl = sqrt((2 Z/(n a0))**3 (n - l - 1)!/(2 n (n + l)!)) e**(-rho/2) rho**l L_(n-l-1)^(2l+1)(rho), rho = 2 Z r/(n a0)` |
+| `0xC772` | `R_10` | `2 (Z/a0)**(3/2) e**(-Z r/a0)` |
+| `0xC773` | `R_20` | `(1/sqrt 2) (Z/a0)**(3/2) (1 - Z r/(2 a0)) e**(-Z r/(2 a0))` |
+| `0xC774` | `R_21` | `(1/(2 sqrt 6)) (Z/a0)**(3/2) (Z r/a0) e**(-Z r/(2 a0))` |
+| `0xC775` | `R_30` | `(2/(3 sqrt 3)) (Z/a0)**(3/2) (1 - 2 Z r/(3 a0) + 2 (Z r)**2/(27 a0**2)) e**(-Z r/(3 a0))` |
+| `0xC776` | `R_31` | `(8/(27 sqrt 6)) (Z/a0)**(3/2) (Z r/a0)(1 - Z r/(6 a0)) e**(-Z r/(3 a0))` |
+| `0xC777` | `R_32` | `(4/(81 sqrt 30)) (Z/a0)**(3/2) (Z r/a0)**2 e**(-Z r/(3 a0))` |
+| `0xC778` | `Ground state wavefunction` | `psi_100 = (1/sqrt(pi)) (Z/a0)**(3/2) e**(-Z r/a0)` |
+| `0xC779` | `Radial normalization` | `integral(0..inf) R_nl**2 r**2 dr = 1` |
+| `0xC77A` | `Radial probability density` | `P(r) = r**2 R_nl**2` |
+| `0xC77B` | `Ground state P(r) maximum` | `r_mp = a0/Z` |
+| `0xC77C` | `Nodes of R_nl` | `n - l - 1 radial nodes` |
+| `0xC77D` | `Behavior near origin` | `R_nl ~ r**l as r -> 0` |
+| `0xC77E` | `Wavefunction at nucleus` | `\|psi_n00(0)\|**2 = Z**3/(pi n**3 a0**3), zero for l > 0` |
+| `0xC77F` | `Radial derivative of ground state` | `dR_10/dr = -(Z/a0) R_10` |
+| `0xC780` | `Cusp condition (Kato)` | `(1/psi) d psi/dr at r = 0 equals -Z/a0 for s states` |
+| `0xC781` | `Laguerre derivative identity` | `d/d rho L_k^(a)(rho) = -L_(k-1)^(a+1)(rho)` |
+| `0xC782` | `Momentum-space ground state (atomic units hbar = a0 = 1, Z = 1)` | `phi_1s(p) = (2 sqrt 2/pi)/(p**2 + 1)**2, normalized integral \|phi\|**2 d**3p = 1` |
+| `0xC783` | `Fock momentum-space form` | `phi_1s(p) proportional to 1/(p**2 + p0**2)**2 with p0 = Z hbar/a0` |
+
+#### 251.1.3 Expectation values
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC784` | `<r>` | `(a0/(2 Z)) (3 n**2 - l(l+1))` |
+| `0xC785` | `<r**2>` | `(a0**2 n**2/(2 Z**2)) (5 n**2 + 1 - 3 l(l+1))` |
+| `0xC786` | `<1/r>` | `Z/(n**2 a0)` |
+| `0xC787` | `<1/r**2>` | `Z**2/(n**3 (l + 1/2) a0**2)` |
+| `0xC788` | `<1/r**3>` | `Z**3/(n**3 l (l + 1/2)(l + 1) a0**3) for l >= 1` |
+| `0xC789` | `<1/r**4>` | `Z**4 (3 n**2 - l(l+1))/(2 n**5 (l - 1/2) l (l + 1/2)(l + 1)(l + 3/2) a0**4) for l >= 2` |
+| `0xC78A` | `Kramers relation` | `(k + 1)/n**2 <r**k> - (2k + 1)(a0/Z) <r**(k-1)> + (k/4)((2l + 1)**2 - k**2)(a0/Z)**2 <r**(k-2)> = 0` |
+| `0xC78B` | `Ground state <r>` | `3 a0/(2 Z)` |
+| `0xC78C` | `Ground state <r**2>` | `3 a0**2/Z**2` |
+| `0xC78D` | `Ground state (Delta r)**2` | `3 a0**2/(4 Z**2)` |
+| `0xC78E` | `Ground state <r**3>` | `15 a0**3/(2 Z**3)` |
+| `0xC78F` | `Ground state <T>` | `Z**2 e**2/(8 pi eps0 a0) = 13.6057 Z**2 eV` |
+| `0xC790` | `Ground state <V>` | `-2 * 13.6057 Z**2 eV` |
+| `0xC791` | `Virial theorem for hydrogenic` | `<T> = -E_n, <V> = 2 E_n` |
+| `0xC792` | `Expectation <p**2>` | `<p**2> = Z**2 hbar**2/(n**2 a0**2)` |
+| `0xC793` | `Hellmann-Feynman for Z` | `dE_n/dZ = 2 E_n/Z = -Z alpha**2 mu c**2/n**2` |
+| `0xC794` | `Hellmann-Feynman for mu` | `dE_n/d mu = E_n/mu` |
+| `0xC795` | `Hellmann-Feynman for hbar` | `dE_n/d hbar = -2 E_n/hbar (E_n proportional to hbar**-2)` |
+| `0xC796` | `Energy derivative in n (continued)` | `dE_n/dn = Z**2 alpha**2 mu c**2/n**3 = 2 \|E_n\|/n (Rydberg level spacing)` |
+| `0xC797` | `Orbital angular frequency of level n` | `omega_n = 2 \|E_n\|/(n hbar) = Z**2 alpha**2 mu c**2/(hbar n**3) = (hbar/(mu a_mu**2)) Z**2/n**3` |
+
+#### 251.1.4 Fine structure
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC798` | `Relativistic kinetic correction` | `H_rel = -p**4/(8 m**3 c**2)` |
+| `0xC799` | `First-order relativistic shift` | `E_rel = -(E_n**2/(2 m c**2)) (4 n/(l + 1/2) - 3)` |
+| `0xC79A` | `Spin-orbit shift` | `E_SO = (E_n**2/(m c**2)) (n (j(j+1) - l(l+1) - 3/4)/(l (l + 1/2)(l + 1))) for l > 0` |
+| `0xC79B` | `Darwin term` | `H_D = (pi hbar**2/(2 m**2 c**2)) (Z e**2/(4 pi eps0)) delta**3(r), E_D = (E_n**2 n/(m c**2)) for l = 0` |
+| `0xC79C` | `Fine structure energy (Sommerfeld-Dirac leading)` | `E_nj = E_n [1 + (Z alpha)**2/n**2 (n/(j + 1/2) - 3/4)]` |
+| `0xC79D` | `Fine structure operator relation` | `E_nj depends only on n and j (degenerate 2S1/2 and 2P1/2 at this order)` |
+| `0xC79E` | `2P3/2 - 2P1/2 splitting` | `alpha**4 m_e c**2/32 = 4.53e-5 eV = 10.95 GHz` |
+| `0xC79F` | `Fine structure scale` | `(Z alpha)**2 times Bohr energy` |
+| `0xC7A0` | `Dirac energy formula` | `E_nj = m c**2 [1 + (Z alpha)**2/(n - delta_j)**2]**(-1/2), delta_j = j + 1/2 - sqrt((j + 1/2)**2 - (Z alpha)**2)` |
+| `0xC7A1` | `Dirac formula expanded` | `E_nj - m c**2 = -m c**2 (Z alpha)**2/(2 n**2) - m c**2 (Z alpha)**4/(2 n**4)(n/(j + 1/2) - 3/4) + O((Z alpha)**6)` |
+| `0xC7A2` | `Dirac ground state` | `E_1s = m c**2 sqrt(1 - (Z alpha)**2)` |
+| `0xC7A3` | `Dirac collapse` | `j = 1/2 ground state energy becomes complex for Z alpha > 1 (Z > 137 for point nucleus)` |
+| `0xC7A4` | `Dirac radial exponent` | `gamma = sqrt(kappa**2 - (Z alpha)**2), kappa = +-(j + 1/2)` |
+| `0xC7A5` | `Dirac hydrogen degeneracy` | `E depends on n and j, states with same j and opposite parity degenerate` |
+| `0xC7A6` | `Lamb shift 2S1/2 - 2P1/2` | `1057.8 MHz (about 4.37e-6 eV)` |
+| `0xC7A7` | `Lamb shift scaling` | `Delta E ~ (alpha (Z alpha)**4 m c**2/(pi n**3)) ln(1/(Z alpha)**2) (s states)` |
+| `0xC7A8` | `Electron anomalous moment` | `a_e = (g - 2)/2 = alpha/(2 pi) - 0.328479 (alpha/pi)**2 + 1.1812 (alpha/pi)**3 - ... = 0.00115965218 (QED plus small hadronic/weak terms)` |
+| `0xC7A9` | `Schwinger term` | `a_e = alpha/(2 pi) = 0.0011614 (leading)` |
+
+#### 251.1.5 Hyperfine structure
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC7AA` | `Hyperfine interaction` | `H_hf = A I . J/hbar**2` |
+| `0xC7AB` | `Hyperfine energies` | `E_hf = (A/2)(F(F+1) - I(I+1) - J(J+1))` |
+| `0xC7AC` | `Hydrogen ground-state hyperfine (Fermi contact)` | `Delta E = (4/3) g_p (m_e/m_p) alpha**4 m_e c**2 = 5.88e-6 eV` |
+| `0xC7AD` | `Hydrogen 21 cm line frequency` | `nu = 1420.405751768 MHz` |
+| `0xC7AE` | `21 cm wavelength` | `lambda = c/nu = 21.1061 cm` |
+| `0xC7AF` | `21 cm transition energy` | `h nu = 5.8743e-6 eV, T = h nu/k = 0.0682 K` |
+| `0xC7B0` | `21 cm Einstein A coefficient` | `A_10 = 2.8689e-15 s**-1 (lifetime about 1.1e7 yr)` |
+| `0xC7B1` | `Hyperfine multiplicity` | `H 1s splits into F = 0 (statistical weight 1, singlet) and F = 1 (weight 3, triplet), F = 1 higher` |
+| `0xC7B2` | `Hyperfine constant for l > 0` | `A proportional to g_N mu_N mu_B <1/r**3> l(l+1)/(j(j+1))` |
+| `0xC7B3` | `Muonium hyperfine` | `4463.3 MHz (muon mass in place of proton in m_e/m scaling)` |
+| `0xC7B4` | `Positronium ground state hyperfine` | `203.4 GHz (ortho-para splitting)` |
+
+#### 251.1.6 Zeeman, Paschen-Back, Stark
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC7B5` | `Weak-field Zeeman` | `Delta E = g_J mu_B m_J B` |
+| `0xC7B6` | `g_J for 2S1/2` | `2` |
+| `0xC7B7` | `g_J for 2P1/2` | `2/3` |
+| `0xC7B8` | `g_J for 2P3/2` | `4/3` |
+| `0xC7B9` | `g_J for singlet (S = 0)` | `1` |
+| `0xC7BA` | `g_J for 3P2` | `3/2` |
+| `0xC7BB` | `Paschen-Back (strong field)` | `Delta E = mu_B B (m_l + 2 m_s) (neglecting fine structure)` |
+| `0xC7BC` | `Breit-Rabi formula (J = 1/2)` | `E = -Delta E_hf/(2 (2I+1)) + g_I mu_N m B +- (Delta E_hf/2) sqrt(1 + 4 m x/(2I+1) + x**2), x = (g_J mu_B - g_I mu_N) B/Delta E_hf, m = m_I +- 1/2` |
+| `0xC7BD` | `Normal Zeeman triplet` | `Delta nu = mu_B B/h = 13.996 GHz/T` |
+| `0xC7BE` | `Larmor precession angular frequency` | `omega_L = e B/(2 m_e)` |
+| `0xC7BF` | `Anomalous Zeeman pattern` | `components shifted by (g_u m_u - g_l m_l) mu_B B` |
+| `0xC7C0` | `Diamagnetic term` | `H_dia = e**2 B**2 (x**2 + y**2)/(8 m) (B along z)` |
+| `0xC7C1` | `Orbital paramagnetic term` | `H_para = mu_B B L_z/hbar` |
+| `0xC7C2` | `Linear Stark effect (hydrogen)` | `Delta E = (3/2) n (n_1 - n_2) e a0 F, parabolic quantum numbers n_1, n_2` |
+| `0xC7C3` | `n = 2 linear Stark` | `Delta E = 0, 0, +- 3 e a0 F` |
+| `0xC7C4` | `Quadratic Stark (ground state)` | `Delta E = -(1/2) alpha_d F**2 with alpha_d = (9/2)(4 pi eps0) a0**3` |
+| `0xC7C5` | `Ground state polarizability` | `alpha_d = 4.5 a0**3 (Gaussian units, atomic units 9/2)` |
+| `0xC7C6` | `Dalgarno-Lewis polarizability` | `alpha_d = 2 sum_n \|<n\|d_z\|0>\|**2/(E_n - E_0)` |
+| `0xC7C7` | `Over-the-barrier ionization field (hydrogen, level n)` | `F_c = e/(16 pi eps0 n**4 a0**2) (about 3.2e10 V/m for n = 1)` |
+| `0xC7C8` | `Tunneling ionization rate (hydrogen 1s, atomic units, field F << 1)` | `W = (4/F) exp(-2/(3 F)) in atomic units (leading, ADK limit)` |
+
+#### 251.1.7 Central potentials and special potentials
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC7C9` | `Three-dimensional isotropic oscillator radial` | `E = hbar omega (2 n_r + l + 3/2)` |
+| `0xC7CA` | `Coulomb problem hidden symmetry` | `Runge-Lenz vector commutes with H; SO(4) group, degeneracy n**2` |
+| `0xC7CB` | `Runge-Lenz vector` | `A = (1/(2m))(p x L - L x p) - k r/r, k = Z e**2/(4 pi eps0)` |
+| `0xC7CC` | `Pauli relation` | `A**2 = k**2 + (2 H/m)(L**2 + hbar**2), giving E = -m k**2/(2 hbar**2 n**2)` |
+| `0xC7CD` | `SO(4) Casimirs` | `J_1**2 = J_2**2 = j(j+1) hbar**2 with n = 2 j + 1` |
+| `0xC7CE` | `Yukawa potential bound-state criterion` | `screened Coulomb V = -(k/r) e**(-r/lambda): bound state exists only if lambda > 0.8399 a0 (hydrogenic scaling a_B/lambda < 1.19)` |
+| `0xC7CF` | `Hulthen potential` | `V = -V0 e**(-r/a)/(1 - e**(-r/a)): s-wave E_n = -(hbar**2/(2 m a**2)) ((2 m V0 a**2/hbar**2 - n**2)/(2 n))**2` |
+| `0xC7D0` | `Hulthen existence` | `bound state n requires 2 m V0 a**2/hbar**2 > n**2` |
+| `0xC7D1` | `Morse potential` | `V = D (1 - e**(-a (r - r_e)))**2` |
+| `0xC7D2` | `Morse energies` | `E_n = hbar omega_0 (n + 1/2) - (hbar omega_0)**2 (n + 1/2)**2/(4 D), omega_0 = a sqrt(2 D/m)` |
+| `0xC7D3` | `Morse number of bound states` | `n < lambda - 1/2, lambda = sqrt(2 m D)/(a hbar)` |
+| `0xC7D4` | `Morse ground-state wavefunction` | `psi_0 proportional to exp(-lambda e**(-a x)) e**(-(lambda - 1/2) a x), x = r - r_e` |
+| `0xC7D5` | `Morse zero-point energy and D_0` | `E_0 = hbar omega_0/2 - (hbar omega_0)**2/(16 D), D_0 = D - E_0` |
+| `0xC7D6` | `Poschl-Teller energies` | `E_n = -(hbar**2 a**2/(2 m)) (lambda - 1 - n)**2, n = 0,1,... < lambda - 1` |
+| `0xC7D7` | `Poschl-Teller reflectionless` | `integer lambda gives T = 1 for all k` |
+| `0xC7D8` | `Poschl-Teller transmission` | `T = sinh**2(pi k/a)/(sinh**2(pi k/a) + cos**2((pi/2) sqrt(1 - 8 m V0/(hbar**2 a**2)))) for V = V0 sech**2(a x); V0 < 0 well; cos -> cosh when the radicand is negative (barrier with 8 m V0 > hbar**2 a**2)` |
+| `0xC7D9` | `Coulomb attractive Sommerfeld enhancement` | `\|psi(0)\|**2/\|psi_free(0)\|**2 = 2 pi eta/(1 - e**(-2 pi eta)), eta = \|Z1 Z2\| e**2/(4 pi eps0 hbar v)` |
+| `0xC7DA` | `Coulomb repulsive Gamow-Sommerfeld factor` | `2 pi eta/(e**(2 pi eta) - 1), eta = Z1 Z2 e**2/(4 pi eps0 hbar v)` |
+| `0xC7DB` | `Coulomb partial-wave phase` | `sigma_l = arg Gamma(l + 1 + i eta)` |
+| `0xC7DC` | `Coulomb scattering amplitude` | `f(theta) = -(eta/(2 k sin**2(theta/2))) exp(-i eta ln sin**2(theta/2) + 2 i sigma_0)` |
+| `0xC7DD` | `Linear potential V = F x (x > 0), hard wall at 0` | `E_n = -a_n (hbar**2 F**2/(2 m))**(1/3), a_n zeros of Ai (a_1 = -2.33811, a_2 = -4.08795, a_3 = -5.52056)` |
+| `0xC7DE` | `Linear potential in full line` | `psi = Ai((x - E/F)(2 m F/hbar**2)**(1/3)), spectrum continuous for V = F x` |
+| `0xC7DF` | `Quantum bouncer` | `E_n = (m g**2 hbar**2/2)**(1/3) \|a_n\| for V = m g z (z > 0), hard floor` |
+| `0xC7E0` | `Symmetric V = F\|x\|` | `even states from Ai' zeros: E = -a_n' (hbar**2 F**2/(2 m))**(1/3), odd states from Ai zeros` |
+| `0xC7E1` | `Airy function ODE` | `Ai'' = x Ai` |
+| `0xC7E2` | `Airy function asymptotics` | `Ai(x) ~ e**(-(2/3) x**(3/2))/(2 sqrt(pi) x**(1/4)) for x -> +inf` |
+| `0xC7E3` | `Ring degeneracy` | `2 for m_l != 0, 1 for m_l = 0` |
+| `0xC7E4` | `Ring with flux Phi` | `E = (hbar**2/(2 m R**2)) (m_l - Phi/Phi_0)**2, Phi_0 = h/q (Aharonov-Bohm)` |
+| `0xC7E5` | `Persistent current of ring` | `I = -dE/dPhi = (hbar**2/(m R**2 Phi_0))(m_l - Phi/Phi_0)` |
+| `0xC7E6` | `Particle on a sphere` | `E_l = hbar**2 l(l+1)/(2 I), degeneracy 2 l + 1` |
+| `0xC7E7` | `Rigid rotor (linear)` | `E_J = hbar**2 J(J+1)/(2 I) = h c B J(J+1), B = h/(8 pi**2 c I)` |
+| `0xC7E8` | `Rotational transition` | `nu_(J -> J+1) = 2 B (J + 1) (wavenumber), equal spacing 2 B` |
+| `0xC7E9` | `Centrifugal distortion` | `E_J = h c (B J(J+1) - D J**2 (J+1)**2), D = 4 B**3/omega_e**2` |
+| `0xC7EA` | `Rotational partition function` | `q_rot = sum_J (2J + 1) e**(-theta_rot J(J+1)/T) ~ T/theta_rot (high T), theta_rot = h c B/k` |
+| `0xC7EB` | `Most populated J` | `J_max = sqrt(k T/(2 h c B)) - 1/2` |
+| `0xC7EC` | `Nuclear spin statistics homonuclear` | `ortho:para ratio 3:1 for H2 at high T` |
+| `0xC7ED` | `Symmetric top energies` | `E = (hbar**2/2) (J(J+1)/I_b + K**2 (1/I_a - 1/I_b)), K = -J..J` |
+| `0xC7EE` | `Symmetric top degeneracy` | `(2J + 1) for K = 0, 2(2J + 1) for K != 0` |
+| `0xC7EF` | `Spherical top` | `E = hbar**2 J(J+1)/(2 I), degeneracy (2J + 1)**2` |
+| `0xC7F0` | `Asymmetric top` | `E depends on Ray asymmetry parameter kappa = (2 B - A - C)/(A - C), no closed form for general J` |
+| `0xC7F1` | `Vibrational-rotational energy` | `E(v,J) = hbar omega_e (v + 1/2) - hbar omega_e x_e (v + 1/2)**2 + B_v J(J+1), B_v = B_e - alpha_e (v + 1/2)` |
+| `0xC7F2` | `R and P branch lines` | `R(J): nu = nu_0 + 2 B (J + 1); P(J): nu = nu_0 - 2 B J (rigid-rotor-harmonic)` |
+| `0xC7F3` | `Vibrational selection rule` | `Delta v = +-1 (harmonic), Delta J = +-1 (IR)` |
+| `0xC7F4` | `Raman rotational selection` | `Delta J = 0, +-2` |
+| `0xC7F5` | `Raman Stokes shift lines` | `Delta nu = -(4 B J + 6 B) for J -> J + 2` |
+| `0xC7F6` | `Franck-Condon factor` | `q_(v'v'') = \|integral psi_v'* psi_v'' dR\|**2` |
+| `0xC7F7` | `Franck-Condon sum rule` | `sum_v' q_(v'v'') = 1` |
+| `0xC7F8` | `Franck-Condon for displaced oscillators` | `q_0n = e**(-S) S**n/n!, Huang-Rhys factor S = m omega d**2/(2 hbar)` |
+| `0xC7F9` | `Born-Oppenheimer separation` | `psi = chi_N(R) phi_e(r; R), (T_N + E_e(R)) chi = E chi` |
+| `0xC7FA` | `Born-Oppenheimer small parameter` | `kappa = (m_e/M)**(1/4)` |
+| `0xC7FB` | `Born-Oppenheimer diagonal correction` | `Delta E = -sum_A (hbar**2/(2 M_A)) <phi\|nabla_A**2 phi> (positive)` |
+| `0xC7FC` | `Hydrogen molecular ion LCAO` | `E_+- = (H_AA +- H_AB)/(1 +- S_AB)` |
+| `0xC7FD` | `Overlap integral for 1s orbitals` | `S(R) = e**(-R/a0)(1 + R/a0 + R**2/(3 a0**2))` |
+| `0xC7FE` | `H2+ diagonal element (includes nuclear repulsion)` | `H_AA = E_1 + (e**2/(4 pi eps0))(1/R + 1/a0) e**(-2 R/a0)` |
+| `0xC7FF` | `H2+ off-diagonal element` | `H_AB = (E_1 + e**2/(4 pi eps0 R)) S(R) - (e**2/(4 pi eps0 a0))(1 + R/a0) e**(-R/a0)` |
+| `0xC800` | `H2+ equilibrium (LCAO)` | `R_e ~ 2.49 a0 (1.32 Angstrom), binding D_e ~ 1.76 eV (exact: 2.00 a0, 2.79 eV)` |
+| `0xC801` | `Heitler-London H2` | `E = 2 E_1 + (J + K)/(1 + S**2) for singlet` |
+| `0xC802` | `Hydrogen molecule exact energies` | `D_e(H2) = 4.747 eV (exact), D_0 = 4.478 eV, R_e = 0.7414 Angstrom` |
+
+---
+
+## Part 252 — Quantum mechanics: identical particles, second quantization, perturbation theory, variational, adiabatic, scattering
+
+### 252.1 Many-body formalism and approximation methods
+
+#### 252.1.1 Identical particles
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC803` | `Particle exchange operator` | `P_12 psi(1,2) = psi(2,1), P_12**2 = 1, eigenvalues +1 (bosons) and -1 (fermions)` |
+| `0xC804` | `Spin-statistics theorem` | `integer spin: symmetric wavefunctions (bosons); half-integer spin: antisymmetric (fermions)` |
+| `0xC805` | `Symmetrized two-particle state` | `psi_S = (psi_a(1) psi_b(2) + psi_b(1) psi_a(2))/sqrt 2 for a != b` |
+| `0xC806` | `Antisymmetrized two-particle state` | `psi_A = (psi_a(1) psi_b(2) - psi_b(1) psi_a(2))/sqrt 2` |
+| `0xC807` | `Slater determinant` | `Psi = (1/sqrt(N!)) det[psi_i(x_j)]` |
+| `0xC808` | `Pauli exclusion principle` | `Slater determinant vanishes if two orbitals coincide, so each single-particle state holds at most one fermion` |
+| `0xC809` | `Boson symmetrized state normalization` | `\|n_1,n_2,...> = sqrt(prod_i n_i!/N!) sum over the distinct permutations of the occupied orbitals, N = sum n_i` |
+| `0xC80A` | `Exchange density (two fermions)` | `\|psi_A\|**2 = (1/2)(\|psi_a(1)\|**2 \|psi_b(2)\|**2 + \|psi_b(1)\|**2 \|psi_a(2)\|**2 - 2 Re(psi_a*(1) psi_b*(2) psi_b(1) psi_a(2)))` |
+| `0xC80B` | `Exchange hole` | `probability of finding two same-spin fermions at the same point is 0` |
+| `0xC80C` | `Mean square separation` | `<(x_1 - x_2)**2>_(+-) = <x**2>_a + <x**2>_b - 2 <x>_a <x>_b -+ 2 \|<x>_ab\|**2` |
+| `0xC80D` | `Exchange energy splitting` | `E_(+-) = E_direct +- E_exchange, direct J = <ab\|V\|ab>, exchange K = <ab\|V\|ba>` |
+| `0xC80E` | `Helium singlet-triplet splitting` | `E_singlet - E_triplet = 2 K (K > 0)` |
+| `0xC80F` | `Spin and space symmetry` | `total wavefunction antisymmetric: singlet spin with symmetric space, triplet spin with antisymmetric space` |
+| `0xC810` | `Number of states, N bosons in d orbitals` | `C(N + d - 1, N)` |
+| `0xC811` | `Number of states, N fermions in d orbitals` | `C(d, N)` |
+| `0xC812` | `Bose-Einstein distribution` | `<n_i> = 1/(e**((epsilon_i - mu)/(k T)) - 1)` |
+| `0xC813` | `Fermi-Dirac distribution` | `<n_i> = 1/(e**((epsilon_i - mu)/(k T)) + 1)` |
+| `0xC814` | `Maxwell-Boltzmann limit` | `<n_i> ~ e**(-(epsilon_i - mu)/(k T)) when occupancy << 1` |
+| `0xC815` | `Bosonic bunching Hong-Ou-Mandel` | `two identical photons on 50:50 beam splitter exit together: P(1,1) = 0` |
+
+#### 252.1.2 Second quantization
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC816` | `Bosonic commutation` | `[a_i, a_j^dagger] = delta_ij, [a_i, a_j] = 0 = [a_i^dagger, a_j^dagger]` |
+| `0xC817` | `Fermionic anticommutation` | `{c_i, c_j^dagger} = delta_ij, {c_i, c_j} = 0 = {c_i^dagger, c_j^dagger}` |
+| `0xC818` | `Fermionic nilpotency` | `c_i**2 = 0, (c_i^dagger)**2 = 0` |
+| `0xC819` | `Second quantization number operator` | `n_i = a_i^dagger a_i (boson), n_i = c_i^dagger c_i (fermion, n_i**2 = n_i)` |
+| `0xC81A` | `Total number operator` | `N = sum_i n_i, [N, a_i^dagger] = a_i^dagger` |
+| `0xC81B` | `Fock state (bosons)` | `\|n_1,n_2,...> = prod_i (a_i^dagger)**(n_i)/sqrt(n_i!) \|0>` |
+| `0xC81C` | `Boson ladder action` | `a_i^dagger\|...n_i...> = sqrt(n_i + 1)\|...n_i + 1...>, a_i\|...n_i...> = sqrt(n_i)\|...n_i - 1...>` |
+| `0xC81D` | `Fermion ladder action` | `c_i^dagger\|...n_i...> = (-1)**(sum_(j<i) n_j) (1 - n_i)\|...1...>` |
+| `0xC81E` | `One-body operator` | `A = sum_(ij) <i\|a\|j> a_i^dagger a_j` |
+| `0xC81F` | `Two-body operator` | `V = (1/2) sum_(ijkl) <ij\|v\|kl> a_i^dagger a_j^dagger a_l a_k` |
+| `0xC820` | `Field operator` | `psi(x) = sum_i phi_i(x) a_i, [psi(x), psi^dagger(x')] = delta(x - x') (boson)` |
+| `0xC821` | `Fermi field anticommutator` | `{psi(x), psi^dagger(x')} = delta(x - x')` |
+| `0xC822` | `Hamiltonian in second quantization` | `H = integral psi^dagger (-hbar**2 nabla**2/(2m) + U) psi dx + (1/2) integral integral psi^dagger(x) psi^dagger(x') v(x - x') psi(x') psi(x)` |
+| `0xC823` | `Density operator` | `rho(x) = psi^dagger(x) psi(x)` |
+| `0xC824` | `Fourier basis annihilation` | `a_k = (1/sqrt V) integral e**(-i k x) psi(x) dx` |
+| `0xC825` | `Kinetic energy` | `T = sum_k (hbar**2 k**2/(2m)) a_k^dagger a_k` |
+| `0xC826` | `Vacuum properties` | `a_i\|0> = 0, <0\|0> = 1` |
+| `0xC827` | `Wick's theorem (statement)` | `time-ordered product = normal-ordered product plus all possible contractions` |
+| `0xC828` | `Wick contraction (boson)` | `<0\|T phi(x) phi(y)\|0> = D_F(x - y)` |
+| `0xC829` | `Normal ordering` | `:a a^dagger: = a^dagger a (bosons)` |
+| `0xC82A` | `Fermi sea state` | `\|FS> = prod_(\|k\| < k_F, sigma) c_(k sigma)^dagger \|0>` |
+| `0xC82B` | `Particle-hole transformation` | `c_k -> h_k^dagger for k < k_F` |
+| `0xC82C` | `Bogoliubov transformation (bosons)` | `b = u a + v a^dagger with u**2 - v**2 = 1` |
+| `0xC82D` | `Bogoliubov transformation (fermions)` | `gamma = u c_k + v c_(-k)^dagger with u**2 + v**2 = 1` |
+| `0xC82E` | `Bogoliubov dispersion (weakly interacting Bose gas)` | `E_k = sqrt(epsilon_k (epsilon_k + 2 g n)), epsilon_k = hbar**2 k**2/(2m)` |
+| `0xC82F` | `Bogoliubov sound speed` | `c_s = sqrt(g n/m)` |
+| `0xC830` | `Thomas-Fermi chemical potential (BEC)` | `mu = g n` |
+| `0xC831` | `Hubbard model` | `H = -t sum_(<ij>,sigma) (c_(i sigma)^dagger c_(j sigma) + h.c.) + U sum_i n_(i up) n_(i down)` |
+| `0xC832` | `Heisenberg model` | `H = J sum_(<ij>) S_i . S_j` |
+| `0xC833` | `Strong-coupling Hubbard exchange` | `J = 4 t**2/U` |
+| `0xC834` | `Jordan-Wigner string` | `c_j = exp(i pi sum_(k<j) sigma_k^+ sigma_k^-) sigma_j^-` |
+| `0xC835` | `BCS reduced Hamiltonian` | `H = sum_(k sigma) xi_k c_(k sigma)^dagger c_(k sigma) - V sum_(k k') c_(k up)^dagger c_(-k down)^dagger c_(-k' down) c_(k' up)` |
+
+#### 252.1.3 Time-independent perturbation theory (nondegenerate)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC836` | `Setup` | `H = H0 + lambda V, H0\|n> = E_n\|n>` |
+| `0xC837` | `First-order energy` | `E_n^(1) = <n\|V\|n>` |
+| `0xC838` | `Second-order energy` | `E_n^(2) = sum_(m != n) \|<m\|V\|n>\|**2/(E_n - E_m)` |
+| `0xC839` | `First-order state` | `\|n^(1)> = sum_(m != n) (<m\|V\|n>/(E_n - E_m))\|m>` |
+| `0xC83A` | `Second-order energy sign` | `ground state E_0^(2) <= 0` |
+| `0xC83B` | `Hellmann-Feynman consistency` | `dE_n/d lambda = <n(lambda)\|V\|n(lambda)>` |
+| `0xC83C` | `Two-level exact` | `E_(+-) = (E_1 + E_2)/2 +- sqrt(((E_1 - E_2)/2)**2 + \|V_12\|**2)` |
+| `0xC83D` | `Two-level weak coupling` | `E_1 ~ E_1 + \|V_12\|**2/(E_1 - E_2)` |
+| `0xC83E` | `Level repulsion` | `non-crossing rule: coupled levels of same symmetry repel` |
+| `0xC83F` | `Brillouin-Wigner` | `E_n = E_n^0 + V_nn + sum_(m != n) \|V_nm\|**2/(E_n - E_m) + ... (exact E_n on right)` |
+| `0xC840` | `Polarizability (second-order Stark)` | `E_n^(2) = -(1/2) alpha_n F**2, alpha_n = 2 e**2 sum_(m != n) \|<m\|z\|n>\|**2/(E_m - E_n)` |
+| `0xC841` | `Infinite well with delta perturbation` | `V = g delta(x - L/2): E_n^(1) = (2 g/L) sin**2(n pi/2) = 2 g/L for n odd, 0 for n even` |
+| `0xC842` | `Infinite well with tilt V = F x` | `E_n^(1) = F L/2 for all n (<x> = L/2)` |
+| `0xC843` | `Anharmonic quartic first order` | `E_n^(1) = (3/4)(hbar/(m omega))**2 lambda (2 n**2 + 2 n + 1) for H' = lambda x**4` |
+| `0xC844` | `Helium first-order perturbation` | `E = -Z**2 E_h + (5/8) Z E_h with Z = 2: -74.83 eV` |
+| `0xC845` | `Helium experimental ground-state energy` | `-79.0052 eV total (sum of two ionization energies 24.5874 + 54.4178 eV)` |
+
+#### 252.1.4 Degenerate perturbation theory
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC846` | `Secular equation` | `det(<n_a\|V\|n_b> - E^(1) delta_ab) = 0 within degenerate subspace` |
+| `0xC847` | `Good states` | `zeroth-order states diagonalize V in subspace` |
+| `0xC848` | `Linear Stark n = 2 hydrogen matrix element` | `<2s\|e F z\|2p0> = -3 e a0 F, secular energies 0, 0, +-3 e a0 F` |
+| `0xC849` | `Spin-orbit as degenerate PT` | `good basis \|n l j m_j> diagonalizes L.S` |
+| `0xC84A` | `Theorem on commuting operator` | `if [A, V] = 0, eigenstates of A are good states` |
+
+#### 252.1.5 Time-dependent perturbation theory
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC84B` | `First-order amplitude` | `c_f(t) = -(i/hbar) integral(0..t) <f\|V(t')\|i> e**(i omega_fi t') dt'` |
+| `0xC84C` | `Transition probability` | `P_(i->f) = \|c_f(t)\|**2` |
+| `0xC84D` | `Constant perturbation` | `P_(i->f) = (4 \|V_fi\|**2/(hbar**2 omega_fi**2)) sin**2(omega_fi t/2)` |
+| `0xC84E` | `Harmonic perturbation` | `V(t) = V e**(-i omega t) + V^dagger e**(i omega t): P = (\|V_fi\|**2/hbar**2) sin**2((omega_fi - omega) t/2)/((omega_fi - omega)/2)**2` |
+| `0xC84F` | `Sinc**2 limit` | `sin**2(x t/2)/(x/2)**2 -> 2 pi t delta(x) as t -> inf` |
+| `0xC850` | `Fermi's golden rule (constant perturbation)` | `Gamma_(i->f) = (2 pi/hbar) \|<f\|V\|i>\|**2 rho(E_f)` |
+| `0xC851` | `Fermi's golden rule (harmonic)` | `Gamma = (2 pi/hbar) \|<f\|V\|i>\|**2 delta(E_f - E_i - hbar omega) (absorption)` |
+| `0xC852` | `Emission part` | `delta(E_f - E_i + hbar omega) for stimulated emission` |
+| `0xC853` | `Second-order Fermi rule` | `Gamma = (2 pi/hbar) \|sum_m <f\|V\|m><m\|V\|i>/(E_i - E_m)\|**2 rho(E_f)` |
+| `0xC854` | `Dyson second-order amplitude` | `c_f^(2) = (-i/hbar)**2 sum_m integral integral V_fm(t1) V_mi(t2) e**(i omega_fm t1 + i omega_mi t2)` |
+| `0xC855` | `Sudden approximation` | `if H changes faster than any time scale, state unchanged; P(i -> n') = \|<n'\|i>\|**2` |
+| `0xC856` | `Sudden approximation beta decay` | `tritium beta decay: P(3He+ 1s) = 0.7` |
+| `0xC857` | `Adiabatic condition` | `\|hbar <m\|dH/dt\|n>/(E_n - E_m)**2\| << 1` |
+| `0xC858` | `Dynamic phase` | `theta_n(t) = -(1/hbar) integral(0..t) E_n(t') dt'` |
+| `0xC859` | `Berry phase` | `gamma_n = i oint <n\|nabla_R n> . dR` |
+| `0xC85A` | `Berry curvature` | `F_(mu nu) = d_mu A_nu - d_nu A_mu, A = i <n\|nabla n>` |
+| `0xC85B` | `Berry curvature formula (sum over states)` | `F = i sum_(m != n) (<n\|nabla H\|m> x <m\|nabla H\|n>)/(E_n - E_m)**2` |
+| `0xC85C` | `Berry phase spin-1/2` | `gamma = -+ Omega/2 for m_s = +-1/2, Omega solid angle swept by the field direction` |
+| `0xC85D` | `Berry phase spin-j` | `gamma_m = -m Omega` |
+| `0xC85E` | `Aharonov-Anandan phase` | `geometric phase for cyclic states, not necessarily adiabatic` |
+| `0xC85F` | `Landau-Zener formula` | `P_diabatic = exp(-2 pi V_12**2/(hbar \|d(E_1 - E_2)/dt\|))` |
+| `0xC860` | `Rabi formula (resonant drive)` | `P_(1->2)(t) = sin**2(Omega_R t/2) with Rabi frequency Omega_R = \|d . E_0\|/hbar` |
+| `0xC861` | `Rabi formula (detuned)` | `P(t) = (Omega_R**2/(Omega_R**2 + Delta**2)) sin**2(sqrt(Omega_R**2 + Delta**2) t/2)` |
+| `0xC862` | `Rotating-wave approximation` | `neglect terms rotating at omega + omega_0, valid for Omega_R << omega_0` |
+| `0xC863` | `Pi pulse` | `Omega_R t = pi inverts population; pi/2 pulse creates equal superposition` |
+| `0xC864` | `Spin echo` | `refocuses static dephasing; echo at 2 tau` |
+
+#### 252.1.6 Variational method
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC865` | `Rayleigh-Ritz inequality` | `E_0 <= <psi_t\|H\|psi_t>/<psi_t\|psi_t> for any trial state` |
+| `0xC866` | `Excited state bound` | `E_n <= <H> for trial orthogonal to lower n eigenstates` |
+| `0xC867` | `Hylleraas-Undheim-MacDonald` | `k-th Ritz eigenvalue is upper bound for E_k` |
+| `0xC868` | `Trial Gaussian for hydrogen` | `psi = (2 alpha/pi)**(3/4) e**(-alpha r**2): <H> = 3 hbar**2 alpha/(2 m) - 2 e**2 sqrt(2 alpha/pi)/(4 pi eps0)` |
+| `0xC869` | `Optimal Gaussian hydrogen energy` | `E = -4 E_h/(3 pi) = -0.4244 E_h (exact -0.5 E_h)` |
+| `0xC86A` | `Trial exponential for hydrogen` | `psi = e**(-zeta r/a0): E(zeta) = E_h (zeta**2/2 - zeta), min at zeta = 1, E = -E_h/2` |
+| `0xC86B` | `Helium variational with effective charge` | `E(Z_eff) = E_h (Z_eff**2 - 4 Z_eff + (5/8) Z_eff), minimum Z_eff = 27/16 = 1.6875` |
+| `0xC86C` | `Helium variational energy` | `E = -(27/16)**2 E_h = -2.8477 E_h = -77.49 eV` |
+| `0xC86D` | `Helium exact ground state` | `E = -2.90372 E_h = -79.005 eV` |
+| `0xC86E` | `Harmonic oscillator trial Gaussian` | `psi = e**(-b x**2): E(b) = hbar**2 b/(2 m) + m omega**2/(8 b), minimum b = m omega/(2 hbar), E = hbar omega/2` |
+| `0xC86F` | `Trial for linear potential V = F x (x > 0, hard wall)` | `psi = x e**(-b x): E(b) = hbar**2 b**2/(2 m) + 3 F/(2 b), optimum b**3 = 3 m F/(2 hbar**2), E = 2.4764 (hbar**2 F**2/(2 m))**(1/3) versus exact 2.3381` |
+| `0xC870` | `Virial scaling in variational` | `optimal scaling satisfies 2 <T> = <r dV/dr>` |
+| `0xC871` | `Hartree-Fock energy` | `E_HF = sum_i h_ii + (1/2) sum_(ij) (J_ij - K_ij)` |
+| `0xC872` | `Hartree-Fock equations` | `F phi_i = epsilon_i phi_i, F = h + sum_j (J_j - K_j)` |
+| `0xC873` | `Coulomb operator` | `J_j(1) phi_i(1) = (integral \|phi_j(2)\|**2/r_12 d2) phi_i(1)` |
+| `0xC874` | `Hartree-Fock exchange operator` | `K_j(1) phi_i(1) = (integral phi_j*(2) phi_i(2)/r_12 d2) phi_j(1)` |
+| `0xC875` | `Koopmans theorem` | `ionization energy IE_i ~ -epsilon_i` |
+| `0xC876` | `Roothaan equations` | `F C = S C epsilon` |
+| `0xC877` | `Hartree-Fock helium` | `E_HF = -2.86168 E_h (exact -2.90372), correlation energy -0.0420 E_h` |
+| `0xC878` | `Correlation energy definition` | `E_corr = E_exact - E_HF` |
+| `0xC879` | `Brillouin theorem` | `singly excited determinants do not mix with HF ground state: <Phi_0\|H\|Phi_i^a> = 0` |
+| `0xC87A` | `Slater-Condon rule (diagonal)` | `<D\|H\|D> = sum_i <i\|h\|i> + (1/2) sum_(ij) (<ij\|ij> - <ij\|ji>)` |
+| `0xC87B` | `Slater-Condon rule (single excitation)` | `<D\|H\|D_i^a> = <i\|h\|a> + sum_j (<ij\|aj> - <ij\|ja>)` |
+| `0xC87C` | `Slater-Condon rule (double excitation)` | `<D\|H\|D_(ij)^(ab)> = <ij\|ab> - <ij\|ba>` |
+| `0xC87D` | `Slater-Condon rule (triple)` | `matrix element zero for excitations of three or more orbitals` |
+| `0xC87E` | `Dirac exchange (LDA)` | `E_x = -C_x integral rho**(4/3) dr, C_x = (3/4)(3/pi)**(1/3)` |
+| `0xC87F` | `Hohenberg-Kohn theorem` | `ground-state density determines external potential up to a constant` |
+| `0xC880` | `Kohn-Sham equations` | `(-nabla**2/2 + v_eff(r)) phi_i = epsilon_i phi_i, v_eff = v + v_H + v_xc, rho = sum_i \|phi_i\|**2` |
+| `0xC881` | `Exchange-correlation potential` | `v_xc = delta E_xc/delta rho` |
+| `0xC882` | `Fermi-liquid/ jellium exchange energy per electron` | `epsilon_x = -(3/(4 pi)) k_F (atomic units) = -0.458/r_s Hartree` |
+| `0xC883` | `Wigner-Seitz radius` | `r_s = (3/(4 pi n))**(1/3)/a0` |
+
+#### 252.1.7 Scattering theory
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC884` | `Scattering amplitude definition` | `psi ~ e**(i k z) + f(theta, phi) e**(i k r)/r` |
+| `0xC885` | `Total cross-section` | `sigma = integral \|f\|**2 d Omega` |
+| `0xC886` | `First Born approximation` | `f(theta) = -(m/(2 pi hbar**2)) integral e**(-i q . r') V(r') d**3 r', q = k_f - k_i, \|q\| = 2 k sin(theta/2)` |
+| `0xC887` | `Born spherically symmetric` | `f(q) = -(2 m/(hbar**2 q)) integral(0..inf) r V(r) sin(q r) dr` |
+| `0xC888` | `Born for Yukawa V = V0 e**(-mu r)/(mu r)` | `f = -(2 m V0/(hbar**2 mu))/(q**2 + mu**2)` |
+| `0xC889` | `Born amplitude for screened Coulomb` | `f = -2 m Z1 Z2 e**2/(4 pi eps0 hbar**2 (q**2 + mu**2)), mu -> 0 reproduces the exact Rutherford cross-section` |
+| `0xC88A` | `Rutherford formula` | `d sigma/d Omega = (Z1 Z2 e**2/(4 pi eps0))**2/(16 E**2 sin**4(theta/2)) (E kinetic energy)` |
+| `0xC88B` | `Born for Gaussian potential V0 e**(-r**2/a**2)` | `f = -(m V0 a**3 sqrt(pi)/(2 hbar**2)) e**(-q**2 a**2/4)` |
+| `0xC88C` | `Born for attractive square well depth V0 radius a` | `f = (2 m V0/(hbar**2 q**3)) (sin(q a) - q a cos(q a))` |
+| `0xC88D` | `Born for hard-sphere at low energy (not valid)` | `use partial waves: sigma = 4 pi a**2` |
+| `0xC88E` | `Born validity` | `\|(m/(hbar**2 k)) integral V dr\| << 1 at high energy; V a**2 m/hbar**2 << 1 at low energy` |
+| `0xC88F` | `Lippmann-Schwinger equation` | `\|psi+> = \|phi> + G_0^+(E) V\|psi+>, G_0^+ = (E - H_0 + i eps)**-1` |
+| `0xC890` | `Position-space free Green function` | `G_0^+(r,r') = -(m/(2 pi hbar**2)) e**(i k \|r - r'\|)/\|r - r'\|` |
+| `0xC891` | `T-matrix` | `T = V + V G_0 T; f(k_f,k_i) = -(4 pi**2 m/hbar**2) <k_f\|T\|k_i> with <r\|k> = e**(i k . r)/(2 pi)**(3/2)` |
+| `0xC892` | `Second Born term` | `f^(2) involves integral V G_0 V` |
+| `0xC893` | `Partial wave cross-section` | `sigma = (4 pi/k**2) sum_l (2 l + 1) sin**2(delta_l)` |
+| `0xC894` | `Unitarity limit` | `sigma_l <= 4 pi (2 l + 1)/k**2` |
+| `0xC895` | `Optical theorem partial wave` | `Im f(0) = (1/k) sum_l (2 l + 1) sin**2 delta_l` |
+| `0xC896` | `S-matrix partial wave` | `S_l = e**(2 i delta_l), \|S_l\| = 1 for elastic scattering` |
+| `0xC897` | `Radial asymptotic` | `u_l ~ sin(k r - l pi/2 + delta_l)` |
+| `0xC898` | `Phase shift from log derivative` | `tan delta_l = (k j_l'(k a) - gamma j_l(k a))/(k n_l'(k a) - gamma n_l(k a)), gamma = u'/u at r = a` |
+| `0xC899` | `Hard sphere phase shift` | `tan delta_l = j_l(k a)/n_l(k a)` |
+| `0xC89A` | `Hard sphere s-wave` | `delta_0 = -k a, sigma_0 = (4 pi/k**2) sin**2(k a)` |
+| `0xC89B` | `Hard sphere low energy cross-section` | `sigma = 4 pi a**2 (k a << 1)` |
+| `0xC89C` | `Hard sphere high energy` | `sigma -> 2 pi a**2 (k a >> 1) including diffraction peak` |
+| `0xC89D` | `Scattering length` | `k cot delta_0 = -1/a_s + r_e k**2/2 + ...` |
+| `0xC89E` | `Low-energy s-wave cross-section` | `sigma = 4 pi a_s**2` |
+| `0xC89F` | `Effective range expansion` | `k cot delta_0 = -1/a_s + (1/2) r_e k**2 + O(k**4)` |
+| `0xC8A0` | `Born scattering length` | `a_s = (m/(2 pi hbar**2)) integral V d**3 r` |
+| `0xC8A1` | `Scattering length of attractive well` | `a_s = a (1 - tan(K a)/(K a)), K = sqrt(2 m V0)/hbar` |
+| `0xC8A2` | `Resonance in zero energy` | `a_s diverges when K a = (n + 1/2) pi (zero-energy bound state)` |
+| `0xC8A3` | `Phase shift small l threshold behavior` | `delta_l ~ k**(2 l + 1) as k -> 0` |
+| `0xC8A4` | `Breit-Wigner resonance` | `sigma_l = (4 pi (2 l + 1)/k**2) (Gamma/2)**2/((E - E_R)**2 + (Gamma/2)**2)` |
+| `0xC8A5` | `Breit-Wigner phase shift` | `tan delta = (Gamma/2)/(E_R - E)` |
+| `0xC8A6` | `Breit-Wigner partial width` | `sigma(i->f) = (pi/k**2) g (Gamma_i Gamma_f)/((E - E_R)**2 + (Gamma/2)**2)` |
+| `0xC8A7` | `Statistical factor g` | `g = (2 J + 1)/((2 s_1 + 1)(2 s_2 + 1))` |
+| `0xC8A8` | `Resonance lifetime` | `tau = hbar/Gamma` |
+| `0xC8A9` | `Wigner time delay` | `tau_W = 2 hbar d delta/dE` |
+| `0xC8AA` | `Identical particle scattering` | `d sigma/d Omega = \|f(theta) +- f(pi - theta)\|**2 (spinless boson/fermion)` |
+| `0xC8AB` | `Identical spin-1/2 particles, unpolarized` | `d sigma/d Omega = \|f(theta)\|**2 + \|f(pi - theta)\|**2 - Re(f(theta) f*(pi - theta))` |
+| `0xC8AC` | `Eikonal approximation` | `f(q) = -(i k/(2 pi)) integral d**2 b e**(-i q . b) (e**(i chi(b)) - 1), chi = -(1/(hbar v)) integral V dz` |
+| `0xC8AD` | `Glauber/black disk` | `sigma_tot = 2 pi R**2 for black disk (total, elastic plus absorption)` |
+| `0xC8AE` | `Ramsauer-Townsend effect` | `s-wave phase shift passes through pi giving sigma_0 = 0 at low energy in noble gases` |
+| `0xC8AF` | `Cross-section unit` | `1 barn = 1e-28 m**2` |
+| `0xC8B0` | `Mean free path` | `lambda = 1/(n sigma)` |
+| `0xC8B1` | `Reaction rate` | `R = n_1 n_2 <sigma v>` |
+
+---
+
+## Part 253 — Quantum mechanics: atoms, term symbols, radiative transitions, spectroscopy, ionization data
+
+### 253.1 Atomic structure and radiation (Si unless stated; omega = 2 pi nu)
+
+#### 253.1.1 Shell structure and term symbols
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC8B2` | `Shell capacity` | `2 n**2 electrons in shell n; 2(2l + 1) in subshell l` |
+| `0xC8B3` | `Aufbau (Madelung) rule` | `fill in order of increasing n + l, ties by smaller n (1s 2s 2p 3s 3p 4s 3d 4p 5s 4d 5p 6s 4f 5d 6p 7s 5f 6d 7p)` |
+| `0xC8B4` | `Hund's first rule` | `maximum total spin S for the configuration` |
+| `0xC8B5` | `Hund's second rule` | `maximum L consistent with maximum S` |
+| `0xC8B6` | `Hund's third rule` | `J = \|L - S\| lowest if subshell less than half full, J = L + S if more than half full` |
+| `0xC8B7` | `Term symbol` | `^(2S+1)L_J with L = S, P, D, F, G, H... for 0,1,2,3,4,5` |
+| `0xC8B8` | `Number of states in term` | `(2 S + 1)(2 L + 1)` |
+| `0xC8B9` | `Number of states in level` | `2 J + 1` |
+| `0xC8BA` | `Pauli-allowed terms of p**2` | `1S0, 3P(0,1,2), 1D2: 1 + 9 + 5 = 15 = C(6,2) states` |
+| `0xC8BB` | `Pauli-allowed terms of p**3` | `4S3/2, 2P, 2D: 4 + 6 + 10 = 20 = C(6,3) states` |
+| `0xC8BC` | `Terms of d**2` | `3F, 3P, 1G, 1D, 1S: 21 + 9 + 9 + 5 + 1 = 45 = C(10,2) states` |
+| `0xC8BD` | `Equivalent electrons rule` | `for two equivalent electrons L + S must be even` |
+| `0xC8BE` | `Ground term H` | `2S1/2` |
+| `0xC8BF` | `Ground term He` | `1S0` |
+| `0xC8C0` | `Ground term Li` | `2S1/2` |
+| `0xC8C1` | `Ground term Be` | `1S0` |
+| `0xC8C2` | `Ground term B` | `2P1/2` |
+| `0xC8C3` | `Ground term C` | `3P0` |
+| `0xC8C4` | `Ground term N` | `4S3/2` |
+| `0xC8C5` | `Ground term O` | `3P2` |
+| `0xC8C6` | `Ground term F` | `2P3/2` |
+| `0xC8C7` | `Ground term Ne` | `1S0` |
+| `0xC8C8` | `Ground term Na` | `2S1/2` |
+| `0xC8C9` | `Ground term Al` | `2P1/2` |
+| `0xC8CA` | `Ground term Fe` | `5D4` |
+| `0xC8CB` | `Ground term transition (Cr)` | `[Ar] 3d5 4s1 (7S3)` |
+| `0xC8CC` | `Ground term Cu` | `[Ar] 3d10 4s1 (2S1/2)` |
+| `0xC8CD` | `Lande interval rule` | `E(J) - E(J - 1) = A J for LS coupling fine structure E = (A/2) [J(J+1) - L(L+1) - S(S+1)]` |
+| `0xC8CE` | `LS coupling regime` | `spin-orbit small compared to electron repulsion (light atoms)` |
+| `0xC8CF` | `jj coupling regime` | `spin-orbit larger than electron repulsion (heavy atoms)` |
+| `0xC8D0` | `Zeeman pattern` | `lines split by (g_u m_u - g_l m_l) mu_B B` |
+| `0xC8D1` | `Moseley's law` | `sqrt(nu_(K alpha)) = sqrt(3 R_inf c/4) (Z - 1)` |
+| `0xC8D2` | `K alpha energy estimate` | `E = (3/4) Ry (Z - 1)**2, Ry = 13.6057 eV` |
+| `0xC8D3` | `Screening constants (Slater rules)` | `same-group electron 0.35 (1s: 0.30); n-1 shell 0.85 (s,p target); n-2 and lower 1.00; Z_eff = Z - s` |
+| `0xC8D4` | `Slater-type orbital` | `R = N r**(n* - 1) e**(-Z_eff r/(n* a0)), effective n* = 1,2,3,3.7,4.0,4.2 for n = 1..6` |
+| `0xC8D5` | `Quantum defect formula` | `E_(n l) = -Ry/(n - delta_l)**2` |
+| `0xC8D6` | `Rydberg-Ritz formula` | `delta_l(n) = delta_0 + delta_2/(n - delta_0)**2 + ...` |
+| `0xC8D7` | `Sodium quantum defects` | `delta_s ~ 1.35, delta_p ~ 0.86, delta_d ~ 0.01, delta_f ~ 0.00` |
+| `0xC8D8` | `Thomas-Fermi atom radius` | `r_TF = (1/2)(3 pi/4)**(2/3) a0 Z**(-1/3) = 0.8853 a0 Z**(-1/3)` |
+| `0xC8D9` | `Thomas-Fermi total energy` | `E = -0.7687 Z**(7/3) E_h (statistical)` |
+| `0xC8DA` | `Thomas-Fermi equation` | `d**2 chi/dx**2 = chi**(3/2)/sqrt(x), chi(0) = 1, chi(inf) = 0, chi'(0) = -1.5881` |
+| `0xC8DB` | `Bohr radius scaling` | `atomic size roughly independent of Z (valence shell radius ~ a0 n**2/Z_eff)` |
+| `0xC8DC` | `Helium ground-state ionization energy` | `24.5874 eV` |
+| `0xC8DD` | `Helium excited singlet-triplet` | `2 3S1 lies below 2 1S0 by exchange energy about 0.80 eV` |
+
+#### 253.1.2 Selection rules and radiative transitions
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC8DE` | `Electric dipole (E1) selection rules` | `Delta l = +-1, Delta m = 0, +-1, parity changes` |
+| `0xC8DF` | `E1 rules for J` | `Delta J = 0, +-1 (J = 0 -> J = 0 forbidden)` |
+| `0xC8E0` | `E1 rules LS coupling` | `Delta S = 0, Delta L = 0, +-1 (L = 0 -> 0 forbidden)` |
+| `0xC8E1` | `E1 polarization` | `Delta m = 0 linear (along z), Delta m = +-1 circular` |
+| `0xC8E2` | `Magnetic dipole (M1)` | `parity unchanged, Delta J = 0, +-1 (not 0 -> 0), Delta l = 0` |
+| `0xC8E3` | `Electric quadrupole (E2)` | `parity unchanged, Delta J = 0, +-1, +-2, Delta l = 0, +-2` |
+| `0xC8E4` | `E1 rate scaling` | `A proportional to omega**3 \|d\|**2; with omega ~ alpha**2 m c**2/hbar and d ~ e a0 gives A ~ alpha**5 m c**2/hbar` |
+| `0xC8E5` | `Dipole matrix element` | `d_fi = e <f\|r\|i>` |
+| `0xC8E6` | `Spontaneous emission rate (A coefficient)` | `A_21 = omega**3 \|d_21\|**2/(3 pi eps0 hbar c**3)` |
+| `0xC8E7` | `Einstein relation (stimulated vs spontaneous)` | `A_21/B_21 = hbar omega**3/(pi**2 c**3) (B per energy density per unit angular frequency)` |
+| `0xC8E8` | `Einstein detailed balance` | `g_1 B_12 = g_2 B_21` |
+| `0xC8E9` | `Einstein B (absorption, angular frequency basis)` | `B_12 = pi \|d_21\|**2/(3 eps0 hbar**2)` |
+| `0xC8EA` | `Planck spectral energy density` | `u(omega) = (hbar omega**3/(pi**2 c**3))/(e**(hbar omega/(k T)) - 1)` |
+| `0xC8EB` | `Planck law (frequency)` | `u(nu) = (8 pi h nu**3/c**3)/(e**(h nu/(k T)) - 1)` |
+| `0xC8EC` | `Stimulated/spontaneous ratio` | `B u/A = 1/(e**(hbar omega/(k T)) - 1)` |
+| `0xC8ED` | `Population ratio (thermal)` | `N_2/N_1 = (g_2/g_1) e**(-hbar omega/(k T))` |
+| `0xC8EE` | `Oscillator strength (definition)` | `f_12 = (2 m_e omega_21/(3 hbar)) \|<2\|r\|1>\|**2 (summed over m_2, averaged over m_1)` |
+| `0xC8EF` | `A from oscillator strength` | `A_21 = (g_1/g_2) e**2 omega**2 f_12/(2 pi eps0 m_e c**3)` |
+| `0xC8F0` | `Classical radiative decay rate` | `gamma_cl = e**2 omega**2/(6 pi eps0 m_e c**3)` |
+| `0xC8F1` | `Thomas-Reiche-Kuhn sum rule` | `sum_k f_(0k) = Z (number of electrons)` |
+| `0xC8F2` | `Absorption cross-section from f` | `sigma(nu) = (e**2/(4 eps0 m_e c)) f_12 phi(nu), integral sigma d nu = e**2 f/(4 eps0 m_e c)` |
+| `0xC8F3` | `Hydrogen Lyman-alpha A coefficient` | `A(2p -> 1s) = 6.2649e8 s**-1, lifetime 1.596 ns` |
+| `0xC8F4` | `Hydrogen 2p -> 1s oscillator strength` | `f = 0.4162` |
+| `0xC8F5` | `Metastable 2s lifetime (two-photon decay)` | `A(2s -> 1s) = 8.23 s**-1, lifetime 0.121 s` |
+| `0xC8F6` | `Radiative lifetime` | `tau = 1/sum_k A_ik` |
+| `0xC8F7` | `Radiative lifetime scaling for hydrogenic np` | `tau_np proportional to n**3 for large n (A proportional to n**-3)` |
+| `0xC8F8` | `Natural linewidth (angular)` | `Delta omega = A_total = 1/tau (FWHM)` |
+| `0xC8F9` | `Natural linewidth (frequency)` | `Delta nu = 1/(2 pi tau)` |
+| `0xC8FA` | `Lorentzian line shape` | `phi(omega) = (gamma/2 pi)/((omega - omega_0)**2 + (gamma/2)**2) with gamma = Delta omega` |
+| `0xC8FB` | `Doppler broadening FWHM` | `Delta nu_D = nu_0 sqrt(8 k T ln 2/(M c**2))` |
+| `0xC8FC` | `Doppler line shape` | `phi(nu) = (1/(sigma sqrt(2 pi))) exp(-(nu - nu_0)**2/(2 sigma**2)), sigma = nu_0 sqrt(k T/(M c**2))` |
+| `0xC8FD` | `Pressure (collisional) broadening` | `Delta nu_p = n sigma_c v/(pi) (impact approximation)` |
+| `0xC8FE` | `Cross-section on resonance (two-level)` | `sigma_0 = 3 lambda**2/(2 pi) (closed transition)` |
+| `0xC8FF` | `Saturation intensity (two-level)` | `I_s = pi h c/(3 lambda**3 tau)` |
+| `0xC900` | `Scattering rate of two-level atom` | `R = (gamma/2) s/(1 + s + (2 Delta/gamma)**2), s = I/I_s` |
+| `0xC901` | `Doppler cooling limit` | `k T_D = hbar gamma/2` |
+| `0xC902` | `Recoil temperature` | `k T_r = hbar**2 k**2/M (one common convention), recoil velocity v_r = hbar k/M` |
+| `0xC903` | `Radiation pressure force` | `F = hbar k R_scatt` |
+| `0xC904` | `Optical molasses damping` | `F = -alpha v, alpha = 8 hbar k**2 s (-Delta/gamma)/(1 + s + (2 Delta/gamma)**2)**2` |
+| `0xC905` | `AC Stark shift (far detuned)` | `delta E = hbar Omega_R**2/(4 Delta) (sign by detuning)` |
+| `0xC906` | `Optical dipole potential` | `U = (3 pi c**2/(2 omega_0**3)) (gamma/Delta) I` |
+| `0xC907` | `Zeeman slower` | `B(z) = B_0 sqrt(1 - z/z_0) to keep atoms resonant under constant deceleration` |
+| `0xC908` | `Hanle effect` | `depolarization linewidth g mu_B B tau/hbar ~ 1` |
+
+#### 253.1.3 Ionization energies (NIST, eV)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC909` | `First ionization energy of H (eV)` | `13.5984` |
+| `0xC90A` | `First ionization energy of He (eV)` | `24.5874` |
+| `0xC90B` | `First ionization energy of Li (eV)` | `5.3917` |
+| `0xC90C` | `First ionization energy of Be (eV)` | `9.3227` |
+| `0xC90D` | `First ionization energy of B (eV)` | `8.2980` |
+| `0xC90E` | `First ionization energy of C (eV)` | `11.2603` |
+| `0xC90F` | `First ionization energy of N (eV)` | `14.5341` |
+| `0xC910` | `First ionization energy of O (eV)` | `13.6181` |
+| `0xC911` | `First ionization energy of F (eV)` | `17.4228` |
+| `0xC912` | `First ionization energy of Ne (eV)` | `21.5645` |
+| `0xC913` | `First ionization energy of Na (eV)` | `5.1391` |
+| `0xC914` | `First ionization energy of Mg (eV)` | `7.6462` |
+| `0xC915` | `First ionization energy of Al (eV)` | `5.9858` |
+| `0xC916` | `First ionization energy of Si (eV)` | `8.1517` |
+| `0xC917` | `First ionization energy of P (eV)` | `10.4867` |
+| `0xC918` | `First ionization energy of S (eV)` | `10.3600` |
+| `0xC919` | `First ionization energy of Cl (eV)` | `12.9676` |
+| `0xC91A` | `First ionization energy of Ar (eV)` | `15.7596` |
+| `0xC91B` | `First ionization energy of K (eV)` | `4.3407` |
+| `0xC91C` | `First ionization energy of Ca (eV)` | `6.1132` |
+| `0xC91D` | `First ionization energy of Cs (eV)` | `3.8939` |
+| `0xC91E` | `He+ (second ionization)` | `54.4178` |
+| `0xC91F` | `Li+ (second)` | `75.6400` |
+| `0xC920` | `Electron affinity of H` | `0.7542 eV` |
+| `0xC921` | `Electron affinity of O` | `1.4611 eV` |
+| `0xC922` | `Electron affinity of F` | `3.4012 eV` |
+| `0xC923` | `Electron affinity of Cl` | `3.6127 eV` |
+| `0xC924` | `Ionization trend` | `rises across a period (Z_eff), drops at start of new shell, dips at B (p onset) and O (pairing)` |
+
+---
+
+## Part 254 — Quantum mechanics: solid-state quantum formulas
+
+> **Sources.** bands, tight binding, free electrons, Landau levels, phonons, superconductivity, semiconductors
+
+### 254.1 Solid-state formulas (a lattice constant; t hopping; n electron density; spin-1/2 electrons unless stated)
+
+#### 254.1.1 Bloch and tight binding
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC925` | `Bloch theorem (3D)` | `psi_nk(r) = e**(i k . r) u_nk(r), u periodic with the lattice` |
+| `0xC926` | `Crystal momentum periodicity` | `E_n(k + G) = E_n(k) for reciprocal lattice vector G` |
+| `0xC927` | `Reciprocal lattice` | `a_i . b_j = 2 pi delta_ij; b_1 = 2 pi (a_2 x a_3)/(a_1 . (a_2 x a_3))` |
+| `0xC928` | `Brillouin zone volume` | `(2 pi)**3/V_cell` |
+| `0xC929` | `Number of k states per band` | `N (number of unit cells), 2 N with spin` |
+| `0xC92A` | `Group velocity of Bloch electron` | `v_n(k) = (1/hbar) grad_k E_n(k)` |
+| `0xC92B` | `Effective mass tensor` | `(1/m*)_ij = (1/hbar**2) d**2 E/(d k_i d k_j)` |
+| `0xC92C` | `Semiclassical equations` | `hbar dk/dt = -e (E + v x B), dr/dt = v - dk/dt x Omega (Berry curvature term)` |
+| `0xC92D` | `Bloch oscillation frequency` | `omega_B = e E a/hbar` |
+| `0xC92E` | `1D tight binding` | `E(k) = epsilon_0 - 2 t cos(k a)` |
+| `0xC92F` | `1D bandwidth` | `W = 4 t` |
+| `0xC930` | `1D group velocity` | `v(k) = (2 t a/hbar) sin(k a)` |
+| `0xC931` | `1D effective mass at band bottom` | `m* = hbar**2/(2 t a**2)` |
+| `0xC932` | `1D density of states per site` | `g(E) = 1/(pi sqrt(4 t**2 - (E - epsilon_0)**2)) per spin` |
+| `0xC933` | `Square lattice tight binding` | `E = epsilon_0 - 2 t (cos(k_x a) + cos(k_y a)), bandwidth 8 t` |
+| `0xC934` | `Square lattice van Hove` | `logarithmic divergence of g(E) at E = epsilon_0 (saddle points at (pi,0),(0,pi))` |
+| `0xC935` | `Square lattice next-nearest neighbor` | `E = epsilon_0 - 2 t (cos k_x a + cos k_y a) - 4 t' cos(k_x a) cos(k_y a)` |
+| `0xC936` | `Simple cubic tight binding` | `E = epsilon_0 - 2 t (cos k_x a + cos k_y a + cos k_z a), bandwidth 12 t` |
+| `0xC937` | `bcc nearest neighbor (cubic cell a)` | `E = epsilon_0 - 8 t cos(k_x a/2) cos(k_y a/2) cos(k_z a/2)` |
+| `0xC938` | `fcc nearest neighbor (cubic cell a)` | `E = epsilon_0 - 4 t (cos(k_x a/2) cos(k_y a/2) + cos(k_y a/2) cos(k_z a/2) + cos(k_z a/2) cos(k_x a/2))` |
+| `0xC939` | `Honeycomb lattice (graphene)` | `E_(+-)(k) = +- t \|1 + e**(i k . a_1) + e**(i k . a_2)\|` |
+| `0xC93A` | `Graphene energy explicit` | `E = +- t sqrt(3 + 2 cos(k . a_1) + 2 cos(k . a_2) + 2 cos(k . (a_1 - a_2)))` |
+| `0xC93B` | `Graphene Dirac velocity` | `v_F = 3 t a_cc/(2 hbar) (a_cc nearest-neighbor distance), about 1e6 m/s` |
+| `0xC93C` | `Graphene linear dispersion` | `E = +- hbar v_F \|q\| near Dirac points K, K'` |
+| `0xC93D` | `Graphene density of states` | `g(E) = 2 \|E\|/(pi hbar**2 v_F**2) per unit area (spin and valley degeneracy 4)` |
+| `0xC93E` | `Graphene Landau levels` | `E_n = sgn(n) v_F sqrt(2 e hbar B \|n\|), n integer` |
+| `0xC93F` | `Graphene quantum Hall plateaus` | `sigma_xy = 4 e**2 (n + 1/2)/h` |
+| `0xC940` | `Berry phase of graphene` | `pi around Dirac point` |
+| `0xC941` | `SSH chain` | `E(k) = +- sqrt(t_1**2 + t_2**2 + 2 t_1 t_2 cos k)` |
+| `0xC942` | `SSH gap` | `2 \|t_1 - t_2\| at k = pi` |
+| `0xC943` | `SSH winding number` | `W = 1 if t_2 > t_1 (topological), 0 if t_1 > t_2` |
+| `0xC944` | `Kitaev chain` | `H = -mu sum c_j^dagger c_j - t sum (c_j^dagger c_(j+1) + h.c.) + Delta sum (c_j c_(j+1) + h.c.); topological for \|mu\| < 2 t` |
+| `0xC945` | `Kitaev chain spectrum` | `E(k) = sqrt((2 t cos k + mu)**2 + 4 Delta**2 sin**2 k)` |
+| `0xC946` | `Nearly free electron gap` | `E_g = 2 \|U_G\|` |
+| `0xC947` | `Peierls substitution` | `k -> k + e A/hbar` |
+| `0xC948` | `Wannier function` | `w(r - R) = (1/sqrt N) sum_k e**(-i k . R) psi_k(r)` |
+| `0xC949` | `Chern number` | `C = (1/2 pi) integral_BZ F d**2k` |
+| `0xC94A` | `Hall conductance (TKNN)` | `sigma_xy = (e**2/h) sum_(occupied bands) C` |
+
+#### 254.1.2 Free electron gas
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC94B` | `Dispersion` | `E = hbar**2 k**2/(2 m)` |
+| `0xC94C` | `Fermi wavevector 3D` | `k_F = (3 pi**2 n)**(1/3)` |
+| `0xC94D` | `Fermi wavevector 2D` | `k_F = sqrt(2 pi n)` |
+| `0xC94E` | `Fermi wavevector 1D` | `k_F = pi n/2` |
+| `0xC94F` | `Fermi energy 3D` | `E_F = (hbar**2/(2 m)) (3 pi**2 n)**(2/3)` |
+| `0xC950` | `Fermi temperature` | `T_F = E_F/k_B` |
+| `0xC951` | `Density of states 3D` | `g(E) = (V/(2 pi**2)) (2 m/hbar**2)**(3/2) sqrt(E) (both spins)` |
+| `0xC952` | `Density of states 1D` | `g(E) = (L/(pi hbar)) sqrt(2 m/E) (both spins)` |
+| `0xC953` | `Density of states at Fermi level` | `g(E_F) = 3 N/(2 E_F) (3D)` |
+| `0xC954` | `Derivative of g` | `dg/dE = g(E)/(2 E) in 3D, 0 in 2D, -g(E)/(2 E) in 1D` |
+| `0xC955` | `Number of electrons` | `N = (V/(3 pi**2)) k_F**3` |
+| `0xC956` | `Total energy` | `E_tot = (3/5) N E_F` |
+| `0xC957` | `Pressure` | `P = (2/5) n E_F = (2/3) E_tot/V` |
+| `0xC958` | `Electron gas bulk modulus` | `B = (2/3) n E_F` |
+| `0xC959` | `Sommerfeld chemical potential` | `mu = E_F (1 - (pi**2/12) (k T/E_F)**2)` |
+| `0xC95A` | `Sommerfeld specific heat` | `C_V = (pi**2/2) N k_B (T/T_F) = gamma T, gamma = (pi**2/3) g(E_F) k_B**2/V` |
+| `0xC95B` | `Sommerfeld entropy` | `S = (pi**2/3) g(E_F) k_B**2 T` |
+| `0xC95C` | `Pauli susceptibility` | `chi_P = mu_0 mu_B**2 g(E_F)/V` |
+| `0xC95D` | `Thomas-Fermi screening wavevector` | `k_TF**2 = e**2 g(E_F)/(eps_0 V)` |
+| `0xC95E` | `Lindhard static dielectric` | `eps(q) = 1 + k_TF**2/q**2 at small q` |
+| `0xC95F` | `Friedel oscillations` | `delta n(r) ~ cos(2 k_F r)/r**3 at large r (3D)` |
+| `0xC960` | `Plasmon dispersion` | `omega(q) = omega_p (1 + (3/10) (v_F q/omega_p)**2 + ...)` |
+| `0xC961` | `Mobility` | `mu_e = e tau/m` |
+| `0xC962` | `Hall coefficient (free electron)` | `R_H = -1/(n e)` |
+| `0xC963` | `Cyclotron frequency` | `omega_c = e B/m` |
+| `0xC964` | `Matthiessen's rule` | `rho = rho_impurity + rho_phonon(T)` |
+| `0xC965` | `Bloch-Gruneisen` | `rho_ph ~ T**5 at low T, ~ T at high T` |
+
+#### 254.1.3 Landau levels and quantum Hall
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC966` | `Landau levels (2D electron)` | `E_n = hbar omega_c (n + 1/2), n = 0,1,...` |
+| `0xC967` | `Degeneracy per unit area` | `e B/h = 1/(2 pi l_B**2)` |
+| `0xC968` | `Landau gauge wavefunctions` | `psi_(n,k) = e**(i k y) phi_n(x - k l_B**2), harmonic oscillator phi_n` |
+| `0xC969` | `Symmetric gauge lowest Landau level` | `psi_m = z**m e**(-\|z\|**2/(4 l_B**2)), z = x + i y` |
+| `0xC96A` | `Filling factor` | `nu = n h/(e B) = 2 pi l_B**2 n` |
+| `0xC96B` | `Integer quantum Hall` | `sigma_xy = nu e**2/h, nu integer, sigma_xx = 0 on plateaus` |
+| `0xC96C` | `von Klitzing constant` | `R_K = h/e**2 = 25812.80745 Ohm` |
+| `0xC96D` | `Hall resistance on plateau` | `R_H = h/(nu e**2) = R_K/nu` |
+| `0xC96E` | `Laughlin wavefunction` | `Psi_m = prod_(i<j) (z_i - z_j)**m exp(-sum \|z_i\|**2/(4 l_B**2)), nu = 1/m (m odd)` |
+| `0xC96F` | `Jain sequence` | `nu = p/(2 p + 1) composite fermions` |
+| `0xC970` | `Quasiparticle charge (Laughlin)` | `e* = e/m` |
+| `0xC971` | `de Haas-van Alphen period` | `Delta(1/B) = 2 pi e/(hbar A_F)` |
+| `0xC972` | `Onsager relation` | `A_n = (n + 1/2 - gamma) 2 pi e B/hbar for extremal Fermi surface areas` |
+| `0xC973` | `Zeeman splitting of Landau levels` | `g mu_B B, spin splitting relative to hbar omega_c is g m/(2 m_0)` |
+| `0xC974` | `Shubnikov-de Haas oscillation` | `Delta rho/rho ~ cos(2 pi (E_F/(hbar omega_c) - 1/2))` |
+
+#### 254.1.4 Phonons and thermal properties
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC975` | `Monatomic chain dispersion` | `omega(k) = 2 sqrt(K/M) \|sin(k a/2)\|` |
+| `0xC976` | `Monatomic chain sound speed` | `v_s = a sqrt(K/M)` |
+| `0xC977` | `Diatomic zone-boundary frequencies` | `omega_acoustic = sqrt(2 K/m_heavy), omega_optical = sqrt(2 K/m_light) at k = pi/a` |
+| `0xC978` | `Diatomic optical gap` | `between sqrt(2K/m_max) and sqrt(2K/m_min)` |
+| `0xC979` | `Debye frequency` | `omega_D = v (6 pi**2 n)**(1/3)` |
+| `0xC97A` | `Debye heat capacity` | `C_V = 9 N k_B (T/theta_D)**3 integral(0..theta_D/T) x**4 e**x/(e**x - 1)**2 dx` |
+| `0xC97B` | `Dulong-Petit limit` | `C_V -> 3 N k_B at T >> theta_D` |
+| `0xC97C` | `Phonon zero-point energy` | `E_0 = (9/8) N k_B theta_D (Debye)` |
+| `0xC97D` | `Bose occupation of phonons` | `n(omega) = 1/(e**(hbar omega/(k T)) - 1)` |
+| `0xC97E` | `Thermal conductivity kinetic` | `kappa = (1/3) C v l` |
+| `0xC97F` | `Thermal expansion via Gruneisen` | `alpha_V = gamma_G C_V/(B V)` |
+| `0xC980` | `Lindemann criterion` | `melting when rms displacement ~ 0.1 nearest-neighbor distance` |
+| `0xC981` | `Mossbauer recoil-free fraction` | `f = exp(-k**2 <x**2>)` |
+| `0xC982` | `Debye-Waller factor` | `exp(-2 W), W = (1/2) <(q . u)**2>` |
+| `0xC983` | `Bragg condition` | `2 d sin theta = n lambda` |
+| `0xC984` | `Laue condition` | `k' - k = G` |
+| `0xC985` | `Structure factor` | `S(G) = sum_j f_j e**(i G . r_j)` |
+| `0xC986` | `fcc structure factor` | `S = 4 f if h,k,l all even or all odd, else 0` |
+| `0xC987` | `bcc structure factor` | `S = 2 f if h + k + l even, else 0` |
+
+#### 254.1.5 Semiconductors
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC988` | `Intrinsic carrier density` | `n_i = sqrt(N_c N_v) exp(-E_g/(2 k T))` |
+| `0xC989` | `Effective density of states` | `N_c = 2 (2 pi m_e* k T/h**2)**(3/2)` |
+| `0xC98A` | `Carrier density in conduction band` | `n = N_c exp(-(E_c - E_F)/(k T))` |
+| `0xC98B` | `Intrinsic Fermi level` | `E_i = (E_c + E_v)/2 + (3/4) k T ln(m_h*/m_e*)` |
+| `0xC98C` | `Donor binding energy (hydrogenic)` | `E_d = 13.6 eV (m*/m_0)/eps_r**2` |
+| `0xC98D` | `Effective Bohr radius` | `a* = a0 eps_r m_0/m*` |
+| `0xC98E` | `Built-in potential (pn junction)` | `V_bi = (k T/e) ln(N_A N_D/n_i**2)` |
+| `0xC98F` | `Diode small-signal conductance` | `dI/dV = e (I + I_s)/(n k T)` |
+| `0xC990` | `Conductivity` | `sigma = e (n mu_n + p mu_p)` |
+| `0xC991` | `Shockley-Queisser concept` | `max efficiency about 33% at E_g about 1.34 eV` |
+| `0xC992` | `Exciton binding energy` | `E_ex = 13.6 eV (mu/m_0)/eps_r**2 (reduced mass mu)` |
+
+#### 254.1.6 Superconductivity
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC993` | `BCS weak coupling gap` | `Delta(0) = 1.764 k_B T_c` |
+| `0xC994` | `BCS gap equation` | `1 = N(0) V integral(0..hbar omega_D) tanh(sqrt(xi**2 + Delta**2)/(2 k T))/sqrt(xi**2 + Delta**2) d xi` |
+| `0xC995` | `Zero-temperature gap` | `Delta(0) = hbar omega_D/sinh(1/(N(0) V)) ~ 2 hbar omega_D exp(-1/(N(0) V))` |
+| `0xC996` | `Quasiparticle energy` | `E_k = sqrt(xi_k**2 + Delta**2)` |
+| `0xC997` | `Coherence factors` | `u_k**2 = (1/2)(1 + xi_k/E_k), v_k**2 = (1/2)(1 - xi_k/E_k)` |
+| `0xC998` | `BCS ground state` | `\|BCS> = prod_k (u_k + v_k c_(k up)^dagger c_(-k down)^dagger)\|0>` |
+| `0xC999` | `Specific heat jump` | `Delta C/(gamma T_c) = 1.43` |
+| `0xC99A` | `Condensation energy` | `U = (1/2) N(0) Delta(0)**2` |
+| `0xC99B` | `London equation` | `nabla x J = -n_s e**2 B/m` |
+| `0xC99C` | `Meissner field decay` | `B(x) = B_0 e**(-x/lambda_L)` |
+| `0xC99D` | `Thermodynamic critical field` | `B_c = Phi_0/(2 sqrt 2 pi lambda xi)` |
+| `0xC99E` | `Josephson current-phase relation` | `I = I_c sin(phi)` |
+| `0xC99F` | `Josephson voltage-phase relation` | `d phi/dt = 2 e V/hbar` |
+| `0xC9A0` | `Josephson energy` | `E_J = hbar I_c/(2 e)` |
+| `0xC9A1` | `Josephson inductance` | `L_J = Phi_0/(2 pi I_c cos phi)` |
+| `0xC9A2` | `Plasma frequency of junction` | `omega_p = sqrt(2 e I_c/(hbar C))` |
+| `0xC9A3` | `Ambegaokar-Baratoff` | `I_c R_n = pi Delta/(2 e) at T = 0` |
+| `0xC9A4` | `SQUID critical current` | `I_c(Phi) = 2 I_0 \|cos(pi Phi/Phi_0)\| (symmetric dc SQUID)` |
+| `0xC9A5` | `Single-slit Fraunhofer pattern` | `I_c(Phi) = I_0 \|sin(pi Phi/Phi_0)/(pi Phi/Phi_0)\|` |
+| `0xC9A6` | `Shapiro steps` | `V_n = n h f/(2 e)` |
+| `0xC9A7` | `Charging energy` | `E_C = e**2/(2 C)` |
+| `0xC9A8` | `Cooper pair box` | `H = 4 E_C (n - n_g)**2 - E_J cos phi` |
+| `0xC9A9` | `Transmon regime` | `E_J/E_C >> 1, anharmonicity approx -E_C` |
+
+---
+
+## Part 255 — Quantum mechanics: relativistic quantum mechanics, Dirac equation, gamma-matrix identities, quantum field theory basics
+
+### 255.1 Relativistic wave equations and field theory (metric signature (+,-,-,-), natural units hbar = c = 1 unless written; slash a = gamma^mu a_mu)
+
+#### 255.1.1 Klein-Gordon and Dirac equations
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC9AA` | `Relativistic energy` | `E**2 = p**2 c**2 + m**2 c**4` |
+| `0xC9AB` | `Klein-Gordon equation` | `(box + m**2 c**2/hbar**2) phi = 0, box = (1/c**2) d**2/dt**2 - nabla**2` |
+| `0xC9AC` | `Klein-Gordon plane wave` | `phi = e**(-i (E t - p . x)/hbar), E = +- sqrt(p**2 c**2 + m**2 c**4)` |
+| `0xC9AD` | `Klein-Gordon conserved current` | `j^mu = (i hbar/(2 m)) (phi* d^mu phi - phi d^mu phi*), rho can be negative` |
+| `0xC9AE` | `Klein-Gordon Lagrangian` | `L = (1/2) d_mu phi d^mu phi - (1/2) m**2 phi**2` |
+| `0xC9AF` | `Klein-Gordon Coulomb (hydrogen)` | `E_nl = m c**2 [1 + (Z alpha)**2/(n - delta_l)**2]**(-1/2), delta_l = l + 1/2 - sqrt((l + 1/2)**2 - (Z alpha)**2)` |
+| `0xC9B0` | `Dirac Hamiltonian` | `H = c alpha . p + beta m c**2, alpha_i = gamma^0 gamma^i, beta = gamma^0` |
+| `0xC9B1` | `Dirac matrices (alpha, beta)` | `alpha_i alpha_j + alpha_j alpha_i = 2 delta_ij, alpha_i beta + beta alpha_i = 0, beta**2 = 1` |
+| `0xC9B2` | `Gamma matrix algebra` | `{gamma^mu, gamma^nu} = 2 g^(mu nu)` |
+| `0xC9B3` | `Hermiticity` | `gamma^0 dagger = gamma^0, gamma^i dagger = -gamma^i, gamma^mu dagger = gamma^0 gamma^mu gamma^0` |
+| `0xC9B4` | `Squares` | `(gamma^0)**2 = 1, (gamma^i)**2 = -1` |
+| `0xC9B5` | `Dirac representation` | `gamma^0 = diag(1, 1, -1, -1), gamma^i = [[0, sigma_i],[-sigma_i, 0]]` |
+| `0xC9B6` | `Weyl (chiral) representation` | `gamma^0 = [[0,1],[1,0]], gamma^i = [[0, sigma_i],[-sigma_i, 0]]` |
+| `0xC9B7` | `Gamma five` | `gamma^5 = i gamma^0 gamma^1 gamma^2 gamma^3, (gamma^5)**2 = 1, {gamma^5, gamma^mu} = 0` |
+| `0xC9B8` | `Chirality projectors` | `P_L = (1 - gamma^5)/2, P_R = (1 + gamma^5)/2, P_L + P_R = 1, P_L P_R = 0` |
+| `0xC9B9` | `Sigma tensor` | `sigma^(mu nu) = (i/2) [gamma^mu, gamma^nu]` |
+| `0xC9BA` | `Slash squared` | `slash a slash a = a**2, slash a slash b + slash b slash a = 2 a . b` |
+| `0xC9BB` | `Dirac adjoint` | `psi-bar = psi^dagger gamma^0` |
+| `0xC9BC` | `Dirac current` | `j^mu = psi-bar gamma^mu psi, j^0 = psi^dagger psi >= 0` |
+| `0xC9BD` | `Dirac Lagrangian` | `L = psi-bar (i slash d - m) psi` |
+| `0xC9BE` | `Current conservation` | `d_mu j^mu = 0` |
+| `0xC9BF` | `Axial current` | `j^(mu 5) = psi-bar gamma^mu gamma^5 psi, d_mu j^(mu 5) = 2 i m psi-bar gamma^5 psi (classically)` |
+| `0xC9C0` | `Axial anomaly (ABJ)` | `d_mu j^(mu 5) = -(e**2/(16 pi**2)) epsilon^(mu nu rho sigma) F_(mu nu) F_(rho sigma) (massless QED)` |
+| `0xC9C1` | `Free particle spinors` | `(slash p - m) u(p) = 0, (slash p + m) v(p) = 0` |
+| `0xC9C2` | `Spinor normalization` | `u-bar u = 2 m, v-bar v = -2 m, u^dagger u = 2 E` |
+| `0xC9C3` | `Spin sums` | `sum_s u u-bar = slash p + m, sum_s v v-bar = slash p - m` |
+| `0xC9C4` | `Gordon identity` | `u-bar(p') gamma^mu u(p) = u-bar(p') [(p' + p)^mu/(2m) + i sigma^(mu nu) (p' - p)_nu/(2m)] u(p)` |
+| `0xC9C5` | `Dirac equation squared` | `(box + m**2) psi = 0 (each component satisfies Klein-Gordon)` |
+| `0xC9C6` | `Helicity operator` | `h = Sigma . p/\|p\|, eigenvalues +-1 (Sigma = diag(sigma, sigma))` |
+| `0xC9C7` | `Chirality vs helicity` | `equal for massless particles, differ by O(m/E) for massive` |
+| `0xC9C8` | `Pauli equation (nonrelativistic limit)` | `i hbar d psi/dt = [(p - e A)**2/(2m) - (e hbar/(2m)) sigma . B + e phi] psi` |
+| `0xC9C9` | `Dirac gyromagnetic ratio` | `g = 2` |
+| `0xC9CA` | `Foldy-Wouthuysen Hamiltonian` | `H_FW = beta (m c**2 + p**2/(2m) - p**4/(8 m**3 c**2)) + e phi - (e hbar/(2m)) beta sigma . B - (e hbar/(4 m**2 c**2)) sigma . (E x p) - (e hbar**2/(8 m**2 c**2)) div E (+ curl E term), sign conventions for charge e` |
+| `0xC9CB` | `Zitterbewegung frequency` | `omega_zb = 2 m c**2/hbar = 1.55e21 rad/s` |
+| `0xC9CC` | `Zitterbewegung amplitude` | `hbar/(2 m c) = 1.93e-13 m (half the reduced Compton wavelength)` |
+| `0xC9CD` | `Velocity operator` | `dx/dt = c alpha, eigenvalues +-c` |
+| `0xC9CE` | `Dirac sea / hole theory` | `vacancy in negative energy sea behaves as positron of charge +e` |
+| `0xC9CF` | `Charge conjugation` | `psi^c = C psi-bar^T = i gamma^2 psi*, C gamma^mu C^-1 = -(gamma^mu)^T` |
+| `0xC9D0` | `Dirac parity transformation` | `psi -> gamma^0 psi(t, -x)` |
+| `0xC9D1` | `Time reversal (Dirac representation, up to a phase)` | `psi(t, x) -> gamma^1 gamma^3 psi*(-t, x)` |
+| `0xC9D2` | `CPT theorem` | `every Lorentz-invariant local QFT with Hermitian H is invariant under CPT` |
+| `0xC9D3` | `Weyl equation` | `i sigma-bar^mu d_mu psi_L = 0, i sigma^mu d_mu psi_R = 0 with sigma^mu = (1, sigma), sigma-bar^mu = (1, -sigma)` |
+| `0xC9D4` | `Majorana condition` | `psi = psi^c, mass term (m/2) psi^T C psi + h.c.` |
+| `0xC9D5` | `Majorana spinor count` | `4 real components, particle = antiparticle` |
+| `0xC9D6` | `Lorentz boost of spinor` | `S(Lambda) = exp(-(i/4) omega_(mu nu) sigma^(mu nu))` |
+| `0xC9D7` | `Spinor transformation of bilinears` | `psi-bar psi scalar, psi-bar gamma^mu psi vector, psi-bar sigma^(mu nu) psi tensor, psi-bar gamma^mu gamma^5 psi axial vector, psi-bar gamma^5 psi pseudoscalar` |
+| `0xC9D8` | `Dirac radial functions` | `gamma = sqrt(kappa**2 - (Z alpha)**2), kappa = -(j + 1/2) for j = l + 1/2, kappa = +(j + 1/2) for j = l - 1/2` |
+| `0xC9D9` | `Dirac equation in central field` | `psi = (g(r)/r Omega_(kappa m), i f(r)/r Omega_(-kappa m))` |
+
+#### 255.1.2 Gamma-matrix trace and contraction identities
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC9DA` | `Trace of identity` | `Tr 1 = 4` |
+| `0xC9DB` | `Trace of one or any odd number` | `Tr(gamma^mu) = 0, Tr(odd number of gamma) = 0` |
+| `0xC9DC` | `Trace of two` | `Tr(gamma^mu gamma^nu) = 4 g^(mu nu)` |
+| `0xC9DD` | `Trace of four` | `Tr(gamma^mu gamma^nu gamma^rho gamma^sigma) = 4 (g^(mu nu) g^(rho sigma) - g^(mu rho) g^(nu sigma) + g^(mu sigma) g^(nu rho))` |
+| `0xC9DE` | `Trace of slashes` | `Tr(slash a slash b) = 4 a . b` |
+| `0xC9DF` | `Trace of four slashes` | `Tr(slash a slash b slash c slash d) = 4 [(a . b)(c . d) - (a . c)(b . d) + (a . d)(b . c)]` |
+| `0xC9E0` | `Trace with gamma5 (two or fewer)` | `Tr(gamma^5) = 0, Tr(gamma^5 gamma^mu gamma^nu) = 0` |
+| `0xC9E1` | `Trace with gamma5 (four)` | `Tr(gamma^5 gamma^mu gamma^nu gamma^rho gamma^sigma) = -4 i epsilon^(mu nu rho sigma) with epsilon^0123 = +1 (check: Tr(gamma^5 gamma^0 gamma^1 gamma^2 gamma^3) = -4 i; with epsilon^0123 = -1 the sign is +4 i)` |
+| `0xC9E2` | `Contraction identity 1` | `gamma^mu gamma_mu = 4` |
+| `0xC9E3` | `Contraction identity 2` | `gamma^mu gamma^nu gamma_mu = -2 gamma^nu` |
+| `0xC9E4` | `Contraction identity 3` | `gamma^mu gamma^nu gamma^rho gamma_mu = 4 g^(nu rho)` |
+| `0xC9E5` | `Contraction identity 4` | `gamma^mu gamma^nu gamma^rho gamma^sigma gamma_mu = -2 gamma^sigma gamma^rho gamma^nu` |
+| `0xC9E6` | `Slash contraction` | `gamma^mu slash a gamma_mu = -2 slash a` |
+| `0xC9E7` | `Slash contraction two` | `gamma^mu slash a slash b gamma_mu = 4 a . b` |
+| `0xC9E8` | `Slash contraction three` | `gamma^mu slash a slash b slash c gamma_mu = -2 slash c slash b slash a` |
+| `0xC9E9` | `Contraction in d dimensions` | `gamma^mu gamma_mu = d, gamma^mu gamma^nu gamma_mu = -(d - 2) gamma^nu` |
+| `0xC9EA` | `Product of three gamma` | `gamma^mu gamma^nu gamma^rho = g^(mu nu) gamma^rho + g^(nu rho) gamma^mu - g^(mu rho) gamma^nu - i epsilon^(sigma mu nu rho) gamma_sigma gamma^5 (epsilon^0123 = +1; for epsilon^0123 = -1 flip the sign of the epsilon term)` |
+| `0xC9EB` | `Fierz-type completeness` | `16 matrices 1, gamma^mu, sigma^(mu nu), gamma^mu gamma^5, gamma^5 form a basis of 4x4 matrices` |
+| `0xC9EC` | `Projector property` | `slash p slash p = p**2 = m**2 on shell, (slash p + m)(slash p - m) = p**2 - m**2` |
+
+#### 255.1.3 Propagators and Feynman rules
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xC9ED` | `Scalar Feynman propagator` | `D_F(p) = i/(p**2 - m**2 + i epsilon)` |
+| `0xC9EE` | `Scalar propagator in position space` | `D_F(x - y) = <0\|T phi(x) phi(y)\|0> = integral d**4p/(2 pi)**4 i e**(-i p . (x - y))/(p**2 - m**2 + i epsilon)` |
+| `0xC9EF` | `Dirac propagator` | `S_F(p) = i (slash p + m)/(p**2 - m**2 + i epsilon) = i/(slash p - m + i epsilon)` |
+| `0xC9F0` | `Photon propagator (Feynman gauge)` | `D_F^(mu nu)(q) = -i g^(mu nu)/(q**2 + i epsilon)` |
+| `0xC9F1` | `Massive vector (Proca) propagator` | `-i (g^(mu nu) - q^mu q^nu/m**2)/(q**2 - m**2 + i epsilon)` |
+| `0xC9F2` | `Yukawa potential from exchange` | `V(r) = -(g**2/(4 pi)) e**(-m r)/r for scalar exchange between like Dirac particles` |
+| `0xC9F3` | `Range of force` | `R = hbar/(m c) (pion m = 139.57 MeV: 1.41 fm)` |
+| `0xC9F4` | `Phi**4 interaction vertex` | `-i lambda for L_int = -(lambda/4!) phi**4` |
+| `0xC9F5` | `Phi**4 tree amplitude` | `i M = -i lambda for 2 -> 2` |
+| `0xC9F6` | `QED interaction` | `L_int = -e psi-bar gamma^mu psi A_mu` |
+| `0xC9F7` | `QED vertex` | `-i e gamma^mu (e = -\|e\| for electron in Peskin conventions)` |
+| `0xC9F8` | `Yukawa vertex` | `-i g` |
+| `0xC9F9` | `External fermion line` | `u(p) incoming particle, u-bar(p) outgoing particle, v-bar(p) incoming antiparticle, v(p) outgoing antiparticle` |
+| `0xC9FA` | `External photon polarization` | `epsilon_mu(k), sum over pols -> -g_(mu nu) (Ward identity)` |
+| `0xC9FB` | `Fermion loop` | `factor (-1) and trace over spinor indices` |
+| `0xC9FC` | `Ward identity` | `q_mu M^mu = 0 for external photon of momentum q` |
+| `0xC9FD` | `Ward-Takahashi identity` | `q_mu Gamma^mu(p + q, p) = S_F^-1(p + q) - S_F^-1(p) (up to factors of e)` |
+| `0xC9FE` | `Furry theorem` | `amplitude with odd number of photons and no other particles vanishes (charge conjugation)` |
+| `0xC9FF` | `Decay rate formula` | `Gamma = (1/(2 M)) integral \|M\|**2 dPhi_n` |
+| `0xCA00` | `Cross-section formula` | `sigma = (1/(4 sqrt((p_1 . p_2)**2 - m_1**2 m_2**2))) integral \|M\|**2 dPhi_n` |
+| `0xCA01` | `Two-body phase space` | `integral dPhi_2 = \|p\|/(4 pi sqrt s) = 1/(8 pi) (massless)` |
+| `0xCA02` | `Differential cross-section CM (2 -> 2)` | `d sigma/d Omega = \|M\|**2/(64 pi**2 s) \|p_f\|/\|p_i\|` |
+| `0xCA03` | `Two-body decay width` | `Gamma = \|p\| \|M\|**2/(8 pi M**2) (unpolarized average)` |
+| `0xCA04` | `Optical theorem (S-matrix)` | `-i (M(a -> b) - M*(b -> a)) = sum_f integral dPhi_f M*(b -> f) M(a -> f); Im M(k1 k2 -> k1 k2) = 2 E_cm p_cm sigma_tot` |
+| `0xCA05` | `LSZ reduction` | `<p_1...p_n\|S\|k_1...k_m> = prod (i/sqrt Z)(p**2 - m**2) acting on time-ordered Green function, on-shell poles` |
+| `0xCA06` | `Kallen-Lehmann` | `<0\|T phi(x) phi(y)\|0> = integral d mu**2 rho(mu**2) D_F(x - y; mu**2), rho >= 0` |
+| `0xCA07` | `Spectral density free particle` | `rho(mu**2) = delta(mu**2 - m**2)` |
+| `0xCA08` | `Cross-section unit conversion` | `1 GeV**-2 = 0.3894 mb = 0.3894e-27 cm**2` |
+
+#### 255.1.4 Standard tree-level cross-sections
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA09` | `Rutherford` | `d sigma/d Omega = (Z1 Z2 alpha/(4 E sin**2(theta/2)))**2 (nonrelativistic, E kinetic energy, hbar = c = 1)` |
+| `0xCA0A` | `Mott (spin-1/2 on static charge)` | `d sigma/d Omega = (Z alpha)**2 E**2 (1 - beta**2 sin**2(theta/2))/(4 p**4 sin**4(theta/2))` |
+| `0xCA0B` | `Mott relative to Rutherford` | `factor (1 - beta**2 sin**2(theta/2))` |
+| `0xCA0C` | `e- mu -> e- mu (massless, CM)` | `d sigma/d Omega = (alpha**2/(2 s)) (s**2 + u**2)/t**2` |
+| `0xCA0D` | `e+ e- -> mu+ mu- (massless, CM)` | `d sigma/d Omega = (alpha**2/(4 s)) (1 + cos**2 theta)` |
+| `0xCA0E` | `e+ e- -> mu+ mu- total` | `sigma = 4 pi alpha**2/(3 s) = 86.8 nb/(s in GeV**2)` |
+| `0xCA0F` | `R ratio` | `R = sigma(e+e- -> hadrons)/sigma(e+e- -> mu+mu-) = N_c sum_q Q_q**2` |
+| `0xCA10` | `R for u,d,s` | `R = 2 (N_c = 3)` |
+| `0xCA11` | `R for u,d,s,c` | `R = 10/3` |
+| `0xCA12` | `R for u,d,s,c,b` | `R = 11/3` |
+| `0xCA13` | `Bhabha scattering (massless)` | `d sigma/d Omega = (alpha**2/(2 s)) [u**2 (1/s + 1/t)**2 + (t/s)**2 + (s/t)**2]` |
+| `0xCA14` | `Moller scattering (massless)` | `d sigma/d Omega = (alpha**2/(2 s)) [(s**2 + u**2)/t**2 + 2 s**2/(t u) + (s**2 + t**2)/u**2]` |
+| `0xCA15` | `Massless Mandelstam in CM` | `t = -s (1 - cos theta)/2, u = -s (1 + cos theta)/2` |
+| `0xCA16` | `Compton scattered photon energy` | `omega' = omega/(1 + (omega/m)(1 - cos theta))` |
+| `0xCA17` | `Thomson limit` | `d sigma/d Omega = (alpha**2/m**2) (1 + cos**2 theta)/2, sigma_T = 8 pi alpha**2/(3 m**2) = (8 pi/3) r_e**2` |
+| `0xCA18` | `Klein-Nishina total` | `sigma = 2 pi r_e**2 {((1 + x)/x**3)[2 x (1 + x)/(1 + 2 x) - ln(1 + 2 x)] + ln(1 + 2 x)/(2 x) - (1 + 3 x)/(1 + 2 x)**2}, x = omega/m` |
+| `0xCA19` | `Klein-Nishina high energy` | `sigma ~ pi r_e**2 (m/omega) (ln(2 omega/m) + 1/2)` |
+| `0xCA1A` | `Pair annihilation e+ e- -> 2 gamma (nonrel.)` | `sigma v = pi r_e**2 c (spin-averaged)` |
+| `0xCA1B` | `Para-positronium decay` | `Gamma = alpha**5 m_e/2 -> tau = 125 ps` |
+| `0xCA1C` | `Ortho-positronium decay` | `Gamma = 2 (pi**2 - 9) alpha**6 m_e/(9 pi) -> tau = 138.6 ns at leading order (measured 142.05 ns)` |
+| `0xCA1D` | `Bremsstrahlung Bethe-Heitler (high energy)` | `radiation length X_0 ~ 716.4 A/(Z (Z + 1) ln(287/sqrt Z)) g/cm**2` |
+| `0xCA1E` | `Higgs decay to fermions` | `Gamma(H -> f f-bar) = N_c G_F m_f**2 m_H/(4 pi sqrt 2) (1 - 4 m_f**2/m_H**2)**(3/2)` |
+| `0xCA1F` | `Muon decay width` | `Gamma = G_F**2 m_mu**5/(192 pi**3)` |
+| `0xCA20` | `Z width to fermion` | `Gamma(Z -> f f-bar) = N_c G_F m_Z**3 (g_V**2 + g_A**2)/(6 pi sqrt 2) with g_V = T_3 - 2 Q sin**2 theta_W, g_A = T_3 (check nu: 0.166 GeV)` |
+| `0xCA21` | `W decay to leptons` | `Gamma(W -> l nu) = G_F m_W**3/(6 pi sqrt 2)` |
+| `0xCA22` | `Fermi four-fermion cross-section scaling` | `sigma proportional to G_F**2 s` |
+
+#### 255.1.5 Running couplings and anomalous dimensions
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA23` | `Callan-Symanzik equation` | `(mu d/d mu + beta(g) d/d g + n gamma) G^(n) = 0` |
+| `0xCA24` | `QED beta function (one loop)` | `mu d e/d mu = e**3/(12 pi**2), beta(alpha) = 2 alpha**2/(3 pi)` |
+| `0xCA25` | `QED running coupling (one fermion)` | `alpha(Q**2) = alpha_0/(1 - (alpha_0/(3 pi)) ln(Q**2/m**2))` |
+| `0xCA26` | `Effective fine-structure constant at Z mass` | `alpha(m_Z)**-1 ~ 127.95` |
+| `0xCA27` | `QCD beta function (one loop)` | `mu d g/d mu = -(g**3/(16 pi**2)) (11 - 2 n_f/3)` |
+| `0xCA28` | `QCD beta coefficient` | `b_0 = (33 - 2 n_f)/(12 pi) for alpha_s: d alpha_s/d ln mu**2 = -b_0 alpha_s**2` |
+| `0xCA29` | `QCD running coupling (one loop)` | `alpha_s(Q**2) = 12 pi/((33 - 2 n_f) ln(Q**2/Lambda**2))` |
+| `0xCA2A` | `QCD two-loop beta` | `mu d g/d mu = -(g**3/(16 pi**2)) b_0 - (g**5/(16 pi**2)**2) b_1, b_0 = 11 - 2 n_f/3, b_1 = 102 - 38 n_f/3` |
+| `0xCA2B` | `Asymptotic freedom` | `beta(g) < 0 for n_f < 16.5 (SU(3))` |
+| `0xCA2C` | `alpha_s at Z mass` | `alpha_s(m_Z) = 0.118` |
+| `0xCA2D` | `Phi**4 beta function (one loop)` | `beta(lambda) = 3 lambda**2/(16 pi**2)` |
+| `0xCA2E` | `Landau pole (QED)` | `alpha diverges at Q ~ m exp(3 pi/(2 alpha))` |
+| `0xCA2F` | `SU(N) Casimirs` | `C_F = (N**2 - 1)/(2 N), C_A = N, T_F = 1/2` |
+| `0xCA30` | `General one-loop gauge coefficient` | `b_0 = (11/3) C_A - (4/3) T_F n_f - (1/3) T_s n_s (Dirac fermions n_f, complex scalars n_s), beta(g) = -b_0 g**3/(16 pi**2)` |
+| `0xCA31` | `Mass anomalous dimension (QCD, one loop)` | `gamma_m = 6 C_F alpha_s/(4 pi) = 2 alpha_s/pi, with mu dm/d mu = -gamma_m m` |
+| `0xCA32` | `Field anomalous dimension` | `gamma = (1/2) mu d ln Z/d mu` |
+| `0xCA33` | `Scaling dimension` | `Delta = d/2 - 1 + gamma for scalar in d dimensions` |
+| `0xCA34` | `Fixed-point critical exponent epsilon expansion` | `nu = 1/2 + (N + 2) epsilon/(4 (N + 8)) + ..., eta = (N + 2) epsilon**2/(2 (N + 8)**2) + ..., d = 4 - epsilon` |
+| `0xCA35` | `Wilson-Fisher fixed point (single scalar, d = 4 - epsilon)` | `beta(lambda) = -epsilon lambda + 3 lambda**2/(16 pi**2) gives lambda* = 16 pi**2 epsilon/3` |
+
+#### 255.1.6 Symmetries and Noether
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA36` | `Noether current` | `j^mu = (d L/d(d_mu phi)) delta phi - K^mu with delta L = d_mu K^mu` |
+| `0xCA37` | `Canonical energy-momentum tensor` | `T^(mu nu) = (d L/d(d_mu phi)) d^nu phi - g^(mu nu) L` |
+| `0xCA38` | `Energy density T^00 (free scalar)` | `T^00 = (1/2)(phi-dot**2 + (nabla phi)**2 + m**2 phi**2) for free scalar` |
+| `0xCA39` | `U(1) current of complex scalar` | `j^mu = i (phi* d^mu phi - phi d^mu phi*)` |
+| `0xCA3A` | `Conserved charge` | `Q = integral j^0 d**3x, dQ/dt = 0` |
+| `0xCA3B` | `Spin current/angular momentum` | `M^(mu nu rho) = x^nu T^(mu rho) - x^rho T^(mu nu) + spin part` |
+| `0xCA3C` | `Goldstone theorem` | `each broken continuous global symmetry generator gives one massless boson` |
+| `0xCA3D` | `Higgs mechanism mass` | `m_W = g v/2, m_Z = sqrt(g**2 + g'**2) v/2, v = 246.22 GeV` |
+| `0xCA3E` | `Higgs vev` | `v = (sqrt 2 G_F)**(-1/2) = 246.22 GeV` |
+| `0xCA3F` | `Weinberg angle relations` | `m_W = m_Z cos theta_W (tree), e = g sin theta_W = g' cos theta_W` |
+| `0xCA40` | `rho parameter` | `rho = m_W**2/(m_Z**2 cos**2 theta_W) = 1 at tree level` |
+| `0xCA41` | `Gell-Mann-Nishijima` | `Q = I_3 + Y/2 (Y with hypercharge convention Q = I_3 + Y/2)` |
+
+#### 255.1.7 Path integral and Euclidean formulas
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA42` | `Path integral amplitude` | `<x_f, t_f\|x_i, t_i> = integral Dx exp(i S[x]/hbar)` |
+| `0xCA43` | `Free propagator from path integral` | `K = sqrt(m/(2 pi i hbar T)) exp(i m (x_f - x_i)**2/(2 hbar T))` |
+| `0xCA44` | `Gaussian integral 1D` | `integral exp(-a x**2/2 + J x) dx = sqrt(2 pi/a) exp(J**2/(2 a)) (Re a > 0)` |
+| `0xCA45` | `Gaussian integral n-dim` | `integral exp(-x^T A x/2 + J^T x) d**n x = (2 pi)**(n/2) (det A)**(-1/2) exp(J^T A**-1 J/2)` |
+| `0xCA46` | `Fresnel integral` | `integral exp(i a x**2/2) dx = sqrt(2 pi i/a) (a real positive: e**(i pi/4) sqrt(2 pi/a))` |
+| `0xCA47` | `Grassmann Gaussian` | `integral d theta-bar d theta exp(-theta-bar A theta) = det A` |
+| `0xCA48` | `Grassmann integral` | `integral d theta theta = 1, integral d theta 1 = 0, theta**2 = 0` |
+| `0xCA49` | `Wick rotation` | `t = -i tau, e**(i S) -> e**(-S_E), S_E = integral (1/2) (d phi/d tau)**2 + V` |
+| `0xCA4A` | `Euclidean propagator` | `<phi(x) phi(0)> = integral d**4p/(2 pi)**4 e**(i p . x)/(p**2 + m**2)` |
+| `0xCA4B` | `Euclidean propagator in 4D position space` | `G(x) = m K_1(m \|x\|)/(4 pi**2 \|x\|)` |
+| `0xCA4C` | `Massless propagator in 4D` | `G(x) = 1/(4 pi**2 x**2)` |
+| `0xCA4D` | `Euclidean master integral` | `integral d**d k/(2 pi)**d 1/(k**2 + Delta)**n = Gamma(n - d/2) Delta**(d/2 - n)/((4 pi)**(d/2) Gamma(n))` |
+| `0xCA4E` | `Euclidean master integral with k**2` | `integral d**d k/(2 pi)**d k**2/(k**2 + Delta)**n = (d/2) Gamma(n - d/2 - 1) Delta**(d/2 - n + 1)/((4 pi)**(d/2) Gamma(n))` |
+| `0xCA4F` | `Feynman parameters` | `1/(A B) = integral(0..1) dx 1/(x A + (1 - x) B)**2` |
+| `0xCA50` | `General Feynman parametrization` | `1/(A_1...A_n) = (n - 1)! integral dx_1...dx_n delta(1 - sum x_i)/(sum x_i A_i)**n` |
+| `0xCA51` | `Dimensional regularization pole` | `Gamma(epsilon) = 1/epsilon - gamma_E + O(epsilon), d = 4 - 2 epsilon` |
+| `0xCA52` | `Partition function path integral` | `Z = integral D phi e**(-S_E), free energy F = -T ln Z` |
+| `0xCA53` | `Effective potential one loop` | `V_eff = V + (1/(64 pi**2)) M**4(phi) (ln(M**2(phi)/mu**2) - 3/2) (MS-bar scalar)` |
+| `0xCA54` | `Coleman-Weinberg` | `one-loop V_1 = (1/(64 pi**2)) sum (-1)**F n_i M_i**4 (ln(M_i**2/mu**2) - c_i)` |
+| `0xCA55` | `Casimir energy` | `E/A = -pi**2 hbar c/(720 a**3) (parallel perfectly conducting plates)` |
+| `0xCA56` | `Casimir force` | `F/A = -pi**2 hbar c/(240 a**4)` |
+| `0xCA57` | `Schwinger pair rate` | `Gamma ~ (e E)**2/(4 pi**3) exp(-pi m**2/(e E)) per volume per time` |
+| `0xCA58` | `Hawking temperature` | `T_H = hbar c**3/(8 pi G M k_B)` |
+
+---
+
+## Part 256 — Quantum mechanics: quantum information, entanglement, error correction, open quantum systems, light-matter models
+
+### 256.1 Quantum information and open systems
+
+#### 256.1.1 Qubit gates
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA59` | `Pauli X (NOT)` | `X = [[0,1],[1,0]], X\|0> = \|1>` |
+| `0xCA5A` | `Pauli Z` | `Z = diag(1,-1), Z\|1> = -\|1>` |
+| `0xCA5B` | `Pauli Y` | `Y = [[0,-i],[i,0]] = i X Z` |
+| `0xCA5C` | `Hadamard` | `H = (1/sqrt 2)[[1,1],[1,-1]], H\|0> = \|+>, H\|1> = \|->` |
+| `0xCA5D` | `Phase gate S` | `S = diag(1, i), S**2 = Z` |
+| `0xCA5E` | `T gate` | `T = diag(1, e**(i pi/4)), T**2 = S` |
+| `0xCA5F` | `General phase gate` | `P(phi) = diag(1, e**(i phi))` |
+| `0xCA60` | `Rotation gates` | `R_n(theta) = exp(-i theta n . sigma/2) = cos(theta/2) - i sin(theta/2) n . sigma` |
+| `0xCA61` | `Euler decomposition` | `any single-qubit U = e**(i alpha) R_z(beta) R_y(gamma) R_z(delta)` |
+| `0xCA62` | `Gate identities` | `H X H = Z, H Z H = X, H Y H = -Y, X Y = i Z` |
+| `0xCA63` | `Pauli group` | `{+-1, +-i} x {I, X, Y, Z}, order 16` |
+| `0xCA64` | `Clifford generators` | `H, S, CNOT` |
+| `0xCA65` | `Clifford group action` | `maps Pauli group to itself under conjugation` |
+| `0xCA66` | `Gottesman-Knill theorem` | `Clifford circuits on stabilizer states are classically simulable in polynomial time` |
+| `0xCA67` | `Solovay-Kitaev` | `any single-qubit gate approximated to error eps by O(log**c(1/eps)) gates from a universal set, c ~ 3.97` |
+| `0xCA68` | `CNOT` | `\|a,b> -> \|a, a XOR b>, matrix [[1,0,0,0],[0,1,0,0],[0,0,0,1],[0,0,1,0]]` |
+| `0xCA69` | `CZ` | `diag(1,1,1,-1) = (I (x) H) CNOT (I (x) H)` |
+| `0xCA6A` | `SWAP` | `\|a,b> -> \|b,a>, SWAP = CNOT_12 CNOT_21 CNOT_12` |
+| `0xCA6B` | `iSWAP` | `maps \|01> -> i\|10>, \|10> -> i\|01>` |
+| `0xCA6C` | `sqrt(SWAP)` | `entangling gate with sqrt(SWAP)**2 = SWAP` |
+| `0xCA6D` | `Toffoli (CCNOT)` | `flips target iff both controls are 1; universal for reversible classical logic` |
+| `0xCA6E` | `Fredkin (CSWAP)` | `swaps targets if control is 1` |
+| `0xCA6F` | `Controlled-U` | `\|0><0\| (x) I + \|1><1\| (x) U` |
+| `0xCA70` | `Universal gate set` | `{H, T, CNOT} is universal (approximately)` |
+| `0xCA71` | `Pauli exponential` | `exp(-i theta P/2) for Pauli string P implemented by CNOT ladder and one R_z` |
+| `0xCA72` | `Controlled phase` | `CP(phi) = diag(1,1,1,e**(i phi))` |
+| `0xCA73` | `Bell states` | `\|Phi+-> = (\|00> +- \|11>)/sqrt 2, \|Psi+-> = (\|01> +- \|10>)/sqrt 2` |
+| `0xCA74` | `Bell state circuit` | `(H (x) I) then CNOT maps \|00> -> \|Phi+>` |
+| `0xCA75` | `Bell measurement` | `CNOT then H on first qubit distinguishes four Bell states` |
+| `0xCA76` | `GHZ state` | `(\|000> + \|111>)/sqrt 2` |
+| `0xCA77` | `W state` | `(\|001> + \|010> + \|100>)/sqrt 3` |
+| `0xCA78` | `Cluster state` | `CZ applied to all neighbors of \|+>**n` |
+| `0xCA79` | `Stabilizers of Bell state \|Phi+>` | `X (x) X and Z (x) Z` |
+| `0xCA7A` | `Stabilizers of GHZ` | `Z_1 Z_2, Z_2 Z_3, X_1 X_2 X_3` |
+
+#### 256.1.2 Entanglement and nonlocality
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCA7B` | `Separable state` | `rho = sum_i p_i rho_i^A (x) rho_i^B` |
+| `0xCA7C` | `Peres-Horodecki criterion` | `separable implies partial transpose rho**T_B >= 0; sufficient for 2x2 and 2x3` |
+| `0xCA7D` | `Negativity` | `N(rho) = (\|\|rho**T_B\|\|_1 - 1)/2 = sum of absolute values of negative eigenvalues` |
+| `0xCA7E` | `Logarithmic negativity` | `E_N = ln \|\|rho**T_B\|\|_1` |
+| `0xCA7F` | `Entanglement entropy (pure)` | `E = S(rho_A) = -sum_i p_i ln p_i (Schmidt coefficients)` |
+| `0xCA80` | `Maximum entanglement` | `S(rho_A) = ln d for maximally entangled state in d x d` |
+| `0xCA81` | `Concurrence (two qubits)` | `C = max(0, lambda_1 - lambda_2 - lambda_3 - lambda_4), lambda_i square roots of eigenvalues of rho (sigma_y (x) sigma_y) rho* (sigma_y (x) sigma_y), decreasing` |
+| `0xCA82` | `Concurrence of pure state` | `C = 2 \|a d - b c\| for a\|00> + b\|01> + c\|10> + d\|11>` |
+| `0xCA83` | `Entanglement of formation (two qubits)` | `E_F = h((1 + sqrt(1 - C**2))/2), h binary entropy` |
+| `0xCA84` | `Tangle` | `tau = C**2` |
+| `0xCA85` | `CKW monogamy` | `C_(A(BC))**2 >= C_(AB)**2 + C_(AC)**2` |
+| `0xCA86` | `Werner state` | `rho_W = p \|Psi-><Psi-\| + (1 - p) I/4, entangled iff p > 1/3` |
+| `0xCA87` | `Isotropic state` | `entangled iff fidelity with maximally entangled state exceeds 1/d` |
+| `0xCA88` | `CHSH operator` | `S = a (b + b') + a' (b - b') with +-1 observables` |
+| `0xCA89` | `CHSH local bound` | `\|<S>\| <= 2` |
+| `0xCA8A` | `Tsirelson bound` | `\|<S>\| <= 2 sqrt 2 for quantum states` |
+| `0xCA8B` | `No-signaling algebraic maximum` | `\|<S>\| <= 4 (PR box)` |
+| `0xCA8C` | `CHSH optimal measurement angles` | `a: 0, a': pi/2 on one side; b, b': +-pi/4 on the other, singlet gives S = 2 sqrt 2` |
+| `0xCA8D` | `Singlet correlation` | `E(a, b) = -a . b = -cos(theta_ab)` |
+| `0xCA8E` | `Bell inequality (original)` | `\|E(a,b) - E(a,c)\| <= 1 + E(b,c)` |
+| `0xCA8F` | `GHZ paradox` | `Mermin: <XXX> = 1 and <XYY> = <YXY> = <YYX> = -1 contradict local realism (product -1 versus +1)` |
+| `0xCA90` | `Mermin inequality` | `\|<XXX> - <XYY> - <YXY> - <YYX>\| <= 2 classical, 4 quantum` |
+| `0xCA91` | `Quantum mutual information` | `I(A:B) = S(A) + S(B) - S(AB)` |
+| `0xCA92` | `Relative entropy` | `S(rho\|\|sigma) = Tr rho (ln rho - ln sigma) >= 0, zero iff rho = sigma (Klein inequality)` |
+| `0xCA93` | `Monotonicity of relative entropy` | `S(E(rho)\|\|E(sigma)) <= S(rho\|\|sigma) for CPTP E` |
+| `0xCA94` | `Conditional entropy` | `S(A\|B) = S(AB) - S(B), can be negative for entangled states, = -ln d for maximally entangled` |
+| `0xCA95` | `Holevo quantity` | `chi = S(sum_i p_i rho_i) - sum_i p_i S(rho_i)` |
+| `0xCA96` | `Holevo bound` | `accessible information I_acc <= chi <= H(p) <= ln d` |
+| `0xCA97` | `Classical capacity of noiseless qubit` | `1 bit per qubit; with entanglement assistance 2 bits (superdense coding)` |
+| `0xCA98` | `Fidelity (mixed)` | `F(rho, sigma) = (Tr sqrt(sqrt rho sigma sqrt rho))**2` |
+| `0xCA99` | `Fidelity (pure)` | `F(\|psi>, \|phi>) = \|<psi\|phi>\|**2` |
+| `0xCA9A` | `Fidelity (pure vs mixed)` | `F = <psi\|rho\|psi>` |
+| `0xCA9B` | `Trace distance` | `D(rho, sigma) = (1/2) \|\|rho - sigma\|\|_1` |
+| `0xCA9C` | `Fuchs-van de Graaf` | `1 - sqrt F <= D <= sqrt(1 - F)` |
+| `0xCA9D` | `Trace distance pure states` | `D = sqrt(1 - \|<psi\|phi>\|**2)` |
+| `0xCA9E` | `Trace distance qubits` | `D = \|r - s\|/2 for Bloch vectors r, s` |
+| `0xCA9F` | `Uhlmann theorem` | `F(rho, sigma) = max over purifications \|<psi_rho\|psi_sigma>\|**2` |
+| `0xCAA0` | `Bures distance` | `d_B = sqrt(2 (1 - sqrt F))` |
+| `0xCAA1` | `Quantum teleportation` | `2 classical bits plus 1 ebit transfer 1 qubit` |
+| `0xCAA2` | `Teleportation corrections` | `outcome (m_1, m_2): apply X**(m_2) Z**(m_1)` |
+| `0xCAA3` | `Classical teleportation fidelity limit` | `F = 2/3 for qubits` |
+| `0xCAA4` | `Superdense coding` | `2 classical bits via 1 qubit using 1 ebit` |
+| `0xCAA5` | `No-cloning theorem` | `no unitary maps \|psi>\|0> -> \|psi>\|psi> for all \|psi>` |
+| `0xCAA6` | `Optimal universal cloner (1 -> 2, qubit)` | `fidelity 5/6` |
+| `0xCAA7` | `Entanglement swapping` | `Bell measurement on two halves of different pairs entangles the remote qubits` |
+| `0xCAA8` | `BB84 QBER threshold` | `secret key rate positive for QBER < 11% (Shor-Preskill)` |
+| `0xCAA9` | `E91 protocol` | `security from CHSH violation` |
+
+#### 256.1.3 Algorithms
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCAAA` | `Deutsch-Jozsa` | `decides constant vs balanced with 1 query (classical 2**(n-1) + 1)` |
+| `0xCAAB` | `Bernstein-Vazirani` | `finds hidden string s with 1 query (classical n)` |
+| `0xCAAC` | `Simon's algorithm` | `O(n) queries (classical exponential)` |
+| `0xCAAD` | `Grover search` | `O(sqrt N) queries, optimal (BBBV lower bound Omega(sqrt N))` |
+| `0xCAAE` | `Grover iteration` | `G = (2\|s><s\| - I) O, rotates by 2 theta, sin theta = 1/sqrt N` |
+| `0xCAAF` | `Grover success probability` | `P_k = sin**2((2 k + 1) theta), sin theta = sqrt(M/N) for M marked items` |
+| `0xCAB0` | `Grover optimal iterations` | `k ~ (pi/4) sqrt(N/M)` |
+| `0xCAB1` | `Amplitude amplification` | `amplitude a boosted with O(1/a) rounds vs O(1/a**2) classical` |
+| `0xCAB2` | `Quantum counting` | `estimates M with O(sqrt(N/M)) queries` |
+| `0xCAB3` | `Quantum Fourier transform` | `QFT\|j> = (1/sqrt N) sum_k e**(2 pi i j k/N)\|k>, N = 2**n` |
+| `0xCAB4` | `QFT matrix` | `F_jk = omega**(j k)/sqrt N, omega = e**(2 pi i/N), unitary` |
+| `0xCAB5` | `QFT circuit size` | `n(n - 1)/2 controlled-phase gates plus n Hadamards (plus up to n/2 swaps), O(n**2)` |
+| `0xCAB6` | `Approximate QFT` | `dropping rotations smaller than pi/2**m gives O(n m) gates` |
+| `0xCAB7` | `Quantum phase estimation` | `n ancilla qubits give an n-bit estimate of an eigenphase; the best n-bit approximation is obtained with probability >= 4/pi**2 (about 0.405)` |
+| `0xCAB8` | `Phase estimation cost` | `O(1/eps) applications of controlled-U for precision eps` |
+| `0xCAB9` | `Shor's factoring` | `O((log N)**2 (log log N)(log log log N)) gates with fast multiplication; O((log N)**3) with schoolbook arithmetic` |
+| `0xCABA` | `Shor order finding` | `period r of a**x mod N via QPE, then gcd(a**(r/2) +- 1, N)` |
+| `0xCABB` | `Shor qubits` | `about 2 n + 3 qubits (Beauregard) for n-bit N` |
+| `0xCABC` | `Best classical factoring (GNFS)` | `exp((64/9)**(1/3) (ln N)**(1/3) (ln ln N)**(2/3))` |
+| `0xCABD` | `Quantum walk` | `hitting time exponentially faster on glued trees; quadratic speedup for element distinctness O(N**(2/3))` |
+| `0xCABE` | `HHL` | `solves Ax = b in O(log N poly(kappa, 1/eps)) (with state preparation and readout caveats)` |
+| `0xCABF` | `Hamiltonian simulation (Lie-Trotter)` | `e**(-i (A + B) t) = (e**(-i A t/n) e**(-i B t/n))**n + O(t**2/n)` |
+| `0xCAC0` | `Suzuki-Trotter second order` | `error O(t**3/n**2)` |
+| `0xCAC1` | `Quantum volume` | `log2 V_Q = largest n such that random n x n circuits succeed with heavy-output probability > 2/3` |
+| `0xCAC2` | `Deutsch oracle phase kickback` | `U_f\|x>\|-> = (-1)**f(x)\|x>\|->` |
+| `0xCAC3` | `Hadamard transform` | `H**(x n)\|x> = 2**(-n/2) sum_y (-1)**(x . y)\|y>` |
+| `0xCAC4` | `Bloch sphere gate` | `single-qubit unitary acts as rotation R in SO(3) on Bloch vector` |
+
+#### 256.1.4 Error correction
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCAC5` | `Bit-flip code` | `[[3,1,1]] (corrects one X error): \|0_L> = \|000>, \|1_L> = \|111>` |
+| `0xCAC6` | `Shor code` | `[[9,1,3]]` |
+| `0xCAC7` | `Steane code` | `[[7,1,3]] (CSS from [7,4,3] Hamming code)` |
+| `0xCAC8` | `Five-qubit code` | `[[5,1,3]] (perfect code, smallest for arbitrary single-qubit error)` |
+| `0xCAC9` | `Quantum Hamming bound (nondegenerate)` | `sum_(j=0..t) 3**j C(n,j) 2**k <= 2**n, t = floor((d - 1)/2)` |
+| `0xCACA` | `Quantum Singleton bound` | `n - k >= 2 (d - 1)` |
+| `0xCACB` | `Stabilizer code parameters` | `[[n,k,d]]: n physical qubits, k logical, distance d, n - k independent stabilizer generators` |
+| `0xCACC` | `Knill-Laflamme condition` | `P E_a^dagger E_b P = c_ab P for correctable errors` |
+| `0xCACD` | `CSS code` | `from classical codes C_2^perp subset C_1: [[n, k_1 + k_2 - n, min(d_1, d_2)]]` |
+| `0xCACE` | `Surface code` | `[[d**2, 1, d]] rotated surface code (d odd), threshold about 1%` |
+| `0xCACF` | `Toric code` | `[[2 L**2, 2, L]] on an L x L torus` |
+| `0xCAD0` | `Threshold theorem` | `arbitrarily long computation possible if physical error rate below threshold p_th using concatenation` |
+| `0xCAD1` | `Concatenated code error rate` | `p_(k) = p_th (p/p_th)**(2**k) for distance-3 codes` |
+| `0xCAD2` | `Quantum erasure code` | `[[n,k,d]] corrects d - 1 erasures` |
+| `0xCAD3` | `Hashing bound (depolarizing)` | `Q >= 1 - H_2(p) - p log2 3` |
+| `0xCAD4` | `Pauli errors on qubit` | `error basis {I, X, Y, Z} spans all single-qubit errors (digitization)` |
+| `0xCAD5` | `Syndrome` | `s_i = measurement of stabilizer generator g_i, gives +-1` |
+| `0xCAD6` | `Logical operators` | `commute with stabilizers, not in stabilizer group` |
+| `0xCAD7` | `Transversal gate theorem (Eastin-Knill)` | `no code has a universal transversal gate set` |
+| `0xCAD8` | `Magic state distillation` | `produces T-gate resources from noisy \|A> = T\|+> states` |
+
+#### 256.1.5 Quantum channels
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCAD9` | `Kraus form` | `E(rho) = sum_k K_k rho K_k^dagger, sum_k K_k^dagger K_k = 1` |
+| `0xCADA` | `Depolarizing channel` | `E(rho) = (1 - p) rho + p I/2 (qubit)` |
+| `0xCADB` | `Depolarizing Bloch effect` | `r -> (1 - p) r` |
+| `0xCADC` | `Bit-flip channel` | `E(rho) = (1 - p) rho + p X rho X` |
+| `0xCADD` | `Phase-flip (dephasing) channel` | `E(rho) = (1 - p) rho + p Z rho Z, off-diagonals multiplied by (1 - 2 p)` |
+| `0xCADE` | `Amplitude damping Kraus` | `K_0 = diag(1, sqrt(1 - gamma)), K_1 = sqrt(gamma)\|0><1\|` |
+| `0xCADF` | `Amplitude damping effect` | `excited population P_1 -> (1 - gamma) P_1, coherence -> sqrt(1 - gamma) coherence` |
+| `0xCAE0` | `Amplitude damping with decay` | `gamma = 1 - e**(-t/T_1)` |
+| `0xCAE1` | `Phase damping` | `coherence multiplied by e**(-t/T_phi)` |
+| `0xCAE2` | `T2 relation` | `1/T_2 = 1/(2 T_1) + 1/T_phi` |
+| `0xCAE3` | `T2 bound` | `T_2 <= 2 T_1` |
+| `0xCAE4` | `Pauli channel` | `E(rho) = sum_P p_P P rho P` |
+| `0xCAE5` | `Choi-Jamiolkowski` | `J(E) = sum_ij \|i><j\| (x) E(\|i><j\|), CP iff J >= 0` |
+| `0xCAE6` | `Stinespring dilation` | `E(rho) = Tr_E (U (rho (x) \|0><0\|_E) U^dagger)` |
+| `0xCAE7` | `Quantum capacity (LSD formula)` | `Q(E) = lim_(n->inf) (1/n) max_rho I_c(rho, E**(x n))` |
+| `0xCAE8` | `Coherent information` | `I_c = S(B) - S(E)` |
+| `0xCAE9` | `Unital channel` | `E(I) = I` |
+| `0xCAEA` | `Data processing` | `I(A:B) cannot increase under local CPTP` |
+| `0xCAEB` | `Diamond norm` | `\|\|E\|\|_diamond = max_rho \|\|(E (x) id)(rho)\|\|_1` |
+| `0xCAEC` | `Average gate fidelity` | `F_avg = (d F_ent + 1)/(d + 1)` |
+
+#### 256.1.6 Lindblad and open systems
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCAED` | `Lindblad master equation` | `d rho/dt = -(i/hbar)[H, rho] + sum_k gamma_k (L_k rho L_k^dagger - (1/2){L_k^dagger L_k, rho})` |
+| `0xCAEE` | `Lindblad equation properties` | `preserves trace, complete positivity and Hermiticity (GKLS theorem)` |
+| `0xCAEF` | `Spontaneous emission (two level)` | `L = sqrt(Gamma) sigma_-, rho_ee(t) = rho_ee(0) e**(-Gamma t)` |
+| `0xCAF0` | `Dephasing Lindblad` | `L = sqrt(gamma_phi/2) sigma_z, coherence rho_eg decays at rate gamma_phi` |
+| `0xCAF1` | `Damped harmonic oscillator` | `d rho/dt = -i omega [a^dagger a, rho] + kappa (n_th + 1) D[a] rho + kappa n_th D[a^dagger] rho, D[L]rho = L rho L^dagger - (1/2){L^dagger L, rho}` |
+| `0xCAF2` | `Damped oscillator mean` | `d<a>/dt = -(i omega + kappa/2)<a>` |
+| `0xCAF3` | `Damped oscillator energy` | `d<n>/dt = -kappa (<n> - n_th)` |
+| `0xCAF4` | `Coherent state under damping` | `stays coherent, alpha(t) = alpha_0 e**(-i omega t - kappa t/2)` |
+| `0xCAF5` | `Quantum regression theorem` | `two-time correlations evolve with the same Lindbladian` |
+| `0xCAF6` | `Steady state (two-level with drive)` | `rho_ee = (s/2)/(1 + s + (2 Delta/Gamma)**2)` |
+| `0xCAF7` | `Bloch equations (NMR)` | `dM_x/dt = gamma (M x B)_x - M_x/T_2, dM_z/dt = gamma (M x B)_z - (M_z - M_0)/T_1` |
+| `0xCAF8` | `Rotating-frame Bloch resonance` | `Rabi frequency Omega_R = gamma B_1` |
+| `0xCAF9` | `Redfield/Born-Markov` | `master equation valid for weak coupling, tau_B << tau_R` |
+| `0xCAFA` | `Caldeira-Leggett` | `decoherence time tau_D = tau_R (lambda_dB/Delta x)**2 (Zurek estimate)` |
+| `0xCAFB` | `Decoherence of cat state` | `coherence of superposition of coherent states decays at rate proportional to \|alpha_1 - alpha_2\|**2` |
+| `0xCAFC` | `Purcell enhancement` | `Gamma_cav/Gamma_0 = (3/(4 pi**2)) (lambda/n)**3 Q/V` |
+| `0xCAFD` | `Cooperativity` | `C = g**2/(kappa gamma)` |
+| `0xCAFE` | `Strong coupling criterion` | `g > kappa/2, gamma/2` |
+| `0xCAFF` | `Dicke superradiance` | `peak intensity proportional to N**2 for N atoms in volume < lambda**3` |
+
+#### 256.1.7 Jaynes-Cummings model
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB00` | `Jaynes-Cummings Hamiltonian` | `H = hbar omega a^dagger a + (hbar omega_0/2) sigma_z + hbar g (a sigma_+ + a^dagger sigma_-)` |
+| `0xCB01` | `Conserved quantity` | `N_ex = a^dagger a + sigma_+ sigma_- (excitation number)` |
+| `0xCB02` | `Eigenenergies` | `E_(n,+-) = hbar omega (n + 1/2) +- (hbar/2) sqrt(4 g**2 (n + 1) + Delta**2), Delta = omega_0 - omega` |
+| `0xCB03` | `Dressed states` | `\|n,+> = cos(theta_n)\|e,n> + sin(theta_n)\|g,n+1>, tan(2 theta_n) = 2 g sqrt(n+1)/Delta` |
+| `0xCB04` | `Vacuum Rabi splitting` | `2 g at resonance (n = 0)` |
+| `0xCB05` | `Rabi oscillation (Fock state n, resonance)` | `P_e(t) = cos**2(g t sqrt(n + 1)) starting from \|e,n>` |
+| `0xCB06` | `Rabi frequency` | `Omega_n = 2 g sqrt(n + 1)` |
+| `0xCB07` | `Collapse and revival` | `revival time t_r = 2 pi sqrt(<n>)/g for coherent state` |
+| `0xCB08` | `Collapse time` | `t_c ~ 1/g` |
+| `0xCB09` | `Dispersive regime` | `H_eff = hbar (chi) (a^dagger a + 1/2) sigma_z with chi = g**2/Delta` |
+| `0xCB0A` | `Dispersive shift` | `resonator frequency shifted by +-chi = g**2/Delta` |
+| `0xCB0B` | `Single-photon Rabi frequency` | `g = d sqrt(omega/(2 hbar eps_0 V)) (dipole d, mode volume V)` |
+| `0xCB0C` | `Quantum Rabi model` | `H = hbar omega a^dagger a + (hbar omega_0/2) sigma_z + hbar g sigma_x (a + a^dagger)` |
+| `0xCB0D` | `Bloch-Siegert shift` | `delta omega = Omega_R**2/(4 omega_0) for resonant drive` |
+| `0xCB0E` | `Tavis-Cummings` | `N two-level atoms, collective coupling g sqrt N` |
+| `0xCB0F` | `Spin squeezing parameter` | `xi**2 = N (Delta J_perp)**2/<J>**2, xi < 1 beats the standard quantum limit` |
+| `0xCB10` | `Rabi flopping linewidth` | `Fourier-limited width ~ 1/t_pulse` |
+| `0xCB11` | `Stimulated Raman (lambda system)` | `effective Rabi Omega_eff = Omega_1 Omega_2/(2 Delta)` |
+| `0xCB12` | `EIT transparency window` | `width ~ Omega_c**2/gamma` |
+| `0xCB13` | `Autler-Townes splitting` | `splitting = Omega_c` |
+| `0xCB14` | `STIRAP` | `adiabatic transfer along dark state, requires Omega_eff T >> 1` |
+
+---
+
+## Part 257 — Quantum mechanics: fundamental constants
+
+> **Sources.** Codata 2022, with Codata 2018 comparison values
+
+### 257.1 Constants (Si; value, standard uncertainty in the last digits as published; exact means fixed by the 2019 Si definition)
+
+#### 257.1.1 CODATA 2022 recommended values
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB15` | `h` | `6.62607015e-34 J Hz^-1 (exact)` |
+| `0xCB16` | `hbar` | `1.054571817...e-34 J s (exact)` |
+| `0xCB17` | `e` | `1.602176634e-19 C (exact)` |
+| `0xCB18` | `m_e` | `9.1093837139e-31 kg (standard uncertainty 0.0000000028e-31)` |
+| `0xCB19` | `m_p` | `1.67262192595e-27 kg (standard uncertainty 0.00000000052e-27)` |
+| `0xCB1A` | `m_n` | `1.67492750056e-27 kg (standard uncertainty 0.00000000085e-27)` |
+| `0xCB1B` | `m_mu` | `1.883531627e-28 kg (standard uncertainty 0.000000042e-28)` |
+| `0xCB1C` | `m_tau` | `3.16754e-27 kg (standard uncertainty 0.00021e-27)` |
+| `0xCB1D` | `alpha` | `7.2973525643e-3  (standard uncertainty 0.0000000011e-3)` |
+| `0xCB1E` | `1/alpha` | `137.035999177  (standard uncertainty 0.000000021)` |
+| `0xCB1F` | `R_inf` | `10973731.568157 m^-1 (standard uncertainty 0.000012)` |
+| `0xCB20` | `a0` | `5.29177210544e-11 m (standard uncertainty 0.00000000082e-11)` |
+| `0xCB21` | `mu_B` | `9.2740100657e-24 J T^-1 (standard uncertainty 0.0000000029e-24)` |
+| `0xCB22` | `mu_N` | `5.0507837393e-27 J T^-1 (standard uncertainty 0.0000000016e-27)` |
+| `0xCB23` | `G` | `6.67430e-11 m^3 kg^-1 s^-2 (standard uncertainty 0.00015e-11)` |
+| `0xCB24` | `k_B` | `1.380649e-23 J K^-1 (exact)` |
+| `0xCB25` | `N_A` | `6.02214076e23 mol^-1 (exact)` |
+| `0xCB26` | `c` | `299792458 m s^-1 (exact)` |
+| `0xCB27` | `eps_0` | `8.8541878188e-12 F m^-1 (standard uncertainty 0.0000000014e-12)` |
+| `0xCB28` | `mu_0` | `1.25663706127e-6 N A^-2 (standard uncertainty 0.00000000020e-6)` |
+| `0xCB29` | `lambda_C (Compton wavelength h/(m_e c))` | `2.42631023538e-12 m (standard uncertainty 0.00000000076e-12)` |
+| `0xCB2A` | `r_e` | `2.8179403205e-15 m (standard uncertainty 0.0000000013e-15)` |
+| `0xCB2B` | `sigma_T` | `6.6524587051e-29 m^2 (standard uncertainty 0.0000000062e-29)` |
+| `0xCB2C` | `g_e` | `-2.00231930436092  (standard uncertainty 0.00000000000036)` |
+| `0xCB2D` | `E_h` | `4.3597447222060e-18 J (standard uncertainty 0.0000000000048e-18)` |
+| `0xCB2E` | `E_h in eV` | `27.211386245981 eV (standard uncertainty 0.000000000030)` |
+| `0xCB2F` | `R_K` | `25812.80745... ohm (exact)` |
+| `0xCB30` | `K_J` | `483597.8484...e9 Hz V^-1 (exact)` |
+| `0xCB31` | `G_0 (2 e**2/h)` | `7.748091729...e-5 S (exact)` |
+| `0xCB32` | `G_F/(hbar c)**3` | `1.1663787e-5 GeV^-2 (standard uncertainty 0.0000006e-5)` |
+| `0xCB33` | `sin**2 theta_W (on-shell)` | `0.22305  (standard uncertainty 0.00023)` |
+| `0xCB34` | `m_p/m_e` | `1836.152673426  (standard uncertainty 0.000000032)` |
+| `0xCB35` | `g_p` | `5.5856946893  (standard uncertainty 0.0000000016)` |
+| `0xCB36` | `mu_p` | `1.41060679545e-26 J T^-1 (standard uncertainty 0.00000000060e-26)` |
+| `0xCB37` | `mu_n` | `-9.6623653e-27 J T^-1 (standard uncertainty 0.0000023e-27)` |
+| `0xCB38` | `mu_p/mu_N` | `2.79284734463  (standard uncertainty 0.00000000082)` |
+| `0xCB39` | `mu_n/mu_N` | `-1.91304276  (standard uncertainty 0.00000045)` |
+| `0xCB3A` | `m_u (atomic mass constant)` | `1.66053906892e-27 kg (standard uncertainty 0.00000000052e-27)` |
+| `0xCB3B` | `m_u c**2 in MeV` | `931.49410372 MeV (standard uncertainty 0.00000029)` |
+| `0xCB3C` | `Planck length` | `1.616255e-35 m (standard uncertainty 0.000018e-35)` |
+| `0xCB3D` | `Planck mass` | `2.176434e-8 kg (standard uncertainty 0.000024e-8)` |
+| `0xCB3E` | `Planck time` | `5.391247e-44 s (standard uncertainty 0.000060e-44)` |
+| `0xCB3F` | `R (molar gas constant)` | `8.314462618... J mol^-1 K^-1 (exact)` |
+| `0xCB40` | `F (Faraday constant)` | `96485.33212... C mol^-1 (exact)` |
+| `0xCB41` | `sigma_SB` | `5.670374419...e-8 W m^-2 K^-4 (exact)` |
+| `0xCB42` | `Wien wavelength constant b` | `2.897771955...e-3 m K (exact)` |
+| `0xCB43` | `Wien frequency constant` | `5.878925757...e10 Hz K^-1 (exact)` |
+| `0xCB44` | `r_p (proton rms charge radius)` | `8.4075e-16 m (standard uncertainty 0.0064e-16)` |
+| `0xCB45` | `hbar in eV s` | `6.582119569...e-16 eV s (exact)` |
+| `0xCB46` | `hbar c in MeV fm` | `197.3269804... MeV fm (exact)` |
+| `0xCB47` | `Rydberg energy h c R_inf in eV` | `13.605693122990 eV (standard uncertainty 0.000000000015)` |
+| `0xCB48` | `m_W/m_Z` | `0.88145  (standard uncertainty 0.00013)` |
+| `0xCB49` | `m_e/m_mu` | `4.83633170e-3  (standard uncertainty 0.00000011e-3)` |
+| `0xCB4A` | `electron volt in J` | `1.602176634e-19 J (exact)` |
+| `0xCB4B` | `h in eV/Hz` | `4.135667696...e-15 eV Hz^-1 (exact)` |
+| `0xCB4C` | `e/hbar` | `1.519267447...e15 A J^-1 (exact)` |
+| `0xCB4D` | `mu_e (electron magnetic moment)` | `-9.2847646917e-24 J T^-1 (standard uncertainty 0.0000000029e-24)` |
+| `0xCB4E` | `a_e (electron magnetic moment anomaly)` | `1.15965218046e-3  (standard uncertainty 0.00000000018e-3)` |
+
+#### 257.1.2 CODATA 2018 values (differences from 2022)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB4F` | `m_e (2018)` | `9.1093837015e-31 kg (standard uncertainty 0.0000000028e-31)` |
+| `0xCB50` | `m_p (2018)` | `1.67262192369e-27 kg (standard uncertainty 0.00000000051e-27)` |
+| `0xCB51` | `m_n (2018)` | `1.67492749804e-27 kg (standard uncertainty 0.00000000095e-27)` |
+| `0xCB52` | `alpha (2018)` | `7.2973525693e-3  (standard uncertainty 0.0000000011e-3)` |
+| `0xCB53` | `R_inf (2018)` | `10973731.568160 m^-1 (standard uncertainty 0.000021)` |
+| `0xCB54` | `a0 (2018)` | `5.29177210903e-11 m (standard uncertainty 0.00000000080e-11)` |
+| `0xCB55` | `mu_B (2018)` | `9.2740100783e-24 J T^-1 (standard uncertainty 0.0000000028e-24)` |
+| `0xCB56` | `mu_N (2018)` | `5.0507837461e-27 J T^-1 (standard uncertainty 0.0000000015e-27)` |
+| `0xCB57` | `G (2018)` | `6.67430e-11 m^3 kg^-1 s^-2 (standard uncertainty 0.00015e-11)` |
+| `0xCB58` | `lambda_C (2018)` | `2.42631023867e-12 m (standard uncertainty 0.00000000073e-12)` |
+| `0xCB59` | `r_e (2018)` | `2.8179403262e-15 m (standard uncertainty 0.0000000013e-15)` |
+| `0xCB5A` | `sigma_T (2018)` | `6.6524587321e-29 m^2 (standard uncertainty 0.0000000060e-29)` |
+| `0xCB5B` | `g_e (2018)` | `-2.00231930436256  (standard uncertainty 0.00000000000035)` |
+| `0xCB5C` | `m_p/m_e (2018)` | `1836.15267343  (standard uncertainty 0.00000011)` |
+| `0xCB5D` | `m_mu (2018)` | `1.883531627e-28 kg (standard uncertainty 0.000000042e-28)` |
+| `0xCB5E` | `E_h (2018)` | `4.3597447222071e-18 J (standard uncertainty 0.0000000000085e-18)` |
+| `0xCB5F` | `eps_0 (2018)` | `8.8541878128e-12 F m^-1 (standard uncertainty 0.0000000013e-12)` |
+| `0xCB60` | `mu_0 (2018)` | `1.25663706212e-6 N A^-2 (standard uncertainty 0.00000000019e-6)` |
+| `0xCB61` | `sin**2 theta_W (2018)` | `0.22290  (standard uncertainty 0.00030)` |
+| `0xCB62` | `G_F/(hbar c)**3 (2018)` | `1.1663787e-5 GeV^-2 (standard uncertainty 0.0000006e-5)` |
+| `0xCB63` | `r_p (2018)` | `8.414e-16 m (standard uncertainty 0.019e-16)` |
+
+### 257.2 Derived constants and unit relations (checked against the Codata 2022 numbers above)
+
+#### 257.2.1 Derived relations among constants
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB64` | `Bohr radius from alpha` | `a0 = hbar/(m_e c alpha) = lambda_C alpha**-1/(2 pi) with reduced Compton wavelength` |
+| `0xCB65` | `Classical electron radius from alpha` | `r_e = alpha hbar/(m_e c) = alpha**2 a0` |
+| `0xCB66` | `Reduced Compton wavelength` | `hbar/(m_e c) = 3.8615926744e-13 m` |
+| `0xCB67` | `Rydberg constant from alpha` | `R_inf = alpha**2 m_e c/(2 h)` |
+| `0xCB68` | `Josephson constant` | `K_J = 2 e/h` |
+| `0xCB69` | `Fine-structure from R_K` | `alpha = mu_0 c/(2 R_K)` |
+| `0xCB6A` | `Conductance quantum` | `G_0 = 2 e**2/h = 7.748091729e-5 S` |
+| `0xCB6B` | `hbar c` | `hbar c = 197.3269804 MeV fm` |
+| `0xCB6C` | `hc` | `h c = 1239.841984 eV nm` |
+| `0xCB6D` | `Boltzmann in eV` | `k_B = 8.617333262e-5 eV/K` |
+| `0xCB6E` | `Room temperature thermal energy` | `k_B T = 25.85 meV at T = 300 K` |
+| `0xCB6F` | `Electron rest energy` | `m_e c**2 = 0.51099895069 MeV` |
+| `0xCB70` | `Proton rest energy` | `m_p c**2 = 938.27208943 MeV` |
+| `0xCB71` | `Neutron-proton mass difference` | `(m_n - m_p) c**2 = 1.29333251 MeV` |
+| `0xCB72` | `Atomic mass unit` | `m_u c**2 = 931.49410372 MeV` |
+| `0xCB73` | `Planck units from G` | `l_P = sqrt(hbar G/c**3), m_P = sqrt(hbar c/G), t_P = l_P/c` |
+| `0xCB74` | `Dimensionless gravity coupling` | `alpha_G = G m_p**2/(hbar c) = 5.9e-39` |
+| `0xCB75` | `Bohr velocity` | `v_0 = alpha c = 2.18769126e6 m/s` |
+| `0xCB76` | `Atomic unit of time` | `hbar/E_h = 2.4188843265e-17 s` |
+| `0xCB77` | `Atomic unit of electric field` | `E_h/(e a0) = 5.14220675e11 V/m` |
+| `0xCB78` | `Wavenumber to energy` | `1 cm**-1 = 1.239841984e-4 eV = 29.9792458 GHz` |
+| `0xCB79` | `eV to kelvin` | `1 eV/k_B = 11604.518 K` |
+| `0xCB7A` | `eV to wavelength` | `lambda (nm) = 1239.84198/E (eV)` |
+| `0xCB7B` | `Ratio m_p/m_e` | `1836.152673426` |
+| `0xCB7C` | `Planck constant in eV s` | `h = 4.135667696e-15 eV s` |
+| `0xCB7D` | `Electron charge-to-mass ratio` | `e/m_e = 1.75882000838e11 C/kg` |
+| `0xCB7E` | `Compton frequency` | `nu = m_e c**2/h = 1.23559e20 Hz` |
+| `0xCB7F` | `Stefan-Boltzmann constant` | `sigma = pi**2 k_B**4/(60 hbar**3 c**2) = 5.670374419e-8 W m**-2 K**-4` |
+| `0xCB80` | `Wien displacement` | `lambda_max T = h c/(4.965114231 k_B) = 2.897771955e-3 m K` |
+| `0xCB81` | `Magnetic constant` | `mu_0 = 4 pi alpha hbar/(e**2 c) = 1.25663706127e-6 N A**-2 (no longer exactly 4 pi 1e-7)` |
+
+---
+
+## Part 258 — Quantum mechanics: nuclear and particle physics quick formulas
+
+### 258.1 Nuclear and particle formulas (natural units hbar = c = 1 where noted; masses in MeV/c**2 unless stated)
+
+#### 258.1.1 Nuclear size and Fermi gas
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB82` | `Nuclear radius` | `R = r_0 A**(1/3), r_0 = 1.2 fm (1.2 to 1.25)` |
+| `0xCB83` | `Nuclear density` | `rho_0 = 0.16 nucleons/fm**3 (2.3e17 kg/m**3)` |
+| `0xCB84` | `Uniform-sphere density` | `rho_0 = 3/(4 pi r_0**3) = 0.161 fm**-3 for r_0 = 1.14 fm` |
+| `0xCB85` | `Proton rms charge radius` | `r_p = 0.84075 fm (CODATA 2022)` |
+| `0xCB86` | `Woods-Saxon density` | `rho(r) = rho_0/(1 + exp((r - R)/a)), a ~ 0.5 fm` |
+| `0xCB87` | `Fermi gas momentum` | `k_F = (3 pi**2 rho/2)**(1/3) = 1.33 fm**-1 at rho = 0.16 fm**-3 (1.36 at 0.17)` |
+| `0xCB88` | `Fermi energy of nuclear matter` | `E_F = hbar**2 k_F**2/(2 m_N) = 37 MeV (hbar**2/(2 m_N) = 20.7 MeV fm**2)` |
+| `0xCB89` | `Kinetic energy per nucleon (Fermi gas)` | `(3/5) E_F ~ 22 MeV` |
+| `0xCB8A` | `Binding energy per nucleon` | `B/A ~ 8 MeV for most nuclei, maximum 8.79 MeV near 62Ni/56Fe` |
+| `0xCB8B` | `Mass excess` | `Delta = (M - A u) c**2` |
+| `0xCB8C` | `Binding energy` | `B(Z,N) = (Z m_H + N m_n - M(Z,N)) c**2 (atomic masses)` |
+| `0xCB8D` | `Nucleon separation energy` | `S_n = B(Z,N) - B(Z,N-1)` |
+| `0xCB8E` | `Deuteron binding energy` | `B_d = 2.2246 MeV` |
+| `0xCB8F` | `Deuteron spin parity` | `J^P = 1+ (S = 1, mostly S-wave with a few percent D-wave)` |
+| `0xCB90` | `Deuteron quadrupole moment` | `Q_d = 0.286 fm**2` |
+
+#### 258.1.2 Semi-empirical mass formula
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB91` | `Bethe-Weizsacker formula` | `B(A,Z) = a_V A - a_S A**(2/3) - a_C Z(Z - 1)/A**(1/3) - a_A (A - 2 Z)**2/A + delta(A,Z)` |
+| `0xCB92` | `Typical coefficients (Rohlf)` | `a_V = 15.75 MeV, a_S = 17.8 MeV, a_C = 0.711 MeV, a_A = 23.7 MeV` |
+| `0xCB93` | `Pairing term` | `delta = +a_P A**(-1/2) (even-even), 0 (odd A), -a_P A**(-1/2) (odd-odd), a_P about 11.18 MeV (Rohlf)` |
+| `0xCB94` | `Coulomb term (alternative)` | `a_C Z**2/A**(1/3) with a_C = 0.714 MeV (Eisberg-Resnick fit)` |
+| `0xCB95` | `Most stable Z from SEMF (a_C Z**2 form)` | `Z_0 = (4 a_A + (m_n - m_H) c**2)/(2 a_C A**(-1/3) + 8 a_A/A), gives Z_0 = 25.4 (A = 56), 43.4 (A = 100), 80.2 (A = 200) with Rohlf coefficients` |
+| `0xCB96` | `Fission parameter` | `Z**2/A > 2 a_S/a_C ~ 49 for spontaneous fission in liquid drop` |
+| `0xCB97` | `Fission barrier (liquid drop)` | `E_f depends on x = E_C/(2 E_S) = Z**2/(50.88 A), barrier vanishes at x = 1` |
+| `0xCB98` | `Asymmetry energy origin` | `Pauli principle: a_A A (N - Z)**2/A**2` |
+| `0xCB99` | `Magic numbers` | `2, 8, 20, 28, 50, 82, 126` |
+| `0xCB9A` | `Nuclear shell model spin-orbit` | `strong attractive l.s term reproduces magic numbers` |
+| `0xCB9B` | `Nilsson/deformation` | `rotational band E_J = (hbar**2/(2 I)) J(J+1), ratio E(4+)/E(2+) = 10/3 for rigid rotor` |
+| `0xCB9C` | `Vibrational nucleus` | `E(4+)/E(2+) = 2` |
+| `0xCB9D` | `Schmidt moment, j = l + 1/2` | `mu = g_l (j - 1/2) + g_s/2 in nuclear magnetons (single valence nucleon)` |
+
+#### 258.1.3 Decay laws
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCB9E` | `Exponential decay` | `N(t) = N_0 e**(-lambda t)` |
+| `0xCB9F` | `Half-life` | `t_(1/2) = ln 2/lambda` |
+| `0xCBA0` | `Mean lifetime` | `tau = 1/lambda = t_(1/2)/ln 2` |
+| `0xCBA1` | `Activity` | `A(t) = lambda N(t) = A_0 e**(-lambda t)` |
+| `0xCBA2` | `Activity derivative` | `dA/dt = -lambda A` |
+| `0xCBA3` | `Becquerel and curie` | `1 Ci = 3.7e10 Bq` |
+| `0xCBA4` | `Bateman chain (two members, N_2(0) = 0)` | `N_2(t) = N_1(0) (lambda_1/(lambda_2 - lambda_1)) (e**(-lambda_1 t) - e**(-lambda_2 t))` |
+| `0xCBA5` | `Secular equilibrium` | `lambda_1 N_1 = lambda_2 N_2 when lambda_1 << lambda_2` |
+| `0xCBA6` | `Transient equilibrium` | `N_2/N_1 = lambda_1/(lambda_2 - lambda_1) when lambda_1 < lambda_2` |
+| `0xCBA7` | `Maximum of daughter` | `t_max = ln(lambda_2/lambda_1)/(lambda_2 - lambda_1)` |
+| `0xCBA8` | `Total decay constant` | `lambda = sum_i lambda_i, branching ratio B_i = lambda_i/lambda` |
+| `0xCBA9` | `Width-lifetime relation` | `Gamma tau = hbar, Gamma = 6.582e-22 MeV s/tau` |
+| `0xCBAA` | `Radiocarbon age` | `t = (t_(1/2)/ln 2) ln(A_0/A), t_(1/2)(14C) = 5730 yr` |
+| `0xCBAB` | `Q-value for decay` | `Q = (M_i - sum M_f) c**2 > 0` |
+| `0xCBAC` | `Alpha decay Q` | `Q_alpha = (M(Z,A) - M(Z-2,A-4) - M(He-4)) c**2` |
+| `0xCBAD` | `Alpha kinetic energy` | `T_alpha = Q (M_d/(M_d + M_alpha)) approx Q (A - 4)/A` |
+| `0xCBAE` | `Beta minus Q` | `Q_(beta-) = (M(Z,A) - M(Z+1,A)) c**2 (atomic masses)` |
+| `0xCBAF` | `Beta plus Q` | `Q_(beta+) = (M(Z,A) - M(Z-1,A) - 2 m_e) c**2` |
+| `0xCBB0` | `Electron capture Q` | `Q_EC = (M(Z,A) - M(Z-1,A)) c**2` |
+| `0xCBB1` | `Neutron decay Q` | `Q = 0.782 MeV (m_n - m_p - m_e)` |
+| `0xCBB2` | `Fermi golden rule beta spectrum` | `dN/dE ~ p E (E_0 - E)**2 F(Z,E) (allowed, massless neutrino)` |
+| `0xCBB3` | `Sargent rule` | `beta decay rate proportional to E_0**5 for E_0 >> m_e` |
+| `0xCBB4` | `Kurie plot` | `sqrt(dN/(p E F)) linear in E for allowed transitions, endpoint E_0` |
+| `0xCBB5` | `Fermi-Gamow-Teller selection` | `allowed: Delta J = 0, +-1 (no 0 -> 0 for GT), no parity change` |
+| `0xCBB6` | `Gamma decay selection` | `multipole L photons carry parity (-1)**L (electric), (-1)**(L+1) (magnetic)` |
+| `0xCBB7` | `Weisskopf estimate E1` | `lambda(E1) = 1.0e14 A**(2/3) E**3 s**-1 (E in MeV)` |
+| `0xCBB8` | `Weisskopf estimate M1` | `lambda(M1) = 5.6e13 E**3 s**-1 (E in MeV)` |
+| `0xCBB9` | `Weisskopf estimate E2` | `lambda(E2) = 7.3e7 A**(4/3) E**5 s**-1 (E in MeV)` |
+| `0xCBBA` | `Internal conversion coefficient` | `alpha_IC = lambda_e/lambda_gamma` |
+| `0xCBBB` | `Mossbauer line width` | `Gamma = hbar/tau (natural), 57Fe 14.4 keV: Gamma = 4.7e-9 eV` |
+
+#### 258.1.4 Interactions and cross-sections
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCBBC` | `Cross-section and mean free path` | `lambda = 1/(n sigma), attenuation I = I_0 e**(-n sigma x)` |
+| `0xCBBD` | `Luminosity relation` | `N = L sigma, rate = L sigma` |
+| `0xCBBE` | `Geometric cross-section` | `sigma = pi R**2` |
+| `0xCBBF` | `Neutron cross-section 1/v law` | `sigma ~ 1/v at low energies for absorption` |
+| `0xCBC0` | `Neutron wavelength` | `lambda = h/sqrt(2 m_n E) = 0.286 Angstrom/sqrt(E in eV)` |
+| `0xCBC1` | `Thermal neutron energy` | `0.0253 eV at 2200 m/s` |
+| `0xCBC2` | `Breit-Wigner nuclear resonance` | `sigma(E) = pi lambda_bar**2 g Gamma_n Gamma_x/((E - E_R)**2 + Gamma**2/4)` |
+| `0xCBC3` | `Photon attenuation` | `I = I_0 e**(-mu x), mu = n sigma_total` |
+| `0xCBC4` | `Compton edge` | `E_C = E_gamma (2 E_gamma/(m_e c**2))/(1 + 2 E_gamma/(m_e c**2))` |
+| `0xCBC5` | `Pair production threshold` | `E_gamma >= 2 m_e c**2 = 1.022 MeV` |
+| `0xCBC6` | `Bethe-Bloch stopping power` | `-dE/dx = K z**2 (Z/A) (1/beta**2) [ (1/2) ln(2 m_e c**2 beta**2 gamma**2 T_max/I**2) - beta**2 - delta/2 ], K = 0.307075 MeV cm**2/mol` |
+| `0xCBC7` | `Minimum ionizing` | `-dE/dx ~ 2 MeV cm**2/g at beta gamma ~ 3.5` |
+| `0xCBC8` | `Cherenkov condition` | `beta > 1/n, cos theta_c = 1/(n beta)` |
+| `0xCBC9` | `Frank-Tamm photons` | `d**2N/(dx d lambda) = 2 pi alpha z**2 sin**2(theta_c)/lambda**2` |
+| `0xCBCA` | `Threshold energy for fixed target` | `s = m_1**2 + m_2**2 + 2 E_1 m_2; E_th = ((sum m_f)**2 - m_1**2 - m_2**2)/(2 m_2)` |
+| `0xCBCB` | `CM energy collider` | `s = 4 E_1 E_2 (head-on massless)` |
+| `0xCBCC` | `Lorentz factor boost` | `gamma_cm = (E_1 + E_2)/sqrt s` |
+| `0xCBCD` | `Rapidity` | `y = (1/2) ln((E + p_z)/(E - p_z)), additive under boosts along z` |
+| `0xCBCE` | `Pseudorapidity` | `eta = -ln tan(theta/2)` |
+| `0xCBCF` | `Transverse mass` | `m_T**2 = m**2 + p_T**2` |
+| `0xCBD0` | `Invariant mass` | `M**2 = (sum E)**2 - \|sum p\|**2` |
+| `0xCBD1` | `Yukawa potential` | `V(r) = -(g**2/(4 pi)) e**(-m r)/r (natural units), range 1/m` |
+| `0xCBD2` | `Pion exchange range` | `hbar/(m_pi c) = 1.414 fm (m_pi = 139.57 MeV)` |
+
+#### 258.1.5 Particle classification and mass formulas
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCBD3` | `Hypercharge` | `Y = B + S (+ C + B' + T in extended)` |
+| `0xCBD4` | `Baryon number` | `B = 1/3 for quarks` |
+| `0xCBD5` | `Quark charges` | `u, c, t: +2/3; d, s, b: -1/3` |
+| `0xCBD6` | `Lepton numbers` | `L_e, L_mu, L_tau conserved in SM except neutrino oscillations` |
+| `0xCBD7` | `Isospin` | `I_3(u) = +1/2, I_3(d) = -1/2; pion triplet I = 1; nucleon doublet I = 1/2` |
+| `0xCBD8` | `Gell-Mann-Okubo (octet baryons)` | `M = M_0 + a Y + b (I(I + 1) - Y**2/4)` |
+| `0xCBD9` | `GMO relation for baryons` | `(M_N + M_Xi)/2 = (3 M_Lambda + M_Sigma)/4` |
+| `0xCBDA` | `GMO check numbers` | `(939 + 1318)/2 = 1128.5 vs (3 * 1116 + 1193)/4 = 1135.25 MeV (0.6 percent)` |
+| `0xCBDB` | `GMO for pseudoscalar mesons` | `4 m_K**2 = 3 m_eta**2 + m_pi**2 (squared masses)` |
+| `0xCBDC` | `Decuplet equal spacing` | `M(Delta) = M_0, M(Sigma*) = M_0 + c, M(Xi*) = M_0 + 2 c, M(Omega) = M_0 + 3 c, c ~ 145 MeV` |
+| `0xCBDD` | `Omega prediction` | `M(Omega) predicted 1685 MeV vs 1672 MeV measured` |
+| `0xCBDE` | `Quark model baryon number of states` | `octet 8, decuplet 10, singlet 1 from 3 x 3 x 3 = 10 + 8 + 8 + 1` |
+| `0xCBDF` | `Meson nonet` | `3 x 3-bar = 8 + 1` |
+| `0xCBE0` | `Color Casimir (SU(3))` | `C_F = 4/3, C_A = 3, T_F = 1/2` |
+| `0xCBE1` | `Color factors` | `N_c = 3, number of gluons 8` |
+| `0xCBE2` | `Hadron magnetic moments (quark model)` | `mu_p = (4 mu_u - mu_d)/3, mu_n = (4 mu_d - mu_u)/3, ratio mu_n/mu_p = -2/3` |
+| `0xCBE3` | `Quark model magnetic moments` | `m_u = m_d = m_p/3 gives mu_u = 2 mu_N, mu_d = -mu_N, so mu_p = 3 mu_N and mu_n = -2 mu_N (measured 2.793 and -1.913)` |
+
+#### 258.1.6 Weak interaction and CKM
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCBE4` | `Fermi constant` | `G_F/(hbar c)**3 = 1.1663787e-5 GeV**-2 (CODATA 2022)` |
+| `0xCBE5` | `G_F in terms of W` | `G_F/sqrt 2 = g**2/(8 m_W**2)` |
+| `0xCBE6` | `Muon decay rate` | `Gamma_mu = G_F**2 m_mu**5/(192 pi**3) (tree), tau_mu = 2.19698 microseconds` |
+| `0xCBE7` | `Muon lifetime` | `tau_mu = 2.1969811e-6 s` |
+| `0xCBE8` | `Pion decay to lepton (f_pi = 130 MeV convention)` | `Gamma(pi -> l nu) = G_F**2 f_pi**2 m_pi m_l**2 \|V_ud\|**2 (1 - m_l**2/m_pi**2)**2/(8 pi)` |
+| `0xCBE9` | `Helicity suppression (tree level)` | `R = Gamma(pi -> e nu)/Gamma(pi -> mu nu) = (m_e/m_mu)**2 ((m_pi**2 - m_e**2)/(m_pi**2 - m_mu**2))**2 = 1.283e-4` |
+| `0xCBEA` | `Charged pion lifetime` | `2.6033e-8 s` |
+| `0xCBEB` | `Neutral pion lifetime` | `8.43e-17 s` |
+| `0xCBEC` | `W boson mass` | `m_W = 80.377 GeV` |
+| `0xCBED` | `Z boson mass` | `m_Z = 91.1876 GeV` |
+| `0xCBEE` | `Higgs boson mass` | `m_H = 125.25 GeV` |
+| `0xCBEF` | `Weak mixing angle` | `sin**2 theta_W = 1 - m_W**2/m_Z**2 = 0.2229 on-shell (0.2312 MS-bar at m_Z)` |
+| `0xCBF0` | `CKM matrix unitarity` | `V V^dagger = 1: sum_j V_ij V_kj* = delta_ik` |
+| `0xCBF1` | `CKM first-row unitarity` | `\|V_ud\|**2 + \|V_us\|**2 + \|V_ub\|**2 = 1` |
+| `0xCBF2` | `CKM standard parametrization` | `V = [[c12 c13, s12 c13, s13 e**(-i delta)],[-s12 c23 - c12 s23 s13 e**(i delta), c12 c23 - s12 s23 s13 e**(i delta), s23 c13],[s12 s23 - c12 c23 s13 e**(i delta), -c12 s23 - s12 c23 s13 e**(i delta), c23 c13]]` |
+| `0xCBF3` | `Wolfenstein parametrization` | `V_us = lambda, V_cb = A lambda**2, V_ub = A lambda**3 (rho - i eta) (leading order)` |
+| `0xCBF4` | `Wolfenstein values` | `lambda ~ 0.225, A ~ 0.82, rho-bar ~ 0.16, eta-bar ~ 0.35` |
+| `0xCBF5` | `Wolfenstein diagonal` | `V_ud ~ 1 - lambda**2/2, V_cs ~ 1 - lambda**2/2, V_tb ~ 1` |
+| `0xCBF6` | `Unitarity triangle` | `V_ud V_ub* + V_cd V_cb* + V_td V_tb* = 0` |
+| `0xCBF7` | `Jarlskog invariant` | `J = Im(V_us V_cb V_ub* V_cs*) = c12 c23 c13**2 s12 s23 s13 sin(delta) ~ 3.1e-5` |
+| `0xCBF8` | `Number of CKM parameters` | `3 angles + 1 phase for 3 generations` |
+| `0xCBF9` | `Cabibbo angle` | `sin theta_C = \|V_us\| ~ 0.225` |
+| `0xCBFA` | `PMNS matrix` | `same parametrization as CKM with angles theta_12, theta_23, theta_13 and phase delta_CP` |
+| `0xCBFB` | `Neutrino oscillation probability (2 flavor)` | `P(nu_a -> nu_b) = sin**2(2 theta) sin**2(1.267 Delta m**2 [eV**2] L [km]/E [GeV])` |
+| `0xCBFC` | `Oscillation phase` | `Delta m**2 L/(4 E) = 1.267 Delta m**2 (eV**2) L (km)/E (GeV)` |
+| `0xCBFD` | `MSW resonance` | `cos(2 theta) = 2 sqrt 2 G_F N_e E/Delta m**2` |
+| `0xCBFE` | `Neutrino mass-squared differences` | `Delta m_21**2 ~ 7.4e-5 eV**2, \|Delta m_32**2\| ~ 2.5e-3 eV**2` |
+| `0xCBFF` | `Cosmological neutrino bound` | `sum m_nu < 0.12 eV (Planck + BAO, typical)` |
+| `0xCC00` | `Top quark decay width` | `Gamma_t = G_F m_t**3 (1 - m_W**2/m_t**2)**2 (1 + 2 m_W**2/m_t**2)/(8 pi sqrt 2) = 1.48 GeV for m_t = 172.5 GeV` |
+| `0xCC01` | `Top quark mass` | `m_t = 172.5 GeV` |
+| `0xCC02` | `Axial coupling` | `g_A/g_V = -1.2754 (neutron decay)` |
+
+---
+
+## Part 259 — Fluid statics, atmosphere models, buoyancy, kinematics, stream function and potential flows
+
+### 259.1 Fluid statics and kinematics (rho density, g = 9.80665 m/s**2, p pressure, u velocity)
+
+#### 259.1.1 Fluid statics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCD39` | `Hydrostatic equation` | `grad p = rho g (g = -g k), dp/dz = -rho g` |
+| `0xCD3A` | `Pressure at depth (constant density)` | `p = p_0 + rho g h` |
+| `0xCD3B` | `Pascal's law` | `pressure change applied to enclosed fluid transmits undiminished` |
+| `0xCD3C` | `Gauge and absolute pressure` | `p_abs = p_gauge + p_atm` |
+| `0xCD3D` | `Pressure derivative with density` | `d p/d z = -rho(z) g, variable density integrates p = p_0 exp(-integral g/(R T) dz) for ideal gas` |
+| `0xCD3E` | `Isothermal atmosphere` | `p = p_0 exp(-g z/(R T)), scale height H = R T/g (about 8.4 km at 288 K, R specific gas constant 287.05 J/(kg K))` |
+| `0xCD3F` | `Atmosphere with linear lapse rate` | `T = T_0 - L z, p/p_0 = (T/T_0)**(g/(R L))` |
+| `0xCD40` | `ISA troposphere constants` | `T_0 = 288.15 K, p_0 = 101325 Pa, rho_0 = 1.225 kg/m**3, L = 6.5 K/km, exponent g/(R L) = 5.2559` |
+| `0xCD41` | `ISA density in troposphere` | `rho = rho_0 (T/T_0)**(g/(R L) - 1) = rho_0 (T/T_0)**4.2559` |
+| `0xCD42` | `ISA tropopause` | `z = 11 km, T = 216.65 K, p = 22632 Pa, rho = 0.3639 kg/m**3` |
+| `0xCD43` | `ISA stratosphere isothermal layer` | `p = p_11 exp(-g (z - 11000)/(R 216.65)) for 11 km <= z <= 20 km` |
+| `0xCD44` | `Speed of sound in ISA` | `a = sqrt(gamma R T) = 340.29 m/s at sea level` |
+| `0xCD45` | `Adiabatic atmosphere` | `dT/dz = -g/c_p = -9.76 K/km (dry adiabatic lapse rate)` |
+| `0xCD46` | `Brunt-Vaisala frequency (potential temperature form)` | `N**2 = (g/theta) d theta/d z = (g/T)(g/c_p + dT/dz)` |
+| `0xCD47` | `Water density` | `rho = 998.2 kg/m**3 at 20 C, 999.97 at 4 C` |
+| `0xCD48` | `Mercury density` | `rho = 13595 kg/m**3 at 0 C` |
+| `0xCD49` | `Barometer` | `p_atm = rho_Hg g h, h = 760 mm at standard atmosphere` |
+| `0xCD4A` | `Simple manometer` | `p_A - p_atm = rho_m g h (manometer fluid column)` |
+| `0xCD4B` | `Differential manometer` | `p_A - p_B = (rho_m - rho_f) g h for equal-level taps with manometer fluid density rho_m` |
+| `0xCD4C` | `Inclined manometer` | `h = L sin(theta), sensitivity increases by 1/sin(theta)` |
+| `0xCD4D` | `Hydrostatic force on plane surface` | `F = rho g h_c A (h_c depth of centroid)` |
+| `0xCD4E` | `Centre of pressure` | `y_cp = y_c + I_xc/(y_c A) measured along the incline` |
+| `0xCD4F` | `Vertical rectangular gate (width w, depth h)` | `F = rho g w h**2/2, acts at h/3 above the bottom` |
+| `0xCD50` | `Inclined plane surface` | `F = rho g h_c A, depth h_c = y_c sin(theta)` |
+| `0xCD51` | `Moment of inertia of rectangle about centroid` | `I_xc = b h**3/12` |
+| `0xCD52` | `Moment of inertia of circle` | `I_xc = pi R**4/4` |
+| `0xCD53` | `Moment of inertia of triangle (base b, height h)` | `I_xc = b h**3/36` |
+| `0xCD54` | `Horizontal component on curved surface` | `F_H = force on vertical projection of surface` |
+| `0xCD55` | `Vertical component on curved surface` | `F_V = weight of liquid above the surface up to free surface` |
+| `0xCD56` | `Floating body` | `rho_body/rho_fluid = V_submerged/V_total` |
+| `0xCD57` | `Hydrometer relation` | `depth submerged inversely proportional to fluid density: h = m/(rho A)` |
+| `0xCD58` | `Metacentric radius` | `BM = I_waterplane/V_displaced` |
+| `0xCD59` | `Metacentric height` | `GM = BM - BG, stable if GM > 0` |
+| `0xCD5A` | `Righting moment (small heel)` | `M = rho g V GM sin(phi)` |
+| `0xCD5B` | `Rigid-body rotation free surface` | `z = z_0 + omega**2 r**2/(2 g) (paraboloid)` |
+| `0xCD5C` | `Rotating liquid mirror focal length` | `f = g/(2 omega**2)` |
+| `0xCD5D` | `Linear acceleration free surface slope` | `tan(theta) = a_x/(g + a_z)` |
+| `0xCD5E` | `Pressure in accelerating tank` | `p = p_0 - rho a_x x - rho (g + a_z) z` |
+| `0xCD5F` | `Torricelli's law` | `v = sqrt(2 g h) for efflux from small orifice` |
+| `0xCD60` | `Capillary pressure contribution` | `surface tension adds 2 sigma/R in Young-Laplace, negligible for scales >> capillary length` |
+| `0xCD61` | `Capillary length` | `l_c = sqrt(sigma/(rho g)) (2.7 mm for water-air)` |
+| `0xCD62` | `Equation of hydrostatics for compressible liquid` | `dp/rho = -g dz with bulk modulus K: rho = rho_0 (1 + (p - p_0)/K)` |
+| `0xCD63` | `Bulk modulus definition (fluid)` | `K = -V dp/dV = rho dp/d rho` |
+| `0xCD64` | `Compressibility` | `beta = 1/K, water K = 2.2 GPa` |
+
+#### 259.1.2 Kinematics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCD65` | `Acceleration of fluid particle` | `a = Du/Dt = du/dt + (u . grad) u = du/dt + grad(\|u\|**2/2) - u x omega` |
+| `0xCD66` | `Streamline equation` | `dx/u = dy/v = dz/w` |
+| `0xCD67` | `Pathline` | `dx/dt = u(x,t)` |
+| `0xCD68` | `Streakline` | `locus of particles passing a fixed point` |
+| `0xCD69` | `Steady flow` | `streamlines, pathlines and streaklines coincide` |
+| `0xCD6A` | `Volume flow rate` | `Q = integral u . n dA` |
+| `0xCD6B` | `Mass flow rate (integral form)` | `m-dot = integral rho u . n dA` |
+| `0xCD6C` | `Divergence (dilatation rate)` | `(1/V) DV/Dt = div u` |
+| `0xCD6D` | `Incompressible kinematic condition` | `div u = 0` |
+| `0xCD6E` | `Rate of strain tensor` | `S_ij = (1/2)(d u_i/d x_j + d u_j/d x_i)` |
+| `0xCD6F` | `Rotation tensor` | `Omega_ij = (1/2)(d u_i/d x_j - d u_j/d x_i), Omega_ij = -(1/2) eps_ijk omega_k` |
+| `0xCD70` | `Vorticity in 2D` | `omega_z = d v/d x - d u/d y` |
+| `0xCD71` | `Angular velocity of fluid element` | `Omega = omega/2` |
+| `0xCD72` | `Circulation` | `Gamma = oint u . dl = integral omega . n dA (Stokes theorem)` |
+| `0xCD73` | `Irrotational flow` | `omega = 0, u = grad phi` |
+| `0xCD74` | `Velocity potential Laplace equation` | `Laplacian phi = 0 for incompressible irrotational flow` |
+| `0xCD75` | `Stream function in polar` | `u_r = (1/r) d psi/d theta, u_theta = -d psi/d r` |
+| `0xCD76` | `Stream function and flow rate` | `Q between two streamlines = psi_2 - psi_1 per unit depth` |
+| `0xCD77` | `Vorticity from stream function` | `omega_z = -Laplacian psi` |
+| `0xCD78` | `Cauchy-Riemann for phi, psi` | `d phi/d x = d psi/d y, d phi/d y = -d psi/d x` |
+| `0xCD79` | `Complex potential` | `w(z) = phi + i psi analytic in z = x + i y` |
+| `0xCD7A` | `Complex velocity` | `dw/dz = u - i v = q e**(-i alpha)` |
+| `0xCD7B` | `Speed from complex potential` | `q = \|dw/dz\|` |
+| `0xCD7C` | `Stokes stream function (axisymmetric)` | `u_r = (1/(r**2 sin theta)) d psi/d theta, u_theta = -(1/(r sin theta)) d psi/d r` |
+| `0xCD7D` | `Axisymmetric stream function in cylindrical` | `u_z = (1/r) d psi/d r, u_r = -(1/r) d psi/d z` |
+| `0xCD7E` | `Laplace in spherical axisymmetric` | `phi = sum (A_n r**n + B_n r**-(n+1)) P_n(cos theta)` |
+| `0xCD7F` | `Strain-rate invariants` | `tr S = div u, II = (1/2)(tr S)**2 - tr(S**2)` |
+| `0xCD80` | `Q criterion` | `Q = (1/2)(\|\|Omega\|\|**2 - \|\|S\|\|**2) > 0 identifies vortex` |
+| `0xCD81` | `Lambda-2 criterion` | `second eigenvalue of S**2 + Omega**2 negative inside vortex` |
+| `0xCD82` | `Enstrophy` | `Z = (1/2) integral \|omega\|**2 dV` |
+
+#### 259.1.3 Standard potential flows (2D)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCD83` | `Uniform stream` | `w = U e**(-i alpha) z, phi = U (x cos alpha + y sin alpha), psi = U (y cos alpha - x sin alpha)` |
+| `0xCD84` | `Source of strength m (flow rate per unit depth)` | `w = (m/(2 pi)) ln z, u_r = m/(2 pi r), u_theta = 0` |
+| `0xCD85` | `Sink` | `m < 0 in source formula` |
+| `0xCD86` | `Source potential and stream function` | `phi = (m/(2 pi)) ln r, psi = (m/(2 pi)) theta` |
+| `0xCD87` | `Free vortex (circulation Gamma)` | `w = -i (Gamma/(2 pi)) ln z, u_theta = Gamma/(2 pi r), u_r = 0` |
+| `0xCD88` | `Vortex potential and stream function` | `phi = (Gamma/(2 pi)) theta, psi = -(Gamma/(2 pi)) ln r` |
+| `0xCD89` | `Doublet (strength kappa)` | `w = kappa/(2 pi z), phi = kappa cos(theta)/(2 pi r), psi = -kappa sin(theta)/(2 pi r) (source on left, sink on right)` |
+| `0xCD8A` | `Doublet limit` | `source +m at x = -eps and sink -m at x = +eps, kappa = 2 m eps as eps -> 0` |
+| `0xCD8B` | `Flow in a corner (wedge angle pi/n)` | `w = A z**n, phi = A r**n cos(n theta), psi = A r**n sin(n theta)` |
+| `0xCD8C` | `Stagnation point flow (n = 2)` | `w = (a/2) z**2: u = a x, v = -a y (Hiemenz-like inviscid)` |
+| `0xCD8D` | `Flow past a wall (n = 1)` | `uniform stream` |
+| `0xCD8E` | `Source plus uniform (Rankine half-body)` | `w = U z + (m/(2 pi)) ln z, psi = U r sin theta + (m/(2 pi)) theta` |
+| `0xCD8F` | `Half-body stagnation point` | `x_s = -m/(2 pi U)` |
+| `0xCD90` | `Half-body contour` | `r = m (pi - theta)/(2 pi U sin theta), asymptotic half-width m/(2 U)` |
+| `0xCD91` | `Half-body total width at infinity` | `h = m/U` |
+| `0xCD92` | `Rankine oval` | `uniform stream with source at (-a,0) and sink at (+a,0): stagnation points at x = +-a sqrt(1 + m/(pi U a))` |
+| `0xCD93` | `Rankine oval half-length` | `L_half = a sqrt(1 + m/(pi U a))` |
+| `0xCD94` | `Rankine oval half-thickness` | `half-width h at x = 0 solves U h = (m/pi) arctan(a/h)` |
+| `0xCD95` | `Cylinder in uniform flow` | `w = U (z + a**2/z)` |
+| `0xCD96` | `Cylinder stream function` | `psi = U (r - a**2/r) sin theta` |
+| `0xCD97` | `Cylinder potential` | `phi = U (r + a**2/r) cos theta` |
+| `0xCD98` | `Cylinder velocity components` | `u_r = U (1 - a**2/r**2) cos theta, u_theta = -U (1 + a**2/r**2) sin theta` |
+| `0xCD99` | `Cylinder surface speed` | `u_theta = -2 U sin theta at r = a` |
+| `0xCD9A` | `Cylinder stagnation points` | `theta = 0 and pi` |
+| `0xCD9B` | `Cylinder pressure coefficient` | `C_p = 1 - 4 sin**2(theta)` |
+| `0xCD9C` | `Cylinder minimum C_p` | `-3 at theta = pi/2` |
+| `0xCD9D` | `D'Alembert paradox` | `drag on cylinder in steady potential flow is zero` |
+| `0xCD9E` | `Cylinder with circulation` | `w = U (z + a**2/z) + i (Gamma/(2 pi)) ln z, Gamma > 0 clockwise` |
+| `0xCD9F` | `Surface speed with circulation` | `u_theta = -2 U sin theta - Gamma/(2 pi a)` |
+| `0xCDA0` | `Stagnation points with circulation` | `sin(theta_s) = -Gamma/(4 pi U a)` |
+| `0xCDA1` | `Stagnation point merging` | `Gamma = 4 pi U a: single stagnation point at theta = -pi/2; for Gamma > 4 pi U a it lifts off the cylinder` |
+| `0xCDA2` | `Cylinder with circulation C_p` | `C_p = 1 - (2 sin theta + Gamma/(2 pi U a))**2` |
+| `0xCDA3` | `Kutta-Joukowski lift theorem` | `L' = rho U Gamma (lift per unit span, perpendicular to U)` |
+| `0xCDA4` | `Blasius moment formula` | `M = -(rho/2) Re oint z (dw/dz)**2 dz` |
+| `0xCDA5` | `Magnus force (spinning cylinder)` | `L' = rho U Gamma with Gamma = 2 pi a**2 Omega (rigid-body vortex strength)` |
+| `0xCDA6` | `Added mass of cylinder` | `m_a = rho pi a**2 per unit length` |
+| `0xCDA7` | `Added mass of sphere` | `m_a = (1/2) rho (4/3) pi a**3` |
+| `0xCDA8` | `Added mass of flat plate (width 2 b, normal motion)` | `m_a = rho pi b**2 per unit length` |
+| `0xCDA9` | `Added mass of ellipse (semi-axes a along x, b along y)` | `motion along y: rho pi a**2; motion along x: rho pi b**2` |
+| `0xCDAA` | `Method of images (source near wall)` | `image source of equal strength mirrored in the wall` |
+| `0xCDAB` | `Method of images (vortex near wall)` | `image vortex of opposite circulation; vortex moves parallel to wall with speed Gamma/(4 pi d)` |
+| `0xCDAC` | `Point vortex pair` | `counter-rotating pair separation d translates at speed Gamma/(2 pi d)` |
+| `0xCDAD` | `Co-rotating vortex pair` | `rotation rate Omega = Gamma/(pi d**2) about midpoint` |
+| `0xCDAE` | `Kirchhoff vortex` | `N point vortices Hamiltonian H = -(1/(4 pi)) sum_(i<j) Gamma_i Gamma_j ln r_ij**2` |
+| `0xCDAF` | `Von Karman vortex street stability` | `h/l = 0.281 (spacing ratio for linear stability of staggered street)` |
+| `0xCDB0` | `Vortex street velocity` | `translation speed of street U_s = (Gamma/(2 l)) tanh(pi h/l)` |
+| `0xCDB1` | `Biot-Savart (2D)` | `u(x) = (1/(2 pi)) integral omega(x') k x (x - x')/\|x - x'\|**2 dA'` |
+| `0xCDB2` | `Biot-Savart (3D)` | `u(x) = (1/(4 pi)) integral omega(x') x (x - x')/\|x - x'\|**3 dV'` |
+| `0xCDB3` | `Velocity of straight vortex segment` | `u = (Gamma/(4 pi h))(cos theta_1 - cos theta_2) at perpendicular distance h` |
+| `0xCDB4` | `Infinite straight vortex line` | `u = Gamma/(2 pi h)` |
+| `0xCDB5` | `Vortex ring self-induced speed (thin core)` | `U = (Gamma/(4 pi R)) (ln(8 R/a) - 1/4)` |
+| `0xCDB6` | `Kinetic energy of vortex ring` | `E = (1/2) rho Gamma**2 R (ln(8 R/a) - 7/4)` |
+| `0xCDB7` | `Impulse of vortex ring` | `I = rho Gamma pi R**2` |
+
+#### 259.1.4 Sphere and 3D potential flows
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCDB8` | `Sphere in uniform flow potential` | `phi = U (r + a**3/(2 r**2)) cos theta` |
+| `0xCDB9` | `Sphere stream function` | `psi = (1/2) U r**2 sin**2 theta (1 - a**3/r**3)` |
+| `0xCDBA` | `Sphere surface speed` | `u_theta = -(3/2) U sin theta` |
+| `0xCDBB` | `Sphere pressure coefficient` | `C_p = 1 - (9/4) sin**2 theta, minimum -5/4` |
+| `0xCDBC` | `3D point source` | `phi = -m/(4 pi r), u_r = m/(4 pi r**2)` |
+| `0xCDBD` | `3D doublet` | `phi = kappa cos(theta)/(4 pi r**2) (source at -eps, sink at +eps, kappa = 2 m eps)` |
+| `0xCDBE` | `Stokes stream function point source` | `psi = -(m/(4 pi)) cos theta` |
+| `0xCDBF` | `Uniform plus source (axisymmetric half body)` | `psi = (1/2) U r**2 sin**2 theta - (m/(4 pi)) cos theta` |
+
+#### 259.1.5 Joukowski airfoils and conformal maps
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCDC0` | `Joukowski transformation` | `zeta = z + c**2/z` |
+| `0xCDC1` | `Derivative` | `d zeta/d z = 1 - c**2/z**2 (critical points z = +-c)` |
+| `0xCDC2` | `Circle of radius c centered at origin` | `maps to flat plate of chord 4 c` |
+| `0xCDC3` | `Circle through z = c with center offset` | `maps to cambered/thick airfoil with cusp trailing edge` |
+| `0xCDC4` | `Flat plate lift (potential flow, Kutta)` | `Gamma = 4 pi U c sin(alpha), L' = 4 pi rho U**2 c sin(alpha), chord 4 c` |
+| `0xCDC5` | `Flat plate lift coefficient` | `C_l = 2 pi sin(alpha)` |
+| `0xCDC6` | `Thin airfoil theory` | `C_l = 2 pi (alpha - alpha_L0), alpha_L0 zero-lift angle` |
+| `0xCDC7` | `Symmetric thin airfoil moment` | `C_m,c/4 = 0, aerodynamic center at quarter chord` |
+| `0xCDC8` | `Cambered thin airfoil zero-lift angle` | `alpha_L0 = -(1/pi) integral(0..pi) (dz/dx)(cos theta - 1) d theta` |
+| `0xCDC9` | `Joukowski airfoil lift slope` | `C_l = 2 pi (1 + 0.77 t/c) sin(alpha + beta) (t/c thickness, beta camber angle)` |
+| `0xCDCA` | `Joukowski circulation` | `Gamma = 4 pi U a sin(alpha + beta), a circle radius` |
+| `0xCDCB` | `Kutta condition` | `flow leaves trailing edge smoothly (finite velocity), fixes Gamma` |
+| `0xCDCC` | `Kutta condition for thin airfoil` | `gamma(TE) = 0` |
+| `0xCDCD` | `Prandtl-Glauert transformation` | `C_p = C_p0/sqrt(1 - M**2) for thin airfoils at M < 1` |
+| `0xCDCE` | `Karman-Tsien correction` | `C_p = C_p0/(sqrt(1 - M**2) + (M**2/(1 + sqrt(1 - M**2))) C_p0/2)` |
+| `0xCDCF` | `Conformal map to half-plane flows` | `w = z**2 maps quarter-plane flow to uniform flow` |
+| `0xCDD0` | `Schwarz-Christoffel` | `d zeta/d z = K prod (z - a_k)**(alpha_k/pi - 1) for polygon exterior angles` |
+| `0xCDD1` | `Flow around plate normal to stream` | `zeta = z + c**2/z with circle in z; edges at z = +-c has infinite speed` |
+| `0xCDD2` | `Thin airfoil Fourier solution` | `gamma(theta) = 2 U (A_0 (1 + cos theta)/sin theta + sum_n A_n sin(n theta))` |
+| `0xCDD3` | `Thin airfoil coefficients` | `A_0 = alpha - (1/pi) integral(0..pi) (dz/dx) d theta, A_n = (2/pi) integral(0..pi) (dz/dx) cos(n theta) d theta` |
+| `0xCDD4` | `Thin airfoil C_l, C_m` | `C_l = pi (2 A_0 + A_1), C_m,c/4 = (pi/4)(A_2 - A_1)` |
+| `0xCDD5` | `Lifting line theory` | `Gamma(y) from alpha_eff = alpha_geo - alpha_i, alpha_i(y) = (1/(4 pi U)) integral (dGamma/dy')/(y - y') dy'` |
+| `0xCDD6` | `Elliptic lift distribution` | `Gamma(y) = Gamma_0 sqrt(1 - (2 y/b)**2)` |
+| `0xCDD7` | `Elliptic lift downwash` | `w = Gamma_0/(2 b) constant along span` |
+| `0xCDD8` | `Lift for elliptic loading` | `L = rho U (pi/4) b Gamma_0` |
+| `0xCDD9` | `Induced drag coefficient` | `C_Di = C_L**2/(pi e AR), e = 1 for elliptic loading` |
+| `0xCDDA` | `Induced angle of attack` | `alpha_i = C_L/(pi AR) (elliptic)` |
+| `0xCDDB` | `Finite wing lift slope` | `a = a_0/(1 + a_0/(pi e AR)) with a_0 = 2 pi` |
+| `0xCDDC` | `Aspect ratio` | `AR = b**2/S` |
+| `0xCDDD` | `Wake vortex spacing (elliptic)` | `b' = (pi/4) b` |
+
+---
+
+## Part 260 — Conservation laws, Navier-Stokes in coordinates, Bernoulli variants, vorticity dynamics, exact viscous solutions
+
+### 260.1 Governing equations and exact solutions (mu dynamic viscosity, nu = mu/rho, G = -dp/dx constant pressure gradient)
+
+#### 260.1.1 Conservation laws
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCDDE` | `Continuity` | `d rho/dt + div(rho u) = 0` |
+| `0xCDDF` | `Continuity (incompressible)` | `div u = 0` |
+| `0xCDE0` | `Continuity in cylindrical coordinates` | `(1/r) d(r u_r)/d r + (1/r) d u_theta/d theta + d u_z/d z = 0 (incompressible)` |
+| `0xCDE1` | `Continuity in spherical coordinates` | `(1/r**2) d(r**2 u_r)/d r + (1/(r sin theta)) d(sin theta u_theta)/d theta + (1/(r sin theta)) d u_phi/d phi = 0` |
+| `0xCDE2` | `Cauchy momentum equation` | `rho Du/Dt = div sigma + rho f` |
+| `0xCDE3` | `Newtonian stress` | `sigma = -p I + mu (grad u + grad u^T) + lambda (div u) I, lambda = -2 mu/3 (Stokes hypothesis)` |
+| `0xCDE4` | `Navier-Stokes (compressible)` | `rho Du/Dt = -grad p + div(mu (grad u + grad u^T) - (2/3) mu (div u) I) + rho g` |
+| `0xCDE5` | `Navier-Stokes Cartesian x-component` | `rho (u_t + u u_x + v u_y + w u_z) = -p_x + mu (u_xx + u_yy + u_zz) + rho g_x` |
+| `0xCDE6` | `Navier-Stokes cylindrical r-component` | `rho (u_r,t + u_r u_r,r + (u_theta/r) u_r,theta + u_z u_r,z - u_theta**2/r) = -p_r + mu (Laplacian u_r - u_r/r**2 - (2/r**2) u_theta,theta) + rho g_r` |
+| `0xCDE7` | `Navier-Stokes cylindrical theta-component` | `rho (u_theta,t + u_r u_theta,r + (u_theta/r) u_theta,theta + u_z u_theta,z + u_r u_theta/r) = -p_theta/r + mu (Laplacian u_theta - u_theta/r**2 + (2/r**2) u_r,theta) + rho g_theta` |
+| `0xCDE8` | `Navier-Stokes cylindrical z-component` | `rho (u_z,t + u_r u_z,r + (u_theta/r) u_z,theta + u_z u_z,z) = -p_z + mu Laplacian u_z + rho g_z` |
+| `0xCDE9` | `Scalar Laplacian in cylindrical coordinates` | `Laplacian f = (1/r) d/dr (r d f/dr) + (1/r**2) d**2 f/d theta**2 + d**2 f/d z**2` |
+| `0xCDEA` | `Strain rates in cylindrical coordinates` | `e_rr = d u_r/d r, e_theta theta = (1/r) d u_theta/d theta + u_r/r, e_zz = d u_z/d z, e_r theta = (1/2)(r d(u_theta/r)/d r + (1/r) d u_r/d theta)` |
+| `0xCDEB` | `Vector identity form of NS` | `rho (du/dt + grad(\|u\|**2/2) - u x omega) = -grad p - mu curl omega + rho g (incompressible)` |
+| `0xCDEC` | `Viscous dissipation function` | `Phi = 2 mu S_ij S_ij - (2/3) mu (div u)**2` |
+| `0xCDED` | `Incompressible dissipation` | `Phi = 2 mu S_ij S_ij = mu (omega**2) in periodic or no-slip domain on average` |
+| `0xCDEE` | `Energy equation (temperature)` | `rho c_p DT/Dt = div(k grad T) + beta T Dp/Dt + Phi` |
+| `0xCDEF` | `Total energy equation` | `d(rho e_t)/dt + div((rho e_t + p) u) = div(k grad T) + div(tau . u) + rho f . u` |
+| `0xCDF0` | `Kinetic energy balance (closed system, no body force)` | `d/dt integral (rho u**2/2) dV = -integral Phi dV + integral p div u dV` |
+| `0xCDF1` | `Enstrophy-energy relation` | `dE/dt = -2 nu Z, Z = (1/2) integral omega**2 dV (incompressible, no-slip or periodic, no forcing)` |
+| `0xCDF2` | `Mechanical energy equation` | `rho D(u**2/2)/Dt = -u . grad p + u . div tau + rho g . u` |
+| `0xCDF3` | `Enthalpy equation` | `rho Dh/Dt = Dp/Dt + Phi + div(k grad T)` |
+| `0xCDF4` | `Boundary condition no-slip` | `u = u_wall at solid boundary` |
+| `0xCDF5` | `Boundary condition free surface` | `tangential stress zero, normal stress balances pressure and surface tension` |
+| `0xCDF6` | `Interface stress balance` | `[sigma . n] = sigma_t kappa n - grad_s sigma_t (Marangoni term, sign follows normal convention)` |
+| `0xCDF7` | `Vorticity equation (3D incompressible)` | `D omega/Dt = (omega . grad) u + nu Laplacian omega` |
+| `0xCDF8` | `Vorticity equation (compressible)` | `D omega/Dt = (omega . grad) u - omega div u + (grad rho x grad p)/rho**2 + curl(f)` |
+| `0xCDF9` | `Vortex stretching term` | `omega . S: stretching along principal strain direction amplifies vorticity` |
+| `0xCDFA` | `Vorticity-stream function formulation` | `omega_t + u omega_x + v omega_y = nu Laplacian omega, Laplacian psi = -omega` |
+| `0xCDFB` | `Helmholtz first theorem` | `vorticity flux through vortex tube is constant along the tube` |
+| `0xCDFC` | `Helmholtz second theorem` | `vortex lines move with the fluid (inviscid, barotropic)` |
+| `0xCDFD` | `Helmholtz third theorem` | `vortex tube strength is constant in time` |
+| `0xCDFE` | `Lagrange theorem` | `irrotational flow stays irrotational (inviscid barotropic)` |
+| `0xCDFF` | `Crocco's theorem (steady)` | `u x omega = grad h_0 - T grad s` |
+| `0xCE00` | `Beltrami flow` | `omega parallel to u, u x omega = 0` |
+| `0xCE01` | `Bernoulli (steady, along streamline)` | `p + rho \|u\|**2/2 + rho g z = constant` |
+| `0xCE02` | `Bernoulli (irrotational unsteady)` | `rho d phi/dt + p + rho \|u\|**2/2 + rho g z = f(t) everywhere` |
+| `0xCE03` | `Bernoulli (compressible, isentropic)` | `\|u\|**2/2 + (gamma/(gamma - 1)) p/rho + g z = constant` |
+| `0xCE04` | `Bernoulli (enthalpy form)` | `h + \|u\|**2/2 + g z = constant along streamline for steady adiabatic inviscid flow` |
+| `0xCE05` | `Bernoulli head form` | `p/(rho g) + u**2/(2 g) + z = H` |
+| `0xCE06` | `Bernoulli in rotating frame` | `p + rho (\|u_rel\|**2 - omega**2 r**2)/2 + rho g z = constant along relative streamline` |
+| `0xCE07` | `Stagnation pressure incompressible` | `p_0 = p + rho u**2/2` |
+| `0xCE08` | `Pitot tube` | `u = sqrt(2 (p_0 - p)/rho)` |
+| `0xCE09` | `Venturi meter` | `Q = C_d A_2 sqrt(2 Delta p/(rho (1 - (A_2/A_1)**2)))` |
+| `0xCE0A` | `Orifice discharge` | `Q = C_d A sqrt(2 Delta p/rho), C_d ~ 0.61 (sharp-edged)` |
+| `0xCE0B` | `Vena contracta` | `A_c/A = C_c = pi/(pi + 2) = 0.611 (Borda mouthpiece 0.5)` |
+| `0xCE0C` | `Momentum theorem (control volume)` | `sum F = d/dt integral rho u dV + integral rho u (u . n) dA` |
+| `0xCE0D` | `Jet on stationary flat plate (normal)` | `F = rho A V**2` |
+| `0xCE0E` | `Jet on moving vane` | `F = rho A (V - u)**2 (single vane)` |
+| `0xCE0F` | `Sudden expansion head loss` | `h_L = (V_1 - V_2)**2/(2 g) (Borda-Carnot)` |
+| `0xCE10` | `Darcy-Weisbach` | `h_f = f (L/D) V**2/(2 g)` |
+| `0xCE11` | `Minor loss` | `h_L = K V**2/(2 g)` |
+| `0xCE12` | `Hydraulic jump (conjugate depths)` | `h_2/h_1 = (1/2)(sqrt(1 + 8 Fr_1**2) - 1)` |
+| `0xCE13` | `Hydraulic jump energy loss` | `Delta E = (h_2 - h_1)**3/(4 h_1 h_2)` |
+| `0xCE14` | `Manning formula` | `V = (1/n) R_h**(2/3) S**(1/2)` |
+| `0xCE15` | `Chezy formula` | `V = C sqrt(R_h S)` |
+| `0xCE16` | `Broad-crested weir` | `Q = (2/3) C_d b sqrt(2 g) H**(3/2)` |
+| `0xCE17` | `Critical depth rectangular channel` | `y_c = (q**2/g)**(1/3), q flow per unit width` |
+| `0xCE18` | `Froude number open channel` | `Fr = V/sqrt(g y)` |
+| `0xCE19` | `Specific energy` | `E = y + V**2/(2 g), minimum at critical depth E_c = 3 y_c/2` |
+
+#### 260.1.2 Exact viscous solutions
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCE1A` | `Plane Couette flow` | `u = U y/h, wall shear tau = mu U/h` |
+| `0xCE1B` | `Couette with pressure gradient` | `u = U y/h + (G/(2 mu)) y (h - y)` |
+| `0xCE1C` | `Couette heating (isothermal walls)` | `T = T_0 + (mu U**2/(2 k)) (y/h)(1 - y/h)` |
+| `0xCE1D` | `Plane Poiseuille (channel height h)` | `u = (G/(2 mu)) y (h - y)` |
+| `0xCE1E` | `Channel flow rate per width` | `Q = G h**3/(12 mu)` |
+| `0xCE1F` | `Channel maximum velocity` | `u_max = G h**2/(8 mu) = (3/2) u_mean` |
+| `0xCE20` | `Channel wall shear` | `tau_w = G h/2` |
+| `0xCE21` | `Hagen-Poiseuille pipe` | `u = (G/(4 mu)) (R**2 - r**2)` |
+| `0xCE22` | `Pipe flow rate` | `Q = pi R**4 G/(8 mu) = pi R**4 Delta p/(8 mu L)` |
+| `0xCE23` | `Pipe mean and maximum velocity` | `u_max = G R**2/(4 mu) = 2 u_mean` |
+| `0xCE24` | `Pipe wall shear` | `tau_w = G R/2 = 4 mu u_mean/R` |
+| `0xCE25` | `Pipe friction factor (laminar)` | `f_D = 64/Re` |
+| `0xCE26` | `Pipe Fanning friction (laminar)` | `f_F = 16/Re` |
+| `0xCE27` | `Entrance length (laminar pipe)` | `L_e/D ~ 0.06 Re` |
+| `0xCE28` | `Entrance length (turbulent pipe)` | `L_e/D ~ 4.4 Re**(1/6)` |
+| `0xCE29` | `Poiseuille in annulus (radii R_1 < R_2)` | `u = (G/(4 mu)) (R_2**2 - r**2 + (R_2**2 - R_1**2) ln(r/R_2)/ln(R_2/R_1))` |
+| `0xCE2A` | `Annulus flow rate` | `Q = (pi G/(8 mu)) (R_2**4 - R_1**4 - (R_2**2 - R_1**2)**2/ln(R_2/R_1))` |
+| `0xCE2B` | `Elliptic pipe (semi-axes a, b)` | `u = (G/(2 mu)) (a**2 b**2/(a**2 + b**2)) (1 - x**2/a**2 - y**2/b**2)` |
+| `0xCE2C` | `Elliptic pipe flow rate` | `Q = pi G a**3 b**3/(4 mu (a**2 + b**2))` |
+| `0xCE2D` | `Square duct hydraulic constant` | `f Re = 56.9 (Darcy, square cross-section)` |
+| `0xCE2E` | `Parallel plates f Re` | `f Re = 96 (Darcy, hydraulic diameter 2 h)` |
+| `0xCE2F` | `Taylor-Couette torque per length` | `T = 4 pi mu (Omega_1 - Omega_2) R_1**2 R_2**2/(R_2**2 - R_1**2)` |
+| `0xCE30` | `Taylor instability (narrow gap, outer cylinder at rest)` | `onset when (Omega_1 R_1 d/nu) sqrt(d/R_1) = 41.2 (Taylor 1923, d gap width)` |
+| `0xCE31` | `Stokes first problem (Rayleigh)` | `u = U erfc(y/(2 sqrt(nu t))) for impulsively started plate` |
+| `0xCE32` | `Diffusion thickness` | `delta ~ 3.64 sqrt(nu t) for u/U = 0.01 (erfc(1.82) = 0.01)` |
+| `0xCE33` | `Womersley flow` | `u = Re[ (G/(i rho omega)) (1 - J_0(i**(3/2) alpha r/R)/J_0(i**(3/2) alpha)) e**(i omega t) ], alpha = R sqrt(omega/nu)` |
+| `0xCE34` | `Oscillating pressure-driven channel` | `Stokes layer thickness sqrt(2 nu/omega)` |
+| `0xCE35` | `Hiemenz stagnation point flow` | `psi = sqrt(a nu) x f(eta), eta = y sqrt(a/nu), f''' + f f'' - f'**2 + 1 = 0, f(0) = f'(0) = 0, f'(inf) = 1` |
+| `0xCE36` | `Hiemenz wall shear parameter` | `f''(0) = 1.2326` |
+| `0xCE37` | `Hiemenz displacement thickness` | `delta* = 0.6479 sqrt(nu/a)` |
+| `0xCE38` | `Homann axisymmetric stagnation` | `f''(0) = 1.3120 for axisymmetric stagnation flow` |
+| `0xCE39` | `Von Karman swirling flow (rotating disk)` | `u = r Omega F(zeta), v = r Omega G(zeta), w = sqrt(nu Omega) H(zeta), zeta = z sqrt(Omega/nu)` |
+| `0xCE3A` | `Von Karman disk constants` | `F'(0) = 0.5102, G'(0) = -0.6159, H(inf) = -0.884` |
+| `0xCE3B` | `Rotating disk torque (laminar, one side)` | `M = 0.3080 pi rho nu**(1/2) Omega**(3/2) R**4, C_M = M/((1/2) rho Omega**2 R**5) = 1.935/sqrt(Re_R), Re_R = Omega R**2/nu (3.87/sqrt(Re_R) for both sides)` |
+| `0xCE3C` | `Disk boundary layer thickness` | `delta ~ 5.5 sqrt(nu/Omega)` |
+| `0xCE3D` | `Jeffery-Hamel flow` | `u_r = f(theta)/r with f'' + 4 f + 2 Re_JH f**2 = 0, wedge half-angle alpha` |
+| `0xCE3E` | `Lamb-Oseen vortex` | `u_theta = (Gamma/(2 pi r)) (1 - exp(-r**2/(4 nu t)))` |
+| `0xCE3F` | `Lamb-Oseen vorticity` | `omega = (Gamma/(4 pi nu t)) exp(-r**2/(4 nu t))` |
+| `0xCE40` | `Lamb-Oseen core radius` | `maximum speed at r = 2.2418 sqrt(nu t)` |
+| `0xCE41` | `Burgers vortex core radius` | `r_c = sqrt(4 nu/a)` |
+| `0xCE42` | `Taylor-Green vortex (2D)` | `u = sin x cos y e**(-2 nu t), v = -cos x sin y e**(-2 nu t), p = (rho/4)(cos 2x + cos 2y) e**(-4 nu t)` |
+| `0xCE43` | `Taylor-Green decay rate` | `energy E = E_0 e**(-4 nu t)` |
+| `0xCE44` | `3D Taylor-Green initial condition` | `u = sin x cos y cos z, v = -cos x sin y cos z, w = 0` |
+| `0xCE45` | `Kolmogorov flow` | `u = U sin(k y), maintained by body force f = nu k**2 U sin(k y)` |
+| `0xCE46` | `Ekman layer` | `u = U (1 - e**(-z/delta) cos(z/delta)), v = U e**(-z/delta) sin(z/delta), delta = sqrt(2 nu/f_c)` |
+| `0xCE47` | `Ekman transport` | `M = tau/(rho f_c) perpendicular to wind stress` |
+| `0xCE48` | `Stokes flow around sphere` | `psi = (U/2) sin**2 theta (r**2 - 3 a r/2 + a**3/(2 r))` |
+| `0xCE49` | `Stokes drag on sphere` | `F = 6 pi mu a U` |
+| `0xCE4A` | `Stokes drag coefficient` | `C_D = 24/Re (Re = 2 a U/nu, based on frontal area)` |
+| `0xCE4B` | `Proudman-Pearson` | `C_D = (24/Re)(1 + (3/16) Re + (9/160) Re**2 ln Re + ...)` |
+| `0xCE4C` | `Stokes settling velocity` | `v_t = 2 (rho_s - rho_f) g a**2/(9 mu)` |
+| `0xCE4D` | `Hadamard-Rybczynski drag on drop` | `F = 2 pi mu a U (2 mu + 3 mu_i)/(mu + mu_i)` |
+| `0xCE4E` | `Rybczynski limit (bubble)` | `mu_i -> 0: F = 4 pi mu a U` |
+| `0xCE4F` | `Stokes drag on disk (broadside)` | `F = 16 mu a U` |
+| `0xCE50` | `Stokes drag on disk (edge-on)` | `F = (32/3) mu a U` |
+| `0xCE51` | `Stokes paradox` | `no steady Stokes solution for flow past cylinder at infinity` |
+| `0xCE52` | `Lamb cylinder drag (low Re)` | `F per length = 4 pi mu U/(1/2 - gamma_E + ln(8/Re_d)), Re_d = U d/nu` |
+| `0xCE53` | `Stokes flow stream function equation` | `nabla**4 psi = 0 (2D creeping flow)` |
+| `0xCE54` | `Lorentz reciprocal theorem` | `integral u_a . sigma_b . n dS = integral u_b . sigma_a . n dS` |
+| `0xCE55` | `Stokeslet` | `u_i = (F_j/(8 pi mu)) (delta_ij/r + x_i x_j/r**3)` |
+| `0xCE56` | `Faxen law` | `F = 6 pi mu a (u_inf + (a**2/6) Laplacian u_inf - U)` |
+| `0xCE57` | `Brinkman equation` | `mu Laplacian u - mu u/K = grad p` |
+| `0xCE58` | `Hele-Shaw flow` | `u = -(h**2/(12 mu)) grad p (gap h)` |
+
+#### 260.1.3 Lubrication
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCE59` | `Reynolds lubrication equation` | `d/dx (h**3 p_x/(12 mu)) + d/dz (h**3 p_z/(12 mu)) = (U/2) d h/d x + d h/d t` |
+| `0xCE5A` | `1D steady slider` | `d/dx (h**3 dp/dx) = 6 mu U dh/dx` |
+| `0xCE5B` | `Slider bearing pressure` | `p = 6 mu U integral (1/h**2 - h*/h**3) dx, h* = h at maximum pressure` |
+| `0xCE5C` | `Squeeze film (disk radius R, approach speed V)` | `p = 3 mu V (R**2 - r**2)/h**3, F = 3 pi mu R**4 V/(2 h**3)` |
+| `0xCE5D` | `Squeeze film (strip of width 2 b, approach speed V)` | `p = 6 mu V (b**2 - x**2)/h**3, F per unit length = 8 mu V b**3/h**3` |
+| `0xCE5E` | `Journal bearing Sommerfeld number` | `S = (mu N/P)(R/c)**2` |
+| `0xCE5F` | `Half-Sommerfeld boundary` | `p = 0 in diverging region of film` |
+| `0xCE60` | `Lubrication approximation validity` | `(h/L) << 1 and Re_h = U h**2/(nu L) << 1` |
+
+---
+
+## Part 261 — Dimensionless numbers, boundary layers, turbulent wall flow, pipe friction, drag coefficients
+
+### 261.1 Dimensionless groups and wall-bounded flow (U velocity scale, L length scale, thresholds are typical engineering values)
+
+#### 261.1.1 Dimensionless numbers
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCE61` | `Reynolds number` | `Re = rho U L/mu = U L/nu (inertia/viscous)` |
+| `0xCE62` | `Reynolds thresholds (pipe)` | `laminar for Re_D < 2300, transitional 2300 to 4000, turbulent above (typical)` |
+| `0xCE63` | `Reynolds threshold (flat plate)` | `transition near Re_x ~ 5e5 (3e5 to 3e6 depending on disturbances)` |
+| `0xCE64` | `Reynolds shedding threshold (cylinder)` | `steady wake for Re < 47, periodic von Karman shedding above Re ~ 47` |
+| `0xCE65` | `Reynolds drag crisis (cylinder, sphere)` | `C_D drops sharply near Re ~ 2e5 to 5e5` |
+| `0xCE66` | `Mach number` | `Ma = U/a, a speed of sound` |
+| `0xCE67` | `Mach regimes` | `incompressible Ma < 0.3, subsonic < 0.8, transonic 0.8 to 1.2, supersonic 1.2 to 5, hypersonic > 5` |
+| `0xCE68` | `Density change at Mach` | `d rho/rho ~ Ma**2/2 (isentropic, small Ma)` |
+| `0xCE69` | `Froude number` | `Fr = U/sqrt(g L), subcritical Fr < 1, supercritical Fr > 1` |
+| `0xCE6A` | `Densimetric Froude number` | `Fr' = U/sqrt(g' L), g' = g Delta rho/rho` |
+| `0xCE6B` | `Weber number` | `We = rho U**2 L/sigma` |
+| `0xCE6C` | `Weber critical for drop breakup` | `We_c ~ 12` |
+| `0xCE6D` | `Strouhal number` | `St = f L/U, ~ 0.2 for cylinder at 300 < Re < 2e5 (St ~ 0.198 (1 - 19.7/Re) for 250 < Re < 2e5)` |
+| `0xCE6E` | `Prandtl values` | `air 0.71, water 7.0 (20 C), mercury 0.025, glycerin ~ 7e3, engine oil ~ 1e3 to 1e4` |
+| `0xCE6F` | `Rayleigh critical (rigid-rigid)` | `Ra_c = 1707.76` |
+| `0xCE70` | `Rayleigh critical (rigid-free)` | `Ra_c = 1100.65` |
+| `0xCE71` | `Rayleigh critical (free-free)` | `Ra_c = 27 pi**4/4 = 657.51` |
+| `0xCE72` | `Richardson number` | `Ri = g (d rho/dz)/(rho (d U/dz)**2) = N**2/(dU/dz)**2` |
+| `0xCE73` | `Miles-Howard criterion` | `stratified shear flow stable if Ri > 1/4 everywhere` |
+| `0xCE74` | `Ekman number` | `Ek = nu/(f L**2)` |
+| `0xCE75` | `Taylor number (rotating)` | `Ta = 4 Omega**2 L**4/nu**2` |
+| `0xCE76` | `Knudsen number` | `Kn = lambda/L (mean free path/length)` |
+| `0xCE77` | `Knudsen regimes` | `continuum Kn < 0.01, slip 0.01 to 0.1, transition 0.1 to 10, free molecular > 10` |
+| `0xCE78` | `Kn Mach Reynolds relation` | `Kn = sqrt(pi gamma/2) Ma/Re` |
+| `0xCE79` | `Bond number (Eotvos)` | `Bo = rho g L**2/sigma = (L/l_c)**2` |
+| `0xCE7A` | `Capillary number` | `Ca = mu U/sigma` |
+| `0xCE7B` | `Womersley number` | `Wo = R sqrt(omega/nu); quasi-steady Wo < 1, inertia-dominated Wo > 10` |
+| `0xCE7C` | `Dean number` | `De = Re sqrt(D/(2 R_c))` |
+| `0xCE7D` | `Euler number` | `Eu = Delta p/(rho U**2)` |
+| `0xCE7E` | `Cavitation number` | `sigma_c = (p - p_v)/((1/2) rho U**2), cavitation inception around sigma_c ~ 1 for blunt bodies` |
+| `0xCE7F` | `Sherwood number` | `Sh = k_m L/D` |
+| `0xCE80` | `Eckert number` | `Ec = U**2/(c_p Delta T)` |
+| `0xCE81` | `Brinkman number` | `Br = mu U**2/(k Delta T) = Ec Pr` |
+| `0xCE82` | `Stokes number (particle)` | `Stk = tau_p U/L, tau_p = rho_p d**2/(18 mu)` |
+| `0xCE83` | `Atwood number` | `A = (rho_2 - rho_1)/(rho_2 + rho_1)` |
+| `0xCE84` | `Marangoni number` | `Ma_s = (d sigma/d T) Delta T L/(mu alpha)` |
+| `0xCE85` | `Hartmann number` | `Ha = B L sqrt(sigma_e/mu)` |
+| `0xCE86` | `Weissenberg number` | `Wi = lambda_relax gamma-dot` |
+| `0xCE87` | `Deborah number` | `De_b = lambda_relax/t_obs` |
+| `0xCE88` | `Archimedes number` | `Ar = g L**3 rho_f (rho_s - rho_f)/mu**2` |
+| `0xCE89` | `Galilei number` | `Ga = g L**3/nu**2` |
+| `0xCE8A` | `Colburn j factor` | `j_H = St_h Pr**(2/3)` |
+| `0xCE8B` | `Turbulent Prandtl number` | `Pr_t ~ 0.85 to 0.9` |
+| `0xCE8C` | `Pi theorem` | `n variables with k fundamental dimensions give n - k independent dimensionless groups` |
+| `0xCE8D` | `Nusselt laminar pipe (constant wall temperature)` | `Nu_D = 3.66 (fully developed)` |
+| `0xCE8E` | `Nusselt laminar pipe (constant heat flux)` | `Nu_D = 4.364 (fully developed)` |
+| `0xCE8F` | `Gnielinski` | `Nu = (f/8)(Re - 1000) Pr/(1 + 12.7 sqrt(f/8)(Pr**(2/3) - 1))` |
+| `0xCE90` | `Flat plate turbulent Nusselt` | `Nu_x = 0.0296 Re_x**(4/5) Pr**(1/3)` |
+| `0xCE91` | `Churchill-Chu vertical plate` | `Nu = (0.825 + 0.387 Ra**(1/6)/(1 + (0.492/Pr)**(9/16))**(8/27))**2` |
+| `0xCE92` | `Cylinder crossflow (Churchill-Bernstein)` | `Nu = 0.3 + 0.62 Re**(1/2) Pr**(1/3)/(1 + (0.4/Pr)**(2/3))**(1/4) (1 + (Re/282000)**(5/8))**(4/5)` |
+
+#### 261.1.2 Laminar boundary layer (flat plate)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCE93` | `Blasius equation` | `f''' + (1/2) f f'' = 0, f(0) = f'(0) = 0, f'(inf) = 1, eta = y sqrt(U/(nu x))` |
+| `0xCE94` | `Blasius similarity variable form` | `psi = sqrt(nu U x) f(eta), u = U f'(eta)` |
+| `0xCE95` | `Blasius wall curvature` | `f''(0) = 0.33206` |
+| `0xCE96` | `Blasius far-field constant` | `f(eta) -> eta - 1.7208 as eta -> inf` |
+| `0xCE97` | `Blasius boundary layer thickness` | `delta_99 = 4.91 x/sqrt(Re_x) (eta_99 = 4.91)` |
+| `0xCE98` | `Blasius displacement thickness` | `delta* = 1.7208 x/sqrt(Re_x)` |
+| `0xCE99` | `Blasius momentum thickness` | `theta = 0.6641 x/sqrt(Re_x)` |
+| `0xCE9A` | `Blasius shape factor` | `H = delta*/theta = 2.591` |
+| `0xCE9B` | `Blasius local skin friction` | `C_f = 0.6641/sqrt(Re_x)` |
+| `0xCE9C` | `Blasius wall shear` | `tau_w = 0.332 sqrt(rho mu U**3/x)` |
+| `0xCE9D` | `Blasius total drag (one side)` | `C_D = 1.3282/sqrt(Re_L)` |
+| `0xCE9E` | `Blasius vertical velocity at edge` | `v/U = 0.8604/sqrt(Re_x)` |
+| `0xCE9F` | `Displacement thickness definition` | `delta* = integral(0..inf) (1 - u/U) dy` |
+| `0xCEA0` | `Momentum thickness definition` | `theta = integral(0..inf) (u/U)(1 - u/U) dy` |
+| `0xCEA1` | `Energy thickness definition` | `delta_3 = integral(0..inf) (u/U)(1 - (u/U)**2) dy` |
+| `0xCEA2` | `Shape factor` | `H = delta*/theta (Blasius 2.59, turbulent 1.3 to 1.4, separation H ~ 3.5 laminar)` |
+| `0xCEA3` | `Momentum integral flat plate` | `tau_w = rho U**2 d theta/dx` |
+| `0xCEA4` | `Polhausen quartic profile` | `u/U = 2 eta - 2 eta**3 + eta**4 (zero pressure gradient), eta = y/delta` |
+| `0xCEA5` | `Cubic profile estimate` | `u/U = (3/2) eta - (1/2) eta**3 gives delta = 4.64 x/sqrt(Re_x)` |
+| `0xCEA6` | `Sine profile estimate` | `u/U = sin(pi eta/2) gives delta = 4.79 x/sqrt(Re_x)` |
+| `0xCEA7` | `Thwaites parameter` | `lambda = (theta**2/nu) dU/dx, separation at lambda = -0.082` |
+| `0xCEA8` | `Falkner-Skan equation` | `f''' + f f'' + beta (1 - f'**2) = 0, U_e = C x**m, beta = 2 m/(m + 1)` |
+| `0xCEA9` | `Falkner-Skan Blasius case` | `beta = 0 gives f''' + f f'' = 0 with f''(0) = 0.4696` |
+| `0xCEAA` | `Falkner-Skan stagnation` | `beta = 1 (m = 1): f''(0) = 1.2326` |
+| `0xCEAB` | `Falkner-Skan wedge angle` | `beta pi = wedge angle (total flow turning)` |
+| `0xCEAC` | `Boundary layer on rotating disk` | `delta ~ 5.5 sqrt(nu/Omega)` |
+| `0xCEAD` | `Boundary layer suction` | `asymptotic suction profile u = U (1 - exp(-v_0 y/nu)), delta* = nu/v_0` |
+| `0xCEAE` | `Plane jet (Bickley)` | `u = u_m sech**2(eta), centerline u_m proportional to x**(-1/3)` |
+| `0xCEAF` | `Round jet centerline velocity` | `u_c/u_0 = 6.3 d/x (turbulent, x/d > 10)` |
+| `0xCEB0` | `Turbulent round jet spreading` | `half-width b_(1/2) = 0.094 x` |
+| `0xCEB1` | `Plane turbulent jet spreading` | `b_(1/2) ~ 0.11 x` |
+| `0xCEB2` | `Laminar-turbulent transition (Tollmien-Schlichting)` | `linear instability begins at Re_delta* = 520 (Blasius)` |
+| `0xCEB3` | `e**N method` | `transition when amplification factor N ~ 9 (low-disturbance)` |
+| `0xCEB4` | `Transition roughness criterion` | `Re_k = u_k k/nu ~ 600 critical roughness` |
+
+#### 261.1.3 Turbulent wall layer
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCEB5` | `Friction velocity` | `u_tau = sqrt(tau_w/rho)` |
+| `0xCEB6` | `Wall units` | `y+ = y u_tau/nu, u+ = u/u_tau` |
+| `0xCEB7` | `Log-law` | `u+ = (1/kappa) ln(y+) + B, kappa = 0.41, B = 5.0 to 5.2, for y+ > 30 and y/delta < 0.2` |
+| `0xCEB8` | `Buffer layer` | `5 < y+ < 30` |
+| `0xCEB9` | `Spalding law of the wall` | `y+ = u+ + e**(-kappa B)(e**(kappa u+) - 1 - kappa u+ - (kappa u+)**2/2 - (kappa u+)**3/6)` |
+| `0xCEBA` | `Von Karman constant` | `kappa = 0.41 (0.38 to 0.42)` |
+| `0xCEBB` | `Law of the wake (Coles)` | `u+ = (1/kappa) ln y+ + B + (2 Pi/kappa) sin**2(pi y/(2 delta))` |
+| `0xCEBC` | `Velocity defect law` | `(U - u)/u_tau = -(1/kappa) ln(y/delta) + const` |
+| `0xCEBD` | `Power law profile` | `u/U = (y/delta)**(1/n), n = 7 typical for Re ~ 1e5` |
+| `0xCEBE` | `Turbulent boundary layer thickness (1/7 power law)` | `delta = 0.37 x Re_x**(-1/5)` |
+| `0xCEBF` | `Turbulent skin friction` | `C_f = 0.0592 Re_x**(-1/5) (5e5 < Re_x < 1e7)` |
+| `0xCEC0` | `Turbulent plate drag` | `C_D = 0.074 Re_L**(-1/5)` |
+| `0xCEC1` | `Prandtl-Schlichting` | `C_D = 0.455/(log10 Re_L)**2.58 (turbulent from leading edge)` |
+| `0xCEC2` | `Schultz-Grunow` | `C_f = 0.370 (log10 Re_x)**(-2.584)` |
+| `0xCEC3` | `Mixed laminar-turbulent plate drag` | `C_D = 0.074 Re_L**(-1/5) - 1742/Re_L for transition at Re_x = 5e5` |
+| `0xCEC4` | `Clauser plot` | `C_f found by matching measured u to log law with kappa = 0.41` |
+| `0xCEC5` | `Mixing length` | `l_m = kappa y near wall, nu_t = l_m**2 \|du/dy\|` |
+| `0xCEC6` | `Eddy viscosity` | `-overline(u'v') = nu_t du/dy` |
+| `0xCEC7` | `Prandtl mixing length near wall` | `tau_t = rho kappa**2 y**2 (du/dy)**2` |
+| `0xCEC8` | `Van Driest damping` | `l_m = kappa y (1 - exp(-y+/26))` |
+| `0xCEC9` | `Reynolds shear stress in log layer` | `-overline(u'v') = u_tau**2` |
+| `0xCECA` | `Total shear stress in channel` | `tau = rho nu du/dy - rho overline(u'v') = tau_w (1 - y/h)` |
+| `0xCECB` | `Channel friction` | `C_f = 0.073 Re_b**(-1/4) (Dean, Re_b = 2 h U_b/nu)` |
+| `0xCECC` | `Turbulent channel centerline relation` | `U_c/U_b = 1.28 Re_b**(-0.0116) (Dean)` |
+
+#### 261.1.4 Pipe flow friction
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCECD` | `Darcy-Weisbach pressure drop` | `Delta p = f (L/D) rho V**2/2` |
+| `0xCECE` | `Laminar friction factor` | `f = 64/Re` |
+| `0xCECF` | `Blasius pipe formula` | `f = 0.3164 Re**(-1/4) (4e3 < Re < 1e5)` |
+| `0xCED0` | `Prandtl smooth pipe law` | `1/sqrt(f) = 2 log10(Re sqrt(f)) - 0.8` |
+| `0xCED1` | `Colebrook-White` | `1/sqrt(f) = -2 log10(epsilon/(3.7 D) + 2.51/(Re sqrt(f)))` |
+| `0xCED2` | `Von Karman rough pipe` | `1/sqrt(f) = -2 log10(epsilon/(3.7 D)) (fully rough)` |
+| `0xCED3` | `Haaland` | `1/sqrt(f) = -1.8 log10((epsilon/(3.7 D))**1.11 + 6.9/Re)` |
+| `0xCED4` | `Swamee-Jain` | `f = 0.25/(log10(epsilon/(3.7 D) + 5.74/Re**0.9))**2` |
+| `0xCED5` | `Churchill friction` | `f = 8 ((8/Re)**12 + 1/(A + B)**(3/2))**(1/12), A = (2.457 ln(1/((7/Re)**0.9 + 0.27 epsilon/D)))**16, B = (37530/Re)**16` |
+| `0xCED6` | `Hydraulically smooth criterion` | `epsilon u_tau/nu < 5` |
+| `0xCED7` | `Fully rough criterion` | `epsilon u_tau/nu > 70` |
+| `0xCED8` | `Relative roughness values` | `steel commercial 0.045 mm, drawn tubing 0.0015 mm, galvanized iron 0.15 mm, cast iron 0.26 mm, concrete 0.3 to 3 mm` |
+| `0xCED9` | `Power-law (1/7) turbulent pipe velocity` | `u/u_max = (1 - r/R)**(1/7), u_mean/u_max = 49/60 = 0.817` |
+| `0xCEDA` | `Friction factor sensitivity` | `d f/d Re = -f/Re (laminar, f = 64/Re), d f/d Re = -0.25 f/Re (Blasius smooth pipe)` |
+| `0xCEDB` | `Non-circular duct laminar` | `f Re depends on shape: circle 64, square 56.9, parallel plates 96` |
+| `0xCEDC` | `Pipe flow Reynolds` | `Re = 4 Q/(pi D nu)` |
+| `0xCEDD` | `Pipe network head loss` | `h_f = R Q**n with n = 2 (Darcy), 1.852 (Hazen-Williams)` |
+| `0xCEDE` | `Hazen-Williams` | `h_f = 10.67 L Q**1.852/(C**1.852 D**4.8704) (SI)` |
+| `0xCEDF` | `Tank draining time` | `t = (A_t/(C_d a)) sqrt(2/g) (sqrt(h_1) - sqrt(h_2))` |
+
+#### 261.1.5 Drag and lift coefficients
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCEE0` | `Drag force` | `F_D = (1/2) rho U**2 C_D A` |
+| `0xCEE1` | `Lift force` | `F_L = (1/2) rho U**2 C_L A` |
+| `0xCEE2` | `Drag power` | `P = F_D U = (1/2) rho C_D A U**3` |
+| `0xCEE3` | `Terminal velocity` | `v_t = sqrt(2 m g/(rho C_D A)) (with buoyancy: m -> m - rho V)` |
+| `0xCEE4` | `Sphere Stokes regime` | `C_D = 24/Re, Re < 1` |
+| `0xCEE5` | `Sphere Schiller-Naumann` | `C_D = (24/Re)(1 + 0.15 Re**0.687) for Re < 800` |
+| `0xCEE6` | `Sphere intermediate` | `C_D ~ 0.44 for 1e3 < Re < 2e5` |
+| `0xCEE7` | `Sphere drag crisis` | `C_D drops to ~ 0.1 to 0.2 for Re > 3e5` |
+| `0xCEE8` | `Sphere Clift-Gauvin` | `C_D = 24/Re (1 + 0.15 Re**0.687) + 0.42/(1 + 42500 Re**-1.16)` |
+| `0xCEE9` | `Cylinder subcritical` | `C_D ~ 1.0 to 1.2 for 1e3 < Re < 2e5` |
+| `0xCEEA` | `Cylinder supercritical` | `C_D ~ 0.3 for Re > 5e5` |
+| `0xCEEB` | `Cylinder lift oscillation` | `f_lift = St U/D at shedding frequency; drag oscillates at 2 f` |
+| `0xCEEC` | `Flat plate normal to flow` | `C_D = 1.17 (square plate or disk), 1.98 (infinite 2D plate)` |
+| `0xCEED` | `Cube (face on)` | `C_D ~ 1.05` |
+| `0xCEEE` | `Cone (60 degree apex)` | `C_D ~ 0.5` |
+| `0xCEEF` | `Hemisphere (open face toward flow)` | `C_D ~ 1.42` |
+| `0xCEF0` | `Hemisphere (round side toward flow)` | `C_D ~ 0.38` |
+| `0xCEF1` | `Streamlined body (strut, 2D)` | `C_D ~ 0.04 (based on frontal area)` |
+| `0xCEF2` | `Automobile` | `C_D ~ 0.25 to 0.35` |
+| `0xCEF3` | `Airfoil minimum drag` | `C_d ~ 0.006 for NACA 0012 at Re = 6e6` |
+| `0xCEF4` | `Wing drag polar` | `C_D = C_D0 + C_L**2/(pi e AR)` |
+| `0xCEF5` | `Maximum lift-to-drag` | `(L/D)_max = 1/(2 sqrt(C_D0 k)), k = 1/(pi e AR), at C_L = sqrt(C_D0/k)` |
+| `0xCEF6` | `Stall` | `C_L,max ~ 1.4 to 1.6 for plain airfoils` |
+| `0xCEF7` | `Basset-Boussinesq-Oseen` | `m_p dv/dt = 3 pi mu d (u - v) + ... added mass and Basset history terms` |
+
+---
+
+## Part 262 — Compressible flow: isentropic relations, shocks, expansion fans, Fanno and Rayleigh flow, nozzles, detonation
+
+### 262.1 Perfect-gas compressible flow (gamma = c_p/c_v, R specific gas constant, M Mach number; numeric examples use gamma = 1.4)
+
+#### 262.1.1 Gas properties and sound
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCEF8` | `Equation of state` | `p = rho R T, R = R_u/W` |
+| `0xCEF9` | `Specific heats` | `c_p - c_v = R, c_p = gamma R/(gamma - 1), c_v = R/(gamma - 1)` |
+| `0xCEFA` | `Ratio of specific heats` | `gamma = 1 + 2/f for f active degrees of freedom (1.667 monatomic, 1.4 diatomic)` |
+| `0xCEFB` | `Speed of sound in air` | `a = 331.3 sqrt(1 + T_C/273.15) m/s = 343.2 m/s at 20 C` |
+| `0xCEFC` | `Sound speed derivative with temperature` | `d a/d T = a/(2 T) (about 0.59 m/s per K near 288 K)` |
+| `0xCEFD` | `Enthalpy` | `h = c_p T, stagnation enthalpy h_0 = h + u**2/2` |
+| `0xCEFE` | `Maximum speed (expansion to vacuum)` | `u_max = sqrt(2 c_p T_0) = a_0 sqrt(2/(gamma - 1))` |
+| `0xCEFF` | `Sutherland viscosity law` | `mu = mu_0 (T/T_0)**(3/2) (T_0 + S)/(T + S), air: mu_0 = 1.716e-5 Pa s, T_0 = 273.15 K, S = 110.4 K` |
+| `0xCF00` | `Entropy change of ideal gas` | `s_2 - s_1 = c_p ln(T_2/T_1) - R ln(p_2/p_1)` |
+| `0xCF01` | `Isentropic process` | `p/rho**gamma = constant, T/p**((gamma-1)/gamma) = constant` |
+
+#### 262.1.2 Isentropic flow
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF02` | `Stagnation temperature ratio` | `T_0/T = 1 + ((gamma - 1)/2) M**2` |
+| `0xCF03` | `Stagnation pressure ratio` | `p_0/p = (1 + ((gamma - 1)/2) M**2)**(gamma/(gamma - 1))` |
+| `0xCF04` | `Stagnation density ratio` | `rho_0/rho = (1 + ((gamma - 1)/2) M**2)**(1/(gamma - 1))` |
+| `0xCF05` | `Values at M = 1 (critical, gamma = 1.4)` | `T*/T_0 = 0.8333, p*/p_0 = 0.5283, rho*/rho_0 = 0.6339` |
+| `0xCF06` | `Critical pressure ratio (general)` | `p*/p_0 = (2/(gamma + 1))**(gamma/(gamma - 1))` |
+| `0xCF07` | `Values at M = 2 (gamma = 1.4)` | `T_0/T = 1.8, p_0/p = 7.824, rho_0/rho = 4.347, A/A* = 1.6875` |
+| `0xCF08` | `Area-Mach for gamma = 1.4` | `A/A* = (1/M) ((1 + 0.2 M**2)/1.2)**3` |
+| `0xCF09` | `Area-velocity relation` | `dA/A = (M**2 - 1) du/u` |
+| `0xCF0A` | `Pressure-velocity relation` | `dp/p = -gamma M**2 du/u (Euler, isentropic)` |
+| `0xCF0B` | `Area-Mach derivative` | `d(A/A*)/dM = (A/A*) (M**2 - 1)/(M (1 + ((gamma - 1)/2) M**2))` |
+| `0xCF0C` | `Mass flow rate (compressible isentropic)` | `m-dot = A p_0 sqrt(gamma/(R T_0)) M (1 + ((gamma - 1)/2) M**2)**(-(gamma + 1)/(2 (gamma - 1)))` |
+| `0xCF0D` | `Choked mass flow` | `m-dot_max = A* p_0 sqrt(gamma/(R T_0)) (2/(gamma + 1))**((gamma + 1)/(2 (gamma - 1)))` |
+| `0xCF0E` | `Choked flow air (SI)` | `m-dot = 0.0404 A* p_0/sqrt(T_0) (kg/s, m**2, Pa, K)` |
+| `0xCF0F` | `Velocity from stagnation` | `u = sqrt(2 c_p T_0 (1 - (p/p_0)**((gamma - 1)/gamma)))` |
+| `0xCF10` | `Compressible correction to Bernoulli` | `p_0 - p = (1/2) rho u**2 (1 + M**2/4 + (2 - gamma) M**4/24 + ...)` |
+| `0xCF11` | `Stagnation pressure coefficient` | `C_p,0 = (2/(gamma M**2)) ((1 + ((gamma - 1)/2) M**2)**(gamma/(gamma - 1)) - 1) = 1 + M**2/4 + (2 - gamma) M**4/24 + ...` |
+| `0xCF12` | `Pressure coefficient` | `C_p = (p - p_inf)/((1/2) rho_inf U**2) = (2/(gamma M_inf**2))(p/p_inf - 1)` |
+| `0xCF13` | `Pressure coefficient at local sonic point` | `C_p,cr = (2/(gamma M_cr**2)) (((2 + (gamma - 1) M_cr**2)/(gamma + 1))**(gamma/(gamma - 1)) - 1), critical Mach number M_cr where C_p,min = C_p,cr` |
+| `0xCF14` | `Isentropic nozzle exit velocity` | `u_e = sqrt(2 c_p T_0 (1 - (p_e/p_0)**((gamma - 1)/gamma)))` |
+| `0xCF15` | `Nozzle regimes` | `subsonic throat: back pressure p_b > p_c (no choking); choked at p_b <= p_c; supersonic design at p_b = p_design` |
+| `0xCF16` | `Prandtl-Glauert rule` | `C_p = C_p0/sqrt(1 - M_inf**2) (subsonic, linearized)` |
+| `0xCF17` | `Supersonic linearized (Ackeret)` | `C_p = 2 theta/sqrt(M**2 - 1) (surface inclined by theta), C_l = 4 alpha/sqrt(M**2 - 1)` |
+| `0xCF18` | `Ackeret drag` | `C_d = 4 alpha**2/sqrt(M**2 - 1) for flat plate wave drag` |
+| `0xCF19` | `Newtonian theory (hypersonic)` | `C_p = 2 sin**2(theta_s) (theta_s surface inclination)` |
+| `0xCF1A` | `Modified Newtonian` | `C_p = C_p,max sin**2(theta_s), C_p,max = (p_02 - p_inf)/((1/2) rho_inf U**2)` |
+
+#### 262.1.3 Normal shock
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF1B` | `Density ratio` | `rho_2/rho_1 = u_1/u_2 = (gamma + 1) M_1**2/((gamma - 1) M_1**2 + 2)` |
+| `0xCF1C` | `Temperature ratio` | `T_2/T_1 = (p_2/p_1)(rho_1/rho_2) = (1 + (2 gamma/(gamma + 1))(M_1**2 - 1)) ((gamma - 1) M_1**2 + 2)/((gamma + 1) M_1**2)` |
+| `0xCF1D` | `Normal shock stagnation pressure ratio` | `p_02/p_01 = ((gamma + 1) M_1**2/((gamma - 1) M_1**2 + 2))**(gamma/(gamma - 1)) ((gamma + 1)/(2 gamma M_1**2 - (gamma - 1)))**(1/(gamma - 1))` |
+| `0xCF1E` | `Stagnation temperature` | `T_02 = T_01 across a normal shock` |
+| `0xCF1F` | `Entropy rise` | `s_2 - s_1 = -R ln(p_02/p_01)` |
+| `0xCF20` | `Strong shock limits` | `M_2 -> sqrt((gamma - 1)/(2 gamma)) = 0.378, rho_2/rho_1 -> (gamma + 1)/(gamma - 1) = 6, T_2/T_1 ~ M_1**2 2 gamma (gamma - 1)/(gamma + 1)**2 (gamma = 1.4)` |
+| `0xCF21` | `Weak shock limit` | `p_2/p_1 - 1 ~ (4 gamma/(gamma + 1))(M_1 - 1), entropy change ~ (M_1 - 1)**3` |
+| `0xCF22` | `Normal shock M_1 = 2 (gamma = 1.4)` | `M_2 = 0.5774, p_2/p_1 = 4.5, rho_2/rho_1 = 2.667, T_2/T_1 = 1.687, p_02/p_01 = 0.7209` |
+| `0xCF23` | `Normal shock M_1 = 3 (gamma = 1.4)` | `M_2 = 0.4752, p_2/p_1 = 10.33, rho_2/rho_1 = 3.857, T_2/T_1 = 2.679, p_02/p_01 = 0.3283` |
+| `0xCF24` | `Prandtl shock relation` | `u_1 u_2 = a*_**2 -> u_1 u_2 = (a*)**2 (a* critical sound speed)` |
+| `0xCF25` | `Rankine-Hugoniot energy relation` | `h_2 - h_1 = (1/2)(p_2 - p_1)(1/rho_1 + 1/rho_2)` |
+| `0xCF26` | `Rankine-Hugoniot jump conditions` | `rho_1 u_1 = rho_2 u_2, p_1 + rho_1 u_1**2 = p_2 + rho_2 u_2**2, h_1 + u_1**2/2 = h_2 + u_2**2/2` |
+| `0xCF27` | `Shock jump velocity` | `u_1 - u_2 = sqrt((p_2 - p_1)(1/rho_1 - 1/rho_2))` |
+| `0xCF28` | `Rayleigh pitot formula` | `p_02/p_1 = ((gamma + 1) M_1**2/2)**(gamma/(gamma - 1)) ((gamma + 1)/(2 gamma M_1**2 - (gamma - 1)))**(1/(gamma - 1))` |
+| `0xCF29` | `Moving shock` | `in lab frame shock speed W: gas speed behind u_p = (2 a_1/(gamma + 1))(M_s - 1/M_s)` |
+| `0xCF2A` | `Moving shock pressure ratio` | `p_2/p_1 = 1 + (2 gamma/(gamma + 1))(M_s**2 - 1) with M_s = W/a_1` |
+
+#### 262.1.4 Oblique shock
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF2B` | `Theta-beta-M relation` | `tan(theta) = 2 cot(beta) (M_1**2 sin**2(beta) - 1)/(M_1**2 (gamma + cos(2 beta)) + 2)` |
+| `0xCF2C` | `Normal component of Mach number` | `M_n1 = M_1 sin(beta), M_n2 from normal-shock formula` |
+| `0xCF2D` | `Downstream Mach` | `M_2 = M_n2/sin(beta - theta)` |
+| `0xCF2E` | `Oblique shock pressure ratio` | `p_2/p_1 = 1 + (2 gamma/(gamma + 1))(M_1**2 sin**2(beta) - 1)` |
+| `0xCF2F` | `Weak oblique shock M = 2, theta = 10 deg (gamma = 1.4)` | `beta = 39.31 deg, M_2 = 1.641, p_2/p_1 = 1.707` |
+| `0xCF30` | `Maximum deflection` | `theta_max(M_1) for attached oblique shock, 22.97 deg at M_1 = 2, 45.58 deg at M_1 -> inf (gamma = 1.4)` |
+| `0xCF31` | `Maximum deflection limit` | `theta_max -> arcsin(1/gamma) = 45.58 deg as M_1 -> inf (gamma = 1.4)` |
+| `0xCF32` | `Weak and strong branches` | `two solutions beta for theta < theta_max; weak is observed, beta = mu at theta = 0 weak` |
+| `0xCF33` | `Wedge angle detachment` | `bow shock detaches when theta > theta_max` |
+| `0xCF34` | `Conical shock (Taylor-Maccoll equation)` | `((gamma - 1)/2)(1 - V_r**2 - V_r'**2)(2 V_r + V_r' cot(theta) + V_r'') = V_r' (V_r V_r' + V_r' V_r''), V_theta = V_r', velocities scaled by V_max` |
+| `0xCF35` | `Mach reflection` | `regular reflection impossible beyond detachment criterion; Mach stem forms` |
+| `0xCF36` | `Shock polar` | `locus of (u,v) velocities behind oblique shock in the hodograph plane` |
+| `0xCF37` | `Shock-expansion theory` | `surface pressures from oblique shock at leading edge then Prandtl-Meyer expansions` |
+
+#### 262.1.5 Prandtl-Meyer expansion
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF38` | `Turning angle` | `theta = nu(M_2) - nu(M_1)` |
+| `0xCF39` | `Maximum turning angle` | `nu_max = (pi/2)(sqrt((gamma + 1)/(gamma - 1)) - 1) = 130.45 deg for gamma = 1.4` |
+| `0xCF3A` | `nu(M) at M = 2` | `26.38 deg (gamma = 1.4)` |
+| `0xCF3B` | `dnu/dM` | `d nu/d M = sqrt(M**2 - 1)/(M (1 + ((gamma - 1)/2) M**2))` |
+| `0xCF3C` | `Mach wave across expansion` | `fan between mu_1 = arcsin(1/M_1) and mu_2 = arcsin(1/M_2)` |
+| `0xCF3D` | `Isentropic expansion relation` | `p_2/p_1 = ((1 + ((gamma - 1)/2) M_1**2)/(1 + ((gamma - 1)/2) M_2**2))**(gamma/(gamma - 1))` |
+| `0xCF3E` | `Method of characteristics (2D supersonic)` | `C+: dy/dx = tan(theta + mu), theta + nu = const; C-: dy/dx = tan(theta - mu), theta - nu = const` |
+| `0xCF3F` | `Riemann invariants 1D` | `u +- 2 a/(gamma - 1) constant along dx/dt = u +- a` |
+| `0xCF40` | `Simple wave (rarefaction fan)` | `u + 2 a/(gamma - 1) uniform, u = (2/(gamma + 1))(x/t + a_0) in centered fan` |
+| `0xCF41` | `Sound wave steepening` | `wave speed u + a, shock formation time t_s = 1/(max(-du/dx) (gamma + 1)/2)` |
+
+#### 262.1.6 Fanno flow (adiabatic with friction)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF42` | `Fanno friction length` | `4 f_F L*/D = (1 - M**2)/(gamma M**2) + ((gamma + 1)/(2 gamma)) ln((gamma + 1) M**2/(2 + (gamma - 1) M**2))` |
+| `0xCF43` | `Fanno T ratio` | `T/T* = (gamma + 1)/(2 + (gamma - 1) M**2)` |
+| `0xCF44` | `Fanno p ratio` | `p/p* = (1/M) sqrt((gamma + 1)/(2 + (gamma - 1) M**2))` |
+| `0xCF45` | `Fanno rho ratio` | `rho/rho* = (1/M) sqrt((2 + (gamma - 1) M**2)/(gamma + 1))` |
+| `0xCF46` | `Fanno stagnation pressure ratio` | `p_0/p_0* = (1/M) ((2 + (gamma - 1) M**2)/(gamma + 1))**((gamma + 1)/(2 (gamma - 1)))` |
+| `0xCF47` | `Fanno differential` | `d M**2/M**2 = gamma M**2 (1 + ((gamma - 1)/2) M**2) 4 f_F dx/(D (1 - M**2))` |
+| `0xCF48` | `Fanno limit M -> infinity` | `4 f_F L*/D -> ((gamma + 1)/(2 gamma)) ln((gamma + 1)/(gamma - 1)) - 1/gamma = 0.8215 for gamma = 1.4` |
+| `0xCF49` | `Fanno trend` | `friction drives subsonic M up to 1, supersonic M down to 1` |
+
+#### 262.1.7 Rayleigh flow (heat addition, no friction)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF4A` | `Rayleigh pressure ratio` | `p/p* = (gamma + 1)/(1 + gamma M**2)` |
+| `0xCF4B` | `Rayleigh temperature ratio` | `T/T* = ((gamma + 1) M/(1 + gamma M**2))**2` |
+| `0xCF4C` | `Rayleigh density ratio` | `rho/rho* = (1 + gamma M**2)/((gamma + 1) M**2)` |
+| `0xCF4D` | `Rayleigh stagnation pressure ratio` | `p_0/p_0* = ((gamma + 1)/(1 + gamma M**2)) ((2 + (gamma - 1) M**2)/(gamma + 1))**(gamma/(gamma - 1))` |
+| `0xCF4E` | `Heat addition` | `q = c_p (T_02 - T_01)` |
+| `0xCF4F` | `Thermal choking` | `maximum T at M = 1/sqrt(gamma), maximum entropy at M = 1` |
+
+#### 262.1.8 Nozzles, rockets, shock tube, detonation
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF50` | `Thrust` | `F = m-dot u_e + (p_e - p_a) A_e` |
+| `0xCF51` | `Effective exhaust velocity` | `c = F/m-dot = u_e + (p_e - p_a) A_e/m-dot` |
+| `0xCF52` | `Specific impulse` | `I_sp = F/(m-dot g_0) = c/g_0` |
+| `0xCF53` | `Rocket equation` | `Delta v = c ln(m_0/m_f)` |
+| `0xCF54` | `Characteristic velocity` | `c* = p_0 A*/m-dot = sqrt(R T_0/gamma) ((gamma + 1)/2)**((gamma + 1)/(2 (gamma - 1)))` |
+| `0xCF55` | `Thrust coefficient` | `C_F = F/(p_0 A*) = sqrt((2 gamma**2/(gamma - 1))(2/(gamma + 1))**((gamma + 1)/(gamma - 1))(1 - (p_e/p_0)**((gamma - 1)/gamma))) + (p_e - p_a) A_e/(p_0 A*)` |
+| `0xCF56` | `Optimum expansion` | `p_e = p_a maximizes thrust for a given chamber condition` |
+| `0xCF57` | `Exit area ratio` | `A_e/A* = (1/M_e)[(2/(gamma + 1))(1 + ((gamma - 1)/2) M_e**2)]**((gamma + 1)/(2 (gamma - 1)))` |
+| `0xCF58` | `Overexpanded nozzle` | `p_e < p_a: oblique shocks at exit, risk of separation (Summerfield p_e/p_a ~ 0.4)` |
+| `0xCF59` | `Shock tube pressure relation` | `p_4/p_1 = (p_2/p_1) (1 - ((gamma_4 - 1)(a_1/a_4)(p_2/p_1 - 1))/sqrt(2 gamma_1 (2 gamma_1 + (gamma_1 + 1)(p_2/p_1 - 1))))**(-2 gamma_4/(gamma_4 - 1))` |
+| `0xCF5A` | `Shock tube contact surface` | `p_2 = p_3, u_2 = u_3 across contact discontinuity` |
+| `0xCF5B` | `Expansion fan head speed` | `head moves at -a_4 into driver gas` |
+| `0xCF5C` | `Sod problem (gamma = 1.4)` | `p_L = 1, rho_L = 1, p_R = 0.1, rho_R = 0.125: p_* = 0.30313, u_* = 0.92745` |
+| `0xCF5D` | `Riemann problem structure` | `three waves: left (shock or rarefaction), contact, right (shock or rarefaction)` |
+| `0xCF5E` | `Chapman-Jouguet condition` | `burnt gas Mach number M_2 = 1 relative to wave` |
+| `0xCF5F` | `CJ pressure ratio` | `p_2/p_1 = (1 + gamma M_1**2)/(1 + gamma) for M_2 = 1` |
+| `0xCF60` | `CJ density ratio` | `rho_2/rho_1 = ((gamma + 1) M_1**2)/(1 + gamma M_1**2)` |
+| `0xCF61` | `CJ detonation speed (strong)` | `D_CJ ~ sqrt(2 (gamma**2 - 1) q) with heat release q per mass` |
+| `0xCF62` | `CJ detonation speed (general)` | `D_CJ = sqrt(a_1**2 + (gamma**2 - 1) q/2) + sqrt((gamma**2 - 1) q/2) (same gamma on both sides)` |
+| `0xCF63` | `ZND model` | `Neumann spike at shock state, reaction zone length, then CJ plane` |
+| `0xCF64` | `Typical detonation velocity` | `H2-O2 stoichiometric about 2.8 km/s, CH4-air about 1.8 km/s` |
+| `0xCF65` | `Hugoniot curve with heat` | `h_2 - h_1 = q + (1/2)(p_2 - p_1)(1/rho_1 + 1/rho_2)` |
+| `0xCF66` | `Deflagration vs detonation` | `deflagration subsonic (p decreases), detonation supersonic (p increases)` |
+| `0xCF67` | `Hypersonic similarity` | `similarity parameter K = M theta (thin bodies)` |
+| `0xCF68` | `Blast wave pressure` | `p behind strong shock = (2/(gamma + 1)) rho_0 (dR/dt)**2` |
+
+---
+
+## Part 263 — Waves in fluids: surface and internal waves, solitons, shallow water, instabilities, Rossby waves
+
+### 263.1 Fluid waves (g gravity, h depth, sigma_t surface tension, k wavenumber, omega angular frequency, a amplitude)
+
+#### 263.1.1 Linear surface waves
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF69` | `Dispersion relation (gravity-capillary, finite depth)` | `omega**2 = (g k + sigma_t k**3/rho) tanh(k h)` |
+| `0xCF6A` | `Gravity wave finite depth` | `omega**2 = g k tanh(k h)` |
+| `0xCF6B` | `Deep water (k h >> 1)` | `omega**2 = g k, c = sqrt(g/k) = g T/(2 pi)` |
+| `0xCF6C` | `Deep water wavelength` | `lambda = g T**2/(2 pi) = 1.56 T**2 m (T in seconds)` |
+| `0xCF6D` | `Deep water phase speed` | `c = 1.56 T m/s` |
+| `0xCF6E` | `Deep water group velocity` | `c_g = c/2 = g T/(4 pi)` |
+| `0xCF6F` | `Shallow water (k h << 1)` | `omega = k sqrt(g h), c = c_g = sqrt(g h)` |
+| `0xCF70` | `Group velocity general` | `c_g = (c/2)(1 + 2 k h/sinh(2 k h))` |
+| `0xCF71` | `Phase speed general` | `c = sqrt((g/k) tanh(k h))` |
+| `0xCF72` | `Capillary waves` | `omega**2 = sigma_t k**3/rho, c_g = (3/2) c` |
+| `0xCF73` | `Capillary-gravity phase speed` | `c**2 = g/k + sigma_t k/rho` |
+| `0xCF74` | `Minimum phase speed` | `c_min = (4 g sigma_t/rho)**(1/4) = 0.23 m/s (water-air), at k = sqrt(rho g/sigma_t), lambda = 2 pi l_c = 1.7 cm` |
+| `0xCF75` | `Capillary-gravity group velocity` | `c_g = (1/2) c (g/k + 3 sigma_t k/rho)/(g/k + sigma_t k/rho) (deep water)` |
+| `0xCF76` | `Surface elevation` | `eta = a cos(k x - omega t)` |
+| `0xCF77` | `Velocity potential` | `phi = (a omega/k) (cosh(k (z + h))/sinh(k h)) sin(k x - omega t)` |
+| `0xCF78` | `Horizontal particle velocity` | `u = a omega (cosh(k (z + h))/sinh(k h)) cos(k x - omega t)` |
+| `0xCF79` | `Deep-water particle orbits` | `circles with radius a e**(k z), decaying with depth e**(k z)` |
+| `0xCF7A` | `Wave energy density` | `E = (1/2) rho g a**2 (per unit area, kinetic plus potential equal)` |
+| `0xCF7B` | `Wave energy flux` | `P = E c_g` |
+| `0xCF7C` | `Wave power deep water per crest length` | `P = rho g**2 a**2 T/(8 pi) = rho g**2 H**2 T/(32 pi)` |
+| `0xCF7D` | `Radiation stress` | `S_xx = E (2 c_g/c - 1/2)` |
+| `0xCF7E` | `Wave action conservation` | `d/dt (E/omega_intrinsic) + div((U + c_g) E/omega_intrinsic) = 0` |
+| `0xCF7F` | `Green's law (shoaling)` | `a proportional to h**(-1/4) in shallow water` |
+| `0xCF80` | `Snell law for waves` | `sin(theta)/c = constant along refracting rays` |
+| `0xCF81` | `Wave steepness` | `ka = 2 pi a/lambda` |
+| `0xCF82` | `Stokes second-order wave (deep)` | `eta = a cos(theta) + (1/2) k a**2 cos(2 theta)` |
+| `0xCF83` | `Stokes second-order wave (finite depth)` | `eta_2 = (k a**2/4) (cosh(k h)/sinh**3(k h))(2 + cosh(2 k h)) cos(2 theta)` |
+| `0xCF84` | `Stokes third-order dispersion (deep)` | `omega**2 = g k (1 + k**2 a**2)` |
+| `0xCF85` | `Stokes drift (deep)` | `u_s = omega k a**2 e**(2 k z)` |
+| `0xCF86` | `Mean Stokes drift transport` | `M = E/c per unit crest length` |
+| `0xCF87` | `Limiting steepness (Stokes)` | `H/lambda = 0.142 (crest angle 120 degrees)` |
+| `0xCF88` | `Breaking limit (solitary wave)` | `a/h = 0.78 (McCowan)` |
+| `0xCF89` | `Breaking limit (Miche)` | `H_max/lambda = 0.142 tanh(k h)` |
+| `0xCF8A` | `Wave setup` | `surf-zone mean water level rises with radiation stress gradient: d eta/dx = -(1/(rho g (h + eta))) d S_xx/dx` |
+| `0xCF8B` | `Ursell number` | `Ur = a lambda**2/h**3 (Ur >> 1 nonlinear shallow, Ur << 1 linear)` |
+
+#### 263.1.2 Shallow water equations and solitons
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCF8C` | `Shallow water (Saint-Venant)` | `h_t + (h u)_x = 0, u_t + u u_x + g h_x = 0 (flat bottom)` |
+| `0xCF8D` | `Shallow water with bottom b(x)` | `u_t + u u_x + g (h + b)_x = 0` |
+| `0xCF8E` | `Shallow water characteristic speeds` | `u +- sqrt(g h)` |
+| `0xCF8F` | `Riemann invariants` | `u +- 2 sqrt(g h) constant along dx/dt = u +- sqrt(g h)` |
+| `0xCF90` | `Shallow water Froude` | `Fr = u/sqrt(g h)` |
+| `0xCF91` | `Dam break front speed` | `2 sqrt(g h_0)` |
+| `0xCF92` | `Tsunami speed` | `c = sqrt(g h), 198 m/s (713 km/h) at 4000 m depth` |
+| `0xCF93` | `Tsunami amplitude (Green's law)` | `A_2/A_1 = (h_1/h_2)**(1/4)` |
+| `0xCF94` | `KdV equation` | `u_t + 6 u u_x + u_xxx = 0` |
+| `0xCF95` | `KdV soliton` | `u = (c/2) sech**2((sqrt c/2)(x - c t - x_0))` |
+| `0xCF96` | `KdV soliton amplitude and speed` | `amplitude c/2, width 2/sqrt c: taller solitons are faster and narrower` |
+| `0xCF97` | `KdV conserved quantities` | `integral u dx, integral u**2 dx, integral (u**3 - u_x**2/2) dx (first three of infinitely many)` |
+| `0xCF98` | `KdV Miura transformation` | `v = w_x + w**2 maps mKdV to KdV` |
+| `0xCF99` | `KdV two-soliton interaction` | `phase shift without change of shape (elastic collision)` |
+| `0xCF9A` | `Water wave KdV` | `eta_t + sqrt(g h)(1 + 3 eta/(2 h)) eta_x + (h**2 sqrt(g h)/6) eta_xxx = 0` |
+| `0xCF9B` | `Water solitary wave` | `eta = a sech**2(sqrt(3 a/(4 h**3)) (x - c t)), c = sqrt(g (h + a))` |
+| `0xCF9C` | `Solitary wave speed (weakly nonlinear)` | `c = sqrt(g h) (1 + a/(2 h))` |
+| `0xCF9D` | `Solitary wave decay length` | `1/kappa with kappa = sqrt(3 a/(4 h**3))` |
+| `0xCF9E` | `Solitary wave volume (per unit crest length)` | `integral eta dx = 2 a/kappa = 4 sqrt(a h**3/3)` |
+| `0xCF9F` | `Boussinesq equations` | `h_t + ((h + eta) u)_x = 0, u_t + u u_x + g eta_x = (h**2/3) u_xxt` |
+| `0xCFA0` | `Cnoidal wave` | `periodic KdV solution eta = eta_2 + (eta_1 - eta_2) cn**2(...; m) with elliptic modulus m` |
+| `0xCFA1` | `Nonlinear Schrodinger (deep water envelope, slowly varying A)` | `i (A_t + c_g A_x) - (omega_0/(8 k_0**2)) A_xx - (omega_0 k_0**2/2) \|A\|**2 A = 0` |
+| `0xCFA2` | `Benjamin-Feir instability` | `modulational instability of Stokes waves for k h > 1.363` |
+| `0xCFA3` | `Peregrine soliton` | `rational NLS solution with peak amplification 3` |
+| `0xCFA4` | `Hydraulic jump relation` | `h_2/h_1 = (1/2)(sqrt(1 + 8 Fr_1**2) - 1)` |
+| `0xCFA5` | `Seiche period (closed basin, length L, depth h)` | `T_n = 2 L/(n sqrt(g h))` |
+| `0xCFA6` | `Open-basin seiche` | `T_n = 4 L/((2 n - 1) sqrt(g h)) (one open end)` |
+| `0xCFA7` | `Helmholtz harbor mode` | `period depends on opening width and basin area` |
+| `0xCFA8` | `Edge waves` | `omega**2 = g k sin((2 n + 1) beta) (Stokes) on beach slope beta` |
+| `0xCFA9` | `Wave run-up` | `R/H ~ xi (Iribarren number xi = tan(beta)/sqrt(H/lambda_0))` |
+| `0xCFAA` | `Ship wake Kelvin angle` | `19.47 degrees half-angle (arcsin(1/3))` |
+| `0xCFAB` | `Ship hull speed` | `v = sqrt(g L/(2 pi)) (Froude 0.4)` |
+| `0xCFAC` | `Froude number of ship` | `Fr = v/sqrt(g L)` |
+
+#### 263.1.3 Tides and large scale waves
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCFAD` | `M2 tidal period` | `12.4206 h` |
+| `0xCFAE` | `S2 tidal period` | `12.0000 h` |
+| `0xCFAF` | `K1 tidal period` | `23.9345 h` |
+| `0xCFB0` | `O1 tidal period` | `25.8193 h` |
+| `0xCFB1` | `Equilibrium tide amplitude (moon)` | `zeta = (3/4)(m_moon/M_earth)(R_earth/d)**3 R_earth about 0.27 m semi-amplitude` |
+| `0xCFB2` | `Tidal force ratio sun/moon` | `0.46 (sun produces 46 percent of lunar tidal force)` |
+| `0xCFB3` | `Tidal acceleration scaling` | `a_tide ~ 2 G M R/d**3` |
+| `0xCFB4` | `Spring/neap` | `spring tides when sun and moon aligned (new/full moon), neap at quarter phases` |
+| `0xCFB5` | `Coriolis parameter` | `f = 2 Omega sin(phi), Omega = 7.2921e-5 rad/s` |
+| `0xCFB6` | `Beta plane` | `f = f_0 + beta y, beta = 2 Omega cos(phi_0)/R_earth = 2.28e-11 m**-1 s**-1 at equator (1.6e-11 at 45 degrees)` |
+| `0xCFB7` | `Inertial oscillation` | `omega = f (period T = 2 pi/f = 12 h/sin(phi))` |
+| `0xCFB8` | `Rossby deformation radius` | `L_d = sqrt(g H)/f (barotropic), L_d = N H/f (baroclinic)` |
+| `0xCFB9` | `Geostrophic balance` | `f u = -(1/rho) d p/d y, f v = (1/rho) d p/d x` |
+| `0xCFBA` | `Thermal wind` | `d u_g/d z = -(g/(f T)) d T/d y` |
+| `0xCFBB` | `Rossby wave (barotropic, non-divergent)` | `omega = U k - beta k/(k**2 + l**2)` |
+| `0xCFBC` | `Rossby wave phase speed` | `c_x = U - beta/(k**2 + l**2) (westward relative to flow)` |
+| `0xCFBD` | `Rossby wave with deformation` | `omega = -beta k/(k**2 + l**2 + 1/L_d**2)` |
+| `0xCFBE` | `Rossby wave group velocity (x)` | `c_gx = beta (k**2 - l**2 - L_d**-2)/(k**2 + l**2 + L_d**-2)**2` |
+| `0xCFBF` | `Stationary Rossby wavenumber` | `K_s = sqrt(beta/U)` |
+| `0xCFC0` | `Kelvin wave (coastal)` | `omega = k sqrt(g H), amplitude decays e**(-y/L_d) offshore` |
+| `0xCFC1` | `Poincare (inertia-gravity) wave` | `omega**2 = f**2 + g H (k**2 + l**2)` |
+| `0xCFC2` | `Internal gravity wave dispersion` | `omega = N cos(theta) = N k_h/sqrt(k_h**2 + k_z**2)` |
+| `0xCFC3` | `Internal wave group velocity` | `c_g perpendicular to wavevector, c_g = (N/K) sin(theta) magnitude` |
+| `0xCFC4` | `Brunt-Vaisala frequency (density form)` | `N**2 = -(g/rho_0) d rho/d z` |
+| `0xCFC5` | `Two-layer shallow (internal) wave` | `c = sqrt(g' h_1 h_2/(h_1 + h_2)), g' = g (rho_2 - rho_1)/rho_2` |
+| `0xCFC6` | `Interfacial deep waves` | `omega**2 = g k (rho_2 - rho_1)/(rho_2 + rho_1) (heavy fluid below)` |
+| `0xCFC7` | `Internal wave with Coriolis` | `omega**2 = (N**2 k_h**2 + f**2 k_z**2)/(k_h**2 + k_z**2)` |
+| `0xCFC8` | `Ocean internal wave range` | `f < omega < N` |
+
+#### 263.1.4 Instabilities
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCFC9` | `Rayleigh-Taylor growth rate (inviscid)` | `n = sqrt(A g k), A = (rho_2 - rho_1)/(rho_2 + rho_1)` |
+| `0xCFCA` | `Rayleigh-Taylor with surface tension` | `n**2 = A g k - sigma_t k**3/(rho_1 + rho_2)` |
+| `0xCFCB` | `Rayleigh-Taylor cutoff wavenumber` | `k_c = sqrt(g (rho_2 - rho_1)/sigma_t)` |
+| `0xCFCC` | `Rayleigh-Taylor most unstable wavenumber` | `k_m = k_c/sqrt 3` |
+| `0xCFCD` | `Rayleigh-Taylor accelerated frame` | `g replaced by effective acceleration a (heavy over light)` |
+| `0xCFCE` | `Richtmyer-Meshkov growth` | `da/dt = k A a_0 Delta u (impulsive, linear)` |
+| `0xCFCF` | `Kelvin-Helmholtz growth rate` | `n**2 = (rho_1 rho_2/(rho_1 + rho_2)**2) k**2 (Delta U)**2 - g k (rho_2 - rho_1)/(rho_1 + rho_2) - sigma_t k**3/(rho_1 + rho_2) (growth if n**2 > 0)` |
+| `0xCFD0` | `Kelvin-Helmholtz critical velocity` | `(Delta U)_c**2 = (2 (rho_1 + rho_2)/(rho_1 rho_2)) sqrt(g sigma_t (rho_2 - rho_1))` |
+| `0xCFD1` | `Rayleigh-Plateau growth rate` | `n**2 = (sigma_t/(rho R**3)) (k R) (1 - (k R)**2) I_1(k R)/I_0(k R)` |
+| `0xCFD2` | `Rayleigh breakup time` | `t_b ~ 2.91 sqrt(rho R**3/sigma_t)` |
+| `0xCFD3` | `Rayleigh-Benard onset` | `Ra = 1707.76 (rigid-rigid) with critical wavenumber k_c d = 3.117` |
+| `0xCFD4` | `Rayleigh-Benard critical wavenumber (free-free)` | `k_c d = pi/sqrt 2` |
+| `0xCFD5` | `Rayleigh inflection point criterion` | `inviscid parallel shear flow unstable only if U''(y) changes sign` |
+| `0xCFD6` | `Fjortoft criterion` | `U'' (U - U_s) < 0 somewhere necessary for instability` |
+| `0xCFD7` | `Orr-Sommerfeld critical Reynolds number (plane Poiseuille)` | `Re_c = 5772.22 (alpha_c = 1.0206, based on centerline speed and half-width)` |
+| `0xCFD8` | `Plane Couette flow stability` | `linearly stable for all Reynolds numbers` |
+| `0xCFD9` | `Pipe Poiseuille flow` | `linearly stable for all Reynolds numbers` |
+| `0xCFDA` | `Squire theorem` | `for parallel flows 2D disturbances are the most unstable (lowest critical Re)` |
+| `0xCFDB` | `Saffman-Taylor instability` | `fingering occurs when a less viscous fluid displaces a more viscous one in a Hele-Shaw cell` |
+| `0xCFDC` | `Darrieus-Landau instability` | `planar flame unstable to hydrodynamic perturbations` |
+| `0xCFDD` | `Faraday waves` | `parametric resonance subharmonic response at omega/2 under vertical vibration` |
+| `0xCFDE` | `Benard-Marangoni` | `onset at Marangoni number Ma ~ 80 (free surface)` |
+| `0xCFDF` | `Gortler number` | `G = (U theta/nu) sqrt(theta/R), instability on concave walls for G > 0.3` |
+| `0xCFE0` | `Dean flow instability` | `critical Dean number about 36 for curved channel flow` |
+
+---
+
+## Part 264 — Acoustics: sound speed, impedance, levels, resonators, room acoustics, absorption, ultrasonics
+
+### 264.1 Acoustics (c sound speed, Z = rho c specific impedance, p acoustic pressure, I intensity)
+
+#### 264.1.1 Wave equation and basic quantities
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCFE1` | `Acoustic wave equation` | `p_tt = c**2 Laplacian p` |
+| `0xCFE2` | `Linear acoustics` | `rho_0 u_t = -grad p, p = c**2 rho' (isentropic), rho_t + rho_0 div u = 0` |
+| `0xCFE3` | `Speed of sound in a fluid` | `c = sqrt(K_s/rho) = sqrt((d p/d rho)_s)` |
+| `0xCFE4` | `Speed of sound in ideal gas` | `c = sqrt(gamma R T)` |
+| `0xCFE5` | `Speed of sound in air (dry)` | `c = 331.3 + 0.606 T_C m/s` |
+| `0xCFE6` | `Speed of sound in pure water` | `1482 m/s at 20 C, 1497 m/s at 25 C` |
+| `0xCFE7` | `Speed of sound in sea water (Mackenzie)` | `c = 1448.96 + 4.591 T - 0.05304 T**2 + 2.374e-4 T**3 + 1.340 (S - 35) + 0.0163 D + 1.675e-7 D**2 - 0.01025 T (S - 35) - 7.139e-13 T D**3 (T in C, S in psu, D depth in m)` |
+| `0xCFE8` | `Speed of sound in thin bar (longitudinal)` | `c = sqrt(E/rho)` |
+| `0xCFE9` | `Speed of sound in bulk solid (P wave)` | `c_P = sqrt((K + 4 G/3)/rho) = sqrt((lambda_L + 2 mu_L)/rho)` |
+| `0xCFEA` | `Speed of sound in solid (S wave)` | `c_S = sqrt(G/rho)` |
+| `0xCFEB` | `Speed of sound in string` | `v = sqrt(T/mu) (tension/linear density)` |
+| `0xCFEC` | `Speed of sound table` | `air 343 m/s, helium 1007 m/s, water 1482 m/s, steel (bulk) 5960 m/s, aluminum 6420 m/s (20 C)` |
+| `0xCFED` | `Acoustic plane wave` | `p = P cos(k x - omega t), u = p/(rho c)` |
+| `0xCFEE` | `Wavelength and frequency` | `lambda = c/f, k = 2 pi/lambda` |
+| `0xCFEF` | `Specific acoustic impedance` | `Z = p/u = rho c (plane wave)` |
+| `0xCFF0` | `Acoustic impedance values` | `air 413 rayl (20 C), water 1.48e6 rayl, steel 4.7e7 rayl` |
+| `0xCFF1` | `Acoustic intensity` | `I = (1/T) integral p u dt = p_rms**2/(rho c) = P**2/(2 rho c)` |
+| `0xCFF2` | `Acoustic energy density` | `w = p_rms**2/(rho c**2) = I/c` |
+| `0xCFF3` | `Spherical wave` | `p = (A/r) e**(i(k r - omega t)), I = W/(4 pi r**2)` |
+| `0xCFF4` | `Inverse square law` | `I_2/I_1 = (r_1/r_2)**2, -6 dB per doubling of distance` |
+| `0xCFF5` | `Cylindrical spreading` | `I proportional to 1/r (-3 dB per distance doubling)` |
+| `0xCFF6` | `Monopole source` | `p = (i omega rho Q/(4 pi r)) e**(i (k r - omega t)), Q volume velocity amplitude` |
+| `0xCFF7` | `Monopole radiated power` | `W = rho c k**2 Q**2/(8 pi) (amplitude Q)` |
+| `0xCFF8` | `Dipole radiation` | `far-field p proportional to cos(theta), power ~ k**4` |
+| `0xCFF9` | `Lighthill analogy` | `acoustic power from turbulence W ~ rho U**3 L**2 Ma**5 (jet noise scales as U**8)` |
+| `0xCFFA` | `Acoustic reciprocity` | `transfer function between source and receiver is symmetric` |
+| `0xCFFB` | `Sound speed derivative` | `d c/d T = c/(2 T)` |
+
+#### 264.1.2 Decibels and levels
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xCFFC` | `Sound pressure level` | `L_p = 20 log10(p_rms/p_ref), p_ref = 20 micropascal (air), 1 micropascal (water)` |
+| `0xCFFD` | `Sound intensity level` | `L_I = 10 log10(I/I_0), I_0 = 1e-12 W/m**2` |
+| `0xCFFE` | `Sound power level` | `L_W = 10 log10(W/W_0), W_0 = 1e-12 W` |
+| `0xCFFF` | `Relation of L_p and L_I` | `L_p = L_I + 10 log10(rho c/400) (about equal at 20 C air)` |
+| `0xD000` | `Adding incoherent levels` | `L_total = 10 log10(sum 10**(L_i/10))` |
+| `0xD001` | `Doubling of identical sources` | `+3.01 dB` |
+| `0xD002` | `Factor 10 in pressure` | `+20 dB` |
+| `0xD003` | `Distance law (point source)` | `L_p2 = L_p1 - 20 log10(r_2/r_1)` |
+| `0xD004` | `Sound power to level (free field)` | `L_p = L_W - 20 log10(r) - 11 dB` |
+| `0xD005` | `Hemispherical radiation` | `L_p = L_W - 20 log10(r) - 8 dB` |
+| `0xD006` | `Threshold of hearing` | `I_0 = 1e-12 W/m**2 at 1 kHz (0 dB SPL)` |
+| `0xD007` | `Threshold of pain` | `about 120 to 130 dB SPL` |
+| `0xD008` | `Typical levels` | `whisper 30 dB, speech 60 dB, traffic 80 dB, rock concert 110 dB` |
+| `0xD009` | `Loudness (phon)` | `equal-loudness contours, 1 kHz tone phon = dB SPL` |
+| `0xD00A` | `Loudness (sone)` | `N = 2**((P - 40)/10) sone for loudness level P phon` |
+| `0xD00B` | `A-weighting` | `A(f) = 20 log10(R_A(f)) + 2.00 dB with R_A(f) = 12194**2 f**4/((f**2 + 20.6**2) sqrt((f**2 + 107.7**2)(f**2 + 737.9**2)) (f**2 + 12194**2))` |
+| `0xD00C` | `Equivalent continuous level` | `L_eq = 10 log10((1/T) integral 10**(L/10) dt)` |
+
+#### 264.1.3 Reflection, transmission, refraction
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD00D` | `Pressure reflection coefficient (normal)` | `R = (Z_2 - Z_1)/(Z_2 + Z_1)` |
+| `0xD00E` | `Pressure transmission coefficient` | `T = 2 Z_2/(Z_1 + Z_2) = 1 + R` |
+| `0xD00F` | `Intensity transmission coefficient` | `T_I = 4 Z_1 Z_2/(Z_1 + Z_2)**2` |
+| `0xD010` | `Air to water` | `T_I = 1.1e-3 (99.9 percent reflected, -29.6 dB)` |
+| `0xD011` | `Oblique incidence reflection` | `R = (Z_2 cos(theta_1) - Z_1 cos(theta_2))/(Z_2 cos(theta_1) + Z_1 cos(theta_2))` |
+| `0xD012` | `Snell law for sound` | `sin(theta_1)/c_1 = sin(theta_2)/c_2` |
+| `0xD013` | `Critical angle` | `theta_c = arcsin(c_1/c_2) for c_2 > c_1` |
+| `0xD014` | `Mass law (normal incidence)` | `TL = 10 log10(1 + (pi f m/(rho c))**2) approx 20 log10(f m) - 42 dB` |
+| `0xD015` | `Field-incidence mass law` | `TL = 20 log10(f m) - 47 dB (f in Hz, m in kg/m**2)` |
+| `0xD016` | `Coincidence frequency of panel` | `f_c = (c**2/(2 pi)) sqrt(m_s/B) with bending stiffness B per width` |
+| `0xD017` | `Double wall mass-air-mass resonance` | `f_0 = 60 sqrt((m_1 + m_2)/(m_1 m_2 d)) Hz (surface masses in kg/m**2, air gap d in m)` |
+| `0xD018` | `Quarter-wave matching layer` | `thickness lambda/4, impedance sqrt(Z_1 Z_2)` |
+| `0xD019` | `Absorption coefficient` | `alpha = 1 - \|R\|**2` |
+| `0xD01A` | `Sabine absorption area` | `A = sum S_i alpha_i (m**2 sabin)` |
+
+#### 264.1.4 Standing waves and resonators
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD01B` | `String harmonics` | `f_n = n v/(2 L) = (n/(2 L)) sqrt(T/mu), n = 1,2,...` |
+| `0xD01C` | `Open pipe (both ends open)` | `f_n = n c/(2 L), n = 1,2,3,...` |
+| `0xD01D` | `Closed pipe (one end closed)` | `f_n = (2 n - 1) c/(4 L), n = 1,2,3,... odd harmonics` |
+| `0xD01E` | `Pipe end correction` | `L_eff = L + 0.61 r (unflanged), L + 0.85 r (flanged) per open end` |
+| `0xD01F` | `Closed-closed pipe` | `f_n = n c/(2 L)` |
+| `0xD020` | `Pressure node/antinode` | `open end: pressure node, closed end: pressure antinode` |
+| `0xD021` | `Rectangular membrane` | `f_mn = (1/2) sqrt(T/sigma) sqrt((m/L_x)**2 + (n/L_y)**2)` |
+| `0xD022` | `Circular membrane` | `f_mn = (j_mn/(2 pi a)) sqrt(T/sigma), j_01 = 2.4048, j_11 = 3.8317, j_21 = 5.1356, j_02 = 5.5201` |
+| `0xD023` | `Circular membrane frequency ratios` | `f_mn/f_01 = 1, 1.593, 2.136, 2.295, 2.653, 2.917 (modes 01, 11, 21, 02, 31, 12)` |
+| `0xD024` | `Fixed-fixed bar longitudinal` | `f_n = n c_bar/(2 L)` |
+| `0xD025` | `Free-free bar (flexural)` | `f_n proportional to (beta_n L)**2 with beta_n L = 4.730, 7.853, 10.996` |
+| `0xD026` | `Helmholtz resonator` | `f = (c/(2 pi)) sqrt(A/(V L_eff)), L_eff = L + 1.7 r (flanged neck)` |
+| `0xD027` | `Helmholtz resonator derivation` | `omega_0**2 = rho c**2 A**2/(m V) with m = rho A L_eff` |
+| `0xD028` | `Exponential horn` | `A(x) = A_0 e**(m x), cutoff f_c = m c/(4 pi)` |
+| `0xD029` | `Webster horn equation` | `p_xx + (A'/A) p_x + k**2 p = 0` |
+| `0xD02A` | `Conical horn` | `p = (1/r) e**(i k r), cutoff-free spherical wave` |
+| `0xD02B` | `Quarter-wave resonator` | `f = c/(4 L)` |
+| `0xD02C` | `Standing wave ratio` | `SWR = (1 + \|R\|)/(1 - \|R\|)` |
+| `0xD02D` | `Harmonic series` | `f_n = n f_1, musical intervals octave 2:1, fifth 3:2, fourth 4:3, major third 5:4` |
+| `0xD02E` | `Equal temperament` | `f = f_0 2**(n/12), semitone ratio 1.059463` |
+| `0xD02F` | `Concert pitch` | `A4 = 440 Hz, middle C = 261.63 Hz` |
+| `0xD030` | `Beats` | `f_beat = \|f_1 - f_2\|` |
+| `0xD031` | `Two close tones` | `p = 2 P cos(pi (f_1 - f_2) t) cos(pi (f_1 + f_2) t)` |
+| `0xD032` | `Doppler (moving source, stationary observer)` | `f' = f c/(c - v_s) approaching, f c/(c + v_s) receding` |
+| `0xD033` | `Doppler (moving observer)` | `f' = f (c + v_o)/c approaching` |
+| `0xD034` | `Doppler general` | `f' = f (c + v_o)/(c - v_s) (v_o toward source, v_s toward observer)` |
+| `0xD035` | `Doppler moving medium` | `convected by wind speed U along propagation: c -> c + U` |
+| `0xD036` | `Mach cone half-angle` | `sin(mu) = c/v_s = 1/M` |
+| `0xD037` | `Reverberation (Sabine)` | `T_60 = 0.161 V/A (SI, V in m**3, A in m**2 sabin)` |
+| `0xD038` | `Reverberation (Eyring)` | `T_60 = 0.161 V/(-S ln(1 - alpha_avg))` |
+| `0xD039` | `Reverberation (imperial Sabine)` | `T_60 = 0.049 V/A (V in ft**3)` |
+| `0xD03A` | `Air absorption in reverberation` | `T_60 = 0.161 V/(A + 4 m V)` |
+| `0xD03B` | `Critical distance` | `r_c = (1/4) sqrt(Q A/pi) = 0.141 sqrt(Q A)` |
+| `0xD03C` | `Reverberant field level` | `L_p = L_W + 10 log10(4/A)` |
+| `0xD03D` | `Total level direct plus reverberant` | `L_p = L_W + 10 log10(Q/(4 pi r**2) + 4/A)` |
+| `0xD03E` | `Mean free path in room` | `l = 4 V/S` |
+| `0xD03F` | `Schroeder frequency` | `f_S = 2000 sqrt(T_60/V)` |
+| `0xD040` | `Room modes` | `f = (c/2) sqrt((n_x/L_x)**2 + (n_y/L_y)**2 + (n_z/L_z)**2)` |
+| `0xD041` | `Axial, tangential, oblique modes` | `one, two, three nonzero indices` |
+| `0xD042` | `Modal density` | `dN/df = 4 pi V f**2/c**3 + pi S f/(2 c**2) + L/(8 c)` |
+| `0xD043` | `Modal count` | `N(f) = (4 pi/3) V f**3/c**3 + (pi/4) S f**2/c**2 + L f/(8 c)` |
+| `0xD044` | `Clarity and definition` | `C_80 = 10 log10(E_early/E_late) with 80 ms split` |
+| `0xD045` | `RT60 definition` | `time for 60 dB decay of sound pressure level` |
+| `0xD046` | `Noise reduction` | `NR = L_1 - L_2 = TL + 10 log10(A_2/S)` |
+
+#### 264.1.5 Absorption in fluids
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD047` | `Classical absorption coefficient` | `alpha = (omega**2/(2 rho c**3)) ((4/3) mu + mu_B + kappa (1/c_v - 1/c_p)) (Stokes-Kirchhoff)` |
+| `0xD048` | `Classical absorption dependence` | `alpha proportional to f**2` |
+| `0xD049` | `Intensity attenuation` | `I = I_0 e**(-2 alpha x), amplitude e**(-alpha x)` |
+| `0xD04A` | `Pure water absorption (20 C)` | `alpha/f**2 = 25e-15 Np s**2/m, about 0.0022 dB/(cm MHz**2)` |
+| `0xD04B` | `Air absorption at 1 kHz` | `about 0.005 dB/m (20 C, 50 percent RH)` |
+| `0xD04C` | `Sea water absorption (Francois-Garrison)` | `boric acid, MgSO4 relaxation plus pure-water terms` |
+| `0xD04D` | `Thorp formula (sea water, dB/km)` | `alpha = 0.11 f**2/(1 + f**2) + 44 f**2/(4100 + f**2) + 2.75e-4 f**2 + 0.003 (f in kHz)` |
+| `0xD04E` | `Soft tissue attenuation` | `alpha ~ 0.5 dB/(cm MHz)` |
+| `0xD04F` | `Thermal boundary layer` | `delta_th = sqrt(2 kappa_th/(omega rho c_p))` |
+| `0xD050` | `Viscous boundary layer in acoustics` | `delta_v = sqrt(2 nu/omega)` |
+| `0xD051` | `Kirchhoff tube attenuation` | `alpha ~ (1/(r c)) sqrt(omega nu/2) (1 + (gamma - 1)/sqrt(Pr))` |
+
+#### 264.1.6 Ultrasonics and nonlinear acoustics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD052` | `Ultrasound definition` | `f > 20 kHz` |
+| `0xD053` | `Wavelength in water at 1 MHz` | `1.48 mm` |
+| `0xD054` | `Piston transducer near-field length` | `N = D**2/(4 lambda) = a**2/lambda` |
+| `0xD055` | `Far-field divergence (circular piston)` | `sin(theta_null) = 0.61 lambda/a, first null at k a sin(theta) = 3.832` |
+| `0xD056` | `Piston directivity` | `D(theta) = 2 J_1(k a sin theta)/(k a sin theta)` |
+| `0xD057` | `Piston on-axis pressure` | `p = 2 rho c u_0 \|sin((k/2)(sqrt(z**2 + a**2) - z))\|` |
+| `0xD058` | `Rayleigh integral` | `p(r) = (i omega rho/(2 pi)) integral u_n e**(i k R)/R dS` |
+| `0xD059` | `Radiation resistance of piston (ka << 1)` | `R_r = rho c pi a**2 (ka)**2/2` |
+| `0xD05A` | `Radiation force on perfect absorber` | `F = W/c` |
+| `0xD05B` | `Ultrasound Doppler` | `Delta f = 2 f_0 v cos(theta)/c` |
+| `0xD05C` | `Pulse-echo distance` | `d = c t/2` |
+| `0xD05D` | `Axial resolution` | `Delta z = c tau/2` |
+| `0xD05E` | `Lateral resolution` | `Delta x ~ lambda F/D (focal length F, aperture D)` |
+| `0xD05F` | `Acoustic streaming` | `steady flow from absorption of sound, velocity ~ alpha I/(rho c) scale` |
+| `0xD060` | `Minnaert bubble resonance` | `f = (1/(2 pi R)) sqrt(3 gamma p/rho) = 3.29 Hz m/R for an air bubble in water at 1 atm (gamma = 1.4)` |
+| `0xD061` | `Nonlinear parameter B/A` | `water about 5.0 (20 C), soft tissue 6 to 10` |
+| `0xD062` | `Coefficient of nonlinearity` | `beta = 1 + B/(2 A)` |
+| `0xD063` | `Burgers equation (acoustics)` | `u_t + u u_x = delta u_xx` |
+| `0xD064` | `Shock formation distance` | `x_s = rho c**3/(beta omega p_0) = 1/(beta k epsilon) (Fubini-Blackstock)` |
+| `0xD065` | `Fubini solution` | `harmonics B_n = (2/(n sigma)) J_n(n sigma) for sigma = x/x_s < 1` |
+| `0xD066` | `Parametric array` | `difference frequency radiation from two collinear high-frequency beams` |
+| `0xD067` | `Acoustic levitation` | `standing wave trap at pressure nodes, spacing lambda/2` |
+| `0xD068` | `Acoustic Mach number` | `M = u/c = p/(rho c**2)` |
+| `0xD069` | `Sonic boom N-wave` | `peak overpressure of order 50 to 100 Pa for supersonic transport` |
+| `0xD06A` | `Thermoacoustic engine` | `acoustic power gain requires temperature gradient exceeding critical value` |
+
+---
+
+## Part 265 — Turbulence, multiphase and interfacial flow, bubbles, porous media, non-Newtonian fluids and rheology
+
+### 265.1 Turbulence scales and models, interfacial phenomena, porous flow and rheology
+
+#### 265.1.1 Turbulence scales and statistics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD06B` | `Reynolds decomposition` | `u = U + u', overline(u') = 0` |
+| `0xD06C` | `RANS momentum equation` | `rho DU_i/Dt = -d P/d x_i + mu Laplacian U_i - rho d(overline(u_i' u_j'))/d x_j` |
+| `0xD06D` | `Turbulent kinetic energy` | `k = (1/2) overline(u_i' u_i')` |
+| `0xD06E` | `Turbulence intensity` | `I = u'_rms/U, u'_rms = sqrt(2 k/3)` |
+| `0xD06F` | `Boussinesq hypothesis` | `-overline(u_i' u_j') = 2 nu_t S_ij - (2/3) k delta_ij` |
+| `0xD070` | `TKE equation` | `Dk/Dt = P_k - epsilon + transport, P_k = -overline(u_i' u_j') d U_i/d x_j` |
+| `0xD071` | `Dissipation rate` | `epsilon = 2 nu overline(s_ij s_ij) = 15 nu overline((du_1/dx_1)**2) (isotropic)` |
+| `0xD072` | `Integral length scale` | `L ~ k**(3/2)/epsilon` |
+| `0xD073` | `Energy scaling at large scales` | `epsilon ~ u'**3/L` |
+| `0xD074` | `Kolmogorov length scale` | `eta = (nu**3/epsilon)**(1/4)` |
+| `0xD075` | `Kolmogorov time scale` | `tau_eta = (nu/epsilon)**(1/2)` |
+| `0xD076` | `Kolmogorov velocity scale` | `u_eta = (nu epsilon)**(1/4), Re_eta = u_eta eta/nu = 1` |
+| `0xD077` | `Scale ratio` | `L/eta ~ Re_L**(3/4)` |
+| `0xD078` | `Taylor microscale` | `lambda = sqrt(15 nu u'**2/epsilon)` |
+| `0xD079` | `Taylor Reynolds number` | `Re_lambda = u' lambda/nu` |
+| `0xD07A` | `Re_lambda and Re_L` | `Re_lambda = sqrt(20 Re_L/3) (Re_L = k**2/(nu epsilon))` |
+| `0xD07B` | `Ratio of scales` | `lambda/eta = 15**(1/4) Re_lambda**(1/2)` |
+| `0xD07C` | `DNS cost` | `number of grid points N ~ Re**(9/4), cost ~ Re**3` |
+| `0xD07D` | `Kolmogorov 5/3 spectrum` | `E(k) = C_K epsilon**(2/3) k**(-5/3), C_K ~ 1.5 (1.5 to 1.6)` |
+| `0xD07E` | `Dissipation spectrum` | `D(k) = 2 nu k**2 E(k), epsilon = integral D dk` |
+| `0xD07F` | `Energy` | `k = integral E(k) dk` |
+| `0xD080` | `Second-order structure function` | `S_2(r) = C_2 (epsilon r)**(2/3), C_2 ~ 2.0` |
+| `0xD081` | `Kolmogorov 4/3 law (vector form)` | `overline(delta u_L \|delta u\|**2) = -(4/3) epsilon r` |
+| `0xD082` | `K41 scaling` | `S_p(r) ~ r**(p/3)` |
+| `0xD083` | `She-Leveque intermittency exponents` | `zeta_p = p/9 + 2 (1 - (2/3)**(p/3)), zeta_3 = 1` |
+| `0xD084` | `Spectrum in dissipation range` | `E(k) falls exponentially for k eta > 0.5` |
+| `0xD085` | `Obukhov-Corrsin scalar spectrum` | `E_theta(k) = C_OC chi epsilon**(-1/3) k**(-5/3), C_OC ~ 0.4 to 0.6` |
+| `0xD086` | `Batchelor scale` | `eta_B = eta/sqrt(Sc) (scalar diffusive cutoff)` |
+| `0xD087` | `2D enstrophy cascade` | `E(k) ~ eta_Z**(2/3) k**(-3) (direct), inverse energy cascade E(k) ~ epsilon**(2/3) k**(-5/3)` |
+| `0xD088` | `Taylor frozen turbulence` | `k = 2 pi f/U (convect pattern past sensor)` |
+| `0xD089` | `Kolmogorov hypothesis (1)` | `small scales statistically universal depending only on nu and epsilon` |
+| `0xD08A` | `Kolmogorov hypothesis (2)` | `inertial range depends only on epsilon` |
+| `0xD08B` | `Grid turbulence decay` | `k ~ t**(-n) (n ~ 1.2 to 1.3), u'**2 ~ x**(-n)` |
+| `0xD08C` | `Isotropic turbulence relation` | `overline(u_1'**2) = overline(u_2'**2) = overline(u_3'**2) = (2/3) k` |
+
+#### 265.1.2 Turbulence model constants
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD08D` | `k-epsilon eddy viscosity` | `nu_t = C_mu k**2/epsilon, C_mu = 0.09` |
+| `0xD08E` | `Standard k-epsilon constants` | `C_eps1 = 1.44, C_eps2 = 1.92, sigma_k = 1.0, sigma_eps = 1.3` |
+| `0xD08F` | `k-epsilon transport (k)` | `Dk/Dt = d/dx_j ((nu + nu_t/sigma_k) dk/dx_j) + P_k - epsilon` |
+| `0xD090` | `k-epsilon transport (epsilon)` | `D epsilon/Dt = d/dx_j ((nu + nu_t/sigma_eps) d epsilon/dx_j) + C_eps1 (epsilon/k) P_k - C_eps2 epsilon**2/k` |
+| `0xD091` | `Log-layer consistency of k-epsilon` | `sigma_eps = kappa**2/((C_eps2 - C_eps1) sqrt(C_mu)): 1.30 for kappa = 0.4327, 1.17 for kappa = 0.41` |
+| `0xD092` | `Production` | `P_k = nu_t S**2, S = sqrt(2 S_ij S_ij)` |
+| `0xD093` | `k-omega (Wilcox) eddy viscosity` | `nu_t = k/omega` |
+| `0xD094` | `Wilcox 1988 constants` | `beta* = 0.09, beta = 0.075 (0.0708 in 1998), alpha = 5/9, sigma = sigma* = 0.5` |
+| `0xD095` | `Relation omega, epsilon` | `omega = epsilon/(beta* k)` |
+| `0xD096` | `SST k-omega constants` | `a_1 = 0.31, beta* = 0.09, sigma_k1 = 0.85, sigma_omega1 = 0.5, sigma_k2 = 1.0, sigma_omega2 = 0.856, beta_1 = 0.075, beta_2 = 0.0828, gamma_1 = 5/9, gamma_2 = 0.44` |
+| `0xD097` | `SST eddy viscosity` | `nu_t = a_1 k/max(a_1 omega, S F_2)` |
+| `0xD098` | `Spalart-Allmaras constants` | `c_b1 = 0.1355, sigma = 2/3, c_b2 = 0.622, kappa = 0.41, c_w2 = 0.3, c_w3 = 2, c_v1 = 7.1` |
+| `0xD099` | `Spalart-Allmaras c_w1` | `c_w1 = c_b1/kappa**2 + (1 + c_b2)/sigma = 3.2391` |
+| `0xD09A` | `Spalart-Allmaras eddy viscosity` | `nu_t = nu-tilde f_v1, f_v1 = chi**3/(chi**3 + c_v1**3), chi = nu-tilde/nu` |
+| `0xD09B` | `Mixing length model` | `nu_t = l_m**2 \|dU/dy\|, l_m = kappa y` |
+| `0xD09C` | `Reynolds stress model (pressure-strain, Rotta)` | `phi_ij = -C_1 (epsilon/k)(overline(u_i' u_j') - (2/3) k delta_ij), C_1 = 1.8` |
+| `0xD09D` | `Realizable k-epsilon` | `C_mu variable: C_mu = 1/(A_0 + A_s U* k/epsilon), A_0 = 4.04` |
+| `0xD09E` | `Smagorinsky constant (Lilly)` | `C_s = (1/pi)(3 C_K/2)**(-3/4) = 0.173 for C_K = 1.5, practical 0.1 to 0.2` |
+| `0xD09F` | `Dynamic Smagorinsky (Germano)` | `C_s**2 = <L_ij M_ij>/<M_ij M_ij>, L_ij = test-filter Leonard stress` |
+| `0xD0A0` | `WALE model` | `nu_sgs = (C_w Delta)**2 (S^d_ij S^d_ij)**(3/2)/((S_ij S_ij)**(5/2) + (S^d_ij S^d_ij)**(5/4)), C_w ~ 0.5` |
+| `0xD0A1` | `Filtering` | `filtered NS: d u-bar_i/dt + d(u-bar_i u-bar_j)/dx_j = ... - d tau_ij/dx_j, tau_ij = overline(u_i u_j) - u-bar_i u-bar_j` |
+| `0xD0A2` | `Wall function (log-law)` | `u+ = (1/kappa) ln(E y+), E = 9.8` |
+| `0xD0A3` | `y+ guidelines` | `wall-resolved y+ ~ 1, wall-function 30 < y+ < 300` |
+
+#### 265.1.3 Surface tension and interfaces
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD0A4` | `Surface tension water-air (20 C)` | `sigma = 0.0728 N/m` |
+| `0xD0A5` | `Surface tension values` | `mercury 0.485 N/m, glycerol 0.0634 N/m, ethanol 0.0223 N/m, benzene 0.0289 N/m (20 C)` |
+| `0xD0A6` | `Temperature dependence (water)` | `sigma ~ 0.0756 - 1.5e-4 T (T in C, roughly 0 to 100 C)` |
+| `0xD0A7` | `Young-Laplace equation` | `Delta p = sigma (1/R_1 + 1/R_2) = sigma kappa` |
+| `0xD0A8` | `Pressure in drop or bubble in liquid` | `Delta p = 2 sigma/R` |
+| `0xD0A9` | `Soap bubble` | `Delta p = 4 sigma/R (two surfaces)` |
+| `0xD0AA` | `Liquid cylinder` | `Delta p = sigma/R` |
+| `0xD0AB` | `Contact angle hysteresis` | `theta_a > theta_r, hysteresis from roughness/heterogeneity` |
+| `0xD0AC` | `Wenzel equation` | `cos(theta*) = r cos(theta), r roughness ratio >= 1` |
+| `0xD0AD` | `Cassie-Baxter` | `cos(theta*) = f_1 cos(theta_1) + f_2 cos(theta_2)` |
+| `0xD0AE` | `Jurin law (capillary rise)` | `h = 2 sigma cos(theta)/(rho g r)` |
+| `0xD0AF` | `Capillary rise water in 1 mm radius tube` | `h = 14.9 mm (theta = 0)` |
+| `0xD0B0` | `Capillary rise between plates (gap d)` | `h = 2 sigma cos(theta)/(rho g d)` |
+| `0xD0B1` | `Washburn equation` | `L**2 = (sigma r cos(theta)/(2 mu)) t (capillary imbibition)` |
+| `0xD0B2` | `Marangoni velocity scale` | `U ~ (d sigma/d T) Delta T/mu` |
+| `0xD0B3` | `Rayleigh-Plateau cylinder` | `unstable for wavelength > 2 pi R` |
+| `0xD0B4` | `Sessile drop height` | `h_max = 2 l_c sin(theta/2) (large puddle)` |
+| `0xD0B5` | `Drop volume of small sessile drop` | `V = (pi R_b**3/3)(2 - 3 cos theta + cos**3 theta)/sin**3 theta` |
+| `0xD0B6` | `Pendant drop (Tate's law)` | `m g = 2 pi r sigma (detachment from tip radius r, up to correction factor ~ 0.6)` |
+| `0xD0B7` | `Kelvin equation` | `ln(p/p_sat) = 2 sigma V_m/(R_g T r)` |
+| `0xD0B8` | `Classical nucleation radius` | `r* = 2 sigma/Delta p` |
+| `0xD0B9` | `Nucleation barrier` | `Delta G* = 16 pi sigma**3/(3 Delta p**2)` |
+| `0xD0BA` | `Gibbs-Thomson` | `T_m(r) = T_m (1 - 2 sigma_sl/(r rho L))` |
+| `0xD0BB` | `Ostwald ripening (LSW)` | `<R>**3 - <R_0>**3 = K t` |
+| `0xD0BC` | `Weber number of drop breakup` | `We_c ~ 12` |
+| `0xD0BD` | `Leidenfrost temperature` | `water near 200 to 250 C on smooth hot plate` |
+| `0xD0BE` | `Taylor cone half-angle` | `49.3 degrees (Taylor 1964)` |
+| `0xD0BF` | `Sauter mean diameter` | `d_32 = sum n_i d_i**3/sum n_i d_i**2` |
+| `0xD0C0` | `Interfacial area concentration` | `a = 6 alpha/d_32` |
+
+#### 265.1.4 Bubble dynamics and cavitation
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD0C1` | `Rayleigh-Plesset equation` | `R R-ddot + (3/2) R-dot**2 = (1/rho) (p_B - p_inf - 2 sigma/R - 4 mu R-dot/R)` |
+| `0xD0C2` | `Polytropic gas pressure` | `p_B = p_v + p_g0 (R_0/R)**(3 kappa)` |
+| `0xD0C3` | `Rayleigh collapse time` | `t_c = 0.915 R_0 sqrt(rho/(p_inf - p_v))` |
+| `0xD0C4` | `Rayleigh collapse first integral` | `R-dot**2 = (2 (p_inf - p_v)/(3 rho))(R_0**3/R**3 - 1)` |
+| `0xD0C5` | `Collapse wall velocity` | `R-dot ~ -sqrt(2 Delta p/(3 rho)) (R_0/R)**(3/2)` |
+| `0xD0C6` | `Bubble linear natural frequency (Minnaert)` | `omega_0 = (1/R) sqrt(3 kappa p_0/rho) (surface tension and viscosity neglected)` |
+| `0xD0C7` | `Bubble damping` | `b = 4 mu/(rho R**2) viscous, plus radiation and thermal damping` |
+| `0xD0C8` | `Vapor pressure of water` | `2.34 kPa at 20 C, 101.3 kPa at 100 C` |
+| `0xD0C9` | `NPSH available` | `NPSH_a = (p_in - p_v)/(rho g) + v_in**2/(2 g)` |
+| `0xD0CA` | `Thoma cavitation parameter` | `sigma_T = NPSH/H` |
+| `0xD0CB` | `Rigid sphere rise/settling velocity` | `v = (2/9)(Delta rho g R**2/mu) (Stokes)` |
+| `0xD0CC` | `Bubble rise velocity large cap bubble` | `U = (2/3) sqrt(g R_c) (Davies-Taylor)` |
+| `0xD0CD` | `Clean spherical bubble in liquid` | `Hadamard-Rybczynski v = Delta rho g R**2/(3 mu)` |
+| `0xD0CE` | `Taylor bubble in vertical tube` | `U = 0.35 sqrt(g D) (Dumitrescu-Davies)` |
+| `0xD0CF` | `Void fraction` | `alpha = V_gas/V_total, mixture density rho_m = alpha rho_g + (1 - alpha) rho_l` |
+| `0xD0D0` | `Drift-flux model` | `U_g = C_0 j + u_gj` |
+| `0xD0D1` | `Mixture sound speed (Wood)` | `1/(rho_m c_m**2) = alpha/(rho_g c_g**2) + (1 - alpha)/(rho_l c_l**2)` |
+| `0xD0D2` | `Wood equation example` | `about 1 percent air by volume in water lowers the sound speed to roughly 100 to 120 m/s` |
+| `0xD0D3` | `Lockhart-Martinelli parameter` | `X**2 = (dp/dz)_l/(dp/dz)_g` |
+| `0xD0D4` | `Two-phase friction multiplier` | `phi_l**2 = 1 + C/X + 1/X**2 (Chisholm, C = 20 turbulent-turbulent)` |
+| `0xD0D5` | `Richardson-Zaki hindered settling` | `v/v_t = (1 - phi)**n, n = 4.65 (Stokes) to 2.4 (high Re)` |
+| `0xD0D6` | `Stokes settling` | `v_t = 2 (rho_p - rho_f) g r**2/(9 mu)` |
+| `0xD0D7` | `Einstein viscosity` | `mu_eff = mu (1 + 2.5 phi)` |
+| `0xD0D8` | `Batchelor viscosity` | `mu_eff = mu (1 + 2.5 phi + 6.2 phi**2)` |
+| `0xD0D9` | `Krieger-Dougherty` | `mu_eff = mu (1 - phi/phi_m)**(-[mu] phi_m), [mu] = 2.5, phi_m ~ 0.64` |
+| `0xD0DA` | `Stokes-Einstein diffusion` | `D = k T/(6 pi mu a)` |
+| `0xD0DB` | `Einstein-Smoluchowski` | `<x**2> = 2 D t (1D)` |
+
+#### 265.1.5 Porous media
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD0DC` | `Darcy law` | `q = -(k/mu)(grad p - rho g)` |
+| `0xD0DD` | `Hydraulic conductivity` | `K = k rho g/mu` |
+| `0xD0DE` | `Seepage velocity` | `v = q/epsilon_p (epsilon_p porosity)` |
+| `0xD0DF` | `Darcy permeability unit` | `1 darcy = 9.869e-13 m**2` |
+| `0xD0E0` | `Forchheimer equation` | `-dp/dx = (mu/k) q + beta rho q**2` |
+| `0xD0E1` | `Ergun equation` | `Delta p/L = 150 mu (1 - epsilon_p)**2 U/(epsilon_p**3 d_p**2) + 1.75 (1 - epsilon_p) rho U**2/(epsilon_p**3 d_p)` |
+| `0xD0E2` | `Kozeny-Carman` | `k = epsilon_p**3 d_p**2/(180 (1 - epsilon_p)**2)` |
+| `0xD0E3` | `Kozeny-Carman (specific surface form)` | `k = epsilon_p**3/(5 S_0**2 (1 - epsilon_p)**2), S_0 solid surface per solid volume` |
+| `0xD0E4` | `Capillary bundle model` | `k = epsilon_p r**2/(8 tau_t), tau_t tortuosity` |
+| `0xD0E5` | `Darcy validity` | `particle Reynolds number Re_p < 1 to 10` |
+| `0xD0E6` | `Archie law` | `F = rho_bulk/rho_water = epsilon_p**(-m), m ~ 2` |
+| `0xD0E7` | `Richards equation` | `d theta/dt = d/dz (K(theta)(d psi/d z + 1))` |
+| `0xD0E8` | `Leverett J function` | `P_c = sigma cos(theta) sqrt(epsilon_p/k) J(S_w)` |
+| `0xD0E9` | `Buckley-Leverett fractional flow` | `f_w = 1/(1 + (k_ro mu_w)/(k_rw mu_o))` |
+| `0xD0EA` | `Buckley-Leverett saturation speed` | `dx/dt = (q/epsilon_p) d f_w/d S_w` |
+| `0xD0EB` | `Thiem equation (confined aquifer)` | `Q = 2 pi K b (h_2 - h_1)/ln(r_2/r_1)` |
+| `0xD0EC` | `Theis well function` | `s = (Q/(4 pi T)) W(u), u = r**2 S/(4 T t), W = E_1(u)` |
+| `0xD0ED` | `Dupuit unconfined flow` | `q' = (K/(2 L))(h_1**2 - h_2**2) per unit width` |
+| `0xD0EE` | `Hazen formula` | `K = C d_10**2 with K in cm/s, d_10 in mm, C ~ 1` |
+
+#### 265.1.6 Non-Newtonian fluids
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD0EF` | `Power-law fluid` | `tau = K gamma-dot**n, apparent viscosity eta = K gamma-dot**(n - 1)` |
+| `0xD0F0` | `Power-law regimes` | `n < 1 shear-thinning, n = 1 Newtonian, n > 1 shear-thickening` |
+| `0xD0F1` | `Power-law pipe velocity` | `u = ((3 n + 1)/(n + 1)) U_m (1 - (r/R)**((n + 1)/n))` |
+| `0xD0F2` | `Power-law pipe flow rate` | `Q = (pi n R**3/(3 n + 1)) (R Delta p/(2 K L))**(1/n)` |
+| `0xD0F3` | `Power-law wall shear rate` | `gamma-dot_w = ((3 n + 1)/(4 n)) (8 U_m/D) (Rabinowitsch-Mooney)` |
+| `0xD0F4` | `Generalized Reynolds number` | `Re_MR = rho U_m**(2 - n) D**n/(K 8**(n - 1) ((3 n + 1)/(4 n))**n), laminar f = 64/Re_MR` |
+| `0xD0F5` | `Bingham plastic` | `tau = tau_y + mu_p gamma-dot for tau > tau_y, gamma-dot = 0 otherwise` |
+| `0xD0F6` | `Bingham pipe plug radius` | `r_p = 2 tau_y L/Delta p = R tau_y/tau_w` |
+| `0xD0F7` | `Buckingham-Reiner` | `Q = (pi R**4 Delta p/(8 mu_p L)) (1 - (4/3)(tau_y/tau_w) + (1/3)(tau_y/tau_w)**4), tau_w = R Delta p/(2 L)` |
+| `0xD0F8` | `Bingham number` | `Bi = tau_y L/(mu_p U)` |
+| `0xD0F9` | `Herschel-Bulkley` | `tau = tau_y + K gamma-dot**n` |
+| `0xD0FA` | `Casson model` | `sqrt(tau) = sqrt(tau_y) + sqrt(eta_C gamma-dot)` |
+| `0xD0FB` | `Carreau model` | `eta = eta_inf + (eta_0 - eta_inf)(1 + (lambda gamma-dot)**2)**((n - 1)/2)` |
+| `0xD0FC` | `Cross model` | `eta = eta_inf + (eta_0 - eta_inf)/(1 + (lambda gamma-dot)**m)` |
+| `0xD0FD` | `Ellis model` | `eta = eta_0/(1 + (tau/tau_1/2)**(alpha - 1))` |
+| `0xD0FE` | `Sisko model` | `eta = eta_inf + K gamma-dot**(n - 1)` |
+| `0xD0FF` | `Newtonian viscosity values (20 C)` | `water 1.002 mPa s, air 1.81e-5 Pa s, glycerol 1.41 Pa s, mercury 1.53 mPa s, olive oil 0.081 Pa s` |
+| `0xD100` | `Kinematic viscosity of water` | `nu = 1.004e-6 m**2/s (20 C)` |
+| `0xD101` | `Kinematic viscosity of air` | `nu = 1.516e-5 m**2/s (20 C, 1 atm)` |
+| `0xD102` | `Arrhenius viscosity (liquid)` | `mu = A e**(E_a/(R T))` |
+| `0xD103` | `Andrade equation` | `ln mu = A + B/T` |
+| `0xD104` | `Gas viscosity (kinetic theory)` | `mu = (1/3) rho v-bar lambda_mfp = (5/16) sqrt(pi m k T)/(pi d**2) (hard spheres)` |
+
+#### 265.1.7 Viscoelasticity
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD105` | `Maxwell model` | `tau + lambda_r d tau/dt = eta gamma-dot, lambda_r = eta/G` |
+| `0xD106` | `Maxwell relaxation modulus` | `G(t) = G e**(-t/lambda_r)` |
+| `0xD107` | `Maxwell storage and loss moduli` | `G' = G lambda_r**2 omega**2/(1 + lambda_r**2 omega**2), G'' = G lambda_r omega/(1 + lambda_r**2 omega**2)` |
+| `0xD108` | `Maxwell steady shear start-up` | `tau(t) = eta gamma-dot (1 - e**(-t/lambda_r))` |
+| `0xD109` | `Kelvin-Voigt model` | `tau = G gamma + eta gamma-dot` |
+| `0xD10A` | `Kelvin-Voigt creep` | `gamma(t) = (tau_0/G)(1 - e**(-t/theta_r)), retardation time theta_r = eta/G` |
+| `0xD10B` | `Standard linear solid` | `tau + lambda_r tau-dot = G_0 (gamma + theta_r gamma-dot), theta_r > lambda_r` |
+| `0xD10C` | `Complex modulus` | `G* = G' + i G'', tan(delta) = G''/G'` |
+| `0xD10D` | `Complex viscosity` | `eta* = G*/(i omega)` |
+| `0xD10E` | `Cox-Merz rule` | `\|eta*(omega)\| = eta(gamma-dot) at omega = gamma-dot` |
+| `0xD10F` | `Upper convected derivative` | `tau^nabla = d tau/dt + u . grad tau - (grad u)^T . tau - tau . grad u` |
+| `0xD110` | `Oldroyd-B model` | `tau + lambda_1 tau^nabla = 2 eta_0 (D + lambda_2 D^nabla), lambda_2 = lambda_1 eta_s/eta_0` |
+| `0xD111` | `Oldroyd-B shear viscosity` | `constant (no shear thinning), N_1 = 2 eta_p lambda_1 gamma-dot**2` |
+| `0xD112` | `First normal stress difference` | `N_1 = tau_xx - tau_yy = Psi_1 gamma-dot**2` |
+| `0xD113` | `Oldroyd-B extensional viscosity` | `diverges at lambda_1 epsilon-dot = 1/2` |
+| `0xD114` | `Trouton ratio` | `eta_E/eta = 3 for Newtonian (uniaxial extension)` |
+| `0xD115` | `FENE-P model` | `spring force F = H Q/(1 - Q**2/Q_0**2), finite extensibility` |
+| `0xD116` | `Giesekus model` | `adds quadratic term (alpha lambda/eta_p) tau . tau, alpha mobility factor` |
+| `0xD117` | `Rouse model` | `relaxation time tau_R = zeta N**2 b**2/(3 pi**2 k T)` |
+| `0xD118` | `Reptation (Doi-Edwards)` | `tau_d ~ N**3, zero-shear viscosity eta_0 ~ N**3 (3.4 experimentally)` |
+| `0xD119` | `Rod climbing (Weissenberg)` | `N_1 > 0 produces hoop stress pulling fluid up the rod` |
+
+---
+
+## Part 266 — Solid mechanics: Hooke's law and moduli, stress and strain transformations, yield criteria, beams, torsion, pressure vessels, plates
+
+### 266.1 Linear elasticity and structural formulas (E Young's modulus, nu Poisson ratio, G shear modulus, K bulk modulus; lambda_L, mu_L Lame parameters)
+
+#### 266.1.1 Isotropic Hooke's law and moduli
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD11A` | `Hooke's law (stress from strain)` | `sigma_ij = lambda_L eps_kk delta_ij + 2 mu_L eps_ij` |
+| `0xD11B` | `Hooke's law (strain from stress)` | `eps_ij = ((1 + nu)/E) sigma_ij - (nu/E) sigma_kk delta_ij` |
+| `0xD11C` | `Lame first parameter` | `lambda_L = E nu/((1 + nu)(1 - 2 nu))` |
+| `0xD11D` | `Shear modulus` | `G = mu_L = E/(2 (1 + nu))` |
+| `0xD11E` | `Bulk modulus from E and nu` | `K = E/(3 (1 - 2 nu)) = lambda_L + 2 mu_L/3` |
+| `0xD11F` | `P-wave (constrained) modulus` | `M = lambda_L + 2 mu_L = K + 4 G/3 = E (1 - nu)/((1 + nu)(1 - 2 nu))` |
+| `0xD120` | `Young's modulus from K and G` | `E = 9 K G/(3 K + G)` |
+| `0xD121` | `Poisson ratio from K and G` | `nu = (3 K - 2 G)/(2 (3 K + G))` |
+| `0xD122` | `Poisson ratio from Lame parameters` | `nu = lambda_L/(2 (lambda_L + mu_L))` |
+| `0xD123` | `Young's modulus from Lame parameters` | `E = mu_L (3 lambda_L + 2 mu_L)/(lambda_L + mu_L)` |
+| `0xD124` | `Shear modulus from K and nu` | `G = 3 K (1 - 2 nu)/(2 (1 + nu))` |
+| `0xD125` | `Range of Poisson ratio` | `-1 < nu < 1/2 for positive definite isotropic elasticity` |
+| `0xD126` | `Incompressible limit` | `nu -> 1/2: K -> inf, E = 3 G` |
+| `0xD127` | `Auxetic materials` | `nu < 0 (negative Poisson ratio)` |
+| `0xD128` | `Uniaxial stress` | `eps_x = sigma/E, eps_y = eps_z = -nu sigma/E` |
+| `0xD129` | `Hydrostatic compression` | `p = -K eps_kk, eps_kk = volumetric strain` |
+| `0xD12A` | `Pure shear` | `tau = G gamma (engineering shear strain gamma = 2 eps_xy)` |
+| `0xD12B` | `Elastic strain energy density` | `U = (1/2) sigma_ij eps_ij = (lambda_L/2) eps_kk**2 + mu_L eps_ij eps_ij` |
+| `0xD12C` | `Strain energy uniaxial` | `U = sigma**2/(2 E)` |
+| `0xD12D` | `Distortion energy` | `U_d = (1 + nu)/(6 E) ((sigma_1 - sigma_2)**2 + (sigma_2 - sigma_3)**2 + (sigma_3 - sigma_1)**2)` |
+| `0xD12E` | `Dilatation energy` | `U_v = (1 - 2 nu)/(6 E) (sigma_1 + sigma_2 + sigma_3)**2` |
+| `0xD12F` | `Navier equation` | `mu_L Laplacian u + (lambda_L + mu_L) grad div u + f = rho u_tt` |
+| `0xD130` | `Beltrami-Michell compatibility` | `Laplacian sigma_ij + (1/(1 + nu)) d**2 sigma_kk/(d x_i d x_j) = 0 (no body force)` |
+| `0xD131` | `Strain compatibility (2D)` | `d**2 eps_xx/d y**2 + d**2 eps_yy/d x**2 = 2 d**2 eps_xy/(d x d y)` |
+| `0xD132` | `Thermal strain` | `eps_th = alpha_T Delta T delta_ij` |
+| `0xD133` | `Constrained thermal stress (uniaxial)` | `sigma = -E alpha_T Delta T` |
+| `0xD134` | `Constrained thermal stress (biaxial)` | `sigma = -E alpha_T Delta T/(1 - nu)` |
+| `0xD135` | `Constrained thermal stress (triaxial)` | `sigma = -E alpha_T Delta T/(1 - 2 nu)` |
+| `0xD136` | `Bimetal strip curvature` | `kappa = 6 (alpha_2 - alpha_1) Delta T (1 + m)**2/(h (3 (1 + m)**2 + (1 + m n)(m**2 + 1/(m n)))), m = t_1/t_2, n = E_1/E_2` |
+| `0xD137` | `Thermal shock parameter` | `R = sigma_f (1 - nu)/(E alpha_T)` |
+
+#### 266.1.2 Stress and strain transformations
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD138` | `Normal stress on rotated plane (2D)` | `sigma_x' = (sigma_x + sigma_y)/2 + ((sigma_x - sigma_y)/2) cos(2 theta) + tau_xy sin(2 theta)` |
+| `0xD139` | `Shear stress on rotated plane` | `tau_x'y' = -((sigma_x - sigma_y)/2) sin(2 theta) + tau_xy cos(2 theta)` |
+| `0xD13A` | `Mohr circle` | `center (sigma_x + sigma_y)/2, radius sqrt(((sigma_x - sigma_y)/2)**2 + tau_xy**2)` |
+| `0xD13B` | `Absolute maximum shear (3D)` | `tau_max = (sigma_1 - sigma_3)/2 (sigma_1 >= sigma_2 >= sigma_3)` |
+| `0xD13C` | `Characteristic equation` | `sigma**3 - I_1 sigma**2 + I_2 sigma - I_3 = 0` |
+| `0xD13D` | `Hydrostatic stress` | `sigma_m = I_1/3` |
+| `0xD13E` | `Deviatoric stress` | `s_ij = sigma_ij - sigma_m delta_ij` |
+| `0xD13F` | `Second deviatoric invariant` | `J_2 = (1/2) s_ij s_ij = (1/6)((sigma_1 - sigma_2)**2 + (sigma_2 - sigma_3)**2 + (sigma_3 - sigma_1)**2)` |
+| `0xD140` | `Octahedral shear stress` | `tau_oct = (1/3) sqrt((sigma_1 - sigma_2)**2 + (sigma_2 - sigma_3)**2 + (sigma_3 - sigma_1)**2) = sqrt(2 J_2/3) = (sqrt 2/3) sigma_vm` |
+| `0xD141` | `Octahedral normal stress` | `sigma_oct = I_1/3` |
+| `0xD142` | `Strain transformation (2D)` | `eps_x' = (eps_x + eps_y)/2 + ((eps_x - eps_y)/2) cos(2 theta) + (gamma_xy/2) sin(2 theta)` |
+| `0xD143` | `Principal strains` | `eps_(1,2) = (eps_x + eps_y)/2 +- sqrt(((eps_x - eps_y)/2)**2 + (gamma_xy/2)**2)` |
+| `0xD144` | `Strain rosette (0, 45, 90)` | `gamma_xy = 2 eps_45 - eps_0 - eps_90` |
+| `0xD145` | `Volumetric strain` | `e = eps_x + eps_y + eps_z` |
+| `0xD146` | `Stress derivative with angle` | `d sigma_x'/d theta = 2 tau_x'y' (rate of normal stress change with rotation is twice shear)` |
+| `0xD147` | `Lode angle` | `cos(3 theta_L) = (3 sqrt 3/2) J_3/J_2**(3/2)` |
+
+#### 266.1.3 Yield criteria
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD148` | `Von Mises (plane stress)` | `sigma_vm = sqrt(sigma_x**2 - sigma_x sigma_y + sigma_y**2 + 3 tau_xy**2)` |
+| `0xD149` | `Von Mises yield condition` | `sigma_vm = sigma_y` |
+| `0xD14A` | `Von Mises pure shear yield` | `tau_y = sigma_y/sqrt 3 = 0.577 sigma_y` |
+| `0xD14B` | `Tresca pure shear yield` | `tau_y = sigma_y/2` |
+| `0xD14C` | `Tresca versus von Mises` | `Tresca inscribed in von Mises cylinder, maximum difference 15.5 percent in shear` |
+| `0xD14D` | `Maximum principal stress (Rankine)` | `sigma_1 = sigma_ut for brittle failure` |
+| `0xD14E` | `Mohr-Coulomb` | `tau = c + sigma_n tan(phi) (sigma_n compressive positive)` |
+| `0xD14F` | `Mohr-Coulomb in principal stresses` | `(sigma_1 - sigma_3)/2 = ((sigma_1 + sigma_3)/2) sin(phi) + c cos(phi)` |
+| `0xD150` | `Mohr-Coulomb principal stress form` | `sigma_1 = sigma_3 N_phi + 2 c sqrt(N_phi), N_phi = (1 + sin(phi))/(1 - sin(phi)) (compression positive)` |
+| `0xD151` | `Failure plane angle` | `theta = 45 degrees + phi/2 from the minor principal plane` |
+| `0xD152` | `Drucker-Prager` | `sqrt(J_2) + alpha I_1 = k` |
+| `0xD153` | `Drucker-Prager (matching Mohr-Coulomb compression cone)` | `alpha = 2 sin(phi)/(sqrt 3 (3 - sin(phi))), k = 6 c cos(phi)/(sqrt 3 (3 - sin(phi)))` |
+| `0xD154` | `Hill 1948 anisotropic yield` | `F (sigma_y - sigma_z)**2 + G (sigma_z - sigma_x)**2 + H (sigma_x - sigma_y)**2 + 2 L tau_yz**2 + 2 M tau_zx**2 + 2 N tau_xy**2 = 1` |
+| `0xD155` | `Tsai-Hill` | `(sigma_1/X)**2 - sigma_1 sigma_2/X**2 + (sigma_2/Y)**2 + (tau_12/S)**2 = 1` |
+| `0xD156` | `Factor of safety (von Mises)` | `n = sigma_y/sigma_vm` |
+| `0xD157` | `Plastic flow (Levy-Mises)` | `d eps_ij^p = d lambda s_ij` |
+| `0xD158` | `Associated flow rule` | `d eps^p_ij = d lambda d f/d sigma_ij` |
+| `0xD159` | `Hollomon power hardening` | `sigma = K eps_p**n` |
+| `0xD15A` | `True stress and strain` | `sigma_true = sigma_eng (1 + eps_eng), eps_true = ln(1 + eps_eng)` |
+| `0xD15B` | `Necking criterion (Considere)` | `d sigma/d eps = sigma (necking at eps = n for power-law hardening)` |
+| `0xD15C` | `Tangent modulus` | `E_t = d sigma/d eps` |
+| `0xD15D` | `Bauschinger and kinematic hardening` | `yield surface translates by back stress alpha` |
+
+#### 266.1.4 Stress concentration and vessels
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD15E` | `Circular hole in infinite plate (uniaxial tension)` | `K_t = 3 (sigma_theta = sigma (1 - 2 cos 2 theta) at hole edge, theta from load axis)` |
+| `0xD15F` | `Inglis stress` | `sigma_max = sigma (1 + 2 a/b) = sigma (1 + 2 sqrt(a/rho_tip))` |
+| `0xD160` | `Kirsch solution` | `sigma_rr = (sigma/2)(1 - a**2/r**2) + (sigma/2)(1 - 4 a**2/r**2 + 3 a**4/r**4) cos 2 theta` |
+| `0xD161` | `Biaxial equal tension around hole` | `K_t = 2` |
+| `0xD162` | `Thin-walled cylinder hoop stress` | `sigma_theta = p r/t` |
+| `0xD163` | `Thin-walled cylinder axial stress` | `sigma_z = p r/(2 t)` |
+| `0xD164` | `Thin-walled sphere` | `sigma = p r/(2 t)` |
+| `0xD165` | `Thin-wall validity` | `r/t > 10` |
+| `0xD166` | `Lame thick cylinder` | `sigma_r = A - B/r**2, sigma_theta = A + B/r**2, A = (p_i a**2 - p_o b**2)/(b**2 - a**2), B = (p_i - p_o) a**2 b**2/(b**2 - a**2)` |
+| `0xD167` | `Thick cylinder inner hoop stress (internal pressure)` | `sigma_theta(a) = p_i (b**2 + a**2)/(b**2 - a**2)` |
+| `0xD168` | `Thick cylinder radial stress at inner wall` | `sigma_r(a) = -p_i` |
+| `0xD169` | `Thick cylinder outer hoop stress` | `sigma_theta(b) = 2 p_i a**2/(b**2 - a**2)` |
+| `0xD16A` | `Thick cylinder axial stress (closed ends)` | `sigma_z = p_i a**2/(b**2 - a**2)` |
+| `0xD16B` | `Thick cylinder radial displacement (plane strain)` | `u = ((1 + nu)/E)((1 - 2 nu) A r + B/r)` |
+| `0xD16C` | `Thick sphere` | `sigma_theta(a) = p_i (b**3 + 2 a**3)/(2 (b**3 - a**3)), sigma_r(a) = -p_i` |
+| `0xD16D` | `Shrink fit interface pressure (same material, radial interference delta, radii a < b < c)` | `p = E delta (c**2 - b**2)(b**2 - a**2)/(2 b**3 (c**2 - a**2))` |
+| `0xD16E` | `Autofrettage` | `residual compressive hoop stress at bore after plastic overstrain` |
+| `0xD16F` | `Rotating thin ring` | `sigma_theta = rho omega**2 R**2` |
+| `0xD170` | `Rotating solid disk` | `sigma_r = sigma_theta = (3 + nu) rho omega**2 R**2/8 at center` |
+| `0xD171` | `Rotating solid disk radial/hoop` | `sigma_r = ((3 + nu)/8) rho omega**2 (R**2 - r**2), sigma_theta = ((3 + nu)/8) rho omega**2 R**2 - ((1 + 3 nu)/8) rho omega**2 r**2` |
+| `0xD172` | `Burst speed` | `omega_burst ~ sqrt(8 sigma_u/((3 + nu) rho R**2)) for solid disk` |
+
+#### 266.1.5 Torsion
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD173` | `Polar moment (solid)` | `J = pi d**4/32` |
+| `0xD174` | `Polar moment (hollow)` | `J = pi (D**4 - d**4)/32` |
+| `0xD175` | `Angle of twist` | `phi = T L/(G J)` |
+| `0xD176` | `Power transmission` | `P = T omega, T = 9549 P(kW)/N(rpm) N m` |
+| `0xD177` | `Thin-walled closed tube (Bredt)` | `tau = T/(2 A_m t), phi/L = T s/(4 G A_m**2 t)` |
+| `0xD178` | `Thin-walled open section` | `J = (1/3) sum b_i t_i**3, tau_max = T t_max/J` |
+| `0xD179` | `Rectangle torsion` | `tau_max = T/(alpha b h**2), phi = T L/(beta G b h**3), alpha = 0.208, beta = 0.141 for h/b = 1` |
+| `0xD17A` | `Torsion strain energy` | `U = T**2 L/(2 G J)` |
+| `0xD17B` | `Torsion of noncircular section (Saint-Venant)` | `Laplacian psi = -2 G theta (Prandtl stress function), T = 2 integral psi dA` |
+
+#### 266.1.6 Beam bending
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD17C` | `Flexure formula` | `sigma_x = -M y/I` |
+| `0xD17D` | `Bending moment-curvature` | `M = E I d**2 w/d x**2` |
+| `0xD17E` | `Euler-Bernoulli beam equation` | `E I d**4 w/d x**4 = q(x)` |
+| `0xD17F` | `Shear and moment relations` | `dV/dx = -q, dM/dx = V` |
+| `0xD180` | `Shear stress in beams` | `tau = V Q/(I b)` |
+| `0xD181` | `Rectangular section shear max` | `tau_max = (3/2) V/A` |
+| `0xD182` | `Circular section shear max` | `tau_max = (4/3) V/A` |
+| `0xD183` | `Moment of inertia rectangle` | `I = b h**3/12` |
+| `0xD184` | `Moment of inertia circle` | `I = pi d**4/64` |
+| `0xD185` | `Moment of inertia hollow circle` | `I = pi (D**4 - d**4)/64` |
+| `0xD186` | `Moment of inertia I-section (approx)` | `I = (b h**3 - (b - t_w)(h - 2 t_f)**3)/12` |
+| `0xD187` | `Parallel axis theorem` | `I = I_c + A d**2` |
+| `0xD188` | `Section modulus` | `S = I/c, sigma_max = M/S` |
+| `0xD189` | `Cantilever tip load P` | `delta_tip = P L**3/(3 E I), slope theta = P L**2/(2 E I)` |
+| `0xD18A` | `Cantilever uniform load q` | `delta_tip = q L**4/(8 E I), theta = q L**3/(6 E I)` |
+| `0xD18B` | `Cantilever tip moment M_0` | `delta_tip = M_0 L**2/(2 E I), theta = M_0 L/(E I)` |
+| `0xD18C` | `Simply supported center load` | `delta_max = P L**3/(48 E I), end slope P L**2/(16 E I)` |
+| `0xD18D` | `Simply supported uniform load` | `delta_max = 5 q L**4/(384 E I), end slope q L**3/(24 E I)` |
+| `0xD18E` | `Simply supported off-center load` | `delta(x) = P b x (L**2 - b**2 - x**2)/(6 E I L) for x <= a, b = L - a` |
+| `0xD18F` | `Fixed-fixed center load` | `delta_max = P L**3/(192 E I), end moment P L/8` |
+| `0xD190` | `Fixed-fixed uniform load` | `delta_max = q L**4/(384 E I), end moment q L**2/12` |
+| `0xD191` | `Propped cantilever uniform load` | `reaction at prop 3 q L/8, fixed end moment q L**2/8` |
+| `0xD192` | `Maximum moment simply supported UDL` | `M_max = q L**2/8 at center` |
+| `0xD193` | `Maximum moment cantilever UDL` | `M_max = q L**2/2 at fixed end` |
+| `0xD194` | `Slope of beam` | `d(deflection)/dx = theta(x) = (1/(E I)) integral M dx + C` |
+| `0xD195` | `Castigliano theorem` | `delta_i = d U/d P_i, U = integral M**2/(2 E I) dx` |
+| `0xD196` | `Unit load method` | `delta = integral m M/(E I) dx` |
+| `0xD197` | `Euler-Bernoulli with shear (Timoshenko tip)` | `delta_tip = P L**3/(3 E I) + P L/(kappa G A)` |
+| `0xD198` | `Timoshenko beam equations` | `rho A w_tt - d/dx (kappa G A (w' - phi)) = q, rho I phi_tt - (E I phi')' - kappa G A (w' - phi) = 0` |
+| `0xD199` | `Shear coefficient` | `kappa = 5/6 rectangle, 0.9 circle (approx 6(1+nu)/(7+6 nu) for circle)` |
+| `0xD19A` | `Beam on elastic foundation` | `E I w'''' + k w = q, characteristic length beta = (k/(4 E I))**(1/4)` |
+| `0xD19B` | `Euler buckling load` | `P_cr = pi**2 E I/(K L)**2` |
+| `0xD19C` | `Effective length factors` | `K = 1 pinned-pinned, 0.5 fixed-fixed, 0.699 fixed-pinned, 2 fixed-free` |
+| `0xD19D` | `Johnson parabola` | `sigma_cr = sigma_y (1 - (sigma_y/(4 pi**2 E))(K L/r)**2) for short columns` |
+| `0xD19E` | `Slenderness transition` | `(K L/r)_c = pi sqrt(2 E/sigma_y)` |
+| `0xD19F` | `Lateral-torsional buckling` | `M_cr = (pi/L) sqrt(E I_y G J (1 + pi**2 E C_w/(G J L**2)))` |
+| `0xD1A0` | `Plate buckling` | `sigma_cr = k pi**2 E/(12 (1 - nu**2)) (t/b)**2, k = 4 for long simply supported plate` |
+
+#### 266.1.7 Plates
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD1A1` | `Flexural rigidity` | `D = E h**3/(12 (1 - nu**2))` |
+| `0xD1A2` | `Kirchhoff plate equation` | `D Laplacian**2 w = q` |
+| `0xD1A3` | `Plate moments` | `M_x = -D (w_xx + nu w_yy), M_y = -D (w_yy + nu w_xx), M_xy = -D (1 - nu) w_xy` |
+| `0xD1A4` | `Circular plate simply supported, uniform load` | `w_max = (5 + nu) q a**4/(64 (1 + nu) D)` |
+| `0xD1A5` | `Circular plate clamped, central point load` | `w_max = P a**2/(16 pi D)` |
+| `0xD1A6` | `Square plate simply supported, uniform load` | `w_max = 0.00406 q a**4/D` |
+| `0xD1A7` | `Square plate clamped, uniform load` | `w_max = 0.00126 q a**4/D` |
+| `0xD1A8` | `Navier solution rectangular plate` | `w = sum_(m,n) q_mn sin(m pi x/a) sin(n pi y/b)/(D pi**4 ((m/a)**2 + (n/b)**2)**2)` |
+| `0xD1A9` | `Simply supported rectangular plate frequencies` | `f_mn = (pi/2) ((m/a)**2 + (n/b)**2) sqrt(D/(rho h))` |
+| `0xD1AA` | `Clamped circular plate fundamental` | `omega_1 = (10.216/a**2) sqrt(D/(rho h))` |
+| `0xD1AB` | `Simply supported circular plate fundamental` | `omega_1 = (4.977/a**2) sqrt(D/(rho h))` |
+| `0xD1AC` | `Membrane versus plate` | `tension dominates thin plates when w >> h (von Karman nonlinear strain)` |
+| `0xD1AD` | `Von Karman plate equations` | `D Laplacian**2 w = h [phi, w] + q, Laplacian**2 phi = -E [w, w]/2` |
+| `0xD1AE` | `Sandwich plate stiffness` | `D = E_f b t_f d**2/2 (face thickness t_f, core spacing d)` |
+
+---
+
+## Part 267 — Solid mechanics: fracture, fatigue, vibrations of continuous systems, elastic waves, hyperelasticity, material properties
+
+### 267.1 Fracture, fatigue, vibration, waves and hyperelastic models (K stress intensity factor, G energy release rate, W strain energy density)
+
+#### 267.1.1 Fracture mechanics
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD1AF` | `Mode I stress intensity factor` | `K_I = Y sigma sqrt(pi a)` |
+| `0xD1B0` | `Central crack in infinite plate (length 2a)` | `K_I = sigma sqrt(pi a), Y = 1` |
+| `0xD1B1` | `Edge crack in semi-infinite plate` | `K_I = 1.1215 sigma sqrt(pi a)` |
+| `0xD1B2` | `Penny-shaped crack radius a (embedded)` | `K_I = (2/pi) sigma sqrt(pi a) = 2 sigma sqrt(a/pi)` |
+| `0xD1B3` | `Elliptical crack (semi-axes a < c)` | `K_I(max) = sigma sqrt(pi a/Q) with Q = Phi**2 ~ 1 + 1.464 (a/c)**1.65` |
+| `0xD1B4` | `Single edge notch tension (SENT) finite width` | `Y = 1.12 - 0.231 (a/W) + 10.55 (a/W)**2 - 21.72 (a/W)**3 + 30.39 (a/W)**4` |
+| `0xD1B5` | `Center crack finite width (Feddersen)` | `K_I = sigma sqrt(pi a) sqrt(sec(pi a/W)) with W total width` |
+| `0xD1B6` | `Compact tension specimen` | `K_I = (P/(B sqrt W)) f(alpha), f = (2 + alpha)(0.886 + 4.64 alpha - 13.32 alpha**2 + 14.72 alpha**3 - 5.6 alpha**4)/(1 - alpha)**(3/2), alpha = a/W` |
+| `0xD1B7` | `Three-point bend (S/W = 4)` | `K_I = (P S/(B W**(3/2))) f(a/W), f = 3 sqrt(alpha)(1.99 - alpha(1 - alpha)(2.15 - 3.93 alpha + 2.7 alpha**2))/(2 (1 + 2 alpha)(1 - alpha)**(3/2))` |
+| `0xD1B8` | `Mode II and III` | `K_II = Y tau sqrt(pi a), K_III = Y tau_z sqrt(pi a)` |
+| `0xD1B9` | `Mode I crack-tip displacement field` | `u_y = (K_I/(2 G)) sqrt(r/(2 pi)) sin(theta/2)(kappa + 1 - 2 cos**2(theta/2)), kappa = 3 - 4 nu (plane strain)` |
+| `0xD1BA` | `Griffith energy release` | `G = pi sigma**2 a/E (plane stress, central crack 2a)` |
+| `0xD1BB` | `Griffith fracture stress` | `sigma_f = sqrt(2 E gamma_s/(pi a)) (plane stress)` |
+| `0xD1BC` | `Irwin modification` | `G_c = 2 (gamma_s + gamma_p), K_Ic = sqrt(E' G_c)` |
+| `0xD1BD` | `Fracture criterion` | `K_I >= K_Ic (mode I fracture toughness)` |
+| `0xD1BE` | `Mixed-mode (energy)` | `G = (K_I**2 + K_II**2)/E' + K_III**2/(2 G_shear)` |
+| `0xD1BF` | `Maximum tangential stress criterion` | `K_I sin(theta) + K_II (3 cos(theta) - 1) = 0 for crack kink angle theta` |
+| `0xD1C0` | `Plastic zone size (plane stress)` | `r_y = (1/(2 pi))(K_I/sigma_y)**2` |
+| `0xD1C1` | `Plastic zone size (plane strain)` | `r_y = (1/(6 pi))(K_I/sigma_y)**2` |
+| `0xD1C2` | `Irwin effective crack length` | `a_eff = a + r_y` |
+| `0xD1C3` | `Dugdale strip yield zone` | `length = a (sec(pi sigma/(2 sigma_y)) - 1), small stress: (pi/8)(K/sigma_y)**2` |
+| `0xD1C4` | `CTOD (small-scale yielding)` | `delta_t = K_I**2/(E sigma_y) (Dugdale strip yield); Irwin plastic-zone estimate 4 K_I**2/(pi E sigma_y)` |
+| `0xD1C5` | `Plane strain thickness requirement` | `B, a, W - a >= 2.5 (K_Ic/sigma_y)**2` |
+| `0xD1C6` | `J-integral` | `J = integral_Gamma (W dy - T_i (d u_i/d x) ds)` |
+| `0xD1C7` | `J and G` | `J = G = K_I**2/E' for linear elastic` |
+| `0xD1C8` | `Path independence of J` | `J is path independent for elastic material without body force` |
+| `0xD1C9` | `HRR field` | `sigma_ij ~ (J/(alpha sigma_0 eps_0 I_n r))**(1/(n + 1)) f_ij(theta)` |
+| `0xD1CA` | `Fracture toughness values` | `steel 50 to 200 MPa sqrt(m), 7075-T6 aluminum 29 MPa sqrt(m), Ti-6Al-4V 55 to 115, glass 0.7 to 0.8, alumina 3 to 5, PMMA 1.0 to 1.5, concrete 0.2 to 1.4` |
+| `0xD1CB` | `Critical crack size` | `a_c = (1/pi)(K_Ic/(Y sigma))**2` |
+| `0xD1CC` | `Failure assessment diagram` | `K_r = f(L_r), L_r = sigma_ref/sigma_y, f = (1 - 0.14 L_r**2)(0.3 + 0.7 e**(-0.65 L_r**6))` |
+
+#### 267.1.2 Fatigue
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD1CD` | `Stress amplitude` | `sigma_a = (sigma_max - sigma_min)/2 = Delta sigma/2` |
+| `0xD1CE` | `Mean stress` | `sigma_m = (sigma_max + sigma_min)/2` |
+| `0xD1CF` | `Stress ratio` | `R = sigma_min/sigma_max` |
+| `0xD1D0` | `Total strain-life` | `Delta eps/2 = (sigma_f'/E)(2 N_f)**b + eps_f' (2 N_f)**c` |
+| `0xD1D1` | `Morrow mean stress correction` | `Delta eps/2 = ((sigma_f' - sigma_m)/E)(2 N_f)**b + eps_f' (2 N_f)**c` |
+| `0xD1D2` | `Transition fatigue life` | `2 N_t = (eps_f' E/sigma_f')**(1/(b - c))` |
+| `0xD1D3` | `Endurance limit estimate (steel)` | `S_e' = 0.5 S_ut for S_ut <= 1400 MPa, 700 MPa above` |
+| `0xD1D4` | `Marin equation` | `S_e = k_a k_b k_c k_d k_e S_e'` |
+| `0xD1D5` | `Goodman line` | `sigma_a/S_e + sigma_m/S_ut = 1/n` |
+| `0xD1D6` | `Gerber parabola` | `n sigma_a/S_e + (n sigma_m/S_ut)**2 = 1` |
+| `0xD1D7` | `Soderberg line` | `sigma_a/S_e + sigma_m/S_y = 1/n` |
+| `0xD1D8` | `Modified Goodman with yield` | `Langer line sigma_a + sigma_m = S_y` |
+| `0xD1D9` | `Fatigue notch factor` | `K_f = 1 + q (K_t - 1)` |
+| `0xD1DA` | `Neuber's rule` | `K_t**2 = K_sigma K_eps, sigma eps = (K_t S)**2/E elastic-plastic notch` |
+| `0xD1DB` | `S-N curve slope` | `log10 N = log10 A - m log10 sigma_a, m = -1/b` |
+| `0xD1DC` | `Paris law` | `d a/d N = C (Delta K)**m, m = 2 to 4 for metals (m ~ 3 steels)` |
+| `0xD1DD` | `Stress intensity range` | `Delta K = Y Delta sigma sqrt(pi a)` |
+| `0xD1DE` | `Fatigue life integral` | `N_f = integral(a_0..a_c) d a/(C (Delta K)**m)` |
+| `0xD1DF` | `Fatigue life closed form (Y constant, m != 2)` | `N_f = (a_f**(1 - m/2) - a_0**(1 - m/2))/(C (1 - m/2) (Y Delta sigma sqrt(pi))**m)` |
+| `0xD1E0` | `Fatigue life for m = 2` | `N_f = ln(a_f/a_0)/(C pi (Y Delta sigma)**2)` |
+| `0xD1E1` | `Forman equation` | `d a/d N = C (Delta K)**m/((1 - R) K_c - Delta K)` |
+| `0xD1E2` | `Walker equation` | `d a/d N = C (K_max (1 - R)**(1 - gamma_w))**m` |
+| `0xD1E3` | `Fatigue threshold` | `no growth below Delta K_th ~ 3 to 6 MPa sqrt(m) (steel R = 0.1), 1 to 2 for aluminum` |
+| `0xD1E4` | `Paris rate sensitivity to stress range` | `d(da/dN)/d(Delta sigma) = m (da/dN)/Delta sigma` |
+| `0xD1E5` | `Short crack (El Haddad)` | `Delta K_th = Y Delta sigma_e sqrt(pi (a + a_0)), a_0 = (1/pi)(Delta K_th0/(Y Delta sigma_e))**2` |
+| `0xD1E6` | `Rainflow counting` | `cycle extraction method for variable amplitude loading` |
+| `0xD1E7` | `Rolling bearing life (Lundberg-Palmgren)` | `L_10 = (C/P)**p million revolutions, p = 3 ball, 10/3 roller` |
+
+#### 267.1.3 Vibrations of continuous systems
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD1E8` | `String wave equation` | `rho A u_tt = T u_xx, c = sqrt(T/(rho A))` |
+| `0xD1E9` | `String fixed ends` | `f_n = (n/(2 L)) sqrt(T/mu), mode sin(n pi x/L)` |
+| `0xD1EA` | `Bar longitudinal wave equation` | `u_tt = (E/rho) u_xx, c = sqrt(E/rho)` |
+| `0xD1EB` | `Bar fixed-free` | `f_n = (2 n - 1) c/(4 L)` |
+| `0xD1EC` | `Bar free-free or fixed-fixed` | `f_n = n c/(2 L)` |
+| `0xD1ED` | `Shaft torsional wave` | `theta_tt = (G/rho) theta_xx, c = sqrt(G/rho)` |
+| `0xD1EE` | `Euler-Bernoulli beam vibration` | `E I w_xxxx + rho A w_tt = 0` |
+| `0xD1EF` | `Beam natural frequencies` | `omega_n = (beta_n L)**2 sqrt(E I/(rho A L**4))` |
+| `0xD1F0` | `Simply supported beam` | `beta_n L = n pi, mode sin(n pi x/L)` |
+| `0xD1F1` | `Cantilever beam` | `cos(beta L) cosh(beta L) = -1: beta_n L = 1.8751, 4.6941, 7.8548, 10.9955, (2 n - 1) pi/2 for n > 4` |
+| `0xD1F2` | `Clamped-clamped beam` | `cos(beta L) cosh(beta L) = 1: beta_n L = 4.7300, 7.8532, 10.9956, 14.1372` |
+| `0xD1F3` | `Clamped-pinned beam` | `tan(beta L) = tanh(beta L): beta_n L = 3.9266, 7.0686, 10.2102, 13.3518` |
+| `0xD1F4` | `Pinned-free beam` | `tan(beta L) = tanh(beta L): beta_n L = 3.9266, 7.0686, ... plus rigid-body rotation` |
+| `0xD1F5` | `Cantilever fundamental frequency` | `f_1 = (1.8751**2/(2 pi)) sqrt(E I/(rho A L**4)) = 0.5596 sqrt(E I/(rho A))/L**2` |
+| `0xD1F6` | `Simply supported fundamental` | `f_1 = (pi/2) sqrt(E I/(rho A L**4))` |
+| `0xD1F7` | `Cantilever mode shape` | `W = cosh(beta x) - cos(beta x) - sigma_n (sinh(beta x) - sin(beta x)), sigma_n = (cosh(beta L) + cos(beta L))/(sinh(beta L) + sin(beta L))` |
+| `0xD1F8` | `Orthogonality of beam modes` | `integral rho A W_m W_n dx = 0 for m != n` |
+| `0xD1F9` | `Rayleigh quotient` | `omega**2 <= integral E I (w'')**2 dx/integral rho A w**2 dx` |
+| `0xD1FA` | `Static deflection estimate of frequency` | `f = (1/(2 pi)) sqrt(g/delta_st)` |
+| `0xD1FB` | `Tip mass cantilever` | `f = (1/(2 pi)) sqrt(3 E I/((M + 0.2357 m_beam) L**3))` |
+| `0xD1FC` | `Spring-mass frequency` | `f = (1/(2 pi)) sqrt(k/m)` |
+| `0xD1FD` | `Timoshenko beam correction (simply supported)` | `omega_T ~ omega_EB (1 - (1/2)(n pi r/L)**2 (1 + E/(kappa G))) for small n pi r/L (r radius of gyration)` |
+| `0xD1FE` | `Simply supported beam under axial load` | `omega_n**2 = omega_n0**2 (1 - P/P_cr,n), P_cr,n = n**2 pi**2 E I/L**2` |
+| `0xD1FF` | `Rectangular plate SS` | `f_mn = (pi/2) ((m/a)**2 + (n/b)**2) sqrt(D/(rho h))` |
+| `0xD200` | `Damped single degree of freedom` | `m x'' + c x' + k x = F, omega_d = omega_n sqrt(1 - zeta**2), zeta = c/(2 sqrt(k m))` |
+| `0xD201` | `Dynamic magnification` | `X/X_st = 1/sqrt((1 - r**2)**2 + (2 zeta r)**2), r = omega/omega_n` |
+| `0xD202` | `Resonant peak` | `Q = 1/(2 zeta), peak at r = sqrt(1 - 2 zeta**2)` |
+| `0xD203` | `Rayleigh damping` | `C = alpha M + beta K, zeta_n = alpha/(2 omega_n) + beta omega_n/2` |
+| `0xD204` | `Mode superposition` | `w(x,t) = sum_n W_n(x) q_n(t), q_n'' + 2 zeta_n omega_n q_n' + omega_n**2 q_n = F_n/M_n` |
+
+#### 267.1.4 Elastic waves
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD205` | `P-wave speed` | `c_P = sqrt((lambda_L + 2 mu_L)/rho) = sqrt((K + 4 G/3)/rho)` |
+| `0xD206` | `S-wave speed` | `c_S = sqrt(mu_L/rho) = sqrt(G/rho)` |
+| `0xD207` | `Speed ratio` | `c_P/c_S = sqrt((2 - 2 nu)/(1 - 2 nu))` |
+| `0xD208` | `Poisson solid (nu = 1/4)` | `c_P/c_S = sqrt 3` |
+| `0xD209` | `Thin rod speed` | `c_0 = sqrt(E/rho)` |
+| `0xD20A` | `Plate (plane stress) speed` | `c_p = sqrt(E/(rho (1 - nu**2)))` |
+| `0xD20B` | `Rayleigh wave speed (Bergmann-Viktorov approximation)` | `c_R = c_S (0.862 + 1.14 nu)/(1 + nu) (within 1.5 percent for 0 <= nu <= 0.5)` |
+| `0xD20C` | `Rayleigh equation` | `(2 - xi)**2 = 4 sqrt(1 - xi) sqrt(1 - xi c_S**2/c_P**2), xi = c_R**2/c_S**2` |
+| `0xD20D` | `Rayleigh speed for nu = 0.25` | `c_R = 0.9194 c_S` |
+| `0xD20E` | `Rayleigh wave decay` | `amplitude decays e**(-q z) with depth, extent about one wavelength, retrograde elliptical motion at surface` |
+| `0xD20F` | `Love wave dispersion (layer H on halfspace)` | `tan(k H sqrt(c**2/c_S1**2 - 1)) = (mu_2 sqrt(1 - c**2/c_S2**2))/(mu_1 sqrt(c**2/c_S1**2 - 1)), c_S1 < c < c_S2` |
+| `0xD210` | `Lamb waves (symmetric)` | `tan(q h)/tan(p h) = -4 k**2 p q/(q**2 - k**2)**2, p**2 = omega**2/c_P**2 - k**2, q**2 = omega**2/c_S**2 - k**2 (half-thickness h)` |
+| `0xD211` | `Lamb waves (antisymmetric)` | `tan(q h)/tan(p h) = -(q**2 - k**2)**2/(4 k**2 p q)` |
+| `0xD212` | `Stoneley wave` | `interface wave exists only for close density and shear-speed values` |
+| `0xD213` | `Elastic wave energy density` | `w = (1/2) rho v**2 + (1/2) sigma_ij eps_ij` |
+| `0xD214` | `Wave impedance` | `Z = rho c` |
+| `0xD215` | `Normal incidence reflection (displacement/stress amplitude)` | `R = (Z_2 - Z_1)/(Z_2 + Z_1)` |
+| `0xD216` | `Normal incidence transmission` | `T = 2 Z_1/(Z_1 + Z_2) (particle velocity), 2 Z_2/(Z_1 + Z_2) (stress)` |
+| `0xD217` | `Snell law for elastic waves` | `sin(theta_P1)/c_P1 = sin(theta_S1)/c_S1 = sin(theta_P2)/c_P2 = sin(theta_S2)/c_S2` |
+| `0xD218` | `Critical angle for P to S head wave` | `sin(theta_c) = c_P1/c_P2` |
+| `0xD219` | `Seismic travel time (flat layer)` | `t = x/c_1 for direct wave; t = x/c_2 + 2 h cos(theta_c)/c_1 head wave` |
+| `0xD21A` | `Group velocity of Lamb mode` | `c_g = d omega/d k` |
+| `0xD21B` | `Ultrasonic testing wavelength` | `lambda = c/f; 5 MHz in steel (c_P = 5900 m/s): 1.18 mm` |
+| `0xD21C` | `Attenuation quality factor` | `Q = 2 pi E/Delta E, amplitude decay e**(-pi f x/(Q c))` |
+
+#### 267.1.5 Hyperelastic and rubber elasticity
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD21D` | `Stretch invariants` | `I_1 = lambda_1**2 + lambda_2**2 + lambda_3**2, I_2 = lambda_1**2 lambda_2**2 + lambda_2**2 lambda_3**2 + lambda_3**2 lambda_1**2, J = lambda_1 lambda_2 lambda_3` |
+| `0xD21E` | `Incompressible constraint` | `J = 1 (lambda_1 lambda_2 lambda_3 = 1)` |
+| `0xD21F` | `Uniaxial stretch lambda (incompressible)` | `stretches (lambda, lambda**(-1/2), lambda**(-1/2))` |
+| `0xD220` | `Equibiaxial stretch` | `stretches (lambda, lambda, lambda**(-2))` |
+| `0xD221` | `Pure shear stretch` | `stretches (lambda, 1, 1/lambda)` |
+| `0xD222` | `Rubber statistical theory` | `W = (n k T/2)(I_1 - 3), shear modulus mu = n k T` |
+| `0xD223` | `Neo-Hookean energy` | `W = (mu/2)(I_1 - 3)` |
+| `0xD224` | `Neo-Hookean first Piola stress` | `P = mu F - p F**(-T) (incompressible)` |
+| `0xD225` | `Neo-Hookean Cauchy stress` | `sigma = mu B - p I, B = F F^T` |
+| `0xD226` | `Compressible neo-Hookean` | `W = (mu/2)(J**(-2/3) I_1 - 3) + (K/2)(J - 1)**2` |
+| `0xD227` | `Neo-Hookean uniaxial Cauchy stress` | `sigma = mu (lambda**2 - 1/lambda)` |
+| `0xD228` | `Neo-Hookean uniaxial nominal stress` | `P = mu (lambda - lambda**(-2))` |
+| `0xD229` | `Neo-Hookean tangent modulus (nominal)` | `dP/d lambda = mu (1 + 2 lambda**(-3)), equals 3 mu = E at lambda = 1` |
+| `0xD22A` | `Neo-Hookean equibiaxial Cauchy stress` | `sigma = mu (lambda**2 - lambda**(-4))` |
+| `0xD22B` | `Neo-Hookean simple shear` | `sigma_xy = mu gamma, N_1 = sigma_xx - sigma_yy = mu gamma**2` |
+| `0xD22C` | `Mooney-Rivlin energy` | `W = C_10 (I_1 - 3) + C_01 (I_2 - 3)` |
+| `0xD22D` | `Mooney-Rivlin shear modulus` | `mu = 2 (C_10 + C_01)` |
+| `0xD22E` | `Mooney-Rivlin uniaxial Cauchy stress` | `sigma = 2 (lambda**2 - 1/lambda)(C_10 + C_01/lambda)` |
+| `0xD22F` | `Mooney-Rivlin uniaxial nominal stress` | `P = 2 (lambda - lambda**(-2))(C_10 + C_01/lambda)` |
+| `0xD230` | `Mooney plot` | `P/(2 (lambda - lambda**(-2))) = C_10 + C_01/lambda linear in 1/lambda` |
+| `0xD231` | `Mooney-Rivlin equibiaxial` | `sigma = 2 (lambda**2 - lambda**(-4))(C_10 + C_01 lambda**2)` |
+| `0xD232` | `Yeoh energy` | `W = C_10 (I_1 - 3) + C_20 (I_1 - 3)**2 + C_30 (I_1 - 3)**3` |
+| `0xD233` | `Yeoh shear modulus` | `mu = 2 C_10` |
+| `0xD234` | `Yeoh uniaxial Cauchy stress` | `sigma = 2 (lambda**2 - 1/lambda)(C_10 + 2 C_20 (I_1 - 3) + 3 C_30 (I_1 - 3)**2)` |
+| `0xD235` | `Yeoh derivative dW/dI_1` | `W_1 = C_10 + 2 C_20 (I_1 - 3) + 3 C_30 (I_1 - 3)**2` |
+| `0xD236` | `General isotropic incompressible stress` | `sigma = -p I + 2 W_1 B - 2 W_2 B**(-1) (W_i = dW/dI_i)` |
+| `0xD237` | `Ogden energy` | `W = sum_p (mu_p/alpha_p)(lambda_1**alpha_p + lambda_2**alpha_p + lambda_3**alpha_p - 3)` |
+| `0xD238` | `Ogden principal stress` | `sigma_i = -p + sum_p mu_p lambda_i**alpha_p` |
+| `0xD239` | `Ogden shear modulus` | `mu = (1/2) sum_p mu_p alpha_p` |
+| `0xD23A` | `Ogden uniaxial stress` | `sigma = sum_p mu_p (lambda**alpha_p - lambda**(-alpha_p/2))` |
+| `0xD23B` | `Ogden recovers neo-Hookean` | `single term alpha = 2, mu_1 = mu` |
+| `0xD23C` | `Ogden recovers Mooney-Rivlin` | `two terms alpha = 2 and -2, mu_1 = 2 C_10, mu_2 = -2 C_01` |
+| `0xD23D` | `Gent energy` | `W = -(mu J_m/2) ln(1 - (I_1 - 3)/J_m)` |
+| `0xD23E` | `Gent uniaxial Cauchy stress` | `sigma = mu (lambda**2 - 1/lambda)/(1 - (I_1 - 3)/J_m)` |
+| `0xD23F` | `Gent limiting stretch` | `I_1 - 3 -> J_m: stress diverges (locking)` |
+| `0xD240` | `Gent small strain limit` | `J_m -> inf recovers neo-Hookean` |
+| `0xD241` | `Arruda-Boyce (eight-chain) energy` | `W = mu sum_(i=1..5) (C_i/lambda_L**(2 i - 2))(I_1**i - 3**i), C = (1/2, 1/20, 11/1050, 19/7000, 519/673750)` |
+| `0xD242` | `Arruda-Boyce initial shear modulus` | `mu_0 = mu (1 + 3/(5 lambda_L**2) + 99/(175 lambda_L**4) + ...)` |
+| `0xD243` | `Arruda-Boyce Langevin form` | `sigma = -p I + (n k T/3)(sqrt N/lambda_chain) L^-1(lambda_chain/sqrt N) B, lambda_chain = sqrt(I_1/3)` |
+| `0xD244` | `Langevin inverse approximations` | `L^-1(y) ~ y (3 - y**2)/(1 - y**2) (Cohen)` |
+| `0xD245` | `Valanis-Landel hypothesis` | `W = w(lambda_1) + w(lambda_2) + w(lambda_3)` |
+| `0xD246` | `Cauchy stress from W (compressible)` | `sigma = (1/J) F (dW/dF)^T = (2/J) F (dW/dC) F^T` |
+| `0xD247` | `Hyperelastic tangent` | `A_ijkl = d**2 W/(d F_ij d F_kl)` |
+| `0xD248` | `Biot strain` | `E_Biot = U - I (right stretch tensor U = sqrt(F^T F))` |
+| `0xD249` | `Green-Lagrange strain` | `E = (1/2)(F^T F - I)` |
+| `0xD24A` | `Second Piola-Kirchhoff stress` | `S = dW/dE = 2 dW/dC` |
+| `0xD24B` | `Kirchhoff stress` | `tau = J sigma` |
+| `0xD24C` | `Polar decomposition` | `F = R U = V R` |
+| `0xD24D` | `Mullins effect` | `stress softening upon first loading cycle in filled rubber` |
+| `0xD24E` | `Incompressible bulk` | `Poisson ratio 0.499 for natural rubber, K/G ~ 1000 to 10000` |
+
+#### 267.1.6 Material property table (typical room-temperature values)
+
+| ID | Expression | Relation |
+|:---|:---|:---|
+| `0xD24F` | `Structural steel (carbon)` | `rho = 7850 kg/m**3, E = 200 GPa, nu = 0.30, yield 250 MPa, k = 50 W/(m K), alpha_T = 12e-6 /K` |
+| `0xD250` | `Stainless steel 304` | `rho = 8000 kg/m**3, E = 193 GPa, nu = 0.29, k = 16 W/(m K), alpha_T = 17e-6 /K` |
+| `0xD251` | `Aluminum 6061-T6` | `rho = 2700 kg/m**3, E = 69 GPa, nu = 0.33, yield 276 MPa, UTS 310 MPa, k = 167 W/(m K), alpha_T = 23.6e-6 /K` |
+| `0xD252` | `Aluminum 7075-T6` | `rho = 2810 kg/m**3, E = 71.7 GPa, yield 503 MPa, UTS 572 MPa` |
+| `0xD253` | `Copper` | `rho = 8960 kg/m**3, E = 117 GPa, nu = 0.34, k = 401 W/(m K), alpha_T = 16.5e-6 /K` |
+| `0xD254` | `Titanium Ti-6Al-4V` | `rho = 4430 kg/m**3, E = 114 GPa, nu = 0.34, yield 880 MPa, k = 6.7 W/(m K), alpha_T = 8.6e-6 /K` |
+| `0xD255` | `Iron (pure)` | `rho = 7870 kg/m**3, E = 211 GPa, nu = 0.29, k = 80 W/(m K)` |
+| `0xD256` | `Tungsten` | `rho = 19250 kg/m**3, E = 411 GPa, nu = 0.28, k = 173 W/(m K), alpha_T = 4.5e-6 /K` |
+| `0xD257` | `Gold` | `rho = 19300 kg/m**3, E = 79 GPa, nu = 0.44, k = 318 W/(m K)` |
+| `0xD258` | `Silver` | `rho = 10490 kg/m**3, E = 83 GPa, nu = 0.37, k = 429 W/(m K)` |
+| `0xD259` | `Lead` | `rho = 11340 kg/m**3, E = 16 GPa, nu = 0.44, k = 35 W/(m K)` |
+| `0xD25A` | `Magnesium alloy AZ31` | `rho = 1770 kg/m**3, E = 45 GPa, nu = 0.35` |
+| `0xD25B` | `Silicon (single crystal, isotropic estimate)` | `rho = 2330 kg/m**3, E = 130 to 185 GPa, k = 148 W/(m K), alpha_T = 2.6e-6 /K` |
+| `0xD25C` | `Diamond` | `rho = 3515 kg/m**3, E = 1050 GPa, k = 2000 W/(m K)` |
+| `0xD25D` | `Soda-lime glass` | `rho = 2500 kg/m**3, E = 70 GPa, nu = 0.22, k = 1.0 W/(m K), alpha_T = 9e-6 /K` |
+| `0xD25E` | `Concrete` | `rho = 2400 kg/m**3, E = 25 to 40 GPa, nu = 0.2, compressive strength 20 to 50 MPa, k = 1.7 W/(m K), alpha_T = 10e-6 /K` |
+| `0xD25F` | `Granite` | `rho = 2650 to 2750 kg/m**3, E = 50 to 70 GPa, k = 2.5 to 3 W/(m K)` |
+| `0xD260` | `Nylon 66` | `rho = 1140 kg/m**3, E = 2.7 GPa, nu = 0.39` |
+| `0xD261` | `PMMA` | `rho = 1180 kg/m**3, E = 3.0 GPa, nu = 0.37` |
+| `0xD262` | `Epoxy` | `rho = 1200 kg/m**3, E = 3 GPa, nu = 0.35` |
+| `0xD263` | `Natural rubber` | `rho = 930 kg/m**3, E = 0.01 to 0.1 GPa, nu = 0.499, shear modulus 0.3 to 0.7 MPa` |
+| `0xD264` | `Carbon fiber/epoxy (unidirectional)` | `rho = 1600 kg/m**3, E_1 = 135 GPa, E_2 = 10 GPa, G_12 = 5 GPa, nu_12 = 0.3` |
+| `0xD265` | `Oak (along grain)` | `rho = 700 kg/m**3, E = 11 GPa` |
+| `0xD266` | `Water` | `rho = 998 kg/m**3, K = 2.2 GPa, k = 0.60 W/(m K)` |
+| `0xD267` | `Mercury` | `rho = 13534 kg/m**3, K = 28.5 GPa, k = 8.3 W/(m K)` |
+| `0xD268` | `Air (20 C)` | `rho = 1.204 kg/m**3, k = 0.0257 W/(m K), c_p = 1005 J/(kg K)` |
+| `0xD269` | `Specific heat values` | `water 4182 J/(kg K), steel 490, aluminum 897, copper 385` |
+| `0xD26A` | `Rule of mixtures (Voigt)` | `E_c = V_f E_f + V_m E_m (parallel, upper bound)` |
+| `0xD26B` | `Reuss bound` | `1/E_c = V_f/E_f + V_m/E_m (series, lower bound)` |
+| `0xD26C` | `Halpin-Tsai` | `E_2/E_m = (1 + xi eta V_f)/(1 - eta V_f), eta = (E_f/E_m - 1)/(E_f/E_m + xi)` |
+| `0xD26D` | `Cellular solids (Gibson-Ashby)` | `E*/E_s ~ (rho*/rho_s)**2 (open cell), ~ rho*/rho_s (closed membranes + struts)` |
+| `0xD26E` | `Hall-Petch` | `sigma_y = sigma_0 + k_y/sqrt(d)` |
+| `0xD26F` | `Peierls and Taylor hardening` | `sigma_y ~ alpha G b sqrt(rho_dislocation)` |
+| `0xD270` | `Ashby selection index (stiff beam)` | `M = E**(1/2)/rho` |
+| `0xD271` | `Specific stiffness` | `E/rho: steel 25.5, aluminum 25.6, CFRP 84 MN m/kg` |
