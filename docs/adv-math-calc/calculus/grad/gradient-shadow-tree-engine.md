@@ -1127,6 +1127,20 @@ A static table mapping **language intrinsics and library functions** to Gradient
 
 An intrinsic with **no** binding and no shape match is `Opaque` (§4.6).
 
+## 6.8 Catalog pattern sets and permanent ids
+
+The regex patterns for every catalog entry are generated, not hand-written, and live beside this spec: [`derivatives-regex.csv`](./derivatives-regex.csv) (one row per entry), [`derivatives-regex-sets.csv`](./derivatives-regex-sets.csv) (deduplicated `PatternSet` shards of at most 4,000 regexes) and [`derivatives-regex.md`](./derivatives-regex.md) (schema, dialect compliance, limits). They follow the Vetra regex dialect ([`regex-rules.md`](../../../others/regex-rules.md), [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)): linear FSA only, no look-around, back-references or counted repetition.
+
+| Shard kind | Input | Output | Used by |
+| :--- | :--- | :--- | :--- |
+| `flat-*` | flat line of one AST node (6.3) | leaf class `K<n>` | node matching, `Multiline` |
+| `chain-*` | flat line of a node whose children are already classified | fusion state `F<pid>_<k>` | composite recognition (6.4) |
+| `text-*` | expression text (6.6) | candidate leaf | `$eval` / string path |
+| `name-*` | identifier or call name | candidate leaf | binding-table lookup (6.7) |
+| `name-weak-*` | identifier or call name | candidate leaf | opt-in only (over-matches) |
+
+A regex hit carries the **permanent pattern id** (`word32 = bank << 16 | pid`, `derivatives-id-map.md`), not a leaf ordinal: leaf ordinals change when the catalog is rebuilt, ids do not. The matcher resolves id to leaf through the Gradient Tree's `pid_to_leaf[]` table (`gradient-tree-container.md` 4.1) and then reads the 8-byte hot leaf. Most entries (named and descriptive ones) only have name patterns, so a name hit selects a *candidate*; structural confirmation (`verify_kind`) and the binding table decide, never the name hit alone.
+
 ---
 
 # 7. EINSUM EQUATIONS: REGEX-PARSED, SYMBOLICALLY DIFFERENTIATED

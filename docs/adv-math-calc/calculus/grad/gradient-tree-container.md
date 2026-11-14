@@ -208,7 +208,20 @@ $struct: GradLeafCold {           # logical row; physically 6 parallel arrays
     u32 src_line;                 # line in derivatives.md (traceability)
     u32 next_deriv;               # leaf whose *function* equals this leaf's derivative (n-th derivative chain), 0xFFFFFFFF = none
     u16 domain_guard;             # DomainGuard id or 0xFFFF
+    u32 pid_word;                 # permanent catalog id: (bank << 16) | pid  (derivatives.csv word32_hex); see 4.1
+    u32 ptn_row;                  # row in derivatives-regex.csv / the shadow-tree PatternSet shard tables (u32 0xFFFFFFFF = none)
 }
+
+### 4.1 Pattern id side tables (keeps `GradLeafHot` at 8 bytes)
+
+The permanent 16-bit pattern id (`pid = word & 0xFFFF`, `bank = word >> 16`, see `derivatives-id-map.md`) is **not** stored in the hot leaf. A point lookup never needs it; only regex hits, persistence, diagnostics and rebuild matching do. Two side tables carry it:
+
+| Table | Shape | Size | Use |
+| :--- | :--- | :-: | :--- |
+| `pid_word[]` | `u32 x N`, indexed by leaf ordinal | `4 * N` | leaf -> permanent id (cold) |
+| `pid_to_leaf[]` | `u32 x 65536` for bank 0, `0xFFFFFFFF` = unassigned; banks > 0 via a sorted `(word, leaf)` overflow list | 256 KB | id -> leaf (regex hit -> leaf, `.vgt` reload) |
+
+Rules: ids are permanent and never reused; the leaf ordinal is **not** stable across catalog rebuilds, the id is. Anything persisted outside the `.vgt` (regex shard rows, model checkpoints, user rule bindings) references the id and resolves it through `pid_to_leaf`. A shadow-tree class symbol `K<n>` (n = leaf ordinal) is resolved to an id only for diagnostics. The only mutable word of a leaf is `compiled_slot` (atomic, written once by the compile lanes); the hot record itself is immutable under copy-on-write (section 10).
 
 $struct: RuleProgram {            # hash-consed bytecode (see 8)
     u16 code_len;
@@ -241,6 +254,7 @@ $struct: DomainGuard {
 | RuleProgramPool    offsets[u32] + code bytes (hash-consed)    ($tier2_dram/$tier4)  |
 | compiled_slot[u32] x N  (atomic, 0 -> code id; written once by compile lanes)      |
 | LeafCold SoA: expr_off[] deriv_off[] key32[] src_line[] next_deriv[] guard[]       |
+| pid_word[] u32 x N  ;  ptn_row[] u32 x N  ;  pid_to_leaf[] u32 x 65536 (4.1)        |
 | NameIndex (radix) + front-coded string pool, LZ4 blocks     ($tier4_zram/$tier5)   |
 | DomainGuard table                                                                  |
 +-----------------------------------------------------------------------------------+
@@ -272,7 +286,7 @@ $struct: DomainGuard {
 | Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1382192 B |
 | Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 38924 distinct, 1405 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `648452` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`331116` bytes) fit within L2. Cold text never occupies hot cache lines.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `648452` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`331116` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -662,7 +676,7 @@ A patch (new rule, corrected derivative, retired alias) copies **only the 4 bran
 | Offset | Field | Size | Notes |
 | :--- | :--- | :-: | :--- |
 | 0 | magic `"VGT1"` | 4 | |
-| 4 | version (u16) / flags (u16) | 4 | flags: `has_programs`, `has_cold_text`, `lz4_cold` |
+| 4 | version (u16) / flags (u16) | 4 | flags: `has_programs`, `has_cold_text`, `lz4_cold`, `has_pid_tables` (4.1) |
 | 8 | `N_leaves`, `N_branches` | 8 | |
 | 16 | section offset table (u64 x 12) | 96 | each section 64B-aligned |
 | 112 | source SHA-256 of `derivatives.md` | 32 | staleness check |
