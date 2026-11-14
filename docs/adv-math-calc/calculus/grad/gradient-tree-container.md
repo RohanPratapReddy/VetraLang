@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 29814 entries** of [`derivatives.md`](./derivatives.md) (28693 table rows + 1121 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 31327 entries** of [`derivatives.md`](./derivatives.md) (30206 table rows + 1121 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(29814 entries, source of truth)"]
+    CAT["derivatives.md<br/>(31327 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 216 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 528 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 1458 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 29814 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 235 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 547 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 1535 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 31327 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **2203**.
+Total branch records (levels 1-3 plus root): **2318**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1121 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 28693 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 30206 |
 
 ---
 
@@ -250,7 +250,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 248918 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 261600 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -262,17 +262,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **29814** |
-| Branch records `B` | root + parts + chapters + groups | **2203** |
-| Hot leaf array | `8 * N` bytes | **238512 B** |
-| Branch records | `16 * B` bytes | **35248 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **213670 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **487430 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 2953864 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1024702 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 29350 distinct, 879 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **31327** |
+| Branch records `B` | root + parts + chapters + groups | **2318** |
+| Hot leaf array | `8 * N` bytes | **250616 B** |
+| Branch records | `16 * B` bytes | **37088 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **224512 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **512216 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 3147928 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1100066 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 30759 distinct, 1081 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `487430` bytes, i.e. it fits within a typical 1 MB L2 with ample margin; the HeadIndex plus branch tables alone (`248918` bytes) fit within L2. Cold text never occupies hot cache lines.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `512216` bytes, i.e. it fits within a typical 1 MB L2 with ample margin; the HeadIndex plus branch tables alone (`261600` bytes) fit within L2. Cold text never occupies hot cache lines.
 
 ---
 
@@ -462,7 +462,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 29814 leaves have **7372 distinct derived head symbols**; the mean head-bucket size is **4.04** leaves, the median is **1**, and the largest buckets are `d` (940), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (247), `Space` (234), `implicit` (176). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 31327 leaves have **7590 distinct derived head symbols**; the mean head-bucket size is **4.13** leaves, the median is **1**, and the largest buckets are `d` (943), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (254), `Space` (234), `implicit` (176). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -882,7 +882,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (29814); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (31327); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -909,10 +909,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(29814u32, t.$_leaf_count_$);                 # 28693 rows + 1121 rule lines
-    assert_eq(2203u32, t.$_branch_count_$);                # root + 216 parts + 528 chapters + 1458 groups
+    assert_eq(31327u32, t.$_leaf_count_$);                 # 30206 rows + 1121 rule lines
+    assert_eq(2318u32, t.$_branch_count_$);                # root + 235 parts + 547 chapters + 1535 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 29814u32), all);
+    assert_eq((0u32, 31327u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -1748,17 +1748,55 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P215.C01 | Point symmetries X = xi(x, y)*d/dx + eta(x, y)*d/dy of ODEs y^(n) = F(x, y, y', ..., y^(n-1)); subscripts denote partial derivatives, D total derivative | 29742 | 29771 | 29 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P216** | **Numerical methods III: symplectic and exponential integrators, step control, extrapolation, Bvp discretisations, sensitivities, neural ODEs** | 29771 | 29814 | 43 |  |  |  |  |
 | P216.C01 | Integrator formulas, error control, boundary value solvers and ODE-based learning models | 29771 | 29814 | 43 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P217** | **Part 1: Classification, characteristics, canonical forms, well-posedness, boundary conditions** | 29814 | 29899 | 85 |  |  |  |  |
+| P217.C01 | Classification and general theory of PDE (u = u(x,y) or u(x1..xn); subscripts are partial derivatives; Delta = Laplacian) | 29814 | 29899 | 85 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P218** | **Part 2: Laplace and Poisson equations: fundamental solutions, Green functions, kernels, mean value property** | 29899 | 29973 | 74 |  |  |  |  |
+| P218.C01 | Laplace and Poisson equations (Delta = Laplacian; omega_n = volume of unit ball in R**n; n-dimensional surface area of unit sphere S**(n-1) is n omega_n) | 29899 | 29973 | 74 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P219** | **Part 3: Laplacian eigenvalues and eigenfunctions of standard domains, spectral inequalities** | 29973 | 30057 | 84 |  |  |  |  |
+| P219.C01 | Eigenproblem -Delta u = lambda u (Dirichlet D, Neumann N, Robin R, periodic P; j_(n,k) = k-th positive zero of J_n; j'_(n,k) = k-th positive zero of J_n') | 29973 | 30057 | 84 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P220** | **Part 4: Heat and diffusion equations: kernels, boundary problems, transforms, similarity solutions** | 30057 | 30156 | 99 |  |  |  |  |
+| P220.C01 | Heat equation u_t = k Delta u (k > 0 diffusivity; erf(z) = (2/sqrt(pi)) integral(0..z) e**(-s**2) ds; erfc = 1 - erf) | 30057 | 30156 | 99 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P221** | **Part 5: Wave equation, Klein-Gordon, telegraph, vibrating strings and membranes, dispersion** | 30156 | 30246 | 90 |  |  |  |  |
+| P221.C01 | Wave equation u_tt = c**2 Delta u (c wave speed; H Heaviside; Y_n Bessel of second kind) | 30156 | 30246 | 90 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P222** | **Part 6: First-order PDE, conservation laws, shocks, Burgers, Hamilton-Jacobi, eikonal** | 30246 | 30342 | 96 |  |  |  |  |
+| P222.C01 | First-order equations and hyperbolic conservation laws (u_t + f(u)_x = 0 unless stated) | 30246 | 30342 | 96 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P223** | **Part 7: Schrodinger and Dirac equations: exact solutions, wave packets, propagators, spectra** | 30342 | 30438 | 96 |  |  |  |  |
+| P223.C01 | Schrodinger equation i hbar psi_t = -(hbar**2/(2 m)) Delta psi + V psi (H = Hamiltonian; psi normalized unless stated) | 30342 | 30438 | 96 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P224** | **Part 8: Fokker-Planck and Kolmogorov equations, transition densities, diffusions** | 30438 | 30505 | 67 |  |  |  |  |
+| P224.C01 | Diffusion dX = b(X) dt + sigma(X) dW; density p(x,t) obeys Fokker-Planck p_t = -(b p)_x + (1/2)(sigma**2 p)_xx; transition density p(t,x,y) (start at x, end at y) | 30438 | 30505 | 67 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P225** | **Part 9: Navier-Stokes and Euler equations: exact solutions, boundary layers, vortices, stability** | 30505 | 30622 | 117 |  |  |  |  |
+| P225.C01 | Incompressible Navier-Stokes u_t + (u.grad)u = -grad p/rho + nu Delta u, div u = 0 (nu kinematic viscosity, mu = rho nu, omega = curl u vorticity, psi stream function) | 30505 | 30622 | 117 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P226** | **Part 10: Integrable nonlinear PDE I: KdV family, mKdV, sine-Gordon, phi-4 kinks** | 30622 | 30687 | 65 |  |  |  |  |
+| P226.C01 | Soliton equations with exact solutions (subscripts are partial derivatives; sech = 1/cosh; solutions machine-checked by finite differences) | 30622 | 30687 | 65 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P227** | **Part 11: Integrable nonlinear PDE II: Nls family, Kp, Camassa-Holm, Benjamin-Ono, Boussinesq, Toda, Akns and inverse scattering** | 30687 | 30752 | 65 |  |  |  |  |
+| P227.C01 | Nonlinear Schrodinger and other integrable equations (Nls normalization i psi_t + psi_xx/2 + \|psi\|**2 psi = 0 unless stated; Nls bright, dark, Peregrine and Akhmediev solutions were machine-checked by finite differences) | 30687 | 30752 | 65 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P228** | **Part 12: Reaction-diffusion, pattern formation, phase-field and amplitude equations** | 30752 | 30829 | 77 |  |  |  |  |
+| P228.C01 | Reaction-diffusion and pattern equations (u_t = D u_xx + f(u) unless stated) | 30752 | 30829 | 77 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P229** | **Part 13: Helmholtz, Yukawa, biharmonic and other Green functions; radiation conditions; image catalogs** | 30829 | 30892 | 63 |  |  |  |  |
+| P229.C01 | Free-space Green functions of constant-coefficient operators (G = response to delta; H_n^(1) Hankel, K_n, I_n modified Bessel, k wavenumber, m screening mass) | 30829 | 30892 | 63 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P230** | **Part 14: Separation of variables, special-function tables, expansions and integral transforms for PDE** | 30892 | 30974 | 82 |  |  |  |  |
+| P230.C01 | Separation of variables and transform pairs (Y_lm spherical harmonics, P_l Legendre, J_n Bessel, L Laguerre, H Hermite) | 30892 | 30974 | 82 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P231** | **Part 15: Finite-difference schemes: truncation error, amplification factors, stability limits, dispersion** | 30974 | 31044 | 70 |  |  |  |  |
+| P231.C01 | Rules | 30974 | 31044 | 70 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P232** | **Part 16: Finite elements, finite volumes, discontinuous Galerkin, spectral methods, multigrid, time stepping** | 31044 | 31126 | 82 |  |  |  |  |
+| P232.C01 | Discretization machinery (h mesh size, N unknowns, V_h finite-element space) | 31044 | 31126 | 82 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P233** | **Part 17: Functional-analytic theory, Sobolev spaces, regularity, semigroups, calculus of variations** | 31126 | 31193 | 67 |  |  |  |  |
+| P233.C01 | Statements with conditions (Omega bounded open set in R**n with Lipschitz boundary unless stated; W**(k,p) Sobolev space) | 31126 | 31193 | 67 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P234** | **Part 18: PDE and machine learning: PINN, neural operators, score-based models, optimal transport** | 31193 | 31247 | 54 |  |  |  |  |
+| P234.C01 | Physics-informed and operator-learning formulas (u_theta network, N nonlinear operator, collocation points x_i in Omega, boundary points y_j) | 31193 | 31247 | 54 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P235** | **Part 19: Kinetic equations, geometric flows, Monge-Ampere, minimal surfaces, gauge and gravity field equations, wave systems** | 31247 | 31327 | 80 |  |  |  |  |
+| P235.C01 | Field equations stated as PDE systems with standard solutions and conditions | 31247 | 31327 | 80 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 39146 lines, SHA-256 `12364534fddac6abc3f738a14cf1e3e0ef93f6bda81622309954233e7174fcb5` |
-| Table rows parsed | 28693 |
+| Source file | `derivatives.md`, 41179 lines, SHA-256 `5446184efaad4e1dcac73fc1ff145c63514984e94b347b218ad73e54359edeb1` |
+| Table rows parsed | 30206 |
 | Rule lines parsed | 1121 |
-| **Leaves emitted below** | **29814** |
-| Source pipe-lines accounted for | 32730 = 28693 rows + 1121 rule rows + 1458 header rows + 1458 separator rows |
+| **Leaves emitted below** | **31327** |
+| Source pipe-lines accounted for | 34397 = 30206 rows + 1121 rule rows + 1535 header rows + 1535 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 29814 of 29814 |
+| Entries present in the output | 31327 of 31327 |
 
 ## 16.2 Reading the catalog
 
@@ -36856,6 +36894,1769 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 29811 | `0x52A3` | `61b725d9` | `Row` | `S4/state-space layer kernel` | `x' = A*x + B*u, y = C*x: convolution kernel K(t) = C*e**(A*t)*B; zero-order-hold discretisation K_k = C*A_d**k*B_d with A_d = e**(A*dt)` |
 | 29812 | `0x52A4` | `9b8ba4c6` | `Row` | `HiPPO-LegS matrix` | `A_nk = sqrt((2n + 1)*(2k + 1)) for n > k, n + 1 for n = k, 0 for n < k; x' = -(1/t)*A*x + (1/t)*B*u projects the history onto Legendre polynomials` |
 | 29813 | `0x52A5` | `ccb150ff` | `Row` | `Neural ODE augmented state` | `adding auxiliary dimensions h_aug' = f(h_aug) lets the flow represent non-homeomorphic maps limited otherwise by non-intersecting trajectories` |
+
+
+### Part P217 — Part 1: Classification, characteristics, canonical forms, well-posedness, boundary conditions  (leaves 29814..29898)
+
+
+#### P217.C01 Classification and general theory of PDE (u = u(x,y) or u(x1..xn); subscripts are partial derivatives; Delta = Laplacian)  (leaves 29814..29898, 85 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Order, linearity and type** | |
+| 29814 | `0x583B` | `1930b2d0` | `Row` | `Order of a PDE` | `the highest order of partial derivative of u appearing; u_t = u_xx is order 2, u_t + u u_x = 0 is order 1, u_t + u_xxx + 6 u u_x = 0 is order 3` |
+| 29815 | `0x583C` | `7c5d3a7b` | `Row` | `Linear PDE` | `L u = f with L linear in u and its derivatives: L(a u + b v) = a L u + b L v; homogeneous if f = 0; solutions of L u = 0 form a vector space` |
+| 29816 | `0x583D` | `18886dbd` | `Row` | `Semilinear PDE` | `highest-order terms linear in the highest derivatives with coefficients depending only on x: e.g. u_t = Delta u + f(u) (Fisher, Allen-Cahn, sine-Gordon u_tt - u_xx = -sin u)` |
+| 29817 | `0x583E` | `3dd9050e` | `Row` | `Quasilinear PDE` | `linear in the highest derivatives, coefficients may depend on u and lower derivatives: u_t + a(u) u_x = 0, minimal surface equation, p-Laplace equation` |
+| 29818 | `0x583F` | `3de1e252` | `Row` | `Fully nonlinear PDE` | `nonlinear in the highest-order derivatives: Monge-Ampere det(D**2 u) = f, eikonal \|grad u\|**2 = n**2, Hamilton-Jacobi u_t + H(grad u) = 0` |
+| 29819 | `0x5840` | `b6c11d19` | `Row` | `Superposition principle` | `for linear homogeneous L, any finite linear combination of solutions is a solution; for a convergent series/integral sum c_k u_k the sum is a solution if term-wise differentiation is justified` |
+| 29820 | `0x5841` | `9ffe2f27` | `Row` | `General solution of u_xy = 0` | `u = F(x) + G(y) for arbitrary C**1 functions F, G (on a rectangle)` |
+| 29821 | `0x5842` | `adc4edb2` | `Row` | `General solution of u_x = 0` | `u = g(y) with g arbitrary function of the remaining variables` |
+| 29822 | `0x5843` | `827c9ad8` | `Row` | `General solution of u_xx = 0` | `u = x f(y) + g(y), f and g arbitrary` |
+| | | | | **Second-order classification in two variables** | |
+| 29823 | `0x5844` | `a416df73` | `Row` | `Principal part A u_xx + 2 B u_xy + C u_yy` | `discriminant B**2 - A C; hyperbolic if > 0, parabolic if = 0, elliptic if < 0 (with this 2B convention); invariant under regular changes of variables` |
+| 29824 | `0x5845` | `9989f36a` | `Row` | `Principal part with B u_xy (no factor 2)` | `A u_xx + B u_xy + C u_yy: type given by sign of B**2 - 4 A C (> 0 hyperbolic, = 0 parabolic, < 0 elliptic)` |
+| 29825 | `0x5846` | `6dfe520b` | `Row` | `Laplace equation u_xx + u_yy = 0` | `A = C = 1, B = 0: B**2 - A C = -1 < 0, elliptic everywhere` |
+| 29826 | `0x5847` | `ae7bf9c5` | `Row` | `Wave equation u_tt - c**2 u_xx = 0` | `in (x,t): A = -c**2, C = 1, B = 0: B**2 - A C = c**2 > 0, hyperbolic` |
+| 29827 | `0x5848` | `200617db` | `Row` | `Heat equation u_t = k u_xx` | `A = k (x-x), no t-t term: B**2 - A C = 0, parabolic` |
+| 29828 | `0x5849` | `6571994c` | `Row` | `Tricomi equation u_xx + x u_yy = 0` | `elliptic for x > 0, parabolic on x = 0, hyperbolic for x < 0 (mixed type)` |
+| 29829 | `0x584A` | `553d73bf` | `Row` | `Euler-Tricomi equation u_xx = x u_yy` | `hyperbolic for x > 0, elliptic for x < 0, parabolic on x = 0; models transonic flow` |
+| 29830 | `0x584B` | `bed27d12` | `Row` | `Keldysh equation y u_xx + u_yy = 0` | `elliptic for y > 0, hyperbolic for y < 0` |
+| 29831 | `0x584C` | `7676be6f` | `Row` | `Telegraph equation u_tt + 2 a u_t + b u = c**2 u_xx` | `hyperbolic (principal part is the wave operator)` |
+| 29832 | `0x584D` | `e61a4644` | `Row` | `Klein-Gordon equation u_tt - c**2 u_xx + m**2 u = 0` | `hyperbolic` |
+| 29833 | `0x584E` | `2a51061c` | `Row` | `Schrodinger equation i u_t = -u_xx` | `not of the real second-order types; dispersive (principal symbol i tau + xi**2), formally parabolic-like with imaginary diffusion` |
+| 29834 | `0x584F` | `58ad88ed` | `Row` | `Biharmonic equation Delta**2 u = 0` | `elliptic of order 4 (symbol \|xi\|**4 > 0)` |
+| 29835 | `0x5850` | `adec4dd7` | `Row` | `Principal symbol (order m)` | `sigma(x, xi) = sum_(\|alpha\| = m) a_alpha(x) xi**alpha; operator elliptic at x iff sigma(x, xi) != 0 for all real xi != 0` |
+| 29836 | `0x5851` | `fe904aba` | `Row` | `Characteristic form` | `char(x, xi) = sum_(\|alpha\| = m) a_alpha(x) xi**alpha; a surface phi(x) = 0 is characteristic if char(x, grad phi) = 0 on it` |
+| 29837 | `0x5852` | `391ce624` | `Row` | `Second-order classification in n variables` | `principal part sum a_ij u_(x_i x_j), A = (a_ij) symmetric: elliptic iff all eigenvalues of A have one sign; hyperbolic iff exactly one eigenvalue has sign opposite to the others (all nonzero); ultrahyperbolic iff at least two of each sign; parabolic iff some eigenvalue is zero` |
+| 29838 | `0x5853` | `a63f64e7` | `Row` | `Elliptic condition (uniform)` | `lambda \|xi\|**2 <= sum a_ij xi_i xi_j <= Lambda \|xi\|**2 for all xi, with 0 < lambda <= Lambda (uniform ellipticity constants)` |
+| 29839 | `0x5854` | `0ba129bc` | `Row` | `Order-2 quasi-linear system type` | `u_t + A(u) u_x = 0 with A an m x m matrix: hyperbolic if A has m real eigenvalues and a full eigenbasis, strictly hyperbolic if the eigenvalues are real and distinct, elliptic if no real eigenvalue` |
+| 29840 | `0x5855` | `07a6b676` | `Row` | `Symmetric hyperbolic system` | `A_0 u_t + sum_j A_j u_(x_j) = 0 with A_0 positive definite and A_j symmetric: energy E = (1/2) integral u^T A_0 u dx is conserved for the Cauchy problem` |
+| | | | | **Characteristics and canonical forms** | |
+| 29841 | `0x5856` | `61f824bf` | `Row` | `Characteristic ODE (2nd order, 2D)` | `A (dy)**2 - 2 B dx dy + C (dx)**2 = 0, i.e. dy/dx = (B +- sqrt(B**2 - A C))/A for A u_xx + 2 B u_xy + C u_yy` |
+| 29842 | `0x5857` | `d661d3c6` | `Row` | `Hyperbolic canonical form` | `with xi, eta the characteristic coordinates: u_(xi eta) = lower-order terms; equivalent form u_(alpha alpha) - u_(beta beta) = ... with alpha = (xi + eta)/2, beta = (xi - eta)/2` |
+| 29843 | `0x5858` | `a42a186c` | `Row` | `Parabolic canonical form` | `u_(eta eta) = lower-order terms, with eta chosen independent of the single real characteristic family xi` |
+| 29844 | `0x5859` | `d5827311` | `Row` | `Elliptic canonical form` | `u_(alpha alpha) + u_(beta beta) = lower-order terms, with xi = alpha + i beta the complex characteristic coordinate` |
+| 29845 | `0x585A` | `d5fb6fb7` | `Row` | `Characteristics of wave equation` | `x - c t = const and x + c t = const (straight lines with slopes +-1/c in the (x,t)-plane)` |
+| 29846 | `0x585B` | `99261880` | `Row` | `Characteristics of heat equation` | `t = const (a single real characteristic family: lines t = const); information propagates with infinite speed` |
+| 29847 | `0x585C` | `83073db7` | `Row` | `First-order linear PDE a u_x + b u_y = c` | `characteristic ODEs dx/ds = a, dy/ds = b, du/ds = c; solution constant along curves if c = 0` |
+| 29848 | `0x585D` | `fb94b288` | `Row` | `Lagrange-Charpit system F(x,y,u,p,q) = 0` | `dx/ds = F_p, dy/ds = F_q, du/ds = p F_p + q F_q, dp/ds = -F_x - p F_u, dq/ds = -F_y - q F_u (p = u_x, q = u_y)` |
+| 29849 | `0x585E` | `503d5d97` | `Row` | `Characteristic strip condition` | `non-characteristic initial curve: F_p y'(s) - F_q x'(s) != 0 along the curve (otherwise the Cauchy problem is not locally solvable generally)` |
+| 29850 | `0x585F` | `d48ad25f` | `Row` | `Transport along characteristics` | `for u_t + c(x,t,u) u_x = 0: dx/dt = c(x,t,u), du/dt = 0; u is constant on characteristic curves` |
+| 29851 | `0x5860` | `96ca2a37` | `Row` | `Characteristic speed (system)` | `for u_t + A u_x = 0 the characteristic speeds are the eigenvalues of A; Riemann invariants w = l_k . u satisfy dw/dt = 0 along dx/dt = lambda_k (constant A)` |
+| 29852 | `0x5861` | `e6e9489f` | `Row` | `Riemann invariants of 1D shallow water` | `w = u +- 2 sqrt(g h), constant along dx/dt = u +- sqrt(g h)` |
+| 29853 | `0x5862` | `1dc76296` | `Row` | `Riemann invariants of isentropic gas dynamics` | `w = u +- 2 c/(gamma - 1) with c the sound speed, along dx/dt = u +- c` |
+| | | | | **Cauchy problem and well-posedness** | |
+| 29854 | `0x5863` | `38c811e4` | `Row` | `Hadamard well-posedness` | `a problem is well posed if a solution exists, is unique, and depends continuously on the data (in specified norms); otherwise ill posed` |
+| 29855 | `0x5864` | `2624ac24` | `Row` | `Cauchy-Kovalevskaya theorem` | `the analytic Cauchy problem u_t = F(t, x, u, D_x u) (F analytic, order of D_x derivatives <= order of the system) with analytic data has a unique analytic solution in a neighborhood of t = 0` |
+| 29856 | `0x5865` | `74e81a36` | `Row` | `Kovalevskaya counterexample` | `u_t = u_xx with u(0,x) = 1/(1 + x**2) analytic data: the formal power series in t diverges for every t != 0 (the equation is not of Kovalevskaya form: order in x exceeds order in t)` |
+| 29857 | `0x5866` | `a79880bf` | `Row` | `Holmgren uniqueness theorem` | `for a linear PDE with analytic coefficients, a C**2 solution of the Cauchy problem with data on a non-characteristic analytic surface is unique in a neighborhood (unique within the domain of dependence), even for non-analytic data` |
+| 29858 | `0x5867` | `b80ac676` | `Row` | `Hadamard example of ill-posedness` | `Laplace u_xx + u_yy = 0, u(x,0) = 0, u_y(x,0) = sin(n x)/n: u = sin(n x) sinh(n y)/n**2, data -> 0 but u(x,y) blows up like e**(n y)/n**2` |
+| 29859 | `0x5868` | `edbd773c` | `Row` | `Backward heat equation` | `u_t = k u_xx solved backward in time is ill posed: the mode e**(i n x) grows like e**(k n**2 t) when reversed, with no continuous dependence` |
+| 29860 | `0x5869` | `b2a30ec3` | `Row` | `Well-posedness of heat Cauchy problem` | `u_t = k u_xx, u(0,x) = g bounded continuous: unique bounded solution (Tychonoff-type uniqueness requires growth bound u = O(e**(a x**2))), stable in sup norm` |
+| 29861 | `0x586A` | `2c3b44cc` | `Row` | `Tychonoff nonuniqueness` | `the heat equation u_t = u_xx on R x (0,T) with u(0,x) = 0 has nonzero solutions growing faster than e**(c x**2) (Tychonoff 1935)` |
+| 29862 | `0x586B` | `32077a81` | `Row` | `Domain of dependence (wave)` | `u(x,t) in 1D depends only on data on [x - c t, x + c t]; in 3D on the sphere \|y - x\| = c t` |
+| 29863 | `0x586C` | `043c1e1a` | `Row` | `Range of influence (wave)` | `data at (x0, 0) influence u only in the cone \|x - x0\| <= c t` |
+| 29864 | `0x586D` | `c2a50c7f` | `Row` | `Finite propagation speed` | `wave equation signals travel at speed <= c; support of u(.,t) lies in the c t-neighborhood of the support of data` |
+| | | | | **Boundary and initial conditions** | |
+| 29865 | `0x586E` | `5d0a0e62` | `Row` | `Dirichlet condition` | `u = g on boundary of Omega (value prescribed)` |
+| 29866 | `0x586F` | `4e5c9862` | `Row` | `Neumann condition` | `du/dn = n . grad u = g on boundary of Omega (outward normal derivative prescribed); solvability for Delta u = f needs integral_Omega f = integral_(boundary) g` |
+| 29867 | `0x5870` | `4c5f96ac` | `Row` | `Robin condition` | `alpha u + beta du/dn = g on boundary (alpha, beta >= 0 not both 0); Newton cooling uses k du/dn + h (u - u_inf) = 0` |
+| 29868 | `0x5871` | `e53001db` | `Row` | `Mixed boundary condition` | `Dirichlet on part Gamma_D and Neumann on part Gamma_N of the boundary, Gamma_D nonempty for Poisson to have a unique solution` |
+| 29869 | `0x5872` | `287d6e37` | `Row` | `Periodic boundary condition` | `u(x + L) = u(x), u_x(x + L) = u_x(x); eigenfunctions e**(2 pi i n x/L)` |
+| 29870 | `0x5873` | `0ffece6f` | `Row` | `Transmission (interface) conditions` | `u and k du/dn continuous across an interface between media with conductivities k_1, k_2` |
+| 29871 | `0x5874` | `8d27a4c7` | `Row` | `Neumann compatibility (Poisson)` | `-Delta u = f in Omega, du/dn = g on boundary requires integral_Omega f dx = integral_(boundary) g dS (divergence theorem); solution unique up to an additive constant` |
+| 29872 | `0x5875` | `4e8b085c` | `Row` | `Compatibility at corners` | `for heat IBVP with u(0,t) = a(t), u(x,0) = g(x): continuity at the corner requires a(0) = g(0); C**1 smoothness requires further matching a'(0) = k g''(0)` |
+| 29873 | `0x5876` | `53edcf7d` | `Row` | `Compatibility for wave equation` | `u(0,t) = 0 with u(x,0) = f(x), u_t(x,0) = g(x) on x > 0 requires f(0) = 0, g(0) = 0 (and f''(0) = 0 for C**2 solutions)` |
+| 29874 | `0x5877` | `8b02fff5` | `Row` | `Fredholm alternative for Neumann problem` | `homogeneous Neumann problem has constant solutions, so the problem is solvable iff the data are orthogonal to the kernel of the adjoint (constants)` |
+| 29875 | `0x5878` | `16f57910` | `Row` | `Dirichlet to Neumann map` | `Lambda_g = du/dn on boundary, where u solves Delta u = 0, u = g; self-adjoint, nonnegative, kernel = constants; on the unit circle Lambda e**(i n theta) = \|n\| e**(i n theta)` |
+| 29876 | `0x5879` | `cd6826eb` | `Row` | `Dirichlet to Neumann map on half-space` | `for harmonic u in x_n > 0 decaying: Lambda = sqrt(-Delta_(x')) (symbol \|xi'\|)` |
+| 29877 | `0x587A` | `e17aa232` | `Row` | `Calderon problem` | `recover conductivity gamma(x) in div(gamma grad u) = 0 from the Dirichlet-to-Neumann map; uniqueness holds in dimension n >= 3 (Sylvester-Uhlmann) and in 2D (Astala-Paivarinta)` |
+| | | | | **Maximum principles and uniqueness** | |
+| 29878 | `0x587B` | `c6ab4966` | `Row` | `Weak maximum principle (elliptic)` | `Delta u >= 0 in bounded Omega, u in C**2(Omega) intersect C(closure): max over closure of u = max over boundary of u` |
+| 29879 | `0x587C` | `fabdbc80` | `Row` | `Strong maximum principle` | `if Delta u >= 0 in connected Omega and u attains its maximum at an interior point then u is constant` |
+| 29880 | `0x587D` | `24570c1a` | `Row` | `Hopf lemma` | `if Delta u >= 0, u(x0) = max at a boundary point x0 with interior sphere condition, u < u(x0) inside, then du/dn(x0) > 0 (outward normal derivative strictly positive)` |
+| 29881 | `0x587E` | `4b9d97f9` | `Row` | `Comparison principle (elliptic)` | `Delta u <= Delta v in Omega and u >= v on the boundary implies u >= v in Omega (for Delta u = f the solution depends monotonically on f and boundary data)` |
+| 29882 | `0x587F` | `b24c9e12` | `Row` | `Maximum principle (heat)` | `u_t - k u_xx <= 0 in (0,T] x (0,L): max of u over the closed rectangle is attained on the parabolic boundary (t = 0 or x = 0, L)` |
+| 29883 | `0x5880` | `4e50dc69` | `Row` | `Strong maximum principle (heat)` | `an interior maximum at (x0, t0) with t0 > 0 forces u to be constant on all earlier times t <= t0 within the connected domain` |
+| 29884 | `0x5881` | `f32acee4` | `Row` | `L-infinity bound from maximum principle` | `for the heat equation with u(.,0) = g and Dirichlet data 0: \|u(x,t)\| <= sup \|g\| for all t >= 0` |
+| 29885 | `0x5882` | `a221a10d` | `Row` | `Uniqueness for Dirichlet problem` | `difference w of two solutions of Delta w = 0, w = 0 on boundary has max = min = 0 by the maximum principle, so w = 0; energy proof: integral \|grad w\|**2 = 0` |
+| 29886 | `0x5883` | `8e86c8f5` | `Row` | `Energy uniqueness for Neumann problem` | `two solutions differ by a constant: integral \|grad w\|**2 = integral w dw/dn = 0, so grad w = 0` |
+| 29887 | `0x5884` | `eca78e68` | `Row` | `Energy uniqueness for heat equation` | `w_t = k Delta w, w = 0 on boundary, w(.,0) = 0: d/dt (1/2) integral w**2 = -k integral \|grad w\|**2 <= 0, so w = 0` |
+| 29888 | `0x5885` | `fbf95660` | `Row` | `Energy of the wave equation` | `E(t) = (1/2) integral (u_t**2 + c**2 \|grad u\|**2) dx; dE/dt = 0 for the free wave equation with fixed or periodic boundary conditions` |
+| 29889 | `0x5886` | `5adc4202` | `Row` | `Energy decay for damped wave` | `u_tt + 2 a u_t = c**2 Delta u, a > 0: dE/dt = -2 a integral u_t**2 <= 0` |
+| 29890 | `0x5887` | `a9bc513e` | `Row` | `Energy identity for heat equation` | `d/dt (1/2) integral u**2 dx = -k integral \|grad u\|**2 dx (Dirichlet or Neumann data 0)` |
+| 29891 | `0x5888` | `3ad52433` | `Row` | `Dirichlet principle` | `the solution of -Delta u = f, u = 0 on boundary minimizes J(v) = integral (1/2 \|grad v\|**2 - f v) over H_0**1; min J = -(1/2) integral f u` |
+| 29892 | `0x5889` | `9c1e15e3` | `Row` | `Rayleigh quotient for Dirichlet eigenvalue` | `lambda_1 = min over v in H_0**1 with v != 0 of integral \|grad v\|**2 / integral v**2` |
+| 29893 | `0x588A` | `ae0c5fec` | `Row` | `Gronwall inequality (PDE energy)` | `E' <= a E + b implies E(t) <= e**(a t) E(0) + (b/a)(e**(a t) - 1) for a != 0` |
+| 29894 | `0x588B` | `93e33214` | `Row` | `Lyapunov functional for gradient flows` | `u_t = -grad E(u) in L**2: dE/dt = -integral u_t**2 <= 0 (Allen-Cahn: E = integral eps**2 \|grad u\|**2/2 + W(u))` |
+| 29895 | `0x588C` | `8c99dd19` | `Row` | `Weak solution (variational)` | `u in H**1 with integral grad u . grad v dx = integral f v dx for all test functions v in H_0**1; the Lax-Milgram theorem gives existence and uniqueness for coercive bounded bilinear forms` |
+| 29896 | `0x588D` | `bfc673ba` | `Row` | `Lax-Milgram theorem` | `bilinear form a on Hilbert space H, bounded \|a(u,v)\| <= M \|u\| \|v\| and coercive a(u,u) >= alpha \|u\|**2: for each f in H* a unique u with a(u,v) = f(v) for all v, and \|u\| <= \|f\|/alpha` |
+| 29897 | `0x588E` | `1bdc9b70` | `Row` | `Cea lemma` | `Galerkin solution u_h in V_h obeys \|u - u_h\| <= (M/alpha) inf over v_h in V_h \|u - v_h\| (quasi-optimality)` |
+| 29898 | `0x588F` | `bc769b4e` | `Row` | `Lax equivalence theorem` | `for a consistent finite-difference approximation of a well-posed linear initial-value problem: stability <=> convergence` |
+
+
+### Part P218 — Part 2: Laplace and Poisson equations: fundamental solutions, Green functions, kernels, mean value property  (leaves 29899..29972)
+
+
+#### P218.C01 Laplace and Poisson equations (Delta = Laplacian; omega_n = volume of unit ball in R**n; n-dimensional surface area of unit sphere S**(n-1) is n omega_n)  (leaves 29899..29972, 74 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fundamental solutions** | |
+| 29899 | `0x5890` | `013787b4` | `Row` | `Fundamental solution in R**n, n >= 3` | `Phi(x) = 1/(n (n-2) omega_n \|x\|**(n-2)) with -Delta Phi = delta; n = 3: 1/(4 pi r); n = 4: 1/(4 pi**2 r**2)` |
+| 29900 | `0x5891` | `071977ac` | `Row` | `Fundamental solution in R**2` | `Phi(x) = -(1/(2 pi)) ln \|x\| with -Delta Phi = delta` |
+| 29901 | `0x5892` | `04232c82` | `Row` | `Fundamental solution in R` | `Phi(x) = -\|x\|/2 with -Phi'' = delta (up to adding a + b x)` |
+| 29902 | `0x5893` | `c853c096` | `Row` | `Radial harmonic functions` | `u = a + b/r**(n-2) (n >= 3), u = a + b ln r (n = 2), u = a + b r (n = 1)` |
+| 29903 | `0x5894` | `79e215f5` | `Row` | `Gradient of Newtonian potential` | `grad (1/(4 pi r)) = -x/(4 pi r**3) in R**3; flux through any sphere around 0 equals -1` |
+| 29904 | `0x5895` | `5ee54597` | `Row` | `Newtonian potential solves Poisson` | `u = Phi * f solves -Delta u = f for f in C**2_c(R**n) (Evans Thm 2.2.1)` |
+| 29905 | `0x5896` | `e4ba65a4` | `Row` | `Delta of 1/r in distributions` | `Delta(1/r) = -4 pi delta in R**3` |
+| 29906 | `0x5897` | `46b1727e` | `Row` | `Delta of ln r in distributions` | `Delta(ln r) = 2 pi delta in R**2` |
+| 29907 | `0x5898` | `150f3fce` | `Row` | `Delta of r**(2-n)` | `Delta(r**(2-n)) = -n (n-2) omega_n delta in R**n, n >= 3` |
+| 29908 | `0x5899` | `7416c5aa` | `Row` | `Green second identity` | `integral_Omega (u Delta v - v Delta u) dx = integral_(boundary) (u dv/dn - v du/dn) dS` |
+| 29909 | `0x589A` | `fb9d5ee8` | `Row` | `Green first identity` | `integral_Omega (v Delta u + grad v . grad u) dx = integral_(boundary) v du/dn dS` |
+| 29910 | `0x589B` | `b196b189` | `Row` | `Green representation formula` | `u(x) = integral_Omega Phi(x - y)(-Delta u)(y) dy + integral_(boundary) (Phi(x-y) du/dn(y) - u(y) dPhi(x-y)/dn_y) dS_y` |
+| 29911 | `0x589C` | `5ab525d8` | `Row` | `Dirichlet Green function` | `G(x,y) = Phi(x - y) - h(x,y), h harmonic in x with h = Phi(x - y) on boundary; then u(x) = integral f G dy - integral_(boundary) g dG/dn_y dS` |
+| 29912 | `0x589D` | `b36249e5` | `Row` | `Symmetry of Green function` | `G(x,y) = G(y,x) for the Dirichlet Laplacian on any domain (for the Neumann problem with the generalized Green function too)` |
+| 29913 | `0x589E` | `67516815` | `Row` | `Neumann function` | `-Delta_x N = delta_y - 1/\|Omega\|, dN/dn = 0 on boundary; unique up to a constant` |
+| | | | | **Green functions for standard domains** | |
+| 29914 | `0x589F` | `eb17b6fa` | `Row` | `Half-space R**n_+ (Dirichlet)` | `G(x,y) = Phi(x - y) - Phi(x - y*) with y* = (y_1..y_(n-1), -y_n)` |
+| 29915 | `0x58A0` | `670a6d97` | `Row` | `Half-space Poisson kernel` | `K(x,y') = 2 x_n/(n omega_n \|x - y'\|**n); u(x) = integral K(x,y') g(y') dy', x_n > 0` |
+| 29916 | `0x58A1` | `3db5ff53` | `Row` | `Half-plane Poisson kernel` | `u(x,y) = (y/pi) integral g(s)/((x-s)**2 + y**2) ds solves Delta u = 0 for y > 0 with u(.,0) = g` |
+| 29917 | `0x58A2` | `e634c896` | `Row` | `Half-plane Neumann kernel` | `u_y(x,0) = h: u(x,y) = -(1/pi) integral h(s) ln sqrt((x-s)**2 + y**2) ds (+ const), decaying-gradient solution` |
+| 29918 | `0x58A3` | `a1de6d19` | `Row` | `Ball B(0,R) in R**n (Dirichlet)` | `G(x,y) = Phi(x - y) - Phi((\|y\|/R)(x - y*)) with y* = R**2 y/\|y\|**2 (inversion) for y != 0; G(x,0) = Phi(x) - Phi(R e_1)` |
+| 29919 | `0x58A4` | `16e2163e` | `Row` | `Ball Poisson kernel` | `K(x,y) = (R**2 - \|x\|**2)/(n omega_n R \|x - y\|**n), \|y\| = R; u(x) = integral_(\|y\| = R) K g dS` |
+| 29920 | `0x58A5` | `45cb0ae5` | `Row` | `Poisson kernel total mass` | `integral_(\|y\| = R) K(x,y) dS_y = 1 for every \|x\| < R` |
+| 29921 | `0x58A6` | `f1068bc4` | `Row` | `Unit disk Poisson kernel` | `P_r(theta) = (1 - r**2)/(1 - 2 r cos theta + r**2) = 1 + 2 sum_(n=1..inf) r**n cos(n theta) = Re((1 + z)/(1 - z)), z = r e**(i theta)` |
+| 29922 | `0x58A7` | `ea0ff565` | `Row` | `Poisson integral on the disk` | `u(r,theta) = (1/(2 pi)) integral(0..2 pi) P_r(theta - phi) g(phi) d phi, harmonic in r < 1, u -> g on r = 1` |
+| 29923 | `0x58A8` | `144ebc00` | `Row` | `Series solution on the disk` | `u(r,theta) = a_0/2 + sum_(n >= 1) r**n (a_n cos n theta + b_n sin n theta), a_n = (1/pi) integral g cos n phi, b_n = (1/pi) integral g sin n phi` |
+| 29924 | `0x58A9` | `8f2deab3` | `Row` | `Exterior of disk` | `for decaying-at-infinity bounded u: u = a_0/2 + sum_(n >= 1) r**(-n)(a_n cos n theta + b_n sin n theta) (R = 1)` |
+| 29925 | `0x58AA` | `6d2bbe03` | `Row` | `Disk of radius R` | `u(r,theta) = a_0/2 + sum (r/R)**n (a_n cos n theta + b_n sin n theta); kernel (R**2 - r**2)/(R**2 - 2 R r cos(theta - phi) + r**2)` |
+| 29926 | `0x58AB` | `3f4d54e1` | `Row` | `Disk Dirichlet Green function` | `G(z,w) = (1/(2 pi)) ln \|(1 - conj(w) z)/(z - w)\| for the unit disk, \|z\|, \|w\| < 1` |
+| 29927 | `0x58AC` | `517b38b6` | `Row` | `Disk Neumann function` | `N(z,w) = -(1/(2 pi)) (ln\|z - w\| + ln\|1 - conj(w) z\|) + c for the unit disk` |
+| 29928 | `0x58AD` | `50e54dd3` | `Row` | `Annulus a < r < b, radial Dirichlet` | `u = (u_a ln(b/r) + u_b ln(r/a))/ln(b/a) (2D); u = A + B/r in 3D with A + B/a = u_a, A + B/b = u_b` |
+| 29929 | `0x58AE` | `5a7c0a58` | `Row` | `Annulus series` | `u(r,theta) = A_0 + B_0 ln r + sum_(n >= 1) (A_n r**n + B_n r**(-n)) cos n theta + (C_n r**n + D_n r**(-n)) sin n theta` |
+| 29930 | `0x58AF` | `654cfb4a` | `Row` | `Sphere (3D) interior` | `u(r,theta,phi) = sum_(l,m) A_lm (r/R)**l Y_lm(theta,phi), A_lm = integral g conj(Y_lm) dOmega` |
+| 29931 | `0x58B0` | `328c06a2` | `Row` | `Sphere exterior` | `u = sum_(l,m) A_lm (R/r)**(l+1) Y_lm, decaying like 1/r` |
+| 29932 | `0x58B1` | `0b0df95f` | `Row` | `Axisymmetric sphere Dirichlet` | `u(r,theta) = sum_(l=0..inf) A_l (r/R)**l P_l(cos theta), A_l = ((2l+1)/2) integral(-1..1) g(cos theta) P_l(t) dt` |
+| 29933 | `0x58B2` | `a3a81703` | `Row` | `Expansion of Coulomb kernel` | `1/\|x - y\| = sum_(l=0..inf) (r_<**l/r_>**(l+1)) P_l(cos gamma) = 4 pi sum_(l,m) (1/(2l+1)) (r_<**l/r_>**(l+1)) Y_lm(x_hat) conj(Y_lm(y_hat))` |
+| 29934 | `0x58B3` | `cb37d698` | `Row` | `Generating function of Legendre` | `1/sqrt(1 - 2 x t + t**2) = sum_(l >= 0) P_l(x) t**l, \|t\| < 1` |
+| 29935 | `0x58B4` | `7c6c8483` | `Row` | `2D log kernel expansion` | `-ln\|z - w\| = -ln\|z\| + Re sum_(k >= 1) (1/k)(w/z)**k, \|w\| < \|z\|` |
+| 29936 | `0x58B5` | `86c86836` | `Row` | `Rectangle (0,a) x (0,b) Dirichlet, data f on y = b` | `u = sum_(n >= 1) c_n sin(n pi x/a) sinh(n pi y/a)/sinh(n pi b/a), c_n = (2/a) integral(0..a) f sin(n pi x/a) dx` |
+| 29937 | `0x58B6` | `08ecc796` | `Row` | `Rectangle Green function (double series)` | `G(x,y;x',y') = (4/(a b)) sum_(m,n >= 1) sin(m pi x/a) sin(n pi y/b) sin(m pi x'/a) sin(n pi y'/b)/((m pi/a)**2 + (n pi/b)**2)` |
+| 29938 | `0x58B7` | `aecb8e15` | `Row` | `Rectangle Green function (single series)` | `G = sum_(n >= 1) (2/(n pi)) sin(n pi x/a) sin(n pi x'/a) sinh(n pi y_</a) sinh(n pi (b - y_>)/a)/sinh(n pi b/a)` |
+| 29939 | `0x58B8` | `c3805bbe` | `Row` | `Infinite strip 0 < y < b` | `u(x,y) = (1/(2b)) integral g_1(s) sin(pi y/b)/(cosh(pi (x-s)/b) - cos(pi y/b)) ds, u = g_1 on y = 0 and 0 on y = b (kernel (1/(2b)) sin(pi y/b)/(cosh(pi(x-s)/b) - cos(pi y/b)))` |
+| 29940 | `0x58B9` | `0db24f2b` | `Row` | `Cylinder (0 < r < a, 0 < z < h) Dirichlet` | `u = sum_n c_n J_0(j_(0n) r/a) sinh(j_(0n) z/a)/sinh(j_(0n) h/a), c_n = (2/(a**2 J_1(j_(0n))**2)) integral(0..a) f(r) J_0(j_(0n) r/a) r dr (data f on z = h, zero elsewhere)` |
+| 29941 | `0x58BA` | `8e130df4` | `Row` | `Cube (0,a)**3 Green function eigen-sum` | `G = (8/a**3) sum_(l,m,n >= 1) prod sin(l pi x_i/a) sin(l pi x_i'/a)/((pi/a)**2 (l**2 + m**2 + n**2))` |
+| 29942 | `0x58BB` | `b5db3e61` | `Row` | `Method of images for plane conductor` | `potential of charge q at (0,0,d) over a grounded plane z = 0: phi = (q/(4 pi eps_0)) (1/r_1 - 1/r_2), image -q at (0,0,-d); induced charge density sigma = -q d/(2 pi (rho**2 + d**2)**(3/2))` |
+| 29943 | `0x58BC` | `0cf3b927` | `Row` | `Image of point charge in grounded sphere` | `charge q at distance d > R from the center: image q' = -q R/d at distance R**2/d; force on q is -q**2 R d/(4 pi eps_0 (d**2 - R**2)**2) toward the sphere` |
+| 29944 | `0x58BD` | `00de303c` | `Row` | `Image in two perpendicular planes` | `quadrant: images (-q at the two mirror points, +q at the diagonal point); three charges` |
+| 29945 | `0x58BE` | `a7e3e6bc` | `Row` | `Wedge angle pi/n` | `method of images works with 2n - 1 images (alternating signs) when the wedge angle is pi/n (n integer)` |
+| | | | | **Mean value, Harnack, Liouville, regularity** | |
+| 29946 | `0x58BF` | `4eccc29c` | `Row` | `Mean value property (sphere)` | `u harmonic in a ball: u(x) = average of u over the sphere \|y - x\| = r = (1/(n omega_n r**(n-1))) integral u dS` |
+| 29947 | `0x58C0` | `33fb2b6c` | `Row` | `Mean value property (ball)` | `u(x) = (1/(omega_n r**n)) integral_(B(x,r)) u dy for harmonic u` |
+| 29948 | `0x58C1` | `27fac72c` | `Row` | `Converse of mean value property` | `continuous u with u(x) = sphere average for all small spheres is harmonic (and C**infinity)` |
+| 29949 | `0x58C2` | `327c48a8` | `Row` | `Subharmonic mean value` | `Delta u >= 0 implies u(x) <= average over spheres and balls; Delta u <= 0 (superharmonic) reverses` |
+| 29950 | `0x58C3` | `fda72ba5` | `Row` | `Derivative of spherical mean` | `d/dr average_(S(x,r)) u = (1/(n omega_n r**(n-1))) integral_(B(x,r)) Delta u dy` |
+| 29951 | `0x58C4` | `30cdcbb0` | `Row` | `Darboux equation` | `M(x,r) = spherical mean of u satisfies M_rr + ((n-1)/r) M_r = Delta_x M` |
+| 29952 | `0x58C5` | `4b2adc8c` | `Row` | `Harnack inequality (ball)` | `u >= 0 harmonic in B(0,R): R**(n-2)(R - r)/(R + r)**(n-1) u(0) <= u(x) <= R**(n-2)(R + r)/(R - r)**(n-1) u(0), \|x\| = r < R` |
+| 29953 | `0x58C6` | `8e518a84` | `Row` | `Harnack inequality (disk)` | `positive harmonic in the unit disk: (1 - r)/(1 + r) u(0) <= u(r e**(i theta)) <= (1 + r)/(1 - r) u(0)` |
+| 29954 | `0x58C7` | `aa0ced33` | `Row` | `Harnack inequality (compact subsets)` | `V compact in connected Omega: sup_V u <= C(V,Omega) inf_V u for u >= 0 harmonic` |
+| 29955 | `0x58C8` | `9909b269` | `Row` | `Harnack principle` | `monotone increasing sequence of harmonic functions converges uniformly on compacta to a harmonic function or to +infinity` |
+| 29956 | `0x58C9` | `1ffb9e5c` | `Row` | `Liouville theorem (harmonic)` | `a bounded harmonic function on R**n is constant; harmonic and bounded below also constant` |
+| 29957 | `0x58CA` | `476b6af5` | `Row` | `Polynomial growth Liouville` | `harmonic u on R**n with \|u(x)\| <= C(1 + \|x\|**k) is a polynomial of degree <= k` |
+| 29958 | `0x58CB` | `1d0a58a8` | `Row` | `Weyl lemma` | `a distribution (or locally integrable function) u with Delta u = 0 in the distribution sense is a C**infinity harmonic function` |
+| 29959 | `0x58CC` | `533bd8e7` | `Row` | `Interior derivative estimates` | `u harmonic in B(x0,r): \|D**alpha u(x0)\| <= (C_k/r**(n+k)) \|u\|_(L**1(B(x0,r))), \|alpha\| = k, with C_k = (n 2**(n+1) k)**k/omega_n` |
+| 29960 | `0x58CD` | `026da455` | `Row` | `Analyticity of harmonic functions` | `harmonic functions are real analytic in the interior (Cauchy estimates and power-series radius)` |
+| 29961 | `0x58CE` | `f3eb7ccb` | `Row` | `Removable singularity (harmonic)` | `u harmonic and bounded in punctured ball B minus {0} extends harmonically to 0 (n >= 2)` |
+| 29962 | `0x58CF` | `8a0a811c` | `Row` | `Schwarz reflection principle` | `harmonic u on a half-ball with u = 0 on the flat part extends to a harmonic function by odd reflection u(x', -x_n) = -u(x', x_n)` |
+| 29963 | `0x58D0` | `569c6da0` | `Row` | `Kelvin transform` | `u harmonic in Omega implies u*(x) = \|x\|**(2-n) u(x/\|x\|**2) harmonic in the inverted domain (n >= 3; n = 2: u*(x) = u(x/\|x\|**2))` |
+| 29964 | `0x58D1` | `78976b1a` | `Row` | `Perron method` | `Dirichlet problem solved as sup of subharmonic functions below the boundary data; boundary point regular iff it admits a barrier (Wiener criterion)` |
+| 29965 | `0x58D2` | `2d3f28d6` | `Row` | `Poincare cone condition` | `boundary points satisfying an exterior cone condition are regular for the Dirichlet problem` |
+| 29966 | `0x58D3` | `0964d3c8` | `Row` | `Lebesgue thorn` | `a sharp inward thorn gives an irregular boundary point where the Dirichlet problem has no continuous solution` |
+| 29967 | `0x58D4` | `d17fe185` | `Row` | `Schauder estimates` | `Delta u = f, f in C**(0,alpha): \|u\|_(C**(2,alpha)) <= C(\|u\|_(C**0) + \|f\|_(C**(0,alpha))) on interior subdomains` |
+| 29968 | `0x58D5` | `85d2494e` | `Row` | `Calderon-Zygmund L**p estimate` | `\|D**2 u\|_(L**p(R**n)) <= C(n,p) \|Delta u\|_(L**p(R**n)) for 1 < p < infinity; false for p = 1, infinity` |
+| 29969 | `0x58D6` | `a005ab54` | `Row` | `Riesz transform identity` | `d_i d_j u = -R_i R_j (Delta u) with R_j the Riesz transforms (symbol -i xi_j/\|xi\|)` |
+| 29970 | `0x58D7` | `8055ed9f` | `Row` | `Fourier solution of Poisson in R**n` | `u_hat(xi) = f_hat(xi)/\|xi\|**2 for -Delta u = f (decaying); u = f * Phi` |
+| 29971 | `0x58D8` | `a67a9a01` | `Row` | `Newtonian potential of a ball` | `uniform ball density rho, radius R, mass M: phi(r) = G M/r for r > R and G M (3 R**2 - r**2)/(2 R**3) for r < R (as potential magnitude, phi = -potential)` |
+| 29972 | `0x58D9` | `66e5b763` | `Row` | `Newtonian potential of a spherical shell` | `zero field inside, equal to point mass M at center outside (Newton shell theorem), potential constant G M/R inside` |
+
+
+### Part P219 — Part 3: Laplacian eigenvalues and eigenfunctions of standard domains, spectral inequalities  (leaves 29973..30056)
+
+
+#### P219.C01 Eigenproblem -Delta u = lambda u (Dirichlet D, Neumann N, Robin R, periodic P; j_(n,k) = k-th positive zero of J_n; j'_(n,k) = k-th positive zero of J_n')  (leaves 29973..30056, 84 leaves)
+
+| ord | pid | key | kind | expression | Eigenvalues and eigenfunctions |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **One dimension, interval (0,L)** | |
+| 29973 | `0x58DA` | `f33d0de8` | `Row` | `Dirichlet (0,L)` | `lambda_n = (n pi/L)**2, u_n = sin(n pi x/L), n = 1,2,..; normalized sqrt(2/L) sin(n pi x/L)` |
+| 29974 | `0x58DB` | `221af7e8` | `Row` | `Neumann (0,L)` | `lambda_n = (n pi/L)**2, u_n = cos(n pi x/L), n = 0,1,2,..; lambda_0 = 0 (constants)` |
+| 29975 | `0x58DC` | `dc78ab75` | `Row` | `Mixed Dirichlet-Neumann (u(0) = 0, u'(L) = 0)` | `lambda_n = ((n - 1/2) pi/L)**2, u_n = sin((n - 1/2) pi x/L), n = 1,2,..` |
+| 29976 | `0x58DD` | `d69cc1f9` | `Row` | `Mixed Neumann-Dirichlet (u'(0) = 0, u(L) = 0)` | `lambda_n = ((n - 1/2) pi/L)**2, u_n = cos((n - 1/2) pi x/L), n = 1,2,..` |
+| 29977 | `0x58DE` | `e84de549` | `Row` | `Periodic on [0,L]` | `lambda_n = (2 pi n/L)**2, u = cos(2 pi n x/L), sin(2 pi n x/L), n >= 1 (double); lambda_0 = 0 simple` |
+| 29978 | `0x58DF` | `ff2c9691` | `Row` | `Antiperiodic on [0,L]` | `lambda_n = ((2n - 1) pi/L)**2, eigenfunctions cos((2n-1) pi x/L), sin((2n-1) pi x/L), n >= 1 (each double)` |
+| 29979 | `0x58E0` | `3622e7e4` | `Row` | `Robin (u(0) = 0, u'(L) + h u(L) = 0)` | `lambda = k**2 with tan(k L) = -k/h (h > 0): k L in ((n - 1/2) pi, n pi), u = sin(k x)` |
+| 29980 | `0x58E1` | `a22300e8` | `Row` | `Robin on both ends (u' - h u = 0 at 0, u' + h u = 0 at L)` | `eigenvalues k**2 with tan(k L) = 2 h k/(k**2 - h**2); eigenfunctions k cos(k x) + h sin(k x)` |
+| 29981 | `0x58E2` | `d6497c9b` | `Row` | `Eigenvalue count on interval` | `N(lambda) = floor(L sqrt(lambda)/pi) for Dirichlet; matches Weyl term L sqrt(lambda)/pi` |
+| 29982 | `0x58E3` | `8ee15fa9` | `Row` | `Sturm-Liouville eigenvalues (regular)` | `-(p u')' + q u = lambda w u: simple real eigenvalues lambda_1 < lambda_2 < ... -> infinity, eigenfunctions orthogonal with weight w, u_n has n - 1 interior zeros (Sturm oscillation)` |
+| 29983 | `0x58E4` | `c985fbb2` | `Row` | `Eigenfunction orthogonality (SL)` | `integral u_m u_n w dx = 0 for m != n; expansion f = sum c_n u_n, c_n = integral f u_n w dx/integral u_n**2 w dx` |
+| 29984 | `0x58E5` | `b2915575` | `Row` | `Eigenvalue asymptotics (1D regular SL)` | `sqrt(lambda_n) ~ n pi/integral(0..L) sqrt(w/p) dx as n -> infinity (Liouville-Green)` |
+| | | | | **Rectangles, boxes, tori** | |
+| 29985 | `0x58E6` | `9ea4b93d` | `Row` | `Rectangle (0,a) x (0,b), D` | `lambda_(mn) = pi**2 (m**2/a**2 + n**2/b**2), u = sin(m pi x/a) sin(n pi y/b), m,n >= 1` |
+| 29986 | `0x58E7` | `6cd346b8` | `Row` | `Rectangle, N` | `lambda_(mn) = pi**2 (m**2/a**2 + n**2/b**2), u = cos(m pi x/a) cos(n pi y/b), m,n >= 0` |
+| 29987 | `0x58E8` | `af56a0f9` | `Row` | `Box (0,a) x (0,b) x (0,c), D` | `lambda = pi**2 (l**2/a**2 + m**2/b**2 + n**2/c**2), u = sin sin sin, l,m,n >= 1` |
+| 29988 | `0x58E9` | `2a0c55ea` | `Row` | `Square (0,pi)**2, D` | `lambda = m**2 + n**2; multiplicity = number of ordered representations as a sum of two positive squares; lambda_1 = 2` |
+| 29989 | `0x58EA` | `a64d5de8` | `Row` | `Torus R**n/(L Z)**n` | `lambda = (2 pi/L)**2 \|k\|**2, k in Z**n, eigenfunctions e**(2 pi i k.x/L); multiplicity = r_n(\|k\|**2)` |
+| 29990 | `0x58EB` | `602783b6` | `Row` | `Flat torus 2D multiplicity` | `for the square torus multiplicity of lambda = (2 pi/L)**2 N equals r_2(N) = 4 (d_1(N) - d_3(N))` |
+| | | | | **Disk of radius R** | |
+| 29991 | `0x58EC` | `93f4f1cc` | `Row` | `Disk Dirichlet eigenvalues` | `lambda_(nk) = (j_(n,k)/R)**2, u = J_n(j_(n,k) r/R) (cos n theta or sin n theta); each n >= 1 double, n = 0 simple` |
+| 29992 | `0x58ED` | `1901ea84` | `Row` | `Disk Dirichlet, n = 0 zeros` | `j_(0,k) = 2.404826, 5.520078, 8.653728, 11.791534; lambda R**2 = 5.78319, 30.47126, 74.88701, 139.04028` |
+| 29993 | `0x58EE` | `a15bf93d` | `Row` | `Disk Dirichlet, n = 1 zeros` | `j_(1,k) = 3.831706, 7.015587, 10.173468, 13.323692; lambda R**2 = 14.68197, 49.21846, 103.49945, 177.52077` |
+| 29994 | `0x58EF` | `0cfe824a` | `Row` | `Disk Dirichlet, n = 2 zeros` | `j_(2,k) = 5.135622, 8.417244, 11.619841, 14.795952; lambda R**2 = 26.37462, 70.85000, 135.02071, 218.92019` |
+| 29995 | `0x58F0` | `7a55f24b` | `Row` | `Disk Dirichlet, n = 3 zeros` | `j_(3,k) = 6.380162, 9.761023, 13.015201, 16.223466; lambda R**2 = 40.70647, 95.27757, 169.39545, 263.20085` |
+| 29996 | `0x58F1` | `deba4a18` | `Row` | `Disk Dirichlet, n = 4 zeros` | `j_(4,k) = 7.588342, 11.064709, 14.372537, 17.615966; lambda R**2 = 57.58294, 122.42780, 206.56981, 310.32226` |
+| 29997 | `0x58F2` | `380f1c11` | `Row` | `Disk Dirichlet, n = 5 zeros` | `j_(5,k) = 8.771484, 12.338604, 15.700174, 18.980134; lambda R**2 = 76.93893, 152.24115, 246.49547, 360.24548` |
+| 29998 | `0x58F3` | `b9193514` | `Row` | `Disk Neumann eigenvalues` | `lambda_(nk) = (j'_(n,k)/R)**2 with u = J_n(j'_(n,k) r/R) (cos n theta or sin n theta); lambda = 0 (constant) is the n = 0, k = 0 mode` |
+| 29999 | `0x58F4` | `48f507e9` | `Row` | `Disk Neumann, n = 0` | `j'_(0,k) = j_(1,k) = 3.831706, 7.015587, 10.173468, 13.323692 (eigenvalues of J_0' = -J_1); lambda R**2 = 14.68197, 49.21846, ...` |
+| 30000 | `0x58F5` | `47f50656` | `Row` | `Disk Neumann, n = 1` | `j'_(1,k) = 1.841184, 5.331443, 8.536316, 11.706005; lambda R**2 = 3.38996, 28.42428, 72.86870, 137.03055` |
+| 30001 | `0x58F6` | `46f504c3` | `Row` | `Disk Neumann, n = 2` | `j'_(2,k) = 3.054237, 6.706133, 9.969468, 13.170371; lambda R**2 = 9.32836, 44.97222, 99.39029, 173.45867` |
+| 30002 | `0x58F7` | `45f50330` | `Row` | `Disk Neumann, n = 3` | `j'_(3,k) = 4.201189, 8.015237, 11.345924, 14.585848; lambda R**2 = 17.64999, 64.24402, 128.73000, 212.74697` |
+| 30003 | `0x58F8` | `4cf50e35` | `Row` | `Disk Neumann, n = 4` | `j'_(4,k) = 5.317553, 9.282396, 12.681908, 15.964107; lambda R**2 = 28.27637, 86.16288, 160.83080, 254.85271` |
+| 30004 | `0x58F9` | `4bf50ca2` | `Row` | `Disk Neumann, n = 5` | `j'_(5,k) = 6.415616, 10.519861, 13.987189, 17.312842; lambda R**2 = 41.16013, 110.66747, 195.64145, 299.73452` |
+| 30005 | `0x58FA` | `b95624b2` | `Row` | `Disk Robin eigenvalues` | `lambda = (kappa/R)**2 with kappa J_n'(kappa) + h R J_n(kappa) = 0 (condition du/dr + h u = 0 at r = R)` |
+| 30006 | `0x58FB` | `87b449c5` | `Row` | `McMahon expansion of Bessel zeros` | `j_(nu,k) ~ beta - (4 nu**2 - 1)/(8 beta) - 4 (4 nu**2 - 1)(28 nu**2 - 31)/(3 (8 beta)**3) + ..., beta = (k + nu/2 - 1/4) pi, k -> infinity` |
+| 30007 | `0x58FC` | `6be7983b` | `Row` | `Zeros of J_nu interlacing` | `j_(nu,k) < j_(nu+1,k) < j_(nu,k+1); and j'_(nu,k) < j_(nu,k) < j'_(nu,k+1)` |
+| 30008 | `0x58FD` | `c5b4c4e2` | `Row` | `Sum rule for Bessel zeros (Rayleigh)` | `sum_(k=1..inf) 1/j_(nu,k)**2 = 1/(4 (nu + 1)); sum_(k >= 1) 1/j_(nu,k)**4 = 1/(16 (nu + 1)**2 (nu + 2)) (nu > -1)` |
+| | | | | **Annulus, wedge, sector, half-disk** | |
+| 30009 | `0x58FE` | `4e73d92c` | `Row` | `Annulus a < r < b, D` | `lambda = k**2 with J_n(k a) Y_n(k b) - J_n(k b) Y_n(k a) = 0; u = (Y_n(k b) J_n(k r) - J_n(k b) Y_n(k r)) (cos n theta, sin n theta)` |
+| 30010 | `0x58FF` | `0379c436` | `Row` | `Circular sector 0 < theta < alpha, r < R, D` | `lambda = (j_(nu_m, k)/R)**2 with nu_m = m pi/alpha, m = 1,2,..; u = J_(m pi/alpha)(j r/R) sin(m pi theta/alpha)` |
+| 30011 | `0x5900` | `ed259e2a` | `Row` | `Half-disk, D` | `sector with alpha = pi: lambda = (j_(m,k)/R)**2, m >= 1, u = J_m sin(m theta)` |
+| 30012 | `0x5901` | `0a3c2d1e` | `Row` | `Quarter disk, D` | `alpha = pi/2: lambda = (j_(2m,k)/R)**2, m >= 1, u = J_(2m)(j r/R) sin(2 m theta)` |
+| 30013 | `0x5902` | `ebe565b0` | `Row` | `Annular sector, D` | `between r = a, b and theta in (0, alpha): lambda = k**2 with J_nu(k a) Y_nu(k b) - J_nu(k b) Y_nu(k a) = 0, nu = m pi/alpha` |
+| | | | | **Cylinder, spheres, balls** | |
+| 30014 | `0x5903` | `9f8b9f1c` | `Row` | `Cylinder radius R, height h, D` | `lambda = (j_(n,k)/R)**2 + (m pi/h)**2, u = J_n(j_(n,k) r/R)(cos n theta, sin n theta) sin(m pi z/h); lowest: (2.404826/R)**2 + (pi/h)**2` |
+| 30015 | `0x5904` | `78a41e68` | `Row` | `Ball in R**3, D` | `lambda = (z_(l,k)/R)**2 where z_(l,k) = k-th positive zero of the spherical Bessel function j_l; u = j_l(z r/R) Y_(lm), multiplicity 2l + 1` |
+| 30016 | `0x5905` | `283afd05` | `Row` | `Ball in R**3, l = 0` | `z = k pi; lambda_k = (k pi/R)**2; u = sin(k pi r/R)/r; lowest eigenvalue pi**2/R**2` |
+| 30017 | `0x5906` | `273afb72` | `Row` | `Ball in R**3, l = 1` | `z = 4.493409, 7.725252, 10.904122 (roots of tan z = z); multiplicity 3` |
+| 30018 | `0x5907` | `263af9df` | `Row` | `Ball in R**3, l = 2` | `z = 5.763459, 9.095011, 12.322941; multiplicity 5` |
+| 30019 | `0x5908` | `253af84c` | `Row` | `Ball in R**3, l = 3` | `z = 6.987932, 10.417119, 13.698023; multiplicity 7` |
+| 30020 | `0x5909` | `3bf44547` | `Row` | `Ball in R**n, D` | `lambda = (j_(l + n/2 - 1, k)/R)**2, u = r**(1 - n/2) J_(l + n/2 - 1)(j r/R) Y_l(omega) with multiplicity dim H_l(S**(n-1))` |
+| 30021 | `0x590A` | `72a414f6` | `Row` | `Ball in R**3, N` | `lambda = (z'_(l,k)/R)**2 with z'_(l,k) positive zeros of j_l'; l = 0: tan z = z (z = 4.493409, 7.725252, ...), plus lambda = 0` |
+| 30022 | `0x590B` | `1423f797` | `Row` | `Eigenvalues of the sphere S**2` | `-Delta_S u = l (l+1) u, l = 0,1,2,..; eigenfunctions Y_lm(theta,phi), m = -l..l; multiplicity 2 l + 1` |
+| 30023 | `0x590C` | `5ce17555` | `Row` | `Eigenvalues of S**n` | `lambda_l = l (l + n - 1), multiplicity C(l + n, n) - C(l + n - 2, n) = (2 l + n - 1)(l + n - 2)!/(l! (n - 1)!)` |
+| 30024 | `0x590D` | `0de0f8f8` | `Row` | `Eigenvalues of S**1` | `lambda = m**2, multiplicity 2 for m >= 1 (e**(+-i m theta))` |
+| 30025 | `0x590E` | `afa5380b` | `Row` | `Spherical cap in S**2 (D, polar angle theta_0)` | `-Delta u = nu (nu + 1) u with P_nu(cos theta_0) = 0; hemisphere: nu = 1, 3, 5.. (odd l, Dirichlet)` |
+| 30026 | `0x590F` | `0ec533c1` | `Row` | `Hemisphere of S**2` | `Dirichlet: Y_lm with l + m odd; Neumann: l + m even; eigenvalue l(l+1)` |
+| 30027 | `0x5910` | `d86609de` | `Row` | `Real projective plane RP**2` | `eigenvalues l(l+1) with l even only, multiplicity 2 l + 1` |
+| | | | | **Triangles** | |
+| 30028 | `0x5911` | `3272ff72` | `Row` | `Equilateral triangle side a, D` | `lambda = (16 pi**2/(9 a**2)) (m**2 + m n + n**2), m,n >= 1 (Lame 1833); lowest 16 pi**2/(3 a**2)` |
+| 30029 | `0x5912` | `387308e4` | `Row` | `Equilateral triangle side a, N` | `lambda = (16 pi**2/(9 a**2)) (m**2 + m n + n**2), m,n >= 0 not both 0` |
+| 30030 | `0x5913` | `d02b58db` | `Row` | `Right isosceles triangle legs a, D` | `lambda = (pi**2/a**2)(m**2 + n**2), m > n >= 1; u = sin(m pi x/a) sin(n pi y/a) - sin(n pi x/a) sin(m pi y/a); lowest 5 pi**2/a**2` |
+| 30031 | `0x5914` | `dca8fa5b` | `Row` | `Right isosceles triangle, N` | `lambda = (pi**2/a**2)(m**2 + n**2), m >= n >= 0, not both 0; u = cos(m pi x/a) cos(n pi y/a) + cos(n pi x/a) cos(m pi y/a)` |
+| 30032 | `0x5915` | `a8ba94b3` | `Row` | `30-60-90 triangle, D` | `half of the equilateral triangle: eigenvalues are those of the equilateral triangle with antisymmetric eigenfunctions, lambda = (16 pi**2/(9 a**2))(m**2 + m n + n**2), m > n >= 1` |
+| 30033 | `0x5916` | `0a691f6c` | `Row` | `Rectangle and the diagonal reflection` | `the square (0,a)**2 splits into two right isosceles triangles: symmetric functions give Neumann on the diagonal, antisymmetric give Dirichlet` |
+| | | | | **Spectral inequalities and asymptotics** | |
+| 30034 | `0x5917` | `761e28f4` | `Row` | `Weyl law` | `N(lambda) = #{lambda_k <= lambda} ~ omega_n \|Omega\| lambda**(n/2)/(2 pi)**n as lambda -> infinity (Dirichlet or Neumann)` |
+| 30035 | `0x5918` | `4172f50d` | `Row` | `Weyl law in 2D` | `N(lambda) ~ \|Omega\| lambda/(4 pi); equivalently lambda_k ~ 4 pi k/\|Omega\|` |
+| 30036 | `0x5919` | `1b707aa4` | `Row` | `Weyl law in 3D` | `N(lambda) ~ \|Omega\| lambda**(3/2)/(6 pi**2); lambda_k ~ (6 pi**2 k/\|Omega\|)**(2/3)` |
+| 30037 | `0x591A` | `eaaff39e` | `Row` | `Weyl second term (Ivrii)` | `N(lambda) = (2 pi)**(-n) omega_n \|Omega\| lambda**(n/2) -+ (1/4)(2 pi)**(1 - n) omega_(n-1) \|boundary\| lambda**((n-1)/2) + o(lambda**((n-1)/2)), minus for Dirichlet, plus for Neumann (generic billiard)` |
+| 30038 | `0x591B` | `937ec8fc` | `Row` | `Kac heat trace asymptotics (2D, D)` | `sum_k e**(-lambda_k t) = \|Omega\|/(4 pi t) - \|boundary\|/(8 sqrt(pi t)) + chi(Omega)/6 + o(1) as t -> 0+ (chi = Euler characteristic; 1/6 for simply connected domains)` |
+| 30039 | `0x591C` | `63b9f52a` | `Row` | `Heat trace in n dimensions` | `sum e**(-lambda_k t) = (4 pi t)**(-n/2) (\|Omega\| - (sqrt(pi t)/2) \|boundary\| + ...) for Dirichlet` |
+| 30040 | `0x591D` | `f5294c80` | `Row` | `Minakshisundaram-Pleijel coefficient a_1` | `for a closed Riemannian manifold: tr e**(t Delta) ~ (4 pi t)**(-n/2) (Vol + (t/6) integral Scal dV + ...)` |
+| 30041 | `0x591E` | `82d84c15` | `Row` | `Faber-Krahn inequality` | `lambda_1(Omega) >= lambda_1(Omega*) where Omega* is the ball of the same volume; in 2D: lambda_1 >= pi j_(0,1)**2/\|Omega\|, equality only for disks` |
+| 30042 | `0x591F` | `0ad473ed` | `Row` | `Faber-Krahn in R**n` | `lambda_1(Omega) >= (omega_n/\|Omega\|)**(2/n) j_(n/2 - 1, 1)**2` |
+| 30043 | `0x5920` | `af5fbad1` | `Row` | `Krahn-Szego inequality` | `lambda_2(Omega) >= lambda_2 of two disjoint equal balls of total volume \|Omega\|, i.e. 2**(2/n) lambda_1(ball of volume \|Omega\|); equality only for two equal balls (D)` |
+| 30044 | `0x5921` | `f8a45a6f` | `Row` | `Payne-Polya-Weinberger / Ashbaugh-Benguria` | `lambda_2/lambda_1 <= (j_(n/2,1)/j_(n/2 - 1,1))**2; in 2D lambda_2/lambda_1 <= (j_(1,1)/j_(0,1))**2 = 2.5387 (disk), equality only for the disk` |
+| 30045 | `0x5922` | `3b249f41` | `Row` | `Szego-Weinberger inequality` | `first nonzero Neumann eigenvalue mu_1(Omega) <= mu_1(ball of equal volume); in 2D mu_1 \|Omega\| <= pi j'_(1,1)**2 = 10.650` |
+| 30046 | `0x5923` | `dea84981` | `Row` | `Berezin-Li-Yau inequality` | `lambda_k(Omega) >= (n/(n+2)) 4 pi**2 (k/(omega_n \|Omega\|))**(2/n) (Dirichlet)` |
+| 30047 | `0x5924` | `0989cde2` | `Row` | `Polya conjecture` | `lambda_k >= 4 pi**2 (k/(omega_n \|Omega\|))**(2/n) (Dirichlet), mu_(k+1) <= same (Neumann); proven for tiling domains (Polya 1961), open in general` |
+| 30048 | `0x5925` | `29b4672a` | `Row` | `Cheeger constant` | `h(Omega) = inf over subsets A of \|boundary of A\|/\|A\|; Cheeger inequality lambda_1 >= h**2/4 (Dirichlet)` |
+| 30049 | `0x5926` | `ab89facf` | `Row` | `Cheeger inequality (Neumann/graph)` | `mu_1 >= h_N**2/4 for the Neumann Cheeger constant; Buser inequality mu_1 <= C(h_N + h_N**2) under Ricci lower bound` |
+| 30050 | `0x5927` | `9252d9c7` | `Row` | `Hadamard shape derivative` | `domain variation boundary displacement V (normal speed V.n): d lambda/d eps = -integral_(boundary) (du/dn)**2 V.n dS for simple Dirichlet eigenvalue, u normalized integral u**2 = 1` |
+| 30051 | `0x5928` | `74c8be47` | `Row` | `Hadamard formula for Neumann eigenvalue` | `d mu/d eps = integral_(boundary) (\|grad_tau u\|**2 - mu u**2) V.n dS with u normalized in L**2` |
+| 30052 | `0x5929` | `5b469e67` | `Row` | `Scaling of eigenvalues` | `lambda_k(t Omega) = lambda_k(Omega)/t**2; eigenvalue derivative d lambda/dt at t = 1 equals -2 lambda` |
+| 30053 | `0x592A` | `a21d4da2` | `Row` | `Domain monotonicity (Dirichlet)` | `Omega_1 subset Omega_2 implies lambda_k(Omega_1) >= lambda_k(Omega_2) for all k` |
+| 30054 | `0x592B` | `7abc7c05` | `Row` | `Courant nodal domain theorem` | `an eigenfunction for the k-th eigenvalue has at most k nodal domains` |
+| 30055 | `0x592C` | `9e678ad0` | `Row` | `Fundamental gap (Andrews-Clutterbuck)` | `convex Omega, Schrodinger operator with convex potential: lambda_2 - lambda_1 >= 3 pi**2/diam(Omega)**2` |
+| 30056 | `0x592D` | `caf2fc55` | `Row` | `Hearing the shape of a drum` | `the spectrum determines \|Omega\|, perimeter, and (smooth planar domains) the number of holes (Kac) but not the shape: Gordon-Webb-Wolpert isospectral nonisometric polygons` |
+
+
+### Part P220 — Part 4: Heat and diffusion equations: kernels, boundary problems, transforms, similarity solutions  (leaves 30057..30155)
+
+
+#### P220.C01 Heat equation u_t = k Delta u (k > 0 diffusivity; erf(z) = (2/sqrt(pi)) integral(0..z) e**(-s**2) ds; erfc = 1 - erf)  (leaves 30057..30155, 99 leaves)
+
+| ord | pid | key | kind | expression | Solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fundamental solution and Cauchy problem** | |
+| 30057 | `0x592E` | `f3053631` | `Row` | `Heat kernel in R**n` | `K(x,t) = (4 pi k t)**(-n/2) e**(-\|x\|**2/(4 k t)), t > 0; K_t = k Delta K; K -> delta as t -> 0+` |
+| 30058 | `0x592F` | `3710412f` | `Row` | `Heat kernel 1D` | `K(x,t) = e**(-x**2/(4 k t))/sqrt(4 pi k t); integral K dx = 1 for all t > 0` |
+| 30059 | `0x5930` | `69074fd2` | `Row` | `Cauchy problem solution` | `u(x,t) = integral K(x - y, t) g(y) dy = (K(.,t) * g)(x) for u(x,0) = g bounded continuous` |
+| 30060 | `0x5931` | `932ae498` | `Row` | `Derivatives of the heat kernel` | `K_t = K (x**2/(4 k t**2) - 1/(2 t)); K_x = -x K/(2 k t); K_xx = K (x**2/(4 k**2 t**2) - 1/(2 k t)) (1D)` |
+| 30061 | `0x5932` | `ced3630d` | `Row` | `Heat kernel variance` | `integral x**2 K dx = 2 k t (mean square displacement 2 k t in 1D, 2 n k t in R**n)` |
+| 30062 | `0x5933` | `516c2f0f` | `Row` | `Semigroup property` | `K(.,s) * K(.,t) = K(.,s + t): e**(s k Delta) e**(t k Delta) = e**((s+t) k Delta)` |
+| 30063 | `0x5934` | `9bcbc8c5` | `Row` | `Scaling of the heat kernel` | `K(x,t) = t**(-n/2) K(x/sqrt(t), 1); K(lambda x, lambda**2 t) = lambda**(-n) K(x,t)` |
+| 30064 | `0x5935` | `c4a7752e` | `Row` | `Maximum of the kernel` | `max_x K(x,t) = K(0,t) = (4 pi k t)**(-n/2); d/dt K(0,t) = -(n/(2t)) K(0,t)` |
+| 30065 | `0x5936` | `9d94b63b` | `Row` | `L**p norms of the heat kernel` | `\|K(.,t)\|_(L**p) = p**(-n/(2p)) (4 pi k t)**(-n (1 - 1/p)/2)` |
+| 30066 | `0x5937` | `467629da` | `Row` | `Smoothing estimate (Young)` | `\|e**(t k Delta) g\|_(L**q) <= C(n,p,q) (k t)**(-(n/2)(1/p - 1/q)) \|g\|_(L**p) for 1 <= p <= q <= infinity (L**p to L**q decay)` |
+| 30067 | `0x5938` | `ba75ab0d` | `Row` | `Regularization` | `for t > 0 the solution is C**infinity (even real-analytic in x) for any g in L**1 + L**infinity` |
+| 30068 | `0x5939` | `522a4ea4` | `Row` | `Infinite propagation speed` | `g >= 0, g not identically 0 gives u(x,t) > 0 for all x and all t > 0` |
+| 30069 | `0x593A` | `8eae0b12` | `Row` | `Gaussian initial data` | `g = e**(-x**2/(4 k a)) gives u = sqrt(a/(a + t)) e**(-x**2/(4 k (a + t))) (1D)` |
+| 30070 | `0x593B` | `c2f965b3` | `Row` | `Gaussian initial data n-dim` | `u(x,t) = (a/(a+t))**(n/2) e**(-\|x\|**2/(4 k (a + t))) for g = e**(-\|x\|**2/(4 k a))` |
+| 30071 | `0x593C` | `5a4c894d` | `Row` | `Step initial data` | `g = H(x) (Heaviside): u(x,t) = (1/2) erfc(-x/(2 sqrt(k t))) = (1/2)(1 + erf(x/(2 sqrt(k t))))` |
+| 30072 | `0x593D` | `eb108db3` | `Row` | `Delta-derivative initial data` | `g = delta'(x): u = K_x = -x e**(-x**2/(4 k t))/(2 k t sqrt(4 pi k t))` |
+| 30073 | `0x593E` | `3ccd5dae` | `Row` | `Cosine initial data` | `g = cos(omega x): u = e**(-k omega**2 t) cos(omega x) (plane wave decays at rate k omega**2)` |
+| 30074 | `0x593F` | `2eb41364` | `Row` | `Exponential initial data` | `g = e**(a x): u = e**(a x + k a**2 t) (growth e**(k a**2 t))` |
+| 30075 | `0x5940` | `291eceed` | `Row` | `Polynomial solutions` | `u = x**2 + 2 k t, x**3 + 6 k x t, x**4 + 12 k x**2 t + 12 k**2 t**2 solve u_t = k u_xx (heat polynomials)` |
+| 30076 | `0x5941` | `8701759a` | `Row` | `Heat polynomials` | `v_n(x,t) = sum_(j=0..floor(n/2)) n!/(j! (n - 2j)!) (k t)**j x**(n - 2j) solves u_t = k u_xx (v_2 = x**2 + 2 k t, v_3 = x**3 + 6 k t x)` |
+| 30077 | `0x5942` | `b48654bd` | `Row` | `Appell transform` | `if u(x,t) solves u_t = u_xx for t < 0 region, then v(x,t) = (4 pi t)**(-1/2) e**(-x**2/(4 t)) u(x/t, -1/t) solves v_t = v_xx for t > 0 (u = 1 gives the heat kernel)` |
+| 30078 | `0x5943` | `10f2286c` | `Row` | `Galilean-type exponential transform` | `v(x,t) = e**(a x + k a**2 t) u(x + 2 k a t, t) solves the heat equation whenever u does` |
+| 30079 | `0x5944` | `ae18aa52` | `Row` | `Duhamel principle (inhomogeneous)` | `u_t - k Delta u = f, u(x,0) = g: u = K(t) * g + integral(0..t) K(t - s) * f(s) ds` |
+| 30080 | `0x5945` | `5c37a167` | `Row` | `Duhamel for source term constant` | `f = 1: particular solution u = t; f = delta(x) delta(t - s) gives u = K(x, t - s) H(t - s) (Green function in time)` |
+| 30081 | `0x5946` | `aa6b5ec0` | `Row` | `Drift-diffusion (advection)` | `u_t + a u_x = k u_xx: u(x,t) = K(x - a t, t) * g; solution = heat solution in the moving frame x - a t` |
+| 30082 | `0x5947` | `db8989e0` | `Row` | `Reaction term` | `u_t = k u_xx - b u: u = e**(-b t) (K * g)` |
+| 30083 | `0x5948` | `556cee22` | `Row` | `Drift and decay combined` | `u_t = k u_xx - a u_x - b u: u(x,t) = e**(-b t) (K(.,t) * g)(x - a t)` |
+| 30084 | `0x5949` | `ea1651f3` | `Row` | `Variable-coefficient fundamental solution` | `for u_t = (a(x) u_x)_x with a uniformly elliptic: Aronson Gaussian bounds C**(-1) t**(-1/2) e**(-C \|x - y\|**2/t) <= p(x,y,t) <= C t**(-1/2) e**(-\|x - y\|**2/(C t))` |
+| 30085 | `0x594A` | `e2685718` | `Row` | `Heat kernel on a Riemannian manifold` | `Li-Yau Gaussian two-sided bounds for Ric >= 0: p_t(x,y) is comparable to V(x, sqrt t)**(-1) e**(-c d(x,y)**2/t) with different constants c_1, c_2 in the lower and upper bounds` |
+| 30086 | `0x594B` | `7bd5f3c1` | `Row` | `Harnack inequality (Moser)` | `u > 0 caloric in a cylinder: sup over B(x0,r) x (t0 - 3 r**2, t0 - 2 r**2) of u <= C inf over B(x0,r) x (t0 - r**2, t0) of u (C depends on n and ellipticity only)` |
+| 30087 | `0x594C` | `6682bc21` | `Row` | `Li-Yau inequality` | `for u > 0 solving the heat equation on a complete manifold with Ric >= 0: \|grad u\|**2/u**2 - u_t/u <= n/(2 t)` |
+| 30088 | `0x594D` | `b6329f94` | `Row` | `Nash inequality` | `\|f\|_2**(2 + 4/n) <= C_n \|grad f\|_2**2 \|f\|_1**(4/n); implies \|e**(t Delta)\|_(1 -> infinity) <= C t**(-n/2)` |
+| 30089 | `0x594E` | `3e6459ac` | `Row` | `Poincare-type decay (L**2)` | `for Dirichlet problem on bounded Omega: \|u(.,t)\|_2 <= e**(-k lambda_1 t) \|g\|_2` |
+| | | | | **Interval 0 < x < L, separation of variables** | |
+| 30090 | `0x594F` | `b1432413` | `Row` | `Dirichlet 0 at both ends` | `u = sum_(n >= 1) b_n e**(-k (n pi/L)**2 t) sin(n pi x/L), b_n = (2/L) integral(0..L) g sin(n pi x/L) dx` |
+| 30091 | `0x5950` | `15e1be13` | `Row` | `Neumann 0 at both ends` | `u = a_0/2 + sum_(n >= 1) a_n e**(-k (n pi/L)**2 t) cos(n pi x/L), a_n = (2/L) integral g cos(n pi x/L) dx; u -> mean of g` |
+| 30092 | `0x5951` | `6258a4f2` | `Row` | `Mixed (u(0,t) = 0, u_x(L,t) = 0)` | `u = sum_(n >= 1) c_n e**(-k ((n - 1/2) pi/L)**2 t) sin((n - 1/2) pi x/L), c_n = (2/L) integral g sin((n - 1/2) pi x/L) dx` |
+| 30093 | `0x5952` | `68a1233c` | `Row` | `Periodic` | `u = a_0/2 + sum_(n >= 1) e**(-k (2 pi n/L)**2 t) (a_n cos(2 pi n x/L) + b_n sin(2 pi n x/L))` |
+| 30094 | `0x5953` | `aa4613dd` | `Row` | `Robin boundary` | `u(0,t) = 0, u_x(L,t) + h u(L,t) = 0: u = sum c_n e**(-k mu_n**2 t) sin(mu_n x), tan(mu_n L) = -mu_n/h, c_n = integral g sin(mu_n x) dx/integral sin(mu_n x)**2 dx` |
+| 30095 | `0x5954` | `37f3a5b9` | `Row` | `Nonhomogeneous Dirichlet` | `u(0,t) = A, u(L,t) = B: u = A + (B - A) x/L + (transient with data g - steady state)` |
+| 30096 | `0x5955` | `688f07da` | `Row` | `Steady-state limit` | `any bounded solution tends to the steady state at rate e**(-k lambda_1 t), lambda_1 = (pi/L)**2 for Dirichlet` |
+| 30097 | `0x5956` | `aa3e54ea` | `Row` | `Fundamental mode decay time` | `tau = L**2/(k pi**2) (Dirichlet 0..L); half-life tau ln 2 for the amplitude` |
+| 30098 | `0x5957` | `2dc8a7bf` | `Row` | `Initial data g = 1 (Dirichlet 0)` | `b_n = 4/(n pi) for n odd, 0 for n even: u = (4/pi) sum_(n odd) (1/n) e**(-k (n pi/L)**2 t) sin(n pi x/L)` |
+| 30099 | `0x5958` | `25012b40` | `Row` | `Initial data g = x (Dirichlet 0)` | `b_n = 2 L (-1)**(n+1)/(n pi)` |
+| 30100 | `0x5959` | `041f5362` | `Row` | `Initial data g = x(L - x) (Dirichlet 0)` | `b_n = 8 L**2/(n pi)**3 for n odd, 0 for n even` |
+| 30101 | `0x595A` | `0517e149` | `Row` | `Initial data triangle (peak 1 at x = L/2, Dirichlet 0)` | `b_n = (8/(n pi)**2) sin(n pi/2)` |
+| 30102 | `0x595B` | `e3d70c89` | `Row` | `Initial data sin(m pi x/L)` | `single mode: u = e**(-k (m pi/L)**2 t) sin(m pi x/L)` |
+| 30103 | `0x595C` | `55a3cced` | `Row` | `Heat content of the interval` | `Q(t) = integral(0..L) u dx; dQ/dt = k (u_x(L,t) - u_x(0,t)); Neumann conserves Q` |
+| 30104 | `0x595D` | `6d3bc8a4` | `Row` | `Flux through a boundary` | `heat flux F = -k_th u_x (Fourier law); d/dt of total energy = flux in minus flux out` |
+| 30105 | `0x595E` | `bb8c0fca` | `Row` | `Method of images for half-line Dirichlet` | `u(x,t) = integral(0..inf) (K(x - y,t) - K(x + y,t)) g(y) dy for u(0,t) = 0` |
+| 30106 | `0x595F` | `19b1d6f2` | `Row` | `Method of images for half-line Neumann` | `u(x,t) = integral(0..inf) (K(x - y,t) + K(x + y,t)) g(y) dy for u_x(0,t) = 0` |
+| 30107 | `0x5960` | `18173e1b` | `Row` | `Interval by images` | `Dirichlet (0,L): u = sum_(m in Z) integral(0..L) (K(x - y + 2 m L,t) - K(x + y + 2 m L,t)) g(y) dy` |
+| 30108 | `0x5961` | `2e67a067` | `Row` | `Theta function form of the interval kernel` | `G_D(x,y,t) = (2/L) sum_(n >= 1) e**(-k (n pi/L)**2 t) sin(n pi x/L) sin(n pi y/L) = sum_(m) [K(x - y + 2 m L,t) - K(x + y + 2 m L,t)]` |
+| | | | | **Half-line boundary-value problems** | |
+| 30109 | `0x5962` | `67cec563` | `Row` | `Constant boundary temperature` | `u(0,t) = T_0, u(x,0) = 0: u = T_0 erfc(x/(2 sqrt(k t)))` |
+| 30110 | `0x5963` | `56628c2a` | `Row` | `Boundary flux specified` | `-k_th u_x(0,t) = q_0, u(x,0) = 0: u = (2 q_0 sqrt(k t)/k_th) (e**(-x**2/(4 k t))/sqrt(pi) - (x/(2 sqrt(k t))) erfc(x/(2 sqrt(k t))))` |
+| 30111 | `0x5964` | `88250dfd` | `Row` | `Surface temperature at the boundary under flux` | `u(0,t) = 2 q_0 sqrt(k t/pi)/k_th` |
+| 30112 | `0x5965` | `97851dd9` | `Row` | `Time-dependent boundary value` | `u(0,t) = f(t), u(x,0) = 0: u = (x/(2 sqrt(pi k))) integral(0..t) f(s) (t - s)**(-3/2) e**(-x**2/(4 k (t - s))) ds` |
+| 30113 | `0x5966` | `c50ba818` | `Row` | `Periodic boundary temperature` | `u(0,t) = A cos(omega t): u = A e**(-x sqrt(omega/(2 k))) cos(omega t - x sqrt(omega/(2 k))) (steady oscillation)` |
+| 30114 | `0x5967` | `2a65eb82` | `Row` | `Thermal penetration depth` | `delta = sqrt(2 k/omega) (amplitude e**(-1) at depth delta); phase lag x/delta; wave speed sqrt(2 k omega)` |
+| 30115 | `0x5968` | `ee4198f9` | `Row` | `Contact temperature of two semi-infinite solids` | `T_c = (e_1 T_1 + e_2 T_2)/(e_1 + e_2), e_i = sqrt(k_th rho c) (effusivity)` |
+| 30116 | `0x5969` | `4141b13c` | `Row` | `Semi-infinite solid with convective surface` | `-k_th u_x(0,t) = h (u_inf - u(0,t)), u(x,0) = u_0: (u - u_0)/(u_inf - u_0) = erfc(eta) - e**(h x/k_th + h**2 k t/k_th**2) erfc(eta + h sqrt(k t)/k_th), eta = x/(2 sqrt(k t))` |
+| 30117 | `0x596A` | `084610d2` | `Row` | `Error function similarity variable` | `eta = x/(2 sqrt(k t)); u = f(eta) gives f'' + 2 eta f' = 0, f = A + B erf(eta)` |
+| 30118 | `0x596B` | `b9cdc4e8` | `Row` | `Diffusion length` | `x ~ sqrt(2 k t) (1D) typical displacement; heating time for length L: t ~ L**2/(4 k)` |
+| | | | | **Disk, ball, cylinder and spherical problems** | |
+| 30119 | `0x596C` | `2f5397ea` | `Row` | `Radially symmetric disk (Dirichlet at r = R)` | `u = sum_(n >= 1) c_n e**(-k (j_(0,n)/R)**2 t) J_0(j_(0,n) r/R), c_n = (2/(R**2 J_1(j_(0,n))**2)) integral(0..R) g(r) J_0(j_(0,n) r/R) r dr` |
+| 30120 | `0x596D` | `dbdffc1a` | `Row` | `Radially symmetric ball (Dirichlet)` | `u = (1/r) sum_(n >= 1) b_n e**(-k (n pi/R)**2 t) sin(n pi r/R), b_n = (2/R) integral(0..R) r g(r) sin(n pi r/R) dr` |
+| 30121 | `0x596E` | `73a4a74c` | `Row` | `Sphere cooling of uniform temperature` | `g = u_0 (u = 0 at r = R): u = (2 u_0 R/(pi r)) sum_(n >= 1) ((-1)**(n+1)/n) e**(-k (n pi/R)**2 t) sin(n pi r/R)` |
+| 30122 | `0x596F` | `ef5f7c0c` | `Row` | `Center temperature of a cooling sphere` | `u(0,t) = 2 u_0 sum_(n >= 1) (-1)**(n+1) e**(-k n**2 pi**2 t/R**2)` |
+| 30123 | `0x5970` | `d6ba505e` | `Row` | `Biot number` | `Bi = h L/k_th (convective to conductive resistance); lumped-capacitance valid for Bi < 0.1: u = u_inf + (u_0 - u_inf) e**(-h A t/(rho c V))` |
+| 30124 | `0x5971` | `0fe01061` | `Row` | `Infinite cylinder with convective boundary` | `eigenvalues zeta_n satisfy zeta J_1(zeta) = Bi J_0(zeta); u = sum A_n e**(-zeta_n**2 Fo) J_0(zeta_n r/R), Fo = k t/R**2` |
+| 30125 | `0x5972` | `650e3e97` | `Row` | `Plane wall (convective, symmetric)` | `eigenvalues zeta tan(zeta) = Bi; u = sum A_n e**(-zeta_n**2 Fo) cos(zeta_n x/L), A_n = 4 sin(zeta_n)/(2 zeta_n + sin 2 zeta_n)` |
+| 30126 | `0x5973` | `16d4772b` | `Row` | `Heisler one-term approximation` | `for Fo > 0.2: theta_0 = A_1 e**(-zeta_1**2 Fo) with A_1 = 4 sin zeta_1/(2 zeta_1 + sin 2 zeta_1) (plane wall)` |
+| 30127 | `0x5974` | `9b1f44b2` | `Row` | `Fourier number` | `Fo = k t/L**2 dimensionless time; steady state reached for Fo >> 1/pi**2` |
+| 30128 | `0x5975` | `eb512aea` | `Row` | `Sphere with convective boundary` | `eigenvalues 1 - zeta cot(zeta) = Bi; A_n = 4 (sin zeta_n - zeta_n cos zeta_n)/(2 zeta_n - sin 2 zeta_n); u = sum A_n e**(-zeta_n**2 Fo) sin(zeta_n r/R)/(zeta_n r/R)` |
+| | | | | **Transform solutions** | |
+| 30129 | `0x5976` | `cf859ffe` | `Row` | `Fourier transform solution` | `u_hat(xi,t) = e**(-k \|xi\|**2 t) g_hat(xi); u = F**(-1) of that` |
+| 30130 | `0x5977` | `4623f647` | `Row` | `Fourier transform of Gaussian` | `F[e**(-a x**2)](xi) = sqrt(pi/a) e**(-xi**2/(4 a)) (convention integral e**(-i xi x) dx)` |
+| 30131 | `0x5978` | `d831a1ad` | `Row` | `Laplace transform in time` | `L[u_t = k u_xx] gives s U - g = k U_xx; for half-line u(0,t) = f: U(x,s) = F(s) e**(-x sqrt(s/k))` |
+| 30132 | `0x5979` | `cdc7ad5e` | `Row` | `Laplace inversion pair` | `L**(-1)[e**(-x sqrt(s/k))] = x e**(-x**2/(4 k t))/(2 sqrt(pi k t**3)); L**(-1)[e**(-a sqrt s)/s] = erfc(a/(2 sqrt t))` |
+| 30133 | `0x597A` | `f1688985` | `Row` | `Cosine transform (half-line Neumann)` | `u = (2/pi) integral(0..inf) a(xi) e**(-k xi**2 t) cos(xi x) d xi with a(xi) = integral(0..inf) g cos(xi y) dy` |
+| 30134 | `0x597B` | `b424533f` | `Row` | `Sine transform (half-line Dirichlet)` | `u = (2/pi) integral(0..inf) b(xi) e**(-k xi**2 t) sin(xi x) d xi with b(xi) = integral(0..inf) g sin(xi y) dy` |
+| 30135 | `0x597C` | `7710cb5e` | `Row` | `Hankel transform for radial heat` | `u(r,t) = integral(0..inf) xi e**(-k xi**2 t) J_0(xi r) G(xi) d xi with G = Hankel transform of g: G(xi) = integral g(r) J_0(xi r) r dr` |
+| 30136 | `0x597D` | `f5a6e526` | `Row` | `Green function from the kernel` | `integral(0..inf) K(x,t) dt = Phi(x)/k (n >= 3): fundamental solution of -k Delta` |
+| 30137 | `0x597E` | `e71f6a75` | `Row` | `Resolvent from the kernel` | `integral(0..inf) e**(-m**2 t) K(x,t) dt = e**(-m \|x\|/sqrt k)/(4 pi k \|x\|) in R**3 (Yukawa)` |
+| | | | | **Similarity solutions and nonlinear heat equations** | |
+| 30138 | `0x597F` | `f0fd41a0` | `Row` | `Similarity form` | `u = t**(-alpha) F(x/t**(1/2)) with alpha = n/2 for mass-conserving solutions (integral u dx conserved)` |
+| 30139 | `0x5980` | `1ddfdd05` | `Row` | `Self-similar mass-conserving solution` | `u = M K(x,t) (point source M delta); second moment 2 k t M n` |
+| 30140 | `0x5981` | `fa5d6c91` | `Row` | `Dipole self-similar solution` | `u = -d K_x: decays like t**(-(n+1)/2) with zero mass` |
+| 30141 | `0x5982` | `b403d73e` | `Row` | `Blow-up of u_t = Delta u + u**p` | `finite-time blow-up for p > 1 and large data; Fujita exponent p_F = 1 + 2/n: for p <= p_F every positive solution blows up, for p > p_F small data give global solutions` |
+| 30142 | `0x5983` | `bfa0600c` | `Row` | `Fujita critical exponent` | `p_c = 1 + 2/n (u_t = Delta u + u**p in R**n; critical case p = p_c also blows up)` |
+| 30143 | `0x5984` | `1f68b9f5` | `Row` | `Stefan problem (one-phase, semi-infinite)` | `melt front s(t) = 2 lambda sqrt(k t) where lambda e**(lambda**2) erf(lambda) = St/sqrt(pi), St = c (T_0 - T_m)/L_f (Neumann solution)` |
+| 30144 | `0x5985` | `7d59f8f1` | `Row` | `Stefan problem temperature` | `u = T_0 - (T_0 - T_m) erf(x/(2 sqrt(k t)))/erf(lambda) for 0 < x < s(t)` |
+| 30145 | `0x5986` | `cb308ff7` | `Row` | `Stefan condition` | `rho L_f ds/dt = k_th,s u_x(s-,t) - k_th,l u_x(s+,t) (energy balance at the free boundary)` |
+| 30146 | `0x5987` | `3c8f1e2e` | `Row` | `Black-Scholes reduction to heat` | `with S = K e**x, t = T - 2 tau/sigma**2, V = K e**(-(1/2)(q - 1) x - (1/4)(q + 1)**2 tau) w(x,tau), q = 2 r/sigma**2: w_tau = w_xx` |
+| 30147 | `0x5988` | `a92185a7` | `Row` | `Black-Scholes call from heat kernel` | `initial data w(x,0) = max(e**((q+1)x/2) - e**((q-1)x/2), 0) gives V = S N(d_1) - K e**(-r (T - t)) N(d_2)` |
+| 30148 | `0x5989` | `398c2e72` | `Row` | `Porous medium equation` | `u_t = Delta(u**m), m > 1: finite speed of propagation; Barenblatt solution u = t**(-alpha)(C - (m - 1) alpha/(2 m n) \|x\|**2 t**(-2 alpha/n))_+**(1/(m-1)) with alpha = n/(n(m - 1) + 2)` |
+| 30149 | `0x598A` | `fc16e9c7` | `Row` | `Barenblatt solution radius` | `support radius R(t) ~ t**(1/(n(m - 1) + 2)): front speed decreases like t**(1/(n(m-1)+2) - 1)` |
+| 30150 | `0x598B` | `ae92e84c` | `Row` | `Fast diffusion equation` | `u_t = Delta(u**m), (n-2)/n < m < 1: Barenblatt profile u = t**(-alpha)(C + c_m \|x\|**2 t**(-2 alpha/n))**(-1/(1-m)), alpha = n/(n(m-1) + 2), c_m = (1-m) alpha/(2 m n), positive tails, finite mass` |
+| 30151 | `0x598C` | `6027176c` | `Row` | `p-Laplacian evolution` | `u_t = div(\|grad u\|**(p-2) grad u): Barenblatt-type solution u = t**(-n/(n(p-2)+p)) (C - c (\|x\| t**(-1/(n(p-2)+p)))**(p/(p-1)))_+**((p-1)/(p-2)), p > 2` |
+| 30152 | `0x598D` | `a77b8c7a` | `Row` | `Thin film equation` | `h_t + (h**3 h_xxx)_x = 0: similarity solution h = t**(-1/5) F(x t**(-1/5)) with compact support (source-type)` |
+| 30153 | `0x598E` | `5b6705bf` | `Row` | `Cole-Hopf and heat` | `v = ln w turns the heat equation w_t = k w_xx into v_t = k v_xx + k v_x**2 (viscous Hamilton-Jacobi)` |
+| 30154 | `0x598F` | `dbcfaf97` | `Row` | `Entropy dissipation` | `for u > 0 with u_t = k u_xx: d/dt integral u ln u dx = -k integral u_x**2/u dx (Fisher information)` |
+| 30155 | `0x5990` | `b75c1990` | `Row` | `Free energy decay (Ornstein-Uhlenbeck)` | `for u_t = u_xx + (x u)_x relative entropy to the Gaussian gamma obeys H(u(t)\|gamma) <= e**(-2 t) H(u(0)\|gamma) (Bakry-Emery)` |
+
+
+### Part P221 — Part 5: Wave equation, Klein-Gordon, telegraph, vibrating strings and membranes, dispersion  (leaves 30156..30245)
+
+
+#### P221.C01 Wave equation u_tt = c**2 Delta u (c wave speed; H Heaviside; Y_n Bessel of second kind)  (leaves 30156..30245, 90 leaves)
+
+| ord | pid | key | kind | expression | Solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Solution formulas by dimension** | |
+| 30156 | `0x5991` | `901da211` | `Row` | `General solution 1D` | `u(x,t) = F(x - c t) + G(x + c t) for arbitrary C**2 functions F, G` |
+| 30157 | `0x5992` | `1c337116` | `Row` | `d'Alembert formula` | `u(x,t) = (1/2)(f(x - c t) + f(x + c t)) + (1/(2c)) integral(x - c t..x + c t) g(s) ds for u(x,0) = f, u_t(x,0) = g` |
+| 30158 | `0x5993` | `36aeb181` | `Row` | `d'Alembert with source` | `u_tt - c**2 u_xx = h: add (1/(2c)) integral(0..t) integral(x - c(t - s)..x + c(t - s)) h(y,s) dy ds` |
+| 30159 | `0x5994` | `92724a0d` | `Row` | `Domain of dependence (1D)` | `u(x0,t0) depends on f at x0 +- c t0 and g on [x0 - c t0, x0 + c t0]` |
+| 30160 | `0x5995` | `4eacdb4c` | `Row` | `Kirchhoff formula (3D, c = 1)` | `u(x,t) = (1/(4 pi t**2)) integral_(\|y - x\| = t) (f(y) + grad f(y).(y - x) + t g(y)) dS(y) = d/dt (t M_f(x,t)) + t M_g(x,t)` |
+| 30161 | `0x5996` | `68a3fcfd` | `Row` | `Kirchhoff formula (3D, speed c)` | `u(x,t) = d/dt (t M_f(x,c t)) + t M_g(x,c t), M_h(x,r) = spherical mean of h at radius r` |
+| 30162 | `0x5997` | `f5671c59` | `Row` | `Retarded potential (3D, source h)` | `u_tt - c**2 Delta u = h: u(x,t) = (1/(4 pi c**2)) integral_(R**3) h(y, t - \|x - y\|/c)/\|x - y\| dy` |
+| 30163 | `0x5998` | `862faca8` | `Row` | `Green function of the 3D wave equation` | `G(x,t) = delta(t - r/c)/(4 pi c**2 r) for t > 0 (retarded), r = \|x\|` |
+| 30164 | `0x5999` | `e18cc819` | `Row` | `Green function of the 2D wave equation` | `G(x,t) = H(c t - r)/(2 pi c sqrt(c**2 t**2 - r**2)) (no sharp Huygens principle)` |
+| 30165 | `0x599A` | `42cc55f6` | `Row` | `Green function of the 1D wave equation` | `G(x,t) = H(c t - \|x\|)/(2 c)` |
+| 30166 | `0x599B` | `08bc7be5` | `Row` | `Hadamard method of descent` | `the 2D solution is obtained from the 3D Kirchhoff formula by regarding 2D data as independent of x_3 and integrating the sphere over the extra variable; likewise 1D d'Alembert from 2D` |
+| 30167 | `0x599C` | `51ec411b` | `Row` | `Wave equation 2D solution formula` | `u(x,t) = (1/(2 pi c)) d/dt integral_(\|y - x\| < c t) f(y)/sqrt(c**2 t**2 - \|y - x\|**2) dy + (1/(2 pi c)) integral_(\|y - x\| < c t) g(y)/sqrt(c**2 t**2 - \|y - x\|**2) dy` |
+| 30168 | `0x599D` | `19c4572e` | `Row` | `Huygens principle` | `in odd space dimension n >= 3 the solution at (x,t) depends only on data on the sphere \|y - x\| = c t (sharp signals); fails in even dimension (wake)` |
+| 30169 | `0x599E` | `0dafd3ce` | `Row` | `Spherical waves` | `radial solutions u = (F(r - c t) + G(r + c t))/r in 3D (r u is a 1D wave)` |
+| 30170 | `0x599F` | `61fed98f` | `Row` | `Cylindrical waves` | `radial solutions in 2D: u ~ e**(i (k r - omega t))/sqrt(r) far field, from Hankel functions H_0(k r) e**(-i omega t)` |
+| 30171 | `0x59A0` | `01eae9b0` | `Row` | `Plane wave solutions` | `u = A e**(i (k.x - omega t)), omega = c \|k\| (nondispersive); u = f(n.x - c t) for any profile f and unit n` |
+| | | | | **Energy, conservation, uniqueness** | |
+| 30172 | `0x59A1` | `44095850` | `Row` | `Energy conservation` | `E(t) = (1/2) integral (u_t**2 + c**2 \|grad u\|**2) dx constant for compactly supported solutions in R**n` |
+| 30173 | `0x59A2` | `cd28f2b4` | `Row` | `Energy flux (local)` | `e_t + div(-c**2 u_t grad u) = 0 with e = (u_t**2 + c**2 \|grad u\|**2)/2: flux S = -c**2 u_t grad u` |
+| 30174 | `0x59A3` | `60e42dd4` | `Row` | `Equipartition of energy` | `for the free wave equation in R**n (n odd, compact data) kinetic energy equals potential energy for large t` |
+| 30175 | `0x59A4` | `a0075e3a` | `Row` | `Local energy decay` | `for n odd >= 3 with compact data, energy in any fixed ball vanishes after finite time` |
+| 30176 | `0x59A5` | `6cf9cb23` | `Row` | `Domain of influence and energy inequality` | `energy in the ball B(x0, R - c t) is non-increasing: d/dt integral_(B(x0,R - c t)) e dx <= 0 (finite speed proof)` |
+| 30177 | `0x59A6` | `5474800e` | `Row` | `Uniqueness (wave IVP)` | `via energy: w = difference solves wave equation with zero data, E(t) = E(0) = 0 so w = 0` |
+| 30178 | `0x59A7` | `78423214` | `Row` | `Conserved momentum` | `P = -integral u_t grad u dx constant` |
+| 30179 | `0x59A8` | `3f8050e5` | `Row` | `Dispersive decay (3D)` | `for compact data the solution decays like 1/t at the wavefront (spherical spreading)` |
+| 30180 | `0x59A9` | `533935de` | `Row` | `Strichartz estimate (3D wave)` | `\|u\|_(L**4_(t,x)(R x R**3)) <= C (\|f\|_(H**(1/2)) + \|g\|_(H**(-1/2))); general: \|u\|_(L**q_t L**r_x) <= C (\|f\|_(H**s) + \|g\|_(H**(s-1))) with 1/q + n/r = n/2 - s and 1/q + (n-1)/(2 r) <= (n-1)/4` |
+| 30181 | `0x59AA` | `c3a6bb4f` | `Row` | `Cone condition / light cone` | `characteristic cone \|x - x0\| = c (t - t0): characteristic surfaces of the wave operator; solutions can have jump discontinuities propagating along it` |
+| | | | | **Boundary problems: strings and membranes** | |
+| 30182 | `0x59AB` | `1acf8cd6` | `Row` | `Finite string, fixed ends (0,L)` | `u = sum_(n >= 1) (A_n cos(omega_n t) + B_n sin(omega_n t)) sin(n pi x/L), omega_n = n pi c/L, A_n = (2/L) integral f sin(n pi x/L), B_n = (2/(n pi c)) integral g sin(n pi x/L)` |
+| 30183 | `0x59AC` | `990a552e` | `Row` | `String frequencies` | `f_n = n c/(2 L) with c = sqrt(T/mu) (tension T, linear density mu); fundamental f_1 = (1/(2L)) sqrt(T/mu)` |
+| 30184 | `0x59AD` | `59e04e07` | `Row` | `Plucked string (triangle, height h at x = a)` | `A_n = 2 h L**2 sin(n pi a/L)/(a (L - a) n**2 pi**2) with g = 0` |
+| 30185 | `0x59AE` | `8bbd5741` | `Row` | `Plucked at the midpoint` | `A_n = 8 h sin(n pi/2)/(n pi)**2: only odd harmonics, amplitude falls like 1/n**2` |
+| 30186 | `0x59AF` | `d8c4cc0f` | `Row` | `Struck string (g = V on (a - d, a + d))` | `B_n = (4 V/(n pi omega_n)) sin(n pi a/L) sin(n pi d/L)` |
+| 30187 | `0x59B0` | `ba2a096f` | `Row` | `Free-end string (Neumann)` | `u = (A_0 + B_0 t) + sum (A_n cos omega_n t + B_n sin omega_n t) cos(n pi x/L)` |
+| 30188 | `0x59B1` | `21eafb2b` | `Row` | `Fixed-free string` | `omega_n = (n - 1/2) pi c/L, mode sin((n - 1/2) pi x/L) (clarinet-like odd harmonics)` |
+| 30189 | `0x59B2` | `4753689a` | `Row` | `Reflection at fixed end` | `reflected wave amplitude -1 (inverted); at free end +1 (same sign); on semi-infinite string u = F(x - c t) - F(-x - c t) for fixed end` |
+| 30190 | `0x59B3` | `318c124d` | `Row` | `Reflection at impedance step` | `strings with impedances Z_1 = sqrt(T mu_1), Z_2 = sqrt(T mu_2): R = (Z_1 - Z_2)/(Z_1 + Z_2), T_amp = 2 Z_1/(Z_1 + Z_2), energy R**2 + (Z_2/Z_1) T_amp**2 = 1` |
+| 30191 | `0x59B4` | `78ad7d1b` | `Row` | `Damped string` | `u_tt + 2 a u_t = c**2 u_xx: modes e**(-a t) cos(sqrt(omega_n**2 - a**2) t + phi) sin(n pi x/L) (underdamped if a < omega_n)` |
+| 30192 | `0x59B5` | `f6584a6d` | `Row` | `String with stiffness` | `u_tt = c**2 u_xx - kappa**2 u_xxxx: omega_n = (n pi c/L) sqrt(1 + kappa**2 (n pi/L)**2/c**2) (inharmonic overtones)` |
+| 30193 | `0x59B6` | `d5f3514c` | `Row` | `String energy` | `E = (1/2) integral_0**L (mu u_t**2 + T u_x**2) dx; each mode E_n = (L/4)(mu omega_n**2 (A_n**2 + B_n**2))` |
+| 30194 | `0x59B7` | `628dde65` | `Row` | `Rectangular membrane (a,b), fixed edge` | `u = sum_(m,n >= 1) (A_mn cos omega_mn t + B_mn sin omega_mn t) sin(m pi x/a) sin(n pi y/b), omega_mn = c pi sqrt(m**2/a**2 + n**2/b**2)` |
+| 30195 | `0x59B8` | `53cc7798` | `Row` | `Square membrane degeneracy` | `omega_mn = omega_nm: modes sin(m pi x/a) sin(n pi y/a) +- sin(n pi x/a) sin(m pi y/a) give nodal curves (Chladni-like)` |
+| 30196 | `0x59B9` | `aa00e2db` | `Row` | `Circular membrane radius R` | `u = sum_(n >= 0, k >= 1) J_n(j_(n,k) r/R) (cos n theta, sin n theta)(A cos omega t + B sin omega t), omega_(nk) = c j_(n,k)/R` |
+| 30197 | `0x59BA` | `cece0219` | `Row` | `Drum frequency ratios` | `omega_(nk)/omega_(01) = j_(n,k)/j_(0,1): 1, 1.593 (n=1,k=1), 2.136 (2,1), 2.295 (0,2), 2.653 (3,1), 2.917 (1,2), 3.155 (4,1)` |
+| 30198 | `0x59BB` | `534e4363` | `Row` | `Number of nodal circles/diameters` | `mode (n,k): n nodal diameters and k - 1 nodal circles (excluding the boundary)` |
+| 30199 | `0x59BC` | `784a93c7` | `Row` | `Annular membrane` | `omega = c k with J_n(k a) Y_n(k b) - J_n(k b) Y_n(k a) = 0` |
+| 30200 | `0x59BD` | `9da948ba` | `Row` | `Circular membrane with free edge` | `frequencies c j'_(n,k)/R (Neumann)` |
+| 30201 | `0x59BE` | `e9f64424` | `Row` | `Plate (Kirchhoff) vibration` | `rho h w_tt + D Delta**2 w = 0, D = E h**3/(12 (1 - nu**2)): dispersion omega = sqrt(D/(rho h)) \|k\|**2 (phase speed grows with k)` |
+| 30202 | `0x59BF` | `13a482c4` | `Row` | `Euler-Bernoulli beam` | `rho A w_tt + E I w_xxxx = 0: omega = sqrt(E I/(rho A)) k**2; simply supported beam omega_n = (n pi/L)**2 sqrt(E I/(rho A))` |
+| 30203 | `0x59C0` | `b30555d1` | `Row` | `Cantilever beam frequencies` | `omega_n = (beta_n L)**2 sqrt(E I/(rho A L**4)) with cos(beta L) cosh(beta L) = -1, beta_n L = 1.8751, 4.6941, 7.8548, 10.9955` |
+| 30204 | `0x59C1` | `ef273a67` | `Row` | `Free-free beam` | `cos(beta L) cosh(beta L) = 1: beta_n L = 4.7300, 7.8532, 10.9956 (plus two rigid-body modes)` |
+| 30205 | `0x59C2` | `63351957` | `Row` | `Timoshenko beam` | `dispersion has two branches; low-frequency limit coincides with Euler-Bernoulli, high-frequency limit shear wave speed sqrt(kappa G/rho)` |
+| 30206 | `0x59C3` | `61794a4b` | `Row` | `Longitudinal rod wave` | `rho u_tt = E u_xx, c = sqrt(E/rho); torsional shaft c = sqrt(G/rho)` |
+| 30207 | `0x59C4` | `46d8f1b1` | `Row` | `Acoustic wave equation` | `p_tt = c**2 Delta p, c = sqrt(dp/d rho)_s = sqrt(gamma R T/M) for an ideal gas; velocity potential phi: u = grad phi, p = -rho_0 phi_t` |
+| 30208 | `0x59C5` | `813e2386` | `Row` | `Speed of sound in an ideal gas` | `c = sqrt(gamma p/rho) = sqrt(gamma k_B T/m) (gamma = c_p/c_v)` |
+| 30209 | `0x59C6` | `d009b941` | `Row` | `Standing waves in a closed pipe` | `closed-closed or open-open: f_n = n c/(2 L); closed-open: f_n = (2 n - 1) c/(4 L)` |
+| 30210 | `0x59C7` | `f60126f5` | `Row` | `Helmholtz resonator` | `f = (c/(2 pi)) sqrt(A/(V L_eff)) (neck area A, effective length L_eff, cavity volume V)` |
+| 30211 | `0x59C8` | `ae1e1840` | `Row` | `Water wave (shallow)` | `long-wave equation eta_tt = g h eta_xx (h depth), c = sqrt(g h)` |
+| 30212 | `0x59C9` | `3ad4e4dc` | `Row` | `Deep water waves` | `omega**2 = g k tanh(k h); deep: omega = sqrt(g k), phase speed sqrt(g/k), group speed (1/2) sqrt(g/k)` |
+| 30213 | `0x59CA` | `c8ea3e43` | `Row` | `Capillary-gravity waves` | `omega**2 = (g k + sigma k**3/rho) tanh(k h); minimum phase speed 0.23 m/s at lambda = 2 pi sqrt(sigma/(rho g)) for water` |
+| | | | | **Klein-Gordon and telegraph equations** | |
+| 30214 | `0x59CB` | `6e9e20d2` | `Row` | `Klein-Gordon equation` | `u_tt - c**2 Delta u + m**2 u = 0 (c = 1 and hbar = 1 in natural units): dispersion omega**2 = c**2 k**2 + m**2` |
+| 30215 | `0x59CC` | `f5da0770` | `Row` | `Klein-Gordon group velocity` | `v_g = d omega/dk = c**2 k/omega = c sqrt(1 - m**2/omega**2) < c; phase velocity omega/k > c; v_p v_g = c**2` |
+| 30216 | `0x59CD` | `18110478` | `Row` | `Klein-Gordon fundamental solution (1D)` | `G(x,t) = (1/(2 c)) H(c t - \|x\|) J_0((m/c) sqrt(c**2 t**2 - x**2)) for u_tt - c**2 u_xx + m**2 u = delta(x) delta(t)` |
+| 30217 | `0x59CE` | `8623f570` | `Row` | `Klein-Gordon 3D Green function (c = 1)` | `G(x,t) = delta(t - r)/(4 pi r) - m H(t - r) J_1(m sqrt(t**2 - r**2))/(4 pi sqrt(t**2 - r**2)) for u_tt - Delta u + m**2 u = delta(x) delta(t), t > 0` |
+| 30218 | `0x59CF` | `5e9f336f` | `Row` | `Tachyonic (imaginary-mass) wave` | `u_tt - u_xx - m**2 u = 0: omega**2 = k**2 - m**2, modes with \|k\| < m grow like e**(sqrt(m**2 - k**2) t)` |
+| 30219 | `0x59D0` | `9db5d4e5` | `Row` | `Telegraph equation` | `u_tt + 2 a u_t + b u = c**2 u_xx; with u = e**(-a t) v: v_tt - c**2 v_xx = (a**2 - b) v (Klein-Gordon-type, tachyonic if a**2 > b)` |
+| 30220 | `0x59D1` | `4acd0f16` | `Row` | `Heaviside distortionless condition` | `u_tt + 2 a u_t + a**2 u = c**2 u_xx (b = a**2): v = e**(a t) u solves the pure wave equation: no distortion, attenuation e**(-a t)` |
+| 30221 | `0x59D2` | `1365c3b5` | `Row` | `Telegrapher's equations` | `V_x = -L I_t - R I, I_x = -C V_t - G V: V_xx = L C V_tt + (R C + L G) V_t + R G V` |
+| 30222 | `0x59D3` | `a8137392` | `Row` | `Telegrapher propagation constant` | `V ~ e**(-gamma x + i omega t) with gamma = sqrt((R + i omega L)(G + i omega C)) = alpha + i beta; alpha attenuation, beta phase constant` |
+| 30223 | `0x59D4` | `b5c9dcbc` | `Row` | `Characteristic impedance` | `Z_0 = sqrt((R + i omega L)/(G + i omega C)); lossless: sqrt(L/C)` |
+| 30224 | `0x59D5` | `45938fad` | `Row` | `Lossless transmission line` | `V_tt = c**2 V_xx with c = 1/sqrt(L C); reflection coefficient Gamma = (Z_L - Z_0)/(Z_L + Z_0)` |
+| 30225 | `0x59D6` | `e1b58d97` | `Row` | `Telegraph equation diffusion limit` | `for large t the solution of u_tt + 2 a u_t = c**2 u_xx behaves like the heat equation u_t = (c**2/(2 a)) u_xx (Goldstein-Kac random walk with diffusivity c**2/(2a))` |
+| 30226 | `0x59D7` | `1b2c31a9` | `Row` | `Telegraph fundamental solution` | `G(x,t) = (1/(2 c)) e**(-a t) I_0((a/c) sqrt(c**2 t**2 - x**2)) H(c t - \|x\|) for u_tt + 2 a u_t - c**2 u_xx = delta delta` |
+| 30227 | `0x59D8` | `73be58c1` | `Row` | `Goldstein-Kac process` | `persistent random walk with velocities +-c and flip rate a: density obeys the telegraph equation p_tt + 2 a p_t = c**2 p_xx` |
+| 30228 | `0x59D9` | `b18c9a86` | `Row` | `Sine-wave attenuation` | `k = sqrt(omega**2 - m**2)/c for omega > m (Klein-Gordon propagating); evanescent e**(-sqrt(m**2 - omega**2) x/c) for omega < m` |
+| 30229 | `0x59DA` | `027c5820` | `Row` | `Cutoff frequency (waveguide)` | `omega_c = c pi sqrt(m**2/a**2 + n**2/b**2) for rectangular guide a x b; k_z = sqrt(omega**2 - omega_c**2)/c` |
+| 30230 | `0x59DB` | `01a82b6a` | `Row` | `Circular waveguide cutoff` | `TM_(nm): omega_c = c j_(n,m)/R; TE_(nm): omega_c = c j'_(n,m)/R; lowest TE_11 with j'_(1,1) = 1.8412` |
+| | | | | **Maxwell wave equations and dispersion relations** | |
+| 30231 | `0x59DC` | `82c6b9e9` | `Row` | `Maxwell in vacuum` | `E_tt = c**2 Delta E, B_tt = c**2 Delta B with div E = div B = 0, c = 1/sqrt(mu_0 eps_0)` |
+| 30232 | `0x59DD` | `f548d20a` | `Row` | `Electromagnetic waves in a medium` | `Delta E = mu eps E_tt + mu sigma E_t: plane wave k**2 = mu eps omega**2 + i mu sigma omega` |
+| 30233 | `0x59DE` | `4591b419` | `Row` | `Plasma wave (cold plasma)` | `omega**2 = omega_p**2 + c**2 k**2, omega_p**2 = n e**2/(eps_0 m); same as Klein-Gordon with m c**2 -> hbar omega_p` |
+| 30234 | `0x59DF` | `29ef0d90` | `Row` | `Dispersion relation and group velocity` | `v_g = d omega/dk, v_p = omega/k; v_g = v_p + k dv_p/dk = c/(n + omega dn/d omega) for refractive index n(omega)` |
+| 30235 | `0x59E0` | `89b5e666` | `Row` | `Rayleigh group velocity formula` | `v_g = v_p - lambda dv_p/d lambda` |
+| 30236 | `0x59E1` | `30c23191` | `Row` | `Schrodinger free dispersion` | `omega = hbar k**2/(2 m): v_p = hbar k/(2 m), v_g = hbar k/m = 2 v_p` |
+| 30237 | `0x59E2` | `205c8725` | `Row` | `Linear KdV dispersion` | `u_t + c_0 u_x + beta u_xxx = 0: omega = c_0 k - beta k**3; v_g = c_0 - 3 beta k**2` |
+| 30238 | `0x59E3` | `3e1ed0fd` | `Row` | `Boussinesq dispersion` | `omega**2 = g h k**2/(1 + h**2 k**2/3) (improved Boussinesq), small-k limit omega = k sqrt(g h) (1 - h**2 k**2/6)` |
+| 30239 | `0x59E4` | `ba09d459` | `Row` | `Linear Benjamin-Ono dispersion` | `u_t + H u_xx = 0 with H the Hilbert transform (symbol -i sgn k): omega = k\|k\|, v_g = 2 \|k\|` |
+| 30240 | `0x59E5` | `19d48820` | `Row` | `Rossby wave` | `omega = -beta k/(k**2 + l**2) (beta plane), v_g,x = beta (k**2 - l**2)/(k**2 + l**2)**2` |
+| 30241 | `0x59E6` | `42579cdc` | `Row` | `Internal gravity waves` | `omega = N cos(theta) (Brunt-Vaisala frequency N, angle theta between k and horizontal), group velocity perpendicular to k` |
+| 30242 | `0x59E7` | `ea3f6e56` | `Row` | `Alfven wave` | `omega = k v_A cos(theta), v_A = B/sqrt(mu_0 rho)` |
+| 30243 | `0x59E8` | `d58220ed` | `Row` | `Spin wave (magnon)` | `omega = D k**2 (ferromagnet, exchange stiffness D)` |
+| 30244 | `0x59E9` | `c87b5fdb` | `Row` | `Sound in a lattice (monatomic chain)` | `omega = 2 sqrt(K/m) \|sin(k a/2)\|, v_g = a sqrt(K/m) cos(k a/2), cutoff 2 sqrt(K/m) at the zone edge k = pi/a` |
+| 30245 | `0x59EA` | `6bb7e6ac` | `Row` | `Diatomic chain` | `omega**2 = K (1/m_1 + 1/m_2) +- K sqrt((1/m_1 + 1/m_2)**2 - 4 sin**2(k a/2)/(m_1 m_2)): acoustic and optical branches with gap between sqrt(2 K/m_1) and sqrt(2 K/m_2) (m_1 > m_2)` |
+
+
+### Part P222 — Part 6: First-order PDE, conservation laws, shocks, Burgers, Hamilton-Jacobi, eikonal  (leaves 30246..30341)
+
+
+#### P222.C01 First-order equations and hyperbolic conservation laws (u_t + f(u)_x = 0 unless stated)  (leaves 30246..30341, 96 leaves)
+
+| ord | pid | key | kind | expression | Solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Linear transport and characteristics** | |
+| 30246 | `0x59EB` | `fd6febe7` | `Row` | `Linear advection` | `u_t + a u_x = 0: u(x,t) = g(x - a t); characteristics dx/dt = a` |
+| 30247 | `0x59EC` | `7e48151a` | `Row` | `Advection with decay` | `u_t + a u_x = -b u: u = g(x - a t) e**(-b t)` |
+| 30248 | `0x59ED` | `36c61c29` | `Row` | `Advection with source` | `u_t + a u_x = h(x,t): u = g(x - a t) + integral(0..t) h(x - a (t - s), s) ds` |
+| 30249 | `0x59EE` | `d94f9019` | `Row` | `Advection with variable speed a(x)` | `u_t + a(x) u_x = 0: u = g(X) with X = Xi**(-1)(Xi(x) - t), Xi(x) = integral dx/a(x); characteristic dx/dt = a(x)` |
+| 30250 | `0x59EF` | `993cd20e` | `Row` | `Advection in n dimensions` | `u_t + b.grad u = 0: u = g(x - b t)` |
+| 30251 | `0x59F0` | `cc01e012` | `Row` | `Transport with divergence form` | `u_t + div(b u) = 0: u(x,t) = g(X(0;x,t)) J(0;x,t) with X the flow of dx/dt = b, J Jacobian; for constant b: u = g(x - b t)` |
+| 30252 | `0x59F1` | `6a7eccfb` | `Row` | `Rotation flow` | `u_t + y u_x - x u_y = 0 gives u = g(x cos t - y sin t, x sin t + y cos t) (rigid rotation)` |
+| 30253 | `0x59F2` | `774708f1` | `Row` | `Quasilinear with u_x + u u_y style` | `u_x + u u_y = 0: characteristics dy/dx = u, u constant along them; implicit solution u = g(y - x u)` |
+| 30254 | `0x59F3` | `22d239e8` | `Row` | `Method of characteristics (quasilinear)` | `a(x,y,u) u_x + b(x,y,u) u_y = c(x,y,u): dx/ds = a, dy/ds = b, du/ds = c` |
+| 30255 | `0x59F4` | `6cf4cdc7` | `Row` | `Characteristic equations of F(x,u,p) = 0` | `dx/ds = F_p, du/ds = p.F_p, dp/ds = -F_x - p F_u` |
+| 30256 | `0x59F5` | `265ac37c` | `Row` | `Hamilton-Jacobi characteristics` | `u_t + H(x,Du) = 0: x' = H_p, p' = -H_x, u' = p.H_p - H` |
+| 30257 | `0x59F6` | `e8d19c92` | `Row` | `Complete integral` | `a two-parameter family u = phi(x,y,a,b) solving a first-order PDE in two variables; the envelope of the one-parameter subfamily b = w(a) gives general solutions (Lagrange-Charpit)` |
+| 30258 | `0x59F7` | `ea4af122` | `Row` | `Clairaut equation` | `u = x u_x + y u_y + f(u_x,u_y): complete integral u = a x + b y + f(a,b); singular solution envelope` |
+| 30259 | `0x59F8` | `9205a5ba` | `Row` | `Eikonal equation` | `\|grad u\| = n(x): rays x(s) (arclength s) satisfy d/ds (n dx/ds) = grad n, with grad u = n dx/ds` |
+| 30260 | `0x59F9` | `e2483ee9` | `Row` | `Eikonal in free space` | `\|grad u\| = 1: u = distance function d(x, Gamma) from Gamma, rays are straight lines normal to Gamma` |
+| 30261 | `0x59FA` | `c196112c` | `Row` | `Distance function equation` | `u(x) = dist(x, boundary) is the viscosity solution of \|grad u\| = 1, u = 0 on boundary; not differentiable on the cut locus (medial axis)` |
+| 30262 | `0x59FB` | `924c8b86` | `Row` | `Eikonal in 1D` | `\|u'\| = 1 on (0,1) with u(0) = u(1) = 0: viscosity solution u = min(x, 1 - x) (the saw-tooth), not the concave one` |
+| 30263 | `0x59FC` | `4339ba54` | `Row` | `Hopf-Lax formula` | `for u_t + H(Du) = 0, u(x,0) = g, H convex superlinear: u(x,t) = min over y of (t L((x - y)/t) + g(y)), L = H* Legendre transform` |
+| 30264 | `0x59FD` | `3e4767d2` | `Row` | `Hopf-Lax for H(p) = \|p\|**2/2` | `u(x,t) = min over y of (\|x - y\|**2/(2 t) + g(y)) (inf-convolution with a quadratic: Moreau envelope)` |
+| 30265 | `0x59FE` | `449a3052` | `Row` | `Hopf-Lax for H(p) = \|p\|**r/r` | `L(q) = \|q\|**s/s with 1/r + 1/s = 1: u = min_y (\|x - y\|**s/(s t**(s-1)) + g(y))` |
+| 30266 | `0x59FF` | `72a452fa` | `Row` | `Hopf formula (convex data)` | `u(x,t) = max over p of (x.p - g*(p) - t H(p)) when g is convex and H continuous (g* Legendre transform of g)` |
+| 30267 | `0x5A00` | `3eb2eb9d` | `Row` | `Semiconcavity of Hopf-Lax` | `u(x,t) is semiconcave: u(x + z,t) + u(x - z,t) - 2 u(x,t) <= C \|z\|**2/t for H uniformly convex` |
+| 30268 | `0x5A01` | `b6d563ff` | `Row` | `Viscosity solution of Hamilton-Jacobi` | `u continuous, test function phi touching from above: u_t + H(Dphi) <= 0 (subsolution) and from below >= 0 (supersolution); unique by comparison (Crandall-Lions)` |
+| 30269 | `0x5A02` | `6e7c335d` | `Row` | `Vanishing viscosity` | `u**eps_t + H(Du**eps) = eps Delta u**eps: u**eps -> u uniformly (viscosity solution); Hopf-Cole exact for H = \|p\|**2/2` |
+| 30270 | `0x5A03` | `e48bdf14` | `Row` | `Hamilton-Jacobi-Bellman` | `minimization of E integral f(x,a) dt + terminal cost: v_t + inf over a of (b(x,a).Dv + f(x,a)) + (1/2) tr(sigma sigma^T D**2 v) = 0` |
+| 30271 | `0x5A04` | `920b71d1` | `Row` | `HJB for LQR` | `v = x^T P x with P solving the Riccati equation A^T P + P A - P B R**(-1) B^T P + Q = 0` |
+| 30272 | `0x5A05` | `0f5a8bee` | `Row` | `Hamilton-Jacobi equation (mechanics)` | `S_t + H(q, S_q, t) = 0; for time-independent H: S = -E t + W(q), H(q, W_q) = E` |
+| 30273 | `0x5A06` | `07277f8f` | `Row` | `Free particle action` | `S = m (x - x_0)**2/(2 t) solves S_t + S_x**2/(2 m) = 0` |
+| 30274 | `0x5A07` | `d3d4c436` | `Row` | `Harmonic oscillator action` | `S = m omega ((x**2 + x_0**2) cos(omega t) - 2 x x_0)/(2 sin(omega t)) solves S_t + S_x**2/(2 m) + m omega**2 x**2/2 = 0` |
+| 30275 | `0x5A08` | `5ed93218` | `Row` | `Eikonal and Fermat` | `rays extremize integral n ds; Snell law n_1 sin(theta_1) = n_2 sin(theta_2) at interfaces` |
+| 30276 | `0x5A09` | `93ec52ef` | `Row` | `Optical path from eikonal` | `for n(x) = n_0: u = n_0 dist, wavefronts parallel surfaces; Malus law` |
+| 30277 | `0x5A0A` | `9898ea52` | `Row` | `Liouville equation (phase space)` | `rho_t + {rho, H} = 0 (phase space density constant along flow); rho_t + div(rho b) = 0 with b = (H_p, -H_q) divergence free` |
+| 30278 | `0x5A0B` | `cd019f35` | `Row` | `Continuity equation` | `rho_t + div(rho v) = 0 expresses mass conservation; weak form integral rho (phi_t + v.grad phi) dx dt = 0` |
+| | | | | **Scalar conservation laws** | |
+| 30279 | `0x5A0C` | `7b2c1962` | `Row` | `Genuinely nonlinear flux` | `f'' != 0 (f convex or concave); Burgers f = u**2/2, traffic f = u(1 - u), Buckley-Leverett f = u**2/(u**2 + a (1 - u)**2) (nonconvex)` |
+| 30280 | `0x5A0D` | `dfa970e3` | `Row` | `Characteristics of u_t + f(u)_x = 0` | `straight lines x = x_0 + f'(g(x_0)) t carrying u = g(x_0)` |
+| 30281 | `0x5A0E` | `cf73a949` | `Row` | `Breaking time` | `t* = -1/min_x (f'(g(x)))' = -1/min_(x0) (f''(g) g'(x_0)); no breaking if f'' g' >= 0 everywhere` |
+| 30282 | `0x5A0F` | `440198ce` | `Row` | `Breaking time for Burgers` | `t* = 1/max(-g'(x)) = -1/min g'(x)` |
+| 30283 | `0x5A10` | `9c933929` | `Row` | `Gradient catastrophe` | `u_x blows up like 1/(t* - t) at the breaking point; u itself stays bounded and its profile becomes vertical` |
+| 30284 | `0x5A11` | `682f8072` | `Row` | `Implicit solution of Burgers` | `u = g(x - u t) (before breaking); u_x = g'/(1 + t g')` |
+| 30285 | `0x5A12` | `ac75538d` | `Row` | `Implicit solution u_t + f(u) u_x = 0` | `u = g(x - f(u) t)` |
+| 30286 | `0x5A13` | `2f09d502` | `Row` | `Weak solution` | `integral integral (u phi_t + f(u) phi_x) dx dt + integral g phi(.,0) dx = 0 for test functions phi in C**1_c` |
+| 30287 | `0x5A14` | `062d5af6` | `Row` | `Rankine-Hugoniot condition` | `shock speed s = [f(u)]/[u] = (f(u_r) - f(u_l))/(u_r - u_l)` |
+| 30288 | `0x5A15` | `bf53f52a` | `Row` | `Rankine-Hugoniot for Burgers` | `s = (u_l + u_r)/2` |
+| 30289 | `0x5A16` | `25c4fd19` | `Row` | `Rankine-Hugoniot for traffic f = u(1 - u)` | `s = 1 - u_l - u_r` |
+| 30290 | `0x5A17` | `a179adfe` | `Row` | `Rankine-Hugoniot for systems` | `s [U] = [F(U)] (jump relation); mass, momentum, energy jump conditions for Euler` |
+| 30291 | `0x5A18` | `d8f4f565` | `Row` | `Entropy condition (Oleinik)` | `for convex f: u_l > u_r across an admissible shock; general: (f(u) - f(u_l))/(u - u_l) >= s >= (f(u) - f(u_r))/(u - u_r) for u between u_l and u_r` |
+| 30292 | `0x5A19` | `dd447a34` | `Row` | `Lax entropy condition` | `f'(u_l) > s > f'(u_r) (characteristics converge into the shock)` |
+| 30293 | `0x5A1A` | `b92fc6e8` | `Row` | `Kruzhkov entropy` | `for convex entropy-flux pair (eta, q) with q' = eta' f': eta(u)_t + q(u)_x <= 0 in the distribution sense; Kruzhkov: \|u - k\|_t + (sgn(u - k)(f(u) - f(k)))_x <= 0 for all k` |
+| 30294 | `0x5A1B` | `b1166795` | `Row` | `Entropy dissipation at a shock` | `entropy rate s [eta] - [q] >= 0 across an admissible shock (convention eta_t + q_x <= 0); for Burgers with eta = u**2, q = 2 u**3/3: s [eta] - [q] = (u_l - u_r)**3/6` |
+| 30295 | `0x5A1C` | `bef84652` | `Row` | `Riemann problem (convex f)` | `u_l < u_r: rarefaction u = (f')**(-1)(x/t) between f'(u_l) t and f'(u_r) t; u_l > u_r: shock x = s t` |
+| 30296 | `0x5A1D` | `c5c610d8` | `Row` | `Burgers rarefaction fan` | `u_t + u u_x = 0, u_l < u_r: u = u_l for x < u_l t, x/t for u_l t < x < u_r t, u_r for x > u_r t` |
+| 30297 | `0x5A1E` | `a10e8235` | `Row` | `Burgers shock` | `u_l > u_r: u = u_l for x < (u_l + u_r) t/2, u_r for x > (u_l + u_r) t/2` |
+| 30298 | `0x5A1F` | `1c981a6a` | `Row` | `Burgers N-wave shock position` | `u_t + u u_x = 0 with data supported on x > 0 of positive area A = integral g: rarefaction u = x/t on 0 < x < x_s and a shock at x_s = sqrt(2 A t); height x_s/t = sqrt(2 A/t); decay t**(-1/2)` |
+| 30299 | `0x5A20` | `4a6db57d` | `Row` | `Equal-area rule` | `the shock position in the multivalued implicit solution cuts off equal areas of the folded graph (Whitham)` |
+| 30300 | `0x5A21` | `5f6cb8a8` | `Row` | `Burgers with sine data` | `u_t + u u_x = 0, u(x,0) = -sin x: g' = -cos x, minimum -1, breaking time t* = 1 first at x = 0; implicit u = -sin(x - u t)` |
+| 30301 | `0x5A22` | `a8d1c75e` | `Row` | `Burgers with Gaussian data` | `g = e**(-x**2): g' = -2 x e**(-x**2) has minimum -sqrt(2) e**(-1/2) at x = 1/sqrt 2, so t* = sqrt(e/2) = 1.1658` |
+| 30302 | `0x5A23` | `a7131cde` | `Row` | `Burgers inviscid with initial linear profile` | `g = a x (a > 0): u = a x/(1 + a t) (global); g = -a x: u = -a x/(1 - a t), breaks at t = 1/a` |
+| 30303 | `0x5A24` | `53abd43e` | `Row` | `Sawtooth (periodic shock) decay` | `for periodic data of zero mean the amplitude decays like 1/t: u ~ (x - x_s)/t between shocks of period L` |
+| 30304 | `0x5A25` | `e2faa1e0` | `Row` | `Lax-Oleinik formula` | `for u_t + f(u)_x = 0 with convex superlinear f: u(x,t) = (f')**(-1)((x - y(x,t))/t) where y minimizes t L((x - y)/t) + G(y), G' = g` |
+| 30305 | `0x5A26` | `5c1fc75e` | `Row` | `Traffic flow (LWR)` | `rho_t + (rho v(rho))_x = 0, Greenshields v = v_max (1 - rho/rho_max): f = v_max rho (1 - rho/rho_max), max flow v_max rho_max/4 at rho_max/2` |
+| 30306 | `0x5A27` | `1616b18e` | `Row` | `LWR wave speed` | `f'(rho) = v_max (1 - 2 rho/rho_max); kinematic waves go backward when rho > rho_max/2` |
+| 30307 | `0x5A28` | `462de234` | `Row` | `Buckley-Leverett` | `s_t + f(s)_x = 0, f = s**2/(s**2 + M (1 - s)**2): Welge tangent construction gives shock saturation s* from f(s*)/s* = f'(s*)` |
+| 30308 | `0x5A29` | `bf147c63` | `Row` | `Entropy solution contraction` | `\|u(.,t) - v(.,t)\|_(L**1) <= \|u_0 - v_0\|_(L**1) (L**1 contraction for entropy solutions, Kruzhkov)` |
+| 30309 | `0x5A2A` | `b0e5403e` | `Row` | `TVD property of scalar entropy solutions` | `TV(u(.,t)) <= TV(u_0) for scalar entropy solutions in 1D; maximum principle min g <= u <= max g` |
+| 30310 | `0x5A2B` | `a4013f1c` | `Row` | `Oleinik one-sided estimate` | `uniformly convex f'' >= c > 0: u_x(x,t) <= 1/(c t) in the sense of distributions` |
+| 30311 | `0x5A2C` | `fa2038ee` | `Row` | `Decay of Burgers solutions` | `\|u(.,t)\|_infinity <= C t**(-1/2) for L**1 compactly supported data (N-wave); amplitude t**(-1/2)` |
+| 30312 | `0x5A2D` | `e29f866c` | `Row` | `Glimm scheme` | `random choice method converges for small-TV initial data of systems (Glimm 1965)` |
+| | | | | **Hyperbolic systems and gas dynamics** | |
+| 30313 | `0x5A2E` | `e866b4a4` | `Row` | `1D Euler equations` | `rho_t + (rho u)_x = 0; (rho u)_t + (rho u**2 + p)_x = 0; (rho E)_t + ((rho E + p) u)_x = 0, E = e + u**2/2` |
+| 30314 | `0x5A2F` | `436312a8` | `Row` | `Euler with ideal gas` | `p = (gamma - 1) rho e = (gamma - 1)(rho E - rho u**2/2)` |
+| 30315 | `0x5A30` | `0a80e937` | `Row` | `Euler Jacobian eigenvalues` | `u - c, u, u + c with c = sqrt(gamma p/rho); right eigenvectors (1, u -+ c, H -+ u c), (1, u, u**2/2) with H = (E + p/rho) enthalpy` |
+| 30316 | `0x5A31` | `dc66601d` | `Row` | `Riemann invariants (isentropic)` | `u +- 2 c/(gamma - 1) constant along dx/dt = u +- c` |
+| 30317 | `0x5A32` | `4cc2ed1c` | `Row` | `Shock tube (Sod)` | `left (rho, u, p) = (1, 0, 1), right (0.125, 0, 0.1), gamma = 1.4: p* = 0.30313, u* = 0.92745, rho*_L = 0.42632, rho*_R = 0.26557` |
+| 30318 | `0x5A33` | `2b300b26` | `Row` | `Rankine-Hugoniot for gas (strong normal shock)` | `rho_2/rho_1 = (gamma + 1) M_1**2/((gamma - 1) M_1**2 + 2), p_2/p_1 = 1 + 2 gamma (M_1**2 - 1)/(gamma + 1)` |
+| 30319 | `0x5A34` | `58195c69` | `Row` | `Normal shock temperature ratio` | `T_2/T_1 = (p_2/p_1)(rho_1/rho_2) = (2 gamma M_1**2 - (gamma - 1))((gamma - 1) M_1**2 + 2)/((gamma + 1)**2 M_1**2)` |
+| 30320 | `0x5A35` | `d9546021` | `Row` | `Downstream Mach number` | `M_2**2 = ((gamma - 1) M_1**2 + 2)/(2 gamma M_1**2 - (gamma - 1))` |
+| 30321 | `0x5A36` | `ccf56b3b` | `Row` | `Strong shock limit` | `M_1 -> infinity: rho_2/rho_1 -> (gamma + 1)/(gamma - 1) (6 for gamma = 1.4), M_2 -> sqrt((gamma - 1)/(2 gamma))` |
+| 30322 | `0x5A37` | `06fdbe3f` | `Row` | `Isentropic flow Mach relations` | `T_0/T = 1 + (gamma - 1) M**2/2; p_0/p = (1 + (gamma - 1) M**2/2)**(gamma/(gamma - 1))` |
+| 30323 | `0x5A38` | `6d47ad02` | `Row` | `Area-Mach relation` | `A/A* = (1/M) ((2/(gamma + 1))(1 + (gamma - 1) M**2/2))**((gamma + 1)/(2 (gamma - 1)))` |
+| 30324 | `0x5A39` | `cbd1c844` | `Row` | `Prandtl relation` | `u_1 u_2 = c_*\**2 for a normal shock in a perfect gas (c_* critical speed of sound)` |
+| 30325 | `0x5A3A` | `77544425` | `Row` | `Sedov-Taylor blast wave` | `R(t) = xi_0 (E t**2/rho_0)**(1/5) in 3D (xi_0 about 1.15 for gamma = 1.4), dimensional analysis exponent 2/5` |
+| 30326 | `0x5A3B` | `2152eebf` | `Row` | `Taylor-Sedov scaling` | `R ~ (E t**2/rho_0)**(1/(n + 2)) in n dimensions (point explosion energy E)` |
+| 30327 | `0x5A3C` | `017c1229` | `Row` | `Shallow water equations` | `h_t + (h u)_x = 0; (h u)_t + (h u**2 + g h**2/2)_x = 0; speeds u +- sqrt(g h)` |
+| 30328 | `0x5A3D` | `d9e101da` | `Row` | `Dam break (wet bed)` | `heights h_L > h_R > 0 at rest: middle state sqrt(g h_m) = c_m solves Stoker's equation -8 g h_R c_m**2 (c_L - c_m)**2 + (c_m**2 - g h_R)**2 (c_m**2 + g h_R) = 0, c_L = sqrt(g h_L); rarefaction on the left, shock on the right` |
+| 30329 | `0x5A3E` | `af2b5e5d` | `Row` | `Dam break (dry bed, Ritter)` | `h = (1/(9 g)) (2 sqrt(g h_0) - x/t)**2, u = (2/3)(sqrt(g h_0) + x/t) for -sqrt(g h_0) t < x < 2 sqrt(g h_0) t` |
+| 30330 | `0x5A3F` | `80bdfbde` | `Row` | `Hydraulic jump` | `h_2/h_1 = (sqrt(1 + 8 Fr_1**2) - 1)/2, Fr = u/sqrt(g h) (Belanger); energy loss (h_2 - h_1)**3/(4 h_1 h_2)` |
+| 30331 | `0x5A40` | `a92b91ae` | `Row` | `Bore speed` | `s = u_1 + sqrt(g h_2 (h_1 + h_2)/(2 h_1)) for a bore moving into depth h_1` |
+| 30332 | `0x5A41` | `cad6c767` | `Row` | `p-system` | `v_t - u_x = 0, u_t + p(v)_x = 0: speeds +- sqrt(-p'(v)), Riemann invariants u +- integral sqrt(-p'(v)) dv` |
+| 30333 | `0x5A42` | `95a2c55c` | `Row` | `Wave equation as first-order system` | `u_t = c v_x, v_t = c u_x: characteristic variables u + v (moves at -c) and u - v (moves at +c)` |
+| 30334 | `0x5A43` | `59907a8d` | `Row` | `Linear hyperbolic system solution` | `u_t + A u_x = 0 with A = R Lambda R**(-1): u = sum_k (l_k . g)(x - lambda_k t) r_k` |
+| 30335 | `0x5A44` | `f3ca6ede` | `Row` | `Acoustics Riemann problem` | `speeds +- c; intermediate state p* = (p_l + p_r)/2 + rho c (u_l - u_r)/2, u* = (u_l + u_r)/2 + (p_l - p_r)/(2 rho c)` |
+| 30336 | `0x5A45` | `2cb01720` | `Row` | `Maxwell 1D` | `E_t = -c**2 B_x, B_t = -E_x (E = E_y, B = B_z): speeds +-c` |
+| 30337 | `0x5A46` | `a4109e57` | `Row` | `Characteristic variables of Maxwell 1D` | `E +- c B propagate at +- c` |
+| 30338 | `0x5A47` | `6e759e42` | `Row` | `Isothermal Euler` | `rho_t + (rho u)_x = 0, (rho u)_t + (rho u**2 + a**2 rho)_x = 0: speeds u +- a (constant sound speed a)` |
+| 30339 | `0x5A48` | `b213b4cf` | `Row` | `Chaplygin gas` | `p = -A/rho (A > 0): sound speed A**(1/2)/rho, characteristic speeds u +- sqrt(A)/rho, both fields linearly degenerate (no shocks, only contact discontinuities)` |
+| 30340 | `0x5A49` | `24d9674d` | `Row` | `Linearly degenerate field` | `lambda_k constant along its integral curves: contact discontinuities, no breaking` |
+| 30341 | `0x5A4A` | `045447a2` | `Row` | `Large time behavior of conservation laws` | `scalar convex conservation laws: compactly supported data decay to N-waves, periodic data to sawtooth profiles` |
+
+
+### Part P223 — Part 7: Schrodinger and Dirac equations: exact solutions, wave packets, propagators, spectra  (leaves 30342..30437)
+
+
+#### P223.C01 Schrodinger equation i hbar psi_t = -(hbar**2/(2 m)) Delta psi + V psi (H = Hamiltonian; psi normalized unless stated)  (leaves 30342..30437, 96 leaves)
+
+| ord | pid | key | kind | expression | Solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Free particle** | |
+| 30342 | `0x5A4B` | `8723fc44` | `Row` | `Plane wave` | `psi = A e**(i (k.x - omega t)), omega = hbar \|k\|**2/(2 m); phase velocity hbar k/(2 m), group velocity hbar k/m` |
+| 30343 | `0x5A4C` | `0001a246` | `Row` | `Free propagator (1D)` | `K(x,t;x',0) = sqrt(m/(2 pi i hbar t)) exp(i m (x - x')**2/(2 hbar t))` |
+| 30344 | `0x5A4D` | `a177d39a` | `Row` | `Free propagator (n-dim)` | `K = (m/(2 pi i hbar t))**(n/2) exp(i m \|x - x'\|**2/(2 hbar t))` |
+| 30345 | `0x5A4E` | `a7cfc17e` | `Row` | `Free propagator as analytic continuation` | `K(x,t) is the heat kernel with k t -> i hbar t/(2 m): K(x,t) = (4 pi k t)**(-n/2) e**(-x**2/(4 k t)) at k t = i hbar t/(2 m)` |
+| 30346 | `0x5A4F` | `e239a05e` | `Row` | `Dispersive decay (free Schrodinger)` | `\|e**(i t Delta) f\|_(L**infinity) <= (4 pi \|t\|)**(-n/2) \|f\|_(L**1) (units hbar = 2 m = 1); Strichartz estimates follow by the TT* argument` |
+| 30347 | `0x5A50` | `dd72e549` | `Row` | `Free evolution in Fourier space` | `psi_hat(k,t) = psi_hat(k,0) e**(-i hbar k**2 t/(2 m)); unitary on L**2, \|psi(t)\|_2 = \|psi(0)\|_2` |
+| 30348 | `0x5A51` | `878860bb` | `Row` | `Gaussian wave packet` | `psi(x,0) = (2 pi sigma_0**2)**(-1/4) e**(i k_0 x - x**2/(4 sigma_0**2)); \|psi(x,t)\|**2 is a Gaussian of center hbar k_0 t/m and width sigma(t) = sigma_0 sqrt(1 + (hbar t/(2 m sigma_0**2))**2)` |
+| 30349 | `0x5A52` | `a8c54367` | `Row` | `Gaussian packet wavefunction` | `psi(x,t) = (2 pi sigma_0**2)**(-1/4) (1 + i hbar t/(2 m sigma_0**2))**(-1/2) exp(-(x - hbar k_0 t/m)**2/(4 sigma_0**2 (1 + i hbar t/(2 m sigma_0**2)))) e**(i (k_0 x - hbar k_0**2 t/(2 m)))` |
+| 30350 | `0x5A53` | `90d8e5a1` | `Row` | `Gaussian packet spreading rate` | `d sigma/dt = (hbar/(2 m sigma_0)) (hbar t/(2 m sigma_0**2))/sqrt(1 + (hbar t/(2 m sigma_0**2))**2) -> hbar/(2 m sigma_0) as t -> infinity` |
+| 30351 | `0x5A54` | `c7a4e163` | `Row` | `Uncertainty of free Gaussian` | `sigma_x sigma_p = hbar/2 at t = 0 (minimum uncertainty), sigma_p = hbar/(2 sigma_0) conserved, sigma_x(t) grows` |
+| 30352 | `0x5A55` | `fdb7d8e1` | `Row` | `Heisenberg uncertainty` | `sigma_x sigma_p >= hbar/2; Robertson: sigma_A sigma_B >= (1/2) \|<[A,B]>\|` |
+| 30353 | `0x5A56` | `43750a8d` | `Row` | `Ehrenfest theorem` | `d<x>/dt = <p>/m, d<p>/dt = -<V'(x)>; d<A>/dt = (i/hbar) <[H,A]> + <A_t>` |
+| 30354 | `0x5A57` | `337b2819` | `Row` | `Probability current` | `j = (hbar/m) Im(conj(psi) grad psi); rho_t + div j = 0 with rho = \|psi\|**2` |
+| 30355 | `0x5A58` | `03ab1641` | `Row` | `Madelung transformation` | `psi = sqrt(rho) e**(i S/hbar): rho_t + div(rho grad S/m) = 0; S_t + \|grad S\|**2/(2 m) + V - (hbar**2/(2 m)) Delta sqrt(rho)/sqrt(rho) = 0` |
+| 30356 | `0x5A59` | `6824e109` | `Row` | `Galilean boost` | `psi'(x,t) = psi(x - v t, t) e**(i (m v x - m v**2 t/2)/hbar) solves the free equation if psi does` |
+| | | | | **Bound states in standard potentials** | |
+| 30357 | `0x5A5A` | `fb8aafa1` | `Row` | `Infinite square well (0,L)` | `E_n = n**2 pi**2 hbar**2/(2 m L**2), psi_n = sqrt(2/L) sin(n pi x/L), n = 1,2,..` |
+| 30358 | `0x5A5B` | `ce019658` | `Row` | `Square well, time evolution` | `psi(x,t) = sum c_n psi_n e**(-i E_n t/hbar); the packet is periodic with full revival time T_rev = 2 pi hbar/E_1 = 4 m L**2/(pi hbar)` |
+| 30359 | `0x5A5C` | `49637922` | `Row` | `Square well expectation values` | `<x> = L/2, <x**2> = L**2 (1/3 - 1/(2 n**2 pi**2)), sigma_x**2 = L**2 (1/12 - 1/(2 n**2 pi**2))` |
+| 30360 | `0x5A5D` | `121d55b3` | `Row` | `Finite square well (depth V_0, width 2a)` | `even states: k tan(k a) = kappa, odd: -k cot(k a) = kappa, k**2 + kappa**2 = 2 m V_0/hbar**2; number of bound states = ceil(2 a sqrt(2 m V_0)/(pi hbar))` |
+| 30361 | `0x5A5E` | `0e16a64d` | `Row` | `Delta potential well` | `V = -alpha delta(x): single bound state psi = sqrt(kappa) e**(-kappa \|x\|), kappa = m alpha/hbar**2, E = -m alpha**2/(2 hbar**2)` |
+| 30362 | `0x5A5F` | `fc1893ab` | `Row` | `Delta potential scattering` | `transmission T = 1/(1 + m alpha**2/(2 hbar**2 E)) = 1/(1 + (m alpha/(hbar**2 k))**2); R = 1 - T; T has a pole at k = i kappa (the bound state)` |
+| 30363 | `0x5A60` | `987e488a` | `Row` | `Double delta well` | `V = -alpha (delta(x - a) + delta(x + a)): even state kappa = (m alpha/hbar**2)(1 + e**(-2 kappa a)), odd state kappa = (m alpha/hbar**2)(1 - e**(-2 kappa a))` |
+| 30364 | `0x5A61` | `51f24e1e` | `Row` | `Dirac comb (Kronig-Penney)` | `V = alpha sum delta(x - n a): cos(q a) = cos(k a) + (m alpha/(hbar**2 k)) sin(k a), band edges where \|RHS\| = 1` |
+| 30365 | `0x5A62` | `4e7cd741` | `Row` | `Bloch theorem` | `psi_(n,k)(x + a) = e**(i k a) psi_(n,k)(x) for periodic V(x + a) = V(x); psi = e**(i k x) u(x), u periodic` |
+| 30366 | `0x5A63` | `96de95be` | `Row` | `Floquet theorem (ODE)` | `y'' + q(x) y = 0, q periodic: solutions y = e**(mu x) p(x) with p periodic; stable if \|discriminant\| < 2 (Hill)` |
+| 30367 | `0x5A64` | `be0c777f` | `Row` | `Hill discriminant` | `Delta(lambda) = trace of monodromy matrix; band edges where Delta(lambda) = +-2; gaps are intervals with \|Delta\| > 2` |
+| 30368 | `0x5A65` | `4d614276` | `Row` | `Mathieu equation` | `y'' + (a - 2 q cos 2 x) y = 0: first instability tongue bounded by a = 1 + q - q**2/8 + O(q**3) and a = 1 - q - q**2/8 + O(q**3); tongues emanate from a = n**2 at q = 0` |
+| 30369 | `0x5A66` | `acf10de3` | `Row` | `Quantum harmonic oscillator` | `E_n = hbar omega (n + 1/2), psi_n = (m omega/(pi hbar))**(1/4) (2**n n!)**(-1/2) H_n(xi) e**(-xi**2/2), xi = x sqrt(m omega/hbar)` |
+| 30370 | `0x5A67` | `1392f03d` | `Row` | `Oscillator ground state` | `psi_0 = (m omega/(pi hbar))**(1/4) e**(-m omega x**2/(2 hbar)); <x**2> = hbar/(2 m omega), <p**2> = m omega hbar/2` |
+| 30371 | `0x5A68` | `6ee1133c` | `Row` | `Oscillator expectations` | `<x**2>_n = (hbar/(m omega))(n + 1/2), <p**2>_n = m hbar omega (n + 1/2), <T> = <V> = E_n/2 (virial)` |
+| 30372 | `0x5A69` | `493d3f64` | `Row` | `Oscillator ladder operators` | `a = (m omega x + i p)/sqrt(2 m hbar omega), a^dagger; [a, a^dagger] = 1, H = hbar omega (a^dagger a + 1/2), a psi_n = sqrt(n) psi_(n-1)` |
+| 30373 | `0x5A6A` | `a3c8c93e` | `Row` | `Oscillator propagator (Mehler)` | `K(x,t;x',0) = sqrt(m omega/(2 pi i hbar sin(omega t))) exp(i m omega ((x**2 + x'**2) cos(omega t) - 2 x x')/(2 hbar sin(omega t)))` |
+| 30374 | `0x5A6B` | `25347e64` | `Row` | `Oscillator heat kernel (Mehler formula)` | `sum_(n >= 0) r**n h_n(x) h_n(y) = (1/sqrt(pi (1 - r**2))) exp(-(1 - r)/(1 + r) (x + y)**2/4 - (1 + r)/(1 - r) (x - y)**2/4) for orthonormal Hermite functions h_n, \|r\| < 1` |
+| 30375 | `0x5A6C` | `3ffda63c` | `Row` | `Coherent state` | `\|alpha> = e**(-\|alpha\|**2/2) sum alpha**n/sqrt(n!) \|n>: a \|alpha> = alpha \|alpha>; under the oscillator alpha(t) = alpha_0 e**(-i omega t), minimum uncertainty, stays Gaussian` |
+| 30376 | `0x5A6D` | `d3af64cd` | `Row` | `Squeezed state variance` | `sigma_x**2 = (hbar/(2 m omega)) e**(-2 r) (squeeze parameter r), sigma_p**2 = (m omega hbar/2) e**(2 r)` |
+| 30377 | `0x5A6E` | `1dd1f992` | `Row` | `Anisotropic oscillator in n dimensions` | `E = hbar sum_j omega_j (n_j + 1/2); isotropic: E_N = hbar omega (N + n/2), degeneracy C(N + n - 1, n - 1)` |
+| 30378 | `0x5A6F` | `cc299c17` | `Row` | `3D isotropic oscillator spherical` | `E = hbar omega (2 n_r + l + 3/2), radial R ~ r**l e**(-m omega r**2/(2 hbar)) L_(n_r)**(l + 1/2)(m omega r**2/hbar)` |
+| 30379 | `0x5A70` | `3d2b0575` | `Row` | `Morse potential` | `V = D (1 - e**(-a x))**2: E_n = hbar omega_0 (n + 1/2) - (hbar omega_0 (n + 1/2))**2/(4 D), omega_0 = a sqrt(2 D/m), n < sqrt(2 m D)/(a hbar) - 1/2` |
+| 30380 | `0x5A71` | `ea494d85` | `Row` | `Poschl-Teller potential` | `V = -(hbar**2 a**2/(2 m)) lambda (lambda + 1) sech**2(a x): bound states E_n = -(hbar**2 a**2/(2 m)) (lambda - n)**2, n = 0,..,floor(lambda) (n < lambda); reflectionless for integer lambda` |
+| 30381 | `0x5A72` | `0b438f93` | `Row` | `Poschl-Teller ground state` | `psi_0 = sech**lambda(a x), E_0 = -hbar**2 a**2 lambda**2/(2 m)` |
+| 30382 | `0x5A73` | `1fdc3fbd` | `Row` | `Reflectionless Poschl-Teller transmission` | `T(k) = prod_(j = 1..lambda) (k + i j a)/(k - i j a) amplitude for integer lambda: \|T\| = 1` |
+| 30383 | `0x5A74` | `e933c16e` | `Row` | `Poschl-Teller (trigonometric, infinite)` | `V = (hbar**2 a**2/(2 m)) (lambda (lambda - 1)/sin**2(a x) + mu (mu - 1)/cos**2(a x)): E_n = (hbar**2 a**2/(2 m)) (2 n + lambda + mu)**2, a x in (0, pi/2)` |
+| 30384 | `0x5A75` | `2a62bde7` | `Row` | `Hydrogen atom spectrum` | `E_n = -m e**4/(2 (4 pi eps_0)**2 hbar**2 n**2) = -13.6057 eV/n**2 = -(1/2) alpha**2 m c**2/n**2` |
+| 30385 | `0x5A76` | `c2fd632e` | `Row` | `Hydrogen degeneracy` | `n**2 (without spin), 2 n**2 with spin; l = 0..n-1, m = -l..l` |
+| 30386 | `0x5A77` | `74aa37f3` | `Row` | `Hydrogen radial functions` | `R_(nl)(r) = sqrt((2/(n a_0))**3 (n - l - 1)!/(2 n (n + l)!)) e**(-rho/2) rho**l L_(n-l-1)**(2l+1)(rho), rho = 2 r/(n a_0)` |
+| 30387 | `0x5A78` | `6bc11933` | `Row` | `Hydrogen ground state` | `psi_100 = e**(-r/a_0)/sqrt(pi a_0**3); <r> = 3 a_0/2, most probable radius a_0, <1/r> = 1/a_0` |
+| 30388 | `0x5A79` | `3524d45e` | `Row` | `Hydrogen expectation of r` | `<r>_(nl) = (a_0/2)(3 n**2 - l (l + 1))` |
+| 30389 | `0x5A7A` | `c45c2714` | `Row` | `Hydrogen expectation of 1/r**2` | `<r**(-2)>_(nl) = 1/(n**3 (l + 1/2) a_0**2); <r**(-1)> = 1/(n**2 a_0); <r**(-3)> = 1/(n**3 l (l + 1/2)(l + 1) a_0**3) for l >= 1` |
+| 30390 | `0x5A7B` | `c3a62956` | `Row` | `Bohr radius` | `a_0 = 4 pi eps_0 hbar**2/(m e**2) = 0.529177 Angstrom; Rydberg energy 13.6057 eV` |
+| 30391 | `0x5A7C` | `6b4a73b4` | `Row` | `Hydrogen-like ions` | `Z-scaling: E_n = -Z**2 (13.6057 eV)/n**2, radii scale as a_0/Z` |
+| 30392 | `0x5A7D` | `4529804e` | `Row` | `Hydrogen fine structure` | `E_(nj) = E_n (1 + (alpha**2/n**2)(n/(j + 1/2) - 3/4)) to order alpha**2 (Dirac)` |
+| 30393 | `0x5A7E` | `f38156d0` | `Row` | `Hydrogen Runge-Lenz symmetry` | `accidental degeneracy from SO(4) symmetry (Pauli 1926): conserved vector A = p x L/m - e**2 r/r (units)` |
+| 30394 | `0x5A7F` | `17d5c7f2` | `Row` | `Coulomb problem in 2D` | `E_n = -R/(n - 1/2)**2, n = 1,2,.. (Rydberg R), degeneracy 2 n - 1` |
+| 30395 | `0x5A80` | `eafa0e98` | `Row` | `Linear potential and Airy function` | `-(hbar**2/2m) psi'' + F x psi = E psi: psi = Ai((x - E/F)/l), l = (hbar**2/(2 m F))**(1/3); for the half-line x > 0 with psi(0) = 0: E_n = -a_n (hbar**2 F**2/(2 m))**(1/3), a_n zeros of Ai (a_1 = -2.33811)` |
+| 30396 | `0x5A81` | `8f78e2f0` | `Row` | `Quantum bouncer` | `E_n = (m g**2 hbar**2/2)**(1/3) \|a_n\|, n = 1,2,.. with a_n = -2.33811, -4.08795, -5.52056 (Airy zeros)` |
+| 30397 | `0x5A82` | `8d822c04` | `Row` | `Airy function equation` | `y'' = x y; Ai(x) ~ e**(-(2/3) x**(3/2))/(2 sqrt(pi) x**(1/4)) for x -> +infinity; Ai(-x) ~ sin((2/3) x**(3/2) + pi/4)/(sqrt(pi) x**(1/4))` |
+| 30398 | `0x5A83` | `153d9276` | `Row` | `Airy function integral` | `Ai(x) = (1/pi) integral(0..inf) cos(t**3/3 + x t) dt; Ai(0) = 3**(-2/3)/Gamma(2/3) = 0.355028, Ai'(0) = -3**(-1/3)/Gamma(1/3) = -0.258819` |
+| 30399 | `0x5A84` | `5baab7d7` | `Row` | `Free fall (linear potential) propagator` | `K = sqrt(m/(2 pi i hbar t)) exp(i m (x - x')**2/(2 hbar t) - i m g t (x + x')/(2 hbar) - i m g**2 t**3/(24 hbar))` |
+| 30400 | `0x5A85` | `46317784` | `Row` | `Charged particle in uniform magnetic field` | `Landau levels E_n = hbar omega_c (n + 1/2), omega_c = e B/m; degeneracy per area e B/h` |
+| 30401 | `0x5A86` | `7fa5c5e1` | `Row` | `Stark effect (hydrogen, linear)` | `first order shift Delta E_n = (3/2) n (n_1 - n_2) e a_0 F (parabolic quantum numbers)` |
+| 30402 | `0x5A87` | `d3c74466` | `Row` | `WKB quantization` | `integral_(x_1..x_2) sqrt(2 m (E - V(x))) dx = (n + 1/2) pi hbar (two turning points, smooth V)` |
+| 30403 | `0x5A88` | `d6f7e74a` | `Row` | `WKB wavefunction` | `psi ~ (C/sqrt(p(x))) exp(+-(i/hbar) integral p dx) in classical regions, p = sqrt(2 m (E - V)); decaying exponential 1/sqrt(\|p\|) exp(-(1/hbar) integral \|p\| dx) under the barrier` |
+| 30404 | `0x5A89` | `31a3712f` | `Row` | `WKB tunneling` | `T ~ exp(-(2/hbar) integral_(a..b) sqrt(2 m (V - E)) dx) (Gamow factor)` |
+| 30405 | `0x5A8A` | `55d42886` | `Row` | `Gamow factor for Coulomb barrier` | `T = exp(-2 pi eta), eta = Z_1 Z_2 e**2/(4 pi eps_0 hbar v) (Sommerfeld parameter)` |
+| 30406 | `0x5A8B` | `3c90bc04` | `Row` | `Rectangular barrier tunneling` | `T = 1/(1 + V_0**2 sinh**2(kappa a)/(4 E (V_0 - E))) for E < V_0, width a, kappa = sqrt(2 m (V_0 - E))/hbar` |
+| 30407 | `0x5A8C` | `80b47873` | `Row` | `Step potential` | `R = ((k_1 - k_2)/(k_1 + k_2))**2, T = 4 k_1 k_2/(k_1 + k_2)**2, k_2 = sqrt(k_1**2 - 2 m V_0/hbar**2)` |
+| 30408 | `0x5A8D` | `ed0943d1` | `Row` | `Resonant transmission above barrier` | `T = 1/(1 + V_0**2 sin**2(k_2 a)/(4 E (E - V_0))) for E > V_0; T = 1 when k_2 a = n pi` |
+| 30409 | `0x5A8E` | `ca85f2cd` | `Row` | `Aharonov-Bohm phase` | `psi -> psi exp((i q/hbar) integral A.dl); flux phase q Phi/hbar; periodic in Phi with period h/q` |
+| 30410 | `0x5A8F` | `54b4cd11` | `Row` | `Born approximation` | `f(theta) = -(m/(2 pi hbar**2)) integral V(r) e**(-i q.r) dr, q = k - k', \|q\| = 2 k sin(theta/2); Yukawa V = V_0 e**(-mu r)/r gives f = -2 m V_0/(hbar**2 (q**2 + mu**2))` |
+| 30411 | `0x5A90` | `0db6bbd8` | `Row` | `Rutherford cross-section` | `d sigma/d Omega = (Z_1 Z_2 e**2/(16 pi eps_0 E))**2/sin**4(theta/2)` |
+| 30412 | `0x5A91` | `3ea566ac` | `Row` | `Partial wave expansion` | `f(theta) = (1/k) sum_(l >= 0) (2 l + 1) e**(i delta_l) sin(delta_l) P_l(cos theta); sigma = (4 pi/k**2) sum (2 l + 1) sin**2 delta_l` |
+| 30413 | `0x5A92` | `299220a5` | `Row` | `Optical theorem` | `sigma_tot = (4 pi/k) Im f(0)` |
+| 30414 | `0x5A93` | `129a834d` | `Row` | `Hard-sphere low-energy scattering` | `sigma = 4 pi a**2 (s-wave, k a << 1), phase shift delta_0 = -k a` |
+| 30415 | `0x5A94` | `1b9175af` | `Row` | `Levinson theorem` | `delta_l(0) - delta_l(infinity) = n_l pi (number of bound states of angular momentum l)` |
+| 30416 | `0x5A95` | `038d9eb0` | `Row` | `Jost function and bound states` | `zeros of the Jost function in the upper half k-plane at k = i kappa give bound states E = -hbar**2 kappa**2/(2 m)` |
+| 30417 | `0x5A96` | `462a1c1b` | `Row` | `Gelfand-Levitan-Marchenko` | `potential recovered from scattering data: V(x) = -2 d K(x,x)/dx with K solving the GLM integral equation` |
+| 30418 | `0x5A97` | `5a1669be` | `Row` | `Reflectionless potential from KdV soliton` | `V(x) = -2 kappa**2 sech**2(kappa x) (hbar = 2 m = 1) has the single bound state E = -kappa**2 and T = (k + i kappa)/(k - i kappa)` |
+| | | | | **Time-dependent solutions and Dirac equation** | |
+| 30419 | `0x5A98` | `ed06c170` | `Row` | `Rabi oscillation` | `two-level system, drive Omega, detuning Delta: P_(excited)(t) = (Omega**2/(Omega**2 + Delta**2)) sin**2(sqrt(Omega**2 + Delta**2) t/2)` |
+| 30420 | `0x5A99` | `28192c07` | `Row` | `Adiabatic theorem` | `slow evolution keeps the system in the instantaneous eigenstate with phase exp(-(i/hbar) integral E dt + i gamma_B), gamma_B Berry phase` |
+| 30421 | `0x5A9A` | `27115a49` | `Row` | `Landau-Zener formula` | `transition probability P = exp(-2 pi a**2/(hbar \|d(E_1 - E_2)/dt\|)) for coupling a (off-diagonal element)` |
+| 30422 | `0x5A9B` | `736a7432` | `Row` | `Dirac equation` | `(i hbar gamma^mu d_mu - m c) psi = 0; (i hbar d/dt) psi = (c alpha.p + beta m c**2) psi, alpha_i, beta 4x4 matrices with alpha_i alpha_j + alpha_j alpha_i = 2 delta_ij, beta**2 = 1` |
+| 30423 | `0x5A9C` | `c78809b2` | `Row` | `Dirac dispersion` | `E = +- sqrt(c**2 p**2 + m**2 c**4)` |
+| 30424 | `0x5A9D` | `751bedb9` | `Row` | `Dirac squared (Klein-Gordon)` | `(Box + m**2 c**2/hbar**2) psi = 0 componentwise: each component of a Dirac spinor satisfies Klein-Gordon` |
+| 30425 | `0x5A9E` | `3334d3e4` | `Row` | `Dirac current conservation` | `j^mu = conj(psi) gamma^0 gamma^mu psi, d_mu j^mu = 0, rho = psi^dagger psi >= 0` |
+| 30426 | `0x5A9F` | `c33ed538` | `Row` | `Dirac hydrogen energies` | `E_(nj) = m c**2 (1 + (Z alpha/(n - j - 1/2 + sqrt((j + 1/2)**2 - Z**2 alpha**2)))**2)**(-1/2)` |
+| 30427 | `0x5AA0` | `18b40332` | `Row` | `Dirac plane wave spinor` | `u(p,s) = sqrt(E + m c**2) (chi_s, c sigma.p chi_s/(E + m c**2)) (Dirac representation)` |
+| 30428 | `0x5AA1` | `5cd752f1` | `Row` | `Zitterbewegung` | `frequency 2 E/hbar ~ 2 m c**2/hbar (interference of positive and negative energy components), amplitude hbar/(2 m c) (Compton scale)` |
+| 30429 | `0x5AA2` | `1184089b` | `Row` | `Klein paradox` | `for a step V_0 > E + m c**2 the transmitted current is nonzero with R > 1 (pair production), no exponential decay` |
+| 30430 | `0x5AA3` | `c3be19a9` | `Row` | `Dirac 1D (massless)` | `(i d_t + i sigma_z d_x) psi = 0 : right and left movers decouple, psi_R(x - t), psi_L(x + t)` |
+| 30431 | `0x5AA4` | `bb439ec2` | `Row` | `Weyl equation` | `i sigma_mu d**mu psi = 0 for massless two-component spinors: E = +- c \|p\|, helicity +-1/2` |
+| 30432 | `0x5AA5` | `94d9f8d4` | `Row` | `Pauli equation` | `i hbar psi_t = [(p - q A)**2/(2 m) + q phi - (q hbar/(2 m)) sigma.B] psi (g = 2)` |
+| 30433 | `0x5AA6` | `93e721e6` | `Row` | `Landau-Lifshitz-Gilbert` | `dM/dt = -gamma M x H_eff + (alpha/M_s) M x dM/dt: precession at Larmor frequency gamma H and damping alpha` |
+| 30434 | `0x5AA7` | `cdfef677` | `Row` | `Gross-Pitaevskii equation` | `i hbar psi_t = (-(hbar**2/2m) Delta + V + g \|psi\|**2) psi, g = 4 pi hbar**2 a_s/m; chemical potential mu = E/N in Thomas-Fermi limit mu = (hbar omega/2) (15 N a_s/a_ho)**(2/5)` |
+| 30435 | `0x5AA8` | `fe4d2f5d` | `Row` | `Thomas-Fermi density` | `n(r) = (mu - V(r))/g for V < mu, 0 otherwise; for V = m omega**2 r**2/2: radius R_TF = sqrt(2 mu/(m omega**2))` |
+| 30436 | `0x5AA9` | `52ff1e3d` | `Row` | `Healing length` | `xi = hbar/sqrt(2 m g n) = 1/sqrt(8 pi n a_s); sound speed c_s = sqrt(g n/m) (Bogoliubov)` |
+| 30437 | `0x5AAA` | `6675fe8f` | `Row` | `Bogoliubov dispersion` | `omega(k) = sqrt((hbar k**2/(2 m))**2 + (g n/m) k**2): phonons c_s k at small k, free particle hbar k**2/(2 m) + g n/hbar at large k` |
+
+
+### Part P224 — Part 8: Fokker-Planck and Kolmogorov equations, transition densities, diffusions  (leaves 30438..30504)
+
+
+#### P224.C01 Diffusion dX = b(X) dt + sigma(X) dW; density p(x,t) obeys Fokker-Planck p_t = -(b p)_x + (1/2)(sigma**2 p)_xx; transition density p(t,x,y) (start at x, end at y)  (leaves 30438..30504, 67 leaves)
+
+| ord | pid | key | kind | expression | Closed form or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General equations** | |
+| 30438 | `0x5AAB` | `7cb19f68` | `Row` | `Fokker-Planck (forward Kolmogorov)` | `p_t = -d_x(b p) + (1/2) d_xx(sigma**2 p); n-dim: p_t = -div(b p) + (1/2) sum d_ij((sigma sigma^T)_ij p)` |
+| 30439 | `0x5AAC` | `b89b3d4d` | `Row` | `Backward Kolmogorov equation` | `u(x,t) = E[f(X_t) \| X_0 = x]: u_t = b u_x + (1/2) sigma**2 u_xx = L u, u(x,0) = f` |
+| 30440 | `0x5AAD` | `93798b62` | `Row` | `Generator` | `L f = b f' + (1/2) sigma**2 f''; adjoint L* p = -(b p)' + (1/2)(sigma**2 p)'' (Fokker-Planck operator)` |
+| 30441 | `0x5AAE` | `d9535189` | `Row` | `Feynman-Kac formula` | `u_t = L u - V u (V >= 0), u(x,0) = f: u(x,t) = E_x[f(X_t) exp(-integral(0..t) V(X_s) ds)]` |
+| 30442 | `0x5AAF` | `b4d6bb53` | `Row` | `Feynman-Kac for terminal problem` | `v_t + L v - r v = 0, v(x,T) = h: v(x,t) = E[e**(-r (T - t)) h(X_T) \| X_t = x]` |
+| 30443 | `0x5AB0` | `393d40c6` | `Row` | `Stationary Fokker-Planck (1D, zero flux)` | `p_s(x) = (C/sigma**2(x)) exp(integral 2 b/sigma**2 dx); gradient case b = -U', sigma**2 = 2 D: p_s = e**(-U/D)/Z (Boltzmann)` |
+| 30444 | `0x5AB1` | `70bc14b3` | `Row` | `Smoluchowski equation` | `p_t = d_x(p U'/gamma) + D p_xx with D = k_B T/gamma (Einstein relation)` |
+| 30445 | `0x5AB2` | `739e1380` | `Row` | `Kramers equation` | `p_t = -v p_x + (U'(x)/m) p_v + (gamma/m) (v p)_v + (gamma k_B T/m**2) p_vv in phase space (x,v)` |
+| 30446 | `0x5AB3` | `3dca288d` | `Row` | `Detailed balance and entropy` | `relative entropy H(p\|p_s) = integral p ln(p/p_s) satisfies dH/dt = -D integral p \|grad ln(p/p_s)\|**2 (Fisher information relative to p_s) <= 0` |
+| 30447 | `0x5AB4` | `8b9e0728` | `Row` | `Bakry-Emery criterion` | `if U'' >= rho > 0 then H(p_t\|p_s) <= e**(-2 rho D t) H(p_0\|p_s) (exponential entropy decay, log-Sobolev constant rho)` |
+| 30448 | `0x5AB5` | `c3481b26` | `Row` | `Poincare inequality and spectral gap` | `Var_(p_s)(f) <= (1/lambda_1) integral \|grad f\|**2 dp_s with lambda_1 >= rho; L**2 relaxation e**(-lambda_1 D t)` |
+| 30449 | `0x5AB6` | `295c614f` | `Row` | `Fokker-Planck as Wasserstein gradient flow` | `p_t = div(p grad(U + D ln p)) is the W_2 gradient flow of F[p] = integral U p + D p ln p (Jordan-Kinderlehrer-Otto)` |
+| 30450 | `0x5AB7` | `55b7b665` | `Row` | `Mean and variance equations` | `dE[X]/dt = E[b(X)]; dVar/dt = 2 Cov(X, b(X)) + E[sigma**2(X)]` |
+| 30451 | `0x5AB8` | `6a6866ad` | `Row` | `Moment equations (Ito)` | `d/dt E[f(X)] = E[b f' + (1/2) sigma**2 f'']` |
+| 30452 | `0x5AB9` | `470072c5` | `Row` | `Ito formula` | `d f(X) = f' dX + (1/2) f'' sigma**2 dt = (b f' + (1/2) sigma**2 f'') dt + sigma f' dW` |
+| 30453 | `0x5ABA` | `425de889` | `Row` | `Ito to Stratonovich drift` | `Stratonovich dX = b_S dt + sigma o dW equals Ito drift b = b_S + (1/2) sigma sigma'` |
+| 30454 | `0x5ABB` | `0a9d29fa` | `Row` | `First passage time (backward)` | `mean exit time T(x) from (a,b): L T = -1, T(a) = T(b) = 0; for Brownian motion T(x) = (x - a)(b - x)/sigma**2` |
+| 30455 | `0x5ABC` | `74a921dc` | `Row` | `Exit probability` | `L u = 0, u(a) = 0, u(b) = 1: u(x) = (S(x) - S(a))/(S(b) - S(a)) with scale function S' = exp(-integral 2 b/sigma**2)` |
+| 30456 | `0x5ABD` | `b6e5fc70` | `Row` | `Speed measure` | `m(dx) = 2 dx/(sigma**2 S'(x)); Green function of exit problem G(x,y) = (S(x_<) - S(a))(S(b) - S(x_>))/(S(b) - S(a)) with respect to speed measure` |
+| 30457 | `0x5ABE` | `9ab34cd7` | `Row` | `Kramers escape rate` | `k = (omega_a omega_b/(2 pi gamma)) e**(-Delta U/(k_B T)) (overdamped, U with minimum curvature omega_a**2 and barrier curvature omega_b**2)` |
+| | | | | **Gaussian and exactly solvable diffusions** | |
+| 30458 | `0x5ABF` | `1bbdc9c7` | `Row` | `Brownian motion` | `b = 0, sigma = 1: p(t,x,y) = e**(-(y - x)**2/(2 t))/sqrt(2 pi t); variance t` |
+| 30459 | `0x5AC0` | `7ae68302` | `Row` | `Brownian motion with drift` | `dX = mu dt + sigma dW: p = e**(-(y - x - mu t)**2/(2 sigma**2 t))/sqrt(2 pi sigma**2 t)` |
+| 30460 | `0x5AC1` | `017f1b49` | `Row` | `Ornstein-Uhlenbeck` | `dX = -theta (X - mu) dt + sigma dW: X_t ~ N(mu + (x - mu) e**(-theta t), sigma**2 (1 - e**(-2 theta t))/(2 theta))` |
+| 30461 | `0x5AC2` | `5e60e7a2` | `Row` | `OU transition density` | `p(t,x,y) = sqrt(theta/(pi sigma**2 (1 - e**(-2 theta t)))) exp(-theta (y - mu - (x - mu) e**(-theta t))**2/(sigma**2 (1 - e**(-2 theta t))))` |
+| 30462 | `0x5AC3` | `db1c7cf1` | `Row` | `OU stationary law` | `N(mu, sigma**2/(2 theta)); autocovariance Cov(X_s, X_(s+t)) = (sigma**2/(2 theta)) e**(-theta t)` |
+| 30463 | `0x5AC4` | `25b4ca7f` | `Row` | `OU Fokker-Planck` | `p_t = theta ((y - mu) p)_y + (sigma**2/2) p_yy; eigenvalues -n theta, eigenfunctions Hermite polynomial times the Gaussian` |
+| 30464 | `0x5AC5` | `f4352bbe` | `Row` | `OU eigenfunctions of generator` | `L = -theta x d_x + (sigma**2/2) d_xx: L He_n(x/s) = -n theta He_n(x/s), s = sigma/sqrt(2 theta) (probabilists' Hermite)` |
+| 30465 | `0x5AC6` | `b2bc92e8` | `Row` | `Mehler kernel for OU` | `p(t,x,y) = (1/sqrt(2 pi s**2 (1 - r**2))) exp(-(y - r x)**2/(2 s**2 (1 - r**2))), r = e**(-theta t), s**2 = sigma**2/(2 theta)` |
+| 30466 | `0x5AC7` | `29adb9aa` | `Row` | `Multivariate OU` | `dX = -A X dt + B dW: X_t ~ N(e**(-A t) x, integral(0..t) e**(-A s) B B^T e**(-A^T s) ds); stationary covariance Sigma solves A Sigma + Sigma A^T = B B^T (Lyapunov)` |
+| 30467 | `0x5AC8` | `868daaea` | `Row` | `Vasicek model` | `dr = a (b - r) dt + sigma dW: r_t Gaussian with mean b + (r_0 - b) e**(-a t), variance sigma**2 (1 - e**(-2 a t))/(2 a)` |
+| 30468 | `0x5AC9` | `6c20cc80` | `Row` | `Geometric Brownian motion` | `dS = mu S dt + sigma S dW: log-normal, p(t,x,y) = (1/(y sigma sqrt(2 pi t))) exp(-(ln(y/x) - (mu - sigma**2/2) t)**2/(2 sigma**2 t))` |
+| 30469 | `0x5ACA` | `ffc97340` | `Row` | `Geometric BM moments` | `E[S_t] = S_0 e**(mu t), Var = S_0**2 e**(2 mu t)(e**(sigma**2 t) - 1)` |
+| 30470 | `0x5ACB` | `490096b0` | `Row` | `Brownian bridge` | `X_t = W_t - t W_1 (0 <= t <= 1): Gaussian with Cov(X_s, X_t) = min(s,t) - s t; density of bridge from a to b over [0,T] is N(a + (b - a) t/T, t (T - t)/T)` |
+| 30471 | `0x5ACC` | `648c50ac` | `Row` | `Brownian motion with absorbing barrier at 0` | `p(t,x,y) = (e**(-(y - x)**2/(2 t)) - e**(-(y + x)**2/(2 t)))/sqrt(2 pi t), x, y > 0 (images)` |
+| 30472 | `0x5ACD` | `26cd7c2e` | `Row` | `Brownian motion with reflecting barrier at 0` | `p(t,x,y) = (e**(-(y - x)**2/(2 t)) + e**(-(y + x)**2/(2 t)))/sqrt(2 pi t)` |
+| 30473 | `0x5ACE` | `6e486e38` | `Row` | `Reflection principle` | `P(max_(s <= t) W_s >= a) = 2 P(W_t >= a) = erfc(a/sqrt(2 t))` |
+| 30474 | `0x5ACF` | `add5a528` | `Row` | `Hitting time density (Levy)` | `tau_a = inf{t: W_t = a}: f(t) = a e**(-a**2/(2 t))/sqrt(2 pi t**3), t > 0; heavy tail t**(-3/2), infinite mean` |
+| 30475 | `0x5AD0` | `bca306bc` | `Row` | `Hitting time with drift (inverse Gaussian)` | `for dX = mu dt + dW, level a > 0, mu > 0: f(t) = a e**(-(a - mu t)**2/(2 t))/sqrt(2 pi t**3), mean a/mu, variance a/mu**3` |
+| 30476 | `0x5AD1` | `8656533e` | `Row` | `Arcsine law` | `P(time of last zero before 1 <= t) = (2/pi) arcsin(sqrt(t)); density 1/(pi sqrt(t (1 - t)))` |
+| 30477 | `0x5AD2` | `17a4f4b9` | `Row` | `Mean exit time of n-dim BM from ball` | `generator (1/2) Delta: E_x[tau] = (R**2 - \|x\|**2)/n` |
+| 30478 | `0x5AD3` | `33b4c1b4` | `Row` | `Bessel process` | `dR = ((n - 1)/(2 R)) dt + dW (radial part of n-dim BM); transition density involves I_(n/2 - 1)(x y/t): p(t,x,y) = (y/t) (y/x)**(n/2 - 1) e**(-(x**2 + y**2)/(2 t)) I_(n/2 - 1)(x y/t)` |
+| 30479 | `0x5AD4` | `7faa7fd6` | `Row` | `CIR process` | `dr = a (b - r) dt + sigma sqrt(r) dW: p(t,x,y) = c e**(-u - v) (v/u)**(q/2) I_q(2 sqrt(u v)), c = 2 a/(sigma**2 (1 - e**(-a t))), u = c x e**(-a t), v = c y, q = 2 a b/sigma**2 - 1 (noncentral chi-square)` |
+| 30480 | `0x5AD5` | `b2406f30` | `Row` | `CIR Feller condition` | `2 a b >= sigma**2 keeps r > 0 (boundary 0 not attained); stationary law Gamma(2 a b/sigma**2, sigma**2/(2 a))` |
+| 30481 | `0x5AD6` | `cffb2c56` | `Row` | `Wright-Fisher diffusion with mutation` | `generator (1/2) x (1 - x) d_xx + (1/2)(a - (a + b) x) d_x on [0,1]: stationary density Beta(a,b), proportional to x**(a-1) (1-x)**(b-1)` |
+| 30482 | `0x5AD7` | `b1c1adaa` | `Row` | `Feller diffusion` | `dX = sqrt(X) dW (branching): Laplace transform E[e**(-lambda X_t)] = exp(-lambda x/(1 + lambda t/2))` |
+| 30483 | `0x5AD8` | `cca0430f` | `Row` | `Langevin dynamics invariant measure` | `dX = -grad U dt + sqrt(2 D) dW has invariant density e**(-U/D)/Z when e**(-U/D) is integrable` |
+| 30484 | `0x5AD9` | `be13f6e6` | `Row` | `Overdamped Langevin in double well` | `U = x**4/4 - x**2/2: wells at +-1, barrier height 1/4, k ~ (sqrt(2)/(2 pi)) e**(-1/(4 D)) (Eyring-Kramers)` |
+| 30485 | `0x5ADA` | `15f34d7c` | `Row` | `Telegraph process` | `Goldstein-Kac: density p(x,t) solves p_tt + 2 a p_t = c**2 p_xx` |
+| 30486 | `0x5ADB` | `14dfd202` | `Row` | `Levy flight (fractional diffusion)` | `p_t = -D (-Delta)**(alpha/2) p, 0 < alpha <= 2: symmetric alpha-stable kernel with characteristic function e**(-D t \|k\|**alpha)` |
+| 30487 | `0x5ADC` | `c7f90207` | `Row` | `Cauchy process` | `alpha = 1: density (1/pi) D t/(x**2 + (D t)**2) (Poisson kernel); p_t = -D (-Delta)**(1/2) p` |
+| 30488 | `0x5ADD` | `1319bdf1` | `Row` | `Fractional diffusion (time)` | `Caputo derivative D_t**beta u = k u_xx (0 < beta < 1): modes decay as Mittag-Leffler E_beta(-k lambda t**beta); subdiffusion <x**2> ~ t**beta` |
+| 30489 | `0x5ADE` | `6bbd49a8` | `Row` | `Mittag-Leffler function` | `E_beta(z) = sum_(k >= 0) z**k/Gamma(beta k + 1); E_1(z) = e**z, E_2(-z**2) = cos z` |
+| 30490 | `0x5ADF` | `55d48727` | `Row` | `Black-Scholes PDE` | `V_t + (1/2) sigma**2 S**2 V_SS + r S V_S - r V = 0; Black-Scholes formula V = S N(d_1) - K e**(-r tau) N(d_2)` |
+| 30491 | `0x5AE0` | `66f70203` | `Row` | `Dupire forward equation` | `C_T = (1/2) sigma_loc**2 K**2 C_KK - (r - q) K C_K - q C (local volatility)` |
+| 30492 | `0x5AE1` | `ac28e1bf` | `Row` | `Heston PDE` | `V_t + (1/2) v S**2 V_SS + rho xi v S V_Sv + (1/2) xi**2 v V_vv + r S V_S + kappa (theta - v) V_v - r V = 0` |
+| 30493 | `0x5AE2` | `9d4f7d2d` | `Row` | `Kolmogorov forward for birth-death chain` | `dp_n/dt = lambda_(n-1) p_(n-1) + mu_(n+1) p_(n+1) - (lambda_n + mu_n) p_n; stationary p_n ~ prod lambda_(k-1)/mu_k` |
+| 30494 | `0x5AE3` | `37c6105c` | `Row` | `Master equation to Fokker-Planck` | `Kramers-Moyal truncation at second order: p_t = sum_(k=1..2) ((-1)**k/k!) d_x**k (a_k(x) p), a_k jump moments` |
+| 30495 | `0x5AE4` | `a129dadf` | `Row` | `Chapman-Kolmogorov` | `p(t + s, x, z) = integral p(s,x,y) p(t,y,z) dy` |
+| 30496 | `0x5AE5` | `113af490` | `Row` | `Hormander criterion` | `L = X_0 + (1/2) sum X_j**2 hypoelliptic if the Lie algebra generated by X_j and [X_0, X_j] spans R**n at each point` |
+| 30497 | `0x5AE6` | `c24fe5fa` | `Row` | `Kolmogorov example: integrated BM` | `X' = V, dV = dW: (X_t, V_t) Gaussian with covariance [[t**3/3, t**2/2],[t**2/2, t]]` |
+| 30498 | `0x5AE7` | `f3306730` | `Row` | `Diffusion-model forward SDE (VP)` | `dx = -(1/2) beta(t) x dt + sqrt(beta(t)) dW; marginals x_t = sqrt(alpha_bar_t) x_0 + sqrt(1 - alpha_bar_t) eps, alpha_bar_t = exp(-integral beta)` |
+| 30499 | `0x5AE8` | `1f0d8fb0` | `Row` | `Reverse-time SDE (Anderson)` | `dx = (b - sigma**2 grad_x ln p_t(x)) dt + sigma d W-bar for forward dx = b dt + sigma dW; score grad ln p_t is the unknown` |
+| 30500 | `0x5AE9` | `4b95127b` | `Row` | `Probability-flow ODE` | `dx/dt = b - (1/2) sigma**2 grad_x ln p_t(x): same marginals as the SDE (deterministic)` |
+| 30501 | `0x5AEA` | `3161b700` | `Row` | `Score matching identity` | `E_p \|s_theta - grad ln p\|**2 = E_p[\|s_theta\|**2 + 2 div s_theta] + const (Hyvarinen)` |
+| 30502 | `0x5AEB` | `c33edd74` | `Row` | `Denoising score matching` | `for x_t = a x_0 + s eps: grad ln p_t(x_t \| x_0) = -eps/s; optimal s_theta(x,t) = -E[eps\|x_t]/s` |
+| 30503 | `0x5AEC` | `41d123ee` | `Row` | `Tweedie formula` | `E[mu \| x] = x + sigma**2 grad ln p(x) for x ~ N(mu, sigma**2 I) with prior on mu` |
+| 30504 | `0x5AED` | `a7a51198` | `Row` | `VP marginal for Gaussian data` | `data N(m, S): x_t ~ N(sqrt(alpha_bar_t) m, alpha_bar_t S + (1 - alpha_bar_t) I)` |
+
+
+### Part P225 — Part 9: Navier-Stokes and Euler equations: exact solutions, boundary layers, vortices, stability  (leaves 30505..30621)
+
+
+#### P225.C01 Incompressible Navier-Stokes u_t + (u.grad)u = -grad p/rho + nu Delta u, div u = 0 (nu kinematic viscosity, mu = rho nu, omega = curl u vorticity, psi stream function)  (leaves 30505..30621, 117 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Equations and forms** | |
+| 30505 | `0x5AEE` | `f7b8fb12` | `Row` | `Navier-Stokes momentum` | `rho (u_t + u.grad u) = -grad p + mu Delta u + f, div u = 0` |
+| 30506 | `0x5AEF` | `baed1cf9` | `Row` | `Euler equations` | `u_t + u.grad u = -grad p/rho, div u = 0 (nu = 0)` |
+| 30507 | `0x5AF0` | `426b3cbc` | `Row` | `Vorticity equation (3D)` | `omega_t + (u.grad) omega = (omega.grad) u + nu Delta omega (vortex stretching term (omega.grad)u)` |
+| 30508 | `0x5AF1` | `55850a87` | `Row` | `Vorticity equation (2D)` | `omega_t + u.grad omega = nu Delta omega (omega scalar, no stretching)` |
+| 30509 | `0x5AF2` | `1cfad794` | `Row` | `Stream function (2D)` | `u = psi_y, v = -psi_x (div free), omega = v_x - u_y = -Delta psi` |
+| 30510 | `0x5AF3` | `a543797a` | `Row` | `Stream function vorticity form` | `omega_t + psi_y omega_x - psi_x omega_y = nu Delta omega, Delta psi = -omega` |
+| 30511 | `0x5AF4` | `276d8e65` | `Row` | `Biharmonic form (Stokes)` | `steady 2D Stokes flow: Delta**2 psi = 0; unsteady Stokes: (d_t - nu Delta) Delta psi = 0` |
+| 30512 | `0x5AF5` | `f17a9a8b` | `Row` | `Pressure Poisson equation` | `Delta p = -rho d_i u_j d_j u_i = rho (\|omega\|**2/2 - S_ij S_ij) with S the strain-rate tensor (incompressible flow)` |
+| 30513 | `0x5AF6` | `f720ec89` | `Row` | `Bernoulli equation (steady Euler)` | `p/rho + \|u\|**2/2 + g z = const along streamlines; constant everywhere for irrotational flow` |
+| 30514 | `0x5AF7` | `2f7f72cd` | `Row` | `Unsteady Bernoulli (potential flow)` | `phi_t + \|grad phi\|**2/2 + p/rho + g z = F(t)` |
+| 30515 | `0x5AF8` | `ef1dc56d` | `Row` | `Kelvin circulation theorem` | `d Gamma/dt = 0 for inviscid barotropic flow, Gamma = oint u.dl over a material loop` |
+| 30516 | `0x5AF9` | `6b514462` | `Row` | `Helicity` | `H = integral u.omega dV conserved by Euler flow (topological: linking of vortex lines)` |
+| 30517 | `0x5AFA` | `c5885581` | `Row` | `Energy identity (NS)` | `d/dt integral \|u\|**2/2 dx = -nu integral \|grad u\|**2 dx + integral f.u dx (periodic or decaying u)` |
+| 30518 | `0x5AFB` | `3f39faca` | `Row` | `Enstrophy equation (2D)` | `d/dt integral omega**2/2 = -nu integral \|grad omega\|**2: enstrophy decays; (3D) adds stretching term integral omega.S.omega` |
+| 30519 | `0x5AFC` | `731338a4` | `Row` | `Reynolds number` | `Re = U L/nu; Euler is the Re -> infinity limit` |
+| 30520 | `0x5AFD` | `9e90eda9` | `Row` | `Material derivative` | `D/Dt = d_t + u.grad; acceleration a = Du/Dt = u_t + grad(\|u\|**2/2) - u x omega` |
+| 30521 | `0x5AFE` | `a8eb8ca3` | `Row` | `Cauchy stress and Stokes relations` | `sigma = -p I + 2 mu S - (2/3) mu (div u) I with S = (grad u + grad u^T)/2; incompressible: sigma = -p I + 2 mu S` |
+| 30522 | `0x5AFF` | `9ed14c32` | `Row` | `Boussinesq approximation` | `u_t + u.grad u = -grad p/rho_0 + nu Delta u + g alpha (T - T_0) e_z, T_t + u.grad T = kappa Delta T` |
+| 30523 | `0x5B00` | `df48a119` | `Row` | `Rayleigh number` | `Ra = g alpha Delta T L**3/(nu kappa); onset of convection between rigid plates at Ra_c = 1707.76, free-free at 27 pi**4/4 = 657.51` |
+| | | | | **Parallel and unsteady exact solutions** | |
+| 30524 | `0x5B01` | `c0d1d9cc` | `Row` | `Plane Couette flow` | `u = U y/h between plates y = 0 (rest) and y = h (speed U); p constant` |
+| 30525 | `0x5B02` | `ef28cea0` | `Row` | `Plane Poiseuille flow` | `u = (G/(2 mu)) y (h - y) between plates at 0 and h, G = -dp/dx; mean speed G h**2/(12 mu), max G h**2/(8 mu); wall shear G h/2` |
+| 30526 | `0x5B03` | `31ff22aa` | `Row` | `Couette-Poiseuille flow` | `u = (G/(2 mu)) y (h - y) + U y/h` |
+| 30527 | `0x5B04` | `49d51115` | `Row` | `Hagen-Poiseuille flow (pipe)` | `u_z = (G/(4 mu))(R**2 - r**2), G = -dp/dz; flow rate Q = pi G R**4/(8 mu); mean speed G R**2/(8 mu); u_max = G R**2/(4 mu)` |
+| 30528 | `0x5B05` | `a1e2b22c` | `Row` | `Hagen-Poiseuille pressure drop` | `Delta p = 8 mu L Q/(pi R**4) = 128 mu L Q/(pi D**4); Darcy friction factor f = 64/Re` |
+| 30529 | `0x5B06` | `5fb2911f` | `Row` | `Annular Poiseuille flow` | `u_z = (G/(4 mu))(R_2**2 - r**2 + (R_2**2 - R_1**2) ln(r/R_2)/ln(R_2/R_1)); Q = (pi G/(8 mu))(R_2**4 - R_1**4 - (R_2**2 - R_1**2)**2/ln(R_2/R_1))` |
+| 30530 | `0x5B07` | `dbda2e97` | `Row` | `Poiseuille flow in an elliptical pipe` | `u = G a**2 b**2 (1 - x**2/a**2 - y**2/b**2)/(2 mu (a**2 + b**2)); Q = pi G a**3 b**3/(4 mu (a**2 + b**2))` |
+| 30531 | `0x5B08` | `e68129f3` | `Row` | `Poiseuille flow in an equilateral triangle` | `u = G l_1 l_2 l_3/(mu h) with l_i the distances to the three sides and h the triangle height (l_1 + l_2 + l_3 = h)` |
+| 30532 | `0x5B09` | `4bf2eaed` | `Row` | `Poiseuille flow in rectangular duct` | `duct 0 < y < h, -w < z < w: u = (4 G h**2/(mu pi**3)) sum_(n odd) (1/n**3)(1 - cosh(n pi z/h)/cosh(n pi w/h)) sin(n pi y/h)` |
+| 30533 | `0x5B0A` | `b59a68e4` | `Row` | `Taylor-Couette flow` | `v_theta = A r + B/r, A = (Omega_2 R_2**2 - Omega_1 R_1**2)/(R_2**2 - R_1**2), B = (Omega_1 - Omega_2) R_1**2 R_2**2/(R_2**2 - R_1**2) (inner cylinder R_1 at Omega_1, outer R_2 at Omega_2)` |
+| 30534 | `0x5B0B` | `412d923a` | `Row` | `Taylor-Couette torque` | `per unit length T = 4 pi mu (Omega_1 - Omega_2) R_1**2 R_2**2/(R_2**2 - R_1**2)` |
+| 30535 | `0x5B0C` | `2ee28d8e` | `Row` | `Rayleigh stability criterion` | `inviscid axisymmetric stability iff d(r v_theta)**2/dr >= 0 everywhere (angular momentum increases outward)` |
+| 30536 | `0x5B0D` | `e4bde109` | `Row` | `Stokes first problem (Rayleigh)` | `impulsively started plate u(0,t) = U: u = U erfc(y/(2 sqrt(nu t))); boundary-layer thickness delta ~ 2 sqrt(nu t) (99%: 3.64 sqrt(nu t))` |
+| 30537 | `0x5B0E` | `117ca5cb` | `Row` | `Stokes second problem` | `oscillating plate U cos(omega t): u = U e**(-y/delta) cos(omega t - y/delta), delta = sqrt(2 nu/omega)` |
+| 30538 | `0x5B0F` | `61664821` | `Row` | `Wall shear in Stokes first problem` | `tau_w = mu U/sqrt(pi nu t)` |
+| 30539 | `0x5B10` | `0750ec49` | `Row` | `Vorticity diffusion (Lamb-Oseen vortex)` | `omega = (Gamma/(4 pi nu t)) e**(-r**2/(4 nu t)), v_theta = (Gamma/(2 pi r))(1 - e**(-r**2/(4 nu t))), initial point vortex of circulation Gamma` |
+| 30540 | `0x5B11` | `944412df` | `Row` | `Lamb-Oseen core radius` | `v_theta is maximal at r_c = 2.2418 sqrt(nu t) (r_c**2/(4 nu t) = 1.2564), where v_max = 0.7153 Gamma/(2 pi r_c)` |
+| 30541 | `0x5B12` | `7c7c25fb` | `Row` | `Rankine vortex` | `v_theta = Gamma r/(2 pi a**2) (r < a), Gamma/(2 pi r) (r > a); vorticity Gamma/(pi a**2) in the core` |
+| 30542 | `0x5B13` | `bca812b5` | `Row` | `Point vortex` | `v_theta = Gamma/(2 pi r), irrotational away from origin; stream function psi = -(Gamma/(2 pi)) ln r` |
+| 30543 | `0x5B14` | `6be53c5d` | `Row` | `Burgers vortex` | `u_r = -a r/2, u_z = a z, v_theta = (Gamma/(2 pi r))(1 - e**(-a r**2/(4 nu))); steady, core radius ~ sqrt(4 nu/a)` |
+| 30544 | `0x5B15` | `2f70b4a8` | `Row` | `Burgers vortex vorticity` | `omega_z = (a Gamma/(4 pi nu)) e**(-a r**2/(4 nu)) (stretching balances diffusion)` |
+| 30545 | `0x5B16` | `fd3cf085` | `Row` | `Taylor-Green vortex (2D)` | `u = cos x sin y e**(-2 nu t), v = -sin x cos y e**(-2 nu t), p = -(rho/4)(cos 2x + cos 2y) e**(-4 nu t) on the periodic square; vorticity omega = -2 cos x cos y e**(-2 nu t)` |
+| 30546 | `0x5B17` | `1645aaee` | `Row` | `Taylor-Green energy decay` | `E(t) = E(0) e**(-4 nu t); every Fourier mode decays at rate nu \|k\|**2 = 2 nu` |
+| 30547 | `0x5B18` | `83a77f86` | `Row` | `Kolmogorov flow` | `forcing F sin(k y) e_x: steady laminar u = (F/(nu k**2)) sin(k y); unforced decay u = U_0 sin(k y) e**(-nu k**2 t)` |
+| 30548 | `0x5B19` | `1932c71f` | `Row` | `Beltrami flow` | `omega = lambda u with constant lambda: curl u = lambda u; then u.grad u = -grad(\|u\|**2/2) steady Euler solution` |
+| 30549 | `0x5B1A` | `99bd52e7` | `Row` | `ABC flow` | `u = (A sin z + C cos y, B sin x + A cos z, C sin y + B cos x): Beltrami with lambda = 1 on the 2 pi torus, steady Euler solution` |
+| 30550 | `0x5B1B` | `2127398f` | `Row` | `Trkalian flow` | `curl u = lambda u with div u = 0 (Beltrami with constant lambda) satisfies Delta u = -lambda**2 u (Helmholtz equation)` |
+| 30551 | `0x5B1C` | `4af8e814` | `Row` | `Ethier-Steinman` | `exact 3D unsteady NS: u = -a (e**(a x) sin(a y + d z) + e**(a z) cos(a x + d y)) e**(-nu d**2 t) (cyclic permutations for v, w)` |
+| 30552 | `0x5B1D` | `a4c3ecac` | `Row` | `Hiemenz flow (stagnation point)` | `u = a x F'(eta), v = -sqrt(a nu) F(eta), eta = y sqrt(a/nu): F''' + F F'' - F'**2 + 1 = 0, F(0) = F'(0) = 0, F'(inf) = 1; F''(0) = 1.2326` |
+| 30553 | `0x5B1E` | `1d7c252c` | `Row` | `Homann (axisymmetric stagnation)` | `u = a r F'(eta), w = -2 sqrt(a nu) F(eta): F''' + 2 F F'' - F'**2 + 1 = 0; F''(0) = 1.3120` |
+| 30554 | `0x5B1F` | `3b64fc77` | `Row` | `von Karman swirling flow` | `disk rotating at Omega, u = Omega r F(z'), v = Omega r G(z'), w = sqrt(nu Omega) H(z'), z' = z sqrt(Omega/nu): 2F + H' = 0, F**2 - G**2 + H F' - F'' = 0, 2 F G + H G' - G'' = 0; F(0) = H(0) = 0, G(0) = 1, F, G -> 0 at infinity; F'(0) = 0.5102, G'(0) = -0.6159, H(inf) = -0.8845` |
+| 30555 | `0x5B20` | `6b70bb89` | `Row` | `von Karman disk torque` | `one side of a disk of radius R: M = (pi/2) 0.6159 rho sqrt(nu) Omega**(3/2) R**4 (laminar); axial inflow w_inf = -0.8845 sqrt(nu Omega)` |
+| 30556 | `0x5B21` | `7b7fac48` | `Row` | `Jeffery-Hamel flow` | `radial flow u_r = (nu/r) f(theta) in a wedge of half-angle alpha: with eta = theta/alpha, F = f/f_max, Re = alpha f_max/nu: F''' + 2 alpha Re F F' + 4 alpha**2 F' = 0, F(+-1) = 0, F(0) = 1` |
+| 30557 | `0x5B22` | `9ec1b20d` | `Row` | `Jeffery-Hamel solution (creeping)` | `f(theta) = a (cos 2 theta - cos 2 alpha) for Re = 0 (pure radial Stokes flow in a wedge)` |
+| 30558 | `0x5B23` | `3dfad2f1` | `Row` | `Landau-Squire jet` | `u_r = (2 nu/r) ((A**2 - 1)/(A - cos theta)**2 - 1), u_theta = (2 nu sin theta)/(r (A - cos theta)) exact point-force solution for A > 1` |
+| 30559 | `0x5B24` | `0f2768f5` | `Row` | `Stokeslet` | `Green function of Stokes: u = (F/(8 pi mu)) . (I/r + x x/r**3), p = F.x/(4 pi r**3) for a point force F` |
+| 30560 | `0x5B25` | `1b1d73bb` | `Row` | `Stokes drag on a sphere` | `F = 6 pi mu a U (Re << 1); terminal velocity U = 2 (rho_s - rho) g a**2/(9 mu)` |
+| 30561 | `0x5B26` | `0dc94e4a` | `Row` | `Stokes flow past a sphere` | `psi = (U/2) sin**2 theta (r**2 - 3 a r/2 + a**3/(2 r)), pressure p = -(3 mu a U cos theta)/(2 r**2) + p_inf` |
+| 30562 | `0x5B27` | `d7dcc3f4` | `Row` | `Stokes flow past a sphere (velocity)` | `u_r = U cos theta (1 - 3a/(2r) + a**3/(2 r**3)), u_theta = -U sin theta (1 - 3 a/(4 r) - a**3/(4 r**3))` |
+| 30563 | `0x5B28` | `f79e30b1` | `Row` | `Oseen correction` | `F = 6 pi mu a U (1 + 3 Re/8 + (9/40) Re**2 ln Re + ...), Re = U a/nu (Oseen; Proudman-Pearson)` |
+| 30564 | `0x5B29` | `927e358a` | `Row` | `Hadamard-Rybczynski drag` | `spherical drop with viscosity ratio lambda = mu_inner/mu: F = 2 pi mu a U (2 + 3 lambda)/(1 + lambda); lambda -> infinity gives 6 pi mu a U, lambda = 0 (bubble) gives 4 pi mu a U` |
+| 30565 | `0x5B2A` | `862d1ed0` | `Row` | `Stokes drag on a spheroid/disk` | `broadside disk radius a: F = 16 mu a U; edgewise: 32 mu a U/3` |
+| 30566 | `0x5B2B` | `95789cee` | `Row` | `Jeffery orbit` | `ellipsoid in shear flow rotates with period 2 pi (r_e + 1/r_e)/gamma_dot (r_e aspect ratio)` |
+| 30567 | `0x5B2C` | `8f6f3fcc` | `Row` | `Stokes paradox and Lamb's cylinder drag` | `no uniformly valid steady Stokes solution past a cylinder; Oseen matching gives drag per unit length F = 4 pi mu U/(1/2 - gamma_E - ln(Re/8)), Re = U a/nu (a radius, gamma_E Euler constant)` |
+| 30568 | `0x5B2D` | `4cc501e9` | `Row` | `Faxen law` | `F = 6 pi mu a (u_inf(0) + (a**2/6) Delta u_inf(0) - U) for a sphere in an ambient Stokes flow` |
+| | | | | **Boundary layers** | |
+| 30569 | `0x5B2E` | `aba43f51` | `Row` | `Prandtl boundary-layer equations` | `u u_x + v u_y = U U' + nu u_yy, u_x + v_y = 0, y-momentum p_y = 0` |
+| 30570 | `0x5B2F` | `b0c20ec5` | `Row` | `Blasius boundary layer` | `flat plate: psi = sqrt(nu U x) f(eta), eta = y sqrt(U/(nu x)): f''' + (1/2) f f'' = 0, f(0) = f'(0) = 0, f'(inf) = 1` |
+| 30571 | `0x5B30` | `5736c733` | `Row` | `Blasius shooting constant` | `f''(0) = 0.332057 for f''' + f f''/2 = 0 (f(0) = f'(0) = 0, f'(inf) = 1); in the scaling f''' + f f'' = 0 it equals 0.469600` |
+| 30572 | `0x5B31` | `3a9ccb30` | `Row` | `Blasius thicknesses` | `delta_99 = 4.91 x/sqrt(Re_x), displacement delta* = 1.7208 x/sqrt(Re_x), momentum theta = 0.6641 x/sqrt(Re_x), shape factor H = 2.591` |
+| 30573 | `0x5B32` | `578e11e1` | `Row` | `Blasius skin friction` | `c_f = 2 tau_w/(rho U**2) = 0.6641/sqrt(Re_x); drag coefficient for plate of length L: C_D = 1.328/sqrt(Re_L) (both sides = 2.656)` |
+| 30574 | `0x5B33` | `a68e4fe6` | `Row` | `Falkner-Skan equation` | `f''' + f f'' + beta (1 - f'**2) = 0 for outer flow U = C x**m, beta = 2 m/(m + 1): beta = 0 is Blasius (f''(0) = 0.4696 in this scaling), beta = 1 Hiemenz (f''(0) = 1.2326), beta = -0.19884 incipient separation (f''(0) = 0)` |
+| 30575 | `0x5B34` | `839472c4` | `Row` | `Falkner-Skan separation` | `wall shear vanishes at beta = -0.19884 (m = -0.0904)` |
+| 30576 | `0x5B35` | `f9375244` | `Row` | `Von Karman momentum integral` | `d theta/dx + (2 + H) theta U'/U = c_f/2` |
+| 30577 | `0x5B36` | `c702ae29` | `Row` | `Thwaites method` | `theta**2 = 0.45 nu U**(-6) integral(0..x) U**5 dx; separation when lambda = theta**2 U'/nu = -0.09` |
+| 30578 | `0x5B37` | `6040c400` | `Row` | `Displacement thickness` | `delta* = integral(0..inf) (1 - u/U) dy; momentum thickness theta = integral u/U (1 - u/U) dy; H = delta*/theta` |
+| 30579 | `0x5B38` | `8303d3b8` | `Row` | `Turbulent boundary layer power law` | `u/U = (y/delta)**(1/7); delta/x = 0.37 Re_x**(-1/5), c_f = 0.0576 Re_x**(-1/5)` |
+| 30580 | `0x5B39` | `672cbc99` | `Row` | `Log law of the wall` | `u+ = (1/kappa) ln(y+) + B, kappa = 0.41, B = 5.0 for y+ > 30` |
+| 30581 | `0x5B3A` | `9cac9488` | `Row` | `Viscous sublayer` | `u+ = y+ for y+ < 5, with u+ = u/u_tau, y+ = y u_tau/nu, u_tau = sqrt(tau_w/rho)` |
+| 30582 | `0x5B3B` | `d5203190` | `Row` | `Sakiadis flow` | `boundary layer on a moving plate: f''' + f f''/2 = 0, f(0) = 0, f'(0) = 1, f'(inf) = 0, f''(0) = -0.4438` |
+| 30583 | `0x5B3C` | `8218cf71` | `Row` | `Laminar plane wake` | `far wake of a body: velocity defect ~ x**(-1/2) exp(-U y**2/(4 nu x)) (Gaussian profile)` |
+| 30584 | `0x5B3D` | `c4bcc448` | `Row` | `Free laminar jet (Bickley)` | `2D: u = (3 M**2/(32 nu x))**(1/3) sech**2(y (M/(48 nu**2 x**2))**(1/3)), M momentum flux/rho; centerline decay x**(-1/3)` |
+| 30585 | `0x5B3E` | `4072681e` | `Row` | `Schlichting round jet` | `u = (3 K/(8 pi nu x)) (1 + xi**2/4)**(-2), xi proportional to y/x, K momentum flux` |
+| | | | | **Stability and instabilities** | |
+| 30586 | `0x5B3F` | `51e3c439` | `Row` | `Orr-Sommerfeld equation` | `(U - c)(phi'' - alpha**2 phi) - U'' phi = (1/(i alpha Re))(phi'''' - 2 alpha**2 phi'' + alpha**4 phi), perturbation psi = phi(y) e**(i alpha (x - c t))` |
+| 30587 | `0x5B40` | `55806a96` | `Row` | `Rayleigh equation (inviscid)` | `(U - c)(phi'' - alpha**2 phi) - U'' phi = 0; Rayleigh inflection criterion: instability requires U'' to change sign` |
+| 30588 | `0x5B41` | `23a64ab6` | `Row` | `Fjortoft criterion` | `necessary for instability: U''(U - U_s) < 0 somewhere, U_s the velocity at the inflection point` |
+| 30589 | `0x5B42` | `07b730ba` | `Row` | `Squire theorem` | `for parallel flow the minimum critical Reynolds number occurs for 2D disturbances` |
+| 30590 | `0x5B43` | `746eb6ec` | `Row` | `Plane Poiseuille critical Re` | `linear instability (Tollmien-Schlichting) at Re_c = 5772.22 (based on centerline speed and half-width), alpha_c = 1.02056, c_c = 0.26400` |
+| 30591 | `0x5B44` | `04078fc2` | `Row` | `Blasius critical Reynolds number` | `Re_(delta*) = 520 (based on displacement thickness), Re_x ~ 91,000` |
+| 30592 | `0x5B45` | `e9ef22ff` | `Row` | `Plane Couette stability` | `linearly stable for all Re (no eigenvalue instability); transition at finite Re is subcritical, via non-normal transient growth` |
+| 30593 | `0x5B46` | `22f2ac79` | `Row` | `Pipe flow` | `linearly stable for all Re, transition at Re_c ~ 2000 (subcritical)` |
+| 30594 | `0x5B47` | `f850e480` | `Row` | `Kelvin-Helmholtz dispersion (two layers, gravity and surface tension sigma_st)` | `layers rho_1, U_1 (above) and rho_2, U_2 (below): omega = k (rho_1 U_1 + rho_2 U_2)/(rho_1 + rho_2) +- sqrt(g k (rho_2 - rho_1)/(rho_1 + rho_2) + sigma_st k**3/(rho_1 + rho_2) - rho_1 rho_2 k**2 (U_1 - U_2)**2/(rho_1 + rho_2)**2)` |
+| 30595 | `0x5B48` | `5b165c5b` | `Row` | `Kelvin-Helmholtz (no gravity, no tension)` | `growth rate = k sqrt(rho_1 rho_2) \|U_1 - U_2\|/(rho_1 + rho_2), unstable for all k` |
+| 30596 | `0x5B49` | `fd93947c` | `Row` | `Vortex sheet` | `tanh shear U = U_0 tanh(y/h): inviscid neutral at alpha h = 1 (Rayleigh), most unstable alpha h = 0.4446 with omega_i = 0.1897 U_0/h` |
+| 30597 | `0x5B4A` | `67b2c762` | `Row` | `Rayleigh-Taylor instability` | `heavy fluid above light: omega**2 = -A g k (A = (rho_h - rho_l)/(rho_h + rho_l) Atwood number), growth rate sqrt(A g k)` |
+| 30598 | `0x5B4B` | `f9299c93` | `Row` | `Rayleigh-Taylor with surface tension` | `n**2 = A g k - sigma k**3/(rho_h + rho_l); stable for k > k_c = sqrt((rho_h - rho_l) g/sigma); fastest growing k_m = k_c/sqrt 3` |
+| 30599 | `0x5B4C` | `4443ab12` | `Row` | `Richtmyer-Meshkov` | `impulsive growth a'(0) = k A Delta u a_0 (linear) for shock-accelerated interface` |
+| 30600 | `0x5B4D` | `8d9562d7` | `Row` | `Rayleigh-Plateau instability` | `cylindrical jet radius a: omega**2 = (sigma/(rho a**3)) x (1 - x**2) I_1(x)/I_0(x), x = k a; unstable for k a < 1; fastest growth at k a = 0.697 (wavelength 9.02 a)` |
+| 30601 | `0x5B4E` | `6c8a90c9` | `Row` | `Plateau-Rayleigh breakup` | `fastest-growing wavelength lambda = 9.02 a; droplet radius (3 lambda a**2/4)**(1/3) = 1.89 a` |
+| 30602 | `0x5B4F` | `f753f97c` | `Row` | `Rayleigh-Benard critical wavenumber` | `rigid-rigid k_c d = 3.1163, free-free k_c d = pi/sqrt 2 = 2.2214` |
+| 30603 | `0x5B50` | `17bdbe71` | `Row` | `Rayleigh-Plesset` | `bubble radius R(t): R R'' + (3/2) R'**2 = (p_B - p_inf)/rho - 4 nu R'/R - 2 sigma/(rho R)` |
+| 30604 | `0x5B51` | `1e857bce` | `Row` | `Rayleigh collapse time` | `collapse of empty cavity radius R_0: t_c = 0.91468 R_0 sqrt(rho/Delta p)` |
+| 30605 | `0x5B52` | `5cfac0d4` | `Row` | `Landau (1944) transition` | `amplitude equation dA/dt = sigma A - l \|A\|**2 A (supercritical Hopf-type)` |
+| 30606 | `0x5B53` | `33b3ce9f` | `Row` | `Reynolds-Orr energy equation` | `dE/dt = -integral u.S.u dV - (1/Re) integral \|grad u\|**2 dV: energy stability for Re < Re_E (Re_E = 82.6 for plane Couette flow, 49.6 for Poiseuille)` |
+| 30607 | `0x5B54` | `86dea828` | `Row` | `Transient growth (Gustavsson)` | `maximum energy growth scales like Re**2 for plane Couette and Poiseuille` |
+| 30608 | `0x5B55` | `05d3ae69` | `Row` | `Prandtl-Glauert rule` | `subsonic compressible flow over a thin airfoil: C_p = C_p0/sqrt(1 - M**2) (M < 1, linearized small-disturbance)` |
+| 30609 | `0x5B56` | `3aa47d88` | `Row` | `Kolmogorov 1941 scaling` | `E(k) = C epsilon**(2/3) k**(-5/3), C ~ 1.5; dissipation scale eta = (nu**3/epsilon)**(1/4)` |
+| 30610 | `0x5B57` | `ac5d6a56` | `Row` | `Kolmogorov 4/5 law` | `<(delta u_L(r))**3> = -(4/5) epsilon r in the inertial range` |
+| 30611 | `0x5B58` | `48ac246d` | `Row` | `Kolmogorov microscales` | `length eta = (nu**3/epsilon)**(1/4), time tau = (nu/epsilon)**(1/2), velocity (nu epsilon)**(1/4)` |
+| 30612 | `0x5B59` | `4672b919` | `Row` | `Smagorinsky model` | `nu_t = (C_s Delta)**2 \|S\|, \|S\| = sqrt(2 S_ij S_ij), C_s about 0.17` |
+| 30613 | `0x5B5A` | `f342795e` | `Row` | `Reynolds-averaged NS` | `rho (U_t + U.grad U) = -grad P + mu Delta U - rho div(<u' u'>): Reynolds stress closure problem` |
+| 30614 | `0x5B5B` | `9c2cb292` | `Row` | `k-epsilon model` | `nu_t = C_mu k**2/epsilon, C_mu = 0.09; k_t + U.grad k = P - epsilon + div((nu + nu_t/sigma_k) grad k)` |
+| 30615 | `0x5B5C` | `89875614` | `Row` | `Beale-Kato-Majda` | `3D Euler solution stays smooth on [0,T] iff integral(0..T) \|omega\|_(L**infinity) dt < infinity` |
+| 30616 | `0x5B5D` | `26e25908` | `Row` | `Ladyzhenskaya inequality` | `2D: \|u\|_(L**4)**4 <= C \|u\|_(L**2)**2 \|grad u\|_(L**2)**2 for u in H**1 with zero trace or decaying; 3D: \|u\|_(L**4)**4 <= C \|u\|_(L**2) \|grad u\|_(L**2)**3` |
+| 30617 | `0x5B5E` | `2da2f7fe` | `Row` | `Prodi-Serrin condition` | `weak solution in L**q_t L**r_x with 2/q + 3/r <= 1 (r > 3) is regular and unique (3D NS)` |
+| 30618 | `0x5B5F` | `971849bd` | `Row` | `Leray energy inequality` | `weak solutions satisfy 1/2 \|u(t)\|_2**2 + nu integral_0**t \|grad u\|_2**2 <= 1/2 \|u_0\|_2**2` |
+| 30619 | `0x5B60` | `a0e2bf66` | `Row` | `Caffarelli-Kohn-Nirenberg` | `the singular set of suitable weak solutions of 3D NS has one-dimensional parabolic Hausdorff measure zero` |
+| 30620 | `0x5B61` | `aaa468b6` | `Row` | `Navier-Stokes global regularity (2D)` | `for u_0 in L**2 the 2D NS has a unique global strong solution (Ladyzhenskaya)` |
+| 30621 | `0x5B62` | `58e748ce` | `Row` | `Millennium problem` | `existence and smoothness of 3D NS (Clay): open` |
+
+
+### Part P226 — Part 10: Integrable nonlinear PDE I: KdV family, mKdV, sine-Gordon, phi-4 kinks  (leaves 30622..30686)
+
+
+#### P226.C01 Soliton equations with exact solutions (subscripts are partial derivatives; sech = 1/cosh; solutions machine-checked by finite differences)  (leaves 30622..30686, 65 leaves)
+
+| ord | pid | key | kind | expression | Exact solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Korteweg-de Vries equation** | |
+| 30622 | `0x5B63` | `713277fa` | `Row` | `KdV normalizations` | `u_t + 6 u u_x + u_xxx = 0 (used below unless stated); Lax form u_t - 6 u u_x + u_xxx = 0 (u -> -u); also u_t + u u_x + u_xxx = 0` |
+| 30623 | `0x5B64` | `22c6c48a` | `Row` | `KdV one soliton` | `u = (c/2) sech**2((sqrt(c)/2)(x - c t - x_0)), c > 0 (amplitude c/2, speed c, width 2/sqrt(c))` |
+| 30624 | `0x5B65` | `2fbe7b72` | `Row` | `KdV soliton in kappa form` | `u = 2 kappa**2 sech**2(kappa (x - 4 kappa**2 t - x_0))` |
+| 30625 | `0x5B66` | `063b0f21` | `Row` | `KdV soliton amplitude-speed` | `speed = 2 * amplitude; taller solitons are narrower and faster, width ~ amplitude**(-1/2)` |
+| 30626 | `0x5B67` | `f372e641` | `Row` | `KdV two-soliton` | `u = 2 (ln f)_xx, f = 1 + e**(eta_1) + e**(eta_2) + A_12 e**(eta_1 + eta_2), eta_i = k_i x - k_i**3 t + delta_i, A_12 = ((k_1 - k_2)/(k_1 + k_2))**2` |
+| 30627 | `0x5B68` | `369a6540` | `Row` | `KdV two-soliton phase shift` | `solitons 2 k_i**2 sech**2(k_i (x - 4 k_i**2 t)) with k_1 > k_2: after collision the faster is advanced by (1/k_1) ln((k_1 + k_2)/(k_1 - k_2)) and the slower delayed by (1/k_2) ln((k_1 + k_2)/(k_1 - k_2))` |
+| 30628 | `0x5B69` | `3db5e4f4` | `Row` | `KdV N-soliton (GLM form)` | `for u_t - 6 u u_x + u_xxx = 0: u = -2 (ln det(I + A))_xx, A_mn = c_m(t) c_n(t) e**(-(kappa_m + kappa_n) x)/(kappa_m + kappa_n), c_n(t) = c_n(0) e**(4 kappa_n**3 t) (reflectionless potentials)` |
+| 30629 | `0x5B6A` | `2624971b` | `Row` | `KdV cnoidal wave` | `for u_t + 6 u u_x + u_xxx = 0 with roots u_1 > u_2 > u_3 of the cubic in the traveling-wave integral: u = u_2 + (u_1 - u_2) cn**2(sqrt((u_1 - u_3)/2)(x - c t); m), m = (u_1 - u_2)/(u_1 - u_3), c = 2 (u_1 + u_2 + u_3)` |
+| 30630 | `0x5B6B` | `3f470a6e` | `Row` | `KdV cnoidal limits` | `m -> 1 gives the soliton (cn -> sech), m -> 0 the linear sinusoidal wave` |
+| 30631 | `0x5B6C` | `263c6e1d` | `Row` | `KdV traveling wave ODE` | `u = U(x - c t): U'' + 3 U**2 - c U = A; first integral (U')**2 = -2 U**3 + c U**2 + 2 A U + 2 B = 2 (u_1 - U)(U - u_2)(U - u_3)` |
+| 30632 | `0x5B6D` | `8ead2e0e` | `Row` | `KdV Weierstrass periodic solution` | `u = -2 wp(x - c t + x_0; g_2, g_3) + c/6 (traveling wave through the Weierstrass function)` |
+| 30633 | `0x5B6E` | `3a6ba975` | `Row` | `KdV Lax pair` | `L = -d_x**2 + u, M = -4 d_x**3 + 6 u d_x + 3 u_x: L_t = [M, L] is equivalent to u_t - 6 u u_x + u_xxx = 0` |
+| 30634 | `0x5B6F` | `dc90b838` | `Row` | `KdV isospectral property` | `the eigenvalues of -psi_xx + u psi = lambda psi are independent of time; bound states lambda = -kappa_n**2 give soliton amplitudes (2 kappa_n**2 in magnitude)` |
+| 30635 | `0x5B70` | `e3ff3e23` | `Row` | `KdV scattering data evolution` | `for u_t - 6 u u_x + u_xxx = 0: reflection coefficient b(k,t) = b(k,0) e**(8 i k**3 t), norming constants c_n(t) = c_n(0) e**(4 kappa_n**3 t)` |
+| 30636 | `0x5B71` | `6bfd4d23` | `Row` | `KdV conserved densities` | `integral u dx, integral u**2 dx, integral (u**3 - u_x**2/2) dx, and infinitely many more (Miura-Gardner-Kruskal)` |
+| 30637 | `0x5B72` | `af9792e1` | `Row` | `KdV mass conservation` | `u_t + (3 u**2 + u_xx)_x = 0 so d/dt integral u dx = 0` |
+| 30638 | `0x5B73` | `b647bd2b` | `Row` | `KdV momentum conservation` | `(u**2)_t + (4 u**3 + 2 u u_xx - u_x**2)_x = 0` |
+| 30639 | `0x5B74` | `6452bd58` | `Row` | `KdV energy` | `H = integral (u_x**2/2 - u**3) dx conserved for u_t + 6 u u_x + u_xxx = 0, u_t = d_x (delta H/delta u)` |
+| 30640 | `0x5B75` | `fb2b5eb9` | `Row` | `KdV second Hamiltonian structure` | `u_t = -(d_x**3 + 4 u d_x + 2 u_x) (delta H_0/delta u), H_0 = integral u**2/2 dx (Magri bi-Hamiltonian)` |
+| 30641 | `0x5B76` | `5dfb0fd7` | `Row` | `KdV soliton integrals` | `for u = 2 kappa**2 sech**2(kappa x): integral u dx = 4 kappa, integral u**2 dx = 16 kappa**3/3` |
+| 30642 | `0x5B77` | `8fc64e5e` | `Row` | `Miura transformation` | `v solves mKdV v_t - 6 v**2 v_x + v_xxx = 0 implies u = v**2 + v_x solves u_t - 6 u u_x + u_xxx = 0` |
+| 30643 | `0x5B78` | `07a218e3` | `Row` | `KdV Galilean invariance` | `if u solves u_t + 6 u u_x + u_xxx = 0 then v(x,t) = u(x - 6 a t, t) + a solves it` |
+| 30644 | `0x5B79` | `1f514707` | `Row` | `KdV scaling symmetry` | `u(x,t) -> lambda**2 u(lambda x, lambda**3 t) maps solutions to solutions` |
+| 30645 | `0x5B7A` | `6cec1e0c` | `Row` | `KdV Lie symmetry algebra` | `four generators: x-translation, t-translation, Galilean boost (x -> x - 6 a t, u -> u + a), scaling (x,t,u) -> (lambda x, lambda**3 t, lambda**(-2) u)` |
+| 30646 | `0x5B7B` | `3f72d75b` | `Row` | `KdV linear dispersion` | `u_t + u_xxx = 0: omega = -k**3, phase velocity -k**2, group velocity -3 k**2` |
+| 30647 | `0x5B7C` | `30e0fbc7` | `Row` | `KdV from shallow water` | `eta_t + c_0 eta_x + (3 c_0/(2 h)) eta eta_x + (c_0 h**2/6) eta_xxx = 0, c_0 = sqrt(g h)` |
+| 30648 | `0x5B7D` | `0d710e14` | `Row` | `Solitary water wave` | `eta = a sech**2(sqrt(3 a/(4 h**3)) (x - c t)), c = c_0 (1 + a/(2 h)) for small a/h` |
+| 30649 | `0x5B7E` | `1fcf8704` | `Row` | `Potential KdV` | `w_t + w_x**2 + w_xxx = 0 with u = w_x solves u_t + 2 u u_x + u_xxx = 0` |
+| 30650 | `0x5B7F` | `657e7d8a` | `Row` | `Gardner equation` | `u_t + 6 u u_x - 6 epsilon u**2 u_x + u_xxx = 0 (KdV plus mKdV nonlinearity), integrable via Gardner transformation` |
+| 30651 | `0x5B80` | `6abbcec3` | `Row` | `Benjamin-Bona-Mahony (BBM)` | `u_t + u_x + u u_x - u_xxt = 0; solitary wave u = 3 (c - 1) sech**2((1/2) sqrt((c - 1)/c) (x - c t)), c > 1` |
+| 30652 | `0x5B81` | `fcf97226` | `Row` | `BBM dispersion` | `omega = k/(1 + k**2): bounded group velocity (regularized long wave equation)` |
+| 30653 | `0x5B82` | `9576689d` | `Row` | `Kawahara equation` | `u_t + u u_x + u_xxx + epsilon u_xxxxx = 0 (fifth-order KdV): solitary waves with oscillatory tails` |
+| 30654 | `0x5B83` | `aaa3701d` | `Row` | `Zakharov-Kuznetsov equation` | `u_t + u u_x + (Delta u)_x = 0 in 2D or 3D` |
+| 30655 | `0x5B84` | `91a811a7` | `Row` | `Burgers equation connection` | `KdV-Burgers u_t + u u_x = nu u_xx + beta u_xxx combines dissipation and dispersion` |
+| | | | | **Modified KdV equation** | |
+| 30656 | `0x5B85` | `c41e9213` | `Row` | `mKdV` | `u_t + 6 u**2 u_x + u_xxx = 0 (focusing); defocusing sign u_t - 6 u**2 u_x + u_xxx = 0` |
+| 30657 | `0x5B86` | `81e04f97` | `Row` | `mKdV soliton` | `u = sqrt(c) sech(sqrt(c)(x - c t - x_0))` |
+| 30658 | `0x5B87` | `3d18f5c1` | `Row` | `mKdV Hamiltonian` | `u_t = d_x (delta H/delta u) with H = integral (u_x**2/2 - u**4/2) dx; also conserved integral u dx and integral u**2 dx` |
+| 30659 | `0x5B88` | `82acbd8e` | `Row` | `mKdV breather` | `u = 2 d/dx arctan((beta/alpha) sin(alpha (x + delta t)) sech(beta (x + gamma t))), gamma = 3 alpha**2 - beta**2, delta = alpha**2 - 3 beta**2` |
+| 30660 | `0x5B89` | `26959ea2` | `Row` | `mKdV to Painleve II` | `similarity v = (3 t)**(-1/3) w(z), z = x (3 t)**(-1/3) reduces v_t - 6 v**2 v_x + v_xxx = 0 to w'' = 2 w**3 + z w + alpha_0 (alpha_0 integration constant)` |
+| | | | | **Sine-Gordon equation** | |
+| 30661 | `0x5B8A` | `6f797eff` | `Row` | `Sine-Gordon (Lorentz form)` | `u_tt - u_xx + sin u = 0; light-cone form u_(xi eta) = sin u` |
+| 30662 | `0x5B8B` | `e955475d` | `Row` | `Sine-Gordon kink` | `u = 4 arctan(exp(gamma (x - v t - x_0))), gamma = 1/sqrt(1 - v**2), \|v\| < 1; antikink is the negative` |
+| 30663 | `0x5B8C` | `a826e678` | `Row` | `Sine-Gordon kink derivative` | `u_x = 2 gamma sech(gamma (x - v t - x_0)); energy density (u_t**2 + u_x**2)/2 + 1 - cos u = 4 gamma**2 sech**2(gamma (x - v t - x_0))` |
+| 30664 | `0x5B8D` | `a00636ad` | `Row` | `Sine-Gordon kink energy` | `E = integral ((u_t**2 + u_x**2)/2 + 1 - cos u) dx = 8 gamma (rest energy 8 in these units)` |
+| 30665 | `0x5B8E` | `f3637ae5` | `Row` | `Kink topological charge` | `Q = (u(+infinity) - u(-infinity))/(2 pi) = +-1` |
+| 30666 | `0x5B8F` | `2927beb7` | `Row` | `Sine-Gordon breather` | `u = 4 arctan((sqrt(1 - omega**2)/omega) sin(omega t)/cosh(sqrt(1 - omega**2) x)), 0 < omega < 1` |
+| 30667 | `0x5B90` | `1fbdd540` | `Row` | `Breather energy` | `E = 16 sqrt(1 - omega**2) < 16 (kink-antikink pair has rest energy 16): bound state` |
+| 30668 | `0x5B91` | `73147be2` | `Row` | `Kink-antikink collision` | `u = 4 arctan(sinh(gamma v t)/(v cosh(gamma x))), gamma = 1/sqrt(1 - v**2) (exact two-soliton)` |
+| 30669 | `0x5B92` | `020f1bda` | `Row` | `Kink-kink collision` | `u = 4 arctan(v sinh(gamma x)/cosh(gamma v t)) (two kinks, phase shift without bound state)` |
+| 30670 | `0x5B93` | `fafc5229` | `Row` | `Sine-Gordon Backlund transformation` | `for u_xt = sin u: (u_1 + u_0)_x/2 = a sin((u_1 - u_0)/2), (u_1 - u_0)_t/2 = (1/a) sin((u_1 + u_0)/2)` |
+| 30671 | `0x5B94` | `3af286b8` | `Row` | `Backlund from vacuum` | `u_0 = 0 gives (u_1)_x/2 = a sin(u_1/2), (u_1)_t/2 = (1/a) sin(u_1/2): kink u_1 = 4 arctan(e**(a x + t/a))` |
+| 30672 | `0x5B95` | `637babb9` | `Row` | `Sine-Gordon Bianchi permutability` | `tan((u_3 - u_0)/4) = ((a_1 + a_2)/(a_1 - a_2)) tan((u_1 - u_2)/4) (u_3 obtained algebraically from u_1, u_2)` |
+| 30673 | `0x5B96` | `e7dc1632` | `Row` | `Sine-Gordon conserved quantities` | `energy integral ((u_t**2 + u_x**2)/2 + 1 - cos u) dx, momentum integral u_t u_x dx, and infinitely many higher ones` |
+| 30674 | `0x5B97` | `b1019a2d` | `Row` | `Sine-Gordon linearization` | `small u: u_tt - u_xx + u = 0, dispersion omega**2 = k**2 + 1` |
+| 30675 | `0x5B98` | `2eb003a0` | `Row` | `Pendulum chain continuum` | `theta_tt = c**2 theta_xx - omega_0**2 sin theta` |
+| 30676 | `0x5B99` | `5f10bd00` | `Row` | `Long Josephson junction` | `phi_xx - phi_tt = sin phi: fluxon carries one flux quantum Phi_0 = h/(2 e)` |
+| | | | | **Kink solutions of scalar field theories** | |
+| 30677 | `0x5B9A` | `e3a2ffdf` | `Row` | `phi**4 kink` | `V = (lambda/4)(phi**2 - v**2)**2: phi = v tanh(sqrt(lambda/2) v (x - x_0)); energy E = (2 sqrt 2/3) sqrt(lambda) v**3` |
+| 30678 | `0x5B9B` | `14649f55` | `Row` | `phi**4 boosted kink` | `phi = v tanh(sqrt(lambda/2) v gamma (x - u t)), energy gamma E_0` |
+| 30679 | `0x5B9C` | `9fbd2ddf` | `Row` | `Bogomolny bound` | `static energy E = integral (phi'**2/2 + V) dx with V = W'(phi)**2/2 satisfies E >= \|W(phi(+infinity)) - W(phi(-infinity))\|, with equality iff phi' = +-W'(phi)` |
+| 30680 | `0x5B9D` | `6a2d875d` | `Row` | `phi**4 kink vibrational mode` | `small oscillations about the phi**4 kink have a zero (translation) mode and one discrete shape mode of frequency (sqrt 3/2) m, m = sqrt(2 lambda) v the meson mass, besides the continuum starting at m` |
+| 30681 | `0x5B9E` | `c73926f9` | `Row` | `Allen-Cahn stationary kink` | `u_t = eps**2 u_xx + u - u**3: u = tanh(x/(sqrt 2 eps))` |
+| 30682 | `0x5B9F` | `75b4416e` | `Row` | `Nagumo equation` | `u_t = u_xx + u (1 - u)(u - a): front u = 1/(1 + e**((x - c t)/sqrt 2)) (u -> 1 behind, 0 ahead), speed c = (1 - 2 a)/sqrt 2 (checked)` |
+| 30683 | `0x5BA0` | `80d21c96` | `Row` | `Liouville equation (hyperbolic)` | `u_xt = e**u: general solution u = ln(2 f'(x) g'(t)/(f(x) + g(t))**2)` |
+| 30684 | `0x5BA1` | `7823cdf0` | `Row` | `Tzitzeica equation` | `u_xt = e**u - e**(-2 u) integrable, with soliton solutions` |
+| 30685 | `0x5BA2` | `10a83708` | `Row` | `Hirota form of KdV` | `u = 2 (ln f)_xx with (D_x D_t + D_x**4) f.f = 0 (u_t + 6 u u_x + u_xxx = 0)` |
+| 30686 | `0x5BA3` | `ecb7523b` | `Row` | `Hirota derivative` | `D_x**m D_t**n f.g = (d_x - d_x')**m (d_t - d_t')**n f(x,t) g(x',t') at x' = x, t' = t` |
+
+
+### Part P227 — Part 11: Integrable nonlinear PDE II: Nls family, Kp, Camassa-Holm, Benjamin-Ono, Boussinesq, Toda, Akns and inverse scattering  (leaves 30687..30751)
+
+
+#### P227.C01 Nonlinear Schrodinger and other integrable equations (Nls normalization i psi_t + psi_xx/2 + \|psi\|**2 psi = 0 unless stated; Nls bright, dark, Peregrine and Akhmediev solutions were machine-checked by finite differences)  (leaves 30687..30751, 65 leaves)
+
+| ord | pid | key | kind | expression | Exact solution or property |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Nonlinear Schrodinger equation** | |
+| 30687 | `0x5BA4` | `c3b7c7d4` | `Row` | `NLS focusing` | `i psi_t + (1/2) psi_xx + \|psi\|**2 psi = 0; equivalent i psi_t + psi_xx + 2 \|psi\|**2 psi = 0 after t -> 2 t` |
+| 30688 | `0x5BA5` | `705cf6a7` | `Row` | `NLS defocusing` | `i psi_t + (1/2) psi_xx - \|psi\|**2 psi = 0` |
+| 30689 | `0x5BA6` | `129e082a` | `Row` | `NLS bright soliton` | `psi = a sech(a (x - v t - x_0)) exp(i (v x + (a**2 - v**2) t/2 + theta_0))` |
+| 30690 | `0x5BA7` | `6b641ffa` | `Row` | `NLS bright soliton (second normalization)` | `for i psi_t + psi_xx + 2 \|psi\|**2 psi = 0: psi = a sech(a (x - 2 v t)) exp(i (v x + (a**2 - v**2) t))` |
+| 30691 | `0x5BA8` | `8574c612` | `Row` | `NLS dark soliton` | `for i psi_t + psi_xx/2 - \|psi\|**2 psi = 0: psi = sqrt(rho_0)(i sin(phi) + cos(phi) tanh(sqrt(rho_0) cos(phi)(x - sqrt(rho_0) sin(phi) t))) e**(-i rho_0 t)` |
+| 30692 | `0x5BA9` | `54daa473` | `Row` | `NLS black soliton` | `psi = sqrt(rho_0) tanh(sqrt(rho_0) x) e**(-i rho_0 t) (phi = 0, stationary phase jump pi)` |
+| 30693 | `0x5BAA` | `0f35a7b1` | `Row` | `NLS dark soliton phase jump` | `for -pi/2 < phi < pi/2 the phase of psi at +infinity minus that at -infinity equals 2 phi - pi; phi = 0 is the black soliton (jump -pi) and \|phi\| -> pi/2 the vanishing-contrast limit` |
+| 30694 | `0x5BAB` | `5c857647` | `Row` | `NLS plane wave` | `psi = A e**(i (k x - omega t)), omega = k**2/2 - A**2 (focusing), omega = k**2/2 + A**2 (defocusing)` |
+| 30695 | `0x5BAC` | `c93b9cb4` | `Row` | `NLS modulational instability (focusing)` | `background A e**(i A**2 t) is unstable to wavenumbers 0 < \|K\| < 2 A with growth rate sigma = (\|K\|/2) sqrt(4 A**2 - K**2), maximal sigma = A**2 at \|K\| = sqrt 2 A` |
+| 30696 | `0x5BAD` | `1c54ed6f` | `Row` | `NLS perturbation dispersion` | `omega**2 = (K**2/2)(K**2/2 - 2 A**2) (focusing), (K**2/2)(K**2/2 + 2 A**2) (defocusing)` |
+| 30697 | `0x5BAE` | `df73bf92` | `Row` | `Peregrine soliton` | `psi = (1 - 4 (1 + 2 i t)/(1 + 4 x**2 + 4 t**2)) e**(i t): rational rogue wave, peak amplitude 3 at x = t = 0, decays to the background 1` |
+| 30698 | `0x5BAF` | `3c18a798` | `Row` | `Akhmediev breather` | `psi = (((1 - 4 a) cosh(b t) + i b sinh(b t) + sqrt(2 a) cos(Omega x))/(sqrt(2 a) cos(Omega x) - cosh(b t))) e**(i t), 0 < a < 1/2, b = sqrt(8 a (1 - 2 a)), Omega = 2 sqrt(1 - 2 a): periodic in x, one pulse in t` |
+| 30699 | `0x5BB0` | `600c9b8c` | `Row` | `Peregrine as limit of Akhmediev` | `the Akhmediev breather tends to the Peregrine soliton as a -> 1/2 (infinite period)` |
+| 30700 | `0x5BB1` | `27d9bee1` | `Row` | `NLS scaling` | `if psi solves the equation so does lambda psi(lambda x, lambda**2 t)` |
+| 30701 | `0x5BB2` | `2ecf99ae` | `Row` | `NLS Galilean boost` | `psi(x - v t, t) exp(i (v x - v**2 t/2)) is a solution when psi is` |
+| 30702 | `0x5BB3` | `a094200c` | `Row` | `NLS conserved quantities` | `N = integral \|psi\|**2 dx, P = Im integral conj(psi) psi_x dx, H = integral (\|psi_x\|**2/2 - \|psi\|**4/2) dx (focusing)` |
+| 30703 | `0x5BB4` | `ddeffa53` | `Row` | `NLS soliton invariants` | `for psi = a sech(a x): N = 2 a, H = -a**3/3` |
+| 30704 | `0x5BB5` | `4911a54f` | `Row` | `NLS Lax pair (AKNS)` | `Phi_x = (-i lambda sigma_3 + [[0, q],[-conj(q), 0]]) Phi with a time equation yields i q_t + q_xx + 2 \|q\|**2 q = 0` |
+| 30705 | `0x5BB6` | `10ba5c49` | `Row` | `NLS Hirota bilinear form` | `q = G/F: (i D_t + D_x**2) G.F = 0, D_x**2 F.F = 2 \|G\|**2 for i q_t + q_xx + 2 \|q\|**2 q = 0` |
+| 30706 | `0x5BB7` | `51694a27` | `Row` | `Manakov system` | `i q_(j,t) + q_(j,xx) + 2 (sum_k \|q_k\|**2) q_j = 0: integrable vector NLS, bright and dark-bright solitons` |
+| 30707 | `0x5BB8` | `0a86ce15` | `Row` | `Derivative NLS (Kaup-Newell)` | `i q_t + q_xx + i (\|q\|**2 q)_x = 0, integrable` |
+| 30708 | `0x5BB9` | `c99d9502` | `Row` | `NLS critical virial identity` | `for i psi_t + Delta psi + \|psi\|**(4/n) psi = 0 in R**n: d**2/dt**2 integral \|x\|**2 \|psi\|**2 dx = 16 E, E = integral (\|grad psi\|**2 - (n/(n + 2)) \|psi\|**(2 + 4/n)) dx` |
+| 30709 | `0x5BBA` | `2ce64939` | `Row` | `NLS blow-up criterion` | `critical case: E(psi_0) < 0 with finite variance implies finite-time blow-up (Glassey); ground state Q solves Delta Q - Q + Q**(1 + 4/n) = 0` |
+| 30710 | `0x5BBB` | `2dd01ed9` | `Row` | `NLS log-log blow-up` | `critical blow-up with minimal mass: \|grad psi(t)\|_2 ~ (ln\|ln(T - t)\|/(T - t))**(1/2) (Merle-Raphael)` |
+| 30711 | `0x5BBC` | `484e409f` | `Row` | `NLS minimal blow-up mass` | `critical case: no blow-up if \|\|psi_0\|\|_2 < \|\|Q\|\|_2 (Weinstein); at \|\|psi_0\|\|_2 = \|\|Q\|\|_2 blow-up solutions exist, obtained explicitly from Q by the pseudo-conformal transformation` |
+| 30712 | `0x5BBD` | `e0f3eb47` | `Row` | `Gross-Pitaevskii 1D solitons` | `i psi_t = -(1/2) psi_xx + g \|psi\|**2 psi: g < 0 bright soliton, g > 0 dark soliton with healing length 1/sqrt(g n_0)` |
+| 30713 | `0x5BBE` | `9a63f5be` | `Row` | `NLS in optical fibers` | `i A_z - (beta_2/2) A_TT + gamma \|A\|**2 A = 0; for anomalous dispersion beta_2 < 0 the fundamental soliton A = sqrt(P_0) sech(T/T_0) e**(i z/(2 L_D)) with P_0 = \|beta_2\|/(gamma T_0**2), L_D = T_0**2/\|beta_2\|` |
+| 30714 | `0x5BBF` | `8816bbcc` | `Row` | `Soliton period` | `for the N-th order fiber soliton (amplitude N sech) the pulse recurs with period z_0 = (pi/2) L_D, L_D = T_0**2/\|beta_2\|` |
+| | | | | **Kadomtsev-Petviashvili equation** | |
+| 30715 | `0x5BC0` | `4e2678d4` | `Row` | `KP equation` | `(u_t + 6 u u_x + u_xxx)_x + 3 sigma**2 u_yy = 0, sigma**2 = -1 (KP-I, strong surface tension) or +1 (KP-II, weak surface tension)` |
+| 30716 | `0x5BC1` | `274a0899` | `Row` | `KP-II line soliton` | `u = (c/2) sech**2((sqrt(c)/2)(x + p y - (c + 3 p**2) t)): KdV soliton tilted, valid for (u_t + 6 u u_x + u_xxx)_x + 3 u_yy = 0` |
+| 30717 | `0x5BC2` | `8dd5bb6c` | `Row` | `KP dispersion relation` | `linearization (u_t + u_xxx)_x + 3 sigma**2 u_yy = 0 with wavenumbers k (in x), l (in y): omega = -k**3 + 3 sigma**2 l**2/k` |
+| 30718 | `0x5BC3` | `46d0d233` | `Row` | `KP Hirota form` | `u = 2 (ln f)_xx with (D_x D_t + D_x**4 + 3 sigma**2 D_y**2) f.f = 0` |
+| 30719 | `0x5BC4` | `f1a2e465` | `Row` | `KP constraint` | `solutions that decay in x must satisfy integral u_yy dx = 0 (consistency of the nonlocal term d_x**(-1) u_yy)` |
+| | | | | **Camassa-Holm equation** | |
+| 30720 | `0x5BC5` | `8a38ce65` | `Row` | `Camassa-Holm` | `u_t - u_xxt + 3 u u_x = 2 u_x u_xx + u u_xxx (kappa = 0)` |
+| 30721 | `0x5BC6` | `ea1c12ab` | `Row` | `Camassa-Holm peakon` | `u = c e**(-\|x - c t\|): single peakon with speed equal to its height` |
+| 30722 | `0x5BC7` | `1949e2e1` | `Row` | `Camassa-Holm peakon interaction` | `u = sum_i p_i(t) e**(-\|x - q_i(t)\|) with q_i' = sum_j p_j e**(-\|q_i - q_j\|), p_i' = p_i sum_j p_j sgn(q_i - q_j) e**(-\|q_i - q_j\|)` |
+| 30723 | `0x5BC8` | `f59d1b33` | `Row` | `Camassa-Holm Hamiltonian` | `H = (1/2) integral (u**2 + u_x**2) dx conserved; also E = integral u dx, and integral (u**3 + u u_x**2) dx` |
+| 30724 | `0x5BC9` | `86a5ec15` | `Row` | `Camassa-Holm m-form` | `m = u - u_xx: m_t + u m_x + 2 u_x m = 0 (shallow water, Camassa-Holm 1993)` |
+| 30725 | `0x5BCA` | `a0aa2005` | `Row` | `Camassa-Holm wave breaking` | `u_x -> -infinity at finite time while u stays bounded for suitable data (Constantin-Escher: negative minimum slope)` |
+| 30726 | `0x5BCB` | `a8022fa8` | `Row` | `Degasperis-Procesi` | `u_t - u_xxt + 4 u u_x = 3 u_x u_xx + u u_xxx: peakon u = c e**(-\|x - c t\|) also solves, shock peakons exist` |
+| 30727 | `0x5BCC` | `30c9422b` | `Row` | `Hunter-Saxton` | `(u_t + u u_x)_x = u_x**2/2: high-frequency limit of CH, variational wave equation` |
+| 30728 | `0x5BCD` | `3aeda983` | `Row` | `Novikov equation` | `m_t + u**2 m_x + 3 u u_x m = 0, m = u - u_xx (cubic nonlinearity)` |
+| | | | | **Benjamin-Ono, intermediate long wave** | |
+| 30729 | `0x5BCE` | `8370bb58` | `Row` | `Benjamin-Ono equation` | `u_t + 2 u u_x - H u_xx = 0, H f = (1/pi) PV integral f(y)/(x - y) dy (symbol -i sgn k); dispersion omega = -k\|k\|` |
+| 30730 | `0x5BCF` | `691e12c8` | `Row` | `Benjamin-Ono soliton` | `u = 2 c/(1 + c**2 (x - c t - x_0)**2), c > 0: algebraic (Lorentzian) decay, amplitude 2 c` |
+| 30731 | `0x5BD0` | `72b013ce` | `Row` | `Benjamin-Ono conserved quantities` | `integral u dx, integral u**2 dx and an infinite hierarchy (integrable by inverse scattering, Ablowitz-Fokas)` |
+| 30732 | `0x5BD1` | `ac93f228` | `Row` | `Intermediate long wave (ILW)` | `depth-delta equation with Hilbert-type kernel coth(delta k): interpolates KdV (delta -> 0, after rescaling) and Benjamin-Ono (delta -> infinity)` |
+| 30733 | `0x5BD2` | `ef5d52b4` | `Row` | `Calogero-Moser connection` | `pole dynamics of rational and multi-soliton BO solutions is the Calogero-Moser system with potential 1/x**2 (Case; Chen-Lee-Pereira)` |
+| | | | | **Boussinesq, Toda, Zakharov-Shabat and other integrable systems** | |
+| 30734 | `0x5BD3` | `bfe9573f` | `Row` | `Boussinesq equation (good form)` | `u_tt - u_xx - 3 (u**2)_xx + u_xxxx = 0 (linear dispersion omega**2 = k**2 + k**4, well posed)` |
+| 30735 | `0x5BD4` | `41319cf7` | `Row` | `Boussinesq soliton` | `for u_tt - u_xx - 3 (u**2)_xx + u_xxxx = 0: u = -((1 - c**2)/2) sech**2((sqrt(1 - c**2)/2)(x - c t)), \|c\| < 1` |
+| 30736 | `0x5BD5` | `4fba7828` | `Row` | `Boussinesq system (Peregrine)` | `eta_t + ((h + eta) u)_x = 0, u_t + u u_x + g eta_x = (h**2/3) u_xxt` |
+| 30737 | `0x5BD6` | `92d469e3` | `Row` | `Toda lattice` | `q_n'' = exp(q_(n-1) - q_n) - exp(q_n - q_(n+1)); Lax pair L_n = (a_n, b_n) Flaschka variables a_n = e**((q_n - q_(n+1))/2)/2, b_n = -p_n/2` |
+| 30738 | `0x5BD7` | `6db82464` | `Row` | `Toda continuum limit` | `the Toda lattice tends to KdV (Boussinesq-type) under long-wave scaling` |
+| 30739 | `0x5BD8` | `de86b346` | `Row` | `Fermi-Pasta-Ulam` | `x_n'' = (x_(n+1) - 2 x_n + x_(n-1)) + alpha ((x_(n+1) - x_n)**2 - (x_n - x_(n-1))**2): continuum limit is KdV (Zabusky-Kruskal solitons)` |
+| 30740 | `0x5BD9` | `37947329` | `Row` | `Ablowitz-Ladik lattice` | `i q_n' + (q_(n+1) - 2 q_n + q_(n-1)) + \|q_n\|**2 (q_(n+1) + q_(n-1)) = 0 (focusing): integrable discretization of NLS` |
+| 30741 | `0x5BDA` | `7b4fbfcd` | `Row` | `Heisenberg ferromagnet` | `S_t = S x S_xx, \|S\| = 1: gauge equivalent to NLS (Zakharov-Takhtajan)` |
+| 30742 | `0x5BDB` | `bccf3308` | `Row` | `Zakharov system` | `i E_t + E_xx = n E, n_tt - n_xx = (\|E\|**2)_xx (Langmuir waves, ion acoustic)` |
+| 30743 | `0x5BDC` | `c29f88e1` | `Row` | `Ablowitz-Kaup-Newell-Segur hierarchy` | `zero-curvature U_t - V_x + [U, V] = 0 generates KdV, mKdV, NLS, sine-Gordon by choosing U, V (AKNS 1974)` |
+| 30744 | `0x5BDD` | `b03718a6` | `Row` | `Zero-curvature representation` | `Phi_x = U Phi, Phi_t = V Phi compatibility: U_t - V_x + [U, V] = 0` |
+| 30745 | `0x5BDE` | `6f300890` | `Row` | `Lax equation` | `L_t = [M, L]: spectrum of L conserved (isospectral flow); tr L**n conserved` |
+| 30746 | `0x5BDF` | `693192e7` | `Row` | `Painleve test` | `a PDE has the Painleve property if solutions are single-valued about movable singular manifolds: u ~ phi**(-p) sum u_j phi**j; KdV p = 2 with resonances at j = -1, 4, 6` |
+| 30747 | `0x5BE0` | `26684d05` | `Row` | `Painleve II` | `w'' = 2 w**3 + z w + alpha_0; Hastings-McLeod solution w ~ Ai(z) as z -> +infinity` |
+| 30748 | `0x5BE1` | `c231aea4` | `Row` | `Painleve III` | `w'' = (w')**2/w - w'/z + (alpha w**2 + beta)/z + gamma w**3 + delta/w` |
+| 30749 | `0x5BE2` | `72986149` | `Row` | `Riemann-Hilbert problem` | `inverse scattering reduces to a RHP for a 2x2 matrix with jump on the real line; solution recovers u from the large-k expansion` |
+| 30750 | `0x5BE3` | `2dda7833` | `Row` | `Long-time asymptotics (Deift-Zhou)` | `focusing NLS: solution tends to a sum of solitons plus a dispersive tail of size O(t**(-1/2)) with logarithmic phase corrections` |
+| 30751 | `0x5BE4` | `df03ea7e` | `Row` | `KdV long-time asymptotics` | `solution separates into solitons ordered by speed plus radiation of amplitude O(t**(-1/2)) for x < 0, with a Painleve II (Hastings-McLeod/Ablowitz-Segur) transition region at x = O(t**(1/3))` |
+
+
+### Part P228 — Part 12: Reaction-diffusion, pattern formation, phase-field and amplitude equations  (leaves 30752..30828)
+
+
+#### P228.C01 Reaction-diffusion and pattern equations (u_t = D u_xx + f(u) unless stated)  (leaves 30752..30828, 77 leaves)
+
+| ord | pid | key | kind | expression | Result |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fisher-KPP and scalar fronts** | |
+| 30752 | `0x5BE5` | `9849c842` | `Row` | `Fisher-KPP equation` | `u_t = D u_xx + r u (1 - u/K); nondimensional u_t = u_xx + u (1 - u)` |
+| 30753 | `0x5BE6` | `1a6a61b1` | `Row` | `Fisher-KPP minimal wave speed` | `traveling fronts u(x - c t) connecting 1 to 0 exist iff c >= c* = 2 sqrt(D r); for compactly supported data the front speed tends to c* (Kolmogorov-Petrovsky-Piskunov)` |
+| 30754 | `0x5BE7` | `aeb922a8` | `Row` | `KPP general minimal speed` | `u_t = u_xx + f(u), f(0) = f(1) = 0, f > 0 on (0,1), f'(0) > 0, f(u) <= f'(0) u: c* = 2 sqrt(f'(0)) (pulled front)` |
+| 30755 | `0x5BE8` | `9880d7b4` | `Row` | `Linear spreading speed` | `for u_t = D u_xx + a u linearized at the unstable state: c* = min over lambda > 0 of (D lambda**2 + a)/lambda = 2 sqrt(D a) at lambda* = sqrt(a/D)` |
+| 30756 | `0x5BE9` | `5070567a` | `Row` | `Fisher exact front (Ablowitz-Zeppetella)` | `u_t = u_xx + u (1 - u): at the special speed c = 5/sqrt 6, u = (1 + C e**((x - c t)/sqrt 6))**(-2), C > 0` |
+| 30757 | `0x5BEA` | `98b850dd` | `Row` | `Fisher front tail` | `for c > c* the front decays as e**(-lambda_-(c) xi), lambda_- = (c - sqrt(c**2 - 4))/2 (units D = r = 1); at c = c* it carries the factor xi e**(-xi)` |
+| 30758 | `0x5BEB` | `6a59562d` | `Row` | `Bramson correction` | `front position for compactly supported data: x(t) = 2 t - (3/2) ln t + O(1) (units D = r = 1)` |
+| 30759 | `0x5BEC` | `0d297f63` | `Row` | `Zeldovich-Frank-Kamenetskii (Fisher-type bistable)` | `u_t = u_xx + u (1 - u)(u - a), 0 < a < 1: front u = 1/(1 + e**((x - c t)/sqrt 2)), c = (1 - 2 a)/sqrt 2 (Nagumo front)` |
+| 30760 | `0x5BED` | `f0067248` | `Row` | `Bistable front speed sign` | `for f with potential energy F(u) = integral f: c has the sign of integral_0**1 f(u) du; zero for balanced bistable nonlinearities` |
+| 30761 | `0x5BEE` | `f42d5a30` | `Row` | `Bistable front speed (general)` | `c = (integral f du)/(integral (u_xi)**2 dxi) with u_xi front derivative` |
+| 30762 | `0x5BEF` | `7d32d5b6` | `Row` | `Allen-Cahn equation` | `u_t = eps**2 u_xx + u - u**3: stationary kink u = tanh(x/(sqrt 2 eps)), surface tension sigma = (2 sqrt 2/3) eps (energy integral eps**2 u_x**2/2 + (1 - u**2)**2/4)` |
+| 30763 | `0x5BF0` | `fcc54d5d` | `Row` | `Allen-Cahn mean curvature limit` | `u_t = eps**2 Delta u + u - u**3: as eps -> 0 the interface moves by mean curvature, normal velocity V = -eps**2 kappa (Allen-Cahn 1979)` |
+| 30764 | `0x5BF1` | `620c4832` | `Row` | `Allen-Cahn energy decay` | `E[u] = integral (eps**2 \|grad u\|**2/2 + (1 - u**2)**2/4); dE/dt = -integral u_t**2 <= 0` |
+| 30765 | `0x5BF2` | `45e5daeb` | `Row` | `Cahn-Hilliard equation` | `u_t = Delta(f(u) - gamma Delta u), f(u) = u**3 - u: conserves integral u, dissipates E = integral (gamma \|grad u\|**2/2 + (u**2 - 1)**2/4)` |
+| 30766 | `0x5BF3` | `55ad2ac3` | `Row` | `Cahn-Hilliard energy law` | `d/dt E = -integral \|grad mu\|**2 with chemical potential mu = f(u) - gamma Delta u` |
+| 30767 | `0x5BF4` | `8735fd03` | `Row` | `Cahn-Hilliard linear stability` | `about uniform state u_0: growth rate sigma(k) = -k**2 (f'(u_0) + gamma k**2); unstable (spinodal) for f'(u_0) < 0 with band 0 < k**2 < -f'(u_0)/gamma` |
+| 30768 | `0x5BF5` | `4ad3952e` | `Row` | `Cahn-Hilliard fastest mode` | `k_m**2 = -f'(u_0)/(2 gamma), sigma_max = f'(u_0)**2/(4 gamma); spinodal region \|u_0\| < 1/sqrt 3 for f = u**3 - u` |
+| 30769 | `0x5BF6` | `b9762ba0` | `Row` | `Cahn-Hilliard stationary kink` | `u = tanh(x/sqrt(2 gamma)) is a stationary solution (interface thickness sqrt(2 gamma))` |
+| 30770 | `0x5BF7` | `29de5a1a` | `Row` | `Cahn-Hilliard coarsening` | `domain size L(t) ~ t**(1/3) (Lifshitz-Slyozov)` |
+| 30771 | `0x5BF8` | `2f8d5eb4` | `Row` | `Lifshitz-Slyozov-Wagner` | `mean droplet radius R**3 - R_0**3 = K t (diffusion limited Ostwald ripening)` |
+| 30772 | `0x5BF9` | `62d26d54` | `Row` | `Logistic growth` | `u' = u (1 - u): u = 1/(1 + C e**(-t))` |
+| 30773 | `0x5BFA` | `42207849` | `Row` | `Burgers-Fisher` | `u_t + a u u_x = u_xx + b u (1 - u): exact front u = 1/(1 + e**((a/2)(x - c t))), c = a/2 + 2 b/a (checked)` |
+| 30774 | `0x5BFB` | `a38b5cab` | `Row` | `Fisher-KPP with advection` | `u_t + v u_x = D u_xx + r u (1 - u): fronts move at lab speeds v +- 2 sqrt(D r) (Galilean shift of the c* = 2 sqrt(D r) front)` |
+| 30775 | `0x5BFC` | `1af68642` | `Row` | `Porous Fisher` | `u_t = (u u_x)_x + u (1 - u): sharp front with minimal speed c = 1/sqrt 2 (Newman; Sanchez-Garduno-Maini)` |
+| 30776 | `0x5BFD` | `1eda0a82` | `Row` | `Zeldovich number` | `Ze = E (T_b - T_u)/(R T_b**2): large Ze gives thin reaction zone, S_L ~ sqrt(kappa A) exp(-E/(2 R T_b))` |
+| 30777 | `0x5BFE` | `7e13d6bd` | `Row` | `Frank-Kamenetskii thermal explosion` | `steady Delta theta + delta e**theta = 0, theta = 0 on the boundary: solutions exist iff delta <= delta_cr; slab (half-width scaling) 0.8785, infinite cylinder 2, sphere 3.3220` |
+| 30778 | `0x5BFF` | `a3e4cbe4` | `Row` | `Gelfand problem (slab)` | `-u'' = lambda e**u on (-1,1), u(+-1) = 0: u = 2 ln(cosh a/cosh(a x)), lambda = 2 a**2/cosh**2(a); lambda_max = 0.8785 at a tanh a = 1 (a = 1.19968)` |
+| 30779 | `0x5C00` | `67b7d04b` | `Row` | `Gelfand problem (disk)` | `-Delta u = lambda e**u on the unit disk, u = 0 on boundary: u = ln(8 b/(lambda (1 + b r**2)**2)), lambda = 8 b/(1 + b)**2 <= lambda* = 2 (b = 1)` |
+| | | | | **Turing patterns and activator-inhibitor** | |
+| 30780 | `0x5C01` | `e0d7d9e5` | `Row` | `Turing instability (two species)` | `u_t = D_u Delta u + f(u,v), v_t = D_v Delta v + g(u,v) with Jacobian J = [[f_u, f_v],[g_u, g_v]] at steady state: stable without diffusion (tr J < 0, det J > 0)` |
+| 30781 | `0x5C02` | `add563e4` | `Row` | `Turing condition 1` | `f_u + g_v < 0 (stability without diffusion)` |
+| 30782 | `0x5C03` | `b0d5689d` | `Row` | `Turing condition 2` | `f_u g_v - f_v g_u > 0` |
+| 30783 | `0x5C04` | `afd5670a` | `Row` | `Turing condition 3` | `D_v f_u + D_u g_v > 0 (requires different diffusivities; activator f_u > 0 implies D_v > D_u)` |
+| 30784 | `0x5C05` | `aad55f2b` | `Row` | `Turing condition 4` | `(D_v f_u + D_u g_v)**2 > 4 D_u D_v (f_u g_v - f_v g_u)` |
+| 30785 | `0x5C06` | `302d13a1` | `Row` | `Turing critical wavenumber` | `k_c**2 = (D_v f_u + D_u g_v)/(2 D_u D_v) = sqrt(det J/(D_u D_v)) at onset` |
+| 30786 | `0x5C07` | `23b55386` | `Row` | `Turing dispersion` | `growth rate lambda(k) solves lambda**2 - tr(J_k) lambda + det(J_k) = 0, J_k = J - k**2 diag(D_u, D_v); instability when det(J_k) < 0 for some k` |
+| 30787 | `0x5C08` | `d2de0bae` | `Row` | `Turing det condition` | `h(k**2) = D_u D_v k**4 - (D_v f_u + D_u g_v) k**2 + det J < 0 for some k**2 > 0` |
+| 30788 | `0x5C09` | `5b0177b4` | `Row` | `Turing minimum` | `h_min = det J - (D_v f_u + D_u g_v)**2/(4 D_u D_v) at k**2 = (D_v f_u + D_u g_v)/(2 D_u D_v)` |
+| 30789 | `0x5C0A` | `a10334fb` | `Row` | `Turing pattern wavelength` | `lambda_c = 2 pi/k_c; stripes, hexagons, spots from weakly nonlinear (amplitude equation) analysis` |
+| 30790 | `0x5C0B` | `10d3fde2` | `Row` | `Activator-inhibitor Gierer-Meinhardt` | `a_t = D_a a_xx + rho a**2/h - mu_a a + sigma_a, h_t = D_h h_xx + rho a**2 - mu_h h: needs D_h >> D_a` |
+| 30791 | `0x5C0C` | `a9a84a3d` | `Row` | `Schnakenberg model` | `u_t = Delta u + gamma (a - u + u**2 v), v_t = d Delta v + gamma (b - u**2 v): steady state u_0 = a + b, v_0 = b/(a + b)**2` |
+| 30792 | `0x5C0D` | `db09ec15` | `Row` | `Schnakenberg Turing region` | `conditions: 0 < b - a < (a + b)**3, (a + b)**2 > 0, d (b - a) > (a + b)**3, (d (b - a) - (a + b)**3)**2 > 4 d (a + b)**4` |
+| 30793 | `0x5C0E` | `2bd1b16f` | `Row` | `Brusselator` | `u_t = D_u u_xx + A - (B + 1) u + u**2 v, v_t = D_v v_xx + B u - u**2 v: steady state (A, B/A); Hopf at B = 1 + A**2; Turing at B > (1 + A sqrt(D_u/D_v))**2` |
+| 30794 | `0x5C0F` | `0c5f1844` | `Row` | `Brusselator Hopf` | `B_H = 1 + A**2 (oscillations); Turing threshold B_T = (1 + A sqrt(D_u/D_v))**2` |
+| 30795 | `0x5C10` | `9d1c9df9` | `Row` | `Gray-Scott model` | `u_t = D_u Delta u - u v**2 + F (1 - u), v_t = D_v Delta v + u v**2 - (F + k) v; trivial state u = 1, v = 0` |
+| 30796 | `0x5C11` | `de26c994` | `Row` | `Gray-Scott nontrivial steady states` | `u_0 v_0 = F + k, (F + k) v_0**2 - F v_0 + F (F + k) = 0: v_0 = (F/(2 (F + k)))(1 +- sqrt(1 - 4 (F + k)**2/F)), exist iff F >= 4 (F + k)**2` |
+| 30797 | `0x5C12` | `b7021d85` | `Row` | `Gray-Scott saddle-node curve` | `F = 4 (F + k)**2, i.e. k = sqrt(F)/2 - F, where the two nontrivial states merge` |
+| 30798 | `0x5C13` | `4adfa9cf` | `Row` | `Lengyel-Epstein (CIMA)` | `u_t = Delta u + a - u - 4 u v/(1 + u**2), v_t = sigma (c Delta v + b (u - u v/(1 + u**2))): steady state u = a/5, v = 1 + a**2/25` |
+| 30799 | `0x5C14` | `5aab5c01` | `Row` | `FitzHugh-Nagumo model` | `v_t = v_xx + v (1 - v)(v - a) - w, w_t = epsilon (v - gamma w): excitable media, traveling pulses` |
+| 30800 | `0x5C15` | `7bcf130d` | `Row` | `FitzHugh-Nagumo nullclines` | `w = v (1 - v)(v - a) (cubic), w = v/gamma (line); single rest state for gamma small` |
+| 30801 | `0x5C16` | `8bb3524e` | `Row` | `FitzHugh-Nagumo front speed` | `singular limit epsilon -> 0: the fast subsystem front has speed (1 - 2 a)/sqrt 2 (Nagumo front)` |
+| 30802 | `0x5C17` | `f25ca4dc` | `Row` | `Cable equation` | `tau V_t = lambda**2 V_xx - V with length constant lambda = sqrt(a R_m/(2 R_i)), tau = R_m C_m; steady attenuation V = V_0 e**(-x/lambda)` |
+| 30803 | `0x5C18` | `6e6e0d80` | `Row` | `Barkley model` | `u_t = Delta u + (1/epsilon) u (1 - u)(u - (v + b)/a), v_t = u - v: spiral waves` |
+| 30804 | `0x5C19` | `3df51df8` | `Row` | `Spiral wave eikonal` | `normal velocity N = c - D kappa (curvature kappa), tip trajectories; Archimedean spiral far field` |
+| 30805 | `0x5C1A` | `d8d5cd6c` | `Row` | `Keller-Segel chemotaxis` | `u_t = Delta u - chi div(u grad v), -Delta v = u (parabolic-elliptic, 2D): critical mass 8 pi/chi, blow-up for larger mass; for chi = 1 the stationary solution u = 8/(1 + r**2)**2 has mass 8 pi` |
+| 30806 | `0x5C1B` | `8e8fb8b5` | `Row` | `Lotka-Volterra with diffusion` | `u_t = D_1 u_xx + u (a - b v), v_t = D_2 v_xx + v (c u - d): coexistence state (u, v) = (d/c, a/b)` |
+| 30807 | `0x5C1C` | `4dcc8bfc` | `Row` | `SIR with diffusion` | `S_t = D S_xx - beta S I, I_t = D I_xx + beta S I - gamma I: epidemic front speed c = 2 sqrt(D (beta S_0 - gamma)) when R_0 = beta S_0/gamma > 1` |
+| | | | | **Amplitude equations** | |
+| 30808 | `0x5C1D` | `e5d7d6f5` | `Row` | `Swift-Hohenberg equation` | `u_t = r u - (1 + d_x**2)**2 u - u**3 (also with quadratic term g u**2): linear growth sigma(k) = r - (1 - k**2)**2, critical k_c = 1 at r = 0` |
+| 30809 | `0x5C1E` | `9b20621f` | `Row` | `Swift-Hohenberg stripes` | `u = A e**(i x) + c.c. gives A_t = r A + 4 A_XX - 3 \|A\|**2 A: stripes u ~ 2 sqrt(r/3) cos x (supercritical)` |
+| 30810 | `0x5C1F` | `4cfdf42b` | `Row` | `Swift-Hohenberg energy` | `dF/dt = -integral u_t**2 with F = integral (-r u**2/2 + ((1 + d_x**2) u)**2/2 + u**4/4) dx (Lyapunov functional)` |
+| 30811 | `0x5C20` | `5793ff73` | `Row` | `Newell-Whitehead-Segel` | `A_T = A + A_XX - \|A\|**2 A: universal amplitude equation near onset of stationary patterns, stripe with wavenumber offset q: \|A\|**2 = 1 - q**2, Eckhaus stable for q**2 < 1/3` |
+| 30812 | `0x5C21` | `e4864c85` | `Row` | `Real Ginzburg-Landau` | `A_t = A_xx + A - A\|A\|**2 (also gradient flow of F = integral (\|A_x\|**2 - \|A\|**2 + \|A\|**4/2))` |
+| 30813 | `0x5C22` | `eaf9d7ff` | `Row` | `Complex Ginzburg-Landau` | `A_t = A + (1 + i alpha) A_xx - (1 + i beta) \|A\|**2 A` |
+| 30814 | `0x5C23` | `0861b194` | `Row` | `CGLE plane waves` | `A = sqrt(1 - q**2) e**(i (q x - omega t)), omega = beta + (alpha - beta) q**2` |
+| 30815 | `0x5C24` | `610c1f33` | `Row` | `Benjamin-Feir-Newell criterion` | `CGLE plane wave with q = 0 is modulationally unstable iff 1 + alpha beta < 0` |
+| 30816 | `0x5C25` | `31af5f57` | `Row` | `CGLE Benjamin-Feir stability band` | `plane waves of wavenumber q are linearly stable iff q**2 < (1 + alpha beta)/(3 + alpha beta + 2 beta**2) (and 1 + alpha beta > 0)` |
+| 30817 | `0x5C26` | `a671d5ba` | `Row` | `CGLE phase diffusion` | `for small q the phase obeys phi_t = (1 + alpha beta) phi_xx + nonlinear terms: diffusion coefficient 1 + alpha beta (negative = Benjamin-Feir)` |
+| 30818 | `0x5C27` | `ac77256c` | `Row` | `Kuramoto-Sivashinsky equation` | `u_t + u u_x + u_xx + u_xxxx = 0 (also u_t + (1/2) u_x**2 + u_xx + u_xxxx = 0 for the potential): linear growth sigma(k) = k**2 - k**4` |
+| 30819 | `0x5C28` | `afa5e3a1` | `Row` | `Kuramoto-Sivashinsky linear modes` | `most unstable wavenumber k = 1/sqrt 2 with growth rate 1/4; band 0 < k < 1` |
+| 30820 | `0x5C29` | `5023d94b` | `Row` | `Kuramoto-Sivashinsky domain scaling` | `on a periodic domain of length L the number of linearly unstable modes is floor(L/(2 pi)); steady states bifurcate at L = 2 pi n` |
+| 30821 | `0x5C2A` | `943b0a41` | `Row` | `Kuramoto-Sivashinsky Galilean invariance` | `u(x,t) -> u(x - c t, t) + c is a symmetry; mean of u conserved` |
+| 30822 | `0x5C2B` | `008691ae` | `Row` | `Kuramoto-Sivashinsky energy` | `d/dt integral u**2/2 dx = integral (u_x**2 - u_xx**2) dx (production minus dissipation)` |
+| 30823 | `0x5C2C` | `7cb1cc3c` | `Row` | `Linearized Fisher solution` | `u_t = D u_xx + r u: u = (4 pi D t)**(-1/2) exp(r t - x**2/(4 D t)); level sets move at 2 sqrt(D r)` |
+| 30824 | `0x5C2D` | `ffb21997` | `Row` | `Hyperbolic Fisher-KPP` | `tau u_tt + (1 - tau r (1 - 2u)) u_t = D u_xx + r u (1 - u): minimal speed c* = min(2 sqrt(D r), sqrt(D/tau))` |
+| 30825 | `0x5C2E` | `6f8edf24` | `Row` | `Reaction-diffusion Lyapunov` | `gradient reaction-diffusion u_t = D Delta u - grad F(u): dE/dt = -integral \|u_t\|**2 for E = integral (D \|grad u\|**2/2 + F(u))` |
+| 30826 | `0x5C2F` | `f7007e3f` | `Row` | `Maximum principle for reaction-diffusion` | `solutions of u_t = D Delta u + f(u) with u_0 in [0,1] and f(0) = f(1) = 0 stay in [0,1] (invariant region)` |
+| 30827 | `0x5C30` | `fc90c78e` | `Row` | `Comparison principle (parabolic)` | `if u_t - D Delta u - f(u) <= 0 <= v_t - D Delta v - f(v) and u <= v initially and on the boundary, then u <= v for all later times (f Lipschitz)` |
+| 30828 | `0x5C31` | `93298277` | `Row` | `Global existence / blow-up` | `u_t = Delta u + u**p: global for small data if p > 1 + 2/n (Fujita), blow-up time T ~ 1/((p - 1) u_0**(p - 1)) for spatially homogeneous data` |
+
+
+### Part P229 — Part 13: Helmholtz, Yukawa, biharmonic and other Green functions; radiation conditions; image catalogs  (leaves 30829..30891)
+
+
+#### P229.C01 Free-space Green functions of constant-coefficient operators (G = response to delta; H_n^(1) Hankel, K_n, I_n modified Bessel, k wavenumber, m screening mass)  (leaves 30829..30891, 63 leaves)
+
+| ord | pid | key | kind | expression | Green function |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Helmholtz and screened Poisson** | |
+| 30829 | `0x5C32` | `5723856f` | `Row` | `Helmholtz 1D` | `(d_x**2 + k**2) G = -delta(x): G = (i/(2 k)) e**(i k \|x\|) (outgoing)` |
+| 30830 | `0x5C33` | `651cdfb4` | `Row` | `Helmholtz 2D` | `(Delta + k**2) G = -delta(x): G = (i/4) H_0**(1)(k r)` |
+| 30831 | `0x5C34` | `0b1e909d` | `Row` | `Helmholtz 3D` | `(Delta + k**2) G = -delta(x): G = e**(i k r)/(4 pi r) (outgoing); e**(-i k r)/(4 pi r) incoming; cos(k r)/(4 pi r) standing` |
+| 30832 | `0x5C35` | `2110b18c` | `Row` | `Helmholtz in n dimensions` | `G = (i/4)(k/(2 pi r))**(n/2 - 1) H_(n/2 - 1)**(1)(k r)` |
+| 30833 | `0x5C36` | `d705ddfa` | `Row` | `Yukawa 1D` | `(-d_x**2 + m**2) G = delta(x): G = e**(-m \|x\|)/(2 m)` |
+| 30834 | `0x5C37` | `a90356f9` | `Row` | `Yukawa 2D` | `(-Delta + m**2) G = delta: G = K_0(m r)/(2 pi)` |
+| 30835 | `0x5C38` | `03001310` | `Row` | `Yukawa 3D` | `(-Delta + m**2) G = delta: G = e**(-m r)/(4 pi r)` |
+| 30836 | `0x5C39` | `608957b7` | `Row` | `Yukawa in n dimensions` | `G = (2 pi)**(-n/2) (m/r)**(n/2 - 1) K_(n/2 - 1)(m r)` |
+| 30837 | `0x5C3A` | `afb98264` | `Row` | `Green function from Fourier transform` | `G(x) = (2 pi)**(-n) integral e**(i k.x)/(\|k\|**2 + m**2) dk (screened Poisson)` |
+| 30838 | `0x5C3B` | `09859be3` | `Row` | `Sommerfeld radiation condition` | `lim_(r -> infinity) r**((n-1)/2) (du/dr - i k u) = 0 selects outgoing solutions of the Helmholtz equation` |
+| 30839 | `0x5C3C` | `9472b82f` | `Row` | `Limiting absorption principle` | `resolvent (-Delta - (k**2 + i eps))**(-1) has a limit as eps -> 0+ equal to the outgoing Green function` |
+| 30840 | `0x5C3D` | `0b3d214a` | `Row` | `Helmholtz gradient Green function 3D` | `grad G = G (i k - 1/r) r_hat` |
+| 30841 | `0x5C3E` | `0988cdb6` | `Row` | `Helmholtz Green function expansion` | `e**(i k \|x - y\|)/(4 pi \|x - y\|) = i k sum_(l >= 0) j_l(k r_<) h_l**(1)(k r_>) sum_m Y_lm(x_hat) conj(Y_lm(y_hat))` |
+| 30842 | `0x5C3F` | `cf59f1fe` | `Row` | `Plane-wave expansion` | `e**(i k.x) = 4 pi sum_(l >= 0) i**l j_l(k r) sum_(m = -l..l) Y_lm(r_hat) conj(Y_lm(k_hat)) = sum_l (2 l + 1) i**l j_l(k r) P_l(cos gamma)` |
+| 30843 | `0x5C40` | `1f1d1e0a` | `Row` | `Jacobi-Anger expansion` | `e**(i z cos theta) = sum_(n = -inf..inf) i**n J_n(z) e**(i n theta)` |
+| 30844 | `0x5C41` | `f7ffc0a1` | `Row` | `Graf addition theorem` | `K_0(m R) = sum_(n = -inf..inf) I_n(m r_<) K_n(m r_>) e**(i n (theta - theta')), R = \|x - x'\| in 2D` |
+| 30845 | `0x5C42` | `88b277f4` | `Row` | `Hankel addition theorem` | `H_0**(1)(k R) = sum_n J_n(k r_<) H_n**(1)(k r_>) e**(i n (theta - theta'))` |
+| | | | | **Biharmonic, Stokes, elasticity, Maxwell** | |
+| 30846 | `0x5C43` | `cf84501e` | `Row` | `Biharmonic 1D` | `Delta**2 G = delta: G = \|x\|**3/12 (up to cubic polynomials)` |
+| 30847 | `0x5C44` | `b181e24d` | `Row` | `Biharmonic 2D` | `Delta**2 G = delta: G = r**2 ln r/(8 pi)` |
+| 30848 | `0x5C45` | `8b7f67e4` | `Row` | `Biharmonic 3D` | `Delta**2 G = delta: G = -r/(8 pi)` |
+| 30849 | `0x5C46` | `45d0efd8` | `Row` | `Biharmonic general solution (Almansi/Goursat)` | `2D: u = Re(conj(z) f(z) + g(z)) with f, g holomorphic (Goursat)` |
+| 30850 | `0x5C47` | `a6ec7a6b` | `Row` | `Kelvin solution (elasticity)` | `point force F in infinite isotropic solid: u_i = (1/(16 pi mu (1 - nu) r)) ((3 - 4 nu) delta_ij + x_i x_j/r**2) F_j` |
+| 30851 | `0x5C48` | `1a5f6118` | `Row` | `Navier-Cauchy equation` | `mu Delta u + (lambda + mu) grad div u + f = 0 (static elasticity); mu = G shear modulus, lambda = Lame constant` |
+| 30852 | `0x5C49` | `c431c11f` | `Row` | `Elastic wave equation` | `rho u_tt = mu Delta u + (lambda + mu) grad div u: P waves c_P = sqrt((lambda + 2 mu)/rho), S waves c_S = sqrt(mu/rho)` |
+| 30853 | `0x5C4A` | `8c165aa7` | `Row` | `Helmholtz decomposition of elastic waves` | `u = grad phi + curl psi: phi_tt = c_P**2 Delta phi, psi_tt = c_S**2 Delta psi` |
+| 30854 | `0x5C4B` | `80cc69f2` | `Row` | `Rayleigh surface wave` | `speed c_R is the root in (0, c_S) of (2 - c**2/c_S**2)**2 = 4 sqrt(1 - c**2/c_P**2) sqrt(1 - c**2/c_S**2); approximately c_R = c_S (0.862 + 1.14 nu)/(1 + nu) (Viktorov)` |
+| 30855 | `0x5C4C` | `a1de18e9` | `Row` | `Elastic moduli relations` | `lambda = E nu/((1 + nu)(1 - 2 nu)), mu = E/(2 (1 + nu)), K = E/(3 (1 - 2 nu)); c_P**2/c_S**2 = (2 - 2 nu)/(1 - 2 nu)` |
+| 30856 | `0x5C4D` | `902ed431` | `Row` | `Lamb waves` | `plate of thickness 2 h: symmetric tan(q h)/tan(p h) = -4 k**2 p q/(q**2 - k**2)**2, antisymmetric tan(q h)/tan(p h) = -(q**2 - k**2)**2/(4 k**2 p q)` |
+| 30857 | `0x5C4E` | `fd906aef` | `Row` | `Stokes equations` | `mu Delta u - grad p + f = 0, div u = 0; Oseen tensor G_ij = (delta_ij/r + x_i x_j/r**3)/(8 pi mu)` |
+| 30858 | `0x5C4F` | `434de788` | `Row` | `Stokes Green function pressure` | `p_j = x_j/(4 pi r**3): pressure of the Stokeslet` |
+| 30859 | `0x5C50` | `bebcc609` | `Row` | `Maxwell Green function (dyadic)` | `G = (I + grad grad/k**2) e**(i k r)/(4 pi r) for the electric-field equation curl curl E - k**2 E = i omega mu J` |
+| 30860 | `0x5C51` | `c9eeed69` | `Row` | `Dyadic Green function far field` | `G ~ (I - r_hat r_hat) e**(i k r)/(4 pi r) (transverse)` |
+| 30861 | `0x5C52` | `89883966` | `Row` | `Heat Green function` | `G(x,t) = H(t) (4 pi k t)**(-n/2) e**(-r**2/(4 k t)) for (d_t - k Delta) G = delta(x) delta(t)` |
+| 30862 | `0x5C53` | `2cd90cc2` | `Row` | `Schrodinger free Green function` | `(i d_t + Delta) G = delta delta: G = H(t) (4 pi i t)**(-n/2) e**(i r**2/(4 t)) up to the factor -i (convention)` |
+| 30863 | `0x5C54` | `1f025d9a` | `Row` | `Fractional Laplacian Green function` | `(-Delta)**(s) G = delta in R**n, 0 < s < n/2: G = c_(n,s)/r**(n - 2 s), c = Gamma(n/2 - s)/(4**s pi**(n/2) Gamma(s)) (Riesz potential)` |
+| 30864 | `0x5C55` | `b3c2cc5d` | `Row` | `Riesz potential kernel` | `I_alpha f = (1/gamma(alpha)) integral f(y)/\|x - y\|**(n - alpha) dy, gamma(alpha) = pi**(n/2) 2**alpha Gamma(alpha/2)/Gamma((n - alpha)/2); (-Delta)**(-alpha/2) = I_alpha` |
+| 30865 | `0x5C56` | `e003c576` | `Row` | `Hardy-Littlewood-Sobolev` | `\|I_alpha f\|_(L**q) <= C \|f\|_(L**p), 1/q = 1/p - alpha/n, 1 < p < q < infinity` |
+| | | | | **Image catalogs** | |
+| 30866 | `0x5C57` | `3cff0769` | `Row` | `Dielectric half-space images` | `charge q in medium eps_1 at distance d from a plane interface with medium eps_2: field in medium 1 is that of q plus image q' = -((eps_2 - eps_1)/(eps_2 + eps_1)) q; field in medium 2 is that of a single charge q'' = (2 eps_2/(eps_1 + eps_2)) q at the original position` |
+| 30867 | `0x5C58` | `2e453685` | `Row` | `Charge near grounded conducting sphere with total charge Q` | `add charge Q - q' at the center: q' = -q R/d, image at R**2/d` |
+| 30868 | `0x5C59` | `a289f64f` | `Row` | `Line charge parallel to conducting cylinder` | `line charge lambda at distance d from the axis of a grounded cylinder radius R: image line -lambda at distance R**2/d from the axis` |
+| 30869 | `0x5C5A` | `22af8971` | `Row` | `Two parallel line charges` | `image method for two cylinders: bipolar coordinates; capacitance per unit length of two parallel wires radius a, separation D: C = pi eps_0/arccosh(D/(2 a))` |
+| 30870 | `0x5C5B` | `cc2b70b2` | `Row` | `Capacitance of concentric spheres` | `C = 4 pi eps_0 R_1 R_2/(R_2 - R_1)` |
+| 30871 | `0x5C5C` | `e64e01be` | `Row` | `Capacitance of coaxial cylinders` | `C/L = 2 pi eps_0/ln(R_2/R_1)` |
+| 30872 | `0x5C5D` | `a7f32f71` | `Row` | `Capacitance of an isolated sphere` | `C = 4 pi eps_0 R` |
+| 30873 | `0x5C5E` | `320eff5a` | `Row` | `Capacitance of a disk` | `C = 8 eps_0 R (isolated conducting disk)` |
+| 30874 | `0x5C5F` | `400544da` | `Row` | `Parallel plate capacitor` | `C = eps_0 A/d (fringe fields neglected)` |
+| 30875 | `0x5C60` | `8b3fb2aa` | `Row` | `Images in a wedge for Laplace` | `for wedge angle pi/n put 2 n - 1 images at reflected angles with alternating signs` |
+| 30876 | `0x5C61` | `6e9a86b2` | `Row` | `Images for the wave equation` | `reflection from a plane wall in 3D: u = G(x - x_0) +- G(x - x_0*), + for Neumann (rigid), - for Dirichlet (pressure release)` |
+| 30877 | `0x5C62` | `c789b8b0` | `Row` | `Images in a rectangle` | `double reflection lattice: point source at (x_0, y_0) gives images at (+-x_0 + 2 m a, +-y_0 + 2 n b) with sign (-1)**(number of reflections) for Dirichlet` |
+| 30878 | `0x5C63` | `e50f65a3` | `Row` | `Images in an infinite strip` | `Dirichlet: sum over images (x_0 + 2 m a, y_0) with + sign and (-x_0 + 2 m a, y_0) with - sign` |
+| 30879 | `0x5C64` | `e080230a` | `Row` | `Method of images for hydrodynamics` | `source near a plane wall: image source of the same sign; vortex near a wall: image vortex of opposite circulation` |
+| 30880 | `0x5C65` | `ad7e070c` | `Row` | `Vortex pair self-propagation` | `two point vortices +-Gamma separated by d: translation speed Gamma/(2 pi d)` |
+| 30881 | `0x5C66` | `d0093026` | `Row` | `Point vortex dynamics (Helmholtz-Kirchhoff)` | `conj(dz_j/dt) = (1/(2 pi i)) sum_(k != j) Gamma_k/(z_j - z_k); Hamiltonian H = -(1/(4 pi)) sum_(j != k) Gamma_j Gamma_k ln\|z_j - z_k\|` |
+| 30882 | `0x5C67` | `4ff15ce5` | `Row` | `Joukowski map` | `z = zeta + a**2/zeta maps the circle to a flat plate; flow past a circle with circulation Gamma: w = U (zeta + a**2/zeta) + (Gamma/(2 pi i)) ln zeta, lift L = rho U Gamma (Kutta-Joukowski)` |
+| 30883 | `0x5C68` | `ec87d472` | `Row` | `Kutta-Joukowski lift` | `L' = rho U Gamma per unit span; Gamma = 4 pi U a sin(alpha) for a flat plate of chord 4 a at angle of attack alpha (C_L = 2 pi sin alpha)` |
+| 30884 | `0x5C69` | `e699d05b` | `Row` | `Complex potential of flow past a cylinder` | `w = U (z + a**2/z); velocity on the cylinder u_theta = -2 U sin theta; pressure coefficient C_p = 1 - 4 sin**2 theta` |
+| 30885 | `0x5C6A` | `eed6e8fd` | `Row` | `d'Alembert paradox` | `steady inviscid irrotational flow past a body in unbounded domain exerts zero drag` |
+| 30886 | `0x5C6B` | `522057bf` | `Row` | `Blasius force law` | `F_x - i F_y = (i rho/2) oint (dw/dz)**2 dz` |
+| 30887 | `0x5C6C` | `92995129` | `Row` | `Source and sink complex potentials` | `source of strength m: w = (m/(2 pi)) ln z; doublet: w = -mu/(2 pi z); uniform flow: w = U z; vortex: w = (Gamma/(2 pi i)) ln z (counterclockwise)` |
+| 30888 | `0x5C6D` | `c8627f78` | `Row` | `Conformal map to the disk (Riemann)` | `simply connected proper subdomain maps conformally to the unit disk; harmonic Green function G(z,w) = -(1/(2 pi)) ln \|phi_w(z)\| with phi_w the disk automorphism-normalized map` |
+| 30889 | `0x5C6E` | `ee77a3be` | `Row` | `Green function of the upper half-plane` | `G(z,w) = (1/(2 pi)) ln \|(z - conj(w))/(z - w)\|` |
+| 30890 | `0x5C6F` | `2f302b22` | `Row` | `Green function of the strip` | `map z -> e**(pi z/b) to the half-plane: G = (1/(2 pi)) ln \|(e**(pi z/b) - e**(pi conj(w)/b))/(e**(pi z/b) - e**(pi w/b))\|` |
+| 30891 | `0x5C70` | `4e7e8772` | `Row` | `Green function and conformal radius` | `G(z,w) = (1/(2 pi)) ln(1/\|z - w\|) + ln R(w)/(2 pi) + o(1) with R(w) conformal radius, R_(unit disk)(w) = 1 - \|w\|**2` |
+
+
+### Part P230 — Part 14: Separation of variables, special-function tables, expansions and integral transforms for PDE  (leaves 30892..30973)
+
+
+#### P230.C01 Separation of variables and transform pairs (Y_lm spherical harmonics, P_l Legendre, J_n Bessel, L Laguerre, H Hermite)  (leaves 30892..30973, 82 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Separation of the Laplacian** | |
+| 30892 | `0x5C71` | `a048243d` | `Row` | `Cartesian separation` | `u = X(x) Y(y) Z(z): X'' = -a X, Y'' = -b Y, Z'' = (a + b) Z for Laplace; Helmholtz adds the constant k**2` |
+| 30893 | `0x5C72` | `a85a0776` | `Row` | `Polar separation (2D)` | `u = R(r) Theta(theta): Theta'' = -n**2 Theta, r**2 R'' + r R' - n**2 R = 0, R = r**(+-n) (n >= 1), 1 and ln r (n = 0)` |
+| 30894 | `0x5C73` | `9dfe3588` | `Row` | `Polar Helmholtz` | `R'' + R'/r + (k**2 - n**2/r**2) R = 0: R = J_n(k r), Y_n(k r)` |
+| 30895 | `0x5C74` | `4384a24f` | `Row` | `Cylindrical separation` | `u = R(r) Theta(theta) Z(z): R'' + R'/r + (lambda - n**2/r**2) R = 0, Z'' = lambda Z; lambda < 0 gives J_n(sqrt(-lambda) r), lambda > 0 gives I_n(sqrt(lambda) r)` |
+| 30896 | `0x5C75` | `088f022c` | `Row` | `Spherical separation` | `u = R(r) Y_lm(theta,phi): r**2 R'' + 2 r R' - l (l + 1) R = 0, R = r**l, r**(-l-1) (Laplace)` |
+| 30897 | `0x5C76` | `71f40381` | `Row` | `Spherical Helmholtz` | `R'' + 2 R'/r + (k**2 - l (l + 1)/r**2) R = 0: R = j_l(k r), y_l(k r)` |
+| 30898 | `0x5C77` | `77bd3404` | `Row` | `Polar angle equation` | `(1/sin theta)(sin theta Theta')' + (l (l + 1) - m**2/sin**2 theta) Theta = 0: Theta = P_l**m(cos theta)` |
+| 30899 | `0x5C78` | `12ef2671` | `Row` | `Parabolic cylinder coordinates` | `separation of Helmholtz gives Weber (parabolic cylinder) functions D_nu` |
+| 30900 | `0x5C79` | `74c7d93c` | `Row` | `Elliptic cylinder coordinates` | `separation of Helmholtz gives Mathieu equations: y'' + (a - 2 q cos 2 x) y = 0 and modified Mathieu` |
+| 30901 | `0x5C7A` | `ad47a681` | `Row` | `Spheroidal coordinates` | `separation of Helmholtz gives angular and radial spheroidal wave equations` |
+| 30902 | `0x5C7B` | `7a1fa465` | `Row` | `Eleven separable coordinate systems` | `Laplace/Helmholtz in R**3 separates in exactly 11 orthogonal systems (Eisenhart): Cartesian, cylindrical, spherical, parabolic cylinder, elliptic cylinder, prolate and oblate spheroidal, paraboloidal, conical, ellipsoidal, parabolic` |
+| 30903 | `0x5C7C` | `d474c078` | `Row` | `Laplace in a rectangular box` | `u = sin(l pi x/a) sin(m pi y/b) sinh(pi sqrt(l**2/a**2 + m**2/b**2) z) for u = 0 on five faces` |
+| 30904 | `0x5C7D` | `eec2deb3` | `Row` | `Laplace in a cylinder` | `u = J_n(j_(n,k) r/a) (cos n theta, sin n theta) sinh(j_(n,k) z/a) (u = 0 on the side and bottom)` |
+| 30905 | `0x5C7E` | `78eaafd3` | `Row` | `Laplace in a sphere, axisymmetric` | `u = sum (A_l r**l + B_l r**(-l-1)) P_l(cos theta)` |
+| 30906 | `0x5C7F` | `8b4a11ff` | `Row` | `Grounded sphere in uniform field E_0` | `phi = -E_0 (r - R**3/r**2) cos theta; surface charge sigma = 3 eps_0 E_0 cos theta` |
+| 30907 | `0x5C80` | `b52ae30f` | `Row` | `Dielectric sphere in uniform field` | `inside field E_in = 3 eps_0/(eps + 2 eps_0) E_0 uniform; induced dipole p = 4 pi eps_0 R**3 (eps - eps_0)/(eps + 2 eps_0) E_0` |
+| 30908 | `0x5C81` | `c39acc71` | `Row` | `Conducting cylinder in transverse field` | `phi = -E_0 (r - R**2/r) cos theta` |
+| 30909 | `0x5C82` | `4839554a` | `Row` | `Eigenfunction expansion (SL)` | `f = sum c_n phi_n, c_n = (f, phi_n)_w/(phi_n, phi_n)_w; Parseval sum \|c_n\|**2 (phi_n,phi_n)_w = (f,f)_w` |
+| 30910 | `0x5C83` | `44091229` | `Row` | `Fourier-Bessel series` | `f(r) = sum_k c_k J_n(j_(n,k) r/a), c_k = (2/(a**2 J_(n+1)(j_(n,k))**2)) integral(0..a) f(r) J_n(j_(n,k) r/a) r dr` |
+| 30911 | `0x5C84` | `c20e1645` | `Row` | `Fourier-Bessel of 1 on (0,a) (n = 0)` | `c_k = 2/(j_(0,k) J_1(j_(0,k))): 1 = sum 2 J_0(j_(0,k) r/a)/(j_(0,k) J_1(j_(0,k)))` |
+| 30912 | `0x5C85` | `19e1c18f` | `Row` | `Fourier-Bessel of 1 - r**2/a**2` | `c_k = 8/(j_(0,k)**3 J_1(j_(0,k)))` |
+| 30913 | `0x5C86` | `d251ce19` | `Row` | `Dini series (Robin)` | `f = sum c_k J_n(mu_k r/a) with mu J_n'(mu) + h J_n(mu) = 0, norm integral_0**a J_n(mu r/a)**2 r dr = (a**2/2)(J_n'(mu)**2 + (1 - n**2/mu**2) J_n(mu)**2)` |
+| 30914 | `0x5C87` | `3ebadbd2` | `Row` | `Legendre expansion` | `f(x) = sum_l c_l P_l(x), c_l = ((2 l + 1)/2) integral(-1..1) f P_l dx` |
+| 30915 | `0x5C88` | `92254b6a` | `Row` | `Legendre coefficients of \|x\|` | `c_0 = 1/2, c_2 = 5/8, c_4 = -3/16, odd coefficients 0` |
+| 30916 | `0x5C89` | `39678736` | `Row` | `Legendre coefficients of Heaviside` | `f = H(x): c_0 = 1/2, c_l = ((2 l + 1)/2) integral_0**1 P_l dx = (P_(l-1)(0) - P_(l+1)(0))/2` |
+| 30917 | `0x5C8A` | `3fc05d70` | `Row` | `Legendre polynomials` | `P_0 = 1, P_1 = x, P_2 = (3 x**2 - 1)/2, P_3 = (5 x**3 - 3 x)/2, P_4 = (35 x**4 - 30 x**2 + 3)/8` |
+| 30918 | `0x5C8B` | `85095577` | `Row` | `Legendre Rodrigues and norms` | `P_l = (1/(2**l l!)) d**l/dx**l (x**2 - 1)**l; integral(-1..1) P_l P_m dx = 2 delta_lm/(2 l + 1)` |
+| 30919 | `0x5C8C` | `bc60ef7f` | `Row` | `Legendre recurrence` | `(l + 1) P_(l+1) = (2 l + 1) x P_l - l P_(l-1); P_l' = (l/(x**2 - 1))(x P_l - P_(l-1))` |
+| 30920 | `0x5C8D` | `1211e9cc` | `Row` | `Spherical harmonics` | `Y_lm = sqrt((2 l + 1)(l - m)!/(4 pi (l + m)!)) P_l**m(cos theta) e**(i m phi); orthonormal on S**2` |
+| 30921 | `0x5C8E` | `382b4b8b` | `Row` | `Low-order Y_lm` | `Y_00 = 1/sqrt(4 pi), Y_10 = sqrt(3/(4 pi)) cos theta, Y_11 = -sqrt(3/(8 pi)) sin theta e**(i phi), Y_20 = sqrt(5/(16 pi))(3 cos**2 theta - 1)` |
+| 30922 | `0x5C8F` | `c80ecced` | `Row` | `Spherical harmonic addition theorem` | `P_l(cos gamma) = (4 pi/(2 l + 1)) sum_(m = -l..l) Y_lm(theta,phi) conj(Y_lm(theta',phi'))` |
+| 30923 | `0x5C90` | `fc85c05e` | `Row` | `Funk-Hecke theorem` | `integral_(S**2) f(x . y) Y_l(y) dS(y) = lambda_l Y_l(x), lambda_l = 2 pi integral(-1..1) f(t) P_l(t) dt` |
+| 30924 | `0x5C91` | `0530dde6` | `Row` | `Hermite expansion` | `f = sum c_n H_n(x), c_n = (1/(2**n n! sqrt(pi))) integral f H_n e**(-x**2) dx (physicists')` |
+| 30925 | `0x5C92` | `63d9f0c1` | `Row` | `Laguerre orthogonality` | `integral_0**inf x**alpha e**(-x) L_n**alpha L_m**alpha dx = Gamma(n + alpha + 1) delta_nm/n!` |
+| 30926 | `0x5C93` | `4792d909` | `Row` | `Chebyshev expansion` | `f = sum a_n T_n(x), a_n = (2/pi) integral(-1..1) f T_n/sqrt(1 - x**2) dx (n >= 1; a_0 half)` |
+| 30927 | `0x5C94` | `b8ca1d8a` | `Row` | `Fourier series of x on (-pi,pi)` | `x = 2 sum_(n >= 1) (-1)**(n+1) sin(n x)/n` |
+| 30928 | `0x5C95` | `25d01a02` | `Row` | `Fourier series of x**2 on (-pi,pi)` | `x**2 = pi**2/3 + 4 sum_(n >= 1) (-1)**n cos(n x)/n**2` |
+| 30929 | `0x5C96` | `0a98d6ad` | `Row` | `Fourier series of square wave` | `sgn(sin x) = (4/pi) sum_(n odd) sin(n x)/n (Gibbs overshoot 8.95 percent of the jump)` |
+| 30930 | `0x5C97` | `8dd8201a` | `Row` | `Gibbs constant` | `partial sums overshoot by (1/pi) Si(pi) - 1/2 = 0.08949 times the jump: Si(pi) = 1.85194` |
+| 30931 | `0x5C98` | `066ecc0a` | `Row` | `Heat decay of Fourier modes` | `e**(-n**2 t) factor makes series for t > 0 converge rapidly (analytic in x)` |
+| | | | | **Fourier, Hankel, Laplace and related transforms in PDE** | |
+| 30932 | `0x5C99` | `47da8d71` | `Row` | `Fourier transform of derivative` | `F[u_x] = i xi F[u] (convention F[u] = integral u e**(-i xi x) dx); F[u_xx] = -xi**2 F[u]` |
+| 30933 | `0x5C9A` | `baffd0e6` | `Row` | `Fourier transform pairs` | `F[e**(-a x**2)] = sqrt(pi/a) e**(-xi**2/(4 a)); F[e**(-a \|x\|)] = 2 a/(a**2 + xi**2); F[1/(x**2 + a**2)] = (pi/a) e**(-a \|xi\|)` |
+| 30934 | `0x5C9B` | `b22037af` | `Row` | `Fourier transform of sech` | `F[sech(a x)] = (pi/a) sech(pi xi/(2 a))` |
+| 30935 | `0x5C9C` | `58d95921` | `Row` | `Fourier transform of box` | `F[1_(\|x\| < a)] = 2 sin(a xi)/xi` |
+| 30936 | `0x5C9D` | `b5b694af` | `Row` | `Fourier transform of Laplace kernel` | `F[1/(4 pi r)] = 1/\|xi\|**2 in R**3; F[-ln r/(2 pi)] = 1/\|xi\|**2 (distributional, R**2)` |
+| 30937 | `0x5C9E` | `34a6f9ef` | `Row` | `Fourier solution of Laplace in half plane` | `u(x,y) = F**(-1)[g_hat(xi) e**(-\|xi\| y)], y > 0, giving the Poisson kernel y/(pi (x**2 + y**2))` |
+| 30938 | `0x5C9F` | `d94f8283` | `Row` | `Plancherel` | `integral \|u\|**2 dx = (1/(2 pi)) integral \|u_hat\|**2 d xi (this convention)` |
+| 30939 | `0x5CA0` | `57b02627` | `Row` | `Poisson summation` | `sum_n f(n) = sum_k f_hat(2 pi k); gives periodized heat kernel = theta function` |
+| 30940 | `0x5CA1` | `89b7ac56` | `Row` | `Heat kernel theta function` | `sum_(n in Z) e**(-n**2 t) = sqrt(pi/t) sum_(k in Z) e**(-pi**2 k**2/t) (Jacobi)` |
+| 30941 | `0x5CA2` | `f3fad8b8` | `Row` | `Hankel transform` | `F(k) = integral_0**inf f(r) J_n(k r) r dr, f(r) = integral_0**inf F(k) J_n(k r) k dk` |
+| 30942 | `0x5CA3` | `5cb02155` | `Row` | `Hankel transform pairs (n = 0)` | `f = e**(-a r)/r gives 1/sqrt(a**2 + k**2); f = e**(-a r) gives a/(a**2 + k**2)**(3/2); f = e**(-a r**2) gives e**(-k**2/(4 a))/(2 a)` |
+| 30943 | `0x5CA4` | `6516427a` | `Row` | `Hankel transform of Laplacian` | `H_n[f'' + f'/r - n**2 f/r**2] = -k**2 H_n[f]` |
+| 30944 | `0x5CA5` | `a884dff9` | `Row` | `Hankel solution of axisymmetric Laplace` | `half-space: u(r,z) = integral_0**inf A(k) e**(-k z) J_0(k r) k dk with A = H_0[u(.,0)]` |
+| 30945 | `0x5CA6` | `5ea8c74a` | `Row` | `Disk potential (Weber)` | `integral_0**inf J_0(k r) e**(-k z) dk = 1/sqrt(r**2 + z**2) (Lipschitz integral)` |
+| 30946 | `0x5CA7` | `963acd6a` | `Row` | `Weber integral` | `integral_0**inf e**(-p**2 t**2) J_n(a t) t dt for n = 0: e**(-a**2/(4 p**2))/(2 p**2)` |
+| 30947 | `0x5CA8` | `1745f618` | `Row` | `Mellin transform` | `M[f](s) = integral_0**inf f(x) x**(s-1) dx; M[x f'] = -s M[f]; solves Laplace in a wedge` |
+| 30948 | `0x5CA9` | `6a505895` | `Row` | `Laplace equation in a wedge` | `wedge 0 < theta < alpha, u = 0 on both sides: u ~ r**(m pi/alpha) sin(m pi theta/alpha); leading corner singularity r**(pi/alpha), gradient unbounded at the vertex when alpha > pi` |
+| 30949 | `0x5CAA` | `cf4c3a05` | `Row` | `Kontorovich-Lebedev transform` | `F(tau) = integral_0**inf f(x) K_(i tau)(x) dx/x, f(x) = (2/pi**2) integral_0**inf F(tau) K_(i tau)(x) tau sinh(pi tau) d tau` |
+| 30950 | `0x5CAB` | `09360332` | `Row` | `Mehler-Fock transform` | `F(tau) = integral_1**inf f(x) P_(-1/2 + i tau)(x) dx, f(x) = integral_0**inf tau tanh(pi tau) P_(-1/2 + i tau)(x) F(tau) d tau` |
+| 30951 | `0x5CAC` | `243ee174` | `Row` | `Laplace transform of derivatives` | `L[u_t] = s U - u(0); L[u_tt] = s**2 U - s u(0) - u_t(0)` |
+| 30952 | `0x5CAD` | `3ef534e1` | `Row` | `Laplace pair erfc` | `L[erfc(a/(2 sqrt t))] = e**(-a sqrt s)/s; L[e**(-a**2/(4 t))/sqrt(pi t)] = e**(-a sqrt s)/sqrt s` |
+| 30953 | `0x5CAE` | `1fcc389f` | `Row` | `Laplace pair for wave equation` | `L**(-1)[e**(-a s)/s] = H(t - a); half-line wave u_tt = c**2 u_xx, u(0,t) = f(t): u = f(t - x/c) H(t - x/c)` |
+| 30954 | `0x5CAF` | `cda1b1ef` | `Row` | `Laplace pair Bessel` | `L[J_0(a t)] = 1/sqrt(s**2 + a**2); L[I_0(a t)] = 1/sqrt(s**2 - a**2)` |
+| 30955 | `0x5CB0` | `1e049295` | `Row` | `Finite sine transform` | `S[f](n) = integral_0**L f sin(n pi x/L) dx; S[f''] = -(n pi/L)**2 S[f] + (n pi/L)(f(0) - (-1)**n f(L))` |
+| 30956 | `0x5CB1` | `464797c3` | `Row` | `Finite cosine transform` | `C[f''](n) = -(n pi/L)**2 C[f] + (-1)**n f'(L) - f'(0)` |
+| | | | | **Similarity and scaling** | |
+| 30957 | `0x5CB2` | `c41ffb90` | `Row` | `Buckingham pi and PDE scaling` | `nondimensionalizing u_t = D u_xx with L and T = L**2/D gives u_tau = u_yy; Re, Pe, Fo, Bi as parameters` |
+| 30958 | `0x5CB3` | `f3baadc9` | `Row` | `Peclet number` | `Pe = U L/D: advection over diffusion; Pe >> 1 boundary layers of thickness L/sqrt(Pe) or L/Pe` |
+| 30959 | `0x5CB4` | `12ea5859` | `Row` | `Boltzmann similarity variable` | `u = f(x/sqrt(t)) reduces u_t = k u_xx to f'' + (eta/(2 k)) f' = 0 with eta = x/sqrt t` |
+| 30960 | `0x5CB5` | `c9eb8938` | `Row` | `Self-similar blow-up scaling` | `u_t = u_xx + u**p: u = (T - t)**(-1/(p-1)) F(x/sqrt(T - t))` |
+| 30961 | `0x5CB6` | `b4e69793` | `Row` | `Traveling wave reduction` | `u = U(x - c t) turns u_t = u_xx + f(u) into U'' + c U' + f(U) = 0 (phase-plane analysis)` |
+| 30962 | `0x5CB7` | `276dfe15` | `Row` | `Lie symmetries of the heat equation` | `translations, x-scaling x d_x + 2 t d_t, Galilean x-boost 2 t d_x - x u d_u, projective t**2 d_t + t x d_x - (x**2/4 + t/2) u d_u, u d_u, and infinite-dimensional superposition (6 + infinite)` |
+| 30963 | `0x5CB8` | `eab672ca` | `Row` | `Lie symmetries of the wave equation (1D)` | `translations in x, t; Lorentz boost t d_x + x d_t; scaling x d_x + t d_t; u d_u; and conformal transformations x +- t -> F(x +- t)` |
+| 30964 | `0x5CB9` | `4b67730c` | `Row` | `Lie symmetries of Burgers` | `translations in x, t, scaling x d_x + 2 t d_t - u d_u, Galilean boost t d_x + d_u, projective t x d_x + t**2 d_t + (x - t u) d_u` |
+| 30965 | `0x5CBA` | `e1bc1591` | `Row` | `Lie symmetries of KdV` | `x-translation, t-translation, Galilean t d_x - d_u/6, scaling x d_x + 3 t d_t - 2 u d_u (4 generators)` |
+| 30966 | `0x5CBB` | `296e3cae` | `Row` | `Noether theorem` | `continuous variational symmetry gives conservation law: time translation gives energy, space translation momentum, phase rotation (NLS) mass` |
+| 30967 | `0x5CBC` | `b9a0b3be` | `Row` | `Conservation law form` | `rho_t + div J = 0; flux of energy for heat e = c u: e_t + div(-k grad u) = 0` |
+| 30968 | `0x5CBD` | `ed414f35` | `Row` | `Whitham modulation` | `averaged Lagrangian for slowly varying wavetrains: conservation of waves k_t + omega_x = 0 together with the averaged variational equations (wave action A_t + (A c_g)_x = 0)` |
+| 30969 | `0x5CBE` | `f5a396bb` | `Row` | `Wave action conservation` | `A_t + (c_g A)_x = 0 with A = E/omega (slowly varying waves in uniform medium)` |
+| 30970 | `0x5CBF` | `5482497f` | `Row` | `Multiple scales (secular terms)` | `to avoid secular growth the two-time expansion u = u_0(T_0, T_1) + eps u_1 + ...: solvability condition yields amplitude equation` |
+| 30971 | `0x5CC0` | `7cf72f05` | `Row` | `WKB for u'' + lambda**2 q(x) u = 0` | `u ~ q**(-1/4) exp(+- i lambda integral sqrt q dx)` |
+| 30972 | `0x5CC1` | `d5c322b4` | `Row` | `Boundary-layer matching` | `eps u'' + u' + u = 0 (u(0) = 0, u(1) = 1): outer u = e**((1 - x)) , inner thickness eps; composite u ~ e**(1 - x) - e**(1 - x/eps)` |
+| 30973 | `0x5CC2` | `0020ab04` | `Row` | `Hodograph/implicit solution` | `for u_t + u u_x = 0 the solution satisfies x - u t = F(u) with F the inverse of the initial profile (valid until breaking)` |
+
+
+### Part P231 — Part 15: Finite-difference schemes: truncation error, amplification factors, stability limits, dispersion  (leaves 30974..31043)
+
+
+#### P231.C01 Rules  (leaves 30974..31043, 70 leaves)
+
+*Source note*: Notation: h = dx, k = dt (tau), lambda = a k/h (CFL number), nu = D k/h**2 (diffusion number), theta = k_w h (wavenumber times step), g = amplification factor of e**(i j theta):
+
+| ord | pid | key | kind | expression | Formula, order, stability |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Difference quotients** | |
+| 30974 | `0x5CC3` | `27d1fb51` | `Row` | `Forward difference` | `(u_(j+1) - u_j)/h = u' + (h/2) u'' + O(h**2)` |
+| 30975 | `0x5CC4` | `50b8e99f` | `Row` | `Backward difference` | `(u_j - u_(j-1))/h = u' - (h/2) u'' + O(h**2)` |
+| 30976 | `0x5CC5` | `81811d91` | `Row` | `Central difference` | `(u_(j+1) - u_(j-1))/(2 h) = u' + (h**2/6) u''' + O(h**4)` |
+| 30977 | `0x5CC6` | `cd68b1b9` | `Row` | `Second central difference` | `(u_(j+1) - 2 u_j + u_(j-1))/h**2 = u'' + (h**2/12) u'''' + O(h**4)` |
+| 30978 | `0x5CC7` | `680a94f7` | `Row` | `Fourth-order first derivative` | `(-u_(j+2) + 8 u_(j+1) - 8 u_(j-1) + u_(j-2))/(12 h) = u' - (h**4/30) u^(5) + ...` |
+| 30979 | `0x5CC8` | `1c3e27a1` | `Row` | `Fourth-order second derivative` | `(-u_(j+2) + 16 u_(j+1) - 30 u_j + 16 u_(j-1) - u_(j-2))/(12 h**2) = u'' - (h**4/90) u^(6) + ...` |
+| 30980 | `0x5CC9` | `4e475a93` | `Row` | `Third-order upwind-biased` | `(2 u_(j+1) + 3 u_j - 6 u_(j-1) + u_(j-2))/(6 h) = u' + (h**3/12) u'''' + ...` |
+| 30981 | `0x5CCA` | `57465554` | `Row` | `Second-order one-sided` | `(3 u_j - 4 u_(j-1) + u_(j-2))/(2 h) = u' + (h**2/3) u''' + ...` |
+| 30982 | `0x5CCB` | `d68dad60` | `Row` | `Fourier symbol of central second difference` | `(2 cos theta - 2)/h**2 = -(4/h**2) sin**2(theta/2) (exact -k_w**2 at small theta)` |
+| 30983 | `0x5CCC` | `debfab6d` | `Row` | `Modified wavenumber of central first difference` | `k_mod h = sin(theta); of 4th-order: (4/3) sin theta - (1/6) sin 2 theta` |
+| 30984 | `0x5CCD` | `190b56cf` | `Row` | `Five-point Laplacian` | `(u_(i+1,j) + u_(i-1,j) + u_(i,j+1) + u_(i,j-1) - 4 u_(i,j))/h**2 = Delta u + (h**2/12)(u_xxxx + u_yyyy) + ...` |
+| 30985 | `0x5CCE` | `15fb700f` | `Row` | `Nine-point Laplacian` | `(4 sum_(edge) + sum_(corner) - 20 u_0)/(6 h**2) = Delta u + (h**2/12) Delta**2 u + ...; Mehrstellen with rhs correction f + (h**2/12) Delta f gives O(h**4)` |
+| 30986 | `0x5CCF` | `06d2a4cf` | `Row` | `Five-point matrix eigenvalues` | `on the unit square with Dirichlet and N interior points per side: lambda_(pq) = (4/h**2)(sin**2(p pi h/2) + sin**2(q pi h/2)), h = 1/(N + 1)` |
+| 30987 | `0x5CD0` | `81de27f6` | `Row` | `Condition number of discrete Laplacian` | `kappa = lambda_max/lambda_min ~ (4/pi**2)(N + 1)**2 = O(h**-2)` |
+| | | | | **Heat equation u_t = D u_xx** | |
+| 30988 | `0x5CD1` | `4f0e4702` | `Row` | `FTCS (explicit)` | `u_j**(n+1) = u_j**n + nu (u_(j+1)**n - 2 u_j**n + u_(j-1)**n); g = 1 - 4 nu sin**2(theta/2); stable iff nu <= 1/2 (2D: nu <= 1/4); truncation O(k + h**2)` |
+| 30989 | `0x5CD2` | `5ec99370` | `Row` | `FTCS truncation error` | `T = (k/2) u_tt - (D h**2/12) u_xxxx + ... ; at nu = 1/6 the leading error cancels (O(k**2 + h**4))` |
+| 30990 | `0x5CD3` | `e9509efb` | `Row` | `BTCS (implicit)` | `(1 + 2 nu) u_j**(n+1) - nu (u_(j+1)**(n+1) + u_(j-1)**(n+1)) = u_j**n; g = 1/(1 + 4 nu sin**2(theta/2)); unconditionally stable; O(k + h**2)` |
+| 30991 | `0x5CD4` | `19ecf5f5` | `Row` | `Crank-Nicolson (heat)` | `u_j**(n+1) - u_j**n = (nu/2)(delta**2 u**(n+1) + delta**2 u**n); g = (1 - 2 nu sin**2(theta/2))/(1 + 2 nu sin**2(theta/2)); unconditionally stable, O(k**2 + h**2); g < 0 for high modes when nu > 1/2 (non-monotone, oscillatory)` |
+| 30992 | `0x5CD5` | `598ddd5e` | `Row` | `theta-method (heat)` | `u**(n+1) - u**n = nu (theta delta**2 u**(n+1) + (1 - theta) delta**2 u**n): stable for all nu if theta >= 1/2; for theta < 1/2 stable iff nu <= 1/(2 (1 - 2 theta)) (theta = 0 FTCS, 1/2 Crank-Nicolson, 1 BTCS)` |
+| 30993 | `0x5CD6` | `92f2a760` | `Row` | `Richardson (leapfrog) for heat` | `u**(n+1) = u**(n-1) + 2 nu delta**2 u**n: unconditionally unstable` |
+| 30994 | `0x5CD7` | `252e4797` | `Row` | `DuFort-Frankel` | `(1 + 2 nu) u_j**(n+1) = (1 - 2 nu) u_j**(n-1) + 2 nu (u_(j+1)**n + u_(j-1)**n): unconditionally stable, explicit, but consistent only if k/h -> 0 (else solves a telegraph-type equation)` |
+| 30995 | `0x5CD8` | `b1208fa8` | `Row` | `ADI (Peaceman-Rachford)` | `two half steps (1 - (nu/2) delta_x**2) u* = (1 + (nu/2) delta_y**2) u**n, then the y-sweep; unconditionally stable, O(k**2 + h**2)` |
+| 30996 | `0x5CD9` | `833a4374` | `Row` | `Douglas-Gunn / D'yakonov` | `alternating direction splitting with tridiagonal solves; cost O(N) per step in 2D` |
+| 30997 | `0x5CDA` | `5c620ec0` | `Row` | `FTCS low-frequency amplification` | `g_FTCS = 1 - 4 nu sin**2(theta/2) = e**(-nu theta**2)(1 + O(theta**4)) matches the exact factor e**(-D k_w**2 k) = e**(-nu theta**2) at small theta` |
+| 30998 | `0x5CDB` | `191f5679` | `Row` | `Heat equation explicit time-step limits` | `1D k <= h**2/(2 D); 2D k <= h**2/(4 D); 3D k <= h**2/(6 D); n-D k <= h**2/(2 n D)` |
+| 30999 | `0x5CDC` | `5ac027fd` | `Row` | `Method of lines for heat` | `du/dt = (D/h**2) A u, A = tridiag(1,-2,1): eigenvalues -(4 D/h**2) sin**2(p pi h/2), stiff ratio ~ N**2` |
+| | | | | **Advection u_t + a u_x = 0** | |
+| 31000 | `0x5CDD` | `c4f50f4b` | `Row` | `Upwind (first order)` | `u_j**(n+1) = u_j**n - lambda (u_j**n - u_(j-1)**n) (a > 0); g = 1 - lambda (1 - e**(-i theta)); stable iff 0 <= lambda <= 1; modified equation u_t + a u_x = (a h/2)(1 - lambda) u_xx: numerical diffusion` |
+| 31001 | `0x5CDE` | `d709a0fa` | `Row` | `Upwind amplification magnitude` | `\|g\|**2 = 1 - 4 lambda (1 - lambda) sin**2(theta/2)` |
+| 31002 | `0x5CDF` | `a2091abe` | `Row` | `Upwind exactness` | `lambda = 1 gives the exact shift u_j**(n+1) = u_(j-1)**n` |
+| 31003 | `0x5CE0` | `bfe19b2f` | `Row` | `FTCS for advection` | `u_j**(n+1) = u_j**n - (lambda/2)(u_(j+1)**n - u_(j-1)**n); g = 1 - i lambda sin theta, \|g\| > 1: unconditionally unstable` |
+| 31004 | `0x5CE1` | `7cf21740` | `Row` | `Lax-Friedrichs` | `u_j**(n+1) = (u_(j+1)**n + u_(j-1)**n)/2 - (lambda/2)(u_(j+1)**n - u_(j-1)**n); g = cos theta - i lambda sin theta; stable iff \|lambda\| <= 1; modified equation diffusion (h**2/(2 k))(1 - lambda**2) u_xx` |
+| 31005 | `0x5CE2` | `b1568d38` | `Row` | `Lax-Wendroff` | `u_j**(n+1) = u_j**n - (lambda/2)(u_(j+1) - u_(j-1)) + (lambda**2/2)(u_(j+1) - 2 u_j + u_(j-1)); g = 1 - 2 lambda**2 sin**2(theta/2) - i lambda sin theta; stable iff \|lambda\| <= 1; second order` |
+| 31006 | `0x5CE3` | `08830b35` | `Row` | `Lax-Wendroff amplitude` | `\|g\|**2 = 1 - 4 lambda**2 (1 - lambda**2) sin**4(theta/2)` |
+| 31007 | `0x5CE4` | `fe40f8bf` | `Row` | `Lax-Wendroff phase error` | `leading dispersion: u_t + a u_x = -(a h**2/6)(1 - lambda**2) u_xxx: lagging phase (oscillations behind shocks)` |
+| 31008 | `0x5CE5` | `ff031f2d` | `Row` | `Leapfrog` | `u_j**(n+1) = u_j**(n-1) - lambda (u_(j+1)**n - u_(j-1)**n); g**2 + 2 i lambda sin(theta) g - 1 = 0, \|g\| = 1 for \|lambda\| <= 1 (non-dissipative); stable iff \|lambda\| <= 1` |
+| 31009 | `0x5CE6` | `2f6a40e2` | `Row` | `Leapfrog computational mode` | `g = -i lambda sin theta +- sqrt(1 - lambda**2 sin**2 theta): second root gives a spurious mode alternating in time` |
+| 31010 | `0x5CE7` | `13954d20` | `Row` | `Beam-Warming` | `second-order upwind-biased: u_j**(n+1) = u_j - (lambda/2)(3 u_j - 4 u_(j-1) + u_(j-2)) + (lambda**2/2)(u_j - 2 u_(j-1) + u_(j-2)); stable for 0 <= lambda <= 2` |
+| 31011 | `0x5CE8` | `3fda856f` | `Row` | `Fromm scheme` | `average of Lax-Wendroff and Beam-Warming, second order, stable 0 <= lambda <= 1` |
+| 31012 | `0x5CE9` | `957d6987` | `Row` | `Implicit upwind (a > 0)` | `(1 + lambda) u_j**(n+1) - lambda u_(j-1)**(n+1) = u_j**n: g = 1/(1 + lambda (1 - e**(-i theta))), unconditionally stable` |
+| 31013 | `0x5CEA` | `621af696` | `Row` | `Crank-Nicolson for advection` | `(1 + (lambda/4) delta_0) u**(n+1) = (1 - (lambda/4) delta_0) u**n with delta_0 u_j = u_(j+1) - u_(j-1): \|g\| = 1, unconditionally stable, dispersive` |
+| 31014 | `0x5CEB` | `a371a5c0` | `Row` | `MacCormack` | `predictor u* = u_j - lambda (u_(j+1) - u_j), corrector u_j**(n+1) = (1/2)(u_j + u* - lambda (u*_j - u*_(j-1))); equals Lax-Wendroff for linear flux, stable iff \|lambda\| <= 1` |
+| 31015 | `0x5CEC` | `0c8fbbf5` | `Row` | `Two-step Richtmyer` | `half step u_(j+1/2) = (u_j + u_(j+1))/2 - (lambda/2)(f_(j+1) - f_j)/a, full step centered; equals Lax-Wendroff for linear` |
+| 31016 | `0x5CED` | `c1063e8c` | `Row` | `Courant-Friedrichs-Lewy condition` | `numerical domain of dependence must contain the physical one: for explicit schemes \|a\| k/h <= 1 (necessary for convergence)` |
+| 31017 | `0x5CEE` | `f499fa51` | `Row` | `Von Neumann stability` | `substitute u_j**n = g**n e**(i j theta): stable (for constant coefficients, periodic) iff \|g(theta)\| <= 1 + O(k) for all theta` |
+| 31018 | `0x5CEF` | `06f2aee5` | `Row` | `Numerical dispersion relation (central)` | `semi-discrete: omega = (a/h) sin(k_w h); phase speed a sin(theta)/theta, group velocity a cos(theta) (can be negative for theta > pi/2)` |
+| 31019 | `0x5CF0` | `779da97e` | `Row` | `Numerical group velocity at 2 h waves` | `central difference: group velocity -a at theta = pi (sawtooth waves travel backward)` |
+| 31020 | `0x5CF1` | `e1b28962` | `Row` | `Modified equation analysis` | `upwind: u_t + a u_x = (a h/2)(1 - lambda) u_xx - (a h**2/6)(1 - 3 lambda + 2 lambda**2) u_xxx + ...` |
+| 31021 | `0x5CF2` | `08e26365` | `Row` | `Godunov theorem` | `no linear monotone (positivity-preserving) scheme for advection can be more than first-order accurate` |
+| 31022 | `0x5CF3` | `cc4c020a` | `Row` | `TVD condition for difference schemes` | `sum \|u_(j+1)**(n+1) - u_j**(n+1)\| <= sum \|u_(j+1)**n - u_j**n\|; Harten: scheme u_j - C_(j-1/2)(u_j - u_(j-1)) + D_(j+1/2)(u_(j+1) - u_j) is TVD if C, D >= 0 and C + D <= 1` |
+| 31023 | `0x5CF4` | `56935aec` | `Row` | `Flux limiter form` | `u_j**(n+1) = u_j - lambda (F_(j+1/2) - F_(j-1/2)); F = upwind + (1/2)(1 - lambda) phi(r) (u_(j+1) - u_j) a: Sweby TVD region phi <= min(2, 2 r)` |
+| 31024 | `0x5CF5` | `c2d143d0` | `Row` | `Limiter functions` | `minmod phi = max(0, min(1, r)); superbee max(0, min(2 r, 1), min(r, 2)); van Leer (r + \|r\|)/(1 + \|r\|); MC max(0, min(2 r, (1 + r)/2, 2)); Lax-Wendroff phi = 1; upwind phi = 0` |
+| 31025 | `0x5CF6` | `4f5448d8` | `Row` | `Godunov scheme` | `u_j**(n+1) = u_j**n - (k/h)(F(u_j, u_(j+1)) - F(u_(j-1), u_j)) with F the flux of the exact Riemann solution at the interface; first order, TVD` |
+| 31026 | `0x5CF7` | `6160ec0b` | `Row` | `Rusanov (local Lax-Friedrichs) flux` | `F = (f(u_L) + f(u_R))/2 - (s_max/2)(u_R - u_L), s_max = max(\|f'(u_L)\|, \|f'(u_R)\|)` |
+| 31027 | `0x5CF8` | `22c833b6` | `Row` | `Roe flux` | `F = (f(u_L) + f(u_R))/2 - (1/2) \|A_Roe\| (u_R - u_L), with A_Roe(u_R - u_L) = f(u_R) - f(u_L)` |
+| 31028 | `0x5CF9` | `e7eed300` | `Row` | `HLL flux` | `F = (s_R f_L - s_L f_R + s_L s_R (u_R - u_L))/(s_R - s_L) for s_L < 0 < s_R` |
+| 31029 | `0x5CFA` | `832cb324` | `Row` | `Engquist-Osher flux` | `F = f(0) + integral_0**(u_L) max(f', 0) ds + integral_0**(u_R) min(f', 0) ds` |
+| 31030 | `0x5CFB` | `771a931f` | `Row` | `Lax-Friedrichs flux` | `F = (f(u_L) + f(u_R))/2 - (h/(2 k))(u_R - u_L)` |
+| 31031 | `0x5CFC` | `e95d0595` | `Row` | `Entropy fix` | `Harten: replace \|lambda\| by (lambda**2/(2 delta) + delta/2) when \|lambda\| < delta (to avoid expansion shocks in Roe)` |
+| 31032 | `0x5CFD` | `57965beb` | `Row` | `WENO5 weights (optimal)` | `linear weights d_0 = 1/10, d_1 = 6/10, d_2 = 3/10 for the three stencils; fifth-order accuracy in smooth regions` |
+| 31033 | `0x5CFE` | `18d7eab1` | `Row` | `WENO smoothness indicators` | `beta_0 = (13/12)(f_(j-2) - 2 f_(j-1) + f_j)**2 + (1/4)(f_(j-2) - 4 f_(j-1) + 3 f_j)**2 (Jiang-Shu)` |
+| 31034 | `0x5CFF` | `1392e20b` | `Row` | `ENO reconstruction` | `choose the smoothest stencil by divided differences; order r reconstruction from r cells` |
+| 31035 | `0x5D00` | `40535a2c` | `Row` | `Strang splitting` | `e**(k (A + B)) = e**(k A/2) e**(k B) e**(k A/2) + O(k**3) local error (second order)` |
+| 31036 | `0x5D01` | `3381434c` | `Row` | `Lie-Trotter splitting` | `e**(k (A + B)) = e**(k A) e**(k B) + O(k**2) local error (first order)` |
+| | | | | **Wave equation u_tt = c**2 u_xx** | |
+| 31037 | `0x5D02` | `1ba0a867` | `Row` | `Standard explicit (leapfrog)` | `u_j**(n+1) = 2 u_j**n - u_j**(n-1) + lambda**2 (u_(j+1)**n - 2 u_j**n + u_(j-1)**n), lambda = c k/h; stable iff lambda <= 1; exact for lambda = 1 in 1D` |
+| 31038 | `0x5D03` | `ae77daa9` | `Row` | `Wave scheme dispersion relation` | `sin(omega k/2) = lambda sin(theta/2)` |
+| 31039 | `0x5D04` | `ea51daec` | `Row` | `Wave scheme CFL in n dimensions` | `k <= h/(c sqrt n) for the standard scheme on a cubic grid` |
+| 31040 | `0x5D05` | `3f897333` | `Row` | `Newmark scheme` | `beta = 1/4, gamma = 1/2 (average acceleration): unconditionally stable, second order, no numerical dissipation` |
+| 31041 | `0x5D06` | `760431d1` | `Row` | `Newmark stability conditions` | `gamma >= 1/2, beta >= (gamma + 1/2)**2/4 for unconditional stability` |
+| 31042 | `0x5D07` | `c6e46b80` | `Row` | `Yee scheme (FDTD)` | `staggered leapfrog for Maxwell: stable iff c k sqrt(1/h_x**2 + 1/h_y**2 + 1/h_z**2) <= 1` |
+| 31043 | `0x5D08` | `26b7dd27` | `Row` | `Yee scheme dispersion` | `sin**2(omega k/2)/(c k)**2 = sum over d of sin**2(k_d h_d/2)/h_d**2` |
+
+
+### Part P232 — Part 16: Finite elements, finite volumes, discontinuous Galerkin, spectral methods, multigrid, time stepping  (leaves 31044..31125)
+
+
+#### P232.C01 Discretization machinery (h mesh size, N unknowns, V_h finite-element space)  (leaves 31044..31125, 82 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Finite elements in 1D** | |
+| 31044 | `0x5D09` | `9b956353` | `Row` | `P1 hat function` | `phi_i(x) = (x - x_(i-1))/h on [x_(i-1), x_i], (x_(i+1) - x)/h on [x_i, x_(i+1)]; phi_i(x_j) = delta_ij` |
+| 31045 | `0x5D0A` | `2e56a74e` | `Row` | `P1 element stiffness matrix` | `integral phi_i' phi_j' dx over one element of length h: (1/h) [[1, -1],[-1, 1]]` |
+| 31046 | `0x5D0B` | `0e66c9df` | `Row` | `P1 element mass matrix` | `integral phi_i phi_j dx = (h/6) [[2, 1],[1, 2]]; lumped mass (h/2) I` |
+| 31047 | `0x5D0C` | `c58cdd85` | `Row` | `P1 global stiffness (uniform)` | `tridiag(-1, 2, -1)/h for -u'' = f with Dirichlet ends; load vector F_i = integral f phi_i ~ h f(x_i)` |
+| 31048 | `0x5D0D` | `b1941084` | `Row` | `P1 global mass (uniform)` | `(h/6) tridiag(1, 4, 1)` |
+| 31049 | `0x5D0E` | `de56c5de` | `Row` | `P1 FEM for -u'' = f` | `nodal values equal the exact solution (superconvergence at nodes in 1D)` |
+| 31050 | `0x5D0F` | `dd3b4fff` | `Row` | `P2 shape functions on [0,1]` | `N_1 = (1 - x)(1 - 2 x), N_2 = 4 x (1 - x), N_3 = x (2 x - 1) (nodes 0, 1/2, 1)` |
+| 31051 | `0x5D10` | `cd22a58a` | `Row` | `P2 element stiffness matrix (length h)` | `(1/(3 h)) [[7, -8, 1],[-8, 16, -8],[1, -8, 7]]` |
+| 31052 | `0x5D11` | `54d0c80b` | `Row` | `P2 element mass matrix (length h)` | `(h/30) [[4, 2, -1],[2, 16, 2],[-1, 2, 4]]` |
+| 31053 | `0x5D12` | `78c948af` | `Row` | `Hermite cubic shape functions` | `H_1 = 1 - 3 s**2 + 2 s**3, H_2 = h (s - 2 s**2 + s**3), H_3 = 3 s**2 - 2 s**3, H_4 = h (-s**2 + s**3), s = x/h (beam elements, C**1)` |
+| 31054 | `0x5D13` | `dce06f82` | `Row` | `Beam element stiffness (Euler-Bernoulli)` | `(E I/h**3) [[12, 6h, -12, 6h],[6h, 4h**2, -6h, 2h**2],[-12, -6h, 12, -6h],[6h, 2h**2, -6h, 4h**2]]` |
+| | | | | **Finite elements in 2D** | |
+| 31055 | `0x5D14` | `3066b5f4` | `Row` | `P1 triangle shape functions` | `N_i = (a_i + b_i x + c_i y)/(2 A), b_i = y_j - y_k, c_i = x_k - x_j (i,j,k cyclic), A the triangle area; N_i are barycentric coordinates` |
+| 31056 | `0x5D15` | `a32fcd5b` | `Row` | `P1 triangle stiffness` | `K_ij = (b_i b_j + c_i c_j)/(4 A) for the Laplacian` |
+| 31057 | `0x5D16` | `6114e712` | `Row` | `P1 triangle mass` | `M = (A/12) [[2,1,1],[1,2,1],[1,1,2]]` |
+| 31058 | `0x5D17` | `2c55e599` | `Row` | `Integral of barycentric monomials` | `integral_T L_1**a L_2**b L_3**c dA = 2 A a! b! c!/(a + b + c + 2)!` |
+| 31059 | `0x5D18` | `61fff317` | `Row` | `Q1 bilinear shape functions on [-1,1]**2` | `N_i = (1 + xi_i xi)(1 + eta_i eta)/4` |
+| 31060 | `0x5D19` | `f7272f96` | `Row` | `Q1 reference stiffness (unit square, Laplacian)` | `(1/6) [[4,-1,-2,-1],[-1,4,-1,-2],[-2,-1,4,-1],[-1,-2,-1,4]] (independent of h)` |
+| 31061 | `0x5D1A` | `4c754d58` | `Row` | `Q1 reference mass (unit square)` | `(h**2/36) [[4,2,1,2],[2,4,2,1],[1,2,4,2],[2,1,2,4]]` |
+| 31062 | `0x5D1B` | `ba7965fa` | `Row` | `Isoparametric mapping` | `x = sum N_i(xi, eta) x_i; Jacobian J = d(x,y)/d(xi,eta); stiffness integrand grad N^T J**(-T) J**(-1) grad N det J` |
+| 31063 | `0x5D1C` | `1a1246e5` | `Row` | `Gauss quadrature (2-point, [-1,1])` | `nodes +-1/sqrt 3, weights 1, exact for degree 3; n-point exact for degree 2 n - 1` |
+| 31064 | `0x5D1D` | `f95b68d7` | `Row` | `Gauss quadrature (3-point)` | `nodes 0, +-sqrt(3/5), weights 8/9, 5/9, 5/9; exact for degree 5` |
+| 31065 | `0x5D1E` | `b1aa8558` | `Row` | `Triangle quadrature (3 midpoints)` | `integral_T f ~ (A/3)(f(m_1) + f(m_2) + f(m_3)), exact for degree 2` |
+| 31066 | `0x5D1F` | `73db14e8` | `Row` | `Stiffness matrix of P1 on uniform right-triangle mesh` | `the Laplacian stencil equals the 5-point finite-difference stencil (1/h**2)[-1; -1 4 -1; -1]` |
+| 31067 | `0x5D20` | `57e988af` | `Row` | `Galerkin orthogonality` | `a(u - u_h, v_h) = 0 for all v_h in V_h` |
+| 31068 | `0x5D21` | `43736964` | `Row` | `Cea lemma constant` | `\|u - u_h\|_V <= (M/alpha) inf over V_h \|u - v_h\|_V (symmetric case: sqrt(M/alpha))` |
+| 31069 | `0x5D22` | `45475953` | `Row` | `A priori H**1 error (P_k)` | `\|u - u_h\|_(H**1) <= C h**k \|u\|_(H**(k+1))` |
+| 31070 | `0x5D23` | `98463a2b` | `Row` | `Aubin-Nitsche duality` | `\|u - u_h\|_(L**2) <= C h**(k+1) \|u\|_(H**(k+1)) (needs H**2 regularity of the dual problem)` |
+| 31071 | `0x5D24` | `ac6b6649` | `Row` | `Interpolation error` | `\|u - I_h u\|_(L**2) <= C h**2 \|u''\|_(L**2) and \|u' - (I_h u)'\|_(L**2) <= C h \|u''\|_(L**2) for P1 in 1D` |
+| 31072 | `0x5D25` | `36eb4bbd` | `Row` | `Stiffness matrix condition number` | `kappa(K) = O(h**(-2)) for quasi-uniform meshes; mass matrix condition number O(1)` |
+| 31073 | `0x5D26` | `aea71cad` | `Row` | `Residual a posteriori estimator` | `eta_T**2 = h_T**2 \|f + Delta u_h\|_T**2 + (1/2) sum_(edges) h_E \|[du_h/dn]\|_E**2 (Babuska-Rheinboldt)` |
+| 31074 | `0x5D27` | `20adab99` | `Row` | `Inf-sup (LBB) condition` | `beta = inf over q sup over v of b(v,q)/(\|v\| \|q\|) > 0 needed for mixed methods (Stokes: Taylor-Hood P2-P1 satisfies it, P1-P1 does not)` |
+| 31075 | `0x5D28` | `84b7c2a8` | `Row` | `Mixed Poisson (Raviart-Thomas)` | `RT_0 on triangles: v = a + b x, 3 dofs (edge fluxes), div v constant; stable with piecewise constants` |
+| 31076 | `0x5D29` | `76544c9d` | `Row` | `Nedelec edge elements` | `lowest order on triangles: v = a + b (-y, x), 3 dofs (edge tangential moments), tangentially continuous, for curl-curl problems` |
+| | | | | **Finite volume** | |
+| 31077 | `0x5D2A` | `62612819` | `Row` | `Finite volume update` | `u_i**(n+1) = u_i**n - (k/\|V_i\|) sum over faces F_(ij) \|S_ij\| (conservative flux telescoping)` |
+| 31078 | `0x5D2B` | `19abec62` | `Row` | `Finite volume Poisson (2D)` | `on uniform cells equals the 5-point scheme; flux harmonic mean k_(i+1/2) = 2 k_i k_(i+1)/(k_i + k_(i+1)) for discontinuous coefficient` |
+| 31079 | `0x5D2C` | `74648260` | `Row` | `Two-point flux approximation` | `F_ij = k_ij (u_i - u_j)/d_ij: consistent on K-orthogonal meshes` |
+| 31080 | `0x5D2D` | `a02af747` | `Row` | `Conservative form property` | `sum_i \|V_i\| u_i is conserved exactly (up to boundary fluxes)` |
+| 31081 | `0x5D2E` | `2845b888` | `Row` | `Lax-Wendroff theorem` | `a convergent conservative consistent scheme converges to a weak solution; a convergent scheme in nonconservative form may give wrong shock speeds` |
+| | | | | **Discontinuous Galerkin** | |
+| 31082 | `0x5D2F` | `dc7898b6` | `Row` | `DG upwind flux for advection` | `numerical flux u*_(j+1/2) = u_j^- (a > 0): semi-discrete L**2 stable, d/dt sum \|u\|**2 <= 0` |
+| 31083 | `0x5D30` | `48dff9dc` | `Row` | `DG P0` | `piecewise constant DG with upwind flux equals first-order upwind finite volume` |
+| 31084 | `0x5D31` | `58d9a70e` | `Row` | `DG Legendre basis` | `on cell [-1,1]: u = sum_l c_l P_l(x), mass matrix diag(2/(2 l + 1)); P_k DG convergence O(h**(k+1)) in L**2` |
+| 31085 | `0x5D32` | `fb828f1b` | `Row` | `DG CFL restriction` | `explicit RK time stepping of P_k DG for advection: empirical stable step k <= h/(a (2 k + 1))` |
+| 31086 | `0x5D33` | `44f34e59` | `Row` | `DG SIPG` | `symmetric interior penalty: a_h(u,v) = integral grad u.grad v - sum_E integral {grad u.n}[v] + {grad v.n}[u] + sigma/h_E integral [u][v]; coercive for sigma large enough` |
+| 31087 | `0x5D34` | `32591510` | `Row` | `LDG flux (heat)` | `alternating fluxes u_hat = u^+, q_hat = q^-: stable for diffusion with auxiliary variable q = u_x` |
+| 31088 | `0x5D35` | `661a2cf6` | `Row` | `Lax-Friedrichs DG flux` | `f_hat = (f(u^-) + f(u^+))/2 - (alpha/2)(u^+ - u^-), alpha = max \|f'\|` |
+| 31089 | `0x5D36` | `e81266ba` | `Row` | `Total variation bounded limiters` | `Cockburn-Shu minmod limiter keeps DG solutions non-oscillatory near shocks` |
+| | | | | **Spectral and pseudospectral methods** | |
+| 31090 | `0x5D37` | `d5c62b7c` | `Row` | `Fourier differentiation` | `u_x ~ F**(-1)[i k F[u]], spectral accuracy for smooth periodic u; N points: error O(e**(-c N)) for analytic u` |
+| 31091 | `0x5D38` | `1bf034c5` | `Row` | `Fourier differentiation matrix` | `D_(jk) = (1/2)(-1)**(j-k) cot((j - k) h/2) for j != k, 0 diagonal (N even uses cosecant form)` |
+| 31092 | `0x5D39` | `85302aa0` | `Row` | `Chebyshev differentiation matrix` | `D_00 = (2 N**2 + 1)/6, D_NN = -(2 N**2 + 1)/6, D_jj = -x_j/(2 (1 - x_j**2)), D_ij = (c_i/c_j)(-1)**(i+j)/(x_i - x_j), c_0 = c_N = 2, else 1` |
+| 31093 | `0x5D3A` | `6b6ae2a7` | `Row` | `Chebyshev matrix spectral radius` | `the spectral radius of the second-derivative matrix grows like N**4, so explicit time steps must scale as N**(-4)` |
+| 31094 | `0x5D3B` | `6e0b2dc1` | `Row` | `Aliasing` | `products of modes k_1 + k_2 > N/2 fold back; 2/3 dealiasing rule for quadratic nonlinearities` |
+| 31095 | `0x5D3C` | `79e4341a` | `Row` | `Spectral convergence` | `analytic data: error ~ rho**(-N) (Bernstein ellipse parameter rho); H**s data: O(N**(-s))` |
+| 31096 | `0x5D3D` | `8543e403` | `Row` | `Gibbs phenomenon` | `discontinuous data give O(1) overshoot near jump (9 percent) and O(1/N) pointwise error away` |
+| 31097 | `0x5D3E` | `ecc686c4` | `Row` | `Fourier spectral method for KdV/NLS` | `split-step: linear part exactly in Fourier space e**(-i k**2 k_dt/2), nonlinear part exactly in physical space (NLS: multiply by e**(i \|psi\|**2 dt))` |
+| 31098 | `0x5D3F` | `597e601a` | `Row` | `Split-step Fourier error` | `second-order Strang split-step: local error O(dt**3)` |
+| 31099 | `0x5D40` | `57a876f4` | `Row` | `ETD/integrating factor` | `u_t = L u + N(u): u(t + dt) = e**(L dt) u + integral e**(L (dt - s)) N ds; ETDRK4 (Cox-Matthews) fourth order` |
+| | | | | **Multigrid and fast solvers** | |
+| 31100 | `0x5D41` | `7c31fd8a` | `Row` | `Multigrid V-cycle cost` | `O(N) work per cycle, convergence factor independent of h (about 0.1 for Poisson with red-black Gauss-Seidel, 2 smoothing steps)` |
+| 31101 | `0x5D42` | `e15947e6` | `Row` | `Multigrid operation count` | `2D with coarsening factor 4: total work per V-cycle = N (1 + 1/4 + 1/16 + ...) = 4 N/3 times the fine-grid sweep cost` |
+| 31102 | `0x5D43` | `256d9428` | `Row` | `W-cycle cost` | `work ratio 1/(1 - 2/4) = 2 in 2D (3D: 1/(1 - 2/8) = 4/3)` |
+| 31103 | `0x5D44` | `01a88f35` | `Row` | `Full multigrid` | `O(N) total work to reach discretization error (nested iteration)` |
+| 31104 | `0x5D45` | `fbee0974` | `Row` | `Weighted Jacobi smoothing` | `omega = 2/3 gives smoothing factor 1/3 for the 1D Poisson stencil; omega = 4/5 gives smoothing factor 3/5 for the 2D 5-point Laplacian` |
+| 31105 | `0x5D46` | `8e460bda` | `Row` | `Gauss-Seidel smoothing factor` | `2D 5-point Laplacian: lexicographic ordering 1/2 per sweep, red-black ordering 1/4 per sweep (local Fourier analysis)` |
+| 31106 | `0x5D47` | `24a37258` | `Row` | `Jacobi iteration spectral radius` | `rho_J = cos(pi h) ~ 1 - pi**2 h**2/2 for the 5-point Poisson matrix on the unit square (h = 1/(n+1)): O(n**2 ln(1/eps)) sweeps` |
+| 31107 | `0x5D48` | `1d1a4ebf` | `Row` | `Gauss-Seidel spectral radius` | `rho_GS = rho_J**2 = cos**2(pi h) (consistently ordered matrices)` |
+| 31108 | `0x5D49` | `f24a01d2` | `Row` | `SOR optimal parameter` | `omega_opt = 2/(1 + sqrt(1 - rho_J**2)) = 2/(1 + sin(pi h)); rho = omega_opt - 1 ~ 1 - 2 pi h` |
+| 31109 | `0x5D4A` | `21b8c53b` | `Row` | `Conjugate gradient iteration count` | `k ~ (sqrt(kappa)/2) ln(2/eps); for Poisson sqrt(kappa) ~ 2/(pi h): O(N**(1/2)) iterations in 2D` |
+| 31110 | `0x5D4B` | `f1eeeb1c` | `Row` | `CG convergence bound` | `\|e_k\|_A <= 2 ((sqrt kappa - 1)/(sqrt kappa + 1))**k \|e_0\|_A` |
+| 31111 | `0x5D4C` | `0891ff20` | `Row` | `Fast Poisson solver (FFT/DST)` | `2D N**2 unknowns: O(N**2 log N) via sine transform in one direction and tridiagonal solves` |
+| 31112 | `0x5D4D` | `131b588f` | `Row` | `Cyclic reduction` | `2D Poisson in O(N**2 log N) operations; FACR hybrid in O(N**2 log log N)` |
+| 31113 | `0x5D4E` | `279e5dc4` | `Row` | `Direct solver complexity (2D, nested dissection)` | `O(N log N) work, O(N log N) memory for N unknowns; 3D O(N**2) work` |
+| 31114 | `0x5D4F` | `0adbe1ce` | `Row` | `Banded Cholesky cost` | `2D n x n grid: bandwidth n, work O(n**4) = O(N**2), memory O(N**1.5)` |
+| | | | | **Time stepping** | |
+| 31115 | `0x5D50` | `2c9679db` | `Row` | `Forward Euler` | `y_(n+1) = y_n + k f; stability region \|1 + z\| <= 1 (disk center -1 radius 1); real axis [-2, 0]` |
+| 31116 | `0x5D51` | `6455556d` | `Row` | `Backward Euler` | `y_(n+1) = y_n + k f_(n+1); R(z) = 1/(1 - z); A-stable and L-stable` |
+| 31117 | `0x5D52` | `876860a0` | `Row` | `Trapezoidal rule` | `R(z) = (1 + z/2)/(1 - z/2); A-stable, not L-stable (R(inf) = -1)` |
+| 31118 | `0x5D53` | `0cf1f6fa` | `Row` | `RK2 (Heun) stability` | `R(z) = 1 + z + z**2/2; real interval [-2, 0]` |
+| 31119 | `0x5D54` | `ccedf7bb` | `Row` | `Classical RK4` | `R(z) = 1 + z + z**2/2 + z**3/6 + z**4/24; real interval [-2.785, 0]; imaginary axis up to 2 sqrt 2 = 2.828` |
+| 31120 | `0x5D55` | `5c8a9ada` | `Row` | `RK3 (SSP, Shu-Osher)` | `u1 = u + k L(u), u2 = (3/4) u + (1/4)(u1 + k L(u1)), u_new = (1/3) u + (2/3)(u2 + k L(u2)): strong stability preserving with CFL coefficient 1` |
+| 31121 | `0x5D56` | `8656a93d` | `Row` | `Forward Euler on heat semi-discretization` | `stable iff k D 4/h**2 <= 2 i.e. nu <= 1/2` |
+| 31122 | `0x5D57` | `26dd93f2` | `Row` | `Forward Euler on central advection` | `imaginary spectrum: unstable; RK3 and RK4 contain a segment of the imaginary axis (RK4 up to 2.83, RK3 up to sqrt 3)` |
+| 31123 | `0x5D58` | `98575787` | `Row` | `BDF2` | `(3/2) y_(n+1) - 2 y_n + (1/2) y_(n-1) = k f_(n+1); A-stable, second order` |
+| 31124 | `0x5D59` | `ef82ae7b` | `Row` | `Stiffness ratio for diffusion` | `semi-discrete 1D heat equation with n interior points: lambda_max/lambda_min = sin**2(n pi h/2)/sin**2(pi h/2) ~ 4 (n+1)**2/pi**2 = O(h**(-2))` |
+| 31125 | `0x5D5A` | `5befc8df` | `Row` | `IMEX Euler` | `y_(n+1) = y_n + k (f_E(y_n) + f_I(y_(n+1))): explicit advection, implicit diffusion` |
+
+
+### Part P233 — Part 17: Functional-analytic theory, Sobolev spaces, regularity, semigroups, calculus of variations  (leaves 31126..31192)
+
+
+#### P233.C01 Statements with conditions (Omega bounded open set in R**n with Lipschitz boundary unless stated; W**(k,p) Sobolev space)  (leaves 31126..31192, 67 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Sobolev spaces and inequalities** | |
+| 31126 | `0x5D5B` | `172435ef` | `Row` | `Sobolev embedding (Gagliardo-Nirenberg-Sobolev)` | `1 <= p < n: \|u\|_(L**(p*)(R**n)) <= C \|grad u\|_(L**p), p* = n p/(n - p)` |
+| 31127 | `0x5D5C` | `1eb54200` | `Row` | `Sobolev embedding W**(1,p) for p > n` | `W**(1,p)(Omega) embeds in C**(0, 1 - n/p)(closure) (Morrey)` |
+| 31128 | `0x5D5D` | `42f023ac` | `Row` | `Sobolev embedding general` | `W**(k,p) embeds in L**q for 1/q = 1/p - k/n (kp < n); in C**(m,alpha) if k - n/p = m + alpha` |
+| 31129 | `0x5D5E` | `a7457bdd` | `Row` | `Sharp Sobolev constant (p = 2, n >= 3)` | `\|u\|_(L**(2*)) <= S_n**(-1/2) \|grad u\|_2 with S_n = (n (n - 2)/4) \|S**n\|**(2/n) = pi n (n - 2) (Gamma(n/2)/Gamma(n))**(2/n); extremals (1 + \|x\|**2)**(-(n-2)/2) (Aubin, Talenti)` |
+| 31130 | `0x5D5F` | `32355b65` | `Row` | `Poincare inequality` | `u in W_0**(1,p)(Omega): \|u\|_(L**p) <= C_P \|grad u\|_(L**p); for p = 2 the best constant is C_P = lambda_1**(-1/2) (first Dirichlet eigenvalue)` |
+| 31131 | `0x5D60` | `6eefe226` | `Row` | `Poincare inequality on an interval` | `\|u\|_(L**2(0,L)) <= (L/pi) \|u'\|_(L**2) for u(0) = u(L) = 0 (best constant L/pi); Wirtinger for periodic mean-zero: \|u\|_2 <= (L/(2 pi)) \|u'\|_2` |
+| 31132 | `0x5D61` | `28db236a` | `Row` | `Poincare-Wirtinger` | `\|u - u_Omega\|_(L**p) <= C \|grad u\|_(L**p) for connected Omega; p = 2 constant mu_1**(-1/2) (first nonzero Neumann eigenvalue); convex domain: C <= diam/pi` |
+| 31133 | `0x5D62` | `dccc2903` | `Row` | `Friedrichs inequality` | `if Omega lies between two parallel hyperplanes at distance d then \|u\|_(L**2) <= (d/pi) \|grad u\|_(L**2) for u in H_0**1(Omega)` |
+| 31134 | `0x5D63` | `e241e1a8` | `Row` | `Hardy inequality` | `integral \|u\|**2/\|x\|**2 dx <= (4/(n - 2)**2) integral \|grad u\|**2 dx, n >= 3, sharp constant (n-2)**2/4 not attained` |
+| 31135 | `0x5D64` | `59fbaa2a` | `Row` | `Hardy 1D` | `integral_0**inf (u/x)**p dx <= (p/(p - 1))**p integral_0**inf (u')**p dx, p > 1, u(0) = 0` |
+| 31136 | `0x5D65` | `9494accc` | `Row` | `Gagliardo-Nirenberg interpolation` | `\|D**j u\|_(L**p) <= C \|D**m u\|_(L**r)**a \|u\|_(L**q)**(1 - a), 1/p = j/n + a (1/r - m/n) + (1 - a)/q` |
+| 31137 | `0x5D66` | `395387da` | `Row` | `Agmon inequality` | `n = 1: \|u\|_infty**2 <= \|u\|_(L**2) \|u'\|_(L**2) for u in H**1(R)` |
+| 31138 | `0x5D67` | `2299908e` | `Row` | `Ladyzhenskaya (2D)` | `\|u\|_4**4 <= 2 \|u\|_2**2 \|grad u\|_2**2 on R**2 (H**1 functions)` |
+| 31139 | `0x5D68` | `b830afaa` | `Row` | `Trace theorem` | `u in W**(1,p)(Omega) has trace Tu in L**p(boundary) with \|Tu\|_(L**p(boundary)) <= C \|u\|_(W**(1,p)); trace space is W**(1 - 1/p, p)(boundary); W_0**(1,p) = kernel of T` |
+| 31140 | `0x5D69` | `c3b1f958` | `Row` | `Rellich-Kondrachov` | `W**(1,p)(Omega) embeds compactly in L**q for 1 <= q < p*; H**1 embeds compactly in L**2 (bounded domains)` |
+| 31141 | `0x5D6A` | `f6c0ee25` | `Row` | `Moser-Trudinger inequality` | `n = 2, u in H_0**1(Omega): integral e**(4 pi u**2/\|\|grad u\|\|_2**2) <= C \|Omega\| (sharp exponent 4 pi)` |
+| 31142 | `0x5D6B` | `fdb54883` | `Row` | `Riesz representation` | `every bounded linear functional on a Hilbert space is f(v) = (u_f, v), \|u_f\| = \|f\|` |
+| 31143 | `0x5D6C` | `2e8e734d` | `Row` | `Fredholm alternative` | `for compact K: (I - K) u = f solvable iff f is orthogonal to ker(I - K*); ker finite-dimensional` |
+| 31144 | `0x5D6D` | `442e1988` | `Row` | `Spectral theorem for compact self-adjoint operators` | `eigenvalues real, finite multiplicity, accumulate only at 0, eigenvectors form an orthonormal basis (Dirichlet Laplacian: eigenvalues 0 < lambda_1 <= lambda_2 <= ... -> infinity)` |
+| 31145 | `0x5D6E` | `c7d046d1` | `Row` | `Courant-Fischer min-max` | `lambda_k = min over k-dim subspaces V of max over u in V of integral \|grad u\|**2/integral u**2` |
+| 31146 | `0x5D6F` | `4e42f299` | `Row` | `Weyl eigenvalue monotonicity` | `adding Dirichlet constraints raises eigenvalues; Neumann eigenvalue mu_k <= Dirichlet eigenvalue lambda_k` |
+| 31147 | `0x5D70` | `8af62526` | `Row` | `Elliptic regularity (H**2)` | `-Delta u = f in L**2 on a convex or C**(1,1) domain with u in H_0**1: \|u\|_(H**2) <= C \|f\|_(L**2) (Grisvard, Gilbarg-Trudinger)` |
+| 31148 | `0x5D71` | `5111723f` | `Row` | `Elliptic regularity (interior, H**(k+2))` | `f in H**k_loc implies u in H**(k+2)_loc for -Delta u = f; C**infinity f gives C**infinity u` |
+| 31149 | `0x5D72` | `c660dff4` | `Row` | `Schauder estimate` | `u in C**(2,alpha): \|u\|_(C**(2,alpha)) <= C (\|Lu\|_(C**(0,alpha)) + \|u\|_(C**0)) for uniformly elliptic L with C**(0,alpha) coefficients` |
+| 31150 | `0x5D73` | `3f14ff0b` | `Row` | `L**p regularity (Agmon-Douglis-Nirenberg)` | `\|u\|_(W**(2,p)) <= C (\|Lu\|_(L**p) + \|u\|_(L**p)) for 1 < p < infinity` |
+| 31151 | `0x5D74` | `085f4153` | `Row` | `De Giorgi-Nash-Moser` | `weak solutions of div(A grad u) = 0 with bounded measurable uniformly elliptic A are Holder continuous: \|u\|_(C**alpha) <= C \|u\|_(L**2) with alpha = alpha(n, lambda/Lambda)` |
+| 31152 | `0x5D75` | `af00062d` | `Row` | `Weak Harnack / Harnack (Moser)` | `positive weak solutions: sup over B_(r) u <= C inf over B_(r) u in B_(2r) (constant depends on n and ellipticity ratio)` |
+| 31153 | `0x5D76` | `5647b40f` | `Row` | `Krylov-Safonov` | `Harnack inequality and Holder regularity for nondivergence form L u = a_ij u_ij with measurable coefficients` |
+| 31154 | `0x5D77` | `4d19a5e8` | `Row` | `Evans-Krylov` | `concave fully nonlinear uniformly elliptic F(D**2 u) = 0 has C**(2,alpha) solutions` |
+| 31155 | `0x5D78` | `8954ae9a` | `Row` | `Aleksandrov-Bakelman-Pucci estimate` | `sup u <= sup_(boundary) u + C diam(Omega) \|f/D*\|_(L**n) for L u >= f` |
+| 31156 | `0x5D79` | `76137705` | `Row` | `Gradient estimate (harmonic)` | `\|grad u(x)\| <= (n/d(x)) sup \|u\| for harmonic u in Omega, d distance to boundary` |
+| 31157 | `0x5D7A` | `1649f618` | `Row` | `Calderon-Zygmund` | `\|D**2 u\|_(L**p(R**n)) <= C_(n,p) \|Delta u\|_(L**p), 1 < p < infinity, C_(n,p) ~ p for large p` |
+| 31158 | `0x5D7B` | `2bc6bd27` | `Row` | `Hodge decomposition` | `L**2 vector fields = grad H**1 + curl H(curl) + harmonic fields; on R**3 simply connected: v = grad phi + curl A` |
+| 31159 | `0x5D7C` | `f176f5dc` | `Row` | `Korn inequality` | `\|grad u\|_(L**2)**2 <= C (\|eps(u)\|_(L**2)**2 + \|u\|_(L**2)**2) for u in H**1 (eps symmetric gradient)` |
+| 31160 | `0x5D7D` | `c5875331` | `Row` | `Rellich identity / Pohozaev` | `-Delta u = f(u) in star-shaped Omega, u = 0 on boundary: (n - 2)/2 integral \|grad u\|**2 - n integral F(u) = -(1/2) integral_(boundary) (x.nu) (du/dn)**2 dS: no nontrivial solution for the critical exponent` |
+| 31161 | `0x5D7E` | `78638433` | `Row` | `Brezis-Nirenberg` | `-Delta u = u**((n+2)/(n-2)) + lambda u in Omega, n >= 4: positive solution iff 0 < lambda < lambda_1; n = 3: iff lambda in (lambda_1/4, lambda_1) for a ball` |
+| 31162 | `0x5D7F` | `378272e5` | `Row` | `Mountain pass theorem` | `functional with PS condition, J(0) = 0, J >= a > 0 on a sphere, J(e) < 0 outside: critical value c = inf over paths max J >= a` |
+| 31163 | `0x5D80` | `38318675` | `Row` | `Direct method` | `coercive weakly lower semicontinuous functional on a reflexive space attains its minimum` |
+| 31164 | `0x5D81` | `0b7e45be` | `Row` | `Euler-Lagrange equation` | `minimizers of J[u] = integral L(x, u, grad u) dx satisfy -div(L_p) + L_u = 0` |
+| 31165 | `0x5D82` | `a393a074` | `Row` | `Dirichlet energy Euler-Lagrange` | `J = integral (1/2) \|grad u\|**2 - f u: -Delta u = f` |
+| 31166 | `0x5D83` | `63657386` | `Row` | `Second variation` | `delta**2 J[phi] = integral (L_pp grad phi grad phi + 2 L_pu phi grad phi + L_uu phi**2) >= 0 at minimizers (Legendre-Hadamard: L_pp >= 0)` |
+| 31167 | `0x5D84` | `7fbccf63` | `Row` | `Obstacle problem` | `u >= psi, -Delta u >= f, (-Delta u - f)(u - psi) = 0: variational inequality; solution is C**(1,1)` |
+| 31168 | `0x5D85` | `ad35efad` | `Row` | `Free boundary regularity (Caffarelli)` | `free boundary of the obstacle problem is C**(1,alpha) at regular points` |
+| 31169 | `0x5D86` | `4b213f09` | `Row` | `Gamma-convergence of Modica-Mortola` | `F_eps(u) = integral eps \|grad u\|**2/2 + W(u)/eps Gamma-converges to sigma Per({u = 1}) with sigma = integral_(-1)**1 sqrt(2 W) dt (= 2 sqrt 2/3 for W = (1 - u**2)**2/4)` |
+| 31170 | `0x5D87` | `c9fe9bc3` | `Row` | `Isoperimetric inequality` | `n = 2: L**2 >= 4 pi A; R**n: Per(E) >= n omega_n**(1/n) \|E\|**((n-1)/n) with equality for balls` |
+| 31171 | `0x5D88` | `f5e97d16` | `Row` | `Faber-Krahn / Rayleigh` | `among domains of fixed volume the ball minimizes lambda_1 (Dirichlet); the disk among planar domains of fixed area` |
+| 31172 | `0x5D89` | `54dd8ed0` | `Row` | `Saint-Venant inequality` | `torsional rigidity P(Omega) = integral u, -Delta u = 1, u = 0 on boundary, satisfies P <= A**2/(8 pi) for planar area A, equality for the disk (P = pi R**4/8)` |
+| 31173 | `0x5D8A` | `c9f26d32` | `Row` | `Polya-Szego inequality` | `Schwarz symmetric decreasing rearrangement u* satisfies \|grad u*\|_(L**p) <= \|grad u\|_(L**p); capacity decreases under symmetrization` |
+| 31174 | `0x5D8B` | `b06a2c37` | `Row` | `Talenti comparison` | `solution of -Delta u = f has u* <= v where v solves the symmetrized problem on the ball with f*` |
+| | | | | **Semigroups and evolution equations** | |
+| 31175 | `0x5D8C` | `ef68d50d` | `Row` | `Hille-Yosida theorem` | `A generates a contraction C_0-semigroup iff A is closed densely defined and (0, infinity) lies in the resolvent set with \|(lambda - A)**(-1)\| <= 1/lambda` |
+| 31176 | `0x5D8D` | `36657606` | `Row` | `Lumer-Phillips` | `A dissipative with range(lambda - A) = X for some lambda > 0 generates a contraction semigroup` |
+| 31177 | `0x5D8E` | `776e1f86` | `Row` | `Stone theorem` | `iH self-adjoint generates a unitary group e**(i t H) (Schrodinger evolution)` |
+| 31178 | `0x5D8F` | `90b6a194` | `Row` | `Heat semigroup` | `e**(t Delta) is an analytic contraction semigroup on L**p, 1 <= p <= infinity, with \|e**(t Delta) f\|_infty <= (4 pi t)**(-n/(2 p)) \|f\|_p` |
+| 31179 | `0x5D90` | `1e2f4577` | `Row` | `Analytic semigroup` | `A sectorial: \|e**(tA)\| <= M, \|A e**(tA)\| <= C/t for t > 0` |
+| 31180 | `0x5D91` | `07b57c6e` | `Row` | `Duhamel formula for semilinear equations` | `u_t = A u + N(u): u(t) = e**(tA) u_0 + integral_0**t e**((t - s)A) N(u(s)) ds (mild solution)` |
+| 31181 | `0x5D92` | `c8cc736f` | `Row` | `Local well-posedness (semilinear)` | `N locally Lipschitz on X: unique mild solution on [0, T_max); either T_max = infinity or \|u(t)\| -> infinity` |
+| 31182 | `0x5D93` | `99bc91e2` | `Row` | `Gronwall inequality` | `u' <= a u + b gives u(t) <= e**(a t) u(0) + integral e**(a (t - s)) b ds` |
+| 31183 | `0x5D94` | `90588ba5` | `Row` | `Energy method for heat` | `d/dt \|u\|_2**2/2 = -\|grad u\|_2**2 so \|u(t)\|_2 <= e**(-lambda_1 t) \|u_0\|_2 on Omega with Dirichlet data` |
+| 31184 | `0x5D95` | `c156891c` | `Row` | `Parabolic regularization` | `e**(tA) f in D(A**k) for t > 0; heat flow maps L**2 into H**k with \|u(t)\|_(H**k) <= C (k) t**(-k/2) \|f\|_2` |
+| 31185 | `0x5D96` | `4788eac3` | `Row` | `Trotter-Kato / Lie-Trotter` | `e**(t (A + B)) = lim (e**(t A/n) e**(t B/n))**n strongly` |
+| 31186 | `0x5D97` | `01fd615d` | `Row` | `Strichartz admissible pairs` | `2/q + n/r = n/2, 2 <= q <= infinity, (q, r, n) != (2, infinity, 2) (Keel-Tao endpoint q = 2 for n >= 3)` |
+| 31187 | `0x5D98` | `60e27b8d` | `Row` | `Kato-Ponce commutator` | `\|J**s (f g) - f J**s g\|_(L**2) <= C (\|grad f\|_infty \|g\|_(H**(s-1)) + \|f\|_(H**s) \|g\|_infty)` |
+| 31188 | `0x5D99` | `8d2ce6d4` | `Row` | `Energy estimate for symmetric hyperbolic systems` | `d/dt \|u\|_(H**s)**2 <= C \|grad u\|_infty \|u\|_(H**s)**2: local well-posedness in H**s, s > n/2 + 1 (Kato, Majda)` |
+| 31189 | `0x5D9A` | `34d85344` | `Row` | `Blow-up alternative (Euler)` | `solution of 3D Euler in H**s continues as long as integral \|omega\|_infty dt < infinity (Beale-Kato-Majda)` |
+| 31190 | `0x5D9B` | `cc98a8d3` | `Row` | `Sobolev spaces by Fourier` | `\|u\|_(H**s)**2 = integral (1 + \|xi\|**2)**s \|u_hat\|**2 d xi; H**s embeds in C**0 iff s > n/2` |
+| 31191 | `0x5D9C` | `b48fa72f` | `Row` | `Fractional Laplacian` | `(-Delta)**s u = c_(n,s) PV integral (u(x) - u(y))/\|x - y\|**(n + 2 s) dy, c = 4**s Gamma(n/2 + s)/(pi**(n/2) \|Gamma(-s)\|), symbol \|xi\|**(2 s)` |
+| 31192 | `0x5D9D` | `00ec92ff` | `Row` | `Caffarelli-Silvestre extension` | `(-Delta)**s u(x) = -c_s lim_(y -> 0) y**(1 - 2 s) u_y(x,y) for the degenerate harmonic extension div(y**(1-2s) grad U) = 0` |
+
+
+### Part P234 — Part 18: PDE and machine learning: PINN, neural operators, score-based models, optimal transport  (leaves 31193..31246)
+
+
+#### P234.C01 Physics-informed and operator-learning formulas (u_theta network, N nonlinear operator, collocation points x_i in Omega, boundary points y_j)  (leaves 31193..31246, 54 leaves)
+
+| ord | pid | key | kind | expression | Formula |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Physics-informed neural networks** | |
+| 31193 | `0x5D9E` | `2fdd3445` | `Row` | `PINN residual` | `r_theta(x,t) = u_t + N[u_theta; lambda] evaluated by automatic differentiation at collocation points` |
+| 31194 | `0x5D9F` | `aafdea01` | `Row` | `PINN loss` | `L = w_r (1/N_r) sum_i \|r_theta(x_i,t_i)\|**2 + w_b (1/N_b) sum_j \|B[u_theta](y_j) - g_j\|**2 + w_0 (1/N_0) sum_k \|u_theta(x_k,0) - u_0(x_k)\|**2` |
+| 31195 | `0x5DA0` | `9d94e62c` | `Row` | `PINN for Poisson` | `-Delta u = f: residual r = -Delta u_theta - f; loss mean r**2 + boundary mismatch` |
+| 31196 | `0x5DA1` | `1b7789b9` | `Row` | `PINN for Burgers` | `residual r = u_t + u u_x - nu u_xx; typical nu = 0.01/pi on (-1,1) with u(x,0) = -sin(pi x)` |
+| 31197 | `0x5DA2` | `06a427c9` | `Row` | `PINN derivative via autodiff` | `u_xx obtained by differentiating twice; cost grows with order; tanh activations used since ReLU has zero second derivative` |
+| 31198 | `0x5DA3` | `4d506fd5` | `Row` | `PINN inverse problem` | `unknown parameter lambda trained jointly: min over (theta, lambda) of the PINN loss plus data misfit sum \|u_theta(x_i) - u_i\|**2` |
+| 31199 | `0x5DA4` | `6b6af821` | `Row` | `Deep Ritz method` | `minimize E[u_theta] = integral (1/2 \|grad u_theta\|**2 - f u_theta) dx + beta integral_(boundary) (u_theta - g)**2 (Monte Carlo quadrature)` |
+| 31200 | `0x5DA5` | `afa6d9f9` | `Row` | `Weak adversarial network` | `min over u of max over test function v of \|integral (grad u . grad v - f v)\|**2/\|v\|**2` |
+| 31201 | `0x5DA6` | `24534487` | `Row` | `PINN failure mode` | `stiff or high-frequency solutions: NTK eigenvalue imbalance between residual and boundary terms; fix with loss weights lambda_b = max \|grad L_r\|/mean \|grad L_b\| (Wang et al.)` |
+| 31202 | `0x5DA7` | `bf9ee41c` | `Row` | `Fourier feature embedding` | `gamma(x) = [sin(2 pi B x), cos(2 pi B x)], B ~ N(0, sigma**2): overcomes spectral bias (Tancik et al.)` |
+| 31203 | `0x5DA8` | `8453ac6e` | `Row` | `SIREN` | `sin(omega_0 W x + b) layers with omega_0 = 30; derivatives of a SIREN are SIREN, suited to PDE residuals` |
+| 31204 | `0x5DA9` | `b3ff2341` | `Row` | `Hard boundary constraint` | `u_theta(x) = g(x) + d(x) NN(x) with d = 0 on the boundary: exactly satisfies Dirichlet data` |
+| 31205 | `0x5DAA` | `8ec47fb4` | `Row` | `Causal PINN weights` | `w_i = exp(-eps sum_(k < i) L_r(t_k)): enforces temporal causality in training time-dependent PDE` |
+| 31206 | `0x5DAB` | `126fe4ab` | `Row` | `Variational PINN (hp-VPINN)` | `residual tested against Legendre polynomials: integral r_theta phi_k dx = 0` |
+| | | | | **Neural operators** | |
+| 31207 | `0x5DAC` | `7412f96b` | `Row` | `DeepONet` | `G(u)(y) ~ sum_(k=1..p) b_k(u(x_1), ..., u(x_m)) t_k(y): branch net b, trunk net t (Lu et al. 2021)` |
+| 31208 | `0x5DAD` | `8d807031` | `Row` | `Universal approximation for operators` | `Chen-Chen theorem: continuous nonlinear operators on compact sets approximated by sum of products of branch and trunk networks` |
+| 31209 | `0x5DAE` | `ea24cc21` | `Row` | `Fourier neural operator layer` | `v_(l+1)(x) = sigma(W v_l(x) + F**(-1)(R_phi . F v_l)(x)) with R_phi a learned complex matrix on the lowest k_max Fourier modes (Li et al. 2021)` |
+| 31210 | `0x5DAF` | `4e7810b3` | `Row` | `FNO cost per layer` | `O(N log N) via FFT; parameters k_max**d c**2 for d dimensions and c channels` |
+| 31211 | `0x5DB0` | `2f7eb2e7` | `Row` | `FNO lifting and projection` | `v_0 = P(a(x), x) pointwise lifting network; output u = Q(v_L) pointwise projection` |
+| 31212 | `0x5DB1` | `35328428` | `Row` | `Graph neural operator` | `v_(l+1)(x) = sigma(W v_l(x) + (1/\|N(x)\|) sum_(y in N(x)) kappa_phi(x, y, a(x), a(y)) v_l(y))` |
+| 31213 | `0x5DB2` | `a3843433` | `Row` | `Neural operator kernel integral` | `(K v)(x) = integral kappa_phi(x, y) v(y) dy; FNO takes kappa(x,y) = kappa(x - y) (convolution)` |
+| 31214 | `0x5DB3` | `9d047365` | `Row` | `Discretization invariance` | `neural operators evaluate on any mesh: error remains bounded as resolution refines (Kovachki et al.)` |
+| 31215 | `0x5DB4` | `ca4b3425` | `Row` | `Physics-informed neural operator (PINO)` | `loss = data loss + \|\|residual of N[G_theta(a)]\|\|**2 using FNO derivatives on the grid` |
+| 31216 | `0x5DB5` | `ae7f2bf6` | `Row` | `Green function learning` | `linear PDE solution u(x) = integral G(x,y) f(y) dy: learn G(x,y) with a network (MOD-Net, GreenONet)` |
+| 31217 | `0x5DB6` | `ad8edf2e` | `Row` | `Koopman operator for PDE` | `linear evolution of observables g: (K**t g)(x) = g(F**t(x)); dynamic mode decomposition approximates eigenpairs` |
+| 31218 | `0x5DB7` | `7c22d61a` | `Row` | `DMD` | `X' = A X with A = X' X**+ ; eigen-decomposition gives modes phi_j and growth rates log(lambda_j)/dt` |
+| 31219 | `0x5DB8` | `a191c9c8` | `Row` | `Reduced basis POD` | `snapshots U = Phi S V**T: u ~ sum_(k <= r) a_k(t) phi_k, optimal in L**2; energy captured sum_(k <= r) s_k**2/sum s_k**2` |
+| 31220 | `0x5DB9` | `7af6abe2` | `Row` | `POD-Galerkin ROM` | `project u_t = N(u) on POD modes: a' = Phi^T N(Phi a)` |
+| 31221 | `0x5DBA` | `8624cf45` | `Row` | `Kolmogorov n-width` | `d_n(M) = inf over n-dim subspaces V of sup over u in M of dist(u, V); transport-dominated problems have slow decay` |
+| 31222 | `0x5DBB` | `38c5849f` | `Row` | `Neural ODE adjoint` | `dL/dtheta = -integral_(t_1)**(t_0) a(t)^T (df/dtheta) dt with a' = -a^T df/du` |
+| 31223 | `0x5DBC` | `24cd9236` | `Row` | `Continuous normalizing flow` | `d log p(x(t))/dt = -tr(df/dx) (instantaneous change of variables, Liouville)` |
+| | | | | **Score-based models and optimal transport** | |
+| 31224 | `0x5DBD` | `51b29b2f` | `Row` | `Fokker-Planck for diffusion models` | `forward SDE dx = f dt + g dW has marginals p_t(x) with d p/dt = -div(f p) + (g**2/2) Delta p` |
+| 31225 | `0x5DBE` | `95071a95` | `Row` | `Reverse SDE` | `dx = (f - g**2 grad ln p_t) dt + g dW-bar (Anderson); probability flow ODE dx = (f - (1/2) g**2 grad ln p_t) dt` |
+| 31226 | `0x5DBF` | `4834fd83` | `Row` | `Denoising score matching loss` | `L = E_t lambda(t) E \|s_theta(x_t, t) - grad ln p(x_t \| x_0)\|**2 with grad ln p(x_t\|x_0) = -(x_t - sqrt(alpha_bar) x_0)/(1 - alpha_bar) (VP)` |
+| 31227 | `0x5DC0` | `a55e24f1` | `Row` | `DDPM epsilon-prediction loss` | `L = E \|epsilon - epsilon_theta(sqrt(alpha_bar_t) x_0 + sqrt(1 - alpha_bar_t) epsilon, t)\|**2; score = -epsilon_theta/sqrt(1 - alpha_bar_t)` |
+| 31228 | `0x5DC1` | `c7e09152` | `Row` | `VE SDE` | `dx = sqrt(d sigma**2/dt) dW: x_t = x_0 + sigma(t) z; marginal N(x_0, sigma(t)**2 I)` |
+| 31229 | `0x5DC2` | `1be10d97` | `Row` | `Heat flow of the data distribution` | `variance-exploding diffusion p_t = p_0 * N(0, sigma_t**2 I) solves the heat equation p_s = (1/2) Delta p in s = sigma_t**2` |
+| 31230 | `0x5DC3` | `4245a25c` | `Row` | `Stein identity` | `E_p[s_p(x) f(x) + grad f(x)] = 0, s_p = grad ln p` |
+| 31231 | `0x5DC4` | `61295877` | `Row` | `Langevin sampler` | `x_(k+1) = x_k + (eps/2) s(x_k) + sqrt(eps) z_k, z ~ N(0,I): discretization of dX = (1/2) grad ln p dt + dW` |
+| 31232 | `0x5DC5` | `63d42fca` | `Row` | `Flow matching` | `v_theta regresses u_t(x \| x_1) = (x_1 - x)/(1 - t) for the straight path x_t = (1 - t) x_0 + t x_1: L = E \|v_theta(x_t, t) - (x_1 - x_0)\|**2` |
+| 31233 | `0x5DC6` | `bc1d4321` | `Row` | `Continuity equation for flows` | `d p_t/dt + div(p_t v_t) = 0 couples the density path p_t and velocity field v_t` |
+| 31234 | `0x5DC7` | `a1c403ec` | `Row` | `Monge problem` | `min over T with T#mu = nu of integral c(x, T(x)) d mu` |
+| 31235 | `0x5DC8` | `ab400c0c` | `Row` | `Kantorovich problem` | `W_c(mu,nu) = min over couplings pi of integral c(x,y) d pi; dual: max over phi(x) + psi(y) <= c of integral phi d mu + integral psi d nu` |
+| 31236 | `0x5DC9` | `8640cf2e` | `Row` | `Brenier theorem` | `quadratic cost, mu absolutely continuous: optimal map T = grad phi with phi convex` |
+| 31237 | `0x5DCA` | `cb307cd4` | `Row` | `Monge-Ampere for optimal transport` | `det(D**2 phi(x)) = rho_0(x)/rho_1(grad phi(x)) with grad phi pushing rho_0 to rho_1` |
+| 31238 | `0x5DCB` | `cadba376` | `Row` | `Benamou-Brenier formula` | `W_2**2(mu_0,mu_1) = min over (rho, v) of integral_0**1 integral rho \|v\|**2 dx dt subject to rho_t + div(rho v) = 0` |
+| 31239 | `0x5DCC` | `fc3011d9` | `Row` | `Wasserstein distance of Gaussians` | `W_2**2(N(m_1,S_1), N(m_2,S_2)) = \|m_1 - m_2\|**2 + tr(S_1 + S_2 - 2 (S_1**(1/2) S_2 S_1**(1/2))**(1/2))` |
+| 31240 | `0x5DCD` | `f8aeedf7` | `Row` | `1D optimal transport` | `W_p**p = integral_0**1 \|F_mu**(-1)(s) - F_nu**(-1)(s)\|**p ds (quantile coupling)` |
+| 31241 | `0x5DCE` | `0592d0a4` | `Row` | `JKO scheme` | `rho_(k+1) = argmin over rho of F(rho) + W_2**2(rho, rho_k)/(2 tau): converges to the gradient flow of F as tau -> 0` |
+| 31242 | `0x5DCF` | `47608db9` | `Row` | `Entropic OT (Sinkhorn)` | `min over pi of <c, pi> + eps KL(pi \| mu x nu): pi = diag(a) K diag(b), K = e**(-c/eps), iterations a = mu/(K b), b = nu/(K**T a)` |
+| 31243 | `0x5DD0` | `c63c07c4` | `Row` | `Sinkhorn convergence` | `iterations contract in Hilbert's projective metric by the factor tanh(Delta/4) < 1 (Birkhoff-Hopf), Delta the diameter of the kernel K: linear convergence` |
+| 31244 | `0x5DD1` | `cfcca3ac` | `Row` | `Schrodinger bridge` | `entropic OT between marginals with Brownian reference: rho_t = phi_t hat(phi)_t, with phi_t + (1/2) Delta phi = 0, hat(phi)_t = (1/2) Delta hat(phi)` |
+| 31245 | `0x5DD2` | `75f0a2cc` | `Row` | `Gradient flow of the KL` | `d/dt KL(rho_t\|pi) = -I(rho_t\|pi) (relative Fisher information) for Fokker-Planck flow toward pi` |
+| 31246 | `0x5DD3` | `e44ee55c` | `Row` | `Stein variational gradient descent` | `x_i <- x_i + eps (1/n) sum_j (k(x_j, x_i) grad ln p(x_j) + grad_(x_j) k(x_j, x_i))` |
+
+
+### Part P235 — Part 19: Kinetic equations, geometric flows, Monge-Ampere, minimal surfaces, gauge and gravity field equations, wave systems  (leaves 31247..31326)
+
+
+#### P235.C01 Field equations stated as PDE systems with standard solutions and conditions  (leaves 31247..31326, 80 leaves)
+
+| ord | pid | key | kind | expression | Statement or solution |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Kinetic equations** | |
+| 31247 | `0x5DD4` | `80d035d4` | `Row` | `Vlasov equation` | `f_t + v . grad_x f + (F/m) . grad_v f = 0: f conserved along characteristics dx/dt = v, dv/dt = F/m` |
+| 31248 | `0x5DD5` | `9919bee0` | `Row` | `Vlasov-Poisson` | `f_t + v . grad_x f - (q/m) grad phi . grad_v f = 0 (sign for charge q), Delta phi = -(q/eps_0) (integral f dv - n_0); conserved: all integrals integral G(f) dx dv, energy, momentum` |
+| 31249 | `0x5DD6` | `a462c394` | `Row` | `Vlasov-Poisson energy` | `E = (m/2) integral \|v\|**2 f dx dv + (eps_0/2) integral \|grad phi\|**2 dx conserved` |
+| 31250 | `0x5DD7` | `75cd3b0e` | `Row` | `Landau damping rate (Langmuir)` | `omega = omega_p (1 + (3/2) k**2 lambda_D**2) - i gamma, gamma = sqrt(pi/8) omega_p/(k lambda_D)**3 exp(-1/(2 k**2 lambda_D**2) - 3/2) for k lambda_D << 1` |
+| 31251 | `0x5DD8` | `fe7bd99a` | `Row` | `Bohm-Gross dispersion` | `omega**2 = omega_p**2 + 3 k**2 v_th**2 (v_th**2 = k_B T/m) for electron plasma waves` |
+| 31252 | `0x5DD9` | `5225bec7` | `Row` | `Plasma frequency` | `omega_p = sqrt(n e**2/(eps_0 m)); Debye length lambda_D = sqrt(eps_0 k_B T/(n e**2))` |
+| 31253 | `0x5DDA` | `fd753e7a` | `Row` | `Penrose criterion` | `equilibrium f_0(v) is linearly unstable iff there is v_0 with f_0'(v_0) = 0 and integral (f_0(v) - f_0(v_0))/(v - v_0)**2 dv < 0` |
+| 31254 | `0x5DDB` | `f498522d` | `Row` | `Dielectric function` | `epsilon(k, omega) = 1 - (omega_p**2/k**2) integral f_0'(v)/(v - omega/k) dv (Landau contour); zeros give modes` |
+| 31255 | `0x5DDC` | `7473ad18` | `Row` | `Boltzmann equation` | `f_t + v . grad_x f = Q(f, f) with Q(f,f) = integral integral B(\|v - v_*\|, theta) (f' f'_* - f f_*) d omega dv_*` |
+| 31256 | `0x5DDD` | `60f5122f` | `Row` | `Boltzmann collision invariants` | `integral Q(f,f) psi dv = 0 for psi = 1, v, \|v\|**2 (mass, momentum, energy)` |
+| 31257 | `0x5DDE` | `f601264f` | `Row` | `Boltzmann H-theorem` | `H = integral f ln f dx dv: dH/dt = (1/4) integral integral integral B (f' f'_* - f f_*)(ln f' f'_* - ln f f_*) <= 0` |
+| 31258 | `0x5DDF` | `7a547ca9` | `Row` | `Maxwellian equilibrium` | `f = rho (m/(2 pi k_B T))**(3/2) exp(-m \|v - u\|**2/(2 k_B T)) is the unique equilibrium of the Boltzmann equation with given moments` |
+| 31259 | `0x5DE0` | `421f1794` | `Row` | `BGK model` | `f_t + v . grad f = (M_f - f)/tau with M_f the local Maxwellian; Prandtl number 1 (correctable by ES-BGK)` |
+| 31260 | `0x5DE1` | `5bec481a` | `Row` | `Chapman-Enskog viscosity` | `hard-sphere gas: mu = (5/(16 d**2)) sqrt(m k_B T/pi), thermal conductivity kappa = (15/4)(k_B/m) mu (Eucken: Pr = 2/3)` |
+| 31261 | `0x5DE2` | `132a8563` | `Row` | `Fokker-Planck (Landau) collision` | `Q_L(f) = div_v integral Phi(v - v') (f(v') grad f(v) - f(v) grad f(v')) dv' with Phi = (\|z\|**2 I - z z^T)/\|z\|**3 for Coulomb` |
+| 31262 | `0x5DE3` | `c6400e44` | `Row` | `Knudsen number` | `Kn = lambda_mfp/L; Kn << 1 continuum Navier-Stokes limit, Kn >> 1 free molecular flow` |
+| 31263 | `0x5DE4` | `7030fbab` | `Row` | `Free molecular flow` | `f_t + v . grad f = 0: f(x,v,t) = f_0(x - v t, v)` |
+| 31264 | `0x5DE5` | `28a3e16e` | `Row` | `Hilbert expansion` | `Boltzmann -> compressible Euler as Kn -> 0 at leading order; Navier-Stokes at first Chapman-Enskog order` |
+| 31265 | `0x5DE6` | `582eccd0` | `Row` | `Compressible Navier-Stokes` | `rho_t + div(rho u) = 0; (rho u)_t + div(rho u u + p I) = div tau; energy: (rho E)_t + div((rho E + p) u) = div(tau u + kappa grad T)` |
+| 31266 | `0x5DE7` | `0285512a` | `Row` | `Euler isentropic p-system` | `rho_t + (rho u)_x = 0, (rho u)_t + (rho u**2 + K rho**gamma)_x = 0: sound speed sqrt(gamma K rho**(gamma - 1))` |
+| | | | | **Geometric flows** | |
+| 31267 | `0x5DE8` | `b99f33b9` | `Row` | `Mean curvature flow` | `X_t = -H nu = Delta_(g) X (hypersurface moves with velocity mean curvature vector); n = 2 curves: X_t = kappa N (curve shortening)` |
+| 31268 | `0x5DE9` | `c4536c53` | `Row` | `Curve shortening: circle` | `radius R(t) = sqrt(R_0**2 - 2 t), vanishing at T = R_0**2/2` |
+| 31269 | `0x5DEA` | `80068443` | `Row` | `MCF sphere in R**n` | `radius R(t) = sqrt(R_0**2 - 2 (n - 1) t) for the sphere S**(n-1) in R**n, extinction time R_0**2/(2 (n - 1))` |
+| 31270 | `0x5DEB` | `d5513ac6` | `Row` | `Gage-Hamilton / Grayson` | `embedded closed curves under curve shortening become convex and shrink to round points (Gage-Hamilton 1986; Grayson 1987)` |
+| 31271 | `0x5DEC` | `8f93d0dc` | `Row` | `MCF self-shrinker` | `H = (x . nu)/2: shrinking sphere radius sqrt(2 (n - 1)) and cylinders sqrt(2 k) R**k x R**(n-1-k); entropy of Colding-Minicozzi` |
+| 31272 | `0x5DED` | `67495986` | `Row` | `Huisken monotonicity formula` | `d/dt integral_(M_t) rho_(x_0,t_0) dmu = -integral \|H - (x - x_0)^perp/(2 (t_0 - t))\|**2 rho dmu <= 0, rho Gaussian backward heat kernel` |
+| 31273 | `0x5DEE` | `d6148554` | `Row` | `Huisken theorem` | `convex compact hypersurface under MCF shrinks to a round point in finite time (Huisken 1984)` |
+| 31274 | `0x5DEF` | `1df5899c` | `Row` | `Willmore energy` | `W = integral H**2 dA with H = (kappa_1 + kappa_2)/2: W >= 4 pi for closed surfaces, equality only for round spheres; tori W >= 2 pi**2 (Marques-Neves, Willmore conjecture)` |
+| 31275 | `0x5DF0` | `add04931` | `Row` | `Ricci flow` | `dg/dt = -2 Ric(g) (Hamilton): Ricci flow on a round sphere S**n of radius R: R(t)**2 = R_0**2 - 2 (n - 1) t` |
+| 31276 | `0x5DF1` | `057eb3d8` | `Row` | `Ricci flow evolution of scalar curvature` | `R_t = Delta R + 2 \|Ric\|**2 (Hamilton); minimum of R nondecreasing` |
+| 31277 | `0x5DF2` | `10dc3839` | `Row` | `Ricci soliton` | `Ric + Hess f = lambda g: Gaussian soliton, cigar (Hamilton) g = (dx**2 + dy**2)/(1 + x**2 + y**2)` |
+| 31278 | `0x5DF3` | `42a5b2b4` | `Row` | `Perelman entropy` | `W(g, f, tau) = integral (tau (\|grad f\|**2 + R) + f - n) (4 pi tau)**(-n/2) e**(-f) dV, monotone under Ricci flow coupled with f_t = -Delta f + \|grad f\|**2 - R + n/(2 tau)` |
+| 31279 | `0x5DF4` | `08f81b56` | `Row` | `Poincare conjecture` | `closed simply connected 3-manifold is S**3 (Perelman 2003 via Ricci flow with surgery)` |
+| 31280 | `0x5DF5` | `db96a408` | `Row` | `Yamabe flow` | `g_t = -(R - r) g; conformal Yamabe flow converges to constant scalar curvature metric` |
+| 31281 | `0x5DF6` | `29ad7753` | `Row` | `Inverse mean curvature flow` | `X_t = nu/H (Huisken-Ilmanen: Geroch monotonicity of Hawking mass)` |
+| 31282 | `0x5DF7` | `e4fc598b` | `Row` | `Level set mean curvature flow` | `u_t = \|grad u\| div(grad u/\|grad u\|) (Evans-Spruck, Chen-Giga-Goto)` |
+| 31283 | `0x5DF8` | `03dbc357` | `Row` | `Curve shortening for graphs` | `graph y = u(x,t) moving by curve shortening: u_t = u_xx/(1 + u_x**2)` |
+| 31284 | `0x5DF9` | `a4179e73` | `Row` | `Graph MCF` | `graph u(x,t) moves by u_t = sqrt(1 + \|grad u\|**2) div(grad u/sqrt(1 + \|grad u\|**2))` |
+| | | | | **Minimal surfaces and Monge-Ampere** | |
+| 31285 | `0x5DFA` | `41518599` | `Row` | `Minimal surface equation` | `(1 + u_y**2) u_xx - 2 u_x u_y u_xy + (1 + u_x**2) u_yy = 0, i.e. div(grad u/sqrt(1 + \|grad u\|**2)) = 0` |
+| 31286 | `0x5DFB` | `8c7b49b0` | `Row` | `Catenoid` | `the surface of revolution r = c cosh(z/c) is minimal (mean curvature zero)` |
+| 31287 | `0x5DFC` | `375f6fea` | `Row` | `Helicoid` | `x = s cos(t), y = s sin(t), z = c t is minimal (zero mean curvature)` |
+| 31288 | `0x5DFD` | `0d47b48e` | `Row` | `Scherk surface` | `z = ln(cos y/cos x) solves the minimal surface equation on a square \|x\|, \|y\| < pi/2` |
+| 31289 | `0x5DFE` | `c820d799` | `Row` | `Enneper surface` | `X(u,v) = (u - u**3/3 + u v**2, v - v**3/3 + v u**2, u**2 - v**2) minimal` |
+| 31290 | `0x5DFF` | `0e68ad82` | `Row` | `Weierstrass-Enneper representation` | `X = Re integral ((f/2)(1 - g**2), (i f/2)(1 + g**2), f g) dz with f holomorphic, g meromorphic and f g**2 holomorphic: conformal minimal immersion` |
+| 31291 | `0x5E00` | `86308cbf` | `Row` | `Bernstein theorem` | `an entire minimal graph over R**n is a hyperplane for n <= 7 (n = 2 Bernstein 1914), false for n >= 8 (Bombieri-De Giorgi-Giusti)` |
+| 31292 | `0x5E01` | `e9339ca8` | `Row` | `Plateau problem` | `existence of area-minimizing disc spanning a Jordan curve (Douglas-Rado 1930)` |
+| 31293 | `0x5E02` | `f9585b07` | `Row` | `Gauss map of minimal surface` | `conformal and anti-holomorphic; total curvature of the catenoid -4 pi` |
+| 31294 | `0x5E03` | `c0c9889a` | `Row` | `Monge-Ampere equation` | `det(D**2 u) = f(x) on a convex domain with u = 0 on the boundary: unique convex solution for f > 0 (Aleksandrov, Cheng-Yau regularity: f smooth positive gives smooth u)` |
+| 31295 | `0x5E04` | `baf2e5ea` | `Row` | `Monge-Ampere 2D` | `u_xx u_yy - u_xy**2 = f; elliptic iff f > 0 (u convex)` |
+| 31296 | `0x5E05` | `9ce79017` | `Row` | `Radial Monge-Ampere` | `det D**2 u = 1 in the unit ball with u = 0 on boundary: u = (\|x\|**2 - 1)/2` |
+| 31297 | `0x5E06` | `09fa0142` | `Row` | `Minkowski problem` | `find a convex surface with prescribed Gauss curvature K as function of the normal: solution unique up to translation (Minkowski, Nirenberg for n = 2)` |
+| 31298 | `0x5E07` | `d90c7f41` | `Row` | `Graph mean and Gauss curvature` | `for z = u(x,y): H = (1/2) div(grad u/sqrt(1 + \|grad u\|**2)), K = det D**2 u/(1 + \|grad u\|**2)**2` |
+| 31299 | `0x5E08` | `93e37c4d` | `Row` | `Gauss curvature equation (prescribed)` | `det D**2 u = K (x) (1 + \|grad u\|**2)**((n + 2)/2)` |
+| 31300 | `0x5E09` | `7099bd1e` | `Row` | `Harmonic map heat flow` | `u_t = tau(u) = Delta u + A(u)(grad u, grad u) into a submanifold; Eells-Sampson: converges for nonpositively curved target` |
+| 31301 | `0x5E0A` | `ddb5b2c4` | `Row` | `Harmonic map into a sphere` | `-Delta u = \|grad u\|**2 u for u: Omega -> S**(m): equator map x/\|x\| harmonic into S**(n-1) when n >= 3 (Jager-Kaul: minimizing for n >= 7)` |
+| 31302 | `0x5E0B` | `dfc4f64b` | `Row` | `Wave maps` | `u_tt - Delta u = (\|u_t\|**2 - \|grad u\|**2) u for maps into S**m; critical in 2+1 dimensions` |
+| 31303 | `0x5E0C` | `76bd14da` | `Row` | `Liouville equation 2D` | `Delta u + e**u = 0: u = ln(8 \|f'\|**2/(1 + \|f\|**2)**2) with f holomorphic and locally injective (checked for f = z)` |
+| | | | | **Gauge, gravity and electromagnetic systems** | |
+| 31304 | `0x5E0D` | `7d3d8b7b` | `Row` | `Maxwell equations (SI)` | `div E = rho/eps_0, div B = 0, curl E = -B_t, curl B = mu_0 J + mu_0 eps_0 E_t` |
+| 31305 | `0x5E0E` | `71a39a7d` | `Row` | `Maxwell in potentials (Lorenz gauge)` | `Box A = -mu_0 J, Box phi = -rho/eps_0 with Box = Delta - (1/c**2) d_t**2 and div A + phi_t/c**2 = 0` |
+| 31306 | `0x5E0F` | `879e15a2` | `Row` | `Covariant Maxwell` | `d_mu F**(mu nu) = mu_0 J**nu, d_(mu) F_(nu lambda) + cyclic = 0 with F = dA` |
+| 31307 | `0x5E10` | `acfe4c91` | `Row` | `Poynting theorem` | `u_t + div S = -J . E, u = eps_0 E**2/2 + B**2/(2 mu_0), S = E x B/mu_0` |
+| 31308 | `0x5E11` | `f75e16bc` | `Row` | `Maxwell stress tensor` | `T_ij = eps_0 (E_i E_j - delta_ij E**2/2) + (1/mu_0)(B_i B_j - delta_ij B**2/2); force density f_i = d_j T_ij - eps_0 mu_0 d_t S_i` |
+| 31309 | `0x5E12` | `92b30e35` | `Row` | `Yang-Mills equations` | `D_mu F**(mu nu) = 0 with F = dA + A ^ A (non-abelian); Bianchi D F = 0` |
+| 31310 | `0x5E13` | `9b367984` | `Row` | `BPST instanton` | `self-dual SU(2) solution in R**4: A_mu = x**2/(x**2 + rho**2) g**(-1) d_mu g, action 8 pi**2/g**2, topological charge 1` |
+| 31311 | `0x5E14` | `0735a067` | `Row` | `Yang-Mills self-duality` | `F = *F implies the Yang-Mills equation by the Bianchi identity; action >= 8 pi**2 \|k\|/g**2 (Bogomolny)` |
+| 31312 | `0x5E15` | `0102805f` | `Row` | `'t Hooft-Polyakov monopole` | `finite-energy static solution of SU(2) Yang-Mills-Higgs, magnetic charge 4 pi/e, mass ~ 4 pi v/e` |
+| 31313 | `0x5E16` | `35d0ebc7` | `Row` | `Einstein field equations` | `G_mu nu + Lambda g_mu nu = (8 pi G/c**4) T_mu nu, G_mu nu = R_mu nu - R g_mu nu/2` |
+| 31314 | `0x5E17` | `fd79bfd3` | `Row` | `Einstein equations in vacuum` | `R_mu nu = 0 (Lambda = 0): second-order quasilinear hyperbolic system in harmonic gauge (Choquet-Bruhat local well-posedness)` |
+| 31315 | `0x5E18` | `d9dce123` | `Row` | `Schwarzschild solution` | `ds**2 = -(1 - 2 G M/(c**2 r)) c**2 dt**2 + dr**2/(1 - 2 G M/(c**2 r)) + r**2 dOmega**2; horizon r_s = 2 G M/c**2` |
+| 31316 | `0x5E19` | `4f542f08` | `Row` | `Linearized gravity` | `h_mu nu in harmonic gauge: Box (h_mu nu - eta_mu nu h/2) = -16 pi G T_mu nu/c**4; gravitational waves travel at c` |
+| 31317 | `0x5E1A` | `958c36a3` | `Row` | `Gravitational wave quadrupole formula` | `h_ij = (2 G/(c**4 r)) d**2 Q_ij/dt**2 (TT part), power P = (G/(5 c**5)) <d**3 Q_ij/dt**3 d**3 Q_ij/dt**3> (traceless quadrupole)` |
+| 31318 | `0x5E1B` | `10e6af81` | `Row` | `Newtonian limit` | `g_00 ~ -(1 + 2 Phi/c**2): Poisson equation Delta Phi = 4 pi G rho` |
+| 31319 | `0x5E1C` | `3dbc613b` | `Row` | `ADM energy` | `E = (1/(16 pi G)) oint (d_j g_ij - d_i g_jj) dS**i at spatial infinity for asymptotically flat data` |
+| 31320 | `0x5E1D` | `160c8d16` | `Row` | `Positive mass theorem` | `asymptotically flat initial data with non-negative scalar curvature has ADM mass >= 0 (Schoen-Yau, Witten)` |
+| 31321 | `0x5E1E` | `3cdabea1` | `Row` | `Constraint equations` | `3 + 1: R + K**2 - K_ij K**ij = 16 pi G rho (Hamiltonian), D_j (K**ij - g**ij K) = 8 pi G j**i (momentum)` |
+| 31322 | `0x5E1F` | `84f8e386` | `Row` | `Kerr solution` | `stationary rotating vacuum black hole with parameters M, a = J/(M c); horizon r_+ = G M/c**2 + sqrt((G M/c**2)**2 - a**2)` |
+| 31323 | `0x5E20` | `d8fe0319` | `Row` | `Lane-Emden equation` | `(1/xi**2)(xi**2 theta')' + theta**n = 0, theta(0) = 1, theta'(0) = 0: n = 0 theta = 1 - xi**2/6 (first zero sqrt 6 = 2.4495); n = 1 theta = sin(xi)/xi (zero pi); n = 5 theta = (1 + xi**2/3)**(-1/2) (no zero); first zeros 3.6538 (n = 1.5), 4.3529 (n = 2)` |
+| 31324 | `0x5E21` | `1b3b6f1f` | `Row` | `Chandrasekhar white dwarf equation` | `(1/eta**2) d/d eta (eta**2 d phi/d eta) = -(phi**2 - C)**(3/2) with limiting mass 1.44 solar masses` |
+| 31325 | `0x5E22` | `9c5ce2ce` | `Row` | `Poisson-Boltzmann equation` | `Delta phi = (2 n e/eps) sinh(e phi/(k_B T)); linearized Debye-Huckel Delta phi = kappa**2 phi, kappa = 1/lambda_D, planar Gouy-Chapman solution tanh(e phi/(4 k_B T)) = tanh(e phi_0/(4 k_B T)) e**(-kappa x)` |
+| 31326 | `0x5E23` | `62ef5822` | `Row` | `Gouy-Chapman` | `surface charge sigma = sqrt(8 n eps k_B T) sinh(e phi_0/(2 k_B T))` |
 
 
 # 17. REGENERATION

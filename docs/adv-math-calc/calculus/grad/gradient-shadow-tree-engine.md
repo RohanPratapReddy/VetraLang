@@ -1,6 +1,6 @@
 # GRADIENT SHADOW TREE (`GST`) — AST-ALIGNED DERIVATIVE TRAVERSAL, REGEX-DRIVEN RULE MATCHING & ASYNC BACKPROPAGATION-PLAN COMPILATION
 
-- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 29814 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
+- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 31327 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
 - **NOTE**: Everything is **asynchronous by default** (per-function `$async` queries, lane-sharded matching, no global barrier). The only synchronous gates are the ones that already exist in the host engines (module DAG gate, symbol-table epoch commit, the atomic publish of a finished plan, the WUBE `@param.chg` commit gate).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Phase-0 engine dunders (`__wube_*__`) appear only at top level and are only *consumed* here; **this specification introduces no new dunders**. In the state machine every individual state is an individual `$struct: $state_*`.
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by the generator that built this file from `derivatives.md` (§18); *target* numbers are design budgets to be asserted by the benchmark plan (§17.4), **not measurements**.
@@ -332,15 +332,15 @@ All members of `GstStmtKind` (§3) are handled as described in §4.3-§4.5: decl
 
 ## 5.4 Catalog binding: every chapter of `derivatives.md` / the Gradient Tree
 
-*Computed*: classification of the 29814 catalog leaves by the form of their *expression text* (a heuristic applied by the generator: `call` = starts with `name(`; `operator` = starts with an operand/operator form such as `x**n`, `1/x`, `-u`; `named` = Sentinel activation-library registry names; `rule` = rule lines; `descr` = remaining descriptive entries). `call + operator + named + rule` leaves are reachable by **automatic matching**; `descr` leaves are reachable through the **intrinsic binding table** (below) or by explicit rule name, never by guessing.
+*Computed*: classification of the 31327 catalog leaves by the form of their *expression text* (a heuristic applied by the generator: `call` = starts with `name(`; `operator` = starts with an operand/operator form such as `x**n`, `1/x`, `-u`; `named` = Sentinel activation-library registry names; `rule` = rule lines; `descr` = remaining descriptive entries). `call + operator + named + rule` leaves are reachable by **automatic matching**; `descr` leaves are reachable through the **intrinsic binding table** (below) or by explicit rule name, never by guessing.
 
 | Class | Leaves (*computed*) | How the GST reaches them |
 | :--- | :-: | :--- |
-| `call` | 2960 | head/shape PHF lookup (`PhfExact`) |
-| `operator` | 7390 | operator head (`pow`, `div`, `neg`, ...) + shape PHF |
+| `call` | 2987 | head/shape PHF lookup (`PhfExact`) |
+| `operator` | 7788 | operator head (`pow`, `div`, `neg`, ...) + shape PHF |
 | `named` | 305 | `lookup_name(registry name)` from a class / factory reference (`NamedClass`) |
 | `rule` | 1121 | structural combinators invoked by the matcher/planner at operator, call, composition, loop, implicit and stochastic nodes (`Structural`) |
-| `descr` | 18038 | **intrinsic binding table** `GstBindingTable` (§6.7): language intrinsic / library function name -> leaf; otherwise explicit `@grad_rule("<leaf name>")` |
+| `descr` | 19126 | **intrinsic binding table** `GstBindingTable` (§6.7): language intrinsic / library function name -> leaf; otherwise explicit `@grad_rule("<leaf name>")` |
 
 Chapter-level binding (generated from the Gradient Tree outline; counts *computed*):
 
@@ -874,6 +874,25 @@ Chapter-level binding (generated from the Gradient Tree outline; counts *compute
 | P214.C01 | Dae F(t, y, y') = 0 | 31 | 1 | 4 | 0 | 0 | 26 | Dae F(t, y, y') = 0 (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 | P215.C01 | Point symmetries X = xi(x, y)*d/dx + eta(x, y)*d/dy of ODEs y^(n) = F( | 29 | 1 | 8 | 0 | 0 | 20 | Point symmetries X = xi(x, y)*d/dx + eta(x, y)*d/dy of ODEs y^(n) = F(x, y, y', ..., y^(n- (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 | P216.C01 | Integrator formulas, error control, boundary value solvers and ODE-bas | 43 | 0 | 12 | 0 | 0 | 31 | Integrator formulas, error control, boundary value solvers and ODE-based learning models (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P217.C01 | Classification and general theory of PDE | 85 | 1 | 20 | 0 | 0 | 64 | Classification and general theory of PDE (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P218.C01 | Laplace and Poisson equations | 74 | 4 | 13 | 0 | 0 | 57 | Laplace and Poisson equations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P219.C01 | Eigenproblem -Delta u = lambda u | 84 | 6 | 26 | 0 | 0 | 52 | Eigenproblem -Delta u = lambda u (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P220.C01 | Heat equation u_t = k Delta u | 99 | 1 | 23 | 0 | 0 | 75 | Heat equation u_t = k Delta u (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P221.C01 | Wave equation u_tt = c**2 Delta u | 90 | 3 | 14 | 0 | 0 | 73 | Wave equation u_tt = c**2 Delta u (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P222.C01 | First-order equations and hyperbolic conservation laws | 96 | 1 | 27 | 0 | 0 | 68 | First-order equations and hyperbolic conservation laws (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P223.C01 | Schrodinger equation i hbar psi_t = -(hbar**2/(2 m)) Delta psi + V psi | 96 | 0 | 16 | 0 | 0 | 80 | Schrodinger equation i hbar psi_t = -(hbar**2/(2 m)) Delta psi + V psi (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P224.C01 | Diffusion dX = b(X) dt + sigma(X) dW; density p(x,t) obeys Fokker-Plan | 67 | 0 | 18 | 0 | 0 | 49 | Diffusion dX = b(X) dt + sigma(X) dW; density p(x,t) obeys Fokker-Planck p_t = -(b p)_x + (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P225.C01 | Incompressible Navier-Stokes u_t + | 117 | 2 | 37 | 0 | 0 | 78 | Incompressible Navier-Stokes u_t + (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P226.C01 | Soliton equations with exact solutions | 65 | 0 | 21 | 0 | 0 | 44 | Soliton equations with exact solutions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P227.C01 | Nonlinear Schrodinger and other integrable equations | 65 | 0 | 24 | 0 | 0 | 41 | Nonlinear Schrodinger and other integrable equations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P228.C01 | Reaction-diffusion and pattern equations | 77 | 0 | 43 | 0 | 0 | 34 | Reaction-diffusion and pattern equations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P229.C01 | Free-space Green functions of constant-coefficient operators | 63 | 0 | 8 | 0 | 0 | 55 | Free-space Green functions of constant-coefficient operators (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P230.C01 | Separation of variables and transform pairs | 82 | 0 | 11 | 0 | 0 | 71 | Separation of variables and transform pairs (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P231.C01 | Rules | 70 | 6 | 24 | 0 | 0 | 40 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P232.C01 | Discretization machinery | 82 | 2 | 16 | 0 | 0 | 64 | Discretization machinery (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P233.C01 | Statements with conditions | 67 | 1 | 29 | 0 | 0 | 37 | Statements with conditions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P234.C01 | Physics-informed and operator-learning formulas | 54 | 0 | 8 | 0 | 0 | 46 | Physics-informed and operator-learning formulas (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P235.C01 | Field equations stated as PDE systems with standard solutions and cond | 80 | 0 | 20 | 0 | 0 | 60 | Field equations stated as PDE systems with standard solutions and conditions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
 
 ---
 
@@ -942,7 +961,7 @@ transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priorit
 - **Pattern regex** is anchored (`^...$`), ASCII, with `RegexFlags::ASCII_ONLY | MULTILINE`. A child position accepts a *set* of class symbols (alternation, e.g. `[XPUM]`); `U` accepts any differentiable class.
 - **Priority** = number of non-placeholder tokens (more specific pattern wins); ties by catalog order (deterministic). This mirrors the regex engine's leftmost-first / priority-ordered fork semantics.
 - **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>` tokens, equality marker truth, shape/dtype constraints, and the Gradient Tree `DomainGuard`. A regex hit alone never decides a match (prefilter + verify, per the engine's strategy ladder).
-- **Set size**: the hot `RegexSet` holds only the transitions for the *fusion-trigger* heads (tens to low hundreds of patterns). The full-catalog text automaton (§6.6) covers 11776 automatically matchable leaves, which exceeds the engine default `RegexLimits.max_set_patterns = 4096`, so it is built as `ceil(11776 / 4096)` = 3 shards partitioned by head family (each shard a separate `RegexSet`, each node line tested only against the shard of its head; `ERR_RGX_SET_TOO_LARGE` is reported if a single head family alone exceeds the limit, in which case the deployment raises `max_set_patterns` for that shard). Shard assignment is by `head_sym`, so it is deterministic and independent of lane count.
+- **Set size**: the hot `RegexSet` holds only the transitions for the *fusion-trigger* heads (tens to low hundreds of patterns). The full-catalog text automaton (§6.6) covers 12201 automatically matchable leaves, which exceeds the engine default `RegexLimits.max_set_patterns = 4096`, so it is built as `ceil(12201 / 4096)` = 3 shards partitioned by head family (each shard a separate `RegexSet`, each node line tested only against the shard of its head; `ERR_RGX_SET_TOO_LARGE` is reported if a single head family alone exceeds the limit, in which case the deployment raises `max_set_patterns` for that shard). Shard assignment is by `head_sym`, so it is deterministic and independent of lane count.
 - **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and is `Send + Sync`, so every function task uses the same automaton. The compiled bytes are stored next to the `.vgt` file and keyed by the Gradient Tree SHA-256.
 
 ### Built-in fusion families (examples; each target is a catalog leaf)
@@ -1462,10 +1481,10 @@ Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `Ph
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `derivatives.md`, SHA-256 `12364534fddac6abc3f738a14cf1e3e0ef93f6bda81622309954233e7174fcb5` |
-| Catalog leaves | 29814 (28693 rows + 1121 rules), 528 chapters in 216 parts |
-| Auto-matchable leaves (`call`+`operator`+`named`+`rule`) | 11776 |
-| Binding-table / explicit-rule leaves (`descr`) | 18038 |
-| `RegexSet` capacity check | 11776 automatic leaves vs `max_set_patterns` 4096 -> 3 shards by head family |
+| Catalog source | `derivatives.md`, SHA-256 `5446184efaad4e1dcac73fc1ff145c63514984e94b347b218ad73e54359edeb1` |
+| Catalog leaves | 31327 (30206 rows + 1121 rules), 547 chapters in 235 parts |
+| Auto-matchable leaves (`call`+`operator`+`named`+`rule`) | 12201 |
+| Binding-table / explicit-rule leaves (`descr`) | 19126 |
+| `RegexSet` capacity check | 12201 automatic leaves vs `max_set_patterns` 4096 -> 3 shards by head family |
 
 The `class` column of §5.4 is a **heuristic text classification**, not a semantic proof; it exists to make the automatic-vs-bound split explicit and reproducible. Regenerate this record whenever `derivatives.md` changes (its SHA-256 is embedded above).

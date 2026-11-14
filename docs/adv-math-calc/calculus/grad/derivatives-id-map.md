@@ -42,7 +42,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `VC` | Vector calculus, tensor calculus and coordinate systems | `0x36`-`0x3F` | `0x3600`-`0x3FFF` | 2,560 | 628 | 1,932 | 24.5% |
 | `GEO` | Geometry: curves, surfaces, conics, polytopes, transformations | `0x40`-`0x4D` | `0x4000`-`0x4DFF` | 3,584 | 3,224 | 360 | 90.0% |
 | `ODE` | Ordinary differential equations | `0x4E`-`0x57` | `0x4E00`-`0x57FF` | 2,560 | 1,190 | 1,370 | 46.5% |
-| `PDE` | Partial differential equations and mathematical physics equations | `0x58`-`0x61` | `0x5800`-`0x61FF` | 2,560 | 59 | 2,501 | 2.3% |
+| `PDE` | Partial differential equations and mathematical physics equations | `0x58`-`0x61` | `0x5800`-`0x61FF` | 2,560 | 1,572 | 988 | 61.4% |
 | `NT` | Number theory and prime number theory | `0x62`-`0x70` | `0x6200`-`0x70FF` | 3,840 | 2,937 | 903 | 76.5% |
 | `ALG` | Algebra: polynomials, multivariate algebra, identities | `0x71`-`0x78` | `0x7100`-`0x78FF` | 2,048 | 88 | 1,960 | 4.3% |
 | `MV` | Multivariable calculus and optimization | `0x79`-`0x83` | `0x7900`-`0x83FF` | 2,816 | 2,717 | 99 | 96.5% |
@@ -66,7 +66,7 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 0 | 768 | 0.0% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 4,096 | 0.0% |
 
-Totals: **29,814** patterns assigned of **61,440** core ids (48.5%); **31,626** core ids free; **4,096** reserved.
+Totals: **31,327** patterns assigned of **61,440** core ids (51.0%); **30,113** core ids free; **4,096** reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 
