@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**45,375 entries** in **419 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**45,783 entries** in **428 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -26,7 +26,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 |:---|:---|:---|---:|---:|---:|
 | CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,549 | 0 | 3,072 |
 | SPEC | Special functions | `0x0C00`-`0x17FF` | 1,952 | 0 | 3,072 |
-| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 2,885 | 0 | 4,096 |
+| ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 3,293 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,138 | 0 | 2,560 |
 | GEO | Geometry: curves, surfaces, conics, polytopes, transformations | `0x4000`-`0x4DFF` | 3,224 | 0 | 3,584 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **45,375** patterns; 43,950 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **45,783** patterns; 44,358 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -480,6 +480,15 @@ Assigned **45,375** patterns; 43,950 sit in their domain block and **1,425** are
 | 417 | [PyTorch and TensorFlow deep learning Vii: derivatives.yaml entries with nontrivial formulas and framework conventions at singular points](#part-417--pytorch-and-tensorflow-deep-learning-vii-derivativesyaml-entries-with-nontrivial-formulas-and-framework-conventions-at-singular-points) | 1 | 25 |
 | 418 | [PyTorch and TensorFlow deep learning Viii: complex autograd conventions, probability distributions and reparameterisation, parametrised layers, matrix products, Keras and tf.nn layers](#part-418--pytorch-and-tensorflow-deep-learning-viii-complex-autograd-conventions-probability-distributions-and-reparameterisation-parametrised-layers-matrix-products-keras-and-tfnn-layers) | 1 | 45 |
 | 419 | [PyTorch and TensorFlow deep learning Ix: structural, spectral and image ops, first-order recurrent cell primitives, tensorflow/python/ops grad-file special cases](#part-419--pytorch-and-tensorflow-deep-learning-ix-structural-spectral-and-image-ops-first-order-recurrent-cell-primitives-tensorflowpythonops-grad-file-special-cases) | 1 | 27 |
+| 420 | [scikit-learn linear models: least squares, ridge, lasso, elastic net, Lars, Omp, Bayesian and GLM solvers](#part-420--scikit-learn-linear-models-least-squares-ridge-lasso-elastic-net-lars-omp-bayesian-and-glm-solvers) | 1 | 82 |
+| 421 | [scikit-learn support vector machines, kernel ridge and kernel feature maps](#part-421--scikit-learn-support-vector-machines-kernel-ridge-and-kernel-feature-maps) | 1 | 43 |
+| 422 | [scikit-learn Gaussian processes: marginal likelihood, kernel gradients, posterior, Laplace classification](#part-422--scikit-learn-gaussian-processes-marginal-likelihood-kernel-gradients-posterior-laplace-classification) | 1 | 32 |
+| 423 | [scikit-learn decision trees and ensembles: impurity criteria, pruning, forests, boosting gradients and Newton leaves, histogram splits](#part-423--scikit-learn-decision-trees-and-ensembles-impurity-criteria-pruning-forests-boosting-gradients-and-newton-leaves-histogram-splits) | 1 | 53 |
+| 424 | [scikit-learn naive Bayes, discriminant analysis, neighbours, density estimation and mixture models](#part-424--scikit-learn-naive-bayes-discriminant-analysis-neighbours-density-estimation-and-mixture-models) | 1 | 42 |
+| 425 | [scikit-learn and Sentinel clustering objectives: k-means family, linkage, density, spectral, message passing, Bregman and fuzzy variants](#part-425--scikit-learn-and-sentinel-clustering-objectives-k-means-family-linkage-density-spectral-message-passing-bregman-and-fuzzy-variants) | 1 | 40 |
+| 426 | [scikit-learn decomposition and manifold learning: Pca family, Nmf, Ica, factor analysis, dictionary learning, topic models, t-Sne, Mds, Isomap, Lle, spectral embedding](#part-426--scikit-learn-decomposition-and-manifold-learning-pca-family-nmf-ica-factor-analysis-dictionary-learning-topic-models-t-sne-mds-isomap-lle-spectral-embedding) | 1 | 43 |
+| 427 | [scikit-learn neural networks, preprocessing transforms, covariance estimators, cross-decomposition, calibration, semi-supervised learning and feature selection](#part-427--scikit-learn-neural-networks-preprocessing-transforms-covariance-estimators-cross-decomposition-calibration-semi-supervised-learning-and-feature-selection) | 1 | 40 |
+| 428 | [Sentinel linear optimizer regressors, multiclass meta-estimators, clustering and classification metrics, tree and forest utilities](#part-428--sentinel-linear-optimizer-regressors-multiclass-meta-estimators-clustering-and-classification-metrics-tree-and-forest-utilities) | 1 | 33 |
 
 ---
 
@@ -61125,3 +61134,670 @@ Assigned **45,375** patterns; 43,950 sit in their domain block and **1,425** are
 | `0x2342` | `tf.keras.losses.cosine_similarity, huber` | `cosine_similarity returns the negative cosine (checked gradient), huber with delta (checked); tf.keras.losses has no log_cosh function in this Keras (checked: attribute missing; the class LogCosh exists)` |
 | `0x2343` | `tf.math.cumulative_logsumexp(exclusive = True)` | `the first element of an exclusive scan is log(0) = -inf, so downstream finite differences and gradients produce NaN (checked); mask or replace the -inf before use` |
 | `0x2344` | `tf.signal.mdct / dct / rfft gradient checks` | `passed finite differences for stft power, dct orthonormal, mdct with the vorbis window, and rfft power spectrum on 64 samples` |
+
+---
+
+## Part 420 — scikit-learn linear models: least squares, ridge, lasso, elastic net, Lars, Omp, Bayesian and GLM solvers
+
+### 420.1 Linear least-squares family (objectives as defined in scikit-learn 1.9.1; closed forms compared with the fitted estimator in float64)
+
+#### 420.1.1 Ordinary least squares and ridge
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2345` | `OLS objective and normal equation` | `min_w \|\|y - X w\|\|**2; w = (X**T X)**(-1) X**T y; gradient -2 X**T (y - X w); Hessian 2 X**T X; verified against LinearRegression coef_ (error 1e-15); cost O(n p**2) forming the Gram matrix, O(p**3) solve; forming X**T X squares the condition number kappa(X)**2` |
+| `0x2346` | `OLS by thin SVD or QR (what LinearRegression uses)` | `X = U S V**T gives w = V S**(-1) U**T y = X**+ y (scipy lstsq, gelsd); QR X = Q R gives R w = Q**T y with error governed by kappa(X) not kappa**2; cost O(n p**2); rank-deficient X returns the minimum-norm solution` |
+| `0x2347` | `Hat matrix and leverage` | `H = X (X**T X)**(-1) X**T, h_ii = \|\|row i of U\|\|**2, trace H = p; fitted y_hat = H y has derivative d y_hat / d y = H` |
+| `0x2348` | `Ridge objective (Ridge, alpha)` | `min_w \|\|y - X w\|\|**2 + alpha \|\|w\|\|**2 (no 1/n factor, unlike Lasso); w = (X**T X + alpha I)**(-1) X**T y; gradient 2 X**T (X w - y) + 2 alpha w; Hessian 2 (X**T X + alpha I) is positive definite for alpha>0 with condition number (s_1**2 + alpha)/(s_p**2 + alpha); verified` |
+| `0x2349` | `Ridge via SVD (solver svd)` | `w = V diag(s_i/(s_i**2 + alpha)) U**T y: component i is shrunk by the filter s_i**2/(s_i**2 + alpha); verified (error 1e-15); cost O(n p min(n,p)) once, then every alpha costs O(p) after the SVD` |
+| `0x234A` | `Ridge dual (kernel) form` | `w = X**T (X X**T + alpha I)**(-1) y; chosen by solver='cholesky' when p > n: cost O(n**2 p + n**3) instead of O(n p**2 + p**3); verified` |
+| `0x234B` | `Ridge effective degrees of freedom` | `df(alpha) = tr(X (X**T X + alpha I)**(-1) X**T) = sum_i s_i**2/(s_i**2 + alpha); d df / d alpha = -sum_i s_i**2/(s_i**2 + alpha)**2 < 0` |
+| `0x234C` | `Ridge leave-one-out shortcut (RidgeCV, GCV)` | `e_i(LOO) = (y_i - y_hat_i)/(1 - h_ii) with H = X (X**T X + alpha I)**(-1) X**T; verified against n refits (error 1e-15); generalised cross-validation replaces h_ii by tr(H)/n: GCV = n \|\|y - H y\|\|**2/(n - tr H)**2; the SVD or eigendecomposition is shared over the whole alpha grid` |
+| `0x234D` | `Ridge gradient with respect to alpha (implicit differentiation)` | `d w / d alpha = -(X**T X + alpha I)**(-1) w; used for hyperparameter gradients of validation loss; derived from the stationarity equation, same cost as one extra solve` |
+| `0x234E` | `Ridge iterative solvers (sparse_cg, lsqr, sag, saga, lbfgs)` | `conjugate gradient on (X**T X + alpha I) w = X**T y: iterations ~ sqrt(kappa) log(1/tol), each iteration two matvecs O(nnz(X)); lsqr is CG on the normal equations through Golub-Kahan bidiagonalisation without forming X**T X, better conditioned; sag/saga cost O(p) per sample with linear rate O(log(1/eps)) when step 1/(16 L)` |
+| `0x234F` | `Ridge with sample weights` | `min sum_i s_i (y_i - x_i w)**2 + alpha \|\|w\|\|**2: rescale rows by sqrt(s_i); intercept handled by centering with the weighted mean` |
+| `0x2350` | `RidgeClassifier` | `encodes classes as {-1,+1} (one column per class when K>2) and solves ridge regression on the targets; decision = X w + b, predicted class argmax; no probability model` |
+| `0x2351` | `Tikhonov with generalised penalty` | `min \|\|y - X w\|\|**2 + alpha \|\|L w\|\|**2 gives w = (X**T X + alpha L**T L)**(-1) X**T y; standard form by w = L**(-1) z when L is invertible; generalised SVD gives the filter factors` |
+
+#### 420.1.2 Lasso and elastic net (coordinate descent)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2352` | `Lasso objective (Lasso, alpha)` | `min_w (1/(2 n)) \|\|y - X w\|\|**2 + alpha \|\|w\|\|_1 (note the 1/(2 n)); KKT: (1/n) X_j**T (y - X w) = alpha sign(w_j) if w_j != 0 and \|(1/n) X_j**T (y - X w)\| <= alpha if w_j = 0; both checked on a fitted model (error 4e-13)` |
+| `0x2353` | `Soft-thresholding operator` | `S(z, t) = sign(z) max(\|z\| - t, 0); proximal map of t \|\|.\|\|_1; subgradient d/dz: not differentiable at \|z\| = t, derivative 1 for \|z\|>t and 0 for \|z\|<t` |
+| `0x2354` | `Lasso coordinate descent update` | `with rho_j = X_j**T (y - X w + X_j w_j), the update w_j <- S(rho_j, n alpha)/\|\|X_j\|\|**2 (equivalently S(rho_j/n, alpha)/(\|\|X_j\|\|**2/n)); cyclic or random order; one sweep O(n p) with a residual update O(n) per coordinate; linear convergence on the support` |
+| `0x2355` | `Lasso critical regularisation alpha_max` | `alpha_max = max_j \|X_j**T y\|/n (after centering); for alpha >= alpha_max the solution is w = 0; verified, coef_ is zero just above alpha_max` |
+| `0x2356` | `Lasso duality gap (stopping rule)` | `with residual r = y - X w and scaling s = min(1, n alpha/\|\|X**T r\|\|_inf): dual D = (1/(2 n))(\|\|y\|\|**2 - \|\|y - s r\|\|**2) clipped as in coordinate descent; gap = P(w) - D(theta) >= 0 certifies suboptimality; tol compares gap with tol * \|\|y\|\|**2/n` |
+| `0x2357` | `Lasso path and warm start` | `the solution path alpha -> w(alpha) is continuous and piecewise linear; coordinate descent on a decreasing geometric grid (lasso_path, eps = alpha_min/alpha_max = 1e-3) warm-starts each fit from the last one` |
+| `0x2358` | `Lasso active set and strong rule` | `coordinate j is predicted inactive at alpha_k if \|X_j**T r(alpha_(k-1))\|/n < 2 alpha_k - alpha_(k-1) (sequential strong rule); the rule can fail, so KKT is re-checked on discarded coordinates` |
+| `0x2359` | `Lasso uniqueness and sparsity` | `the fitted vector X w is unique; w is unique if X has columns in general position; number of nonzeros <= min(n, p)` |
+| `0x235A` | `Lasso degrees of freedom` | `df = E[ number of nonzero coefficients ] (Zou-Hastie-Tibshirani) for the lasso fit; unbiased estimate = \|\|w\|\|_0` |
+| `0x235B` | `Elastic net objective (ElasticNet, alpha, l1_ratio rho)` | `min (1/(2 n)) \|\|y - X w\|\|**2 + alpha rho \|\|w\|\|_1 + (alpha (1-rho)/2) \|\|w\|\|**2; KKT (1/n) X_j**T (y - X w) - alpha (1-rho) w_j = alpha rho sign(w_j) on the support, verified (error 2e-13)` |
+| `0x235C` | `Elastic net coordinate update` | `w_j <- S(rho_j/n, alpha rho)/(\|\|X_j\|\|**2/n + alpha (1-rho)); grouping effect: highly correlated columns receive nearly equal coefficients (the coefficient difference is bounded by a multiple of sqrt(2(1 - corr_ij)) that shrinks as the L2 share alpha (1-rho) grows; Zou-Hastie)` |
+| `0x235D` | `Elastic net as augmented lasso` | `an elastic net is a lasso on [X; sqrt(n alpha (1-rho)) I] with the scaled response [y; 0], so the lasso path algorithms apply` |
+| `0x235E` | `MultiTaskLasso and MultiTaskElasticNet` | `min (1/(2 n)) \|\|Y - X W\|\|_F**2 + alpha \|\|W\|\|_21 (+ alpha(1-rho)/2 \|\|W\|\|_F**2 for the elastic net) with \|\|W\|\|_21 = sum_j \|\|W_j,:\|\|_2; KKT (1/n) X_j**T R = alpha W_j/\|\|W_j\|\| on active rows (verified, error 4e-13); row update W_j <- (1 - n alpha/\|\|rho_j\|\|)_+ rho_j/\|\|X_j\|\|**2 (block soft-thresholding); selects the same features for all tasks` |
+| `0x235F` | `Group lasso block soft threshold` | `prox of t \|\|v\|\|_2 is v max(1 - t/\|\|v\|\|, 0); the Jacobian is (1 - t/\|\|v\|\|) I + (t/\|\|v\|\|) (v v**T/\|\|v\|\|**2) for \|\|v\|\| > t and 0 inside the ball` |
+| `0x2360` | `Adaptive and relaxed lasso` | `adaptive lasso weights lambda_j = 1/\|w_ols_j\|**gamma give oracle properties; relaxed lasso refits OLS on the lasso support to remove shrinkage bias` |
+| `0x2361` | `Cross-validated path (LassoCV, ElasticNetCV)` | `picks alpha minimising mean squared validation error over a shared alpha grid of n_alphas = 100 values on a geometric scale from alpha_max down; cost K times one warm-started path` |
+| `0x2362` | `Lasso and ridge information criteria (LassoLarsIC)` | `AIC/BIC criterion = n log(2 pi sigma**2) + \|\|y - X w\|\|**2/sigma**2 + K df with K = 2 (AIC) or log n (BIC), df = number of nonzeros, sigma**2 from the OLS residual; chosen alpha minimises it along the LARS path` |
+
+#### 420.1.3 Least-angle regression family
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2363` | `LARS algorithm (Lars, lars_path method lar)` | `start w = 0; active set A of features with maximal absolute correlation c_j = X_j**T r; move along the equiangular direction u_A = X_A G_A**(-1) 1/ sqrt(1**T G_A**(-1) 1) with G_A = X_A**T X_A; the correlations of active features decrease together (verified, equal values on the first two path knots)` |
+| `0x2364` | `LARS step length` | `gamma = min_(j not in A)+ { (C - c_j)/(A_A - a_j), (C + c_j)/(A_A + a_j) } where C is the current maximal absolute correlation, A_A = (1**T G_A**(-1) 1)**(-1/2), a = X**T u_A; coefficient update w_A <- w_A + gamma A_A G_A**(-1) 1 sign; one Cholesky rank-one update per added variable` |
+| `0x2365` | `LassoLars modification` | `when an active coefficient crosses zero before the next entry, the variable is dropped: gamma_j = -w_j/(d_j) for d_j = A_A G_A**(-1) 1 components with opposite sign; the resulting piecewise-linear path equals the exact lasso path (LassoLars alpha equals Lasso alpha up to 1e-13, verified)` |
+| `0x2366` | `LARS path complexity` | `O(p) steps typically at most min(n, p) knots of the lasso path (up to 3**p in worst case for exact path), each step O(p n + \|A\|**2) with Cholesky updates; total about the cost of one OLS fit` |
+| `0x2367` | `LARS knots and piecewise linearity` | `w(alpha) is linear between knots; knot alphas decrease monotonically for LARS and the lasso variant; correlations along the path obey \|c_j(alpha)\| = n alpha for j in A in the Lasso scaling` |
+| `0x2368` | `OrthogonalMatchingPursuit` | `greedy: j* = argmax_j \|X_j**T r\|, A <- A + {j*}, w_A = lstsq(X_A, y), r = y - X_A w_A; the residual is orthogonal to the support, X_A**T r = 0, and the coefficients equal the least-squares solution on the support (both verified, error 1e-14); stop at n_nonzero_coefs or \|\|r\|\|**2 <= tol` |
+| `0x2369` | `OMP Gram variant and update` | `with Gram G = X**T X and X**T y precomputed, the correlation update c = X**T y - G_:,A w_A avoids touching n; solve via Cholesky of G_AA updated by one row per iteration: cost O(k p) per step for k selected` |
+| `0x236A` | `OMP recovery guarantee` | `exact support recovery if the mutual coherence mu of unit-norm columns satisfies k < (1 + 1/mu)/2` |
+
+#### 420.1.4 Bayesian linear regression
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x236B` | `BayesianRidge model` | `y ~ N(X w, alpha**(-1) I), w ~ N(0, lambda**(-1) I), Gamma priors on alpha (alpha_1, alpha_2) and lambda (lambda_1, lambda_2); posterior N(w_hat, Sigma) with Sigma = (alpha X**T X + lambda I)**(-1), w_hat = alpha Sigma X**T y (both verified, error 4e-15)` |
+| `0x236C` | `BayesianRidge evidence updates (MacKay)` | `gamma = sum_i alpha e_i/(lambda + alpha e_i) with e_i eigenvalues of X**T X; lambda <- (gamma + 2 lambda_1)/(w**T w + 2 lambda_2); alpha <- (n - gamma + 2 alpha_1)/(\|\|y - X w\|\|**2 + 2 alpha_2); fixed point of the fitted lambda_, alpha_ confirmed to 1e-15 with the sklearn defaults 1e-6` |
+| `0x236D` | `BayesianRidge log marginal likelihood` | `L = (p/2) ln lambda + (n/2) ln alpha - E(w) - (1/2) ln det(alpha X**T X + lambda I) - (n/2) ln 2 pi + priors, E(w) = (alpha/2)\|\|y - X w\|\|**2 + (lambda/2) \|\|w\|\|**2; matches scores_[-1] to 1e-5 (the remainder is the prior term)` |
+| `0x236E` | `BayesianRidge predictive variance` | `var(y_*) = 1/alpha + x_*^T Sigma x_*; the second term is the epistemic part, which grows away from the data` |
+| `0x236F` | `ARDRegression` | `each weight has its own precision lambda_j: w_j ~ N(0, lambda_j**(-1)); updates gamma_j = 1 - lambda_j Sigma_jj, lambda_j <- (gamma_j + 2 lambda_1)/(w_j**2 + 2 lambda_2), alpha <- (n - sum gamma_j + 2 alpha_1)/(\|\|y - X w\|\|**2 + 2 alpha_2); features with lambda_j > threshold_lambda (1e4) are pruned; each iteration costs O(n p_active**2 + p_active**3)` |
+| `0x2370` | `Evidence maximisation as type-II likelihood` | `maximise p(y \| lambda, alpha) = integral p(y \| w, alpha) p(w \| lambda) dw = N(y; 0, alpha**(-1) I + lambda**(-1) X X**T); derivative d ln p/d lambda = (1/2)(p/lambda - \|\|w_hat\|\|**2 - tr Sigma)` |
+
+#### 420.1.5 Generalised linear models (deviance, IRLS, Newton)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2371` | `GLM objective in scikit-learn (PoissonRegressor, GammaRegressor, TweedieRegressor)` | `min_w (1/(2 n)) sum_i s_i d(y_i, mu_i) + (alpha/2) \|\|w\|\|**2 with mu = h(X w + b), d the unit deviance; the penalty is L2 only and the intercept is unpenalised` |
+| `0x2372` | `Poisson unit deviance` | `d(y, mu) = 2 (y ln(y/mu) - y + mu) (y ln(y/mu) := 0 at y = 0); with log link, derivative with respect to eta = ln mu: d d/d eta = 2 (mu - y); verified against mean_poisson_deviance (1e-16)` |
+| `0x2373` | `Gamma unit deviance` | `d(y, mu) = 2 (ln(mu/y) + y/mu - 1); with log link d d/d eta = 2 (1 - y/mu); verified` |
+| `0x2374` | `Tweedie unit deviance` | `d(y, mu) = 2 ( y**(2-p)/((1-p)(2-p)) - y mu**(1-p)/(1-p) + mu**(2-p)/(2-p) ), p not in {0, 1, 2}; limits: p=0 normal (y-mu)**2, p=1 Poisson, p=2 Gamma, p=3 inverse Gaussian (y-mu)**2/(y mu**2); verified against mean_tweedie_deviance (1e-16)` |
+| `0x2375` | `Tweedie gradient and IRLS weights (log link)` | `d/d eta of d/2 = (mu - y) mu**(1-p); gradient of objective X**T [(mu - y) mu**(1-p)]/n + alpha w verified at the fitted solution (1e-9); Fisher weights W = mu**(2-p); Newton/IRLS step w <- w + (X**T W X/n + alpha I)**(-1) (X**T [(y - mu) mu**(1-p)]/n - alpha w)` |
+| `0x2376` | `Poisson gradient and Hessian (log link)` | `gradient X**T (mu - y)/n + alpha w (verified to 8e-9); Hessian X**T diag(mu) X/n + alpha I, positive definite; IRLS equals Newton because the log link is canonical for the Poisson family` |
+| `0x2377` | `Gamma gradient and Hessian (log link)` | `gradient X**T (1 - y/mu)/n + alpha w; observed Hessian X**T diag(y/mu) X/n + alpha I; Fisher weights are 1 (so Fisher scoring is a plain least-squares step)` |
+| `0x2378` | `IRLS step` | `solve the weighted least squares (X**T W X) w_new = X**T W z with working response z = eta + (y - mu)/(d mu/d eta) and weights W = (d mu/d eta)**2/V(mu); equal to Newton for canonical links, Fisher scoring otherwise; each iteration O(n p**2 + p**3)` |
+| `0x2379` | `GLM solver lbfgs and newton-cholesky` | `lbfgs: O(m p) memory two-loop recursion; newton-cholesky: Cholesky of the p x p Hessian each step, quadratic convergence, best when n >> p and p small; line search on the penalised deviance` |
+| `0x237A` | `GLM link functions` | `identity h(x) = x, log h(x) = exp(x), logit h(x) = 1/(1 + exp(-x)); derivative of mean wrt eta: 1, mu, mu (1 - mu)` |
+| `0x237B` | `Negative-binomial and quasi-likelihood extension` | `variance V(mu) = mu + mu**2/theta gives the NB2 deviance 2 [ y ln(y/mu) - (y + theta) ln((y + theta)/(mu + theta)) ]; gradient (mu - y) theta/(mu + theta) wrt eta for the log link` |
+
+#### 420.1.6 Logistic regression and linear classifiers
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x237C` | `Binary logistic regression objective (LogisticRegression, C)` | `min_w C sum_i s_i log(1 + exp(-y_i x_i w)) + (1/2) \|\|w\|\|**2 (labels in {-1,+1}); gradient C X**T (p - t) + w with p = sigma(X w), t in {0,1}; verified at the fitted solution (1e-7); the intercept is unpenalised by lbfgs and newton-cg` |
+| `0x237D` | `Logistic Hessian and Newton step` | `H = C X**T diag(p (1 - p)) X + I, 0 < p(1 - p) <= 1/4 so H <= C X**T X/4 + I; Hessian-vector product H v = C X**T (D (X v)) + v in O(nnz(X)) (used by newton-cg); IRLS step uses W = diag(p (1 - p))` |
+| `0x237E` | `Logistic loss separability and divergence` | `for linearly separable data without penalty the loss infimum is 0 and \|\|w\|\| diverges (direction converges to the hard-margin SVM direction); with L2 the minimiser is unique and finite` |
+| `0x237F` | `Multinomial logistic regression` | `min_W C sum_i -log softmax(W x_i)_(y_i) + (1/2) \|\|W\|\|_F**2; gradient C (P - Y)**T X + W verified (4e-7); Hessian blocks C sum_i (diag(p_i) - p_i p_i**T) kron x_i x_i**T + I, rank-deficient along the shift direction (softmax is shift-invariant) so the penalty fixes the gauge` |
+| `0x2380` | `Multinomial Hessian-vector product` | `for V in R**(K x p): H V = C sum_i x_i (diag(p_i) - p_i p_i**T)(V x_i) outer-assembled + V, cost O(n K p) per product` |
+| `0x2381` | `Logistic regularisation paths (LogisticRegressionCV)` | `L1 penalty uses solvers liblinear or saga; saga proximal step w <- S(w - eta g, eta/C) with variance-reduced stochastic gradient g; the L1/L2 elastic net objective adds l1_ratio` |
+| `0x2382` | `Liblinear dual coordinate descent for L2 logistic loss` | `dual min_alpha (1/2) alpha**T Q alpha + sum_i [alpha_i ln alpha_i + (C - alpha_i) ln(C - alpha_i)] with 0 <= alpha_i <= C, Q_ij = y_i y_j x_i.x_j; single-variable Newton step per coordinate; for hinge/squared hinge the closed-form clipped update alpha_i <- min(max(alpha_i - G_i/Q_ii, 0), C)` |
+| `0x2383` | `LinearSVC squared-hinge primal` | `min (1/2)\|\|w\|\|**2 + C sum max(0, 1 - y_i w.x_i)**2; gradient w - 2 C sum_i y_i x_i max(0, 1 - y_i w.x_i); generalised Hessian I + 2 C X_I**T X_I over the margin violators I (piecewise quadratic, one-sided second derivative); trust-region Newton in liblinear` |
+| `0x2384` | `Hinge loss subgradient` | `l(m) = max(0, 1 - m) with m = y f(x); subgradient -1 for m < 1, 0 for m > 1, any value in [-1,0] at m = 1` |
+
+#### 420.1.7 Stochastic gradient estimators (SGDClassifier, SGDRegressor)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2385` | `SGD update with L2 penalty` | `w <- (1 - eta alpha) w - eta l'(y, w.x) x, implemented as a scalar weight scaling wscale plus a sparse step to keep the cost O(nnz(x)); intercept updated with its own (smaller) rate` |
+| `0x2386` | `SGD learning-rate schedules` | `constant eta0; optimal eta_t = 1/(alpha (t + t0)) with t0 set from a heuristic on the loss slope; invscaling eta_t = eta0/t**power_t; adaptive divides eta by 5 after n_iter_no_change stalled epochs; pa1 and pa2 use the passive-aggressive step` |
+| `0x2387` | `SGD loss derivatives` | `hinge -y [m<1]; squared_hinge -2 y max(0, 1 - m); log_loss -y/(1 + exp(m)); modified_huber: -4y for m < -1, -2 y (1 - m) for -1 <= m < 1, 0 otherwise; perceptron -y [m <= 0]; squared_error f - y; huber: (f - y) for \|f - y\| <= eps else eps sign(f - y); epsilon_insensitive sign(f - y) [\|f - y\| > eps]; squared_epsilon_insensitive 2 (\|f - y\| - eps)_+ sign(f - y)` |
+| `0x2388` | `Modified Huber loss` | `l(m) = max(0, 1 - m)**2 for m >= -1, -4 m for m < -1; convex, once differentiable, gives probability estimate clip((f + 1)/2, 0, 1)` |
+| `0x2389` | `SGD averaging (ASGD)` | `w_bar_t = (1/(t - t0)) sum_(s>t0) w_s: Polyak-Ruppert averaging attains the optimal 1/t rate for strongly convex loss with a robust step size` |
+| `0x238A` | `SGD convergence rates` | `strongly convex mu with unbiased gradient variance G**2: E f(w_t) - f* = O(G**2/(mu t)) for eta_t = 1/(mu t); constant eta gives a noise ball of size O(eta G**2/mu)` |
+| `0x238B` | `Passive-aggressive PA-I, PA-II` | `tau_t = min(C, l_t/\|\|x_t\|\|**2) (PA-I) or l_t/(\|\|x_t\|\|**2 + 1/(2 C)) (PA-II) with hinge loss l_t = max(0, 1 - y_t w.x_t); update w <- w + tau_t y_t x_t, which is the closed-form solution of min (1/2)\|\|w - w_t\|\|**2 + C xi s.t. margin; verified bit-for-bit against sklearn (1e-16) for one epoch; note the PassiveAggressive classes are deprecated in 1.8 in favour of SGD with learning_rate pa1/pa2` |
+| `0x238C` | `Passive-aggressive regression` | `epsilon-insensitive loss l = max(0, \|y - w.x\| - eps), tau = min(C, l/\|\|x\|\|**2), w <- w + tau sign(y - w.x) x` |
+| `0x238D` | `Perceptron update` | `if y_t w.x_t <= 0: w <- w + eta y_t x_t; verified against sklearn (0); Novikoff bound: at most (R/gamma)**2 mistakes for margin gamma and radius R on separable data` |
+
+#### 420.1.8 Robust and quantile regression
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x238E` | `Quantile regression (QuantileRegressor, tau)` | `min (1/n) sum_i rho_tau(y_i - x_i w) + alpha \|\|w\|\|_1 with pinball loss rho_tau(r) = tau r_+ + (1 - tau) r_-; subgradient -(tau - [r < 0]) x_i; solved as a linear program with highs; at the optimum about a fraction tau of residuals is negative (0.53 for tau = 0.3 on a toy fit, the exact count is the number of non-interpolated points)` |
+| `0x238F` | `Quantile LP formulation` | `min tau 1**T u + (1 - tau) 1**T v + n alpha 1**T (w+ + w-) s.t. X w + u - v = y, u, v, w+, w- >= 0: 2n + 2p variables, dual is a bounded-variable LP` |
+| `0x2390` | `Huber regression objective (HuberRegressor, epsilon, alpha)` | `min_(w, sigma) sum_i [ sigma + H_eps((y_i - x_i w)/sigma) sigma ] + alpha \|\|w\|\|**2 with H_eps(z) = z**2 if \|z\| < eps, 2 eps \|z\| - eps**2 otherwise; jointly convex in (w, sigma); the scale sigma is estimated simultaneously (0.18 on the test problem)` |
+| `0x2391` | `Huber gradient` | `d/dw: -sum_i psi_eps(z_i) x_i + 2 alpha w with psi = 2 z clipped to +-2 eps; d/dsigma: sum_i (1 - [\|z_i\| < eps] z_i**2 - [\|z_i\| >= eps] eps**2) per the objective above; the finite-difference gradient at the sklearn solution is below 6e-4` |
+| `0x2392` | `RANSAC iteration count` | `N = ceil(log(1 - p)/log(1 - w**s)) trials for inlier fraction w, sample size s, success probability p (6.84 for p = 0.99, w = 0.7, s = 2 so 7 trials); model refit on the consensus set` |
+| `0x2393` | `Theil-Sen estimator` | `slope = spatial (geometric) median of OLS coefficients on random p+1-point subsets; spatial median minimises sum_k \|\|b_k - m\|\|_2 by the Weiszfeld iteration m <- sum_k b_k/\|\|b_k - m\|\| / sum_k 1/\|\|b_k - m\|\|; breakdown point about 29 percent for large p` |
+| `0x2394` | `Theil-Sen combinatorial cost` | `number of subsets C(n, p+1) capped by max_subpopulations (1e4), each solve O(p**3)` |
+| `0x2395` | `Isotonic regression (pool adjacent violators)` | `min sum_i w_i (y_i - f_i)**2 s.t. f_1 <= ... <= f_n; the PAV merges adjacent violating blocks into their weighted mean in O(n); solution f_i = max_(s<=i) min_(t>=i) avg(y_s..t) (min-max formula); gradient of fit with respect to y is the block-averaging projection matrix` |
+| `0x2396` | `Multi-output ridge and lasso sharing` | `the same X-side factorisation (SVD or Cholesky) is reused for every response column; Lasso is solved per column, MultiTaskLasso couples columns by the L21 norm` |
+
+---
+
+## Part 421 — scikit-learn support vector machines, kernel ridge and kernel feature maps
+
+### 421.1 Support vector machines (libsvm and liblinear conventions of scikit-learn 1.9.1; KKT, dual coefficients and decision-function derivative verified on fitted models)
+
+#### 421.1.1 SVC and NuSVC (classification duals)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2397` | `C-SVC primal` | `min_(w,b,xi) (1/2)\|\|w\|\|**2 + C sum_i xi_i s.t. y_i (w.phi(x_i) + b) >= 1 - xi_i, xi_i >= 0; equivalent to unconstrained (1/2)\|\|w\|\|**2 + C sum max(0, 1 - y_i f(x_i))` |
+| `0x2398` | `C-SVC dual` | `max_alpha sum_i alpha_i - (1/2) alpha**T Q alpha, Q_ij = y_i y_j k(x_i, x_j), s.t. 0 <= alpha_i <= C, y**T alpha = 0; concave quadratic program; w = sum_i alpha_i y_i phi(x_i); dual_coef_ stores alpha_i y_i and sums to zero (verified, 0.0)` |
+| `0x2399` | `SVC decision function` | `f(x) = sum_(i in SV) alpha_i y_i k(x_i, x) + b; matches decision_function to 5e-15; cost O(n_SV d) per prediction for the RBF kernel` |
+| `0x239A` | `SVC KKT conditions` | `alpha_i = 0 implies y_i f(x_i) >= 1; 0 < alpha_i < C implies y_i f(x_i) = 1 (free support vectors, margin residual 2e-7 in the test); alpha_i = C implies y_i f(x_i) <= 1; b follows from any free SV or the average of the bounds` |
+| `0x239B` | `SMO working-set selection (libsvm WSS 2)` | `gradient G = Q alpha - 1; i = argmax_(t in I_up) -y_t G_t; j = argmin_(t in I_low) { -(b_it**2)/a_it } with b_it = -y_i G_i + y_t G_t, a_it = Q_ii + Q_tt - 2 y_i y_t Q_it (a_it replaced by tau = 1e-12 if not positive); stop when m(alpha) - M(alpha) <= tol` |
+| `0x239C` | `SMO two-variable analytic update` | `with a = K_ii + K_jj - 2 K_ij: alpha_j <- alpha_j + y_j (E_i - E_j)/a, clipped to [L, H] with L = max(0, alpha_j - alpha_i), H = min(C, C + alpha_j - alpha_i) for y_i != y_j and L = max(0, alpha_i + alpha_j - C), H = min(C, alpha_i + alpha_j) for y_i = y_j; then alpha_i <- alpha_i + y_i y_j (alpha_j_old - alpha_j) preserving y**T alpha` |
+| `0x239D` | `SMO gradient update` | `G_t <- G_t + Q_ti Delta alpha_i + Q_tj Delta alpha_j: two kernel-row evaluations per iteration, O(n) each; kernel rows are cached in an LRU cache of cache_size MB; training scales between O(n**2) and O(n**3) in samples` |
+| `0x239E` | `Shrinking heuristic` | `variables at a bound with gradient far from the violating pair are removed from the active set; the gradient of removed variables is reconstructed once at the end` |
+| `0x239F` | `Primal-dual gap for the SVM` | `P(w) - D(alpha) = C sum_i xi_i - sum_i alpha_i (1 - y_i f(x_i)) >= 0 at feasible points; zero at the optimum, equal to \|\|w\|\|**2 + C sum xi - sum alpha` |
+| `0x23A0` | `Margin and support vector facts` | `geometric margin 1/\|\|w\|\| with \|\|w\|\|**2 = alpha**T Q alpha; n_SV >= number of margin violators; leave-one-out error <= n_SV/n` |
+| `0x23A1` | `NuSVC (nu-SVM) dual` | `min_alpha (1/2) alpha**T Q alpha s.t. 0 <= alpha_i <= 1/n, y**T alpha = 0, e**T alpha >= nu; nu is an upper bound on the fraction of margin errors (points with y f < rho) and a lower bound on the fraction of support vectors (Scholkopf et al.); margin errors are counted against the optimised margin rho, not against 1 (toy fit: 17 support vectors of 40 for nu = 0.3, consistent with the lower bound)` |
+| `0x23A2` | `NuSVC relation to C-SVC` | `NuSVC(nu) and SVC(C = 1/(rho n)) give the same classifier where rho is the optimal margin variable of the nu-problem; rho is output by libsvm and is 1 only after rescaling` |
+| `0x23A3` | `One-class SVM (OneClassSVM, nu)` | `dual min (1/2) alpha**T K alpha s.t. 0 <= alpha_i <= 1/(nu n), sum_i alpha_i = 1 (libsvm scales so that 0 <= alpha_i <= 1 and sum alpha_i = nu n: the fitted sum of dual_coef_ equals 8 for n = 40, nu = 0.2, verified); decision f(x) = sum_i alpha_i k(x_i, x) - rho; outlier iff f(x) < 0` |
+| `0x23A4` | `One-class SVM nu property` | `the fraction of training outliers is at most nu and the fraction of support vectors is at least nu (0.2 outliers exactly in the test); the problem is equivalent to SVDD with the RBF kernel` |
+| `0x23A5` | `SVDD (smallest enclosing ball)` | `min R**2 + C sum xi_i s.t. \|\|phi(x_i) - a\|\|**2 <= R**2 + xi_i; dual max sum alpha_i k(x_i, x_i) - alpha**T K alpha, 0 <= alpha_i <= C, sum alpha_i = 1; for stationary kernels (k(x, x) constant) it is the one-class SVM` |
+| `0x23A6` | `SGDOneClassSVM` | `linear one-class SVM objective (nu/2)\|\|w\|\|**2 + (1/n) sum max(0, rho - w.x_i) - rho by SGD, combined with a Nystroem or RBFSampler feature map for the kernel case; update w <- (1 - eta nu) w + eta [rho > w.x] x` |
+| `0x23A7` | `Multiclass SVC (one-vs-one)` | `K(K-1)/2 binary problems each with about 2n/K samples; since training is super-linear in the sample count the total is cheaper than K one-vs-rest problems on n samples; decision_function_shape='ovr' converts the pairwise votes (plus normalised confidences) to K scores` |
+| `0x23A8` | `Platt scaling in SVC(probability=True)` | `fits P(y=1\|f) = 1/(1 + exp(A f + B)) by minimising sum -t_i ln p_i - (1 - t_i) ln(1 - p_i) with smoothed targets t_i = (n_+ + 1)/(n_+ + 2) for positives and 1/(n_- + 2) for negatives (Lin-Lin-Weng Newton method with line search, 5-fold CV decision values); the same objective is minimised by sklearn's _SigmoidCalibration, whose fitted gradient on A is 3e-7 (libsvm's internal fit itself was not run)` |
+
+#### 421.1.2 Decision function derivatives and kernels
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23A9` | `Gradient of decision function (RBF)` | `grad_x f(x) = -2 gamma sum_i alpha_i y_i k(x_i, x) (x - x_i); finite-difference error 5e-10; used for adversarial examples and for saliency of kernel machines; cost O(n_SV d)` |
+| `0x23AA` | `Gradient of decision function (polynomial)` | `for k = (gamma x_i.x + c0)**d: grad_x f = sum_i alpha_i y_i d gamma (gamma x_i.x + c0)**(d-1) x_i` |
+| `0x23AB` | `Gradient of decision function (sigmoid kernel)` | `k = tanh(gamma x_i.x + c0): grad_x f = sum_i alpha_i y_i gamma (1 - k**2) x_i; not positive definite in general, so the dual may be nonconvex` |
+| `0x23AC` | `Hessian of RBF decision function` | `H_f(x) = sum_i alpha_i y_i k(x_i, x) [4 gamma**2 (x - x_i)(x - x_i)**T - 2 gamma I]` |
+| `0x23AD` | `Dependence of the dual solution on C` | `on a fixed set of free support vectors F the KKT conditions are linear in (alpha_F, b); hence alpha(C) is piecewise linear in C and the full path can be traced by an event-driven algorithm (Hastie-Rosset-Tibshirani-Zhu SVM path), with events when a point enters or leaves the margin or hits the bound` |
+| `0x23AE` | `Linear kernel, polynomial, RBF, sigmoid, laplacian, chi2 kernels (pairwise)` | `linear x.y; polynomial (gamma x.y + c0)**d; rbf exp(-gamma \|\|x - y\|\|**2); sigmoid tanh(gamma x.y + c0); laplacian exp(-gamma \|\|x - y\|\|_1); additive chi2 -sum (x - y)**2/(x + y); exponential chi2 exp(-gamma sum (x - y)**2/(x + y)); cosine x.y/(\|\|x\|\| \|\|y\|\|); all except sigmoid and additive chi2 are positive semi-definite` |
+| `0x23AF` | `RBF kernel gradient with respect to gamma` | `d k/d gamma = -\|\|x - y\|\|**2 k; gamma = 1/(2 sigma**2) (scale = 1/(n_features Var(X)) default)` |
+| `0x23B0` | `Kernel trick Gram matrix properties` | `K = Phi Phi**T positive semi-definite, centering H K H with H = I - 11**T/n, eigenvalues of the centred Gram equal n times the feature covariance eigenvalues (verified for KernelPCA, 2e-15)` |
+| `0x23B1` | `Mercer and closure rules` | `sums, products, positive scalings, pointwise limits and compositions with exp of positive semi-definite kernels are positive semi-definite; k(x, y) = exp(-gamma d(x, y)) is positive definite for all gamma iff d is conditionally negative definite` |
+| `0x23B2` | `Nystroem feature map` | `choose m landmarks L: phi(x) = K_mm**(-1/2) k_m(x), K_mm = k(L, L); K approx K_nm K_mm**(-1) K_mn; cost O(n m d + m**3), error decays as sampling quality grows` |
+| `0x23B3` | `RBFSampler (random Fourier features)` | `phi(x) = sqrt(2/D) cos(W x + b), W ~ N(0, 2 gamma I), b ~ U[0, 2 pi]; E[phi(x).phi(y)] = exp(-gamma \|\|x - y\|\|**2); variance of the estimate <= 2/D (Rahimi-Recht)` |
+| `0x23B4` | `AdditiveChi2Sampler, SkewedChi2Sampler, PolynomialCountSketch` | `additive chi2: sampled at frequencies 0, +-L, ... from the Fourier transform sech(pi w) of the homogeneous kernel; polynomial count sketch approximates (gamma x.y + c0)**d via the FFT of d count sketches in O(d D log D)` |
+
+#### 421.1.3 SVR, NuSVR and LinearSVR
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23B5` | `epsilon-SVR primal` | `min (1/2)\|\|w\|\|**2 + C sum (xi_i + xi_i*) s.t. y_i - w.phi(x_i) - b <= eps + xi_i, w.phi(x_i) + b - y_i <= eps + xi_i*, xi, xi* >= 0; epsilon-insensitive loss max(0, \|r\| - eps); derivative sign(r) outside the tube, 0 inside` |
+| `0x23B6` | `epsilon-SVR dual` | `min (1/2)(a - a*)**T K (a - a*) + eps sum (a + a*) - y**T (a - a*) s.t. sum (a - a*) = 0, 0 <= a, a* <= C; dual_coef_ = a - a* (sum 0 verified, \|coef\| <= C verified)` |
+| `0x23B7` | `SVR KKT` | `\|y_i - f(x_i)\| < eps implies coefficient 0; free coefficient (0 < \|a - a*\| < C) implies \|y_i - f(x_i)\| = eps (residual error 9e-8); \|coef\| = C implies \|y_i - f(x_i)\| >= eps` |
+| `0x23B8` | `NuSVR` | `tube width eps is optimised: min (1/2)\|\|w\|\|**2 + C (nu eps + (1/n) sum (xi + xi*)); nu bounds the fraction of points outside the tube from above and the fraction of support vectors from below` |
+| `0x23B9` | `LinearSVR primal and loss` | `epsilon_insensitive (L1) or squared_epsilon_insensitive (L2) loss with liblinear dual coordinate descent: alpha_i <- min(max(alpha_i - (G_i + eps sign)/ (Q_ii + D_ii), -C), C)` |
+
+#### 421.1.4 Kernel ridge and kernel methods
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23BA` | `Kernel ridge regression (KernelRidge, alpha)` | `min_f sum_i (y_i - f(x_i))**2 + alpha \|\|f\|\|_H**2; dual_coef_ = (K + alpha I)**(-1) y (error 4e-16), f(x) = sum_i a_i k(x_i, x); cost O(n**3) factorisation (Cholesky n**3/3), O(n**2) memory, O(n) per prediction` |
+| `0x23BB` | `KRR leave-one-out and hat matrix` | `H = K (K + alpha I)**(-1); LOO residual (y_i - f_i)/(1 - H_ii) exactly, as for ridge; effective degrees of freedom tr H = sum_i lambda_i/(lambda_i + alpha)` |
+| `0x23BC` | `KRR spectral filter and gradient` | `with K = U Lambda U**T: a = U diag(1/(lambda_i + alpha)) U**T y; d a/d alpha = -(K + alpha I)**(-1) a; d f(x)/d x = sum_i a_i grad_x k(x_i, x)` |
+| `0x23BD` | `Kernel logistic regression` | `min_a sum_i log(1 + exp(-y_i (K a)_i)) + (alpha/2) a**T K a; gradient K (p - t) + alpha K a with p = sigma(K a), t in {0,1}; Newton step solves (K W K + alpha K) delta = -(K (p - t) + alpha K a) with W = diag(p (1 - p)), cost O(n**3) per iteration` |
+| `0x23BE` | `Kernel PCA (KernelPCA)` | `eigendecomposition of the centred Gram Kc = H K H; projections z = sqrt(lambda_k) u_k for training points and k_c(x)**T u_k/sqrt(lambda_k) for new points; centring of a test kernel row k_c = k - 1 K/n - mean + mean; cost O(n**3) (arpack top-k O(k n**2)); the pre-image problem is solved by kernel ridge (fit_inverse_transform)` |
+| `0x23BF` | `Sentinel kernel library (regression/svm/kernels.py)` | `Linear, Poly, RBF, Sigmoid, Constant, White, Sum (k1 + k2), Product (k1 k2), Laplacian exp(-gamma \|\|x - y\|\|_1); HistogramIntersection K = sum_i min(x_i, y_i) (positive definite on nonnegative histograms, gradient wrt x_i is [x_i < y_i]); ChiSquare K = exp(-gamma sum_i (x_i - y_i)**2/(x_i + y_i + 1e-8)) (the exponential chi2 kernel, positive definite for nonnegative data)` |
+| `0x23C0` | `Sentinel KernelLasso, KernelElasticNet, KernelLars` | `the Gram matrix K = k(X, X) is used as the design matrix of the ordinary Lasso, ElasticNet or Lars: min_a (1/(2 n)) \|\|y - K a - b\|\|**2 + alpha \|\|a\|\|_1 (+ elastic net L2 term); prediction f(x) = k(x, X) a + b; coordinate-descent update a_j <- S(K_j.r_j/n, alpha)/(\|\|K_j\|\|**2/n) with r_j the partial residual; the penalty is on a, not on the RKHS norm a**T K a (unlike KernelRidge), so the solution sparsifies the training points that enter the expansion; cost O(n**2) per sweep` |
+| `0x23C1` | `Sentinel AnovaKernel (degree d, gamma)` | `K(x, y) = sum_(i1<...<id) prod_(m=1..d) exp(-gamma (x_im - y_im)**2) = e_d(h) the elementary symmetric polynomial of h_i = exp(-gamma (x_i - y_i)**2); computed by the dynamic programme dp[k] += h_i dp[k-1] over features (O(d D) per pair, O(n m d D) for a Gram matrix, no combinatorial sum); derivative d e_d/d h_i = e_(d-1)(h without i), also by recursion; DP equals the brute-force enumeration (checked, D = 6, d = 3, error below 1e-15)` |
+
+---
+
+## Part 422 — scikit-learn Gaussian processes: marginal likelihood, kernel gradients, posterior, Laplace classification
+
+### 422.1 Gaussian process regression and classification (sklearn.gaussian_process; the log marginal likelihood and every kernel gradient with respect to log-hyperparameters were compared with finite differences and with the library)
+
+#### 422.1.1 GP regression marginal likelihood
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23C2` | `GP log marginal likelihood` | `ln p(y\|X, theta) = -(1/2) y**T K_y**(-1) y - (1/2) ln det K_y - (n/2) ln 2 pi with K_y = K_theta + sigma_n**2 I; computed via L L**T = K_y: alpha = L**(-T) L**(-1) y, ln det K_y = 2 sum ln L_ii; sklearn adds a 1e-10 jitter (alpha) so the match with the closed form is 2e-8; cost n**3/3 flops for Cholesky, O(n**2) memory` |
+| `0x23C3` | `GP log marginal likelihood gradient` | `d ln p/d theta_j = (1/2) tr( (alpha alpha**T - K_y**(-1)) dK_y/d theta_j ) with alpha = K_y**(-1) y; verified against sklearn and by central finite differences (5e-9); the trace term needs K_y**(-1) (O(n**3)) then O(n**2) per hyperparameter; sklearn optimises log-hyperparameters with L-BFGS-B and n_restarts_optimizer random restarts` |
+| `0x23C4` | `Hessian of GP log marginal likelihood` | `with a = K**(-1) y, K_i = dK/d theta_i, K_ij = d**2 K/d theta_i d theta_j: d**2 ln p/d theta_i d theta_j = (1/2) a**T K_ij a - a**T K_i K**(-1) K_j a + (1/2) tr(K**(-1) K_i K**(-1) K_j) - (1/2) tr(K**(-1) K_ij); verified against a second-order finite difference for a scaled RBF kernel in log-parameters (error 1e-6; K_ll uses d/d ln l of K r**2/l**2 = K (r**2/l**2)**2 - 2 K r**2/l**2); not in sklearn, which uses only the gradient` |
+| `0x23C5` | `Data-fit, complexity and normalisation terms` | `the three terms of ln p are data fit -(1/2) y**T K**(-1) y, complexity penalty -(1/2) ln det K and constant -(n/2) ln 2 pi (Occam factor); with normalize_y the targets are standardised before the fit` |
+| `0x23C6` | `GP posterior predictive` | `mean mu_* = K_*^T K_y**(-1) y (verified 1e-10), covariance K_** - K_*^T K_y**(-1) K_* (+ sigma_n**2 I for noisy observations); cost O(n) per mean and O(n**2) per variance after the factorisation` |
+| `0x23C7` | `GP leave-one-out closed form` | `mu_i = y_i - [K_y**(-1) y]_i/[K_y**(-1)]_ii, sigma_i**2 = 1/[K_y**(-1)]_ii, verified against n refits (1e-15); LOO log predictive probability -(1/2) ln sigma_i**2 - (y_i - mu_i)**2/(2 sigma_i**2) - (1/2) ln 2 pi; gradient with respect to theta needs Z_j = K**(-1) dK_j` |
+| `0x23C8` | `GP posterior sampling` | `f_* = mu_* + chol(Sigma_*) z with z ~ N(0, I); jitter added for numerical positive definiteness; cost O(m**3) for m test points` |
+| `0x23C9` | `GP gradient of the predictive mean` | `d mu_*/d x_* = (d k(x_*, X)/d x_*)**T K_y**(-1) y; derivative of a GP with a twice-differentiable kernel is again a GP with cross-covariance d k/d x` |
+| `0x23CA` | `Sparse and structured GP approximations` | `subset of regressors, DTC, FITC and variational (Titsias) bounds reduce cost to O(n m**2) with m inducing points: ELBO = ln N(y; 0, Q + sigma_n**2 I) - (1/(2 sigma_n**2)) tr(K - Q), Q = K_nm K_mm**(-1) K_mn` |
+
+#### 422.1.2 Kernel hyperparameter gradients (sklearn.gaussian_process.kernels)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23CB` | `Hyperparameter convention` | `every gradient is with respect to the log of the hyperparameter: dK/d ln theta = theta dK/d theta; hyperparameters are exposed in the order listed by kernel.hyperparameters (RationalQuadratic orders alpha before length_scale); default bounds (1e-5, 1e5)` |
+| `0x23CC` | `ConstantKernel` | `k(x, y) = c; dK/d ln c = c 11**T` |
+| `0x23CD` | `WhiteKernel` | `k(x, y) = sigma**2 [x = y] (only on the diagonal of K(X, X); K(X, Y) is zero); dK/d ln sigma**2 = sigma**2 I` |
+| `0x23CE` | `RBF isotropic` | `k = exp(-r**2/(2 l**2)); dK/d ln l = K r**2/l**2 (error 3e-16); infinitely differentiable, rapid eigenvalue decay of the Gram matrix (ill-conditioned for large l)` |
+| `0x23CF` | `RBF with automatic relevance determination` | `k = exp(-(1/2) sum_d (x_d - y_d)**2/l_d**2); dK/d ln l_d = K (x_d - y_d)**2/l_d**2; a large fitted l_d means feature d is irrelevant` |
+| `0x23D0` | `Matern nu = 1/2 (exponential)` | `k = exp(-r/l); dK/d ln l = K r/l; sample paths continuous but nowhere differentiable (Ornstein-Uhlenbeck)` |
+| `0x23D1` | `Matern nu = 3/2` | `k = (1 + sqrt(3) r/l) exp(-sqrt(3) r/l); dK/d ln l = 3 (r/l)**2 exp(-sqrt(3) r/l) (error 4e-16); once mean-square differentiable` |
+| `0x23D2` | `Matern nu = 5/2` | `k = (1 + sqrt(5) r/l + 5 r**2/(3 l**2)) exp(-sqrt(5) r/l); dK/d ln l = (5/3) (r/l)**2 (1 + sqrt(5) r/l) exp(-sqrt(5) r/l) (error 6e-16); twice differentiable` |
+| `0x23D3` | `Matern general nu` | `k = (2**(1-nu)/Gamma(nu)) (sqrt(2 nu) r/l)**nu K_nu(sqrt(2 nu) r/l) with K_nu the modified Bessel function (verified for nu = 0.7, error 3e-16); the length-scale gradient uses numerical differentiation in sklearn (error 5e-6 against a finite difference) and nu = inf reduces to the RBF kernel; nu is not optimised` |
+| `0x23D4` | `RationalQuadratic` | `k = (1 + r**2/(2 alpha l**2))**(-alpha), a scale mixture of RBF kernels with Gamma-distributed inverse squared length scales; dK/d ln l = K r**2/(l**2 b) with b = 1 + r**2/(2 alpha l**2); dK/d ln alpha = K (-alpha ln b + r**2/(2 l**2 b)); both verified; tends to RBF as alpha -> infinity` |
+| `0x23D5` | `ExpSineSquared (periodic)` | `k = exp(-2 sin**2(pi r/p)/l**2); dK/d ln l = 4 sin**2(pi r/p) K/l**2; dK/d ln p = K (2 theta/l**2) sin(2 theta) with theta = pi r/p (verified to 2e-15); exactly periodic samples with period p` |
+| `0x23D6` | `DotProduct` | `k = sigma_0**2 + x.y; dK/d ln sigma_0 = 2 sigma_0**2 11**T; GP with this kernel is Bayesian linear regression with prior variance 1 on the weights; nonstationary` |
+| `0x23D7` | `Sum, Product, Exponentiation kernels` | `Sum: gradients concatenate; Product: dK/d ln theta_1 = (dK_1/d ln theta_1) K_2 and symmetric (product rule); Exponentiation k**e: dK/d ln theta = e k**(e-1) dk/d ln theta (all verified against finite differences)` |
+| `0x23D8` | `PairwiseKernel and CompoundKernel` | `wrap sklearn.metrics.pairwise kernels with a single gamma hyperparameter (gradient by finite differences) and stack several kernels for multi-class output` |
+| `0x23D9` | `Kernel additive decomposition` | `k = k_1(x_1) + k_2(x_2) gives an additive GP; the posterior mean splits as sum_m K_m K_y**(-1) y` |
+
+#### 422.1.3 GP classification (Laplace approximation)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23DA` | `GPC model (GaussianProcessClassifier)` | `latent f ~ GP(0, K), p(y_i = 1\|f_i) = sigma(f_i) (logistic) for binary, one-versus-rest or one-versus-one for K > 2 classes; no closed-form posterior` |
+| `0x23DB` | `Laplace mode equation` | `the posterior mode f_hat maximises Psi(f) = ln p(y\|f) - (1/2) f**T K**(-1) f - (1/2) ln det K - (n/2) ln 2 pi; stationarity f_hat = K (t - pi) with t in {0,1}, pi = sigma(f_hat) (verified to 1e-15 on a fitted model)` |
+| `0x23DC` | `Laplace Newton iteration` | `W = diag(pi (1 - pi)) (minus Hessian of ln p(y\|f)); f_new = (K**(-1) + W)**(-1) (W f + t - pi) = K (I + W K)**(-1) (W f + t - pi); stable form with B = I + W**(1/2) K W**(1/2) = L L**T: b = W f + t - pi, a = b - W**(1/2) L**(-T) L**(-1) W**(1/2) K b, f_new = K a; Cholesky of B each iteration O(n**3)` |
+| `0x23DD` | `Laplace approximate log marginal likelihood` | `ln q(y\|X, theta) = -(1/2) a**T f_hat + ln p(y\|f_hat) - (1/2) ln det B, a = K**(-1) f_hat (matches log_marginal_likelihood to 1e-13)` |
+| `0x23DE` | `Laplace gradient with implicit dependence` | `d ln q/d theta = explicit term (1/2) a**T dK a - (1/2) tr(W**(1/2) B**(-1) W**(1/2) dK) plus implicit term sum_i (d ln q/d f_hat_i)(d f_hat_i/d theta) with d ln q/d f_hat_i = -(1/2) [(K**(-1) + W)**(-1)]_ii d**3 ln p/d f_i**3 and d f_hat/d theta = (I + K W)**(-1) dK (t - pi); sklearn's GPC uses the full gradient in this form` |
+| `0x23DF` | `Third derivative of logistic log-likelihood` | `d**3 ln p(y_i\|f_i)/d f_i**3 = -pi_i (1 - pi_i)(1 - 2 pi_i); needed for the implicit term` |
+| `0x23E0` | `GPC predictive probability` | `latent mean m_* = k_*^T (t - pi), variance v_* = k_** - k_*^T W**(1/2) B**(-1) W**(1/2) k_*; probability approximated by the probit/logistic integral E[sigma(f_*)] ~ sigma(m_*/sqrt(1 + pi v_*/8))` |
+| `0x23E1` | `Expectation propagation alternative` | `EP matches site moments to the cavity distribution for a probit likelihood; for each site the tilted moments are available in closed form via Phi; typically better calibrated than Laplace but not implemented in sklearn` |
+
+---
+
+## Part 423 — scikit-learn decision trees and ensembles: impurity criteria, pruning, forests, boosting gradients and Newton leaves, histogram splits
+
+### 423.1 Trees and ensemble methods (impurity values read from tree_.impurity, leaf values from tree_.value, loss derivatives from sklearn._loss on scikit-learn 1.9.1)
+
+#### 423.1.1 Impurity criteria and split gain
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23E2` | `Gini impurity` | `G(t) = 1 - sum_k p_k**2; leaf prediction argmax p_k; verified on tree_.impurity (error 1e-16); range [0, 1 - 1/K]; derivative of G wrt p_k is -2 p_k` |
+| `0x23E3` | `Entropy and log_loss criteria` | `H(t) = -sum_k p_k log2 p_k (base 2 in scikit-learn, verified on tree_.impurity; criterion 'log_loss' is identical to 'entropy'); maximum log2 K; derivative -(log2 p_k + 1/ln 2)` |
+| `0x23E4` | `Weighted impurity decrease of a split` | `Delta I = (N_t/N) [ I(t) - (N_L/N_t) I(L) - (N_R/N_t) I(R) ] with sample weights in place of counts; the quantity compared with min_impurity_decrease; the chosen threshold maximises it; example root split gini 0.2499, entropy 0.4046 on the test problem` |
+| `0x23E5` | `Gini versus information gain connection` | `Gini decrease equals the variance reduction of the one-hot class indicator vector; entropy gain is the mutual information between the split indicator and the class` |
+| `0x23E6` | `Gini importance (MDI)` | `importance_j = sum_(t splits on j) (N_t/N) Delta I_t normalised to sum 1 (verified sum 1 per tree); biased toward high-cardinality features and computed on training data, so permutation importance is preferred when features are of mixed type` |
+| `0x23E7` | `Squared error criterion` | `impurity = variance of y in the node, leaf value = node mean (verified, 1e-10); proxy used for the search: sum_L y)**2/n_L + (sum_R y)**2/n_R (maximising it minimises the weighted child variance); incremental cost O(1) per candidate threshold after sorting, O(n log n) per feature` |
+| `0x23E8` | `Friedman MSE criterion` | `proxy improvement n_L n_R (mean_L - mean_R)**2/(n_L + n_R); the same maximiser as squared error for a single split but computed from the potential score of Friedman's boosting paper; leaf value is the node mean` |
+| `0x23E9` | `Absolute error (MAE) criterion` | `impurity = (1/n) sum \|y_i - median\|, leaf value = median (both verified, 1e-16); a two-heap running median makes every candidate O(log n), the whole split search O(n log n) per feature but with a larger constant; derivative sign(y - median)` |
+| `0x23EA` | `Poisson criterion` | `impurity = mean( y ln(y/mu) - y + mu ) with mu the node mean, the half Poisson deviance (verified: 0.085278 equals the closed form, which is half of mean_poisson_deviance); requires y >= 0 and mean > 0; leaf value mu` |
+| `0x23EB` | `Split search cost` | `for a node of n samples, d_try features, sorted thresholds: O(d_try n log n) with sorting, O(d_try n) with presorted or histogram bins; random forest sets d_try = sqrt(d) (classification) or d (regression default 1.0)` |
+| `0x23EC` | `Cost-complexity pruning criterion` | `R_alpha(T) = R(T) + alpha \|leaves(T)\| with R(t) = (N_t/N) I(t) and R(T) = sum over leaves; the effective alpha of an internal node t is alpha_eff(t) = (R(t) - R(T_t))/(\|leaves(T_t)\| - 1); the weakest-link node has the minimal alpha_eff; the first value in cost_complexity_pruning_path equals min alpha_eff (0.008333 on the test tree, error 0); the sequence of subtrees is nested` |
+| `0x23ED` | `Pruning path properties` | `alpha_eff values along the path are increasing, so ccp_alpha selects exactly one subtree; computing the whole path costs O(\|T\|**2) naive, O(\|T\| depth) with bottom-up aggregation` |
+| `0x23EE` | `Tree depth and structure bounds` | `a binary tree with L leaves has L - 1 internal nodes; depth >= ceil(log2 L); worst-case depth n - 1; predictions cost O(depth)` |
+| `0x23EF` | `Tree prediction derivative` | `piecewise constant: derivative with respect to x is zero almost everywhere and undefined at thresholds; derivatives with respect to leaf values are indicator vectors` |
+
+#### 423.1.2 Forests and bagging
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23F0` | `Bootstrap sampling and OOB fraction` | `the probability that a sample is left out of a bootstrap of size n is (1 - 1/n)**n -> e**(-1) ~ 0.368; out-of-bag prediction averages only trees that did not see the sample` |
+| `0x23F1` | `Random forest prediction` | `classification averages class probabilities (soft voting), regression averages tree outputs: f(x) = (1/B) sum_b T_b(x); variance of the average with pairwise tree correlation rho and tree variance sigma**2: rho sigma**2 + (1 - rho) sigma**2/B` |
+| `0x23F2` | `Extremely randomised trees` | `for each candidate feature draw the threshold uniformly in [min, max] of the node values and pick the best of the random splits; no bootstrap by default; lower variance, cost O(d_try n) per node without sorting` |
+| `0x23F3` | `Isolation forest anomaly score` | `s(x, n) = 2**( - E[h(x)]/c(n) ), c(n) = 2 H(n - 1) - 2 (n - 1)/n with harmonic number H(i) ~ ln i + 0.5772156649 (c(256) verified to 1e-9); h(x) is the path length plus c(size of leaf) for unsplit nodes; sklearn score_samples returns -s; max_samples 256 and height limit ceil(log2 256) = 8` |
+| `0x23F4` | `Isolation forest cost` | `training O(B psi log psi) with psi = max_samples, scoring O(B log psi) per point, independent of n` |
+| `0x23F5` | `BaggingClassifier/Regressor` | `bootstrap or subsample rows (max_samples) and columns (max_features); averages probabilities or predictions; random patches combine both` |
+| `0x23F6` | `VotingClassifier / VotingRegressor` | `hard vote argmax sum_m w_m [pred_m = c]; soft vote argmax_c sum_m w_m p_m(c); regressor f = sum_m w_m f_m/sum w_m` |
+| `0x23F7` | `Stacking (StackingClassifier/Regressor)` | `level-1 features z_i = (f_m^(-fold(i))(x_i))_m produced by cross_val_predict, final estimator fits z -> y with passthrough optional; base estimators are then refit on all data; avoids leakage because z_i is out-of-fold` |
+
+#### 423.1.3 Gradient boosting (GradientBoosting*)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x23F8` | `Gradient boosting algorithm` | `F_0 = argmin_c sum L(y_i, c); for m = 1..M: r_im = -dL(y_i, F)/dF at F_(m-1), fit a regression tree to r (squared error), replace its leaf values by the line-search argmin_gamma sum_(x in leaf) L(y_i, F_(m-1) + gamma), F_m = F_(m-1) + nu T_m; nu the learning rate; subsample < 1 gives stochastic gradient boosting with out-of-bag improvements` |
+| `0x23F9` | `Squared error` | `L = (1/2)(y - F)**2 (half loss in sklearn), r = y - F, leaf value = mean residual; init = mean(y) (verified 0.0); each stage prediction F_m = F_(m-1) + nu T_m verified exactly` |
+| `0x23FA` | `Absolute error` | `L = \|y - F\|, r = sign(y - F), leaf value = median of residuals y - F in the leaf (line search for the exact L1 problem); init = median(y); non-differentiable at F = y` |
+| `0x23FB` | `Huber loss` | `L = (1/2) r**2 for \|r\| <= delta, delta (\|r\| - delta/2) otherwise with delta the alpha-quantile of \|y - F\| recomputed every stage; negative gradient clip(r, -delta, delta); Friedman's leaf value = median residual r~ plus the mean of clip(r_i - r~, -delta, delta) over the leaf (the current sklearn code instead calls the loss's intercept-only fit on the residuals; source reading only)` |
+| `0x23FC` | `Quantile (pinball) loss` | `L = q (y - F)_+ + (1 - q)(F - y)_+; negative gradient q if y > F else q - 1 (checked: gradient -0.3 when y > F for q = 0.3); leaf = q-quantile of the residuals` |
+| `0x23FD` | `Binomial deviance (log_loss)` | `with raw score F: L = ln(1 + e**F) - y F (half the deviance), p = sigma(F), r = y - p (verified gradient p - y, Hessian p (1 - p)); init F_0 = ln(pbar/(1 - pbar)) (verified); Newton leaf value gamma = sum_leaf r_i / sum_leaf p_i (1 - p_i) (verified to 2e-16 against the fitted tree value -1.0807)` |
+| `0x23FE` | `Multinomial deviance` | `L = -sum_k y_k F_k + ln sum_k e**F_k, one tree per class and stage, r_ik = y_ik - p_ik, leaf value ((K-1)/K) sum r/sum p (1 - p) (the (K-1)/K factor is a historical convention kept by sklearn) ; cost K trees per iteration` |
+| `0x23FF` | `Exponential loss (AdaBoost via gradient boosting)` | `L = y e**(-F) + (1 - y) e**F for y in {0,1} in sklearn's scaling (equals exp(-y_pm F) up to the factor 2 in F); r = y e**(-F) - (1 - y) e**F; Newton leaf = sum r/sum (y e**(-F) + (1 - y) e**F)` |
+| `0x2400` | `Poisson, gamma and Tweedie half-losses (sklearn._loss, used by HistGradientBoosting)` | `with raw score eta (log link): Poisson L = e**eta - y eta, g = e**eta - y, h = e**eta; Gamma L = y e**(-eta) + eta, g = 1 - y e**(-eta), h = y e**(-eta); Tweedie(p) g = e**((2-p) eta) - y e**((1-p) eta), h = (2-p) e**((2-p) eta) - (1-p) y e**((1-p) eta) (gradients and Hessians compared with the library, exact); init eta_0 = ln(mean y)` |
+| `0x2401` | `Newton boosting (second-order)` | `leaf value w_leaf = -G/(H + lambda) with G = sum g_i, H = sum h_i over the leaf; stage objective sum_i [g_i f(x_i) + (1/2) h_i f(x_i)**2] + Omega(f), Omega = gamma T + (1/2) lambda sum w_leaf**2; equals the first-order gradient step only for h = 1` |
+| `0x2402` | `Split gain with second-order statistics` | `Gain = (1/2)[ G_L**2/(H_L + lambda) + G_R**2/(H_R + lambda) - (G_L + G_R)**2/(H_L + H_R + lambda) ] - gamma; sklearn's HistGradientBoosting omits the 1/2 and gamma, verified: 36.41094652 against 36.41094648 for the stored node gain (lambda = 2); the split is chosen by maximum gain, accepted if Gain > min_gain_to_split` |
+| `0x2403` | `Optimal leaf value and objective reduction` | `substituting w* = -G/(H + lambda) gives objective -(1/2) G**2/(H + lambda) per leaf, the structure score used by XGBoost and LightGBM; right leaf value -G/(H + lambda) verified to 1e-11 on a fitted HistGradientBoostingRegressor` |
+| `0x2404` | `Shrinkage and regularisation` | `learning rate nu in (0, 1], subsample fraction s, max_features, max_depth, min_samples_leaf, ccp_alpha; additive model F_M = F_0 + nu sum_m T_m; staged_predict gives all prefixes; validation early stopping stops when the monitored loss stops improving for n_iter_no_change rounds` |
+| `0x2405` | `Gradient boosting complexity` | `training O(M K d n log n) for M stages and K = 1 or number of classes (presorted), memory O(n) for the raw scores plus trees; prediction O(M depth)` |
+| `0x2406` | `Feature importance and partial dependence for boosting` | `MDI averaged over trees; partial dependence by recursion over the tree weighted by training-sample fractions` |
+
+#### 423.1.4 HistGradientBoosting estimators
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2407` | `Histogram binning` | `each feature is quantised into at most max_bins = 255 bins (plus one bin for missing values) by quantiles of a subsample of 200000; split search per feature becomes O(max_bins) after one O(n) histogram pass storing (sum g, sum h, count) per bin` |
+| `0x2408` | `Histogram subtraction trick` | `for a node with children A (smaller) and B: hist_B = hist_parent - hist_A, so only the smaller child is built from data: O(n_small d) per node instead of O(n_node d)` |
+| `0x2409` | `Gain on a histogram` | `prefix sums over bins give (G_L, H_L), the suffix gives (G_R, H_R); thresholds lie between bin edges; l2_regularization lambda enters as above; min_hessian_to_split and min_samples_leaf prune candidates` |
+| `0x240A` | `Leaf-wise (best-first) growth` | `the leaf with the largest gain is split next until max_leaf_nodes (31) or max_depth; compare with level-wise XGBoost growth` |
+| `0x240B` | `Learning of missing-value direction` | `for each split both choices (missing to the left or right) are evaluated and the better kept; no imputation needed` |
+| `0x240C` | `Categorical splits in HistGradientBoosting` | `categories sorted by G_c/(H_c + lambda), then a contiguous partition search in that order (Fisher 1958): optimal for convex losses and O(K log K) per feature` |
+| `0x240D` | `Monotonic constraints` | `a split on a constrained feature is allowed only if the (clipped) left and right leaf values satisfy w_L <= w_R (or >=); node value bounds propagate to descendants` |
+| `0x240E` | `HGB baseline and leaf learning rate` | `stored leaf values are already multiplied by the learning rate; baseline raw prediction is the loss-specific optimum (mean for squared error, log mean for Poisson/Gamma, log-odds for binary, log class priors for multiclass); absolute error and quantile losses update leaves to residual quantiles after the tree is fit` |
+| `0x240F` | `Multiclass HGB softmax` | `g_ik = p_ik - y_ik, h_ik = p_ik (1 - p_ik) (diagonal Hessian approximation); K trees per iteration` |
+
+#### 423.1.5 AdaBoost and related meta-ensembles
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2410` | `AdaBoostClassifier (SAMME)` | `err_m = sum_i w_i [h_m(x_i) != y_i]/sum w_i, alpha_m = nu (ln((1 - err_m)/err_m) + ln(K - 1)) (verified, 0.0 error), w_i <- w_i exp(alpha_m [h_m(x_i) != y_i]) then normalised; H(x) = argmax_k sum_m alpha_m [h_m(x) = k]; requires err_m < 1 - 1/K; scikit-learn 1.9.1 no longer exposes the algorithm keyword (SAMME only)` |
+| `0x2411` | `AdaBoost as forward stagewise exponential loss` | `minimising sum exp(-y_i F(x_i)) with F = sum alpha_m h_m gives alpha_m = (1/2) ln((1 - err)/err) for K = 2 (the SAMME alpha is twice this, equivalent up to scale); training error bound prod_m 2 sqrt(err_m (1 - err_m))` |
+| `0x2412` | `AdaBoostRegressor (R2)` | `normalised loss L_i in [0, 1] (linear \|e_i\|/max\|e\|, square, or exponential), average loss Lbar = sum w_i L_i, beta = Lbar/(1 - Lbar), w_i <- w_i beta**((1 - L_i) nu); prediction is the weighted median of the h_m(x) with weights ln(1/beta_m)` |
+| `0x2413` | `Sentinel boosting variants (regression/ensemble/boosting/boosting.py)` | `all keep F_m = F_(m-1) + (step) and fit a weak learner (tree or any module) to a per-sample target: Gradient target = -dL/dF; Newton target = g/(h + l2_regularization) with h = 1 for squared error and the constant heuristic 1e-3 for absolute error, quantile and out-of-Huber-range samples (the leaf is then the mean of per-sample Newton steps, not the XGBoost ratio sum g/(sum h + lambda)); Adam variant treats each stage output u_t as a gradient, m_t = beta_1 m_(t-1) + (1 - beta_1) u_t, v_t = beta_2 v_(t-1) + (1 - beta_2) u_t**2 and adds learning_rate m_hat/(sqrt(v_hat) + eps) with bias correction; Accelerated variant evaluates the gradient at the look-ahead point F~ = F_curr + momentum (F_curr - F_prev) (Nesterov boosting); Natural variant divides the gradient by (Fisher information + 1e-5), the Fisher information being 1 for squared error, so it coincides with plain gradient boosting there; XGBoost*/LightGBM* classes alias the Newton and histogram-Newton boosters (source reading)` |
+| `0x2414` | `DART normalisation` | `dropped set D, k = \|D\|, new tree scaled by 1/(k + 1) (normalize_type tree), dropped trees by k/(k + 1) so the ensemble sum is preserved in expectation; cost grows with the number of dropped trees per iteration` |
+| `0x2415` | `Natural gradient boosting for distributional output` | `boost parameters theta of a distribution family, the natural gradient F(theta)**(-1) grad_theta S where S is a proper score (log score or CRPS) and F the Fisher information of the family (Gaussian: diag(1/sigma**2, 2/sigma**2) in (mu, ln sigma))` |
+| `0x2416` | `Multi-output wrappers (MultiOutputRegressor, RegressorChain)` | `independent per-target fits cost T times one fit; chain feeds earlier predictions as features: y_j hat = f_j(x, y_1 hat .. y_(j-1) hat)` |
+
+---
+
+## Part 424 — scikit-learn naive Bayes, discriminant analysis, neighbours, density estimation and mixture models
+
+### 424.1 Generative classifiers, neighbour methods and mixture models (parameters and scores compared with the fitted estimators in scikit-learn 1.9.1)
+
+#### 424.1.1 Naive Bayes
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2417` | `Naive Bayes decision rule` | `log P(c\|x) = ln pi_c + sum_j ln p(x_j\|c) - ln Z; the argmax over c of the joint log probability (predict_joint_log_proba); gradients with respect to parameters are closed form because the likelihood factorises` |
+| `0x2418` | `GaussianNB parameters` | `mu_cj = mean, sigma_cj**2 = biased variance + epsilon with epsilon = var_smoothing * max_j Var(X_j) (verified exactly); joint log likelihood ln pi_c - (1/2) sum_j [ln(2 pi sigma_cj**2) + (x_j - mu_cj)**2/sigma_cj**2] (verified 2e-15); the decision boundary is quadratic, linear if variances are equal across classes` |
+| `0x2419` | `GaussianNB incremental update (partial_fit)` | `combine (n_a, mu_a, S_a) with a batch (n_b, mu_b, S_b): n = n_a + n_b, mu = (n_a mu_a + n_b mu_b)/n, M2 = M2_a + M2_b + (mu_a - mu_b)**2 n_a n_b/n (Chan-Golub-LeVeque), variance M2/n; numerically stable single pass` |
+| `0x241A` | `MultinomialNB` | `theta_cj = (N_cj + alpha)/(N_c + alpha d) with N_cj the total count of feature j in class c, feature_log_prob_ = ln theta (verified 4e-16); log posterior is linear in the counts: ln pi_c + sum_j x_j ln theta_cj, so the model is a linear classifier with coef = ln theta` |
+| `0x241B` | `ComplementNB` | `statistics from the complement of each class: theta~_cj = (sum_(c' != c) N_c'j + alpha)/(sum_(c' != c) N_c' + alpha d), weights w_cj = -ln theta~_cj (verified: feature_log_prob_ = -ln theta~ to 3e-16), optional norm w/sum \|w\|; prediction argmax_c sum_j x_j w_cj; reduces the effect of class imbalance and of the multinomial independence error` |
+| `0x241C` | `BernoulliNB` | `theta_cj = (N_cj + alpha)/(N_c + 2 alpha) (verified 1e-16), ln p(x\|c) = sum_j [x_j ln theta_cj + (1 - x_j) ln(1 - theta_cj)] = sum_j x_j ln(theta/(1 - theta)) + sum_j ln(1 - theta_cj): linear in x; binarize threshold applied first` |
+| `0x241D` | `CategoricalNB` | `theta_cjv = (N_cjv + alpha)/(N_c + alpha n_v(j)) with n_v(j) categories of feature j; log likelihood sum_j ln theta_(c, j, x_j); unseen categories are handled by the smoothing` |
+| `0x241E` | `Laplace/Lidstone smoothing` | `adds alpha pseudo-counts: posterior mean of a Dirichlet(alpha) prior on theta; alpha -> 0 is maximum likelihood (zero-frequency problem), alpha = 1 Laplace` |
+| `0x241F` | `Naive Bayes as logistic regression` | `a binary NB with Gaussian shared variances is exactly a linear logistic model with w_j = (mu_1j - mu_0j)/sigma_j**2, b = ln(pi_1/pi_0) - sum_j (mu_1j**2 - mu_0j**2)/(2 sigma_j**2); the discriminative counterpart fits w by maximum conditional likelihood (Ng-Jordan)` |
+| `0x2420` | `Sentinel PoissonNB` | `rates lambda_cj = (sum_(i in c) x_ij + alpha)/(N_c + alpha) (alpha-smoothed, incremental update from stored sums), joint log score sum_j (x_j ln(lambda_cj + 1e-10) - lambda_cj) + ln(prior + 1e-10); omits the - ln x_j! term (constant across classes, so argmax is unchanged); exact Poisson MLE would be sum x/N_c, the smoothing adds alpha to both numerator and denominator (source reading)` |
+| `0x2421` | `Sentinel KernelNB` | `class-conditional density by a product-kernel Gaussian KDE with one bandwidth h: ln p(x\|c) = logsumexp_i( -(1/2) sum_j ((x_j - x_ij)/h)**2 ) - ln(N_c h**d (2 pi)**(d/2)); this is the full d-dimensional KDE (not a per-feature product of 1-d KDEs), stores all training points per class, prediction O(N_c d) per class; FlexibleNB inherits it (source reading)` |
+| `0x2422` | `Sentinel AODENB` | `joint counts N(c, x_p, x_j) over all feature pairs, score for class c: sum over parents p with count N(c, x_p) >= m of [ ln P(c, x_p) + sum_(j != p) ln P(x_j \| c, x_p) ], with P(c, x_p) = (N + alpha)/(N_total + K v_p alpha) and P(x_j \| c, x_p) = (N(c, x_p, x_j) + alpha)/(N(c, x_p) + v_j alpha); the Sentinel code sums the log terms over parents, whereas classical AODE averages the products P(c, x_p) prod_j P(x_j\|c, x_p) in probability space; memory O(K d**2 v**2) (source reading)` |
+
+#### 424.1.2 Discriminant analysis
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2423` | `LDA model (LinearDiscriminantAnalysis)` | `x\|c ~ N(mu_c, Sigma) with a shared covariance: delta_c(x) = x**T Sigma**(-1) mu_c - (1/2) mu_c**T Sigma**(-1) mu_c + ln pi_c; posterior softmax(delta); decision boundary hyperplane; for two classes coef = Sigma**(-1)(mu_1 - mu_0), intercept as in sklearn (both verified to 2e-15 with the pooled biased covariance)` |
+| `0x2424` | `LDA solvers` | `svd (default; whitens by the within-class SVD, O(n p min(n,p)), no covariance matrix formed), lsqr (solves Sigma w = mu_c by least squares, supports shrinkage), eigen (generalised eigenproblem S_b v = lambda S_w v, supports transform and shrinkage)` |
+| `0x2425` | `Fisher criterion` | `maximise J(v) = (v**T S_b v)/(v**T S_w v) over directions; solutions are the leading eigenvectors of S_w**(-1) S_b; at most min(K - 1, p) nonzero eigenvalues; explained_variance_ratio_ = lambda_i/sum lambda` |
+| `0x2426` | `LDA shrinkage covariance` | `Sigma_shrunk = (1 - gamma) S + gamma (tr S/p) I; 'auto' selects gamma by the Ledoit-Wolf formula; coefficient with shrinkage 0.4 verified against the formula (4e-16); makes the problem well posed for p > n` |
+| `0x2427` | `QDA (QuadraticDiscriminantAnalysis)` | `per-class covariances: delta_c(x) = -(1/2) ln det Sigma_c - (1/2)(x - mu_c)**T Sigma_c**(-1)(x - mu_c) + ln pi_c; gradient with respect to x: -Sigma_c**(-1)(x - mu_c); Hessian -Sigma_c**(-1); quadratic boundary; computed from each class SVD Sigma_c = V diag(s**2/(n_c - 1)) V**T so the inverse is a rotation and scaling; parameter count K p + K p(p+1)/2` |
+| `0x2428` | `QDA regularisation` | `the singular values squared scaled by 1/(n_c - 1) are replaced by (1 - r) s**2/(n_c - 1) + r (reg_param r), i.e. Sigma_c <- (1 - r) Sigma_c + r I in the rotated basis (source reading)` |
+| `0x2429` | `Regularised discriminant analysis (Friedman)` | `Sigma_c(alpha, gamma) = alpha Sigma_c + (1 - alpha) Sigma_pooled, then (1 - gamma) Sigma_c + gamma (tr Sigma_c/p) I; interpolates QDA (alpha = 1), LDA (alpha = 0), nearest centroid (gamma = 1 and alpha = 0)` |
+| `0x242A` | `Nearest centroid with shrinkage` | `d_c(x) = sum_j ((x_j - mu_cj)/(s_j + s_0))**2 - 2 ln pi_c, with soft-thresholded standardised centroid deviations d_cj <- sign(d_cj)(\|d_cj\| - Delta)_+ for shrink_threshold Delta (Tibshirani PAM); features with all d_cj = 0 drop out` |
+
+#### 424.1.3 Neighbours and density
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x242B` | `k-nearest neighbours prediction` | `classification: argmax_c sum_(i in N_k(x)) w_i [y_i = c], regression f = sum w_i y_i/sum w_i with w_i = 1 or 1/d_i; no training objective; the decision function is piecewise constant (a Voronoi-like partition)` |
+| `0x242C` | `KNN search cost` | `brute force O(n d) per query with an O(k) heap; KD-tree O(d log n) for d <~ 15 but degrades to O(n) in high dimension; ball tree O(d log n) with metric flexibility; build cost O(n d log n)` |
+| `0x242D` | `Radius neighbours` | `N_r(x) = {i : d(x, x_i) <= r}; outputs vote or mean; outlier_label for empty neighbourhoods` |
+| `0x242E` | `Local outlier factor` | `k-distance k_d(p), reach_dist(p, o) = max(k_d(o), d(p, o)), lrd(p) = 1/mean_(o in N_k(p)) reach_dist(p, o), LOF(p) = mean_(o in N_k(p)) lrd(o)/lrd(p); negative_outlier_factor_ = -LOF (verified to 3e-10); LOF about 1 inside a cluster and >> 1 for outliers; cost O(n k) after the neighbour search` |
+| `0x242F` | `Kernel density estimator` | `p_hat(x) = (1/n) sum_i h**(-d) K((x - x_i)/h) with normalised kernels gaussian, tophat, epanechnikov, exponential, linear, cosine; Gaussian log-density verified to 1e-15; tree-based evaluation with absolute tolerance atol and relative tolerance rtol, cost O(log n) per query for compact kernels` |
+| `0x2430` | `KDE gradient and mean-shift identity` | `grad p_hat(x) = (1/(n h**2)) sum_i K_h(x - x_i)(x_i - x) for the Gaussian kernel, so the mean-shift vector m(x) - x = h**2 grad ln p_hat(x) (verified: error 9e-11); mean shift climbs the density by x <- m(x)` |
+| `0x2431` | `KDE bandwidth selection` | `Silverman h = (n (d + 2)/4)**(-1/(d + 4)) sigma_hat; Scott h = n**(-1/(d + 4)) sigma_hat; least-squares cross-validation minimises integral p_hat**2 - (2/n) sum_i p_hat_(-i)(x_i); the asymptotic mean integrated squared error rate is O(n**(-4/(d + 4)))` |
+| `0x2432` | `Neighbourhood Components Analysis objective` | `p_ij = exp(-\|\|A x_i - A x_j\|\|**2)/sum_(k != i) exp(-\|\|A x_i - A x_k\|\|**2), p_i = sum_(j in C_i) p_ij, maximise f(A) = sum_i p_i; gradient df/dA = 2 A sum_i ( p_i sum_k p_ik x_ik x_ik**T - sum_(j in C_i) p_ij x_ij x_ij**T ) with x_ij = x_i - x_j (verified against autograd in float64, 2e-14); non-convex, cost O(n**2 d d_out) per iteration` |
+| `0x2433` | `Neighbourhood components Sentinel module` | `NeighborhoodComponentsAnalysis is listed in the Sentinel regression/knn registry with BallTree and KDTree; the objective and gradient are those above (registry reading only)` |
+| `0x2434` | `Class-conditional KNN probability` | `P(c\|x) = (number of the k neighbours in class c)/k; with distance weighting sum_(i in c) 1/d_i / sum_i 1/d_i; a Parzen-window limit connects KNN with KDE classifiers` |
+
+#### 424.1.4 Mixture models
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2435` | `Gaussian mixture log likelihood` | `ln p(X) = sum_i ln sum_k pi_k N(x_i; mu_k, Sigma_k) via logsumexp over k; sklearn works with Cholesky factors of the precisions (precisions_cholesky_) so that ln N = -(1/2) \|\|L**T (x - mu)\|\|**2 + sum ln L_jj - (d/2) ln 2 pi` |
+| `0x2436` | `GMM E-step responsibilities` | `r_ik = pi_k N(x_i; theta_k)/sum_l pi_l N(x_i; theta_l) = softmax_k(ln pi_k + ln N); r_ik = d ln p(x_i)/d ln pi_k at fixed other parameters` |
+| `0x2437` | `GMM M-step (full)` | `N_k = sum_i r_ik, pi_k = N_k/n, mu_k = sum_i r_ik x_i/N_k, Sigma_k = sum_i r_ik (x_i - mu_k)(x_i - mu_k)**T/N_k + reg_covar I; fixed point of the fitted model confirmed (means 2e-7, weights 6e-8, covariance 2e-7)` |
+| `0x2438` | `GMM M-step (tied, diag, spherical)` | `tied: Sigma = (sum_k N_k Sigma_k)/n with the per-component scatter; diag: Sigma_k = diag(sum_i r_ik (x_i - mu_k)**2/N_k) + reg_covar; spherical: sigma_k**2 = mean over the d diagonal entries of the diag estimate; mean/weight fixed points confirmed for all four types` |
+| `0x2439` | `GMM gradient of the log likelihood` | `d ln p/d mu_k = sum_i r_ik Sigma_k**(-1)(x_i - mu_k); d ln p/d Sigma_k = (1/2) sum_i r_ik [Sigma_k**(-1)(x_i - mu_k)(x_i - mu_k)**T Sigma_k**(-1) - Sigma_k**(-1)]; with logits z_k for pi_k = softmax(z): d ln p/d z_k = sum_i (r_ik - pi_k) (Fisher identity: gradient = expected complete-data gradient)` |
+| `0x243A` | `EM monotonicity and rate` | `the lower bound Q(theta\|theta_t) = E_(Z\|X, theta_t)[ln p(X, Z\|theta)] with ln p(X\|theta) >= Q + H(Z) guarantees ln p(X\|theta_(t+1)) >= ln p(X\|theta_t); convergence is linear with rate set by the fraction of missing information (I_c**(-1) I_m spectral radius); cost O(n K d**2) per iteration for full covariances (Cholesky O(K d**3))` |
+| `0x243B` | `GMM singularity` | `the likelihood is unbounded when a mean sits on one point and the covariance shrinks to zero, hence reg_covar added to each diagonal; the 'diag', 'spherical' and 'tied' types reduce the problem` |
+| `0x243C` | `Information criteria for mixtures` | `parameters: full K d (d + 1)/2 + K d + K - 1, tied d (d + 1)/2 + K d + K - 1, diag K d + K d + K - 1, spherical K + K d + K - 1 (counts 11, 8, 9, 7 for d = 2, K = 2 verified against _n_parameters); BIC = -2 ln L + P ln n (verified), AIC = -2 ln L + 2 P` |
+| `0x243D` | `Bayesian Gaussian mixture (variational EM, BayesianGaussianMixture)` | `priors Dirichlet (weight_concentration_prior) or Dirichlet process stick-breaking on weights, Gaussian-Wishart on (mu, Lambda); M-step updates: alpha_k = alpha_0 + N_k, beta_k = beta_0 + N_k, m_k = (beta_0 m_0 + N_k xbar_k)/beta_k, nu_k = nu_0 + N_k, W_k**(-1) = W_0**(-1) + N_k S_k + (beta_0 N_k/(beta_0 + N_k))(xbar_k - m_0)(xbar_k - m_0)**T` |
+| `0x243E` | `Variational GMM E-step` | `ln rho_ik = E[ln pi_k] + (1/2) E[ln det Lambda_k] - (d/2) ln 2 pi - (d/(2 beta_k)) - (nu_k/2)(x_i - m_k)**T W_k (x_i - m_k), with E[ln pi_k] = psi(alpha_k) - psi(sum_l alpha_l) and E[ln det Lambda_k] = sum_(j=1..d) psi((nu_k + 1 - j)/2) + d ln 2 + ln det W_k (psi the digamma function); r_ik = softmax_k ln rho_ik; the evidence lower bound is monitored (documentation)` |
+| `0x243F` | `Stick-breaking Dirichlet process weights` | `E[ln pi_k] = E[ln v_k] + sum_(l<k) E[ln(1 - v_l)] with v_k ~ Beta(1, gamma) posterior Beta(1 + N_k, gamma + sum_(l>k) N_l); unused components get weight near 0 automatically` |
+| `0x2440` | `Mixture identifiability` | `label switching: K! equivalent parameter vectors; EM converges to a local maximum, hence n_init restarts and k-means initialisation` |
+
+---
+
+## Part 425 — scikit-learn and Sentinel clustering objectives: k-means family, linkage, density, spectral, message passing, Bregman and fuzzy variants
+
+### 425.1 Clustering algorithms (inertia, linkage heights, reachability, Laplacian eigenvalues and neighbourhood scores verified on scikit-learn 1.9.1; Sentinel variants from the module docstrings and source, with gradients checked in float64 where stated)
+
+#### 425.1.1 k-means family
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2441` | `k-means objective` | `J(C, mu) = sum_i \|\|x_i - mu_(c_i)\|\|**2 (inertia_ verified against the within-cluster sums of squares, 0.0); NP-hard; Lloyd iteration alternates c_i = argmin_k \|\|x_i - mu_k\|\|**2 and mu_k = mean of cluster k, each step non-increasing: J_(t+1) <= J_t, finite convergence to a local minimum` |
+| `0x2442` | `k-means gradient and subgradient view` | `dJ/d mu_k = 2 sum_(i in k) (mu_k - x_i) = 2 N_k (mu_k - mean_k); Lloyd is a Newton step on the centroid with Hessian 2 N_k I (step size exactly 1/N_k times gradient); assignments are piecewise-constant so J is not differentiable in the assignments` |
+| `0x2443` | `Lloyd cost` | `O(n k d) per iteration for the distance matrix (computed as \|\|x\|\|**2 - 2 x.mu + \|\|mu\|\|**2 with a matrix product, O(n k) memory in chunks); Elkan's algorithm keeps n k lower bounds and n upper bounds from the triangle inequality d(x, mu') >= \|d(x, mu) - d(mu, mu')\| to skip most distance evaluations at O(n k) memory` |
+| `0x2444` | `k-means++ seeding` | `pick the first centre uniformly, each next centre x with probability D(x)**2/sum D**2 (D = distance to the nearest chosen centre); expected cost E[J] <= 8 (ln k + 2) J_opt (Arthur-Vassilvitskii); scikit-learn draws 2 + ln k candidates per step and keeps the best (greedy variant)` |
+| `0x2445` | `Mini-batch k-means update` | `per-centre count v_k; for a batch point x assigned to k: v_k <- v_k + 1, mu_k <- (1 - 1/v_k) mu_k + (1/v_k) x, i.e. SGD with learning rate 1/v_k on the per-centre squared loss (Sculley 2010); cost O(b k d) per step, early stopping on a smoothed batch inertia` |
+| `0x2446` | `Bisecting k-means` | `start with all points in one cluster, repeatedly split the cluster with the largest SSE (or the most points) with 2-means (n_init tries) until k clusters; cost O(n d log k) assignments, produces a hierarchy` |
+| `0x2447` | `Within and between-cluster scatter` | `total SS T = W + B with W = J and B = sum_k N_k \|\|mu_k - mu\|\|**2; Calinski-Harabasz = (B/(k - 1))/(W/(n - k)); Davies-Bouldin = (1/k) sum_i max_(j != i) (s_i + s_j)/d(mu_i, mu_j)` |
+| `0x2448` | `Silhouette` | `s_i = (b_i - a_i)/max(a_i, b_i), a_i mean intra-cluster distance, b_i mean distance to the nearest other cluster; cost O(n**2) for the pairwise distances` |
+| `0x2449` | `Elbow and gap statistic` | `W_k decreases monotonically; gap(k) = E*[ln W_k] - ln W_k with reference distribution of uniform data on the bounding box` |
+| `0x244A` | `Sentinel BregmanKMeans` | `assignment uses a Bregman divergence D_phi(x, c) = phi(x) - phi(c) - <grad phi(c), x - c> (squared Euclidean, KL x ln(x/c) - x + c, Itakura-Saito x/c - ln(x/c) - 1, logistic, exponential, Mahalanobis, custom); the arithmetic mean remains the optimal centroid for every Bregman divergence (Banerjee et al. 2005), verified for KL and Itakura-Saito by direct minimisation (5e-9 and 4e-9); the update step is therefore the ordinary mean` |
+| `0x244B` | `Sentinel SphericalKMeans` | `maximise sum_i x_i.mu_(c_i) with \|\|x_i\|\| = \|\|mu_k\|\| = 1 (cosine similarity); centroid = normalised sum mu_k = s_k/\|\|s_k\|\|, s_k = sum_(i in k) x_i (verified against numerical optimisation, 8e-6)` |
+| `0x244C` | `Sentinel KMedians, KMedoids/PAM/CLARA/CLARANS` | `k-medians minimises sum_i \|\|x_i - m_(c_i)\|\|_1 with coordinate-wise median centres; k-medoids restricts centres to data points and minimises sum_i d(x_i, x_(m(c_i))) from any dissimilarity: a PAM swap of medoid m with non-medoid h changes the cost by the sum over points of (new nearest-medoid distance - old nearest-medoid distance), evaluated for all k (n - k) swaps in O(k (n - k)**2) per sweep; CLARA runs PAM on subsamples, CLARANS samples random swaps` |
+| `0x244D` | `Sentinel KernelKMeans` | `\|\|phi(x) - mu_c\|\|**2 = k(x, x) - (2/\|S_c\|) sum_(j in S_c) k(x, x_j) + (1/\|S_c\|**2) sum_(j,l in S_c) k(x_j, x_l); Lloyd iterations on the Gram matrix with O(n**2) per iteration; equivalent to maximising tr(H**T K H) over normalised indicators, the same relaxation as spectral clustering` |
+| `0x244E` | `Sentinel KHarmonicMeans` | `KHM(X, C) = sum_i K/sum_j \|\|x_i - c_j\|\|**(-p) (default p = 3.5, K centres); gradient d KHM/d c_j = sum_i K p \|\|x_i - c_j\|\|**(-p-2) (c_j - x_i)/S_i**2 with S_i = sum_l \|\|x_i - c_l\|\|**(-p) (verified against autograd, 1.4e-14); every centre receives weight from every point, which reduces the sensitivity to initialisation of k-means` |
+| `0x244F` | `Fuzzy c-means (Sentinel FuzzyCMeans)` | `min J_m = sum_i sum_k u_ik**m \|\|x_i - c_k\|\|**2 s.t. sum_k u_ik = 1, m > 1; u_ik = 1/sum_l (d_ik/d_il)**(2/(m-1)), c_k = sum_i u_ik**m x_i/sum_i u_ik**m; verified: gradient wrt c vanishes at fixed u (4e-15) and m u**(m-1) d**2 is equal across clusters (Lagrange multiplier, 4e-16) at the fixed point` |
+| `0x2450` | `Possibilistic c-means (Sentinel PCM)` | `drops the sum-to-one constraint: J = sum u_ik**m d_ik**2 + sum_k eta_k sum_i (1 - u_ik)**m, u_ik = 1/(1 + (d_ik**2/eta_k)**(1/(m-1))); eta_k = sum u**m d**2/sum u**m; memberships are typicalities, outliers have small values in every cluster; prone to coincident clusters` |
+| `0x2451` | `Sentinel XMeans, GMeans` | `X-means splits each centre in two and accepts by BIC of the spherical-Gaussian model, BIC = ln L - (P/2) ln n with P = k (d + 1) parameters; G-means accepts a split unless an Anderson-Darling test of the projection onto the split axis is consistent with a Gaussian` |
+| `0x2452` | `Sentinel DEC (deep embedded clustering)` | `soft assignment q_ij = (1 + \|\|z_i - mu_j\|\|**2/alpha)**(-(alpha+1)/2)/sum_l (1 + \|\|z_i - mu_l\|\|**2/alpha)**(-(alpha+1)/2) (Student t), target p_ij = (q_ij**2/f_j)/sum_l (q_il**2/f_l) with f_j = sum_i q_ij, loss KL(P \|\| Q) = sum_ij p_ij ln(p_ij/q_ij); gradient d L/d z_i = ((alpha + 1)/alpha) sum_j (1 + \|\|z_i - mu_j\|\|**2/alpha)**(-1) (p_ij - q_ij)(z_i - mu_j), d L/d mu_j with opposite sign sum over i (documented in the Xie et al. paper; Sentinel docstring reading)` |
+| `0x2453` | `Sentinel PowerIteratedClustering` | `v_(t+1) = A v_t/\|\|A v_t\|\|_1 with A = D**(-1) W; stops when the acceleration \|delta_t - delta_(t-1)\| < eps/n; v* is a one-dimensional embedding clustered with k-means; cost O(nnz(W)) per iteration` |
+
+#### 425.1.2 Agglomerative clustering and linkage
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2454` | `Lance-Williams recurrence` | `d(i union j, k) = alpha_i d(i, k) + alpha_j d(j, k) + beta d(i, j) + gamma \|d(i, k) - d(j, k)\|; single: (1/2, 1/2, 0, -1/2); complete: (1/2, 1/2, 0, 1/2); average (UPGMA): (n_i/(n_i + n_j), n_j/(n_i + n_j), 0, 0); centroid: (n_i/(n_i+n_j), n_j/(n_i+n_j), -n_i n_j/(n_i+n_j)**2, 0) on squared distances; Ward: ((n_i + n_k)/N, (n_j + n_k)/N, -n_k/N, 0) with N = n_i + n_j + n_k on squared distances` |
+| `0x2455` | `Ward linkage verified` | `applying the Ward recurrence to squared Euclidean distances and taking square roots reproduces the heights of scipy.cluster.hierarchy.linkage (errors 1e-15, five merges), and the first AgglomerativeClustering(ward) distance equals the nearest pair distance for singletons (sqrt(2 n_i n_j/(n_i + n_j)) = 1); Ward merges the pair with minimal increase of SSE, Delta = (n_i n_j/(n_i + n_j)) \|\|mu_i - mu_j\|\|**2` |
+| `0x2456` | `Agglomerative cost` | `naive O(n**3) time and O(n**2) memory; nearest-neighbour chain algorithm is O(n**2) for reducible linkages (single, complete, average, Ward); single linkage equals the minimum spanning tree cut: SLINK in O(n**2) time and O(n) memory, CLINK for complete linkage` |
+| `0x2457` | `Single linkage and the minimum spanning tree` | `the merge heights of single linkage are the sorted edge weights of the Euclidean minimum spanning tree (Kruskal); chaining effect` |
+| `0x2458` | `Cophenetic correlation` | `the cophenetic distance of (i, j) is the merge height at which they first join; correlation with the original distances measures faithfulness` |
+| `0x2459` | `FeatureAgglomeration` | `agglomerative clustering of the features (columns) with the pooling function (mean) as the transformed feature; reduces dimension from d to k clusters` |
+| `0x245A` | `Sentinel CURE and ROCK` | `CURE: each cluster is represented by c well-scattered points shrunk toward the centroid, r <- r + alpha (mu - r) (alpha = compression), distance between clusters = minimum distance between representatives; ROCK: link(p, q) = \|N(p) intersect N(q)\| with neighbourhood by similarity >= theta, merge criterion goodness = link[C_i, C_j]/((n_i + n_j)**(1 + 2 f(theta)) - n_i**(1 + 2 f(theta)) - n_j**(1 + 2 f(theta))), f(theta) = (1 - theta)/(1 + theta) (Sentinel docstrings and the original papers, formulas not executed)` |
+
+#### 425.1.3 Density-based and hierarchical density
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x245B` | `DBSCAN definitions` | `N_eps(p) = {q : d(p, q) <= eps}; core point iff \|N_eps(p)\| >= min_samples (including p); density-reachable closure defines clusters, remaining points are noise; core_sample_indices_ equals the set with neighbourhood count >= min_samples (verified); O(n log n) with a spatial index, O(n**2) worst case; border points may be assigned order-dependently` |
+| `0x245C` | `OPTICS reachability` | `core distance = distance to the min_samples-th nearest point counting the point itself (verified 6e-16); reachability of q from p: max(core(p), d(p, q)); in the ordering, the reachability of q is the minimum over already processed p of max(core(p), d(p, q)) (verified exactly); clusters are valleys of the reachability plot, extracted by xi-steepness or an eps cut` |
+| `0x245D` | `HDBSCAN mutual reachability` | `d_mreach(a, b) = max(core_k(a), core_k(b), d(a, b)); build the minimum spanning tree of d_mreach, sort edges, form the cluster hierarchy, condense by min_cluster_size, stability(C) = sum_(p in C) (lambda_p - lambda_birth(C)) with lambda = 1/distance; select clusters maximising total stability (excess of mass); cost O(n**2) or O(n log n) with trees` |
+| `0x245E` | `Mean shift` | `x <- m(x) = sum_i K(x_i - x) x_i/sum_i K(x_i - x); for a Gaussian kernel m(x) - x = h**2 grad ln p_hat(x) (verified 9e-11) so the iteration is gradient ascent on the KDE with adaptive step; bandwidth by estimate_bandwidth (mean of the distance to the quantile-th neighbour); cost O(n**2) per iteration for naive` |
+| `0x245F` | `BIRCH clustering feature` | `CF = (N, LS, SS) with LS = sum x, SS = sum \|\|x\|\|**2, additive: CF_1 + CF_2 = CF(merged); centroid LS/N, radius R = sqrt(SS/N - \|\|LS/N\|\|**2); a point joins the closest leaf subcluster if the new radius <= threshold else a new subcluster is created, nodes split when they exceed branching_factor; single pass O(n) with bounded memory; global clustering of subcluster centres afterwards` |
+| `0x2460` | `Affinity propagation messages` | `responsibility r(i, k) <- s(i, k) - max_(k' != k) [a(i, k') + s(i, k')]; availability a(i, k) <- min(0, r(k, k) + sum_(i' not in {i, k}) max(0, r(i', k))) for i != k, a(k, k) <- sum_(i' != k) max(0, r(i', k)); damped updates m <- lambda m_old + (1 - lambda) m_new; exemplars where a(k, k) + r(k, k) > 0; preference s(k, k) default = median similarity; cost O(n**2) per iteration (message passing on the max-sum factor graph; documentation, my manual damped implementation selected 6 exemplars against sklearn's 6 with 5 shared, so tie-breaking details differ and the algorithm is not claimed verified)` |
+| `0x2461` | `Spectral clustering objective` | `RatioCut(A_1..A_k) = sum_i cut(A_i, A-bar_i)/\|A_i\| and NCut = sum_i cut(A_i, A-bar_i)/vol(A_i); relaxed to eigenvectors of the Laplacian L = D - W (RatioCut) or L_sym = I - D**(-1/2) W D**(-1/2) (NCut); sklearn embeds with the smallest eigenvectors then runs k-means; eigenvalue 0 has multiplicity = number of connected components` |
+| `0x2462` | `Normalised Laplacian eigenvalues` | `L_sym is symmetric positive semi-definite with spectrum in [0, 2]; smallest eigenvalue 0 with eigenvector D**(1/2) 1 (verified: 6e-17 on a Gaussian affinity); sklearn SpectralEmbedding returns v_2 scaled by 1/sqrt(deg), correlation 1.0 with the manual eigenvector; cost O(n**3) dense, O(k nnz) with Lanczos or LOBPCG` |
+| `0x2463` | `Spectral co/biclustering` | `SVD of the normalised matrix A_n = D_r**(-1/2) A D_c**(-1/2) (co-clustering uses singular vectors 2..l+1; biclustering log-normalises or bistochastically normalises first) followed by k-means on the stacked row and column embeddings` |
+| `0x2464` | `Gaussian-mixture soft clustering` | `see the mixture model chapter: EM with responsibilities r_ik; hard assignments argmax_k r_ik` |
+| `0x2465` | `Sentinel DenStream` | `micro-cluster weight decays w(t) = w(t_0) 2**(-lambda (t - t_0)), potential micro-cluster iff w >= beta mu, outlier micro-cluster otherwise, offline DBSCAN over potential centres (docstring reading)` |
+| `0x2466` | `Sentinel Self-Organizing Map` | `BMU b = argmin_k \|\|x - w_k\|\|; update w_k <- w_k + eta(t) h_(kb)(t) (x - w_k), h_(kb) = exp(-d_grid(k, b)**2/(2 sigma(t)**2)), with eta(t) and sigma(t) decaying; minimises the energy sum_x sum_k h_(k b(x)) \|\|x - w_k\|\|**2 only approximately (the BMU rule is not the gradient of a global cost); cost O(n M d) per epoch for M units` |
+| `0x2467` | `Sentinel NeuralGas` | `rank r_k(x) = number of units closer to x than unit k; update w_k <- w_k + eps(t) exp(-r_k/lambda(t)) (x - w_k); a true stochastic gradient descent on the cost sum_k h_lambda(r_k(x)) \|\|x - w_k\|\|**2 / C(lambda) (Martinetz-Schulten); cost O(M log M) per input for ranking` |
+| `0x2468` | `Sentinel Fuzzy ART` | `complement coding I = [x, 1 - x], choice T_j = \|I and w_j\|_1/(alpha + \|w_j\|_1) with fuzzy AND = elementwise minimum, vigilance test \|I and w_j\|_1/\|I\|_1 >= rho, learning w_j <- beta (I and w_j) + (1 - beta) w_j; category sizes are bounded by the vigilance (Sentinel docstring and Carpenter-Grossberg-Rosen)` |
+
+---
+
+## Part 426 — scikit-learn decomposition and manifold learning: Pca family, Nmf, Ica, factor analysis, dictionary learning, topic models, t-Sne, Mds, Isomap, Lle, spectral embedding
+
+### 426.1 Matrix factorisations and embeddings (objective values, update rules, eigenvalue identities and gradients compared with scikit-learn 1.9.1, torch autograd in float64 and scipy)
+
+#### 426.1.1 PCA and SVD-based methods
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2469` | `PCA objective and solution` | `maximise the projected variance w**T S w s.t. \|\|w\|\| = 1 (S the sample covariance), equivalently minimise the reconstruction error \|\|X_c - X_c V_k V_k**T\|\|_F**2; solution = top-k right singular vectors of the centred matrix X_c = U Sigma V**T; explained_variance_ = sigma_i**2/(n - 1) (verified 1.6e-14), reconstruction error = sum_(i>k) sigma_i**2 (Eckart-Young)` |
+| `0x246A` | `PCA solver costs` | `full SVD O(n p min(n, p)); covariance eigendecomposition O(n p**2 + p**3); randomized (Halko-Martinsson-Tropp) O(n p k) with n_iter power iterations: Y = (A A**T)**q A Omega, QR, small SVD; relative error on the leading singular values 2e-3 for q = 4 on a test matrix; arpack Lanczos O(k nnz)` |
+| `0x246B` | `Randomized range finder` | `for A in R**(m x n), Omega Gaussian of size n x (k + p_over), Y = (A A**T)**q A Omega, Q = orth(Y), B = Q**T A; E\|\|A - Q Q**T A\|\| <= [1 + 4 sqrt(k + p_over) sqrt(min(m, n))/(p_over - 1)]**(1/(2q+1)) sigma_(k+1) (Halko et al., documentation)` |
+| `0x246C` | `Probabilistic PCA` | `x = W z + mu + eps, z ~ N(0, I), eps ~ N(0, sigma**2 I); maximum likelihood: sigma**2 = mean of the discarded eigenvalues (verified 2e-15), W = U_k (Lambda_k - sigma**2 I)**(1/2) R; model covariance C = W W**T + sigma**2 I (verified 2e-16); PCA.score = mean ln N(x; mu, C) = -(1/2)[d ln 2 pi + ln det C + (x - mu)**T C**(-1) (x - mu)] verified to 1e-16 against sklearn` |
+| `0x246D` | `PPCA posterior and inverse` | `E[z\|x] = M**(-1) W**T (x - mu) with M = W**T W + sigma**2 I, Cov = sigma**2 M**(-1); C**(-1) = sigma**(-2)(I - W M**(-1) W**T) (Woodbury) so the score costs O(d k**2)` |
+| `0x246E` | `PCA whitening and inverse transform` | `z = Lambda_k**(-1/2) V_k**T (x - mu); x_hat = V_k Lambda_k**(1/2) z + mu; gradient of the PCA transform is the constant matrix V_k**T` |
+| `0x246F` | `Derivative of eigenvalues and eigenvectors` | `for symmetric S with S v_i = lambda_i v_i: d lambda_i = v_i**T dS v_i, d v_i = sum_(j != i) v_j (v_j**T dS v_i)/(lambda_i - lambda_j); used when back-propagating through PCA/eigh layers; unstable near degenerate eigenvalues` |
+| `0x2470` | `IncrementalPCA` | `processes batches: SVD of the stacked matrix [S V**T; X_b - mean_b; sqrt(n_a n_b/(n_a + n_b))(mean_a - mean_b)] (singular values with old components plus the new centred batch plus the mean-correction row), memory O(batch p); approximates the full PCA (variance difference 0.02 on a 100 x 6 test with batches of 20, so only approximate, not exact)` |
+| `0x2471` | `TruncatedSVD / LSA` | `SVD of X without centring (usable for sparse matrices); the top component aligns with the mean direction for nonnegative data` |
+| `0x2472` | `KernelPCA` | `eigenproblem of the centred Gram matrix K_c = H K H; eigenvalues lambda_k/n are variances in feature space (eigenvalues verified against numpy eigh, 2e-15); projection of a new x: sum_i alpha_ik k_c(x_i, x)/sqrt(lambda_k); cost O(n**3)` |
+| `0x2473` | `Sparse PCA` | `min_(U,V) (1/2)\|\|X - U V\|\|_F**2 + alpha \|\|V\|\|_1 s.t. \|\|U_k\|\|_2 <= 1; alternating lasso for V (coordinate descent or LARS) and a projection step for U; components are sparse but not orthogonal` |
+| `0x2474` | `Random projection and Johnson-Lindenstrauss` | `a Gaussian map R/sqrt(k) with R_ij ~ N(0, 1) preserves pairwise distances within (1 +- eps) with k >= 4 ln n/(eps**2/2 - eps**3/3) (5920 for n = 1000, eps = 0.1, equal to johnson_lindenstrauss_min_dim); sparse (Achlioptas, Li) projections with density 1/sqrt(d) cost O(density d k) per sample` |
+
+#### 426.1.2 Nonnegative matrix factorisation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2475` | `NMF objective (sklearn)` | `min_(W,H >= 0) (1/2) \|\|X - W H\|\|_F**2 + alpha_W l1 n_features \|\|W\|\|_1 + alpha_H l1 n_samples \|\|H\|\|_1 + (1/2) alpha_W (1 - l1) n_features \|\|W\|\|_F**2 + (1/2) alpha_H (1 - l1) n_samples \|\|H\|\|_F**2 (the regularisation constants are multiplied by n_features and n_samples: verified, the KKT residual of H on its support is 8e-12 with the n_samples factor and 0.86 without); reconstruction_err_ = \|\|X - W H\|\|_F (verified, 6.14)` |
+| `0x2476` | `NMF KKT conditions` | `with G_H = W**T (W H - X) + penalty: H_ij >= 0, G_H >= 0, H_ij G_H,ij = 0 (checked on a coordinate-descent solution: min gradient -5e-9, complementarity 2e-9)` |
+| `0x2477` | `NMF beta-divergence` | `d_beta(x, y) = (x**beta + (beta - 1) y**beta - beta x y**(beta - 1))/(beta (beta - 1)); beta = 2 half squared error, beta = 1 generalised KL x ln(x/y) - x + y, beta = 0 Itakura-Saito x/y - ln(x/y) - 1; sklearn supports 'frobenius', 'kullback-leibler', 'itakura-saito' (and general beta in the mu solver)` |
+| `0x2478` | `NMF multiplicative updates` | `H <- H o [W**T ((W H)**(beta-2) o X)/(W**T (W H)**(beta-1))]**gamma(beta) and the same for W (W updated first), gamma = 1/(2 - beta) for beta < 1, 1 for 1 <= beta <= 2, 1/(beta - 1) for beta > 2 (Fevotte-Idier); beta = 2: H <- H o (W**T X)/(W**T W H); verified to 4e-16 against one sklearn mu iteration for beta = 2, 1 and 0; the objective is non-increasing; cost O(n p r) per iteration` |
+| `0x2479` | `NMF as a majorise-minimise step` | `the update is the minimiser of an auxiliary function (Jensen for the convex part, tangent for the concave part of d_beta), which proves monotone decrease but not convergence to a stationary point in general` |
+| `0x247A` | `NMF coordinate descent` | `for column j of W: w_j <- max(0, w_j - grad_j/(H H**T)_jj) with grad = (W H H**T - X H**T) + penalty (Cichocki-Phan HALS-style cyclic update); fast for Frobenius loss; NNDSVD initialisation from truncated SVD with positive/negative parts` |
+| `0x247B` | `NMF non-convexity and uniqueness` | `the problem is jointly non-convex but convex in each block; W H = (W D)(D**(-1) H) for a nonnegative diagonal/permutation D; exact NMF is NP-hard, solutions are local minima` |
+
+#### 426.1.3 Independent component analysis and factor models
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x247C` | `FastICA contrast (negentropy)` | `J(y) ~ (E G(y) - E G(nu))**2 with nu a standard normal; contrast functions G = ln cosh(a u)/a (g = tanh(a u)), G = -exp(-u**2/2) (g = u exp(-u**2/2)), G = u**4/4 (g = u**3, kurtosis)` |
+| `0x247D` | `FastICA fixed-point iteration` | `on whitened data z: w <- E[z g(w**T z)] - E[g'(w**T z)] w then w <- w/\|\|w\|\|; at convergence E[z g(w**T z)] is parallel to w (cosine 1.0 on both components of a converged fit, verified); g' = a (1 - tanh**2(a u)) for logcosh, (1 - u**2) exp(-u**2/2) for exp, 3 u**2 for cube; cubic local convergence for symmetric densities` |
+| `0x247E` | `FastICA symmetric decorrelation` | `W <- (W W**T)**(-1/2) W (parallel algorithm) or Gram-Schmidt deflation after each unit update; whitening by PCA: z = Lambda**(-1/2) V**T (x - mu) with E[z z**T] = I; the total unmixing matrix is W times the whitening matrix` |
+| `0x247F` | `ICA identifiability` | `sources must be non-Gaussian (at most one Gaussian) and independent; recovered up to permutation, sign and scale; mutual information I(y) = sum H(y_i) - H(y) is minimised when the components are independent` |
+| `0x2480` | `Factor analysis model` | `x = mu + Lambda z + eps, z ~ N(0, I), eps ~ N(0, Psi) with Psi diagonal; marginal covariance C = Lambda Lambda**T + Psi; sklearn score = mean ln N(x; mu, C) (verified 2e-15); EM: E[z\|x] = beta (x - mu) with beta = Lambda**T C**(-1), M-step Lambda <- (sum (x - mu) E[z]**T)(sum E[z z**T])**(-1), Psi <- diag(S - Lambda E[z] (x - mu)**T averaged); rotation ambiguity Lambda -> Lambda R` |
+| `0x2481` | `Maximum-likelihood factor analysis stationarity` | `at the optimum with C = Lambda Lambda**T + Psi and biased sample covariance S: Lambda = S C**(-1) Lambda and Psi = diag(S - Lambda Lambda**T) (verified on a converged fit, 6e-8 and 9e-16); the gradient of the log likelihood wrt Lambda per sample is C**(-1)(S - C) C**(-1) Lambda; the Heywood case Psi_ii -> 0 is avoided by a lower bound on the noise variance` |
+
+#### 426.1.4 Dictionary learning and topic models
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2482` | `DictionaryLearning objective` | `min_(U,V) (1/2)\|\|X - U V\|\|_F**2 + alpha \|\|U\|\|_1 s.t. \|\|V_k\|\|_2 <= 1 (rows of V are atoms); alternate sparse coding (lasso by LARS, coordinate descent, OMP, thresholding) with a block-coordinate dictionary update: with A = U**T U, B = U**T X, V_k <- V_k + (B_k - A_k V)/A_kk (row k of B and of A), then project to the unit ball` |
+| `0x2483` | `sparse_encode scaling` | `sparse_encode(alpha) equals Lasso(alpha/n_features) on the dictionary columns (verified, 5e-12), because sklearn's lasso objective uses 1/(2 n_samples) with n_samples = signal dimension` |
+| `0x2484` | `Mini-batch dictionary learning` | `online updates of sufficient statistics A <- beta A + U_b**T U_b, B <- beta B + U_b**T X_b (Mairal et al. 2009) then the same block coordinate dictionary update` |
+| `0x2485` | `Latent Dirichlet allocation (variational Bayes)` | `per document: gamma_dk = alpha + sum_w n_dw phi_dwk, phi_dwk proportional to exp(psi(gamma_dk) - psi(sum_k gamma_dk)) exp(psi(lambda_kw) - psi(sum_w lambda_kw)); topic-word: lambda_kw = eta + sum_d n_dw phi_dwk; evidence lower bound is monitored; perplexity = exp(-bound/sum_dw n_dw) (the library bound equals perplexity 15.80 in the test run)` |
+| `0x2486` | `LDA online update` | `lambda <- (1 - rho_t) lambda + rho_t (eta + (D/\|batch\|) sum_(d in batch) n_dw phi_dwk) with rho_t = (tau_0 + t)**(-kappa), kappa in (0.5, 1] (Hoffman-Blei-Bach); natural gradient of the ELBO with respect to lambda` |
+
+#### 426.1.5 Manifold learning
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2487` | `t-SNE joint probabilities and perplexity calibration` | `conditional p_(j\|i) = exp(-d_ij**2/(2 sigma_i**2))/sum_(k != i) exp(-d_ik**2/(2 sigma_i**2)); sigma_i chosen by bisection so that perplexity 2**H(P_i) with H = -sum p log2 p equals the target (verified, relative error 8e-5); P = (P_(j\|i) + P_(i\|j))/(2 n) (rows sum to 1 verified)` |
+| `0x2488` | `t-SNE low-dimensional kernel and cost` | `q_ij = (1 + \|\|y_i - y_j\|\|**2)**(-1)/sum_(k != l)(1 + \|\|y_k - y_l\|\|**2)**(-1) (Student t with one degree of freedom; sklearn uses dof = max(n_components - 1, 1)); cost KL(P \|\| Q) = sum_ij p_ij ln(p_ij/q_ij)` |
+| `0x2489` | `t-SNE gradient` | `dC/dy_i = 4 sum_j (p_ij - q_ij)(1 + \|\|y_i - y_j\|\|**2)**(-1)(y_i - y_j); verified against torch autograd of the KL cost, error 2e-17; mathematically for Student-t with alpha degrees of freedom and w_ij = (1 + d_ij**2/alpha)**(-(alpha+1)/2) the exact gradient is (2 (alpha + 1)/alpha) sum_j (p_ij - q_ij)(1 + d_ij**2/alpha)**(-1)(y_i - y_j); the scikit-learn code multiplies (p - q) by w_ij itself and the factor 2 (alpha + 1)/alpha, which equals the exact gradient only for alpha = 1 (source reading, the default for 2-D); split into attractive sum p_ij w_ij (y_i - y_j) and repulsive sum q_ij w_ij (y_i - y_j) parts` |
+| `0x248A` | `t-SNE cost per iteration` | `exact O(n**2); Barnes-Hut (angle theta, default 0.5) approximates the repulsive forces with a quad/oct-tree in O(n log n); early exaggeration multiplies P by 12 for the first 250 iterations; gradient descent with momentum and gain adaptation` |
+| `0x248B` | `Classical MDS and metric MDS stress` | `classical MDS: B = -(1/2) H D**2 H, coordinates sqrt(lambda_k) v_k from the top eigenpairs; metric MDS stress sigma(Z) = sum_(i<j) (d_ij(Z) - delta_ij)**2 (sklearn MDS.stress_ equals this pair sum, verified: 154.07 against the explicit sum); with normalized_stress the library returns Stress-1 = sqrt(stress/(sum_(i<j) delta_ij**2)) (source reading)` |
+| `0x248C` | `SMACOF Guttman transform` | `Z_(t+1) = (1/n) B(Z_t) Z_t with B_ij = -delta_ij/d_ij(Z_t) (i != j), B_ii = -sum_(j != i) B_ij; majorises the stress and decreases it monotonically (220.8 to 160.7 to 139.7 to 121.3 in the test); cost O(n**2 d) per iteration` |
+| `0x248D` | `MDS stress gradient` | `for sigma = sum_(i<j) (d_ij - delta_ij)**2: d sigma/d z_i = 2 sum_(j != i) (1 - delta_ij/d_ij)(z_i - z_j), from d d_ij/d z_i = (z_i - z_j)/d_ij; the Guttman transform is the stationarity condition of the majorising quadratic` |
+| `0x248E` | `Isomap` | `geodesic distances G by shortest paths on the k-nearest-neighbour graph (Dijkstra O(n (n k + n log n))), then classical MDS: eigenpairs of K = -(1/2) H G**2 H (eigenvalues verified against KernelPCA, 4e-14); embedding sqrt(lambda_i) v_i; cost O(n**3) for the dense eigenproblem` |
+| `0x248F` | `Locally linear embedding` | `step 1: weights w_i = argmin \|\|x_i - sum_j w_ij x_j\|\|**2 s.t. sum_j w_ij = 1 over the k neighbours: w = C**(-1) 1/(1**T C**(-1) 1) with local Gram C_jk = (x_i - x_j).(x_i - x_k) + reg tr(C)/k (sums to one, verified 4e-16; local solve verified 5e-15); step 2: minimise sum_i \|\|y_i - sum_j w_ij y_j\|\|**2 = tr(Y**T M Y), M = (I - W)**T (I - W), via the d + 1 smallest eigenvectors of M discarding the constant one; sparse eigensolver O(d n**2)` |
+| `0x2490` | `Modified LLE, Hessian LLE, LTSA` | `modified LLE uses several weight vectors per point from the null space of the local Gram matrix; Hessian LLE replaces the Laplacian by the local Hessian quadratic form estimated by local PCA (needs k >= d(d + 3)/2); LTSA aligns local tangent coordinates by minimising the global alignment error sum_i \|\|(I - P_i) L_i\|\|**2` |
+| `0x2491` | `Spectral embedding (Laplacian eigenmaps)` | `minimise sum_ij W_ij \|\|y_i - y_j\|\|**2 = 2 tr(Y**T L Y) s.t. Y**T D Y = I, solved by the generalised eigenproblem L y = lambda D y or the eigenvectors of L_sym = I - D**(-1/2) W D**(-1/2) scaled by D**(-1/2); the first eigenvalue is 0 (5.6e-17); verified: the sklearn embedding equals the second eigenvector of L_sym divided by sqrt(degree) up to sign (correlation 1.0)` |
+| `0x2492` | `Out-of-sample extension` | `Isomap, LLE and Kernel PCA project new points by their neighbour weights or kernel row; t-SNE and MDS have no out-of-sample transform (non-parametric); parametric t-SNE trains a network on the same KL cost` |
+| `0x2493` | `Trustworthiness and continuity` | `T(k) = 1 - (2/(n k (2n - 3k - 1))) sum_i sum_(j in U_i(k)) (r(i, j) - k) with U_i(k) the new neighbours in the embedding and r the original rank; sklearn.manifold.trustworthiness implements it` |
+
+---
+
+## Part 427 — scikit-learn neural networks, preprocessing transforms, covariance estimators, cross-decomposition, calibration, semi-supervised learning and feature selection
+
+### 427.1 Neural estimators, nonlinear preprocessing and statistical estimators with derivative structure (all objective values and closed forms compared with scikit-learn 1.9.1, scipy and torch autograd unless marked documentation)
+
+#### 427.1.1 MLPClassifier, MLPRegressor and RBM
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x2494` | `MLP objective (sklearn)` | `loss = (1/n) sum_i l(y_i, yhat_i) + (alpha/(2 n)) sum_layers \|\|W_l\|\|_F**2 (biases not penalised); l = (1/2)\|\|y - yhat\|\|**2 for squared_error, log loss for logistic/softmax outputs, half Poisson deviance for loss='poisson' with exp output; verified: loss_ equals the formula for the regressor (3.797e-2) and classifier (9.159e-2, binary log loss with logistic output) and for Poisson (0.39192)` |
+| `0x2495` | `MLP backpropagation with matching output link` | `output delta delta_L = (yhat - y)/n for identity+squared error, logistic+log loss, softmax+cross entropy and exp+Poisson (canonical links); hidden delta_l = (delta_(l+1) W_(l+1)**T) o f'(z_l); gradients dW_l = a_(l-1)**T delta_l + (alpha/n) W_l, db_l = sum_samples delta_l; the gradient at an lbfgs solution has max norm 8e-5 against torch autograd of the same loss (convergence-limited)` |
+| `0x2496` | `MLP activation derivatives in sklearn` | `identity 1, logistic a (1 - a), tanh 1 - a**2, relu [z > 0] expressed through the stored activation a (derivative computed in place from the output, no extra memory)` |
+| `0x2497` | `MLP cost and memory` | `forward/backward each 2 n sum_l d_l d_(l+1) FLOPs, backward about twice forward; stores all activations O(n sum d_l); solvers: sgd (momentum 0.9, Nesterov), adam (beta_1 = 0.9, beta_2 = 0.999, epsilon 1e-8, m_hat = m/(1 - beta_1**t)), lbfgs (full batch, memory 10)` |
+| `0x2498` | `Softmax cross-entropy gradient identity` | `for z in R**K, L = -ln softmax(z)_y: d L/d z = softmax(z) - e_y; Hessian diag(p) - p p**T (singular along 1); numerically via log-sum-exp` |
+| `0x2499` | `Bernoulli RBM energy and free energy` | `E(v, h) = -b**T v - c**T h - v**T W h, p(h_j = 1\|v) = sigma(c_j + W_j.v), free energy F(v) = -b**T v - sum_j ln(1 + exp(c_j + W_j.v)) (verified against BernoulliRBM._free_energy, error 0), p(v) = exp(-F(v))/Z` |
+| `0x249A` | `RBM maximum-likelihood gradient` | `d ln p(v)/d W_ij = E_data[v_i h_j] - E_model[v_i h_j], d/d b_i = E_data v_i - E_model v_i, d/d c_j similarly with h; the model expectation needs the intractable partition function Z, so it is replaced by samples` |
+| `0x249B` | `RBM training in sklearn (stochastic maximum likelihood)` | `scikit-learn updates with persistent chains (Tieleman PCD, one Gibbs step per batch): W <- W + (lr/n)(v_pos**T h_pos - v_neg**T h_neg) with h_pos = sigma(c + v W**T) the hidden means for the data, v_neg sampled from the persistent hidden state h_samples_, h_neg the hidden means of v_neg; the visible and hidden biases follow with sums of the same differences; cost O(n d_v d_h) per batch (source reading)` |
+| `0x249C` | `Contrastive divergence CD-k` | `the negative phase starts the Gibbs chain at the data: v_0 = v, h_0 ~ p(h\|v_0), v_1 ~ p(v\|h_0), ..., gradient estimate <v h>_0 - <v h>_k, biased but cheap; k = 1 common` |
+| `0x249D` | `RBM pseudo-likelihood` | `score_samples returns n_features ln sigma(F(v_corrupted) - F(v)) where one random bit is flipped; a stochastic proxy of the log-likelihood` |
+
+#### 427.1.2 Preprocessing transforms with nontrivial derivative structure
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x249E` | `Yeo-Johnson transform` | `psi(x, lambda) = ((x + 1)**lambda - 1)/lambda (x >= 0, lambda != 0); ln(x + 1) (x >= 0, lambda = 0); -((1 - x)**(2 - lambda) - 1)/(2 - lambda) (x < 0, lambda != 2); -ln(1 - x) (x < 0, lambda = 2); derivative d psi/d x = (\|x\| + 1)**(sign(x)(lambda - 1)); monotone increasing for all lambda (reproduced exactly, error 1e-16)` |
+| `0x249F` | `Yeo-Johnson / Box-Cox profile log-likelihood for lambda` | `l(lambda) = -(n/2) ln Var(psi(x, lambda)) + (lambda - 1) sum_i sign(x_i) ln(1 + \|x_i\|) (Box-Cox: sum ln x_i instead); sklearn maximises it with scipy.optimize.brent; checked that perturbations of the fitted lambda by +-1e-3 do not increase l (Yeo-Johnson and Box-Cox)` |
+| `0x24A0` | `Box-Cox transform` | `(x**lambda - 1)/lambda, ln x at lambda = 0, x > 0; d/dx = x**(lambda - 1); derivative wrt lambda: (x**lambda ln x)/lambda - (x**lambda - 1)/lambda**2` |
+| `0x24A1` | `QuantileTransformer` | `monotone piecewise-linear map through n_quantiles empirical quantiles: u = F_hat(x) interpolated, uniform output u or normal output Phi**(-1)(u); derivative is piecewise constant, equal to (delta u/delta x) between neighbouring quantiles, and zero outside the clipped range; rank-based, so robust to outliers` |
+| `0x24A2` | `SplineTransformer` | `B-spline basis of degree d on n_knots uniform or quantile knots, with d extra knots on each side: output width n_knots + d - 1 (7 for 5 knots and degree 3, verified); partition of unity sum_i B_i(x) = 1 (verified, 3e-16); Cox-de Boor recursion B_(i,k)(x) = ((x - t_i)/(t_(i+k) - t_i)) B_(i,k-1) + ((t_(i+k+1) - x)/(t_(i+k+1) - t_(i+1))) B_(i+1,k-1); derivative d B_(i,k)/dx = k [ B_(i,k-1)/(t_(i+k) - t_i) - B_(i+1,k-1)/(t_(i+k+1) - t_(i+1)) ] (verified against scipy BSpline.derivative, 1e-10)` |
+| `0x24A3` | `PolynomialFeatures` | `all monomials of total degree <= d: count C(p + d, d) (35 for p = 4, d = 3, verified); interaction_only keeps squarefree monomials; Jacobian of the map is a Vandermonde-like sparse matrix; feature growth is the main cost` |
+| `0x24A4` | `Kernel approximation feature maps` | `RBFSampler, Nystroem, AdditiveChi2Sampler, SkewedChi2Sampler, PolynomialCountSketch (see the kernel chapter): finite-dimensional maps phi with phi(x).phi(y) ~ k(x, y) so a linear model on phi approximates a kernel machine in O(n D)` |
+| `0x24A5` | `Normalisers and scalers` | `StandardScaler (x - mu)/sigma with d/dx = 1/sigma; MinMaxScaler affine; RobustScaler (x - median)/IQR; Normalizer x/\|\|x\|\|_p with Jacobian (I - x x**T/\|\|x\|\|**2)/\|\|x\|\| for p = 2` |
+
+#### 427.1.3 Covariance estimation
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24A6` | `Ledoit-Wolf shrinkage` | `Sigma_LW = (1 - delta) S + delta mu I with mu = tr(S)/p and delta = min(b**2, d**2)/d**2, d**2 = \|\|S - mu I\|\|_F**2, b**2 = (1/n**2) sum_k \|\|x_k x_k**T - S\|\|_F**2 (verified: shrinkage 2e-16, covariance 1e-16)` |
+| `0x24A7` | `Oracle approximating shrinkage (OAS)` | `delta = min( ((1 - 2/p) tr(S**2) + tr(S)**2)/((n + 1 - 2/p)(tr(S**2) - tr(S)**2/p)), 1 ) written with a = tr(S**2)/p**2 as (a + mu**2)/((n + 1)(a - mu**2/p)) (verified on a 40 x 6 sample, equal to 1.0); converges faster than Ledoit-Wolf for Gaussian data` |
+| `0x24A8` | `Shrunk covariance` | `S_shrunk = (1 - delta) S + delta (tr S/p) I; positive definite for delta > 0; the eigenvalues are shrunk toward their mean` |
+| `0x24A9` | `Graphical lasso objective` | `min_(Theta succ 0) -ln det Theta + tr(S Theta) + alpha sum_(i != j) \|Theta_ij\| (diagonal not penalised in scikit-learn: verified, covariance_ diagonal equals the diagonal of S exactly); KKT for W = Theta**(-1): W_ij - S_ij = alpha sign(Theta_ij) where Theta_ij != 0 (residual 1e-4 within the iteration limit), \|W_ij - S_ij\| <= alpha where Theta_ij = 0 (verified), W_ii = S_ii; W Theta = I verified to 7e-15` |
+| `0x24AA` | `Graphical lasso block coordinate descent` | `for column j: solve the lasso min_beta (1/2) \|\|W_11**(1/2) beta - W_11**(-1/2) s_12\|\|**2 + alpha \|\|beta\|\|_1, set w_12 = W_11 beta, then recover Theta from W; cost O(p**3) per sweep with lasso inner solves` |
+| `0x24AB` | `Graphical lasso dual` | `max_(W: \|W - S\|_inf <= alpha) ln det W + p; the dual feasible region is a box around S in the sup norm, and the duality gap is tr(S Theta) - p + alpha \|\|Theta\|\|_1,offdiag` |
+| `0x24AC` | `Minimum covariance determinant` | `choose the h = (n + p + 1)/2 observations whose classical covariance has the smallest determinant by C-steps (compute mean and covariance of the current subset, rank all points by Mahalanobis distance, keep the h smallest), each step does not increase det S_H; the final reweighting increases the support (support_ fraction 0.75 against h/n = 0.575 on the test sample); breakdown point up to 50 percent` |
+| `0x24AD` | `Mahalanobis distance and its gradient` | `d**2(x) = (x - mu)**T Sigma**(-1) (x - mu); gradient wrt x: 2 Sigma**(-1)(x - mu); wrt Sigma: -Sigma**(-1)(x - mu)(x - mu)**T Sigma**(-1); sklearn EmpiricalCovariance.mahalanobis returns the squared distance` |
+| `0x24AE` | `Gaussian log-likelihood of a covariance estimate` | `score = -(1/2)[p ln 2 pi - ln det P + tr(S P)] with precision P (per-sample), the objective that cross-validated shrinkage selection maximises` |
+
+#### 427.1.4 Cross decomposition (PLS, CCA)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24AF` | `PLS NIPALS first component` | `maximise Cov(X w, Y c)**2 s.t. \|\|w\|\| = \|\|c\|\| = 1: w is the leading left singular vector of X**T Y (verified: \|w.u_1\| = 1 - 1e-13 for centred X, Y with scale=False); scores t = X w (verified equal to x_scores_), deflation X <- X - t p**T with p = X**T t/(t**T t)` |
+| `0x24B0` | `PLSRegression coefficients` | `B = W (P**T W)**(-1) Q**T where W, P, Q are the weights, X-loadings and Y-loadings; regression Y = X B; each NIPALS iteration (w <- X**T u/\|\|X**T u\|\|, t = X w, c <- Y**T t/\|\|Y**T t\|\|, u = Y c) is a power iteration for the top singular pair of X**T Y; cost O(n p q) per iteration` |
+| `0x24B1` | `PLSSVD and CCA` | `PLSSVD takes the top singular vectors of X**T Y once (no deflation); CCA maximises corr(X w, Y c), equivalent to PLS with the data whitened: singular values of (X**T X)**(-1/2) X**T Y (Y**T Y)**(-1/2) are the canonical correlations in [0, 1]; ill-conditioned when X**T X is nearly singular` |
+| `0x24B2` | `Sentinel cross_decomposition module` | `CCA, PLSCanonical, PLSRegression, PLSSVD implemented in the Sentinel regression/cross_decomposition module with the same NIPALS and SVD formulas (registry reading)` |
+
+#### 427.1.5 Calibration, semi-supervised learning and feature selection
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24B3` | `Platt scaling (sigmoid calibration)` | `p = 1/(1 + exp(A f + B)) with (A, B) minimising sum_i -t_i ln p_i - (1 - t_i) ln(1 - p_i), smoothed targets t_i = (n_+ + 1)/(n_+ + 2) for y = 1 and 1/(n_- + 2) for y = 0; gradient d/dA = sum_i (t_i - p_i) f_i and d/dB = sum_i (t_i - p_i) (both vanish at the fit: 3e-7 for sklearn's _SigmoidCalibration); Hessian entries sum p_i (1 - p_i) f_i**2, sum p_i (1 - p_i) f_i, sum p_i (1 - p_i)` |
+| `0x24B4` | `Isotonic calibration` | `pool-adjacent-violators fit of the monotone step function minimising squared error between scores and labels; predictions by linear interpolation of the thresholds; non-parametric and prone to overfitting for small calibration sets` |
+| `0x24B5` | `Calibration quality` | `Brier score (1/n) sum (p_i - y_i)**2 with gradient 2 (p_i - y_i)/n; reliability curve by binning; ECE = sum_b (n_b/n) \|acc_b - conf_b\|` |
+| `0x24B6` | `LabelSpreading` | `with W Gaussian-RBF affinities (zero diagonal), S = D**(-1/2) W D**(-1/2), iterate F <- alpha S F + (1 - alpha) Y_0 whose limit is F* = (1 - alpha)(I - alpha S)**(-1) Y_0 (the normalised distributions match to 8e-14 after row normalisation); minimises Q(F) = (1/2) sum_ij W_ij \|\|F_i/sqrt(D_ii) - F_j/sqrt(D_jj)\|\|**2 + (mu/2) \|\|F - Y_0\|\|**2, alpha = 1/(1 + mu); converges for alpha < 1 since the spectral radius of S is at most 1` |
+| `0x24B7` | `LabelPropagation` | `iterate F <- P F with P = D**(-1) W and clamp labelled rows to Y_0 at every step; harmonic solution F_u = (I - P_uu)**(-1) P_ul Y_l on the unlabelled nodes; hard clamping vs the soft clamping of LabelSpreading` |
+| `0x24B8` | `Mutual information estimator (Kraskov-Stoegbauer-Grassberger)` | `I(X; Y) ~ psi(k) + psi(N) - < psi(n_x + 1) + psi(n_y + 1) > where eps_i is the distance to the k-th neighbour of point i in the joint space (max norm) and n_x, n_y count the marginal points strictly closer than eps_i; mutual_info_regression with n_neighbors = 3 equals the manual estimate to 1e-10 (0.48690 for a correlation-0.8 Gaussian pair against the true -(1/2) ln(1 - rho**2) = 0.51083); the discrete-continuous estimator for classification (Ross) uses m_i, N_c in place of the marginal counts` |
+| `0x24B9` | `F-test and chi-squared scores` | `f_regression: F = r**2/(1 - r**2) (n - 2) with r the Pearson correlation; chi2: sum_c (O_c - E_c)**2/E_c over the observed class-feature contingency` |
+| `0x24BA` | `Recursive feature elimination` | `repeatedly fit, rank features by \|coef\| (or importances), drop the lowest fraction; cost (p/step) model fits; with a linear model the removal score is w_j**2, which approximates the increase in the objective when feature j is deleted` |
+| `0x24BB` | `ROC AUC, log loss and surrogates` | `AUC = P(s_+ > s_-) + (1/2) P(s_+ = s_-) = U/(n_+ n_-) with the Mann-Whitney statistic U = sum of positive ranks - n_+ (n_+ + 1)/2 (verified to 2e-16), non-differentiable in the scores; smooth pairwise surrogates: logistic ln(1 + exp(-(s_+ - s_-))) or squared hinge (1 - (s_+ - s_-))_+**2; log_loss -(1/n) sum [y ln p + (1 - y) ln(1 - p)] verified (1e-16) with gradient (p - y)/n wrt the raw logit` |
+
+---
+
+## Part 428 — Sentinel linear optimizer regressors, multiclass meta-estimators, clustering and classification metrics, tree and forest utilities
+
+### 428.1 Sentinel-specific optimizer regressors (regression/linear_model/linear_optimizer_models, read from source) and further scikit-learn estimators and metrics; all Sentinel regressors use the loss 0.5 mean((pred - y)**2) with a per-sample gradient from vmap
+
+#### 428.1.1 Sentinel optimizer-based linear regressors (source reading)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24BC` | `Linear model gradient used by all of them` | `for pred = X w + b and loss (1/2n) \|\|pred - y\|\|**2: grad_w = X**T (pred - y)/n, grad_b = mean(pred - y); Hessian X**T X/n (condition number kappa(X)**2); an L2 penalty adds alpha w; classes differ only in the update rule` |
+| `0x24BD` | `MuonRegressor (as implemented)` | `heavy-ball momentum only: v <- mu v + g, w <- w - eta v (mu = 0.9 default); there is no Newton-Schulz orthogonalisation of the update as in the published Muon optimiser, which for a matrix gradient G = U S V**T would replace G by U V**T (computed by an odd-polynomial Newton-Schulz iteration in O(m n min(m, n)) per step)` |
+| `0x24BE` | `ShampooRegressor (as implemented)` | `accumulates L <- L + G G**T and R <- R + G**T G (initialised to epsilon I) then forms L**0.25 and R**0.25 by an elementwise power of the accumulated matrices (not a matrix fractional power) plus 1e-8 I, inverts both, and steps w <- w - eta L_p**(-1) G R_p**(-1); the reference Shampoo uses the matrix power L**(-1/4) G R**(-1/4) via an eigendecomposition, O(m**3 + n**3) per refresh` |
+| `0x24BF` | `SophiaRegressor (as implemented)` | `m <- beta_1 m + (1 - beta_1) g, h <- beta_2 h + (1 - beta_2) g**2 (squared gradient as the Hessian-diagonal proxy), step w <- w - eta m/(max(rho h, \|m\|) + eps); the denominator max(rho h, \|m\|) bounds each coordinate step by about eta/1 times sign, replacing the explicit clipping of the paper` |
+| `0x24C0` | `MARSRegressor (as implemented: the variance-reduced optimiser, not multivariate adaptive regression splines)` | `corrected gradient c_t = g_t + gamma beta_1/(1 - beta_1) (g_t - g_(t-1)); m <- beta_1 m + (1 - beta_1) c_t, v <- beta_2 v + (1 - beta_2) g**2, step w <- w - eta m/(sqrt(v) + eps) (default gamma = 0.1); the difference g_t - g_(t-1) is a cheap stochastic-recursive variance-reduction term` |
+| `0x24C1` | `LARSRegressor (as implemented: layer-wise adaptive rate scaling, not least-angle regression)` | `local rate lambda = trust \|\|w\|\|/(\|\|g\|\| + alpha \|\|w\|\| + 1e-8), step w <- w - eta lambda (g + alpha w); the update norm is proportional to \|\|w\|\| so large-batch training stays stable` |
+| `0x24C2` | `SignSGDRegressor` | `w <- w - eta sign(g), each coordinate moves by exactly eta; 1-bit gradient communication; not convergent to the minimum for constant eta (oscillation of amplitude eta)` |
+| `0x24C3` | `QNSVRGRegressor (as implemented)` | `stochastic variance-reduced gradient: update = g(w) - g(w_snapshot) + full_grad with the snapshot refreshed every update_interval steps; unbiased, variance vanishing as w and the snapshot approach the optimum (Johnson-Zhang SVRG); the full gradient must be refreshed by the caller or stays zero (source reading, not run)` |
+| `0x24C4` | `TRPORegressor (as implemented)` | `natural-gradient style step with the exact Gauss-Newton matrix H = x**T x + alpha I of the batch: direction H**(-1) g, step size sqrt(2 delta/(g**T H**(-1) g + 1e-8)) (the trust-region radius delta under the quadratic KL model); the code adds the step to the weights (w += step H**(-1) g) rather than subtracting, which moves uphill in the loss for a gradient of the loss; flagged for review, not run` |
+| `0x24C5` | `Adam, NAdam, RAdam, AdamW, Adamax, Yogi, LAMB, Lion, Adan, AdEMAMix, Madgrad, Lookahead, Rprop, Prodigy, D-Adaptation, ScheduleFree` | `linear-regression versions of the standard optimisers; their update rules are the same as the neural-network optimisers (see the optimiser chapters), applied to the linear parameters (w, b)` |
+| `0x24C6` | `Sentinel scipy-driven regressors` | `BFGS, L-BFGS, Newton-CG, SLSQP, TNC, trust-ncg, dogleg, CG, Powell, COBYLA, Nelder-Mead wrap scipy.optimize.minimize on the same loss with the analytic gradient; DifferentialEvolution, Basinhopping, DualAnnealing, SHGO, CMA-ES, PSO and Firefly are derivative-free global searches over (w, b)` |
+
+#### 428.1.2 Multiclass and multi-output meta-estimators
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24C7` | `One-vs-rest` | `K binary classifiers f_k(x) (class k against all), prediction argmax_k f_k(x); K fits each on n samples; probabilities need normalisation sum_k p_k = 1; unbalanced binary problems` |
+| `0x24C8` | `One-vs-one` | `K(K-1)/2 classifiers each on 2n/K samples, prediction by majority vote (ties by summed confidences); total training cost for a super-linear learner is less than OvR; prediction O(K**2) evaluations` |
+| `0x24C9` | `Output-code (error-correcting) classifier` | `codebook B in {-1,+1}**(K x L) (L = code_size K bits, random), L binary learners; prediction argmin_k \|\|B_k - f(x)\|\|_2 (Euclidean decoding against the soft codes); corrects up to floor((d_min - 1)/2) bit errors for Hamming distance d_min of the codebook` |
+| `0x24CA` | `ClassifierChain` | `order c(1..L): P(y_c(j)\|x, y_c(1..j-1)); prediction uses either predicted labels or sampled labels in the chain; captures label dependence, cost L fits` |
+| `0x24CB` | `MultiOutputClassifier/Regressor` | `independent estimators per target column, cost L fits, no dependence modelling` |
+| `0x24CC` | `TransformedTargetRegressor` | `fits on g(y) and predicts g**(-1)(f(x)); gradient of the final prediction wrt x is (g**(-1))'(f(x)) f'(x)` |
+
+#### 428.1.3 Tree and forest utilities
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24CD` | `Missing-value handling in trees` | `at each split both assignments of the missing samples (left or right) are evaluated and the better kept; the chosen direction is stored in the node and used at prediction time` |
+| `0x24CE` | `Monotonic constraints in trees` | `for a feature with constraint +1 a split is admissible only if mean(left) <= mean(right) and the children inherit value bounds so every leaf below the left branch is <= every leaf below the right branch` |
+| `0x24CF` | `Multi-output tree impurity` | `the node impurity is the average over outputs (squared error: mean over outputs of the variances), leaf value is the vector of output means` |
+| `0x24D0` | `Class weights in impurity` | `class counts are replaced by weighted counts n_k w_k (class_weight = 'balanced': w_k = n/(K n_k)); sample weights enter as weighted counts and weighted means everywhere` |
+| `0x24D1` | `Permutation importance` | `importance_j = score(X, y) - (1/R) sum_r score(X with column j permuted in repetition r, y); model-agnostic, computed on held-out data; correlated features share importance` |
+| `0x24D2` | `Partial dependence` | `PD_j(x_j) = (1/n) sum_i f(x_j, x_i,rest) (brute force, O(n grid) predictions); ICE curves are the unaveraged terms; for tree ensembles the recursive method weights leaves by training fractions` |
+| `0x24D3` | `RandomTreesEmbedding` | `totally random trees (random feature and threshold, depth <= 5 default), the sample embedding is the sparse one-hot vector of the leaf in each tree, dimension equals the total number of leaves; a high-dimensional sparse non-linear feature map` |
+| `0x24D4` | `EllipticEnvelope` | `fits a minimum covariance determinant estimate and scores points by Mahalanobis distance d**2(x) = (x - mu)**T Sigma**(-1)(x - mu); score_samples = -d**2 and the offset is the contamination-quantile of the training scores` |
+
+#### 428.1.4 Clustering and classification metrics (formulas with sklearn checks)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x24D5` | `Adjusted Rand index` | `ARI = (sum_ij C(n_ij, 2) - [sum_i C(a_i, 2) sum_j C(b_j, 2)]/C(n, 2)) / ((1/2)[sum_i C(a_i, 2) + sum_j C(b_j, 2)] - [sum_i C(a_i, 2) sum_j C(b_j, 2)]/C(n, 2)) for the contingency table n_ij with margins a_i, b_j; equals sklearn to 1e-16 (0.41563); 0 in expectation for random labellings, 1 for identical partitions` |
+| `0x24D6` | `Mutual information, NMI and V-measure` | `MI = sum_ij p_ij ln(p_ij/(p_i. p_.j)); NMI (arithmetic) = MI/((H(U) + H(V))/2); homogeneity = 1 - H(C\|K)/H(C) = 1 - (H(C) - MI)/H(C), completeness = 1 - H(K\|C)/H(K), V = 2 h c/(h + c) equal to arithmetic NMI (all checked against sklearn: MI 0.70428, NMI = V = 0.57593)` |
+| `0x24D7` | `Fowlkes-Mallows index` | `FM = T_k/sqrt(P_k Q_k) with T_k = sum n_ij**2 - n, P_k = sum a_i**2 - n, Q_k = sum b_j**2 - n (verified, 0.58801); geometric mean of pairwise precision and recall` |
+| `0x24D8` | `Coefficient of determination` | `R**2 = 1 - sum (y - yhat)**2/sum (y - ybar)**2; derivative d R**2/d yhat_i = 2 (y_i - yhat_i)/SS_tot; undefined for constant y` |
+| `0x24D9` | `Brier score and hinge loss` | `Brier (1/n) sum (p_i - y_i)**2 with gradient 2 (p_i - y_i)/n; hinge (1/n) sum max(0, 1 - y_i f_i) with subgradient -y_i [y_i f_i < 1]/n` |
+| `0x24DA` | `Target encoding with empirical Bayes shrinkage` | `encoding_c = lambda_c mean(y \| c) + (1 - lambda_c) mean(y) with lambda_c = n_c/(n_c + m); m = smooth, or for smooth='auto' the ratio of the within-category target variance to the between-category variance (empirical Bayes); fitted with internal cross-fitting to avoid target leakage (documentation)` |
+| `0x24DB` | `Iterative imputation` | `IterativeImputer cycles through features, regressing each on the others with a BayesianRidge (default) model fitted on the observed rows and replacing missing entries by the prediction (optionally a posterior draw), until the change falls below tol; chained equations (MICE), cost O(max_iter p) regressions` |
+| `0x24DC` | `Univariate F-statistics` | `f_classif: F = [sum_c n_c (mean_c - mean)**2/(K - 1)]/[sum_c sum_(i in c) (x_i - mean_c)**2/(n - K)] (ANOVA); f_regression: F = r**2 (n - 2)/(1 - r**2); both are used as feature-scoring functions with p-values from the F distribution` |
