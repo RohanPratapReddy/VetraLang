@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 42651 entries** of [`derivatives.md`](./derivatives.md) (41314 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 43199 entries** of [`derivatives.md`](./derivatives.md) (41862 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(42651 entries, source of truth)"]
+    CAT["derivatives.md<br/>(43199 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 366 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 719 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 2207 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 42651 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 382 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 735 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 2268 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 43199 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **3293**.
+Total branch records (levels 1-3 plus root): **3386**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1337 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41314 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 41862 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 358354 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 363770 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **42651** |
-| Branch records `B` | root + parts + chapters + groups | **3293** |
-| Hot leaf array | `8 * N` bytes | **341208 B** |
-| Branch records | `16 * B` bytes | **52688 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **305666 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **699562 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 4326533 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1536468 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 41833 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **43199** |
+| Branch records `B` | root + parts + chapters + groups | **3386** |
+| Hot leaf array | `8 * N` bytes | **345592 B** |
+| Branch records | `16 * B` bytes | **54176 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **309594 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **709362 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 4398917 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1567371 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 42381 distinct, 1547 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `699562` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`358354` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `709362` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`363770` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 42651 leaves have **9423 distinct derived head symbols**; the mean head-bucket size is **4.53** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (370), `aten` (367), `x` (285), `Euler` (276), `Space` (234), `Number` (209). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 43199 leaves have **9598 distinct derived head symbols**; the mean head-bucket size is **4.50** leaves, the median is **1**, and the largest buckets are `d` (966), `d2` (633), `(` (372), `aten` (367), `x` (285), `Euler` (277), `Space` (235), `Number` (212). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (42651); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (43199); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(42651u32, t.$_leaf_count_$);                 # 41314 rows + 1337 rule lines
-    assert_eq(3293u32, t.$_branch_count_$);                # root + 366 parts + 719 chapters + 2207 groups
+    assert_eq(43199u32, t.$_leaf_count_$);                 # 41862 rows + 1337 rule lines
+    assert_eq(3386u32, t.$_branch_count_$);                # root + 382 parts + 735 chapters + 2268 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 42651u32), all);
+    assert_eq((0u32, 43199u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -2103,17 +2103,49 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P365.C01 | Quadrature view of an Rk step with f = g(t) and cubature built from Rk rules; verified numerically or with exact fractions | 42620 | 42633 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P366** | **Method of lines with Runge-Kutta, partial integrals, Volterra operators and Imex splitting** | 42633 | 42651 | 18 |  |  |  |  |
 | P366.C01 | Semi-discretisation of u(x, t) on M grid nodes x_i = i dx, U(t) = (u_i(t)); partial integrals as extra states or weight vectors; checks as stated | 42633 | 42651 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P367** | **Error-correcting codes II: weight enumerators, bounds, Bch, convolutional, Ldpc, polar and fountain codes** | 42651 | 42725 | 74 |  |  |  |  |
+| P367.C01 | Coding theory beyond the basic linear-code facts (q-ary codes of length n, size M, dimension k, distance d; V_q(n, r) = sum_(i=0..r) C(n, i)(q - 1)**i is the Hamming ball volume) | 42651 | 42725 | 74 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P368** | **Information theory II: divergences and entropies of named laws, further channel capacities, constrained systems** | 42725 | 42775 | 50 |  |  |  |  |
+| P368.C01 | Entropies in nats unless a log base is shown; psi is the digamma function, gamma_E = 0.5772156649... the Euler constant, B the beta function, Phi the standard normal cdf | 42725 | 42775 | 50 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P369** | **Kolmogorov complexity and algorithmic information theory** | 42775 | 42797 | 22 |  |  |  |  |
+| P369.C01 | Plain complexity C(x) and prefix complexity K(x) for a fixed optimal universal machine; relations hold up to the stated additive terms | 42775 | 42797 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P370** | **Cryptographic mathematics II: symmetric primitives, hashing, secrecy, lattices, post-quantum parameters, curve constants and factoring complexity** | 42797 | 42854 | 57 |  |  |  |  |
+| P370.C01 | Mathematical facts behind standard primitives (bit sizes, field constants and complexities; hex constants are exact) | 42797 | 42854 | 57 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P371** | **Computational complexity: classes, containments and landmark theorems** | 42854 | 42882 | 28 |  |  |  |  |
+| P371.C01 | Standard classes (L, Nl, P, Np, coNP, Pspace, Exp, Bpp, Bqp, Ph, #P, AC0, P/poly) and theorems with their hypotheses | 42854 | 42882 | 28 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P372** | **Algorithms: named complexities, exact comparison counts and recurrences** | 42882 | 42918 | 36 |  |  |  |  |
+| P372.C01 | Worst-case unless stated; n input size, V and E graph vertices and edges, H_n = sum_(k=1..n) 1/k | 42882 | 42918 | 36 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P373** | **Automata, formal languages and computability** | 42918 | 42945 | 27 |  |  |  |  |
+| P373.C01 | dfa/nfa with n states over an alphabet Sigma, grammars G, regular expressions r (nu(r) = epsilon if r accepts the empty word, else the empty set) | 42918 | 42945 | 27 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P374** | **Compression, quantization and streaming sketches** | 42945 | 42983 | 38 |  |  |  |  |
+| P374.C01 | Lossless and lossy source coding formulas, and probabilistic data structures with their error bounds (m bits or counters, n items, k hash functions, epsilon error, delta failure probability) | 42945 | 42983 | 38 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P375** | **Color spaces: transfer functions, primaries matrices, luma/chroma, perceptual spaces, tone mapping** | 42983 | 43020 | 37 |  |  |  |  |
+| P375.C01 | Rgb values in [0, 1]; R', G', B' denote non-linear (encoded) values, R, G, B linear light; Xyz with Y = 1 at the reference white; D65 white point xy = (0.3127, 0.3290) | 42983 | 43020 | 37 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P376** | **Rendering: radiometry, Brdf models, microfacet terms, sampling and scattering** | 43020 | 43063 | 43 |  |  |  |  |
+| P376.C01 | Unit vectors: n normal, l light direction, v view direction, h = (l + v)/\|l + v\| half vector, theta angles from n; alpha microfacet roughness parameter; all integrals over the upper hemisphere unless stated | 43020 | 43063 | 43 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P377** | **Geometry queries: ray-primitive intersections and closest points** | 43063 | 43081 | 18 |  |  |  |  |
+| P377.C01 | Rays r(t) = o + t d with origin o and direction d (not necessarily unit unless stated); hits need t > 0 (or t in the active interval); all formulas checked on random rays | 43063 | 43081 | 18 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P378** | **Signed distance functions of named primitives with gradients and Csg operators** | 43081 | 43103 | 22 |  |  |  |  |
+| P378.C01 | f(p) is the signed distance (negative inside); gradients are exact almost everywhere with norm 1 for the exact-distance forms (eikonal equation), all checked by finite differences | 43081 | 43103 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P379** | **Noise functions, low-discrepancy sequences and dithering** | 43103 | 43126 | 23 |  |  |  |  |
+| P379.C01 | Lattice noise in n dimensions with lattice spacing 1; t in [0, 1] is the fractional lattice coordinate; Gamma the gamma function | 43103 | 43126 | 23 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P380** | **Curves and surfaces for graphics: Hermite, Bezier, B-spline, subdivision, mesh curvature** | 43126 | 43157 | 31 |  |  |  |  |
+| P380.C01 | Control points P_i, parameter t in [0, 1]; b_(i,n)(t) = C(n, i) t**i (1 - t)**(n - i) is the Bernstein polynomial; E, F, G and L, M, N the first and second fundamental form coefficients | 43126 | 43157 | 31 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P381** | **Camera models, calibration, minimal solvers and rigid alignment** | 43157 | 43179 | 22 |  |  |  |  |
+| P381.C01 | Image radius r, incidence angle theta from the optical axis, focal length f (pixels or length as stated), baseline B, disparity d; all derivative and closed-form identities machine-checked | 43157 | 43179 | 22 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P382** | **Image gradients, optical flow, features and resampling** | 43179 | 43199 | 20 |  |  |  |  |
+| P382.C01 | Intensity I(x, y, t) with partial derivatives I_x, I_y, I_t; Gaussian G_s(x, y) = exp(-(x**2 + y**2)/(2 s**2))/(2 pi s**2) | 43179 | 43199 | 20 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 56856 lines, SHA-256 `ef321c3d268d9a43e59a9cd82e516608f305730acf533b3d5a6d8a972f8c292e` |
-| Table rows parsed | 41314 |
+| Source file | `derivatives.md`, 57819 lines, SHA-256 `70706daee3d3bf53d9baf9eec610b139ec65166389fb6d41349d2c69921e4f88` |
+| Table rows parsed | 41862 |
 | Rule lines parsed | 1337 |
-| **Leaves emitted below** | **42651** |
-| Source pipe-lines accounted for | 47065 = 41314 rows + 1337 rule rows + 2207 header rows + 2207 separator rows |
+| **Leaves emitted below** | **43199** |
+| Source pipe-lines accounted for | 47735 = 41862 rows + 1337 rule rows + 2268 header rows + 2268 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 42651 of 42651 |
+| Entries present in the output | 43199 of 43199 |
 
 ## 16.2 Reading the catalog
 
@@ -52397,6 +52429,759 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 42648 | `0x5E33` | `c07bd6ed` | `Row` | `ARS(2,2,2) stage equations` | `U1 = y_n; (I - h gamma L) U2 = y_n + h gamma N(U1); (I - h gamma L) U3 = y_n + h(delta N(U1) + (1 - delta) N(U2)) + h(1 - gamma) L U2; y_(n+1) = U3` |
 | 42649 | `0x5E34` | `dc2b244f` | `Row` | `Temporal partial integral inside IMEX` | `J_(n+1) = J_n + h((1 - gamma) U2 + gamma U3), the implicit weights b applied to the stage states` |
 | 42650 | `0x5E35` | `d5da566e` | `Row` | `Dense Volterra term in the explicit part` | `placing the dense nonlocal Volterra integral in N means no Newton solve is needed; each stage needs only one LU back-substitution and one O(M**2) product` |
+
+
+### Part P367 — Error-correcting codes II: weight enumerators, bounds, Bch, convolutional, Ldpc, polar and fountain codes  (leaves 42651..42724)
+
+
+#### P367.C01 Coding theory beyond the basic linear-code facts (q-ary codes of length n, size M, dimension k, distance d; V_q(n, r) = sum_(i=0..r) C(n, i)(q - 1)**i is the Hamming ball volume)  (leaves 42651..42724, 74 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Weight enumerators of named codes** | |
+| 42651 | `0xED00` | `3631a8ca` | `Row` | `Hamming code weight enumerator (general)` | `binary Hamming code of length n = 2**r - 1, W(x, y) = sum_c x**(n - wt c) y**(wt c) = ((x + y)**n + n (x + y)**((n - 1)/2) (x - y)**((n + 1)/2))/(n + 1)` |
+| 42652 | `0xED01` | `7e683c76` | `Row` | `Simplex code weight enumerator` | `binary simplex code [2**r - 1, r, 2**(r-1)]: W(x, y) = x**n + (2**r - 1) x**(2**(r-1) - 1) y**(2**(r-1)); constant-weight code meeting the Plotkin bound` |
+| 42653 | `0xED02` | `4b5225be` | `Row` | `Binary Golay code [23, 12, 7] weight enumerator` | `1 + 253 y**7 + 506 y**8 + 1288 y**11 + 1288 y**12 + 506 y**15 + 253 y**16 + y**23 (sums to 2**12 = 4096)` |
+| 42654 | `0xED03` | `fa5f9211` | `Row` | `Extended binary Golay code [24, 12, 8] weight enumerator` | `1 + 759 y**8 + 2576 y**12 + 759 y**16 + y**24 (only weights 0, 8, 12, 16, 24; doubly even, self-dual)` |
+| 42655 | `0xED04` | `cf7b7472` | `Row` | `Ternary Golay code [11, 6, 5] weight enumerator` | `1 + 132 y**5 + 132 y**6 + 330 y**8 + 110 y**9 + 24 y**11 (sums to 3**6 = 729)` |
+| 42656 | `0xED05` | `0c457b07` | `Row` | `Ternary Golay generator polynomial` | `g(x) = x**5 + x**4 - x**3 + x**2 - 1 divides x**11 - 1 over F_3 and generates the perfect [11, 6, 5] cyclic code` |
+| 42657 | `0xED06` | `c4f2942b` | `Row` | `Binary Golay generator polynomial` | `g(x) = x**11 + x**10 + x**6 + x**5 + x**4 + x**2 + 1 divides x**23 - 1 over F_2 and generates the perfect [23, 12, 7] cyclic code` |
+| 42658 | `0xED07` | `b306653b` | `Row` | `Sphere-packing equality for Golay codes` | `2**12 (1 + 23 + 253 + 1771) = 2**23 and 3**6 (1 + 2 C(11,1) + 4 C(11,2)) = 3**11, so both codes are perfect` |
+| 42659 | `0xED08` | `cf419cf8` | `Row` | `Weight enumerator of an MDS code` | `for an [n, k, d = n - k + 1] MDS code over F_q the number of weight-w words is determined by (n, k, q) alone, A_d = C(n, d)(q - 1)` |
+| 42660 | `0xED09` | `feeb544b` | `Row` | `Self-dual binary code divisibility (Gleason)` | `the weight enumerator of a binary self-dual code is a polynomial in x**2 + y**2 and x**2 y**2 (x**2 - y**2)**2; doubly even self-dual codes: polynomial in x**8 + 14 x**4 y**4 + y**8 and x**4 y**4 (x**4 - y**4)**4` |
+| 42661 | `0xED0A` | `f9a0d105` | `Row` | `Doubly even self-dual codes exist iff` | `length n is divisible by 8; the minimum distance satisfies d <= 4 floor(n/24) + 4 (Mallows-Sloane)` |
+| 42662 | `0xED0B` | `343d1525` | `Row` | `Lloyd theorem` | `a perfect e-error-correcting q-ary code of length n forces the Lloyd polynomial sum_(j=0..e) K_j(x) to have e distinct integer zeros in 1..n` |
+| 42663 | `0xED0C` | `5325b1be` | `Row` | `Krawtchouk polynomial (binary)` | `K_k(x; n) = sum_(j=0..k) (-1)**j C(x, j) C(n - x, k - j); generating function (1 - z)**x (1 + z)**(n - x) = sum_k K_k(x) z**k` |
+| 42664 | `0xED0D` | `21ba0051` | `Row` | `Krawtchouk orthogonality` | `sum_(x=0..n) C(n, x) K_k(x) K_l(x) = 2**n C(n, k) delta_(kl)` |
+| 42665 | `0xED0E` | `51e9c712` | `Row` | `Krawtchouk symmetry` | `C(n, x) K_k(x) = C(n, k) K_x(k) (binary Krawtchouk symmetry relation)` |
+| 42666 | `0xED0F` | `38e505f7` | `Row` | `Krawtchouk three-term recurrence` | `(k + 1) K_(k+1)(x) = (n - 2 x) K_k(x) - (n - k + 1) K_(k-1)(x)` |
+| 42667 | `0xED10` | `7d51cb92` | `Row` | `MacWilliams identity for the dual of the Hamming code` | `applying MacWilliams to the simplex enumerator reproduces the Hamming enumerator (1/2**r) W_simplex(x + y, x - y)` |
+| | | | | **Bounds on code size and rate** | |
+| 42668 | `0xED11` | `4fade547` | `Row` | `Griesmer bound` | `an [n, k, d] linear code over F_q has n >= sum_(i=0..k-1) ceil(d/q**i)` |
+| 42669 | `0xED12` | `bd6a7b83` | `Row` | `Elias-Bassalygo bound` | `asymptotic binary rate R <= 1 - h2((1 - sqrt(1 - 2 delta))/2) for relative distance 0 < delta < 1/2` |
+| 42670 | `0xED13` | `493d34fe` | `Row` | `First MRRW (linear programming) bound` | `binary asymptotic rate R(delta) <= h2(1/2 - sqrt(delta (1 - delta))) for 0 < delta < 1/2` |
+| 42671 | `0xED14` | `54689955` | `Row` | `Asymptotic Hamming bound` | `binary R(delta) <= 1 - h2(delta/2)` |
+| 42672 | `0xED15` | `26890245` | `Row` | `Asymptotic Gilbert-Varshamov bound` | `there exist binary codes with R(delta) >= 1 - h2(delta) for 0 <= delta < 1/2; q-ary: R >= 1 - h_q(delta) with h_q(x) = x log_q(q - 1) - x log_q x - (1 - x) log_q(1 - x)` |
+| 42673 | `0xED16` | `09bbdd85` | `Row` | `Asymptotic Plotkin bound` | `binary R(delta) <= 1 - 2 delta for 0 <= delta <= 1/2 and R(delta) = 0 for delta >= 1/2` |
+| 42674 | `0xED17` | `26a374f3` | `Row` | `Asymptotic Singleton bound` | `R(delta) <= 1 - delta for any alphabet size` |
+| 42675 | `0xED18` | `72d339ec` | `Row` | `Tsfasman-Vladut-Zink bound` | `for prime power q = p**(2m) >= 49 algebraic-geometry codes give R >= 1 - delta - 1/(sqrt(q) - 1), beating the Gilbert-Varshamov bound` |
+| 42676 | `0xED19` | `8e841505` | `Row` | `Johnson bound for list decoding (q-ary)` | `a code of relative distance delta is list decodable with polynomial lists up to radius J_q(delta) = (1 - 1/q)(1 - sqrt(1 - q delta/(q - 1))); binary J_2(delta) = (1 - sqrt(1 - 2 delta))/2` |
+| 42677 | `0xED1A` | `2f5c5655` | `Row` | `List-decoding capacity` | `for any q-ary alphabet, rate R is achievable with radius rho and list size O(1/eps) iff R <= 1 - h_q(rho) - eps; at rho = 1/2 binary the capacity is 1 - h2(1/2) = 0` |
+| 42678 | `0xED1B` | `e5cf0492` | `Row` | `Guruswami-Sudan radius for Reed-Solomon codes` | `[n, k] RS code is list decodable up to e < n - sqrt(n (k - 1)) errors in polynomial time, i.e. relative radius 1 - sqrt(R)` |
+| 42679 | `0xED1C` | `045dfa74` | `Row` | `Unique decoding radius of MDS codes` | `t = floor((n - k)/2) errors; with e erasures and t errors decoding succeeds iff 2 t + e <= n - k` |
+| 42680 | `0xED1D` | `16eaa041` | `Row` | `Number of binary words in a Hamming ball` | `V_2(n, r) = sum_(i=0..r) C(n, i) and V_2(n, r) <= 2**(n h2(r/n)) for 0 <= r <= n/2` |
+| 42681 | `0xED1E` | `08fba0b3` | `Row` | `Binomial entropy bound` | `for 0 < lambda <= 1/2: sum_(i=0..lambda n) C(n, i) <= 2**(n h2(lambda)) and C(n, lambda n) >= 2**(n h2(lambda))/sqrt(8 n lambda (1 - lambda))` |
+| 42682 | `0xED1F` | `a6458c49` | `Row` | `Delsarte linear programming bound` | `A(n, d) <= max sum_i B_i over B_0 = 1, B_i >= 0, B_i = 0 for 0 < i < d, sum_i B_i K_k(i) >= 0 for all k (distance distribution B_i)` |
+| 42683 | `0xED20` | `da569583` | `Row` | `Lovasz theta bound for codes` | `A(n, d) <= theta of the graph whose vertices are binary words and edges join words at distance < d; Schrijver SDP refines Delsarte` |
+| 42684 | `0xED21` | `0df957bf` | `Row` | `Known value A(8, 4)` | `maximum size of a binary code of length 8 and distance 4 is 16 (extended Hamming code), equality in the Plotkin and Johnson bounds` |
+| 42685 | `0xED22` | `26914c01` | `Row` | `Known value A(10, 4) and A(11, 4)` | `A(10, 4) = 40 (Best code) and A(11, 4) = 72` |
+| 42686 | `0xED23` | `8a0d9027` | `Row` | `Nordstrom-Robinson code` | `nonlinear binary (16, 256, 6) code, better than any linear [16, 8] code (best linear has d = 5); Z4-linear image of the octacode` |
+| 42687 | `0xED24` | `a77ab023` | `Row` | `Varshamov-Tenengolts code` | `VT_a(n) = {x in {0,1}**n : sum_i i x_i = a mod (n + 1)} corrects one deletion; size >= 2**n/(n + 1) for the best a` |
+| | | | | **BCH, cyclic and convolutional codes** | |
+| 42688 | `0xED25` | `2c193d2b` | `Row` | `BCH code parameters` | `narrow-sense binary BCH code of length n = 2**m - 1 and designed distance 2 t + 1: dimension k >= n - m t and d >= 2 t + 1` |
+| 42689 | `0xED26` | `2fd3c146` | `Row` | `BCH [15, 7, 5]` | `generator g(x) = x**8 + x**7 + x**6 + x**4 + 1, designed distance 5, corrects t = 2 errors` |
+| 42690 | `0xED27` | `d979180e` | `Row` | `BCH [15, 5, 7]` | `generator of degree 10, t = 3; BCH [15, 11, 3] is the Hamming code` |
+| 42691 | `0xED28` | `ff2fb249` | `Row` | `BCH [31, 21, 5] and [31, 16, 7]` | `binary narrow-sense BCH codes of length 31: designed distance 5 has dimension 21 and designed distance 7 has dimension 16` |
+| 42692 | `0xED29` | `6e2b96a0` | `Row` | `Cyclotomic coset size` | `the 2-cyclotomic coset of s mod n has size ord of 2 modulo n/gcd(s, n); degree of the minimal polynomial of alpha**s over F_2` |
+| 42693 | `0xED2A` | `7ef351d8` | `Row` | `Number of cyclic codes` | `for gcd(n, q) = 1 the number of cyclic codes of length n over F_q is 2**s, s = number of distinct monic irreducible factors of x**n - 1 (each code picks a subset of factors for g)` |
+| 42694 | `0xED2B` | `ef8aee93` | `Row` | `Dual of a cyclic code` | `generator of C**perp is the reciprocal h*(x) = x**k h(1/x)/h(0) of the check polynomial h(x) = (x**n - 1)/g(x)` |
+| 42695 | `0xED2C` | `10b6045f` | `Row` | `Systematic cyclic encoding` | `codeword c(x) = x**(n-k) m(x) - (x**(n-k) m(x) mod g(x))` |
+| 42696 | `0xED2D` | `52d8381a` | `Row` | `Peterson-Gorenstein-Zierler syndromes` | `S_j = r(alpha**j) = e(alpha**j), j = 1..2t; error locator Lambda(x) = prod (1 - X_l x) with X_l = alpha**(positions)` |
+| 42697 | `0xED2E` | `1353f7e3` | `Row` | `Forney error value formula` | `e_l = -X_l**(1 - b) Omega(X_l**(-1))/Lambda'(X_l**(-1)) with evaluator Omega(x) = S(x) Lambda(x) mod x**(2t)` |
+| 42698 | `0xED2F` | `7bd4b5a5` | `Row` | `Berlekamp-Massey complexity` | `O(t**2) field operations to find the minimal LFSR generating 2t syndromes` |
+| 42699 | `0xED30` | `833a9c7e` | `Row` | `Convolutional code (7, 5)` | `rate 1/2, constraint length K = 3, generators 111 and 101 (octal 7, 5), free distance d_free = 5` |
+| 42700 | `0xED31` | `287314fa` | `Row` | `Convolutional code (171, 133)` | `rate 1/2, constraint length K = 7 (NASA/CCSDS standard), octal generators 171 and 133, free distance d_free = 10, 64 states` |
+| 42701 | `0xED32` | `df9e84d6` | `Row` | `Viterbi decoder complexity` | `2**(K - 1) states, 2 add-compare-select per state per trellis step: O(2**K) per information bit` |
+| 42702 | `0xED33` | `7a90fa10` | `Row` | `Union bound for convolutional codes` | `P_b <= sum_(d >= d_free) c_d P_d with c_d information weight of paths at distance d; for BSC(p) P_d <= (2 sqrt(p (1 - p)))**d` |
+| 42703 | `0xED34` | `5385205e` | `Row` | `Termination loss` | `terminating a rate 1/n code of constraint length K after L input bits gives rate L/(n (L + K - 1))` |
+| 42704 | `0xED35` | `3b6c98fc` | `Row` | `Puncturing` | `a rate-1/2 mother code punctured with pattern [1 1; 1 0] has rate 2/3; rate k/(k + 1) from period-k patterns` |
+| | | | | **LDPC, polar, fountain and capacity-approaching codes** | |
+| 42705 | `0xED36` | `83978120` | `Row` | `LDPC design rate` | `(dv, dc)-regular LDPC code has design rate 1 - dv/dc; a degree-distribution pair (lambda, rho) gives 1 - (int_0^1 rho)/(int_0^1 lambda)` |
+| 42706 | `0xED37` | `83d0e2fe` | `Row` | `Density evolution on the BEC` | `erasure probability recursion x_(l+1) = eps lambda(1 - rho(1 - x_l)), x_0 = eps, with edge-perspective polynomials lambda(x) = sum lambda_i x**(i-1), rho(x) = sum rho_i x**(i-1)` |
+| 42707 | `0xED38` | `e44e2a10` | `Row` | `BEC threshold of the (3, 6) LDPC ensemble` | `eps* = 0.42944, below the Shannon limit 0.5 for rate 1/2` |
+| 42708 | `0xED39` | `7df6e468` | `Row` | `BEC threshold of the (3, 4) and (4, 8) ensembles` | `(3, 4) rate 1/4 has eps* = 0.6474; (4, 8) rate 1/2 has eps* = 0.3834` |
+| 42709 | `0xED3A` | `6f232bb6` | `Row` | `LDPC stability condition on the BEC` | `density evolution converges to zero near x = 0 iff eps lambda'(0) rho'(1) < 1` |
+| 42710 | `0xED3B` | `442ce786` | `Row` | `Gallager-A threshold for BSC` | `(3, 6) regular code under Gallager A has threshold p* = 0.0394` |
+| 42711 | `0xED3C` | `c0c43ffa` | `Row` | `Tanner graph girth effect` | `a Tanner graph of girth g has depth-g/2 neighbourhoods that are trees, so density evolution is exact for l < g/4 iterations` |
+| 42712 | `0xED3D` | `d920e199` | `Row` | `Polar transform` | `G_N = B_N F**(tensor n) with F = [1 0; 1 1], N = 2**n, B_N the bit-reversal permutation` |
+| 42713 | `0xED3E` | `dce5dc8b` | `Row` | `Polar channel recursion (BEC)` | `with erasure probability eps and Bhattacharyya parameter Z = eps: Z(W-) = 2 Z - Z**2, Z(W+) = Z**2; capacities I(W-) = I**2 and I(W+) = 2 I - I**2, so I(W-) + I(W+) = 2 I(W)` |
+| 42714 | `0xED3F` | `bd00d4aa` | `Row` | `Polar code polarization theorem` | `for any binary-input symmetric channel and 0 < beta < 1/2, the fraction of synthesised channels with Z <= 2**(-N**beta) tends to I(W)` |
+| 42715 | `0xED40` | `02cd7bcf` | `Row` | `Polar code decoding complexity` | `encoding and successive-cancellation decoding cost O(N log N)` |
+| 42716 | `0xED41` | `902f7eaf` | `Row` | `LT code ideal soliton distribution` | `rho(1) = 1/k and rho(d) = 1/(d (d - 1)) for d = 2..k; sums to 1` |
+| 42717 | `0xED42` | `01408129` | `Row` | `LT code robust soliton` | `mu(d) = (rho(d) + tau(d))/Z with tau(d) = R/(d k) for d < k/R, tau(k/R) = R ln(R/delta)/k, R = c ln(k/delta) sqrt(k), normaliser Z = sum (rho + tau)` |
+| | | | | **Detection codes and checksums** | |
+| 42718 | `0xED43` | `20ea5703` | `Row` | `CRC-32 (IEEE 802.3)` | `generator polynomial 0x04C11DB7 = x**32 + x**26 + x**23 + x**22 + x**16 + x**12 + x**11 + x**10 + x**8 + x**7 + x**5 + x**4 + x**2 + x + 1` |
+| 42719 | `0xED44` | `1f6c5823` | `Row` | `CRC-16-CCITT` | `generator x**16 + x**12 + x**5 + 1 (0x1021)` |
+| 42720 | `0xED45` | `b2fd1b84` | `Row` | `CRC burst detection` | `a CRC with an r-bit remainder and nonzero constant term detects every burst of length <= r, and a fraction 1 - 2**(1 - r) of bursts of length r + 1` |
+| 42721 | `0xED46` | `f7200fb5` | `Row` | `Luhn check digit` | `a number is valid iff sum of digits (doubling every second digit from the right, subtracting 9 if the double exceeds 9) is 0 mod 10; detects all single-digit errors and most adjacent transpositions` |
+| 42722 | `0xED47` | `c4aa07bf` | `Row` | `ISBN-10 check` | `sum_(i=1..10) (11 - i) x_i = 0 mod 11 (x_10 may be X = 10), detecting every single error and every adjacent transposition` |
+| 42723 | `0xED48` | `77c25dc5` | `Row` | `Parity of binary words` | `wt(x xor y) = wt(x) + wt(y) - 2 wt(x and y), so the parity of x xor y is the xor of parities` |
+| 42724 | `0xED49` | `823392d6` | `Row` | `Hamming distance metric properties` | `d(x, z) <= d(x, y) + d(y, z); d(x, y) = wt(x - y) for linear codes, so minimum distance equals minimum nonzero weight` |
+
+
+### Part P368 — Information theory II: divergences and entropies of named laws, further channel capacities, constrained systems  (leaves 42725..42774)
+
+
+#### P368.C01 Entropies in nats unless a log base is shown; psi is the digamma function, gamma_E = 0.5772156649... the Euler constant, B the beta function, Phi the standard normal cdf  (leaves 42725..42774, 50 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **KL divergence and relatives between named distributions** | |
+| 42725 | `0xED4A` | `36d7a428` | `Row` | `KL between univariate normals` | `KL(N(m1, s1**2) \|\| N(m2, s2**2)) = ln(s2/s1) + (s1**2 + (m1 - m2)**2)/(2 s2**2) - 1/2` |
+| 42726 | `0xED4B` | `2a2bb687` | `Row` | `KL between multivariate normals` | `KL(N(m1, S1) \|\| N(m2, S2)) = (1/2)(tr(S2**(-1) S1) + (m2 - m1)^T S2**(-1) (m2 - m1) - k + ln(det S2/det S1)) in dimension k` |
+| 42727 | `0xED4C` | `10b0a5d9` | `Row` | `KL between Laplace laws` | `KL(Lap(m1, b1) \|\| Lap(m2, b2)) = ln(b2/b1) + (\|m1 - m2\| + b1 exp(-\|m1 - m2\|/b1))/b2 - 1` |
+| 42728 | `0xED4D` | `e792b188` | `Row` | `KL between Poisson laws` | `KL(Poi(l1) \|\| Poi(l2)) = l1 ln(l1/l2) - l1 + l2` |
+| 42729 | `0xED4E` | `40f83e1e` | `Row` | `KL between gamma laws` | `KL(Gamma(a1, rate b1) \|\| Gamma(a2, rate b2)) = (a1 - a2) psi(a1) - ln Gamma(a1) + ln Gamma(a2) + a2 ln(b1/b2) + a1 (b2 - b1)/b1` |
+| 42730 | `0xED4F` | `e7962917` | `Row` | `KL between uniform laws` | `KL(U(a1, b1) \|\| U(a2, b2)) = ln((b2 - a2)/(b1 - a1)) if [a1, b1] is contained in [a2, b2], else +inf` |
+| 42731 | `0xED50` | `f29a1d52` | `Row` | `KL between Bernoulli laws and its q-derivatives` | `kl(p, q) = p ln(p/q) + (1 - p) ln((1 - p)/(1 - q)); d kl/dq = (q - p)/(q (1 - q)); d**2 kl/dq**2 = p/q**2 + (1 - p)/(1 - q)**2` |
+| 42732 | `0xED51` | `77bf079e` | `Row` | `KL local expansion` | `KL(P_theta \|\| P_(theta + h)) = (1/2) h**2 I(theta) + O(h**3) with I the Fisher information; the first derivative at h = 0 vanishes` |
+| 42733 | `0xED52` | `6f39decd` | `Row` | `Gradient of KL to a softmax` | `for q = softmax(z) and a fixed distribution p: grad_z KL(p \|\| q) = q - p (same as the cross-entropy gradient)` |
+| 42734 | `0xED53` | `c2046e03` | `Row` | `Squared Hellinger distance between normals` | `H**2 = 1 - sqrt(2 s1 s2/(s1**2 + s2**2)) exp(-(m1 - m2)**2/(4 (s1**2 + s2**2))) with H**2 = 1 - Bhattacharyya coefficient` |
+| 42735 | `0xED54` | `4914c36e` | `Row` | `Renyi divergence between normals of equal variance` | `D_alpha(N(m1, s**2) \|\| N(m2, s**2)) = alpha (m1 - m2)**2/(2 s**2) (linear in the order alpha)` |
+| 42736 | `0xED55` | `8c41cbb7` | `Row` | `Chi-square divergence between normals of equal variance` | `chi2(N(m1, s**2) \|\| N(m2, s**2)) = exp((m1 - m2)**2/s**2) - 1` |
+| 42737 | `0xED56` | `6cf1075a` | `Row` | `Total variation between normals of equal variance` | `TV = 2 Phi(\|m1 - m2\|/(2 s)) - 1` |
+| 42738 | `0xED57` | `cfff7ac1` | `Row` | `Jeffreys divergence between normals of equal variance` | `KL(P \|\| Q) + KL(Q \|\| P) = (m1 - m2)**2/s**2` |
+| | | | | **Differential entropy of named laws (nats)** | |
+| 42739 | `0xED58` | `73aa394d` | `Row` | `Entropy of the gamma law` | `h = k + ln theta + ln Gamma(k) + (1 - k) psi(k) for shape k and scale theta` |
+| 42740 | `0xED59` | `774185f4` | `Row` | `Entropy of the beta law` | `h = ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)` |
+| 42741 | `0xED5A` | `fb1c25ec` | `Row` | `Entropy of the Weibull law` | `h = gamma_E (1 - 1/k) + ln(lambda/k) + 1 for shape k and scale lambda` |
+| 42742 | `0xED5B` | `d4f1854c` | `Row` | `Entropy of the log-normal law` | `h = mu + (1/2) ln(2 pi e s**2) for ln X ~ N(mu, s**2)` |
+| 42743 | `0xED5C` | `5dabaf6b` | `Row` | `Entropy of the Pareto law` | `h = ln(x_m/alpha) + 1/alpha + 1 for scale x_m and shape alpha` |
+| 42744 | `0xED5D` | `7eaa5109` | `Row` | `Entropy of the Rayleigh law` | `h = 1 + ln(s/sqrt 2) + gamma_E/2 for scale s` |
+| 42745 | `0xED5E` | `6d029d9c` | `Row` | `Entropy of the Gumbel law` | `h = ln beta + gamma_E + 1 for scale beta` |
+| 42746 | `0xED5F` | `7f11d234` | `Row` | `Entropy of the chi-square law` | `h = k/2 + ln(2 Gamma(k/2)) + (1 - k/2) psi(k/2) with k degrees of freedom` |
+| 42747 | `0xED60` | `5a041412` | `Row` | `Entropy of Student t` | `h = ((nu + 1)/2)(psi((nu + 1)/2) - psi(nu/2)) + ln(sqrt(nu) B(nu/2, 1/2))` |
+| 42748 | `0xED61` | `e61a2678` | `Row` | `Entropy of the Dirichlet law` | `h = ln B(alpha) + (alpha_0 - K) psi(alpha_0) - sum_j (alpha_j - 1) psi(alpha_j), alpha_0 = sum alpha_j, B the multivariate beta` |
+| 42749 | `0xED62` | `3a843278` | `Row` | `Entropy of the von Mises law` | `h = ln(2 pi I0(kappa)) - kappa I1(kappa)/I0(kappa) (circular entropy, kappa = concentration)` |
+| 42750 | `0xED63` | `3c344b94` | `Row` | `Entropy derivatives in the scale` | `d h/d s = 1/s for any scale family; d h/d lambda = -1/lambda for Exp(lambda)` |
+| | | | | **Channel capacities and mutual information of channels** | |
+| 42751 | `0xED64` | `f9189392` | `Row` | `Noisy typewriter` | `m >= 2 inputs, each mapped to itself or the next letter mod m with probability 1/2: C = log2 m - 1 bits (uniform input)` |
+| 42752 | `0xED65` | `e6783a00` | `Row` | `Cascade of binary symmetric channels` | `BSC(p) followed by BSC(q) is BSC(p + q - 2 p q); capacity of the cascade 1 - h2(p + q - 2 p q)` |
+| 42753 | `0xED66` | `18fbaaaf` | `Row` | `Cascade of erasure channels` | `BEC(e1) followed by BEC(e2) is BEC(1 - (1 - e1)(1 - e2)); capacity (1 - e1)(1 - e2)` |
+| 42754 | `0xED67` | `3fd1a5a5` | `Row` | `q-ary erasure channel` | `C = (1 - eps) log q for erasure probability eps; feedback does not increase it` |
+| 42755 | `0xED68` | `fea1b125` | `Row` | `Binary symmetric erasure channel` | `erasure probability eps and crossover p on unerased symbols: C = (1 - eps)(1 - h2(p))` |
+| 42756 | `0xED69` | `f5c888f0` | `Row` | `Additive noise channel over an abelian group` | `Y = X + Z over a group of size m: C = log m - H(Z), attained by the uniform input` |
+| 42757 | `0xED6A` | `979250c0` | `Row` | `Derivative of the BSC capacity` | `d/dp (1 - h2(p)) = log2(p/(1 - p)), vanishing at p = 1/2; h2'(p) = log2((1 - p)/p)` |
+| 42758 | `0xED6B` | `c4af4e8e` | `Row` | `BSC mutual information as a function of the input law` | `input Bernoulli(q), crossover p, r = q (1 - p) + (1 - q) p: I = h2(r) - h2(p) and dI/dq = (1 - 2 p) log2((1 - r)/r)` |
+| 42759 | `0xED6C` | `fd47727c` | `Row` | `BEC mutual information with a Bernoulli input` | `I(X; Y) = (1 - eps) h2(q)` |
+| 42760 | `0xED6D` | `61b6531e` | `Row` | `AWGN capacity derivatives` | `C(s) = (1/2) log2(1 + s): C'(s) = 1/(2 ln 2 (1 + s)) and C''(s) = -1/(2 ln 2 (1 + s)**2) per real channel use` |
+| 42761 | `0xED6E` | `7fd13368` | `Row` | `Eb/N0 needed at spectral efficiency eta` | `on the band-limited AWGN channel with eta bits/s/Hz: Eb/N0 >= (2**eta - 1)/eta, tending to ln 2 = -1.59 dB as eta -> 0` |
+| 42762 | `0xED6F` | `b1f14fb5` | `Row` | `BPSK-input AWGN capacity` | `Y = X + Z, X = +-1, Z ~ N(0, s**2): C = 1 - integral(-inf..inf) (2 pi s**2)**(-1/2) exp(-(y - 1)**2/(2 s**2)) log2(1 + exp(-2 y/s**2)) dy; C ~ (log2 e)/(2 s**2) at low SNR` |
+| 42763 | `0xED70` | `c5eb0c87` | `Row` | `Gaussian multiple access channel` | `capacity region: R1 <= (1/2) log(1 + P1/N), R2 <= (1/2) log(1 + P2/N), R1 + R2 <= (1/2) log(1 + (P1 + P2)/N)` |
+| 42764 | `0xED71` | `9d71e935` | `Row` | `Gaussian broadcast channel (degraded)` | `noise N1 < N2, power split alpha: R1 <= (1/2) log(1 + alpha P/N1), R2 <= (1/2) log(1 + (1 - alpha) P/(alpha P + N2))` |
+| 42765 | `0xED72` | `a0d1d057` | `Row` | `Gaussian wiretap channel` | `secrecy capacity C_s = (1/2) log(1 + P/N_b) - (1/2) log(1 + P/N_e) if N_b < N_e, else 0` |
+| 42766 | `0xED73` | `7ba88120` | `Row` | `Wyner-Ziv for Gaussian sources` | `quadratic distortion D with side information Y at the decoder: R(D) = max(0, (1/2) log(sigma_(X\|Y)**2/D)), same as with side information at both ends` |
+| 42767 | `0xED74` | `1b9cb953` | `Row` | `Deletion channel capacity bounds` | `binary deletion channel with deletion probability d: 1 - h2(d) <= C(d) <= 1 - d, and C(d) >= (1 - d)/9 (Mitzenmacher-Drinea)` |
+| 42768 | `0xED75` | `4a28fe46` | `Row` | `Rate-distortion slope (Gaussian)` | `R(D) = (1/2) log2(sigma**2/D): dR/dD = -1/(2 ln 2 D)` |
+| 42769 | `0xED76` | `86b015cf` | `Row` | `Rate-distortion slope (binary Hamming)` | `R(D) = h2(p) - h2(D) for 0 <= D <= min(p, 1 - p): dR/dD = -log2((1 - D)/D)` |
+| | | | | **Constrained systems and run-length limited codes** | |
+| 42770 | `0xED77` | `0b4a9300` | `Row` | `Capacity of a constrained system` | `C = log2 lambda_max(A) for the adjacency matrix A of a primitive graph presenting the system` |
+| 42771 | `0xED78` | `50dc6104` | `Row` | `Golden mean shift (1, inf) RLL` | `binary sequences with no two consecutive ones: C = log2((1 + sqrt 5)/2) = 0.69424 bits per symbol; word counts are Fibonacci numbers` |
+| 42772 | `0xED79` | `ecc03efd` | `Row` | `(2, 7) RLL capacity` | `at least 2 and at most 7 zeros between ones: C = 0.5174 bits (rate 1/2 code of magnetic recording)` |
+| 42773 | `0xED7A` | `5faaf2f4` | `Row` | `(1, 7) RLL capacity` | `C = 0.6793 bits per symbol` |
+| 42774 | `0xED7B` | `9ea793ef` | `Row` | `Parry measure` | `the maximal-entropy Markov measure on a primitive graph with Perron eigenvalue lambda has entropy rate ln lambda` |
+
+
+### Part P369 — Kolmogorov complexity and algorithmic information theory  (leaves 42775..42796)
+
+
+#### P369.C01 Plain complexity C(x) and prefix complexity K(x) for a fixed optimal universal machine; relations hold up to the stated additive terms  (leaves 42775..42796, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 42775 | `0xED7C` | `c380c827` | `Row` | `Invariance theorem` | `for universal machines U, V there is a constant c_UV with \|K_U(x) - K_V(x)\| <= c_UV for all x` |
+| 42776 | `0xED7D` | `c5bb45d8` | `Row` | `Upper bound by length` | `C(x) <= \|x\| + c and K(x) <= \|x\| + 2 log2 \|x\| + c (K(x) <= \|x\| + K(\|x\|) + c)` |
+| 42777 | `0xED7E` | `a6ba31e3` | `Row` | `Counting argument` | `fewer than 2**(n - c) strings x of length n have C(x) < n - c; at least one string of each length n has C(x) >= n` |
+| 42778 | `0xED7F` | `099c9973` | `Row` | `Complexity of a unary number` | `C(0**n) <= log2 n + c and K(n) <= log2 n + 2 log2 log2 n + c` |
+| 42779 | `0xED80` | `f2806ad9` | `Row` | `Non-computability of K` | `no computable function f with f(x) = K(x) for all x; K is upper semicomputable and every computable lower bound of K is bounded` |
+| 42780 | `0xED81` | `858956cc` | `Row` | `Berry argument` | `the first string found with K(x) > m would be described with K(m) + c bits, so K(x) <= K(m) + c < m for large m; hence a fixed formal system cannot certify K(x) > m for large m` |
+| 42781 | `0xED82` | `c93c1795` | `Row` | `Kraft inequality for prefix complexity` | `sum_x 2**(-K(x)) <= 1` |
+| 42782 | `0xED83` | `b1914c83` | `Row` | `Levin coding theorem` | `K(x) = -log2 m(x) + O(1) with m the universal lower semicomputable discrete semimeasure (algorithmic probability)` |
+| 42783 | `0xED84` | `0ac5d38b` | `Row` | `Chaitin halting probability` | `Omega = sum_(p halts) 2**(-\|p\|) in (0, 1), Martin-Lof random, K(Omega_(1..n)) >= n - O(1); its first n bits decide halting of all programs of length <= n` |
+| 42784 | `0xED85` | `3d3fe75f` | `Row` | `Symmetry of information (prefix)` | `K(x, y) = K(x) + K(y \| x*) + O(1) with x* a shortest program for x` |
+| 42785 | `0xED86` | `713f2e74` | `Row` | `Kolmogorov-Levin symmetry (plain)` | `C(x, y) = C(x) + C(y \| x) + O(log C(x, y))` |
+| 42786 | `0xED87` | `80793c18` | `Row` | `Subadditivity of Kolmogorov complexity` | `K(x, y) <= K(x) + K(y) + O(1) and C(x, y) <= C(x) + C(y) + O(log)` |
+| 42787 | `0xED88` | `67e7b1d4` | `Row` | `Algorithmic mutual information` | `I(x : y) = K(x) + K(y) - K(x, y) = I(y : x) + O(1)` |
+| 42788 | `0xED89` | `0b7a4af9` | `Row` | `Levin-Schnorr theorem` | `an infinite binary sequence X is Martin-Lof random iff there is c with K(X_(1..n)) >= n - c for all n` |
+| 42789 | `0xED8A` | `7a13aed4` | `Row` | `Chaitin incompleteness` | `for a consistent computably axiomatised system F there is L such that F proves no statement K(x) > L` |
+| 42790 | `0xED8B` | `e01323e4` | `Row` | `Entropy versus expected complexity` | `for a computable distribution P on strings: 0 <= E_P K(x) - H(P) <= K(P) + O(1)` |
+| 42791 | `0xED8C` | `011891c5` | `Row` | `Entropy rate and complexity` | `for a computable stationary ergodic source, K(X_(1..n))/n -> the entropy rate almost surely` |
+| 42792 | `0xED8D` | `2c6e6364` | `Row` | `Normalised information distance` | `NID(x, y) = max(K(x \| y*), K(y \| x*))/max(K(x), K(y)), a universal metric up to O(1/max K)` |
+| 42793 | `0xED8E` | `7fd41060` | `Row` | `Normalised compression distance` | `NCD(x, y) = (Z(xy) - min(Z(x), Z(y)))/max(Z(x), Z(y)) for a real compressor Z` |
+| 42794 | `0xED8F` | `20643e5c` | `Row` | `Levin Kt complexity` | `Kt(x) = min over programs p of (\|p\| + log2 time(p)); Levin search finds a program for a problem in time 2**\|p\| (time of p) up to constants` |
+| 42795 | `0xED90` | `c82dc712` | `Row` | `Solomonoff prediction error bound` | `for a computable measure mu and the universal mixture M: sum_t E_mu (M(x_t = 1 \| x_(<t)) - mu(x_t = 1 \| x_(<t)))**2 <= (ln 2/2) K(mu)` |
+| 42796 | `0xED91` | `dd64c77e` | `Row` | `Busy beaver and complexity` | `the busy beaver function BB(n) (maximum steps or ones of halting n-state machines) eventually dominates every computable function` |
+
+
+### Part P370 — Cryptographic mathematics II: symmetric primitives, hashing, secrecy, lattices, post-quantum parameters, curve constants and factoring complexity  (leaves 42797..42853)
+
+
+#### P370.C01 Mathematical facts behind standard primitives (bit sizes, field constants and complexities; hex constants are exact)  (leaves 42797..42853, 57 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Block ciphers, Boolean functions and S-boxes** | |
+| 42797 | `0xED92` | `a000845b` | `Row` | `AES field reduction polynomial` | `GF(2**8) = F_2[x]/(x**8 + x**4 + x**3 + x + 1) (reduction 0x11B); xtime(a) = (a << 1) xor (0x1B if the top bit of a is set)` |
+| 42798 | `0xED93` | `a5542688` | `Row` | `AES S-box definition` | `S(x) = A x**(-1) + 0x63 over GF(2**8) with 0**(-1) = 0 and A the fixed 8 x 8 binary circulant matrix (rows 11111000 rotated); S(0x00) = 0x63, S(0x01) = 0x7C, S(0x53) = 0xED` |
+| 42799 | `0xED94` | `6f5bd6ba` | `Row` | `AES inverse example` | `the multiplicative inverse of 0x53 in the AES field is 0xCA` |
+| 42800 | `0xED95` | `cfa54864` | `Row` | `AES S-box properties` | `differential uniformity 4, nonlinearity 112 (the best possible for 8-bit power maps of this type), algebraic degree 7, no fixed point S(x) = x and no opposite fixed point S(x) = not x` |
+| 42801 | `0xED96` | `155b40f5` | `Row` | `AES MixColumns` | `multiplication of each column by the circulant matrix circ(2, 3, 1, 1) over GF(2**8); inverse circ(14, 11, 13, 9)` |
+| 42802 | `0xED97` | `fd941983` | `Row` | `AES rounds and round constants` | `10, 12, 14 rounds for 128, 192, 256-bit keys; rcon_i = x**(i - 1) in GF(2**8): 01 02 04 08 10 20 40 80 1B 36` |
+| 42803 | `0xED98` | `a44c117e` | `Row` | `Feistel network inversion` | `L_(i+1) = R_i, R_(i+1) = L_i xor F_i(R_i) is invertible for any round function F_i; decrypt by running the rounds in reverse order` |
+| 42804 | `0xED99` | `0eb53aca` | `Row` | `Luby-Rackoff theorem` | `a 3-round Feistel network with independent random round functions is a secure pseudorandom permutation against chosen-plaintext attacks; 4 rounds suffice against chosen-ciphertext attacks` |
+| 42805 | `0xED9A` | `47686f48` | `Row` | `Piling-up lemma` | `for independent bits X_i with bias eps_i = Pr[X_i = 0] - 1/2, the bias of X_1 xor ... xor X_n is 2**(n - 1) prod eps_i` |
+| 42806 | `0xED9B` | `3af9b15e` | `Row` | `Linear and differential cryptanalysis data complexity` | `linear: about c/eps**2 known plaintexts for a linear approximation of bias eps; differential: about c/p plaintext pairs for a characteristic of probability p` |
+| 42807 | `0xED9C` | `3f3927d8` | `Row` | `Walsh transform of a Boolean function` | `W_f(a) = sum_x (-1)**(f(x) + a.x), Parseval: sum_a W_f(a)**2 = 2**(2 n)` |
+| 42808 | `0xED9D` | `8bc25463` | `Row` | `Nonlinearity` | `NL(f) = 2**(n - 1) - (1/2) max_a \|W_f(a)\| <= 2**(n - 1) - 2**(n/2 - 1)` |
+| 42809 | `0xED9E` | `7911dc47` | `Row` | `Bent functions` | `f: F_2**n -> F_2 with n even is bent iff \|W_f(a)\| = 2**(n/2) for all a; example x1 x2 + x3 x4 (n = 4, NL = 6)` |
+| 42810 | `0xED9F` | `22f2ffd8` | `Row` | `Strict avalanche criterion` | `a function satisfies SAC iff flipping any one input bit flips the output with probability exactly 1/2` |
+| | | | | **Hashes, MACs and key derivation** | |
+| 42811 | `0xEDA0` | `23dbfbfe` | `Row` | `Hash sizes SHA-1, SHA-256, SHA-512` | `digest 160, 256, 512 bits; block 512, 512, 1024 bits; rounds 80, 64, 80; word size 32, 32, 64 bits` |
+| 42812 | `0xEDA1` | `9f57f243` | `Row` | `SHA-3 sponge parameters` | `Keccak-f[1600] state 1600 = 25 x 64 bits, 24 rounds; SHA3-d has capacity c = 2 d and rate r = 1600 - 2 d (SHA3-256: r = 1088, c = 512)` |
+| 42813 | `0xEDA2` | `ec00784a` | `Row` | `Keccak rounds` | `number of rounds is 12 + 2 l for lane size 2**l bits (l = 6 gives 24)` |
+| 42814 | `0xEDA3` | `8dc619f7` | `Row` | `Collision and preimage bounds` | `for an ideal n-bit hash: collisions need about 2**(n/2) evaluations (expected sqrt(pi 2**n/2) = 1.2533 2**(n/2)), second preimages and preimages 2**n` |
+| 42815 | `0xEDA4` | `2ed48b8c` | `Row` | `Joux multicollision` | `2**t colliding messages of t blocks cost t 2**(n/2) compression calls for an iterated hash with n-bit state` |
+| 42816 | `0xEDA5` | `0849084f` | `Row` | `Merkle-Damgard collision reduction` | `collision resistance of the compression function implies collision resistance of the iterated hash with length padding` |
+| 42817 | `0xEDA6` | `658d2d4a` | `Row` | `Length extension` | `for an iterated hash H without finalisation, H(m \|\| pad \|\| m') is computable from H(m) and the length of m` |
+| 42818 | `0xEDA7` | `ab53b6fa` | `Row` | `HMAC` | `HMAC(K, m) = H((K' xor opad) \|\| H((K' xor ipad) \|\| m)) with ipad = 0x36 repeated, opad = 0x5C repeated, K' = K padded to the block size` |
+| 42819 | `0xEDA8` | `f74b9730` | `Row` | `PBKDF2` | `DK = T_1 \|\| T_2 \|\| ..., T_i = U_1 xor ... xor U_c, U_1 = PRF(P, S \|\| INT(i)), U_j = PRF(P, U_(j-1))` |
+| 42820 | `0xEDA9` | `7014c162` | `Row` | `HKDF` | `PRK = HMAC(salt, IKM); T(i) = HMAC(PRK, T(i-1) \|\| info \|\| i), OKM = first L bytes of T(1) \|\| T(2) \|\| ...` |
+| 42821 | `0xEDAA` | `19f92e1a` | `Row` | `Merkle tree proof size` | `membership proof of a leaf in a tree with n leaves has ceil(log2 n) sibling hashes` |
+| 42822 | `0xEDAB` | `e701251b` | `Row` | `ChaCha20 quarter round` | `a += b; d ^= a; d <<<= 16; c += d; b ^= c; b <<<= 12; a += b; d ^= a; d <<<= 8; c += d; b ^= c; b <<<= 7; 20 rounds on a 4 x 4 word state, constants "expand 32-byte k"` |
+| 42823 | `0xEDAC` | `95dccbb4` | `Row` | `Poly1305` | `one-time authenticator over the prime p = 2**130 - 5: tag = (sum of c_i r**(q - i + 1) mod p + s) mod 2**128` |
+| 42824 | `0xEDAD` | `da37a47e` | `Row` | `GHASH field` | `GCM multiplies in GF(2**128) = F_2[x]/(x**128 + x**7 + x**2 + x + 1)` |
+| | | | | **Secrecy, randomness and universal hashing** | |
+| 42825 | `0xEDAE` | `78e21d62` | `Row` | `Perfect secrecy` | `Pr[M = m \| C = c] = Pr[M = m] for all m, c iff I(M; C) = 0; requires H(K) >= H(M) (Shannon), achieved by the one-time pad c = m xor k` |
+| 42826 | `0xEDAF` | `940f6145` | `Row` | `Unicity distance` | `U = H(K)/D with redundancy D bits per symbol of the language; a monoalphabetic cipher has H(K) = log2(26!) = 88.38 bits` |
+| 42827 | `0xEDB0` | `a5e75080` | `Row` | `Guessing entropy bound (Massey)` | `the expected number of guesses G >= 2**(H - 2) + 1 for H >= 2 bits` |
+| 42828 | `0xEDB1` | `9a42ce81` | `Row` | `Password entropy` | `uniform choice of L symbols from an alphabet of size N gives H = L log2 N bits` |
+| 42829 | `0xEDB2` | `b8cec166` | `Row` | `Leftover hash lemma` | `for a 2-universal family h with m-bit outputs and source X with min-entropy H_inf(X) >= k: the statistical distance of (h(X), h) from (U_m, h) is at most (1/2) sqrt(2**(m - k))` |
+| 42830 | `0xEDB3` | `010bcedd` | `Row` | `Carter-Wegman universal hash` | `h_(a,b)(x) = ((a x + b) mod p) mod m with a in 1..p - 1, b in 0..p - 1 satisfies Pr[h(x) = h(y)] <= 1/m for x != y in 0..p - 1` |
+| 42831 | `0xEDB4` | `54b15cb5` | `Row` | `Polynomial hashing` | `for a degree-d polynomial hash over F_p, two distinct messages collide with probability at most d/p (random evaluation point)` |
+| 42832 | `0xEDB5` | `b985314c` | `Row` | `Multiply-shift hashing` | `h_a(x) = (a x mod 2**w) >> (w - l) with odd random a: Pr[h(x) = h(y)] <= 2/2**l for x != y (Dietzfelbinger)` |
+| | | | | **Lattices and post-quantum parameters** | |
+| 42833 | `0xEDB6` | `96764162` | `Row` | `LWE problem` | `given (A, b = A s + e mod q) with s uniform in Z_q**n and small error e, recover s; decision version distinguishes b from uniform; Regev reduction to worst-case GapSVP with approximation factor O~(n/alpha) for noise rate alpha = sigma/q` |
+| 42834 | `0xEDB7` | `677b2d0c` | `Row` | `Ring-LWE ring` | `R_q = Z_q[x]/(x**n + 1) with n a power of two; x**n + 1 is the 2n-th cyclotomic polynomial` |
+| 42835 | `0xEDB8` | `a8c74c70` | `Row` | `ML-KEM (Kyber) ring parameters` | `q = 3329 = 13 . 2**8 + 1, n = 256, primitive 256-th root of unity zeta = 17; the NTT splits R_q into 128 quadratic factors because 512 does not divide q - 1` |
+| 42836 | `0xEDB9` | `b842c381` | `Row` | `ML-DSA (Dilithium) ring parameters` | `q = 8380417 = 2**23 - 2**13 + 1, n = 256, zeta = 1753 a primitive 512-th root of unity mod q (full NTT)` |
+| 42837 | `0xEDBA` | `0e81f0d9` | `Row` | `Falcon modulus` | `q = 12289 = 3 . 2**12 + 1 with n = 512 or 1024` |
+| 42838 | `0xEDBB` | `91f35c72` | `Row` | `Negacyclic NTT requirement` | `a length-n negacyclic NTT over Z_q needs a primitive 2n-th root of unity, i.e. q = 1 mod 2n` |
+| 42839 | `0xEDBC` | `fd30d8b2` | `Row` | `Kyber compression error` | `Compress_q(x, d) = round(2**d x/q) mod 2**d, Decompress_q(y, d) = round(q y/2**d): \|Decompress(Compress(x, d), d) - x\| <= round(q/2**(d + 1)) (centered mod q)` |
+| 42840 | `0xEDBD` | `abc2fd4a` | `Row` | `LLL approximation` | `for a delta-reduced basis with alpha = 1/(delta - 1/4): \|b_1\| <= alpha**((n - 1)/2) lambda_1(L); for delta = 3/4: 2**((n - 1)/2)` |
+| 42841 | `0xEDBE` | `2b71553e` | `Row` | `Root Hermite factor of BKZ` | `for block size beta: delta_0 ~ ((pi beta)**(1/beta) beta/(2 pi e))**(1/(2 (beta - 1))); LLL has delta_0 about 1.0219` |
+| 42842 | `0xEDBF` | `acc95c13` | `Row` | `Lattice sieving cost` | `classical 2**(0.292 beta + o(beta)) time (heuristic), quantum 2**(0.265 beta + o(beta))` |
+| 42843 | `0xEDC0` | `05eb671a` | `Row` | `Babai nearest plane error` | `for a Gram-Schmidt reduced basis the output v satisfies \|t - v\| <= (1/2) sqrt(sum_i \|b_i*\|**2)` |
+| 42844 | `0xEDC1` | `22952013` | `Row` | `Discrete Gaussian and smoothing parameter` | `rho_s(x) = exp(-pi \|x\|**2/s**2); the smoothing parameter of Z**n satisfies eta_eps(Z**n) <= sqrt(ln(2 n (1 + 1/eps))/pi)` |
+| 42845 | `0xEDC2` | `4860c1e6` | `Row` | `SIS existence` | `for A in Z_q**(n x m) with m > n log2 q there is a nonzero z in {-1, 0, 1}**m with A z = 0 mod q (pigeonhole)` |
+| | | | | **Elliptic-curve standards and factoring complexity** | |
+| 42846 | `0xEDC3` | `b3849d8e` | `Row` | `secp256k1 group order` | `y**2 = x**3 + 7 over F_p, p = 2**256 - 2**32 - 977, prime order n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141, cofactor 1` |
+| 42847 | `0xEDC4` | `0b5c3484` | `Row` | `secp256k1 base point` | `G = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798, 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)` |
+| 42848 | `0xEDC5` | `6c224346` | `Row` | `secp256k1 endomorphism (GLV)` | `lambda (x, y) = (beta x, y) with beta**3 = 1 mod p and lambda**3 = 1 mod n; j-invariant 0 (complex multiplication by Z[omega])` |
+| 42849 | `0xEDC6` | `2ecc4bb1` | `Row` | `Curve25519 subgroup order` | `prime order l = 2**252 + 27742317777372353535851937790883648493 of the base point (x = 9) on the Montgomery curve over F_(2**255 - 19); curve order 8 l` |
+| 42850 | `0xEDC7` | `706553d2` | `Row` | `Ladder step count` | `the Montgomery ladder performs one differential addition and one doubling per scalar bit, 255 iterations for Curve25519` |
+| 42851 | `0xEDC8` | `562c94d4` | `Row` | `L-notation` | `L_N[a, c] = exp((c + o(1)) (ln N)**a (ln ln N)**(1 - a))` |
+| 42852 | `0xEDC9` | `366163cf` | `Row` | `Complexity of factoring algorithms` | `quadratic sieve L_N[1/2, 1]; elliptic-curve method L_p[1/2, sqrt 2] for the smallest prime factor p; general number field sieve L_N[1/3, (64/9)**(1/3)] with (64/9)**(1/3) = 1.9230; special number field sieve L_N[1/3, (32/9)**(1/3)] with (32/9)**(1/3) = 1.5262` |
+| 42853 | `0xEDCA` | `f64bb260` | `Row` | `Index calculus for F_p discrete logarithms` | `heuristic complexity L_p[1/3, (64/9)**(1/3)] with the number field sieve; L_p[1/2, sqrt 2] with the classical sieve` |
+
+
+### Part P371 — Computational complexity: classes, containments and landmark theorems  (leaves 42854..42881)
+
+
+#### P371.C01 Standard classes (L, Nl, P, Np, coNP, Pspace, Exp, Bpp, Bqp, Ph, #P, AC0, P/poly) and theorems with their hypotheses  (leaves 42854..42881, 28 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Containments and hierarchies** | |
+| 42854 | `0xEDCB` | `9fe0941c` | `Row` | `Basic containment chain` | `L is contained in NL, NL in P, P in NP, NP in PSPACE, PSPACE in EXP, EXP in NEXP` |
+| 42855 | `0xEDCC` | `f6d2bd7d` | `Row` | `Savitch theorem` | `NSPACE(s(n)) is contained in DSPACE(s(n)**2) for space-constructible s(n) >= log n, hence PSPACE = NPSPACE` |
+| 42856 | `0xEDCD` | `7967b4dc` | `Row` | `Immerman-Szelepcsenyi theorem` | `NSPACE(s(n)) = coNSPACE(s(n)) for s(n) >= log n; in particular NL = coNL and context-sensitive languages are closed under complement` |
+| 42857 | `0xEDCE` | `9efe9f0f` | `Row` | `Deterministic time hierarchy` | `for time-constructible f, DTIME(o(f(n)/log f(n))) is strictly contained in DTIME(f(n)); hence P is strictly contained in EXP` |
+| 42858 | `0xEDCF` | `01e58408` | `Row` | `Space hierarchy` | `for space-constructible f, DSPACE(o(f(n))) is strictly contained in DSPACE(f(n)); hence NL is strictly contained in PSPACE` |
+| 42859 | `0xEDD0` | `647f16a9` | `Row` | `Ladner theorem` | `if P != NP then there are languages in NP that are neither in P nor NP-complete` |
+| 42860 | `0xEDD1` | `285ca7d1` | `Row` | `Baker-Gill-Solovay` | `there are oracles A, B with P**A = NP**A and P**B != NP**B, so relativizing proofs cannot decide P versus NP` |
+| 42861 | `0xEDD2` | `1a649eb8` | `Row` | `Karp-Lipton theorem` | `if NP is contained in P/poly then the polynomial hierarchy collapses to its second level (PH = Sigma_2)` |
+| 42862 | `0xEDD3` | `8d02cd84` | `Row` | `Mahaney theorem` | `if a sparse NP-complete language exists then P = NP` |
+| 42863 | `0xEDD4` | `5bebc648` | `Row` | `Cook-Levin theorem` | `SAT is NP-complete; 3-SAT is NP-complete while 2-SAT is in NL` |
+| 42864 | `0xEDD5` | `726aaa92` | `Row` | `Fagin theorem` | `NP is exactly the class of properties expressible in existential second-order logic` |
+| 42865 | `0xEDD6` | `1e303c34` | `Row` | `Immerman-Vardi theorem` | `on ordered structures FO(LFP) expresses exactly P; FO(TC) expresses exactly NL` |
+| | | | | **Randomised, quantum and counting classes** | |
+| 42866 | `0xEDD7` | `1f1ac6be` | `Row` | `Sipser-Gacs-Lautemann` | `BPP is contained in Sigma_2 intersect Pi_2` |
+| 42867 | `0xEDD8` | `bb261fa3` | `Row` | `Adleman theorem` | `BPP is contained in P/poly` |
+| 42868 | `0xEDD9` | `99601765` | `Row` | `Toda theorem` | `the polynomial hierarchy PH is contained in P**(#P)` |
+| 42869 | `0xEDDA` | `99bf3938` | `Row` | `Valiant theorem` | `computing the permanent of a 0-1 matrix is #P-complete although the determinant is in NC**2` |
+| 42870 | `0xEDDB` | `2c86d52d` | `Row` | `Shamir theorem` | `IP = PSPACE` |
+| 42871 | `0xEDDC` | `a881f6ec` | `Row` | `PCP theorem` | `NP = PCP[O(log n), O(1)]: proofs checkable by reading a constant number of bits using logarithmic randomness` |
+| 42872 | `0xEDDD` | `6323627f` | `Row` | `Quantum containments` | `BPP is contained in BQP, which is contained in PP and in PSPACE` |
+| 42873 | `0xEDDE` | `c6dd665d` | `Row` | `Grover query lower bound` | `any quantum algorithm for unstructured search over N items needs Omega(sqrt N) queries (Bennett-Bernstein-Brassard-Vazirani)` |
+| 42874 | `0xEDDF` | `2df9e5f1` | `Row` | `Schoning 3-SAT algorithm` | `random-walk algorithm solves 3-SAT in expected time O((4/3)**n)` |
+| | | | | **Circuit complexity** | |
+| 42875 | `0xEDE0` | `37fc82d7` | `Row` | `Shannon counting bound` | `almost all Boolean functions on n variables need circuits of size Omega(2**n/n); Lupanov: every function has a circuit of size O(2**n/n)` |
+| 42876 | `0xEDE1` | `0d34bb03` | `Row` | `Hastad parity bound` | `depth-d AC0 circuits computing parity on n bits need size exp(Omega(n**(1/(d - 1))))` |
+| 42877 | `0xEDE2` | `cac0f2b0` | `Row` | `Razborov-Smolensky theorem` | `MOD_p is not in AC0[q] for distinct primes p and q` |
+| 42878 | `0xEDE3` | `cb0b03d9` | `Row` | `Williams theorem` | `NEXP is not contained in ACC0` |
+| 42879 | `0xEDE4` | `1e532554` | `Row` | `Natural proofs barrier` | `natural combinatorial proofs of strong circuit lower bounds would break pseudorandom generators (Razborov-Rudich)` |
+| 42880 | `0xEDE5` | `958c513a` | `Row` | `Nondeterministic time hierarchy` | `NTIME(f(n)) is strictly contained in NTIME(g(n)) whenever f(n + 1) = o(g(n)) with f, g time-constructible (Cook; Seiferas-Fischer-Meyer); so NP is strictly contained in NEXP` |
+| 42881 | `0xEDE6` | `106bf160` | `Row` | `Circuit and logspace containments` | `AC0 is contained in NC**1, NC**1 in L, L in NL, NL in NC**2, and NC is contained in P` |
+
+
+### Part P372 — Algorithms: named complexities, exact comparison counts and recurrences  (leaves 42882..42917)
+
+
+#### P372.C01 Worst-case unless stated; n input size, V and E graph vertices and edges, H_n = sum_(k=1..n) 1/k  (leaves 42882..42917, 36 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Recurrences and sorting** | |
+| 42882 | `0xEDE7` | `cda7f025` | `Row` | `Master theorem` | `T(n) = a T(n/b) + f(n), a >= 1, b > 1: f = O(n**(log_b a - eps)) gives Theta(n**(log_b a)); f = Theta(n**(log_b a) log**k n) gives Theta(n**(log_b a) log**(k+1) n); f = Omega(n**(log_b a + eps)) with a f(n/b) <= c f(n), c < 1, gives Theta(f)` |
+| 42883 | `0xEDE8` | `a8a258a9` | `Row` | `Akra-Bazzi` | `T(x) = g(x) + sum_i a_i T(b_i x + h_i(x)): T(x) = Theta(x**p (1 + integral(1..x) g(u)/u**(p+1) du)) with sum_i a_i b_i**p = 1` |
+| 42884 | `0xEDE9` | `9067fa51` | `Row` | `Merge sort worst-case comparisons` | `W(n) = n ceil(log2 n) - 2**(ceil(log2 n)) + 1, from W(n) = W(ceil(n/2)) + W(floor(n/2)) + n - 1` |
+| 42885 | `0xEDEA` | `26eecf27` | `Row` | `Quicksort average comparisons` | `C(n) = 2 (n + 1) H_n - 4 n ~ 1.386 n log2 n - 2.846 n for a random pivot, from C(n) = n - 1 + (2/n) sum_(k<n) C(k)` |
+| 42886 | `0xEDEB` | `f50e1a88` | `Row` | `Comparison-sort lower bound` | `any comparison sort needs at least ceil(log2 n!) = n log2 n - n log2 e + O(log n) comparisons` |
+| 42887 | `0xEDEC` | `df65a720` | `Row` | `Binary search` | `a successful or unsuccessful search in n sorted items needs at most floor(log2 n) + 1 comparisons` |
+| 42888 | `0xEDED` | `8a21b888` | `Row` | `Insertion sort inversions` | `the expected number of inversions of a random permutation is n (n - 1)/4, the expected number of moves of insertion sort` |
+| 42889 | `0xEDEE` | `e694c3ae` | `Row` | `Quickselect expectation` | `expected comparisons to find the median is 2 (1 + ln 2) n = 3.386 n; Floyd-Rivest: n + min(k, n - k) + o(n)` |
+| 42890 | `0xEDEF` | `6995049d` | `Row` | `Median of medians` | `worst-case O(n) selection with groups of 5: T(n) <= T(n/5) + T(7n/10 + 6) + O(n)` |
+| | | | | **Arithmetic and transforms** | |
+| 42891 | `0xEDF0` | `b5251592` | `Row` | `Toom-Cook 3-way` | `T(n) = 5 T(n/3) + O(n) gives O(n**(log3 5)) = O(n**1.465)` |
+| 42892 | `0xEDF1` | `2fa07da7` | `Row` | `Integer multiplication limits` | `Schonhage-Strassen O(n log n log log n); Harvey-van der Hoeven O(n log n)` |
+| 42893 | `0xEDF2` | `01a7aa0d` | `Row` | `Strassen matrix multiplication` | `7 multiplications of half-size blocks per step: O(n**(log2 7)) = O(n**2.807); best known exponent omega < 2.3714` |
+| 42894 | `0xEDF3` | `4876ac7c` | `Row` | `FFT operation counts` | `radix-2 FFT of size n = 2**m: (n/2) log2 n butterflies; split-radix uses 4 n log2 n - 6 n + 8 real operations` |
+| 42895 | `0xEDF4` | `af430bca` | `Row` | `Fibonacci recursion calls` | `naive recursion for F(n) makes 2 F(n + 1) - 1 calls, growth phi**n with phi = (1 + sqrt 5)/2` |
+| 42896 | `0xEDF5` | `44ad844d` | `Row` | `Josephus problem (every second)` | `J(n) = 2 (n - 2**floor(log2 n)) + 1` |
+| | | | | **Graph algorithms** | |
+| 42897 | `0xEDF6` | `68066aa3` | `Row` | `Dijkstra` | `O(E + V log V) with Fibonacci heaps, O((V + E) log V) with binary heaps; nonnegative weights` |
+| 42898 | `0xEDF7` | `10ead176` | `Row` | `Bellman-Ford` | `O(V E) time, detects negative cycles` |
+| 42899 | `0xEDF8` | `c614e7d0` | `Row` | `Floyd-Warshall` | `O(V**3) all-pairs shortest paths` |
+| 42900 | `0xEDF9` | `0a5bd6a5` | `Row` | `Johnson algorithm` | `O(V E + V**2 log V) all-pairs shortest paths with reweighting by potentials` |
+| 42901 | `0xEDFA` | `9d367ca9` | `Row` | `Minimum spanning tree` | `Kruskal O(E log E); Prim O(E + V log V) with Fibonacci heaps; Chazelle O(E alpha(E, V))` |
+| 42902 | `0xEDFB` | `49ea2a98` | `Row` | `Union-find` | `m operations on n elements cost O(m alpha(n)), alpha the inverse Ackermann function, with union by rank and path compression` |
+| 42903 | `0xEDFC` | `fdafbccc` | `Row` | `Edmonds-Karp and Dinic` | `maximum flow O(V E**2) and O(V**2 E); the max-flow min-cut theorem equates flow value and minimum cut capacity` |
+| 42904 | `0xEDFD` | `88832f8d` | `Row` | `Hopcroft-Karp` | `maximum bipartite matching in O(E sqrt V)` |
+| 42905 | `0xEDFE` | `450b4057` | `Row` | `Hungarian algorithm` | `assignment problem in O(n**3)` |
+| 42906 | `0xEDFF` | `ec33e0a8` | `Row` | `Tarjan strongly connected components` | `O(V + E) with one depth-first search` |
+| 42907 | `0xEE00` | `5b32087f` | `Row` | `Held-Karp` | `travelling salesman by dynamic programming in O(n**2 2**n) time and O(n 2**n) space` |
+| 42908 | `0xEE01` | `3ab1ba48` | `Row` | `Christofides` | `polynomial-time 3/2-approximation for metric TSP` |
+| | | | | **Strings and dynamic programming** | |
+| 42909 | `0xEE02` | `816cf00a` | `Row` | `Knuth-Morris-Pratt` | `pattern matching in O(n + m) with at most 2 n text comparisons; failure function computed in O(m)` |
+| 42910 | `0xEE03` | `cb8844ca` | `Row` | `Rabin-Karp` | `expected O(n + m) time with a random prime modulus; rolling hash h_(i+1) = (b (h_i - t_i b**(m-1)) + t_(i+m)) mod p` |
+| 42911 | `0xEE04` | `1be482a1` | `Row` | `Manacher and Z algorithms` | `longest palindromic substring and Z-array in O(n)` |
+| 42912 | `0xEE05` | `3529c13d` | `Row` | `Aho-Corasick` | `multi-pattern matching in O(n + sum of pattern lengths + number of matches)` |
+| 42913 | `0xEE06` | `3dad22e0` | `Row` | `Suffix array construction` | `O(n) with SA-IS, O(n log n) by prefix doubling` |
+| 42914 | `0xEE07` | `1b9c191f` | `Row` | `Longest common subsequence and edit distance` | `O(n m) dynamic programming; no strongly subquadratic algorithm exists unless SETH fails (Backurs-Indyk)` |
+| 42915 | `0xEE08` | `e86b51ff` | `Row` | `Knapsack` | `pseudo-polynomial O(n W) dynamic programming; meet-in-the-middle subset sum O(2**(n/2))` |
+| 42916 | `0xEE09` | `14f4f5fe` | `Row` | `Miller-Rabin cost` | `k rounds cost O(k log**2 n) multiplications of log n bits, error at most 4**(-k)` |
+| 42917 | `0xEE0A` | `b7b7b40d` | `Row` | `AKS primality` | `deterministic polynomial time, O~(log**6 n) after improvements` |
+
+
+### Part P373 — Automata, formal languages and computability  (leaves 42918..42944)
+
+
+#### P373.C01 dfa/nfa with n states over an alphabet Sigma, grammars G, regular expressions r (nu(r) = epsilon if r accepts the empty word, else the empty set)  (leaves 42918..42944, 27 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Finite automata and regular languages** | |
+| 42918 | `0xEE0B` | `3a55218a` | `Row` | `Subset construction bound` | `an n-state NFA is equivalent to a DFA with at most 2**n states` |
+| 42919 | `0xEE0C` | `512a350a` | `Row` | `Subset construction is tight` | `the language of binary words whose n-th symbol from the end is 1 has an (n + 1)-state NFA and a minimal DFA with exactly 2**n states` |
+| 42920 | `0xEE0D` | `8a3e396e` | `Row` | `Myhill-Nerode theorem` | `L is regular iff the relation x ~ y (xz in L iff yz in L for all z) has finitely many classes; their number is the number of states of the minimal DFA` |
+| 42921 | `0xEE0E` | `4132b6cd` | `Row` | `DFA minimisation` | `Moore O(n**2 \|Sigma\|); Hopcroft O(\|Sigma\| n log n)` |
+| 42922 | `0xEE0F` | `054f6441` | `Row` | `Product construction` | `intersection or union of DFAs with n and m states needs at most n m states; complement needs n` |
+| 42923 | `0xEE10` | `0f3f6eb6` | `Row` | `Pumping lemma (regular)` | `L regular: some p with every w in L, \|w\| >= p, w = x y z, \|x y\| <= p, \|y\| >= 1, and x y**i z in L for all i >= 0` |
+| 42924 | `0xEE11` | `bb2fd3bd` | `Row` | `Thompson construction size` | `a regular expression of size m gives an epsilon-NFA with at most 2 m states` |
+| 42925 | `0xEE12` | `ce04e06a` | `Row` | `Brzozowski derivative` | `d_a(b) = epsilon if a = b else empty; d_a(r + s) = d_a r + d_a s; d_a(r s) = d_a(r) s + nu(r) d_a(s); d_a(r*) = d_a(r) r*; a language is regular iff it has finitely many dissimilar derivatives` |
+| 42926 | `0xEE13` | `b6a986bd` | `Row` | `Kleene algebra identities` | `(a + b)* = (a* b)* a*; (a b)* a = a (b a)*; a** = a*; a* = epsilon + a a*` |
+| 42927 | `0xEE14` | `6ba55272` | `Row` | `Counting accepted words` | `for a DFA with transition matrix A, start row vector u and accepting column vector v the number of accepted words of length n is u A**n v, with rational generating function; growth rate the spectral radius of A` |
+| 42928 | `0xEE15` | `b9746e67` | `Row` | `Regular languages closure` | `closed under union, intersection, complement, concatenation, star, reversal, homomorphism and inverse homomorphism, quotient` |
+| | | | | **Context-free languages and the Chomsky hierarchy** | |
+| 42929 | `0xEE16` | `1e21c7fe` | `Row` | `Chomsky hierarchy` | `regular (finite automaton) in context-free (pushdown) in context-sensitive (linear bounded automaton) in recursively enumerable (Turing machine), all inclusions strict` |
+| 42930 | `0xEE17` | `3fbad5a7` | `Row` | `Chomsky normal form derivation length` | `a grammar in Chomsky normal form derives a word of length n >= 1 in exactly 2 n - 1 steps; Greibach normal form in exactly n steps` |
+| 42931 | `0xEE18` | `e98b2fcc` | `Row` | `Pumping lemma (context-free)` | `L context-free: some p with every w in L, \|w\| >= p, w = u v x y z, \|v x y\| <= p, \|v y\| >= 1, and u v**i x y**i z in L for all i >= 0` |
+| 42932 | `0xEE19` | `76a64c1b` | `Row` | `CYK algorithm` | `membership in a CNF grammar G in O(n**3 \|G\|)` |
+| 42933 | `0xEE1A` | `c7c3f3b1` | `Row` | `Earley parsing` | `O(n**3) general, O(n**2) for unambiguous grammars, O(n) for LR(k) grammars` |
+| 42934 | `0xEE1B` | `d1303a6e` | `Row` | `Context-free closure` | `closed under union, concatenation, star, reversal, homomorphism, intersection with a regular language; not closed under intersection or complement` |
+| 42935 | `0xEE1C` | `cc44d810` | `Row` | `Parikh theorem` | `the Parikh image of a context-free language is semilinear, so a context-free language over a unary alphabet is regular` |
+| | | | | **Computability** | |
+| 42936 | `0xEE1D` | `6f0138ad` | `Row` | `Halting problem` | `no Turing machine decides whether a machine halts on a given input (diagonal argument)` |
+| 42937 | `0xEE1E` | `cfed5be0` | `Row` | `Rice theorem` | `every nontrivial semantic property of the language of a Turing machine is undecidable` |
+| 42938 | `0xEE1F` | `8a9b4860` | `Row` | `Post correspondence problem` | `undecidable for lists over an alphabet of size at least 2` |
+| 42939 | `0xEE20` | `0fef4c81` | `Row` | `Kleene recursion theorem` | `for total computable f there is e with phi_e = phi_f(e)` |
+| 42940 | `0xEE21` | `11faf767` | `Row` | `Busy beaver step counts` | `maximum halting steps S(n) of n-state, 2-symbol Turing machines: S(1) = 1, S(2) = 6, S(3) = 21, S(4) = 107, S(5) = 47176870` |
+| 42941 | `0xEE22` | `695f2d10` | `Row` | `Busy beaver ones counts` | `maximum ones Sigma(n): Sigma(1) = 1, Sigma(2) = 4, Sigma(3) = 6, Sigma(4) = 13, Sigma(5) = 4098` |
+| 42942 | `0xEE23` | `e555d0b1` | `Row` | `Busy beaver champion (2 states)` | `transitions A0 1RB, A1 1LB, B0 1LA, B1 1RH halt after 6 steps with 4 ones` |
+| 42943 | `0xEE24` | `1fa398cf` | `Row` | `Busy beaver champion (4 states)` | `A0 1RB, A1 1LB, B0 1LA, B1 0LC, C0 1RH, C1 1LD, D0 1RD, D1 0RA halts after 107 steps with 13 ones` |
+| 42944 | `0xEE25` | `c55cb5d2` | `Row` | `Busy beaver champion (5 states)` | `A0 1RB, A1 1LC, B0 1RC, B1 1RB, C0 1RD, C1 0LE, D0 1LA, D1 1LD, E0 1RH, E1 0LA halts after 47176870 steps with 4098 ones` |
+
+
+### Part P374 — Compression, quantization and streaming sketches  (leaves 42945..42982)
+
+
+#### P374.C01 Lossless and lossy source coding formulas, and probabilistic data structures with their error bounds (m bits or counters, n items, k hash functions, epsilon error, delta failure probability)  (leaves 42945..42982, 38 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Integer codes and entropy coders** | |
+| 42945 | `0xEE26` | `efa3f67e` | `Row` | `Elias delta code length` | `length of the delta code of n >= 1 is floor(log2 n) + 2 floor(log2(floor(log2 n) + 1)) + 1` |
+| 42946 | `0xEE27` | `48625207` | `Row` | `Golomb code parameter` | `for the geometric law P(k) = (1 - theta) theta**k the optimal Golomb parameter m is the smallest integer with theta**m + theta**(m + 1) <= 1, about ceil(-ln(1 + theta)/ln theta)` |
+| 42947 | `0xEE28` | `b19807ec` | `Row` | `Golomb-Rice code length` | `with m = 2**r the code of n has length floor(n/2**r) + 1 + r` |
+| 42948 | `0xEE29` | `80a3ea9e` | `Row` | `Exponential-Golomb code length` | `order-k code of n >= 0 has length 2 floor(log2(n/2**k + 1)) + 1 + k` |
+| 42949 | `0xEE2A` | `ff06cfa1` | `Row` | `Huffman redundancy bound (Gallager)` | `the redundancy L - H of a Huffman code is less than p_max + log2(2 log2(e)/e) = p_max + 0.0861` |
+| 42950 | `0xEE2B` | `0628cc01` | `Row` | `Huffman block bound` | `coding blocks of n symbols gives H <= L_n/n < H + 1/n bits per symbol` |
+| 42951 | `0xEE2C` | `2ca5e76e` | `Row` | `rANS update` | `with frequencies f_s, cumulative c_s, total M: encode x' = floor(x/f_s) M + (x mod f_s) + c_s; decode s from x mod M, x = f_s floor(x'/M) + (x' mod M) - c_s` |
+| 42952 | `0xEE2D` | `002d2ab7` | `Row` | `Burrows-Wheeler transform inversion` | `the transform of a length-n word with its row index is inverted by the LF mapping in O(n) after sorting the first column` |
+| | | | | **Quantization and transform coding** | |
+| 42953 | `0xEE2E` | `3d194317` | `Row` | `High-resolution quantization noise` | `uniform quantizer with step Delta: mean square error D = Delta**2/12` |
+| 42954 | `0xEE2F` | `11021b03` | `Row` | `SQNR rule` | `an N-bit uniform quantizer of a full-scale sine has SQNR = 6.02 N + 1.76 dB` |
+| 42955 | `0xEE30` | `1790a289` | `Row` | `Entropy-coded scalar quantizer gap` | `at high rate the uniform quantizer with entropy coding is 1/2 log2(pi e/6) = 0.2546 bit (1.53 dB) from the rate-distortion bound` |
+| 42956 | `0xEE31` | `d34f357c` | `Row` | `Panter-Dite formula` | `optimal fixed-rate scalar quantizer of a Gaussian with variance s**2 at rate R bits: D ~ (sqrt(3) pi/2) s**2 2**(-2 R)` |
+| 42957 | `0xEE32` | `0ce9ddde` | `Row` | `Lloyd-Max conditions` | `optimal decision thresholds are midpoints of reproduction levels and the levels are the conditional means (centroids) of their cells` |
+| 42958 | `0xEE33` | `e9b8b3ea` | `Row` | `mu-law companding` | `F(x) = sgn(x) ln(1 + mu \|x\|)/ln(1 + mu) for \|x\| <= 1, mu = 255; F'(x) = mu/((1 + mu \|x\|) ln(1 + mu)); inverse sgn(y)((1 + mu)**\|y\| - 1)/mu` |
+| 42959 | `0xEE34` | `e1697bc1` | `Row` | `A-law companding` | `F(x) = A \|x\|/(1 + ln A) for \|x\| < 1/A and (1 + ln(A \|x\|))/(1 + ln A) for 1/A <= \|x\| <= 1, A = 87.6` |
+| 42960 | `0xEE35` | `335bc93e` | `Row` | `Transform coding gain` | `G = ((1/N) sum_k s_k**2)/(prod_k s_k**2)**(1/N) for transform coefficient variances s_k**2; for an AR(1) source with correlation rho the optimal (KLT) gain tends to 1/(1 - rho**2)` |
+| 42961 | `0xEE36` | `601e04f4` | `Row` | `PSNR` | `PSNR = 10 log10(MAX**2/MSE) dB` |
+| 42962 | `0xEE37` | `bb1ac729` | `Row` | `SSIM` | `SSIM(x, y) = (2 mx my + c1)(2 sxy + c2)/((mx**2 + my**2 + c1)(sx**2 + sy**2 + c2)), c1 = (0.01 L)**2, c2 = (0.03 L)**2 with dynamic range L` |
+| | | | | **Membership, frequency and cardinality sketches** | |
+| 42963 | `0xEE38` | `68dbfb11` | `Row` | `Bloom filter false-positive rate` | `(1 - (1 - 1/m)**(k n))**k ~ (1 - exp(-k n/m))**k` |
+| 42964 | `0xEE39` | `0a2922e7` | `Row` | `Bloom filter optimum` | `k = (m/n) ln 2 gives false-positive rate 2**(-k) = exp(-(m/n)(ln 2)**2); m = -n ln(eps)/(ln 2)**2 bits, i.e. 1.4427 log2(1/eps) bits per item` |
+| 42965 | `0xEE3A` | `ba8a0502` | `Row` | `Bloom cardinality estimate` | `with X bits set, n ~ -(m/k) ln(1 - X/m)` |
+| 42966 | `0xEE3B` | `be2684cf` | `Row` | `Cuckoo hashing load thresholds` | `with 2 hash functions and bucket size 1 insertion succeeds w.h.p. up to load 0.5; with 3 hash functions 0.9179; with 2 hash functions and bucket size 2 up to 0.8970` |
+| 42967 | `0xEE3C` | `848dd871` | `Row` | `Count-Min sketch` | `width w = ceil(e/eps), depth d = ceil(ln(1/delta)): the estimate never underestimates and exceeds the true count by more than eps \|\|a\|\|_1 with probability at most delta; space O((1/eps) ln(1/delta))` |
+| 42968 | `0xEE3D` | `c521b730` | `Row` | `Count Sketch` | `with width O(1/eps**2) and depth O(log(1/delta)) the median estimate is within eps \|\|a\|\|_2 of the true count with probability 1 - delta` |
+| 42969 | `0xEE3E` | `67476a23` | `Row` | `AMS second-moment estimator` | `Z = (sum_i s_i a_i)**2 with 4-wise independent signs s_i has E Z = F_2 and Var Z <= 2 F_2**2; averaging 16/eps**2 copies and taking a median of O(log(1/delta)) groups gives a (1 + eps) estimate` |
+| 42970 | `0xEE3F` | `b1f49c60` | `Row` | `Misra-Gries summary` | `with k counters every item frequency is underestimated by at most n/(k + 1); Space-Saving overestimates by at most n/k` |
+| 42971 | `0xEE40` | `67b80f91` | `Row` | `HyperLogLog estimator` | `E = alpha_m m**2 (sum_(j=1..m) 2**(-M_j))**(-1), alpha_m = 0.7213/(1 + 1.079/m) for m >= 128; relative standard error 1.04/sqrt(m); each register needs about log2 log2 n bits` |
+| 42972 | `0xEE41` | `75fba809` | `Row` | `Linear counting` | `with a fraction V of empty cells among m cells, n ~ -m ln V` |
+| 42973 | `0xEE42` | `32c3e0de` | `Row` | `Flajolet-Martin` | `n ~ 2**R/phi with R the position of the lowest zero bit of the OR of trailing-zero masks and phi = 0.77351` |
+| 42974 | `0xEE43` | `366ff44d` | `Row` | `k-minimum values` | `with U_(k) the k-th smallest of the hash values in (0, 1), the estimator (k - 1)/U_(k) is unbiased with relative error about 1/sqrt(k - 2)` |
+| 42975 | `0xEE44` | `a14cddc3` | `Row` | `Morris counter` | `increment the counter C with probability 2**(-C): the estimate 2**C - 1 is unbiased for the count n with variance n (n - 1)/2` |
+| 42976 | `0xEE45` | `4742d367` | `Row` | `Reservoir sampling` | `item i (i > k) replaces a uniformly chosen slot with probability k/i; every item ends in the sample with probability k/n` |
+| | | | | **Similarity hashing and balls into bins** | |
+| 42977 | `0xEE46` | `1a443127` | `Row` | `MinHash` | `Pr[min hash of A equals min hash of B] = J(A, B) = \|A intersect B\|/\|A union B\|; k hashes give standard error sqrt(J (1 - J)/k)` |
+| 42978 | `0xEE47` | `afe54f32` | `Row` | `SimHash (random hyperplane)` | `Pr[sign(r.x) = sign(r.y)] = 1 - theta(x, y)/pi for a Gaussian vector r` |
+| 42979 | `0xEE48` | `a95a2828` | `Row` | `Locality-sensitive hashing exponent` | `a family with collision probabilities p1 (near) and p2 (far) gives query time O(n**rho) with rho = ln(1/p1)/ln(1/p2); bit sampling in Hamming space has rho = 1/c for approximation factor c` |
+| 42980 | `0xEE49` | `e885e2ad` | `Row` | `Linear probing` | `at load alpha < 1 expected probes: 1/2 (1 + 1/(1 - alpha)) for a successful and 1/2 (1 + 1/(1 - alpha)**2) for an unsuccessful search (Knuth, asymptotic)` |
+| 42981 | `0xEE4A` | `b9943ada` | `Row` | `Chaining` | `expected chain length alpha = n/m; a successful search examines 1 + alpha/2 - alpha/(2 m) entries` |
+| 42982 | `0xEE4B` | `69beee39` | `Row` | `Balls into bins` | `n balls into n bins: maximum load (1 + o(1)) ln n/ln ln n; with the least loaded of 2 random bins ln ln n/ln 2 + O(1) (power of two choices)` |
+
+
+### Part P375 — Color spaces: transfer functions, primaries matrices, luma/chroma, perceptual spaces, tone mapping  (leaves 42983..43019)
+
+
+#### P375.C01 Rgb values in [0, 1]; R', G', B' denote non-linear (encoded) values, R, G, B linear light; Xyz with Y = 1 at the reference white; D65 white point xy = (0.3127, 0.3290)  (leaves 42983..43019, 37 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Transfer functions and derivatives** | |
+| 42983 | `0xEA6C` | `c869b820` | `Row` | `sRGB encoding` | `V = 12.92 L for L <= 0.0031308; V = 1.055 L**(1/2.4) - 0.055 for L > 0.0031308` |
+| 42984 | `0xEA6D` | `1b6fcac8` | `Row` | `sRGB decoding` | `L = V/12.92 for V <= 0.04045; L = ((V + 0.055)/1.055)**2.4 for V > 0.04045` |
+| 42985 | `0xEA6E` | `94422c49` | `Row` | `sRGB encoding derivative` | `dV/dL = 12.92 for L <= 0.0031308; dV/dL = (1.055/2.4) L**(1/2.4 - 1) for L > 0.0031308 (slope jumps from 12.92 to 12.70 at the break)` |
+| 42986 | `0xEA6F` | `f119c151` | `Row` | `sRGB decoding derivative` | `dL/dV = 1/12.92 for V <= 0.04045; dL/dV = (2.4/1.055) ((V + 0.055)/1.055)**1.4 above` |
+| 42987 | `0xEA70` | `8b6e6fbf` | `Row` | `Instantaneous gamma of sRGB` | `gamma(L) = d ln V/d ln L = L (dV/dL)/V: equal to 1 on the linear segment, and about 2.2 on average for the decoding direction` |
+| 42988 | `0xEA71` | `6b6ce391` | `Row` | `BT.709 OETF` | `V = 4.5 L for L < 0.018; V = 1.099 L**0.45 - 0.099 for L >= 0.018 (break 0.018054 for exact continuity)` |
+| 42989 | `0xEA72` | `4e4b7530` | `Row` | `HLG OETF` | `E' = sqrt(3 E) for 0 <= E <= 1/12; E' = a ln(12 E - b) + c for E > 1/12 with a = 0.17883277, b = 0.28466892, c = 0.55991073 (c = 1/2 - a ln(4 a))` |
+| 42990 | `0xEA73` | `bdb722b7` | `Row` | `PQ (SMPTE ST 2084)` | `E' = ((c1 + c2 Y**m1)/(1 + c3 Y**m1))**m2 with Y = luminance/10000 cd/m**2, m1 = 2610/16384, m2 = 2523/4096 . 128, c1 = 3424/4096, c2 = 2413/4096 . 32, c3 = 2392/4096 . 32 (c1 = c3 - c2 + 1)` |
+| | | | | **Primaries, white points and matrices** | |
+| 42991 | `0xEA74` | `e1409496` | `Row` | `RGB to XYZ from primaries` | `with columns p_i = (x_i/y_i, 1, (1 - x_i - y_i)/y_i) and white W = (x_w/y_w, 1, (1 - x_w - y_w)/y_w): M = [p_R p_G p_B] diag(S) with S = [p_R p_G p_B]**(-1) W` |
+| 42992 | `0xEA75` | `d930da40` | `Row` | `Rec.709 / sRGB primaries` | `R (0.64, 0.33), G (0.30, 0.60), B (0.15, 0.06), white D65` |
+| 42993 | `0xEA76` | `0cff352c` | `Row` | `Linear sRGB to XYZ (D65)` | `X = 0.4124 R + 0.3576 G + 0.1805 B; Y = 0.2126 R + 0.7152 G + 0.0722 B; Z = 0.0193 R + 0.1192 G + 0.9505 B` |
+| 42994 | `0xEA77` | `332b4694` | `Row` | `XYZ to linear sRGB` | `R = 3.2406 X - 1.5372 Y - 0.4986 Z; G = -0.9689 X + 1.8758 Y + 0.0415 Z; B = 0.0557 X - 0.2040 Y + 1.0570 Z` |
+| 42995 | `0xEA78` | `398ce013` | `Row` | `Rec.2020 primaries and matrix` | `primaries (0.708, 0.292), (0.170, 0.797), (0.131, 0.046), D65: X = 0.6370 R + 0.1446 G + 0.1689 B; Y = 0.2627 R + 0.6780 G + 0.0593 B; Z = 0.0281 G + 1.0610 B` |
+| 42996 | `0xEA79` | `1f1be536` | `Row` | `Display P3 primaries and matrix` | `primaries (0.680, 0.320), (0.265, 0.690), (0.150, 0.060), D65: X = 0.4866 R + 0.2657 G + 0.1982 B; Y = 0.2290 R + 0.6917 G + 0.0793 B; Z = 0.0451 G + 1.0439 B` |
+| 42997 | `0xEA7A` | `230bd58e` | `Row` | `Chromaticity coordinates` | `x = X/(X + Y + Z), y = Y/(X + Y + Z); inverse X = x Y/y, Z = (1 - x - y) Y/y` |
+| 42998 | `0xEA7B` | `c2df4cb6` | `Row` | `McCamy CCT approximation` | `n = (x - 0.3320)/(0.1858 - y), CCT = 449 n**3 + 3525 n**2 + 6823.3 n + 5520.33 K; D65 (0.3127, 0.3290) gives about 6505 K` |
+| 42999 | `0xEA7C` | `f6a9ffc4` | `Row` | `Bradford chromatic adaptation` | `cone response matrix M_B = [[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]]; adaptation matrix M_B**(-1) diag(rho_d/rho_s, gamma_d/gamma_s, beta_d/beta_s) M_B` |
+| | | | | **Luma, chroma and hue models** | |
+| 43000 | `0xEA7D` | `07cb30cd` | `Row` | `Luma weights` | `BT.601: Y' = 0.299 R' + 0.587 G' + 0.114 B'; BT.709: 0.2126, 0.7152, 0.0722; BT.2020: 0.2627, 0.6780, 0.0593` |
+| 43001 | `0xEA7E` | `566e170a` | `Row` | `YCbCr from Kr, Kb` | `Y' = Kr R' + (1 - Kr - Kb) G' + Kb B', Cb = (B' - Y')/(2 (1 - Kb)), Cr = (R' - Y')/(2 (1 - Kr))` |
+| 43002 | `0xEA7F` | `5f23fee9` | `Row` | `JPEG full-range YCbCr` | `Cb = 128 + (-0.168736 R - 0.331264 G + 0.5 B), Cr = 128 + (0.5 R - 0.418688 G - 0.081312 B) in 8 bits; inverse R = Y + 1.402 (Cr - 128), G = Y - 0.344136 (Cb - 128) - 0.714136 (Cr - 128), B = Y + 1.772 (Cb - 128)` |
+| 43003 | `0xEA80` | `031a203c` | `Row` | `BT.709 YCbCr coefficients` | `Cb = -0.1146 R' - 0.3854 G' + 0.5 B', Cr = 0.5 R' - 0.4542 G' - 0.0458 B'; inverse R' = Y' + 1.5748 Cr, B' = Y' + 1.8556 Cb` |
+| 43004 | `0xEA81` | `793cd909` | `Row` | `Limited-range quantisation` | `8-bit studio swing Y = 16 + 219 Y', Cb = 128 + 224 Cb', Cr = 128 + 224 Cr'` |
+| 43005 | `0xEA82` | `8a831f6d` | `Row` | `HSV from RGB` | `V = max, C = max - min, S = C/V, H = 60 degrees times ((G - B)/C mod 6) if max = R, (B - R)/C + 2 if max = G, (R - G)/C + 4 if max = B` |
+| 43006 | `0xEA83` | `159be103` | `Row` | `HSL from RGB` | `L = (max + min)/2, S = C/(1 - \|2 L - 1\|), same hue H as HSV` |
+| 43007 | `0xEA84` | `61ae8d4e` | `Row` | `HSV to HSL` | `L = V (1 - S_v/2), S_l = (V - L)/min(L, 1 - L)` |
+| | | | | **CIE Lab, Oklab and distances** | |
+| 43008 | `0xEA85` | `a9020ca3` | `Row` | `CIE Lab` | `L* = 116 f(Y/Yn) - 16, a* = 500 (f(X/Xn) - f(Y/Yn)), b* = 200 (f(Y/Yn) - f(Z/Zn)), f(t) = t**(1/3) for t > eps = 216/24389, f(t) = (kappa t + 16)/116 with kappa = 24389/27 otherwise` |
+| 43009 | `0xEA86` | `efe188cc` | `Row` | `Lab f continuity` | `at t = eps = 216/24389: eps**(1/3) = 6/29 = (kappa eps + 16)/116 with kappa eps = 8` |
+| 43010 | `0xEA87` | `5bbcf79b` | `Row` | `Lab f derivative` | `f'(t) = (1/3) t**(-2/3) for t > eps, kappa/116 for t <= eps; dL*/dY = 116 f'(Y/Yn)/Yn` |
+| 43011 | `0xEA88` | `75d5b4f7` | `Row` | `Lab D65 reference white` | `Xn = 0.95047, Yn = 1, Zn = 1.08883 (2 degree observer)` |
+| 43012 | `0xEA89` | `146a434f` | `Row` | `LCh and Delta E 1976` | `C = sqrt(a**2 + b**2) and h = atan2(b, a) from the Lab pair (a, b); Delta E_76 = sqrt(dL**2 + da**2 + db**2)` |
+| 43013 | `0xEA8A` | `eac0f8be` | `Row` | `Oklab` | `LMS = M1 (X, Y, Z)^T, lms' = LMS**(1/3), (L, a, b) = M2 lms' with M1 = [[0.8189330101, 0.3618667424, -0.1288597137], [0.0329845436, 0.9293118715, 0.0361456387], [0.0482003018, 0.2643662691, 0.6338517070]] and M2 = [[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]]` |
+| 43014 | `0xEA8B` | `cccb8bab` | `Row` | `Oklab from linear sRGB` | `l = 0.4122214708 R + 0.5363325363 G + 0.0514459929 B; m = 0.2119034982 R + 0.6806995451 G + 0.1073969566 B; s = 0.0883024619 R + 0.2817188376 G + 0.6299787005 B, then cube roots and M2; white (1, 1, 1) maps to L = 1, a = b = 0` |
+| | | | | **Tone mapping curves** | |
+| 43015 | `0xEA8C` | `0b81a1aa` | `Row` | `Reinhard operator` | `L_d = L/(1 + L), derivative 1/(1 + L)**2, L_d -> 1 as L -> infinity` |
+| 43016 | `0xEA8D` | `0510e2c3` | `Row` | `Extended Reinhard` | `L_d = L (1 + L/L_w**2)/(1 + L) maps the white luminance L_w to 1` |
+| 43017 | `0xEA8E` | `05010290` | `Row` | `Narkowicz ACES fit` | `f(x) = x (2.51 x + 0.03)/(x (2.43 x + 0.59) + 0.14), f(0) = 0, f(1) = 0.8038` |
+| 43018 | `0xEA8F` | `1864584c` | `Row` | `Narkowicz ACES derivative` | `f'(x) = ((5.02 x + 0.03) D - N (4.86 x + 0.59))/D**2 with N = x (2.51 x + 0.03), D = x (2.43 x + 0.59) + 0.14` |
+| 43019 | `0xEA90` | `577f86a5` | `Row` | `Exposure scaling` | `scaling radiance by 2**EV shifts exposure by EV stops; photographic key mapping L_s = (a/L_avg) L with log-average L_avg = exp((1/N) sum ln(delta + L_i))` |
+
+
+### Part P376 — Rendering: radiometry, Brdf models, microfacet terms, sampling and scattering  (leaves 43020..43062)
+
+
+#### P376.C01 Unit vectors: n normal, l light direction, v view direction, h = (l + v)/\|l + v\| half vector, theta angles from n; alpha microfacet roughness parameter; all integrals over the upper hemisphere unless stated  (leaves 43020..43062, 43 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Radiometry and the rendering equation** | |
+| 43020 | `0xEA91` | `a5e0f601` | `Row` | `Rendering equation` | `L_o(x, w_o) = L_e(x, w_o) + integral(H) f_r(x, w_i, w_o) L_i(x, w_i) (n . w_i) dw_i` |
+| 43021 | `0xEA92` | `e615a14c` | `Row` | `Area form of the rendering equation` | `L(x -> x') = L_e + integral(A) f_r L(x'' -> x) G(x, x'') V(x, x'') dA'' with G = cos(theta) cos(theta'')/\|x - x''\|**2` |
+| 43022 | `0xEA93` | `1415aa78` | `Row` | `Solid angle of a surface element` | `dw = cos(theta') dA/r**2 for a patch at distance r whose normal makes angle theta' with the line of sight` |
+| 43023 | `0xEA94` | `3c703d65` | `Row` | `Point light irradiance` | `E = I cos(theta)/r**2 (inverse-square law, theta between the normal and the light direction)` |
+| 43024 | `0xEA95` | `c847b614` | `Row` | `Solid angle of a spherical cap` | `Omega = 2 pi (1 - cos(alpha)) for half-angle alpha; a sphere of radius R at distance d has sin(alpha) = R/d` |
+| 43025 | `0xEA96` | `7cc6821f` | `Row` | `Irradiance from a uniform spherical light` | `E = pi L sin(alpha)**2 when the sphere is above the horizon and the normal points at its centre (cos(theta) = 1)` |
+| 43026 | `0xEA97` | `caeacee5` | `Row` | `Solid angle of a planar triangle` | `tan(Omega/2) = \|a . (b x c)\|/(\|a\| \|b\| \|c\| + (a . b) \|c\| + (a . c) \|b\| + (b . c) \|a\|) for vertex vectors a, b, c from the viewpoint (Van Oosterom-Strakos)` |
+| 43027 | `0xEA98` | `02f4117d` | `Row` | `Form factor differential` | `dF(dA1 -> dA2) = cos(theta1) cos(theta2) dA2/(pi r**2)` |
+| 43028 | `0xEA99` | `0979c6ce` | `Row` | `PCSS penumbra width` | `w = w_light (d_receiver - d_blocker)/d_blocker for a parallel-plane light, blocker and receiver` |
+| | | | | **Diffuse and empirical specular BRDFs** | |
+| 43029 | `0xEA9A` | `17b53368` | `Row` | `Lambert BRDF` | `f = rho/pi with albedo rho in [0, 1]; integral f cos(theta) dw = rho` |
+| 43030 | `0xEA9B` | `1b59f7d5` | `Row` | `Oren-Nayar diffuse` | `f = (rho/pi)(A + B max(0, cos(phi_i - phi_r)) sin(alpha) tan(beta)), alpha = max(theta_i, theta_r), beta = min(theta_i, theta_r), A = 1 - 0.5 s**2/(s**2 + 0.33), B = 0.45 s**2/(s**2 + 0.09) for roughness s (radians); s = 0 gives Lambert` |
+| 43031 | `0xEA9C` | `d5fe775d` | `Row` | `Disney (Burley) diffuse` | `f = (rho/pi)(1 + (F_D90 - 1)(1 - cos(theta_l))**5)(1 + (F_D90 - 1)(1 - cos(theta_v))**5), F_D90 = 0.5 + 2 r cos(theta_d)**2 with theta_d the angle between l and h and r the roughness` |
+| 43032 | `0xEA9D` | `63b1ac13` | `Row` | `Phong reflection vector` | `r = 2 (n . l) n - l; specular term (r . v)**p` |
+| 43033 | `0xEA9E` | `85082845` | `Row` | `Normalised Phong BRDF` | `f = k_s (p + 2)/(2 pi) (r . v)**p; for v = n and r = n: integral (p + 2)/(2 pi) cos(theta)**p cos(theta) dw = 1` |
+| 43034 | `0xEA9F` | `e56cdb56` | `Row` | `Blinn-Phong half-vector form` | `f = k_s (p' + 8)/(8 pi) (n . h)**p' approximately normalised; p' is about 4 p for equivalent lobe width` |
+| | | | | **Microfacet model** | |
+| 43035 | `0xEAA0` | `123669e1` | `Row` | `Cook-Torrance specular BRDF` | `f = D(h) F(v . h) G(l, v)/(4 (n . l)(n . v))` |
+| 43036 | `0xEAA1` | `cb2e9536` | `Row` | `GGX (Trowbridge-Reitz) distribution` | `D(h) = alpha**2/(pi ((n . h)**2 (alpha**2 - 1) + 1)**2); normalisation integral D(h) (n . h) dw_h = 1` |
+| 43037 | `0xEAA2` | `ce8925a5` | `Row` | `GGX derivative in c = n . h` | `dD/dc = -4 alpha**2 (alpha**2 - 1) c/(pi (c**2 (alpha**2 - 1) + 1)**3)` |
+| 43038 | `0xEAA3` | `7ccb6ace` | `Row` | `Beckmann distribution` | `D(h) = exp(-tan(theta_h)**2/alpha**2)/(pi alpha**2 cos(theta_h)**4); integral D (n . h) dw_h = 1` |
+| 43039 | `0xEAA4` | `d98c3fb4` | `Row` | `GGX Smith masking` | `Lambda(v) = (sqrt(1 + alpha**2 tan(theta_v)**2) - 1)/2, G1(v) = 1/(1 + Lambda(v)) = 2/(1 + sqrt(1 + alpha**2 tan(theta_v)**2))` |
+| 43040 | `0xEAA5` | `db39759d` | `Row` | `Beckmann Smith masking` | `Lambda(v) = (erf(a) - 1)/2 + exp(-a**2)/(2 a sqrt(pi)) with a = 1/(alpha tan(theta_v))` |
+| 43041 | `0xEAA6` | `ff78b711` | `Row` | `Separable and height-correlated Smith` | `G2 = G1(l) G1(v) (separable); G2 = 1/(1 + Lambda(l) + Lambda(v)) (height-correlated)` |
+| 43042 | `0xEAA7` | `36180455` | `Row` | `Schlick-GGX geometry term` | `G1(x) = (n . x)/((n . x)(1 - k) + k) with k = alpha/2 (image-based lighting) or k = (r + 1)**2/8 for roughness r (analytic lights)` |
+| 43043 | `0xEAA8` | `4d7622e5` | `Row` | `Half-vector Jacobian` | `dw_h/dw_l = 1/(4 (v . h)), so the pdf of l is pdf_h(h)/(4 (v . h))` |
+| 43044 | `0xEAA9` | `00dd8304` | `Row` | `Fresnel at normal incidence` | `F0 = ((n1 - n2)/(n1 + n2))**2 (0.04 for n2 = 1.5 against air)` |
+| 43045 | `0xEAAA` | `70455ec7` | `Row` | `Schlick Fresnel` | `F(theta) = F0 + (1 - F0)(1 - cos(theta))**5, dF/dcos(theta) = -5 (1 - F0)(1 - cos(theta))**4` |
+| 43046 | `0xEAAB` | `339eedaf` | `Row` | `Exact dielectric Fresnel` | `R_s = ((n1 cos(i) - n2 cos(t))/(n1 cos(i) + n2 cos(t)))**2, R_p = ((n1 cos(t) - n2 cos(i))/(n1 cos(t) + n2 cos(i)))**2, F = (R_s + R_p)/2 unpolarised; R_p = 0 at the Brewster angle tan(i) = n2/n1` |
+| 43047 | `0xEAAC` | `05017381` | `Row` | `Refraction vector` | `for unit incident d, unit normal n facing d, c = -n . d, eta = n1/n2: t = eta d + (eta c - sqrt(1 - eta**2 (1 - c**2))) n, no refraction if the root is imaginary` |
+| 43048 | `0xEAAD` | `b4de0663` | `Row` | `Reflection vector` | `r = d - 2 (n . d) n` |
+| | | | | **Importance sampling** | |
+| 43049 | `0xEAAE` | `f11b60dc` | `Row` | `GGX sampling` | `tan(theta_h)**2 = alpha**2 u1/(1 - u1), phi = 2 pi u2; the cdf of theta_h is tan(theta)**2/(alpha**2 + tan(theta)**2); pdf_h = D(h)(n . h)` |
+| 43050 | `0xEAAF` | `058a8c30` | `Row` | `Cosine-weighted hemisphere` | `r = sqrt(u1), phi = 2 pi u2, z = sqrt(1 - u1); pdf = cos(theta)/pi` |
+| 43051 | `0xEAB0` | `0fff1371` | `Row` | `Uniform hemisphere and sphere` | `hemisphere: cos(theta) = u1, pdf 1/(2 pi); sphere: z = 1 - 2 u1, pdf 1/(4 pi)` |
+| 43052 | `0xEAB1` | `450edf45` | `Row` | `Spherical cap sampling` | `cos(theta) = 1 - u1 (1 - cos(alpha)), phi = 2 pi u2, pdf 1/(2 pi (1 - cos(alpha)))` |
+| 43053 | `0xEAB2` | `6b346271` | `Row` | `Sampling pdf change of measure` | `pdf_area = pdf_solid_angle cos(theta')/r**2` |
+| 43054 | `0xEAB3` | `247e9d71` | `Row` | `Monte Carlo estimator` | `integral f dx ~ (1/N) sum f(x_i)/pdf(x_i); variance of the estimator is Var(f/pdf)/N` |
+| | | | | **Participating media** | |
+| 43055 | `0xEAB4` | `121eda6a` | `Row` | `Beer-Lambert transmittance` | `T(s) = exp(-integral(0..s) sigma_t(u) du); dT/ds = -sigma_t T; homogeneous T = exp(-sigma_t s)` |
+| 43056 | `0xEAB5` | `770631fb` | `Row` | `Radiative transfer equation with scattering` | `dL/ds = -sigma_t L + sigma_a L_e + sigma_s integral p(w, w') L(w') dw' with sigma_t = sigma_a + sigma_s` |
+| 43057 | `0xEAB6` | `0bdb25bf` | `Row` | `Single scattering in a homogeneous medium` | `L = sigma_s p L_i (1 - exp(-sigma_t d))/sigma_t for a constant incident radiance L_i over the segment of length d` |
+| 43058 | `0xEAB7` | `db5d9a0b` | `Row` | `Henyey-Greenstein phase function` | `p(cos(theta)) = (1 - g**2)/(4 pi (1 + g**2 - 2 g cos(theta))**(3/2)); integral p dw = 1 and mean cosine g, -1 < g < 1` |
+| 43059 | `0xEAB8` | `c12997ff` | `Row` | `Rayleigh phase function` | `p(cos(theta)) = 3 (1 + cos(theta)**2)/(16 pi), normalised over the sphere` |
+| 43060 | `0xEAB9` | `a72accf6` | `Row` | `Schlick phase approximation` | `p = (1 - k**2)/(4 pi (1 - k cos(theta))**2) with k ~ 1.55 g - 0.55 g**3 (normalised; mean cosine close to g)` |
+| | | | | **Spherical harmonics lighting** | |
+| 43061 | `0xEABA` | `7ad191fe` | `Row` | `Real SH basis (l <= 2)` | `Y_00 = 0.282095; Y_1,-1 = 0.488603 y, Y_10 = 0.488603 z, Y_11 = 0.488603 x; Y_2,-2 = 1.092548 x y, Y_2,-1 = 1.092548 y z, Y_20 = 0.315392 (3 z**2 - 1), Y_21 = 1.092548 x z, Y_22 = 0.546274 (x**2 - y**2) on the unit sphere; orthonormal` |
+| 43062 | `0xEABB` | `768d7177` | `Row` | `Irradiance by spherical harmonics` | `E(n) = sum_(l,m) A_l L_lm Y_lm(n) with the clamped-cosine coefficients A_0 = pi, A_1 = 2 pi/3, A_2 = pi/4 (A_l = 0 for odd l > 1); nine coefficients give 1 percent accuracy (Ramamoorthi-Hanrahan)` |
+
+
+### Part P377 — Geometry queries: ray-primitive intersections and closest points  (leaves 43063..43080)
+
+
+#### P377.C01 Rays r(t) = o + t d with origin o and direction d (not necessarily unit unless stated); hits need t > 0 (or t in the active interval); all formulas checked on random rays  (leaves 43063..43080, 18 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Ray versus quadrics and planes** | |
+| 43063 | `0xEABC` | `c658d6b3` | `Row` | `Ray-sphere` | `centre c, radius R, L = o - c: a t**2 + b t + c0 = 0 with a = d . d, b = 2 d . L, c0 = L . L - R**2; t = (-b +- sqrt(b**2 - 4 a c0))/(2 a); hit iff the discriminant is >= 0; outward normal (p - c)/R` |
+| 43064 | `0xEABD` | `f8829588` | `Row` | `Ray-plane` | `plane n . x = n . p0: t = n . (p0 - o)/(n . d), parallel iff n . d = 0` |
+| 43065 | `0xEABE` | `35db7483` | `Row` | `Ray-disk` | `intersect the plane of the disk at t, then accept iff \|o + t d - c\|**2 <= R**2` |
+| 43066 | `0xEABF` | `ca428c17` | `Row` | `Ray-infinite cylinder (axis y)` | `x**2 + z**2 = R**2: (d_x**2 + d_z**2) t**2 + 2 (o_x d_x + o_z d_z) t + o_x**2 + o_z**2 - R**2 = 0` |
+| 43067 | `0xEAC0` | `ef81e6ee` | `Row` | `Ray-double cone (axis y, apex at origin)` | `x**2 + z**2 = k**2 y**2 with k = tan(half-angle): a = d_x**2 + d_z**2 - k**2 d_y**2, b = 2 (o_x d_x + o_z d_z - k**2 o_y d_y), c0 = o_x**2 + o_z**2 - k**2 o_y**2` |
+| 43068 | `0xEAC1` | `5f978eef` | `Row` | `Ray-ellipsoid` | `semi-axes (a, b, c): substitute o' = (o_x/a, o_y/b, o_z/c), d' = (d_x/a, d_y/b, d_z/c) and intersect the unit sphere; t is unchanged` |
+| 43069 | `0xEAC2` | `6c7c9b5d` | `Row` | `Ray-general quadric` | `quadric x~**T Q x~ = 0 with x~ = (x, y, z, 1), 4 x 4 symmetric Q: A t**2 + B t + C = 0 with A = d~**T Q d~ (d~ = (d, 0)), B = 2 o~**T Q d~, C = o~**T Q o~` |
+| 43070 | `0xEAC3` | `194185cd` | `Row` | `Ray-torus (axis y, radii R, r)` | `quartic (\|p\|**2 + R**2 - r**2)**2 = 4 R**2 (p_x**2 + p_z**2) at p = o + t d: with alpha = d.d, beta = 2 o.d, gamma = o.o + R**2 - r**2 the quartic is (alpha t**2 + beta t + gamma)**2 - 4 R**2 ((d_x**2 + d_z**2) t**2 + 2 (o_x d_x + o_z d_z) t + o_x**2 + o_z**2) = 0` |
+| | | | | **Ray versus triangles and boxes** | |
+| 43071 | `0xEAC4` | `04f74980` | `Row` | `Moller-Trumbore ray-triangle` | `e1 = v1 - v0, e2 = v2 - v0, p = d x e2, det = e1 . p, u = ((o - v0) . p)/det, q = (o - v0) x e1, v = (d . q)/det, t = (e2 . q)/det; hit iff det != 0, u >= 0, v >= 0, u + v <= 1, t > 0; the hit point is (1 - u - v) v0 + u v1 + v v2` |
+| 43072 | `0xEAC5` | `1ccac192` | `Row` | `Triangle area and normal` | `A = (1/2) \|e1 x e2\|, n = (e1 x e2)/\|e1 x e2\|` |
+| 43073 | `0xEAC6` | `36b28371` | `Row` | `Slab method ray-AABB` | `t1_i = (bmin_i - o_i)/d_i, t2_i = (bmax_i - o_i)/d_i; t_near = max_i min(t1_i, t2_i), t_far = min_i max(t1_i, t2_i); hit iff t_near <= t_far and t_far >= 0` |
+| 43074 | `0xEAC7` | `c424c17b` | `Row` | `Ray-OBB` | `transform the ray into the box frame (o' = R**T (o - c), d' = R**T d) and apply the slab method; t is unchanged` |
+| | | | | **Closest-point queries** | |
+| 43075 | `0xEAC8` | `e2333238` | `Row` | `Point-segment projection` | `for segment a-b: s = clamp((p - a) . (b - a)/\|b - a\|**2, 0, 1), closest point a + s (b - a)` |
+| 43076 | `0xEAC9` | `f2d070ad` | `Row` | `Point-line distance` | `dist(p, line(a, d)) = \|(p - a) x d\|/\|d\|` |
+| 43077 | `0xEACA` | `a45928f9` | `Row` | `Point-plane signed distance` | `dist = n . (p - p0) for a unit normal n` |
+| 43078 | `0xEACB` | `0bbe6aaf` | `Row` | `Closest points of two lines` | `lines P0 + s u and Q0 + t v, w0 = P0 - Q0, a = u.u, b = u.v, c = v.v, d = u.w0, e = v.w0: s = (b e - c d)/(a c - b**2), t = (a e - b d)/(a c - b**2); skew iff a c - b**2 != 0` |
+| 43079 | `0xEACC` | `05609fe0` | `Row` | `Sphere tracing step` | `for a lower bound f of the distance to the surface, t_(k+1) = t_k + f(o + t_k d) never overshoots the first hit; converges when f(p) < eps` |
+| 43080 | `0xEACD` | `d02e3a63` | `Row` | `Ray differentials mip selection` | `LOD = log2(max(\|dp/dx\|, \|dp/dy\|)) texels for screen-space footprints dp/dx, dp/dy in texture space` |
+
+
+### Part P378 — Signed distance functions of named primitives with gradients and Csg operators  (leaves 43081..43102)
+
+
+#### P378.C01 f(p) is the signed distance (negative inside); gradients are exact almost everywhere with norm 1 for the exact-distance forms (eikonal equation), all checked by finite differences  (leaves 43081..43102, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Exact distance primitives** | |
+| 43081 | `0xEACE` | `7a2f928b` | `Row` | `Sphere SDF` | `f = \|p - c\| - R; grad f = (p - c)/\|p - c\|` |
+| 43082 | `0xEACF` | `9ec582f5` | `Row` | `Plane` | `f = n . p + h for unit n; grad f = n` |
+| 43083 | `0xEAD0` | `909baeed` | `Row` | `Box (half extents b)` | `q = \|p\| - b componentwise; f = \|max(q, 0)\| + min(max(q_x, q_y, q_z), 0)` |
+| 43084 | `0xEAD1` | `01d915e6` | `Row` | `Box gradient` | `outside (some q_i > 0): grad f_i = sign(p_i) max(q_i, 0)/\|max(q, 0)\|; inside: grad f = sign(p_k) e_k for the index k of the largest q_k` |
+| 43085 | `0xEAD2` | `d9f21487` | `Row` | `Rounded box` | `f = f_box - r (box with edges rounded by radius r)` |
+| 43086 | `0xEAD3` | `2e2e7ab6` | `Row` | `Capsule (segment a-b, radius r)` | `s = clamp((p - a) . (b - a)/\|b - a\|**2, 0, 1), f = \|p - a - s (b - a)\| - r; grad f = (p - a - s (b - a))/\|p - a - s (b - a)\|` |
+| 43087 | `0xEAD4` | `af94e9b4` | `Row` | `Torus (axis y, radii R, r)` | `q = (\|p_xz\| - R, p_y), f = \|q\| - r; grad f = (q_x p_x/\|p_xz\|, q_y, q_x p_z/\|p_xz\|)/\|q\|` |
+| 43088 | `0xEAD5` | `4de072c2` | `Row` | `Infinite cylinder (axis y)` | `f = \|p_xz\| - r; grad f = (p_x, 0, p_z)/\|p_xz\|` |
+| 43089 | `0xEAD6` | `27f2eaa2` | `Row` | `Capped cylinder (radius r, height h)` | `d = (\|p_xz\| - r, \|p_y\| - h/2), f = min(max(d_x, d_y), 0) + \|max(d, 0)\|` |
+| 43090 | `0xEAD7` | `a5cb0dc5` | `Row` | `2D circle and segment` | `circle f = \|p - c\| - r; segment f = \|p - a - s (b - a)\| with s = clamp((p - a) . (b - a)/\|b - a\|**2, 0, 1)` |
+| | | | | **Bounds and approximations** | |
+| 43091 | `0xEAD8` | `232d5ccb` | `Row` | `Ellipsoid distance bound` | `f ~ k0 (k0 - 1)/k1 with k0 = \|p/r\|, k1 = \|p/r**2\| (componentwise division by the semi-axes); zero on the surface and exact along the axes outside` |
+| 43092 | `0xEAD9` | `6a9a54c4` | `Row` | `Octahedron bound` | `f = (\|x\| + \|y\| + \|z\| - s)/sqrt 3 is a bound of the distance to the octahedron of radius s` |
+| 43093 | `0xEADA` | `fb7b8082` | `Row` | `Eikonal property of distance fields` | `the exact distance satisfies \|grad f\| = 1 almost everywhere and is 1-Lipschitz; operators below keep a bound, not the exact value` |
+| | | | | **Operators** | |
+| 43094 | `0xEADB` | `7a9025e0` | `Row` | `Union, intersection, difference, complement` | `min(f1, f2); max(f1, f2); max(f1, -f2); -f; all are distance bounds, exact on the outside for unions` |
+| 43095 | `0xEADC` | `dfd7c63f` | `Row` | `Offset and shell` | `f - r offsets the surface by r; \|f\| - t gives a shell (onion) of thickness t` |
+| 43096 | `0xEADD` | `1cf613ac` | `Row` | `Uniform scaling` | `f_s(p) = s f(p/s) is the distance field of the shape scaled by s > 0` |
+| 43097 | `0xEADE` | `fca8e903` | `Row` | `Polynomial smooth minimum` | `smin(a, b, k) = min(a, b) - h**2 k/4 with h = max(k - \|a - b\|, 0)/k; for \|a - b\| < k: d smin/da = (k + b - a)/(2 k), d smin/db = (k + a - b)/(2 k), summing to 1` |
+| 43098 | `0xEADF` | `c6bc8d8a` | `Row` | `Exponential smooth minimum` | `smin(a, b) = -ln(exp(-k a) + exp(-k b))/k; partial derivatives are the softmax weights exp(-k a)/(exp(-k a) + exp(-k b))` |
+| 43099 | `0xEAE0` | `1e3cbd28` | `Row` | `Normal by central differences` | `n ~ normalise(f(p + h e_x) - f(p - h e_x), f(p + h e_y) - f(p - h e_y), f(p + h e_z) - f(p - h e_z)), error O(h**2)` |
+| 43100 | `0xEAE1` | `724715e0` | `Row` | `Tetrahedron normal` | `n ~ normalise(sum_k s_k f(p + h s_k)) over s_k in {(1,-1,-1), (-1,-1,1), (-1,1,-1), (1,1,1)}: four evaluations instead of six` |
+| 43101 | `0xEAE2` | `c9a03f19` | `Row` | `Soft shadow from an SDF` | `march t from the surface point towards the light and take s = min over steps of k f(p + t l)/t; k controls the penumbra` |
+| 43102 | `0xEAE3` | `181fc56e` | `Row` | `Domain repetition` | `q = p - c clamp(round(p/c), -l, l) repeats a primitive with period c and l copies each way; the result is an exact distance only inside each cell` |
+
+
+### Part P379 — Noise functions, low-discrepancy sequences and dithering  (leaves 43103..43125)
+
+
+#### P379.C01 Lattice noise in n dimensions with lattice spacing 1; t in [0, 1] is the fractional lattice coordinate; Gamma the gamma function  (leaves 43103..43125, 23 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Interpolation fades** | |
+| 43103 | `0xEAE4` | `1e245e61` | `Row` | `Improved Perlin fade` | `fade(t) = 6 t**5 - 15 t**4 + 10 t**3; fade'(t) = 30 t**2 (t - 1)**2; fade''(t) = 60 t (1 - t)(1 - 2 t); zero first and second derivatives at t = 0 and 1 (C2 noise)` |
+| 43104 | `0xEAE5` | `2ae37865` | `Row` | `Classic smoothstep fade` | `s(t) = 3 t**2 - 2 t**3, s'(t) = 6 t (1 - t); s''(0) = 6 != 0 so lattice noise built on it is only C1` |
+| 43105 | `0xEAE6` | `51635ef1` | `Row` | `Fade symmetry` | `fade(1 - t) = 1 - fade(t) and fade(1/2) = 1/2` |
+| | | | | **Lattice and simplex noise** | |
+| 43106 | `0xEAE7` | `b88bd4de` | `Row` | `Gradient noise range` | `with unit gradients the n-dimensional gradient noise lies in [-sqrt(n)/2, sqrt(n)/2] (2D: +-0.7071); value is zero at all lattice points` |
+| 43107 | `0xEAE8` | `a4c9bdc8` | `Row` | `Perlin 3D gradient set` | `the 12 vectors (+-1, +-1, 0), (+-1, 0, +-1), (0, +-1, +-1) toward the edge midpoints of a cube, selected by a hash from a 256-entry permutation` |
+| 43108 | `0xEAE9` | `ba2f97e1` | `Row` | `Simplex skew factors` | `skew F_n = (sqrt(n + 1) - 1)/n and unskew G_n = (n + 1 - sqrt(n + 1))/(n (n + 1)) = F_n/(1 + n F_n); 2D: F = (sqrt 3 - 1)/2 = 0.366025, G = (3 - sqrt 3)/6 = 0.211325; 3D: F = 1/3, G = 1/6` |
+| 43109 | `0xEAEA` | `71bcddb8` | `Row` | `Simplex kernel` | `each simplex corner contributes (r**2 - \|d\|**2)**4 (g . d) for \|d\|**2 < r**2 with r**2 = 0.5 (2D) or 0.6 (3D)` |
+| 43110 | `0xEAEB` | `c43a988a` | `Row` | `Simplex versus lattice cost` | `a lattice noise evaluates 2**n corners, simplex noise n + 1, a saving growing exponentially in n` |
+| | | | | **Cellular noise and fractal sums** | |
+| 43111 | `0xEAEC` | `a47f3d2b` | `Row` | `Worley F1 in 2D` | `for a Poisson point process with density lambda, P(F1 > r) = exp(-lambda pi r**2) and E[F1] = 1/(2 sqrt(lambda))` |
+| 43112 | `0xEAED` | `067d98da` | `Row` | `Worley F1 in 3D` | `E[F1] = Gamma(4/3) (4 pi lambda/3)**(-1/3) = 0.5540 lambda**(-1/3)` |
+| 43113 | `0xEAEE` | `37e3e4dd` | `Row` | `Fractional Brownian sum` | `f(p) = sum_(k=0..K-1) G**k n(L**k p) with lacunarity L (typically 2) and gain G = L**(-H) for Hurst exponent H; gain 1/2 gives H = 1` |
+| 43114 | `0xEAEF` | `3a66a647` | `Row` | `Spectrum and dimension of fBm` | `power spectral density ~ \|f\|**(-(2 H + n)) in n dimensions (1D slice: slope beta = 2 H + 1); the graph over R**n has fractal dimension n + 1 - H` |
+| 43115 | `0xEAF0` | `111ed484` | `Row` | `Turbulence` | `sum_(k) G**k \|n(L**k p)\| (creased noise, absolute value of the base noise)` |
+| 43116 | `0xEAF1` | `fafdca90` | `Row` | `Box-Muller transform` | `z = sqrt(-2 ln u1) cos(2 pi u2) is standard normal for independent uniform u1, u2 (its sine partner is independent)` |
+| | | | | **Low-discrepancy sequences and dither** | |
+| 43117 | `0xEAF2` | `9c761b6b` | `Row` | `Radical inverse` | `phi_b(i) = sum_k d_k b**(-k-1) for i = sum_k d_k b**k; phi_2(1..7) = 1/2, 1/4, 3/4, 1/8, 5/8, 3/8, 7/8` |
+| 43118 | `0xEAF3` | `8cd1c4f2` | `Row` | `Hammersley set` | `x_i = (i/N, phi_2(i)) for i = 0..N - 1 (2D), star discrepancy O(log N/N)` |
+| 43119 | `0xEAF4` | `9ac9fdd1` | `Row` | `Koksma-Hlawka inequality` | `\|(1/N) sum f(x_i) - integral f\| <= V(f) D*_N with V the Hardy-Krause variation and D*_N the star discrepancy` |
+| 43120 | `0xEAF5` | `4a62b5de` | `Row` | `R2 (plastic number) sequence` | `x_n = frac(0.5 + n alpha) with alpha = (1/g, 1/g**2) = (0.7548777, 0.5698403), g = 1.3247180 the real root of x**3 = x + 1` |
+| 43121 | `0xEAF6` | `07e360f6` | `Row` | `Golden ratio sequence` | `x_n = frac(n/phi) with phi = (1 + sqrt 5)/2; successive gaps take at most three distinct values` |
+| 43122 | `0xEAF7` | `bd895b8d` | `Row` | `Bayer ordered dither` | `M_(2n) = [[4 M_n, 4 M_n + 2], [4 M_n + 3, 4 M_n + 1]] from M_1 = [0]; threshold (M + 1/2)/n**2 for an n x n matrix` |
+| 43123 | `0xEAF8` | `1dbab08a` | `Row` | `Interleaved gradient noise` | `IGN(x, y) = frac(52.9829189 frac(0.06711056 x + 0.00583715 y)) for pixel coordinates (x, y)` |
+| 43124 | `0xEAF9` | `1514a26a` | `Row` | `Poisson-disk density limits` | `hexagonal packing density of disks is pi/(2 sqrt 3) = 0.9069; random sequential adsorption jams at 0.547` |
+| 43125 | `0xEAFA` | `fd7a5d05` | `Row` | `Bridson sampling grid` | `cell size r/sqrt(n) so each cell holds at most one sample of minimum distance r in n dimensions; k = 30 candidates in the annulus [r, 2 r]` |
+
+
+### Part P380 — Curves and surfaces for graphics: Hermite, Bezier, B-spline, subdivision, mesh curvature  (leaves 43126..43156)
+
+
+#### P380.C01 Control points P_i, parameter t in [0, 1]; b_(i,n)(t) = C(n, i) t**i (1 - t)**(n - i) is the Bernstein polynomial; E, F, G and L, M, N the first and second fundamental form coefficients  (leaves 43126..43156, 31 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Hermite and Bezier curves** | |
+| 43126 | `0xEAFB` | `ddaec6a1` | `Row` | `Cubic Hermite basis` | `h00 = 2 t**3 - 3 t**2 + 1, h10 = t**3 - 2 t**2 + t, h01 = -2 t**3 + 3 t**2, h11 = t**3 - t**2; p(t) = h00 p0 + h10 m0 + h01 p1 + h11 m1` |
+| 43127 | `0xEAFC` | `b064bb57` | `Row` | `Hermite to Bezier` | `the cubic Bezier with control points P0 = p0, P1 = p0 + m0/3, P2 = p1 - m1/3, P3 = p1 equals the Hermite curve` |
+| 43128 | `0xEAFD` | `3957248d` | `Row` | `Catmull-Rom as Bezier` | `the segment between points P_i and P_(i+1) with tangents (P_(i+1) - P_(i-1))/2 has Bezier control points P_i, P_i + (P_(i+1) - P_(i-1))/6, P_(i+1) - (P_(i+2) - P_i)/6, P_(i+1)` |
+| 43129 | `0xEAFE` | `f586c85c` | `Row` | `Bernstein integral and maximum` | `integral(0..1) B_(i,n)(t) dt = 1/(n + 1); B_(i,n) attains its maximum C(n, i)(i/n)**i ((n - i)/n)**(n - i) at t = i/n` |
+| 43130 | `0xEAFF` | `cd72adef` | `Row` | `Bezier curvature` | `kappa(t) = \|B' x B''\|/\|B'\|**3; planar: (x' y'' - y' x'')/(x'**2 + y'**2)**(3/2)` |
+| 43131 | `0xEB00` | `0b665d6c` | `Row` | `Bezier end curvature` | `kappa(0) = ((n - 1)/n) \|D0 x D1\|/\|D0\|**3 with D0 = P1 - P0, D1 = P2 - P1 (degree n; cubic factor 2/3)` |
+| 43132 | `0xEB01` | `c3793de5` | `Row` | `Cubic Bezier circular arc` | `an arc of angle theta from (1, 0) uses handles of length k = (4/3) tan(theta/4); for 90 degrees k = 0.5522847498 and the radial error is below 2.8e-4 of the radius` |
+| 43133 | `0xEB02` | `c149b223` | `Row` | `Rational conic arc weight` | `a circular arc of angle theta is the rational quadratic Bezier with end weights 1 and middle weight cos(theta/2), middle control point at the intersection of the end tangents` |
+| 43134 | `0xEB03` | `3ba84613` | `Row` | `Bezier length bounds` | `\|P_n - P_0\| <= length <= sum_i \|P_(i+1) - P_i\| (chord and control polygon)` |
+| | | | | **B-splines** | |
+| 43135 | `0xEB04` | `e01524e6` | `Row` | `Number of B-spline basis functions` | `for knots u_0..u_m and degree p there are m - p basis functions N_(0,p)..N_(m-p-1,p)` |
+| 43136 | `0xEB05` | `ceef722b` | `Row` | `Continuity at a knot` | `a B-spline of degree p is C**(p - mu) at a knot of multiplicity mu; a clamped knot vector (multiplicity p + 1 at the ends) interpolates the end control points` |
+| 43137 | `0xEB06` | `2c70a039` | `Row` | `Boehm knot insertion` | `inserting u in [u_k, u_(k+1)) gives Q_i = alpha_i P_i + (1 - alpha_i) P_(i-1) with alpha_i = (u - u_i)/(u_(i+p) - u_i) for k - p + 1 <= i <= k; other points are copied; the curve is unchanged` |
+| 43138 | `0xEB07` | `0b75f703` | `Row` | `Strong convex hull property` | `a point of the curve with u in [u_k, u_(k+1)) lies in the convex hull of P_(k-p), ..., P_k` |
+| | | | | **Subdivision curves** | |
+| 43139 | `0xEB08` | `9c68b73d` | `Row` | `Chaikin corner cutting` | `Q_i = (3/4) P_i + (1/4) P_(i+1), R_i = (1/4) P_i + (3/4) P_(i+1); limit curve is the uniform quadratic B-spline` |
+| 43140 | `0xEB09` | `7938315a` | `Row` | `Cubic B-spline subdivision` | `P'_(2i) = (P_(i-1) + 6 P_i + P_(i+1))/8, P'_(2i+1) = (P_i + P_(i+1))/2; limit position of a vertex (P_(i-1) + 4 P_i + P_(i+1))/6` |
+| 43141 | `0xEB0A` | `8e610f39` | `Row` | `Four-point interpolatory scheme` | `new midpoints (-P_(i-1) + 9 P_i + 9 P_(i+1) - P_(i+2))/16; reproduces cubic polynomials, limit curve C1` |
+| 43142 | `0xEB0B` | `02dec5c5` | `Row` | `Lane-Riesenfeld` | `one midpoint doubling followed by n averaging passes yields the uniform B-spline of degree n + 1` |
+| | | | | **Surface patches and fundamental forms** | |
+| 43143 | `0xEB0C` | `960c58a9` | `Row` | `Bilinear patch` | `S = (1 - u)(1 - v) P00 + u (1 - v) P10 + (1 - u) v P01 + u v P11; S_u = (1 - v)(P10 - P00) + v (P11 - P01)` |
+| 43144 | `0xEB0D` | `f2d736b7` | `Row` | `Coons patch` | `S = (1 - v) C0(u) + v C1(u) + (1 - u) D0(v) + u D1(v) - bilinear interpolation of the four corners` |
+| 43145 | `0xEB0E` | `c66f076a` | `Row` | `Tensor-product Bezier partial` | `S_u(u, v) = m sum_(i<m) sum_j (P_(i+1,j) - P_(i,j)) B_(i,m-1)(u) B_(j,n)(v) for a degree (m, n) patch` |
+| 43146 | `0xEB0F` | `67e2d38c` | `Row` | `Bezier patch corner twist` | `S_uv(0, 0) = m n (P11 - P10 - P01 + P00)` |
+| 43147 | `0xEB10` | `a9114843` | `Row` | `Surface normal and area element` | `n = S_u x S_v/\|S_u x S_v\|; dA = \|S_u x S_v\| du dv = sqrt(E G - F**2) du dv` |
+| 43148 | `0xEB11` | `c8facf9b` | `Row` | `Gaussian and mean curvature` | `K = (L N - M**2)/(E G - F**2), H = (E N - 2 F M + G L)/(2 (E G - F**2)) with L = S_uu . n, M = S_uv . n, N = S_vv . n; principal curvatures H +- sqrt(H**2 - K); a sphere of radius R has K = 1/R**2 and \|H\| = 1/R (H = -1/R for the outward normal in this convention)` |
+| 43149 | `0xEB12` | `d4d47976` | `Row` | `Monge patch curvature` | `for z = h(x, y), q = 1 + h_x**2 + h_y**2: K = (h_xx h_yy - h_xy**2)/q**2, H = ((1 + h_y**2) h_xx - 2 h_x h_y h_xy + (1 + h_x**2) h_yy)/(2 q**(3/2))` |
+| 43150 | `0xEB13` | `21ad10d6` | `Row` | `Surface of revolution` | `r(x) revolved about the x axis: area 2 pi integral r sqrt(1 + r'**2) dx, K = -r''/(r (1 + r'**2)**2)` |
+| | | | | **Subdivision surfaces and mesh curvature** | |
+| 43151 | `0xEB14` | `d29ef348` | `Row` | `Catmull-Clark rules` | `face point = mean of its vertices; edge point = (V1 + V2 + F1 + F2)/4; vertex point (F + 2 R + (n - 3) P)/n with F the mean of adjacent face points, R the mean of adjacent edge midpoints, n the valence; all new faces are quads; limit is bicubic B-spline at valence 4 and C1 elsewhere` |
+| 43152 | `0xEB15` | `4abfcbd7` | `Row` | `Loop subdivision rules` | `new edge vertex 3/8 (a + b) + 1/8 (c + d) over the two adjacent triangles; new vertex (1 - n beta) P + beta sum of neighbours with beta = (1/n)(5/8 - (3/8 + (1/4) cos(2 pi/n))**2) (Loop); Warren's beta = 3/(8 n) for n > 3 and 3/16 for n = 3; counts V' = V + E, E' = 2 E + 3 F, F' = 4 F` |
+| 43153 | `0xEB16` | `78892e98` | `Row` | `Euler characteristic of a closed mesh` | `V - E + F = 2 - 2 g; a triangle mesh has E = 3 F/2, F = 2 (V - 2 + 2 g) and average vertex valence tending to 6` |
+| 43154 | `0xEB17` | `e636373c` | `Row` | `Angle defect and Gauss-Bonnet` | `discrete Gaussian curvature K_i A_i = 2 pi - sum_j theta_ij at an interior vertex; the sum over all vertices of a closed mesh is 2 pi chi (icosahedron: 12 vertices times pi/3 = 4 pi)` |
+| 43155 | `0xEB18` | `97b9bb01` | `Row` | `Cotangent Laplacian` | `(Delta f)_i = (1/(2 A_i)) sum_j (cot alpha_ij + cot beta_ij)(f_j - f_i) with the opposite angles alpha_ij, beta_ij and A_i a vertex area (mixed Voronoi area)` |
+| 43156 | `0xEB19` | `47b818c6` | `Row` | `Mean curvature normal` | `Delta_S x = -2 H n for the Laplace-Beltrami operator (on a sphere of radius R with outward normal Delta_S x = -(2/R) n)` |
+
+
+### Part P381 — Camera models, calibration, minimal solvers and rigid alignment  (leaves 43157..43178)
+
+
+#### P381.C01 Image radius r, incidence angle theta from the optical axis, focal length f (pixels or length as stated), baseline B, disparity d; all derivative and closed-form identities machine-checked  (leaves 43157..43178, 22 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Lens projection models and derivatives** | |
+| 43157 | `0xEB1A` | `e37e55c4` | `Row` | `Rectilinear (pinhole) projection` | `r = f tan(theta), dr/dtheta = f/cos(theta)**2` |
+| 43158 | `0xEB1B` | `47a349e5` | `Row` | `Equidistant fisheye` | `r = f theta, dr/dtheta = f` |
+| 43159 | `0xEB1C` | `e3e915ee` | `Row` | `Stereographic fisheye` | `r = 2 f tan(theta/2), dr/dtheta = f/cos(theta/2)**2` |
+| 43160 | `0xEB1D` | `8f9ac35b` | `Row` | `Equisolid fisheye` | `r = 2 f sin(theta/2), dr/dtheta = f cos(theta/2)` |
+| 43161 | `0xEB1E` | `3511ef96` | `Row` | `Orthographic fisheye` | `r = f sin(theta), dr/dtheta = f cos(theta) (field of view at most 180 degrees)` |
+| 43162 | `0xEB1F` | `9ffdf7d0` | `Row` | `Kannala-Brandt polynomial model` | `r = f (theta + k1 theta**3 + k2 theta**5 + k3 theta**7 + k4 theta**9), dr/dtheta = f (1 + 3 k1 theta**2 + 5 k2 theta**4 + 7 k3 theta**6 + 9 k4 theta**8)` |
+| 43163 | `0xEB20` | `466b1273` | `Row` | `Field of view` | `FOV = 2 atan(w/(2 f)) for sensor width w; dFOV/df = -w/(f**2 + w**2/4)` |
+| 43164 | `0xEB21` | `c5245c3c` | `Row` | `Focal length in pixels` | `f_px = f_mm W_px/w_mm, with image width W_px and sensor width w_mm` |
+| 43165 | `0xEB22` | `001f60e4` | `Row` | `Circle of confusion` | `focus at s1, aperture f-number N, object at s2: c = (f**2/(N (s1 - f))) \|s2 - s1\|/s2` |
+| 43166 | `0xEB23` | `b67367aa` | `Row` | `Hyperfocal distance and depth of field` | `H = f**2/(N c) + f; near limit D_n = s (H - f)/(H + s - 2 f), far limit D_f = s (H - f)/(H - s) for focus distance s < H; both limits have circle of confusion c` |
+| 43167 | `0xEB24` | `b705f931` | `Row` | `Exposure value` | `EV = log2(N**2/t) for f-number N and shutter time t; EV100 = EV - log2(ISO/100)` |
+| 43168 | `0xEB25` | `8f54c2ef` | `Row` | `Rectified stereo depth` | `z = f B/d; dz/dd = -f B/d**2 = -z**2/(f B); depth error dz = z**2 dd/(f B)` |
+| | | | | **Calibration and minimal problems** | |
+| 43169 | `0xEB26` | `9b80a417` | `Row` | `Zhang constraints` | `for a plane view with homography H = K [r1 r2 t] and B = K**(-T) K**(-1): h1**T B h2 = 0 and h1**T B h1 = h2**T B h2; each view gives 2 constraints on the 5 intrinsic parameters (3 views for a general K, 2 if skew is zero)` |
+| 43170 | `0xEB27` | `f34c3632` | `Row` | `Minimal point counts` | `homography 4 points; essential matrix 5 points (up to 10 solutions); fundamental matrix 7 points (up to 3 solutions) or 8 points (linear); absolute pose P3P 3 points (up to 4 solutions); DLT camera matrix 6 points` |
+| 43171 | `0xEB28` | `5af612de` | `Row` | `EPnP` | `expresses n points as barycentric combinations of 4 control points and solves in O(n) time` |
+| 43172 | `0xEB29` | `70994351` | `Row` | `RANSAC iteration count` | `N = ln(1 - p)/ln(1 - w**s) for inlier ratio w, sample size s and success probability p (p = 0.99, w = 0.5, s = 8 gives 1177 iterations)` |
+| | | | | **Rigid alignment** | |
+| 43173 | `0xEB2A` | `f1fec74a` | `Row` | `Kabsch-Umeyama alignment` | `centred correspondences with H = sum (p_i - p_mean)(q_i - q_mean)**T = U S V**T: R = V diag(1, 1, det(V U**T)) U**T, t = q_mean - R p_mean; scale s = trace(diag(1, 1, det) S)/sum \|p_i - p_mean\|**2` |
+| 43174 | `0xEB2B` | `be3ba3ac` | `Row` | `2D Procrustes angle` | `with centred points, theta = atan2(sum (p_x q_y - p_y q_x), sum (p_x q_x + p_y q_y))` |
+| 43175 | `0xEB2C` | `8f73823c` | `Row` | `Point-to-plane ICP linearisation` | `for small rotation vector w and translation t: (R p + t - q) . n ~ (p - q) . n + (p x n) . w + n . t, a linear least-squares row [p x n, n] per correspondence` |
+| 43176 | `0xEB2D` | `c9e6cf72` | `Row` | `Inertial preintegration` | `Delta R_ij = prod_k Exp((w_k - b_g) dt); Delta v_ij = sum_k Delta R_ik (a_k - b_a) dt; Delta p_ij = sum_k (Delta v_ik dt + (1/2) Delta R_ik (a_k - b_a) dt**2); then R_j = R_i Delta R_ij, v_j = v_i + g dt_ij + R_i Delta v_ij, p_j = p_i + v_i dt_ij + (1/2) g dt_ij**2 + R_i Delta p_ij` |
+| 43177 | `0xEB2E` | `e4f6e5ab` | `Row` | `Pose graph objective` | `minimise sum_(ij) e_ij**T Omega_ij e_ij with e_ij = Log(Z_ij**(-1) T_i**(-1) T_j); Gauss-Newton solves H dx = -b with sparse H = sum J**T Omega J, one pose fixed to remove the 6 gauge degrees of freedom` |
+| 43178 | `0xEB2F` | `d7e60fe0` | `Row` | `EKF-SLAM cost` | `state of dimension 3 + 2 N for N planar landmarks; covariance storage and each update cost O(N**2)` |
+
+
+### Part P382 — Image gradients, optical flow, features and resampling  (leaves 43179..43198)
+
+
+#### P382.C01 Intensity I(x, y, t) with partial derivatives I_x, I_y, I_t; Gaussian G_s(x, y) = exp(-(x**2 + y**2)/(2 s**2))/(2 pi s**2)  (leaves 43179..43198, 20 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Optical flow** | |
+| 43179 | `0xEB30` | `c500554d` | `Row` | `Brightness constancy constraint` | `I(x + u, y + v, t + 1) = I(x, y, t) linearises to I_x u + I_y v + I_t = 0` |
+| 43180 | `0xEB31` | `022944e8` | `Row` | `Normal flow (aperture problem)` | `only the component along the gradient is determined: (u, v)_n = -I_t grad I/\|grad I\|**2, magnitude \|I_t\|/\|grad I\|` |
+| 43181 | `0xEB32` | `76f45b44` | `Row` | `Lucas-Kanade` | `over a window with weights w: [[sum w I_x**2, sum w I_x I_y], [sum w I_x I_y, sum w I_y**2]] (u, v)**T = -(sum w I_x I_t, sum w I_y I_t)**T; solvable iff the 2 x 2 structure matrix G is invertible` |
+| 43182 | `0xEB33` | `af75b587` | `Row` | `Horn-Schunck functional` | `E = integral ((I_x u + I_y v + I_t)**2 + a**2 (\|grad u\|**2 + \|grad v\|**2)) dx dy; Euler-Lagrange: I_x (I_x u + I_y v + I_t) = a**2 Delta u, I_y (I_x u + I_y v + I_t) = a**2 Delta v` |
+| 43183 | `0xEB34` | `4259c6a5` | `Row` | `Horn-Schunck iteration` | `u = u_bar - I_x P/D, v = v_bar - I_y P/D with P = I_x u_bar + I_y v_bar + I_t and D = a**2 + I_x**2 + I_y**2 (bars denote local averages)` |
+| 43184 | `0xEB35` | `161e293b` | `Row` | `Pyramidal Lucas-Kanade` | `a displacement d at level L corresponds to 2 d at level L - 1; with Lmax levels the maximum trackable motion is about (2**(Lmax + 1) - 1) times the single-level limit` |
+| 43185 | `0xEB36` | `9fd6978b` | `Row` | `Motion field of a rigid camera motion` | `normalised image coordinates (x, y) = (X/Z, Y/Z), camera translation T, rotation w (scene point velocity -T - w x P): x' = (x T_z - T_x)/Z + x y w_x - (1 + x**2) w_y + y w_z, y' = (y T_z - T_y)/Z + (1 + y**2) w_x - x y w_y - x w_z` |
+| 43186 | `0xEB37` | `0e35627e` | `Row` | `Pure translation flow` | `flow is radial from the focus of expansion (T_x/T_z, T_y/T_z): x' = (x - x_f) T_z/Z` |
+| 43187 | `0xEB38` | `0200949b` | `Row` | `Time to contact` | `tau = Z/T_z = (x - x_f)/x'; the divergence of the flow of a frontal plane is 2/tau` |
+| | | | | **Gradient filters and features** | |
+| 43188 | `0xEB39` | `c1f7ca7b` | `Row` | `Scale derivative of the Gaussian` | `dG_s/ds = s Delta G_s with Delta G_s = (x**2 + y**2 - 2 s**2) G_s/s**4 (2D Laplacian of Gaussian)` |
+| 43189 | `0xEB3A` | `b1e40345` | `Row` | `Difference of Gaussians` | `G_(k s) - G_s ~ (k - 1) s**2 Delta G_s for k close to 1` |
+| 43190 | `0xEB3B` | `f3e2279c` | `Row` | `Blob scale of the normalised LoG` | `s**2 \|Delta G_s * I\| peaks at s = r/sqrt 2 for a disk of radius r` |
+| 43191 | `0xEB3C` | `ef656668` | `Row` | `Gaussian cascade` | `blurring with s1 then s2 equals blurring with sqrt(s1**2 + s2**2)` |
+| 43192 | `0xEB3D` | `e341db9a` | `Row` | `Shi-Tomasi criterion` | `accept a feature when min(l1, l2) exceeds a threshold` |
+| 43193 | `0xEB3E` | `efe962c5` | `Row` | `SIFT edge rejection` | `keep a keypoint if trace(H)**2/det(H) < (r + 1)**2/r with r = 10, i.e. 12.1` |
+| 43194 | `0xEB3F` | `a021c4a1` | `Row` | `Otsu threshold` | `choose t maximising the between-class variance omega0(t) omega1(t) (mu0(t) - mu1(t))**2` |
+| 43195 | `0xEB40` | `24175cf2` | `Row` | `Integral image` | `the sum over a rectangle with corners A (top-left), B, C, D (bottom-right) is I(D) - I(B) - I(C) + I(A)` |
+| 43196 | `0xEB41` | `229fa365` | `Row` | `Hough line parametrisation` | `rho = x cos(theta) + y sin(theta) for each edge point (x, y)` |
+| | | | | **Resampling kernels** | |
+| 43197 | `0xEB42` | `0fd0434f` | `Row` | `Bicubic (Keys, a = -1/2) kernel` | `W(x) = (3/2)\|x\|**3 - (5/2)\|x\|**2 + 1 for \|x\| <= 1; -(1/2)\|x\|**3 + (5/2)\|x\|**2 - 4 \|x\| + 2 for 1 < \|x\| < 2; 0 otherwise; sum_k W(u - k) = 1` |
+| 43198 | `0xEB43` | `a4ff6b1d` | `Row` | `Bilinear interpolation` | `f(x, y) = (1 - a)(1 - b) f00 + a (1 - b) f10 + (1 - a) b f01 + a b f11 for fractional offsets a, b` |
 
 
 # 17. REGENERATION
