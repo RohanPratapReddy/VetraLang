@@ -108,7 +108,10 @@ $enum: GstMatchSource : u8 {
     NamedClass    = 4,   # class / factory reference resolved by registry name (activation library, layers)
     Structural    = 5,   # catalog combinator rule (sum, product, chain, Faa di Bruno, implicit, ...)
     UserRule      = 6,   # @grad_rule("...") custom rule bound by the user
-    NumericFallback = 7  # complex-step / finite-difference / CallIter fallback (flagged)
+    NumericFallback = 7, # umbrella value kept for compatibility: complex-step / finite-difference / SPSA / CallIter fallback (flagged)
+    ComplexStep   = 8,   # 7a: analytic, complex-capable callee, h = 1e-100, Im(f)/h  (PENDING CONVENTION)
+    FiniteDifference = 9,# 7b: central difference h = cbrt(eps)*max(1,|x|), optional Richardson (flagged)
+    Spsa          = 10   # 7c: stochastic estimate, deterministic seed (node id, step); flagged Stochastic
 }
 
 $enum: GstExprKind : u8 {
@@ -135,7 +138,7 @@ $enum: ResidualKind : u8 {        # what the backward kernel needs from the forw
     None = 0, SaveInput = 1, SaveOutput = 2, SaveBoth = 3, SaveMask1b = 4, SaveStats = 5, Recompute = 6
 }
 
-$enum: GradMode : u8 { Reverse = 0, Forward = 1, ForwardOverReverse = 2, LocalDni = 3, LocalFf = 4, LocalPc = 5, LocalEp = 6 }
+$enum: GradMode : u8 { Reverse = 0, Forward = 1, ForwardOverReverse = 2, LocalDni = 3, LocalFf = 4, LocalPc = 5, LocalEp = 6, Jet = 7, SparseHessian = 8 }
 
 # ---------------- per-node hot record: 16 bytes, SoA physical layout ----------------
 $struct: GstNodeHot {
@@ -1145,7 +1148,9 @@ Chapter-level binding (generated from the Gradient Tree outline; counts *compute
 | 4 | Class/factory reference -> `lookup_name` | `O(L)` cold | `NamedClass` |
 | 5 | Structural combinator by operator/composition kind | `O(1)` | `Structural` |
 | 6 | `@grad_rule` binding | `O(1)` | `UserRule` |
-| 7 | Numeric fallback (complex-step, finite difference) | `O(evals)` | `NumericFallback` (flagged, warned) |
+| 7a | Complex step: the callee accepts the language's complex type end to end and uses no `abs`, comparison, `max` or conjugate on the analytic path (or the analytic `abs` replacement `sign(Re z)*z`); `h = 1e-100`, result `Im f / h` | `O(1)` complex evals per direction | `ComplexStep` (flagged) |
+| 7b | Central finite difference with `h = cbrt(eps)*max(1, abs(x))`, optional Richardson extrapolation; only if 7a is not valid | `O(evals)` | `FiniteDifference` (flagged, warned, never in an exactness audit) |
+| 7c | SPSA for a high-dimensional or noisy active black box: Rademacher vector from a **deterministic** PRNG seeded by `(node id, step index)`, two evaluations per probe for any `n`, optional average of `K` probes (`spsa_probes`, `spsa_c`); biased at `O(c^2)`, variance grows with `n` | `O(2K)` evals | `Spsa` (flagged `Stochastic`, forbidden inside exactness checks) |
 | 8 | none of the above on an **active** path | — | error `GstOpaqueOnActivePath` / `E6003` |
 
 Most nodes finish at step 1 or 2. **The regex engine runs only on nodes whose head can root a fusion/family/text pattern**, so its per-function cost is proportional to the number of such nodes, not to the AST size.
@@ -1321,6 +1326,7 @@ A maximal chain of `Scalar`/`Diagonal` leaves (Jacobian kind from the Gradient T
 - **Adjoint slot coloring**: live ranges of adjoints in reverse schedule order form an interval graph; slots are assigned by greedy interval coloring so peak `adjoint_bytes` equals the maximum overlap, not the sum.
 - **In-place accumulation** when a node has a single consumer and the adjoint shape matches (`accumulate = 0`, overwrite).
 - **Checkpoint hints** from per-node `CostClass` and residual bytes: recompute cheap-but-large residuals (`C0`/`C1` cost) and save expensive-but-small ones; the decision feeds WUBE `SelectiveCheckpointPlan` rules (`SaveInVramTier1`, `RecomputeInTier0Sram`, `AsyncMigrateToDramTier2`, ...). Tier placement of tape slabs follows `__wube_preg_slot_map__`.
+- **Loop checkpoint policy** (`LoopCheckpointPolicy` in `GradPlan`) for explicit stateful loops: `StoreAll`; `Sqrt` (snapshot every `sqrt(T)` steps: about `2*sqrt(T)` stored states and one extra forward sweep); `Binomial(c)` (Revolve-optimal for a budget of `c` snapshots: `C(c + r, c)` steps are reversible with at most `r` recomputations of each step). Static trip counts choose the policy at plan time, dynamic counts use the residual stack with periodic snapshots. Recomputed segments must be pure; a loop with side effects is marked non-recomputable and falls back to `StoreAll`. Snapshots are placed in `$vmem` tiers by size (small ones in `$tier2_dram`, large ones in `$tier4_zram` or `$tier5_storage`).
 - **Sparse GST**: arrays sized by region, not AST (§3).
 
 ## 8.6 Compute savings summary
@@ -1361,6 +1367,17 @@ Selection rules, in order: (1) a node marked `$implicit` or recognised as a solv
 Known pitfalls recorded from the source analysis: a fixed-iteration Richardson adjoint (`lambda <- lambda - alpha (F_y^T lambda - L_y^T)`) has no convergence guarantee unless the spectral radius of `I - alpha F_y^T` is below 1; skipping instructions with zero adjoint drops NaN propagation; the claim that logarithmic checkpointing costs under 30 percent extra compute is not supported (the binomial schedule covers `C(s + r, s)` steps with at most `r` recomputations of each step, so `s = 20`, `r = 8` handles 3108105 steps); a quoted implicit example in the source material used a root belonging to a different equation, so every worked example in the catalog was recomputed.
 
 **PENDING CONVENTION**: the spellings `GstMethod`, `GradQuality`, `$implicit(residual = ...)` follow the repository's `$xxx` style but are not yet listed in the convention documents.
+
+Mode auto-selection uses a cost function `min(ceil(n_active / W) * C_fwd, C_rev)` where `W` is the number of tangent lanes (4 or 8 for 256- or 512-bit vectors) batched into one forward pass; ties go to reverse for determinism. `n_active` and `m` come from the activity analysis (§8.1), `C_rev` includes the tape bytes after the checkpoint policy (§8.5). `GstConfig` gains `mode_auto` and `tangent_lanes`.
+
+Implicit backward details: the scalar case is the closed form `-F_x/F_y` from two dual evaluations; the multivariate case is a matrix-free adjoint solve (`AdjointSolve` plan step) by CG (symmetric positive definite) or GMRES with the tolerance tied to the forward solve tolerance, a preconditioner hook and a warm start from the previous step's adjoint; contraction maps use a Neumann/Richardson adjoint with a convergence test and fall back to GMRES when the test fails (a fixed number of Richardson steps with a fixed step size is not a general-purpose solver).
+
+Surrogate rules are an explicit opt-in plan step with a selectable table (`rational`, `sigmoid`, `hard-tanh`, `clipped`) and an exact forward pass; the Clarke convention at a kink (one fixed branch, documented per operator) is reported by the audit hooks (§12.1).
+
+## 8.8 Derivative clean-up after emission
+
+After derivative emission the planner runs an algebraic clean-up on the derivative DAG: annihilate `0 * x` and `x + 0`, drop `1 * x`, constant-fold seeds, global value numbering of identical derivative sub-DAGs, and scalar replacement of dual or aggregate temporaries (a dual value lives in one 128-bit register, batched tangents in 256- or 512-bit lanes). `0 * x` is removable only when the profile's fast-math setting excludes NaN and infinity propagation; the default profile keeps it. Fused multiply-add contraction and operand order follow the profile's determinism contract (one choice per profile, no reassociation), because FMA versus separate multiply and add changes bits. Forward-mode transcendental kernels (`exp`, `log`, `sin`, `cos`) for a profile without an external math library are polynomial kernels with range reduction and an exact derivative companion; their ulp budget is stated and tested (a degree-4 Taylor kernel for `exp` on the reduced range has relative error 5.6e-5 and is not a double-precision kernel, degree 11 reaches 8.7e-15).
+
 
 ---
 
@@ -1712,6 +1729,9 @@ Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `Ph
 | Activity analysis | implicit (`requires_grad`) | via `stop_gradient` / argnums | explicit activity annotations | explicit | **explicit, bit-parallel** |
 | Control flow | recorded dynamically | `lax.cond/scan` required | native | native | **native (branch bit, reverse loops, residual stack)** |
 | Async | stream-based | async dispatch | none | none | **query-level async, wait-free reads** |
+| Custom rules and implicit differentiation | `torch.autograd.Function` | `jax.custom_vjp` / `custom_jvp`, Optimistix and Lineax implicit solves | custom augmented-primal rules | directive files | **`@grad_rule`, `ImplicitAdjoint`, `Hvp`** |
+| Higher order and sparsity | `torch.func.hessian` (dense) | `jax.experimental.jet`, `jax.hessian` | nested activity | nested | **`Jet`, `Hvp`, `SparseHessian` (ColPack / SparseConnectivityTracer-style colouring)** |
+| Checkpointing | `torch.utils.checkpoint` | `jax.checkpoint` | min-cut cache | manual | **`LoopCheckpointPolicy` (store-all, sqrt, binomial)** |
 
 ## 17.3 Edge cases & invariants
 
@@ -1742,6 +1762,13 @@ Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `Ph
 | **Classes** | multi-method class, virtual override, trait impl: param adjoints land in the right `$preg` slots |
 | **E6003** | a `Discrete` cut on a param->loss path is reported with the correct span |
 | **Latency (target)** | warm plan lookup `O(1)`; first-use planning off the executing routine; `$eval` repeats hit the canonical-hash cache |
+| **Complex step** | complex-step gradient == dual-number gradient on analytic functions to machine precision; code with `abs`/comparison on the path is rejected by the activity scan and falls to 7b |
+| **Hessian-vector** | `Hvp` result == central finite difference of the gradient along the same direction |
+| **Implicit** | implicit-function gradient == unrolled-solver gradient on a contraction map; both equal a high-precision rational-arithmetic oracle |
+| **Checkpointing** | `Sqrt` and `Binomial(c)` gradients bit-identical to `StoreAll` for pure loop bodies |
+| **SPSA** | variance over many deterministic seeds matches the stated formula; the same seed reproduces the same estimate |
+| **Sparse Hessian** | coloured Hessian == dense Hessian on random sparse patterns; colour count reported |
+| **Surrogate rule** | forward value unchanged; backward equals the declared table; plan flagged `Biased` |
 
 ## 17.5 Cross-links
 
