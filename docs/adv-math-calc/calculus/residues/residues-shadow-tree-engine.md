@@ -35,14 +35,14 @@ The defining differences from differentiation and from real integration:
 
 ## 1.3 Where the RST sits
 
-New compile phase **5.7 "Residue Shadow"** (**PENDING CONVENTION**: phase number proposed; the GST occupies 5.5, the IST 5.6) between *borrow / lifetime checking* (phase 5) and *decorator expansion + monomorphization* (phase 6). It runs on the **typed, checked AST** and runs again after monomorphization for generic functions (one RST per instantiation, like VIR). It **needs the derivative GST** (order-`m-1` derivative of `(z - a)^m f`, logarithmic derivative), the **series engine** (Laurent coefficients), the **limits engine** (singularity type tests) and the **partial-fractions engine** (complex rational decomposition); it is *needed by* the IST (rung 14, contour hand-off) and by the inverse-transform engines (Bromwich, inverse Z, inverse Fourier closed by residues).
+New compile phase **5.9 "Residue Shadow"** (**PENDING CONVENTION**: phase number proposed; the GST occupies 5.5, the IST 5.6, the limits engine 5.9, the series engine 5.8) between *borrow / lifetime checking* (phase 5) and *decorator expansion + monomorphization* (phase 6). It runs on the **typed, checked AST** and runs again after monomorphization for generic functions (one RST per instantiation, like VIR). It **needs the derivative GST** (order-`m-1` derivative of `(z - a)^m f`, logarithmic derivative), the **series engine** (Laurent coefficients), the **limits engine** (singularity type tests) and the **partial-fractions engine** (complex rational decomposition); it is *needed by* the IST (rung 14, contour hand-off) and by the inverse-transform engines (Bromwich, inverse Z, inverse Fourier closed by residues).
 
 | # | Phase (compilation-engine section 1.4) | RST involvement |
 | :-: | :--- | :--- |
 | 4 | Type inference + trait resolution + const-eval | node types (`c64`/`c128` vs real), constants, `$const` values, `$param` ranges |
 | 5 | Borrow / lifetime checking | ownership facts (no aliasing writes to `$param` fields read by an analyzed function) |
 | 5.5 / 5.6 | GST / IST | peers: derivative hand-offs; IST asks for residues and poles |
-| **5.7** | **Residue Shadow (this spec)** | **build RST, classify singularities, match rules, plan contours, verify** |
+| **5.9** | **Residue Shadow (this spec)** | **build RST, classify singularities, match rules, plan contours, verify** |
 | 6 | Decorator/macro expansion, monomorphization | re-key RST per instantiation |
 | 7 | VIR construction | consumes the plan: emits `res.*` VIR group (13.2) |
 | 8 | Optimization | existing passes run on emitted closed forms and contour kernels |
@@ -380,7 +380,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 | Source | Path |
 | :--- | :--- |
-| Compiled function / method body | typed AST (phase 5.7) |
+| Compiled function / method body | typed AST (phase 5.9) |
 | Tier-1 bytecode of an already-compiled function | bytecode -> expression DAG reconstruction (register SSA is single-assignment) |
 | `$eval("...")` / `$exec("...")` text | regex lexer -> Pratt parser -> AST -> same pipeline (6.6) |
 | Custom kernels given as strings (transfer functions, characteristic functions) | regex lexer path |
@@ -1044,7 +1044,7 @@ Plans are referenced by in-flight evaluations. Each evaluation pins the epoch of
 ## 12.5 Interpreter / JIT specifics
 
 - **Lazy planning**: the first evaluation of a request creates its summary and plan on a worker lane; the requesting routine either awaits the `$handle` or runs the **Tier-1 generic trapezoid contour (N = 64)** while the symbolic plan compiles; it never blocks the executing routine.
-- **Tier-1 bytecode**: plans lower to register bytecode with a reserved `RES_*` opcode group (PENDING CONVENTION: the sample ISA of interpreter-engine section 3.2 lists opcodes `0x01..0x60`, the GST proposes `0x70..0x7F`, the IST `0x80..0x8F`; this spec proposes `0x90..0x9F` for `RES_EVAL_CLOSED`, `RES_POLE_SET`, `RES_ORDER`, `RES_LAURENT`, `RES_CONTOUR_TRAP`, `RES_TALBOT`, `RES_WINDING`, `RES_GUARD`, `RES_REGION_GUARD`, `RES_BRANCH`).
+- **Tier-1 bytecode**: plans lower to register bytecode with a reserved `RES_*` opcode group (PENDING CONVENTION: the sample ISA of interpreter-engine section 3.2 lists opcodes `0x01..0x60`, the GST proposes `0x70..0x7F`, the IST `0x80..0x8F`; the limits engine proposes `0x90..0x9F`, the series engine `0xA0..0xAF`; this spec proposes `0xB0..0xBF` for `RES_EVAL_CLOSED`, `RES_POLE_SET`, `RES_ORDER`, `RES_LAURENT`, `RES_CONTOUR_TRAP`, `RES_TALBOT`, `RES_WINDING`, `RES_GUARD`, `RES_REGION_GUARD`, `RES_BRANCH`).
 - **Tier-2**: stencils for `RES_CONTOUR_TRAP` (complex `exp`/mul kernel per node, copy-and-patch) and `RES_EVAL_CLOSED`.
 - **Tier-3**: closed forms enter the sea-of-nodes graph; the `N` contour nodes are a **vectorized complex map-reduce** (SIMD over nodes, parallel over parameter vectors); the unit-circle nodes `e**(2 pi i k/N)` are precomputed constants.
 - **Deopt**: a guard on region membership (`RES_REGION_GUARD`, e.g. `a > 0`) that fails raises `$deopt` to Tier-1, which evaluates the other branch plan or the contour fallback; the plan is re-specialized in the background.
@@ -1334,7 +1334,7 @@ Second text: `"int_(0..2*pi) 1/(a + b*cos(t)) dt"` with `a = 2`, `b = 1`: `T`-cl
 | Branch cuts | implicit | implicit | implicit | n/a | **explicit `BranchConv` per plan; no residue at branch points (`E16022`)** |
 | Verification | none | none | optional | n/a | **mandatory stamp (trapezoid / winding / quadrature) before publish** |
 | Numeric fallback | separate (`quad`) | separate | `NIntegrate` | trapezoid/Talbot | **same engine, error target, deterministic, flagged** |
-| Compile-time planning / caching | none | none | none | none | **phase 5.7, query-cached, EBR plans** |
+| Compile-time planning / caching | none | none | none | none | **phase 5.9, query-cached, EBR plans** |
 | Peer engines | internal | internal | internal | none | **typed async hand-offs (10)** |
 
 ## 18.3 Edge cases & invariants
@@ -1387,7 +1387,7 @@ Second text: `"int_(0..2*pi) 1/(a + b*cos(t)) dt"` with `a = 2`, `b = 1`: `T`-cl
 ## 18.6 Open items
 
 1. **Request spelling** (`residue`, `$res`, `contour_integral`, `winding`) and the attribute `@res_rule` are not in the convention documents (PENDING CONVENTION).
-2. **Error registry row** for `E16021..E16028` and the **opcode range** `0x90..0x9F` have no registry entry.
+2. **Error registry row** for `E16021..E16028` and the **opcode range** `0xB0..0xBF` have no registry entry.
 3. **Complex-point extensions** of the limits and series request dialects (`point_kind` 3-4, `center_im`) must be adopted by the sibling engines (10.2, 10.3).
 4. **Permanent id map** (`residues-id-map.md`, `residues-regex*.csv`) is specified (6.8) but not generated.
 5. **Route classes** (5.4) are a group-level binding; the `AS`, `PH`, `TR` classes contain theory rules that only give structural contours, not values.
