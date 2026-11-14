@@ -1,0 +1,29 @@
+# sieve_primes.vasm : the sieve of Eratosthenes over a 100-byte global: 25 primes below 100 (known value). Byte loads and stores, nested loops.
+.module "sieve" isa 1 profile P0
+.global flags bytes 128
+.fn 0 "main" nregs 16 argc 0 nret 1
+        LOAD_GLOBAL v0, flags
+        LOAD_IMM v1, 2
+        LOAD_IMM v2, 100
+        LOAD_IMM v3, 0
+        LOAD_IMM v10, 1
+Lo:     OSR_ENTRY loop 0
+        ADD_I64 v4, v0, v1
+        LOAD_X v5, v4, u8, 0
+        JMP_COND v5 -> Lnext
+        ADD_IMM_I64 v3, v3, 1
+        MUL_I64 v6, v1, v1
+        CMP_LE_I64_JMP v2, v6 -> Lnext
+Lin:    OSR_ENTRY loop 1
+        ADD_I64 v7, v0, v6
+        STORE_X v7, v10, u8, 0
+        ADD_I64 v6, v6, v1
+        CMP_LT_I64_JMP v6, v2 -> Lin
+Lnext:  ADD_IMM_I64 v1, v1, 1
+        CMP_LT_I64_JMP v1, v2 -> Lo
+        MOVE v8, v3
+        CALL_DIRECT print_dec, window 8, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"

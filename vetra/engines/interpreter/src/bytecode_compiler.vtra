@@ -1,0 +1,109 @@
+# PART bytecode_compiler
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES bytes,container,state,strings,syscalls,hashing,messages,diagnostics,regions,tokens,lexer,token_cursor,nodes,symbols,types,attribution,intrinsics,prescan,expression_parser,statement_parser,declaration_parser,driver_check,bytecode_emit,tree_to_bytecode
+# PROVIDES bc_*
+# bytecode_compiler.vtra : the Vetra-0 to bytecode compiler. The front end is the bootstrap compiler's (lexer, pre-scan, check-while-parse
+# parser, attribution): a program is accepted or rejected with the same diagnostic as the primitive compiler. Every accepted function tree is
+# handed to tree_to_bytecode; at the end of the unit the sections are collected and written by the container writer. The result is one
+# .vmar image in memory (bc_image, bc_size), deterministic: no path, time or address enters it.
+#   bc_compile(path, eol, debug) -> the size of the image; eol 1 accepts end-of-line statement terminators; debug 1 writes line tables.
+
+$buf[uint8:32] bc_res;
+
+# bc_image() -> address of the image produced by bc_compile; bc_size() -> its length in bytes.
+$fn:"bc_image"() -> ptr {
+    $ret load_i64(bc_res);
+}
+
+$fn:"bc_size"() -> int64 {
+    $ret load_i64(bc_res + 8);
+}
+
+# bc_section(kind, stream) -> 0; registers the stream as a container section when it has content.
+$fn:"bc_section"(int64 kind, int64 stream) -> int64 {
+    $if (be_slen(stream) > 0) {
+        aw_add(kind, be_sbase(stream), be_slen(stream));
+    }
+    $ret 0;
+}
+
+# bc_finish() -> the image size; builds the container from the streams after the whole unit was compiled.
+$fn:"bc_finish"() -> int64 {
+    $var: int64 bss <- pd_bss_size();
+    $var: int64 nameoff <- 0;
+    $var: int64 total <- 0;
+    $var: int64 k <- 1;
+    $var: int64 flags <- 0;
+    $var: int64 size <- 0;
+    $var: ptr out <- 0;
+    $if (bss > 0) {
+        nameoff <- be_sstr(BS_STR, "bss", 3);
+        be_s32(BS_GLOB, nameoff);
+        be_s32(BS_GLOB, 0);
+        be_s64(BS_GLOB, bss);
+        be_s64(BS_GLOB, 0);
+        be_s64(BS_GLOB, 0);
+    }
+    be_s32(BS_META, 6);
+    be_sbytes(BS_META, "module", 6);
+    be_s32(BS_META, 23);
+    be_sbytes(BS_META, "vetra-bytecode-compiler", 23);
+    be_s32(BS_META, 0);
+    $if (be_slen(BS_LINES) > 0) {
+        flags <- 4;
+    }
+    aw_reset(ISA_REVISION, 1, flags, be_get(BE_ENTRY), 0);
+    bc_section(AR_SEC_CODE, BS_CODE);
+    bc_section(AR_SEC_CONSTS, BS_CONST);
+    bc_section(AR_SEC_FUNCS, BS_FUNCS);
+    bc_section(AR_SEC_REFMAP, BS_REF);
+    bc_section(AR_SEC_LINES, BS_LINES);
+    bc_section(AR_SEC_OSRMAP, BS_OSR);
+    bc_section(AR_SEC_STRTAB, BS_STR);
+    bc_section(AR_SEC_DBGSCOPE, BS_DBG);
+    bc_section(AR_SEC_DATA, BS_DATA);
+    bc_section(AR_SEC_GLOBALS, BS_GLOB);
+    bc_section(AR_SEC_META, BS_META);
+    total <- 4096 + AR_HDR + AR_KINDS * (AR_ENT + 16);
+    $while (k <= AR_KINDS) {
+        total <- total + 16;
+        k <- k + 1;
+    }
+    total <- total + be_slen(BS_CODE) + be_slen(BS_CONST) + be_slen(BS_FUNCS) + be_slen(BS_REF) + be_slen(BS_LINES) + be_slen(BS_OSR);
+    total <- total + be_slen(BS_STR) + be_slen(BS_DBG) + be_slen(BS_DATA) + be_slen(BS_GLOB) + be_slen(BS_META);
+    out <- be_map(total);
+    size <- aw_build(out, total);
+    $if (size < 0) {
+        dg_fail(TAG_CAPACITY, "bytecode image does not fit", 0);
+    }
+    store_i64(bc_res, out);
+    store_i64(bc_res + 8, size);
+    $ret size;
+}
+
+# bc_compile(path, eol, debug) -> the size of the image. Diagnostics end the process like the primitive compiler's (exit status 1).
+$fn:"bc_compile"(ptr path, int64 eol, int64 debug) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 kind <- 0;
+    st_init(0, 0);
+    $if (eol != 0) {
+        st_flag_set(FLAG_EOL_SEMI);
+    }
+    ar_init(48);
+    dg_set_source(path);
+    n <- dc_load(path);
+    be_init(debug);
+    tk_kw_init();
+    lx_unit(st_get(SL_DC_SRC), n, 0);
+    pd_init();
+    kind <- pd_next();
+    $while (kind != DK_EOF) {
+        $if (kind == DK_FN) {
+            tb_function(pd_function());
+        }
+        kind <- pd_next();
+    }
+    pd_finish();
+    $ret bc_finish();
+}

@@ -1,0 +1,36 @@
+# two_results.vasm : calls with six arguments (sum6(1,2,3,4,5,6) = 21) and with two results (divmod(17,5) = 3 remainder 2).
+.module "two_results" isa 1 profile P0
+.fn 0 "main" nregs 16 argc 0 nret 1
+        LOAD_IMM v8, 1
+        LOAD_IMM v9, 2
+        LOAD_IMM v10, 3
+        LOAD_IMM v11, 4
+        LOAD_IMM v12, 5
+        LOAD_IMM v13, 6
+        CALL_DIRECT sum6, window 8, nret 1
+        MOVE v14, v8
+        CALL_DIRECT print_dec, window 14, nret 0
+        LOAD_IMM v8, 17
+        LOAD_IMM v9, 5
+        CALL_DIRECT divmod, window 8, nret 2
+        MOVE v14, v8
+        CALL_DIRECT print_dec, window 14, nret 0
+        MOVE v14, v9
+        CALL_DIRECT print_dec, window 14, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.fn auto "sum6" nregs 8 argc 6 nret 1
+        ADD_I64 v6, v0, v1
+        ADD_I64 v6, v6, v2
+        ADD_I64 v6, v6, v3
+        ADD_I64 v6, v6, v4
+        ADD_I64 v6, v6, v5
+        RET v6
+.end
+.fn auto "divmod" nregs 6 argc 2 nret 2
+        FLOORDIV_I64 v2, v0, v1
+        FLOORMOD_I64 v3, v0, v1
+        RET v2, v3
+.end
+.include "lib/print.vasm"

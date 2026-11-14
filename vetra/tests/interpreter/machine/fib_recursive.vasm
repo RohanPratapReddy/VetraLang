@@ -1,0 +1,22 @@
+# fib_recursive.vasm : naive recursion, fib(25) = 75025 (242785 calls); the call window protocol with one result.
+.module "fib" isa 1 profile P0
+.fn 0 "main" nregs 6 argc 0 nret 1
+        LOAD_IMM v0, 25
+        CALL_DIRECT fib, window 0, nret 1
+        CALL_DIRECT print_dec, window 0, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.fn 1 "fib" nregs 8 argc 1 nret 1
+        LOAD_IMM v1, 2
+        CMP_LT_I64_JMP v0, v1 -> Lbase
+        ADD_IMM_I64 v4, v0, -1
+        CALL_DIRECT fib, window 4, nret 1
+        MOVE v3, v4
+        ADD_IMM_I64 v4, v0, -2
+        CALL_DIRECT fib, window 4, nret 1
+        ADD_I64 v5, v3, v4
+        RET v5
+Lbase:  RET v0
+.end
+.include "lib/print.vasm"

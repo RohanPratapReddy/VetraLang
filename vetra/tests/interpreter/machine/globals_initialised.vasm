@@ -1,0 +1,25 @@
+# globals_initialised.vasm : an initialised global (three little-endian 64-bit values 11, 22, 33) is read with LOAD_MEM and element index C: sum 66; the
+# same data read as bytes gives the first byte 11; a zero-initialised global reads 0.
+.module "globals" isa 1 profile P0
+.global tbl data "\x0b\0\0\0\0\0\0\0\x16\0\0\0\0\0\0\0\x21\0\0\0\0\0\0\0"
+.global zeros bytes 16
+.fn 0 "main" nregs 16 argc 0 nret 1
+        LOAD_GLOBAL v0, tbl
+        LOAD_MEM v1, v0, 0
+        LOAD_MEM v2, v0, 1
+        LOAD_MEM v3, v0, 2
+        ADD_I64 v4, v1, v2
+        ADD_I64 v4, v4, v3
+        LOAD_X v5, v0, u8, 0
+        LOAD_GLOBAL v6, zeros
+        LOAD_MEM v7, v6, 1
+        MOVE v10, v4
+        CALL_DIRECT print_dec, window 10, nret 0
+        MOVE v10, v5
+        CALL_DIRECT print_dec, window 10, nret 0
+        MOVE v10, v7
+        CALL_DIRECT print_dec, window 10, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"

@@ -1,0 +1,47 @@
+# args_echo.vasm : main(argc, argv): prints argc minus one, then each argument after the program name on its own line (the empty argument gives an empty line).
+.module "args_echo" isa 1 profile P0
+.fn 0 "main" nregs 24 argc 2 nret 1
+        ADD_IMM_I64 v16, v0, -1
+        MOVE v20, v16
+        CALL_DIRECT print_dec, window 20, nret 0
+        LOAD_IMM v2, 1
+Lh:     OSR_ENTRY loop 0
+        CMP_LE_I64_JMP v0, v2 -> Ld
+        LOAD_IMM v3, 8
+        MUL_I64 v3, v3, v2
+        ADD_I64 v3, v1, v3
+        LOAD_MEM v4, v3, 0
+        MOVE v20, v4
+        CALL_DIRECT puts_nl, window 20, nret 0
+        ADD_IMM_I64 v2, v2, 1
+        JMP Lh
+Ld:     LOAD_IMM v0, 0
+        RET v0
+.end
+# puts_nl(v0 = guest address of a NUL-terminated string): writes it and a line feed
+.fn auto "puts_nl" nregs 12 argc 1 nret 0
+        LOAD_IMM v1, 0
+Lc:     OSR_ENTRY loop 0
+        ADD_I64 v2, v0, v1
+        LOAD_X v3, v2, u8, 0
+        JMP_NCOND v3 -> Le
+        ADD_IMM_I64 v1, v1, 1
+        JMP Lc
+Le:     MOVE v6, v0
+        MOVE v7, v1
+        LOAD_IMM v5, 1
+        MOVE v4, v5
+        MOVE v5, v6
+        MOVE v6, v7
+        CALL_NATIVE write, window 4, nret 1
+        LOAD_GLOBAL v4, nl
+        LOAD_IMM v5, 10
+        STORE_X v4, v5, u8, 0
+        LOAD_IMM v8, 1
+        MOVE v9, v4
+        LOAD_IMM v10, 1
+        CALL_NATIVE write, window 8, nret 1
+        RET
+.end
+.global nl bytes 8
+.include "lib/print.vasm"

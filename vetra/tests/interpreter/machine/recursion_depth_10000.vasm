@@ -1,0 +1,18 @@
+# recursion_depth_10000.vasm : recursive sum 1..10000 = 50005000; the call depth of 10000 frames needs no host stack.
+.module "deep" isa 1 profile P0
+.fn 0 "main" nregs 12 argc 0 nret 1
+        LOAD_IMM v8, 10000
+        CALL_DIRECT sum, window 8, nret 1
+        CALL_DIRECT print_dec, window 8, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.fn auto "sum" nregs 6 argc 1 nret 1
+        JMP_COND v0 -> Lmore
+        RET v0
+Lmore:  ADD_IMM_I64 v3, v0, -1
+        CALL_DIRECT sum, window 3, nret 1
+        ADD_I64 v4, v0, v3
+        RET v4
+.end
+.include "lib/print.vasm"

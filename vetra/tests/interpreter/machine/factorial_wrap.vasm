@@ -1,0 +1,19 @@
+# factorial_wrap.vasm : 20! = 2432902008176640000 fits; 21! wraps modulo 2^64 to -4249290049419214848 (multiplication wraps, no trap).
+.module "factorial" isa 1 profile P0
+.fn 0 "main" nregs 8 argc 0 nret 1
+        LOAD_IMM v0, 1
+        LOAD_IMM v1, 1
+        LOAD_IMM v2, 20
+Lh1:    OSR_ENTRY loop 0
+        MUL_I64 v0, v0, v1
+        ADD_IMM_I64 v1, v1, 1
+        CMP_LE_I64_JMP v1, v2 -> Lh1
+        MUL_I64 v2, v0, v1
+        MOVE v3, v0
+        CALL_DIRECT print_dec, window 3, nret 0
+        MOVE v3, v2
+        CALL_DIRECT print_dec, window 3, nret 0
+        LOAD_IMM v3, 0
+        RET v3
+.end
+.include "lib/print.vasm"

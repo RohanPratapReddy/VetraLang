@@ -1,0 +1,53 @@
+# PART verify_driver
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES verify_header,verify_flow,verify_dataflow
+# PROVIDES vc_*
+# verify_driver.vtra : runs the thirteen checks in order and stops at the first failure. The failure (check, function, pc, detail) is in the
+# verifier context (vf_ctx) and is printed by vf_report. A container that passes may be loaded and run; nothing else may.
+
+# vc_verify(base, len, caps) -> 0 when the container at base (len bytes, with at least 64 bytes of readable slack after it) is accepted, 1 when
+# it is rejected. caps is the bit mask of capability classes the session grants to native calls.
+$fn:"vc_verify"(ptr base, int64 len, int64 caps) -> int64 {
+    $var: Vf_ctx vf <- vf_ctx();
+    $if (vc_check_header(vf, base, len, caps) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_profile(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_opcode(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_regbounds(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_branch(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_consts(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_typestate(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_refmap(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_ownmove(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_stack(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_exc(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_native(vf) != 0) {
+        $ret 1;
+    }
+    $if (vc_check_osr(vf) != 0) {
+        $ret 1;
+    }
+    $ret 0;
+}

@@ -1,0 +1,16 @@
+# sum_loop.vasm : 1 + 2 + ... + 100 = 5050 with a counting loop closed by a fused compare-and-branch.
+.module "sum_loop" isa 1 profile P0
+.fn 0 "main" nregs 6 argc 0 nret 1
+        LOAD_IMM v0, 1
+        LOAD_IMM v1, 0
+        LOAD_IMM v2, 100
+Lh:     OSR_ENTRY loop 0
+        ADD_I64 v1, v1, v0
+        ADD_IMM_I64 v0, v0, 1
+        CMP_LE_I64_JMP v0, v2 -> Lh
+        MOVE v3, v1
+        CALL_DIRECT print_dec, window 3, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"

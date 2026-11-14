@@ -1,0 +1,310 @@
+# PART machine_flow
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES machine_state,machine_data
+# PROVIDES vh_*,vm_*
+# machine_flow.vtra : handlers of control flow (block 2), calls and returns (block 3), the native boundary, safepoint and marker opcodes, and
+# the trap opcodes. Branch offsets count words from the word after the whole instruction (the pc is already there when a handler runs).
+
+# vm_branch(cpu, off) -> 0; moves the pc by off words.
+$fn:"vm_branch"(Vm_cpu cpu, int64 off) -> int64 {
+    $if (off < 0) {
+        store_i64(cpu.cnt + cpu.fn * 16 + 8, load_i64(cpu.cnt + cpu.fn * 16 + 8) + 1);
+    }
+    cpu.pc <- cpu.pc + off * 4;
+    $ret 0;
+}
+
+# vm_poll(cpu) -> 0 or RS_PAUSED; the safepoint hook, run by SAFEPOINT and OSR_ENTRY (every function entry and every loop head): counts the poll and
+# stops the run loop when a pause was requested (cpu.pending, set by a monitor). The machine stays resumable: the status is not changed.
+$fn:"vm_poll"(Vm_cpu cpu) -> int64 {
+    cpu.polls <- cpu.polls + 1;
+    $if (cpu.pending != 0) {
+        cpu.pending <- 0;
+        $ret RS_PAUSED;
+    }
+    $ret 0;
+}
+
+$fn:"vh_jmp_cond"(Vm_cpu cpu) -> int64 {
+    $if (vm_reg(cpu, cpu.a) != 0) {
+        vm_branch(cpu, vm_sext(cpu.b, 16));
+    }
+    $ret 0;
+}
+
+$fn:"vh_jmp_ncond"(Vm_cpu cpu) -> int64 {
+    $if (vm_reg(cpu, cpu.a) == 0) {
+        vm_branch(cpu, vm_sext(cpu.b, 16));
+    }
+    $ret 0;
+}
+
+$fn:"vh_jmp"(Vm_cpu cpu) -> int64 {
+    vm_branch(cpu, vm_sext(cpu.b, 24));
+    $ret 0;
+}
+
+$fn:"vh_cmp_lt_i64_jmp"(Vm_cpu cpu) -> int64 {
+    $var: int64 x <- vm_reg(cpu, cpu.a);
+    $var: int64 y <- vm_reg(cpu, cpu.b);
+    $if (x < y) {
+        vm_branch(cpu, vm_sext(cpu.x1, 32));
+    }
+    $ret 0;
+}
+
+$fn:"vh_cmp_le_i64_jmp"(Vm_cpu cpu) -> int64 {
+    $var: int64 x <- vm_reg(cpu, cpu.a);
+    $var: int64 y <- vm_reg(cpu, cpu.b);
+    $if (x <= y) {
+        vm_branch(cpu, vm_sext(cpu.x1, 32));
+    }
+    $ret 0;
+}
+
+$fn:"vh_cmp_eq_i64_jmp"(Vm_cpu cpu) -> int64 {
+    $if (vm_reg(cpu, cpu.a) == vm_reg(cpu, cpu.b)) {
+        vm_branch(cpu, vm_sext(cpu.x1, 32));
+    }
+    $ret 0;
+}
+
+$fn:"vh_cmp_ne_i64_jmp"(Vm_cpu cpu) -> int64 {
+    $if (vm_reg(cpu, cpu.a) != vm_reg(cpu, cpu.b)) {
+        vm_branch(cpu, vm_sext(cpu.x1, 32));
+    }
+    $ret 0;
+}
+
+$fn:"vh_cmp_ult_i64_jmp"(Vm_cpu cpu) -> int64 {
+    $var: uint64 x <- vm_reg(cpu, cpu.a);
+    $var: uint64 y <- vm_reg(cpu, cpu.b);
+    $if (x < y) {
+        vm_branch(cpu, vm_sext(cpu.x1, 32));
+    }
+    $ret 0;
+}
+
+$fn:"vh_trap"(Vm_cpu cpu) -> int64 {
+    $ret vm_trap(cpu, cpu.b);
+}
+
+$fn:"vh_deopt"(Vm_cpu cpu) -> int64 {
+    $ret vm_trap(cpu, TC_UNREACHABLE);
+}
+
+$fn:"vh_illegal"(Vm_cpu cpu) -> int64 {
+    $ret vm_trap(cpu, TC_ILLEGAL);
+}
+
+$fn:"vh_unknown"(Vm_cpu cpu) -> int64 {
+    $ret vm_trap(cpu, TC_ILLEGAL);
+}
+
+$fn:"vh_safepoint"(Vm_cpu cpu) -> int64 {
+    $ret vm_poll(cpu);
+}
+
+$fn:"vh_osr_entry"(Vm_cpu cpu) -> int64 {
+    $ret vm_poll(cpu);
+}
+
+# vh_call_direct(cpu): the callee frame starts at the caller's window (callee v0 is the caller's register W), so the arguments are not copied.
+$fn:"vh_call_direct"(Vm_cpu cpu) -> int64 {
+    $var: int64 callee <- cpu.b;
+    $var: ptr fe <- cpu.ftab + callee * FN_ENT;
+    $var: ptr nb <- cpu.rb + (cpu.x2 >&s 16) * 8;
+    $if (cpu.csp >= cpu.cmax) {
+        $ret vm_trap(cpu, TC_STACK_DEPTH);
+    }
+    $if (nb + by_u16(fe + FN_O_NREGS) * 8 > cpu.rhi) {
+        $ret vm_trap(cpu, TC_STACK_DEPTH);
+    }
+    vm_push_frame(cpu, cpu.pc, fe, cpu.rb - cpu.ab);
+    cpu.rb <- nb;
+    vm_enter(cpu, callee);
+    store_i64(cpu.cnt + callee * 16, load_i64(cpu.cnt + callee * 16) + 1);
+    cpu.pc <- cpu.fnbase;
+    $ret 0;
+}
+
+# vh_ret(cpu): moves the result registers to the callee's v0 and v1 (the caller's window), pops the frame and resumes after the call; the
+# return of the entry frame halts the machine with the low eight bits of the result as the exit status.
+$fn:"vh_ret"(Vm_cpu cpu) -> int64 {
+    $var: ptr top <- 0;
+    $var: int64 va <- 0;
+    $var: int64 vb <- 0;
+    $var: ptr back <- 0;
+    $if (cpu.csp <= 0) {
+        $ret vm_trap(cpu, TC_STACK_CORRUPT);
+    }
+    $if (cpu.a != cpu.noreg) {
+        va <- vm_reg(cpu, cpu.a);
+    }
+    $if (cpu.b != cpu.noreg) {
+        vb <- vm_reg(cpu, cpu.b);
+    }
+    $if (cpu.a != cpu.noreg) {
+        vm_setreg(cpu, 0, va);
+    }
+    $if (cpu.b != cpu.noreg) {
+        vm_setreg(cpu, 1, vb);
+    }
+    cpu.csp <- cpu.csp - 1;
+    top <- cpu.cstack + cpu.csp * FRAME_BYTES;
+    back <- load_i64(top);
+    $if (back == 0) {
+        cpu.status <- RS_HALTED;
+        cpu.exitcode <- va & 255;
+        $ret RS_HALTED;
+    }
+    cpu.rb <- cpu.ab + load_i64(top + 16);
+    cpu.pc <- back;
+    vm_enter(cpu, by_u32(cpu.cstack + (cpu.csp - 1) * FRAME_BYTES + 40));
+    $ret 0;
+}
+
+# vm_native(cpu, id, a0, a1, a2) -> the result of host native id; arguments are guest values. A bad pointer or range is a native trap, the exit
+# native halts the machine. Ids: 0 open, 1 read, 2 write, 3 close, 4 mmap (bump allocation in the guest arena), 5 exit.
+$fn:"vm_native_live"(Vm_cpu cpu, int64 id, int64 a0, int64 a1, int64 a2) -> int64 {
+    $var: ptr h <- 0;
+    $var: int64 n <- 0;
+    $var: int64 at <- 0;
+    $if (id == 0) {
+        h <- vm_cstr(cpu, a0);
+        $if (h == 0) {
+            $ret vm_trap(cpu, TC_NATIVE);
+        }
+        $ret $sys_open(h, a1, a2);
+    }
+    $if ((id == 1) || (id == 2)) {
+        h <- vm_check(cpu, a1, a2, id == 1);
+        $if ((h == 0) && (a2 != 0)) {
+            vm_trap(cpu, TC_NATIVE);
+            $ret 0;
+        }
+        $if (id == 1) {
+            $ret $sys_read(vm_fd(cpu, a0), h, a2);
+        }
+        $ret $sys_write(a0, h, a2);
+    }
+    $if (id == 3) {
+        $ret $sys_close(a0);
+    }
+    $if (id == 4) {
+        $if (a0 <= 0) {
+            $ret 0 - 22;
+        }
+        n <- vm_align(a0, 4096);
+        at <- vm_align(cpu.heap, 4096);
+        $if ((a0 > cpu.alen) || (at + n > cpu.heapend)) {
+            $ret 0 - 12;
+        }
+        cpu.heap <- at + n;
+        $ret at + GUEST_BIAS;
+    }
+    cpu.status <- RS_HALTED;
+    cpu.exitcode <- a0 & 255;
+    $ret 0;
+}
+
+# vm_fd(cpu, fd) -> the host descriptor a guest read of fd uses: descriptor 0 can be redirected (cpu.infd, 0 = no redirection).
+$fn:"vm_fd"(Vm_cpu cpu, int64 fd) -> int64 {
+    $if (fd == 0) {
+        $ret cpu.infd;
+    }
+    $ret fd;
+}
+
+# vm_log_add(cpu, id, res, a1, a2) -> 0; appends the result of a live native (open, read, write, close) to the replay log: id, result, byte count and
+# the bytes a read delivered. A full log stops the recording and sets bit 4 of cpu.rec (the run can no longer be replayed from the log).
+$fn:"vm_log_add"(Vm_cpu cpu, int64 id, int64 res, int64 a1, int64 a2) -> int64 {
+    $var: int64 len <- 0;
+    $var: int64 pad <- 0;
+    $var: ptr h <- 0;
+    $var: ptr at <- 0;
+    $if ((id == 1) && (res > 0)) {
+        len <- res;
+    }
+    pad <- (len + 7) & (0 - 8);
+    $if (cpu.loglen + 24 + pad > cpu.logcap) {
+        cpu.rec <- (cpu.rec & (0 - 2)) | 4;
+        $ret 0;
+    }
+    at <- cpu.logbase + cpu.loglen;
+    store_i64(at, id);
+    store_i64(at + 8, res);
+    store_i64(at + 16, len);
+    $if (len > 0) {
+        h <- vm_check(cpu, a1, len, 0);
+        $if (h != 0) {
+            by_copy(at + 24, h, len);
+        }
+    }
+    cpu.loglen <- cpu.loglen + 24 + pad;
+    cpu.logpos <- cpu.loglen;
+    $ret 0;
+}
+
+# vm_native_replay(cpu, id, a1) -> the logged result of the next native; the host is not touched (a write is not repeated, a read delivers the logged
+# bytes). A log entry for another native is a divergence of the replay: the run traps.
+$fn:"vm_native_replay"(Vm_cpu cpu, int64 id, int64 a1) -> int64 {
+    $var: ptr at <- cpu.logbase + cpu.logpos;
+    $var: int64 len <- load_i64(at + 16);
+    $var: ptr h <- 0;
+    $if (load_i64(at) != id) {
+        $ret vm_trap(cpu, TC_NATIVE);
+    }
+    $if (len > 0) {
+        h <- vm_check(cpu, a1, len, 1);
+        $if (h == 0) {
+            $ret vm_trap(cpu, TC_NATIVE);
+        }
+        by_copy(h, at + 24, len);
+    }
+    cpu.logpos <- cpu.logpos + 24 + ((len + 7) & (0 - 8));
+    $ret load_i64(at + 8);
+}
+
+# vm_native(cpu, id, a0, a1, a2) -> the result of host native id, or, while a recorded run is replayed, the logged result without touching the host.
+$fn:"vm_native"(Vm_cpu cpu, int64 id, int64 a0, int64 a1, int64 a2) -> int64 {
+    $var: int64 res <- 0;
+    $if ((id > 3) || (cpu.rec == 0)) {
+        $ret vm_native_live(cpu, id, a0, a1, a2);
+    }
+    $if (((cpu.rec & 2) != 0) && (cpu.logpos < cpu.loglen)) {
+        $ret vm_native_replay(cpu, id, a1);
+    }
+    res <- vm_native_live(cpu, id, a0, a1, a2);
+    $if (((cpu.rec & 1) != 0) && (cpu.status == RS_RUNNING)) {
+        vm_log_add(cpu, id, res, a1, a2);
+    }
+    $ret res;
+}
+
+# vm_arg(cpu, w, i) -> the i-th argument slot of a native call window at w, or 0 when it lies beyond the register stack.
+$fn:"vm_arg"(Vm_cpu cpu, ptr w, int64 i) -> int64 {
+    $if (w + i * 8 + 8 > cpu.rhi) {
+        $ret 0;
+    }
+    $ret load_i64(w + i * 8);
+}
+
+$fn:"vh_call_native"(Vm_cpu cpu) -> int64 {
+    $var: ptr e <- cpu.cpool + cpu.b * CP_ENT;
+    $var: int64 win <- cpu.x2 >&s 16;
+    $var: ptr w <- cpu.rb + win * 8;
+    $var: int64 res <- 0;
+    $if ((cpu.caps & (1 <&s load_u8(e + 1))) == 0) {
+        $ret vm_trap(cpu, TC_NATIVE);
+    }
+    res <- vm_native(cpu, by_u32(e + 4), vm_arg(cpu, w, 0), vm_arg(cpu, w, 1), vm_arg(cpu, w, 2));
+    $if (cpu.status != RS_RUNNING) {
+        $ret cpu.status;
+    }
+    $if (((cpu.x2 >&s 8) & 255) >= 1) {
+        store_i64(w, res);
+    }
+    $ret 0;
+}

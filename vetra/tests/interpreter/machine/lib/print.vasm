@@ -1,0 +1,33 @@
+# print.vasm : shared fragment, included at the end of a program. print_dec(v0 = value) writes the signed decimal value and a line feed
+# to descriptor 1. Uses the global numbuf. Function id is assigned by position (.fn auto).
+.global numbuf bytes 48
+.fn auto "print_dec" nregs 14 argc 1 nret 0
+        LOAD_GLOBAL v1, numbuf
+        LOAD_IMM v2, 40
+        LOAD_IMM v3, 10
+        STORE_X v1, v3, u8, 40
+        LOAD_IMM v4, 0
+        CMP_LT_I64 v5, v0, v4
+        JMP_NCOND v5 -> Lpos
+        NEG_I64 v0, v0
+Lpos:   LOAD_IMM v6, 10
+Lloop:  OSR_ENTRY loop 0
+        UREM_I64 v7, v0, v6
+        ADD_IMM_I64 v7, v7, 48
+        ADD_IMM_I64 v2, v2, -1
+        ADD_I64 v8, v1, v2
+        STORE_X v8, v7, u8, 0
+        UDIV_I64 v0, v0, v6
+        JMP_COND v0 -> Lloop
+        JMP_NCOND v5 -> Lwrite
+        ADD_IMM_I64 v2, v2, -1
+        ADD_I64 v8, v1, v2
+        LOAD_IMM v7, 45
+        STORE_X v8, v7, u8, 0
+Lwrite: LOAD_IMM v9, 1
+        ADD_I64 v10, v1, v2
+        LOAD_IMM v11, 41
+        SUB_I64 v11, v11, v2
+        CALL_NATIVE write, window 9, nret 1
+        RET
+.end

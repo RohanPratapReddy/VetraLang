@@ -1,0 +1,294 @@
+# PART verify_header
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES verify_core
+# PROVIDES vc_*
+# verify_header.vtra : the first three checks. header = file structure, integrity fields and the function table; profile = profile mask
+# against the opcodes used; opcode = decoding, operand shape and the padding between functions. Each returns 0 or 1 (failure recorded).
+
+# vc_check_header(vf, base, len, caps) -> 0 or 1.
+$fn:"vc_check_header"(Vf_ctx vf, ptr base, int64 len, int64 caps) -> int64 {
+    $var: int64 rc <- vr_parse(base, len);
+    $var: int64 isa <- 0;
+    $var: int64 f <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 off <- 0;
+    $var: int64 nlen <- 0;
+    $var: int64 cof <- 0;
+    $var: int64 cln <- 0;
+    vf.f <- 0 - 1;
+    vf.ndone <- 0;
+    $if (rc != 0) {
+        $if (rc == AR_E_SHORT) {
+            $ret vf_fail(vf, VD_H_SHORT, 0, 0);
+        }
+        $if (rc == AR_E_MAGIC) {
+            $ret vf_fail(vf, VD_H_MAGIC, 0, 0);
+        }
+        $if (rc == AR_E_HDRSIZE) {
+            $ret vf_fail(vf, VD_H_HDRSIZE, 0, 0);
+        }
+        $if (rc == AR_E_NSEC) {
+            $ret vf_fail(vf, VD_H_NSEC, 0, 0);
+        }
+        $if (rc == AR_E_TABLE) {
+            $ret vf_fail(vf, VD_H_TABLE, 0, 0);
+        }
+        $if (rc == AR_E_FSIZE) {
+            $ret vf_fail(vf, VD_H_FSIZE, 0, 0);
+        }
+        $if (rc == AR_E_KIND) {
+            $ret vf_fail(vf, VD_H_KIND, 0, vr_error_kind());
+        }
+        $if (rc == AR_E_ORDER) {
+            $ret vf_fail(vf, VD_H_ORDER, 0, vr_error_kind());
+        }
+        $if (rc == AR_E_ALIGN) {
+            $ret vf_fail(vf, VD_H_ALIGN, 0, vr_error_kind());
+        }
+        $ret vf_fail(vf, VD_H_BOUNDS, 0, vr_error_kind());
+    }
+    isa <- vr_hdr16(AR_O_ISA);
+    $if (isa == 0) {
+        $ret vf_fail(vf, VD_H_ISAZERO, 0, 0);
+    }
+    $if (isa > ISA_REVISION) {
+        $ret vf_fail(vf, VD_H_ISAREV, 0, isa);
+    }
+    $if ((vr_hdr32(AR_O_FLAGS) >&s 5) != 0) {
+        $ret vf_fail(vf, VD_H_FLAGS, 0, 0);
+    }
+    $if ((vr_hdr32(AR_O_ENTRY + 4) != 0) || (vr_hdr64(AR_O_ENTRY + 16) != 0) || (vr_hdr64(AR_O_ENTRY + 24) != 0)) {
+        $ret vf_fail(vf, VD_H_RESERVED, 0, 0);
+    }
+    $if (vr_present(AR_SEC_CODE) == 0) {
+        $ret vf_fail(vf, VD_H_NOCODE, 0, 0);
+    }
+    $if (vr_present(AR_SEC_FUNCS) == 0) {
+        $ret vf_fail(vf, VD_H_NOFUNCS, 0, 0);
+    }
+    rc <- vr_integrity();
+    $if (rc == AR_E_CRC) {
+        $ret vf_fail(vf, VD_H_CRC, 0, vr_error_kind());
+    }
+    $if (rc == AR_E_CODEHASH) {
+        $ret vf_fail(vf, VD_H_CODEHASH, 0, 0);
+    }
+    $if (rc == AR_E_CONTENTHASH) {
+        $ret vf_fail(vf, VD_H_CONTENTHASH, 0, 0);
+    }
+    $if ((vr_hdr32(AR_O_FLAGS) & HF_SIGNED) != 0) {
+        $ret vf_fail(vf, VD_H_SIGNED, 0, 0);
+    }
+    $if ((vr_size(AR_SEC_CODE) & 3) != 0) {
+        $ret vf_fail(vf, VD_H_CODESIZE, 0, 0);
+    }
+    $if ((vr_size(AR_SEC_FUNCS) % FN_ENT) != 0) {
+        $ret vf_fail(vf, VD_H_FUNCSIZE, 0, 0);
+    }
+    vf_open(vf, caps);
+    $if (vf.nfuncs == 0) {
+        $ret vf_fail(vf, VD_H_NOFN, 0, 0);
+    }
+    $if (vr_hdr32(AR_O_ENTRY) >= vf.nfuncs) {
+        $ret vf_fail(vf, VD_H_ENTRY, 0, vr_hdr32(AR_O_ENTRY));
+    }
+    f <- 0;
+    $while (f < vf.nfuncs) {
+        vf.f <- f;
+        $if (vf_fe(vf, f, FN_O_ID) != f) {
+            $ret vf_fail(vf, VD_H_FNID, 0, vf_fe(vf, f, FN_O_ID));
+        }
+        off <- vf_fe(vf, f, FN_O_NAME);
+        $if (off != 0xFFFFFFFF) {
+            $if (off + 4 > vf.strsize) {
+                $ret vf_fail(vf, VD_H_FNNAME, 0, off);
+            }
+            nlen <- by_u32(vf.strtab + off);
+            $if (off + 4 + nlen > vf.strsize) {
+                $ret vf_fail(vf, VD_H_FNNAME, 0, off);
+            }
+        }
+        $if ((vf_fe(vf, f, FN_O_FLAGS) >&s 6) != 0) {
+            $ret vf_fail(vf, VD_H_FNFLAGS, 0, 0);
+        }
+        $if (load_u8(vf.funcs + f * FN_ENT + FN_O_NRET) > 2) {
+            $ret vf_fail(vf, VD_H_FNNRET, 0, load_u8(vf.funcs + f * FN_ENT + FN_O_NRET));
+        }
+        cof <- vf_fe(vf, f, FN_O_CODEOFF);
+        cln <- vf_fe(vf, f, FN_O_CODELEN);
+        $if (cln == 0) {
+            $ret vf_fail(vf, VD_H_FNEMPTY, 0, 0);
+        }
+        $if (cln > VF_MAX_WORDS) {
+            $ret vf_fail(vf, VD_H_FNLIMIT, 0, 0);
+        }
+        $if (cof + cln > vf.ncode) {
+            $ret vf_fail(vf, VD_H_FNCODE, 0, 0);
+        }
+        $if ((cof & 3) != 0) {
+            $ret vf_fail(vf, VD_H_FNALIGN, 0, 0);
+        }
+        $if (cof < prev) {
+            $ret vf_fail(vf, VD_H_FNORDER, 0, 0);
+        }
+        prev <- cof + cln;
+        f <- f + 1;
+    }
+    vf.f <- 0 - 1;
+    $ret 0;
+}
+
+# vc_check_profile(vf) -> 0 or 1.
+$fn:"vc_check_profile"(Vf_ctx vf) -> int64 {
+    $var: int64 f <- 0;
+    $var: int64 pc <- 0;
+    $var: int64 bit <- 0;
+    $var: int64 prof <- 0;
+    vf.f <- 0 - 1;
+    $if (vf.hprof == 0) {
+        $ret vf_fail(vf, VD_P_EMPTY, 0, 0);
+    }
+    $if ((vf.hprof & (0 - 1 - BUILT_PROFILES)) != 0) {
+        $ret vf_fail(vf, VD_P_UNBUILT, 0, vf.hprof);
+    }
+    $while (f < vf.nfuncs) {
+        vf_enter(vf, f);
+        pc <- 0;
+        $while (pc < vf.flen) {
+            $if (vf_decode(vf, pc) != 0) {
+                $break;
+            }
+            prof <- vf_prof(vf.info);
+            $if (prof != PR_INT) {
+                bit <- 1 <&s prof;
+                $if ((vf.hprof & bit) == 0) {
+                    $ret vf_fail(vf, VD_P_OPCODE, pc, vf.op);
+                }
+            }
+            pc <- pc + vf.len;
+        }
+        f <- f + 1;
+    }
+    vf.f <- 0 - 1;
+    $ret 0;
+}
+
+# vc_operands(vf) -> 0 or a VD_* code; checks the shape of the operands of the decoded instruction (zero unused fields, WIDE high
+# bytes, selectors in range, XCALL fields). Sets vf.arg for the messages that print a value.
+$fn:"vc_operands"(Vf_ctx vf) -> int64 {
+    $var: int64 info <- vf.info;
+    $var: int64 fmt <- vf_fmt(info);
+    $var: int64 ra <- vf_role(info, 0);
+    $var: int64 rb <- vf_role(info, 1);
+    $var: int64 rc <- vf_role(info, 2);
+    $var: int64 op <- vf.op;
+    $var: int64 hia <- vf.hi & 255;
+    $var: int64 hib <- (vf.hi >&s 8) & 255;
+    $var: int64 hic <- (vf.hi >&s 16) & 255;
+    $if (op == OP_ILLEGAL) {
+        $ret VD_O_ILLEGAL;
+    }
+    $if ((vf.iw != 0) && (vf.wide == 0)) {
+        $ret VD_O_WIDEFLAG;
+    }
+    $if (fmt != FM_AX) {
+        $if (((ra == RL_NONE) || (ra == RL_X)) && (vf.a != 0)) {
+            $ret VD_O_UNUSED;
+        }
+        $if ((fmt != FM_ABX) && ((rb == RL_NONE) || (rb == RL_X)) && (vf.b != 0)) {
+            $ret VD_O_UNUSED;
+        }
+        $if ((fmt == FM_ABX) && (rb == RL_NONE) && (vf.b != 0)) {
+            $ret VD_O_UNUSED;
+        }
+        $if ((fmt != FM_ABX) && ((rc == RL_NONE) || (rc == RL_X)) && (vf.c != 0)) {
+            $ret VD_O_UNUSED;
+        }
+    }
+    $if (vf.iw != 0) {
+        $if ((hia != 0) && (vf_regrole(ra) == 0)) {
+            $ret VD_O_HIBYTE;
+        }
+        $if ((hib != 0) && ((fmt == FM_ABX) || (vf_regrole(rb) == 0))) {
+            $ret VD_O_HIBYTE;
+        }
+        $if ((hic != 0) && ((fmt == FM_ABX) || (vf_regrole(rc) == 0))) {
+            $ret VD_O_HIBYTE;
+        }
+    }
+    vf.arg <- 0;
+    $if ((rb == RL_TRAP) && ((vf.b < 1) || (vf.b > TRAP_MAX))) {
+        vf.arg <- vf.b;
+        $ret VD_O_TRAPREASON;
+    }
+    $if (((op == OP_LOAD_X) || (op == OP_STORE_X)) && (vf.c > 8)) {
+        vf.arg <- vf.c;
+        $ret VD_O_KIND;
+    }
+    $if ((op == OP_EXT_I64) && (vf.c > 5)) {
+        vf.arg <- vf.c;
+        $ret VD_O_EXTKIND;
+    }
+    $if ((op == OP_MOVE) && (vf.c > 1)) {
+        vf.arg <- vf.c;
+        $ret VD_O_MOVEFLAG;
+    }
+    $if ((info & INF_XCALL) != 0) {
+        $if ((vf.x2 & 255) != 0) {
+            $ret VD_O_XCALLFLAGS;
+        }
+        $if (((vf.x2 >&s 8) & 255) > 2) {
+            vf.arg <- (vf.x2 >&s 8) & 255;
+            $ret VD_O_XCALLNRET;
+        }
+    }
+    $ret 0;
+}
+
+# vc_check_opcode(vf) -> 0 or 1.
+$fn:"vc_check_opcode"(Vf_ctx vf) -> int64 {
+    $var: int64 f <- 0;
+    $var: int64 pc <- 0;
+    $var: int64 rc <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 w <- 0;
+    vf.f <- 0 - 1;
+    $while (f < vf.nfuncs) {
+        vf_enter(vf, f);
+        pc <- 0;
+        $while (pc < vf.flen) {
+            rc <- vf_decode(vf, pc);
+            $if (rc == 0) {
+                rc <- vc_operands(vf);
+            }
+            $if (rc != 0) {
+                $ret vf_fail(vf, rc, pc, vf.arg);
+            }
+            pc <- pc + vf.len;
+        }
+        f <- f + 1;
+    }
+    f <- 0;
+    $while (f <= vf.nfuncs) {
+        vf.f <- 0 - 1;
+        pc <- prev;
+        $if (f < vf.nfuncs) {
+            rc <- vf_fe(vf, f, FN_O_CODEOFF);
+        } $else {
+            rc <- vf.ncode;
+        }
+        $while (pc < rc) {
+            w <- by_word(vf.code + pc * 4);
+            $if ((w != 0) && (w != 0xFE000000)) {
+                $ret vf_fail(vf, VD_O_PADDING, pc, 0);
+            }
+            pc <- pc + 1;
+        }
+        $if (f < vf.nfuncs) {
+            prev <- rc + vf_fe(vf, f, FN_O_CODELEN);
+        }
+        f <- f + 1;
+    }
+    $ret 0;
+}

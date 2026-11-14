@@ -1,0 +1,13 @@
+# stack_depth_registers.vasm : the register stack is bounded too: recursion with 200-register frames (each call window advances one register) exhausts a
+# 1 MiB register stack (131072 slots) before the frame limit does: the call that would create frame k fails once (k - 1) + 200 > 131072, k = 130874.
+.module "big_frames" isa 1 profile P0
+.fn 0 "main" nregs 4 argc 0 nret 1
+        LOAD_IMM v0, 1
+        CALL_DIRECT down, window 0, nret 1
+        RET v0
+.end
+.fn 1 "down" nregs 200 argc 1 nret 1
+        LOAD_IMM v1, 0
+        CALL_DIRECT down, window 1, nret 1
+        RET v1
+.end

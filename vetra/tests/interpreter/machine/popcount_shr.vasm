@@ -1,0 +1,18 @@
+# popcount_shr.vasm : bit count of 0xF0F0F0F0F0F0F0F0 with a logical right shift loop (an arithmetic shift would never reach zero): 32.
+.module "popcount" isa 1 profile P0
+.const pat u64 0xF0F0F0F0F0F0F0F0
+.fn 0 "main" nregs 12 argc 0 nret 1
+        LOAD_CONST v0, =pat
+        LOAD_IMM v1, 0
+        LOAD_IMM v2, 1
+Lh:     OSR_ENTRY loop 0
+        AND_I64 v3, v0, v2
+        ADD_I64 v1, v1, v3
+        SHR v0, v0, v2
+        JMP_COND v0 -> Lh
+        MOVE v8, v1
+        CALL_DIRECT print_dec, window 8, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"

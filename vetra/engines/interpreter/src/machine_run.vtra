@@ -1,0 +1,238 @@
+# PART machine_run
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES machine_state,machine_data,dispatch_tree,verify_core
+# PROVIDES vm_*
+# machine_run.vtra : fetch and decode, the single-step and run loops, the trace hook, and the trap report. vm_step executes exactly one
+# instruction and is the step hook of a monitor; vm_run repeats it until the machine halts or traps. With cpu.trace set, vm_trace prints one
+# line per instruction to descriptor 2 before it executes.
+
+# vm_trace(cpu) -> 0; one line: trace step=<n> fn=<id> pc=<word> op=<MNEMONIC> a=<A> b=<B> c=<C> x1=<X1> x2=<X2>.
+$fn:"vm_trace"(Vm_cpu cpu) -> int64 {
+    io_puts(2, "trace step=");
+    io_put_dec(2, cpu.steps);
+    io_puts(2, " fn=");
+    io_put_dec(2, cpu.fn);
+    io_puts(2, " pc=");
+    io_put_dec(2, (cpu.ipc - cpu.fnbase) >&s 2);
+    io_puts(2, " op=");
+    io_puts(2, isa_name(cpu.op));
+    io_puts(2, " a=");
+    io_put_dec(2, cpu.a);
+    io_puts(2, " b=");
+    io_put_dec(2, cpu.b);
+    io_puts(2, " c=");
+    io_put_dec(2, cpu.c);
+    io_puts(2, " x1=");
+    io_put_dec(2, cpu.x1);
+    io_puts(2, " x2=");
+    io_put_dec(2, cpu.x2);
+    io_nl(2);
+    $ret 0;
+}
+
+# vm_step(cpu) -> RS_RUNNING (0), RS_HALTED (1) or RS_TRAPPED (2) after executing one instruction.
+$fn:"vm_step"(Vm_cpu cpu) -> int64 {
+    $var: int64 w <- 0;
+    $var: int64 op <- 0;
+    $var: int64 info <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 fmt <- 0;
+    $var: int64 st <- 0;
+    $if (cpu.status != RS_RUNNING) {
+        $ret cpu.status;
+    }
+    cpu.ipc <- cpu.pc;
+    $if ((cpu.maxsteps != 0) && (cpu.steps >= cpu.maxsteps)) {
+        cpu.op <- by_word(cpu.pc) >&s 24;
+        $ret vm_trap(cpu, TC_FUEL);
+    }
+    cpu.steps <- cpu.steps + 1;
+    w <- by_word(cpu.pc);
+    cpu.pc <- cpu.pc + 4;
+    op <- w >&s 24;
+    cpu.iw <- 0;
+    $if (op == 255) {
+        w <- by_word(cpu.pc);
+        hi <- by_word(cpu.pc + 4);
+        cpu.pc <- cpu.pc + 8;
+        op <- w >&s 24;
+        cpu.iw <- 1;
+    }
+    info <- isa_info(op);
+    fmt <- vf_fmt(info);
+    cpu.op <- op;
+    cpu.a <- (w >&s 16) & 255;
+    cpu.b <- (w >&s 8) & 255;
+    cpu.c <- w & 255;
+    cpu.noreg <- 255;
+    $if (fmt == FM_ABX) {
+        cpu.b <- w & 0xFFFF;
+        cpu.c <- 0;
+    }
+    $if (fmt == FM_AX) {
+        cpu.b <- w & 0xFFFFFF;
+        cpu.a <- 0;
+        cpu.c <- 0;
+    }
+    $if (cpu.iw != 0) {
+        cpu.a <- cpu.a | ((hi & 255) <&s 8);
+        cpu.noreg <- 65535;
+        $if (fmt == FM_ABC) {
+            cpu.b <- cpu.b | (((hi >&s 8) & 255) <&s 8);
+            cpu.c <- cpu.c | (((hi >&s 16) & 255) <&s 8);
+        }
+    }
+    cpu.x1 <- 0;
+    cpu.x2 <- 0;
+    $if ((info & INF_X32) != 0) {
+        cpu.x1 <- by_word(cpu.pc);
+        cpu.pc <- cpu.pc + 4;
+    }
+    $if ((info & INF_XCALL) != 0) {
+        cpu.x2 <- by_word(cpu.pc);
+        cpu.pc <- cpu.pc + 4;
+    }
+    $if ((cpu.trace != 0) && ((cpu.tracemax == 0) || (cpu.steps <= cpu.tracemax))) {
+        vm_trace(cpu);
+    }
+    st <- vd_dispatch(cpu, op);
+    $if (st != RS_RUNNING) {
+        $ret st;
+    }
+    $ret cpu.status;
+}
+
+# vm_run(cpu) -> the final status (RS_HALTED or RS_TRAPPED).
+$fn:"vm_run"(Vm_cpu cpu) -> int64 {
+    $var: int64 st <- RS_RUNNING;
+    $while (st == RS_RUNNING) {
+        st <- vm_step(cpu);
+    }
+    $ret st;
+}
+
+# vm_trap_word(code) -> the word in the language-compatible trap message "vetra: runtime trap (<word>)".
+$fn:"vm_trap_word"(int64 code) -> ptr {
+    $if ((code == TC_DIV0) || (code == TC_OVERFLOW) || (code == TC_SHIFT)) {
+        $ret "arithmetic";
+    }
+    $if (code == TC_ILLEGAL) {
+        $ret "illegal";
+    }
+    $if ((code == TC_STACK_CORRUPT) || (code == TC_STACK_DEPTH)) {
+        $ret "stack";
+    }
+    $if (code == TC_OOB) {
+        $ret "memory";
+    }
+    $if (code == TC_UNREACHABLE) {
+        $ret "unreachable";
+    }
+    $if (code == TC_TYPE) {
+        $ret "type";
+    }
+    $if (code == TC_NATIVE) {
+        $ret "native";
+    }
+    $ret "fuel";
+}
+
+# vm_trap_name(code) -> the name of the trap reason used in the detail line.
+$fn:"vm_trap_name"(int64 code) -> ptr {
+    $if (code == TC_DIV0) {
+        $ret "div0";
+    }
+    $if (code == TC_OVERFLOW) {
+        $ret "overflow";
+    }
+    $if (code == TC_ILLEGAL) {
+        $ret "illegal";
+    }
+    $if (code == TC_STACK_CORRUPT) {
+        $ret "stack_corrupt";
+    }
+    $if (code == TC_SHIFT) {
+        $ret "shift_range";
+    }
+    $if (code == TC_OOB) {
+        $ret "oob";
+    }
+    $if (code == TC_UNREACHABLE) {
+        $ret "unreachable";
+    }
+    $if (code == TC_TYPE) {
+        $ret "type";
+    }
+    $if (code == TC_STACK_DEPTH) {
+        $ret "stack_depth";
+    }
+    $if (code == TC_NATIVE) {
+        $ret "native";
+    }
+    $ret "fuel";
+}
+
+# vm_line_of(cpu, f, pc) -> the source line of word pc in function f from the LINES section, or -1 when there is no row at or before pc.
+$fn:"vm_line_of"(Vm_cpu cpu, int64 f, int64 pc) -> int64 {
+    $var: int64 idx <- by_u32(cpu.ftab + f * FN_ENT + FN_O_LINE);
+    $var: ptr lim <- vr_ptr(AR_SEC_LINES) + vr_size(AR_SEC_LINES);
+    $var: int64 count <- 0;
+    $var: int64 i <- 0;
+    $var: int64 at <- 0;
+    $var: int64 line <- 0;
+    $var: int64 best <- 0 - 1;
+    $var: int64 d <- 0;
+    $if ((idx == 0xFFFFFFFF) || (idx + 4 > vr_size(AR_SEC_LINES))) {
+        $ret 0 - 1;
+    }
+    count <- by_u32(vr_ptr(AR_SEC_LINES) + idx);
+    store_i64(vm_cur, vr_ptr(AR_SEC_LINES) + idx + 4);
+    $while (i < count) {
+        d <- by_uleb(vm_cur, lim);
+        $if (d < 0) {
+            $break;
+        }
+        at <- at + d;
+        by_sleb(vm_cur, lim);
+        d <- by_sleb(vm_cur, lim);
+        line <- line + d;
+        by_uleb(vm_cur, lim);
+        store_i64(vm_cur, load_i64(vm_cur) + 1);
+        $if (at > pc) {
+            $break;
+        }
+        best <- line;
+        i <- i + 1;
+    }
+    $ret best;
+}
+
+# vm_report_trap(cpu, fd) -> 0; writes "vetra: runtime trap (<word>)" and, when cpu.diag is set, a detail line
+# "  trap=<name> fn=<function> pc=<word> op=<MNEMONIC> step=<n>[ line=<n>]".
+$fn:"vm_report_trap"(Vm_cpu cpu, int64 fd) -> int64 {
+    $var: int64 line <- 0 - 1;
+    io_puts(fd, "vetra: runtime trap (");
+    io_puts(fd, vm_trap_word(cpu.trapcode));
+    io_puts(fd, ")");
+    io_nl(fd);
+    $if (cpu.diag != 0) {
+        io_puts(fd, "  trap=");
+        io_puts(fd, vm_trap_name(cpu.trapcode));
+        io_puts(fd, " fn=");
+        vf_print_name(vf_ctx(), fd, cpu.trapfn);
+        io_puts(fd, " pc=");
+        io_put_dec(fd, cpu.trappc);
+        io_puts(fd, " op=");
+        io_puts(fd, isa_name(cpu.trapop));
+        io_puts(fd, " step=");
+        io_put_dec(fd, cpu.steps);
+        line <- vm_line_of(cpu, cpu.trapfn, cpu.trappc);
+        $if (line >= 0) {
+            io_puts(fd, " line=");
+            io_put_dec(fd, line);
+        }
+        io_nl(fd);
+    }
+    $ret 0;
+}

@@ -1,0 +1,171 @@
+# PART bytes
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES none
+# PROVIDES by_*
+# bytes.vtra : little-endian loads and stores, block copy and compare, LEB128 decoding.
+# Every function works on raw host addresses. by_word reads eight bytes and keeps the low four, so a buffer that holds code words
+# needs four bytes of slack after its last word (every buffer of this program does).
+
+# by_u16(p) -> the little-endian 16-bit value at p.
+$fn:"by_u16"(ptr p) -> int64 {
+    $ret load_u8(p) | (load_u8(p + 1) <&s 8);
+}
+
+# by_u32(p) -> the little-endian 32-bit value at p (reads exactly four bytes).
+$fn:"by_u32"(ptr p) -> int64 {
+    $ret load_u8(p) | (load_u8(p + 1) <&s 8) | (load_u8(p + 2) <&s 16) | (load_u8(p + 3) <&s 24);
+}
+
+# by_word(p) -> the little-endian 32-bit word at p (one eight-byte load; reads four bytes past the word).
+$fn:"by_word"(ptr p) -> int64 {
+    $ret load_i64(p) & 0xFFFFFFFF;
+}
+
+# by_u64(p) -> the little-endian 64-bit value at p.
+$fn:"by_u64"(ptr p) -> int64 {
+    $ret load_i64(p);
+}
+
+# by_put16(p, v) -> p; stores the low 16 bits of v little-endian.
+$fn:"by_put16"(ptr p, int64 v) -> ptr {
+    store_u8(p, v);
+    store_u8(p + 1, v >&s 8);
+    $ret p;
+}
+
+# by_put32(p, v) -> p; stores the low 32 bits of v little-endian.
+$fn:"by_put32"(ptr p, int64 v) -> ptr {
+    store_u8(p, v);
+    store_u8(p + 1, v >&s 8);
+    store_u8(p + 2, v >&s 16);
+    store_u8(p + 3, v >&s 24);
+    $ret p;
+}
+
+# by_put64(p, v) -> p; stores v little-endian.
+$fn:"by_put64"(ptr p, int64 v) -> ptr {
+    store_i64(p, v);
+    $ret p;
+}
+
+# by_copy(dst, src, n) -> dst; copies n bytes from src to dst, front to back (the ranges must not overlap with dst above src).
+$fn:"by_copy"(ptr dst, ptr src, int64 n) -> ptr {
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) {
+        store_i64(dst + i, load_i64(src + i));
+        i <- i + 8;
+    }
+    $while (i < n) {
+        store_u8(dst + i, load_u8(src + i));
+        i <- i + 1;
+    }
+    $ret dst;
+}
+
+# by_move(dst, src, n) -> dst; like by_copy but correct for overlapping ranges.
+$fn:"by_move"(ptr dst, ptr src, int64 n) -> ptr {
+    $var: int64 i <- n;
+    $if (dst <= src) {
+        by_copy(dst, src, n);
+    } $else {
+        $while (i > 0) {
+            i <- i - 1;
+            store_u8(dst + i, load_u8(src + i));
+        }
+    }
+    $ret dst;
+}
+
+# by_fill(dst, val, n) -> dst; sets n bytes to the low byte of val.
+$fn:"by_fill"(ptr dst, int64 val, int64 n) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        store_u8(dst + i, val);
+        i <- i + 1;
+    }
+    $ret dst;
+}
+
+# by_zero(dst, n) -> dst; clears n bytes.
+$fn:"by_zero"(ptr dst, int64 n) -> ptr {
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) {
+        store_i64(dst + i, 0);
+        i <- i + 8;
+    }
+    $while (i < n) {
+        store_u8(dst + i, 0);
+        i <- i + 1;
+    }
+    $ret dst;
+}
+
+# by_eq(a, b, n) -> 1 when the n bytes at a and b are equal, else 0.
+$fn:"by_eq"(ptr a, ptr b, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 same <- 1;
+    $while (i < n) {
+        $if (load_u8(a + i) != load_u8(b + i)) {
+            same <- 0;
+            $break;
+        }
+        i <- i + 1;
+    }
+    $ret same;
+}
+
+# by_uleb(cur, lim) -> the unsigned LEB128 value at the address held in the slot cur, or -1 on overrun or an over-long encoding;
+# the slot is advanced past the value on success. lim is the end of the readable bytes.
+$fn:"by_uleb"(ptr cur, ptr lim) -> int64 {
+    $var: ptr p <- load_i64(cur);
+    $var: int64 val <- 0;
+    $var: int64 shift <- 0;
+    $var: int64 b <- 0;
+    $while (1) {
+        $if (p >= lim) {
+            $ret -1;
+        }
+        b <- load_u8(p);
+        p <- p + 1;
+        val <- val | ((b & 127) <&s shift);
+        shift <- shift + 7;
+        $if ((b & 128) == 0) {
+            $break;
+        }
+        $if (shift > 56) {
+            $ret -1;
+        }
+    }
+    store_i64(cur, p);
+    $ret val;
+}
+
+# by_sleb(cur, lim) -> the signed LEB128 value at the address held in the slot cur; on error the slot is left alone and the
+# result is the sentinel -9223372036854775807 (callers treat it as malformed).
+$fn:"by_sleb"(ptr cur, ptr lim) -> int64 {
+    $var: ptr p <- load_i64(cur);
+    $var: int64 val <- 0;
+    $var: int64 shift <- 0;
+    $var: int64 b <- 0;
+    $while (1) {
+        $if (p >= lim) {
+            $ret -9223372036854775807;
+        }
+        b <- load_u8(p);
+        p <- p + 1;
+        val <- val | ((b & 127) <&s shift);
+        shift <- shift + 7;
+        $if ((b & 128) == 0) {
+            $break;
+        }
+        $if (shift > 56) {
+            $ret -9223372036854775807;
+        }
+    }
+    $if (((b & 64) != 0) && (shift < 64)) {
+        val <- val | ((0 - 1) <&s shift);
+    }
+    store_i64(cur, p);
+    $ret val;
+}

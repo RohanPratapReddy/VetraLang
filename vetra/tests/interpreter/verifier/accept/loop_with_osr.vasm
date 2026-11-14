@@ -1,0 +1,14 @@
+# loop_with_osr.vasm : a counting loop whose back edge targets an OSR_ENTRY with a record that lists the live registers as integers.
+# checks: branch typestate refmap osr
+.module "loop" isa 1 profile P0
+.fn 0 "main" nregs 6 argc 0 nret 1
+        .osrmap
+        .osr loop 0 header Lh live v0 v1
+        LOAD_IMM v0, 10
+        LOAD_IMM v1, 0
+Lh:     OSR_ENTRY loop 0
+        ADD_I64 v1, v1, v0
+        ADD_IMM_I64 v0, v0, -1
+        JMP_COND v0 -> Lh
+        RET v1
+.end

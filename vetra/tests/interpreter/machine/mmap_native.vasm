@@ -1,0 +1,29 @@
+# mmap_native.vasm : the mmap native is a bump allocator in the guest arena that hands out page aligned blocks (as the kernel does): mmap(100) then mmap(1) differ by the rounded size 4096; mmap(0) is -22 (EINVAL);
+# memory from mmap is zero and writable. (A call clobbers every register at and above its window, so live values sit below it.)
+.module "mmap_native" isa 1 profile P0
+.fn 0 "main" nregs 32 argc 0 nret 1
+        LOAD_IMM v16, 100
+        CALL_NATIVE mmap, window 16, nret 1
+        MOVE v0, v16
+        LOAD_IMM v16, 1
+        CALL_NATIVE mmap, window 16, nret 1
+        SUB_I64 v1, v16, v0
+        LOAD_MEM v2, v0, 0
+        LOAD_IMM v3, 99
+        STORE_MEM v0, v3, 1
+        LOAD_MEM v4, v0, 1
+        LOAD_IMM v16, 0
+        CALL_NATIVE mmap, window 16, nret 1
+        MOVE v5, v16
+        MOVE v20, v1
+        CALL_DIRECT print_dec, window 20, nret 0
+        MOVE v20, v2
+        CALL_DIRECT print_dec, window 20, nret 0
+        MOVE v20, v4
+        CALL_DIRECT print_dec, window 20, nret 0
+        MOVE v20, v5
+        CALL_DIRECT print_dec, window 20, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"

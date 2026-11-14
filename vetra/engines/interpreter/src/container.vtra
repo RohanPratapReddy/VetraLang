@@ -1,0 +1,301 @@
+# PART container
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES bytes,hash
+# PROVIDES vr_*,aw_*
+# container.vtra : the .vmar container. Reader: structural parse and the integrity fields. Writer: canonical layout with the
+# checksums. The layout is documented in spec/container_format.md; every offset below is a constant from constants.tbl.
+#
+# Reader state (one container at a time): vr_ctl slot 0 = base address, slot 1 = length in bytes; vr_idx holds four slots per section
+# kind 0..16 (present, file offset, size, crc32c as stored). Writer state: aw_sec holds three slots per kind (present, source address,
+# size) and aw_hdr the header values.
+
+$buf[uint8:32] vr_ctl;
+$buf[uint8:576] vr_idx;
+$buf[uint8:16] vr_err;
+$buf[uint8:576] aw_sec;
+$buf[uint8:64] aw_hdr;
+
+# ---- reader ----------------------------------------------------------------------------------------------------------------
+
+# vr_base() -> address of the parsed container.
+$fn:"vr_base"() -> ptr {
+    $ret load_i64(vr_ctl);
+}
+
+# vr_len() -> length in bytes of the parsed container.
+$fn:"vr_len"() -> int64 {
+    $ret load_i64(vr_ctl + 8);
+}
+
+# vr_present(kind) -> 1 when the section exists.
+$fn:"vr_present"(int64 kind) -> int64 {
+    $ret load_i64(vr_idx + kind * 32);
+}
+
+# vr_off(kind) -> file offset of the section.
+$fn:"vr_off"(int64 kind) -> int64 {
+    $ret load_i64(vr_idx + kind * 32 + 8);
+}
+
+# vr_size(kind) -> size in bytes of the section (0 when absent).
+$fn:"vr_size"(int64 kind) -> int64 {
+    $ret load_i64(vr_idx + kind * 32 + 16);
+}
+
+# vr_crc(kind) -> the crc32c stored in the section table.
+$fn:"vr_crc"(int64 kind) -> int64 {
+    $ret load_i64(vr_idx + kind * 32 + 24);
+}
+
+# vr_ptr(kind) -> host address of the section payload (the base address when the section is absent).
+$fn:"vr_ptr"(int64 kind) -> ptr {
+    $ret vr_base() + vr_off(kind);
+}
+
+# vr_hdr32(off) / vr_hdr16(off) / vr_hdr64(off) -> header field of the parsed container.
+$fn:"vr_hdr32"(int64 off) -> int64 {
+    $ret by_u32(vr_base() + off);
+}
+
+$fn:"vr_hdr16"(int64 off) -> int64 {
+    $ret by_u16(vr_base() + off);
+}
+
+$fn:"vr_hdr64"(int64 off) -> int64 {
+    $ret by_u64(vr_base() + off);
+}
+
+# vr_error_kind() -> the section kind (or table index) the last parse failure refers to.
+$fn:"vr_error_kind"() -> int64 {
+    $ret load_i64(vr_err);
+}
+
+# vr_parse(base, len) -> 0 when the structure is sound, else an AR_E_* code (the section kind involved is in vr_error_kind).
+# Checks: header size and magic, header_size, section count, table inside the file, file_size equal to len, ascending unique kinds in
+# 1..16, alignment, payload inside the file and behind the table and the previous payload. Fills the section index.
+$fn:"vr_parse"(ptr base, int64 len) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 off <- 0;
+    $var: int64 size <- 0;
+    $var: int64 alog <- 0;
+    $var: int64 floor <- 0;
+    $var: ptr ent <- 0;
+    by_zero(vr_idx, 576);
+    store_i64(vr_ctl, base);
+    store_i64(vr_ctl + 8, len);
+    store_i64(vr_err, 0);
+    $if (len < AR_HDR) {
+        $ret AR_E_SHORT;
+    }
+    $if (by_eq(base, vr_magic(), 8) == 0) {
+        $ret AR_E_MAGIC;
+    }
+    $if (by_u32(base + AR_O_HDRSIZE) != AR_HDR) {
+        $ret AR_E_HDRSIZE;
+    }
+    n <- by_u32(base + AR_O_NSEC);
+    $if (n > AR_KINDS) {
+        $ret AR_E_NSEC;
+    }
+    $if (AR_HDR + n * AR_ENT > len) {
+        $ret AR_E_TABLE;
+    }
+    $if (by_u64(base + AR_O_FSIZE) != len) {
+        $ret AR_E_FSIZE;
+    }
+    floor <- AR_HDR + n * AR_ENT;
+    $while (i < n) {
+        ent <- base + AR_HDR + i * AR_ENT;
+        kind <- by_u32(ent);
+        store_i64(vr_err, kind);
+        $if ((kind < 1) || (kind > AR_KINDS)) {
+            $ret AR_E_KIND;
+        }
+        $if (kind <= prev) {
+            $ret AR_E_ORDER;
+        }
+        prev <- kind;
+        off <- by_u64(ent + 8);
+        size <- by_u64(ent + 16);
+        alog <- by_u16(ent + 28);
+        $if ((alog > 12) || (off < 0) || (size < 0)) {
+            $ret AR_E_ALIGN;
+        }
+        $if ((off & ((1 <&s alog) - 1)) != 0) {
+            $ret AR_E_ALIGN;
+        }
+        $if ((off & 15) != 0) {
+            $ret AR_E_ALIGN;
+        }
+        $if ((off < floor) || (off > len) || (size > len - off)) {
+            $ret AR_E_BOUNDS;
+        }
+        store_i64(vr_idx + kind * 32, 1);
+        store_i64(vr_idx + kind * 32 + 8, off);
+        store_i64(vr_idx + kind * 32 + 16, size);
+        store_i64(vr_idx + kind * 32 + 24, by_u32(ent + 24));
+        floor <- off + size;
+        i <- i + 1;
+    }
+    store_i64(vr_err, 0);
+    $ret 0;
+}
+
+# vr_magic() -> address of the eight magic bytes.
+$fn:"vr_magic"() -> ptr {
+    $ret "VMAR\r\n\x1a\0";
+}
+
+# vr_content_hash(base, out) -> 0; writes the content digest of the parsed container image at base: SHA-256 over header bytes 0..15,
+# header bytes 96..111, then for every section except the signature (kind 10), in table order: kind (u32), size (u64), payload.
+$fn:"vr_content_hash"(ptr base, ptr out) -> int64 {
+    $var: int64 n <- by_u32(base + AR_O_NSEC);
+    $var: int64 i <- 0;
+    $var: int64 kind <- 0;
+    $var: ptr ent <- 0;
+    $var: ptr tmp <- vr_ctl + 16;
+    dh_sha_init();
+    dh_sha_update(base, 16);
+    dh_sha_update(base + AR_O_ENTRY, 16);
+    $while (i < n) {
+        ent <- base + AR_HDR + i * AR_ENT;
+        kind <- by_u32(ent);
+        $if (kind != AR_SEC_SIG) {
+            by_put32(tmp, kind);
+            dh_sha_update(tmp, 4);
+            dh_sha_update(ent + 16, 8);
+            dh_sha_update(base + by_u64(ent + 8), by_u64(ent + 16));
+        }
+        i <- i + 1;
+    }
+    $ret dh_sha_final(out);
+}
+
+# vr_integrity() -> 0 when every stored checksum matches the parsed container, else AR_E_CRC (kind in vr_error_kind), AR_E_CODEHASH or
+# AR_E_CONTENTHASH. Needs a successful vr_parse first. Uses the scratch area vr_scratch for digests.
+$fn:"vr_integrity"() -> int64 {
+    $var: int64 kind <- 1;
+    $var: ptr dig <- vr_idx + 544;
+    $var: int64 i <- 0;
+    $while (kind <= AR_KINDS) {
+        $if (vr_present(kind) != 0) {
+            $if (dh_crc32c(vr_ptr(kind), vr_size(kind)) != vr_crc(kind)) {
+                store_i64(vr_err, kind);
+                $ret AR_E_CRC;
+            }
+        }
+        kind <- kind + 1;
+    }
+    dh_sha_buf(vr_ptr(AR_SEC_CODE), vr_size(AR_SEC_CODE), dig);
+    $if (by_eq(dig, vr_base() + AR_O_CODESHA, 32) == 0) {
+        $ret AR_E_CODEHASH;
+    }
+    vr_content_hash(vr_base(), dig);
+    $if (by_eq(dig, vr_base() + AR_O_CONTENTSHA, 32) == 0) {
+        $ret AR_E_CONTENTHASH;
+    }
+    $ret 0;
+}
+
+# vr_seal(base) -> 0; recomputes the crc32c of every section, the code digest and the content digest of the image at base in place.
+# The image must have parsed with vr_parse (so the table is sound).
+$fn:"vr_seal"(ptr base) -> int64 {
+    $var: int64 n <- by_u32(base + AR_O_NSEC);
+    $var: int64 i <- 0;
+    $var: ptr ent <- 0;
+    $var: ptr dig <- vr_idx + 544;
+    $var: int64 codeoff <- 0;
+    $var: int64 codesize <- 0;
+    $while (i < n) {
+        ent <- base + AR_HDR + i * AR_ENT;
+        by_put32(ent + 24, dh_crc32c(base + by_u64(ent + 8), by_u64(ent + 16)));
+        $if (by_u32(ent) == AR_SEC_CODE) {
+            codeoff <- by_u64(ent + 8);
+            codesize <- by_u64(ent + 16);
+        }
+        i <- i + 1;
+    }
+    dh_sha_buf(base + codeoff, codesize, dig);
+    by_copy(base + AR_O_CODESHA, dig, 32);
+    vr_content_hash(base, dig);
+    by_copy(base + AR_O_CONTENTSHA, dig, 32);
+    $ret 0;
+}
+
+# ---- writer ----------------------------------------------------------------------------------------------------------------
+
+# aw_reset(isa, profile, flags, entry, arena) -> 0; forgets all sections and sets the header values.
+$fn:"aw_reset"(int64 isa, int64 profile, int64 flags, int64 entry, int64 arena) -> int64 {
+    by_zero(aw_sec, 576);
+    store_i64(aw_hdr, isa);
+    store_i64(aw_hdr + 8, profile);
+    store_i64(aw_hdr + 16, flags);
+    store_i64(aw_hdr + 24, entry);
+    store_i64(aw_hdr + 32, arena);
+    $ret 0;
+}
+
+# aw_add(kind, src, size) -> 0; registers a section whose payload is the size bytes at src (src must stay valid until aw_build).
+$fn:"aw_add"(int64 kind, ptr src, int64 size) -> int64 {
+    store_i64(aw_sec + kind * 24, 1);
+    store_i64(aw_sec + kind * 24 + 8, src);
+    store_i64(aw_sec + kind * 24 + 16, size);
+    $ret 0;
+}
+
+# aw_build(out, cap) -> the size of the container written to out, or -1 when it does not fit in cap bytes. Sections go in ascending
+# kind, each at a 16-byte aligned offset; padding is zero; no timestamp, path or host data enters the image.
+$fn:"aw_build"(ptr out, int64 cap) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 kind <- 1;
+    $var: int64 pos <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 size <- 0;
+    $var: int64 old <- 0;
+    $var: ptr ent <- 0;
+    $while (kind <= AR_KINDS) {
+        n <- n + load_i64(aw_sec + kind * 24);
+        kind <- kind + 1;
+    }
+    pos <- AR_HDR + n * AR_ENT;
+    $if (pos > cap) {
+        $ret -1;
+    }
+    by_zero(out, pos);
+    kind <- 1;
+    $while (kind <= AR_KINDS) {
+        $if (load_i64(aw_sec + kind * 24) != 0) {
+            size <- load_i64(aw_sec + kind * 24 + 16);
+            old <- pos;
+            pos <- (pos + 15) & -16;
+            $if (pos + size + 16 > cap) {
+                $ret -1;
+            }
+            by_zero(out + old, pos - old);
+            ent <- out + AR_HDR + idx * AR_ENT;
+            by_put32(ent, kind);
+            by_put64(ent + 8, pos);
+            by_put64(ent + 16, size);
+            by_put16(ent + 28, 4);
+            by_copy(out + pos, load_i64(aw_sec + kind * 24 + 8), size);
+            idx <- idx + 1;
+            pos <- pos + size;
+        }
+        kind <- kind + 1;
+    }
+    by_copy(out, vr_magic(), 8);
+    by_put16(out + AR_O_ISA, load_i64(aw_hdr));
+    by_put16(out + AR_O_PROFILE, load_i64(aw_hdr + 8));
+    by_put32(out + AR_O_FLAGS, load_i64(aw_hdr + 16));
+    by_put32(out + AR_O_HDRSIZE, AR_HDR);
+    by_put32(out + AR_O_NSEC, n);
+    by_put64(out + AR_O_FSIZE, pos);
+    by_put32(out + AR_O_ENTRY, load_i64(aw_hdr + 24));
+    by_put64(out + AR_O_ARENA, load_i64(aw_hdr + 32));
+    vr_seal(out);
+    $ret pos;
+}

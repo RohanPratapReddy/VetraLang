@@ -1,0 +1,864 @@
+# PART tree_to_bytecode
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES bytes,state,diagnostics,tokens,nodes,symbols,types,attribution,declaration_parser,bytecode_emit
+# PROVIDES tb_*
+# tree_to_bytecode.vtra : another walker over the checked syntax tree of a function (the other one, tree_emitter, drives the x86-64 back
+# end). It emits virtual machine code for the integer profile. Register layout of a frame: slot k of the tree is register vk (parameters first,
+# in order, then every $var, never reused); expression temporaries are the registers above the slots, used as a stack. An expression is
+# generated "into" a destination register: results of a binary operator, a unary operator or a load are written by the last instruction only
+# (after every operand was read), so an assignment can target its variable directly; calls and system calls use the temporary at the top of the
+# stack as their call window, so the result lands where the value is wanted. Conditions in statements become fused compare-and-branch
+# instructions. A loop is rotated: the condition is tested at the bottom and the loop head is an OSR_ENTRY (the target of the back edge).
+# Evaluation order, narrowing, signedness and traps are those of spec/primitive_language.md (the differential gate compares them with the
+# primitive compiler's programs).
+
+# tb_narrow(tw) -> NK_UINT8, NK_BOOL or NK_NONE for the type word of a store or return target.
+$fn:"tb_narrow"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_UINT8) {
+        $ret NK_UINT8;
+    }
+    $if (kind == TY_BOOL) {
+        $ret NK_BOOL;
+    }
+    $ret NK_NONE;
+}
+
+# tb_narrow_reg(kind, r) -> 0; narrows register r in place: uint8 keeps the low byte, bool becomes value != 0.
+$fn:"tb_narrow_reg"(int64 kind, int64 r) -> int64 {
+    $if (kind == NK_UINT8) {
+        be_abc(OP_EXT_I64, r, r, 3);
+    }
+    $if (kind == NK_BOOL) {
+        be_abc(OP_LNOT, r, r, 0);
+        be_abc(OP_LNOT, r, r, 0);
+    }
+    $ret 0;
+}
+
+# tb_is_cmp(op) -> 1 for the six relational and equality operator tokens.
+$fn:"tb_is_cmp"(int64 op) -> int64 {
+    $ret (op >= TK_OP_EQ) && (op <= TK_OP_GE);
+}
+
+# tb_is_narrow(node, kind) -> 1 when the value of the expression already fits the narrowing kind, so the narrowing instructions can be left out.
+$fn:"tb_is_narrow"(int64 node, int64 kind) -> int64 {
+    $var: int64 nk <- nd_get(node, NF_KIND);
+    $var: int64 v <- 0;
+    $if (kind == NK_NONE) {
+        $ret 1;
+    }
+    $if ((nk == ND_BOOL) || (nk == ND_AND) || (nk == ND_OR)) {
+        $ret 1;
+    }
+    $if ((nk == ND_BINARY) && (tb_is_cmp(nd_get(node, NF_C)) != 0)) {
+        $ret 1;
+    }
+    $if ((nk == ND_UNARY) && (nd_get(node, NF_B) == TK_OP_BANG)) {
+        $ret 1;
+    }
+    $if (kind == NK_UINT8) {
+        $if ((nk == ND_INTRIN) && (nd_get(node, NF_A) == IN_LOAD_U8)) {
+            $ret 1;
+        }
+        $if (nk == ND_INT) {
+            v <- nd_get(node, NF_A);
+            $ret (v >= 0) && (v < 256);
+        }
+    }
+    $ret 0;
+}
+
+# tb_alloc() -> a new temporary register (the top of the temporary stack); fatal when the frame would need more than 255 registers.
+$fn:"tb_alloc"() -> int64 {
+    $var: int64 r <- be_get(BE_TOP);
+    $if (r > BE_REG_MAX) {
+        dg_fail(TAG_CAPACITY, "expression too deep for the register file of the bytecode", st_get(SL_CUR_LINE));
+    }
+    be_set(BE_TOP, r + 1);
+    be_reg_use(r);
+    $ret r;
+}
+
+# tb_alloc_above(dst) -> a new temporary that is not dst (the stack top is raised above dst first).
+$fn:"tb_alloc_above"(int64 dst) -> int64 {
+    $if (be_get(BE_TOP) <= dst) {
+        be_set(BE_TOP, dst + 1);
+    }
+    $ret tb_alloc();
+}
+
+# tb_impure(node) -> 1 when evaluating the expression can change a variable (a call, a system call or a store through a pointer).
+$fn:"tb_impure"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if ((kind == ND_CALL) || (kind == ND_SYS)) {
+        $ret 1;
+    }
+    $if (kind == ND_UNARY) {
+        $ret tb_impure(nd_get(node, NF_A));
+    }
+    $if ((kind == ND_BINARY) || (kind == ND_AND) || (kind == ND_OR)) {
+        $ret tb_impure(nd_get(node, NF_A)) | tb_impure(nd_get(node, NF_B));
+    }
+    $if (kind == ND_INTRIN) {
+        $if ((nd_get(node, NF_A) == IN_STORE_U8) || (nd_get(node, NF_A) == IN_STORE_I64)) {
+            $ret 1;
+        }
+        $ret tb_impure(nd_get(node, NF_B));
+    }
+    $ret 0;
+}
+
+# tb_int(dst, v) -> 0; loads the 64-bit value.
+$fn:"tb_int"(int64 dst, int64 v) -> int64 {
+    $if (v == 0) {
+        be_abc(OP_LOAD_ZERO, dst, 0, 0);
+        $ret 0;
+    }
+    $if ((v >= 0 - 32768) && (v <= BE_SMALL)) {
+        be_abx(OP_LOAD_IMM, dst, v);
+        $ret 0;
+    }
+    be_abx(OP_LOAD_CONST, dst, be_const_i64(v));
+    $ret 0;
+}
+
+# tb_operand(node) -> the register that holds the value of the expression: the variable's own register for a variable, otherwise a new temporary.
+$fn:"tb_operand"(int64 node) -> int64 {
+    $var: int64 t <- 0;
+    $if (nd_get(node, NF_KIND) == ND_LOCAL) {
+        $ret nd_get(node, NF_A);
+    }
+    t <- tb_alloc();
+    tb_gen(node, t);
+    $ret t;
+}
+
+# tb_pair(a, b) -> l + 256 * r: the registers of the left and right operand, evaluated left first. A variable on the left is used in place only
+# when evaluating the right operand cannot change it.
+$fn:"tb_pair"(int64 a, int64 b) -> int64 {
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $if ((nd_get(a, NF_KIND) == ND_LOCAL) && (tb_impure(b) == 0)) {
+        l <- nd_get(a, NF_A);
+    } $else {
+        l <- tb_alloc();
+        tb_gen(a, l);
+    }
+    r <- tb_operand(b);
+    $ret l + r * 256;
+}
+
+# tb_binop(op, flag, dst, l, r) -> 0; the instruction of a binary operator. flag is the decision of the attribution: signed for the relational
+# operators, // and %; arithmetic for >&s. A relation with > or >= swaps its operands.
+$fn:"tb_binop"(int64 op, int64 flag, int64 dst, int64 l, int64 r) -> int64 {
+    $if (op == TK_OP_PLUS) { be_abc(OP_ADD_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_MINUS) { be_abc(OP_SUB_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_STAR) { be_abc(OP_MUL_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_AMP) { be_abc(OP_AND_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_PIPE) { be_abc(OP_OR_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_CARET) { be_abc(OP_XOR_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_FLOORDIV) {
+        $if (flag != 0) { be_abc(OP_FLOORDIV_I64, dst, l, r); } $else { be_abc(OP_UDIV_I64, dst, l, r); }
+        $ret 0;
+    }
+    $if (op == TK_OP_PERCENT) {
+        $if (flag != 0) { be_abc(OP_FLOORMOD_I64, dst, l, r); } $else { be_abc(OP_UREM_I64, dst, l, r); }
+        $ret 0;
+    }
+    $if (op == TK_OP_SHL) { be_abc(OP_SHL, dst, l, r); $ret 0; }
+    $if (op == TK_OP_SHR) {
+        $if (flag != 0) { be_abc(OP_SAR, dst, l, r); } $else { be_abc(OP_SHR, dst, l, r); }
+        $ret 0;
+    }
+    $if (op == TK_OP_EQ) { be_abc(OP_CMP_EQ_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_NE) { be_abc(OP_CMP_NE_I64, dst, l, r); $ret 0; }
+    $if (op == TK_OP_LT) {
+        $if (flag != 0) { be_abc(OP_CMP_LT_I64, dst, l, r); } $else { be_abc(OP_CMP_ULT_I64, dst, l, r); }
+        $ret 0;
+    }
+    $if (op == TK_OP_LE) {
+        $if (flag != 0) { be_abc(OP_CMP_LE_I64, dst, l, r); } $else { be_abc(OP_CMP_ULE_I64, dst, l, r); }
+        $ret 0;
+    }
+    $if (op == TK_OP_GT) {
+        $if (flag != 0) { be_abc(OP_CMP_LT_I64, dst, r, l); } $else { be_abc(OP_CMP_ULT_I64, dst, r, l); }
+        $ret 0;
+    }
+    $if (flag != 0) { be_abc(OP_CMP_LE_I64, dst, r, l); } $else { be_abc(OP_CMP_ULE_I64, dst, r, l); }
+    $ret 0;
+}
+
+# tb_flag(op, d) -> the code decision of a binary node: the shift kind for >&s, the signedness for relations, // and %, else 0.
+$fn:"tb_flag"(int64 op, int64 d) -> int64 {
+    $if (op == TK_OP_SHR) {
+        $ret at_shift_arith(d);
+    }
+    $if ((op >= TK_OP_LT) && (op <= TK_OP_GE)) {
+        $ret at_signed(d);
+    }
+    $if ((op == TK_OP_FLOORDIV) || (op == TK_OP_PERCENT)) {
+        $ret at_signed(d);
+    }
+    $ret 0;
+}
+
+# tb_imm(node, op) -> 1 when the right operand of an addition or subtraction is a literal that fits the signed 8-bit immediate of ADD_IMM_I64.
+$fn:"tb_imm"(int64 node, int64 op) -> int64 {
+    $var: int64 v <- 0;
+    $if (nd_get(node, NF_KIND) != ND_INT) {
+        $ret 0;
+    }
+    v <- nd_get(node, NF_A);
+    $if (op == TK_OP_PLUS) {
+        $ret (v >= 0 - 128) && (v <= 127);
+    }
+    $if (op == TK_OP_MINUS) {
+        $ret (v >= 0 - 127) && (v <= 128);
+    }
+    $ret 0;
+}
+
+# tb_binary(node, dst) -> 0; a binary operator node: both operands first, then one instruction that writes dst.
+$fn:"tb_binary"(int64 node, int64 dst) -> int64 {
+    $var: int64 op <- nd_get(node, NF_C);
+    $var: int64 flag <- tb_flag(op, nd_get(node, NF_D));
+    $var: int64 a <- nd_get(node, NF_A);
+    $var: int64 b <- nd_get(node, NF_B);
+    $var: int64 v <- 0;
+    $var: int64 pr <- 0;
+    $var: int64 l <- 0;
+    $if (tb_imm(b, op) != 0) {
+        v <- nd_get(b, NF_A);
+        $if (op == TK_OP_MINUS) {
+            v <- 0 - v;
+        }
+        l <- tb_operand(a);
+        be_abc(OP_ADD_IMM_I64, dst, l, v);
+        $ret 0;
+    }
+    pr <- tb_pair(a, b);
+    tb_binop(op, flag, dst, pr & 255, pr >&s 8);
+    $ret 0;
+}
+
+# tb_args(first, w) -> the number of arguments; each argument is generated into its own register of the call window starting at w (w must be
+# the stack top).
+$fn:"tb_args"(int64 first, int64 w) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    be_set(BE_TOP, w);
+    be_reg_use(w);
+    $while (arg != 0) {
+        r <- tb_alloc();
+        tb_gen(arg, r);
+        n <- n + 1;
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret n;
+}
+
+# tb_call(node, w, want) -> 0; a function call with its window at w: the arguments, CALL_DIRECT, and when the callee returns nothing but the
+# value is wanted, a zero in the window register.
+$fn:"tb_call"(int64 node, int64 w, int64 want) -> int64 {
+    $var: int64 rec <- nd_get(node, NF_A);
+    $var: int64 n <- tb_args(nd_get(node, NF_B), w);
+    $var: int64 nret <- 0;
+    $var: int64 pc <- 0;
+    $if (ty_kind(sm_get(rec, SM_TYPE)) != TY_VOID) {
+        $if (want != 0) {
+            nret <- 1;
+        }
+    }
+    $if (n > 0) {
+        be_reg_use(w + n - 1);
+    }
+    pc <- be_ax(OP_CALL_DIRECT, sm_label(rec) - 1);
+    be_w((w <&s 16) | (nret <&s 8));
+    be_ref(pc);
+    $if ((want != 0) && (nret == 0)) {
+        be_abc(OP_LOAD_ZERO, w, 0, 0);
+    }
+    $ret 0;
+}
+
+# tb_sys(node, w, want) -> 0; a system call through CALL_NATIVE (ids 0 open, 1 read, 2 write, 3 close, 4 mmap, 5 exit).
+$fn:"tb_sys"(int64 node, int64 w, int64 want) -> int64 {
+    $var: int64 id <- nd_get(node, NF_A) - TK_KW_SYS_OPEN;
+    $var: int64 n <- tb_args(nd_get(node, NF_B), w);
+    $var: int64 nret <- 0;
+    $var: int64 pc <- 0;
+    $if ((id != 5) && (want != 0)) {
+        nret <- 1;
+    }
+    $if (n > 0) {
+        be_reg_use(w + n - 1);
+    }
+    pc <- be_abx(OP_CALL_NATIVE, 0, be_const_native(id));
+    be_w((w <&s 16) | (nret <&s 8));
+    be_ref(pc);
+    $if ((want != 0) && (nret == 0)) {
+        be_abc(OP_LOAD_ZERO, w, 0, 0);
+    }
+    $ret 0;
+}
+
+# tb_field_load(dst, slot, off) -> 0; loads the 8-byte field at byte offset off of the record the variable slot points to.
+$fn:"tb_field_load"(int64 dst, int64 slot, int64 off) -> int64 {
+    $if (off // 8 <= 255) {
+        be_abc(OP_LOAD_MEM, dst, slot, off // 8);
+        $ret 0;
+    }
+    be_abc(OP_LOAD_X, dst, slot, 6);
+    be_w(off);
+    $ret 0;
+}
+
+# tb_field_store(slot, val, off) -> 0; stores register val into the field at byte offset off of the record slot points to.
+$fn:"tb_field_store"(int64 slot, int64 val, int64 off) -> int64 {
+    $if (off // 8 <= 255) {
+        be_abc(OP_STORE_MEM, slot, val, off // 8);
+        $ret 0;
+    }
+    be_abc(OP_STORE_X, slot, val, 6);
+    be_w(off);
+    $ret 0;
+}
+
+# tb_buf(dst, node) -> 0; the address of a buffer: the segment base plus the buffer's offset (the segment is the module's one global).
+$fn:"tb_buf"(int64 dst, int64 node) -> int64 {
+    $var: int64 off <- sm_get(nd_get(node, NF_A), SM_ADDR);
+    $var: int64 t <- 0;
+    be_abx(OP_LOAD_GLOBAL, dst, 0);
+    be_w(BE_NOCACHE);
+    $if (off == 0) {
+        $ret 0;
+    }
+    $if (off <= 127) {
+        be_abc(OP_ADD_IMM_I64, dst, dst, off);
+        $ret 0;
+    }
+    t <- tb_alloc_above(dst);
+    tb_int(t, off);
+    be_abc(OP_ADD_I64, dst, dst, t);
+    $ret 0;
+}
+
+# tb_str(dst, node) -> 0; loads the address of a string literal (one DATA entry per literal, remembered by the literal's address).
+$fn:"tb_str"(int64 dst, int64 node) -> int64 {
+    $var: int64 key <- nd_get(node, NF_A);
+    $var: int64 idx <- be_const_key(key);
+    $if (idx < 0) {
+        idx <- be_const_str(key, nd_get(node, NF_B));
+        be_const_note(key, idx);
+    }
+    be_abx(OP_LOAD_CONST, dst, idx);
+    $ret 0;
+}
+
+# tb_intrinsic(node, dst) -> 0; load_u8, load_i64, store_u8 and store_i64 (a store's value is its pointer argument).
+$fn:"tb_intrinsic"(int64 node, int64 dst) -> int64 {
+    $var: int64 id <- nd_get(node, NF_A);
+    $var: int64 first <- nd_get(node, NF_B);
+    $var: int64 p <- 0;
+    $var: int64 v <- 0;
+    $var: int64 pr <- 0;
+    $if (id == IN_LOAD_U8) {
+        p <- tb_operand(first);
+        be_abc(OP_LOAD_X, dst, p, 0);
+        be_w(0);
+        $ret 0;
+    }
+    $if (id == IN_LOAD_I64) {
+        p <- tb_operand(first);
+        be_abc(OP_LOAD_MEM, dst, p, 0);
+        $ret 0;
+    }
+    pr <- tb_pair(first, nd_get(first, NF_NEXT));
+    p <- pr & 255;
+    v <- pr >&s 8;
+    $if (id == IN_STORE_U8) {
+        be_abc(OP_STORE_X, p, v, 0);
+        be_w(0);
+    } $else {
+        be_abc(OP_STORE_MEM, p, v, 0);
+    }
+    $if (p != dst) {
+        be_abc(OP_MOVE, dst, p, 0);
+    }
+    $ret 0;
+}
+
+# tb_gen(node, dst) -> 0; generates the expression so that its value is in register dst when the code has run. Registers at and above the stack top
+# are free scratch; when dst is the topmost temporary the scratch registers start at dst itself.
+$fn:"tb_gen"(int64 node, int64 dst) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 top0 <- be_get(BE_TOP);
+    $var: int64 t <- 0;
+    $var: int64 lf <- 0;
+    $var: int64 le <- 0;
+    $var: int64 src <- 0;
+    $var: int64 op <- 0;
+    $if ((dst < be_get(BE_NSLOTS)) && ((kind == ND_CALL) || (kind == ND_SYS))) {
+        t <- tb_alloc();
+        tb_gen(node, t);
+        be_abc(OP_MOVE, dst, t, 0);
+        be_set(BE_TOP, top0);
+        $ret 0;
+    }
+    $if ((dst >= be_get(BE_NSLOTS)) && (dst == top0 - 1)) {
+        be_set(BE_TOP, dst);
+    }
+    $if (kind == ND_INT) { tb_int(dst, nd_get(node, NF_A)); }
+    $if (kind == ND_STR) { tb_str(dst, node); }
+    $if (kind == ND_BOOL) { be_abx(OP_LOAD_IMM, dst, nd_get(node, NF_A)); }
+    $if (kind == ND_LOCAL) {
+        $if (nd_get(node, NF_A) != dst) {
+            be_abc(OP_MOVE, dst, nd_get(node, NF_A), 0);
+        }
+    }
+    $if (kind == ND_BUF) { tb_buf(dst, node); }
+    $if (kind == ND_FIELD) { tb_field_load(dst, nd_get(node, NF_A), nd_get(node, NF_B)); }
+    $if (kind == ND_ADDROF) {
+        be_abx(OP_LEA_REG, dst, nd_get(node, NF_A));
+        be_set(BE_ADDR, 1);
+    }
+    $if (kind == ND_UNARY) {
+        op <- nd_get(node, NF_B);
+        src <- tb_operand(nd_get(node, NF_A));
+        $if (op == TK_OP_MINUS) { be_abc(OP_NEG_I64, dst, src, 0); }
+        $if (op == TK_OP_TILDE) { be_abc(OP_NOT_I64, dst, src, 0); }
+        $if (op == TK_OP_BANG) { be_abc(OP_LNOT, dst, src, 0); }
+    }
+    $if (kind == ND_BINARY) { tb_binary(node, dst); }
+    $if ((kind == ND_AND) || (kind == ND_OR)) {
+        lf <- be_label();
+        le <- be_label();
+        tb_jump(node, lf, 0);
+        be_abx(OP_LOAD_IMM, dst, 1);
+        be_jump(le);
+        be_bind(lf);
+        be_abx(OP_LOAD_IMM, dst, 0);
+        be_bind(le);
+    }
+    $if (kind == ND_CALL) { tb_call(node, dst, 1); }
+    $if (kind == ND_SYS) { tb_sys(node, dst, 1); }
+    $if (kind == ND_INTRIN) { tb_intrinsic(node, dst); }
+    be_set(BE_TOP, top0);
+    $ret 0;
+}
+
+# tb_cmp_jump(node, label, sense) -> 0; a comparison in a condition: a fused compare-and-branch when one exists for the operator, signedness and
+# sense, else a compare into a temporary and a test of it.
+$fn:"tb_cmp_jump"(int64 node, int64 label, int64 sense) -> int64 {
+    $var: int64 op <- nd_get(node, NF_C);
+    $var: int64 flag <- at_signed(nd_get(node, NF_D));
+    $var: int64 pr <- tb_pair(nd_get(node, NF_A), nd_get(node, NF_B));
+    $var: int64 l <- pr & 255;
+    $var: int64 r <- pr >&s 8;
+    $var: int64 t <- 0;
+    $var: int64 fop <- 0;
+    $var: int64 swap <- 0;
+    $if (op == TK_OP_EQ) {
+        $if (sense != 0) { fop <- OP_CMP_EQ_I64_JMP; } $else { fop <- OP_CMP_NE_I64_JMP; }
+    }
+    $if (op == TK_OP_NE) {
+        $if (sense != 0) { fop <- OP_CMP_NE_I64_JMP; } $else { fop <- OP_CMP_EQ_I64_JMP; }
+    }
+    $if (op == TK_OP_LT) {
+        $if (sense != 0) {
+            $if (flag != 0) { fop <- OP_CMP_LT_I64_JMP; } $else { fop <- OP_CMP_ULT_I64_JMP; }
+        } $else {
+            $if (flag != 0) { fop <- OP_CMP_LE_I64_JMP; swap <- 1; }
+        }
+    }
+    $if (op == TK_OP_LE) {
+        $if (sense != 0) {
+            $if (flag != 0) { fop <- OP_CMP_LE_I64_JMP; }
+        } $else {
+            $if (flag != 0) { fop <- OP_CMP_LT_I64_JMP; swap <- 1; } $else { fop <- OP_CMP_ULT_I64_JMP; swap <- 1; }
+        }
+    }
+    $if (op == TK_OP_GT) {
+        $if (sense != 0) {
+            $if (flag != 0) { fop <- OP_CMP_LT_I64_JMP; swap <- 1; } $else { fop <- OP_CMP_ULT_I64_JMP; swap <- 1; }
+        } $else {
+            $if (flag != 0) { fop <- OP_CMP_LE_I64_JMP; }
+        }
+    }
+    $if (op == TK_OP_GE) {
+        $if (sense != 0) {
+            $if (flag != 0) { fop <- OP_CMP_LE_I64_JMP; swap <- 1; }
+        } $else {
+            $if (flag != 0) { fop <- OP_CMP_LT_I64_JMP; } $else { fop <- OP_CMP_ULT_I64_JMP; }
+        }
+    }
+    $if (fop != 0) {
+        $if (swap != 0) {
+            be_jump_cmp(fop, r, l, label);
+        } $else {
+            be_jump_cmp(fop, l, r, label);
+        }
+        $ret 0;
+    }
+    t <- tb_alloc();
+    tb_binop(op, flag, t, l, r);
+    $if (sense != 0) {
+        be_jump_reg(OP_JMP_COND, t, label);
+    } $else {
+        be_jump_reg(OP_JMP_NCOND, t, label);
+    }
+    $ret 0;
+}
+
+# tb_jump(node, label, sense) -> 0; evaluates a condition and jumps to label when its truth equals sense (1 true, 0 false), else falls through.
+$fn:"tb_jump"(int64 node, int64 label, int64 sense) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 top0 <- be_get(BE_TOP);
+    $var: int64 skip <- 0;
+    $var: int64 r <- 0;
+    $if ((kind == ND_UNARY) && (nd_get(node, NF_B) == TK_OP_BANG)) {
+        tb_jump(nd_get(node, NF_A), label, 1 - sense);
+        $ret 0;
+    }
+    $if (kind == ND_AND) {
+        $if (sense == 0) {
+            tb_jump(nd_get(node, NF_A), label, 0);
+            tb_jump(nd_get(node, NF_B), label, 0);
+        } $else {
+            skip <- be_label();
+            tb_jump(nd_get(node, NF_A), skip, 0);
+            tb_jump(nd_get(node, NF_B), label, 1);
+            be_bind(skip);
+        }
+        $ret 0;
+    }
+    $if (kind == ND_OR) {
+        $if (sense != 0) {
+            tb_jump(nd_get(node, NF_A), label, 1);
+            tb_jump(nd_get(node, NF_B), label, 1);
+        } $else {
+            skip <- be_label();
+            tb_jump(nd_get(node, NF_A), skip, 1);
+            tb_jump(nd_get(node, NF_B), label, 0);
+            be_bind(skip);
+        }
+        $ret 0;
+    }
+    $if ((kind == ND_BINARY) && (tb_is_cmp(nd_get(node, NF_C)) != 0)) {
+        tb_cmp_jump(node, label, sense);
+        be_set(BE_TOP, top0);
+        $ret 0;
+    }
+    r <- tb_operand(node);
+    $if (sense != 0) {
+        be_jump_reg(OP_JMP_COND, r, label);
+    } $else {
+        be_jump_reg(OP_JMP_NCOND, r, label);
+    }
+    be_set(BE_TOP, top0);
+    $ret 0;
+}
+
+# tb_assign(slot, expr, nk) -> 0; stores the value of the expression, narrowed to nk, into the variable's register.
+$fn:"tb_assign"(int64 slot, int64 expr, int64 nk) -> int64 {
+    tb_gen(expr, slot);
+    $if (tb_is_narrow(expr, nk) == 0) {
+        tb_narrow_reg(nk, slot);
+    }
+    $ret 0;
+}
+
+# tb_effect(node) -> 0; an expression statement: the value is not needed.
+$fn:"tb_effect"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 t <- 0;
+    $var: int64 id <- 0;
+    $var: int64 pr <- 0;
+    $if ((kind == ND_INT) || (kind == ND_STR) || (kind == ND_BOOL) || (kind == ND_LOCAL) || (kind == ND_BUF) || (kind == ND_ADDROF)) {
+        $ret 0;
+    }
+    $if (kind == ND_CALL) {
+        tb_call(node, be_get(BE_TOP), 0);
+        $ret 0;
+    }
+    $if (kind == ND_SYS) {
+        tb_sys(node, be_get(BE_TOP), 0);
+        $ret 0;
+    }
+    $if (kind == ND_INTRIN) {
+        id <- nd_get(node, NF_A);
+        $if ((id == IN_STORE_U8) || (id == IN_STORE_I64)) {
+            pr <- tb_pair(nd_get(node, NF_B), nd_get(nd_get(node, NF_B), NF_NEXT));
+            $if (id == IN_STORE_U8) {
+                be_abc(OP_STORE_X, pr & 255, pr >&s 8, 0);
+                be_w(0);
+            } $else {
+                be_abc(OP_STORE_MEM, pr & 255, pr >&s 8, 0);
+            }
+            $ret 0;
+        }
+    }
+    t <- tb_alloc();
+    tb_gen(node, t);
+    $ret 0;
+}
+
+# tb_stmts(first, dead) -> 1 when the code after the list is unreachable; dead says whether the list starts in unreachable code.
+$fn:"tb_stmts"(int64 first, int64 dead) -> int64 {
+    $var: int64 stmt <- first;
+    $var: int64 d <- dead;
+    $while (stmt != 0) {
+        be_set(BE_DEAD, d);
+        $if (tb_stmt(stmt) == 0) {
+            d <- 1;
+        }
+        stmt <- nd_get(stmt, NF_NEXT);
+    }
+    $ret d;
+}
+
+# tb_block(block, dead) -> 1 when the code after the block is unreachable; variables declared inside go out of scope at its end.
+$fn:"tb_block"(int64 block, int64 dead) -> int64 {
+    $var: int64 mark <- be_get(BE_NLIVE);
+    $var: int64 d <- tb_stmts(nd_get(block, NF_A), dead);
+    be_set(BE_NLIVE, mark);
+    $ret d;
+}
+
+# tb_live_push(slot) -> 0; a variable comes into scope.
+$fn:"tb_live_push"(int64 slot) -> int64 {
+    $var: int64 n <- be_get(BE_NLIVE);
+    $if (n >= BE_ROWS_MAX) {
+        be_full("too many variables in one function");
+    }
+    store_i64(be_get(BE_LIVEB) + n * 8, slot);
+    be_set(BE_NLIVE, n + 1);
+    $ret 0;
+}
+
+# tb_if(node) -> 1 when the code after the statement is reachable. The chain of links: test (jump to the next link when false), block, jump to the
+# end; the last link without an else falls through to the end.
+$fn:"tb_if"(int64 node) -> int64 {
+    $var: int64 link <- node;
+    $var: int64 other <- 0;
+    $var: int64 lend <- be_label();
+    $var: int64 lnext <- 0;
+    $var: int64 start_dead <- be_get(BE_DEAD);
+    $var: int64 falls <- 0;
+    $var: int64 d <- 0;
+    $while (link != 0) {
+        lnext <- be_label();
+        tb_jump(nd_get(link, NF_A), lnext, 0);
+        be_set(BE_TOP, be_get(BE_NSLOTS));
+        d <- tb_block(nd_get(link, NF_B), start_dead);
+        $if (d == 0) {
+            falls <- 1;
+        }
+        other <- nd_get(link, NF_C);
+        $if (other == 0) {
+            be_bind(lnext);
+            falls <- 1;
+            link <- 0;
+        } $else {
+            $if (d == 0) {
+                be_jump(lend);
+            }
+            be_bind(lnext);
+            $if (nd_get(other, NF_KIND) == ND_IF) {
+                link <- other;
+            } $else {
+                d <- tb_block(other, start_dead);
+                $if (d == 0) {
+                    falls <- 1;
+                }
+                link <- 0;
+            }
+        }
+    }
+    be_bind(lend);
+    $ret falls;
+}
+
+# tb_loop_push(brk, cont) / tb_loop_pop() / tb_loop_brk() / tb_loop_cont() -> the loop stack for $break and $continue.
+$fn:"tb_loop_push"(int64 brk, int64 cont) -> int64 {
+    $var: int64 n <- be_get(BE_LOOPD);
+    $var: ptr e <- be_get(BE_LOOPB) + n * 32;
+    $if (n >= BE_LOOPS_MAX) {
+        be_full("loops nested deeper than 64 levels");
+    }
+    store_i64(e, brk);
+    store_i64(e + 8, cont);
+    be_set(BE_LOOPD, n + 1);
+    $ret 0;
+}
+
+$fn:"tb_loop_brk"() -> int64 {
+    $ret load_i64(be_get(BE_LOOPB) + (be_get(BE_LOOPD) - 1) * 32);
+}
+
+$fn:"tb_loop_cont"() -> int64 {
+    $ret load_i64(be_get(BE_LOOPB) + (be_get(BE_LOOPD) - 1) * 32 + 8);
+}
+
+# tb_while(node) -> 0; rotated loop: jump to the test, the body behind an OSR_ENTRY, the test at the bottom jumping back while true.
+$fn:"tb_while"(int64 node) -> int64 {
+    $var: int64 lcond <- be_label();
+    $var: int64 lbody <- be_label();
+    $var: int64 lend <- be_label();
+    $var: int64 id <- be_get(BE_NLOOPID);
+    $var: int64 pc <- 0;
+    $var: int64 dead <- be_get(BE_DEAD);
+    $if (id >= OSR_MAX) {
+        be_full("too many loops in one function");
+    }
+    be_set(BE_NLOOPID, id + 1);
+    be_jump(lcond);
+    be_bind(lbody);
+    pc <- be_abx(OP_OSR_ENTRY, 0, id);
+    be_ref(pc);
+    be_osr_note(id, pc, dead);
+    tb_loop_push(lend, lcond);
+    tb_block(nd_get(node, NF_B), dead);
+    be_set(BE_LOOPD, be_get(BE_LOOPD) - 1);
+    be_bind(lcond);
+    be_line(nd_get(node, NF_LINE));
+    be_set(BE_TOP, be_get(BE_NSLOTS));
+    tb_jump(nd_get(node, NF_A), lbody, 1);
+    be_bind(lend);
+    $ret 0;
+}
+
+# tb_return(node) -> 0; $ret with its value narrowed to the return type.
+$fn:"tb_return"(int64 node) -> int64 {
+    $var: int64 val <- nd_get(node, NF_A);
+    $var: int64 nk <- tb_narrow(nd_get(node, NF_TYPE));
+    $var: int64 t <- 0;
+    $if (val == 0) {
+        be_abc(OP_RET, BE_NOREG, BE_NOREG, 0);
+        $ret 0;
+    }
+    $if ((nd_get(val, NF_KIND) == ND_LOCAL) && (nk == NK_NONE)) {
+        be_abc(OP_RET, nd_get(val, NF_A), BE_NOREG, 0);
+        $ret 0;
+    }
+    t <- tb_alloc();
+    tb_gen(val, t);
+    $if (tb_is_narrow(val, nk) == 0) {
+        tb_narrow_reg(nk, t);
+    }
+    be_abc(OP_RET, t, BE_NOREG, 0);
+    $ret 0;
+}
+
+# tb_stmt(node) -> 1 when execution can continue behind the statement, 0 after $ret, $break and $continue.
+$fn:"tb_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 nk <- tb_narrow(nd_get(node, NF_TYPE));
+    $var: int64 slot <- 0;
+    $var: int64 r <- 0;
+    $var: int64 val <- 0;
+    $var: int64 res <- 1;
+    be_set(BE_TOP, be_get(BE_NSLOTS));
+    be_line(nd_get(node, NF_LINE));
+    $if (kind == ND_VAR) {
+        tb_assign(nd_get(node, NF_A), nd_get(node, NF_B), nk);
+        tb_live_push(nd_get(node, NF_A));
+    }
+    $if (kind == ND_ASSIGN) {
+        tb_assign(nd_get(node, NF_A), nd_get(node, NF_B), nk);
+    }
+    $if (kind == ND_FIELDSET) {
+        val <- nd_get(node, NF_B);
+        $if (tb_is_narrow(val, nk) == 0) {
+            r <- tb_alloc();
+            tb_gen(val, r);
+            tb_narrow_reg(nk, r);
+        } $else {
+            r <- tb_operand(val);
+        }
+        tb_field_store(nd_get(node, NF_A), r, nd_get(node, NF_C));
+    }
+    $if (kind == ND_EXPR) {
+        tb_effect(nd_get(node, NF_A));
+    }
+    $if (kind == ND_RET) {
+        tb_return(node);
+        res <- 0;
+    }
+    $if (kind == ND_BREAK) {
+        be_jump(tb_loop_brk());
+        res <- 0;
+    }
+    $if (kind == ND_CONTINUE) {
+        be_jump(tb_loop_cont());
+        res <- 0;
+    }
+    $if (kind == ND_IF) {
+        res <- tb_if(node);
+    }
+    $if (kind == ND_WHILE) {
+        tb_while(node);
+    }
+    be_set(BE_TOP, be_get(BE_NSLOTS));
+    $ret res;
+}
+
+# tb_attempt(root, far) -> 0 when the function compiled, 1 when a short branch did not reach and it has to be compiled again in far mode.
+$fn:"tb_attempt"(int64 root, int64 far) -> int64 {
+    $var: int64 par <- nd_get(root, NF_B);
+    $var: int64 nslots <- nd_get(root, NF_D);
+    $var: int64 pc <- 0;
+    $var: int64 argc <- 0;
+    $var: int64 isvoid <- ty_kind(nd_get(root, NF_TYPE)) == TY_VOID;
+    be_fn_reset();
+    be_set(BE_FAR, far);
+    be_set(BE_NSLOTS, nslots);
+    be_set(BE_TOP, nslots);
+    be_set(BE_MAXREG, nslots - 1);
+    be_line(nd_get(root, NF_LINE));
+    pc <- be_w(OP_SAFEPOINT <&s 24);
+    be_ref(pc);
+    $while (par != 0) {
+        tb_live_push(nd_get(par, NF_A));
+        tb_narrow_reg(tb_narrow(nd_get(par, NF_TYPE)), nd_get(par, NF_A));
+        argc <- argc + 1;
+        par <- nd_get(par, NF_NEXT);
+    }
+    tb_stmts(nd_get(root, NF_C), 0);
+    $if (isvoid != 0) {
+        be_abc(OP_RET, BE_NOREG, BE_NOREG, 0);
+    }
+    $ret be_resolve();
+}
+
+# tb_function(root) -> 0; compiles the checked function tree (the ND_FUNCTION node of pd_function) and appends it to the module.
+$fn:"tb_function"(int64 root) -> int64 {
+    $var: int64 rec <- nd_get(root, NF_A);
+    $var: int64 id <- sm_label(rec) - 1;
+    $var: int64 argc <- 0;
+    $var: int64 par <- nd_get(root, NF_B);
+    $var: int64 nret <- 0;
+    $if (id != be_get(BE_NFUNCS)) {
+        dg_fail(TAG_GENERAL, "internal error: function order differs between the pre-scan and the main pass", st_get(SL_CUR_LINE));
+    }
+    be_set(BE_CURFN, id);
+    $while (par != 0) {
+        argc <- argc + 1;
+        par <- nd_get(par, NF_NEXT);
+    }
+    $if (ty_kind(nd_get(root, NF_TYPE)) != TY_VOID) {
+        nret <- 1;
+    }
+    $if (tb_attempt(root, 0) != 0) {
+        tb_attempt(root, 1);
+    }
+    $if (pd_is_main(rec) != 0) {
+        be_set(BE_ENTRY, id);
+    }
+    be_fn_end(sm_get(rec, SM_NAME), sm_get(rec, SM_NAMELEN), argc, nret);
+    be_set(BE_NFUNCS, id + 1);
+    $ret 0;
+}

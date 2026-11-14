@@ -1,0 +1,11 @@
+# diamond_join.vasm : a register defined on both paths of a diamond is readable after the join.
+# checks: branch typestate
+.module "diamond" isa 1 profile P0
+.fn 0 "main" nregs 4 argc 1 nret 1
+        JMP_COND v0 -> Lthen
+        LOAD_IMM v1, 1
+        JMP Ljoin
+Lthen:  LOAD_IMM v1, 2
+Ljoin:  ADD_I64 v2, v1, v0
+        RET v2
+.end

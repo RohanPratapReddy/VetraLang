@@ -1,0 +1,48 @@
+# file_roundtrip.vasm : open (create, truncate), write, close, reopen, read, write to standard output; also the error results: open of a missing path is
+# -2 (ENOENT), close of a bad descriptor is -9 (EBADF). Flags 577 = O_WRONLY|O_CREAT|O_TRUNC, mode 420 = 0644.
+.module "file_roundtrip" isa 1 profile P0
+.const path str "roundtrip.txt"
+.const data str "stored by the machine\n"
+.const nope str "/nonexistent-dir/x"
+.global buf bytes 64
+.fn 0 "main" nregs 32 argc 0 nret 1
+        LOAD_CONST v16, =path
+        LOAD_IMM v17, 577
+        LOAD_IMM v18, 420
+        CALL_NATIVE open, window 16, nret 1
+        MOVE v0, v16
+        MOVE v16, v0
+        LOAD_CONST v17, =data
+        LOAD_IMM v18, 22
+        CALL_NATIVE write, window 16, nret 1
+        MOVE v16, v0
+        CALL_NATIVE close, window 16, nret 1
+        LOAD_CONST v16, =path
+        LOAD_IMM v17, 0
+        LOAD_IMM v18, 0
+        CALL_NATIVE open, window 16, nret 1
+        MOVE v0, v16
+        LOAD_GLOBAL v1, buf
+        MOVE v16, v0
+        MOVE v17, v1
+        LOAD_IMM v18, 64
+        CALL_NATIVE read, window 16, nret 1
+        MOVE v2, v16
+        LOAD_IMM v16, 1
+        MOVE v17, v1
+        MOVE v18, v2
+        CALL_NATIVE write, window 16, nret 1
+        LOAD_CONST v16, =nope
+        LOAD_IMM v17, 0
+        LOAD_IMM v18, 0
+        CALL_NATIVE open, window 16, nret 1
+        MOVE v20, v16
+        CALL_DIRECT print_dec, window 20, nret 0
+        LOAD_IMM v16, 99
+        CALL_NATIVE close, window 16, nret 1
+        MOVE v20, v16
+        CALL_DIRECT print_dec, window 20, nret 0
+        LOAD_IMM v0, 0
+        RET v0
+.end
+.include "lib/print.vasm"
