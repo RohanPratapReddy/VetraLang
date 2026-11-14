@@ -950,6 +950,22 @@ $struct: RegexLimits {
     $field: max_output_bytes: u64;      # 0 = default 8 * L + 16 MiB (RGX-BMB-23)
     $field: max_template_expansion: u32; # default 4096
     $field: cache_bytes: u64;           # facade compile cache, default 67108864 (RGX-BMB-12)
+    $field: companion_lane: bool;       # default true; effective only for eligible programs (RGX-CRL-18)
+    $field: target_size: u64;           # declared target-size class, default 4294967296 (RGX-AK-02)
+    $field: work_budget_units: u64;     # declared logical work budget, 0 = 65536 * target_size (RGX-AK-02, RGX-AW-01)
+    $field: compute_profile: ComputeProfile;   # declared lanes / cores / clones, never measured (RGX-AK-02)
+    $field: k_abs: u32;                 # absolute sanity bound, default 1048576 (alias k_hard) (RGX-AK-03)
+    $field: ak_grow_hi: f32; $field: ak_shrink_lo: f32; $field: ak_hold: u32;   # 0.75 / 0.125 / 4096 (RGX-AK-06)
+    $field: swl_window: u64; $field: swl_latency_bytes: u64; $field: swl_hold: u32; $field: swl_rescan_ratio: u32;   # stream window lane (RGX-SWL-09)
+    $field: lka_block_bits: u32;        # 0 = ceil(sqrt(L * |A|)) rounded to 64 (RGX-LKA-02)
+    $field: learn_mode: u8; $field: trial_floor: u64; $field: trial_tau: f32;   # Shared / 4194304 / 4.0 (RGX-LRN-39)
+    $field: crl_learn: bool; $field: crl_worth: u32; $field: crl_notworth_ttl: u32; $field: crl_notworth_cap: u32; $field: crl_lanes_max: u8;   # true / 4 / 8 / 64 / 2 (RGX-LRN-CRL-26)
+    $field: conv_mode: u8; $field: conv_tiny_len: u32; $field: conv_tiny_ops: u32; $field: conv_kappa: f32; $field: conv_stack_cap: u32;   # On / 4096 / 256 / 4.0 / 1048576 (RGX-CONV-30)
+    $field: cost_weights: CostWeights; $field: expected_calls: u32; $field: route_margin: f32; $field: explore_rate: f32; $field: explore_cap: f32;   # (1,1,16) / 1 / 1.25 / 1/32 / 0.03
+    $field: compile_cache_entries: u32; $field: compile_cache_bytes: u64;   # 4096 / 16 MiB (RGX-CONV-25)
+    $field: frozen_mode: u8; $field: frozen_gamma: f32; $field: frozen_kappa: f32; $field: k_la: u8; $field: u_max: u8;   # Learned / 2.0 / 4.0 / 1 / 6 (RGX-FRZ-19, RGX-LRN-39; Seed = the former Catalog)
+    $field: bt_memo_cap: u32; $field: bt_backref_cap: u32; $field: rm_cache: u8; $field: rm_cache_cap: u32; $field: rm_cache_bytes: u64;
+    $field: crl_theta: u32; $field: crl_c: u32; $field: crl_min_remaining: u64; $field: crl_speed: u32; $field: crl_max_arms: u32; $field: crl_density_window: u32;   # 2 / 4096 / 262144 / 4 / 3 / 16
     $field: max_div_states: u32;        # default 4096 (RGX-CDA-08)
     $field: linear_mode: u8;            # 0 StrictLinear (default), 1 Budgeted (RGX-CDA-11)
     $field: capture_scheme: u8;         # 0 Trace (default), 1 Slots (RGX-CDA-20)
@@ -984,6 +1000,11 @@ $enum: FallbackPolicy : u8 { Sequential = 0, Fail = 1 }
 $enum: VerifyMode : u8 { None = 0, Sampled = 1, Full = 2 }
 $enum: DegradeReason : u8 { None = 0, BelowThreshold = 1, NotParallelSafe = 2, PolicyOff = 3, SpawnDenied = 4, TenantCap = 5, MemoryBudget = 6, OsPressure = 7, IdleTimeout = 8, Mispredict = 9, CloneFault = 10, CatastrophicFault = 11, Cancelled = 12 }
 
+$struct: CostWeights { $field: w_setup: f32; $field: w_work: f32; $field: w_memory: f32; }   # declared, range [0, 1000] (RGX-CONV-10)
+$struct: FrozenSetInfo { $field: epoch: u64; $field: root_hash: [u8; 32]; $field: entries: u32; $field: seed_entries: u32; $field: tenant_entries: u32; }   # read-only view (RGX-LRN-02)
+
+$struct: ComputeProfile { $field: lanes: u32; $field: cores: u32; $field: clones: u32; }   # declared accounting values (defaults 64 / 1 / 1), never detected (RGX-AK-02)
+
 $struct: ParallelPolicy {
     $field: mode: ParallelMode;                  # default Auto
     $field: min_clones: u32; $field: max_clones: u32;          # 1 / 0 (automatic)
@@ -993,6 +1014,10 @@ $struct: ParallelPolicy {
     $field: oversubscribe: u32; $field: theta: u32; $field: runout_limit: u64;               # 4 / 8 / max(4 * chunk, 1 MiB)
     $field: clone_memory_budget: u64; $field: tenant_max_clones: u32; $field: job_max_clones: u32; $field: priority: u8;  # 16 MiB / 8 / 8 / 128
     $field: memo_cap: u32; $field: reorder_cap: u64;            # 65536 entries per chunk trace / 64 MiB (RGX-BMB-19)
+    $field: host_clone_ceiling: u32; $field: deadline_units: u64;   # declared hard ceiling and optional logical deadline (RGX-AS-02, 12)
+    $field: as_tick: u32; $field: as_hold: u32; $field: as_cooldown: u32;   # 8 / 8 / 16 chunk completions (RGX-AS-08)
+    $field: spawn_rate_job: u32; $field: spawn_rate_tenant: u32; $field: spawn_rate_host: u32;   # tokens per second 8 / 64 / 256 (RGX-AS-06)
+    $field: payoff_margin: f32; $field: serial_fraction_floor: f32;   # 2.0 / 0.02 (RGX-AS-04)
     $field: idle_timeout_ms: u32; $field: drain_deadline_ms: u32; $field: repair_ratio_max: f32; # 500 / 50 / 0.25
     $field: verify: VerifyMode; $field: fallback: FallbackPolicy;
 }
@@ -1003,6 +1028,17 @@ $struct: ParallelStats {
     $field: degraded_reason: DegradeReason; $field: fallback_engaged: bool;
     $field: forks_spawned: u64; $field: forks_flushed_fail: u64; $field: forks_flushed_dominated: u64;
     $field: forks_flushed_lower_priority: u64; $field: forks_live_peak: u64;
+    $field: crl_started: u64; $field: crl_blocks_demanded: u64; $field: crl_cancelled: u64; $field: crl_flushed_bytes: u64;   # companion reverse lane (RGX-CRL-18)
+    $field: k_static_max: u32; $field: k_cap: u32; $field: k_eff_peak: u32; $field: k_grow_events: u64; $field: k_shrink_events: u64; $field: k_hysteresis_holds: u64;   # adaptive k (RGX-AK-16)
+    $field: clone_cap: u32; $field: spawn_granted: u64; $field: spawn_denied_budget: u64; $field: spawn_denied_rate: u64; $field: spawn_denied_fair_share: u64; $field: clones_degraded: u64; $field: spawn_thrash_holds: u64;   # adaptive spawn (RGX-AS-12)
+    $field: w_pat: u32; $field: w_cap: u32; $field: w_eff_min: u32; $field: lka_checkpoints: u64; $field: lka_block_bits_used: u32;   # work ceiling, look-ahead (RGX-AW-06, RGX-LKA-08)
+    $field: swl_window_now: u64; $field: swl_rescan_ratio_obs: f32; $field: swl_windows: u64; $field: swl_doublings: u64; $field: swl_halvings: u64;   # stream window lane (RGX-SWL-09)
+    $field: frozen_routed: u64; $field: bt_steps: u64; $field: bt_steps_saved: u64; $field: bt_bailouts: u64; $field: rm_cache_hits: u64; $field: rm_cache_evictions: u64; $field: rm_cache_bytes_used: u64;   # FROZEN lane (RGX-FRZ-19)
+    $field: snapshot_epoch: u64; $field: route_epoch: u64; $field: route_rechecks: u64; $field: learn_submitted: u64; $field: learn_submit_dropped: u64;   # learned set (RGX-LRN-39)
+    $field: trial_started: u64; $field: trial_cda_won: u64; $field: trial_bt_won: u64; $field: trial_bailed: u64; $field: trial_overhead_units: u64; $field: fragment_hits: u64; $field: quarantined_hits: u64;
+    $field: crl_eager_arms: u64; $field: crl_lazy_arms: u64; $field: crl_not_worth_blocks: u64; $field: crl_strikes: u64; $field: crl_instantiate_units: u64;   # learned reverse lanes (RGX-LRN-CRL-26)
+    $field: conv_routed: u64; $field: conv_steps: u64; $field: conv_stack_peak: u32; $field: conv_setup_units: u64; $field: conv_bailouts: u64;   # CONV (RGX-CONV-30)
+    $field: explore_started: u64; $field: explore_overhead_units: u64; $field: compile_cache_hits: u64; $field: compile_cache_misses: u64; $field: compile_cache_evictions: u64; $field: gain_conv_q8: u16;
 }
 
 $fn:"regex_find_all_parallel"($ref CompiledRegex re, $ref str text, ParallelPolicy policy) -> $handle[Result[$list[MatchSpan], RegexError]];
@@ -1031,7 +1067,7 @@ $fn:"regex_program_states"($ref CompiledRegex re) -> u32;      # m_cda
 
 User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §15.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row in error-handling §8.12). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code. **Prefix rule**: `ERR_RGX_*` is the real prefix of every engine enum member below; `ERR_RE_*` are retained only as *std-level aliases* (the alias table below gives the one-to-one mapping, and `from_engine` maps in both directions); `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
 
-> **Registry**: `RegexEngineError` -> `E9290..E9299` with the **overflow band** `E1-929000000..E1-929000019` (owner rule R3-REG-04, registry 8.5.6; the primary band is full, the 14 new members continue in the mirror of `lo = 9290`) has its row in §8.12 of the error registry (toolchain block). The underlying type is `u64` because overflow codes are `u64`. Members `E1-929000000..E1-929000010` are the clone and partition failures of the rule book (Section 13.9); `ERR_RGX_QUANTIFIER_OVERFLOW` resolves PENDING R3-RGX-01 for the engine; `ERR_RGX_MEMORY_BUDGET_EXCEEDED` is the engine counterpart of the redefined `ERR_RE_MEMORY_BUDGET_EXCEEDED`. Renamed members: `ERR_RGX_STEP_BUDGET_EXCEEDED` -> `ERR_RGX_COST_BUDGET_EXCEEDED` (same code `E9291`).
+> **Registry**: `RegexEngineError` -> `E9290..E9299` with the **overflow band** `E1-929000000..E1-929000019` (owner rule R3-REG-04, registry 8.5.6; the primary band is full, the 18 new members continue in the mirror of `lo = 9290`) has its row in §8.12 of the error registry (toolchain block). The underlying type is `u64` because overflow codes are `u64`. Members `E1-929000000..E1-929000010` are the clone and partition failures of the rule book (Section 13.9); `ERR_RGX_QUANTIFIER_OVERFLOW` resolves PENDING R3-RGX-01 for the engine; `ERR_RGX_MEMORY_BUDGET_EXCEEDED` is the engine counterpart of the redefined `ERR_RE_MEMORY_BUDGET_EXCEEDED`. Renamed members: `ERR_RGX_STEP_BUDGET_EXCEEDED` -> `ERR_RGX_COST_BUDGET_EXCEEDED` (same code `E9291`).
 
 ```vetra
 @error_band("E9290..E9299", overflow: "E1-929000000..E1-929000019")
@@ -1059,7 +1095,11 @@ $enum: RegexEngineError : u64 {
     ERR_RGX_QUANTIFIER_OVERFLOW = E1-929000010,      # counted bound above max_repeat (resolves R3-RGX-01)
     ERR_RGX_MEMORY_BUDGET_EXCEEDED = E1-929000011,   # recurrent memory live bytes above memory_budget (std ERR_RE_MEMORY_BUDGET_EXCEEDED)
     ERR_RGX_BOUND_VIOLATED = E1-929000012,           # internal: the run-time bound assertion of RGX-BMB-09 failed (defect of the static analysis)
-    ERR_RGX_OUTPUT_LIMIT_EXCEEDED = E1-929000013     # max_output_bytes, max_matches or max_template_expansion exceeded (std ERR_RE_OUTPUT_LIMIT_EXCEEDED, E14219)
+    ERR_RGX_OUTPUT_LIMIT_EXCEEDED = E1-929000013,    # max_output_bytes, max_matches or max_template_expansion exceeded (std ERR_RE_OUTPUT_LIMIT_EXCEEDED, E14219)
+    ERR_RGX_CATALOG_VERSION = E1-929000014,          # a serialised program needs a newer FROZEN catalog version than this engine has (RGX-FRZ-05)
+    ERR_RGX_NOT_FROZEN = E1-929000015,               # Engine::Frozen forced on a pattern that is not FROZEN (std ERR_RE_UNSUPPORTED_FEATURE, RGX-FRZ-01)
+    ERR_RGX_SNAPSHOT_INTEGRITY = E1-929000016,       # a frozen-set image fails its Merkle root, signature or parent check; returned by frozen_set_verify only, no std mapping (RGX-LRN-05, 38)
+    ERR_RGX_SNAPSHOT_ROLLBACK = E1-929000017         # a frozen-set image whose epoch is not above the installed epoch; returned by frozen_set_verify only (RGX-LRN-05, 38)
 }
 ```
 
@@ -1225,14 +1265,20 @@ $export: {
                $state_rcoord_idle, $state_rcoord_scaling_up, $state_rcoord_running, $state_rcoord_draining,
                $state_rcoord_scaled_down, $state_rcoord_faulted, $state_rcoord_fallback,
                $state_rclone_spawned, $state_rclone_warming, $state_rclone_working, $state_rclone_draining, $state_rclone_terminated,
-               $state_fork_spawned, $state_fork_stepping, $state_fork_flushed, $state_fork_accepted };
+               $state_fork_spawned, $state_fork_stepping, $state_fork_flushed, $state_fork_accepted,
+               $state_crl_idle, $state_crl_armed, $state_crl_running, $state_crl_cancelled, $state_crl_exhausted, $state_crl_flushed,
+               $state_bt_idle, $state_bt_armed, $state_bt_exploring, $state_bt_backtracking, $state_bt_accepted, $state_bt_failed, $state_bt_bailed_out, $state_bt_flushed,
+               $state_learner_idle, $state_learner_collecting, $state_learner_validating, $state_learner_admitting, $state_learner_ranking, $state_learner_publishing, $state_learner_backoff,
+               $state_trial_idle, $state_trial_watching, $state_trial_racing, $state_trial_cda_won, $state_trial_alt_won, $state_trial_alt_bailed, $state_trial_cancelled, $state_trial_flushed,
+               $state_conv_idle, $state_conv_compiled, $state_conv_running, $state_conv_backtracking, $state_conv_accepted, $state_conv_failed, $state_conv_bailed_out, $state_conv_flushed,
+               ComputeProfile, CostWeights, FrozenSetInfo };
     $fn: {
         regex_compile, regex_compile_const, regex_is_match, regex_find, regex_find_at,
         regex_captures, regex_find_iter, regex_replace, regex_split, regex_find_stream,
         regex_find_all_parallel, regex_is_match_parallel, regex_replace_all_parallel, regex_split_parallel, regex_find_batch_parallel,
-        regex_find_traced, regex_program_states
+        regex_find_traced, regex_program_states, frozen_set_info, frozen_set_verify
     };
-    $stmac: { regex_clone_coordinator_fsm, regex_clone_fsm, regex_fork_fsm };
+    $stmac: { regex_clone_coordinator_fsm, regex_clone_fsm, regex_fork_fsm, regex_crl_fsm, regex_bt_fsm, regex_learner_fsm, regex_trial_fsm, regex_conv_fsm };
 }
 ```
 
@@ -1325,10 +1371,71 @@ $struct: $state_fork_accepted { u32 fork_id; u64 end_offset; u32 rank; }
 
 Captures (RGX-CDA-20, RGX-BMB-15): the forward CDA with rank-only forks and `origin` tracking finds the match and its start (no reverse scan, RGX-BMB-04); the captures are recovered by a **checkpointed parent-pointer trace**: one replay of `[s, e)` keeps the ordered live lists at checkpoints every `ceil(sqrt(len))` positions, the winning chain is followed backwards segment by segment (each segment recomputed from its checkpoint) and only `Save` instructions on the chain are read: **time `<= 2 * len(match) * W` = `O(len(match))`, space `O(sqrt(len(match)) * W + groups)`**. The PikeVM thread-slot memory `O(m * slots)` is not in the default path. PENDING R3-RGX-48 (`sqrt` space adopted over `O(len log len)` time).
 
+## 26.6 The companion reverse lane (CRL), lazy tail-only assistance for iteration
+
+Normative text: Section 7.17 of the rule book (`RGX-CRL-01..22`, machine `regex_crl_fsm`, Section 8.11). The CRL is an **optimisation on top of the backward all-matches mode** (RGX-BMB-02), for the same programs only: counter-free, unbounded-overshoot regular programs on in-memory haystacks (never streams; never counted, RM, `\G`, `\X` programs). Where `a+b|a`, `x*y|x`, `(a|b)*c|a` make a forward iteration reread the overshoot, the main lane **arms the lane lazily**: after a reported match, when `rescan > crl_theta_k * adv + crl_c_k` (defaults `2` and `4096`, multiplied by `4^k` for the `k`-th arm, at most 3 arms) and `L - pos >= crl_min_remaining = 262 144`, and the unified budget check passes (`rescan + crl_planned + 2 * (L - pos) <= 4 * L + 4096`). The lane runs the right-to-left recurrence over the **overshoot-prone tail only** (the states reachable from an unbounded loop that sits in a higher-priority alternative followed by a mandatory element, with a lower-priority alternative that can match), publishes block summaries `(epoch, block)` through lock-free SPSC rings (`demand`, `cancel` main to lane; `summary`, `exhausted`, `failed` lane to main), and the main lane **resolves** a thread that enters the tail by a lookup `B_p[interface]` (undefined: flushed at once; defined: a pending candidate), so the tail is never scanned forward. The switch-over happens at the **logical tick** `t_star = t_arm + ceil((L - pos_arm) / crl_speed)`, so counters, budget errors and results do not depend on lane speed. The main lane **cancels** (and the lane stops at the next block boundary and flushes its checkpoints, tables and tail forks at once, ready and zero-filled for the next haystack) when the overshoot has subsided (16 matches within the thresholds), when `L - pos < crl_min_remaining`, when the budget check would fail, or on an external cancel or scale-down. **The CRL gives no asymptotic gain over the eager backward mode** (the dependency is sequential: the lane must reach the left end of the needed region first); its gains are memory (tail states only), laziness and early cancellation. Statistics: `crl_started`, `crl_blocks_demanded`, `crl_cancelled`, `crl_flushed_bytes`.
+
+```vetra
+$struct: $state_crl_idle      { u64 generation; }
+$struct: $state_crl_armed     { u64 epoch; u64 pos_arm; u64 planned_charge; }
+$struct: $state_crl_running   { u64 epoch; u64 block; u64 blocks_total; u64 bytes_processed; }
+$struct: $state_crl_cancelled { u64 epoch; u64 below_block; u8 reason; }
+$struct: $state_crl_exhausted { u64 epoch; u64 blocks_held; }
+$struct: $state_crl_flushed   { u64 epoch; u64 flushed_bytes; }
+# idle -> armed (crl_arm) -> running (demand_received) -> exhausted (all_blocks_done) | cancelled (cancel_received, lane_failed)
+# exhausted -> flushed (release) | cancelled; cancelled -> flushed (flush_done); flushed -> idle (return_to_pool)
+```
+
 # 27. PYTHON `re` COMPATIBILITY DIALECT AND THE RECURRENT-MEMORY MATCHER
 
 - `Dialect::PythonRe` (flag `RegexFlags::PythonRe`, bit `0x80000`; module `$std::regex::pyre` of the library) switches **every** difference of the rule book's comparison table 11.1 to CPython `re` 3.13 behaviour (`$` before a final newline, `\Z` = absolute end, empty matches adjacent to the previous match reported with the `must_advance` rule, only `(?P<n>..)`, unknown ASCII-letter escapes are errors, global inline flags only at the start, `re.A I L M S X U DEBUG`, `\p \X \G \K \R \h \Q` not recognised, fixed-width look-behind, atomic/possessive (3.11), conditionals `(?(id)yes|no)`, CPython class definitions and case folding, template syntax, `split`/`findall` shapes, `escape`, Match API with code point offsets, `pos`/`endpos`, `re.error` mapped to the existing `RegexError` variants). Rules `RGX-PYC-01..32`; 334 vectors generated by running CPython 3.14.4 (`P`, with `P14` for 3.14-only rows); deviations D1-D10. The dialect runs on the **same CDA core**; back-references, look-around, conditionals, atomic and possessive constructs are RM constructs.
 - **Recurrent-memory matcher (RM)** replaces the bounded backtracker (aliases in rule book 7.10.1): the same fork mechanism with the capture signature and look-around verdict as extra fork fields, **cost budget** (`cost_budget`, units = entry updates + 4 per allocation, credited on flush) and **memory budget** (`memory_budget`, live bytes), deterministic exhaustion (`ERR_RGX_COST_BUDGET_EXCEEDED`, `ERR_RGX_MEMORY_BUDGET_EXCEEDED`), no partial results, volatile memory tiered in `$tier0_cache` / `$tier2_dram` / `$tier4_zram`, whole-haystack per clone (never chunk-split unless `rm_poly` and a non-exhaustible budget). Old names (`Backtrack`, `backtrack_steps`, `backtrack_depth`, `step_budget`, `ERR_RE_STEP_BUDGET_EXCEEDED`, `ERR_RE_BACKREF_DEPTH_EXCEEDED`, `RGX-BKT-*`) remain valid aliases.
+
+# 28. ADAPTIVE LIMITS: k, SPAWN, WORK CEILING, LOOK-AHEAD AND STREAM WINDOWS
+
+Normative text: Sections 7.18-7.22 of [`regex-rules.md`](../others/regex-rules.md) (`RGX-AK-*`, `RGX-AS-*`, `RGX-AW-*`, `RGX-LKA-*`, `RGX-SWL-*`). The fixed limits of the first revision are **functions of declared parameters**; the dividing line is determinism.
+
+- **Adaptive `k` (BOMB-12, RGX-AK).** Compile time: `rho = min(1, M_fork / sum_j(e_j * k_static_j), W_fork / sum_j(k_static_j))` with `M_fork = memory_budget - M_aux` (`M_aux = 16 * ceil(sqrt(L_decl * m)) + 8 * 4096 + 2^20 + M_lka`: backward mode, companion lane, look-ahead checkpoints, trace, output) and `W_fork = w_cap - (c1 + 4 * leaves)`; `k_cap_j = ceil(rho * k_static_j)`; `StrictLinear` accepts iff `rho = 1`. Run time: `k_eff_j` starts at `min(k_cap_j, max(1, ceil(min(span_j, L_chunk) / 64)), lanes)`, **doubles** when the live demand reaches `3/4` of the capacity and **halves** after `4096` scalars below `1/8` (hysteresis); `k_eff` is capacity only, results never depend on it. **Determinism rule:** everything that can change a result or an error is a function of declared values and logical counters; measured hardware (cores, SIMD width, free memory, clock) changes speed only. `$std::regex::calibrate` (outside the engine) turns measurements into plain option values that the caller passes in.
+- **Adaptive spawn (BOMB-18, RGX-AS).** `clone_cap = clamp(1, min(C_pay, C_mem, C_cpu, C_fair), C_hard)`; payoff model `C_pay = floor((1 + sqrt(1 + 4 * n * w * (1 - rho) / (mu * (S + G)))) / 2)` with `S = 2^20 + M_clone / 16`, `G = 2^16`, `mu = 2`; weighted max-min fairness over tenants (weights `(1 + priority / 32)` discounted by recent usage); token buckets 8 / 64 / 256 spawns per second (job / tenant / host); start with the minimum useful clones, **grow** by doubling, **shrink** by the scale-down protocol, hysteresis `as_hold = 8`, `as_cooldown = 16`. **Unlike `k`, measured load and hardware may drive the limit** because the clone count never changes a result; a spawn denial degrades to fewer clones and never raises an error.
+- **Adaptive work ceiling (BOMB-34, RGX-AW).** `w_cap = work_budget_units / target_size` (default `65 536`); `StrictLinear` accepts iff `W <= w_cap`; `Budgeted` runs under `search_work_budget = w_cap * (L + 1) + 4 * w_cap` with the deterministic `ERR_RE_COST_BUDGET_EXCEEDED`; pure literal alternations are exempt (Aho-Corasick).
+- **Look-ahead checkpointing (BOMB-35, RGX-LKA).** A mode of the companion reverse lane: the right-to-left reverse state `R_p` of the look-ahead body is checkpointed at block boundaries (`nb * |A|` bits) and one block of verdict bits is recomputed on demand: **time `<= 2 * L * W_A`, space `2 * sqrt(L * |A|)` bits** (`bp = sqrt(L * |A|)`); `r` look-aheads: `2 * sqrt(r * L * sum|A_i|)` bits.
+- **Stream window lane (BOMB-36, RGX-SWL).** Counter-free streams are processed in windows defined by **stream positions** (never by delivery chunks): the companion lane runs right to left over the buffered window; a window slides only when it advances by at least half its size; total work `<= 4 * consumed * W + 2 * Wn * W`; the window size adapts from the observed overshoot ratio with hysteresis; every other stream program keeps the budgeted route.
+
+# 29. THE FROZEN LANE: SCOPED BACKTRACKING FOR CATALOGUED SHAPES
+
+Normative text: Section 7.23 and machine `regex_bt_fsm` (Section 8.12) of the rule book (`RGX-FRZ-01..20`). **Owner instruction:** a frozen class of patterns that explode the counting divergent automaton (large sparse `k_static`, for example `(a|b)*a(a|b){5000}`) but run cheaply on backtracking; for them the same compiled FSA is run by a sequential backtracking executor with **backward state transitions** (choice-point stack, trail of undo records), **no divergent forks, no `k` parallel steps, no pipelining, no companion reverse lane**, with a volatile memory (failed-state memo, run cache) and a recurrent memory (persistent cache of pure facts across target strings). **This is a scoped override of "no backtracking anywhere": backtracking exists only here.**
+
+- **Class and classifier (RGX-FRZ-02, 03).** Frozen-eligible iff: no nested unbounded loops; every unbounded loop body is an unambiguous code (prefix-code alternation or single tokens); no consecutive unbounded loops with overlapping first sets; alternations inside loops have disjoint `FIRST_{k_la}`; no counted multi-token body; at most `u_max = 6` unresolved choices outside loops; back-references only over bounded groups. This excludes every EDA/IDA structure (the Weber-Seidl criteria), so `(a+)+$`, `(a|aa)+$`, `(x+x+)+y`, `(?:a|ab|abc){2000}` are **never** frozen. The classifier is conservative: it may reject a cheap pattern, it never accepts an exponential one.
+- **Cost model and routing (RGX-FRZ-04).** `C_cda = (L + 1) * W`, `C_bt = (L + 1) * beta` with `beta = 2^{u_out} * (c_b + m_det + 2 * m_memo)`; route iff `gamma * beta <= W`, `beta <= w_cap` and the shape is in the **frozen catalog** (immutable, versioned, hash-consed shape signatures: class symbols by Venn pattern, counted bounds by magnitude class); all inputs declared or static, never measured.
+- **Bail-out (RGX-FRZ-12).** Logical step budget `bt_budget = ceil(4 * beta * (L + 1)) + 4 * beta`; on exceeding it the lane abandons at that step deterministically and the **CDA runs the search from scratch**: total cost `<= bt_budget + C_cda`.
+- **Memory (RGX-FRZ-09..11).** Volatile: failed-state memo (interval form for runs), run cache, flushed at the end of each search. Recurrent: per-program persistent cache of pure facts `(state, length, digest)` of closed sub-programs, exact bytes up to 64 bytes, keyed 128-bit digest above (collision probability `<= Q * N / 2^128`), deterministic logical-clock eviction, invalidation by `program_hash` / `limits_hash` / `catalog_version`, per-tenant isolation, per-clone private view over a frozen seed; cache state never changes a result or error (`bt_steps` is charged as if every lookup missed, `bt_steps_saved` reports the saving).
+- **Integration.** Self-clone: not chunk-splittable (one clone per haystack, batches may use clones). Python dialect: native (`(a|b)\1` frozen, `(\w+)\s\1` not). Machines: `regex_bt_fsm` (idle, armed, exploring, backtracking, accepted, failed, bailed_out, flushed) and the coordinator events `frozen_route`, `bt_bailout`. Diagnostics: `ERR_RGX_NOT_FROZEN`, `ERR_RGX_CATALOG_VERSION` (overflow band). Statistics: `frozen_routed`, `bt_steps`, `bt_bailouts`, `rm_cache_hits`, `rm_cache_evictions`, `rm_cache_bytes`.
+
+> **PENDING CONVENTION (R3-RGX-60)**: is backtracking allowed beyond FROZEN patterns? Default **NO**. **PENDING CONVENTION (R3-RGX-61, R3-RGX-62)**: defaults and the catalog-only routing. **PENDING CONVENTION (R3-RGX-54..59)**: adaptive-k and adaptive-spawn defaults, machine-dependent limits (not implemented), admission control, timing side channel. Logged in `.dmp/.oth/round3/pending-decisions.md`.
+
+# 30. THE FROZEN SET WITH ONLINE LEARNING
+
+Normative text: Section 7.24 of [`regex-rules.md`](../others/regex-rules.md) (`RGX-LRN-01..40`); machines `regex_learner_fsm` (8.13, `RGX-FSM-27`) and `regex_trial_fsm` (8.14, `RGX-FSM-28`). **Owner clarification (2026-11-14):** the set is *frozen from users* (they cannot edit it or slow the engine through it), while the engine **continuously learns** which fragments run cheaper on backtracking, certifies them, ranks them (PageRank style), and routes to the backtracking lane **at pattern start**. Backtracking is allowed only for frozen-set fragments (seed, learned, tenant-private) and the bounded trial.
+
+- **Snapshot (RGX-LRN-02..05).** Immutable, versioned, signed image `header, entries sorted by fragment hash (<= 4 KiB each), hash index, signature`; Merkle root over `SHA-256(0x00 || entry)` leaves; readers pin an epoch and get it through an **RCU atomic pointer swap**; only the **learner** (internal, sandboxed, low priority) publishes epoch `N + 1`; a replayed, forked, tampered or unsigned image is dropped (`ERR_RGX_SNAPSHOT_INTEGRITY` `E1-929000016`, `ERR_RGX_SNAPSHOT_ROLLBACK` `E1-929000017`, diagnostics only: compile and search never fail or change because of a snapshot error). The seed set (epoch 0) is built into the engine (catalog v1 plus a few `CRL` and `CONV` shapes). Persistence: an atomic file replace through the registered file service; **no SYNC-GATE of its own**.
+- **Fragments, not patterns (RGX-LRN-08..11).** An entry stores the **canonical shape** of the sub-automaton where the strategy pays (repetition window for `BT`/`CONV`, overshoot-prone tail for `CRL`, look-ahead body for `CRL_LKA`): classes become Venn symbols, literals length and class membership, counts magnitude classes, commutative alternations sorted. A **keyed Merkle-style hash** (`BLAKE3-128`) of every subtree is computed bottom-up in `O(pattern size)` and probed in the index: **a new pattern is compared with all entries at once**. Three generalisation levels (`L0` exact, `L1` magnitude, `L2` class membership). The stored **certificate** holds the soundness class (from the static analysis), the backtrack degree bound and the simulated and observed cost ratios.
+- **Routing and trial (RGX-LRN-12..18).** At compile time a hit plus the whole-program static analysis plus the cost model routes **directly** to the lane (`strategy`, `route_epoch` recorded; re-checked at most once per epoch). For an **unknown** but statically eligible program, when the CDA's logical cost counter reaches `trial_floor = 2^22` units **and** `W >= tau * beta` (`tau = 4`), the **BT lane starts as a race** on a second lane (two-way logical-time messages, first to finish wins in logical time, ties to the CDA, loser cancelled and flushed, results identical; total `<= 2 * C_cda`). A winning run only submits **evidence** (no user bytes); **trial is never proof**: the learner admits only after the static gate (G1), the simulated cost at three sizes (G2), the quorum (G3) and the capacity and rate limits (G4).
+- **Safety (RGX-LRN-19..25).** The BT lane **always** runs under `bt_budget` with bail-out to the CDA (also for certified entries). Poisoning defence: per-tenant rate limits, **`k`-anonymity quorum** (`N_q = 3` qualified tenants, `J_q = 8` jobs over 2 epochs, 4 counted jobs per tenant) before the **global** set (until then a **private** set per tenant), sybil resistance by the age floor and by **TrustRank**, deterministic admission delay `PRF mod 8` epochs, quarantine and demotion by bail-out rate (`> 1/16` over `>= 64` uses), removal only by the learner. Privacy: shape-level global set, isolated private sets, leakage `<= 1` bit per fragment per epoch with `k = 3`. Learner limits: 2 % CPU, 64 MiB, throttling; learning never blocks searching.
+- **Ranking (RGX-LRN-26..30).** `S = (30 PR^ + 25 U^ + 25 B^ + 10 R + 10 C^) / 100 * (1 - min(1, 16 * bail))` with TrustRank `PR` (damping `0.85`, teleport to seed and quorum-admitted entries mixed with capped usage, 24 fixed iterations in Q32.32 integer arithmetic: bit-identical everywhere), usage, measured benefit, recency decay (half-life 8 epochs), certificate strength; capacity `65 536` entries, eviction to 90 %, 2-epoch probation, seed entries pinned; hot entries in the fastest tier.
+- **Determinism (RGX-LRN-31..34).** The learned set changes **speed only**. Budget errors use the **engine-independent model meter** `(p_end + 1) * W(P)` (`p_end` = end of the match or `L`): a BT or CONV run charges as the CDA would have. `learn_mode = Test(seed)` makes the learner a pure function (epochs only by `learner_step`). Volatile and recurrent memories are keyed by the **route** and invalidated when it changes.
+
+# 31. LEARNING THE REVERSE LANES (STRATEGY TAGS, EAGER ARMING, NOT-WORTH)
+
+Normative text: Section 7.25 (`RGX-LRN-CRL-01..28`). Entries carry `strategy in { BT, CRL, CRL_LKA, SWL, CONV, CDA }`. A lazy-armed companion lane that **finishes and saves work** (`rescan_avoided >= 4 * crl_planned`, logical counters) submits the **canonical overshoot-prone tail** (RGX-CRL-04) with an **interface description** (tail states in canonical numbering, **already edge-reversed** transitions in priority order, interface and accepting states, block-size hint); admission needs the **static eligibility** (counter-free, in-memory, regular, non-empty proper tail), so counted, back-reference (RM), stream, no-prone-loop and whole-program-tail programs are **never admitted**. A compiled program with a hit gets `eager = true`: the first iterating search **arms the lane at once** (reversed tables instantiated from the entry in `O(|T| + classes)`, pooled lane, planned switch tick `ceil(L_remaining / crl_speed)`), with no counter wait and no forward rescan. **Negative learning:** a lane cancelled for density, small remaining region or cost records a strike (`ttl = min(64, 8 * 2^(strikes - 1))` epochs) and the fragment is not armed eagerly until it expires; an external cancel creates no strike; a worthwhile lazy run clears strikes. **Reverse details:** the reversed tail `R_T` has the states `T + ACC`, reversed edges, start and accept swapped (the run starts at `ACC` and accepts at the interface states); leftmost-first priority is kept because `B_p[q]` is the end of the **first successful path in forward priority order**; blocks are walked right to left with boundaries moved to scalar starts (UTF-8 safe), checkpoints of `|T|` words, two materialised blocks. **Precedence:** `BT` and `CRL` are mutually exclusive on one program (BT runs the whole program in sequential order; a BT fragment makes the program non-counter-free); `CRL` tail and `CRL_LKA` body on disjoint regions may combine (`crl_lanes_max = 2`); otherwise the lower weighted cost wins, ties `CDA > CRL > BT > CONV`. Results are identical with eager, lazy, off, cancelled lanes and any learner state (RGX-TST-40).
+
+# 32. THE CONVENTIONAL STRATEGY CONV AND THE ROUTER
+
+Normative text: Section 7.26 (`RGX-CONV-01..33`), machine `regex_conv_fsm` (8.15, `RGX-FSM-29`). **Owner extension (2026-11-14):** for some patterns and targets the old conventional way (a lean sequential backtracking matcher in the style of CPython `sre`) is cheaper in compute, memory or time than every other method; this is a **second scoped backtracking executor** beside the BT-FSA lane.
+
+- **The VM (RGX-CONV-02..07).** Compact opcode program (`LITERAL, NOT_LITERAL, ANY, IN, AT, SPLIT/JUMP, REPEAT_ONE, MIN_REPEAT_ONE, REPEAT_INIT/CHECK/NEXT, MARK, GROUPREF, ASSERT/ASSERT_NOT/ASSERT_END, SUCCESS`), explicit choice stack and trail, info block (literal prefix, first-byte set, widths, anchor) with Horspool-style skipping and the next-literal shortcut of tight loops. **Compile is `O(pattern size)`: no automaton, no `k_static` analysis, no fork or volatile-memory allocation** (`S_conv = 8 * ops` against `S_cda = 4096 + 64 * nodes + 8 * k_words`). **Safety:** the CONV certificate (no nested unbounded loops, unambiguous loop bodies, disjoint first sets in loop alternations, no nullable unbounded loop body, bounded back-reference groups) **or** the tiny-input guard (`L <= 4096`, `ops <= 256`); the **logical step budget** `conv_budget = ceil(4 * beta_u * (L + 1)) + 4 * beta_u` always applies and a bail-out runs the **CDA from scratch**: total `<= conv_budget + S_cda + C_cda`. Look-behind, conditionals, atomic and possessive forms, `\K` and recursion are never CONV-eligible. Results equal the CDA, the PikeVM oracle and (Python dialect) CPython `re`; `7088` random comparisons with CPython showed `0` differences.
+- **Cost vector and router (RGX-CONV-10..14).** `C_s = (S, U, M)` (setup units, work units, peak memory words), weights `(w_setup, w_work, w_memory) = (1, 1, 16)`, `expected_calls n`; `J_s = w_setup * S / n + w_work * U + w_memory * M`; the router picks `CDA` unless another eligible strategy has `route_margin * g_s * J_s <= g_CDA * J_CDA` (`route_margin = 1.25`, learned gains `g` in `[1/4, 4]`), ties `CDA > CRL > BT > CONV`. Declared parameters may change eligibility and routing; learned gains only choose among eligible strategies; none changes a result, an error or a budget-error decision.
+- **One-shot calls (RGX-CONV-15).** A call on an uncompiled pattern runs parse, `O(pattern size)` static features, the router with `n = 1`, and compiles **only what the chosen strategy needs**; a compile cache keyed by `(pattern hash, flags, dialect, options hash, route epoch class, tenant)` (4096 entries, 16 MiB, quota 256, logical-clock LRU) avoids recompilation. Example: `\d{3}-\d{4}` on `555-1234`: CDA `4686` units, CONV `47` units.
+- **Learning (RGX-CONV-20..26).** Evidence records carry the cost-vector ratio per strategy; the learner learns a **gain `g_s` per shape class** (Q8.8, `[1/4, 4]`, at most a factor 2 per epoch); crossover thresholds emerge where `g_conv * J_conv = g_alt * J_alt`. **Bounded exploration:** epsilon-greedy `1/32` by a deterministic PRF, only inside the uncertainty band `|ln(J'_a / J'_b)| <= ln 2.5`, a **hard overhead cap of 3 %** of the work so far, shadow run on a second lane under the same budget (race of RGX-LRN-16). The CONV trial triggers: (i) router at first use, (ii) race when the CDA counter exceeds the threshold, (iii) submission after a cheaper finish within budget and the certificate or guard. Ranking benefit term: compile units + steps + memory saved; demotion when `g_conv >= 1 / route_margin`.
 
 # 24. RULE BOOK ALIGNMENT (`regex-rules.md`)
 
@@ -1354,6 +1461,11 @@ Captures (RGX-CDA-20, RGX-BMB-15): the forward CDA with rank-only forks and `ori
 | 25 self-cloning, degradation | RGX-CLONE-01..58, RGX-FSM-22, RGX-FSM-23 (machines 8.8, 8.9), RGX-ASY-02, RGX-ASY-06 |
 | 26 CDA, counting states, volatile recurrent memory, flush | RGX-CDA-01..30, RGX-CDA-FLUSH-01..14, RGX-CNT-01..34, RGX-RMM-01..22, RGX-FSM-24 (machine 8.10) |
 | 27 Python dialect, RM | RGX-PYC-01..32, RGX-RMM-* |
+| 28 adaptive limits | RGX-AK-01..20, RGX-AS-01..13, RGX-AW-01..06, RGX-LKA-01..11, RGX-SWL-01..09 |
+| 29 FROZEN lane | RGX-FRZ-01..20, RGX-FSM-26 (machine 8.12); catalog superseded by chapter 30 |
+| 30 frozen set with online learning | RGX-LRN-01..40, RGX-FSM-27, RGX-FSM-28 (machines 8.13, 8.14), RGX-TST-39 |
+| 31 learned reverse lanes | RGX-LRN-CRL-01..28, RGX-TST-40 |
+| 32 CONV strategy and router | RGX-CONV-01..33, RGX-FSM-29 (machine 8.15), RGX-TST-41 |
 
 Corrections made to this document by the rule book (each is a rule, not a preference):
 
