@@ -61,12 +61,12 @@ The 65,536 ids are split into 256 blocks of 256. 240 blocks are assigned to the 
 | `NUM` | Numerical analysis and optimization methods | `0xD9`-`0xDE` | `0xD900`-`0xDEFF` | 1,536 | 978 | 0 | 558 | 63.7% |
 | `FIN` | Finance and economics | `0xDF`-`0xE1` | `0xDF00`-`0xE1FF` | 768 | 342 | 0 | 426 | 44.5% |
 | `TRANS` | Integral transforms (Fourier, Laplace, Z, Mellin, Hankel) | `0xE2`-`0xE4` | `0xE200`-`0xE4FF` | 768 | 0 | 0 | 768 | 0.0% |
-| `ANAL` | Analysis: functional, complex, measure, convex, fractional | `0xE5`-`0xE9` | `0xE500`-`0xE9FF` | 1,280 | 828 | 0 | 452 | 64.7% |
+| `ANAL` | Analysis: functional, complex, measure, convex, fractional | `0xE5`-`0xE9` | `0xE500`-`0xE9FF` | 1,280 | 1,280 | 0 | 0 | 100.0% |
 | `GFX` | Computer graphics, robotics, geodesy and navigation | `0xEA`-`0xEC` | `0xEA00`-`0xECFF` | 768 | 108 | 0 | 660 | 14.1% |
 | `INFO` | Cryptography, coding and information theory | `0xED`-`0xEF` | `0xED00`-`0xEFFF` | 768 | 0 | 0 | 768 | 0.0% |
 | `RESV` | Reserved for future patterns and experimental ids | `0xF0`-`0xFF` | `0xF000`-`0xFFFF` | 4,096 | 0 | 0 | 4,096 | 0.0% |
 
-Totals: **39,667** patterns; **38,242** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
+Totals: **40,119** patterns; **38,694** in their domain blocks, **1,425** in the overflow range `0xF000`-`0xF7FF` (domains that outgrew their blocks keep their logical domain in the registry `domain` column; `0xF000`-`0xF7FF` has 623 ids left); `0xF800`-`0xFFFF` (2,048 ids) is still reserved.
 
 ## 3. Reserved ranges (`0xF000`-`0xFFFF`)
 

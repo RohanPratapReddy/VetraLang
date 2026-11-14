@@ -1,7 +1,7 @@
 # GRADIENT TREE CONTAINER — `GradientTree` (`$std::tree::grad`) : A FROZEN, ASYNC-ACCESSIBLE DERIVATIVE-RULE TREE OVER THE ENTIRE `derivatives.md` CATALOG
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-trees-containers-library.md`](../../../std/graphs/std-trees-containers-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
-- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 39667 entries** of [`derivatives.md`](./derivatives.md) (38534 table rows + 1133 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
+- **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 40119 entries** of [`derivatives.md`](./derivatives.md) (38986 table rows + 1133 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
 - **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
@@ -40,7 +40,7 @@ Point lookups never walk the tree: a **perfect hash** jumps straight to the leaf
 
 ```mermaid
 flowchart LR
-    CAT["derivatives.md<br/>(39667 entries, source of truth)"]
+    CAT["derivatives.md<br/>(40119 entries, source of truth)"]
     BLD["GradientTreeBuilder<br/>parse -> canonicalize -> hash-cons -> PHF"]
     VGT[".vgt file (mmap, CRC32C)"]
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
@@ -83,19 +83,19 @@ The tree has **4 levels** below the root. The shape is fixed by `derivatives.md`
 | Level | Name | Count (*computed*) | Example |
 | :-: | :--- | :-: | :--- |
 | 0 | Root | 1 | `grad` |
-| 1 | **Part** (a major section of `derivatives.md`) | 303 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
-| 2 | **Chapter** (a topic table) | 656 | "Trigonometry", "Special Functions", "Matrices" |
-| 3 | **Group** (a bold sub-heading or the Rules block) | 1967 | "Rules", "Constants and powers", per-family activation groups |
-| 4 | **Leaf** (one rule or one table row) | 39667 | `sin(x) -> cos(x)` |
+| 1 | **Part** (a major section of `derivatives.md`) | 312 | "Calculator coverage", "Sentinel activation library", "Polynomial ... number theory" |
+| 2 | **Chapter** (a topic table) | 665 | "Trigonometry", "Special Functions", "Matrices" |
+| 3 | **Group** (a bold sub-heading or the Rules block) | 1999 | "Rules", "Constants and powers", per-family activation groups |
+| 4 | **Leaf** (one rule or one table row) | 40119 | `sin(x) -> cos(x)` |
 
-Total branch records (levels 1-3 plus root): **2927**.
+Total branch records (levels 1-3 plus root): **2977**.
 
 ### 3.1 Leaf kinds
 
 | `LeafKind` | Meaning | Count (*computed*) |
 | :--- | :--- | :-: |
 | `Rule` | A differentiation **rule** (`Name: lhs -> rhs`): structural, takes sub-derivatives as inputs (product, chain, Faa di Bruno, Itô, adjoint, ...) | 1133 |
-| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 38534 |
+| `Row` | A **function derivative row** (`expression | derivative`): closed form or recurrence for one function/shape | 38986 |
 
 ---
 
@@ -264,7 +264,7 @@ $struct: DomainGuard {
 
 | Section | Target tier | Why |
 | :--- | :--- | :--- |
-| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 331116 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
+| `HeadIndex`, `BranchMeta`, `GradBranchRecord` | **`$tier0_cache`** | Probed on every lookup; 335154 B in total, sized for L2 (the hot subset, one probe + one leaf, stays in L1) (see budget) |
 | `GradLeafHot[]` | **`$tier2_dram`** (2 MB HugePages, `madvise` hot) | One 8-byte read per lookup; sequential for subtree scans; no TLB thrash |
 | Eager `RuleProgram`s (elementary, activations, losses, core rules) | **`$tier2_dram`** | Compiled at build, always resident |
 | Lazy `RuleProgram`s (special, matrix, tensor, number theory, ...) | **`$tier4_zram`** until first use | LZ4-compressed; decompressed block on first compile/use |
@@ -276,17 +276,17 @@ $struct: DomainGuard {
 
 | Quantity | Formula | Value |
 | :--- | :--- | :-: |
-| Leaves `N` | rows + rules | **39667** |
-| Branch records `B` | root + parts + chapters + groups | **2927** |
-| Hot leaf array | `8 * N` bytes | **317336 B** |
-| Branch records | `16 * B` bytes | **46832 B** |
-| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **284284 B** |
-| **Total hot working set** | leaf + branch + HeadIndex | **648452 B** |
-| Raw catalog text (expr + deriv) | UTF-8 bytes | 3900354 B |
-| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1382192 B |
-| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 38924 distinct, 1405 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
+| Leaves `N` | rows + rules | **40119** |
+| Branch records `B` | root + parts + chapters + groups | **2977** |
+| Hot leaf array | `8 * N` bytes | **320952 B** |
+| Branch records | `16 * B` bytes | **47632 B** |
+| HeadIndex (load 0.90) | `ceil(N/0.9)` slots x (4 + 2) B + `ceil(N/4)` x 2 B displacements | **287522 B** |
+| **Total hot working set** | leaf + branch + HeadIndex | **656106 B** |
+| Raw catalog text (expr + deriv) | UTF-8 bytes | 3959069 B |
+| Same text, zlib-9 (proxy for LZ4/front-coding) | measured | 1405298 B |
+| Distinct canonical keys / duplicates | FNV-1a 32-bit, canonical form | 39342 distinct, 1467 duplicate-key entries (kept as distinct leaves; resolved by branch scope, 7.3) |
 
-The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `648452` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`331116` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
+The **hot working set** (everything touched by a point lookup: HeadIndex + branch records + the one leaf) is `656106` bytes, i.e. it fits within a typical 1-2 MB L2; the HeadIndex plus branch tables alone (`335154` bytes) fit within L2. Cold text never occupies hot cache lines. The id side tables (4.1: `pid_word[]` `4 * N` bytes, `ptn_row[]` `4 * N` bytes, `pid_to_leaf[]` 262144 bytes) are cold and not part of the hot working set.
 
 ---
 
@@ -476,7 +476,7 @@ The PHF is built **offline** (CHD/PTHash-style, §6 `build_head_index`); a build
 
 ## 7.2 Path B — expression match: `O(1)` head step + `O(c)` shape disambiguation
 
-For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 39667 leaves have **8793 distinct derived head symbols**; the mean head-bucket size is **4.51** leaves, the median is **1**, and the largest buckets are `d` (958), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (264), `Space` (234), `Derivative` (176). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
+For an expression node, extract `(head_sym, shape, arity)`, probe Path A with `canon_hash = 0` to get the **head bucket** (the contiguous run of leaves that share the head, e.g. all rows whose head is `sin`), then disambiguate by `shape` and, only if several leaves remain, by the **canonical pattern hash**. In this catalog the 40119 leaves have **8855 distinct derived head symbols**; the mean head-bucket size is **4.53** leaves, the median is **1**, and the largest buckets are `d` (958), `d2` (633), `aten` (367), `(` (351), `x` (275), `Euler` (265), `Space` (234), `Derivative` (177). (Heads are derived mechanically from the first identifier of each expression; buckets keyed by a generic head such as `x` are disambiguated by shape and canonical hash, and the large ones are exactly where the canonical-hash step of Path A is used.)
 
 ## 7.3 Path C — duplicate-key resolution
 
@@ -896,7 +896,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 
 | Test | Assertion |
 | :--- | :--- |
-| **Coverage** | tree leaf count == number of catalog entries (39667); every `src_line` of the source appears exactly once |
+| **Coverage** | tree leaf count == number of catalog entries (40119); every `src_line` of the source appears exactly once |
 | **Round-trip** | `ingest -> freeze -> write_vgt -> open_mmap` yields identical `expr_text`/`deriv_text` for all leaves |
 | **PHF** | all keys resolve; foreign-key false-positive rate below 2^-16 (fingerprint) |
 | **Finite-difference** | for every leaf with a closed form and numeric evaluator, `RuleProgram` vs central difference on 4+ sample points inside its guard |
@@ -923,10 +923,10 @@ $test: "gradtree_coverage_and_ordinals" {
     $var: GradientTreeView v <- GradientTreeView::open_mmap("derivatives.vgt").unwrap();
     $var: &GradientTree t <- v.tree();
     assert_eq(t.stats().lookups, 0u64);
-    assert_eq(39667u32, t.$_leaf_count_$);                 # 38534 rows + 1133 rule lines
-    assert_eq(2927u32, t.$_branch_count_$);                # root + 303 parts + 656 chapters + 1967 groups
+    assert_eq(40119u32, t.$_leaf_count_$);                 # 38986 rows + 1133 rule lines
+    assert_eq(2977u32, t.$_branch_count_$);                # root + 312 parts + 665 chapters + 1999 groups
     $var: (u32, u32) all <- t.subtree(0u16);              # root slice
-    assert_eq((0u32, 39667u32), all);
+    assert_eq((0u32, 40119u32), all);
 }
 
 $test: "gradtree_duplicate_key_scope_order" {
@@ -1977,17 +1977,35 @@ The catalog (not the tree) decides which rules exist; the tree never invents row
 | P302.C01 | Lower triangular Toeplitz and Riordan matrices (truncation order n; N the lower shift matrix; all matrix identities verified for n = 6 with exact integers) | 39629 | 39654 | 25 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 | **P303** | **Determinants and spanning-tree counts of named graphs; Hankel rank of linear recurrences; determinant of the DFT matrix** | 39654 | 39667 | 13 |  |  |  |  |
 | P303.C01 | Determinant and rank facts for named matrices (matrix-tree theorem applied to the graph Laplacian; every count verified by exact determinants) | 39654 | 39667 | 13 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P304** | **Named inequalities with sharp constants: Holder-Young family, Hardy, Hilbert, Sobolev, Fourier, isoperimetric** | 39667 | 39720 | 53 |  |  |  |  |
+| P304.C01 | Sharp-constant inequalities of analysis (constants are best possible unless stated; functions measurable, norms finite where used) | 39667 | 39720 | 53 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P305** | **Measure and integration theory: convergence theorems, product measures, differentiation, Hausdorff measure, classical sets** | 39720 | 39762 | 42 |  |  |  |  |
+| P305.C01 | Measure-theoretic theorems and standard measure values (mu a measure on a sigma-algebra; statements with their hypotheses) | 39720 | 39762 | 42 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P306** | **Functional analysis: Banach and Hilbert spaces, operators, spectral theory, dual spaces, standard operator norms and spectra** | 39762 | 39827 | 65 |  |  |  |  |
+| P306.C01 | Functional-analytic theorems and standard operators (X, Y Banach, H Hilbert; T bounded linear unless stated) | 39762 | 39827 | 65 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P307** | **Complex analysis: holomorphic function theorems, residues of named functions, conformal maps, Riemann surface basics** | 39827 | 39901 | 74 |  |  |  |  |
+| P307.C01 | Complex-analysis results (f holomorphic where stated; z in C, D = unit disk) | 39827 | 39901 | 74 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P308** | **Convex analysis and optimization theory: duality theorems, conjugate pairs, subdifferential calculus, projections, monotone operators** | 39901 | 39989 | 88 |  |  |  |  |
+| P308.C01 | Convex-analysis theorems and further named conjugates (f proper lsc convex on a Hilbert or Euclidean space unless stated; f* is the Fenchel conjugate) | 39901 | 39989 | 88 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P309** | **Harmonic analysis and distributions: Fourier pairs, kernels, fundamental solutions, singular integrals, weights and function spaces** | 39989 | 40036 | 47 |  |  |  |  |
+| P309.C01 | Fourier convention f^(xi) = integral f(x) e**(-2 pi i x xi) dx on R (R**n with x.xi) unless stated; distributions act on test functions | 39989 | 40036 | 47 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P310** | **Approximation theory: best approximation, Chebyshev theory, interpolation, Bernstein and Jackson theorems, widths, rational approximation** | 40036 | 40076 | 40 |  |  |  |  |
+| P310.C01 | Approximation-theory results (E_n(f) = best uniform error from polynomials of degree <= n on [-1,1]; T_n Chebyshev polynomials) | 40036 | 40076 | 40 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P311** | **Asymptotic analysis: Laplace, stationary phase, steepest descent, Watson, Darboux, asymptotic series and special-function expansions** | 40076 | 40113 | 37 |  |  |  |  |
+| P311.C01 | Asymptotic methods and expansions (~ means ratio tends to 1 unless an error term is stated; large parameter lambda or x -> inf) | 40076 | 40113 | 37 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
+| **P312** | **Topology-light: compactness, separation, metrization and completeness theorems** | 40113 | 40119 | 6 |  |  |  |  |
+| P312.C01 | General topology and metric-space theorems used in analysis | 40113 | 40119 | 6 | StructuralRule | C0_Arith | EagerAtBuild | 0 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `derivatives.md`, 52221 lines, SHA-256 `8256da3a1f3f4bf3f99cf67875aaad6384dd244d523c38ee38da8eb90c32935a` |
-| Table rows parsed | 38534 |
+| Source file | `derivatives.md`, 52894 lines, SHA-256 `2ea7a59b867b562a9222625fa2d463976fca5e15917cbbcba6a8787faed12934` |
+| Table rows parsed | 38986 |
 | Rule lines parsed | 1133 |
-| **Leaves emitted below** | **39667** |
-| Source pipe-lines accounted for | 43601 = 38534 rows + 1133 rule rows + 1967 header rows + 1967 separator rows |
+| **Leaves emitted below** | **40119** |
+| Source pipe-lines accounted for | 44117 = 38986 rows + 1133 rule rows + 1999 header rows + 1999 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 39667 of 39667 |
+| Entries present in the output | 40119 of 40119 |
 
 ## 16.2 Reading the catalog
 
@@ -48478,6 +48496,571 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 39664 | `0x3479` | `631522f7` | `Row` | `Fibonacci Hankel matrix` | `the matrices [F_(i+j)] have rank 2 for every size n >= 2, so det = 0 for n >= 3 and det [[F_0, F_1],[F_1, F_2]] = -1` |
 | 39665 | `0x347A` | `aa91cbd9` | `Row` | `Hankel rank of a linear recurrence` | `the Hankel matrix [s_(i+j)] of a sequence satisfying a linear recurrence of order k has rank k (Kronecker): geometric sequences give rank 1, Tribonacci numbers rank 3` |
 | 39666 | `0x347B` | `8522b5cd` | `Row` | `Determinant of the unnormalized DFT matrix` | `\|det W_n\| = n**(n/2) (since W W* = n I); with W_jk = e**(-2 pi i j k/n): det W_3 = 3 sqrt 3 i, det W_4 = 16 i, det W_5 = -25 sqrt 5, det W_6 = 216` |
+
+
+### Part P304 — Named inequalities with sharp constants: Holder-Young family, Hardy, Hilbert, Sobolev, Fourier, isoperimetric  (leaves 39667..39719)
+
+
+#### P304.C01 Sharp-constant inequalities of analysis (constants are best possible unless stated; functions measurable, norms finite where used)  (leaves 39667..39719, 53 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Holder, Young, Minkowski refinements** | |
+| 39667 | `0xE83C` | `c08197d4` | `Row` | `Reverse Minkowski inequality` | `0<p<1, f,g>=0: \|\|f+g\|\|_p >= \|\|f\|\|_p + \|\|g\|\|_p` |
+| 39668 | `0xE83D` | `8c2c9bea` | `Row` | `Lyapunov (log-convexity of L^p norms)` | `1/p = t/p_0+(1-t)/p_1: \|\|f\|\|_p <= \|\|f\|\|_(p_0)**t \|\|f\|\|_(p_1)**(1-t)` |
+| 39669 | `0xE83E` | `157eb47d` | `Row` | `Young convolution inequality, sharp form (Beckner, Brascamp-Lieb)` | `1/p+1/q=1+1/r, 1<=p,q,r<=inf: \|\|f*g\|\|_r <= (A_p A_q A_(r'))**n \|\|f\|\|_p \|\|g\|\|_q on R**n, A_p = (p**(1/p)/p'**(1/p'))**(1/2), primes denote conjugate exponents` |
+| 39670 | `0xE83F` | `b9b11531` | `Row` | `Young product inequality` | `ab <= a**p/p + b**q/q for a,b>=0, 1/p+1/q=1, equality iff a**p = b**q` |
+| 39671 | `0xE840` | `0a8f10f1` | `Row` | `Weighted AM-GM` | `prod x_i**w_i <= sum w_i x_i for x_i>=0, w_i>=0, sum w_i = 1; equality iff all x_i equal` |
+| 39672 | `0xE841` | `d51a5c22` | `Row` | `Kantorovich inequality` | `A SPD with eigenvalues in [m,M]: (x^T A x)(x^T A**-1 x) <= ((M+m)**2/(4 m M)) \|\|x\|\|**4` |
+| 39673 | `0xE842` | `fa64a788` | `Row` | `Chebyshev sum inequality` | `a_1>=...>=a_n, b_1>=...>=b_n: (1/n) sum a_i b_i >= ((1/n) sum a_i)((1/n) sum b_i)` |
+| 39674 | `0xE843` | `97c883df` | `Row` | `Rearrangement inequality` | `sum a_i b_(n+1-i) <= sum a_i b_sigma(i) <= sum a_i b_i for sorted a, b and any permutation sigma` |
+| 39675 | `0xE844` | `61e02f4d` | `Row` | `Hardy-Littlewood rearrangement inequality` | `integral(f g) <= integral(f* g*) with f*, g* the symmetric decreasing rearrangements, f,g>=0` |
+| | | | | **Jensen and convexity inequalities** | |
+| 39676 | `0xE845` | `7205008f` | `Row` | `Jensen inequality (probability measure)` | `phi convex: phi(integral(f dmu)) <= integral(phi(f) dmu), equality for strictly convex phi iff f is a.e. constant` |
+| 39677 | `0xE846` | `80fdbdbf` | `Row` | `Hermite-Hadamard inequality` | `f convex on [a,b]: f((a+b)/2) <= (1/(b-a)) integral(a..b) f <= (f(a)+f(b))/2` |
+| 39678 | `0xE847` | `f67d867d` | `Row` | `Karamata majorization inequality` | `x majorizes y, phi convex: sum phi(x_i) >= sum phi(y_i)` |
+| 39679 | `0xE848` | `c1a8bdf0` | `Row` | `Popoviciu inequality` | `f convex: (f(x)+f(y)+f(z))/3 + f((x+y+z)/3) >= (2/3)(f((x+y)/2)+f((y+z)/2)+f((z+x)/2))` |
+| 39680 | `0xE849` | `537f798c` | `Row` | `Power mean inequality` | `M_r(x) = (sum w_i x_i**r)**(1/r) is nondecreasing in r; M_0 = geometric mean, M_-inf = min, M_inf = max` |
+| 39681 | `0xE84A` | `d0b1a640` | `Row` | `Log-sum inequality` | `sum a_i log(a_i/b_i) >= (sum a_i) log(sum a_i/sum b_i) for a_i, b_i > 0` |
+| | | | | **Hardy-type inequalities** | |
+| 39682 | `0xE84B` | `c3b44289` | `Row` | `Hardy inequality (integral form)` | `p>1, f>=0: integral(0..inf) ((1/x) integral(0..x) f)**p dx <= (p/(p-1))**p integral(0..inf) f**p dx, constant sharp` |
+| 39683 | `0xE84C` | `2c8ec3c2` | `Row` | `Hardy inequality (series form)` | `p>1, a_n>=0: sum_(n>=1) ((a_1+...+a_n)/n)**p <= (p/(p-1))**p sum a_n**p, constant sharp` |
+| 39684 | `0xE84D` | `c9b9e13e` | `Row` | `Dual Hardy inequality` | `integral(0..inf) (integral(x..inf) f(t)/t dt)**p dx <= p**p integral(0..inf) f**p dx, p>=1, constant sharp` |
+| 39685 | `0xE84E` | `1e2b6dba` | `Row` | `Hardy inequality in R**n (Hardy-Rellich first order)` | `n>=3: integral(\|grad u\|**2) >= ((n-2)**2/4) integral(u**2/\|x\|**2) for u in C_c^inf(R**n), constant sharp, not attained` |
+| 39686 | `0xE84F` | `9be52dc3` | `Row` | `Rellich inequality` | `n>=5: integral((Delta u)**2) >= (n(n-4)/4)**2 integral(u**2/\|x\|**4), constant sharp` |
+| 39687 | `0xE850` | `466bed96` | `Row` | `Hardy-Littlewood-Polya (Carleman) inequality` | `a_n>=0: sum_(n>=1) (a_1 a_2...a_n)**(1/n) <= e sum a_n, e sharp` |
+| 39688 | `0xE851` | `6dc14fc1` | `Row` | `Carleman integral inequality` | `f>=0: integral(0..inf) exp((1/x) integral(0..x) log f) dx <= e integral(0..inf) f` |
+| 39689 | `0xE852` | `2e097976` | `Row` | `Hilbert double series inequality` | `a_m,b_n>=0, p>1, 1/p+1/q=1: sum_(m,n>=1) a_m b_n/(m+n) <= (pi/sin(pi/p)) \|\|a\|\|_p \|\|b\|\|_q, constant sharp` |
+| 39690 | `0xE853` | `2231b1ee` | `Row` | `Hilbert integral inequality` | `integral(0..inf)integral(0..inf) f(x) g(y)/(x+y) dx dy <= (pi/sin(pi/p)) \|\|f\|\|_p \|\|g\|\|_q` |
+| 39691 | `0xE854` | `ac65de20` | `Row` | `Hilbert inequality (p=2)` | `\|sum_(m,n>=1) a_m conj(b_n)/(m+n)\| <= pi \|\|a\|\|_2 \|\|b\|\|_2, Hilbert matrix norm on l2 equals pi` |
+| 39692 | `0xE855` | `748d77c0` | `Row` | `Schur test for operator norms` | `K(x,y)>=0, positive h1, h2 with integral K(x,y) h2(y) dy <= C1 h1(x) and integral K(x,y) h1(x) dx <= C2 h2(y): \|\|T\|\|_(L2->L2) <= sqrt(C1 C2) for (Tf)(x) = integral K(x,y) f(y) dy` |
+| 39693 | `0xE856` | `05c9f50c` | `Row` | `Montgomery-Vaughan generalized Hilbert inequality` | `\|sum_(m!=n) a_m conj(a_n)/(lambda_m - lambda_n)\| <= (pi/delta) sum \|a_n\|**2 where \|lambda_m-lambda_n\| >= delta` |
+| | | | | **Sobolev and Gagliardo-Nirenberg type** | |
+| 39694 | `0xE857` | `24f07d3a` | `Row` | `Sobolev inequality, sharp constant (Aubin-Talenti)` | `1<=p<n, p* = np/(n-p): \|\|u\|\|_(p*) <= S_(n,p) \|\|grad u\|\|_p, extremals u(x) = (a+b\|x-x0\|**(p/(p-1)))**(-(n-p)/p)` |
+| 39695 | `0xE858` | `e100f1fb` | `Row` | `Onofri inequality` | `S**2 with area measure normalized: log integral(e**u dmu) <= integral(u dmu) + (1/4) integral(\|grad u\|**2 dmu)` |
+| 39696 | `0xE859` | `db1ca0ee` | `Row` | `Log-Sobolev inequality (Gross)` | `gaussian measure gamma: integral(f**2 log f**2 dgamma) - (integral(f**2))log(integral f**2) <= 2 integral(\|grad f\|**2 dgamma), constant 2 sharp` |
+| 39697 | `0xE85A` | `0f6e16d6` | `Row` | `Euclidean log-Sobolev (Weissler, Carlen)` | `integral(f**2 log f**2) <= (n/2) log((2/(pi e n)) integral(\|grad f\|**2)) for integral(f**2)=1 on R**n` |
+| 39698 | `0xE85B` | `b6329f94` | `Row` | `Nash inequality` | `\|\|u\|\|_2**(2+4/n) <= C_n \|\|grad u\|\|_2**2 \|\|u\|\|_1**(4/n) for u in L1 intersect H1(R**n)` |
+| | | | | **Fourier-analytic and uncertainty inequalities** | |
+| 39699 | `0xE85C` | `40532eed` | `Row` | `Hausdorff-Young inequality` | `1<=p<=2, 1/p+1/p'=1: \|\|f^\|\|_(p') <= \|\|f\|\|_p (interpolation of Plancherel and \|\|f^\|\|_inf <= \|\|f\|\|_1); false for p>2` |
+| 39700 | `0xE85D` | `d5a2de69` | `Row` | `Babenko-Beckner inequality` | `1<=p<=2, f^(xi) = integral f e**(-2 pi i x.xi) dx: \|\|f^\|\|_(p') <= (p**(1/p)/p'**(1/p'))**(n/2) \|\|f\|\|_p` |
+| 39701 | `0xE85E` | `572ff42d` | `Row` | `Heisenberg-Pauli-Weyl uncertainty` | `integral(x**2 \|f\|**2) integral(xi**2 \|f^\|**2) >= (1/(16 pi**2)) (integral \|f\|**2)**2 with f^ = integral f e**(-2 pi i x xi), equality for Gaussians` |
+| 39702 | `0xE85F` | `764fe980` | `Row` | `Hirschman-Beckner entropy uncertainty` | `f in L2(R**n), \|\|f\|\|_2=1, f^(xi) = integral f e**(-2 pi i x.xi) dx: h(\|f\|**2) + h(\|f^\|**2) >= n log(e/2), h = differential entropy, equality for Gaussians` |
+| 39703 | `0xE860` | `866aa8db` | `Row` | `Donoho-Stark discrete uncertainty` | `f nonzero on Z_N with DFT f^: \|supp f\| \|supp f^\| >= N; for N prime \|supp f\| + \|supp f^\| >= N+1 (Tao)` |
+| 39704 | `0xE861` | `b2bc8ee4` | `Row` | `Beurling-Hormander uncertainty` | `f in L2(R), integral integral \|f(x)\| \|f^(y)\| e**(\|x y\|) dx dy < inf implies f = 0` |
+| 39705 | `0xE862` | `21558f7b` | `Row` | `Hardy uncertainty principle` | `\|f(x)\| <= C e**(-a pi x**2) and \|f^(xi)\| <= C e**(-b pi xi**2) with ab>1 implies f=0; ab=1 implies f = c e**(-a pi x**2)` |
+| 39706 | `0xE863` | `d33a6d6d` | `Row` | `Bernstein inequality for entire functions` | `f of exponential type tau bounded on R: \|\|f'\|\|_inf <= tau \|\|f\|\|_inf, equality for sin(tau x)` |
+| 39707 | `0xE864` | `60cbf4a4` | `Row` | `Bernstein inequality (trigonometric polynomials)` | `T of degree n: \|\|T'\|\|_inf <= n \|\|T\|\|_inf, equality T = cos(n x + c)` |
+| 39708 | `0xE865` | `91f8d808` | `Row` | `Bernstein inequality (algebraic polynomials)` | `p degree n on [-1,1]: \|p'(x)\| <= n \|\|p\|\|_inf/sqrt(1-x**2)` |
+| 39709 | `0xE866` | `4aebe2ff` | `Row` | `Marcinkiewicz interpolation` | `T sublinear, weak type (p0,q0) and (p1,q1), p_i<=q_i, q0 != q1: T is strong type (p,q) for 1/p=(1-t)/p0+t/p1, 1/q=(1-t)/q0+t/q1, 0<t<1` |
+| 39710 | `0xE867` | `20dc5082` | `Row` | `Stein-Weiss inequality for Riesz potentials` | `1<p<=q<inf, 0<alpha<n, beta<n/q, gamma<n/p', beta+gamma>=0, 1/q = 1/p - (alpha-beta-gamma)/n: \|\|\|x\|**(-beta) I_alpha f\|\|_q <= C \|\|\|x\|**gamma f\|\|_p` |
+| 39711 | `0xE868` | `7ff9f8f9` | `Row` | `Sharp Hardy-Littlewood-Sobolev (Lieb) for p=q'` | `integral integral f(x) h(y)/\|x-y\|**lambda dx dy <= C(n,lambda,p) \|\|f\|\|_p \|\|h\|\|_p, p = 2n/(2n-lambda), extremal (1+\|x\|**2)**(-(2n-lambda)/2)` |
+| 39712 | `0xE869` | `32f8a7be` | `Row` | `Brascamp-Lieb inequality (Gaussian extremizers)` | `f_j>=0 on R**(n_j), linear surjections B_j: integral(R**n) prod f_j(B_j x)**(c_j) dx <= BL prod (integral f_j)**(c_j); BL is the supremum over centered Gaussians (Lieb 1990)` |
+| 39713 | `0xE86A` | `8ebd3d2c` | `Row` | `Isoperimetric inequality in R**n` | `per(E) >= n omega_n**(1/n) vol(E)**((n-1)/n), equality iff E is a ball` |
+| 39714 | `0xE86B` | `b9d0de82` | `Row` | `Classical isoperimetric inequality in the plane` | `convex region, perimeter L, area A, circumradius R, inradius r: L**2 >= 4 pi A, equality for the disk; Bonnesen: L**2 - 4 pi A >= pi**2 (R-r)**2` |
+| 39715 | `0xE86C` | `82d84c15` | `Row` | `Faber-Krahn inequality` | `lambda_1(Omega) >= lambda_1(Omega*) with Omega* the ball of the same volume` |
+| 39716 | `0xE86D` | `f9dc741d` | `Row` | `Riesz-Sobolev rearrangement inequality` | `integral integral f(x) g(y) h(x-y) <= same with f*, g*, h*` |
+| 39717 | `0xE86E` | `0f8466ab` | `Row` | `Brascamp-Lieb-Luttinger inequality` | `integral prod f_j(x_j) prod K_ij(x_i-x_j) is maximized by symmetric decreasing rearrangements` |
+| 39718 | `0xE86F` | `5b4e8a5d` | `Row` | `Fisher information inequality` | `1/J(X+Y) >= 1/J(X) + 1/J(Y) for independent X, Y (Stam)` |
+| 39719 | `0xE870` | `f97473ec` | `Row` | `Morrey inequality` | `p>n: \|u(x)-u(y)\| <= C \|x-y\|**(1-n/p) \|\|grad u\|\|_p` |
+
+
+### Part P305 — Measure and integration theory: convergence theorems, product measures, differentiation, Hausdorff measure, classical sets  (leaves 39720..39761)
+
+
+#### P305.C01 Measure-theoretic theorems and standard measure values (mu a measure on a sigma-algebra; statements with their hypotheses)  (leaves 39720..39761, 42 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Convergence and integration theorems** | |
+| 39720 | `0xE871` | `d30d09a9` | `Row` | `Monotone convergence theorem` | `0<=f_n increasing to f a.e.: integral(f_n dmu) -> integral(f dmu) (values in [0,inf])` |
+| 39721 | `0xE872` | `71d0b390` | `Row` | `Fatou lemma` | `f_n>=0: integral(liminf f_n) <= liminf integral(f_n)` |
+| 39722 | `0xE873` | `85dc6c30` | `Row` | `Reverse Fatou lemma` | `f_n <= g integrable: limsup integral(f_n) <= integral(limsup f_n)` |
+| 39723 | `0xE874` | `f7751983` | `Row` | `Dominated convergence theorem` | `f_n -> f a.e., \|f_n\| <= g integrable: integral(\|f_n - f\|) -> 0 and integral(f_n) -> integral(f)` |
+| 39724 | `0xE875` | `a8cb909f` | `Row` | `Vitali convergence theorem` | `finite measure, f_n -> f a.e.: f_n -> f in L^1 iff (f_n) uniformly integrable` |
+| 39725 | `0xE876` | `d3ef2467` | `Row` | `Brezis-Lieb lemma` | `f_n -> f a.e., sup \|\|f_n\|\|_p < inf, 0<p<inf: lim (\|\|f_n\|\|_p**p - \|\|f_n-f\|\|_p**p) = \|\|f\|\|_p**p` |
+| 39726 | `0xE877` | `3e6b9153` | `Row` | `Egorov theorem` | `finite measure, f_n -> f a.e.: for every eps there is a set of measure < eps off which f_n -> f uniformly` |
+| 39727 | `0xE878` | `26836fe8` | `Row` | `Lusin theorem` | `f measurable finite a.e. on [a,b]: for every eps there is a continuous g with mu{f != g} < eps` |
+| 39728 | `0xE879` | `cba28cbf` | `Row` | `Riesz-Fischer theorem` | `L^p(mu) is complete for 1<=p<=inf; L^p convergence implies a subsequence converging a.e.` |
+| 39729 | `0xE87A` | `dfb75be4` | `Row` | `Convergence in measure and a.e.` | `f_n -> f in measure implies a subsequence converges a.e.; on finite measure a.e. convergence implies convergence in measure` |
+| 39730 | `0xE87B` | `422c4e4c` | `Row` | `Fubini theorem` | `f in L^1(mu x nu): integral(integral f dnu dmu) = integral(integral f dmu dnu) = integral f d(mu x nu), sections measurable and integrable a.e.` |
+| 39731 | `0xE87C` | `af79e0c8` | `Row` | `Tonelli theorem` | `sigma-finite mu, nu, f>=0 measurable: iterated integrals equal the product integral (both may be inf)` |
+| 39732 | `0xE87D` | `f3c3eaa8` | `Row` | `Layer-cake representation` | `f>=0: integral(f dmu) = integral(0..inf) mu{f>t} dt; integral(f**p) = p integral(0..inf) t**(p-1) mu{f>t} dt` |
+| 39733 | `0xE87E` | `31cb06f5` | `Row` | `Change of variables for pushforward` | `T_#mu(B) = mu(T**-1 B): integral(g d(T_#mu)) = integral(g o T dmu) for g measurable >=0 or integrable` |
+| 39734 | `0xE87F` | `f7062bae` | `Row` | `Change of variables in R**n` | `phi: U->V diffeomorphism, f integrable: integral(V) f = integral(U) (f o phi) \|det Dphi\|` |
+| 39735 | `0xE880` | `402b543c` | `Row` | `Coarea formula` | `f Lipschitz R**n->R**m, n>=m: integral(g \|J_f\| dx) = integral(R**m) (integral(f**-1(y)) g dH**(n-m)) dy with J_f = sqrt(det(Df Df^T))` |
+| 39736 | `0xE881` | `eecd17ae` | `Row` | `Area formula` | `f: R**n->R**m Lipschitz, n<=m: integral(A) J_f dx = integral(R**m) H**0(A intersect f**-1(y)) dH**n(y), J_f = sqrt(det(Df^T Df))` |
+| | | | | **Differentiation and absolute continuity** | |
+| 39737 | `0xE882` | `5d645f91` | `Row` | `Chain rule for Radon-Nikodym derivatives` | `lambda << nu << mu: d lambda/dmu = (d lambda/dnu)(dnu/dmu) a.e.` |
+| 39738 | `0xE883` | `0533a5cb` | `Row` | `Hahn decomposition` | `signed measure: X = P union N with P positive and N negative, nu = nu+ - nu- (Jordan), \|nu\|(X) = nu+(X)+nu-(X)` |
+| 39739 | `0xE884` | `50ae00b4` | `Row` | `Hardy-Littlewood maximal theorem` | `Mf(x) = sup_r (1/\|B_r\|) integral(B_r(x)) \|f\|; weak (1,1): \|{Mf>t}\| <= (3**n/t) \|\|f\|\|_1; strong (p,p) for 1<p<=inf` |
+| 39740 | `0xE885` | `3daac1bb` | `Row` | `Vitali covering lemma` | `finite family of balls has a disjoint subfamily with union of 3-fold enlargements covering the union` |
+| 39741 | `0xE886` | `9ec2ebd8` | `Row` | `Lebesgue theorem for monotone functions` | `f monotone on [a,b] is differentiable a.e., f' integrable and integral(a..b) f' <= f(b)-f(a)` |
+| 39742 | `0xE887` | `5f3af8c3` | `Row` | `Fundamental theorem for absolutely continuous functions` | `f is absolutely continuous on [a,b] iff f is differentiable a.e., f' in L^1 and f(x) = f(a) + integral(a..x) f' for all x` |
+| 39743 | `0xE888` | `d2de1c36` | `Row` | `Banach-Zarecki theorem` | `f continuous, BV and satisfying Lusin condition (N) on [a,b] iff f is absolutely continuous` |
+| 39744 | `0xE889` | `7e9f51a8` | `Row` | `Jordan decomposition of BV functions` | `f BV on [a,b]: f = increasing - increasing, total variation V(f) = sup sum \|f(x_i)-f(x_(i-1))\|` |
+| 39745 | `0xE88A` | `948c5d6f` | `Row` | `Riesz representation (Radon measures)` | `C_0(X)* = M(X), finite signed Radon measures with \|\|mu\|\| = \|mu\|(X), X locally compact Hausdorff` |
+| 39746 | `0xE88B` | `9d6fb2d6` | `Row` | `Riesz representation of L^p dual` | `1<=p<inf (sigma-finite for p=1): (L^p)* = L^q, 1/p+1/q=1, via g -> integral f g; (L^inf)* strictly larger than L^1` |
+| 39747 | `0xE88C` | `4dc65a99` | `Row` | `Lebesgue-Stieltjes measure` | `F right-continuous nondecreasing: mu_F((a,b]) = F(b)-F(a), integral g dmu_F = integral g dF` |
+| 39748 | `0xE88D` | `6a774223` | `Row` | `Integration by parts for Stieltjes integrals` | `integral(a..b) F dG + integral(a..b) G dF = F(b)G(b) - F(a)G(a) when F, G BV continuous (no common jumps)` |
+| | | | | **Standard measures and sets** | |
+| 39749 | `0xE88E` | `2da37972` | `Row` | `Lebesgue measure of a ball` | `omega_n = pi**(n/2)/Gamma(n/2+1) volume of the unit ball in R**n; surface area of S**(n-1) = n omega_n = 2 pi**(n/2)/Gamma(n/2)` |
+| 39750 | `0xE88F` | `f79530d4` | `Row` | `Volume of the lp ball` | `vol{x in R**n: sum \|x_i\|**p <= 1} = (2 Gamma(1+1/p))**n/Gamma(1+n/p)` |
+| 39751 | `0xE890` | `64bed116` | `Row` | `Cantor function` | `c is continuous nondecreasing, c' = 0 a.e., c(1)-c(0) = 1; not absolutely continuous; derivative zero a.e. but integral of derivative 0` |
+| 39752 | `0xE891` | `7835d623` | `Row` | `Steinhaus theorem` | `A measurable with \|A\|>0 implies A-A contains an open interval around 0` |
+| 39753 | `0xE892` | `b63b48ee` | `Row` | `Borel-Cantelli lemma 2` | `independent events with sum P(E_n) = inf imply P(limsup E_n) = 1` |
+| 39754 | `0xE893` | `519177f6` | `Row` | `Hausdorff measure and dimension` | `H**s(A) = lim_(delta->0) inf{sum diam(U_i)**s: A in union U_i, diam U_i < delta}; dim_H A = inf{s: H**s(A)=0}` |
+| 39755 | `0xE894` | `de76289b` | `Row` | `Hausdorff dimension of self-similar sets` | `similarity ratios r_i with open set condition: dim = s solving sum r_i**s = 1 (Moran, Hutchinson)` |
+| 39756 | `0xE895` | `4d861a33` | `Row` | `Haar measure on a locally compact group` | `unique up to scale left-invariant Radon measure; Haar measure on R**n is Lebesgue, on R_+ is dx/x, on GL_n is dX/\|det X\|**n` |
+| 39757 | `0xE896` | `e54014cf` | `Row` | `Urysohn lemma` | `normal space X, closed disjoint A, B: continuous f: X->[0,1], f=0 on A, f=1 on B` |
+| 39758 | `0xE897` | `de1ea9b9` | `Row` | `Tietze extension theorem` | `X normal, A closed, f: A->[a,b] continuous: extends to a continuous X->[a,b]` |
+| 39759 | `0xE898` | `d77567a8` | `Row` | `Gaussian integral over R**n` | `integral(R**n) e**(-\|x\|**2) dx = pi**(n/2); integral(e**(-x^T A x)) = pi**(n/2)/sqrt(det A) for SPD A` |
+| 39760 | `0xE899` | `6949d5cc` | `Row` | `Dirichlet integral over the simplex` | `integral over {x_i>=0, sum_(i=1..n) x_i<=1} of prod_(i=1..n) x_i**(a_i-1) (1 - sum x_i)**(a_(n+1)-1) dx = prod_(i=1..n+1) Gamma(a_i)/Gamma(sum_(i=1..n+1) a_i), a_i>0` |
+| 39761 | `0xE89A` | `c16d5cbe` | `Row` | `Liouville integral` | `integral over {x_i>=0, sum x_i<=1} f(sum x_i) prod x_i**(a_i-1) dx = (prod Gamma(a_i)/Gamma(sum a_i)) integral(0..1) f(t) t**(sum a_i - 1) dt` |
+
+
+### Part P306 — Functional analysis: Banach and Hilbert spaces, operators, spectral theory, dual spaces, standard operator norms and spectra  (leaves 39762..39826)
+
+
+#### P306.C01 Functional-analytic theorems and standard operators (X, Y Banach, H Hilbert; T bounded linear unless stated)  (leaves 39762..39826, 65 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fundamental theorems** | |
+| 39762 | `0xE89B` | `bca1ea78` | `Row` | `Hahn-Banach theorem (extension)` | `p sublinear, f linear on subspace M with f<=p on M: f extends linearly to X with f<=p on X; normed version preserves the norm` |
+| 39763 | `0xE89C` | `252b4840` | `Row` | `Hahn-Banach separation` | `A open convex, B convex, disjoint: exists f in X* and c with Re f(a) < c <= Re f(b); compact vs closed convex gives strict separation` |
+| 39764 | `0xE89D` | `dfdcaae8` | `Row` | `Banach-Steinhaus (uniform boundedness)` | `family of bounded operators from a Banach space pointwise bounded implies sup_T \|\|T\|\| < inf` |
+| 39765 | `0xE89E` | `55babd47` | `Row` | `Open mapping theorem` | `T: X->Y bounded surjective between Banach spaces is open` |
+| 39766 | `0xE89F` | `2c228a79` | `Row` | `Closed graph theorem` | `T: X->Y linear between Banach spaces with closed graph is bounded` |
+| 39767 | `0xE8A0` | `e4c57a6e` | `Row` | `Banach-Alaoglu theorem` | `the closed unit ball of X* is weak-* compact` |
+| 39768 | `0xE8A1` | `1aca94ee` | `Row` | `Goldstine theorem` | `the unit ball of X is weak-* dense in the unit ball of X**` |
+| 39769 | `0xE8A2` | `aa1a8449` | `Row` | `Eberlein-Smulian theorem` | `a subset of a Banach space is weakly compact iff weakly sequentially compact` |
+| 39770 | `0xE8A3` | `2c6aa9fd` | `Row` | `James theorem` | `a Banach space is reflexive iff every continuous linear functional attains its norm on the unit ball` |
+| 39771 | `0xE8A4` | `78871a4a` | `Row` | `Banach fixed point theorem` | `complete metric space, contraction with constant k<1: unique fixed point x*, d(x_n,x*) <= k**n d(x_0,x_1)/(1-k)` |
+| 39772 | `0xE8A5` | `58dbc9a6` | `Row` | `Schauder fixed point theorem` | `compact convex subset of a normed space, continuous self-map has a fixed point` |
+| 39773 | `0xE8A6` | `7f23f16a` | `Row` | `Baire category theorem` | `a complete metric space is not a countable union of nowhere dense sets` |
+| 39774 | `0xE8A7` | `77213c82` | `Row` | `Arzela-Ascoli theorem` | `K compact metric: a subset of C(K) is relatively compact iff bounded and equicontinuous` |
+| 39775 | `0xE8A8` | `abba53fd` | `Row` | `Stone-Weierstrass theorem` | `a subalgebra of C(K,R), K compact Hausdorff, separating points and containing constants is dense in sup norm` |
+| 39776 | `0xE8A9` | `266916c4` | `Row` | `Kolmogorov-Riesz compactness` | `F bounded in L^p(R**n), 1<=p<inf, is totally bounded iff uniformly translation-continuous and uniformly tight` |
+| | | | | **Hilbert space geometry** | |
+| 39777 | `0xE8AA` | `d81e3ba0` | `Row` | `Parallelogram law` | `\|\|x+y\|\|**2 + \|\|x-y\|\|**2 = 2\|\|x\|\|**2 + 2\|\|y\|\|**2 characterizes inner-product norms (Jordan-von Neumann)` |
+| 39778 | `0xE8AB` | `40a11463` | `Row` | `Polarization identity` | `<x,y> = (1/4) sum_(k=0..3) i**k \|\|x + i**k y\|\|**2 (complex, linear in first slot)` |
+| 39779 | `0xE8AC` | `4d0aca90` | `Row` | `Projection theorem` | `H Hilbert, M closed subspace: H = M + M_perp, P_M x = argmin_(m in M) \|\|x-m\|\|, P_M is a self-adjoint idempotent with \|\|P_M\|\|=1` |
+| 39780 | `0xE8AD` | `27651d92` | `Row` | `Riesz representation theorem (Hilbert)` | `every f in H* is f = <.,y> for a unique y with \|\|f\|\| = \|\|y\|\|` |
+| 39781 | `0xE8AE` | `a0388720` | `Row` | `Bessel inequality` | `orthonormal (e_k): sum \|<x,e_k>\|**2 <= \|\|x\|\|**2` |
+| 39782 | `0xE8AF` | `076c580f` | `Row` | `Stampacchia theorem` | `a coercive on closed convex K: variational inequality a(u,v-u) >= f(v-u) has a unique solution u in K` |
+| 39783 | `0xE8B0` | `362215fa` | `Row` | `Closed convex set in Hilbert space: distance function` | `d_C(x)**2/2 is differentiable with gradient x - P_C(x)` |
+| | | | | **Operators: norms, adjoints, spectra** | |
+| 39784 | `0xE8B1` | `7053e1b7` | `Row` | `Operator norm` | `\|\|T\|\| = sup_(\|\|x\|\|<=1) \|\|Tx\|\|, submultiplicative; \|\|T\|\| = \|\|T*\|\|, \|\|T*T\|\| = \|\|T\|\|**2 on Hilbert space` |
+| 39785 | `0xE8B2` | `5f82cbac` | `Row` | `Neumann series` | `\|\|T\|\|<1: (I-T)**-1 = sum_(k>=0) T**k, \|\|(I-T)**-1\|\| <= 1/(1-\|\|T\|\|)` |
+| 39786 | `0xE8B3` | `7a0b41d7` | `Row` | `Spectral radius formula (Gelfand)` | `r(T) = lim \|\|T**n\|\|**(1/n) = inf \|\|T**n\|\|**(1/n)` |
+| 39787 | `0xE8B4` | `57db37f7` | `Row` | `Spectrum is compact nonempty` | `complex Banach space: sigma(T) compact, nonempty, contained in {\|z\|<=\|\|T\|\|}` |
+| 39788 | `0xE8B5` | `2e14bb87` | `Row` | `Resolvent identity` | `R(a)-R(b) = (a-b) R(a) R(b), R(z) = (T-z)**-1; dR/dz = R(z)**2` |
+| 39789 | `0xE8B6` | `ab4cef74` | `Row` | `Spectral mapping theorem (holomorphic calculus)` | `f holomorphic near sigma(T): sigma(f(T)) = f(sigma(T))` |
+| 39790 | `0xE8B7` | `b1cded90` | `Row` | `Riesz-Dunford functional calculus` | `f(T) = (1/(2 pi i)) integral(Gamma) f(z) (z-T)**-1 dz, Gamma encloses sigma(T)` |
+| 39791 | `0xE8B8` | `c7d046d1` | `Row` | `Courant-Fischer min-max` | `compact self-adjoint positive: lambda_k = max_(dim V=k) min_(x in V, \|\|x\|\|=1) <Tx,x> = min_(codim W<k) max_(x in W, \|\|x\|\|=1) <Tx,x>` |
+| 39792 | `0xE8B9` | `429ec2c3` | `Row` | `Weyl inequalities for compact self-adjoint` | `lambda_(i+j-1)(A+B) <= lambda_i(A)+lambda_j(B) for ordered eigenvalues` |
+| 39793 | `0xE8BA` | `35afd1de` | `Row` | `Fredholm index` | `index(T) = dim ker T - dim coker T, index(TS) = index(T) + index(S), invariant under compact perturbation and small norm perturbation` |
+| 39794 | `0xE8BB` | `eee5ca36` | `Row` | `Schauder theorem` | `T compact iff T* compact` |
+| 39795 | `0xE8BC` | `e7031dfc` | `Row` | `Weyl theorem on essential spectrum` | `self-adjoint A, B with A-B compact: sigma_ess(A) = sigma_ess(B)` |
+| 39796 | `0xE8BD` | `bde3f938` | `Row` | `Spectral theorem (bounded normal)` | `T = integral z dE(z), E projection-valued measure on sigma(T); multiplication-operator form T = U**-1 M_phi U on L^2(mu)` |
+| 39797 | `0xE8BE` | `776e1f86` | `Row` | `Stone theorem` | `strongly continuous unitary groups U(t) = e**(i t A) correspond bijectively to self-adjoint A` |
+| 39798 | `0xE8BF` | `6a19056a` | `Row` | `Kato-Rellich theorem` | `A self-adjoint, B symmetric A-bounded with relative bound < 1: A+B self-adjoint on D(A)` |
+| 39799 | `0xE8C0` | `d1db0ed8` | `Row` | `Von Neumann deficiency indices` | `symmetric A has a self-adjoint extension iff n_+ = n_-; essentially self-adjoint iff n_+=n_-=0` |
+| 39800 | `0xE8C1` | `16a58bbe` | `Row` | `Polar decomposition` | `T = U\|T\|, \|T\| = (T*T)**(1/2), U partial isometry from closure of ran \|T\| onto closure ran T` |
+| 39801 | `0xE8C2` | `99d0fba7` | `Row` | `Singular value decomposition of compact operators` | `T x = sum s_k <x,v_k> u_k, s_k >= 0 decreasing to 0, s_k = sqrt(lambda_k(T*T))` |
+| 39802 | `0xE8C3` | `c7fbce90` | `Row` | `Trace class duality` | `(S_1)* = B(H), (K)* = S_1, \|tr(AB)\| <= \|\|A\|\|_1 \|\|B\|\|` |
+| 39803 | `0xE8C4` | `d102986e` | `Row` | `Lidskii theorem` | `trace-class T: tr(T) = sum of eigenvalues counted by algebraic multiplicity` |
+| 39804 | `0xE8C5` | `9b03e510` | `Row` | `Weyl inequality (eigenvalues vs singular values)` | `prod_(i<=k) \|lambda_i(T)\| <= prod_(i<=k) s_i(T), sum \|lambda_i\|**p <= sum s_i**p for p>0` |
+| 39805 | `0xE8C6` | `a57d8442` | `Row` | `Ky Fan dominance and Eckart-Young-Mirsky` | `best rank-k approximation of T in operator and HS norm is the truncated SVD, error s_(k+1) and sqrt(sum_(j>k) s_j**2)` |
+| | | | | **Standard operators on sequence and function spaces** | |
+| 39806 | `0xE8C7` | `ce0178a8` | `Row` | `Right shift on l2` | `S(x_1,x_2,...) = (0,x_1,x_2,...): \|\|S\|\| = 1, sigma(S) = closed unit disk, point spectrum empty, S*S=I, SS* = I - e_1 e_1*` |
+| 39807 | `0xE8C8` | `8a505823` | `Row` | `Left shift on l2` | `S*(x_1,x_2,...) = (x_2,x_3,...): sigma_p = open unit disk with eigenvector (1,z,z**2,...) for \|z\|<1` |
+| 39808 | `0xE8C9` | `8291920b` | `Row` | `Bilateral shift on l2(Z)` | `unitary, spectrum = unit circle, purely continuous, spectral measure = Lebesgue (multiplication by e**(i theta) on L2(T))` |
+| 39809 | `0xE8CA` | `ebb8b973` | `Row` | `Multiplication operator` | `M_phi f = phi f on L2(mu): \|\|M_phi\|\| = \|\|phi\|\|_inf, sigma(M_phi) = essential range of phi` |
+| 39810 | `0xE8CB` | `8003d864` | `Row` | `Volterra operator` | `(Vf)(x) = integral(0..x) f: on L2(0,1) compact, \|\|V\|\| = 2/pi, sigma(V) = {0}, no eigenvalues, singular values s_k = 1/(pi (k - 1/2))` |
+| 39811 | `0xE8CC` | `c975ddf0` | `Row` | `Hilbert matrix operator` | `H = (1/(i+j-1)) on l2: \|\|H\|\| = pi, purely continuous spectrum [0, pi]; the Hilbert matrix with 1/(i+j) also has norm pi` |
+| 39812 | `0xE8CD` | `c6fe498d` | `Row` | `Cesaro operator on l2` | `(Cx)_n = (1/n) sum_(k<=n) x_k: \|\|C\|\| = 2 (discrete Hardy inequality), sigma(C) = {z: \|z-1\| <= 1}` |
+| 39813 | `0xE8CE` | `f494090e` | `Row` | `Hardy operator on L^p(0,inf)` | `(Hf)(x) = (1/x) integral(0..x) f: \|\|H\|\|_(p->p) = p/(p-1) for p>1` |
+| 39814 | `0xE8CF` | `f09433d2` | `Row` | `Fourier transform on L2` | `F f(xi) = (2 pi)**(-n/2) integral f e**(-i x.xi) dx unitary, F**4 = I, sigma(F) = {1,-1,i,-i}, eigenfunctions Hermite functions with eigenvalue (-i)**k` |
+| 39815 | `0xE8D0` | `97718529` | `Row` | `Dirichlet Laplacian on an interval` | `-d**2/dx**2 on (0,L), u(0)=u(L)=0: eigenvalues (k pi/L)**2, eigenfunctions sin(k pi x/L), k>=1, compact resolvent` |
+| 39816 | `0xE8D1` | `39e63e14` | `Row` | `Harmonic oscillator` | `H = -d**2/dx**2 + x**2 on L2(R): eigenvalues 2k+1, k>=0, eigenfunctions Hermite functions h_k(x) e**(-x**2/2)` |
+| 39817 | `0xE8D2` | `4fe8358d` | `Row` | `Momentum operator on the half-line` | `A = -i d/dx on {f in H**1(0,inf): f(0)=0} is closed symmetric with deficiency indices (n_+, n_-) = (1,0) (A* f = i f has solution e**(-x)), so it has no self-adjoint extension` |
+| 39818 | `0xE8D3` | `78a965b0` | `Row` | `Momentum operator on an interval` | `-i d/dx on L2(0,1) with u(1) = e**(i theta) u(0): self-adjoint, eigenvalues 2 pi k + theta, theta in [0,2 pi) (one-parameter family)` |
+| 39819 | `0xE8D4` | `aac32cab` | `Row` | `Hardy space` | `H**2(D) = {f = sum a_n z**n: sum \|a_n\|**2 < inf}, reproducing kernel 1/(1 - z conj(w)), norm \|\|f\|\|**2 = sup_r (1/2pi) integral\|f(r e**(i t))\|**2 dt` |
+| 39820 | `0xE8D5` | `e2f7f9fa` | `Row` | `Bergman space on the disk` | `A**2(D): kernel K(z,w) = 1/(pi (1 - z conj(w))**2), norm \|\|z**n\|\|**2 = pi/(n+1)` |
+| 39821 | `0xE8D6` | `ca6d0d68` | `Row` | `Toeplitz operator` | `T_phi f = P(phi f) on H**2: \|\|T_phi\|\| = \|\|phi\|\|_inf, sigma(T_phi) contains the essential range; Hartman-Wintner; T_phi self-adjoint iff phi real` |
+| 39822 | `0xE8D7` | `4cb6bec6` | `Row` | `Hankel operator and Nehari theorem` | `\|\|H_phi\|\| = dist_(L^inf)(phi, H^inf)` |
+| 39823 | `0xE8D8` | `ebfffc41` | `Row` | `Beurling theorem` | `closed shift-invariant subspaces of H**2 (nonzero) are theta H**2, theta inner function` |
+| 39824 | `0xE8D9` | `ff6f1eb2` | `Row` | `Carleson measure theorem` | `mu satisfies integral\|f\|**2 dmu <= C \|\|f\|\|_(H2)**2 iff mu(S(I)) <= K \|I\| for Carleson boxes S(I)` |
+| 39825 | `0xE8DA` | `3ef27b9e` | `Row` | `Reproducing kernel Hilbert space` | `f(x) = <f, K_x>, K(x,y) = <K_y, K_x> positive definite; Moore-Aronszajn: every PD kernel defines a unique RKHS` |
+| 39826 | `0xE8DB` | `5be3e85d` | `Row` | `Sobolev space H**s(R**n)` | `\|\|f\|\|_s**2 = integral (1+\|xi\|**2)**s \|f^(xi)\|**2 dxi; H**s embeds in C_b for s>n/2; trace to hyperplane H**(s-1/2) for s>1/2` |
+
+
+### Part P307 — Complex analysis: holomorphic function theorems, residues of named functions, conformal maps, Riemann surface basics  (leaves 39827..39900)
+
+
+#### P307.C01 Complex-analysis results (f holomorphic where stated; z in C, D = unit disk)  (leaves 39827..39900, 74 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Basic theorems** | |
+| 39827 | `0xE8DC` | `cb8b573c` | `Row` | `Cauchy integral formula` | `f(a) = (1/(2 pi i)) integral(\|z-a\|=r) f(z)/(z-a) dz; f**(n)(a) = (n!/(2 pi i)) integral f(z)/(z-a)**(n+1) dz` |
+| 39828 | `0xE8DD` | `67d79135` | `Row` | `Liouville theorem (complex)` | `a bounded entire function is constant; an entire function with \|f(z)\| <= C(1+\|z\|)**k is a polynomial of degree <= k` |
+| 39829 | `0xE8DE` | `3b41d843` | `Row` | `Morera theorem` | `f continuous with integral over every triangle zero is holomorphic` |
+| 39830 | `0xE8DF` | `23bd4602` | `Row` | `Maximum modulus principle` | `nonconstant holomorphic on a domain: \|f\| has no interior maximum; on bounded domains max \|f\| is on the boundary` |
+| 39831 | `0xE8E0` | `a49fe54f` | `Row` | `Schwarz lemma` | `f: D->D holomorphic, f(0)=0: \|f(z)\| <= \|z\|, \|f'(0)\| <= 1, equality iff f is a rotation` |
+| 39832 | `0xE8E1` | `3e4f0ba2` | `Row` | `Open mapping theorem (complex)` | `nonconstant holomorphic function on a domain is an open map` |
+| 39833 | `0xE8E2` | `f5e1cdcd` | `Row` | `Identity theorem` | `holomorphic functions agreeing on a set with an accumulation point in the domain agree everywhere` |
+| 39834 | `0xE8E3` | `2f90b23f` | `Row` | `Riemann removable singularity theorem` | `f holomorphic and bounded on punctured disk extends holomorphically` |
+| 39835 | `0xE8E4` | `36533770` | `Row` | `Casorati-Weierstrass theorem` | `near an essential singularity the image of every punctured neighborhood is dense in C` |
+| 39836 | `0xE8E5` | `9b103f1d` | `Row` | `Great Picard theorem` | `near an essential singularity f takes every complex value, with at most one exception, infinitely often` |
+| 39837 | `0xE8E6` | `2ce7fddc` | `Row` | `Little Picard theorem` | `an entire function omitting two values is constant` |
+| 39838 | `0xE8E7` | `0987c3b2` | `Row` | `Montel theorem` | `a family of holomorphic functions uniformly bounded on compacts is normal; a family omitting 0 and 1 is normal (fundamental normality test)` |
+| 39839 | `0xE8E8` | `4ef86436` | `Row` | `Hurwitz theorem` | `f_n -> f locally uniformly, f_n holomorphic nonvanishing on D: f is identically 0 or nowhere 0; zeros of f are limits of zeros of f_n` |
+| 39840 | `0xE8E9` | `5b0f43d2` | `Row` | `Runge theorem` | `f holomorphic near compact K can be approximated uniformly on K by rational functions with poles in each complement component, by polynomials iff C\\K connected` |
+| 39841 | `0xE8EA` | `56d4b310` | `Row` | `Mittag-Leffler theorem` | `any prescribed principal parts at a discrete set are realized by a meromorphic function on C` |
+| 39842 | `0xE8EB` | `7191d2fc` | `Row` | `Weierstrass factorization theorem` | `entire f of finite genus: f(z) = z**m e**(g(z)) prod E_p(z/a_n), E_p(u) = (1-u) exp(u + u**2/2 + ... + u**p/p)` |
+| 39843 | `0xE8EC` | `4c525e8e` | `Row` | `Jensen formula` | `f holomorphic on \|z\|<=R, f(0)!=0 zeros a_k: log\|f(0)\| = -sum log(R/\|a_k\|) + (1/2 pi) integral log\|f(R e**(i t))\| dt` |
+| 39844 | `0xE8ED` | `2dc645d4` | `Row` | `Poisson-Jensen formula` | `log\|f(z)\| = (1/2 pi) integral P_R(z, t) log\|f(R e**(i t))\| dt - sum log\|(R**2 - conj(a_k) z)/(R(z - a_k))\| over zeros` |
+| 39845 | `0xE8EE` | `1d165b5a` | `Row` | `Argument principle` | `f meromorphic inside and on a simple closed curve C, no zeros/poles on C: (1/(2 pi i)) integral(C) f'/f dz = Z - P` |
+| 39846 | `0xE8EF` | `4b9abb56` | `Row` | `Residue theorem` | `(1/(2 pi i)) integral(C) f dz = sum_a Res(f,a) Ind_C(a)` |
+| 39847 | `0xE8F0` | `4b569fbf` | `Row` | `Residue at infinity` | `Res(f, inf) = -Res((1/z**2) f(1/z), 0); sum of all residues including infinity is 0` |
+| 39848 | `0xE8F1` | `eba8c621` | `Row` | `Phragmen-Lindelof principle` | `f holomorphic in a sector of opening pi/alpha with \|f\| <= M on the boundary and growth order < alpha: \|f\| <= M inside` |
+| 39849 | `0xE8F2` | `00caf679` | `Row` | `Hadamard three-circles theorem` | `log M(r) is a convex function of log r for f holomorphic on an annulus` |
+| 39850 | `0xE8F3` | `e7e66b5b` | `Row` | `Borel-Caratheodory theorem` | `f holomorphic on \|z\|<=R, A(r) = max Re f: M(r) <= (2r/(R-r)) A(R) + ((R+r)/(R-r))\|f(0)\|` |
+| 39851 | `0xE8F4` | `b3d8fcce` | `Row` | `Landau constant` | `f holomorphic on D with f'(0)=1: f(D) contains a disk of radius L; 1/2 < L <= Gamma(1/3) Gamma(5/6)/Gamma(1/6) = 0.5432588... (Rademacher upper bound)` |
+| 39852 | `0xE8F5` | `23c16c3b` | `Row` | `Bloch constant` | `f holomorphic on D with f'(0)=1: f(D) contains a schlicht disk of radius B; 0.4332 <= B <= 0.4719 (conjectured value Ahlfors-Grunsky 0.4719)` |
+| | | | | **Univalent and conformal maps** | |
+| 39853 | `0xE8F6` | `92b421a7` | `Row` | `Koebe quarter theorem` | `f schlicht on D, f(0)=0, f'(0)=1: f(D) contains the disk \|w\|<1/4; sharp for the Koebe function z/(1-z)**2` |
+| 39854 | `0xE8F7` | `fab189a4` | `Row` | `Bieberbach conjecture (de Branges theorem)` | `f(z) = z + sum_(n>=2) a_n z**n schlicht on D: \|a_n\| <= n for all n, equality iff f is a rotation of the Koebe function` |
+| 39855 | `0xE8F8` | `8dde236c` | `Row` | `Koebe distortion theorem` | `f schlicht, f(0)=0, f'(0)=1: (1-r)/(1+r)**3 <= \|f'(z)\| <= (1+r)/(1-r)**3 and r/(1+r)**2 <= \|f(z)\| <= r/(1-r)**2 for \|z\|=r` |
+| 39856 | `0xE8F9` | `da914883` | `Row` | `Area theorem (Gronwall)` | `g(z) = z + b_0 + b_1/z + ... univalent on \|z\|>1: sum n \|b_n\|**2 <= 1, so \|b_1\| <= 1` |
+| 39857 | `0xE8FA` | `be6a33a0` | `Row` | `Mobius automorphisms of the disk` | `phi(z) = e**(i t)(z-a)/(1 - conj(a) z), \|a\|<1, are all conformal automorphisms of D` |
+| 39858 | `0xE8FB` | `2d5ab4c6` | `Row` | `Cayley transform` | `w = (z - i)/(z + i) maps the upper half-plane onto D; inverse z = i(1+w)/(1-w)` |
+| 39859 | `0xE8FC` | `861fc3f1` | `Row` | `Mobius automorphisms of the upper half-plane` | `z -> (a z+b)/(c z+d), ad-bc=1 real; the group PSL(2,R)` |
+| 39860 | `0xE8FD` | `4ff15ce5` | `Row` | `Joukowski map` | `w = (1/2)(z + 1/z): maps \|z\|>1 conformally onto C minus [-1,1]; circles \|z\|=r>1 map to ellipses with semi-axes (r+1/r)/2, (r-1/r)/2; w' = (1/2)(1 - 1/z**2)` |
+| 39861 | `0xE8FE` | `25c6c4f0` | `Row` | `Square-root and power maps` | `z**alpha maps the sector 0<arg z<pi/alpha (alpha>1/2) onto the upper half-plane` |
+| 39862 | `0xE8FF` | `fbd04733` | `Row` | `Schwarz-Christoffel formula` | `f(z) = A + C integral(z0..z) prod (1 - w/z_k)**(alpha_k - 1) dw maps the upper half-plane onto a polygon with interior angles alpha_k pi, sum(alpha_k - 1) = -2` |
+| 39863 | `0xE900` | `1e0060bb` | `Row` | `Map of the upper half-plane onto a rectangle` | `w = integral(0..z) dt/sqrt((1-t**2)(1-k**2 t**2)) = sn**-1(z,k) maps the upper half-plane onto the rectangle with vertices -K, K, K+iK', -K+iK'` |
+| 39864 | `0xE901` | `38d42b67` | `Row` | `Conformal modulus of an annulus` | `r<\|z\|<R is conformally equivalent to r'<\|z\|<R' iff R/r = R'/r'; modulus (1/2pi) log(R/r)` |
+| 39865 | `0xE902` | `54531daa` | `Row` | `Conformal invariance of the Dirichlet integral` | `integral\|grad (u o f)\|**2 = integral\|grad u\|**2 for f conformal; harmonic functions map to harmonic functions` |
+| 39866 | `0xE903` | `63f284b0` | `Row` | `Harnack inequality` | `u>=0 harmonic on D: (1-r)/(1+r) u(0) <= u(z) <= (1+r)/(1-r) u(0) for \|z\|=r` |
+| 39867 | `0xE904` | `8a0a811c` | `Row` | `Schwarz reflection principle` | `f holomorphic on a half-domain, real on the real segment: extends by f(zbar) = conj(f(z))` |
+| | | | | **Residues of named functions** | |
+| 39868 | `0xE905` | `1663d9da` | `Row` | `Residues of the tangent and cotangent` | `Res(pi cot(pi z), n) = 1, Res(pi / sin(pi z), n) = (-1)**n for n in Z` |
+| 39869 | `0xE906` | `dca65bee` | `Row` | `Residues of the Gamma function` | `Res(Gamma, -n) = (-1)**n/n!, n>=0` |
+| 39870 | `0xE907` | `72127ce7` | `Row` | `Residues of the Beta function in a` | `Res_(a=-n) B(a,b) = ((-1)**n/n!) Gamma(b)/Gamma(b-n), n>=0` |
+| 39871 | `0xE908` | `52f1083a` | `Row` | `Residue of the Riemann zeta function` | `zeta(s) = 1/(s-1) + gamma + ..., Res(zeta,1) = 1; Laurent coefficient: zeta(s) = 1/(s-1) + sum (-1)**n gamma_n (s-1)**n/n! (Stieltjes constants)` |
+| 39872 | `0xE909` | `00dd5b4d` | `Row` | `Residue of a Bessel quotient` | `Res_(z=j_(nu,k)) 1/J_nu(z) = 1/J_nu'(j_(nu,k)) = -1/J_(nu+1)(j_(nu,k))` |
+| 39873 | `0xE90A` | `72da857a` | `Row` | `Residues of exp(1/z) and related` | `Res(e**(1/z), 0) = 1; Res(z**n e**(1/z), 0) = 1/(n+1)! ; Res(e**(a z)/z**(n+1), 0) = a**n/n!` |
+| 39874 | `0xE90B` | `2c002aba` | `Row` | `Mittag-Leffler expansion of cot` | `pi cot(pi z) = 1/z + sum_(n>=1) 2 z/(z**2 - n**2)` |
+| 39875 | `0xE90C` | `2f0abccf` | `Row` | `Mittag-Leffler expansion of csc` | `pi/sin(pi z) = 1/z + sum_(n>=1) (-1)**n 2 z/(z**2 - n**2)` |
+| 39876 | `0xE90D` | `4a5cca74` | `Row` | `Weierstrass product for sine` | `sin(pi z) = pi z prod_(n>=1) (1 - z**2/n**2)` |
+| 39877 | `0xE90E` | `074c0544` | `Row` | `Hadamard product for Gamma` | `1/Gamma(z) = z e**(gamma z) prod_(n>=1) (1 + z/n) e**(-z/n)` |
+| 39878 | `0xE90F` | `5a914e89` | `Row` | `Counting zeros of zeta (Riemann-von Mangoldt)` | `N(T) = (T/2pi) log(T/(2 pi e)) + 7/8 + O(1/T) + S(T) zeros with 0<Im rho<=T` |
+| 39879 | `0xE910` | `b8e7f377` | `Row` | `Residue evaluation of Fourier-type integrals` | `integral(-inf..inf) R(x) e**(i a x) dx = 2 pi i sum Res(R e**(i a z), Im z>0) for a>0, R(z)->0 (Jordan lemma)` |
+| 39880 | `0xE911` | `66454f04` | `Row` | `Residue evaluation of trigonometric integrals` | `integral(0..2 pi) R(cos t, sin t) dt = 2 pi sum Res(R((z+1/z)/2,(z-1/z)/(2i))/(i z), \|z\|<1)` |
+| 39881 | `0xE912` | `073e54c5` | `Row` | `Cauchy principal value with poles on the axis` | `p.v. integral = 2 pi i sum Res(upper) + pi i sum Res(real axis)` |
+| 39882 | `0xE913` | `f5156348` | `Row` | `Sokhotski-Plemelj formula` | `1/(x - a +- i0) = p.v. 1/(x-a) -+ i pi delta(x-a); Phi(z) = (1/(2 pi i)) integral phi(t)/(t-z) dt has boundary values with Phi_+ - Phi_- = phi, Phi_+ + Phi_- = (1/(pi i)) p.v. integral phi(t)/(t-x) dt` |
+| 39883 | `0xE914` | `78cea8fe` | `Row` | `Branch-cut integral: x**(a-1)/(1+x)` | `integral(0..inf) x**(a-1)/(1+x) dx = pi/sin(pi a), 0<a<1 (keyhole contour)` |
+| 39884 | `0xE915` | `b4cd8a71` | `Row` | `Integral of 1/(1+x**n)` | `integral(0..inf) dx/(1+x**n) = (pi/n)/sin(pi/n), n>1` |
+| | | | | **Riemann surfaces and elliptic basics** | |
+| 39885 | `0xE916` | `bf6b5c11` | `Row` | `Riemann-Hurwitz formula` | `f: X->Y degree d holomorphic between compact Riemann surfaces: 2g_X - 2 = d(2g_Y - 2) + sum_p (e_p - 1)` |
+| 39886 | `0xE917` | `c57362e5` | `Row` | `Degree-genus for plane curves` | `smooth plane curve of degree d has genus (d-1)(d-2)/2` |
+| 39887 | `0xE918` | `557ef207` | `Row` | `Genus of hyperelliptic curve` | `y**2 = polynomial of degree 2g+1 or 2g+2 with distinct roots has genus g` |
+| 39888 | `0xE919` | `26b57564` | `Row` | `Riemann-Roch theorem` | `compact Riemann surface of genus g, divisor D: l(D) - l(K - D) = deg D + 1 - g, deg K = 2g-2` |
+| 39889 | `0xE91A` | `634c81d5` | `Row` | `Abel theorem` | `a divisor D of degree 0 is principal iff its Abel-Jacobi image in the Jacobian is 0` |
+| 39890 | `0xE91B` | `186fae07` | `Row` | `Uniformization theorem` | `every simply connected Riemann surface is conformally D, C or the Riemann sphere` |
+| 39891 | `0xE91C` | `7c3f8bc0` | `Row` | `Hurwitz automorphism bound` | `a compact Riemann surface of genus g>=2 has at most 84 (g-1) automorphisms` |
+| 39892 | `0xE91D` | `e3bc6f61` | `Row` | `Weierstrass elliptic function` | `wp(z) = 1/z**2 + sum_(w!=0) (1/(z-w)**2 - 1/w**2), wp'(z)**2 = 4 wp**3 - g2 wp - g3, g2 = 60 sum w**-4, g3 = 140 sum w**-6` |
+| 39893 | `0xE91E` | `aa64033b` | `Row` | `Addition formula for wp` | `wp(z+w) = (1/4)((wp'(z)-wp'(w))/(wp(z)-wp(w)))**2 - wp(z) - wp(w); duplication wp(2z) = (1/4)(wp''/wp')**2 - 2 wp` |
+| 39894 | `0xE91F` | `c8d73ef4` | `Row` | `Jacobi elliptic functions derivatives` | `sn' = cn dn, cn' = -sn dn, dn' = -k**2 sn cn; sn**2 + cn**2 = 1, dn**2 + k**2 sn**2 = 1` |
+| 39895 | `0xE920` | `4194bf07` | `Row` | `Periods of Jacobi sn` | `sn has periods 4K, 2 i K' and poles at i K' with residue 1/k; K = K(k) = integral(0..pi/2) dt/sqrt(1 - k**2 sin**2 t)` |
+| 39896 | `0xE921` | `579ea1f0` | `Row` | `Modular discriminant` | `Delta(tau) = g2**3 - 27 g3**2 = (2 pi)**12 q prod (1 - q**n)**24, q = e**(2 pi i tau), weight 12` |
+| 39897 | `0xE922` | `6b700d1d` | `Row` | `Dedekind eta function` | `eta(tau) = q**(1/24) prod (1 - q**n), eta(-1/tau) = sqrt(-i tau) eta(tau), eta(tau+1) = e**(i pi/12) eta(tau)` |
+| 39898 | `0xE923` | `a31df691` | `Row` | `Klein j-invariant` | `j(tau) = 1728 g2**3/(g2**3 - 27 g3**2) = 1/q + 744 + 196884 q + 21493760 q**2 + ...` |
+| 39899 | `0xE924` | `b8d24c25` | `Row` | `Jacobi theta function theta_3` | `theta_3(z,q) = sum q**(n**2) e**(2 i n z) = prod (1-q**(2n))(1 + 2 q**(2n-1) cos 2z + q**(4n-2)) (Jacobi triple product)` |
+| 39900 | `0xE925` | `fe3f32d6` | `Row` | `Theta function transformation` | `theta_3(0,e**(-pi t)) = t**(-1/2) theta_3(0,e**(-pi/t)), t>0` |
+
+
+### Part P308 — Convex analysis and optimization theory: duality theorems, conjugate pairs, subdifferential calculus, projections, monotone operators  (leaves 39901..39988)
+
+
+#### P308.C01 Convex-analysis theorems and further named conjugates (f proper lsc convex on a Hilbert or Euclidean space unless stated; f* is the Fenchel conjugate)  (leaves 39901..39988, 88 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Structure of convex sets** | |
+| 39901 | `0xE926` | `b35f3503` | `Row` | `Caratheodory theorem (conic)` | `x in cone(S) in R**n is a nonnegative combination of at most n linearly independent points of S` |
+| 39902 | `0xE927` | `e11953ef` | `Row` | `Radon theorem` | `any n+2 points in R**n split into two sets whose convex hulls intersect` |
+| 39903 | `0xE928` | `fa12285d` | `Row` | `Steinitz theorem` | `x in the interior of conv(S) lies in the interior of the convex hull of at most 2n points of S` |
+| 39904 | `0xE929` | `4227f365` | `Row` | `Minkowski-Weyl theorem` | `a set is a polyhedron {A x <= b} iff it is conv(finite) + cone(finite)` |
+| 39905 | `0xE92A` | `22c7bf5a` | `Row` | `Separating hyperplane (disjoint convex sets)` | `nonempty disjoint convex C, D in R**n: exists a != 0, c with a**T x <= c <= a**T y for x in C, y in D` |
+| 39906 | `0xE92B` | `50d91464` | `Row` | `Supporting hyperplane theorem` | `boundary point x0 of convex C: exists a != 0 with a**T x <= a**T x0 for all x in C` |
+| 39907 | `0xE92C` | `1d5e6981` | `Row` | `Gordan theorem of the alternative` | `exactly one holds: A x < 0 solvable, or y >= 0, y != 0, A**T y = 0 solvable` |
+| 39908 | `0xE92D` | `53bad230` | `Row` | `Motzkin transposition theorem` | `A x > 0, B x >= 0, C x = 0 infeasible iff exists y1 >= 0 (nonzero), y2 >= 0, y3 with A**T y1 + B**T y2 + C**T y3 = 0` |
+| 39909 | `0xE92E` | `ac7566dc` | `Row` | `Dieudonne-Rockafellar closedness` | `closed convex C, D: C - D is closed if every d in 0+C intersect 0+D lies in the lineality spaces of both (in particular if 0+C intersect 0+D = {0})` |
+| 39910 | `0xE92F` | `8f32dea1` | `Row` | `Extreme points of the ball` | `the unit ball of l_p (1<p<inf) has every boundary point extreme; the l_1 and l_inf balls have extreme points +-e_i and {-1,1}**n` |
+| 39911 | `0xE930` | `dcb1a8f7` | `Row` | `Polar of a set` | `C polar = {y: <x,y> <= 1 for all x in C}; bipolar theorem: C polar polar = closed convex hull of C u {0}` |
+| 39912 | `0xE931` | `c38995a8` | `Row` | `Dual cone` | `K* = {y: <x,y> >= 0 for all x in K}; K** = closure of K for convex K; self-dual cones: R_+**n, Lorentz cone, PSD cone` |
+| 39913 | `0xE932` | `d9b6779c` | `Row` | `Lorentz (second-order) cone` | `Q = {(x,t): \|\|x\|\|_2 <= t} is self-dual; rotated cone {(x,t,s): \|\|x\|\|**2 <= 2 t s, t,s>=0}` |
+| | | | | **Convex functions and calculus** | |
+| 39914 | `0xE933` | `a74993a9` | `Row` | `First-order condition` | `differentiable convex f: f(y) >= f(x) + <grad f(x), y-x>; strong convexity adds + (m/2)\|\|y-x\|\|**2` |
+| 39915 | `0xE934` | `1f3d524f` | `Row` | `Smooth convex inequality` | `f convex L-smooth: f(y) <= f(x) + <grad f(x), y-x> + (L/2)\|\|y-x\|\|**2 and f(y) >= f(x) + <grad f(x), y-x> + (1/(2L))\|\|grad f(y)-grad f(x)\|\|**2` |
+| 39916 | `0xE935` | `a16d075a` | `Row` | `Duality of smoothness and strong convexity` | `f is m-strongly convex iff f* is (1/m)-smooth (differentiable with (1/m)-Lipschitz gradient)` |
+| 39917 | `0xE936` | `ecf8d10b` | `Row` | `Fenchel-Rockafellar duality` | `inf_x [f(x) + g(A x)] = max_y [-f*(-A**T y) - g*(y)] when 0 is in int(dom g - A dom f) (or ri version); the dual sup is then attained` |
+| 39918 | `0xE937` | `77fcd7db` | `Row` | `Chain rule for subdifferentials` | `partial (g o A)(x) = A**T partial g(A x) if range(A) meets ri(dom g)` |
+| 39919 | `0xE938` | `62f774ba` | `Row` | `Subdifferential of a max` | `partial max(f_1..f_m)(x) = conv{partial f_i(x): f_i(x) = max} for convex differentiable f_i` |
+| 39920 | `0xE939` | `6823347f` | `Row` | `Danskin theorem` | `f(x) = max_(y in Y) phi(x,y), Y compact, phi(.,y) convex differentiable: partial f(x) = conv{grad_x phi(x,y*): y* in argmax}` |
+| 39921 | `0xE93A` | `ea10edc9` | `Row` | `Rockafellar theorem (cyclic monotonicity)` | `a maximal cyclically monotone operator is the subdifferential of a proper lsc convex function, unique up to constants` |
+| 39922 | `0xE93B` | `c531a457` | `Row` | `Brondsted-Rockafellar theorem` | `y in partial_eps f(x), lambda>0: exist x', y' with y' in partial f(x'), \|\|x-x'\|\| <= eps/lambda, \|\|y-y'\|\| <= lambda (take lambda = sqrt(eps))` |
+| 39923 | `0xE93C` | `57e8308f` | `Row` | `Epsilon-subdifferential` | `partial_eps f(x) = {g: f(y) >= f(x) + <g,y-x> - eps for all y}; g in partial_eps f(x) iff f(x)+f*(g) <= <x,g> + eps` |
+| 39924 | `0xE93D` | `af747ffe` | `Row` | `Directional derivative of convex f` | `f'(x;d) = lim_(t->0+) (f(x+td)-f(x))/t = max{<g,d>: g in partial f(x)} = sigma_(partial f(x))(d)` |
+| 39925 | `0xE93E` | `2231f205` | `Row` | `Gradient of the conjugate under strong convexity` | `f m-strongly convex: grad f* is (1/m)-Lipschitz and \|\|grad f*(y)-grad f*(y')\|\| <= \|\|y-y'\|\|/m` |
+| 39926 | `0xE93F` | `acc6dcbf` | `Row` | `Infimal convolution` | `(f box g)(x) = inf_y f(y)+g(x-y); (f box g)* = f* + g*; f box delta_0 = f; dom = dom f + dom g` |
+| 39927 | `0xE940` | `3be30a71` | `Row` | `Yosida approximation` | `A_lambda = (I - (I+lambda A)**-1)/lambda is (1/lambda)-Lipschitz, monotone, and A_lambda = grad e_lambda f for A = partial f` |
+| 39928 | `0xE941` | `5f5c3a80` | `Row` | `Regularity of the Moreau envelope` | `e_lambda f is C**1 convex with (1/lambda)-Lipschitz gradient, e_lambda f <= f, and e_lambda f increases to f as lambda decreases to 0` |
+| 39929 | `0xE942` | `0ca8aca8` | `Row` | `Lasry-Lions regularization` | `semiconvex/semiconcave pair: sup-convolution of the inf-convolution gives a C**1,1 approximation of a bounded Lipschitz function` |
+| 39930 | `0xE943` | `4339ba54` | `Row` | `Hopf-Lax formula` | `u(x,t) = min_y [u0(y) + t L((x-y)/t)] solves u_t + H(grad u) = 0, L = H* (H convex superlinear)` |
+| 39931 | `0xE944` | `da8f22ab` | `Row` | `Legendre transform of a Lagrangian` | `H(p) = sup_v p.v - L(v); H* = L; v = H'(p) iff p = L'(v) (convex superlinear smooth)` |
+| 39932 | `0xE945` | `c0225fcc` | `Row` | `Barrier self-concordance` | `f(x) = -log x: \|f'''(x)\| <= 2 f''(x)**(3/2); self-concordance parameter nu = 1 for -log x, nu = n for -log det X on S**n` |
+| | | | | **Duality theory** | |
+| 39933 | `0xE946` | `5b49f060` | `Row` | `Strong duality under Slater condition` | `convex program with strictly feasible point: p* = d*, dual attained if p* finite` |
+| 39934 | `0xE947` | `fb303977` | `Row` | `KKT conditions` | `stationarity grad f0 + sum lambda_i grad f_i + sum nu_j grad h_j = 0, primal and dual feasibility, complementary slackness lambda_i f_i = 0; necessary and sufficient for convex problems with strong duality` |
+| 39935 | `0xE948` | `8a8c3f18` | `Row` | `Dual of a linear program` | `min c**T x s.t. A x = b, x>=0 has dual max b**T y s.t. A**T y <= c; complementary slackness x_j (c - A**T y)_j = 0` |
+| 39936 | `0xE949` | `ce4b434d` | `Row` | `Dual of the lasso` | `min (1/2)\|\|A x - b\|\|**2 + lambda \|\|x\|\|_1 has dual max -(1/2)\|\|u - b\|\|**2 + (1/2)\|\|b\|\|**2 s.t. \|\|A**T u\|\|_inf <= lambda, u = b - A x` |
+| 39937 | `0xE94A` | `553cbbf7` | `Row` | `Dual of the SVM` | `soft-margin: max sum alpha_i - (1/2) sum alpha_i alpha_j y_i y_j K(x_i,x_j) s.t. 0<=alpha_i<=C, sum alpha_i y_i = 0` |
+| 39938 | `0xE94B` | `bd7ed8e4` | `Row` | `Dual of semidefinite program` | `min tr(C X) s.t. tr(A_i X) = b_i, X >= 0 has dual max b**T y s.t. C - sum y_i A_i >= 0` |
+| 39939 | `0xE94C` | `531dedb1` | `Row` | `Maximum-entropy duality` | `max -sum p_i log p_i s.t. sum p_i f_i = m has Gibbs solution p_i proportional to exp(-lambda**T f_i), dual min_lambda log sum exp(-lambda.f) + lambda.m` |
+| 39940 | `0xE94D` | `93a27305` | `Row` | `Sion minimax theorem` | `X compact convex, Y convex, f(.,y) lsc quasi-convex, f(x,.) usc quasi-concave: min_x sup_y f = sup_y min_x f` |
+| 39941 | `0xE94E` | `dd842a1f` | `Row` | `Von Neumann minimax theorem` | `max_(p in simplex) min_(q in simplex) p**T A q = min_q max_p p**T A q = value of the matrix game` |
+| 39942 | `0xE94F` | `bd4ddb27` | `Row` | `Rockafellar saddle-point theorem` | `(x*,y*) saddle point of the Lagrangian iff x* solves primal, y* solves dual, no duality gap` |
+| 39943 | `0xE950` | `0d4573d5` | `Row` | `Fenchel duality for sums` | `inf_x f(x)+g(x) = -inf_y f*(y)+g*(-y) if ri(dom f) intersect ri(dom g) nonempty` |
+| 39944 | `0xE951` | `01715089` | `Row` | `Ekeland variational principle` | `f lsc bounded below, f(x0) <= inf f + eps: for every lambda>0 exists x_l with f(x_l) <= f(x0), d(x_l,x0) <= lambda, f(y) > f(x_l) - (eps/lambda) d(y,x_l) for y != x_l` |
+| 39945 | `0xE952` | `ea794a15` | `Row` | `Bishop-Phelps theorem` | `norm-attaining functionals are norm-dense in X* for X Banach` |
+| 39946 | `0xE953` | `01035734` | `Row` | `Mazur theorem (generic differentiability)` | `convex continuous f on a separable Banach space is Gateaux differentiable on a dense G_delta set` |
+| 39947 | `0xE954` | `12f20adf` | `Row` | `Rademacher theorem` | `a Lipschitz function R**n -> R**m is differentiable almost everywhere` |
+| 39948 | `0xE955` | `e2b931bb` | `Row` | `Alexandrov theorem` | `convex functions on R**n are twice differentiable a.e.` |
+| 39949 | `0xE956` | `5e84a902` | `Row` | `Kurdyka-Lojasiewicz inequality` | `exists phi concave, phi(0)=0 with phi'(f(x)-f(x*)) dist(0, partial f(x)) >= 1 near x*; holds for semi-algebraic and subanalytic functions` |
+| | | | | **Further conjugate pairs** | |
+| 39950 | `0xE957` | `bcabab72` | `Row` | `Conjugate of a power of a norm` | `(1/p)\|\|x\|\|**p has conjugate (1/q)\|\|y\|\|_*\*\*q, 1/p+1/q=1, p>1 (dual norm \|\|.\|\|_*); p=2 gives (1/2)\|\|y\|\|_*\*\*2` |
+| 39951 | `0xE958` | `7f6ad111` | `Row` | `Conjugate of cosh` | `cosh*(y) = y arcsinh(y) - sqrt(1+y**2) for all real y` |
+| 39952 | `0xE959` | `4b734817` | `Row` | `Conjugate of sqrt(1+x**2)` | `-sqrt(1-y**2) for \|y\|<=1, +inf otherwise` |
+| 39953 | `0xE95A` | `42f3c23e` | `Row` | `Conjugate of -sqrt(1-x**2)` | `sqrt(1+y**2) on R (f defined on [-1,1])` |
+| 39954 | `0xE95B` | `5634c974` | `Row` | `Conjugate of log-cosh` | `log cosh*(y) = ((1+y)/2) log(1+y) + ((1-y)/2) log(1-y) for \|y\|<=1` |
+| 39955 | `0xE95C` | `58aeaf28` | `Row` | `Conjugate of softplus` | `log(1+e**x)* = y log y + (1-y) log(1-y) on [0,1]` |
+| 39956 | `0xE95D` | `50e791f0` | `Row` | `Conjugate of x**4` | `x**4* (y) = (3/4) \|y\|**(4/3)/4**(1/3) = 3 \|y\|**(4/3)/4**(4/3)` |
+| 39957 | `0xE95E` | `91d208bb` | `Row` | `Conjugate of a sum of exponentials` | `f(x) = sum_i e**(x_i): f*(y) = sum_i (y_i log y_i - y_i) for y>=0, +inf otherwise` |
+| 39958 | `0xE95F` | `37f2a629` | `Row` | `Conjugate of 1/x (x>0)` | `f* (y) = -2 sqrt(-y) for y<=0, +inf for y>0` |
+| 39959 | `0xE960` | `934272c9` | `Row` | `Conjugate of x log x on R_+` | `(x log x)* (y) = e**(y-1)` |
+| 39960 | `0xE961` | `e63cb17a` | `Row` | `Conjugate of max(x_1..x_n)` | `delta of the simplex {y>=0, sum y = 1}` |
+| 39961 | `0xE962` | `d16c0fc4` | `Row` | `Conjugate of the sum of k largest` | `indicator of {0<=y<=1, sum y = k} (capped simplex)` |
+| 39962 | `0xE963` | `97076664` | `Row` | `Conjugate of Huber` | `Huber_delta(x) = x**2/2 (\|x\|<=delta), delta\|x\| - delta**2/2 otherwise: conjugate (1/2) y**2 for \|y\|<=delta, +inf otherwise` |
+| 39963 | `0xE964` | `d273e8a1` | `Row` | `Conjugate of f plus a quadratic` | `(f + (1/2)\|\|.\|\|**2)* = f* box (1/2)\|\|.\|\|**2 = e_1 f*, the Moreau envelope of f*` |
+| 39964 | `0xE965` | `6bf8fd3b` | `Row` | `Conjugate of generalized relative entropy` | `f(x) = sum_i (x_i log(x_i/q_i) - x_i + q_i), x>=0, q>0: f*(y) = sum_i q_i (e**(y_i) - 1)` |
+| 39965 | `0xE966` | `b168ed6e` | `Row` | `Conjugates of f-divergence generators` | `f(t) = t log t - t + 1 (t>=0) has f*(s) = e**s - 1; f(t) = (t-1)**2/2 (t>=0) has f*(s) = s + s**2/2 for s>=-1 and -1/2 for s<-1` |
+| 39966 | `0xE967` | `dd794070` | `Row` | `Conjugate of spectral function` | `(f o lambda)* = f* o lambda for f symmetric convex (Davis, Lewis)` |
+| 39967 | `0xE968` | `abd61a94` | `Row` | `Support function of a polytope` | `conv{v_1..v_m}: sigma(y) = max_k <v_k,y>, the conjugate of the indicator of the polytope` |
+| | | | | **Projections onto standard sets** | |
+| 39968 | `0xE969` | `c02fa7d8` | `Row` | `Projection onto a Euclidean ball` | `P(x) = c + r (x-c)/max(\|\|x-c\|\|, r)` |
+| 39969 | `0xE96A` | `b7574dbb` | `Row` | `Projection onto the simplex` | `P(x)_i = max(x_i - tau, 0) with tau chosen so that sum = 1 (sort-based, Held-Wolfe-Crowder, Duchi et al.)` |
+| 39970 | `0xE96B` | `204ee2f9` | `Row` | `Projection onto the l1 ball` | `if \|\|x\|\|_1 > r: P(x) = sign(x) max(\|x\| - tau, 0) with tau>0 the unique root of sum_i max(\|x_i\| - tau, 0) = r` |
+| 39971 | `0xE96C` | `116bb215` | `Row` | `Projection onto the PSD cone` | `P(X) = sum max(lambda_i,0) v_i v_i**T for X = sum lambda_i v_i v_i**T in S**n` |
+| 39972 | `0xE96D` | `c5653e2e` | `Row` | `Projection onto the Lorentz cone` | `P(x,t) = (x,t) if \|\|x\|\|<=t; 0 if \|\|x\|\|<=-t; ((\|\|x\|\|+t)/2)(x/\|\|x\|\|, 1) otherwise` |
+| 39973 | `0xE96E` | `b1bba994` | `Row` | `Projection onto the nuclear norm ball` | `U Diag(P_(l1 ball)(sigma)) V**T` |
+| 39974 | `0xE96F` | `2c068992` | `Row` | `Projection onto the set of rank-k matrices` | `truncated SVD (Eckart-Young, nonconvex set, unique if s_k > s_(k+1))` |
+| 39975 | `0xE970` | `083186f9` | `Row` | `Projection onto the Stiefel manifold / orthogonal matrices` | `polar factor U V**T of X = U S V**T (nearest orthogonal matrix in Frobenius norm)` |
+| 39976 | `0xE971` | `560c9394` | `Row` | `Projection onto an ellipsoid` | `x -> (I + mu A)**-1 x with mu>=0 the root of x**T (I+mu A)**-1 A (I+mu A)**-1 x = 1 for {x**T A x <= 1}, A > 0` |
+| 39977 | `0xE972` | `15bb4852` | `Row` | `Projection onto the set of probability vectors with bounded entries` | `P(x)_i = clip(x_i - tau, 0, u) with sum = 1` |
+| 39978 | `0xE973` | `0ca46416` | `Row` | `Projection onto the cone of monotone sequences (isotonic regression)` | `pool adjacent violators: block averages, P(x) minimizes \|\|x - z\|\|_2 over z_1<=...<=z_n` |
+| 39979 | `0xE974` | `80473d1a` | `Row` | `Dykstra algorithm` | `alternating projections with increment memory converges to the projection onto the intersection of two closed convex sets (von Neumann for subspaces)` |
+| 39980 | `0xE975` | `f07a59ee` | `Row` | `von Neumann alternating projection theorem` | `closed subspaces A, B: (P_A P_B)**n x -> P_(A intersect B) x strongly` |
+| | | | | **Fixed point iterations for monotone operators** | |
+| 39981 | `0xE976` | `ae4d48bd` | `Row` | `Krasnoselskii-Mann iteration` | `x_(k+1) = (1-a_k) x_k + a_k T x_k with T nonexpansive, sum a_k(1-a_k) = inf: x_k converges weakly to a fixed point` |
+| 39982 | `0xE977` | `38252860` | `Row` | `Opial lemma` | `x_k Fejer monotone w.r.t. S with all weak cluster points in S: x_k converges weakly to a point of S` |
+| 39983 | `0xE978` | `e008ba7c` | `Row` | `Halpern iteration` | `x_(k+1) = a_k x_0 + (1-a_k) T x_k converges strongly to the projection of x_0 on Fix T if a_k->0, sum a_k = inf` |
+| 39984 | `0xE979` | `e47fb85e` | `Row` | `Resolvent and Cayley operators` | `J_A = (I+A)**-1 is firmly nonexpansive iff A is monotone; reflected resolvent 2J_A - I is nonexpansive` |
+| 39985 | `0xE97A` | `5196e914` | `Row` | `Proximal point algorithm` | `x_(k+1) = (I + c_k A)**-1 x_k converges weakly to a zero of maximal monotone A if inf c_k > 0 (Rockafellar)` |
+| 39986 | `0xE97B` | `87f51076` | `Row` | `Douglas-Rachford and Lions-Mercier` | `T = (1/2)(I + R_B R_A), R = 2J - I, nonexpansive averaged; fixed points z with J_A z a zero of A+B` |
+| 39987 | `0xE97C` | `1e9e66a0` | `Row` | `Forward-backward splitting` | `x_(k+1) = J_(c B)(x_k - c A x_k) with A beta-cocoercive and c in (0, 2 beta): weak convergence to a zero of A+B` |
+| 39988 | `0xE97D` | `7ecb0a0e` | `Row` | `Averaged operator composition` | `T_i alpha_i-averaged implies T_1 T_2 is alpha-averaged with alpha = (alpha_1+alpha_2-2 alpha_1 alpha_2)/(1-alpha_1 alpha_2)` |
+
+
+### Part P309 — Harmonic analysis and distributions: Fourier pairs, kernels, fundamental solutions, singular integrals, weights and function spaces  (leaves 39989..40035)
+
+
+#### P309.C01 Fourier convention f^(xi) = integral f(x) e**(-2 pi i x xi) dx on R (R**n with x.xi) unless stated; distributions act on test functions  (leaves 39989..40035, 47 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Fourier pairs and summation** | |
+| 39989 | `0xE97E` | `31be30b6` | `Row` | `Gaussian pair` | `e**(-pi x**2) is its own Fourier transform; e**(-a x**2) -> sqrt(pi/a) e**(-pi**2 xi**2/a), Re a>0` |
+| 39990 | `0xE97F` | `3a791112` | `Row` | `Two-sided exponential and Cauchy` | `e**(-a\|x\|) -> 2a/(a**2 + 4 pi**2 xi**2); 1/(1+x**2) -> pi e**(-2 pi \|xi\|)` |
+| 39991 | `0xE980` | `ac3ab920` | `Row` | `Hyperbolic secant` | `sech(pi x) is its own Fourier transform` |
+| 39992 | `0xE981` | `01a809f5` | `Row` | `Plancherel theorem` | `\|\|f^\|\|_2 = \|\|f\|\|_2, (f g)^ = f^ * g^, (f*g)^ = f^ g^, (f')^ = 2 pi i xi f^` |
+| 39993 | `0xE982` | `2742579e` | `Row` | `Riemann-Lebesgue lemma` | `f in L^1(R**n): f^(xi) -> 0 as \|xi\| -> inf, f^ continuous, \|\|f^\|\|_inf <= \|\|f\|\|_1` |
+| 39994 | `0xE983` | `d3a9a2ec` | `Row` | `Fourier inversion` | `f in L^1 with f^ in L^1: f(x) = integral f^(xi) e**(2 pi i x xi) dxi a.e. (everywhere if f continuous)` |
+| 39995 | `0xE984` | `1479f441` | `Row` | `Paley-Wiener theorem` | `f in L2(R) has support in [-A,A] iff f^ extends to an entire function of exponential type <= 2 pi A with f^ in L2(R)` |
+| 39996 | `0xE985` | `d286c11c` | `Row` | `Paley-Wiener-Schwartz theorem` | `the Fourier transform of a compactly supported distribution is entire of exponential type and polynomial growth on R` |
+| 39997 | `0xE986` | `e528e04c` | `Row` | `Shannon sampling (Whittaker-Kotelnikov)` | `f band-limited to [-W,W] (f^ supported there): f(t) = sum_n f(n/(2W)) sin(pi(2W t - n))/(pi(2 W t - n))` |
+| 39998 | `0xE987` | `fec240fe` | `Row` | `Titchmarsh convolution theorem` | `f, g in L^1 with compact support: inf supp(f*g) = inf supp f + inf supp g and sup supp(f*g) = sup supp f + sup supp g` |
+| 39999 | `0xE988` | `a976a5ce` | `Row` | `Wiener Tauberian theorem` | `f in L^1(R) with f^ never zero: translates of f span a dense subspace of L^1(R)` |
+| 40000 | `0xE989` | `f83df26b` | `Row` | `Wiener lemma` | `f with absolutely convergent Fourier series and no zeros on the circle has 1/f with absolutely convergent Fourier series` |
+| 40001 | `0xE98A` | `92669d1b` | `Row` | `Bernstein theorem for Fourier series` | `f in Lipschitz class alpha>1/2 on the circle has absolutely convergent Fourier series: sum \|a_n\| <= C \|\|f\|\|_Lip` |
+| 40002 | `0xE98B` | `6a035e49` | `Row` | `Balian-Low theorem` | `a Gabor system {e**(2 pi i m x) g(x-n)} that is a frame (basis) with g in L2 has int x**2 \|g\|**2 = inf or int xi**2 \|g^\|**2 = inf` |
+| | | | | **Fourier series kernels and convergence** | |
+| 40003 | `0xE98C` | `b9c5f7d4` | `Row` | `Lebesgue constants` | `L_n = (1/2 pi) integral\|D_n\| = (4/pi**2) log n + C + o(1) with C = 1.2703...; \|\|S_n\|\|_(C->C) = L_n` |
+| 40004 | `0xE98D` | `74cf87d0` | `Row` | `Fejer kernel` | `K_n(t) = (1/(n+1)) (sin((n+1)t/2)/sin(t/2))**2 >= 0, (1/2 pi) integral K_n = 1; sigma_n f = f * K_n converges uniformly for continuous f` |
+| 40005 | `0xE98E` | `e234ac5b` | `Row` | `Fejer theorem` | `continuous 2 pi-periodic f: Cesaro means sigma_n f -> f uniformly; also in L^p (1<=p<inf)` |
+| 40006 | `0xE98F` | `e5174a46` | `Row` | `Carleson theorem` | `f in L^p(T), p>1: S_n f -> f almost everywhere (Hunt: p>1, Carleson: p=2)` |
+| 40007 | `0xE990` | `20ca5608` | `Row` | `Kolmogorov divergence` | `there is an f in L^1(T) whose Fourier series diverges almost everywhere (everywhere, Kolmogorov 1926)` |
+| 40008 | `0xE991` | `1271dc10` | `Row` | `Dini and Dirichlet-Jordan tests` | `f BV near x: S_n f(x) -> (f(x+)+f(x-))/2; Dini: integral \|f(x+t)+f(x-t)-2f(x)\|/t dt < inf suffices` |
+| 40009 | `0xE992` | `b9fa25df` | `Row` | `Parseval for Fourier series` | `f in L2(T): (1/2 pi) integral\|f\|**2 = sum_(n in Z) \|a_n\|**2, a_n = (1/2 pi) integral f e**(-i n t) dt` |
+| | | | | **Distributions: calculus and tables** | |
+| 40010 | `0xE993` | `1e63b8ac` | `Row` | `Derivative of the Heaviside function` | `H' = delta; (sgn x)' = 2 delta; (\|x\|)' = sgn x, (\|x\|)'' = 2 delta` |
+| 40011 | `0xE994` | `3e861829` | `Row` | `Composition with delta` | `delta(g(x)) = sum_(g(x_i)=0) delta(x - x_i)/\|g'(x_i)\| for simple zeros; delta(a x) = delta(x)/\|a\|` |
+| 40012 | `0xE995` | `cca5015c` | `Row` | `Principal value distribution` | `<p.v. 1/x, phi> = lim_(eps->0) integral_(\|x\|>eps) phi(x)/x dx; x p.v.(1/x) = 1; d/dx log\|x\| = p.v. 1/x` |
+| 40013 | `0xE996` | `c39732e1` | `Row` | `Fourier transform of p.v. 1/x and sgn` | `(p.v. 1/x)^ = -i pi sgn(xi); sgn(x)^ = p.v. 1/(i pi xi); H^ = (1/2) delta + p.v. 1/(2 pi i xi)` |
+| 40014 | `0xE997` | `50ccd9d1` | `Row` | `Fourier transform of a Riesz kernel` | `\|x\|**(-a), 0<a<n: -> pi**(a - n/2) Gamma((n-a)/2)/Gamma(a/2) \|xi\|**(a-n)` |
+| 40015 | `0xE998` | `55231c95` | `Row` | `Homogeneous distributions` | `x_+**lambda/Gamma(lambda+1) is entire in lambda, equals delta**(k) at lambda = -k-1; derivative d/dx x_+**lambda = lambda x_+**(lambda-1)` |
+| 40016 | `0xE999` | `058b6cb4` | `Row` | `Fundamental solution of the Helmholtz equation` | `(Delta + k**2) G = -delta: n=3: e**(i k\|x\|)/(4 pi \|x\|); n=2: (i/4) H_0^(1)(k\|x\|); n=1: e**(i k\|x\|)/(-2 i k)` |
+| 40017 | `0xE99A` | `565c2f1f` | `Row` | `Fundamental solution of the heat operator` | `(d_t - Delta) E = delta: E = H(t) (4 pi t)**(-n/2) e**(-\|x\|**2/(4t))` |
+| 40018 | `0xE99B` | `8473bc78` | `Row` | `Fundamental solution of the wave operator` | `(d_t**2 - Delta) E = delta: n=1: (1/2) H(t - \|x\|); n=2: H(t-\|x\|)/(2 pi sqrt(t**2-\|x\|**2)); n=3: delta(t-\|x\|)/(4 pi \|x\|)` |
+| 40019 | `0xE99C` | `5de5abfd` | `Row` | `Fundamental solution of the Schrodinger operator` | `(i d_t + Delta) E = delta: E = -i H(t) (4 pi i t)**(-n/2) e**(i\|x\|**2/(4t))` |
+| 40020 | `0xE99D` | `7b1f610f` | `Row` | `Fundamental solution of the biharmonic operator` | `Delta**2 E = delta: n=3: -\|x\|/(8 pi); n=2: \|x\|**2 log\|x\|/(8 pi); n=1: \|x\|**3/12` |
+| 40021 | `0xE99E` | `e7d2b2ad` | `Row` | `Fundamental solution of the Cauchy-Riemann operator` | `d/dzbar (1/(pi z)) = delta in the plane` |
+| 40022 | `0xE99F` | `191c1ba2` | `Row` | `Schwartz kernel theorem` | `every continuous linear map S(R**m) -> S'(R**n) is given by a unique kernel distribution K in S'(R**(m+n))` |
+| 40023 | `0xE9A0` | `587c7f9b` | `Row` | `Convolution of distributions` | `T in D', phi test (or T with compact support): (T * phi)(x) = <T, phi(x - .)> is smooth; supp(T*S) in supp T + supp S; D(T*S) = DT * S = T * DS when one has compact support` |
+| 40024 | `0xE9A1` | `ee1d823c` | `Row` | `Singular support and Sobolev regularity` | `elliptic P(D) u in H**s_loc implies u in H**(s+m)_loc; singsupp u = singsupp P u for elliptic P` |
+| 40025 | `0xE9A2` | `d9e8bca9` | `Row` | `Sobolev lemma` | `u in H**s(R**n), s>n/2 is continuous and bounded with \|\|u\|\|_inf <= C_s \|\|u\|\|_(H**s)` |
+| 40026 | `0xE9A3` | `f53c37e4` | `Row` | `Hormander-Malgrange theorem` | `every nonzero constant-coefficient linear PDE operator P(D) has a fundamental solution in D'(R**n)` |
+| | | | | **Singular integrals and weights** | |
+| 40027 | `0xE9A4` | `4900cfe8` | `Row` | `Calderon-Zygmund theorem` | `singular integral bounded on L2 with standard kernel: weak (1,1) and strong (p,p), 1<p<inf, via the Calderon-Zygmund decomposition at height lambda` |
+| 40028 | `0xE9A5` | `5ad9d654` | `Row` | `Mihlin-Hormander multiplier theorem` | `m with \|d**alpha m(xi)\| <= C \|xi\|**(-\|alpha\|) for \|alpha\| <= floor(n/2)+1 is an L^p multiplier, 1<p<inf` |
+| 40029 | `0xE9A6` | `f2db689a` | `Row` | `Littlewood-Paley theorem` | `\|\|f\|\|_p ~ \|\|(sum_j \|Delta_j f\|**2)**(1/2)\|\|_p for 1<p<inf with dyadic frequency projections Delta_j` |
+| 40030 | `0xE9A7` | `235774c7` | `Row` | `Muckenhoupt A_p condition` | `w in A_p iff sup_Q ((1/\|Q\|) int_Q w)((1/\|Q\|) int_Q w**(-1/(p-1)))**(p-1) < inf; iff M bounded on L^p(w) (1<p<inf)` |
+| 40031 | `0xE9A8` | `c4d0048d` | `Row` | `Hunt-Muckenhoupt-Wheeden` | `the Hilbert transform is bounded on L^p(w) iff w in A_p` |
+| 40032 | `0xE9A9` | `3c6aa9ed` | `Row` | `Fefferman duality` | `(H**1(R**n))* = BMO(R**n), with H**1 the real Hardy space` |
+| 40033 | `0xE9AA` | `62d4927a` | `Row` | `John-Nirenberg inequality` | `f in BMO: \|{x in Q: \|f - f_Q\| > lambda}\| <= c_1 e**(-c_2 lambda/\|\|f\|\|_BMO) \|Q\|` |
+| 40034 | `0xE9AB` | `251adfc9` | `Row` | `Hardy-Littlewood maximal operator constants` | `weak (1,1) constant <= 3**n; strong (p,p) bound for 1<p<=inf with norm O(1/(p-1)) as p -> 1` |
+| 40035 | `0xE9AC` | `491de861` | `Row` | `Riesz potentials` | `I_alpha f = c_(n,alpha) integral f(y)/\|x-y\|**(n-alpha) dy, c = Gamma((n-alpha)/2)/(pi**(n/2) 2**alpha Gamma(alpha/2)); (I_alpha)^ = \|2 pi xi\|**(-alpha) f^` |
+
+
+### Part P310 — Approximation theory: best approximation, Chebyshev theory, interpolation, Bernstein and Jackson theorems, widths, rational approximation  (leaves 40036..40075)
+
+
+#### P310.C01 Approximation-theory results (E_n(f) = best uniform error from polynomials of degree <= n on [-1,1]; T_n Chebyshev polynomials)  (leaves 40036..40075, 40 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Best uniform approximation** | |
+| 40036 | `0xE9AD` | `afe2aa91` | `Row` | `Chebyshev equioscillation theorem` | `p of degree <= n is the best uniform approximation to continuous f iff f-p attains its max modulus with alternating signs at >= n+2 points; the best approximation is unique` |
+| 40037 | `0xE9AE` | `84397fa2` | `Row` | `Haar condition` | `a finite-dimensional subspace of C(K) has unique best approximations for all f iff every nonzero element has at most dim-1 zeros` |
+| 40038 | `0xE9AF` | `1e731ac6` | `Row` | `Remez exchange algorithm` | `iterate: solve the leveled interpolation on n+2 reference points, move reference to local extrema of the error; converges quadratically to the minimax polynomial` |
+| 40039 | `0xE9B0` | `52e2e329` | `Row` | `de la Vallee Poussin theorem` | `if p has error f-p with alternating signs at n+2 points with moduli >= mu then E_n(f) >= mu` |
+| 40040 | `0xE9B1` | `928c0e4a` | `Row` | `Minimal deviation of monomial` | `min over monic p of degree n of \|\|p\|\|_(inf,[-1,1]) = 2**(1-n), attained by T_n/2**(n-1)` |
+| 40041 | `0xE9B2` | `6524dabe` | `Row` | `Chebyshev polynomials: extremal property` | `among polynomials of degree n with \|p\|<=1 on [-1,1], \|p(x)\| <= \|T_n(x)\| for \|x\|>1` |
+| 40042 | `0xE9B3` | `7e25febe` | `Row` | `Lebesgue constant for Chebyshev nodes` | `Lambda_n = (2/pi) log(n+1) + 0.9625... + o(1) for the Chebyshev points (zeros of T_(n+1))` |
+| 40043 | `0xE9B4` | `d7d8e1b9` | `Row` | `Lebesgue constant for equispaced nodes` | `Lambda_n ~ 2**(n+1)/(e n log n) as n -> inf` |
+| 40044 | `0xE9B5` | `f58f6310` | `Row` | `Lagrange interpolation error` | `f(x) - p_n(x) = f**(n+1)(xi)/(n+1)! prod(x - x_k) for some xi in the node hull` |
+| 40045 | `0xE9B6` | `95487cbc` | `Row` | `Lebesgue inequality` | `\|\|f - p_n\|\| <= (1 + Lambda_n) E_n(f) for the interpolant p_n at nodes with Lebesgue constant Lambda_n` |
+| 40046 | `0xE9B7` | `ef41c50f` | `Row` | `Runge phenomenon` | `polynomial interpolation of 1/(1+25 x**2) at equispaced nodes on [-1,1] diverges for \|x\| > 0.726...; convergence region is the Runge ellipse-like level curve` |
+| 40047 | `0xE9B8` | `61834f6e` | `Row` | `Bernstein ellipse convergence` | `f analytic inside the ellipse E_rho with foci +-1 and semi-axis sum rho: E_n(f) <= 2 M rho**(-n)/(rho - 1); Chebyshev coefficients \|a_n\| <= 2 M rho**(-n)` |
+| 40048 | `0xE9B9` | `a789112f` | `Row` | `Chebyshev series coefficients` | `f = sum a_k T_k, a_k = (2/pi) integral(-1..1) f(x) T_k(x)/sqrt(1-x**2) dx (a_0 with 1/pi); truncation is near-best: \|\|f - S_n f\|\| <= (4 + (4/pi**2) log n) E_n(f)` |
+| 40049 | `0xE9BA` | `98b5e2c7` | `Row` | `Clenshaw-Curtis quadrature` | `integral(-1..1) f ~ sum w_k f(cos(k pi/n)), exact for degree <= n, error O(rho**(-n)) for analytic f, weights w_k from the cosine transform` |
+| 40050 | `0xE9BB` | `5cf08141` | `Row` | `Gauss-Legendre quadrature` | `n nodes (zeros of P_n), weights 2/((1-x_k**2) P_n'(x_k)**2), exact for degree <= 2n-1; error (2**(2n+1) (n!)**4/((2n+1)((2n)!)**3)) f**(2n)(xi)` |
+| | | | | **Smoothness and convergence rates** | |
+| 40051 | `0xE9BC` | `a2d650de` | `Row` | `Weierstrass theorem via Bernstein polynomials` | `B_n f(x) = sum f(k/n) C(n,k) x**k (1-x)**(n-k) converges uniformly to continuous f on [0,1]` |
+| 40052 | `0xE9BD` | `ab273b96` | `Row` | `Bernstein polynomial operator properties` | `B_n f(0)=f(0), B_n f(1)=f(1), (B_n f)' = n sum_(k) (f((k+1)/n)-f(k/n)) C(n-1,k) x**k (1-x)**(n-1-k), B_n preserves monotonicity and convexity` |
+| 40053 | `0xE9BE` | `f0bfd9f5` | `Row` | `Voronovskaya theorem` | `f in C**2[0,1]: n (B_n f(x) - f(x)) -> x(1-x) f''(x)/2` |
+| 40054 | `0xE9BF` | `431dac80` | `Row` | `Korovkin theorem` | `positive linear operators L_n with L_n g -> g uniformly for g = 1, x, x**2 satisfy L_n f -> f for all continuous f` |
+| 40055 | `0xE9C0` | `a5147662` | `Row` | `Jackson theorem` | `f in C**r[-1,1], omega the modulus of continuity of f**(r): E_n(f) <= C_r n**(-r) omega(f**(r), 1/n) for n > r` |
+| 40056 | `0xE9C1` | `67bcee64` | `Row` | `Favard-Akhiezer-Krein inequality (sharp Jackson)` | `2 pi-periodic f with f**(r) bounded: E_n(f)_T <= K_r \|\|f**(r)\|\|_inf/(n+1)**r with the Favard constants K_r, sharp` |
+| 40057 | `0xE9C2` | `5de50854` | `Row` | `Bernstein inverse theorem (trigonometric)` | `for 0<alpha<1: E_n(f)_T = O(n**(-alpha)) iff f in Lip_alpha on the circle` |
+| 40058 | `0xE9C3` | `cacd60c0` | `Row` | `Favard constants` | `K_r = (4/pi) sum_(k>=0) ((-1)**k/(2k+1))**(r+1): K_0 = 1, K_1 = pi/2, K_2 = pi**2/8, K_3 = pi**3/24` |
+| 40059 | `0xE9C4` | `305b7fa5` | `Row` | `Weierstrass-Chebyshev approximation of absolute value` | `E_n(\|x\|) on [-1,1] ~ beta/n with Bernstein constant beta = 0.28016949902... (conjectured 1/(2 sqrt(pi)) = 0.2820947... was disproved by Varga-Carpenter)` |
+| 40060 | `0xE9C5` | `fbe54fcb` | `Row` | `Newman rational approximation of \|x\|` | `exists rational r of degree n: \|\|\|x\| - r(x)\|\| <= 3 e**(-sqrt(n)); rational best error ~ 8 e**(-pi sqrt(n)) (Stahl)` |
+| 40061 | `0xE9C6` | `0fe987ee` | `Row` | `Kolmogorov n-width of Sobolev balls` | `d_n(W^r_p, L_q) is of order n**(-r) for 1 <= q <= p <= inf (periodic or interval case)` |
+| 40062 | `0xE9C7` | `422cc0da` | `Row` | `Gelfand width of the l1 ball` | `d**n(B_1**N, l_2**N) is of order min(1, sqrt(log(eN/n)/n)) (Kashin, Garnaev-Gluskin)` |
+| 40063 | `0xE9C8` | `6642fc28` | `Row` | `Jackson-Stechkin theorem` | `E_n(f)_(L^p) <= C omega_k(f, 1/n)_p for trigonometric polynomials, constants independent of f` |
+| | | | | **Orthogonal polynomials and rational approximation** | |
+| 40064 | `0xE9C9` | `348995b3` | `Row` | `Szego orthogonal polynomials on the circle` | `Phi_(n+1)(z) = z Phi_n(z) - conj(alpha_n) Phi_n*(z), Verblunsky coefficients alpha_n, \|\|Phi_(n+1)\|\|**2 = (1-\|alpha_n\|**2) \|\|Phi_n\|\|**2` |
+| 40065 | `0xE9CA` | `914b5d0f` | `Row` | `Fejer-Riesz theorem` | `a nonnegative trigonometric polynomial of degree n equals \|q(e**(i t))\|**2 with q a polynomial of degree n` |
+| 40066 | `0xE9CB` | `5cc60794` | `Row` | `Christoffel function` | `lambda_n(x) = 1/sum_(k<n) p_k(x)**2 = min{integral\|q\|**2 dmu: deg q < n, q(x) = 1}; Gauss weights are lambda_n(x_k)` |
+| 40067 | `0xE9CC` | `25d063a5` | `Row` | `Pade approximants` | `[L/M] has e = L+M+1 matching Taylor coefficients; Pade table block structure; error f - [L/M] = O(z**(L+M+1))` |
+| 40068 | `0xE9CD` | `59865454` | `Row` | `Pade approximants and continued fractions` | `the diagonal [n/n] and sub-diagonal [n-1/n] Pade approximants of a Stieltjes series are the even and odd convergents of its S-fraction` |
+| 40069 | `0xE9CE` | `f68c3830` | `Row` | `Zolotarev problem` | `best rational approximation of sign(x) of degree (n,n) on [-b,-a] u [a,b]: error ~ C exp(-pi**2 n/log(4b/a)) as a/b -> 0; extremal functions are expressed through Jacobi elliptic functions` |
+| 40070 | `0xE9CF` | `8d387b90` | `Row` | `Fekete-Szego theorem` | `compact E in C: Chebyshev constants \|\|T_n\|\|_E**(1/n) of monic minimal-norm polynomials, Fekete maxima and transfinite diameter all tend to the logarithmic capacity cap(E)` |
+| 40071 | `0xE9D0` | `6aa012df` | `Row` | `Logarithmic capacity of an interval` | `cap([a,b]) = (b-a)/4; of a disk of radius r is r; Chebyshev constant = capacity; transfinite diameter equal` |
+| 40072 | `0xE9D1` | `b2dc4638` | `Row` | `Fekete points` | `n points maximizing the Vandermonde product prod_(i<j) \|x_i - x_j\|; their count measure converges to the equilibrium measure (arcsine measure on [-1,1])` |
+| 40073 | `0xE9D2` | `c471d4d5` | `Row` | `Nikolskii inequality` | `polynomial p of degree n: \|\|p\|\|_q <= C n**(2(1/p - 1/q)) \|\|p\|\|_p on [-1,1], q>p; for trigonometric polynomials exponent 1/p - 1/q` |
+| 40074 | `0xE9D3` | `f2d14895` | `Row` | `Bernstein-Szego inequality` | `T trigonometric polynomial of degree n: T'(t)**2 + n**2 T(t)**2 <= n**2 \|\|T\|\|_inf**2` |
+| 40075 | `0xE9D4` | `ab0ba847` | `Row` | `Szego theorem on Toeplitz determinants` | `T_n(f) Toeplitz matrix of positive f: det T_n(f)**(1/n) -> exp((1/2 pi) integral log f)` |
+
+
+### Part P311 — Asymptotic analysis: Laplace, stationary phase, steepest descent, Watson, Darboux, asymptotic series and special-function expansions  (leaves 40076..40112)
+
+
+#### P311.C01 Asymptotic methods and expansions (~ means ratio tends to 1 unless an error term is stated; large parameter lambda or x -> inf)  (leaves 40076..40112, 37 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **Integral asymptotics** | |
+| 40076 | `0xE9D5` | `fabecd39` | `Row` | `Laplace method (interior maximum)` | `integral(a..b) g(t) e**(lambda phi(t)) dt ~ g(t0) sqrt(2 pi/(lambda \|phi''(t0)\|)) e**(lambda phi(t0)), phi has a unique nondegenerate maximum at t0 in (a,b), g(t0)!=0` |
+| 40077 | `0xE9D6` | `e7bb3808` | `Row` | `Laplace method (endpoint maximum)` | `phi'(a)<0 at the maximum a: integral(a..b) g e**(lambda phi) dt ~ g(a) e**(lambda phi(a))/(lambda \|phi'(a)\|)` |
+| 40078 | `0xE9D7` | `59194956` | `Row` | `Laplace method, n-dimensional` | `integral g(x) e**(-lambda f(x)) dx ~ g(x0) (2 pi/lambda)**(n/2) e**(-lambda f(x0))/sqrt(det Hess f(x0)) at a nondegenerate minimum x0` |
+| 40079 | `0xE9D8` | `0fe86e0c` | `Row` | `Laplace method, next-order correction` | `integral g e**(-lambda f) dt ~ sqrt(2 pi/(lambda f'')) e**(-lambda f0)(g + (1/lambda)(g''/(2 f'') - g' f'''/(2 f''**2) - g f''''/(8 f''**2) + 5 g f'''**2/(24 f''**3)) + ...) at the minimum t0` |
+| 40080 | `0xE9D9` | `c40fbbc7` | `Row` | `Watson lemma` | `integral(0..T) t**(beta-1) h(t) e**(-lambda t) dt ~ sum_(k>=0) h**(k)(0) Gamma(beta+k)/(k! lambda**(beta+k)), beta>0` |
+| 40081 | `0xE9DA` | `c6ec89be` | `Row` | `Stationary phase (1D)` | `integral g(t) e**(i lambda phi(t)) dt ~ g(t0) sqrt(2 pi/(lambda \|phi''(t0)\|)) e**(i lambda phi(t0) + i (pi/4) sgn phi''(t0)) at a nondegenerate stationary point, g compactly supported` |
+| 40082 | `0xE9DB` | `6d49aeef` | `Row` | `Stationary phase (n-dimensional)` | `integral g e**(i lambda phi) dx ~ g(x0) (2 pi/lambda)**(n/2) e**(i lambda phi(x0) + i (pi/4) sgn Hess phi(x0))/sqrt(\|det Hess phi(x0)\|)` |
+| 40083 | `0xE9DC` | `8e477de6` | `Row` | `Decay of oscillatory integrals` | `integral g(t) e**(i lambda t) dt = o(1) for g in L^1; O(1/lambda) for g of bounded variation; O(lambda**(-N)) for every N if g is C**inf with compact support` |
+| 40084 | `0xE9DD` | `ed6f79d4` | `Row` | `Steepest descent (saddle point)` | `integral(C) g(z) e**(lambda f(z)) dz ~ g(z0) sqrt(2 pi/(lambda (-f''(z0)))) e**(lambda f(z0)) along the steepest-descent direction through the saddle z0, f'(z0)=0` |
+| 40085 | `0xE9DE` | `a345ba95` | `Row` | `Airy function asymptotics (negative axis)` | `Ai(-x) ~ (1/(sqrt(pi) x**(1/4))) sin((2/3) x**(3/2) + pi/4), Bi(-x) ~ (1/(sqrt(pi) x**(1/4))) cos((2/3) x**(3/2) + pi/4), x -> +inf` |
+| 40086 | `0xE9DF` | `9e5d4962` | `Row` | `Gamma function by Laplace method` | `Gamma(x+1) = integral(0..inf) t**x e**(-t) dt ~ sqrt(2 pi x) (x/e)**x (1 + 1/(12 x) + 1/(288 x**2) - 139/(51840 x**3) - ...)` |
+| 40087 | `0xE9E0` | `441d04db` | `Row` | `Stirling series (log form)` | `log Gamma(x) = (x-1/2) log x - x + (1/2) log(2 pi) + sum_(k>=1) B_(2k)/(2k(2k-1) x**(2k-1)), asymptotic (divergent), error below the first omitted term` |
+| 40088 | `0xE9E1` | `8afcb934` | `Row` | `Digamma and harmonic number asymptotics` | `psi(x) ~ log x - 1/(2x) - sum B_(2k)/(2k x**(2k)); H_n = log n + gamma + 1/(2n) - 1/(12 n**2) + 1/(120 n**4) - ...` |
+| 40089 | `0xE9E2` | `33d32dc9` | `Row` | `Beta function, both arguments large` | `B(a x, b x) ~ sqrt(2 pi (a+b)/(a b x)) (a**a b**b/(a+b)**(a+b))**x as x -> inf, a,b>0` |
+| 40090 | `0xE9E3` | `a224e2cd` | `Row` | `Error function asymptotics` | `erfc(x) ~ (e**(-x**2)/(x sqrt(pi))) (1 - 1/(2x**2) + 3/(4x**4) - 15/(8x**6) + ...) as x -> +inf; Mills ratio (1 - Phi(x))/phi(x) ~ 1/x - 1/x**3 + 3/x**5 - ...` |
+| 40091 | `0xE9E4` | `c4d642c6` | `Row` | `Exponential integral asymptotics` | `E_1(x) = integral(x..inf) e**(-t)/t dt ~ (e**(-x)/x) sum_(k>=0) (-1)**k k!/x**k, x -> +inf; E_1(x) = -gamma - log x + x - x**2/4 + ... as x -> 0` |
+| 40092 | `0xE9E5` | `a6b40ed8` | `Row` | `Incomplete gamma asymptotics` | `Gamma(a,x) ~ x**(a-1) e**(-x) (1 + (a-1)/x + (a-1)(a-2)/x**2 + ...) as x -> +inf, a fixed` |
+| 40093 | `0xE9E6` | `3bb92efc` | `Row` | `Bessel functions, large argument` | `J_nu(x) ~ sqrt(2/(pi x)) cos(x - nu pi/2 - pi/4), Y_nu(x) ~ sqrt(2/(pi x)) sin(x - nu pi/2 - pi/4), K_nu(x) ~ sqrt(pi/(2x)) e**(-x), I_nu(x) ~ e**x/sqrt(2 pi x), x -> +inf` |
+| 40094 | `0xE9E7` | `d87cae31` | `Row` | `Bessel functions, large order` | `J_nu(nu z) ~ (2 pi nu)**(-1/2) (1-z**2)**(-1/4) exp(nu(sqrt(1-z**2) - log((1+sqrt(1-z**2))/z))) for 0<z<1; J_nu(nu) ~ 2**(1/3)/(3**(2/3) Gamma(2/3) nu**(1/3)) (Debye, transition region)` |
+| 40095 | `0xE9E8` | `a9d01502` | `Row` | `Legendre polynomials, large degree (Laplace-Heine)` | `P_n(cos t) ~ sqrt(2/(pi n sin t)) cos((n+1/2) t - pi/4), 0<t<pi; P_n(x) ~ (x+sqrt(x**2-1))**(n+1/2)/sqrt(2 pi n sqrt(x**2-1)) for x>1` |
+| 40096 | `0xE9E9` | `d2d1caea` | `Row` | `Zeros of Airy function` | `a_k ~ -(3 pi (4k-1)/8)**(2/3) (1 + 5/(48 t**2) - ...), t = 3 pi (4k-1)/8, k -> inf` |
+| | | | | **Asymptotic series and summation** | |
+| 40097 | `0xE9EA` | `4c0302d0` | `Row` | `Poincare asymptotic expansion` | `f ~ sum a_k phi_k(x) as x -> x0 with phi_(k+1) = o(phi_k) iff f - sum_(k<=N) a_k phi_k = O(phi_(N+1)) for every N; coefficients are unique, the function is not` |
+| 40098 | `0xE9EB` | `d18c6992` | `Row` | `Nevanlinna-Sokal theorem` | `f analytic on {Re(1/z) > 1/R} with \|f(z) - sum_(k<n) a_k z**k\| <= C sigma**n n! \|z\|**n uniformly: f is the Borel sum of sum a_k z**k` |
+| 40099 | `0xE9EC` | `cb35f80b` | `Row` | `Euler series` | `sum (-1)**k k! x**k is the asymptotic series of e**(1/x) E_1(1/x)/x as x -> 0+, Borel sum integral(0..inf) e**(-t)/(1+xt) dt` |
+| 40100 | `0xE9ED` | `3bfc270f` | `Row` | `Darboux method` | `f(z) = sum a_n z**n with dominant singularity z0 and f ~ c (1-z/z0)**(-alpha): a_n ~ c n**(alpha-1) z0**(-n)/Gamma(alpha)` |
+| 40101 | `0xE9EE` | `c3433aa7` | `Row` | `Transfer theorem (Flajolet-Odlyzko)` | `f ~ (1-z)**(-alpha) log**beta(1/(1-z)) at z=1 in a Delta-domain gives [z**n] f ~ n**(alpha-1) log**beta(n)/Gamma(alpha)` |
+| 40102 | `0xE9EF` | `ab616008` | `Row` | `Hayman admissibility and saddle point` | `g admissible, a(r) = r g'(r)/g(r), b(r) = r a'(r), r_n the root of a(r) = n: [z**n] g ~ g(r_n)/(r_n**n sqrt(2 pi b(r_n)))` |
+| 40103 | `0xE9F0` | `40182af0` | `Row` | `Lagrange-Burmann asymptotics (tree functions)` | `[z**n] T(z) with T = z e**T: n**(n-1)/n! ~ e**n n**(-3/2)/sqrt(2 pi) (Cayley counts of rooted trees n**(n-1))` |
+| 40104 | `0xE9F1` | `5dff00a1` | `Row` | `Hardy-Ramanujan partition asymptotics` | `p(n) ~ e**(pi sqrt(2n/3))/(4 n sqrt(3)); Rademacher series gives the exact value` |
+| 40105 | `0xE9F2` | `37aae3ad` | `Row` | `Bell number asymptotics (Moser-Wyman)` | `log B_n = n (log n - log log n - 1 + o(1)); B_n**(1/n) ~ n/log n` |
+| 40106 | `0xE9F3` | `9a1ce432` | `Row` | `Prime number theorem forms` | `pi(x) ~ x/log x ~ li(x); p_n ~ n log n; theta(x), psi(x) ~ x; pi(x) = li(x) + O(x e**(-c sqrt(log x)))` |
+| 40107 | `0xE9F4` | `ddcddf16` | `Row` | `Mertens theorems` | `sum_(p<=x) 1/p = log log x + M + O(1/log x), M = 0.2614972...; prod_(p<=x) (1-1/p) ~ e**(-gamma)/log x` |
+| 40108 | `0xE9F5` | `1a56d242` | `Row` | `Dirichlet hyperbola and divisor asymptotics` | `sum_(n<=x) d(n) = x log x + (2 gamma - 1) x + O(sqrt(x))` |
+| 40109 | `0xE9F6` | `85920aa9` | `Row` | `Hardy-Littlewood-Karamata Tauberian theorem` | `a_n>=0, sum a_n e**(-n s) ~ A s**(-alpha) as s->0+ implies sum_(n<=N) a_n ~ A N**alpha/Gamma(alpha+1), alpha>=0` |
+| 40110 | `0xE9F7` | `5c15478e` | `Row` | `WKB approximation` | `u'' + lambda**2 q(x) u = 0, q>0: u ~ q**(-1/4) exp(+- i lambda integral sqrt(q)) with relative error O(1/lambda)` |
+| 40111 | `0xE9F8` | `54f98d9e` | `Row` | `WKB connection formula and Bohr-Sommerfeld` | `turning points a<b: integral(a..b) p dx = (n + 1/2) pi hbar, p = sqrt(2m(E-V))` |
+| 40112 | `0xE9F9` | `e8592071` | `Row` | `Large-order growth of coefficients` | `divergent series sum a_k x**k with a_k ~ C A**(-k) Gamma(k + b) are Gevrey-1; singularity of the Borel transform at t = A (Dingle large-order/low-order relation)` |
+
+
+### Part P312 — Topology-light: compactness, separation, metrization and completeness theorems  (leaves 40113..40118)
+
+
+#### P312.C01 General topology and metric-space theorems used in analysis  (leaves 40113..40118, 6 leaves)
+
+| ord | pid | key | kind | expression | Statement |
+|---:|:---|:---|:---|:---|:---|
+| | | | | **General** | |
+| 40113 | `0xE9FA` | `408ca375` | `Row` | `Heine-Borel theorem` | `a subset of R**n is compact iff closed and bounded; in a metric space compact iff complete and totally bounded iff sequentially compact` |
+| 40114 | `0xE9FB` | `ebace46b` | `Row` | `Tychonoff theorem` | `an arbitrary product of compact topological spaces is compact in the product topology (equivalent to the axiom of choice)` |
+| 40115 | `0xE9FC` | `0db4520a` | `Row` | `Lebesgue number lemma` | `every open cover of a compact metric space has a number delta>0 such that each set of diameter < delta lies in one member of the cover` |
+| 40116 | `0xE9FD` | `e7214281` | `Row` | `Cantor intersection theorem` | `nested nonempty closed sets with diameters tending to 0 in a complete metric space intersect in exactly one point` |
+| 40117 | `0xE9FE` | `a75bc77d` | `Row` | `Urysohn metrization theorem` | `a second-countable regular Hausdorff space is metrizable` |
+| 40118 | `0xE9FF` | `ad50c5d5` | `Row` | `Completion of a metric space` | `every metric space embeds isometrically and densely in a unique (up to isometry) complete metric space` |
 
 
 # 17. REGENERATION
