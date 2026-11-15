@@ -1,0 +1,1248 @@
+Scope: Exhaustive catalog of the one-dimensional Discrete Fourier Transform (DFT) and its inverse on sequences of length N: definitions and all normalisation, sign and angular conventions; the DFT matrix F_N, powers and identities of W_N, roots-of-unity sums; the inverse DFT with proof and conditions; every property with exact circular index conventions (linearity, circular shift, modulation, reversal, conjugation, duality, decimation, zero stuffing, periodic extension, differences and sums); symmetry classes (real, imaginary, even, odd, Hermitian, storage of real DFTs); Parseval and Plancherel; circular convolution, correlation and product theorems; eigen-structure of F_N (eigenvalues with multiplicities for every N mod 4, eigenvectors, projectors, fractional powers); DFT pairs of all named finite sequences (impulses, exponentials on and off bin with Dirichlet-kernel magnitudes, sinusoids, pulses, geometric, ramp, chirp, Kronecker products); window functions with exact DFT forms and leakage constants; zero padding, resolution, leakage, picket fence; links to the DTFT, DFS, continuous FT, Z-transform and Laplace transform and aliasing; the DFT over Z_N, finite abelian groups and finite fields at definition level; explicit DFTs of sizes N = 1..16 and 32; Gauss sums, Ramanujan sums and the Rader link; uncertainty principles (Donoho-Stark, Tao, Biro); numerical conditioning and error models; brief pointers to the DCT and DHT. Conventions used throughout: W_N = e**(-2*pi*i/N), X[k] = sum_(n=0..N-1) x[n]*W_N**(n*k), indices n, k in Z_N (mod N), "mod N" always means the least non-negative residue.
+
+==================== DEFINITIONS AND CONVENTIONS ====================
+
+Core Definitions:
+
+DFT (unnormalised, engineering sign): X[k] -> sum_(n=0..N-1) x[n]*e**(-2*pi*i*n*k/N), k = 0..N-1 (N >= 1, x in C**N)
+IDFT (1/N-scaled inverse): x[n] -> (1/N)*sum_(k=0..N-1) X[k]*e**(2*pi*i*n*k/N), n = 0..N-1
+Unitary DFT: X_u[k] -> (1/sqrt(N))*sum_(n=0..N-1) x[n]*e**(-2*pi*i*n*k/N), inverse x[n] = (1/sqrt(N))*sum_(k=0..N-1) X_u[k]*e**(2*pi*i*n*k/N)
+Symmetric-scaling choice: any pair of scale factors (a, b) with a*b = 1/N gives a valid forward/inverse pair (forward scale a, inverse scale b); a = 1, b = 1/N engineering; a = b = 1/sqrt(N) unitary; a = 1/N, b = 1 physics/statistics style
+Positive-exponent forward convention: X_+[k] -> sum_(n=0..N-1) x[n]*e**(+2*pi*i*n*k/N), equal to X[-k mod N] of the engineering DFT, equal to conj(DFT of conj(x))
+Sign-convention conversion: X_+[k] -> X[(N - k) mod N] -> N*IDFT(x)[k] (positive-exponent forward transform equals N times the engineering inverse transform)
+Matlab/NumPy/FFTW convention: fft(x)[k] = sum_(n=0..N-1) x[n]*e**(-2*pi*i*n*k/N) with zero-based k, ifft carries 1/N (NumPy norm="backward" default; Matlab indexes from 1 but the formula is the same shifted)
+Orthonormal option in NumPy: norm="ortho" gives the unitary DFT in both directions; norm="forward" puts 1/N on the forward transform
+Angular frequency of bin k: omega_k -> 2*pi*k/N rad/sample, k = 0..N-1 (bins k and k - N are the same bin)
+Physical frequency of bin k: f_k -> k*fs/N Hz for a sample rate fs (bins k > N/2 represent the negative frequencies (k - N)*fs/N)
+Bin spacing: delta_f -> fs/N = 1/(N*T_s) = 1/T_window Hz, delta_omega = 2*pi/N
+Nyquist bin: k = N/2 exists only for even N, frequency fs/2, its twiddle e**(-i*pi*n) = (-1)**n
+Index domain: x and X are functions on Z_N, extended N-periodically; x[n + N] = x[n], X[k + N] = X[k]
+Time-index shift convention: the DFT of a sequence indexed n = -M..M (N = 2M + 1) equals the DFT of its periodic rotation up to the phase factor W_N**(-M*k) after ifftshift
+Centred DFT (zero-frequency in centre): X_c[k] -> sum_(n=-N/2..N/2-1) x[n]*e**(-2*pi*i*n*k/N), k = -N/2..N/2-1 (N even), the index set of fftshift
+fftshift index map: fftshift moves bin k to (k + floor(N/2)) mod N; ifftshift moves bin k to (k - floor(N/2)) mod N (they coincide for even N, differ by one for odd N)
+Zero-frequency (DC) bin: X[0] -> sum_(n=0..N-1) x[n] = N*mean(x)
+Last-sample relation: sum_(k=0..N-1) X[k] -> N*x[0]
+Half-sample (centred-grid) DFT: Y[k] -> sum_(n=0..N-1) x[n]*e**(-2*pi*i*(n + 1/2)*k/N) = e**(-i*pi*k/N)*X[k] (the grid-shift phase; relates to DCT/DST definitions)
+Compact operator form: X = F_N x with (F_N)[k, n] = W_N**(k*n) and x = (1/N)*conj(F_N) X
+Physics normalisation (sqrt) mnemonic: quantum-mechanics position/momentum basis change on Z_N uses the unitary DFT because it preserves the l2 norm
+DFT length restriction: defined for every integer N >= 1 (no power-of-two requirement; fast algorithms exist for all N, see sibling FFT catalog)
+Trivial size N = 1: X[0] -> x[0] (F_1 = [1])
+Size N = 2: X[0] -> x[0] + x[1], X[1] -> x[0] - x[1] (F_2 = [[1, 1], [1, -1]], the Hadamard matrix, unitary after 1/sqrt(2))
+
+W_N Powers and Identities:
+
+| expression | value and conditions |
+|---|---|
+| **Definition and basic values** | |
+| W_N | e**(-2*pi*i/N) = cos(2*pi/N) - i*sin(2*pi/N), a primitive N-th root of unity |
+| W_N**N | 1 (N >= 1) |
+| W_N**(N/2) | -1 (N even) |
+| W_N**(N/4) | -i (N divisible by 4) |
+| W_N**(3*N/4) | i (N divisible by 4) |
+| W_N**(N/8) | e**(-i*pi/4) = (1 - i)/sqrt(2) (N divisible by 8) |
+| W_N**(m + N) | W_N**m (periodicity in the exponent, m integer) |
+| W_N**(m + N/2) | -W_N**m (N even) |
+| W_N**(-m) | conj(W_N**m) = W_N**(N - m) |
+| \|W_N**m\| | 1 for all integer m |
+| W_N**m * W_N**n | W_N**(m + n) |
+| (W_N**m)**n | W_N**(m*n) |
+| W_N**(m*n) at fixed N | symmetric in m and n (the DFT matrix is symmetric: F_N**T = F_N) |
+| **Decimation and scaling identities** | |
+| W_(a*N)**(a*m) | W_N**m (a >= 1 integer; cancellation lemma used in Cooley-Tukey) |
+| W_N**2 | W_(N/2) (N even; halving lemma) |
+| W_(N/2)**m | W_N**(2*m) (N even) |
+| W_N**(m + N/2) for the radix-2 butterfly | -W_N**m (twiddle sign flip, N even) |
+| W_N**(m*(N - 1)) | W_N**(-m) (since W_N**(m*N) = 1) |
+| W_N**(k*(n + N)) | W_N**(k*n) (periodic in n and k) |
+| W_(N1*N2)**(N2) | W_(N1) |
+| W_(N1*N2)**(N1) | W_(N2) |
+| W_N**(n**2/2) = e**(-i*pi*n**2/N) | N-periodic in n when N is even; for N odd it changes sign under n -> n + N, so its period is 2*N |
+| W_N**(n*(n + N)/2) = e**(-i*pi*n*(n + N)/N) = (-1)**n*e**(-i*pi*n**2/N) | N-periodic in n for every N (the odd-length repair of the chirp, used for Zadoff-Chu sequences) |
+| **Real and imaginary parts** | |
+| Re(W_N**m) | cos(2*pi*m/N) |
+| Im(W_N**m) | -sin(2*pi*m/N) |
+| W_N**m + W_N**(-m) | 2*cos(2*pi*m/N) |
+| W_N**m - W_N**(-m) | -2*i*sin(2*pi*m/N) |
+| 1 - W_N**m | 2*i*sin(pi*m/N)*e**(-i*pi*m/N) (m not multiple of N: modulus 2*sin(pi*m/N)) |
+| 1 + W_N**m | 2*cos(pi*m/N)*e**(-i*pi*m/N) |
+| \|1 - W_N**m\| | 2*\|sin(pi*m/N)\| (all integers m) |
+| arg(1 - W_N**m) | pi/2 - pi*m/N for 0 < m < N |
+| **Minimal polynomial facts** | |
+| Minimal polynomial of W_N over Q | Phi_N(x), the N-th cyclotomic polynomial, degree phi(N) |
+| prod_(m=0..N-1) (x - W_N**m) | x**N - 1 |
+| prod_(m=1..N-1) (x - W_N**m) | 1 + x + x**2 + ... + x**(N-1) = (x**N - 1)/(x - 1) |
+| prod_(m=1..N-1) (1 - W_N**m) | N (evaluate the previous line at x = 1) |
+| prod_(m=1..N-1) \|1 - W_N**m\| | N, hence prod_(m=1..N-1) 2*sin(pi*m/N) = N |
+| prod_(m=1..N-1) sin(pi*m/N) | N/2**(N-1) |
+| prod_(m=0..N-1) (x - a*W_N**m) | x**N - a**N |
+| prod_(m=0..N-1) (1 + W_N**m) | 0 if N is even; 2 if N is odd |
+| sum_(m=0..N-1) W_N**m | 0 for N >= 2 (1 for N = 1) |
+| Field of definition | Q(W_N) = Q(e**(2*pi*i/N)), a Galois extension of Q of degree phi(N) with group (Z/N)* |
+| Entries of F_N for prime N | all in Z[W_N]; DFT of an integer sequence has entries in the ring of cyclotomic integers Z[W_N] |
+
+Roots-of-Unity Sums:
+
+| sum | value and conditions |
+|---|---|
+| **Orthogonality sums** | |
+| sum_(n=0..N-1) W_N**(n*k) | N if k = 0 mod N, 0 otherwise (k integer) |
+| sum_(n=0..N-1) W_N**(n*(k - l)) | N*delta[(k - l) mod N] (orthogonality of DFT basis vectors) |
+| sum_(n=0..N-1) e**(2*pi*i*n*(k - l)/N) | N*delta[(k - l) mod N] |
+| sum_(k=0..N-1) W_N**(k*(n - m)) | N*delta[(n - m) mod N] (completeness) |
+| sum_(n=0..N-1) cos(2*pi*n*k/N) | N if k = 0 mod N, 0 otherwise |
+| sum_(n=0..N-1) sin(2*pi*n*k/N) | 0 for every integer k |
+| sum_(n=0..N-1) cos(2*pi*n*k/N)**2 | N/2 if 2*k != 0 mod N; N if 2*k = 0 mod N (k integer) |
+| sum_(n=0..N-1) sin(2*pi*n*k/N)**2 | N/2 if 2*k != 0 mod N; 0 if 2*k = 0 mod N |
+| sum_(n=0..N-1) cos(2*pi*n*k/N)*cos(2*pi*n*l/N) | N/2*(delta[k - l] + delta[k + l]) (indices mod N, with k - l and k + l read mod N) |
+| sum_(n=0..N-1) sin(2*pi*n*k/N)*sin(2*pi*n*l/N) | N/2*(delta[k - l] - delta[k + l]) (indices mod N) |
+| sum_(n=0..N-1) cos(2*pi*n*k/N)*sin(2*pi*n*l/N) | 0 for all integer k, l |
+| **Weighted and partial sums** | |
+| sum_(n=0..N-1) n*W_N**(n*k) | N/(W_N**k - 1) for k != 0 mod N; N*(N - 1)/2 for k = 0 |
+| sum_(n=0..N-1) n**2*W_N**(n*k) | N**2/(W_N**k - 1) - 2*N*W_N**k/(W_N**k - 1)**2 for k != 0 mod N |
+| sum_(n=0..L-1) W_N**(n*k) | (1 - W_N**(L*k))/(1 - W_N**k) for k != 0 mod N, L for k = 0 mod N (geometric partial sum) |
+| sum_(n=0..L-1) W_N**(n*k) in modulus | \|sin(pi*L*k/N)/sin(pi*k/N)\| for k != 0 mod N |
+| sum_(n=0..N-1) (-1)**n*W_N**(n*k) | N*delta[(k - N/2) mod N] (N even) |
+| sum_(n=0..N/2-1) W_N**(2*n*k) | (N/2)*delta[k mod (N/2)] (N even; sums over a half-length subgroup) |
+| sum_(n=0..N-1) W_N**(n*k)*W_N**(-n*l) | N*delta[(k - l) mod N] |
+| sum_(n=0..N-1) W_N**(n**2) | quadratic Gauss sum, see the Number-Theoretic part |
+| sum_(k=0..N-1) k*W_N**(n*k) | N/(W_N**n - 1) for n != 0 mod N |
+| sum_(n=0..N-1) W_N**(n*k)*(1 - W_N**(-n)) | N*(delta[k mod N] - delta[(k - 1) mod N]) |
+| Dirichlet kernel identity | sum_(n=-M..M) e**(i*n*t) = sin((M + 1/2)*t)/sin(t/2), t not multiple of 2*pi; equals 2*M + 1 at t = 0 mod 2*pi |
+| Fejer kernel identity | sum_(n=-(L-1)..(L-1)) (1 - \|n\|/L)*e**(i*n*t) = (1/L)*(sin(L*t/2)/sin(t/2))**2 |
+| Multiplicity of N-th roots of unity | the N points W_N**m, m = 0..N-1 are the N distinct solutions of z**N = 1 |
+| Power sums of roots | sum_(m=0..N-1) (W_N**m)**p = N if N divides p, else 0 (p integer) |
+| Power sums of roots, d-th powers of primitive | sum over m coprime to N of W_N**(m*p) = c_N(p), the Ramanujan sum |
+| Moebius inversion form | sum over primitive N-th roots z of z = mu(N) (Moebius function) |
+| Sum of squared moduli of sums | sum_(k=0..N-1) \|sum_(n=0..N-1) a[n]*W_N**(n*k)\|**2 = N*sum_(n) \|a[n]\|**2 (Parseval seed) |
+
+Trigonometric, Cotangent and Rational Sums over Roots of Unity:
+
+| sum (N >= 2 unless stated, k over the stated range) | closed form |
+|---|---|
+| **Cosecant and cotangent power sums** | |
+| sum_(k=1..N-1) 1/(1 - W_N**k) | (N - 1)/2 |
+| sum_(k=1..N-1) 1/(1 - W_N**k)**2 | -(N - 1)*(N - 5)/12 |
+| sum_(k=1..N-1) 1/\|1 - W_N**k\|**2 | (N**2 - 1)/12 |
+| sum_(k=1..N-1) W_N**k/(1 - W_N**k)**2 | -(N**2 - 1)/12 |
+| sum_(k=1..N-1) 1/sin(pi*k/N)**2 | (N**2 - 1)/3 |
+| sum_(k=1..N-1) 1/sin(pi*k/N)**4 | (N**2 - 1)*(N**2 + 11)/45 |
+| sum_(k=1..N-1) cot(pi*k/N) | 0 |
+| sum_(k=1..N-1) cot(pi*k/N)**2 | (N - 1)*(N - 2)/3 |
+| sum_(k=1..N-1) sin(pi*k/N)**2 | N/2 |
+| prod_(k=1..N-1) cos(pi*k/N), N odd | (-1)**((N - 1)/2)/2**(N - 1) (and 0 for N even) |
+| prod_(k=0..N-1) (x - 2*cos(2*pi*k/N)) | 2*T_N(x/2) - 2 with T_N the Chebyshev polynomial of the first kind (characteristic polynomial of the cycle graph C_N) |
+| prod_(k=1..N-1) (2 - 2*cos(2*pi*k/N)) | N**2 (hence the cycle C_N has N spanning trees: (1/N)*prod = N) |
+| **Powers of cosines and generating-function sums** | |
+| sum_(k=0..N-1) cos(pi*k/N)**(2*p), integer 0 <= p < N | N*C(2*p, p)/4**p |
+| sum_(k=0..N-1) cos(2*pi*k/N)**m, integer m >= 0 | N*2**(-m)*sum over j in 0..m with (m - 2*j) divisible by N of C(m, j) |
+| sum_(k=0..N-1) cos(a + 2*pi*k/N), N >= 2 | 0 (any real a) |
+| sum_(k=0..N-1) cos(a + 2*pi*k/N)*cos(b + 2*pi*k/N), N >= 3 | (N/2)*cos(a - b) (the three-phase identity) |
+| sum_(k=0..N-1) 1/(1 - x*W_N**k), \|x\| < 1 | N/(1 - x**N) |
+| sum_(k=0..N-1) W_N**(j*k)/(1 - x*W_N**k), 0 <= j < N, \|x\| < 1 | N*x**((N - j) mod N)/(1 - x**N) |
+| sum_(k=0..N-1) 1/(x - W_N**k), x not an N-th root of unity | N*x**(N - 1)/(x**N - 1) |
+| sum_(k=0..N-1) 1/(1 - 2*r*cos(2*pi*k/N) + r**2), 0 <= r < 1 | N*(1 + r**N)/((1 - r**2)*(1 - r**N)) |
+| sum_(k=0..N-1) e**(z*cos(2*pi*k/N)) | N*sum_(m in Z) I_(m*N)(z) with I the modified Bessel function |
+| sum_(k=0..N-1) e**(i*z*cos(2*pi*k/N)) | N*sum_(m in Z) i**(m*N)*J_(m*N)(z) with J the Bessel function of the first kind |
+| **Dedekind sums through the DFT** | |
+| Dedekind sum s(h, N) = sum_(k=1..N-1) ((k/N))*((h*k/N)) with ((x)) = x - floor(x) - 1/2 for non-integer x and 0 otherwise, gcd(h, N) = 1 | (1/(4*N))*sum_(k=1..N-1) cot(pi*k/N)*cot(pi*h*k/N) |
+| s(1, N) | (N - 1)*(N - 2)/(12*N) |
+| Dedekind reciprocity, coprime positive h and k | s(h, k) + s(k, h) = -1/4 + (1/12)*(h/k + k/h + 1/(h*k)) |
+
+DFT Matrix F_N:
+
+| item | statement and conditions |
+|---|---|
+| **Entries and structure** | |
+| Entry | (F_N)[k, n] = W_N**(k*n) = e**(-2*pi*i*k*n/N), rows and columns indexed 0..N-1 |
+| Symmetry | F_N**T = F_N (complex symmetric, not Hermitian for N > 2) |
+| Conjugate | conj(F_N) = F_N**H = F_N**(-1)*N (entries W_N**(-k*n)) |
+| Row and column 0 | all ones |
+| Row k | the sampled complex exponential n -> W_N**(k*n), a vector of unit-modulus entries |
+| Vandermonde form | F_N is the Vandermonde matrix of the nodes 1, W_N, W_N**2, ..., W_N**(N-1) |
+| Determinant of Vandermonde type | det F_N = prod_(0 <= j < k <= N-1) (W_N**k - W_N**j) |
+| Magnitude of the determinant | \|det F_N\| = N**(N/2) |
+| det of unitary DFT U_N = F_N/sqrt(N) | the product of its eigenvalues (+1, -1, -i, +i with the multiplicities of the eigen-structure part), a fourth root of unity depending on N mod 4 |
+| Trace of F_N | sum_(n=0..N-1) W_N**(n**2) = (1 - i)*sqrt(N) for N = 0 mod 4, sqrt(N) for N = 1 mod 4, 0 for N = 2 mod 4, -i*sqrt(N) for N = 3 mod 4 |
+| F_N squared | F_N**2 = N*P, P the reversal (flip) permutation matrix with P[k, n] = delta[(k + n) mod N] |
+| F_N fourth power | F_N**4 = N**2*I |
+| F_N inverse | F_N**(-1) = (1/N)*conj(F_N) = (1/N)*F_N**H = (1/N)*F_N*P |
+| Unitary DFT matrix | U_N = F_N/sqrt(N), U_N**H*U_N = I, U_N**4 = I, U_N**2 = P |
+| Rank and singular values | F_N has N singular values all equal to sqrt(N); condition number 1 for U_N |
+| Spectral norm | \|\|F_N\|\|_2 = sqrt(N); Frobenius norm \|\|F_N\|\|_F = N; \|\|U_N\|\|_2 = 1, \|\|U_N\|\|_F = sqrt(N) |
+| Operator norm l1 to l1 | \|\|F_N\|\|_1 = N (maximum absolute column sum) |
+| Operator norm l1 to l-infinity | \|\|F_N\|\|_(1->inf) = 1 (maximum entry modulus) |
+| Operator norm l-infinity to l-infinity | \|\|F_N\|\|_inf = N (maximum absolute row sum) |
+| Inverse-norm | \|\|F_N**(-1)\|\|_2 = 1/sqrt(N) |
+| Matrix coherence | all entries of U_N have modulus 1/sqrt(N): the DFT basis is maximally incoherent with the standard basis (mutual coherence 1/sqrt(N)) |
+| Eigenvalues | of U_N: 1, -1, -i, i (multiplicities depend on N mod 4); of F_N: sqrt(N) times those |
+| Characteristic polynomial of U_N | (x - 1)**m1*(x + 1)**m2*(x + i)**m3*(x - i)**m4 with multiplicities from the eigen-structure part |
+| Minimal polynomial of U_N | divides x**4 - 1; degree 1, 2, 3, 3 for N = 1, 2, 3, 4 and exactly x**4 - 1 for N >= 5 |
+| **Block and permutation relations** | |
+| Commutes with | the reversal P (F_N*P = P*F_N) and with the flip-shift powers |
+| Conjugation by cyclic shift | F_N*S*F_N**(-1) = M with S the cyclic shift and M = diag(W_N**k) modulation matrix (shift becomes modulation) |
+| Diagonalises | circulant matrices: F_N*C*F_N**(-1) = diag(F_N*c) for C the circulant with first column c |
+| Bit-reversal factorisation | for N = 2**m, F_N = A_m*...*A_1*B with sparse butterfly factors A_j and bit-reversal permutation B (see sibling FFT catalog) |
+| Kronecker structure for N = N1*N2 coprime | F_N is permutation-equivalent to F_N1 (kron) F_N2 (Good-Thomas prime-factor map) |
+| Kronecker relation for general N = N1*N2 | F_N = (F_N1 (kron) I_N2)*T*(I_N1 (kron) F_N2)*L with twiddle diagonal T and stride permutation L (Cooley-Tukey) |
+| Stride permutation | L is the permutation n1 + N1*n2 -> n2 + N2*n1 that transposes an N1 x N2 array stored column-major |
+| Twiddle diagonal | T = diag(W_N**(j1*k2)) over the indices (j1, k2) of the factorisation N = N1*N2 |
+| Sparsity | F_N is fully dense (no zero entries) |
+| Non-zero count | N**2 entries of unit modulus |
+| Real part matrix | Re(F_N) = C_N with entries cos(2*pi*k*n/N) (the cosine kernel, cas and DHT built from it) |
+| Imaginary part matrix | -Im(F_N) = S_N with entries sin(2*pi*k*n/N); H_N = C_N + S_N is the Hartley matrix |
+| Hartley relation | H_N = Re(F_N) - Im(F_N); H_N**2 = N*I; see the DHT sibling pointer |
+
+Library and Software Conventions:
+
+NumPy forward transform: numpy.fft.fft(a, n) returns X[k] = sum_(m) a[m]*exp(-2*pi*i*m*k/n) with the zero-based index and no scaling; ifft applies 1/n; padding or truncation to n points is applied first
+NumPy real transforms: rfft returns the n//2 + 1 non-negative-frequency bins of a real input; irfft(a, n) returns n real samples with default n = 2*(len(a) - 1)
+NumPy Hermitian transforms: hfft(a, n) = n*irfft(conj(a), n) is the real DFT of the Hermitian-symmetric sequence whose first n//2 + 1 samples are a, and ihfft(x) = conj(rfft(x))/n is its inverse
+NumPy frequency grids: fftfreq(n, d) = [0, 1, ..., (n - 1)//2, -(n//2), ..., -1]/(d*n) and rfftfreq(n, d) = [0, 1, ..., n//2]/(d*n)
+NumPy and SciPy normalisation switch: norm = "backward" (default, scale 1 forward and 1/n inverse), "ortho" (1/sqrt(n) both ways, the unitary DFT) and "forward" (1/n forward, 1 inverse)
+FFTW convention: the sign macros are FFTW_FORWARD = -1 (exponent e**(-i...)) and FFTW_BACKWARD = +1, the transforms are unnormalised so a forward-backward round trip multiplies the data by n
+cuFFT convention: CUFFT_FORWARD = -1 and CUFFT_INVERSE = +1, unnormalised, and real-to-complex transforms return n//2 + 1 complex values
+Intel MKL (DFTI) convention: forward and backward scale factors are configurable parameters that default to 1.0, so the user sets 1/n on one direction to obtain an inverse pair
+MATLAB and Octave convention: fft(x) uses X(k) = sum_(j=1..n) x(j)*exp(-2*pi*i*(j - 1)*(k - 1)/n) with one-based indices and ifft carries the 1/n factor; fft acts on the first non-singleton dimension unless a dimension is given
+Julia convention: fft is the unnormalised forward transform, ifft includes 1/n and bfft is the unnormalised backward transform
+R convention: stats::fft(z) is the unnormalised forward transform and fft(z, inverse = TRUE) is the unnormalised transform with the positive exponent (so applying both returns n times the input)
+Mathematica convention: Fourier[list] defaults to FourierParameters {0, 1}, the unitary transform (1/sqrt(n))*sum_(r) list[r]*e**(2*pi*i*(r - 1)*(s - 1)/n) with a positive exponent, the opposite sign to the engineering convention
+Sign and scale cross-reference: the engineering forward DFT equals sqrt(n)*InverseFourier[x] in Mathematica (InverseFourier uses the negative exponent and the factor 1/sqrt(n))
+
+==================== THE INVERSE DFT: PROOF AND CONDITIONS ====================
+
+Inversion Theorem and Proof:
+
+Inversion theorem: if X[k] = sum_(n=0..N-1) x[n]*W_N**(n*k) then x[n] = (1/N)*sum_(k=0..N-1) X[k]*W_N**(-n*k) for every n in 0..N-1, for every x in C**N (no condition beyond finite length N >= 1)
+Proof of inversion (orthogonality): (1/N)*sum_(k) X[k]*W_N**(-n*k) = (1/N)*sum_(m) x[m]*sum_(k) W_N**(k*(m - n)) = (1/N)*sum_(m) x[m]*N*delta[(m - n) mod N] = x[n]
+Inversion as matrix identity: F_N**(-1) = (1/N)*conj(F_N) because F_N*conj(F_N) = N*I (rows are orthogonal with squared norm N)
+Uniqueness of the DFT: the map x -> X is a bijection of C**N, therefore a sequence is determined by exactly N spectral samples; injectivity follows from det F_N != 0
+Inversion via forward transform (conjugation trick): IDFT(X) = (1/N)*conj(DFT(conj(X)))
+Inversion via forward transform (swap trick): IDFT(X) = (1/N)*swap(DFT(swap(X))) where swap exchanges real and imaginary parts (equivalent to the conjugation trick)
+Inversion via forward transform (reversal trick): IDFT(X)[n] = (1/N)*DFT(X)[(-n) mod N]
+Double application: DFT(DFT(x))[n] = N*x[(-n) mod N]
+Quadruple application: DFT(DFT(DFT(DFT(x)))) = N**2*x
+Inverse of unitary DFT: U_N**(-1) = U_N**H = conj(U_N) (entries W_N**(-k*n)/sqrt(N))
+Inverse is a DFT: the IDFT is the DFT with the sign of the exponent changed and the scale reciprocal-adjusted, so one forward algorithm computes both
+Round-trip error in exact arithmetic: IDFT(DFT(x)) = x exactly; in floating point the relative l2 error is O(eps*log2(N)) for FFT-based implementations (see conditioning part)
+Inversion with real data: if x is real then X is conjugate symmetric, X[N - k] = conj(X[k]), and the inverse needs only the half-spectrum k = 0..floor(N/2)
+Inverse for the periodic extension: the formula holds for all integer n when x is extended N-periodically, x[n] = x[n mod N]
+Inversion for the whole spectrum: the IDFT applied to a spectrum that is not the DFT of the periodic extension still returns an N-periodic sequence (the output is always N-periodic)
+Inversion with truncated spectrum: dropping bins and applying the IDFT gives the exact least-squares projection onto the span of the remaining N' basis vectors, because the basis is orthogonal
+Inversion identity for sums: sum_(n=0..N-1) x[n]*W_N**(-n*k) = N*IDFT(x)[k] (the positive-exponent sum)
+Trigonometric interpolation (IDFT as interpolation): the N-point DFT defines the trigonometric polynomial p(t) = (1/N)*sum_(k) X[k]*e**(2*pi*i*k*t/N) with p(n) = x[n] for integer n, using k from 0..N-1 (not band-limited symmetric)
+Band-limited trigonometric interpolation (odd N = 2*M + 1): p(t) = (1/N)*sum_(k=-M..M) X[k mod N]*e**(2*pi*i*k*t/N), p(n) = x[n], and p equals the Dirichlet-kernel interpolation of the samples
+Band-limited trigonometric interpolation (even N = 2*M): symmetric version p(t) = (1/N)*[sum_(k=-M+1..M-1) X[k mod N]*e**(2*pi*i*k*t/N) + (X[M]/2)*(e**(i*pi*t) + e**(-i*pi*t))]
+Dirichlet interpolation kernel (odd N): D_N(t) = sin(pi*t)/(N*sin(pi*t/N)), interpolation formula p(t) = sum_(n=0..N-1) x[n]*D_N(t - n)
+Dirichlet kernel at integers: D_N(m) = delta[m mod N] for integer m (N odd; the kernel is cardinal)
+Dirichlet interpolation kernel (even N, symmetric form): D_N(t) = sin(pi*t)*cos(pi*t/N)/(N*sin(pi*t/N)) for the Nyquist-split convention
+
+Conditions, Edge Cases and Non-Invertibility:
+
+Dimension condition: the inverse exists because the transform is square N x N; a DFT of length N cannot be inverted from fewer than N independent spectral samples
+Missing bins: knowing only X[0..K-1] with K < N determines x only up to the null space of the K x N partial DFT matrix (dimension N - K)
+Known support: if x is supported on a set S with \|S\| = s and X is known on a set T with \|T\| >= s, x is recoverable iff the sub-matrix F[T, S] has full column rank (always when N is prime and \|T\| >= s, by Chebotarev)
+Chebotarev theorem: for prime N every square submatrix of F_N is nonsingular (minors of the Fourier matrix do not vanish)
+Failure of Chebotarev for composite N: F_4 has the singular 2 x 2 submatrix with rows {0, 2} and columns {0, 2} (entries 1, 1, 1, 1)
+Inversion of a spectrum with NaN or inf: the IDFT is a linear combination of all bins, so a single non-finite bin contaminates every output sample
+Inversion of a spectrum with missing conjugate symmetry: the IDFT is complex; its imaginary part is the IDFT of the anti-Hermitian part of X
+Real-valued inversion condition: IDFT(X) is real if and only if X[(N - k) mod N] = conj(X[k]) for every k
+Imaginary-valued inversion condition: IDFT(X) is purely imaginary if and only if X[(N - k) mod N] = -conj(X[k]) for every k
+Sample-rate independence: the inverse does not depend on fs; only the bin to frequency labelling does
+Inverse for odd and even N: the formula is identical; only the conjugate-symmetric storage differs (see symmetry part)
+Inverse for shifted index range: if x is indexed n0..n0+N-1 the same formula with n in that range gives x[n] (periodicity makes the choice of window irrelevant)
+Inverse for k range choice: the sum over k may run over any N consecutive integers (for instance -floor(N/2)..ceil(N/2)-1) because X[k] W_N**(-n k) is N-periodic in k
+Degenerate DFT of the zero sequence: X = 0 if and only if x = 0
+Fixed points of the DFT map: the unitary DFT has fixed points exactly the +1 eigenspace, of dimension floor(N/4) + 1
+Inverse DFT of a delta spectrum: IDFT(delta[k - k0]) = (1/N)*e**(2*pi*i*k0*n/N) (a complex exponential of unit amplitude divided by N)
+Inverse DFT of a constant spectrum: IDFT(c) = c*delta[n]
+Inverse DFT of a real half-spectrum with doubled amplitudes: a cosine of amplitude A on bin k0 (0 < k0 < N/2) has X[k0] = A*N/2 = X[N - k0]
+Inversion of the unnormalised pair with Fourier-series coefficients: c_k = X[k]/N are the Fourier-series coefficients of the N-periodic extension (DFS convention, see correspondence part)
+
+==================== PROPERTY TABLE (CIRCULAR INDEX CONVENTIONS) ====================
+
+Fundamental Properties:
+
+Circular index notation: (n - m)_N denotes (n - m) mod N, the least non-negative residue, used in every circular shift and reversal statement below, with X = DFT(x), Y = DFT(y) and W = W_N
+
+Linearity: DFT{a*x + b*y}[k] -> a*X[k] + b*Y[k] (a, b in C, x and y of the same length N)
+Circular time shift: DFT{x[(n - m)_N]}[k] -> W**(m*k)*X[k] (m integer; shifting right by m multiplies by e**(-2*pi*i*m*k/N))
+Circular frequency shift (modulation): DFT{x[n]*W**(-l*n)}[k] -> X[(k - l)_N] (l integer; x[n]*e**(2*pi*i*l*n/N) shifts the spectrum right by l)
+Time reversal (circular): DFT{x[(-n)_N]}[k] -> X[(-k)_N]
+Complex conjugation: DFT{conj(x[n])}[k] -> conj(X[(-k)_N])
+Conjugate and reverse: DFT{conj(x[(-n)_N])}[k] -> conj(X[k])
+Duality (DFT of a DFT): DFT{X}[n] -> N*x[(-n)_N]
+Duality in the unitary scaling: DFT_u{X_u}[n] -> x[(-n)_N]
+Spectral reversal by modulation: multiplying x by (-1)**n (N even) circularly shifts the spectrum by N/2 (this is the fftshift for even N)
+Real part of the sequence: DFT{Re(x)}[k] -> (X[k] + conj(X[(-k)_N]))/2 (conjugate-symmetric part of X)
+Imaginary part of the sequence: DFT{i*Im(x)}[k] -> (X[k] - conj(X[(-k)_N]))/2 (conjugate-antisymmetric part of X)
+Even part of the sequence: DFT{(x[n] + x[(-n)_N])/2}[k] -> (X[k] + X[(-k)_N])/2
+Odd part of the sequence: DFT{(x[n] - x[(-n)_N])/2}[k] -> (X[k] - X[(-k)_N])/2
+Sum of samples: X[0] -> sum_(n) x[n]
+Alternating sum: X[N/2] -> sum_(n) (-1)**n*x[n] (N even)
+Sum of spectrum: sum_(k) X[k] -> N*x[0]
+Alternating sum of spectrum: sum_(k) (-1)**k*X[k] -> N*x[N/2] (N even)
+Evaluation at general index: sum_(k) X[k]*W**(-n*k) -> N*x[n]
+Spectral mean and sample: (1/N)*sum_(k) X[k] -> x[0]
+Zero-frequency equals N times the mean: X[0]/N -> mean(x)
+Time-domain scaling by integer a coprime to N (permutation): DFT{x[(a*n)_N]}[k] -> X[(a**(-1)*k)_N] where a**(-1) is the inverse of a modulo N, gcd(a, N) = 1
+Frequency-domain scaling by coprime a: DFT{x[(a**(-1)*n)_N]}[k] -> X[(a*k)_N] (dilation permutes both domains with inverse multipliers)
+Automorphism group action: the multiplicative group (Z/N)* acts on both domains; the transformation n -> a*n corresponds to k -> a**(-1)*k
+Time reversal as the case a = -1: x[(-n)_N] <-> X[(-k)_N] (a = -1 is its own inverse)
+Mirror about the centre: DFT{x[(N - 1 - n)]}[k] -> W**(-k)*X[(-k)_N] (reflect then shift)
+Shift of the reversed sequence: DFT{x[(m - n)_N]}[k] -> W**(m*k)*X[(-k)_N]
+Periodic extension: the DFT of the periodically repeated sequence of length M*N (M copies) at bin M*k equals M*X[k] and is zero at bins not divisible by M
+Zero stuffing (upsampling by L): y[n] = x[n/L] if L divides n else 0, n = 0..L*N-1 gives Y[k] -> X[k mod N] (the spectrum is repeated L times)
+Decimation by L (L divides N, keep every L-th sample): y[n] = x[L*n], n = 0..N/L-1 gives Y[k] -> (1/L)*sum_(r=0..L-1) X[k + r*N/L] (aliasing: L-fold spectrum fold, scaled by 1/L)
+Even-odd split (decimation in time): X[k] -> E[k mod N/2] + W_N**k*O[k mod N/2] with E, O the N/2-point DFTs of x[2n] and x[2n+1] (N even)
+Butterfly (radix-2 decimation in time): X[k] = E[k] + W_N**k*O[k] and X[k + N/2] = E[k] - W_N**k*O[k], k = 0..N/2-1 (N even)
+Decimation in frequency: X[2k] -> DFT_(N/2){x[n] + x[n + N/2]}[k] and X[2k + 1] -> DFT_(N/2){(x[n] - x[n + N/2])*W_N**n}[k] (N even)
+General radix-r decimation: X[k] -> sum_(q=0..r-1) W_N**(q*k)*DFT_(N/r){x[r*n + q]}[k mod N/r] (r divides N)
+Zero padding at the end (N to M >= N): the M-point DFT of [x, 0..0] samples the DTFT of x at 2*pi*j/M, see the zero-padding part
+Zero insertion in the frequency domain: placing M - N zeros at the Nyquist split of the spectrum of x (M > N) and applying the M-point IDFT after multiplying by M/N gives the band-limited interpolant of x on the finer grid (exact for odd N)
+
+Differences, Sums and Calculus Analogues:
+
+Circular forward difference: DFT{x[(n + 1)_N] - x[n]}[k] -> (W**(-k) - 1)*X[k]
+Circular backward difference: DFT{x[n] - x[(n - 1)_N]}[k] -> (1 - W**k)*X[k]
+Circular central difference: DFT{(x[(n + 1)_N] - x[(n - 1)_N])/2}[k] -> i*sin(2*pi*k/N)*X[k]
+Circular second difference: DFT{x[(n + 1)_N] - 2*x[n] + x[(n - 1)_N]}[k] -> (2*cos(2*pi*k/N) - 2)*X[k] = -4*sin(pi*k/N)**2*X[k]
+Discrete Laplacian eigenvalue: lambda_k -> -4*sin(pi*k/N)**2 for the circular second difference (k = 0..N-1), eigenvectors the DFT basis
+m-th circular difference: DFT{(Delta**m x)[n]}[k] -> (W**(-k) - 1)**m*X[k] with (Delta x)[n] = x[(n + 1)_N] - x[n]
+Circular running sum of window L: DFT{sum_(j=0..L-1) x[(n - j)_N]}[k] -> (1 - W**(L*k))/(1 - W**k)*X[k] for k != 0 mod N, L*X[0] at k = 0 (moving-sum filter)
+Moving average: DFT{(1/L)*sum_(j=0..L-1) x[(n - j)_N]}[k] -> (1/L)*(1 - W**(L*k))/(1 - W**k)*X[k], its modulus is \|sin(pi*L*k/N)/(L*sin(pi*k/N))\|*\|X[k]\|
+Centred moving average (L odd): DFT[k] multiplier -> sin(pi*L*k/N)/(L*sin(pi*k/N)) (real, zero phase)
+Inverse of the difference operator: the circular difference has null space spanned by the constant sequence, so division by (1 - W**k) is allowed only at k != 0
+Spectral derivative multiplier (odd N, band-limited): derivative of the trigonometric interpolant at the nodes has DFT i*(2*pi*k_s/N)*X[k] with k_s the signed bin (k_s = k for k <= (N-1)/2, k - N otherwise)
+Spectral derivative (even N, Nyquist bin zeroed for odd derivatives): multiplier i*(2*pi*k_s/N) with k_s in -N/2+1..N/2-1 and 0 at k = N/2 for the first derivative
+Spectral second derivative (even N): multiplier -(2*pi*k_s/N)**2 with k_s in -N/2..N/2 (the Nyquist bin keeps its value)
+Spectral Hilbert transform: multiplier -i*sign(k_s) for the analytic-signal construction (see Hilbert sibling catalog)
+Analytic signal via DFT (N even): Z[k] -> X[0] at k = 0, 2*X[k] for 1 <= k < N/2, X[N/2] at k = N/2, 0 for N/2 < k < N
+Discrete summation by parts: sum_(n) (Delta x)[n]*y[n] = -sum_(n) x[n]*(nabla y)[n] on Z_N (boundary-free), the DFT counterpart is conj(W**(-k) - 1) = W**k - 1
+Differencing kills DC: X[0] of the circular difference of any sequence equals 0
+Commutation: every circular filter commutes with the circular shift and is diagonalised by the DFT
+
+Index Maps and Rearrangements:
+
+Cyclic rotation by N/2 (N even): DFT{x[(n + N/2)_N]}[k] -> (-1)**k*X[k]
+Interleaving two sequences: z[2n] = x[n], z[2n + 1] = y[n] gives Z[k] -> X[k mod N] + W_(2N)**k*Y[k mod N], k = 0..2N-1
+Concatenation of two blocks: for z = [x, y] of length 2N, Z[2k] -> X[k] + Y[k] and Z[2k + 1] -> DFT_N{(x[n] - y[n])*W_(2N)**n}[k], k = 0..N-1
+Stacking N1 blocks of length N2 (N = N1*N2) as a matrix: the DFT is the two-stage transform of rows, twiddle scaling, and columns (Cooley-Tukey, see sibling)
+Index permutation n -> a*n + b (gcd(a, N) = 1): DFT{x[(a*n + b)_N]}[k] -> W**(-b*a**(-1)*k)*X[(a**(-1)*k)_N]
+Odd-length reversal symmetry check: for odd N the fftshifted centre index is (N - 1)/2 and the map n -> N - 1 - n has the centre as fixed point
+Even-length reversal symmetry check: for even N the fixed points of n -> -n mod N are n = 0 and n = N/2
+Half-sample rotation: the unique DFT-domain operation realising a fractional circular delay of tau samples is X[k]*e**(-2*pi*i*tau*k_s/N) with the signed bin k_s (band-limited interpolation, exact for odd N, Nyquist split needed for even N)
+Fractional delay at the Nyquist bin: for even N use the real part cos(pi*tau) at k = N/2 to keep real signals real
+Time-domain aliasing by index folding: summing blocks of length N/M that are N/M apart gives a DFT sampled at every M-th bin (decimated spectrum), the dual of zero stuffing
+Frequency-domain subsampling: Y[k] = X[M*k] for M dividing N is the DFT of the aliased sequence y[n] = sum_(r=0..M-1) x[n + r*N/M] of length N/M
+Frequency-domain zero stuffing (insert M - 1 zeros between bins): the time-domain sequence becomes the M-fold periodic repetition of x scaled by 1/M
+Even-length split at a bit level: for N = 2**m bin k = k_(m-1)...k_0 in binary and the DFT factors over bits (bit-reversal indexing, see FFT sibling)
+Reversal permutation matrix: P with P[n, m] = delta[(n + m) mod N]; P**2 = I; F*P = P*F = conj(F)
+Cyclic shift matrix: S with S[n, m] = delta[(n - m - 1) mod N] (right shift by one), S**N = I, eigenvalues the N-th roots of unity
+Modulation matrix: M = diag(W**n); F*S*F**(-1) = M**(-1) or M depending on shift direction (shift right by one gives diag(W**k))
+Shift and modulation commutation relation: M*S = W*S*M with S the right shift by one and M = diag(W**n) (discrete Weyl-Heisenberg relation, see group part)
+Trace orthogonality of time-frequency shifts: tr(pi(m, l)**H*pi(m', l')) = N*delta[m - m']*delta[l - l'] (indices mod N)
+
+Weighted Sequences, Bluestein Identity and Spectral Differentiation Matrices:
+
+Ramp-weighted sequence: DFT{n*x[n]}[k] with 0 <= n <= N - 1 -> (1/N)*(X (*) R)[k], R[0] = N*(N - 1)/2 and R[l] = N/(W**l - 1) for l != 0 mod N (the product theorem with the ramp pair)
+Shift and modulation combined: DFT{x[(n - m)_N]*W**(-l*n)}[k] -> W**(m*(k - l))*X[(k - l)_N] (shift by m and modulate by l)
+Bluestein identity: n*k = (n**2 + k**2 - (k - n)**2)/2 gives X[k] = e**(-i*pi*k**2/N)*sum_(n) (x[n]*e**(-i*pi*n**2/N))*e**(i*pi*(k - n)**2/N) for every N >= 1, a convolution of the chirped input with the conjugate chirp (the basis of the chirp-z algorithm in the FFT sibling catalog)
+Chirp multiplication in time (N even): DFT{x[n]*e**(-i*pi*n**2/N)}[k] -> (e**(-i*pi/4)/sqrt(N))*sum_(j) X[j]*e**(i*pi*(k - j)**2/N) (circular convolution with a chirp in frequency)
+Spectral differentiation matrix, odd N (period 2*pi, nodes x_j = 2*pi*j/N): the derivative of the trigonometric interpolant at the nodes is D*u with D[j, l] = (1/2)*(-1)**(j - l)/sin(pi*(j - l)/N) for j != l and 0 on the diagonal
+Spectral differentiation matrix, even N (period 2*pi, nodes x_j = 2*pi*j/N): D[j, l] = (1/2)*(-1)**(j - l)*cot(pi*(j - l)/N) for j != l and 0 on the diagonal (the Nyquist component is treated as the real cosine)
+Spectral differentiation matrix structure: D[j, l] depends only on (j - l) mod N, so D is a real anti-symmetric circulant diagonalised by the DFT with eigenvalues i*k_s (signed bin k_s) and, for even N, eigenvalue 0 on the Nyquist bin
+Mutually unbiased bases from the DFT (odd prime N): the N + 1 orthonormal bases consisting of the standard basis and, for a = 0, ..., N - 1, the vectors v[n] = N**(-1/2)*e**(2*pi*i*(a*n**2 + k*n)/N), k = 0..N - 1, are pairwise mutually unbiased (all cross inner products have modulus 1/sqrt(N)); the case a = 0 is the DFT basis
+
+==================== SYMMETRY CLASSES AND STORAGE OF REAL DFTS ====================
+
+Symmetry Definitions and Four-Class Table:
+
+Even sequence: x[(-n)_N] = x[n] for all n (x[n] = x[N - n], n = 1..N-1; x[0] and x[N/2] unconstrained)
+Odd sequence: x[(-n)_N] = -x[n] for all n (forces x[0] = 0 and x[N/2] = 0 when N is even)
+Hermitian (conjugate-symmetric) sequence: x[(-n)_N] = conj(x[n])
+Anti-Hermitian (conjugate-antisymmetric) sequence: x[(-n)_N] = -conj(x[n])
+Decomposition into even and odd: x = x_e + x_o with x_e[n] = (x[n] + x[(-n)_N])/2 and x_o[n] = (x[n] - x[(-n)_N])/2 (unique)
+Decomposition into Hermitian and anti-Hermitian: x = x_h + x_a with x_h[n] = (x[n] + conj(x[(-n)_N]))/2 and x_a[n] = (x[n] - conj(x[(-n)_N]))/2 (unique)
+Sixfold decomposition: any complex x is the sum of four unique parts: real even, real odd, imaginary even, imaginary odd
+Conjugate-symmetric spectrum condition: X[(-k)_N] = conj(X[k]) (equivalent to x real)
+Circular symmetry about a centre c: x[(c + n)_N] = x[(c - n)_N]; the DFT is X[k] = W**(c*k)*(even sequence DFT), a phase times a real-even-class spectrum
+Symmetry about (N - 1)/2 (linear-phase type): x[N - 1 - n] = x[n] gives X[k] = e**(-i*pi*k*(N - 1)/N)*A[k] with A a real-valued function if x is real (A[N - k] = (-1)**(N - 1)*A[k] for 1 <= k <= N - 1)
+Antisymmetry about (N - 1)/2: x[N - 1 - n] = -x[n] gives X[k] = -i*e**(-i*pi*k*(N - 1)/N)*A[k] with A real for real x
+
+| input class (x) | spectrum class (X) |
+|---|---|
+| **Fundamental four-class table** | |
+| real and even | real and even |
+| real and odd | purely imaginary and odd |
+| imaginary and even | purely imaginary and even |
+| imaginary and odd | real and odd |
+| **Complex classes** | |
+| real (general) | Hermitian: X[(-k)_N] = conj(X[k]) |
+| imaginary (general) | anti-Hermitian: X[(-k)_N] = -conj(X[k]) |
+| even (general complex) | even |
+| odd (general complex) | odd |
+| Hermitian | real (general) |
+| anti-Hermitian | purely imaginary (general) |
+| imaginary part of x, i*Im(x) | (X[k] - conj(X[(-k)_N]))/2 |
+| even part of x | even part of X |
+| odd part of x | odd part of X |
+| **Consequences for real input** | |
+| Re(X[k]) | even in k: Re X[(-k)_N] = Re X[k] |
+| Im(X[k]) | odd in k: Im X[(-k)_N] = -Im X[k] |
+| \|X[k]\| | even in k (magnitude spectrum symmetric) |
+| arg X[k] | odd in k (phase antisymmetric, modulo 2*pi and at points where X = 0) |
+| X[0] | real: X[0] = sum x[n] |
+| X[N/2] (N even) | real: X[N/2] = sum (-1)**n*x[n] |
+| Independent real parameters of X (N even) | X[0], X[N/2] real and X[1..N/2-1] complex: 2 + 2*(N/2 - 1) = N real numbers, equal to the input degrees of freedom |
+| Independent real parameters of X (N odd) | X[0] real and X[1..(N-1)/2] complex: 1 + 2*(N - 1)/2 = N real numbers |
+| Number of independent complex bins | floor(N/2) + 1 (bins 0..floor(N/2)), this is the length of numpy.fft.rfft output |
+| Redundant bins | k from floor(N/2) + 1 to N - 1 are determined by X[N - k] = conj(X[k]) |
+| **Real and even or odd input in terms of sums** | |
+| x real even | X[k] -> x[0] + (-1)**k*x[N/2] + 2*sum_(n=1..N/2-1) x[n]*cos(2*pi*n*k/N) (N even) |
+| x real even, N odd | X[k] -> x[0] + 2*sum_(n=1..(N-1)/2) x[n]*cos(2*pi*n*k/N) |
+| x real odd | X[k] -> -2*i*sum_(n=1..(N-1)/2) x[n]*sin(2*pi*n*k/N) (N odd); for N even the sum runs to N/2 - 1 |
+| x real, general | Re X[k] -> sum_(n) x[n]*cos(2*pi*n*k/N) and Im X[k] -> -sum_(n) x[n]*sin(2*pi*n*k/N) (cosine and sine sums) |
+| x imaginary, x = i*y with y real | X[k] -> i*(Y_c[k] - i*Y_s[k]) = Y_s[k] + i*Y_c[k] with Y_c, Y_s the cosine and sine sums of y |
+| Hartley relation for real x | H[k] -> sum_(n) x[n]*cas(2*pi*n*k/N) = Re X[k] - Im X[k], cas(t) = cos(t) + sin(t) |
+| DFT from DHT (real x) | X[k] -> (H[k] + H[(-k)_N])/2 - i*(H[k] - H[(-k)_N])/2 |
+| **Polar and cartesian relations** | |
+| Power spectrum of real x | \|X[k]\|**2 even in k; periodogram I[k] = \|X[k]\|**2/N |
+| Phase of a real even sequence centred at 0 | 0 or pi (X real) |
+| Phase of a real sequence shifted by m | arg X[k] -> arg A[k] - 2*pi*m*k/N (linear phase, wrap modulo 2*pi) |
+
+Storage and Packing of Real DFTs:
+
+Half-spectrum storage (rfft): for real x of length N store X[0..floor(N/2)], total floor(N/2) + 1 complex values (N even: N/2 + 1; N odd: (N + 1)/2)
+Reconstruction of the full spectrum: X[k] = conj(X[N - k]) for k = floor(N/2) + 1..N - 1
+irfft length ambiguity: a half-spectrum of m = floor(N/2) + 1 bins corresponds to both N = 2*(m - 1) and N = 2*m - 1, so the output length N must be specified (NumPy irfft default n = 2*(m - 1))
+irfft imaginary parts: the imaginary parts of X[0] (and of X[N/2] for even N) are ignored by the c2r transform because they would break realness
+FFTW r2c output length: N/2 + 1 complex for N reals (integer division), c2r takes the same layout and destroys its input for multi-dimensional plans
+Storage savings: a real DFT needs about half the memory and about half the flops of the complex DFT of the same length
+Two real sequences with one complex DFT: with z = x + i*y (x, y real) and Z = DFT(z), X[k] = (Z[k] + conj(Z[(-k)_N]))/2 and Y[k] = (Z[k] - conj(Z[(-k)_N]))/(2*i)
+One real DFT of length 2N with one complex DFT of length N: z[n] = x[2*n] + i*x[2*n + 1], Z = DFT_N(z), then the even and odd part transforms are E[k] = (Z[k] + conj(Z[(-k)_N]))/2 and O[k] = (Z[k] - conj(Z[(-k)_N]))/(2*i)
+Real DFT assembly of length 2N from E and O: X[k] -> E[k mod N] + W_(2N)**k*O[k mod N] for k = 0..N (the decimation-in-time butterfly), remaining bins by conjugate symmetry
+Packed real transform (Hermitian packed format): N real numbers, X[0].real and X[N/2].real for N even plus real and imaginary parts of bins 1..N/2-1 (no storage of imaginary zeros)
+FFTW halfcomplex layout (r2hc, N reals): output r0, r1, ..., r(floor(N/2)), i(ceil(N/2) - 1), ..., i2, i1 where r(k) and i(k) are the real and imaginary parts of X[k] of the e**(-i...) forward transform
+Real DFT by DHT: a real x gives a real Hartley transform H, from which the complex DFT is recovered with the two-term formula above (no redundancy)
+Real-to-real transforms r2r: DCT and DST of types I..IV are real versions with boundary-symmetry extensions (relations stated in the DCT/DHT pointer part)
+Hermitian input to the forward transform: if x is Hermitian the DFT is real, so storing X as real needs N real numbers (the dual of the real-input case, c2c to r)
+Even-symmetric real input: DFT is real and even, so only floor(N/2) + 1 real numbers need to be stored (the DCT-I relation)
+Realness test: x is real iff X[(-k)_N] = conj(X[k]) for all k, a necessary and sufficient condition by inversion and uniqueness
+Pure-tone realness: x[n] = A*cos(2*pi*k0*n/N + phi) with 0 < k0 < N/2 has X[k0] = (A*N/2)*e**(i*phi) and X[N - k0] = (A*N/2)*e**(-i*phi)
+Pure-tone at DC and Nyquist: x[n] = A*cos(phi) at bin 0 gives X[0] = N*A*cos(phi); the Nyquist cosine A*cos(pi*n + phi) gives X[N/2] = N*A*cos(phi)
+Energy split of a real signal: half the energy lies in bins 1..N/2-1 and half in the conjugate bins, so the one-sided power spectrum doubles bins 1..ceil(N/2)-1 and keeps bins 0 and N/2
+
+==================== PARSEVAL, PLANCHEREL AND ENERGY RELATIONS ====================
+
+Parseval and Plancherel:
+
+Parseval (unnormalised DFT): sum_(n=0..N-1) \|x[n]\|**2 -> (1/N)*sum_(k=0..N-1) \|X[k]\|**2
+Parseval (unitary DFT): sum_(n=0..N-1) \|x[n]\|**2 -> sum_(k=0..N-1) \|X_u[k]\|**2 (the unitary DFT is an isometry of l2(Z_N))
+Plancherel (polarised Parseval): sum_(n=0..N-1) x[n]*conj(y[n]) -> (1/N)*sum_(k=0..N-1) X[k]*conj(Y[k])
+Plancherel, real sequences: sum_(n) x[n]*y[n] -> (1/N)*sum_(k) X[k]*conj(Y[k]) = (1/N)*Re sum_(k) X[k]*conj(Y[k])
+Plancherel for the bilinear form: sum_(n) x[n]*y[n] -> (1/N)*sum_(k) X[k]*Y[(-k)_N]
+Norm relation: \|\|X\|\|_2 -> sqrt(N)*\|\|x\|\|_2 and \|\|x\|\|_2 = \|\|X\|\|_2/sqrt(N)
+Norm relation (unitary): \|\|X_u\|\|_2 -> \|\|x\|\|_2
+Gram matrix of the DFT basis: F_N**H*F_N = N*I
+Energy of one bin: the projection of x onto the k-th basis vector e_k[n] = W**(-n*k)/sqrt(N) has squared norm \|X[k]\|**2/N
+Energy compaction ordering: for any permutation of bins the best m-term l2 approximation in the DFT basis keeps the m largest \|X[k]\| (orthonormal basis, exact optimality)
+Best m-term approximation error: \|\|x - x_m\|\|_2**2 -> (1/N)*sum of the N - m smallest values of \|X[k]\|**2
+Power: average power of x is (1/N)*sum \|x[n]\|**2 -> (1/N**2)*sum_(k) \|X[k]\|**2
+Mean-removed energy: sum_(n) \|x[n] - mean(x)\|**2 -> (1/N)*sum_(k=1..N-1) \|X[k]\|**2 (variance times N)
+Variance via DFT: var(x) = (1/N)*sum_(n) \|x[n] - mean\|**2 -> (1/N**2)*sum_(k=1..N-1) \|X[k]\|**2
+Cauchy-Schwarz bound: \|X[k]\| <= sum_(n) \|x[n]\| (equality iff x[n]*W**(n*k) has constant phase)
+Peak versus l2: \|X[k]\| <= sqrt(N)*\|\|x\|\|_2 (Cauchy-Schwarz with equality for x proportional to a conjugated basis vector)
+Sup-norm bound: \|\|x\|\|_inf <= (1/N)*\|\|X\|\|_1 (triangle inequality in the inversion formula)
+Hausdorff-Young (discrete, checked form): for the unnormalised DFT, \|\|X\|\|_q <= N**(1/q)*\|\|x\|\|_p for 1 <= p <= 2 and 1/p + 1/q = 1 (Riesz-Thorin interpolation between p = 1, q = inf and p = 2, q = 2)
+Endpoint p = 1: \|\|X\|\|_inf <= \|\|x\|\|_1
+Endpoint p = 2: \|\|X\|\|_2 = sqrt(N)*\|\|x\|\|_2
+Fourth-moment identity: sum_(k) \|X[k]\|**4 -> N*sum_(m) \|r_x[m]\|**2 where r_x is the circular autocorrelation (Parseval for \|X\|**2)
+
+Energy Relations and Spectral Estimates:
+
+Wiener-Khinchin (circular): DFT{r_x}[k] -> \|X[k]\|**2 where r_x[m] = sum_(n) x[(n + m)_N]*conj(x[n]) is the circular autocorrelation
+Circular autocorrelation at lag 0: r_x[0] -> sum_(n) \|x[n]\|**2 = (1/N)*sum_(k) \|X[k]\|**2
+Autocorrelation Hermitian symmetry: r_x[(-m)_N] -> conj(r_x[m])
+Autocorrelation maximum: \|r_x[m]\| <= r_x[0] (Cauchy-Schwarz)
+Periodogram: I_x[k] -> \|X[k]\|**2/N (an estimate of the power spectral density at omega_k)
+Windowed periodogram (Welch scaling): I_w[k] -> \|DFT{w[n]*x[n]}[k]\|**2/sum_(n) w[n]**2 (normalised by the window energy)
+Power spectral density scaling (one-sided, real x): PSD[k] -> 2*\|X[k]\|**2/(fs*sum_(n) w[n]**2) for 0 < k < N/2, with factor 1 at k = 0 and k = N/2
+Amplitude spectrum scaling: A[k] -> 2*\|X[k]\|/sum_(n) w[n] for a windowed real tone (coherent gain normalisation, 0 < k < N/2)
+Parseval for a windowed sequence: sum_(n) \|w[n]*x[n]\|**2 -> (1/N)*sum_(k) \|DFT{w x}[k]\|**2
+Expected periodogram of white noise: for x[n] i.i.d. with zero mean and variance sigma**2, E[\|X[k]\|**2] -> N*sigma**2 for every k
+White noise DFT statistics: for real i.i.d. Gaussian N(0, sigma**2) input, X[0] ~ N(0, N*sigma**2), X[N/2] ~ N(0, N*sigma**2) for N even, and for 0 < k < N/2 Re X[k], Im X[k] are independent N(0, N*sigma**2/2)
+Periodogram distribution: for real Gaussian white noise variance sigma**2, 2*I[k]/sigma**2 follows chi-square with 2 degrees of freedom for 0 < k < N/2, and I[k]/sigma**2 follows chi-square with 1 degree of freedom for k = 0 and k = N/2 (N even)
+Periodogram variance: Var(I[k]) = sigma**4 for white Gaussian noise, bins 0 < k < N/2, no decrease with N (inconsistency of the periodogram)
+Independence of DFT bins: for Gaussian white noise the bins X[k], 0 <= k <= N/2, are mutually independent (orthogonality of the unitary DFT)
+Complex circular Gaussian input: for x[n] i.i.d. CN(0, sigma**2) the DFT bins are i.i.d. CN(0, N*sigma**2)
+Unitary DFT preserves white noise: if x has i.i.d. CN(0, sigma**2) entries then so does U_N x (rotation invariance)
+Covariance of the DFT: for zero-mean x with covariance K the covariance of X is F_N*K*F_N**H; for circulant K it is diagonal with entries N*lambda_k
+Karhunen-Loeve: for a wide-sense stationary periodic (circulant-covariance) sequence the DFT basis is the KL basis, eigenvalues the PSD samples
+Spectral flatness: (prod_(k) \|X[k]\|**2)**(1/N) / ((1/N)*sum_(k) \|X[k]\|**2) <= 1 (AM-GM), with equality iff \|X[k]\| is constant
+Entropic uncertainty: the Shannon entropies of the unitary pair satisfy H(\|x\|**2/\|\|x\|\|**2) + H(\|X_u\|**2/\|\|x\|\|**2) >= log N (Hirschman and Maassen-Uffink-type discrete bound, see uncertainty part)
+Peak-to-average power ratio of the spectrum: max_(k) \|X[k]\|**2/((1/N)*sum_(k) \|X[k]\|**2) <= N, with equality iff exactly one bin is non-zero, i.e. x is a single complex exponential on a bin
+Crest factor of the time sequence: a bin-centred real sinusoid has crest factor sqrt(2); a Zadoff-Chu sequence has constant modulus (crest factor 1) and flat DFT magnitude
+Energy of a sum: \|\|x + y\|\|_2**2 -> \|\|x\|\|_2**2 + \|\|y\|\|_2**2 + 2*Re sum_(n) x[n]*conj(y[n]) = (1/N)*[\|\|X\|\|_2**2 + \|\|Y\|\|_2**2 + 2*Re sum_(k) X[k]*conj(Y[k])]
+
+
+==================== CIRCULAR CONVOLUTION, CORRELATION AND PRODUCT THEOREMS ====================
+
+Convolution Theorems:
+
+Circular convolution definition: (x (*) y)[n] -> sum_(m=0..N-1) x[m]*y[(n - m)_N], n = 0..N-1 (both sequences of length N)
+Circular convolution theorem: DFT{x (*) y}[k] -> X[k]*Y[k]
+Product theorem (multiplication in time): DFT{x[n]*y[n]}[k] -> (1/N)*(X (*) Y)[k] = (1/N)*sum_(m) X[m]*Y[(k - m)_N]
+Unitary-scaling convolution theorem: DFT_u{x (*) y} -> sqrt(N)*X_u*Y_u, and DFT_u{x*y} -> (1/sqrt(N))*(X_u (*) Y_u)
+Inverse form: IDFT{X*Y} -> x (*) y (the inverse of a spectral product is the circular convolution)
+Commutativity: x (*) y = y (*) x
+Associativity: (x (*) y) (*) z = x (*) (y (*) z)
+Distributivity: x (*) (a*y + b*z) = a*(x (*) y) + b*(x (*) z)
+Identity element: x (*) delta = x with delta[n] = 1 at n = 0 (the algebra C**N under circular convolution is commutative with unit delta)
+Isomorphism of algebras: the DFT is an algebra isomorphism from (C**N, circular convolution) onto (C**N, pointwise product), equivalently C[x]/(x**N - 1) = C**N by the Chinese remainder theorem
+Polynomial view: the circular convolution of x and y is the coefficient sequence of x(z)*y(z) mod (z**N - 1) with x(z) = sum x[n]*z**n
+Shift is convolution with a delta: x[(n - m)_N] = (x (*) delta[. - m])[n]
+Convolution and shift: (x (*) y)[(n - m)_N] = (x[(.-m)_N] (*) y)[n] = (x (*) y[(.-m)_N])[n]
+Convolution and reversal: (x (*) y)[(-n)_N] = x[(-.)_N] (*) y[(-.)_N]
+Convolution and conjugation: conj(x (*) y) = conj(x) (*) conj(y)
+Convolution sum: sum_(n) (x (*) y)[n] -> (sum_(n) x[n])*(sum_(n) y[n]) (the DC bin of the product theorem)
+Convolution with constant: (x (*) c)[n] -> c*sum_(m) x[m] for the constant sequence c
+Circular convolution with a Hermitian pair: if x, y are real the result is real; if x, y are even the result is even
+Convolution of three sequences: DFT{x (*) y (*) z} -> X*Y*Z
+Multiple convolution power: DFT{x (*)**p}[k] -> X[k]**p (p-fold convolution)
+Convolution inverse (deconvolution): y = x (*) h is solved by Y/X when X[k] != 0 for all k; the circular inverse h exists iff the DFT of h has no zeros
+Convolution inverse existence condition: x has a circular convolution inverse iff DFT(x)[k] != 0 for every k, equivalently the circulant matrix of x is nonsingular
+Linear versus circular convolution: the linear convolution of lengths L1 and L2 has length L1 + L2 - 1; the N-point circular convolution of the zero-padded sequences equals it exactly when N >= L1 + L2 - 1
+Time-domain aliasing of circular convolution: if N < L1 + L2 - 1 then (x (*)_N y)[n] = sum_(r in Z) (x * y)[n + r*N] (the linear convolution folded modulo N)
+Overlap-save rule: filter length M, block (FFT) length N >= M, each block yields N - M + 1 valid output samples, discarding the first M - 1
+Overlap-add rule: input block length L, filter length M, FFT size N >= L + M - 1, overlapping tails of length M - 1 are added
+Convolution via DFT cost: three N-point FFTs and N multiplications, O(N*log N) instead of O(N**2) for the direct sum
+Real-sequence convolution trick: for real x and y, one complex FFT of z = x + i*y gives both spectra (see symmetry part), saving one transform
+Moving-sum kernel: circular convolution with the rectangular pulse of length L has DFT multiplier (1 - W**(L*k))/(1 - W**k)
+Convolution power of a pmf: the p-fold circular convolution of a probability vector is the law of the sum modulo N of p i.i.d. variables; its DFT is the p-th power of the DFT of the pmf
+Characteristic function: for a random variable X on Z_N with pmf p, the DFT sum_(n) p[n]*W**(n*k) = E[W**(k*X)] is its characteristic function; sums of independent variables multiply it
+Sum of independent variables on Z_N: for independent X_j on Z_N the pmf of (X_1 + ... + X_r) mod N has DFT prod_(j) phi_(X_j)[k] (characteristic functions multiply)
+
+Correlation Theorems:
+
+Circular cross-correlation definition: r_xy[n] -> sum_(m=0..N-1) x[(m + n)_N]*conj(y[m]) (lag n; x ahead of y by n)
+Cross-correlation theorem: DFT{r_xy}[k] -> X[k]*conj(Y[k])
+Cross-correlation as convolution: r_xy -> x (*) conj(y[(-.)_N]) (convolution with the conjugate reversal of y)
+Cross-correlation reversal: r_yx[n] -> conj(r_xy[(-n)_N])
+Autocorrelation theorem (Wiener-Khinchin, discrete circular): DFT{r_xx}[k] -> \|X[k]\|**2
+Autocorrelation recovery: r_xx[n] -> (1/N)*sum_(k) \|X[k]\|**2*W**(-n*k)
+Phase retrieval ambiguity: all sequences with the same \|X[k]\| have the same circular autocorrelation; x, its circular shifts, conj(x[(-n)_N]) and x multiplied by a unit constant share it
+Correlation peak (matched filter): \|r_xy[n]\| <= \|\|x\|\|_2*\|\|y\|\|_2 with equality iff x is a scalar multiple of the circular shift of y by n
+Alternative correlation convention: r'_xy[n] -> sum_(m) conj(x[m])*y[(m + n)_N] equals conj(r_xy[(-n)_N]) -> DFT conj(X[k])*Y[k]
+Correlation with a delta: r_x,delta[n] -> x[(n)_N] and r_delta,x[n] -> conj(x[(-n)_N])
+Correlation under shifts: shifting y by d shifts r_xy by -d: r_x,y[(.-d)][n] -> r_xy[(n + d)_N]
+Perfect autocorrelation sequences: x has r_xx[n] = 0 for n != 0 (impulse-like autocorrelation) iff \|X[k]\| is constant, e.g. Zadoff-Chu, Frank, Chu and Bjorck sequences
+Zadoff-Chu sequence: x[n] = exp(-i*pi*u*n*(n + c_f)/N_zc) (N_zc odd, gcd(u, N_zc) = 1, c_f = N_zc mod 2) has constant modulus and perfect periodic autocorrelation
+Zadoff-Chu DFT: for prime or odd N and gcd(u, N) = 1 the DFT magnitudes are constant sqrt(N) and the DFT is again a Zadoff-Chu sequence (up to a unimodular scalar)
+Barker-like check: the aperiodic autocorrelation sidelobes of Barker codes are at most 1 in magnitude (length up to 13); their periodic (circular) sidelobes are not zero in general
+m-sequence periodic autocorrelation: a binary +-1 maximal-length sequence of period N = 2**m - 1 has circular autocorrelation N at lag 0 and -1 at every other lag, so \|X[k]\|**2 = N + 1 for k != 0 and X[0] = -1 (squared 1)
+Circular cross-correlation of cyclic shifts: r_(S**a x),(S**b x)[n] -> r_xx[(n + a - b)_N]
+Time delay estimation: the argmax of the circular cross-correlation estimates the integer circular delay (r_xy[n] with y[n] = x[n - d] peaks at n = -d); sub-sample refinement uses the phase of X*conj(Y), and generalised cross-correlation with PHAT weighting uses X*conj(Y)/\|X*conj(Y)\|
+Phase correlation: for y[n] = x[n - d] (circular delay d) and X[k] != 0, IDFT{conj(X)*Y/\|conj(X)*Y\|} is the unit impulse delta[n - d], while IDFT{X*conj(Y)/\|X*conj(Y)\|} is delta[n + d]
+
+Circulant and Related Matrices:
+
+Circulant matrix definition: C[n, m] = c[(n - m)_N], first column c; the product C*x equals the circular convolution c (*) x
+Eigen-decomposition of circulants: C = F_N**(-1)*diag(F_N*c)*F_N, eigenvectors the DFT basis, eigenvalues lambda_k = sum_(n) c[n]*W**(n*k) = DFT(c)[k]
+Circulant determinant: det C -> prod_(k=0..N-1) DFT(c)[k]
+Circulant inverse: C**(-1) is the circulant with first column IDFT(1/DFT(c)) (exists iff all DFT(c)[k] != 0)
+Circulant product: the product of circulants is circulant with first column c (*) d; circulants form a commutative algebra of dimension N
+Circulant transpose and adjoint: C**T has first column c[(-n)_N]; C**H has first column conj(c[(-n)_N]); C is normal
+Circulant singular values: \|DFT(c)[k]\| (C is normal, so singular values are the moduli of eigenvalues)
+Circulant condition number: kappa_2(C) -> max_(k) \|DFT(c)[k]\|/min_(k) \|DFT(c)[k]\|
+Circulant trace and Frobenius norm: tr C = N*c[0] = sum_(k) DFT(c)[k], and \|\|C\|\|_F**2 = N*sum_(n) \|c[n]\|**2 = sum_(k) \|DFT(c)[k]\|**2
+Symmetric circulant: c[(-n)_N] = c[n] gives real eigenvalues DFT(c)[k] (real and even) for real c
+Permutation circulants: the cyclic shift S**m is the circulant with a single 1; its eigenvalues are W**(m*k)
+Skew-circulant (negacyclic) matrices: diagonalised by the twisted DFT F_N*diag(W_(2N)**n), eigenvalues sum_(n) c[n]*W_(2N)**(n*(2*k + 1)) (multiplication modulo x**N + 1)
+Negacyclic convolution theorem: the convolution modulo x**N + 1 of a and b has DFT of the twisted sequences a[n]*W_(2N)**n equal to the product of the DFTs of the twisted sequences
+Toeplitz embedding: an N x N Toeplitz matrix embeds in a (2N - 1) x (2N - 1) circulant, so Toeplitz matrix-vector products cost O(N*log N) via FFT
+Block-circulant with circulant blocks (BCCB): diagonalised by the two-dimensional DFT (see FFT2/ND sibling catalog)
+
+Roots-of-Unity Filters and Combinatorial, Graph and Probability Bridges:
+
+Roots-of-unity filter: for A(x) = sum_(n) a_n*x**n and zeta = e**(2*pi*i/N), sum over n congruent to j mod N of a_n*x**n -> (1/N)*sum_(k=0..N-1) zeta**(-j*k)*A(zeta**k*x) (the inverse DFT of the sequence k -> A(zeta**k*x))
+Binomial filter: sum over n congruent to j mod N of C(r, n) -> (1/N)*sum_(k=0..N-1) e**(-2*pi*i*j*k/N)*(1 + e**(2*pi*i*k/N))**r for integer r >= 0
+Binomial filter, N = 2: sum over even n of C(r, n) = sum over odd n of C(r, n) = 2**(r - 1) for r >= 1
+Binomial filter, N = 3: sum over n congruent to j mod 3 of C(r, n) -> (2**r + 2*cos(pi*(r - 2*j)/3))/3
+Binomial filter, N = 4: sum over n congruent to j mod 4 of C(r, n) -> (2**r + 2**(r/2 + 1)*cos(pi*(r - 2*j)/4))/4 for integer r >= 1
+Sum of independent variables modulo N: if X_1, ..., X_r are i.i.d. on Z_N with pmf p and characteristic function phi[k] = sum_(n) p[n]*W_N**(n*k), then P(X_1 + ... + X_r = j mod N) -> (1/N)*sum_(k) W_N**(-j*k)*phi[k]**r
+Convergence to uniform: for a pmf on Z_N with \|phi[k]\| < 1 for all k != 0 (aperiodic and not supported on a coset of a proper subgroup) the r-fold convolution tends to the uniform distribution geometrically at rate max_(k != 0) \|phi[k]\|, and the total-variation distance is at most (1/2)*sqrt(sum_(k != 0) \|phi[k]\|**(2*r)) (Upper-bound lemma of Diaconis-Shahshahani)
+Random walk on the cycle Z_N: the simple walk with steps +-1 has transition eigenvalues cos(2*pi*k/N), k = 0..N-1, and the r-step return probability is (1/N)*sum_(k) cos(2*pi*k/N)**r
+Closed walks on the cycle graph: the number of closed walks of length L from a fixed vertex of C_N is (1/N)*sum_(k=0..N-1) (2*cos(2*pi*k/N))**L, and the trace of A**L equals sum_(k) (2*cos(2*pi*k/N))**L
+Cycle graph spectra: the adjacency matrix of C_N has eigenvalues 2*cos(2*pi*k/N) and the combinatorial Laplacian has eigenvalues 2 - 2*cos(2*pi*k/N) = 4*sin(pi*k/N)**2, both with the DFT vectors as eigenvectors
+Effective resistance on the cycle: R(0, m) -> (1/N)*sum_(k=1..N-1) \|1 - W_N**(m*k)\|**2/\|1 - W_N**k\|**2 = m*(N - m)/N for unit edge resistances
+Discrete Poisson equation on Z_N: the solution of -(u[n + 1] - 2*u[n] + u[n - 1]) = f[n] with sum f = 0 has DFT U[k] -> F[k]/(4*sin(pi*k/N)**2) for k != 0 (u determined up to an additive constant)
+Discrete heat equation on Z_N: du/dt = u[n + 1] - 2*u[n] + u[n - 1] has solution with DFT U[k](t) = U[k](0)*e**(-4*t*sin(pi*k/N)**2), converging to the mean as t -> inf
+Discrete wave equation on Z_N: d2u/dt2 = u[n + 1] - 2*u[n] + u[n - 1] has the dispersion relation omega_k = 2*\|sin(pi*k/N)\|
+Circular string of beads (normal modes): N equal masses on a ring coupled by springs have normal-mode frequencies omega_k = 2*sqrt(K/m)*\|sin(pi*k/N)\|, mode shapes the DFT basis vectors
+Cyclic Cayley graphs: the eigenvalues of the circulant graph with connection set S in Z_N (symmetric) are sum_(s in S) cos(2*pi*s*k/N), k = 0..N-1
+Paley graph: for a prime p = 1 mod 4 the Paley graph has adjacency spectrum (p - 1)/2 once and (-1 +- sqrt(p))/2 each with multiplicity (p - 1)/2 (from the DFT of the quadratic-residue indicator)
+
+==================== EIGEN-STRUCTURE OF THE DFT MATRIX ====================
+
+Eigenvalues and Multiplicities:
+
+Eigenvalue set of the unitary DFT: U_N has eigenvalues in {1, -1, -i, +i} because U_N**4 = I (W = e**(-2*pi*i/N) sign convention)
+Multiplicity of +1: m(1) -> floor(N/4) + 1 (N >= 1)
+Multiplicity of -1: m(-1) -> floor((N + 2)/4)
+Multiplicity of -i: m(-i) -> floor((N + 1)/4)
+Multiplicity of +i: m(+i) -> floor((N - 1)/4)
+Sum of multiplicities: m(1) + m(-1) + m(-i) + m(i) = N for every N
+Eigenvalue counts for N = 4*m (m >= 1): 1 appears m + 1 times, -1 appears m times, -i appears m times, +i appears m - 1 times
+Eigenvalue counts for N = 4*m + 1: 1 appears m + 1 times, -1 appears m times, -i appears m times, +i appears m times
+Eigenvalue counts for N = 4*m + 2: 1 appears m + 1 times, -1 appears m + 1 times, -i appears m times, +i appears m times
+Eigenvalue counts for N = 4*m + 3: 1 appears m + 1 times, -1 appears m + 1 times, -i appears m + 1 times, +i appears m times
+Eigenvalues of the unnormalised F_N: sqrt(N)*{1, -1, -i, +i} with the same multiplicities
+Eigenvalues for the positive-exponent sign convention: complex conjugates, so the multiplicities of -i and +i swap
+Spectral radius and norm: rho(F_N) = \|\|F_N\|\|_2 = sqrt(N), all eigenvalues of U_N on the unit circle (normal matrix)
+Determinant of U_N: det U_N = 1**m(1) * (-1)**m(-1) * (-i)**m(-i) * i**m(i), a fourth root of unity
+Trace of U_N: tr U_N -> m(1) - m(-1) - i*m(-i) + i*m(i) = (1/sqrt(N))*sum_(n=0..N-1) W**(n**2), a Gauss sum divided by sqrt(N)
+Trace of U_N by residue class: tr U_N -> 1 for N = 1 mod 4; 0 for N = 2 mod 4; -i for N = 3 mod 4; 1 - i for N = 0 mod 4
+Trace of U_N squared (P): tr(U_N**2) -> tr P = 1 for N odd and 2 for N even
+Trace of U_N cubed: tr(U_N**3) -> conj(tr U_N)
+Multiplicities from traces: m(lambda) -> (1/4)*sum_(j=0..3) conj(lambda)**j*tr(U_N**j) with tr(U**0) = N (eigenvalue multiplicity formula via the Fourier transform on Z_4)
+Eigenvalues of the reversal P: +1 with multiplicity floor(N/2) + 1 and -1 with multiplicity floor((N - 1)/2)
+Eigenspaces of U_N lie in P-invariant subspaces: P commutes with U_N, the even subspace (P x = x) has dimension floor(N/2) + 1 and carries the eigenvalues +1 and -1; the odd subspace (P x = -x) has dimension floor((N - 1)/2) and carries the eigenvalues -i and +i
+Even-subspace eigenvalue split: on even vectors U_N**2 = I, so U_N is a symmetric involution with eigenvalues +1 (floor(N/4) + 1 times) and -1 (floor((N + 2)/4) times)
+Odd-subspace eigenvalue split: on odd vectors U_N**2 = -I, eigenvalues -i (floor((N + 1)/4) times) and +i (floor((N - 1)/4) times)
+Dimension check at N = 4: eigenvalues (1, 1, -1, -i); at N = 5: (1, 1, -1, -i, i); at N = 8: (1, 1, 1, -1, -1, -i, -i, i)
+Minimal polynomials of U_N for N = 1, 2, 3, 4: x - 1, x**2 - 1, (x - 1)*(x + 1)*(x + i) and (x - 1)*(x + 1)*(x + i); for N >= 5 it is x**4 - 1
+Degeneracy: eigenvalues are highly degenerate (multiplicity about N/4), so the eigenvectors are not unique; any orthonormal basis of each eigenspace is an eigenbasis
+Rotation interpretation: U_N is the discrete analogue of a rotation by 90 degrees in the time-frequency plane; U_N**a is the discrete fractional Fourier transform of angle a*pi/2
+Hermite-Gauss label rule (McClellan-Parks): the continuous Fourier transform has eigenvalue (-i)**p on the Hermite function h_p; the eigenvalue multiset of U_N equals {(-i)**p} for p = 0..N-1 when N is odd, and for p in {0..N-2} union {N} when N is even
+
+Projectors and Eigenvectors:
+
+Projector onto +1: Pi_1 -> (I + U_N + P + U_N**3)/4 (using U**2 = P and U**3 = U**(-1) = U**H)
+Projector onto -1: Pi_(-1) -> (I - U_N + P - U_N**3)/4
+Projector onto -i: Pi_(-i) -> (I + i*U_N - P - i*U_N**H)/4, and onto +i: Pi_(i) -> (I - i*U_N - P + i*U_N**H)/4
+General projector formula: Pi_lambda -> (1/4)*sum_(j=0..3) conj(lambda)**j*U_N**j = (1/4)*(I + conj(lambda)*U + conj(lambda)**2*P + conj(lambda)**3*U**H) for lambda in {1, -1, -i, i}
+Projector properties: Pi_lambda**2 = Pi_lambda, Pi_lambda**H = Pi_lambda, Pi_lambda*Pi_mu = 0 for lambda != mu, sum over lambda of Pi_lambda = I, U_N = sum over lambda of lambda*Pi_lambda
+Rank of the projectors: rank Pi_lambda = tr Pi_lambda = m(lambda) (the multiplicities above)
+Eigenvector construction: v = Pi_lambda*delta_m for the standard basis vector delta_m has components (1/4)*(delta_m + conj(lambda)*W**(m*k)/sqrt(N) + conj(lambda)**2*delta_(-m) + conj(lambda)**3*W**(-m*k)/sqrt(N)); choose m = 0, 1, ... until m(lambda) independent vectors are found
+Invariant plane span(delta_0, constant): U_N*delta_0 = e_1 and U_N*e_1 = delta_0 with e_1 = (1/sqrt(N))*(1, 1, ..., 1), so in the orthonormal pair (delta_0, e_1) the block of U_N is [[0, 1], [1, 0]]
+Eigenvectors in span(delta_0, constant): delta_0 + e_1 has eigenvalue +1 and delta_0 - e_1 has eigenvalue -1 (e_1 = constant vector divided by sqrt(N), N >= 2)
+Even invariant planes: for 1 <= m < N/2 the plane spanned by delta_m + delta_(-m) and c_m[k] = cos(2*pi*m*k/N) is invariant, U_N*(delta_m + delta_(-m)) = (2/sqrt(N))*c_m and U_N*c_m = (sqrt(N)/2)*(delta_m + delta_(-m)); its block in an orthonormal basis is [[0, 1], [1, 0]] with eigenvalues +1 and -1 (planes for different m are invariant but not mutually orthogonal)
+Odd invariant planes: for 1 <= m < N/2 the plane spanned by delta_m - delta_(-m) and s_m[k] = sin(2*pi*m*k/N) is invariant, U_N*(delta_m - delta_(-m)) = (-2*i/sqrt(N))*s_m and U_N*s_m = (-i*sqrt(N)/2)*(delta_m - delta_(-m)); its block in an orthonormal basis is -i*[[0, 1], [1, 0]] with eigenvalues -i and +i
+Remaining one-dimensional invariant spaces: delta_(N/2) (N even) is mapped to the alternating-sign vector divided by sqrt(N), which pairs with it as in the even-plane rule (the plane span(delta_(N/2), (-1)**k) has eigenvalues +1 and -1)
+Eigenvalue structure of U_2: eigenvalues +1 and -1, eigenvectors (1 + sqrt(2), 1) and (1, -(1 + sqrt(2)))
+Eigenvalue structure of U_3: eigenvalues 1, -1, -i
+Eigenvectors of U_4 (unitary, unnormalised vectors): eigenvalue +1 has the two-dimensional eigenspace spanned by (2, 1, 0, 1) and (1, 0, 1, 0); eigenvalue -1 has (1, -1, -1, -1); eigenvalue -i has (0, 1, 0, -1); eigenvalue +i does not occur
+Self-reciprocal vectors: x with U_N x = x are exactly the vectors fixed by the Fourier transform (the +1 eigenspace); a periodised Gaussian is one of them
+Periodised Gaussian eigenvector: g[n] -> sum_(m in Z) exp(-pi*(n + m*N)**2/N), n = 0..N-1 satisfies U_N*g = g (Poisson summation, unitary DFT, eigenvalue +1)
+Periodised eigenfunction principle: if f is a Schwartz function with continuous Fourier transform (kernel e**(-2*pi*i*x*xi)) equal to lambda*f, then g[n] = sum_(m in Z) f((n + m*N)/sqrt(N)) satisfies U_N*g = lambda*g exactly (g may vanish); applied to the Hermite functions h_p(sqrt(2*pi)*x) it gives eigenvalue (-i)**p
+Impulse-train eigenvector: for N = d**2 the train c[n] = sum_(j=0..d-1) delta[n - j*d] satisfies U_N*c = c (its unnormalised DFT is d*c and d = sqrt(N))
+
+Commuting Matrices and Discrete Hermite Functions:
+
+Commuting matrix (Dickinson-Steiglitz, Grunbaum): the real symmetric periodic tridiagonal matrix S_N with diagonal entries 2*cos(2*pi*n/N) and entries 1 at the nearest-neighbour cyclic positions (n, n +- 1 mod N) commutes with F_N
+Harper operator: S_N above is the discrete (finite) Harper operator at the critical coupling; commuting with F_N means it shares the eigenvectors (if its spectrum is simple)
+Commutation check form: F_N*S_N = S_N*F_N, derived from the identities (shift) <-> (modulation) and F_N*(S + S**(-1))*F_N**(-1) = M + M**(-1) = 2*diag(cos(2*pi*k/N))
+Spectrum of S_N (numerically checked for N = 3..40): the eigenvalues are pairwise distinct when N is not divisible by 4, and for N divisible by 4 exactly one eigenvalue (the value 0) is double; in the simple case the eigenvectors of S_N form a canonical orthonormal eigenbasis of U_N (discrete Hermite-Gauss-type functions of Grunbaum-Dickinson-Steiglitz)
+Even/odd structure of the commuting matrix: S_N commutes with the reversal P, so its eigenvectors are even or odd and they sort into the even and odd subspaces of U_N
+Discrete Hermite functions: the ordered eigenvectors of S_N (ordered by the number of sign changes or by eigenvalue) approximate the sampled Hermite-Gauss functions h_p(n*sqrt(2*pi/N)) for p << N
+Projection method (Pei-Ding): eigenvectors of U_N near the sampled Hermite-Gauss functions are obtained by applying the projectors Pi_lambda to those samples and orthonormalising within each eigenspace (Gram-Schmidt or SVD)
+Non-uniqueness of the discrete eigenbasis: the multiplicity of every eigenvalue exceeds 1 for N >= 8, so there is a continuum of orthonormal eigenbases (the commuting-matrix choice is the canonical one)
+
+Fractional Powers and the Fractional DFT:
+
+Fractional power definition: U_N**a -> sum_(lambda) lambda**a*Pi_lambda with lambda = exp(-i*pi*p/2) for the eigenvalue label p mod 4 (principal branch choice exp(-i*pi*a*p/2), a real)
+Fractional DFT (DFRFT) definition: F^a -> V*diag(exp(-i*pi*a*p_j/2))*V**H with V an orthonormal eigenbasis (columns v_j) of U_N with labels p_j in {0, 1, 2, 3, ...}
+Index additivity: F^a*F^b = F^(a + b) (a, b real)
+Special values: F^0 = I, F^1 = U_N, F^2 = P (reversal), F^3 = U_N**(-1) = conj(U_N), F^4 = I
+Periodicity in the order: F^(a + 4) = F^a (when labels p_j are integers)
+Unitarity: (F^a)**H = F^(-a) and F^a is unitary for real a
+Commutation of fractional powers: F^a commutes with U_N and with P for all real a
+Time-reversal property: F^a*P = P*F^a = F^(a + 2)
+Continuity: a -> F^a is a continuous one-parameter unitary group with period 4
+Non-uniqueness: different choices of the eigenbasis within eigenspaces, and different branch labels (e.g. exp(-i*pi*a*(p + 4*j)/2)), give different F^a; all agree at integer a
+Eigenvalues of F^a: exp(-i*pi*a*p_j/2), the multiplicity pattern of U_N with each label p mod 4 mapped to exp(-i*pi*a*p/2) (principal choice with labels 0..3)
+Trace of F^a (principal labels 0..3, N = 4*m + r): tr F^a = m(1) + m(-1)*e**(-i*pi*a) + m(-i)*e**(-i*pi*a/2) + m(+i)*e**(-3*i*pi*a/2) (principal 0..3 branch)
+Chirp decomposition of the continuous FRFT: F_alpha{f}(u) = sqrt((1 - i*cot(alpha))/(2*pi))*e**(i*u**2*cot(alpha)/2)*integral f(t)*e**(i*t**2*cot(alpha)/2)*e**(-i*u*t/sin(alpha)) dt, alpha = a*pi/2 (continuous, for orientation)
+Matrix functions of the DFT: f(U_N) = sum_(lambda) f(lambda)*Pi_lambda for any function f defined on the four values 1, -1, -i, i
+
+
+==================== DFT PAIRS FOR NAMED FINITE SEQUENCES ====================
+
+Basic Pairs Table:
+
+| sequence x[n], n = 0..N-1 | DFT X[k] = sum_(n) x[n]*e**(-2*pi*i*n*k/N), k = 0..N-1, conditions |
+|---|---|
+| **Impulses and constants** | |
+| delta[n] (unit impulse at 0) | 1 for all k |
+| delta[n - m] (circularly shifted impulse, 0 <= m < N) | e**(-2*pi*i*m*k/N) = W**(m*k) |
+| delta[n - m1] + delta[n - m2] | W**(m1*k) + W**(m2*k) = 2*cos(pi*(m1 - m2)*k/N)*e**(-i*pi*(m1 + m2)*k/N) |
+| a*delta[n - m1] + b*delta[n - m2] with a, b arbitrary | a*W**(m1*k) + b*W**(m2*k), modulus sqrt(a**2 + b**2 + 2*a*b*cos(2*pi*(m1 - m2)*k/N)) for real a, b |
+| delta[n] + delta[n - m] (two-tap echo) | 1 + W**(m*k), modulus 2*\|cos(pi*m*k/N)\| |
+| 1 (constant sequence) | N*delta[k] |
+| c (any constant) | N*c*delta[k] |
+| u[n] - u[n - L] with 0 < L <= N (rectangular pulse starting at 0) | e**(-i*pi*k*(L - 1)/N)*sin(pi*L*k/N)/sin(pi*k/N) for k != 0; L for k = 0 |
+| centred rectangular pulse, x[n] = 1 for \|n\| <= M (indices mod N, L = 2*M + 1 <= N) | sin(pi*L*k/N)/sin(pi*k/N) real, k != 0; L at k = 0 (the Dirichlet kernel) |
+| alternating sequence (-1)**n (N even) | N*delta[k - N/2] |
+| (-1)**n for N odd | the sequence is not N-periodic; its DFT is X[k] = 2/(1 + W**k) for k = 0..N-1 (since the sum is (1 - (-W**k)**N)/(1 + W**k) with (-1)**N = -1) |
+| delta[n] - delta[n - 1] (circular first difference) | 1 - W**k |
+| **Complex exponentials, on-bin and off-bin** | |
+| e**(2*pi*i*k0*n/N), k0 integer | N*delta[(k - k0) mod N] |
+| W**(k0*n) = e**(-2*pi*i*k0*n/N) | N*delta[(k + k0) mod N] |
+| e**(i*theta*n), theta real, off-bin | e**(i*(N - 1)*(theta - 2*pi*k/N)/2)*sin(N*(theta - 2*pi*k/N)/2)/sin((theta - 2*pi*k/N)/2) when theta - 2*pi*k/N is not a multiple of 2*pi, and N otherwise |
+| e**(2*pi*i*f*n/N), f real (fractional bin f) | e**(i*pi*(N - 1)*(f - k)/N)*sin(pi*(f - k))/sin(pi*(f - k)/N), f - k not a multiple of N |
+| magnitude for a fractional bin f | \|X[k]\| = \|sin(pi*(f - k))/sin(pi*(f - k)/N)\| (Dirichlet-kernel magnitude, even in f - k) |
+| peak at the nearest bin, f = k0 + eps, \|eps\| <= 1/2 | \|X[k0]\| = \|sin(pi*eps)/sin(pi*eps/N)\|, from N (eps = 0) down to 1/sin(pi/(2*N)) (eps = 1/2), about 0.6366*N for large N |
+| worst-case (half-bin) fractional frequency f = k0 + 1/2 | \|X[k0]\| = \|X[k0 + 1]\| = 1/sin(pi/(2*N)), ratio to the on-bin value N: 1/(N*sin(pi/(2*N))) -> 2/pi as N -> inf (scalloping loss 3.92 dB) |
+| half-bin frequency f = 1/2 (theta = pi/N) | X[k] = 2/(1 - e**(i*pi*(1 - 2*k)/N)), since e**(i*N*theta') = -1 |
+| complex exponential of frequency exactly at the Nyquist (theta = pi, N even) | N*delta[k - N/2] (same as the alternating sequence) |
+| zeros of the Dirichlet-kernel spectrum of e**(2*pi*i*f*n/N) | X[k] = 0 exactly when f - k is a non-zero integer that N does not divide (for integer f this gives all bins except k = f) |
+| sum of two on-bin tones, e**(2*pi*i*k1*n/N) + e**(2*pi*i*k2*n/N) | N*(delta[k - k1] + delta[k - k2]) |
+| **Sinusoids** | |
+| cos(2*pi*k0*n/N) with k0 integer | (N/2)*(delta[k - k0] + delta[k + k0]) (indices mod N) |
+| sin(2*pi*k0*n/N) with k0 integer | (N/(2*i))*(delta[k - k0] - delta[k + k0]) = -i*(N/2)*(delta[k - k0] - delta[k + k0]) |
+| A*cos(2*pi*k0*n/N + phi) | (A*N/2)*(e**(i*phi)*delta[k - k0] + e**(-i*phi)*delta[k + k0]) |
+| cos(2*pi*k0*n/N) with 2*k0 = 0 mod N (DC or Nyquist) | N*delta[k - k0] (single bin, since delta[k - k0] and delta[k + k0] coincide) |
+| cos(theta*n) off-bin | (1/2)*(D(theta - 2*pi*k/N) + D(-theta - 2*pi*k/N)) with D(a) = e**(i*(N - 1)*a/2)*sin(N*a/2)/sin(a/2) |
+| cos(2*pi*k0*n/N)**2 | (N/2)*delta[k] + (N/4)*(delta[k - 2*k0] + delta[k + 2*k0]) |
+| sin(2*pi*k0*n/N)**2 | (N/2)*delta[k] - (N/4)*(delta[k - 2*k0] + delta[k + 2*k0]) |
+| cos(2*pi*k1*n/N)*cos(2*pi*k2*n/N) | (N/4)*(delta[k - (k1 + k2)] + delta[k + (k1 + k2)] + delta[k - (k1 - k2)] + delta[k + (k1 - k2)]) |
+| cos(2*pi*k0*n/N) + cos(2*pi*k1*n/N) (two on-bin cosines) | (N/2)*(delta[k - k0] + delta[k + k0] + delta[k - k1] + delta[k + k1]) |
+| cos(pi*n) (N even) | N*delta[k - N/2] |
+| cos(pi*n/2) (N divisible by 4) | (N/2)*(delta[k - N/4] + delta[k - 3*N/4]) |
+| sin(pi*n/2) (N divisible by 4) | (N/(2*i))*(delta[k - N/4] - delta[k - 3*N/4]) |
+| x[n] = A*cos(theta*n + phi) off-bin, magnitude at the nearest bin for large N | approximately (A/2)*\|sin(pi*eps)/(pi*eps/N)\| = (A*N/2)*\|sinc(eps)\| for \|eps\| << N |
+| **Geometric, ramp and polynomial sequences** | |
+| a**n (a complex, a != 0) | (1 - a**N)/(1 - a*W**k) if a*W**k != 1; N if a*W**k = 1 |
+| a**n with a**N = 1 (a = e**(2*pi*i*p/N)) | N*delta[k - p] (a root of unity gives an on-bin tone) |
+| r**n real, 0 < r < 1 | (1 - r**N)/(1 - r*W**k); modulus (1 - r**N)/sqrt(1 - 2*r*cos(2*pi*k/N) + r**2) |
+| r**n with r > 1 (growing) | (r**N - 1)/(r*W**k - 1) |
+| periodised two-sided exponential x[n] = sum_(m in Z) r**\|n + m*N\|, 0 <= r < 1 | (1 - r**2)/(1 - 2*r*cos(2*pi*k/N) + r**2), all k (samples of the DTFT of r**\|n\|) |
+| n (linear ramp, 0 <= n <= N - 1) | N/(W**k - 1) for k != 0; N*(N - 1)/2 for k = 0 |
+| n - (N - 1)/2 (zero-mean ramp, sawtooth) | N/(W**k - 1) for k != 0; 0 for k = 0 |
+| n**2 | N**2/(W**k - 1) - 2*N*W**k/(W**k - 1)**2 for k != 0; (N - 1)*N*(2*N - 1)/6 for k = 0 |
+| n*a**n (a complex) | z*(1 - N*z**(N - 1) + (N - 1)*z**N)/(1 - z)**2 with z = a*W**k, when z != 1 and using z**N = a**N; for z = 1 the value is N*(N - 1)/2 |
+| N - 1 - n (decreasing ramp) | N*(N - 1)/2 for k = 0; N/(1 - W**k) for k != 0 |
+| (-1)**n*n, N even (alternating ramp) | -N/(1 + W**k) for k != N/2; N*(N - 1)/2 for k = N/2 |
+| triangle (L - \|n\|), \|n\| < L, 2*L - 1 <= N, centred at 0 (indices mod N) | (sin(pi*L*k/N)/sin(pi*k/N))**2 for k != 0; L**2 for k = 0 (convolution of two centred-or-shifted pulses of length L, DFT is the squared Dirichlet kernel) |
+| **Square waves, triangles and steps** | |
+| square wave, +1 for n < N/2 and -1 for n >= N/2 (N even) | 4/(1 - W**k) for odd k; 0 for even k (including k = 0) |
+| x[n] = 1 for n >= m, 0 <= m < N (truncated step) | (W**(m*k) - 1)/(1 - W**k) for k != 0; N - m for k = 0 |
+
+| **Periodic and parity sequences** | |
+| (1 + (-1)**n)/2 (indicator of even n, N even) | (N/2)*(delta[k] + delta[k - N/2]) |
+| (1 - (-1)**n)/2 (indicator of odd n, N even) | (N/2)*(delta[k] - delta[k - N/2]) |
+| periodic extension of y of length d, x[n] = y[n mod d], d divides N | (N/d)*Y[k*d/N] when (N/d) divides k, else 0 (Y the d-point DFT of y) |
+| impulse train with spacing d, x[n] = sum_(j=0..N/d-1) delta[n - j*d], d divides N | (N/d)*sum_(j=0..d-1) delta[k - j*N/d] (an impulse train of spacing N/d and height N/d) |
+| shifted impulse train, sum_(j) delta[n - m - j*d] | W**(m*k)*(N/d)*[N/d divides k] |
+| impulse train, all multiples of N/2 (N even) | 1 + (-1)**k = 2 for even k, 0 for odd k (the case d = N/2) |
+| sparse sequence with support {m1, ..., mr} and values a_j | sum_(j) a_j*W**(m_j*k) (a sum of r complex exponentials in k) |
+| **Chirps and quadratic phase** | |
+| e**(-i*pi*n**2/N) (N even) | sqrt(N)*e**(-i*pi/4)*e**(i*pi*k**2/N), constant magnitude sqrt(N) |
+| e**(i*pi*n**2/N) (N even) | sqrt(N)*e**(i*pi/4)*e**(-i*pi*k**2/N) |
+| cos(pi*n**2/N) (N even) | sqrt(N)*cos(pi/4 - pi*k**2/N) |
+| sin(pi*n**2/N) (N even) | sqrt(N)*sin(pi/4 - pi*k**2/N) |
+| e**(2*pi*i*a*n**2/N), N odd, gcd(a, N) = 1 | X[k] = G(a; N)*e**(-2*pi*i*b*k**2/N) with b the inverse of 4*a modulo N (completing the square) and G(a; N) = sum_(n) e**(2*pi*i*a*n**2/N), \|G\| = sqrt(N); flat magnitude sqrt(N) |
+| Zadoff-Chu x[n] = exp(-i*pi*u*n*(n + 1)/N), N odd, gcd(u, N) = 1 | constant magnitude \|X[k]\| = sqrt(N) for every k, a flat spectrum with ideal circular autocorrelation |
+| **Gaussian and pulse-shaped sequences** | |
+| periodised Gaussian sum_(m in Z) e**(-pi*a*(n + m*N)**2), a > 0 | (1/sqrt(a))*sum_(j in Z) e**(-pi*(k - j*N)**2/(a*N**2)), k = 0..N-1 (Poisson summation) |
+| periodised Gaussian with a = 1/N | sum_(m) e**(-pi*(n + m*N)**2/N) is self-reciprocal: unitary DFT equal to itself |
+| band-limited impulse, spectrum 1 on bins -M..M (L = 2*M + 1 <= N) | x[n] = (1/N)*sin(pi*L*n/N)/sin(pi*n/N) for n != 0 mod N and L/N for n = 0 (IDFT of a rectangular spectrum, real and even) |
+| spectral rectangle on bins 0..L-1 | x[n] = (1/N)*e**(i*pi*n*(L - 1)/N)*sin(pi*L*n/N)/sin(pi*n/N) |
+| Dirichlet kernel D_L[n] = sin(pi*L*n/N)/sin(pi*n/N) | N*1[spectrum on -M..M] for L = 2*M + 1 (self-dual with the pulse pair) |
+| **Combination and structure pairs** | |
+| x[n] = a[n mod N1]*b[n mod N2], N = N1*N2 with gcd(N1, N2) = 1 | X[k] = A[(u*k) mod N1]*B[(v*k) mod N2] with u = N2**(-1) mod N1 and v = N1**(-1) mod N2 (Good-Thomas Kronecker structure, A and B the N1- and N2-point DFTs) |
+| Kronecker product input x = a (kron) b (a length N1, b length N2, index n = n1*N2 + n2), two-dimensional reading | 2D DFT is the Kronecker product of the DFTs: (F_N1 (kron) F_N2)*(a (kron) b) = (F_N1*a) (kron) (F_N2*b) (a statement about the 2D separable transform, see sibling catalog) |
+| DFT of the DFT, y[n] = X[n] | Y[k] = N*x[(-k)_N] (N times the reversal) |
+| DFT applied four times | N**2*x |
+| DFT of the reversed sequence x[(-n)_N] | X[(-k)_N] |
+| DFT of a circular autocorrelation | \|X[k]\|**2 (real, non-negative, even for real x) |
+| x * x (circular convolution square) of a unit-height pulse of length L | X[k]**2 = e**(-2*pi*i*k*(L - 1)/N)*(sin(pi*L*k/N)/sin(pi*k/N))**2 |
+| m-sequence of period N = 2**m - 1 mapped to +-1 (one more -1 than +1) | X[0] = -1 and \|X[k]\| = sqrt(N + 1) for k != 0 |
+| Legendre symbol (n/p), p odd prime, with value 0 at n = 0 | X[k] = (k/p)*G, G = sum_(n) (n/p)*W_p**n = sqrt(p) (p = 1 mod 4) or -i*sqrt(p) (p = 3 mod 4), see Gauss sums |
+| indicator of integers coprime to N, [gcd(n, N) = 1] | X[k] = c_N(k), the Ramanujan sum (real, integer-valued) |
+
+
+==================== WINDOW FUNCTIONS: EXACT DFT FORMS AND LEAKAGE CONSTANTS ====================
+
+Window Definitions and Metrics:
+
+Periodic (DFT-even) versus symmetric window: the periodic form uses the denominator N (w[n] = f(n/N), n = 0..N-1, suited to spectral analysis), the symmetric form uses N - 1 (w[n] = f(n/(N - 1)), suited to filter design); the two are different sequences with the same shape
+Coherent gain: CG -> (1/N)*sum_(n) w[n] = W[0]/N (the amplitude of an on-bin tone is scaled by CG)
+Equivalent noise bandwidth: ENBW (bins) -> N*sum_(n) w[n]**2/(sum_(n) w[n])**2 (equal to 1 for the rectangular window and larger otherwise)
+Processing gain: PG -> 1/ENBW (noise-floor lift relative to coherent gain)
+Scalloping loss: SL (dB) -> -20*log10(\|W(half-bin)\|/\|W(0)\|) with W the DTFT of the window evaluated half a bin from a bin centre
+Worst-case processing loss: WCPL (dB) -> SL + 10*log10(ENBW)
+3 dB bandwidth: the full width of the main lobe where \|W\| falls to 1/sqrt(2) of its peak, quoted in bins (2*pi/N rad each)
+Highest sidelobe level: the peak of the DTFT magnitude outside the main lobe relative to the main-lobe peak, in dB
+Sidelobe fall-off rate: the asymptotic decay of the envelope of the DTFT sidelobes in dB per octave, determined by the smoothness of the window at the periodic wrap point (a window whose first m - 1 derivatives are continuous at the wrap decays at 6*m dB per octave)
+Main-lobe width (null to null): measured in bins between the first zeros of the DTFT
+Window overlap and COLA: a window is COLA (constant overlap-add) at hop R if sum_(m in Z) w[n - m*R] is constant for all n; the periodic Hann window is COLA for R = N/2 (sum equal to 1) and R = N/4 (sum equal to 2) for N divisible by 4
+Window DFT sum rule: sum_(k) W[k] -> N*w[0]
+Window energy relation: sum_(n) w[n]**2 -> (1/N)*sum_(k) \|W[k]\|**2
+
+| window and definition (n = 0..N-1, periodic form) | exact DFT form and leakage constants (large N) |
+|---|---|
+| **Rectangular (boxcar)** | |
+| w[n] = 1 | W[k] = N*delta[k] on the bins; DTFT W(omega) = e**(-i*omega*(N - 1)/2)*sin(N*omega/2)/sin(omega/2) |
+| rectangular window metrics | CG = 1, ENBW = 1.0000 bins, 3 dB bandwidth 0.8858 bins, first null at 1 bin, highest sidelobe -13.26 dB, scalloping loss 3.92 dB, fall-off 6 dB per octave |
+| **Hann (raised cosine)** | |
+| w[n] = 0.5 - 0.5*cos(2*pi*n/N) = sin(pi*n/N)**2 | W[k] = (N/2)*delta[k] - (N/4)*(delta[k - 1] + delta[k + 1]) |
+| Hann DTFT | W(omega) = 0.5*D(omega) - 0.25*(D(omega - 2*pi/N) + D(omega + 2*pi/N)) with D(omega) = sum_(n=0..N-1) e**(-i*omega*n) = e**(-i*omega*(N - 1)/2)*sin(N*omega/2)/sin(omega/2) (the cosine-sum DTFT rule applied with a0 = a1 = 1/2) |
+| Hann metrics | CG = 0.5, ENBW = 1.5000 bins, 3 dB bandwidth 1.4406 bins, first null at 2 bins, highest sidelobe -31.47 dB, scalloping loss 1.42 dB, fall-off 18 dB per octave |
+| **Hamming** | |
+| w[n] = 0.54 - 0.46*cos(2*pi*n/N) | W[k] = 0.54*N*delta[k] - 0.23*N*(delta[k - 1] + delta[k + 1]) |
+| Hamming metrics | CG = 0.54, ENBW = 1.3628 bins, 3 dB bandwidth 1.3030 bins, first null at 2 bins, highest sidelobe -42.68 dB, scalloping loss 1.75 dB, fall-off 6 dB per octave (end value 0.08) |
+| generalised Hamming w[n] = alpha - (1 - alpha)*cos(2*pi*n/N), 0 <= alpha <= 1 | W[k] = alpha*N*delta[k] - ((1 - alpha)*N/2)*(delta[k - 1] + delta[k + 1]); alpha = 0.5 Hann, alpha = 0.54 Hamming, alpha = 1 rectangular; ENBW = 1 + (1 - alpha)**2/(2*alpha**2) |
+| **Blackman family (cosine-sum windows)** | |
+| Blackman (classic) w[n] = 0.42 - 0.5*cos(2*pi*n/N) + 0.08*cos(4*pi*n/N) | W[k] = 0.42*N*delta[k] - 0.25*N*(delta[k - 1] + delta[k + 1]) + 0.04*N*(delta[k - 2] + delta[k + 2]); CG = 0.42, ENBW = 1.7268 bins, 3 dB bandwidth 1.6437 bins, first null at 3 bins, highest sidelobe -58.11 dB, scalloping loss 1.10 dB, fall-off 18 dB per octave |
+| Blackman (exact coefficients) a0 = 7938/18608, a1 = 9240/18608, a2 = 1430/18608 | CG = 0.4266, ENBW = 1.6937 bins, 3 dB bandwidth 1.6087 bins, highest sidelobe -68.2 dB, scalloping loss 1.15 dB, fall-off 6 dB per octave (end value 0.0069) |
+| general Blackman alpha, w[n] = (1 - alpha)/2 - 0.5*cos(2*pi*n/N) + (alpha/2)*cos(4*pi*n/N) | alpha = 0.16 gives a0 = 0.42, a1 = 0.5, a2 = 0.08; W[k] = a0*N*delta[k] - (a1*N/2)*(delta[k - 1] + delta[k + 1]) + (a2*N/2)*(delta[k - 2] + delta[k + 2]) |
+| Blackman-Harris (4-term minimum) a = (0.35875, 0.48829, 0.14128, 0.01168) | W[k] = N*(a0*delta[k] - (a1/2)*(delta[k +- 1]) + (a2/2)*(delta[k +- 2]) - (a3/2)*(delta[k +- 3])) with delta[k +- m] = delta[k - m] + delta[k + m]; CG = 0.35875, ENBW = 2.0044 bins, 3 dB bandwidth 1.8994 bins, first null at 4 bins, highest sidelobe -92.0 dB, scalloping loss 0.83 dB |
+| Nuttall (4-term, continuous first derivative) a = (0.355768, 0.487396, 0.144232, 0.012604) | same cosine-sum DFT with these coefficients; CG = 0.3558, ENBW = 2.0212 bins, 3 dB bandwidth 1.9155 bins, first null at 4 bins, highest sidelobe -93.3 dB, scalloping loss 0.81 dB |
+| flat-top (5-term, Matlab convention) a = (0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368) | w[n] = a0 - a1*cos(2*pi*n/N) + a2*cos(4*pi*n/N) - a3*cos(6*pi*n/N) + a4*cos(8*pi*n/N); CG = 0.2156, ENBW = 3.770 bins, 3 dB bandwidth 3.725 bins, scalloping loss below 0.01 dB (flat main lobe, amplitude accuracy window), takes negative values |
+| general cosine-sum window | w[n] = sum_(m=0..M) (-1)**m*a_m*cos(2*pi*m*n/N), N > 2*M: W[k] = N*a_0*delta[k] + (N/2)*sum_(m=1..M) (-1)**m*a_m*(delta[k - m] + delta[k + m]) (indices mod N) |
+| cosine-sum metrics | CG = a_0, ENBW = 1 + (1/2)*sum_(m=1..M) (a_m/a_0)**2, sum of coefficients with alternating sign: w[0] = sum_(m) (-1)**m*a_m, w[N/2] = sum_(m) a_m (N even) |
+| **Bartlett and triangular** | |
+| Bartlett (triangular, zero ends) w[n] = 1 - \|2*n/N - 1\| (N even) | W[k] = (2/N)*(-1)**k*(sin(pi*k/2)/sin(pi*k/N))**2, k != 0; W[0] = N/2; that is 0 for even k != 0 and -(2/N)/sin(pi*k/N)**2 for odd k |
+| Bartlett metrics | CG = 0.5, ENBW = 1.3333 bins, 3 dB bandwidth 1.2756 bins, first null at 2 bins, highest sidelobe -26.52 dB, scalloping loss 1.82 dB, fall-off 12 dB per octave |
+| triangular (Fejer) window of half-width L, w = (1 - \|n\|/L) for \|n\| < L | DTFT (1/L)*(sin(L*omega/2)/sin(omega/2))**2 (the square of a rectangle spectrum divided by L) |
+| **Kaiser, Gaussian and Dolph-Chebyshev** | |
+| Kaiser w[n] = I0(beta*sqrt(1 - (2*n/(N - 1) - 1)**2))/I0(beta), n = 0..N-1 (symmetric form), beta >= 0 | beta = 0 is the rectangular window; continuous counterpart on \|t\| <= T/2: W(Omega) = T*sinh(sqrt(beta**2 - (Omega*T/2)**2))/(I0(beta)*sqrt(beta**2 - (Omega*T/2)**2)), which approximates the window DTFT for large N (sinh becomes sin when the root is imaginary) |
+| Kaiser parameter from attenuation A dB (Kaiser's empirical formulas) | beta = 0.1102*(A - 8.7) for A > 50; beta = 0.5842*(A - 21)**0.4 + 0.07886*(A - 21) for 21 <= A <= 50; beta = 0 for A < 21 |
+| Kaiser length from attenuation and transition width | N - 1 = (A - 8)/(2.285*delta_omega) with delta_omega the transition width in rad/sample (Kaiser's design formula) |
+| Gaussian window w[n] = exp(-(1/2)*(alpha*(n - (N - 1)/2)/((N - 1)/2))**2), alpha > 0 | time standard deviation (N - 1)/(2*alpha) samples; the DTFT is approximately Gaussian with standard deviation 2*alpha/(N - 1) rad/sample (exact for the untruncated continuous Gaussian, truncation sets the sidelobe floor) |
+| continuous Gaussian pair | e**(-t**2/(2*s**2)) has Fourier transform s*sqrt(2*pi)*e**(-s**2*Omega**2/2) (minimum time-bandwidth product 1/2) |
+| Dolph-Chebyshev (equiripple sidelobes) with sidelobe level -A dB, odd N | spectrum samples W[k] = T_(N-1)(beta*cos(pi*k/N))/T_(N-1)(beta), beta = cosh(arccosh(10**(A/20))/(N - 1)), T_m the Chebyshev polynomial of degree m (zero-phase, real and even in k); the window is the IDFT of W (real, symmetric, shifted by (N - 1)/2 to make it causal) |
+| Dolph-Chebyshev sidelobes | all sidelobes of the DTFT have equal magnitude 10**(-A/20) relative to the main lobe: minimal main-lobe width for a given sidelobe level among length-N windows |
+| Dolph-Chebyshev end points | for strong attenuation the window has jump discontinuities (non-zero end samples), it is not smooth at the ends |
+| **Other common windows** | |
+| Tukey (tapered cosine) with taper fraction r, 0 <= r <= 1, on t = n/N in [0, 1] | w = 0.5*(1 + cos(pi*(2*t/r - 1))) for 0 <= t < r/2; 1 for r/2 <= t <= 1 - r/2; mirrored for t > 1 - r/2; r = 0 is rectangular and r = 1 is the Hann window |
+| Welch (parabolic) w[n] = 1 - ((n - N/2)/(N/2))**2 | CG -> 2/3 and ENBW -> 6/5 = 1.2 bins as N -> inf (integrals of 1 - x**2 over [-1, 1]) |
+| Parzen (de la Vallee Poussin) cubic B-spline window | DTFT proportional to (sin(N*omega/4)/sin(omega/2))**4 (fourth power of a Dirichlet kernel of half length), sidelobes fall at 24 dB per octave and are non-negative |
+| cosine (sine) window w[n] = sin(pi*(n + 1/2)/N) | CG = 2/pi, ENBW = 1.2337 bins (pi**2/8) as N -> inf, first sidelobe -23 dB, fall-off 12 dB per octave |
+| Bohman window | w = (1 - \|t\|)*cos(pi*\|t\|) + sin(pi*\|t\|)/pi for \|t\| <= 1, with t = 2*n/N - 1; continuous first derivative, fall-off 24 dB per octave |
+
+Windowed Tones and Window Sums:
+
+On-bin complex tone times a cosine-sum window: DFT{e**(2*pi*i*k0*n/N)*sum_(m=0..M) (-1)**m*a_m*cos(2*pi*m*n/N)}[k] -> N*(a_0*delta[k - k0] + sum_(m=1..M) (-1)**m*(a_m/2)*(delta[k - k0 - m] + delta[k - k0 + m])) (indices mod N, N > 2*M)
+Hann-windowed on-bin tone: X[k] -> (N/2)*delta[k - k0] - (N/4)*(delta[k - k0 - 1] + delta[k - k0 + 1]) (three non-zero bins, no further leakage)
+Windowed real on-bin cosine: for x[n] = A*cos(2*pi*k0*n/N + phi) with a cosine-sum window, the spectral peaks at k0 and N - k0 equal A*N*a_0/2 in modulus (coherent gain a_0 times the unwindowed peak A*N/2)
+Off-bin windowed tone: DFT{e**(2*pi*i*f*n/N)*w[n]}[k] -> a_0*Df(k) + sum_(m=1..M) (-1)**m*(a_m/2)*(Df(k - m) + Df(k + m)) with Df(j) = e**(i*pi*(N - 1)*(f - j)/N)*sin(pi*(f - j))/sin(pi*(f - j)/N) the unwindowed Dirichlet form (f - j not a multiple of N)
+COLA for cosine-sum windows: a cosine-sum window with highest harmonic M_h is constant-overlap-add at hop R = N/L (L integer dividing N) iff L > M_h, and the constant is L*a_0 (harmonics m with L not dividing m cancel in the sum over L shifts)
+Hann COLA: periodic Hann at hop N/L for every integer L >= 2 dividing N sums to L/2; Hamming at hop N/2 sums to 1.08 and classic Blackman at hop N/3 sums to 1.26
+Window sums, periodic Hann: sum w = N/2 and sum w**2 = 3*N/8 (N >= 3)
+Window sums, Hamming (0.54, 0.46): sum w = 0.54*N and sum w**2 = (0.54**2 + 0.46**2/2)*N = 0.3974*N
+Window sums, classic Blackman: sum w = 0.42*N and sum w**2 = (0.42**2 + 0.5**2/2 + 0.08**2/2)*N = 0.3046*N
+Window sums, Bartlett (N even): sum w = N/2 and sum w**2 = N/3 + 2/(3*N)
+Window sums, rectangular: sum w = N and sum w**2 = N
+General cosine-sum window sums: sum w = N*a_0 and sum w**2 = N*(a_0**2 + (1/2)*sum_(m=1..M) a_m**2)
+
+| window (symmetric form, N = 2048 unless stated) | measured leakage constants |
+|---|---|
+| **Kaiser, Tukey, Gaussian and Dolph-Chebyshev metrics** | |
+| Kaiser beta = 2 | CG = 0.7953, ENBW = 1.0473 bins, 3 dB bandwidth 0.9932 bins, highest sidelobe -18.44 dB, scalloping loss 3.05 dB |
+| Kaiser beta = 4 | CG = 0.6034, ENBW = 1.2472 bins, 3 dB bandwidth 1.1997 bins, highest sidelobe -29.97 dB, scalloping loss 2.06 dB |
+| Kaiser beta = 6 | CG = 0.4998, ENBW = 1.4675 bins, 3 dB bandwidth 1.4028 bins, highest sidelobe -43.82 dB, scalloping loss 1.51 dB |
+| Kaiser beta = 8 | CG = 0.4355, ENBW = 1.6665 bins, 3 dB bandwidth 1.5862 bins, highest sidelobe -58.69 dB, scalloping loss 1.18 dB |
+| Kaiser beta = 10 | CG = 0.3909, ENBW = 1.8460 bins, 3 dB bandwidth 1.7524 bins, highest sidelobe -74.12 dB, scalloping loss 0.97 dB |
+| Tukey r = 0.25 | CG = 0.8750, ENBW = 1.1020 bins, 3 dB bandwidth 1.0073 bins, highest sidelobe -13.60 dB, scalloping loss 2.96 dB |
+| Tukey r = 0.5 | CG = 0.7500, ENBW = 1.2222 bins, 3 dB bandwidth 1.1498 bins, highest sidelobe -15.12 dB, scalloping loss 2.24 dB |
+| Gaussian alpha = 2.5 | CG = 0.4949, ENBW = 1.4462 bins, 3 dB bandwidth 1.3737 bins, highest sidelobe -43.28 dB, scalloping loss 1.58 dB |
+| Gaussian alpha = 3.5 | CG = 0.3577, ENBW = 1.9775 bins, 3 dB bandwidth 1.8589 bins, highest sidelobe -71.05 dB, scalloping loss 0.87 dB |
+| Dolph-Chebyshev 60 dB (N = 1023) | window scaled to unit spectrum peak, ENBW = 1.5182 bins, 3 dB bandwidth 1.4458 bins, highest sidelobe -60.00 dB, scalloping loss 1.42 dB |
+| Dolph-Chebyshev 80 dB (N = 1023) | window scaled to unit spectrum peak, ENBW = 1.7430 bins, 3 dB bandwidth 1.6548 bins, highest sidelobe -80.00 dB, scalloping loss 1.08 dB |
+| Dolph-Chebyshev 100 dB (N = 1023) | window scaled to unit spectrum peak, ENBW = 1.9423 bins, 3 dB bandwidth 1.8402 bins, highest sidelobe -100.00 dB, scalloping loss 0.88 dB |
+
+==================== ZERO PADDING, RESOLUTION, LEAKAGE AND THE PICKET-FENCE EFFECT ====================
+
+Zero Padding and Bin Spacing:
+
+Zero-padded DFT definition: for x of length N and M >= N, X_M[k] -> sum_(n=0..N-1) x[n]*e**(-2*pi*i*n*k/M), k = 0..M-1 (the M-point DFT of x followed by M - N zeros)
+Zero padding samples the DTFT: X_M[k] -> X_dtft(2*pi*k/M) with X_dtft(omega) = sum_(n=0..N-1) x[n]*e**(-i*omega*n) (a finer sampling of the same continuous spectrum)
+Bin spacing after padding: delta_f -> fs/M Hz (delta_omega = 2*pi/M), finer than the unpadded fs/N
+Zero padding adds no information: the M-point spectrum is a linear interpolation operator applied to the N independent values X[0..N-1]
+Integer padding factor consistency: for M = L*N the padded spectrum at bins k = L*j equals the unpadded X[j] (X_M[L*j] = X[j])
+Dirichlet interpolation of the spectrum: X_M[k] -> (1/N)*sum_(j=0..N-1) X[j]*e**(i*pi*(N - 1)*(j/N - k/M))*sin(pi*N*(j/N - k/M))/sin(pi*(j/N - k/M)) for the M-point padded spectrum (sinc-type kernel with phase)
+Padding at the end versus symmetric padding: moving the zeros to the front multiplies X_M[k] by the linear phase e**(-2*pi*i*(M - N)*k/M); zero-phase padding rotates the data so the window centre is at n = 0
+Padding to a power of two: M = 2**ceil(log2(N)) uses radix-2 FFTs; any M >= N is valid (mixed-radix and Bluestein cover other sizes)
+Padding cost: M*log2(M) instead of N*log2(N) operations for a radix-2 FFT
+Resolution (Rayleigh): two equal-amplitude tones separated by more than fs/N (one unpadded bin) are resolvable with the rectangular window; the resolution is set by the window length N (data duration) and window shape, never by M
+Resolution bandwidth: RBW -> ENBW*fs/N Hz for a window with the equivalent noise bandwidth ENBW in bins
+Main-lobe width criterion: with a cosine-sum window whose first null is at m bins, two tones closer than m bins have merged main lobes (Hann m = 2, Blackman m = 3, Blackman-Harris m = 4)
+Data duration relation: frequency resolution -> 1/T_obs with T_obs = N/fs the observation time (time-frequency product N*delta_f*T_s = 1)
+Zero padding does not reduce noise: the noise variance in each padded bin is still N*sigma**2 but neighbouring bins become correlated
+Zoom spectrum by padding versus chirp-z: padding refines the whole band at M*log M cost; the chirp-z transform computes a chosen band at the cost of an FFT of size about N + L (see sibling catalogs)
+
+Leakage and the Picket-Fence Effect:
+
+Leakage definition: a tone whose frequency is not an integer number of cycles per N samples spreads its energy over all DFT bins because the DFT is the DTFT of a rectangular-windowed sequence sampled at bins
+Leakage-free condition: x[n] = A*e**(2*pi*i*f*n/N) has a single non-zero bin iff f is an integer (an integer number of cycles in the record)
+Coherent sampling: for a tone of M cycles in N samples with gcd(M, N) = 1 all N phases are visited once (each sample is a distinct phase); a single bin captures the tone
+Leakage envelope of the rectangular window: for fractional frequency f = k0 + eps, \|X[k]\| -> \|sin(pi*eps)\|/sin(pi*\|k - k0 - eps\|/N) and for \|k - k0\| << N it is about N*\|sin(pi*eps)\|/(pi*\|k - k0 - eps\|) (a 1/\|k\| decay, 6 dB per octave)
+Total leakage energy conservation: for a unit-amplitude complex tone the sum over all bins of \|X[k]\|**2 is exactly N**2 regardless of the frequency (Parseval)
+Energy in the two nearest bins at the worst offset: for f = k0 + 1/2 the two bins carry the fraction 2/(N**2*sin(pi/(2*N))**2) of the total energy N**2, tending to 8/pi**2 = 0.8106 as N -> inf
+Picket-fence effect: the DFT samples the DTFT only at the bins, so peak amplitudes between bins are under-read by up to the scalloping loss (3.92 dB or a factor 2/pi = 0.6366 for the rectangular window at large N)
+Amplitude error of the peak bin (rectangular window): relative error 1 - \|sin(pi*eps)\|/(N*sin(pi*eps/N)) which tends to 1 - \|sinc(eps)\| and is largest (about 36.3 percent) at eps = 1/2
+Leakage reduction by windowing: tapering windows lower the sidelobes at the price of a wider main lobe and a larger ENBW (see the window part)
+Leakage and noise floor: a strong tone's leakage masks weaker tones whenever the weak tone lies below the window sidelobe level at their separation
+Leakage of two tones: for tones at fractional bins f1, f2 the spectra add coherently so the sidelobes of the sum depend on the relative phase of the two tones
+Leakage of DC offset: a constant offset c contributes N*c to bin 0 only (no leakage for the rectangular window) but leaks under a general window as c*W[k]; remove the mean before windowing
+Spectral leakage as convolution: the DFT of w[n]*x[n] equals (1/N)*(W (*) X) in the circular sense (product theorem), so every spectral line is replaced by a copy of the window spectrum
+Leakage versus length: the main-lobe width is fixed in bins (2 bins for rectangular) and shrinks in Hz as N grows; the sidelobe peak level in dB does not depend on N (for N large)
+
+Frequency Estimation from the DFT:
+
+Peak-bin estimate: k_hat = argmax_k \|X[k]\| gives the frequency within +-1/2 bin, so the error is at most fs/(2*N) in Hz
+Parabolic interpolation (log-magnitude): with alpha, beta, gamma the log-magnitudes at bins k - 1, k, k + 1 around the peak, the fractional offset is delta = (1/2)*(alpha - gamma)/(alpha - 2*beta + gamma), magnitude of delta at most 1/2, exact for Gaussian-shaped main lobes
+Jacobsen estimator (complex tone, rectangular window): delta -> Re((X[k - 1] - X[k + 1])/(2*X[k] - X[k - 1] - X[k + 1])), a ratio of the three complex bins around the peak (maximum error 1.2e-3 bin at N = 32)
+Candan correction of the Jacobsen estimator: delta_c -> (tan(pi/N)/(pi/N))*Re((X[k - 1] - X[k + 1])/(2*X[k] - X[k - 1] - X[k + 1])), which reduces the finite-N bias of a noise-free rectangular-window tone about threefold (maximum error 4e-4 bin at N = 32 and 9e-5 bin at N = 64 for offsets within 1/2 bin, versus 1.2e-3 and 3e-4 for the uncorrected form)
+Phase estimate: the phase of the tone at the sample origin is arg X[k0] + pi*(N - 1)*(k0 - f)/N after correcting for the half-record delay (rectangular window)
+Amplitude from the peak: for a real tone of amplitude A at fractional bin f = k0 + eps (rectangular window, far from DC and Nyquist), A -> 2*\|X[k0]\|*sin(pi*eps/N)/\|sin(pi*eps)\|
+Processing gain for a real on-bin tone: bin SNR -> (N/2)*(input SNR) since the amplitude N*A/2 is concentrated in one bin while the noise power per bin is N*sigma**2 (for a complex tone the gain is N)
+Noise power per bin: E[\|X[k]\|**2] -> N*sigma**2 for white input of variance sigma**2 (unwindowed), and sigma**2*sum_(n) w[n]**2 for a windowed input
+
+
+==================== SAMPLING-THEORY LINKS: DTFT, ALIASING AND INTERPOLATION ====================
+
+DFT as Samples of the DTFT:
+
+DTFT of a finite sequence: X_dtft(omega) = sum_(n=0..N-1) x[n]*e**(-i*omega*n), a 2*pi-periodic trigonometric polynomial of degree N - 1
+DFT as frequency samples: X[k] -> X_dtft(2*pi*k/N), k = 0..N-1 (exact for a sequence supported on N consecutive indices)
+DTFT from the DFT (interpolation formula): X_dtft(omega) -> sum_(k=0..N-1) X[k]*Phi(omega - 2*pi*k/N) with Phi(omega) = (1/N)*e**(-i*omega*(N - 1)/2)*sin(N*omega/2)/sin(omega/2)
+Interpolation kernel properties: Phi(2*pi*m/N) = delta[m mod N] for integer m (the DTFT interpolant reproduces the samples)
+Frequency-sampling theorem for time-limited sequences: N samples of X_dtft at spacing 2*pi/N determine a sequence of length at most N; fewer samples do not
+Time aliasing from frequency sampling: for an arbitrary (infinite) sequence x, the DFT of its N-periodised version x_p[n] = sum_(m in Z) x[n + m*N] equals the samples X_dtft(2*pi*k/N) (when the sum converges)
+Dual of time aliasing: sampling the spectrum at spacing 2*pi/N periodises the time sequence with period N; sampling the time sequence at spacing T periodises the spectrum with period 2*pi/T
+No aliasing condition (frequency sampling): x supported on at most N consecutive indices implies x_p = x (periodisation with no overlap)
+DFT of a periodised sequence versus DFT of a truncation: the DFT of the first N samples of x is the DTFT of x convolved with the Dirichlet kernel of the rectangular window (truncation causes leakage; periodisation causes aliasing)
+Z-transform samples: with X_z(z) = sum_(n=0..N-1) x[n]*z**(-n), X[k] -> X_z(e**(2*pi*i*k/N)) (the DFT is the Z-transform at the N-th roots of unity)
+Z-transform interpolation (frequency-sampling formula): X_z(z) -> ((1 - z**(-N))/N)*sum_(k=0..N-1) X[k]/(1 - e**(2*pi*i*k/N)*z**(-1)) for x supported on 0..N-1
+Zeros-poles of the frequency-sampling structure: the comb factor 1 - z**(-N) has its N zeros at the roots of unity, cancelled by the resonators 1/(1 - e**(2*pi*i*k/N)*z**(-1)) (frequency-sampling filter realisation)
+Sliding DFT: for a window moving by one sample, X_new[k] -> (X_old[k] - x_old + x_new)*e**(2*pi*i*k/N), an O(N) update per sample for all N bins (exact in exact arithmetic, marginally stable in floating point)
+Goertzel algorithm: with s[-1] = s[-2] = 0 and s[n] = x[n] + 2*cos(2*pi*k/N)*s[n - 1] - s[n - 2] for n = 0..N-1, one bin is X[k] -> e**(2*pi*i*k/N)*s[N - 1] - s[N - 2] (N real multiplications per bin for real input)
+
+Aliasing and Sampling Relations:
+
+Poisson summation (discrete form): sum_(m in Z) f(n + m*N) -> (1/N)*sum_(k in Z) f_hat(k/N)*e**(2*pi*i*n*k/N) with f_hat(xi) = integral f(t)*e**(-2*pi*i*t*xi) dt (Schwartz f)
+DFT of sampled periodic signal: if x_p(t) has period T0 = N*T and Fourier coefficients c_m = (1/T0)*integral(0..T0) x_p(t)*e**(-2*pi*i*m*t/T0) dt and x[n] = x_p(n*T), then X[k] -> N*sum_(r in Z) c_(k + r*N) (aliasing of the Fourier series coefficients)
+Alias-free case: if c_m = 0 for \|m\| >= N/2 (a band-limited periodic signal) then X[k] = N*c_k for \|k\| < N/2 (with the signed bin reading) and the Nyquist bin carries c_(N/2) + c_(-N/2) for N even
+Error of DFT approximation to a Fourier coefficient: X[k]/N - c_k -> sum_(r != 0) c_(k + r*N) (only the aliased coefficients)
+Smoothness and aliasing error: if x_p has p - 1 continuous derivatives and a piecewise continuous p-th derivative, c_m = O(\|m\|**(-p - 1)) and the aliasing error at bin k is O(N**(-p - 1)); analytic periodic functions give geometrically small errors
+Trapezoid rule is the DFT bin 0: (T0/N)*sum_(n) x_p(n*T0/N) -> T0*c_0 + T0*sum_(r != 0) c_(r*N) (spectrally accurate for smooth periodic integrands)
+Apparent frequency (tone aliasing): a real tone of frequency f sampled at fs appears at f_a = \|f - fs*round(f/fs)\| in [0, fs/2], and in bin round(f_a*N/fs)
+Folding frequency and Nyquist: fs/2 is the highest unambiguous frequency; bin N/2 of an even-length DFT is the Nyquist bin
+DFT of a continuous-time record (Riemann sum approximation): T*X[k] -> approximately X_c(k/(N*T)) = integral x(t)*e**(-2*pi*i*t*k/(N*T)) dt for k small, with x supported on [0, N*T) and band-limited below fs/2 (rectangle rule with error from aliasing and truncation)
+Space-bandwidth product: N samples with spacing T and frequency spacing 1/(N*T) satisfy delta_t*delta_f = 1/N
+Band-limited interpolation (Whittaker-Shannon): x_c(t) -> sum_(n in Z) x[n]*sinc((t - n*T)/T) with sinc(u) = sin(pi*u)/(pi*u), exact when x_c is band-limited to \|f\| < fs/2
+Periodic band-limited interpolation: for an N-periodic sequence the sinc sum is replaced by the Dirichlet kernel D_N(t) = sin(pi*t)/(N*sin(pi*t/N)) (odd N), p(t) = sum_(n=0..N-1) x[n]*D_N(t - n)
+Gibbs overshoot of trigonometric interpolation: the band-limited trigonometric interpolant through samples of a unit jump overshoots by about 14 percent of the jump height for large N (numerically 1.141), larger than the 8.95 percent overshoot of the Fourier partial sums of the same jump
+Decimation aliasing: keeping every L-th sample folds the spectrum, Y[k] -> (1/L)*sum_(r=0..L-1) X[k + r*N/L] for the L-point-reduced record (see property part)
+Upsampling imaging: zero stuffing by L creates L spectral images of X; an ideal low-pass at the original Nyquist removes L - 1 of them
+Resampling by DFT: padding the spectrum with zeros (N to M) and inverse transforming with scale M/N gives band-limited resampling to M points (exact for periodic band-limited signals, Nyquist bin split for even N)
+Hilbert-pair aliasing: analytic-signal construction by the DFT is exact for periodic band-limited sequences, and approximate otherwise
+
+Exact Correspondences with the DFS, Continuous FT, Z and Laplace Transforms:
+
+Discrete Fourier series (DFS) definition: X~[k] = sum_(n=0..N-1) x~[n]*e**(-2*pi*i*n*k/N) for an N-periodic sequence x~, x~[n] = (1/N)*sum_(k=0..N-1) X~[k]*e**(2*pi*i*n*k/N)
+DFT equals one period of the DFS: X[k] = X~[k] for k = 0..N-1, with x the first period of x~
+DFS coefficients: c_k -> X~[k]/N are the exponential Fourier-series coefficients of the periodic sequence
+DTFT of a periodic sequence: sum_(k) (2*pi/N)*X~[k]*delta_c(omega - 2*pi*k/N) with delta_c the continuous-variable Dirac delta (a spectral line spectrum)
+DFS property correspondence: every DFT property holds for the DFS with circular operations replaced by ordinary shifts and convolutions of the periodic sequence
+Periodic convolution: the DFS of the periodic convolution sum_(m=0..N-1) x~[m]*y~[n - m] is X~[k]*Y~[k]
+Continuous Fourier series: x_c(t) = sum_(k in Z) c_k*e**(2*pi*i*k*t/T0) with c_k = (1/T0)*integral(0..T0) x_c(t)*e**(-2*pi*i*k*t/T0) dt; the DFT of N samples approximates N*c_k up to the aliasing sum
+Sampled-signal spectrum (Poisson): for x_c with sufficiently rapid decay, the DTFT of x[n] = x_c(n*T) is X_dtft(2*pi*f*T) -> (1/T)*sum_(r in Z) X_c(f - r/T) with X_c(f) = integral x_c(t)*e**(-2*pi*i*f*t) dt (aliasing sum)
+Continuous FT sampling: the DFT bins correspond to frequencies f_k = k/(N*T) and the Riemann-sum scaling is X_c(f_k) ~ T*X[k] (with the window and aliasing caveats above)
+Laplace transform of a finite-duration impulse train: L{sum_(n=0..N-1) x[n]*delta(t - n*T)}(s) -> sum_(n) x[n]*e**(-s*n*T) = X_z(z = e**(s*T))
+DFT bins as Laplace samples: X[k] -> X_z(e**(s_k*T)) with s_k = 2*pi*i*k/(N*T) on the imaginary axis; the starred Laplace transform is periodic in s with period 2*pi*i/T, so bins k and k + N coincide
+Laplace pair check: for x[n] = e**(-alpha*n*T) (a sampled decaying exponential, a = e**(-alpha*T)) the DFT is (1 - a**N)/(1 - a*W**k), the sampled counterpart of 1/(s + alpha)
+Z-transform on the unit circle: the DFT is the Z-transform evaluated at z_k = e**(2*pi*i*k/N), and the inverse is the Cauchy integral discretised at the same points (exact for sequences of length at most N)
+Z-transform contour integral discretisation: x[n] = (1/(2*pi*i))*oint X_z(z)*z**(n - 1) dz becomes (1/N)*sum_(k) X[k]*e**(2*pi*i*n*k/N) when X_z is a polynomial in z**(-1) of degree < N
+Radius-r sampling: sampling the Z-transform on the circle of radius r gives the DFT of the exponentially weighted sequence x[n]*r**(-n) (used for aliasing control in the numerical inverse Z-transform)
+Numerical inverse Laplace via FFT: sampling F(s) along a line Re(s) = c and applying the (inverse) DFT recovers f(t)*e**(-c*t) with periodic aliasing error controlled by c and the period (Dubner-Abate, Crump)
+
+
+==================== DFT OVER Z_N, FINITE ABELIAN GROUPS AND FINITE FIELDS ====================
+
+Group Fourier Transform on Z_N and Finite Abelian Groups:
+
+Characters of Z_N: chi_k(n) = e**(2*pi*i*k*n/N), k in Z_N, are the N distinct homomorphisms Z_N -> U(1) (complex numbers of modulus one); the dual group of Z_N is isomorphic to Z_N
+DFT as group Fourier transform on Z_N: X[k] -> sum_(n in Z_N) x[n]*conj(chi_k(n)) = <x, chi_k> (inner product linear in the first slot)
+Inversion on Z_N: x[n] -> (1/N)*sum_(k in Z_N) X[k]*chi_k(n)
+Character orthogonality: sum_(n in Z_N) chi_k(n)*conj(chi_l(n)) = N*delta[k - l] and sum_(k in Z_N) chi_k(n)*conj(chi_k(m)) = N*delta[n - m]
+Finite abelian group G: the dual group G^ = Hom(G, U(1)) has \|G^\| = \|G\| and G^ is non-canonically isomorphic to G; the canonical isomorphism is G -> G^^ (Pontryagin duality for finite groups)
+Fundamental theorem structure: every finite abelian group is G = Z_(N1) x ... x Z_(Nr) (invariant factors), its characters are chi_(k1..kr)(n1..nr) = e**(2*pi*i*sum_(j) k_j*n_j/N_j)
+Fourier transform on G: f_hat(chi) -> sum_(g in G) f(g)*conj(chi(g)) (unnormalised), inversion f(g) = (1/\|G\|)*sum_(chi in G^) f_hat(chi)*chi(g)
+Plancherel on G: sum_(g) \|f(g)\|**2 -> (1/\|G\|)*sum_(chi) \|f_hat(chi)\|**2
+Convolution on G: (f * h)(g) = sum_(a in G) f(a)*h(g - a) satisfies (f * h)_hat = f_hat*h_hat
+Product of groups: the Fourier transform on G1 x G2 is the tensor product of the Fourier transforms on G1 and G2 (separable multidimensional DFT, see the FFT2/ND sibling)
+Chinese remainder decomposition: for gcd(N1, N2) = 1, Z_(N1*N2) is isomorphic to Z_N1 x Z_N2, so the 1D DFT of length N1*N2 is a 2D DFT of size N1 x N2 after index remapping (Good-Thomas prime-factor structure)
+Elementary abelian 2-group: for G = Z_2**m the characters are the Walsh functions chi_s(x) = (-1)**(s . x) and the group Fourier transform is the Walsh-Hadamard transform (see the Walsh-Hadamard sibling catalog)
+Elementary abelian p-group: for G = Z_p**m the transform is the m-dimensional DFT of size p**m (p-ary Walsh-Hadamard generalisation)
+Subgroup periodisation and annihilator: for a subgroup H of G with annihilator H_perp = {chi : chi\|_H = 1}, the H-periodisation f_H(g) = sum_(h in H) f(g + h) has transform \|H\|*f_hat restricted to H_perp (zero off H_perp); for Z_N with H = <N/d> (order d) the result is the decimation-periodic statement of the property part
+Restriction and quotient duality: restricting f to H and transforming over H gives the average of f_hat over the cosets of H_perp (decimation in frequency)
+Real functions: f real iff f_hat(chi^-1) = conj(f_hat(chi)) on any finite abelian group
+Translation and modulation: (f(. - a))_hat(chi) = conj(chi(a))*f_hat(chi), and (chi_0 * f)_hat(chi) = f_hat(chi*chi_0^-1)
+Uncertainty on G: \|supp f\|*\|supp f_hat\| >= \|G\| for f != 0 (Donoho-Stark for abelian groups; Matolcsi-Szucs)
+Heisenberg group of Z_N: the operators S (shift) and M (modulation) satisfy M*S = W*S*M and generate a representation of the order N**3 Heisenberg group; the DFT is the intertwiner F*S*F**(-1) = M
+Non-abelian groups (definition level): for a finite group G with irreducible unitary representations rho of dimension d_rho, f_hat(rho) = sum_(g) f(g)*rho(g) (a d_rho x d_rho matrix); inversion f(g) = (1/\|G\|)*sum_(rho) d_rho*tr(f_hat(rho)*rho(g)**H); Plancherel sum_(g) \|f(g)\|**2 = (1/\|G\|)*sum_(rho) d_rho*\|\|f_hat(rho)\|\|_F**2; sum_(rho) d_rho**2 = \|G\|
+Symmetric group S_3 example: irreps of dimensions 1, 1, 2 with 1 + 1 + 4 = 6 = \|S_3\|, so the Fourier transform of a function on S_3 is two scalars and one 2 x 2 matrix
+Cyclic-group special case: all irreps of an abelian group have dimension 1 and are exactly the characters, recovering the DFT
+
+DFT over Rings and Finite Fields:
+
+Principal N-th root of unity in a commutative ring R: an element w with w**N = 1 and sum_(j=0..N-1) w**(j*k) = 0 for k = 1..N-1; then the transform X[k] = sum_(n) x[n]*w**(n*k) over R is invertible with inverse (1/N)*sum_(k) X[k]*w**(-n*k) provided N is a unit in R
+Number-theoretic transform (NTT): the DFT over R = Z_p with p prime, N dividing p - 1 and w a primitive N-th root of unity modulo p; all properties of the complex DFT (shift, convolution theorem, inversion) hold verbatim (see the NTT sibling catalog)
+Existence over Z_p: a primitive N-th root of unity exists in Z_p iff N divides p - 1, taken as w = g**((p - 1)/N) for a primitive root g of p
+Example modulus: p = 998244353 = 119*2**23 + 1 supports NTT lengths N = 2**j for j <= 23 with primitive root 3
+Fermat number transform: modulo F_t = 2**(2**t) + 1 the element 2 has order 2**(t+1) (and 4 has order 2**t), giving a transform of length 2**(t+1) with multiplications by powers of two as shifts
+Ring Z_(2**m + 1) (Schonhage-Strassen, m a power of two): 2 is a principal 2*m-th root of unity modulo 2**m + 1 (2**m = -1), used for large-integer multiplication
+Finite field extension: F_q has a primitive N-th root of unity iff N divides q - 1; the DFT of length N over F_q then exists with N invertible when gcd(N, p) = 1 for q = p**e
+Additive characters of F_q: psi_a(x) = e**(2*pi*i*Tr(a*x)/p) with Tr the absolute trace F_q -> F_p; the Fourier transform on the additive group of F_q is f_hat(a) = sum_(x in F_q) f(x)*conj(psi_a(x)), a finite abelian group transform (not a DFT over a field in the sense of the NTT)
+Multiplicative characters and Gauss sums: for a multiplicative character chi of F_q and additive character psi, G(chi, psi) = sum_(x in F_q^*) chi(x)*psi(x) has \|G(chi, psi)\| = sqrt(q) for nontrivial chi and psi, G(trivial chi) = -1
+Mellin-type transform on F_q^*: the Fourier transform on the cyclic multiplicative group F_q^* of order q - 1 is a DFT of length q - 1 (used in Rader's algorithm for prime N)
+Reed-Solomon code in spectral form: for length N = q - 1 over F_q, the codeword c[n] is the inverse DFT of a spectrum C[k] that vanishes at 2*t prescribed consecutive bins, which gives minimum distance at least 2*t + 1 (BCH bound)
+Spectral view of cyclic codes: a cyclic code of length N over F_q has a check polynomial whose roots are N-th roots of unity in an extension; codewords are sequences whose DFT vanishes on a prescribed set of bins
+Linear complexity and DFT (Blahut): the linear complexity of a periodic sequence over F_q equals the Hamming weight of its DFT over an extension field (Blahut theorem)
+Matrix-valued DFT: for x[n] in C**(d x d) the matrix-valued DFT X[k] = sum_(n) x[n]*W**(n*k) acts entrywise; block-circulant matrices with d x d blocks are block-diagonalised into N blocks X[k] (diagonalisation of block-circulant systems)
+Quaternionic DFT (definition level): X[k] = sum_(n) x[n]*e**(-mu*2*pi*n*k/N) with a unit pure quaternion mu has left and right variants because quaternions do not commute; inversion and Parseval hold with the matching conjugate
+
+
+==================== DFT OF SMALL SIZES N = 1..16 AND 32 ====================
+
+Small-Size Tables (N = 1..16 and 32):
+
+| item | value (numeric to 12 digits, exact radicals where they exist) |
+|---|---|
+| **Powers of the primitive root W_N = e**(-2*pi*i/N), m = 0..N-1** | |
+| W_1**m | 1.000000000000 + 0.000000000000i |
+| W_2**m | 1.000000000000 + 0.000000000000i; -1.000000000000 + 0.000000000000i |
+| W_3**m | 1.000000000000 + 0.000000000000i; -0.500000000000 - 0.866025403784i; -0.500000000000 + 0.866025403784i |
+| W_4**m | 1.000000000000 + 0.000000000000i; 0.000000000000 - 1.000000000000i; -1.000000000000 + 0.000000000000i; 0.000000000000 + 1.000000000000i |
+| W_5**m | 1.000000000000 + 0.000000000000i; 0.309016994375 - 0.951056516295i; -0.809016994375 - 0.587785252292i; -0.809016994375 + 0.587785252292i; 0.309016994375 + 0.951056516295i |
+| W_6**m | 1.000000000000 + 0.000000000000i; 0.500000000000 - 0.866025403784i; -0.500000000000 - 0.866025403784i; -1.000000000000 + 0.000000000000i; -0.500000000000 + 0.866025403784i; 0.500000000000 + 0.866025403784i |
+| W_7**m | 1.000000000000 + 0.000000000000i; 0.623489801859 - 0.781831482468i; -0.222520933956 - 0.974927912182i; -0.900968867902 - 0.433883739118i; -0.900968867902 + 0.433883739118i; -0.222520933956 + 0.974927912182i; 0.623489801859 + 0.781831482468i |
+| W_8**m | 1.000000000000 + 0.000000000000i; 0.707106781187 - 0.707106781187i; 0.000000000000 - 1.000000000000i; -0.707106781187 - 0.707106781187i; -1.000000000000 + 0.000000000000i; -0.707106781187 + 0.707106781187i; 0.000000000000 + 1.000000000000i; 0.707106781187 + 0.707106781187i |
+| W_9**m | 1.000000000000 + 0.000000000000i; 0.766044443119 - 0.642787609687i; 0.173648177667 - 0.984807753012i; -0.500000000000 - 0.866025403784i; -0.939692620786 - 0.342020143326i; -0.939692620786 + 0.342020143326i; -0.500000000000 + 0.866025403784i; 0.173648177667 + 0.984807753012i; 0.766044443119 + 0.642787609687i |
+| W_10**m | 1.000000000000 + 0.000000000000i; 0.809016994375 - 0.587785252292i; 0.309016994375 - 0.951056516295i; -0.309016994375 - 0.951056516295i; -0.809016994375 - 0.587785252292i; -1.000000000000 + 0.000000000000i; -0.809016994375 + 0.587785252292i; -0.309016994375 + 0.951056516295i; 0.309016994375 + 0.951056516295i; 0.809016994375 + 0.587785252292i |
+| W_11**m | 1.000000000000 + 0.000000000000i; 0.841253532831 - 0.540640817456i; 0.415415013002 - 0.909631995355i; -0.142314838273 - 0.989821441881i; -0.654860733945 - 0.755749574354i; -0.959492973614 - 0.281732556841i; -0.959492973614 + 0.281732556841i; -0.654860733945 + 0.755749574354i; -0.142314838273 + 0.989821441881i; 0.415415013002 + 0.909631995355i; 0.841253532831 + 0.540640817456i |
+| W_12**m | 1.000000000000 + 0.000000000000i; 0.866025403784 - 0.500000000000i; 0.500000000000 - 0.866025403784i; 0.000000000000 - 1.000000000000i; -0.500000000000 - 0.866025403784i; -0.866025403784 - 0.500000000000i; -1.000000000000 + 0.000000000000i; -0.866025403784 + 0.500000000000i; -0.500000000000 + 0.866025403784i; 0.000000000000 + 1.000000000000i; 0.500000000000 + 0.866025403784i; 0.866025403784 + 0.500000000000i |
+| W_13**m | 1.000000000000 + 0.000000000000i; 0.885456025653 - 0.464723172044i; 0.568064746731 - 0.822983865894i; 0.120536680255 - 0.992708874098i; -0.354604887043 - 0.935016242685i; -0.748510748171 - 0.663122658241i; -0.970941817426 - 0.239315664288i; -0.970941817426 + 0.239315664288i; -0.748510748171 + 0.663122658241i; -0.354604887043 + 0.935016242685i; 0.120536680255 + 0.992708874098i; 0.568064746731 + 0.822983865894i; 0.885456025653 + 0.464723172044i |
+| W_14**m | 1.000000000000 + 0.000000000000i; 0.900968867902 - 0.433883739118i; 0.623489801859 - 0.781831482468i; 0.222520933956 - 0.974927912182i; -0.222520933956 - 0.974927912182i; -0.623489801859 - 0.781831482468i; -0.900968867902 - 0.433883739118i; -1.000000000000 + 0.000000000000i; -0.900968867902 + 0.433883739118i; -0.623489801859 + 0.781831482468i; -0.222520933956 + 0.974927912182i; 0.222520933956 + 0.974927912182i; 0.623489801859 + 0.781831482468i; 0.900968867902 + 0.433883739118i |
+| W_15**m | 1.000000000000 + 0.000000000000i; 0.913545457643 - 0.406736643076i; 0.669130606359 - 0.743144825477i; 0.309016994375 - 0.951056516295i; -0.104528463268 - 0.994521895368i; -0.500000000000 - 0.866025403784i; -0.809016994375 - 0.587785252292i; -0.978147600734 - 0.207911690818i; -0.978147600734 + 0.207911690818i; -0.809016994375 + 0.587785252292i; -0.500000000000 + 0.866025403784i; -0.104528463268 + 0.994521895368i; 0.309016994375 + 0.951056516295i; 0.669130606359 + 0.743144825477i; 0.913545457643 + 0.406736643076i |
+| W_16**m | 1.000000000000 + 0.000000000000i; 0.923879532511 - 0.382683432365i; 0.707106781187 - 0.707106781187i; 0.382683432365 - 0.923879532511i; 0.000000000000 - 1.000000000000i; -0.382683432365 - 0.923879532511i; -0.707106781187 - 0.707106781187i; -0.923879532511 - 0.382683432365i; -1.000000000000 + 0.000000000000i; -0.923879532511 + 0.382683432365i; -0.707106781187 + 0.707106781187i; -0.382683432365 + 0.923879532511i; 0.000000000000 + 1.000000000000i; 0.382683432365 + 0.923879532511i; 0.707106781187 + 0.707106781187i; 0.923879532511 + 0.382683432365i |
+| W_32**m | 1.000000000000 + 0.000000000000i; 0.980785280403 - 0.195090322016i; 0.923879532511 - 0.382683432365i; 0.831469612303 - 0.555570233020i; 0.707106781187 - 0.707106781187i; 0.555570233020 - 0.831469612303i; 0.382683432365 - 0.923879532511i; 0.195090322016 - 0.980785280403i; 0.000000000000 - 1.000000000000i; -0.195090322016 - 0.980785280403i; -0.382683432365 - 0.923879532511i; -0.555570233020 - 0.831469612303i; -0.707106781187 - 0.707106781187i; -0.831469612303 - 0.555570233020i; -0.923879532511 - 0.382683432365i; -0.980785280403 - 0.195090322016i; -1.000000000000 + 0.000000000000i; -0.980785280403 + 0.195090322016i; -0.923879532511 + 0.382683432365i; -0.831469612303 + 0.555570233020i; -0.707106781187 + 0.707106781187i; -0.555570233020 + 0.831469612303i; -0.382683432365 + 0.923879532511i; -0.195090322016 + 0.980785280403i; 0.000000000000 + 1.000000000000i; 0.195090322016 + 0.980785280403i; 0.382683432365 + 0.923879532511i; 0.555570233020 + 0.831469612303i; 0.707106781187 + 0.707106781187i; 0.831469612303 + 0.555570233020i; 0.923879532511 + 0.382683432365i; 0.980785280403 + 0.195090322016i |
+| **Exact radical form of W_N = cos(2*pi/N) - i*sin(2*pi/N)** | |
+| exact W_1 | 1 |
+| exact W_2 | -1 |
+| exact W_3 | -1/2 - i*sqrt(3)/2 |
+| exact W_4 | -i |
+| exact W_5 | (sqrt(5) - 1)/4 - i*sqrt(10 + 2*sqrt(5))/4 |
+| exact W_6 | 1/2 - i*sqrt(3)/2 |
+| exact W_8 | (1 - i)*sqrt(2)/2 |
+| exact W_10 | (sqrt(5) + 1)/4 - i*sqrt(10 - 2*sqrt(5))/4 |
+| exact W_12 | sqrt(3)/2 - i/2 |
+| exact W_16 | sqrt(2 + sqrt(2))/2 - i*sqrt(2 - sqrt(2))/2 |
+| **cos(2*pi/N): exact form or minimal polynomial** | |
+| cos(2*pi/1) | 1 = 1.000000000000 |
+| cos(2*pi/2) | -1 = -1.000000000000 |
+| cos(2*pi/3) | -1/2 = -0.500000000000 |
+| cos(2*pi/4) | 0 = 0.000000000000 |
+| cos(2*pi/5) | (sqrt(5) - 1)/4 = 0.309016994375 |
+| cos(2*pi/6) | 1/2 = 0.500000000000 |
+| cos(2*pi/7) | root of 8*x**3 + 4*x**2 - 4*x - 1 = 0 (degree 3 = phi(N)/2), value 0.623489801859 |
+| cos(2*pi/8) | sqrt(2)/2 = 0.707106781187 |
+| cos(2*pi/9) | root of 8*x**3 - 6*x + 1 = 0 (degree 3 = phi(N)/2), value 0.766044443119 |
+| cos(2*pi/10) | (sqrt(5) + 1)/4 = 0.809016994375 |
+| cos(2*pi/11) | root of 32*x**5 + 16*x**4 - 32*x**3 - 12*x**2 + 6*x + 1 = 0 (degree 5 = phi(N)/2), value 0.841253532831 |
+| cos(2*pi/12) | sqrt(3)/2 = 0.866025403784 |
+| cos(2*pi/13) | root of 64*x**6 + 32*x**5 - 80*x**4 - 32*x**3 + 24*x**2 + 6*x - 1 = 0 (degree 6 = phi(N)/2), value 0.885456025653 |
+| cos(2*pi/14) | root of 8*x**3 - 4*x**2 - 4*x + 1 = 0 (degree 3 = phi(N)/2), value 0.900968867902 |
+| cos(2*pi/15) | root of 16*x**4 - 8*x**3 - 16*x**2 + 8*x + 1 = 0 (degree 4 = phi(N)/2), value 0.913545457643 |
+| cos(2*pi/16) | sqrt(2 + sqrt(2))/2 = 0.923879532511 |
+| cos(2*pi/32) | sqrt(2 + sqrt(2 + sqrt(2)))/2 = 0.980785280403 |
+| **DFT of the ramp x[n] = n, n = 0..N-1: X[0] = N*(N - 1)/2 and X[k] = -N/2 + i*(N/2)*cot(pi*k/N), k = 1..floor(N/2) listed, X[N - k] = conj(X[k])** | |
+| ramp DFT, N = 1 | X[0] = 0 |
+| ramp DFT, N = 2 | X[0] = 1; X[1] = -1.000000000000 + 0.000000000000i |
+| ramp DFT, N = 3 | X[0] = 3; X[1] = -1.500000000000 + 0.866025403784i |
+| ramp DFT, N = 4 | X[0] = 6; X[1] = -2.000000000000 + 2.000000000000i; X[2] = -2.000000000000 + 0.000000000000i |
+| ramp DFT, N = 5 | X[0] = 10; X[1] = -2.500000000000 + 3.440954801178i; X[2] = -2.500000000000 + 0.812299240582i |
+| ramp DFT, N = 6 | X[0] = 15; X[1] = -3.000000000000 + 5.196152422707i; X[2] = -3.000000000000 + 1.732050807569i; X[3] = -3.000000000000 + 0.000000000000i |
+| ramp DFT, N = 7 | X[0] = 21; X[1] = -3.500000000000 + 7.267824888003i; X[2] = -3.500000000000 + 2.791156861088i; X[3] = -3.500000000000 + 0.798852160366i |
+| ramp DFT, N = 8 | X[0] = 28; X[1] = -4.000000000000 + 9.656854249492i; X[2] = -4.000000000000 + 4.000000000000i; X[3] = -4.000000000000 + 1.656854249492i; X[4] = -4.000000000000 + 0.000000000000i |
+| ramp DFT, N = 9 | X[0] = 36; X[1] = -4.500000000000 + 12.363648387546i; X[2] = -4.500000000000 + 5.362891166674i; X[3] = -4.500000000000 + 2.598076211353i; X[4] = -4.500000000000 + 0.793471413188i |
+| ramp DFT, N = 10 | X[0] = 45; X[1] = -5.000000000000 + 15.388417685876i; X[2] = -5.000000000000 + 6.881909602356i; X[3] = -5.000000000000 + 3.632712640027i; X[4] = -5.000000000000 + 1.624598481165i; X[5] = -5.000000000000 + 0.000000000000i |
+| ramp DFT, N = 11 | X[0] = 55; X[1] = -5.500000000000 + 18.731279813891i; X[2] = -5.500000000000 + 8.558167051365i; X[3] = -5.500000000000 + 4.765777128987i; X[4] = -5.500000000000 + 2.511765838470i; X[5] = -5.500000000000 + 0.790780616972i |
+| ramp DFT, N = 12 | X[0] = 66; X[1] = -6.000000000000 + 22.392304845413i; X[2] = -6.000000000000 + 10.392304845413i; X[3] = -6.000000000000 + 6.000000000000i; X[4] = -6.000000000000 + 3.464101615138i; X[5] = -6.000000000000 + 1.607695154587i; X[6] = -6.000000000000 + 0.000000000000i |
+| ramp DFT, N = 13 | X[0] = 78; X[1] = -6.500000000000 + 26.371536656648i; X[2] = -6.500000000000 + 12.384715273470i; X[3] = -6.500000000000 + 7.336983290572i; X[4] = -6.500000000000 + 4.486626052800i; X[5] = -6.500000000000 + 2.465124840138i; X[6] = -6.500000000000 + 0.789242890945i |
+| ramp DFT, N = 14 | X[0] = 91; X[1] = -7.000000000000 + 30.669003872744i; X[2] = -7.000000000000 + 14.535649776006i; X[3] = -7.000000000000 + 8.777722363639i; X[4] = -7.000000000000 + 5.582313722177i; X[5] = -7.000000000000 + 3.371022331653i; X[6] = -7.000000000000 + 1.597704320731i; X[7] = -7.000000000000 + 0.000000000000i |
+| ramp DFT, N = 15 | X[0] = 105; X[1] = -7.500000000000 + 35.284725821088i; X[2] = -7.500000000000 + 16.845275804282i; X[3] = -7.500000000000 + 10.322864403534i; X[4] = -7.500000000000 + 6.753030332234i; X[5] = -7.500000000000 + 4.330127018922i; X[6] = -7.500000000000 + 2.436897721747i; X[7] = -7.500000000000 + 0.788281764493i |
+| ramp DFT, N = 16 | X[0] = 120; X[1] = -8.000000000000 + 40.218715937007i; X[2] = -8.000000000000 + 19.313708498985i; X[3] = -8.000000000000 + 11.972846101324i; X[4] = -8.000000000000 + 8.000000000000i; X[5] = -8.000000000000 + 5.345429103354i; X[6] = -8.000000000000 + 3.313708498985i; X[7] = -8.000000000000 + 1.591298939037i; X[8] = -8.000000000000 + 0.000000000000i |
+| ramp DFT, N = 32 | X[0] = 496; X[1] = -16.000000000000 + 162.450726201742i; X[2] = -16.000000000000 + 80.437431874014i; X[3] = -16.000000000000 + 52.744931343013i; X[4] = -16.000000000000 + 38.627416997970i; X[5] = -16.000000000000 + 29.933894588630i; X[6] = -16.000000000000 + 23.945692202648i; X[7] = -16.000000000000 + 19.496056409408i; X[8] = -16.000000000000 + 16.000000000000i; X[9] = -16.000000000000 + 13.130860653259i; X[10] = -16.000000000000 + 10.690858206709i; X[11] = -16.000000000000 + 8.552178175213i; X[12] = -16.000000000000 + 6.627416997970i; X[13] = -16.000000000000 + 4.853546937717i; X[14] = -16.000000000000 + 3.182597878075i; X[15] = -16.000000000000 + 1.575862453715i; X[16] = -16.000000000000 + 0.000000000000i |
+| **Unitary DFT U_N: eigenvalue multiplicities, trace and determinant** | |
+| spectrum of U_1 | +1 x 1, -1 x 0, -i x 0, +i x 0; tr U_1 = 1; det U_1 = 1 |
+| spectrum of U_2 | +1 x 1, -1 x 1, -i x 0, +i x 0; tr U_2 = 0; det U_2 = -1 |
+| spectrum of U_3 | +1 x 1, -1 x 1, -i x 1, +i x 0; tr U_3 = -i; det U_3 = i |
+| spectrum of U_4 | +1 x 2, -1 x 1, -i x 1, +i x 0; tr U_4 = 1 - i; det U_4 = i |
+| spectrum of U_5 | +1 x 2, -1 x 1, -i x 1, +i x 1; tr U_5 = 1; det U_5 = -1 |
+| spectrum of U_6 | +1 x 2, -1 x 2, -i x 1, +i x 1; tr U_6 = 0; det U_6 = 1 |
+| spectrum of U_7 | +1 x 2, -1 x 2, -i x 2, +i x 1; tr U_7 = -i; det U_7 = -i |
+| spectrum of U_8 | +1 x 3, -1 x 2, -i x 2, +i x 1; tr U_8 = 1 - i; det U_8 = -i |
+| spectrum of U_9 | +1 x 3, -1 x 2, -i x 2, +i x 2; tr U_9 = 1; det U_9 = 1 |
+| spectrum of U_10 | +1 x 3, -1 x 3, -i x 2, +i x 2; tr U_10 = 0; det U_10 = -1 |
+| spectrum of U_11 | +1 x 3, -1 x 3, -i x 3, +i x 2; tr U_11 = -i; det U_11 = i |
+| spectrum of U_12 | +1 x 4, -1 x 3, -i x 3, +i x 2; tr U_12 = 1 - i; det U_12 = i |
+| spectrum of U_13 | +1 x 4, -1 x 3, -i x 3, +i x 3; tr U_13 = 1; det U_13 = -1 |
+| spectrum of U_14 | +1 x 4, -1 x 4, -i x 3, +i x 3; tr U_14 = 0; det U_14 = 1 |
+| spectrum of U_15 | +1 x 4, -1 x 4, -i x 4, +i x 3; tr U_15 = -i; det U_15 = -i |
+| spectrum of U_16 | +1 x 5, -1 x 4, -i x 4, +i x 3; tr U_16 = 1 - i; det U_16 = -i |
+| spectrum of U_32 | +1 x 9, -1 x 8, -i x 8, +i x 7; tr U_32 = 1 - i; det U_32 = -i |
+| **Explicit small DFTs** | |
+| N = 2, any x | X = (x[0] + x[1], x[0] - x[1]) |
+| N = 3, any x | X[0] = x0 + x1 + x2, X[1] = x0 + x1*W + x2*W**2, X[2] = x0 + x1*W**2 + x2*W with W = -1/2 - i*sqrt(3)/2 |
+| N = 4, any x | X[0] = x0 + x1 + x2 + x3, X[1] = (x0 - x2) - i*(x1 - x3), X[2] = (x0 + x2) - (x1 + x3), X[3] = (x0 - x2) + i*(x1 - x3) |
+| N = 4, x = (1, 2, 3, 4) | X = (10, -2 + 2*i, -2, -2 - 2*i) |
+| N = 4, x = (1, 0, 0, 0), (1, 1, 1, 1), (1, -1, 1, -1), (1, i, -1, -i) | (1, 1, 1, 1), (4, 0, 0, 0), (0, 0, 4, 0), (0, 4, 0, 0) |
+| N = 8, x = (1, 1, 1, 1, 0, 0, 0, 0) (pulse of length 4) | X[k] = e**(-3*pi*i*k/8)*sin(pi*k/2)/sin(pi*k/8) for k != 0: X[0] = 4, X[1] = 1 - i*(1 + sqrt(2)), X[2] = 0, X[3] = 1 - i*(sqrt(2) - 1), X[4] = 0, X[5] = 1 + i*(sqrt(2) - 1), X[6] = 0, X[7] = 1 + i*(1 + sqrt(2)) |
+
+==================== NUMBER-THEORETIC STRUCTURE: GAUSS SUMS, RAMANUJAN SUMS, RADER ====================
+
+Quadratic Gauss Sums:
+
+Quadratic Gauss sum definition: G(a; N) -> sum_(n=0..N-1) e**(2*pi*i*a*n**2/N) (a integer; the trace of the DFT matrix is conj(G(1; N)))
+Gauss evaluation G(1; N): sqrt(N)*(1 + i) for N = 0 mod 4, sqrt(N) for N = 1 mod 4, 0 for N = 2 mod 4, i*sqrt(N) for N = 3 mod 4 (N >= 1)
+Compact form: G(1; N) -> sqrt(N)*(1 + i**(-N))/(1 + i**(-1)) for N >= 1 (equivalently sqrt(N)*(1 + i)*(1 + i**(-N))/2)
+Gauss sum for odd prime p: G(a; p) -> (a/p)*G(1; p) with (a/p) the Legendre symbol, G(1; p) = sqrt(p) for p = 1 mod 4 and i*sqrt(p) for p = 3 mod 4, for p not dividing a
+Gauss sum for odd N and gcd(a, N) = 1: G(a; N) -> (a/N)*G(1; N) with (a/N) the Jacobi symbol (G(1; N) = sqrt(N) for N = 1 mod 4, i*sqrt(N) for N = 3 mod 4)
+Gauss sum when p divides a: G(a; p) -> p (all terms equal 1)
+Modulus of a Gauss sum: \|G(a; N)\| -> sqrt(N) for odd N with gcd(a, N) = 1 (the chirp e**(2*pi*i*a*n**2/N) has a flat DFT magnitude)
+Multiplicativity: G(a; m*n) -> G(a*n; m)*G(a*m; n) for gcd(m, n) = 1
+Reciprocity (Landsberg-Schaar): (1/sqrt(p))*sum_(n=0..p-1) e**(2*pi*i*n**2*q/p) -> (e**(i*pi/4)/sqrt(2*q))*sum_(n=0..2*q-1) e**(-i*pi*n**2*p/(2*q)) for positive integers p, q
+Trace of the DFT matrix: tr F_N -> sum_(n) W_N**(n**2) = conj(G(1; N)), giving (1 - i)*sqrt(N), sqrt(N), 0, -i*sqrt(N) for N = 0, 1, 2, 3 mod 4
+Trace of F_N**2: tr(F_N**2) -> N*tr(P) = N for N odd and 2*N for N even (P the reversal)
+Gauss sum from the DFT of a chirp: the chirp x[n] = e**(2*pi*i*a*n**2/N) has X[0] = G(a; N) and X[k] = G(a; N)*e**(-2*pi*i*b*k**2/N) for odd N, with b the inverse of 4*a modulo N
+Sign of the Gauss sum and quadratic reciprocity: evaluating G(1; p)*G(1; q) in two ways proves the law (p/q)*(q/p) = (-1)**((p - 1)*(q - 1)/4) for distinct odd primes
+Eigenvalue connection: the trace of U_N equals G conj divided by sqrt(N), which with the multiplicity formulas gives the four-case table of eigenvalue counts
+DFT of the quadratic-residue indicator, p odd prime: sum_(n in R) W_p**(n*k) -> (-1 + (k/p)*conj(G(1; p)))/2 for k != 0 and (p - 1)/2 for k = 0
+DFT of the Legendre symbol: sum_(n) (n/p)*W_p**(n*k) -> (k/p)*conj(G(1; p)) for all k (zero at k = 0)
+DFT of a primitive Dirichlet character chi modulo N: sum_(n) chi(n)*W_N**(n*k) -> conj(chi(k))*tau_bar(chi) for gcd(k, N) = 1 where tau_bar(chi) = sum_(n) chi(n)*W_N**n; for primitive chi the formula holds for all k (zero when gcd(k, N) > 1)
+Gauss sum of a character: tau(chi) -> sum_(n=1..N) chi(n)*e**(2*pi*i*n/N), \|tau(chi)\|**2 = N for a primitive character chi modulo N, and tau(chi)*tau(conj(chi)) = chi(-1)*N
+Legendre sequence as an eigenvector: for an odd prime p the sequence x[n] = (n/p) satisfies U_p*x = x when p = 1 mod 4 and U_p*x = -i*x when p = 3 mod 4 (unitary DFT, W = e**(-2*pi*i/p))
+
+Ramanujan Sums and Divisor Structure:
+
+Ramanujan sum definition: c_N(k) -> sum over m in 1..N with gcd(m, N) = 1 of e**(2*pi*i*k*m/N), real and integer valued
+DFT of the coprime indicator: DFT{[gcd(n, N) = 1]}[k] -> c_N(k) (the indicator of the units of Z_N)
+Holder formula: c_N(k) -> mu(N/g)*phi(N)/phi(N/g) with g = gcd(k, N), mu Moebius, phi Euler
+Moebius-divisor form: c_N(k) -> sum_(d divides gcd(k, N)) mu(N/d)*d
+Ramanujan special values: c_N(0) = phi(N), c_N(1) = mu(N), c_N(k) = mu(N) when gcd(k, N) = 1, c_N(k) = phi(N) when N divides k
+Multiplicativity in N: c_(m*n)(k) -> c_m(k)*c_n(k) for gcd(m, n) = 1
+Prime-power values: for a prime p, c_p(k) = p - 1 if p divides k and -1 otherwise; c_(p**a)(k) = 0 if p**(a-1) does not divide k, -p**(a-1) if p**(a-1) divides k but p**a does not, and phi(p**a) if p**a divides k
+Sum over divisors: sum_(d divides N) c_d(k) -> N if N divides k, else 0 (the DFT of a delta on Z_N written by gcd-classes)
+DFT of the indicator of gcd(n, N) = d: sum_(n: gcd(n, N) = d) W_N**(n*k) -> c_(N/d)(k) (units of the subgroup of multiples of d)
+Orthogonality of Ramanujan sums: sum_(k=1..L) c_N(k)*c_M(k) with L = lcm(N, M) -> 0 for N != M and N*phi(N) for N = M
+DFT of a function of gcd (Dirichlet convolution): for x[n] = f(gcd(n, N)), X[k] = sum_(d divides N) f(d)*c_(N/d)(k)
+Sum of Ramanujan sums over k: sum_(k=0..N-1) c_N(k) -> 1 for N = 1 and 0 for N > 1
+Pillai-type identity: sum_(n=1..N) gcd(n, N) -> sum_(d divides N) d*phi(N/d)
+Cyclotomic polynomial link: Phi_N(x) = prod over m in 1..N with gcd(m, N) = 1 of (x - W_N**(-m)), and the coefficient of x**(phi(N) - 1) is -mu(N) = -c_N(1)
+Galois conjugation of DFT values: for an integer-valued x and a with gcd(a, N) = 1, X[a*k] = sigma_a(X[k]) where sigma_a is the automorphism W_N -> W_N**a of Q(W_N) (so bins k and a*k are Galois conjugates)
+Integrality: the DFT of an integer sequence has entries that are algebraic integers (in Z[W_N]); the DFT of a rational sequence lies in Q(W_N)
+Norm of a bin: for integer x and gcd(k, N) = 1 the product of X[a*k] over a in (Z/N)* is the norm of X[k] from Q(W_N) to Q, a rational integer
+
+Rader's Algorithm Link and Prime Lengths:
+
+Rader reindexing, prime N = p: with g a primitive root modulo p and q = 0..p - 2 the bins k = g**(-q) mod p and samples n = g**m mod p convert the DFT into a cyclic convolution of length p - 1
+Rader formula: X[0] = sum_(n) x[n] and X[g**(-q) mod p] - x[0] = sum_(m=0..p-2) x[g**m mod p]*W_p**(g**(m - q) mod p), q = 0..p - 2 (a cyclic cross-correlation of length p - 1)
+Length of the Rader convolution: p - 1, a highly composite number if p - 1 factors well, enabling fast prime-length FFTs (zero padding to a power of two also works, see Bluestein sibling)
+Multiplicative group structure: the bins and samples 1..p - 1 are permuted by the cyclic group (Z/p)*, which is why the DFT of prime length turns into a convolution (a Mellin-type structure on the group Z_(p-1))
+Winograd small-prime DFT: for p = 3, 5, 7 the Rader convolution of length 2, 4, 6 is evaluated with few multiplications (Winograd short convolutions; see the FFT sibling catalog)
+Dirichlet characters diagonalise the nonzero part: for a multiplicative character chi of (Z/p)* extended by chi(0) = 0, the DFT maps the vector chi to tau_bar(chi)*conj(chi) (tau_bar(chi) = sum_(n) chi(n)*W_p**n), with an index-0 correction for the trivial character
+
+
+==================== UNCERTAINTY PRINCIPLES ====================
+
+Support Uncertainty Principles:
+
+Donoho-Stark (discrete): for x != 0 with N-point DFT X, \|supp x\|*\|supp X\| >= N
+Additive form: \|supp x\| + \|supp X\| >= 2*sqrt(N) (AM-GM applied to the product form)
+Sharpness of Donoho-Stark: equality \|supp x\|*\|supp X\| = N holds for the indicator of a subgroup (an impulse train with spacing d dividing N, support N/d) times a modulation and a shift, whose DFT is again an impulse train of support d
+Extremal sequences: for composite N the sequences meeting the product bound with equality are the indicators of cosets of a subgroup of Z_N times a character, that is, impulse trains with a linear phase
+Tao's uncertainty principle (prime N): for N prime and x != 0, \|supp x\| + \|supp X\| >= N + 1
+Tao sharpness: for N prime and any integers s, t >= 1 with s + t = N + 1 there is a non-zero x with \|supp x\| = s and \|supp X\| = t
+Proof ingredient (Chebotarev): a vector supported on s indices whose spectrum vanishes on any s bins is zero when N is prime, because the corresponding s x s submatrix of F_p is invertible; hence \|supp X\| >= N - s + 1
+Failure of Tao's bound for composite N: for N = d**2 (d >= 2) the impulse train with spacing d has support d and DFT support d, and d + d = 2*d < N + 1
+Meshulam refinement for composite N: for N with divisors d1 <= d2 consecutive in the list of divisors, if d1 <= \|supp x\| <= d2 then \|supp X\| >= N*(d1 + d2 - \|supp x\|)/(d1*d2) (Meshulam 2006; refines Donoho-Stark between consecutive divisors)
+Concentration (Donoho-Stark robust form): if x is eps_T-concentrated on a set T (\|\|x - x 1_T\|\|_2 <= eps_T*\|\|x\|\|_2) and X is eps_W-concentrated on a set W then sqrt(\|T\|*\|W\|/N) >= 1 - eps_T - eps_W
+Recovery from missing data (Donoho-Stark): if the unknown set of corrupted or missing samples has size \|T\| and the signal's spectrum is supported on a set W with 2*\|T\|*\|W\| < N then x is uniquely recoverable from the remaining samples
+Compressed sensing consequence: an s-sparse x is uniquely determined by X on a set of 2*s bins whenever N is prime (Tao + Chebotarev) and by O(s*log**a(N)) random bins with l1-minimisation for general N (Candes-Romberg-Tao, Rudelson-Vershynin)
+Zero bins of a sparse sequence (prime N): a non-zero x with support size s has at most s - 1 zero bins in its DFT (equivalent to Tao's bound)
+Consecutive-zero (BCH) bound: if X vanishes on b consecutive bins then \|supp x\| >= b + 1 for x != 0 (Vandermonde determinant), valid for every N
+
+Entropic and Variance Uncertainty Principles:
+
+Entropic uncertainty (Hirschman, Maassen-Uffink discrete): for unit-norm x with unitary DFT X_u, H(p) + H(q) >= log N where p[n] = \|x[n]\|**2, q[k] = \|X_u[k]\|**2 and H(p) = -sum p*log p
+Entropy equality cases: H(p) + H(q) = log N holds for the normalised indicator of a subgroup coset times a character (and its DFT)
+Renyi entropy form: for 1/a + 1/b = 2 with a, b >= 1/2, H_a(p) + H_b(q) >= log N (Maassen-Uffink)
+Maximum-coherence origin: the entropic bound is -2*log(max_(k, n) \|U[k, n]\|) = -2*log(1/sqrt(N)) = log N, so any unitary with equal-modulus entries attains the strongest bound of this type (mutually unbiased bases)
+Mutually unbiased bases: the standard basis and the Fourier basis are mutually unbiased in C**N (all overlaps \|<e_n, f_k>\| = 1/sqrt(N))
+Cauchy-Schwarz bound on ENBW: ENBW = N*sum w**2/(sum w)**2 >= 1 for every window, with equality iff w is constant
+Gabor limit for the Gaussian: the continuous Gaussian attains the minimum time-bandwidth product sigma_t*sigma_f = 1/(4*pi) (standard deviations, ordinary frequency); discrete truncation only approximates it
+
+
+==================== NUMERICAL CONDITIONING AND ERROR MODELS ====================
+
+Conditioning of the Transform:
+
+Condition number of F_N: kappa_2(F_N) = 1 (all singular values equal sqrt(N)), the DFT is perfectly conditioned in the l2 norm
+Exact norm preservation: \|\|dX\|\|_2 = sqrt(N)*\|\|dx\|\|_2 for any perturbation dx, so relative errors map one-to-one: \|\|dX\|\|_2/\|\|X\|\|_2 = \|\|dx\|\|_2/\|\|x\|\|_2
+Perturbation in max norm: \|\|dX\|\|_inf <= \|\|dx\|\|_1 <= sqrt(N)*\|\|dx\|\|_2 (each output bin is a unit-modulus-weighted sum)
+Perturbation of one sample: changing x[m] by d changes every bin by d*W**(m*k), modulus \|d\| in all bins (an impulse is spread evenly over the spectrum)
+Perturbation of one bin: changing X[k0] by d changes every sample by (d/N)*e**(2*pi*i*k0*n/N) (a complex exponential of amplitude \|d\|/N)
+Condition of deconvolution (division by a spectrum): kappa -> max_(k) \|H[k]\|/min_(k) \|H[k]\| for solving a circular system with circulant matrix of impulse response h
+Sensitivity of phase near spectral zeros: arg X[k] has unbounded sensitivity when \|X[k]\| -> 0 (relative error in phase ~ eps/\|X[k]\|)
+Dynamic range of the DFT: the spectrum of an N-sample sequence of l-infinity norm 1 has \|X[k]\| <= N, and the minimum non-zero magnitude is limited only by numerical precision (leakage of windows sets the practical dynamic range)
+Conditioning of the inverse: \|\|F_N**(-1)\|\|_2 = 1/sqrt(N) and kappa_2 = 1, so the inverse transform is as stable as the forward one
+
+Floating-Point Error Models:
+
+Unit roundoff: u = 2**(-53) = 1.11e-16 for IEEE double and u = 2**(-24) = 5.96e-8 for IEEE single precision (round to nearest)
+Direct summation error: the computed DFT by the definition with exact twiddles has relative l2 error O(N*u) worst case (summation error) and about O(sqrt(N)*u) in a random-error model
+FFT error bound (Cooley-Tukey radix 2, Higham): \|\|y_hat - y\|\|_2/\|\|y\|\|_2 <= (log2(N)*eta)/(1 - log2(N)*eta) with eta = mu + gamma_4*(sqrt(2) + mu) where mu is the relative error of the computed twiddles and gamma_4 = 4*u/(1 - 4*u) (Higham, Accuracy and Stability of Numerical Algorithms, Thm 24.2)
+FFT error growth law: the relative l2 error of an FFT with accurate twiddles grows as O(u*log N) in the worst-case bound and typically as O(u*sqrt(log N)) in the root-mean-square sense on random data
+Twiddle accuracy: computing twiddles by repeated multiplication (the recurrence w_(j+1) = w_j*w_1) gives errors growing proportionally to N*u, whereas direct sin/cos evaluation or table lookup with octant reduction keeps them at O(u) (Tasche-Zeuner)
+Twiddle symmetry reduction: only about N/8 distinct twiddles (one octant) are needed in a table since the others follow by sign and swap of real and imaginary parts
+Round-trip error: for FFT followed by IFFT the relative l2 error is bounded by about twice the single-transform bound; typical double-precision values are of the order 1e-16 to 1e-15
+Backward stability: the computed FFT equals the exact DFT of x + dx with \|\|dx\|\|_2 <= c*u*log2(N)*\|\|x\|\|_2 for a modest constant c, an error relative to the norm and not to each entry
+Small-bin accuracy: bins much smaller than the largest bin carry absolute error about u*log2(N)*\|\|x\|\|_2, so the noise floor relative to \|\|x\|\|_2 is about 20*log10(u*log2(N)) dB (roughly -300 dB in double and about -120 dB in single precision for N near 10**4)
+Parseval as a check: sum \|X\|**2 and N*sum \|x\|**2 agree to relative O(u*log N) for a correct FFT, a cheap test of the implementation
+Fixed-point model (textbook white-noise model of Oppenheim-Schafer): with B-bit rounding, each radix-2 stage adds independent noise, and with a factor one half scaling after every stage the output noise-to-signal ratio grows proportionally to N, about 3 dB (half a bit) per doubling of N
+Overflow in fixed point: the DFT of a bounded sequence with \|x[n]\| <= 1 can reach N in magnitude, so scaling by 1/N overall (or 1/2 per radix-2 stage) is required to guarantee no overflow
+Block floating point: a common exponent per stage keeps the dynamic range while avoiding the worst scaling loss
+Mean removal before the DFT: subtracting the mean avoids a large DC bin that dominates the rounding error budget and the window leakage
+Summation strategy: pairwise summation reduces the direct-DFT summation error from O(N*u) to O(u*log N), and compensated (Kahan) summation to O(u)
+Sparse-input shortcut: for an input with a few non-zeros the direct sum over the support is both faster and more accurate than a full FFT
+Accuracy of the sliding DFT: the recursive update accumulates error linearly in the number of updates (marginal stability, poles on the unit circle), requiring periodic recomputation or damping factors r < 1
+Goertzel stability: the second-order resonator is marginally stable (poles on the unit circle) and its rounding error grows with N
+Frequency-domain error versus time-domain error: a white time-domain rounding error of variance sigma_e**2 per sample appears as white spectral error of variance N*sigma_e**2 per bin
+Library behaviour (NumPy): numpy.fft.fft of a real or complex array of length N returns the unnormalised forward DFT with the e**(-...) sign, and numpy.fft.ifft carries the 1/N factor; norm="ortho" is the unitary form (numpy documentation)
+Library behaviour (SciPy and FFTW): scipy.fft and FFTW follow the same sign and scaling convention (unnormalised forward, FFTW_FORWARD = -1, FFTW_BACKWARD = +1 with no 1/N scaling in FFTW)
+
+
+==================== RELATIONS TO THE DCT AND DHT (POINTERS TO SIBLING CATALOGS) ====================
+
+Brief Relations to Real Transforms:
+
+DHT definition: H[k] -> sum_(n=0..N-1) x[n]*cas(2*pi*n*k/N) with cas(t) = cos(t) + sin(t); for real x, H[k] = Re X[k] - Im X[k] (details in the real-trig sibling catalog)
+DHT is an involution up to scale: H applied twice gives N*x, so the inverse DHT is (1/N)*DHT
+Complex DFT from the DHT (real x): X[k] -> (H[k] + H[(-k)_N])/2 - i*(H[k] - H[(-k)_N])/2
+DCT-II from the DFT: C[k] = sum_(n=0..N-1) x[n]*cos(pi*(2*n + 1)*k/(2*N)) -> Re(e**(-i*pi*k/(2*N))*X_(2N)[k]) with X_(2N) the 2N-point DFT of x zero-padded to length 2N
+DCT-II as DFT of the even extension: for y[n] = x[n] (0 <= n < N) and y[2*N - 1 - n] = x[n], the 2N-point DFT is Y[k] -> 2*e**(i*pi*k/(2*N))*C[k] (real C up to the linear phase)
+DCT-II needs no wrap-around discontinuity: the even extension is continuous at the joins, giving faster coefficient decay than the DFT of the raw block (reason for DCT in compression)
+DCT-I and DFT: the DCT-I of length N + 1 is the real even part of the DFT of the 2*N-point even extension x[0..N], x[N - 1..1]
+DST from the DFT: the DST-II of x equals -Im(e**(-i*pi*k/(2*N))*X_(2N)[k]) shifted in the index (k -> k - 1) in the standard definition (details in the real-trig sibling catalog)
+Walsh-Hadamard transform as group DFT: the DFT over Z_2**m (see group part); the WHT matrix is the m-fold Kronecker power of the 2 x 2 DFT matrix F_2 (details in the Walsh-Hadamard sibling catalog)
+DFT of size 2 equals the WHT of size 2: F_2 = [[1, 1], [1, -1]]
+Real-data DFT versus DCT usage: for real data the DFT yields floor(N/2) + 1 independent complex bins while the DCT yields N real coefficients with a better-behaved boundary extension
+Relation to the Z-transform and DTFT siblings: see the DTFT and sampling sibling catalog for the continuous-frequency version and the Z-transform catalog for the polynomial-evaluation viewpoint
+Relation to FFT algorithm siblings: operation counts, butterflies, radix variants, Bluestein, Rader and Winograd implementations are in the FFT sibling catalog; this catalog states only the transform and its mathematics
+Relation to multidimensional siblings: separable 2D and N-D transforms and fftshift in higher dimensions are in the FFT2/ND sibling catalog
+Relation to the NTT sibling: the DFT over a finite field or Z_p (group part) is developed in the NTT sibling catalog
