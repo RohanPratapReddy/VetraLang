@@ -313,6 +313,202 @@ Difference Table First Entries:
 | H_k (harmonic) | 0, 1, -1/2, 1/3, -1/4, 1/5, -1/6, 1/7, -1/8, 1/9, -1/10, ... |
 | Fibonacci and Lucas closed forms | Delta**n F_k = F_(k-n), Delta**n L_k = L_(k-n) (extended to negative index by F_(-m) = (-1)**(m+1) F_m, L_(-m) = (-1)**m L_m); hence Delta**n F_0 = (-1)**(n+1) F_n, Delta**n L_0 = (-1)**n L_n |
 
+Operator Polynomial Identities:
+
+| operator expression | identity (exact, checked as formal series in h*D) |
+|---|---|
+| **Change of step: Delta_(m*h) in terms of Delta_h** | |
+| Delta_(2*h) | Delta**2 + 2*Delta (= (1 + Delta)**2 - 1) |
+| Delta_(3*h) | Delta**3 + 3*Delta**2 + 3*Delta (= (1 + Delta)**3 - 1) |
+| Delta_(4*h) | Delta**4 + 4*Delta**3 + 6*Delta**2 + 4*Delta (= (1 + Delta)**4 - 1) |
+| Delta_(5*h) | Delta**5 + 5*Delta**4 + 10*Delta**3 + 10*Delta**2 + 5*Delta (= (1 + Delta)**5 - 1) |
+| Delta_(6*h) | Delta**6 + 6*Delta**5 + 15*Delta**4 + 20*Delta**3 + 15*Delta**2 + 6*Delta (= (1 + Delta)**6 - 1) |
+| Delta_(7*h) | Delta**7 + 7*Delta**6 + 21*Delta**5 + 35*Delta**4 + 35*Delta**3 + 21*Delta**2 + 7*Delta (= (1 + Delta)**7 - 1) |
+| **Change of step for central differences** | |
+| delta_(2*h) | mu_h*delta_h*(2) (z = delta_h**2) |
+| delta_(3*h) | delta_h*(z + 3) (z = delta_h**2) |
+| delta_(4*h) | mu_h*delta_h*(2*z + 4) (z = delta_h**2) |
+| delta_(5*h) | delta_h*(z**2 + 5*z + 5) (z = delta_h**2) |
+| delta_(6*h) | mu_h*delta_h*(2*z**2 + 8*z + 6) (z = delta_h**2) |
+| delta_(7*h) | delta_h*(z**3 + 7*z**2 + 14*z + 7) (z = delta_h**2) |
+| **Chebyshev relations between shifts and delta**2** | |
+| E**2 + E**(-2) | z**2 + 4*z + 2 with z = delta**2 (= 2 T_2(1 + z/2)) |
+| E**3 + E**(-3) | z**3 + 6*z**2 + 9*z + 2 with z = delta**2 (= 2 T_3(1 + z/2)) |
+| E**4 + E**(-4) | z**4 + 8*z**3 + 20*z**2 + 16*z + 2 with z = delta**2 (= 2 T_4(1 + z/2)) |
+| E**5 + E**(-5) | z**5 + 10*z**4 + 35*z**3 + 50*z**2 + 25*z + 2 with z = delta**2 (= 2 T_5(1 + z/2)) |
+| E**6 + E**(-6) | z**6 + 12*z**5 + 54*z**4 + 112*z**3 + 105*z**2 + 36*z + 2 with z = delta**2 (= 2 T_6(1 + z/2)) |
+| E**7 + E**(-7) | z**7 + 14*z**6 + 77*z**5 + 210*z**4 + 294*z**3 + 196*z**2 + 49*z + 2 with z = delta**2 (= 2 T_7(1 + z/2)) |
+| (E**2 - E**(-2))/(E - E**(-1)) | z + 2 with z = delta**2 (= U_1(1 + z/2), Chebyshev polynomial of the second kind) |
+| (E**3 - E**(-3))/(E - E**(-1)) | z**2 + 4*z + 3 with z = delta**2 (= U_2(1 + z/2), Chebyshev polynomial of the second kind) |
+| (E**4 - E**(-4))/(E - E**(-1)) | z**3 + 6*z**2 + 10*z + 4 with z = delta**2 (= U_3(1 + z/2), Chebyshev polynomial of the second kind) |
+| (E**5 - E**(-5))/(E - E**(-1)) | z**4 + 8*z**3 + 21*z**2 + 20*z + 5 with z = delta**2 (= U_4(1 + z/2), Chebyshev polynomial of the second kind) |
+| (E**6 - E**(-6))/(E - E**(-1)) | z**5 + 10*z**4 + 36*z**3 + 56*z**2 + 35*z + 6 with z = delta**2 (= U_5(1 + z/2), Chebyshev polynomial of the second kind) |
+| **Fractional shifts and central operators as series in Delta and nabla** | |
+| E**(1/2) in Delta | (1 + Delta)**(1/2) = 1 + (1/2)*Delta - (1/8)*Delta**2 + (1/16)*Delta**3 - (5/128)*Delta**4 + (7/256)*Delta**5 - (21/1024)*Delta**6 + ... |
+| E**(-1/2) in Delta | (1 + Delta)**(-1/2) = 1 - (1/2)*Delta + (3/8)*Delta**2 - (5/16)*Delta**3 + (35/128)*Delta**4 - (63/256)*Delta**5 + (231/1024)*Delta**6 + ... |
+| E**(3/2) in Delta | (1 + Delta)**(3/2) = 1 + (3/2)*Delta + (3/8)*Delta**2 - (1/16)*Delta**3 + (3/128)*Delta**4 - (3/256)*Delta**5 + (7/1024)*Delta**6 + ... |
+| E**(-3/2) in Delta | (1 + Delta)**(-3/2) = 1 - (3/2)*Delta + (15/8)*Delta**2 - (35/16)*Delta**3 + (315/128)*Delta**4 - (693/256)*Delta**5 + (3003/1024)*Delta**6 + ... |
+| E**(1/3) in Delta | (1 + Delta)**(1/3) = 1 + (1/3)*Delta - (1/9)*Delta**2 + (5/81)*Delta**3 - (10/243)*Delta**4 + (22/729)*Delta**5 - (154/6561)*Delta**6 + ... |
+| E**(1/2) in nabla | (1 - nabla)**(-1/2) = 1 + (1/2)*nabla + (3/8)*nabla**2 + (5/16)*nabla**3 + (35/128)*nabla**4 + (63/256)*nabla**5 + (231/1024)*nabla**6 + ... |
+| E**(-1/2) in nabla | (1 - nabla)**(1/2) = 1 - (1/2)*nabla - (1/8)*nabla**2 - (1/16)*nabla**3 - (5/128)*nabla**4 - (7/256)*nabla**5 - (21/1024)*nabla**6 + ... |
+| E**(3/2) in nabla | (1 - nabla)**(-3/2) = 1 + (3/2)*nabla + (15/8)*nabla**2 + (35/16)*nabla**3 + (315/128)*nabla**4 + (693/256)*nabla**5 + (3003/1024)*nabla**6 + ... |
+| delta in Delta | delta = Delta*(1 + Delta)**(-1/2) = Delta - (1/2)*Delta**2 + (3/8)*Delta**3 - (5/16)*Delta**4 + (35/128)*Delta**5 - (63/256)*Delta**6 + (231/1024)*Delta**7 + ... |
+| mu in Delta | mu = (1 + Delta/2)*(1 + Delta)**(-1/2) = 1 + (1/8)*Delta**2 - (1/8)*Delta**3 + (15/128)*Delta**4 - (7/64)*Delta**5 + (105/1024)*Delta**6 - (99/1024)*Delta**7 + ... |
+| delta in nabla | delta = nabla*(1 - nabla)**(-1/2) = nabla + (1/2)*nabla**2 + (3/8)*nabla**3 + (5/16)*nabla**4 + (35/128)*nabla**5 + (63/256)*nabla**6 + (231/1024)*nabla**7 + ... |
+| Delta in nabla and nabla in Delta | Delta = nabla/(1 - nabla) = nabla + nabla**2 + nabla**3 + ...; nabla = Delta/(1 + Delta) = Delta - Delta**2 + Delta**3 - ... |
+| Delta**2 in nabla | nabla**2 (1 - nabla)**(-2) = nabla**2 + 2*nabla**3 + 3*nabla**4 + 4*nabla**5 + 5*nabla**6 + 6*nabla**7 + ... |
+| Delta**3 in nabla | nabla**3 (1 - nabla)**(-3) = nabla**3 + 3*nabla**4 + 6*nabla**5 + 10*nabla**6 + 15*nabla**7 + 21*nabla**8 + ... |
+| Delta**4 in nabla | nabla**4 (1 - nabla)**(-4) = nabla**4 + 4*nabla**5 + 10*nabla**6 + 20*nabla**7 + 35*nabla**8 + 56*nabla**9 + ... |
+| Delta**5 in nabla | nabla**5 (1 - nabla)**(-5) = nabla**5 + 5*nabla**6 + 15*nabla**7 + 35*nabla**8 + 70*nabla**9 + 126*nabla**10 + ... |
+
+Difference Polynomials of Powers (h = 1):
+
+| operator applied to x**k | polynomial (for step h replace x by x/h and multiply by h**k) |
+|---|---|
+| **Forward difference Delta x**k** | |
+| Delta x**2 | 2*x + 1 |
+| Delta x**3 | 3*x**2 + 3*x + 1 |
+| Delta x**4 | 4*x**3 + 6*x**2 + 4*x + 1 |
+| Delta x**5 | 5*x**4 + 10*x**3 + 10*x**2 + 5*x + 1 |
+| Delta x**6 | 6*x**5 + 15*x**4 + 20*x**3 + 15*x**2 + 6*x + 1 |
+| Delta x**7 | 7*x**6 + 21*x**5 + 35*x**4 + 35*x**3 + 21*x**2 + 7*x + 1 |
+| Delta x**8 | 8*x**7 + 28*x**6 + 56*x**5 + 70*x**4 + 56*x**3 + 28*x**2 + 8*x + 1 |
+| Delta x**9 | 9*x**8 + 36*x**7 + 84*x**6 + 126*x**5 + 126*x**4 + 84*x**3 + 36*x**2 + 9*x + 1 |
+| Delta x**10 | 10*x**9 + 45*x**8 + 120*x**7 + 210*x**6 + 252*x**5 + 210*x**4 + 120*x**3 + 45*x**2 + 10*x + 1 |
+| **Backward difference nabla x**k** | |
+| nabla x**2 | 2*x - 1 |
+| nabla x**3 | 3*x**2 - 3*x + 1 |
+| nabla x**4 | 4*x**3 - 6*x**2 + 4*x - 1 |
+| nabla x**5 | 5*x**4 - 10*x**3 + 10*x**2 - 5*x + 1 |
+| nabla x**6 | 6*x**5 - 15*x**4 + 20*x**3 - 15*x**2 + 6*x - 1 |
+| nabla x**7 | 7*x**6 - 21*x**5 + 35*x**4 - 35*x**3 + 21*x**2 - 7*x + 1 |
+| nabla x**8 | 8*x**7 - 28*x**6 + 56*x**5 - 70*x**4 + 56*x**3 - 28*x**2 + 8*x - 1 |
+| **Second central difference delta**2 x**k** | |
+| delta**2 x**2 | 2 |
+| delta**2 x**3 | 6*x |
+| delta**2 x**4 | 12*x**2 + 2 |
+| delta**2 x**5 | 20*x**3 + 10*x |
+| delta**2 x**6 | 30*x**4 + 30*x**2 + 2 |
+| delta**2 x**7 | 42*x**5 + 70*x**3 + 14*x |
+| delta**2 x**8 | 56*x**6 + 140*x**4 + 56*x**2 + 2 |
+| delta**2 x**9 | 72*x**7 + 252*x**5 + 168*x**3 + 18*x |
+| delta**2 x**10 | 90*x**8 + 420*x**6 + 420*x**4 + 90*x**2 + 2 |
+| **Third central difference delta**3 x**k** | |
+| delta**3 x**3 | 6 |
+| delta**3 x**4 | 24*x |
+| delta**3 x**5 | 60*x**2 + 15 |
+| delta**3 x**6 | 120*x**3 + 90*x |
+| delta**3 x**7 | 210*x**4 + 315*x**2 + 273/8 |
+| delta**3 x**8 | 336*x**5 + 840*x**3 + 273*x |
+| **Fourth central difference delta**4 x**k** | |
+| delta**4 x**4 | 24 |
+| delta**4 x**5 | 120*x |
+| delta**4 x**6 | 360*x**2 + 120 |
+| delta**4 x**7 | 840*x**3 + 840*x |
+| delta**4 x**8 | 1680*x**4 + 3360*x**2 + 504 |
+| delta**4 x**9 | 3024*x**5 + 10080*x**3 + 4536*x |
+| delta**4 x**10 | 5040*x**6 + 25200*x**4 + 22680*x**2 + 2040 |
+| **Average mu x**k** | |
+| mu x**2 | x**2 + 1/4 |
+| mu x**3 | x**3 + (3/4)*x |
+| mu x**4 | x**4 + (3/2)*x**2 + 1/16 |
+| mu x**5 | x**5 + (5/2)*x**3 + (5/16)*x |
+| mu x**6 | x**6 + (15/4)*x**4 + (15/16)*x**2 + 1/64 |
+| mu x**7 | x**7 + (21/4)*x**5 + (35/16)*x**3 + (7/64)*x |
+| mu x**8 | x**8 + 7*x**6 + (35/8)*x**4 + (7/16)*x**2 + 1/256 |
+| **Odd central combination mu*delta x**k = (f(x+1) - f(x-1))/2** | |
+| mu*delta x**2 | 2*x |
+| mu*delta x**3 | 3*x**2 + 1 |
+| mu*delta x**4 | 4*x**3 + 4*x |
+| mu*delta x**5 | 5*x**4 + 10*x**2 + 1 |
+| mu*delta x**6 | 6*x**5 + 20*x**3 + 6*x |
+| mu*delta x**7 | 7*x**6 + 35*x**4 + 21*x**2 + 1 |
+| mu*delta x**8 | 8*x**7 + 56*x**5 + 56*x**3 + 8*x |
+
+Newton-Cotes and Open Rules from Newton Interpolation:
+
+| rule | weights, exactness and error (h = node spacing) |
+|---|---|
+| **Closed Newton-Cotes rules (n intervals, integral(x_0..x_n) f = h sum_j w_j f_j + E)** | |
+| closed n = 1 | w = (1/2)*[1, 1]; exact for degree <= 1; E = -1/12 * h**3 * f**(2)(xi) |
+| closed n = 2 | w = (1/3)*[1, 4, 1]; exact for degree <= 3; E = -1/90 * h**5 * f**(4)(xi) |
+| closed n = 3 | w = (1/8)*[3, 9, 9, 3]; exact for degree <= 3; E = -3/80 * h**5 * f**(4)(xi) |
+| closed n = 4 | w = (1/45)*[14, 64, 24, 64, 14]; exact for degree <= 5; E = -8/945 * h**7 * f**(6)(xi) |
+| closed n = 5 | w = (1/288)*[95, 375, 250, 250, 375, 95]; exact for degree <= 5; E = -275/12096 * h**7 * f**(6)(xi) |
+| closed n = 6 | w = (1/140)*[41, 216, 27, 272, 27, 216, 41]; exact for degree <= 7; E = -9/1400 * h**9 * f**(8)(xi) |
+| closed n = 7 | w = (1/17280)*[5257, 25039, 9261, 20923, 20923, 9261, 25039, 5257]; exact for degree <= 7; E = -8183/518400 * h**9 * f**(8)(xi) |
+| closed n = 8 | w = (1/14175)*[3956, 23552, -3712, 41984, -18160, 41984, -3712, 23552, 3956]; exact for degree <= 9; E = -2368/467775 * h**11 * f**(10)(xi) |
+| closed n = 9 | w = (1/89600)*[25713, 141669, 9720, 174096, 52002, 52002, 174096, 9720, 141669, 25713]; exact for degree <= 9; E = -4671/394240 * h**11 * f**(10)(xi) |
+| closed n = 10 | w = (1/299376)*[80335, 531500, -242625, 1362000, -1302750, 2136840, -1302750, 1362000, -242625, 531500, 80335]; exact for degree <= 11; E = -673175/163459296 * h**13 * f**(12)(xi) |
+| **Open Newton-Cotes rules (interior nodes x_1..x_(n-1) of n intervals)** | |
+| open n = 2 (1 nodes) | w = (1/1)*[2]; exact for degree <= 1; E = 1/3 * h**3 * f**(2)(xi) |
+| open n = 3 (2 nodes) | w = (1/2)*[3, 3]; exact for degree <= 1; E = 3/4 * h**3 * f**(2)(xi) |
+| open n = 4 (3 nodes) | w = (1/3)*[8, -4, 8]; exact for degree <= 3; E = 14/45 * h**5 * f**(4)(xi) |
+| open n = 5 (4 nodes) | w = (1/24)*[55, 5, 5, 55]; exact for degree <= 3; E = 95/144 * h**5 * f**(4)(xi) |
+| open n = 6 (5 nodes) | w = (1/10)*[33, -42, 78, -42, 33]; exact for degree <= 5; E = 41/140 * h**7 * f**(6)(xi) |
+| open n = 7 (6 nodes) | w = (1/1440)*[4277, -3171, 3934, 3934, -3171, 4277]; exact for degree <= 5; E = 5257/8640 * h**7 * f**(6)(xi) |
+| open n = 8 (7 nodes) | w = (1/945)*[3680, -7632, 17568, -19672, 17568, -7632, 3680]; exact for degree <= 7; E = 3956/14175 * h**9 * f**(8)(xi) |
+
+Linear Multistep Coefficients from Difference Operators:
+
+| method | coefficients (y_(n+1) in terms of past values; h step) and local error constant |
+|---|---|
+| **Adams-Bashforth (explicit): y_(n+1) = y_n + h sum_(j=0..p-1) b_j f_(n-j)** | |
+| AB1 (order 1) | b = [1] (b_0 multiplies f_n); local truncation error (exact minus method) 1/2*h**2*y**(2) |
+| AB2 (order 2) | b = [3/2, -1/2] (b_0 multiplies f_n); local truncation error (exact minus method) 5/12*h**3*y**(3) |
+| AB3 (order 3) | b = [23/12, -4/3, 5/12] (b_0 multiplies f_n); local truncation error (exact minus method) 3/8*h**4*y**(4) |
+| AB4 (order 4) | b = [55/24, -59/24, 37/24, -3/8] (b_0 multiplies f_n); local truncation error (exact minus method) 251/720*h**5*y**(5) |
+| AB5 (order 5) | b = [1901/720, -1387/360, 109/30, -637/360, 251/720] (b_0 multiplies f_n); local truncation error (exact minus method) 95/288*h**6*y**(6) |
+| AB6 (order 6) | b = [4277/1440, -2641/480, 4991/720, -3649/720, 959/480, -95/288] (b_0 multiplies f_n); local truncation error (exact minus method) 19087/60480*h**7*y**(7) |
+| AB7 (order 7) | b = [198721/60480, -18637/2520, 235183/20160, -10754/945, 135713/20160, -5603/2520, 19087/60480] (b_0 multiplies f_n); local truncation error (exact minus method) 5257/17280*h**8*y**(8) |
+| AB8 (order 8) | b = [16083/4480, -1152169/120960, 242653/13440, -296053/13440, 2102243/120960, -115747/13440, 32863/13440, -5257/17280] (b_0 multiplies f_n); local truncation error (exact minus method) 1070017/3628800*h**9*y**(9) |
+| **Adams-Moulton (implicit): y_(n+1) = y_n + h sum_(j=0..p-1) b_j f_(n+1-j)** | |
+| AM1 (order 1) | b = [1] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -1/2*h**2*y**(2) |
+| AM2 (order 2) | b = [1/2, 1/2] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -1/12*h**3*y**(3) |
+| AM3 (order 3) | b = [5/12, 2/3, -1/12] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -1/24*h**4*y**(4) |
+| AM4 (order 4) | b = [3/8, 19/24, -5/24, 1/24] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -19/720*h**5*y**(5) |
+| AM5 (order 5) | b = [251/720, 323/360, -11/30, 53/360, -19/720] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -3/160*h**6*y**(6) |
+| AM6 (order 6) | b = [95/288, 1427/1440, -133/240, 241/720, -173/1440, 3/160] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -863/60480*h**7*y**(7) |
+| AM7 (order 7) | b = [19087/60480, 2713/2520, -15487/20160, 586/945, -6737/20160, 263/2520, -863/60480] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -275/24192*h**8*y**(8) |
+| AM8 (order 8) | b = [5257/17280, 139849/120960, -4511/4480, 123133/120960, -88547/120960, 1537/4480, -11351/120960, 275/24192] (b_0 multiplies f_(n+1)); local truncation error (exact minus method) -33953/3628800*h**9*y**(9) |
+| **Backward differentiation formulas: sum_(j=0..k) a_j y_(n+1-j) = h f_(n+1)** | |
+| BDF1 (order 1) | a = [1, -1] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/2*h**2*y**(2); A(alpha)-stability angle (computed) 90 degrees (A-stable) |
+| BDF2 (order 2) | a = [3/2, -2, 1/2] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/3*h**3*y**(3); A(alpha)-stability angle (computed) 90 degrees (A-stable) |
+| BDF3 (order 3) | a = [11/6, -3, 3/2, -1/3] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/4*h**4*y**(4); A(alpha)-stability angle (computed) 86.03 degrees |
+| BDF4 (order 4) | a = [25/12, -4, 3, -4/3, 1/4] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/5*h**5*y**(5); A(alpha)-stability angle (computed) 73.35 degrees |
+| BDF5 (order 5) | a = [137/60, -5, 5, -10/3, 5/4, -1/5] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/6*h**6*y**(6); A(alpha)-stability angle (computed) 51.84 degrees |
+| BDF6 (order 6) | a = [49/20, -6, 15/2, -20/3, 15/4, -6/5, 1/6] (a_0 multiplies y_(n+1)); derivative error (approximation minus exact y'(t_(n+1))) -1/7*h**7*y**(7); A(alpha)-stability angle (computed) 17.84 degrees |
+| BDF7 (order 7) | a = [363/140, -7, 21/2, -35/3, 35/4, -21/5, 7/6, -1/7]; derivative error -1/8*h**8*y**(8); zero-unstable (not convergent) for k >= 7 |
+
+Binomial, Stirling and Eulerian Identities from Differences:
+
+Fubini Numbers: a(n) = sum_k k! S(n,k) = 1, 1, 3, 13, 75, 541, 4683, 47293 (ordered set partitions, n = 0..7); a(n) = sum_(k) Delta**k x**n at 0 (sum of all Newton coefficients of x**n)
+Alternating Fubini Sum: sum_(k=0..n) (-1)**k k! S(n,k) = (-1)**n (evaluates the Newton series of x**n at x = -1)
+Stirling Convolution Recurrences: S(n+1,k+1) = sum_(j=0..n) C(n,j) S(j,k); c(n+1,k+1) = sum_(j=0..n) (n!/j!) c(j,k) (unsigned first kind)
+Bell Recurrence: B_(n+1) = sum_(k=0..n) C(n,k) B_k (the binomial transform of the Bell sequence is the shifted Bell sequence)
+Spivey Formula: B_(n+m) = sum_(k=0..n) sum_(j=0..m) j**(n-k) S(m,j) C(n,k) B_k
+Touchard Congruence: B_(p+n) = B_n + B_(n+1) (mod p) for prime p, n >= 0 (a congruence of the shift form (E**p - E - 1) B = 0 mod p)
+Hockey Stick (Antidifference of Binomials): sum_(k=m..n) C(k,m) = C(n+1,m+1), i.e. Sigma C(x,m) = C(x,m+1); iterated: Delta**(-j) C(x,m) = C(x,m+j)
+Alternating Sum of nth Powers: sum_(k=0..n) (-1)**k C(n,k) (x + k)**n = (-1)**n n! for every x (Delta**n x**n = n!); sum_(k=0..n) (-1)**k C(n,k) (x + k)**m = 0 for m < n
+Eulerian Numbers: A(n,k) = sum_(j=0..k+1) (-1)**j C(n+1,j) (k+1-j)**n counts permutations of n with k descents (0 <= k <= n-1); A(n,k) = A(n,n-1-k); sum_k A(n,k) = n!; recurrence A(n,k) = (k+1) A(n-1,k) + (n-k) A(n-1,k-1)
+Worpitzky Identity: x**n = sum_(k=0..n-1) A(n,k) C(x + k, n) for n >= 1 (expansion of x**n in the basis of shifted binomials; coefficients are the Eulerian numbers)
+Eulerian Generating Function: sum_(m>=0) (m+1)**n t**m = sum_(k=0..n-1) A(n,k) t**k/(1 - t)**(n+1) (\|t\| < 1, n >= 1)
+
+Eulerian Number Triangle:
+
+| n | A(n,0), A(n,1), ..., A(n,n-1) |
+|---|---|
+| 1 | 1 |
+| 2 | 1, 1 |
+| 3 | 1, 4, 1 |
+| 4 | 1, 11, 11, 1 |
+| 5 | 1, 26, 66, 26, 1 |
+| 6 | 1, 57, 302, 302, 57, 1 |
+| 7 | 1, 120, 1191, 2416, 1191, 120, 1 |
+| 8 | 1, 247, 4293, 15619, 15619, 4293, 247, 1 |
+| 9 | 1, 502, 14608, 88234, 156190, 88234, 14608, 502, 1 |
+| 10 | 1, 1013, 47840, 455192, 1310354, 1310354, 455192, 47840, 1013, 1 |
+
 ==================== INTERPOLATION FORMULAS AND DIVIDED DIFFERENCES ====================
 
 
@@ -460,7 +656,7 @@ Condition Numbers of Interpolation Matrices (exact):
 ==================== FINITE-DIFFERENCE APPROXIMATIONS OF DERIVATIVES ====================
 
 
-Finite-Difference Weights: Definitions and Fornberg Algorithm:
+Finite-Difference Weights, Definitions and Fornberg Algorithm:
 
 Finite-Difference Approximation: h**(-d) sum_j w_j f(x + o_j*h) approximates f**(d)(x); the weights w_j are chosen so the formula is exact for polynomials up to degree n-1 on n nodes; the formal order p is the smallest p with error C*h**p*f**(d+p)(x) + ... (C the leading error constant)
 Moment Conditions: weights satisfy sum_j w_j o_j**k = d! delta_(k,d) for k = 0..n-1 (Vandermonde system with right-hand side d!*e_d); the error constant is C = (1/(d+p)!) sum_j w_j o_j**(d+p) where d+p is the first index k > d with a nonzero moment
@@ -640,7 +836,7 @@ Staggered-Grid Stencils (data at half-integer offsets):
 
 Modified Wavenumber of Central Stencils:
 
-| stencil | modified wavenumber kappa'(kappa) (kappa = k*h); series and resolving limit kappa_r (|kappa' - kappa| <= 0.01, computed) |
+| stencil | modified wavenumber kappa'(kappa) (kappa = k*h); series and resolving limit kappa_r (\|kappa' - kappa\| <= 0.01, computed) |
 |---|---|
 | **First derivative kappa' = sum_(j>0) 2*a_j*sin(j*kappa)** | |
 | central d = 1, p = 2 | kappa' = kappa - (1/6)*kappa**3 + (1/120)*kappa**5 + ...; kappa_r = 0.392 (16.0 points per wavelength) |
@@ -670,7 +866,7 @@ Modified Wavenumber of Central Stencils:
 | Points per wavelength rule | a p-th order central scheme needs about 2*pi/kappa_r points per wavelength for 1 percent error; kappa_r grows with p (computed kappa_r: 0.39 for p = 2 up to 1.57 for p = 12, see the table) |
 | Dispersion error of one-sided upwind schemes | one-sided first-order stencils have complex kappa': forward difference kappa' = sin(kappa) + i*(1 - cos(kappa)), backward difference kappa' = sin(kappa) - i*(1 - cos(kappa)); the imaginary part 2*sin(kappa/2)**2 is numerical dissipation (for u_t + c u_x = 0 with c > 0 the backward stencil damps, the forward stencil amplifies) |
 
-Compact (Pade, Lele) Schemes: Definitions:
+Compact (Pade, Lele) Schemes, Definitions:
 
 Compact First-Derivative Family (Lele 1992): beta f'_(i-2) + alpha f'_(i-1) + f'_i + alpha f'_(i+1) + beta f'_(i+2) = a (f_(i+1) - f_(i-1))/(2h) + b (f_(i+2) - f_(i-2))/(4h) + c (f_(i+3) - f_(i-3))/(6h); implicit: a banded linear system for the f' values (tridiagonal when beta = 0, solved by the Thomas algorithm in O(N), pentadiagonal otherwise, cyclic variants for periodic grids)
 Modified Wavenumber of the Compact Family: kappa'(kappa) = (a sin(kappa) + (b/2) sin(2 kappa) + (c/3) sin(3 kappa)) / (1 + 2 alpha cos(kappa) + 2 beta cos(2 kappa)) with kappa = k*h (substitute f = e**(i k x)); a rational function, hence the spectral-like resolution at fixed stencil width
@@ -683,7 +879,7 @@ Compact Filters (Lele 1992, Gaitonde-Visbal): low-pass filter alpha_f f^_(i-1) +
 
 Compact First-Derivative Schemes (verified):
 
-| scheme | coefficients; accuracy; modified wavenumber series; resolution kappa_r (|kappa' - kappa| <= 0.01, computed) |
+| scheme | coefficients; accuracy; modified wavenumber series; resolution kappa_r (\|kappa' - kappa\| <= 0.01, computed) |
 |---|---|
 | **Lele first-derivative family** | |
 | explicit 2nd order (alpha = beta = 0) | alpha = 0, beta = 0, a = 1, b = 0, c = 0; order 2, error C = 1/6 (approx - exact = C*h**2*f**(3)); kappa' = kappa - (1/6)*kappa**3 + (1/120)*kappa**5 + ...; kappa_r = 0.392 |
@@ -765,6 +961,317 @@ Non-Uniform and Stretched Grids:
 | Second-derivative stencil with weights summing to zero and exactness of quadratics | any non-uniform second-derivative stencil on n points has order n-2 in general (n-1 for symmetric spacing, since the odd error term vanishes); at the boundary one-sided non-uniform stencils lose one order relative to the interior |
 | Lagrange differentiation matrix D_ij on arbitrary nodes | D_ij = (w_j/w_i)/(x_i - x_j) for i != j, D_ii = -sum_(j != i) D_ij (barycentric weights w); D_ij f_j gives the derivative of the interpolating polynomial (rows sum to zero); second derivative D^(2) = D**2 (or Fornberg weights for local stencils) |
 
+Backward Difference Stencils on a Uniform Grid:
+
+| derivative and accuracy order p (backward, offsets -(d+p-1)..0) | weights w_(-(d+p-1)..0) in h**(-d) sum_j w_j f(x + j*h) ; error constant C (approximation - exact = C*h**p*f**(d+p)(x) + ...) |
+|---|---|
+| **Backward stencils for f**(1)** | |
+| d = 1, p = 1 (2 points) | w = [-1, 1]; C = -1/2 |
+| d = 1, p = 2 (3 points) | w = [1/2, -2, 3/2]; C = -1/3 |
+| d = 1, p = 3 (4 points) | w = [-1/3, 3/2, -3, 11/6]; C = -1/4 |
+| d = 1, p = 4 (5 points) | w = [1/4, -4/3, 3, -4, 25/12]; C = -1/5 |
+| d = 1, p = 5 (6 points) | w = [-1/5, 5/4, -10/3, 5, -5, 137/60]; C = -1/6 |
+| d = 1, p = 6 (7 points) | w = [1/6, -6/5, 15/4, -20/3, 15/2, -6, 49/20]; C = -1/7 |
+| **Backward stencils for f**(2)** | |
+| d = 2, p = 1 (3 points) | w = [1, -2, 1]; C = -1 |
+| d = 2, p = 2 (4 points) | w = [-1, 4, -5, 2]; C = -11/12 |
+| d = 2, p = 3 (5 points) | w = [11/12, -14/3, 19/2, -26/3, 35/12]; C = -5/6 |
+| d = 2, p = 4 (6 points) | w = [-5/6, 61/12, -13, 107/6, -77/6, 15/4]; C = -137/180 |
+| d = 2, p = 5 (7 points) | w = [137/180, -27/5, 33/2, -254/9, 117/4, -87/5, 203/45]; C = -7/10 |
+| d = 2, p = 6 (8 points) | w = [-7/10, 1019/180, -201/10, 41, -949/18, 879/20, -223/10, 469/90]; C = -363/560 |
+| **Backward stencils for f**(3)** | |
+| d = 3, p = 1 (4 points) | w = [-1, 3, -3, 1]; C = -3/2 |
+| d = 3, p = 2 (5 points) | w = [3/2, -7, 12, -9, 5/2]; C = -7/4 |
+| d = 3, p = 3 (6 points) | w = [-7/4, 41/4, -49/2, 59/2, -71/4, 17/4]; C = -15/8 |
+| d = 3, p = 4 (7 points) | w = [15/8, -13, 307/8, -62, 461/8, -29, 49/8]; C = -29/15 |
+| d = 3, p = 5 (8 points) | w = [-29/15, 1849/120, -268/5, 2545/24, -389/3, 3929/40, -638/15, 967/120]; C = -469/240 |
+| d = 3, p = 6 (9 points) | w = [469/240, -527/30, 561/8, -4891/30, 1457/6, -2391/10, 18353/120, -349/6, 801/80]; C = -29531/15120 |
+| **Backward stencils for f**(4)** | |
+| d = 4, p = 1 (5 points) | w = [1, -4, 6, -4, 1]; C = -2 |
+| d = 4, p = 2 (6 points) | w = [-2, 11, -24, 26, -14, 3]; C = -17/6 |
+| d = 4, p = 3 (7 points) | w = [17/6, -19, 107/2, -242/3, 137/2, -31, 35/6]; C = -7/2 |
+| d = 4, p = 4 (8 points) | w = [-7/2, 82/3, -185/2, 176, -1219/6, 142, -111/2, 28/3]; C = -967/240 |
+| d = 4, p = 5 (9 points) | w = [967/240, -536/15, 2803/20, -4772/15, 10993/24, -2144/5, 15289/60, -1316/15, 1069/80]; C = -89/20 |
+| d = 4, p = 6 (10 points) | w = [-89/20, 10579/240, -2939/15, 10279/20, -5273/6, 122249/120, -4013/5, 24901/60, -7667/60, 285/16]; C = -4523/945 |
+
+Central Stencils for Fifth to Eighth Derivatives:
+
+| derivative and accuracy order p | weights w_(-m..m) ; error constant C |
+|---|---|
+| **Central stencils for f**(7)** | |
+| d = 7, p = 2 (9 points) | w = [-1/2, 3, -7, 7, 0, -7, 7, -3, 1/2]; C = 5/12 |
+| d = 7, p = 4 (11 points) | w = [5/24, -13/6, 69/8, -17, 63/4, 0, -63/4, 17, -69/8, 13/6, -5/24]; C = -31/240 |
+| d = 7, p = 6 (13 points) | w = [-31/480, 41/48, -601/120, 755/48, -885/32, 971/40, 0, -971/40, 885/32, -755/48, 601/120, -41/48, 31/480]; C = 311/8640 |
+| **Central stencils for f**(8)** | |
+| d = 8, p = 2 (9 points) | w = [1, -8, 28, -56, 70, -56, 28, -8, 1]; C = 1/3 |
+| d = 8, p = 4 (11 points) | w = [-1/3, 13/3, -23, 68, -126, 154, -126, 68, -23, 13/3, -1/3]; C = -31/360 |
+| d = 8, p = 6 (13 points) | w = [31/360, -41/30, 601/60, -755/18, 885/8, -971/5, 7007/30, -971/5, 885/8, -755/18, 601/60, -41/30, 31/360]; C = 311/15120 |
+
+Additional Biased Stencils:
+
+| derivative d, N points, s points to the left | weights w_(-s..N-1-s) ; order p, constant C |
+|---|---|
+| **Left-biased stencils (s > N/2 - 1 mirrors of the earlier table) for f**(1)** | |
+| d = 1, N = 4, s = 2 | w = [1/6, -1, 1/2, 1/3]; p = 3, C = 1/12 |
+| d = 1, N = 5, s = 3 | w = [-1/12, 1/2, -3/2, 5/6, 1/4]; p = 4, C = 1/20 |
+| d = 1, N = 6, s = 3 | w = [-1/30, 1/4, -1, 1/3, 1/2, -1/20]; p = 5, C = -1/60 |
+| d = 1, N = 6, s = 4 | w = [1/20, -1/3, 1, -2, 13/12, 1/5]; p = 5, C = 1/30 |
+| d = 1, N = 7, s = 4 | w = [1/60, -2/15, 1/2, -4/3, 7/12, 2/5, -1/30]; p = 6, C = -1/105 |
+| d = 1, N = 7, s = 5 | w = [-1/30, 1/4, -5/6, 5/3, -5/2, 77/60, 1/6]; p = 6, C = 1/42 |
+| d = 1, N = 8, s = 4 | w = [1/140, -1/15, 3/10, -1, 1/4, 3/5, -1/10, 1/105]; p = 7, C = 1/280 |
+| d = 1, N = 8, s = 5 | w = [-1/105, 1/12, -1/3, 5/6, -5/3, 47/60, 1/3, -1/42]; p = 7, C = -1/168 |
+| d = 1, N = 8, s = 6 | w = [1/42, -1/5, 3/4, -5/3, 5/2, -3, 29/20, 1/7]; p = 7, C = 1/56 |
+| d = 1, N = 9, s = 5 | w = [-1/280, 1/28, -1/6, 1/2, -5/4, 9/20, 1/2, -1/14, 1/168]; p = 8, C = 1/504 |
+| d = 1, N = 9, s = 6 | w = [1/168, -2/35, 1/4, -2/3, 5/4, -2, 19/20, 2/7, -1/56]; p = 8, C = -1/252 |
+| d = 1, N = 9, s = 7 | w = [-1/56, 1/6, -7/10, 7/4, -35/12, 7/2, -7/2, 223/140, 1/8]; p = 8, C = 1/72 |
+| **Left-biased stencils (s > N/2 - 1 mirrors of the earlier table) for f**(2)** | |
+| d = 2, N = 4, s = 2 | w = [0, 1, -2, 1]; p = 2, C = 1/12 |
+| d = 2, N = 5, s = 3 | w = [-1/12, 1/3, 1/2, -5/3, 11/12]; p = 3, C = 1/12 |
+| d = 2, N = 6, s = 3 | w = [0, -1/12, 4/3, -5/2, 4/3, -1/12]; p = 4, C = -1/90 |
+| d = 2, N = 6, s = 4 | w = [1/12, -1/2, 7/6, -1/3, -5/4, 5/6]; p = 4, C = 13/180 |
+| d = 2, N = 7, s = 4 | w = [1/90, -1/15, 1/12, 10/9, -7/3, 19/15, -13/180]; p = 5, C = -1/90 |
+| d = 2, N = 7, s = 5 | w = [-13/180, 31/60, -19/12, 47/18, -17/12, -49/60, 137/180]; p = 5, C = 11/180 |
+| d = 2, N = 8, s = 4 | w = [0, 1/90, -3/20, 3/2, -49/18, 3/2, -3/20, 1/90]; p = 6, C = 1/560 |
+| d = 2, N = 8, s = 5 | w = [-1/90, 4/45, -3/10, 17/36, 13/18, -21/10, 107/90, -11/180]; p = 6, C = -47/5040 |
+| d = 2, N = 8, s = 6 | w = [11/180, -1/2, 9/5, -67/18, 19/4, -27/10, -7/18, 7/10]; p = 6, C = 29/560 |
+| d = 2, N = 9, s = 5 | w = [-1/560, 1/70, -7/180, -1/20, 11/8, -118/45, 29/20, -19/140, 47/5040]; p = 7, C = 1/560 |
+| d = 2, N = 9, s = 6 | w = [47/5040, -3/35, 7/20, -37/45, 9/8, 1/5, -331/180, 39/35, -29/560]; p = 7, C = -19/2520 |
+| d = 2, N = 9, s = 7 | w = [-29/560, 599/1260, -39/20, 47/10, -529/72, 153/20, -83/20, 8/315, 363/560]; p = 7, C = 223/5040 |
+| **Left-biased stencils (s > N/2 - 1 mirrors of the earlier table) for f**(3)** | |
+| d = 3, N = 5, s = 3 | w = [1/2, -3, 6, -5, 3/2]; p = 2, C = -1/4 |
+| d = 3, N = 5, s = 4 | w = [3/2, -7, 12, -9, 5/2]; p = 2, C = -7/4 |
+| d = 3, N = 6, s = 3 | w = [1/4, -7/4, 7/2, -5/2, 1/4, 1/4]; p = 3, C = 1/8 |
+| d = 3, N = 6, s = 4 | w = [-1/4, 7/4, -11/2, 17/2, -25/4, 7/4]; p = 3, C = -1/8 |
+| d = 3, N = 6, s = 5 | w = [-7/4, 41/4, -49/2, 59/2, -71/4, 17/4]; p = 3, C = -15/8 |
+| d = 3, N = 7, s = 4 | w = [-1/8, 1, -29/8, 6, -35/8, 1, 1/8]; p = 4, C = 1/15 |
+| d = 3, N = 7, s = 5 | w = [1/8, -1, 29/8, -8, 83/8, -7, 15/8]; p = 4, C = -7/120 |
+| d = 3, N = 7, s = 6 | w = [15/8, -13, 307/8, -62, 461/8, -29, 49/8]; p = 4, C = -29/15 |
+| d = 3, N = 8, s = 4 | w = [-7/120, 8/15, -89/40, 11/3, -49/24, -2/5, 71/120, -1/15]; p = 5, C = -7/240 |
+| d = 3, N = 8, s = 5 | w = [1/15, -71/120, 12/5, -143/24, 25/3, -231/40, 22/15, 7/120]; p = 5, C = 3/80 |
+| d = 3, N = 8, s = 6 | w = [-7/120, 8/15, -89/40, 17/3, -241/24, 58/5, -889/120, 29/15]; p = 5, C = -1/48 |
+| d = 3, N = 8, s = 7 | w = [-29/15, 1849/120, -268/5, 2545/24, -389/3, 3929/40, -638/15, 967/120]; p = 5, C = -469/240 |
+| **Left-biased stencils (s > N/2 - 1 mirrors of the earlier table) for f**(4)** | |
+| d = 4, N = 6, s = 3 | w = [0, 1, -4, 6, -4, 1]; p = 2, C = 1/6 |
+| d = 4, N = 6, s = 4 | w = [-1, 6, -14, 16, -9, 2]; p = 2, C = -5/6 |
+| d = 4, N = 6, s = 5 | w = [-2, 11, -24, 26, -14, 3]; p = 2, C = -17/6 |
+| d = 4, N = 7, s = 4 | w = [-1/6, 1, -3/2, -2/3, 7/2, -3, 5/6]; p = 3, C = 1/6 |
+| d = 4, N = 7, s = 5 | w = [5/6, -6, 37/2, -92/3, 57/2, -14, 17/6]; p = 3, C = -2/3 |
+| d = 4, N = 7, s = 6 | w = [17/6, -19, 107/2, -242/3, 137/2, -31, 35/6]; p = 3, C = -7/2 |
+| d = 4, N = 8, s = 4 | w = [0, -1/6, 2, -13/2, 28/3, -13/2, 2, -1/6]; p = 4, C = -7/240 |
+| d = 4, N = 8, s = 5 | w = [1/6, -4/3, 9/2, -22/3, 31/6, 0, -11/6, 2/3]; p = 4, C = 11/80 |
+| d = 4, N = 8, s = 6 | w = [-2/3, 11/2, -20, 251/6, -54, 85/2, -56/3, 7/2]; p = 4, C = -127/240 |
+| d = 4, N = 8, s = 7 | w = [-7/2, 82/3, -185/2, 176, -1219/6, 142, -111/2, 28/3]; p = 4, C = -967/240 |
+| d = 4, N = 9, s = 5 | w = [7/240, -7/30, 13/20, 11/30, -107/24, 77/10, -341/60, 53/30, -11/80]; p = 5, C = -7/240 |
+| d = 4, N = 9, s = 6 | w = [-11/80, 19/15, -311/60, 61/5, -407/24, 193/15, -77/20, -11/15, 127/240]; p = 5, C = 13/120 |
+| d = 4, N = 9, s = 7 | w = [127/240, -49/10, 1219/60, -1489/30, 631/8, -2509/30, 3439/60, -229/10, 967/240]; p = 5, C = -101/240 |
+| d = 4, N = 9, s = 8 | w = [967/240, -536/15, 2803/20, -4772/15, 10993/24, -2144/5, 15289/60, -1316/15, 1069/80]; p = 5, C = -89/20 |
+| **Upwind-biased first-derivative stencils (wave propagation to the right, flow from the left)** | |
+| N = 3 points on offsets -1..1 | w = [-1/2, 0, 1/2]; p = 2, C = 1/6 |
+| N = 4 points on offsets -2..1 | w = [1/6, -1, 1/2, 1/3]; p = 3, C = 1/12 |
+| N = 5 points on offsets -3..1 | w = [-1/12, 1/2, -3/2, 5/6, 1/4]; p = 4, C = 1/20 |
+| N = 6 points on offsets -4..1 | w = [1/20, -1/3, 1, -2, 13/12, 1/5]; p = 5, C = 1/30 |
+| N = 7 points on offsets -5..1 | w = [-1/30, 1/4, -5/6, 5/3, -5/2, 77/60, 1/6]; p = 6, C = 1/42 |
+
+Interpolation and Derivative Weights at Fractional Points:
+
+| operation at x = x_0 + p*h from nodes | weights (index order of the node list) |
+|---|---|
+| **nodes -1,0,1,2 at p = 1/4** | |
+| f**(0)(x_0 + p h) h**0 | [-7/128, 105/128, 35/128, -5/128] |
+| f**(1)(x_0 + p h) h**1 | [-11/96, -29/32, 37/32, -13/96] |
+| f**(2)(x_0 + p h) h**2 | [3/4, -5/4, 1/4, 1/4] |
+| **nodes -1,0,1,2 at p = 1/3** | |
+| f**(0)(x_0 + p h) h**0 | [-5/81, 20/27, 10/27, -4/81] |
+| f**(1)(x_0 + p h) h**1 | [-1/18, -1, 7/6, -1/9] |
+| f**(2)(x_0 + p h) h**2 | [2/3, -1, 0, 1/3] |
+| **nodes -1,0,1,2 at p = 1/2** | |
+| f**(0)(x_0 + p h) h**0 | [-1/16, 9/16, 9/16, -1/16] |
+| f**(1)(x_0 + p h) h**1 | [1/24, -9/8, 9/8, -1/24] |
+| f**(2)(x_0 + p h) h**2 | [1/2, -1/2, -1/2, 1/2] |
+| **nodes -1,0,1,2 at p = 2/3** | |
+| f**(0)(x_0 + p h) h**0 | [-4/81, 10/27, 20/27, -5/81] |
+| f**(1)(x_0 + p h) h**1 | [1/9, -7/6, 1, 1/18] |
+| f**(2)(x_0 + p h) h**2 | [1/3, 0, -1, 2/3] |
+| **nodes -1,0,1,2 at p = 3/4** | |
+| f**(0)(x_0 + p h) h**0 | [-5/128, 35/128, 105/128, -7/128] |
+| f**(1)(x_0 + p h) h**1 | [13/96, -37/32, 29/32, 11/96] |
+| f**(2)(x_0 + p h) h**2 | [1/4, 1/4, -5/4, 3/4] |
+| **nodes -2..3 at p = 1/4** | |
+| f**(0)(x_0 + p h) h**0 | [77/8192, -693/8192, 3465/4096, 1155/4096, -495/8192, 63/8192] |
+| f**(1)(x_0 + p h) h**1 | [731/30720, -377/2048, -887/1024, 3733/3072, -439/2048, 263/10240] |
+| **nodes -2..3 at p = 1/2** | |
+| f**(0)(x_0 + p h) h**0 | [3/256, -25/256, 75/128, 75/128, -25/256, 3/256] |
+| f**(1)(x_0 + p h) h**1 | [-3/640, 25/384, -75/64, 75/64, -25/384, 3/640] |
+| **nodes -2..3 at p = 3/4** | |
+| f**(0)(x_0 + p h) h**0 | [63/8192, -495/8192, 1155/4096, 3465/4096, -693/8192, 77/8192] |
+| f**(1)(x_0 + p h) h**1 | [-263/10240, 439/2048, -3733/3072, 887/1024, 377/2048, -731/30720] |
+
+Error Series of Central Stencils:
+
+| stencil | error expansion: approximation - exact = sum_k C_k h**k f**(d+k)(x) |
+|---|---|
+| **Error series for central f**(1)** | |
+| d = 1, p = 2 | (1/6)*h**2*f**(3) + (1/120)*h**4*f**(5) + (1/5040)*h**6*f**(7) + ... |
+| d = 1, p = 4 | (-1/30)*h**4*f**(5) + (-1/252)*h**6*f**(7) + (-1/4320)*h**8*f**(9) + ... |
+| d = 1, p = 6 | (1/140)*h**6*f**(7) + (1/720)*h**8*f**(9) + (7/52800)*h**10*f**(11) + ... |
+| d = 1, p = 8 | (-1/630)*h**8*f**(9) + (-1/2310)*h**10*f**(11) + (-19/327600)*h**12*f**(13) + ... |
+| **Error series for central f**(2)** | |
+| d = 2, p = 2 | (1/12)*h**2*f**(4) + (1/360)*h**4*f**(6) + (1/20160)*h**6*f**(8) + ... |
+| d = 2, p = 4 | (-1/90)*h**4*f**(6) + (-1/1008)*h**6*f**(8) + (-1/21600)*h**8*f**(10) + ... |
+| d = 2, p = 6 | (1/560)*h**6*f**(8) + (1/3600)*h**8*f**(10) + (7/316800)*h**10*f**(12) + ... |
+| d = 2, p = 8 | (-1/3150)*h**8*f**(10) + (-1/13860)*h**10*f**(12) + (-19/2293200)*h**12*f**(14) + ... |
+
+Round-Off Amplification and Optimal Step of Central Stencils:
+
+| stencil | S = sum_j abs(w_j) (noise gain) and optimal step for f = exp at x = 1 in IEEE double |
+|---|---|
+| **Noise gain and optimal step for central f**(1)** | |
+| d = 1, p = 2 | S = 1 (approx 1); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 6.93e-06; predicted error at h* ~ 6.5e-11; measured maximum error over h in [h*/2, 2h*] = 9.1e-11 (u = 2**-53) |
+| d = 1, p = 4 | S = 3/2 (approx 1.5); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 1.05e-03; predicted error at h* ~ 5.4e-13; measured maximum error over h in [h*/2, 2h*] = 1.7e-12 (u = 2**-53) |
+| d = 1, p = 6 | S = 11/6 (approx 1.833); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 8.99e-03; predicted error at h* ~ 7.2e-14; measured maximum error over h in [h*/2, 2h*] = 6.7e-13 (u = 2**-53) |
+| d = 1, p = 8 | S = 25/12 (approx 2.083); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 2.97e-02; predicted error at h* ~ 2.4e-14; measured maximum error over h in [h*/2, 2h*] = 6.8e-13 (u = 2**-53) |
+| **Noise gain and optimal step for central f**(2)** | |
+| d = 2, p = 2 | S = 4 (approx 4); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 2.70e-04; predicted error at h* ~ 3.3e-08; measured maximum error over h in [h*/2, 2h*] = 6.7e-08 (u = 2**-53) |
+| d = 2, p = 4 | S = 16/3 (approx 5.333); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 5.47e-03; predicted error at h* ~ 8.1e-11; measured maximum error over h in [h*/2, 2h*] = 4.3e-10 (u = 2**-53) |
+| d = 2, p = 6 | S = 272/45 (approx 6.044); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 2.44e-02; predicted error at h* ~ 4.1e-12; measured maximum error over h in [h*/2, 2h*] = 6.6e-11 (u = 2**-53) |
+| d = 2, p = 8 | S = 2048/315 (approx 6.502); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 5.96e-02; predicted error at h* ~ 6.9e-13; measured maximum error over h in [h*/2, 2h*] = 3.5e-11 (u = 2**-53) |
+| **Noise gain and optimal step for central f**(3)** | |
+| d = 3, p = 2 | S = 3 (approx 3); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 1.15e-03; predicted error at h* ~ 1.5e-06; measured maximum error over h in [h*/2, 2h*] = 3.6e-06 (u = 2**-53) |
+| d = 3, p = 4 | S = 11/2 (approx 5.5); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 9.66e-03; predicted error at h* ~ 3.2e-09; measured maximum error over h in [h*/2, 2h*] = 2.2e-08 (u = 2**-53) |
+| d = 3, p = 6 | S = 181/24 (approx 7.542); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 3.15e-02; predicted error at h* ~ 1.1e-10; measured maximum error over h in [h*/2, 2h*] = 2.3e-09 (u = 2**-53) |
+| **Noise gain and optimal step for central f**(4)** | |
+| d = 4, p = 2 | S = 16 (approx 16); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 5.27e-03; predicted error at h* ~ 1.9e-05; measured maximum error over h in [h*/2, 2h*] = 5.0e-05 (u = 2**-53) |
+| d = 4, p = 4 | S = 80/3 (approx 26.67); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 2.38e-02; predicted error at h* ~ 5.1e-08; measured maximum error over h in [h*/2, 2h*] = 4.1e-07 (u = 2**-53) |
+| d = 4, p = 6 | S = 512/15 (approx 34.13); h* ~ (d*u*S/(p*C))**(1/(d+p)) = 5.85e-02; predicted error at h* ~ 1.5e-09; measured maximum error over h in [h*/2, 2h*] = 3.8e-08 (u = 2**-53) |
+
+Fornberg Weight Tables c[node][derivative] at z = 0:
+
+| node window and derivative order d | weights on the window in order (derivative 0 gives the interpolation weights 0,...,0,1,0,...) |
+|---|---|
+| **window -1,0,1** | |
+| d = 0 | [0, 1, 0] |
+| d = 1 | [-1/2, 0, 1/2] |
+| d = 2 | [1, -2, 1] |
+| **window -1,0,1,2** | |
+| d = 0 | [0, 1, 0, 0] |
+| d = 1 | [-1/3, -1/2, 1, -1/6] |
+| d = 2 | [1, -2, 1, 0] |
+| d = 3 | [-1, 3, -3, 1] |
+| **window -2,-1,0,1,2** | |
+| d = 0 | [0, 0, 1, 0, 0] |
+| d = 1 | [1/12, -2/3, 0, 2/3, -1/12] |
+| d = 2 | [-1/12, 4/3, -5/2, 4/3, -1/12] |
+| d = 3 | [-1/2, 1, 0, -1, 1/2] |
+| d = 4 | [1, -4, 6, -4, 1] |
+| **window 0,1,2,3,4** | |
+| d = 0 | [1, 0, 0, 0, 0] |
+| d = 1 | [-25/12, 4, -3, 4/3, -1/4] |
+| d = 2 | [35/12, -26/3, 19/2, -14/3, 11/12] |
+| d = 3 | [-5/2, 9, -12, 7, -3/2] |
+| d = 4 | [1, -4, 6, -4, 1] |
+| **window -3,-2,-1,0,1,2,3** | |
+| d = 0 | [0, 0, 0, 1, 0, 0, 0] |
+| d = 1 | [-1/60, 3/20, -3/4, 0, 3/4, -3/20, 1/60] |
+| d = 2 | [1/90, -3/20, 3/2, -49/18, 3/2, -3/20, 1/90] |
+| d = 3 | [1/8, -1, 13/8, 0, -13/8, 1, -1/8] |
+| d = 4 | [-1/6, 2, -13/2, 28/3, -13/2, 2, -1/6] |
+
+Higher-Order Extensions of the Stencil Tables:
+
+| derivative and accuracy order p | weights ; error constant C |
+|---|---|
+| **central stencils for f**(3), orders 12 and 14** | |
+| d = 3, p = 12 (15 points) | w = [59/158400, -20137/3326400, 2077/44352, -31957/138600, 247081/302400, -222581/100800, 90281/33600, 0, -90281/33600, 222581/100800, -247081/302400, 31957/138600, -2077/44352, 20137/3326400, -59/158400]; C = -266681/1513512000 |
+| d = 3, p = 14 (17 points) | w = [-266681/3027024000, 21701/13513500, -1058149/75675600, 41981/540540, -1033649/3326400, 999349/1039500, -901349/378000, 372149/132300, 0, -372149/132300, 901349/378000, -999349/1039500, 1033649/3326400, -41981/540540, 1058149/75675600, -21701/13513500, 266681/3027024000]; C = 63397/1513512000 |
+| **central stencils for f**(4), orders 12 and 14** | |
+| d = 4, p = 12 (15 points) | w = [-59/277200, 20137/4989600, -2077/55440, 31957/138600, -247081/226800, 222581/50400, -90281/8400, 54613/3780, -90281/8400, 222581/50400, -247081/226800, 31957/138600, -2077/55440, 20137/4989600, -59/277200]; C = -266681/6054048000 |
+| d = 4, p = 14 (17 points) | w = [266681/6054048000, -21701/23648625, 1058149/113513400, -41981/675675, 1033649/3326400, -999349/779625, 901349/189000, -372149/33075, 63566689/4233600, -372149/33075, 901349/189000, -999349/779625, 1033649/3326400, -41981/675675, 1058149/113513400, -21701/23648625, 266681/6054048000]; C = 63397/6810804000 |
+| **central stencils for f**(5), orders 10 and 12** | |
+| d = 5, p = 10 (15 points) | w = [-37/12960, 2767/60480, -6271/18144, 73811/45360, -157477/30240, 1819681/181440, -286397/30240, 0, 286397/30240, -1819681/181440, 157477/30240, -73811/45360, 6271/18144, -2767/60480, 37/12960]; C = 4201/2993760 |
+| d = 5, p = 12 (17 points) | w = [4201/5987520, -2711/213840, 24149/221760, -176989/299376, 6782981/2993760, -352423/55440, 1244725/108864, -203617/19440, 0, 203617/19440, -1244725/108864, 352423/55440, -6782981/2993760, 176989/299376, -24149/221760, 2711/213840, -4201/5987520]; C = -3739217/10897286400 |
+| **central stencils for f**(6), orders 10 and 12** | |
+| d = 6, p = 10 (15 points) | w = [37/15120, -2767/60480, 6271/15120, -73811/30240, 157477/15120, -1819681/60480, 286397/5040, -353639/5040, 286397/5040, -1819681/60480, 157477/15120, -73811/30240, 6271/15120, -2767/60480, 37/15120]; C = 4201/7983360 |
+| d = 6, p = 12 (17 points) | w = [-4201/7983360, 2711/249480, -24149/221760, 176989/249480, -6782981/1995840, 352423/27720, -1244725/36288, 203617/3240, -1034059/13440, 203617/3240, -1244725/36288, 352423/27720, -6782981/1995840, 176989/249480, -24149/221760, 2711/249480, -4201/7983360]; C = -3739217/32691859200 |
+| **forward stencils for f**(1), orders 9 and 10** | |
+| d = 1, p = 9 (10 points) | w = [-7129/2520, 9, -18, 28, -63/2, 126/5, -14, 36/7, -9/8, 1/9]; C = 1/10 |
+| d = 1, p = 10 (11 points) | w = [-7381/2520, 10, -45/2, 40, -105/2, 252/5, -35, 120/7, -45/8, 10/9, -1/10]; C = -1/11 |
+| **forward stencils for f**(2), orders 9 and 10** | |
+| d = 2, p = 9 (11 points) | w = [177133/25200, -4861/126, 6121/56, -13082/63, 6751/24, -6877/25, 6961/36, -2006/21, 3533/112, -263/42, 7129/12600]; C = 671/1260 |
+| d = 2, p = 10 (12 points) | w = [190553/25200, -55991/1260, 69851/504, -74471/252, 76781/168, -78167/150, 79091/180, -11393/42, 40123/336, -8959/252, 80939/12600, -671/1260]; C = -83711/166320 |
+| **forward stencils for f**(3), orders 9 and 10** | |
+| d = 3, p = 9 (12 points) | w = [-341747/21600, 325421/2800, -1397573/3360, 685547/720, -856089/560, 356683/200, -5497339/3600, 38127/40, -473867/1120, 1916903/15120, -18421/800, 16103/8400]; C = 190553/100800 |
+| d = 3, p = 10 (13 points) | w = [-5356117/302400, 10418/75, -2270987/4200, 143644/105, -5520439/2240, 574108/175, -2946397/900, 428816/175, -434831/320, 512822/945, -620731/4200, 12916/525, -190553/100800]; C = -128977/69300 |
+| **forward stencils for f**(4), orders 9 and 10** | |
+| d = 4, p = 9 (13 points) | w = [14936519/453600, -1855669/6300, 31665443/25200, -5461793/1620, 4235597/672, -1289677/150, 47131699/5400, -6946529/1050, 12446459/3360, -3380809/2268, 1470529/3600, -430559/6300, 341747/64800]; C = 412009/75600 |
+| d = 4, p = 10 (14 points) | w = [2486939/64800, -5524829/15120, 42377677/25200, -559077371/113400, 308436439/30240, -131139199/8400, 136685123/7560, -14370923/900, 180066869/16800, -244368041/45360, 148715683/75600, -1243447/2520, 34528931/453600, -412009/75600]; C = -9301169/1663200 |
+| **backward stencils for f**(1), orders 7 and 8** | |
+| d = 1, p = 7 (8 points) | w = [-1/7, 7/6, -21/5, 35/4, -35/3, 21/2, -7, 363/140]; C = -1/8 |
+| d = 1, p = 8 (9 points) | w = [1/8, -8/7, 14/3, -56/5, 35/2, -56/3, 14, -8, 761/280]; C = -1/9 |
+| **backward stencils for f**(2), orders 7 and 8** | |
+| d = 2, p = 7 (9 points) | w = [363/560, -206/35, 2143/90, -282/5, 691/8, -4006/45, 621/10, -962/35, 29531/5040]; C = -761/1260 |
+| d = 2, p = 8 (10 points) | w = [-761/1260, 3407/560, -967/35, 6709/90, -265/2, 6499/40, -6289/45, 5869/70, -4609/140, 6515/1008]; C = -7129/12600 |
+
+ENO and WENO Reconstruction Weights (cell averages to edge values):
+
+| stencil | weights; exactness and order |
+|---|---|
+| **ENO order k = 1: v(x_(i+1/2)) from cell averages v_(i-r), ..., v_(i-r+k-1), r = shift to the left** | |
+| k = 1, r = -1 (cells i+1..i+1) | c = [1]; exact for polynomials of degree <= 0 (order 1) |
+| k = 1, r = 0 (cells i+0..i+0) | c = [1]; exact for polynomials of degree <= 0 (order 1) |
+| **ENO order k = 2: v(x_(i+1/2)) from cell averages v_(i-r), ..., v_(i-r+k-1), r = shift to the left** | |
+| k = 2, r = -1 (cells i+1..i+2) | c = [3/2, -1/2]; exact for polynomials of degree <= 1 (order 2) |
+| k = 2, r = 0 (cells i+0..i+1) | c = [1/2, 1/2]; exact for polynomials of degree <= 1 (order 2) |
+| k = 2, r = 1 (cells i-1..i+0) | c = [-1/2, 3/2]; exact for polynomials of degree <= 1 (order 2) |
+| **ENO order k = 3: v(x_(i+1/2)) from cell averages v_(i-r), ..., v_(i-r+k-1), r = shift to the left** | |
+| k = 3, r = -1 (cells i+1..i+3) | c = [11/6, -7/6, 1/3]; exact for polynomials of degree <= 2 (order 3) |
+| k = 3, r = 0 (cells i+0..i+2) | c = [1/3, 5/6, -1/6]; exact for polynomials of degree <= 2 (order 3) |
+| k = 3, r = 1 (cells i-1..i+1) | c = [-1/6, 5/6, 1/3]; exact for polynomials of degree <= 2 (order 3) |
+| k = 3, r = 2 (cells i-2..i+0) | c = [1/3, -7/6, 11/6]; exact for polynomials of degree <= 2 (order 3) |
+| **ENO order k = 4: v(x_(i+1/2)) from cell averages v_(i-r), ..., v_(i-r+k-1), r = shift to the left** | |
+| k = 4, r = -1 (cells i+1..i+4) | c = [25/12, -23/12, 13/12, -1/4]; exact for polynomials of degree <= 3 (order 4) |
+| k = 4, r = 0 (cells i+0..i+3) | c = [1/4, 13/12, -5/12, 1/12]; exact for polynomials of degree <= 3 (order 4) |
+| k = 4, r = 1 (cells i-1..i+2) | c = [-1/12, 7/12, 7/12, -1/12]; exact for polynomials of degree <= 3 (order 4) |
+| k = 4, r = 2 (cells i-2..i+1) | c = [1/12, -5/12, 13/12, 1/4]; exact for polynomials of degree <= 3 (order 4) |
+| k = 4, r = 3 (cells i-3..i+0) | c = [-1/4, 13/12, -23/12, 25/12]; exact for polynomials of degree <= 3 (order 4) |
+| **ENO order k = 5: v(x_(i+1/2)) from cell averages v_(i-r), ..., v_(i-r+k-1), r = shift to the left** | |
+| k = 5, r = -1 (cells i+1..i+5) | c = [137/60, -163/60, 137/60, -21/20, 1/5]; exact for polynomials of degree <= 4 (order 5) |
+| k = 5, r = 0 (cells i+0..i+4) | c = [1/5, 77/60, -43/60, 17/60, -1/20]; exact for polynomials of degree <= 4 (order 5) |
+| k = 5, r = 1 (cells i-1..i+3) | c = [-1/20, 9/20, 47/60, -13/60, 1/30]; exact for polynomials of degree <= 4 (order 5) |
+| k = 5, r = 2 (cells i-2..i+2) | c = [1/30, -13/60, 47/60, 9/20, -1/20]; exact for polynomials of degree <= 4 (order 5) |
+| k = 5, r = 3 (cells i-3..i+1) | c = [-1/20, 17/60, -43/60, 77/60, 1/5]; exact for polynomials of degree <= 4 (order 5) |
+| k = 5, r = 4 (cells i-4..i+0) | c = [1/5, -21/20, 137/60, -163/60, 137/60]; exact for polynomials of degree <= 4 (order 5) |
+| **WENO5 linear weights and smoothness indicators** | |
+| 5th-order edge value from the three 3-cell ENO stencils | v_(i+1/2) = (1/10) q_0 + (3/5) q_1 + (3/10) q_2 with q_0 = (1/3) v_(i-2) - (7/6) v_(i-1) + (11/6) v_i, q_1 = -(1/6) v_(i-1) + (5/6) v_i + (1/3) v_(i+1), q_2 = (1/3) v_i + (5/6) v_(i+1) - (1/6) v_(i+2); linear weights gamma = (1/10, 6/10, 3/10) |
+| Resulting 5-cell stencil | v_(i+1/2) = (1/60)(2 v_(i-2) - 13 v_(i-1) + 47 v_i + 27 v_(i+1) - 3 v_(i+2)) (linear 5th-order upwind-biased reconstruction) |
+| Jiang-Shu smoothness indicators | beta_0 = (13/12)(v_(i-2) - 2 v_(i-1) + v_i)**2 + (1/4)(v_(i-2) - 4 v_(i-1) + 3 v_i)**2; beta_1 = (13/12)(v_(i-1) - 2 v_i + v_(i+1))**2 + (1/4)(v_(i-1) - v_(i+1))**2; beta_2 = (13/12)(v_i - 2 v_(i+1) + v_(i+2))**2 + (1/4)(3 v_i - 4 v_(i+1) + v_(i+2))**2; each equals sum_(l=1..2) integral(x_(i-1/2)..x_(i+1/2)) h**(2l-1) (p**(l))**2 dx of the stencil polynomial (checked exactly) |
+| WENO nonlinear weights | alpha_k = gamma_k/(eps + beta_k)**2, omega_k = alpha_k/sum_j alpha_j (eps ~ 1e-6 to 1e-40 avoids zero division); omega_k = gamma_k + O(h**2) in smooth regions for fifth order only if beta_k are equal to O(h**2) of each other (WENO-JS drops order at critical points; WENO-M and WENO-Z restore it) |
+
+Hermite Basis Polynomials on [0,1] (value and derivative data at both ends):
+
+| data matched | basis polynomials (t in [0,1]); H(t) = sum of basis * data |
+|---|---|
+| **Order 1 Hermite (matches f, ..., f**(1) at t = 0 and t = 1; degree 3)** | |
+| basis for f**(0) at t = 0 | 2*t**3 - 3*t**2 + 1 |
+| basis for f**(1) at t = 0 | t**3 - 2*t**2 + t |
+| basis for f**(0) at t = 1 | -2*t**3 + 3*t**2 |
+| basis for f**(1) at t = 1 | t**3 - t**2 |
+| **Order 2 Hermite (matches f, ..., f**(2) at t = 0 and t = 1; degree 5)** | |
+| basis for f**(0) at t = 0 | -6*t**5 + 15*t**4 - 10*t**3 + 1 |
+| basis for f**(1) at t = 0 | -3*t**5 + 8*t**4 - 6*t**3 + t |
+| basis for f**(2) at t = 0 | -(1/2)*t**5 + (3/2)*t**4 - (3/2)*t**3 + (1/2)*t**2 |
+| basis for f**(0) at t = 1 | 6*t**5 - 15*t**4 + 10*t**3 |
+| basis for f**(1) at t = 1 | -3*t**5 + 7*t**4 - 4*t**3 |
+| basis for f**(2) at t = 1 | (1/2)*t**5 - t**4 + (1/2)*t**3 |
+| **Order 3 Hermite (matches f, ..., f**(3) at t = 0 and t = 1; degree 7)** | |
+| basis for f**(0) at t = 0 | 20*t**7 - 70*t**6 + 84*t**5 - 35*t**4 + 1 |
+| basis for f**(1) at t = 0 | 10*t**7 - 36*t**6 + 45*t**5 - 20*t**4 + t |
+| basis for f**(2) at t = 0 | 2*t**7 - (15/2)*t**6 + 10*t**5 - 5*t**4 + (1/2)*t**2 |
+| basis for f**(3) at t = 0 | (1/6)*t**7 - (2/3)*t**6 + t**5 - (2/3)*t**4 + (1/6)*t**3 |
+| basis for f**(0) at t = 1 | -20*t**7 + 70*t**6 - 84*t**5 + 35*t**4 |
+| basis for f**(1) at t = 1 | 10*t**7 - 34*t**6 + 39*t**5 - 15*t**4 |
+| basis for f**(2) at t = 1 | -2*t**7 + (13/2)*t**6 - 7*t**5 + (5/2)*t**4 |
+| basis for f**(3) at t = 1 | (1/6)*t**7 - (1/2)*t**6 + (1/2)*t**5 - (1/6)*t**4 |
+
 ==================== SEVERAL VARIABLES, LATTICES, UMBRAL CALCULUS ====================
 
 
@@ -773,7 +1280,7 @@ Finite Differences of Several Variables:
 | stencil (step h in each direction) | weights and error |
 |---|---|
 | **Mixed and Laplacian stencils in 2D** | |
-| mixed second derivative f_xy (4 points) | (f(x+h,y+k) - f(x+h,y-k) - f(x-h,y+k) + f(x-h,y-k))/(4 h k) = mu_x delta_x mu_y delta_y f/(h k) type central product, error (h**2 f_xxxy + k**2 f_xyyy)/6 + O(h**4) (moment check exact: weights +-1/4 at the corners) |
+| mixed second derivative f_xy (4 points) | (f(x+h,y+k) - f(x+h,y-k) - f(x-h,y+k) + f(x-h,y-k))/(4 h k) = (mu_x delta_x)(mu_y delta_y) f/(h k), error (h**2 f_xxxy + k**2 f_xyyy)/6 + O(h**4) (moment check exact: weights +-1/4 at the corners) |
 | 5-point Laplacian | (f(x+h,y) + f(x-h,y) + f(x,y+h) + f(x,y-h) - 4 f(x,y))/h**2 = Delta f + (h**2/12)(f_xxxx + f_yyyy) + O(h**4); stencil [[0,1,0],[1,-4,1],[0,1,0]]/h**2; symbol -4 (sin**2(kx h/2) + sin**2(ky h/2))/h**2 |
 | 9-point Laplacian (compact, isotropic error) | (1/(6h**2)) [4 (E + W + N + S) + (NE + NW + SE + SW) - 20 f_c] = Delta f + (h**2/12) Delta**2 f + O(h**4) (error is a multiple of the biharmonic, so rotationally symmetric); stencil weights 4/6 edges, 1/6 corners, -20/6 centre |
 | Mehrstellen (Collatz) 4th-order Poisson | (1/(6h**2)) [4 (E+W+N+S) + (NE+NW+SE+SW) - 20 u_c] = (1/12)(8 f_c + f_E + f_W + f_N + f_S) for Delta u = f: error O(h**4) because the h**2 Delta**2 u/12 term equals h**2 Delta f/12 = (1/12)(f_E + f_W + f_N + f_S - 4 f_c) up to O(h**4) |
@@ -865,3 +1372,466 @@ Umbral Polynomial Tables:
 | x**8 | x^[8] + 14*x^[6] + 21*x^[4] + x^[2] |
 | **Gregory coefficients G_n = integral(0..1) C(x,n) dx** | |
 | G_8 .. G_11 | -33953/3628800, 8183/1036800, -3250433/479001600, 4671/788480 |
+
+==================== INTERPOLATION ERROR FACTORS, LEBESGUE CONSTANTS AND B-SPLINE KERNELS ====================
+
+
+Interpolation Error Node Factors:
+
+| formula and truncation | error = h**(n+1) f**(n+1)(xi) * P(p)/(n+1)! with P the node polynomial in p (expanded) |
+|---|---|
+| **Newton forward through Delta**n (nodes 0..n)** | |
+| n = 1 | p**2 - p |
+| n = 2 | p**3 - 3*p**2 + 2*p |
+| n = 3 | p**4 - 6*p**3 + 11*p**2 - 6*p |
+| n = 4 | p**5 - 10*p**4 + 35*p**3 - 50*p**2 + 24*p |
+| n = 5 | p**6 - 15*p**5 + 85*p**4 - 225*p**3 + 274*p**2 - 120*p |
+| n = 6 | p**7 - 21*p**6 + 175*p**5 - 735*p**4 + 1624*p**3 - 1764*p**2 + 720*p |
+| **Newton backward through nabla**n (nodes -n..0)** | |
+| n = 1 | p**2 + p |
+| n = 2 | p**3 + 3*p**2 + 2*p |
+| n = 3 | p**4 + 6*p**3 + 11*p**2 + 6*p |
+| n = 4 | p**5 + 10*p**4 + 35*p**3 + 50*p**2 + 24*p |
+| n = 5 | p**6 + 15*p**5 + 85*p**4 + 225*p**3 + 274*p**2 + 120*p |
+| n = 6 | p**7 + 21*p**6 + 175*p**5 + 735*p**4 + 1624*p**3 + 1764*p**2 + 720*p |
+| **Gauss forward through Delta**k (nodes added 0,1,-1,2,-2,...)** | |
+| k = 2 (nodes 0,1,-1) | p**3 - p |
+| k = 3 (nodes 0,1,-1,2) | p**4 - 2*p**3 - p**2 + 2*p |
+| k = 4 (nodes 0,1,-1,2,-2) | p**5 - 5*p**3 + 4*p |
+| k = 5 (nodes 0,1,-1,2,-2,3) | p**6 - 3*p**5 - 5*p**4 + 15*p**3 + 4*p**2 - 12*p |
+| k = 6 (nodes 0,1,-1,2,-2,3,-3) | p**7 - 14*p**5 + 49*p**3 - 36*p |
+| **Stirling through delta**(2m) (nodes -m..m)** | |
+| m = 1 | p**3 - p |
+| m = 2 | p**5 - 5*p**3 + 4*p |
+| m = 3 | p**7 - 14*p**5 + 49*p**3 - 36*p |
+| m = 4 | p**9 - 30*p**7 + 273*p**5 - 820*p**3 + 576*p |
+| m = 5 | p**11 - 55*p**9 + 1023*p**7 - 7645*p**5 + 21076*p**3 - 14400*p |
+| **Bessel through delta**(2m+1) and Everett through delta**(2m) (nodes -m..m+1)** | |
+| m = 0 | p**2 - p |
+| m = 1 | p**4 - 2*p**3 - p**2 + 2*p |
+| m = 2 | p**6 - 3*p**5 - 5*p**4 + 15*p**3 + 4*p**2 - 12*p |
+| m = 3 | p**8 - 4*p**7 - 14*p**6 + 56*p**5 + 49*p**4 - 196*p**3 - 36*p**2 + 144*p |
+| m = 4 | p**10 - 5*p**9 - 30*p**8 + 150*p**7 + 273*p**6 - 1365*p**5 - 820*p**4 + 4100*p**3 + 576*p**2 - 2880*p |
+| **Maximum of the node factor at the centre interval** | |
+| Bessel/Everett m = 0, max over 0 <= p <= 1 of \|P(p)\|/(2m+2)! | 0.125 (at p = 1/2 the value is 1/8) |
+| Bessel/Everett m = 1, max over 0 <= p <= 1 of \|P(p)\|/(2m+2)! | 0.0234375 (at p = 1/2 the value is 3/128) |
+| Bessel/Everett m = 2, max over 0 <= p <= 1 of \|P(p)\|/(2m+2)! | 0.00488281 (at p = 1/2 the value is 5/1024) |
+| Bessel/Everett m = 3, max over 0 <= p <= 1 of \|P(p)\|/(2m+2)! | 0.00106812 (at p = 1/2 the value is 35/32768) |
+| Bessel/Everett m = 4, max over 0 <= p <= 1 of \|P(p)\|/(2m+2)! | 0.000240326 (at p = 1/2 the value is 63/262144) |
+
+Lagrange Basis Polynomials on Equispaced Nodes 0..n:
+
+| basis l_j(p), nodes 0..n | polynomial in p |
+|---|---|
+| **n = 2** | |
+| l_0(p) | (1/2)*p**2 - (3/2)*p + 1 |
+| l_1(p) | -p**2 + 2*p |
+| l_2(p) | (1/2)*p**2 - (1/2)*p |
+| **n = 3** | |
+| l_0(p) | -(1/6)*p**3 + p**2 - (11/6)*p + 1 |
+| l_1(p) | (1/2)*p**3 - (5/2)*p**2 + 3*p |
+| l_2(p) | -(1/2)*p**3 + 2*p**2 - (3/2)*p |
+| l_3(p) | (1/6)*p**3 - (1/2)*p**2 + (1/3)*p |
+| **n = 4** | |
+| l_0(p) | (1/24)*p**4 - (5/12)*p**3 + (35/24)*p**2 - (25/12)*p + 1 |
+| l_1(p) | -(1/6)*p**4 + (3/2)*p**3 - (13/3)*p**2 + 4*p |
+| l_2(p) | (1/4)*p**4 - 2*p**3 + (19/4)*p**2 - 3*p |
+| l_3(p) | -(1/6)*p**4 + (7/6)*p**3 - (7/3)*p**2 + (4/3)*p |
+| l_4(p) | (1/24)*p**4 - (1/4)*p**3 + (11/24)*p**2 - (1/4)*p |
+| **n = 5** | |
+| l_0(p) | -(1/120)*p**5 + (1/8)*p**4 - (17/24)*p**3 + (15/8)*p**2 - (137/60)*p + 1 |
+| l_1(p) | (1/24)*p**5 - (7/12)*p**4 + (71/24)*p**3 - (77/12)*p**2 + 5*p |
+| l_2(p) | -(1/12)*p**5 + (13/12)*p**4 - (59/12)*p**3 + (107/12)*p**2 - 5*p |
+| l_3(p) | (1/12)*p**5 - p**4 + (49/12)*p**3 - (13/2)*p**2 + (10/3)*p |
+| l_4(p) | -(1/24)*p**5 + (11/24)*p**4 - (41/24)*p**3 + (61/24)*p**2 - (5/4)*p |
+| l_5(p) | (1/120)*p**5 - (1/12)*p**4 + (7/24)*p**3 - (5/12)*p**2 + (1/5)*p |
+
+Barycentric Weights and Lebesgue Constants:
+
+| nodes | values (computed exactly or numerically as stated) |
+|---|---|
+| **Equispaced barycentric weights (-1)**j C(n,j), nodes 0..n** | |
+| n = 2 | [1, -2, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 3 | [1, -3, 3, -1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 4 | [1, -4, 6, -4, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 5 | [1, -5, 10, -10, 5, -1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 6 | [1, -6, 15, -20, 15, -6, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 7 | [1, -7, 21, -35, 35, -21, 7, -1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 8 | [1, -8, 28, -56, 70, -56, 28, -8, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 9 | [1, -9, 36, -84, 126, -126, 84, -36, 9, -1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 10 | [1, -10, 45, -120, 210, -252, 210, -120, 45, -10, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 11 | [1, -11, 55, -165, 330, -462, 462, -330, 165, -55, 11, -1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| n = 12 | [1, -12, 66, -220, 495, -792, 924, -792, 495, -220, 66, -12, 1] (times (-1)**n/n!/h**n for exact weights up to a common factor) |
+| **Lebesgue constant of equispaced nodes on [-1,1] (computed)** | |
+| n = 2 | 1.25 |
+| n = 3 | 1.6311 |
+| n = 4 | 2.2078 |
+| n = 5 | 3.1063 |
+| n = 6 | 4.5493 |
+| n = 7 | 6.9296 |
+| n = 8 | 10.946 |
+| n = 9 | 17.849 |
+| n = 10 | 29.9 |
+| n = 11 | 51.211 |
+| n = 12 | 89.324 |
+| n = 13 | 158.09 |
+| n = 14 | 283.18 |
+| n = 15 | 512.35 |
+| n = 16 | 934.53 |
+| n = 17 | 1716.4 |
+| n = 18 | 3170.4 |
+| n = 19 | 5889.5 |
+| n = 20 | 10986 |
+| **Lebesgue constant of Chebyshev points of the first kind (computed)** | |
+| n = 2 | 1.6667 (bound (2/pi) ln(n+1) + 1 = 1.6994) |
+| n = 3 | 1.8478 (bound (2/pi) ln(n+1) + 1 = 1.8825) |
+| n = 4 | 1.9889 (bound (2/pi) ln(n+1) + 1 = 2.0246) |
+| n = 5 | 2.1044 (bound (2/pi) ln(n+1) + 1 = 2.1407) |
+| n = 6 | 2.2022 (bound (2/pi) ln(n+1) + 1 = 2.2388) |
+| n = 7 | 2.287 (bound (2/pi) ln(n+1) + 1 = 2.3238) |
+| n = 8 | 2.3619 (bound (2/pi) ln(n+1) + 1 = 2.3988) |
+| n = 9 | 2.4288 (bound (2/pi) ln(n+1) + 1 = 2.4659) |
+| n = 10 | 2.4894 (bound (2/pi) ln(n+1) + 1 = 2.5265) |
+| n = 11 | 2.5448 (bound (2/pi) ln(n+1) + 1 = 2.5819) |
+| n = 12 | 2.5957 (bound (2/pi) ln(n+1) + 1 = 2.6329) |
+| n = 13 | 2.6428 (bound (2/pi) ln(n+1) + 1 = 2.6801) |
+| n = 14 | 2.6867 (bound (2/pi) ln(n+1) + 1 = 2.724) |
+| n = 15 | 2.7278 (bound (2/pi) ln(n+1) + 1 = 2.7651) |
+| n = 16 | 2.7664 (bound (2/pi) ln(n+1) + 1 = 2.8037) |
+| n = 17 | 2.8027 (bound (2/pi) ln(n+1) + 1 = 2.8401) |
+| n = 18 | 2.8371 (bound (2/pi) ln(n+1) + 1 = 2.8745) |
+| n = 19 | 2.8698 (bound (2/pi) ln(n+1) + 1 = 2.9071) |
+| n = 20 | 2.9008 (bound (2/pi) ln(n+1) + 1 = 2.9382) |
+| **Lebesgue constant of Chebyshev-Lobatto points (extrema) (computed)** | |
+| n = 2 | 1.25 |
+| n = 3 | 1.6667 |
+| n = 4 | 1.7988 |
+| n = 5 | 1.9889 |
+| n = 6 | 2.0825 |
+| n = 7 | 2.2022 |
+| n = 8 | 2.2747 |
+| n = 9 | 2.3619 |
+| n = 10 | 2.421 |
+| n = 11 | 2.4894 |
+| n = 12 | 2.5393 |
+| n = 13 | 2.5957 |
+| n = 14 | 2.6388 |
+| n = 15 | 2.6867 |
+| n = 16 | 2.7246 |
+| n = 17 | 2.7664 |
+| n = 18 | 2.8002 |
+| n = 19 | 2.8371 |
+| n = 20 | 2.8678 |
+
+Gregory End-Correction Weights:
+
+| order | quadrature weights w_0..w_(m-1) at the ends (interior weight 1, symmetric) |
+|---|---|
+| Gregory rule with 1 boundary weights (exact for degree <= 0) | [1/2] |
+| Gregory rule with 2 boundary weights (exact for degree <= 1) | [5/12, 13/12] |
+| Gregory rule with 3 boundary weights (exact for degree <= 2) | [3/8, 7/6, 23/24] |
+| Gregory rule with 4 boundary weights (exact for degree <= 3) | [251/720, 299/240, 211/240, 739/720] |
+| Gregory rule with 5 boundary weights (exact for degree <= 4) | [95/288, 317/240, 23/30, 793/720, 157/160] |
+| Gregory rule with 6 boundary weights (exact for degree <= 5) | [19087/60480, 84199/60480, 18869/30240, 37621/30240, 55031/60480, 61343/60480] |
+
+Cardinal B-Splines M_n (kernels of Delta**n):
+
+| spline | pieces on [k, k+1] as polynomials in x (M_n = 0 outside [0,n]) |
+|---|---|
+| **M_2 (degree 1, knots 0..2)** | |
+| M_2 on [0,1] | x |
+| M_2 on [1,2] | -x + 2 |
+| **M_3 (degree 2, knots 0..3)** | |
+| M_3 on [0,1] | (1/2)*x**2 |
+| M_3 on [1,2] | -x**2 + 3*x - 3/2 |
+| M_3 on [2,3] | (1/2)*x**2 - 3*x + 9/2 |
+| **M_4 (degree 3, knots 0..4)** | |
+| M_4 on [0,1] | (1/6)*x**3 |
+| M_4 on [1,2] | -(1/2)*x**3 + 2*x**2 - 2*x + 2/3 |
+| M_4 on [2,3] | (1/2)*x**3 - 4*x**2 + 10*x - 22/3 |
+| M_4 on [3,4] | -(1/6)*x**3 + 2*x**2 - 8*x + 32/3 |
+| **M_5 (degree 4, knots 0..5)** | |
+| M_5 on [0,1] | (1/24)*x**4 |
+| M_5 on [1,2] | -(1/6)*x**4 + (5/6)*x**3 - (5/4)*x**2 + (5/6)*x - 5/24 |
+| M_5 on [2,3] | (1/4)*x**4 - (5/2)*x**3 + (35/4)*x**2 - (25/2)*x + 155/24 |
+| M_5 on [3,4] | -(1/6)*x**4 + (5/2)*x**3 - (55/4)*x**2 + (65/2)*x - 655/24 |
+| M_5 on [4,5] | (1/24)*x**4 - (5/6)*x**3 + (25/4)*x**2 - (125/6)*x + 625/24 |
+| **M_6 (degree 5, knots 0..6)** | |
+| M_6 on [0,1] | (1/120)*x**5 |
+| M_6 on [1,2] | -(1/24)*x**5 + (1/4)*x**4 - (1/2)*x**3 + (1/2)*x**2 - (1/4)*x + 1/20 |
+| M_6 on [2,3] | (1/12)*x**5 - x**4 + (9/2)*x**3 - (19/2)*x**2 + (39/4)*x - 79/20 |
+| M_6 on [3,4] | -(1/12)*x**5 + (3/2)*x**4 - (21/2)*x**3 + (71/2)*x**2 - (231/4)*x + 731/20 |
+| M_6 on [4,5] | (1/24)*x**5 - x**4 + (19/2)*x**3 - (89/2)*x**2 + (409/4)*x - 1829/20 |
+| M_6 on [5,6] | -(1/120)*x**5 + (1/4)*x**4 - 3*x**3 + 18*x**2 - 54*x + 324/5 |
+
+Euler-Maclaurin Bernoulli Coefficients:
+
+| k | B_(2k)/(2k)! (coefficient of D**(2k-1) in Delta**(-1) = 1/(e**D - 1)) |
+|---|---|
+| 1 | 1/12 |
+| 2 | -1/720 |
+| 3 | 1/30240 |
+| 4 | -1/1209600 |
+| 5 | 1/47900160 |
+| 6 | -691/1307674368000 |
+| 7 | 1/74724249600 |
+| 8 | -3617/10670622842880000 |
+| 9 | 43867/5109094217170944000 |
+| 10 | -174611/802857662698291200000 |
+
+==================== ERROR PROPAGATION, TRUNCATION AND ROUND-OFF, STABILITY ====================
+
+
+Difference Tables and Error Propagation:
+
+Difference Table: columns f_j, Delta f_j, Delta**2 f_j, ... where each entry is the difference of the two entries to its left; the entry Delta**k f_j sits between rows j and j+k; for a polynomial of degree m the column Delta**m is constant and Delta**(m+1) vanishes, which identifies the degree from data
+Single-Error Fan Pattern: an error eps in one tabulated value f_j contributes eps*(-1)**(k-i) C(k,i) to the entry Delta**k f_(j-i) (i = 0..k): the binomial pattern eps, -eps (1,-1), (1,-2,1), (1,-3,3,-1), ... spreading as a fan; a misprint is located where the column pattern fits this fan
+Maximum Error Growth: if every f_j has an error of at most eps then Delta**k f_j has error at most 2**k eps (sum_i C(k,i) = 2**k), attained for the alternating error pattern (-1)**j eps
+Random Error Growth: for independent errors of variance sigma**2 the variance of Delta**k f_j is sigma**2 C(2k,k) (sum_i C(k,i)**2 = C(2k,k)): C(2k,k) = 2, 6, 20, 70, 252, 924, 3432, 12870 for k = 1..8; the standard deviation grows like 2**k/(pi k)**(1/4)
+Noise Level from Differences: for data y_j = p(x_j) + noise with deg p < k and independent noise of variance sigma**2, E[(Delta**k y_j)**2] = C(2k,k) sigma**2, so sigma**2 is estimated by the mean of (Delta**k y_j)**2/C(2k,k) (the differences kill the smooth part exactly)
+Smoothing by Differences (Whittaker): minimising sum (y_j - z_j)**2 + lambda sum (Delta**k z_j)**2 gives (I + lambda (Delta**k)^T Delta**k) z = y (banded, solved in O(N k**2)); the discrete analogue of the Tikhonov-regularised spline smoother, with Eilers-Marx penalised splines (P-splines) as the basis version
+Table Interpolation Error Estimate: if Delta**(n+1) f is of size D over the table then the Newton forward interpolant of degree n has error about \|C(p,n+1)\| D (D = Delta**(n+1) f_0), with \|C(p,n+1)\| <= 1/(n+1) for 0 <= p <= 1; used to decide how many differences to carry (stop when the next difference is below the rounding noise 2**k eps)
+Order of Table Accuracy Rule: a table rounded to e units carries differences meaningful only while 2**k e is below the tolerance; k-th differences of rounded data fluctuate by up to 2**k times the rounding unit, so high-degree interpolation of low-precision tables is pointless beyond k ~ log2(tolerance/e)
+
+Noise Amplification of Differences:
+
+| difference order k | worst-case factor 2**k and random-error factor sqrt(C(2k,k)) |
+|---|---|
+| Delta**1 | 2**k = 2; C(2k,k) = 2, sqrt = 1.4142 |
+| Delta**2 | 2**k = 4; C(2k,k) = 6, sqrt = 2.4495 |
+| Delta**3 | 2**k = 8; C(2k,k) = 20, sqrt = 4.4721 |
+| Delta**4 | 2**k = 16; C(2k,k) = 70, sqrt = 8.3666 |
+| Delta**5 | 2**k = 32; C(2k,k) = 252, sqrt = 15.8745 |
+| Delta**6 | 2**k = 64; C(2k,k) = 924, sqrt = 30.3974 |
+| Delta**7 | 2**k = 128; C(2k,k) = 3432, sqrt = 58.5833 |
+| Delta**8 | 2**k = 256; C(2k,k) = 12870, sqrt = 113.4460 |
+| Delta**9 | 2**k = 512; C(2k,k) = 48620, sqrt = 220.4994 |
+| Delta**10 | 2**k = 1024; C(2k,k) = 184756, sqrt = 429.8325 |
+| Delta**11 | 2**k = 2048; C(2k,k) = 705432, sqrt = 839.9000 |
+| Delta**12 | 2**k = 4096; C(2k,k) = 2704156, sqrt = 1644.4318 |
+
+Truncation versus Round-Off and Stability:
+
+Total Error Model: E(h) = \|C\| h**p \|f**(d+p)\| + u \|f\| S/h**d with u the unit round-off of the function values (relative error of f), S = sum_j \|w_j\| the noise gain of the stencil; the first term falls and the second rises as h decreases
+Optimal Step: dE/dh = 0 gives h* = (d u S \|f\|/(p \|C\| \|f**(d+p)\|))**(1/(d+p)) ~ u**(1/(d+p)) and E(h*) ~ u**(p/(d+p)): first derivative, forward (p = 1): h* ~ sqrt(u), error ~ sqrt(u) ~ 1e-8; central (p = 2): h* ~ u**(1/3) ~ 6e-6, error ~ u**(2/3) ~ 1e-11; second derivative central: h* ~ u**(1/4) ~ 1e-4, error ~ u**(1/2) ~ 1e-8 (see the stencil tables for computed h*)
+Step for First Derivative Order p: h ~ eps**(1/(p+1)) scaled by the characteristic length x_c = max(\|x\|, typical scale): forward p = 1 gives h ~ sqrt(eps) x_c, central p = 2 gives eps**(1/3) x_c, fourth-order p = 4 gives eps**(1/5) x_c (about 7e-4), eighth-order eps**(1/9) (about 0.02); the attainable error is eps**(p/(p+1))
+Smooth Function with Hidden Scale: the step formulas assume \|f**(d+p)\| comparable to \|f\|/L**(d+p) for a length scale L of f (for analytic f the distance to the nearest singularity): then h* scales with L, h* ~ L (u S)**(1/(d+p)), and stencils of high order help only when h < L
+Condition Number of Numerical Differentiation: the operator f -> f' is unbounded: perturbing the data by delta changes a difference quotient by up to S delta/h**d, so the absolute condition number of the stencil is S/h**d (S = 1 for the 2-point first derivative, S = 4 for the 3-point second derivative of the central stencil with h**(-2))
+Noise Gain Growth with Order: sum_j \|w_j\| of the central first-derivative stencils tends to infinity logarithmically with the order (\|w_j\| ~ 1/j): 1, 3/2, 11/6, 25/12, 137/60, 49/20 for p = 2..12 (order increases cost in noise gain, not exponentially)
+Ill-Conditioning of the Stencil Vandermonde System: solving the moment equations directly is ill-conditioned for wide stencils on non-clustered nodes (Vandermonde conditioning grows exponentially); Fornberg's recurrence avoids the solve and attains weights accurate to a few units of u relative to S
+Von Neumann Stability of Centered Space Discretisations: with e**(i k x) data the semi-discrete system u_t = -c D_h u has eigenvalues -i (c/h) kappa' with \|kappa'\| <= 1 for the 2nd-order central stencil (purely imaginary); forward Euler is unconditionally unstable on the imaginary axis, RK3 is stable for \|lambda\| dt <= sqrt(3) and RK4 for \|lambda\| dt <= 2*sqrt(2), i.e. c dt/h <= sqrt(3) and 2*sqrt(2) respectively
+FTCS for the Heat Equation: u_j^(n+1) = u_j^n + r delta**2 u_j^n with r = a dt/h**2: amplification g = 1 - 4 r sin**2(kappa/2), stable iff r <= 1/2; the implicit (BTCS) scheme has g = 1/(1 + 4 r sin**2(kappa/2)) unconditionally stable; Crank-Nicolson g = (1 - 2 r sin**2)/(1 + 2 r sin**2), \|g\| <= 1 for all r
+Lax-Wendroff Amplification: for u_t + c u_x = 0 with nu = c dt/h: g = 1 - i nu sin(kappa) - nu**2 (1 - cos kappa), \|g\|**2 = 1 - 4 nu**2 (1 - nu**2) sin**4(kappa/2), stable iff \|nu\| <= 1; modified equation u_t + c u_x = -(c h**2/6)(1 - nu**2) u_xxx + ...
+Upwind Amplification: first-order upwind (c > 0): g = 1 - nu (1 - e**(-i kappa)), \|g\|**2 = 1 - 4 nu (1 - nu) sin**2(kappa/2), stable iff 0 <= nu <= 1; modified equation u_t + c u_x = (c h/2)(1 - nu) u_xx - (c h**2/6)(2 nu**2 - 3 nu + 1) u_xxx + ...
+Leapfrog Amplification: u_j^(n+1) = u_j^(n-1) - nu (u_(j+1)^n - u_(j-1)^n): g**2 + 2 i nu sin(kappa) g - 1 = 0, \|g\| = 1 for \|nu\| <= 1 (non-dissipative, parasitic computational mode g_2 = -conj(g_1)), unstable for \|nu\| > 1 (CFL)
+CFL Condition: a necessary stability condition: the numerical domain of dependence must contain the physical one, c dt/h <= 1 for explicit three-point advection stencils; wider stencils of width s allow \|nu\| up to s/2-like bounds for the corresponding scheme
+Lax Equivalence Theorem: for a well-posed linear initial-value problem and a consistent finite-difference scheme, stability is necessary and sufficient for convergence; the rate equals the order of consistency when the scheme is stable in the norm used
+Kreiss Matrix and Stability with Boundaries: with boundaries, von Neumann analysis is not sufficient; GKS (Gustafsson-Kreiss-Sundstrom) or energy methods with summation-by-parts operators prove stability; diagonal-norm SBP with simultaneous approximation terms (SAT) gives an energy estimate by construction
+Supraconvergence: on smoothly varying non-uniform grids a scheme with first-order truncation error in the interior can converge with second order globally (Kreiss, Manteuffel, Swartz, Wendroff, White 1986); consistency in the local sense is not necessary for global accuracy
+Differentiation Matrix Norm Growth: the central-difference first-derivative matrix has spectral norm 1/h (kappa' <= 1), second-derivative norm 4/h**2; the spectral (Fourier) matrix has norm pi/h, the Chebyshev matrix norm grows like N**2 (smallest node spacing ~ 1/N**2); condition of the stencil matrix controls round-off and stiffness
+
+==================== FALLBACK AND APPROXIMATION METHODS: FINITE DIFFERENCES ====================
+
+
+Diagnosis and Selection of a Differentiation Method:
+
+Decision Table by Function Access: closed form available -> symbolic or algorithmic differentiation (exact); analytic black box that accepts complex arguments -> complex step (no subtraction, error ~ eps); real black box, smooth, noise-free -> Richardson-Ridders or optimal-step central differences; noisy data -> regularised or local-polynomial differentiation (Savitzky-Golay, smoothing splines, TV); scattered data -> RBF-FD or moving least squares; periodic or Chebyshev-sampled analytic data -> spectral differentiation
+Cost of Derivative Information: gradient of f: R**n -> R by forward differences n+1 evaluations, central 2n, complex step n, forward-mode AD n passes, reverse-mode AD about 3-5 evaluations independent of n (adjoint); Jacobian of F: R**n -> R**m: n passes forward or m passes reverse, reduced by sparsity colouring to the colour count; Hessian by differences of gradients 2n gradient evaluations
+When Finite Differences Are the Only Option: the function is an external simulation or measured response, is non-smooth only on a measure-zero set, or the source is unavailable; then accuracy is limited to u**(p/(d+p)) and the step must be chosen from a noise estimate of the evaluation, not from machine epsilon alone
+Noise-Aware Step Choice: if the evaluation noise is sigma (absolute, from iterative solvers or measurement) replace u \|f\| by sigma in the total error model: h* = (d sigma S/(p \|C\| \|f**(d+p)\|))**(1/(d+p)); estimate sigma from the high-order difference table of f at nearby points (E[(Delta**k f)**2] = C(2k,k) sigma**2, see the error-propagation chapter) and the derivative scale from a pilot difference
+
+Complex-Step and Hyper-Dual Differentiation:
+
+Complex-Step Derivative (Lyness-Moler, Squire-Trapp): f'(x) = Im f(x + i h)/h + O(h**2) for real analytic f given by a real-coefficient program: Im f(x + i h) = h f' - h**3 f'''/6 + ...; there is no subtractive cancellation, so h = 1e-20 gives a derivative accurate to machine precision (checked: f = e**x sin x at x = 0.7 gives error < 1e-15; at h = 0.1 the error equals -h**2 f'''/6 to within 5 percent)
+Complex-Step Conditions: every operation must be analytic in the complex extension and not use abs, max, min, conjugate, comparison of real parts or complex-unsafe library calls (use the complex-aware branch: abs(z) = z if Re z >= 0 else -z); the program must preserve the real-coefficient property; cost is 2-4 real evaluations per derivative direction (complex multiplication ~ 3-4 flops)
+Complex-Step for Second Derivatives: not first-order immune to cancellation: f''(x) ~ 2 (f(x) - Re f(x + i h))/h**2 has subtractive cancellation (error u/h**2 + h**2 f''''/12); use hyper-dual or multicomplex numbers or complex-step combined with a central step: f''(x) ~ Im(f(x + h + i h2) - f(x - h + i h2))/(2 h h2) (Lai-Crassidis, mixed complex-real)
+Hyper-Dual Numbers (Fike-Alonso): x = a_0 + a_1 e_1 + a_2 e_2 + a_12 e_1 e_2 with e_1**2 = e_2**2 = (e_1 e_2)**2 = 0; evaluating f(x_0 + e_1 + e_2) returns f(x_0), f'(x_0) (e_1 and e_2 parts) and f''(x_0) (e_1 e_2 part) exactly with no step size and no cancellation: f(a) = f(a_0) + f'(a_0)(a_1 e_1 + a_2 e_2) + (f''(a_0) a_1 a_2 + f'(a_0) a_12) e_1 e_2 (checked: e**x sin x at x = 0.9 gives f'' = 2 e**x cos x to 1e-13); the Hessian needs one evaluation per pair (e_i, e_j)
+Multicomplex and Taylor-Mode Numbers: multicomplex numbers C_n (Lantoine-Russell-Dargent) give derivatives to order n with machine precision; Taylor-mode (jet) arithmetic propagates truncated Taylor series f(x + t) = sum f_k t**k through the program with convolution recurrences: order-d series products cost O(d**2), elementary functions via ODE recurrences (exp: k e_k = sum_(j=1..k) j a_j e_(k-j)), so all derivatives to order d come from one pass
+Cauchy Integral Differentiation (Lyness-Moler, Fornberg): for f analytic in \|z - x\| <= r: f**(n)(x) ~ (n!/(N r**n)) sum_(k=0..N-1) f(x + r e**(2 pi i k/N)) e**(-2 pi i n k/N) (one FFT of N samples gives all derivatives n < N/2 at once); aliasing error ~ n! r**N a_(n+N) with a_m the Taylor coefficients, so the error decays geometrically in N when r is below the radius of convergence; the rounding error is ~ u max\|f\| n!/r**n
+Choosing the Contour Radius: a larger r reduces rounding amplification (the factor n!/r**n) but increases aliasing and must stay inside the analyticity disc; a practical choice is r about half the distance to the nearest singularity and N a few times n (checked: e**z with r = 1, N = 32, n = 5 gives f**(5)(0) = 1 to 1e-12; r = 0.5, N = 24, n = 8 to 1e-8, limited by the rounding factor n!/r**n times u)
+
+Error-Controlled Differentiation (Ridders, Richardson, Order Selection):
+
+Ridders Extrapolation (Neville Table on Central Differences): compute A_(0,i) = (f(x + h_i) - f(x - h_i))/(2 h_i) with h_i = h/con**i (con = 1.4), then A_(j,i) = (A_(j-1,i) con**(2j) - A_(j-1,i-1))/(con**(2j) - 1) eliminating h**2, h**4, ...; the error estimate err = max(\|A_(j,i) - A_(j-1,i)\|, \|A_(j,i) - A_(j-1,i-1)\|) of the best entry and the stop test \|A_(i,i) - A_(i-1,i-1)\| >= 2 err (safe factor 2) make it self-terminating; 2-20 evaluations; the returned error estimate bounded the true error in the checks (exp at 1, sin at 0.3, 1/(1+25x**2) at 0.4)
+Richardson Error Estimate: with D(h) of order p: error(D(h/2)) ~ (D(h/2) - D(h))/(2**p - 1); the extrapolated value D(h/2) + (D(h/2) - D(h))/(2**p - 1) has order p+2 for central differences (even expansion) and p+1 for one-sided ones; the same quotient estimates the truncation error for automatic step halving
+Stencil-Order Selection by Neighbouring Orders: the difference of two consecutive central stencils of orders p and p+2 estimates the error of the lower one: err_p ~ \|D_(p+2) - D_p\| (and accuracy improves while this decreases); choose the order and h minimising the estimated total error err_p + (noise gain S) u \|f\|/h**d, increasing p until the estimate stagnates at the noise floor (checked on e**x: estimate within 25 percent of the true error of D_2 at h = 0.1)
+Stepleman-Winarsky and Gill-Murray Step Searches: iterate h_k = h_0/2**k computing central differences until the sequence of differences stops being monotone (noise reached) and take the last monotone value; Gill-Murray-Saunders-Wright instead chooses the step so that the ratio of truncation to round-off error of a two-sided difference is about 1/2 using an estimate of the third derivative from the table of differences
+Bounds from Divided Differences (certified differentiation): with interval arithmetic: f'(x) is enclosed by [x0,x1] difference quotients f[x0,x1] = f'(xi) for some xi in [x0,x1] (mean value), hence f'(x) in f'(I) interval extension of the derivative over I; Taylor models of order n enclose f in a polynomial plus an interval remainder and the derivative follows from the polynomial part with a rigorous remainder bound
+
+Noise-Robust and Regularised Differentiation:
+
+Whittaker-Tikhonov Smoothing Differentiation: solve (I + lambda D_2^T D_2) z = y (second-difference penalty; banded, O(N) with a banded Cholesky) and differentiate z by central differences; lambda sets the smoothing length (effective window ~ lambda**(1/4) points); checked on sin(6x) with noise 0.01 on 121 points, lambda = 100: max derivative error 0.25 in the interior versus 2.37 for the plain central difference
+Generalised Cross-Validation for lambda: choose lambda minimising GCV(lambda) = N \|\|(I - H_lambda) y\|\|**2/(N - tr H_lambda)**2 with H_lambda = (I + lambda D_2^T D_2)**(-1) (influence matrix; tr H via banded inversion or Hutchinson estimates); alternatives: L-curve corner, Morozov discrepancy \|\|z - y\|\| = N sigma**2 when the noise level is known
+Tikhonov Regularisation of Differentiation as an Integral Equation: derivative u = f' solves A u = f - f(0) with A the integration operator (compact, singular values ~ 1/(k pi), so the inverse amplifies noise by k pi at wave number k); minimising \|\|A u - f_delta\|\|**2 + alpha \|\|u'\|\|**2 gives the error O(delta**(1/2)) for general data and O(delta**(2/3)) under source conditions (optimal rates of Tikhonov theory)
+Total-Variation Regularised Differentiation (Chartrand 2011): minimise 0.5 \|\|A u - (y - y_0)\|\|**2 + alpha sum_i sqrt((u_(i+1) - u_i)**2 + eps**2) h with A the cumulative-sum (integration) matrix; solved by lagged diffusivity: (A^T A + alpha L^T diag(1/sqrt((L u)**2 + eps**2)) L) u^(k+1) = A^T (y - y_0), 10-50 iterations; preserves jump discontinuities of the derivative where the H1 Tikhonov penalty smears them
+TV versus H1 on a Kink: for y = \|x - 0.5\| plus noise 0.002 on 81 points the derivative (a +-1 jump) is recovered with mean absolute error 0.059 by TV and 0.127 by the H1 (first-difference) penalty at the same alpha = 5e-4 (checked by running both)
+Local Polynomial Regression (LOESS) Derivatives: fit a weighted polynomial of degree k in a window with kernel weights K((x_j - x)/b) and take the coefficient of the linear term as the derivative estimate; for a first derivative use odd k (k = 2 gives the same estimator as k = 1 in the interior, k = 3 improves the bias order) which is adaptive at boundaries; variance ~ sigma**2/(N b**3), bias ~ b**(k) f**(k+1), so the optimal bandwidth balances them (b ~ N**(-1/(2k+3)))
+Smoothing Spline Derivative: the smoothing spline minimising sum (y_j - s(x_j))**2 + lambda integral (s'')**2 is a natural cubic spline computed in O(N) by the Reinsch banded algorithm; s' is the derivative estimate; the equivalent kernel has bandwidth ~ (lambda/N)**(1/4) and lambda is chosen by GCV or REML
+Kalman-Based Derivative Estimation: model x = (position, velocity, acceleration) as a continuous-time white-noise-jerk process, discretised exactly on the sampling grid with transition matrix [[1,h,h**2/2],[0,1,h],[0,0,1]]; the Kalman smoother (Rauch-Tung-Striebel) returns smoothed derivative estimates with variances; its steady-state gain equals the alpha-beta-gamma tracker
+Lanczos Differentiator: f'(x_0) ~ (1/h) sum_(k=-m..m) k y_k/sum_k k**2 = 3 sum_k k y_k/(h m (m+1)(2m+1)): least-squares slope over 2m+1 points; variance 3 sigma**2/(h**2 m (m+1)(2m+1)) (Savitzky-Golay order 1; see the SG table)
+Variance of Slope Estimators: the first-derivative estimators with weights w have variance sigma**2 sum w**2/h**2: central 2-point (m = 1) sigma**2/(2h**2); Lanczos m = 2: sigma**2/(10 h**2); m = 3: sigma**2/(28 h**2); m = 4: sigma**2/(60 h**2) (sum w**2 = 1/sum k**2: exact)
+
+Differentiation on Scattered Data:
+
+RBF-FD Weights (Polyharmonic Spline plus Polynomial): for scattered nodes x_j in a stencil of size n and the operator L (e.g. d/dx, Laplacian) solve [[Phi, P],[P^T, 0]] [w; lambda] = [L phi(\|x - x_j\|)\|_(x_c); L p(x_c)] with phi(r) = r**(2k+1) (polyharmonic) and P the monomials of degree <= m; the weights are exact for polynomials of degree <= m and the system is nonsingular for unisolvent nodes; typical choice phi = r**3, m = 1-3 in 1D to 3D with n = 2 binom(m+d, d) nodes; checked (1D, 7 random nodes, r**3 + linear): sum w = 0, sum w (x_j - x_c) = 1 and the derivative of sin(3x) correct to 5.7e-04
+RBF-FD Shape-Parameter Free Convergence: with polyharmonic phi = r**(2k+1) and polynomial degree m the stencil formula has order m + 1 - d (for derivative order d) independent of any shape parameter (Flyer-Fornberg-Bayona-Wright); Gaussian or multiquadric RBF-FD in the flat limit reproduces the pseudo-spectral/polynomial weights (Fornberg-Wright), at the price of ill-conditioned bases (use RBF-QR, Contour-Pade or Hilbert-Schmidt expansions)
+Moving Least Squares and Generalised Finite Differences: at x_c fit p(x) = sum_(k<=m) a_k (x - x_c)**k minimising sum_j W(x_j - x_c)(f_j - p(x_j))**2 (Gaussian or compact weights W); the normal equations (P^T W P) a = P^T W f give a_1 = f'(x_c) with weights w_j = [(P^T W P)**(-1) P^T W]_(1,j); exact for polynomials of degree <= m (checked m = 2, 8 scattered points); the weights depend on the geometry only, so a differentiation matrix is assembled once
+Choosing the Stencil on Scattered Nodes: n nearest neighbours with n >= 2 binom(m+d, d); avoid collinear or concyclic degeneracies (unisolvency); adaptively enlarge the stencil until the condition number of the local system is below ~1e8; the cost is one dense n x n solve per node (O(N n**3)), embarrassingly parallel
+
+Differentiation Matrices on Nonuniform Grids and Adjoints:
+
+Second-Derivative Matrix from Barycentric Formulas (Welfert): D2_ij = 2 D_ij (D_ii - 1/(x_i - x_j)) for i != j and D2_ii = -sum_(j != i) D2_ij, with D_ij = (w_j/w_i)/(x_i - x_j); equals D**2 exactly (checked on 5 arbitrary nodes to 1e-9, and the recurrence for m = 3 to 1e-8) at O(N**2) cost, and the m-th derivative matrix follows by the recurrence D^(m)_ij = (m/(x_i - x_j))(w_j/w_i D^(m-1)_ii - D^(m-1)_ij) (Welfert 1997)
+Adjoint of a Difference Stencil (Reverse Mode): if y_i = sum_j w_j u_(i+o_j) then the reverse-mode (transposed) operator is ubar_k = sum_j w_j ybar_(k-o_j): the same weights with reflected offsets (forward difference Delta^T = -nabla with zero extension; central second difference is self-adjoint); the dot-product test <D u, v> = <u, D^T v> verifies an implementation (checked for the forward difference to 1e-12)
+Discrete versus Continuous Adjoint: differentiate-then-discretise (continuous adjoint) gives gradients inconsistent with the discretised objective by O(h**p); discretise-then-differentiate (algorithmic differentiation of the finite-difference program, i.e. transposing every stencil and time step in reverse order) gives the exact gradient of the discrete objective; memory O(steps x state) is reduced by binomial checkpointing (Griewank-Walther revolve: l checkpoints, O(log) recomputation factor)
+Differentiating Through Implicit Finite-Difference Solves: for A(theta) u = b(theta) the sensitivity du/dtheta = A**(-1)(db/dtheta - dA/dtheta u) and the adjoint gradient dJ/dtheta = lambda^T(db/dtheta - dA/dtheta u) with A^T lambda = (dJ/du)^T: one extra linear solve with the transposed (banded) matrix, regardless of the number of parameters
+
+Jacobian Estimation and Sparse Colouring:
+
+Curtis-Powell-Reid Grouping: columns of the Jacobian sparsity pattern that share no row (structurally orthogonal) are perturbed together: one function evaluation F(x + h sum_(j in group) e_j) yields the nonzeros of all those columns by reading row i from the unique column of the group with a nonzero in row i; the number of evaluations equals the number of groups (greedy first-fit in column order is the CPR algorithm; Coleman-More add degree orderings and graph colouring heuristics, Newsam-Ramsdell give exact group formulas for banded patterns)
+Colour Counts for Standard Patterns: tridiagonal: 3 evaluations (checked: greedy grouping gives 3 for n = 30 and recovers a random tridiagonal Jacobian exactly), pentadiagonal: 5 (checked), banded with lower plus upper bandwidth beta: beta + 1 groups (columns j and j + beta + 1 are orthogonal) independent of n; 2D five-point stencil: 5 groups with colour (i + 2 j) mod 5 (checked on an 8 x 8 grid), 2D nine-point stencil: 9 groups with colour (i mod 3) + 3 (j mod 3) (checked); 3D seven-point: 7 groups by (i + 2 j + 4 k) mod 7 (lower bound = maximum row count in each case, so these are optimal)
+Lower Bound and Hardness: the number of evaluations is at least the maximum number of nonzeros in a row; minimum column partitioning is the distance-2 colouring (column intersection graph colouring) problem, NP-hard in general, so heuristics (smallest-last, incidence degree, DSATUR) are used; for symmetric Hessians star or acyclic colourings of the adjacency graph exploit symmetry (Coleman-More, Gebremedhin-Manne-Pothen) and often halve the count
+Finite-Difference Jacobian Step: perturb component j by h_j = sqrt(eps)(1 + \|x_j\|) (forward) or eps**(1/3)(1 + \|x_j\|) (central); in a colour group use the maximum safe common step or a per-component step with the sparse recovery dividing by the individual h_j; matrix-free Newton-Krylov uses J v ~ (F(x + h v) - F(x))/h with h = sqrt(eps)(1 + \|\|x\|\|)/\|\|v\|\| (Brown-Saad)
+Broyden and Quasi-Newton Updates in Place of Differences: to avoid recomputing the Jacobian use the secant update J_(k+1) = J_k + (y - J_k s) s^T/(s^T s) (Broyden good method; satisfies J_(k+1) s = y and is the minimal Frobenius change); superlinear convergence for smooth F, each update needs no extra function evaluation; limited-memory versions store the s, y pairs only
+Gradient by Forward-Mode Versus Differences: for f: R**n -> R forward differences cost n+1 evaluations with error ~ sqrt(eps) while forward-mode AD costs about n passes at 2-3 times an evaluation each with exact result; reverse mode costs a small constant times one evaluation for any n; finite differences remain preferable only for non-differentiable-code black boxes
+Hessian-Vector Products: H v ~ (grad f(x + h v) - grad f(x - h v))/(2h) (central, 2 gradient evaluations, error O(h**2)) or exactly by forward-over-reverse AD; matrix-free Newton-CG and Lanczos use only these products, never the Hessian itself
+
+Savitzky-Golay Filters (exact coefficients, window -m..m, unit spacing):
+
+| filter | coefficients w_(-m..m); apply as (1/h**d) sum_j w_j y_(i+j) |
+|---|---|
+| **smoothing, polynomial order 2** | |
+| window 5 (m = 2) | (1/35)*[-3, 12, 17, 12, -3]; noise gain sum w**2 = 17/35 |
+| window 7 (m = 3) | (1/21)*[-2, 3, 6, 7, 6, 3, -2]; noise gain sum w**2 = 1/3 |
+| window 9 (m = 4) | (1/231)*[-21, 14, 39, 54, 59, 54, 39, 14, -21]; noise gain sum w**2 = 59/231 |
+| window 11 (m = 5) | (1/429)*[-36, 9, 44, 69, 84, 89, 84, 69, 44, 9, -36]; noise gain sum w**2 = 89/429 |
+| window 13 (m = 6) | (1/143)*[-11, 0, 9, 16, 21, 24, 25, 24, 21, 16, 9, 0, -11]; noise gain sum w**2 = 25/143 |
+| window 15 (m = 7) | (1/1105)*[-78, -13, 42, 87, 122, 147, 162, 167, 162, 147, 122, 87, 42, -13, -78]; noise gain sum w**2 = 167/1105 |
+| window 17 (m = 8) | (1/323)*[-21, -6, 7, 18, 27, 34, 39, 42, 43, 42, 39, 34, 27, 18, 7, -6, -21]; noise gain sum w**2 = 43/323 |
+| **smoothing, polynomial order 3** | |
+| window 5 (m = 2) | (1/35)*[-3, 12, 17, 12, -3]; noise gain sum w**2 = 17/35 |
+| window 7 (m = 3) | (1/21)*[-2, 3, 6, 7, 6, 3, -2]; noise gain sum w**2 = 1/3 |
+| window 9 (m = 4) | (1/231)*[-21, 14, 39, 54, 59, 54, 39, 14, -21]; noise gain sum w**2 = 59/231 |
+| window 11 (m = 5) | (1/429)*[-36, 9, 44, 69, 84, 89, 84, 69, 44, 9, -36]; noise gain sum w**2 = 89/429 |
+| window 13 (m = 6) | (1/143)*[-11, 0, 9, 16, 21, 24, 25, 24, 21, 16, 9, 0, -11]; noise gain sum w**2 = 25/143 |
+| window 15 (m = 7) | (1/1105)*[-78, -13, 42, 87, 122, 147, 162, 167, 162, 147, 122, 87, 42, -13, -78]; noise gain sum w**2 = 167/1105 |
+| window 17 (m = 8) | (1/323)*[-21, -6, 7, 18, 27, 34, 39, 42, 43, 42, 39, 34, 27, 18, 7, -6, -21]; noise gain sum w**2 = 43/323 |
+| **smoothing, polynomial order 4** | |
+| window 5 (m = 2) | (1/1)*[0, 0, 1, 0, 0]; noise gain sum w**2 = 1 |
+| window 7 (m = 3) | (1/231)*[5, -30, 75, 131, 75, -30, 5]; noise gain sum w**2 = 131/231 |
+| window 9 (m = 4) | (1/429)*[15, -55, 30, 135, 179, 135, 30, -55, 15]; noise gain sum w**2 = 179/429 |
+| window 11 (m = 5) | (1/429)*[18, -45, -10, 60, 120, 143, 120, 60, -10, -45, 18]; noise gain sum w**2 = 1/3 |
+| window 13 (m = 6) | (1/2431)*[110, -198, -135, 110, 390, 600, 677, 600, 390, 110, -135, -198, 110]; noise gain sum w**2 = 677/2431 |
+| window 15 (m = 7) | (1/46189)*[2145, -2860, -2937, -165, 3755, 7500, 10125, 11063, 10125, 7500, 3755, -165, -2937, -2860, 2145]; noise gain sum w**2 = 851/3553 |
+| window 17 (m = 8) | (1/4199)*[195, -195, -260, -117, 135, 415, 660, 825, 883, 825, 660, 415, 135, -117, -260, -195, 195]; noise gain sum w**2 = 883/4199 |
+| **smoothing, polynomial order 5** | |
+| window 7 (m = 3) | (1/231)*[5, -30, 75, 131, 75, -30, 5]; noise gain sum w**2 = 131/231 |
+| window 9 (m = 4) | (1/429)*[15, -55, 30, 135, 179, 135, 30, -55, 15]; noise gain sum w**2 = 179/429 |
+| window 11 (m = 5) | (1/429)*[18, -45, -10, 60, 120, 143, 120, 60, -10, -45, 18]; noise gain sum w**2 = 1/3 |
+| window 13 (m = 6) | (1/2431)*[110, -198, -135, 110, 390, 600, 677, 600, 390, 110, -135, -198, 110]; noise gain sum w**2 = 677/2431 |
+| window 15 (m = 7) | (1/46189)*[2145, -2860, -2937, -165, 3755, 7500, 10125, 11063, 10125, 7500, 3755, -165, -2937, -2860, 2145]; noise gain sum w**2 = 851/3553 |
+| window 17 (m = 8) | (1/4199)*[195, -195, -260, -117, 135, 415, 660, 825, 883, 825, 660, 415, 135, -117, -260, -195, 195]; noise gain sum w**2 = 883/4199 |
+| **first derivative, polynomial order 2** | |
+| window 5 (m = 2) | (1/10)*[-2, -1, 0, 1, 2]; noise gain sum w**2 = 1/10 |
+| window 7 (m = 3) | (1/28)*[-3, -2, -1, 0, 1, 2, 3]; noise gain sum w**2 = 1/28 |
+| window 9 (m = 4) | (1/60)*[-4, -3, -2, -1, 0, 1, 2, 3, 4]; noise gain sum w**2 = 1/60 |
+| window 11 (m = 5) | (1/110)*[-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]; noise gain sum w**2 = 1/110 |
+| window 13 (m = 6) | (1/182)*[-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6]; noise gain sum w**2 = 1/182 |
+| window 15 (m = 7) | (1/280)*[-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7]; noise gain sum w**2 = 1/280 |
+| window 17 (m = 8) | (1/408)*[-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8]; noise gain sum w**2 = 1/408 |
+| **first derivative, polynomial order 3** | |
+| window 5 (m = 2) | (1/12)*[1, -8, 0, 8, -1]; noise gain sum w**2 = 65/72 |
+| window 7 (m = 3) | (1/252)*[22, -67, -58, 0, 58, 67, -22]; noise gain sum w**2 = 397/1512 |
+| window 9 (m = 4) | (1/1188)*[86, -142, -193, -126, 0, 126, 193, 142, -86]; noise gain sum w**2 = 815/7128 |
+| window 11 (m = 5) | (1/5148)*[300, -294, -532, -503, -296, 0, 296, 503, 532, 294, -300]; noise gain sum w**2 = 1865/30888 |
+| window 13 (m = 6) | (1/24024)*[1133, -660, -1578, -1796, -1489, -832, 0, 832, 1489, 1796, 1578, 660, -1133]; noise gain sum w**2 = 5167/144144 |
+| window 15 (m = 7) | (1/334152)*[12922, -4121, -14150, -18334, -17842, -13843, -7506, 0, 7506, 13843, 17842, 18334, 14150, 4121, -12922]; noise gain sum w**2 = 46205/2004912 |
+| window 17 (m = 8) | (1/23256)*[748, -98, -643, -930, -1002, -902, -673, -358, 0, 358, 673, 902, 1002, 930, 643, 98, -748]; noise gain sum w**2 = 2191/139536 |
+| **first derivative, polynomial order 4** | |
+| window 5 (m = 2) | (1/12)*[1, -8, 0, 8, -1]; noise gain sum w**2 = 65/72 |
+| window 7 (m = 3) | (1/252)*[22, -67, -58, 0, 58, 67, -22]; noise gain sum w**2 = 397/1512 |
+| window 9 (m = 4) | (1/1188)*[86, -142, -193, -126, 0, 126, 193, 142, -86]; noise gain sum w**2 = 815/7128 |
+| window 11 (m = 5) | (1/5148)*[300, -294, -532, -503, -296, 0, 296, 503, 532, 294, -300]; noise gain sum w**2 = 1865/30888 |
+| window 13 (m = 6) | (1/24024)*[1133, -660, -1578, -1796, -1489, -832, 0, 832, 1489, 1796, 1578, 660, -1133]; noise gain sum w**2 = 5167/144144 |
+| window 15 (m = 7) | (1/334152)*[12922, -4121, -14150, -18334, -17842, -13843, -7506, 0, 7506, 13843, 17842, 18334, 14150, 4121, -12922]; noise gain sum w**2 = 46205/2004912 |
+| window 17 (m = 8) | (1/23256)*[748, -98, -643, -930, -1002, -902, -673, -358, 0, 358, 673, 902, 1002, 930, 643, 98, -748]; noise gain sum w**2 = 2191/139536 |
+| **first derivative, polynomial order 5** | |
+| window 7 (m = 3) | (1/60)*[-1, 9, -45, 0, 45, -9, 1]; noise gain sum w**2 = 2107/1800 |
+| window 9 (m = 4) | (1/8580)*[-254, 1381, -2269, -2879, 0, 2879, 2269, -1381, 254]; noise gain sum w**2 = 107753/257400 |
+| window 11 (m = 5) | (1/17160)*[-573, 2166, -1249, -3774, -3084, 0, 3084, 3774, 1249, -2166, 573]; noise gain sum w**2 = 106063/514800 |
+| window 13 (m = 6) | (1/291720)*[-9647, 27093, -12, -33511, -45741, -31380, 0, 31380, 45741, 33511, 12, -27093, 9647]; noise gain sum w**2 = 39767/336600 |
+| window 15 (m = 7) | (1/2519400)*[-78351, 169819, 65229, -130506, -266401, -279975, -175125, 0, 175125, 279975, 266401, 130506, -65229, -169819, 78351]; noise gain sum w**2 = 5627251/75582000 |
+| window 17 (m = 8) | (1/503880)*[-14404, 24661, 16679, -8671, -32306, -43973, -40483, -23945, 0, 23945, 40483, 43973, 32306, 8671, -16679, -24661, 14404]; noise gain sum w**2 = 757151/15116400 |
+| **second derivative, polynomial order 2** | |
+| window 5 (m = 2) | (1/7)*[2, -1, -2, -1, 2]; noise gain sum w**2 = 2/7 |
+| window 7 (m = 3) | (1/42)*[5, 0, -3, -4, -3, 0, 5]; noise gain sum w**2 = 1/21 |
+| window 9 (m = 4) | (1/462)*[28, 7, -8, -17, -20, -17, -8, 7, 28]; noise gain sum w**2 = 1/77 |
+| window 11 (m = 5) | (1/429)*[15, 6, -1, -6, -9, -10, -9, -6, -1, 6, 15]; noise gain sum w**2 = 2/429 |
+| window 13 (m = 6) | (1/1001)*[22, 11, 2, -5, -10, -13, -14, -13, -10, -5, 2, 11, 22]; noise gain sum w**2 = 2/1001 |
+| window 15 (m = 7) | (1/6188)*[91, 52, 19, -8, -29, -44, -53, -56, -53, -44, -29, -8, 19, 52, 91]; noise gain sum w**2 = 3/3094 |
+| window 17 (m = 8) | (1/3876)*[40, 25, 12, 1, -8, -15, -20, -23, -24, -23, -20, -15, -8, 1, 12, 25, 40]; noise gain sum w**2 = 1/1938 |
+| **second derivative, polynomial order 3** | |
+| window 5 (m = 2) | (1/7)*[2, -1, -2, -1, 2]; noise gain sum w**2 = 2/7 |
+| window 7 (m = 3) | (1/42)*[5, 0, -3, -4, -3, 0, 5]; noise gain sum w**2 = 1/21 |
+| window 9 (m = 4) | (1/462)*[28, 7, -8, -17, -20, -17, -8, 7, 28]; noise gain sum w**2 = 1/77 |
+| window 11 (m = 5) | (1/429)*[15, 6, -1, -6, -9, -10, -9, -6, -1, 6, 15]; noise gain sum w**2 = 2/429 |
+| window 13 (m = 6) | (1/1001)*[22, 11, 2, -5, -10, -13, -14, -13, -10, -5, 2, 11, 22]; noise gain sum w**2 = 2/1001 |
+| window 15 (m = 7) | (1/6188)*[91, 52, 19, -8, -29, -44, -53, -56, -53, -44, -29, -8, 19, 52, 91]; noise gain sum w**2 = 3/3094 |
+| window 17 (m = 8) | (1/3876)*[40, 25, 12, 1, -8, -15, -20, -23, -24, -23, -20, -15, -8, 1, 12, 25, 40]; noise gain sum w**2 = 1/1938 |
+| **second derivative, polynomial order 4** | |
+| window 5 (m = 2) | (1/12)*[-1, 16, -30, 16, -1]; noise gain sum w**2 = 707/72 |
+| window 7 (m = 3) | (1/132)*[-13, 67, -19, -70, -19, 67, -13]; noise gain sum w**2 = 679/792 |
+| window 9 (m = 4) | (1/1716)*[-126, 371, 151, -211, -370, -211, 151, 371, -126]; noise gain sum w**2 = 2023/10296 |
+| window 11 (m = 5) | (1/1716)*[-90, 174, 146, 1, -136, -190, -136, 1, 146, 174, -90]; noise gain sum w**2 = 673/10296 |
+| window 13 (m = 6) | (1/58344)*[-2211, 2970, 3504, 1614, -971, -3016, -3780, -3016, -971, 1614, 3504, 2970, -2211]; noise gain sum w**2 = 9415/350064 |
+| window 15 (m = 7) | (1/1108536)*[-31031, 29601, 44495, 31856, 6579, -19751, -38859, -45780, -38859, -19751, 6579, 31856, 44495, 29601, -31031]; noise gain sum w**2 = 84707/6651216 |
+| window 17 (m = 8) | (1/100776)*[-2132, 1443, 2691, 2405, 1256, -207, -1557, -2489, -2820, -2489, -1557, -207, 1256, 2405, 2691, 1443, -2132]; noise gain sum w**2 = 4033/604656 |
+| **second derivative, polynomial order 5** | |
+| window 7 (m = 3) | (1/132)*[-13, 67, -19, -70, -19, 67, -13]; noise gain sum w**2 = 679/792 |
+| window 9 (m = 4) | (1/1716)*[-126, 371, 151, -211, -370, -211, 151, 371, -126]; noise gain sum w**2 = 2023/10296 |
+| window 11 (m = 5) | (1/1716)*[-90, 174, 146, 1, -136, -190, -136, 1, 146, 174, -90]; noise gain sum w**2 = 673/10296 |
+| window 13 (m = 6) | (1/58344)*[-2211, 2970, 3504, 1614, -971, -3016, -3780, -3016, -971, 1614, 3504, 2970, -2211]; noise gain sum w**2 = 9415/350064 |
+| window 15 (m = 7) | (1/1108536)*[-31031, 29601, 44495, 31856, 6579, -19751, -38859, -45780, -38859, -19751, 6579, 31856, 44495, 29601, -31031]; noise gain sum w**2 = 84707/6651216 |
+| window 17 (m = 8) | (1/100776)*[-2132, 1443, 2691, 2405, 1256, -207, -1557, -2489, -2820, -2489, -1557, -207, 1256, 2405, 2691, 1443, -2132]; noise gain sum w**2 = 4033/604656 |
+| **Closed forms (verified exactly for m = 2..9)** | |
+| Smoothing, quadratic/cubic (orders 2 and 3) | w_j = 3(3m**2 + 3m - 1 - 5 j**2)/((2m+1)(2m-1)(2m+3)), j = -m..m (sum 1; w_0 = 3(3m**2+3m-1)/((2m+1)(2m-1)(2m+3))) |
+| First derivative, linear/quadratic (orders 1 and 2: Lanczos differentiator) | w_j = 3 j/(m(m+1)(2m+1)) = j/sum_i i**2; f'(x_i) ~ (1/h) sum_j w_j y_(i+j) |
+| Second derivative, quadratic/cubic (orders 2 and 3) | w_j = 2((2m+1) j**2 - S_2)/((2m+1) S_4 - S_2**2), S_2 = sum i**2 = m(m+1)(2m+1)/3, S_4 = sum i**4 = m(m+1)(2m+1)(3m**2+3m-1)/15 |
+| Noise gain of smoothing filters | sum_j w_j**2 for orders 0/1 (moving average) = 1/(2m+1); for orders 2/3 = 3(3m**2+3m-1)/((2m+1)(2m-1)(2m+3)) (equals w_0); variance reduction factor is this number |
+| Equivalence with local least squares | the Savitzky-Golay filter of order k equals evaluating the degree-k least-squares polynomial fitted in the window; it reproduces polynomials of degree <= k exactly, and for odd derivative with order k = 2r+1 equals the order 2r filter |
+
+Richardson-Romberg Weights for Derivatives:
+
+| table | weights on the base differences (exact) |
+|---|---|
+| **Central first difference D(h) = (f(x+h) - f(x-h))/(2h), steps h, h/2, ..., h/2**M** | |
+| M = 1 (order 4) | w = [-1/3, 4/3] |
+| M = 2 (order 6) | w = [1/45, -4/9, 64/45] |
+| M = 3 (order 8) | w = [-1/2835, 4/135, -64/135, 4096/2835] |
+| M = 4 (order 10) | w = [1/722925, -4/8505, 64/2025, -4096/8505, 1048576/722925] |
+| M = 5 (order 12) | w = [-1/739552275, 4/2168775, -64/127575, 4096/127575, -1048576/2168775, 1073741824/739552275] |
+| M = 6 (order 14) | w = [1/3028466566125, -4/2218656825, 64/32531625, -4096/8037225, 1048576/32531625, -1073741824/2218656825, 4398046511104/3028466566125] |
+| **Forward first difference D(h) = (f(x+h) - f(x))/h, steps h, h/2, ..., h/2**M** | |
+| M = 1 (order 2) | w = [-1, 2] |
+| M = 2 (order 3) | w = [1/3, -2, 8/3] |
+| M = 3 (order 4) | w = [-1/21, 2/3, -8/3, 64/21] |
+| M = 4 (order 5) | w = [1/315, -2/21, 8/9, -64/21, 1024/315] |
+| M = 5 (order 6) | w = [-1/9765, 2/315, -8/63, 64/63, -1024/315, 32768/9765] |
+| **Second central difference, steps h, h/2, ..., h/2**M (error expansion in h**2)** | |
+| M = 1 (order 4) | same weights as the first-derivative central table: [-1/3, 4/3] |
+| M = 2 (order 6) | same weights as the first-derivative central table: [1/45, -4/9, 64/45] |
+| M = 3 (order 8) | same weights as the first-derivative central table: [-1/2835, 4/135, -64/135, 4096/2835] |
+| M = 4 (order 10) | same weights as the first-derivative central table: [1/722925, -4/8505, 64/2025, -4096/8505, 1048576/722925] |
+
+Spectral Differentiation Matrices:
+
+| matrix | entries and verified properties |
+|---|---|
+| **Chebyshev collocation matrix, nodes x_j = cos(pi j/N)** | |
+| Entries (Trefethen) | D_ij = (c_i/c_j)(-1)**(i+j)/(x_i - x_j) for i != j with c_0 = c_N = 2 and c_j = 1 otherwise; D_ii = -sum_(j != i) D_ij (negative-sum trick, better rounding than the explicit formula); D_00 = (2N**2 + 1)/6, D_NN = -(2N**2 + 1)/6, D_jj = -x_j/(2(1 - x_j**2)) for 0 < j < N |
+| Norm growth (computed spectral norm, error on exp(x) sin(5x)) | N = 8: \|\|D\|\|_2 = 36.8, max error 2.6e-01; N = 16: \|\|D\|\|_2 = 142.3, max error 2.1e-06; N = 32: \|\|D\|\|_2 = 564.6, max error 2.0e-13; N = 64: \|\|D\|\|_2 = 2253, max error 1.3e-12; ratio \|\|D\|\|_2/N**2 = 0.575, 0.556, 0.551, 0.550 (norm grows like N**2 because the node spacing near the ends is ~ 1/N**2) |
+| Spectral accuracy | for f analytic in a Bernstein ellipse E_rho the error of p_N' is O(rho**(-N)) (geometric), for f in C**k it is O(N**(2-k)); errors reach machine precision at N ~ 20-40 for entire functions of moderate size |
+| Stiffness consequence | since \|\|D\|\|_2 ~ N**2 an explicit time step for u_t = u_x must satisfy dt ~ N**(-2) (versus N**(-1) for equispaced Fourier or finite differences), and for u_t = u_xx dt ~ N**(-4); Chebyshev points trade a stiff time step for spectral accuracy and boundary resolution |
+| **Fourier and sinc differentiation matrices** | |
+| Periodic Fourier matrix (N even, spacing h = 2 pi/N) | D_ij = (1/2)(-1)**(i-j) cot((i-j) h/2) for i != j, D_ii = 0 (exact on trigonometric polynomials of degree < N/2; the N/2 mode is zeroed); second derivative D2_ij = -(1/2)(-1)**(i-j)/sin**2((i-j) h/2), D2_ii = -(N**2 + 2)/12 (checked on small N) |
+| Sinc (infinite grid) matrix | D_ij = (-1)**(i-j)/((i-j) h) for i != j, D_ii = 0 (derivative of the sinc interpolant; limit N -> inf of the Fourier matrix); second derivative: D2_ij = -2(-1)**(i-j)/((i-j)**2 h**2), D2_ii = -pi**2/(3 h**2); exact for functions band-limited to \|k\| < pi/h |
+| Fourier matrix is the N -> inf limit of central stencils | central first-derivative weights a_j = (-1)**(j+1)/j in the limit of stencil half-width -> inf (Fornberg 1998); a spectral method is the p -> N limit of the finite-difference family, on periodic grids exactly equivalent |
