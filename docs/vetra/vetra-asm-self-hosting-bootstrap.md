@@ -791,6 +791,24 @@ Linux open flags (identical values on x86-64, AArch64, RISC-V 64 and x86-32): `O
 
 AArch64 hardware divide **does not trap**: `sdiv`/`udiv` by zero returns `0` and `INT64_MIN / -1` returns `INT64_MIN` (Arm ARM `SDIV`), so the seed emits the explicit zero/overflow test before every `//`/`%` to give both ISAs the same behaviour (the trap stub). Floored division/remainder, `x0 = a`, `x1 = b`: `sdiv x2,x0,x1` ; `msub x3,x2,x1,x0` (r = a - q*b) ; `cbz x3, done` ; `eor x4,x3,x1` ; `tbz x4,#63,done` ; `sub x2,x2,#1` ; `add x3,x3,x1`. Branch ranges matter on AArch64: a conditional branch reaches only +-1 MiB, so Stage 0 emits `b.<inverse cond> skip; b target` pairs (the 26-bit `b` reaches +-128 MiB, enough for the 8 MiB codegen buffer) instead of relying on `b.cond` to far targets.
 
+### 16.1.2 BSD (FreeBSD) and Windows NT transition rows, with stability caveats
+
+FreeBSD and the native Windows NT interface are **not** targets of [`targets.md`](targets.md) (the Windows target uses the kernel32 column above, macOS the macOS column). The rows below are a reference so that the `$sys_*` matrix and the libc interop rules of [`../std/core/std-clib-library.md`](../std/core/std-clib-library.md) section 13.7 agree on what each OS kernel boundary is. **No Stage-0 or Stage-1 code lowers to these rows.** Numbers were recalled from the FreeBSD `syscalls.master` and are *not verifiable on the build host* (a Linux guest): they are flagged `PENDING CONVENTION (R5-LIBC-01)` until a FreeBSD host assembles and runs them.
+
+| Item | FreeBSD amd64 | FreeBSD arm64 | Windows x64 native (`ntdll`) |
+| :--- | :--- | :--- | :--- |
+| trap instruction | `syscall` | `svc #0` | `syscall` (the stub tests bit 0 of `SharedUserData.SystemCall` at `0x7FFE0308`: set selects `int 0x2E`, clear selects `syscall`) |
+| number register | `RAX` | `X8` | `EAX` (a per-build index into the SSDT, **not stable**) |
+| argument registers | `RDI,RSI,RDX,R10,R8,R9` | `X0-X5` | `R10` (a copy of `RCX`, because `syscall` overwrites `RCX`), `RDX,R8,R9`, then the stack from `[RSP+0x28]` at the stub entry |
+| result and error | `RAX`; error = carry flag `CF=1` and `RAX` = positive `errno` | `X0`; error = `PSTATE.C=1` and `X0` = positive `errno` | `EAX` = `NTSTATUS`; failure when the high bit is set (`NT_SUCCESS(s)` is `s >= 0`) |
+| `open` / `openat` | `openat` 499 (`AT_FDCWD=-100`; `O_WRONLY 1`, `O_CREAT 0x200`, `O_EXCL 0x800`, `O_TRUNC 0x400`) | same numbers (shared `syscalls.master`) | `NtCreateFile` |
+| `read` / `write` / `close` | 3 / 4 / 6 | 3 / 4 / 6 | `NtReadFile` / `NtWriteFile` / `NtClose` |
+| `mmap` (anonymous) | `mmap` 477 (`MAP_PRIVATE 2`, `MAP_ANON 0x1000`, so flags `0x1002`) | 477 | `NtAllocateVirtualMemory(MEM_RESERVE\|MEM_COMMIT, PAGE_READWRITE)` |
+| `exit` | `exit` 1 | 1 | `NtTerminateProcess` |
+| stability | the number table is stable *per release* and old numbers are kept behind compat entries (`mmap` moved from 197 to 477 in FreeBSD 11); libc is the supported interface | same | **no stable ABI**: numbers change between builds and service packs; only the `ntdll`/`kernel32`/`ucrtbase` imports are supported (hence the kernel32 column of 16.1) |
+
+Two cautions apply to every non-Linux column of 16.1 and to the rows above. First, the macOS and Windows kernel boundaries are **not** a supported interface for applications: Apple documents only `libSystem` and Microsoft only the Win32/UCRT imports, so a syscall number copied from a table can change with an OS update; the macOS column is "libSystem in practice" for the same reason. Second, OpenBSD pins the call sites of syscalls to libc (`pinsyscalls`, `msyscall`), so a raw `syscall` instruction in a program image is killed by the kernel there; the BSD family is reached through libc, never through raw numbers, outside a documented bootstrap. The macOS x86-64 class prefix (`0x2000000 | BSD number`) is *not* used on macOS arm64 (see the arm64 architecture document, section 2.5).
+
 ## 16.2 ELF64 for both Linux architectures
 
 The Stage-0 ELF writer for x86-64 is specified byte-for-byte in [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) Section 3.1. The AArch64 variant differs in: `e_machine = 0xB7` (`EM_AARCH64`), `p_align = 0x10000` (64 KiB so the same binary runs on kernels with 4/16/64 KiB pages; the `p_offset % p_align == p_vaddr % p_align` rule then forces the data segment to a 64 KiB boundary), `e_flags = 0`, load base `0x400000`, entry `= base + 64 + 2*56`. Stage 1+ emits `ET_DYN` static-PIE: `PT_LOAD` x2-3, `PT_DYNAMIC`, `PT_GNU_STACK` (no exec), `PT_GNU_RELRO` optional; the dynamic section carries only `DT_RELA/DT_RELASZ/DT_RELAENT`, `DT_FLAGS_1 = DF_1_PIE` and `DT_NULL` (no `DT_NEEDED`, no `PT_INTERP`). Relocation vocabulary of the Vetra linker `vlink` ([`../engines/compilation-engine.md`](../engines/compilation-engine.md) Section 9.4):

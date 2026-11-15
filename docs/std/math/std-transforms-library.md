@@ -804,3 +804,15 @@ The instruction names used by the listing are valid on AArch64: `ld2 {v0.4s, v1.
 ## 12.4 CWT through the convolution theorem
 
 `W(a, b) = IFFT( X[omega] * conj(Psi(a omega)) )` per scale, with one forward real FFT of the signal and one batched inverse FFT: the identity is the circular-convolution theorem and is exact only for the periodic extension of the signal (wrap-around at the borders); pad to avoid the cone-of-influence artefacts, as the boundary modes of 7.4 do for the DWT. The analytic Morlet spectrum is evaluated on the fly per scale; its normalisation `pi^(-1/4)` and the admissibility correction term at small `omega0` are not verified here (**UNVERIFIED**).
+
+## 12.5 Bailey four-step factorisation, `rfft` unpacking and the SIMD butterfly, executed
+
+Three further identities of the chat's FFT chapter were executed (C, double precision, direct `O(N^2)` DFT in `long double` as the reference; AVX2 intrinsics `_mm256_fmaddsub_ps` / `_mm256_fmsubadd_ps` for the butterfly): **RUN**.
+
+| Identity | Statement checked | Result |
+| :--- | :--- | :--- |
+| Four-step (Bailey) `N = N1 N2` | with `n = n1 + N1 n2`, `k = N2 k1 + k2`: (1) a length-`N2` DFT over `n2` for every `n1`, (2) multiply by the twiddle `exp(-2 pi i n1 k2 / N)`, (3) a length-`N1` DFT over `n1` for every `k2`; the output index is `k2 + N2 k1`, i.e. the result comes out transposed and needs one transpose or an index remap | `N = 1024 = 32 * 32`: max `abs(error)` `2.0e-14` against the direct DFT (random complex input in the unit square) |
+| `rfft` packing | `z[n] = x[2n] + i x[2n+1]`, `Z = FFT_{N/2}(z)`, `X[k] = (Z[k] + conj Z[N/2-k])/2 + exp(-2 pi i k/N) (Z[k] - conj Z[N/2-k])/(2i)` for `k = 0 .. N/2` (indices of `Z` modulo `N/2`) | `N = 1024`: max `abs(error)` `1.0e-14`; `X[N - k] = conj X[k]` supplies the rest |
+| Butterfly multiply (12.1) | `Odd * W` by `vpermilps` + `vmulps` + `vfmaddsub213ps`, and `Odd * conj(W)` by `vfmsubadd213ps` | `100 000` random float butterflies in `[-1, 1]`: max `abs(error)` `1.33e-7` / `1.37e-7` |
+
+The SASS names (`BREV`, `LDS.U.64`, `MUFU.SIN`/`MUFU.COS`, `SHFL.*`) are vendor documentation: **DOC**, UNVERIFIED. Two defects of the chat's shared-memory FFT listing are visible without running it: the stage loop uses `%f_angle`, `%r_pair_top`, `%r_pair_bot` and `%r_group` without ever computing them from the thread index and the stride (the butterfly pairing, the part that defines the algorithm, is absent), and the twiddles come from `sin.approx.f32` / `cos.approx.f32`, whose documented maximum absolute error (about `2^-20.9` for `sin`, `cos` on a restricted range, **DOC**) is far above the `2^-24` that a binary32 FFT of `2^10` points can reach with exactly rounded table twiddles (precompute the twiddles in `float128` and round once, as the plan of 3.4 does).

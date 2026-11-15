@@ -924,6 +924,7 @@ Inspired by Go's M:N scheduler and extended cleanly across hardware execution sc
 - **Park/unpark**: an idle `W` spins for at most `2 us` (`pause`/`yield`, bounded), then parks on a per-worker futex-class word; `unpark` is issued by the thread that pushes work to an idle worker's deque. At most `ceil(N/2)` workers are ever simultaneously spinning to bound wasted power.
 - **Timers**: one hierarchical timing wheel per `W` (`5` levels x `64` slots, `1 ms` base tick, `O(1)` insert/cancel), merged into the `$intr_cycle` tick; sub-millisecond deadlines are served from the local `TSC_DEADLINE`/`CNTP_TVAL_EL0` timer.
 - **`$netpoller`**: one `epoll`/`io_uring`/`kqueue`/IOCP instance per NUMA node, results delivered as `$micro_routine` continuations onto `$p1`; readiness is edge-triggered so one wakeup drains the socket.
+- **Queue, park and dispatch costs (measured on the reference VM)**: dispatching through one shared bounded queue with one lock and two condition variables costs about `0.6-0.8 us` per task, so a task under `~10 us` of work does not pay for itself with 4 workers (2.76x at 10 us, 3.82x at 100 us, 0.12x at 100 ns); the `W` deques (Section 12.2) exist to remove that shared lock above `~1 M` tasks per second. A fork-join region over 6 threads costs `~26-30 us` and a data-parallel kernel only breaks even above `~32 K-64 K` elements and stops scaling once it is memory-bound (`std-concurrency-library.md` 6.1 has the tables). The park rule above is the measured compromise: spinning wins only while the lock holder runs on another core (a four-thread contended lock cost `56-68 ns` per pair with a futex mutex and `77-83 ns` with a spin lock when vCPUs were descheduled).
 - **Syscall handoff threshold**: a `T` inside a syscall longer than `$syscall_handoff_us` (default `20 us`) loses its `W` to a standby thread (Section 12.1); the number of standby threads is capped at `max_workers` (`ERR_EXEC_POOL_SATURATED` beyond it).
 
 ---
@@ -1444,6 +1445,8 @@ Ordered, all stages `ASYNC` except the final fence:
 3. **Join workers**: every `W` reaches a quiescent state; carrier threads exit.
 4. **Flush `$vmem`**: dirty write-back to tier 5, `$store` objects synced (the strict durability fence is the one gate).
 5. **Run `$drop`** for remaining owners in reverse construction order, then `E8309` containment state is cleared and the checkpoint slot is deleted (`delete_on_success`) or retained (`fault_retention_sec`) depending on the exit status.
+
+Bounded-queue executors (`ThreadPool`) follow the same order locally: set `shutdown` under the queue lock, broadcast to all workers and blocked producers, drain (graceful) or cancel (immediate), join workers, then free the queue; the state is reference-counted so a producer woken by shutdown never touches freed memory (`std-concurrency-library.md` 6.1).
 
 ---
 

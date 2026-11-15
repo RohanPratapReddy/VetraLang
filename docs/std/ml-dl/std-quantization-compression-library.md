@@ -208,6 +208,17 @@ $cls: "MseObserver"        { $mtd: "new"(usize bins <- 2048u, usize search_steps
 NF4 (QLoRA) is the 16-quantile normal-float code book normalised to `[-1, 1]`:
 `[-1.0, -0.6961928009986877, -0.5250730514526367, -0.39491748809814453, -0.28444138169288635, -0.18477343022823334, -0.09105003625154495, 0.0, 0.07958029955625534, 0.16093020141124725, 0.24611230194568634, 0.33791524171829224, 0.44070982933044434, 0.5626170039176941, 0.7229568362236023, 1.0]`. A weight block is divided by its `absmax`, mapped to the nearest code, and stored as a 4-bit index (exactly representable zero). Double quantization quantizes the `float32` `absmax` values (block 64) to 8 bits in blocks of 256 with a `float32` second-level scale and mean-offset, saving about `0.373` bits per parameter (`32/64 = 0.5` -> `8/64 + 32/(64*256) ~ 0.127`).
 
+## 2.6 Kernel-Side Rules: In-Register Dequantization of Packed Weights
+
+Normative kernel rules live in [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md) Section 9.9; the summary a format implementer needs:
+
+| Rule | Statement |
+| :--- | :--- |
+| Layout is part of the format | `Q4_0` packs weights `0..15` in the low nibbles and `16..31` in the high nibbles of the 16 payload bytes; AWQ/GPTQ pack 8 weights per `int32`; Marlin-class layouts are *offline permuted* so that a bitwise unpack produces MMA fragment order. A kernel that expects another layout must be refused at load time (`ERR_TENSOR_KERNEL_UNAVAILABLE`; layout tags are PENDING `R5-KERN-05`) |
+| Exact 4-bit unpack | `half(0x6400 \| q) = 1024 + q` for `0 <= q < 1024`, `- 1032` gives `q - 8` exactly (symmetric zero point 8); the scale multiply is the only rounding; verified exhaustively (binary16 model) and executed on x86 (`vpternlogd` imm `0xEA`, `vcvtph2ps`) with 0 mismatches over 2 M words |
+| Integer paths are exact | `u8 x s8` dot with `VPDPBUSD`: `dot - zp * wsum` is exact in `int32` while `n * 255 * 128 < 2^31`; 20 000 randomized and extreme cases bit-identical; the AVX2 `vpmaddubsw` route saturates (`255*127 + 255*127 -> 32767`) and is only exact for 7-bit activations |
+| Accumulate wide | MMA/FMA accumulators are `float32` (or `int32`) regardless of the weight code width; per-group scales are stored in `float16`/`bfloat16` |
+
 ---
 
 # 3. NATIVE FRAMEWORK QUANTIZATION (`$std::quant::torchao` & PT2E)

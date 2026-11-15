@@ -743,7 +743,7 @@ Both forms require the head to be 16-byte aligned (a misaligned `ldaxp`/`stlxp`/
 | self-modifying / JIT code | Section 5.5 sequence | instruction-cache coherency |
 | barrier of last resort | `dmb ish` | full inner-shareable fence; never inside the ring fast path |
 
-`seq` loads/stores use the architecture's single-copy atomic 64-bit accesses (naturally aligned slots at 64-byte stride). Release/acquire is the weakest ordering that is correct; Vetra's `$atomic` `SeqCst` operations lower to `ldar`/`stlr` + `dmb ish` as required by the C++/Rust-compatible mapping, and `MemoryOrder::Consume` is treated as `Acquire`.
+`seq` loads/stores use the architecture's single-copy atomic 64-bit accesses (naturally aligned slots at 64-byte stride). Release/acquire is the weakest ordering that is correct; Vetra's `$atomic` `SeqCst` operations lower to `ldar` (load) and `stlr` (store) with **no** trailing `dmb ish`: the RCsc pairing of `ldar`/`stlr` already makes a `SeqCst` store followed by a `SeqCst` load sequentially consistent, and clang 21 emits exactly that (Section 3.6); a `stlr` followed by `dmb ish` is a correct but over-fenced lowering that earlier drafts of this paragraph prescribed. `dmb ish` remains the lowering of `$fence(SeqCst)` only. `MemoryOrder::Consume` is treated as `Acquire`.
 
 ## 3.5 `$baremetal` EL1 Vector Table and Top-Half ISR (SYNC-GATE)
 
@@ -776,6 +776,141 @@ el1_irq_lower_el:
 ```
 
 The bottom half is **ASYNC**: it runs as a `$intr_cycle` task on an elastic worker after the record is dequeued from the `π0` ring.
+
+## 3.6 Lock-Free Bump Allocator and the C11 Order Mapping (compiled output, assembled only)
+
+The shared bump arena of `std-mem-library.md` 3.1.1 (`ArenaAllocator::new_shared`) is one 64-bit offset word advanced by compare-and-swap; the x86-64 form with its executed stress test is in [`x86_64/4-std-core-file-others.md`](x86_64/4-std-core-file-others.md) 5.20 and [`x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md`](x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md) 6.18. Layout: `+0` base, `+8` capacity, `+64` offset (own cache line; 128 on cores whose `CTR_EL0` reports 128-byte lines, Section 8.4). The two blocks below are the same algorithm for AArch64 (`x0` = arena, `x1` = size, `x2` = alignment power of two; result `x0` = pointer, `-12` exhausted or overflow, `-22` bad alignment). They were **assembled** with the integrated assembler of clang 21 (`--target=aarch64-linux-gnu`, `-march=armv8-a` for the LL/SC block and `-march=armv8.1-a` for the LSE block) and shaped after what clang 21 emits for the equivalent C11 loop with `memory_order_relaxed` for success and failure; **none was executed** (no AArch64 host). The order is Relaxed on purpose: the RMW is atomic on one location, so two callers can never get overlapping chunks, and nothing else is published by the allocation.
+
+```gas
+// LL/SC (ARMv8.0): no memory access between ldxr and stxr (constrained-loop rule, Section 8.2 item 5)
+arena_cas_alloc_llsc:
+    cbz   x2, .Lbad
+    sub   x3, x2, #1              // align - 1
+    tst   x3, x2
+    b.ne  .Lbad                   // not a power of two
+    ldr   x4, [x0]                // base
+    ldr   x5, [x0, #8]            // capacity
+    cmp   x1, x5
+    b.hi  .Loom                   // size > capacity: nothing below can wrap
+    add   x9, x0, #64             // &offset
+.Lretry:
+    ldxr  x6, [x9]                // cur = load-exclusive(offset), Relaxed
+    add   x7, x4, x6
+    adds  x7, x7, x3              // base + cur + align - 1, carry => ENOMEM
+    b.cs  .Loom_clrex
+    bic   x7, x7, x3              // aligned address
+    sub   x7, x7, x4              // aligned offset
+    adds  x7, x7, x1              // new offset, carry => ENOMEM
+    b.cs  .Loom_clrex
+    cmp   x7, x5
+    b.hi  .Loom_clrex             // does not fit: no state change
+    stxr  w8, x7, [x9]            // may fail spuriously (monitor lost): retry
+    cbnz  w8, .Lretry
+    sub   x7, x7, x1
+    add   x0, x4, x7              // aligned start of the chunk
+    ret
+.Loom_clrex:
+    clrex                         // drop the reservation taken by ldxr before leaving the loop
+.Loom:
+    mov   x0, #-12
+    ret
+.Lbad:
+    mov   x0, #-22
+    ret
+```
+
+```gas
+// LSE (ARMv8.1, AT_HWCAP bit 8): one cas, no reservation granule that unrelated stores can break
+arena_cas_alloc_lse:
+    cbz   x2, .Lbad
+    sub   x3, x2, #1
+    tst   x3, x2
+    b.ne  .Lbad
+    ldr   x4, [x0]
+    ldr   x5, [x0, #8]
+    cmp   x1, x5
+    b.hi  .Loom
+    add   x9, x0, #64
+    ldr   x6, [x9]                // cur, Relaxed
+.Lretry:
+    add   x7, x4, x6
+    adds  x7, x7, x3
+    b.cs  .Loom
+    bic   x7, x7, x3
+    sub   x7, x7, x4
+    adds  x7, x7, x1
+    b.cs  .Loom
+    cmp   x7, x5
+    b.hi  .Loom
+    mov   x10, x6                 // expected
+    cas   x10, x7, [x9]           // x10 <- observed (no a/l suffix: Relaxed on both sides)
+    cmp   x10, x6
+    b.eq  .Ldone
+    mov   x6, x10                 // lost the race: retry with the fresh offset
+    b     .Lretry
+.Ldone:
+    sub   x7, x7, x1
+    add   x0, x4, x7
+    ret
+.Loom:
+    mov   x0, #-12
+    ret
+.Lbad:
+    mov   x0, #-22
+    ret
+```
+
+RISC-V 64 is an extra target (not in `targets.md`); the `A` extension form with `lr.d`/`sc.d` (Relaxed: no `.aq`/`.rl`), assembled only, with the constrained-loop rule respected (9 base-ISA instructions between `lr.d` and `sc.d`, forward branches only, no memory access):
+
+```gas
+# RISC-V 64 (rv64gc), a0 = arena, a1 = size, a2 = alignment; result a0
+arena_cas_alloc_rv:
+    beqz  a2, .Lbad
+    addi  t0, a2, -1
+    and   t1, t0, a2
+    bnez  t1, .Lbad
+    ld    t2, 0(a0)               # base
+    ld    t3, 8(a0)               # capacity
+    bltu  t3, a1, .Loom           # size > capacity
+    addi  t6, a0, 64              # &offset
+.Lretry:
+    lr.d  t4, (t6)                # cur
+    add   t5, t2, t4
+    add   t1, t5, t0              # base + cur + align - 1
+    bltu  t1, t5, .Loom           # carry
+    not   t5, t0
+    and   t1, t1, t5              # aligned address
+    sub   t1, t1, t2              # aligned offset
+    add   a3, t1, a1              # new offset
+    bltu  a3, t1, .Loom           # carry
+    bltu  t3, a3, .Loom           # new offset > capacity
+    sc.d  t5, a3, (t6)
+    bnez  t5, .Lretry
+    sub   a3, a3, a1
+    add   a0, t2, a3
+    ret
+.Loom:
+    li    a0, -12
+    ret
+.Lbad:
+    li    a0, -22
+    ret
+```
+
+Order mapping facts taken from the same clang 21 run (C11 operations on 32-bit `_Atomic int`, `-ffreestanding -O2 -S`; assembled-only, none run), complementing the table of `std-sync-library.md` 2.3.1:
+
+| C11 operation | AArch64 `armv8-a` (LL/SC) | AArch64 `armv8.1-a` (LSE) | AArch64 `armv8.3-a+rcpc` | RV64GC | RV64 `rv64gc_ztso` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `load(Acquire)` | `ldar` | `ldar` | **`ldapr`** (RCpc: weaker than `ldar`, still a valid Acquire) | `lw; fence r,rw` | `lw` |
+| `store(Release)` | `stlr` | `stlr` | `stlr` | `fence rw,w; sw` | `sw` |
+| `load(SeqCst)` / `store(SeqCst)` | `ldar` / `stlr`, no `dmb` | same | same | `fence rw,rw; lw; fence r,rw` / `fence rw,w; sw; fence rw,rw` | `fence rw,rw; lw` / `sw; fence rw,rw` (the store-buffering fence stays, as `xchg` does on x86) |
+| `exchange(Acquire)` | `ldaxr; stxr` loop (no `stlxr`: nothing to release) | `swpa` | `swpa` | `amoswap.w.aq` | `amoswap.w` |
+| `fetch_add(AcqRel)` | `ldaxr; add; stlxr; cbnz` | `ldaddal` | `ldaddal` | `amoadd.w.aqrl` | `amoadd.w` |
+| `compare_exchange(AcqRel, Acquire)` | `ldaxr; cmp; stlxr` loop, `clrex` on mismatch | `casal` | `casal` | `lr.w.aq; ...; sc.w.rl` loop | `lr.w; ...; sc.w` loop |
+| `compare_exchange_weak(Relaxed, Relaxed)` (the arena) | `ldxr; ...; stxr` | `cas` | `cas` | `lr.d; ...; sc.d` | `lr.d; ...; sc.d` |
+| `fence(SeqCst)` | `dmb ish` | `dmb ish` | `dmb ish` | `fence rw,rw` | `fence rw,rw` |
+
+The `rv64gc_ztso` column is the clang 21 output with the `Ztso` extension enabled (all `.aq`/`.rl` bits and the acquire/release fences disappear; the `SeqCst` fences remain). Items that the circulating C11-to-assembly tables get wrong and that this document corrects: (1) `SeqCst` loads and stores on AArch64 need no `dmb` (only the fence does); (2) an `acq_rel` read-modify-write is `ldaxr`/`stlxr` (LL/SC) or `…al` forms (LSE), not `ldar`/`stlr` pairs around a plain add; (3) a `Relaxed` RMW uses `ldxr`/`stxr` or the suffix-less `cas`/`ldadd`, never the `a`/`l` forms; (4) a `ldaddal x1, x0, [x0]` that reuses the address register as result assembles but destroys the address, so the register allocation must keep them apart when the address is needed again; (5) a loop with `ldxr` must tolerate spurious `stxr` failure and must not touch memory between `ldxr` and `stxr`; (6) the RISC-V `seq_cst` load and store sequences are those of the unprivileged specification mapping table (`fence rw,rw; l*; fence r,rw` and `fence rw,w; s*; fence rw,rw` as emitted by clang 21 and GCC); the alternative mapping that uses `.aqrl` AMOs and `lr.aq`/`sc.rl` is also legal but must not be mixed with it in one program (`PENDING CONVENTION R5-MEM-03`: the compilation engine 6.7-style table has no RISC-V section, so which of the two mappings the extra RISC-V target uses is not fixed).
 
 ---
 
@@ -1464,6 +1599,7 @@ $test: "isa_gate_prefers_sme_then_sve2_then_neon" {
 | SHA-256 CE vs scalar | NIST CAVP vectors + 4 GiB random | digests equal |
 | SME kernels | against a scalar reference for `SVL ∈ {128, 256, 512, 2048}` (QEMU) | max relative error ≤ 2^-8 per BF16 input rounding |
 | Bit-identity | `sha256(stage2) == sha256(stage3)` per host OS | equal (`ERR_BOOT_012` otherwise) |
+| Lock-free arena allocator and C11 order table (Section 3.6) | the three `gas` blocks assembled with clang 21's integrated assembler for `aarch64-linux-gnu` (`armv8-a`, `armv8.1-a`) and `riscv64-linux-gnu` (`rv64gc`); the table rows come from `clang -O2 -S` of the equivalent C11 operations for `armv8-a`, `armv8.1-a`, `armv8.3-a+rcpc`, `rv64gc`, `rv64gc_ztso`; the same algorithm in x86-64 was executed (4 threads, byte-level audit) | assembled only, **not executed** (no AArch64 or RISC-V host): run the x86-64 driver logic (`x86_64/6-...` 6.18) on hardware before relying on it; a weak-memory litmus run (MP with Relaxed accesses is allowed to show violations on AArch64, which TSO cannot show) is the missing positive control |
 | Elementary-function kernels (Section 4.8) | assemble with `clang --target=aarch64-linux-gnu -march=armv9-a+sve2`; run under QEMU or hardware and compare with the x86-64 outputs of the same operation sequence | assembled only on the x86-64 build host, **not executed** (ARM-VK-1); pass criterion when run: bit-equal to the x86-64 scalar twin on the sample set of the math spec Section 10.12 |
 
 ## 8.6 Hyper-Async vs. Minimal AArch64 Synchronous Gates

@@ -1183,6 +1183,886 @@ pin_self_cpu:
     ret
 ```
 
+## 6.16 `abort`: signal, handler reset and trap, plus the per-OS forms (rows 1, 6)
+
+`abort(3)` is the C library's hard stop and the model for `c_abort` of [`std-clib-library.md`](../../std/core/std-clib-library.md) (section 1.2: "immediate abort, `UD2`/`UDF`"). The Linux sequence is: unblock `SIGABRT` in the thread mask (`rt_sigprocmask`, 14), raise it on this thread (`getpid` 39, `gettid` 186, `tgkill` 234 with signal 6; `tgkill` rather than `kill` so that the signal is directed to the calling thread), and, if a user handler returned (the call comes back), reset the disposition to `SIG_DFL` (`rt_sigaction`, 13, with a 32-byte `kernel_sigaction`: handler, flags, restorer, mask) and raise again; the final `ud2` is the unreachable backstop. The routine was executed three ways (default disposition, a handler that returns, `SIGABRT` blocked before the call): every run ended by `SIGABRT` (shell status 134), and the returning handler ran exactly once before the reset. The sequence matches what `strace` showed for glibc 2.43 `abort` (`gettid`, `getpid`, `tgkill`).
+
+```asm
+# vt_abort() -> never returns; the Linux sequence of abort(3): unblock SIGABRT, tgkill(getpid, gettid, SIGABRT), then restore SIG_DFL,
+# raise again (a user handler that returned must not survive) and trap with ud2
+# syscalls: rt_sigprocmask 14, getpid 39, gettid 186, tgkill 234, rt_sigaction 13
+.text
+vt_abort:
+    sub   rsp, 56
+    mov   qword ptr [rsp], 0x20
+    mov   edi, 1
+    mov   rsi, rsp
+    xor   edx, edx
+    mov   r10d, 8
+    mov   eax, 14
+    syscall
+    mov   eax, 39
+    syscall
+    mov   r8d, eax
+    mov   eax, 186
+    syscall
+    mov   r9d, eax
+    mov   edi, r8d
+    mov   esi, r9d
+    mov   edx, 6
+    mov   eax, 234
+    syscall
+    mov   qword ptr [rsp + 8], 0
+    mov   qword ptr [rsp + 16], 0
+    mov   qword ptr [rsp + 24], 0
+    mov   qword ptr [rsp + 32], 0
+    mov   edi, 6
+    lea   rsi, [rsp + 8]
+    xor   edx, edx
+    mov   r10d, 8
+    mov   eax, 13
+    syscall
+    mov   edi, r8d
+    mov   esi, r9d
+    mov   edx, 6
+    mov   eax, 234
+    syscall
+    ud2
+```
+
+The signal mask argument is a 64-bit set (bit `signal - 1`: `0x20` is `SIGABRT`), `SIG_UNBLOCK` is 1, and the size argument of both signal calls is 8 (`_NSIG / 8`), not the 128-byte libc `sigset_t`. Equivalent forms (tables only, not run):
+
+| OS | Abort path | Hardware backstop |
+| :--- | :--- | :--- |
+| Linux | `tgkill(pid, tid, SIGABRT)` after unblocking (above) | `hlt` in glibc, `ud2` here |
+| FreeBSD | `thr_kill` 433 or `kill` with `SIGABRT` | `ud2` |
+| macOS | `__pthread_kill` 328 | `brk #0xC471` on Apple arm64, `ud2` on x86-64 |
+| Windows | `RtlFailFast`/`__fastfail(FAST_FAIL_FATAL_APP_EXIT)` then `NtTerminateProcess` | `int 0x29` (x64), `brk #0xF003` (ARM64) |
+
+Cross-check of block 6.2 against the C library on the build host: glibc 2.43 `pthread_create` (and `thrd_create`, which is the same code) issued `clone3` with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID` (`strace`), i.e. the 6.2 flag set `0x350F00` plus `CLONE_SETTLS` (`0x80000`), with `stack` the lowest address and `stack_size` the length; the kernel-side join by `futex` on the cleared TID word is the same protocol as 6.1. The Darwin/BSD/NT abort numbers are recalled, not verified on host (`PENDING CONVENTION (R5-LIBC-01)`).
+
+## 6.17 Test-driver helper `put_kv` (rows 1, 6)
+
+The drivers 6.18 to 6.20 print `name=value` lines with this routine so that no libc is needed; it is linked with each of them (`ld driver.o put_kv.o`, plus the blocks 6.1 and 6.2 for `thread_spawn` and `futex_wait_shared`). Every driver links the same way: assemble each fence to its own object, `ld -o driver driver.o <helpers>.o`.
+
+```asm
+# put_kv(rdi = name, esi = length, rdx = value): writes "name=value\n" to fd 1 (decimal, no libc). Test-driver helper shared by the blocks that follow.
+.globl put_kv
+.text
+put_kv:
+    push  rbx
+    sub   rsp, 32
+    mov   rbx, rdx
+    mov   rdx, rsi
+    mov   rsi, rdi
+    mov   edi, 1
+    mov   eax, 1
+    syscall
+    lea   r8, [rsp + 31]
+    mov   byte ptr [r8], 10
+    mov   rax, rbx
+    mov   ecx, 10
+.Ldigit:
+    xor   edx, edx
+    div   rcx
+    add   dl, '0'
+    dec   r8
+    mov   byte ptr [r8], dl
+    test  rax, rax
+    jnz   .Ldigit
+    lea   rdx, [rsp + 32]
+    sub   rdx, r8
+    mov   rsi, r8
+    mov   edi, 1
+    mov   eax, 1
+    syscall
+    add   rsp, 32
+    pop   rbx
+    ret
+```
+
+## 6.18 Multi-thread stress test of the lock-free bump allocator (rows 1, 6, 9, 40; allocator in 5.20 of the std/core file)
+
+Four `clone3` threads (block 6.2) each make 60,000 requests of 1 to 256 bytes with alignments 1, 8, 16 and 64 from one 16 MiB `arena_cas_*` arena; the total demand (about 31 MB of chunks plus padding) is larger than the arena on purpose so the exhaustion path runs under contention. A successful chunk is filled with the owner's tag and logged. After the joins (futex wait on the cleared TID word, block 6.1) a single thread audits with a one-byte-per-byte shadow map: **overlap** (a byte claimed by two chunks), **corruption** (a byte that no longer holds its owner's tag), **misalignment**, and any byte written beyond the final cursor. The audit also checks that padding is at most 63 bytes per successful request.
+
+```asm
+# Stress driver for arena_cas_*: 4 clone3 threads x 60000 allocations (1..256 bytes, alignments 1/8/16/64) into a 16 MiB arena that is too small on purpose,
+# then a single-threaded audit with a one-byte-per-byte shadow map: overlap, corruption, misalignment, writes past the cursor.
+# Needs arena_cas_* (previous block), thread_spawn, futex_wait_shared (6.1, 6.2 of the x86-64 group-E file). Exit status 0 = all checks passed.
+.globl _start
+.set NT, 4
+.set NA, 60000
+.set CAP, 0x1000000
+.text
+_start:
+    # edge cases first: bad alignment, oversize, absurd alignment
+    lea   rdi, [rip + arena]
+    mov   esi, 0x1000
+    mov   edx, 64
+    call  arena_cas_init
+    lea   rdi, [rip + arena]
+    mov   esi, 8
+    mov   edx, 3
+    call  arena_cas_alloc
+    cmp   rax, -22
+    jne   .Lfail
+    lea   rdi, [rip + arena]
+    mov   rsi, 100
+    mov   edx, 1
+    call  arena_cas_alloc            # size > capacity (64) -> -12
+    cmp   rax, -12
+    jne   .Lfail
+    lea   rdi, [rip + arena]
+    mov   esi, 8
+    movabs rdx, 0x8000000000000000
+    call  arena_cas_alloc            # alignment 2^63: aligned offset beyond the capacity -> -12
+    cmp   rax, -12
+    jne   .Lfail
+    # arena and shadow map: two anonymous mappings
+    xor   edi, edi
+    mov   esi, CAP
+    mov   edx, 3
+    mov   r10d, 0x22
+    mov   r8, -1
+    xor   r9d, r9d
+    mov   eax, 9
+    syscall
+    cmp   rax, -4095
+    jae   .Lfail
+    mov   r12, rax                   # r12 = arena base
+    xor   edi, edi
+    mov   esi, CAP
+    mov   edx, 3
+    mov   r10d, 0x22
+    mov   r8, -1
+    xor   r9d, r9d
+    mov   eax, 9
+    syscall
+    cmp   rax, -4095
+    jae   .Lfail
+    mov   r13, rax                   # r13 = shadow map
+    lea   rdi, [rip + arena]
+    mov   rsi, r12
+    mov   edx, CAP
+    call  arena_cas_init
+    xor   ebx, ebx                   # thread index
+.Lspawn:
+    mov   rax, rbx
+    shl   rax, 16
+    lea   rdx, [rip + stacks]
+    add   rdx, rax                   # stack base of thread rbx
+    lea   rdi, [rip + worker]
+    mov   rsi, rbx                   # arg = thread index
+    mov   ecx, 65536
+    lea   r8, [rip + tidwords]
+    lea   r8, [r8 + rbx*8]
+    call  thread_spawn
+    test  rax, rax
+    js    .Lfail
+    inc   ebx
+    cmp   ebx, NT
+    jb    .Lspawn
+    xor   ebx, ebx
+.Ljoin:
+    lea   rdi, [rip + tidwords]
+    lea   rdi, [rdi + rbx*8]
+.Lwait:
+    mov   esi, dword ptr [rdi]
+    test  esi, esi
+    jz    .Ljoined
+    push  rdi
+    xor   edx, edx
+    call  futex_wait_shared          # EAGAIN when the thread already exited: just re-test
+    pop   rdi
+    jmp   .Lwait
+.Ljoined:
+    inc   ebx
+    cmp   ebx, NT
+    jb    .Ljoin
+    # audit. r14 = ok allocations, r15 = chunk bytes, counters in .bss
+    xor   r14d, r14d
+    xor   r15d, r15d
+    xor   ebx, ebx                   # thread index
+.Laudit_t:
+    lea   rax, [rip + counts]
+    mov   ecx, dword ptr [rax + rbx*4]
+    add   r14, rcx
+    mov   rax, rbx
+    imul  rax, rax, NA * 16
+    lea   rsi, [rip + logs]
+    add   rsi, rax                   # rsi = log of thread rbx
+.Laudit_e:
+    test  ecx, ecx
+    jz    .Laudit_next
+    mov   rdi, qword ptr [rsi]       # chunk pointer
+    mov   edx, dword ptr [rsi + 8]   # size
+    mov   r8d, dword ptr [rsi + 12]  # alignment
+    lea   r9, [r8 - 1]
+    test  rdi, r9
+    jz    .Laligned
+    inc   qword ptr [rip + misaligned]
+.Laligned:
+    add   r15, rdx
+    mov   r10, rdi
+    sub   r10, r12                   # offset in arena
+    lea   r11d, [ebx + 1]            # owner tag
+    xor   r8d, r8d
+.Lbytes:
+    cmp   r8, rdx
+    jae   .Lchunk_done
+    lea   rax, [r13 + r10]
+    cmp   byte ptr [rax + r8], 0
+    je    .Lfree
+    inc   qword ptr [rip + overlap]
+.Lfree:
+    mov   byte ptr [rax + r8], r11b
+    mov   rax, rdi
+    cmp   byte ptr [rax + r8], r11b
+    je    .Lintact
+    inc   qword ptr [rip + corrupt]
+.Lintact:
+    inc   r8
+    jmp   .Lbytes
+.Lchunk_done:
+    add   rsi, 16
+    dec   ecx
+    jmp   .Laudit_e
+.Laudit_next:
+    inc   ebx
+    cmp   ebx, NT
+    jb    .Laudit_t
+    # cursor, padding and the untouched tail
+    lea   rdi, [rip + arena]
+    call  arena_cas_used
+    mov   rbx, rax                   # rbx = cursor
+    mov   rcx, CAP
+    sub   rcx, rbx                   # tail length
+    lea   rsi, [r12 + rbx]
+    xor   edx, edx
+.Ltail:
+    test  rcx, rcx
+    jz    .Ltail_done
+    cmp   byte ptr [rsi], 0
+    je    .Ltail_ok
+    inc   qword ptr [rip + corrupt]  # a write past the cursor: a chunk escaped the arena
+.Ltail_ok:
+    inc   rsi
+    dec   rcx
+    jmp   .Ltail
+.Ltail_done:
+    # report: ok allocations, failed (ENOMEM) allocations, cursor, chunk bytes, padding, misaligned, overlap, corrupt
+    lea   rdi, [rip + s_ok]
+    mov   esi, offset s_ok_len
+    mov   rdx, r14
+    call  put_kv
+    mov   rdx, NT * NA
+    sub   rdx, r14
+    lea   rdi, [rip + s_oom]
+    mov   esi, offset s_oom_len
+    call  put_kv
+    lea   rdi, [rip + s_cur]
+    mov   esi, offset s_cur_len
+    mov   rdx, rbx
+    call  put_kv
+    lea   rdi, [rip + s_chunk]
+    mov   esi, offset s_chunk_len
+    mov   rdx, r15
+    call  put_kv
+    mov   rdx, rbx
+    sub   rdx, r15
+    lea   rdi, [rip + s_pad]
+    mov   esi, offset s_pad_len
+    call  put_kv
+    lea   rdi, [rip + s_mis]
+    mov   esi, offset s_mis_len
+    mov   rdx, qword ptr [rip + misaligned]
+    call  put_kv
+    lea   rdi, [rip + s_ov]
+    mov   esi, offset s_ov_len
+    mov   rdx, qword ptr [rip + overlap]
+    call  put_kv
+    lea   rdi, [rip + s_cor]
+    mov   esi, offset s_cor_len
+    mov   rdx, qword ptr [rip + corrupt]
+    call  put_kv
+    # verdict: no overlap, no corruption, no misalignment, chunk bytes <= cursor, padding <= 63 per allocation
+    mov   rax, qword ptr [rip + overlap]
+    or    rax, qword ptr [rip + corrupt]
+    or    rax, qword ptr [rip + misaligned]
+    jnz   .Lfail
+    cmp   r15, rbx
+    ja    .Lfail
+    mov   rax, rbx
+    sub   rax, r15
+    imul  rcx, r14, 63
+    cmp   rax, rcx
+    ja    .Lfail
+    xor   edi, edi
+    jmp   .Lexit
+.Lfail:
+    mov   edi, 1
+.Lexit:
+    mov   eax, 231
+    syscall
+
+# worker(rdi = thread index): NA allocations, each chunk filled with tag = index + 1 and logged as (ptr, size, align)
+worker:
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    push  r15
+    mov   r12, rdi                   # thread index
+    mov   rax, r12
+    imul  rax, rax, NA * 16
+    lea   r14, [rip + logs]
+    add   r14, rax                   # log cursor
+    xor   r15d, r15d                 # successful allocations
+    xor   r13d, r13d                 # i
+.Lwi:
+    imul  eax, r13d, 37
+    lea   ecx, [r12 + r12*4]         # 5*idx
+    imul  ecx, ecx, 20               # 100*idx
+    add   eax, ecx
+    add   eax, r12d
+    and   eax, 255
+    inc   eax                        # size 1..256
+    mov   rbx, rax
+    lea   ecx, [r13 + r12]
+    and   ecx, 3
+    lea   rdx, [rip + aligns]
+    mov   edx, dword ptr [rdx + rcx*4]
+    lea   rdi, [rip + arena]
+    mov   rsi, rbx
+    mov   ecx, edx
+    push  rcx                        # keep the alignment
+    call  arena_cas_alloc
+    pop   rcx
+    test  rax, rax
+    js    .Lw_next                   # ENOMEM: nothing was changed
+    mov   qword ptr [r14], rax
+    mov   dword ptr [r14 + 8], ebx
+    mov   dword ptr [r14 + 12], ecx
+    add   r14, 16
+    inc   r15d
+    mov   rdi, rax
+    lea   eax, [r12 + 1]
+    mov   rcx, rbx
+    rep stosb                        # fill the whole chunk with the owner tag
+.Lw_next:
+    inc   r13d
+    cmp   r13d, NA
+    jb    .Lwi
+    lea   rax, [rip + counts]
+    mov   dword ptr [rax + r12*4], r15d
+    pop   r15
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    xor   edi, edi
+    mov   eax, 60                    # exit: ends this thread only (clone3 child)
+    syscall
+
+# put_kv(rdi = name, esi = length, rdx = value): "name=value\n" on fd 1
+put_kv:
+    push  rbx
+    sub   rsp, 32
+    mov   rbx, rdx
+    mov   rdx, rsi
+    mov   rsi, rdi
+    mov   edi, 1
+    mov   eax, 1
+    syscall
+    lea   r8, [rsp + 31]
+    mov   byte ptr [r8], 10
+    mov   rax, rbx
+    mov   ecx, 10
+.Ldigit:
+    xor   edx, edx
+    div   rcx
+    add   dl, '0'
+    dec   r8
+    mov   byte ptr [r8], dl
+    test  rax, rax
+    jnz   .Ldigit
+    lea   rdx, [rsp + 32]
+    sub   rdx, r8
+    mov   rsi, r8
+    mov   edi, 1
+    mov   eax, 1
+    syscall
+    add   rsp, 32
+    pop   rbx
+    ret
+
+.section .rodata
+s_ok:    .ascii "ok_allocs="
+.set s_ok_len, . - s_ok
+s_oom:   .ascii "enomem_allocs="
+.set s_oom_len, . - s_oom
+s_cur:   .ascii "cursor="
+.set s_cur_len, . - s_cur
+s_chunk: .ascii "chunk_bytes="
+.set s_chunk_len, . - s_chunk
+s_pad:   .ascii "padding_bytes="
+.set s_pad_len, . - s_pad
+s_mis:   .ascii "misaligned="
+.set s_mis_len, . - s_mis
+s_ov:    .ascii "overlap_bytes="
+.set s_ov_len, . - s_ov
+s_cor:   .ascii "corrupt_bytes="
+.set s_cor_len, . - s_cor
+.balign 4
+aligns:  .long 1, 8, 16, 64
+
+.bss
+.balign 64
+arena:     .skip 128
+tidwords:  .skip 32
+counts:    .skip 16
+misaligned: .skip 8
+overlap:   .skip 8
+corrupt:   .skip 8
+.balign 4096
+stacks:    .skip 4 * 65536
+logs:      .skip NT * NA * 16
+```
+
+Result of three consecutive runs on the host (exit status 0 each time):
+
+| Run | successful allocations | `-12` allocations | final cursor | chunk bytes | padding bytes | misaligned | overlap bytes | corrupt bytes |
+| :-: | -: | -: | -: | -: | -: | -: | -: | -: |
+| 1 | 120731 | 119269 | 16777216 | 15512417 | 1264799 | 0 | 0 | 0 |
+| 2 | 120770 | 119230 | 16777216 | 15518099 | 1259117 | 0 | 0 | 0 |
+| 3 | 120748 | 119252 | 16777216 | 15515549 | 1261667 | 0 | 0 | 0 |
+
+Negative control: the same driver linked with the `lock` prefix of the `cmpxchg` removed (`cmpxchg` alone is atomic only against interrupts on one core, not against other cores) reports 4.4 to 6.0 million overlapping bytes and a similar number of corrupted bytes in each of three runs, so the audit does detect lost updates. The three edge cases at the top of the driver (alignment 3, size larger than the capacity, alignment `2^63`) return `-22`, `-12` and `-12` as specified in 5.20. The cursor ends exactly at the capacity in every run because small requests keep fitting until the last byte is consumed.
+
+## 6.19 Memory-ordering litmus tests: message passing and store buffering on two threads (rows 31, 7; spec `std-sync-library.md` 2.8)
+
+Two programs on two `clone3` threads, five million and two million rounds. **Message passing (MP):** the producer stores `d1`, `d2` and then `flag = i` with plain `mov` (the Release store on x86-64); the consumer waits for `flag == i` with plain `mov` loads (the Acquire load), then reads `d2` before `d1` (opposite to the store order, to expose any load-load reordering) and counts a violation when either differs from `i`; an `ack` word per round lets the producer start the next round. **Store buffering (SB):** after a `lock xadd` barrier per round, thread 0 does `X = 1; r0 = Y` and thread 1 does `Y = 1; r1 = X`; the outcome `r0 = r1 = 0` is counted. The store is a plain `mov`, an `xchg` or `mov` + `mfence`, selected per run: these are the Relaxed/Release store, and the two lowerings of a SeqCst store (5.7 of the compilation engine).
+
+```asm
+# Memory-ordering litmus tests on two clone3 threads (x86-64, TSO). Needs thread_spawn, futex_wait_shared and put_kv.
+#  MP (message passing): producer: d1 = i; d2 = i; flag = i (plain mov stores); consumer: wait flag == i, then read d2 then d1 (plain mov loads); both must equal i.
+#     TSO keeps store-store and load-load order, so Release = Acquire = plain mov and the violation count must be 0.
+#  SB (store buffering): per round both threads run  X=1 ; r = Y  (and Y=1 ; r = X) after a lock xadd barrier. r0 = r1 = 0 is ALLOWED for plain mov stores (the store buffer
+#     lets the load pass the older store to another address), and forbidden when the store is xchg or mov+mfence (the SeqCst lowerings).
+.globl _start
+.set NMP, 5000000
+.set NSB, 2000000
+.text
+_start:
+    lea   rdi, [rip + mp_prod]
+    lea   rsi, [rip + mp_cons]
+    call  run_pair
+    lea   rdi, [rip + s_mp]
+    mov   esi, offset s_mp_len
+    mov   rdx, qword ptr [rip + mp_bad]
+    call  put_kv
+    xor   ebx, ebx                   # mode 0 plain mov, 1 xchg, 2 mov + mfence
+.Lmode:
+    mov   dword ptr [rip + sbmode], ebx
+    lea   rdi, [rip + bar]
+    mov   qword ptr [rdi], 0
+    lea   rdi, [rip + sb_t]
+    mov   rsi, rdi
+    call  run_pair
+    xor   r8d, r8d                   # outcomes r0 = r1 = 0
+    xor   ecx, ecx
+    lea   r9, [rip + r0s]
+    lea   r10, [rip + r1s]
+.Lscan:
+    cmp   dword ptr [r9 + rcx*4], 0
+    jne   .Lnext
+    cmp   dword ptr [r10 + rcx*4], 0
+    jne   .Lnext
+    inc   r8
+.Lnext:
+    inc   ecx
+    cmp   ecx, NSB
+    jb    .Lscan
+    mov   rdx, r8
+    lea   rdi, [rip + s_sb0]
+    cmp   ebx, 1
+    jne   .Lnot1
+    lea   rdi, [rip + s_sb1]
+.Lnot1:
+    cmp   ebx, 2
+    jne   .Lnot2
+    lea   rdi, [rip + s_sb2]
+.Lnot2:
+    mov   esi, 28                    # all three labels are 28 bytes long
+    call  put_kv
+    inc   ebx
+    cmp   ebx, 3
+    jb    .Lmode
+    xor   edi, edi
+    mov   eax, 231
+    syscall
+
+# run_pair(rdi = function for thread 0, rsi = function for thread 1): spawns both with arg = 0 / 1 and joins them
+run_pair:
+    push  rbx
+    push  r12
+    mov   rbx, rsi
+    mov   r12, rdi
+    mov   rdi, r12
+    xor   esi, esi
+    lea   rdx, [rip + stack0]
+    mov   ecx, 65536
+    lea   r8, [rip + tid0]
+    call  thread_spawn
+    mov   rdi, rbx
+    mov   esi, 1
+    lea   rdx, [rip + stack1]
+    mov   ecx, 65536
+    lea   r8, [rip + tid1]
+    call  thread_spawn
+    lea   rdi, [rip + tid0]
+    call  join_word
+    lea   rdi, [rip + tid1]
+    call  join_word
+    pop   r12
+    pop   rbx
+    ret
+
+# join_word(rdi = tid word): sleeps on the word the kernel clears and wakes at thread exit
+join_word:
+    push  rdi
+.Ljw:
+    mov   esi, dword ptr [rdi]
+    test  esi, esi
+    jz    .Ljw_done
+    xor   edx, edx
+    call  futex_wait_shared
+    mov   rdi, qword ptr [rsp]
+    jmp   .Ljw
+.Ljw_done:
+    pop   rdi
+    ret
+
+mp_prod:                             # arg ignored
+    mov   ecx, 1
+.Lp:
+    mov   rax, rcx
+    dec   rax
+.Lp_wait:
+    cmp   qword ptr [rip + ack], rax # wait until the consumer finished round i - 1
+    jne   .Lp_wait
+    mov   qword ptr [rip + d1], rcx
+    mov   qword ptr [rip + d2], rcx
+    mov   qword ptr [rip + flag], rcx   # the "Release" store: plain mov on x86
+    inc   rcx
+    cmp   rcx, NMP
+    jbe   .Lp
+    xor   edi, edi
+    mov   eax, 60
+    syscall
+
+mp_cons:
+    mov   ecx, 1
+    xor   r8d, r8d
+.Lc:
+.Lc_wait:
+    cmp   qword ptr [rip + flag], rcx   # the "Acquire" load: plain mov on x86
+    jne   .Lc_wait
+    mov   rax, qword ptr [rip + d2]     # read in the opposite order of the stores
+    mov   rdx, qword ptr [rip + d1]
+    cmp   rax, rcx
+    je    .Lc_ok2
+    inc   r8
+.Lc_ok2:
+    cmp   rdx, rcx
+    je    .Lc_ok1
+    inc   r8
+.Lc_ok1:
+    mov   qword ptr [rip + ack], rcx
+    inc   rcx
+    cmp   rcx, NMP
+    jbe   .Lc
+    mov   qword ptr [rip + mp_bad], r8
+    xor   edi, edi
+    mov   eax, 60
+    syscall
+
+# sb_t(rdi = 0 | 1): thread 0 stores xs[i] and loads ys[i]; thread 1 stores ys[i] and loads xs[i]
+sb_t:
+    lea   r9, [rip + xs]
+    lea   r10, [rip + ys]
+    lea   r11, [rip + r0s]
+    test  edi, edi
+    jz    .Lroles
+    xchg  r9, r10                    # thread 1: my cell array = ys, the other = xs
+    lea   r11, [rip + r1s]
+.Lroles:
+    mov   r8d, dword ptr [rip + sbmode]
+    xor   ecx, ecx                   # i
+.Lsb:
+    mov   eax, 1
+    lock xadd qword ptr [rip + bar], rax   # arrive
+    lea   rdx, [rcx*2 + 2]
+.Lbar:
+    cmp   qword ptr [rip + bar], rdx       # no pause here: it would spread the two threads apart
+    jb    .Lbar
+    mov   eax, 1
+    test  r8d, r8d
+    jnz   .Lnotplain
+    mov   qword ptr [r9 + rcx*8], rax      # X = 1 (plain store)
+    jmp   .Lload
+.Lnotplain:
+    cmp   r8d, 1
+    jne   .Lmf
+    xchg  qword ptr [r9 + rcx*8], rax      # X = 1 as xchg (SeqCst store)
+    jmp   .Lload
+.Lmf:
+    mov   qword ptr [r9 + rcx*8], rax      # X = 1 then mfence
+    mfence
+.Lload:
+    mov   rax, qword ptr [r10 + rcx*8]     # r = Y
+    mov   dword ptr [r11 + rcx*4], eax
+    inc   ecx
+    cmp   ecx, NSB
+    jb    .Lsb
+    xor   edi, edi
+    mov   eax, 60
+    syscall
+
+.section .rodata
+s_mp:  .ascii "mp_violations="
+.set s_mp_len, . - s_mp
+s_sb0: .ascii "sb_plain_mov_both_zero_____="
+s_sb1: .ascii "sb_xchg_both_zero__________="
+s_sb2: .ascii "sb_mov_mfence_both_zero____="
+.bss
+.balign 4096
+stack0: .skip 65536
+stack1: .skip 65536
+.balign 128
+d1:    .skip 128
+d2:    .skip 128
+flag:  .skip 128
+ack:   .skip 128
+bar:   .skip 128
+tid0:  .skip 8
+tid1:  .skip 8
+sbmode: .skip 4
+mp_bad: .skip 8
+.balign 64
+xs:    .skip NSB * 8
+ys:    .skip NSB * 8
+r0s:   .skip NSB * 4
+r1s:   .skip NSB * 4
+```
+
+Results of four runs of the driver (20,000,000 MP rounds and 8,000,000 SB rounds per store variant in total):
+
+| Test | Outcome counted | Run 1 | Run 2 | Run 3 | Run 4 | Allowed by x86-TSO | Allowed by the Vetra model |
+| :--- | :--- | -: | -: | -: | -: | :--- | :--- |
+| MP, plain `mov` store / load | consumer sees `flag == i` but stale `d1` or `d2` | 0 | 0 | 0 | 0 | no (stores stay in order, loads stay in order) | no for Release/Acquire; **yes for Relaxed** (a compiler or an ARM core may reorder: this test cannot show it on x86-64) |
+| SB, plain `mov` store | `r0 = r1 = 0` | 208 | 1017 | 472 | 2695 | **yes** (a load may pass an older store to a different address through the store buffer) | yes (Relaxed, Release/Acquire) |
+| SB, `xchg` store | `r0 = r1 = 0` | 0 | 0 | 0 | 0 | no | no (SeqCst) |
+| SB, `mov` + `mfence` | `r0 = r1 = 0` | 0 | 0 | 0 | 0 | no | no (SeqCst) |
+
+What it shows, and what it does not: on this CPU the Acquire/Release message-passing pattern costs nothing and held for every round, **and** a plain-store SeqCst lowering is observably wrong (the store-buffering outcome appears in roughly one round per 750 to 9,600), which is why the compilers emit `xchg` for the SeqCst store and `mov` for the Release store (the C11 mapping table of the source text was correct on this point). The zero-violation MP result is a property of TSO, not a proof of the Vetra rule: weakly ordered targets need the same test on AArch64 or RISC-V hardware, which this host cannot provide (the AArch64 and RISC-V lowerings in the AArch64 document 3.6 are assembled only).
+
+## 6.20 Futex mutex contention test and spin-lock comparison (rows 6, 39, 40; mutex in 5.15 of the std/core file)
+
+Each phase runs `T` threads, each doing 1,000,000 times `lock; counter = counter + 1` (a plain read-modify-write that only the lock keeps exact); `T * 1,000,000` must come out. Phase 1: one thread, `vt_fmutex_lock`/`vt_fmutex_unlock` (5.15) uncontended. Phase 2: four threads on the same mutex. Phase 3: four threads on the test-and-test-and-set spin lock at the end of the block (`xchg` only after the word was seen free, `pause` while it is not; the unlock is a plain `mov`, which is a Release store under TSO). Phase 4: four threads, no lock (the control). The elapsed time is read with `clock_gettime(CLOCK_MONOTONIC)` (228); the driver prints the counter and the aggregate cost per lock+unlock pair (wall time divided by all pairs of all threads, in tenths of a nanosecond; this is throughput cost, not the latency one thread sees).
+
+```asm
+# Contention test for mutex_lock/mutex_unlock: T threads each do 1,000,000 x { lock; counter = counter + 1 (plain load, inc, store); unlock }.
+# Phases: 1 thread / mutex (uncontended cost), 4 threads / mutex, 4 threads / spin lock, 4 threads / no lock (the control that must lose updates).
+# The mutex is vt_fmutex_lock/vt_fmutex_unlock of 5.15 of the std/core file; the spin lock is at the end of this block. Needs thread_spawn and futex_wait_shared (6.1, 6.2) and put_kv (6.17).
+# Exit status 0 when every locked phase counted exactly T * 1,000,000.
+.globl _start
+.set ITER, 1000000
+.text
+_start:
+    xor   ebx, ebx                   # phase 0..3
+.Lphase:
+    lea   rax, [rip + modes]
+    mov   rcx, rbx
+    shl   rcx, 4
+    mov   rdx, qword ptr [rax + rcx]        # lock function
+    mov   qword ptr [rip + lockfn], rdx
+    mov   rdx, qword ptr [rax + rcx + 8]    # unlock function
+    mov   qword ptr [rip + unlockfn], rdx
+    lea   rax, [rip + nthr]
+    movzx r12d, byte ptr [rax + rbx]        # number of threads in this phase
+    mov   qword ptr [rip + counter], 0
+    mov   dword ptr [rip + mtx], 0
+    mov   eax, 228                   # clock_gettime(CLOCK_MONOTONIC)
+    mov   edi, 1
+    lea   rsi, [rip + ts0]
+    syscall
+    xor   r13d, r13d
+.Lsp:
+    mov   rax, r13
+    shl   rax, 16
+    lea   rdx, [rip + stacks]
+    add   rdx, rax
+    lea   rdi, [rip + worker]
+    xor   esi, esi
+    mov   ecx, 65536
+    lea   r8, [rip + tids]
+    lea   r8, [r8 + r13*8]
+    call  thread_spawn
+    inc   r13d
+    cmp   r13d, r12d
+    jb    .Lsp
+    xor   r13d, r13d
+.Ljn:
+    lea   rdi, [rip + tids]
+    lea   rdi, [rdi + r13*8]
+.Ljw:
+    mov   esi, dword ptr [rdi]
+    test  esi, esi
+    jz    .Ljd
+    push  rdi
+    xor   edx, edx
+    call  futex_wait_shared
+    pop   rdi
+    jmp   .Ljw
+.Ljd:
+    inc   r13d
+    cmp   r13d, r12d
+    jb    .Ljn
+    mov   eax, 228
+    mov   edi, 1
+    lea   rsi, [rip + ts1]
+    syscall
+    mov   rax, qword ptr [rip + ts1]
+    sub   rax, qword ptr [rip + ts0]
+    imul  rax, rax, 1000000000
+    add   rax, qword ptr [rip + ts1 + 8]
+    sub   rax, qword ptr [rip + ts0 + 8]    # elapsed ns
+    mov   r14, rax
+    mov   rax, r12
+    imul  r15, rax, ITER                     # expected count
+    # ns per operation x 10
+    mov   rax, r14
+    imul  rax, rax, 10
+    xor   edx, edx
+    div   r15
+    mov   rbp, rax
+    lea   rdi, [rip + s_cnt]
+    mov   esi, offset s_cnt_len
+    mov   rdx, qword ptr [rip + counter]
+    call  put_kv
+    lea   rdi, [rip + s_ns]
+    mov   esi, offset s_ns_len
+    mov   rdx, rbp
+    call  put_kv
+    cmp   ebx, 3
+    je    .Lnext                      # the control phase is expected to lose updates
+    cmp   qword ptr [rip + counter], r15
+    jne   .Lfail
+.Lnext:
+    inc   ebx
+    cmp   ebx, 4
+    jb    .Lphase
+    xor   edi, edi
+    jmp   .Lexit
+.Lfail:
+    mov   edi, 1
+.Lexit:
+    mov   eax, 231
+    syscall
+
+worker:
+    push  rbx
+    mov   ebx, ITER
+.Lw:
+    lea   rdi, [rip + mtx]
+    call  qword ptr [rip + lockfn]
+    mov   rax, qword ptr [rip + counter]     # plain read-modify-write: only the lock keeps it exact
+    inc   rax
+    mov   qword ptr [rip + counter], rax
+    lea   rdi, [rip + mtx]
+    call  qword ptr [rip + unlockfn]
+    dec   ebx
+    jnz   .Lw
+    pop   rbx
+    xor   edi, edi
+    mov   eax, 60
+    syscall
+
+nolock:
+    xor   eax, eax
+    ret
+
+.section .rodata
+.balign 8
+modes: .quad vt_fmutex_lock, vt_fmutex_unlock, vt_fmutex_lock, vt_fmutex_unlock, spin_lock, spin_unlock, nolock, nolock
+nthr:  .byte 1, 4, 4, 4
+s_cnt: .ascii "counter="
+.set s_cnt_len, . - s_cnt
+s_ns:  .ascii "ns_per_op_x10="
+.set s_ns_len, . - s_ns
+.bss
+.balign 128
+counter: .skip 128
+mtx:     .skip 128
+lockfn:  .skip 8
+unlockfn: .skip 8
+ts0:     .skip 16
+ts1:     .skip 16
+tids:    .skip 32
+.balign 4096
+stacks:  .skip 4 * 65536
+
+.text
+# Test-and-test-and-set spin lock for comparison: xchg only when the word was seen free, pause while it is not.
+# rdi = u32* state
+spin_lock:
+.Ltry:
+    mov   eax, 1
+    xchg  dword ptr [rdi], eax
+    test  eax, eax
+    jz    .Lspun
+.Lwatch:
+    pause
+    cmp   dword ptr [rdi], 0
+    jne   .Lwatch
+    jmp   .Ltry
+.Lspun:
+    xor   eax, eax
+    ret
+
+# rdi = u32* state: a plain mov is a Release store under TSO (a compiler barrier is the only other requirement)
+spin_unlock:
+    mov   dword ptr [rdi], 0
+    xor   eax, eax
+    ret
+```
+
+Four runs (the host has 6 vCPUs, so 4 threads do not oversubscribe it; run 1 is the block exactly as printed linked with 5.15, runs 2 to 4 the identical code with the spin lock assembled as a separate object):
+
+| Phase | counter (expected) | aggregate ns per lock+unlock pair, runs 1 / 2 / 3 / 4 |
+| :--- | :--- | :--- |
+| 1 thread, futex mutex | 1000000 (1000000) | 17.8 / 18.3 / 19.4 / 20.1 |
+| 4 threads, futex mutex | 4000000 (4000000) | 68.3 / 56.0 / 62.2 / 62.8 |
+| 4 threads, spin lock | 4000000 (4000000) | 76.7 / 77.4 / 82.7 / 83.4 |
+| 4 threads, no lock | 1114641 to 1270692 of 4000000 | 3.5 to 3.9 (it loses 68 to 72 percent of the increments) |
+
+Counting syscalls with `strace -c -f -e trace=futex` (which slows the program and shifts the timing) gave 7,921 `futex` calls, 2,932 of them failing with `EAGAIN` (the word changed before the kernel looked at it, which the protocol handles), for the 4,000,000 mutex-protected increments of phase 2 plus the 13 join waits: about 0.2 percent of the lock operations entered the kernel, the rest were one or two locked instructions. An uncontended pair costs about 18 ns on this 2.1 GHz CPU, i.e. two locked read-modify-writes of about 18 cycles each; the "5 nanoseconds" and "under 15 ns" figures quoted for an uncontended acquire in other texts are the cost of the one `lock cmpxchg` or of a hot loop on a faster clock, not of a lock+unlock pair here. Spinning lost to sleeping at 4 threads on 4 of the 6 vCPUs (the virtual CPUs are descheduled and the holder is preempted): the crossover is workload and platform dependent, which is why the library spins for a bounded `2 us` and then parks (execution engine 12.3, park/unpark).
+
+## 6.21 Wait-on-address primitives per OS (table only; only the Linux row is executed)
+
+All five systems expose the same primitive: *sleep if the word still holds the expected value; wake some waiters of the word*. The comparison and the sleep are atomic in the kernel, so a store followed by a wake can never be lost; every API allows **spurious wakeups**, so the caller always re-checks the word (the `xchg` in 5.15 is that re-check).
+
+| System | Wait / wake call | Word size | Timeout | Notes and common defects |
+| :--- | :--- | :--- | :--- | :--- |
+| Linux | `futex` syscall 202: `FUTEX_WAIT` 0 / `FUTEX_WAKE` 1 (`FUTEX_WAIT_BITSET` 9 / `FUTEX_WAKE_BITSET` 10), or'ed with `FUTEX_PRIVATE_FLAG` 128 for in-process words; newer: `futex_waitv` 449 (several words), `futex_wake` 454, `futex_wait` 455, `futex_requeue` 456 (sizes 8, 16, 32, 64 bits; from Linux 6.7) | 32 bit for the classic call, naturally aligned | relative for `FUTEX_WAIT`, absolute for `*_BITSET` (`CLOCK_MONOTONIC`, or `CLOCK_REALTIME` with flag 256) | numbers checked against `asm/unistd_64.h` and `linux/futex.h` on the host. Defects: a non-private word shared between processes needs the non-private operations (a private wait is never woken by another process); `EAGAIN` and `EINTR` are normal returns; calling wake on every unlock when there is no waiter costs a syscall (keep the "waiters" state, 5.15) |
+| Windows 8 and later | `WaitOnAddress(address, compare_address, size, milliseconds)` / `WakeByAddressSingle` / `WakeByAddressAll` (`Synchronization.lib`) | 1, 2, 4 or 8 bytes; `compare_address` points to a *copy* of the expected value | relative milliseconds, `INFINITE` | process-local; the size argument must equal the real width of the word (a mismatch compares the wrong bytes); `GetLastError` after a `FALSE` return distinguishes timeout; not run on this host |
+| macOS (XNU) | `__ulock_wait` (syscall 515) / `__ulock_wake` (516), `__ulock_wait2` (542, absolute deadline); public wrapper `os_sync_wait_on_address` / `os_sync_wake_by_address_*` from macOS 14.4 | 32 bit (`UL_COMPARE_AND_WAIT`), 64 bit variant exists | microseconds (`__ulock_wait`) or nanosecond deadline (`__ulock_wait2`) | the syscall numbers and `UL_*` operation codes are private and unstable (use `libsystem`/the public wrapper in shipped code); numbers recalled from the XNU syscall table, not run |
+| FreeBSD | `_umtx_op(obj, UMTX_OP_WAIT_UINT_PRIVATE, expected, ..., timeout)` / `UMTX_OP_WAKE_PRIVATE` (shared variants `UMTX_OP_WAIT_UINT`, `UMTX_OP_WAKE`) | 32 bit (`u_int`), or `long` for `UMTX_OP_WAIT` | `struct _umtx_time` (relative or absolute) | operation codes not listed here because they must be read from the target's `sys/umtx.h`; not run |
+| OpenBSD / NetBSD | `futex(2)` (`FUTEX_WAIT`, `FUTEX_WAKE`, private flag), Linux-shaped | 32 bit | relative `timespec` | not run |
+
+Hosted lowering rule: `AtomicU32::wait`/`notify_*` and the `Parker` map to the row of the target; on a target without such a call (`$baremetal`) they degrade to `wfe`/`sev`, `hlt` + IPI or `wfi` loops as in `std-sync-library.md` 8.4. The per-OS row of that table and the one in the execution engine (park/unpark) are the normative statement; this table adds the word sizes, timeout kinds and the defects.
+
 # 7. Gap list, verify cells and inconsistencies
 
 **Cells flagged "verify against ..."** (rows 2, 3, 4, 5, 19, 21, 24, 27, 28, 45, 48): row 2 PE subsystem value 10 for UEFI applications (PE/COFF specification); row 3 DMA coherence on non-coherent root complexes; row 4 `ioctl` request numbers of GPIO v2 and SPI (kernel UAPI headers); row 5 the QEMU IRQ-replay harness (environment); row 19 the Intel DOITM enable/CPUID location (SDM Vol. 2/3 and Intel guidance); row 21 `CPUID.7.1:EAX` bits for SHA512, SM3, SM4 (SDM Vol. 2A); row 24 floating-point arithmetic requirements of FN-DSA (draft FIPS 206); row 27 kTLS socket option numbers (kernel UAPI); row 28 the Philox known-answer values (Random123 reference); row 45 availability of a QEMU harness on the build host (environment, not a manual fact); row 48 DRM `ioctl` request numbers (`drm.h`). Section 5 also marks row 14 (`PEXT`/`PDEP` speed on pre-Zen-3 AMD) and row 48 as verify items.
@@ -1193,6 +2073,8 @@ pin_self_cpu:
 - AVX-512 `vpscatterdd` is used in block 6.14; the simd spec lists scatter but gives no x86 instruction name; this file supplies it (Vol. 2C, AVX-512F).
 - Intel AMX is referenced by the simd and arch docs but no group-E spec has an AMX kernel; only the permission request (block 6.3) is given.
 
+**Threading, atomics and allocator additions (6.17 to 6.21).** Executed on the host: the stress, litmus and contention drivers (results in 6.18 to 6.20, all with the Linux `clone3` + `futex` pair of 6.1 and 6.2). Not executed: every non-Linux entry of the 6.21 table; the wake on `CLONE_CHILD_CLEARTID` is the shared (non-private) form, which is why the joins use `futex_wait_shared`. The litmus drivers show the store-buffering outcome on TSO but cannot show a message-passing violation; that control needs a weakly ordered CPU. The libc-visible behaviour of the same primitives (`pthread_mutex_lock`, `thrd_create`) is in the std/core file 5.15.
+
 **Inconsistencies between spec documents and the x86-64 doc.**
 1. Top-half latency: arch doc 9.5 says the ISR vector ack is `<50ns`; the interrupts spec (top-half budget) and the bus spec (section 1.1 table) say the whole top half is `< 1 us` / `<= 1 us`. They are compatible only if "ack" and "whole top half" are different quantities; the arch doc should say so.
 2. The multi-arch table `vetra-bootstrap-tables-std-sys-net-db-sci.md` lists `std-kernel-library.md` as "Stage 0/1" because of raw `$sys_*` syscalls, but the kernel spec is a capability/page-table/IPC library that needs Stage 2; the seed's `$sys_*` are not `$std::kernel`. The same table gives `clone` as `56`/`220` in one cell (220 is AArch64); this file uses `56` and `435` only.
@@ -1201,4 +2083,4 @@ pin_self_cpu:
 
 # 8. Coverage check
 
-Computed from `inventory.json` and from the rows of section 3 of this file: group E documents = 52 = systems 9 + net 4 + db 5 + crypto 9 + science 7 + backend 6 + devtools 7 + graphics-flow 2 + graphs 3; table rows in this file = 52; `asm` fences in this file = 15; flagged "verify" rows = 11.
+Computed from `inventory.json` and from the rows of section 3 of this file: group E documents = 52 = systems 9 + net 4 + db 5 + crypto 9 + science 7 + backend 6 + devtools 7 + graphics-flow 2 + graphs 3; table rows in this file = 52; `asm` fences in this file = 20 (15 earlier + `vt_abort`, 6.16 + `put_kv`, the allocator stress driver, the litmus drivers and the mutex contention driver, 6.17 to 6.20); flagged "verify" rows = 11.

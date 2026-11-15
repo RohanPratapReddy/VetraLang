@@ -573,6 +573,35 @@ $class: "ScheduledHandle" { $fn:"cancel"() -> bool; $fn:"is_cancelled"() -> bool
 - `Executor.execute` task panics are isolated: the worker survives, the panic goes to the panic hook and `$tc.dead_letter_ch`; `submit` surfaces the panic through the `Future`.
 - Not provided: Java `ForkJoinPool` common-pool singleton and `CompletableFuture.supplyAsync` implicit pool (use an explicit `ThreadPool`/`Launch::Routine`), Python `ProcessPoolExecutor` (process library), `multiprocessing.pool.ThreadPool` (same as `ThreadPool`).
 
+## 6.1 Thread-Pool and Task-Queue Design Facts (verified by a native reference pool)
+
+The pool of this section follows the classic design: a fixed set of workers, one bounded circular queue of `(function, argument)` records allocated once, one lock, a *not-empty* condition for workers and a *not-full* condition for producers. The design below was checked by building the reference C pool (mutex plus two condition variables, 1024 slots, 4 workers) on the reference host (Intel Xeon Gold 6230R VM, 6 vCPUs) and measuring it; the conclusions are rules for `ThreadPool`, `$worker_pool` and `parallel_for`.
+
+| Rule | Statement | Evidence / reason |
+| :--- | :--- | :--- |
+| Predicate loops | every wait re-checks its predicate in a `while` loop (`count == 0 && !shutdown` for workers, `count == capacity && !shutdown` for producers); a wake means "look again", never "the condition holds" | spurious wakeups are allowed by every platform primitive (futex, `WaitOnAddress`, `__ulock_wait`; `std-sync-library.md` 8.4) |
+| Bounded queue, allocated once | the ring holds the records by value; no allocation per submit; `queue_capacity` is rounded up to a power of two so the index wrap is a mask, not a `%` | the `%` of the textbook version costs a `div` per operation under the lock |
+| Run outside the lock | a worker dequeues under the lock and runs the task after releasing it | otherwise the pool serialises (the 10 us task row below would not scale) |
+| Back-pressure is a policy, not an accident | a full queue either **rejects** (`ERR_CONC_EXECUTOR_REJECTED`, the default `AbortPolicy`), **runs the task on the caller** (`caller_runs`), or **blocks the producer** until space appears (the reference design); `ExecutorOptions` defines only the first two (`PENDING CONVENTION R5-MEM-04`: a `block` policy needs an ASYNC `submit`, because a COMPUTE call must not park) | an unbounded queue only moves the overload into memory |
+| Shutdown protocol | (1) set `shutdown` **under the lock**; (2) wake *all* workers and *all* blocked producers (`broadcast`, never `signal`); (3) workers keep draining while `count > 0` and exit only when `shutdown && count == 0` (graceful), or drop the queue (immediate: queued tasks complete with `ERR_CONC_CANCELLED`, `shutdown` returns the number that did not run); (4) producers woken by shutdown return `ERR_CONC_EXECUTOR_SHUTDOWN` and must free their own argument; (5) join every worker; (6) only then free the queue and the lock | step (6) must not run while any thread is still inside `submit`: a producer that has been woken but has not yet re-acquired the lock touches freed memory (the reference C version has this use-after-free unless all producers are joined first); `ThreadPool` avoids it by reference-counting the pool state in every `submit` call and in the `shutdown` handle |
+| Failure of creation | thread creation failure after `k` of `n` workers is an error: the pool shuts the `k` workers down (steps 1 to 6) and returns `ConcError`, never a half pool; allocation of the queue is checked | the reference C version ignores both |
+| Argument ownership | a task that was not accepted (`false`, rejected, shutdown) still belongs to the submitter; `submit` returns the closure in the error value so it is dropped exactly once | `Send + 'static` closures; the leak of the textbook `free(arg)`-in-task design on a failed submit disappears |
+| Panics | a task panic is isolated (the worker survives, section 6 above) | unchanged |
+
+**Measured cost of the single-lock design** (4 workers, the task is a tight integer loop; 0.73 iterations per nanosecond calibrated at start; `serial` is the same tasks run inline on one thread):
+
+| Task cost | Tasks | Serial per task | Pool per task | Speedup with 4 workers |
+| :--- | -: | -: | -: | -: |
+| 0 ns | 500,000 | 9.4 ns | 795 ns | 0.01 |
+| 100 ns | 500,000 | 67 ns | 579 ns | 0.12 |
+| 1 us | 500,000 | 968 ns | 953 ns | 1.02 |
+| 10 us | 100,000 | 9.9 us | 3.6 us | 2.76 |
+| 100 us | 20,000 | 101 us | 26.5 us | 3.82 (95 percent efficiency) |
+
+So the dispatch overhead is about 0.6 to 0.8 us per task (about 1.3 million tasks per second through one lock and two condition variables), the break-even task is about 1 us, and a task must be about **10 us or more** to reach 70 percent efficiency with 4 workers. Rules that follow: (1) batch small tasks into chunks of at least about 10 us of work (`parallel_for` does this with its `grain`); (2) when the producer rate exceeds about 1 million tasks per second, replace the shared queue with per-worker queues and stealing (`work_stealing <- true`, the Chase-Lev deques of `std-sync-library.md` 3.4) or a sharded MPMC ring; (3) never run more runnable OS threads than hardware threads across all pools (intra-op plus inter-op pools are two pools: size them so their sum does not oversubscribe; `$tc` enforces it).
+
+**Grain size for `parallel_for` (measured).** A 32-bit fused multiply-add plus ReLU over `n` elements, serial AVX2 kernel versus an OpenMP-style fork-join over 6 threads with static chunks rounded to 64 bytes: an empty parallel region costs about 26 to 30 us on this host; the parallel version breaks even at about 32,768 to 65,536 elements (serial 8 to 26 us), reaches 3.5 to 5.7 times at 131,072 to 262,144 elements (serial 77 to 250 us), and **loses its benefit again beyond the cache**: from about one million elements (4 MB per array, outside L2) the speedup is only 1.0 to 1.7 times because the loop is memory-bandwidth bound, so adding threads does not help. The auto grain of `parallel_for(grain = 0)` is therefore `max(min_grain, ceil(n / (8 * workers)))` where `min_grain` is the number of elements that cost about 20 us serial, calibrated at startup by timing the body (default for a one-FMA 4-byte element: 32,768, the value PyTorch uses as `at::internal::GRAIN_SIZE`, which counts **elements**, not bytes, whatever informal texts say), and the chunk count never exceeds `8 * workers` (enough for balance, few enough to keep the dispatch cost under 10 percent). Chunk boundaries are rounded to the cache-line size so two workers never write the same line (false sharing, `std-mem-library.md` 3.1.1). The calibration constant is `PENDING CONVENTION R5-MEM-05` (no `$tc` constant names it).
+
 ---
 
 # 7. FORMAL STATE MACHINES ($stmac)

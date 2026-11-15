@@ -59,7 +59,7 @@ Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`
 | 4 | [`std-collections-library.md`](../../std/core/std-collections-library.md) (`$std::collections`) | 0 for the internal symbol table (master 15.3, not the library); 2 for the library `SmallVec`, `HashMap`, `Deque` | Stage 0 symbol table: 32768 records of 64 bytes, open addressing, linear probing, FNV-1a key; exact slot function `vt_sym_slot` and hash `vt_fnv1a64` in the hash snippet below; the probe is `lea`/`and`/`cmp` over the table base held in `r13` | SwissTable-style group probe: SSE2 `pcmpeqb` + `pmovmskb` + `bsf`/`tzcnt` (baseline; `tzcnt` needs BMI1, CPUID.7.0:EBX[3]); 32-slot AVX2 `vpcmpeqb` + `vpmovmskb`; 64-slot AVX-512BW `vpcmpeqb k` (EBX[30]); SWAR 8-byte fallback; growth through `mmap` 9 / `mremap` 25 | COMPUTE; no gate | seeded `SipHasher13` is forbidden on the bootstrap path (no per-process seed, master 15.4 rule 2); iteration order is stable only with a `HashStable` hasher; test: dump the Stage-0 symbol table twice, `cmp` identical |
 | 5 | [`std-compress-library.md`](../../std/core/std-compress-library.md) (`$std::compress`) | 2: needs buffers, bit I/O and the hash/CRC rows; nothing in Stages 0-3 is compressed (raw byte emission) | none: Stage 0 writes uncompressed ELF bytes with `vt_fs_write_file` | CRC-32 (reflected `0xEDB88320`) by `pclmulqdq` folding (CPUID.1:ECX[1]) with SSE4.1 (ECX[19]); CRC-32C by the `crc32` instruction (SSE4.2, CPUID.1:ECX[20]); Huffman/FSE bit extraction with BMI2 `bzhi`/`shlx`/`shrx` (CPUID.7.0:EBX[8]); LZ4/Snappy match copy: `movdqu` 16-byte overlapped copy, byte loop when distance < length; Adler-32 `psadbw` | COMPUTE kernels; whole-stream jobs ASYNC on the `$tc` pool; no gate | integer-only, so compressed output is bit-identical across scalar, SSE4.2, AVX2 and PCLMUL paths for equal level and window; test: golden vectors plus round trip plus cross-path `sha256` of output (spec 8.6) |
 | 6 | [`std-concepts-and-traits-library.md`](../../std/core/std-concepts-and-traits-library.md) (`$std::traits`, `$std::concepts`) | 2: compile-time only; Vetra-0 has no traits, only concrete types (master 2.2) | none: monomorphic concrete signatures | zero runtime instructions: `size_of`/`align_of`/`offset_of` fold to immediates; layout queries use the psABI eightbyte classes (`INTEGER`, `SSE`, `MEMORY`, aggregates over 16 bytes are `MEMORY`) so `is_trivially_copyable` and by-register passing agree with the real ABI | COMPTIME (evaluated in the compiler, no runtime class); no gate | layout constants must be identical in Stage 2 and Stage 3; test: compile-time assertion suite plus `sha256` of the emitted object |
-| 7 | [`std-concurrency-library.md`](../../std/core/std-concurrency-library.md) (`$std::concurrency`) | 2: Stage 0/1 are single-threaded by definition (master 2.2) | none: sequential execution, zero locks and threads; the one-instruction atomics of the sync snippet below are the first things Stage 2 needs | `clone` 56 / `clone3` 435 with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS`; TLS base by `arch_prctl(ARCH_SET_FS = 0x1002)` 158; futex 202 (`FUTEX_WAIT_PRIVATE` 128, `FUTEX_WAKE_PRIVATE` 129); `lock cmpxchg`, `lock xadd`, `xchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `pause`; thread exit `exit` 60, process exit `exit_group` 231 | ASYNC for spawn/join/park; SYNC-GATE only the single locked RMW that commits a lock word (one `lock cmpxchg`, O(1), no unbounded loop: spin count is capped, then futex park) | worker count must not change output bytes: build the same input with 1 and N workers, compare `sha256` (compilation-engine 15.9 ordered commits); litmus tests under TSO |
+| 7 | [`std-concurrency-library.md`](../../std/core/std-concurrency-library.md) (`$std::concurrency`) | 2: Stage 0/1 are single-threaded by definition (master 2.2) | none: sequential execution, zero locks and threads; the one-instruction atomics of the sync snippet below are the first things Stage 2 needs | `clone` 56 / `clone3` 435 with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS`; TLS base by `arch_prctl(ARCH_SET_FS = 0x1002)` 158; futex 202 (`FUTEX_WAIT_PRIVATE` 128, `FUTEX_WAKE_PRIVATE` 129); `lock cmpxchg`, `lock xadd`, `xchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `pause`; thread exit `exit` 60, process exit `exit_group` 231 | ASYNC for spawn/join/park; SYNC-GATE only the single locked RMW that commits a lock word (one `lock cmpxchg`, O(1), no unbounded loop: spin count is capped, then futex park) | worker count must not change output bytes: build the same input with 1 and N workers, compare `sha256` (compilation-engine 15.9 ordered commits); litmus tests under TSO; executed in 6.19 (MP and SB litmus on two `clone3` threads) and 6.20 (futex mutex versus spin lock under 4-thread contention), pool design facts in `std-concurrency-library.md` 6.1 |
 | 8 | [`std-decorators-library.md`](../../std/core/std-decorators-library.md) (`$std::decorators`) | 2: needs `$@` expansion and the macro pipeline; the seed has none | none: callers write pre/post code inline by hand | compile-time AST wrapping: the decorated function becomes a direct `call rel32` to the wrapper (E8 imm32); entry/exit hooks inline; optional `rdtsc` brackets for timing decorators only outside the bootstrap profile | COMPUTE (compile-time expansion); no gate | decorator expansion order equals declaration order, so the object is bit-identical in Stage 2 and Stage 3; test: golden IR dump per decorator |
 | 9 | [`std-encoding-library.md`](../../std/core/std-encoding-library.md) (`$std::encoding`) | 1 for lowercase hex of a digest (hash-gate output), library 2 | `vt_hex_encode` (hex snippet in the strings block): 2 digits per byte from the table `0123456789abcdef`; decimal output `vt_utoa` | Base64 AVX2 `vpshufb` + `vpmaddubsw` + `vpmaddwd` (CPUID.7.0:EBX[5]); AVX-512 VBMI `vpermb`/`vpmultishiftqb` (CPUID.7.0:ECX[1]); UTF-8 validation (Keiser-Lemire) with SSSE3 `pshufb` (CPUID.1:ECX[9]); JSON structural index AVX-512BW `vpcmpeqb k` (EBX[30]) or SSE2 `pcmpeqb` + `pmovmskb`; varint `bsr`/`lzcnt`; endian `bswap` or `movbe` (CPUID.1:ECX[22]) | COMPUTE (pure codecs); streaming wrappers ASYNC; no gate | every SIMD path equals the scalar table path: differential fuzz plus known-answer vectors (RFC 4648, RFC 8949); invalid input handled by `CodecErrorPolicy`, never by undefined behaviour |
 | 10 | [`std-errors-and-exceptions-library.md`](../../std/core/std-errors-and-exceptions-library.md) (`$std::errors`) | 1 for the value subset (an `int64` result with `-errno`); 2 for `Result`, chains, diagnostics, unwinding | exact: result is `int64`; a value in `[-4095,-1]` is `-errno`; `vt_err_is_err`, `vt_err_errno`, `vt_err_errc_code` (registry code `E(13000 + errno)`, `Errc` offset mode, spec 5.1); `vt_err_boot_line` prints `[ERR_BOOT_0nn] message` to fd 2; `vt_err_die` exits with status 1; only `ERR_BOOT_001..016` tags are used | `Result[T,E]` of at most 16 bytes returns in `rax:rdx` (psABI INTEGER pair), larger via hidden pointer in `rdi` with `rax` returning it; `$panic` lowers to a trap (`ud2`, 0F 0B) taken as `SIGILL`; unwind tables `.eh_frame` CIE/FDE and `.eh_frame_hdr` (arch doc 7.1), Win64 `.pdata`/`.xdata`; `$noexcept` omits LSDA | seed-synchronous at Stage 0/1; COMPUTE at Stage 2; no gate | diagnostic bytes contain no address, pid or timestamp: a negative-test corpus must give identical stderr under Stage 2 and Stage 3; `.eh_frame` ordering is sorted by function address; error code to text mapping is the registry |
@@ -73,7 +73,7 @@ Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`
 | 18 | [`std-hooks-library.md`](../../std/core/std-hooks-library.md) (`$std::hooks`) | 2: runtime interception; the seed calls callbacks manually | none: manual inline callback calls | hook chain = array of function pointers dispatched by `call qword ptr [rax + rcx*8]`; registration publishes a new chain head with one `lock cmpxchg` (release by TSO); code-segment probes patched in place only with the cross-modifying protocol; priorities sorted at registration, not at dispatch | COMPUTE dispatch; SYNC-GATE only the chain-head publish (one `lock cmpxchg`, O(1)); probe patching is ASYNC and verify against SDM Vol. 3A 8.1.3 before use | dispatch order is (priority, registration index), independent of timing; test: order golden under 1 and N registering threads |
 | 19 | [`std-io-library.md`](../../std/core/std-io-library.md) (`$std::io`) | 1: raw read/write is how Stage 0 touches source and output | exact: `vt_io_write_all` (`write` 1, loops short writes, retries `-EINTR` -4, maps a zero return to `-5`), `vt_io_read_all` (`read` 0 loop until EOF, retries `-EINTR`, `-27` when input remains after the buffer is full); fds 0/1/2; plus `vt_dprintf` (5.12): `dprintf` signature, `%s %c %d %i %u %x %X %p %%`, `-`/`0`/width, 256-byte buffered `write` loop, returns the count or the first `-errno` | `BufReader`/`BufWriter` over arena memory with `rep movsb` copies; `readv` 19, `writev` 20, `pread64` 17, `pwrite64` 18, file `mmap` 9 (`PROT_READ` 1, `MAP_PRIVATE` 2); console `ioctl` 16 (`TCGETS` 0x5401) for echo control; ASYNC via `io_uring` 425/426/427 | seed-synchronous at Stage 0/1; ASYNC at Stage 2; no gate | bytes written equal bytes requested regardless of short writes or signals; test: 1 MiB through a pipe with a slow reader gives an identical `sha256` |
 | 20 | [`std-iterators-and-algorithms-library.md`](../../std/core/std-iterators-and-algorithms-library.md) (`$std::iter`, `$std::algorithms`) | 2: lazy adaptors need closures and generics | none: explicit `$while (i < len)` index loops | fused adaptor chains compile to one counted loop (`inc`/`cmp`/`jb`) with register-resident indices; numeric scans with `vpaddq` prefix steps; execution policy `par` splits ranges over the `$tc` pool | COMPUTE; `par` fan-out ASYNC; no gate | float reductions keep a fixed association order unless `$fast_math` is set, so results are identical across SIMD widths; test: sum/scan golden on 1 and N workers |
-| 21 | [`std-mem-library.md`](../../std/core/std-mem-library.md) (`$std::mem`) | 1: the bump arena is the first allocation Stage 0 performs (master 3.1) | exact: `vt_arena_init` (`mmap` 9, `PROT_READ|PROT_WRITE` 3, `MAP_PRIVATE|MAP_ANONYMOUS` 0x22, never executable), `vt_arena_alloc` (`add`, `jc`, `not`/`and` align, bound check, `-12` = ENOMEM, `-22` = bad alignment), `vt_arena_mark`, `vt_arena_rewind`, `vt_arena_used`; 17 MiB layout 4+2+8+1+2 MiB | `rep movsb` copies tuned by ERMS (CPUID.7.0:EBX[9]) and fast-short-rep-mov FSRM (CPUID.7.0:EDX[4]); `memmove` backward copy with `std`/`cld`; slab, pool, buddy, TLSF allocators; `MAP_HUGETLB` 0x40000, `madvise` 28, `munmap` 11, `mprotect` 10; non-temporal `movnti` + `sfence` above L3/2; `clflushopt`/`clwb` (EBX[23]/[24]); shared arena cursor by `lock xadd` | seed-synchronous at Stage 0/1; Stage 2 fast path COMPUTE (3-5 instructions); tier migration ASYNC; the page-table commit of `vmem.pin`/`vmem.unpin` is the only SYNC-GATE (compilation-engine, O(1)) | arena addresses never reach the output (offsets are computed from section sizes, master 3.1), so ASLR cannot change bytes; fresh pages are zero; test: run Stage 0 with ASLR on and off, `cmp` outputs |
+| 21 | [`std-mem-library.md`](../../std/core/std-mem-library.md) (`$std::mem`) | 1: the bump arena is the first allocation Stage 0 performs (master 3.1) | exact: `vt_arena_init` (`mmap` 9, `PROT_READ|PROT_WRITE` 3, `MAP_PRIVATE|MAP_ANONYMOUS` 0x22, never executable), `vt_arena_alloc` (`add`, `jc`, `not`/`and` align, bound check, `-12` = ENOMEM, `-22` = bad alignment), `vt_arena_mark`, `vt_arena_rewind`, `vt_arena_used`; 17 MiB layout 4+2+8+1+2 MiB | `rep movsb` copies tuned by ERMS (CPUID.7.0:EBX[9]) and fast-short-rep-mov FSRM (CPUID.7.0:EDX[4]); `memmove` backward copy with `std`/`cld`; slab, pool, buddy, TLSF allocators; `MAP_HUGETLB` 0x40000, `madvise` 28, `munmap` 11, `mprotect` 10; non-temporal `movnti` + `sfence` above L3/2; `clflushopt`/`clwb` (EBX[23]/[24]); shared arena cursor by `lock xadd` | seed-synchronous at Stage 0/1; Stage 2 fast path COMPUTE (3-5 instructions); tier migration ASYNC; the page-table commit of `vmem.pin`/`vmem.unpin` is the only SYNC-GATE (compilation-engine, O(1)) | arena addresses never reach the output (offsets are computed from section sizes, master 3.1), so ASLR cannot change bytes; fresh pages are zero; test: run Stage 0 with ASLR on and off, `cmp` outputs; multi-thread form: lock-free CAS bump allocator 5.20, executed under a 4-thread byte-level audit in 6.18 (no overlap, no corruption, no misalignment; negative control without `lock` fails), rules in `std-mem-library.md` 3.1.1 |
 | 22 | [`std-memory-ops-and-casting-library.md`](../../std/core/std-memory-ops-and-casting-library.md) (`$std::memops`) | 0 for the intrinsics `load_u8`/`store_u8`/`load_i64`/`store_i64`/`addr_of`; 2 for the checked library | one instruction each, no bounds check: `movzx eax, byte ptr [..]`, `mov byte ptr [..], dl`, `mov rax, qword ptr [..]`, `mov qword ptr [..], rcx`, `lea rax, [rbp-k]`; encodings in 1-seed-contract.md | `bit_cast` = same register or `movq xmm, r64`; bit ops `popcnt` (CPUID.1:ECX[23]), `lzcnt` (0x80000001:ECX[5]), `tzcnt`/`andn` (BMI1), `pdep`/`pext`/`rorx` (BMI2), `bswap`, `rol`/`ror`; secure zero = `rep stosb` plus a compiler barrier; protection keys `wrpkru` (CPUID.7.0:ECX[3] PKU, ECX[4] OSPKE) | COMPUTE; no gate | every cast is defined (no undefined behaviour); test: bit-cast round trip and rotate/popcount known answers on every gated path vs scalar reference |
 | 23 | [`std-memory-resources-library.md`](../../std/core/std-memory-resources-library.md) (`$std::memory`) | 2: polymorphic resources and smart pointers; Stage 1 needs only the bump arena | the same `vt_arena_*` routines (monotonic arena, no free) | resource = vtable pointer + state, `call [rax + 8*k]`; thread-local bump pointer addressed `mov rax, fs:[off]` with `FS` set by `arch_prctl` 158; refcount `lock xadd [m], -1` (release) and acquire fence by TSO; `atomic<shared_ptr>` by `lock cmpxchg16b` (CPUID.1:ECX[13]) | COMPUTE (wait-free atomics); no gate | allocation addresses are not observable in output; test: stack-backed arena with deterministic spill trap (spec 8.1) gives identical results across runs |
 | 24 | [`std-profiler-library.md`](../../std/core/std-profiler-library.md) (`$std::profiler`) | 2: instrumentation is never part of the bootstrap chain (Strict Determinism Law) | `vt_rdtsc` (cycle counter only; unused by Stage 0/1) | `lfence; rdtsc` or `rdtscp` (0x80000001:EDX[27]) for ordered reads; invariant-TSC check 0x80000007:EDX[8]; PMU via `perf_event_open` 298 and user `rdpmc` when `CR4.PCE` is enabled by the kernel; sampling thread ASYNC | COMPUTE counters; sampler ASYNC; no gate | profiler calls compile to nothing in the bootstrap profile; test: a build with profiler imports must give the same `sha256` as one without |
@@ -83,7 +83,7 @@ Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`
 | 28 | [`std-stl-containers-library.md`](../../std/core/std-stl-containers-library.md) (`$std::stl`) | 2: STL-parity containers need allocators and generics | none: fixed-size slices over static `.bss` `$buf` | `Vector` growth by `mmap` 9 / `mremap` 25 with 64-byte cache-line alignment; element addressing `lea rax, [rbx + rcx*8]`; unordered containers use the hash rows; `StaticArray[T,N]` is a pure compile-time size | COMPUTE; no gate | ordered containers iterate in key order; unordered ones only with a stable hasher; test: iteration golden under Stage 2 and Stage 3 |
 | 29 | [`std-streams-library.md`](../../std/core/std-streams-library.md) (`$std::streams`) | 2: reactive streams are Language-1; the seed uses blocking fd loops | none: the blocking loops of `vt_io_read_all` / `vt_io_write_all` | SPSC ring buffer with plain `mov` plus a compiler barrier (TSO), MPMC ring with `lock xadd` on head/tail; backpressure by futex 202; `fmtflags` bit tests with `bt`/`test` | ASYNC with backpressure; no gate | stream byte order is the write order; test: producer/consumer 1 GiB round trip `sha256` equal under 1 and N threads |
 | 30 | [`std-strings-and-format-library.md`](../../std/core/std-strings-and-format-library.md) (`$std::strings`, `$std::format`) | 1: raw ASCII byte slices are how Stage 0/1 handle identifiers and literals | exact: slice = (`ptr`, `len`); `vt_strlen` (`repne scasb`), `vt_slice_eq` (`repe cmpsb`), `vt_slice_find_byte`, `vt_mem_copy` (`rep movsb`), `vt_mem_move` (backward `std` copy), `vt_mem_set` (`rep stosb`), `vt_utoa`, `vt_parse_u64` (`-22` syntax, `-75` overflow, both `ERR_STR_004`); the printf-family seed engine is `vt_dprintf` (5.12): four variadic registers spilled, stack arguments from `[rbp + 16]`, `movsxd` for `%d`, `div` by 10 or 16 for digits | strlen/search by SSE2 `pcmpeqb` + `pmovmskb` + `bsf`, AVX2/AVX-512BW wider; UTF-8 boundary check by SSSE3 `pshufb`; `charconv` integer-to-text with `mul`/`div` by constants (`imul` with magic, `shr`); float formatting via integer algorithms only (no x87) | seed-synchronous at Stage 0/1; COMPUTE at Stage 2; no gate | text output is locale-free and identical on every ISA path; test: parse/format round trip over the whole `uint64` boundary set plus the `hello` slice KATs |
-| 31 | [`std-sync-library.md`](../../std/core/std-sync-library.md) (`$std::sync`) | 2: Stage 0/1 are single-threaded, so synchronization is a no-op | none: no-op synchronization; reference atomics `vt_atomic_cas64`, `vt_atomic_fetch_add64`, `vt_atomic_swap64`, `vt_atomic_cas128`, `vt_spin_pause`, `vt_futex_wait`, `vt_futex_wake` in the sync snippet below | ISA table of spec 2.3: load/store plain `mov`; SeqCst store `xchg`; `fetch_add` `lock xadd`; compare-exchange `lock cmpxchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `fence(SeqCst)` `mfence`; spin hint `pause` (F3 90); timed waits `tpause`/`umwait` (CPUID.7.0:ECX[5] WAITPKG); parking via futex 202 | SYNC-GATE: the single locked RMW that commits a state change, O(1); everything else (waits, parks) ASYNC | litmus tests (SB, MP, IRIW) under TSO; no output may depend on interleaving; `AtomicU128` alignment 16 B enforced |
+| 31 | [`std-sync-library.md`](../../std/core/std-sync-library.md) (`$std::sync`) | 2: Stage 0/1 are single-threaded, so synchronization is a no-op | none: no-op synchronization; reference atomics `vt_atomic_cas64`, `vt_atomic_fetch_add64`, `vt_atomic_swap64`, `vt_atomic_cas128`, `vt_spin_pause`, `vt_futex_wait`, `vt_futex_wake` in the sync snippet below | ISA table of spec 2.3: load/store plain `mov`; SeqCst store `xchg`; `fetch_add` `lock xadd`; compare-exchange `lock cmpxchg`; 128-bit `lock cmpxchg16b` (CPUID.1:ECX[13]); `fence(SeqCst)` `mfence`; spin hint `pause` (F3 90); timed waits `tpause`/`umwait` (CPUID.7.0:ECX[5] WAITPKG); parking via futex 202 | SYNC-GATE: the single locked RMW that commits a state change, O(1); everything else (waits, parks) ASYNC | litmus tests (SB, MP, IRIW) under TSO; no output may depend on interleaving; `AtomicU128` alignment 16 B enforced; the SB litmus with a plain `mov` store was observed to produce `r0 = r1 = 0` (208 to 2695 per 2,000,000 rounds) and never with `xchg` or `mfence` (6.19): the SeqCst-store lowering is verified, contract in `std-sync-library.md` 2.8 |
 | 32 | [`std-time-library.md`](../../std/core/std-time-library.md) (`$std::time`) | 2: Stages 1-3 embed no time (Strict Determinism Law, master 15.4 rule 3) | none: zero timestamps; `vt_rdtsc`, `vt_rdtsc_ordered`, `vt_clock_monotonic_ns` exist only as first-use primitives | `rdtsc` (not serialising), `lfence; rdtsc`, `rdtscp`; TSC frequency from CPUID.15H, else calibrated; invariant TSC 0x80000007:EDX[8]; `clock_gettime` 228 (`CLOCK_MONOTONIC` 1) or the vDSO; `clock_nanosleep` 230; timers ASYNC on the `$tc` timer wheel; calendar math integer-only | COMPUTE reads; sleeps ASYNC; no gate | no time value reaches any emitted byte; test: diff of Stage 2 and Stage 3 outputs plus `strings`-level scan for epoch values |
 | 33 | [`std-utilities-library.md`](../../std/core/std-utilities-library.md) (`$std::util`) | 1: scalar helpers are used by the Stage 1 compiler source | exact: `vt_util_min_i64`, `vt_util_max_i64`, `vt_util_clamp_i64` (`cmovcc`; `-22` for lo > hi = `ERR_UTIL_CLAMP_BOUNDS`), `vt_util_swap_i64`, `vt_util_align_up`, `vt_util_popcnt64_swar`, `vt_util_popcnt64_hw`, `vt_cpu_has_popcnt` (CPUID.1:ECX[23]) | `Optional[T]`/`Result` as (tag, value) in `rax:rdx`; `Variant` tag byte + payload; `Pair` swap family; `min`/`max` `cmovcc`; bit counts `popcnt`/`lzcnt` (0x80000001:ECX[5]); source-location constants are immediates | COMPUTE (pure); no gate | identical results for equal inputs on SWAR and `popcnt` paths (test: 2^20 random words plus edge words); clamp with lo > hi reports `ERR_UTIL_CLAMP_BOUNDS` |
 | 34 | [`std-file-archive-bundle-library.md`](../../std/file/std-file-archive-bundle-library.md) (`$std:$file:archive`) | 2: needs inflate (compress row), CRC-32 and path rules | none: Stage 0 reads one flat binary file with `vt_fs_read_file` | file view by `openat` 257 + `mmap` 9 (`PROT_READ` 1, `MAP_PRIVATE` 2); CRC-32 `pclmulqdq` folding (CPUID.1:ECX[1]); ZIP64/TAR header fields little-endian `mov`; zip-slip jail compares path components with `repe cmpsb`; bomb fuse counts bytes with `add` + `jc` overflow check | ASYNC (file and decompression jobs); no gate | extraction order is central-directory order; written archives use zero mtime, zero uid/gid and sorted names so the bytes are reproducible; test: pack, unpack, `cmp` trees |
@@ -104,12 +104,12 @@ Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`
 # 4. x86-64 facts behind the columns
 
 1. `std-algo-library.md`: Branchless select is `CMOVcc` (SDM Vol. 2A `CMOVcc`); the AVX2/AVX-512 min/max and compress instructions are SDM Vol. 2 entries `VPMINSD`, `VPCOMPRESSD`, `VPERMT2D`; both need the CPUID bit and the matching `XCR0` state bits (arch doc 5.1) or `#UD` follows.
-2. `std-clib-library.md`: Argument classification and the `AL` convention are psABI 3.2.3; Win64 shadow space is the Microsoft x64 ABI "stack allocation" rule (arch doc 1.3).
+2. `std-clib-library.md`: Argument classification and the `AL` convention are psABI 3.2.3; Win64 shadow space is the Microsoft x64 ABI "stack allocation" rule (arch doc 1.3). Return forms: an 8-byte aggregate such as `div_t` is one INTEGER eightbyte in `rax`, a 16-byte one (`ldiv_t`) is `rax:rdx` (psABI 3.2.3, snippet 5.18). The libc interop rules these blocks back are in the clib document, section 13: futex mutex 5.15 (13.5), register save and context switch 5.16 (13.4), `brk`/`mmap` 5.17 (13.3), per-OS transition tables 5.19 (13.7).
 3. `std-collections-abc-library.md`: Indirect call through memory is SDM Vol. 2A `CALL` (FF /2); `endbr64` is SDM Vol. 2A `ENDBR64` (CET; verify the CET chapter number against SDM Vol. 1).
 4. `std-collections-library.md`: Group compare is `PCMPEQB`/`PMOVMSKB`/`BSF`/`TZCNT` (SDM Vol. 2); `TZCNT` falls back to `BSF` encoding semantics on non-BMI1 parts, so the gate matters for the zero-input case (verify against SDM Vol. 2B `TZCNT`).
 5. `std-compress-library.md`: `PCLMULQDQ` is SDM Vol. 2B (carry-less multiply); `CRC32` is SDM Vol. 2A and computes CRC-32C (Castagnoli) only, not IEEE CRC-32, which is why IEEE needs the folding path.
 6. `std-concepts-and-traits-library.md`: Aggregate classification is psABI 3.2.3; no SDM content (pure compile-time).
-7. `std-concurrency-library.md`: `LOCK`-prefixed instructions are full barriers (SDM Vol. 3A 8.2.2); `CMPXCHG16B` needs a 16-byte-aligned operand or `#GP` (SDM Vol. 2A).
+7. `std-concurrency-library.md`: the mutex fast and slow paths are `lock cmpxchg` and `futex` 202 with `FUTEX_WAIT_PRIVATE` 128 / `FUTEX_WAKE_PRIVATE` 129 (snippet 5.15); `LOCK`-prefixed instructions are full barriers (SDM Vol. 3A 8.2.2); `CMPXCHG16B` needs a 16-byte-aligned operand or `#GP` (SDM Vol. 2A).
 8. `std-decorators-library.md`: `CALL rel32` is SDM Vol. 2A `CALL` (E8 cd); no hardware gate.
 9. `std-encoding-library.md`: SIMD paths are SDM Vol. 2 entries `VPSHUFB`, `VPMADDUBSW`, `VPERMB`, `VPMULTISHIFTQB`, `PSHUFB`; `MOVBE` is SDM Vol. 2A and is CPUID-gated (verify bit against SDM Vol. 2A CPUID table).
 10. `std-errors-and-exceptions-library.md`: The `-4095` bound and `syscall` clobbers are in arch doc 2.1.1 (Linux `entry_64.S`); `UD2` is SDM Vol. 2B `UD`; CFI encodings are the DWARF/psABI 4.1 call-frame instructions.
@@ -123,12 +123,12 @@ Rows deliberately **not** in the seed: `time`, `profiler`, `concurrency`, `sync`
 18. `std-hooks-library.md`: Cross-modifying code rules are SDM Vol. 3A 8.1.3 (arch doc 6 cites the same section); `int3` is `CC`; exact patch sequence is flagged "verify against SDM Vol. 3A 8.1.3".
 19. `std-io-library.md`: Short reads and writes are legal (man 2 read, 2 write); `EINTR` is -4 (Linux). The variadic rules behind `vt_dprintf` are psABI 3.5.7 (register save area, overflow area, `AL` upper bound) and, for the Windows comparison, the Microsoft x64 "varargs" rule that floats are mirrored into the integer registers (arch doc 1.3); the Linux numbers 0/1/3/9/231/257 were compared with `asm/unistd_64.h` on the host.
 20. `std-iterators-and-algorithms-library.md`: Loop forms are baseline; vector forms are SDM Vol. 2 entries with the AVX2 gate (CPUID.7.0:EBX[5]).
-21. `std-mem-library.md`: `MOV` family and `REP MOVSB` semantics are SDM Vol. 2B `MOVS`; ERMS/FSRM are SDM Vol. 1 (fast string operation) with CPUID bits to verify against SDM Vol. 2A; `-4095` error range as in arch doc 2.1.
+21. `std-mem-library.md`: the raw `brk` call returns the new break and never `-errno` (snippet 5.17); `MOV` family and `REP MOVSB` semantics are SDM Vol. 2B `MOVS`; ERMS/FSRM are SDM Vol. 1 (fast string operation) with CPUID bits to verify against SDM Vol. 2A; `-4095` error range as in arch doc 2.1.
 22. `std-memory-ops-and-casting-library.md`: `LZCNT` and `TZCNT` encode as F3-prefixed `BSR`/`BSF` and run as `BSR`/`BSF` on non-supporting CPUs, hence the gate (SDM Vol. 2A `LZCNT`); PKU bits flagged verify against SDM Vol. 2A CPUID table.
 23. `std-memory-resources-library.md`: `FS`-relative addressing is SDM Vol. 2A segment-override prefix 64H in 64-bit mode; TLS base set via `arch_prctl` (arch doc 2.1.1).
 24. `std-profiler-library.md`: `RDTSC`/`RDTSCP`/`RDPMC` are SDM Vol. 2B; architectural perfmon enumeration is CPUID leaf 0AH (verify against SDM Vol. 2A CPUID leaf 0AH and the Vol. 3B performance-monitoring chapters).
 25. `std-regex-library.md`: Compare/mask forms are SDM Vol. 2 `PCMPEQB`, `PMOVMSKB`, `VPCMPEQB`; opmask result registers are `k0-k7` (arch doc 5.1).
-26. `std-routines-library.md`: Callee-saved set is psABI 3.2.1; shadow-stack instructions are flagged verify against SDM Vol. 2 and Vol. 1 CET chapter.
+26. `std-routines-library.md`: the stackful switch is `vt_ctx_switch` (snippet 5.16); Callee-saved set is psABI 3.2.1; shadow-stack instructions are flagged verify against SDM Vol. 2 and Vol. 1 CET chapter.
 27. `std-serialization-and-marshal-library.md`: x86-64 is little-endian (SDM Vol. 1, data types and byte order), so LE fields are plain `mov`; `BSWAP` is SDM Vol. 2A.
 28. `std-stl-containers-library.md`: Scaled-index addressing is SDM Vol. 2A ModR/M + SIB; cache-line size 64 B on x86-64 (std-sync 1.2).
 29. `std-streams-library.md`: TSO guarantees store-store and load-load order (SDM Vol. 3A 8.2.2), so SPSC needs no fence; MPMC uses `LOCK XADD` (Vol. 2A `XADD`).
@@ -2365,6 +2365,341 @@ vt_win_write_stdout:
 
 A 32-bit legacy sequence is not an x86-64 target and is not an `asm` fence (the checker uses `as --64`): `mov eax, 4 ; mov ebx, 1 ; lea ecx, [msg] ; mov edx, n ; int 0x80` writes, `mov eax, 252 ; xor ebx, ebx ; int 0x80` exits the process; both were assembled with `as --32`, linked with `ld -m elf_i386` and executed on the host (the kernel keeps the IA-32 emulation entry). Its number table is io spec section 9.2 and the architecture document records it in section 2.1.4.
 
+## 5.15 Futex mutex: the `mtx_lock`/`pthread_mutex_lock` two-phase protocol (rows 2, 7, 31)
+
+[`std-clib-library.md`](../../std/core/std-clib-library.md) section 13.5 maps `<threads.h>`/`<pthread.h>` to the Vetra mutex types; this block is the native lowering of the *uncontended and contended paths* that the C libraries share on Linux. The lock word has three states: `0` unlocked, `1` locked with no waiter, `2` locked with a possible waiter (Drepper, "Futexes Are Tricky", mutex 2). Lock: one `lock cmpxchg 0 -> 1`; on failure force the word to `2` with `xchg` and sleep in `futex(FUTEX_WAIT_PRIVATE, 2)` until the `xchg` returns `0`. Unlock: `lock xadd -1`; if the old value was not `1`, store `0` and `futex(FUTEX_WAKE_PRIVATE, 1)`. This is the same call pattern that `strace -f` showed for glibc's own `pthread_mutex_lock` (`FUTEX_WAIT_PRIVATE` with value `2`, `FUTEX_WAKE_PRIVATE` with count `1`; the numbers `128|0` and `128|1` are the private wait and wake). The block never calls anything but the futex syscall (202), so it needs no libc.
+
+```asm
+# vt_fmutex_lock(rdi = u32 lock word) -> void; word: 0 unlocked, 1 locked no waiters, 2 locked with (possible) waiters
+# The uncontended path is one lock cmpxchg and no syscall.
+.text
+vt_fmutex_lock:
+    xor   eax, eax
+    mov   ecx, 1
+    lock cmpxchg dword ptr [rdi], ecx
+    jz    .Lacquired
+    cmp   eax, 2
+    je    .Lsleep
+    mov   eax, 2
+    xchg  dword ptr [rdi], eax
+    test  eax, eax
+    jz    .Lacquired
+.Lsleep:
+    mov   esi, 128
+    mov   edx, 2
+    xor   r10d, r10d
+    mov   eax, 202
+    syscall
+    mov   eax, 2
+    xchg  dword ptr [rdi], eax
+    test  eax, eax
+    jnz   .Lsleep
+.Lacquired:
+    ret
+
+# vt_fmutex_unlock(rdi = u32 lock word) -> void; one syscall only when the word was 2 (a waiter may sleep)
+vt_fmutex_unlock:
+    mov   eax, -1
+    lock xadd dword ptr [rdi], eax
+    cmp   eax, 1
+    je    .Lreleased
+    mov   dword ptr [rdi], 0
+    mov   esi, 129
+    mov   edx, 1
+    mov   eax, 202
+    syscall
+.Lreleased:
+    ret
+```
+
+Notes: the result of the `FUTEX_WAIT` call is ignored on purpose (`-EAGAIN` when the word changed, `-EINTR` after a signal): both lead to the re-check by `xchg`, which is the only source of truth. The `syscall` clobbers `rcx` and `r11`, not `rdi`, so the lock address survives the sleep. A 32-bit word is required by the futex ABI (`cmpxchg dword`, never `qword`). Process-shared locks use the same code with the non-private operations (`0`/`1`).
+
+## 5.16 Register save and restore, and the stack-switching context switch (rows 2, 26)
+
+The C `setjmp`/`longjmp` pair is **not** bridged to Vetra (clib section 13.4); the runtime still needs the same primitive for stackful `$routine` switches. Two forms are given and both were executed: `vt_ctx_save`/`vt_ctx_restore` (setjmp-like, returns twice, abandons the frames in between: for tests and for the runtime's panic unwinder only) and `vt_ctx_switch` (the form a scheduler uses: push the six callee-saved registers, swap `rsp`, pop, `ret`). Neither saves the signal mask, the x87/MXCSR control words or `xmm` state (none is callee-saved in System V), and neither mangles pointers (the seed has no TLS cookie).
+
+```asm
+# vt_ctx_save(rdi = ctx*) -> eax = 0 on the direct return, the value given to vt_ctx_restore on the second return
+# ctx layout (64 bytes, no signal mask, no pointer mangling): +0 rbx, +8 rbp, +16 r12, +24 r13, +32 r14, +40 r15, +48 rsp after return, +56 return rip
+.text
+vt_ctx_save:
+    mov   qword ptr [rdi], rbx
+    mov   qword ptr [rdi + 8], rbp
+    mov   qword ptr [rdi + 16], r12
+    mov   qword ptr [rdi + 24], r13
+    mov   qword ptr [rdi + 32], r14
+    mov   qword ptr [rdi + 40], r15
+    lea   rdx, [rsp + 8]
+    mov   qword ptr [rdi + 48], rdx
+    mov   rdx, qword ptr [rsp]
+    mov   qword ptr [rdi + 56], rdx
+    xor   eax, eax
+    ret
+
+# vt_ctx_restore(rdi = ctx*, esi = value) -> does not return; vt_ctx_save returns again with eax = value (1 when value is 0, as longjmp)
+vt_ctx_restore:
+    mov   eax, esi
+    test  eax, eax
+    jnz   .Lnonzero
+    mov   eax, 1
+.Lnonzero:
+    mov   rbx, qword ptr [rdi]
+    mov   rbp, qword ptr [rdi + 8]
+    mov   r12, qword ptr [rdi + 16]
+    mov   r13, qword ptr [rdi + 24]
+    mov   r14, qword ptr [rdi + 32]
+    mov   r15, qword ptr [rdi + 40]
+    mov   rsp, qword ptr [rdi + 48]
+    jmp   qword ptr [rdi + 56]
+
+# vt_ctx_switch(rdi = &save_sp, rsi = new_sp): push the six callee-saved registers, store rsp in *rdi, load rsp from rsi, pop, ret
+# a fresh context is built by the caller as six zero slots followed by the entry address (rsp % 16 == 8 after the final ret, the SysV entry state)
+vt_ctx_switch:
+    push  rbp
+    push  rbx
+    push  r12
+    push  r13
+    push  r14
+    push  r15
+    mov   qword ptr [rdi], rsp
+    mov   rsp, rsi
+    pop   r15
+    pop   r14
+    pop   r13
+    pop   r12
+    pop   rbx
+    pop   rbp
+    ret
+```
+
+Comparison with the C `jmp_buf` (what the register set must contain):
+
+| Target | Saved by `setjmp` | Status |
+| :--- | :--- | :--- |
+| glibc x86-64 | `+0x00 rbx`, `+0x08 rbp` (mangled), `+0x10..+0x28 r12-r15`, `+0x30 rsp` (mangled), `+0x38 rip` (mangled), `+0x58` shadow-stack pointer under CET; `sizeof(jmp_buf)` = 200 (64-byte array + flag + 128-byte `sigset_t`); mangling is `xor reg, fs:0x30` then `rol reg, 17` | verified (compiled `sizeof`, disassembly of `__sigsetjmp`) |
+| Windows x64 `_JUMP_BUFFER` | the same set plus `rsi`, `rdi` (callee-saved in the Microsoft ABI), `MxCsr`, the x87 control word, `xmm6-xmm15`, and a frame pointer for SEH unwinding (`longjmp` unwinds through `RtlUnwindEx`) | recalled, not verified on host |
+| glibc AArch64 / RISC-V 64 | 176 / 208 bytes (`x19-x30`, `sp`, `d8-d15` / `ra`, `sp`, `s0-s11`, `fs0-fs11`) | recalled, not verified on host |
+
+The shadow-stack hazard: with CET user shadow stacks enabled, a manual `ret` into a stack the CPU did not push a return address for raises `#CP`; glibc's `__sigsetjmp` therefore stores `rdsspq` and `longjmp` repairs it with `incsspq`. `vt_ctx_switch` does not, and is only valid with SHSTK off (`PENDING CONVENTION (R5-LIBC-05)`).
+
+## 5.17 Heap growth: `brk` and anonymous `mmap` (rows 2, 21)
+
+The two kernel entry points under every `malloc`. Facts that the routine encodes: the raw `brk` syscall returns the **new break** and never `-errno` (a failed `brk` returns the unchanged old break, so the caller compares); `mmap` returns `-errno` in `[-4095,-1]`; `mmap` regions are zero-filled and page aligned; `munmap` of an unmapped range succeeds.
+
+```asm
+# vt_brk(rdi = requested break, or 0 to query) -> rax = the break after the call
+# The raw brk syscall has no -errno: on failure it returns the unchanged old break, so the caller compares the result with the request.
+.text
+vt_brk:
+    mov   eax, 12
+    syscall
+    ret
+
+# vt_heap_grow(rdi = delta bytes, may be negative) -> rax = previous break, or -12 (ENOMEM) when the break did not move to old + delta
+vt_heap_grow:
+    mov   rsi, rdi
+    xor   edi, edi
+    mov   eax, 12
+    syscall
+    mov   r8, rax
+    lea   rdi, [r8 + rsi]
+    mov   eax, 12
+    syscall
+    lea   r9, [r8 + rsi]
+    cmp   rax, r9
+    jne   .Lgrow_fail
+    mov   rax, r8
+    ret
+.Lgrow_fail:
+    mov   rax, -12
+    ret
+
+# vt_mmap_anon(rdi = length) -> rax = page-aligned base, or -errno; PROT_READ|PROT_WRITE (3), MAP_PRIVATE|MAP_ANONYMOUS (0x22), fd -1
+vt_mmap_anon:
+    mov   rsi, rdi
+    xor   edi, edi
+    mov   edx, 3
+    mov   r10d, 0x22
+    mov   r8, -1
+    xor   r9d, r9d
+    mov   eax, 9
+    syscall
+    ret
+
+# vt_munmap(rdi = base, rsi = length) -> rax = 0 or -errno
+vt_munmap:
+    mov   eax, 11
+    syscall
+    ret
+```
+
+Native probe results (a harness that calls these four routines and prints only after the last call, because `printf` itself allocates and would move the break): `vt_heap_grow(0x21000)` returned the old break and the break moved by exactly `0x21000`; writing the whole range succeeded; a second grow of `0x1000` was contiguous; `vt_heap_grow(-0x22000)` restored the original break; `vt_heap_grow(1 << 46)` returned `-12` and left the break unchanged; the raw `brk(old + 64 TiB)` returned the old break, not an error; two anonymous 1 MiB mappings were page aligned, zero-filled, the second at a lower address (top-down mmap layout); `munmap` twice on the same range returned `0` both times; `mmap` of length 0 returned `-22`. The glibc policy built on these calls (first `brk(+0x21000)`, `mmap` threshold 128 KiB and its adaptive growth) is in the clib document, section 13.3, measured with `strace`.
+
+## 5.18 C-ABI result forms: `div_t`, `ldiv_t`, `abs`, `stdc_has_single_bit` (rows 2, 22, 33)
+
+Four routines that check how libc returns its aggregates and where the textbook sequences go wrong; each was compared against glibc over millions of inputs. `div_t` is 8 bytes (one INTEGER eightbyte): it travels **in `rax` alone**, quotient in the low half and remainder in the high half; only the 16-byte `ldiv_t`/`lldiv_t` use `rax:rdx` (psABI 3.2.3, confirmed by the glibc `div` disassembly `idiv esi; shl rdx, 32; or rax, rdx`).
+
+```asm
+# vt_c_div(edi = numerator, esi = denominator) -> rax = div_t as the C ABI returns it: quot in eax, rem in the high half of rax
+# denominator 0 and INT_MIN / -1 raise #DE as the C undefined behaviour does on x86; callers pre-test (arch doc 2.2.3)
+.text
+vt_c_div:
+    mov   eax, edi
+    cdq
+    idiv  esi
+    shl   rdx, 32
+    or    rax, rdx
+    ret
+
+# vt_c_ldiv(rdi = numerator, rsi = denominator) -> rax = quot, rdx = rem (ldiv_t is 16 bytes: two INTEGER eightbytes in rax:rdx)
+vt_c_ldiv:
+    mov   rax, rdi
+    cqo
+    idiv  rsi
+    ret
+
+# vt_c_abs(edi = x) -> eax = |x|; abs(INT_MIN) stays INT_MIN (undefined in C, wrapping here); the sequence glibc uses
+vt_c_abs:
+    mov   eax, edi
+    neg   eax
+    cmovs eax, edi
+    ret
+
+# vt_c_has_single_bit(rdi = x) -> eax = 1 when x is a power of two, 0 for x == 0 (stdc_has_single_bit), no popcnt
+# blsr alone is wrong: blsr(0) = 0 sets ZF and would report a power of two, so the zero test is explicit
+vt_c_has_single_bit:
+    xor   eax, eax
+    test  rdi, rdi
+    jz    .Lnot_single
+    lea   rdx, [rdi - 1]
+    test  rdx, rdi
+    sete  al
+.Lnot_single:
+    ret
+
+# vt_c_has_single_bit_blsr(rdi = x) -> eax = 1 when x is a power of two (needs BMI1, CPUID.7.0:EBX[3]); the nonzero test makes blsr safe
+vt_c_has_single_bit_blsr:
+    xor   eax, eax
+    blsr  rdx, rdi
+    setz  al
+    test  rdi, rdi
+    setnz cl
+    and   al, cl
+    ret
+```
+
+## 5.19 Per-OS kernel-transition conventions (tables only; no assembly)
+
+The syscall error and number conventions below are reference tables, not code: only the Linux column is executed on the host (all of 5.10 and 5.12-5.18). The other columns are listed so that any helper written for one OS is not reused on another without normalising its result.
+
+| Aspect | Linux x86-64 (executed) | FreeBSD amd64 (not run) | macOS x86-64 (not run) | Windows x64 native (not run) |
+| :--- | :--- | :--- | :--- | :--- |
+| number register and encoding | `rax` = plain number | `rax` = plain number | `rax` = `0x2000000 \| BSD number` (Mach traps `0x1000000 \|`) | `eax` = per-build service index |
+| arguments | `rdi rsi rdx r10 r8 r9` | same | same | `r10` (copy of `rcx`), `rdx r8 r9`, then `[rsp+0x28]...` |
+| failure signal | `rax` in `[-4095,-1]` | carry flag set | carry flag set | `eax` negative (`NTSTATUS`) |
+| error value | `-errno` in `rax` | positive `errno` in `rax` | positive `errno` in `rax` | `NTSTATUS`; `RtlNtStatusToDosError` for a Win32 code |
+| normalising to the seed's `-errno` | none needed | `jnc ok; neg rax` | `jnc ok; neg rax` (BSD errno numbers differ from Linux: map them, clib 13.6) | `test eax, eax; jns ok`; map the status |
+| number stability | stable forever | stable per release (compat entries) | **not stable** (use `libSystem`) | **not stable** (use `kernel32`/`ntdll` imports) |
+| write / exit used by the seed | 1 / 231 | 4 / 1 | `0x2000004` / `0x2000001` | `WriteFile` / `ExitProcess` (5.14) |
+
+The full cross-OS matrix with stability warnings is in the bootstrap document 16.1.2 and the clib document 13.7; BSD-versus-Linux `errno` numbers are in the errors library 5.3. Every non-Linux cell is `PENDING CONVENTION (R5-LIBC-01)` until a host of that OS assembles and runs it.
+
+## 5.20 Lock-free bump allocator: CAS on one offset word, with the rules that make it correct (rows 21, 7, 31)
+
+Spec row 21 (`std-mem-library.md` 3.1) gives the single-writer bump arena of 5.2; this block is the multi-thread form named in the same section (`ArenaAllocator::new_shared`, see the section 3.1.1 added there). One 64-bit offset word is advanced with `lock cmpxchg`; the chunk is `base + aligned_offset`. The block is a library: its stress driver is 6.18 of the group-E file, which spawns `clone3` threads (6.2) and audits every byte.
+
+```asm
+# Lock-free bump allocator over one region: arena_cas_* (ArenaCas, 128 bytes, 64-byte aligned)
+#   +0 base (read-mostly)  +8 capacity (read-mostly)  +64 offset (the only hot word, alone on its cache line)
+# The offset only ever grows between resets, so a plain lock cmpxchg loop is ABA-free; the order is Relaxed (x86: lock cmpxchg is a full barrier anyway).
+.globl arena_cas_init, arena_cas_alloc, arena_cas_used, arena_cas_reset, arena_cas_release_top
+.text
+# rdi = arena*, rsi = base, rdx = capacity -> rax = 0
+arena_cas_init:
+    mov   qword ptr [rdi], rsi
+    mov   qword ptr [rdi + 8], rdx
+    mov   qword ptr [rdi + 64], 0
+    xor   eax, eax
+    ret
+
+# rdi = arena*, rsi = size, rdx = alignment (power of two, > 0, relative to the ADDRESS, so base must be at least that aligned or the
+# padding is computed from the real address as done here) -> rax = pointer | -12 (ENOMEM: exhausted, size > capacity, or any overflow) | -22 (EINVAL: bad alignment)
+arena_cas_alloc:
+    test  rdx, rdx
+    jz    .Lbad_align
+    lea   r11, [rdx - 1]
+    test  r11, rdx
+    jnz   .Lbad_align
+    mov   rcx, r11
+    not   rcx                          # rcx = ~(align - 1)
+    mov   r8, qword ptr [rdi]          # base
+    mov   r9, qword ptr [rdi + 8]      # capacity
+    cmp   rsi, r9
+    ja    .Loom                        # size > capacity: also keeps every sum below inside 2^64
+    mov   rax, qword ptr [rdi + 64]    # cur = load(offset, Relaxed)
+.Lretry:
+    lea   r10, [r8 + rax]
+    add   r10, r11
+    jc    .Loom                        # align - 1 pushed the address past 2^64
+    and   r10, rcx                     # aligned address
+    sub   r10, r8                      # aligned offset
+    add   r10, rsi                     # new offset = aligned offset + size
+    jc    .Loom
+    cmp   r10, r9
+    ja    .Loom                        # no state is changed when the request does not fit
+    lock cmpxchg qword ptr [rdi + 64], r10   # rax == cur ? offset = new : rax = offset
+    jne   .Lretry                      # lost the race: rax already holds the fresh offset
+    sub   r10, rsi
+    lea   rax, [r8 + r10]              # aligned start of the chunk
+    ret
+.Loom:
+    mov   rax, -12
+    ret
+.Lbad_align:
+    mov   rax, -22
+    ret
+
+# rdi = arena* -> rax = bytes consumed (Relaxed load; a snapshot only while other threads allocate)
+arena_cas_used:
+    mov   rax, qword ptr [rdi + 64]
+    ret
+
+# rdi = arena* -> rax = 0. ONLY legal when no other thread can be inside arena_cas_alloc or still use a chunk (quiescent point, e.g. after a join):
+# a plain store is enough there; a concurrent reset is the one way to break the ABA-freedom argument.
+arena_cas_reset:
+    mov   qword ptr [rdi + 64], 0
+    xor   eax, eax
+    ret
+
+# rdi = arena*, rsi = end offset of MY last chunk (the value the allocation produced), rdx = offset to restore (my mark) -> rax = 1 released | 0 someone allocated after me
+# Concurrent stack-discipline rewind: succeeds only while my chunk is still the top, so it never frees another thread's memory.
+arena_cas_release_top:
+    mov   rax, rsi
+    lock cmpxchg qword ptr [rdi + 64], rdx
+    sete  al
+    movzx eax, al
+    ret
+```
+
+Rules, each checked by the driver 6.18 or by a manual (the conversation this block was reviewed against got most of them wrong or left them out):
+
+| Rule | Why | How it is checked |
+| :--- | :--- | :--- |
+| Alignment is of the **address**, padding is computed from `base + offset` | rounding the *size* up to 16 (as the reviewed source did) only keeps chunks 16-aligned if `base` is 16-aligned and every request is 16-aligned; a request for 64 bytes of alignment is simply not honoured. `mmap` memory is page-aligned, so any power of two up to 4096 needs no base adjustment | driver: alignments 1, 8, 16, 64, `misaligned=0` |
+| `alignment` must be a power of two, `> 0` (`-22`) | `~(align - 1)` is only a mask for powers of two; `0` would underflow to all ones | edge cases at the top of 6.18: alignment 3 returns `-22` |
+| Reject `size > capacity` **before** any addition, then test the carry of every sum (`jc`) and compare `new_offset > capacity` (never compare a pointer with the end) | `base + off + size` can wrap for hostile sizes (`size = 2^64 - 8` plus a small offset is a valid-looking small number); comparing offsets, not pointers, keeps all arithmetic below `2^64` | driver: size 100 on capacity 64 returns `-12`; alignment `2^63` returns `-12` (offset beyond capacity) |
+| No state change on failure | the OOM exits happen before the `cmpxchg`; a failed request must not eat the remaining space or the next, smaller request would fail for no reason | driver: later smaller requests keep succeeding after `-12` (ok_allocs 120 7xx of 240 000 with a deliberately too small arena) |
+| Memory order **Relaxed** is enough for the allocation itself; the *contents* need their own edge | two threads can never receive overlapping ranges because the RMW is atomic on one location; nothing about the chunk's bytes is published by it. Whoever hands the pointer to another thread must use a Release store / Acquire load (or a channel). On x86-64 `lock cmpxchg` is a full barrier, so the x86 driver cannot tell Relaxed from SeqCst; on AArch64 the compiler emits a plain `ldxr`/`stxr` loop (or `cas`) for Relaxed (compiled output in the AArch64 document 3.6) | AArch64 listing is clang output, assembled-only |
+| **ABA**: the offset only grows between resets, so a value read by the loop can reappear only after `reset` or a rewind. A concurrent `reset` is therefore **forbidden**: call it only at a quiescent point (after the join). Concurrent release is allowed only in stack form, `arena_cas_release_top(end, mark)`: it succeeds iff the releasing thread's chunk is still the top, so it can never free another thread's memory, and a recurring value then means a recurring (identical) arena state | by construction; `arena_cas_release_top` returns `0` when someone allocated after the caller |
+| Lock-free, **not** wait-free | a thread can lose the race forever in theory; the reviewed source called the loop "wait-free under low contention", which is not a progress class | measured below: per-thread cost grows with contenders |
+| `ENOMEM` for every overflow, never wrap | all offsets stay `<= capacity`; no pointer is formed for a rejected request | driver tail check: no byte beyond the final cursor is ever written |
+
+Measured on the host (Intel Xeon Gold 6230R VM, 6 vCPUs, 64-byte lines; foreign-language micro-benchmarks, 16-byte requests, 4,000,000 per thread, best of 1 run, so only ratios matter): a CAS bump costs 11.7 ns per allocation with one thread, 94 ns with two and 367 ns with four (the contended line bounces between cores and a failed `cmpxchg` repeats the work); a `fetch_add` bump (fixed alignment, no exact-fit test) costs 6.9 ns, 29 ns and 69 ns; a per-thread arena without atomics costs 1.1 ns at every thread count. Putting the offset on its own cache line away from `base`/`capacity` did **not** help (12.1 / 98.8 / 407 ns versus 11.7 / 94.2 / 367 ns for the shared line), because every allocating thread writes that line anyway: the padding rule that matters is between *different arenas' headers* and between per-thread data (next entry), not inside one shared header; the layout above still isolates the offset so that threads that only read `base`/`capacity` while others allocate do not take its invalidations (not measured separately). Consequence for the design: use per-thread arenas (no atomics) for hot paths, the shared CAS arena for cold or irregular producers, and a `fetch_add` arena only for fixed-alignment, fixed-size streams; the section 3.1.1 of `std-mem-library.md` states the choice.
+
+Per-thread arenas and false sharing (same host, 4 threads, 24-byte headers adjacent in an array versus each header padded to 64 bytes, relaxed atomic cursor update each allocation): 17.3 ns versus 2.7 ns per allocation, a 6.4x loss from false sharing alone; with 2 threads 9.3 ns versus 2.5 ns. The same effect for plain counters (`lock xadd` on 8-byte slots at strides 8, 16, 32, 64, 128 and 256 bytes): 4 threads cost 67.1, 68.2, 48.8, 6.4, 6.5 and 6.5 ns per operation, so on this CPU a 64-byte stride already removes the penalty and 128 bytes buys nothing (the "128 on Intel servers" figure of `std-sync-library.md` 1.2 is a precaution for adjacent-line prefetch, not a measured need here; Apple M-series, POWER and A64FX have longer lines, see the table in 1.2 of that document).
+
+Rewind and mark: `vt_arena_mark`/`vt_arena_rewind` of 5.2 are single-writer. For the shared arena the only safe concurrent forms are the stack-form `arena_cas_release_top` above and a quiescent `arena_cas_reset`; a generation counter in the marker (`ArenaMarker.generation` of the spec) is what lets a stale marker be rejected after a `reset`.
+
 # 6. Verification record
 
 | Check | Result |
@@ -2376,6 +2711,8 @@ A 32-bit legacy sequence is not an x86-64 target and is not an `asm` fence (the 
 | `vt_sha256_compress_shani` | the host CPU has no SHA extensions, so the routine was not executed on hardware; its instruction sequence was executed by an interpreter built from the SDM pseudocode of `SHA256RNDS2`, `SHA256MSG1`, `SHA256MSG2`, `PSHUFB`, `PALIGNR`, `PBLENDW` and matched the portable compression on 50 random states and blocks. Run the same differential test on SHA-NI hardware before relying on it. |
 | Arena, strings, util, atomics, futex, clock, `vt_err_*` | exercised by a native harness (alignment, overflow, rewind, overlap move, 64-bit parse boundary, `cmpxchg16b` success and failure, futex `-11` on value mismatch) |
 | `vt_fs_*`, `vt_io_read_all` | pass: round trip, mode `100755` regardless of `umask`, `-27` when the file or pipe input exceeds the buffer, `-2` for a missing path, split pipe writes |
+| `arena_cas_*` (5.20) with 4 `clone3` threads x 60000 requests, shadow-map audit (driver 6.18) | pass in 3 of 3 runs: 0 overlapping bytes, 0 corrupted bytes, 0 misaligned chunks, nothing written past the cursor, padding at most 63 bytes per request; the same driver with the `lock` prefix removed reports 4.4 to 6.0 million overlapping bytes (the audit detects lost updates); edge cases alignment 3 -> `-22`, size > capacity -> `-12`, alignment `2^63` -> `-12` |
+| Memory-ordering litmus (6.19), futex mutex and spin lock under contention (6.20) | MP 0 violations in 20,000,000 rounds; SB with plain `mov` store `r0 = r1 = 0` in 4 of 4 runs, with `xchg` or `mov` + `mfence` 0 in 8,000,000 rounds; mutex counter exact (4,000,000) in 4 of 4 runs, the lock-less control loses 68 to 72 percent of the increments |
 | `-EINTR` retry branches | present in every loop; not provoked in the harness (no signal injected) |
 | `vt_dprintf` against the coreutils `printf` command | pass: more than 25000 random formats (seeds 1, 3, 7, 11, 12, 13; 0-8 conversions of `%s %c %d %ld %u %x %X %%` with flags `-` `0`, widths 1..40, `%s` precisions, boundary values `INT_MIN`, `INT_MAX`, `i64::MIN`, `i64::MAX`, `u32::MAX`), output byte-identical and the count printed on stderr equal to the byte length of the reference output (coreutils compares at `intmax_t` width, so the 32-bit conversions were fed only values in range and 64-bit ones use `l`) |
 | `vt_dprintf` against the C library `snprintf` (called through a foreign-function interface from the test driver, not linked into the routine) | pass: 20 edge cases: null `%s` with no precision, `.3`, `.6` and a width (`(null)` / empty / `(null)` / padded), `%p` with value, null, `-` and width, `%lld`, `%zu`, `%jx`, `%d` of `2^32` (low 32 bits), `%u` and `%x` of `-1`, `%05s` (spaces), `%-05d` (`0` ignored), three `%c`, eight `%d` (four register and four stack values) |
@@ -2385,6 +2722,11 @@ A 32-bit legacy sequence is not an x86-64 target and is not an `asm` fence (the 
 | `vt_win_write_stdout` | assembled only (the host is Linux); frame checked by hand: `rsp % 16 == 0` at both calls (entry 8, `sub 56`), fifth argument at `[rsp + 32]`, caller home space reused for the spills |
 | Textbook mini-printf, libc `printf`/`scanf` and `fopen` examples, raw read/write and raw `openat` sequences | assembled and run on the host to find the defects listed in 5.12 (the `fread` example prints correctly only because `.bss` is zero: its buffer is not terminated after a short read) |
 | x86-32 `int 0x80` write and `exit_group` 252 | assembled with `as --32`, linked with `ld -m elf_i386`, executed (prints `ok`, status 0); the 32-bit libc example assembles but could not be linked (no 32-bit C runtime on the host) |
+| `vt_fmutex_lock`/`vt_fmutex_unlock` (5.15) native stress test | pass: 1, 2, 8 and 32 threads, 1,000,000 lock/increment/unlock rounds each on a plain (non-atomic) shared counter: the counter equalled threads x 1,000,000 and the lock word ended at `0` every time. Cost on the build host (a 6-vCPU VM): 17.6-17.8 ns per lock+unlock pair with one thread (two locked instructions plus the loop), 61-65 ns per pair with 2, 8 and 32 threads; `strace -f -c` on 8 threads counted 35,425 `futex` calls (13,439 of them `-EAGAIN`) for 8,000,000 pairs, so about 99.6 % of the operations took the no-syscall path. glibc's own `pthread_mutex_lock` under `strace -f` used `FUTEX_WAIT_PRIVATE` with value 2 and `FUTEX_WAKE_PRIVATE` with count 1, the protocol implemented here |
+| `vt_ctx_save`/`vt_ctx_restore`/`vt_ctx_switch` (5.16) | pass: save, 1000-frame deep recursion, restore returned `42` into the saving frame with callee-saved registers intact; `restore(0)` returned `1`; a coroutine ping-pong of 5,000,000 `vt_ctx_switch` round trips completed with the counter exactly 5,000,000 at 22.7-23.7 ns per round trip (two switches); entry stack was built so `rsp % 16 == 8` after the first `ret`. Not run: CET shadow-stack mode |
+| `vt_brk`/`vt_heap_grow`/`vt_mmap_anon`/`vt_munmap` (5.17) | pass: grow, contiguous second grow, shrink to the original break, `-12` on a 64 TiB request with the break unchanged, raw `brk` returning the old break instead of `-errno`, aligned zero-filled mapping, double `munmap` success, `mmap(0)` gives `-22` (also under `setarch -R`, address layout fixed) |
+| `vt_c_div`/`vt_c_ldiv`/`vt_c_abs`/`vt_c_has_single_bit`(`_blsr`) (5.18) | pass: 5,000,000 random pairs against libc `div`, `ldiv`, `abs` (including `INT_MAX` and `INT_MIN + 1` numerators and `INT_MIN` for `abs`), all 64 powers of two and 5,000,000 random 64-bit values against a reference for both `has_single_bit` forms; the naive `blsr`+`setz` form was assembled and returned `1` for `0` (wrong), which is why the zero test exists |
+| glibc 2.43 facts used by 5.15-5.19 | `sizeof(FILE)` 216 and all `_IO_FILE` offsets, `sizeof(jmp_buf)` 200, disassembly of `__sigsetjmp`, `div`, `abs`, `feof_unlocked`, `_IO_feof`, `strace` of `malloc` (128 KiB `mmap` threshold, `brk(+0x21000)`), `remove` (`unlink`, then `rmdir`), `pthread_create` (`clone3`): recorded in the clib document, section 13 |
 | Test build of the routine-plus-driver pairs | each fence is assembled to its own object with `.globl <routine>` prepended (labels are local to the object, so the driver and the routine may reuse `.Lret`, `.Lusage`) and linked with `ld` |
 
 # 7. Gap list, SDM flags and inconsistencies
@@ -2397,7 +2739,14 @@ Cells flagged "verify against SDM Vol.2" (no encoding was guessed; every instruc
 - `rdpmc` availability and CPUID leaf 0AH architectural perfmon fields (row 24).
 - `TZCNT`/`LZCNT` zero-input behaviour on non-gated parts (rows 4, 22).
 - AArch64 and RISC-V 64 rows of the I/O and variadic tables are not in this x86-64 folder; their rows and unassembled sequences live in `vetra-bootstrap-arch-aarch64.md` section 2.5 and the master matrix 16.1 (RISC-V is an extra target, not in `targets.md`).
+- The Darwin, FreeBSD and Windows cells of 5.19, the Windows `_JUMP_BUFFER` row and the AArch64/RISC-V `jmp_buf` sizes of 5.16 are recalled, not run (no such host): `PENDING CONVENTION (R5-LIBC-01)`; `vt_ctx_switch` is valid only with CET shadow stacks off: `PENDING CONVENTION (R5-LIBC-05)`; whether the register-save pair is a language-level primitive is `PENDING CONVENTION (R5-LIBC-02)` (clib document 13.9).
 - `vt_win_write_stdout` is assembled but never executed; the Windows x64 comparison in 5.14 is taken from the Microsoft x64 ABI document and arch doc 1.3.
+
+Memory, atomics and threading additions (5.20, 6.17 to 6.21; owner: the sync, concurrency and mem specs):
+
+- Not executed anywhere: the AArch64 and RISC-V sequences (`vetra-bootstrap-arch-aarch64.md` 3.6 is clang output, assembled only), and every non-Linux wait-on-address call (6.21 table). The missing positive control is an AArch64 or RISC-V run of a Relaxed message-passing test that shows violations; TSO cannot produce it.
+- `PENDING CONVENTION (R5-MEM-01)`: API names for the fixed-alignment shared arena and the stack-form concurrent release (`std-mem-library.md` 3.1.1); `R5-MEM-02`: per-target cache-line sizes are not in `targets.md`; `R5-MEM-03`: RISC-V `SeqCst` mapping choice (`std-sync-library.md` 2.8); `R5-MEM-04`: blocking back-pressure policy for a full executor queue; `R5-MEM-05`: calibrated minimum grain constant of `parallel_for`; `R5-MEM-06`: canonical `$threading` key and the `SISE/SIME/MISE/MIME` glosses (`std-routines-library.md` 1.5).
+- Findings against the reviewed source text: arena alignment rounded sizes instead of addresses; "wait-free" CAS loop; SeqCst loads and stores shown with a full fence on AArch64; `consume` listed as distinct; mutex lock listed without its unlock; futex numbers and `clone3` flags presented as fixed per OS (the Windows service index in particular changes per build); MISE defined as a systolic array; the pool destroyed while producers may still be inside `submit`. Each is corrected in the section named above.
 
 Inconsistencies between spec documents and the x86-64 document, or among the master documents:
 
@@ -2411,5 +2760,5 @@ Inconsistencies between spec documents and the x86-64 document, or among the mas
 
 # 8. Coverage check
 
-Group C covers 47 specifications: 33 in `docs/std/core/`, 12 in `docs/std/file/`, 2 in `docs/others/` (rows 1-33, 34-45, 46-47), computed by `python3 .dmp/.oth/round3/x86/tools/inventory.py` (`std/core` 33, `std/file` 12, `others` 2, total 47). Table rows: 47. `asm` fences: 16 (11 earlier + `vt_dprintf`, its driver, `vt_fs_copy`, its driver, `vt_win_write_stdout`). `vetra` fences: 1.
+Group C covers 47 specifications: 33 in `docs/std/core/`, 12 in `docs/std/file/`, 2 in `docs/others/` (rows 1-33, 34-45, 46-47), computed by `python3 .dmp/.oth/round3/x86/tools/inventory.py` (`std/core` 33, `std/file` 12, `others` 2, total 47). Table rows: 47. `asm` fences: 21 (11 earlier + `vt_dprintf`, its driver, `vt_fs_copy`, its driver, `vt_win_write_stdout`, then `vt_fmutex_*` (5.15), `vt_ctx_*` (5.16), `vt_brk`/`vt_heap_grow`/`vt_mmap_anon`/`vt_munmap` (5.17), `vt_c_div` and its siblings (5.18), then the lock-free CAS arena `arena_cas_*` (5.20)). `vetra` fences: 1.
 

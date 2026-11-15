@@ -627,6 +627,8 @@ $enum:   TailMode { Masked, Overlap, Scalar, Pad }
 
 `min_chunk_elems` keeps parallel chunks >= 64 KiB (several L1 misses amortised, false sharing avoided: chunk boundaries are rounded to 64-byte lines); with `deterministic_reduce` the number of partial accumulators equals the number of chunks (not the number of workers), so results are bit-identical regardless of core count.
 
+- **Measured limits of the default** (Intel Xeon Gold 6230R VM, 6 vCPUs, AVX2): a one-FMA-plus-ReLU `f32` kernel costs `~0.25 ns` per element in L1, so `16384` elements are `~4 us`, below the `~26-30 us` fork-join cost of a parallel region: the real break-even is `32,768-65,536` elements and the gain is `3.5-5.7x` at `131,072-262,144`; above `~1 M` elements (outside L2) the same kernel is memory-bound and 6 threads give only `1.0-1.7x`. `min_chunk_elems` is therefore a floor, and the scheduler takes `max(min_chunk_elems, calibrated min grain)` (`std-concurrency-library.md` 6.1, `PENDING CONVENTION R5-MEM-05`). Single-thread numbers for the same loop: scalar `~0.88 ns/element` and AVX2 `~0.24 ns/element` in L1 (`3.6x`), but `1.47` versus `1.21 ns/element` at 10 M elements (`1.2x`, DRAM-bound at about `13 GB/s` of traffic): the informal claim that a naive C loop is "50x slower" than a vectorised, threaded kernel does not hold for an optimising compiler (`-O3` auto-vectorises the naive loop), and a vector instruction is not "one clock" (an AVX2 FMA has 4-cycle latency and a throughput of one or two per cycle).
+
 ---
 
 # 12. STATE MACHINE LIFECYCLE MODEL ($stmac)
@@ -803,7 +805,7 @@ $fn:"dot_f32"(&[f32] a, &[f32] b) -> f32 {
 }
 ```
 
-GEMM micro-kernel (`MR x NR` register tile, BLIS/GotoBLAS structure): on AVX-512 the f32 kernel is `6 x 32` (12 accumulators of `f32x16` -> 24 of the 32 `zmm`), on AVX2 `6 x 16` (12 of 16 `ymm`), on NEON `8 x 12`, on SVE `VL`-dependent `4 x (3*VL)`; per k-step: broadcast `A[i,k]` (`load_dup_lane`), load `B[k, j..j+VL]`, `fma` into `C[i][j]` -- `MR*NR/VL` FMAs per `MR + NR/VL` loads. Panels are packed to contiguous MR/NR strips (cache blocking `MC x KC x NC` from L2/L3 sizes). Full tensor-level GEMM is in the tensor engine; this is the CPU kernel it calls.
+GEMM micro-kernel (`MR x NR` register tile, BLIS/GotoBLAS structure): on AVX-512 the f32 kernel is `6 x 32` (12 accumulators of `f32x16` -> 24 of the 32 `zmm`), on AVX2 `6 x 16` (12 of 16 `ymm`), on NEON `8 x 12`, on SVE `VL`-dependent `4 x (3*VL)`; per k-step: broadcast `A[i,k]` (`load_dup_lane`), load `B[k, j..j+VL]`, `fma` into `C[i][j]` -- `MR*NR/VL` FMAs per `MR + NR/VL` loads. Panels are packed to contiguous MR/NR strips (cache blocking `MC x KC x NC` from L2/L3 sizes). Full tensor-level GEMM is in the tensor engine; this is the CPU kernel it calls. Executed reference kernels (not a normative alternative to the table above): an AVX-512F `8 x 32` and an AVX2+FMA `6 x 16` micro-kernel with the accumulation contract "`fma` in ascending `k` from `+0.0`, then one add into `C`" are bit-exact against an `fmaf`-ordered scalar reference at 9 shapes and independent of the thread count ([`../../vetra/x86_64/5-std-math-mldl-advmath.md`](../../vetra/x86_64/5-std-math-mldl-advmath.md) Section 5.12); blocking, grain-size and false-sharing rules are in [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md) Section 9.2.
 
 ## 13.6 Prefix sum (scan)
 

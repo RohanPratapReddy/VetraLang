@@ -3,7 +3,7 @@
 - **NOTE**: x86-64-only conversion table for every document of [`../../std/math/`](../../std/math/std-math-library.md) (17), [`../../std/ml-dl/`](../../std/ml-dl/std-ml-library.md) (15) and [`../../adv-math-calc/`](../../adv-math-calc/calculus/grad/gradient-tree-container.md) (48: 23 tree containers, 23 catalogs, 2 supporting documents). It deepens the multi-architecture table [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) for x86-64 only and does not copy its other columns. Index: [`0-index.md`](0-index.md); language-construct table: [`1-seed-contract.md`](1-seed-contract.md).
 - **NOTE (phase 0)**: phase 0 is the Stage-0 assembly host compiler plus `Vetra-0` ([`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) §3, §15, §16). `Vetra-0` has no floating point (§2.2), so NONE of the 80 rows has a phase-0 presence; every row says so and names the smallest x86-64 primitive its first use needs. Platform baseline: [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) (register roles §1.1, syscalls §2.1.1, AVX-512/AMX §5, memory model §6).
 - **NOTE (PROVISIONAL)**: the 48 `adv-math-calc` rows (numbers 33-80) are PROVISIONAL. That tree is owner-managed and locked (another session is editing it); it was read, never modified, and the rows are revised when the owner unlocks it. Gap G6 lists inconsistencies already visible in it.
-- **NOTE (conventions)**: `$xxx` syntax; Apache-2.0; assembly only in `asm` fences (Intel syntax, `#` comments, GNU `as --64`); the snippets of Section 5 were assembled and, where the host CPU allows, executed against C references (bignum, reductions, CRC32C, perfect-hash lookup, FNV-1a, wide multiply, Horner, VNNI dot). Snippet 11 (vector `exp`/`log`/`sin`/`cos`) was executed at three widths against 90-digit references. The AMX and BF16 snippets (this host has no AMX or AVX512_BF16) were assembled only. Error names reuse `ERR_BOOT_001..016` or the library enums quoted from each spec; nothing new is invented.
+- **NOTE (conventions)**: `$xxx` syntax; Apache-2.0; assembly only in `asm` fences (Intel syntax, `#` comments, GNU `as --64`); the snippets of Section 5 were assembled and, where the host CPU allows, executed against C references (bignum, reductions, CRC32C, perfect-hash lookup, FNV-1a, wide multiply, Horner, VNNI dot). Snippet 11 (vector `exp`/`log`/`sin`/`cos`) was executed at three widths against 90-digit references. Snippets 12 and 13 (AVX-512 and AVX2 GEMM micro-kernels, INT8 VNNI dequantizing dot, INT4 unpack and magic-number dequantization) were executed against scalar references, bit-exact (integer and `fmaf`-ordered float contracts). Snippet 14 (`erf`, `erfc`, `sinpi`, `cospi`, `tgamma`, `lgamma` and the exact IEEE kernels `fma`, `frexp`, `ldexp`, `nextafter`, `fmod`, `remainder`) was executed against 140-digit references and bit-compared with glibc. The AMX and BF16 snippets (this host has no AMX or AVX512_BF16) were assembled only. Error names reuse `ERR_BOOT_001..016` or the library enums quoted from each spec; nothing new is invented.
 
 ## Table of Contents
 
@@ -93,15 +93,15 @@ Columns follow the fixed brief. Execution-class language follows the non-blockin
 
 | # | Spec (link) and namespace | Earliest stage (0/1/2/3) and why | Phase-0/Vetra-0 seed equivalent on x86-64 (what exists before Stage 2: exact asm routine, syscall number, or "none") | Stage-2+ lowering on x86-64 (exact instruction families, ABI, registers, feature gate via CPUID bit) | Execution class (SYNC-GATE / ASYNC / COMPUTE / seed-synchronous) and gate bound | Determinism + verification check (what must be bit-identical, which test or hash) |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | [`std-math-library.md`](../../std/math/std-math-library.md) (`$std::math`) | 2 (library). Stage 1 only needs an integer-only float-literal folder, which is not a consumer of this library | none: `Vetra-0` has no floats ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §2.2). First use needs `vetra_mul64_wide_seed` (snippet 7: 64x64->128 from `imul` and shifts) and `movq` bit moves (snippet 1) | SSE2 scalar `addsd/subsd/mulsd/divsd/sqrtsd` (baseline, no gate); `fma` -> `vfmadd231sd` (FMA3) else exact software fma (128-bit integer product; never `mulsd`+`addsd`); `floor/ceil/trunc/round` -> `roundsd` imm8 (SSE4.1) else integer bit-mask path; sin/cos/exp/log = Vetra polynomial kernels (Horner via `vfmadd213sd`, snippets 8 and 11: Cody-Waite below `2^19`, Payne-Hanek above, interval `[3/4, 3/2)` for `log`, minimax tables of math spec Section 10.5); vector forms AVX2 `vsqrtpd/vfmadd231pd`, AVX-512 `vgetexppd/vgetmantpd/vscalefpd` (all executed, snippet 11); NO x87 (`fsin/fcos/f2xm1`); strict `rsqrt` = `sqrtsd` + `divsd` (spec §8.4, snippet 11); `rsqrt_fast*` start from `rsqrtps`/`vrsqrt14ps` and are not bit-portable (gap G2, measured) | COMPUTE (pure, no `$handle`, no gate); `gemm`, `fft_1d`, large `*_arr` kernels also have `*_async` twins (ASYNC); bound = caller stack, no lock | MXCSR asserted 0x1F80 at entry (snippet 1, FTZ/DAZ clear); the <=1 ulp tier uses only `+ - * / sqrt fma`, so SSE2, AVX2 and AVX-512 builds are bit-identical; NaN results canonicalised by snippet 5 before compare/hash; test: hex-float golden vectors (subnormals, +-0, NaN payloads) hashed with SHA-256 per `--mcpu` level; `rsqrt` is NOT bit-portable across vendors: deterministic mode uses `sqrtsd`+`divsd` |
-| 2 | [`std-numerics-library.md`](../../std/math/std-numerics-library.md) (`$std::numerics`) | 2 (library); BigInt/Decimal need no seed support | none. Seed-side wide product only via `vetra_mul64_wide_seed` (snippet 7); carries in `Vetra-0` are compare-derived (`a + b < a`) | BigInt limbs = 64-bit little-endian: `mul`/`mulx` (BMI2), `adc/sbb`, dual-chain `adcx/adox` (ADX; snippet 3), `div r64` 128/64 for Knuth D (needs `RDX < divisor` else `#DE`), `shld/shrd`, `lzcnt` (LZCNT) else `bsr`; AVX512_IFMA `vpmadd52luq/vpmadd52huq` for radix-2^52 limbs above ~2048 bits; Complex = interleaved re/im with `vfmaddsub231pd`; Xoshiro256** = `rol` + `imul`; Pcg64 = 128-bit `mul`+`adc`; Philox4x32-10 = 32x32->64 `imul`; `RandomDevice` -> `getrandom` (318), `rdseed` only via its gate, `rdrand` never in seeded paths; `with_round` = `ldmxcsr` RC bits 14:13 and restore | COMPUTE; `ValArray` above 2^22 elements and bulk `fill_async` are ASYNC; no SYNC-GATE owned (spec §0.1) | ADX path, `mul/adc` path and software path must give identical limbs: differential test of snippet 3 (200 000 random vectors incl. all-ones limbs); Philox/PCG/Xoshiro known-answer vectors from the spec; MXCSR RC read back after `with_round` (must be 0x1F80 on exit); canonical NaN before hashing |
+| 1 | [`std-math-library.md`](../../std/math/std-math-library.md) (`$std::math`) | 2 (library). Stage 1 only needs an integer-only float-literal folder, which is not a consumer of this library | none: `Vetra-0` has no floats ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §2.2). First use needs `vetra_mul64_wide_seed` (snippet 7: 64x64->128 from `imul` and shifts) and `movq` bit moves (snippet 1) | SSE2 scalar `addsd/subsd/mulsd/divsd/sqrtsd` (baseline, no gate); `fma` -> `vfmadd231sd` (FMA3) else exact software fma (128-bit integer product; never `mulsd`+`addsd`); `floor/ceil/trunc/round` -> `roundsd` imm8 (SSE4.1) else integer bit-mask path; sin/cos/exp/log = Vetra polynomial kernels (Horner via `vfmadd213sd`, snippets 8 and 11: Cody-Waite below `2^19`, Payne-Hanek above, interval `[3/4, 3/2)` for `log`, minimax tables of math spec Section 10.5); vector forms AVX2 `vsqrtpd/vfmadd231pd`, AVX-512 `vgetexppd/vgetmantpd/vscalefpd` (all executed, snippet 11); NO x87 (`fsin/fcos/f2xm1`); strict `rsqrt` = `sqrtsd` + `divsd` (spec §8.4, snippet 11); `rsqrt_fast*` start from `rsqrtps`/`vrsqrt14ps` and are not bit-portable (gap G2, measured) | COMPUTE (pure, no `$handle`, no gate); `gemm`, `fft_1d`, large `*_arr` kernels also have `*_async` twins (ASYNC); bound = caller stack, no lock | MXCSR asserted 0x1F80 at entry (snippet 1, FTZ/DAZ clear); the <=1 ulp tier uses only `+ - * / sqrt fma`, so SSE2, AVX2 and AVX-512 builds are bit-identical; NaN results canonicalised by snippet 5 before compare/hash; test: hex-float golden vectors (subnormals, +-0, NaN payloads) hashed with SHA-256 per `--mcpu` level; `rsqrt` is NOT bit-portable across vendors: deterministic mode uses `sqrtsd`+`divsd` Snippet 14: exact `fma`/`frexp`/`ldexp`/`nextafter`/`fmod`/`remainder` kernels, bit-compared with glibc on 3 000 000 pairs each. |
+| 2 | [`std-numerics-library.md`](../../std/math/std-numerics-library.md) (`$std::numerics`) | 2 (library); BigInt/Decimal need no seed support | none. Seed-side wide product only via `vetra_mul64_wide_seed` (snippet 7); carries in `Vetra-0` are compare-derived (`a + b < a`) | BigInt limbs = 64-bit little-endian: `mul`/`mulx` (BMI2), `adc/sbb`, dual-chain `adcx/adox` (ADX; snippet 3), `div r64` 128/64 for Knuth D (needs `RDX < divisor` else `#DE`), `shld/shrd`, `lzcnt` (LZCNT) else `bsr`; AVX512_IFMA `vpmadd52luq/vpmadd52huq` for radix-2^52 limbs above ~2048 bits; Complex = interleaved re/im with `vfmaddsub231pd`; Xoshiro256** = `rol` + `imul`; Pcg64 = 128-bit `mul`+`adc`; Philox4x32-10 = 32x32->64 `imul`; `RandomDevice` -> `getrandom` (318), `rdseed` only via its gate, `rdrand` never in seeded paths; `with_round` = `ldmxcsr` RC bits 14:13 and restore | COMPUTE; `ValArray` above 2^22 elements and bulk `fill_async` are ASYNC; no SYNC-GATE owned (spec §0.1) | ADX path, `mul/adc` path and software path must give identical limbs: differential test of snippet 3 (200 000 random vectors incl. all-ones limbs); Philox/PCG/Xoshiro known-answer vectors from the spec; MXCSR RC read back after `with_round` (must be 0x1F80 on exit); canonical NaN before hashing Snippet 14: `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi` kernels executed against 140-digit references (max ulp: `1.19`, `2.69`, `1.67`, `2.52` positive, `1.25`); the normative text is `std-numerics-library.md` Sections 19 and 20. |
 | 3 | [`std-advanced-math-library.md`](../../std/math/std-advanced-math-library.md) (`$std::advmath (umbrella, pkg std-advmath)`) | 2 (library umbrella: solver state machine, `CancelToken`, manifest) | none. First use needs only a one-byte cancel flag poll: plain `mov al,[flag]` (TSO acquire) | umbrella dispatch = direct `call rel32` into members 4-9; `CancelToken` = `$atomic[bool]`: poll with plain load, set with `xchg [m],r` (SeqCst store); special-function kernels Horner/Estrin with `vfmadd213sd/pd` (FMA3) and `.rodata` hex-float tables, `vpermpd`/`vpermps` for small in-register tables; continued fractions scalar `divsd`; `*_async` solver forms run on `$tc` workers | COMPUTE for kernels; every long solver has an `*_async` twin (ASYNC); the only gates it can touch are engine-owned (`lock cmpxchg16b` pipeline slot commit) | AdvMathError band E12020..E12039; coefficients stored as hex-float literals so they round-trip exactly; max-ULP bound asserted by `$test` per function; same bits for SSE2 and FMA3 builds only where the spec writes explicit `fma` (otherwise `mulsd`+`addsd`) |
 | 4 | [`std-advmath-calculus-limits-library.md`](../../std/math/std-advmath-calculus-limits-library.md) (`$std::advmath::limits, diff, integrate`) | 2 (library) | none. Seed analogue for a first loop: `$while` with `imul` stride (no floats) | Richardson extrapolation and Gauss-Kronrod rules with `vfmadd231sd/pd`; nodes/weights in `.rodata` as hex-floats; user callbacks `call rax` on the caller stack bounded by `SolverTolerance.max_evals`; sums use the fixed 8-lane pairwise tree (snippet 4), never arrival order; step `h` selection `sqrtsd`; vector forms AVX2 `vaddpd/vmulpd` | COMPUTE (bounded by `max_evals`); expensive callbacks via `*_async` (ASYNC, cancellable); no SYNC-GATE | reduction order = logical lane `i mod 8` then ((L0+L1)+(L2+L3))+((L4+L5)+(L6+L7)) on SSE2, AVX2 and AVX-512 alike (differential test of snippet 4 vs a C reference, 20 000 random lengths); CalculusError band E12060..E12079; no FMA contraction unless written |
 | 5 | [`std-advmath-combinatorics-prob-library.md`](../../std/math/std-advmath-combinatorics-prob-library.md) (`$std::advmath::combinatorics_prob`) | 2 (library) | none. First use: `imul` + `jo` overflow test for factorial/binomial (the seed `*` itself wraps silently) | `popcnt` (POPCNT), `tzcnt/lzcnt`, `blsr/blsi` (BMI1; Gosper next-combination), `pdep/pext` (BMI2; combination (un)ranking; correct on all BMI2 parts, slow on pre-Zen3 AMD), `mul`/`mulx` 128-bit with `jc` overflow, exact division by `div r64`; discrete distributions on Philox4x32-10/PCG (members of numerics); log-gamma via Horner `vfmadd213sd` | COMPUTE; sampling bulk `*_async` (ASYNC); no SYNC-GATE | RNGs counter-based or PCG with explicit seeds, `rdrand/rdseed` forbidden in seed code (non-deterministic); same sample stream for the same `(seed, counter)` on every ISA; CombinatoricsProbError band E12080..E12099; exact integer results compared bit-for-bit, float results by max-ULP |
 | 6 | [`std-advmath-diffeq-library.md`](../../std/math/std-advmath-diffeq-library.md) (`$std::advmath::diff_eq`) | 2 (library) | none. Seed analogue: Euler loop would need floats, so none before Stage 2 | RK/Dormand-Prince stage updates `vfmadd231pd`; step control `vmaxpd/vminpd` PLUS an explicit NaN test (`MAXPD/MINPD` return the second operand when either input is NaN); error norm summed in fixed lane order (snippet 4); stiff solvers call dense LU (partial pivoting, member 11); SDE noise from Philox; BVP/DAE Newton iterations `divsd`; batched ODE: one system per vector lane (AVX2 4 x f64, AVX-512 8 x f64) with identical per-lane arithmetic | COMPUTE; long integrations `*_async` (ASYNC); no SYNC-GATE of its own | adaptive step choice depends only on error norms computed in a fixed order, so vector width does not change the step sequence; per-lane results equal the scalar result bit-for-bit (differential test, AVX-512 lanes vs scalar); DiffEqError band E12100..E12119 |
 | 7 | [`std-advmath-geometry-fields-library.md`](../../std/math/std-advmath-geometry-fields-library.md) (`$std::advmath::geometry_measure, fields`) | 2 (library) | none | cross product `vshufpd/vpermpd` + `vfmsub231pd`; Shewchuk robust predicates built on error-free transforms: `two_product` = `vfmsub231sd` (FMA3) or Dekker split on baseline SSE2 (both exact), `two_sum` = 6 `addsd/subsd`; Qhull hull on exact predicates; field operators by fixed-order stencils with `vfmadd231pd` | COMPUTE (bounded by input size); large meshes `*_async` (ASYNC); no SYNC-GATE | orientation/in-circle predicates are exact (adaptive expansions) so hull/Voronoi topology is identical on every ISA; this REQUIRES strict binary64 (SSE2, no x87 extended precision, no contraction of `two_sum`); QhullError E12120..E12139, GeometryFieldError E12140..E12159; test: Shewchuk near-degenerate point sets, topology hash equal across `--mcpu` levels |
 | 8 | [`std-advmath-roots-optimize-library.md`](../../std/math/std-advmath-roots-optimize-library.md) (`$std::advmath::roots, optimize`) | 2 (library) | none. Seed analogue: bisection needs floats, so none before Stage 2 | Newton-Raphson `divsd`; `rsqrt` Newton refinement only in non-deterministic `$fast_math` kernels; BFGS/L-BFGS rank-2 update via GEMV (`vfmadd231pd`); simplex `vminsd/vmaxsd` with explicit NaN fix-up; ODR (`OdrError`) uses member 11 QR; grid search parallel per block, combine in rank order | COMPUTE; `*_async` for long searches (ASYNC); no SYNC-GATE | iteration counts and stopping rules depend only on residual norms computed in fixed order; line-search constants fixed in the spec; RootsOptimizeError E12180..E12199, OdrError E12160..E12179; strict mode never uses `rsqrtps`/`rcpps` (estimate bits differ between Intel and AMD, gap G2) |
-| 9 | [`std-advmath-series-approx-library.md`](../../std/math/std-advmath-series-approx-library.md) (`$std::advmath::series_expansions, sequences_series, approx, special`) | 2 (library) | none | Clenshaw/Chebyshev with `vfmadd231sd`; Horner (snippet 8); Pade as two Horner chains + `divsd`; Euler-Maclaurin and Kahan/pairwise summation (snippet 4 tree); special functions (gamma, erf, Bessel, hypergeometric) via polynomial/rational kernels with `.rodata` hex-float tables; `roundsd` for argument reduction; range reduction constants split hi/lo for exact products | COMPUTE; `*_async` for bulk evaluation (ASYNC); no SYNC-GATE | coefficient tables generated offline at 128-bit precision and stored as hex-floats; Pade/Chebyshev error bounds asserted by `$test`; SeriesApproxError E12200..E12219 (`SpecialFunctionError` is referenced by the spec); explicit `fma` only where written |
+| 9 | [`std-advmath-series-approx-library.md`](../../std/math/std-advmath-series-approx-library.md) (`$std::advmath::series_expansions, sequences_series, approx, special`) | 2 (library) | none | Clenshaw/Chebyshev with `vfmadd231sd`; Horner (snippet 8); Pade as two Horner chains + `divsd`; Euler-Maclaurin and Kahan/pairwise summation (snippet 4 tree); special functions (gamma, erf, Bessel, hypergeometric) via polynomial/rational kernels with `.rodata` hex-float tables; `roundsd` for argument reduction; range reduction constants split hi/lo for exact products | COMPUTE; `*_async` for bulk evaluation (ASYNC); no SYNC-GATE | coefficient tables generated offline at 128-bit precision and stored as hex-floats; Pade/Chebyshev error bounds asserted by `$test`; SeriesApproxError E12200..E12219 (`SpecialFunctionError` is referenced by the spec); explicit `fma` only where written The `erf`/`erfc`/`gamma`/`lgamma` kernels that this row's special functions delegate to are snippet 14. |
 | 10 | [`std-control-library.md`](../../std/math/std-control-library.md) (`$std::control`) | 2 (library) | none | state update `x+ = A x + B u` as GEMV `vfmadd231pd`; Riccati/LQR via Cholesky (`sqrtpd`) and member 11 kernels; Kalman covariance update in Joseph form; PID scalar `vfmadd231sd`; `rdtsc` only inside the real-time `$tc` loop (use `lfence; rdtsc` or `rdtscp`, RDTSCP gate) and never in results; `$nano_routine` control law has a 128-512 B frame, no allocation | COMPUTE for design/analysis; heavy synthesis (`hinfsyn`, `identify_subspace`, ...) `*_async` (ASYNC); SYNC-GATEs engine-owned: top-half ISR ack of the sampling timer and the single active-state commit (`lock cmpxchg`) | real-time loops have bounded iteration counts and no allocation; discretisation (ZOH/Tustin) fixed by name; ControlDomainError E12220..E12239; denormals stay enabled (FTZ/DAZ off), so IIR/Kalman tails are bit-exact but may be slow (opt-in `$fast_math` per kernel only); test: golden closed-loop traces |
 | 11 | [`std-linalg-decompositions-solvers-library.md`](../../std/math/std-linalg-decompositions-solvers-library.md) (`$std::linalg::decompositions, systems`) | 2 (library) | none | blocked LU: panel `vmovupd` + TRSM + GEMM update with `vfmadd231pd` (k-loop order fixed per tile shape); Cholesky `vsqrtpd`; Householder QR (`vfmadd` dot + axpy); Golub-Kahan SVD and Francis QR with fixed sweep counts; pivot search maximum absolute value with lowest-index tie-break = `vcmppd` + `vmovmskpd` + `tzcnt` (BMI1) else `bsf`; ARPACK-style iteration (`ArpackError`) with fixed restart rule; AMX never used for fp32/fp64 factorisations | COMPUTE (bounded by n); large `*_async` (ASYNC); no SYNC-GATE | same-ISA bit-exact; cross-ISA compared with ULP tolerances because GEMM tile shape follows vector width (spec §GEMM order); pivot ties -> lowest index; DecompositionError E12240..E12259, LinAlgErrorKind E12260..E12279; test: backward-error bound norm(A-LU)/norm(A) plus exact bit equality of repeated runs at fixed `--mcpu` |
 | 12 | [`std-linalg-polynomials-library.md`](../../std/math/std-linalg-polynomials-library.md) (`$std::linalg::poly`) | 2 (library) | none | Horner/Estrin `vfmadd213sd/pd` (snippet 8); Durand-Kerner complex multiply `vfmaddsub213pd` over interleaved re/im; coefficient order ascending powers; ideals/Groebner bases over Z/Q use bignum (snippet 3) and exact rational normalisation (`div`); resultants/GCD by Euclid on bignum limbs | COMPUTE; large ideal computations `*_async` (ASYNC); no SYNC-GATE | exact algebra is integer arithmetic, bit-identical on every ISA; float root finding fixed iteration order; PolyDomainError E12280..E12299, PolyAlgebraError E12300..E12319; test: known factorisations (Wilkinson, Chebyshev), `Stage 2 == Stage 3` of generated tables |
@@ -1464,6 +1464,1286 @@ vetra_rsqrt_f64x4:                        # strict rsqrt: rdi = src (4 x f64), r
 | Strict `rsqrt` | `0` of 2 000 000 random doubles differ from `1.0/sqrt(x)` |
 | Estimates (float, `[1, 4)`, 16 777 216 inputs) | `RSQRTPS` versus `VRSQRT14PS` differ in `96.55 %` (max relative error `2^-11.58` versus `2^-14.02`); after one Newton step still `42.08 %` |
 
+## 5.12 Snippet 12: Blocked f32 GEMM micro-kernels, AVX-512F `8 x 32` and AVX2+FMA `6 x 16`
+
+Rows 20, 24, 25, 29 and every row whose lowering says "GEMM" or "implicit GEMM". Design rules (blocking, grain size, determinism) are in [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md) Section 9.2; the register-blocked inner kernel is the only part written in assembly, the packing and the `MC/KC/NC` loops are generated code.
+
+| Check | Result |
+| :--- | :--- |
+| Assembles | both fences (`check_x86.py`) |
+| Executed against a scalar `fmaf` reference with the same accumulation contract (per element: `fma` in ascending `k` from `+0.0` inside each `KC = 256` panel, then one `vaddps` into `C`) | `M x N x K` = 8x32x1, 8x32x7, 6x16x5, 17x45x33, 64x96x300, 100x130x513, 1x1x1, 7x33x0, 129x257x64 (partial tiles through a zero-padded scratch tile, `K = 0`, `K > KC`): **bit-exact** for both kernels in all 9 shapes |
+| Thread-count independence (C driver, OpenMP, each `C` tile owned by one thread) | 1 thread versus 6 threads: bit-identical in all 9 shapes |
+| Accuracy against a binary64 reference | `max |err| / ((K + 2) * eps_f32 * sum |a_k b_k|)` = `0.18` worst over the shapes (rule: below `1`) |
+| Throughput (informational, shared VPS) | `8 x 32`, `k = 256`, panels resident in cache: `110` GFLOP/s on one core |
+| Not run | no FP16/BF16/AMX variants here (snippets 9 and 10 cover VNNI/BF16/AMX instructions); no NUMA or large-matrix cache-blocking benchmark |
+
+Panel layout: packed `A` panel `[k][MR]` (`MR` consecutive floats per `k`), packed `B` panel `[k][NR]`; `C` is row-major with leading dimension `ldc` in elements. Register budget: AVX-512 `8 x 32` = 16 accumulators + 2 `B` registers + 2 alternating broadcast registers (zmm0-zmm19 of 32); AVX2 `6 x 16` = 12 accumulators + 2 `B` + 2 broadcasts = all 16 ymm.
+
+```asm
+# AVX-512F f32 GEMM micro-kernel, 8 x 32 tile:  C[8][32] += sum_k A[k][0..7] (x) B[k][0..31]
+# SysV: RDI = k (count), RSI = A panel (packed [k][8] f32), RDX = B panel (packed [k][32] f32, 64 B aligned rows not required),
+#       RCX = C (row-major f32), R8 = ldc in ELEMENTS.  Accumulation order per element: fma in k order from +0.0, then ONE add into C.
+vetra_sgemm_ukr_avx512_8x32:
+    vpxord  zmm0, zmm0, zmm0
+    vpxord  zmm1, zmm1, zmm1
+    vpxord  zmm2, zmm2, zmm2
+    vpxord  zmm3, zmm3, zmm3
+    vpxord  zmm4, zmm4, zmm4
+    vpxord  zmm5, zmm5, zmm5
+    vpxord  zmm6, zmm6, zmm6
+    vpxord  zmm7, zmm7, zmm7
+    vpxord  zmm8, zmm8, zmm8
+    vpxord  zmm9, zmm9, zmm9
+    vpxord  zmm10, zmm10, zmm10
+    vpxord  zmm11, zmm11, zmm11
+    vpxord  zmm12, zmm12, zmm12
+    vpxord  zmm13, zmm13, zmm13
+    vpxord  zmm14, zmm14, zmm14
+    vpxord  zmm15, zmm15, zmm15
+    test    rdi, rdi
+    jz      .Lstore
+.Lk:
+    vmovups zmm16, zmmword ptr [rdx]            # B[k][0..15]
+    vmovups zmm17, zmmword ptr [rdx + 64]       # B[k][16..31]
+    vbroadcastss zmm18, dword ptr [rsi]         # A[k][0]
+    vbroadcastss zmm19, dword ptr [rsi + 4]
+    vfmadd231ps zmm0, zmm16, zmm18
+    vfmadd231ps zmm1, zmm17, zmm18
+    vbroadcastss zmm18, dword ptr [rsi + 8]
+    vfmadd231ps zmm2, zmm16, zmm19
+    vfmadd231ps zmm3, zmm17, zmm19
+    vbroadcastss zmm19, dword ptr [rsi + 12]
+    vfmadd231ps zmm4, zmm16, zmm18
+    vfmadd231ps zmm5, zmm17, zmm18
+    vbroadcastss zmm18, dword ptr [rsi + 16]
+    vfmadd231ps zmm6, zmm16, zmm19
+    vfmadd231ps zmm7, zmm17, zmm19
+    vbroadcastss zmm19, dword ptr [rsi + 20]
+    vfmadd231ps zmm8, zmm16, zmm18
+    vfmadd231ps zmm9, zmm17, zmm18
+    vbroadcastss zmm18, dword ptr [rsi + 24]
+    vfmadd231ps zmm10, zmm16, zmm19
+    vfmadd231ps zmm11, zmm17, zmm19
+    vbroadcastss zmm19, dword ptr [rsi + 28]
+    vfmadd231ps zmm12, zmm16, zmm18
+    vfmadd231ps zmm13, zmm17, zmm18
+    vfmadd231ps zmm14, zmm16, zmm19
+    vfmadd231ps zmm15, zmm17, zmm19
+    add     rsi, 32
+    add     rdx, 128
+    dec     rdi
+    jnz     .Lk
+.Lstore:
+    shl     r8, 2                               # ldc in bytes
+    vaddps  zmm0, zmm0, zmmword ptr [rcx]
+    vaddps  zmm1, zmm1, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm0
+    vmovups zmmword ptr [rcx + 64], zmm1
+    add     rcx, r8
+    vaddps  zmm2, zmm2, zmmword ptr [rcx]
+    vaddps  zmm3, zmm3, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm2
+    vmovups zmmword ptr [rcx + 64], zmm3
+    add     rcx, r8
+    vaddps  zmm4, zmm4, zmmword ptr [rcx]
+    vaddps  zmm5, zmm5, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm4
+    vmovups zmmword ptr [rcx + 64], zmm5
+    add     rcx, r8
+    vaddps  zmm6, zmm6, zmmword ptr [rcx]
+    vaddps  zmm7, zmm7, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm6
+    vmovups zmmword ptr [rcx + 64], zmm7
+    add     rcx, r8
+    vaddps  zmm8, zmm8, zmmword ptr [rcx]
+    vaddps  zmm9, zmm9, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm8
+    vmovups zmmword ptr [rcx + 64], zmm9
+    add     rcx, r8
+    vaddps  zmm10, zmm10, zmmword ptr [rcx]
+    vaddps  zmm11, zmm11, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm10
+    vmovups zmmword ptr [rcx + 64], zmm11
+    add     rcx, r8
+    vaddps  zmm12, zmm12, zmmword ptr [rcx]
+    vaddps  zmm13, zmm13, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm12
+    vmovups zmmword ptr [rcx + 64], zmm13
+    add     rcx, r8
+    vaddps  zmm14, zmm14, zmmword ptr [rcx]
+    vaddps  zmm15, zmm15, zmmword ptr [rcx + 64]
+    vmovups zmmword ptr [rcx], zmm14
+    vmovups zmmword ptr [rcx + 64], zmm15
+    vzeroupper
+    ret
+```
+
+```asm
+# AVX2+FMA f32 GEMM micro-kernel, 6 x 16 tile:  C[6][16] += sum_k A[k][0..5] (x) B[k][0..15]
+# SysV: RDI = k, RSI = A panel (packed [k][6] f32), RDX = B panel (packed [k][16] f32), RCX = C (row-major), R8 = ldc in ELEMENTS.
+# Same accumulation contract as the AVX-512 kernel: fma in k order from +0.0, then one add into C (bit-identical per element).
+vetra_sgemm_ukr_avx2_6x16:
+    vxorps  ymm0, ymm0, ymm0
+    vxorps  ymm1, ymm1, ymm1
+    vxorps  ymm2, ymm2, ymm2
+    vxorps  ymm3, ymm3, ymm3
+    vxorps  ymm4, ymm4, ymm4
+    vxorps  ymm5, ymm5, ymm5
+    vxorps  ymm6, ymm6, ymm6
+    vxorps  ymm7, ymm7, ymm7
+    vxorps  ymm8, ymm8, ymm8
+    vxorps  ymm9, ymm9, ymm9
+    vxorps  ymm10, ymm10, ymm10
+    vxorps  ymm11, ymm11, ymm11
+    test    rdi, rdi
+    jz      .Lstore2
+.Lk2:
+    vmovups ymm12, ymmword ptr [rdx]            # B[k][0..7]
+    vmovups ymm13, ymmword ptr [rdx + 32]       # B[k][8..15]
+    vbroadcastss ymm14, dword ptr [rsi]
+    vbroadcastss ymm15, dword ptr [rsi + 4]
+    vfmadd231ps ymm0, ymm12, ymm14
+    vfmadd231ps ymm1, ymm13, ymm14
+    vbroadcastss ymm14, dword ptr [rsi + 8]
+    vfmadd231ps ymm2, ymm12, ymm15
+    vfmadd231ps ymm3, ymm13, ymm15
+    vbroadcastss ymm15, dword ptr [rsi + 12]
+    vfmadd231ps ymm4, ymm12, ymm14
+    vfmadd231ps ymm5, ymm13, ymm14
+    vbroadcastss ymm14, dword ptr [rsi + 16]
+    vfmadd231ps ymm6, ymm12, ymm15
+    vfmadd231ps ymm7, ymm13, ymm15
+    vbroadcastss ymm15, dword ptr [rsi + 20]
+    vfmadd231ps ymm8, ymm12, ymm14
+    vfmadd231ps ymm9, ymm13, ymm14
+    vfmadd231ps ymm10, ymm12, ymm15
+    vfmadd231ps ymm11, ymm13, ymm15
+    add     rsi, 24
+    add     rdx, 64
+    dec     rdi
+    jnz     .Lk2
+.Lstore2:
+    shl     r8, 2
+    vaddps  ymm0, ymm0, ymmword ptr [rcx]
+    vaddps  ymm1, ymm1, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm0
+    vmovups ymmword ptr [rcx + 32], ymm1
+    add     rcx, r8
+    vaddps  ymm2, ymm2, ymmword ptr [rcx]
+    vaddps  ymm3, ymm3, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm2
+    vmovups ymmword ptr [rcx + 32], ymm3
+    add     rcx, r8
+    vaddps  ymm4, ymm4, ymmword ptr [rcx]
+    vaddps  ymm5, ymm5, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm4
+    vmovups ymmword ptr [rcx + 32], ymm5
+    add     rcx, r8
+    vaddps  ymm6, ymm6, ymmword ptr [rcx]
+    vaddps  ymm7, ymm7, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm6
+    vmovups ymmword ptr [rcx + 32], ymm7
+    add     rcx, r8
+    vaddps  ymm8, ymm8, ymmword ptr [rcx]
+    vaddps  ymm9, ymm9, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm8
+    vmovups ymmword ptr [rcx + 32], ymm9
+    add     rcx, r8
+    vaddps  ymm10, ymm10, ymmword ptr [rcx]
+    vaddps  ymm11, ymm11, ymmword ptr [rcx + 32]
+    vmovups ymmword ptr [rcx], ymm10
+    vmovups ymmword ptr [rcx + 32], ymm11
+    vzeroupper
+    ret
+```
+
+## 5.13 Snippet 13: INT8 VNNI dot with zero-point and f32 dequantization, Q4_0-style INT4 unpack, and the `lop3` magic-number INT4 dequantization on x86
+
+Rows 32, 25 and the weight-only-quantization rows of the GEMM family. Normative rules: [`../../engines/tensor-engine.md`](../../engines/tensor-engine.md) Section 9.9 and [`../../std/ml-dl/std-quantization-compression-library.md`](../../std/ml-dl/std-quantization-compression-library.md) Section 1.2.
+
+| Check | Result |
+| :--- | :--- |
+| Assembles | all three fences |
+| `vetra_qdot_u8s8_dequant` against a 64-bit scalar loop plus the same float expression | 20 000 cases: `n = 0..199` plus random `n < 5000`, random data, all-`255` x all-`-128`, all-`255` x all-`127` (the extreme sums), `zp` in `{0, 255, random}`: **0 mismatches, bit-identical** (integer part exact; one int-to-float rounding, one multiply) |
+| `vetra_dq_q4_block32` against scalar `((p & 15) - 8) * d` / `((p >> 4) - 8) * d` | 100 000 random blocks and scales: 0 mismatches (bit-identical) |
+| `vetra_dq_int4x8_magic` (`vpternlogd` imm `0xEA` == PTX `lop3` LUT `0xEA`, `vcvtph2ps`, `vsubps 1032.0`) against the scalar reference in lane order `[w0, w4, w1, w5, w2, w6, w3, w7]` | all 16 values at each of the 8 nibble positions plus 2 000 000 words (all `n * 65537` and random): 0 mismatches. The binary16 identities `0x6400 + q = 1024 + q`, `+ 0xE408 = q - 8`, `0x6400 + 16 q = 1024 + 16 q`, `fma(., 0x2C00, 0xD480) = q - 8` were also checked exhaustively in a Python binary16 model |
+| Pitfall measured | AVX2 `vpmaddubsw` on `255 * 127 + 255 * 127` returns `32767`, exact value `64770`: pairwise sums saturate, so an AVX2 INT8 path is bit-exact only under the 7-bit-activation restriction (tensor-engine Section 9.9) |
+| Not run | `VPDPBSSD` / AVX-VNNI-INT8 (not assumed, G3), AMX INT8 tile loops, FP16 half-precision arithmetic instructions (no `AVX512_FP16` on the host: the half-precision subtract and fma are verified in the binary16 model only) |
+
+```asm
+# Quantized int8 dot with zero-point correction and f32 dequantization (AVX512_VNNI + AVX512BW), any n >= 0.
+#   dot  = sum a[i]*w[i]     a = u8 activations (asymmetric, zero point zp), w = s8 weights (symmetric)
+#   wsum = sum w[i]          computed with the same VPDPBUSD against a vector of u8 ones
+#   result = (float)(dot - zp*wsum) * scale      (exact in int32 while n*255*128 < 2^31, i.e. n <= 65 793)
+# SysV: RDI = a (u8), RSI = w (s8), RDX = n, ECX = zp (0..255), XMM0 = scale (f32) -> XMM0 = result.  XMM0 holds the scale throughout.
+vetra_qdot_u8s8_dequant:
+    vpxord  zmm1, zmm1, zmm1                    # dot accumulators, 16 x i32
+    vpxord  zmm2, zmm2, zmm2                    # wsum accumulators, 16 x i32
+    mov     eax, 0x01010101
+    vpbroadcastd zmm3, eax                      # 64 x u8 ones
+    mov     r9d, ecx                            # r9d = zp (CL is needed for the tail shift)
+    mov     rcx, rdx
+    shr     rdx, 6                              # full 64-byte blocks
+    jz      .Ltail
+.Lblk:
+    vmovdqu8 zmm4, zmmword ptr [rdi]
+    vpdpbusd zmm1, zmm4, zmmword ptr [rsi]      # dst += u8(zmm4) * s8(mem), 4 byte pairs per i32 lane, wraps (no saturation)
+    vpdpbusd zmm2, zmm3, zmmword ptr [rsi]
+    add     rdi, 64
+    add     rsi, 64
+    dec     rdx
+    jnz     .Lblk
+.Ltail:
+    and     ecx, 63                             # remaining bytes t = n mod 64
+    jz      .Lreduce
+    mov     rax, 1
+    shl     rax, cl
+    dec     rax                                 # low t bits set
+    kmovq   k1, rax
+    vmovdqu8 zmm4{k1}{z}, zmmword ptr [rdi]     # masked loads do not fault on the masked-off bytes
+    vmovdqu8 zmm5{k1}{z}, zmmword ptr [rsi]
+    vpdpbusd zmm1, zmm4, zmm5
+    vpdpbusd zmm2, zmm3, zmm5
+.Lreduce:
+    vextracti64x4 ymm4, zmm1, 1
+    vpaddd  ymm1, ymm1, ymm4
+    vextracti128 xmm4, ymm1, 1
+    vpaddd  xmm1, xmm1, xmm4
+    vpshufd xmm4, xmm1, 0x4E
+    vpaddd  xmm1, xmm1, xmm4
+    vpshufd xmm4, xmm1, 0xB1
+    vpaddd  xmm1, xmm1, xmm4
+    vmovd   eax, xmm1                           # dot
+    vextracti64x4 ymm4, zmm2, 1
+    vpaddd  ymm2, ymm2, ymm4
+    vextracti128 xmm4, ymm2, 1
+    vpaddd  xmm2, xmm2, xmm4
+    vpshufd xmm4, xmm2, 0x4E
+    vpaddd  xmm2, xmm2, xmm4
+    vpshufd xmm4, xmm2, 0xB1
+    vpaddd  xmm2, xmm2, xmm4
+    vmovd   edx, xmm2                           # wsum
+    imul    edx, r9d                            # zp * wsum
+    sub     eax, edx                            # dot - zp * wsum
+    vcvtsi2ss xmm1, xmm1, eax                   # one rounding (exact below 2^24)
+    vmulss  xmm0, xmm1, xmm0                    # one rounding
+    vzeroupper
+    ret
+```
+
+```asm
+# Q4_0-style block dequantization, 32 weights from 16 packed bytes (AVX512F):
+#   out[j] = ((p[j] & 15) - 8) * d  for j < 16,   out[16 + j] = ((p[j] >> 4) - 8) * d
+# RDI = p (16 B), RSI = out (32 x f32), XMM0 = d.  Pure integer unpack + exact int->float + one multiply per element.
+vetra_dq_q4_block32:
+    vpbroadcastd zmm1, xmm0                     # scale in all lanes
+    vmovdqu xmm2, xmmword ptr [rdi]
+    mov     eax, 0x0F0F0F0F
+    vmovd   xmm4, eax
+    vpbroadcastd xmm4, xmm4
+    vpsrlw  xmm5, xmm2, 4
+    vpand   xmm5, xmm5, xmm4                    # high nibbles
+    vpand   xmm3, xmm2, xmm4                    # low nibbles
+    vpmovzxbd zmm3, xmm3
+    vpmovzxbd zmm5, xmm5
+    mov     eax, 8
+    vpbroadcastd zmm6, eax
+    vpsubd  zmm3, zmm3, zmm6                    # q - 8 (symmetric zero point)
+    vpsubd  zmm5, zmm5, zmm6
+    vcvtdq2ps zmm3, zmm3
+    vcvtdq2ps zmm5, zmm5
+    vmulps  zmm3, zmm3, zmm1
+    vmulps  zmm5, zmm5, zmm1
+    vmovups zmmword ptr [rsi], zmm3
+    vmovups zmmword ptr [rsi + 64], zmm5
+    vzeroupper
+    ret
+```
+
+```asm
+# The PTX lop3 / magic-number trick on x86: 8 nibbles of one u32 -> 8 f32 without any int->float convert of the nibble.
+#   half = ((w >> 4p) & 0x000F000F) | 0x64006400   (VPTERNLOGD imm 0xEA == lop3 LUT 0xEA == (a & b) | c)
+#   VCVTPH2PS (F16C) turns each half 1024 + q into the exact f32; subtracting 1032.0 gives q - 8 exactly.
+# Result lane order is [w0, w4, w1, w5, w2, w6, w3, w7] (the interleave that offline weight permutation absorbs).
+# EDI = packed u32, RSI = out (8 x f32).
+vetra_dq_int4x8_magic:
+    vmovd   xmm0, edi
+    vpbroadcastd xmm0, xmm0
+    mov     eax, 0
+    vmovd   xmm1, eax
+    mov     eax, 4
+    vpinsrd xmm1, xmm1, eax, 1
+    mov     eax, 8
+    vpinsrd xmm1, xmm1, eax, 2
+    mov     eax, 12
+    vpinsrd xmm1, xmm1, eax, 3                  # shift counts {0, 4, 8, 12}
+    vpsrlvd xmm0, xmm0, xmm1
+    mov     eax, 0x000F000F
+    vmovd   xmm2, eax
+    vpbroadcastd xmm2, xmm2
+    mov     eax, 0x64006400
+    vmovd   xmm3, eax
+    vpbroadcastd xmm3, xmm3
+    vpternlogd xmm0, xmm2, xmm3, 0xEA           # xmm0 = (xmm0 & xmm2) | xmm3
+    vcvtph2ps ymm4, xmm0                        # 8 half -> 8 f32: 1024 + q
+    mov     eax, 0x44810000                     # 1032.0f
+    vmovd   xmm5, eax
+    vpbroadcastd ymm5, xmm5
+    vsubps  ymm4, ymm4, ymm5
+    vmovups ymmword ptr [rsi], ymm4
+    vzeroupper
+    ret
+```
+
+## 5.14 Snippet 14: special functions (`erf`, `erfc`, `sinpi`, `cospi`, `tgamma`, `lgamma`) and the exact IEEE kernels (`fma`, `frexp`, `ldexp`, `nextafter`, `fmod`, `remainder`)
+
+Rows 1, 2 and 9, and every row that evaluates `erf`, `erfc`, `gamma`, `lgamma`, `beta`, `digamma` or the C23 `sinpi`/`cospi` family. Normative text: [`../../std/math/std-numerics-library.md`](../../std/math/std-numerics-library.md) Section 19 (algorithms, special values, accuracy contract, the `<math.h>` parity table of Section 20) and [`../../std/math/std-math-library.md`](../../std/math/std-math-library.md) Section 10.15 (how the kernels relate to the 10.x kernels).
+
+**Interface.** SysV ABI for the public routines: scalar `f64` in `xmm0` (and `xmm1` for two-operand forms), result in `xmm0`; `vetra_frexp_f64` returns the exponent in `eax`, `vetra_remainder_f64` the signed low three quotient bits in `eax` (the `remquo` form), `vetra_ldexp_f64` takes `n` in `edi`. All vector registers and `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`-`r11` are clobbered; `rbx`, `rbp`, `r12`-`r15` are preserved. The routines call the 4-lane `exp` and `log` of snippet 11 through a stack buffer (`vetra_sp_exp1`, `vetra_sp_log1`), so every `exp`/`log` inside them has exactly the bits of snippet 11; the symbols `vetra_k_*` come from the constants fence of snippet 11, the symbols `vetra_sp_*` from the first fence below. These are **scalar** kernels (one lane); the lane-wise forms and their `$std::simd` signatures are PENDING CONVENTION R5-SPEC-01. Preconditions: `MXCSR = 0x1F80`, gate mask bit 0 of snippet 2 (AVX2 and FMA3: the scalar VEX forms `vfmadd*sd` and `vroundsd` are used).
+
+**Contract.** FUSED profile (every `vfmadd*`, `vfnmadd*`, `vfmsub*` is a single rounding). Polynomials are evaluated as `c0_hi + (c0_lo + u * Q(u))` with `Q` in Horner form, so the leading coefficient is a double-double and the only large rounding is the last addition. Each fit is a Chebyshev interpolant of the exact function computed at 140 decimal digits and converted to the monomial basis in `u = x - centre`, rounded to binary64; the interval, centre, degree and measured error of every table are in `std-numerics-library.md` 19.3 to 19.6. The tables are bit patterns (`.quad`), exactly as in snippet 11.
+
+Constants and coefficient tables (first fence; the second, third and fourth fences use them by name):
+
+```asm
+.section .rodata
+.balign 8
+vetra_sp_pi_hi: .quad 0x400921FB54442D18   # RN(pi) = 3.141592653589793
+vetra_sp_erfc_zero: .quad 0x403B39DC41E48BFD   # erfc(x) rounds to +0 for x >= this (first double with erfc < 2^-1075) = 27.226017111108366
+vetra_sp_erf_one: .quad 0x4017AFB48DC96627   # erf(x) rounds to 1 for x >= this (first double with erfc <= 2^-54) = 5.921587195794507
+vetra_sp_tgamma_max: .quad 0x406573FAE561F648   # tgamma(x) rounds to +Inf for x >= this = 171.62437695630274
+vetra_sp_lgamma_max: .quad 0x7F5754D9278B51A8   # lgamma(x) rounds to +Inf for x >= this = 2.5599833278516387e+305
+vetra_sp_tgamma_neg0: .quad 0xC067200000000000   # tgamma(x) is +-0 for x <= this (x < 0) = -185.0
+vetra_sp_c_0p75: .quad 0x3FE8000000000000   # 0.75 (centre of erfcx_a) = 0.75
+vetra_sp_c_1p5: .quad 0x3FF8000000000000   # 1.5 (centre of erfcx_b) = 1.5
+vetra_sp_c_3: .quad 0x4008000000000000   # 3 (centre of xerfcx_c) = 3.0
+vetra_sp_c_6: .quad 0x4018000000000000   # 6 = 6.0
+vetra_sp_c_22: .quad 0x4036000000000000   # 22 = 22.0
+vetra_sp_p1023: .quad 0x7FE0000000000000   # 2^1023 = 8.98846567431158e+307
+vetra_sp_pm969: .quad 0x0360000000000000   # 2^-1022 * 2^53 = 2.004168360008973e-292
+vetra_sp_pm1022: .quad 0x0010000000000000   # 2^-1022 = 2.2250738585072014e-308
+vetra_sp_inf: .quad 0x7FF0000000000000   # +Inf = inf
+vetra_sp_c_2p52: .quad 0x4330000000000000   # 2^52: every double of this magnitude is an integer = 4503599627370496.0
+vetra_sp_c_1p875: .quad 0x3FFE000000000000   # 1.875 (centre of lg_b) = 1.875
+vetra_sp_c_3p25: .quad 0x400A000000000000   # 3.25 (centre of lg_c) = 3.25
+vetra_sp_c_10: .quad 0x4024000000000000   # 10 (centre of lg_e) = 10.0
+vetra_sp_c_1p25: .quad 0x3FF4000000000000   # 1.25 = 1.25
+vetra_sp_c_2p5: .quad 0x4004000000000000   # 2.5 = 2.5
+vetra_sp_c_4: .quad 0x4010000000000000   # 4 = 4.0
+vetra_sp_c_8: .quad 0x4020000000000000   # 8 = 8.0
+vetra_sp_c_12: .quad 0x4028000000000000   # 12 = 12.0
+vetra_sp_c_16: .quad 0x4030000000000000   # 16 = 16.0
+vetra_sp_c_0p875: .quad 0x3FEC000000000000   # 0.875 (centre of lg_a) = 0.875
+vetra_sp_c_2m200: .quad 0x3370000000000000   # 2^-200 (exact scale for the reflection path) = 6.223015277861142e-61
+vetra_sp_lg_k: .quad 0x3FDACFE390C97D69   # RN(0.5*ln(2*pi) - 0.5) = 0.4189385332046727
+vetra_sp_stirling: # B_2k/(2k(2k-1)), k = 1..8, ascending in w^2: 1/12, -1/360, 1/1260, -1/1680, 1/1188, -691/360360, 1/156, -3617/122400
+    .quad 0x3FB5555555555555, 0xBF66C16C16C16C17, 0x3F4A01A01A01A01A, 0xBF43813813813814
+    .quad 0x3F4B951E2B18FF23, 0xBF5F6AB0D9993C7D, 0x3F7A41A41A41A41A, 0xBF9E4286CB0F5398
+
+vetra_sp_erf_g: # g(z) = erf(sqrt z)/sqrt z, z = x^2 in [0, 1], u = z; degree 14; layout c0_hi, c0_lo, c1..c14 (ascending)
+    .quad 0x3FF20DD750429B6D, 0x3C71AE380933E55E, 0xBFD812746B0379E7, 0x3FBCE2F21A042BE2
+    .quad 0xBF9B82CE31288B47, 0x3F7565BCD0E6A2EE, 0xBF4C02DB40035F1E, 0x3F1F9A326F7AC5B1
+    .quad 0xBEEF4D25BF9AF03A, 0x3EBB9E6C38E5CF3D, 0xBE85F73C3BF14B91, 0x3E4FCBB312B48443
+    .quad 0xBE1517CE02F1265F, 0x3DD9A0FCB5E22C5B, 0xBD9B40E7ABF9F000, 0x3D53C01FD3A74542
+vetra_sp_erfcx_a: # E(x) = exp(x^2) erfc(x), x in [1/2, 1], u = x - 3/4; degree 14; layout c0_hi, c0_lo, c1..c14 (ascending)
+    .quad 0x3FE038D54EA3D834, 0xBC8EC2134D851665, 0xBFD78CDD551EE51A, 0x3FCD90093AE10928
+    .quad 0xBFC09E77D40E01CE, 0x3FB1192F5BD6873C, 0xBFA054D68296D26A, 0x3F8D43A7C7A7C0FA
+    .quad 0xBF78C97DD23CACEB, 0x3F63F818962C9A60, 0xBF4EC0D293395F67, 0x3F36B984C0138DD8
+    .quad 0xBF202A04A14E43AA, 0x3F0635D5FE5FC73C, 0xBEEE412F7345926E, 0x3ED37D7863EBADE2
+vetra_sp_erfcx_b: # E(x), x in [1, 2], u = x - 3/2; degree 16; layout c0_hi, c0_lo, c1..c16 (ascending)
+    .quad 0x3FD494DAFFA2AD68, 0x3C739BDF0F0D8E21, 0xBFC4F1988444CAF6, 0x3FB37EA271BC54BD
+    .quad 0xBFA0DC51D2941FE8, 0x3F8B65944F34F932, 0xBF7513ED75FE3AA1, 0x3F5EE705E7339EA0
+    .quad 0xBF45B0AC006DED44, 0x3F2D4509D2E96628, 0xBF130C0DEEF7E30B, 0x3EF7F996B47B4062
+    .quad 0xBEDD41BCF828A13D, 0x3EC156FD6FB88DA9, 0xBEA3F2AEC68E0EF9, 0x3E866EFCC06CA710
+    .quad 0xBE6A998623712D22, 0x3E4C702A07F72A49
+vetra_sp_xerfcx_c: # x*E(x), x in [2, 4], u = x - 3; degree 18; layout c0_hi, c0_lo, c1..c18 (ascending)
+    .quad 0x3FE12F21DDD9F5E2, 0xBC8962BF736A7417, 0x3F9043FE1A98C0DB, 0xBF7B8589297C81E6
+    .quad 0x3F6409CC2ED3E521, 0xBF4A8D67C44AA592, 0x3F306D6AE4446E3D, 0xBF134206E354F916
+    .quad 0x3EF595F1AEC8653B, 0xBED7476EE7AB2A9E, 0x3EB843F646EAC571, 0xBE9888694DE4ECDC
+    .quad 0x3E781F4023A963E2, 0xBE571EEB596E0A43, 0x3E35ABCC1EB19BC4, 0xBE13D6564527832D
+    .quad 0x3DF15A92BD3DEDAC, 0xBDCE912E97BE7566, 0x3DB0A8B4F662C9D5, 0xBD8C0E114F432660
+vetra_sp_xerfcx_d: # x*E(x), x in [4, 8], u = x - 6; degree 20; layout c0_hi, c0_lo, c1..c20 (ascending)
+    .quad 0x3FE1D02763676159, 0x3C65FD6C32CE54CC, 0x3F63C7764A81F445, 0xBF42CC4FDDA1B69D
+    .quad 0x3F1F64CD9C07F960, 0xBEF84D047D1D77E8, 0x3ED1DCA82F0DBBE0, 0xBEA942834F1BCFC6
+    .quad 0x3E81513470EDB7D9, 0xBE5723F275EF9B1F, 0x3E2E3E7FAFF0AE86, 0xBE0361CD61CF6FD5
+    .quad 0x3DD8693E13BA641E, 0xBDAE419CA2025B70, 0x3D8275F74C2B0DFB, 0xBD563DC9CFE19624
+    .quad 0x3D2AC6ACDA91B5E7, 0xBCFF7017B27AB2B5, 0x3CD032B38059327B, 0xBCA2B4548016C952
+    .quad 0x3C81F6B8059610BE, 0xBC540F06A0400434
+vetra_sp_xerfcx_e: # x*E(x), x in [8, 16], u = x - 12; degree 20; layout c0_hi, c0_lo, c1..c20 (ascending)
+    .quad 0x3FE1FDF5146864BA, 0xBC6B27005B11A9CF, 0x3F34F67F473CC3E4, 0xBF04AE32648FB87B
+    .quad 0x3ED21338AB442EE7, 0xBE9D8636A1798CD8, 0x3E6712C5CAB67475, 0xBE317989E6E244C7
+    .quad 0x3DF9D8BFD3EE5C16, 0xBDC2C1BDC667F919, 0x3D8ACDA28FB226E0, 0xBD52E6991589C8D9
+    .quad 0x3D1A5C0C7B16686F, 0xBCE231CA8E8F59C8, 0x3CA8D1D9194AF288, 0xBC70D833579B1299
+    .quad 0x3C37756D9597675F, 0xBBFF59D290CDF9F4, 0x3BBFED5B896DE841, 0xBB853C434791B78B
+    .quad 0x3B5F4C102C0FFE96, 0xBB2455EE4AEC3DE7
+vetra_sp_xerfcx_f: # x*E(x), x in [16, 28], u = x - 22; degree 18; layout c0_hi, c0_lo, c1..c18 (ascending)
+    .quad 0x3FE20914C6F34261, 0x3C8AA5B8764EB5E0, 0x3F0B9BD9F029A95D, 0xBECDFED08F16D0D3
+    .quad 0x3E8CF017AA110FB1, 0xBE4A256FCC16562C, 0x3E06A7F19790D946, 0xBDC311311B67150C
+    .quad 0x3D7F683047055794, 0xBD396FCFF350453E, 0x3CF453BB21451396, 0xBCB010AA02FA9E93
+    .quad 0x3C6925C540644B39, 0xBC2389070C4FB917, 0x3BDE62090C15B996, 0xBB974AA695B8A8CA
+    .quad 0x3B503081BE1C750C, 0xBB089C2B531CE2BA, 0x3ACDC7C41C80185C, 0xBA865899230CA57A
+vetra_sp_gamma1: # Gamma(1 + f), f in [0, 1], u = f - 1/2; degree 22; layout c0_hi, c0_lo, c1..c22 (ascending)
+    .quad 0x3FEC5BF891B4EF6B, 0xBC8618F13EB7CA89, 0x3FA08EA88EE5619C, 0x3FDA8C4DBA620D58
+    .quad 0xBFBB77AC1CA2DCAB, 0x3FC283BD374EADAB, 0xBFB3D88CFE56716E, 0x3FAE022B743D0702
+    .quad 0xBFA374FD5A85A843, 0x3F9A752C67EB605D, 0xBF91A2C30F8DEF74, 0x3F87991E760184A3
+    .quad 0xBF7F7FA735E7333E, 0x3F7504D6F0E1FFFE, 0xBF6C0C9137946E79, 0x3F62B48ECB68CFAD
+    .quad 0xBF58CF2AFF0A8622, 0x3F508A9773A0B118, 0xBF474558A9281AEF, 0x3F3F076F989EF310
+    .quad 0xBF2BBD59618E79EF, 0x3F227E540FA0105E, 0xBF31123E91F561A5, 0x3F26C3032E6C6F69
+vetra_sp_sinpi_s: # sin(pi r)/r, z = r^2 in [0, 1/16], u = z; degree 7; layout c0_hi, c0_lo, c1..c7 (ascending)
+    .quad 0x400921FB54442D18, 0x3CA1A5F137C645C8, 0xC014ABBCE625BE53, 0x400466BC6775AAD9
+    .quad 0xBFE32D2CCE62AC22, 0x3FB50783485CBD83, 0xBF7E3074B4FF3058, 0x3F3E8EED12EE00A3
+    .quad 0xBEF6C5B875D4E739
+vetra_sp_cospi_c: # cos(pi r), z = r^2 in [0, 1/16], u = z; degree 8; layout c0_hi, c0_lo, c1..c8 (ascending)
+    .quad 0x3FF0000000000000, 0xBB327E0F01AD9E34, 0xC013BD3CC9BE45DE, 0x40103C1F081B5AC4
+    .quad 0xBFF55D3C7E3CBFED, 0x3FCE1F5068919A8A, 0xBF9A6D1F29F1C7FA, 0x3F5F9D3854812AE6
+    .quad 0xBF1B6DD6CFA280AF, 0x3ED1E2A69FA47A81
+vetra_sp_lg_h: # lgamma(1 + x)/x, x in [0, 1/2], u = x; degree 17; layout c0_hi, c0_lo, c1..c17 (ascending)
+    .quad 0xBFE2788CFC6FB619, 0x3C577E762BDD33B1, 0x3FEA51A6625307D1, 0xBFD9A4D55BEAAFDA
+    .quad 0x3FD151322AC6D789, 0xBFCA8B9C174F380E, 0x3FC5B40CA71EDBF9, 0xBFC27039677F53D2
+    .quad 0x3FC010AA31322991, 0xBFBC7FB8CF32A4A8, 0x3FB99B500BEB7935, 0xBFB72EEEA81BC9AB
+    .quad 0x3FB4EBB644410697, 0xBFB259F66D47A9C8, 0x3FADD589D59870C5, 0xBFA4E1017606EBB6
+    .quad 0x3F96BE9BD2D38E0A, 0xBF809CBAD34E772A, 0x3F57DA8A47C88460
+vetra_sp_lg_a: # lgamma(x)/((x-1)(x-2)), x in [1/2, 5/4], u = x - 7/8; degree 24; layout c0_hi, c0_lo, c1..c24 (ascending)
+    .quad 0x3FE389A1D88ABAAD, 0x3C6C6AFB47142640, 0xBFD294DF52516F57, 0x3FCAC27D68538FBE
+    .quad 0xBFC699A5F35A7E04, 0x3FC4A6EFC4BA3A3B, 0xBFC3BFA2D9FF95A8, 0x3FC371CCCE4D2F78
+    .quad 0xBFC38A40DBB15E95, 0x3FC3EFA62800E92B, 0xBFC494DAD51E36DB, 0x3FC57339FC978514
+    .quad 0xBFC68810E9DF5203, 0x3FC7D2AA458D5BA5, 0xBFC950CBEB16A533, 0x3FCB0C38AC622EA1
+    .quad 0xBFCD3EDDA7D63913, 0x3FCF80CACE8F7368, 0xBFCFB389E1FAA0CF, 0x3FD1285E82932EDC
+    .quad 0xBFDAD1929C72DC0A, 0x3FDD5092E9B06D07, 0x3FB21908DCA09935, 0xBFB4E5BBE1F1AB4D
+    .quad 0xBFF62DB122BD075C, 0x3FF86DBD8C1688BD
+vetra_sp_lg_b: # lgamma(x)/((x-1)(x-2)), x in [5/4, 5/2], u = x - 15/8; degree 22; layout c0_hi, c0_lo, c1..c22 (ascending)
+    .quad 0x3FDBE5346F51A230, 0xBC404EEE7FF5CF10, 0xBFBBF346F5DE0AD4, 0x3FA384CAEF1E460E
+    .quad 0xBF8F3CB040748D77, 0x3F7AE0B9BE13AB1F, 0xBF682BEF48FE65EA, 0x3F5661E03B7877D1
+    .quad 0xBF4527A91D9FB326, 0x3F344C7247648C84, 0xBF23B3D6A73BC9F4, 0x3F134C4F5944CA85
+    .quad 0xBF030A7DC81B1D19, 0x3EF2E6D96977A2F8, 0xBEE2DD1454ED748B, 0x3ED2E78340BCB46C
+    .quad 0xBEC2F3126B973C58, 0x3EB3200B9C2B8283, 0xBEA422D53FF922B9, 0x3E94729609ED1A1F
+    .quad 0xBE7E77FBE928FC34, 0x3E6EFC29B99DD35B, 0xBE7351AE5E88C280, 0x3E63CF906F16A9FC
+vetra_sp_lg_c: # lgamma(x)/((x-1)(x-2)), x in [5/2, 4], u = x - 13/4; degree 18; layout c0_hi, c0_lo, c1..c18 (ascending)
+    .quad 0x3FD54B70FD4D44EC, 0x3C6C27F93D5FB02C, 0xBFAADCEA6E1F2543, 0x3F866E19EABBF748
+    .quad 0xBF650BAF74ADE47A, 0x3F450F30D78C0749, 0xBF25F26C76AFFEBE, 0x3F078447228D8E42
+    .quad 0xBEE9B5A632D1B895, 0x3ECC88A21C27B726, 0xBEB00517E76EC6B2, 0x3E9227D6A4A5A042
+    .quad 0xBE74BAE184C7A568, 0x3E57D133B780FA22, 0xBE3B8BDCCAE38D2E, 0x3E1FF421F3436331
+    .quad 0xBE02146A64BD75E9, 0x3DE51D3BB732F87E, 0xBDD01600D6961651, 0x3DB2E98A89176AA0
+vetra_sp_lg_d: # lgamma(x), x in [4, 8], u = x - 6; degree 22; layout c0_hi, c0_lo, c1..c22 (ascending)
+    .quad 0x401326643C4479C9, 0x3CAA53C2789A6631, 0x3FFB4C420A50AD7C, 0x3FB735973273D5EC
+    .quad 0xBF76626BC9B31B18, 0x3F40262026C6C708, 0xBF0BE37A8988D38C, 0x3EDAB0713FC81562
+    .quad 0xBEAB4C58E3B0C171, 0x3E7D3F2594E5DB00, 0xBE5035998F21C507, 0x3E22705B40C36438
+    .quad 0xBDF56791D080FC3A, 0x3DC940F96723C40E, 0xBD9E325B933C0544, 0x3D723FC0F1D61E48
+    .quad 0xBD4630E89E97EF6F, 0x3D1B468068E4C62B, 0xBCF17D3447BE3DAC, 0x3CC5C82D7F7BFC2C
+    .quad 0xBC9459E42CABB1A9, 0x3C6972E1DDA95D72, 0xBC530B7A7F61B7F4, 0x3C282C451BA7C358
+vetra_sp_lg_e: # lgamma(x), x in [8, 12], u = x - 10; degree 14; layout c0_hi, c0_lo, c1..c14 (ascending)
+    .quad 0x40299A8921A7F7CF, 0x3CC2C1F5D62D30AF, 0x40020396DC85CC92, 0x3FAAEC2E54649B9B
+    .quad 0xBF5E2C64FE234D63, 0x3F1956EA09E3386A, 0xBED9835046625CD1, 0x3E9C8422CF93D03C
+    .quad 0xBE610F3FD748AFC8, 0x3E2569CB2826821F, 0xBDEBDA63062E787B, 0x3DB29D309B9283E6
+    .quad 0xBD7943619CD1DA2B, 0x3D418D36E1DD3FBB, 0xBD0C275356F5A5BB, 0x3CD4237F2E85D257
+```
+
+Helpers: the polynomial evaluator and the two scalar wrappers around the 4-lane kernels of snippet 11.
+
+```asm
+vetra_sp_poly:                            # xmm0 = u, rdi = table {c0_hi, c0_lo, c1..cn}, rcx = n (n >= 2) -> xmm0 = c0_hi + (c0_lo + u*Q(u)), xmm2 = the tail (c0_lo + u*Q(u))
+    lea           rax, [rdi + rcx*8 + 8]  # &c_n
+    vmovsd        xmm1, qword ptr [rax]   # acc = c_n
+    dec           rcx
+.Lsp_poly_loop:
+    sub           rax, 8
+    vfmadd213sd   xmm1, xmm0, qword ptr [rax]   # acc = acc*u + c_i (one rounding), i = n-1 .. 1
+    dec           rcx
+    jnz           .Lsp_poly_loop
+    vmovsd        xmm2, qword ptr [rdi + 8]
+    vfmadd231sd   xmm2, xmm1, xmm0        # tail = Q(u)*u + c0_lo
+    vaddsd        xmm0, xmm2, qword ptr [rdi]   # y = c0_hi + tail: the only large rounding
+    ret
+vetra_sp_exp1:                            # xmm0 = x -> xmm0 = exp(x): the 4-lane kernel of snippet 11 with three dummy lanes (clobbers every vector register)
+    sub           rsp, 72
+    vxorpd        ymm1, ymm1, ymm1
+    vmovupd       ymmword ptr [rsp], ymm1
+    vmovsd        qword ptr [rsp], xmm0
+    mov           rdi, rsp
+    lea           rsi, [rsp + 32]
+    call          vetra_exp_f64x4
+    vmovsd        xmm0, qword ptr [rsp + 32]
+    add           rsp, 72
+    ret
+vetra_sp_log1:                            # xmm0 = x -> xmm0 = log(x): the 4-lane kernel of snippet 11 with three dummy lanes (1.0)
+    sub           rsp, 72
+    vmovsd        xmm1, qword ptr [rip + vetra_k_one]
+    vbroadcastsd  ymm1, xmm1
+    vmovupd       ymmword ptr [rsp], ymm1
+    vmovsd        qword ptr [rsp], xmm0
+    mov           rdi, rsp
+    lea           rsi, [rsp + 32]
+    call          vetra_log_f64x4
+    vmovsd        xmm0, qword ptr [rsp + 32]
+    add           rsp, 72
+    ret
+```
+
+`erf` and `erfc`. `erf(x) = x*g(x^2)` for `abs(x) < 1` with the product folded into one `fma`; for `abs(x) >= 1`, `erf = 1 - erfc` (the subtraction is exact enough: `erfc <= 0.16` there); `erfc(t) = E(t) * exp(-t^2)` for `t >= 1/2` with `E(t) = exp(t^2) erfc(t)` from a table and `t^2 = hi + lo` split exactly by `fma`, so the argument error of `exp` is not amplified by `t^2` (up to 741). `erfc(-t) = 2 - erfc(t)`.
+
+```asm
+vetra_sp_erf_small:                       # xmm0 = x, |x| < 1 -> xmm0 = erf(x) = x*g(x^2), the product folded into one fma
+    vmovapd       xmm6, xmm0              # x
+    vmulsd        xmm0, xmm0, xmm0        # u = z = x*x
+    lea           rdi, [rip + vetra_sp_erf_g]
+    mov           ecx, 14
+    call          vetra_sp_poly           # xmm2 = tail of g
+    vmulsd        xmm2, xmm2, xmm6        # x*tail
+    vmovsd        xmm1, qword ptr [rdi]   # c0_hi = RN(2/sqrt(pi))
+    vfmadd213sd   xmm1, xmm6, xmm2        # x*c0_hi + x*tail
+    vmovapd       xmm0, xmm1
+    ret
+vetra_sp_erfc_core:                       # xmm0 = t in [1/2, 27.226): xmm0 = erfc(t) = E(t) * exp(-t^2) * (1 - lo), t^2 = hi + lo exactly
+    sub           rsp, 24
+    vmovsd        qword ptr [rsp], xmm0   # t
+    xor           r8d, r8d                # r8 = 1: the table holds x*E(x) and a division follows
+    vucomisd      xmm0, qword ptr [rip + vetra_k_one]
+    jae           .Lerfc_ge1
+    lea           rdi, [rip + vetra_sp_erfcx_a]
+    mov           ecx, 14
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_0p75]
+    jmp           .Lerfc_eval
+.Lerfc_ge1:
+    vucomisd      xmm0, qword ptr [rip + vetra_k_two]
+    jae           .Lerfc_ge2
+    lea           rdi, [rip + vetra_sp_erfcx_b]
+    mov           ecx, 16
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_1p5]
+    jmp           .Lerfc_eval
+.Lerfc_ge2:
+    mov           r8d, 1
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_4]
+    jae           .Lerfc_ge4
+    lea           rdi, [rip + vetra_sp_xerfcx_c]
+    mov           ecx, 18
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_3]
+    jmp           .Lerfc_eval
+.Lerfc_ge4:
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_8]
+    jae           .Lerfc_ge8
+    lea           rdi, [rip + vetra_sp_xerfcx_d]
+    mov           ecx, 20
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_6]
+    jmp           .Lerfc_eval
+.Lerfc_ge8:
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_16]
+    jae           .Lerfc_ge16
+    lea           rdi, [rip + vetra_sp_xerfcx_e]
+    mov           ecx, 20
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_12]
+    jmp           .Lerfc_eval
+.Lerfc_ge16:
+    lea           rdi, [rip + vetra_sp_xerfcx_f]
+    mov           ecx, 18
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_22]
+.Lerfc_eval:
+    call          vetra_sp_poly
+    test          r8d, r8d
+    jz            .Lerfc_have_e
+    vdivsd        xmm0, xmm0, qword ptr [rsp]   # E = (x*E)/x
+.Lerfc_have_e:
+    vmovsd        qword ptr [rsp + 8], xmm0     # E
+    vmovsd        xmm1, qword ptr [rsp]
+    vmulsd        xmm2, xmm1, xmm1              # hi = RN(t*t)
+    vmovsd        xmm3, qword ptr [rip + vetra_k_signmask]
+    vxorpd        xmm3, xmm3, xmm2              # -hi
+    vmovapd       xmm4, xmm3
+    vfmadd231sd   xmm4, xmm1, xmm1              # lo = t*t - hi (exact)
+    vmovsd        qword ptr [rsp + 16], xmm4
+    vmovapd       xmm0, xmm3
+    call          vetra_sp_exp1                 # exp(-hi)
+    vmovsd        xmm1, qword ptr [rsp + 8]   # E
+    vmulsd        xmm2, xmm1, xmm0              # r1 = E * exp(-hi), rounded: only used to size the correction
+    vmulsd        xmm2, xmm2, qword ptr [rsp + 16]   # t = r1 * lo
+    vfmsub213sd   xmm1, xmm0, xmm2              # E*exp(-hi) - t: the exact product, a single rounding
+    vmovapd       xmm0, xmm1
+    add           rsp, 24
+    ret
+vetra_erfc_f64:                           # xmm0 = x -> xmm0 = erfc(x)
+    vucomisd      xmm0, xmm0
+    jp            .Lerfc_nan
+    sub           rsp, 8
+    vmovsd        qword ptr [rsp], xmm0   # x
+    vmovsd        xmm5, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm1, xmm0, xmm5        # t = |x|
+    vucomisd      xmm1, qword ptr [rip + vetra_k_half]
+    jae           .Lerfc_big
+    call          vetra_sp_erf_small      # |x| < 1/2: erfc = 1 - erf
+    vmovsd        xmm1, qword ptr [rip + vetra_k_one]
+    vsubsd        xmm0, xmm1, xmm0
+    add           rsp, 8
+    ret
+.Lerfc_big:
+    vucomisd      xmm1, qword ptr [rip + vetra_sp_erfc_zero]
+    jae           .Lerfc_zero
+    vmovapd       xmm0, xmm1
+    call          vetra_sp_erfc_core
+    jmp           .Lerfc_sign
+.Lerfc_zero:
+    vxorpd        xmm0, xmm0, xmm0
+.Lerfc_sign:
+    vxorpd        xmm2, xmm2, xmm2
+    vucomisd      xmm2, qword ptr [rsp]   # 0 > x ?
+    jbe           .Lerfc_done
+    vmovsd        xmm1, qword ptr [rip + vetra_k_two]
+    vsubsd        xmm0, xmm1, xmm0        # erfc(-t) = 2 - erfc(t)
+.Lerfc_done:
+    add           rsp, 8
+    ret
+.Lerfc_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+vetra_erf_f64:                            # xmm0 = x -> xmm0 = erf(x)
+    vucomisd      xmm0, xmm0
+    jp            .Lerf_nan
+    vmovsd        xmm5, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm1, xmm0, xmm5        # t = |x|
+    vucomisd      xmm1, qword ptr [rip + vetra_k_one]
+    jb            vetra_sp_erf_small      # |x| < 1: tail call
+    vucomisd      xmm1, qword ptr [rip + vetra_sp_erf_one]
+    jae           .Lerf_one
+    sub           rsp, 8
+    vmovsd        qword ptr [rsp], xmm0   # x
+    vmovapd       xmm0, xmm1
+    call          vetra_sp_erfc_core
+    vmovsd        xmm1, qword ptr [rip + vetra_k_one]
+    vsubsd        xmm0, xmm1, xmm0        # erf(t) = 1 - erfc(t), t in [1, 5.92]
+    vmovsd        xmm2, qword ptr [rip + vetra_k_signmask]
+    vmovsd        xmm3, qword ptr [rsp]
+    vandpd        xmm1, xmm3, xmm2
+    vorpd         xmm0, xmm0, xmm1        # copysign(erf(t), x)
+    add           rsp, 8
+    ret
+.Lerf_one:
+    vmovsd        xmm2, qword ptr [rip + vetra_k_signmask]
+    vandpd        xmm1, xmm0, xmm2
+    vmovsd        xmm0, qword ptr [rip + vetra_k_one]
+    vorpd         xmm0, xmm0, xmm1        # copysign(1, x)
+    ret
+.Lerf_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+```
+
+`sinpi`, `cospi`, `tgamma` and `lgamma`. `sinpi`/`cospi` reduce by `k = rint(2x)`, `r = x - k/2` (exact) and use a degree-7/8 polynomial in `r^2` on `|r| <= 1/4`. `tgamma` for `x > 0` is `Gamma(1 + f) * prod (x - k)` with `f = x - floor(x)`: every factor `x - k` is **exact**, the product is carried as a double-double (`TwoProduct` through `fma`), and the single rounding is the final `ph + pl`; for `x < 0` it is `Gamma(1 + f) / prod (x + i)` over `i = 0..n` (all factors exact again, `f = x + n`), scaled by `2^-200` when `n > 140`; the reflection formula `pi / (sin(pi x) Gamma(1 - x))` is **not** used because `1 - x` is not exact and `psi(1 - x) * 2^-53` is a relative error of up to `6e-14` for `x = -127`. `lgamma` uses `x*H(x) - log(x)` on `(0, 1/2)`, `(x-1)(x-2) G(x)` on `[1/2, 4)` (the zeros at 1 and 2 are exact), direct fits on `[4, 12)`, and Stirling `(x - 1/2)(log x - 1) + (ln(2 pi)/2 - 1/2) + S(1/x)` from 12; for `x < 0` it is `lgamma(1 + x) - log(-x)` on `(-1/2, 0)` and the reflection `log(pi/abs(sinpi(x))) - lgamma(1 - x)` below (accurate in absolute, not relative, terms near the zeros of `lgamma` on the negative axis).
+
+```asm
+vetra_sp_pi_trig:                         # xmm0 = x (finite, |x| < 2^52), edi = 0: sin(pi x), edi = 1: cos(pi x) -> xmm0; xmm6 = r on return
+    vaddsd        xmm1, xmm0, xmm0        # 2x (exact)
+    vroundsd      xmm2, xmm2, xmm1, 8     # rint(2x): nearest even, inexact suppressed
+    vcvttsd2si    rax, xmm2               # k
+    vmulsd        xmm3, xmm2, qword ptr [rip + vetra_k_half]   # k/2 (exact)
+    vsubsd        xmm0, xmm0, xmm3        # r = x - k/2, |r| <= 1/4, exact
+    lea           r9, [rax + rdi]
+    and           r9d, 3                  # quadrant of pi*x (+1 for cosine)
+    vmovapd       xmm6, xmm0              # r
+    vmulsd        xmm0, xmm0, xmm0        # u = z = r*r
+    test          r9d, 1
+    jnz           .Lpitrig_cos
+    lea           rdi, [rip + vetra_sp_sinpi_s]
+    mov           ecx, 7
+    call          vetra_sp_poly           # xmm2 = tail of sin(pi r)/r, c0 = RN(pi)
+    vmulsd        xmm2, xmm2, xmm6
+    vmovsd        xmm1, qword ptr [rdi]
+    vfmadd213sd   xmm1, xmm6, xmm2        # r*c0_hi + r*tail (one rounding)
+    vmovapd       xmm0, xmm1
+    jmp           .Lpitrig_sign
+.Lpitrig_cos:
+    lea           rdi, [rip + vetra_sp_cospi_c]
+    mov           ecx, 8
+    call          vetra_sp_poly           # cos(pi r)
+.Lpitrig_sign:
+    test          r9d, 2
+    jz            .Lpitrig_done
+    vmovsd        xmm1, qword ptr [rip + vetra_k_signmask]
+    vxorpd        xmm0, xmm0, xmm1        # quadrants 2 and 3 are negative
+.Lpitrig_done:
+    ret
+vetra_sinpi_f64:                          # xmm0 = x -> xmm0 = sin(pi x); NaN for +-Inf; copysign(0, x) at every integer
+    vucomisd      xmm0, xmm0
+    jp            .Lsinpi_nan
+    vmovsd        xmm1, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm2, xmm0, xmm1
+    vucomisd      xmm2, qword ptr [rip + vetra_k_maxdbl]
+    ja            .Lsinpi_qnan
+    vmovsd        xmm3, qword ptr [rip + vetra_k_signmask]
+    vucomisd      xmm2, qword ptr [rip + vetra_sp_c_2p52]
+    jae           .Lsinpi_zero            # |x| >= 2^52: an even integer
+    sub           rsp, 8
+    vmovsd        qword ptr [rsp], xmm0
+    xor           edi, edi
+    call          vetra_sp_pi_trig
+    vxorpd        xmm1, xmm1, xmm1
+    vucomisd      xmm0, xmm1
+    jne           .Lsinpi_ret
+    vmovsd        xmm3, qword ptr [rip + vetra_k_signmask]
+    vmovsd        xmm2, qword ptr [rsp]
+    vandpd        xmm0, xmm3, xmm2        # exact zero: sign of x
+.Lsinpi_ret:
+    add           rsp, 8
+    ret
+.Lsinpi_zero:
+    vandpd        xmm0, xmm3, xmm0
+    ret
+.Lsinpi_qnan:
+    vmovsd        xmm0, qword ptr [rip + vetra_k_qnan]
+    ret
+.Lsinpi_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+vetra_cospi_f64:                          # xmm0 = x -> xmm0 = cos(pi x); NaN for +-Inf; +0 at every half-integer
+    vucomisd      xmm0, xmm0
+    jp            .Lcospi_nan
+    vmovsd        xmm1, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm2, xmm0, xmm1
+    vucomisd      xmm2, qword ptr [rip + vetra_k_maxdbl]
+    ja            .Lcospi_qnan
+    vucomisd      xmm2, qword ptr [rip + vetra_sp_c_2p52]
+    jae           .Lcospi_one             # |x| >= 2^52: an even integer
+    mov           edi, 1
+    call          vetra_sp_pi_trig
+    vxorpd        xmm1, xmm1, xmm1
+    vucomisd      xmm0, xmm1
+    jne           .Lcospi_ret
+    vxorpd        xmm0, xmm0, xmm0        # exact zero at half-integers is +0
+.Lcospi_ret:
+    ret
+.Lcospi_one:
+    vmovsd        xmm0, qword ptr [rip + vetra_k_one]
+    ret
+.Lcospi_qnan:
+    vmovsd        xmm0, qword ptr [rip + vetra_k_qnan]
+    ret
+.Lcospi_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+vetra_sp_gamma_pos:                       # xmm0 = x in (0, 186), xmm1 = scale (a power of two) -> xmm0 = Gamma(x) * scale
+    vmovapd       xmm7, xmm0              # x
+    vmovapd       xmm13, xmm1             # scale
+    vroundsd      xmm3, xmm3, xmm0, 9     # m = floor(x)
+    vsubsd        xmm4, xmm0, xmm3        # f = x - m, exact
+    vcvttsd2si    r10, xmm3
+    vsubsd        xmm0, xmm4, qword ptr [rip + vetra_k_half]   # u = f - 1/2
+    lea           rdi, [rip + vetra_sp_gamma1]
+    mov           ecx, 22
+    call          vetra_sp_poly           # xmm0 = G = Gamma(1 + f)
+    vmulsd        xmm0, xmm0, xmm13       # exact scaling
+    test          r10, r10
+    jz            .Lgp_below1
+    cmp           r10, 2
+    jb            .Lgp_done               # m = 1: Gamma(x) = G
+    vmovapd       xmm8, xmm0              # ph = G
+    vxorpd        xmm9, xmm9, xmm9        # pl = 0
+    lea           r11, [r10 - 1]          # k = m - 1 .. 1: factors x - k = f + (m - k) are exact
+.Lgp_loop:
+    vcvtsi2sd     xmm10, xmm10, r11
+    vsubsd        xmm10, xmm7, xmm10      # y = x - k (exact)
+    vmulsd        xmm11, xmm8, xmm10      # t = ph*y
+    vmovapd       xmm12, xmm8
+    vfmsub213sd   xmm12, xmm10, xmm11     # e = ph*y - t (exact)
+    vfmadd213sd   xmm9, xmm10, xmm12      # pl = pl*y + e
+    vmovapd       xmm8, xmm11
+    dec           r11
+    jnz           .Lgp_loop
+    vaddsd        xmm0, xmm8, xmm9        # ph + pl
+.Lgp_done:
+    ret
+.Lgp_below1:
+    vdivsd        xmm0, xmm0, xmm7        # Gamma(x) = Gamma(1 + x)/x
+    ret
+vetra_tgamma_f64:                         # xmm0 = x -> xmm0 = tgamma(x)
+    vucomisd      xmm0, xmm0
+    jp            .Ltg_nan
+    vxorpd        xmm1, xmm1, xmm1
+    vucomisd      xmm0, xmm1
+    je            .Ltg_zero
+    jb            .Ltg_neg
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_tgamma_max]
+    jae           .Ltg_inf
+    vmovsd        xmm1, qword ptr [rip + vetra_k_one]
+    jmp           vetra_sp_gamma_pos
+.Ltg_zero:
+    vmovsd        xmm1, qword ptr [rip + vetra_k_one]
+    vdivsd        xmm0, xmm1, xmm0        # +-Inf with the sign of the zero
+    ret
+.Ltg_inf:
+    vmovsd        xmm0, qword ptr [rip + vetra_sp_inf]
+    ret
+.Ltg_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+.Ltg_qnan:
+    vmovsd        xmm0, qword ptr [rip + vetra_k_qnan]
+    ret
+.Ltg_neg:
+    vucomisd      xmm0, qword ptr [rip + vetra_k_neginf]
+    je            .Ltg_qnan               # tgamma(-Inf) = NaN
+    vroundsd      xmm3, xmm3, xmm0, 9     # floor(x) = -n
+    vucomisd      xmm3, xmm0
+    je            .Ltg_qnan               # negative integer: pole, NaN
+    vcvttsd2si    r10, xmm3
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_tgamma_neg0]
+    jbe           .Ltg_negzero            # x <= -185: |tgamma(x)| < 2^-1075
+    neg           r10                     # n = -floor(x) >= 1
+    vsubsd        xmm4, xmm0, xmm3        # f = x + n in (0, 1), exact
+    vmovapd       xmm7, xmm0              # x
+    vsubsd        xmm0, xmm4, qword ptr [rip + vetra_k_half]
+    lea           rdi, [rip + vetra_sp_gamma1]
+    mov           ecx, 22
+    call          vetra_sp_poly           # G = Gamma(1 + f)
+    vmovsd        xmm8, qword ptr [rip + vetra_k_one]               # scale = 1
+    cmp           r10, 140
+    jbe           .Ltg_noscale
+    vmovsd        xmm8, qword ptr [rip + vetra_sp_c_2m200]          # n > 140 (so |x| > 140): scale the product by 2^-200, it would overflow
+.Ltg_noscale:
+    vmulsd        xmm14, xmm0, xmm8                                 # G * scale (exact); ph starts at the scale
+    vxorpd        xmm9, xmm9, xmm9        # pl = 0
+    xor           r11d, r11d
+.Ltg_negloop:                             # Gamma(x) = Gamma(1+f) / prod_{i=0..n} (x + i): every x + i is exact
+    vcvtsi2sd     xmm10, xmm10, r11
+    vaddsd        xmm10, xmm7, xmm10      # y = x + i (exact)
+    vmulsd        xmm11, xmm8, xmm10
+    vmovapd       xmm12, xmm8
+    vfmsub213sd   xmm12, xmm10, xmm11     # e = ph*y - t
+    vfmadd213sd   xmm9, xmm10, xmm12      # pl = pl*y + e
+    vmovapd       xmm8, xmm11
+    inc           r11
+    cmp           r11, r10
+    jbe           .Ltg_negloop
+    vdivsd        xmm0, xmm14, xmm8       # q = (G scale)/ph
+    vmovsd        xmm2, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm2, xmm2, xmm0
+    vucomisd      xmm2, qword ptr [rip + vetra_k_maxdbl]
+    ja            .Ltg_negret             # q overflowed to +-Inf: no correction (it would give Inf - Inf)
+    vdivsd        xmm1, xmm9, xmm8        # t = pl/ph
+    vfnmadd213sd  xmm1, xmm0, xmm0        # q*(1 - t)
+    vmovapd       xmm0, xmm1
+.Ltg_negret:
+    ret
+.Ltg_negzero:
+    vxorpd        xmm0, xmm0, xmm0
+    test          r10b, 1                 # floor(x) odd: Gamma(x) < 0
+    jz            .Ltg_negzero_done
+    vmovsd        xmm0, qword ptr [rip + vetra_k_signmask]
+.Ltg_negzero_done:
+    ret
+vetra_sp_lgamma_pos:                      # xmm0 = x > 0 (finite or +Inf) -> xmm0 = lgamma(x)
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_lgamma_max]
+    jae           .Llg_inf
+    vucomisd      xmm0, qword ptr [rip + vetra_k_half]
+    jb            .Llg_small
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_1p25]
+    jb            .Llg_a
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_2p5]
+    jb            .Llg_b
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_4]
+    jb            .Llg_c
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_8]
+    jb            .Llg_d
+    vucomisd      xmm0, qword ptr [rip + vetra_sp_c_12]
+    jb            .Llg_e
+    jmp           .Llg_stirling
+.Llg_a:
+    lea           rdi, [rip + vetra_sp_lg_a]
+    mov           ecx, 24
+    vmovsd        xmm4, qword ptr [rip + vetra_sp_c_0p875]
+    jmp           .Llg_wg
+.Llg_b:
+    lea           rdi, [rip + vetra_sp_lg_b]
+    mov           ecx, 22
+    vmovsd        xmm4, qword ptr [rip + vetra_sp_c_1p875]
+    jmp           .Llg_wg
+.Llg_c:
+    lea           rdi, [rip + vetra_sp_lg_c]
+    mov           ecx, 18
+    vmovsd        xmm4, qword ptr [rip + vetra_sp_c_3p25]
+.Llg_wg:                                  # lgamma(x) = (x-1)(x-2) G(x): the zeros at 1 and 2 are exact
+    vmovapd       xmm7, xmm0
+    vsubsd        xmm0, xmm0, xmm4        # u = x - centre
+    call          vetra_sp_poly
+    vsubsd        xmm1, xmm7, qword ptr [rip + vetra_k_one]
+    vsubsd        xmm2, xmm7, qword ptr [rip + vetra_k_two]
+    vmulsd        xmm1, xmm1, xmm2        # w = (x-1)(x-2)
+    vmulsd        xmm0, xmm0, xmm1
+    vxorpd        xmm3, xmm3, xmm3
+    vaddsd        xmm0, xmm0, xmm3        # -0 becomes +0 (lgamma(1) = lgamma(2) = +0)
+    ret
+.Llg_d:
+    lea           rdi, [rip + vetra_sp_lg_d]
+    mov           ecx, 22
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_6]
+    jmp           vetra_sp_poly
+.Llg_e:
+    lea           rdi, [rip + vetra_sp_lg_e]
+    mov           ecx, 14
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_sp_c_10]
+    jmp           vetra_sp_poly
+.Llg_small:                               # 0 < x < 1/2: lgamma(x) = x*H(x) - log(x), H(x) = lgamma(1+x)/x
+    sub           rsp, 24
+    vmovsd        qword ptr [rsp], xmm0
+    lea           rdi, [rip + vetra_sp_lg_h]
+    mov           ecx, 17
+    call          vetra_sp_poly
+    vmovsd        qword ptr [rsp + 8], xmm0
+    vmovsd        xmm0, qword ptr [rsp]
+    call          vetra_sp_log1
+    vmovsd        xmm1, qword ptr [rsp + 8]
+    vmovsd        xmm2, qword ptr [rsp]
+    vfmsub213sd   xmm1, xmm2, xmm0        # x*H - log(x)
+    vmovapd       xmm0, xmm1
+    add           rsp, 24
+    ret
+.Llg_stirling:                            # 12 <= x < 2.56e305
+    sub           rsp, 24
+    vmovsd        qword ptr [rsp], xmm0
+    call          vetra_sp_log1
+    vsubsd        xmm0, xmm0, qword ptr [rip + vetra_k_one]   # t = log(x) - 1
+    vmovsd        xmm1, qword ptr [rsp]
+    vsubsd        xmm2, xmm1, qword ptr [rip + vetra_k_half]  # x - 1/2
+    vmovsd        xmm3, qword ptr [rip + vetra_sp_lg_k]
+    vfmadd231sd   xmm3, xmm2, xmm0        # L = (x - 1/2)*t + (ln(2 pi)/2 - 1/2)
+    vmovsd        xmm4, qword ptr [rip + vetra_k_one]
+    vdivsd        xmm4, xmm4, xmm1        # w = 1/x
+    vmulsd        xmm5, xmm4, xmm4        # w2
+    lea           rax, [rip + vetra_sp_stirling]
+    vmovsd        xmm6, qword ptr [rax + 56]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 48]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 40]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 32]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 24]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 16]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 8]
+    vfmadd213sd   xmm6, xmm5, qword ptr [rax + 0]
+    vmulsd        xmm6, xmm6, xmm4        # S = w*P(w2)
+    vaddsd        xmm0, xmm3, xmm6
+    add           rsp, 24
+    ret
+.Llg_inf:
+    vmovsd        xmm0, qword ptr [rip + vetra_sp_inf]
+    ret
+vetra_lgamma_f64:                         # xmm0 = x -> xmm0 = lgamma(x) = log|Gamma(x)|
+    vucomisd      xmm0, xmm0
+    jp            .Llgam_nan
+    vxorpd        xmm1, xmm1, xmm1
+    vucomisd      xmm0, xmm1
+    je            .Llg_inf                # lgamma(+-0) = +Inf
+    jb            .Llgam_neg
+    jmp           vetra_sp_lgamma_pos
+.Llgam_nan:
+    vaddsd        xmm0, xmm0, xmm0
+    ret
+.Llgam_neg:
+    vmovsd        xmm1, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm2, xmm0, xmm1
+    vucomisd      xmm2, qword ptr [rip + vetra_k_maxdbl]
+    ja            .Llg_inf                # lgamma(-Inf) = +Inf
+    vucomisd      xmm2, qword ptr [rip + vetra_k_half]
+    jb            .Llgam_smallneg         # -1/2 < x < 0
+    vroundsd      xmm1, xmm1, xmm0, 9
+    vucomisd      xmm1, xmm0
+    je            .Llg_inf                # negative integer: pole
+    sub           rsp, 24
+    vmovsd        qword ptr [rsp], xmm0
+    xor           edi, edi
+    call          vetra_sp_pi_trig        # s = sinpi(x)
+    vmovsd        xmm1, qword ptr [rip + vetra_k_absmask]
+    vandpd        xmm0, xmm0, xmm1        # |s|
+    vmovsd        xmm1, qword ptr [rip + vetra_sp_pi_hi]
+    vdivsd        xmm0, xmm1, xmm0        # pi/|s| >= pi
+    call          vetra_sp_log1
+    vmovsd        qword ptr [rsp + 8], xmm0
+    vmovsd        xmm0, qword ptr [rip + vetra_k_one]
+    vsubsd        xmm0, xmm0, qword ptr [rsp]   # 1 - x
+    call          vetra_sp_lgamma_pos
+    vmovsd        xmm1, qword ptr [rsp + 8]
+    vsubsd        xmm0, xmm1, xmm0        # log(pi/|sinpi x|) - lgamma(1 - x)
+    add           rsp, 24
+    ret
+.Llgam_smallneg:                          # lgamma(x) = lgamma(1 + x) - log(-x): both terms are positive, no cancellation, and no overflow of pi/sin for tiny |x|
+    sub           rsp, 24
+    vmovsd        qword ptr [rsp], xmm0
+    vaddsd        xmm0, xmm0, qword ptr [rip + vetra_k_one]
+    call          vetra_sp_lgamma_pos
+    vmovsd        qword ptr [rsp + 8], xmm0
+    vmovsd        xmm0, qword ptr [rsp]
+    vmovsd        xmm1, qword ptr [rip + vetra_k_signmask]
+    vxorpd        xmm0, xmm0, xmm1        # -x = |x|
+    call          vetra_sp_log1
+    vmovsd        xmm1, qword ptr [rsp + 8]
+    vsubsd        xmm0, xmm1, xmm0
+    add           rsp, 24
+    ret
+```
+
+The exact IEEE kernels: `fma` (one instruction, the contract of snippet 8), `frexp` and `ldexp` (integer manipulation of the exponent field; `ldexp` scales in at most three multiplications so that only the last one can round, into the subnormal range), `nextafter` (sign-magnitude step, `+-0` to `+-2^-1074`), and `fmod`/`remainder` by exact binary long division of the significands (no x87 `fprem`, no division, no floating-point rounding anywhere): the loop runs `ex - ey + 1` steps, at most `2098`, and keeps the remainder below `2^54`.
+
+```asm
+vetra_fma_f64:                            # xmm0 = a, xmm1 = b, xmm2 = c -> xmm0 = a*b + c with one rounding (FMA3; the software twin of snippet 8 is the fallback)
+    vfmadd213sd   xmm0, xmm1, xmm2        # xmm0 = xmm1*xmm0 + xmm2
+    ret
+vetra_frexp_f64:                          # xmm0 = x -> xmm0 = m with |m| in [1/2, 1), eax = e, x = m*2^e; +-0, +-Inf and NaN return x and e = 0
+    vmovq         rcx, xmm0
+    xor           esi, esi                # exponent adjustment for subnormals
+    mov           rax, rcx
+    shr           rax, 52
+    and           eax, 0x7FF              # biased exponent field
+    cmp           eax, 0x7FF
+    je            .Lfrexp_special
+    test          eax, eax
+    jnz           .Lfrexp_normal
+    mov           rdx, rcx
+    shl           rdx, 1                  # drop the sign bit
+    jz            .Lfrexp_special         # +-0
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_k_two54]   # subnormal: scale into the normal range (exact)
+    vmovq         rcx, xmm0
+    mov           rax, rcx
+    shr           rax, 52
+    and           eax, 0x7FF
+    mov           esi, -54
+.Lfrexp_normal:
+    lea           eax, [rax + rsi - 1022] # e = field - 1022 (+ adjustment)
+    mov           rdx, 0x800FFFFFFFFFFFFF # keep sign and fraction
+    and           rcx, rdx
+    mov           rdx, 0x3FE0000000000000 # exponent field 1022: [1/2, 1)
+    or            rcx, rdx
+    vmovq         xmm0, rcx
+    ret
+.Lfrexp_special:
+    xor           eax, eax
+    ret
+vetra_ldexp_f64:                          # xmm0 = x, edi = n -> xmm0 = x*2^n, one rounding (scalbn; identical to ldexp for a binary radix)
+    movsxd        rax, edi
+    cmp           rax, 1023
+    jle           .Lldexp_low
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_sp_p1023]
+    sub           rax, 1023
+    cmp           rax, 1023
+    jle           .Lldexp_final
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_sp_p1023]
+    sub           rax, 1023
+    cmp           rax, 1023
+    jle           .Lldexp_final
+    mov           eax, 1023
+    jmp           .Lldexp_final
+.Lldexp_low:
+    cmp           rax, -1022
+    jge           .Lldexp_final
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_sp_pm969]   # 2^-1022 * 2^53: the 2^53 keeps the intermediate normal, so only the last multiply rounds
+    add           rax, 969
+    cmp           rax, -1022
+    jge           .Lldexp_final
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_sp_pm969]
+    add           rax, 969
+    cmp           rax, -1022
+    jge           .Lldexp_final
+    mov           eax, -1022
+.Lldexp_final:
+    add           eax, 1023
+    shl           rax, 52                 # 2^n as a normal double
+    vmovq         xmm1, rax
+    vmulsd        xmm0, xmm0, xmm1
+    ret
+vetra_nextafter_f64:                      # xmm0 = x, xmm1 = y -> next double after x toward y; nextafter(x, x) = y; NaN if either is NaN; +-0 -> +-2^-1074 with the sign of y
+    vucomisd      xmm0, xmm1
+    jp            .Lnext_nan
+    je            .Lnext_equal
+    vmovq         rax, xmm0
+    vxorpd        xmm2, xmm2, xmm2
+    vucomisd      xmm0, xmm2
+    je            .Lnext_zero
+    seta          cl                      # x > 0
+    vucomisd      xmm1, xmm0
+    seta          dl                      # y > x (up)
+    cmp           cl, dl
+    jne           .Lnext_dec
+    inc           rax                     # up and positive, or down and negative: magnitude + 1
+    jmp           .Lnext_done
+.Lnext_dec:
+    dec           rax                     # magnitude - 1
+.Lnext_done:
+    vmovq         xmm0, rax
+    ret
+.Lnext_zero:
+    vmovq         rax, xmm1
+    mov           rdx, 0x8000000000000000
+    and           rax, rdx
+    or            rax, 1
+    vmovq         xmm0, rax
+    ret
+.Lnext_equal:
+    vmovapd       xmm0, xmm1
+    ret
+.Lnext_nan:
+    vaddsd        xmm0, xmm0, xmm1
+    ret
+vetra_sp_decomp:                          # rax = |bits| of a finite non-zero double -> rax = m in [2^52, 2^53), rdx = e, value = m * 2^e (clobbers rsi, rcx)
+    mov           rdx, rax
+    shr           rdx, 52                 # biased exponent field
+    jz            .Ldecomp_sub
+    mov           rsi, 0x000FFFFFFFFFFFFF
+    and           rax, rsi
+    mov           rsi, 0x0010000000000000
+    or            rax, rsi
+    sub           rdx, 1075
+    ret
+.Ldecomp_sub:                             # subnormal: m = raw fraction, normalised by a left shift
+    bsr           rsi, rax
+    mov           ecx, 52
+    sub           ecx, esi                # shift count
+    shl           rax, cl
+    mov           rdx, -1074
+    movsxd        rcx, ecx
+    sub           rdx, rcx                # e = -1074 - shift
+    ret
+vetra_sp_remcore:                         # xmm0 = x, xmm1 = y, edi = 0 (fmod) / 1 (remainder: ties to even) -> xmm0; eax = sign(x/y) * (|quotient| mod 8)
+    vmovq         rax, xmm0
+    vmovq         r9, xmm1
+    mov           rdx, 0x7FFFFFFFFFFFFFFF
+    and           rax, rdx                # |x|
+    and           r9, rdx                 # |y|
+    mov           r8, 0x7FF0000000000000
+    cmp           rax, r8
+    ja            .Lrem_nan
+    cmp           r9, r8
+    ja            .Lrem_nan
+    cmp           rax, r8
+    jae           .Lrem_invalid           # |x| = Inf
+    test          r9, r9
+    jz            .Lrem_invalid           # y = +-0
+    cmp           r9, r8
+    je            .Lrem_ret_x             # y = Inf
+    test          rax, rax
+    jz            .Lrem_ret_x             # x = +-0
+    call          vetra_sp_decomp
+    mov           r10, rax                # mx
+    mov           r11, rdx                # ex
+    mov           rax, r9
+    call          vetra_sp_decomp
+    mov           rcx, rax                # my
+    mov           r9, rdx                 # ey
+    mov           rsi, r11
+    sub           rsi, r9                 # n = ex - ey
+    jl            .Lrem_small
+    mov           rdx, r10                # r = mx
+    xor           eax, eax                # q
+.Lrem_loop:                               # binary long division of mx*2^n by my: n + 1 steps, r stays below 2^54
+    xor           r8d, r8d
+    cmp           rdx, rcx
+    jb            .Lrem_noq
+    sub           rdx, rcx
+    mov           r8d, 1
+.Lrem_noq:
+    shl           rax, 1
+    or            rax, r8
+    test          rsi, rsi
+    jz            .Lrem_div_done
+    shl           rdx, 1
+    dec           rsi
+    jmp           .Lrem_loop
+.Lrem_div_done:                           # rdx = |x| mod |y| in units of 2^ey, rax = quotient bits
+    test          edi, edi
+    jz            .Lrem_build
+    lea           r8, [rdx + rdx]         # 2r
+    cmp           r8, rcx
+    jb            .Lrem_build
+    ja            .Lrem_up
+    test          al, 1                   # tie: keep the even quotient
+    jz            .Lrem_build
+.Lrem_up:
+    sub           rdx, rcx                # r - |y| < 0
+    inc           rax
+    jmp           .Lrem_build
+.Lrem_small:                              # ex < ey, so |x| < |y|
+    test          edi, edi
+    jz            .Lrem_ret_x
+    cmp           rsi, -1
+    jne           .Lrem_ret_x             # |x| < |y|/2
+    cmp           r10, rcx
+    jbe           .Lrem_ret_x             # |x| <= |y|/2: nearest multiple is 0 (tie: 0 is even)
+    add           rcx, rcx
+    sub           r10, rcx                # |x| - |y| in units of 2^ex (ey = ex + 1)
+    mov           rdx, r10
+    mov           eax, 1
+    mov           r9, r11                 # unit exponent = ex
+.Lrem_build:                              # rdx = signed remainder of the magnitudes in units of 2^r9, rax = quotient bits
+    vmovq         r8, xmm0
+    vmovq         rsi, xmm1
+    and           eax, 7
+    mov           r10, r8
+    xor           r10, rsi
+    jns           .Lrem_qpos
+    neg           eax                     # x/y < 0
+.Lrem_qpos:
+    mov           r10, r8
+    shr           r10, 63                 # sign of x
+    test          rdx, rdx
+    jns           .Lrem_mag
+    neg           rdx
+    xor           r10d, 1                 # remainder opposite to x
+.Lrem_mag:
+    test          rdx, rdx
+    jz            .Lrem_zero
+    vcvtsi2sd     xmm0, xmm0, rdx         # exact, rdx < 2^53
+    cmp           r9, -1022
+    jge           .Lrem_direct
+    vmulsd        xmm0, xmm0, qword ptr [rip + vetra_sp_pm1022]   # normal, exact
+    lea           r9, [r9 + 1022 + 1023]
+    shl           r9, 52
+    vmovq         xmm1, r9
+    vmulsd        xmm0, xmm0, xmm1        # exact: the remainder is representable
+    jmp           .Lrem_sign
+.Lrem_direct:
+    lea           r9, [r9 + 1023]
+    shl           r9, 52
+    vmovq         xmm1, r9
+    vmulsd        xmm0, xmm0, xmm1
+    jmp           .Lrem_sign
+.Lrem_zero:
+    vxorpd        xmm0, xmm0, xmm0
+    mov           r10, r8
+    shr           r10, 63                 # an exact zero keeps the sign of x
+.Lrem_sign:
+    test          r10d, r10d
+    jz            .Lrem_done
+    vmovsd        xmm1, qword ptr [rip + vetra_k_signmask]
+    vxorpd        xmm0, xmm0, xmm1
+.Lrem_done:
+    ret
+.Lrem_ret_x:
+    xor           eax, eax
+    ret                                   # xmm0 = x unchanged
+.Lrem_invalid:
+    vmovsd        xmm0, qword ptr [rip + vetra_k_qnan]
+    xor           eax, eax
+    ret
+.Lrem_nan:
+    vaddsd        xmm0, xmm0, xmm1        # a NaN operand propagates (quieted)
+    xor           eax, eax
+    ret
+vetra_fmod_f64:                           # xmm0 = x, xmm1 = y -> xmm0 = x - trunc(x/y)*y, exact, sign of x
+    xor           edi, edi
+    jmp           vetra_sp_remcore
+vetra_remainder_f64:                      # xmm0 = x, xmm1 = y -> xmm0 = x - n*y, n = x/y rounded to nearest even, exact; eax as remquo
+    mov           edi, 1
+    jmp           vetra_sp_remcore
+```
+
+**Verification (executed on the build host: Intel Xeon Gold 6230R, AVX2, FMA, AVX-512F/DQ/BW/VL; C harness compiled and linked against these fences, test code not shipped).** The five fences above were extracted from this file, assembled with `as --64` (Intel syntax), linked with the fences of snippet 11 and called from a C harness. References: 90-digit (140-digit working precision) decimal arithmetic (Taylor series for `erf` below 3, Laplace continued fraction for `erfc` above, Stirling with Bernoulli numbers shifted to `x >= 120` for `Gamma`/`lgamma`), cross-checked against glibc 2.43 (`erf`, `erfc`, `tgamma`, `lgamma`) on a list of 39 special arguments; python3 was used privately for the references and fits, never in the repository. The error is `abs(y - ref) / ulp(ref)` with `ulp` of the binade of the exact result.
+
+| Check | Result |
+| :--- | :--- |
+| Assembles (`check_x86.py --asm-only`) | all five fences |
+| `erf`: 130 013 samples (log-uniform `[1e-300, 6.5]`, uniform `[-6.5, 6.5]`, `[0.9, 1.1]`, boundaries) | max `1.19` ulp (at `0.96495772053068363`), `1.9 %` above 0.5 ulp, `16` above 1 ulp, none above 2 |
+| `erfc`: 150 012 samples on `[-7, 28]` plus 250 000 uniform on `[2, 27.2]` | max `2.69` ulp (`x = 22.0703`), `0.2 %` above 2 ulp; results in the subnormal range (`x > 26.55`) within `1` quantum `2^-1074` |
+| `tgamma`: 140 508 samples (`(0, 171.62)`, `(-170.5, 0)`, `(-185, -170.5)`, within `2^-5..2^-40` of negative integers, `x < 1`) | max `1.67` ulp (`x = -148.94`); none above 2; subnormal results within 1 quantum |
+| `lgamma` positive, 106 007 samples (`1e-300 .. 2.5e305`) | max `2.52` ulp (`[1/2, 5/4)`), `1.81` on `(0, 1/2)`, `1.94` on `[5/4, 5/2)`, `1.74`, `1.89`, `0.95` on the three fits above, `1.79` on `[12, 60)`, `1.00` above `1e6`; `lgamma(1)` and `lgamma(2)` are `+0` |
+| `lgamma` negative, 45 000 samples | `<= 3.80` ulp of `max(1, abs(result))` everywhere; relative error is unbounded only near the zeros of `lgamma` (`-2.4571...`, `-2.7476...`, `-3.1435...`, ...): `4614` ulp of the tiny result at `-2.4571817875660984`, i.e. an absolute error `<= 4` ulp of 1 |
+| `sinpi`, `cospi`: 60 140 samples each (`[-50, 50]`, `[1e-300, 1]`, within `2^-5..2^-45` of integers and half-integers, `[-1e6, 1e6]`) | max `1.22` / `1.25` ulp; `sinpi(+-n) = +-0` with the sign of `n`, `cospi(n + 1/2) = +0` |
+| special values against glibc, 39 arguments x 4 functions | identical except the documented differences: `erfc` of the last double below `27.226017111108366` (this kernel returns `+0`, glibc the smallest subnormal), 1-ulp differences in the interior |
+| `fma`, `ldexp` (`n` in `[-2500, 2500]` and random 32-bit), `nextafter`, `fmod`, `remainder`, `frexp` against glibc, 3 000 000 pairs each (random bit patterns, moderate exponents, subnormals, `+-0`, `+-Inf`, `NaN`, extreme magnitudes) | `0` mismatches in bits (any `NaN` matches any `NaN`); the signed low three quotient bits of `remainder` match `remquo` in all 2 839 534 finite cases |
+
+Gap items: G14 (Section 7) lists what is not covered.
+
 ---
 
 # 6. Verification and pure-Vetra gate
@@ -1471,8 +2751,9 @@ vetra_rsqrt_f64x4:                        # strict rsqrt: rdi = src (4 x f64), r
 | Check | Tool | What it proves |
 | :--- | :--- | :--- |
 | Snippets assemble | `python3 .dmp/.oth/round3/x86/tools/check_x86.py` (GNU `as --64`) | every fence of this file is valid Intel-syntax x86-64 |
-| Snippets execute | C harnesses (not shipped) calling snippets 1-9 against reference code: bignum 200 000 random vectors, reductions 20 000 lengths, CRC32C check value `0xE3069283` for "123456789", perfect-hash and dispatch cases, FNV-1a, 500 000 wide multiplies, Horner (explicit `fma` versus separate multiply-add differ in thousands of cases, as intended), VNNI dot | semantics, not only syntax; AMX and BF16 snippets were assembled but not run on the build host |
+| Snippets execute | C harnesses (not shipped) calling snippets 1-9 against reference code: bignum 200 000 random vectors, reductions 20 000 lengths, CRC32C check value `0xE3069283` for "123456789", perfect-hash and dispatch cases, FNV-1a, 500 000 wide multiplies, Horner (explicit `fma` versus separate multiply-add differ in thousands of cases, as intended), VNNI dot; snippets 12 and 13 (GEMM micro-kernels at 9 shapes, 1 and 6 threads, bit-exact against `fmaf`-ordered references; 20 000 quantized dots, 100 000 Q4 blocks, 2 M magic-number words) | semantics, not only syntax; AMX and BF16 snippets were assembled but not run on the build host |
 | Kernel numerics | snippet 11 harness: 1.8 M to 2.2 M binary64 inputs per function against 90-digit references (cross-checked with `bc -l`), max ulp, special-value table, scalar versus 4-lane versus 8-lane bit comparison, Horner versus Estrin; exhaustive binary32 sweeps (C emulation) are in the math spec Section 10.12 | accuracy and width independence of the kernels, not only syntax |
+| Special functions and exact bit kernels | snippet 14 harness: `erf` 130 013, `erfc` 400 012, `tgamma` 140 508, `lgamma` 151 007, `sinpi`/`cospi` 60 140 each against 140-digit references (cross-checked on 39 special arguments against glibc 2.43); `fma`, `ldexp`, `nextafter`, `fmod`, `remainder`, `frexp` 3 000 000 pairs each bit-compared with glibc | accuracy figures of the contract in `std-numerics-library.md` 19.2 and bit-exactness of the IEEE kernels |
 | Encodings | assemble with two assemblers and compare ([arch](../vetra-bootstrap-arch-x86-64.md) §10) | no encoding is taken from memory |
 | Feature paths | Intel SDE (`sde64 -- ...`) or `qemu-x86_64 -cpu max` for AVX-512, AMX, BF16 on hosts without them | gated kernels agree with the baseline kernels |
 | Determinism | same inputs, `--mcpu` = x86-64, x86-64-v3, x86-64-v4: SHA-256 of outputs equal where the spec writes explicit `fma`; `Stage 2 == Stage 3` ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §6.1, `ERR_BOOT_012` on mismatch) | vector width and ISA level do not change bits |
@@ -1503,6 +2784,9 @@ $fn:"verify_x86_numeric_gate"(bool mxcsr_default, bool x87_free, bool tree_sha_e
 | G5 | row 79 | the whitespace set stripped before `key32` hashing (snippet 7 strips 0x20, 0x09, 0x0A, 0x0D); not stated in `derivatives-id-map.md` |
 | G9 | snippet 11 | the Payne-Hanek slow path for `abs(x) >= 2^19` is not implemented in assembly: the 1216-bit `2/pi` table and the algorithm are verified in an integer model (math spec Section 10.4.4, error `2^-107`), the vector kernels only return the lane mask in `EAX` (PENDING CONVENTION MATH-VK-3) |
 | G10 | snippet 11 | the SPLIT FMA profile (rounded multiply then rounded add) has no accuracy figure; the AVX-512 8-lane `sincos` was executed but its fence is not shown; the AMD (Zen) behaviour of the kernels was not run (every instruction used is IEEE-exact, so identical bits are expected) |
+| G14 | snippet 14 (rows 1, 2, 9) | scalar kernels only: no lane-wise `erf`/`erfc`/`tgamma`/`lgamma`/`sinpi`/`cospi` (PENDING CONVENTION R5-SPEC-01); the AArch64 forms were not written; `tgamma` and `lgamma` results in the subnormal range and the `lgamma` reflection near its negative zeros are bounded in absolute terms only (R5-SPEC-03); `erfc` carries a `3` ulp contract (measured `2.69`, 400 012 samples: the true supremum is not proven); `digamma`, `beta`, Bessel `J0`/`J1` have no assembly (verified C/decimal models and measured figures are in `std-numerics-library.md` 19.7 to 19.9) |
+| G15 | snippet 14 (`remainder`) | the quotient is kept as the signed low three bits (the C minimum); glibc keeps more bits and `remquo` of the numerics spec leaves the count open (PENDING CONVENTION R5-SPEC-04); the loop is a reference-grade `O(ex - ey)` algorithm (up to 2098 iterations): a vector or `lzcnt`-accelerated form is not provided |
+| G11 | snippets 12, 13 | not run: AVX-VNNI-INT8 (`VPDPBSSD`), `AVX512_FP16`/BF16 GEMM variants, AMX GEMM loops, AMD Zen timing; the half-precision subtract/fma of the `lop3` magic-number scheme is verified in a binary16 model, not on hardware. The `110` GFLOP/s figure is informational on a shared VPS |
 
 **Inconsistencies found (not fixed here; the adv-math-calc tree is locked):**
 

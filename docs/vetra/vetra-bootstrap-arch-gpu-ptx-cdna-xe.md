@@ -291,6 +291,81 @@ Shapes available per type (`mma.sync.aligned`): `f16/bf16`: `m16n8k8`, `m16n8k16
 
 Shared memory has **32 banks, 4-byte wide** (bank = `(byte_address / 4) % 32`); a warp request is serviced in one pass iff no two lanes access different 4-byte words of the same bank. 2D `float` tiles `[32][32]` therefore conflict 32-way on column access; padding to `[32][33]` (one extra 4-byte word per row) or using the 128-byte TMA/`ldmatrix` swizzle removes the conflict. The earlier "`+4` bytes" padding is only sufficient for 4-byte elements; for `bf16` tiles pad rows to `row_bytes + 16` (`ldmatrix` reads 16-byte row segments) or use the XOR swizzle `chunk' = chunk ^ (row & 7)` over 16-byte chunks.
 
+## 1.8 Multi-GPU Transport Facts: NVLink, NVLS `multimem`, GPUDirect RDMA and NCCL Wire Protocols
+
+Status: **not run on the host** (no GPU, no NIC); facts are those of the PTX ISA, the CUDA driver API and the NCCL documentation, re-stated and corrected from an informal source. Design-level use (cost formulas, algorithm choice, FSDP/MoE pipelines): [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Sections 9.6-9.8; collective API: [`../std/ml-dl/std-dl-distributed-compiler-deploy-library.md`](../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) Section 1.1.
+
+| Path | Mechanism | Fact / correction |
+| :--- | :--- | :--- |
+| Intra-node peer access | peer-to-peer mappings (`cuDeviceEnablePeerAccess`, VMM `cuMemMap` of exported handles / IPC handles); a GPU thread uses ordinary `ld.global`/`st.global` on the peer address, ordering at `.sys` scope with `ld.acquire.sys` / `st.release.sys` / `fence.sc.sys` | NVLink bandwidth: `900 GB/s` per H100 (18 links x 50 GB/s, **bidirectional total**), `1.8 TB/s` per B200; it is not "per direction" |
+| NVLS (NVLink SHARP) | `multimem.ld_reduce` / `multimem.red` / `multimem.st` on a **multicast object** address (CUDA driver `cuMulticastCreate`/`cuMulticastBindMem`, CUDA 12.1+, `sm_90`+, PTX ISA 8.1+, NVSwitch with in-switch reduction); the reduction is computed in the switch | the address must be a multicast mapping, not a plain peer pointer; supported element types and vector widths are tabulated in the PTX ISA (`.f16x2`, `.bf16x2`, `.f32`, integer types; accumulation precision selectable on newer PTX versions): the informal source's single `v4.bf16x2` example is plausible but **unchecked**; the SASS names (`MULD`/`MUST`) and the "50 % traffic" figure are unverified |
+| Inter-node GPUDirect RDMA | the NIC reads/writes GPU memory over PCIe; registration `ibv_reg_mr` on device memory works through the `nvidia-peermem` kernel module (or the dma-buf path on newer stacks); `lkey`/`rkey` are 32-bit **keys** (the source's "cryptographic tokens" is wrong: holding an `rkey` plus address and queue pair is what authorises a remote write, which is why Vetra treats it as a capability, never as a secret) | the host driver stack (`libibverbs`/`libmlx5`) is a runtime dependency of the transport; Vetra never inlines its assembly (the source's `ibv_post_send` "assembly" is not from `libmlx5`) |
+| Rendezvous | rank 0 listens, ranks exchange a 128-byte opaque unique id, device handles and queue-pair numbers through a key-value store; sockets and `epoll` are ordinary Linux syscalls (`socket 41`, `setsockopt 54`, `bind 49`, `listen 50`, `sendmsg 46`, `recvmsg 47`, `epoll_wait 232`, `epoll_create1 291` on x86-64) | handled by the network engine; the informal syscall listing was numerically right but is not what `c10d::TCPStore` literally executes |
+
+| Protocol | Layout | Bandwidth efficiency | Ordering mechanism |
+| :--- | :--- | :---: | :--- |
+| `Simple` | bulk slices through a ring buffer (`4 MiB` default divided into 8 steps: `512 KiB` slices) | ~100 % of the link | data stores, `fence.acq_rel.sys` (or `.gpu` intra-node), then a head/tail counter update |
+| `LL` | 8-byte unit = 4 data bytes + 4-byte flag, written with one 64-bit store | 50 % | the 64-bit store is atomic: data and flag arrive together; receiver polls the flag, no fence |
+| `LL128` | 128-byte line = 120 data bytes + 8-byte flag | 93.75 % | requires 128-byte stores to be delivered in order and atomically: true on NVLink, **not** over PCIe or the network |
+
+The thread-to-byte assignment inside an LL128 line (the informal source: lanes `0..29` carry 4 bytes, lanes `30..31` the flag) is not NCCL's documented layout and is not specified here. The latency numbers quoted in the source (`1.2 us`, `1.5 us`, `6 us`) are not published constants.
+
+## 1.9 Cross-Stream Ordering and the Monotonic-Counter Rule
+
+Vetra uses only documented synchronisation: events (`cuEventRecord` / `cuStreamWaitEvent`), stream-ordered memory (`cuMemAllocAsync`/`cuMemFreeAsync`), and, inside kernels, `mbarrier` and scoped fences (Section 1.6). The informal source claimed to show the x86-64 instructions inside `libcuda` that write `NV_FIFO_METHOD_SEMAPHORE_*` packets with constants such as `0x20020000c0010000`; these are not documented, not reproducible, and **not specified** (Section 6.8).
+
+Rule: a cross-stream dependency is a **timeline counter** with `signal(n)` by the producer and `wait until counter >= n` by the consumer, `n` being the producer's monotonically increasing submission index. The informal FSDP backward pipeline signalled `layer_idx` (which *decreases* during backward) and waited with `>=`; after the first release no later wait on a smaller value could be distinguished from a stale one, and the semaphore array indexes overlapped (`sem_ag_done` at byte 64 + 8 L collides with `sem_grad_ready` at byte 512 for `L >= 56`). With monotonic counters the buffer-reuse edge is `buf_free[slot] >= submission_index(consumer of the previous occupant)`. The counter type is PENDING R5-KERN-03 ([`../engines/tensor-engine.md`](../engines/tensor-engine.md) Section 9.12).
+
+## 1.10 GPU-Initiated RDMA (IBGDA-Style) and the Corrected `mlx5` Work-Request Layout
+
+Status: unverified against hardware; layouts are those of the public `rdma-core` `mlx5` provider structures (verify against `mlx5dv.h` / the PRM before implementing). IBGDA is an **NVSHMEM** transport feature (used by DeepEP); the informal claim that NCCL 2.21 provides IBGDA is not established.
+
+| Item | Corrected fact |
+| :--- | :--- |
+| RDMA-write WQE | control segment `16` bytes (`opmod_idx_opcode` big-endian 32-bit: opcode in bits 7:0 -- `0x08` RDMA write, `0x09` RDMA write with immediate --, WQE index in bits 23:8; `qpn_ds`: QP number in bits 31:8, segment count `ds` in bits 5:0 = `3` for ctrl + remote address + one data segment; signature / fence-CE-SE byte; immediate), remote-address segment `16` bytes (`raddr` be64, `rkey` be32, reserved), data segment `16` bytes (`byte_count` be32, `lkey` be32, `addr` be64): **48 bytes** occupying one 64-byte WQE basic block. The informal "32-byte WQE of four 64-bit words" omits a segment |
+| Endianness | all fields are big-endian: a GPU thread builds them with `prmt`/`bswap`-class byte permutes |
+| Ordering rule | (1) store the WQE blocks, (2) `fence.sc.sys` (or release at `.sys`), (3) update the doorbell record in the queue-pair doorbell-record memory, (4) a second system-scope ordering point, (5) write the 8-byte control-segment word to the NIC's UAR/BlueFlame register (a PCIe write mapped into the GPU address space with `cuMemHostRegister(CU_MEMHOSTREGISTER_IOMEMORY)` or the equivalent driver mapping). Skipping step (3) or (4) lets the NIC fetch a stale WQE |
+| Slot reservation | `atom.global.gpu.add` of the send-queue producer index; the slot index is `idx & (queue_depth - 1)` (queue depth a power of two), and the producer must not run more than `queue_depth` WQEs ahead of completions |
+| Completion polling | the `mlx5` CQE is **64 bytes**; the last byte (offset `63`) is `op_own`: bit 0 = owner bit (flips each time the CQ wraps), bits 7:4 = opcode, and `wqe_counter` is the be16 at offset `60`. The informal PTX loaded the 32-bit word at offset `60` and tested its bit 0, which is the low bit of `wqe_counter`, not the owner bit |
+| Where it is worth it | removes a host proxy hop on small, frequent messages (MoE token dispatch); for large messages the host-proxy path has the same wire bandwidth |
+
+## 1.11 In-Register INT4 Dequantization in PTX (Magic Number and `lop3`)
+
+Valid-form fragment (**not assembled: `ptxas` is not available here; PTX validity is unchecked; not run on a GPU**). The arithmetic it relies on was verified exhaustively in a binary16 model and its x86 equivalent was executed (x86-64 table Section 5.13). `lop3.b32` takes register or immediate inputs `a, b, c` and an 8-bit truth table; `(a & b) | c` has table `(0xF0 & 0xCC) | 0xAA = 0xEA`.
+
+```ptx
+// 8 unsigned nibbles in %w -> 4 x f16x2 holding (q - 8) * scale.  Pair p holds weights (p, p + 4) (low half = weight p).
+// %scale: f16x2 {s, s}.  Constants: mask 0x000f000f, magic 0x64006400 (= {1024, 1024}), bias 0xe408e408 (= {-1032, -1032}).
+mov.b32      %bias, 0xe408e408;
+lop3.b32     %t0, %w, 0x000f000f, 0x64006400, 0xea;     // {1024 + w4, 1024 + w0}
+add.rn.f16x2 %t0, %t0, %bias;                           // {w4 - 8, w0 - 8}, exact
+mul.rn.f16x2 %o0, %t0, %scale;                          // one rounding
+shr.b32      %s1, %w, 4;
+lop3.b32     %t1, %s1, 0x000f000f, 0x64006400, 0xea;    // pair 1 = (w1, w5); shifts 8 and 12 give pairs 2 and 3
+// Shift-free variant for the odd pairs (Marlin technique): mask 0x00f000f0 gives 1024 + 16 q;
+//   fma.rn.f16x2 %o, %t, {1/16, 1/16} (0x2c002c00), {-72, -72} (0xd480d480)  ==  q - 8, exact.
+// Feed %o0..%o3 straight into mma.sync / wgmma as the A/B register fragments; accumulate in f32.
+```
+
+Rules (also in [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Section 9.9): valid only for 4-bit codes (a code of `>= 1024` would overflow into the exponent); signed zero point `8` for `uint4b8`; the subtract is exact, the scale multiply rounds once; the weight tensor is permuted offline so that the pair order equals the MMA fragment order; INT4 -> FP16 through `cvt` (`I2F`) instead is correct but slower. The informal source's "2 clock cycles" and "3 instructions" are not accurate (per pair: at most one shift, one `lop3`, one subtract, one multiply).
+
+## 1.12 Attention Kernel Scheduling: Valid Operand Forms (Hopper)
+
+Only instruction-form facts; the scheduling policy is [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Section 9.10 (not run on the host, PTX unchecked).
+
+| Form | Rule |
+| :--- | :--- |
+| `wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 {d0..d31}, a-desc, b-desc, p, 1, 1, 0, 1;` | `p` is a **predicate** (`setp.ne.b32 p, scale_d, 0`); `imm-scale-a/b` are `1` or `-1`; `imm-trans-a/b` are `0`/`1` and are accepted only for the 16-bit element types; `{d0..d31}` are **32 distinct** `f32` registers for `n64` (`N/2` per thread) |
+| `A` from registers | `wgmma...m64nNk16.f32.bf16.bf16 {d}, {a0,a1,a2,a3}, b-desc, p, 1, 1, 1;` (no `imm-trans-a`): the `P` tile from softmax becomes the register `A` fragment (`cvt.rn.bf16x2.f32 d, hi, lo` packs `d = {hi, lo}`) |
+| Ordering | `wgmma.fence.sync.aligned` before the first `wgmma` that reads registers written by other instructions; `wgmma.commit_group`; `wgmma.wait_group.sync.aligned N` waits until at most `N` groups are pending (`N >= 1` keeps one MMA group in flight while softmax runs) |
+| Named barriers | `bar.sync id, nthreads;` and `bar.arrive id, nthreads;` with `id` in `0..15` (id `0` is the CTA barrier) and `nthreads` a multiple of 32; a barrier's participants all name the same `nthreads` |
+| Register rebalancing | `setmaxnreg.inc.sync.aligned.u32 N` / `setmaxnreg.dec.sync.aligned.u32 N` executed by all warps of a warpgroup, `N` a multiple of 8 in `24..256`; the kernel must be launched with a per-thread register count that makes `dec` legal (`N` not above the current allocation) |
+| Softmax | `ex2.approx.ftz.f32`; row max across the four lanes of a quad: `shfl.sync.bfly.b32 d, a, 2, 0x1f, 0xffffffff;` then lane xor `1` |
+
+## 1.13 Ledger of Defects Corrected from the Informal Source (PTX/GCN/transport items)
+
+The full ledger, including non-GPU items, is [`../engines/tensor-engine.md`](../engines/tensor-engine.md) Section 9.11. Items specific to this document: `CUtensorMap` is 128 bytes (Section 1.3 already used 128); `fence.proxy.async` is not needed after a TMA-written tile is observed through its `mbarrier`; `wgmma` scale-d is a predicate; PTX has no `[reg + reg]` addressing; `ld.global.nc` must not read data written by the same kernel; `vote.sync` must be executed by every lane named in its member mask; `gfx942` cache-policy bits are `sc0 sc1 nt` (Section 6.8); `s_and_b64` cannot take a 64-bit literal; the NCCL LL128 lane layout, the `NV_FIFO_*` packet constants, the NVLS SASS names, the NCCL-IBGDA version claim and the 32-byte WQE are unverified or wrong and are not specified.
+
 ---
 
 # 2. AMD GPU ARCHITECTURE (CDNA & RDNA GCN ISA)

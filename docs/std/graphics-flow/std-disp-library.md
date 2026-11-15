@@ -1140,3 +1140,89 @@ Checked on the development host (Linux x86-64): **HEADER** = compiled and printe
 The ioctl numbers encode direction, size and type through `_IOWR`; they are identical on x86-64, AArch64 and RISC-V (generic ioctl encoding) and differ on architectures with another direction-bit layout (MIPS, PowerPC, SPARC: **DOC**, UNVERIFIED); a binding must compute them from the structure size, as `<drm/drm.h>` does, and not store the hexadecimal literals.
 
 **Buffer sharing and flip, as a contract.** (1) A client exports a GPU buffer as a dma-buf file descriptor (`DRM_IOCTL_PRIME_HANDLE_TO_FD`, or GBM/Vulkan external memory) and sends the **descriptor**, not the pixels, over the Wayland Unix socket as `SCM_RIGHTS` ancillary data of `sendmsg` (`46`). Correction to the source's description: the kernel attaches references to the open file descriptions to the message at `sendmsg` and installs **new** descriptor numbers in the receiver's table when the compositor calls `recvmsg` (`47`); the descriptor number differs between the processes, and the pixel memory is shared, never copied (**DOC**: `unix(7)`, `cmsg(3)`). The Wayland-level negotiation uses `zwp_linux_dmabuf_v1` (**DOC**, UNVERIFIED). (2) The compositor or a direct-scanout application commits framebuffers to planes with `ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &req)` (`0xC03864BC`), flags `DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_NONBLOCK = 0x201` to get a completion event without blocking, preceded by the same request with `DRM_MODE_ATOMIC_TEST_ONLY` (`0x100`) to validate bandwidth and plane constraints; a rejected test or commit maps to `ERR_DISP_ATOMIC_COMMIT_FAILED` and missing DRM master to `ERR_DISP_DRM_MASTER_DENIED` (8.1). The kernel waits on the buffer's fences before latching the new surface address at the next vertical blank (**DOC**: kernel DRM documentation). The source's `sys_ioctl` number `16` and the constant `0xC03864BC` are correct; its claim that the display engine reads "tile or linear" buffers is governed by the `DRM_FORMAT_MOD_*` modifier of the framebuffer (`DRM_FORMAT_MOD_LINEAR = 0`), which a plane must advertise through its `IN_FORMATS` property.
+
+---
+
+# 14. VERIFIED TEXT SHAPING, GLYPH RENDERING, COMPOSITOR AND SCANOUT CONCEPTS
+
+This section records the checked facts behind `TextShaper`, `GlyphRun`, `Canvas2D::draw_text_layout`, `CompositorEngine` and the scanout pipeline of Section 10, so that the parts of the saved chat's graphics chapter that concern text and display are stated correctly. It changes no signature. Labels: **RUN** = executed C program on the development host (gcc 15.2.0), **EXACT** = integer arithmetic, **HEADER** = the host's `/usr/include/drm` and syscall headers (13.5), **DOC** = vendor, protocol or standard text, **UNVERIFIED** (FreeType, HarfBuzz, Cairo, Skia, GTK, LVGL, Dear ImGui, Wayland and Vulkan are not installed on the host). Pixel arithmetic that the text path shares with the 2D library (exact `/255`, premultiplication, sRGB, distance fields, top-left rule) is in [`std-graphics-library.md`](std-graphics-library.md) Sections 16 and 17.
+
+## 14.1 The text pipeline, stage by stage
+
+| Stage | What it computes | Vetra surface | Notes |
+| :--- | :--- | :--- | :--- |
+| 1 itemise | split the string into runs of one script, one direction and one font: Unicode bidirectional algorithm (UAX #9), script itemisation, font fallback | `TextShaper::layout` (4.2: "UAX #9 bidi, UAX #14 line breaking, font fallback") | a codepoint no fallback font covers yields `ERR_DISP_FONT_NOT_FOUND` |
+| 2 map to glyphs | `cmap`: codepoint to glyph id, per font | inside `layout` | |
+| 3 shape | OpenType `GSUB` (substitution: ligatures, contextual forms, mark composition) then `GPOS` (positioning: kerning, mark attachment, cursive); output per glyph: glyph id, advance, offset, cluster index into the source text | inside `layout`; result in `GlyphRun.glyph_ids` and `positions` | advances and offsets are in font design units scaled to the size; shaping depends on script, language and enabled features, so the same text can shape differently per run |
+| 4 line breaking | break opportunities (UAX #14), width fitting (`TextStyle.max_width`), alignment | `TextLayout.line_ranges` | |
+| 5 hinting and outline load | scale the outline to the pixel size, optional grid-fitting | font backend | sizes are 26.6 fixed point (below) |
+| 6 rasterise | coverage bitmap per glyph: 8-bit grey, 3x horizontal subpixel (LCD), or a distance field | glyph cache in the `$tier1_vram` atlas (13.2) | bitmap or field is a style decision, 14.3 |
+| 7 place and blend | glyph quads at `positions`, coverage times paint, blended per the canvas blend space | `Canvas2D::draw_text`, `draw_text_layout` | blend space rule: 14.2 |
+
+Rules: the shaping result depends only on `(text, TextStyle, font bytes)`, never on the window system, so it is cached by `(font id, size, text hash)` (GUI library, rendering section) and is identical on every backend; rasterisation (stages 5 to 7) may differ per backend within the tolerances of 13.4. Glyph cache key: `(font id, glyph id, size in 1/64 px, subpixel offset class, render mode, hinting mode)`; a glyph positioned at a fractional pixel offset is rasterised for the nearest offset class (commonly quarter pixels) and reused. When the atlas is full after eviction the draw fails with `ERR_DISP_GLYPH_ATLAS_FULL` (8.1). PENDING CONVENTION R5-SPEC-30: `TextShaper` exposes no per-glyph `cluster` map, no OpenType feature list, no language tag and no vertical-text control; `GlyphRun` carries only ids and positions, so selection, caret positioning inside ligatures and font features are not expressible until the owner extends `TextStyle` and `GlyphRun`. PENDING CONVENTION R5-SPEC-32: the glyph-cache key, the subpixel offset quantisation (the quarter pixel above is the proposal) and the eviction policy are not part of any type here.
+
+## 14.2 Glyph rasterisation facts and the blend-space rule
+
+| Fact | Value / rule | Check |
+| :--- | :--- | :--- |
+| Fixed point of outline coordinates and sizes | 26.6: one pixel = 64 units; a 12 pt font at 96 dpi is `12 * 96 / 72 = 16` px = `1024` units | **EXACT**; FreeType's convention, **DOC** |
+| LCD rendering, filtered | rasterise at 3x horizontal resolution (one sample per colour stripe, order R, G, B for the usual panel), then a 5-tap FIR across the subpixels; the default filter weights are `0x08 0x4D 0x56 0x4D 0x08`, the light filter `0x00 0x55 0x56 0x55 0x00` | taps and sums **DOC**; the sums are `256` for both (**EXACT**): unit gain, no brightness change |
+| Response of the filters to a vertical edge (subpixel coverage `0` then `255`; subpixels `5..11` around an edge at subpixel `8`) | default: `0 7 84 170 247 255 255`, light: `0 0 84 170 255 255 255` | **RUN**; the default spreads the edge over 5 subpixels (more fringe suppression, softer), the light over 3 |
+| LCD rendering, unfiltered ("Harmony") | FreeType builds without the patented filter shift the coverage per colour channel by a third of a pixel instead of filtering | **DOC**, **UNVERIFIED**: availability depends on how the library was configured |
+| Per-channel blending | `out_c = dst_c + (paint_c - dst_c) * cov_c / 255` for each colour channel `c` with its own coverage `cov_c`; needs dual-source or per-channel blending and is meaningful only on an RGB-striped panel in a known orientation | formula **EXACT**; needs the exact `/255` of 16.6 |
+| Blend space of the coverage | a half-covered black pixel on white is `127` when the coverage is applied to sRGB-encoded values and `187`/`188` in linear light (17.2); engines compensate with a luminance-dependent contrast and gamma pre-adjustment of the coverage (Skia, FreeType-based stacks: **DOC**), which is not an exact function and is therefore a backend choice | **RUN** for the two numbers |
+| Determinism | LCD filtering, hinting and the pre-adjustment depend on the font backend and the panel; deterministic pixel tests use grey anti-aliasing, no hinting and no LCD (GUI library, test section) | consistent with 4.2's analytic-coverage contract |
+
+Vetra rule: `Canvas2D` coverage blends premultiplied and sRGB-encoded by default (4.2 rasterisation contract: the Skia/Cairo/CSS behaviour); with `set_blend_in_linear(true)` the same coverage is applied in linear light, which makes thin glyphs lighter (17.2 numbers). Subpixel (LCD) text is a rendering option of the device, never of the shaping result. PENDING CONVENTION R5-SPEC-31: neither `TextStyle` nor `Canvas2D` has a field selecting grey versus LCD coverage, the LCD filter, the hinting mode or the panel stripe order; those defaults are backend-defined and not reproducible until added.
+
+## 14.3 Bitmap, signed-distance and path rendering of text
+
+| Approach | Strength | Limit | Vetra |
+| :--- | :--- | :--- | :--- |
+| Hinted bitmap glyphs in an atlas | sharp at small sizes, supports LCD | one entry per size and subpixel offset; blurry or blocky when scaled | `draw_text` default |
+| Signed distance field (one channel) | one atlas entry serves a range of sizes; cheap outline, glow and shadow | rounds corners; no hinting; edge fidelity set by field resolution and `px_range` | `blit_msdf_glyph` with a single-channel atlas; formulas in graphics 17.4 |
+| Multi-channel distance field | sharp corners at any size | about `10` px and below the reconstruction degrades; three channels of storage | `blit_msdf_glyph`; `inspect_msdf_font_atlas` (GUI library) |
+| Direct outline filling (Bezier flattening or analytic coverage) | exact at any size, no atlas | costs per frame; needs the coverage rule of 4.2 | `Canvas2D::fill_path` with glyph outlines |
+
+The path used for a draw is chosen by size and transform: small and unrotated uses bitmaps, large or animated scale uses fields or paths. This choice and its thresholds are a backend policy (not specified, see R5-SPEC-31).
+
+## 14.4 Compositor and scanout model
+
+| Step | Wayland-style system (**DOC**) | Kernel display (HEADER, 13.5) | Vetra |
+| :--- | :--- | :--- | :--- |
+| Client draws into a buffer | shared memory (CPU) or a GPU buffer shared as a dma-buf descriptor | dma-buf descriptor from `DRM_IOCTL_PRIME_HANDLE_TO_FD` | `Swapchain` image (3.2) |
+| Client hands the buffer over | attach the buffer to the surface, report the damaged region, commit; the compositor sends a frame callback when it is a good time to draw again | descriptor travels as `SCM_RIGHTS` data over the Unix socket, received as a new descriptor number (13.5 contract) | `acquire_next_image` / present (3.2) |
+| Compositor collects | surfaces form a tree with positions and damage; unchanged regions are not recomposited | none | `CompositorEngine::invalidate_rect`, `composite_frame` (6): returns the number of damaged layers redrawn |
+| Output | either composite into a scanout buffer, or place one client buffer directly on a hardware plane (direct scanout) when format, modifier, size and scaling permit | planes, CRTC and connector are programmed by one atomic request with properties (framebuffer id, CRTC id, source and destination rectangles); test-only request first | `submit_kms_vrr_pageflip` stage of the Section 10 pipeline |
+| Timing | the compositor aims at the next vertical blank; the presentation feedback event reports the actual time | the new framebuffer takes effect at a vertical blank; a flip event is signalled; at 60 Hz one frame is `16.667` ms; with variable refresh the blank is extended within the monitor's range | `PresentMode`, VRR pacing (3.1, 3.2) |
+| Synchronisation | the client's rendering must be finished before scanout reads the buffer: implicit sync (the kernel waits on the buffer's fences) or explicit sync objects | fences on the dma-buf | PENDING CONVENTION R5-SPEC-33 |
+
+PENDING CONVENTION R5-SPEC-33: `$std::disp` has no type for importing an external (dma-buf) buffer from another process, for a frame callback, for presentation feedback or for an explicit synchronisation object; `Swapchain` and `Framebuffer` model only buffers the library allocates. The constants and the call sequence of 13.5 are what a binding needs; the typed Vetra surface is not defined. Damage handling inside a window (dirty rectangles, layer culling) is complete in Section 6.
+
+## 14.5 Library roles (vendor trivia as a table only)
+
+| Library | Role in the stack | Vetra counterpart |
+| :--- | :--- | :--- |
+| HarfBuzz | shaping (stages 2 and 3 of 14.1); input: font, run text, script, direction, language, features | `TextShaper::layout` |
+| FreeType | outline loading, hinting, grey, LCD and distance-field glyph bitmaps (stages 5 and 6) | glyph backend of `Canvas2D` |
+| Cairo, Skia | 2D vector canvases: paths, strokes, gradients, blend modes, clips, layers | `Canvas2D`, `Canvas2DExt`, `$std::graphics::canvas` |
+| Pixman | software compositing and scanline rasterisation of the 2D libraries | the software backend of `Canvas` (graphics 12.1) |
+| Dear ImGui | immediate-mode UI: emits vertex and index buffers and clip rectangles each frame; no retained tree | the immediate path of `Canvas2D`; the retained path is `UiNode` + `CompositorEngine` |
+| GTK, LVGL | retained widget toolkits (GTK on a window system and a GPU, LVGL for small displays with a partial-refresh frame buffer) | `UiNode` tree and the GUI library (`RetainedApp`); the partial-refresh model corresponds to damage rectangles |
+| Wayland, X11, Win32 composition, Quartz | window systems: surfaces, input, buffer exchange | `$std::disp::window` and the platform matrix (8.3) |
+| DRM/KMS | kernel display: planes, CRTCs, connectors, atomic commit, page flip events | `submit_kms_vrr_pageflip`, `ERR_DISP_ATOMIC_COMMIT_FAILED` |
+
+## 14.6 Corrections to the source material (text, compositing and scanout)
+
+| Claim in the saved chat | Checked statement |
+| :--- | :--- |
+| FreeType LCD rendering = "3x horizontal resolution, 5-tap FIR (ClearType), per-channel alpha" | accurate for the filtered mode; the default filter taps are `08 4D 56 4D 08` (sum `256`), the light filter `00 55 56 55 00` (sum `256`); builds without the filter use the unfiltered shifted-coverage mode instead (14.2, **DOC**) |
+| "no chromatic aberration" from the FIR | the filter reduces colour fringes, it does not remove them; the edge response in 14.2 spreads over 5 subpixels |
+| SDF text "blends in 1 cycle with 3 instructions" | the formula is `smoothstep` of the bilinear field value (graphics 17.4); timings are hardware facts **UNVERIFIED** |
+| `DRM_IOCTL_MODE_ATOMIC_COMMIT = 0xC03864BC` with flags `PAGE_FLIP_EVENT | ATOMIC_NONBLOCK` in the ioctl assembly | the constant and flag values are right (13.5); but the flags live in the `flags` field of `struct drm_mode_atomic` (offset 0), not in a register argument: the listing only sets `edi`, `esi`, `rdx` and issues the call, so its comment about flags describes data that must already be in the request; `ioctl` returns `-errno` in `rax`, and `syscall` clobbers `rcx` and `r11` |
+| "kernel duplicates the struct file pointer into the compositor's fd table at sendmsg" | the reference travels with the message and a new descriptor is installed at `recvmsg` (13.5) |
+| Compositors "pass Wayland pixels over the socket as zero-copy": no pixels are sent | correct in effect for dma-buf and shared-memory buffers: only a descriptor is sent (13.5) |
+| Text pipeline = "HarfBuzz (GPOS/GSUB) + FreeType" | omits itemisation, bidi, line breaking and fallback (14.1 stages 1 and 4), which decide what the shaper receives |
+| Display engine "DMA-reads the surface at vertical blank" | the engine reads the scanout buffer continuously, line by line; the new base address is latched at the vertical blank (**DOC**) |
+
+Test obligations (for `$test` blocks): shaping determinism (same `(text, style, font)` gives identical `GlyphRun` on every backend); the filter sums `256` and the edge response vectors of 14.2; the blend-space numbers of graphics 17.2; the unit conversion `12 pt` at `96 dpi` is `16` px = `1024` units of 26.6; a missing glyph gives `ERR_DISP_FONT_NOT_FOUND`; a full atlas gives `ERR_DISP_GLYPH_ATLAS_FULL`.

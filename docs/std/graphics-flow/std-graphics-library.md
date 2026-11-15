@@ -1130,3 +1130,75 @@ At each integer major-axis step the two pixels straddling the line get coverage 
 | GPU textures "stored in Morton Z-order" | a CPU-side simplification; vendors use proprietary tilings (**DOC**) |
 | NVIDIA SASS listings (`IPA.P.PASS`, `FSWZADD`, `TEX.SCR.B`, `OUT.FINAL`, `TTUOPEN`), "ROP does Porter-Duff" | opcode names and operand forms are **UNVERIFIED** (no NVIDIA toolchain on the host); `OUT.FINAL` is, to the best knowledge of this review, a geometry/vertex output opcode, not a fragment export; the SASS set changes per architecture generation, so none of these is normative |
 | AMD RT hardware "performs ray-AABB and Moller-Trumbore in silicon" like NVIDIA's RT core | `image_bvh_intersect_ray` instructions test boxes and triangles; BVH **traversal** runs in the shader on AMD RDNA2/3 (**DOC**, UNVERIFIED); RDNA3 interpolation is `v_interp_p10_f32`/`v_interp_p2_f32`, not the GCN `v_interp_p1_f32` of the listing |
+
+---
+
+# 17. VERIFIED FIXED-POINT EDGE FUNCTIONS, BLENDING SPACE, PREMULTIPLICATION AND DISTANCE-FIELD CONTRACTS
+
+This section extends Section 16 with the parts of the saved chat's graphics chapter that 16 does not pin down: the exact top-left rule on a fixed-point grid, what floating-point edge functions may and may not do, the numeric consequence of blending in sRGB versus linear light, the rounding of premultiplication, and the reconstruction formulas of distance-field text. Labels as in Section 16: **RUN** = C program (gcc 15.2.0, x86-64, executed; random inputs from a fixed xorshift64 seed), **EXACT** = integer or rational arithmetic, **DOC** = standard or vendor text, not re-checked (**UNVERIFIED**; the host has no FreeType, HarfBuzz, Wayland or Vulkan headers). Text shaping and glyph rendering are in [`std-disp-library.md`](std-disp-library.md) Section 14.
+
+## 17.1 Edge functions on the 24.8 grid, the top-left rule, and floating-point evaluation
+
+**Definitions (EXACT).** Vertices are snapped to a `1/256` pixel grid and stored as integers `X = round(256 x)`; the sample of pixel `(i, j)` is its centre `(256 i + 128, 256 j + 128)`. For a directed edge `a -> b` with `d = b - a`, the edge value is `E(p) = (p.x - a.x) * d.y - (p.y - a.y) * d.x` (a 16-fractional-bit integer). The triangle is oriented so that all three values are positive in the interior (swap two vertices when the signed area is negative; a zero area is culled before any pixel test). A sample is covered when every edge value is `> 0`, or `== 0` and the edge is a **top or left edge**. In the convention `y` down, interior `E > 0`: an edge is *left* when `d.y > 0` and *top* when `d.y == 0 and d.x < 0`. (The mirror convention, `d.y < 0` and `d.y == 0 and d.x > 0`, is equally watertight; the one in this paragraph is the contract of `$std::graphics::raster`.) The rule is implemented by comparing against zero with the bias `+0` for top-left edges and `+1` for the others: covered iff `E >= bias` with `bias = 0` for a top-left edge and `1` otherwise; integer values make the two formulations identical.
+
+| Check | Result |
+| :--- | :--- |
+| **RUN/EXACT**: `4 483` random convex quadrilaterals on a `32 x 32` pixel grid (vertices on whole pixels, half pixels and `1/256` units, so exact ties are frequent), split along a diagonal into two triangles that share an edge with opposite directions; every pixel centre tested against both triangles | with the rule above: `0` pixels drawn twice and `0` mismatches against the quadrilateral outline rule (`743 858` covered pixel samples); with the plain `E >= 0` test: `2 699` pixels drawn twice. Shared edges are therefore watertight only with the bias |
+| Width of the edge value | `E` has 16 fractional bits, so for coordinates inside a window of `S` pixels `abs(E) <= 2 (256 S)^2`: `2^29` for `S = 64`, `2^31` for `S = 128` (overflows `i32`), `5.5e11` for a `2048` pixel guard band. The `i32` lanes of the AVX-512 listing of 16.4 (`vpaddd`) are valid only for tile-local values (a window of at most `64` pixels around the sample origin, with the tile-origin value computed in `i64` and rebased); a whole-screen edge value needs `i64` (or `f64`, exact below `2^53`) |
+| **RUN**: floating-point edge function `(px - ax)*(by - ay) - (py - ay)*(bx - ax)` in `f32` on grid-snapped vertices, `200 000` samples placed exactly on an edge (true ties) on screens of `64`, `512` and `4096` pixels | plain multiply, multiply, subtract: result exactly `0` in all `3 * 200 000` cases (both products round identically because they are equal); **with the product-subtract contracted to an `fma`**: nonzero for `1 346` of `99 448` ties at `64` px, `47 074` of `113 334` at `512` px, `99 609` of `114 218` at `4096` px, because one product is rounded and the other is not. A contracted evaluation turns ties into arbitrary signs, which is exactly the crack or double-draw the top-left rule exists to prevent |
+| **RUN**: the same, samples offset by one grid unit (`1/256` px) from the edge | `0` sign errors for plain and for fused `f32` on the three screen sizes (so the failure is confined to ties) |
+
+Rules for `TiledRasterizer2D3D` (4.2, whose text names `f32x4` edge steps with a strict top-left rule): (1) the conformance path evaluates edge functions in integers; (2) a floating-point path is conforming only when the snapped values and the evaluation are non-contracting (`$fp_contract` off for this kernel, [`../systems/std-simd-library.md`](../systems/std-simd-library.md)), the screen is at most `4096` pixels and the grid is `1/256` (the tested envelope); (3) the incremental step `E += A` per pixel and `E += 16 A` per 16-pixel span is exact in integers and accumulates rounding in floats, so `f32` stepping is re-seeded from an exact value per tile. PENDING CONVENTION R5-SPEC-34: the configured subpixel precision (4.2 describes `f32x4`; this section fixes the contract at 8 fractional bits) is not an attribute of `TiledRasterizer2D3D`; until the owner adds `$attr: $subpixel_bits`, the 8-bit grid is the conformance default.
+
+## 17.2 Blending in linear light versus in sRGB
+
+`to_linear` and `to_srgb` are the IEC 61966-2-1 curves of 16.7 (`0.04045` and `12.92` for decoding; `0.0031308` and `12.92` for encoding; exponent `2.4`; the two thresholds are different numbers because they live on opposite sides of the curve). Known answers (**RUN**, double precision, round-half-up to 8 bits):
+
+| Case | sRGB-encoded blend | Linear-light blend, encoded |
+| :--- | :-: | :-: |
+| black, alpha `128/255`, over white | `127` | `187` (linear `0.498039`) |
+| black, alpha exactly `0.5`, over white (or white over black) | `127.5` (`128` or `127` by the rounding rule) | `188` (`187.516`) |
+
+So a half-covered black glyph edge on white is `127` in sRGB blending and `187`/`188` in linear blending: a `60`-code difference, which is why "gamma-correct" text and alpha masks look lighter (thinner) and shaded gradients look different. The contract follows `Canvas` (12.1 and 12.4): blending is on **premultiplied** pixels, in linear light only when the canvas is created for it (`ColorSpace::Srgb8Blend` opts into encoded blending explicitly) and the 2D layer of [`std-disp-library.md`](std-disp-library.md) 4.2 keeps premultiplied sRGB-encoded as its default with `set_blend_in_linear(true)` as the switch (the same trade-off as Skia, Cairo and CSS). Storage rules checked: a linear value kept in 8 bits collapses the dark codes (**RUN**: sRGB codes `0..6` all become `0`, `7..12` become `1`; `183` distinct values survive of `256`), so linear blending needs `f16`, `f32` or 16-bit storage (16.7); the last code on the linear segment of the decoder is `10` (`10/255 = 0.0392 <= 0.04045 < 11/255`); the encoder constants make the curve continuous only up to `2.9e-8` (16.7).
+
+## 17.3 Premultiplication rounding
+
+For 8-bit straight colour `c` and alpha `a`: `premultiply(c, a) = round(c * a / 255)` using the exact division of 16.6; the inverse `unpremultiply(p, a) = min(255, round(p * 255 / a))` for `a > 0`. Both lose information (16.6: `32 385` of `65 280` pairs do not survive the round trip). Known answer (**RUN**): `(c, a) = (200, 100)` gives `p = 78` and back `199`. Compositing stays premultiplied and converts once at the boundary; coverage masks multiply the premultiplied pixel by `coverage / 255` with the same exact division (analytic coverage `0..255`, Section 12.1).
+
+## 17.4 Distance-field text: reconstruction formulas and known answers
+
+| Item | Contract |
+| :--- | :--- |
+| Single-channel field | the atlas texel stores `d` (distance to the glyph edge, signed, scaled so that the stored range covers `px_range` screen pixels and the edge sits at `0.5`); bilinear filtering of the stored `d` is the reconstruction |
+| Anti-aliased alpha | `alpha = smoothstep(0.5 - w, 0.5 + w, d)` with `smoothstep(e0, e1, x) = t*t*(3 - 2t)`, `t = clamp((x - e0)/(e1 - e0), 0, 1)` and `w` half the screen-space width of one pixel in field units (`w = 0.5 * fwidth(d)` or `0.5 / px_range * (screen px per texel)`); **EXACT** values for `e0 = 0.4`, `e1 = 0.6`: `d = 0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.7` give `0, 0, 0.15625, 0.5, 0.84375, 1, 1` |
+| Multi-channel (MSDF) | `d = median(r, g, b)` with `median(a, b, c) = max(min(a, b), min(max(a, b), c))`, then the alpha formula; `median(0.2, 0.8, 0.6) = 0.6`. Corners are kept sharp because each channel is exact for a different edge subset; below about `10` px (the figure of the GUI library) the reconstruction rounds corners |
+| Hinting and LCD | fields have no hinting and no subpixel colour fringes; they are the "scales freely" option, the bitmap path is the "hinted, small size" option |
+| Cost | one texture fetch (bilinear), one derivative (`fwidth`), one `smoothstep` per fragment (DOC: the "one cycle" claims of the saved chat are not reproducible on the host) |
+
+## 17.5 Quad derivatives and level of detail
+
+Fragments are shaded in `2 x 2` quads so that a derivative is a difference inside the quad: `dFdx(v) = v(x+1, y) - v(x, y)` of the quad's row, `dFdy` the column difference; the *coarse* form uses one pair per quad, the *fine* form one per row/column (**DOC**, graphics API specifications; neither is bit-defined across vendors). Mip level `lambda = log2(rho)` where `rho` is the larger of the lengths of `(dU/dx, dV/dx)` and `(dU/dy, dV/dy)` in texels: a texture magnified to `4` texels per pixel selects `lambda = 2`, exactly (**EXACT**). Because helper lanes of partially covered quads execute (their results are discarded), derivatives are defined at the quad even on triangle edges: the reason GPUs rasterise in quads, not a property of the edge-function test. The software rasteriser reproduces it by evaluating the quad's four attribute values before masking.
+
+## 17.6 Source claims in the graphics chapter not covered by 16.9
+
+| Claim in the saved chat | Checked statement |
+| :--- | :--- |
+| "Testing all 3 edges is a bitwise OR of the three edge values then checking bit 31" | correct as a test of `E >= 0` for all three (**RUN** in 16.4), but it is the `>=` form: ties are inside for both neighbours (`2 699` double-drawn pixels above); the top-left bias must be added before the OR |
+| "Snapped to a 24.8 fixed-point subpixel grid per Direct3D/Vulkan top-left rules" | the grid width is an API choice (D3D11/Vulkan fix at least 8 bits, hardware often more, **DOC**); the rule itself is as in 17.1; and `24.8` coordinates do not fit an `i32` edge product (17.1 table) |
+| Wang's formula "number of segments with no conditional recursion" | correct for a cubic: `n = ceil(sqrt(3 M / (4 tol)))` (16.8, measured `0.976 tol` worst case) |
+| Forward differencing "zero multiplications and exact" | additions only, but not exact in floating point: the error grows with the step count (16.8 gives the measured growth); exact in fixed point with enough fractional bits |
+| "`TLDS`/`TEX` does bilinear interpolation of the distance in 1 cycle", "3-instruction smoothstep" | opcode names and latencies **UNVERIFIED**; `smoothstep` is `clamp`, one subtract and multiplies, about five FMA-class operations |
+| Porter-Duff on the ROP "16 to 64 pixels per clock" | a hardware figure, **UNVERIFIED**; the contract here is the exact arithmetic of 16.6 and 17.2 |
+| "UI libraries blend in sRGB by default" (implied: `sRGB <-> Linear Gamma LUT`) | true for the default of most 2D libraries (**DOC**), and the numeric consequence is the table of 17.2; a 256-entry LUT decodes 8-bit sRGB exactly, encoding needs the formula or a table with more than 256 entries (an 8-bit linear intermediate keeps only `183` distinct values) |
+
+## 17.7 Mapping onto the Vetra graphics structure
+
+| Concept | Vetra home | State |
+| :--- | :--- | :--- |
+| Integer edge functions, top-left rule, tile spans | `TiledRasterizer2D3D::rasterize_mesh_tiled` (4.2) | contract fixed in 17.1; subpixel bits PENDING CONVENTION R5-SPEC-34 |
+| Blend space and premultiplied storage | `Canvas`, `ColorSpace`, `BlendMode` (12.1, 12.4) | 17.2 and 17.3 give the known answers (`$test` vectors) |
+| SDF and MSDF glyph blit | `TiledRasterizer2D3D::blit_msdf_glyph` (4.2) with `px_range` | formulas in 17.4 |
+| Quad derivatives and LOD | `FilterMode::TrilinearMip`, `Aniso*` (4.2) | 17.5 |
+| Glyph shaping and rasterisation, atlas | [`std-disp-library.md`](std-disp-library.md) Section 14 | text pipeline |
+
+Test obligations (for `$test` blocks): the quad watertight test of 17.1 (two triangles, no double draw, outline equality) at `0`, `1/2` and `1/256` pixel vertex offsets; the numbers of 17.2 (`127`/`187`/`188`); `(200, 100) -> 78 -> 199`; the `smoothstep` vector of 17.4; `lambda = 2` for `4` texels per pixel.

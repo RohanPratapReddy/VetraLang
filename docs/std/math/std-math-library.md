@@ -16,7 +16,7 @@
 7. Export Declarations & Worked Example
 8. Errors, Integer Math, Float Utilities & Cross-Language Parity (8.1 error model, 8.2 integer math, 8.3 float utilities, 8.4 accuracy contract, 8.5 worked example, 8.6 tests, 8.7 extended export)
 9. Normative Semantics of Geometry, FFT & GEMM (9.1 conventions, 9.2 Mat4x4, 9.3 Quat4, 9.4 FFT, 9.5 windows, 9.6 GEMM, 9.7 execution classes, 9.8 worked examples, 9.9 tests & benches, 9.10 migration table, 9.11 not provided)
-10. Vectorized Elementary-Function Kernels (10.1 scope and inventory, 10.2 accuracy contract, 10.3 special values, 10.4 argument reduction, 10.5 polynomial kernels and coefficient provenance, 10.6 exp/log range handling, 10.7 derived functions, 10.8 evaluation order and FMA profile, 10.9 lane-count independence, 10.10 per-architecture instruction mapping, 10.11 estimates and `rsqrt`, 10.12 test plan and measured results, 10.13 known-wrong forms, 10.14 API surface, exports and PENDING CONVENTIONs)
+10. Vectorized Elementary-Function Kernels (10.1 scope and inventory, 10.2 accuracy contract, 10.3 special values, 10.4 argument reduction, 10.5 polynomial kernels and coefficient provenance, 10.6 exp/log range handling, 10.7 derived functions, 10.8 evaluation order and FMA profile, 10.9 lane-count independence, 10.10 per-architecture instruction mapping, 10.11 estimates and `rsqrt`, 10.12 test plan and measured results, 10.13 known-wrong forms, 10.14 API surface, exports and PENDING CONVENTIONs, 10.15 special functions, `<math.h>` parity and exact IEEE kernels)
 
 ---
 
@@ -1028,8 +1028,8 @@ These forms appear in published "fast SIMD" kernels (an LLM-written compendium w
 | `NEON` leaf routines that call each other with `bl` and return with `ret` without saving `x30` | the second `bl` overwrites the link register: the routine returns into itself | save/restore the link register in non-leaf routines |
 | NEON `tst v6.4s, v2.4s, v6.4s` | not an AArch64 instruction (`cmtst`) | `cmtst` or `and` + `cmeq` |
 | Gaussian `exp(-x^2)` with `min(abs(x), 9.4)` | for every `abs(x) >= 9.4` returns `4.22e-39` (subnormal) instead of `0` for `abs(x) > 10.2`; the claim "underflows to `0.0f` as soon as `x > 9.4`" is false (`exp(-88.36)` is subnormal) | clamp at the real threshold; split `x*x` into an exact high part and a remainder (the published masking trick is correct) |
-| `erf` from Abramowitz and Stegun 7.1.26 labelled "full precision" | absolute error `1.5e-7` only; `2.1e4` ulp at `x = 1.8e-4` | table-free kernels for `erf` belong to `$std::numerics` (not specified here) |
-| `lgamma` Stirling shifted by `+2` and `tgamma = exp(lgamma)` | absolute error `2.0e-5` at `x = 30`; `tgamma` inherits it times the magnitude (about 70 ulp at `x = 30`); no reflection for `x <= 0` although described | out of scope of this section; see `$std::numerics` accuracy targets |
+| `erf` from Abramowitz and Stegun 7.1.26 labelled "full precision" | absolute error `1.5e-7` only; `2.1e4` ulp at `x = 1.8e-4` | verified kernel: [`std-numerics-library.md`](std-numerics-library.md) Section 19.3 (`erf` `1.19` ulp, `erfc` `2.69` ulp measured) |
+| `lgamma` Stirling shifted by `+2` and `tgamma = exp(lgamma)` | absolute error `2.0e-5` at `x = 30`; `tgamma` inherits it times the magnitude (about 70 ulp at `x = 30`); no reflection for `x <= 0` although described | verified kernels: `std-numerics-library.md` 19.4 (`tgamma` `1.67` ulp: exact factors, no `exp(lgamma)`) and 19.5 (`lgamma`: six fits, Stirling from 12, reflection) |
 | "one Newton step brings `rsqrtps` to full 24-bit accuracy" | one step reaches `2^-22` (`e -> 1.5 e^2` from `1.5 * 2^-12`), about two bits short of the binary32 `2^-24` | 10.11 |
 | hardware estimates presented as cross-ISA reproducible | `RSQRTPS` and `VRSQRT14PS` differ in 96.55 % of inputs | 10.11 |
 
@@ -1075,3 +1075,11 @@ $export: {
 | MATH-VK-5 | `atan` f32 coefficient set and the f64 `atan` as assembly | f32 set fitted (Remez, rounded error `2^-28.3`) but not swept; f64 `atan` measured only through the C implementation of the sequence |
 | MATH-VK-6 | `log2`, `atan2`, `pow` kernels | design targets of 8.4 stand, no verified kernel here |
 | MATH-VK-7 | generic lane-count signature (`Simd[T, N]`) | explicit widths used until the `$std::simd` generic type is defined (that spec marks it PENDING) |
+
+## 10.15 Special functions, `<math.h>` parity and exact IEEE kernels
+
+The kernels of this section are the building blocks of the special-function kernels of [`std-numerics-library.md`](std-numerics-library.md) Section 19, which are executed in snippet 14 of [`../../vetra/x86_64/5-std-math-mldl-advmath.md`](../../vetra/x86_64/5-std-math-mldl-advmath.md): `erfc`, `erf` and the negative-argument `lgamma` call the `exp` and `log` kernels of 10.4 to 10.6 through their 4-lane form (so their bits are the bits of 10.9), `tgamma` uses no `exp` or `log`, `sinpi`/`cospi` have their own exact reduction (`x - k/2`, no `pi` constant). Three facts follow for this section.
+
+1. **Rounding mode.** The `exp` kernel's `(t + SHIFT) - SHIFT` rounding and every `fma`-compensated form assume `RN`; measured, `erfc` reaches `1.7e5` ulp when the rounding control is `Upward` (numerics 19.10). The 10.2 statement "the rounding mode is round-to-nearest-even" is therefore a **requirement on the caller or on the `$fenv` scope** (save, load `MXCSR = 0x1F80`, call, restore), not a property that survives a directed-rounding scope.
+2. **Accuracy of dependents.** A function that composes a kernel of this section with a correctly rounded operation inherits the contract of 10.2 plus the condition of the composition: `erfc` `<= 3` ulp (`exp` `0.75` + table `<= 1.8` + one rounding), `lgamma` for `x < 0` `<= 4` ulp of `max(1, abs(result))`. The tables of numerics 19.3 and 19.5 are Chebyshev interpolants (near-minimax), not exchange-algorithm fits; their floors (`0.8` to `1.8` of `2^-53`) are rounding floors.
+3. **The `<math.h>` parity table.** Every function of C23 7.12, the C++17 special functions and the `<fenv.h>` surface has a row (Vetra name, tier, special values, policy) in numerics Section 20; `log2`, `atan2`, `pow` remain design targets (MATH-VK-6). The exact operations `fma`, `frexp`, `ldexp`, `fmod`, `remainder`, `nextafter` are specified in numerics 20.4 and were compared bit for bit with glibc (`0` mismatches in 3 000 000 pairs each).

@@ -3,6 +3,7 @@
 - **NOTE**: This specification defines the complete C-Compatibility Standard Library (`$std::clib`, aliased as `$std::c`), providing type-safe, `$vmem`-bounded, `$borrow_checker`-verified bindings for all standard C headers exposed in C++: `<cstdint>`, `<cstddef>`, `<climits>`, `<cfloat>`, `<cstdbool>`, `<cstdarg>`, `<cinttypes>`, `<cstdio>`, `<cstdlib>`, `<cstring>`, `<cctype>`, `<cwchar>`, `<cwctype>`, `<cuchar>`, `<ctime>`, `<cassert>`, `<cerrno>`, `<csignal>`, `<clocale>`, and the C23 headers `<stdckdint.h>` and `<stdbit.h>`. Headers whose subject has a first-class Vetra library (`<math.h>`, `<complex.h>`, `<fenv.h>`, `<tgmath.h>`, `<stdatomic.h>`, `<threads.h>`, `<setjmp.h>`, POSIX `<unistd.h>`/`<fcntl.h>`/`<dirent.h>`/`<pthread.h>`/`<dlfcn.h>`) are mapped in Section 1.3 instead of being re-wrapped.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form (e.g., `$bool_true_false_are_defined`, `$source_location`).
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (round 5, decisions)**: Section 13 adds the libc surface map by header (what is bridged, mapped to a Vetra library, or deliberately absent), the interop rules for `FILE`/`_IO_FILE`, `malloc`, `setjmp`/`longjmp`, `<threads.h>` versus `<pthread.h>`, per-OS `errno`, the per-OS kernel-transition matrix, and the errata of the catalogue it was checked against. Facts marked *verified* were run on the build host (glibc 2.43, x86-64 Linux); other OS rows are marked *not verified on host* and carry `PENDING CONVENTION (R5-LIBC-nn)` ids (Section 13.9). No new error codes: `ClibErrorKind` (Section 7.2) is reused.
 - **NOTE (round 2)**: errors are the typed `$enum` `ClibErrorKind` (Section 9.2, band `E14420..E14439`, overflow range; the former ordinals `ERR_CLIB_001`..`ERR_CLIB_012` are documented aliases). Every OS-touching wrapper is an `ASYNC` call (Section 1.2): the calling `$routine` parks, never an OS thread. Pure-memory wrappers (`<cstring>`, `<cctype>`, `snprintf`, `sscanf`, `strtol`) are `COMPUTE`. There is no `SYNC-GATE` in this library.
 
 ## Table of contents
@@ -19,6 +20,7 @@
 10. Full libc inventory: header-by-header coverage matrix (ISO C23, POSIX, glibc counts)
 11. Verified struct layouts, constants and glibc facts (x86-64 Linux, glibc 2.43)
 12. How the core libc services lower per OS kernel family (Linux, Darwin, BSD, NT)
+13. Libc interop rules and decisions: surface status, `FILE`, `malloc`, `setjmp`, threads, `errno`, kernel-transition stability & source errata
 
 ---
 
@@ -54,7 +56,7 @@ C stdio and the OS entry points are blocking by nature. In Vetra every such call
 | :--- | :--- | :--- |
 | `<math.h>`, `<tgmath.h>`, `<complex.h>`, `<fenv.h>` | [`std-math-library.md`](../math/std-math-library.md) | generic `sin`/`cos`/... are overloaded by type; `fenv` rounding/exception flags are the math library's `FloatEnv` |
 | `<stdatomic.h>`, `<threads.h>` (C11 `thrd_*`, `mtx_*`, `cnd_*`, `tss_*`, `call_once`) | [`std-concurrency-library.md`](std-concurrency-library.md) | `thrd_create` -> `Thread::spawn`, `mtx_t` -> `Mutex`, `cnd_t` -> `ConditionVariable`, `once_flag` -> `OnceFlag`, `_Atomic T` -> `Atomic[T]` |
-| `<setjmp.h>` | N-A | `setjmp`/`longjmp` skip `$drop` and break the borrow checker; use `$panic`/`$recover` (error document Section 2) |
+| `<setjmp.h>` | N-A (decision and mapping in Section 13.4) | `setjmp`/`longjmp` skip `$drop` and break the borrow checker; use `$panic`/`$recover` (error document Section 2) |
 | `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`, `<dirent.h>` | [`std-fs-library.md`](std-fs-library.md), [`std-io-library.md`](std-io-library.md) | `open/read/write/close` -> `File`; `stat` -> `FileMetadata`; `opendir/readdir` -> `DirIterator` |
 | `<sys/socket.h>`, `<netdb.h>`, `<poll.h>`, `<sys/epoll.h>` | `$std::net` (std/net) and [`std-io-library.md`](std-io-library.md) | async by construction |
 | `<pthread.h>`, `<semaphore.h>` | [`std-concurrency-library.md`](std-concurrency-library.md) | `pthread_*` -> `Thread`, `Mutex`, `SharedMutex`, `ConditionVariable`, `CoordSemaphore` (`$std::sync::CountingSemaphore` for the permit-weighted form) |
@@ -565,7 +567,7 @@ Slots are exhausted at `E14439`; further variants require a registry extension. 
 | `strcpy`, `strcat`, `strncpy`, `strncat`, `sprintf`, `vsprintf` | no bound / non-terminating | `c_snprintf` / `snprintf_into`, `$std::strings` owned `string` (`c_sprintf`/`c_vsprintf` stay as raw `$unsafe` FFI only) |
 | `strtok` | hidden global state, not thread-safe | `$std::strings::view` split iterators (`strtok_r` is not exported either) |
 | `rand`, `srand` | poor quality, global state | [`$std::math::random`](../math/std-math-library.md) generators (`C_RAND_MAX` exported for ported code only) |
-| `setjmp` / `longjmp` | skips `$drop`, breaks borrow checker | `$panic` / `$recover` |
+| `setjmp` / `longjmp` | skips `$drop`, breaks borrow checker (full decision: Section 13.4) | `$panic` / `$recover` |
 | `atoi`, `atol`, `atof` | no error reporting | `c_strtol`, `c_strtod` |
 | `asctime`, `ctime`, `gmtime`, `localtime` | static buffers | `c_gmtime_r`/`c_localtime_r`, `DateTimeUtc.format` in [`$std::time`](std-time-library.md) |
 | `strerror` | static buffer | `c_strerror_r` |
@@ -927,3 +929,211 @@ The Linux numbers of the rows above are those of Section 9.2 of `std-io-library.
 8. `ATOMIC_VAR_INIT` is not part of C23; `<math.h>`, `<stdlib.h>`, `<time.h>`, `<fenv.h>` lists of the source omit the C23 additions (10.2).
 9. The fastbin range "32 to 160" and tcache "7 per bin" are version-dependent tuning defaults, not fixed ABI facts (11.3).
 10. The NT `SharedUserData` offset `0x7FFE0308` is a Windows 10 x64 implementation detail; software must not rely on it.
+
+---
+
+# 13. LIBC INTEROP RULES & DECISIONS: SURFACE STATUS, `FILE`, `malloc`, `setjmp`, THREADS, `errno`, KERNEL-TRANSITION STABILITY & SOURCE ERRATA
+
+- **NOTE (position)**: Sections 10-12 list *what exists* (per-family counts, verified struct layouts, per-OS lowering of the services); this section states *what Vetra does about it*: which libc functions are bridged, mapped or refused, the interop rules for `FILE`, `malloc` and `setjmp`, the `<threads.h>`/`<pthread.h>` mapping, `errno` per OS, the stability of kernel transitions, and the errors found in the source catalogue.
+- **NOTE (scope)**: this section applies only when a real libc is linked through `$extern: "C"` (glibc, musl, BSD libc, `libSystem`, UCRT). The libc-free path (raw syscalls, `vt_dprintf`) is the *freestanding I/O* of [`std-io-library.md`](std-io-library.md) section 9 and [`std-strings-and-format-library.md`](std-strings-and-format-library.md) section 9 and is not repeated here.
+- **NOTE (what is verified)**: every row marked *verified* was checked on the build host: a Linux x86-64 KVM guest with **glibc 2.43 (Ubuntu)**, GNU `as`, `nm`, `objdump`, `strace`, the glibc development headers under `/usr/include/x86_64-linux-gnu` and the kernel UAPI headers (`asm/unistd_64.h`, `asm-generic/unistd.h`), by reading the headers, disassembling `libc.so.6`, tracing programs, and assembling and executing the snippets of [`../../vetra/x86_64/4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) sections 5.15-5.18 and [`../../vetra/x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md`](../../vetra/x86_64/6-std-systems-net-db-crypto-science-backend-devtools-graphs.md) section 6.16. Rows for FreeBSD, OpenBSD, NetBSD, macOS, Windows and for non-x86 Linux architectures were recalled from the public kernel sources and manuals and are marked *not verified on host* (`PENDING CONVENTION (R5-LIBC-01)`, section 13.9).
+- **NOTE (source)**: the facts below were cross-checked against an LLM-written catalogue (a saved chat transcript, 12 pages). Where that transcript was wrong the correction is in section 13.8; nothing was copied unchecked.
+
+## 13.1 Libc surface map by header
+
+*Status*: **BRIDGED** = a `c_*` wrapper exists in sections 3, 7 or 8; **MAPPED** = the header's subject is a first-class Vetra library and no wrapper exists (section 1.3); **NOT BRIDGED** = deliberately absent (reason given; see also section 7.3).
+
+| Header | Status | Exposed (`c_*`) | Vetra-native replacement | Deliberately not bridged |
+| :--- | :--- | :--- | :--- | :--- |
+| `<stdio.h>` | BRIDGED (3.1) | `c_fopen` ... `c_fwrite`, formatted family, `c_getline`, `c_fmemopen`, `c_flockfile` | `$std::io` (`Reader`, `Writer`, `BufReader`), `$std::fs::File`, `$std::strings` format | `gets`; `tmpnam` (race); `%n`; wide stream I/O (`fwprintf`, `fgetwc`, `fwide`, `ungetwc`, ...); the `_unlocked` forms (use `c_flockfile`); `popen`; every `FILE` field |
+| `<stdlib.h>` | BRIDGED (3.2, 8) | numeric conversion, `c_exit` family, `c_malloc` family, `c_qsort`, `c_bsearch`, environment, `mb*` | `$std::mem` allocators, `sort` of [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md), [`$std::process`](../systems/std-process-library.md) | `rand`, `srand`, `atoi`/`atol`/`atoll`/`atof`, `system`, `strfromd`/`strfromf`/`strfroml` (use the format engine), `memalignment` (use `align_of`), `mallopt`/`malloc_usable_size` (13.3) |
+| `<string.h>` | BRIDGED (3.3) | `c_mem*`, `c_str*`, `c_strerror_r` | `$std::strings` views, slices | `strcpy`, `strcat`, `strncpy`, `strncat`, `strtok`, `strcoll`, `strxfrm` (locale-free), `strerror` |
+| `<ctype.h>`, `<wctype.h>` | BRIDGED, ASCII only | the eleven classes, `c_tolower`, `c_toupper`, five `isw*` | `char32` methods of `$std::strings` | `iswctype`, `wctype`, `towctrans`, `wctrans` (locale class tables) |
+| `<wchar.h>`, `<uchar.h>` | partial | `c_wcslen`, `c_wcscmp`, `c_wmemcpy`, `c_mbrtoc8/16/32`, `c_c8rtomb`/`c_c16rtomb`/`c_c32rtomb` | UTF-8 `string` + `c_mbrtoc32`/`c_c32rtomb` at the edge | `wcscpy` ... `wcsftime`, `wcsto*`, `mbsrtowcs`, `wcsrtombs` (no stream orientation model) |
+| `<time.h>` | BRIDGED (3.4) | `c_time`, `c_clock`, `c_gmtime_r`, `c_localtime_r`, `c_mktime`, `c_timegm`, `c_strftime`, `c_timespec_get*`, `c_nanosleep` | [`$std::time`](std-time-library.md) | `asctime`, `ctime`, `gmtime`, `localtime` (static buffers) |
+| `<math.h>`, `<complex.h>`, `<tgmath.h>`, `<fenv.h>` | MAPPED | none | [`std-math-library.md`](../math/std-math-library.md): generic overloads, `FloatEnv`, `RoundingGuard` | `matherr`/`math_errhandling` side channels; `lgamma` (writes the global `signgam`) |
+| `<threads.h>`, `<pthread.h>`, `<semaphore.h>` | MAPPED | none | [`std-concurrency-library.md`](std-concurrency-library.md), [`std-sync-library.md`](std-sync-library.md) (table 13.5) | `pthread_cancel`, `pthread_cleanup_push`/`pop` (asynchronous cancellation skips `$drop`), `pthread_kill` |
+| `<stdatomic.h>` | MAPPED | none | `Atomic[T]`, `AtomicFlag`, `MemoryOrder` of [`std-sync-library.md`](std-sync-library.md) | `ATOMIC_VAR_INIT` (deprecated in C17, removed in C23) |
+| `<setjmp.h>` | **NOT BRIDGED** | none | `$panic`/`$recover`, `Result`, `$try`/`$catch` | `setjmp`, `longjmp`, `_setjmp`, `sigsetjmp`, `siglongjmp`, `jmp_buf`, `sigjmp_buf` (decision in 13.4) |
+| `<signal.h>` | BRIDGED (3.4) + MAPPED | `c_raise`, `c_signal` (async-signal-safe handlers only) | [`std-interrupts-library.md`](../systems/std-interrupts-library.md), [`std-process-library.md`](../systems/std-process-library.md) | `sigaction`/`sigprocmask`/`sigsuspend` directly; `signal`'s `SIG_DFL`/`SIG_IGN` integer sentinels |
+| `<locale.h>` | BRIDGED, `"C"` only | `c_setlocale` | locale-free formatting | `localeconv`, `lconv` (no locale tables) |
+| `<stdarg.h>` | BRIDGED (types) | `VaList`, `*args` | `*args` packs | `va_copy` on a foreign `va_list` |
+| `<stdbit.h>`, `<stdckdint.h>` | BRIDGED (8) | `stdc_*` generic forms, `ckd_*` | `checked_add` of `$std::num` | on glibc the exported symbols are type-suffixed (`stdc_leading_zeros_uc/us/ui/ul/ull`, verified, `GLIBC_2.39`) and the generic name is a header macro, so the generic `[T]` form lowers to the suffixed call or, better, the inline `lzcnt`/`tzcnt`/`popcnt` of the target |
+| `<inttypes.h>` | BRIDGED (types) | `imaxabs`, `strtoimax` | typed format engine | `PRI*`/`SCN*` macros, `imaxdiv` (use `c_lldiv`) |
+| `<errno.h>`, `<assert.h>` | BRIDGED (3.4) | `c_errno`, `c_set_errno`, `c_assert` | `ErrorCode`, `Errc`, `last_os_error()` ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) 5.3) | the global `errno` lvalue; per-OS capture in 13.6 |
+| `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`, `<dirent.h>` | MAPPED | none | [`std-fs-library.md`](std-fs-library.md), [`std-io-library.md`](std-io-library.md) | `fork`/`vfork` (use `Command::spawn`) |
+| `<sys/mman.h>` | MAPPED | none | `MmapRegion`, `vmem_protect` | `brk`, `sbrk` (legacy, absent from POSIX.1-2008; heap growth is the allocator's business, 13.3) |
+| `<sys/socket.h>`, `<netdb.h>`, `<poll.h>`, `<sys/epoll.h>` | MAPPED | none | `$std::net`; `DefaultSelector` (`epoll` on Linux, `kqueue` on BSD and macOS, IOCP on Windows) | `epoll_*` is Linux-only, not POSIX |
+| `<pwd.h>`, `<grp.h>`, `<sys/utsname.h>`, `sysconf` | **NOT BRIDGED** | none | none owns host-identity queries; `$std::fs::home` and `owner` call `getpwuid_r` internally; `available_parallelism()` replaces `sysconf(_SC_NPROCESSORS_ONLN)` | `getpwnam`, `getgrnam`, `uname`, `gethostname` (`PENDING CONVENTION (R5-LIBC-06)`) |
+
+**Availability of C23 symbols (verified on glibc 2.43)**: `free_sized`, `free_aligned_sized`, `memset_explicit` and `memalignment` are versioned `GLIBC_2.43`; `stdc_*` are `GLIBC_2.39`; `mbrtoc8`/`c8rtomb` `GLIBC_2.36`; `timespec_getres` and the C11 `thrd_*`/`mtx_*`/`cnd_*`/`tss_*`/`call_once` `GLIBC_2.34` (compat aliases `GLIBC_2.28`); `strdup`, `strndup`, `memccpy`, `timegm`, `gmtime_r` are old POSIX symbols. A binary that imports a `2.43` symbol does not load on an older glibc, so the bridge resolves the C23 additions lazily (`dlsym`, the translational engine's `ForeignLibrary::load`) and falls back to `c_free` and `secure_zero` when a symbol is absent (`PENDING CONVENTION (R5-LIBC-07)`). `gets` and `tmpnam` are still exported by this glibc although their prototypes are gone from the headers; absence of a prototype does not imply absence of the symbol, which is one reason the omission list of 7.3 is enforced in the bridge and not left to the header.
+
+## 13.2 `FILE` and `_IO_FILE`: what matters for interop
+
+`FILE` is **opaque** in Vetra: `CFileStream` holds an untyped handle (`raw_file_handle`), never a `struct`, and no library, example or macro may read or write a `FILE` field. The facts below explain why, and are the exact layout the rule forbids relying on.
+
+| Fact (glibc 2.43, x86-64) | Value | Status |
+| :--- | :--- | :--- |
+| `sizeof(FILE)` = `sizeof(struct _IO_FILE)` | 216 (`0xD8`); `struct _IO_FILE_plus` appends the `vtable` pointer at `0xD8` | verified (`bits/types/struct_FILE.h`, compiled `offsetof`) |
+| offsets of `_flags`, `_IO_read_ptr/_end/_base`, `_IO_write_base/_ptr/_end`, `_IO_buf_base/_end` | `0x00`, `0x08/0x10/0x18`, `0x20/0x28/0x30`, `0x38/0x40` | verified |
+| `_chain`, `_fileno`, `_lock`, `_wide_data`, `_mode` | `0x68`, `0x70`, `0x88`, `0xA0`, `0xC0` | verified |
+| `_flags` high half | `0xFBAD0000` magic; a read-only `fopen` stream shows `0xFBAD2488` after the first `getc`, `stdout` `0xFBAD2884` | verified |
+| `_IO_EOF_SEEN`, `_IO_ERR_SEEN` | `0x10`, `0x20` (libio-internal macros, not in a public header) | verified by disassembling `feof_unlocked` (`movzx eax, byte [rdi]; shr al, 4`) |
+| stream buffer size | the file's `st_blksize` (4096 for a regular file here), **not** `BUFSIZ`; `BUFSIZ` is 8192 and applies to `setbuf` | verified (`_IO_buf_end - _IO_buf_base` = 4096) |
+| `feof`/`ferror` | take the stream lock when the process is multithreaded (reads `_lock` at `+0x88` and `__libc_single_threaded`); only `feof_unlocked` is the bare bit test | verified by disassembling `_IO_feof` |
+| `fileno` of `fmemopen` / `open_memstream` | `-1` | documented glibc behaviour (not run) |
+| vtable | glibc 2.24+ aborts when a `vtable` pointer lies outside the `__libc_IO_vtables` section, so a hand-built `FILE` cannot be used | documented behaviour (not run) |
+| other libcs | musl, BSD (`struct __sFILE`: `_p`, `_r`, `_w`, `_flags`, `_file`, ...), Apple, UCRT (`_iobuf` is a single placeholder pointer) have unrelated layouts | recalled, not verified on host |
+
+Rules that follow:
+
+1. **Never cast** a `CFileStream`/`*mut CFileStream` to a libc struct and never touch `_IO_*` fields: the layout is a per-libc, per-version implementation detail (the glibc header itself says only the binary interface part is stable). `c_fileno`, `c_feof`, `c_ferror`, `c_clearerr` are the only readers.
+2. **Locking is the library's**: use `c_flockfile`/`c_funlockfile` (recursive), never the `_lock` pointer.
+3. **Byte orientation only**: the bridge never calls a wide stream function, so no stream becomes wide-oriented (`_mode > 0`); text crosses the boundary as UTF-8 (`c_mbrtoc32`).
+4. **One owner per descriptor**: `c_fdopen` takes ownership of the descriptor; do not mix raw descriptor I/O with a buffered stream on the same descriptor without `c_fflush` first, because user-space buffered bytes would be reordered with direct writes.
+5. **Buffer size is not API**: `c_setvbuf` before first use is the only way to size or disable buffering; `C_BUFSIZ` (8192) is the constant for `c_setbuf`, not a guarantee of the internal buffer length.
+6. `exit` flushes every open stream through the `_IO_list_all` chain (`fflush(NULL)` is the same walk); `c_quick_exit` and `c_abort` do not, so unflushed `CFileStream` data is lost on those paths (section 3.2).
+
+## 13.3 `malloc` interop rules
+
+| Question | Rule | Evidence |
+| :--- | :--- | :--- |
+| Who frees? | memory from `c_malloc`/`c_calloc`/`c_realloc`/`c_aligned_alloc`/`c_strdup` is freed only by `c_free` of the **same libc instance**; never by a `$std::mem` allocator, never by `HeapFree`, a different CRT's `free`, or `munmap` | on Windows each module with a statically linked CRT has its own heap; the shared UCRT is one heap (recalled, not verified on host) |
+| Memory from a foreign library | wrap it in an owner whose drop glue calls the library's own release function; the pointer is `*mut void` inside `$unsafe` until wrapped | section 7.4 |
+| Alignment | `c_malloc` returns 16-byte alignment (`max_align_t`) on x86-64 and AArch64; more needs `c_aligned_alloc` (power-of-two alignment; glibc accepts any size) | verified: heap pointers end in `0x...10`; `aligned_alloc(64, 100)` returned a 64-aligned pointer |
+| Minimum block | request 0 and 24 both yield a 24-byte usable block (32-byte chunk); 25 yields 40 (48-byte chunk) | verified (`malloc_usable_size` 24, 24, 40) |
+| `malloc(0)` | glibc returns a unique non-null pointer; the bridge treats a null result for size 0 as success-with-minimum-block, not `ERR_CLIB_ALLOC_FAILED` | verified for glibc; the bridge rule is `PENDING CONVENTION (R5-LIBC-03)` |
+| Heap growth | the main arena grows with `brk`: first request `brk(NULL)` then `brk(+0x21000)` (132 KiB = request + 128 KiB top pad, page rounded) | verified with `strace` |
+| `mmap` threshold | requests whose chunk reaches **128 KiB** (131072) are served by `mmap` (`malloc(131008)` came from the heap, `malloc(131072)` from `mmap(NULL, 135168, ...)`; 1 MiB maps 1052672 bytes = request + one page) | verified with `strace` |
+| Dynamic threshold | freeing an `mmap`ed chunk raises the threshold to that chunk's size (glibc caps it at `DEFAULT_MMAP_THRESHOLD_MAX`, 32 MiB on 64-bit), so the next block of that size comes from the heap | verified (a 1 MiB block after freeing a 1 MiB `mmap`ed block came from `brk`; the 32 MiB cap is from `malloc.c`, not run) |
+| Per-thread caches | `tcache`: 64 bins, 7 entries per bin, user sizes up to 1032 bytes, no lock; fastbins: default maximum chunk 128 bytes (`mallopt(M_MXFAST)` can raise it to 160); small bins below 1024 bytes (62 bins), then 63 large bins; `fd` of a freed chunk is mangled with `(addr >> 12) ^ ptr` since glibc 2.32 | from `malloc.c` / `malloc-internal.h`, not run on host; no Vetra code may depend on it |
+| `free` hazards | double free and invalid free abort in glibc (`free(): double free detected in tcache 2`); in Vetra the debug profile reports them as a `$panic` and `$release` leaves the libc behaviour | domain faults of section 7.2 |
+| Zero on free | `c_free` does not clear; `c_memset_explicit`/`secure_zero` before `c_free` for secrets | section 3.3 |
+| Tuning | `mallopt`, `M_MMAP_THRESHOLD`, `malloc_usable_size`, `malloc_trim` are not exposed (they would couple Vetra code to one libc); `$std::mem` allocators are the tuning surface | PENDING CONVENTION (R5-LIBC-03) covers the size-zero rule only |
+| Other OSes | macOS `libsystem_malloc` (nano and scalable zones over `vm_allocate`), FreeBSD jemalloc, OpenBSD `malloc` (mmap only, guard pages, unmaps on free), Windows UCRT (process heap) never use `brk` in the modern default | recalled, not verified on host |
+
+The raw system-call forms of heap growth (`brk` returns the new break and **never** `-errno`; a failed `brk` returns the unchanged break) are in [`4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) section 5.17 with their native test.
+
+## 13.4 `setjmp` / `longjmp`: decision
+
+**Decision (normative)**: `<setjmp.h>` is **not supported** by `$std::clib`: no `c_setjmp`, `c_longjmp`, `c_sigsetjmp`, `jmp_buf` type, and no `$extern: "C"` declaration of them may be bound to Vetra code. This matches [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (its "not provided" list names `setjmp`/`longjmp`; error handling is zero-`setjmp`: DWARF `.eh_frame` / Windows SEH), [`std-exceptions-library.md`](std-exceptions-library.md) and [`translational-engine.md`](../../engines/translational-engine.md) (`longjmp` out of a callback is `ERR-FFI-001`). Reasons, each checked:
+
+| Reason | Detail |
+| :--- | :--- |
+| skips `$drop` | the frames between `setjmp` and `longjmp` are abandoned without running destructors; the borrow checker's state is invalid afterwards |
+| returns twice | `setjmp` returning a second time cannot be expressed in single-assignment form or in the borrow model (compilers need a `returns_twice` attribute to avoid caching values in registers across it) |
+| layout differs per OS and libc | glibc x86-64: `sizeof(jmp_buf)` is **200** bytes = 64-byte register array + `mask_was_saved` + a 128-byte `sigset_t` (verified); the register slots are `+0x00 rbx` (raw), `+0x08 rbp` (mangled), `+0x10..+0x28 r12-r15` (raw), `+0x30 rsp` (mangled), `+0x38 rip` (mangled), `+0x58` shadow-stack pointer when CET is enabled (verified by disassembling `__sigsetjmp`); mangling is `xor reg, fs:0x30` then `rol reg, 17`; `setjmp`/`_setjmp` are thin entries into `__sigsetjmp`, and `sigsetjmp` is only a header macro (no exported symbol, verified) |
+| non-uniform semantics | Windows `longjmp` unwinds through SEH (`RtlUnwindEx`) and so runs `__finally` blocks, glibc does not; Apple arm64 signs the saved `lr` with pointer authentication; other glibc ports have other sizes (AArch64 176, RISC-V 64 208 bytes; recalled, not verified on host) |
+
+Mapping for the three situations in which a `longjmp`-like effect is wanted:
+
+| Situation | Vetra form |
+| :--- | :--- |
+| error exit from nested calls | `Result` + `?`, `$try`/`$catch`, `$panic` + `$recover` |
+| stackful context switch of the runtime (`$routine`) | a private register-save primitive, **not** the C `jmp_buf`: six callee-saved registers pushed on the outgoing stack and `rsp` swapped (`vt_ctx_switch`, x86-64 document 5.16, measured 22.7 ns per round trip on the build host); whether this is exposed as a language-level `$unsafe` primitive is `PENDING CONVENTION (R5-LIBC-02)` |
+| C code that uses `setjmp` internally (a parser, `libpng`, an interpreter) | allowed **only** while the jump stays inside the C callee: a `longjmp` target must be a frame of the same C call on the same carrier stack (an ASYNC foreign call runs on a 256 KiB carrier stack, section 7.5); a jump that would cross a Vetra frame or an `$await` suspension aborts with `ERR-FFI-001` |
+
+The C `jmp_buf` register map does list the same set a routine switch must preserve on x86-64 SysV (`rbx rbp r12-r15 rsp rip`; the Windows x64 buffer also saves `rsi rdi` and `xmm6-xmm15`): see the comparison table in [`4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) section 5.16. With CET shadow stacks enabled a manual stack switch faults at `ret` unless the shadow stack is switched too (`PENDING CONVENTION (R5-LIBC-05)`).
+
+## 13.5 `<threads.h>` vs `<pthread.h>` mapped to Vetra
+
+| Concept | ISO C11 `<threads.h>` | POSIX `<pthread.h>` | Vetra type / function | Note |
+| :--- | :--- | :--- | :--- | :--- |
+| thread handle | `thrd_t` (`__thrd_t`, 8 bytes on glibc, verified) | `pthread_t` | `Thread`, `ThreadId` | the Vetra handle is never an integer alias of the OS handle |
+| entry signature | `int (*)(void *)` | `void *(*)(void *)` | closure `Fn` returning `Result` | exit status is the closure's result; a panic is `ERR_CONC_TASK_PANICKED` |
+| create | `thrd_create` (no attributes) | `pthread_create(attr)` | `Thread::spawn`, `ThreadBuilder` (`with_stack_size`, `with_priority`, `with_affinity`) | failure is `ERR_CONC_THREAD_SPAWN_FAILED`; glibc issues `clone3` with `CLONE_VM\|FS\|FILES\|SIGHAND\|THREAD\|SYSVSEM\|SETTLS\|PARENT_SETTID\|CHILD_CLEARTID` (verified with `strace`; `clone3` takes the stack **base** and size, `clone` the stack **top**) |
+| join / detach / exit | `thrd_join`, `thrd_detach`, `thrd_exit` | `pthread_join`, `pthread_detach`, `pthread_exit` | `Thread::join` (ASYNC), `detach`; `thrd_exit` is a normal return | `thrd_exit`/`pthread_exit` unwind without `$drop` in C; Vetra has no such call |
+| sleep / yield | `thrd_sleep`, `thrd_yield` | `nanosleep`, `sched_yield` | `this_thread` sleep and yield of `$std::concurrency`, `c_nanosleep` (ASYNC) | |
+| mutex | `mtx_t`, `mtx_init(mtx_plain\|mtx_timed\|mtx_recursive)`, `mtx_lock`, `mtx_trylock`, `mtx_timedlock`, `mtx_unlock`, `mtx_destroy` | `pthread_mutex_t` (+ attributes, robust, process-shared, priority inheritance) | `Mutex`, `TimedMutex`, `RecursiveMutex` (kind chosen by type, not a bitmask) | `mtx_t` is 40 bytes on glibc (verified); ISO requires `mtx_timed` for `mtx_timedlock`, glibc does not enforce it (the Vetra types make the error unrepresentable) |
+| static initialiser | none (`mtx_init` at run time) | `PTHREAD_MUTEX_INITIALIZER` | no static form is defined by this section; the constructors of `Mutex` are in the concurrency library section 3 | |
+| condition variable | `cnd_t`, `cnd_wait`, `cnd_timedwait` (locked to `TIME_UTC`), `cnd_signal`, `cnd_broadcast` | `pthread_cond_t` (clock selectable with `pthread_condattr_setclock`) | `ConditionVariable` (deadline-based) | `cnd_t` is 48 bytes on glibc (verified); timeouts are `Deadline` values on the monotonic clock, never wall-clock UTC |
+| once | `once_flag`, `ONCE_FLAG_INIT`, `call_once` | `pthread_once_t`, `PTHREAD_ONCE_INIT`, `pthread_once` | `OnceFlag`, `Once`, `OnceCell[T]` | |
+| thread-local | `tss_t`, `tss_create(dtor)`, `tss_get`, `tss_set`, `tss_delete`, `_Thread_local` | `pthread_key_t`, `pthread_key_create`, `pthread_getspecific`, `pthread_setspecific`, `pthread_key_delete` | `ThreadLocal`, `RoutineLocal`, `$tls` (`PENDING CONVENTION (R2-A1-15)` in the sync library) | routine-local storage follows the routine across carrier threads; thread-local does not |
+| error reporting | five enum values (`thrd_success`, `thrd_nomem`, `thrd_timedout`, `thrd_busy`, `thrd_error`) | direct `errno`-class return codes (`EAGAIN`, `EDEADLK`, `EBUSY`, `ETIMEDOUT`, `EPERM`) | `ConcError` (`ERR_CONC_DEADLOCK_WOULD_OCCUR`, `ERR_CONC_OPERATION_TIMED_OUT`, `ERR_CONC_NOT_OWNER`, ...) and `SyncError` | the C11 mapping loses the cause (`thrd_error`); the POSIX value is the precise one |
+| POSIX-only primitives | none | `pthread_rwlock_t`, `pthread_spinlock_t`, `pthread_barrier_t`, cancellation, robust and process-shared mutexes, real-time scheduling, `pthread_sigmask` | `SharedMutex`, `SpinLock`, `SyncBarrier`, `CancelToken` (cooperative); process-shared sync lives in the sync library's shared-memory forms | cancellation points and robust-mutex owner death are not bridged |
+
+Kernel side on Linux (verified): an uncontended lock is one `lock cmpxchg` of the 32-bit lock word `0 -> 1`; a contended acquirer sets the word to `2` and sleeps with `futex(addr, FUTEX_WAIT_PRIVATE, 2, NULL)`; unlock wakes with `futex(addr, FUTEX_WAKE_PRIVATE, 1)`. `strace -f` of four threads hammering a `pthread_mutex_t` showed exactly these two calls. The corresponding native implementation is `vt_fmutex_lock`/`vt_fmutex_unlock` in the x86-64 document 5.15. The other kernels have the same two-phase shape (user-space compare-and-swap, then a kernel wait keyed by the lock address) but different calls (table 13.7), and only Linux (and OpenBSD) call it a futex.
+
+## 13.6 `errno` per OS
+
+Vetra code never reads a global `errno`: the foreign-call shim captures the failure channel of each foreign function **at the call edge**, inside the same OS thread, before the routine can migrate (section 3.4, [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) 5.3). The shim must therefore know *where* each OS keeps the value:
+
+| OS / libc | Per-thread error location | Access | Numbering |
+| :--- | :--- | :--- | :--- |
+| Linux glibc, musl | thread-local `int` | `__errno_location()` returns `int *` (exported, verified) | Linux numbers (`asm-generic/errno*.h`), the canonical `Errc` numbering |
+| raw Linux syscall (no libc) | none | the result register in `[-4095, -1]` is `-errno` | same numbers |
+| macOS, FreeBSD | thread-local `int` | `__error()` returns `int *` | BSD numbers (`EAGAIN` 35, `ENOTEMPTY` 66, ...: table in the errors library 5.3) |
+| NetBSD, OpenBSD | thread-local `int` | `__errno()` returns `int *` | BSD numbers |
+| raw BSD / Darwin syscall | none | carry flag set and the result register holds the **positive** `errno` | BSD numbers |
+| Windows UCRT (C functions) | CRT per-thread `errno` | `_errno()` returns `int *`, `_get_errno(&e)` | CRT numbers (a small POSIX-like set) |
+| Windows Win32 | `TEB.LastErrorValue` (x64 offset `0x68`; recalled) | `GetLastError()` / `SetLastError()`; `WSAGetLastError()` reads the same slot | Win32 codes (`ERROR_FILE_NOT_FOUND` 2, ...) |
+| Windows native | the return register is an `NTSTATUS` (the thread also keeps `TEB.LastStatusValue`) | `RtlNtStatusToDosError` converts to a Win32 code | `NTSTATUS` (`0xC0000022` ...) |
+
+Three functions of one program can therefore fail through three different channels (a UCRT `fopen` through `_errno`, `CreateFileW` through `GetLastError`, `NtCreateFile` through its status). Mapping rule: the declaration of every `$extern: "C"` function names its channel; the shim reads exactly that channel, normalises the value to `Errc` through `from_errno`, `from_win32_error` or `from_ntstatus`, and stores it in the routine control block. The attribute that names the channel is not defined in `docs/conventions/` (`PENDING CONVENTION (R5-LIBC-04)`); until it is adopted, POSIX targets default to the `errno` channel and Windows targets to `GetLastError` for `kernel32` imports and `_errno` for `ucrtbase` imports.
+
+## 13.7 Per-OS kernel-transition matrix
+
+Everything that touches a disk, the network, physical memory or the scheduler ends in a ring-3 to ring-0 trap. The register conventions below are what libc loads before the trap. **Stability is the decisive column**: only the Linux numbers are an application interface.
+
+| Kernel / architecture | Trap | Number in | Arguments | Result and error | Number stability |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Linux x86-64 | `syscall` | `RAX` | `RDI,RSI,RDX,R10,R8,R9` (`RCX`,`R11` clobbered) | `RAX` in `[-4095,-1]` = `-errno` | **stable** (UAPI numbers are never reused; verified in `asm/unistd_64.h`) |
+| Linux AArch64, RISC-V 64 | `svc #0` / `ecall` | `X8` / `A7` | `X0-X5` / `A0-A5` | `X0`/`A0` in `[-4095,-1]` | **stable** (`asm-generic/unistd.h`, verified) |
+| Linux x86-32 | `int 0x80` (or the vDSO `sysenter` entry) | `EAX` | `EBX,ECX,EDX,ESI,EDI,EBP` | `EAX` in `[-4095,-1]` | stable |
+| Linux ppc64le | `sc` (or `scv 0`) | `R0` | `R3-R8` | `sc`: `CR0.SO` set and `R3` = positive `errno`; `scv`: `R3` in `[-4095,-1]` | stable (recalled) |
+| Linux mips64 (n64) | `syscall` | `V0` (numbers biased by 5000) | `A0-A5` (`$4-$9`) | `A3` != 0 means error and `V0` = positive `errno` | stable (recalled) |
+| Linux s390x | `svc 0` | `R1` | `R2-R7` | `R2` in `[-4095,-1]` | stable (recalled) |
+| FreeBSD amd64 / arm64 | `syscall` / `svc #0` | `RAX` / `X8` | as Linux x86-64 / `X0-X5` | carry flag set, result register = positive `errno` | stable per release with compat shims; libc is the interface (16.1.2 of the bootstrap document) |
+| OpenBSD, NetBSD | `syscall` / `svc #0` | `RAX` / `X8` | as FreeBSD | carry flag, positive `errno` | OpenBSD **pins** syscall call sites to libc: a raw `syscall` outside libc is killed |
+| macOS x86-64 | `syscall` | `RAX` = class `<<` 24 `\|` number (class 1 Mach traps use `0x1000000 \|` the absolute trap number, class 2 BSD `0x2000000 \|`, class 3 machine-dependent) | as Linux x86-64 | carry flag, `RAX` = positive `errno` | **not a stable ABI**: only `libSystem` is supported |
+| macOS arm64 | `svc #0x80` | `X16` = BSD number (no class prefix); Mach traps use negative numbers | `X0-X5` | `PSTATE.C` set, `X0` = positive `errno` | **not a stable ABI** |
+| Windows x64 | `syscall` (or `int 0x2E` when bit 0 of `SharedUserData.SystemCall` at `0x7FFE0308` is set) | `EAX` = per-build service index | `R10` (copy of `RCX`), `RDX,R8,R9`, then stack from `[RSP+0x28]` at the stub | `EAX` = `NTSTATUS`, negative on failure | **no stable numbers**: change between builds; use `kernel32`/`ucrtbase`/`ntdll` imports |
+| Windows ARM64 | `svc #imm` (the immediate carries the service number in `ntdll` stubs; recalled) | immediate | `X0-X7` | `W0` = `NTSTATUS` | **no stable numbers** |
+
+Two warnings that are normative for Vetra: (1) **Windows and macOS system-call numbers are not an application ABI.** Apple documents only `libSystem` and Microsoft only the Win32/UCRT imports; a number taken from a table or a disassembly changes with an OS update. Vetra reaches those kernels through the system library imports (`libSystem`, `kernel32`/`ucrtbase`) except in the seed (bootstrap document 16.1, where macOS uses `libSystem` "in practice" and Windows uses `kernel32`). (2) The BSD error convention (carry flag, positive `errno`) differs from Linux (`-errno` in the result register): any shared assembly helper must normalise at the trap site, and the portable `-errno` form of the seed (`vt_err_*`) is the Linux one.
+
+The per-service numbers (open, read, write, seek, memory, threads, futex-style park, sleep, abort, signal handlers) for Linux, FreeBSD, NetBSD, OpenBSD, Darwin and NT are in Section 12.2, the trap conventions in 12.1; this table adds only the argument and stability rules those sections do not state. The method for dumping the exact exported function and struct list of a local libc is Section 10.4 (this section does not repeat it).
+
+## 13.8 Errata of the source catalogue (found and corrected)
+
+Section 12.3 lists corrections found in parallel by the lowering check; items that appear in both lists agree. Items 1-24 below are the complete list of this section.
+
+
+| # | Source statement | Finding | Evidence |
+| :-: | :--- | :--- | :--- |
+| 1 | `FILE`'s backing buffer is "typically 8192 bytes or page-sized" | the buffer is the file's `st_blksize` (4096); 8192 is `BUFSIZ` | compiled test |
+| 2 | the `getc` fast path "is a 4-instruction sequence" and the AArch64 version is correct | the x86-64 listing has six instructions; the AArch64 listing loads the byte into `w0` (`ldrb w0, [x1], #1`) and then stores through `x0` (`str x1, [x0, #8]`), overwriting the stream pointer: the byte must go to another register | reasoning on the listing |
+| 3 | `feof`/`ferror` test `_flags` directly with `shr`/`and` | true only of `feof_unlocked`; `feof` locks the stream when multithreaded | disassembly of `feof_unlocked`, `_IO_feof` |
+| 4 | `div` returns `div_t` "in the `rax:rdx` register pair" via a single `idiv rsi` | `div_t` is 8 bytes: one register, `quot` in the low half of `RAX`, `rem` in the high half (`idiv esi; shl rdx, 32; or rax, rdx`); only `ldiv_t`/`lldiv_t` (16 bytes) use `RAX:RDX` | disassembly of glibc `div`; native test with 5 million random pairs |
+| 5 | `abs` is `cdq; xor; sub` | valid, but glibc emits `neg eax; cmovs eax, edi` | disassembly of glibc `abs` |
+| 6 | `stdc_has_single_bit` is `blsr` + `sete` (and the subtract-and-test forms for the other ISAs) | wrong for `0`: `blsr(0)` is zero and sets `ZF`, so zero would be reported a power of two; an explicit non-zero test is required | native test (`naive(0) == 1`); corrected routines in 4 section 5.18 |
+| 7 | Windows x64 native arguments are `rcx, rdx, r8, r9, ...` | `syscall` overwrites `RCX`; the stub copies it to `R10` first | Intel SDM `SYSCALL`; stub shape |
+| 8 | ntdll "checks bit 0 of `SharedUserData!SystemCall` and executes `syscall`" | bit set selects `int 0x2E`, bit clear selects `syscall` | recalled stub, not verified on host |
+| 9 | macOS: "classes in the top 8 bits of `rax`/`x16`" | x86-64 only; on arm64 `X16` is the plain BSD number and Mach traps are negative | arm64 architecture document 2.5 |
+| 10 | macOS `mach_vm_allocate` trap `0x100000F` | `0x100000A` (trap 10); 15 is `mach_vm_map_trap` | recalled `syscall_sw.h`, not verified |
+| 11 | macOS `psynch_cvsignal` `0x200012F`, `psynch_cvbroad` `0x2000130` | swapped: `cvbroad` 303, `cvsignal` 304 | recalled `syscalls.master`, not verified |
+| 12 | FreeBSD `rmdir` 136 | 137 (136 is `mkdir`) | recalled `syscalls.master`, not verified |
+| 13 | NetBSD `_lwp_park` 478 | 478 is FreeBSD's `lseek`; NetBSD's park call is `__lwp_park60` (434) | recalled, not verified |
+| 14 | `jmp_buf` is "8 x 8 = 64 bytes" on x86-64 | 64 bytes is only the register array; `jmp_buf` is 200 bytes; `rbp` and `rip` are mangled as well as `rsp`; `+0x58` holds the shadow-stack pointer under CET | `sizeof`, disassembly of `__sigsetjmp` |
+| 15 | fastbins hold chunks "32 to 160 bytes" | the default maximum is 128 (160 is the `mallopt` ceiling) | from `malloc.c`, not run |
+| 16 | the struct-dump one-liner `gcc -E - \| grep 'struct x {'` | finds no struct on glibc | run: 0 matches |
+| 17 | glibc exports "over 2,800" functions | 2725 unique names on glibc 2.43 | `nm -D` |
+| 18 | `ATOMIC_VAR_INIT` listed as current `<stdatomic.h>` | deprecated in C17, removed in C23 | language standard |
+| 19 | the POSIX table lists `epoll_*` and `brk`/`sbrk` as portable POSIX | `epoll` is Linux-only, `brk`/`sbrk` were dropped from POSIX.1-2008 | standards |
+| 20 | `stdc_*` are functions named `stdc_leading_zeros` ... | glibc exports `stdc_leading_zeros_uc/us/ui/ul/ull` and the generic name is a macro | `nm -D` (verified) |
+| 21 | the `<stdlib.h>`/`<string.h>` lists omit C23 `strfromd`, `memalignment`, `timegm`, `<stdckdint.h>` and the C23 math additions (`exp10`, `roundeven`, `fmaximum`, ...) | present in C23; `strfromd`, `timegm` and `memalignment` are exported by this glibc | `nm -D` (the math additions are from the standard, not run) |
+| 22 | an uncontended `mtx_lock` costs "about 5 ns" | measured here: 17.6 ns for a lock/unlock pair (two locked instructions plus the loop) on a shared VPS; contended (2, 8 and 32 threads): 61-65 ns per pair, and 35,425 `futex` calls for 8 million pairs on 8 threads | native stress test (document 4, 5.15) |
+| 23 | "every modern OS" uses a futex for `mtx_lock` | Linux and OpenBSD do; FreeBSD uses `_umtx_op`, macOS `psynch`/`ulock`, Windows `WaitOnAddress`/keyed events: the same two-phase shape, different calls | table 13.7 |
+| 24 | `remove` is `unlinkat(AT_FDCWD, path, 0)` (or `AT_REMOVEDIR`) | glibc x86-64 calls `unlink` and, on `EISDIR`, `rmdir` (a second call) | `strace` of `remove` on a file and on a directory |
+
+## 13.9 PENDING CONVENTIONS opened by this section
+
+| Id | Question | Proposed default |
+| :--- | :--- | :--- |
+| `R5-LIBC-01` | FreeBSD/OpenBSD/NetBSD/macOS/Windows numbers and non-x86 Linux rows are recalled, not run (no such host) | keep as reference rows only; promote a row when a host assembles and runs it |
+| `R5-LIBC-02` | is the register-save pair of document 5.16 exposed to Vetra code (`$unsafe` `ctx_save`/`ctx_switch`) or private to `$std::routines`? | private to the runtime; no language form |
+| `R5-LIBC-03` | `c_malloc(0)` result and exposure of `mallopt`/`malloc_usable_size` | non-null minimum block; no tuning functions exposed |
+| `R5-LIBC-04` | attribute naming the failure channel of an `$extern: "C"` function (`errno`, `last_error`, `ntstatus`, `none`) | POSIX default `errno`; Windows `kernel32` imports `last_error`, `ucrtbase` imports `errno` |
+| `R5-LIBC-05` | CET shadow-stack interplay with manual stack switching (`rdsspq`/`rstorssp`/`incsspq`) | disable SHSTK for routine stacks until the switch primitive saves and restores the shadow-stack pointer |
+| `R5-LIBC-06` | owner of `uname`/`gethostname`/`getpwnam`/`getgrnam` | a `$std::process` host-identity group |
+| `R5-LIBC-07` | symbol-version fallback for C23 additions on an older glibc | resolve with `dlsym`; fall back to `c_free` / `secure_zero` |

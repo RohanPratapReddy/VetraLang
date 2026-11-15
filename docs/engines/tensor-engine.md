@@ -28,6 +28,7 @@
 | 2 | Tensor operator family, shape/dtype algebra, operator registry, numerics | 6 | Engine lifecycle state machine, error codes & `$export` |
 | 3 | Zero-memory virtual diagonal conversion (`$diagconv`) | 7 | Hyper-async tensor core: waitlist, lookahead, rate limiter, fallback, sync gates |
 | 4 | Einstein summation (`$einsum`) via the regex parser engine | 8 | Reference supplement: contracts, edge cases, parity, tests, migration |
+| 9 | Kernel design rules for Vetra's own kernels: CPU blocking/threading, GPU tiling, streams and allocator, kernel registry, collectives, FSDP/MoE pipelines, quantized weights, attention scheduling | | |
 
 
 ---
@@ -1019,3 +1020,212 @@ $bench: "gemm_bf16_4096"(iterations: 50, warmup: 5) {
 
 ## 8.8 Cross-Links
 [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) · [`../std/math/std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md) · [`../std/ml-dl/std-dl-library.md`](../std/ml-dl/std-dl-library.md) · [`../vetra/targets.md`](../vetra/targets.md)
+
+---
+
+# 9. KERNEL DESIGN RULES FOR VETRA'S OWN KERNELS (CPU, GPU, STREAMS, REGISTRY, COLLECTIVES, FSDP/MoE, QUANTIZED WEIGHTS, ATTENTION)
+
+- **NOTE (provenance and verification)**: this chapter distils the design knowledge of a saved informal conversation about how PyTorch and TensorFlow execute (Python orchestration over C++/CUDA kernels), re-derived and corrected for Vetra. It specifies **rules for kernels the Vetra engines generate or link**; it does not describe, copy or bind the legacy frameworks' C++/CUDA/Python APIs (Vetra replaces their binding layers with the operator registry of Section 2.5, Section 9.5). What was **executed**: the x86-64 kernels of [`../vetra/x86_64/5-std-math-mldl-advmath.md`](../vetra/x86_64/5-std-math-mldl-advmath.md) Sections 5.12 and 5.13 (AVX-512 and AVX2 blocked GEMM micro-kernels, INT8 VNNI dot with dequantization, INT4 unpack and magic-number dequantization) against scalar references on an AVX-512 + VNNI host; a Python model of the ring all-reduce (step and byte counts) and of binary16 arithmetic. **Not run on the host** (no GPU, no AMD/ARM/AMX device, no cluster): everything about PTX/GCN, NCCL/RCCL, IBGDA, Hopper/Blackwell, AMX/NEON/SVE; those statements are checked against the PTX ISA, CDNA3 ISA, NCCL documentation and Arm/Intel manuals from memory of the published facts and are labelled; PTX validity is **unchecked** (no `ptxas`). Instruction-level material lives in [`../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) Sections 1.8-1.13.
+- **NOTE (errors)**: this chapter defines **no new error codes**. Failures reuse `TensorEngineError` (`E9010..E9025`, Section 6.1: `ERR_TENSOR_KERNEL_UNAVAILABLE`, `ERR_TENSOR_STREAM_INVALID`, `ERR_TENSOR_GRAPH_CAPTURE_INVALID`, `ERR_TENSOR_COLLECTIVE_MISMATCH`, `ERR_TENSOR_PRECISION_POLICY`, `ERR_TENSOR_FALLBACK_FAILED`, `E9007`) and `DlDistError` (`E6200..E6225`, [`std-dl-distributed-compiler-deploy-library.md`](../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) Section 0.3).
+
+## 9.1 Execution-Taxonomy Correction (`SISE` / `SIME` / `MISE` / `MIME` versus Flynn and SIMT)
+
+The informal source equated the four Vetra models with Flynn's SISD/SIMD/MISD/MIMD and put **systolic arrays and Tensor Cores under `MISE`**. That is wrong for Vetra and for hardware:
+
+| Hardware mechanism | Vetra model | Why |
+| :--- | :--- | :--- |
+| scalar core, interpreter dispatch, shape checks | `SISE` ([`execution-engine.md`](execution-engine.md) Section 3.1) | one instruction stream, one datum |
+| AVX2/AVX-512/NEON/SVE lanes; GPU warp (32) / wavefront (64) with execution masks; SIMT divergence = predication | `SIME` (Section 3.2; divergence rule `W_SIME_DIVERGENT`) | one instruction, many data lanes |
+| matrix units: AMX tiles, `mma.sync`, `wgmma`/`tcgen05`, MFMA, XMX `dpas`, TPU MXU, SME `za` tiles | **`SIME`-class tile operations** (a tile instruction is a wider data-parallel operation); the *planner* sees them as `M`-class kernels (Section 2.5) | a systolic array applies the *same* operation to many data; it is not multiple different instruction streams on one datum |
+| redundant lockstep streams with a voter (`DMR`/`TMR`) | `MISE` (Section 3.3, `intr(0xFA)`) | multiple instruction streams on a single critical datum; true MISD exists only as fault-tolerant redundancy |
+| thread pools, SM/CU partitions, DataLoader workers, multi-GPU ranks | `MIME` (Section 3.4) | independent streams on separate data partitions |
+
+Rule: a kernel is classified by the **innermost** construct that varies the instruction (`SIME` for a vectorised or tiled loop body) and by the **outermost** one that varies the partition (`MIME` for the thread/SM/rank grid). A kernel never changes class because a matrix unit is used.
+
+## 9.2 CPU Kernel Design: Three Tiers, Blocking, Grain Size and False Sharing
+
+Tier structure of every Vetra CPU kernel: **`MIME` partition** (whole tiles per worker) -> **`SIME` vector body** (ISA-width lanes, masked tail) -> no scalar tail loop (the tail uses the same vector instruction with a mask or an overlapped final vector, so the tail is bit-identical to the body).
+
+| Rule | Specification | Evidence |
+| :--- | :--- | :--- |
+| Grain size | a parallel region is entered only when `N >= 2 * min_chunk_elems`; `workers = min(ceil(N / min_chunk_elems), pool)`; `min_chunk_elems` defaults to `16384` (`ParOptions`, [`std-simd-library.md`](../std/systems/std-simd-library.md) Section 11.3). ATen's `GRAIN_SIZE = 32768` counts **iterations/elements, not bytes** (the informal source said "bytes/elements") | thread start and barrier cost exceeds the arithmetic below a few tens of thousands of float operations |
+| False sharing | per-worker output ranges start and end on 64-byte lines **and** the output base is 64-byte aligned (rounding `chunk` to 16 floats is insufficient with an unaligned base; the source's kernel allocated 64-byte aligned buffers but never stated the base requirement); per-worker scalars (partial sums, counters) live in separate 64-byte (128 on Apple/POWER) slots | adjacent-line writes by two cores serialise through the coherence protocol |
+| Determinism | each output element (or `C` tile) has exactly one owner; the reduction order inside the owner is fixed (`K` ascending, `KC` panels ascending); the worker count never enters the summation order | measured: 1 thread and 6 threads give **bit-identical** `C` (executed kernels, x86-64 table Section 5.12) |
+| NaN / signed zero | the vector body and the tail must give identical bits. Measured on this host: scalar `val > 0 ? val : 0` maps `NaN -> 0` and `-0 -> +0`, while `_mm256_max_ps(0, v)` (`vmaxps`) returns the **second** operand when either input is `NaN` (`NaN -> NaN`) and `max(0, -0) = -0`: the informal kernel's SIMD body and scalar tail disagree on both. Vetra fixes the contract once for `relu` (see PENDING R5-KERN-02) and generates body and tail from the same instruction sequence | executed check, Section 5.12 of the x86-64 table |
+| Blocking (GEMM) | five-loop structure: `N` in `NC`, `K` in `KC` (panel of `B` packed into `$tier0_cache`-resident `KC x NC`), `M` in `MC` (panel of `A` packed), then the **micro-kernel** `MR x NR` held entirely in vector registers: AVX-512 `8 x 32` (16 accumulator zmm + 2 `B` + 2 broadcast), AVX2+FMA `6 x 16` (12 accumulators + 2 `B` + 2 broadcast of 16 ymm). Packed `A` is `[k][MR]`, packed `B` is `[k][NR]` so the micro-kernel streams both with unit stride; partial tiles run through a zero-padded scratch tile. Default `KC = 256` | `8x32` micro-kernel measured at `110` GFLOP/s on one core of the (shared, VPS) host with panels resident in cache (informational) |
+| Accumulation contract | per element: `acc = fma(a_k, b_k, acc)` in ascending `k` from `+0.0`, then **one** add into `C`; `KC` panels add into `C` in order. The reference `fmaf` loop with the same order is bit-exact for both ISAs and for any thread count; against a binary64 reference the error is bounded by `(K + 2) * eps_f32 * sum(|a_k b_k|)` (measured worst ratio `0.18`, bound `1`) | executed, Section 5.12 |
+| Alignment and tails | loads use unaligned forms (`vmovups`); alignment is a performance property, never a correctness one; masked tails (`k` mask registers on AVX-512, `vmaskmov`/overlapped final vector on AVX2, predicate `whilelt` on SVE) never read past the buffer | Section 5.13 uses `{k1}{z}` masked loads (fault suppression) |
+| NUMA / affinity | workers are bound per `MIME` handle ([`execution-engine.md`](execution-engine.md) Section 3.4); first-touch of output tiles by the owner | |
+| Inter-op vs intra-op | one pool per class: intra-op chunks of one kernel, inter-op independent graph branches (Section 5.5); the two pools never nest (no oversubscription: a chunk may not launch another parallel region, it runs serially) | |
+| Matrix units | AMX/SME/Apple AMX micro-kernels replace the vector micro-kernel; the surrounding blocking is unchanged; tile instructions need OS permission first (Linux `arch_prctl(ARCH_REQ_XCOMP_PERM)`, snippet 10 of the x86-64 table). One `tdpbf16ps` on `16x32` BF16 operands is `16*16*32 = 8192` MACs = **16384 FLOPs** (the source called 8192 "FLOPs") | arithmetic re-derived |
+
+## 9.3 GPU Tiled Kernel Structure
+
+| Concept | Rule |
+| :--- | :--- |
+| Hierarchy | thread -> `SIME` lane; warp (32) / wavefront (64) = one `SIME` unit with execution masks; CTA/workgroup = the `$tier0_cache` sharing scope (shared memory / LDS) and the barrier scope; grid = the `MIME` partition. A cluster (Hopper+) adds distributed shared memory between CTAs |
+| Coalescing | a warp request is served as 32-byte **sectors**: 32 lanes reading 32 consecutive 4-byte words touch four sectors (one 128-byte line); the informal source's "one 128-byte DRAM transaction" is the line view, not the DRAM burst |
+| Arithmetic intensity | naive FP32 `C = A B`: `2` FLOPs per `8` bytes of operand loads = `0.25` FLOP/B (matches the source). `T x T` shared-memory tiling loads `2T^2` words per `2T^3` FLOPs: `AI = T/4` FLOP/B (`T = 16` gives `4`, `T = 128` gives `32`); register blocking multiplies it again, which is why production tiles are `128 x 128 x 32`-class with `2-4` stages (Section 2.8) |
+| Tile loop | load tile (coalesced, bounds-guarded or zero-filled), barrier, compute from shared memory/registers, barrier before the next overwrite; with async copy (`cp.async`/TMA) the barrier is replaced by stage-ring `mbarrier`s so load of tile `k+S-1` overlaps compute of tile `k` |
+| Bank conflicts | pad or swizzle ([GPU architecture](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) Section 1.7) |
+| Warp specialization (Hopper+) | one producer warpgroup issues bulk-tensor copies into a stage ring, consumer warpgroups issue `wgmma`; registers are rebalanced with `setmaxnreg` (values are multiples of 8 in `24..256`, and the per-CTA sum must fit the 64 Ki-register file) |
+| Epilogue | bias/activation/residual/cast fused before the single global store (Section 2.8) |
+| Validity | kernel text is generated by `compiler/backends/gpu_ptx_spirv` and the GCN emitter, never typed; the informal PTX for the tiled kernel used undefined registers (`%rd_global_A`) and is not valid PTX |
+
+## 9.4 Asynchronous Stream/Graph Execution, Caching Allocator and Launch Path
+
+| Legacy concept | Vetra mapping | Rule |
+| :--- | :--- | :--- |
+| Non-blocking enqueue on a stream | `ASYNC` launch returning `$handle[T]` (Section 7.1); `$p0/$p1/$p2` -> high/normal/low priority streams (Section 5.7) | the caller never waits; a host read of a device value is `AsyncScalarFuture` (Section 5.6) |
+| Multi-stream H2D / compute / collective overlap | copy stream, compute stream, collective stream per device, joined by events only where data dependencies exist | the overlap contract is the event graph (Section 5.7), acyclic by construction |
+| Caching allocator | `$vmem` slab + per-stream stream-ordered arena (Section 5.8) | a pointer freed on stream A may be reused **on A at once** (ordered after the last use) but on stream B only after A's last-use event completed; the legacy `record_stream` hazard (using a tensor on a side stream without telling the allocator) is excluded by construction, a violation is `ERR_TENSOR_STREAM_INVALID`. `cudaMalloc` is not "synchronise the whole GPU" in every driver, but it may serialise against in-flight work and is never on the hot path |
+| CUDA Graph / graph replay | graph capture and replay (Section 5.5): fixed addresses (pool-allocated), no host sync, no unbounded outputs | violation: `ERR_TENSOR_GRAPH_CAPTURE_INVALID`; replay removes per-launch host cost |
+| Cross-stream dependency counters | **timeline semantics: the counter value waited on is monotonically increasing** (`wait until counter >= n`), `n` = submission index of the producer, never a layer index. The informal FSDP backward code released `layer_idx` while backward visits layers in *decreasing* order, so `>=` waits could never fire again | state-machine rule used in Section 9.7; counter type is PENDING R5-KERN-03 |
+| Launch path | documented driver APIs only (`cuLaunchKernel`, `cuStreamWaitEvent`, `hipLaunchKernel`, AQL packet + doorbell, Level Zero command list) through `$extern`; the byte layout of NVIDIA push buffers, "launch method packets" and `NV_FIFO_*` constants given in the source are undocumented and **not specified** | [GPU architecture](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) Section 6.8 |
+
+## 9.5 Custom-Operator Registration and Binding Model (Replacing `TORCH_LIBRARY` and `REGISTER_KERNEL_BUILDER`)
+
+The legacy frameworks need a binding layer because Python and the C++ runtime are separate worlds: PyTorch registers a *schema* once (`TORCH_LIBRARY`) and one implementation per dispatch key (`TORCH_LIBRARY_IMPL`: CPU, CUDA, Autograd, ...); TensorFlow registers an op definition plus one `OpKernel` per device and dtype (`REGISTER_KERNEL_BUILDER`) with `Functor<Device, T>` specialisations. Vetra has one language and one registry, so the binding is a registry row, not glue code:
+
+| Legacy element | Vetra element |
+| :--- | :--- |
+| schema string `custom_gemm(Tensor A, Tensor B) -> Tensor` | the registry entry's typed signature (shape/dtype rule, fusion class, autograd, determinism, exec class: Section 2.5) |
+| per-device kernel (`CPU`, `CUDA`) | one **kernel variant** per `(dtype pair, layout, target feature gate)`: `x86-64-v3` (AVX2+FMA), `x86-64-v4` (AVX-512), `aarch64-sve`, `sm_80`, `sm_90a`, `gfx942`, ...; selected by the feature gate of the active target ([`targets.md`](../vetra/targets.md)) and the autotune cache (Section 2.8) |
+| fetch current stream / eigen device from the context | the launch descriptor carries the stream/worker-pool of the `$pl` stage that runs the node; a kernel body never fetches ambient state |
+| `TORCH_CHECK` / `OP_REQUIRES_OK` | `Result[T, TensorFailure]` with `E9001`/`E9002`/`E9012` |
+| autograd registration | declared `vjp` (Section 5.10); a variant without a VJP under `requires_grad` is `ERR_TENSOR_AUTOGRAD_NO_VJP` |
+| dispatcher fallthrough | ordered fallback chain `vendor-library variant -> generated variant -> portable CPU variant`; exhausting it is `ERR_TENSOR_KERNEL_UNAVAILABLE`; a device failure at run time falls back per Section 7.6 |
+
+```vetra
+# Registering one operator with two kernel variants. `custom_op`'s attribute arguments are PENDING CONVENTION R5-KERN-01.
+@custom_op(name = "custom_gemm", fusion = "M", vjp = custom_gemm_vjp)
+$fn:"custom_gemm"(Tensor[float32] a, Tensor[float32] b) -> Result[Tensor[float32], TensorFailure] {
+    validate_matmul_shapes(&a, &b)?;
+    $ret dispatch_kernel("custom_gemm", &a, &b);
+}
+```
+
+> **PENDING CONVENTION (R5-KERN-01)**: the attribute arguments of `@custom_op` (`name`, `fusion`, `vjp`) and a variant-selection attribute for kernel bodies (`@kernel_variant(target = "x86-64-v4")`, `@grain(...)`) are proposed here (extending R2-B1-11); `dispatch_kernel` is a registry primitive of `$std::runtime::tensor`, like `submit_gemm_async` in Section 7.8. Neither is defined in `docs/conventions/`.
+
+## 9.6 Collectives Design: Correct Cost Formulas
+
+Notation: `N` ranks, `S` bytes per rank (all-reduce) or the full gathered size (all-gather/reduce-scatter), `alpha` per-step latency, `1/beta` per-link bandwidth per direction. All formulas below were checked (the ring by a step-by-step simulation for `N = 2, 3, 4, 8` with integer payloads: result equals the elementwise sum on every rank; steps `2, 4, 6, 14`; bytes sent per rank `2(N-1)/N * S` exactly).
+
+| Collective / algorithm | Steps | Bytes per rank on the wire | Time `T` |
+| :--- | :---: | :--- | :--- |
+| Ring reduce-scatter | `N-1` | `(N-1)/N * S` | `(N-1) alpha + (N-1)/N * S beta` |
+| Ring all-gather | `N-1` | `(N-1)/N * S` | same |
+| Ring all-reduce (= reduce-scatter + all-gather) | `2(N-1)` | `2(N-1)/N * S` (`< 2S`, independent of `N` as `N` grows) | `2(N-1) alpha + 2(N-1)/N * S beta` |
+| Double binary tree all-reduce (each tree carries half of `S`; a node is interior in one tree and a leaf in the other) | `~2 ceil(log2 N)` hops pipelined | per node `~2S` summed over both trees, bandwidth term comparable to the ring | `~2 ceil(log2 N) alpha + 2 S beta` (pipeline fill neglected); wins when `N alpha` dominates |
+| Recursive halving + doubling (power of two) | `2 log2 N` | `2(N-1)/N * S` | `2 log2 N alpha + 2(N-1)/N * S beta` |
+| All-to-all (pairwise exchange) | `N-1` | `(N-1)/N * S` each way | `(N-1) alpha + (N-1)/N * S beta`; with a hierarchical (intra-node then rail-aligned inter-node) schedule the inter-node message count drops from `N-1` to `nodes-1` |
+| Broadcast / reduce (pipelined chain or tree) | chain `N-1+chunks`, tree `log2 N + chunks` | `S` | `~ (log2 N) alpha + S beta` (large `S`) |
+
+Corrections to the informal source: (1) a ring all-reduce has `2(N-1)` steps of `S/N` bytes each, not `N` steps; (2) "GPU 0 becomes an `O(N)` bottleneck" is true of gather-to-root (`(N-1) S` through one link), not of the tree; (3) NCCL's *actual* algorithm/protocol choice comes from its own latency/bandwidth tables measured per topology, so closed formulas are planning aids, not predictions; (4) the double-tree claim "even chunks/odd chunks" is a simplification: each tree handles half of the data and the two trees are built so that interior nodes of one are leaves of the other (the construction of Sanders et al.).
+
+| Wire protocol (NCCL) | Mechanism | Overhead | Use |
+| :--- | :--- | :--- | :--- |
+| Simple | bulk chunk copy (default slice `512 KiB` of a `4 MiB` ring buffer split into 8 steps), then a fence and a tail/head counter update | fence cost per step; full link bandwidth | large messages |
+| LL (low latency) | every 8-byte word = 4 data bytes + 4-byte flag; receiver polls flags, no fence | 50 % of bandwidth is flags | small messages, any transport |
+| LL128 | per 128-byte line `120` data bytes + one `8`-byte flag (93.75 %); relies on the fabric delivering a 128-byte store atomically in order (NVLink; **not** PCIe or network) | 6.25 % | medium messages over NVLink |
+
+The per-lane flag layout and the latencies (`~1.2`, `~1.5`, `~6 us`) stated in the source are not documented by NCCL; real LL128 assigns 16-byte pieces to 8 lanes per line with the flag in the last 8 bytes of the line. Specify only the byte accounting above.
+
+**Intra-node CPU shared-memory ring (design rule, corrected)**: each directed neighbour link has a data mailbox plus **two separate 64-byte-aligned counters in different cache lines**: `seq` (written only by the producer after the data, with release semantics) and `ack` (written only by the consumer after reading the data). The producer may overwrite the mailbox only when `ack >= its previous seq`. The informal assembly reused the single incoming flag as the acknowledgement (`lock add [flag], 1` equals the next expected sequence number, so a stale acknowledgement is indistinguishable from the next message) and had no producer back-pressure. Also: Gloo has **no** shared-memory transport (it has `tcp`, `uv`, `ibverbs`); intra-node shared-memory rings are an MPI/oneCCL technique. Waiting uses `pause` (x86) / `sevl; wfe; ldaxr` (AArch64) in a bounded spin, then parking on a futex-class primitive ([`std-sync-library.md`](../std/core/std-sync-library.md)).
+
+## 9.7 FSDP / ZeRO-3 as a Stream-Overlapped Pipeline (Design and State Machine)
+
+Per-rank memory: `(P_bytes + G_bytes + O_bytes)/N + max over units (unsharded parameters + activations)`; for Adam with BF16 parameters and gradients and FP32 master weights and moments the persistent state is `16` bytes per parameter (`2 + 2 + 4 + 4 + 4`), so a 70 B-parameter model needs `1.12 TB` unsharded and `1.12 TB / N` sharded. Communication volume: DDP all-reduce moves `2(N-1)/N * 2P` bytes (BF16 gradients), FSDP moves all-gather (forward) + all-gather (backward) + reduce-scatter = `3(N-1)/N * 2P`, i.e. `1.5x` DDP, in exchange for `N`-fold state memory.
+
+| Stream | Work | Waits for (timeline counters) |
+| :--- | :--- | :--- |
+| compute | forward/backward GEMMs of unit `u` | `ag_done >= seq(u)` (parameters of `u` gathered) |
+| all-gather | gather of unit `u+1` (forward) or `u-1` (backward) into a *free* unsharded buffer | `buf_free >= seq` (the unit that used that buffer finished compute) |
+| reduce-scatter | gradient shards of unit `u` | `grad_ready >= seq(u)` |
+
+State machine of one wrapped unit (names are the states; each transition is raised by an event or a counter wait, never by a host `synchronize`): `Sharded -> Gathering (all-gather issued) -> Gathered (ag_done) -> Computing -> Resharded (buffer released, buf_free advanced)`; backward adds `Computing -> GradReady -> ReduceScattering -> Sharded`. Rules: (1) counters are monotonic submission indices (Section 9.4), (2) at most `limit_all_gathers = 2` unsharded buffers are live (double buffering; `BACKWARD_PRE` prefetches before the current unit's gradient GEMM and raises the peak), (3) the unsharded buffer returns to the `$vmem` stream-ordered arena by event, with no `free`/`malloc` per layer, (4) if SM-side collectives and GEMM contend, communication kernels are limited to a small SM set (`TORCH_NCCL_HIGH_PRIORITY`-class stream priority; partitioned SM contexts are a vendor feature whose partition sizes are device-specific: the source's `124 + 8` split is not guaranteed valid), (5) `.cs`/evict-first cache hints on the gather path are a tuning hint, not a correctness rule. Existing definitions: `FullyShardedDataParallel`, `Fsdp2Options`, lifecycle and prefetch in [`std-dl-distributed-compiler-deploy-library.md`](../std/ml-dl/std-dl-distributed-compiler-deploy-library.md) Section 1.4; mismatched issue order is `ERR_DLDIST_COLLECTIVE_MISMATCH`; peer loss `ERR_DLDIST_RANK_FAILURE`; allocator exhaustion `E9007`.
+
+```vetra
+# FSDP unit pipeline as a $pl: three stages joined by latches, each stage on its own stream lane.
+$pl: ($name <- "fsdp_unit_pipeline"; $threading <- MIME; $pipelining <- parallel; $issue_width <- 3) {
+    $stage: "GATHER"  <- $routine:"all_gather_next_unit"()     |> $latch[GATHER_COMPUTE];
+    $stage: "COMPUTE" <- $routine:"unit_forward_backward"()    |> $latch[COMPUTE_SCATTER];
+    $stage: "SCATTER" <- $routine:"reduce_scatter_unit_grads"() |> $latch[SCATTER_DONE];
+}
+```
+
+## 9.8 Mixture-of-Experts Dispatch and Combine as a Pipeline
+
+| Phase | Work | Design rules |
+| :--- | :--- | :--- |
+| Route | top-`k` expert ids and weights per token (DeepSeek-V3-class: `256` routed experts, `k = 8`, hidden `7168`) | routing weights in `float32`; ties broken by lowest expert id (deterministic) |
+| Count exchange | `all_to_all` of per-destination token counts so receivers can size buffers | the only shape-dependent step; a size mismatch is `ERR_DLDIST_COLLECTIVE_MISMATCH` |
+| Dispatch | pack tokens per destination (FP8 `E4M3` payload `7168` bytes + `56` `float32` scales for `128`-element blocks, plus index and weight metadata), hierarchical forwarding: inter-node hop on the same rail index, then intra-node fan-out over the fast fabric | one inter-node message set per node pair instead of per rank pair (see all-to-all row, Section 9.6) |
+| Expert compute | grouped GEMM (Section 2.8) over the received, expert-sorted tokens | ragged batches via pointer arrays |
+| Combine | reverse path; the weighted top-`k` sum is **accumulated in `float32`** and rounded once to the output dtype | the informal PTX used `fma.rn.bf16x2` accumulation (BF16 accumulators lose precision) while its comment claimed FP32 unpacking: Vetra mandates FP32 accumulation |
+| Overlap | dispatch/combine on the collective stream overlapping shared-expert and attention compute; micro-batch double buffering | limited SM count for network-forwarding warps (an implementation choice of the DeepEP library, e.g. `~24` SMs in throughput mode) |
+
+GPU-initiated RDMA (IBGDA: GPU threads build NIC work requests and ring the doorbell) is a transport option behind the collective stream; details, the corrected WQE layout and the ordering rule are in [GPU architecture](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) Section 1.10. Overflow policy (capacity factor, drop versus reroute) is PENDING R5-KERN-04.
+
+## 9.9 Quantized Weights: Formats and In-Register Dequantization Rules
+
+Format facts (bits per weight, block geometry) are in [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) Section 1.2; this section fixes how kernels consume them.
+
+| Rule | Specification |
+| :--- | :--- |
+| Memory-bound decode | at `M <= 16` the GEMM is weight-bandwidth bound; 4-bit weights cut traffic 4x versus FP16, so dequantization must cost less than the bytes it saves: convert **in registers** between the load and the MMA/FMA, never through global memory |
+| Layout vs. kernel | the packing order (which nibble holds which weight) is part of the format: GGUF `Q4_0` puts weights `0..15` in low nibbles and `16..31` in high nibbles of 16 bytes; GPTQ/AWQ pack 8 weights per `int32`; Marlin-class kernels *permute offline* so a bitwise unpack yields tensor-core fragment order. A kernel declares the layout it expects; a mismatch is a load-time `ERR_TENSOR_KERNEL_UNAVAILABLE` (tag names PENDING R5-KERN-05) |
+| Magic-number unpack (valid for 4-bit values) | in IEEE binary16 `0x6400` is `1024`, and the 10-bit mantissa's last place is `1`, so `0x6400 | q` is exactly `1024 + q` for `0 <= q < 1024`; subtracting `1032` (`0xE408` as a half) gives `q - 8` exactly. The operation is a 3-input bitwise `(x & 0x000F000F) | 0x64006400` (PTX `lop3` LUT `0xEA`; x86 `vpternlogd` imm `0xEA`; both executed or derived), then one `sub.f16x2`/`vsubps` and one scale multiply: two nibbles per 32-bit lane per bitwise operation (**the source said "3 instructions" in total and "2 clock cycles"; the count per output pair is one shift (except the first pair), one `lop3`, one subtract, one multiply**). Shifting pairs `0/4/8/12` yields lane pairs `(w0, w4)`, `(w1, w5)`, `(w2, w6)`, `(w3, w7)`: verified exhaustively for all nibble values at all positions and 2 M random words (x86 executed) |
+| Shift-free high nibble (Marlin technique) | `(x & 0x00F000F0) | 0x64006400` equals `1024 + 16 q`, exact in binary16 (spacing `1` in `[1024, 2048)`); then `fma(x, 1/16, -72)` (half constants `0x2C00`, `0xD480`) gives `q - 8` exactly (verified in a binary16 model for all 16 values) |
+| Scale and zero point | `w = (q - z) * s`: for symmetric 4-bit `z = 8`; the product `(q - z) * s` in binary16 rounds once (error `<= 0.5 ulp_f16`), so accumulate the MMA in `float32` and keep per-group scales in `float16`/`bfloat16`; asymmetric: apply `z` before the scale as above |
+| INT8 activations x INT8 weights | exact integer accumulation: `u8 x s8` with `VPDPBUSD` (AVX512_VNNI), `s8 x s8` with `VPDPBSSD` (AVX-VNNI-INT8, not assumed), AMX `TDPBSSD`. Zero-point correction: `sum(a w) = sum((a_u8 - z) w) + z sum(w)`, i.e. `dot - z * wsum`, `wsum` accumulated with the same instruction against a vector of ones (executed, bit-exact) |
+| AVX2 fallback hazard | `vpmaddubsw` (u8 x s8 pairs summed into **saturating** int16) saturates: `255*127 + 255*127 = 64770` becomes `32767` (measured). An AVX2 INT8 path is bit-exact only if activations are restricted to 7 bits or the pair sum is proven `< 32768`; otherwise widen with `vpmovzxbw`/`vpmaddwd` or select the VNNI path |
+| FP4 / NF4 / FP8 | table lookup (`vpshufb`/`tbl`/`prmt`) for 16-entry code books; FP8 and `E2M1` with block scales (Section 2.4 of the quantization library); no x86-64 hardware FP8/FP4 is assumed |
+| Offline cost | permutation and group-scale packing happen once at model load (`QuantLifecycleFSM`); runtime kernels never reshuffle |
+
+## 9.10 Attention Kernel Scheduling Notes (Hopper-Class)
+
+| Topic | Rule / corrected fact |
+| :--- | :--- |
+| Why overlap | tensor-core throughput on H100 SXM is `989` TFLOPS (dense FP16/BF16) while special-function (`ex2`) throughput is only about `3.9` TFLOPS: roughly **250x** lower (the source said 64x). A softmax over the score tile therefore leaves the tensor cores idle unless it is overlapped |
+| Two overlap mechanisms | (1) *ping-pong*: two consumer warpgroups alternate roles with named barriers so one runs the `wgmma` for its tile while the other runs softmax; (2) *intra-warpgroup pipelining*: issue the asynchronous `S = Q K^T` for tile `j+1` before the softmax of tile `j`. `wgmma.wait_group 0` immediately after issue (as in the informal code) forfeits both: the wait depth must be `>= 1` while softmax runs |
+| Online softmax | maintain per-row `m` (running max) and `l` (running sum); `alpha = 2^((m_old - m_new) * c)`, `O *= alpha`, `l = l * alpha + sum(p)`, `p = 2^((s - m_new) * c)` with `c = scale * log2(e)` **folded once** so each element costs one FMA plus one `ex2.approx` (the informal code declared `log2e` but never multiplied by `1/sqrt(d)`). Initialise `m = -inf`; a fully masked row yields `l = 0` and must produce `0`, not `NaN` (Section 2.7) |
+| Layout | `P` can feed the second `wgmma` as the register `A` operand (accumulator fragments convert to the `A` fragment layout) while `V` stays in shared memory; accumulator registers for a `64 x N` `f32` tile: `N/2` per thread (`64 x 64`: 32, not 16 as in the informal code, which also listed the same registers twice in one operand list) |
+| Register budget | `setmaxnreg` values are multiples of 8 in `24..256`; with a producer warpgroup and two consumers the usual pairs satisfy `128*p + 256*c <= 65536` (e.g. `24`/`240`: `64512`); the source's `40`/`232` also fits (`64512`) but is not canonical |
+| Efficiency | FlashAttention-2 reaches about 35 % of H100 peak and FlashAttention-3 about 75 % (published); treat as reference points, not guarantees |
+| Row reductions | the four threads that hold one row of the `wgmma` accumulator layout reduce with two `shfl.sync.bfly` steps (xor 2, xor 1) |
+
+## 9.11 Ledger of Source Defects Corrected in This Chapter
+
+| Defect in the informal source | Correction |
+| :--- | :--- |
+| `MISE` = systolic arrays / Tensor Cores | `MISE` is redundant lockstep voting; matrix units are `SIME`-class tiles (Section 9.1) |
+| `CUtensorMap` called 64 bytes | 128 bytes, 64-byte aligned |
+| `wgmma` scale-d written as the literal `1`/`0` | scale-d is a **predicate** operand; the five trailing operands are `scale-d, imm-scale-a, imm-scale-b, imm-trans-a, imm-trans-b` |
+| `wgmma` accumulator lists of 16 registers for `m64n64`, duplicated registers | `N/2` = 32 distinct registers |
+| `fence.proxy.async` after the TMA wait | required when *generic-proxy* writes are read by the async proxy (`wgmma`/TMA), not for TMA-written data observed through the `mbarrier` |
+| Ring all-reduce cost / steps garbled | `2(N-1)` steps, `2(N-1)/N * S` bytes per rank (Section 9.6) |
+| Gloo "shm transport" and single-flag acknowledgement | Gloo has none; ack needs its own counter (Section 9.6) |
+| DDP reducer "whoever hits zero launches" | buckets are launched in a fixed index order on every rank (the collective sequencer detects divergence: `ERR_DLDIST_COLLECTIVE_MISMATCH`) |
+| `ld.global.nc` on data the same kernel writes | `.nc` requires read-only data for the kernel's lifetime; use a normal or `ld.relaxed` load |
+| `vote.sync` with a partial mask executed by all lanes | all lanes named in `membermask` must execute it; flag-lane voting needs a mask matching the executing lanes |
+| register+register PTX addressing `[%rd + %rd]` | PTX addresses are `[reg]`, `[reg+imm]`, `[var+imm]` only |
+| AMD `glc slc` bits on `gfx942`, 64-bit literal in `s_and_b64` | `sc0 sc1 nt`; no 64-bit literals in SALU operands (materialise in an SGPR pair) |
+| 32-byte mlx5 WQE | RDMA write WQE = control `16` + remote-address `16` + data segment `16` = `48` bytes in a 64-byte block (GPU architecture Section 1.10) |
+| FSDP semaphores release the layer index in decreasing order | monotonic submission counters (Section 9.4) |
+| combine accumulates in BF16 | FP32 accumulation (Section 9.8) |
+| special-function throughput "64x" lower | about `250x` (Section 9.10) |
+| AMX "8192 FLOPs" | 8192 MACs = 16384 FLOPs |
+| Marlin "3 instructions" | see Section 9.9 |
+| NCCL IBGDA "since 2.21", Green-Context `124 + 8` SM split, push-buffer constants | not established; not specified |
+
+## 9.12 Pending Conventions of This Chapter
+
+| Id | What is undefined | Proposed |
+| :--- | :--- | :--- |
+| `R5-KERN-01` | attribute arguments of `@custom_op`, `@kernel_variant`, `@grain` | Section 9.5 |
+| `R5-KERN-02` | `relu` semantics for `NaN` and `-0` across vector body and tail | `relu(NaN) = NaN` (propagate) and `relu(-0) = +0`, body and tail generated from the same sequence. On x86 `vmaxps` returns its *second* operand for `NaN` and for a zero pair, so `vmaxps(zero, x)` propagates `NaN` but keeps `-0`, and `vmaxps(x, zero)` gives the scalar loop's `NaN -> 0`; the proposed sequence is `vmaxps(zero, x)` followed by `x + (+0.0)`, which maps `-0 -> +0` and leaves `NaN` and positives unchanged |
+| `R5-KERN-03` | the type of a cross-stream monotonic counter (timeline semaphore) | `$event_counter` with `signal(n)` / `wait_ge(n)` |
+| `R5-KERN-04` | MoE capacity factor and overflow (drop / reroute) policy and its error | reuse `ERR_DLDIST_COLLECTIVE_MISMATCH` only for shape divergence; overflow policy needs its own enum entry (not allocated here) |
+| `R5-KERN-05` | `QuantDType` layout tags for offline-permuted (Marlin-class) packed weights | extend `QuantDType` labels (Section 1.1 of the quantization library) |
+| `R5-KERN-06` | per-target exposure of collective wire protocol selection (`Simple`/`LL`/`LL128`) | planner-chosen, override only through `VETRA_COLL_ALGO`-class settings |
