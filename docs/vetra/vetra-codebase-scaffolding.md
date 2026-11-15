@@ -191,13 +191,13 @@ vetra/
 │   ├── tensor/src/                              # Fused tensor engine, $diagconv, $einsum, zero-copy DMA, async contractions
 │   └── testing_bench/src/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
-├── std/                                         # All 129 Pure-Vetra Standard Library implementations (13 domains)
-│   ├── core/src/                                # 33 modules: algo, clib, collections, collections_abc, compress,
+├── std/                                         # All 130 Pure-Vetra Standard Library implementations (13 domains)
+│   ├── core/src/                                # 34 modules: algo, clib, collections, collections_abc, compress,
 │   │                                            #   concepts_traits, concurrency, decorators, encoding, errors,
 │   │                                            #   exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
 │   │                                            #   generics_templates, hash, hooks, io, iterators_algorithms, mem,
 │   │                                            #   memory_ops_casting, memory_resources, profiler, regex, routines,
-│   │                                            #   serialization_marshal, stl_containers, streams, strings_format, sync, time, utilities
+│   │                                            #   serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, time, utilities
 │   ├── file/src/                                # 12 modules: archive, csv_tsv, excel, external_store_formats, json_jsonl, media,
 │   │                                            #   parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
 │   ├── crypto/src/                              # 9 modules: core, dh_ecc, hash_kdf, math_rng, pq_protocols,
@@ -347,9 +347,9 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`translational-engine.md`](../engines/translational-engine.md) | `engines/translational/src/*.vtra` (asynchronous polyglot FFI dispatch, non-blocking model store deserialization, cross-language async future mapping) |
 | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `engines/backprop_wube/src/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
 
-## 3.3 Standard Libraries (`docs/std/` — 129 Specs across 13 Domains)
+## 3.3 Standard Libraries (`docs/std/` — 130 Specs across 13 Domains)
 
-### `std/core/` (33 Specs -> `vetra/std/core/src/`)
+### `std/core/` (34 Specs -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
@@ -385,6 +385,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-time-library.md`](../std/core/std-time-library.md) | `time.vtra` |
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
 | [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) | `flowchart.vtra` |
+| [`std-string-methods-library.md`](../std/core/std-string-methods-library.md) | `string_methods.vtra` |
 
 ### `std/file/` (12 Specs -> `vetra/std/file/src/`)
 | Specification | Target `.vtra` module |
@@ -1152,7 +1153,7 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 | `conventions` | 17 |
 | `engines` | 16 |
 | `cli` | 3 |
-| `std` (all domains) | 129 |
+| `std` (all domains) | 130 |
 | `non-std` (all domains) | 16 |
 | classic spec set | 181 |
 | `docs/vetra/` documents (excl. `targets.md`) | 11 |

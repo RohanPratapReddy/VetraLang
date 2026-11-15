@@ -47,6 +47,8 @@ Source (.vtra)
 
 ## 1.2 Complete 6-Tier Identifier Partition
 
+> **Note (naming rules)**: the regexes below are the lexical envelope. The strict snake_case rule, the reserved forms and the three new lexical codes are in [`naming-and-identifiers.md`](naming-and-identifiers.md) (Sections 2 to 4): in Tier 2 only `_` followed by a lowercase letter or digit is a soft-private name (`_Name` is reserved), and a user declaration of a Tier 3 `__xxx` name is `E0818` `E_IDENT_RESERVED_FORM` (export remains `ERR_MOD_501`).
+
 | Tier | Lexical Form | Regex Grammar | Governance & Permitted Scope |
 | :-: | :--- | :--- | :--- |
 | **1** | **Standard Identifier (`ident`)** | `^[a-zA-Z][a-zA-Z0-9_]*$` (no leading `_`) | General user symbols, local variables, normal methods, public exports. |

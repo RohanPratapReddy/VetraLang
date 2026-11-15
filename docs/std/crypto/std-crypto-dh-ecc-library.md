@@ -1001,3 +1001,5 @@ $bench: "x25519_dh_and_hpke_seal_1k" {
 | Java `SecureRandom`-seeded `KeyPairGenerator.initialize(int)` ambiguity | key sizes are types (`EllipticCurveId`, `FfdheGroupSize`), never integers |
 | libsecp256k1 context objects (`secp256k1_context_create`) | no global mutable context: tables are static `$const` data |
 | `sr25519` (schnorrkel) | Substrate-specific; out of scope |
+
+> **See also (design)**: the key conversion `Ed25519KeyExt::to_x25519_public` / `to_x25519_private` is used with its exact birational map, clamping rules and small-order rejections by the code sealing set: [`../../platform/seal/2-cryptographic-design.md`](../../platform/seal/2-cryptographic-design.md) Section 4, with known-answer vectors in [`../../platform/seal/9-test-vectors-and-worked-example.md`](../../platform/seal/9-test-vectors-and-worked-example.md) Section 3.

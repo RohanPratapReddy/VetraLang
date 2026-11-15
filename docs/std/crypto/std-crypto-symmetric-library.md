@@ -918,3 +918,5 @@ $export: {
     seal_vaes_pclmul_pipeline
 };
 ```
+
+> **See also (design)**: the code sealing set uses `XChaCha20Poly1305` per 64 KiB segment with its own framing (not `StreamSealer`) and records the AEAD id `2`: [`../../platform/seal/2-cryptographic-design.md`](../../platform/seal/2-cryptographic-design.md) Section 5.

@@ -905,6 +905,8 @@ $reexport: {
 
 Vetra enforces strict encapsulation through identifier naming conventions.
 
+> **Note (naming rules)**: the spelling of identifiers (strict snake_case, ASCII only, at most 255 symbols, reserved `__` and `_Capital` forms) is defined in [`naming-and-identifiers.md`](naming-and-identifiers.md). The underscore visibility rules below are unchanged; a leading underscore keeps meaning only module-private.
+
 ## 7.1 The Single Underscore (`_`) Private Convention
 - **Rule**: Any symbol whose identifier starts with a single underscore `_` (e.g., `_internal_counter`, `_compute_helper`) is considered module-private.
 - **Behavior with `$all`**: `$export:$all` automatically skips all single-underscore symbols.

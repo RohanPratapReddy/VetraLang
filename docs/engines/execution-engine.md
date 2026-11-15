@@ -1745,6 +1745,7 @@ $bench: "scaling_work_stealing" {
 }
 ```
 
+- **Sealed code (design note)**: when a sealing scope is on, `vetra run`, `vetra exec` and the VRE launcher verify a sealed artifact (checks V1 to V15) before any instruction runs, rematerialize a container built for another OS or CPU through an atomic, journaled transaction inside the seal agent, and execute only the committed artifact **through the descriptor that was verified** (no path is reopened). Long steps are `$handle`s; only the signature gate, the single wrap-opening call and the commit are synchronization points. Off by default. See [`../platform/seal/7-rematerialization-transaction.md`](../platform/seal/7-rematerialization-transaction.md) and [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) Section 4.
 - **Cross-links**: [`debug-engine.md`](debug-engine.md) · [`memory-safety.md`](memory-safety.md) · [`process-and-hardware-control.md`](process-and-hardware-control.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../conventions/language-keywords-and-state-machines-reference.md`](../conventions/language-keywords-and-state-machines-reference.md)
 
 ---

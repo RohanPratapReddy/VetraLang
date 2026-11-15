@@ -868,3 +868,5 @@ $bench: "ct_compare_32b" {
 | Rust `Zeroizing[Vec[u8]]` | `Zeroizing[$list[u8]]` |
 | Rust `subtle::Choice` | `Choice` |
 | Rust `secrecy::SecretBox` | `SecretBox[T]` |
+
+> **See also (design)**: the Vetra code sealing set [`../../platform/seal/1-overview-goals-and-threat-model.md`](../../platform/seal/1-overview-goals-and-threat-model.md) is a consumer of this package: it uses Ed25519 signatures, X25519 key agreement, HKDF-SHA256, XChaCha20-Poly1305, `KeyStore`/`Tpm2Context` key stores and the `CryptoError`/`CryptoEnclaveError` enums, and proposes a `$std::crypto::seal` module ([`../../platform/seal/2-cryptographic-design.md`](../../platform/seal/2-cryptographic-design.md) Section 11, R7-SEAL-13).

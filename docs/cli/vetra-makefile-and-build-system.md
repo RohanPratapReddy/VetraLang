@@ -5,7 +5,9 @@
 - **NOTE**: Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
 
 
-**Contents**: 1 Phase-0 `__mk_*__` dunders · 2 `.vtramk` conventions (2.1 discovery, 2.2 DSL reference, 2.3 example, 2.4 `$BuildGraphFSM`, 2.5 CLI flags, 2.6 variables, 2.7 rule semantics, 2.8 automatic variables, 2.9 built-in functions, 2.10 build DB/cache/ECC/hermeticity, 2.11 discovered dependencies, 2.12 scheduling/pools/jobserver, 2.13 presets/install, 2.14 extended example) · 3 `vetrac compile` CLI · 4 pure-Vetra implementation · 5 error ids · 6 comparison, incremental rules, testing, performance.
+**Contents**: 1 Phase-0 `__mk_*__` dunders · 2 `.vtramk` conventions (2.1 discovery, 2.2 DSL reference, 2.3 example, 2.4 `$BuildGraphFSM`, 2.5 CLI flags, 2.6 variables, 2.7 rule semantics, 2.8 automatic variables, 2.9 built-in functions, 2.10 build DB/cache/ECC/hermeticity, 2.11 discovered dependencies, 2.12 scheduling/pools/jobserver, 2.13 presets/install, 2.14 extended example, 2.15 VBF, sealing and bundle stages) · 3 `vetrac compile` CLI (3.3.1 emit kinds, 3.3.1a `.vlib` payloads, 3.3.9 sealed bundles and fat containers, 3.3.10 seal stage, 3.3.11 VBF stages, 3.3.12 packaging and publishing, 3.3.13 reproducibility, 3.3.14 CI key use) · 4 pure-Vetra implementation · 5 error ids · 6 comparison, incremental rules, testing, performance.
+
+- **NOTE (platform integration)**: the platform documents add the VM image kind (`--emit=vmar`, virtual target `vvm`, Section 3.3.1), the two meanings of `.vlib` (Section 3.3.1a), and the **code-protection** and **VBF** build stages: sealed bundles and fat multi-target containers (3.3.9), the seal stage (3.3.10), VBF stages (3.3.11), publishing (3.3.12), reproducibility (3.3.13) and non-interactive CI key use (3.3.14), with the `.vtramk` forms in Section 2.15. Command reference: [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md). All of it is DESIGN and off by default; with every protection scope off, no rule of this document changes.
 
 > **Execution class summary**: every `vetra make` / `vetrac` driver operation is **ASYNC** (`$handle[...]`, completion by `$intr_cycle`); the only **SYNC-GATE** operations are the atomic build-journal page commit, the atomic output rename, and constant-time per-page ECC verification of a cache hit.
 
@@ -193,6 +195,7 @@ Execution class of the whole command: **ASYNC** — the driver is a `$routine` t
 | `--remote-cache=<url>` | none | additional read-through cache tier (Section 2.10) | Bazel `--remote_cache`, `sccache`, Gradle remote cache |
 | `--keep-state=<N>` | `3` | number of build-DB generations retained for `--explain-rebuild` | n/a |
 | `--print-directory` | off | emit `Entering directory` / `Leaving directory` records (recursive builds only) | `make -w` |
+| `--verify-seals` | off | **PENDING CONVENTION (R9-CLI-06)**: append a final rule that runs `vetra seal verify` on every seal output (Section 3.3.10) | `cargo verify-project`, `jarsigner -verify` |
 | `KEY=VALUE` | none | override `$mk_var` (typed; mismatch is `ERR_MK_020`) | `make VAR=val`, `cmake -D` |
 
 Exit codes: `0` success; `1` a rule failed or `-q` found stale targets; `2` usage error; `3` missing/ambiguous build file or frozen-lockfile mismatch; `7` bootstrap stage mismatch (see [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) §5.3).
@@ -433,6 +436,51 @@ $mk_target: "dist" { $mk_depends: ["build/netd"]; }
 
 ---
 
+## 2.15 VBF, Sealing and Bundle Stages in `.vtramk`
+
+Three additive constructs describe the platform stages in a build file (**PENDING CONVENTION R9-CLI-06**; each has an equivalent plain `$mk_rule: { $exec: ... }` form that works today, so a build file never depends on the sugar):
+
+| Construct | Purpose | Equivalent command |
+| :--- | :--- | :--- |
+| **`$mk_vbf: "<out.vbf>" { $mk_depends: [...]; $strip_debug: bool; }`** | emit the canonical VBF module of the listed sources (target-independent; the same bytes on every host) | `vetrac emit-vbf` / `vetrac compile --emit=vbf` (Section 3.3.11) |
+| **`$mk_seal: "<out>" { $input: "<artifact>"; $mode: "sign"\|"seal"; $sign_with: "<key-ref>"; $recipients: [...]; $targets: [...]; $payload: "vbf"\|"source"\|"none"; $expire: "<dur>"; $counter: "auto"\|N; $deterministic: bool; $required: bool; }`** | sign or seal one artifact after linking | `vetra seal <artifact> ...` (reference file Section 4.1) |
+| **`$mk_bundle: "<out>" { $members: [...]; $kind: "fat"\|"vlib"; }`** | assemble a fat multi-target container or a `.vlib` with typed payload from per-target outputs | Section 3.3.9 |
+
+Rules:
+
+1. **A build file can never switch a scope on.** A `$mk_seal` rule is executed as a seal only when the invoking CLI (flag, configuration key or environment) has the matching scope on (`share` or `cross` for `seal`, `internal` for `sign`); otherwise it runs as a **pass-through** (the input becomes the output unchanged, a `-v` note is printed) so the same build file works for local builds. `$required: true` turns the pass-through into `ERR_CLI_BAD_FLAG` ("rule requires `--seal=<scope>`"), the build-file form of `seal.require`.
+2. **No secret ever appears in a build file, in `$mk_env` or in the build database.** Key references (`ik`, aliases, `key_id`, `pkcs11:<uri>`) are names; PINs and passphrases come only through inherited descriptors (Section 3.3.14). `$mk_allow_env` cannot allow `VETRA_SEAL*` variables under `__mk_shell_sandbox__` unless listed explicitly (the existing `VETRAC_FLAGS` rule).
+3. The seal rule is `$mk_parallel_safe: true` but runs in its own pool (`$mk_pool_def: "seal" { $depth: 2; }`) because the seal agent serializes signing.
+4. Seal rules are ordered **after** link and **before** install, package and publish rules; `$mk_depends` on a seal output is the way to require it (Section 3.3.10).
+
+```vetra
+$mk_pool_def: "seal" { $depth: 2; }
+
+$mk_target: "dist/app" {
+    $mk_depends: ["build/x86_64/app", "build/aarch64/app", "build/app.vbf"];
+    $mk_outputs: ["dist/app.vseal"];
+    $mk_rule: { $exec: f"vetra seal build/x86_64/app --seal-mode=seal --seal-targets=x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu --payload-from build/app.vbf -o dist/app.vseal"; }
+}
+
+$mk_vbf: "build/app.vbf" {
+    $mk_depends: ["src/**/*.vtra"];
+    $strip_debug: true;
+}
+
+$mk_seal: "dist/app.vseal" {
+    $input: "build/x86_64/app";
+    $mode: "seal";
+    $sign_with: "ik";
+    $recipients: ["prod-1"];
+    $targets: ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
+    $payload: "vbf";
+    $deterministic: true;
+    $required: false;
+}
+```
+
+(The first target is the plain-`$exec` form; the `$mk_seal` block is the same stage as sugar. A real build file uses one of the two for a given output.)
+
 # 3. `vetrac compile` / `vetra build` / `emit-*` CLI SPECIFICATION
 
 ## 3.1 Subcommand Set
@@ -443,6 +491,7 @@ vetra  build    [INPUT.vtra | --workspace registrar.pkg.yml] [FLAGS]   # package
 vetrac check    <INPUT.vtra | --workspace ...>                          # front-end + borrow check, no codegen
 vetrac link     <UNIT.vobj...> [-o out] [--emit=bin|elf64|pe32+|macho|so|dll|dylib]
 vetrac emit-ir  <INPUT.vtra> [-o out.vir] [--pass-dump] [--pass-dump=<name>]
+vetrac emit-vbf <INPUT.vtra | --workspace registrar.pkg.yml> [-o out.vbf] [--vbf-*]   # canonical VBF module (Section 3.3.11)
 vetrac emit-asm <INPUT.vtra> --target=<x86_64|aarch64|nvptx64|spirv64> [-o out.s]
 vetrac print    <cfg|target-list|target-features|sysroot|crate-name|file-names|native-static-libs|diagnostic-codes>
 vetrac explain  <E####|ERR_*>                                           # prints the long form of a diagnostic
@@ -456,7 +505,7 @@ All of them are **ASYNC** drivers: each translation unit becomes a `$handle[Unit
 | :--- | :--- | :--- |
 | **`-O0 .. -O3`** | `-O0` (`$dev`), `-O2`, `-O3` (`$release`) | Configures Phase-0 `__comp_opt__` & VIR optimization schedule |
 | **`--lto=<off\|thin\|full>`** | `thin` in `$release` | Cross-module link-time optimization |
-| **`--emit=<kind>`** | `bin`, `elf64`, `pe32+`, `macho`, `obj`, `so`, `dll`, `dylib`, `wheel`, `ir`, `asm` | Selects output container format (`vetra_obj`) |
+| **`--emit=<kind>`** | `bin`, `elf64`, `pe32+`, `macho`, `obj`, `lib`, `staticlib`, `so`, `dll`, `dylib`, `cdylib`, `wheel`, `ir`, `asm`, `deps`, `metadata`, `link`, `vmar` and `vbf` (Section 3.3.1) | Selects output container format (`vetra_obj`); the complete value table is Section 3.3.1 |
 | **`-o, --output <path>`** | Output binary/artifact path | Destination path |
 | **`--deterministic`** | Boolean (`true` in `$bootstrap`) | Strips timestamps/random build-IDs for bit-exact SHA-256 output |
 | **`--dump-pipeline-graph`** | Boolean | Emits `$pl` / `$ppl` / `$std::flowchart` topology (Mermaid/DOT/SVG) |
@@ -472,7 +521,9 @@ All of them are **ASYNC** drivers: each translation unit becomes a `$handle[Unit
 | :--- | :--- | :--- |
 | `bin` / `elf64` / `pe32+` / `macho` | executable for host / explicit container | `cc -o`, `rustc --crate-type bin` |
 | `obj` | relocatable `vetra_obj` (`.vobj`) | `cc -c`, `rustc --emit=obj` |
-| `lib` | Vetra library (`.vlib`: metadata + objects, for `$import`) | `rustc --crate-type rlib`, `javac` `.class` tree |
+| `lib` | Vetra library (`.vlib`, for `$import`): metadata plus a **typed payload** (`native` objects for a native `--target`, `vm` modules for `--target=vvm`); see Section 3.3.1a | `rustc --crate-type rlib`, `javac` `.class` tree |
+| `vbf` | canonical, target-independent VBF module (`.vbf`; text form `.vbfs` with `--emit-vbf-text`) for sealing as the portable payload, for cross-compilation and for library exchange ([`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md)); no `--target` selects code (Section 3.3.11) | LLVM bitcode is **not** this (`--emit=llvm-ir` of the compilation engine) |
+| `vmar` | VVM bytecode image (`.vmar`) for the virtual target `vvm` ([`../platform/vvm/2-bytecode-and-vmar-image-format.md`](../platform/vvm/2-bytecode-and-vmar-image-format.md)); implies `--target=vvm` | `javac` `.class`, `jar` entry |
 | `staticlib` | archive for foreign link (`.a` / `.lib`) | `ar rcs`, `--crate-type staticlib` |
 | `so` / `dll` / `dylib` / `cdylib` | shared object with C ABI exports only | `cc -shared`, `--crate-type cdylib` |
 | `wheel` | Python-loadable extension wheel | `maturin`, `setuptools` ext |
@@ -482,6 +533,19 @@ All of them are **ASYNC** drivers: each translation unit becomes a `$handle[Unit
 | `link` | final link step output | linker driver |
 
 Several kinds can be requested together (`--emit=obj,asm,deps`); `-o` is then a directory (`ERR_CLI_OUTPUT_PATH_INVALID` if it is a file).
+
+**`vmar` and the virtual target `vvm` (Resolution of Conflict C-1 / R6-VDK-06).** `--emit=vmar` and `--target=vvm` imply each other; `vvm` is a driver-level virtual target, not an ISA row of [`targets.md`](../vetra/targets.md), and `--mcpu` is not valid with it (`ERR_CLI_BAD_TARGET_TRIPLE`). `--emit=vmar` with a native `--target`, or `--target=vvm` with a native kind (`bin`, `obj`, `so`, ...), is `ERR_CLI_BAD_EMIT_KIND`, exit `2`. Until the bytecode generator is wired into `vetrac`, `vmtool compile src.vtra -o out.vmar` produces the same image. The full contract is [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 7.4.
+
+### 3.3.1a The two meanings of `.vlib` (Resolution of Conflict C-5 / R6-VDK-05)
+The compiler documents defined `.vlib` as *metadata plus objects*; the runtime documents ([`../platform/vre/3-module-discovery-resolution-and-versioning.md`](../platform/vre/3-module-discovery-resolution-and-versioning.md)) define a shipped `.vlib` as *a set of `.vmar` modules with an export table*. The CLI resolves the naming, not the byte layout: **one extension, one command, a typed payload.**
+
+| Payload type | Produced by | Consumed by | Reported by `vetra inspect` as |
+| :--- | :--- | :--- | :--- |
+| `native` | `vetrac compile --emit=lib --target=<native>` | `$import` / `--extern name=path` at link time | `kind: lib, payload: native` |
+| `vm` | `vetrac compile --emit=lib --target=vvm` (equivalently `--emit=lib,vmar`) | the VRE module resolver; `--extern` at compile time | `kind: lib, payload: vm` |
+| `native+vm` | both targets in one invocation (`--target=x86_64,vvm`) or a fat container (Section 3.3.9) | either consumer picks its payload | `kind: lib, payload: native+vm` |
+
+Both payload types carry the same `META` surface (the `$export` signatures and types), so one `--extern` resolves identically for both. The byte layout of the container stays owned by VVM/VRE (R6-VVM-04, R6-VRE-03) and is **PENDING CONVENTION (R9-CLI-04)** on the CLI side only for the name `payload`; `vetra pkg publish` publishes a `.vlib` of any payload type (Section 3.3.9).
 
 ### 3.3.2 Codegen options (`-C <key>=<value>`)
 
@@ -561,6 +625,7 @@ Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 | `VETRA_CACHE_DIR` | override the global package/artifact cache (`$vmem.$tier5_storage` path) | |
 | `SOURCE_DATE_EPOCH` | pins embedded timestamps (honoured with or without `--deterministic`) | |
 | `NO_COLOR`, `CLICOLOR_FORCE` | color control | `--color` wins |
+| `VETRA_SEAL`, `VETRA_SEAL_MODE`, `VETRA_SEAL_TRUST`, `VETRA_SEAL_CACHE`, `VETRA_SEAL_DIR`, `VETRA_SEAL_GRANT` | code-protection toggles and paths ([`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md) Section 5.3); never hold secrets; ignored in a sandbox unless allow-listed | below CLI |
 | `MAKEFLAGS` | jobserver hand-off to child builds | internal |
 | `CC`, `CXX`, `AR`, `LD`, `PKG_CONFIG_PATH` | only for `$translate: true` foreign modules and `-l` discovery; ignored in sandbox unless allowlisted | |
 
@@ -577,6 +642,91 @@ Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 | Link-time optimisation | `-flto=thin` | `-C lto=thin` | `jlink` (module trim) | n/a | `--lto=thin` |
 | Static analysis | `--analyze`, `clang-tidy` | `cargo clippy` | `spotbugs` | `ruff` | `vetra lint` |
 | Compilation database | `-MJ`, `bear` | `rust-project.json` | n/a | n/a | `vetra make --dump-commands` |
+
+### 3.3.9 Targets and Outputs: Sealed Bundles and Fat Multi-Target Containers
+
+The seal set ([`../platform/seal/3-container-format.md`](../platform/seal/3-container-format.md)) defines the container; the build system produces it. Output kinds and where the protection lives:
+
+| Output | Extension / host | Produced by | Contents |
+| :--- | :--- | :--- | :--- |
+| plain artifact | `.vmar`, ELF, PE, Mach-O, `.so`/`.dll`/`.dylib`, `.vlib` | `--emit=...` as before | unchanged |
+| sign-only `.vmar` | `.vmar` with flag `SIGNED` and a `SIG` section | `--seal=internal` (mode `sign`) | the image plus a metadata block (signature records, no wraps) |
+| sealed file | `.vseal` | `--seal-stub=none` | metadata block at the top, encrypted sections |
+| sealed native wrapper | the usual executable name (`app`, `app.exe`) | `--seal-stub=auto` (default) | an unencrypted launcher stub that carries the sealed container; the original image is stored encrypted |
+| detached signature | `<name>.vsig` | libraries loaded by foreign loaders (cannot be encrypted) | signature over the artifact, trust by key |
+| **fat multi-target container** | any of the above with flag `FAT` | `--seal-targets=<t1,t2,...>` | one machine slice per target, optionally one shared VBF module (`--seal-payload=vbf`) and per-target debug symbols |
+| VBF module | `.vbf` (text form `.vbfs`) | `--emit=vbf` / `vetrac emit-vbf` (Section 3.3.11) | the canonical, target-erased module |
+| `.vlib` with typed payload | `.vlib` | `--emit=lib` (Section 3.3.1a) | `native`, `vm` or `native+vm` payload, optionally with a cleartext `INTERFACE` (`--seal-interface`) |
+
+**Building a fat container.** `vetra build --seal=share,cross --seal-targets=a,b` is the single-command form: the driver compiles the package once per listed target with the host's Stage-2 `vetrac` (cross compilation never uses the target's compiler), emits the VBF module **once**, then seals all slices and the module into one container. A consumer picks the slice matching its OS, architecture, ISA level and CPU features; if none matches and `cross` is on, the VRE rematerializes from the VBF module. `--seal-targets` entries are validated like `--target` (`ERR_CLI_BAD_TARGET_TRIPLE`; the virtual target `vvm` is allowed and yields a `.vmar` slice). The workspace form is `$mk_bundle: ... { $kind: "fat"; }` (Section 2.15). `--seal-payload=none` yields a container that runs only on the listed targets; `--seal-payload=source` embeds encrypted source instead of VBF.
+
+Output naming: with `--seal-stub=auto` the sealed wrapper replaces the usual output name (`-o dist/app` gives `dist/app` or `dist/app.exe`); with `--seal-stub=none` the extension `.vseal` is appended. `-o` with several `--emit` kinds is a directory (Section 3.3.1).
+
+### 3.3.10 The Seal Stage: Position in the Pipeline
+
+```text
+sources --> check --> compile (per target) --> link --> [emit VBF once] --> seal/sign --> install | package | publish
+                                                                   ^
+                                  runs only when a producer scope is on; otherwise a pass-through
+```
+
+| Property | Rule |
+| :--- | :--- |
+| position | **after** linking, **before** install, package and publish; a rule that consumes a sealed output lists it in `$mk_depends` |
+| trigger | the invoking CLI's scopes (`--seal`, `seal.*`, `VETRA_SEAL`, policy floor); a build file or manifest cannot enable `share` or `cross` (reference file Section 2.1) |
+| execution | `ASYNC`; the seal agent serializes signing; the atomic file rename of the output is the only gate |
+| cache | the build cache (Section 2.10) stores **plaintext** artifacts only (compiled slices, the VBF module). The seal rule's key hashes the plaintext hashes, the mode, recipients' `key_id`s, the signer `key_id`, targets, payload kind, counter and expiry; **never a secret**. A sealed output is stored in the cache only with `--seal-deterministic` (otherwise ciphertext differs per run) and is verified by signature before reuse like any `L2` entry |
+| remote cache | sealed outputs are never written to a shared remote cache unless deterministic; plaintext intermediates follow the existing signed-entry rule |
+| failure | a missing key (`ERR_SEAL_KEYSTORE_UNAVAILABLE`), no recipient, or write failure fails the rule with exit `1`; `-k` continues independent branches |
+| verification gate | `vetra make --verify-seals` (**PENDING CONVENTION R9-CLI-06**) re-runs `vetra seal verify` on every seal output as a final rule |
+| dry run | `-n` prints the seal command line with key *references* only |
+| incremental | a changed recipient, key reference, counter, expiry or target list invalidates the seal rule and nothing upstream |
+
+### 3.3.11 VBF Stages
+
+| Stage | Command | Notes |
+| :--- | :--- | :--- |
+| emit once | `vetrac emit-vbf <in> -o app.vbf` (or `vetrac compile --emit=vbf`; options `--vbf-debug`, `--vbf-specialize`, `--vbf-prof`, `--vbf-compress`, `--emit-vbf-text`) | canonical and target-independent: the same input gives the same bytes on every host, so the VBF hash is a build identity and the rematerialization cache key; `--deterministic` is the default of `emit-vbf` |
+| strip debug | `vetra vbf strip app.vbf -o app.min.vbf` (or `$strip_debug: true`) | removes the strippable debug sections (`--keep-prof`, `--drop-vendor`); the core hash does not change |
+| inspect / verify / diff / canon / hash / link | `vetra vbf inspect\|verify\|diff\|canon\|hash\|link` | reference file Section 6; `vetra vbf diff --exit-code` and `canon --check` give a CI gate (exit `4`) |
+| lower | `vetra vbf lower app.vbf --target=<triple>` | the VDK-side use of the same lowering the VRE runs during rematerialization; produces objects or a linked image for one target; for `vvm` the VM lowering to `.vmar` |
+| seal | `--seal-payload=vbf` (default) | the module is encrypted into the container next to the machine slices |
+| libraries | `.vlib` publishes the interface metadata; VBF modules carry the code | the compile-time import closure `.vdep` (Section 2.11) is unchanged |
+
+Cross-compilation without a target toolchain on the build host is the VBF use case: the build host emits VBF, the target's toolchain (or the VRE of the target) lowers it.
+
+### 3.3.12 Packaging and Publishing Sealed Artifacts (`vetra pkg`)
+
+| Topic | Behaviour |
+| :--- | :--- |
+| `vetra pkg publish` | publishes sealed or signed artifacts as **opaque files** next to the package archive (`.vseal`, `.vlib`, `.vbf`, `.vsig`); the registry signs its index and archives separately (`ERR_CLI_REGISTRY_SIGNATURE_MISMATCH` is unrelated to seal signatures); a publish never seals implicitly: `--seal=share` or `seal.share` must be on for a sealed upload |
+| `vetra pkg publish --sealed-only` | **PENDING CONVENTION (R9-CLI-10)**: refuse the publish when any declared artifact is unsigned (`ERR_CLI_PUBLISH_REJECTED`, exit `3`) |
+| `vetra pkg sync` / `fetch` of sealed dependencies | the compiler verifies every sealed input (signature, trust, scope) before reading its interface; the cleartext `INTERFACE` section (`--seal-interface`) is used for type checking; implementation sections are not decrypted for LTO unless the signer granted it; with `share` off a sealed dependency is `ERR_SEAL_SCOPE_DENIED` |
+| `--require-signed-deps` | **PENDING (R9-CLI-10)**: on `build`, `pkg sync`, `pkg verify`: every dependency artifact must be signed by a trusted signer, otherwise `ERR_SEAL_NOT_SEALED` / `ERR_SEAL_UNTRUSTED_SIGNER` |
+| `pkg.lock` | proposed to record `container_id`, `manifest_sha256` and the signer `key_id` per sealed artifact next to the content hash (`--locked` then fails with `ERR_CLI_LOCKFILE_WOULD_CHANGE` when a sealed artifact changes) |
+| `vetra pkg audit` / `outdated` / `tree` | unchanged; `--format=json` may list `sealed: true` per node |
+| bundles for installation | a `vetra install` of a sealed `$bin` installs the wrapper; the first run verifies and, on `cross`, rematerializes into the cache; no plaintext binary is installed |
+| application and trimmed-runtime packaging | outside this document (R6-VDK-16); a bundle of a sealed application plus a `vre-trim` runtime is a packaging rule over the outputs of this section |
+
+### 3.3.13 Reproducibility Rules
+
+1. The reproducibility contract (`--deterministic`, Section 2.10) is on **plaintext**: slices, the VBF module, the manifest and the plaintext hashes recorded in it are bit-identical for identical `pkg.lock`, sources, profile, target, CPU and toolchain. `ERR_CLI_NONDETERMINISTIC_BUILD` compares plaintext hashes (`vetra seal verify --plaintext-hashes` for a key holder), never ciphertext.
+2. **Ciphertext is not reproducible by default** (a fresh random content key per container). `--seal-deterministic` derives the content key and nonces from the manifest and the signer's secret, giving byte-identical sealed output for equal inputs; the cost is that equality of plaintext across containers becomes observable. Ed25519 signing is deterministic, so a fixed manifest gives a fixed signature.
+3. A fully reproducible sealed output needs: `--deterministic`, `--seal-deterministic`, a fixed `--seal-counter=<n>` (not `auto`), a fixed `--seal-expire` date (not a duration), `SOURCE_DATE_EPOCH` for the signing time, fixed recipient and target lists in a fixed order (sorted by the driver), and `--remap-path-prefix`.
+4. Fat containers: slices are ordered by target triple; the VBF module is shared (`target_idx` of all targets); per-target debug symbols are sorted with their slice.
+5. The VBF module's canonical form is the reproducibility anchor: two hosts that emit VBF for the same input must produce the same VBF hash, and the rematerialization cache key uses it. `vetra vbf lower --verify-reproducible` checks the lowering side; `--mcpu native` is forbidden with `--deterministic`.
+6. Build databases and caches never contain keys, passphrases, grants or staging data (Section 3.3.10).
+
+### 3.3.14 Non-Interactive Key Use in CI
+
+| Need | Rule (full table: [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md) Section 5.5) |
+| :--- | :--- |
+| signing key on a runner | `--seal-sign-with=ik` or an alias held by the runner-local seal agent, provisioned once from an encrypted key backup (`vetra keys restore`, passphrase via `--passphrase-fd`); HSM or KMS bridge via `--seal-sign-with=pkcs11:<uri>` with the PIN via `--seal-pin-fd` |
+| no secrets in build definitions | not in `.vtramk`, `$mk_env`, `registrar.pkg.yml`, command lines or environment variables; the agent never reads secrets from the environment |
+| trust on a fresh runner | `vetra keys trust <file.vkey> --purpose seal-sign --fingerprint <hex> --yes` with the fingerprint pinned in the pipeline |
+| monotone counters | `--seal-counter=<build number>` on stateless runners |
+| required scopes | `seal.require: [share]` in the manifest profile; `vetra make --strict` fails when the invocation lacks them |
+| no prompts | a non-terminal run that would prompt fails with `ERR_CLI_BAD_FLAG` naming the missing flag |
 
 ---
 
@@ -879,4 +1029,5 @@ $bench: "mk_dag_load_100k_targets"(iterations: 20, warmup: 3) {
 - Package manifest/lockfile consumed by `vetra build`: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md)
 - Compiler pipeline behind `vetrac compile`: [`compilation-engine.md`](../engines/compilation-engine.md)
 - CLI command catalog and exit-code contract: [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md)
+- Seal, keys and VBF command reference: [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md); seal container format: [`../platform/seal/3-container-format.md`](../platform/seal/3-container-format.md); VBF: [`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md); VDK build system view: [`../platform/vdk/5-build-system-and-vtramk-makefiles.md`](../platform/vdk/5-build-system-and-vtramk-makefiles.md)
 - Dunder rules: [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)

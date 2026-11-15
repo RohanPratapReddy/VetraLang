@@ -1628,5 +1628,9 @@ $bench: "bp_hit_condition_false_fast_path"(iterations: 1_000_000, warmup: 10_000
 | `rr record` / `rr replay` | `$ttd` + `reverse_continue` |
 | `perf record -g` / `perf annotate` | Section 23 sampling profiler + `dbg.disasm` with sample overlay |
 
+## 25.6a Sealed Programs (Design Note)
+
+Debugging a program built from a sealed container needs a **debug grant** unless the debugger user is the signer: without it `vetra debug` refuses to launch or attach (`ERR_SEAL_GRANT_REQUIRED`, with `ERR_DEBUG_ATTACH_DENIED` as the OS-level cause), code pages and the protected region stay redacted (`ERR_DEBUG_REDACTED_REGION`), `DEBUG_SYMBOLS` sections are decrypted only with a `symbols` grant, and core dumps and time-travel recordings exclude sealed regions. A grant never widens VVM capabilities. See [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) Section 7.
+
 ## 25.7 Cross-Links
 [`execution-engine.md`](execution-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../std/devtools/std-devtools-library.md`](../std/devtools/std-devtools-library.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)

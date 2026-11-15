@@ -1136,6 +1136,8 @@ A call writes arguments into consecutive registers starting at the caller's `cal
 
 # 20. BYTECODE VERIFIER, LOADING & `.vmar` CONTAINER
 
+> **See also (VBF)**: the `.vmar` is a *lowering target*, not the portable payload; the portable, target-erased bytecode format that the VRE lowers on another OS or CPU (and from which a `.vmar` can be produced) is [`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md).
+
 Every code object entering Tier 1 (compiled from source, loaded from `.vmar`, or produced by `$inptrexec`) passes the **verifier** exactly once; verification is `ASYNC` per module and cached by content hash. Verified code is trusted by the tiers; unverified code never executes.
 
 | Check | Rule | Failure |
@@ -1586,6 +1588,10 @@ $bench: "tier_warmup_curve_fib30"(iterations: 20, warmup: 0) {
 | `libgccjit` / LLVM `MCJIT` | not provided for user code: JIT is the engine's own tiered pipeline; AOT is the compilation engine |
 | `mmap(PROT_EXEC)` hand-rolled JIT | not provided: executable memory is only created by the engine under W^X |
 | CPython `sys.setswitchinterval` | not applicable (no GIL); safepoint interval via `__vm_tierup__`/engine config |
+
+## 26.6a Sealed Code (Design Note)
+
+When a sealing scope is on, `Session::load_module` of a sealed `.vmar` or container first passes the seal checks (framing, signature, trust, revocation, rollback; then wrap opening, decryption and plaintext hashes inside the seal agent) and only then runs the 13 verifier checks of Section 20 on the **decrypted** image; code generated inside a session (`$inptrexec`, REPL input) is local and not sealed. Redefinition of sealed modules needs a newly verified container. Decrypted bytecode lives in a protected, locked, non-dumpable region and JIT output derived from it is not persisted. With every scope off nothing changes. See [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) Sections 1, 2 and 8 and [`../platform/seal/3-container-format.md`](../platform/seal/3-container-format.md) Section 8.1 (the `SIG` section).
 
 ## 26.7 Cross-Links
 [`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`translational-engine.md`](translational-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)

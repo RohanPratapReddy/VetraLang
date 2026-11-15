@@ -241,6 +241,8 @@ Run after every pass in `--verify-ir` (default in `$dev` and in `$bootstrap`): (
 
 Files: `.vir` (textual VIR, `--emit=ir`), `.virb` (binary VIR, LEB128-encoded, content-hashed; used by the cache and by LTO), `.vobj` (relocatable object container, `--emit=obj`), `.vlib` (metadata + objects for `$import`), `.vdep` (import-closure record), `.vprof` (profile counters). The binary VIR schema is versioned (`virb_version`); a reader rejects a newer major version (`ERR_COMP_CACHE_CORRUPT`).
 
+> **See also (VBF)**: the portable, canonical, target-erased serialization profile of MIR-level VIR that sealed binaries carry instead of source, and that the VRE lowers on another OS or CPU, is specified in [`../platform/vbf/2-relation-to-vir-vmar-and-conversions.md`](../platform/vbf/2-relation-to-vir-vmar-and-conversions.md) (VBF is distinct from the private `.virb` cache format).
+
 ---
 
 # 4. TARGET-INDEPENDENT OPTIMIZATION PASSES
@@ -1495,6 +1497,8 @@ $test: "instrumentation_changes_the_cache_key" {
 10. **Performance regression**: `$bench` of self-compile time and per-pass timings with the baseline gate of [`testing-and-benchmarking.md`](testing-and-benchmarking.md) Section 2.4.
 
 ---
+
+> **Sealed code (design, no code built)**: when a sealing scope is on, the compiler verifies the seal of every sealed dependency (signature, trust, revocation, rollback: checks V1 to V8) before reading its interface, uses the cleartext `INTERFACE` section for type checking, and does not decrypt implementation sections unless the signer granted it; as a producer it signs or seals its output after linking and can emit the portable VBF module next to machine slices. Sealing is off by default and never part of the bootstrap fixed point. See [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) Section 1 and [`../platform/seal/1-overview-goals-and-threat-model.md`](../platform/seal/1-overview-goals-and-threat-model.md). Errors: `SealError` (`E7640..E7659`).
 
 # 22. CROSS-LINKS AND `$export`
 [`interpreter-engine.md`](interpreter-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`memory-safety.md`](memory-safety.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`translational-engine.md`](translational-engine.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) · [`../vetra/vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md) · [`../cli/vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)

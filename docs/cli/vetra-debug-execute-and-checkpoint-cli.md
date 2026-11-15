@@ -2,6 +2,7 @@
 
 - **NOTE**: This specification defines **`vetra run` / `vetra exec`**, **`vetra debug`** (Time-Travel Debugging, DWARF, watchpoints, `$stmac` & `$vmem` inspection, Debug Adapter Protocol), **`vetra profile`**, and **`vetra load_from checkpoint` / `vetra checkpoint`** (Single-Slot Lossless Hypercompressed & AEAD-Encrypted Hot Checkpointing, restore errors `E8314`) — implemented **100% in pure Vetra** (`vetra/cli/src/cmd_execute.vtra`, `cmd_debug.vtra`, `cmd_checkpoint_load.vtra`), aligned with [`execution-engine.md`](../engines/execution-engine.md), [`debug-engine.md`](../engines/debug-engine.md), [`memory-safety.md`](../engines/memory-safety.md), [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md), and [`std-profiler-library.md`](../std/core/std-profiler-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`E0801`–`E0810`). Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
+- **NOTE (sealed code)**: when a code-protection scope is on ([`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 8; full reference [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md)), `run`, `exec`, `debug`, `profile` and `load_from checkpoint` verify the signature before they compile or execute, debugging needs a grant, checkpoints exclude code pages and hot reload re-verifies; all of it is Section 11. With every scope off (the default) nothing in this document changes. The engine selector `--engine` and the image-launcher statuses `65`–`67` are Section 1.2 and 1.2a.
 - **NOTE (execution model)**: The CLI front-end is **Hyper-Async**. Every command resolves to an `ASYNC` operation that returns a `$handle[T]` which the CLI `main` awaits; the process exit status is derived from the awaited result. Only the minimal Vetra-internal/backend gates named in this document are `SYNC-GATE` (checkpoint slot-header atomic commit + strict durability fence, constant-time key/plaintext zeroization on clean exit, capability/ECC trap delivery, hardware debug-register commit). Each command and subcommand below states its **Execution class**.
 - **NOTE (error identifiers)**: CLI diagnostics are members of the numeric `$enum` `CliToolError` (`E9230..E9269` + overflow `E1-923000000..`, declared once in [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 6.4) and print as `[E9248] ERR_CLI_CKPT_BAD_TARGET` on `stderr`; the former ordinals `ERR_CLI_nnn` of Section 9 are documented aliases. Runtime faults surfaced *through* the CLI keep their registry codes (`E8310`–`E8317` `$vmem`/ECC/checkpoint, `E8200`-band interrupts, `E9200`-band toolchain). See Section 9.3 (`R2-A6-01`, resolved).
 
@@ -19,13 +20,14 @@
 8. [Cross-Language Parity & Migration Tables](#8-cross-language-parity--migration-tables)
 9. [Error Codes (`CliToolError`), Registry Mapping & Gaps](#9-error-codes-clitoolerror-registry-mapping--gaps)
 10. [Platform Notes, Testing & Benchmarks, Cross-Links](#10-platform-notes-testing--benchmarks-cross-links)
+11. [Sealed-Code Behaviour: Verification, Debug Grants, Checkpoints, Hot Reload](#11-sealed-code-behaviour-verification-debug-grants-checkpoints-hot-reload)
 
 ---
 
 # 1. `vetra run` / `vetra exec` — EXECUTION & `$vmem` RUNTIME CLI
 
 ```text
-vetra run  <app.vtra | app_bin | --bin NAME | --example NAME> [FLAGS] [-- APP_ARGS...]
+vetra run  [--engine=auto|native|vm] <app.vtra | app_bin | image.vmar | container.vcnt | --bin NAME | --example NAME> [FLAGS] [-- APP_ARGS...]
 vetra exec <app_bin>                                          [FLAGS] [-- APP_ARGS...]
 ```
 
@@ -35,7 +37,8 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 
 | Aspect | `vetra run` | `vetra exec` |
 | :--- | :--- | :--- |
-| Input | `.vtra` source file, `--bin`/`--example` name resolved through `registrar.pkg.yml`, or a built binary | Prebuilt binary only (`ELF`/`PE`/`Mach-O` produced by `vetra build`) |
+| Input | `.vtra` source file, `--bin`/`--example` name resolved through `registrar.pkg.yml`, a built binary, or (engine `vm`) a `.vmar` image / `.vcnt` container | Prebuilt native binary only (`ELF`/`PE`/`Mach-O` produced by `vetra build`); never an image |
+| Engine | `--engine=auto\|native\|vm` (default `auto`, decided by the input; Section 1.2a) | native only; no `--engine` flag |
 | Compile step | Implicit `vetra build --profile=$dev` (incremental; cached by content hash) unless a binary is given; build diagnostics use the build exit codes `1`/`2`/`3` | None; a stale or non-Vetra binary fails with `ERR_CLI_EXEC_BINARY_INVALID` |
 | Analogue | `python script.py`, `cargo run`, `java Main.java` (source-launcher mode), `go run` | `./a.out`, `java -jar`, `cargo run --bin` on a prebuilt artifact |
 | Exit status | Forwarded from `$main` (see [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) §5.3) | Same |
@@ -49,8 +52,9 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 | **`--example <name>`** | example name | Builds and runs `examples/<name>.vtra` |
 | **`--package <name>` / `-p`** | workspace member | Selects the member package in a workspace |
 | **`--manifest <path>`** | `./registrar.pkg.yml` | Alternate package manifest (analogue of `cargo --manifest-path`) |
-| **`--profile=<name>`** | `$dev` (default for `run`), `$release`, `$bootstrap`, `$baremetal` | Build profile for the implicit build; `$baremetal` cannot be `run` on a hosted OS (`ERR_CLI_BAREMETAL_NOT_RUNNABLE`) |
-| **`--target=<triple>`** | `native`, `x86_64`, `aarch64`, `riscv64` | Execution target; a non-native target requires an emulation backend, otherwise `ERR_CLI_TARGET_NO_EMULATION` |
+| **`--profile=<name>`** | `$dev` (default for `run`), `$release`, `$realtime`, `$size_opt`, `$bootstrap`, `$baremetal`; bare aliases accepted (architecture doc Section 1.1.2) | Build profile for the implicit build; `$baremetal` cannot be `run` on a hosted OS (`ERR_CLI_BAREMETAL_NOT_RUNNABLE`) |
+| **`--engine=<auto\|native\|vm>`** | `auto` | Engine selector (Resolution of Conflicts C-2 / R6-VDK-20, architecture doc Section 7.3): `auto` decides by input, `native` builds and runs a host executable, `vm` builds a VVM image (`--emit=vmar --target=vvm`) and runs it through `vre run` (else `vvm run`). Contradictions with the input are `ERR_CLI_BAD_FLAG`, exit `2` |
+| **`--target=<triple>`** | `native`, `x86_64`, `aarch64`, `riscv64` (`vvm` only through `--engine=vm`, where it is implied) | Execution target; a non-native target requires an emulation backend, otherwise `ERR_CLI_TARGET_NO_EMULATION` |
 | **`--features=<a,b>`** / `--no-default-features` | list | Package feature selection for the implicit build |
 | **`-- APP_ARGS...`** | verbatim | Everything after a lone `--` is passed to `$main(args)` without interpretation (empty strings and arguments starting with `-` preserved) |
 | **`--env KEY=VAL`** (repeatable) / `--env-file <path>` | none | Adds/overrides child environment variables; `--env-file` accepts `KEY=VAL` lines and `#` comments; later flags win |
@@ -60,6 +64,11 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 | **`--timeout=<dur>`** | none | Wall-clock limit; on expiry the child receives `SIGTERM`, then `SIGKILL` after `--kill-after` (default `5s`); exit status `124` (same as GNU `timeout`) |
 | **`--time`** | Boolean | Prints wall/user/sys time, peak RSS, per-tier `$vmem` peak and `$tc` queue high-water marks to `stderr` on exit (analogue of `/usr/bin/time -v`) |
 | **`--watch`** | Boolean | Re-run on source change of the package graph (analogue of `cargo watch`); uses file events delivered as `$intr`, debounce `250ms` |
+
+### 1.2a Engine `vm`: Flag Forwarding, Statuses and Sealed Input
+- With `--engine=vm` (or a `.vmar`/`.vcnt` input) the flags of Section 1.3 are honored exactly as `vre run` honors them, and the runtime-only flags of the VVM/VRE launchers (`--arena-mb`, `--stack-mb`, `--max-frames`, `--max-steps`, `--caps`, `--cap`, `--limit`, `--sandbox`, `--grant`, `--deny`, `--policy`, `--mode`, `--jit`, `--verify`, `--print-config`, `--dry-run`) are accepted and forwarded verbatim; on `--engine=native` each of them is `ERR_CLI_BAD_FLAG`. Flags that need a `$vetra_host_ctrl` (`--vmem-host-ctrl`) are accepted only when the VRE provides one.
+- **Exit statuses on the vm engine**: the run table of Section 1.6 applies and is extended by the image-launcher statuses `65` (verifier rejection), `66` (unreadable image), `67` (cannot load), defined in the architecture document Section 1.2.2; `--json` adds `"exit_origin": "program" | "launcher" | "signal"` to the final record so that a program status equal to `65` is distinguishable.
+- A **sealed** image or container (code-protection set, architecture document Section 8) is verified and, when required, decrypted before anything runs; unsigned or invalid code under an active protection scope is rejected with the statuses and diagnostics of Section 11. `vetra exec` never accepts a sealed container.
 
 ## 1.3 Execution Flags (Engine Behavior)
 
@@ -78,6 +87,8 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 | **`--ckpt-ttl=<30m..7d>`** | `24h` | Fault-retention TTL (`30m` minimum to `7d` maximum) if task stops on error/interrupt; **immediate secure deletion on clean exit**; out of bounds is `ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS` |
 | **`--ckpt-quota=<size>`** | zone default | Maximum bytes this task may hold in `$boot_hot_ckpt_zone` (`E8317` `ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED` when the compressed slot cannot fit) |
 | **`--strict`** | Boolean | Turns every degradation described in Section 1.5 into a hard error instead of a logged fallback |
+| **`--core-on-abort`** | Boolean (default `false`) | On an abort-class termination (`$panic` under `-C panic=abort`, fatal signal) writes `<core.vcore>` for `vetra debug --core`; a sealed program's core excludes code pages (Section 11.3) |
+| **`--seal <list>` / `--seal-*` / `--no-rematerialize`** | see Section 11.1 | Consumer-side protection options; effective only when a scope is on |
 
 ## 1.4 Environment Variables
 
@@ -106,6 +117,7 @@ Resolution order is exactly the one in the architecture document §5.1: explicit
 ## 1.6 Signals, Termination & Exit Status
 
 - `SIGINT`/`SIGTERM` received by the `vetra` supervisor are forwarded to the child as an `$intr` event; the child may handle them via `$std::interrupts`. A second `SIGINT` within `2s` escalates to `SIGKILL`.
+- With the `vm` engine the launcher statuses `65`/`66`/`67` may also appear (Section 1.2a); every other rule of this list is unchanged.
 - If the child terminates through a signal the exit status is `128 + signo`; a `$panic` under `-C panic=abort` yields `134` (see architecture doc §5.3, `GAP-CLI-02`).
 - A fatal `$vmem`/ECC/`PWR_FAIL` trap yields exit `5`; when `--ckpt-enable` was active the supervisor prints `checkpoint retained: <CKPT_ID> (ttl <dur>)` so the run can be resumed with `vetra load_from checkpoint`.
 - A **clean exit** (status `0` and no pending fault) deletes and `TRIM`s the slot immediately (Section 5.4).
@@ -149,7 +161,11 @@ vetra debug <app.vtra | app_bin> [FLAGS] [-- APP_ARGS...]
 vetra debug --attach <PID | TASK_NS_ID> [FLAGS]
 vetra debug --core <core.vcore> <app_bin> [FLAGS]
 vetra debug --replay <trace.vttd> [FLAGS]
+vetra debug --ckpt <CKPT_ID> [FLAGS]                  # post-mortem on a retained checkpoint (Section 2.5)
+vetra debug [--engine=auto|native|vm] <image.vmar> ...   # engine vm: VVM monitor / agent interface (R6-VDK-15, PENDING)
 ```
+
+The `--ckpt` form and `vetra run --core-on-abort` (writes `<core.vcore>` on abort) are part of the synopsis (Resolution of Conflict C-7; they were previously described only in Section 2.5). `--engine` follows the semantics of Section 1.2; a `.vmar` input selects the VM monitor.
 
 **Execution class**: `ASYNC`. The debugger never stops the supervisor thread: stop events are `$intr` deliveries into the REPL/DAP loop, and target-side probes follow the lock-free `$async_shadow_ring` inspection model of the debug engine (zero target-thread pauses unless a breakpoint is hit). `SYNC-GATE` is limited to committing a hardware breakpoint/watchpoint register set (`DR0`–`DR3`/`DR7` on x86-64, `DBGBVRn`/`DBGWVRn` on AArch64).
 
@@ -175,6 +191,7 @@ vetra debug --replay <trace.vttd> [FLAGS]
 | `--symbols <dir>` | next to binary | Directory of split `DWARF` (`.dwo`/`.dwp`) debug-info files |
 | `--init <script.vdbg>` | `~/.vetra/init.vdbg` | Run REPL commands from a file at start-up |
 | `--batch` | off | Run `--init`/`-x` commands then exit without an interactive prompt (CI use); exit `0` unless a command fails |
+| `--seal-grant <file>` | none | Debug grant for sealed code (Section 11.3); without it a sealed container signed by another party is `ERR_SEAL_GRANT_REQUIRED` |
 
 ## 2.2 Interactive `vetra debug` REPL Commands
 
@@ -301,7 +318,7 @@ vetra profile <app.vtra | app_bin> [MODE FLAGS] [OUTPUT FLAGS] [-- APP_ARGS...]
 | `--tc-heatmap` | off | `$tc` queue depths, steals, watermark stalls |
 | `--leaks[=fail]` | off | Memory/VRAM leak audit; `=fail` exits `4` when leaked bytes `> 0` (`ERR_PROF_004`) |
 | `--alloc` | off | Allocation-site profile (bytes, count, lifetime histogram, tier) |
-| `--sample-hz=<N>` | `99` | CPU sampling frequency |
+| `--sample-hz=<N>` | `99` | CPU sampling frequency, `1..=997`; the debug engine's `997 Hz` is the explicit high-resolution value of this flag, not a second default (Resolution of the profiler-rate conflict: `vetra profile` samples at `99 Hz` unless told otherwise) |
 | `--duration=<dur>` | until exit | Stop collection early |
 | `--inherit` / `--no-inherit` | `--inherit` | Include child tasks/clones |
 | `--compare=<baseline.vprof>` | none | Diff against a previous profile; regressions above `--threshold` (default `5%`) exit `4` |
@@ -476,6 +493,9 @@ $struct: CkptHeader {
     $var: stmac_count: uint32;
     $var: process_count: uint32;
     $var: exit_reason: uint8;             # 0 periodic, 1 PWR_FAIL flush, 2 ECC DUE, 3 signal, 4 panic
+    $var: has_sealed_program: bool;       # PENDING CONVENTION (R9-CLI-08): true when the task runs sealed code
+    $var: container_id: $array[uint8, 16];       # PENDING (R9-CLI-08): the seal container_id, zero when not sealed
+    $var: manifest_sha256: $array[uint8, 32];    # PENDING (R9-CLI-08): the signed manifest hash, zero when not sealed
 }
 ```
 
@@ -705,7 +725,7 @@ $export: {
 
 | Command | Exit codes | Meaning |
 | :--- | :--- | :--- |
-| `run` / `exec` | `0`; app status `1`..`127`; `124`; `128+signo`; `5`; `6`; `2`/`3` | forwarded status, timeout, signal, `$vmem`/ECC trap, checkpoint failure, usage/manifest errors |
+| `run` / `exec` | `0`; app status `1`..`127`; `124`; `128+signo`; `5`; `6`; `2`/`3`; engine `vm` also `65`/`66`/`67` | forwarded status, timeout, signal, `$vmem`/ECC trap, checkpoint failure, usage/manifest errors, image-launcher statuses |
 | `debug` | `0`, `1`, `2` | normal end, debugger error, usage error; `--batch` returns the first failing command status |
 | `profile` | `0`, `1`, `2`, `4` | success, collection failure, usage, leak/regression gate |
 | `load_from checkpoint`, `checkpoint *` | `0`, `2`, `6` | success, usage, decrypt/TTL/integrity failure |
@@ -847,6 +867,7 @@ $bench: "ckpt_capture_8gib_roundtrip"(iterations: 20, warmup: 2) {
 ## 10.3 Cross-Links
 
 - Architecture, global flags and exit codes: [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md)
+- Seal, key and VBF command reference: [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md); seal set: [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md)
 - Build commands feeding `vetra run`: [`vetra-makefile-and-build-system.md`](vetra-makefile-and-build-system.md)
 - Execution engine (clones, ECC, hot checkpointing): [`execution-engine.md`](../engines/execution-engine.md)
 - Debug engine (breakpoints, watchpoints, TTD, DAP): [`debug-engine.md`](../engines/debug-engine.md)
@@ -854,3 +875,102 @@ $bench: "ckpt_capture_8gib_roundtrip"(iterations: 20, warmup: 2) {
 - Error registry: [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
 - Profiler library: [`std-profiler-library.md`](../std/core/std-profiler-library.md)
 - Test/bench commands: [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md)
+
+---
+
+# 11. SEALED-CODE BEHAVIOUR: VERIFICATION, DEBUG GRANTS, CHECKPOINTS, HOT RELOAD
+
+- **NOTE**: Applies only when a protection scope is on (`--seal=internal|share|cross`, `seal.*`, `VETRA_SEAL`, or the policy floor). Every statement below is DESIGN; the authoritative semantics are in [`../platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) Sections 1 to 8 and are restated here only as CLI behaviour. Ids: `R7-SEAL-nn` belong to the seal set, `R9-CLI-nn` to the CLI integration (architecture document Section 9.3).
+
+## 11.1 Verify Before Run
+
+| Command | Behaviour | Rejection |
+| :--- | :--- | :--- |
+| `vetra run`, `vetra exec` (native wrapper, fat container, sealed `.vmar`) | V1–V15 of the seal pipeline; the signature gate (`SYNC-GATE`) opens before the first compile or execute step; the **committed artifact is executed by file descriptor** (verify and run the same bytes); with no matching machine slice the VRE rematerializes (Section 11.6) | the program is never started; exit `65` with a `SealError` (`ERR_SEAL_NOT_SEALED`, `ERR_SEAL_SIGNATURE_INVALID`, `ERR_SEAL_UNTRUSTED_SIGNER`, `ERR_SEAL_SIGNER_REVOKED`, `ERR_SEAL_SCOPE_DENIED`, ...) |
+| `vetra run` with source (implicit build) | the build produces a signed or sealed output when a producer scope is on (makefile document Section 3.3.10), then the same verify-before-run applies to it | build-time sealing failure exits `1` |
+| `vetra debug`, `vetra profile` | V1–V8 always; attach, read, symbols and stepping follow Section 11.3 | `ERR_SEAL_GRANT_REQUIRED` (exit `1`); a failed OS attach is `ERR_DEBUG_ATTACH_DENIED` as cause |
+| `vetra load_from checkpoint` | verifies the container bound in the checkpoint header (Section 11.4) | `ERR_SEAL_MANIFEST_MISMATCH` |
+
+Consumer options (all effective only when a scope is on; transcribed from the seal set, reference file Section 3):
+
+| Option | Values / default | Meaning |
+| :--- | :--- | :--- |
+| `--seal=<list>` | `off` (default) or `internal`,`share`,`cross` | scopes enforced when loading |
+| `--seal-trust=<file>` | `conf/policy/trust.yml` | alternate trust file, restrict-only |
+| `--seal-revocation=<strict\|soft>` | `soft` | handling of unavailable revocation data |
+| `--seal-verify-order=<strict\|streaming>` | `strict` | `streaming` starts decrypting segments while the whole-section hash completes (sections above 64 MiB) |
+| `--seal-cache=<on\|off\|readonly>` | `on` | use or bypass the rematerialization cache |
+| `--seal-grant=<file>` | none | debug or export grant |
+| `--seal-wait=<dur>` | `30s` | wait for a concurrent rematerialization of the same input, then `ERR_SEAL_LOCK_TIMEOUT` (exit `1`) |
+| `--no-rematerialize` | off | **PENDING CONVENTION (R9-CLI-05)**: never rebuild for the local OS and CPU; a container without a matching machine slice fails with `ERR_SEAL_SCOPE_DENIED` ("rematerialization disabled") instead of triggering the transaction |
+
+There is **no option to skip verification** when a scope is on (the VVM rule: no `no-verify` flag). `vvm`/`vre` `--require-signed` is the VVM-level spelling of `--seal=internal` for images.
+
+## 11.2 Execution Class
+
+Verification is `ASYNC`: the CLI awaits a `$handle` for the verification pipeline; hashing and decryption of large sections stream behind prefetch, and the only `SYNC-GATE` on the path is the **signature gate** that must open before any compile or execute step. The rematerialization commit is a single atomic commit point owned by the seal agent; the CLI never blocks on it except to wait for its result (bounded by `--seal-wait` for concurrent callers).
+
+## 11.3 Debugging, Profiling and Dumps of Sealed Code
+
+Debugging reveals plaintext, so **a debug grant is required** unless the user is the signer or a recipient allowed by policy. Levels (seal file 6 Section 7.1):
+
+| Level | `vetra debug` behaviour | Requires |
+| :-: | :--- | :--- |
+| 0 deny | refuses to launch or attach: `ERR_SEAL_GRANT_REQUIRED`, exit `1` | default for containers signed by another party |
+| 1 black box | run under supervision: stdio, signals, exit status, timing, `--time`; no memory, register, symbol or stepping access; REPL commands that read state answer `redacted` | policy `debug.sealed: blackbox` |
+| 2 memory on | data read/write and machine-level stepping; no `DEBUG_SYMBOLS`; code pages stay redacted (`ERR_DEBUG_REDACTED_REGION`) | grant with `memory` |
+| 3 full | everything, including symbols and disassembly | grant with `symbols`, `memory`, `step` |
+
+Rules: containers signed by the local installation key (or a key with scope `seal-self`) get level 3 by policy `seal.self_debug` (default `true`); a grant is a small signed document passed with `--seal-grant <file>` or `VETRA_SEAL_GRANT` (audience key, capabilities `attach|memory|symbols|step|export`, short validity, serial); a grant never widens VVM capabilities; same-user `--attach` to a sealed process fails with the OS error (`ERR_DEBUG_ATTACH_DENIED`) unless a level-2/3 grant lets the agent lift exactly that protection for that run; root can still attach.
+
+| Debugger feature | Sealed-code behaviour |
+| :--- | :--- |
+| `--ttd`, `--record-to` | refused below level 3 (`ERR_SEAL_GRANT_REQUIRED`); recordings exclude code pages |
+| `--core-on-abort`, `--core`, crash dumps | exclude code pages and the protected region by default (`crash.include_memory: none`); the dump records `container_id` and `manifest_sha256` |
+| `--dap` | capabilities are reduced to the level: `readMemory`, `writeMemory`, `disassemble`, `stepBack` and symbol-bearing `stackTrace` frames are advertised only when the level allows (a denied request answers a DAP error carrying the `SealError` name); `launch` accepts `sealGrant` |
+| `vetra debug --ckpt` | post-mortem on a checkpoint of sealed code needs level 2 for data and level 3 for symbols |
+| `vetra profile` | **PENDING CONVENTION (R9-CLI-11)**: level 1 yields only `--time`-class counters; sampling with instruction addresses needs level 2; symbolized frames and `--flamegraph` names need level 3; below that frames are printed as `<sealed>`; `--leaks` and `--alloc` need level 2 |
+
+## 11.4 Checkpoints of Sealed Images
+
+| Topic | Behaviour |
+| :--- | :--- |
+| content | a checkpoint holds program **state**, not decrypted code pages; the code region is rebuilt from the sealed container at restore |
+| binding | the header carries `container_id` and `manifest_sha256` (Section 5.2, **PENDING CONVENTION R9-CLI-08**); `vetra checkpoint inspect` prints both and never code |
+| restore | verifies the same container, or a signed successor with the same `product_id`; a different container **fails closed** |
+| AEAD | the checkpoint AEAD ids are unchanged (`1` AES-256-GCM, `2` XChaCha20-Poly1305); the checkpoint key is separate from the content key and the installation key |
+| errors and statuses | a binding mismatch is `ERR_SEAL_MANIFEST_MISMATCH` and exits `6` (checkpoint integrity class); a tag failure stays `ERR_CLI_CKPT_AEAD_MISMATCH` (`6`); a container rejected by verification on restore is the launcher class `65`. The two outcomes stay distinct in `--json` |
+| `checkpoint export` / `import` | the bundle references the container by id and hash; it never embeds code; `import` on a host without the container fails with `ERR_SEAL_NO_RECIPIENT` or `ERR_SEAL_SCOPE_DENIED` according to the cause |
+| secrets | stay excluded from checkpoints unless sealed by the backend AEAD |
+
+## 11.5 Hot Reload (`vetra run --watch`, Session Redefinition)
+
+A reload of sealed code requires a **new** container verified through the whole pipeline, the same `product_id`, a signer permitted for the product, and a `release_counter` not below the loaded one; the new module is committed to the protected region before the entry-cell swap. The reload is atomic with respect to the swap: **failure leaves the old code running** and prints the `SealError` (the run's exit status is unaffected). With `--watch`, each rebuild is re-signed or re-sealed when a producer scope is on, using the same key reference; a missing key is `ERR_SEAL_KEYSTORE_UNAVAILABLE` for that cycle only.
+
+## 11.6 Cross-Platform Runs Under `vetra run` / `vre run`
+
+When a sealed container carries no machine slice for the local OS and CPU and `cross` is on, the VRE decrypts the VBF payload, rebuilds for the local target and installs the result in one all-or-nothing transaction (private staging, single commit point, crash-safe journal; cached by VBF hash, target, compiler version and policy). The CLI shows a status line per phase at `-v`, caches under `$VETRA_SEAL_DIR` (never plaintext), and offers `--seal-cache`, `--seal-wait`, `--no-rematerialize` and the commands `vetra seal materialize` / `vetra seal cache` ([`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md) Section 3). A failed rebuild leaves nothing observable: exit `65` with `ERR_SEAL_REBUILD_FAILED` (cause chain in `--json`), or `ERR_SEAL_COMMIT_FAILED` / `ERR_SEAL_JOURNAL_CORRUPT` when the transaction itself failed.
+
+## 11.7 JIT, Profile Data and `--json`
+
+- JIT output of sealed modules is tagged and **not persisted** (`seal.persist_code_cache: false`); profile-derived hints of sealed images are local state in the agent cache, never merged into the shared container (R7-SEAL-20).
+- `--json` final record of `run`/`debug` gains an optional object when a scope is on: `"seal":{"scopes":["share"],"container_id":"<hex>","signer":"<key_id>","rematerialized":true,"cache":"hit|miss|off"}` (**PENDING CONVENTION R9-CLI-12**); it never contains key material, paths of the staging area or plaintext hashes.
+
+```vetra
+$enum: DebugLevel : u8 { Deny = 0, BlackBox = 1, Memory = 2, Full = 3 }
+
+$fn:"debug_level"(bool self_signed, bool self_debug_policy, bool blackbox_policy, bool grant_memory, bool grant_symbols_and_step) -> DebugLevel {
+    $if (self_signed && self_debug_policy) { $ret DebugLevel::Full; }
+    $if (grant_memory && grant_symbols_and_step) { $ret DebugLevel::Full; }
+    $if (grant_memory) { $ret DebugLevel::Memory; }
+    $if (blackbox_policy) { $ret DebugLevel::BlackBox; }
+    $ret DebugLevel::Deny;
+}
+
+$test: "sealed_debug_levels" {
+    assert_eq(debug_level(false, true, false, false, false), DebugLevel::Deny);
+    assert_eq(debug_level(false, true, true, false, false), DebugLevel::BlackBox);
+    assert_eq(debug_level(false, true, false, true, false), DebugLevel::Memory);
+    assert_eq(debug_level(true, true, false, false, false), DebugLevel::Full);
+}
+```
