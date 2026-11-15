@@ -813,6 +813,25 @@ $async $fn:"borrowing_scope"(&mut $list[u64] v) -> Result[$void, ConcError] {
 - **Thread naming/affinity/priority**: Linux `pthread_setname_np`, `sched_setaffinity`, `sched_setscheduler`; Windows `SetThreadDescription`, `SetThreadAffinityMask`/`SetThreadGroupAffinity` (processor groups > 64 CPUs handled in `CpuSet`), `SetThreadPriority`; macOS has no hard affinity (`THREAD_AFFINITY_POLICY` is a hint) and QoS classes map `ThreadPriority`.
 - **Containers**: `available_parallelism()` honours cgroup v2 `cpu.max` and cpuset; `hardware_concurrency()` does not.
 
+## 11.1 Verified Linux Thread and Futex Trace, and Cross-OS Syscall Numbers
+
+Method: C programs using `pthread_create`, `pthread_mutex_lock`, `pthread_cond_wait`, `pthread_join` and C11 `thrd_create`/`thrd_join`, run on this host (Linux, glibc 2.43, x86-64) under `strace -f`. Numbers come from `<asm/unistd_64.h>` and `<linux/futex.h>`.
+
+- **Thread creation** (both `pthread_create` and `thrd_create` produce the identical call): an `mmap(NULL, 8392704, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK)` for the stack (8 MiB default + guard page), then `clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, ...})`. The set includes `CLONE_SYSVSEM`, `CLONE_PARENT_SETTID` and `CLONE_CHILD_CLEARTID`, which informal descriptions usually omit. The new thread then runs `rseq(.., 0x21, 0, 0x53053053)` and `set_robust_list(.., 24)` itself.
+- **Join**: the joiner sleeps in `futex(child_tid_addr, FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME, tid, NULL, FUTEX_BITSET_MATCH_ANY)`; the kernel wakes it when the exiting thread's `CLONE_CHILD_CLEARTID` word is cleared (no explicit wake call from user space).
+- **Uncontended mutex**: zero syscalls (a user-space CAS). **Contended mutex** (observed, 3-state word 0 unlocked / 1 locked / 2 locked-with-waiters): the waiter issues `futex(addr, FUTEX_WAIT_PRIVATE, 2, NULL)` and the unlocker, seeing state 2, issues `futex(addr, FUTEX_WAKE_PRIVATE, 1)` (returns 1 = one waiter woken). This matches the `concurrent_mutex_futex_fsm` of Section 7.1.
+- **Condition variable**: `pthread_cond_wait` blocks in `futex(.., FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME, 0, NULL, FUTEX_BITSET_MATCH_ANY)`; `pthread_cond_signal` issues `FUTEX_WAKE_PRIVATE` with count 1.
+- Constants (headers): `FUTEX_WAIT` 0, `FUTEX_WAKE` 1, `FUTEX_WAIT_BITSET` 9, `FUTEX_PRIVATE_FLAG` 128, `FUTEX_CLOCK_REALTIME` 256.
+
+| Syscall | Linux x86-64 | Linux AArch64 / RISC-V (generic table) | Darwin (XNU `syscalls.master`) |
+| :--- | :--- | :--- | :--- |
+| `futex` | 202 | 98 | not applicable (`ulock_wait` 515, `ulock_wake` 516) |
+| `clone3` | 435 | 435 | not applicable (`bsdthread_create` 360) |
+| `mmap` | 9 | 222 | 197 |
+| `brk` / `munmap` / `mremap` | 12 / 11 / 25 | 214 / 215 / 216 | not applicable |
+
+Verification status: Linux columns verified from headers and strace on x86-64 (AArch64/RISC-V numbers from the header, not run). Darwin numbers verified against the published XNU `bsd/kern/syscalls.master` (fetched). **Windows NT system service numbers are not stable ABI** (they change between builds); Vetra bridges must call the `ntdll`/`kernel32` exports (`WaitOnAddress`, `CreateThread`, `VirtualAlloc`) and never embed an SSN; hard-coded Windows numbers or ARM64 `svc` immediates seen in informal sources are **unverified** and not part of this spec.
+
 ---
 
 # 12. EXTENDED API REFERENCE: ERRORS, THREAD-SAFETY, PARITY, MIGRATION, TESTS & BENCHMARKS (`$std::concurrency`)

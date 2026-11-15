@@ -205,6 +205,35 @@ $struct: CachePadded[T] {
 
 > **NOTE**: this table records the standard mappings used by mainstream C11/C++ compilers (Cambridge/`cl.cam.ac.uk` C/C++11 mappings, Linux `atomic_t` implementations). It is the reference design for the Vetra backends; `targets.md` owns the per-target truth and the audit wave must verify rows against the Intel SDM Vol. 2/3, Arm ARM `DDI 0487` (Chapters B2/C6) and the RISC-V unprivileged spec ch. 14 (Zalrsc/Zaamo) before release.
 
+## 2.3.1 Compiled-Output Check of the Lowering Table
+
+Method: the C11 operations of Section 2.3 (`atomic_load/store/fetch_add/exchange/compare_exchange_{strong,weak}`, `atomic_thread_fence`, `atomic_flag_*`, 32-bit `_Atomic int`) were compiled with `clang 21.1.8 -O2 -S` for `x86_64-linux-gnu`, `aarch64-linux-gnu` (`-march=armv8-a` = LL/SC, and `-march=armv8.1-a` = LSE) and `riscv64-linux-gnu -march=rv64gc` (assemble-only; none of the non-x86 code was run). x86-64 was additionally compiled with `gcc 15.2`. Result: every row of Section 2.3 for `load`, `store`, `swap`, `fetch_add`, `compare_exchange` matches; the refinements below are the facts a backend must follow.
+
+| Operation (32-bit) | x86-64 | AArch64 LL/SC | AArch64 LSE | RV64GC |
+| :--- | :--- | :--- | :--- | :--- |
+| `load(SeqCst)` | `mov` | `ldar` | `ldar` | `fence rw,rw; lw; fence r,rw` |
+| `store(SeqCst)` | `xchg` | `stlr` only (**no** trailing `dmb`) | `stlr` only | `fence rw,w; sw; fence rw,rw` |
+| `fetch_add(Relaxed)` | `lock xadd` | `ldxr; add; stxr; cbnz` | `ldadd` | `amoadd.w` |
+| `fetch_add(AcqRel)` and `(SeqCst)` | `lock xadd` | `ldaxr; add; stlxr; cbnz` | `ldaddal` | `amoadd.w.aqrl` |
+| `swap(SeqCst)` | `xchg` | `ldaxr; stlxr` loop | `swpal` | `amoswap.w.aqrl` |
+| `compare_exchange(AcqRel, Acquire)` | `lock cmpxchg` | `ldaxr; cmp; stlxr` loop, `clrex` on mismatch | `casal` | `lr.w.aq; ... sc.w.rl` loop |
+| `compare_exchange_weak(Relaxed)` | `lock cmpxchg` | `ldxr; cmp; stxr` (no retry loop emitted: weak) | `cas` | `lr.w; ... sc.w` loop |
+| fence `Acquire` | no instruction (compiler barrier only) | `dmb ishld` | `dmb ishld` | `fence r,rw` |
+| fence `Release` | no instruction (compiler barrier only) | `dmb ish` | `dmb ish` | `fence rw,w` |
+| fence `SeqCst` | `lock or $0,(%rsp)` (clang `-64(%rsp)`) | `dmb ish` | `dmb ish` | `fence rw,rw` |
+| `atomic_flag` test-and-set(Acquire) | `xchg` (byte) | `ldaxrb; stxrb` loop | `swpab` | masked word `lr.w.aq; sc.w` loop (rv64gc has no byte AMO) |
+| `atomic_flag` clear(Release) | `mov` | `stlrb` | `stlrb` | `fence rw,w; sb` |
+
+Corrections to Section 2.3 and to common folklore, all from the output above:
+
+- **x86-64 `SeqCst` fence is `lock or`, not `mfence`**: both `gcc 15.2` and `clang 21` emit a locked read-modify-write of a stack word (`lock orq $0,(%rsp)` / `lock orl $0,-64(%rsp)`); the table row "fence `SeqCst` = `mfence`" is only the portable spelling. `mfence` stays required for ordering non-temporal / write-combining stores (Section 2.6, `$fence(.., System)`). The `SeqCst` store is `xchg` (both compilers), never `mov; mfence`.
+- **AArch64 `SeqCst` store is a single `stlr`** (RCsc `ldar`/`stlr` pairing makes it sequentially consistent); a store followed by `dmb ish` is a known-wrong (over-fenced) lowering.
+- **x86-64 acquire/release fences emit nothing** (only a scheduling barrier; clang prints `#MEMBARRIER`).
+- **`Relaxed` on LL/SC AArch64 uses `ldxr/stxr`; `AcqRel`/`SeqCst` use `ldaxr/stlxr`** (the `a`/`l` forms), as Section 2.3 states.
+- A `load(Acquire)` on x86-64 and a `store(Release)` on x86-64 are plain `mov`: verified.
+
+Not checked here (documentation only): `ldapr` RCpc selection, `casp`/`cmpxchg16b`, `FEAT_LSE2` unaligned atomics, RISC-V `Zabha` byte/halfword AMOs.
+
 ## 2.4 `compare_exchange` Loops: Canonical Patterns
 
 ```vetra

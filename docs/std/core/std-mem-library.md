@@ -798,3 +798,27 @@ $bench: "slab_alloc_free_task"(iterations: 500, warmup: 5) {
     for (i in 0..100000) { $var: *mut u64 p <- s.allocate().unwrap(); s.deallocate(p); }
 }
 ```
+
+## 11.7 Reference Behaviour of the C Library Heap (glibc malloc, verified)
+
+Purpose: `$std::clib` and `$std::mem::sys` bridges (`malloc`/`aligned_alloc`/`realloc` over the host libc) must not assume more than the table below. Method: small C programs run on this host (glibc 2.43, x86-64 Linux, `gcc 15.2`), observed with `malloc_usable_size`, `errno` and `strace -e trace=brk,mmap,munmap`. Values are glibc-specific; other libcs (musl, Darwin, BSD, Windows UCRT) differ and are **not** claimed by this section.
+
+| Fact | Observed |
+| :--- | :--- |
+| Minimum chunk / usable size | `malloc(0)`, `malloc(1)`, `malloc(24)` all give `malloc_usable_size == 24`; `malloc(25)` and `malloc(32)` give 40; `malloc(100)` gives 104 (usable = 8 + 16k, header 8 B, 16 B granule) |
+| Returned alignment | 16 B for every size tested; `alignof(max_align_t) == 16`, `sizeof(max_align_t) == 32` |
+| `malloc(SIZE_MAX)` and `calloc(2^62, 8)` | `NULL`, `errno == ENOMEM` (`calloc` detects the multiplication overflow) |
+| `aligned_alloc(64, 100)` | succeeds (glibc does not enforce the C11 "size is a multiple of alignment" rule; do not rely on it elsewhere) |
+| `aligned_alloc(3, 12)`, `posix_memalign(.., 3, ..)` | `NULL` with `EINVAL`, and `22` returned, respectively: alignment must be a power of two (and, for `posix_memalign`, a multiple of `sizeof(void*)`) |
+| `aligned_alloc(4096, 8192)`, `posix_memalign(.., 64, 10)` | returned address is a multiple of the alignment |
+| `realloc` shrink 100 to 50 and regrow to 100 | same pointer both times (in place) |
+| `realloc` 100 to 200000 | pointer moved (data preserved by copy) |
+| `realloc(NULL, n)` | behaves as `malloc(n)` |
+| `realloc(p, 0)` | frees `p` and returns `NULL` (glibc; C23 made this undefined, so portable code must never call it) |
+| `free(NULL)` | no-op |
+
+**mmap threshold** (strace on a fresh process per size). The 128 KiB default applies to the *chunk* size (request + 8 B header, rounded to 16 B), not the request: `malloc(131000)` is served by `brk` (usable 131000), `malloc(131071)`, `malloc(131072)`, `malloc(131073)` each issue an anonymous `mmap(NULL, 135168, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS)` (usable 135144 = 135168 - 24) and `free` issues the matching `munmap(.., 135168)`. The threshold is **dynamic**: in one process, `malloc(200000)` (mmap, 200704 B) followed by `free` followed by `malloc(200000)` is served from the `brk` heap the second time (the freed mmapped chunk raised the threshold). `mallopt(M_MMAP_THRESHOLD, n)` or `MALLOC_MMAP_THRESHOLD_` pins it. A kernel-visible consequence: first-touch page faults of mmapped chunks return zeroed pages, but `malloc` memory is **not** guaranteed zero (only `calloc` is; `calloc` may skip the memset for fresh mmapped chunks; this last point is documented glibc behaviour, not measured here).
+
+Linux x86-64 syscall numbers behind these paths (from `<asm/unistd_64.h>`): `brk` 12, `mmap` 9, `munmap` 11, `mremap` 25. AArch64 and RISC-V use the generic table (`<asm-generic/unistd.h>`): `brk` 214, `munmap` 215, `mremap` 216, `mmap` 222, `mprotect` 226, `madvise` 233.
+
+Contract consequences for Vetra bridges: always check for `NULL`; never read `malloc_usable_size` slack as owned (Section 11 "Not provided (N-A)" stands: the `Layout` is always supplied); treat `aligned_alloc` as requiring `size % alignment == 0` and a power-of-two alignment; never pass size 0 to `realloc`.

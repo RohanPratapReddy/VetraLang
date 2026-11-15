@@ -764,3 +764,19 @@ $fn: train_fsdp_and_export($mut Module model, &TorchTensor[float32] sample_x) ->
   - **Benchmarks**: measure scaling efficiency (`tokens/s` across 1..8 GPUs), `CUDAGraph` replay speedup on small-batch inference, and `KVCacheTierRouter` spill/recall latency.
 - **Cross-links**: [`std-dl-library.md`](std-dl-library.md), [`std-quantization-compression-library.md`](std-quantization-compression-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
 
+
+## 3.6 Collective Step and Traffic Counts (verified by simulation)
+
+Method: a pure-Python message-level simulation of ring all-reduce (reduce-scatter then all-gather, each step every rank sends one chunk of `n/p` elements to its right neighbour), of recursive-doubling all-reduce, and of the alpha-beta cost formulas; results checked against an independent element-wise sum for `p` in {2, 3, 4, 8, 16} (ring) and {2, 4, 8, 16} (recursive doubling). This confirms the formulas of Section 1.1 and adds the exact step counts.
+
+| Algorithm (`p` ranks, `n` bytes) | Steps | Bytes sent per rank | Verified |
+| :--- | :--- | :--- | :--- |
+| Ring all-reduce | `2(p-1)` (`p-1` reduce-scatter + `p-1` all-gather): 2, 4, 6, 14, 30 for p = 2, 3, 4, 8, 16 | `2(p-1)/p * n`: 1.0n, 1.333n, 1.5n, 1.75n, 1.875n (identical on every rank) | simulation, exact |
+| Recursive doubling (power-of-two `p`) | `log2 p` | `log2 p * n` (full vector each step) | simulation, exact |
+| Recursive halving + doubling (Rabenseifner) | `2 log2 p` | `2(p-1)/p * n` | formula only (cost model) |
+| Reduce-to-root then broadcast (binary tree) | `2 floor(log2 p)` for a balanced binary tree | up to `n` per link per direction | formula only |
+| Gather to one rank | 1 round | root receives and sends `(p-1)n` each | the link bottleneck that motivates ring/tree |
+
+Cost model `T = alpha*steps + beta*bytes` with `alpha = 1 us`, `1/beta = 25 GB/s` (illustrative constants, not measurements), `p = 64`: for `n = 1 KB` recursive doubling `6.2 us` vs ring `126 us`; for `n = 1 MB` Rabenseifner `91 us` < ring `205 us` < recursive doubling `246 us`; for `n = 1 GB` ring `78.9 ms` ~ Rabenseifner `78.8 ms` << recursive doubling `240 ms`. This is why `VETRA_COLL_ALGO` selection (Section 1.1) switches from latency-optimal to bandwidth-optimal algorithms as `n` grows. The ring bandwidth term is `< 2n` for every `p` and tends to `2n`, independent of `p`; its latency term grows linearly (`2(p-1)` steps: 8190 at p = 4096), which is the reason for tree algorithms at large scale.
+
+Not verified (documentation-level only): NCCL's protocol thresholds, double-binary-tree channel layout (from the Sanders et al. construction; NCCL publishes only a description), NVLS (NVLink SHARP) `multimem` reductions, Gloo `shm`/`tcp` transports and their syscall sequences (`epoll_wait`, `sendmsg`/`recvmsg`: standard Linux calls, numbers 232/46/47 on x86-64, not run), and any assembly attributed to `c10d::Reducer` or `ProcessGroupGloo` in informal sources (not derived from the real source; `Reducer` is C++ using `std::atomic`/mutex and a 25 MB default bucket cap `bucket_cap_mb=25`, which is documented PyTorch behaviour).
