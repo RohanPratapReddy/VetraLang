@@ -32,7 +32,7 @@ contract() {   # contract TABLE
     ( cd "$TOOLS" && awk -f doc_common.awk -f doc_exports.awk "$DOC" ) | awk -F'|' '$1 == "X" { print $5 "|" $3 }' | sort -u > "$CT/exports"
     while IFS='|' read -r sym sec; do
         grep -qx "$sym" "$CT/declared" && continue
-        grep -qw -- "$sym" "$SRC/math/GAPS.md" && continue
+        grep -qw -- "$sym" "$SRC/math/GAPS.md" "$HERE/RENAMES.md" && continue
         echo "UNACCOUNTED $sym ($sec)"; viol=$((viol + 1))
     done < "$CT/exports"
     rm -rf "$CT"

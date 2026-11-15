@@ -25,7 +25,7 @@ Names: `math_<operation>_<suffix>`; constants `MATH_MIN_<S>`, `MATH_MAX_<S>` (su
 `int_wide` (i64, u64): `math_checked_add/sub/mul/div/pow`, `math_wrapping_add/sub/mul/neg`, `math_saturating_add/sub/mul`, `math_overflowing_add/sub/mul`, `math_widening_mul_u64`, `math_widening_mul_i64`, `MATH_MIN_I64`, `MATH_MAX_I64`, `MATH_MAX_U64`.
 `int_narrow` (i8 i16 i32 u8 u16 u32): the same names with the suffix, `MATH_MIN_<S>`, `MATH_MAX_<S>`.
 `division` (i64, u64): `math_div_trunc_i64`, `math_rem_trunc_i64`, `math_div_floor_i64`, `math_mod_floor_i64`, `math_div_euclid_i64`, `math_rem_euclid_i64`, `math_div_ceil_i64`, `math_div_floor_u64`, `math_mod_floor_u64`, `math_div_ceil_u64`.
-`wide128`: `Math128`, `math128_make/from_u64/is_zero/eq/cmp/add/mul64/divmod64/to_decimal`, `math_mulmod_u64`.
+`wide_integer`: `Math128`, `math128_make/from_u64/is_zero/eq/cmp/add/mul64/divmod64/to_decimal`, `math_mulmod_u64`.
 `numtheory`: `math_gcd_u64/i64`, `math_lcm_u64/i64`, `math_extended_gcd_i64`, `math_mod_pow_u64`, `math_mod_inverse_u64`, `math_isqrt_u64`, `math_isqrt_exact_u64`, `math_icbrt_u64`, `math_ilog2_u64`, `math_ilog10_u64`, `math_factorial_u64/u128`, `math_comb_u128`, `math_perm_u128`, `math_is_prime_u64`, `math_next_power_of_two_u64`, `math_is_power_of_two_u64`.
 `bitwise/bitutil`: `math_popcount`, `math_leading_zeros`, `math_trailing_zeros`, `math_rotate_left`, `math_rotate_right`, `math_byte_swap`, `math_bit_reverse`, `math_parity`, `math_gray_encode`, `math_gray_decode`, `math_abs_diff` with the suffixes `u8 u16 u32 u64`.
 `bitextra`: `math_bit_test/set/clear/toggle`, `math_bit_extract/insert`, `math_sign_extend`, `math_interleave32`, `math_deinterleave_even/odd`, `math_lowest_set_bit`, `math_clear_lowest_bit`, `math_next_same_popcount`, `math_bit_select`.
