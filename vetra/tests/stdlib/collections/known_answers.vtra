@@ -1,0 +1,319 @@
+$lang: 1;
+# known_answers.vtra : answers typed from the documents (std-collections-library, std-collections-abc-library, std-stl-containers-library), from
+# Python's collections.deque, C++ std::bitset / std::priority_queue and from number theory (prime counts); no value comes from the code under test.
+$import: $sup::chk;
+$import: $stdlib::mem;
+$import: $stdlib::collections;
+$buf[uint8:1048576] arena;
+$buf[uint8:64] small;
+$buf[uint8:512] region;
+$static: TlsfAllocator tl;
+$static: Allocator al;
+$static: ArenaAllocator tiny;
+$static: Allocator tal;
+$static: Arr[int64:3] run_a <- [1, 4, 7];
+$static: Arr[int64:3] run_b <- [2, 5, 8];
+$static: Arr[int64:3] run_c <- [3, 6, 9];
+$static: Arr[int64:3] ai123 <- [1, 2, 3];
+$static: Arr[int64:5] ai12345 <- [1, 2, 3, 4, 5];
+$static: Arr[uint32:4] pq3917 <- [3, 9, 1, 7];
+$static: Arr[uint32:2] fk31 <- [3, 1];
+$static: Arr[uint32:2] fk11 <- [1, 1];
+$static: Arr[uint32:3] fk159 <- [1, 5, 9];
+$static: Arr[uint64:3] bu122 <- [1, 2, 2];
+$static: Arr[uint64:3] bu123 <- [1, 2, 3];
+$static: Arr[uint64:2] vu12 <- [1, 2];
+$static: Arr[uint64:3] vu159 <- [10, 50, 90];
+
+$fn:"run_val"(uint64 r, uint64 pos) -> uint64 {
+    $if (r == 0) { $ret run_a[pos] as uint64; }
+    $if (r == 1) { $ret run_b[pos] as uint64; }
+    $ret run_c[pos] as uint64;
+}
+
+$fn:"dummy_hasher"(uint64 k, uint64 s) -> uint64 { $ret 0; }
+
+$fn:"main"() -> int64 {
+    $var: Vec_u64 v;
+    $var: Vec_u64 w;
+    $var: ArrayVec_u32 av;
+    $var: SmallVec_u8 sv;
+    $var: Deque_i64 d;
+    $var: BoundedDeque_i64 bd;
+    $var: RingBuffer_u64 rb;
+    $var: HashMap_u64 hm;
+    $var: BTreeMap_u64 bm;
+    $var: BTreeMap_u64 keep;
+    $var: PriorityQueue_u32 pq;
+    $var: Heap_u64 hp;
+    $var: Bitset bs;
+    $var: FlatMap_u32 fm;
+    $var: DoublyList_i64 la;
+    $var: DoublyList_i64 lb;
+    $var: DoublyList_i64 lc;
+    $var: Allocator al2;
+    $var: TlsfAllocator tl2;
+    $var: uint64 o <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: &uint64 node <- 0;
+    $var: &uint64 made <- 0;
+    $var: Arr[uint64:16] kb;
+    $var: Arr[uint64:16] vb;
+    $var: Arr[uint64:8] dist;
+    chk_begin();
+    TlsfAllocator_over(&tl, arena, 1048576);
+    TlsfAllocator_as_allocator(&tl, &al);
+
+    chk_group("collstore_modes");
+    Vec_u64_over(&v, small, 64);
+    chk_u("over_capacity_eight", Vec_u64_capacity(&v), 8);
+    i <- 0;
+    $while (i < 8) { Vec_u64_push(&v, i); i += 1; }
+    chk_i("ninth_push_is_full", Vec_u64_push(&v, 9), 13262);
+    chk_u("len_stays", Vec_u64_len(&v), 8);
+    chk_i("reserve_over_is_full", Vec_u64_reserve(&v, 1), 13262);
+    Vec_u64_new(&w, &al);
+    chk_i("reserve_overflow", Vec_u64_reserve(&w, 0xFFFFFFFFFFFFFFFF), 13261);
+    chk_i("push_after_failed_reserve", Vec_u64_push(&w, 7), 0);
+    chk_u("first_block_four", Vec_u64_capacity(&w), 4);
+    i <- 0;
+    $while (i < 4) { Vec_u64_push(&w, i); i += 1; }
+    chk_u("doubled", Vec_u64_capacity(&w), 8);
+    Vec_u64_shrink_to_fit(&w);
+    chk_u("shrunk_to_len", Vec_u64_capacity(&w), 5);
+    ArenaAllocator_over(&tiny, region, 16);
+    ArenaAllocator_as_allocator(&tiny, &tal);
+    Vec_u64_new(&v, &tal);
+    chk_i("allocator_refuses", Vec_u64_push(&v, 1), 13260);
+    chk_u("nothing_changed", Vec_u64_len(&v), 0);
+
+    chk_group("array_and_small_vec");
+    ArrayVec_u32_new(&av);
+    i <- 0;
+    $while (i < 32) { ArrayVec_u32_push(&av, i as uint32); i += 1; }
+    chk_i("array_vec_full", ArrayVec_u32_try_push(&av, 1), 13262);
+    chk_u("array_vec_capacity", ArrayVec_u32_capacity(&av), 32);
+    SmallVec_u8_new(&sv, &al);
+    i <- 0;
+    $while (i < 8) { SmallVec_u8_push(&sv, i as uint8); i += 1; }
+    chk_true("inline_not_spilled", !SmallVec_u8_spilled(&sv));
+    chk_u("inline_capacity", SmallVec_u8_capacity(&sv), 8);
+    SmallVec_u8_push(&sv, 8);
+    chk_true("ninth_spills", SmallVec_u8_spilled(&sv));
+    chk_u("spill_capacity_twice_n", SmallVec_u8_capacity(&sv), 16);
+    SmallVec_u8_pop(&sv, &o);
+    SmallVec_u8_shrink_to_fit(&sv);
+    chk_true("demoted_inline", !SmallVec_u8_spilled(&sv));
+    SmallVec_u8_get(&sv, 7, &o);
+    chk_u("data_survives", o, 7);
+
+    chk_group("deque");
+    Deque_i64_with_capacity(&d, &al, 5);
+    chk_u("capacity_rounds_to_pow2", Deque_i64_capacity(&d), 8);
+    i <- 1;
+    $while (i <= 5) { Deque_i64_push_back(&d, i as int64); i += 1; }
+    Deque_i64_rotate_left(&d, 2);
+    Deque_i64_get(&d, 0, &o); chk_u("rotate_front", o, 3);
+    Deque_i64_get(&d, 4, &o); chk_u("rotate_back", o, 2);
+    chk_i("rotate_too_far", Deque_i64_rotate_left(&d, 6), 13280);
+    i <- 0;
+    $while (i < 10) { Deque_i64_push_front(&d, 100 + (i as int64)); i += 1; }
+    chk_u("grown_capacity", Deque_i64_capacity(&d), 16);
+    Deque_i64_get(&d, 0, &o); chk_u("front_after_growth", o, 109);
+    Deque_i64_get(&d, 14, &o); chk_u("back_after_growth", o, 2);
+
+    chk_group("bounded_deque");
+    chk_i("negative_maxlen", BoundedDeque_i64_new(&bd, &al, true, 0 - 1), 13374);
+    BoundedDeque_i64_new(&bd, &al, true, 3);
+    BoundedDeque_i64_append(&bd, 1); BoundedDeque_i64_append(&bd, 2); BoundedDeque_i64_append(&bd, 3); BoundedDeque_i64_append(&bd, 4);
+    Deque_i64_get(&bd.d, 0, &o); chk_u("append_evicts_left", o, 2);
+    BoundedDeque_i64_appendleft(&bd, 0);
+    Deque_i64_get(&bd.d, 0, &o); chk_u("appendleft_front", o, 0);
+    Deque_i64_get(&bd.d, 2, &o); chk_u("appendleft_evicts_right", o, 3);
+    chk_i("insert_at_maxlen_is_full", BoundedDeque_i64_insert(&bd, 1, 9), 13262);
+    BoundedDeque_i64_new(&bd, &al, false, 0);
+    BoundedDeque_i64_extendleft(&bd, ai123[0:3]);
+    Deque_i64_get(&bd.d, 0, &o); chk_u("extendleft_reverses", o, 3);
+    BoundedDeque_i64_new(&bd, &al, false, 0);
+    BoundedDeque_i64_extend(&bd, ai12345[0:5]);
+    BoundedDeque_i64_rotate(&bd, 1);
+    Deque_i64_get(&bd.d, 0, &o); chk_u("rotate_one_right", o, 5);
+    BoundedDeque_i64_rotate(&bd, 0 - 3);
+    Deque_i64_get(&bd.d, 0, &o); chk_u("rotate_minus_three", o, 3);
+    chk_i("remove_missing", BoundedDeque_i64_remove(&bd, 99), 13372);
+    chk_u("count_one", BoundedDeque_i64_count(&bd, 4), 1);
+    BoundedDeque_i64_new(&bd, &al, true, 0);
+    BoundedDeque_i64_append(&bd, 1);
+    chk_u("maxlen_zero_discards", BoundedDeque_i64_len(&bd), 0);
+    chk_i("popleft_empty", BoundedDeque_i64_popleft(&bd, &o), 13373);
+
+    chk_group("ring_buffer");
+    chk_i("capacity_zero", RingBuffer_u64_new(&rb, &al, 0), 13281);
+    chk_i("capacity_six", RingBuffer_u64_new(&rb, &al, 6), 13281);
+    chk_i("capacity_1024", RingBuffer_u64_new(&rb, &al, 1024), 0);
+    RingBuffer_u64_try_push(&rb, 42001);
+    RingBuffer_u64_try_push(&rb, 42002);
+    chk_true("pop_first", RingBuffer_u64_try_pop(&rb, &o));
+    chk_u("fifo_first", o, 42001);
+    RingBuffer_u64_try_pop(&rb, &o);
+    chk_u("fifo_second", o, 42002);
+    chk_true("pop_empty", !RingBuffer_u64_try_pop(&rb, &o));
+    RingBuffer_u64_new(&rb, &al, 2);
+    RingBuffer_u64_push_checked(&rb, 1); RingBuffer_u64_push_checked(&rb, 2);
+    chk_i("push_checked_full", RingBuffer_u64_push_checked(&rb, 3), 13262);
+    chk_true("try_push_full_false", !RingBuffer_u64_try_push(&rb, 3));
+
+    chk_group("hash_map_sizing");
+    HashMap_u64_with_capacity(&hm, &al, 7); chk_u("cap7", HashMap_u64_bucket_count(&hm), 8);
+    HashMap_u64_with_capacity(&hm, &al, 100); chk_u("cap100", HashMap_u64_bucket_count(&hm), 128);
+    HashMap_u64_with_capacity(&hm, &al, 112); chk_u("cap112", HashMap_u64_bucket_count(&hm), 128);
+    HashMap_u64_with_capacity(&hm, &al, 113); chk_u("cap113", HashMap_u64_bucket_count(&hm), 256);
+    HashMap_u64_new(&hm, &al);
+    i <- 0;
+    $while (i < 7) { HashMap_u64_insert(&hm, i, i * 2, &o); i += 1; }
+    chk_u("seven_fit_eight_buckets", HashMap_u64_bucket_count(&hm), 8);
+    HashMap_u64_insert(&hm, 7, 14, &o);
+    chk_u("eighth_doubles", HashMap_u64_bucket_count(&hm), 16);
+    chk_i("try_insert_present", HashMap_u64_try_insert(&hm, 3, 99), 1);
+    HashMap_u64_get(&hm, 3, &o);
+    chk_u("try_insert_keeps_value", o, 6);
+    HashMap_u64_with_hasher(&hm, &al, &dummy_hasher, 0);
+    i <- 0;
+    $while (i < 40) { HashMap_u64_insert(&hm, i, i, &o); i += 1; }
+    i <- 0;
+    $while (i < 40) { HashMap_u64_remove(&hm, i, &o); i += 1; }
+    chk_u("all_collide_all_removed", HashMap_u64_len(&hm), 0);
+    HashMap_u64_insert(&hm, 1000, 5, &o);
+    chk_true("tombstones_reused", HashMap_u64_get(&hm, 1000, &o));
+
+    chk_group("btree_doc_examples");
+    BTreeMap_u64_new(&bm, &al);
+    BTreeMap_u64_new(&keep, &al);
+    i <- 1;
+    $while (i <= 10) { BTreeMap_u64_insert(&bm, i, i * 100, &o); i += 1; }
+    BTreeMap_u64_range(&bm, 6, true, true, 8, true, true, kb[0:16], vb[0:16], &n);
+    chk_u("range_cutoff_to_now_inclusive", n, 3);
+    BTreeMap_u64_split_off(&bm, 6, &keep);
+    chk_u("split_keep_len", BTreeMap_u64_len(&keep), 5);
+    chk_u("split_index_len", BTreeMap_u64_len(&bm), 5);
+    BTreeMap_u64_append(&bm, &keep);
+    chk_u("append_remerges", BTreeMap_u64_len(&bm), 10);
+    chk_u("append_empties_other", BTreeMap_u64_len(&keep), 0);
+    chk_i("range_lo_gt_hi", BTreeMap_u64_range(&bm, 5, true, true, 4, true, true, kb[0:16], vb[0:16], &n), 13283);
+    chk_i("range_both_excluded_equal", BTreeMap_u64_range(&bm, 5, true, false, 5, true, false, kb[0:16], vb[0:16], &n), 13283);
+    chk_i("range_empty_half_open_ok", BTreeMap_u64_range(&bm, 5, true, true, 5, true, false, kb[0:16], vb[0:16], &n), 0);
+    chk_u("range_empty_half_open_count", n, 0);
+    chk_i("from_sorted_dup", BTreeMap_u64_from_sorted(&keep, bu122[0:3], bu123[0:3]), 13267);
+    chk_i("from_sorted_ok", BTreeMap_u64_from_sorted(&keep, bu123[0:3], bu123[0:3]), 0);
+    chk_i("degree_one_rejected", BTreeMap_u64_new_with_degree(&keep, &al, 1), 13374);
+
+    chk_group("heap_and_priority_queue");
+    Heap_u64_new_min(&hp, &al);
+    j <- 0;
+    $while (j < 3) {
+        Heap_u64_push(&hp, run_val(j, 0) * 256 + j);
+        j += 1;
+    }
+    PriorityQueue_u32_new(&pq, &al);
+    i <- 1;
+    n <- 0;
+    $while (Heap_u64_pop(&hp, &o)) {
+        k <- o >&s 8;
+        x <- o & 255;
+        chk_u("merge_in_order", k, i);
+        i += 1;
+        n += 1;
+        dist[x] <- dist[x] + 1;
+        $if (dist[x] < 3) {
+            Heap_u64_push(&hp, run_val(x, dist[x]) * 256 + x);
+        }
+    }
+    chk_u("merged_nine", n, 9);
+    PriorityQueue_u32_from_slice(&pq, pq3917[0:4]);
+    PriorityQueue_u32_pop(&pq, &o); chk_u("pq_first", o, 9);
+    PriorityQueue_u32_pop(&pq, &o); chk_u("pq_second", o, 7);
+    chk_i("pq_try_third", PriorityQueue_u32_try_pop(&pq, &o), 0);
+    chk_i("pq_try_fourth", PriorityQueue_u32_try_pop(&pq, &o), 0);
+    chk_i("pq_try_empty", PriorityQueue_u32_try_pop(&pq, &o), 14085);
+
+    chk_group("bitset_doc_examples");
+    Bitset_new(&bs, &al, 128);
+    Bitset_set(&bs, 63, true);
+    chk_i("to_u64_bit_63_ok", Bitset_to_u64(&bs, &o), 0);
+    Bitset_set(&bs, 64, true);
+    chk_i("to_u64_bit_64_overflow", Bitset_to_u64(&bs, &o), 14082);
+    chk_i("test_out_of_range", Bitset_test(&bs, 128, &o), 14080);
+    Bitset_new(&bs, &al, 1001);
+    Bitset_flip_all(&bs);
+    Bitset_reset(&bs, 0); Bitset_reset(&bs, 1);
+    i <- 2;
+    $while (i * i <= 1000) {
+        $if (Bitset_get(&bs, i)) {
+            j <- i * i;
+            $while (j <= 1000) { Bitset_reset(&bs, j); j += i; }
+        }
+        i += 1;
+    }
+    chk_u("primes_below_1001", Bitset_count(&bs), 168);
+    Bitset_new(&bs, &al, 101);
+    Bitset_flip_all(&bs);
+    Bitset_reset(&bs, 0); Bitset_reset(&bs, 1);
+    i <- 2;
+    $while (i * i <= 100) {
+        $if (Bitset_get(&bs, i)) {
+            j <- i * i;
+            $while (j <= 100) { Bitset_reset(&bs, j); j += i; }
+        }
+        i += 1;
+    }
+    chk_u("primes_below_101", Bitset_count(&bs), 25);
+    Bitset_new(&bs, &al, 8);
+    chk_i("from_string_bad_char", Bitset_from_string(&bs, "01x"), 14086);
+    chk_i("from_string_too_long", Bitset_from_string(&bs, "000000000"), 14086);
+    Bitset_from_string(&bs, "10110");
+    Bitset_to_u64(&bs, &o);
+    chk_u("binary_10110_is_22", o, 22);
+
+    chk_group("flat_map");
+    FlatMap_u32_new(&fm, &al);
+    chk_i("unsorted_input", FlatMap_u32_from_sorted_unique(&fm, fk31[0:2], vu12[0:2]), 13267);
+    chk_i("duplicate_input", FlatMap_u32_from_sorted_unique(&fm, fk11[0:2], vu12[0:2]), 13267);
+    chk_i("sorted_input", FlatMap_u32_from_sorted_unique(&fm, fk159[0:3], vu159[0:3]), 0);
+    FlatMap_u32_insert(&fm, 7, 70, &o);
+    chk_u("lower_bound_index", FlatMap_u32_lower_bound(&fm, 6), 2);
+    FlatMap_u32_entry_at(&fm, 2, &k, &o);
+    chk_u("inserted_in_order", k, 7);
+
+    chk_group("doubly_list");
+    TlsfAllocator_over(&tl2, arena + 524288, 262144);
+    TlsfAllocator_as_allocator(&tl2, &al2);
+    DoublyList_i64_new(&la, &al); DoublyList_i64_new(&lb, &al);
+    DoublyList_i64_push_back(&la, 1); DoublyList_i64_push_back(&la, 3); DoublyList_i64_push_back(&la, 5);
+    DoublyList_i64_push_back(&lb, 2); DoublyList_i64_push_back(&lb, 4); DoublyList_i64_push_back(&lb, 6);
+    chk_i("merge_ok", DoublyList_i64_merge(&la, &lb), 0);
+    chk_u("merged_size", DoublyList_i64_size(&la), 6);
+    chk_u("other_empty", DoublyList_i64_size(&lb), 0);
+    node <- DoublyList_i64_begin(&la);
+    i <- 1;
+    j <- 0;
+    $while (node != 0) {
+        $if (DoublyList_i64_value(node) != i) { j += 1; }
+        i += 1;
+        node <- DoublyList_i64_next(node);
+    }
+    chk_u("merged_sequence_one_to_six", j, 0);
+    DoublyList_i64_new(&lc, &al2);
+    DoublyList_i64_push_back(&lc, 9);
+    chk_i("splice_foreign_allocator", DoublyList_i64_splice(&la, 0, &lc), 14084);
+    DoublyList_i64_new(&lc, &al);
+    DoublyList_i64_push_back(&lc, 7); DoublyList_i64_push_back(&lc, 8);
+    chk_i("splice_ok", DoublyList_i64_splice(&la, 0, &lc), 0);
+    DoublyList_i64_back(&la, &o);
+    chk_u("spliced_at_end", o, 8);
+    chk_u("spliced_size", DoublyList_i64_size(&la), 8);
+    $ret chk_end();
+}

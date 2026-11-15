@@ -1,0 +1,274 @@
+# heap.stamp : BinaryHeap (std-collections-library 5.1, 5.3) for every element type of stamp.list: an implicit 4-ary array heap (children of i at
+# 4i+1 .. 4i+4, parent (i-1) // 4) over a Vec. new_max / new_min fix the order for the life of the heap; with_cmp installs `less(a, b)` over the elements
+# widened to uint64 (the ordering of the max heap; a min heap reverses it); the default order is the native `<` of the element type.
+$import: $stdlib::collections::errors;
+$import: $stdlib::collections::store;
+$import: $stdlib::collections::vec;
+
+# stamp:begin each
+$struct:Heap_@S@ {
+    Vec_@S@ v;
+    bool is_min;
+    bool has_cmp;
+    $fn(uint64, uint64) -> bool less;
+}
+
+$fn:"Heap_@S@_new_max"(&Heap_@S@ h, &Allocator a) {
+    Vec_@S@_new(&h.v, a);
+    h.is_min <- false;
+    h.has_cmp <- false;
+    $ret;
+}
+
+$fn:"Heap_@S@_new_min"(&Heap_@S@ h, &Allocator a) {
+    Vec_@S@_new(&h.v, a);
+    h.is_min <- true;
+    h.has_cmp <- false;
+    $ret;
+}
+
+$fn:"Heap_@S@_with_capacity"(&Heap_@S@ h, &Allocator a, uint64 n, bool min) -> int64 {
+    Vec_@S@_new(&h.v, a);
+    h.is_min <- min;
+    h.has_cmp <- false;
+    $ret CollStore_reserve_exact(&h.v.st, n);
+}
+
+$fn:"Heap_@S@_with_cmp"(&Heap_@S@ h, &Allocator a, bool min, $fn(uint64, uint64) -> bool less) {
+    Vec_@S@_new(&h.v, a);
+    h.is_min <- min;
+    h.has_cmp <- true;
+    h.less <- less;
+    $ret;
+}
+
+$fn:"Heap_@S@_over"(&Heap_@S@ h, &uint8 region, uint64 bytes, bool min) {
+    Vec_@S@_over(&h.v, region, bytes);
+    h.is_min <- min;
+    h.has_cmp <- false;
+    $ret;
+}
+
+$fn:"Heap_@S@_len"(&Heap_@S@ h) -> uint64 {
+    $ret h.v.len;
+}
+
+$fn:"Heap_@S@_is_empty"(&Heap_@S@ h) -> bool {
+    $ret h.v.len == 0;
+}
+
+$fn:"Heap_@S@_capacity"(&Heap_@S@ h) -> uint64 {
+    $ret h.v.st.cap;
+}
+
+# lt(h, a, b): a orders before b in the underlying ascending order
+$fn:"Heap_@S@_lt"(&Heap_@S@ h, @T@ a, @T@ b) -> bool {
+    $if (h.has_cmp) {
+        $ret h.less(a as uint64, b as uint64);
+    }
+    $ret a < b;
+}
+
+# above(h, a, b): a belongs nearer the top than b
+$fn:"Heap_@S@_above"(&Heap_@S@ h, @T@ a, @T@ b) -> bool {
+    $if (h.is_min) {
+        $ret Heap_@S@_lt(h, a, b);
+    }
+    $ret Heap_@S@_lt(h, b, a);
+}
+
+$fn:"Heap_@S@_sift_up"(&Heap_@S@ h, uint64 from) {
+    $var: uint64 i <- from;
+    $var: uint64 p <- 0;
+    $var: @T@ x <- *(Vec_@S@_slot(&h.v, from));
+    $while (i > 0) {
+        p <- (i - 1) // 4;
+        $if (!Heap_@S@_above(h, x, *(Vec_@S@_slot(&h.v, p)))) {
+            $break;
+        }
+        *(Vec_@S@_slot(&h.v, i)) <- *(Vec_@S@_slot(&h.v, p));
+        i <- p;
+    }
+    *(Vec_@S@_slot(&h.v, i)) <- x;
+    $ret;
+}
+
+$fn:"Heap_@S@_sift_down"(&Heap_@S@ h, uint64 from, uint64 n) {
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 last <- 0;
+    $var: @T@ x <- *(Vec_@S@_slot(&h.v, from));
+    $loop {
+        c <- i * 4 + 1;
+        $if (c >= n) {
+            $break;
+        }
+        best <- c;
+        last <- c + 4;
+        $if (last > n) {
+            last <- n;
+        }
+        k <- c + 1;
+        $while (k < last) {
+            $if (Heap_@S@_above(h, *(Vec_@S@_slot(&h.v, k)), *(Vec_@S@_slot(&h.v, best)))) {
+                best <- k;
+            }
+            k += 1;
+        }
+        $if (!Heap_@S@_above(h, *(Vec_@S@_slot(&h.v, best)), x)) {
+            $break;
+        }
+        *(Vec_@S@_slot(&h.v, i)) <- *(Vec_@S@_slot(&h.v, best));
+        i <- best;
+    }
+    *(Vec_@S@_slot(&h.v, i)) <- x;
+    $ret;
+}
+
+$fn:"Heap_@S@_push"(&Heap_@S@ h, @T@ x) -> int64 {
+    $var: int64 st <- Vec_@S@_push(&h.v, x);
+    $if (st != 0) {
+        $ret st;
+    }
+    Heap_@S@_sift_up(h, h.v.len - 1);
+    $ret 0;
+}
+
+$fn:"Heap_@S@_peek"(&Heap_@S@ h, &uint64 out) -> bool {
+    $ret Vec_@S@_get(&h.v, 0, out);
+}
+
+$fn:"Heap_@S@_pop"(&Heap_@S@ h, &uint64 out) -> bool {
+    $var: uint64 last <- 0;
+    $if (h.v.len == 0) {
+        $ret false;
+    }
+    *out <- *(Vec_@S@_slot(&h.v, 0)) as uint64;
+    h.v.len -= 1;
+    $if (h.v.len > 0) {
+        *(Vec_@S@_slot(&h.v, 0)) <- *(Vec_@S@_slot(&h.v, h.v.len));
+        Heap_@S@_sift_down(h, 0, h.v.len);
+    }
+    $ret true;
+}
+
+# push_pop(h, x, out): push x then pop the top, with one sift; out is the popped value
+$fn:"Heap_@S@_push_pop"(&Heap_@S@ h, @T@ x, &uint64 out) {
+    $if (h.v.len == 0 || !Heap_@S@_above(h, *(Vec_@S@_slot(&h.v, 0)), x)) {
+        *out <- x as uint64;
+        $ret;
+    }
+    *out <- *(Vec_@S@_slot(&h.v, 0)) as uint64;
+    *(Vec_@S@_slot(&h.v, 0)) <- x;
+    Heap_@S@_sift_down(h, 0, h.v.len);
+    $ret;
+}
+
+# replace_top(h, x, out) -> true when the heap was not empty (out is the old top); on an empty heap x is pushed and false returned
+$fn:"Heap_@S@_replace_top"(&Heap_@S@ h, @T@ x, &uint64 out) -> bool {
+    $if (h.v.len == 0) {
+        Heap_@S@_push(h, x);
+        $ret false;
+    }
+    *out <- *(Vec_@S@_slot(&h.v, 0)) as uint64;
+    *(Vec_@S@_slot(&h.v, 0)) <- x;
+    Heap_@S@_sift_down(h, 0, h.v.len);
+    $ret true;
+}
+
+# heapify(h): Floyd bottom-up construction over the current contents
+$fn:"Heap_@S@_heapify"(&Heap_@S@ h) {
+    $var: uint64 i <- h.v.len;
+    $if (i < 2) {
+        $ret;
+    }
+    i <- (h.v.len - 2) // 4 + 1;
+    $while (i > 0) {
+        i -= 1;
+        Heap_@S@_sift_down(h, i, h.v.len);
+    }
+    $ret;
+}
+
+# from_slice(h, s): append the elements of s and rebuild in O(n)
+$fn:"Heap_@S@_from_slice"(&Heap_@S@ h, &[@T@] s) -> int64 {
+    $var: int64 st <- Vec_@S@_extend(&h.v, s);
+    $if (st != 0) {
+        $ret st;
+    }
+    Heap_@S@_heapify(h);
+    $ret 0;
+}
+
+# append(h, other): move every element of other into h (other is left empty)
+$fn:"Heap_@S@_append"(&Heap_@S@ h, &Heap_@S@ other) -> int64 {
+    $var: int64 st <- Vec_@S@_extend(&h.v, Vec_@S@_as_slice(&other.v));
+    $if (st != 0) {
+        $ret st;
+    }
+    other.v.len <- 0;
+    Heap_@S@_heapify(h);
+    $ret 0;
+}
+
+$fn:"Heap_@S@_retain"(&Heap_@S@ h, $fn(uint64) -> bool keep) -> uint64 {
+    $var: uint64 n <- Vec_@S@_retain(&h.v, keep);
+    Heap_@S@_heapify(h);
+    $ret n;
+}
+
+$fn:"Heap_@S@_clear"(&Heap_@S@ h) {
+    h.v.len <- 0;
+    $ret;
+}
+
+# iter_get(h, i, out): the element at array position i (arbitrary order, as the doc's iter)
+$fn:"Heap_@S@_iter_get"(&Heap_@S@ h, uint64 i, &uint64 out) -> bool {
+    $ret Vec_@S@_get(&h.v, i, out);
+}
+
+$fn:"Heap_@S@_as_slice"(&Heap_@S@ h) -> &[@T@] {
+    $ret Vec_@S@_as_slice(&h.v);
+}
+
+# into_sorted_vec(h): the elements ascending in the underlying order, in place (the heap becomes an ordinary sorted array)
+$fn:"Heap_@S@_into_sorted"(&Heap_@S@ h) {
+    $var: uint64 n <- h.v.len;
+    $var: uint64 k <- h.v.len;
+    $var: uint64 top <- 0;
+    $var: @T@ x <- 0;
+    $while (k > 0) {
+        k -= 1;
+        x <- *(Vec_@S@_slot(&h.v, 0));
+        h.v.len <- k;
+        $if (k > 0) {
+            *(Vec_@S@_slot(&h.v, 0)) <- *(Vec_@S@_slot(&h.v, k));
+            Heap_@S@_sift_down(h, 0, k);
+        }
+        *(Vec_@S@_slot(&h.v, k)) <- x;
+    }
+    h.v.len <- n;
+    $if (h.is_min) {
+        Vec_@S@_reverse(&h.v);
+    }
+    $ret;
+}
+
+$fn:"Heap_@S@_is_heap"(&Heap_@S@ h) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < h.v.len) {
+        $if (Heap_@S@_above(h, *(Vec_@S@_slot(&h.v, i)), *(Vec_@S@_slot(&h.v, (i - 1) // 4)))) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"Heap_@S@_release"(&Heap_@S@ h) {
+    Vec_@S@_release(&h.v);
+    $ret;
+}
+# stamp:end
