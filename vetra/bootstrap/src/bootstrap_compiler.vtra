@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types memory_conversions prescan expression_parser expression_extensions memory_expressions statement_parser statement_extensions memory_statements declaration_parser declaration_extensions memory_declarations emitter templates template_extensions memory_templates image codegen codegen_extensions runtime_stubs memory_codegen tree_emitter tree_extensions memory_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types memory_conversions aggregate_conversions prescan expression_parser expression_extensions memory_expressions aggregate_expressions statement_parser statement_extensions memory_statements aggregate_statements declaration_parser declaration_extensions memory_declarations aggregate_declarations emitter templates template_extensions memory_templates aggregate_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data tree_emitter tree_extensions memory_walker aggregate_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -888,6 +888,36 @@ $fn:"mg_text_f"(int64 id) -> ptr {
     $if (id == 157) { $ret "an array in a function frame is limited to 65536 bytes; declare a $buf"; }
     $if (id == 158) { $ret "$for over a value that is not an array, slice or string"; }
     $if (id == 159) { $ret "$for over this element type needs the &name form"; }
+    $if (id == 160) { $ret "a struct needs at least one field"; }
+    $if (id == 161) { $ret "a struct cannot contain itself by value; use a typed pointer"; }
+    $if (id == 162) { $ret "E1044 struct is larger than the maximum object size"; }
+    $if (id == 163) { $ret "a struct in a function frame is limited to 65536 bytes; declare a $static"; }
+    $if (id == 164) { $ret "a struct cannot be an operand of this operator"; }
+    $if (id == 165) { $ret "struct literal does not set every field"; }
+    $if (id == 166) { $ret "struct literal sets a field twice"; }
+    $if (id == 167) { $ret "array literal length does not match the array type"; }
+    $if (id == 168) { $ret "an array literal needs a declared array type"; }
+    $if (id == 169) { $ret "a repeated array literal needs a scalar element"; }
+    $if (id == 170) { $ret "repeat count must be a constant of at least 1"; }
+    $if (id == 171) { $ret "a static initializer must be a constant"; }
+    $if (id == 172) { $ret "static initializer is too large"; }
+    $if (id == 173) { $ret "called value is not a function pointer"; }
+    $if (id == 174) { $ret "main cannot return a struct or array"; }
+    $if (id == 175) { $ret "an enum needs at least one variant"; }
+    $if (id == 176) { $ret "duplicate enum variant"; }
+    $if (id == 177) { $ret "enum variants must have distinct values"; }
+    $if (id == 178) { $ret "enum value does not fit the underlying type"; }
+    $if (id == 179) { $ret "enum underlying type must be an integer type"; }
+    $if (id == 180) { $ret "unknown enum variant"; }
+    $ret "unknown message";
+}
+
+# mg_text_g(id) -> address of the text of ids 181..210, or the unknown-message text.
+$fn:"mg_text_g"(int64 id) -> ptr {
+    $if (id == 181) { $ret "an enum value takes only == and !=; cast it with as to use another operator"; }
+    $if (id == 182) { $ret "an enum name is not a value"; }
+    $if (id == 183) { $ret "case label is not a variant of the switched enum"; }
+    $if (id == 184) { $ret "the switch does not cover every variant and has no else"; }
     $ret "unknown message";
 }
 
@@ -898,19 +928,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 61 && id <= 90) { $ret mg_text_c(id); }
     $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
-    $if (id >= 151 && id <= 159) { $ret mg_text_f(id); }
+    $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
+    $if (id >= 181 && id <= 184) { $ret mg_text_g(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 159) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 184) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 159;
+    $ret 184;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1503,7 +1534,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 1048574);
+    st_set(320, 33554430);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1810,7 +1841,7 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:544] xk_kwtab;
+$buf[uint8:608] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -1883,7 +1914,7 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 17) {
+    $while (idx < 19) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
@@ -6377,6 +6408,18 @@ $fn:"mt_const_primary"() -> int64 {
     st_set(608, 2);
     $ret val;
 }
+# ---- part: aggregate_types ----
+# PART aggregate_types
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator,memory_types
+# PROVIDES ag_*
+# aggregate_types.vtra : struct values, natural layout, function pointer and enum types (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# ag_values() -> 0 (placeholder).
+$fn:"ag_values"() -> int64 {
+    $ret 0;
+}
 # ---- part: memory_conversions ----
 # PART memory_conversions
 # LEVEL L0
@@ -6535,6 +6578,18 @@ $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
     }
     $if (op == 83) { $ret 4; }
     $ret mv_fail(148, line);
+}
+# ---- part: aggregate_conversions ----
+# PART aggregate_conversions
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions
+# PROVIDES ac_*
+# aggregate_conversions.vtra : conversion, cast and operator rules for aggregates, function pointers and enums (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# ac_pending(node) -> 0 (placeholder).
+$fn:"ac_pending"(int64 node) -> int64 {
+    $ret 0;
 }
 # ---- part: prescan ----
 # PART prescan
@@ -7615,6 +7670,18 @@ $fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
     }
     $ret at_unary(kind, nd_get(child, 1));
 }
+# ---- part: aggregate_expressions ----
+# PART aggregate_expressions
+# LEVEL L0
+# OWNER bootstrap-parser
+# REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions
+# PROVIDES ae_*
+# aggregate_expressions.vtra : struct and array literals, field selection, function addresses, indirect calls (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# ae_member_variable(rec) -> 0 (placeholder).
+$fn:"ae_member_variable"(int64 rec) -> int64 {
+    $ret 0;
+}
 # ---- part: statement_parser ----
 # PART statement_parser
 # LEVEL L0
@@ -8686,6 +8753,18 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
     nd_set(node, 6, sm_get(rec, 2));
     $ret node;
 }
+# ---- part: aggregate_statements ----
+# PART aggregate_statements
+# LEVEL L0
+# OWNER bootstrap-parser
+# REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements
+# PROVIDES aq_*
+# aggregate_statements.vtra : stores to struct targets, struct declarations, aggregate returns, enum switch checks (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# aq_field_assign(rec, line) -> 0 (placeholder).
+$fn:"aq_field_assign"(int64 rec, int64 line) -> int64 {
+    $ret 0;
+}
 # ---- part: declaration_parser ----
 # PART declaration_parser
 # LEVEL L0
@@ -9342,6 +9421,18 @@ $fn:"xb_buf"() -> int64 {
     count <- ce_expr();
     tc_expect(91);
     $ret mt_buf_element(tw, count, tline);
+}
+# ---- part: aggregate_declarations ----
+# PART aggregate_declarations
+# LEVEL L0
+# OWNER bootstrap-parser
+# REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations
+# PROVIDES ad_*
+# aggregate_declarations.vtra : enum and static declarations, static initializers, result pointer slots (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# ad_declaration() -> 0 (placeholder).
+$fn:"ad_declaration"() -> int64 {
+    $ret 0;
 }
 # ---- part: emitter ----
 # PART emitter
@@ -10413,6 +10504,86 @@ $fn:"xv_rt_trap_bounds"() -> int64 {
 # xv_rt_str_eq() -> offset of the first byte; stub, 37 bytes: a = rdi:rsi (ptr, len), b = rdx:rcx (ptr, len); eax = 1 when length and bytes are equal, else 0; clobbers rax rdx rsi rdi; uses no stack (37 bytes)
 $fn:"xv_rt_str_eq"() -> int64 {
     $ret em_bytes("\x48\x39\xce\x75\x1d\x48\x85\xf6\x74\x12\x0f\xb6\x07\x3a\x02\x75\x11\x48\xff\xc7\x48\xff\xc2\x48\xff\xce\xeb\xe9\xb8\x01\x00\x00\x00\xc3\x31\xc0\xc3", 37);
+}
+# ---- part: aggregate_templates ----
+# PART aggregate_templates
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,emitter,templates
+# PROVIDES xa_*
+# aggregate_templates.vtra : GENERATED by tools/generate_templates.sh from spec/ladder_templates_c.table; do not edit by hand.
+# One function per row: it emits the row bytes followed by zero bytes for the hole (an immediate, a displacement or a rel32 that the
+# caller patches with em_put or threads into a jump chain) and returns the code offset of the hole, or of the first byte when the row
+# has no hole. Every row was assembled with GNU as and decoded with objdump when the table was written; the tests assemble them again.
+
+# xa_address_imm64() -> offset of the hole; mov rax, imm64 (a code address: fix-up kind FX_CODE; a static address: FX_BSS; a string address: FX_DATA) (10 bytes, hole I64 of 8 bytes at +2)
+$fn:"xa_address_imm64"() -> int64 {
+    $ret em_bytes("\x48\xb8\x00\x00\x00\x00\x00\x00\x00\x00", 10) + 2;
+}
+
+# xa_static_store_byte() -> offset of the first byte; mov [rax], cl (2 bytes)
+$fn:"xa_static_store_byte"() -> int64 {
+    $ret em_bytes("\x88\x08", 2);
+}
+
+# xa_static_store_half() -> offset of the first byte; mov [rax], cx (3 bytes)
+$fn:"xa_static_store_half"() -> int64 {
+    $ret em_bytes("\x66\x89\x08", 3);
+}
+
+# xa_static_store_dword() -> offset of the first byte; mov [rax], ecx (2 bytes)
+$fn:"xa_static_store_dword"() -> int64 {
+    $ret em_bytes("\x89\x08", 2);
+}
+
+# xa_static_store_word() -> offset of the first byte; mov [rax], rcx (3 bytes)
+$fn:"xa_static_store_word"() -> int64 {
+    $ret em_bytes("\x48\x89\x08", 3);
+}
+
+# xa_static_enter_main() -> offset of the hole; jmp rel32 (last instruction of the static entry stub; the target is main) (5 bytes, hole R32 of 4 bytes at +1)
+$fn:"xa_static_enter_main"() -> int64 {
+    $ret em_bytes("\xe9\x00\x00\x00\x00", 5) + 1;
+}
+
+# xa_indirect_target() -> offset of the first byte; mov r11, rax (3 bytes)
+$fn:"xa_indirect_target"() -> int64 {
+    $ret em_bytes("\x49\x89\xc3", 3);
+}
+
+# xa_call_r11() -> offset of the first byte; call r11 (3 bytes)
+$fn:"xa_call_r11"() -> int64 {
+    $ret em_bytes("\x41\xff\xd3", 3);
+}
+
+# xa_mov_rsi_rax() -> offset of the first byte; mov rsi, rax (3 bytes)
+$fn:"xa_mov_rsi_rax"() -> int64 {
+    $ret em_bytes("\x48\x89\xc6", 3);
+}
+
+# xa_load_rdi_slot_d8() -> offset of the hole; mov rdi, [rbp+disp8] (4 bytes, hole D8 of 1 bytes at +3)
+$fn:"xa_load_rdi_slot_d8"() -> int64 {
+    $ret em_bytes("\x48\x8b\x7d\x00", 4) + 3;
+}
+
+# xa_load_rdi_slot_d32() -> offset of the hole; mov rdi, [rbp+disp32] (7 bytes, hole D32 of 4 bytes at +3)
+$fn:"xa_load_rdi_slot_d32"() -> int64 {
+    $ret em_bytes("\x48\x8b\xbd\x00\x00\x00\x00", 7) + 3;
+}
+
+# xa_rep_stosb() -> offset of the first byte; rep stosb (2 bytes)
+$fn:"xa_rep_stosb"() -> int64 {
+    $ret em_bytes("\xf3\xaa", 2);
+}
+
+# xa_rep_stosw() -> offset of the first byte; rep stosw (3 bytes)
+$fn:"xa_rep_stosw"() -> int64 {
+    $ret em_bytes("\x66\xf3\xab", 3);
+}
+
+# xa_rep_stosd() -> offset of the first byte; rep stosd (2 bytes)
+$fn:"xa_rep_stosd"() -> int64 {
+    $ret em_bytes("\xf3\xab", 2);
 }
 # ---- part: image ----
 # PART image
@@ -12177,6 +12348,30 @@ $fn:"xm_compare_close"(int64 negate) -> int64 {
     }
     $ret 0;
 }
+# ---- part: aggregate_codegen ----
+# PART aggregate_codegen
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,runtime_stubs,memory_codegen,memory_types,aggregate_types
+# PROVIDES xc_*
+# aggregate_codegen.vtra : code addresses, indirect calls, aggregate returns and repeats (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# xc_param_aggregate(slot) -> 0 (placeholder).
+$fn:"xc_param_aggregate"(int64 slot) -> int64 {
+    $ret 0;
+}
+# ---- part: static_data ----
+# PART static_data
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,diagnostics,levels,emitter,templates,aggregate_templates,image,codegen,memory_types,aggregate_types
+# PROVIDES sd_*
+# static_data.vtra : placement of statics, the leaf record region, the start-up entry stub (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# sd_layout() -> 0 (placeholder).
+$fn:"sd_layout"() -> int64 {
+    $ret 0;
+}
 # ---- part: tree_emitter ----
 # PART tree_emitter
 # LEVEL L0
@@ -13028,6 +13223,18 @@ $fn:"xy_call_args"(int64 node, int64 slots) -> int64 {
     } $else {
         cg_call(sm_label(nd_get(node, 3)), slots);
     }
+    $ret 0;
+}
+# ---- part: aggregate_walker ----
+# PART aggregate_walker
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,static_data,tree_emitter,tree_extensions,memory_walker
+# PROVIDES xz_*
+# aggregate_walker.vtra : the tree walker for the aggregate node kinds (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+
+# xz_stmt(node) -> 0 (placeholder).
+$fn:"xz_stmt"(int64 node) -> int64 {
     $ret 0;
 }
 # ---- part: driver ----

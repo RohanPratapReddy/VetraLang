@@ -3,6 +3,7 @@
 #
 # Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]
 #                                 [--memory-out FILE] [--memory-stdout] [--memory-table FILE]
+#                                 [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]
 #   (no option)  regenerate src/compiler/templates.vtra and src/compiler/template_extensions.vtra
 #   --check      regenerate into scratch files and require both to equal the committed parts (exit 1 when stale or missing)
 #   --out FILE / --stdout   write the primitive templates somewhere else
@@ -11,6 +12,8 @@
 #                           (spec/ladder_templates.table -> template_extensions.vtra, one function xt_<id> per row)
 #   --memory-out FILE / --memory-stdout / --memory-table FILE   the same for the typed memory templates
 #                           (spec/ladder_templates_b.table -> memory_templates.vtra, one function xv_<id> per row)
+#   --aggregate-out FILE / --aggregate-stdout / --aggregate-table FILE   the same for the aggregate templates
+#                           (spec/ladder_templates_c.table -> aggregate_templates.vtra, one function xa_<id> per row)
 #
 # The inventory below lists every fixed instruction sequence the primitive compiler copies into the code (name, the row of
 # spec/primitive_templates.table that contains it, its bytes, the instruction text). Each sequence is VERIFIED against that
@@ -30,15 +33,21 @@ LADDER_TABLE=$BOOT/spec/ladder_templates.table
 LADDER_OUT=$BOOT/src/compiler/template_extensions.vtra
 MEMORY_TABLE=$BOOT/spec/ladder_templates_b.table
 MEMORY_OUT=$BOOT/src/compiler/memory_templates.vtra
-USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE]"
+AGGREGATE_TABLE=$BOOT/spec/ladder_templates_c.table
+AGGREGATE_OUT=$BOOT/src/compiler/aggregate_templates.vtra
+USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]"
 LMODE=write
 MMODE=write
+AMODE=write
 while [ $# -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
         --stdout) MODE=stdout ;;
         --ladder-stdout) LMODE=stdout ;;
         --memory-stdout) MMODE=stdout ;;
+        --aggregate-stdout) AMODE=stdout ;;
+        --aggregate-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; AGGREGATE_OUT=$1 ;;
+        --aggregate-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; AGGREGATE_TABLE=$1 ;;
         --memory-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; MEMORY_OUT=$1 ;;
         --memory-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; MEMORY_TABLE=$1 ;;
         --ladder-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; LADDER_OUT=$1 ;;
@@ -186,7 +195,8 @@ END {
 }' ROWS="$W/rows" INV="$W/inventory" PRE="$W/prelude" "$W/rows" "$W/inventory" "$W/prelude" > "$W/out" || exit 1
 
 # ---- the templates of the language levels: spec/ladder_templates.table -> template_extensions.vtra,
-#      spec/ladder_templates_b.table -> memory_templates.vtra (same row format and checks, other part and function prefix)
+#      spec/ladder_templates_b.table -> memory_templates.vtra, spec/ladder_templates_c.table -> aggregate_templates.vtra
+#      (same row format and checks, other part and function prefix)
 # gen_ladder TABLE OUT PART REQUIRES PREFIX SPEC OWNER-TEXT
 gen_ladder() {
     [ -f "$1" ] || { echo "generate_templates: ladder table not found: $1" >&2; return 1; }
@@ -235,6 +245,7 @@ END {
 }
 gen_ladder "$LADDER_TABLE" "$W/lout" template_extensions state,emitter,templates xt spec/ladder_templates.table || exit 1
 gen_ladder "$MEMORY_TABLE" "$W/mout" memory_templates state,emitter,templates xv spec/ladder_templates_b.table || exit 1
+gen_ladder "$AGGREGATE_TABLE" "$W/aout" aggregate_templates state,emitter,templates xa spec/ladder_templates_c.table || exit 1
 
 status=0
 case $MODE in
@@ -271,6 +282,18 @@ case $MMODE in
         else
             cp "$W/mout" "$MEMORY_OUT" || exit 1
             echo "generate_templates: wrote $MEMORY_OUT ($(grep -c '^\$fn' "$MEMORY_OUT") templates)"
+        fi ;;
+esac
+case $AMODE in
+    stdout) cat "$W/aout" ;;
+    *)
+        if [ "$MODE" = check ]; then
+            [ -f "$AGGREGATE_OUT" ] || { echo "generate_templates: error: part missing: $AGGREGATE_OUT" >&2; exit 1; }
+            if cmp -s "$W/aout" "$AGGREGATE_OUT"; then echo "generate_templates: aggregate part is up to date"
+            else echo "generate_templates: error: aggregate part is stale: $AGGREGATE_OUT (run sh tools/generate_templates.sh)" >&2; status=1; fi
+        else
+            cp "$W/aout" "$AGGREGATE_OUT" || exit 1
+            echo "generate_templates: wrote $AGGREGATE_OUT ($(grep -c '^\$fn' "$AGGREGATE_OUT") templates)"
         fi ;;
 esac
 exit $status

@@ -292,8 +292,33 @@ MSG_ARRAY_TOO_LARGE 156
 MSG_ARRAY_FRAME_SIZE 157
 MSG_FOREACH_BASE 158
 MSG_FOREACH_ELEMENT 159
+MSG_STRUCT_EMPTY 160
+MSG_STRUCT_RECURSIVE 161
+MSG_STRUCT_TOO_LARGE 162
+MSG_STRUCT_FRAME_SIZE 163
+MSG_STRUCT_OPERAND 164
+MSG_LITERAL_FIELD_MISSING 165
+MSG_LITERAL_FIELD_DUPLICATE 166
+MSG_LITERAL_ARRAY_LENGTH 167
+MSG_LITERAL_ARRAY_CONTEXT 168
+MSG_LITERAL_REPEAT_ELEMENT 169
+MSG_LITERAL_REPEAT_COUNT 170
+MSG_STATIC_INITIALIZER 171
+MSG_STATIC_INITIALIZER_SIZE 172
+MSG_CALL_VALUE 173
+MSG_MAIN_RESULT 174
+MSG_ENUM_EMPTY 175
+MSG_ENUM_DUPLICATE_VARIANT 176
+MSG_ENUM_DUPLICATE_VALUE 177
+MSG_ENUM_VALUE_RANGE 178
+MSG_ENUM_UNDERLYING 179
+MSG_ENUM_UNKNOWN_VARIANT 180
+MSG_ENUM_OPERATOR 181
+MSG_ENUM_NAME_VALUE 182
+MSG_SWITCH_ENUM_LABEL 183
+MSG_SWITCH_ENUM_MISSING 184
 @end
-MSG_COUNT 159
+MSG_COUNT 184
 # ==== section messages end
 
 # ==== section lexer begin
@@ -790,7 +815,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 1048574        # feature bits 1 .. 19
+LV_ALL_FEATURES 33554430       # feature bits 1 .. 24
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -804,9 +829,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 17                    # entries of the extended keyword table
+XK_COUNT 19                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 544             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 608             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1099,3 +1124,85 @@ XM_IMM32_MAX 2147483647        # largest count of the short compare form
 SL_XM_FIRST SL_RANGE_BACK + 192
 SL_XY_FIRST SL_RANGE_BACK + 256
 # ==== section memory back end
+# ==== section aggregate lexer begin
+# (owner: lexer and levels author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
+# ---- token kinds of the aggregate features (inside 128..191; numbers left unused by the earlier levels)
+@group aggregate_token_kinds
+TK_KW_STATIC 142
+TK_KW_ENUM 143
+TK_OP_SCOPE 162
+@end
+# ---- feature ids (bit n of the feature mask)
+@group aggregate_features
+FT_STRUCTVALUES 20
+FT_AGGREGATES 21
+FT_STATICS 22
+FT_FNPTRS 23
+FT_ENUMS 24
+@end
+# ---- state slots of the lexer family: SL_RANGE_LEXER + 224 .. + 255 belong to this section
+SL_AL_FIRST SL_RANGE_LEXER + 224
+# ==== section aggregate lexer end
+# ==== section aggregate types begin
+# (owner: types author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
+# ---- type kinds (NK_NONE is the narrow kind of every one of them)
+@group aggregate_type_kinds
+TY_FNPTR 17
+TY_FNARGS 18
+TY_ENUM 19
+TY_ARRLIT 20
+@end
+# ---- symbol kinds and the layout flag
+@group aggregate_symbol_kinds
+SK_STATIC 8
+SK_ENUM 9
+SK_VARIANT 10
+@end
+SYF_LAID 4096                  # struct layout computed
+# ---- limits (ARRAY_FRAME_MAX and OBJECT_MAX of the memory features apply to structs)
+FNPTR_PARAM_MAX 255            # parameters of a function pointer type
+# ---- state slots: SL_RANGE_FRONT + 352 .. + 383 aggregate types, + 384 .. + 415 conversions
+SL_AG_FIRST SL_RANGE_FRONT + 352
+SL_AC_FIRST SL_RANGE_FRONT + 384
+# ==== section aggregate types end
+# ==== section aggregate front begin
+# (owner: parser and attribution author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
+# ---- node kinds of the aggregate forms (distinct among themselves and from the other node kinds)
+@group aggregate_node_kinds
+ND_SFIELD 64
+ND_AGG_LIT 65
+ND_AGG_ITEM 66
+ND_ARRAY_LIT 67
+ND_ARRAY_REPEAT 68
+ND_AGG_COPY 69
+ND_FNADDR 70
+ND_CALL_INDIRECT 71
+@end
+ND_AGG_FIRST 64                # first node kind handled by the aggregate walker
+ND_AGG_END 80                  # one past the last
+# ---- declaration kinds returned by pd_next
+@group aggregate_declaration_kinds
+DK_STATIC 5
+DK_ENUM 6
+@end
+# ---- state slots: SL_RANGE_FRONT + 416 .. + 447 expressions, + 448 .. + 479 statements, + 480 .. + 511 declarations
+SL_AE_FIRST SL_RANGE_FRONT + 416
+SL_AQ_FIRST SL_RANGE_FRONT + 448
+SL_AD_FIRST SL_RANGE_FRONT + 480
+# ==== section aggregate front end
+# ==== section aggregate back begin
+# (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
+# ---- fix-up kinds
+FX_CODE 4                      # imm64 of a mov rax, imm64: final value ELF_ENTRY + em_label_offset(label)
+# ---- state slots: SL_RANGE_BACK + 288 .. + 319 aggregate code generation, + 320 .. + 351 aggregate walker
+SL_XC_FIRST SL_RANGE_BACK + 288
+SL_XZ_FIRST SL_RANGE_BACK + 320
+# ==== section aggregate back end
+# ==== section aggregate static begin
+# (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
+# ---- limits
+STATIC_LEAF_MAX 65536          # initializer leaf records
+STATIC_REC_BYTES 32            # bytes of one leaf record (region RG_SPARE_C: segment offset; width and value kind; value; unused)
+# ---- state slots: SL_RANGE_BACK + 352 .. + 383 static data
+SL_SD_FIRST SL_RANGE_BACK + 352
+# ==== section aggregate static end

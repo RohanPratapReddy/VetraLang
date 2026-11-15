@@ -192,6 +192,36 @@ $fn:"mg_text_f"(int64 id) -> ptr {
     $if (id == 157) { $ret "an array in a function frame is limited to 65536 bytes; declare a $buf"; }
     $if (id == 158) { $ret "$for over a value that is not an array, slice or string"; }
     $if (id == 159) { $ret "$for over this element type needs the &name form"; }
+    $if (id == 160) { $ret "a struct needs at least one field"; }
+    $if (id == 161) { $ret "a struct cannot contain itself by value; use a typed pointer"; }
+    $if (id == 162) { $ret "E1044 struct is larger than the maximum object size"; }
+    $if (id == 163) { $ret "a struct in a function frame is limited to 65536 bytes; declare a $static"; }
+    $if (id == 164) { $ret "a struct cannot be an operand of this operator"; }
+    $if (id == 165) { $ret "struct literal does not set every field"; }
+    $if (id == 166) { $ret "struct literal sets a field twice"; }
+    $if (id == 167) { $ret "array literal length does not match the array type"; }
+    $if (id == 168) { $ret "an array literal needs a declared array type"; }
+    $if (id == 169) { $ret "a repeated array literal needs a scalar element"; }
+    $if (id == 170) { $ret "repeat count must be a constant of at least 1"; }
+    $if (id == 171) { $ret "a static initializer must be a constant"; }
+    $if (id == 172) { $ret "static initializer is too large"; }
+    $if (id == 173) { $ret "called value is not a function pointer"; }
+    $if (id == 174) { $ret "main cannot return a struct or array"; }
+    $if (id == 175) { $ret "an enum needs at least one variant"; }
+    $if (id == 176) { $ret "duplicate enum variant"; }
+    $if (id == 177) { $ret "enum variants must have distinct values"; }
+    $if (id == 178) { $ret "enum value does not fit the underlying type"; }
+    $if (id == 179) { $ret "enum underlying type must be an integer type"; }
+    $if (id == 180) { $ret "unknown enum variant"; }
+    $ret "unknown message";
+}
+
+# mg_text_g(id) -> address of the text of ids 181..210, or the unknown-message text.
+$fn:"mg_text_g"(int64 id) -> ptr {
+    $if (id == 181) { $ret "an enum value takes only == and !=; cast it with as to use another operator"; }
+    $if (id == 182) { $ret "an enum name is not a value"; }
+    $if (id == 183) { $ret "case label is not a variant of the switched enum"; }
+    $if (id == 184) { $ret "the switch does not cover every variant and has no else"; }
     $ret "unknown message";
 }
 
@@ -202,14 +232,15 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 61 && id <= 90) { $ret mg_text_c(id); }
     $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
-    $if (id >= 151 && id <= 159) { $ret mg_text_f(id); }
+    $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
+    $if (id >= 181 && id <= 184) { $ret mg_text_g(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
     $if (id < 1 || id > MSG_COUNT) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).

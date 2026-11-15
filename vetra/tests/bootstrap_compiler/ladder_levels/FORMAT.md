@@ -97,3 +97,25 @@ The category directories `cases/<category>/` with their `CATEGORY` files exist (
 Per feature at least: one positive case per documented behaviour, one rejected case per diagnostic of `level_one_b_diagnostics.md` that the feature can raise (exact tag, file, line, text), one boundary case (index at `N-1` and `N`, empty slice, length `0xFFFFFFFF` buffer view, 255 parameters with slices), one interaction case with each neighbouring feature, one hostile case (very long slice chains, deep array nesting), and one feature-off case (`--feat` without the feature expecting the level-0 message). The rules of sections 5 to 7 apply unchanged.
 
 Generators and twins of the categories `slices`, `bounds_checks` and `byte_templates_memory`: `gen/slices.sh` (with `gen/slices.awk`) and `gen/bounds_checks.sh` write the `generated_*` cases (programs, `.out`, `.rc`, `.err`) from awk models; `gen/byte_templates_memory.sh` assembles `NAME.hex` from the hand-written `NAME.asm` with GNU `as` (the stubs come from `../backend/stubs`); each supports `REGEN_CHECK=1`. A case with a level-0 twin `NAME.twin.vtra` gets its `.out` and `.rc` from `sh gen/twin_outputs.sh slices bounds_checks` (the twin is compiled by the primitive compiler and run; `REGEN_CHECK=1` verifies the committed files). The three buffer-view listings of `byte_templates_memory` carry the data address as raw bytes, computed by hand from the layout formulas of `bootstrap/spec/primitive_code_layout.md`.
+
+## 9. Categories of language level 1c (aggregates)
+
+The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_C.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_aggregates` is the text column of `bootstrap/spec/ladder_templates_c.table`.
+
+| Category | Features | Implementer | Author | Minimum hand cases | Oracle |
+| :--- | :--- | :-: | :-: | :-: | :--- |
+| `struct_values` | F1.30 | P | T | 110 | hand values; level-0 twins that desugar a value struct into a buffer with `load_i64`/`store_i64` per field |
+| `struct_layout` | F1.30 | T | B | 40 | `$sizeof`/`$alignof` against hand-computed tables and against offsets read through `&uint8` arithmetic and `&T` field addresses |
+| `struct_calls` | F1.30 | B | P | 50 | by-value arguments, results, private copies, 7 and 255 parameters with aggregates, the hidden result pointer, recursion; level-0 twins with explicit buffers and pointers |
+| `aggregate_literals` | F1.31 | P | L | 40 + about 200 generated | hand values; the generator `gen/aggregate_literals.sh` writes literal grids with awk-computed expected output |
+| `static_data` | F1.32 | B | T | 36 | hand values; initial contents read back and compared with awk-computed tables; entry stub bytes against `as`/`objdump`; startup order |
+| `function_pointers` | F1.33 | B | P | 40 + a generated table of 200 handlers | level-0 twins with explicit `$if` chains; a generated dispatch table, recursion through pointers, pointers in structs and arrays |
+| `enumerations` | F1.34 | T | B | 60 | hand values; `$switch` exhaustiveness rejects with exact tag, file, line; generated width and range grid computed by awk |
+| `library_format` | ports | L | B | 40 | `printf` and awk conversions |
+| `library_diagnostics` | ports | L | T | 24 | exact bytes of the report line computed by `printf` |
+| `byte_templates_aggregates` | all | B | L | 40 | `as` and `objdump` over the text column of `ladder_templates_c.table` and the worked sequences |
+| `pointer_record_semantics` | structvalues off | I | I | 30 | the pinned programs: the same sources as the `struct_values` twins of level 1b (record pointer meaning) compiled with `--feat` without F1.30 |
+| `level_one_b_unchanged` | all | I | I | 60 | the level-1b corpus programs compiled with the default mask of level 1c with `structvalues` pinned off and with only the level-1b features: identical bytes |
+| `aggregate_interactions` | all | I | I | 30 | interaction cases across features |
+
+Pinning of the record-pointer programs (`LADDER_INTERFACES_C.md` section 9 step 8): every case of the earlier categories whose program declares a `$struct` and imports no library carries a `.flags` file whose `--feat` list names every feature id of levels 1a and 1b (F1.01 to F1.12 and F1.20 to F1.26), so the case keeps the record-pointer meaning of structs after `structvalues` (F1.30) exists. A case that already had a `.flags` file keeps its other options. The rules of sections 5 to 7 apply unchanged.
