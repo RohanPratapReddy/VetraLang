@@ -1,0 +1,364 @@
+$lang: 1;
+# time.vtra : the integer parts of <ctime> (doc section 3.4): the proleptic Gregorian calendar conversions and strftime in the C locale. The zone is
+# always UTC: there is no zone database at this rung, so c_localtime_r is c_gmtime_r (tm_zone "UTC"; the doc's c_gmtime_r gives "GMT") and c_mktime is
+# c_timegm. The clock reads (c_time, c_clock, c_timespec_get, c_nanosleep) need clock_gettime and nanosleep, which the six intrinsics do not offer, and
+# c_difftime returns a float: all three are in GAPS.md; c_difftime_i64 is the integer form.
+#   c_gmtime_r(int64 t, &CTimeTm out) -> int64          0, or 0 - 75 (EOVERFLOW) when the year does not fit an int32; floor semantics for negative t
+#   c_localtime_r(int64 t, &CTimeTm out) -> int64       the same in the UTC zone
+#   c_timegm(&CTimeTm tm) -> int64                      normalises tm (any field may be out of range, carried into the larger units) and returns the time;
+#                                                       -1 and tm unchanged when the year does not fit; c_mktime is the same for the UTC zone
+#   c_difftime_i64(int64 t1, int64 t0) -> int64         t1 - t0
+#   c_strftime(&[uint8] s, str fmt, &CTimeTm tm) -> uint64      the length without the NUL; 0 when the result and its NUL do not fit (s is then unspecified)
+#       conversions: %a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %% and %s %z %Z (also %k %l %P);
+#       %E and %O modifiers are accepted and ignored; an unknown conversion is copied through unchanged (as glibc does)
+#   c_days_from_civil(int64 y, int64 m, int64 d) -> int64 and c_civil_from_days(int64 days, &int64 y, &int64 m, &int64 d): the day number since 1970-01-01
+
+$import: ./status;
+
+$fn:"c_days_from_civil"(int64 y, int64 m, int64 d) -> int64 {
+    $var: int64 yy <- y;
+    $var: int64 era <- 0;
+    $var: int64 yoe <- 0;
+    $var: int64 mp <- 0;
+    $var: int64 doy <- 0;
+    $var: int64 doe <- 0;
+    $if (m <= 2) { yy <- y - 1; }
+    era <- yy // 400;
+    yoe <- yy - era * 400;
+    mp <- (m + 9) % 12;
+    doy <- (153 * mp + 2) // 5 + d - 1;
+    doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $ret era * 146097 + doe - 719468;
+}
+
+$fn:"c_civil_from_days"(int64 days, &int64 y, &int64 m, &int64 d) {
+    $var: int64 z <- days + 719468;
+    $var: int64 era <- z // 146097;
+    $var: int64 doe <- z - era * 146097;
+    $var: int64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: int64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: int64 mp <- (5 * doy + 2) // 153;
+    $var: int64 yy <- yoe + era * 400;
+    *d <- doy - (153 * mp + 2) // 5 + 1;
+    $if (mp < 10) { *m <- mp + 3; } $else { *m <- mp - 9; }
+    $if (*m <= 2) { yy += 1; }
+    *y <- yy;
+    $ret;
+}
+
+$fn:"c_gmtime_r"(int64 t, &CTimeTm out) -> int64 {
+    $var: int64 days <- t // 86400;
+    $var: int64 rem <- t - days * 86400;
+    $var: int64 y <- 0;
+    $var: int64 m <- 0;
+    $var: int64 d <- 0;
+    c_civil_from_days(days, &y, &m, &d);
+    $if (y - 1900 > 2147483647 || y - 1900 < 0 - 2147483648) { $ret 0 - 75; }
+    out.tm_sec <- (rem % 60) as int32;
+    out.tm_min <- ((rem // 60) % 60) as int32;
+    out.tm_hour <- (rem // 3600) as int32;
+    out.tm_mday <- d as int32;
+    out.tm_mon <- (m - 1) as int32;
+    out.tm_year <- (y - 1900) as int32;
+    out.tm_wday <- ((days + 4) % 7) as int32;
+    out.tm_yday <- (days - c_days_from_civil(y, 1, 1)) as int32;
+    out.tm_isdst <- 0;
+    out.tm_gmtoff <- 0;
+    out.tm_zone <- "GMT";
+    $ret 0;
+}
+
+$fn:"c_localtime_r"(int64 t, &CTimeTm out) -> int64 {
+    $var: int64 st <- c_gmtime_r(t, out);
+    out.tm_zone <- "UTC";
+    $ret st;
+}
+
+# clib_tm_seconds(&CTimeTm tm, &int64 t) -> true when representable: the time of the (possibly denormalised) fields
+$fn:"clib_tm_seconds"(&CTimeTm tm, &int64 t) -> bool {
+    $var: int64 mon <- tm.tm_mon as int64;
+    $var: int64 y <- tm.tm_year as int64 + 1900 + mon // 12;
+    $var: int64 m <- mon % 12;
+    $var: int64 days <- 0;
+    $if (y > 100000000000 || y < 0 - 100000000000) { $ret false; }
+    days <- c_days_from_civil(y, m + 1, 1) + (tm.tm_mday as int64 - 1);
+    *t <- days * 86400 + tm.tm_hour as int64 * 3600 + tm.tm_min as int64 * 60 + tm.tm_sec as int64;
+    $ret true;
+}
+
+$fn:"c_timegm"(&CTimeTm tm) -> int64 {
+    $var: int64 t <- 0;
+    $var: CTimeTm norm;
+    $var: str zone <- tm.tm_zone;
+    $if (!clib_tm_seconds(tm, &t)) { $ret 0 - 1; }
+    $if (c_gmtime_r(t, &norm) != 0) { $ret 0 - 1; }
+    tm.tm_sec <- norm.tm_sec;
+    tm.tm_min <- norm.tm_min;
+    tm.tm_hour <- norm.tm_hour;
+    tm.tm_mday <- norm.tm_mday;
+    tm.tm_mon <- norm.tm_mon;
+    tm.tm_year <- norm.tm_year;
+    tm.tm_wday <- norm.tm_wday;
+    tm.tm_yday <- norm.tm_yday;
+    tm.tm_isdst <- 0;
+    tm.tm_gmtoff <- 0;
+    tm.tm_zone <- zone;
+    $ret t;
+}
+
+$fn:"c_mktime"(&CTimeTm tm) -> int64 {
+    $ret c_timegm(tm);
+}
+
+$fn:"c_difftime_i64"(int64 t1, int64 t0) -> int64 {
+    $ret t1 - t0;
+}
+
+$struct:ClibTmOut {
+    uint64 len;
+    uint64 over;
+}
+
+$buf[uint8:1024] clib_tm_frame;
+
+$fn:"clib_tm_put"(&ClibTmOut o, str s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (o.len < 1024) { clib_tm_frame[o.len] <- s[i]; } $else { o.over <- 1; }
+        o.len += 1;
+        i += 1;
+    }
+    $ret;
+}
+
+# clib_tm_num(o, v, width, pad): v in decimal, at least width wide, left padded with the byte pad ('0', ' ' or 0 for none)
+$fn:"clib_tm_num"(&ClibTmOut o, int64 v, uint64 width, uint64 pad) {
+    $var: Arr[uint8:24] digits;
+    $var: uint64 n <- 0;
+    $var: uint64 mag <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 neg <- 0;
+    $if (v < 0) { neg <- 1; mag <- (0 - v) as uint64; } $else { mag <- v as uint64; }
+    $if (mag == 0) { digits[0] <- '0'; n <- 1; }
+    $while (mag > 0) {
+        digits[n] <- ('0' + mag % 10) as uint8;
+        mag <- mag // 10;
+        n += 1;
+    }
+    i <- n + neg;
+    $if (pad == '0' && neg == 1) { clib_tm_put(o, "-"); neg <- 0; }
+    $while (pad != 0 && i < width) {
+        $if (pad == '0') { clib_tm_put(o, "0"); } $else { clib_tm_put(o, " "); }
+        i += 1;
+    }
+    $if (neg == 1) { clib_tm_put(o, "-"); }
+    i <- n;
+    $while (i > 0) {
+        i -= 1;
+        $var: Arr[uint8:1] one;
+        one[0] <- digits[i];
+        clib_tm_put(o, one[0:1]);
+    }
+    $ret;
+}
+
+$fn:"clib_wday_name"(int64 w, bool full) -> str {
+    $switch (w) {
+        $case 0: { $if (full) { $ret "Sunday"; } $ret "Sun"; }
+        $case 1: { $if (full) { $ret "Monday"; } $ret "Mon"; }
+        $case 2: { $if (full) { $ret "Tuesday"; } $ret "Tue"; }
+        $case 3: { $if (full) { $ret "Wednesday"; } $ret "Wed"; }
+        $case 4: { $if (full) { $ret "Thursday"; } $ret "Thu"; }
+        $case 5: { $if (full) { $ret "Friday"; } $ret "Fri"; }
+        $case 6: { $if (full) { $ret "Saturday"; } $ret "Sat"; }
+        else: { }
+    }
+    $ret "?";
+}
+
+$fn:"clib_mon_name"(int64 m, bool full) -> str {
+    $switch (m) {
+        $case 0: { $if (full) { $ret "January"; } $ret "Jan"; }
+        $case 1: { $if (full) { $ret "February"; } $ret "Feb"; }
+        $case 2: { $if (full) { $ret "March"; } $ret "Mar"; }
+        $case 3: { $if (full) { $ret "April"; } $ret "Apr"; }
+        $case 4: { $ret "May"; }
+        $case 5: { $if (full) { $ret "June"; } $ret "Jun"; }
+        $case 6: { $if (full) { $ret "July"; } $ret "Jul"; }
+        $case 7: { $if (full) { $ret "August"; } $ret "Aug"; }
+        $case 8: { $if (full) { $ret "September"; } $ret "Sep"; }
+        $case 9: { $if (full) { $ret "October"; } $ret "Oct"; }
+        $case 10: { $if (full) { $ret "November"; } $ret "Nov"; }
+        $case 11: { $if (full) { $ret "December"; } $ret "Dec"; }
+        else: { }
+    }
+    $ret "?";
+}
+
+$fn:"clib_is_leap"(int64 y) -> bool {
+    $ret (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+}
+
+# clib_iso_weeks(year) -> 52 or 53: the number of ISO 8601 weeks of a year (53 when 1 January is a Thursday, or a Wednesday in a leap year)
+$fn:"clib_iso_weeks"(int64 year) -> int64 {
+    $var: int64 p <- (year + year // 4 - year // 100 + year // 400) % 7;
+    $var: int64 q <- (year - 1 + (year - 1) // 4 - (year - 1) // 100 + (year - 1) // 400) % 7;
+    $if (p == 4 || q == 3) {
+        $ret 53;
+    }
+    $ret 52;
+}
+
+# clib_iso_week(year, yday, wday, &iso_year) -> the ISO 8601 week number 1..53 (Monday first), yday and wday as in struct tm
+$fn:"clib_iso_week"(int64 year, int64 yday, int64 wday, &int64 iso_year) -> int64 {
+    $var: int64 wd <- (wday + 6) % 7;
+    $var: int64 week <- (yday - wd + 10) // 7;
+    *iso_year <- year;
+    $if (week < 1) {
+        *iso_year <- year - 1;
+        $ret clib_iso_weeks(year - 1);
+    }
+    $if (week > clib_iso_weeks(year)) {
+        *iso_year <- year + 1;
+        $ret 1;
+    }
+    $ret week;
+}
+
+# clib_strftime_conv(o, ch, tm): one conversion; false when ch is not a conversion
+$fn:"clib_strftime_conv"(&ClibTmOut o, uint64 ch, &CTimeTm tm) -> bool {
+    $var: int64 y <- tm.tm_year as int64 + 1900;
+    $var: int64 h12 <- 0;
+    $var: int64 iso_year <- 0;
+    $var: int64 week <- 0;
+    $var: int64 secs <- 0;
+    $var: int64 off <- 0;
+    $var: CTimeTm copy;
+    h12 <- tm.tm_hour as int64 % 12;
+    $if (h12 == 0) { h12 <- 12; }
+    $switch (ch) {
+        $case 'a': { clib_tm_put(o, clib_wday_name(tm.tm_wday as int64, false)); }
+        $case 'A': { clib_tm_put(o, clib_wday_name(tm.tm_wday as int64, true)); }
+        $case 'b': { clib_tm_put(o, clib_mon_name(tm.tm_mon as int64, false)); }
+        $case 'h': { clib_tm_put(o, clib_mon_name(tm.tm_mon as int64, false)); }
+        $case 'B': { clib_tm_put(o, clib_mon_name(tm.tm_mon as int64, true)); }
+        $case 'c': {
+            clib_tm_put(o, clib_wday_name(tm.tm_wday as int64, false)); clib_tm_put(o, " ");
+            clib_tm_put(o, clib_mon_name(tm.tm_mon as int64, false)); clib_tm_put(o, " ");
+            clib_tm_num(o, tm.tm_mday as int64, 2, ' '); clib_tm_put(o, " ");
+            clib_tm_num(o, tm.tm_hour as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_min as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_sec as int64, 2, '0'); clib_tm_put(o, " ");
+            clib_tm_num(o, y, 1, 0);
+        }
+        $case 'C': { clib_tm_num(o, y // 100, 2, '0'); }
+        $case 'd': { clib_tm_num(o, tm.tm_mday as int64, 2, '0'); }
+        $case 'D': {
+            clib_tm_num(o, tm.tm_mon as int64 + 1, 2, '0'); clib_tm_put(o, "/");
+            clib_tm_num(o, tm.tm_mday as int64, 2, '0'); clib_tm_put(o, "/");
+            clib_tm_num(o, y % 100, 2, '0');
+        }
+        $case 'x': {
+            clib_tm_num(o, tm.tm_mon as int64 + 1, 2, '0'); clib_tm_put(o, "/");
+            clib_tm_num(o, tm.tm_mday as int64, 2, '0'); clib_tm_put(o, "/");
+            clib_tm_num(o, y % 100, 2, '0');
+        }
+        $case 'e': { clib_tm_num(o, tm.tm_mday as int64, 2, ' '); }
+        $case 'F': {
+            clib_tm_num(o, y, 4, '0'); clib_tm_put(o, "-");
+            clib_tm_num(o, tm.tm_mon as int64 + 1, 2, '0'); clib_tm_put(o, "-");
+            clib_tm_num(o, tm.tm_mday as int64, 2, '0');
+        }
+        $case 'g': { week <- clib_iso_week(y, tm.tm_yday as int64, tm.tm_wday as int64, &iso_year); clib_tm_num(o, iso_year % 100, 2, '0'); }
+        $case 'G': { week <- clib_iso_week(y, tm.tm_yday as int64, tm.tm_wday as int64, &iso_year); clib_tm_num(o, iso_year, 1, 0); }
+        $case 'V': { week <- clib_iso_week(y, tm.tm_yday as int64, tm.tm_wday as int64, &iso_year); clib_tm_num(o, week, 2, '0'); }
+        $case 'H': { clib_tm_num(o, tm.tm_hour as int64, 2, '0'); }
+        $case 'k': { clib_tm_num(o, tm.tm_hour as int64, 2, ' '); }
+        $case 'I': { clib_tm_num(o, h12, 2, '0'); }
+        $case 'l': { clib_tm_num(o, h12, 2, ' '); }
+        $case 'j': { clib_tm_num(o, tm.tm_yday as int64 + 1, 3, '0'); }
+        $case 'm': { clib_tm_num(o, tm.tm_mon as int64 + 1, 2, '0'); }
+        $case 'M': { clib_tm_num(o, tm.tm_min as int64, 2, '0'); }
+        $case 'n': { clib_tm_put(o, "\n"); }
+        $case 't': { clib_tm_put(o, "\t"); }
+        $case 'p': { $if (tm.tm_hour >= 12) { clib_tm_put(o, "PM"); } $else { clib_tm_put(o, "AM"); } }
+        $case 'P': { $if (tm.tm_hour >= 12) { clib_tm_put(o, "pm"); } $else { clib_tm_put(o, "am"); } }
+        $case 'r': {
+            clib_tm_num(o, h12, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_min as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_sec as int64, 2, '0'); clib_tm_put(o, " ");
+            $if (tm.tm_hour >= 12) { clib_tm_put(o, "PM"); } $else { clib_tm_put(o, "AM"); }
+        }
+        $case 'R': {
+            clib_tm_num(o, tm.tm_hour as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_min as int64, 2, '0');
+        }
+        $case 'S': { clib_tm_num(o, tm.tm_sec as int64, 2, '0'); }
+        $case 'T': {
+            clib_tm_num(o, tm.tm_hour as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_min as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_sec as int64, 2, '0');
+        }
+        $case 'X': {
+            clib_tm_num(o, tm.tm_hour as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_min as int64, 2, '0'); clib_tm_put(o, ":");
+            clib_tm_num(o, tm.tm_sec as int64, 2, '0');
+        }
+        $case 'u': { clib_tm_num(o, (tm.tm_wday as int64 + 6) % 7 + 1, 1, 0); }
+        $case 'w': { clib_tm_num(o, tm.tm_wday as int64, 1, 0); }
+        $case 'U': { clib_tm_num(o, (tm.tm_yday as int64 + 7 - tm.tm_wday as int64) // 7, 2, '0'); }
+        $case 'W': { clib_tm_num(o, (tm.tm_yday as int64 + 7 - (tm.tm_wday as int64 + 6) % 7) // 7, 2, '0'); }
+        $case 'y': { clib_tm_num(o, y % 100, 2, '0'); }
+        $case 'Y': { clib_tm_num(o, y, 1, 0); }
+        $case 's': {
+            copy <- *tm;
+            $if (clib_tm_seconds(&copy, &secs)) { clib_tm_num(o, secs - tm.tm_gmtoff, 1, 0); }
+        }
+        $case 'z': {
+            off <- tm.tm_gmtoff;
+            $if (off < 0) { clib_tm_put(o, "-"); off <- 0 - off; } $else { clib_tm_put(o, "+"); }
+            clib_tm_num(o, off // 3600, 2, '0');
+            clib_tm_num(o, (off // 60) % 60, 2, '0');
+        }
+        $case 'Z': { clib_tm_put(o, tm.tm_zone); }
+        $case '%': { clib_tm_put(o, "%"); }
+        else: { $ret false; }
+    }
+    $ret true;
+}
+
+$fn:"c_strftime"(&[uint8] s, str fmt, &CTimeTm tm) -> uint64 {
+    $var: ClibTmOut o;
+    $var: uint64 i <- 0;
+    $var: uint64 ch <- 0;
+    $var: uint64 j <- 0;
+    o.len <- 0;
+    o.over <- 0;
+    $while (i < fmt.len) {
+        $if (fmt[i] != '%') {
+            clib_tm_put(&o, fmt[i:i + 1]);
+            i += 1;
+            $continue;
+        }
+        j <- i + 1;
+        $while (j < fmt.len && (fmt[j] == 'E' || fmt[j] == 'O')) { j += 1; }
+        $if (j >= fmt.len) {
+            clib_tm_put(&o, fmt[i:fmt.len]);
+            i <- fmt.len;
+            $continue;
+        }
+        ch <- fmt[j] as uint64;
+        $if (!clib_strftime_conv(&o, ch, tm)) {
+            clib_tm_put(&o, fmt[i:j + 1]);
+        }
+        i <- j + 1;
+    }
+    $if (o.over == 1 || o.len + 1 > s.len || o.len > 1023) { $ret 0; }
+    i <- 0;
+    $while (i < o.len) {
+        s[i] <- clib_tm_frame[i];
+        i += 1;
+    }
+    s[o.len] <- 0;
+    $ret o.len;
+}

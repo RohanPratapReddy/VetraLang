@@ -1,0 +1,165 @@
+$lang: 1;
+# qsort_pointer.vtra : c_qsort and c_bsearch with a comparator function pointer over element sizes 1, 4, 8 and 12, adversarial inputs (all equal keys, two
+# distinct keys, sorted, reversed: the heap sort fallback and the insertion path), the keys against the typed instance, and the comparator call protocol.
+# The expected digests are computed in the test from the documented contract only: sortedness, the multiset (sum and xor of the elements) and the exact
+# glibc midpoint search result on the sorted data.
+$import: $sup::chk;
+$import: $stdlib::clib;
+$import: $sup::lcg;
+
+$struct:Rec {
+    int32 key;
+    int32 tag;
+    int32 pad;
+}
+
+$static: uint64 cmp_calls;
+
+$fn:"cmp_u8"(&uint8 a, &uint8 b) -> int32 {
+    cmp_calls += 1;
+    $if (*a < *b) { $ret 0 - 1; }
+    $if (*a > *b) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"cmp_u32"(&uint8 a, &uint8 b) -> int32 {
+    $var: uint64 x <- *(a as &uint32) as uint64;
+    $var: uint64 y <- *(b as &uint32) as uint64;
+    $if (x < y) { $ret 0 - 1; }
+    $if (x > y) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"cmp_i64"(&uint8 a, &uint8 b) -> int32 {
+    $var: int64 x <- *(a as &int64);
+    $var: int64 y <- *(b as &int64);
+    $if (x < y) { $ret 0 - 1; }
+    $if (x > y) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"cmp_rec"(&uint8 a, &uint8 b) -> int32 {
+    $var: int64 x <- (*(a as &Rec)).key as int64;
+    $var: int64 y <- (*(b as &Rec)).key as int64;
+    $if (x < y) { $ret 0 - 1; }
+    $if (x > y) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"fill_i64"(&[int64] v, uint64 dist, uint64 seed) {
+    $var: uint64 i <- 0;
+    lcg_seed(seed);
+    $while (i < v.len) {
+        $if (dist == 0) { v[i] <- lcg_below(1000000) as int64 - 500000; }
+        $if (dist == 1) { v[i] <- lcg_below(2) as int64; }
+        $if (dist == 2) { v[i] <- 5; }
+        $if (dist == 3) { v[i] <- i as int64; }
+        $if (dist == 4) { v[i] <- (v.len - i) as int64; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: Arr[int64:2000] a;
+    $var: Arr[int64:2000] b;
+    $var: Arr[uint8:1500] by;
+    $var: Arr[uint32:700] w;
+    $var: Arr[Rec:500] recs;
+    $var: uint64 n <- 0;
+    $var: uint64 dist <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 same <- 0;
+    $var: uint64 sum0 <- 0;
+    $var: uint64 sum1 <- 0;
+    $var: uint64 xor0 <- 0;
+    $var: uint64 xor1 <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 idx <- 0;
+    $var: &uint8 hit <- 0;
+    $var: int64 key <- 0;
+    chk_begin();
+    chk_group("eight_byte_elements_against_typed_instance");
+    dist <- 0;
+    $while (dist < 5) {
+        n <- 0;
+        $while (n < 6) {
+            $var: uint64 len <- 0;
+            $if (n == 0) { len <- 0; }
+            $if (n == 1) { len <- 1; }
+            $if (n == 2) { len <- 17; }
+            $if (n == 3) { len <- 300; }
+            $if (n == 4) { len <- 1500; }
+            $if (n == 5) { len <- 2000; }
+            fill_i64(a[0:len], dist, 31 + dist * 100 + n);
+            fill_i64(b[0:len], dist, 31 + dist * 100 + n);
+            sum0 <- 0; xor0 <- 0; i <- 0;
+            $while (i < len) { sum0 <- sum0 + (a[i] as uint64); xor0 <- xor0 ^ (a[i] as uint64); i += 1; }
+            c_qsort(a.ptr as &uint8, len, 8, &cmp_i64);
+            c_qsort_i64(b[0:len]);
+            sum1 <- 0; xor1 <- 0; same <- 0; i <- 0;
+            $while (i < len) { sum1 <- sum1 + (a[i] as uint64); xor1 <- xor1 ^ (a[i] as uint64); $if (a[i] == b[i]) { same += 1; } i += 1; }
+            chk_u("same_as_typed", same, len);
+            chk_u("sum_kept", sum1, sum0);
+            chk_u("xor_kept", xor1, xor0);
+            n += 1;
+        }
+        dist += 1;
+    }
+    chk_group("other_element_sizes");
+    i <- 0;
+    lcg_seed(5);
+    $while (i < 1500) { by[i] <- lcg_below(256) as uint8; i += 1; }
+    c_qsort(by.ptr, 1500, 1, &cmp_u8);
+    bad <- 0; i <- 1;
+    $while (i < 1500) { $if (by[i] < by[i - 1]) { bad += 1; } i += 1; }
+    chk_u("bytes_sorted", bad, 0);
+    i <- 0;
+    $while (i < 700) { w[i] <- (lcg_below(4000000000) + 1) as uint32; i += 1; }
+    c_qsort(w.ptr as &uint8, 700, 4, &cmp_u32);
+    bad <- 0; i <- 1;
+    $while (i < 700) { $if (w[i] < w[i - 1]) { bad += 1; } i += 1; }
+    chk_u("words_sorted", bad, 0);
+    i <- 0;
+    $while (i < 500) { recs[i].key <- lcg_below(50) as int32; recs[i].tag <- i as int32; recs[i].pad <- 7; i += 1; }
+    c_qsort(recs.ptr as &uint8, 500, 12, &cmp_rec);
+    bad <- 0; sum0 <- 0; i <- 0;
+    $while (i < 500) {
+        $if (i > 0 && recs[i].key < recs[i - 1].key) { bad += 1; }
+        $if (recs[i].pad != 7) { bad += 1; }
+        sum0 <- sum0 + recs[i].tag as uint64;
+        i += 1;
+    }
+    chk_u("records_sorted_and_intact", bad, 0);
+    chk_u("record_tags_permutation_sum", sum0, 124750);
+    chk_group("bsearch_pointer_form");
+    fill_i64(a[0:1000], 0, 99);
+    c_qsort_i64(a[0:1000]);
+    bad <- 0; i <- 0;
+    $while (i < 1000) {
+        key <- a[i];
+        hit <- c_bsearch(&key as &uint8, a.ptr as &uint8, 1000, 8, &cmp_i64);
+        $if (hit == 0) { bad += 1; }
+        $if (hit != 0 && !c_bsearch_i64(a[0:1000], key, &idx)) { bad += 1; }
+        $if (hit != 0 && hit as uint64 != a.ptr as uint64 + idx * 8) { bad += 1; }
+        i += 7;
+    }
+    chk_u("present_and_same_as_typed", bad, 0);
+    key <- 600000;
+    chk_true("absent_high", c_bsearch(&key as &uint8, a.ptr as &uint8, 1000, 8, &cmp_i64) == 0);
+    key <- 0 - 600000;
+    chk_true("absent_low", c_bsearch(&key as &uint8, a.ptr as &uint8, 1000, 8, &cmp_i64) == 0);
+    chk_true("empty_range", c_bsearch(&key as &uint8, a.ptr as &uint8, 0, 8, &cmp_i64) == 0);
+    chk_group("comparator_protocol");
+    cmp_calls <- 0;
+    by[0] <- 3;
+    c_qsort(by.ptr, 1, 1, &cmp_u8);
+    c_qsort(by.ptr, 0, 1, &cmp_u8);
+    c_qsort(by.ptr, 5, 0, &cmp_u8);
+    chk_u("no_calls_for_trivial_ranges", cmp_calls, 0);
+    by[0] <- 9; by[1] <- 4;
+    c_qsort(by.ptr, 2, 1, &cmp_u8);
+    chk_true("two_elements_ordered", by[0] == 4 && by[1] == 9);
+    chk_true("comparator_called", cmp_calls > 0);
+    $ret chk_end();
+}

@@ -1,0 +1,148 @@
+$lang: 1;
+# process.vtra : program termination, assertions, signals and the locale of doc sections 3.2 and 3.4 over the one intrinsic that ends a process ($sys_exit).
+#   c_atexit($fn() hook) -> int64, c_at_quick_exit($fn() hook) -> int64     0, or 0 - 12 (ENOMEM) when the 32 slots of the kind are used (C11: at least 32)
+#   c_exit(int32 code) -> never returns   runs the c_atexit hooks last registered first (a hook that registers one makes it run next), then ends the
+#                                         process with the low 8 bits of code; stream flushing and $drop of statics are the runtime's business (GAPS.md)
+#   c_quick_exit(int32 code)              runs only the c_at_quick_exit hooks, then ends the process
+#   c_abort()                             ends the process at once with status 134 (128 + SIGABRT): there is no kill intrinsic, so no signal is delivered
+#   c_assert(bool cond, str msg)          a false cond writes "assertion failed: <msg>" and a newline to descriptor 2 and aborts
+#   c_signal(int32 sig, $fn(int32) handler, &$fn(int32) previous) -> int64    installs a handler in the software table: 0, or 0 - 14431 for a number
+#                                         outside 1..64 or SIGKILL (9) or SIGSTOP (19); c_signal_reset(sig) restores the default; c_signal_installed(sig) -> bool
+#   c_raise(int32 sig) -> int64           software delivery: calls the installed handler and returns 0; with none, SIGABRT aborts and the other signals
+#                                         end the process with 128 + sig; 0 - 14431 for an invalid number. Hardware and kernel signals need rt_sigaction (GAPS.md)
+#   c_setlocale(int32 category, str locale) -> bool, c_locale_name() -> str     only "C", "C.UTF-8" and "" (the same as C.UTF-8) are accepted
+
+$import: ./status;
+
+$const: uint64 CLIB_HOOK_MAX <- 32;
+$static: Arr[$fn():32] clib_exit_hooks;
+$static: uint64 clib_exit_count;
+$static: Arr[$fn():32] clib_quick_hooks;
+$static: uint64 clib_quick_count;
+$static: Arr[$fn(int32):65] clib_handlers;
+$static: Arr[uint8:65] clib_handler_set;
+$static: uint64 clib_locale_utf8;
+
+$fn:"c_atexit"($fn() hook) -> int64 {
+    $if (clib_exit_count >= CLIB_HOOK_MAX) {
+        $ret 0 - 12;
+    }
+    clib_exit_hooks[clib_exit_count] <- hook;
+    clib_exit_count += 1;
+    $ret 0;
+}
+
+$fn:"c_at_quick_exit"($fn() hook) -> int64 {
+    $if (clib_quick_count >= CLIB_HOOK_MAX) {
+        $ret 0 - 12;
+    }
+    clib_quick_hooks[clib_quick_count] <- hook;
+    clib_quick_count += 1;
+    $ret 0;
+}
+
+$fn:"c_exit"(int32 code) {
+    $var: $fn() hook <- clib_exit_hooks[0];
+    $while (clib_exit_count > 0) {
+        clib_exit_count -= 1;
+        hook <- clib_exit_hooks[clib_exit_count];
+        hook();
+    }
+    $sys_exit(code as int64);
+    $ret;
+}
+
+$fn:"c_quick_exit"(int32 code) {
+    $var: $fn() hook <- clib_quick_hooks[0];
+    $while (clib_quick_count > 0) {
+        clib_quick_count -= 1;
+        hook <- clib_quick_hooks[clib_quick_count];
+        hook();
+    }
+    $sys_exit(code as int64);
+    $ret;
+}
+
+$fn:"c_abort"() {
+    $sys_exit(134);
+    $ret;
+}
+
+$fn:"c_assert"(bool cond, str msg) {
+    $var: str head <- "assertion failed: ";
+    $var: str nl <- "\n";
+    $if (cond) {
+        $ret;
+    }
+    $sys_write(2, head.ptr, head.len);
+    $sys_write(2, msg.ptr, msg.len);
+    $sys_write(2, nl.ptr, 1);
+    c_abort();
+    $ret;
+}
+
+$fn:"clib_signal_valid"(int32 sig) -> bool {
+    $ret sig >= 1 && sig <= 64 && sig != 9 && sig != 19;
+}
+
+$fn:"c_signal"(int32 sig, $fn(int32) handler, &$fn(int32) previous) -> int64 {
+    $if (!clib_signal_valid(sig)) {
+        $ret 0 - 14431;
+    }
+    $if (clib_handler_set[sig as uint64] != 0) {
+        *previous <- clib_handlers[sig as uint64];
+    }
+    clib_handlers[sig as uint64] <- handler;
+    clib_handler_set[sig as uint64] <- 1;
+    $ret 0;
+}
+
+$fn:"c_signal_reset"(int32 sig) {
+    $if (sig >= 1 && sig <= 64) {
+        clib_handler_set[sig as uint64] <- 0;
+    }
+    $ret;
+}
+
+$fn:"c_signal_installed"(int32 sig) -> bool {
+    $if (sig < 1 || sig > 64) {
+        $ret false;
+    }
+    $ret clib_handler_set[sig as uint64] != 0;
+}
+
+$fn:"c_raise"(int32 sig) -> int64 {
+    $var: $fn(int32) handler <- clib_handlers[0];
+    $if (sig < 1 || sig > 64) {
+        $ret 0 - 14431;
+    }
+    $if (clib_handler_set[sig as uint64] != 0) {
+        handler <- clib_handlers[sig as uint64];
+        handler(sig);
+        $ret 0;
+    }
+    $if (sig == C_SIGABRT) {
+        c_abort();
+    }
+    $sys_exit(128 + sig as int64);
+    $ret 0;
+}
+
+$fn:"c_setlocale"(int32 category, str locale) -> bool {
+    $if (locale.len == 0 || (locale.len == 7 && locale[0] == 'C' && locale[1] == '.' && locale[2] == 'U' && locale[3] == 'T' && locale[4] == 'F' && locale[5] == '-' && locale[6] == '8')) {
+        clib_locale_utf8 <- 1;
+        $ret true;
+    }
+    $if (locale.len == 1 && locale[0] == 'C') {
+        clib_locale_utf8 <- 0;
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"c_locale_name"() -> str {
+    $if (clib_locale_utf8 == 1) {
+        $ret "C.UTF-8";
+    }
+    $ret "C";
+}

@@ -1,0 +1,11 @@
+$lang: 1;
+$import: $stdlib::clib;
+# abort_process.vtra : c_abort ends the process at once with status 134 (128 + SIGABRT) without running any hook.
+$fn:"hook"() { c_write(1, "hook must not run\n"); $ret; }
+$fn:"main"() -> int64 {
+    c_atexit(&hook);
+    c_write(1, "before\n");
+    c_abort();
+    c_write(1, "not reached\n");
+    $ret 0;
+}

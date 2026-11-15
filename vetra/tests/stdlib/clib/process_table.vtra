@@ -1,0 +1,60 @@
+$lang: 1;
+# process_table.vtra : the software signal table, the hook limit and the locale names.
+$import: $sup::chk;
+$import: $stdlib::clib;
+$static: int64 seen;
+$static: int64 seen_sig;
+$fn:"on_a"(int32 sig) { seen += 1; seen_sig <- sig as int64; $ret; }
+$fn:"on_b"(int32 sig) { seen += 100; $ret; }
+$fn:"nop"() { $ret; }
+$fn:"main"() -> int64 {
+    $var: $fn(int32) prev <- &on_a;
+    $var: int64 i <- 0;
+    $var: int64 st <- 0;
+    chk_begin();
+    chk_group("signal_table");
+    chk_true("none_installed", !c_signal_installed(C_SIGINT));
+    chk_i("install", c_signal(C_SIGINT, &on_a, &prev), 0);
+    chk_true("installed", c_signal_installed(C_SIGINT));
+    chk_i("raise_calls_handler", c_raise(C_SIGINT), 0);
+    chk_i("handler_ran_once", seen, 1);
+    chk_i("handler_got_number", seen_sig, 2);
+    prev <- &on_b;
+    chk_i("replace", c_signal(C_SIGINT, &on_b, &prev), 0);
+    prev(C_SIGINT);
+    chk_i("previous_returned", seen, 2);
+    chk_i("raise_new_handler", c_raise(C_SIGINT), 0);
+    chk_i("new_handler_ran", seen, 102);
+    c_signal_reset(C_SIGINT);
+    chk_true("reset", !c_signal_installed(C_SIGINT));
+    chk_i("sigkill_rejected", c_signal(9, &on_a, &prev), 0 - 14431);
+    chk_i("sigstop_rejected", c_signal(19, &on_a, &prev), 0 - 14431);
+    chk_i("zero_rejected", c_signal(0, &on_a, &prev), 0 - 14431);
+    chk_i("above_range_rejected", c_signal(65, &on_a, &prev), 0 - 14431);
+    chk_i("negative_rejected", c_signal(0 - 3, &on_a, &prev), 0 - 14431);
+    chk_i("raise_invalid", c_raise(0), 0 - 14431);
+    chk_i("raise_invalid_high", c_raise(65), 0 - 14431);
+    chk_i("last_realtime_ok", c_signal(64, &on_a, &prev), 0);
+    chk_group("hook_limit");
+    i <- 0;
+    $while (i < 32) { st <- st + c_atexit(&nop); i += 1; }
+    chk_i("thirty_two_accepted", st, 0);
+    chk_i("thirty_third_refused", c_atexit(&nop), 0 - 12);
+    i <- 0; st <- 0;
+    $while (i < 32) { st <- st + c_at_quick_exit(&nop); i += 1; }
+    chk_i("quick_thirty_two_accepted", st, 0);
+    chk_i("quick_thirty_third_refused", c_at_quick_exit(&nop), 0 - 12);
+    chk_group("locale");
+    chk_str("default_name", c_locale_name(), "C");
+    chk_true("set_c", c_setlocale(0, "C"));
+    chk_true("set_utf8", c_setlocale(6, "C.UTF-8"));
+    chk_str("utf8_name", c_locale_name(), "C.UTF-8");
+    chk_true("set_empty_is_utf8", c_setlocale(0, ""));
+    chk_str("empty_name", c_locale_name(), "C.UTF-8");
+    chk_true("set_c_again", c_setlocale(0, "C"));
+    chk_str("back_to_c", c_locale_name(), "C");
+    chk_true("de_refused", !c_setlocale(0, "de_DE.UTF-8"));
+    chk_true("posix_refused", !c_setlocale(0, "POSIX"));
+    chk_str("refusal_changes_nothing", c_locale_name(), "C");
+    $ret chk_end();
+}

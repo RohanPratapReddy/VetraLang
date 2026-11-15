@@ -1,0 +1,73 @@
+$lang: 1;
+# env_cases.vtra : the environment table. The harness runs every program under `env -i PATH=<path> LC_ALL=C`, so the initial table has exactly two records
+# (read once from the entry data of the process and once from /proc/self/environ: both must agree); the rest is the documented set, get and unset contract.
+$import: $sup::chk;
+$import: $stdlib::clib;
+$import: $ck::clibkit;
+
+$fn:"main"(uint64 argc, &uint64 argv) -> int64 {
+    $var: str v;
+    $var: str w;
+    $var: int64 st <- 0;
+    chk_begin();
+    chk_group("initial_table");
+    chk_true("lazy_proc_load", c_getenv("LC_ALL", &v));
+    chk_str("lc_all_via_proc", v, "C");
+    chk_u("count_via_proc", c_environ_count(), 2);
+    chk_i("env_init_count", c_env_init(argc, argv), 2);
+    chk_u("count_via_entry_data", c_environ_count(), 2);
+    chk_true("lc_all_via_entry", c_getenv("LC_ALL", &v));
+    chk_str("lc_all_via_entry_value", v, "C");
+    chk_true("path_set", c_getenv("PATH", &w) && w.len > 0);
+    chk_i("proc_reload_count", c_env_load_proc(), 2);
+    chk_true("same_path_both_ways", c_getenv("PATH", &v) && v == w);
+    chk_group("lookup_rules");
+    chk_true("absent", !c_getenv("CLIB_NOT_THERE", &v));
+    chk_true("prefix_is_not_a_match", !c_getenv("LC_AL", &v));
+    chk_true("longer_is_not_a_match", !c_getenv("LC_ALL_X", &v));
+    chk_true("empty_name", !c_getenv("", &v));
+    chk_true("name_with_equals", !c_getenv("LC_ALL=C", &v));
+    chk_true("case_sensitive", !c_getenv("lc_all", &v));
+    chk_group("set_and_unset");
+    chk_i("set_new", c_setenv("CLIB_A", "one", true), 0);
+    chk_true("get_new", c_getenv("CLIB_A", &v) && v == "one");
+    chk_u("count_after_set", c_environ_count(), 3);
+    chk_i("set_no_overwrite_keeps", c_setenv("CLIB_A", "two", false), 0);
+    chk_true("kept", c_getenv("CLIB_A", &v) && v == "one");
+    chk_i("set_overwrite", c_setenv("CLIB_A", "three", true), 0);
+    chk_true("replaced", c_getenv("CLIB_A", &v) && v == "three");
+    chk_u("count_unchanged_by_replace", c_environ_count(), 3);
+    chk_i("set_empty_value", c_setenv("CLIB_E", "", true), 0);
+    chk_true("empty_value_is_set", c_getenv("CLIB_E", &v) && v.len == 0);
+    chk_i("set_long_value", c_setenv("CLIB_L", "0123456789012345678901234567890123456789012345678901234567890123456789", true), 0);
+    chk_true("long_value", c_getenv("CLIB_L", &v) && v.len == 70);
+    chk_true("others_survive", c_getenv("CLIB_A", &v) && v == "three" && c_getenv("LC_ALL", &w) && w == "C");
+    chk_i("unset", c_unsetenv("CLIB_A"), 0);
+    chk_true("unset_gone", !c_getenv("CLIB_A", &v));
+    chk_true("neighbours_after_unset", c_getenv("CLIB_E", &v) && v.len == 0 && c_getenv("CLIB_L", &w) && w.len == 70);
+    chk_i("unset_absent_is_fine", c_unsetenv("CLIB_A"), 0);
+    chk_u("count_after_unset", c_environ_count(), 4);
+    chk_group("argument_errors");
+    chk_i("set_empty_name", c_setenv("", "x", true), 0 - 22);
+    chk_i("set_equals_in_name", c_setenv("A=B", "x", true), 0 - 22);
+    chk_i("unset_empty_name", c_unsetenv(""), 0 - 22);
+    chk_i("unset_equals_in_name", c_unsetenv("A=B"), 0 - 22);
+    chk_u("count_untouched_by_errors", c_environ_count(), 4);
+    chk_group("capacity");
+    st <- 0;
+    $var: Arr[uint8:300] big;
+    $var: uint64 i <- 0;
+    $while (i < 300) { big[i] <- 'v'; i += 1; }
+    i <- 0;
+    $while (i < 300 && st == 0) {
+        st <- c_setenv("CLIB_BIG", big[0:300], true);
+        $var: Arr[uint8:12] nm;
+        nm[0] <- 'C'; nm[1] <- 'B'; nm[2] <- '_'; nm[3] <- ('0' + i // 100) as uint8; nm[4] <- ('0' + (i // 10) % 10) as uint8; nm[5] <- ('0' + i % 10) as uint8;
+        st <- c_setenv(nm[0:6], big[0:300], true);
+        i += 1;
+    }
+    chk_i("full_store_reports_enomem", st, 0 - 12);
+    chk_true("earlier_entries_intact", c_getenv("CB_000", &v) && v.len == 300 && c_getenv("LC_ALL", &w) && w == "C");
+    chk_i("nul_in_value", c_setenv("CLIB_Z", ck_nul_text(), true), 0 - 14438);
+    $ret chk_end();
+}
