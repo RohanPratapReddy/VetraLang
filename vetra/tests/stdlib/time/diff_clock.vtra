@@ -1,0 +1,30 @@
+$lang: 1;
+# diff_clock : reads the native clocks once and prints them for diff_host.sh, which compares them with date +%s and /proc/uptime read before and after the run:
+# "real <secs> <nanos>", "mono <ns>", "slept <ns>" (a 50 ms sleep measured with the monotonic clock) and "cpu <ns>" after a busy loop.
+$import: $stdlib::time;
+$import: $stdlib::io;
+$fn:"main"() -> int64 {
+    $var: TimeBackend b;
+    $var: SystemTime t;
+    $var: Instant a;
+    $var: Instant c;
+    $var: TimeDuration d;
+    $var: uint64 ns <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    TimeBackend_native(&b);
+    SystemTime_now(&b, &t);
+    io_print("real "); io_print_i64(t.unix_secs); io_print(" "); io_print_u64(t.nanos); io_println("");
+    time_clock_now_ns(&b, CLOCK_MONOTONIC, &ns);
+    io_print("mono "); io_print_u64(ns); io_println("");
+    a <- Instant_now(&b);
+    d <- TimeDuration_from_millis(50);
+    time_sleep(&b, &d);
+    c <- Instant_now(&b);
+    io_print("slept "); io_print_u64(c.raw_nanos - a.raw_nanos); io_println("");
+    $while (i < 300000000) { acc += i; i += 1; }
+    time_clock_now_ns(&b, CLOCK_PROCESS_CPUTIME_ID, &ns);
+    io_print("cpu "); io_print_u64(ns); io_print(" "); io_print_u64(acc & 1); io_println("");
+    io_flush_all();
+    $ret 0;
+}

@@ -36,4 +36,4 @@ Status words: `done` (the section is implemented and tested), `subset` (part bui
 | std-io-library#9.4 | architecture details | informative | |
 | std-io-library#9.5 | libc interop | informative | |
 
-Doc example census: see `tests/stdlib/io/doc_census.expect`.
+Doc example census: 18 blocks, 14 gated, 3 module, 1 fragment (`tests/stdlib/io/doc_census.census`).

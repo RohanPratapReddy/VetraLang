@@ -1,0 +1,154 @@
+$lang: 1;
+# text_forms : the duration texts and the pattern parser of std-time-library 5.6 and 7.5 with typed expectations. ISO 8601 durations: P1DT2H3M4.5S is 93784.5 s, weeks and days
+# are exact, Y and M before the T are refused (an exact Duration has no months), components in order, no sign. Human durations (humantime): "1h 30m 15s", "250ms", "3d", units
+# without separators, bare numbers only as the whole text. Patterns: strptime style with strict matching, 12 hour clock with AM or PM, %j, month and weekday names, %s, the
+# weekday must agree with the date, a missing field is an error, the offset is required except with %s; %Z accepts UTC GMT UT Z; invalid dates and fields have their own codes.
+$import: $sup::chk;
+$import: $stdlib::time;
+$fn:"iso"(str t) -> int64 {
+    $var: TimeDuration d;
+    $var: int64 st <- time_parse_iso8601_duration(t, &d);
+    $if (st < 0) { $ret st; }
+    $ret (d.secs * 1000 + d.nanos // 1000000) as int64;
+}
+$fn:"hum"(str t) -> int64 {
+    $var: TimeDuration d;
+    $var: int64 st <- time_parse_human_duration(t, &d);
+    $if (st < 0) { $ret st; }
+    $ret (d.secs * 1000 + d.nanos // 1000000) as int64;
+}
+$fn:"hum_nanos"(str t) -> uint64 {
+    $var: TimeDuration d;
+    time_parse_human_duration(t, &d);
+    $ret d.nanos;
+}
+$fn:"pdt"(str text, str pat) -> int64 {
+    $var: OffsetDateTime o;
+    $var: SystemTime t;
+    $var: int64 st <- time_parse_datetime(text, pat, &o);
+    $if (st < 0) { $ret st; }
+    OffsetDateTime_to_system_time(&o, &t);
+    $ret t.unix_secs;
+}
+$fn:"pdl"(str text, str pat) -> int64 {
+    $var: CivilDateTime c;
+    $var: int64 st <- time_parse_datetime_local(text, pat, &c);
+    $var: int64 secs <- 0;
+    $var: uint64 nanos <- 0;
+    $if (st < 0) { $ret st; }
+    CivilDateTime_to_unix(&c, &secs, &nanos);
+    $ret secs;
+}
+$fn:"main"() -> int64 {
+    chk_begin();
+    chk_group("iso8601_durations");
+    chk_i("full", iso("P1DT2H3M4.5S"), 93784500);
+    chk_i("weeks", iso("P2W"), 1209600000);
+    chk_i("weeks_and_days", iso("P1W1D"), 691200000);
+    chk_i("time_only", iso("PT36H"), 129600000);
+    chk_i("seconds_fraction", iso("PT0.25S"), 250);
+    chk_i("comma_fraction", iso("PT1,5S"), 1500);
+    chk_i("lower_case", iso("pt1h"), 3600000);
+    chk_i("zero", iso("PT0S"), 0);
+    chk_i("nanosecond_fraction", iso("PT0.000000001S"), 0);
+    chk_i("years_refused", iso("P1Y"), TIME_E_PARSE);
+    chk_i("months_refused", iso("P1M"), TIME_E_PARSE);
+    chk_i("months_before_t_refused_minutes_after_ok", iso("PT1M"), 60000);
+    chk_i("empty_designator_list", iso("P"), TIME_E_PARSE);
+    chk_i("only_t", iso("PT"), 0 - 13925 + 0);
+    chk_i("missing_p", iso("T1H"), TIME_E_PARSE);
+    chk_i("out_of_order", iso("PT1S1H"), TIME_E_PARSE);
+    chk_i("repeated", iso("PT1H1H"), TIME_E_PARSE);
+    chk_i("fraction_on_hours_refused", iso("PT1.5H"), TIME_E_PARSE);
+    chk_i("fraction_on_days_refused", iso("P1.5D"), TIME_E_PARSE);
+    chk_i("negative_refused", iso("-PT1S"), TIME_E_PARSE);
+    chk_i("no_unit", iso("PT5"), TIME_E_PARSE);
+    chk_i("unknown_unit", iso("PT5X"), TIME_E_PARSE);
+    chk_i("date_part_after_t", iso("PT1D"), TIME_E_PARSE);
+    chk_i("overflow", iso("P999999999999999999W"), TIME_E_OVERFLOW);
+    chk_i("trailing_garbage", iso("PT1S "), TIME_E_PARSE);
+    chk_group("human_durations");
+    chk_i("humantime_example", hum("1h 30m 15s"), 5415000);
+    chk_i("milliseconds", hum("250ms"), 250);
+    chk_i("days", hum("3d"), 259200000);
+    chk_i("no_separators", hum("1h30m"), 5400000);
+    chk_i("long_names", hum("2 hours 5 minutes"), 7500000);
+    chk_i("week", hum("1w"), 604800000);
+    chk_i("week_and_day", hum("1w 2d"), 777600000);
+    chk_i("seconds_word", hum("90 seconds"), 90000);
+    chk_i("sec_word", hum("5sec"), 5000);
+    chk_i("min_word", hum("5min"), 300000);
+    chk_i("month_is_30_44_days", hum("1month"), 2630016000);
+    chk_i("year_is_365_25_days", hum("1y"), 31557600000);
+    chk_i("leading_space", hum("  7s"), 7000);
+    chk_i("trailing_space", hum("7s  "), 7000);
+    chk_i("repeated_units_add", hum("1s 1s"), 2000);
+    chk_u("nanoseconds", hum_nanos("5ns"), 5);
+    chk_u("microseconds", hum_nanos("7us"), 7000);
+    chk_u("micro_sign", hum_nanos("7\xc2\xb5s"), 7000);
+    chk_u("combined_subsecond", hum_nanos("1ms 2us 3ns"), 1002003);
+    chk_i("bare_number_is_seconds", hum("42"), 42000);
+    chk_i("bare_number_inside_text", hum("1h 42"), TIME_E_PARSE);
+    chk_i("empty", hum(""), TIME_E_PARSE);
+    chk_i("only_spaces", hum("   "), TIME_E_PARSE);
+    chk_i("unknown_unit", hum("5 parsecs"), TIME_E_PARSE);
+    chk_i("unit_without_number", hum("h"), TIME_E_PARSE);
+    chk_i("fraction_refused", hum("1.5h"), TIME_E_PARSE);
+    chk_i("negative_refused", hum("-1h"), TIME_E_PARSE);
+    chk_i("overflow", hum("999999999999999999w"), TIME_E_OVERFLOW);
+    chk_group("datetime_patterns");
+    chk_i("iso_pattern", pdt("2026-11-12 19:42:26 +0100", "%Y-%m-%d %H:%M:%S %z"), 1794508946);
+    chk_i("colon_offset", pdt("2026-11-12 19:42:26 +01:00", "%F %T %:z"), 1794508946);
+    chk_i("seconds_offset", pdt("2026-11-12 19:42:26 +01:00:00", "%F %T %::z"), 1794508946);
+    chk_i("seconds_offset_must_be_zero", pdt("2026-11-12 19:42:26 +01:00:30", "%F %T %::z"), TIME_E_PARSE);
+    chk_i("zulu", pdt("2026-11-12 18:42:26 Z", "%F %T %Z"), 1794508946);
+    chk_i("utc_name", pdt("2026-11-12 18:42:26 UTC", "%F %T %Z"), 1794508946);
+    chk_i("zone_name_refused", pdt("2026-11-12 18:42:26 CET", "%F %T %Z"), TIME_E_PARSE);
+    chk_i("twelve_hour_pm", pdt("2026-11-12 07:42:26 PM Z", "%F %I:%M:%S %p %Z"), 1794512546);
+    chk_i("twelve_hour_am_midnight", pdt("2026-11-12 12:00:00 AM Z", "%F %I:%M:%S %p %Z"), 1794441600);
+    chk_i("twelve_hour_noon", pdt("2026-11-12 12:00:00 PM Z", "%F %I:%M:%S %p %Z"), 1794484800);
+    chk_i("twelve_hour_needs_am_pm", pdt("2026-11-12 07:42:26 Z", "%F %I:%M:%S %Z"), TIME_E_PARSE);
+    chk_i("twelve_hour_zero", pdt("2026-11-12 00:42:26 AM Z", "%F %I:%M:%S %p %Z"), TIME_E_PARSE);
+    chk_i("month_name", pdt("12 Nov 2026 18:42:26 Z", "%d %b %Y %T %Z"), 1794508946);
+    chk_i("full_month_name", pdt("12 November 2026 18:42:26 Z", "%d %B %Y %T %Z"), 1794508946);
+    chk_i("month_name_any_case", pdt("12 nOv 2026 18:42:26 Z", "%d %b %Y %T %Z"), 1794508946);
+    chk_i("weekday_agrees", pdt("Thu, 12 Nov 2026 18:42:26 Z", "%a, %d %b %Y %T %Z"), 1794508946);
+    chk_i("weekday_disagrees", pdt("Tue, 12 Nov 2026 18:42:26 Z", "%a, %d %b %Y %T %Z"), TIME_E_PARSE);
+    chk_i("full_weekday", pdt("Thursday 12 Nov 2026 18:42:26 Z", "%A %d %b %Y %T %Z"), 1794508946);
+    chk_i("ordinal_day", pdt("2026 316 18:42:26 Z", "%Y %j %T %Z"), 1794508946);
+    chk_i("ordinal_day_too_big", pdt("2026 366 18:42:26 Z", "%Y %j %T %Z"), TIME_E_RANGE);
+    chk_i("ordinal_day_in_leap_year", pdt("2024 366 00:00:00 Z", "%Y %j %T %Z"), 1735603200);
+    chk_i("epoch_seconds", pdt("1794508946", "%s"), 1794508946);
+    chk_i("negative_epoch", pdt("-86400", "%s"), -86400);
+    chk_i("two_digit_year_pivot_69", pdt("69-01-01 00:00:00 Z", "%y-%m-%d %T %Z"), -31536000);
+    chk_i("two_digit_year_pivot_68", pdt("68-01-01 00:00:00 Z", "%y-%m-%d %T %Z"), 3092601600);
+    chk_i("literal_text", pdt("on 2026-11-12 at 18:42:26 Z", "on %F at %T %Z"), 1794508946);
+    chk_i("percent_literal", pdt("100% 2026-11-12 18:42:26 Z", "100%% %F %T %Z"), 1794508946);
+    chk_i("fraction_digits", pdt("2026-11-12 18:42:26.5 Z", "%F %T%.f %Z"), 1794508946);
+    chk_i("fraction_absent", pdt("2026-11-12 18:42:26 Z", "%F %T%.f %Z"), 1794508946);
+    chk_i("fixed_fraction", pdt("2026-11-12 18:42:26.123 Z", "%F %T%.3f %Z"), 1794508946);
+    chk_i("fixed_fraction_wrong_width", pdt("2026-11-12 18:42:26.12 Z", "%F %T%.3f %Z"), TIME_E_PARSE);
+    chk_i("nanosecond_field", pdt("2026-11-12 18:42:26 123456789 Z", "%F %T %f %Z"), 1794508946);
+    chk_i("missing_offset", pdt("2026-11-12 18:42:26", "%F %T"), TIME_E_PARSE);
+    chk_i("missing_seconds_is_zero_only_without_the_field", pdt("2026-11-12 18:42 Z", "%F %R %Z"), 1794508920);
+    chk_i("missing_date", pdt("18:42:26 Z", "%T %Z"), TIME_E_PARSE);
+    chk_i("missing_hour", pdt("2026-11-12 Z", "%F %Z"), TIME_E_PARSE);
+    chk_i("trailing_text", pdt("2026-11-12 18:42:26 Z!", "%F %T %Z"), TIME_E_PARSE);
+    chk_i("short_text", pdt("2026-11-12", "%F %T %Z"), TIME_E_PARSE);
+    chk_i("space_needs_white_space", pdt("2026-11-1218:42:26 Z", "%F %T %Z"), TIME_E_PARSE);
+    chk_i("many_spaces", pdt("2026-11-12   \t18:42:26   Z", "%F %T %Z"), 1794508946);
+    chk_i("bad_month", pdt("2026-13-12 18:42:26 Z", "%F %T %Z"), TIME_E_RANGE);
+    chk_i("bad_day", pdt("2026-02-30 18:42:26 Z", "%F %T %Z"), TIME_E_RANGE);
+    chk_i("bad_hour", pdt("2026-11-12 24:42:26 Z", "%F %T %Z"), TIME_E_FIELD);
+    chk_i("leap_second_refused", pdt("2026-11-12 18:42:60 Z", "%F %T %Z"), TIME_E_FIELD);
+    chk_i("unknown_specifier", pdt("x", "%Q"), TIME_E_UNKNOWN_SPECIFIER);
+    chk_i("trailing_percent", pdt("x", "%"), TIME_E_UNKNOWN_SPECIFIER);
+    chk_i("bad_colon_modifier", pdt("x", "%:Y"), TIME_E_UNKNOWN_SPECIFIER);
+    chk_i("local_pattern_without_offset", pdl("2026-11-12 18:42:26", "%F %T"), 1794508946);
+    chk_i("local_pattern_checks_fields", pdl("2026-02-30 18:42:26", "%F %T"), TIME_E_RANGE);
+    chk_i("d_pattern", pdl("11/12/26 18:42:26", "%D %T"), 1794508946);
+    chk_i("r_pattern", pdl("06:42:26 PM 2026-11-12", "%r %F"), 1794508946);
+    chk_i("e_pattern_space_padded", pdl(" 5 Jan 2026 00:00:00", "%e %b %Y %T"), 1767571200);
+    chk_i("n_and_t_match_white_space", pdl("2026-11-12\n18:42:26", "%F%n%T"), 1794508946);
+    $ret chk_end();
+}
