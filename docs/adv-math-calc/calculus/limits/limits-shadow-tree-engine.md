@@ -6,6 +6,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing the frozen catalog tree of `limit-tree-container.md` (1652 leaf rows, section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (`math` only: direct evaluation, Richardson, polar sampling, Simpson); **nothing in this specification was compiled or run**.
 - **NOTE**: The classification columns of section 5.4 (`std`, `dne`, `worked`, ...) are a **heuristic text classification** of catalog entries, not a semantic proof (same status as the `class` column of the GST and IST). Soundness never rests on them: every finite value, every infinity and every `DNE` carries an independent certificate (section 8.4).
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 1984 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `c85053f403d6...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -513,7 +514,7 @@ transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priorit
 - **Priority** = number of non-placeholder tokens (more specific wins); ties by catalog order (deterministic). `lim x**p ln x` at `0+` with guard `p > 0` loses to the fully numeric `lim x ln x`, which loses to the equality fusion.
 - **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>`, equality-marker truth, the **sign guard** (`b > 0` makes `b*x` tend to `+inf`; `b < 0` makes it `-inf`), the integrality of exponents, the **non-vanishing of the denominator near the point** (needed by the quotient law and by `f/f -> 1`), the **L'Hopital hypotheses** (`g' != 0` near the point, derivative plans exist), and the leaf's `DomainGuard`. A regex hit alone never decides a match.
 - **Set size** *computed*: 1054 `lim`-shaped leaves (flat-matchable) against `RegexLimits.max_set_patterns = 4096` -> `ceil(1054 / 4096) = 1` shard, partitioned (if the limit is lowered) by point kind (finite / one-sided / `+-inf` / sequence / multivariable / complex); the hot set holds only the indeterminate-form and fusion-trigger transitions (target: tens to low hundreds of patterns). The 99 name-shaped leaves have name patterns in the `name-*` shard; the 499 rules are dispatched structurally.
-- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Limit Tree SHA-256 (`394f94d2...` container, `cc39f5bb...` catalog, section 19).
+- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Limit Tree SHA-256 (`394f94d2...` container, `c85053f4...` catalog, section 19).
 
 ### Built-in fusion families (each target is a catalog leaf or rule)
 
@@ -1363,7 +1364,7 @@ x2 <- $eval("lim_(n->inf) integral(0..n) (1 - x/n)**n * x**(s-1) dx");   # with 
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `limits.md`, SHA-256 `cc39f5bbf9c8b2e31aac927b761ea6a46994048c0b67976c4b62f920722325c9` (equal to the container's coverage proof, recomputed) |
+| Catalog source | `limits.md`, SHA-256 `c85053f403d6bccb0ef4daeaa29d480bff32ab8af3495c524e1741d66c723624` (equal to the container's coverage proof, recomputed) |
 | Container | `limit-tree-container.md`, SHA-256 `394f94d2cdb5c2d6b65c4cdf1c7abc1e3660ac94373eaba0a65c0eb9816d78a8` |
 | Catalog leaves | 1652 (1153 rows + 499 rules), 33 chapters in 11 parts, 81 groups |
 | Heuristic classes (section 5.4) | rule 499, std 578, dne 43, infv 58, worked 71, multi 29, complex 49, intsum 91, delta 30, topo 40, prob 54, numml 110 (sum 1652) |
