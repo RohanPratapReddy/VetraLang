@@ -1062,3 +1062,71 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 
 - **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
 
+
+---
+
+# 16. VERIFIED RASTERISATION, CLIPPING, COMPOSITING AND COLOR CONTRACTS
+
+This section turns the classic algorithms of 4.1, 4.2, 12.1 and 12.4 into exact, testable contracts. Everything below was checked by running code on the development host (x86-64 with AVX-512 and BMI2, Intel Xeon Gold 6230R): **EXACT** = Python with `Fraction` or integer arithmetic against a brute-force definition; **RUN** = the listed assembly, assembled with gcc/binutils and executed in a C harness against a reference; **ASM** = assembled for AArch64 (clang 21.1.8), not executed; **DOC** = standard or vendor text not re-checked here (**UNVERIFIED**). The numbers are the `$test` known answers of the `Software` backend; the GPU backends are only required to agree within the tolerances of 15.4.
+
+## 16.1 Lines: Bresenham tie rule, symmetry and the integer error term
+
+| Fact | Checked |
+| :--- | :--- |
+| Error-term form (`dx = abs(x1-x0)`, `dy = -abs(y1-y0)`, `err = dx + dy`; `e2 = 2*err`; step x when `e2 >= dy`, step y when `e2 <= dx`) in all 8 octants | **EXACT**: all `841` segments from the origin to `|x|,|y| <= 14`: exactly one pixel per major-axis step and the minor coordinate within `1/2` of the exact line |
+| The decision-variable loop `D = 2*dy - dx`, "step y when `D >= 0`", `D += 2*dy` or `D += 2*(dy-dx)` (first octant `dx >= dy >= 0`, `dx + 1` pixels) | **RUN** (the listing, assembled): equals **round-half-up** `y = floor(dy*i/dx + 1/2)` for all `2 144` lines with `dx <= 64`; differs from round-half-down in `714` of them (the lines that contain tie pixels; `1 944` tie pixels occur in the set) |
+| Direction symmetry | **EXACT**: `line(a, b)` equals the reverse of `line(b, a)` for only `561` of `841` segments: ties resolve by direction. Rule: to make the pixel set independent of the order of the endpoints (caps, closed polygons, retained-mode diffing), order the endpoints canonically (lexicographic `(y, x)`) before rasterising |
+| Limits of the assembly listing | handles only the first octant, never clips, pitch is in pixels, writes exactly `dx + 1` pixels (a clipped line must be clipped first, 16.5) |
+
+## 16.2 Circles and ellipses
+
+| Fact | Checked |
+| :--- | :--- |
+| Midpoint circle, `d = 1 - r`, `d += 2x + 3` or `d += 2(x - y) + 5` (`y` decremented) | **EXACT**: the pixel set equals the nearest-integer circle `y = round(sqrt(r^2 - x^2))` on the first octant for **every** `r` in `1..399` (tie `x^2 + y^2 = (y + 1/2)^2` cannot occur: `4(r^2 - x^2)` is even); largest distance of a plotted pixel centre to the circle `0.4981` px for `r < 200` |
+| Two-region midpoint ellipse with the decision variable kept as an exact rational (`1/4` term) | **EXACT**: the outline is 8-connected for all `rx, ry` in `1..29`; distance of every plotted pixel to the true ellipse `<= 0.492` px over the shapes `(8,8) (20,10) (10,20) (40,7) (7,40) (59,59) (5,30)` |
+| Same ellipse against "per-axis nearest rounding" (`y = round(ry*sqrt(1 - x^2/rx^2))` per column in region 1, `x = round(...)` per row in region 2) | **EXACT**: differs in `154` of `137 128` pixels for `rx, ry` in `8..59` (and for thin ellipses with `rx` of 1 to 7); therefore the contract of `$std::graphics::raster` ellipses is **the named midpoint algorithm**, never "the nearest pixels" |
+
+## 16.3 Anti-aliased lines (Wu)
+
+At each integer major-axis step the two pixels straddling the line get coverage `1 - f` and `f` (`f` = fractional minor coordinate): the pair sums to `1` exactly. **EXACT** comparison with the true area of a unit-thickness band: maximum deviation `0.149` over random slopes `<= 1` (zero for horizontal lines, growing with slope). Wu is therefore a distance-weighted approximation, not area coverage; the analytic coverage of 12.1 (`AnalyticCoverageMask`) is the reference for paths and the two must not be mixed in one conformance test.
+
+## 16.4 Triangle and polygon rasterisation
+
+- **Scanline polygon fill, even-odd** (edge `[y_min, y_max)` half-open, sample at pixel centres `y + 1/2`, span `x` from `ceil(a - 1/2)` while the centre `x + 1/2 < b`): **EXACT**, `300` random self-intersecting integer polygons: identical to a per-pixel-centre point-in-polygon test (`0` mismatches). Two triangles that split a convex quadrilateral along its diagonal: no pixel drawn twice and the union equals the quad fill in every convex case tested (`0` overlaps, `0` gaps): the half-open rule is what makes shared edges watertight.
+- **Pineda edge functions in 16-pixel AVX-512 spans** (`vpternlogd` imm `0xFE` ORs the three sign bits, `vptestnmd` against `0x80000000` gives the coverage mask, `vcmpps ... {k1}` the early-Z mask, masked `vmovaps`/`vmovdqa32` stores, then `E += 16*A`, `Z += 16*dZ`): **RUN**, `20 000` random spans of 16 to 64 pixels (`800 592` lanes, `100 055` covered): `0` mismatches in the z-buffer and colour buffer against a scalar reference. **Defects of the listing**: the mnemonic is `vptestnmd` (the source's `vptestnmdd` does not assemble); the test `E >= 0` counts pixels exactly on an edge as inside for **both** neighbouring triangles, so shared edges are drawn twice: the top-left rule requires biasing each non-top-left edge by `-1` in the fixed-point edge function (snap vertices to a `2^-8` grid, edge values in `i32` as the listing assumes); `count` must be a multiple of 16 or the last span must be masked (the loop writes whole 64-byte lines).
+- **Perspective-correct interpolation**: `u = (sum b_i u_i / w_i) / (sum b_i / w_i)` with screen-space barycentrics `b_i` equals the true 3-D barycentric interpolation **exactly** (`Fraction` arithmetic, `500` random triangles); `1/w` and `u/w` are the screen-linear quantities.
+- **Morton (Z-order) address**: `pdep(x, 0x55555555) | pdep(y, 0xAAAAAAAA)` (BMI2): **RUN**, identical to the bit-by-bit interleave for all `1024 x 1024` `(x, y)`. `pdep` is a single fast instruction on Intel since Haswell and on AMD from Zen 3, but microcoded (very slow) on earlier AMD cores (**DOC**, UNVERIFIED); a table-driven or magic-number interleave is the portable form. GPUs do not store textures in plain Morton order (vendors use their own tiling: block-linear on NVIDIA, swizzle modes on AMD: **DOC**, UNVERIFIED), so Morton is a CPU-side tiling option of `$std::graphics::texture`, not a model of the GPU.
+
+## 16.5 Clipping
+
+**EXACT** (rational endpoints, window `[0, 10]^2`): Cohen-Sutherland (outcodes, repeated intersection with the violated boundary) and Liang-Barsky (parametric `t0, t1` against the four `p, q` pairs) agree on accept/reject **and** on the clipped end points for all `20 000` random segments, and on the degenerate cases (segment on the border, point, corner diagonal, vertical, horizontal). With binary floating point the two compute the intersections in different orders and differ in the last bits; a conformance test compares them with a tolerance, or runs both in exact or integer arithmetic.
+
+## 16.6 Compositing: exact `x / 255` and Porter-Duff
+
+- **Exact byte division.** For every product `x` in `[0, 65025]` (**EXACT**, all values): `(t + (t >> 8)) >> 8` with `t = x + 128` equals `round(x / 255)`; so do `(x + 127) / 255` (integer division; ties cannot occur because `x/255 = k + 1/2` has no integer solution) and the AArch64 form `urshr v, x, #8` then `raddhn` (`(x + ((x + 128) >> 8) + 128) >> 8`). The truncating form `(x + 1 + (x >> 8)) >> 8` equals `floor(x / 255)` for all `x`. The popular `(x * 257 + 32768) >> 16` is **not** exact: it differs from `round(x / 255)` for `126` of `65 026` inputs. (This confirms the "`(a*b + 127) / 255` with the Blinn correction" statement of 15.3 item 8.)
+- **SRC_OVER on premultiplied 8-bit pixels** (`vpmovzxbw`, alpha broadcast with `vpshufhw`/`vpshuflw` imm `0xFF`, `255 - A`, `vpmullw`, the exact division above, `vpaddusw`, `vpmovwb`): **RUN**, `200 000` iterations of 8 random premultiplied pixel pairs: `0` mismatches against `out = src + round(dst * (255 - src.a) / 255)` per channel. The widening `vpmovzxbw zmm, ymm` converts **32 bytes = 8 pixels**, so the kernel handles 8 pixels per call, not 16 as the source claims; 16 pixels per iteration need two such halves (or `vpunpcklbw`/`vpunpckhbw`). The AArch64 mnemonic is `raddhn` (there is no `uraddhn`): `umull`, `urshr`, `raddhn`, `uqadd` assemble (**ASM**).
+- **Porter-Duff algebra** (**EXACT**, `Fraction`, `2 000` to `3 000` random premultiplied pairs): `over` is associative; the twelve operators `Src`, `Dst`, `SrcOver`, `DstOver`, `SrcIn`, `DstIn`, `SrcOut`, `DstOut`, `SrcAtop`, `DstAtop`, `Xor`, `Plus` (saturating) of `BlendMode` (`Clear` is the zero pixel) keep `0 <= c <= a <= 1`; identities `over = src + dstOut`, `atop = srcIn + dstOut`, `xor = srcOut + dstOut`; the straight-alpha formula `c = (cs*as + cd*ad*(1 - as)) / a` equals the premultiplied result after premultiplying and un-premultiplying. 8-bit premultiplication is lossy: of the `65 280` straight `(c, a)` pairs with `a >= 1`, `32 385` do not survive `premultiply` then `unpremultiply` unchanged, so compositing must stay premultiplied and convert once at the boundary, as `Canvas` (12.1) does.
+
+## 16.7 sRGB transfer functions (IEC 61966-2-1)
+
+`to_linear(c) = c / 12.92` for `c <= 0.04045`, else `((c + 0.055) / 1.055)^2.4`; `to_srgb(l) = 12.92 l` for `l <= 0.0031308`, else `1.055 l^(1/2.4) - 0.055`. **EXACT** (double): float round trip `3.3e-16`; the two branches are discontinuous only by the rounding of the published constants (`2.85e-8` at `0.0031308`, `2.33e-9` at `0.04045`); all 256 eight-bit codes round-trip through linear and back in double; storing the linear value in 8 bits keeps only `183` distinct values of the 256 sRGB codes (hence 16-bit or float linear formats for blending, 12.4); `x^2.2` deviates from the exact curve by up to `0.0085` (`2.2%` of full scale); `to_linear(0.5) = 0.214041`, `to_srgb(0.5) = 0.735357`, `to_linear(128/255) = 0.21586`.
+
+## 16.8 Traversal loops: grid DDA, sphere tracing, Bezier flattening
+
+- **Amanatides-Woo grid DDA** (`tMax`, `tDelta`, step the axis with the smaller `tMax`): **EXACT**, `2 000` random rays, 12 steps: the cell sequence equals a fine-sampled ray (`0` mismatches). An exact corner crossing (`tMax` equal on both axes) is a tie: the rule must be stated (`tMax[0] < tMax[1]` steps `y` on a tie).
+- **Sphere tracing** with the signed distance as the step (Lipschitz-1 field): **EXACT**, `2 000` rays against a circle: agrees with the analytic ray-circle hit in every non-grazing case (`|discriminant| >= 1e-3`); a step must be capped (`s > far`) and the hit tolerance fixed, or grazing rays loop.
+- **Bezier flattening, Wang's bound for a cubic**: `n = ceil(sqrt(3 M / (4 tol)))` uniform segments, `M = max(|P0 - 2 P1 + P2|, |P1 - 2 P2 + P3|)`, guarantees every point of the curve within `tol` of the polyline: **RUN**, `20 000` random cubics in a `400 x 400` box with `tol = 0.25`: `0` violations, worst observed deviation `0.976 tol` (the bound is nearly tight). Forward differencing (`B += d1; d1 += d2; d2 += d3`, three additions per point) in **float32** accumulates error with the step count: maximum absolute error `5.9e-4` px at `n = 16`, `2.6e-3` at `64`, `9.2e-3` at `256`, `4.0e-2` at `1024`, `0.165` at `4096` (coordinates up to 1000): use `f64` or a fixed-point accumulator for `n > 256`, or restart the differences per chunk. The initial differences are `d1 = a h^3 + b h^2 + c h`, `d2 = 6 a h^3 + 2 b h^2`, `d3 = 6 a h^3` for `B(t) = a t^3 + b t^2 + c t + d`, `h = 1/n`.
+
+## 16.9 Corrections to the source material (graphics part)
+
+| Claim in the saved chat | Checked statement |
+| :--- | :--- |
+| `vptestnmdd k1, zmm8, zmm_sign_bit_mask` | no such mnemonic; `vptestnmd` (assembler error otherwise) |
+| AVX-512 Porter-Duff "blends 16 RGBA8888 pixels per iteration" | the listing converts 32 bytes: 8 pixels (RUN above) |
+| "`UQRSHRN / SRSHR`" heading and `uraddhn` | `urshr` and `raddhn`; `uraddhn` is not an AArch64 mnemonic (assembler rejects it) |
+| Edge function `>= 0` "inside" with a "Top-Left Fill Rule" claim | the listing has no top-left bias; shared edges are drawn twice (16.4) |
+| Bresenham listing "Zero Branch Mispredicts", general line | first octant only; the loop branch is the only one, taken `dx` times (RUN) |
+| `nextafter`-style and other integer tricks outside this file | see `std-numerics-library.md` 18.6 |
+| GPU textures "stored in Morton Z-order" | a CPU-side simplification; vendors use proprietary tilings (**DOC**) |
+| NVIDIA SASS listings (`IPA.P.PASS`, `FSWZADD`, `TEX.SCR.B`, `OUT.FINAL`, `TTUOPEN`), "ROP does Porter-Duff" | opcode names and operand forms are **UNVERIFIED** (no NVIDIA toolchain on the host); `OUT.FINAL` is, to the best knowledge of this review, a geometry/vertex output opcode, not a fragment export; the SASS set changes per architecture generation, so none of these is normative |
+| AMD RT hardware "performs ray-AABB and Moller-Trumbore in silicon" like NVIDIA's RT core | `image_bvh_intersect_ray` instructions test boxes and triangles; BVH **traversal** runs in the shader on AMD RDNA2/3 (**DOC**, UNVERIFIED); RDNA3 interpolation is `v_interp_p10_f32`/`v_interp_p2_f32`, not the GCN `v_interp_p1_f32` of the listing |

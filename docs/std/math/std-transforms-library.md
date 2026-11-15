@@ -771,3 +771,36 @@ $export: {
     prev_fast_len, dwt_2d, hough_line, hough_circle, TransformError
 };
 ```
+
+---
+
+# 12. VERIFIED KERNEL IDENTITIES: SIMD COMPLEX BUTTERFLY, INVERSE VIA CONJUGATION, DCT-II VIA FFT, LIFTING
+
+This section records identities that were **executed or exactly evaluated** while checking a saved chat on CPU/GPU transform kernels. It adds oracles and corrections; it changes no signature of sections 1 to 11. Method tags: **RUN** (executed on the AVX-512 development host, Intel Xeon Gold 6230R), **EXACT** (Python double or `Fraction` arithmetic), **ASM** (assembled for the stated target, not executed), **DOC** (architecture manual or standard text, not re-checked here: **UNVERIFIED**).
+
+## 12.1 Radix-2 butterfly on interleaved complex `f32` (AVX-512)
+
+With `Even`, `Odd` interleaved `[re0, im0, re1, im1, ...]` and the twiddle supplied as two duplicated vectors `Wr = [wr0, wr0, wr1, wr1, ...]`, `Wi = [wi0, wi0, ...]`:
+
+1. `vpermilps t, Odd, 0xB1` swaps every adjacent pair, so `t = [im0, re0, im1, re1, ...]`;
+2. `vmulps t, t, Wi`;
+3. `vfmaddsub213ps Odd, Wr, t` computes `Wr * Odd - t` on the **even** lanes and `Wr * Odd + t` on the **odd** lanes, which is `T = Odd * (wr + i wi)`: real `re*wr - im*wi`, imaginary `im*wr + re*wi`;
+4. `Top = Even + T`, `Bottom = Even - T` (`vaddps`, `vsubps`).
+
+Replacing step 3 by `vfmsubadd213ps` (add on even lanes, subtract on odd lanes) yields `T = Odd * conj(W)`: the butterfly of the inverse transform with the **same** supplied `W`. **RUN**: `100 000` random butterflies in both modes against double-precision complex arithmetic: worst absolute difference `2.4e-7` (float32 rounding of values in `[-1, 1]`). The duplicated twiddle vectors come from `vmovsldup` (duplicate even-indexed floats) and `vmovshdup` (odd-indexed). The AArch64 counterpart is `fcmla` (two instructions, rotations `#0` and `#90`) plus `fcadd` (FEAT_FCMA): **ASM** (assembled with `-march=armv8.3-a`, not run); RISC-V `V` has no complex instruction. The source's claim "one single clock cycle" is a throughput/latency statement of one microarchitecture: **UNVERIFIED**; the kernel has two dependent multiply stages.
+
+Inverse by conjugation (**EXACT**, `N = 16`): `ifft(X) = conj(fft(conj(X))) / N` to `0.0` difference, so a library needs one butterfly kernel and a sign choice (`fmaddsub` vs `fmsubadd`, or conjugated twiddles) plus one `1/N` scaling pass; the scaling constant for `N = 1024` is `0.0009765625` (`0x3A800000`).
+
+## 12.2 DCT-II through a complex FFT, and `rfft` packing
+
+**EXACT** (`N = 16`, double): the unnormalised `X[k] = sum_n x[n] cos(pi (n + 1/2) k / N)` equals `Re( exp(-i pi k / (2N)) * FFT_N(v)[k] )` with `v = [x0, x2, x4, ..., x_(N-1) ... x5, x3, x1]` (even-indexed samples ascending, then odd-indexed samples descending), maximum difference `1.8e-14`. This is the reorder-then-`N`-point-FFT form; the half-length form that packs the real signal into `N/2` complex values is used for `rfft` (conjugate-symmetric unpacking in the final pass). The source's "run an `N`-point RFFT" wording for DCT-II is the complex `N`-point transform of the real reordered sequence.
+
+## 12.3 Lifting wavelets: the CDF 5/3 (LeGall) predict and update steps
+
+Forward (float form, **EXACT** check): split `e[m] = s[2m]`, `o[m] = s[2m+1]`; predict `d[m] = o[m] - 0.5 * (e[m] + e[m+1])`; update `a[m] = e[m] + 0.25 * (d[m-1] + d[m])`. The inverse runs the same steps in reverse order with negated signs: `e[m] = a[m] - 0.25 * (d[m-1] + d[m])`, `o[m] = d[m] + 0.5 * (e[m] + e[m+1])`. Result: reconstruction error `1.1e-16` in double, but the arrays are **not bit-identical** (`e == e2` is false for random doubles). The source's phrase "guaranteeing bit-exact invertibility" holds only for the **integer** reversible form (JPEG 2000: `d = o - floor((e[m] + e[m+1]) / 2)`, `a = e + floor((d[m-1] + d[m] + 2) / 4)`) (**EXACT**: `2000` random integer signals, edge samples replicated, reconstruct bit for bit) or for floating-point steps that are recomputed from identical operands in identical order (the same inputs to each rounding): a float lifting round trip is reproducible bit for bit **on one platform with one operation order**, and equal to the input only within rounding. Haar is a different lifting pair (`d = o - e`, `a = e + d / 2`), not the 5/3 constants `-0.5` and `0.25`. Boundary samples (`e[m+1]` at the last index, `d[-1]` at the first) follow the `Reflect` (whole-sample symmetric) extension of 7.4; the kernels in the chat leave them undefined (the NEON listing reads 32 bytes beyond the block and uses an uninitialised `v9` for `d[-1]`).
+
+The instruction names used by the listing are valid on AArch64: `ld2 {v0.4s, v1.4s}` (de-interleave even/odd), `ext v.16b, a, b, #4` (shift by one float), `fmla`, `fadd`: **ASM** (assembled). The NVIDIA listing's `shfl.sync.down/up` neighbour exchange is the documented warp-shuffle form: **DOC**, UNVERIFIED (no NVIDIA toolchain on the host).
+
+## 12.4 CWT through the convolution theorem
+
+`W(a, b) = IFFT( X[omega] * conj(Psi(a omega)) )` per scale, with one forward real FFT of the signal and one batched inverse FFT: the identity is the circular-convolution theorem and is exact only for the periodic extension of the signal (wrap-around at the borders); pad to avoid the cone-of-influence artefacts, as the boundary modes of 7.4 do for the DWT. The analytic Morlet spectrum is evaluated on the fly per scale; its normalisation `pi^(-1/4)` and the admissibility correction term at small `omega0` are not verified here (**UNVERIFIED**).

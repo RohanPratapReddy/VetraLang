@@ -874,3 +874,147 @@ $bench: "normal_ziggurat_100m"(iterations: 5, warmup: 1) {
 - Base math and integer math: [`std-math-library.md`](std-math-library.md) (elementary functions, `gcd`/`isqrt`/`ulp`/`fsum`); special functions of the `scipy.special` surface: [`std-advmath-series-approx-library.md`](std-advmath-series-approx-library.md); package parent [`std-advanced-math-library.md`](std-advanced-math-library.md); probability objects: [`std-advmath-combinatorics-prob-library.md`](std-advmath-combinatorics-prob-library.md).
 - Cryptographic randomness: [`std-crypto-math-rng-library.md`](../crypto/std-crypto-math-rng-library.md); statistical/ML sampling users: [`std-ml-library.md`](../ml-dl/std-ml-library.md).
 - Conventions: [`containers-and-constants.md`](../../conventions/containers-and-constants.md) (section 3.8-3.9 constants and `$fenv`), [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md) (`$fenv` directive), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8, [`state-machines.md`](../../conventions/state-machines.md).
+
+---
+
+# 18. VERIFIED C `<math.h>` SEMANTICS, COMPILER LOWERING, `long double` FORMATS AND LIBM ACCURACY
+
+This section adds measured facts about the C library surface that sections 2, 9 and 11 mirror. It changes no signature. Every row says how it was checked: **RUN** (a C program executed on the development host: glibc 2.43, x86-64, gcc 15.2.0, `-O0 -fno-builtin -frounding-math` so that the library, not the constant folder, answers), **DISASM** (clang 21.1.8 `-O2 -S` for `x86_64-linux-gnu`, `aarch64-linux-gnu`, `riscv64-linux-gnu`; assembled/inspected, foreign architectures never executed), **HEADER** (compiler predefined macros or `/usr/include`), **DOC** (standard text or vendor manual, not re-checked here). Rows that are `DOC` only are marked **UNVERIFIED**. The Vetra rules stay those of 8.1 and 11.1: no `errno`, no observable flag side channel outside `$fenv`; the C behaviour below is what an FFI binding or a conformance test of the `<math.h>` parity claims must expect.
+
+## 18.1 Exceptions and `errno` of the C library (RUN, glibc 2.43, `math_errhandling == 3` = `MATH_ERRNO | MATH_ERREXCEPT`)
+
+`INV` = FE_INVALID, `DIV` = FE_DIVBYZERO, `OVF` = FE_OVERFLOW, `UNF` = FE_UNDERFLOW, `INX` = FE_INEXACT. `errno` is `0` when the table says `-`.
+
+| Call | Result | Flags | `errno` |
+| :--- | :--- | :--- | :--- |
+| `sqrt(-1)` / `sqrt(-0.0)` / `sqrt(+Inf)` | NaN / `-0` / `+Inf` | `INV` / none / none | `EDOM` / `-` / `-` |
+| `log(+-0)`, `log2(0)`, `log1p(-1)` | `-Inf` | `DIV` | `ERANGE` |
+| `log(-1)`, `log10(-1)`, `log1p(-2)` | NaN | `INV` | `EDOM` |
+| `logb(0)` | `-Inf` | `DIV` | **`-`** (no `errno`) |
+| `pow(+0, -1)`, `pow(-0, -3)`, `pow(-0, -2)` | `+Inf`, `-Inf`, `+Inf` | `DIV` | `ERANGE` |
+| `pow(-1, 0.5)` | NaN | `INV` | `EDOM` |
+| `pow(2, 1024)` / `pow(2, -1080)` | `+Inf` / `+0` | `OVF INX` / `UNF INX` | `ERANGE` |
+| `pow(1, NaN)`, `pow(NaN, 0)`, `pow(+-Inf, 0)`, `pow(0, 0)` | `1` | none | `-` |
+| `exp(1000)`, `exp2(1024)`, `expm1(1000)`, `sinh(1000)`, `cosh(1000)` | `+Inf` | `OVF INX` | `ERANGE` |
+| `exp(-1000)` / `exp(-745.2)` | `+0` | `UNF INX` | `ERANGE` |
+| `exp(-745.0)` (nonzero subnormal `4.94e-324`) | subnormal | `UNF INX` | **`-`** (no `errno`) |
+| `exp(-Inf)`, `expm1(-Inf)` | `0`, `-1` | none | `-` |
+| `sin/cos/tan(+-Inf)`, `asin(2)`, `acos(-2)`, `acosh(0.5)`, `atanh(2)` | NaN | `INV` | `EDOM` |
+| `atanh(1)` | `+Inf` | `DIV` | `ERANGE` |
+| `fmod(1, 0)`, `fmod(Inf, 1)`, `remainder(1, 0)` | NaN | `INV` | `EDOM` |
+| `fmod(1, Inf)`, `fmod(-5, 3)`, `fmod(-0, 1)` | `1`, `-2`, `-0` | none | `-` |
+| `ilogb(0)`, `ilogb(NaN)` / `ilogb(+Inf)` | `INT_MIN` (`FP_ILOGB0 == FP_ILOGBNAN == INT_MIN`) / `INT_MAX` | `INV` | `EDOM` |
+| `scalbn(1, 1024)`, `ldexp(DBL_MAX, 1)`, `scalbln(1, 2^40)` | `+Inf` | `OVF INX` | `ERANGE` |
+| `scalbn(1, -1075)`, `scalbn(3, INT_MIN)` / `scalbn(1, -1074)` | `+0` / `4.94e-324` | `UNF INX` / none | `ERANGE` / `-` |
+| `nextafter(DBL_MAX, +Inf)` | `+Inf` | `OVF INX` | `ERANGE` |
+| `nextafter(+-0, 1)` / `nextafter(DBL_MIN, 0)` | `+-4.94e-324` / subnormal | `UNF INX` | `-` / `ERANGE` |
+| `lrint(1e30)`, `lrint(NaN)`, `lround(1e30)`, `llround(NaN)`, `lrint(9.3e18)` | `LLONG_MIN` (x86-64 `cvtsd2si` "integer indefinite") | `INV` | `-` |
+| `lgamma(0)`, `lgamma(-1)` / `lgamma(+-Inf)` | `+Inf` | `DIV` / none | `ERANGE` / `-` |
+| `tgamma(+0)` / `tgamma(-0)` | `+Inf` / `-Inf` | `DIV` | `ERANGE` |
+| `tgamma(-1)`, `tgamma(-Inf)` | NaN | `INV` | `EDOM` |
+| `tgamma(171)` / `tgamma(172)` | `7.257415615307999e306` / `+Inf` | `INX` / `OVF INX` | `-` / `ERANGE` |
+| `erfc(27.3)`, `erfc(30)` | `+0` | `UNF INX` | `ERANGE` |
+| `fma(Inf, 0, 1)` / `fma(Inf, 0, NaN)` | NaN | `INV` / **none** | `-` |
+| `rint(2.5)`, `rint(3.5)`, `rint(-0.4)` | `2`, `4`, `-0` | `INX` | `-` |
+| `nearbyint(2.5)`, `round`, `trunc`, `ceil`, `floor`, `roundeven` | integral value | **no `INX`** | `-` |
+| `cbrt(-8)` | `-2` (exact) | `INX` (raised although exact) | `-` |
+
+Facts the table implies and the Vetra checked forms must not copy blindly: (1) `errno` and the flags disagree in places (`logb(0)` sets `DIV` but not `errno`; a nonzero subnormal `exp` result sets `UNF` but not `errno`); (2) `fma(Inf, 0, NaN)` raising nothing is a glibc choice (C23 leaves it open); (3) the C `ilogb` sentinels (`INT_MIN`, `INT_MAX`) are what `ilogb`/`llogb` in 9.2 and 11.2 turn into `ERR_NUMERICS_NOT_REPRESENTABLE`; (4) `lrint`/`lround` out of range return `LLONG_MIN` on x86-64 (the instruction's indefinite value), whereas AArch64 `fcvtzs`/`fcvtas` saturate and map NaN to 0 (**DOC**, UNVERIFIED here); a binding that wants one behaviour must test the range first, as 9.2's `Result` return does. musl never sets `errno` (`math_errhandling == MATH_ERREXCEPT`), and Apple libm documents the same; MSVC's UCRT sets `errno` for some functions: **UNVERIFIED** (not run).
+
+## 18.2 Special values, signed zero, NaN payload, quotient bits and rounding mode (RUN)
+
+| Item | Checked result |
+| :--- | :--- |
+| `atan2(+0, -0)`, `atan2(-0, -0)`, `atan2(+0, +0)`, `atan2(Inf, Inf)` | `+pi`, `-pi`, `+0`, `pi/4` (no flag) |
+| `hypot(Inf, NaN)`, `hypot(DBL_MAX, DBL_MAX)` | `+Inf` (no flag), `1.4142135623730951e308` (`INX`, no overflow: the scaled algorithm of a correct `hypot`) |
+| `fmax(NaN, 1)`, `fmin(NaN, NaN)` | `1`, NaN |
+| `fmin(-0, +0)`, `fmax(-0, +0)` | glibc library call returns **`+0`** for both, whereas gcc's constant folding of the same expression returned `-0`: C leaves the sign of a zero result of `fmin`/`fmax` unspecified; only C23 `fminimum_num`/`fmaximum_num` (11.2) order `-0 < +0`. A conformance test must not assert the sign |
+| `round(0.5)`, `round(-0.5)`, `round(2.5)`, `round(0.49999999999999994)` | `1`, `-1`, `3`, `0` (the formula `floor(x + 0.5)` returns `1` for the last input: forbidden as a lowering of `round`) |
+| `rint(2.5)`, `rint(3.5)`, `roundeven(2.5)` | `2`, `4`, `2` |
+| `remquo(10, 3)`, `remquo(-10, 3)`, `remquo(7, 2)` | remainder `1` quo `3`; remainder `-1` quo `-3`; remainder `-1` quo `4` (7/2 = 3.5 ties to even 4, so `remquo` agrees with `remainder`, not with `fmod`) |
+| `remquo(1e20, 3)` quotient | only the low bits are meaningful; the number of bits kept is implementation-defined (C requires at least 3): glibc runtime gave `5`, the compiler's folded value was `553997653` |
+| `frexp(+Inf)`, `frexp(NaN)`, `frexp(0)` | returns `+Inf`/NaN/`0`, `*exp = 0` (C says unspecified for Inf/NaN); `frexp(1e-310)` normalises: `0.5752618...`, `exp = -1029` |
+| `modf(+Inf)`, `modf(-0)`, `modf(-2.5)` | frac `+0` int `+Inf`; frac `-0` int `-0`; frac `-0.5` int `-2` |
+| `logb(1e-310)`, `ilogb(1e-310)` | `-1030` (subnormals are normalised first) |
+| `copysign(NaN, -1)`, `signbit(-NaN)` | sign bit honoured on NaN: `-NaN`, `1` |
+| `nan("0x123")` | bits `0x7ff8000000000123` (payload kept); `sqrt(-1)` and `Inf - Inf` give `0xfff8000000000000` on x86-64 (default NaN has the sign bit set); AArch64's default NaN is positive `0x7ff8...`: **DOC**, UNVERIFIED here. NaN sign and payload are therefore never part of a bit-exact contract (matches 10.3) |
+| `fpclassify` constants (glibc `<math.h>`) | `FP_NAN = 0`, `FP_INFINITE = 1`, `FP_ZERO = 2`, `FP_SUBNORMAL = 3`, `FP_NORMAL = 4`. `FpCategory` in section 2 numbers `Zero = 0 ... NaN = 4`: it is **not** the C numbering, so an FFI layer must map the values, never cast them |
+| `fma(3, 0x1.5555555555555p-2, -1)` vs `3*0x1.5555555555555p-2 - 1` | `-5.551115123125783e-17` (single rounding) vs `0` (two roundings, `INX`) |
+| `sin(M_PI)`, `cos(M_PI/2)`, `tan(M_PI/2)` | `1.2246467991473532e-16`, `6.123233995736766e-17`, `16331239353195370` (the argument is not pi/2: the case for `sinpi`/`cospi`, 11.2) |
+
+**Dynamic rounding mode (RUN, `fesetround`)**: `rint(2.5)` / `rint(-2.5)` give `2 / -2` (nearest), `2 / -3` (downward), `3 / -2` (upward), `2 / -2` (toward zero); `nearbyint` and `lrint` follow the same table; `round(2.5) = 3` in every mode (it never reads the mode). Basic operations and glibc's `sqrt`, `exp` and `sin` also honour the mode: `1/3` upward is `0.33333333333333338`, `sqrt(2)` downward / upward `1.4142135623730949 / 1.4142135623730952`, `exp(1)` nearest / downward / upward `2.7182818284590451 / 2.718281828459045 / 2.7182818284590456`. Whether a given libm honours the mode for transcendental functions is **not** guaranteed by C; the Vetra kernels of `std-math-library.md` 10 fix `RN` (10.2) and therefore do not depend on it.
+
+## 18.3 How a compiler lowers `<math.h>` calls (DISASM, clang 21.1.8 `-O2`, double precision)
+
+`-fno-math-errno` is the Vetra-relevant setting (no `errno` side channel); the default C setting additionally keeps a call to the library for the error path. `imm` is the `roundsd`/`vrndscale` immediate.
+
+| Call | x86-64 SSE2 baseline | x86-64 + SSE4.1 / AVX2+FMA | AArch64 | RISC-V `rv64gc` (and with `Zfa`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `sqrt` | `sqrtsd`; with errno on: `xorpd`, `ucomisd`, `jb sqrt@PLT`, `sqrtsd` | `sqrtsd` / `vsqrtsd` | `fsqrt` (errno on: `fsqrt`, `fcmp`, `b.vs` to the library call) | `fsqrt.d` |
+| `fma` | library call `fma` | `vfmadd213sd` (needs `-mfma`; SSE4.1 alone still calls `fma`) | `fmadd` | `fmadd.d` |
+| `fabs` | `andps` with `0x7fff...` | `vandps` | `fabs` | `fabs.d` |
+| `copysign` | `andps`, `andps`, `orps` | same | `movi`, `fneg`, `bif` | `fsgnj.d` |
+| `floor`, `ceil`, `trunc` | call | `roundsd` imm `9`, `10`, `11` | `frintm`, `frintp`, `frintz` | inline: compare `abs(x)` with `2^52`, `fcvt.l.d` (`rdn`/`rup`/`rtz`), `fcvt.d.l`, `fsgnj.d`; `Zfa`: `fround.d ... rdn/rup/rtz` |
+| `roundeven` (C23) | call | `roundsd` imm `8` | `frintn` | same inline form with `rne`; `Zfa`: `fround.d ... rne` |
+| `rint` | call | `roundsd` imm `4` (current mode, may raise inexact) | `frintx` | inline with dynamic mode; `Zfa`: `froundnx.d` |
+| `nearbyint` | call | `roundsd` imm `12` (current mode, no inexact) | `frinti` | call (`Zfa`: `fround.d`, dynamic mode) |
+| `round` (half away from zero) | call | **no single instruction**: `andpd` sign, `orpd` the constant `0.5 - 1ulp`, `addsd`, `roundsd` imm `11` | `frinta` | inline with `rmm`; `Zfa`: `fround.d ... rmm` |
+| `lrint` / `lround` | call / call | `cvtsd2si` (errno off) / call | `frintx` + `fcvtzs` (errno off) / `fcvtas` | `fcvt.l.d` (dynamic) / `fcvt.l.d ... rmm` |
+| `fmin`, `fmax` | `minsd`/`maxsd` **plus** `cmpunordsd` and an `andpd/andnpd/orpd` fix-up | `minsd` + `cmpunordsd` + `blendvpd` (`vminsd` + `vcmpunordsd` + `vblendvpd`) | `fminnm`, `fmaxnm` | `fmin.d`, `fmax.d` |
+| `isnan`, `signbit` | `ucomisd` + `setp`; `movmskpd` + `and` | same | `fcmp` + `cset vs`; `fmov` + `lsr` | `feq.d` + `xori`; `fmv.x.d` + `srli` |
+| `isinf`, `isfinite` | integer compare of `abs(bits)` with `0x7ff0000000000000` | same | same idea | same idea |
+| `fmod`, `ldexp`/`scalbn`, `exp`, ... | library call | library call | library call | library call |
+
+`roundsd`/`vrndscale` immediate layout (SDM Vol. 2, confirmed by the emitted values): bits 1:0 choose nearest `0`, down `1`, up `2`, zero `3`; bit 2 selects "use `MXCSR.RC`" instead of bits 1:0; bit 3 suppresses the precision (inexact) exception. So `floor = 9`, `ceil = 10`, `trunc = 11`, `roundeven = 8`, `rint = 4`, `nearbyint = 12`. The values `0x01/0x02/0x03` (no bit 3) are legal but raise inexact, and `rint`/`nearbyint` are **not** "round to nearest even": they follow the dynamic mode (18.2).
+
+Consequences recorded for the Vetra kernels and for `std-simd-library.md` Section 2 (`round_even`, `round_away`): `round_away` costs more than one instruction on x86-64 and RISC-V without `Zfa`; `fmin`/`fmax` (NaN-ignoring) are a short sequence on x86-64 and one instruction on AArch64 (`fminnm`) and RISC-V (`fmin.d`; RISC-V orders `-0 < +0` per the ISA manual, **DOC**), while the NaN-propagating `minimum`/`maximum` of 8.3 map to AArch64 `fmin`/`fmax` and to bare `minsd` only when the NaN case is handled by the operand order (10.10). `FRINTA` and `fcvtas` implement ties-away natively on AArch64; x86-64 has neither.
+
+## 18.4 `long double` per ABI (HEADER: predefined macros of clang 21.1.8 and `sizeof`; DISASM for the lowering)
+
+| Target (triple) | `sizeof(long double)` | `LDBL_MANT_DIG` | `LDBL_MAX_EXP` | Format | Arithmetic lowering |
+| :--- | :-: | :-: | :-: | :--- | :--- |
+| `x86_64-linux-gnu`, `x86_64-apple-darwin`, `x86_64-w64-mingw32` | 16 | 64 | 16384 | x87 80-bit extended (explicit integer bit), padded to 16 | x87: `fldt`, `faddp`, `fmulp`, `fsqrt`, `fucompi`; `fma`/`floor` are calls (`fmal@PLT`, `floorl@PLT`) |
+| `i686-linux-gnu` | 12 | 64 | 16384 | x87 80-bit, padded to 12 | x87 |
+| `aarch64-linux-gnu`, `riscv64-linux-gnu`, `s390x-linux-gnu` | 16 | 113 | 16384 | IEEE binary128 | software: `__addtf3`, `__multf3`, `__lttf2`, `__trunctfdf2`; `sqrtl`, `fmal`, `floorl` are libm calls |
+| `aarch64-apple-darwin`, `aarch64-pc-windows-msvc`, `x86_64-pc-windows-msvc` | 8 | 53 | 1024 | identical to `double` | the `double` instructions (`fadd`, `fsqrt`, `fmadd`, ...) |
+
+Consequences for Vetra: `f128` of the numerics types (`cmplx-float128`, `nexttoward(f64, f128)`) is **binary128 everywhere** and is never "`long double`"; a C `long double` crossing the FFI boundary must be bound by target (x87 80-bit / binary128 / binary64) and never by `sizeof` alone (12 and 16 both occur for the 80-bit format); x87 values also carry an unused 6 or 8 padding bytes that must not enter hashes or comparisons. PowerPC double-double is outside this verification (**UNVERIFIED**).
+
+## 18.5 Measured accuracy of glibc 2.43 `libm` on the development host (RUN)
+
+Method: `1 500 000` random arguments per function, log-uniform over the stated interval (random sign where marked `+-`), reference = the `long double` function of the same libm (x87, 64 bits) for `double`, the `double` function for `float`; error in ulp of the exact-result binade. The figures are sampled maxima (lower bounds of the true maximum), not proofs.
+
+| `double` function (interval) | max ulp | `double` function (interval) | max ulp |
+| :--- | :-: | :--- | :-: |
+| `exp` `[1e-3, 700]+-`, `exp2` | 0.506, 0.509 | `sinh` `[1e-6, 700]+-` | **1.732** |
+| `expm1` `[1e-10, 700]+-` | 0.809 | `cosh` | 1.009 |
+| `log` `[1e-300, 1e300]` / `log2` | 0.500 / 0.512 | `tanh` `[1e-6, 20]+-` | **2.131** |
+| `log10` | **1.545** | `asinh`, `acosh`, `atanh` | 0.501, 0.500, 0.500 |
+| `log1p` `[1e-12, 1e10]` | 0.801 | `cbrt` `[1e-300, 1e300]+-` | **3.205** |
+| `sin`, `cos` `[1e-6, 1e5]+-` / `tan` | 0.515 / 0.550 | `erf` `[1e-6, 6]+-` / `erfc` `[1e-3, 26]` | 0.500 / 0.501 |
+| `asin`, `acos`, `atan` | 0.513, 0.516, 0.516 | `tgamma` `[1e-3, 170]` / `lgamma` `[1e-3, 1e6]` | 0.501 / 0.500 |
+| `pow` `x in [1e-3, 1e3]`, `y in [-30, 30]` | 0.506 | `hypot` / `atan2` | 0.533 / 0.519 |
+
+`float` functions (`expf`, `exp2f`, `sinf`, `cosf`, `tanf`, `asinf`, `acosf`, `atanf`, `sinhf`, `coshf`, `tanhf`, `erff`, `erfcf`, `tgammaf`, `lgammaf`, `cbrtf`, `powf`): at most `0.56` ulp (`sinf`, `cosf`), `logf` `0.805`, `log2f` `0.730`, all others `<= 0.502`. glibc evaluates them in `double` and rounds, so they are nearly correctly rounded; this is **not** a property of other libms (musl, MSVC UCRT, Apple libm and the GPU `libdevice`/`MUFU` paths: accuracy classes **UNVERIFIED** here; the vendor documents list maximum ulp per function and must be read per version). Use: a differential test of a Vetra kernel against glibc must allow the Vetra contract of `std-math-library.md` 8.4 plus the glibc maximum of this table (for example `1 + 0.5` ulp for `exp`, `1 + 3.2` ulp for `cbrt` against its `<= 1 ulp` target); the four glibc outliers (`cbrt` `3.2`, `tanh` `2.1`, `sinh` `1.7`, `log10` `1.5`) are the functions where the host library is the less accurate side, so for them the reference should be a `long double` or multiple-precision evaluation, not glibc.
+
+## 18.6 Corrections to the source material on `<cmath>` (RUN or DISASM unless stated)
+
+The saved chat that motivated this section (CPU/GPU "silicon mapping" of `<cmath>`) contains the following errors; none is reproduced in the specification above.
+
+| Claim in the source | Checked statement |
+| :--- | :--- |
+| `cbrt`: Kahan seed `0x2A5137A0 + I/3` plus **one** Halley step "boosts accuracy from 5 bits to all 24 bits (< 0.5 ULP)" | seed error `3.27e-2` (4.9 bits, RUN over `2 000 000` floats); after one Halley step `2.24e-5` (about 376 ulp); after two steps `2.3e-7` (about 4 ulp, not `< 0.5`): a float32 `cbrtf` needs the two steps plus a final correction step. The Halley form `y*((y^3 + 2x)/(2y^3 + x))` overflows (`2y^3 + x` exceeds `FLT_MAX`) from `x = 1.13e38` and loses accuracy for `x < 5.8e-39` (`y^3` underflows): both ends need range scaling. The constant `0x55555556` multiply-high is exact for all `i < 2^31` |
+| `nextafter` as "integer add of 1 to the float bits" with one `vpaddd {k1}` | wrong for negative `x` (the step must move toward zero: subtract), for `+-0` (`bits - 1` of `+0` is NaN: result must be `+-4.94e-324` with the sign of the direction), for `NaN` and for `+Inf` (`bits + 1` is NaN), and ignores the direction when `y` is on the other side; also `nextafter` raises `UNF INX` for subnormal results and `OVF INX` at `DBL_MAX` (18.1). The correct kernel is sign-magnitude aware: `step = (x < y) == (x >= 0) ? +1 : -1` on `abs(bits)` with the zero and NaN cases handled first |
+| `round(x)` = `vrndscaleps ..., 0x03` (also listed for ARM `frinta` correctly) | `0x03` is `trunc`; x86-64 has no ties-away rounding instruction (18.3) |
+| `nearbyint`/`rint` = "round to nearest even" with `vrndscaleps 0x00`, ARM `frintn`/`frintx` | `rint`/`nearbyint` use the **current** rounding mode (imm `4` / `12`, ARM `frintx` / `frinti`); `frintn` and imm `8` are `roundeven` |
+| `fmin`/`fmax` = `VMINPS`/`VMAXPS` "NaN-safe" | `minps/minsd` return the **second** operand when either is NaN or both are zero: they are not `fmin`; a NaN fix-up is required (18.3). The NVIDIA line "`min.NaN.f32` ... non-NaN propagating" contradicts itself: PTX `min.NaN` **propagates** NaN, the plain `min` ignores it (**DOC**, UNVERIFIED here) |
+| `fmod` GPU kernel "exact" with `rcp.approx` and `mul.rz` quotient chunks | an approximate reciprocal can overshoot the quotient by one and drive the partial remainder negative or leave it `>= abs(y)` after the loop; an exact `fmod` is a shift-and-subtract on the integer significands (or an FMA loop with a correctly rounded quotient estimate): reasoned from the instruction semantics, **not run** |
+| `cyl_bessel_i` `I0`: polynomial in `t = (x/3.75)^2` used up to `|x| = 7.5`, hex constants `0x40611EB8 ... 0x3B962FC9`, asymptotic branch a single `fma` | the Abramowitz and Stegun 9.8.1 polynomial is valid for `|x| <= 3.75` only (relative error `6.7e-9` at `3.75`, `4.98e-7` at `4`, `9.8e-3` at `7.5`); the listed hex constants decode to `3.51749992, 3.08968115, 1.20710683, 0.265887678, 0.0360799506, 0.00458333315` instead of `3.5156229, 3.0899424, 1.2067492, 0.2659732, 0.0360768, 0.0045813` (relative error of the result up to `2.4e-4` on `[0, 3.75]`); the one-term asymptotic form `0.39894229 + 0.05/x` has relative error `1.4e-3` at `x = 7.6` and `2.2e-5` at `50` (A&S 9.8.2 needs 9 terms in `3.75/x`: `<= 1.5e-8` at `3.75`, `3e-7` at `50`) |
+| `erff` hex constants (A&S 7.1.26) | `a4`, `a3`, `a2` decode to `-1.45186841, 1.42135441, -0.284499973` but the comments (and the formula) are `-1.453152027, 1.421413741, -0.284496736`: error up to `9e-4` relative; `0x3EA7BA05` (`p`), `0x3F87DC22` (`a5`), `0x3E827907` (`a1`), the clamp `3.92` (`1 - erf(3.92) = 2.96e-8 < 2^-25`) are right |
+| `comp_ellint_1` "4 AGM iterations achieve full accuracy" | relative error of `K(k)` after 4 iterations: `k = 0.9` `5.6e-16`, `0.99` `2.2e-10`, `0.9999` `3.4e-6`, `1 - 1e-7` `6.8e-4`, `1 - 1e-12` `1.9e-2`: the count must be adaptive (stop when `abs(a - g) <= eps * a`), and `k' = sqrt((1 - k)(1 + k))` replaces `sqrt(1 - k*k)` near 1. `K = pi / (2 AGM(1, k'))` itself is right |
+| `digamma`: shift to `x >= 6`, then `ln x - 1/(2x) - z2*(1/12 - z2/120 + z2^2/252 - z2^3/240)`, `z2 = 1/x^2` | **correct**: relative error `<= 2.8e-10` at `x = 0.5, 1, 2, 5` (double evaluation); the listed code covers `x > 0` only, `x <= 0` needs the reflection `psi(1 - x) - pi / tan(pi x)` with poles at the non-positive integers, and the routine `call`s `avx512_logf16_kernel` without saving `zmm1` (calling convention not stated) |
+| Hermite recurrence `H_(k+1) = 2x H_k - 2k H_(k-1)` in `vfmsub213ps` | **correct** (`H_2`, `H_3`, `H_4` match the closed forms); it is only valid for `n >= 2` as written |
+| `hypot` scaling, `lerp` two-FMA form, `frexp`/`ilogb` bit manipulation, classification via `vfpclassps` imm `0x81`/`0x18` | consistent with 18.2 (checked by instruction semantics and the table above) |
+| `MUFU.TANH (sm_80+)` | the PTX `tanh.approx.f32` instruction is documented from `sm_75`: **DOC**, UNVERIFIED here; the `MUFU.*` SASS opcode names are not verified (no NVIDIA toolchain on the host) |
+
+**Test obligations derived** (for `$test` blocks of this file): the table values of 18.1 and 18.2 as known answers where Vetra defines the same value (not `errno`, not flags outside `$fenv`, not NaN payload/sign, not `fmin(-0, +0)` sign); `round(0.49999999999999994) == 0`; `rint(2.5) == 2` under `ToNearest`, `3` under `Upward`; `nextafter` on `{+0, -0, 1, -1, DBL_MAX, +Inf, NaN}` in both directions; `cbrt` over all float exponents including `>= 1.13e38` and subnormals; `comp_ellint_1(1 - 1e-7)` to `1e-12` relative.
