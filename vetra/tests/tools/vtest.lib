@@ -1,0 +1,84 @@
+# vtest.lib : functions of the module test harness (POSIX sh, sourced by vtest.sh).
+# A suite is a folder of cases. A case <name> has
+#   <name>.vtra       the test unit, or <name>.parts: file names (relative to the suite folder), one per line, concatenated in order
+#   <name>.expect     the exact expected stdout, written by hand or by an independent oracle, never by running the program
+#   <name>.rc         the expected exit status (default 0)
+#   <name>.args       optional arguments, one per line
+# Two execution paths are configured by environment variables, each a command that receives its arguments after the command text:
+#   VTEST_PATH_A   build: "<cmd> <unit> <output executable>"; the executable is then run
+#   VTEST_PATH_B   interpret: "<cmd> <unit> [args]" runs the unit directly
+# A path that is not configured is skipped (SKIP(path-a), SKIP(path-b)); at least one path must run.
+# Per case and path: build (path A twice, the two executables must be byte-identical), run twice, compare stdout and status of both
+# runs with the expectation and with each other. After every case the suite folder must hold exactly the files it held before.
+VT_PASS=0; VT_FAIL=0; VT_SKIP=0; VT_RAN=0
+vt_pass() { VT_PASS=$((VT_PASS + 1)); echo "ok $1"; }
+vt_fail() { VT_FAIL=$((VT_FAIL + 1)); echo "FAIL $1: $2"; }
+vt_skip() { VT_SKIP=$((VT_SKIP + 1)); echo "SKIP$1"; }
+vt_listing() { ( cd "$1" && find . -type f | sort ); }
+# vt_unit <suite> <case> <out>: write the unit of the case
+vt_unit() {
+    if [ -f "$1/$2.parts" ]; then
+        : > "$3"
+        while read -r p; do [ -n "$p" ] && cat "$1/$p" >> "$3"; done < "$1/$2.parts"
+    else
+        cp "$1/$2.vtra" "$3"
+    fi
+}
+vt_sha() { sha256sum "$1" | cut -d' ' -f1; }
+# vt_run_exec <name> <args-file> <command words...>: run in a private directory, stdin closed, status in VT_RC, stdout in $VT_W/$name.out
+vt_run_exec() {
+    n=$1; af=$2; shift 2
+    set -- "$@"
+    if [ -s "$af" ]; then
+        args=$(tr '\n' ' ' < "$af")
+        # shellcheck disable=SC2086
+        ( cd "$VT_W/cwd" && env -i PATH="$PATH" LC_ALL=C "$@" $args < /dev/null > "$VT_W/$n.out" 2> "$VT_W/$n.err" ); VT_RC=$?
+    else
+        ( cd "$VT_W/cwd" && env -i PATH="$PATH" LC_ALL=C "$@" < /dev/null > "$VT_W/$n.out" 2> "$VT_W/$n.err" ); VT_RC=$?
+    fi
+}
+# vt_case <suite> <case>
+vt_case() {
+    s=$1; c=$2
+    want_rc=0; [ -f "$s/$c.rc" ] && want_rc=$(tr -d ' \n' < "$s/$c.rc")
+    [ -f "$s/$c.expect" ] || { vt_fail "$c" "no expect file"; return; }
+    { [ -f "$s/$c.vtra" ] || [ -f "$s/$c.parts" ]; } || { vt_fail "$c" "no unit"; return; }
+    before=$(vt_listing "$s")
+    rm -rf "$VT_W"; mkdir -p "$VT_W/cwd"
+    vt_unit "$s" "$c" "$VT_W/unit.vtra"
+    af=/dev/null; [ -f "$s/$c.args" ] && af=$s/$c.args
+    problems=""
+    for path in a b; do
+        case $path in
+        a) cmd=${VTEST_PATH_A:-} ;;
+        b) cmd=${VTEST_PATH_B:-} ;;
+        esac
+        [ -n "$cmd" ] || continue
+        VT_RAN=1
+        if [ "$path" = a ]; then
+            for k in 1 2; do
+                rm -f "$VT_W/exe$k"
+                if ! sh -c "$cmd \"\$1\" \"\$2\"" _ "$VT_W/unit.vtra" "$VT_W/exe$k" > "$VT_W/build.out" 2>&1 || [ ! -f "$VT_W/exe$k" ]; then
+                    problems="$problems path-a build failed ($(head -c 120 "$VT_W/build.out" | tr '\n' ' '));"; continue 2
+                fi
+            done
+            [ "$(vt_sha "$VT_W/exe1")" = "$(vt_sha "$VT_W/exe2")" ] || problems="$problems path-a builds differ;"
+            for k in 1 2; do
+                vt_run_exec "a$k" "$af" "$VT_W/exe1"; rc=$VT_RC
+                eval "rc_a$k=$rc"
+            done
+            r1=$rc_a1; r2=$rc_a2; o1=$VT_W/a1.out; o2=$VT_W/a2.out
+        else
+            for k in 1 2; do
+                vt_run_exec "b$k" "$af" sh -c "$cmd \"\$@\"" _ "$VT_W/unit.vtra"; eval "rc_b$k=$VT_RC"
+            done
+            r1=$rc_b1; r2=$rc_b2; o1=$VT_W/b1.out; o2=$VT_W/b2.out
+        fi
+        cmp -s "$o1" "$o2" && [ "$r1" = "$r2" ] || problems="$problems path-$path not deterministic;"
+        cmp -s "$o1" "$s/$c.expect" || problems="$problems path-$path stdout differs from expect ($(head -c 80 "$o1" | tr '\n' '|'));"
+        [ "$r1" = "$want_rc" ] || problems="$problems path-$path exit $r1, want $want_rc;"
+    done
+    after=$(vt_listing "$s")
+    [ "$before" = "$after" ] || problems="$problems the run left files in the suite folder;"
+    if [ -z "$problems" ]; then vt_pass "$c"; else vt_fail "$c" "$problems"; fi
+}

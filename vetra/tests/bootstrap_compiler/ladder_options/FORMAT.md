@@ -4,8 +4,8 @@
 
 | Group | Names | Check |
 | :--- | :--- | :--- |
-| usage | `usage.*` | a bad value of `--lang`, `--feat` or `--root` (word, sign, hex, blank, empty, 2 or more, unknown or empty feature item, bad root name, missing directory, a seventeenth entry), an unknown option or an option before `-o`: exit status 2, empty standard output, standard error equal to the primitive compiler's usage text, no output file |
-| accept | `accept.*` | valid values and combinations (last `--lang` wins, `--feat` ids and names of both rungs (F1.01 to F1.12 and F1.20 to F1.26, `pointers buffers arrays slices strings sizeof foreach`; one program per feature with the feature on and off), sixteen roots, any option order); the compiled program runs and exits with the expected status |
+| usage | `usage.*` | a bad value of `--lang`, `--feat` or `--root` (word, sign, hex, blank, empty, 3 or more, unknown or empty feature item, bad root name, missing directory, a seventeenth entry), an unknown option or an option before `-o`: exit status 2, empty standard output, standard error equal to the primitive compiler's usage text, no output file |
+| accept | `accept.*` | valid values and combinations (last `--lang` wins, `--feat` ids and names of both rungs (F1.01 to F1.12 and F1.20 to F1.26, `pointers buffers arrays slices strings sizeof foreach`, and of level 2: F2.01 to F2.07, `payloadenums constructors matches exhaustiveness preludes methods overloads`; one program per feature with the feature on and off), sixteen roots, any option order); the compiled program runs and exits with the expected status |
 | reject | `reject.*` | exact diagnostic line and exit status 1 for programs whose acceptance depends on the options |
 | pragma | `accept.pragma_*`, `reject.pragma_*`, `dump.*` | the pragma selects the level without `--lang`; against `--lang 0` it is an error; under `--eol-semicolons` it may end at the line end; `--dump-tokens` starts after it |
 | bytes | `bytes.*` | a level-0 program compiled with no option, `--lang 0`, `--lang 1`, `--feat`, `--root`, with a pragma of 0 or 1: all binaries equal the primitive compiler's |

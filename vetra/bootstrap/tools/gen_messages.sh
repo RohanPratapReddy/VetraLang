@@ -13,7 +13,7 @@
 #   kind template whose message ends in ': errno <n>'   one id for the text before the colon (the errno suffix is added at run time)
 #   every other template       skipped (composed at run time by diagnostics.vtra)
 # Ids are 1..N in row order (table rows first, then the extra rows). The constants are MSG_<KEY without the diag_ prefix, upper case>
-# and MSG_COUNT. The generated part provides mg_text(id), mg_tag(id) and mg_count().
+# and MSG_COUNT. A double quote in a message is written as \" in the generated text. The generated part provides mg_text(id), mg_tag(id) and mg_count().
 # Exit status: 0 ok, 1 stale (--check) or a bad row, 2 usage error.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -52,7 +52,7 @@ cat "$TABLE" "$EXTRA" | awk -F'\t' '
             sub(/: errno <n>$/, "", msg)
         } else if (kind != "fixed" && kind != "instance") next
         if (key !~ /^diag_[a-z0-9_]+$/) { print "gen_messages: bad key " key > "/dev/stderr"; bad = 1; next }
-        if (msg ~ /["\\]/ || msg == "") { print "gen_messages: unsupported character in message of " key > "/dev/stderr"; bad = 1; next }
+        if (msg ~ /[\\]/ || msg == "") { print "gen_messages: unsupported character in message of " key > "/dev/stderr"; bad = 1; next }
         sub(/^ERR_BOOT_0*/, "", tag)
         name = toupper(substr(key, 6))
         if (name in seen) { print "gen_messages: duplicate key " key > "/dev/stderr"; bad = 1; next }
@@ -79,7 +79,7 @@ grep -q '^# ==== section messages begin' "$DIR/constants.tbl" || { echo "gen_mes
 
 # ---- part file
 awk -F'\t' '
-    function lit(s) { return "\"" s "\"" }
+    function lit(s,   o, i, c) { o = ""; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); o = o (c == "\"" ? "\\\"" : c) } return "\"" o "\"" }
     { id[NR] = $1; tg[NR] = $2; txt[NR] = $4; n = NR }
     END {
         per = 30; ng = int((n + per - 1) / per)

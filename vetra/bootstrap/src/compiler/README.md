@@ -83,12 +83,21 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `memory_walker` | `xy_` | 1b | the walker for the typed memory node kinds and for old nodes of the new types |
 | `driver` | `dr_` | base | command line, pipeline, dumps, `--no-emit`; `dr_run(argc, argv)` is what the unit main returns |
 | `driver_check` | `dc_` | base | check-only driver of the front end (outside `order.txt`) |
+| `sum_types` | `su_` | 2 | payload enums: the feature predicate, layout, variant and payload field records, the pre-scan, queries (placeholder: answers "not mine") |
+| `sum_conversions` | `sc_` | 2 | the conversion rule, casts, operator typing, the condition check and the constant check for payload enums (placeholder) |
+| `overload_sets` | `ov_` | 2 | heads of types, overload sets, resolution by the first argument, the method candidate search (placeholder) |
+| `sum_expressions` | `sx_` | 2 | variant construction, prelude names, the shared tail of a call (placeholder) |
+| `method_calls` | `mc_` | 2 | the method-call postfix and its rewrite to an ordinary call (placeholder) |
+| `match_patterns` | `mp_` | 2 | the `$match` statement: scrutinee, patterns, bindings, coverage (placeholder) |
+| `sum_declarations` | `sn_` | 2 | payload enum declarations, prelude registration, the static initialiser, the frame check (placeholder) |
+| `sum_codegen` | `xu_` | 2 | tag store, tag and literal tests, binding loads, the end-jump chain (placeholder) |
+| `sum_walker` | `xj_` | 2 | the walker for `ND_SUM_LIT` and `ND_MATCH` (placeholder) |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
 
-`--lang 0` (the default) is the primitive language and its bytes never change; `--lang 1` or the pragma `$lang: 1;` selects every rung of level 1 (1a and 1b); `--feat F1.01,...,F1.26` or the names (`level imports constants sized casts literals assignops inference loops switch manyparams traps`, `pointers buffers arrays slices strings sizeof foreach`) restricts the features, `--root name=dir` maps an import root. The options are not part of the usage text. Status: levels 0, 1a and 1b are implemented and tested; the next rung (aggregates) is not started.
+`--lang 0` (the default) is the primitive language and its bytes never change; `--lang 2` and `$lang: 2;` select level 2 (the seven features `F2.01` .. `F2.07` exist as ids and names; every one answers "not mine" until its owner fills the placeholder parts); `--lang 1` or the pragma `$lang: 1;` selects every rung of level 1 (1a and 1b); `--feat F1.01,...,F1.26` or the names (`level imports constants sized casts literals assignops inference loops switch manyparams traps`, `pointers buffers arrays slices strings sizeof foreach`) restricts the features, `--root name=dir` maps an import root. The options are not part of the usage text. Status: levels 0, 1a and 1b are implemented and tested; the next rung (aggregates) is not started.
 
 ## Command line (the primitive compiler's, plus three options)
 

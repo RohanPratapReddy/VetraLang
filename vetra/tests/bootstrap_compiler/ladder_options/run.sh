@@ -67,7 +67,7 @@ reject() {
 # ---- usage errors: bad values of the ladder options
 usage lang_without_value ok.vtra -o o --lang
 usage lang_word ok.vtra -o o --lang x
-usage lang_two ok.vtra -o o --lang 2
+accept lang_two ok.vtra 7 --lang 2
 usage lang_three ok.vtra -o o --lang 3
 usage lang_negative ok.vtra -o o --lang -1
 usage lang_empty ok.vtra -o o --lang ""
@@ -83,7 +83,9 @@ usage feat_without_value ok.vtra -o o --feat
 usage feat_zero ok.vtra -o o --feat F1.00
 usage feat_thirteen ok.vtra -o o --feat F1.13
 usage feat_one_digit ok.vtra -o o --feat F1.1
-usage feat_other_family ok.vtra -o o --feat F2.01
+usage feat_other_family ok.vtra -o o --feat F3.01
+usage feat_level_two_unknown_id ok.vtra -o o --feat F2.08
+usage feat_level_two_zero ok.vtra -o o --feat F2.00
 usage feat_empty ok.vtra -o o --feat ""
 usage feat_trailing_comma ok.vtra -o o --feat level,
 usage feat_leading_comma ok.vtra -o o --feat ,level
@@ -168,6 +170,12 @@ accept feat_all_level_one_b_ids ok.vtra 7 --lang 1 --feat F1.20,F1.21,F1.22,F1.2
 accept feat_all_level_one_b_names ok.vtra 7 --lang 1 --feat pointers,buffers,arrays,slices,strings,sizeof,foreach
 accept feat_ids_and_names_of_both_rungs_mixed ok.vtra 7 --lang 1 --feat F1.01,sized,F1.20,arrays,F1.26,traps
 accept feat_level_one_b_id_without_lang ok.vtra 7 --feat F1.23
+# ---- the features of language level 2: ids F2.01 .. F2.07 and their names (F2.00 and F2.08 stay invalid)
+accept feat_level_two_ids ok.vtra 7 --lang 2 --feat F2.01,F2.02,F2.03,F2.04,F2.05,F2.06,F2.07
+accept feat_level_two_names ok.vtra 7 --lang 2 --feat payloadenums,constructors,matches,exhaustiveness,preludes,methods,overloads
+accept feat_level_two_id_without_lang ok.vtra 7 --feat F2.07
+accept feat_both_series_mixed ok.vtra 7 --lang 2 --feat F1.01,F2.03,pointers,overloads
+usage feat_good_level_two_id_then_a_bad_one ok.vtra -o o --feat F2.01,F2.07,F2.08
 accept feat_level_one_b_name_at_level_zero_is_accepted ok.vtra 7 --lang 0 --feat slices
 accept feat_repeated_level_one_b_id_and_name ok.vtra 7 --lang 1 --feat F1.24,strings,F1.24
 printf '$fn:"main"() -> int64 { $ret $sizeof(int64); }\n' > fs_sizeof.vtra

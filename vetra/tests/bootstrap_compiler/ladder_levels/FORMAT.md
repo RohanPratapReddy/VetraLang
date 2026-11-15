@@ -119,3 +119,38 @@ The category directories `cases/<category>/` with their `CATEGORY` files exist (
 | `aggregate_interactions` | all | I | I | 30 | interaction cases across features |
 
 Pinning of the record-pointer programs (`LADDER_INTERFACES_C.md` section 9 step 8): every case of the earlier categories whose program declares a `$struct` and imports no library carries a `.flags` file whose `--feat` list names every feature id of levels 1a and 1b (F1.01 to F1.12 and F1.20 to F1.26), so the case keeps the record-pointer meaning of structs after `structvalues` (F1.30) exists. A case that already had a `.flags` file keeps its other options. The rules of sections 5 to 7 apply unchanged.
+
+## 10. Categories of language level 2 (sum types), `lang=` and `<name>.same`
+
+The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_D.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_sum_types` is `as` and `objdump` over the worked sequences M1 to M6 of `level_two_semantics.md` section 15.
+
+Two additions of the harness, both inert for every earlier case:
+
+1. **`lang=N` in `CATEGORY`**: the level the cases of the category are compiled with by default (`--lang N` is added unless the case's `.flags` file names `--lang`, which wins). A category without the key, or a key that is not a decimal number, means 1. Every category of this level carries `lang=2`; the categories of the earlier levels carry none.
+2. **`<name>.same`**: a program (a file next to `<name>.vtra`, not a `.vtra` file, so it is never a case of its own) that is compiled with the options of `<name>.same.flags` (default `--lang 1`; a `--lang` in that file wins) and whose output binary must be byte-identical to the binary of `<name>.vtra`. It holds the written-out form of a method call or an overloaded call (`f(&x, a)` for `x.f(a)`, distinct member names for an overload set). A rejected written-out program, or a different binary, fails the case. As for `.twin`, a case that has a `.same` and none of `.out`, `.rc`, `.err` is not run; with one of them the program is also run and checked.
+
+`selftest.sh` proves both: a category with `lang=2` compiles its cases with `--lang 2` and one without the key with `--lang 1`; a `.flags` with `--lang 1` wins over `lang=2`; a `.same` program compiles with `--lang 1` by default and an identical one passes, a program with other bytes and a rejected one fail.
+
+| Category | Features | Implementer | Author | Minimum hand cases | Oracle |
+| :--- | :--- | :-: | :-: | :-: | :--- |
+| `payload_enums` | F2.01 | T | P | 60 | hand values; level-1c twins that replace the enum by a `$struct` holding the tag and the fields of every variant side by side |
+| `payload_layout` | F2.01 | T | B | 30 + generated grid | `$sizeof`/`$alignof` and field offsets against the layout rule computed by awk |
+| `enum_constructors` | F2.02 | P | L | 40 | hand values; construction order and zero fill of padding; level-1c struct twins |
+| `match_statements` | F2.03 | P | T | 120 + generated grid | hand values; generated match grids with awk-computed exit status; integer and `bool` matches against `$if` chains |
+| `match_exhaustiveness` | F2.04 | P | B | 40 + generated texts | rejects with exact tag, file, line, text; `match.missing` lists computed by awk |
+| `prelude_variants` | F2.05 | P | L | 16 | hand values; both markers, spellings, clashes, the three rejections |
+| `method_calls` | F2.06 | P | T | 60 | `<name>.same` twins; the rejects of `method.*`; field-first cases; chains; receivers of every head |
+| `overloaded_functions` | F2.07 | L | P | 36 + generated grid | `<name>.same` twins with distinct member names; generated sets over the head kinds; the rejects `overload.*` |
+| `unsupported_patterns` | F2.08 | P | B | 12 | rejects with exact tag, file, line, text |
+| `sum_calls` | F2.01 | B | P | 40 | by-value arguments, results, arrays and slices of enums, trees through `&Tree`, recursion; level-1c struct twins |
+| `sum_static_data` | F2.01 | P | B | 16 | initial contents read back against awk-computed tables; tag-0 and non-zero tags; nested aggregates |
+| `byte_templates_sum_types` | all | B | L | 20 | `as` and `objdump` over the worked sequences M1 to M6 |
+| `tokens_level_two` | F2.03, F2.05 | L | T | 20 | `--dump-tokens` goldens at `--lang 2`, with features off and at `--lang 1` |
+| `level_selection_two` | all | L | B | 30 | `--lang 2`, `$lang: 2;`, `$lang: 3;`, the pragma above `--lang`, `--feat` with ids of both series, the unit-level rule |
+| `level_one_unchanged_at_level_two` | all | I | I | the accepted corpus of levels 1a to 1c, plus 60 hand cases | every accepted case compiled with `--lang 2` is byte-identical to its `--lang 1` build |
+| `library_at_level_two` | ports | I | I | 10 | the libraries compiled and exercised at `--lang 2`: same bytes as at `--lang 1` |
+| `sum_interactions` | all | I | I | 40 | interaction cases across features |
+
+Per feature at least: one positive case per documented behaviour, one rejected case per diagnostic of `level_two_diagnostics.md` that the feature can raise, one boundary case, one interaction case with each neighbouring feature, one hostile case and one feature-off case (`--feat` without the feature expecting the level-1 message). No program of level 1 is pinned or given a `.flags` file because of this level. The rules of sections 5 to 7 apply unchanged.
+
+The baseline of `level_one_unchanged_at_level_two` over the whole corpus of levels 1a to 1c is `sh unchanged_two.sh` (environment as `full_corpus.sh`): every case of a category without `lang=` is compiled at `--lang 1` and at `--lang 2` with its own options; an accepted case must give identical bytes (and an identical token dump when it has a `.tok`), a rejected case an identical diagnostic and status, except the cases listed with their expected line in `cases/level_one_unchanged_at_level_two/allow.list`. Its first green run is required before the implementers of level 2 start.

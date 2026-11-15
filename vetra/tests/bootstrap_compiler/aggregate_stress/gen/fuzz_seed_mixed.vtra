@@ -1,0 +1,32 @@
+$struct:Inner { int8 a; Arr[int16:3] v; }
+$struct:Outer { uint8 t; Inner n; Arr[Inner:2] m; int64 z; $fn(int64) -> int64 cb; }
+$enum: Color : int8 { Red <- -3, Green, Blue = 100, }
+$static: Arr[int32:4] table <- [1, 2, 3, 4,];
+$static: Outer gs <- Outer { t: 1, n: Inner { a: 2, v: [3, 4, 5] }, m: [Inner { a: 1, v: [0; 3] }, Inner { v: [1, 2, 3], a: 9 }], z: 77, cb: &twice };
+$fn:"twice"(int64 x) -> int64 { $ret x * 2; }
+$fn:"make"(int64 k) -> Outer {
+    $var: Outer o;
+    o.t <- 200; o.n.a <- 0 - 5; o.n.v[2] <- 7; o.m[1].v[1] <- 77; o.z <- k;
+    o.cb <- &twice;
+    $ret o;
+}
+$fn:"pick"(Outer a, Color c, Outer b) -> Outer {
+    $switch (c) {
+        $case Color::Red: { $ret a; }
+        $case Color::Green: { $ret b; }
+        else: { $ret a; }
+    }
+    $ret b;
+}
+$fn:"main"() -> int64 {
+    $var: Outer a <- make(3);
+    $var: Outer b <- pick(a, Color::Green, gs);
+    $var: &Outer p <- &a;
+    p.z <- p.cb(b.z);
+    a <- a;
+    $var: Arr[Outer:2] arr <- [a, b];
+    $var: int64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4) { sum <- sum + (table[i] as int64); i <- i + 1; }
+    $ret (sum + (arr[1].z) + (Color::Blue as int64)) % 251;
+}

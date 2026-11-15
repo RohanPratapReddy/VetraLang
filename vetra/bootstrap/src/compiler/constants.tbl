@@ -317,8 +317,48 @@ MSG_ENUM_OPERATOR 181
 MSG_ENUM_NAME_VALUE 182
 MSG_SWITCH_ENUM_LABEL 183
 MSG_SWITCH_ENUM_MISSING 184
+MSG_SUM_VARIANT_VALUE 185
+MSG_SUM_UNDERLYING 186
+MSG_SUM_RECURSIVE 187
+MSG_SUM_TOO_LARGE 188
+MSG_SUM_FRAME_SIZE 189
+MSG_SUM_VARIANTS_MANY 190
+MSG_SUM_PAYLOAD_EMPTY 191
+MSG_SUM_PAYLOAD_MANY 192
+MSG_SUM_OPERAND 193
+MSG_SUM_SWITCH 194
+MSG_CTOR_SHAPE 195
+MSG_CTOR_ARITY 196
+MSG_CTOR_FIELD_MISSING 197
+MSG_CTOR_FIELD_DUPLICATE 198
+MSG_CTOR_FIELD_UNKNOWN 199
+MSG_MATCH_POSITION 200
+MSG_MATCH_SCRUTINEE 201
+MSG_MATCH_EMPTY 202
+MSG_MATCH_ARMS_MANY 203
+MSG_MATCH_PATTERN_TYPE 204
+MSG_MATCH_PATTERN_SHAPE 205
+MSG_MATCH_PATTERN_FIELD 206
+MSG_MATCH_PATTERN_INCOMPLETE 207
+MSG_MATCH_PATTERN_DUPLICATE 208
+MSG_MATCH_BINDING_DUPLICATE 209
+MSG_MATCH_DUPLICATE 210
+MSG_MATCH_UNREACHABLE 211
+MSG_MATCH_MISSING 212
+MSG_MATCH_LITERAL_RANGE 213
+MSG_MATCH_PATTERN_UNSUPPORTED 214
+MSG_ATTRIBUTE_UNSUPPORTED 215
+MSG_PRELUDE_UNKNOWN 216
+MSG_PRELUDE_SHAPE 217
+MSG_PRELUDE_DUPLICATE 218
+MSG_METHOD_NONE 219
+MSG_METHOD_AMBIGUOUS 220
+MSG_METHOD_RECEIVER_LVALUE 221
+MSG_OVERLOAD_NOPARAM 222
+MSG_OVERLOAD_NONE 223
+MSG_OVERLOAD_ADDRESS 224
 @end
-MSG_COUNT 184
+MSG_COUNT 224
 # ==== section messages end
 
 # ==== section lexer begin
@@ -801,7 +841,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 1                       # highest language level this compiler implements
+LV_MAX 2                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -815,7 +855,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 33554430       # feature bits 1 .. 24
+LV_ALL_FEATURES 4294967294       # feature bits 1 .. 31
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -829,9 +869,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 19                    # entries of the extended keyword table
+XK_COUNT 20                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 608             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 640             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1256,3 +1296,94 @@ SD_ORDER_MAX 32768
 SD_CALL_END 14                  # code offset after the call of the prelude (its rel32 starts at offset 10)
 SD_CALL_REL32 10                # code offset of the rel32 of the call to main in the prelude
 # ==== section aggregate static end
+# ==== section sum lexer begin
+# (owner: lexer and levels author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
+# ---- token kinds of the sum types features (inside 128..191; numbers left unused by the earlier levels)
+@group sum_token_kinds
+TK_KW_MATCH 144
+TK_OP_FATARROW 163
+TK_OP_AT 164
+@end
+# ---- feature ids (bit n of the feature mask)
+@group sum_features
+FT_PAYLOADENUMS 25
+FT_CONSTRUCTORS 26
+FT_MATCHES 27
+FT_EXHAUSTIVE 28
+FT_PRELUDES 29
+FT_METHODS 30
+FT_OVERLOADS 31
+@end
+# ---- the lexer family has no free state slot range for this level (the sum slots live in SL_RANGE_SUM, section sum types)
+# ==== section sum lexer end
+# ==== section sum types begin
+# (owner: types author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
+# ---- type kinds (NK_NONE is the narrow kind of every one of them)
+TY_SUM 21
+# ---- symbol flags (the kind word keeps the kind in the low byte and flags above)
+@group sum_symbol_flags
+SYF_OVERLOADED 32768           # a function record that has overload members
+SYF_PAYLOAD 65536              # an enum record with at least one payload variant
+SYF_PRELUDE 131072             # a variant record registered as a global name
+SYF_VTUPLE 262144              # tuple variant shape (neither shape flag means a unit variant)
+SYF_VNAMED 524288              # named variant shape
+@end
+# ---- limits (ARRAY_FRAME_MAX and OBJECT_MAX apply to payload enums)
+SUM_VARIANT_MAX 255
+SUM_FIELD_MAX 255
+MATCH_ARM_MAX 4096
+SUM_TAG_BYTES 4
+SUM_PAYLOAD_OFFSET 8
+SUM_ALIGN 8
+OV_LINK_BYTES 524288           # SM_GSLOTS * 8: one word per global symbol slot (the overload link table)
+# ---- heads of types (overload sets and method receivers)
+@group sum_head_codes
+HD_REF 0x0100000000000000
+HD_SLICE 0x0200000000000000
+HD_ARRAY 0x0300000000000000
+HD_FLAT_MASK 0x00FFFFFFFFFFFFFF
+@end
+# ---- state slots of the sum types: SL_RANGE_SUM + 0 .. 511 (the lexer, front and back ranges have no free slot for this level)
+SL_RANGE_SUM SL_RANGE_SPARE + 0
+SL_OV_FIRST SL_RANGE_SUM + 0      # overload sets: + 0 .. 31
+SL_SU_FIRST SL_RANGE_SUM + 32     # sum types: + 32 .. 63
+SL_SC_FIRST SL_RANGE_SUM + 64     # sum conversions: + 64 .. 95
+SL_SX_FIRST SL_RANGE_SUM + 96     # sum expressions: + 96 .. 127
+SL_MP_FIRST SL_RANGE_SUM + 128    # match patterns: + 128 .. 159
+SL_SN_FIRST SL_RANGE_SUM + 160    # sum declarations: + 160 .. 191
+SL_MC_FIRST SL_RANGE_SUM + 192    # method calls: + 192 .. 223
+SL_XU_FIRST SL_RANGE_SUM + 224    # sum code generation: + 224 .. 255
+SL_XJ_FIRST SL_RANGE_SUM + 256    # sum walker: + 256 .. 287 (+ 288 .. 511 stay unassigned)
+# ==== section sum types end
+# ==== section sum front begin
+# (owner: parser and attribution author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
+# ---- node kinds of the sum forms (level 1c reserved 64..79 for its walker range)
+@group sum_node_kinds
+ND_SUM_LIT 80
+ND_MATCH 81
+ND_MATCH_ARM 82
+ND_MATCH_BIND 83
+@end
+ND_SUM_FIRST 80                # first node kind handled by the sum walker
+ND_SUM_END 96                  # one past the last
+# ---- match encodings: pattern kind (operand d of ND_MATCH_ARM) and flags of operand c of ND_MATCH
+@group sum_match_codes
+MP_KIND_VARIANT 1
+MP_KIND_LITERAL 2
+MP_KIND_WILDCARD 3
+MP_COUNT_MASK 65535            # arm count
+MP_FLAG_AGG 65536              # the scrutinee is an aggregate: the slot holds its address
+MP_FLAG_WILD 131072            # an arm is _
+@end
+# ---- method candidate kinds
+@group sum_method_kinds
+MC_EXACT 1
+MC_REFERENCE 2
+MC_DEREFERENCE 3
+@end
+# ==== section sum front end
+# ==== section sum back begin
+# (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
+# ---- the sum hooks answer only when the level is at least two and one of the seven sum features (bits 25 .. 31) is on
+XU_FEATURE_MASK 4261412864
+# ==== section sum back end

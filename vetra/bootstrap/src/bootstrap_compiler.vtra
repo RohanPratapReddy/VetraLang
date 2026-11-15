@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types memory_conversions aggregate_conversions prescan expression_parser expression_extensions memory_expressions aggregate_expressions statement_parser statement_extensions memory_statements aggregate_statements declaration_parser declaration_extensions memory_declarations aggregate_declarations emitter templates template_extensions memory_templates aggregate_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data tree_emitter tree_extensions memory_walker aggregate_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations emitter templates template_extensions memory_templates aggregate_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -918,6 +918,51 @@ $fn:"mg_text_g"(int64 id) -> ptr {
     $if (id == 182) { $ret "an enum name is not a value"; }
     $if (id == 183) { $ret "case label is not a variant of the switched enum"; }
     $if (id == 184) { $ret "the switch does not cover every variant and has no else"; }
+    $if (id == 185) { $ret "a payload enum cannot give its variants values"; }
+    $if (id == 186) { $ret "a payload enum cannot have an underlying integer type"; }
+    $if (id == 187) { $ret "an enum cannot contain itself by value; use a typed pointer"; }
+    $if (id == 188) { $ret "E1044 enum is larger than the maximum object size"; }
+    $if (id == 189) { $ret "an enum in a function frame is limited to 65536 bytes; declare a $static"; }
+    $if (id == 190) { $ret "a payload enum has at most 255 variants"; }
+    $if (id == 191) { $ret "a payload variant needs at least one field; write the variant without a payload"; }
+    $if (id == 192) { $ret "a variant has at most 255 payload fields"; }
+    $if (id == 193) { $ret "a payload enum cannot be an operand of this operator; use $match"; }
+    $if (id == 194) { $ret "$switch cannot test a payload enum; use $match"; }
+    $if (id == 195) { $ret "payload form does not match the variant (tuple payloads use parentheses, named payloads braces, unit variants neither)"; }
+    $if (id == 196) { $ret "wrong number of payload values for this variant"; }
+    $if (id == 197) { $ret "variant constructor does not set every field"; }
+    $if (id == 198) { $ret "variant constructor sets a field twice"; }
+    $if (id == 199) { $ret "unknown payload field"; }
+    $if (id == 200) { $ret "$match is a statement, not an expression"; }
+    $if (id == 201) { $ret "$match needs an enum, an integer or a bool value"; }
+    $if (id == 202) { $ret "a $match needs at least one arm"; }
+    $if (id == 203) { $ret "a $match has at most 4096 arms"; }
+    $if (id == 204) { $ret "pattern does not match the type of the matched value"; }
+    $if (id == 205) { $ret "pattern does not match the payload of the variant"; }
+    $if (id == 206) { $ret "unknown payload field in pattern"; }
+    $if (id == 207) { $ret "pattern does not name every payload field; end it with .. to ignore the rest"; }
+    $if (id == 208) { $ret "payload field named twice in a pattern"; }
+    $if (id == 209) { $ret "a name is bound twice in one pattern"; }
+    $if (id == 210) { $ret "this arm repeats an earlier pattern"; }
+    $ret "unknown message";
+}
+
+# mg_text_h(id) -> address of the text of ids 211..240, or the unknown-message text.
+$fn:"mg_text_h"(int64 id) -> ptr {
+    $if (id == 211) { $ret "this arm can never run"; }
+    $if (id == 212) { $ret "the match does not cover every case and has no _ arm; missing:"; }
+    $if (id == 213) { $ret "pattern literal does not fit the matched type"; }
+    $if (id == 214) { $ret "this pattern form is not provided; use a variant, a literal or _"; }
+    $if (id == 215) { $ret "only the @lang attribute is provided, and only after an enum name"; }
+    $if (id == 216) { $ret "unknown @lang marker; use \"option\" or \"result\""; }
+    $if (id == 217) { $ret "this enum does not have the shape its @lang marker requires"; }
+    $if (id == 218) { $ret "a second enum carries the same @lang marker"; }
+    $if (id == 219) { $ret "no function matches this method call"; }
+    $if (id == 220) { $ret "this method call matches more than one function"; }
+    $if (id == 221) { $ret "this method takes its receiver by reference and the receiver cannot be addressed"; }
+    $if (id == 222) { $ret "a function without parameters cannot share its name with another function"; }
+    $if (id == 223) { $ret "no function of this name accepts the type of the first argument"; }
+    $if (id == 224) { $ret "an overloaded function name cannot be used as a value"; }
     $ret "unknown message";
 }
 
@@ -929,19 +974,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
-    $if (id >= 181 && id <= 184) { $ret mg_text_g(id); }
+    $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
+    $if (id >= 211 && id <= 224) { $ret mg_text_h(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 184) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 224) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 184;
+    $ret 224;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1358,6 +1404,14 @@ $fn:"lv_on"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_two(id) -> 1 when the effective level is at least 2 and the feature id is on; the guard of every hook of language level 2.
+$fn:"lv_on_two"(int64 id) -> int64 {
+    $if (st_get(7) < 2) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1385,10 +1439,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 24) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24)
+# lv_feature_id(text, len) -> the feature id (1 .. 31) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1406,7 +1460,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 24) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 2 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 7) {
+            $ret num + 24;
+        }
+        $ret 0;
+    }
+    $while (id <= 31) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1513,7 +1574,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 1) {
+        $if (num < 0 || num > 2) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -1538,7 +1599,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 33554430);
+    st_set(320, 4294967294);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1699,7 +1760,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 1) {
+    $if (val > 2) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -1845,7 +1906,7 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:608] xk_kwtab;
+$buf[uint8:640] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -1926,7 +1987,7 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 19) {
+    $while (idx < 20) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
@@ -3791,7 +3852,7 @@ $fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
     dg_set_source(key);
     skip <- lv_pragma(src, got);
     $if (skip > 0) {
-        $if (st_get(324) != st_get(7)) {
+        $if (st_get(324) < 1 || st_get(324) > st_get(7)) {
             dg_fail_id(99, st_get(325));
         }
         un_put(unit, 8, st_get(326));
@@ -7243,6 +7304,130 @@ $fn:"ag_skip_var"() -> int64 {
     }
     $ret 0;
 }
+# ---- part: sum_types ----
+# PART sum_types
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator,memory_types,aggregate_types
+# PROVIDES su_*
+# sum_types.vtra : payload enums: the feature predicate, layout, variant and payload field records, the pre-scan, queries
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# su_on(id) -> 1 when the effective level is at least 2 and feature id is on: the one place this part tests the level.
+$fn:"su_on"(int64 id) -> int64 {
+    $ret lv_on_two(id);
+}
+
+# su_owns -> 1 for a TY_SUM type word, else 0 (placeholder).
+$fn:"su_owns"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_layout -> the layout of a payload enum record (0 = nothing laid out) (placeholder).
+$fn:"su_layout"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# su_size -> the object size of a TY_SUM type (placeholder).
+$fn:"su_size"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_align -> the alignment of a TY_SUM type (placeholder).
+$fn:"su_align"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_slots -> the frame slots of a TY_SUM type (placeholder).
+$fn:"su_slots"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_access -> the access kind of a TY_SUM type (placeholder).
+$fn:"su_access"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_type -> the type word of a payload enum record (placeholder).
+$fn:"su_type"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# su_enum -> the enum record of a TY_SUM type word (placeholder).
+$fn:"su_enum"(int64 tw) -> int64 {
+    $ret 0;
+}
+
+# su_is_payload -> whether the enum record has a payload variant (placeholder).
+$fn:"su_is_payload"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# su_variant_count -> the variant count of an enum record (placeholder).
+$fn:"su_variant_count"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# su_variant -> the variant record at index (placeholder).
+$fn:"su_variant"(int64 srec, int64 index) -> int64 {
+    $ret 0;
+}
+
+# su_variant_find -> the variant record of a name (placeholder).
+$fn:"su_variant_find"(int64 srec, ptr name, int64 len) -> int64 {
+    $ret 0;
+}
+
+# su_tag -> the tag of a variant record (placeholder).
+$fn:"su_tag"(int64 vrec) -> int64 {
+    $ret 0;
+}
+
+# su_shape -> 0 unit, 1 tuple, 2 named (placeholder).
+$fn:"su_shape"(int64 vrec) -> int64 {
+    $ret 0;
+}
+
+# su_field_count -> the payload field count of a variant record (placeholder).
+$fn:"su_field_count"(int64 vrec) -> int64 {
+    $ret 0;
+}
+
+# su_field -> the payload field record at index (placeholder).
+$fn:"su_field"(int64 vrec, int64 index) -> int64 {
+    $ret 0;
+}
+
+# su_field_find -> the payload field record of a name (placeholder).
+$fn:"su_field_find"(int64 vrec, ptr name, int64 len) -> int64 {
+    $ret 0;
+}
+
+# su_field_offset -> the byte offset of a payload field record (placeholder).
+$fn:"su_field_offset"(int64 frec) -> int64 {
+    $ret 0;
+}
+
+# su_field_type -> the type word of a payload field record (placeholder).
+$fn:"su_field_type"(int64 frec) -> int64 {
+    $ret 0;
+}
+
+# su_prescan -> 1 when a payload enum declaration was consumed by the pre-scan, 0 when nothing was consumed (placeholder).
+$fn:"su_prescan"(int64 pass) -> int64 {
+    $ret 0;
+}
+
+# su_register_field -> the field record chained by the main pass (placeholder).
+$fn:"su_register_field"(int64 vrec, ptr name, int64 len, int64 tw, int64 line) -> int64 {
+    $ret 0;
+}
+
+# su_check_fields -> the strict layout after the declaration was parsed (placeholder).
+$fn:"su_check_fields"(int64 srec) -> int64 {
+    $ret 0;
+}
 # ---- part: memory_conversions ----
 # PART memory_conversions
 # LEVEL L0
@@ -7636,6 +7821,119 @@ $fn:"ac_const_check"(int64 dst, int64 src, int64 line) -> int64 {
     $if (ty_kind(dst) != 19 && ty_kind(src) != 19) { $ret 0; }
     $if (dst == src) { $ret 0; }
     $ret ce_fail(147, line);
+}
+# ---- part: sum_conversions ----
+# PART sum_conversions
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions
+# PROVIDES sc_*
+# sum_conversions.vtra : payload enums: the conversion rule, casts, operator typing, the condition check and the constant check
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# sc_store -> 1 when the pair involves a TY_SUM, 0 when not mine (placeholder).
+$fn:"sc_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $ret 0;
+}
+
+# sc_param -> 1 when argument index involves a TY_SUM, 0 when not mine (placeholder).
+$fn:"sc_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
+    $ret 0;
+}
+
+# sc_cast_ok -> 0 for a cast that involves a TY_SUM, -1 when not mine (placeholder).
+$fn:"sc_cast_ok"(int64 dst, int64 src) -> int64 {
+    $ret -1;
+}
+
+# sc_binary -> the result type word, -1 when not mine (placeholder).
+$fn:"sc_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $ret -1;
+}
+
+# sc_unary -> the result type word, -1 when not mine (placeholder).
+$fn:"sc_unary"(int64 op, int64 child, int64 line) -> int64 {
+    $ret -1;
+}
+
+# sc_operand -> the condition rule for a payload enum value, 0 when not mine (placeholder).
+$fn:"sc_operand"(int64 node, int64 line) -> int64 {
+    $ret 0;
+}
+
+# sc_const_check -> the constant check of a variant record, 0 when not mine (placeholder).
+$fn:"sc_const_check"(int64 vrec, int64 line) -> int64 {
+    $ret 0;
+}
+# ---- part: overload_sets ----
+# PART overload_sets
+# LEVEL L0
+# OWNER bootstrap-lexer
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types
+# PROVIDES ov_*
+# overload_sets.vtra : heads of types, overload sets, resolution by the first argument, the method candidate search
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# ov_on() -> 1 when the overload feature is on at level 2.
+$fn:"ov_on"() -> int64 {
+    $ret lv_on_two(31);
+}
+
+# ov_flat -> the flat type word of a head (placeholder).
+$fn:"ov_flat"(int64 tw) -> int64 {
+    $ret tw;
+}
+
+# ov_head -> the head of a type (placeholder).
+$fn:"ov_head"(int64 tw) -> int64 {
+    $ret tw;
+}
+
+# ov_init -> the allocation of the link table (placeholder).
+$fn:"ov_init"() -> int64 {
+    $ret 0;
+}
+
+# ov_prescan -> the member record created by the pre-scan, 0 when not mine (placeholder).
+$fn:"ov_prescan"(int64 hash, ptr name, int64 len, int64 count, int64 rtype) -> int64 {
+    $ret 0;
+}
+
+# ov_declare -> the member record a definition belongs to, 0 when not mine (placeholder).
+$fn:"ov_declare"(int64 rec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $ret 0;
+}
+
+# ov_is_set -> whether the record has overload members (placeholder).
+$fn:"ov_is_set"(int64 rec) -> int64 {
+    $ret 0;
+}
+
+# ov_next -> the next member of a set (placeholder).
+$fn:"ov_next"(int64 rec) -> int64 {
+    $ret 0;
+}
+
+# ov_first -> the first member of a set (placeholder).
+$fn:"ov_first"(int64 rec) -> int64 {
+    $ret rec;
+}
+
+# ov_select -> the member chosen by the first argument, rec itself when it is not a set (placeholder).
+$fn:"ov_select"(int64 rec, int64 args, int64 line) -> int64 {
+    $ret rec;
+}
+
+# ov_find_method -> the unique method candidate, 0 when there is none (placeholder).
+$fn:"ov_find_method"(int64 hash, ptr name, int64 len, int64 xtype) -> int64 {
+    $ret 0;
+}
+
+# ov_address_check -> the check of &name for a function (placeholder).
+$fn:"ov_address_check"(int64 rec, int64 line) -> int64 {
+    $ret 0;
 }
 # ---- part: prescan ----
 # PART prescan
@@ -9349,6 +9647,59 @@ $fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
     nd_set(node, 6, ae_temp(tw, line));
     $ret 0;
 }
+# ---- part: sum_expressions ----
+# PART sum_expressions
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions
+# PROVIDES sx_*
+# sum_expressions.vtra : payload enums: variant construction, prelude names and the shared tail of a call
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# sx_primary -> the node of a variant construction, 0 when not mine (placeholder).
+$fn:"sx_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $ret 0;
+}
+
+# sx_prelude_call -> the node of a prelude constructor call, 0 when not mine (placeholder).
+$fn:"sx_prelude_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $ret 0;
+}
+
+# sx_call_finish -> the node of a call to the chosen callee (placeholder).
+$fn:"sx_call_finish"(int64 rec, int64 args, int64 line) -> int64 {
+    $ret 0;
+}
+# ---- part: method_calls ----
+# PART method_calls
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions
+# PROVIDES mc_*
+# method_calls.vtra : the method-call postfix: selection, candidate search, receiver adjustment, rewrite
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# mc_selects -> 1 when the postfix at the cursor is a method call, 0 when not mine (placeholder).
+$fn:"mc_selects"(int64 base) -> int64 {
+    $ret 0;
+}
+
+# mc_postfix -> the node of the method call, base itself when not mine (placeholder).
+$fn:"mc_postfix"(int64 base) -> int64 {
+    $ret base;
+}
+
+# mc_receiver -> the receiver node adjusted for the candidate kind (placeholder).
+$fn:"mc_receiver"(int64 base, int64 rec, int64 kind, int64 line) -> int64 {
+    $ret base;
+}
+
+# mc_member_variable -> the value node of a variable followed by a method call, 0 when not mine (placeholder).
+$fn:"mc_member_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $ret 0;
+}
 # ---- part: statement_parser ----
 # PART statement_parser
 # LEVEL L0
@@ -10758,6 +11109,50 @@ $fn:"aq_context_check"(int64 node) -> int64 {
     }
     $ret 0;
 }
+# ---- part: match_patterns ----
+# PART match_patterns
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,statement_parser,statement_extensions,memory_statements,aggregate_statements
+# PROVIDES mp_*
+# match_patterns.vtra : the $match statement: scrutinee, patterns, bindings, coverage
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# mp_match -> the node of a $match statement, 0 when not mine (placeholder).
+$fn:"mp_match"() -> int64 {
+    $ret 0;
+}
+
+# mp_pattern -> one pattern of an arm (placeholder).
+$fn:"mp_pattern"(int64 arm) -> int64 {
+    $ret 0;
+}
+
+# mp_cover -> the coverage mark of an arm (placeholder).
+$fn:"mp_cover"(int64 arm) -> int64 {
+    $ret 0;
+}
+
+# mp_finish -> the closing checks of a $match (placeholder).
+$fn:"mp_finish"(int64 sw) -> int64 {
+    $ret 0;
+}
+
+# mp_no_brace -> 1 when the token under the cursor is the opening brace of the match being parsed (placeholder).
+$fn:"mp_no_brace"() -> int64 {
+    $ret 0;
+}
+
+# mp_position -> the error for $match in an expression position (placeholder).
+$fn:"mp_position"() -> int64 {
+    $ret 0;
+}
+
+# mp_switch_check -> the $switch check for a payload enum scrutinee (placeholder).
+$fn:"mp_switch_check"(int64 tw, int64 line) -> int64 {
+    $ret 0;
+}
 # ---- part: declaration_parser ----
 # PART declaration_parser
 # LEVEL L0
@@ -11722,6 +12117,8 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     $var: int64 explicit <- 0;
     $var: int64 count <- 0;
     $var: int64 under <- 0;
+    $var: ptr unitname <- st_get(5);
+    $var: ptr nextname <- 0;
     st_set(994, 0);
     st_set(995, 0);
     st_set(996, 0);
@@ -11729,7 +12126,11 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     explicit <- ad_enum_underlying();
     tc_expect(88);
     count <- ad_enum_variants(erec, explicit);
+    # closing the brace moved the cursor onto the next token, which may open the next unit: report under the name of this declaration.
+    nextname <- st_get(5);
+    dg_set_source(unitname);
     ad_enum_report(count, nline);
+    dg_set_source(nextname);
     under <- ag_enum_underlying(st_get(999), st_get(1000), explicit);
     $if (sm_get(erec, 7) == 0) {
         ag_enum_finish(erec, under);
@@ -12216,6 +12617,35 @@ $fn:"ad_declaration"() -> int64 {
         ad_static();
         $ret 5;
     }
+    $ret 0;
+}
+# ---- part: sum_declarations ----
+# PART sum_declarations
+# LEVEL L0
+# OWNER bootstrap-frontend
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,match_patterns,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations,aggregate_declarations
+# PROVIDES sn_*
+# sum_declarations.vtra : payload enum declarations, prelude registration, the static initialiser and the frame check
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# sn_enum_header -> the marker kind of an enum header (0 none) (placeholder).
+$fn:"sn_enum_header"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# sn_enum_body -> 1 when a payload enum body was handled, 0 when not mine (placeholder).
+$fn:"sn_enum_body"(int64 srec) -> int64 {
+    $ret 0;
+}
+
+# sn_static -> 1 when the static initialiser of a TY_SUM target was parsed, 0 when not mine (placeholder).
+$fn:"sn_static"(int64 tw, int64 base) -> int64 {
+    $ret 0;
+}
+
+# sn_frame_check -> the frame size check of a payload enum block (placeholder).
+$fn:"sn_frame_check"(int64 tw, int64 line) -> int64 {
     $ret 0;
 }
 # ---- part: emitter ----
@@ -15498,6 +15928,53 @@ $fn:"sd_emit_entry"() -> int64 {
     em_put(10, at - 14, 4);
     $ret 0;
 }
+# ---- part: sum_codegen ----
+# PART sum_codegen
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,memory_codegen,aggregate_codegen,memory_types,aggregate_types,sum_types
+# PROVIDES xu_*
+# sum_codegen.vtra : payload enums: tag store, tag and literal tests, binding loads, the end-jump chain
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# xu_on() -> 1 when the effective level is at least 2 and one of the seven sum features (bits 25 .. 31) is on: the guard of every xu_ and xj_ function.
+$fn:"xu_on"() -> int64 {
+    $if (st_get(7) < 2) {
+        $ret 0;
+    }
+    $ret (st_get(320) & 4261412864) != 0;
+}
+
+# xu_tag_store -> the tag store of an ND_SUM_LIT block (placeholder).
+$fn:"xu_tag_store"(int64 slot, int64 m, int64 tag) -> int64 {
+    $ret 0;
+}
+
+# xu_arm_test -> the code offset of the rel32 to patch, 0 for a wildcard (placeholder).
+$fn:"xu_arm_test"(int64 kind, int64 value) -> int64 {
+    $ret 0;
+}
+
+# xu_bind -> one binding of an arm (placeholder).
+$fn:"xu_bind"(int64 slot, int64 offset, int64 tw, int64 k, int64 m) -> int64 {
+    $ret 0;
+}
+
+# xu_arm_exit -> the jump after an arm (placeholder).
+$fn:"xu_arm_exit"() -> int64 {
+    $ret 0;
+}
+
+# xu_match_open -> the chain heads of a match (placeholder).
+$fn:"xu_match_open"() -> int64 {
+    $ret 0;
+}
+
+# xu_match_close -> the patching of the end-jump chain (placeholder).
+$fn:"xu_match_close"() -> int64 {
+    $ret 0;
+}
 # ---- part: tree_emitter ----
 # PART tree_emitter
 # LEVEL L0
@@ -16653,6 +17130,25 @@ $fn:"xz_function"(int64 fn) -> int64 {
     $if (xz_agg(nd_get(fn, 1)) != 0) {
         cg_fn_param(0, 0);
     }
+    $ret 0;
+}
+# ---- part: sum_walker ----
+# PART sum_walker
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,sum_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,sum_codegen,tree_emitter,tree_extensions,memory_walker,aggregate_walker
+# PROVIDES xj_*
+# sum_walker.vtra : the tree walker for ND_SUM_LIT and ND_MATCH with its arms and bindings
+# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
+# uses no construct of level 2 is compiled exactly as before.
+
+# xj_expr -> 1 when the node was emitted here, 0 when not mine (placeholder).
+$fn:"xj_expr"(int64 node) -> int64 {
+    $ret 0;
+}
+
+# xj_stmt -> 1 when the node was emitted here, 0 when not mine (placeholder).
+$fn:"xj_stmt"(int64 node) -> int64 {
     $ret 0;
 }
 # ---- part: driver ----

@@ -283,6 +283,8 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     $var: int64 explicit <- 0;
     $var: int64 count <- 0;
     $var: int64 under <- 0;
+    $var: ptr unitname <- st_get(SL_SRCNAME);
+    $var: ptr nextname <- 0;
     st_set(SL_AD_FAIL_DUPNAME, 0);
     st_set(SL_AD_FAIL_UNDER, 0);
     st_set(SL_AD_FAIL_RANGE, 0);
@@ -290,7 +292,11 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     explicit <- ad_enum_underlying();
     tc_expect(TK_OP_LBRACE);
     count <- ad_enum_variants(erec, explicit);
+    # closing the brace moved the cursor onto the next token, which may open the next unit: report under the name of this declaration.
+    nextname <- st_get(SL_SRCNAME);
+    dg_set_source(unitname);
     ad_enum_report(count, nline);
+    dg_set_source(nextname);
     under <- ag_enum_underlying(st_get(SL_AD_MIN), st_get(SL_AD_MAX), explicit);
     $if (sm_get(erec, SM_TYPE) == 0) {
         ag_enum_finish(erec, under);

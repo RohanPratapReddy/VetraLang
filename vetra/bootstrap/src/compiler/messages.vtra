@@ -222,6 +222,51 @@ $fn:"mg_text_g"(int64 id) -> ptr {
     $if (id == 182) { $ret "an enum name is not a value"; }
     $if (id == 183) { $ret "case label is not a variant of the switched enum"; }
     $if (id == 184) { $ret "the switch does not cover every variant and has no else"; }
+    $if (id == 185) { $ret "a payload enum cannot give its variants values"; }
+    $if (id == 186) { $ret "a payload enum cannot have an underlying integer type"; }
+    $if (id == 187) { $ret "an enum cannot contain itself by value; use a typed pointer"; }
+    $if (id == 188) { $ret "E1044 enum is larger than the maximum object size"; }
+    $if (id == 189) { $ret "an enum in a function frame is limited to 65536 bytes; declare a $static"; }
+    $if (id == 190) { $ret "a payload enum has at most 255 variants"; }
+    $if (id == 191) { $ret "a payload variant needs at least one field; write the variant without a payload"; }
+    $if (id == 192) { $ret "a variant has at most 255 payload fields"; }
+    $if (id == 193) { $ret "a payload enum cannot be an operand of this operator; use $match"; }
+    $if (id == 194) { $ret "$switch cannot test a payload enum; use $match"; }
+    $if (id == 195) { $ret "payload form does not match the variant (tuple payloads use parentheses, named payloads braces, unit variants neither)"; }
+    $if (id == 196) { $ret "wrong number of payload values for this variant"; }
+    $if (id == 197) { $ret "variant constructor does not set every field"; }
+    $if (id == 198) { $ret "variant constructor sets a field twice"; }
+    $if (id == 199) { $ret "unknown payload field"; }
+    $if (id == 200) { $ret "$match is a statement, not an expression"; }
+    $if (id == 201) { $ret "$match needs an enum, an integer or a bool value"; }
+    $if (id == 202) { $ret "a $match needs at least one arm"; }
+    $if (id == 203) { $ret "a $match has at most 4096 arms"; }
+    $if (id == 204) { $ret "pattern does not match the type of the matched value"; }
+    $if (id == 205) { $ret "pattern does not match the payload of the variant"; }
+    $if (id == 206) { $ret "unknown payload field in pattern"; }
+    $if (id == 207) { $ret "pattern does not name every payload field; end it with .. to ignore the rest"; }
+    $if (id == 208) { $ret "payload field named twice in a pattern"; }
+    $if (id == 209) { $ret "a name is bound twice in one pattern"; }
+    $if (id == 210) { $ret "this arm repeats an earlier pattern"; }
+    $ret "unknown message";
+}
+
+# mg_text_h(id) -> address of the text of ids 211..240, or the unknown-message text.
+$fn:"mg_text_h"(int64 id) -> ptr {
+    $if (id == 211) { $ret "this arm can never run"; }
+    $if (id == 212) { $ret "the match does not cover every case and has no _ arm; missing:"; }
+    $if (id == 213) { $ret "pattern literal does not fit the matched type"; }
+    $if (id == 214) { $ret "this pattern form is not provided; use a variant, a literal or _"; }
+    $if (id == 215) { $ret "only the @lang attribute is provided, and only after an enum name"; }
+    $if (id == 216) { $ret "unknown @lang marker; use \"option\" or \"result\""; }
+    $if (id == 217) { $ret "this enum does not have the shape its @lang marker requires"; }
+    $if (id == 218) { $ret "a second enum carries the same @lang marker"; }
+    $if (id == 219) { $ret "no function matches this method call"; }
+    $if (id == 220) { $ret "this method call matches more than one function"; }
+    $if (id == 221) { $ret "this method takes its receiver by reference and the receiver cannot be addressed"; }
+    $if (id == 222) { $ret "a function without parameters cannot share its name with another function"; }
+    $if (id == 223) { $ret "no function of this name accepts the type of the first argument"; }
+    $if (id == 224) { $ret "an overloaded function name cannot be used as a value"; }
     $ret "unknown message";
 }
 
@@ -233,14 +278,15 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
-    $if (id >= 181 && id <= 184) { $ret mg_text_g(id); }
+    $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
+    $if (id >= 211 && id <= 224) { $ret mg_text_h(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
     $if (id < 1 || id > MSG_COUNT) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).

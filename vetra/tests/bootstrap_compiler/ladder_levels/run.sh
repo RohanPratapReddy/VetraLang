@@ -2,7 +2,7 @@
 # tests/bootstrap_compiler/ladder_levels/run.sh : the conformance corpus of the language levels above the primitive level. Format: FORMAT.md.
 # Usage: sh run.sh [category ...]     Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler),
 #   PRIMITIVE (reference), CASES (case root, default cases/), ENFORCE_MIN=1 (a category with fewer cases than its CATEGORY min fails),
-#   QUICK=1 (every fourth case), TMPDIR. POSIX sh + coreutils + awk only. One line FAIL ladder_levels/<name>: <detail> per failure.
+#   QUICK=1 (every fourth case), TMPDIR. A CATEGORY key lang=N sets the default --lang of the category (1 when absent); <name>.same is a written-out twin. POSIX sh + coreutils + awk only. One line FAIL ladder_levels/<name>: <detail> per failure.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 PRIM=$(cd "$HERE/../../primitive" && pwd)
@@ -23,11 +23,12 @@ CASES=${CASES:-$HERE/cases}
 W=$T_DIR/w
 mkdir -p "$W"
 
-# flags_of <base> -> options of the case: the content of <base>.flags, with "--lang 1" added unless the file names --lang
+# flags_of <base> -> options of the case: the content of <base>.flags, with "--lang N" added unless the file names --lang; N is the lang= value of
+# the CATEGORY file of the category being run (CATLANG, 1 when the file or the key is absent)
 flags_of() {
     f=
     [ -f "$1.flags" ] && f=$(cat "$1.flags")
-    case " $f " in *" --lang "*) ;; *) f="--lang 1 $f" ;; esac
+    case " $f " in *" --lang "*) ;; *) f="--lang ${CATLANG:-1} $f" ;; esac
     echo "$f"
 }
 
@@ -72,7 +73,16 @@ run_case() {
             || { t_fail "$nm" "the level-0 twin was rejected by the primitive compiler: $(head -c 200 "$W/tw.err" | tr '\n' '|')"; return; }
         cmp -s "$W/o" "$W/tw" || { t_fail "$nm" "binary differs from the level-0 twin"; return; }
     fi
-    if [ -f "$base.out" ] || [ -f "$base.rc" ] || [ -f "$base.err" ] || [ ! -f "$base.twin" ]; then
+    if [ -f "$base.same" ]; then
+        # the written-out twin of a method or overload case: compiled with <base>.same.flags (default --lang 1), the binary must be identical
+        sf=; [ -f "$base.same.flags" ] && sf=$(cat "$base.same.flags")
+        case " $sf " in *" --lang "*) ;; *) sf="--lang 1 $sf" ;; esac
+        # shellcheck disable=SC2086
+        env -i "$CANDIDATE" "$base.same" -o "$W/sm" $sf > /dev/null 2> "$W/sm.err" </dev/null \
+            || { t_fail "$nm" "the written-out program was rejected: $(head -c 200 "$W/sm.err" | tr '\n' '|')"; return; }
+        cmp -s "$W/o" "$W/sm" || { t_fail "$nm" "binary differs from the written-out program"; return; }
+    fi
+    if [ -f "$base.out" ] || [ -f "$base.rc" ] || [ -f "$base.err" ] || { [ ! -f "$base.twin" ] && [ ! -f "$base.same" ]; }; then
         args=; [ -f "$base.args" ] && args=$(cat "$base.args" | tr '\n' ' ')
         inp=/dev/null; [ -f "$base.in" ] && inp=$base.in
         ( ulimit -v 1048576; cd "$W" && cp o prog && chmod 755 prog && env -i timeout 5 ./prog $args > p.out 2> p.err < "$inp" ); prc=$?
@@ -92,6 +102,11 @@ for cdir in "$CASES"/*/; do
     cat=$(basename "$cdir")
     if [ -n "$want_cats" ]; then case " $want_cats " in *" $cat "*) ;; *) continue ;; esac; fi
     n=0
+    CATLANG=1
+    if [ -f "$cdir/CATEGORY" ]; then
+        cl=$(sed -n 's/^lang=//p' "$cdir/CATEGORY" | head -n 1)
+        case $cl in ''|*[!0-9]*) ;; *) CATLANG=$cl ;; esac
+    fi
     for f in "$cdir"*.vtra "$cdir"*.case/main.vtra; do
         [ -f "$f" ] || continue
         case $f in *.twin.vtra) continue ;; esac
