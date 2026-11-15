@@ -501,8 +501,9 @@ An installed tree failing `vre-verify` is **not repaired at run time**; the laun
 | R6-VRE-13 | CA bundle source and cadence | distribution-owned, operator replaceable |
 | R6-VRE-14 | locale and time-zone data formats | catalogs plus compiled zone database with a version file |
 | R6-VRE-17 | native library signature format | detached signature checked against `trust.yml` |
+| R6-VRE-18 | DCVBF acceptance and `dcvbf.*` policy keys | VRE reads DCVBF like VBF; launcher never back-converts; see `5` Section 4.7 and `6` Section 6.6 |
 
-The remaining ids (R6-VRE-02, 04..06, 08..12, 15, 16) are defined in the sibling files that own the topic.
+The remaining ids (R6-VRE-02, 04..06, 08..12, 15, 16) are defined in the sibling files that own the topic; `R6-VRE-18` (DCVBF acceptance and `dcvbf.*` keys) is defined in `vre/5` Section 4.7 and `vre/6` Section 6.6.
 
 `R6-VRE-17` has a design in the code sealing set (detached `.vsig` of native libraries against `trust.yml` scope `native`); the seal ids are `R7-SEAL-01` to `R7-SEAL-21` (`R7-SEAL-07`, the VBF integration contract, is resolved by the VBF set) ([`../seal/10-conformance-failure-modes-and-pending.md`](../seal/10-conformance-failure-modes-and-pending.md) Section 6).
 

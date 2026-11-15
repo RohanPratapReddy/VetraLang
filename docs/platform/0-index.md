@@ -415,7 +415,7 @@ Each series is listed with its subjects in the file named in the last column; th
 | Series | Range | Owner | Where the list is |
 | :--- | :--- | :--- | :--- |
 | `R6-VVM-nn` | 01 to 12 | VVM set | [`vvm/14-versioning-and-compatibility.md`](vvm/14-versioning-and-compatibility.md) Section 9 |
-| `R6-VRE-nn` | 01 to 17 | VRE set | [`vre/1-runtime-contents-and-installed-layout.md`](vre/1-runtime-contents-and-installed-layout.md) Section 11 |
+| `R6-VRE-nn` | 01 to 18 | VRE set | [`vre/1-runtime-contents-and-installed-layout.md`](vre/1-runtime-contents-and-installed-layout.md) Section 11 |
 | `R6-VDK-nn` | 01 to 21 | VDK set | [`vdk/15-versioning-compatibility-and-conformance.md`](vdk/15-versioning-compatibility-and-conformance.md) Section 9 |
 | `R7-SEAL-nn` | 01 to 21 | seal set (files 1 to 10) | [`seal/10-conformance-failure-modes-and-pending.md`](seal/10-conformance-failure-modes-and-pending.md) Section 6 |
 | `R8-VBF-nn` | 01 to 26 | VBF set | [`vbf/23-implementation-status-and-pending-conventions.md`](vbf/23-implementation-status-and-pending-conventions.md) Section 3 (Section 3.1 cites the DCVBF ids that touch VBF) |
@@ -424,7 +424,7 @@ Each series is listed with its subjects in the file named in the last column; th
 | `R11-NAME-nn` | 01 to 07 | naming conventions | [`../conventions/naming-and-identifiers.md`](../conventions/naming-and-identifiers.md) Section 13 |
 | `R12-STR-nn` | 01 to 15 | strings and encoding (std strings library) | [`../std/core/std-string-methods-library.md`](../std/core/std-string-methods-library.md) Section 30 |
 
-Status of the cross-set ids: `R7-SEAL-07` (the VBF integration contract) is resolved by the VBF set; `R7-SEAL-10` and `R7-SEAL-11` are resolved for the VC parts by `seal/11` to `seal/22`; `R7-SEAL-21` is resolved for the DCVBF payload binding and the container-level recovery-wrap records and still reserved for an X.509 interoperability profile; `R7-SEAL-05` and `R10-DCV-12` (registration of `SealError`, `VcError`, `DcvbfError`) are done in the conventions; `R10-DCV-13` (CLI transcription) is done in `docs/cli` and leaves the CLI ids `R9-CLI-13` to `R9-CLI-17` pending; `R8-VBF-16` is partly resolved by `R11-NAME-01` to `03`.
+Status of the cross-set ids: `R7-SEAL-07` (the VBF integration contract) is resolved by the VBF set; `R7-SEAL-10` and `R7-SEAL-11` are resolved for the VC parts by `seal/11` to `seal/22`; `R7-SEAL-21` is resolved for the DCVBF payload binding and the container-level recovery-wrap records and still reserved for an X.509 interoperability profile; `R7-SEAL-05` and `R10-DCV-12` (registration of `SealError`, `VcError`, `DcvbfError`) are done in the conventions; `R10-DCV-13` (CLI transcription) is done in `docs/cli` and leaves the CLI ids `R9-CLI-13` to `R9-CLI-17` pending except `R9-CLI-14` (exit status of signature, trust and revocation class `VcError`: `65`, RESOLVED); `R8-VBF-16` is partly resolved by `R11-NAME-01` to `03`.
 
 ---
 

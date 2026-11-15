@@ -92,7 +92,7 @@ Custom profiles declared in `registrar.pkg.yml` (`$profile: ($name <- "ci_fuzz";
 | `8` | Registry / network / signature failure during `pkg *` (`ERR_CLI_REGISTRY_UNREACHABLE`, `ERR_CLI_OFFLINE_CACHE_MISS`, `ERR_CLI_REGISTRY_SIGNATURE_MISMATCH`, `ERR_CLI_ARCHIVE_REJECTED`) | `9` | Lint/format policy violation (`vetra lint --deny-warnings`, `fmt --check`) with no compile error |
 | `10` | Fuzz target crash artifact written (`vetra fuzz`) | `11` | `vetra doc --test` doctest failure |
 | `64`, `68`–`78` | Reserved: BSD `sysexits.h` parity for embedders (`EX_USAGE=64` ... `EX_CONFIG=78`); never emitted by `vetra` | `128`+ | POSIX signal termination `128 + signo` (Section 5.3) |
-| `65` | Image or container **rejected** before it ran: VVM verifier rejection, sealed container refused by the seal layer (`SealError`), negative `vetra seal verify` (Section 1.2.2) | `66` | Image or container file unreadable (Section 1.2.2) |
+| `65` | Image or container **rejected** before it ran: VVM verifier rejection, sealed container refused by the seal layer (`SealError`), negative `vetra seal verify`; signature, trust or revocation class failures of `vetra vc` and `vetra dcvbf` (R9-CLI-14, RESOLVED: `8` stays the registry and network class; Section 1.2.2) | `66` | Image or container file unreadable (Section 1.2.2) |
 | `67` | Image cannot be loaded (structure, arena, unresolved module; Section 1.2.2) | | |
 
 Exit status is the **numerically smallest class that applies** when several fail in one invocation, except that signal exits (`128`+) and `5`/`6` runtime traps always win over `1`/`4`/`9`. `65`/`66`/`67` are launcher outcomes: they cannot co-occur with a build class in one command (a failed implicit build never reaches the launcher). `ExitCode` (`$std::devtools::cli`) is the typed mirror of this table (exempt from `@error_band`, registry §8.13; the discriminants are process statuses, not registry codes).
@@ -102,7 +102,7 @@ The `64`–`78` range was reserved for embedders and said to be "never emitted b
 
 | Status | Meaning | Emitted by |
 | :-: | :--- | :--- |
-| `65` | verifier rejection of a `.vmar`; a sealed container or sealed image refused before running (any `SealError` raised by the verification gate); negative result of `vetra seal verify` | `vvm run\|verify\|debug`, `vre run`, `vetra run` / `vetra debug` on the `vm` engine, `vetra exec` on a sealed wrapper, `vetra seal verify\|inspect`, `vetra image verify` |
+| `65` | verifier rejection of a `.vmar`; a sealed container or sealed image refused before running (any `SealError` raised by the verification gate); negative result of `vetra seal verify`; signature, trust or revocation class `VcError` of `vetra vc` and `vetra dcvbf` (R9-CLI-14, RESOLVED: one rule, signature, trust and revocation failures exit `65` while `8` stays the registry and network class) | `vvm run\|verify\|debug`, `vre run`, `vetra run` / `vetra debug` on the `vm` engine, `vetra exec` on a sealed wrapper, `vetra seal verify\|inspect`, `vetra image verify` |
 | `66` | image or container file unreadable | same |
 | `67` | image failed to load: structure, arena allocation, unresolved module (`ERR_MOD_001`) | same |
 
@@ -1167,7 +1167,7 @@ Transcribed from [`../platform/seal/22-vc-cli-commands.md`](../platform/seal/22-
 | `vetra dcvbf rewrap`, `approve` | add or remove recovery recipients; an approver contributes a share (dual control) | `ASYNC` |
 | `vetra seal rewrap --recovery` | the same edit on the container-level recovery-wrap records of a sealed DCVBF container | `ASYNC` |
 
-Exit statuses reuse the existing classes (`1` for `DcvbfError` and for structure, chain, validity and scope class `VcError`; `2` for flag and magic errors; `4` for `inspect --exit-code`; `8` as proposed for signature, trust and revocation class `VcError`, see conflict 6 of the reference file Section 10.2; `130` interrupted). **No new status and no `ERR_CLI_*` condition is added.**
+Exit statuses reuse the existing classes (`1` for `DcvbfError` and for structure, chain, validity and scope class `VcError`; `2` for flag and magic errors; `4` for `inspect --exit-code`; `65` for signature, trust and revocation class `VcError` (R9-CLI-14, RESOLVED; conflict 6 of the reference file Section 10.2); `130` interrupted). **No new status and no `ERR_CLI_*` condition is added.**
 
 ---
 
@@ -1221,7 +1221,7 @@ vetra inspect <file> [--json]       # sniffs the magic and dispatches; read-only
 | R9-CLI-11 | profiling of sealed code | `vetra profile` behaviour by debug level (debug doc Section 11.3) |
 | R9-CLI-12 | `--json` shapes | seal, keys and VBF command records and the `seal` object of run records (reference file Section 8.3, debug doc Section 11.7) |
 | R9-CLI-13 | `vetra vc` command family | names, subcommands and flags transcribed from [`../platform/seal/22-vc-cli-commands.md`](../platform/seal/22-vc-cli-commands.md) (reference file Section 4.3); owner id R10-DCV-13 |
-| R9-CLI-14 | exit statuses of `vetra vc` and `vetra dcvbf` for signature, trust and revocation class errors | the owner proposal is `8`; the precedent of reference file Sections 6.8 and 8.1 is `65` for launcher and `seal verify` rejections; recorded as conflict 6 there, no new status either way |
+| R9-CLI-14 | exit statuses of `vetra vc` and `vetra dcvbf` for signature, trust and revocation class errors | **RESOLVED**: `65` (the launcher-rejection status of Section 1.2.2, as for `seal verify`), because `8` is the registry and network class; recorded as conflict 6 of the reference file Section 10.2; no new status |
 | R9-CLI-15 | `vetra dcvbf` command family and `vetrac emit-dcvbf` | transcribed from [`../platform/dcvbf/13-cli-commands.md`](../platform/dcvbf/13-cli-commands.md) (reference file Section 4.4); extension `.dcvbf` is R10-DCV-07 |
 | R9-CLI-16 | `vetra seal rewrap --recovery`, `vetra dcvbf rewrap` and `approve` | recovery-wrap record edits; approval file format is R10-DCV-04 |
 | R9-CLI-17 | formatter version identity of `vetra fmt` | `--print-ident`, `--ident=<fmt_ident>`, JSON key `fmt_ident` (Section 3.3); owner id R10-DCV-02 |

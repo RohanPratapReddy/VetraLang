@@ -245,6 +245,19 @@ Service ids are those of the VVM native table (the implemented host has six; the
 7  freeze: the result is the immutable capability set of this VM instance
 ```
 
+## 6.6 DCVBF Modules and Recovery Policy (design, PENDING CONVENTION R6-VRE-18)
+
+A VRE reads a DCVBF module like a VBF module: the required feature bit 12 `DCV` is accepted, the module passes the same sealing checks and trust levels as any other (Section 5.2), and the recovery sections are never needed to run or to rematerialize, so they are never decrypted at run time and cause no new trust check. `trust.yml` gains no new file and no new scope for running; the `source-recovery` scope of a Vetra Certificate matters only to source recovery.
+
+| Rule | Statement |
+| :--- | :--- |
+| launcher never back-converts | `vre run`, `vre verify`, `vre rematerialize` and the embedding API never produce source from a DCVBF module, whatever the policy keys say; only `vetra dcvbf decompile` in the VDK does, with a Vetra Certificate that carries the `source-recovery` scope |
+| `dcvbf.allow_back_conversion` | default `false`; a ceiling key (a layer cannot relax what an administrator layer set) |
+| `dcvbf.recovery_authority` | key reference of the authority whose certificates may authorize recovery on this installation |
+| `dcvbf.require_vc_scope` | default `source-recovery` |
+| failures | signature, trust and revocation class failures of a certificate exit `65` (R9-CLI-14, RESOLVED) |
+
+Key catalog: [`5-runtime-configuration-system.md`](5-runtime-configuration-system.md) Section 4.7. Authorization and audit: [`../dcvbf/10-recovery-authorization-rules.md`](../dcvbf/10-recovery-authorization-rules.md), [`../dcvbf/11-relation-to-sealing.md`](../dcvbf/11-relation-to-sealing.md), [`../seal/18-vc-recovery-authorization-workflow-and-audit-log.md`](../seal/18-vc-recovery-authorization-workflow-and-audit-log.md).
 The frozen set is what the native bridge consults at every `CALL_NATIVE`; the check is a bit-set test, not a policy re-evaluation.
 
 ---
@@ -468,6 +481,7 @@ Seal failures (design) are values of `SealError` (`E7640..E7659`), exit `65` at 
 | R6-VRE-06 | crash dump format and audit sink |
 | R6-VRE-10 | per-profile limit defaults for `slim`, `server`, `embedded` |
 | R6-VRE-04 | `engine.host_aware` key |
+| R6-VRE-18 | DCVBF acceptance and the `dcvbf.*` policy keys (Section 6.6) |
 | R6-VVM-06 | signature chain format |
 
 ---

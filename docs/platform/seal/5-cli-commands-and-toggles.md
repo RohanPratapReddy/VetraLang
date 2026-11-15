@@ -287,7 +287,7 @@ No new process exit status is introduced; existing classes are reused.
 | revocation or registry feed unreachable in `strict` | `ERR_SEAL_SIGNER_REVOKED` (cause: data unavailable) | `65` | the feed fetch itself in `keys sync-revocations` is `ERR_CLI_REGISTRY_UNREACHABLE`, exit `8` |
 | entropy failure at key creation | `ERR_CRYPTO_ENTROPY_FAILURE` | `1` | std code |
 | timeout waiting for a concurrent rematerialization | `ERR_SEAL_LOCK_TIMEOUT` | `1` | |
-| `vetra seal rewrap --recovery` refused or failed | a `DcvbfError` member (`E7680..E7699`) or a `VcError` member of the new recipient's VC (`E7660..E7679`) | `1` (`8` for a `VcError` of signature, trust or revocation class, as in [`22-vc-cli-commands.md`](22-vc-cli-commands.md) Section 10) | no new status |
+| `vetra seal rewrap --recovery` refused or failed | a `DcvbfError` member (`E7680..E7699`) or a `VcError` member of the new recipient's VC (`E7660..E7679`) | `1` (`65` for a `VcError` of signature, trust or revocation class, as in [`22-vc-cli-commands.md`](22-vc-cli-commands.md) Section 10) | no new status |
 | source recovery denied inside a seal operation (`vetra seal export --what=source`) | `ERR_SEAL_GRANT_REQUIRED` with a `VcError` or `DcvbfError` as cause ([`6-verification-pipeline-and-error-codes.md`](6-verification-pipeline-and-error-codes.md) Section 7.5) | `1` | debug and export class |
 | signals | POSIX signal | `128 + signo` | unchanged |
 

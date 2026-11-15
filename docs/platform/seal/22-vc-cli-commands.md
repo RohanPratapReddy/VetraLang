@@ -66,7 +66,7 @@ vetra vc verify <vc-file>... [--purpose=<scope>] [--module=<path>] [--publisher=
                 [--warn-separation] [--json]
 ```
 
-Runs the validation algorithm of [`14-vc-chains-trust-stores-and-validation.md`](14-vc-chains-trust-stores-and-validation.md) Section 6 and prints the chain, the effective scopes and constraints, `valid_until`, revocation age and warnings. `--at` sets the validation time for audits (not for recovery operations, which always use the current time). `--chain-only` stops after step 8 (no revocation, no purpose). Exit `0` valid; `1` invalid with the `VcError`; `8` for signature or trust class errors.
+Runs the validation algorithm of [`14-vc-chains-trust-stores-and-validation.md`](14-vc-chains-trust-stores-and-validation.md) Section 6 and prints the chain, the effective scopes and constraints, `valid_until`, revocation age and warnings. `--at` sets the validation time for audits (not for recovery operations, which always use the current time). `--chain-only` stops after step 8 (no revocation, no purpose). Exit `0` valid; `1` invalid with the `VcError`; `65` for signature, trust or revocation class errors (R9-CLI-14, RESOLVED).
 
 # 4. `vetra vc revoke`
 
@@ -126,11 +126,11 @@ Proposals under the `seal.yml` policy mechanism (R7-SEAL-04): `vc.default_validi
 | bad flag or argument | `ERR_CLI_BAD_FLAG` | `2` |
 | input is not a VC, CSR or `VRL` (bad magic) | `ERR_CLI_EXEC_BINARY_INVALID` | `2` |
 | `VcError` of structure, chain, validity, scope class | [`19-vc-error-enum.md`](19-vc-error-enum.md) | `1` |
-| `VcError` of signature, trust, revocation class (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | same | `8` |
+| `VcError` of signature, trust, revocation class (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | same | `65` |
 | key store failure | `ERR_VC_KEY_UNAVAILABLE` | `1` |
 | interrupted | none | `130` |
 
-The smallest applicable class wins, as in the CLI table; signal exits win.
+Rule (R9-CLI-14, RESOLVED): signature, trust and revocation failures of sealed, DCVBF and VC inputs exit with `65`, the image-launcher rejection status already used by the seal set and the CLI, because `8` is reserved for the registry and network class (registry, offline and download failures keep `8`). The smallest applicable class wins, as in the CLI table; signal exits win.
 
 # 11. Examples
 

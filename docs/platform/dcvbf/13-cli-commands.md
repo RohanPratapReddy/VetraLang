@@ -151,11 +151,12 @@ These keys are proposals under R7-SEAL-04's `seal.yml` mechanism ([`../seal/5-cl
 | bad flag or argument | `ERR_CLI_BAD_FLAG` | `2` |
 | input is not a VBF or DCVBF container | `ERR_CLI_EXEC_BINARY_INVALID` | `2` |
 | `DcvbfError` of any kind | [`12-dcvbf-error-enum.md`](12-dcvbf-error-enum.md) | `1` |
-| `VcError` of signature, chain or trust class as cause | [`../seal/19-vc-error-enum.md`](../seal/19-vc-error-enum.md) | `8` |
+| `VcError` of signature, trust or revocation class as cause (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | [`../seal/19-vc-error-enum.md`](../seal/19-vc-error-enum.md) | `65` |
+| `VcError` of structure, chain, validity or scope class as cause | [`../seal/19-vc-error-enum.md`](../seal/19-vc-error-enum.md) | `1` |
 | `inspect` finding "recovery policy 1 without wraps" with `--exit-code` | none | `4` |
 | interrupted | none | `130` |
 
-The smallest applicable class wins, as in the CLI table; signal exits win.
+Rule (R9-CLI-14, RESOLVED): signature, trust and revocation failures of sealed, DCVBF and VC inputs exit with `65`, the image-launcher rejection status already used by the seal set and the CLI, because `8` is reserved for the registry and network class (registry, offline and download failures keep `8`). The smallest applicable class wins, as in the CLI table; signal exits win.
 
 # 11. Examples
 

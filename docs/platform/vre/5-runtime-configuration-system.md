@@ -143,6 +143,16 @@ Types: `u32`, `bool`, `size` (`512M`, `2G`, `10GiB`), `duration` (`250ms`, `30s`
 | `net.timeout` | duration | `30s` | per-request deadline |
 | `net.http_proxy` | URL | env `HTTPS_PROXY` | proxy |
 
+## 4.7 DCVBF Policy Keys (design, PENDING CONVENTION R6-VRE-18)
+
+A VRE reads DCVBF modules like VBF modules (required feature bit 12 `DCV` accepted; recovery sections never needed to run or rematerialize). The keys only gate what the runtime tooling will *offer*; the launcher never back-converts to source, whatever the keys say (only `vetra dcvbf decompile` in the VDK does, with a Vetra Certificate). Rules and trust: [`6-memory-limits-security-policy-and-diagnostics.md`](6-memory-limits-security-policy-and-diagnostics.md) Section 6.6; [`../dcvbf/10-recovery-authorization-rules.md`](../dcvbf/10-recovery-authorization-rules.md); [`../dcvbf/11-relation-to-sealing.md`](../dcvbf/11-relation-to-sealing.md); [`../seal/18-vc-recovery-authorization-workflow-and-audit-log.md`](../seal/18-vc-recovery-authorization-workflow-and-audit-log.md).
+
+| Key | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `dcvbf.allow_back_conversion` | bool | `false` | ceiling key: permit source recovery of DCVBF modules on this installation by the VDK tool; it has no effect on `vre` itself, which never back-converts |
+| `dcvbf.recovery_authority` | key ref | none | the key (alias, `key_id`, or `.vkey` file) of the recovery authority whose Vetra Certificates are accepted for source recovery; resolved through `trust.yml` |
+| `dcvbf.require_vc_scope` | string | `source-recovery` | the certificate scope a recovery request must carry |
+
 ---
 
 # 5. Key Catalog: `limits.yml`
@@ -354,6 +364,7 @@ modules:
 | :-- | :--- | :--- |
 | R6-VRE-04 | runtime configuration file names and keys | the four files and the catalogs of Sections 4-7 |
 | R6-VRE-02 | runtime-only flags and variables | see the launcher file |
+| R6-VRE-18 | DCVBF acceptance and policy keys `dcvbf.allow_back_conversion`, `dcvbf.recovery_authority`, `dcvbf.require_vc_scope` | Section 4.7; launcher never back-converts |
 | R6-VVM-06 | signature chain format | until the chain exists, `verify.require_signed: true` rejects every image because the implemented build rejects `SIGNED` images and the chain verifier is absent |
 
 ---

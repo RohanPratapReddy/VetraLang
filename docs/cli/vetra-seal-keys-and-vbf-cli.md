@@ -335,11 +335,11 @@ Proposals under the `seal.yml` policy mechanism (R7-SEAL-04): `vc.default_validi
 | bad flag or argument | `ERR_CLI_BAD_FLAG` | `2` |
 | input is not a VC, CSR or `VRL` (bad magic) | `ERR_CLI_EXEC_BINARY_INVALID` | `2` |
 | `VcError` of structure, chain, validity, scope class | [`19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) | `1` |
-| `VcError` of signature, trust, revocation class (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | same | `8` |
+| `VcError` of signature, trust, revocation class (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | same | `65` |
 | key store failure | `ERR_VC_KEY_UNAVAILABLE` | `1` |
 | interrupted | none | `130` |
 
-The smallest applicable class wins, as in the CLI table; signal exits win.
+Rule (R9-CLI-14, RESOLVED): signature, trust and revocation failures of sealed, DCVBF and VC inputs exit with `65`, the image-launcher rejection status of Section 8.1 and the seal set, because `8` is the registry and network class (registry, offline and download failures keep `8`). The smallest applicable class wins, as in the CLI table; signal exits win.
 
 ### 4.3.11 Examples
 
@@ -360,7 +360,7 @@ vetra vc revoke --serial=59fe540bdd30885049529523762a84b6 --issuer-key-id=d5b55f
 ```
 
 
-Consistency notes: the exit classes above are those of Section 8.1 and no new process status is introduced; the use of `8` for signature, trust and revocation class `VcError` members is the owner proposal and differs from the `65` that Section 8.1 assigns to launcher and `seal verify` rejections, see conflict 6 of Section 10.2 (**R9-CLI-14**). The `VcError` enum (`E7660..E7679`) is a library enum of the crypto block, not a `CliToolError` member.
+Consistency notes: the exit classes above are those of Section 8.1 and no new process status is introduced; signature, trust and revocation class `VcError` members exit `65`, as Section 8.1 assigns to launcher and `seal verify` rejections (conflict 6 of Section 10.2, **R9-CLI-14, RESOLVED**). The `VcError` enum (`E7660..E7679`) is a library enum of the crypto block, not a `CliToolError` member.
 
 ## 4.4 `vetra dcvbf` (Recoverable Bytecode)
 
@@ -494,14 +494,15 @@ These keys are proposals under R7-SEAL-04's `seal.yml` mechanism ([`../seal/5-cl
 
 | Situation | Entry | Exit |
 | :--- | :--- | :-: |
-| bad flag or argument | `ERR_CLI_BAD_FLAG` | `2` |
 | input is not a VBF or DCVBF container | `ERR_CLI_EXEC_BINARY_INVALID` | `2` |
+| bad flag or argument | `ERR_CLI_BAD_FLAG` | `2` |
+| `VcError` of signature, trust or revocation class as cause (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | [`../seal/19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) | `65` |
+| `VcError` of structure, chain, validity or scope class as cause | same | `1` |
 | `DcvbfError` of any kind | [`12-dcvbf-error-enum.md`](../platform/dcvbf/12-dcvbf-error-enum.md) | `1` |
-| `VcError` of signature, chain or trust class as cause | [`../seal/19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) | `8` |
 | `inspect` finding "recovery policy 1 without wraps" with `--exit-code` | none | `4` |
 | interrupted | none | `130` |
 
-The smallest applicable class wins, as in the CLI table; signal exits win.
+Rule (R9-CLI-14, RESOLVED): signature, trust and revocation failures of sealed, DCVBF and VC inputs exit with `65`, the image-launcher rejection status of Section 8.1 and the seal set, because `8` is the registry and network class (registry, offline and download failures keep `8`). The smallest applicable class wins, as in the CLI table; signal exits win.
 
 ### 4.4.11 Examples
 
@@ -815,7 +816,7 @@ The option tables are owned by [`../platform/vvm/12-launcher-command-line-and-en
 | entropy failure at key creation | `ERR_CRYPTO_ENTROPY_FAILURE` (std) | `1` |
 | timeout waiting for a concurrent rematerialization | `ERR_SEAL_LOCK_TIMEOUT` | `1` |
 | `vetra vc ...` structure, chain, validity or scope class `VcError`; key store failure `ERR_VC_KEY_UNAVAILABLE` | a `VcError` member | `1` (Section 4.3.10) |
-| `vetra vc ...` and `vetra dcvbf ...` signature, trust or revocation class `VcError` (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | a `VcError` member | `8` as proposed by the owner sets; see conflict 6 of Section 10.2 (**R9-CLI-14**) |
+| `vetra vc ...` and `vetra dcvbf ...` signature, trust or revocation class `VcError` (`ERR_VC_SIGNATURE_INVALID`, `ERR_VC_ISSUER_UNKNOWN`, `ERR_VC_REVOKED`, `ERR_VC_TRUST_STORE`) | a `VcError` member | `65` (R9-CLI-14, RESOLVED: the launcher-rejection status, not the registry/network `8`; conflict 6 of Section 10.2) |
 | `vetra dcvbf ...` `DcvbfError` of any kind; `vetra seal rewrap --recovery` refused | a `DcvbfError` member | `1` (Section 4.4.10) |
 | `vetra dcvbf inspect --exit-code` finding "recovery policy 1 without wraps" | none | `4` |
 | source recovery denied inside a seal operation | `ERR_SEAL_GRANT_REQUIRED` (cause a `VcError` or `DcvbfError`) | `1` |
@@ -915,7 +916,7 @@ $test: "floor_cannot_be_lowered_and_ceiling_clips" {
 | R9-CLI-11 | profiling of sealed code by debug level |
 | R9-CLI-12 | `--json` shapes of seal, keys and VBF commands and the `seal` object of run records |
 | R9-CLI-13 | `vetra vc` command family: names, subcommands and flags (transcribed in Section 4.3 from seal file 22; owner id `R10-DCV-13`) |
-| R9-CLI-14 | exit statuses of `vetra vc` and `vetra dcvbf` for signature, trust and revocation class errors: the owner proposal is `8`, the precedent of Sections 6.8 and 8.1 is `65` for rejections by launchers and `seal verify`; one table is to be chosen (no new status either way) |
+| R9-CLI-14 | **RESOLVED**: signature, trust and revocation class errors of `vetra vc`, `vetra dcvbf` and sealed inputs exit `65` (launcher-rejection status); `8` stays the registry and network class; no new status |
 | R9-CLI-15 | `vetra dcvbf` command family and the `vetrac emit-dcvbf` spelling (Section 4.4 from DCVBF file 13; owner id `R10-DCV-13`); file extension `.dcvbf` is `R10-DCV-07` |
 | R9-CLI-16 | `vetra seal rewrap --recovery` and `vetra dcvbf rewrap`, `approve` (the approval file format is `R10-DCV-04`) |
 | R9-CLI-17 | formatter version identity for `vetra fmt` (`fmt_ident`, `--print-ident`, `--ident`, JSON key `fmt_ident`); owner id `R10-DCV-02` |
@@ -931,7 +932,7 @@ The complete list of `R9-CLI-nn` is architecture document Section 9.3.
 | 3 | `--verify off` of the VRE launcher | unchanged; sealing never widens it |
 | 4 | `CliToolError` is full | no `ERR_CLI_*` added; `SealError` is a separate enum |
 | 5 | the seal set maps launcher rejection to `65`, inside the range the CLI reserved for embedders | resolved by assigning `65`–`67` to the image-launcher family (architecture document Section 1.2.2) |
-| 6 | the VC and DCVBF proposals map signature, trust and revocation class `VcError` to exit `8` (Sections 4.3.10 and 4.4.10, transcribed unchanged), while Section 6.8 declined the VBF proposal of `8` for the same class of failure of `vre rematerialize` because `8` is the registry and network class and the seal set maps rejections to `65` | **recorded, not resolved**: both mappings are quoted as written by their owners; the choice is `R9-CLI-14`; neither introduces a new status |
+| 6 | the VC and DCVBF proposals mapped signature, trust and revocation class `VcError` to exit `8` (Sections 4.3.10 and 4.4.10, transcribed unchanged), while Section 6.8 declined the VBF proposal of `8` for the same class of failure of `vre rematerialize` because `8` is the registry and network class and the seal set maps rejections to `65` | **RESOLVED (owner default, R9-CLI-14)**: exit `65` for signature, trust and revocation class `VcError` of `vc`, `dcvbf` and sealed inputs; `8` stays the registry and network class; no new status |
 | 7 | the build-plan addendum of 2026-11-15 names a `vetra unseal` command and the CLI families `seal`, `keys`, `vbf`; the seal set deliberately defines no unseal command and the families `vc` and `dcvbf` are additions | the seal set governs (`vetra seal export` is the only decrypt-to-disk path, `vetra dcvbf decompile` the only source-recovery path); Sections 4.3 and 4.4 are the additions |
 | 8 | the CLI document spelled `--seal-payload=vbf\|source\|none`, the seal set and the DCVBF set also define `dcvbf` | corrected in Sections 2.2 and 4.1: `vbf\|dcvbf\|source\|none` |
 

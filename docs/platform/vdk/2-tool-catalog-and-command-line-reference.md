@@ -339,7 +339,7 @@ Rules: exit status is the numerically smallest class that applies when several f
 | `bootstrap` | `0`, `1`, `7` |
 | `pkg` | `0`, `2`, `3`, `8` |
 | `doc --test` | `0`, `1`, `11` |
-| `vbf`, `dcvbf`, `vc`, `seal`, `keys` (design) | `0`, `1`, `2`, `4` (`vbf diff --exit-code`, `vbf canon --check`, `dcvbf inspect --exit-code`), `8` (`VcError` of signature, trust or revocation class in `vc` and `dcvbf`), `65` (`seal verify` negative result), `130`; **no new status** |
+| `vbf`, `dcvbf`, `vc`, `seal`, `keys` (design) | `0`, `1`, `2`, `4` (`vbf diff --exit-code`, `vbf canon --check`, `dcvbf inspect --exit-code`), `65` (`seal verify` negative result; `VcError` of signature, trust or revocation class in `vc` and `dcvbf`, R9-CLI-14 RESOLVED), `130`; **no new status** |
 
 ## 11.2 Statuses of the implemented tools
 
@@ -368,7 +368,7 @@ Rules: exit status is the numerically smallest class that applies when several f
 | C-11 | the bootstrap README and `language_ladder.md` call language level 1c "later" or "not started", while the sources, tests, plan 7 and `rungs.table` show it implemented | `vetra/bootstrap` | file 12 Section 14 (documents lag the sources) |
 | C-12 | `vetra audit ct` (constant-time audit) and `vetra verify --check-cert` are named by the engine documents and absent from the CLI documents | compilation engine 21; testing doc 4.3 | listed as gaps in file 8 |
 | C-13 | the build-plan addendum of 2026-11-15 names `vetra unseal` and the CLI families `seal`, `keys`, `vbf`; the seal set deliberately has **no** unseal command, and the VC and DCVBF families (`vetra vc`, `vetra dcvbf`) are not in the addendum | [`../seal/5-cli-commands-and-toggles.md`](../seal/5-cli-commands-and-toggles.md) Section 4.1; [`../dcvbf/13-cli-commands.md`](../dcvbf/13-cli-commands.md) | the seal set governs; the two extra families are listed in Section 3.5 and in file 13 Section 9.1 |
-| C-14 | the VBF set proposes exit `8` for a signature failure of `vre rematerialize`; the CLI document adopts `65`; the VC and DCVBF proposals use `8` for signature, trust and revocation class errors of `vc` and `dcvbf` | [`../vbf/19-tooling-and-cli-commands.md`](../vbf/19-tooling-and-cli-commands.md); [`../../cli/vetra-seal-keys-and-vbf-cli.md`](../../cli/vetra-seal-keys-and-vbf-cli.md) Section 8 | quoted as written by their owners; unification is R9-CLI-14 |
+| C-14 | the VBF set proposes exit `8` for a signature failure of `vre rematerialize`; the CLI document adopts `65`; the VC and DCVBF proposals used `8` for signature, trust and revocation class errors of `vc` and `dcvbf`, now `65` | [`../vbf/19-tooling-and-cli-commands.md`](../vbf/19-tooling-and-cli-commands.md); [`../../cli/vetra-seal-keys-and-vbf-cli.md`](../../cli/vetra-seal-keys-and-vbf-cli.md) Section 8 | **RESOLVED** (R9-CLI-14): `65` everywhere, `8` stays the registry and network class |
 
 ---
 

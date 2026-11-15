@@ -505,6 +505,7 @@ Gaps (nothing to reconcile, nothing defined): runtime LTS window, EULA wording, 
 | R6-VRE-15 | runtime conformance kit | this file |
 | R6-VRE-16 | licensing wording beyond Apache-2.0, LTS windows, export notices | install |
 | R6-VRE-17 | native library signature format | layout |
+| R6-VRE-18 | DCVBF acceptance and `dcvbf.*` policy keys | launcher, configuration, security policy |
 
 ---
 
