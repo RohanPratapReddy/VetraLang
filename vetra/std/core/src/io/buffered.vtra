@@ -1,0 +1,292 @@
+$lang: 1;
+# io/buffered.vtra : BufReader, BufWriter and LineWriter (doc sections 3, 6, 8.1, 8.2) over any Reader or Writer, with the storage supplied by the caller (doc 9.1 L3).
+#
+# BufReader holds a copy of the Reader record, the storage and the unread window [pos, filled). The BufRead surface: fill_buf, consume, read_until, read_line (the
+# line feed ends a line, a carriage return before it stays in the data: doc 8.2), skip_until, peek, next_line (terminator stripped, \n or \r\n).
+#   BufReader_new(&BufReader b, &Reader inner, &[uint8] storage)
+#   BufReader_fill_buf(&BufReader b, &str out) -> int64          0, *out = the unread bytes (empty at the end of input) or the failure
+#   BufReader_consume(&BufReader b, uint64 amt), BufReader_buffer(&BufReader b) -> str, BufReader_discard(&BufReader b)
+#   BufReader_read(&BufReader b, &[uint8] dst) -> int64, BufReader_read_exact(&BufReader b, &[uint8] dst) -> int64
+#   BufReader_read_until(&BufReader b, uint8 delim, &[uint8] out, &uint64 n) -> int64    0 (the delimiter is included; end of input ends it too) or IO_E_NOBUFS
+#   BufReader_read_line(&BufReader b, &[uint8] out, &uint64 n) -> int64, BufReader_skip_until(&BufReader b, uint8 delim, &uint64 skipped) -> int64
+#   BufReader_peek(&BufReader b, uint64 n, &str out) -> int64     at most the capacity; *out may be shorter at the end of input
+#   BufReader_next_line(&BufReader b, &[uint8] out, &uint64 n, &uint64 got) -> int64    *got 0 at the end of input; the terminator is removed from out[0:n]
+#   Reader_of_bufreader(&BufReader b, &Reader out)
+# BufWriter holds a copy of the Writer record. write buffers; a write larger than the storage goes straight through (after flushing). The first failure of the inner
+# writer is kept (sticky) and reported by the next write or flush (doc 9.3). LineWriter is a BufWriter that sends everything up to the last line feed of a write through at once and keeps what follows it buffered (Rust LineWriter).
+#   BufWriter_new(&BufWriter b, &Writer inner, &[uint8] storage), LineWriter_new(&BufWriter b, &Writer inner, &[uint8] storage)
+#   BufWriter_write(&BufWriter b, str data) -> int64 (data.len or a failure), BufWriter_write_all (the same), BufWriter_flush(&BufWriter b) -> int64, BufWriter_buffered(&BufWriter b) -> uint64
+#   Writer_of_bufwriter(&BufWriter b, &Writer out)
+
+$import: ./errors;
+$import: ./raw;
+$import: ./stream;
+
+$struct:BufReader {
+    Reader inner;
+    &[uint8] buf;
+    uint64 pos;
+    uint64 filled;
+}
+
+$fn:"BufReader_new"(&BufReader b, &Reader inner, &[uint8] storage) {
+    b.inner <- *inner;
+    b.buf <- storage;
+    b.pos <- 0;
+    b.filled <- 0;
+    $ret;
+}
+
+$fn:"BufReader_buffer"(&BufReader b) -> str { $ret b.buf[b.pos:b.filled]; }
+$fn:"BufReader_discard"(&BufReader b) { b.pos <- 0; b.filled <- 0; $ret; }
+
+$fn:"BufReader_consume"(&BufReader b, uint64 amt) {
+    $var: uint64 left <- b.filled - b.pos;
+    $if (amt > left) { amt <- left; }
+    b.pos += amt;
+    $ret;
+}
+
+$fn:"BufReader_fill_buf"(&BufReader b, &str out) -> int64 {
+    $var: int64 n <- 0;
+    $if (b.pos >= b.filled) {
+        b.pos <- 0;
+        b.filled <- 0;
+        $loop {
+            n <- b.inner.read(b.inner.ctx, b.buf[0:b.buf.len]);
+            $if (n != IO_E_INTR) { $break; }
+        }
+        $if (n < 0) { $ret n; }
+        b.filled <- n as uint64;
+    }
+    *out <- b.buf[b.pos:b.filled];
+    $ret 0;
+}
+
+$fn:"BufReader_read"(&BufReader b, &[uint8] dst) -> int64 {
+    $var: str view;
+    $var: int64 st <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    $if (b.pos >= b.filled && dst.len >= b.buf.len) {
+        $loop {
+            st <- b.inner.read(b.inner.ctx, dst);
+            $if (st != IO_E_INTR) { $break; }
+        }
+        $ret st;
+    }
+    st <- BufReader_fill_buf(b, &view);
+    $if (st < 0) { $ret st; }
+    take <- view.len;
+    $if (take > dst.len) { take <- dst.len; }
+    $while (i < take) { dst[i] <- view[i]; i += 1; }
+    b.pos += take;
+    $ret take as int64;
+}
+
+$fn:"BufReader_read_exact"(&BufReader b, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $while (got < dst.len) {
+        n <- BufReader_read(b, dst[got:dst.len]);
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    $ret dst.len as int64;
+}
+
+$fn:"BufReader_read_until"(&BufReader b, uint8 delim, &[uint8] out, &uint64 n) -> int64 {
+    $var: str view;
+    $var: int64 st <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    *n <- 0;
+    $loop {
+        st <- BufReader_fill_buf(b, &view);
+        $if (st < 0) { *n <- have; $ret st; }
+        $if (view.len == 0) { *n <- have; $ret 0; }
+        i <- 0;
+        $while (i < view.len) {
+            $if (have >= out.len) { b.pos += i; *n <- have; $ret IO_E_NOBUFS; }
+            c <- view[i];
+            out[have] <- c;
+            have += 1;
+            i += 1;
+            $if (c == delim) { b.pos += i; *n <- have; $ret 0; }
+        }
+        b.pos += i;
+    }
+    $ret 0;
+}
+
+$fn:"BufReader_read_line"(&BufReader b, &[uint8] out, &uint64 n) -> int64 {
+    $ret BufReader_read_until(b, 10, out, n);
+}
+
+$fn:"BufReader_skip_until"(&BufReader b, uint8 delim, &uint64 skipped) -> int64 {
+    $var: str view;
+    $var: int64 st <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    *skipped <- 0;
+    $loop {
+        st <- BufReader_fill_buf(b, &view);
+        $if (st < 0) { *skipped <- count; $ret st; }
+        $if (view.len == 0) { *skipped <- count; $ret 0; }
+        i <- 0;
+        $while (i < view.len) {
+            count += 1;
+            i += 1;
+            $if (view[i - 1] == delim) { b.pos += i; *skipped <- count; $ret 0; }
+        }
+        b.pos += i;
+    }
+    $ret 0;
+}
+
+$fn:"BufReader_peek"(&BufReader b, uint64 n, &str out) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 got <- 0;
+    $var: uint64 i <- 0;
+    $if (n > b.buf.len) { n <- b.buf.len; }
+    $if (b.pos > 0 && b.filled - b.pos < n) {
+        $while (b.pos + i < b.filled) { b.buf[i] <- b.buf[b.pos + i]; i += 1; }
+        b.filled <- i;
+        b.pos <- 0;
+    }
+    $while (b.filled - b.pos < n) {
+        got <- b.inner.read(b.inner.ctx, b.buf[b.filled:b.buf.len]);
+        $if (got == IO_E_INTR) { $continue; }
+        $if (got < 0) { $ret got; }
+        $if (got == 0) { $break; }
+        b.filled += got as uint64;
+    }
+    st <- 0;
+    $if (b.filled - b.pos > n) { *out <- b.buf[b.pos:b.pos + n]; } $else { *out <- b.buf[b.pos:b.filled]; }
+    $ret st;
+}
+
+$fn:"BufReader_next_line"(&BufReader b, &[uint8] out, &uint64 n, &uint64 got) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 st <- BufReader_read_until(b, 10, out, &len);
+    *got <- 0;
+    *n <- 0;
+    $if (st < 0) { *n <- len; $ret st; }
+    $if (len == 0) { $ret 0; }
+    *got <- 1;
+    $if (out[len - 1] == 10) {
+        len -= 1;
+        $if (len > 0 && out[len - 1] == 13) { len -= 1; }
+    }
+    *n <- len;
+    $ret 0;
+}
+
+$fn:"io_bufreader_hook"(ptr ctx, &[uint8] dst) -> int64 { $ret BufReader_read(ctx as &BufReader, dst); }
+
+$fn:"Reader_of_bufreader"(&BufReader b, &Reader out) {
+    out.ctx <- b as ptr;
+    out.read <- &io_bufreader_hook;
+    $ret;
+}
+
+$struct:BufWriter {
+    Writer inner;
+    &[uint8] buf;
+    uint64 len;
+    int64 fail;
+    uint64 line;
+}
+
+$fn:"BufWriter_new"(&BufWriter b, &Writer inner, &[uint8] storage) {
+    b.inner <- *inner;
+    b.buf <- storage;
+    b.len <- 0;
+    b.fail <- 0;
+    b.line <- 0;
+    $ret;
+}
+
+$fn:"LineWriter_new"(&BufWriter b, &Writer inner, &[uint8] storage) {
+    BufWriter_new(b, inner, storage);
+    b.line <- 1;
+    $ret;
+}
+
+$fn:"BufWriter_buffered"(&BufWriter b) -> uint64 { $ret b.len; }
+
+$fn:"BufWriter_drain"(&BufWriter b) -> int64 {
+    $var: int64 st <- 0;
+    $if (b.len > 0) {
+        st <- Writer_write_all(&b.inner, b.buf[0:b.len]);
+        b.len <- 0;
+        $if (st < 0 && b.fail == 0) { b.fail <- st; }
+    }
+    $ret b.fail;
+}
+
+$fn:"BufWriter_flush"(&BufWriter b) -> int64 {
+    $var: int64 st <- BufWriter_drain(b);
+    $var: int64 fl <- 0;
+    $if (st < 0) { $ret st; }
+    fl <- Writer_flush(&b.inner);
+    $if (fl < 0 && b.fail == 0) { b.fail <- fl; }
+    $ret fl;
+}
+
+$fn:"BufWriter_write"(&BufWriter b, str data) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 newline <- 0;
+    $var: str rest <- data;
+    $if (b.fail < 0) { $ret b.fail; }
+    $if (b.line == 1) {
+        $while (i < data.len) {
+            $if (data[i] == 10) { newline <- 1; last <- i + 1; }
+            i += 1;
+        }
+        $if (newline == 1) {
+            # a line writer sends everything up to the last line feed through and keeps only what follows it
+            st <- BufWriter_drain(b);
+            $if (st < 0) { $ret st; }
+            st <- Writer_write_all(&b.inner, data[0:last]);
+            $if (st < 0) { b.fail <- st; $ret st; }
+            rest <- data[last:data.len];
+            $if (rest.len == 0) { $ret data.len as int64; }
+        }
+    }
+    $if (b.len + rest.len > b.buf.len) {
+        st <- BufWriter_drain(b);
+        $if (st < 0) { $ret st; }
+    }
+    $if (rest.len >= b.buf.len) {
+        st <- Writer_write_all(&b.inner, rest);
+        $if (st < 0) { b.fail <- st; $ret st; }
+        $ret data.len as int64;
+    }
+    i <- 0;
+    $while (i < rest.len) {
+        b.buf[b.len + i] <- rest[i];
+        i += 1;
+    }
+    b.len += rest.len;
+    $ret data.len as int64;
+}
+
+$fn:"BufWriter_write_all"(&BufWriter b, str data) -> int64 {
+    $ret BufWriter_write(b, data);
+}
+
+$fn:"io_bufwriter_write_hook"(ptr ctx, str data) -> int64 { $ret BufWriter_write(ctx as &BufWriter, data); }
+$fn:"io_bufwriter_flush_hook"(ptr ctx) -> int64 { $ret BufWriter_flush(ctx as &BufWriter); }
+
+$fn:"Writer_of_bufwriter"(&BufWriter b, &Writer out) {
+    out.ctx <- b as ptr;
+    out.write <- &io_bufwriter_write_hook;
+    out.flush <- &io_bufwriter_flush_hook;
+    $ret;
+}

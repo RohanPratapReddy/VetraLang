@@ -4,25 +4,146 @@
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions
 # PROVIDES mc_*
 # method_calls.vtra : the method-call postfix: selection, candidate search, receiver adjustment, rewrite
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; rules: spec/level_two_semantics.md section 5.4). A method call  x . f ( args )  is rewritten in the
+# front end to the ordinary ND_CALL node of the function chosen by the candidate search, with the receiver (adjusted: unchanged, its address or its
+# value) as the first argument; nothing downstream knows that sugar was used. The receiver and the arguments are parsed first, so their own errors
+# come first; then method.none, method.ambiguous and method.receiver.lvalue; then the count and the conversion of every argument.
 
-# mc_selects -> 1 when the postfix at the cursor is a method call, 0 when not mine (placeholder).
+# mc_head_type(base) -> the type word that the candidate search uses for the receiver node: an integer literal is int64.
+$fn:"mc_head_type"(int64 base) -> int64 {
+    $var: int64 tw <- nd_get(base, NF_TYPE);
+    $if (ty_kind(tw) == TY_LIT) {
+        $ret TY_INT64;
+    }
+    $ret tw;
+}
+
+# mc_field_first(tw, name, len) -> 1 when the member named  name  of a value of the type word tw is a field or a built-in member (a field of a struct or
+# of the struct that a typed pointer points to, len or ptr of an array, a slice or a string): the construct is then the field access of level 1c.
+$fn:"mc_field_first"(int64 tw, ptr name, int64 len) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 stw <- 0;
+    $if (kind == TY_SLICE || kind == TY_ARRAY) {
+        $ret ty_is(name, len, "len") != 0 || ty_is(name, len, "ptr") != 0;
+    }
+    stw <- ae_struct_of(tw);
+    $if (stw != 0 && ag_values() != 0) {
+        $ret ag_field_find(ty_struct(stw), name, len) != 0;
+    }
+    $ret 0;
+}
+
+# mc_selects(base) -> 1 when the dot at the cursor starts a method call on the node base: the feature is on, the tokens are  . name (  and the member
+# is no field of the type of base (nothing is consumed); 0 otherwise.
 $fn:"mc_selects"(int64 base) -> int64 {
-    $ret 0;
+    $var: int64 mark <- tc_mark();
+    $var: int64 ok <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $if (lv_on_two(FT_METHODS) == 0 || tc_kind() != TK_OP_DOT) {
+        $ret 0;
+    }
+    tc_next();
+    $if (tc_kind() == TK_IDENT && tc_peek() == TK_OP_LPAREN) {
+        ok <- 1;
+        name <- tc_ptr();
+        len <- tc_len();
+    }
+    tc_reset(mark);
+    $if (ok == 0) {
+        $ret 0;
+    }
+    $ret mc_field_first(nd_get(base, NF_TYPE), name, len) == 0;
 }
 
-# mc_postfix -> the node of the method call, base itself when not mine (placeholder).
-$fn:"mc_postfix"(int64 base) -> int64 {
-    $ret base;
+# mc_lvalue(node) -> 1 for a node that denotes an object whose address may be taken: a variable, a parameter, a field, an element or a dereference.
+$fn:"mc_lvalue"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $ret kind == ND_LOCAL || kind == ND_PARAM || kind == ND_SFIELD || kind == ND_INDEX || kind == ND_DEREF || kind == ND_FIELD;
 }
 
-# mc_receiver -> the receiver node adjusted for the candidate kind (placeholder).
+# mc_receiver(base, rec, kind, line) -> the receiver node adjusted for the candidate kind: unchanged for MC_EXACT, the address of an lvalue for
+# MC_REFERENCE (method.receiver.lvalue at the line of the method name for anything else), the value pointed to for MC_DEREFERENCE.
 $fn:"mc_receiver"(int64 base, int64 rec, int64 kind, int64 line) -> int64 {
+    $if (kind == MC_REFERENCE) {
+        $if (mc_lvalue(base) == 0) {
+            dg_fail_id(MSG_METHOD_RECEIVER_LVALUE, line);
+        }
+        $ret xr_address(base, line);
+    }
+    $if (kind == MC_DEREFERENCE) {
+        $ret xr_deref(base, line);
+    }
     $ret base;
 }
 
-# mc_member_variable -> the value node of a variable followed by a method call, 0 when not mine (placeholder).
+# mc_choose(hash, name, len, xtype, line) -> the function record of the method call: the unique candidate of the search, else method.none or
+# method.ambiguous at the line of the method name. The kind of the candidate is left in SL_OV_KIND.
+$fn:"mc_choose"(int64 hash, ptr name, int64 len, int64 xtype, int64 line) -> int64 {
+    $var: int64 rec <- ov_find_method(hash, name, len, xtype);
+    $if (st_get(SL_OV_COUNT) == 0) {
+        dg_fail_id(MSG_METHOD_NONE, line);
+    }
+    $if (st_get(SL_OV_COUNT) > 1) {
+        dg_fail_id(MSG_METHOD_AMBIGUOUS, line);
+    }
+    $ret rec;
+}
+
+# mc_postfix(base) -> the ND_CALL node of the method call  base . name ( args )  with the cursor on the dot (mc_selects said yes): the arguments are
+# parsed without a callee, the candidate is searched, the receiver is adjusted and put in front of the arguments, then the call is finished like
+# a direct call of the chosen function.
+$fn:"mc_postfix"(int64 base) -> int64 {
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 mline <- 0;
+    $var: int64 args <- 0;
+    $var: int64 count <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 recv <- 0;
+    $var: int64 node <- 0;
+    tc_next();
+    mline <- tc_line();
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    nd_nest_enter();
+    xe_callee(0);
+    args <- pe_args();
+    count <- st_get(SL_FE_ARGC);
+    rec <- mc_choose(hash, name, len, mc_head_type(base), mline);
+    recv <- mc_receiver(base, rec, st_get(SL_OV_KIND), mline);
+    nd_set(recv, NF_NEXT, args);
+    st_set(SL_FE_ARGC, count + 1);
+    sx_check_args(rec, recv, 0);
+    node <- sx_call_finish(rec, recv, mline);
+    nd_nest_leave();
+    $ret node;
+}
+
+# mc_member_variable(hash, name, len, line) -> the value node of a local variable or parameter of any type when  . name (  follows it (the cursor
+# stays on the dot, so that the postfix rule applies the method call); 0 for every other name.
 $fn:"mc_member_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 rec <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 ok <- 0;
+    $if (lv_on_two(FT_METHODS) == 0 || tc_kind() != TK_OP_DOT) {
+        $ret 0;
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec == 0) {
+        $ret 0;
+    }
+    mark <- tc_mark();
+    tc_next();
+    $if (tc_kind() == TK_IDENT && tc_peek() == TK_OP_LPAREN) {
+        ok <- 1;
+    }
+    tc_reset(mark);
+    $if (ok == 0) {
+        $ret 0;
+    }
+    $ret ae_var_node(rec, line);
 }

@@ -4,15 +4,93 @@
 # REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,sum_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,sum_codegen,tree_emitter,tree_extensions,memory_walker,aggregate_walker
 # PROVIDES xj_*
 # sum_walker.vtra : the tree walker for ND_SUM_LIT and ND_MATCH with its arms and bindings
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: spec/level_two_semantics.md sections 7.5 and 10). tree_emitter and tree_extensions call
+# xj_expr and xj_stmt; each returns 0 (not mine) below level 2, with the sum features off and for every node of another kind, so a tree that uses no
+# construct of level 2 is walked exactly as before. The temporaries of the front end (operand d of ND_SUM_LIT and ND_MATCH, operand a of
+# ND_MATCH_BIND) are claimed by slot number: the slot count of the function is raised to cover the block, cg_slot_new is never called for them.
+# ND_MATCH_ARM and ND_MATCH_BIND are walked by ND_MATCH only. A payload enum as local, parameter, result, copy or store is walked by the code of the
+# aggregate features through mt_is_aggregate; nothing is added here for them.
 
-# xj_expr -> 1 when the node was emitted here, 0 when not mine (placeholder).
-$fn:"xj_expr"(int64 node) -> int64 {
+# xj_literal(node) -> 0; ND_SUM_LIT: the block is zero filled, the tag is stored, every payload item is stored in source order at its offset from the
+# start of the object, the value is the block.
+$fn:"xj_literal"(int64 node) -> int64 {
+    $var: int64 m <- mt_slots(nd_get(node, NF_TYPE));
+    $var: int64 slot <- nd_get(node, NF_D);
+    $var: int64 item <- nd_get(node, NF_A);
+    xz_claim(slot, m);
+    xm_zero_fill(slot, m);
+    xu_tag_store(slot, m, nd_get(node, NF_B));
+    $while (item != 0) {
+        xz_item(item, slot, m);
+        item <- nd_get(item, NF_NEXT);
+    }
+    xz_block(slot, m);
     $ret 0;
 }
 
-# xj_stmt -> 1 when the node was emitted here, 0 when not mine (placeholder).
-$fn:"xj_stmt"(int64 node) -> int64 {
+# xj_expr(node) -> 1 when the node was emitted here (ND_SUM_LIT), 0 when not mine.
+$fn:"xj_expr"(int64 node) -> int64 {
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, NF_KIND) != ND_SUM_LIT) {
+        $ret 0;
+    }
+    xj_literal(node);
+    $ret 1;
+}
+
+# xj_binds(first, slot) -> 0; the bindings of an arm in chain order: the block of each is claimed, then loaded from the scrutinee address in slot.
+$fn:"xj_binds"(int64 first, int64 slot) -> int64 {
+    $var: int64 bind <- first;
+    $while (bind != 0) {
+        xz_claim(nd_get(bind, NF_A), nd_get(bind, NF_C));
+        xu_bind(slot, nd_get(bind, NF_B), nd_get(bind, NF_TYPE), nd_get(bind, NF_A), nd_get(bind, NF_C));
+        bind <- nd_get(bind, NF_NEXT);
+    }
     $ret 0;
+}
+
+# xj_arm(arm, slot, last) -> 0; one arm: the test, the bindings, the block, then (not after the last arm) the jump to the end; the failed test of
+# the arm lands after that jump, or at the end of the match for the last arm.
+$fn:"xj_arm"(int64 arm, int64 slot, int64 last) -> int64 {
+    $var: int64 site <- xu_arm_test(nd_get(arm, NF_D), nd_get(arm, NF_C));
+    xj_binds(nd_get(arm, NF_B), slot);
+    te_stmts(nd_get(nd_get(arm, NF_A), NF_A));
+    $if (last == 0) {
+        xu_arm_exit();
+    }
+    $if (site != 0) {
+        em_patch_here(site);
+    }
+    $ret 0;
+}
+
+# xj_match(node) -> 0; ND_MATCH: the scrutinee once into its hidden slot, then the arms in source order.
+$fn:"xj_match"(int64 node) -> int64 {
+    $var: int64 slot <- nd_get(node, NF_D);
+    $var: int64 arm <- nd_get(node, NF_B);
+    te_expr(nd_get(node, NF_A));
+    xz_claim(slot, 1);
+    cg_local_store(slot);
+    xu_match_open();
+    xu_match_slot(slot);
+    $while (arm != 0) {
+        xj_arm(arm, slot, nd_get(arm, NF_NEXT) == 0);
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    xu_match_close();
+    $ret 0;
+}
+
+# xj_stmt(node) -> 1 when the node was emitted here (ND_MATCH), 0 when not mine.
+$fn:"xj_stmt"(int64 node) -> int64 {
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, NF_KIND) != ND_MATCH) {
+        $ret 0;
+    }
+    xj_match(node);
+    $ret 1;
 }

@@ -1,0 +1,12 @@
+$enum: Big { A(Arr[int64:40]), B }
+$fn:"make"() -> Big {
+    $var: Arr[int64:40] a;
+    a[0] <- 1;
+    a[39] <- 41;
+    $ret Big::A(a);
+}
+$fn:"main"() -> int64 {
+    $var: Big b <- make();
+    $match: b { Big::A(a) => { $ret a[39] + a[0]; }, Big::B => { $ret 0; } }
+    $ret 1;
+}

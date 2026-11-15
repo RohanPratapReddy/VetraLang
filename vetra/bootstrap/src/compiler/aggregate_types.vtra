@@ -103,14 +103,15 @@ $fn:"ag_prescan_end"() -> int64 {
 }
 
 # ag_owns(tw) -> 1 for a type word whose size, alignment, slots or access kind this part decides: a struct value, an array whose innermost
-# element is a struct value, a function pointer, an enum; always 0 when the features are off.
+# element is a struct value or a payload enum (their sizes come from the element at each use), a function pointer, an enum; always 0 when the
+# features are off.
 $fn:"ag_owns"(int64 tw) -> int64 {
     $var: int64 kind <- tw & TY_KIND_MASK;
     $if (kind != TY_STRUCT && kind != TY_ARRAY && kind != TY_FNPTR && kind != TY_ENUM) { $ret 0; }
     $if (kind == TY_FNPTR || kind == TY_ENUM) { $ret 1; }
     $if (ag_values() == 0) { $ret 0; }
     $if (kind == TY_STRUCT) { $ret 1; }
-    $ret ty_kind(ag_base(tw)) == TY_STRUCT;
+    $ret ty_kind(ag_base(tw)) == TY_STRUCT || ty_kind(ag_base(tw)) == TY_SUM;
 }
 
 # ag_base(tw) -> the innermost element type word of nested array types (the type word itself for any other type).
@@ -192,6 +193,7 @@ $fn:"ag_struct_done"(int64 srec) -> int64 {
 $fn:"ag_prepare"(int64 tw, int64 fld) -> int64 {
     $var: int64 base <- ag_base(tw);
     $var: int64 inner <- 0;
+    $if (ty_kind(base) == TY_SUM) { $ret su_prepare(base, fld); }
     $if (ty_kind(base) != TY_STRUCT) { $ret 1; }
     inner <- ty_struct(base);
     $if (sm_has(inner, SYF_LAYING) != 0) {
@@ -273,6 +275,7 @@ $fn:"ag_ready"(int64 tw) -> int64 {
     $var: int64 base <- 0;
     $if (ag_values() == 0) { $ret 1; }
     base <- ag_base(tw);
+    $if (ty_kind(base) == TY_SUM) { $ret su_layout(su_enum(base)); }
     $if (ty_kind(base) != TY_STRUCT) { $ret 1; }
     $ret ag_layout(ty_struct(base));
 }
@@ -754,6 +757,9 @@ $fn:"ag_ps_enum"() -> int64 {
 $fn:"ag_prescan"(int64 pass) -> int64 {
     $if (tc_kind() == TK_KW_STATIC && lv_on(FT_STATICS) != 0) {
         sd_ps_static(pass);
+        $ret 1;
+    }
+    $if (tc_kind() == TK_KW_ENUM && lv_on(FT_ENUMS) != 0 && su_prescan(pass) != 0) {
         $ret 1;
     }
     $if (tc_kind() == TK_KW_ENUM && lv_on(FT_ENUMS) != 0) {

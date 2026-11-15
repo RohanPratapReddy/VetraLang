@@ -99,6 +99,7 @@ $fn:"aq_assign"(int64 form, int64 rec, int64 line) -> int64 {
 
 # aq_frame_check(tw, line) -> 0; an aggregate local over ARRAY_FRAME_MAX bytes is struct.frame (array.frame for an array) at the line.
 $fn:"aq_frame_check"(int64 tw, int64 line) -> int64 {
+    sn_frame_check(tw, line);
     $if (mt_size(tw) > ARRAY_FRAME_MAX) {
         $if (ty_kind(tw) == TY_STRUCT) {
             dg_fail_id(MSG_STRUCT_FRAME_SIZE, line);
@@ -121,6 +122,7 @@ $fn:"aq_var_init"(int64 tw) -> int64 {
     st_set(SL_AQ_SLOT, st_get(SL_FE_LOCALS));
     st_set(SL_AQ_RESERVED, 1);
     st_add(SL_FE_LOCALS, mt_slots(tw));
+    sn_bare_check(tw);
     $if (tc_kind() == TK_OP_SEMI) {
         $ret 0;
     }
@@ -258,6 +260,7 @@ $fn:"aq_cond_check"(int64 node, int64 line) -> int64 {
     $if (lv_level() == 0) {
         $ret 0;
     }
+    sc_operand(node, line);
     $if (kind == TY_STRUCT && ag_values() != 0) {
         dg_fail_id(MSG_STRUCT_OPERAND, line);
     }

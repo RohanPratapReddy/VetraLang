@@ -1,0 +1,129 @@
+$lang: 1;
+# fs/errors.vtra : FsErrorKind (std-fs-library section 12.2, band E13940..E13959) and the mapping of operating system statuses onto it.
+# Status convention of this module (language level 1c, no Result type yet): a function that can fail returns int64, a count (or 0) on success and the negated errno
+# on failure (the status of the io module: IO_E_* of io/errors.vtra); FS_E_INVALID_PATH_ENCODING and the io value IO_E_UNEXPECTED_EOF are the two statuses that have no
+# errno. FsError_kind_of maps a status to the FsErrorKind code of the document, FsError_make builds the record {kind, os_code, operation, path}.
+#   $enum FsErrorKind (the 20 codes of the band), FS_E_INVALID_PATH_ENCODING (0 - 1002), FS_E_POISONED (0 - 1003, a file after a failed fsync: reported as ERR_FS_IO)
+#   FsError_kind_of(int64 status) -> uint64 (the registry code), FsError_kind_name(uint64 code) -> str ("ERR_FS_NOT_FOUND" ...), FsError_legacy_name(uint64 code) -> str ("ERR_FS_001")
+#   FsError_make(int64 status, str operation, str path) -> FsError, FsError_os_code(int64 status) -> uint64
+
+$import: $stdlib::io::errors;
+
+$enum: FsErrorKind : uint16 {
+    ERR_FS_NOT_FOUND = 13940,
+    ERR_FS_PERMISSION_DENIED = 13941,
+    ERR_FS_ALREADY_EXISTS = 13942,
+    ERR_FS_IS_A_DIRECTORY = 13943,
+    ERR_FS_NOT_A_DIRECTORY = 13944,
+    ERR_FS_UNEXPECTED_EOF = 13945,
+    ERR_FS_SYMLINK_LOOP = 13946,
+    ERR_FS_CROSS_DEVICE_LINK = 13947,
+    ERR_FS_STORAGE_FULL = 13948,
+    ERR_FS_INVALID_PATH_ENCODING = 13949,
+    ERR_FS_NVME_DMA_UNALIGNED = 13950,
+    ERR_FS_NVME_IO_TIMEOUT = 13951,
+    ERR_FS_NOT_EMPTY = 13952,
+    ERR_FS_NAME_TOO_LONG = 13953,
+    ERR_FS_BUSY = 13954,
+    ERR_FS_INVALID_ARGUMENT = 13955,
+    ERR_FS_TOO_MANY_OPEN = 13956,
+    ERR_FS_LOCK_CONFLICT = 13957,
+    ERR_FS_UNSUPPORTED = 13958,
+    ERR_FS_IO = 13959
+}
+
+$const: int64 FS_E_INVALID_PATH_ENCODING <- 0 - 1002;
+$const: int64 FS_E_POISONED <- 0 - 1003;
+
+$struct:FsError {
+    uint64 kind;
+    uint64 os_code;
+    str operation;
+    str path;
+}
+
+$fn:"FsError_os_code"(int64 status) -> uint64 {
+    $if (status >= 0 || status <= -1000) { $ret 0; }
+    $ret (0 - status) as uint64;
+}
+
+# the mapping of section 12.2: EROFS goes to PERMISSION_DENIED, EINTR is retried by the callers (it maps to IO if it ever surfaces)
+$fn:"FsError_kind_of"(int64 status) -> uint64 {
+    $if (status == IO_E_UNEXPECTED_EOF) { $ret 13945; }
+    $if (status == FS_E_INVALID_PATH_ENCODING) { $ret 13949; }
+    $if (status >= 0) { $ret 0; }
+    $switch (0 - status) {
+        $case 2: { $ret 13940; }
+        $case 1, 13, 30: { $ret 13941; }
+        $case 17: { $ret 13942; }
+        $case 21: { $ret 13943; }
+        $case 20: { $ret 13944; }
+        $case 40: { $ret 13946; }
+        $case 18: { $ret 13947; }
+        $case 28, 122: { $ret 13948; }
+        $case 39: { $ret 13952; }
+        $case 36: { $ret 13953; }
+        $case 16, 26: { $ret 13954; }
+        $case 22: { $ret 13955; }
+        $case 23, 24: { $ret 13956; }
+        $case 11: { $ret 13957; }
+        $case 38, 95, 45: { $ret 13958; }
+        else: { }
+    }
+    $ret 13959;
+}
+
+$fn:"FsError_make"(int64 status, str operation, str path) -> FsError {
+    $var: FsError e;
+    e.kind <- FsError_kind_of(status);
+    e.os_code <- FsError_os_code(status);
+    e.operation <- operation;
+    e.path <- path;
+    $ret e;
+}
+
+$fn:"FsError_kind_name"(uint64 code) -> str {
+    $switch (code) {
+        $case 13940: { $ret "ERR_FS_NOT_FOUND"; }
+        $case 13941: { $ret "ERR_FS_PERMISSION_DENIED"; }
+        $case 13942: { $ret "ERR_FS_ALREADY_EXISTS"; }
+        $case 13943: { $ret "ERR_FS_IS_A_DIRECTORY"; }
+        $case 13944: { $ret "ERR_FS_NOT_A_DIRECTORY"; }
+        $case 13945: { $ret "ERR_FS_UNEXPECTED_EOF"; }
+        $case 13946: { $ret "ERR_FS_SYMLINK_LOOP"; }
+        $case 13947: { $ret "ERR_FS_CROSS_DEVICE_LINK"; }
+        $case 13948: { $ret "ERR_FS_STORAGE_FULL"; }
+        $case 13949: { $ret "ERR_FS_INVALID_PATH_ENCODING"; }
+        $case 13950: { $ret "ERR_FS_NVME_DMA_UNALIGNED"; }
+        $case 13951: { $ret "ERR_FS_NVME_IO_TIMEOUT"; }
+        $case 13952: { $ret "ERR_FS_NOT_EMPTY"; }
+        $case 13953: { $ret "ERR_FS_NAME_TOO_LONG"; }
+        $case 13954: { $ret "ERR_FS_BUSY"; }
+        $case 13955: { $ret "ERR_FS_INVALID_ARGUMENT"; }
+        $case 13956: { $ret "ERR_FS_TOO_MANY_OPEN"; }
+        $case 13957: { $ret "ERR_FS_LOCK_CONFLICT"; }
+        $case 13958: { $ret "ERR_FS_UNSUPPORTED"; }
+        $case 13959: { $ret "ERR_FS_IO"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"FsError_legacy_name"(uint64 code) -> str {
+    $switch (code) {
+        $case 13940: { $ret "ERR_FS_001"; }
+        $case 13941: { $ret "ERR_FS_002"; }
+        $case 13942: { $ret "ERR_FS_003"; }
+        $case 13943: { $ret "ERR_FS_004"; }
+        $case 13944: { $ret "ERR_FS_005"; }
+        $case 13945: { $ret "ERR_FS_006"; }
+        $case 13946: { $ret "ERR_FS_007"; }
+        $case 13947: { $ret "ERR_FS_008"; }
+        $case 13948: { $ret "ERR_FS_009"; }
+        $case 13949: { $ret "ERR_FS_010"; }
+        $case 13950: { $ret "ERR_FS_011"; }
+        $case 13951: { $ret "ERR_FS_012"; }
+        else: { }
+    }
+    $ret "";
+}

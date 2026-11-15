@@ -381,7 +381,11 @@ $fn:"pd_fn"() -> int64 {
         xb_return_check(rtype);
         ad_result_flag(rtype);
     }
-    rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(SL_FE_LOCALS)), rtype);
+    ov_result(rtype);
+    rec <- ov_declare(sm_find(hash, 0, name, len), hash, name, len, line);
+    $if (rec == 0) {
+        rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(SL_FE_LOCALS)), rtype);
+    }
     xd_param_types(rec, params);
     sm_flag(rec, SYF_DEFINED | SYF_SIGKNOWN);
     st_set(SL_FE_LASTREC, rec);

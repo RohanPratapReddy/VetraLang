@@ -96,10 +96,12 @@ elif sh "$TOOLS/generate_templates.sh" --table "$T_DIR/table.bad" --stdout > /de
 else t_pass generator_tamper; fi
 
 # ================================================================= language level 1a: ladder table, templates, hook scripts
-. "$HERE/ladder_group.sh"
-. "$HERE/memory_group.sh"
+if [ -z "${SUM_ONLY:-}" ]; then
+    . "$HERE/ladder_group.sh"
+    . "$HERE/memory_group.sh"
+fi
 . "$HERE/aggregate_group.sh"
-if [ -n "${AGGREGATE_ONLY:-}" ]; then t_summary; [ "$T_FAIL" = 0 ]; exit $?; fi
+if [ -n "${AGGREGATE_ONLY:-}" ] || [ -n "${SUM_ONLY:-}" ]; then t_summary; [ "$T_FAIL" = 0 ]; exit $?; fi
 if [ -n "${MEMORY_ONLY:-}" ]; then t_summary; [ "$T_FAIL" = 0 ]; exit $?; fi
 
 # ================================================================= template rows: every row of the table, byte for byte

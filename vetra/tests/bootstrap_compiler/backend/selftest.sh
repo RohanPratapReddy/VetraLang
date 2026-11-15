@@ -75,6 +75,32 @@ awk -F'\t' 'BEGIN { OFS = "\t" } /^binary_add\t/ { sub(/4801D8/, "4801D9", $2) }
 BACKEND_TABLE=$T_DIR/table.bad QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
 if [ $? != 0 ] && grep -q '^FAIL backend/row/binary_add' "$T_DIR/m.out"; then t_pass wrong_table_row; else t_fail wrong_table_row "run.sh did not fail on a wrong table byte"; fi
 
+# payload enum back end: defects in sum_codegen and sum_walker must be caught by the sum group (the whole part set is copied; SUM_ONLY=1)
+sumutant() {
+    n=$1; file=$2; expr=$3; want=$4
+    d=$T_DIR/s_$n; rm -rf "$d"; mkdir -p "$d"
+    cp "$SRC"/* "$d"/
+    sed "$expr" "$d/$file" > "$d/$file.new" && mv "$d/$file.new" "$d/$file"
+    if cmp -s "$SRC/$file" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
+    BACKEND_PARTS=$d SUM_ONLY=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
+    rc=$?
+    if [ $rc = 0 ]; then t_fail "$n" "run.sh passed with the defect"; return; fi
+    if grep -Eq -- "$want" "$T_DIR/m.out"; then t_pass "$n"; else t_fail "$n" "run.sh failed but not with /$want/: $(grep -m 2 '^FAIL' "$T_DIR/m.out" | tr '\n' '|' | head -c 300)"; fi
+}
+sumutant sum_tag_value sum_codegen.vtra 's/em_put(xv_mov_ecx_imm32(), tag, 4);/em_put(xv_mov_ecx_imm32(), tag + 1, 4);/' '^FAIL backend/sum/tag_store'
+sumutant sum_tag_load sum_codegen.vtra 's/        xv_load_uint32();/        xv_load_word();/' '^FAIL backend/sum/arm_test_and_int64_binding'
+sumutant sum_skip_jump sum_codegen.vtra 's/\$ret xt_jne_rel32();/$ret xt_je_rel32();/' '^FAIL backend/sum/'
+sumutant sum_end_chain sum_codegen.vtra 's/em_chain_resolve(load_i64(fr + 8), em_cur());/em_chain_resolve(load_i64(fr + 8), em_cur() + 1);/' '^FAIL backend/sum/(four_arms|run_)'
+sumutant sum_frame_stack sum_codegen.vtra 's/st_set(SL_XU_TOP, load_i64(fr));/st_set(SL_XU_TOP, 0);/' '^FAIL backend/sum/'
+sumutant sum_binding_offset sum_codegen.vtra 's/    xc_field_address(offset);/    xc_field_address(offset + 8);/' '^FAIL backend/sum/'
+sumutant sum_walker_tag sum_walker.vtra 's/    xu_tag_store(slot, m, nd_get(node, NF_B));/    xu_tag_store(slot, m, 0);/' '^FAIL backend/sum/walker_'
+sumutant sum_walker_last_arm sum_walker.vtra 's/    \$if (last == 0) {/    $if (last == 2) {/' '^FAIL backend/sum/'
+sumutant sum_walker_hidden_slot sum_walker.vtra 's/    cg_local_store(slot);/    cg_local_store(slot + 1);/' '^FAIL backend/sum/'
+# a deliberately wrong expectation in the cases file must fail its case
+awk '/^@case tag_store_after_zero_fill_tag_one/ { f = 1 } f && /^mov ecx, 1$/ { print "mov ecx, 2"; f = 0; next } { print }' "$HERE/sum/cases.txt" > "$T_DIR/cases.bad"
+SUM_CASES=$T_DIR/cases.bad SUM_ONLY=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
+if [ $? != 0 ] && grep -q '^FAIL backend/sum/tag_store_after_zero_fill_tag_one' "$T_DIR/m.out"; then t_pass wrong_sum_listing; else t_fail wrong_sum_listing "run.sh did not fail on a wrong listing"; fi
+
 # the untouched parts pass
 QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
 if [ $? = 0 ]; then t_pass faithful; else t_fail faithful "run.sh failed on the untouched parts: $(grep -m 2 '^FAIL' "$T_DIR/m.out" | tr '\n' '|')"; fi

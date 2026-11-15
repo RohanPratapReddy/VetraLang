@@ -1,0 +1,15 @@
+$enum: Shape { Dot, Circle(int64), Rect { int32 w; int32 h; } }
+$fn:"f"(Shape s) -> int64 {
+    $match: s { Shape::Dot => { $ret 1; }, Shape::Circle(r) => { $ret r; }, Shape::Rect { w, h } => { $ret w + h; } }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[Shape:3] a <- [Shape::Dot, Shape::Circle(2), Shape::Rect { w: 1, h: 5 }];
+    $var: int64 i <- 0;
+    $var: int64 sum <- 0;
+    $while (i < 3) {
+        sum <- sum + f(a[i]);
+        i <- i + 1;
+    }
+    $ret sum;
+}

@@ -1,0 +1,66 @@
+$lang: 1;
+# doc_values : the reference values printed in std-math-library section 8.2 ("Reference values" and the division-family table), typed from the
+# document into doc_values.expect by hand. The unit prints a label and the computed values; nothing is compared inside the unit.
+$import: $tk::testkit;
+$import: $sm::math;
+$buf[uint8:64] dbuf;
+$fn:"dec"(Math128 v) {
+    tk_bytes(dbuf[0:math128_to_decimal(v, dbuf[0:64])]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 g <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 o <- 0; $var: int64 q <- 0; $var: int64 r <- 0;
+    $var: uint64 u <- 0; $var: uint64 hi <- 0; $var: uint64 lo <- 0; $var: Math128 w;
+    tk_init();
+    math_extended_gcd_i64(240, 46, &g, &x, &y);
+    tk_str("extended_gcd(240,46) "); tk_i64(g); tk_str(" "); tk_i64(x); tk_str(" "); tk_i64(y); tk_nl();
+    math_mod_inverse_u64(3, 11, &u);
+    tk_str("mod_inverse(3,11) "); tk_u64(u); tk_nl();
+    math_mod_pow_u64(4, 13, 497, &u);
+    tk_str("mod_pow(4,13,497) "); tk_u64(u); tk_nl();
+    math_lcm_u64(4, 6, &u);
+    tk_str("lcm(4,6) "); tk_u64(u); tk_nl();
+    tk_str("isqrt(10^18) "); tk_u64(math_isqrt_u64(1000000000000000000)); tk_nl();
+    tk_str("icbrt(26) "); tk_u64(math_icbrt_u64(26)); tk_nl();
+    tk_str("icbrt(27) "); tk_u64(math_icbrt_u64(27)); tk_nl();
+    math_ilog2_u64(1, &u);
+    tk_str("ilog2(1) "); tk_u64(u); tk_nl();
+    math_ilog10_u64(0xFFFFFFFFFFFFFFFF, &u);
+    tk_str("ilog10(u64::MAX) "); tk_u64(u); tk_nl();
+    math_next_power_of_two_u64(0, &u);
+    tk_str("next_power_of_two(0) "); tk_u64(u); tk_nl();
+    tk_str("next_power_of_two(u64::MAX) "); tk_i64(math_next_power_of_two_u64(0xFFFFFFFFFFFFFFFF, &u)); tk_nl();
+    lo <- math_widening_mul_u64(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, &hi);
+    tk_str("widening_mul(u64::MAX,u64::MAX) "); tk_hex(lo, 16); tk_str(" "); tk_hex(hi, 16); tk_nl();
+    math_comb_u128(52, 5, &w);
+    tk_str("comb(52,5) "); dec(w); tk_nl();
+    math_perm_u128(52, 5, &w);
+    tk_str("perm(52,5) "); dec(w); tk_nl();
+    math_factorial_u128(34, &w);
+    tk_str("factorial(34) "); dec(w); tk_nl();
+    tk_str("factorial(35) "); tk_i64(math_factorial_u128(35, &w)); tk_nl();
+    tk_str("is_prime(2^61-1) "); tk_u64(math_is_prime_u64(2305843009213693951) as uint64); tk_nl();
+    tk_str("is_prime(3215031751) "); tk_u64(math_is_prime_u64(3215031751) as uint64); tk_nl();
+    tk_str("popcount(0xFF00u16) "); tk_u64(math_popcount_u16(0xFF00) as uint64); tk_nl();
+    tk_str("byte_swap(0x1234u16) "); tk_hex(math_byte_swap_u16(0x1234) as uint64, 4); tk_nl();
+    tk_str("rotate_left(0x80u8,1) "); tk_hex(math_rotate_left_u8(0x80, 1) as uint64, 2); tk_nl();
+    tk_str("bit_reverse(0x01u8) "); tk_hex(math_bit_reverse_u8(0x01) as uint64, 2); tk_nl();
+    tk_str("checked_div(MIN,-1) "); tk_i64(math_checked_div_i64(0 - 9223372036854775807 - 1, -1, &o)); tk_nl();
+    tk_str("checked_div(5,0) "); tk_i64(math_checked_div_i64(5, 0, &o)); tk_nl();
+    tk_str("division family (a,b): trunc floor euclid ceil with remainders\n");
+    tk_str("(7,2) "); doc_row(7, 2);
+    tk_str("(-7,2) "); doc_row(-7, 2);
+    tk_str("(7,-2) "); doc_row(7, -2);
+    tk_str("(-7,-2) "); doc_row(-7, -2);
+    tk_str("MathError codes "); tk_i64(MATH_E_DOMAIN); tk_str(" "); tk_i64(MATH_E_OVERFLOW); tk_str(" "); tk_i64(MATH_E_ARGUMENT); tk_str(" "); tk_i64(MATH_E_INEXACT); tk_str(" "); tk_i64(MATH_E_NOT_COPRIME); tk_nl();
+    tk_str("MathError_name(12010) "); tk_str(MathError_name(12010)); tk_nl();
+    $ret tk_finish();
+}
+$fn:"doc_row"(int64 a, int64 b) {
+    $var: int64 q <- 0; $var: int64 r <- 0;
+    math_div_trunc_i64(a, b, &q); math_rem_trunc_i64(a, b, &r); tk_i64(q); tk_str(","); tk_i64(r); tk_str(" ");
+    math_div_floor_i64(a, b, &q); math_mod_floor_i64(a, b, &r); tk_i64(q); tk_str(","); tk_i64(r); tk_str(" ");
+    math_div_euclid_i64(a, b, &q); math_rem_euclid_i64(a, b, &r); tk_i64(q); tk_str(","); tk_i64(r); tk_str(" ");
+    math_div_ceil_i64(a, b, &q); tk_i64(q); tk_nl();
+    $ret;
+}

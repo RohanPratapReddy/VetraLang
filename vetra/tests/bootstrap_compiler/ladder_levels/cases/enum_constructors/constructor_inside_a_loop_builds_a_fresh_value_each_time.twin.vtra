@@ -1,0 +1,17 @@
+$buf[uint8:1024] m;
+$fn:"code"(ptr p) -> int64 {
+    $var: int64 t <- load_i64(p);
+    $if (t == 0) { $ret 1; }
+    $if (t == 1) { $ret 100 + load_i64(p + 8); }
+    $ret load_u8(p + 8) * 10 + load_u8(p + 12);
+}
+$fn:"dot"(ptr p) -> int64 { store_i64(p, 0); store_i64(p + 8, 0); $ret 0; }
+$fn:"circle"(ptr p, int64 r) -> int64 { store_i64(p, 1); store_i64(p + 8, r); $ret 0; }
+$fn:"rect"(ptr p, int64 w, int64 h) -> int64 { store_i64(p, 2); store_i64(p + 8, 0); store_u8(p + 8, w); store_u8(p + 12, h); $ret 0; }
+$fn:"copy"(ptr d, ptr s) -> int64 { store_i64(d, load_i64(s)); store_i64(d + 8, load_i64(s + 8)); $ret 0; }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 sum <- 0;
+    $while (i < 3) { circle(m, i); sum <- sum + code(m); i <- i + 1; }
+    $ret sum % 256;
+}

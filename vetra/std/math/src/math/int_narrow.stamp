@@ -1,0 +1,202 @@
+# int_narrow.stamp : checked, wrapping, saturating and overflowing arithmetic of the narrow integer types (std-math-library section 8.2),
+# expanded by tests/tools/stamp.awk with stamp.list into int_narrow.vtra (committed, drift checked). The operands of a narrow type fit
+# the 64 bit registers, so every operation is computed exactly in int64 (signed types) or uint64 (unsigned types) and then range checked.
+# For a suffix S and type T the functions are
+#   math_checked_add_S, _sub_S, _mul_S (T a, T b, &W out) -> int64        status 0 or MATH_E_OVERFLOW; W is int64 (signed) or uint64 (unsigned)
+#   math_checked_div_S(T a, T b, &W out) -> int64                          MATH_E_ARGUMENT for b == 0, MATH_E_OVERFLOW for MIN // -1
+#   math_checked_pow_S(T base, uint64 exp, &W out) -> int64
+#   math_wrapping_add_S, _sub_S, _mul_S (T a, T b) -> T                    modulo 2^width
+#   math_saturating_add_S, _sub_S, _mul_S (T a, T b) -> T
+#   math_overflowing_add_S, _sub_S, _mul_S (T a, T b, &W out) -> bool      the wrapped result in *out
+#   MATH_MIN_S, MATH_MAX_S                                                 the bounds as int64 (signed) or uint64 (unsigned) constants
+$import: ./errors;
+
+# stamp:begin each sint
+$const: int64 MATH_MIN_@S@ <- 0 - (1 <&s (@W@ * 8 - 1));
+$const: int64 MATH_MAX_@S@ <- (1 <&s (@W@ * 8 - 1)) - 1;
+
+$fn:"math_wrapping_add_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as int64) + (b as int64)) as @T@; }
+$fn:"math_wrapping_sub_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as int64) - (b as int64)) as @T@; }
+$fn:"math_wrapping_mul_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as int64) * (b as int64)) as @T@; }
+
+$fn:"math_overflowing_add_@S@"(@T@ a, @T@ b, &int64 out) -> bool {
+    $var: int64 r <- (a as int64) + (b as int64);
+    *out <- (r as @T@) as int64;
+    $ret r < MATH_MIN_@S@ || r > MATH_MAX_@S@;
+}
+
+$fn:"math_overflowing_sub_@S@"(@T@ a, @T@ b, &int64 out) -> bool {
+    $var: int64 r <- (a as int64) - (b as int64);
+    *out <- (r as @T@) as int64;
+    $ret r < MATH_MIN_@S@ || r > MATH_MAX_@S@;
+}
+
+$fn:"math_overflowing_mul_@S@"(@T@ a, @T@ b, &int64 out) -> bool {
+    $var: int64 r <- (a as int64) * (b as int64);
+    *out <- (r as @T@) as int64;
+    $ret r < MATH_MIN_@S@ || r > MATH_MAX_@S@;
+}
+
+$fn:"math_checked_add_@S@"(@T@ a, @T@ b, &int64 out) -> int64 {
+    $var: int64 r <- (a as int64) + (b as int64);
+    $if (r < MATH_MIN_@S@ || r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_sub_@S@"(@T@ a, @T@ b, &int64 out) -> int64 {
+    $var: int64 r <- (a as int64) - (b as int64);
+    $if (r < MATH_MIN_@S@ || r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_mul_@S@"(@T@ a, @T@ b, &int64 out) -> int64 {
+    $var: int64 r <- (a as int64) * (b as int64);
+    $if (r < MATH_MIN_@S@ || r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+# truncating division: the quotient of the exact values rounded toward zero (// of the language is floored, so work on the magnitudes)
+$fn:"math_checked_div_@S@"(@T@ a, @T@ b, &int64 out) -> int64 {
+    $var: int64 x <- a as int64;
+    $var: int64 y <- b as int64;
+    $var: int64 q <- 0;
+    $if (y == 0) { $ret MATH_E_ARGUMENT; }
+    $if (x == MATH_MIN_@S@ && y == -1) { $ret MATH_E_OVERFLOW; }
+    q <- (x // y);
+    $if ((x % y) != 0 && ((x < 0) != (y < 0))) { q <- q + 1; }
+    *out <- q;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_pow_@S@"(@T@ base, uint64 exp, &int64 out) -> int64 {
+    $var: int64 r <- 1;
+    $var: int64 b <- base as int64;
+    $var: uint64 i <- 0;
+    $if (exp == 0) { *out <- 1; $ret MATH_OK; }
+    $if (b == 0 || b == 1) { *out <- b; $ret MATH_OK; }
+    $if (b == -1) {
+        $if ((exp & 1) == 0) { *out <- 1; } $else { *out <- -1; }
+        $ret MATH_OK;
+    }
+    $while (i < exp) {
+        r <- r * b;
+        $if (r < MATH_MIN_@S@ || r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+        i += 1;
+    }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_saturating_add_@S@"(@T@ a, @T@ b) -> @T@ {
+    $var: int64 r <- (a as int64) + (b as int64);
+    $if (r < MATH_MIN_@S@) { $ret MATH_MIN_@S@ as @T@; }
+    $if (r > MATH_MAX_@S@) { $ret MATH_MAX_@S@ as @T@; }
+    $ret r as @T@;
+}
+
+$fn:"math_saturating_sub_@S@"(@T@ a, @T@ b) -> @T@ {
+    $var: int64 r <- (a as int64) - (b as int64);
+    $if (r < MATH_MIN_@S@) { $ret MATH_MIN_@S@ as @T@; }
+    $if (r > MATH_MAX_@S@) { $ret MATH_MAX_@S@ as @T@; }
+    $ret r as @T@;
+}
+
+$fn:"math_saturating_mul_@S@"(@T@ a, @T@ b) -> @T@ {
+    $var: int64 r <- (a as int64) * (b as int64);
+    $if (r < MATH_MIN_@S@) { $ret MATH_MIN_@S@ as @T@; }
+    $if (r > MATH_MAX_@S@) { $ret MATH_MAX_@S@ as @T@; }
+    $ret r as @T@;
+}
+
+$fn:"math_wrapping_neg_@S@"(@T@ a) -> @T@ { $ret (0 - (a as int64)) as @T@; }
+# stamp:end
+
+# stamp:begin each uint
+$const: uint64 MATH_MIN_@S@ <- 0;
+$const: uint64 MATH_MAX_@S@ <- (1 <&s (@W@ * 8)) - 1;
+
+$fn:"math_wrapping_add_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) + (b as uint64)) as @T@; }
+$fn:"math_wrapping_sub_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) - (b as uint64)) as @T@; }
+$fn:"math_wrapping_mul_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) * (b as uint64)) as @T@; }
+
+$fn:"math_overflowing_add_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
+    $var: uint64 r <- (a as uint64) + (b as uint64);
+    *out <- (r as @T@) as uint64;
+    $ret r > MATH_MAX_@S@;
+}
+
+$fn:"math_overflowing_sub_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
+    $var: uint64 r <- (a as uint64) - (b as uint64);
+    *out <- (r as @T@) as uint64;
+    $ret (a as uint64) < (b as uint64);
+}
+
+$fn:"math_overflowing_mul_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
+    $var: uint64 r <- (a as uint64) * (b as uint64);
+    *out <- (r as @T@) as uint64;
+    $ret r > MATH_MAX_@S@;
+}
+
+$fn:"math_checked_add_@S@"(@T@ a, @T@ b, &uint64 out) -> int64 {
+    $var: uint64 r <- (a as uint64) + (b as uint64);
+    $if (r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_sub_@S@"(@T@ a, @T@ b, &uint64 out) -> int64 {
+    $if ((a as uint64) < (b as uint64)) { $ret MATH_E_OVERFLOW; }
+    *out <- (a as uint64) - (b as uint64);
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_mul_@S@"(@T@ a, @T@ b, &uint64 out) -> int64 {
+    $var: uint64 r <- (a as uint64) * (b as uint64);
+    $if (r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_div_@S@"(@T@ a, @T@ b, &uint64 out) -> int64 {
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    *out <- (a as uint64) // (b as uint64);
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_pow_@S@"(@T@ base, uint64 exp, &uint64 out) -> int64 {
+    $var: uint64 r <- 1;
+    $var: uint64 b <- base as uint64;
+    $var: uint64 i <- 0;
+    $if (exp == 0) { *out <- 1; $ret MATH_OK; }
+    $if (b == 0 || b == 1) { *out <- b; $ret MATH_OK; }
+    $while (i < exp) {
+        r <- r * b;
+        $if (r > MATH_MAX_@S@) { $ret MATH_E_OVERFLOW; }
+        i += 1;
+    }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_saturating_add_@S@"(@T@ a, @T@ b) -> @T@ {
+    $var: uint64 r <- (a as uint64) + (b as uint64);
+    $if (r > MATH_MAX_@S@) { $ret MATH_MAX_@S@ as @T@; }
+    $ret r as @T@;
+}
+
+$fn:"math_saturating_sub_@S@"(@T@ a, @T@ b) -> @T@ {
+    $if ((a as uint64) < (b as uint64)) { $ret 0; }
+    $ret ((a as uint64) - (b as uint64)) as @T@;
+}
+
+$fn:"math_saturating_mul_@S@"(@T@ a, @T@ b) -> @T@ {
+    $var: uint64 r <- (a as uint64) * (b as uint64);
+    $if (r > MATH_MAX_@S@) { $ret MATH_MAX_@S@ as @T@; }
+    $ret r as @T@;
+}
+
+$fn:"math_wrapping_neg_@S@"(@T@ a) -> @T@ { $ret (0 - (a as uint64)) as @T@; }
+# stamp:end

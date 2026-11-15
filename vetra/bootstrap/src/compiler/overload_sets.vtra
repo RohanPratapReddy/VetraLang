@@ -1,68 +1,318 @@
 # PART overload_sets
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types,memory_conversions
 # PROVIDES ov_*
 # overload_sets.vtra : heads of types, overload sets, resolution by the first argument, the method candidate search
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.3; semantics: spec/level_two_semantics.md sections 5.1 to 5.4).
+# A set is the chain of the function records of one name: the first declared member is the record found by the name (it carries SYF_OVERLOADED
+# once a second member exists); every later member has the key hs_mix(name hash, head of its first parameter); the next-member link of a member is
+# one word of the side table ov_link at the index of its record (0 ends the chain). Heads are computed from the parameter type words of
+# sized_integers, so every function of this part answers "not mine" when the sized feature is off. At level 1 and below nothing here runs: the
+# functions that the front end calls guard on ov_on or on SYF_OVERLOADED, which no record carries below level 2.
+
+$buf[uint8:OV_LINK_BYTES] ov_link;
 
 # ov_on() -> 1 when the overload feature is on at level 2.
 $fn:"ov_on"() -> int64 {
     $ret lv_on_two(FT_OVERLOADS);
 }
 
-# ov_flat -> the flat type word of a head (placeholder).
+# ov_usable() -> 1 when members can be told apart: the overload feature is on and the parameter types are recorded (feature sized).
+$fn:"ov_usable"() -> int64 {
+    $ret ov_on() != 0 && lv_on(FT_SIZED) != 0;
+}
+
+# ov_flat(tw) -> the flat type word of semantics 5.1: the type word itself, except that a reference, slice or array type is only its kind code
+# and an integer literal type is int64.
 $fn:"ov_flat"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_LIT) {
+        $ret TY_INT64;
+    }
+    $if (kind == TY_REF || kind == TY_SLICE || kind == TY_ARRAY) {
+        $ret kind;
+    }
     $ret tw;
 }
 
-# ov_head -> the head of a type (placeholder).
+# ov_head(tw) -> the head of a type: flat(T) for every type but &U, &[U] (and str) and Arr[U:N], whose heads add the code of the shape to flat(U).
 $fn:"ov_head"(int64 tw) -> int64 {
-    $ret tw;
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_REF) {
+        $ret HD_REF + (ov_flat(mt_elem(tw)) & HD_FLAT_MASK);
+    }
+    $if (kind == TY_SLICE) {
+        $ret HD_SLICE + (ov_flat(mt_elem(tw)) & HD_FLAT_MASK);
+    }
+    $if (kind == TY_ARRAY) {
+        $ret HD_ARRAY + (ov_flat(mt_elem(tw)) & HD_FLAT_MASK);
+    }
+    $ret ov_flat(tw);
 }
 
-# ov_init -> the allocation of the link table (placeholder).
+# ov_init() -> 0; points SL_OV_LINK at the zeroed link table (idempotent: the table is cleared once).
 $fn:"ov_init"() -> int64 {
+    $if (st_get(SL_OV_LINK) == 0) {
+        sr_set(ov_link, 0, OV_LINK_BYTES);
+        st_set(SL_OV_LINK, ov_link);
+    }
     $ret 0;
 }
 
-# ov_prescan -> the member record created by the pre-scan, 0 when not mine (placeholder).
-$fn:"ov_prescan"(int64 hash, ptr name, int64 len, int64 count, int64 rtype) -> int64 {
-    $ret 0;
-}
-
-# ov_declare -> the member record a definition belongs to, 0 when not mine (placeholder).
-$fn:"ov_declare"(int64 rec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
-    $ret 0;
-}
-
-# ov_is_set -> whether the record has overload members (placeholder).
+# ov_is_set(rec) -> 1 when the function record has overload members.
 $fn:"ov_is_set"(int64 rec) -> int64 {
-    $ret 0;
+    $if (rec == 0 || sm_kind(rec) != SK_FN) {
+        $ret 0;
+    }
+    $ret sm_has(rec, SYF_OVERLOADED) != 0;
 }
 
-# ov_next -> the next member of a set (placeholder).
+# ov_next(rec) -> the member after the function record in its set, 0 at the end of the chain (or for a record that is no member of a set).
 $fn:"ov_next"(int64 rec) -> int64 {
-    $ret 0;
+    $if (rec == 0 || st_get(SL_OV_LINK) == 0) {
+        $ret 0;
+    }
+    $ret load_i64(st_get(SL_OV_LINK) + sm_index_of(rec) * 8);
 }
 
-# ov_first -> the first member of a set (placeholder).
+# ov_first(rec) -> the first declared member of the set that holds the function record (the record found by the name); rec itself when it is not
+# a member of a set.
 $fn:"ov_first"(int64 rec) -> int64 {
-    $ret rec;
+    $var: int64 first <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $if (rec == 0 || sm_kind(rec) != SK_FN) {
+        $ret rec;
+    }
+    name <- sm_get(rec, SM_NAME);
+    len <- sm_get(rec, SM_NAMELEN);
+    first <- sm_find(hs_fnv(name, len), 0, name, len);
+    $if (first == 0 || sm_kind(first) != SK_FN) {
+        $ret rec;
+    }
+    $ret first;
 }
 
-# ov_select -> the member chosen by the first argument, rec itself when it is not a set (placeholder).
-$fn:"ov_select"(int64 rec, int64 args, int64 line) -> int64 {
-    $ret rec;
+# ov_member_head(rec) -> the head of the first parameter of the function record, 0 when it has none or its types are not recorded.
+$fn:"ov_member_head"(int64 rec) -> int64 {
+    $var: int64 tw <- sz_param_get(rec, 0);
+    $if (tw == 0) {
+        $ret 0;
+    }
+    $ret ov_head(tw);
 }
 
-# ov_find_method -> the unique method candidate, 0 when there is none (placeholder).
-$fn:"ov_find_method"(int64 hash, ptr name, int64 len, int64 xtype) -> int64 {
+# ov_find_head(first, head) -> the member of the set that starts at the record first whose first-parameter head is head, 0 when none.
+$fn:"ov_find_head"(int64 first, int64 head) -> int64 {
+    $var: int64 rec <- first;
+    $while (rec != 0) {
+        $if (ov_member_head(rec) == head) {
+            $ret rec;
+        }
+        rec <- ov_next(rec);
+    }
     $ret 0;
 }
 
-# ov_address_check -> the check of &name for a function (placeholder).
+# ov_append(first, rec) -> 0; links the new member rec behind the last member of the set of first and marks the first member as overloaded.
+$fn:"ov_append"(int64 first, int64 rec) -> int64 {
+    $var: int64 last <- first;
+    ov_init();
+    $while (ov_next(last) != 0) {
+        last <- ov_next(last);
+    }
+    store_i64(st_get(SL_OV_LINK) + sm_index_of(last) * 8, rec);
+    sm_flag(first, SYF_OVERLOADED);
+    $ret 0;
+}
+
+# ov_member_new(hash, name, len, head) -> a new function record of the name whose key is mixed with the head, labelled as sm_fn_new does.
+$fn:"ov_member_new"(int64 hash, ptr name, int64 len, int64 head) -> int64 {
+    $var: int64 rec <- sm_insert(SK_FN, hash, head, name, len);
+    store_i64(rec + SM_SIZE * 8, st_add(SL_FE_LABELS, 1));
+    store_i64(rec + SM_ADDR * 8, -1);
+    $ret rec;
+}
+
+# ov_prescan(hash, name, len, count, rtype) -> the member record the pre-scan creates for a second function of a registered name, or 0 (the
+# redeclaration is then left to the main pass). A member is made when the existing record is a function with parameters, the new function has
+# parameters (the type word of its first one is the first word of the noted list of sized_integers) and its head differs from the head of every
+# member so far. The record is complete but for the parameter list (the caller commits it). Lenient: a clash creates nothing and reports nothing.
+$fn:"ov_prescan"(int64 hash, ptr name, int64 len, int64 count, int64 rtype) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 head <- 0;
+    $var: int64 rec <- 0;
+    $if (ov_usable() == 0 || count < 1) {
+        $ret 0;
+    }
+    first <- sm_find(hash, 0, name, len);
+    $if (first == 0 || sm_kind(first) != SK_FN || sm_has(first, SYF_CLAIMED) != 0 || sm_get(first, SM_NPARAM) < 1) {
+        $ret 0;
+    }
+    $if (ov_member_head(first) == 0) {
+        $ret 0;
+    }
+    head <- ov_head(load_i64(sz_pending));
+    $if (head == 0 || ov_find_head(first, head) != 0) {
+        $ret 0;
+    }
+    rec <- ov_member_new(hash, name, len, head);
+    sm_set(rec, SM_NPARAM, count);
+    sm_set(rec, SM_TYPE, rtype);
+    sm_flag(rec, SYF_SIGKNOWN);
+    ov_append(first, rec);
+    $ret rec;
+}
+
+# ov_result(rtype) -> 0; the declaration being parsed has this return type word: kept for ov_declare, which may have to create the record.
+$fn:"ov_result"(int64 rtype) -> int64 {
+    st_set(SL_OV_RTYPE, rtype);
+    $ret 0;
+}
+
+# ov_declare(rec, hash, name, len, line) -> the member record the $fn definition just parsed (parameters are in the local table, nothing else) belongs
+# to, or 0 when the ordinary rules apply. Called before the ordinary record resolution. Fatal: overload.noparam at line (the later of two functions
+# of one name where one has no parameter), function is defined twice (a member defined again). A definition whose head is no member's (the
+# pre-scan could not read its signature) gets a new member when ov_result gave its return type.
+$fn:"ov_declare"(int64 rec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 count <- st_get(SL_SM_LCOUNT);
+    $var: int64 head <- 0;
+    $var: int64 mem <- 0;
+    $var: int64 rtype <- st_get(SL_OV_RTYPE);
+    st_set(SL_OV_RTYPE, 0);
+    $if (ov_usable() == 0) {
+        $ret 0;
+    }
+    first <- sm_find(hash, 0, name, len);
+    $if (first == 0 || sm_kind(first) != SK_FN || sm_has(first, SYF_CLAIMED) != 0) {
+        $ret 0;
+    }
+    $if (count == 0) {
+        $if (sm_has(first, SYF_DEFINED) != 0) {
+            dg_fail_id(MSG_OVERLOAD_NOPARAM, line);
+        }
+        $ret 0;
+    }
+    $if (sm_get(first, SM_NPARAM) == 0) {
+        dg_fail_id(MSG_OVERLOAD_NOPARAM, line);
+    }
+    $if (ov_member_head(first) == 0) {
+        $ret 0;
+    }
+    head <- ov_head(sm_get(load_i64(sm_lstack), SM_TYPE));
+    mem <- ov_find_head(first, head);
+    $if (mem == first) {
+        $ret 0;
+    }
+    $if (mem != 0) {
+        $if (sm_has(mem, SYF_DEFINED) != 0) {
+            tc_fail(MSG_FUNCTION_IS_DEFINED_TWICE);
+        }
+        $ret mem;
+    }
+    $if (rtype == 0) {
+        $ret 0;
+    }
+    mem <- ov_member_new(hash, name, len, head);
+    sm_set(mem, SM_NPARAM, count);
+    sm_set(mem, SM_TYPE, rtype);
+    ov_append(first, mem);
+    $ret mem;
+}
+
+# ov_callee(rec) -> the function record whose parameter types the argument checks of the call may use while the arguments are parsed: rec, or 0 for a
+# set (its member is not known before the first argument is; ov_select checks the arguments against the member it chooses).
+$fn:"ov_callee"(int64 rec) -> int64 {
+    $if (ov_is_set(rec) != 0) {
+        $ret 0;
+    }
+    $ret rec;
+}
+
+# ov_select(rec, args, line) -> rec when it is not a set; otherwise the member whose first-parameter head equals the head of the type of the first
+# argument node (an integer literal is int64; a string literal, typed ptr until it is stored, also selects the str member when no ptr member exists), after the argument checks of an ordinary call against that member (the count check follows in the caller).
+# Fatal: overload.none at line when no member has the head or the call has no argument.
+$fn:"ov_select"(int64 rec, int64 args, int64 line) -> int64 {
+    $var: int64 mem <- 0;
+    $var: int64 node <- args;
+    $var: int64 idx <- 0;
+    $if (ov_is_set(rec) == 0) {
+        $ret rec;
+    }
+    $if (args == 0) {
+        dg_fail_id(MSG_OVERLOAD_NONE, line);
+    }
+    mem <- ov_find_head(ov_first(rec), ov_head(nd_get(args, NF_TYPE)));
+    $if (mem == 0 && mv_strlit(args) != 0) {
+        mem <- ov_find_head(ov_first(rec), HD_SLICE + TY_UINT8);
+    }
+    $if (mem == 0) {
+        dg_fail_id(MSG_OVERLOAD_NONE, line);
+    }
+    $while (node != 0) {
+        mv_param(mem, idx, node, nd_get(node, NF_LINE));
+        node <- nd_get(node, NF_NEXT);
+        idx <- idx + 1;
+    }
+    $ret mem;
+}
+
+# ov_method_kind(par, xtype) -> the kind (MC_*) in which a function whose first parameter has the type word par accepts a receiver of the type word
+# xtype (exact, address of the receiver, value behind a reference), 0 when it does not accept it.
+$fn:"ov_method_kind"(int64 par, int64 xtype) -> int64 {
+    $var: int64 head <- ov_head(par);
+    $if (head == ov_head(xtype)) {
+        $ret MC_EXACT;
+    }
+    $if (head == HD_REF + (ov_flat(xtype) & HD_FLAT_MASK)) {
+        $ret MC_REFERENCE;
+    }
+    $if (ty_kind(xtype) == TY_REF && head == ov_flat(mt_elem(xtype))) {
+        $ret MC_DEREFERENCE;
+    }
+    $ret 0;
+}
+
+# ov_find_method(hash, name, len, xtype) -> the unique function named name whose first parameter accepts a receiver of the type word xtype
+# (semantics 5.4 step 2), 0 when there is none or more than one. Leaves the number of candidates in SL_OV_COUNT and the kind of the unique one in
+# SL_OV_KIND (0 when there is none). Never fatal: the caller raises method.none (count 0) and method.ambiguous (count above 1).
+$fn:"ov_find_method"(int64 hash, ptr name, int64 len, int64 xtype) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $var: int64 found <- 0;
+    $var: int64 count <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 par <- 0;
+    $var: int64 mk <- 0;
+    $if (rec != 0 && (sm_kind(rec) != SK_FN || sm_has(rec, SYF_CLAIMED) != 0)) {
+        rec <- 0;
+    }
+    $while (rec != 0) {
+        par <- sz_param_get(rec, 0);
+        $if (par != 0) {
+            mk <- ov_method_kind(par, xtype);
+            $if (mk != 0) {
+                count <- count + 1;
+                found <- rec;
+                kind <- mk;
+            }
+        }
+        rec <- ov_next(rec);
+    }
+    st_set(SL_OV_COUNT, count);
+    st_set(SL_OV_KIND, 0);
+    $if (count != 1) {
+        $ret 0;
+    }
+    st_set(SL_OV_KIND, kind);
+    $ret found;
+}
+
+# ov_address_check(rec, line) -> 0; &name of a function record: fatal overload.address at line when the record is an overload set.
 $fn:"ov_address_check"(int64 rec, int64 line) -> int64 {
+    $if (ov_is_set(rec) != 0) {
+        dg_fail_id(MSG_OVERLOAD_ADDRESS, line);
+    }
     $ret 0;
 }

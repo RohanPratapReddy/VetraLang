@@ -1,0 +1,28 @@
+$lang: 1;
+# diff_stat_decode : decodes the 144 bytes of a Linux x86-64 struct stat read from standard input with fs_stat_decode and prints one line of fields:
+# "type mode uid gid size ino dev nlink blocks blksize atime_ns mtime_ns ctime_ns". diff_host.sh builds the image from `stat` output and compares the line with `stat -c`.
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$buf[uint8:144] img;
+$fn:"main"() -> int64 {
+    $var: FsStat st;
+    $var: uint64 n <- 0;
+    $var: int64 rc <- io_read_to_end(0, img[0:144], &n);
+    $var: int64 d <- fs_stat_decode(img[0:n], &st);
+    $if (d < 0) { io_print_i64(d); io_println(""); io_flush_all(); $ret 1; }
+    io_print_u64(st.file_type); io_print(" ");
+    io_print_u64(st.mode); io_print(" ");
+    io_print_u64(st.uid); io_print(" ");
+    io_print_u64(st.gid); io_print(" ");
+    io_print_u64(st.size); io_print(" ");
+    io_print_u64(st.inode); io_print(" ");
+    io_print_u64(st.device); io_print(" ");
+    io_print_u64(st.nlink); io_print(" ");
+    io_print_u64(st.blocks); io_print(" ");
+    io_print_u64(st.block_size); io_print(" ");
+    io_print_u64(st.atime_ns); io_print(" ");
+    io_print_u64(st.mtime_ns); io_print(" ");
+    io_print_u64(st.ctime_ns); io_println("");
+    io_flush_all();
+    $ret 0;
+}

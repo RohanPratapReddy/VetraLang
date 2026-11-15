@@ -1,0 +1,9 @@
+$enum: Shape { Dot, Circle(int64) }
+$fn:"f"(Shape s, int64 k) -> int64 {
+    $match: s {
+        Shape::Dot => { $ret 1; },
+        Shape::Circle(r) => { $match: k { 0 => { $ret r; }, _ => { $ret r * 2; } } }
+    }
+    $ret 99;
+}
+$fn:"main"() -> int64 { $ret f(Shape::Circle(5), 0) * 10 + f(Shape::Circle(5), 1) - 40 + f(Shape::Dot, 0); }

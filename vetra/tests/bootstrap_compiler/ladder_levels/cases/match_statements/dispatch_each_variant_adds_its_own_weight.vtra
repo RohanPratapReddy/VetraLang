@@ -1,0 +1,6 @@
+$enum: Shape { Dot, Circle(int64), Rect { int32 w; int32 h; } }
+$fn:"weight"(Shape s) -> int64 {
+    $match: s { Shape::Dot => { $ret 1; }, Shape::Circle(r) => { $ret 2; }, Shape::Rect { w, h } => { $ret 4; } }
+    $ret 0;
+}
+$fn:"main"() -> int64 { $ret weight(Shape::Dot) + weight(Shape::Circle(9)) + weight(Shape::Rect { w: 1, h: 1 }); }

@@ -1,0 +1,23 @@
+$struct:S1 { int32 x; int64 y; }
+$struct:S2 { uint8 a; uint8 b; }
+$enum: F8 : uint8 { A, B, C }
+$enum: Inner { I0, I1(int16) }
+$enum: Deep { D0, D1(Inner) }
+$enum: E { Arr(Arr[uint8:3], Arr[int32:2]), Pair(S1, S2) }
+$static: E s1 <- E::Arr([22, 39, 56], [1346317853, 352612961]);
+$static: E s2 <- E::Pair(S1 { x: 1447375907, y: 135696694654758 }, S2 { a: 42, b: 59 });
+$fn:"fold"(&uint8 p, int64 n) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        r += (*(p + i)) as uint64 * ((i + 1) as uint64);
+        i += 1;
+    }
+    $ret r;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 r <- 0;
+    r += fold(&s1 as &uint8, $sizeof(E)) * 3;
+    r += fold(&s2 as &uint8, $sizeof(E)) * 4;
+    $ret (r % 251) as int64;
+}

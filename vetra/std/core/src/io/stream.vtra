@@ -1,0 +1,342 @@
+$lang: 1;
+# io/stream.vtra : the Reader and Writer vocabulary (doc section 3) in its concrete form and the descriptor backed file stream IoFile (doc 3, 6.3 FileIO, 8.1 Seeker).
+#
+# Reader { ctx, read } and Writer { ctx, write, flush } are records of function pointers over a state pointer (traits are rung G5a). Every stream type of this module
+# supplies Reader_of_X(&X, &Reader out) / Writer_of_X(&X, &Writer out). The status convention is that of errors.vtra (a count, or the negated errno).
+#   Reader_read(&Reader r, &[uint8] dst) -> int64                  one read, 0 is end of input
+#   Reader_read_exact(&Reader r, &[uint8] dst) -> int64            dst.len, or IO_E_UNEXPECTED_EOF
+#   Reader_read_to_end(&Reader r, &[uint8] dst, &uint64 got) -> int64    0, or IO_E_FBIG when input remains after dst is full
+#   Writer_write(&Writer w, str data) -> int64, Writer_write_all(&Writer w, str data) -> int64 (data.len; IO_E_WRITE_ZERO on a stuck writer), Writer_flush(&Writer w) -> int64
+#
+# IoFile: a descriptor, the open flags, the position and the path the file was opened by. The six intrinsics have no lseek, fstat, ftruncate or pread, so the file
+# position is tracked by the stream and seek is emulated (see GAPS.md): a forward seek of a readable file reads and discards, a backward seek reopens the file by its
+# path, SEEK_END measures the size by reading a fresh descriptor. Standard streams and pipes carry no path and answer IO_E_SPIPE (the NotSeekable cause).
+#   IoFile_open(&IoFile f, str path, uint64 flags, uint64 mode) -> int64        0 or the negated errno
+#   IoFile_from_fd(&IoFile f, int64 fd, uint64 flags)                           wrap an inherited descriptor (no path, not seekable)
+#   IoFile_read, IoFile_write, IoFile_write_all, IoFile_read_exact, IoFile_read_to_end, IoFile_close, IoFile_is_open, IoFile_readable, IoFile_writable, IoFile_fileno
+#   IoFile_seek(&IoFile f, int64 off, uint64 whence, &uint64 pos) -> int64, IoFile_stream_position(&IoFile f) -> uint64, IoFile_rewind(&IoFile f) -> int64,
+#   IoFile_stream_len(&IoFile f, &uint64 len) -> int64, IoFile_truncate_zero(&IoFile f) -> int64
+#   io_path_size(str path, &uint64 size) -> int64                               the size of a regular file, measured by reading it
+
+$import: ./errors;
+$import: ./raw;
+
+$struct:Reader {
+    ptr ctx;
+    $fn(ptr, &[uint8]) -> int64 read;
+}
+
+$struct:Writer {
+    ptr ctx;
+    $fn(ptr, str) -> int64 write;
+    $fn(ptr) -> int64 flush;
+}
+
+$fn:"Reader_read"(&Reader r, &[uint8] dst) -> int64 {
+    $ret r.read(r.ctx, dst);
+}
+
+$fn:"Reader_read_exact"(&Reader r, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $while (got < dst.len) {
+        n <- r.read(r.ctx, dst[got:dst.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    $ret dst.len as int64;
+}
+
+$fn:"Reader_read_to_end"(&Reader r, &[uint8] dst, &uint64 got) -> int64 {
+    $var: uint64 have <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:1] probe;
+    $while (have < dst.len) {
+        n <- r.read(r.ctx, dst[have:dst.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { *got <- have; $ret n; }
+        $if (n == 0) { *got <- have; $ret 0; }
+        have += n as uint64;
+    }
+    *got <- have;
+    $loop {
+        n <- r.read(r.ctx, probe[0:1]);
+        $if (n != IO_E_INTR) { $break; }
+    }
+    $if (n < 0) { $ret n; }
+    $if (n > 0) { $ret IO_E_FBIG; }
+    $ret 0;
+}
+
+$fn:"Writer_write"(&Writer w, str data) -> int64 {
+    $ret w.write(w.ctx, data);
+}
+
+$fn:"Writer_write_all"(&Writer w, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $var: int64 n <- 0;
+    $while (done < data.len) {
+        n <- w.write(w.ctx, data[done:data.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_WRITE_ZERO; }
+        done += n as uint64;
+    }
+    $ret data.len as int64;
+}
+
+$fn:"Writer_flush"(&Writer w) -> int64 {
+    $ret w.flush(w.ctx);
+}
+
+$struct:IoFile {
+    int64 fd;
+    uint64 flags;
+    uint64 pos;
+    uint64 open;
+    uint64 plen;
+    uint64 selfpath;
+    uint64 ahead;
+    Arr[uint8:1024] path;
+}
+
+$fn:"IoFile_readable"(&IoFile f) -> bool { $ret (f.flags & 3) != 1; }
+$fn:"IoFile_writable"(&IoFile f) -> bool { $ret (f.flags & 3) != 0; }
+$fn:"IoFile_is_open"(&IoFile f) -> bool { $ret f.open == 1; }
+$fn:"IoFile_fileno"(&IoFile f) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $ret f.fd;
+}
+
+$fn:"IoFile_from_fd"(&IoFile f, int64 fd, uint64 flags) {
+    f.fd <- fd;
+    f.flags <- flags;
+    f.pos <- 0;
+    f.ahead <- 0;
+    f.open <- 1;
+    f.plen <- 0;
+    f.selfpath <- 0;
+    f.ahead <- 0;
+    $ret;
+}
+
+# IoFile_set_fd_path: the path of the descriptor itself, /proc/self/fd/N (an anonymous file can be reopened through it)
+$fn:"IoFile_set_fd_path"(&IoFile f) {
+    $var: str prefix <- "/proc/self/fd/";
+    $var: Arr[uint8:24] digits;
+    $var: uint64 v <- f.fd as uint64;
+    $var: uint64 nd <- 0;
+    $var: uint64 i <- 0;
+    $while (i < prefix.len) { f.path[i] <- prefix[i]; i += 1; }
+    $loop {
+        digits[nd] <- (48 + v % 10) as uint8;
+        nd += 1;
+        v <- v // 10;
+        $if (v == 0) { $break; }
+    }
+    $while (nd > 0) { nd -= 1; f.path[i] <- digits[nd]; i += 1; }
+    f.plen <- i;
+    f.selfpath <- 1;
+    $ret;
+}
+
+$fn:"IoFile_open"(&IoFile f, str path, uint64 flags, uint64 mode) -> int64 {
+    $var: int64 fd <- io_open(path, flags | IO_O_CLOEXEC, mode);
+    $var: uint64 i <- 0;
+    $if (fd < 0) {
+        f.open <- 0;
+        $ret fd;
+    }
+    IoFile_from_fd(f, fd, flags);
+    $if (path.len > 0 && path.len < 1024) {
+        $while (i < path.len) {
+            f.path[i] <- path[i];
+            i += 1;
+        }
+        f.plen <- path.len;
+    }
+    $ret 0;
+}
+
+$fn:"IoFile_path"(&IoFile f) -> str {
+    $ret f.path[0:f.plen];
+}
+
+$fn:"IoFile_read"(&IoFile f, &[uint8] dst) -> int64 {
+    $var: int64 n <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (f.ahead > 0) { $ret 0; }
+    n <- io_read(f.fd, dst);
+    $if (n > 0) { f.pos += n as uint64; }
+    $ret n;
+}
+
+$fn:"IoFile_write"(&IoFile f, str data) -> int64 {
+    $var: int64 n <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (f.ahead > 0) { $ret IO_E_SPIPE; }
+    n <- io_write(f.fd, data);
+    $if (n > 0) { f.pos += n as uint64; }
+    $ret n;
+}
+
+$fn:"IoFile_write_all"(&IoFile f, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $var: int64 n <- 0;
+    $while (done < data.len) {
+        n <- IoFile_write(f, data[done:data.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_WRITE_ZERO; }
+        done += n as uint64;
+    }
+    $ret data.len as int64;
+}
+
+$fn:"IoFile_read_exact"(&IoFile f, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $while (got < dst.len) {
+        n <- IoFile_read(f, dst[got:dst.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    $ret dst.len as int64;
+}
+
+$fn:"IoFile_read_to_end"(&IoFile f, &[uint8] dst, &uint64 got) -> int64 {
+    $var: Reader r;
+    Reader_of_file(f, &r);
+    $ret Reader_read_to_end(&r, dst, got);
+}
+
+$fn:"IoFile_close"(&IoFile f) -> int64 {
+    $var: int64 st <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    f.open <- 0;
+    st <- io_close(f.fd);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"io_path_size"(str path, &uint64 size) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: Arr[uint8:4096] chunk;
+    $var: uint64 total <- 0;
+    $var: int64 n <- 0;
+    $if (fd < 0) { $ret fd; }
+    $loop {
+        n <- io_read_retry(fd, chunk[0:4096]);
+        $if (n <= 0) { $break; }
+        total += n as uint64;
+    }
+    io_close(fd);
+    $if (n < 0) { $ret n; }
+    *size <- total;
+    $ret 0;
+}
+
+$fn:"IoFile_stream_len"(&IoFile f, &uint64 len) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (f.plen == 0) { $ret IO_E_SPIPE; }
+    $ret io_path_size(f.path[0:f.plen], len);
+}
+
+$fn:"IoFile_stream_position"(&IoFile f) -> uint64 { $ret f.pos; }
+
+$fn:"IoFile_seek"(&IoFile f, int64 off, uint64 whence, &uint64 out) -> int64 {
+    $var: int64 target <- 0;
+    $var: uint64 size <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fd <- 0;
+    $var: uint64 skipped <- 0;
+    $var: uint64 real <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $switch (whence) {
+        $case 0: { target <- off; }
+        $case 1: { target <- (f.pos as int64) + off; }
+        $case 2: {
+            st <- IoFile_stream_len(f, &size);
+            $if (st < 0) { $ret st; }
+            target <- (size as int64) + off;
+        }
+        else: { $ret IO_E_INVAL; }
+    }
+    $if (target < 0) { $ret IO_E_INVAL; }
+    $if ((target as uint64) == f.pos) {
+        *out <- f.pos;
+        $ret 0;
+    }
+    $if (f.plen == 0 || !IoFile_readable(f)) { $ret IO_E_SPIPE; }
+    real <- f.pos - f.ahead;
+    $if ((target as uint64) < real) {
+        fd <- io_open(f.path[0:f.plen], (f.flags & ~(IO_O_CREAT | IO_O_TRUNC | IO_O_EXCL)) | IO_O_CLOEXEC, 0);
+        $if (fd < 0) { $ret fd; }
+        io_close(f.fd);
+        f.fd <- fd;
+        f.pos <- 0;
+        f.ahead <- 0;
+        real <- 0;
+        $if (f.selfpath == 1) { IoFile_set_fd_path(f); }
+    }
+    st <- io_skip(f.fd, (target as uint64) - real, &skipped);
+    real += skipped;
+    $if (st < 0) {
+        f.pos <- real;
+        f.ahead <- 0;
+        $ret st;
+    }
+    f.pos <- target as uint64;
+    f.ahead <- (target as uint64) - real;
+    *out <- f.pos;
+    $ret 0;
+}
+
+$fn:"IoFile_rewind"(&IoFile f) -> int64 {
+    $var: uint64 pos <- 0;
+    $ret IoFile_seek(f, 0, 0, &pos);
+}
+
+# IoFile_truncate_zero: truncation to size 0 by reopening with O_TRUNC (the only truncation expressible without ftruncate); other sizes are IO_E_NOSYS
+$fn:"IoFile_truncate_zero"(&IoFile f) -> int64 {
+    $var: int64 fd <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (f.plen == 0 || !IoFile_writable(f)) { $ret IO_E_INVAL; }
+    fd <- io_open(f.path[0:f.plen], (f.flags & ~(IO_O_CREAT | IO_O_EXCL)) | IO_O_TRUNC | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    io_close(f.fd);
+    f.fd <- fd;
+    f.pos <- 0;
+    f.ahead <- 0;
+    $if (f.selfpath == 1) { IoFile_set_fd_path(f); }
+    $ret 0;
+}
+
+$fn:"io_file_read_hook"(ptr ctx, &[uint8] dst) -> int64 {
+    $ret IoFile_read(ctx as &IoFile, dst);
+}
+
+$fn:"io_file_write_hook"(ptr ctx, str data) -> int64 {
+    $ret IoFile_write(ctx as &IoFile, data);
+}
+
+$fn:"io_file_flush_hook"(ptr ctx) -> int64 {
+    $ret 0;
+}
+
+$fn:"Reader_of_file"(&IoFile f, &Reader out) {
+    out.ctx <- f as ptr;
+    out.read <- &io_file_read_hook;
+    $ret;
+}
+
+$fn:"Writer_of_file"(&IoFile f, &Writer out) {
+    out.ctx <- f as ptr;
+    out.write <- &io_file_write_hook;
+    out.flush <- &io_file_flush_hook;
+    $ret;
+}

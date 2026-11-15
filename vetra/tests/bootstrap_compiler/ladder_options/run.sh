@@ -244,6 +244,88 @@ accept root_directory_absolute viaroot.vtra 41 --lang 1 --root v="$W/lib"
 accept root_directory_with_dotdot viaroot.vtra 41 --lang 1 --root v=lib/sub/..
 reject root_unknown_name_with_roots_given viaroot.vtra "[ERR_BOOT_001] unknown import root (viaroot.vtra:1)" --lang 1 --root w=lib
 reject root_missing_directory viaroot.vtra "[ERR_BOOT_006] cannot read imported unit: errno 2 (viaroot.vtra:1)" --lang 1 --root v=nodir
+# ---- language level 2: --lang 2, the pragma, the tokens of the new constructs with the features on and off, the unit-level rule
+# dumpcase NAME SRC ARGS... : the token dump of SRC (the expectation is the file d2.want, written by the caller) is exactly that, exit status 0
+dumpcase() {
+    dn=$1; ds=$2; shift 2
+    env -i "$CANDIDATE" "$ds" -o o "$@" --dump-tokens > d2.out 2> d2.err </dev/null; dq=$?
+    if [ "$dq" = 0 ] && cmp -s d2.out d2.want; then t_pass "dump.$dn"; else t_fail "dump.$dn" "exit $dq, $(head -c 150 d2.out | tr '\n' '|') $(head -c 100 d2.err)"; fi
+}
+printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 7; }\n' > ok_pragma2.vtra
+printf '$lang: 3;\n$fn:"main"() -> int64 { $ret 7; }\n' > p3.vtra
+printf '$lang: 1;\n$fn:"main"() -> int64 {\n    $match: 1 { _ => { } }\n    $ret 7;\n}\n' > p1m.vtra
+printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 65; }\n' > p2.vtra
+accept pragma_two_alone p2.vtra 65
+accept pragma_two_with_lang_two p2.vtra 65 --lang 2
+reject pragma_two_exceeds_lang_one p2.vtra "[ERR_BOOT_001] language level pragma exceeds --lang (p2.vtra:1)" --lang 1
+reject pragma_two_exceeds_lang_zero p2.vtra "[ERR_BOOT_001] language level pragma exceeds --lang (p2.vtra:1)" --lang 0
+reject pragma_three_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)"
+reject pragma_three_with_lang_two_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)" --lang 2
+reject pragma_three_with_lang_one_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)" --lang 1
+accept pragma_one_below_lang_two pragma.vtra 65 --lang 2
+reject pragma_one_keeps_match_unknown_at_lang_two p1m.vtra "[ERR_BOOT_001] unknown \$-keyword (p1m.vtra:3)" --lang 2
+reject lang_one_keeps_match_unknown p1m.vtra "[ERR_BOOT_001] unknown \$-keyword (p1m.vtra:3)" --lang 1
+reject level_two_features_off_keep_match_unknown p1m.vtra "[ERR_BOOT_001] unknown \$-keyword (p1m.vtra:3)" --lang 2 --feat F1.01,F1.06,F1.09,F2.01,F2.02,F2.04,F2.05,F2.06,F2.07
+printf '$fn:"main"() -> int64 { $ret 7 @ 1; }\n' > fs_at.vtra
+reject lang_one_keeps_at_an_invalid_character fs_at.vtra "[ERR_BOOT_001] invalid character in source (fs_at.vtra:1)" --lang 1
+reject level_two_with_preludes_off_keeps_at_invalid fs_at.vtra "[ERR_BOOT_001] invalid character in source (fs_at.vtra:1)" --lang 2 --feat F2.01,F2.02,F2.03,F2.04,F2.06,F2.07
+printf '$fn:"main"() -> int64 { $ret 7 => 1; }\n' > fs_arrow.vtra
+reject lang_one_keeps_the_arrow_as_two_tokens fs_arrow.vtra "[ERR_BOOT_001] expected ';' (fs_arrow.vtra:1)" --lang 1
+reject level_two_with_matches_off_keeps_the_arrow_as_two_tokens fs_arrow.vtra "[ERR_BOOT_001] expected ';' (fs_arrow.vtra:1)" --lang 2 --feat F1.34,F2.01,F2.02,F2.04,F2.05,F2.06,F2.07
+printf '$match => @ ==> <= >= != > =\n' > t2.vtra
+printf 'KW_MATCH 1\nOP_FATARROW 1\nOP_AT 1\nOP_EQ 1\nOP_GT 1\nOP_LE 1\nOP_GE 1\nOP_NE 1\nOP_GT 1\nOP_ASSIGN 1\nEOF 2\n' > d2.want
+dumpcase tokens_at_lang_two t2.vtra --lang 2
+dumpcase tokens_with_the_three_features_by_name t2.vtra --lang 2 --feat matches,preludes,enumerations
+printf '$match => ==> <= >= != >\n' > t2m.vtra
+printf 'KW_MATCH 1\nOP_FATARROW 1\nOP_EQ 1\nOP_GT 1\nOP_LE 1\nOP_GE 1\nOP_NE 1\nOP_GT 1\nEOF 2\n' > d2.want
+dumpcase tokens_with_only_matches_on t2m.vtra --lang 2 --feat matches
+printf '@ @ ==>\n' > t2a.vtra
+printf 'OP_AT 1\nOP_AT 1\nOP_EQ 1\nOP_GT 1\nEOF 2\n' > d2.want
+dumpcase tokens_with_only_preludes_on t2a.vtra --lang 2 --feat preludes
+printf 'OP_AT 1\nOP_AT 1\nOP_EQ 1\nOP_GT 1\nEOF 2\n' > d2.want
+dumpcase tokens_with_both_names_and_ids t2a.vtra --lang 2 --feat F2.05,F2.03
+printf '$match\n' > t2k.vtra
+printf 'KW_MATCH 1\nEOF 2\n' > d2.want
+dumpcase keyword_with_the_id_of_the_feature t2k.vtra --lang 2 --feat F2.03
+dumpcase keyword_with_the_name_of_the_feature t2k.vtra --lang 2 --feat matches
+reject keyword_needs_level_two_even_with_the_feature t2k.vtra "[ERR_BOOT_001] unknown \$-keyword (t2k.vtra:1)" --lang 1 --feat F2.03
+printf '= > ==\n' > t2e.vtra
+printf 'OP_ASSIGN 1\nOP_GT 1\nOP_EQ 1\nEOF 2\n' > d2.want
+dumpcase equals_and_greater_are_unchanged_at_lang_two t2e.vtra --lang 2
+dumpcase equals_and_greater_are_unchanged_at_lang_one t2e.vtra --lang 1
+printf '<= >=\n' > t2l.vtra
+printf 'OP_LE 1\nOP_GE 1\nEOF 2\n' > d2.want
+dumpcase comparison_operators_are_unchanged_at_lang_two t2l.vtra --lang 2
+# units: an imported unit's pragma is at least 1 and at most the effective level
+mkdir -p ul
+printf '$lang: 1;\n$fn:"lone"() -> int64 { $ret 5; }\n' > ul/one.vtra
+printf '$lang: 2;\n$fn:"ltwo"() -> int64 { $ret 6; }\n' > ul/two.vtra
+printf '$lang: 3;\n$fn:"lthree"() -> int64 { $ret 6; }\n' > ul/three.vtra
+printf '$lang: 0;\n$fn:"lzero"() -> int64 { $ret 6; }\n' > ul/zero.vtra
+printf '$fn:"lnone"() -> int64 { $ret 8; }\n' > ul/none.vtra
+for u in one two three zero none; do
+    printf '$import: ./ul/%s;\n$fn:"main"() -> int64 { $ret 0; }\n' "$u" > imp_$u.vtra
+    printf '$lang: 1;\n$import: ./ul/%s;\n$fn:"main"() -> int64 { $ret 0; }\n' "$u" > imp1_$u.vtra
+    printf '$lang: 2;\n$import: ./ul/%s;\n$fn:"main"() -> int64 { $ret 0; }\n' "$u" > imp2_$u.vtra
+done
+accept unit_pragma_one_in_a_lang_two_root imp_one.vtra 0 --lang 2
+accept unit_pragma_two_in_a_lang_two_root imp_two.vtra 0 --lang 2
+accept unit_without_pragma_in_a_lang_two_root imp_none.vtra 0 --lang 2
+accept unit_pragma_one_in_a_pragma_two_root imp2_one.vtra 0
+accept unit_pragma_two_in_a_pragma_two_root imp2_two.vtra 0
+accept unit_pragma_one_in_a_pragma_one_root imp1_one.vtra 0
+reject unit_pragma_two_in_a_lang_one_root imp_two.vtra "[ERR_BOOT_001] unit level differs from the root (ul/two.vtra:1)" --lang 1
+reject unit_pragma_two_in_a_pragma_one_root imp1_two.vtra "[ERR_BOOT_001] unit level differs from the root (ul/two.vtra:1)"
+reject unit_pragma_three_in_a_lang_two_root imp_three.vtra "[ERR_BOOT_001] unit level differs from the root (ul/three.vtra:1)" --lang 2
+reject unit_pragma_zero_in_a_lang_two_root imp_zero.vtra "[ERR_BOOT_001] unit level differs from the root (ul/zero.vtra:1)" --lang 2
+# a level-0 program and a level-1 program compile to the same bytes at level 2
+same_bytes lang_two ok.vtra --lang 2
+same_bytes lang_two_with_every_level_two_feature ok.vtra --lang 2 --feat F2.01,F2.02,F2.03,F2.04,F2.05,F2.06,F2.07
+same_bytes lang_two_with_only_one_feature ok.vtra --lang 2 --feat F2.07
+same_bytes pragma_two ok_pragma2.vtra
+env -i "$CANDIDATE" pragma.vtra -o b1.bin --lang 1 > /dev/null 2>&1 </dev/null
+env -i "$CANDIDATE" pragma.vtra -o b2.bin --lang 2 > /dev/null 2>&1 </dev/null
+if cmp -s b1.bin b2.bin; then t_pass bytes.level_one_program_at_lang_two_equals_lang_one; else t_fail bytes.level_one_program_at_lang_two_equals_lang_one "binaries differ"; fi
 # ---- the unit count limit: 4096 units in all
 mkdir -p many
 awk 'BEGIN { for (i = 0; i < 4097; i++) { n = sprintf("%c%c%c", 97 + int(i / 676), 97 + int(i / 26) % 26, 97 + i % 26); print "$fn:\"get_" n "\"() -> int64 { $ret 1; }" > ("many/u" n ".vtra"); close("many/u" n ".vtra") } }'

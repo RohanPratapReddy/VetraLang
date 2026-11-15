@@ -4,25 +4,522 @@
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,match_patterns,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations,aggregate_declarations
 # PROVIDES sn_*
 # sum_declarations.vtra : payload enum declarations, prelude registration, the static initialiser and the frame check
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md sections 4 and 6; rules: spec/level_two_semantics.md sections 2, 6 and 8;
+# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# The pre-scan (part sum_types) registered the enum record, its variant records and (leniently) its payload fields; the main pass reads the declaration
+# again, strictly, and reports in the documented order: the checks of each variant in token order while the body is read, then at the closing brace the
+# variant values, the underlying type, the layout (recursion, size) and the prelude markers. The unit name of the declaration is restored for these
+# reports, because closing the brace may have moved the cursor into the next unit.
 
-# sn_enum_header -> the marker kind of an enum header (0 none) (placeholder).
-$fn:"sn_enum_header"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# sn_enum_body -> 1 when a payload enum body was handled, 0 when not mine (placeholder).
-$fn:"sn_enum_body"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# sn_static -> 1 when the static initialiser of a TY_SUM target was parsed, 0 when not mine (placeholder).
-$fn:"sn_static"(int64 tw, int64 base) -> int64 {
-    $ret 0;
-}
-
-# sn_frame_check -> the frame size check of a payload enum block (placeholder).
+# sn_frame_check(tw, line) -> 0; a payload enum block over ARRAY_FRAME_MAX bytes in a function frame (variable, temporary, copy, result, binding) is
+# sum.frame at the line.
 $fn:"sn_frame_check"(int64 tw, int64 line) -> int64 {
+    $if (lv_on_two(FT_PAYLOADENUMS) != 0 && su_owns(tw) != 0 && mt_size(tw) > ARRAY_FRAME_MAX) {
+        dg_fail_id(MSG_SUM_FRAME_SIZE, line);
+    }
+    $ret 0;
+}
+
+# sn_underlying_line() -> the line of the underlying type token of the enum header whose name and optional  : T  were just read (the cursor stands on
+# the token after them), 0 when there is none: the token three back is the keyword $enum exactly when no  : T  was written. The line of the enum's
+# name token is left in SL_SN_NAMELINE (the token three back with  : T , else the one before the cursor).
+$fn:"sn_underlying_line"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 line <- 0;
+    tc_reset(mark - 3 * TOK_BYTES);
+    $if (tc_kind() != TK_KW_ENUM) {
+        st_set(SL_SN_NAMELINE, tc_line());
+        tc_reset(mark - TOK_BYTES);
+        line <- tc_line();
+    } $else {
+        tc_reset(mark - TOK_BYTES);
+        st_set(SL_SN_NAMELINE, tc_line());
+    }
+    tc_reset(mark);
+    $ret line;
+}
+
+# sn_marker_kind() -> the marker kind (1 option, 2 result) of the string token at the cursor, else prelude.unknown at the string.
+$fn:"sn_marker_kind"() -> int64 {
+    $var: ptr text <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $if (ty_is(text, len, "option") != 0) {
+        $ret 1;
+    }
+    $if (ty_is(text, len, "result") != 0) {
+        $ret 2;
+    }
+    tc_fail(MSG_PRELUDE_UNKNOWN);
+    $ret 0;
+}
+
+# sn_enum_header(srec) -> the marker kind (0 none, 1 option, 2 result) of the enum header with the cursor after the name and the optional  : T : the
+# optional  @ lang ( "option" | "result" ) is read; any other attribute is attribute.unsupported at the @, a bad marker prelude.unknown at the string.
+# The line of the underlying type token and of the marker string are kept for the closing checks of sn_enum_body.
+$fn:"sn_enum_header"(int64 srec) -> int64 {
+    $if (lv_on_two(FT_PAYLOADENUMS) == 0 && lv_on_two(FT_PRELUDES) == 0) {
+        $ret 0;
+    }
+    $var: int64 atline <- 0;
+    st_set(SL_SN_MARKER, 0);
+    st_set(SL_SN_STRING, 0);
+    st_set(SL_SN_UNDER, sn_underlying_line());
+    $if (tc_kind() != TK_OP_AT) {
+        $ret 0;
+    }
+    atline <- tc_line();
+    tc_next();
+    $if (tc_kind() != TK_IDENT || ty_is(tc_ptr(), tc_len(), "lang") == 0) {
+        dg_fail_id(MSG_ATTRIBUTE_UNSUPPORTED, atline);
+    }
+    tc_next();
+    tc_expect(TK_OP_LPAREN);
+    $if (tc_kind() != TK_STR) {
+        tc_expect(TK_STR);
+    }
+    st_set(SL_SN_STRING, tc_line());
+    st_set(SL_SN_MARKER, sn_marker_kind());
+    tc_next();
+    tc_expect(TK_OP_RPAREN);
+    $ret st_get(SL_SN_MARKER);
+}
+
+# sn_name_text(value, at) -> the address of a permanent copy of the decimal text of value, its length left in the word at (the name of a tuple field).
+$fn:"sn_name_text"(int64 value, int64 at) -> int64 {
+    $var: int64 tmp <- ar_alloc(RG_TMP, 24);
+    $var: int64 len <- sr_fmt_u64(value, tmp);
+    store_i64(at, len);
+    $ret sm_name_copy(tmp, len);
+}
+
+# sn_field_type() -> the type word of the payload field at the cursor: a type that is not void, accepted by the field rules of the memory features.
+$fn:"sn_field_type"() -> int64 {
+    $var: int64 tw <- 0;
+    xb_type_line();
+    tw <- ty_parse();
+    $if (ty_kind(tw) == TY_VOID) {
+        tc_fail(MSG_VOID_IS_NOT_A_VALID_FIELD_TYPE);
+    }
+    xb_field_check(tw, xb_line());
+    $ret tw;
+}
+
+# sn_tuple(vrec) -> 0; the types of  ( T , U )  with the cursor on the opening parenthesis (the closing one is consumed): the fields are registered under
+# their decimal position. No type is sum.payload.empty at the parenthesis, more than SUM_FIELD_MAX types is sum.payload.many at the 256th type token.
+$fn:"sn_tuple"(int64 vrec) -> int64 {
+    $var: int64 oline <- tc_line();
+    $var: int64 idx <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 lenat <- 0;
+    $var: int64 name <- 0;
+    $var: int64 mark <- ar_mark(RG_TMP);
+    tc_next();
+    $if (tc_kind() == TK_OP_RPAREN) {
+        dg_fail_id(MSG_SUM_PAYLOAD_EMPTY, oline);
+    }
+    lenat <- ar_alloc(RG_TMP, 8);
+    $while (1) {
+        $if (idx >= SUM_FIELD_MAX) {
+            tc_fail(MSG_SUM_PAYLOAD_MANY);
+        }
+        tw <- sn_field_type();
+        name <- sn_name_text(idx, lenat);
+        su_register_field(vrec, name, load_i64(lenat), tw, xb_line());
+        idx <- idx + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+        $if (tc_kind() == TK_OP_RPAREN) {
+            $break;
+        }
+    }
+    ar_rewind(RG_TMP, mark);
+    tc_expect(TK_OP_RPAREN);
+    $ret 0;
+}
+
+# sn_name_seen(table, count, name, len) -> 1 when one of the count (address, length) pairs of the table is the name.
+$fn:"sn_name_seen"(int64 table, int64 count, ptr name, int64 len) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (sr_eq_slice(load_i64(table + idx * 16), load_i64(table + idx * 16 + 8), name, len) != 0) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# sn_named(vrec) -> 0; the fields of  { T f ; U g ; }  with the cursor on the opening brace (the closing one is consumed), as the fields of a struct
+# ($var : before a type is accepted): no field is sum.payload.empty at the brace, more than SUM_FIELD_MAX fields sum.payload.many at the 256th type
+# token, a name used twice "duplicate struct field" at the second.
+$fn:"sn_named"(int64 vrec) -> int64 {
+    $var: int64 oline <- tc_line();
+    $var: int64 idx <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 mark <- ar_mark(RG_TMP);
+    $var: int64 table <- 0;
+    tc_next();
+    $if (tc_kind() == TK_OP_RBRACE) {
+        dg_fail_id(MSG_SUM_PAYLOAD_EMPTY, oline);
+    }
+    table <- ar_alloc(RG_TMP, (SUM_FIELD_MAX + 1) * 16);
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (idx >= SUM_FIELD_MAX) {
+            tc_fail(MSG_SUM_PAYLOAD_MANY);
+        }
+        ad_field_prefix();
+        tw <- sn_field_type();
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+        $if (sn_name_seen(table, idx, tc_ptr(), tc_len()) != 0) {
+            tc_fail(MSG_DUPLICATE_STRUCT_FIELD);
+        }
+        store_i64(table + idx * 16, tc_ptr());
+        store_i64(table + idx * 16 + 8, tc_len());
+        su_register_field(vrec, tc_ptr(), tc_len(), tw, xb_line());
+        idx <- idx + 1;
+        tc_next();
+        tc_expect(TK_OP_SEMI);
+    }
+    ar_rewind(RG_TMP, mark);
+    tc_next();
+    $ret 0;
+}
+
+# sn_variant(srec, count) -> 0; the variant at the cursor in one of its three forms, registered (or confirmed, when the pre-scan registered it) by the
+# types part. A name used twice is "duplicate enum variant" at the second, a 256th variant sum.variants.many at its name. A unit variant may carry
+# = value  or  <- value : the value is skipped and the first one is noted for sum.variant.value at the closing brace.
+$fn:"sn_variant"(int64 srec, int64 count) -> int64 {
+    $var: int64 nline <- tc_line();
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 shape <- 0;
+    $var: int64 vrec <- 0;
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    $if (count >= SUM_VARIANT_MAX) {
+        dg_fail_id(MSG_SUM_VARIANTS_MANY, nline);
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    $if (tc_kind() == TK_OP_LPAREN) {
+        shape <- 1;
+    } $else $if (tc_kind() == TK_OP_LBRACE) {
+        shape <- 2;
+    }
+    vrec <- su_variant_declare(srec, hash, name, len, shape);
+    $if (vrec == 0) {
+        dg_fail_id(MSG_ENUM_DUPLICATE_VARIANT, nline);
+    }
+    $if (shape == 1) {
+        sn_tuple(vrec);
+    } $else $if (shape == 2) {
+        sn_named(vrec);
+    } $else $if (tc_kind() == TK_OP_ASSIGN) {
+        $if (st_get(SL_SN_VALUE) == 0) {
+            st_set(SL_SN_VALUE, tc_line());
+        }
+        tc_next();
+        ad_skip_value();
+    }
+    $ret 0;
+}
+
+# sn_option_shape(srec) -> 1 when the enum is exactly None (a unit variant) then Some (one tuple field).
+$fn:"sn_option_shape"(int64 srec) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 second <- 0;
+    $if (su_variant_count(srec) != 2) {
+        $ret 0;
+    }
+    first <- su_variant(srec, 0);
+    second <- su_variant(srec, 1);
+    $ret ty_is(sm_get(first, SM_NAME), sm_get(first, SM_NAMELEN), "None") != 0 && su_shape(first) == 0 && ty_is(sm_get(second, SM_NAME), sm_get(second, SM_NAMELEN), "Some") != 0 && su_shape(second) == 1 && su_field_count(second) == 1;
+}
+
+# sn_result_shape(srec) -> 1 when the enum is exactly Ok then Err, each a tuple variant with one field.
+$fn:"sn_result_shape"(int64 srec) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 second <- 0;
+    $if (su_variant_count(srec) != 2) {
+        $ret 0;
+    }
+    first <- su_variant(srec, 0);
+    second <- su_variant(srec, 1);
+    $ret ty_is(sm_get(first, SM_NAME), sm_get(first, SM_NAMELEN), "Ok") != 0 && su_shape(first) == 1 && su_field_count(first) == 1 && ty_is(sm_get(second, SM_NAME), sm_get(second, SM_NAMELEN), "Err") != 0 && su_shape(second) == 1 && su_field_count(second) == 1;
+}
+
+# sn_prelude_check(srec) -> 0; the marker of the header against the declaration just read: the shape (prelude.shape), then that no other enum has
+# the marker (prelude.duplicate), both at the line of the marker string.
+$fn:"sn_prelude_check"(int64 srec) -> int64 {
+    $var: int64 marker <- st_get(SL_SN_MARKER);
+    $var: int64 slot <- SL_SN_OPTION;
+    $var: int64 shape <- 0;
+    $if (marker == 0) {
+        $ret 0;
+    }
+    $if (marker == 1) {
+        shape <- sn_option_shape(srec);
+    } $else {
+        slot <- SL_SN_RESULT;
+        shape <- sn_result_shape(srec);
+    }
+    $if (shape == 0) {
+        dg_fail_id(MSG_PRELUDE_SHAPE, st_get(SL_SN_STRING));
+    }
+    $if (st_get(slot) != 0 && st_get(slot) != srec) {
+        dg_fail_id(MSG_PRELUDE_DUPLICATE, st_get(SL_SN_STRING));
+    }
+    st_set(slot, srec);
+    $ret 0;
+}
+
+# sn_closing(srec) -> 0; the checks at the closing brace of a payload enum in their documented order: a variant value (sum.variant.value), an underlying
+# type (sum.underlying), the layout (recursion and size, part sum_types), the prelude marker.
+$fn:"sn_closing"(int64 srec) -> int64 {
+    $if (st_get(SL_SN_VALUE) != 0) {
+        dg_fail_id(MSG_SUM_VARIANT_VALUE, st_get(SL_SN_VALUE));
+    }
+    $if (st_get(SL_SN_UNDER) != 0) {
+        dg_fail_id(MSG_SUM_UNDERLYING, st_get(SL_SN_UNDER));
+    }
+    sm_flag(srec, SYF_FIELDSDONE);
+    su_check_fields(srec);
+    sn_prelude_check(srec);
+    $ret 0;
+}
+
+# sn_skip_body() -> 0; passes the tokens of an enum body up to and including its closing brace (the cursor stands after the opening brace).
+$fn:"sn_skip_body"() -> int64 {
+    $var: int64 depth <- 1;
+    $var: int64 kind <- 0;
+    $while (depth > 0) {
+        kind <- tc_kind();
+        $if (kind == TK_EOF) {
+            tc_expect(TK_OP_RBRACE);
+        }
+        $if (kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        } $else $if (kind == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        tc_next();
+    }
+    $ret 0;
+}
+
+# sn_enum_body(srec) -> 1 when the declaration of the payload enum record srec was read and checked (the cursor stands on the opening brace and ends
+# after the closing one), 0 for a fieldless enum (the rules of level 1c read it, the cursor stays on the brace). An enum whose pre-scan was declined
+# (a repeated variant name, more than 255 variants) is made a payload enum here when its body has a payload variant. A marker on a fieldless enum is
+# prelude.shape.
+$fn:"sn_enum_body"(int64 srec) -> int64 {
+    $var: ptr unitname <- st_get(SL_SRCNAME);
+    $var: ptr nextname <- 0;
+    $var: int64 count <- 0;
+    $if (lv_on_two(FT_PAYLOADENUMS) == 0 && lv_on_two(FT_PRELUDES) == 0) {
+        $ret 0;
+    }
+    $if (su_is_payload(srec) == 0) {
+        $if (sm_get(srec, SM_TYPE) == 0 && su_ahead() != 0) {
+            su_declare(srec, st_get(SL_SN_NAMELINE));
+        } $else {
+            $if (st_get(SL_SN_MARKER) != 0) {
+                tc_next();
+                sn_skip_body();
+                dg_set_source(unitname);
+                dg_fail_id(MSG_PRELUDE_SHAPE, st_get(SL_SN_STRING));
+            }
+            $ret 0;
+        }
+    }
+    st_set(SL_SN_VALUE, 0);
+    tc_next();
+    $while (tc_kind() != TK_OP_RBRACE) {
+        sn_variant(srec, count);
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RBRACE) {
+        tc_expect(TK_OP_RBRACE);
+    }
+    tc_next();
+    nextname <- st_get(SL_SRCNAME);
+    dg_set_source(unitname);
+    sn_closing(srec);
+    dg_set_source(nextname);
+    $ret 1;
+}
+
+# sn_static_tuple(vrec, base) -> 0; the leaves of  ( v , w )  with the cursor on the opening parenthesis (the closing one is consumed): each value is an
+# initialiser of its field type at the field's offset; a wrong count is ctor.arity at the closing parenthesis.
+$fn:"sn_static_tuple"(int64 vrec, int64 base) -> int64 {
+    $var: int64 count <- su_field_count(vrec);
+    $var: int64 idx <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != TK_OP_RPAREN) {
+        $if (idx < count) {
+            frec <- su_field(vrec, idx);
+            ad_static_init(su_field_type(frec), base + su_field_offset(frec));
+        } $else {
+            ad_skip_value();
+        }
+        idx <- idx + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RPAREN) {
+        tc_expect(TK_OP_RPAREN);
+    }
+    $if (idx != count) {
+        tc_fail(MSG_CTOR_ARITY);
+    }
+    tc_next();
+    $ret 0;
+}
+
+# sn_static_named(vrec, base) -> 0; the leaves of  { f : v , ... }  with the cursor on the opening brace (the closing one is consumed): every field once
+# (ctor.field.unknown, ctor.field.duplicate at the name, ctor.field.missing at the closing brace), the values evaluated in field offset order whatever
+# the order of writing.
+$fn:"sn_static_named"(int64 vrec, int64 base) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 at <- 0;
+    $var: int64 frec <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 end <- 0;
+    tc_next();
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+        frec <- su_field_find(vrec, tc_ptr(), tc_len());
+        $if (frec == 0) {
+            tc_fail(MSG_CTOR_FIELD_UNKNOWN);
+        }
+        $if (ad_pair_seen(first, count, frec) != 0) {
+            tc_fail(MSG_CTOR_FIELD_DUPLICATE);
+        }
+        tc_next();
+        tc_expect(TK_OP_COLON);
+        at <- ad_pair_add(frec, tc_mark());
+        $if (count == 0) {
+            first <- at;
+        }
+        ad_skip_value();
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RBRACE) {
+        tc_expect(TK_OP_RBRACE);
+    }
+    $if (count != su_field_count(vrec)) {
+        tc_fail(MSG_CTOR_FIELD_MISSING);
+    }
+    tc_next();
+    end <- tc_mark();
+    ad_pair_sort(first, count);
+    $while (idx < count) {
+        frec <- load_i64(first + idx * 16);
+        tc_reset(load_i64(first + idx * 16 + 8));
+        ad_static_init(su_field_type(frec), base + su_field_offset(frec));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# sn_static_enum(tw, fline) -> the payload enum record named by the initialiser at the cursor (an enum name before the scope token, or a prelude
+# variant): a name that is none is static.initializer at fline, the record of another enum is type.mismatch. The cursor stands on the name.
+$fn:"sn_static_enum"(int64 tw, int64 fline) -> int64 {
+    $var: int64 erec <- 0;
+    $var: int64 prec <- 0;
+    $if (tc_kind() != TK_IDENT) {
+        dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+    }
+    $if (tc_peek() == TK_OP_SCOPE) {
+        erec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+    } $else {
+        prec <- sx_prelude_rec(tc_value(), tc_ptr(), tc_len());
+        $if (prec != 0) {
+            erec <- su_enum(sm_get(prec, SM_TYPE));
+        }
+    }
+    $if (erec == 0 || su_is_payload(erec) == 0) {
+        dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+    }
+    $if (su_type(erec) != tw) {
+        dg_fail_id(MSG_TYPE_MISMATCH, fline);
+    }
+    $ret erec;
+}
+
+# sn_static(tw, base) -> 1 when the static initialiser at the cursor for the type word tw (a payload enum) was read into leaf records at the segment
+# offset base: the tag leaf (width 4, zero tags are not stored) and the leaves of the payload fields at their offsets; 0 when tw is no payload enum.
+$fn:"sn_static"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 erec <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 shape <- 0;
+    $var: int64 kind <- 0;
+    $if (lv_on_two(FT_PAYLOADENUMS) == 0 || su_owns(tw) == 0) {
+        $ret 0;
+    }
+    erec <- sn_static_enum(tw, fline);
+    $if (tc_peek() == TK_OP_SCOPE) {
+        tc_next();
+        tc_next();
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+    }
+    vrec <- su_variant_find(erec, tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(MSG_ENUM_UNKNOWN_VARIANT);
+    }
+    su_layout(erec);
+    sd_leaf(base, SUM_TAG_BYTES, SD_KIND_INT, su_tag(vrec));
+    shape <- su_shape(vrec);
+    tc_next();
+    kind <- tc_kind();
+    $if (shape == 0 && (kind == TK_OP_LPAREN || kind == TK_OP_LBRACE)) {
+        tc_fail(MSG_CTOR_SHAPE);
+    }
+    $if (shape == 1) {
+        $if (kind != TK_OP_LPAREN) {
+            dg_fail_id(MSG_CTOR_SHAPE, fline);
+        }
+        sn_static_tuple(vrec, base);
+    }
+    $if (shape == 2) {
+        $if (kind != TK_OP_LBRACE) {
+            dg_fail_id(MSG_CTOR_SHAPE, fline);
+        }
+        sn_static_named(vrec, base);
+    }
+    $ret 1;
+}
+
+# sn_bare_check(tw) -> 0; a declaration  $var : E e ;  of a payload enum without an initializer is "expected '<-'" at the semicolon (grammar note 12): the
+# cursor stands on the token after the name.
+$fn:"sn_bare_check"(int64 tw) -> int64 {
+    $if (lv_on_two(FT_PAYLOADENUMS) != 0 && su_owns(tw) != 0 && tc_kind() == TK_OP_SEMI) {
+        tc_expect(TK_OP_ASSIGN);
+    }
     $ret 0;
 }

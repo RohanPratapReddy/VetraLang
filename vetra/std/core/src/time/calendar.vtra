@@ -1,0 +1,450 @@
+$lang: 1;
+# time/calendar.vtra : the civil calendar of std-time-library sections 5.1 and 5.2: Weekday, Month, Date, TimeOfDay, CivilDateTime, Period (proleptic Gregorian, no leap seconds).
+# The day number arithmetic is the one of the utilities module (util_days_from_civil, util_civil_from_days, util_is_leap, util_days_in_month, util_weekday_from_days) and is
+# imported, not repeated. Status values are those of errors.vtra (TIME_E_RANGE for a date outside years -262143 .. 262142 or a day out of its month, TIME_E_FIELD for a time
+# of day field out of range); results travel through out parameters. Weekday numbers are ISO 8601 (Monday 1 .. Sunday 7).
+#   $struct:Date { year, month, day }   $struct:TimeOfDay { hour, minute, second, nanosecond }   $struct:CivilDateTime { date, time }   $struct:Period { years, months, days }
+#   Date_from_ymd(int64 y, uint64 m, uint64 d, &Date out) -> int64, Date_from_ordinal(y, uint64 ordinal, &Date), Date_from_iso_week(int64 iso_year, uint64 week, uint64 weekday, &Date),
+#   Date_from_unix_days(int64 days, &Date), Date_to_unix_days(&Date d) -> int64, Date_weekday(&Date d) -> uint64, Date_ordinal(&Date d) -> uint64,
+#   Date_iso_week(&Date d, &int64 iso_year, &uint64 week), Date_is_leap_year(&Date d) -> bool, Date_days_in_month(&Date d) -> uint64, time_iso_weeks_in_year(int64 y) -> uint64
+#   Date_add_days(&Date d, int64 n, &Date out) -> int64, Date_add_months(&Date d, int64 n, &Date out) -> int64 (the day clamps to the month end), Date_add_years(&Date d, int64 n, &Date out),
+#   Date_days_until(&Date a, &Date b) -> int64, Date_months_until(&Date a, &Date b) -> int64 (whole months), Date_first_day_of_month(&Date d) -> Date, Date_last_day_of_month(&Date d) -> Date,
+#   Date_next_weekday(&Date d, uint64 weekday) -> Date (strictly after), Date_previous_or_same_weekday(&Date d, uint64 weekday) -> Date,
+#   Date_nth_weekday_of_month(int64 year, uint64 month, uint64 weekday, int64 n, &Date out) -> int64 (n 1..5 or -1 for the last), Date_compare(&Date a, &Date b) -> int64
+#   TimeOfDay_from_hms_nano(uint64 h, uint64 m, uint64 s, uint64 nano, &TimeOfDay out) -> int64, TimeOfDay_midnight() -> TimeOfDay, TimeOfDay_nanos_of_day(&TimeOfDay t) -> uint64,
+#   TimeOfDay_from_nanos_of_day(uint64 n, &TimeOfDay out) -> int64, TimeOfDay_add(&TimeOfDay t, &SignedDuration d, &TimeOfDay out, &int64 day_carry) -> int64, TimeOfDay_compare(a, b)
+#   CivilDateTime_new(&Date d, &TimeOfDay t) -> CivilDateTime, CivilDateTime_add(&CivilDateTime dt, &SignedDuration d, &CivilDateTime out) -> int64,
+#   CivilDateTime_signed_duration_since(&CivilDateTime a, &CivilDateTime b) -> SignedDuration, CivilDateTime_to_unix(&CivilDateTime dt, &int64 secs, &uint64 nanos) (as if UTC),
+#   CivilDateTime_from_unix(int64 secs, uint64 nanos, &CivilDateTime out) -> int64, CivilDateTime_compare(a, b) -> int64
+#   Period_of(int64 y, int64 m, int64 d) -> Period, Period_between(&Date a, &Date b) -> Period, Period_normalized(&Period p) -> Period, Period_apply_to(&Period p, &Date d, &Date out) -> int64
+#   Month_length(int64 year, uint64 month) -> uint64, Weekday_succ(uint64 wd) -> uint64, Weekday_pred(uint64 wd) -> uint64, Weekday_num_days_from_monday(uint64 wd) -> uint64,
+#   Weekday_num_days_from_sunday(uint64 wd) -> uint64, Weekday_name(uint64 wd) -> str, Weekday_short_name(uint64 wd) -> str, Month_name(uint64 m) -> str, Month_short_name(uint64 m) -> str
+
+$import: $stdlib::utilities::chrono;
+$import: ./errors;
+$import: ./duration;
+
+$enum: Weekday : uint8 { Monday = 1, Tuesday = 2, Wednesday = 3, Thursday = 4, Friday = 5, Saturday = 6, Sunday = 7 }
+$enum: Month : uint8 { January = 1, February = 2, March = 3, April = 4, May = 5, June = 6, July = 7, August = 8, September = 9, October = 10, November = 11, December = 12 }
+
+$struct:Date {
+    int64 year;
+    uint64 month;
+    uint64 day;
+}
+
+$struct:TimeOfDay {
+    uint64 hour;
+    uint64 minute;
+    uint64 second;
+    uint64 nanosecond;
+}
+
+$struct:CivilDateTime {
+    Date date;
+    TimeOfDay time;
+}
+
+$struct:Period {
+    int64 years;
+    int64 months;
+    int64 days;
+}
+
+$fn:"Month_length"(int64 year, uint64 month) -> uint64 { $ret util_days_in_month(year, month); }
+$fn:"Weekday_succ"(uint64 wd) -> uint64 { $if (wd >= 7) { $ret 1; } $ret wd + 1; }
+$fn:"Weekday_pred"(uint64 wd) -> uint64 { $if (wd <= 1) { $ret 7; } $ret wd - 1; }
+$fn:"Weekday_num_days_from_monday"(uint64 wd) -> uint64 { $ret wd - 1; }
+$fn:"Weekday_num_days_from_sunday"(uint64 wd) -> uint64 { $ret wd % 7; }
+
+$fn:"Weekday_name"(uint64 wd) -> str {
+    $switch (wd) {
+        $case 1: { $ret "Monday"; }
+        $case 2: { $ret "Tuesday"; }
+        $case 3: { $ret "Wednesday"; }
+        $case 4: { $ret "Thursday"; }
+        $case 5: { $ret "Friday"; }
+        $case 6: { $ret "Saturday"; }
+        $case 7: { $ret "Sunday"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"Weekday_short_name"(uint64 wd) -> str {
+    $var: str n <- Weekday_name(wd);
+    $if (n.len == 0) { $ret n; }
+    $ret n[0:3];
+}
+
+$fn:"Month_name"(uint64 m) -> str {
+    $switch (m) {
+        $case 1: { $ret "January"; }
+        $case 2: { $ret "February"; }
+        $case 3: { $ret "March"; }
+        $case 4: { $ret "April"; }
+        $case 5: { $ret "May"; }
+        $case 6: { $ret "June"; }
+        $case 7: { $ret "July"; }
+        $case 8: { $ret "August"; }
+        $case 9: { $ret "September"; }
+        $case 10: { $ret "October"; }
+        $case 11: { $ret "November"; }
+        $case 12: { $ret "December"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"Month_short_name"(uint64 m) -> str {
+    $var: str n <- Month_name(m);
+    $if (n.len == 0) { $ret n; }
+    $ret n[0:3];
+}
+
+$fn:"Date_from_ymd"(int64 y, uint64 m, uint64 d, &Date out) -> int64 {
+    $if (y < TIME_MIN_YEAR || y > TIME_MAX_YEAR || m < 1 || m > 12 || d < 1 || d > util_days_in_month(y, m)) { $ret TIME_E_RANGE; }
+    out.year <- y;
+    out.month <- m;
+    out.day <- d;
+    $ret 0;
+}
+
+$fn:"Date_to_unix_days"(&Date d) -> int64 { $ret util_days_from_civil(d.year, d.month, d.day); }
+
+$fn:"Date_from_unix_days"(int64 days, &Date out) -> int64 {
+    $var: int64 y <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 d <- 0;
+    $if (days < -100000000 || days > 100000000) { $ret TIME_E_RANGE; }
+    util_civil_from_days(days, &y, &m, &d);
+    $ret Date_from_ymd(y, m, d, out);
+}
+
+$fn:"Date_from_ordinal"(int64 y, uint64 ordinal, &Date out) -> int64 {
+    $var: int64 base <- 0;
+    $var: uint64 len <- 365;
+    $if (y < TIME_MIN_YEAR || y > TIME_MAX_YEAR) { $ret TIME_E_RANGE; }
+    $if (util_is_leap(y)) { len <- 366; }
+    $if (ordinal < 1 || ordinal > len) { $ret TIME_E_RANGE; }
+    base <- util_days_from_civil(y, 1, 1);
+    $ret Date_from_unix_days(base + (ordinal as int64) - 1, out);
+}
+
+$fn:"Date_weekday"(&Date d) -> uint64 {
+    $var: uint64 w <- util_weekday_from_days(Date_to_unix_days(d));
+    $if (w == 0) { $ret 7; }
+    $ret w;
+}
+
+$fn:"Date_ordinal"(&Date d) -> uint64 {
+    $ret (Date_to_unix_days(d) - util_days_from_civil(d.year, 1, 1) + 1) as uint64;
+}
+
+$fn:"Date_is_leap_year"(&Date d) -> bool { $ret util_is_leap(d.year); }
+$fn:"Date_days_in_month"(&Date d) -> uint64 { $ret util_days_in_month(d.year, d.month); }
+
+# 53 weeks when 1 January is a Thursday, or a Wednesday in a leap year
+$fn:"time_iso_weeks_in_year"(int64 y) -> uint64 {
+    $var: uint64 w <- util_weekday_from_days(util_days_from_civil(y, 1, 1));
+    $if (w == 4) { $ret 53; }
+    $if (w == 3 && util_is_leap(y)) { $ret 53; }
+    $ret 52;
+}
+
+$fn:"Date_iso_week"(&Date d, &int64 iso_year, &uint64 week) {
+    $var: int64 wd <- Date_weekday(d) as int64;
+    $var: int64 w <- ((Date_ordinal(d) as int64) - wd + 10) // 7;
+    $var: int64 y <- d.year;
+    $if (w < 1) {
+        y -= 1;
+        w <- time_iso_weeks_in_year(y) as int64;
+    } $else {
+        $if (w > (time_iso_weeks_in_year(y) as int64)) {
+            w <- 1;
+            y += 1;
+        }
+    }
+    *iso_year <- y;
+    *week <- w as uint64;
+    $ret;
+}
+
+$fn:"Date_from_iso_week"(int64 iso_year, uint64 week, uint64 weekday, &Date out) -> int64 {
+    $var: int64 jan4 <- 0;
+    $var: int64 monday1 <- 0;
+    $if (iso_year < TIME_MIN_YEAR || iso_year > TIME_MAX_YEAR || weekday < 1 || weekday > 7 || week < 1 || week > time_iso_weeks_in_year(iso_year)) { $ret TIME_E_RANGE; }
+    jan4 <- util_days_from_civil(iso_year, 1, 4);
+    monday1 <- jan4 - (((util_weekday_from_days(jan4) + 6) % 7) as int64);
+    $ret Date_from_unix_days(monday1 + ((week as int64) - 1) * 7 + ((weekday as int64) - 1), out);
+}
+
+$fn:"Date_add_days"(&Date d, int64 n, &Date out) -> int64 {
+    $var: int64 base <- Date_to_unix_days(d);
+    $var: int64 sum <- base + n;
+    $if ((n > 0 && sum < base) || (n < 0 && sum > base)) { $ret TIME_E_RANGE; }
+    $ret Date_from_unix_days(sum, out);
+}
+
+$fn:"Date_add_months"(&Date d, int64 n, &Date out) -> int64 {
+    $var: int64 total <- d.year * 12 + ((d.month as int64) - 1) + n;
+    $var: int64 y <- total // 12;
+    $var: uint64 m <- (total - y * 12 + 1) as uint64;
+    $var: uint64 dim <- 0;
+    $var: uint64 day <- d.day;
+    $if (n > 4000000 || n < -4000000) { $ret TIME_E_RANGE; }
+    $if (y < TIME_MIN_YEAR || y > TIME_MAX_YEAR) { $ret TIME_E_RANGE; }
+    dim <- util_days_in_month(y, m);
+    $if (day > dim) { day <- dim; }
+    $ret Date_from_ymd(y, m, day, out);
+}
+
+$fn:"Date_add_years"(&Date d, int64 n, &Date out) -> int64 {
+    $if (n > 400000 || n < -400000) { $ret TIME_E_RANGE; }
+    $ret Date_add_months(d, n * 12, out);
+}
+
+$fn:"Date_days_until"(&Date a, &Date b) -> int64 { $ret Date_to_unix_days(b) - Date_to_unix_days(a); }
+
+$fn:"Date_months_until"(&Date a, &Date b) -> int64 {
+    $var: int64 total <- (b.year * 12 + (b.month as int64)) - (a.year * 12 + (a.month as int64));
+    $if (total > 0 && b.day < a.day) { total -= 1; }
+    $if (total < 0 && b.day > a.day) { total += 1; }
+    $ret total;
+}
+
+$fn:"Date_first_day_of_month"(&Date d) -> Date {
+    $var: Date r;
+    r.year <- d.year;
+    r.month <- d.month;
+    r.day <- 1;
+    $ret r;
+}
+
+$fn:"Date_last_day_of_month"(&Date d) -> Date {
+    $var: Date r;
+    r.year <- d.year;
+    r.month <- d.month;
+    r.day <- util_days_in_month(d.year, d.month);
+    $ret r;
+}
+
+$fn:"Date_next_weekday"(&Date d, uint64 weekday) -> Date {
+    $var: Date r;
+    $var: int64 cur <- Date_weekday(d) as int64;
+    $var: int64 step <- ((weekday as int64) - cur + 7) % 7;
+    $if (step == 0) { step <- 7; }
+    Date_add_days(d, step, &r);
+    $ret r;
+}
+
+$fn:"Date_previous_or_same_weekday"(&Date d, uint64 weekday) -> Date {
+    $var: Date r;
+    $var: int64 cur <- Date_weekday(d) as int64;
+    $var: int64 step <- (cur - (weekday as int64) + 7) % 7;
+    Date_add_days(d, 0 - step, &r);
+    $ret r;
+}
+
+$fn:"Date_nth_weekday_of_month"(int64 year, uint64 month, uint64 weekday, int64 n, &Date out) -> int64 {
+    $var: Date first;
+    $var: Date last;
+    $var: Date r;
+    $var: int64 st <- Date_from_ymd(year, month, 1, &first);
+    $if (st < 0) { $ret st; }
+    $if (weekday < 1 || weekday > 7 || n == 0 || n < -1 || n > 5) { $ret TIME_E_RANGE; }
+    $if (n == -1) {
+        last <- Date_last_day_of_month(&first);
+        r <- Date_previous_or_same_weekday(&last, weekday);
+        *out <- r;
+        $ret 0;
+    }
+    r <- Date_previous_or_same_weekday(&first, weekday);
+    $if (Date_to_unix_days(&r) < Date_to_unix_days(&first)) { r <- Date_next_weekday(&r, weekday); }
+    st <- Date_add_days(&r, (n - 1) * 7, &last);
+    $if (st < 0 || last.month != month) { $ret TIME_E_RANGE; }
+    *out <- last;
+    $ret 0;
+}
+
+$fn:"Date_compare"(&Date a, &Date b) -> int64 {
+    $if (a.year != b.year) { $if (a.year < b.year) { $ret -1; } $ret 1; }
+    $if (a.month != b.month) { $if (a.month < b.month) { $ret -1; } $ret 1; }
+    $if (a.day != b.day) { $if (a.day < b.day) { $ret -1; } $ret 1; }
+    $ret 0;
+}
+
+$fn:"TimeOfDay_from_hms_nano"(uint64 h, uint64 m, uint64 s, uint64 nano, &TimeOfDay out) -> int64 {
+    $if (h > 23 || m > 59 || s > 59 || nano > 999999999) { $ret TIME_E_FIELD; }
+    out.hour <- h;
+    out.minute <- m;
+    out.second <- s;
+    out.nanosecond <- nano;
+    $ret 0;
+}
+
+$fn:"TimeOfDay_midnight"() -> TimeOfDay {
+    $var: TimeOfDay t;
+    t.hour <- 0; t.minute <- 0; t.second <- 0; t.nanosecond <- 0;
+    $ret t;
+}
+
+$fn:"TimeOfDay_nanos_of_day"(&TimeOfDay t) -> uint64 {
+    $ret (t.hour * 3600 + t.minute * 60 + t.second) * 1000000000 + t.nanosecond;
+}
+
+$fn:"TimeOfDay_from_nanos_of_day"(uint64 n, &TimeOfDay out) -> int64 {
+    $var: uint64 secs <- 0;
+    $if (n >= 86400000000000) { $ret TIME_E_FIELD; }
+    secs <- n // 1000000000;
+    out.hour <- secs // 3600;
+    out.minute <- (secs // 60) % 60;
+    out.second <- secs % 60;
+    out.nanosecond <- n % 1000000000;
+    $ret 0;
+}
+
+$fn:"TimeOfDay_compare"(&TimeOfDay a, &TimeOfDay b) -> int64 {
+    $var: uint64 x <- TimeOfDay_nanos_of_day(a);
+    $var: uint64 y <- TimeOfDay_nanos_of_day(b);
+    $if (x < y) { $ret -1; }
+    $if (x > y) { $ret 1; }
+    $ret 0;
+}
+
+# TimeOfDay_add: wraps around midnight; day_carry is the number of whole days passed (negative going back)
+$fn:"TimeOfDay_add"(&TimeOfDay t, &SignedDuration d, &TimeOfDay out, &int64 day_carry) -> int64 {
+    $var: int64 secs <- ((t.hour * 3600 + t.minute * 60 + t.second) as int64) + d.secs;
+    $var: int64 nanos <- (t.nanosecond as int64) + d.nanos;
+    $var: int64 days <- 0;
+    $var: int64 sod <- 0;
+    $if (d.secs > 9000000000000000000 || d.secs < -9000000000000000000) { $ret TIME_E_OVERFLOW; }
+    $if (nanos < 0) { nanos += 1000000000; secs -= 1; }
+    $if (nanos >= 1000000000) { nanos -= 1000000000; secs += 1; }
+    days <- secs // 86400;
+    sod <- secs - days * 86400;
+    out.hour <- (sod // 3600) as uint64;
+    out.minute <- ((sod // 60) % 60) as uint64;
+    out.second <- (sod % 60) as uint64;
+    out.nanosecond <- nanos as uint64;
+    *day_carry <- days;
+    $ret 0;
+}
+
+$fn:"CivilDateTime_new"(&Date d, &TimeOfDay t) -> CivilDateTime {
+    $var: CivilDateTime r;
+    r.date <- *d;
+    r.time <- *t;
+    $ret r;
+}
+
+$fn:"CivilDateTime_add"(&CivilDateTime dt, &SignedDuration d, &CivilDateTime out) -> int64 {
+    $var: TimeOfDay t;
+    $var: Date nd;
+    $var: int64 carry <- 0;
+    $var: int64 st <- TimeOfDay_add(&dt.time, d, &t, &carry);
+    $if (st < 0) { $ret st; }
+    st <- Date_add_days(&dt.date, carry, &nd);
+    $if (st < 0) { $ret st; }
+    out.date <- nd;
+    out.time <- t;
+    $ret 0;
+}
+
+$fn:"CivilDateTime_to_unix"(&CivilDateTime dt, &int64 secs, &uint64 nanos) {
+    *secs <- Date_to_unix_days(&dt.date) * 86400 + ((dt.time.hour * 3600 + dt.time.minute * 60 + dt.time.second) as int64);
+    *nanos <- dt.time.nanosecond;
+    $ret;
+}
+
+$fn:"CivilDateTime_from_unix"(int64 secs, uint64 nanos, &CivilDateTime out) -> int64 {
+    $var: int64 days <- secs // 86400;
+    $var: int64 sod <- secs - days * 86400;
+    $var: Date d;
+    $var: int64 st <- Date_from_unix_days(days, &d);
+    $if (st < 0) { $ret st; }
+    $if (nanos > 999999999) { $ret TIME_E_FIELD; }
+    out.date <- d;
+    out.time.hour <- (sod // 3600) as uint64;
+    out.time.minute <- ((sod // 60) % 60) as uint64;
+    out.time.second <- (sod % 60) as uint64;
+    out.time.nanosecond <- nanos;
+    $ret 0;
+}
+
+$fn:"CivilDateTime_signed_duration_since"(&CivilDateTime a, &CivilDateTime b) -> SignedDuration {
+    $var: int64 sa <- 0;
+    $var: int64 sb <- 0;
+    $var: uint64 na <- 0;
+    $var: uint64 nb <- 0;
+    $var: SignedDuration r;
+    $var: int64 secs <- 0;
+    $var: int64 nanos <- 0;
+    CivilDateTime_to_unix(a, &sa, &na);
+    CivilDateTime_to_unix(b, &sb, &nb);
+    secs <- sa - sb;
+    nanos <- (na as int64) - (nb as int64);
+    $if (nanos < 0) { nanos += 1000000000; secs -= 1; }
+    $if (secs < 0 && nanos > 0) { secs += 1; nanos -= 1000000000; }
+    r.secs <- secs;
+    r.nanos <- nanos;
+    $ret r;
+}
+
+$fn:"CivilDateTime_compare"(&CivilDateTime a, &CivilDateTime b) -> int64 {
+    $var: int64 c <- Date_compare(&a.date, &b.date);
+    $if (c != 0) { $ret c; }
+    $ret TimeOfDay_compare(&a.time, &b.time);
+}
+
+$fn:"Period_of"(int64 y, int64 m, int64 d) -> Period {
+    $var: Period p;
+    p.years <- y;
+    p.months <- m;
+    p.days <- d;
+    $ret p;
+}
+
+# Period_between (Java Period.between): whole months first, the remainder as days
+$fn:"Period_between"(&Date a, &Date b) -> Period {
+    $var: int64 total <- (b.year * 12 + (b.month as int64)) - (a.year * 12 + (a.month as int64));
+    $var: int64 days <- (b.day as int64) - (a.day as int64);
+    $var: Date calc;
+    $var: Period p;
+    $if (total > 0 && days < 0) {
+        total -= 1;
+        Date_add_months(a, total, &calc);
+        days <- Date_to_unix_days(b) - Date_to_unix_days(&calc);
+    } $else {
+        $if (total < 0 && days > 0) {
+            total += 1;
+            days -= util_days_in_month(b.year, b.month) as int64;
+        }
+    }
+    p.years <- time_tdiv(total, 12);
+    p.months <- total - time_tdiv(total, 12) * 12;
+    p.days <- days;
+    $ret p;
+}
+
+$fn:"Period_normalized"(&Period p) -> Period {
+    $var: int64 total <- p.years * 12 + p.months;
+    $var: Period r;
+    r.years <- time_tdiv(total, 12);
+    r.months <- total - time_tdiv(total, 12) * 12;
+    r.days <- p.days;
+    $ret r;
+}
+
+$fn:"Period_apply_to"(&Period p, &Date d, &Date out) -> int64 {
+    $var: Date mid;
+    $var: int64 st <- Date_add_months(d, p.years * 12 + p.months, &mid);
+    $if (st < 0) { $ret st; }
+    $ret Date_add_days(&mid, p.days, out);
+}
+
+# time_tdiv(a, b): division truncated toward zero (// floors)
+$fn:"time_tdiv"(int64 a, int64 b) -> int64 {
+    $if (a < 0) { $ret 0 - ((0 - a) // b); }
+    $ret a // b;
+}

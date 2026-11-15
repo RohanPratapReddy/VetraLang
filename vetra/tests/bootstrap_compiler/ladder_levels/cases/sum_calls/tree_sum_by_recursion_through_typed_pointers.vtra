@@ -1,0 +1,18 @@
+$enum: Tree { Leaf(int64), Node(&Tree, &Tree) }
+$fn:"sum"(&Tree t) -> int64 {
+    $match: t {
+        Tree::Leaf(v) => { $ret v; },
+        Tree::Node(l, r) => { $ret sum(l) + sum(r); }
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: Tree a <- Tree::Leaf(1);
+    $var: Tree b <- Tree::Leaf(2);
+    $var: Tree c <- Tree::Leaf(4);
+    $var: Tree d <- Tree::Leaf(8);
+    $var: Tree ab <- Tree::Node(&a, &b);
+    $var: Tree cd <- Tree::Node(&c, &d);
+    $var: Tree top <- Tree::Node(&ab, &cd);
+    $ret sum(&top);
+}

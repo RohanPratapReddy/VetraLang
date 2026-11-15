@@ -1,0 +1,1267 @@
+# hand cases of the payload enum hooks and walker (format: ../aggregate_group.sh and ../sum_group.sh); every listing is assembled by GNU as
+# ---- the tag store
+@case tag_store_after_zero_fill_tag_one
+@head
+slots 2
+u_tag_store 0 2 1
+@tail
+@asm
+@pro 16
+lea rax, [rbp-16]
+mov ecx, 1
+mov [rax], ecx
+@epi
+
+@end
+@case tag_store_emits_tag_zero_too
+@head
+slots 2
+u_tag_store 0 2 0
+@tail
+@asm
+@pro 16
+lea rax, [rbp-16]
+mov ecx, 0
+mov [rax], ecx
+@epi
+
+@end
+@case tag_store_last_variant_255
+@head
+slots 3
+u_tag_store 0 3 255
+@tail
+@asm
+@pro 32
+lea rax, [rbp-24]
+mov ecx, 255
+mov [rax], ecx
+@epi
+
+@end
+@case tag_store_far_block_uses_the_long_displacement
+@head
+slots 22
+u_tag_store 20 2 3
+@tail
+@asm
+@pro 176
+lea rax, [rbp-176]
+mov ecx, 3
+mov [rax], ecx
+@epi
+
+@end
+@case tag_store_of_a_one_slot_block
+@head
+slots 1
+u_tag_store 0 1 2
+@tail
+@asm
+@pro 16
+lea rax, [rbp-8]
+mov ecx, 2
+mov [rax], ecx
+@epi
+
+@end
+# ---- the arm tests and bindings (worked sequences of the semantics, section 15)
+@case arm_test_and_int64_binding_match_the_worked_sequence
+@head
+slots 3
+u_match_open
+u_match_slot 0
+u_arm_test 1 1
+u_bind 0 8 @i64 1 1
+u_arm_exit
+u_patch
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne next
+mov rax, [rbp-8]
+lea rax, [rax+8]
+mov rax, [rax]
+mov [rbp-16], rax
+jmp end
+next:
+end:
+@epi
+
+@end
+@case two_variant_arms_chain_the_skip_and_the_end_jump
+@head
+slots 4
+u_match_open
+u_match_slot 0
+u_arm_test 1 1
+u_bind 0 8 @i64 1 1
+u_arm_exit
+u_patch
+u_arm_test 1 2
+u_bind 0 8 @i32 2 1
+u_patch
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne arm2
+mov rax, [rbp-8]
+lea rax, [rax+8]
+mov rax, [rax]
+mov [rbp-16], rax
+jmp end
+arm2:
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 02 00 00 00
+jne end
+mov rax, [rbp-8]
+lea rax, [rax+8]
+movsxd rax, dword ptr [rax]
+mov [rbp-24], rax
+end:
+@epi
+
+@end
+@case named_arm_binds_two_int32_fields_at_8_and_12
+@head
+slots 5
+u_match_open
+u_match_slot 0
+u_arm_test 1 2
+u_bind 0 8 @i32 3 1
+u_bind 0 12 @i32 4 1
+u_patch
+u_match_close
+@tail
+@asm
+@pro 48
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 02 00 00 00
+jne end
+mov rax, [rbp-8]
+lea rax, [rax+8]
+movsxd rax, dword ptr [rax]
+mov [rbp-32], rax
+mov rax, [rbp-8]
+lea rax, [rax+12]
+movsxd rax, dword ptr [rax]
+mov [rbp-40], rax
+end:
+@epi
+
+@end
+@case aggregate_binding_copies_with_rep_movsb
+@head
+ty s struct 16 8
+slots 5
+u_match_open
+u_match_slot 0
+u_arm_test 1 1
+u_bind 0 8 @s 3 2
+u_patch
+u_match_close
+@tail
+@asm
+@pro 48
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne end
+mov rax, [rbp-8]
+lea rax, [rax+8]
+push rax
+lea rax, [rbp-40]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+end:
+@epi
+
+@end
+@case aggregate_binding_of_a_large_struct
+@head
+ty s struct 64 8
+slots 10
+u_match_open
+u_match_slot 0
+u_arm_test 1 5
+u_bind 0 16 @s 1 8
+u_patch
+u_match_close
+@tail
+@asm
+@pro 80
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 05 00 00 00
+jne end
+mov rax, [rbp-8]
+lea rax, [rax+16]
+push rax
+lea rax, [rbp-72]
+mov rdi, rax
+pop rsi
+mov ecx, 64
+rep movsb
+end:
+@epi
+
+@end
+@case binding_at_offset_zero_has_no_field_address
+@head
+slots 3
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_bind 0 0 @i64 1 1
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+mov rax, [rax]
+mov [rbp-16], rax
+@epi
+
+@end
+@case binding_of_each_access_kind
+@head
+slots 9
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_bind 0 8 @u8 1 1
+u_bind 0 9 @i8 2 1
+u_bind 0 10 @u16 3 1
+u_bind 0 12 @i16 4 1
+u_bind 0 16 @u32 5 1
+u_bind 0 24 @bool 6 1
+u_match_close
+@tail
+@asm
+@pro 80
+mov rax, [rbp-8]
+lea rax, [rax+8]
+movzx eax, byte ptr [rax]
+mov [rbp-16], rax
+mov rax, [rbp-8]
+lea rax, [rax+9]
+movsx rax, byte ptr [rax]
+mov [rbp-24], rax
+mov rax, [rbp-8]
+lea rax, [rax+10]
+movzx eax, word ptr [rax]
+mov [rbp-32], rax
+mov rax, [rbp-8]
+lea rax, [rax+12]
+movsx rax, word ptr [rax]
+mov [rbp-40], rax
+mov rax, [rbp-8]
+lea rax, [rax+16]
+mov eax, dword ptr [rax]
+mov [rbp-48], rax
+mov rax, [rbp-8]
+lea rax, [rax+24]
+movzx eax, byte ptr [rax]
+mov [rbp-56], rax
+@epi
+
+@end
+@case binding_of_a_slice_field_loads_both_halves
+@head
+slots 5
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_bind 0 8 @str 3 2
+u_match_close
+@tail
+@asm
+@pro 48
+mov rax, [rbp-8]
+lea rax, [rax+8]
+mov rdx, [rax+8]
+mov rax, [rax]
+mov [rbp-40], rax
+mov [rbp-32], rdx
+@epi
+
+@end
+@case binding_of_a_far_offset_uses_the_long_field_form
+@head
+slots 3
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_bind 0 4096 @i64 1 1
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+lea rax, [rax+4096]
+mov rax, [rax]
+mov [rbp-16], rax
+@epi
+
+@end
+@case binding_of_an_offset_beyond_two_gib_uses_a_register
+@head
+slots 3
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_bind 0 2147483648 @i64 1 1
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+.bytes 48 b9 00 00 00 80 00 00 00 00
+add rax, rcx
+mov rax, [rax]
+mov [rbp-16], rax
+@epi
+
+@end
+# ---- literal arms (worked sequence M5 and the boundaries of the sign extended immediate)
+@case literal_arm_seven
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 7
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d 07 00 00 00
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_minus_one_fits_the_sign_extended_immediate
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 ffffffffffffffff
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d ff ff ff ff
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_beyond_32_bits_goes_through_rcx
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 123456789
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+mov rcx, 0x123456789
+cmp rax, rcx
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_at_the_largest_immediate
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 7fffffff
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d ff ff ff 7f
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_one_above_the_largest_immediate
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 80000000
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+mov rcx, 0x80000000
+cmp rax, rcx
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_at_the_smallest_immediate
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 ffffffff80000000
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d 00 00 00 80
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_one_below_the_smallest_immediate
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 ffffffff7fffffff
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+mov rcx, 0xffffffff7fffffff
+cmp rax, rcx
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_int64_minimum
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 8000000000000000
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+mov rcx, 0x8000000000000000
+cmp rax, rcx
+jne end
+end:
+@epi
+
+@end
+@case literal_arm_zero_and_wildcard_arm_has_no_test
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 0
+u_arm_exit
+u_patch
+u_arm_test 3 0
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d 00 00 00 00
+jne next
+jmp end
+next:
+end:
+@epi
+
+@end
+@case wildcard_alone_emits_nothing
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 3 0
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+@epi
+
+@end
+# ---- the frame stack of nested matches
+@case nested_matches_keep_their_own_scrutinee_slot_and_end_chain
+@head
+slots 4
+u_match_open
+u_match_slot 0
+u_arm_test 1 1
+u_match_open
+u_match_slot 1
+u_arm_test 2 5
+u_arm_exit
+u_patch
+u_arm_test 3 0
+u_patch
+u_match_close
+u_arm_exit
+u_patch
+u_arm_test 2 7
+u_patch
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne outer2
+mov rax, [rbp-16]
+.bytes 48 3d 05 00 00 00
+jne inner2
+jmp inner_end
+inner2:
+inner_end:
+jmp outer_end
+outer2:
+mov rax, [rbp-8]
+.bytes 48 3d 07 00 00 00
+jne outer_end
+outer_end:
+@epi
+
+@end
+@case a_second_match_after_the_first_closed_starts_a_fresh_chain
+@head
+slots 3
+u_match_open
+u_match_slot 0
+u_arm_test 2 1
+u_arm_exit
+u_patch
+u_arm_test 3 0
+u_match_close
+u_match_open
+u_match_slot 1
+u_arm_test 2 2
+u_arm_exit
+u_patch
+u_arm_test 3 0
+u_match_close
+@tail
+@asm
+@pro 32
+mov rax, [rbp-8]
+.bytes 48 3d 01 00 00 00
+jne a2
+jmp e1
+a2:
+e1:
+mov rax, [rbp-16]
+.bytes 48 3d 02 00 00 00
+jne b2
+jmp e2
+b2:
+e2:
+@epi
+
+@end
+@case four_arms_thread_three_exit_jumps_on_one_chain
+@head
+slots 2
+u_match_open
+u_match_slot 0
+u_arm_test 2 1
+u_arm_exit
+u_patch
+u_arm_test 2 2
+u_arm_exit
+u_patch
+u_arm_test 2 3
+u_arm_exit
+u_patch
+u_arm_test 2 4
+u_patch
+u_match_close
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+.bytes 48 3d 01 00 00 00
+jne a2
+jmp end
+a2:
+mov rax, [rbp-8]
+.bytes 48 3d 02 00 00 00
+jne a3
+jmp end
+a3:
+mov rax, [rbp-8]
+.bytes 48 3d 03 00 00 00
+jne a4
+jmp end
+a4:
+mov rax, [rbp-8]
+.bytes 48 3d 04 00 00 00
+jne end
+end:
+@epi
+
+@end
+# ---- failures of the driver contract
+@case a_match_hook_without_an_open_match_is_an_internal_error
+init
+lang 2
+feat ffffe000
+fn_begin 1 1
+u_arm_exit
+fn_end 0
+finish
+@fail [ERR_BOOT_001] internal error: no open match (hooks:0)
+
+@end
+# ---- the walker: constructors
+@case walker_circle_literal_matches_the_worked_sequence
+@head
+ty s struct 16 8
+nd c5 INT @i64 5 0 0 0
+nd i1 AGG_ITEM @i64 @c5 8 0 0
+nd l SUM_LIT @s @i1 1 1 2
+te_expr @l
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-32]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-32]
+mov ecx, 1
+mov [rax], ecx
+mov eax, 5
+push rax
+lea rax, [rbp-32]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+lea rax, [rbp-32]
+@epi
+
+@end
+@case walker_unit_variant_has_the_tag_and_nothing_else
+@head
+ty s struct 16 8
+nd l SUM_LIT @s 0 0 0 1
+te_expr @l
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-24]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-24]
+mov ecx, 0
+mov [rax], ecx
+lea rax, [rbp-24]
+@epi
+
+@end
+@case walker_named_variant_stores_two_int32_fields
+@head
+ty s struct 16 8
+nd c3 INT @i64 3 0 0 0
+nd c4 INT @i64 4 0 0 0
+nd i1 AGG_ITEM @i32 @c3 8 0 0
+nd i2 AGG_ITEM @i32 @c4 12 0 0
+link @i1 @i2
+nd l SUM_LIT @s @i1 2 2 2
+te_expr @l
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-32]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-32]
+mov ecx, 2
+mov [rax], ecx
+mov eax, 3
+movsxd rax, eax
+push rax
+lea rax, [rbp-32]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], eax
+mov eax, 4
+movsxd rax, eax
+push rax
+lea rax, [rbp-32]
+lea rax, [rax+12]
+mov rcx, rax
+pop rax
+mov [rcx], eax
+lea rax, [rbp-32]
+@epi
+
+@end
+@case walker_nested_payload_enum_is_copied_by_rep_movsb
+@head
+ty s struct 16 8
+ty o struct 24 8
+nd c7 INT @i64 7 0 0 0
+nd j1 AGG_ITEM @i64 @c7 8 0 0
+nd inner SUM_LIT @s @j1 1 1 2
+nd i1 AGG_ITEM @s @inner 8 0 0
+nd l SUM_LIT @o @i1 1 1 6
+te_expr @l
+@tail
+@asm
+@pro 80
+lea rdi, [rbp-72]
+xor eax, eax
+mov ecx, 3
+rep stosq
+lea rax, [rbp-72]
+mov ecx, 1
+mov [rax], ecx
+lea rdi, [rbp-32]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-32]
+mov ecx, 1
+mov [rax], ecx
+mov eax, 7
+push rax
+lea rax, [rbp-32]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+lea rax, [rbp-32]
+push rax
+lea rax, [rbp-72]
+lea rax, [rax+8]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+lea rax, [rbp-72]
+@epi
+
+@end
+@case walker_literal_of_four_slots_with_two_items
+@head
+ty s struct 32 8
+nd c1 INT @i64 1 0 0 0
+nd i1 AGG_ITEM @i64 @c1 8 0 0
+nd c2 INT @i64 2 0 0 0
+nd i2 AGG_ITEM @i64 @c2 16 0 0
+link @i1 @i2
+nd l SUM_LIT @s @i1 4 2 4
+te_expr @l
+@tail
+@asm
+@pro 64
+lea rdi, [rbp-64]
+xor eax, eax
+mov ecx, 4
+rep stosq
+lea rax, [rbp-64]
+mov ecx, 4
+mov [rax], ecx
+mov eax, 1
+push rax
+lea rax, [rbp-64]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+mov eax, 2
+push rax
+lea rax, [rbp-64]
+lea rax, [rax+16]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+lea rax, [rbp-64]
+@epi
+
+@end
+# ---- the walker: a match statement
+@case walker_match_of_a_local_three_arms_bind_and_exit
+@head
+ty s struct 16 8
+slots 3
+nd sv LOCAL @s 1 0 0 0
+nd c7 INT @i64 7 0 0 0
+nd e0 EXPR @i64 @c7 0 0 0
+nd b0 BLOCK 0 @e0 0 0 0
+nd a0 MATCH_ARM 0 @b0 0 0 1
+nd rl LOCAL @i64 4 0 0 0
+nd e1 EXPR @i64 @rl 0 0 0
+nd b1 BLOCK 0 @e1 0 0 0
+nd bd1 MATCH_BIND @i64 4 8 1 0
+nd a1 MATCH_ARM 0 @b1 @bd1 1 1
+nd c9 INT @i64 9 0 0 0
+nd e2 EXPR @i64 @c9 0 0 0
+nd b2 BLOCK 0 @e2 0 0 0
+nd a2 MATCH_ARM 0 @b2 0 0 3
+link @a0 @a1
+link @a1 @a2
+nd m MATCH 0 @sv @a0 65539 3
+te_stmt @m
+@tail
+@asm
+@pro 48
+lea rax, [rbp-24]
+mov [rbp-32], rax
+mov rax, [rbp-32]
+mov eax, [rax]
+.bytes 48 3d 00 00 00 00
+jne arm1
+mov eax, 7
+jmp end
+arm1:
+mov rax, [rbp-32]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne arm2
+mov rax, [rbp-32]
+lea rax, [rax+8]
+mov rax, [rax]
+mov [rbp-40], rax
+mov rax, [rbp-40]
+jmp end
+arm2:
+mov eax, 9
+end:
+@epi
+
+@end
+@case walker_match_claims_the_hidden_slot_and_the_binding_blocks
+@head
+ty s struct 16 8
+nd sv LOCAL @s 1 0 0 0
+nd bd1 MATCH_BIND @s 6 8 2 0
+nd b1 BLOCK 0 0 0 0 0
+nd a1 MATCH_ARM 0 @b1 @bd1 1 1
+nd m MATCH 0 @sv @a1 65537 5
+te_stmt @m
+@tail
+@asm
+@pro 64
+lea rax, [rbp-24]
+mov [rbp-48], rax
+mov rax, [rbp-48]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne end
+mov rax, [rbp-48]
+lea rax, [rax+8]
+push rax
+lea rax, [rbp-64]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+end:
+@epi
+
+@end
+@case walker_match_on_an_integer_stores_the_value_not_an_address
+@head
+slots 1
+nd sc INT @i64 7 0 0 0
+nd c1 INT @i64 1 0 0 0
+nd e1 EXPR @i64 @c1 0 0 0
+nd b1 BLOCK 0 @e1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 7 2
+nd c2 INT @i64 2 0 0 0
+nd e2 EXPR @i64 @c2 0 0 0
+nd b2 BLOCK 0 @e2 0 0 0
+nd a2 MATCH_ARM 0 @b2 0 0 3
+link @a1 @a2
+nd m MATCH 0 @sc @a1 2 0
+te_stmt @m
+@tail
+@asm
+@pro 16
+mov eax, 7
+mov [rbp-8], rax
+mov rax, [rbp-8]
+.bytes 48 3d 07 00 00 00
+jne arm2
+mov eax, 1
+jmp end
+arm2:
+mov eax, 2
+end:
+@epi
+
+@end
+@case walker_match_on_an_aggregate_call_result_keeps_the_temporary_address
+@head
+ty s struct 16 8
+nd l SUM_LIT @s 0 0 0 1
+nd b1 BLOCK 0 0 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 0 3
+nd m MATCH 0 @l @a1 65537 3
+te_stmt @m
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-24]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-24]
+mov ecx, 0
+mov [rax], ecx
+lea rax, [rbp-24]
+mov [rbp-32], rax
+@epi
+
+@end
+@case walker_nested_match_inside_an_arm
+@head
+ty s struct 16 8
+slots 3
+nd sv LOCAL @s 1 0 0 0
+nd si INT @i64 2 0 0 0
+nd c5 INT @i64 5 0 0 0
+nd e5 EXPR @i64 @c5 0 0 0
+nd ib1 BLOCK 0 @e5 0 0 0
+nd ia1 MATCH_ARM 0 @ib1 0 2 2
+nd im MATCH 0 @si @ia1 1 4
+nd ob1 BLOCK 0 @im 0 0 0
+nd oa1 MATCH_ARM 0 @ob1 0 1 1
+nd c6 INT @i64 6 0 0 0
+nd e6 EXPR @i64 @c6 0 0 0
+nd ob2 BLOCK 0 @e6 0 0 0
+nd oa2 MATCH_ARM 0 @ob2 0 0 3
+link @oa1 @oa2
+nd om MATCH 0 @sv @oa1 65538 3
+te_stmt @om
+@tail
+@asm
+@pro 48
+lea rax, [rbp-24]
+mov [rbp-32], rax
+mov rax, [rbp-32]
+mov eax, [rax]
+.bytes 48 3d 01 00 00 00
+jne outer2
+mov eax, 2
+mov [rbp-40], rax
+mov rax, [rbp-40]
+.bytes 48 3d 02 00 00 00
+jne inner_end
+mov eax, 5
+inner_end:
+jmp outer_end
+outer2:
+mov eax, 6
+outer_end:
+@epi
+
+@end
+# ---- executed programs
+@case run_rect_area_is_twelve
+@head
+ty s struct 16 8
+slots 1
+nd c3 INT @i64 3 0 0 0
+nd c4 INT @i64 4 0 0 0
+nd i1 AGG_ITEM @i32 @c3 8 0 0
+nd i2 AGG_ITEM @i32 @c4 12 0 0
+link @i1 @i2
+nd lit SUM_LIT @s @i1 2 2 1
+nd c7 INT @i64 7 0 0 0
+nd r0 RET @i64 @c7 0 0 0
+nd b0 BLOCK 0 @r0 0 0 0
+nd a0 MATCH_ARM 0 @b0 0 0 1
+nd w LOCAL @i32 6 0 0 0
+nd h LOCAL @i32 7 0 0 0
+nd rl LOCAL @i64 5 0 0 0
+nd r1 RET @i64 @rl 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd bd1 MATCH_BIND @i64 5 8 1 0
+nd a1 MATCH_ARM 0 @b1 @bd1 1 1
+nd prod BINARY @i64 @w @h @star 0
+nd r2 RET @i64 @prod 0 0 0
+nd b2 BLOCK 0 @r2 0 0 0
+nd bd2 MATCH_BIND @i32 6 8 1 0
+nd bd3 MATCH_BIND @i32 7 12 1 0
+link @bd2 @bd3
+nd a2 MATCH_ARM 0 @b2 @bd2 2 1
+link @a0 @a1
+link @a1 @a2
+nd m MATCH 0 @lit @a0 65539 3
+te_stmt @m
+nd c99 INT @i64 99 0 0 0
+nd rz RET @i64 @c99 0 0 0
+te_stmt @rz
+@tail
+@run 12
+
+@end
+@case run_circle_binding_is_returned
+@head
+ty s struct 16 8
+slots 1
+nd c25 INT @i64 25 0 0 0
+nd i1 AGG_ITEM @i64 @c25 8 0 0
+nd lit SUM_LIT @s @i1 1 1 1
+nd c7 INT @i64 7 0 0 0
+nd r0 RET @i64 @c7 0 0 0
+nd b0 BLOCK 0 @r0 0 0 0
+nd a0 MATCH_ARM 0 @b0 0 0 1
+nd rl LOCAL @i64 5 0 0 0
+nd r1 RET @i64 @rl 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd bd1 MATCH_BIND @i64 5 8 1 0
+nd a1 MATCH_ARM 0 @b1 @bd1 1 1
+link @a0 @a1
+nd m MATCH 0 @lit @a0 65538 3
+te_stmt @m
+nd c99 INT @i64 99 0 0 0
+nd rz RET @i64 @c99 0 0 0
+te_stmt @rz
+@tail
+@run 25
+
+@end
+@case run_unit_variant_takes_the_first_arm
+@head
+ty s struct 16 8
+slots 1
+nd lit SUM_LIT @s 0 0 0 1
+nd c7 INT @i64 7 0 0 0
+nd r0 RET @i64 @c7 0 0 0
+nd b0 BLOCK 0 @r0 0 0 0
+nd a0 MATCH_ARM 0 @b0 0 0 1
+nd c8 INT @i64 8 0 0 0
+nd r1 RET @i64 @c8 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 0 3
+link @a0 @a1
+nd m MATCH 0 @lit @a0 65538 3
+te_stmt @m
+nd c99 INT @i64 99 0 0 0
+nd rz RET @i64 @c99 0 0 0
+te_stmt @rz
+@tail
+@run 7
+
+@end
+@case run_a_tag_that_no_arm_names_continues_after_the_match
+@head
+ty s struct 16 8
+slots 1
+nd lit SUM_LIT @s 0 5 0 1
+nd c7 INT @i64 7 0 0 0
+nd r0 RET @i64 @c7 0 0 0
+nd b0 BLOCK 0 @r0 0 0 0
+nd a0 MATCH_ARM 0 @b0 0 0 1
+nd c8 INT @i64 8 0 0 0
+nd r1 RET @i64 @c8 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 1 1
+link @a0 @a1
+nd m MATCH 0 @lit @a0 65538 3
+te_stmt @m
+nd c99 INT @i64 99 0 0 0
+nd rz RET @i64 @c99 0 0 0
+te_stmt @rz
+@tail
+@run 99
+
+@end
+@case run_the_last_variant_tag_255_is_found
+@head
+ty s struct 16 8
+slots 1
+nd lit SUM_LIT @s 0 255 0 1
+nd c8 INT @i64 8 0 0 0
+nd r1 RET @i64 @c8 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 255 1
+nd c99 INT @i64 99 0 0 0
+nd rz RET @i64 @c99 0 0 0
+nd m MATCH 0 @lit @a1 65537 3
+te_stmt @m
+te_stmt @rz
+@tail
+@run 8
+
+@end
+@case run_integer_match_selects_the_equal_literal
+@head
+slots 1
+nd sc INT @i64 7 0 0 0
+nd c1 INT @i64 1 0 0 0
+nd r1 RET @i64 @c1 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 3 2
+nd c2 INT @i64 2 0 0 0
+nd r2 RET @i64 @c2 0 0 0
+nd b2 BLOCK 0 @r2 0 0 0
+nd a2 MATCH_ARM 0 @b2 0 7 2
+nd c3 INT @i64 3 0 0 0
+nd r3 RET @i64 @c3 0 0 0
+nd b3 BLOCK 0 @r3 0 0 0
+nd a3 MATCH_ARM 0 @b3 0 0 3
+link @a1 @a2
+link @a2 @a3
+nd m MATCH 0 @sc @a1 3 0
+te_stmt @m
+@tail
+@run 2
+
+@end
+@case run_integer_match_falls_to_the_wildcard
+@head
+slots 1
+nd sc INT @i64 9 0 0 0
+nd c1 INT @i64 1 0 0 0
+nd r1 RET @i64 @c1 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 3 2
+nd c3 INT @i64 3 0 0 0
+nd r3 RET @i64 @c3 0 0 0
+nd b3 BLOCK 0 @r3 0 0 0
+nd a3 MATCH_ARM 0 @b3 0 0 3
+link @a1 @a3
+nd m MATCH 0 @sc @a1 2 0
+te_stmt @m
+@tail
+@run 3
+
+@end
+@case run_literal_beyond_32_bits_and_negative_literals
+@head
+slots 1
+nd sc INT @i64 4886718345 0 0 0
+nd c1 INT @i64 1 0 0 0
+nd r1 RET @i64 @c1 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 -1 2
+nd c4 INT @i64 4 0 0 0
+nd r4 RET @i64 @c4 0 0 0
+nd b4 BLOCK 0 @r4 0 0 0
+nd a4 MATCH_ARM 0 @b4 0 4886718345 2
+nd c3 INT @i64 3 0 0 0
+nd r3 RET @i64 @c3 0 0 0
+nd b3 BLOCK 0 @r3 0 0 0
+nd a3 MATCH_ARM 0 @b3 0 0 3
+link @a1 @a4
+link @a4 @a3
+nd m MATCH 0 @sc @a1 3 0
+te_stmt @m
+@tail
+@run 4
+
+@end
+@case run_minus_one_literal_arm_matches_minus_one
+@head
+slots 1
+nd cm INT @i64 -1 0 0 0
+nd c1 INT @i64 1 0 0 0
+nd r1 RET @i64 @c1 0 0 0
+nd b1 BLOCK 0 @r1 0 0 0
+nd a1 MATCH_ARM 0 @b1 0 -1 2
+nd c3 INT @i64 3 0 0 0
+nd r3 RET @i64 @c3 0 0 0
+nd b3 BLOCK 0 @r3 0 0 0
+nd a3 MATCH_ARM 0 @b3 0 0 3
+link @a1 @a3
+nd m MATCH 0 @cm @a1 2 0
+te_stmt @m
+@tail
+@run 1
+
+@end
+@case run_nested_match_with_distinct_end_chains
+@head
+ty s struct 16 8
+slots 1
+nd lit SUM_LIT @s 0 0 0 1
+nd si INT @i64 2 0 0 0
+nd c5 INT @i64 5 0 0 0
+nd r5 RET @i64 @c5 0 0 0
+nd ib1 BLOCK 0 @r5 0 0 0
+nd ia1 MATCH_ARM 0 @ib1 0 2 2
+nd im MATCH 0 @si @ia1 1 4
+nd c6 INT @i64 6 0 0 0
+nd r6 RET @i64 @c6 0 0 0
+link @im @r6
+nd ob1 BLOCK 0 @im 0 0 0
+nd oa1 MATCH_ARM 0 @ob1 0 0 1
+nd c8 INT @i64 8 0 0 0
+nd r8 RET @i64 @c8 0 0 0
+nd ob2 BLOCK 0 @r8 0 0 0
+nd oa2 MATCH_ARM 0 @ob2 0 0 3
+link @oa1 @oa2
+nd om MATCH 0 @lit @oa1 65538 3
+te_stmt @om
+@tail
+@run 5
+
+@end
+@case run_match_inside_a_loop_leaves_through_break
+@head
+ty s struct 16 8
+slots 1
+nd lit SUM_LIT @s 0 0 0 1
+nd brk BREAK 0 0 0 0 0
+nd ab BLOCK 0 @brk 0 0 0
+nd aw MATCH_ARM 0 @ab 0 0 3
+nd m MATCH 0 @lit @aw 65537 3
+nd wb BLOCK 0 @m 0 0 0
+nd one INT @i64 1 0 0 0
+nd w WHILE 0 @one @wb 0 0
+te_stmt @w
+nd c4 INT @i64 4 0 0 0
+nd r4 RET @i64 @c4 0 0 0
+te_stmt @r4
+@tail
+@run 4
+
+@end

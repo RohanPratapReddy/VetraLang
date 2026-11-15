@@ -1,0 +1,83 @@
+$lang: 1;
+# diff_files : file operations of the fs module executed in the current directory for diff_host.sh, which checks the results with cmp, stat and od: fs_write_bytes, fs_write_string,
+# fs_append_bytes, fs_copy_file (with and without overwrite), File_create_new on an existing file, File_open modes, OpenOptions, fs_mkstemp (the name pattern and mode 0600),
+# fs_metadata through the native probe, fs_read_bytes of a 5000 byte file into a small buffer (too large) and a big one, read_string UTF-8 validation.
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$buf[uint8:8192] big;
+$buf[uint8:64] small;
+$buf[uint8:256] tname;
+$fn:"line"(str label, int64 v) {
+    io_print(label); io_print(" "); io_print_i64(v); io_println("");
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: IoFile f;
+    $var: FsBackend b;
+    $var: FsStat st;
+    $var: OpenOptions o;
+    $var: uint64 n <- 0;
+    $var: uint64 copied <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 tl <- 0;
+    FsBackend_native(&b);
+    line("write_bytes", fs_write_bytes("w1.bin", "0123456789"));
+    line("write_string", fs_write_string("w2.txt", "text \xc3\xa9\n"));
+    line("append_once", fs_append_bytes("w2.txt", "more\n"));
+    line("append_twice", fs_append_bytes("w2.txt", "end\n"));
+    line("copy", fs_copy_file("w1.bin", "c1.bin", false, &copied));
+    line("copied", copied as int64);
+    line("copy_no_overwrite", fs_copy_file("w1.bin", "c1.bin", false, &copied));
+    line("write_other", fs_write_bytes("w1.bin", "abc"));
+    line("copy_overwrite", fs_copy_file("w1.bin", "c1.bin", true, &copied));
+    line("copied_after_overwrite", copied as int64);
+    line("create_new_existing", File_create_new(&f, "w1.bin"));
+    line("open_bad_mode", File_open(&f, "w1.bin", "rw"));
+    line("open_two_bases", File_open(&f, "w1.bin", "rw+"));
+    line("open_missing", File_open(&f, "no-such.bin", "r"));
+    line("open_dir_for_write", File_open(&f, ".", "w"));
+    OpenOptions_new(&o);
+    o.write <- 1; o.create_new <- 1;
+    line("options_create_new_existing", File_open_with(&f, "w1.bin", &o));
+    OpenOptions_new(&o);
+    line("options_nothing", File_open_with(&f, "w1.bin", &o));
+    OpenOptions_new(&o);
+    o.read <- 1; o.truncate <- 1;
+    line("options_truncate_without_write", File_open_with(&f, "w1.bin", &o));
+    OpenOptions_new(&o);
+    o.write <- 1; o.append <- 1; o.create <- 1;
+    line("options_append_create", File_open_with(&f, "a1.bin", &o));
+    IoFile_write_all(&f, "x");
+    IoFile_close(&f);
+    i <- 0;
+    $while (i < 5000) { big[i] <- ((i * 3) & 127) as uint8; i += 1; }
+    line("write_5000", fs_write_bytes("big.bin", big[0:5000]));
+    line("read_too_big", fs_read_bytes("big.bin", small[0:64], &n));
+    line("read_n_when_too_big", n as int64);
+    line("read_all", fs_read_bytes("big.bin", big[0:8192], &n));
+    line("read_all_n", n as int64);
+    line("read_exact_fit", fs_read_bytes("big.bin", big[0:5000], &n));
+    fs_write_bytes("bad.txt", "ok \xff\xfe");
+    line("read_string_invalid", fs_read_string("bad.txt", small[0:64], &n));
+    line("read_string_valid", fs_read_string("w2.txt", small[0:64], &n));
+    line("read_string_valid_n", n as int64);
+    line("meta_file", fs_metadata(&b, "w1.bin", &st));
+    line("meta_file_kind", st.file_type as int64);
+    line("meta_dir", fs_metadata(&b, ".", &st));
+    line("meta_dir_kind", st.file_type as int64);
+    line("meta_missing", fs_metadata(&b, "nope", &st));
+    line("meta_not_a_dir_component", fs_metadata(&b, "w1.bin/x", &st));
+    line("exists_file", fs_exists(&b, "w1.bin") as int64);
+    line("exists_missing", fs_exists(&b, "nope") as int64);
+    line("is_file", fs_is_file(&b, "w1.bin") as int64);
+    line("is_dir_of_file", fs_is_dir(&b, "w1.bin") as int64);
+    line("is_dir", fs_is_dir(&b, ".") as int64);
+    line("mkstemp", fs_mkstemp(".", "vt-", ".tmp", &f, tname[0:256], &tl));
+    IoFile_close(&f);
+    io_println(tname[0:tl]);
+    line("mkstemp_length", tl as int64);
+    line("mkstemp_second", fs_mkstemp(".", "vt-", ".tmp", &f, tname[0:256], &tl));
+    IoFile_close(&f);
+    io_flush_all();
+    $ret 0;
+}

@@ -1,11 +1,16 @@
 # PART sum_codegen
 # LEVEL L0
 # OWNER bootstrap-backend
-# REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,memory_codegen,aggregate_codegen,memory_types,aggregate_types,sum_types
+# REQUIRES state,diagnostics,regions,levels,types,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,memory_codegen,aggregate_codegen,memory_types,aggregate_types,sum_types
 # PROVIDES xu_*
 # sum_codegen.vtra : payload enums: tag store, tag and literal tests, binding loads, the end-jump chain
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: spec/level_two_semantics.md sections 7.5, 10 and 15). Every function starts with xu_on
+# (a level of at least two and one of the seven sum features on) and returns 0 at once otherwise. No row of any machine-code table was added:
+# every sequence is a composition of existing rows (mov_ecx_imm32, static_store_dword, load_uint32, cmp_rax_imm32, mov_rcx_imm64, cmp_rax_rcx,
+# jne_rel32, jmp_rel32 and the frame, field and copy rows of the lower hooks).
+# State: the open matches form a chain of frames in the scratch region (marked when a match opens, rewound when it closes, like a $switch). A frame
+# holds four words: the frame of the enclosing match, the head of the chain of jumps to the end, the hidden slot of the scrutinee and the mark.
+# SL_XU_TOP is the address of the innermost frame, 0 when no match is open.
 
 # xu_on() -> 1 when the effective level is at least 2 and one of the seven sum features (bits 25 .. 31) is on: the guard of every xu_ and xj_ function.
 $fn:"xu_on"() -> int64 {
@@ -15,32 +20,119 @@ $fn:"xu_on"() -> int64 {
     $ret (st_get(SL_LV_FEATURES) & XU_FEATURE_MASK) != 0;
 }
 
-# xu_tag_store -> the tag store of an ND_SUM_LIT block (placeholder).
+# xu_tag_store(slot, m, tag) -> 0; after the zero fill of the block of m slots that starts at slot: lea rax, [block] ; mov ecx, tag ; mov [rax], ecx.
+# Emitted for every variant, tag 0 included.
 $fn:"xu_tag_store"(int64 slot, int64 m, int64 tag) -> int64 {
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    cg_addr_of(slot + m - 1);
+    em_put(xv_mov_ecx_imm32(), tag, 4);
+    xa_static_store_dword();
     $ret 0;
 }
 
-# xu_arm_test -> the code offset of the rel32 to patch, 0 for a wildcard (placeholder).
-$fn:"xu_arm_test"(int64 kind, int64 value) -> int64 {
-    $ret 0;
+# xu_top() -> address of the frame of the innermost open match.
+$fn:"xu_top"() -> int64 {
+    $var: int64 fr <- st_get(SL_XU_TOP);
+    $if (fr == 0) {
+        cg_internal("internal error: no open match");
+    }
+    $ret fr;
 }
 
-# xu_bind -> one binding of an arm (placeholder).
-$fn:"xu_bind"(int64 slot, int64 offset, int64 tw, int64 k, int64 m) -> int64 {
-    $ret 0;
-}
-
-# xu_arm_exit -> the jump after an arm (placeholder).
-$fn:"xu_arm_exit"() -> int64 {
-    $ret 0;
-}
-
-# xu_match_open -> the chain heads of a match (placeholder).
+# xu_match_open() -> 0; a frame in the scratch region (marked first) that holds the enclosing frame, an empty end chain and no slot yet.
 $fn:"xu_match_open"() -> int64 {
+    $var: int64 mark <- 0;
+    $var: int64 fr <- 0;
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    mark <- ar_mark(RG_TMP);
+    fr <- ar_alloc_zero(RG_TMP, XU_FRAME_BYTES);
+    store_i64(fr, st_get(SL_XU_TOP));
+    store_i64(fr + 24, mark);
+    st_set(SL_XU_TOP, fr);
     $ret 0;
 }
 
-# xu_match_close -> the patching of the end-jump chain (placeholder).
+# xu_match_slot(slot) -> 0; the hidden slot that holds the scrutinee (its address for an aggregate, its value otherwise) belongs to the innermost match.
+$fn:"xu_match_slot"(int64 slot) -> int64 {
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    store_i64(xu_top() + 16, slot);
+    $ret 0;
+}
+
+# xu_compare(v) -> 0; compares rax with the 64-bit pattern v: cmp rax, imm32 when v is a sign extended 32-bit value, else mov rcx, imm64 ; cmp rax, rcx.
+$fn:"xu_compare"(int64 v) -> int64 {
+    $ret xg_switch_compare(v);
+}
+
+# xu_arm_test(kind, value) -> the code offset of the rel32 to patch (the jump to the next arm), 0 for a wildcard. A variant arm loads the scrutinee
+# address from the hidden slot, then the tag (a zero extended dword), compares it with value and leaves by jne; a literal arm loads the scrutinee value
+# and compares it with the pattern.
+$fn:"xu_arm_test"(int64 kind, int64 value) -> int64 {
+    $var: int64 slot <- 0;
+    $if (xu_on() == 0 || kind == MP_KIND_WILDCARD) {
+        $ret 0;
+    }
+    slot <- load_i64(xu_top() + 16);
+    cg_local_load(slot);
+    $if (kind == MP_KIND_VARIANT) {
+        xv_load_uint32();
+        em_put(xt_cmp_rax_imm32(), value, 4);
+    } $else {
+        xu_compare(value);
+    }
+    $ret xt_jne_rel32();
+}
+
+# xu_bind(slot, offset, tw, k, m) -> 0; one binding of an arm: the scrutinee address from slot, the field address (nothing at offset 0), then a scalar
+# is loaded by its access kind and stored into slot k, a slice loads both halves into the block at k, an aggregate is copied into the block of m slots
+# that starts at k.
+$fn:"xu_bind"(int64 slot, int64 offset, int64 tw, int64 k, int64 m) -> int64 {
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    cg_local_load(slot);
+    xc_field_address(offset);
+    $if (mt_is_aggregate(tw) != 0) {
+        xm_copy_open();
+        cg_addr_of(k + m - 1);
+        xm_copy_close(mt_size(tw));
+        $ret 0;
+    }
+    xm_load(mt_access(tw));
+    $if (ty_kind(tw) == TY_SLICE) {
+        xm_fat_store(k);
+    } $else {
+        cg_local_store(k);
+    }
+    $ret 0;
+}
+
+# xu_arm_exit() -> 0; after an arm's block, except the last arm: jmp rel32 threaded on the end chain of the innermost match.
+$fn:"xu_arm_exit"() -> int64 {
+    $var: int64 fr <- 0;
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    fr <- xu_top();
+    store_i64(fr + 8, em_chain_push(load_i64(fr + 8), em_jmp()));
+    $ret 0;
+}
+
+# xu_match_close() -> 0; every pending jump to the end lands here, the frame is released and the enclosing match is the innermost again.
 $fn:"xu_match_close"() -> int64 {
+    $var: int64 fr <- 0;
+    $if (xu_on() == 0) {
+        $ret 0;
+    }
+    fr <- xu_top();
+    em_chain_resolve(load_i64(fr + 8), em_cur());
+    st_set(SL_XU_TOP, load_i64(fr));
+    ar_rewind(RG_TMP, load_i64(fr + 24));
     $ret 0;
 }

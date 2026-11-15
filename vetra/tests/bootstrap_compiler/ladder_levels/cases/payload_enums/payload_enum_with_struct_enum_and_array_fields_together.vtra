@@ -1,0 +1,16 @@
+$struct:P { int64 x; int64 y; }
+$enum: Color { Red, Green, Blue }
+$enum: E { All { P p; Color c; Arr[int64:2] a; int32 k; } }
+$fn:"main"() -> int64 {
+    $var: Arr[int64:2] a;
+    a[0] <- 5; a[1] <- 6;
+    $var: E e <- E::All { p: P { x: 1, y: 2 }, c: Color::Green, a: a, k: 4 };
+    $match: e {
+        E::All { p, c, a: b, k } => {
+            $var: int64 r <- p.x + p.y * 2 + b[0] * 4 + b[1] * 8 + k * 16;
+            $if (c == Color::Green) { r <- r + 100; }
+            $ret r - 100;
+        }
+    }
+    $ret 0;
+}

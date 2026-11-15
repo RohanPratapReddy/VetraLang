@@ -290,6 +290,10 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     st_set(SL_AD_FAIL_RANGE, 0);
     st_set(SL_AD_FAIL_DUPVAL, 0);
     explicit <- ad_enum_underlying();
+    sn_enum_header(erec);
+    $if (sn_enum_body(erec) != 0) {
+        $ret 0;
+    }
     tc_expect(TK_OP_LBRACE);
     count <- ad_enum_variants(erec, explicit);
     # closing the brace moved the cursor onto the next token, which may open the next unit: report under the name of this declaration.
@@ -711,6 +715,9 @@ $fn:"ad_static_array"(int64 tw, int64 base) -> int64 {
 $fn:"ad_static_init"(int64 tw, int64 base) -> int64 {
     $var: int64 kind <- ty_kind(tw);
     $var: int64 fline <- tc_line();
+    $if (sn_static(tw, base) != 0) {
+        $ret 0;
+    }
     $if (kind == TY_STRUCT && ag_values() != 0) {
         $ret ad_static_struct(tw, base);
     }

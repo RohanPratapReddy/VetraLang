@@ -1,0 +1,27 @@
+$enum: L1 { A1(int64), B1 }
+$enum: L2 { A2(L1), B2 }
+$enum: L3 { A3(L2), B3 }
+$enum: L4 { A4(L3), B4 }
+$fn:"main"() -> int64 {
+    $var: L4 v <- L4::A4(L3::A3(L2::A2(L1::A1(42))));
+    $match: v {
+        L4::A4(x3) => {
+            $match: x3 {
+                L3::A3(x2) => {
+                    $match: x2 {
+                        L2::A2(x1) => {
+                            $match: x1 {
+                                L1::A1(n) => { $ret n + 5; },
+                                L1::B1 => { $ret 1; }
+                            }
+                        },
+                        L2::B2 => { $ret 2; }
+                    }
+                },
+                L3::B3 => { $ret 3; }
+            }
+        },
+        L4::B4 => { $ret 4; }
+    }
+    $ret 0;
+}

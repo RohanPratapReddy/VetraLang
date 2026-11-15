@@ -1,0 +1,17 @@
+$enum: Op { Nop, Call($fn(int64) -> int64, int64), Add(int64) }
+$fn:"double"(int64 v) -> int64 { $ret v * 2; }
+$fn:"triple"(int64 v) -> int64 { $ret v * 3; }
+$static: Arr[Op:4] prog <- [Op::Call(&double, 5), Op::Add(7), Op::Nop, Op::Call(&triple, 4)];
+$fn:"main"() -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4) {
+        $match: prog[i] {
+            Op::Nop => { acc += 1; },
+            Op::Call(f, a) => { acc += f(a); },
+            Op::Add(n) => { acc += n; }
+        }
+        i += 1;
+    }
+    $ret acc;
+}

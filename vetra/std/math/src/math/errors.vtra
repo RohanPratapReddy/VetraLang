@@ -1,0 +1,78 @@
+# math/errors.vtra : MathError of the integer part of $std::math (std-math-library section 8.1) and its status constants.
+# Status convention (language level 1c, no Result type): a fallible function returns int64, 0 on success and the registered code of
+# MathError (12000..12014) on failure; the value travels through an out parameter. See INTERFACES.md.
+# registry band E12000..E12019
+
+$enum: MathError : uint16 {
+    ERR_MATH_DOMAIN = 12000,
+    ERR_MATH_POLE = 12001,
+    ERR_MATH_RANGE_OVERFLOW = 12002,
+    ERR_MATH_RANGE_UNDERFLOW = 12003,
+    ERR_MATH_INVALID_ARGUMENT = 12004,
+    ERR_MATH_SINGULAR_MATRIX = 12005,
+    ERR_MATH_NON_FINITE_INPUT = 12006,
+    ERR_MATH_LENGTH_MISMATCH = 12007,
+    ERR_MATH_INEXACT_RESULT = 12008,
+    ERR_MATH_SHAPE_MISMATCH = 12009,
+    ERR_MATH_NOT_COPRIME = 12010,
+    ERR_MATH_PLAN_UNSUPPORTED = 12011,
+    ERR_MATH_ALIASING = 12012,
+    ERR_MATH_CANCELLED = 12013,
+    ERR_MATH_QUAT_ZERO_NORM = 12014
+}
+
+$const: int64 MATH_OK <- 0;
+$const: int64 MATH_E_DOMAIN <- MathError::ERR_MATH_DOMAIN as int64;
+$const: int64 MATH_E_OVERFLOW <- MathError::ERR_MATH_RANGE_OVERFLOW as int64;
+$const: int64 MATH_E_ARGUMENT <- MathError::ERR_MATH_INVALID_ARGUMENT as int64;
+$const: int64 MATH_E_INEXACT <- MathError::ERR_MATH_INEXACT_RESULT as int64;
+$const: int64 MATH_E_NOT_COPRIME <- MathError::ERR_MATH_NOT_COPRIME as int64;
+
+$fn:"MathError_name"(int64 code) -> str {
+    $switch (code) {
+        $case 12000: { $ret "ERR_MATH_DOMAIN"; }
+        $case 12001: { $ret "ERR_MATH_POLE"; }
+        $case 12002: { $ret "ERR_MATH_RANGE_OVERFLOW"; }
+        $case 12003: { $ret "ERR_MATH_RANGE_UNDERFLOW"; }
+        $case 12004: { $ret "ERR_MATH_INVALID_ARGUMENT"; }
+        $case 12005: { $ret "ERR_MATH_SINGULAR_MATRIX"; }
+        $case 12006: { $ret "ERR_MATH_NON_FINITE_INPUT"; }
+        $case 12007: { $ret "ERR_MATH_LENGTH_MISMATCH"; }
+        $case 12008: { $ret "ERR_MATH_INEXACT_RESULT"; }
+        $case 12009: { $ret "ERR_MATH_SHAPE_MISMATCH"; }
+        $case 12010: { $ret "ERR_MATH_NOT_COPRIME"; }
+        $case 12011: { $ret "ERR_MATH_PLAN_UNSUPPORTED"; }
+        $case 12012: { $ret "ERR_MATH_ALIASING"; }
+        $case 12013: { $ret "ERR_MATH_CANCELLED"; }
+        $case 12014: { $ret "ERR_MATH_QUAT_ZERO_NORM"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# MathError_valid(code): whether the code is a registered variant; MathError_from_int(code): the variant, ERR_MATH_INVALID_ARGUMENT for
+# an unregistered code (an integer cannot be cast to an enum)
+$fn:"MathError_valid"(int64 code) -> bool {
+    $ret code >= 12000 && code <= 12014;
+}
+
+$fn:"MathError_from_int"(int64 code) -> MathError {
+    $switch (code) {
+        $case 12000: { $ret MathError::ERR_MATH_DOMAIN; }
+        $case 12001: { $ret MathError::ERR_MATH_POLE; }
+        $case 12002: { $ret MathError::ERR_MATH_RANGE_OVERFLOW; }
+        $case 12003: { $ret MathError::ERR_MATH_RANGE_UNDERFLOW; }
+        $case 12005: { $ret MathError::ERR_MATH_SINGULAR_MATRIX; }
+        $case 12006: { $ret MathError::ERR_MATH_NON_FINITE_INPUT; }
+        $case 12007: { $ret MathError::ERR_MATH_LENGTH_MISMATCH; }
+        $case 12008: { $ret MathError::ERR_MATH_INEXACT_RESULT; }
+        $case 12009: { $ret MathError::ERR_MATH_SHAPE_MISMATCH; }
+        $case 12010: { $ret MathError::ERR_MATH_NOT_COPRIME; }
+        $case 12011: { $ret MathError::ERR_MATH_PLAN_UNSUPPORTED; }
+        $case 12012: { $ret MathError::ERR_MATH_ALIASING; }
+        $case 12013: { $ret MathError::ERR_MATH_CANCELLED; }
+        $case 12014: { $ret MathError::ERR_MATH_QUAT_ZERO_NORM; }
+        else: { $ret MathError::ERR_MATH_INVALID_ARGUMENT; }
+    }
+    $ret MathError::ERR_MATH_INVALID_ARGUMENT;
+}

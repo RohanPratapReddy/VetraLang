@@ -191,8 +191,12 @@ $fn:"ps_fn"(int64 pass) -> int64 {
     }
     $if (tc_kind() != TK_OP_LBRACE) { $ret 0; }
     ce_yield(hash, name, len);
-    $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
-    rec <- sm_fn_new(hash, name, len);
+    $if (sm_find(hash, 0, name, len) != 0) {
+        rec <- ov_prescan(hash, name, len, count, rtype);
+        $if (rec == 0) { $ret 0; }
+    } $else {
+        rec <- sm_fn_new(hash, name, len);
+    }
     sm_set(rec, SM_NPARAM, count);
     sm_set(rec, SM_TYPE, rtype);
     sm_flag(rec, SYF_SIGKNOWN);

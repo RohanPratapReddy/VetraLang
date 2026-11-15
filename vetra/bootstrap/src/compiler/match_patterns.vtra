@@ -4,40 +4,742 @@
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,statement_parser,statement_extensions,memory_statements,aggregate_statements
 # PROVIDES mp_*
 # match_patterns.vtra : the $match statement: scrutinee, patterns, bindings, coverage
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md section 4; rules: spec/level_two_semantics.md section 7;
+# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# Node operands: ND_MATCH type = void, a = the scrutinee node, b = first ND_MATCH_ARM (chained by NF_NEXT), c = the arm count and the MP_FLAG_* bits,
+# d = the hidden frame slot that holds the scrutinee (the address of an aggregate, the value of a scalar); ND_MATCH_ARM a = the arm's block, b = first
+# ND_MATCH_BIND (chained) or 0, c = the tag (variant) or the literal as a 64-bit pattern (literal) or 0 (wildcard), d = the pattern kind MP_KIND_*,
+# line = the line of the first token of the pattern; ND_MATCH_BIND type = the type of the binding, a = its first frame slot, b = the byte offset of the
+# field from the start of the object, c = the slots of its block, line = the line of the binding name. A fieldless enum is matched like an integer: its
+# variant pattern is a literal pattern of the discriminant. The context words of the match being parsed (MP_C_*) live in region RG_TMP, marked on
+# entry and rewound on exit; coverage is read from the arm chain itself (no table), so a match of 4096 arms needs no scratch beyond its context.
 
-# mp_match -> the node of a $match statement, 0 when not mine (placeholder).
-$fn:"mp_match"() -> int64 {
-    $ret 0;
+# mp_get(word) -> the context word of the match being parsed.
+$fn:"mp_get"(int64 word) -> int64 {
+    $ret load_i64(st_get(SL_MP_CTX) + word * 8);
 }
 
-# mp_pattern -> one pattern of an arm (placeholder).
-$fn:"mp_pattern"(int64 arm) -> int64 {
-    $ret 0;
+# mp_put(word, val) -> val; stores a context word of the match being parsed.
+$fn:"mp_put"(int64 word, int64 val) -> int64 {
+    store_i64(st_get(SL_MP_CTX) + word * 8, val);
+    $ret val;
 }
 
-# mp_cover -> the coverage mark of an arm (placeholder).
-$fn:"mp_cover"(int64 arm) -> int64 {
-    $ret 0;
-}
-
-# mp_finish -> the closing checks of a $match (placeholder).
-$fn:"mp_finish"(int64 sw) -> int64 {
-    $ret 0;
-}
-
-# mp_no_brace -> 1 when the token under the cursor is the opening brace of the match being parsed (placeholder).
+# mp_no_brace() -> 1 when the token under the cursor is the opening brace of the match whose scrutinee is being parsed (a constructor parser then
+# leaves the brace alone).
 $fn:"mp_no_brace"() -> int64 {
-    $ret 0;
+    $ret st_get(SL_MP_BRACE) != 0 && tc_mark() == st_get(SL_MP_BRACE);
 }
 
-# mp_position -> the error for $match in an expression position (placeholder).
+# mp_position() -> 0; a $match token where an expression is expected is match.position at the token.
 $fn:"mp_position"() -> int64 {
+    $if (lv_on_two(FT_MATCHES) != 0 && tc_kind() == TK_KW_MATCH) {
+        tc_fail(MSG_MATCH_POSITION);
+    }
     $ret 0;
 }
 
-# mp_switch_check -> the $switch check for a payload enum scrutinee (placeholder).
+# mp_switch_check(tw, line) -> 0; a $switch over a payload enum is sum.switch at the line of the first token of the scrutinee.
 $fn:"mp_switch_check"(int64 tw, int64 line) -> int64 {
+    $if (lv_on_two(FT_PAYLOADENUMS) != 0 && su_owns(tw) != 0) {
+        dg_fail_id(MSG_SUM_SWITCH, line);
+    }
     $ret 0;
+}
+
+# mp_find_brace() -> the token record address of the opening brace of the match whose scrutinee starts at the cursor: the first brace outside every
+# parenthesis and bracket before a semicolon, a closing brace or the end of the input; 0 when there is none. The cursor does not move.
+$fn:"mp_find_brace"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 depth <- 0;
+    $var: int64 found <- 0;
+    $var: int64 kind <- 0;
+    $while (1) {
+        kind <- tc_kind();
+        $if (kind == TK_EOF) {
+            $break;
+        }
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK) {
+            depth <- depth + 1;
+        } $else $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK) {
+            $if (depth > 0) {
+                depth <- depth - 1;
+            }
+        } $else $if (depth == 0 && kind == TK_OP_LBRACE) {
+            found <- tc_mark();
+            $break;
+        } $else $if (depth == 0 && (kind == TK_OP_SEMI || kind == TK_OP_RBRACE)) {
+            $break;
+        }
+        tc_next();
+    }
+    tc_reset(mark);
+    $ret found;
+}
+
+# mp_classify(tw) -> the MP_CLASS_* of a scrutinee type word, 0 when the type cannot be matched.
+$fn:"mp_classify"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (su_owns(tw) != 0) {
+        $ret MP_CLASS_SUM;
+    }
+    $if (kind == TY_ENUM && lv_on(FT_ENUMS) != 0) {
+        $ret MP_CLASS_ENUM;
+    }
+    $if (kind == TY_BOOL) {
+        $ret MP_CLASS_BOOL;
+    }
+    $if (sz_is_int(kind) != 0) {
+        $ret MP_CLASS_INT;
+    }
+    $ret 0;
+}
+
+# mp_scrutinee(scrut, sline) -> the scrutinee node, with an implicit dereference for a pointer to a payload enum; the context words are filled. Any
+# type that cannot be matched is match.scrutinee at the line of the first token of the scrutinee.
+$fn:"mp_scrutinee"(int64 scrut, int64 sline) -> int64 {
+    $var: int64 node <- scrut;
+    $var: int64 tw <- nd_get(scrut, NF_TYPE);
+    $var: int64 cls <- 0;
+    $var: int64 erec <- 0;
+    $var: int64 count <- 0;
+    $if (ty_kind(tw) == TY_LIT) {
+        tw <- TY_INT64;
+    }
+    $if (ty_kind(tw) == TY_REF && su_owns(mt_elem(tw)) != 0) {
+        tw <- mt_elem(tw);
+        node <- nd_new_full(ND_DEREF, nd_get(scrut, NF_LINE), tw, scrut, 0, 0);
+    }
+    cls <- mp_classify(tw);
+    $if (cls == 0) {
+        dg_fail_id(MSG_MATCH_SCRUTINEE, sline);
+    }
+    $if (cls == MP_CLASS_SUM) {
+        erec <- su_enum(tw);
+        su_layout(erec);
+        count <- su_variant_count(erec);
+    }
+    $if (cls == MP_CLASS_ENUM) {
+        erec <- ag_enum_symbol(tw);
+        count <- ag_enum_count(erec);
+    }
+    $if (cls == MP_CLASS_BOOL) {
+        count <- 2;
+    }
+    mp_put(MP_C_CLASS, cls);
+    mp_put(MP_C_TYPE, tw);
+    mp_put(MP_C_ENUM, erec);
+    mp_put(MP_C_COUNT, count);
+    $ret node;
+}
+
+# mp_is_wild() -> 1 when the token at the cursor is the identifier _ (the wildcard pattern).
+$fn:"mp_is_wild"() -> int64 {
+    $ret tc_kind() == TK_IDENT && tc_len() == 1 && load_u8(tc_ptr()) == 95;
+}
+
+# mp_unsupported() -> never returns; match.pattern.unsupported at the line of the token under the cursor.
+$fn:"mp_unsupported"() -> int64 {
+    dg_fail_id(MSG_MATCH_PATTERN_UNSUPPORTED, tc_line());
+    $ret 0;
+}
+
+# mp_tail() -> 0; the token after a complete pattern may not continue it in a form the language does not provide: a guard, an or-pattern, a range or
+# a binding with @ is match.pattern.unsupported at that token.
+$fn:"mp_tail"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (kind == TK_OP_PIPE || kind == TK_OP_DOTDOT || kind == TK_OP_DOTDOTEQ || kind == TK_OP_AT || kind == TK_KW_IF) {
+        mp_unsupported();
+    }
+    $if (kind == TK_IDENT && ty_is(tc_ptr(), tc_len(), "if") != 0) {
+        mp_unsupported();
+    }
+    $ret 0;
+}
+
+# mp_set(arm, kind, value) -> 0; records the pattern kind and the tag or literal of the arm.
+$fn:"mp_set"(int64 arm, int64 kind, int64 value) -> int64 {
+    nd_set(arm, NF_D, kind);
+    nd_set(arm, NF_C, value);
+    $ret 0;
+}
+
+# mp_literal(arm) -> 0; the literal pattern at the cursor: [ - ] INT, or true, or false. The type of the scrutinee must be an integer (an integer
+# literal) or bool (a bool literal), else match.pattern.type at the first token; an integer must fit the type (match.literal.range at the first token).
+$fn:"mp_literal"(int64 arm) -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 neg <- 0;
+    $var: int64 val <- 0;
+    $var: int64 isbool <- 0;
+    $var: int64 cls <- mp_get(MP_C_CLASS);
+    $var: int64 kind <- ty_kind(mp_get(MP_C_TYPE));
+    $if (tc_kind() == TK_KW_TRUE || tc_kind() == TK_KW_FALSE) {
+        isbool <- 1;
+        val <- tc_kind() == TK_KW_TRUE;
+        tc_next();
+    } $else {
+        $if (tc_kind() == TK_OP_MINUS) {
+            neg <- 1;
+            tc_next();
+        }
+        $if (tc_kind() != TK_INT && (neg != 0 || tc_kind() != TK_CHAR)) {
+            mp_unsupported();
+        }
+        val <- tc_value();
+        $if (neg != 0) {
+            val <- 0 - val;
+        }
+        tc_next();
+    }
+    $if ((isbool != 0 && cls != MP_CLASS_BOOL) || (isbool == 0 && cls != MP_CLASS_INT)) {
+        dg_fail_id(MSG_MATCH_PATTERN_TYPE, line);
+    }
+    $if (isbool == 0) {
+        $if ((neg != 0 && sz_signed(kind) == 0) || (neg == 0 && val < 0 && sz_signed(kind) != 0) || sz_fits(kind, val) == 0) {
+            dg_fail_id(MSG_MATCH_LITERAL_RANGE, line);
+        }
+    }
+    mp_set(arm, MP_KIND_LITERAL, val);
+    $ret 0;
+}
+
+# mp_entry(base, index) -> the address of the binding entry number index of the scratch table at base.
+$fn:"mp_entry"(int64 base, int64 index) -> int64 {
+    $ret base + index * MP_BIND_BYTES;
+}
+
+# mp_note(base, index, line, frec) -> 0; fills the binding entry from the identifier at the cursor (a name; the wildcard is no binding): line, hash,
+# address and length of the name, the field record, and the flag that the entry binds a name.
+$fn:"mp_note"(int64 base, int64 index, int64 line, int64 frec) -> int64 {
+    $var: int64 at <- mp_entry(base, index);
+    store_i64(at, line);
+    store_i64(at + 8, tc_value());
+    store_i64(at + 16, tc_ptr());
+    store_i64(at + 24, tc_len());
+    store_i64(at + 32, frec);
+    store_i64(at + 40, mp_is_wild() == 0);
+    $ret 0;
+}
+
+# mp_bind_token() -> 0; the binding at the cursor must be an identifier (a name or the wildcard); anything else, nested patterns included, is
+# match.pattern.unsupported at the token.
+$fn:"mp_bind_token"() -> int64 {
+    $if (tc_kind() != TK_IDENT) {
+        mp_unsupported();
+    }
+    $ret 0;
+}
+
+# mp_tuple(base, vrec) -> the number of positions read; reads  ( bind , ... )  with the cursor on the opening parenthesis (the closing one is
+# consumed); the entries for the fields of the variant are filled in the scratch table at base, positions beyond the field count are only counted.
+$fn:"mp_tuple"(int64 base, int64 vrec) -> int64 {
+    $var: int64 count <- su_field_count(vrec);
+    $var: int64 idx <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != TK_OP_RPAREN) {
+        mp_bind_token();
+        $if (idx < count) {
+            frec <- su_field(vrec, idx);
+            mp_note(base, idx, tc_line(), frec);
+        }
+        idx <- idx + 1;
+        tc_next();
+        $if (tc_kind() == TK_OP_COMMA) {
+            tc_next();
+        } $else $if (tc_kind() != TK_OP_RPAREN) {
+            mp_unsupported();
+        }
+    }
+    tc_next();
+    $ret idx;
+}
+
+# mp_entry_seen(base, count, frec) -> 1 when one of the first count entries of the table holds the field record.
+$fn:"mp_entry_seen"(int64 base, int64 count, int64 frec) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (load_i64(mp_entry(base, idx) + 32) == frec) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_named(base, vrec) -> the number of fields read; reads  { f , g : x , _ : y , .. }  with the cursor on the opening brace (the closing one is
+# consumed). An unknown field is match.pattern.field, a field named twice match.pattern.duplicate, both at the field name; a list that names
+# neither every field nor ends with .. is match.pattern.incomplete at the closing brace.
+$fn:"mp_named"(int64 base, int64 vrec) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 dots <- 0;
+    $var: int64 fline <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (tc_kind() == TK_OP_DOTDOT) {
+            dots <- 1;
+            tc_next();
+            $if (tc_kind() == TK_OP_COMMA) {
+                tc_next();
+            }
+            $if (tc_kind() != TK_OP_RBRACE) {
+                mp_unsupported();
+            }
+            $break;
+        }
+        mp_bind_token();
+        fline <- tc_line();
+        frec <- su_field_find(vrec, tc_ptr(), tc_len());
+        $if (frec == 0) {
+            dg_fail_id(MSG_MATCH_PATTERN_FIELD, fline);
+        }
+        $if (mp_entry_seen(base, count, frec) != 0) {
+            dg_fail_id(MSG_MATCH_PATTERN_DUPLICATE, fline);
+        }
+        mp_note(base, count, fline, frec);
+        tc_next();
+        $if (tc_kind() == TK_OP_COLON) {
+            tc_next();
+            mp_bind_token();
+            mp_note(base, count, tc_line(), frec);
+            tc_next();
+        }
+        count <- count + 1;
+        $if (tc_kind() == TK_OP_COMMA) {
+            tc_next();
+        } $else $if (tc_kind() != TK_OP_RBRACE) {
+            mp_unsupported();
+        }
+    }
+    $if (dots == 0 && count < su_field_count(vrec)) {
+        dg_fail_id(MSG_MATCH_PATTERN_INCOMPLETE, tc_line());
+    }
+    tc_next();
+    $ret count;
+}
+
+# mp_check_names(base, count) -> 0; the names that the entries bind, in order: one that is visible in the function already is the redefinition
+# message, one that repeats an earlier name of the pattern is match.binding.duplicate, both at the name.
+$fn:"mp_check_names"(int64 base, int64 count) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 other <- 0;
+    $var: int64 at <- 0;
+    $var: int64 prev <- 0;
+    $while (idx < count) {
+        at <- mp_entry(base, idx);
+        $if (load_i64(at + 40) != 0) {
+            $if (sm_local_find(load_i64(at + 8), load_i64(at + 16), load_i64(at + 24)) != 0) {
+                dg_fail_id(MSG_REDEFINITION_OF_A_PARAMETER_OR_LOCAL_VARIABLE_IN_THE_SAME, load_i64(at));
+            }
+            other <- 0;
+            $while (other < idx) {
+                prev <- mp_entry(base, other);
+                $if (load_i64(prev + 40) != 0 && sr_eq_slice(load_i64(prev + 16), load_i64(prev + 24), load_i64(at + 16), load_i64(at + 24)) != 0) {
+                    dg_fail_id(MSG_MATCH_BINDING_DUPLICATE, load_i64(at));
+                }
+                other <- other + 1;
+            }
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_declare(arm, base, count) -> 0; declares the bindings of the entries as locals of the arm's scope, in pattern order, one frame block each, and
+# chains an ND_MATCH_BIND node for every one on the arm.
+$fn:"mp_declare"(int64 arm, int64 base, int64 count) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 at <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 slot <- 0;
+    $var: int64 blocks <- 0;
+    $var: int64 last <- 0;
+    $var: int64 bind <- 0;
+    $var: int64 frec <- 0;
+    $while (idx < count) {
+        at <- mp_entry(base, idx);
+        $if (load_i64(at + 40) != 0) {
+            frec <- load_i64(at + 32);
+            tw <- su_field_type(frec);
+            sn_frame_check(tw, load_i64(at));
+            rec <- sm_local_insert(SK_LOCAL, load_i64(at + 8), load_i64(at + 16), load_i64(at + 24));
+            slot <- st_get(SL_FE_LOCALS);
+            blocks <- mt_slots(tw);
+            st_add(SL_FE_LOCALS, blocks);
+            sm_set(rec, SM_ADDR, slot);
+            sm_set(rec, SM_TYPE, tw);
+            bind <- nd_new_full(ND_MATCH_BIND, load_i64(at), tw, slot, su_field_offset(frec), blocks);
+            $if (last == 0) {
+                nd_set(arm, NF_B, bind);
+            }
+            last <- nd_link(last, bind);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_shape(shape, cls) -> 0; the token after the variant name must open the payload form that the declaration has: a tuple needs a parenthesis, a named
+# variant a brace, a unit variant neither (shape is 0, 1 or 2 as su_shape; a fieldless enum is always a unit); anything else is match.pattern.shape at that token.
+$fn:"mp_shape"(int64 shape, int64 cls) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (shape == 0 || cls != MP_CLASS_SUM) {
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACE) {
+            tc_fail(MSG_MATCH_PATTERN_SHAPE);
+        }
+        $ret 0;
+    }
+    $if ((shape == 1 && kind != TK_OP_LPAREN) || (shape == 2 && kind != TK_OP_LBRACE)) {
+        tc_fail(MSG_MATCH_PATTERN_SHAPE);
+    }
+    $ret 0;
+}
+
+# mp_payload(arm, vrec) -> 0; the payload part of a variant pattern of a payload enum with the cursor after the variant name: shape check, the
+# positions or fields, the names, the declaration of the bindings. The scratch table lives in region RG_TMP for the duration of the call.
+$fn:"mp_payload"(int64 arm, int64 vrec) -> int64 {
+    $var: int64 shape <- su_shape(vrec);
+    $var: int64 mark <- ar_mark(RG_TMP);
+    $var: int64 base <- 0;
+    $var: int64 count <- 0;
+    $var: int64 oline <- tc_line();
+    $var: int64 fields <- su_field_count(vrec);
+    mp_shape(shape, MP_CLASS_SUM);
+    $if (shape == 0) {
+        $ret 0;
+    }
+    base <- ar_alloc_zero(RG_TMP, (fields + 1) * MP_BIND_BYTES);
+    $if (shape == 1) {
+        count <- mp_tuple(base, vrec);
+        $if (count != fields) {
+            dg_fail_id(MSG_MATCH_PATTERN_SHAPE, oline);
+        }
+    } $else {
+        count <- mp_named(base, vrec);
+    }
+    mp_check_names(base, count);
+    mp_declare(arm, base, count);
+    ar_rewind(RG_TMP, mark);
+    $ret 0;
+}
+
+# mp_variant_of(erec, name, len, line) -> the variant record of the name in the enum (a payload enum or a fieldless one); an unknown name is
+# "unknown enum variant" at the line of the name.
+$fn:"mp_variant_of"(int64 erec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 vrec <- 0;
+    $if (mp_get(MP_C_CLASS) == MP_CLASS_SUM) {
+        vrec <- su_variant_find(erec, name, len);
+    } $else {
+        vrec <- ag_variant_find(erec, hash, name, len);
+    }
+    $if (vrec == 0) {
+        dg_fail_id(MSG_ENUM_UNKNOWN_VARIANT, line);
+    }
+    $ret vrec;
+}
+
+# mp_path(arm) -> 0; the variant pattern at the cursor:  Enum :: Variant [ payload ]  or an unqualified prelude variant. A name that is none of
+# these (a bare identifier, a constant) is match.pattern.unsupported at the name. The enum must be the enum of the scrutinee (match.pattern.type
+# at the first token).
+$fn:"mp_path"(int64 arm) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 vline <- fline;
+    $var: int64 erec <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 prec <- 0;
+    $if (tc_peek() == TK_OP_SCOPE) {
+        erec <- ag_enum_find(hash, name, len);
+        $if (erec == 0) {
+            dg_fail_id(MSG_UNKNOWN_NAME, fline);
+        }
+        tc_next();
+        tc_next();
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+        vline <- tc_line();
+        hash <- tc_value();
+        name <- tc_ptr();
+        len <- tc_len();
+    } $else {
+        prec <- sx_prelude_rec(hash, name, len);
+        $if (prec == 0) {
+            mp_unsupported();
+        }
+        erec <- su_enum(sm_get(prec, SM_TYPE));
+    }
+    $if ((mp_get(MP_C_CLASS) != MP_CLASS_SUM && mp_get(MP_C_CLASS) != MP_CLASS_ENUM) || erec != mp_get(MP_C_ENUM)) {
+        dg_fail_id(MSG_MATCH_PATTERN_TYPE, fline);
+    }
+    vrec <- mp_variant_of(erec, hash, name, len, vline);
+    tc_next();
+    $if (mp_get(MP_C_CLASS) == MP_CLASS_ENUM) {
+        mp_shape(0, MP_CLASS_ENUM);
+        $ret mp_set(arm, MP_KIND_LITERAL, ag_enum_value(vrec));
+    }
+    mp_set(arm, MP_KIND_VARIANT, su_tag(vrec));
+    $ret mp_payload(arm, vrec);
+}
+
+# mp_pattern(arm) -> 0; the pattern at the cursor, recorded on the arm node: _, a variant, a literal. Every other form is match.pattern.unsupported
+# at the first token that cannot continue a pattern, and so is a guard or an or-pattern after a complete one.
+$fn:"mp_pattern"(int64 arm) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (mp_is_wild() != 0) {
+        tc_next();
+        mp_set(arm, MP_KIND_WILDCARD, 0);
+    } $else $if (kind == TK_IDENT) {
+        mp_path(arm);
+    } $else $if (kind == TK_INT || kind == TK_CHAR || kind == TK_OP_MINUS || kind == TK_KW_TRUE || kind == TK_KW_FALSE) {
+        mp_literal(arm);
+    } $else {
+        mp_unsupported();
+    }
+    mp_tail();
+    $ret 0;
+}
+
+# mp_seen(arm) -> 1 when an earlier arm has the pattern of the arm (the same variant tag, or the same literal).
+$fn:"mp_seen"(int64 arm) -> int64 {
+    $var: int64 other <- mp_get(MP_C_FIRST);
+    $while (other != 0) {
+        $if (nd_get(other, NF_D) == nd_get(arm, NF_D) && nd_get(other, NF_C) == nd_get(arm, NF_C)) {
+            $ret 1;
+        }
+        other <- nd_get(other, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# mp_cover(arm) -> 0; the coverage rules for the arm whose pattern was just read (feature exhaustiveness): an arm that repeats an earlier pattern is
+# match.duplicate, an arm after a wildcard, or a wildcard after every case is match.unreachable, both at the first token of the pattern. The arm is
+# then chained into the context. Without the feature only the bookkeeping is done.
+$fn:"mp_cover"(int64 arm) -> int64 {
+    $var: int64 kind <- nd_get(arm, NF_D);
+    $var: int64 line <- nd_get(arm, NF_LINE);
+    $if (lv_on_two(FT_EXHAUSTIVE) != 0) {
+        $if (kind != MP_KIND_WILDCARD && mp_seen(arm) != 0) {
+            dg_fail_id(MSG_MATCH_DUPLICATE, line);
+        }
+        $if (mp_get(MP_C_WILD) != 0) {
+            dg_fail_id(MSG_MATCH_UNREACHABLE, line);
+        }
+        $if (kind == MP_KIND_WILDCARD && mp_get(MP_C_CLASS) != MP_CLASS_INT && mp_get(MP_C_NONWILD) == mp_get(MP_C_COUNT)) {
+            dg_fail_id(MSG_MATCH_UNREACHABLE, line);
+        }
+    }
+    $if (kind == MP_KIND_WILDCARD) {
+        mp_put(MP_C_WILD, 1);
+    } $else {
+        mp_put(MP_C_NONWILD, mp_get(MP_C_NONWILD) + 1);
+    }
+    $if (mp_get(MP_C_FIRST) == 0) {
+        mp_put(MP_C_FIRST, arm);
+    } $else {
+        nd_set(mp_get(MP_C_LAST), NF_NEXT, arm);
+    }
+    mp_put(MP_C_LAST, arm);
+    mp_put(MP_C_ARMS, mp_get(MP_C_ARMS) + 1);
+    $ret 0;
+}
+
+# mp_covered(value) -> 1 when an arm of the context covers the case: the variant tag of a payload enum, or the literal (the discriminant of a fieldless
+# enum, 0 or 1 for bool).
+$fn:"mp_covered"(int64 value) -> int64 {
+    $var: int64 arm <- mp_get(MP_C_FIRST);
+    $while (arm != 0) {
+        $if (nd_get(arm, NF_D) != MP_KIND_WILDCARD && nd_get(arm, NF_C) == value) {
+            $ret 1;
+        }
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# mp_append(dst, text, len) -> the address after the bytes copied to dst, preceded by ", " when dst is not the start of the list at first.
+$fn:"mp_append"(int64 dst, int64 first, ptr text, int64 len) -> int64 {
+    $var: int64 at <- dst;
+    $if (at != first) {
+        store_u8(at, 44);
+        store_u8(at + 1, 32);
+        at <- at + 2;
+    }
+    sr_copy(at, text, len);
+    $ret at + len;
+}
+
+# mp_missing_enum(out) -> the address after the list of the variants of the enum that no arm covers, in declaration order, written at out.
+$fn:"mp_missing_enum"(int64 out) -> int64 {
+    $var: int64 erec <- mp_get(MP_C_ENUM);
+    $var: int64 idx <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 value <- 0;
+    $var: int64 end <- out;
+    $var: int64 count <- mp_get(MP_C_COUNT);
+    $if (mp_get(MP_C_CLASS) == MP_CLASS_ENUM) {
+        vrec <- ag_variant_first(erec);
+    }
+    $while (idx < count) {
+        $if (mp_get(MP_C_CLASS) == MP_CLASS_SUM) {
+            vrec <- su_variant(erec, idx);
+            value <- su_tag(vrec);
+        } $else {
+            value <- ag_enum_value(vrec);
+        }
+        $if (mp_covered(value) == 0) {
+            end <- mp_append(end, out, sm_get(vrec, SM_NAME), sm_get(vrec, SM_NAMELEN));
+        }
+        $if (mp_get(MP_C_CLASS) == MP_CLASS_ENUM) {
+            vrec <- ag_variant_next(vrec);
+        }
+        idx <- idx + 1;
+    }
+    $ret end;
+}
+
+# mp_missing(sline) -> never returns; match.missing at the line (the closing brace) with the cases no arm covers: the variant names in declaration
+# order, false before true, or _ for an integer; the text is cut at DG_MSG_MAX bytes by the diagnostics part.
+$fn:"mp_missing"(int64 line) -> int64 {
+    $var: int64 out <- ar_alloc_zero(RG_TMP, 20000);
+    $var: int64 end <- out;
+    $var: int64 cls <- mp_get(MP_C_CLASS);
+    $if (cls == MP_CLASS_INT) {
+        end <- mp_append(end, out, "_", 1);
+    } $else $if (cls == MP_CLASS_BOOL) {
+        $if (mp_covered(0) == 0) {
+            end <- mp_append(end, out, "false", 5);
+        }
+        $if (mp_covered(1) == 0) {
+            end <- mp_append(end, out, "true", 4);
+        }
+    } $else {
+        end <- mp_missing_enum(out);
+    }
+    store_u8(end, 0);
+    dg_fail_join(TAG_GENERAL, mg_text(MSG_MATCH_MISSING), " ", out, line);
+    $ret 0;
+}
+
+# mp_finish(sw) -> 0; the closing check of a match with the cursor on the closing brace (feature exhaustiveness): without a _ arm every variant, both
+# bool literals, or (an integer) a _ arm is required, else match.missing at the closing brace. The node gets its arm count and flags.
+$fn:"mp_finish"(int64 sw) -> int64 {
+    $var: int64 flags <- mp_get(MP_C_ARMS);
+    $if (mp_get(MP_C_CLASS) == MP_CLASS_SUM) {
+        flags <- flags | MP_FLAG_AGG;
+    }
+    $if (mp_get(MP_C_WILD) != 0) {
+        flags <- flags | MP_FLAG_WILD;
+    }
+    nd_set(sw, NF_C, flags);
+    $if (lv_on_two(FT_EXHAUSTIVE) == 0 || mp_get(MP_C_WILD) != 0) {
+        $ret 0;
+    }
+    $if (mp_get(MP_C_CLASS) != MP_CLASS_INT && mp_get(MP_C_NONWILD) == mp_get(MP_C_COUNT)) {
+        $ret 0;
+    }
+    mp_missing(tc_line());
+    $ret 0;
+}
+
+# mp_arrow() -> 0; consumes the arrow of an arm, else "expected '=>'" at the token.
+$fn:"mp_arrow"() -> int64 {
+    $if (tc_kind() != TK_OP_FATARROW) {
+        dg_fail_expected("'=>'", tc_line());
+    }
+    tc_next();
+    $ret 0;
+}
+
+# mp_arm(sw) -> the ND_MATCH_ARM node of  pattern => block  at the cursor, chained into the context. The bindings live in a scope of their own that
+# holds the arm's block. The sixteen-bit arm count is checked at the first token of the arm (match.arms.many).
+$fn:"mp_arm"(int64 sw) -> int64 {
+    $var: int64 ctx <- st_get(SL_MP_CTX);
+    $var: int64 line <- tc_line();
+    $var: int64 arm <- 0;
+    $if (mp_get(MP_C_ARMS) >= MATCH_ARM_MAX) {
+        dg_fail_id(MSG_MATCH_ARMS_MANY, line);
+    }
+    arm <- nd_new_full(ND_MATCH_ARM, line, 0, 0, 0, 0);
+    sm_block_open();
+    mp_pattern(arm);
+    mp_cover(arm);
+    mp_arrow();
+    $if (tc_kind() != TK_OP_LBRACE) {
+        tc_expect(TK_OP_LBRACE);
+    }
+    nd_set(arm, NF_A, pt_block());
+    sm_block_close();
+    st_set(SL_MP_CTX, ctx);
+    $ret arm;
+}
+
+# mp_arms(sw) -> 0; the arms from the cursor (after the opening brace) to the closing brace (not consumed): separated by commas, a comma after the
+# last arm is optional, a missing comma is "expected ','". An empty list is match.empty at the closing brace.
+$fn:"mp_arms"(int64 sw) -> int64 {
+    $var: int64 arm <- 0;
+    $var: int64 last <- 0;
+    $if (tc_kind() == TK_OP_RBRACE) {
+        tc_fail(MSG_MATCH_EMPTY);
+    }
+    $while (1) {
+        $if (tc_kind() == TK_EOF) {
+            tc_fail(MSG_UNEXPECTED_END_OF_FILE_INSIDE_A_BLOCK_LPAREN_MISSING_RBRACE);
+        }
+        arm <- mp_arm(sw);
+        $if (last == 0) {
+            nd_set(sw, NF_B, arm);
+        }
+        last <- arm;
+        $if (tc_kind() == TK_OP_COMMA) {
+            tc_next();
+            $if (tc_kind() == TK_OP_RBRACE) {
+                $break;
+            }
+        } $else $if (tc_kind() == TK_OP_RBRACE) {
+            $break;
+        } $else {
+            tc_expect(TK_OP_COMMA);
+        }
+    }
+    $ret 0;
+}
+
+# mp_match() -> the ND_MATCH node of  $match : scrutinee { arms }  with the cursor on the keyword. The scrutinee is parsed with the brace of the
+# match known to every constructor parser (mp_no_brace), typed (match.scrutinee before the brace), stored in a hidden slot; then the arms are read and
+# the closing checks run with the cursor on the closing brace, which is consumed last. 0 when the feature is off.
+$fn:"mp_match"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 outer <- st_get(SL_MP_CTX);
+    $var: int64 mark <- ar_mark(RG_TMP);
+    $var: int64 sline <- 0;
+    $var: int64 scrut <- 0;
+    $var: int64 node <- 0;
+    $if (lv_on_two(FT_MATCHES) == 0) {
+        $ret 0;
+    }
+    st_set(SL_MP_CTX, ar_alloc_zero(RG_TMP, MP_C_BYTES));
+    nd_nest_enter();
+    tc_next();
+    tc_expect(TK_OP_COLON);
+    st_set(SL_MP_BRACE, mp_find_brace());
+    sline <- tc_line();
+    scrut <- pe_expr();
+    st_set(SL_MP_BRACE, 0);
+    scrut <- mp_scrutinee(scrut, sline);
+    node <- nd_new_full(ND_MATCH, line, TY_VOID, scrut, 0, 0);
+    nd_set(node, NF_D, st_get(SL_FE_LOCALS));
+    st_add(SL_FE_LOCALS, 1);
+    tc_expect(TK_OP_LBRACE);
+    mp_arms(node);
+    mp_finish(node);
+    tc_next();
+    nd_nest_leave();
+    ar_rewind(RG_TMP, mark);
+    st_set(SL_MP_CTX, outer);
+    $ret node;
 }

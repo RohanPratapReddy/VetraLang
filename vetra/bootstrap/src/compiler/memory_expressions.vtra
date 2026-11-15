@@ -205,12 +205,14 @@ $fn:"xr_postfix"(int64 node) -> int64 {
     $if (kind != TK_OP_LBRACK && kind != TK_OP_DOT && kind != TK_OP_LPAREN) {
         $ret node;
     }
-    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(FT_FNPTRS) == 0) {
+    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(FT_FNPTRS) == 0 && lv_on_two(FT_METHODS) == 0) {
         $ret node;
     }
     $while (1) {
         kind <- tc_kind();
-        $if (kind == TK_OP_LBRACK && xr_index_on() != 0) {
+        $if (kind == TK_OP_DOT && mc_selects(cur) != 0) {
+            cur <- mc_postfix(cur);
+        } $else $if (kind == TK_OP_LBRACK && xr_index_on() != 0) {
             cur <- xr_subscript(cur);
         } $else $if (kind == TK_OP_DOT && xr_fat_kind(ty_kind(nd_get(cur, NF_TYPE))) != 0 && xr_index_on() != 0) {
             cur <- xr_member_of(cur);
@@ -232,6 +234,10 @@ $fn:"xr_member"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 rec <- 0;
     $var: int64 kind <- 0;
     $var: int64 tw <- ae_member_variable(hash, name, len, line);
+    $if (tw != 0) {
+        $ret tw;
+    }
+    tw <- mc_member_variable(hash, name, len, line);
     $if (tw != 0) {
         $ret tw;
     }

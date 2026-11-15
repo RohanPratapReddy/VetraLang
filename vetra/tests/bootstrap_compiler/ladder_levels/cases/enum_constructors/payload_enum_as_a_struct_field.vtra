@@ -1,0 +1,14 @@
+$enum: Shape { Dot, Circle(int64), Rect { int32 w; int32 h; } }
+$fn:"code"(Shape s) -> int64 {
+    $match: s {
+        Shape::Dot => { $ret 1; },
+        Shape::Circle(r) => { $ret 100 + r; },
+        Shape::Rect { w, h } => { $ret w * 10 + h; }
+    }
+    $ret 0;
+}
+$struct:H { int64 k; Shape s; }
+$fn:"main"() -> int64 {
+    $var: H h <- H { k: 3, s: Shape::Circle(8) };
+    $ret h.k + code(h.s);
+}

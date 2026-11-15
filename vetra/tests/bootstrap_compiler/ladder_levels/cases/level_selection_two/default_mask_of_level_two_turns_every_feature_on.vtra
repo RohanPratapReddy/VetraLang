@@ -1,0 +1,29 @@
+$enum: Opt @lang("option") { None, Some(int64) }
+$enum: Shape { Dot, Circle(int64), Rect { int32 w; int32 h; } }
+$struct:Acc { int64 total; }
+$fn:"add"(&Acc a, int64 v) -> int64 {
+    a.total <- a.total + v;
+    $ret a.total;
+}
+$fn:"size"(int64 n) -> int64 { $ret n * 2; }
+$fn:"size"(&[uint8] s) -> int64 { $ret s.len; }
+$fn:"area"(Shape s) -> int64 {
+    $match: s {
+        Shape::Dot => { $ret 0; },
+        Shape::Circle(r) => { $ret r * 3; },
+        Shape::Rect { w, h } => { $ret w * h; }
+    }
+    $ret 0;
+}
+$fn:"unwrap"(Opt o) -> int64 {
+    $match: o {
+        None => { $ret 100; },
+        Some(v) => { $ret v; }
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: Acc acc <- Acc { total: 1 };
+    acc.add(4);
+    $ret area(Shape::Rect { w: 2, h: 3 }) + unwrap(Some(5)) + size(7) + size("abc") + acc.total;
+}

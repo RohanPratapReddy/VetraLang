@@ -14,7 +14,7 @@ SRC=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
 t_init ladder_memory_front
-PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types memory_conversions aggregate_conversions prescan expression_parser expression_extensions memory_expressions aggregate_expressions statement_parser statement_extensions memory_statements aggregate_statements declaration_parser declaration_extensions memory_declarations aggregate_declarations"
+PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations"
 UNITS=${UNITS:-$HERE/units}
 for f in "$UNITS"/*.vtra; do
     [ -f "$f" ] || continue

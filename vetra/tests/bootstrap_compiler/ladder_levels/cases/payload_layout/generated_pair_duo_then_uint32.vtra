@@ -1,0 +1,23 @@
+$struct:S1 { int32 x; int64 y; }
+$struct:S2 { uint8 a; uint8 b; }
+$enum: F8 : uint8 { A, B, C }
+$enum: F16 : uint16 { A, B, C, D }
+$enum: Inner { I0, I1(int16) }
+$enum: Deep { D0, D1(Inner) }
+$enum: E { Unit, Pair(S2, uint32), One(uint32) }
+$fn:"main"() -> int64 {
+    $var: uint64 r <- $sizeof(E) * 3 + $alignof(E) * 5;
+    $var: E v1 <- E::Unit;
+    r += (*(&v1 as &uint32)) as uint64 * 11;
+    $var: E v2 <- E::Pair(S2 { a: 8, b: 9 }, 15);
+    r += (*(&v2 as &uint32)) as uint64 * 15;
+    $var: &uint8 p2 <- &v2 as &uint8;
+    r += (*(p2 + 8)) as uint64 * 19;
+    r += (*(p2 + 9)) as uint64 * 23;
+    r += (*(p2 + 12)) as uint64 * 27;
+    $var: E v3 <- E::One(22);
+    r += (*(&v3 as &uint32)) as uint64 * 31;
+    $var: &uint8 p3 <- &v3 as &uint8;
+    r += (*(p3 + 8)) as uint64 * 35;
+    $ret (r % 251) as int64;
+}

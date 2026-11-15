@@ -1,0 +1,17 @@
+$struct:S1 { int32 x; int64 y; }
+$struct:S2 { uint8 a; uint8 b; }
+$enum: F8 : uint8 { A, B, C }
+$enum: F16 : uint16 { A, B, C, D }
+$enum: Inner { I0, I1(int16) }
+$enum: Deep { D0, D1(Inner) }
+$enum: E { Mix(Inner, int32) }
+$fn:"main"() -> int64 {
+    $var: uint64 r <- $sizeof(E) * 3 + $alignof(E) * 5;
+    $var: E v1 <- E::Mix(Inner::I1(8), 15);
+    r += (*(&v1 as &uint32)) as uint64 * 11;
+    $var: &uint8 p1 <- &v1 as &uint8;
+    r += (*(p1 + 8)) as uint64 * 15;
+    r += (*(p1 + 16)) as uint64 * 19;
+    r += (*(p1 + 24)) as uint64 * 23;
+    $ret (r % 251) as int64;
+}

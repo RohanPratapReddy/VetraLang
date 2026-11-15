@@ -331,6 +331,7 @@ $fn:"xs_switch"() -> int64 {
     sline <- tc_line();
     scrut <- pe_expr();
     tw <- nd_get(scrut, NF_TYPE);
+    mp_switch_check(tw, sline);
     $if (xs_switch_ok(ty_kind(tw)) == 0) {
         dg_fail_id(MSG_SWITCH_VALUE, sline);
     }
@@ -401,6 +402,9 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
     }
     $if (kind == TK_KW_SWITCH && lv_on(FT_SWITCH) != 0) {
         $ret xs_switch();
+    }
+    $if (kind == TK_KW_MATCH && lv_on_two(FT_MATCHES) != 0) {
+        $ret mp_match();
     }
     $if (kind == TK_KW_PANIC && lv_on(FT_TRAPS) != 0) {
         $ret xs_panic();

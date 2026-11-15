@@ -1,0 +1,286 @@
+$lang: 1;
+# fs/backend.vtra : the operating system layer of $stdlib::fs (std-fs-library section 1.1 backend model) behind one record of function pointers.
+#
+# The six intrinsics open, read, write, close, mmap, exit are all the system the compiler offers: there is no mkdir, rmdir, unlink, rename, stat, getdents, fsync,
+# fcntl or symlink call. FsBackend therefore lists what a backend can do (caps bit set) and what it cannot (the slot answers IO_E_NOSYS):
+#   FsBackend_native(&FsBackend b)    the intrinsic backend: caps = FS_CAP_STAT only; stat is a probe by opening (open O_DIRECTORY tells directory from file, ENOENT
+#                                     tells absence; no size, no mode, no times); every other slot is the stub that returns IO_E_NOSYS
+#   any other backend (an in memory file system, a future raw syscall backend, a test double) fills the slots itself
+#   FS_CAP_MKDIR 1, FS_CAP_RMDIR 2, FS_CAP_UNLINK 4, FS_CAP_RENAME 8, FS_CAP_STAT 16, FS_CAP_READDIR 32
+#   slots: mkdir(ptr ctx, str path) -> int64, rmdir, unlink (the same signature), rename(ptr ctx, str from, str to) -> int64, stat(ptr ctx, str path, &FsStat st) -> int64,
+#          readdir(ptr ctx, str path, &[uint8] out, &uint64 n) -> int64 (the entries as records: one FileType byte, the name, a NUL; "." and ".." never appear)
+#   FsBackend_has(&FsBackend b, uint64 cap) -> bool
+# The portable parts of the missing calls are built and tested without them: fs_parse_dirents64 decodes the bytes getdents64 returns, fs_stat_decode decodes struct stat
+# (x86-64 layout), so a backend with a raw system call only has to supply the call.
+#   $struct:FsStat { exists, file_type, size, size_known, mode, uid, gid, inode, device, nlink, blocks, block_size, atime_ns, mtime_ns, ctime_ns }   (FileMetadata of doc 3.1)
+#   FsStat_clear(&FsStat st), FsStat_is_dir(&FsStat st) -> bool, FsStat_is_file(&FsStat st) -> bool
+#   fs_file_size(str path, &uint64 size) -> int64          the size of a regular file measured by reading it (never use on a device)
+#   fs_dirent_next(&[uint8] buf, uint64 total, &uint64 at, &uint64 kind, &str name) -> bool     iterate the entry records
+#   fs_environ_get(&[uint8] blob, uint64 len, str name, &str value) -> bool, fs_getenv(str name, &[uint8] out, &uint64 n) -> int64 (reads /proc/self/environ)
+#   fs_random_fill(&[uint8] dst) -> int64                  bytes from /dev/urandom
+#   stubs (IO_E_NOSYS): fs_symlink, fs_hard_link, fs_read_link, fs_canonicalize_native, fs_set_permissions, fs_set_times, fs_set_owner, fs_space, fs_sync_all, fs_sync_dir, fs_lock
+
+$import: $stdlib::io::errors;
+$import: $stdlib::io::raw;
+$import: $stdlib::io::stream;
+$import: ./errors;
+
+$const: uint64 FS_CAP_MKDIR <- 1;
+$const: uint64 FS_CAP_RMDIR <- 2;
+$const: uint64 FS_CAP_UNLINK <- 4;
+$const: uint64 FS_CAP_RENAME <- 8;
+$const: uint64 FS_CAP_STAT <- 16;
+$const: uint64 FS_CAP_READDIR <- 32;
+
+$enum: FileType : uint8 { Regular = 0, Directory = 1, Symlink = 2, BlockDevice = 3, CharDevice = 4, Fifo = 5, Socket = 6, Other = 7 }
+
+$struct:FsStat {
+    uint64 exists;
+    uint64 file_type;
+    uint64 size;
+    uint64 size_known;
+    uint64 mode;
+    uint64 uid;
+    uint64 gid;
+    uint64 inode;
+    uint64 device;
+    uint64 nlink;
+    uint64 blocks;
+    uint64 block_size;
+    uint64 atime_ns;
+    uint64 mtime_ns;
+    uint64 ctime_ns;
+}
+
+$struct:FsBackend {
+    uint64 caps;
+    ptr ctx;
+    $fn(ptr, str) -> int64 mkdir;
+    $fn(ptr, str) -> int64 rmdir;
+    $fn(ptr, str) -> int64 unlink;
+    $fn(ptr, str, str) -> int64 rename;
+    $fn(ptr, str, &FsStat) -> int64 stat;
+    $fn(ptr, str, &[uint8], &uint64) -> int64 readdir;
+}
+
+$fn:"FsStat_clear"(&FsStat st) {
+    st.exists <- 0; st.file_type <- 0; st.size <- 0; st.size_known <- 0; st.mode <- 0; st.uid <- 0; st.gid <- 0; st.inode <- 0;
+    st.device <- 0; st.nlink <- 0; st.blocks <- 0; st.block_size <- 0; st.atime_ns <- 0; st.mtime_ns <- 0; st.ctime_ns <- 0;
+    $ret;
+}
+
+$fn:"FsStat_is_dir"(&FsStat st) -> bool { $ret st.exists == 1 && st.file_type == 1; }
+$fn:"FsStat_is_file"(&FsStat st) -> bool { $ret st.exists == 1 && st.file_type == 0; }
+
+$fn:"FsBackend_has"(&FsBackend b, uint64 cap) -> bool { $ret (b.caps & cap) != 0; }
+
+$fn:"fs_stub_path_hook"(ptr ctx, str path) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_stub_rename_hook"(ptr ctx, str from, str to) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_stub_readdir_hook"(ptr ctx, str path, &[uint8] out, &uint64 n) -> int64 {
+    *n <- 0;
+    $ret IO_E_NOSYS;
+}
+
+# the probe: a directory opens with O_DIRECTORY, a file answers ENOTDIR to that and opens plainly (O_NONBLOCK so that a FIFO cannot block the probe)
+$fn:"fs_native_stat_hook"(ptr ctx, str path, &FsStat st) -> int64 {
+    $var: int64 fd <- 0;
+    FsStat_clear(st);
+    fd <- io_open(path, IO_O_RDONLY | IO_O_DIRECTORY | IO_O_CLOEXEC, 0);
+    $if (fd >= 0) {
+        io_close(fd);
+        st.exists <- 1;
+        st.file_type <- 1;
+        $ret 0;
+    }
+    $if (fd != IO_E_NOTDIR) { $ret fd; }
+    fd <- io_open(path, IO_O_RDONLY | IO_O_NONBLOCK | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    io_close(fd);
+    st.exists <- 1;
+    st.file_type <- 0;
+    $ret 0;
+}
+
+$fn:"FsBackend_native"(&FsBackend b) {
+    b.caps <- FS_CAP_STAT;
+    b.ctx <- 0 as ptr;
+    b.mkdir <- &fs_stub_path_hook;
+    b.rmdir <- &fs_stub_path_hook;
+    b.unlink <- &fs_stub_path_hook;
+    b.rename <- &fs_stub_rename_hook;
+    b.stat <- &fs_native_stat_hook;
+    b.readdir <- &fs_stub_readdir_hook;
+    $ret;
+}
+
+$fn:"fs_file_size"(str path, &uint64 size) -> int64 {
+    $ret io_path_size(path, size);
+}
+
+$fn:"fs_dirent_next"(&[uint8] buf, uint64 total, &uint64 at, &uint64 kind, &str name) -> bool {
+    $var: uint64 i <- *at;
+    $var: uint64 s <- 0;
+    $if (i >= total || i >= buf.len) { $ret false; }
+    *kind <- buf[i] as uint64;
+    i += 1;
+    s <- i;
+    $while (i < total && buf[i] != 0) { i += 1; }
+    *name <- buf[s:i];
+    *at <- i + 1;
+    $ret true;
+}
+
+$fn:"fs_le"(&[uint8] b, uint64 off, uint64 width) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- width;
+    $while (i > 0) {
+        i -= 1;
+        v <- (v <&s 8) | (b[off + i] as uint64);
+    }
+    $ret v;
+}
+
+# fs_parse_dirents64: raw is the buffer getdents64 filled (struct linux_dirent64: d_ino u64, d_off s64, d_reclen u16, d_type u8, d_name NUL terminated);
+# the entries become records of out (kind byte, name, NUL) without "." and ".."; outn counts the bytes written; IO_E_NOBUFS when out is too small, IO_E_INVAL on a bad record
+$fn:"fs_parse_dirents64"(&[uint8] raw, uint64 total, &[uint8] out, &uint64 outn) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 reclen <- 0;
+    $var: uint64 dtype <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    *outn <- 0;
+    $while (at < total) {
+        $if (at + 19 > total) { $ret IO_E_INVAL; }
+        reclen <- fs_le(raw, at + 16, 2);
+        $if (reclen < 20 || at + reclen > total || at + reclen > raw.len) { $ret IO_E_INVAL; }
+        dtype <- raw[at + 18] as uint64;
+        s <- at + 19;
+        e <- s;
+        $while (e < at + reclen && raw[e] != 0) { e += 1; }
+        $if (!((e - s == 1 && raw[s] == '.') || (e - s == 2 && raw[s] == '.' && raw[s + 1] == '.'))) {
+            kind <- 7;
+            $switch (dtype) {
+                $case 1: { kind <- 5; }
+                $case 2: { kind <- 4; }
+                $case 4: { kind <- 1; }
+                $case 6: { kind <- 3; }
+                $case 8: { kind <- 0; }
+                $case 10: { kind <- 2; }
+                $case 12: { kind <- 6; }
+                else: { }
+            }
+            $if (w + (e - s) + 2 > out.len) { $ret IO_E_NOBUFS; }
+            out[w] <- kind as uint8;
+            w += 1;
+            i <- s;
+            $while (i < e) { out[w] <- raw[i]; w += 1; i += 1; }
+            out[w] <- 0;
+            w += 1;
+        }
+        at += reclen;
+    }
+    *outn <- w;
+    $ret 0;
+}
+
+# fs_stat_decode: the 144 byte struct stat of Linux x86-64: st_dev 0, st_ino 8, st_nlink 16, st_mode 24 (u32), st_uid 28, st_gid 32, st_rdev 40, st_size 48,
+# st_blksize 56, st_blocks 64, st_atim 72 (sec, nsec), st_mtim 88, st_ctim 104
+$fn:"fs_stat_decode"(&[uint8] raw, &FsStat st) -> int64 {
+    $var: uint64 mode <- 0;
+    $var: uint64 fmt <- 0;
+    $if (raw.len < 144) { $ret IO_E_INVAL; }
+    FsStat_clear(st);
+    mode <- fs_le(raw, 24, 4);
+    fmt <- mode & 0xF000;
+    st.exists <- 1;
+    st.file_type <- 7;
+    $switch (fmt) {
+        $case 0x8000: { st.file_type <- 0; }
+        $case 0x4000: { st.file_type <- 1; }
+        $case 0xA000: { st.file_type <- 2; }
+        $case 0x6000: { st.file_type <- 3; }
+        $case 0x2000: { st.file_type <- 4; }
+        $case 0x1000: { st.file_type <- 5; }
+        $case 0xC000: { st.file_type <- 6; }
+        else: { }
+    }
+    st.mode <- mode;
+    st.device <- fs_le(raw, 0, 8);
+    st.inode <- fs_le(raw, 8, 8);
+    st.nlink <- fs_le(raw, 16, 8);
+    st.uid <- fs_le(raw, 28, 4);
+    st.gid <- fs_le(raw, 32, 4);
+    st.size <- fs_le(raw, 48, 8);
+    st.size_known <- 1;
+    st.block_size <- fs_le(raw, 56, 8);
+    st.blocks <- fs_le(raw, 64, 8);
+    st.atime_ns <- fs_le(raw, 72, 8) * 1000000000 + fs_le(raw, 80, 8);
+    st.mtime_ns <- fs_le(raw, 88, 8) * 1000000000 + fs_le(raw, 96, 8);
+    st.ctime_ns <- fs_le(raw, 104, 8) * 1000000000 + fs_le(raw, 112, 8);
+    $ret 0;
+}
+
+$fn:"fs_environ_get"(&[uint8] blob, uint64 len, str name, &str value) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $while (i < len) {
+        s <- i;
+        e <- i;
+        $while (e < len && blob[e] != 0) { e += 1; }
+        j <- 0;
+        $while (j < name.len && s + j < e && blob[s + j] == name[j]) { j += 1; }
+        $if (j == name.len && s + j < e && blob[s + j] == '=') {
+            *value <- blob[s + j + 1:e];
+            $ret true;
+        }
+        i <- e + 1;
+    }
+    $ret false;
+}
+
+$buf[uint8:131072] fs_env_blob;
+
+$fn:"fs_getenv"(str name, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 fd <- io_open("/proc/self/environ", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $var: str value;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (fd < 0) { $ret fd; }
+    st <- io_read_to_end(fd, fs_env_blob[0:131072], &got);
+    io_close(fd);
+    $if (st < 0 && st != IO_E_FBIG) { $ret st; }
+    $if (!fs_environ_get(fs_env_blob[0:131072], got, name, &value)) { $ret IO_E_NOENT; }
+    $if (value.len > out.len) { $ret IO_E_NOBUFS; }
+    $while (i < value.len) { out[i] <- value[i]; i += 1; }
+    *n <- value.len;
+    $ret 0;
+}
+
+$fn:"fs_random_fill"(&[uint8] dst) -> int64 {
+    $var: int64 fd <- io_open("/dev/urandom", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: int64 st <- 0;
+    $if (fd < 0) { $ret fd; }
+    st <- io_read_exact(fd, dst);
+    io_close(fd);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"fs_symlink"(str target, str link) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_hard_link"(str original, str link) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_read_link"(str link, &[uint8] out, &uint64 n) -> int64 { *n <- 0; $ret IO_E_NOSYS; }
+$fn:"fs_canonicalize_native"(str path, &[uint8] out, &uint64 n) -> int64 { *n <- 0; $ret IO_E_NOSYS; }
+$fn:"fs_set_permissions"(str path, uint64 mode) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_set_times"(str path, uint64 atime_ns, uint64 mtime_ns) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_set_owner"(str path, uint64 uid, uint64 gid) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_space"(str path, &uint64 capacity, &uint64 free) -> int64 { *capacity <- 0; *free <- 0; $ret IO_E_NOSYS; }
+$fn:"fs_sync_all"(&IoFile f) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_sync_dir"(str path) -> int64 { $ret IO_E_NOSYS; }
+$fn:"fs_lock"(&IoFile f, uint64 mode) -> int64 { $ret IO_E_NOSYS; }

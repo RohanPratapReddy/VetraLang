@@ -1,0 +1,13 @@
+$enum: E { A, B(int64), C { int32 x; int32 y; } }
+$fn:"f"(&E p) -> int64 {
+    $match: p {
+        E::A => { $ret 1; },
+        E::B(v) => { $ret v; },
+        E::C { x, .. } => { $ret x; }
+    }
+    $ret 99;
+}
+$fn:"main"() -> int64 {
+    $var: E e <- E::C { x: 8, y: 9 };
+    $ret f(&e);
+}

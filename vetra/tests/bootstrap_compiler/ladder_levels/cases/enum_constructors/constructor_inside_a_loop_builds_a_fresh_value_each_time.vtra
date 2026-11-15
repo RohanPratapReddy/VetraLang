@@ -1,0 +1,20 @@
+$enum: Shape { Dot, Circle(int64), Rect { int32 w; int32 h; } }
+$fn:"code"(Shape s) -> int64 {
+    $match: s {
+        Shape::Dot => { $ret 1; },
+        Shape::Circle(r) => { $ret 100 + r; },
+        Shape::Rect { w, h } => { $ret w * 10 + h; }
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 sum <- 0;
+    $var: Shape s <- Shape::Dot;
+    $while (i < 3) {
+        s <- Shape::Circle(i);
+        sum <- sum + code(s);
+        i <- i + 1;
+    }
+    $ret sum % 256;
+}

@@ -1,0 +1,15 @@
+$enum: Inner { A(int64), B }
+$enum: Outer { In(Inner), Out }
+$fn:"main"() -> int64 {
+    $var: Outer o <- Outer::In(Inner::A(6));
+    $match: o {
+        Outer::In(i) => {
+            $match: i {
+                Inner::A(v) => { $ret v + 30; },
+                Inner::B => { $ret 1; }
+            }
+        },
+        Outer::Out => { $ret 2; }
+    }
+    $ret 0;
+}

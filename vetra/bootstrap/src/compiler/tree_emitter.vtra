@@ -102,6 +102,7 @@ $fn:"te_expr"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, NF_KIND);
     $if (xy_expr(node) != 0) { $ret 0; }
     $if (xz_expr(node) != 0) { $ret 0; }
+    $if (xj_expr(node) != 0) { $ret 0; }
     $if (kind == ND_INT) { cg_int(nd_get(node, NF_A)); }
     $if (kind == ND_STR) { cg_string(nd_get(node, NF_A), nd_get(node, NF_B)); }
     $if (kind == ND_BOOL) { cg_bool(nd_get(node, NF_A)); }
@@ -192,6 +193,7 @@ $fn:"te_stmt"(int64 node) -> int64 {
     $var: int64 tw <- nd_get(node, NF_TYPE);
     $if (xy_stmt(node) != 0) { $ret 0; }
     $if (xz_stmt(node) != 0) { $ret 0; }
+    $if (xj_stmt(node) != 0) { $ret 0; }
     $if (kind == ND_VAR) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_local_store(cg_slot_new()); }
     $if (kind == ND_ASSIGN) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_local_store(nd_get(node, NF_A)); }
     $if (kind == ND_FIELDSET) { te_expr(nd_get(node, NF_B)); cg_narrow(te_narrow(tw)); cg_field_store(nd_get(node, NF_A), nd_get(node, NF_C) // 8); }

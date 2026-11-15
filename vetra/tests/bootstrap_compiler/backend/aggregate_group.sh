@@ -1,6 +1,6 @@
 # aggregate_group.sh : the aggregate groups of the backend layer (sourced by run.sh after memory_group.sh; uses T_DIR, PLEN, HERE, TOOLS, PARTS,
 # PRIMITIVE, t_pass, t_fail). Every expectation comes from GNU as (asm_oracle.sh), never from the compiler parts.
-#   aggregate_build       the driver is built from every compiler part except the driver, plus driver.vtra and driver_aggregate.vtra
+#   aggregate_build       the driver is built from every compiler part except the driver, plus driver.vtra, driver_aggregate.vtra and driver_sum.vtra
 #   generator_aggregate_* the generator accepts the aggregate table and rejects tampered copies
 #   aggregate_row/<id>    the row of ladder_templates_c.table == its text assembled by as == the template function xa_<id>
 #   aggregate/<name>      a hook script of aggregate/cases.txt through the driver == its assembly listing assembled by as, prelude included
@@ -22,7 +22,7 @@ build_aggregate_driver() {
         || { t_fail aggregate_build "amalgam: $(tail -n 3 "$U/amalgam.log" | tr '\n' '|')"; return 1; }
     sed 's/t_exec_f(n) == 0) {/t_exec_f(n) == 0 \&\& t_exec_g(n) == 0) {/' "$HERE/driver.vtra" > "$U/driver.sed"
     grep -q 't_exec_g' "$U/driver.sed" || { t_fail aggregate_build "dispatch line of driver.vtra not found"; return 1; }
-    cat "$U/driver.sed" "$HERE/driver_aggregate.vtra" | awk -f "$TOOLS/subst_consts.awk" -v table="$U/constants.tbl" > "$U/main.vtra" 2> "$U/subst.err" \
+    cat "$U/driver.sed" "$HERE/driver_aggregate.vtra" "$HERE/driver_sum.vtra" | awk -f "$TOOLS/subst_consts.awk" -v table="$U/constants.tbl" > "$U/main.vtra" 2> "$U/subst.err" \
         || { t_fail aggregate_build "constants: $(head -c 200 "$U/subst.err")"; return 1; }
     for spec in "t_xt:xt_:$LADDER_TABLE" "t_xv:xv_:$MEMORY_TABLE" "t_xa:xa_:$AGG_TABLE"; do
         fn=${spec%%:*}; rest=${spec#*:}; pre=${rest%%:*}; tab=${rest#*:}
@@ -35,6 +35,7 @@ build_aggregate_driver() {
                   print "    $if (n > 2 && size > 0) { em_put(at, t_hex(2), size); }"; print "    $ret 0;"; print "}" }' "$tab" >> "$U/dispatch.vtra"
     done
     cat "$U/unit.vtra" "$U/main.vtra" "$U/dispatch.vtra" > "$U/full.vtra"
+    [ -z "${KEEP_AGG:-}" ] || cp "$U/full.vtra" "$KEEP_AGG"
     "$PRIMITIVE" "$U/full.vtra" -o "$AGGD/driver" --arena-mb 48 > "$AGGD/pc.out" 2> "$AGGD/pc.err" \
         || { t_fail aggregate_build "the primitive compiler rejects the unit: $(head -c 300 "$AGGD/pc.err")"; return 1; }
     AGGDRIVER=$AGGD/driver
@@ -42,6 +43,7 @@ build_aggregate_driver() {
 if build_aggregate_driver; then t_pass aggregate_build; AGG_OK=1; else AGG_OK=0; fi
 if [ "$AGG_OK" = 1 ]; then
 AO=$HERE/asm_oracle.sh
+if [ -z "${SUM_ONLY:-}" ]; then
 # ---- generator
 for tamper in odd_hex unknown_hole duplicate empty_text; do
     case $tamper in
@@ -80,10 +82,11 @@ while IFS='	' read -r id holes hex; do
     emitted=$(tr -d '\n ' < "$AGGD/row.out" | cut -c$((PLEN + 1))-)
     if [ "$emitted" = "$want" ]; then t_pass "$n"; else t_fail "$n" "template function bytes differ: want $want got $emitted"; fi
 done < "$AGGD/rows.txt"
+fi
 # ---- hook scripts against listings
 agg_split() { # cases-file out-dir
     mkdir -p "$2"
-    awk -v dir="$2" '
+    awk -v dir="$2" -v lang="${AGG_LANG:-1}" -v feat="${AGG_FEAT:-1ffe000}" '
     /^@case / { name = $2; hf = dir "/" name ".hooks"; af = dir "/" name ".asm"; mode = "h"; printf "" > hf; printf "" > af; next }
     /^@asm$/ { mode = "a"; next }
     /^@databytes / { printf "%s\n", $2 > (dir "/" name ".databytes"); next }
@@ -93,7 +96,7 @@ agg_split() { # cases-file out-dir
     /^@end$/ { close(hf); close(af); next }
     /^#/ || /^$/ { next }
     mode == "h" {
-        if ($0 == "@head") { print "init" > hf; print "lang 1" > hf; print "feat 1ffe000" > hf; print "fn_begin 1 1" > hf; next }
+        if ($0 == "@head") { print "init" > hf; print "lang " lang > hf; print "feat " feat > hf; print "fn_begin 1 1" > hf; next }
         if ($0 == "@tail") { print "fn_end 0" > hf; print "finish" > hf; next }
         print > hf; next }
     mode == "a" {
@@ -128,6 +131,7 @@ agg_run() { # dir prefix
         t_pass "$n"
     done
 }
+if [ -z "${SUM_ONLY:-}" ]; then
 rm -rf "$AGGD/c"; agg_split "$HERE/aggregate/cases.txt" "$AGGD/c"
 agg_run "$AGGD/c" aggregate
 # ---- off: no hook emits at level 0 or without an aggregate feature bit
@@ -147,4 +151,6 @@ for bit in 20 21 22 23 24; do
     "$AGGDRIVER" "$AGGD/bit.hooks" - --dump-code > "$AGGD/bit.out" 2> /dev/null < /dev/null
     if tr -d '\n ' < "$AGGD/bit.out" | grep -q 488d4008; then t_pass aggregate_off/feature_bit_$bit; else t_fail aggregate_off/feature_bit_$bit "lea rax,[rax+8] missing with bit $bit"; fi
 done
+fi
+. "$HERE/sum_group.sh"
 fi

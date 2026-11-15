@@ -1,0 +1,16 @@
+$enum: E { N { int8 a; uint8 b; int16 c; uint16 d; int32 e; uint32 f; } }
+$fn:"main"() -> int64 {
+    $var: E e <- E::N { a: -1, b: 255, c: -300, d: 65535, e: -70000, f: 4000000000 };
+    $var: int64 r <- 0;
+    $match: e {
+        E::N { a, b, c, d, e: x, f } => {
+            $if (a == -1) { r <- r + 1; }
+            $if (b == 255) { r <- r + 2; }
+            $if (c == -300) { r <- r + 4; }
+            $if (d == 65535) { r <- r + 8; }
+            $if (x == -70000) { r <- r + 16; }
+            $if (f == 4000000000) { r <- r + 32; }
+        }
+    }
+    $ret r;
+}

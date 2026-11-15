@@ -1,0 +1,131 @@
+$lang: 1;
+# buffered_writers : BufWriter and LineWriter of std-io-library sections 6 and 8.2 over a recording Writer. The expectations are the contracts of the document: a write that
+# fits is held, a write that does not fit drains first, a write of at least the capacity goes straight through, flush hands everything to the inner writer and then flushes
+# it, the first inner failure is sticky and is reported by every later write (9.3), a stuck inner writer is WriteZero (-5), a line writer sends everything up to the last line
+# feed and keeps the rest.
+$import: $sup::chk;
+$import: $stdlib::io;
+$struct:Rec {
+    uint64 calls;
+    uint64 bytes;
+    uint64 flushes;
+    uint64 limit;
+    int64 fail_on;
+    uint64 total_calls;
+}
+$static: Rec rec;
+$buf[uint8:64] sink_store;
+$buf[uint8:16] wstore;
+$fn:"rec_write"(ptr ctx, str data) -> int64 {
+    $var: &Rec r <- ctx as &Rec;
+    $var: uint64 take <- data.len;
+    r.total_calls += 1;
+    $if (r.fail_on > 0 && r.total_calls == (r.fail_on as uint64)) { $ret IO_E_NOSPC; }
+    $if (r.limit == 99) { $ret 0; }
+    $if (r.limit > 0 && take > r.limit) { take <- r.limit; }
+    r.calls += 1;
+    r.bytes += take;
+    $ret take as int64;
+}
+$fn:"rec_flush"(ptr ctx) -> int64 {
+    $var: &Rec r <- ctx as &Rec;
+    r.flushes += 1;
+    $ret 0;
+}
+$fn:"rec_reset"(uint64 limit, int64 fail_on) {
+    rec.calls <- 0; rec.bytes <- 0; rec.flushes <- 0; rec.limit <- limit; rec.fail_on <- fail_on; rec.total_calls <- 0;
+    $ret;
+}
+$fn:"rec_writer"(&Writer w) {
+    w.ctx <- &rec as ptr;
+    w.write <- &rec_write;
+    w.flush <- &rec_flush;
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Writer inner;
+    $var: BufWriter bw;
+    $var: Writer outer;
+    chk_begin();
+    rec_writer(&inner);
+    chk_group("block_writer");
+    rec_reset(0, 0);
+    BufWriter_new(&bw, &inner, wstore[0:8]);
+    chk_i("write_three", BufWriter_write(&bw, "abc"), 3);
+    chk_i("write_two", BufWriter_write(&bw, "de"), 2);
+    chk_u("held_five", BufWriter_buffered(&bw), 5);
+    chk_u("no_inner_call_yet", rec.calls, 0);
+    chk_i("write_five_more", BufWriter_write(&bw, "fghij"), 5);
+    chk_u("drained_once", rec.calls, 1);
+    chk_u("drained_five_bytes", rec.bytes, 5);
+    chk_u("new_data_held", BufWriter_buffered(&bw), 5);
+    chk_i("flush", BufWriter_flush(&bw), 0);
+    chk_u("flush_second_call", rec.calls, 2);
+    chk_u("all_ten_bytes", rec.bytes, 10);
+    chk_u("inner_flushed", rec.flushes, 1);
+    chk_u("nothing_held", BufWriter_buffered(&bw), 0);
+    chk_i("flush_of_empty_still_flushes_inner", BufWriter_flush(&bw), 0);
+    chk_u("no_extra_call", rec.calls, 2);
+    chk_u("flushed_twice", rec.flushes, 2);
+    chk_group("large_writes");
+    rec_reset(0, 0);
+    BufWriter_new(&bw, &inner, wstore[0:4]);
+    BufWriter_write(&bw, "ab");
+    chk_i("big_write", BufWriter_write(&bw, "0123456789"), 10);
+    chk_u("pending_drained_then_direct", rec.calls, 2);
+    chk_u("twelve_bytes_out", rec.bytes, 12);
+    chk_u("nothing_left", BufWriter_buffered(&bw), 0);
+    chk_i("write_exactly_capacity_goes_direct", BufWriter_write(&bw, "wxyz"), 4);
+    chk_u("direct_call", rec.calls, 3);
+    chk_i("write_empty", BufWriter_write(&bw, ""), 0);
+    chk_u("empty_write_holds_nothing", BufWriter_buffered(&bw), 0);
+    chk_group("short_inner_writes");
+    rec_reset(3, 0);
+    BufWriter_new(&bw, &inner, wstore[0:16]);
+    BufWriter_write(&bw, "0123456789");
+    chk_i("flush_loops_over_short_writes", BufWriter_flush(&bw), 0);
+    chk_u("four_calls_of_three", rec.calls, 4);
+    chk_u("all_bytes", rec.bytes, 10);
+    chk_group("sticky_failure");
+    rec_reset(0, 2);
+    BufWriter_new(&bw, &inner, wstore[0:4]);
+    chk_i("first_direct_write", BufWriter_write(&bw, "aaaaaa"), 6);
+    chk_i("second_write_fails", BufWriter_write(&bw, "bbbbbb"), IO_E_NOSPC);
+    chk_i("failure_is_sticky", BufWriter_write(&bw, "c"), IO_E_NOSPC);
+    chk_i("flush_reports_it", BufWriter_flush(&bw), IO_E_NOSPC);
+    rec_reset(0, 0);
+    BufWriter_new(&bw, &inner, wstore[0:4]);
+    BufWriter_write(&bw, "ab");
+    rec.fail_on <- 1;
+    chk_i("drain_failure_surfaces_at_flush", BufWriter_flush(&bw), IO_E_NOSPC);
+    chk_i("later_write_sees_it", BufWriter_write(&bw, "x"), IO_E_NOSPC);
+    chk_group("stuck_writer");
+    rec_reset(99, 0);
+    BufWriter_new(&bw, &inner, wstore[0:4]);
+    BufWriter_write(&bw, "abc");
+    chk_i("zero_acceptance_is_write_zero", BufWriter_flush(&bw), IO_E_WRITE_ZERO);
+    chk_i("direct_write_to_stuck_writer", Writer_write_all(&inner, "q"), IO_E_WRITE_ZERO);
+    chk_group("line_writer");
+    rec_reset(0, 0);
+    LineWriter_new(&bw, &inner, wstore[0:16]);
+    BufWriter_write(&bw, "ab");
+    chk_u("partial_line_held", rec.calls, 0);
+    chk_i("line_end", BufWriter_write(&bw, "cd\n"), 3);
+    chk_u("flushed_at_newline", rec.calls, 2);
+    chk_u("five_bytes_sent", rec.bytes, 5);
+    chk_i("two_lines_and_a_tail", BufWriter_write(&bw, "x\ny\nz"), 5);
+    chk_u("tail_is_held", BufWriter_buffered(&bw), 1);
+    chk_u("lines_went_through", rec.bytes, 9);
+    chk_i("tail_completed", BufWriter_write(&bw, "!\n"), 2);
+    chk_u("tail_sent", rec.bytes, 12);
+    chk_u("empty_again", BufWriter_buffered(&bw), 0);
+    chk_group("writer_record");
+    rec_reset(0, 0);
+    BufWriter_new(&bw, &inner, wstore[0:8]);
+    Writer_of_bufwriter(&bw, &outer);
+    chk_i("write_through_record", Writer_write_all(&outer, "hello"), 5);
+    chk_u("held_by_record", BufWriter_buffered(&bw), 5);
+    chk_i("flush_through_record", Writer_flush(&outer), 0);
+    chk_u("sent", rec.bytes, 5);
+    $ret chk_end();
+}

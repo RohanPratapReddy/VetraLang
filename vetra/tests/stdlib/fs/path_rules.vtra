@@ -1,0 +1,216 @@
+$lang: 1;
+# path_rules : the platform rules of std-fs-library 5.1 and 5.2 for POSIX and Windows paths. The expected values are those of the documented models: the examples of the Python
+# pathlib documentation (PurePath: name, suffix, suffixes, stem, with_name, with_stem, with_suffix, joinpath, is_absolute, relative_to, as_posix, as_uri, parts, is_reserved),
+# the examples of the Rust std::path documentation (components, parent, file_name, strip_prefix, starts_with, ends_with, extension, join, Prefix kinds) and the Windows
+# rules the library document states in 5.2 (drive relative and rooted paths are not absolute, verbatim paths are never normalised, case insensitive comparison).
+$import: $sup::chk;
+$import: $stdlib::fs;
+$buf[uint8:600] pb;
+$buf[uint8:600] cdump;
+$static: uint64 plen;
+$fn:"comps"(str p, uint64 style) -> str {
+    $var: Arr[PathComp:64] c;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    $var: str t;
+    $if (Path_components(p, style, c[0:64], &n) < 0) { $ret "<overflow>"; }
+    $while (i < n) {
+        $if (i > 0) { cdump[w] <- ' '; w += 1; }
+        $switch (c[i].kind) {
+            $case 0: { cdump[w] <- 'P'; w += 1; }
+            $case 1: { cdump[w] <- 'R'; w += 1; }
+            $case 2: { cdump[w] <- 'C'; w += 1; }
+            $case 3: { cdump[w] <- 'U'; w += 1; }
+            else: { cdump[w] <- 'N'; w += 1; }
+        }
+        $if (c[i].kind == 0 || c[i].kind == 4) {
+            cdump[w] <- ':'; w += 1;
+            t <- p[c[i].start:c[i].start + c[i].len];
+            k <- 0;
+            $while (k < t.len) { cdump[w] <- t[k]; w += 1; k += 1; }
+        }
+        i += 1;
+    }
+    $ret cdump[0:w];
+}
+$fn:"join"(str a, str b, uint64 style) -> str {
+    $if (Path_join(a, b, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"norm"(str a, uint64 style) -> str {
+    $if (Path_normalize(a, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"opt_parent"(str p, uint64 style) -> str {
+    $var: str out;
+    $if (!Path_parent(p, style, &out)) { $ret "<none>"; }
+    $ret out;
+}
+$fn:"opt_name"(str p, uint64 style) -> str {
+    $var: str out;
+    $if (!Path_file_name(p, style, &out)) { $ret "<none>"; }
+    $ret out;
+}
+$fn:"opt_stem"(str p, uint64 style) -> str {
+    $var: str out;
+    $if (!Path_stem(p, style, &out)) { $ret "<none>"; }
+    $ret out;
+}
+$fn:"opt_ext"(str p, uint64 style) -> str {
+    $var: str out;
+    $if (!Path_extension(p, style, &out)) { $ret "<none>"; }
+    $ret out;
+}
+$fn:"strip"(str p, str base, uint64 style) -> str {
+    $var: str out;
+    $if (Path_strip_prefix(p, base, style, &out) < 0) { $ret "<error>"; }
+    $ret out;
+}
+$fn:"with_name"(str p, str name, uint64 style) -> str {
+    $if (Path_with_name(p, name, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"with_stem"(str p, str name, uint64 style) -> str {
+    $if (Path_with_stem(p, name, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"with_suffix"(str p, str name, uint64 style) -> str {
+    $if (Path_with_suffix(p, name, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"with_ext"(str p, str name, uint64 style) -> str {
+    $if (Path_with_extension(p, name, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"suffixes"(str p, uint64 style) -> str {
+    $var: Arr[str:8] s;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    Path_suffixes(p, style, s[0:8], &n);
+    $while (i < n) {
+        $if (i > 0) { cdump[w] <- ','; w += 1; }
+        k <- 0;
+        $while (k < s[i].len) { cdump[w] <- s[i][k]; w += 1; k += 1; }
+        i += 1;
+    }
+    $ret cdump[0:w];
+}
+$fn:"uri"(str p, uint64 style) -> str {
+    $if (Path_as_uri(p, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"from_uri"(str u, uint64 style) -> str {
+    $if (Path_from_uri(u, style, pb[0:600], &plen) < 0) { $ret "<error>"; }
+    $ret pb[0:plen];
+}
+$fn:"main"() -> int64 {
+    chk_begin();
+    chk_group("posix_components");
+    chk_str("rust_absolute", comps("/tmp/foo.txt", 0), "R N:tmp N:foo.txt");
+    chk_str("rust_current_dir_first", comps("./tmp/foo.txt", 0), "C N:tmp N:foo.txt");
+    chk_str("rust_inner_dot_vanishes", comps("tmp/./foo.txt", 0), "N:tmp N:foo.txt");
+    chk_str("rust_parent_dir_kept", comps("a/../b", 0), "N:a U N:b");
+    chk_str("pathlib_empty_components_vanish", comps("foo//bar", 0), "N:foo N:bar");
+    chk_str("trailing_slash_ignored", comps("/a/b/", 0), "R N:a N:b");
+    chk_str("many_leading_slashes_one_root", comps("///a", 0), "R N:a");
+    chk_str("empty_path", comps("", 0), "");
+    chk_str("only_root", comps("/", 0), "R");
+    chk_str("only_dot", comps(".", 0), "C");
+    chk_str("dot_slash_dot", comps("./.", 0), "C");
+    chk_str("dot_in_root_path", comps("/.", 0), "R");
+    chk_str("pathlib_parts_usr_bin", comps("/usr/bin/python3", 0), "R N:usr N:bin N:python3");
+    chk_group("posix_parts_of_names");
+    chk_str("parent_rust", opt_parent("/foo/bar", 0), "/foo");
+    chk_str("parent_of_foo_is_empty", opt_parent("foo", 0), "");
+    chk_str("parent_of_root_none", opt_parent("/", 0), "<none>");
+    chk_str("parent_deep", opt_parent("/a/b/c/d", 0), "/a/b/c");
+    chk_str("parent_is_lexical", opt_parent("a/b/..", 0), "a/b");
+    chk_str("parent_keeps_inner_text", opt_parent("/a//b/c", 0), "/a//b");
+    chk_str("name_rust", opt_name("foo.txt", 0), "foo.txt");
+    chk_str("name_ignores_trailing_dot", opt_name("foo.txt/.", 0), "foo.txt");
+    chk_str("name_ignores_trailing_dot_slashes", opt_name("foo.txt/.//", 0), "foo.txt");
+    chk_str("name_of_parent_dir_none", opt_name("foo.txt/..", 0), "<none>");
+    chk_str("name_pathlib", opt_name("my/library/setup.py", 0), "setup.py");
+    chk_str("stem_pathlib_tar_gz", opt_stem("my/library.tar.gz", 0), "library.tar");
+    chk_str("stem_pathlib_tar", opt_stem("my/library.tar", 0), "library");
+    chk_str("stem_pathlib_none", opt_stem("my/library", 0), "library");
+    chk_str("stem_of_hidden_file", opt_stem(".bashrc", 0), ".bashrc");
+    chk_str("stem_of_dot_dot_none", opt_stem("..", 0), "<none>");
+    chk_str("ext_rust", opt_ext("foo.rs", 0), "rs");
+    chk_str("ext_tar_gz", opt_ext("foo.tar.gz", 0), "gz");
+    chk_str("ext_none", opt_ext("foo", 0), "<none>");
+    chk_str("ext_of_hidden_file_none", opt_ext(".gitignore", 0), "<none>");
+    chk_str("ext_empty_after_dot", opt_ext("foo.", 0), "");
+    chk_str("suffixes_tar_gar", suffixes("my/library.tar.gar", 0), ".tar,.gar");
+    chk_str("suffixes_tar_gz", suffixes("my/library.tar.gz", 0), ".tar,.gz");
+    chk_str("suffixes_none", suffixes("my/library", 0), "");
+    chk_str("suffixes_hidden", suffixes(".bashrc", 0), "");
+    chk_str("suffixes_hidden_with_one", suffixes(".bashrc.bak", 0), ".bak");
+    chk_str("suffixes_trailing_dot", suffixes("a.b.", 0), "");
+    chk_group("posix_edit_and_compare");
+    chk_str("with_name", with_name("/a/b/c.txt", "d.md", 0), "/a/b/d.md");
+    chk_str("with_name_relative", with_name("c.txt", "d", 0), "d");
+    chk_str("with_name_needs_a_name", with_name("/", "x", 0), "<error>");
+    chk_str("with_name_rejects_separator", with_name("a/b", "x/y", 0), "<error>");
+    chk_str("with_name_rejects_empty", with_name("a/b", "", 0), "<error>");
+    chk_str("with_stem_pathlib", with_stem("/Downloads/draft.txt", "final", 0), "/Downloads/final.txt");
+    chk_str("with_stem_keeps_last_suffix_only", with_stem("/Downloads/pathlib.tar.gz", "lib", 0), "/Downloads/lib.gz");
+    chk_str("with_suffix_pathlib", with_suffix("/Downloads/pathlib.tar.gz", ".bz2", 0), "/Downloads/pathlib.tar.bz2");
+    chk_str("with_suffix_adds", with_suffix("README", ".txt", 0), "README.txt");
+    chk_str("with_suffix_removes", with_suffix("/Downloads/pathlib.tar.gz", "", 0), "/Downloads/pathlib.tar");
+    chk_str("with_suffix_rejects_no_dot", with_suffix("a.b", "c", 0), "<error>");
+    chk_str("with_suffix_rejects_lone_dot", with_suffix("a.b", ".", 0), "<error>");
+    chk_str("with_extension_rust", with_ext("foo.rs", "txt", 0), "foo.txt");
+    chk_str("with_extension_empty_removes", with_ext("foo.rs", "", 0), "foo");
+    chk_str("with_extension_replaces_last", with_ext("foo.tar.gz", "xz", 0), "foo.tar.xz");
+    chk_str("with_extension_adds", with_ext("foo", "rs", 0), "foo.rs");
+    chk_str("join_rust", join("/etc", "passwd", 0), "/etc/passwd");
+    chk_str("join_absolute_replaces", join("/etc", "/bin/sh", 0), "/bin/sh");
+    chk_str("join_pathlib_chain", join(join("/etc", "/usr", 0), "lib64", 0), "/usr/lib64");
+    chk_str("join_onto_empty", join("", "a", 0), "a");
+    chk_str("join_trailing_slash_base", join("a/", "b", 0), "a/b");
+    chk_str("join_empty_segment_adds_separator", join("a", "", 0), "a/");
+    chk_str("strip_prefix_rust", strip("/test/haha/foo.txt", "/test", 0), "haha/foo.txt");
+    chk_str("strip_prefix_whole_path", strip("/test/haha/foo.txt", "/test/haha/foo.txt", 0), "");
+    chk_str("strip_prefix_whole_path_trailing_slash", strip("/test/haha/foo.txt", "/test/haha/foo.txt/", 0), "");
+    chk_str("strip_prefix_not_a_prefix", strip("/test/haha/foo.txt", "test", 0), "<error>");
+    chk_str("strip_prefix_other_root", strip("/test/haha/foo.txt", "/haha", 0), "<error>");
+    chk_str("strip_prefix_pathlib_root", strip("/etc/passwd", "/", 0), "etc/passwd");
+    chk_str("strip_prefix_pathlib_other", strip("/etc/passwd", "/usr", 0), "<error>");
+    chk_true("starts_with_component", Path_starts_with("/etc/passwd", "/etc", 0));
+    chk_true("starts_with_is_not_a_string_prefix", !Path_starts_with("/etc/passwd", "/e", 0));
+    chk_true("starts_with_trailing_slash", Path_starts_with("/etc/passwd", "/etc/", 0));
+    chk_true("starts_with_longer_base", !Path_starts_with("/etc", "/etc/passwd", 0));
+    chk_true("is_relative_to", Path_is_relative_to("/etc/passwd", "/etc", 0));
+    chk_true("ends_with_name", Path_ends_with("/etc/resolv.conf", "resolv.conf", 0));
+    chk_true("ends_with_two", Path_ends_with("/etc/resolv.conf", "etc/resolv.conf", 0));
+    chk_true("ends_with_full", Path_ends_with("/etc/resolv.conf", "/etc/resolv.conf", 0));
+    chk_true("ends_with_root_name_not", !Path_ends_with("/etc/resolv.conf", "/resolv.conf", 0));
+    chk_true("ends_with_partial_name_not", !Path_ends_with("/etc/resolv.conf", "conf", 0));
+    chk_true("posix_is_case_sensitive", !Path_starts_with("/Etc/passwd", "/etc", 0));
+    chk_group("posix_absolute_and_forms");
+    chk_true("abs_pathlib", Path_is_absolute("/a/b", 0));
+    chk_true("rel_pathlib", !Path_is_absolute("a/b", 0));
+    chk_true("root_alone_is_absolute", Path_is_absolute("/", 0));
+    chk_true("has_root", Path_has_root("/a", 0));
+    chk_true("no_root", !Path_has_root("a", 0));
+    chk_u("posix_has_no_prefix", Path_prefix_kind("/a", 0), 0);
+    chk_u("backslash_is_a_name_byte", Path_prefix_kind("C:\\a", 0), 0);
+    chk_str("backslash_is_not_a_separator", comps("a\\b", 0), "N:a\\b");
+    chk_str("as_uri_pathlib", uri("/etc/passwd", 0), "file:///etc/passwd");
+    chk_str("as_uri_percent_space", uri("/etc/a b", 0), "file:///etc/a%20b");
+    chk_str("as_uri_percent_non_ascii", uri("/\xc3\xa9", 0), "file:///%C3%A9");
+    chk_str("as_uri_percent_hash", uri("/a#b?c", 0), "file:///a%23b%3Fc");
+    chk_str("as_uri_relative_is_an_error", uri("a/b", 0), "<error>");
+    chk_str("from_uri_plain", from_uri("file:///etc/passwd", 0), "/etc/passwd");
+    chk_str("from_uri_percent", from_uri("file:///etc/a%20b%2Fc", 0), "/etc/a b/c");
+    chk_str("from_uri_bad_scheme", from_uri("http:///x", 0), "<error>");
+    chk_str("from_uri_bad_escape", from_uri("file:///a%2", 0), "<error>");
+    chk_str("from_uri_bad_hex", from_uri("file:///a%zz", 0), "<error>");
+    chk_str("from_uri_host_refused_on_posix", from_uri("file://host/x", 0), "<error>");
+    $ret chk_end();
+}

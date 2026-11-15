@@ -34,6 +34,9 @@ $fn:"tg_init"() -> int64 {
     tg_define("i32", TY_INT32);
     tg_define("u16", TY_UINT16);
     tg_define("u32", TY_UINT32);
+    tg_define("star", TK_OP_STAR);
+    tg_define("plus", TK_OP_PLUS);
+    tg_define("minus", TK_OP_MINUS);
     mt_reset();
     sm_init();
     tg_define("str", mt_str());
@@ -85,8 +88,7 @@ $fn:"tg_nkind"(int64 i) -> int64 {
     $if (t_op(i, "AGG_COPY")) { $ret ND_AGG_COPY; }
     $if (t_op(i, "FNADDR")) { $ret ND_FNADDR; }
     $if (t_op(i, "CALL_INDIRECT")) { $ret ND_CALL_INDIRECT; }
-    t_fail("unknown node kind in a hook line");
-    $ret 0;
+    $ret tg_nkind_sum(i);
 }
 
 # tg_struct(size, align) -> a struct type word whose symbol record carries the laid out size and alignment.
@@ -117,6 +119,7 @@ $fn:"t_exec_g"(int64 n) -> int64 {
     $else $if (t_op(0, "ty")) {
         tg_init();
         $if (t_op(2, "array")) { tg_define(t_name_copy(1), mt_array(tg_lookup(3), t_dec(4))); }
+        $else $if (t_op(2, "sum")) { tg_define(t_name_copy(1), tg_sum(t_dec(3), t_dec(4))); }
         $else { tg_define(t_name_copy(1), tg_struct(t_dec(3), t_dec(4))); }
     }
     $else $if (t_op(0, "nd")) {
@@ -138,6 +141,6 @@ $fn:"t_exec_g"(int64 n) -> int64 {
     $else $if (t_op(0, "link")) { nd_set(tg_lookup(1), NF_NEXT, tg_lookup(2)); }
     $else $if (t_op(0, "te_expr")) { te_expr(tg_lookup(1)); }
     $else $if (t_op(0, "te_stmt")) { te_stmt(tg_lookup(1)); }
-    $else { done <- 0; }
+    $else { done <- t_exec_sum(n); }
     $ret done;
 }

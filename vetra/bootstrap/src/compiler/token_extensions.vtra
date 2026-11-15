@@ -20,7 +20,7 @@ $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
     $ret 0;
 }
 
-# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, then the three keywords of typed memory, then the two of aggregates.
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match.
 $fn:"xk_init"() -> int64 {
     xk_add(0, TK_KW_LANG, "$lang");
     xk_add(1, TK_KW_IMPORT, "$import");
@@ -41,7 +41,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(16, TK_KW_SLICE, "$slice");
     xk_add(17, TK_KW_STATIC, "$static");
     xk_add(18, TK_KW_ENUM, "$enum");
+    xk_add(19, TK_KW_MATCH, "$match");
     $ret 0;
+}
+
+# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match.
+$fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == TK_KW_MATCH) {
+        $ret 2;
+    }
+    $ret 1;
 }
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
@@ -76,6 +85,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == TK_KW_ENUM) {
         $ret FT_ENUMS;
     }
+    $if (kind == TK_KW_MATCH) {
+        $ret FT_MATCHES;
+    }
     $ret FT_TRAPS;
 }
 
@@ -92,6 +104,15 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         rec <- xk_kwtab + idx * XK_REC;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
+            $if (st_get(SL_LANG) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 2) {
+                $if (lv_on_two(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
             $if (lv_on(xk_feature(kind)) != 0) {
                 $ret kind;
             }
@@ -124,6 +145,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_KW_SLICE) { $ret "KW_SLICE"; }
     $if (kind == TK_KW_STATIC) { $ret "KW_STATIC"; }
     $if (kind == TK_KW_ENUM) { $ret "KW_ENUM"; }
+    $if (kind == TK_KW_MATCH) { $ret "KW_MATCH"; }
+    $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
+    $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
     $if (kind == TK_OP_DOTDOT) { $ret "OP_DOTDOT"; }
     $if (kind == TK_OP_DOTDOTEQ) { $ret "OP_DOTDOTEQ"; }
@@ -166,6 +190,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_KW_SLICE) { $ret "'$slice'"; }
     $if (kind == TK_KW_STATIC) { $ret "'$static'"; }
     $if (kind == TK_KW_ENUM) { $ret "'$enum'"; }
+    $if (kind == TK_KW_MATCH) { $ret "'$match'"; }
+    $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
+    $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }
     $if (kind == TK_OP_DOTDOT) { $ret "'..'"; }
     $if (kind == TK_OP_DOTDOTEQ) { $ret "'..='"; }
@@ -253,7 +280,7 @@ $fn:"xk_suffix_signed"(int64 code) -> int64 {
 # xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
 # range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
 $fn:"xk_continues"(int64 kind) -> int64 {
-    $ret kind == TK_KW_AS || (kind >= TK_OP_DOTDOT && kind <= TK_OP_SHREQ);
+    $ret kind == TK_KW_AS || kind == TK_OP_FATARROW || (kind >= TK_OP_DOTDOT && kind <= TK_OP_SHREQ);
 }
 
 # xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).

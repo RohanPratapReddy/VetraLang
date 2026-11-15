@@ -40,6 +40,7 @@ $fn:"ae_struct_rec"(int64 hash, ptr name, int64 len) -> int64 {
 # bytes is struct.frame (array.frame for an array) at the line.
 $fn:"ae_temp"(int64 tw, int64 line) -> int64 {
     $var: int64 slot <- st_get(SL_FE_LOCALS);
+    sn_frame_check(tw, line);
     $if (mt_size(tw) > ARRAY_FRAME_MAX) {
         $if (ty_kind(tw) == TY_STRUCT) {
             dg_fail_id(MSG_STRUCT_FRAME_SIZE, line);
@@ -229,7 +230,7 @@ $fn:"ae_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int
             $ret rec;
         }
     }
-    $if (kind == TK_OP_LBRACE && ae_on() != 0) {
+    $if (kind == TK_OP_LBRACE && ae_on() != 0 && mp_no_brace() == 0) {
         rec <- ae_struct_rec(hash, name, len);
         $if (rec != 0) {
             $ret ae_struct_close(rec, line);
@@ -465,6 +466,7 @@ $fn:"ae_fnaddr"(int64 line) -> int64 {
         tc_reset(mark);
         $ret 0;
     }
+    ov_address_check(rec, tc_line());
     tc_next();
     $ret nd_new_full(ND_FNADDR, line, ae_fn_type_of(rec), rec, 0, 0);
 }
@@ -477,7 +479,7 @@ $fn:"ae_address"(int64 child, int64 line) -> int64 {
     $if (ag_values() == 0) {
         $ret 0;
     }
-    $if (kind == ND_SFIELD || (kind == ND_PARAM && mt_is_aggregate(tw) != 0) || (kind == ND_LOCAL && ty_kind(tw) == TY_STRUCT)) {
+    $if (kind == ND_SFIELD || (kind == ND_PARAM && mt_is_aggregate(tw) != 0) || (kind == ND_LOCAL && (ty_kind(tw) == TY_STRUCT || sx_is_sum(tw) != 0))) {
         $ret nd_new_full(ND_ADDRESS, line, mt_ref(tw), child, 0, 0);
     }
     $ret 0;

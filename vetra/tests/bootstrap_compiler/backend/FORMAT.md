@@ -80,3 +80,14 @@ The aggregate hooks need the symbol, type and token parts (the static pre-scan a
 | off | `aggregate_off/*` | at level 0 and without the feature bits every hook emits nothing; each of the bits 20 to 24 switches the hooks on |
 
 `AGGREGATE_ONLY=1` ends `run.sh` after these groups.
+
+## Payload enum groups (`sum_group.sh`, `sum/cases.txt`, `driver_sum.vtra`)
+
+The unit of the aggregate groups also carries the parts `sum_codegen` and `sum_walker`; `driver_sum.vtra` is appended to `driver.vtra` and `driver_aggregate.vtra` and adds the ops `u_tag_store SLOT M TAG`, `u_match_open`, `u_match_slot SLOT`, `u_arm_test KIND HEXVALUE`, `u_bind SLOT OFFSET TYPE K M`, `u_arm_exit`, `u_patch` (the jump of the last `u_arm_test` lands here; the tests of the arms wait on a side stack), `u_match_close`, the type form `ty NAME sum SIZE ALIGN` (an enum record of the laid out size) and the node kinds `SUM_LIT MATCH MATCH_ARM MATCH_BIND BINARY WHILE BREAK CONTINUE` of the tree builder; `@star @plus @minus` name the operator tokens. The feature mask of `@head` for this group is `ffffe000` (bits 13 to 31) at level 2. The trees use a struct type of the size and alignment of the enum (the layout part has its own layer and the category `payload_layout`).
+
+| Group | Names | Check |
+| :--- | :--- | :--- |
+| hand cases | `sum/<name>` | `sum/cases.txt` (format of `aggregate/cases.txt`): the hooks and trees of the tag store, the arm tests (variant, literal, wildcard), the bindings of every access kind, the aggregate and slice bindings, the end-jump chain of nested matches and the walker for `ND_SUM_LIT` and `ND_MATCH` equal their listings assembled by GNU as (the worked sequences of `level_two_semantics.md` section 15 among them); the `run_*` cases are executed and their exit status checked |
+| off | `sum_off/<name>` | below level 2, at level 0, without a sum feature bit and with the other bits only no hook emits anything; each of the bits 25 to 31 switches the hooks on |
+
+`SUM_ONLY=1 sh run.sh` runs the group alone (the ladder, memory and aggregate groups are skipped); `KEEP_AGG=PATH` keeps the unit of the aggregate driver; `SUM_CASES=FILE` replaces `sum/cases.txt`. `selftest.sh` mutates `sum_codegen` and `sum_walker` (the tag value, the tag load, the skip jump, the end chain, the frame stack, the field offset, the walker's tag, last arm and hidden slot) in a copy of every part and also tampers one listing; each must fail the group.

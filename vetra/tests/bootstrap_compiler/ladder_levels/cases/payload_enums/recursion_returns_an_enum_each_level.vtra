@@ -1,0 +1,15 @@
+$enum: R { Done(int64), More(int64) }
+$fn:"count"(int64 n) -> R {
+    $if (n == 0) { $ret R::Done(0); }
+    $var: R r <- count(n - 1);
+    $match: r {
+        R::Done(v) => { $ret R::More(v + 1); },
+        R::More(v) => { $ret R::More(v + 1); }
+    }
+    $ret R::Done(0);
+}
+$fn:"main"() -> int64 {
+    $var: R r <- count(9);
+    $match: r { R::Done(v) => { $ret 0; }, R::More(v) => { $ret v; } }
+    $ret 1;
+}

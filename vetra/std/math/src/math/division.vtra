@@ -1,0 +1,128 @@
+# math/division.vtra : the division families of std-math-library section 8.2 for int64 and uint64 (values of the narrower types are widened by the
+# caller: every narrower value is representable in int64 or uint64, and the status codes are the same).
+#
+#   math_div_trunc_i64(int64 a, int64 b, &int64 out) -> int64     toward zero (C, Rust); MATH_E_ARGUMENT for b == 0, MATH_E_OVERFLOW for MIN, -1
+#   math_rem_trunc_i64(a, b, &out)                                sign follows the dividend; MATH_E_OVERFLOW for MIN, -1 like the quotient
+#   math_div_floor_i64 / math_mod_floor_i64                       toward negative infinity; the remainder follows the divisor
+#   math_div_euclid_i64 / math_rem_euclid_i64                     the remainder is never negative
+#   math_div_ceil_i64                                             toward positive infinity
+#   math_div_floor_u64 / math_mod_floor_u64 / math_div_ceil_u64   unsigned forms (euclid equals floor for unsigned operands)
+# Every function returns 0 or the MathError code and stores the value only on success. a = q * b + r holds for each pair.
+$import: ./errors;
+
+$const: int64 MATH_DIV_MIN <- 0 - 9223372036854775807 - 1;
+
+# trunc quotient and remainder in magnitudes: q and r satisfy a = q * b + r and |r| < |b|, sign of r = sign of a. b != 0 is checked by the callers.
+$fn:"mathi_trunc_divmod"(int64 a, int64 b, &int64 q, &int64 r) {
+    $var: uint64 ma <- a as uint64;
+    $var: uint64 mb <- b as uint64;
+    $var: uint64 mq <- 0;
+    $var: uint64 mr <- 0;
+    $if (a < 0) { ma <- (0 - a) as uint64; }
+    $if (b < 0) { mb <- (0 - b) as uint64; }
+    mq <- ma // mb;
+    mr <- ma % mb;
+    $if ((a < 0) != (b < 0)) { *q <- 0 - (mq as int64); } $else { *q <- mq as int64; }
+    $if (a < 0) { *r <- 0 - (mr as int64); } $else { *r <- mr as int64; }
+    $ret;
+}
+
+$fn:"math_div_trunc_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    *out <- q;
+    $ret MATH_OK;
+}
+
+$fn:"math_rem_trunc_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_div_floor_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    $if (r != 0 && ((r < 0) != (b < 0))) { q <- q - 1; }
+    *out <- q;
+    $ret MATH_OK;
+}
+
+$fn:"math_mod_floor_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    $if (r != 0 && ((r < 0) != (b < 0))) { r <- r + b; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_div_euclid_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    $if (r < 0) {
+        $if (b > 0) { q <- q - 1; } $else { q <- q + 1; }
+    }
+    *out <- q;
+    $ret MATH_OK;
+}
+
+$fn:"math_rem_euclid_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    $if (r < 0) {
+        $if (b > 0) { r <- r + b; } $else { r <- r - b; }
+    }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_div_ceil_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_DIV_MIN && b == -1) { $ret MATH_E_OVERFLOW; }
+    mathi_trunc_divmod(a, b, &q, &r);
+    $if (r != 0 && ((r < 0) == (b < 0))) { q <- q + 1; }
+    *out <- q;
+    $ret MATH_OK;
+}
+
+$fn:"math_div_floor_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    *out <- a // b;
+    $ret MATH_OK;
+}
+
+$fn:"math_mod_floor_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    *out <- a % b;
+    $ret MATH_OK;
+}
+
+$fn:"math_div_ceil_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $var: uint64 q <- 0;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    q <- a // b;
+    $if (a % b != 0) { q <- q + 1; }
+    *out <- q;
+    $ret MATH_OK;
+}

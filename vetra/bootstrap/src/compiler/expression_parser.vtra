@@ -136,6 +136,9 @@ $fn:"pe_primary"() -> int64 {
             $ret node;
         }
     }
+    $if (kind == TK_KW_MATCH) {
+        mp_position();
+    }
     tc_fail(MSG_EXPECTED_AN_EXPRESSION);
     $ret 0;
 }
@@ -150,6 +153,10 @@ $fn:"pe_ident"() -> int64 {
     $var: int64 agn <- 0;
     tc_next();
     kind <- tc_kind();
+    agn <- sx_primary(kind, hash, name, len, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     agn <- ae_primary(kind, hash, name, len, line);
     $if (agn != 0) {
         $ret agn;
@@ -263,6 +270,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
+    node <- sx_prelude_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
     rec <- sm_find(hash, 0, name, len);
     $if (rec == 0) {
         $if (sm_lookup_var(hash, name, len) != 0) {
@@ -273,8 +284,9 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (sm_kind(rec) != SK_FN) {
         dg_fail_id(MSG_CALLED_NAME_IS_NOT_A_FUNCTION, line);
     }
-    xe_callee(rec);
+    xe_callee(ov_callee(rec));
     args <- pe_args();
+    rec <- ov_select(rec, args, line);
     $if (st_get(SL_FE_ARGC) != sm_get(rec, SM_NPARAM)) {
         tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL);
     }

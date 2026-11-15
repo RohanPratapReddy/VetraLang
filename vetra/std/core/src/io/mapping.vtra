@@ -1,0 +1,143 @@
+$lang: 1;
+# io/mapping.vtra : MmapRegion of doc section 6 (Python mmap) over the one mapping intrinsic. $sys_mmap(len) maps anonymous zero filled pages only; there is no file
+# mapping, no munmap, msync or ftruncate. A region is therefore a page backed copy: map_file reads the file into fresh anonymous pages (ACCESS_READ and ACCESS_COPY
+# see a private snapshot), flush of an ACCESS_WRITE region writes the bytes back through a descriptor opened O_WRONLY on the same path, and a region of an
+# anonymous mapping (the "-1" file descriptor of Python) is the plain intrinsic. Pages are never returned to the kernel (close marks the region dead); the request
+# for munmap and file mapping is in the compiler request table.
+#   $struct:MmapRegion { data, len, access, open, plen, path }
+#   MmapRegion_anonymous(&MmapRegion m, uint64 length) -> int64          zero filled; ACCESS_WRITE
+#   MmapRegion_map_file(&MmapRegion m, str path, MmapAccess access, uint64 length) -> int64     length 0 maps the whole file; an empty file is IO_E_INVAL (as Python)
+#   MmapRegion_data(&MmapRegion m) -> &[uint8]                           the bytes of the region (writes through this slice are the program's own business: IO_E_BADF rules apply to flush)
+#   MmapRegion_len(&MmapRegion m) -> uint64, MmapRegion_find(&MmapRegion m, str sub, uint64 start) -> int64, MmapRegion_rfind(&MmapRegion m, str sub, uint64 start) -> int64 (-1 absent)
+#   MmapRegion_flush(&MmapRegion m, uint64 offset, uint64 size) -> int64   ACCESS_WRITE of a file: the whole region is written back (offset and size are checked, not used)
+#   MmapRegion_resize(&MmapRegion m, uint64 newsize) -> int64            anonymous regions only (moves to fresh pages); a file region answers IO_E_NOSYS
+#   MmapRegion_close(&MmapRegion m) -> int64                             flushes a write region and marks it closed
+#   io_page_size() -> uint64   4096
+
+$import: ./errors;
+$import: ./raw;
+$import: ./stream;
+
+$struct:MmapRegion {
+    &[uint8] data;
+    uint64 len;
+    uint64 access;
+    uint64 open;
+    uint64 plen;
+    Arr[uint8:1024] path;
+}
+
+$fn:"io_page_size"() -> uint64 { $ret 4096; }
+
+$fn:"MmapRegion_len"(&MmapRegion m) -> uint64 { $ret m.len; }
+$fn:"MmapRegion_data"(&MmapRegion m) -> &[uint8] { $ret m.data[0:m.len]; }
+
+$fn:"MmapRegion_anonymous"(&MmapRegion m, uint64 length) -> int64 {
+    $var: int64 addr <- io_alloc(length);
+    $if (addr < 0) { $ret addr; }
+    m.data <- $slice(addr as &uint8, length);
+    m.len <- length;
+    m.access <- 2;
+    m.open <- 1;
+    m.plen <- 0;
+    $ret 0;
+}
+
+$fn:"MmapRegion_map_file"(&MmapRegion m, str path, MmapAccess access, uint64 length) -> int64 {
+    $var: uint64 size <- 0;
+    $var: uint64 want <- 0;
+    $var: int64 st <- io_path_size(path, &size);
+    $var: int64 fd <- 0;
+    $var: int64 addr <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- access as uint64;
+    $if (st < 0) { $ret st; }
+    $if (acc > 3) { $ret IO_E_INVAL; }
+    $if (acc == 0) { acc <- 2; }
+    want <- length;
+    $if (want == 0) { want <- size; }
+    $if (want == 0 || want > size || path.len >= 1024) { $ret IO_E_INVAL; }
+    addr <- io_alloc(want);
+    $if (addr < 0) { $ret addr; }
+    fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    m.data <- $slice(addr as &uint8, want);
+    st <- io_read_exact(fd, m.data);
+    io_close(fd);
+    $if (st < 0) { $ret st; }
+    m.len <- want;
+    m.access <- acc;
+    m.open <- 1;
+    $while (i < path.len) { m.path[i] <- path[i]; i += 1; }
+    m.plen <- path.len;
+    $ret 0;
+}
+
+$fn:"MmapRegion_find"(&MmapRegion m, str sub, uint64 start) -> int64 {
+    $var: uint64 i <- start;
+    $var: uint64 j <- 0;
+    $if (sub.len == 0) { $ret start as int64; }
+    $while (i + sub.len <= m.len) {
+        j <- 0;
+        $while (j < sub.len && m.data[i + j] == sub[j]) { j += 1; }
+        $if (j == sub.len) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"MmapRegion_rfind"(&MmapRegion m, str sub, uint64 start) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 hit <- -1;
+    $if (sub.len > m.len) { $ret -1; }
+    i <- m.len - sub.len;
+    $loop {
+        $if (i < start) { $break; }
+        j <- 0;
+        $while (j < sub.len && m.data[i + j] == sub[j]) { j += 1; }
+        $if (j == sub.len) { hit <- i as int64; $break; }
+        $if (i == 0) { $break; }
+        i -= 1;
+    }
+    $ret hit;
+}
+
+$fn:"MmapRegion_flush"(&MmapRegion m, uint64 offset, uint64 size) -> int64 {
+    $var: int64 fd <- 0;
+    $var: int64 st <- 0;
+    $if (m.open == 0) { $ret IO_E_BADF; }
+    $if (offset > m.len || size > m.len - offset) { $ret IO_E_INVAL; }
+    $if (m.plen == 0 || m.access != 2) { $ret 0; }
+    fd <- io_open(m.path[0:m.plen], IO_O_WRONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    st <- io_write_all(fd, m.data[0:m.len]);
+    io_close(fd);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"MmapRegion_resize"(&MmapRegion m, uint64 newsize) -> int64 {
+    $var: int64 addr <- 0;
+    $var: uint64 keep <- m.len;
+    $var: uint64 i <- 0;
+    $if (m.open == 0) { $ret IO_E_BADF; }
+    $if (m.plen != 0) { $ret IO_E_NOSYS; }
+    $if (newsize == 0) { $ret IO_E_INVAL; }
+    addr <- io_alloc(newsize);
+    $if (addr < 0) { $ret addr; }
+    $if (keep > newsize) { keep <- newsize; }
+    $var: &[uint8] fresh <- $slice(addr as &uint8, newsize);
+    $while (i < keep) { fresh[i] <- m.data[i]; i += 1; }
+    m.data <- fresh;
+    m.len <- newsize;
+    $ret 0;
+}
+
+$fn:"MmapRegion_close"(&MmapRegion m) -> int64 {
+    $var: int64 st <- 0;
+    $if (m.open == 0) { $ret IO_E_BADF; }
+    st <- MmapRegion_flush(m, 0, 0);
+    m.open <- 0;
+    $ret st;
+}

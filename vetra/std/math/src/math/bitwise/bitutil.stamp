@@ -1,0 +1,42 @@
+# bitutil.stamp : the bit utilities of std-math-library section 8.2 for the unsigned types, as thin names over the popcount family of
+# memory_ops_casting (imported, not rewritten), expanded by tests/tools/stamp.awk with stamp.list into bitutil.vtra (committed, drift checked).
+#   math_popcount_S(T x) -> uint32        math_leading_zeros_S(T x) -> uint32       math_trailing_zeros_S(T x) -> uint32     (the width for 0)
+#   math_rotate_left_S(T x, uint64 n) -> T      math_rotate_right_S(T x, uint64 n) -> T      n is taken modulo the width
+#   math_byte_swap_S(T x) -> T            math_bit_reverse_S(T x) -> T
+#   math_parity_S(T x) -> uint64          1 when an odd number of bits is set
+#   math_gray_encode_S(T x) -> T          math_gray_decode_S(T x) -> T              reflected binary code: x ^ (x >> 1) and its inverse
+#   math_abs_diff_S(T a, T b) -> T        |a - b| without overflow
+$import: ../../../../core/src/memory_ops_casting/bits;
+
+# stamp:begin each uint
+$fn:"math_popcount_@S@"(@T@ x) -> uint32 { $ret popcount_@S@(x); }
+$fn:"math_leading_zeros_@S@"(@T@ x) -> uint32 { $ret countl_zero_@S@(x); }
+$fn:"math_trailing_zeros_@S@"(@T@ x) -> uint32 { $ret countr_zero_@S@(x); }
+$fn:"math_rotate_left_@S@"(@T@ x, uint64 n) -> @T@ { $ret rotl_@S@(x, (n % (@W@ * 8)) as int32); }
+$fn:"math_rotate_right_@S@"(@T@ x, uint64 n) -> @T@ { $ret rotr_@S@(x, (n % (@W@ * 8)) as int32); }
+$fn:"math_byte_swap_@S@"(@T@ x) -> @T@ { $ret byteswap_@S@(x); }
+$fn:"math_bit_reverse_@S@"(@T@ x) -> @T@ { $ret reverse_bits_@S@(x); }
+
+$fn:"math_parity_@S@"(@T@ x) -> uint64 {
+    $ret (popcount_@S@(x) & 1) as uint64;
+}
+
+$fn:"math_gray_encode_@S@"(@T@ x) -> @T@ {
+    $ret (x ^ ((x as uint64) >&s 1) as @T@) as @T@;
+}
+
+$fn:"math_gray_decode_@S@"(@T@ x) -> @T@ {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 s <- 1;
+    $while (s < @W@ * 8) {
+        v <- v ^ (v >&s s);
+        s <- s <&s 1;
+    }
+    $ret v as @T@;
+}
+
+$fn:"math_abs_diff_@S@"(@T@ a, @T@ b) -> @T@ {
+    $if (a > b) { $ret ((a as uint64) - (b as uint64)) as @T@; }
+    $ret ((b as uint64) - (a as uint64)) as @T@;
+}
+# stamp:end

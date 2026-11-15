@@ -1,0 +1,14 @@
+$enum: E { A(int64) }
+$fn:"bump"(E e) -> int64 {
+    e <- E::A(99);
+    $match: e { E::A(v) => { $ret v; } }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[E:2] a;
+    a[0] <- E::A(1);
+    a[1] <- E::A(2);
+    $var: int64 r <- bump(a[1]);
+    $match: a[1] { E::A(v) => { $ret r + v; } }
+    $ret 0;
+}

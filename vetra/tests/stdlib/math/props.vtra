@@ -1,0 +1,174 @@
+$lang: 1;
+# props : fixed seed property tests of the integer math module. Every group draws pairs from the generator of tests/stdlib/support_runtime/lcg.vtra
+# (seed 20240601, values checked there against an awk computation) and checks an algebraic law that does not use the function under test on both sides.
+$import: $sup::chk;
+$import: $sup::lcg;
+$import: $sm::math;
+
+$fn:"rnd_wide"() -> uint64 {
+    $var: uint64 v <- lcg_next();
+    $var: uint64 k <- lcg_below(5);
+    $if (k == 0) { $ret v >&s lcg_below(64); }
+    $if (k == 1) { $ret v >&s 40; }
+    $if (k == 2) { $ret lcg_below(1000); }
+    $ret v;
+}
+
+$fn:"abs_u"(int64 v) -> uint64 {
+    $if (v < 0) { $ret (0 - v) as uint64; }
+    $ret v as uint64;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 q <- 0; $var: int64 r <- 0; $var: int64 o <- 0; $var: int64 p <- 0;
+    $var: int64 st <- 0; $var: int64 g <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: uint64 ua <- 0; $var: uint64 ub <- 0; $var: uint64 um <- 0;
+    $var: uint64 uo <- 0; $var: uint64 up <- 0; $var: uint64 s <- 0; $var: bool good <- true; $var: Math128 w; $var: Math128 w2; $var: Math128 w3; $var: uint64 k <- 0;
+    chk_begin();
+    lcg_seed(20240601);
+    chk_group("division_laws");
+    i <- 0;
+    $while (i < 3000) {
+        a <- rnd_wide() as int64; b <- rnd_wide() as int64;
+        $if (lcg_below(2) == 0) { a <- 0 - a; }
+        $if (lcg_below(2) == 0) { b <- 0 - b; }
+        $if (b == 0) { b <- 1; }
+        $if (b == -1 && a == 0 - 9223372036854775807 - 1) { a <- 5; }
+        $if (true) {
+            math_div_trunc_i64(a, b, &q); math_rem_trunc_i64(a, b, &r);
+            chk_true("trunc_identity", q * b + r == a && abs_u(r) < abs_u(b) && (r == 0 || (r < 0) == (a < 0)));
+            math_div_floor_i64(a, b, &q); math_mod_floor_i64(a, b, &r);
+            chk_true("floor_identity", q * b + r == a && abs_u(r) < abs_u(b) && (r == 0 || (r < 0) == (b < 0)));
+            chk_true("floor_is_language_floor", q == a // b && r == a % b);
+            math_div_euclid_i64(a, b, &q); math_rem_euclid_i64(a, b, &r);
+            chk_true("euclid_identity", q * b + r == a && r >= 0 && (r as uint64) < abs_u(b));
+            math_div_ceil_i64(a, b, &q); math_div_floor_i64(a, b, &p); math_mod_floor_i64(a, b, &r);
+            chk_true("ceil_is_floor_plus_one_unless_exact", (r == 0 && q == p) || (r != 0 && q == p + 1));
+        }
+        i += 1;
+    }
+    chk_group("checked_overflowing_wrapping_agree");
+    i <- 0;
+    $while (i < 3000) {
+        a <- rnd_wide() as int64; b <- rnd_wide() as int64;
+        $if (lcg_below(2) == 0) { a <- 0 - a; }
+        $if (lcg_below(2) == 0) { b <- 0 - b; }
+        st <- math_checked_add_i64(a, b, &o);
+        good <- !math_overflowing_add_i64(a, b, &p);
+        chk_true("add_flag_matches_status", (st == 0) == good && p == math_wrapping_add_i64(a, b) && (st != 0 || o == p));
+        st <- math_checked_sub_i64(a, b, &o);
+        good <- !math_overflowing_sub_i64(a, b, &p);
+        chk_true("sub_flag_matches_status", (st == 0) == good && p == math_wrapping_sub_i64(a, b) && (st != 0 || o == p));
+        st <- math_checked_mul_i64(a, b, &o);
+        good <- !math_overflowing_mul_i64(a, b, &p);
+        chk_true("mul_flag_matches_status", (st == 0) == good && p == math_wrapping_mul_i64(a, b) && (st != 0 || o == p));
+        o <- math_saturating_add_i64(a, b);
+        st <- math_checked_add_i64(a, b, &p);
+        chk_true("saturating_add", (st == 0 && o == p) || (st != 0 && ((a < 0 && o == 0 - 9223372036854775807 - 1) || (a >= 0 && o == 9223372036854775807))));
+        ua <- rnd_wide(); ub <- rnd_wide();
+        $if (ua == 0) { ua <- 1; }
+        $if (ub == 0) { ub <- 1; }
+        st <- math_checked_mul_u64(ua, ub, &up);
+        good <- !math_overflowing_mul_u64(ua, ub, &uo);
+        chk_true("mul_u64_flag", (st == 0) == good && uo == ua * ub);
+        $if (true) {
+            chk_true("mul_u64_overflow_means_quotient_too_small", (st != 0) == (0xFFFFFFFFFFFFFFFF // ub < ua));
+        }
+        i += 1;
+    }
+    chk_group("number_theory_laws");
+    i <- 0;
+    $while (i < 400) {
+        ua <- rnd_wide(); ub <- rnd_wide();
+        $if (ua == 0) { ua <- 1; }
+        $if (ub == 0) { ub <- 1; }
+        s <- math_gcd_u64(ua, ub);
+        chk_true("gcd_divides_both", s == 0 || (ua % s == 0 && ub % s == 0));
+        chk_true("gcd_commutes", s == math_gcd_u64(ub, ua));
+        $if (true) {
+            chk_true("gcd_of_quotients_is_one", math_gcd_u64(ua // s, ub // s) == 1);
+            st <- math_lcm_u64(ua, ub, &uo);
+            chk_true("lcm_times_gcd", st != 0 || ua == 0 || ub == 0 || (uo == (ua // s) * ub && uo % ua == 0 && uo % ub == 0));
+        }
+        a <- (rnd_wide() >&s 2) as int64; b <- (rnd_wide() >&s 2) as int64;
+        $if (lcg_below(2) == 0) { a <- 0 - a; }
+        $if (lcg_below(2) == 0) { b <- 0 - b; }
+        math_extended_gcd_i64(a, b, &g, &x, &y);
+        chk_true("bezout", a * x + b * y == g && g >= 0 && g as uint64 == math_gcd_u64(abs_u(a), abs_u(b)));
+        um <- rnd_wide() + 2;
+        ua <- rnd_wide();
+        $if (math_mod_inverse_u64(ua, um, &uo) == 0) {
+            chk_true("inverse_is_inverse", math_mulmod_u64(ua % um, uo, um) == 1 % um && uo < um);
+        } $else {
+            chk_true("no_inverse_means_common_factor", math_gcd_u64(ua % um, um) != 1);
+        }
+        ub <- rnd_wide() >&s 1; s <- rnd_wide() >&s 1;
+        math_mod_pow_u64(ua, ub, um, &uo);
+        math_mod_pow_u64(ua, s, um, &up);
+        math_mod_pow_u64(ua, ub + s, um, &ua);
+        $if (true) {
+            chk_true("pow_adds_exponents", ua == math_mulmod_u64(uo, up, um));
+        }
+        ua <- rnd_wide();
+        s <- math_isqrt_u64(ua);
+        chk_true("isqrt_bounds", s * s <= ua && (s == 4294967295 || (s + 1) * (s + 1) > ua));
+        s <- math_icbrt_u64(ua);
+        chk_true("icbrt_bounds", s * s * s <= ua && (s == 2642245 || (s + 1) * (s + 1) * (s + 1) > ua));
+        i += 1;
+    }
+    chk_group("pascal_triangle_u128");
+    k <- 0;
+    i <- 1;
+    $while (i <= 120) {
+        k <- 1;
+        $while (k < i) {
+            math_comb_u128(i, k, &w);
+            math_comb_u128(i - 1, k - 1, &w2);
+            math_comb_u128(i - 1, k, &w3);
+            math128_add(w2, w3, &w2);
+            chk_true("pascal", math128_eq(w, w2));
+            k += 1;
+        }
+        math_comb_u128(i, i, &w);
+        math_comb_u128(i, 0, &w2);
+        chk_true("edges_are_one", w.low == 1 && w.high == 0 && w2.low == 1 && w2.high == 0);
+        i += 1;
+    }
+    chk_group("perm_is_comb_times_factorial");
+    i <- 0;
+    $while (i <= 20) {
+        k <- 0;
+        $while (k <= i) {
+            math_perm_u128(i, k, &w);
+            math_comb_u128(i, k, &w2);
+            math_factorial_u64(k, &uo);
+            chk_true("perm_equals", !math128_mul64(w2, uo, &w2) && math128_eq(w, w2));
+            k += 1;
+        }
+        i += 1;
+    }
+    chk_group("bit_laws");
+    i <- 0;
+    $while (i < 1000) {
+        ua <- rnd_wide(); s <- lcg_below(200);
+        chk_true("popcount_complement", math_popcount_u64(ua) + math_popcount_u64(~ua) == 64);
+        chk_true("rotate_roundtrip", math_rotate_right_u64(math_rotate_left_u64(ua, s), s) == ua);
+        chk_true("rotate_roundtrip_u8", math_rotate_right_u8((ua & 255) as uint8, s) == math_rotate_right_u8((ua & 255) as uint8, s) && math_rotate_left_u8(math_rotate_right_u8((ua & 255) as uint8, s), s) == (ua & 255) as uint8);
+        chk_true("byteswap_involution", math_byte_swap_u64(math_byte_swap_u64(ua)) == ua && math_byte_swap_u32(math_byte_swap_u32(ua as uint32)) == ua as uint32);
+        chk_true("reverse_involution", math_bit_reverse_u64(math_bit_reverse_u64(ua)) == ua);
+        chk_true("gray_roundtrip", math_gray_decode_u64(math_gray_encode_u64(ua)) == ua && math_popcount_u64(math_gray_encode_u64(ua) ^ math_gray_encode_u64(ua + 1)) == 1);
+        ub <- rnd_wide();
+        chk_true("morton_roundtrip", math_deinterleave_even(math_interleave32(ua, ub)) == (ua & 0xFFFFFFFF) && math_deinterleave_odd(math_interleave32(ua, ub)) == (ub & 0xFFFFFFFF));
+        chk_true("extract_insert", math_bit_extract(math_bit_insert(ua, 5, 20, ub), 5, 20) == (ub & 0xFFFFF) && math_bit_insert(ua, 5, 20, math_bit_extract(ua, 5, 20)) == ua);
+        s <- lcg_below(64);
+        chk_true("set_clear_toggle", math_bit_test(math_bit_set(ua, s), s) && !math_bit_test(math_bit_clear(ua, s), s) && math_bit_toggle(math_bit_toggle(ua, s), s) == ua);
+        $if (ua == 0 || ua == 0xFFFFFFFFFFFFFFFF) { ua <- 12345; }
+        $if (true) {
+            ub <- math_next_same_popcount(ua);
+            chk_true("gosper", ub == 0 || (ub > ua && math_popcount_u64(ub) == math_popcount_u64(ua)));
+        }
+        chk_true("sign_extend_roundtrip", math_sign_extend(ua, 64) == ua as int64 && math_sign_extend(ua & 0xFF, 8) == ((ua & 0xFF) as int8) as int64);
+        chk_true("lowest_bit", math_lowest_set_bit(ua) == ua - math_clear_lowest_bit(ua));
+        i += 1;
+    }
+    $ret chk_end();
+}

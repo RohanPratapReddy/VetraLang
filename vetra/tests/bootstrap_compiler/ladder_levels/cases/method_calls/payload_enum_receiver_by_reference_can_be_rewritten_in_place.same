@@ -1,0 +1,12 @@
+$enum: E { A(int64), B }
+$fn:"flip"(&E p) -> int64 {
+    $match: p { E::A(x) => { *p <- E::B; $ret x; }, E::B => { *p <- E::A(7); $ret 0; } }
+    $ret 99;
+}
+$fn:"main"() -> int64 {
+    $var: E e <- E::A(30);
+    $var: int64 first <- flip(&e);
+    $var: int64 second <- flip(&e);
+    $match: e { E::A(x) => { $ret first + x + second; }, E::B => { $ret 0; } }
+    $ret 99;
+}

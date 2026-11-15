@@ -1315,6 +1315,12 @@ FT_METHODS 30
 FT_OVERLOADS 31
 @end
 # ---- the lexer family has no free state slot range for this level (the sum slots live in SL_RANGE_SUM, section sum types)
+CH_AT 64                       # the byte of the attribute token
+# ---- state slots of the overload sets (SL_OV_FIRST + 0 .. 31 of the section sum types, spelled from the range base because that section follows)
+SL_OV_LINK SL_RANGE_SPARE + 0   # address of the link side table (OV_LINK_BYTES bytes, one word per global symbol slot), 0 until ov_init
+SL_OV_COUNT SL_RANGE_SPARE + 1  # candidates counted by the last method search
+SL_OV_KIND SL_RANGE_SPARE + 2   # kind (MC_*) of the unique candidate of the last method search
+SL_OV_RTYPE SL_RANGE_SPARE + 3  # return type word of the definition being declared (ov_result), 0 when unknown
 # ==== section sum lexer end
 # ==== section sum types begin
 # (owner: types author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
@@ -1354,6 +1360,16 @@ SL_SN_FIRST SL_RANGE_SUM + 160    # sum declarations: + 160 .. 191
 SL_MC_FIRST SL_RANGE_SUM + 192    # method calls: + 192 .. 223
 SL_XU_FIRST SL_RANGE_SUM + 224    # sum code generation: + 224 .. 255
 SL_XJ_FIRST SL_RANGE_SUM + 256    # sum walker: + 256 .. 287 (+ 288 .. 511 stay unassigned)
+# ---- state slots of the sum types part (SL_SU_FIRST + k) and the side table of the variant chains (types author)
+SL_SU_LASTV SL_SU_FIRST + 0       # variant record whose payload fields the main pass registered last
+SL_SU_INDEX SL_SU_FIRST + 1       # index of the payload field registered last in that variant
+SL_SU_HASH SL_SU_FIRST + 2        # header of the enum under the pre-scan: hash of its name
+SL_SU_NAMEP SL_SU_FIRST + 3       # address of the name bytes
+SL_SU_NAMEL SL_SU_FIRST + 4       # length of the name
+SL_SU_LINE SL_SU_FIRST + 5        # line of the name token
+SL_SU_MARKER SL_SU_FIRST + 6      # prelude marker read in the header: 0 none or unknown, 1 option, 2 result
+SL_SU_SHAPE SL_SU_FIRST + 7       # shape of the variant read last by the pre-scan: 0 unit, 1 tuple, 2 named
+SU_SIDE_BYTES 1048576             # two words per global symbol slot: chain link and auxiliary word
 # ==== section sum types end
 # ==== section sum front begin
 # (owner: parser and attribution author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
@@ -1381,9 +1397,43 @@ MC_EXACT 1
 MC_REFERENCE 2
 MC_DEREFERENCE 3
 @end
+# ---- state slots of the parser and attribution parts (SL_SX_FIRST, SL_MP_FIRST, SL_SN_FIRST and SL_MC_FIRST are 32 slots each)
+SL_MP_BRACE SL_MP_FIRST + 0        # token record address of the opening brace of the match whose scrutinee is being parsed (0 when none)
+SL_MP_CTX SL_MP_FIRST + 1          # address of the context words of the match being parsed (region RG_TMP)
+SL_SN_MARKER SL_SN_FIRST + 0       # marker kind read by the enum header: 0 none, 1 option, 2 result
+SL_SN_UNDER SL_SN_FIRST + 1        # line of the underlying type token of the enum header (0 when there is none)
+SL_SN_STRING SL_SN_FIRST + 2       # line of the marker string token of the enum header
+SL_SN_OPTION SL_SN_FIRST + 3       # enum record that carries the option marker (0 until declared)
+SL_SN_RESULT SL_SN_FIRST + 4       # enum record that carries the result marker (0 until declared)
+SL_SN_VALUE SL_SN_FIRST + 5        # line of the first variant value of the enum body being parsed
+SL_SN_NAMELINE SL_SN_FIRST + 6     # line of the name token of the enum header
+# ---- the context words of one $match (an array of words in region RG_TMP, address in SL_MP_CTX)
+@group match_context
+MP_C_CLASS 0                       # kind of scrutinee, MP_CLASS_*
+MP_C_TYPE 1                        # type word of the scrutinee after the implicit dereference
+MP_C_ENUM 2                        # enum record of an enum scrutinee (0 otherwise)
+MP_C_COUNT 3                       # variants of the enum, 2 for bool, 0 for an integer
+MP_C_FIRST 4                       # first arm node (0 until the first arm was built)
+MP_C_LAST 5                        # last arm node
+MP_C_ARMS 6                        # arms built so far
+MP_C_WILD 7                        # 1 once a wildcard arm was read
+MP_C_NONWILD 8                     # arms that are not a wildcard
+MP_C_BYTES 80                      # bytes of the context
+@end
+@group match_classes
+MP_CLASS_SUM 1                     # payload enum
+MP_CLASS_ENUM 2                    # fieldless enum
+MP_CLASS_INT 3                     # integer
+MP_CLASS_BOOL 4                    # bool
+@end
+# ---- scratch of one pattern (words of region RG_TMP: line, name hash, name address, name length, field record, field index)
+MP_BIND_BYTES 48                   # bytes of one binding entry
 # ==== section sum front end
 # ==== section sum back begin
 # (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_D.md section 3)
 # ---- the sum hooks answer only when the level is at least two and one of the seven sum features (bits 25 .. 31) is on
 XU_FEATURE_MASK 4261412864
+# ---- the open matches of the code generator (frames in the scratch region, see sum_codegen)
+SL_XU_TOP SL_XU_FIRST + 0          # address of the frame of the innermost open match (0 when none)
+XU_FRAME_BYTES 32                  # four words: the enclosing frame, the end chain head, the hidden scrutinee slot, the scratch mark
 # ==== section sum back end

@@ -1,0 +1,91 @@
+$lang: 1;
+# io/terminal.vtra : terminal control of doc section 6.2. The six intrinsics have no ioctl, so the mode queries answer IO_E_NOSYS (the request is in the compiler
+# request table); the ANSI escape sequences are pure functions that render into caller storage and are fully implemented.
+#   $struct:TermMode { raw, echo, canonical, signals, vmin, vtime }
+#   tty_get_mode(int64 fd, &TermMode m) -> int64, tty_set_mode(int64 fd, &TermMode m) -> int64 : IO_E_NOSYS (termios needs ioctl)
+#   enable_ansi(&uint64 changed) -> int64      0 and *changed = 0: nothing to do outside Windows
+#   AnsiBuf: ansi_cursor_up(&[uint8] out, uint64 n) -> uint64 ... each returns the bytes written (0 when out is too small):
+#   ansi_cursor_up, ansi_cursor_down, ansi_cursor_forward, ansi_cursor_back (ESC [ n A B C D), ansi_cursor_to(&[uint8] out, uint64 row, uint64 col) (ESC [ r ; c H),
+#   ansi_clear_screen (ESC [ 2 J), ansi_clear_line (ESC [ 2 K), ansi_hide_cursor, ansi_show_cursor, ansi_reset (ESC [ 0 m), ansi_sgr(&[uint8] out, uint64 code)
+
+$import: ./errors;
+
+$struct:TermMode {
+    uint64 raw;
+    uint64 echo;
+    uint64 canonical;
+    uint64 signals;
+    uint64 vmin;
+    uint64 vtime;
+}
+
+$fn:"tty_get_mode"(int64 fd, &TermMode m) -> int64 { $ret IO_E_NOSYS; }
+$fn:"tty_set_mode"(int64 fd, &TermMode m) -> int64 { $ret IO_E_NOSYS; }
+
+$fn:"enable_ansi"(&uint64 changed) -> int64 {
+    *changed <- 0;
+    $ret 0;
+}
+
+$fn:"ansi_put_number"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: Arr[uint8:24] digits;
+    $var: uint64 nd <- 0;
+    $var: uint64 w <- at;
+    $loop {
+        digits[nd] <- (48 + v % 10) as uint8;
+        nd += 1;
+        v <- v // 10;
+        $if (v == 0) { $break; }
+    }
+    $if (w + nd > out.len) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $while (nd > 0) { nd -= 1; out[w] <- digits[nd]; w += 1; }
+    $ret w;
+}
+
+$fn:"ansi_csi"(&[uint8] out, uint64 n, uint8 final) -> uint64 {
+    $var: uint64 w <- 0;
+    $if (out.len < 2) { $ret 0; }
+    out[0] <- 27;
+    out[1] <- '[' as uint8;
+    w <- ansi_put_number(out, 2, n);
+    $if (w == 0xFFFFFFFFFFFFFFFF || w + 1 > out.len) { $ret 0; }
+    out[w] <- final;
+    $ret w + 1;
+}
+
+$fn:"ansi_cursor_up"(&[uint8] out, uint64 n) -> uint64 { $ret ansi_csi(out, n, 'A' as uint8); }
+$fn:"ansi_cursor_down"(&[uint8] out, uint64 n) -> uint64 { $ret ansi_csi(out, n, 'B' as uint8); }
+$fn:"ansi_cursor_forward"(&[uint8] out, uint64 n) -> uint64 { $ret ansi_csi(out, n, 'C' as uint8); }
+$fn:"ansi_cursor_back"(&[uint8] out, uint64 n) -> uint64 { $ret ansi_csi(out, n, 'D' as uint8); }
+$fn:"ansi_sgr"(&[uint8] out, uint64 code) -> uint64 { $ret ansi_csi(out, code, 'm' as uint8); }
+$fn:"ansi_reset"(&[uint8] out) -> uint64 { $ret ansi_csi(out, 0, 'm' as uint8); }
+$fn:"ansi_clear_screen"(&[uint8] out) -> uint64 { $ret ansi_csi(out, 2, 'J' as uint8); }
+$fn:"ansi_clear_line"(&[uint8] out) -> uint64 { $ret ansi_csi(out, 2, 'K' as uint8); }
+
+$fn:"ansi_cursor_to"(&[uint8] out, uint64 row, uint64 col) -> uint64 {
+    $var: uint64 w <- 0;
+    $if (out.len < 2) { $ret 0; }
+    out[0] <- 27;
+    out[1] <- '[' as uint8;
+    w <- ansi_put_number(out, 2, row);
+    $if (w == 0xFFFFFFFFFFFFFFFF || w + 1 > out.len) { $ret 0; }
+    out[w] <- ';' as uint8;
+    w <- ansi_put_number(out, w + 1, col);
+    $if (w == 0xFFFFFFFFFFFFFFFF || w + 1 > out.len) { $ret 0; }
+    out[w] <- 'H' as uint8;
+    $ret w + 1;
+}
+
+$fn:"ansi_private"(&[uint8] out, uint8 final) -> uint64 {
+    $if (out.len < 6) { $ret 0; }
+    out[0] <- 27;
+    out[1] <- '[' as uint8;
+    out[2] <- '?' as uint8;
+    out[3] <- '2' as uint8;
+    out[4] <- '5' as uint8;
+    out[5] <- final;
+    $ret 6;
+}
+
+$fn:"ansi_hide_cursor"(&[uint8] out) -> uint64 { $ret ansi_private(out, 'l' as uint8); }
+$fn:"ansi_show_cursor"(&[uint8] out) -> uint64 { $ret ansi_private(out, 'h' as uint8); }
