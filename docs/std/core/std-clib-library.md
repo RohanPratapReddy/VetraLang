@@ -16,6 +16,9 @@
 7. Safe-wrapper layer, stream ownership, errors & omitted APIs
 8. C23 additions: `<stdckdint.h>`, `<stdbit.h>`, `memset_explicit`, sized free
 9. Extended API reference: errors, thread-safety, platform notes, parity, migration & tests
+10. Full libc inventory: header-by-header coverage matrix (ISO C23, POSIX, glibc counts)
+11. Verified struct layouts, constants and glibc facts (x86-64 Linux, glibc 2.43)
+12. How the core libc services lower per OS kernel family (Linux, Darwin, BSD, NT)
 
 ---
 
@@ -720,3 +723,207 @@ $bench: "snprintf_int_into_stack_buffer"(iterations: 500, warmup: 50) {
     for (i in 0..100000) { black_box(snprintf_into(&mut b, "%d", i)); }
 }
 ```
+
+---
+
+# 10. FULL LIBC INVENTORY: HEADER-BY-HEADER COVERAGE MATRIX (ISO C23, POSIX, GLIBC COUNTS)
+
+- **NOTE (scope and method)**: this section answers "which Vetra module covers every function family and struct of the C library". It is additive to Section 1.3 (which maps whole headers) and adds the per-function-family view. **Counts were obtained on the build host** (x86-64 Linux, glibc 2.43, gcc 15.2, clang 21.1) by compiling `#include <h.h>` with `gcc -std=c23 -fsyntax-only -aux-info` and counting the prototypes declared by that header (and its `bits/` sub-headers); macro-only interfaces (`assert`, `errno`, `va_*`, `setjmp` family macros, `fpclassify`, `atomic_*`, `<tgmath.h>`) have no prototypes and are counted as 0 functions. The counts are the glibc view of strict ISO C23; the standard text itself was not available offline, so rows marked "(C23)" were identified from the glibc headers' own C23 guards.
+- **NOTE (what glibc 2.43 exposes)**: `<stdbit.h>` exists in `/usr/include` (glibc), `<stdckdint.h>` ships with gcc (`/usr/lib/gcc/x86_64-linux-gnu/15/include/stdckdint.h`), not with glibc; `ATOMIC_VAR_INIT` is removed in C23 mode (gcc's `stdatomic.h` guards it with `__STDC_VERSION__ <= 201710L`): `atomic_init` is the only initialiser a C23 program may use.
+
+## 10.1 ISO C function families: counts and Vetra home
+
+| Header | Functions (strict C23, glibc 2.43) | Struct / aggregate types | Vetra home (module) | Remark |
+| :--- | :-: | :--- | :--- | :--- |
+| `<stdio.h>` | 45 | `FILE`, `fpos_t` | `$std::clib::stdio` (Section 3.1); freestanding lowering [`std-io-library.md`](std-io-library.md) 8.8 | all 45 are in the Section 3.1 tables except `gets` (removed in C11) |
+| `<stdlib.h>` | 45 ISO (glibc also declares `call_once` here: 46) | `div_t`, `ldiv_t`, `lldiv_t` | `$std::clib::stdlib` (3.2) | C23 members `strfromd/strfromf/strfroml` and `memalignment` are new: mapped below (10.2) |
+| `<string.h>` | 26 | none | `$std::clib::string` (3.3) | C23: `memccpy`, `memset_explicit`, `strdup`, `strndup` |
+| `<ctype.h>` | 14 | none | `$std::clib::string` | `isblank` is C99; locale-free in Vetra |
+| `<wchar.h>` | 59 | `mbstate_t` | `$std::clib::string` (`<cwchar>`) | |
+| `<wctype.h>` | 18 | none | `$std::clib::string` | |
+| `<uchar.h>` | 6 | `mbstate_t` | `$std::clib::string` | C23 adds `mbrtoc8`/`c8rtomb` |
+| `<time.h>` | 14 | `struct tm`, `struct timespec` | `$std::clib::time` (3.4), `$std::time` | C23 adds `gmtime_r`, `localtime_r`, `timegm`, `timespec_getres` |
+| `<locale.h>` | 2 | `struct lconv` | `$std::clib::diag` (`"C"` only) | layout in 11.1 |
+| `<inttypes.h>` | 6 | `imaxdiv_t` | `$std::clib::types` | |
+| `<signal.h>` | 2 (`raise`, `signal`) | none (ISO); `sigaction`/`siginfo_t` are POSIX (10.3) | `$std::clib::diag`, [`std-interrupts-library.md`](../systems/std-interrupts-library.md) | |
+| `<setjmp.h>` | 3 (`setjmp`, `_setjmp`, `longjmp`) | `jmp_buf` | N-A (Section 1.3) | `$panic`/`$recover` instead |
+| `<fenv.h>` | 15 | `fenv_t`, `fexcept_t` | [`std-math-library.md`](../math/std-math-library.md) `FloatEnv` | C23 adds `fegetmode`, `fesetmode`, `fesetexcept`, `fetestexceptflag` |
+| `<math.h>` | 294 declared names = **104 base stems** (suffix variants `f`, `l`, `fN`, `fNx` collapsed) | none | [`std-math-library.md`](../math/std-math-library.md), [`std-numerics-library.md`](../math/std-numerics-library.md) | 57 stems are C99-C17, **47 are C23** (list in 10.2) |
+| `<complex.h>` | 66 names = 22 stems x {double, `f`, `l`} | `_Complex` types | [`std-math-library.md`](../math/std-math-library.md) | `CMPLX` is a macro |
+| `<threads.h>` | 25 (`thrd_*` 8, `mtx_*` 6, `cnd_*` 6, `tss_*` 4, `call_once`) | `thrd_t`, `mtx_t`, `cnd_t`, `tss_t`, `once_flag` | [`std-concurrency-library.md`](std-concurrency-library.md) | no static initialiser for `mtx_t`/`cnd_t` in C; Vetra `Mutex`/`ConditionVariable` are `const`-constructible |
+| `<stdatomic.h>` | 0 prototypes (generic macros) | `atomic_flag` | [`std-sync-library.md`](std-sync-library.md) `Atomic[T]` | `ATOMIC_VAR_INIT` removed in C23 |
+| `<stdbit.h>` | 70 = 14 families x 5 types (`uc us ui ul ull`) | none | `$std::clib::checked` (Section 8) | the 14 families are exactly those of Section 8 |
+| `<stdckdint.h>` | 0 (macros `ckd_add/sub/mul`) | none | Section 8 | |
+| `<assert.h>`, `<errno.h>`, `<stdarg.h>`, `<stddef.h>`, `<stdint.h>`, `<limits.h>`, `<float.h>`, `<stdbool.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<iso646.h>`, `<tgmath.h>` | 0 | `va_list`, `max_align_t` | Sections 1.3, 2 | language-level or macros |
+
+Total ISO C23 prototypes across the rows above: 45 + 45 + 26 + 14 + 59 + 18 + 6 + 14 + 2 + 6 + 2 + 3 + 15 + 294 + 66 + 25 + 70 = **710** names (of which the math and complex rows are 360 because of type-suffix variants; the language-level distinct count is 710 - 360 + 104 + 22 = 476 families).
+
+## 10.2 C23 additions that an older list (C99/C11 era) omits
+
+| Header | Added in C23 | Vetra mapping |
+| :--- | :--- | :--- |
+| `<math.h>` (47 stems) | trig-pi: `acospi asinpi atanpi atan2pi cospi sinpi tanpi`; powers/roots: `compoundn pown powr rootn rsqrt`; exp/log: `exp10 exp2m1 exp10m1 log2p1 log10p1 logp1`; ordering: `fmaximum fmaximum_mag fmaximum_mag_num fmaximum_num fminimum fminimum_mag fminimum_mag_num fminimum_num`; misc: `roundeven fromfp fromfpx ufromfp ufromfpx nextup nextdown canonicalize llogb`; narrowing: `fadd fsub fmul fdiv ffma fsqrt` and `dadd`-style `daddl ddivl dfmal dmull dsqrtl dsubl` | `$std::math` generic functions of the same stem (name sets only; no new Vetra spelling is created here). Hidden unless `__STDC_WANT_IEC_60559_EXT__` is defined (+18 names): `totalorder totalordermag getpayload setpayload setpayloadsig iseqsig` |
+| `<stdlib.h>` | `strfromd strfromf strfroml`, `memalignment`, `free_sized`, `free_aligned_sized` | `$std::clib::stdlib` (formatting a float is `$std::strings`; `memalignment` is `align_of_val`) |
+| `<string.h>` | `memccpy memset_explicit strdup strndup` | Section 3.3 / 8 |
+| `<time.h>` | `gmtime_r localtime_r timegm timespec_getres` | Section 3.4 |
+| `<fenv.h>` | `fegetmode fesetmode fesetexcept fetestexceptflag` | `FloatEnv` (mode save/restore, set-without-trap) |
+| `<stdbit.h>`, `<stdckdint.h>`, `<uchar.h>` (`mbrtoc8`, `c8rtomb`) | whole headers / pairs | Section 8 and 3.3 |
+
+## 10.3 POSIX, Linux and BSD headers: family-by-family coverage
+
+| Header(s) | Families and structs | Vetra module | Status |
+| :--- | :--- | :--- | :--- |
+| `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`, `<dirent.h>`, `<sys/uio.h>` | `open close read write lseek dup dup2 fcntl ioctl stat fstat lstat chmod chown unlink link symlink readlink mkdir rmdir pipe opendir readdir closedir`; `struct stat`, `struct dirent`, `struct iovec`, `struct flock` | [`std-fs-library.md`](std-fs-library.md) (`File`, `FileMetadata`, `DirIterator`), [`std-io-library.md`](std-io-library.md) (`readv`/`writev`, pipes, `ioctl`, `flock`) | covered |
+| `<sys/mman.h>` | `mmap munmap mprotect msync mlock munlock madvise mremap shm_open shm_unlink` | [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) `MmapRegion`, [`std-mem-library.md`](std-mem-library.md), [`std-process-library.md`](../systems/std-process-library.md) (`shm`) | covered |
+| `brk`/`sbrk` | program break | [`std-mem-library.md`](std-mem-library.md) (allocator internals); not exposed to user code | covered, internal |
+| `<sys/socket.h>`, `<netinet/in.h>`, `<netdb.h>`, `<arpa/inet.h>`, `<poll.h>`, `<sys/epoll.h>` | `socket bind listen accept connect send* recv* setsockopt getsockopt shutdown getaddrinfo getnameinfo inet_pton inet_ntop poll epoll_*`; `sockaddr`, `sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `addrinfo`, `msghdr`, `pollfd`, `epoll_event` | `$std::net` ([`std-net-library.md`](../net/std-net-library.md)), [`std-io-library.md`](std-io-library.md) `AsyncIoRing` | covered |
+| `<pthread.h>`, `<semaphore.h>` | threads, mutex/cond/rwlock/spin/barrier/key/once, `sem_*` | [`std-concurrency-library.md`](std-concurrency-library.md), [`std-sync-library.md`](std-sync-library.md) | covered |
+| `<signal.h>` (POSIX part), `<sys/wait.h>`, `<spawn.h>`, `<sys/resource.h>` | `sigaction sigprocmask sigpending sigsuspend kill fork vfork execve waitpid waitid getrlimit setrlimit getrusage`; `sigaction`, `siginfo_t`, `rlimit`, `rusage` | [`std-process-library.md`](../systems/std-process-library.md), [`std-interrupts-library.md`](../systems/std-interrupts-library.md), engine [`process-and-hardware-control.md`](../../engines/process-and-hardware-control.md) (1.3, 1.5, 1.6) | covered; `fork`/`vfork` deliberately absent (spawn-only) |
+| `<dlfcn.h>` | `dlopen dlsym dlclose dlerror` | [`translational-engine.md`](../../engines/translational-engine.md) `ForeignLibrary` | covered |
+| `<time.h>` POSIX part, `<sys/time.h>` | `clock_gettime clock_nanosleep nanosleep timer_create timerfd` | [`std-time-library.md`](std-time-library.md) | covered |
+| `<sys/utsname.h>`, `sysconf`, `gethostname` | `struct utsname`, `_SC_*` queries (page size, CPU count, clock ticks) | no dedicated module found by grep (`utsname`, `sysconf` appear nowhere in `docs/std` or `docs/engines`) | **GAP**: proposed as read-only host-information accessors under `$std::process` (exact spelling **PENDING CONVENTION**); `available_parallelism()` of [`std-concurrency-library.md`](std-concurrency-library.md) already covers the CPU-count query |
+| `<pwd.h>`, `<grp.h>` | `getpwnam getpwuid getgrnam getgrgid`; `struct passwd`, `struct group` | none (`/etc/passwd` appears only as a path-traversal example) | **GAP**: user/group database lookups; owner mapping is currently done through `FileMetadata` uid/gid numbers only. Proposed home `$std::process` (spelling **PENDING CONVENTION**); NSS-based lookup is a blocking foreign call (ASYNC class) |
+| `<ucontext.h>` (`getcontext`, `makecontext`, `swapcontext`), `<aio.h>` | user-level context switch, POSIX AIO | not specified; user-level switching is the `$routine` scheduler's job ([`std-routines-library.md`](std-routines-library.md)), AIO is superseded by `AsyncIoRing` | not applicable (deliberate) |
+| `<glob.h>`, `<fnmatch.h>`, `<regex.h>`, `<wordexp.h>`, `<getopt.h>`, `<iconv.h>`, `<syslog.h>` | pattern/option/charset/log utilities | `std-fs-library`/`std-strings-and-format-library` (`fnmatch`), `std-regex-library`, `std-devtools-cli-library` (`getopt`), `std-encoding-library` (`iconv`), `std-daemon-library` (`syslog`) | covered (`wordexp` omitted: shell expansion) |
+
+## 10.4 Dumping the symbols of the platform libc (commands run on the host)
+
+| Goal | Command | Result on this host |
+| :--- | :--- | :--- |
+| libc path | `gcc -print-file-name=libc.so.6` | `/usr/lib/x86_64-linux-gnu/libc.so.6`, glibc `2.43-2ubuntu2.7` (`ldd --version`) |
+| exported function names | `nm -D --defined-only $L \| awk '$2 ~ /[TWi]/ {print $3}' \| sed 's/@.*//' \| sort -u` | **2725** unique names (2201 `T`, 692 `W`, 65 `i` ifunc entries; 3168 versioned dynamic symbols in all, of which `OBJECT`s are 206) |
+| defined `FUNC` dynamic symbols | `readelf -Ws --dyn-syms $L` filtered on type `FUNC` | 2893 (versioned aliases counted separately) |
+| symbol versions | `readelf -V $L` | 49 `GLIBC_*` version nodes, newest `GLIBC_2.43` |
+| libm | same `nm` pipeline on `libm.so.6` | 1282 unique names |
+| merged libraries | `libpthread.so.0`, `libdl.so.2`, `librt.so.1`, `libutil.so.1` | 14 KiB stubs: their code lives in `libc.so.6` since glibc 2.34; `pthread_*` symbols in libc: 230 |
+| struct definitions | `gcc -E` + grep as in the source chat, or the compile-and-print method of Section 11 | `pahole` and `gdb` are **not installed** on the host (not run); layouts were printed by compiled programs instead |
+| disassemble one function | `objdump -d -M intel --start-address=A --stop-address=B $L` with `A` from `nm -D` (the libc here is stripped of local symbols, so an `awk` on `<name>:` finds only exported ones) | used for `__sigsetjmp`, `ldiv`, `llabs`, `atoi` (11.3) |
+| trace the kernel calls | `strace -f ./a.out` | used for Section 12 |
+
+Other platforms (documented commands, **not run here**): Darwin `nm -gU /usr/lib/system/libsystem_c.dylib` or `dyld_info -exports`; Windows `dumpbin /exports ucrtbase.dll` and `dumpbin /exports ntdll.dll`; FreeBSD `nm -D /lib/libc.so.7`.
+
+---
+
+# 11. VERIFIED STRUCT LAYOUTS, CONSTANTS AND GLIBC FACTS (x86-64 LINUX, GLIBC 2.43)
+
+- **Method**: every value below was printed by a program compiled with `gcc -std=gnu23` and run on the build host (`sizeof`, `_Alignof`, `offsetof`) unless a line says otherwise. The layouts are **LP64 x86-64 Linux ABI** values; they are not portable to Darwin, BSD, Windows or 32-bit targets, whose `struct stat`, `dirent`, `sockaddr`, `sigaction` differ. Public headers define these layouts; Vetra code reaches them only through `$extern: "C"` structs declared `$repr(C)`, whose size/offset are checked by the compiler against these values on the matching target.
+
+## 11.1 Public structs (size / alignment; selected offsets)
+
+| Type | size / align | Offsets |
+| :--- | :-: | :--- |
+| `div_t` / `ldiv_t` / `lldiv_t` / `imaxdiv_t` | 8/4, 16/8, 16/8, 16/8 | `quot` at 0, `rem` after it |
+| `struct tm` | 56/8 | `tm_isdst` 32, `tm_gmtoff` 40, `tm_zone` 48 (the last two are BSD/glibc extensions, not ISO) |
+| `struct timespec` / `struct timeval` | 16/8 each | `tv_nsec`/`tv_usec` at 8; `time_t` and `clock_t` are 8 bytes (`CLOCKS_PER_SEC` = 1,000,000) |
+| `struct lconv` | 96/8 | `grouping` 16, `int_frac_digits` 80, `int_n_sign_posn` 93 |
+| `struct stat` | 144/8 | `st_dev` 0, `st_ino` 8, `st_nlink` 16, `st_mode` 24, `st_uid` 28, `st_rdev` 40, `st_size` 48, `st_blksize` 56, `st_blocks` 64, `st_atim` 72, `st_mtim` 88, `st_ctim` 104 |
+| `struct dirent` | 280/8 | `d_ino` 0, `d_off` 8, `d_reclen` 16, `d_type` 18, `d_name` 19 |
+| `struct iovec` | 16/8 | `iov_len` 8 |
+| `struct sockaddr` / `sockaddr_in` / `sockaddr_in6` / `sockaddr_un` / `sockaddr_storage` | 16/2, 16/4, 28/4, 110/2, 128/8 | `sin_port` 2, `sin_addr` 4; `sin6_addr` 8, `sin6_scope_id` 24 |
+| `struct addrinfo` | 48/8 | `ai_addrlen` 16, `ai_addr` 24, `ai_canonname` 32, `ai_next` 40 |
+| `struct msghdr` / `cmsghdr` | 56/8, 16/8 | `msg_iov` 16, `msg_control` 32, `msg_flags` 48 |
+| `struct pollfd` | 8/4 | `events` 4, `revents` 6 |
+| `struct epoll_event` | 12/**1** (packed on x86-64 only) | `data` 4; on every other architecture it is 16/8 (not run: header knowledge) |
+| `struct sigaction` | 152/8 | `sa_mask` 8, `sa_flags` 136, `sa_restorer` 144; `sigset_t` 128 bytes (1024 bits), `siginfo_t` 128, `stack_t` 24 |
+| `struct rlimit` / `struct rusage` / `struct utsname` | 16/8, 144/8, 390/1 | `utsname.nodename` 65 (six 65-byte fields) |
+| `jmp_buf` / `sigjmp_buf` | **200**/8 | the 8 saved registers are 64 bytes; the rest is the saved-mask flag and a 128-byte `sigset_t` |
+| `fenv_t` / `fexcept_t` / `mbstate_t` / `fpos_t` | 32/4, 2/2, 8/4, 16/8 | |
+| `FILE` (`struct _IO_FILE`) | 216/8 | `_flags` 0, `_IO_read_ptr` 8, `_IO_read_end` 16, `_IO_write_ptr` 40, `_IO_buf_base` 56, `_chain` 104, `_fileno` 112, `_lock` 136, `_wide_data` 160, `_mode` 192 (the vtable pointer follows the 216 bytes, in `_IO_FILE_plus`) |
+| `thrd_t`, `mtx_t`, `cnd_t`, `tss_t`, `once_flag`, `atomic_flag` | 8/8, 40/8, 48/8, 4/4, 4/4, 1/1 | `thrd_t` is `unsigned long` |
+| `pthread_t`, `_mutex_t`, `_cond_t`, `_rwlock_t`, `_attr_t`, `sem_t`, `_barrier_t`, `_spinlock_t`, `_key_t`, `_once_t` | 8, 40, 48, 56, 56, 32, 32, 4, 4, 4 | |
+| `va_list` (SysV x86-64) | 24/8 (an array of one 24-byte struct) | matches the `{gp_offset, fp_offset, overflow_arg_area, reg_save_area}` form of Section 7.5 |
+| `struct passwd` / `struct group` / `struct flock` / `struct sysinfo` | 48/8, 32/8, 32/8, 112/8 | |
+| `wchar_t`, `wint_t`, `max_align_t`, `long double` | 4, 4, 32/16, 16/16 | |
+
+## 11.2 Constants
+
+`BUFSIZ` 8192, `EOF` -1, `FOPEN_MAX` 16, `FILENAME_MAX` 4096, `L_tmpnam` 20, `TMP_MAX` 238328, `RAND_MAX` 2147483647, `MB_CUR_MAX` 1 in the `"C"` locale; `FE_ALL_EXCEPT` 0x3d, `FE_TONEAREST` 0, `FE_DOWNWARD` 0x400, `FE_UPWARD` 0x800, `FE_TOWARDZERO` 0xC00 (x86 MXCSR/x87 encodings); `SIGABRT` 6, `SIGFPE` 8, `SIGBUS` 7, `SIGSEGV` 11, `SIGKILL` 9, `SIGCHLD` 17, `NSIG` 65, `SIGRTMIN` 34 (glibc reserves 32-33 for NPTL), `SIGRTMAX` 64; `O_CREAT` 0x40, `O_EXCL` 0x80, `O_TRUNC` 0x200, `O_APPEND` 0x400, `O_NONBLOCK` 0x800, `O_DIRECTORY` 0x10000, `O_CLOEXEC` 0x80000, `AT_FDCWD` -100; `MAP_PRIVATE|MAP_ANONYMOUS` 0x22, `MAP_SHARED` 1, `PROT_READ|PROT_WRITE` 3. `FUTEX_WAIT` 0, `FUTEX_WAKE` 1, `FUTEX_CMP_REQUEUE` 4, `FUTEX_LOCK_PI` 6, `FUTEX_WAIT_BITSET` 9, `FUTEX_PRIVATE_FLAG` 128 (from `linux/futex.h`).
+
+## 11.3 glibc internals checked by running or disassembling
+
+| Claim | Result | Method |
+| :--- | :--- | :--- |
+| `malloc(1 MiB)` is served by `mmap`, `free` returns it with `munmap` | `munmap(addr, 1052672)` = 1 MiB + one 4096-byte page; the chunk size word is `0x100ff2` (M bit `0x2` set) | strace + reading `((size_t*)p)[-1]` |
+| a small `malloc` extends the heap with `brk` | `brk(NULL)` then `brk(+0x21000)` (132 KiB + padding, tunable `glibc.malloc.top_pad` default `0x20000`) | strace, `ld.so --list-tunables` |
+| chunk sizes are multiples of 16 with a 16-byte minimum | `malloc(1)` and `malloc(24)` give chunk `0x21` (32 bytes, 24 usable); `malloc(25)` gives `0x31` | run |
+| per-bin tcache count, `tcache_max`, fastbin limit (`M_MXFAST`) | tunables exist (`glibc.malloc.tcache_count`, `tcache_max`, `mxfast`); **the default count (7 in older glibc) and the 160-byte `mxfast` ceiling were not reproduced** (a `mallinfo2` probe was inconclusive; `mallopt(M_MXFAST, 161)` returned success here), so a table that fixes them is documentation-only | run, inconclusive |
+| `setjmp` mangles only `rbp`, `rsp`, return address | `__sigsetjmp` stores `rbx`, `r12`-`r15` plain and `rbp`, `rsp`, `rip` as `xor fs:0x30` then `rol 0x11`; with CET shadow stack it also stores `rdsspq` at offset `0x58` | `objdump -d` |
+| `ldiv` | `mov rax,rdi; cqo; idiv rsi; ret` (result pair in `rax:rdx`) | `objdump -d` |
+| `llabs` | `mov rax,rdi; neg rax; cmovs rax,rdi` | `objdump -d` |
+| `atoi` | tail call of `__isoc23_strtol(s, NULL, 10)` (`__isoc23_strtol@GLIBC_2.38` is the C23 variant of `strtol`, which also accepts the `0b` binary prefix; the symbol version selects it when a program is compiled in C23 mode) | `objdump -d` |
+| `time()`/`clock_gettime()` need no syscall | none seen in `strace`; the process maps `[vdso]`, `clock_gettime@@GLIBC_2.17` resolves to the vDSO entry | strace, `/proc/self/maps` |
+| `fopen("w")` | `openat(AT_FDCWD, p, O_WRONLY|O_CREAT|O_TRUNC, 0666)` then **`fstat`** (to pick the buffer size from `st_blksize`), writes at `fclose`, then `close` | strace |
+
+## 11.4 Instruction selection checked by compiling (clang 21, `-O2`, assemble only; x86-64 linked-and-run elsewhere)
+
+Targets: `x86_64-linux-gnu` (`-mavx2 -mfma -mbmi -mlzcnt -mpopcnt`), `aarch64-linux-gnu` (`-march=armv8.1-a+lse`), `riscv64-linux-gnu` (`rv64gc_zbb`). The foreign objects were produced and read, **never executed**.
+
+| Operation | x86-64 | AArch64 | RISC-V 64 (+Zbb) |
+| :--- | :--- | :--- | :--- |
+| `abs` | `mov; neg; cmovs` | `cmp w0,#0; cneg w0,w0,mi` | `negw; max` (without Zbb: `srai; xor; sub`) |
+| `div` (int) | `cdq; idiv`, quotient and remainder **packed into `rax`** (`rem << 32 | quot`) | `sdiv; msub; orr x0,x8,x9,lsl #32` | `divw; mul; subw` + pack |
+| `ldiv` (long) | `cqo; idiv` -> `rax:rdx` (clang adds a 32-bit `div` fast path) | `sdiv; msub` | `div; mul; sub` |
+| `stdc_leading_zeros` / `trailing_zeros` / `count_ones` | `lzcnt` / `tzcnt` / `popcnt` | `clz` / `rbit;clz` / `fmov;cnt v.8b;addv;fmov` | `clz` / `ctz` / `cpop` |
+| `stdc_has_single_bit` | `popcnt; cmp 1; sete` | `sub; tst; cset` + zero guard | `cpop; addi -1; seqz` |
+| `atomic_fetch_add` | `lock xadd` | `ldaddal` (LSE) | `amoadd.d.aqrl` |
+| `atomic_compare_exchange_strong` | `lock cmpxchg` | `casal` (LSE) | `lr.d.aqrl` / `sc.d.rl` loop |
+| `atomic_load` seq_cst | `mov` | `ldar` | `fence rw,rw; ld; fence r,rw` |
+| `atomic_store` seq_cst | `xchg` | `stlr` | `fence rw,w; sd; fence rw,rw` |
+| `atomic_thread_fence(seq_cst)` | `lock or dword [rsp-64],0` (clang; gcc may use `mfence`) | `dmb ish` | `fence rw,rw` |
+| `sqrt` / `fabs` / `copysign` / `fma` | `vsqrtsd` / `vandps mask` / `vandps+vandps+vorps` / `vfmadd213sd` | `fsqrt` / `fabs` / `bif` after building the mask / `fmadd` | `fsqrt.d` / `fabs.d` / `fsgnj.d` / `fmadd.d` |
+| `floor` / `ceil` / `trunc` / `nearbyint` | `vroundsd` with immediate **9 / 10 / 11 / 12** (the low 2 bits select the mode, bit 3 suppresses the inexact exception) | `frintm` / `frintp` / `frintz` / `frinti` | a `fcvt.l.d`/`fcvt.d.l` pair with `rdn` / `rup` / `rtz`, guarded by a `|x| < 2^52` test |
+| `fmax` | `vmaxsd` + `vcmpunordsd` + `vblendvpd` (NaN rule) | `fmaxnm` | (not captured) |
+
+---
+
+# 12. HOW THE CORE LIBC SERVICES LOWER PER OS KERNEL FAMILY (LINUX, DARWIN, BSD, NT)
+
+- **NOTE (stability of the numbers)**: **Linux** syscall numbers are a stable kernel ABI (never renumbered); the values below come from `asm/unistd_64.h` and `asm-generic/unistd.h` on the host. **FreeBSD, NetBSD and OpenBSD** numbers were read from each project's `syscalls.master` (raw files fetched from the public repositories) and are stable per release, but the BSDs reserve the right to add compatibility variants (for example NetBSD versioned `nanosleep`/`_lwp_park`), so portable code links `libc`. **Darwin (XNU)** syscall numbers (BSD class `0x2000000`, Mach traps `0x1000000`) and the entire **Windows NT** system-service table (`Nt*` numbers in `ntdll`, selected through `KUSER_SHARED_DATA.SystemCall` at `0x7FFE0308`) are **not ABI-stable**: Apple and Microsoft support only `libSystem`/`libsystem_kernel` and `kernel32`/`kernelbase`/`ntdll` exports. Vetra therefore **never embeds a Darwin or NT raw number outside a documented seed experiment**; the stable layer is the import (Section 9.2 of [`std-io-library.md`](std-io-library.md), AArch64 and x86-64 architecture documents).
+- **NOTE (verification status)**: Linux rows were traced with `strace` on the build host (glibc 2.43, Linux 7.0) unless marked "header". FreeBSD/NetBSD/OpenBSD/Darwin numbers were checked against the `syscalls.master` files; the Windows rows are from the Microsoft documentation of the Win32 layer plus the long-documented `ntdll` names (the native-call internals below `kernelbase` are not contractual).
+
+## 12.1 Trap conventions
+
+| Architecture | Linux | FreeBSD / OpenBSD / NetBSD | Darwin |
+| :--- | :--- | :--- | :--- |
+| x86-64 | `syscall`, number `rax`, args `rdi rsi rdx r10 r8 r9`, error = `rax` in `[-4095,-1]` | same registers; error = carry flag, `rax` = positive errno | `syscall`, `rax` = class `<<24` or number, error = carry flag |
+| AArch64 | `svc #0`, number `x8`, args `x0`-`x5`, error = `x0` in `[-4095,-1]` | `svc #0`, FreeBSD number in `x8`, error = carry | `svc #0x80`, number `x16`, error = carry |
+| RISC-V 64 | `ecall`, number `a7`, args `a0`-`a5`, same error rule | FreeBSD RISC-V: number `t0`, error = `t0`-based flag (documentation only) | none |
+| Windows | no direct use | none | `ntdll` stub: `mov r10,rcx; mov eax,<n>; syscall` (x64), `svc #<n>` (ARM64); number build-specific |
+
+The Linux numbers of the rows above are those of Section 9.2 of `std-io-library.md`; the cross-architecture register rows of the source chat for PowerPC64, MIPS64 and s390x were not verified (no cross toolchain sysroot) and are not adopted.
+
+## 12.2 Service table
+
+| Service | Linux x86-64 / AArch64 (header) | FreeBSD (`syscalls.master`) | Darwin (`syscalls.master`; BSD class `+0x2000000`) | Windows NT |
+| :--- | :--- | :--- | :--- | :--- |
+| process exit (all threads) | `exit_group` 231 / 94 | `exit` 1 | `exit` 1 | `NtTerminateProcess` (`ExitProcess`) |
+| thread exit | `exit` 60 / 93 (glibc: `madvise(MADV_DONTNEED)` of the stack, then `exit`; observed) | `thr_exit` 431 | `bsdthread_terminate` 361 | `NtTerminateThread` |
+| read / write / close | 0 / 1 / 3 and 63 / 64 / 57 | 3 / 4 / 6 | 3 / 4 / 6 | `NtReadFile` / `NtWriteFile` / `NtClose` |
+| open | `openat` 257 / 56 | `openat` 499 (`open` 5) | `open` 5 | `NtCreateFile` |
+| seek | `lseek` 8 / 62 | `lseek` 478 | `lseek` 199 | `NtSetInformationFile(FilePositionInformation)` |
+| unlink / rename | `unlink` 87 (observed for `remove` in glibc x86-64), `unlinkat` 263 / 35, `renameat2` 316 / 276 | `unlink` 10, `rmdir` **137** (`mkdir` 136), `rename` 128 | `unlink` 10, `rename` 128 | `NtSetInformationFile(FileDispositionInformationEx / FileRenameInformationEx)` |
+| anonymous memory | `mmap` 9 / 222 (`MAP_PRIVATE|MAP_ANONYMOUS` = 0x22) | `mmap` 477 | `mmap` 197; Mach `mach_vm_allocate` (a Mach trap, not stable) | `NtAllocateVirtualMemory` (`VirtualAlloc`) |
+| release memory | `munmap` 11 / 215, `madvise` 28 / 233 | `munmap` 73, `madvise` 75 | `munmap` 73, `madvise` 75 | `NtFreeVirtualMemory` |
+| program break | `brk` 12 / 214 | `break` 17 (jemalloc uses `mmap`) | not used | not used |
+| clock read | vDSO `clock_gettime` (syscall 228 / 113 is the fallback), no trap (observed) | `clock_gettime` 232 (user-space fast path through a kernel-shared page is documentation-only, not checked) | `commpage` (`mach_absolute_time`, `gettimeofday`); no stable syscall | `KUSER_SHARED_DATA` `InterruptTime`/`SystemTime` (read-only user page), `NtQueryPerformanceCounter` |
+| sleep | `clock_nanosleep` 230 / 115 (observed for `usleep`/`thrd_sleep`) | `nanosleep` 240, `clock_nanosleep` 244 | `__semwait_signal` 334 | `NtDelayExecution` |
+| yield | `sched_yield` 24 / 124 | `sched_yield` 331 | Mach trap `swtch_pri` | `NtYieldExecution` |
+| thread create | `mmap` stack (+ `MAP_STACK`), guard via **`madvise(MADV_GUARD_INSTALL)`** in glibc 2.43 (older glibc: `mprotect`), then `clone3` 435 (`CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|SETTLS|PARENT_SETTID|CHILD_CLEARTID`); the child runs `rseq` and `set_robust_list` (observed) | `thr_new` 455 | `bsdthread_create` 360 | `NtCreateThreadEx` |
+| futex-style park | `futex` 202 / 98: `FUTEX_WAIT_PRIVATE`, `FUTEX_WAKE_PRIVATE` (mutex, observed); `FUTEX_WAIT_BITSET` with `FUTEX_CLOCK_REALTIME` (condvar, observed); non-private `FUTEX_WAIT_BITSET` on the thread-id word for join (observed); new `futex_wait`/`futex_wake`/`futex_requeue` 455 / 454 / 456 and `futex_waitv` 449 | `_umtx_op` 454 (`UMTX_OP_WAIT_UINT_PRIVATE`, `UMTX_OP_WAKE_PRIVATE`; pthread mutex/cv ops are further `_umtx_op` codes) | `ulock_wait` 515, `ulock_wake` 516, `ulock_wait2` 544 (public wrapper `os_sync_wait_on_address`); libpthread mutex/condvar use `psynch_mutexwait` 301, `psynch_mutexdrop` 302, `psynch_cvbroad` **303**, `psynch_cvsignal` **304**, `psynch_cvwait` 305 | `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll` (Windows 8+, `KernelBase`, documented; **same process only**; sizes 1, 2, 4, 8 bytes) lowering to `RtlWaitOnAddress` -> `NtWaitForAlertByThreadId` / `NtAlertThreadByThreadId`; `SRWLOCK`/`CONDITION_VARIABLE` use the same park primitive |
+| NetBSD / OpenBSD (park) | n/a | NetBSD: `__futex` 166, `_lwp_park` 478, `_lwp_unpark` 321, `_lwp_create` 309, `_lwp_wait` 312, `sched_yield` 350; OpenBSD: `futex` 83, `__tfork` 8, `nanosleep` 91, `sched_yield` 298, `thrkill` 119, `lseek` 166 | n/a | n/a |
+| abort / raise | `gettid` + `getpid` + `tgkill` 234 / 131 with `SIGABRT` (observed, glibc 2.43) | `thr_kill` 433 / `kill` | `__pthread_kill` 328 | `RtlFailFast` / `NtTerminateProcess` (`__fastfail`: `int 0x29` x64, `brk #0xF003` ARM64) |
+| signal handler install | `rt_sigaction` 13 / 134 with `SA_RESTORER` (return trampoline calls `rt_sigreturn` 15 / 139), mask via `rt_sigprocmask` 14 / 135 | `sigaction` 416 | `sigaction` 46 | no signals: SEH / vectored exception handlers (`RtlAddVectoredExceptionHandler`), console `SetConsoleCtrlHandler` |
+| hardware exception to the program | `SIGSEGV`/`SIGFPE`/`SIGILL`/`SIGBUS` through `siginfo_t` | same | Mach exceptions first, converted to BSD signals | `EXCEPTION_ACCESS_VIOLATION`, `EXCEPTION_INT_DIVIDE_BY_ZERO`, ... via structured exception handling |
+
+## 12.3 Corrections applied to the source chat (so they are not copied)
+
+1. `jmp_buf` is **200 bytes** on x86-64 glibc, not 64 (64 is only the register area).
+2. `div(int, int)` returns the 8-byte `div_t` packed in `rax`; only `ldiv`/`lldiv` use `rax:rdx`.
+3. The AArch64 `fgetc` fast path in the source reloads `x0` with the character and then stores through it; the pointer register must differ.
+4. `roundsd` immediates 1/2/3/4 are the rounding-control values; compilers emit 9/10/11/12 (inexact suppressed).
+5. FreeBSD `rmdir` is **137** (136 is `mkdir`); Darwin `psynch_cvsignal` is 304 and `psynch_cvbroad` 303 (the source swaps them).
+6. glibc 2.43 guards thread stacks with `madvise(MADV_GUARD_INSTALL)`, not `mprotect`; a thread exits with `exit` (60) and `exit_group` is only for process exit.
+7. `remove()` on x86-64 glibc issues `unlink` (87), not `unlinkat` (263).
+8. `ATOMIC_VAR_INIT` is not part of C23; `<math.h>`, `<stdlib.h>`, `<time.h>`, `<fenv.h>` lists of the source omit the C23 additions (10.2).
+9. The fastbin range "32 to 160" and tcache "7 per bin" are version-dependent tuning defaults, not fixed ABI facts (11.3).
+10. The NT `SharedUserData` offset `0x7FFE0308` is a Windows 10 x64 implementation detail; software must not rely on it.
