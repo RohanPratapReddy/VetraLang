@@ -119,6 +119,8 @@ $interp: ($name <- "interactive_session"){
 ```
 
 
+**See also**: colourising REPL input, prompts and tracebacks (per-keystroke lexical highlighting with restartable line state, bracket matching, `NO_COLOR` and terminal-depth rules) is specified in [`../std/core/std-syntax-highlighting-library.md`](../std/core/std-syntax-highlighting-library.md) Section 11.1; the session symbol table of this section is its optional semantic layer.
+
 ## 2.4 `$inptreval` / `$inptrexec` / `$probe` Semantics and Distinction from Compile-Time `$cmplreval`
 
 | Property | Runtime `$inptreval("...")` / `$inptrexec('''...''')` (this document) | Compile-time `$cmplreval <const-expr>` (`containers-and-constants.md` Section 1.5) |

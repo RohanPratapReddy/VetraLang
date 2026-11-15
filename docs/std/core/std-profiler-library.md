@@ -4,7 +4,9 @@
 - **NOTE**: Provides unified hardware/software instrumentation for measuring **CPU & GPU utilization**, **CPU RAM & GPU VRAM consumption**, **sub-nanosecond & cycle-accurate execution time**, **empirical Big-O / Big-Theta time & space complexity estimation via sub-sampling and extrapolation**, **memory/VRAM leak detection**, and **roofline / parallel scaling efficiency audits**, usable both imperatively and via one-line **`$@` decorators**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
+- **NOTE (see also)**: assertions on performance inside tests (instruction/allocation budgets, `perf` tag, `bench::measure`) are in [`std-testing-library.md`](std-testing-library.md) Section 12; the tracer that shares this library's span ring and `ChromeTrace` exporter (`$@ Snoop`, `TraceSession`) is [`std-debug-library.md`](std-debug-library.md) Section 6.
 - **NOTE (round 2)**: struct fields now use the conventions form `type name;` (the earlier `$name: type;` spelling made field names look like keywords) and enum members are qualified with `::`. Errors are the typed `$enum` [`ProfilerError`](#151-error-enum-profilererror-e11000e11005) (`E11000..E11005`); the legacy ordinals `ERR_PROF_001`..`ERR_PROF_006` (still quoted by the CLI document) survive as the mapping table of 15.1. The `$dec` decorator form and `$@` application form are those of [`std-decorators-library.md`](std-decorators-library.md) (gap `R2-C5-07`).
+- **NOTE (see also, round 13)**: the sibling [`std-profiling-and-inspection-library.md`](std-profiling-and-inspection-library.md) extends this library without redefining it: sampling versus deterministic tracing with measured evidence, wall-clock and async-aware attribution, **line-level** CPU/memory/copy-volume attribution, the native-code and GPU split, **attach** to a running PID, allocation **tracebacks** and peak attribution, the byte-level export formats (speedscope, pprof, Chrome trace, callgrind) and the quick in-code helpers (`time_it`, `traced_memory`). Its errors are `ProfInspectError` (`E14530..E14549`); this library's `ProfilerError` (`E11000..E11005`) is reused there.
 
 ## Table of contents
 
@@ -995,6 +997,7 @@ The ordinals are names only (error document section 8.9): they never appear as n
 | Hardware counters | `perf stat`, PAPI, `likwid` | – | `perf-event` crate | JFR hardware events | `CpuMonitor` (11D) |
 | DL FLOP / GPU trace | NSight / CUPTI | `torch.profiler` | – | – | `FlopCounterMode`, `DlTraceProfiler` |
 
+- **See also**: line-level attribution, `CallTracer` (deterministic call profile), `AttachSession` (py-spy parity), `MemTracer` (Memray/`tracemalloc` parity with tracebacks and peak report), `SimProfiler` (callgrind parity, design) and the exact export formats are specified in [`std-profiling-and-inspection-library.md`](std-profiling-and-inspection-library.md) Section 14 (parity tables for Scalene, Memray, pyinstrument, py-spy, `cProfile`, `timeit`, `tracemalloc`, `perf`, Valgrind).
 - **Test guidance**: verify complexity estimator classifies `O(1)`, `O(n)`, `O(n log n)`, and `O(n^2)` kernels within `R^2 > 0.95` on synthetic workloads; verify `HookProfilerBridge.detach_all()` leaves zero active hooks.
 
 ## 15.4 Migration table (C / C++ / Java / Python / Rust -> Vetra)

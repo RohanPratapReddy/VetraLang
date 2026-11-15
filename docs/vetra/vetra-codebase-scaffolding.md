@@ -1,15 +1,15 @@
 # PURE-VETRA CODEBASE SCAFFOLDING SPECIFICATION (`d:\MODEL PLATFORM\Vetra\vetra\`)
 
-- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **181** classic specification documents (the 194 counted documents = 181 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 194**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
+- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **183** classic specification documents (the 196 counted documents = 183 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 196**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/engine_controls/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
-- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 194. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
+- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it; this document only maps its *folder and file structure*, never edits it): 48 documents (23 tree-container specs + 23 catalogs + `derivatives-id-map.md` + `gradient-shadow-tree-engine.md`) and 2 CSV tables, mapped provisionally in the math/ml-dl table Section 3 and in Section 3.6 below, NOT included in the 196. The four trigonometric lookup families under `.dmp/.oth/adv-math-calc/` (trig, hyperbolic, inv-trig, inv-hyperbolic; each a markdown spec plus a `lookup.xlsx` workbook) are not built yet and appear in this document **as directory and file structure only** (Sections 2 and 3.6.3). `docs/adv-math-calc/` has two kinds of main files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
 
 ## Table of Contents
 
 1. [Pure-Vetra Workspace Manifest & Build Profiles](#1-pure-vetra-workspace-manifest--build-profiles)
 2. [Directory Architecture](#2-complete-dmodel-platformvetravetra-directory-architecture)
-3. [1-to-1 Traceability Matrix](#3-1-to-1-traceability-matrix-181-classic-specs--provisional-tree-containers---vetra-implementation)
+3. [1-to-1 Traceability Matrix](#3-1-to-1-traceability-matrix-183-classic-specs--provisional-tree-containers---vetra-implementation)
 4. [Build DAG, Object/Linker Contract, Target Matrix & Bootstrap Verification](#4-build-dag-scaffoldingbuildfsm--bootstrap-verification)
 5. [Hyper-Async Architecture, Ring-0 `__pipeline__`, Lookahead, Rate Limiting & Fallback](#5-hyper-async-architecture-with-minimal-internalbackend-synchronous-gates-ring-0-__pipeline__-lookahead-rate-limiting--catastrophic-fallback-invariants)
 6. [Reference Supplement](#6-reference-supplement-workspace-contract-crate-boundaries-edge-cases--cross-language-parity)
@@ -191,13 +191,13 @@ vetra/
 │   ├── tensor/src/                              # Fused tensor engine, $diagconv, $einsum, zero-copy DMA, async contractions
 │   └── testing_bench/src/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
-├── std/                                         # All 130 Pure-Vetra Standard Library implementations (13 domains)
-│   ├── core/src/                                # 34 modules: algo, clib, collections, collections_abc, compress,
-│   │                                            #   concepts_traits, concurrency, decorators, encoding, errors,
+├── std/                                         # All 135 Pure-Vetra Standard Library implementations (13 domains)
+│   ├── core/src/                                # 39 modules: algo, clib, collections, collections_abc, compress,
+│   │                                            #   concepts_traits, concurrency, debug, decorators, encoding, errors,
 │   │                                            #   exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
-│   │                                            #   generics_templates, hash, hooks, io, iterators_algorithms, mem,
-│   │                                            #   memory_ops_casting, memory_resources, profiler, regex, routines,
-│   │                                            #   serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, time, utilities
+│   │                                            #   generics_templates, hash, hooks, io, iterators_algorithms, lint_analysis, mem,
+│   │                                            #   memory_ops_casting, memory_resources, profiler, profiling_inspection, regex, routines,
+│   │                                            #   serialization_marshal, stl_containers, streams, strings_format, string_methods, sync, syntax_highlighting, testing, time, utilities
 │   ├── file/src/                                # 12 modules: archive, csv_tsv, excel, external_store_formats, json_jsonl, media,
 │   │                                            #   parquet_arrow, pdf_docx, sqlite_hdf5_binary, text_markdown, xml_html, yaml_toml_ini
 │   ├── crypto/src/                              # 9 modules: core, dh_ecc, hash_kdf, math_rng, pq_protocols,
@@ -302,7 +302,7 @@ The `data/adv_math_calc/` inputs are *generated* by the `vetra/std/graphs/src/ge
 
 ---
 
-# 3. 1-TO-1 TRACEABILITY MATRIX (181 CLASSIC SPECS + PROVISIONAL TREE CONTAINERS -> `vetra/` IMPLEMENTATION)
+# 3. 1-TO-1 TRACEABILITY MATRIX (183 CLASSIC SPECS + PROVISIONAL TREE CONTAINERS -> `vetra/` IMPLEMENTATION)
 
 Every table below is generated from the files actually present under `docs/`; a spec without a row, or a row without a spec, fails `vetra check --verify-scaffolding`.
 
@@ -347,9 +347,9 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`translational-engine.md`](../engines/translational-engine.md) | `engines/translational/src/*.vtra` (asynchronous polyglot FFI dispatch, non-blocking model store deserialization, cross-language async future mapping) |
 | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `engines/backprop_wube/src/*.vtra`, `compiler/vir/src/autograd_ir.vtra` (asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization) |
 
-## 3.3 Standard Libraries (`docs/std/` — 130 Specs across 13 Domains)
+## 3.3 Standard Libraries (`docs/std/` — 135 Specs across 13 Domains)
 
-### `std/core/` (34 Specs -> `vetra/std/core/src/`)
+### `std/core/` (39 Specs -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
@@ -359,6 +359,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-compress-library.md`](../std/core/std-compress-library.md) | `compress.vtra` |
 | [`std-concepts-and-traits-library.md`](../std/core/std-concepts-and-traits-library.md) | `concepts_traits.vtra` |
 | [`std-concurrency-library.md`](../std/core/std-concurrency-library.md) | `concurrency.vtra` |
+| [`std-debug-library.md`](../std/core/std-debug-library.md) | `debug.vtra` |
 | [`std-decorators-library.md`](../std/core/std-decorators-library.md) | `decorators.vtra` |
 | [`std-encoding-library.md`](../std/core/std-encoding-library.md) | `encoding.vtra` |
 | [`std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `errors.vtra` |
@@ -371,10 +372,12 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-hooks-library.md`](../std/core/std-hooks-library.md) | `hooks.vtra` |
 | [`std-io-library.md`](../std/core/std-io-library.md) | `io.vtra` |
 | [`std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) | `iterators_algorithms.vtra` |
+| [`std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md) | `lint_analysis.vtra` |
 | [`std-mem-library.md`](../std/core/std-mem-library.md) | `mem.vtra` |
 | [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) | `memory_ops_casting.vtra` |
 | [`std-memory-resources-library.md`](../std/core/std-memory-resources-library.md) | `memory_resources.vtra` |
 | [`std-profiler-library.md`](../std/core/std-profiler-library.md) | `profiler.vtra` |
+| [`std-profiling-and-inspection-library.md`](../std/core/std-profiling-and-inspection-library.md) | `profiling_inspection.vtra` |
 | [`std-regex-library.md`](../std/core/std-regex-library.md) | `regex.vtra` |
 | [`std-routines-library.md`](../std/core/std-routines-library.md) | `routines.vtra` |
 | [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) | `serialization_marshal.vtra` |
@@ -382,6 +385,8 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-streams-library.md`](../std/core/std-streams-library.md) | `streams.vtra` |
 | [`std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) | `strings_format.vtra` |
 | [`std-sync-library.md`](../std/core/std-sync-library.md) | `sync.vtra` |
+| [`std-syntax-highlighting-library.md`](../std/core/std-syntax-highlighting-library.md) | `syntax_highlighting.vtra` |
+| [`std-testing-library.md`](../std/core/std-testing-library.md) | `testing.vtra` |
 | [`std-time-library.md`](../std/core/std-time-library.md) | `time.vtra` |
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
 | [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) | `flowchart.vtra` |
@@ -1142,7 +1147,7 @@ $stmac: $AsyncScaffoldingArchitectureFSM {
 | Build scripts | any | any | `setup.py` | `build.rs` | plugins | Vetra `$build` blocks only (no host language) |
 | Feature selection | `option()` | `config_setting` | extras | `[features]` | profiles | `$features` + `@cfg` pruning |
 | Lockfile | none | `MODULE.bazel.lock` | `uv.lock`/`poetry.lock` | `Cargo.lock` | `gradle.lockfile` | `registrar.lock` (content hashes) |
-| 1-to-1 spec traceability | manual | manual | manual | crate docs | Javadoc | Exhaustive 181-spec (+ provisional tree containers) -> `vetra/` mapping (Section 3), verified by `vetra check --verify-scaffolding` |
+| 1-to-1 spec traceability | manual | manual | manual | crate docs | Javadoc | Exhaustive 183-spec (+ provisional tree containers) -> `vetra/` mapping (Section 3), verified by `vetra check --verify-scaffolding` |
 
 ## 6.2 Computed Inventory and `vetra check --verify-scaffolding`
 
@@ -1153,13 +1158,13 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 | `conventions` | 17 |
 | `engines` | 16 |
 | `cli` | 3 |
-| `std` (all domains) | 130 |
+| `std` (all domains) | 135 |
 | `non-std` (all domains) | 16 |
-| classic spec set | 181 |
+| classic spec set | 183 |
 | `docs/vetra/` documents (excl. `targets.md`) | 11 |
-| **counted documents (classic 181 + vetra 11 + others 2), `tools/spec_counts.py`** | **194** |
-| *provisional, NOT in the 194*: `adv-math-calc` tree containers | 23 |
-| *provisional, NOT in the 194*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
+| **counted documents (classic 183 + vetra 11 + others 2), `tools/spec_counts.py`** | **196** |
+| *provisional, NOT in the 196*: `adv-math-calc` tree containers | 23 |
+| *provisional, NOT in the 196*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
 
 ## 6.3 Workspace Contracts, Edge Cases & Failure Modes
 
@@ -1189,10 +1194,10 @@ $fn:"verify_workspace_crate_dag"(uint32 total_specs, uint32 mapped_crates, bool 
 }
 
 $test: "gate_rejects_missing_extra_and_cyclic" {
-    assert_eq(verify_workspace_crate_dag(181, 181, false), Ok(true));
-    assert_eq(verify_workspace_crate_dag(181, 180, false), Err("missing_spec_to_crate_mapping"));
-    assert_eq(verify_workspace_crate_dag(181, 182, false), Err("mapping_references_unknown_spec"));
-    assert_eq(verify_workspace_crate_dag(181, 181, true), Err("workspace_dag_cycle_detected"));
+    assert_eq(verify_workspace_crate_dag(183, 183, false), Ok(true));
+    assert_eq(verify_workspace_crate_dag(183, 182, false), Err("missing_spec_to_crate_mapping"));
+    assert_eq(verify_workspace_crate_dag(183, 184, false), Err("mapping_references_unknown_spec"));
+    assert_eq(verify_workspace_crate_dag(183, 183, true), Err("workspace_dag_cycle_detected"));
 }
 ```
 

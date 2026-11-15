@@ -572,5 +572,6 @@ Deterministic conversion `to_snake(old)`:
 - Attributes (`@link_name`, `@no_mangle`, `@generated`): [`directives-and-build-profiles.md`](directives-and-build-profiles.md)
 - Package names and manifests: [`modules-and-package-manager.md`](modules-and-package-manager.md)
 - VBF name pool, 6-bit alphabet, 255 limit: [`../platform/vbf/4-pools-types-and-symbol-tables.md`](../platform/vbf/4-pools-types-and-symbol-tables.md)
+- Rule engine, autofix, baselines and the new rule families that extend the `naming` group's machinery (extension only, no redefinition): [`../std/core/std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md)
 - `vetra lint` options: [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
 - Serialization names: [`../std/core/std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md)

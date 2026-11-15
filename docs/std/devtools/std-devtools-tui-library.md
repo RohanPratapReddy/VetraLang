@@ -305,6 +305,8 @@ $class: "TextOps" {
 $enum: WrapMode { None, Word, WordTrim, Char }
 ```
 
+**See also**: `TextOps.highlight` is implemented by [`../core/std-syntax-highlighting-library.md`](../core/std-syntax-highlighting-library.md) (`$std::highlight`: closed token classes, two-layer lexical plus semantic model, contrast-verified themes, `NO_COLOR`/depth rules, REPL highlighter); that library sits in `std/core` and does not import this package, so the `HlStyle` to `Style` adapter lives here.
+
 Width rules: `display_width` is computed from East Asian Width + emoji presentation (UTS #51): `Wide`/`Fullwidth` = 2; emoji with VS16 or in ZWJ sequences = 2 per cluster; combining marks/ZWJ/VS = 0 (merged into the previous cluster); control characters are rendered as `^X`/U+FFFD replacement (width 1); ambiguous-width characters follow `ambiguous <- narrow|wide` (default narrow; CJK locales set wide). When the terminal reports mode 2027 the width table is bypassed in favour of the terminal's own clustering and `CellBuffer` uses the `Cell` with `skip`-aware cursor resync after each wide cluster.
 
 ## 3.3 Diff algorithm

@@ -1634,3 +1634,5 @@ Debugging a program built from a sealed container needs a **debug grant** unless
 
 ## 25.7 Cross-Links
 [`execution-engine.md`](execution-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../std/devtools/std-devtools-library.md`](../std/devtools/std-devtools-library.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+
+See also: the in-source and programmatic face of this engine (`breakpoint()` hook, `show` expression printer, rich tracebacks with locals, `$@ Snoop` tracing, the in-process agent API, crash handler, replay scopes, secret redaction) is [`../std/core/std-debug-library.md`](../std/core/std-debug-library.md).

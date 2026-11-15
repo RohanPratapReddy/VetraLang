@@ -513,10 +513,11 @@ $verify: "rob_in_order_retirement_and_chan_liveness" {
 
 # 7. STANDARD PROFILING, COMPLEXITY ESTIMATION & LEAK AUDIT INTEGRATION (`$std::profiler`)
 
-For deep runtime resource measurement, `$bench` harnesses and `$test` suites integrate directly with the built-in `$default` library [`std-profiler-library.md`](../std/core/std-profiler-library.md) (`$std::profiler`):
+For deep runtime resource measurement, `$bench` harnesses and `$test` suites integrate directly with the built-in `$default` library [`std-profiler-library.md`](../std/core/std-profiler-library.md) (`$std::profiler`); performance *assertions inside tests* (instruction and allocation budgets, tag `perf`) are specified in [`std-testing-library.md`](../std/core/std-testing-library.md) Section 12:
 
 - **CPU/GPU & RAM/VRAM Telemetry**: `profile_code`, `measure_cpu_gpu_usage`, and `measure_ram_vram` collect PMU IPC, cache misses, GPU SM/warp occupancy, host RSS/heap/stack, and GPU VRAM peaks (`$tier1_vram`).
 - **Empirical Big-O & Extrapolation**: `estimate_complexity` and `extrapolate_cost` fit O(1)-O(N!) models via budgeted sub-sampling and AICc selection, projecting execution time and RAM/VRAM costs to production scale N. `vetra bench --big-o` runs this over `$comptime`-parametrised benchmark families.
+- **See also (round 13)**: quick in-code timing and memory helpers (`time_it`, `traced_memory`, `peak_scope`), line-level attribution, allocation tracebacks and the profile export formats are in [`std-profiling-and-inspection-library.md`](../std/core/std-profiling-and-inspection-library.md); static analysis, lint rules and dead-code checks that complement the test harness are in [`std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md).
 - **Leak & Efficiency Audits**: `detect_leaks` and `analyze_efficiency` (or one-line `$@ Profile` / `$@ LeakCheck` / `$@ EstimateComplexity` decorators) flag unfreed host/VRAM buffers, `Shared[T]` cycles, and false-sharing hotspots automatically inside CI test runs.
 
 ---
@@ -1057,6 +1058,8 @@ The per-item triage of upstream test facilities (gtest/gmock, Catch2, doctest, U
 
 # 20. CROSS-LINKS AND `$export`
 [`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`translational-engine.md`](translational-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) · [`../conventions/directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md) · [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
+
+See also: the library tier of this engine (fixtures with scopes, `@cases`, `--select`, scheduling and determinism rules, property-testing health checks and stateful models, spies and `@seam` patching, inline snapshots, fakes, coverage contexts, mutation scheduling, doctest directives, reporting event model) is [`../std/core/std-testing-library.md`](../std/core/std-testing-library.md); in-source debugging helpers are [`../std/core/std-debug-library.md`](../std/core/std-debug-library.md).
 
 ```vetra
 $export: {

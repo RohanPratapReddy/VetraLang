@@ -269,7 +269,7 @@ Not defined anywhere: syntax highlighting grammars, snippets, project-wizard plu
 | :--- | :--- |
 | command | none (`vetra lsp` is not defined); the bridge is `$std::devtools::core::LspDiagnosticBridge` with `serve_stdio` |
 | capabilities defined | diagnostics only (`publishDiagnostics`, `Diagnostic.code`, `codeDescription.href`, `source`, `tags` `Unnecessary=1` and `Deprecated=2`, `relatedInformation`) |
-| capabilities not defined | completion, hover, definition, references, rename, formatting request (the formatter exists as a command), code actions beyond fix-its, semantic tokens, workspace symbols |
+| capabilities not defined | completion, hover, definition, references, rename, formatting request (the formatter exists as a command), code actions beyond fix-its, semantic tokens (the encoding, legend and two-layer model are designed in [`../../std/core/std-syntax-highlighting-library.md`](../../std/core/std-syntax-highlighting-library.md), and the lint, format and check hooks in [`../../std/core/std-lint-and-analysis-library.md`](../../std/core/std-lint-and-analysis-library.md) Section 13; neither defines the server, R6-VDK-13), workspace symbols |
 | what the compiler provides for it | resilient parsing, sorted deterministic diagnostics, stable item ids from `vetra doc --format=json`, a content-addressed incremental query graph |
 | error code | `ERR_DEVTOOLS_LSP_PROTOCOL` for a malformed request or unsupported method or encoding |
 

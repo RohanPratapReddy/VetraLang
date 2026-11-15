@@ -10,7 +10,7 @@
 [![Edition](https://img.shields.io/badge/Vetra_Edition-2026-green.svg)](docs/conventions/directives-and-build-profiles.md)
 [![Bootstrap](https://img.shields.io/badge/Bootstrap-x86__64%20%7C%20ARM64%20ASM-orange.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
 [![Architectures](https://img.shields.io/badge/Targets-x86__64%20%7C%20ARM64%20%7C%20PTX%20%7C%20CDNA%20%7C%20Xe%20%7C%20TPU%20%7C%20SoC-purple.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
-[![Specs](https://img.shields.io/badge/Specifications-194%20Total%20Docs-brightgreen.svg)](docs/)
+[![Specs](https://img.shields.io/badge/Specifications-196%20Total%20Docs-brightgreen.svg)](docs/)
 
 </div>
 
@@ -35,7 +35,7 @@
   - [Asynchronous Matrix Multiplication & Tile Contraction](#asynchronous-matrix-multiplication--tile-contraction)
   - [Compliant State Machine Model (`$stmac` with `E4001`)](#compliant-state-machine-model-stmac-with-e4001)
 - [Vetra CLI Quickstart](#vetra-cli-quickstart)
-- [Complete 192-Specification Architecture Suite](#complete-194-specification-architecture-suite)
+- [Complete 196-Specification Architecture Suite](#complete-196-specification-architecture-suite)
 - [License](#license)
 
 ---
@@ -313,9 +313,9 @@ $ vetra test --workspace ./registrar.pkg.yml --all
 
 ---
 
-## Complete 194-Specification Architecture Suite
+## Complete 196-Specification Architecture Suite
 
-The Vetra architecture is comprehensively defined across **194 specification documents** inside [`docs/`](docs/) (formula: 181 classic specs [conventions 17 + engines 16 + cli 3 + std 129 + non-std 16] + 11 `docs/vetra` documents + 2 `docs/others` rule books; `docs/adv-math-calc` and `docs/vetra/targets.md` are excluded; computed by `.dmp/.oth/round2/tools/spec_counts.py`):
+The Vetra architecture is comprehensively defined across **196 specification documents** inside [`docs/`](docs/) (formula: 183 classic specs [conventions 17 + engines 16 + cli 3 + std 131 + non-std 16] + 11 `docs/vetra` documents + 2 `docs/others` rule books; `docs/adv-math-calc` and `docs/vetra/targets.md` are excluded; computed by `.dmp/.oth/round2/tools/spec_counts.py`):
 
 ### 1. Language & Code Conventions (`docs/conventions/` — 18 Specs)
 - [`language-keywords-and-state-machines-reference.md`](docs/conventions/language-keywords-and-state-machines-reference.md) — 100% pure-Vetra keywords & state machine reference
@@ -349,8 +349,8 @@ The Vetra architecture is comprehensively defined across **194 specification doc
   - [`vetra-bootstrap-tables-std-backend-dev-graph.md`](docs/vetra/vetra-bootstrap-tables-std-backend-dev-graph.md) — 18 specs (`backend` [6], `devtools` [7], `graphics_flow` [2], `graphs` [3])
   - [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](docs/vetra/vetra-bootstrap-tables-cli-conv-eng-nonstd.md) — 52 specs (`cli` [3], `conventions` [17], `engines` [16], `non-std` [16])
 
-### 5. Pure-Vetra Standard Library (`docs/std/` — 130 Specs across 13 Domains)
-- **`std/core/` (34 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `decorators`, `encoding`, `errors`, `exceptions`, `flowchart`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `string_methods`, `sync`, `time`, `utilities`.
+### 5. Pure-Vetra Standard Library (`docs/std/` — 135 Specs across 13 Domains)
+- **`std/core/` (39 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `debug`, `decorators`, `encoding`, `errors`, `exceptions`, `flowchart`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `lint_analysis`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `profiling_inspection`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `string_methods`, `sync`, `syntax_highlighting`, `testing`, `time`, `utilities`.
 - **`std/file/` (12 Specs)**: `archive_bundle`, `csv_tsv`, `excel`, `external_store_formats`, `json_jsonl`, `media_formats`, `parquet_arrow`, `pdf_docx`, `sqlite_hdf5_binary`, `text_markdown`, `xml_html`, `yaml_toml_ini`.
 - **`std/crypto/` (9 Specs)**: `crypto_core`, `dh_ecc`, `hash_kdf`, `math_rng`, `pq_protocols`, `symmetric`, `x509_pki`, `zk_mpc_fhe`, `ssl_tls`.
 - **`std/net/` (4 Specs)** & **`std/db/` (5 Specs)**: `net`, `net_automation`, `http_client`, `browser_scraping`, `db_core`, `db_sqlalchemy`, `db_orm`, `db_nosql`, `dataframe`.
@@ -367,7 +367,7 @@ The Vetra architecture is comprehensively defined across **194 specification doc
 - [`regex-rules.md`](docs/others/regex-rules.md) — rule book consumed by the regex parser engine and `std/core` regex library
 - [`flowchart-rules.md`](docs/others/flowchart-rules.md) — rule book consumed by the flowchart parser engine and `std/core` flowchart library
 
-### 8. Platform Products and Design Sets (`docs/platform/`; not part of the 194 count above)
+### 8. Platform Products and Design Sets (`docs/platform/`; not part of the 196 count above)
 - [`docs/platform/0-index.md`](docs/platform/0-index.md) — index, layering, glossary and the register of pending-id series of the three products **VVM** (Vetra Virtual Machine, 15 files in `vvm/`), **VRE** (Vetra Runtime Environment, 9 files in `vre/`) and **VDK** (Vetra Development Kit, 15 files in `vdk/`); overview: [`docs/platform/1-platform-overview-and-layering.md`](docs/platform/1-platform-overview-and-layering.md)
 - Design sets that belong to the platform: code sealing and the Vetra Certificate ([`docs/platform/seal/1-overview-goals-and-threat-model.md`](docs/platform/seal/1-overview-goals-and-threat-model.md), 22 files), the portable bytecode format VBF ([`docs/platform/vbf/1-overview-and-goals.md`](docs/platform/vbf/1-overview-and-goals.md), 23 files) and the recoverable bytecode format DCVBF ([`docs/platform/dcvbf/1-overview-and-goals.md`](docs/platform/dcvbf/1-overview-and-goals.md), 19 files); their commands are in [`docs/cli/vetra-seal-keys-and-vbf-cli.md`](docs/cli/vetra-seal-keys-and-vbf-cli.md)
 
