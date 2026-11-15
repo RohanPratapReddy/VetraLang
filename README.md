@@ -367,6 +367,10 @@ The Vetra architecture is comprehensively defined across **194 specification doc
 - [`regex-rules.md`](docs/others/regex-rules.md) — rule book consumed by the regex parser engine and `std/core` regex library
 - [`flowchart-rules.md`](docs/others/flowchart-rules.md) — rule book consumed by the flowchart parser engine and `std/core` flowchart library
 
+### 8. Platform Products and Design Sets (`docs/platform/`; not part of the 194 count above)
+- [`docs/platform/0-index.md`](docs/platform/0-index.md) — index, layering, glossary and the register of pending-id series of the three products **VVM** (Vetra Virtual Machine, 15 files in `vvm/`), **VRE** (Vetra Runtime Environment, 9 files in `vre/`) and **VDK** (Vetra Development Kit, 15 files in `vdk/`); overview: [`docs/platform/1-platform-overview-and-layering.md`](docs/platform/1-platform-overview-and-layering.md)
+- Design sets that belong to the platform: code sealing and the Vetra Certificate ([`docs/platform/seal/1-overview-goals-and-threat-model.md`](docs/platform/seal/1-overview-goals-and-threat-model.md), 22 files), the portable bytecode format VBF ([`docs/platform/vbf/1-overview-and-goals.md`](docs/platform/vbf/1-overview-and-goals.md), 23 files) and the recoverable bytecode format DCVBF ([`docs/platform/dcvbf/1-overview-and-goals.md`](docs/platform/dcvbf/1-overview-and-goals.md), 19 files); their commands are in [`docs/cli/vetra-seal-keys-and-vbf-cli.md`](docs/cli/vetra-seal-keys-and-vbf-cli.md)
+
 ---
 
 ## License

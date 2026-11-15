@@ -397,7 +397,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E7100`–`E7199`**: SSL/TLS, `pyOpenSSL` & X.509 extensions (`E7101`–`E7115`: `SSLError`, `SSLZeroReturnError`, `SSLWantReadError`, `SSLWantWriteError`, `SSLSyscallError`, `SSLEOFError`, `SSLCertVerificationError`, `CertificateError`, `OpenSslError`, `WantX509LookupError`, `X509StoreContextError`, `ExtensionNotFound`, `AttributeNotFound`, `DuplicateExtension`, `UnsupportedGeneralNameType`; enum slot `E7120`–`E7139`).
 - **`E7200`–`E7299`**: HTTP client, scraping, browser & network automation (`E7201`–`E7220`: `RequestException`, `HttpStatusError`, `TooManyRedirects`, `CurlFingerprintError`, `WebDriverException`, `TimeoutException`, `NoSuchElementException`, `StaleElementReferenceException`, `PlaywrightError`, `PlaywrightTimeoutError`, `DropItem`, `IgnoreRequest`, `CrawlError`, `SocketTimeoutError`, `ScapyInterfaceError`, `SSHException`, `AuthenticationException`, `NetmikoTimeoutException`, `NapalmMergeConfigException`, `NetconfRpcError`; enum slots `E7230`–`E7279`).
 - **`E7300`–`E7399`**: Sockets, core networking, and network-automation enums (`NetError`, `NetAutoError`).
-- **`E7400`–`E7799`**: Crypto libraries (PKI, symmetric ciphers, hash/KDF, DH/ECC, post-quantum, ZK/MPC/FHE, RNG) — enum slots only (Section 8.3).
+- **`E7400`–`E7799`**: Crypto libraries (PKI, symmetric ciphers, hash/KDF, DH/ECC, post-quantum, ZK/MPC/FHE, RNG) — enum slots only (Section 8.3); `E7640`–`E7699` are the platform sealing enums `SealError` (`E7640..E7659`), `VcError` (`E7660..E7679`) and `DcvbfError` (`E7680..E7699`) of `docs/platform/seal` and `docs/platform/dcvbf` (table in Section 8.3).
 - **`E7800`–`E7999`**: Reserved (security/network growth).
 - **`E8000`–`E8099`**: Database, PEP 249 DB-API 2.0, ORM/ODM & NoSQL/KV/Graph Driver Violations (`$std::db` / `$std::sqlalchemy` / `$std::orm` / `$std::nosql` — PEP 249 `E8001`–`E8010`: `DbWarning`, `DbError`, `DbInterfaceError`, `DbDatabaseError`, `DbDataError`, `DbOperationalError`, `DbIntegrityError`, `DbInternalError`, `DbProgrammingError`, `DbNotSupportedError`; ORM `E8011`–`E8014`: `StaleDataError`, `NoResultFound`, `MultipleResultsFound`, `ObjectDeletedError`; NoSQL/KV/Graph `E8015`–`E8022`: `PyMongoError`, `BulkWriteError`, `DuplicateKeyError`, `RedisError`, `WatchError`, `RedisLockError`, `CassandraNoHostAvailable`, `Neo4jError`). Enum slots `E8030`–`E8069` (`DbErrorKind`, `SqlAlchemyError`).
 - **`E8100`–`E8199`**: Graphs, trees, constraints, and store formats (`$std::graph` / `$std::tree`) — `E8101`–`E8116`: `GraphError`, `NetworkXNoPath`, `NetworkXUnfeasible`, `NetworkXNoCycle`, `NodeNotFound`, `EdgeNotFound`, `AmbiguousSolution`, `CycleDetectedError`, `NegativeCycleError`, `TreeBalanceViolation`, `HeapUnderflowError`, `DisjointSetOutOfBounds`, `MerkleProofVerificationError`, `NonPlanarGraphError`, `GraphFormatParseError`, `TreeSerializationError`.
@@ -965,7 +965,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E7100`–`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (`E7101`-`E7115`) | std-ssl-tls-library | block |
 | `E7200`–`E7299` | HTTP, scraping, browser automation (`E7201`-`E7220`) | std-http-client, std-browser-scraping | block |
 | `E7300`–`E7399` | Sockets, core net, net-automation, QUIC, DPDK enums | std-net-library, std-net-automation-library, std-crypto-quic/dpdk libraries | block; `NetError` `E7300..E7329`, `NetAutoError` `E7330..E7349`, `QuicError` `E7350..E7379`, `DpdkError` `E7380..E7399` |
-| `E7400`–`E7799` | Crypto libraries (PKI, cipher, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, math-RNG, ZK proof, MPC, FHE) | std/crypto/* | packed slots; `E7400`–`E7639` allocated (`ZkProofError` `E7550..E7579`, `MpcError` `E7580..E7609`, `FheError` `E7610..E7639`), `E7640`–`E7799` free |
+| `E7400`–`E7799` | Crypto libraries (PKI, cipher, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, math-RNG, ZK proof, MPC, FHE) | std/crypto/* | packed slots; `E7400`–`E7699` allocated (`ZkProofError` `E7550..E7579`, `MpcError` `E7580..E7609`, `FheError` `E7610..E7639`, `SealError` `E7640..E7659`, `VcError` `E7660..E7679`, `DcvbfError` `E7680..E7699`), `E7700`–`E7799` free |
 | `E7800`–`E7999` | reserved (security/network growth) | - |  |
 | `E8000`–`E8099` | Relational DB / DB-API / ORM-NoSQL driver structs (`E8001`-`E8022`) + DB enums | std-db-library, std-db-sqlalchemy-library | block |
 | `E8100`–`E8199` | Graphs, trees, constraints, store formats (`E8101`-`E8116` legacy set) + graph enums | std/graphs/* | `GraphAlgoError` `E8130..E8159`, `GraphStoreError` `E8160..E8179`, `TreeContainerError` `E8180..E8199` |
@@ -1021,7 +1021,7 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 | TLS | `E7100`–`E7199` | SSL/TLS, pyOpenSSL & X.509 extensions | std-ssl-tls-library | E7101-E7115 | 2 | `E7170` | 35 |
 | NETCLIENT | `E7200`–`E7299` | HTTP clients, browser automation, crawling & net-automation | std-http-client-library, std-browser-scraping-library | E7201-E7220 | 2 | `E7280` | 30 |
 | NETCORE | `E7300`–`E7399` | Sockets, core networking & net-automation | std-net-library, std-net-automation-library | - | 4 | - | 0 |
-| CRYPTO_LIBS | `E7400`–`E7799` | Crypto libraries (PKI, symmetric, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, RNG) | std/crypto/* | - | 10 | `E7640` | 160 |
+| CRYPTO_LIBS | `E7400`–`E7799` | Crypto libraries (PKI, symmetric, hash/KDF, DH/ECC, PQ, ZK/MPC/FHE, RNG) | std/crypto/*, platform/seal, platform/dcvbf | - | 13 | `E7700` | 100 |
 | DB | `E8000`–`E8099` | Relational DB, DB-API, ORM | std-db-library, std-db-sqlalchemy-library | E8001-E8022 | 2 | `E8070` | 38 |
 | GRAPH | `E8100`–`E8199` | Graphs, trees, constraints & store formats | std/graphs/* | E8101-E8116 | 3 | - | 14 |
 | INTR | `E8200`–`E8299` | Interrupts, traps & hardware faults | std-interrupts-library | E8201-E8218; E8230-E8239 | 1 | `E8270` | 42 |
@@ -1329,6 +1329,9 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `ZkProofError` | `E7550..E7579` | absolute | 25 | `E7550`..`E7574` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
 | `MpcError` | `E7580..E7609` | absolute | 25 | `E7580`..`E7604` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
 | `FheError` | `E7610..E7639` | absolute | 25 | `E7610`..`E7634` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
+| `SealError` | `E7640..E7659` | absolute | 20 | `E7640`..`E7659` | 20 | [`platform/seal/6-verification-pipeline-and-error-codes.md`](../platform/seal/6-verification-pipeline-and-error-codes.md) |
+| `VcError` | `E7660..E7679` | absolute | 20 | `E7660`..`E7679` | 20 | [`platform/seal/19-vc-error-enum.md`](../platform/seal/19-vc-error-enum.md) |
+| `DcvbfError` | `E7680..E7699` | absolute | 20 | `E7680`..`E7699` | 20 | [`platform/dcvbf/12-dcvbf-error-enum.md`](../platform/dcvbf/12-dcvbf-error-enum.md) |
 
 ### E8000-E8099 relational DB
 
