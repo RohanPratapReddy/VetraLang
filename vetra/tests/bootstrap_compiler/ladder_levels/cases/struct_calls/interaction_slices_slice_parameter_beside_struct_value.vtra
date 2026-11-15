@@ -1,0 +1,17 @@
+$struct:S { int64 a; int64 b; }
+$fn:"f"(&[int64] v, S s, &[int64] w) -> int64 {
+    v[0] <- v[0] + s.a;
+    s.a <- 0;
+    $ret v.len * 16 + v[0] + w.len * 4 + w[1] + s.b;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[int64:6] arr;
+    $var: int64 i <- 0;
+    $while (i < 6) {
+        arr[i] <- i * 2;
+        i <- i + 1;
+    }
+    $var: S s <- S { a: 10, b: 1 };
+    $var: int64 r <- f(arr[1:4], s, arr[3:6]);
+    $ret r + arr[1] + s.a;
+}

@@ -103,6 +103,9 @@ $fn:"ce_primary"() -> int64 {
     $if (mt_const_wanted() != 0) {
         $ret mt_const_primary();
     }
+    $if (ac_const_wanted() != 0) {
+        $ret ac_const_primary();
+    }
     $var: int64 kind <- tc_kind();
     $var: int64 line <- tc_line();
     $var: int64 val <- 0;
@@ -147,6 +150,7 @@ $fn:"ce_unary"() -> int64 {
     $var: int64 kind <- tc_kind();
     $var: int64 val <- 0;
     $var: int64 ct <- 0;
+    $var: int64 oline <- tc_line();
     $if (kind != TK_OP_MINUS && kind != TK_OP_BANG && kind != TK_OP_TILDE) {
         $ret ce_primary();
     }
@@ -155,6 +159,8 @@ $fn:"ce_unary"() -> int64 {
     val <- ce_unary();
     $if (ce_failed() != 0) { $ret 0; }
     ct <- st_get(SL_CE_TYPE);
+    ac_const_unary(kind, ct, oline);
+    $if (ce_failed() != 0) { $ret 0; }
     st_set(SL_CE_TYPE, at_unary(kind, ct));
     ce_leave();
     $if (kind == TK_OP_MINUS) { $ret -val; }
@@ -169,6 +175,7 @@ $fn:"ce_cast"() -> int64 {
     $var: int64 val <- ce_unary();
     $var: int64 tw <- 0;
     $var: int64 tline <- 0;
+    $var: int64 cok <- 0;
     $if (ce_failed() != 0) { $ret 0; }
     $while (tc_kind() == TK_KW_AS && lv_on(FT_CASTS) != 0) {
         tc_next();
@@ -179,7 +186,11 @@ $fn:"ce_cast"() -> int64 {
             tw <- ty_lenient();
             $if (tw == 0) { $ret ce_fail(MSG_CAST_INVALID, tline); }
         }
-        $if (sz_cast_ok(tw, st_get(SL_CE_TYPE)) == 0) {
+        cok <- ac_cast_ok(tw, st_get(SL_CE_TYPE));
+        $if (cok == -1) {
+            cok <- sz_cast_ok(tw, st_get(SL_CE_TYPE));
+        }
+        $if (cok == 0) {
             $ret ce_fail(MSG_CAST_INVALID, tline);
         }
         $if (sz_is_int(ty_kind(tw)) == 0) {
@@ -195,6 +206,8 @@ $fn:"ce_cast"() -> int64 {
 # decisions (signed comparison, // and %, arithmetic shift) are those of the run-time node; a zero divisor or the minimum by -1 in a
 # signed division is "division by zero or overflow" at the operator's line.
 $fn:"ce_apply"(int64 op, int64 l, int64 lt, int64 r, int64 rt, int64 line) -> int64 {
+    ac_const_binary(op, lt, rt, line);
+    $if (ce_failed() != 0) { $ret 0; }
     $var: int64 flags <- at_flags(lt, rt);
     $var: int64 res <- sz_arith(op, l, r, at_signed(flags), at_shift_arith(flags));
     $if (st_get(SL_SZ_TRAP) != 0) {
@@ -261,6 +274,7 @@ $fn:"ce_eval_record"(int64 rec) -> int64 {
     $var: int64 val <- 0;
     sm_set(rec, SM_SIZE, CS_EVALUATING);
     val <- ce_expr();
+    ac_const_check(sm_get(rec, SM_TYPE), st_get(SL_CE_TYPE), line);
     $if (ce_failed() == 0 && sz_fits(ty_kind(sm_get(rec, SM_TYPE)), val) == 0) {
         ce_fail(MSG_CONST_RANGE, line);
     }
@@ -314,7 +328,7 @@ $fn:"ce_declare"(int64 rec) -> int64 {
 # ce_check_type(tw, line) -> 0; ends the compilation with "a constant must have an integer or bool type" at the line (of the type name)
 # unless the type word is an integer type or bool.
 $fn:"ce_check_type"(int64 tw, int64 line) -> int64 {
-    $if (sz_const_type_ok(ty_kind(tw)) == 0) {
+    $if (sz_const_type_ok(ty_kind(tw)) == 0 && ac_const_type_ok(tw) == 0) {
         dg_fail_id(MSG_CONST_TYPE_INVALID, line);
     }
     $ret 0;
@@ -324,7 +338,7 @@ $fn:"ce_check_type"(int64 tw, int64 line) -> int64 {
 # name is a type name or taken. Never fatal (the pre-scan calls it; the main pass reports what the pre-scan left alone).
 $fn:"ce_register"(int64 hash, ptr name, int64 len, int64 tw, int64 firsttok) -> int64 {
     $var: int64 rec <- 0;
-    $if (tw == 0 || sz_const_type_ok(ty_kind(tw)) == 0 || ty_is_typename(name, len) != 0) {
+    $if (tw == 0 || (sz_const_type_ok(ty_kind(tw)) == 0 && ac_const_type_ok(tw) == 0) || ty_is_typename(name, len) != 0) {
         $ret 0;
     }
     $if (sm_find(hash, 0, name, len) != 0) {

@@ -1,0 +1,17 @@
+$buf[uint8:16] s0;
+$buf[uint8:16] s1;
+$buf[uint8:16] s2;
+$buf[uint8:16] s3;
+$fn:"grow"(ptr out, ptr t) -> ptr {
+    $var: int64 a <- load_i64(t) + 1;
+    $var: int64 b <- load_i64(t + 8) * 2;
+    store_i64(out, a);
+    store_i64(out + 8, b);
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    store_i64(s0, 3);
+    store_i64(s0 + 8, 5);
+    $var: ptr r <- grow(s3, grow(s2, grow(s1, s0)));
+    $ret load_i64(r) + load_i64(r + 8);
+}

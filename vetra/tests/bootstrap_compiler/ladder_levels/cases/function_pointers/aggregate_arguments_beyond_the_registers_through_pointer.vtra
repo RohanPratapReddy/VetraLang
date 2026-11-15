@@ -1,0 +1,23 @@
+$fn:"add_one"(int64 x) -> int64 { $ret x + 1; }
+$fn:"double_it"(int64 x) -> int64 { $ret x * 2; }
+$fn:"square"(int64 x) -> int64 { $ret x * x; }
+$fn:"triple_plus_one"(int64 x) -> int64 { $ret x * 3 + 1; }
+$struct:P { int64 a; int64 b; }
+$fn:"combine"(P p, P q, P r, P s, P t, int64 k) -> P {
+    $var: P out;
+    out.a <- p.a + q.a * 2 + r.a * 4 + s.a * 8 + t.a * 16 + k;
+    out.b <- p.b + q.b * 2 + r.b * 4 + s.b * 8 + t.b * 16;
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    $var: $fn(P, P, P, P, P, int64) -> P f <- &combine;
+    $var: Arr[P:5] xs;
+    $var: int64 i <- 0;
+    $while (i < 5) {
+        xs[i].a <- i + 1;
+        xs[i].b <- (i + 1) * 2;
+        i <- i + 1;
+    }
+    $var: P r <- f(xs[0], xs[1], xs[2], xs[3], xs[4], 3);
+    $ret (r.a + r.b) % 251;
+}

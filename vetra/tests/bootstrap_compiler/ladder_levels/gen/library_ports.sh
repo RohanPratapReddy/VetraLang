@@ -610,20 +610,20 @@ for spec in "1 256 40" "2 1000 60" "3 4096 80" "4 64 30" "5 130 50"; do
     set -- $spec
     AW -v SEED=$1 -v CAP=$2 -v OPS=$3 'BEGIN {
         x = SEED * 7919; used = 0; nm = 0
-        print "    $var: Arena a <- t_records;" > "'"$T"'/calls"
+        print "    $var: Arena a;" > "'"$T"'/calls"
         print "    $var: uint64 m0 <- 0;" > "'"$T"'/calls"
         print "    $var: uint64 m1 <- 0;" > "'"$T"'/calls"
-        print "    mem_arena_init(a, t_region, " CAP ");" > "'"$T"'/calls"
+        print "    mem_arena_init(&a, t_region, " CAP ");" > "'"$T"'/calls"
         for (k = 0; k < OPS; k++) {
             x = (x * 69069 + 1) % 4294967296; r = int(x / 65536) % 100
             x = (x * 69069 + 1) % 4294967296; sz = int(x / 65536) % 70
             x = (x * 69069 + 1) % 4294967296; al = 2 ^ (int(x / 65536) % 5)
-            if (r < 8) { mk = k % 2; print "    m" mk " <- mem_arena_mark(a);" > "'"$T"'/calls"; m[mk] = used; have[mk] = 1; continue }
-            if (r < 14) { mk = k % 2; if (!have[mk]) continue; print "    mem_arena_rewind(a, m" mk ");" > "'"$T"'/calls"; if (m[mk] <= used) used = m[mk]; continue }
+            if (r < 8) { mk = k % 2; print "    m" mk " <- mem_arena_mark(&a);" > "'"$T"'/calls"; m[mk] = used; have[mk] = 1; continue }
+            if (r < 14) { mk = k % 2; if (!have[mk]) continue; print "    mem_arena_rewind(&a, m" mk ");" > "'"$T"'/calls"; if (m[mk] <= used) used = m[mk]; continue }
             pad = (al - used % al) % al
-            print "    t_off(mem_arena_alloc(a, " sz ", " al "));" > "'"$T"'/calls"
+            print "    t_off(mem_arena_alloc(&a, " sz ", " al "));" > "'"$T"'/calls"
             if (pad + sz > CAP - used) print "null"; else { print used + pad; used += pad + sz }
-            print "    t_dec(mem_arena_used(a));" > "'"$T"'/calls"; print used
+            print "    t_dec(mem_arena_used(&a));" > "'"$T"'/calls"; print used
         }
     }' > "$T/e"
     { printf '$fn:"main"() -> int64 {\n'; cat "$T/calls"; printf '    $ret 0;\n}\n'; } | mkcase $M "arena_random_sequence_$1_capacity_$2" "$T/e"
@@ -631,122 +631,122 @@ done
 printf '0\n64\n64\nnull\n64\n' > "$T/e"
 mkcase $M arena_allocation_of_the_whole_capacity_then_exhaustion "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 64);
-    t_off(mem_arena_alloc(a, 64, 1));
-    t_dec(mem_arena_used(a));
-    t_dec(mem_arena_used(a));
-    t_off(mem_arena_alloc(a, 1, 1));
-    t_off(mem_arena_alloc(a, 0, 1));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 64);
+    t_off(mem_arena_alloc(&a, 64, 1));
+    t_dec(mem_arena_used(&a));
+    t_dec(mem_arena_used(&a));
+    t_off(mem_arena_alloc(&a, 1, 1));
+    t_off(mem_arena_alloc(&a, 0, 1));
     $ret 0;
 }
 EOF
 printf '0\n8\n16\n' > "$T/e"
 mkcase $M arena_alignment_of_eight_from_an_aligned_base "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    t_off(mem_arena_alloc(a, 3, 8));
-    t_off(mem_arena_alloc(a, 3, 8));
-    t_off(mem_arena_alloc(a, 3, 8));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    t_off(mem_arena_alloc(&a, 3, 8));
+    t_off(mem_arena_alloc(&a, 3, 8));
+    t_off(mem_arena_alloc(&a, 3, 8));
     $ret 0;
 }
 EOF
 printf '0\n1\n2\n3\n' > "$T/e"
 mkcase $M arena_alignment_of_one_packs_bytes "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    t_off(mem_arena_alloc(a, 1, 1));
-    t_off(mem_arena_alloc(a, 1, 1));
-    t_off(mem_arena_alloc(a, 1, 1));
-    t_off(mem_arena_alloc(a, 1, 1));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    t_off(mem_arena_alloc(&a, 1, 1));
+    t_off(mem_arena_alloc(&a, 1, 1));
+    t_off(mem_arena_alloc(&a, 1, 1));
+    t_off(mem_arena_alloc(&a, 1, 1));
     $ret 0;
 }
 EOF
 printf 'null\nnull\nnull\nnull\n0\n' > "$T/e"
 mkcase $M arena_refuses_alignments_that_are_not_a_power_of_two "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    t_off(mem_arena_alloc(a, 4, 0));
-    t_off(mem_arena_alloc(a, 4, 3));
-    t_off(mem_arena_alloc(a, 4, 6));
-    t_off(mem_arena_alloc(a, 4, 0x8000000000000001));
-    t_dec(mem_arena_used(a));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    t_off(mem_arena_alloc(&a, 4, 0));
+    t_off(mem_arena_alloc(&a, 4, 3));
+    t_off(mem_arena_alloc(&a, 4, 6));
+    t_off(mem_arena_alloc(&a, 4, 0x8000000000000001));
+    t_dec(mem_arena_used(&a));
     $ret 0;
 }
 EOF
 printf 'null\nnull\n' > "$T/e"
 mkcase $M arena_size_near_the_top_of_the_range_does_not_wrap "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    mem_arena_alloc(a, 3, 1);
-    t_off(mem_arena_alloc(a, 0xFFFFFFFFFFFFFFFF, 1));
-    t_off(mem_arena_alloc(a, 0xFFFFFFFFFFFFFFF0, 16));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    mem_arena_alloc(&a, 3, 1);
+    t_off(mem_arena_alloc(&a, 0xFFFFFFFFFFFFFFFF, 1));
+    t_off(mem_arena_alloc(&a, 0xFFFFFFFFFFFFFFF0, 16));
     $ret 0;
 }
 EOF
 printf '3\n10\n3\n3\n4\n' > "$T/e"
 mkcase $M arena_mark_and_rewind_release_later_allocations "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
+    $var: Arena a;
     $var: uint64 m <- 0;
-    mem_arena_init(a, t_region, 100);
-    mem_arena_alloc(a, 3, 1);
-    m <- mem_arena_mark(a);
+    mem_arena_init(&a, t_region, 100);
+    mem_arena_alloc(&a, 3, 1);
+    m <- mem_arena_mark(&a);
     t_dec(m);
-    mem_arena_alloc(a, 7, 1);
-    t_dec(mem_arena_used(a));
-    mem_arena_rewind(a, m);
-    t_dec(mem_arena_used(a));
-    t_off(mem_arena_alloc(a, 1, 1));
-    t_dec(mem_arena_used(a));
+    mem_arena_alloc(&a, 7, 1);
+    t_dec(mem_arena_used(&a));
+    mem_arena_rewind(&a, m);
+    t_dec(mem_arena_used(&a));
+    t_off(mem_arena_alloc(&a, 1, 1));
+    t_dec(mem_arena_used(&a));
     $ret 0;
 }
 EOF
 printf '0\n0\n0\n' > "$T/e"
 mkcase $M arena_init_again_resets_the_arena "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    mem_arena_alloc(a, 50, 1);
-    mem_arena_init(a, t_region, 100);
-    t_dec(mem_arena_used(a));
-    t_off(mem_arena_alloc(a, 5, 1));
-    mem_arena_init(a, t_region, 10);
-    t_dec(mem_arena_used(a));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    mem_arena_alloc(&a, 50, 1);
+    mem_arena_init(&a, t_region, 100);
+    t_dec(mem_arena_used(&a));
+    t_off(mem_arena_alloc(&a, 5, 1));
+    mem_arena_init(&a, t_region, 10);
+    t_dec(mem_arena_used(&a));
     $ret 0;
 }
 EOF
 printf '0\n100\n10\n10\nnull\n' > "$T/e"
 mkcase $M arena_two_arenas_are_independent "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    $var: Arena b <- t_records + 24;
-    mem_arena_init(a, t_region, 10);
-    mem_arena_init(b, t_region + 100, 10);
-    t_off(mem_arena_alloc(a, 10, 1));
-    t_off(mem_arena_alloc(b, 10, 1));
-    t_dec(mem_arena_used(a));
-    t_dec(mem_arena_used(b));
-    t_off(mem_arena_alloc(a, 1, 1));
+    $var: Arena a;
+    $var: Arena b;
+    mem_arena_init(&a, t_region, 10);
+    mem_arena_init(&b, t_region + 100, 10);
+    t_off(mem_arena_alloc(&a, 10, 1));
+    t_off(mem_arena_alloc(&b, 10, 1));
+    t_dec(mem_arena_used(&a));
+    t_dec(mem_arena_used(&b));
+    t_off(mem_arena_alloc(&a, 1, 1));
     $ret 0;
 }
 EOF
 printf '1\n1\n1\n' > "$T/e"
 mkcase $M arena_large_alignment_is_applied_to_the_address "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
+    $var: Arena a;
     $var: &uint8 p <- 0;
-    mem_arena_init(a, t_region, 4000);
-    mem_arena_alloc(a, 1, 1);
-    p <- mem_arena_alloc(a, 8, 64);
+    mem_arena_init(&a, t_region, 4000);
+    mem_arena_alloc(&a, 1, 1);
+    p <- mem_arena_alloc(&a, 8, 64);
     t_dec(((p as uint64) & 63) == 0);
-    p <- mem_arena_alloc(a, 8, 256);
+    p <- mem_arena_alloc(&a, 8, 256);
     t_dec(((p as uint64) & 255) == 0);
-    p <- mem_arena_alloc(a, 1, 1024);
+    p <- mem_arena_alloc(&a, 1, 1024);
     t_dec(((p as uint64) & 1023) == 0);
     $ret 0;
 }
@@ -754,25 +754,25 @@ EOF
 printf '0\n' > "$T/e"
 mkcase $M arena_rewind_above_the_used_mark_is_ignored "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
-    mem_arena_init(a, t_region, 100);
-    mem_arena_rewind(a, 50);
-    t_dec(mem_arena_used(a));
+    $var: Arena a;
+    mem_arena_init(&a, t_region, 100);
+    mem_arena_rewind(&a, 50);
+    t_dec(mem_arena_used(&a));
     $ret 0;
 }
 EOF
 printf '12\nZZZZ\n' > "$T/e"
 mkcase $M arena_memory_is_usable_through_the_returned_pointer "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
-    $var: Arena a <- t_records;
+    $var: Arena a;
     $var: &uint8 p <- 0;
     $var: &[uint8] s <- t_msg[0:0];
-    mem_arena_init(a, t_region, 100);
-    mem_arena_alloc(a, 8, 8);
-    p <- mem_arena_alloc(a, 4, 1);
+    mem_arena_init(&a, t_region, 100);
+    mem_arena_alloc(&a, 8, 8);
+    p <- mem_arena_alloc(&a, 4, 1);
     s <- $slice(p, 4);
     mem_set(s, 90);
-    t_dec(mem_arena_used(a));
+    t_dec(mem_arena_used(&a));
     t_line(s);
     $ret 0;
 }

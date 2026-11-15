@@ -1164,6 +1164,22 @@ FNPTR_PARAM_MAX 255            # parameters of a function pointer type
 # ---- state slots: SL_RANGE_FRONT + 352 .. + 383 aggregate types, + 384 .. + 415 conversions
 SL_AG_FIRST SL_RANGE_FRONT + 352
 SL_AC_FIRST SL_RANGE_FRONT + 384
+# ---- layout and enum flags of symbol records (aggregate types part)
+SYF_FIELDSDONE 8192            # every field of the struct is registered and chained (pre-scan or main pass)
+SYF_LAYING 16384               # struct layout in progress (detects a struct that contains itself)
+# ---- state slots of the aggregate types (SL_AG_FIRST + k)
+SL_AG_PRESCAN SL_AG_FIRST + 0     # 1 while the pre-scan runs: layout failures are recorded, never fatal
+SL_AG_FAIL SL_AG_FIRST + 1        # 1 when a lenient layout failed
+SL_AG_SP SL_AG_FIRST + 2          # words in use of the parameter stack of function pointer types
+SL_AG_ENUM SL_AG_FIRST + 3        # record of the enum being declared (0 = none)
+SL_AG_NAMES SL_AG_FIRST + 4       # address of the table of struct name lines (one word per global symbol slot)
+SL_AG_LENIENT SL_AG_FIRST + 5      # 1 while ag_lenient reads a type
+# ---- sizes of the buffers of the aggregate types
+AG_STACK_WORDS 131072          # parameter type words in flight while function pointer types nest
+AG_STACK_BYTES 1048576         # AG_STACK_WORDS * 8
+AG_NAMES_BYTES 524288          # SM_GSLOTS * 8: one word per global symbol slot (the line of a struct name)
+AG_FIELD_LINE_SHIFT 1          # field record word SM_NPARAM: index << 32, line << 1, bit 0 set once the field is chained
+AG_FIELD_INDEX_SHIFT 32
 # ==== section aggregate types end
 # ==== section aggregate front begin
 # (owner: parser and attribution author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
@@ -1189,6 +1205,23 @@ DK_ENUM 6
 SL_AE_FIRST SL_RANGE_FRONT + 416
 SL_AQ_FIRST SL_RANGE_FRONT + 448
 SL_AD_FIRST SL_RANGE_FRONT + 480
+# ---- slots of the aggregate front end (parser and attribution author)
+SL_AQ_SLOT SL_AQ_FIRST + 0        # first frame slot of the block reserved for the local being declared (aggregate declarations)
+SL_AQ_RESERVED SL_AQ_FIRST + 1    # 1 while SL_AQ_SLOT holds a block that the declaration parser must use instead of handing out a new one
+SL_AQ_SWENUM SL_AQ_FIRST + 2      # enum type word of the switch whose arms are being parsed (0 for an integer switch)
+SL_AQ_MARK SL_AQ_FIRST + 3        # token mark taken before the initializer of an inferred declaration is parsed
+SL_AQ_NODES SL_AQ_FIRST + 4       # mark of the function node region taken at the same time
+SL_AQ_LOCALS SL_AQ_FIRST + 5      # frame slots handed out at the same time
+SL_AD_RESULT SL_AD_FIRST + 0     # 1 when the function being parsed returns an aggregate (a hidden result pointer takes slot 0)
+SL_AD_ISMAIN SL_AD_FIRST + 1      # 1 when the function being parsed is named main
+SL_AD_FAIL_DUPNAME SL_AD_FIRST + 2   # line of the first duplicate variant name of the enum being declared (0 = none)
+SL_AD_FAIL_UNDER SL_AD_FIRST + 3     # line of the bad underlying type token (0 = none)
+SL_AD_FAIL_RANGE SL_AD_FIRST + 4     # line of the first value that does not fit the underlying type (0 = none)
+SL_AD_FAIL_DUPVAL SL_AD_FIRST + 5    # line of the first variant that repeats a value (0 = none)
+SL_AD_SCRATCH SL_AD_FIRST + 6     # address of the first entry of the field list being read by a static initializer
+SL_AD_MIN SL_AD_FIRST + 7         # least discriminant of the enum being declared
+SL_AD_MAX SL_AD_FIRST + 8         # greatest discriminant of the enum being declared
+SL_AD_PATHTYPE SL_AD_FIRST + 9    # type word of the object that the last static address path designated
 # ==== section aggregate front end
 # ==== section aggregate back begin
 # (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
@@ -1197,6 +1230,10 @@ FX_CODE 4                      # imm64 of a mov rax, imm64: final value ELF_ENTR
 # ---- state slots: SL_RANGE_BACK + 288 .. + 319 aggregate code generation, + 320 .. + 351 aggregate walker
 SL_XC_FIRST SL_RANGE_BACK + 288
 SL_XZ_FIRST SL_RANGE_BACK + 320
+# ---- the aggregate hooks answer only when the level is at least one and one of the five aggregate features (bits 20 .. 24) is on
+XC_FEATURE_MASK 32505856
+# ---- walker: the result pointer of a function that returns an aggregate is argument slot 0
+XZ_RESULT_SLOT 0
 # ==== section aggregate back end
 # ==== section aggregate static begin
 # (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_C.md section 3)
@@ -1205,4 +1242,17 @@ STATIC_LEAF_MAX 65536          # initializer leaf records
 STATIC_REC_BYTES 32            # bytes of one leaf record (region RG_SPARE_C: segment offset; width and value kind; value; unused)
 # ---- state slots: SL_RANGE_BACK + 352 .. + 383 static data
 SL_SD_FIRST SL_RANGE_BACK + 352
+SL_SD_COUNT SL_SD_FIRST + 0     # leaf records appended so far
+SL_SD_STATICS SL_SD_FIRST + 1   # statics registered by the pre-scan
+SL_SD_END SL_SD_FIRST + 2       # end of the last static in the writable segment (0 without statics)
+SL_SD_STUB SL_SD_FIRST + 3      # code offset of the start-up entry stub (0 until emitted)
+# ---- leaf value kinds (word 1 of a leaf record, bits 8 .. 15) and the stub arithmetic
+SD_KIND_INT 0                   # a constant integer
+SD_KIND_DATA 1                  # an address in the data pool (fix-up kind FX_DATA)
+SD_KIND_CODE 2                  # a code address (label; fix-up kind FX_CODE)
+SD_KIND_SEG 3                   # an address in the writable segment (fix-up kind FX_BSS)
+SD_ORDER_BYTES 262144           # the statics in declaration order: 8 bytes per global symbol slot index, 32768 at most
+SD_ORDER_MAX 32768
+SD_CALL_END 14                  # code offset after the call of the prelude (its rel32 starts at offset 10)
+SD_CALL_REL32 10                # code offset of the rel32 of the call to main in the prelude
 # ==== section aggregate static end

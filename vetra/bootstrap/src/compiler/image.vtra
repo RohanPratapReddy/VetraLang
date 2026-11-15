@@ -89,8 +89,9 @@ $fn:"im_layout"() -> int64 {
 }
 
 # im_resolve() -> number of records patched; call after im_layout. Adds 0x400000 + R to every string address and B to every buffer
-# address, and reports a call whose function was never defined: "function main is not defined" (tag 4) when main is missing, else
-# "function <name> is not defined" in the order of the calls. Every site must lie inside the emitted code.
+# address, writes ELF_ENTRY + the code offset of the label into every code address (FX_CODE), and reports a call or an address whose
+# function was never defined: "function main is not defined" (tag 4) when main is missing, else "function <name> is not defined" in the
+# order of the records. Every site must lie inside the emitted code.
 $fn:"im_resolve"() -> int64 {
     $var: int64 i <- 0;
     $var: int64 n <- st_get(SL_FX_COUNT);
@@ -120,12 +121,16 @@ $fn:"im_resolve"() -> int64 {
             store_i64(em_base() + site, load_i64(em_base() + site) + st_get(SL_IM_BSS_ADDR));
             patched <- patched + 1;
         }
-        $if (kind == FX_CALL && em_label_defined(load_i64(rec + 8) >&s 8) == 0) {
+        $if ((kind == FX_CALL || kind == FX_CODE) && em_label_defined(load_i64(rec + 8) >&s 8) == 0) {
             name <- load_i64(em_label_rec(load_i64(rec + 8) >&s 8) + 16);
             $if (name == 0) {
                 name <- "?";
             }
             dg_fail_undefined(name, st_get(SL_CUR_LINE));
+        }
+        $if (kind == FX_CODE) {
+            store_i64(em_base() + site, ELF_ENTRY + em_label_offset(load_i64(rec + 8) >&s 8));
+            patched <- patched + 1;
         }
         i <- i + 1;
     }

@@ -1,0 +1,23 @@
+$import: $bt::diag;
+
+$buf[uint8:16384] t_text;
+
+$fn:"t_fill"(uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        t_text[i] <- (97 + (i % 26)) as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: Diag d <- diag_make(1, 2, 3, "m");
+    $var: Fmt f;
+    fmt_init(&f, t_text, 64, 1);
+    fmt_u64(&f, (&d.line as uint64) - (&d as uint64));
+    fmt_nl(&f);
+    fmt_u64(&f, (&d.file as uint64) - (&d as uint64));
+    fmt_nl(&f);
+    $ret fmt_flush(&f);
+}

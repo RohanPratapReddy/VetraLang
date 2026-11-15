@@ -3,9 +3,770 @@
 # OWNER bootstrap-types
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator,memory_types
 # PROVIDES ag_*
-# aggregate_types.vtra : struct values, natural layout, function pointer and enum types (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_types.vtra : struct values with natural layout, function pointer types and enum types (contract: LADDER_INTERFACES_C.md section 6.1).
+# The one predicate of the struct meaning is ag_values() (level 1 or higher and the feature structvalues on); everything here answers "not mine"
+# when it is 0, so the record-pointer meaning of levels 0 to 1b keeps its bytes.
+# Struct records (only with ag_values()): SM_TYPE the first field record (fields are chained in declaration order through the word SM_SIZE of
+# the field records), SM_SIZE the natural size and SM_ADDR the alignment once the flag SYF_LAID is set, SM_NPARAM the field count; the line of
+# the struct's name is kept in a side table. Field records: SM_ADDR the natural byte offset once laid out, SM_SIZE the next field record,
+# SM_NPARAM = index << 32 | line of the type token << 1 | 1 (set when the field is chained by ag_field_note).
+# Enum records (SK_ENUM): SM_TYPE the enum type word (0 while the enum is being declared), SM_NPARAM the variant count, SM_ADDR the first variant
+# record, SM_SIZE the last. Variant records (SK_VARIANT): key = scope mix of the enum (sm_field_scope) and the variant name, SM_ADDR the
+# discriminant, SM_TYPE the enum type word, SM_NPARAM the index, SM_SIZE the next variant record; the flag SYF_DEFINED marks a variant that the
+# main pass has declared (a variant registered by the pre-scan is confirmed, not duplicated).
+# Type records in the type table of memory_types: TY_FNPTR (element = result, length = first TY_FNARGS word or 0, size 8), TY_FNARGS (element =
+# parameter type, length = next TY_FNARGS word or 0, size 0), TY_ENUM (element = underlying type, length = index of the enum record).
+# Two modes as everywhere: strict (the main pass: the first error is fatal) and lenient (the pre-scan and the lenient type and constant reads:
+# a failure sets SL_AG_FAIL and the functions return 0).
 
-# ag_values() -> 0 (placeholder).
+$buf[uint8:AG_STACK_BYTES] ag_stack;
+$buf[uint8:AG_NAMES_BYTES] ag_names;
+
+# ag_values() -> 1 when the struct meaning of language level 1c is on: level 1 or higher and feature structvalues.
 $fn:"ag_values"() -> int64 {
+    $ret lv_on(FT_STRUCTVALUES);
+}
+
+# ag_any() -> 1 when any feature of the aggregate rung that adds a type form is on.
+$fn:"ag_any"() -> int64 {
+    $ret lv_on(FT_STRUCTVALUES) != 0 || lv_on(FT_FNPTRS) != 0 || lv_on(FT_ENUMS) != 0 || lv_on(FT_AGGREGATES) != 0;
+}
+
+# ag_lenient() -> the lenient read of a type for the pre-scan: ty_lenient's contract for the forms of this part (0 and nothing consumed when
+# the form is not mine or cannot be read).
+$fn:"ag_lenient"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 prev <- st_get(SL_AG_LENIENT);
+    $var: int64 tw <- 0;
+    st_set(SL_AG_LENIENT, 1);
+    tw <- ag_form(1);
+    st_set(SL_AG_LENIENT, prev);
+    $if (tw == 0) {
+        tc_reset(mark);
+    }
+    $ret tw;
+}
+
+# ag_parse() -> the type word of a $fn( type or an enum name at the cursor, consuming it; 0 and nothing consumed when it is neither.
+$fn:"ag_parse"() -> int64 {
+    $ret ag_form(0);
+}
+
+# ag_lenient_now() -> 1 when a failure must be recorded instead of reported: the pre-scan runs or a lenient type or constant read is open.
+$fn:"ag_lenient_now"() -> int64 {
+    $ret st_get(SL_AG_PRESCAN) != 0 || st_get(SL_AG_LENIENT) != 0 || st_get(SL_MT_LENIENT) != 0 || st_get(SL_CE_LENIENT) != 0;
+}
+
+# ag_fail(id, line) -> 0; strict: the fatal message at the line; lenient: records the failure.
+$fn:"ag_fail"(int64 id, int64 line) -> int64 {
+    $if (ag_lenient_now() == 0) {
+        dg_fail_id(id, line);
+    }
+    st_set(SL_AG_FAIL, 1);
+    $ret 0;
+}
+
+# ag_enter() -> 1 when one more level of the combined nesting counter is available (it is taken), else the failure "nesting too deep" and 0.
+$fn:"ag_enter"() -> int64 {
+    $if (st_add(SL_FE_NEST, 1) > NEST_LIMIT) {
+        st_add(SL_FE_NEST, -1);
+        ag_fail(MSG_NESTING_TOO_DEEP, tc_line());
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# ag_leave() -> 0; gives the level back.
+$fn:"ag_leave"() -> int64 {
+    st_add(SL_FE_NEST, -1);
+    $ret 0;
+}
+
+# ag_unflag(rec, mask) -> 0; clears the flag bits of mask of a symbol record.
+$fn:"ag_unflag"(int64 rec, int64 mask) -> int64 {
+    store_i64(rec + SM_KIND * 8, load_i64(rec + SM_KIND * 8) & ~mask);
+    $ret 0;
+}
+
+# ag_prescan_begin() -> 0; the pre-scan starts: layout failures are recorded, never fatal.
+$fn:"ag_prescan_begin"() -> int64 {
+    st_set(SL_AG_PRESCAN, 1);
+    st_set(SL_AG_FAIL, 0);
+    $ret 0;
+}
+
+# ag_prescan_end() -> 0; the pre-scan is over.
+$fn:"ag_prescan_end"() -> int64 {
+    st_set(SL_AG_PRESCAN, 0);
+    st_set(SL_AG_FAIL, 0);
+    $ret 0;
+}
+
+# ag_owns(tw) -> 1 for a type word whose size, alignment, slots or access kind this part decides: a struct value, an array whose innermost
+# element is a struct value, a function pointer, an enum; always 0 when the features are off.
+$fn:"ag_owns"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $if (kind != TY_STRUCT && kind != TY_ARRAY && kind != TY_FNPTR && kind != TY_ENUM) { $ret 0; }
+    $if (kind == TY_FNPTR || kind == TY_ENUM) { $ret 1; }
+    $if (ag_values() == 0) { $ret 0; }
+    $if (kind == TY_STRUCT) { $ret 1; }
+    $ret ty_kind(ag_base(tw)) == TY_STRUCT;
+}
+
+# ag_base(tw) -> the innermost element type word of nested array types (the type word itself for any other type).
+$fn:"ag_base"(int64 tw) -> int64 {
+    $var: int64 base <- tw;
+    $while (ty_kind(base) == TY_ARRAY) {
+        base <- mt_elem(base);
+    }
+    $ret base;
+}
+
+# ag_name_line(srec) -> the line of the struct's name noted by the pre-scan, else the line of the current token.
+$fn:"ag_name_line"(int64 srec) -> int64 {
+    $var: int64 line <- load_i64(ag_names + sm_index_of(srec) * 8);
+    $if (line == 0) {
+        $ret tc_line();
+    }
+    $ret line;
+}
+
+# ag_struct_note(hash, name, len, line) -> 0; the pre-scan or the main pass remembers the line of a struct's name (no-op without struct values).
+$fn:"ag_struct_note"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $if (ag_values() == 0) { $ret 0; }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == SK_STRUCT) {
+        store_i64(ag_names + sm_index_of(rec) * 8, line);
+    }
+    $ret 0;
+}
+
+# ag_field_note(srec, fld, line) -> 0; chains the field record after the earlier fields of the struct (declaration order) and remembers the
+# line of its type token and its index. A field noted twice only has its line updated. No-op without struct values.
+$fn:"ag_field_note"(int64 srec, int64 fld, int64 line) -> int64 {
+    $var: int64 cur <- 0;
+    $var: int64 nxt <- 0;
+    $var: int64 index <- 0;
+    $if (ag_values() == 0) { $ret 0; }
+    $if ((sm_get(fld, SM_NPARAM) & 1) != 0) {
+        sm_set(fld, SM_NPARAM, ((sm_get(fld, SM_NPARAM) >&s AG_FIELD_INDEX_SHIFT) <&s AG_FIELD_INDEX_SHIFT) | (line <&s AG_FIELD_LINE_SHIFT) | 1);
+        $ret 0;
+    }
+    cur <- sm_get(srec, SM_TYPE);
+    $if (cur == 0) {
+        sm_set(srec, SM_TYPE, fld);
+    } $else {
+        index <- 1;
+        nxt <- sm_get(cur, SM_SIZE);
+        $while (nxt != 0) {
+            cur <- nxt;
+            nxt <- sm_get(cur, SM_SIZE);
+            index <- index + 1;
+        }
+        sm_set(cur, SM_SIZE, fld);
+    }
+    sm_set(fld, SM_NPARAM, (index <&s AG_FIELD_INDEX_SHIFT) | (line <&s AG_FIELD_LINE_SHIFT) | 1);
+    $ret 0;
+}
+
+# ag_field_line(fld) -> the line of the type token of a chained field (0 when it was never noted).
+$fn:"ag_field_line"(int64 fld) -> int64 {
+    $ret (sm_get(fld, SM_NPARAM) & 4294967295) >&s AG_FIELD_LINE_SHIFT;
+}
+
+# ag_field_index(fld) -> the declaration index of a chained field.
+$fn:"ag_field_index"(int64 fld) -> int64 {
+    $ret sm_get(fld, SM_NPARAM) >&s AG_FIELD_INDEX_SHIFT;
+}
+
+# ag_struct_done(srec) -> 0; every field of the struct is registered: its layout may be computed.
+$fn:"ag_struct_done"(int64 srec) -> int64 {
+    $if (ag_values() == 0) { $ret 0; }
+    sm_flag(srec, SYF_FIELDSDONE);
+    $ret 0;
+}
+
+# ag_prepare(tw, fld) -> 1 when the by-value parts of the field type are laid out; a struct that is being laid out (the struct contains itself)
+# is struct.recursive at the field's type token; 0 when a nested struct cannot be laid out.
+$fn:"ag_prepare"(int64 tw, int64 fld) -> int64 {
+    $var: int64 base <- ag_base(tw);
+    $var: int64 inner <- 0;
+    $if (ty_kind(base) != TY_STRUCT) { $ret 1; }
+    inner <- ty_struct(base);
+    $if (sm_has(inner, SYF_LAYING) != 0) {
+        ag_fail(MSG_STRUCT_RECURSIVE, ag_field_line(fld));
+        $ret 0;
+    }
+    $ret ag_layout(inner);
+}
+
+# ag_round(value, align) -> value rounded up to a multiple of align (a power of two).
+$fn:"ag_round"(uint64 value, uint64 align) -> uint64 {
+    $ret (value + align - 1) & ~(align - 1);
+}
+
+# ag_layout_body(srec) -> 1 when every field was placed and the struct record got its size and alignment, else 0.
+$fn:"ag_layout_body"(int64 srec) -> int64 {
+    $var: int64 fld <- sm_get(srec, SM_TYPE);
+    $var: int64 tw <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 align <- 1;
+    $var: uint64 fa <- 0;
+    $var: int64 count <- 0;
+    $var: uint64 total <- 0;
+    $while (fld != 0) {
+        tw <- sm_get(fld, SM_TYPE);
+        $if (tw == 0 || ag_prepare(tw, fld) == 0) { $ret 0; }
+        fa <- mt_align(tw);
+        off <- ag_round(off, fa);
+        sm_set(fld, SM_ADDR, off);
+        off <- off + mt_size(tw);
+        $if (off > OBJECT_MAX) {
+            ag_fail(MSG_STRUCT_TOO_LARGE, ag_name_line(srec));
+            $ret 0;
+        }
+        $if (fa > align) {
+            align <- fa;
+        }
+        count <- count + 1;
+        fld <- sm_get(fld, SM_SIZE);
+    }
+    $if (count != sm_get(srec, SM_NPARAM)) { $ret 0; }
+    total <- ag_round(off, align);
+    $if (total > OBJECT_MAX) {
+        ag_fail(MSG_STRUCT_TOO_LARGE, ag_name_line(srec));
+        $ret 0;
+    }
+    sm_set(srec, SM_SIZE, total);
+    sm_set(srec, SM_ADDR, align);
+    sm_flag(srec, SYF_LAID);
+    $ret 1;
+}
+
+# ag_layout(srec) -> 1 when the struct is laid out (size, alignment, field offsets written), computing it on first demand and memoising it
+# in the flag SYF_LAID; 0 when it cannot be laid out now: the fields are not all registered yet (no message), a nested struct is such a
+# struct, or the lenient mode recorded a failure. Strict failures: struct.recursive, struct.size, nesting too deep.
+$fn:"ag_layout"(int64 srec) -> int64 {
+    $var: int64 ok <- 0;
+    $if (sm_has(srec, SYF_LAID) != 0) { $ret 1; }
+    $if (sm_has(srec, SYF_FIELDSDONE) == 0) { $ret 0; }
+    $if (ag_enter() == 0) { $ret 0; }
+    sm_flag(srec, SYF_LAYING);
+    ok <- ag_layout_body(srec);
+    ag_unflag(srec, SYF_LAYING);
+    ag_leave();
+    $ret ok;
+}
+
+# ag_check_fields(srec) -> 0; the main pass has parsed the whole struct: the fields are complete and the layout is computed strictly
+# (struct.recursive, struct.size). No-op without struct values.
+$fn:"ag_check_fields"(int64 srec) -> int64 {
+    $if (ag_values() == 0) { $ret 0; }
+    sm_flag(srec, SYF_FIELDSDONE);
+    ag_layout(srec);
+    $ret 0;
+}
+
+# ag_ready(tw) -> 1 when the size of the type is final: no by-value struct inside it, or every such struct is laid out.
+$fn:"ag_ready"(int64 tw) -> int64 {
+    $var: int64 base <- 0;
+    $if (ag_values() == 0) { $ret 1; }
+    base <- ag_base(tw);
+    $if (ty_kind(base) != TY_STRUCT) { $ret 1; }
+    $ret ag_layout(ty_struct(base));
+}
+
+# ag_struct_size(tw) -> the natural size of a struct value (the level-0 size 8 per field when the layout is not available).
+$fn:"ag_struct_size"(int64 tw) -> int64 {
+    $var: int64 srec <- ty_struct(tw);
+    $if (sm_has(srec, SYF_LAID) == 0) {
+        ag_layout(srec);
+    }
+    $if (sm_has(srec, SYF_LAID) == 0) {
+        $ret 8 * sm_get(srec, SM_NPARAM);
+    }
+    $ret sm_get(srec, SM_SIZE);
+}
+
+# ag_size(tw) -> $sizeof of a type word that ag_owns accepts.
+$fn:"ag_size"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 elem <- 0;
+    $if (kind == TY_STRUCT) { $ret ag_struct_size(tw); }
+    $if (kind == TY_ARRAY) {
+        elem <- mt_elem(tw);
+        $ret mt_length(tw) * mt_size(elem);
+    }
+    $if (kind == TY_ENUM) { $ret mt_size(ag_enum_under(tw)); }
+    $ret 8;
+}
+
+# ag_align(tw) -> $alignof of a type word that ag_owns accepts.
+$fn:"ag_align"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 srec <- 0;
+    $if (kind == TY_STRUCT) {
+        srec <- ty_struct(tw);
+        $if (sm_has(srec, SYF_LAID) == 0) {
+            ag_layout(srec);
+        }
+        $if (sm_has(srec, SYF_LAID) == 0) { $ret 8; }
+        $ret sm_get(srec, SM_ADDR);
+    }
+    $if (kind == TY_ARRAY) { $ret mt_align(mt_elem(tw)); }
+    $if (kind == TY_ENUM) { $ret mt_align(ag_enum_under(tw)); }
+    $ret 8;
+}
+
+# ag_slots(tw) -> the frame slots of a value of the type: ceil(size / 8) and at least 1 for a struct, 1 for a function pointer and an enum.
+$fn:"ag_slots"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 num <- 0;
+    $if (kind == TY_STRUCT || kind == TY_ARRAY) {
+        num <- (mt_size(tw) + 7) >&s 3;
+        $if (num < 1) { $ret 1; }
+        $ret num;
+    }
+    $ret 1;
+}
+
+# ag_access(tw) -> the access kind of a value of the type: none for an aggregate (the value is its address), a word for a function
+# pointer, the access kind of the underlying integer for an enum.
+$fn:"ag_access"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_STRUCT || kind == TY_ARRAY) { $ret AK_NONE; }
+    $if (kind == TY_ENUM) { $ret mt_access(ag_enum_under(tw)); }
+    $ret AK_WORD;
+}
+
+# ag_field_find(srec, name, len) -> the field record of the struct with that name, or 0.
+$fn:"ag_field_find"(int64 srec, ptr name, int64 len) -> int64 {
+    $ret sm_field_find(srec, hs_fnv(name, len), name, len);
+}
+
+# ag_field_offset(srec, index) -> the natural byte offset of field number index (0 based) of a laid out struct, -1 when there is none.
+$fn:"ag_field_offset"(int64 srec, int64 index) -> int64 {
+    $var: int64 fld <- sm_get(srec, SM_TYPE);
+    $var: int64 num <- 0;
+    $while (fld != 0 && num < index) {
+        fld <- sm_get(fld, SM_SIZE);
+        num <- num + 1;
+    }
+    $if (fld == 0 || sm_has(srec, SYF_LAID) == 0) { $ret -1; }
+    $ret sm_get(fld, SM_ADDR);
+}
+
+# ag_args(param, next) -> the type word of the TY_FNARGS record with the parameter type and the rest of the list.
+$fn:"ag_args"(int64 param, int64 next) -> int64 {
+    $ret mt_intern(TY_FNARGS, param, next, 0);
+}
+
+# ag_fnptr(result, first) -> the interned type word of the function pointer type with the result type and the list that starts at first
+# (0 for no parameters).
+$fn:"ag_fnptr"(int64 result, int64 first) -> int64 {
+    $ret mt_intern(TY_FNPTR, result, first, 8);
+}
+
+# ag_fn_result(tw) -> the result type word of a function pointer type.
+$fn:"ag_fn_result"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_fn_first(tw) -> the first TY_FNARGS word of a function pointer type (0 for no parameters).
+$fn:"ag_fn_first"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 16);
+}
+
+# ag_args_type(tw) -> the parameter type word of a TY_FNARGS word.
+$fn:"ag_args_type"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_args_next(tw) -> the next TY_FNARGS word of a TY_FNARGS word (0 at the end).
+$fn:"ag_args_next"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 16);
+}
+
+# ag_fn_count(tw) -> the number of parameters of a function pointer type.
+$fn:"ag_fn_count"(int64 tw) -> int64 {
+    $var: int64 cur <- ag_fn_first(tw);
+    $var: int64 num <- 0;
+    $while (cur != 0) {
+        num <- num + 1;
+        cur <- ag_args_next(cur);
+    }
+    $ret num;
+}
+
+# ag_fn_param(tw, index) -> the parameter type word number index (0 based) of a function pointer type, 0 when there is none.
+$fn:"ag_fn_param"(int64 tw, int64 index) -> int64 {
+    $var: int64 cur <- ag_fn_first(tw);
+    $var: int64 num <- 0;
+    $while (cur != 0 && num < index) {
+        num <- num + 1;
+        cur <- ag_args_next(cur);
+    }
+    $if (cur == 0) { $ret 0; }
+    $ret ag_args_type(cur);
+}
+
+# ag_sub_type(lenient) -> the type word of a parameter or result type at the cursor (0 after a lenient failure).
+$fn:"ag_sub_type"(int64 lenient) -> int64 {
+    $var: int64 tw <- 0;
+    $if (lenient == 0) {
+        $ret ty_parse();
+    }
+    tw <- ty_lenient();
+    $if (tw == 0) {
+        st_set(SL_AG_FAIL, 1);
+    }
+    $ret tw;
+}
+
+# ag_fn_params(lenient) -> the number of parameters read, their type words are pushed on the parameter stack; -1 after a lenient failure.
+# The cursor stands after the opening parenthesis and ends after the closing one.
+$fn:"ag_fn_params"(int64 lenient) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 pline <- 0;
+    $while (tc_kind() != TK_OP_RPAREN) {
+        $if (count >= FNPTR_PARAM_MAX) {
+            ag_fail(MSG_MORE_THAN_255_PARAMETERS, tc_line());
+            $ret -1;
+        }
+        pline <- tc_line();
+        tw <- ag_sub_type(lenient);
+        $if (tw == 0) { $ret -1; }
+        $if (ty_kind(tw) == TY_VOID) {
+            ag_fail(MSG_VOID_IS_NOT_A_VALID_PARAMETER_TYPE, pline);
+            $ret -1;
+        }
+        $if (st_get(SL_AG_SP) >= AG_STACK_WORDS) {
+            ag_fail(MSG_NESTING_TOO_DEEP, pline);
+            $ret -1;
+        }
+        store_i64(ag_stack + st_get(SL_AG_SP) * 8, tw);
+        st_add(SL_AG_SP, 1);
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RPAREN) {
+        $if (lenient == 0) {
+            tc_expect(TK_OP_RPAREN);
+        }
+        st_set(SL_AG_FAIL, 1);
+        $ret -1;
+    }
+    tc_next();
+    $ret count;
+}
+
+# ag_fn_type(lenient) -> the type word of  $fn ( T, ... ) [-> R]  with the cursor on $fn; 0 after a lenient failure. Parameters are read first
+# (and held on the parameter stack), then the list of TY_FNARGS records is built from the last parameter backwards so that equal signatures
+# intern to one word.
+$fn:"ag_fn_type"(int64 lenient) -> int64 {
+    $var: int64 base <- st_get(SL_AG_SP);
+    $var: int64 count <- 0;
+    $var: int64 result <- TY_VOID;
+    $var: int64 next <- 0;
+    $var: int64 idx <- 0;
+    $if (ag_enter() == 0) { $ret 0; }
+    tc_next();
+    tc_next();
+    count <- ag_fn_params(lenient);
+    $if (count >= 0 && tc_kind() == TK_OP_ARROW) {
+        tc_next();
+        result <- ag_sub_type(lenient);
+        $if (result == 0) {
+            count <- -1;
+        }
+    }
+    $if (count >= 0) {
+        idx <- count;
+        $while (idx > 0) {
+            idx <- idx - 1;
+            next <- ag_args(load_i64(ag_stack + (base + idx) * 8), next);
+        }
+        result <- ag_fnptr(result, next);
+    }
+    st_set(SL_AG_SP, base);
+    ag_leave();
+    $if (count < 0) { $ret 0; }
+    $ret result;
+}
+
+# ag_enum_find(hash, name, len) -> the enum record of that name, or 0.
+$fn:"ag_enum_find"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == SK_ENUM) { $ret rec; }
+    $ret 0;
+}
+
+# ag_form(lenient) -> the type word of a function pointer type or of an enum name at the cursor, consuming it; 0 (nothing consumed unless a
+# lenient read failed half way) when the token starts neither form or its feature is off.
+$fn:"ag_form"(int64 lenient) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 rec <- 0;
+    $if (kind == TK_KW_FN) {
+        $if (lv_on(FT_FNPTRS) == 0 || tc_peek() != TK_OP_LPAREN) { $ret 0; }
+        $ret ag_fn_type(lenient);
+    }
+    $if (kind == TK_IDENT && lv_on(FT_ENUMS) != 0) {
+        rec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+        $if (rec != 0 && sm_get(rec, SM_TYPE) != 0) {
+            tc_next();
+            $ret sm_get(rec, SM_TYPE);
+        }
+    }
+    $ret 0;
+}
+
+# ag_enum_new(srec, under) -> the interned enum type word of the enum record with the underlying integer type word.
+$fn:"ag_enum_new"(int64 srec, int64 under) -> int64 {
+    $ret mt_intern(TY_ENUM, under, sm_index_of(srec), mt_size(under));
+}
+
+# ag_enum_under(tw) -> the underlying integer type word of an enum type word.
+$fn:"ag_enum_under"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_enum_symbol(tw) -> the enum record of an enum type word.
+$fn:"ag_enum_symbol"(int64 tw) -> int64 {
+    $ret sm_rec_at(load_i64(mt_rec(tw) + 16));
+}
+
+# ag_enum_value(rec) -> the discriminant of a variant record.
+$fn:"ag_enum_value"(int64 rec) -> int64 {
+    $ret sm_get(rec, SM_ADDR);
+}
+
+# ag_enum_underlying(min, max, explicit) -> the underlying type word of an enum whose discriminants lie between min and max: the explicit
+# type when there is one (not 0); else the smallest unsigned type that holds max (read unsigned) when no discriminant is negative, the
+# smallest signed type that holds both when one is.
+$fn:"ag_enum_underlying"(int64 min, int64 max, int64 explicit) -> int64 {
+    $var: uint64 umax <- max;
+    $if (explicit != 0) { $ret explicit; }
+    $if (min < 0) {
+        $if (min >= -128 && max <= 127) { $ret TY_INT8; }
+        $if (min >= -32768 && max <= 32767) { $ret TY_INT16; }
+        $if (min >= -2147483648 && max <= 2147483647) { $ret TY_INT32; }
+        $ret TY_INT64;
+    }
+    $if (umax <= 255) { $ret TY_UINT8; }
+    $if (umax <= 65535) { $ret TY_UINT16; }
+    $if (umax <= 4294967295) { $ret TY_UINT32; }
+    $ret TY_UINT64;
+}
+
+# ag_variant_find(erec, hash, name, len) -> the variant record of the enum with that name, or 0.
+$fn:"ag_variant_find"(int64 erec, int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_field_find(erec, hash, name, len);
+    $if (rec != 0 && sm_kind(rec) == SK_VARIANT) { $ret rec; }
+    $ret 0;
+}
+
+# ag_variant_add(erec, hash, name, len, value) -> a new variant record chained after the variants of the enum record (count updated); the
+# caller has checked that the name is free.
+$fn:"ag_variant_add"(int64 erec, int64 hash, ptr name, int64 len, int64 value) -> int64 {
+    $var: int64 rec <- sm_insert(SK_VARIANT, hash, sm_field_scope(erec), name, len);
+    $var: int64 last <- sm_get(erec, SM_SIZE);
+    sm_set(rec, SM_ADDR, value);
+    sm_set(rec, SM_TYPE, sm_get(erec, SM_TYPE));
+    sm_set(rec, SM_NPARAM, sm_get(erec, SM_NPARAM));
+    $if (last == 0) {
+        sm_set(erec, SM_ADDR, rec);
+    } $else {
+        sm_set(last, SM_SIZE, rec);
+    }
+    sm_set(erec, SM_SIZE, rec);
+    sm_set(erec, SM_NPARAM, sm_get(erec, SM_NPARAM) + 1);
+    $ret rec;
+}
+
+# ag_variant_declare(erec, hash, name, len, value, line) -> the variant record: a variant that the pre-scan registered is confirmed (its flag
+# SYF_DEFINED set, the value must be equal), a new name is added; a name the main pass already declared is enum.variant.duplicate at the line.
+$fn:"ag_variant_declare"(int64 erec, int64 hash, ptr name, int64 len, int64 value, int64 line) -> int64 {
+    $var: int64 rec <- ag_variant_find(erec, hash, name, len);
+    $if (rec == 0) {
+        rec <- ag_variant_add(erec, hash, name, len, value);
+        sm_flag(rec, SYF_DEFINED);
+        $ret rec;
+    }
+    $if (sm_has(rec, SYF_DEFINED) != 0) {
+        dg_fail_id(MSG_ENUM_DUPLICATE_VARIANT, line);
+    }
+    sm_flag(rec, SYF_DEFINED);
+    $ret rec;
+}
+
+# ag_variant_first(erec) -> the first variant record of the enum (0 when it has none).
+$fn:"ag_variant_first"(int64 erec) -> int64 {
+    $ret sm_get(erec, SM_ADDR);
+}
+
+# ag_variant_next(rec) -> the next variant record of the same enum (0 at the end).
+$fn:"ag_variant_next"(int64 rec) -> int64 {
+    $ret sm_get(rec, SM_SIZE);
+}
+
+# ag_enum_count(erec) -> the number of variants of the enum record.
+$fn:"ag_enum_count"(int64 erec) -> int64 {
+    $ret sm_get(erec, SM_NPARAM);
+}
+
+# ag_enum_finish(erec, under) -> the enum type word; gives the enum record its type word (once) and every variant the type word.
+$fn:"ag_enum_finish"(int64 erec, int64 under) -> int64 {
+    $var: int64 tw <- ag_enum_new(erec, under);
+    $var: int64 vrec <- sm_get(erec, SM_ADDR);
+    sm_set(erec, SM_TYPE, tw);
+    $while (vrec != 0) {
+        sm_set(vrec, SM_TYPE, tw);
+        vrec <- sm_get(vrec, SM_SIZE);
+    }
+    $ret tw;
+}
+
+# ag_ps_value(prev) -> the discriminant of the variant at the cursor after its name: the constant expression after = or <-, else prev + 1;
+# sets SL_AG_FAIL when it cannot be evaluated leniently or is not an integer.
+$fn:"ag_ps_value"(int64 prev) -> int64 {
+    $var: int64 val <- prev + 1;
+    st_set(SL_AG_FAIL, 0);
+    $if (tc_kind() != TK_OP_ASSIGN) { $ret val; }
+    tc_next();
+    st_set(SL_CE_LENIENT, 1);
+    st_set(SL_CE_FAIL, 0);
+    val <- ce_expr();
+    st_set(SL_CE_LENIENT, 0);
+    $if (st_get(SL_CE_FAIL) != 0 || ty_kind(st_get(SL_CE_TYPE)) == TY_ENUM) {
+        st_set(SL_CE_FAIL, 0);
+        st_set(SL_AG_FAIL, 1);
+        $ret 0;
+    }
+    $ret val;
+}
+
+# ag_ps_variants(erec, explicit) -> the type word of the underlying type implied by the variants read (a record per variant is added); the cursor
+# stands after the opening brace and ends after the closing one. 0 and SL_AG_FAIL when the enum is not readable or not valid.
+$fn:"ag_ps_variants"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 val <- -1;
+    $var: int64 min <- 0;
+    $var: int64 max <- 0;
+    $var: int64 num <- 0;
+    $var: int64 first <- 1;
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (tc_kind() != TK_IDENT) { $ret 0; }
+        $if (ag_variant_find(erec, tc_value(), tc_ptr(), tc_len()) != 0) { $ret 0; }
+        num <- tc_value();
+        ag_variant_add(erec, num, tc_ptr(), tc_len(), 0);
+        tc_next();
+        val <- ag_ps_value(val);
+        $if (st_get(SL_AG_FAIL) != 0) { $ret 0; }
+        sm_set(sm_get(erec, SM_SIZE), SM_ADDR, val);
+        $if (first != 0 || val < min) { min <- val; }
+        $if (first != 0 || val > max) { max <- val; }
+        first <- 0;
+        $if (tc_kind() != TK_OP_COMMA) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RBRACE || first != 0) { $ret 0; }
+    tc_next();
+    $ret ag_enum_underlying(min, max, explicit);
+}
+
+# ag_ps_distinct(erec) -> 1 when every variant of the enum record has its own discriminant.
+$fn:"ag_ps_distinct"(int64 erec) -> int64 {
+    $var: int64 one <- sm_get(erec, SM_ADDR);
+    $var: int64 two <- 0;
+    $while (one != 0) {
+        two <- sm_get(one, SM_SIZE);
+        $while (two != 0) {
+            $if (sm_get(one, SM_ADDR) == sm_get(two, SM_ADDR)) { $ret 0; }
+            two <- sm_get(two, SM_SIZE);
+        }
+        one <- sm_get(one, SM_SIZE);
+    }
+    $ret 1;
+}
+
+# ag_ps_explicit() -> the explicit underlying type word after  : T  at the cursor (0 when there is none, -1 when it is not an integer type).
+$fn:"ag_ps_explicit"() -> int64 {
+    $var: int64 tw <- 0;
+    $if (tc_kind() != TK_OP_COLON) { $ret 0; }
+    tc_next();
+    tw <- ty_lenient();
+    $if (tw == 0 || sz_is_int(ty_kind(tw)) == 0) { $ret -1; }
+    $ret tw;
+}
+
+# ag_ps_enum_body(erec, explicit) -> 1 when the body was read and registered completely: types the enum and its variants.
+$fn:"ag_ps_enum_body"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 under <- 0;
+    $var: int64 vrec <- 0;
+    $if (tc_kind() != TK_OP_LBRACE) { $ret 0; }
+    tc_next();
+    under <- ag_ps_variants(erec, explicit);
+    $if (under == 0 || ag_ps_distinct(erec) == 0) { $ret 0; }
+    vrec <- sm_get(erec, SM_ADDR);
+    $while (vrec != 0) {
+        $if (sz_fits(ty_kind(under), sm_get(vrec, SM_ADDR)) == 0) { $ret 0; }
+        vrec <- sm_get(vrec, SM_SIZE);
+    }
+    ag_enum_finish(erec, under);
+    $ret 1;
+}
+
+# ag_ps_enum() -> 1 when the enum declaration at the cursor ($enum) was registered and consumed; else 0 with the cursor back on $enum (the
+# main pass reports what is wrong). A registered enum has its record, type word, variant records and discriminants.
+$fn:"ag_ps_enum"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 erec <- 0;
+    $var: int64 explicit <- 0;
+    $var: int64 ok <- 0;
+    tc_next();
+    $if (tc_kind() == TK_OP_COLON) {
+        tc_next();
+    }
+    $if (tc_kind() == TK_IDENT && ty_is_typename(tc_ptr(), tc_len()) == 0 && sm_find(tc_value(), 0, tc_ptr(), tc_len()) == 0) {
+        erec <- sm_insert(SK_ENUM, tc_value(), 0, tc_ptr(), tc_len());
+        tc_next();
+        explicit <- ag_ps_explicit();
+        $if (explicit >= 0) {
+            ok <- ag_ps_enum_body(erec, explicit);
+        }
+        $if (ok == 0) {
+            sm_flag(erec, SYF_DEAD);
+        }
+    }
+    st_set(SL_AG_FAIL, 0);
+    $if (ok == 0) {
+        tc_reset(mark);
+    }
+    $ret ok;
+}
+
+# ag_prescan(pass) -> 1 when the declaration at the cursor ($enum or $static) was consumed by the pre-scan, else 0 with nothing consumed.
+# Enums are registered in the first pass (their names and discriminants are needed by the types of the second) and tried again in the second
+# when a value needed a struct size that was not known yet; a static is handed to
+# sd_ps_static (part static_data), which consumes it in both passes and registers it in the second.
+$fn:"ag_prescan"(int64 pass) -> int64 {
+    $if (tc_kind() == TK_KW_STATIC && lv_on(FT_STATICS) != 0) {
+        sd_ps_static(pass);
+        $ret 1;
+    }
+    $if (tc_kind() == TK_KW_ENUM && lv_on(FT_ENUMS) != 0) {
+        $ret ag_ps_enum();
+    }
+    $ret 0;
+}
+
+# ag_skip_var() -> 0; skips an optional  $var :  before a field type (OC-32) when struct values are on.
+$fn:"ag_skip_var"() -> int64 {
+    $if (ag_values() != 0 && tc_kind() == TK_KW_VAR && tc_peek() == TK_OP_COLON) {
+        tc_next();
+        tc_next();
+    }
     $ret 0;
 }

@@ -52,6 +52,10 @@ $fn:"xq_store_op"(int64 target, int64 line) -> int64 {
 # "len and ptr cannot be assigned" at the member name.
 $fn:"xq_store"(int64 expr, int64 line) -> int64 {
     $var: int64 kind <- nd_get(expr, NF_KIND);
+    $var: int64 agn <- aq_store(expr, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (xq_mem_on() == 0) {
         $ret 0;
     }
@@ -164,7 +168,7 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
     }
     et <- mt_elem(ct);
     ek <- ty_kind(et);
-    $if (byref == 0 && (ek == TY_SLICE || ek == TY_ARRAY)) {
+    $if (byref == 0 && (ek == TY_SLICE || ek == TY_ARRAY || mt_is_aggregate(et) != 0)) {
         dg_fail_id(MSG_FOREACH_ELEMENT, st_get(SL_XQ_NAMELINE));
     }
     tw <- et;

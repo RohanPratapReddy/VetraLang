@@ -1,0 +1,16 @@
+$buf[uint8:16] sd;
+$fn:"main"() -> int64 {
+    store_i64(sd, "hello");
+    store_i64(sd + 8, 5);
+    $var: int64 p <- load_i64(sd);
+    $var: int64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 5) {
+        $var: int64 c <- load_u8(p + i);
+        sum <- sum + c;
+        i <- i + 1;
+    }
+    $if (sum != 532) { $ret 1; }
+    $var: int64 e <- load_u8(p + 1);
+    $ret load_i64(sd + 8) * 10 + e;
+}

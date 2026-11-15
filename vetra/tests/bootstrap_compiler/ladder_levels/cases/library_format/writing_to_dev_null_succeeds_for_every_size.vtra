@@ -1,0 +1,36 @@
+$import: $bt::fmt;
+
+$buf[uint8:4096] t_store;
+$buf[uint8:4096] t_other;
+$buf[uint8:16384] t_text;
+
+$fn:"main"() -> int64 {
+    $var: Fmt f;
+    $var: Fmt g;
+    $var: int64 sink <- $sys_open(c"/dev/null", 1, 0);
+    $var: int64 bad <- 0;
+    $var: uint64 n <- 0;
+    fmt_init(&f, t_store, 16, sink);
+    fmt_init(&g, t_other, 100, 1);
+    t_fill_pattern();
+    $while (n < 100) {
+        fmt_str(&f, t_text[0:n * 100]);
+        $if (fmt_flush(&f) != 0) {
+            bad += 1;
+        }
+        n += 1;
+    }
+    $if (bad == 0) {
+        fmt_str(&g, "ok");
+        fmt_nl(&g);
+    }
+    $ret fmt_flush(&g);
+}
+$fn:"t_fill_pattern"() {
+    $var: uint64 i <- 0;
+    $while (i < 10000) {
+        t_text[i] <- 'z';
+        i += 1;
+    }
+    $ret;
+}

@@ -49,6 +49,8 @@ $fn:"mv_pointerish"(int64 a, int64 b) -> int64 {
 # mv_store(dst, node, line) -> 0; typ2.convert: the value of the node stored into the type word dst; fatal type.mismatch at the line.
 $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
     $var: int64 src <- 0;
+    $var: int64 ac <- ac_store(dst, node, line);
+    $if (ac != 0) { $ret 0; }
     $if (mv_types_on() == 0) { $ret 0; }
     src <- nd_get(node, NF_TYPE);
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
@@ -66,6 +68,8 @@ $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
 # mv_param(callee, index, node, line) -> 0; the same rule for argument index against the parameter type the pre-scan recorded.
 $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
     $var: int64 tw <- 0;
+    $var: int64 ac <- ac_param(callee, index, node, line);
+    $if (ac != 0) { $ret 0; }
     $if (callee == 0 || mv_types_on() == 0) { $ret 0; }
     tw <- sz_param_get(callee, index);
     $if (tw == 0) { $ret 0; }
@@ -76,6 +80,8 @@ $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
 $fn:"mv_cast_ok"(int64 dst, int64 src) -> int64 {
     $var: int64 dk <- ty_kind(dst);
     $var: int64 sk <- ty_kind(src);
+    $var: int64 ac <- ac_cast_ok(dst, src);
+    $if (ac != -1) { $ret ac; }
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
         $ret sz_cast_ok(dst, src);
     }
@@ -134,6 +140,8 @@ $fn:"mv_fat_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 $fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 lt <- 0;
     $var: int64 rt <- 0;
+    $var: int64 ac <- ac_binary(op, left, right, line);
+    $if (ac != -1) { $ret ac; }
     $if (mt_on() == 0) { $ret -1; }
     lt <- nd_get(left, NF_TYPE);
     rt <- nd_get(right, NF_TYPE);
@@ -147,6 +155,8 @@ $fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 # mv_unary(op, child, line) -> the result type word of - ! ~ over a child of a new kind, or -1; fatal arith.pointer / operand.notscalar.
 $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
     $var: int64 ct <- 0;
+    $var: int64 ac <- ac_unary(op, child, line);
+    $if (ac != -1) { $ret ac; }
     $if (mt_on() == 0) { $ret -1; }
     ct <- nd_get(child, NF_TYPE);
     $if (mt_is_new(ct) == 0) { $ret -1; }

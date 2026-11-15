@@ -3,9 +3,779 @@
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations
 # PROVIDES ad_*
-# aggregate_declarations.vtra : enum and static declarations, static initializers, result pointer slots (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_declarations.vtra : $enum and $static declarations, the constant initializers of statics, the checks of struct declarations, the hidden
+# result pointer of the parameter slots (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 5.4, 8, 9;
+# messages: spec/level_one_c_diagnostics.md).
+# Every function answers "not mine" (zero, minus one for the slot functions) when the level is zero or the feature is off.
+# The pre-scan registered enums (with the discriminants), statics (with the declared type, placed by sd_layout) and the fields of structs; the
+# main pass completes them in source order: an enum that the pre-scan could not accept is registered here and every check of the enum
+# rows is reported in the documented order (empty, duplicate variant, underlying type, value range, duplicate value). A static initializer is
+# never turned into nodes: it is evaluated into leaf records, one per scalar (sd_leaf), in offset order inside one static.
 
-# ad_declaration() -> 0 (placeholder).
+# ad_peek_result_type() -> the type word of the result type that follows the parameter list whose closing parenthesis is at the cursor, read
+# without errors; 0 when there is none. The cursor is left anywhere.
+$fn:"ad_peek_result_type"() -> int64 {
+    $if (tc_kind() != TK_OP_RPAREN) {
+        $ret 0;
+    }
+    tc_next();
+    $if (tc_kind() != TK_OP_ARROW) {
+        $ret 0;
+    }
+    tc_next();
+    $ret ty_lenient();
+}
+
+# ad_result_peek(name, len) -> 0; a function head is being parsed with the cursor after the opening parenthesis: finds out whether its result
+# is an aggregate (a hidden result pointer then takes frame slot 0 and shifts every parameter slot) and whether the function is main. The
+# cursor is put back.
+$fn:"ad_result_peek"(ptr name, int64 len) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 depth <- 1;
+    $var: int64 kind <- 0;
+    $var: int64 tw <- 0;
+    st_set(SL_AD_RESULT, 0);
+    st_set(SL_AD_ISMAIN, len == 4 && sr_eq(name, "main", 4) != 0);
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $while (depth > 0) {
+        kind <- tc_kind();
+        $if (kind == TK_EOF) {
+            $break;
+        }
+        $if (kind == TK_OP_LPAREN) {
+            depth <- depth + 1;
+        } $else $if (kind == TK_OP_RPAREN) {
+            depth <- depth - 1;
+            $if (depth == 0) {
+                $break;
+            }
+        }
+        tc_next();
+    }
+    tw <- ad_peek_result_type();
+    $if (tw != 0 && mt_is_aggregate(tw) != 0) {
+        st_set(SL_AD_RESULT, 1);
+    }
+    tc_reset(mark);
+    $ret 0;
+}
+
+# ad_result_flag(rtype) -> 0; the result type of the function being parsed is known: a result of aggregate type for main is main.result at the
+# result type token.
+$fn:"ad_result_flag"(int64 rtype) -> int64 {
+    $if (ag_values() != 0 && st_get(SL_AD_ISMAIN) != 0 && mt_is_aggregate(rtype) != 0) {
+        dg_fail_id(MSG_MAIN_RESULT, st_get(SL_XB_LINE));
+    }
+    $ret 0;
+}
+
+# ad_param_slot(count, tw) -> the frame slot of parameter number count of the type tw: a hidden result pointer takes slot 0, an aggregate
+# parameter takes one slot (it holds the address of the caller's private copy), every other type as in the memory rules. Minus one when
+# struct values are off.
+$fn:"ad_param_slot"(int64 count, int64 tw) -> int64 {
+    $var: int64 slot <- st_get(SL_AD_RESULT);
+    $var: int64 width <- 1;
+    $if (ag_values() == 0) {
+        $ret -1;
+    }
+    $if (count != 0) {
+        slot <- st_get(SL_XB_SLOTS);
+    }
+    $if (mt_is_aggregate(tw) == 0) {
+        width <- mt_slots(tw);
+    }
+    st_set(SL_XB_SLOTS, slot + width);
+    $ret slot;
+}
+
+# ad_param_slots(count) -> the frame slots of a parameter list of count parameters, the hidden result pointer included; the count is kept for
+# xb_param_count. Minus one when struct values are off.
+$fn:"ad_param_slots"(int64 count) -> int64 {
+    $if (ag_values() == 0) {
+        $ret -1;
+    }
+    st_set(SL_XB_COUNT, count);
+    $if (count == 0) {
+        $ret st_get(SL_AD_RESULT);
+    }
+    $ret st_get(SL_XB_SLOTS);
+}
+
+# ad_field_prefix() -> 0; an optional  $var :  before the type of a field is skipped.
+$fn:"ad_field_prefix"() -> int64 {
+    $if (ag_values() != 0 && tc_kind() == TK_KW_VAR && tc_peek() == TK_OP_COLON) {
+        tc_next();
+        tc_next();
+    }
+    $ret 0;
+}
+
+# ad_field_note(rec, fld, line) -> 0; the field record of the struct being declared is chained in declaration order (struct values only).
+$fn:"ad_field_note"(int64 rec, int64 fld, int64 line) -> int64 {
+    $if (fld != 0 && ag_values() != 0) {
+        ag_field_note(rec, fld, line);
+    }
+    $ret 0;
+}
+
+# ad_field_clash(fld, index) -> 1 when the field record found for the field number index is the record of an earlier field of the same name.
+$fn:"ad_field_clash"(int64 fld, int64 index) -> int64 {
+    $if (ag_values() != 0) {
+        $ret ag_field_index(fld) != index;
+    }
+    $ret sm_get(fld, SM_ADDR) != index * 8;
+}
+
+# ad_struct_open(rec, line) -> 0; the whole struct was parsed: no field is struct.empty at the struct's name, then the layout is computed
+# strictly (struct.recursive, struct.size).
+$fn:"ad_struct_open"(int64 rec, int64 line) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (sm_get(rec, SM_NPARAM) == 0) {
+        dg_fail_id(MSG_STRUCT_EMPTY, line);
+    }
+    ag_check_fields(rec);
+    $ret 0;
+}
+
+# ad_note_first(slot, line) -> 0; keeps the line of the first failure of a kind of the enum being declared.
+$fn:"ad_note_first"(int64 slot, int64 line) -> int64 {
+    $if (st_get(slot) == 0) {
+        st_set(slot, line);
+    }
+    $ret 0;
+}
+
+# ad_variant(erec, hash, name, len, val, vline) -> 0; the variant at the cursor is registered with its discriminant. A name already declared
+# in this enum and a discriminant already used by an earlier variant are noted (the first of each kind) and reported after the whole
+# declaration has been read.
+$fn:"ad_variant"(int64 erec, int64 hash, ptr name, int64 len, int64 val, int64 vline) -> int64 {
+    $var: int64 vrec <- ag_variant_find(erec, hash, name, len);
+    $var: int64 other <- 0;
+    $if (vrec != 0 && sm_has(vrec, SYF_DEFINED) != 0) {
+        ad_note_first(SL_AD_FAIL_DUPNAME, vline);
+        $ret 0;
+    }
+    $if (vrec == 0) {
+        vrec <- ag_variant_add(erec, hash, name, len, val);
+    }
+    sm_flag(vrec, SYF_DEFINED);
+    sm_set(vrec, SM_ADDR, val);
+    other <- ag_variant_first(erec);
+    $while (other != 0 && other != vrec) {
+        $if (sm_get(other, SM_ADDR) == val) {
+            ad_note_first(SL_AD_FAIL_DUPVAL, vline);
+            $break;
+        }
+        other <- ag_variant_next(other);
+    }
+    $ret 0;
+}
+
+# ad_enum_value(prev, explicit, vline) -> the discriminant of the variant whose name was just consumed: the constant after = or <- , else prev
+# plus one. A value that does not fit the explicit underlying type (not 0) is noted as the range failure at its first token.
+$fn:"ad_enum_value"(int64 prev, int64 explicit, int64 vline) -> int64 {
+    $var: int64 val <- prev + 1;
+    $var: int64 fline <- vline;
+    $if (tc_kind() == TK_OP_ASSIGN) {
+        tc_next();
+        fline <- tc_line();
+        val <- ce_expr();
+    }
+    $if (explicit != 0 && sz_fits(ty_kind(explicit), val) == 0) {
+        ad_note_first(SL_AD_FAIL_RANGE, fline);
+    }
+    $ret val;
+}
+
+# ad_enum_variants(erec, explicit) -> the number of variants read from the cursor (after the opening brace) to the closing brace, which is
+# consumed; the least and greatest discriminant are left in the first two scratch slots of the front range.
+$fn:"ad_enum_variants"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 val <- -1;
+    $var: int64 vline <- 0;
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+        vline <- tc_line();
+        hash <- tc_value();
+        name <- tc_ptr();
+        len <- tc_len();
+        tc_next();
+        val <- ad_enum_value(val, explicit, vline);
+        ad_variant(erec, hash, name, len, val, vline);
+        $if (count == 0 || val < st_get(SL_AD_MIN)) {
+            st_set(SL_AD_MIN, val);
+        }
+        $if (count == 0 || val > st_get(SL_AD_MAX)) {
+            st_set(SL_AD_MAX, val);
+        }
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    tc_expect(TK_OP_RBRACE);
+    $ret count;
+}
+
+# ad_enum_underlying() -> the explicit underlying type word after  :  at the cursor (0 when there is none); a type that is no integer type
+# is noted as the underlying type failure at the type token.
+$fn:"ad_enum_underlying"() -> int64 {
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $if (tc_kind() != TK_OP_COLON) {
+        $ret 0;
+    }
+    tc_next();
+    tline <- tc_line();
+    tw <- ty_parse();
+    $if (sz_is_int(ty_kind(tw)) == 0) {
+        ad_note_first(SL_AD_FAIL_UNDER, tline);
+        $ret 0;
+    }
+    $ret tw;
+}
+
+# ad_enum_report(count, nline) -> 0; the failures of the enum rows in their documented order.
+$fn:"ad_enum_report"(int64 count, int64 nline) -> int64 {
+    $if (count == 0) {
+        dg_fail_id(MSG_ENUM_EMPTY, nline);
+    }
+    $if (st_get(SL_AD_FAIL_DUPNAME) != 0) {
+        dg_fail_id(MSG_ENUM_DUPLICATE_VARIANT, st_get(SL_AD_FAIL_DUPNAME));
+    }
+    $if (st_get(SL_AD_FAIL_UNDER) != 0) {
+        dg_fail_id(MSG_ENUM_UNDERLYING, st_get(SL_AD_FAIL_UNDER));
+    }
+    $if (st_get(SL_AD_FAIL_RANGE) != 0) {
+        dg_fail_id(MSG_ENUM_VALUE_RANGE, st_get(SL_AD_FAIL_RANGE));
+    }
+    $if (st_get(SL_AD_FAIL_DUPVAL) != 0) {
+        dg_fail_id(MSG_ENUM_DUPLICATE_VALUE, st_get(SL_AD_FAIL_DUPVAL));
+    }
+    $ret 0;
+}
+
+# ad_enum_record(hash, name, len) -> the enum record this declaration completes: the pre-scan's, or a new one when the pre-scan could not accept
+# the declaration. A name held by anything else, or declared twice, is "name is already declared" at the name.
+$fn:"ad_enum_record"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0) {
+        $ret sm_insert(SK_ENUM, hash, 0, name, len);
+    }
+    $if (sm_kind(rec) != SK_ENUM || sm_has(rec, SYF_DEFINED | SYF_CLAIMED) != 0) {
+        tc_fail(MSG_NAME_IS_ALREADY_DECLARED);
+    }
+    $ret rec;
+}
+
+# ad_enum_body(erec, nline) -> 0; the part of  $enum : Name [: T] { variants }  after the name (the cursor on the colon or the brace).
+$fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
+    $var: int64 explicit <- 0;
+    $var: int64 count <- 0;
+    $var: int64 under <- 0;
+    st_set(SL_AD_FAIL_DUPNAME, 0);
+    st_set(SL_AD_FAIL_UNDER, 0);
+    st_set(SL_AD_FAIL_RANGE, 0);
+    st_set(SL_AD_FAIL_DUPVAL, 0);
+    explicit <- ad_enum_underlying();
+    tc_expect(TK_OP_LBRACE);
+    count <- ad_enum_variants(erec, explicit);
+    ad_enum_report(count, nline);
+    under <- ag_enum_underlying(st_get(SL_AD_MIN), st_get(SL_AD_MAX), explicit);
+    $if (sm_get(erec, SM_TYPE) == 0) {
+        ag_enum_finish(erec, under);
+    }
+    $ret 0;
+}
+
+# ad_enum() -> 0; $enum : Name [ : T ] { A , B = 5 , C <- 7 } with the cursor on $enum. The name is checked as a struct name is.
+$fn:"ad_enum"() -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
+    tc_next();
+    tc_expect(TK_OP_COLON);
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    $if (ty_is_typename(tc_ptr(), tc_len()) != 0) {
+        tc_fail(MSG_NAME_IS_A_RESERVED_TYPE_NAME);
+    }
+    nline <- tc_line();
+    rec <- ad_enum_record(tc_value(), tc_ptr(), tc_len());
+    sm_flag(rec, SYF_DEFINED);
+    st_set(SL_FE_LASTREC, rec);
+    tc_next();
+    $ret ad_enum_body(rec, nline);
+}
+
+# ad_skip_value() -> 0; passes the tokens of one initializer: up to the next comma or closing bracket outside every bracket (not consumed).
+$fn:"ad_skip_value"() -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind != TK_EOF) {
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        } $else $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) {
+            $if (depth == 0) {
+                $ret 0;
+            }
+            depth <- depth - 1;
+        } $else $if (kind == TK_OP_COMMA && depth == 0) {
+            $ret 0;
+        }
+        tc_next();
+        kind <- tc_kind();
+    }
+    $ret 0;
+}
+
+# ad_const(line) -> the value of the constant expression at the cursor, read without errors: anything that is no constant expression is
+# static.initializer at the line. SL_CE_TYPE is 0 afterwards unless the expression was an enum constant.
+$fn:"ad_const"(int64 line) -> int64 {
+    $var: int64 val <- 0;
+    st_set(SL_CE_LENIENT, 1);
+    st_set(SL_CE_FAIL, 0);
+    st_set(SL_CE_TYPE, 0);
+    val <- ce_expr();
+    st_set(SL_CE_LENIENT, 0);
+    $if (st_get(SL_CE_FAIL) != 0) {
+        st_set(SL_CE_FAIL, 0);
+        dg_fail_id(MSG_STATIC_INITIALIZER, line);
+    }
+    $ret val;
+}
+
+# ad_integer_kind(tw) -> the integer type kind a scalar of the type word is stored as (the underlying kind of an enum), 0 for no integer.
+$fn:"ad_integer_kind"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_ENUM) {
+        $ret ty_kind(ag_enum_under(tw));
+    }
+    $if (sz_is_int(kind) != 0 || kind == TY_BOOL) {
+        $ret kind;
+    }
+    $ret 0;
+}
+
+# ad_wrong_form(line) -> never returns; the initializer at the cursor has the wrong form for the type of the static: type.mismatch when it is a constant or a
+# string (it would convert to another type), else static.initializer, both at the line of its first token.
+$fn:"ad_wrong_form"(int64 line) -> int64 {
+    $if (ad_is_string() != 0) {
+        dg_fail_id(MSG_TYPE_MISMATCH, line);
+    }
+    ad_const(line);
+    dg_fail_id(MSG_TYPE_MISMATCH, line);
+    $ret 0;
+}
+
+# ad_static_integer(tw, base) -> 0; the leaf of an integer, bool or enum static: the constant, an enum constant only for that enum (and only
+# an enum constant for an enum type), checked against the range of the type.
+$fn:"ad_static_integer"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 val <- 0;
+    $var: int64 kind <- ad_integer_kind(tw);
+    $var: int64 etw <- 0;
+    $if (ad_is_string() != 0) {
+        dg_fail_id(MSG_TYPE_MISMATCH, fline);
+    }
+    val <- ad_const(fline);
+    etw <- st_get(SL_CE_TYPE);
+    $if ((ty_kind(etw) == TY_ENUM || ty_kind(tw) == TY_ENUM) && etw != tw) {
+        dg_fail_id(MSG_TYPE_MISMATCH, fline);
+    }
+    $if (kind != TY_BOOL && sz_fits(kind, val) == 0) {
+        dg_fail_id(MSG_CONST_RANGE, fline);
+    }
+    sd_leaf(base, mt_size(tw), SD_KIND_INT, val);
+    $ret 0;
+}
+
+# ad_string_leaf(base, wide) -> 0; the string literal at the cursor: its bytes go to the data pool, the leaf is the pool address (and, when
+# wide is set, the length follows as the second word).
+$fn:"ad_string_leaf"(int64 base, int64 wide) -> int64 {
+    $var: int64 off <- 0;
+    $var: int64 entry <- 0;
+    $var: int64 kind <- tc_kind();
+    $if (kind == TK_STR) {
+        off <- im_data_add(tc_ptr(), tc_len());
+        sd_leaf(base, 8, SD_KIND_DATA, off);
+        $if (wide != 0) {
+            sd_leaf(base + 8, 8, SD_KIND_INT, tc_len());
+        }
+    } $else {
+        entry <- ar_at(RG_STR, tc_value());
+        off <- im_data_add(entry + STR_HEAD, load_i64(entry));
+        sd_leaf(base, 8, SD_KIND_DATA, off);
+        $if (wide != 0) {
+            sd_leaf(base + 8, 8, SD_KIND_INT, load_i64(entry));
+        }
+    }
+    tc_next();
+    $ret 0;
+}
+
+# ad_is_string() -> 1 when the token at the cursor is a string literal of any spelling.
+$fn:"ad_is_string"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $ret kind == TK_STR || kind == TK_BYTESTR || kind == TK_CSTR;
+}
+
+# ad_static_path(rec, fline) -> the segment offset of  static { . field | [ constant ] }  with the cursor after the name; the type word of the
+# designated object is left in SL_AD_PATHTYPE. A path through anything but a struct field or an array element is static.initializer.
+$fn:"ad_static_path"(int64 rec, int64 fline) -> int64 {
+    $var: int64 off <- sm_get(rec, SM_ADDR);
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $var: int64 fld <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind == TK_OP_DOT || kind == TK_OP_LBRACK) {
+        tc_next();
+        $if (kind == TK_OP_DOT) {
+            $if (ty_kind(tw) != TY_STRUCT || tc_kind() != TK_IDENT) {
+                dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+            }
+            fld <- ag_field_find(ty_struct(tw), tc_ptr(), tc_len());
+            $if (fld == 0) {
+                tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
+            }
+            ag_layout(ty_struct(tw));
+            off <- off + sm_get(fld, SM_ADDR);
+            tw <- sm_get(fld, SM_TYPE);
+            tc_next();
+        } $else {
+            $if (ty_kind(tw) != TY_ARRAY) {
+                dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+            }
+            idx <- ad_const(tc_line());
+            $if (idx < 0 || idx >= mt_length(tw)) {
+                dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+            }
+            tc_expect(TK_OP_RBRACK);
+            off <- off + idx * mt_size(mt_elem(tw));
+            tw <- mt_elem(tw);
+        }
+        kind <- tc_kind();
+    }
+    st_set(SL_AD_PATHTYPE, tw);
+    $ret off;
+}
+
+# ad_static_address(tw, base, fline) -> 0; the leaf of  & name  at the cursor: the code address of a function for a function pointer of the same
+# type, the segment address of a static or of a field or element of one for a pointer of the matching type or ptr. Anything else is
+# static.initializer (a name that is neither) or type.mismatch.
+$fn:"ad_static_address"(int64 tw, int64 base, int64 fline) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 off <- 0;
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+    }
+    rec <- sm_find(tc_value(), 0, tc_ptr(), tc_len());
+    $if (rec == 0 || (sm_kind(rec) != SK_FN && sm_kind(rec) != SK_STATIC)) {
+        dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+    }
+    tc_next();
+    $if (sm_kind(rec) == SK_FN) {
+        $if (ty_kind(tw) != TY_FNPTR || ae_fn_type_of(rec) != tw) {
+            dg_fail_id(MSG_TYPE_MISMATCH, fline);
+        }
+        sd_leaf(base, 8, SD_KIND_CODE, sm_label(rec));
+        $ret 0;
+    }
+    off <- ad_static_path(rec, fline);
+    $if (tw != TY_PTR && tw != mt_ref(st_get(SL_AD_PATHTYPE))) {
+        dg_fail_id(MSG_TYPE_MISMATCH, fline);
+    }
+    sd_leaf(base, 8, SD_KIND_SEG, off);
+    $ret 0;
+}
+
+# ad_static_pointer(tw, base) -> 0; the leaf of a pointer or function pointer static: a string literal for ptr and &uint8, an address (see
+# ad_static_address), or the constant 0.
+$fn:"ad_static_pointer"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 val <- 0;
+    $if (tc_kind() == TK_OP_AMP) {
+        $ret ad_static_address(tw, base, fline);
+    }
+    $if (ad_is_string() != 0) {
+        $if (tw != TY_PTR && tw != mt_ref(TY_UINT8)) {
+            dg_fail_id(MSG_TYPE_MISMATCH, fline);
+        }
+        $ret ad_string_leaf(base, 0);
+    }
+    val <- ad_const(fline);
+    $if (val != 0 || ty_kind(st_get(SL_CE_TYPE)) == TY_ENUM) {
+        dg_fail_id(MSG_TYPE_MISMATCH, fline);
+    }
+    $ret 0;
+}
+
+# ad_pair_add(fld, mark) -> the address of a new entry (field record, token mark of its initializer) in the node region; entries added one
+# after the other are contiguous.
+$fn:"ad_pair_add"(int64 fld, int64 mark) -> int64 {
+    $var: int64 at <- ar_alloc(RG_FN, 16);
+    store_i64(at, fld);
+    store_i64(at + 8, mark);
+    $ret at;
+}
+
+# ad_pair_seen(first, count, fld) -> 1 when one of the count entries from first holds the field record.
+$fn:"ad_pair_seen"(int64 first, int64 count, int64 fld) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (load_i64(first + idx * 16) == fld) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# ad_pair_sort(first, count) -> 0; orders the entries by the byte offset of their field (insertion sort).
+$fn:"ad_pair_sort"(int64 first, int64 count) -> int64 {
+    $var: int64 idx <- 1;
+    $var: int64 pos <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 mark <- 0;
+    $while (idx < count) {
+        fld <- load_i64(first + idx * 16);
+        mark <- load_i64(first + idx * 16 + 8);
+        pos <- idx;
+        $while (pos > 0 && sm_get(load_i64(first + (pos - 1) * 16), SM_ADDR) > sm_get(fld, SM_ADDR)) {
+            store_i64(first + pos * 16, load_i64(first + (pos - 1) * 16));
+            store_i64(first + pos * 16 + 8, load_i64(first + (pos - 1) * 16 + 8));
+            pos <- pos - 1;
+        }
+        store_i64(first + pos * 16, fld);
+        store_i64(first + pos * 16 + 8, mark);
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# ad_struct_fields(srec, tline) -> the number of entries read; reads  { name : value , ... }  with the cursor on the opening brace (consumed
+# with the closing one): each field once, its initializer skipped and remembered by its token mark in the entries at SL_AD_SCRATCH.
+$fn:"ad_struct_fields"(int64 srec, int64 tline) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 at <- 0;
+    tc_next();
+    $while (tc_kind() != TK_OP_RBRACE) {
+        $if (tc_kind() != TK_IDENT) {
+            tc_expect(TK_IDENT);
+        }
+        fld <- ag_field_find(srec, tc_ptr(), tc_len());
+        $if (fld == 0) {
+            tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
+        }
+        $if (ad_pair_seen(first, count, fld) != 0) {
+            tc_fail(MSG_LITERAL_FIELD_DUPLICATE);
+        }
+        tc_next();
+        tc_expect(TK_OP_COLON);
+        at <- ad_pair_add(fld, tc_mark());
+        $if (count == 0) {
+            first <- at;
+        }
+        ad_skip_value();
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    st_set(SL_AD_SCRATCH, first);
+    $ret count;
+}
+
+# ad_static_struct(tw, base) -> 0; the leaves of a struct literal  S { f : e , ... }  for a static of the struct type tw: every field exactly
+# once (the literal rules), the initializers evaluated in field offset order whatever the order of writing.
+$fn:"ad_static_struct"(int64 tw, int64 base) -> int64 {
+    $var: int64 srec <- ty_struct(tw);
+    $var: int64 tline <- tc_line();
+    $var: int64 other <- 0;
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 end <- 0;
+    $if (tc_kind() != TK_IDENT || tc_peek() != TK_OP_LBRACE) {
+        ad_wrong_form(tline);
+    }
+    other <- ae_struct_rec(tc_value(), tc_ptr(), tc_len());
+    $if (other != srec) {
+        $if (other == 0) {
+            dg_fail_id(MSG_STATIC_INITIALIZER, tline);
+        }
+        dg_fail_id(MSG_TYPE_MISMATCH, tline);
+    }
+    ag_layout(srec);
+    tc_next();
+    count <- ad_struct_fields(srec, tline);
+    first <- st_get(SL_AD_SCRATCH);
+    $if (tc_kind() != TK_OP_RBRACE) {
+        tc_expect(TK_OP_RBRACE);
+    }
+    $if (count != sm_get(srec, SM_NPARAM)) {
+        dg_fail_id(MSG_LITERAL_FIELD_MISSING, tc_line());
+    }
+    tc_next();
+    end <- tc_mark();
+    ad_pair_sort(first, count);
+    $while (idx < count) {
+        fld <- load_i64(first + idx * 16);
+        tc_reset(load_i64(first + idx * 16 + 8));
+        ad_static_init(sm_get(fld, SM_TYPE), base + sm_get(fld, SM_ADDR));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# ad_static_repeat(tw, base, mark, tline) -> 0; the rest of a repeated literal  [ v ; N ] : the first element is stored, the element must be a
+# scalar and N must be the array length; the value is read again for every other element.
+$fn:"ad_static_repeat"(int64 tw, int64 base, int64 mark, int64 tline) -> int64 {
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 count <- 0;
+    $var: int64 idx <- 1;
+    $var: int64 end <- 0;
+    tc_next();
+    count <- ae_repeat_count(tc_line());
+    tc_expect(TK_OP_RBRACK);
+    end <- tc_mark();
+    $if (mt_is_scalar(elem) == 0) {
+        dg_fail_id(MSG_LITERAL_REPEAT_ELEMENT, tline);
+    }
+    $if (count != mt_length(tw)) {
+        dg_fail_id(MSG_LITERAL_ARRAY_LENGTH, tline);
+    }
+    $while (idx < count) {
+        tc_reset(mark);
+        ad_static_init(elem, base + idx * mt_size(elem));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# ad_static_array(tw, base) -> 0; the leaves of  [ a , b ]  or  [ v ; N ]  for a static of the array type tw.
+$fn:"ad_static_array"(int64 tw, int64 base) -> int64 {
+    $var: int64 tline <- tc_line();
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 count <- 1;
+    $var: int64 mark <- 0;
+    $if (tc_kind() != TK_OP_LBRACK) {
+        ad_wrong_form(tline);
+    }
+    tc_next();
+    mark <- tc_mark();
+    ad_static_init(elem, base);
+    $if (tc_kind() == TK_OP_SEMI) {
+        $ret ad_static_repeat(tw, base, mark, tline);
+    }
+    $while (tc_kind() == TK_OP_COMMA) {
+        tc_next();
+        $if (tc_kind() == TK_OP_RBRACK) {
+            $break;
+        }
+        ad_static_init(elem, base + count * mt_size(elem));
+        count <- count + 1;
+    }
+    tc_expect(TK_OP_RBRACK);
+    $if (count != mt_length(tw)) {
+        dg_fail_id(MSG_LITERAL_ARRAY_LENGTH, tline);
+    }
+    $ret 0;
+}
+
+# ad_static_init(tw, base) -> 0; the leaves of the constant initializer at the cursor for an object of the type tw at the segment offset base:
+# scalars, strings and addresses directly, struct and array literals recursively. Anything else is static.initializer at its first token.
+$fn:"ad_static_init"(int64 tw, int64 base) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 fline <- tc_line();
+    $if (kind == TY_STRUCT && ag_values() != 0) {
+        $ret ad_static_struct(tw, base);
+    }
+    $if (kind == TY_ARRAY) {
+        $ret ad_static_array(tw, base);
+    }
+    $if (kind == TY_SLICE) {
+        $if (tw != mt_str() || ad_is_string() == 0) {
+            ad_wrong_form(fline);
+        }
+        $ret ad_string_leaf(base, 1);
+    }
+    $if (kind == TY_PTR || kind == TY_REF || kind == TY_FNPTR) {
+        $ret ad_static_pointer(tw, base);
+    }
+    $if (ad_integer_kind(tw) != 0) {
+        $ret ad_static_integer(tw, base);
+    }
+    dg_fail_id(MSG_STATIC_INITIALIZER, fline);
+    $ret 0;
+}
+
+# ad_static_record(hash, name, len) -> the record the pre-scan made for the static; a name that is held by anything else or declared twice is
+# "name is already declared" at the name.
+$fn:"ad_static_record"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0 || sm_kind(rec) != SK_STATIC || sm_has(rec, SYF_DEFINED | SYF_CLAIMED) != 0) {
+        tc_fail(MSG_NAME_IS_ALREADY_DECLARED);
+    }
+    $ret rec;
+}
+
+# ad_static() -> 0; $static : type name [ <- initializer ] ;  with the cursor on $static. The initializer is evaluated into leaf records.
+$fn:"ad_static"() -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 rec <- 0;
+    tc_next();
+    tc_expect(TK_OP_COLON);
+    tw <- ty_parse();
+    $if (ty_kind(tw) == TY_VOID) {
+        tc_fail(MSG_VOID_IS_NOT_A_VALID_VARIABLE_TYPE);
+    }
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    $if (ty_is_typename(tc_ptr(), tc_len()) != 0) {
+        tc_fail(MSG_NAME_IS_A_RESERVED_TYPE_NAME);
+    }
+    rec <- ad_static_record(tc_value(), tc_ptr(), tc_len());
+    sm_flag(rec, SYF_DEFINED);
+    st_set(SL_FE_LASTREC, rec);
+    st_set(SL_CUR_LINE, tc_line());
+    tc_next();
+    $if (tc_kind() == TK_OP_ASSIGN) {
+        tc_next();
+        ad_static_init(tw, sm_get(rec, SM_ADDR));
+    }
+    tc_expect(TK_OP_SEMI);
+    $ret 0;
+}
+
+# ad_declaration() -> DK_ENUM or DK_STATIC after the declaration at the cursor was parsed and checked, 0 when the token starts neither.
 $fn:"ad_declaration"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (kind == TK_KW_ENUM && lv_on(FT_ENUMS) != 0) {
+        ad_enum();
+        $ret DK_ENUM;
+    }
+    $if (kind == TK_KW_STATIC && lv_on(FT_STATICS) != 0) {
+        ad_static();
+        $ret DK_STATIC;
+    }
     $ret 0;
 }

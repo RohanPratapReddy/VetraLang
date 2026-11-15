@@ -1,0 +1,11 @@
+$struct:A { uint8 a; uint16 b; }
+$struct:S { A p; A q; uint8 r; }
+$fn:"main"() -> int64 {
+    $var: S s;
+    $var: uint64 base <- &s as uint64;
+    $var: uint64 r <- $sizeof(S) * 3 + $alignof(S) * 5;
+    r += ((&s.p as uint64) - base) * 11;
+    r += ((&s.q as uint64) - base) * 15;
+    r += ((&s.r as uint64) - base) * 19;
+    $ret (r % 251) as int64;
+}

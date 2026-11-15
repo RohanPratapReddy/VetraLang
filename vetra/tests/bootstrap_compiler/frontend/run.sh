@@ -22,7 +22,7 @@ REFERENCE=${REFERENCE:-$PRIMITIVE}
 
 # the parts of the front end and everything it requires, in dependency order (a subset of order.txt; the full order may hold parts of
 # other owners that are not needed here)
-PARTS=${FRONTEND_PARTS:-"state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types memory_conversions prescan expression_parser expression_extensions memory_expressions statement_parser statement_extensions memory_statements declaration_parser declaration_extensions memory_declarations driver_check"}
+PARTS=${FRONTEND_PARTS:-"state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types memory_conversions aggregate_conversions prescan expression_parser expression_extensions memory_expressions aggregate_expressions statement_parser statement_extensions memory_statements aggregate_statements declaration_parser declaration_extensions memory_declarations aggregate_declarations driver_check"}
 
 # build_unit OUT.vtra MAIN.vtra [parts...] : amalgamates the parts, appends the main, writes the complete program
 build_unit() {
@@ -35,6 +35,7 @@ build_unit() {
     for bu_p in $bu_parts; do echo "$bu_p"; done > "$bu_dir/order.txt"
     sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$bu_dir" --out "$bu_dir/unit.vtra" > "$bu_dir/amalgam.log" 2>&1 || { cat "$bu_dir/amalgam.log"; return 1; }
     cp "$bu_dir/unit.vtra" "$bu_out"
+    awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate_types/probes/forward_stubs_front.vtra" >> "$bu_out" || return 1
     awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$bu_main" >> "$bu_out" || return 1
     rm -rf "$bu_dir"
 }

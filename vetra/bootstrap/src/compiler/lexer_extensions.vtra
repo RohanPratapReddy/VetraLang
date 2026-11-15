@@ -4,7 +4,7 @@
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
 # PROVIDES xl_*
 # lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of spec/level_one_a_grammar.md): character
-# literals, byte and c strings, integer suffixes, unicode escapes, the range and compound assignment operators and the import path. The
+# literals, byte and c strings, integer suffixes, unicode escapes, the range, scope and compound assignment operators and the import path. The
 # lexer calls these through the hooks of LADDER_INTERFACES.md section 7; every one answers "not mine" (0) at level 0 or when the feature of
 # its lexeme is off, so a level-0 compile executes only the early returns.
 
@@ -46,11 +46,17 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == CH_COLON && c2 == CH_COLON && lv_on(FT_ENUMS) != 0 && st_get(SL_XL_PATHMODE) == 0) {
+        $ret TK_OP_SCOPE + 512;
+    }
     $if (c == CH_DOT && c2 == CH_DOT && lv_on(FT_LITERALS) != 0) {
         $if (c3 == CH_EQ) {
             $ret TK_OP_DOTDOTEQ + 768;
         }
         $ret TK_OP_DOTDOT + 512;
+    }
+    $if (c == CH_EQ && c2 != CH_EQ && lv_on(FT_ENUMS) != 0) {
+        $ret TK_OP_ASSIGN + 256;
     }
     $if (lv_on(FT_ASSIGNOPS) == 0) {
         $ret 0;

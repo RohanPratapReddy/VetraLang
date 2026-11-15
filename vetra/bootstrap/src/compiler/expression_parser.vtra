@@ -25,10 +25,12 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
     $var: int64 node <- 0;
     $if (op == TK_OP_ANDAND) {
         right <- pe_climb(3);
+        aq_logical_check(left, right, line);
         $ret nd_new_full(ND_AND, line, TY_BOOL, left, right, 0);
     }
     $if (op == TK_OP_OROR) {
         right <- pe_climb(2);
+        aq_logical_check(left, right, line);
         $ret nd_new_full(ND_OR, line, TY_BOOL, left, right, 0);
     }
     right <- pe_climb(prec + 1);
@@ -128,6 +130,12 @@ $fn:"pe_primary"() -> int64 {
     $if (kind >= TK_KW_SYS_OPEN && kind <= TK_KW_SYS_EXIT) {
         $ret pe_sys(kind, line);
     }
+    $if (kind == TK_OP_LBRACK) {
+        node <- ae_array_literal(line);
+        $if (node != 0) {
+            $ret node;
+        }
+    }
     tc_fail(MSG_EXPECTED_AN_EXPRESSION);
     $ret 0;
 }
@@ -139,8 +147,13 @@ $fn:"pe_ident"() -> int64 {
     $var: int64 len <- tc_len();
     $var: int64 line <- tc_line();
     $var: int64 kind <- 0;
+    $var: int64 agn <- 0;
     tc_next();
     kind <- tc_kind();
+    agn <- ae_primary(kind, hash, name, len, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (kind == TK_OP_LPAREN) {
         $ret pe_call(hash, name, len, line);
     }
@@ -246,6 +259,7 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 id <- in_lookup(name, len);
     $var: int64 rec <- 0;
     $var: int64 args <- 0;
+    $var: int64 node <- 0;
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
@@ -264,7 +278,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (st_get(SL_FE_ARGC) != sm_get(rec, SM_NPARAM)) {
         tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL);
     }
-    $ret nd_new_full(ND_CALL, line, sm_get(rec, SM_TYPE), rec, args, st_get(SL_FE_ARGC));
+    args <- ae_wrap_args(args, rec, 0, line);
+    node <- nd_new_full(ND_CALL, line, sm_get(rec, SM_TYPE), rec, args, st_get(SL_FE_ARGC));
+    ae_call_result(node, line);
+    $ret node;
 }
 
 # pe_addr_of(line) -> the node of addr_of(name); the cursor stands on the opening parenthesis. The operand must be the name of a local

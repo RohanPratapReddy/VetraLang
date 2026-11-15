@@ -1,0 +1,61 @@
+$lang: 1;
+# diag.vtra : diagnostic records and the one-line report of the bootstrap libraries (language level 1c: by-value structs, struct results).
+# A Diag carries what a tool needs to report a problem; the file is an index into the caller's own table of names, so the report takes the
+# file name as text. The line goes to descriptor 2 through a Fmt (fmt.vtra) over a frame array.
+# Import: $import: $bt::diag;   (compile with --root bt=<this directory>; the module imports fmt itself)
+#
+#   $struct:Diag { uint32 code; uint32 line; uint32 file; str msg; }          size 32, msg at offset 16
+#   diag_make(uint32 code, uint32 line, uint32 file, str msg) -> Diag          the record as a value
+#   diag_report(Diag d, str file)                                              prints one line to descriptor 2 (below)
+#   diag_emit(uint32 code, uint32 line, str msg, str file)                     the same report from the loose values
+#
+# The line is exactly  [ERR_BOOT_  the code in decimal with at least three digits (leading zeros)  ]   the message   (  the file  :  the
+# line in decimal  )  and a line feed. The message and the file are written as given: a message longer than the 512 byte frame buffer is
+# written in pieces, the bytes are the same as for a short one. Nothing is returned; a failed write loses the line.
+
+$import: $bt::fmt;
+
+$struct:Diag {
+    uint32 code;
+    uint32 line;
+    uint32 file;
+    str msg;
+}
+
+$fn:"diag_make"(uint32 code, uint32 line, uint32 file, str msg) -> Diag {
+    $var: Diag d;
+    d.code <- code;
+    d.line <- line;
+    d.file <- file;
+    d.msg <- msg;
+    $ret d;
+}
+
+$fn:"diag_emit"(uint32 code, uint32 line, str msg, str file) {
+    $var: Arr[uint8:512] frame;
+    $var: Fmt out;
+    fmt_init(&out, frame.ptr, 512, 2);
+    fmt_str(&out, "[ERR_BOOT_");
+    $if (code < 100) {
+        fmt_byte(&out, '0' as uint8);
+    }
+    $if (code < 10) {
+        fmt_byte(&out, '0' as uint8);
+    }
+    fmt_u64(&out, code as uint64);
+    fmt_str(&out, "] ");
+    fmt_str(&out, msg);
+    fmt_str(&out, " (");
+    fmt_str(&out, file);
+    fmt_byte(&out, ':' as uint8);
+    fmt_u64(&out, line as uint64);
+    fmt_byte(&out, ')' as uint8);
+    fmt_nl(&out);
+    fmt_flush(&out);
+    $ret;
+}
+
+$fn:"diag_report"(Diag d, str file) {
+    diag_emit(d.code, d.line, d.msg, file);
+    $ret;
+}

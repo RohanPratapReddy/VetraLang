@@ -14,6 +14,9 @@
 #   INSN with {STR+K}  an address of the read-only data (the movabs of a string literal): K is the byte offset of the string in the data pool
 #                    (strings follow each other, each with its terminating NUL); the address 0x400000 + R + K is filled in once the code size is
 #                    known (R = round_up(176 + code size, 16), spec/primitive_code_layout.md section 1.2)
+#   INSN with {BSS+K}  an address in the writable segment (a static or buffer): K is its offset; the address B + K is filled in (B from the layout formulas
+#                    of spec/primitive_code_layout.md, with a data pool of DATA_BYTES bytes, default 0, from the environment)
+#   INSN with {ADDR+NAME}  the code address of the label NAME (0x400000 + 176 + its offset, the prelude included)
 #   .bytes HH HH ..  raw bytes, for the few encodings that as will not produce (the imm32 form of cmp for a small value)
 #   .stub NAME       the bytes of stubs/NAME.s, a complete GNU as file (the runtime stubs, assembled with their own labels)
 #   .ascii "..."     any other directive line is assembled as written (strings)
@@ -51,7 +54,13 @@ awk '
     if (line ~ /^\.stub[ \t]/) { print "T\t" line; next }
     if (line ~ /^\.bytes[ \t]/) { sub(/^\.bytes[ \t]+/, "", line); gsub(/[ \t]/, "", line); print "B\t" tolower(line); next }
     m = line; sub(/[ \t].*$/, "", m); op = line; sub(/^[^ \t]+[ \t]+/, "", op)
-    if ((m ~ /^j[a-z]+$/ || m == "call") && op ~ /^[A-Za-z_.][A-Za-z0-9_.]*$/) { print "J\t" m "\t" op; next }
+    if ((m ~ /^j[a-z]+$/ || m == "call") && op ~ /^[A-Za-z_.][A-Za-z0-9_.]*$/ && op !~ /^(r[0-9]+[dwb]?|[re]?[abcd]x|[re]?[sd]i|[re]?[sb]p)$/) { print "J\t" m "\t" op; next }
+    if (line ~ /\{BSS\+[0-9]+\}/) {
+        k = line; sub(/^.*\{BSS\+/, "", k); sub(/\}.*$/, "", k); sub(/\{BSS\+[0-9]+\}/, "0x1122334455667788", line); print "Z\t" line "\t" k; next
+    }
+    if (line ~ /\{ADDR\+[A-Za-z0-9_.]+\}/) {
+        k = line; sub(/^.*\{ADDR\+/, "", k); sub(/\}.*$/, "", k); sub(/\{ADDR\+[A-Za-z0-9_.]+\}/, "0x1122334455667788", line); print "Y\t" line "\t" k; next
+    }
     if (line ~ /\{STR\+[0-9]+\}/) {
         k = line; sub(/^.*\{STR\+/, "", k); sub(/\}.*$/, "", k); sub(/\{STR\+[0-9]+\}/, "0x1122334455667788", line); print "S\t" line "\t" k; next
     }
@@ -61,7 +70,7 @@ awk '
 # assemble every distinct instruction text once
 n=0
 : > "$W/hexmap"
-awk -F'\t' '$1 == "I" || $1 == "S" || $1 == "T" { print $2 } $1 == "J" { print $2 " ext_symbol" }' "$W/items" | sort -u > "$W/uniq"
+awk -F'\t' '$1 == "I" || $1 == "S" || $1 == "T" || $1 == "Z" || $1 == "Y" { print $2 } $1 == "J" { print $2 " ext_symbol" }' "$W/items" | sort -u > "$W/uniq"
 while IFS= read -r text; do
     n=$((n + 1))
     case $text in
@@ -75,7 +84,7 @@ while IFS= read -r text; do
 done < "$W/uniq"
 
 # lay out, resolve the labels and print
-awk -F'\t' -v prelude="$MODE" '
+awk -F'\t' -v prelude="$MODE" -v dbytes="${DATA_BYTES:-0}" '
 FNR == NR { hx[$1] = $2; next }
 { item[++cnt] = $0 }
 END {
@@ -84,7 +93,7 @@ END {
         split(item[i], f, "\t")
         if (f[1] == "L") { lab[f[2]] = off; continue }
         if (f[1] == "B") { b = f[2]; len[i] = length(b) / 2; byt[i] = b }
-        else if (f[1] == "I" || f[1] == "S" || f[1] == "T") { b = hx[f[2]]; if (b == "" && f[2] !~ /^\./) { print "asm_oracle: no bytes for " f[2] > "/dev/stderr"; exit 1 }; len[i] = length(b) / 2; byt[i] = b }
+        else if (f[1] == "I" || f[1] == "S" || f[1] == "T" || f[1] == "Z" || f[1] == "Y") { b = hx[f[2]]; if (b == "" && f[2] !~ /^\./) { print "asm_oracle: no bytes for " f[2] > "/dev/stderr"; exit 1 }; len[i] = length(b) / 2; byt[i] = b }
         else { b = hx[f[2] " ext_symbol"]; len[i] = length(b) / 2; byt[i] = b }
         pos[i] = off; off += len[i]
     }
@@ -100,6 +109,16 @@ END {
         }
         if (f[1] == "S") {
             r = int((176 + off + 15) / 16) * 16; a = 4194304 + r + f[3]
+            b = substr(b, 1, length(b) - 16) sprintf("%02x%02x%02x%02x00000000", a % 256, int(a / 256) % 256, int(a / 65536) % 256, int(a / 16777216) % 256)
+        }
+        if (f[1] == "Z") {
+            r = int((176 + off + 15) / 16) * 16; fz = int((r + dbytes + 15) / 16) * 16
+            a = int((4194304 + fz + 4095) / 4096) * 4096 + (fz % 4096) + f[3]
+            b = substr(b, 1, length(b) - 16) sprintf("%02x%02x%02x%02x00000000", a % 256, int(a / 256) % 256, int(a / 65536) % 256, int(a / 16777216) % 256)
+        }
+        if (f[1] == "Y") {
+            if (!(f[3] in lab)) { print "asm_oracle: unknown label " f[3] > "/dev/stderr"; exit 1 }
+            a = 4194304 + 176 + lab[f[3]]
             b = substr(b, 1, length(b) - 16) sprintf("%02x%02x%02x%02x00000000", a % 256, int(a / 256) % 256, int(a / 65536) % 256, int(a / 16777216) % 256)
         }
         out = out b

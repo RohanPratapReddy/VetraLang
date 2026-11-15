@@ -1,0 +1,19 @@
+$buf[uint8:16032] pool;
+$buf[uint8:16] z;
+$buf[uint8:16] r;
+$fn:"down"(ptr out, ptr s, int64 n) -> ptr {
+    $if (n == 0) {
+        store_i64(out, load_i64(s));
+        store_i64(out + 8, load_i64(s + 8));
+        $ret out;
+    }
+    $var: ptr nx <- pool + n * 16;
+    store_i64(nx, load_i64(s) + n);
+    store_i64(nx + 8, load_i64(s + 8) + 1);
+    down(out, nx, n - 1);
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    down(r, z, 1000);
+    $ret (load_i64(r) + load_i64(r + 8) * 3) % 251;
+}

@@ -1,0 +1,19 @@
+$fn:"add_one"(int64 x) -> int64 { $ret x + 1; }
+$fn:"double_it"(int64 x) -> int64 { $ret x * 2; }
+$fn:"square"(int64 x) -> int64 { $ret x * x; }
+$fn:"triple_plus_one"(int64 x) -> int64 { $ret x * 3 + 1; }
+$struct:P { int64 a; int64 b; }
+$fn:"swap_add"(P p, int64 k) -> P {
+    $var: P r;
+    r.a <- p.b + k;
+    r.b <- p.a;
+    $ret r;
+}
+$fn:"main"() -> int64 {
+    $var: $fn(P, int64) -> P f <- &swap_add;
+    $var: P x;
+    x.a <- 3;
+    x.b <- 5;
+    $var: P y <- f(x, 10);
+    $ret y.a * 10 + y.b + x.a;
+}

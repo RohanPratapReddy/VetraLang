@@ -17,11 +17,15 @@
 $fn:"ps_fields"(int64 srec) -> int64 {
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
+    $var: int64 line <- 0;
     $while (1) {
         $if (tc_kind() == TK_OP_RBRACE) {
             tc_next();
+            ag_struct_done(srec);
             $ret 0;
         }
+        ag_skip_var();
+        line <- tc_line();
         tw <- ty_lenient();
         $if (tw == 0 || tc_kind() != TK_IDENT) {
             $ret 1;
@@ -31,6 +35,7 @@ $fn:"ps_fields"(int64 srec) -> int64 {
             $ret 1;
         }
         sm_set(fld, SM_TYPE, tw);
+        ag_field_note(srec, fld, line);
         tc_next();
         $if (tc_kind() != TK_OP_SEMI) {
             $ret 1;
@@ -69,6 +74,7 @@ $fn:"ps_struct"(int64 pass) -> int64 {
             }
         }
     }
+    ag_struct_note(hash, name, len, tc_line());
     tc_next();
     $if (tc_kind() != TK_OP_LBRACE) {
         $ret 0;
@@ -235,6 +241,8 @@ $fn:"ps_scan"(int64 pass) -> int64 {
             depth <- ps_buf(pass);
         } $else $if (depth == 0 && kind == TK_KW_CONST) {
             depth <- ps_const(pass);
+        } $else $if (depth == 0 && (kind == TK_KW_ENUM || kind == TK_KW_STATIC) && ag_prescan(pass) != 0) {
+            depth <- 0;
         } $else {
             $if (kind == TK_OP_LBRACE) {
                 depth <- depth + 1;
@@ -251,9 +259,12 @@ $fn:"ps_scan"(int64 pass) -> int64 {
 # ps_run() -> 0; runs both passes over the whole unit and leaves the cursor on its first token.
 $fn:"ps_run"() -> int64 {
     tc_rewind();
+    ag_prescan_begin();
     ps_scan(0);
     tc_rewind();
     ps_scan(1);
     tc_rewind();
+    sd_layout();
+    ag_prescan_end();
     $ret 0;
 }

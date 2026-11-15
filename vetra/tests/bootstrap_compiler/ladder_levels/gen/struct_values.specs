@@ -1,0 +1,83 @@
+# name | structs | statements | result
+zero_filled_local_reads_zero | P{a:int64,b:int64} | d P s | ret s.a + s.b + 7
+zero_filled_narrow_fields_read_zero | P{a:uint8,b:uint16,c:uint32} | d P s | ret s.a + s.b + s.c + 3
+store_and_load_int64_field | P{a:int64} | d P s ; s.a=41 | ret s.a + 1
+store_and_load_uint8_field | P{a:uint8} | d P s ; s.a=200 | ret s.a
+store_and_load_uint16_field | P{a:uint16} | d P s ; s.a=40000 | ret s.a
+store_and_load_uint32_field | P{a:uint32} | d P s ; s.a=3000000000 | ret s.a
+store_and_load_int32_field | P{a:int32} | d P s ; s.a=2000000000 | ret s.a
+fields_do_not_overlap_uint8_int32_int64 | P{a:uint8,b:int32,c:int64} | d P s ; s.a=1 ; s.b=2 ; s.c=4 | ret s.a + s.b * 10 + s.c * 100
+fields_do_not_overlap_three_uint16 | P{a:uint16,b:uint16,c:uint16} | d P s ; s.a=1 ; s.b=2 ; s.c=3 | ret s.a + s.b * 16 + s.c * 256
+adjacent_uint8_fields_are_independent | P{a:uint8,b:uint8,c:uint8,d:uint8} | d P s ; s.a=1 ; s.b=2 ; s.c=4 ; s.d=8 | ret s.a + s.b + s.c + s.d
+store_to_one_field_leaves_the_others_zero | P{a:int64,b:int64,c:int64} | d P s ; s.b=9 | ret s.a * 100 + s.b * 10 + s.c
+overwrite_a_field | P{a:int64} | d P s ; s.a=1 ; s.a=2 ; s.a=3 | ret s.a
+field_expression_of_other_fields | P{a:int64,b:int64,c:int64} | d P s ; s.a=3 ; s.b=4 ; s.c=s.a * s.a + s.b * s.b | ret s.c
+narrow_field_from_expression_is_truncated | P{a:uint8,b:int64} | d P s ; s.b=300 ; s.a=s.b + 5 | ret s.a
+narrow_field_assigned_from_same_type_field | P{a:uint16,b:uint16} | d P s ; s.a=700 ; s.b=s.a | ret s.b
+sixteen_bit_field_keeps_both_bytes | P{a:uint16} | d P s ; s.a=257 | ret s.a
+copy_whole_struct_then_read | P{a:int64,b:int64} | d P s ; d P t ; s.a=5 ; s.b=6 ; t=s | ret t.a * 10 + t.b
+copy_is_independent_of_the_source | P{a:int64} | d P s ; d P t ; s.a=1 ; t=s ; s.a=2 | ret s.a * 10 + t.a
+copy_is_independent_of_the_destination | P{a:int64} | d P s ; d P t ; s.a=1 ; t=s ; t.a=9 | ret s.a * 10 + t.a
+declaration_initialised_by_copy | P{a:int64,b:uint8} | d P s ; s.a=11 ; s.b=22 ; i P t=s | ret t.a + t.b
+initialised_copy_is_independent | P{a:int64} | d P s ; s.a=3 ; i P t=s ; s.a=4 ; t.a=t.a + 1 | ret s.a * 10 + t.a
+copy_overwrites_every_field | P{a:int64,b:int64,c:int64} | d P s ; d P t ; t.a=1 ; t.b=2 ; t.c=3 ; s.a=7 ; t=s | ret t.a + t.b * 10 + t.c * 100
+copy_of_narrow_fields | P{a:uint8,b:uint16,c:uint32} | d P s ; d P t ; s.a=1 ; s.b=1000 ; s.c=100000 ; t=s | ret t.a + t.b % 100 + t.c % 1000
+self_assignment_changes_nothing | P{a:int64,b:uint8} | d P s ; s.a=8 ; s.b=9 ; s=s | ret s.a * 10 + s.b
+chain_of_copies | P{a:int64} | d P s ; d P t ; d P u ; s.a=5 ; t=s ; u=t ; s.a=6 ; t.a=7 | ret s.a * 100 + t.a * 10 + u.a
+copy_back_and_forth | P{a:int64,b:int64} | d P s ; d P t ; s.a=1 ; s.b=2 ; t=s ; t.a=3 ; s=t | ret s.a * 10 + s.b
+swap_two_structs_through_a_third | P{a:int64,b:int64} | d P s ; d P t ; d P u ; s.a=1 ; s.b=2 ; t.a=3 ; t.b=4 ; u=s ; s=t ; t=u | ret s.a + s.b * 2 + t.a * 4 + t.b * 8
+nested_struct_field_store_and_load | I{x:int64,y:int64};O{i:I,z:int64} | d O o ; o.i.x=3 ; o.i.y=5 ; o.z=7 | ret o.i.x + o.i.y * 10 + o.z * 100
+nested_struct_zero_filled | I{x:int64};O{i:I,z:int64} | d O o | ret o.i.x + o.z + 1
+nested_struct_fields_do_not_overlap | I{x:uint8,y:uint8};O{a:uint8,i:I,b:uint8} | d O o ; o.a=1 ; o.i.x=2 ; o.i.y=3 ; o.b=4 | ret o.a + o.i.x * 8 + o.i.y * 16 + o.b * 32
+copy_nested_member_struct | I{x:int64,y:int64};O{i:I,z:int64} | d O o ; d I c ; o.i.x=6 ; o.i.y=7 ; c=o.i | ret c.x * 10 + c.y
+assign_to_nested_member_struct | I{x:int64,y:int64};O{i:I,z:int64} | d O o ; d I c ; c.x=8 ; c.y=9 ; o.i=c | ret o.i.x * 10 + o.i.y + o.z
+nested_member_copy_is_independent | I{x:int64};O{i:I} | d O o ; d I c ; o.i.x=1 ; c=o.i ; o.i.x=2 | ret o.i.x * 10 + c.x
+copy_outer_copies_the_inner_struct | I{x:int64,y:int64};O{i:I,z:int64} | d O o ; d O p ; o.i.x=1 ; o.i.y=2 ; o.z=3 ; p=o ; o.i.x=9 | ret p.i.x + p.i.y * 10 + p.z * 100
+three_levels_of_nesting | A{v:int64};B{a:A,w:int64};C{b:B,u:int64} | d C c ; c.b.a.v=1 ; c.b.w=2 ; c.u=3 | ret c.b.a.v + c.b.w * 10 + c.u * 100
+three_levels_copy_whole | A{v:int64};B{a:A,w:int64};C{b:B,u:int64} | d C c ; d C e ; c.b.a.v=4 ; c.u=5 ; e=c ; c.b.a.v=0 | ret e.b.a.v * 10 + e.u + c.b.a.v
+two_nested_members_of_the_same_type | I{x:int64};O{p:I,q:I} | d O o ; o.p.x=1 ; o.q.x=2 | ret o.p.x * 10 + o.q.x
+swap_nested_members | I{x:int64};O{p:I,q:I} | d O o ; d I t ; o.p.x=3 ; o.q.x=4 ; t=o.p ; o.p=o.q ; o.q=t | ret o.p.x * 10 + o.q.x
+nested_struct_with_padding | I{a:uint8,b:int32};O{c:uint8,i:I,d:int64} | d O o ; o.c=1 ; o.i.a=2 ; o.i.b=3 ; o.d=4 | ret o.c + o.i.a * 8 + o.i.b * 16 + o.d * 32
+array_of_structs_store_and_load | P{a:int64,b:int64} | da P 3 a ; a[0].a=1 ; a[1].a=2 ; a[2].a=3 ; a[2].b=4 | ret a[0].a + a[1].a * 10 + a[2].a * 100 + a[2].b * 1000
+array_of_structs_zero_filled | P{a:int64} | da P 4 a | ret a[0].a + a[3].a + 5
+array_of_structs_elements_are_independent | P{a:uint8,b:uint8} | da P 3 a ; a[1].b=5 | ret a[0].a + a[0].b + a[1].a + a[1].b * 10 + a[2].a + a[2].b
+array_of_structs_with_padding_stride | P{a:uint8,b:int32} | da P 3 a ; a[0].a=1 ; a[0].b=2 ; a[1].a=3 ; a[1].b=4 ; a[2].a=5 ; a[2].b=6 | ret a[0].a + a[0].b * 2 + a[1].a * 4 + a[1].b * 8 + a[2].a * 16 + a[2].b * 32
+copy_struct_into_array_element | P{a:int64,b:int64} | da P 3 a ; d P s ; s.a=7 ; s.b=8 ; a[1]=s | ret a[0].a + a[1].a * 10 + a[1].b * 100 + a[2].a
+copy_array_element_out | P{a:int64,b:int64} | da P 3 a ; d P s ; a[2].a=4 ; a[2].b=5 ; s=a[2] | ret s.a * 10 + s.b
+copy_between_array_elements | P{a:int64} | da P 3 a ; a[0].a=6 ; a[2]=a[0] ; a[0].a=1 | ret a[0].a * 10 + a[2].a
+copy_out_is_independent_of_the_array | P{a:int64} | da P 2 a ; d P s ; a[1].a=1 ; s=a[1] ; a[1].a=2 | ret a[1].a * 10 + s.a
+array_of_structs_of_nested_structs | I{x:int64};O{i:I,y:int64} | da O 2 a ; a[0].i.x=1 ; a[1].i.x=2 ; a[1].y=3 | ret a[0].i.x + a[1].i.x * 10 + a[1].y * 100
+array_of_one_struct | P{a:int64} | da P 1 a ; a[0].a=9 | ret a[0].a
+struct_with_an_array_field_store_load | P{n:int64,v:Arr[uint8:4]} | d P s ; s.n=1 ; s.v[0]=2 ; s.v[3]=4 | ret s.n + s.v[0] * 10 + s.v[1] * 100 + s.v[3] * 1000
+struct_with_an_array_field_copy | P{v:Arr[int64:3]} | d P s ; d P t ; s.v[0]=1 ; s.v[1]=2 ; s.v[2]=3 ; t=s ; s.v[1]=0 | ret t.v[0] + t.v[1] * 10 + t.v[2] * 100 + s.v[1]
+struct_with_two_array_fields | P{a:Arr[uint8:3],b:Arr[uint16:2]} | d P s ; s.a[2]=1 ; s.b[0]=1000 ; s.b[1]=7 | ret s.a[2] + s.b[0] % 100 + s.b[1]
+pointer_to_struct_reads_the_target | P{a:int64,b:int64} | d P s ; r p=s ; s.a=3 ; s.b=4 | ret p.a * 10 + p.b
+pointer_to_struct_writes_the_target | P{a:int64,b:int64} | d P s ; r p=s ; p.a=5 ; p.b=6 | ret s.a * 10 + s.b
+pointer_write_then_read_through_both | P{a:int64} | d P s ; r p=s ; p.a=1 ; s.a=s.a + 1 ; p.a=p.a + 1 | ret s.a * 10 + p.a
+pointer_to_nested_member | I{x:int64};O{i:I,z:int64} | d O o ; r p=o ; p.i.x=3 ; p.z=4 | ret o.i.x * 10 + o.z
+pointer_to_array_element_struct | P{a:int64,b:int64} | da P 3 a ; r p=a[1] ; p.a=2 ; p.b=3 | ret a[0].a + a[1].a * 10 + a[1].b * 100 + a[2].a
+pointer_to_a_member_struct | I{x:int64,y:int64};O{i:I,z:int64} | d O o ; r p=o.i ; p.x=1 ; p.y=2 | ret o.i.x + o.i.y * 10 + o.z
+copy_through_a_pointer_into_a_struct | P{a:int64,b:int64} | d P s ; d P t ; r p=s ; s.a=4 ; s.b=5 ; t=*p | ret t.a * 10 + t.b
+store_a_struct_through_a_pointer | P{a:int64,b:int64} | d P s ; d P t ; r p=s ; t.a=6 ; t.b=7 ; *p=t | ret s.a * 10 + s.b
+copy_through_a_pointer_is_independent | P{a:int64} | d P s ; d P t ; r p=s ; s.a=1 ; t=*p ; s.a=2 | ret t.a * 10 + s.a
+two_pointers_to_the_same_struct | P{a:int64} | d P s ; r p=s ; r q=s ; p.a=2 ; q.a=q.a * 5 | ret s.a + p.a + q.a
+pointer_to_struct_with_narrow_fields | P{a:uint8,b:uint16,c:uint32} | d P s ; r p=s ; p.a=1 ; p.b=2 ; p.c=3 | ret s.a + s.b * 8 + s.c * 64
+sizeof_of_a_struct_with_padding | P{a:uint8,b:int32,c:int64} | d P s | ret sizeof:P
+sizeof_of_a_nested_struct | I{a:uint8,b:int32};O{c:uint8,i:I} | d O o | ret sizeof:O * 10 + sizeof:I
+sizeof_of_a_struct_with_an_array | P{a:uint8,v:Arr[uint16:3]} | d P s | ret sizeof:P
+sizeof_of_a_struct_of_one_byte | P{a:uint8} | d P s | ret sizeof:P + s.a
+struct_of_nine_bytes_crosses_the_slot | P{a:uint8,b:uint8,c:uint8,d:uint8,e:uint8,f:uint8,g:uint8,h:uint8,i:uint8} | d P s ; d P t ; s.a=1 ; s.i=9 ; t=s | ret t.a + t.i
+struct_of_three_slots_copy | P{a:int64,b:int64,c:int64} | d P s ; d P t ; s.a=1 ; s.b=2 ; s.c=3 ; t=s | ret t.a + t.b * 10 + t.c * 100
+struct_of_five_slots_copy_and_modify | P{a:int64,b:int64,c:int64,d:int64,e:int64} | d P s ; d P t ; s.e=5 ; s.a=1 ; t=s ; t.c=3 | ret t.a + t.c * 10 + t.e * 100 + s.c
+struct_of_a_hundred_bytes | P{v:Arr[uint8:100]} | d P s ; d P t ; s.v[0]=1 ; s.v[99]=2 ; t=s | ret t.v[0] + t.v[99] * 10 + t.v[50]
+struct_of_a_thousand_bytes | P{v:Arr[uint8:1000]} | d P s ; d P t ; s.v[0]=3 ; s.v[999]=4 ; t=s ; s.v[999]=0 | ret t.v[0] + t.v[999] * 10 + s.v[999]
+two_structs_of_different_types | P{a:int64};Q{b:int64,c:int64} | d P s ; d Q t ; s.a=1 ; t.b=2 ; t.c=3 | ret s.a + t.b * 10 + t.c * 100
+two_locals_of_one_type_keep_their_own_fields | P{a:int64,b:int64} | d P s ; d P t ; s.a=1 ; t.a=2 ; s.b=3 ; t.b=4 | ret s.a + t.a * 2 + s.b * 4 + t.b * 8
+declare_after_use_of_another_struct | P{a:int64};Q{b:int64} | d P s ; s.a=5 ; d Q t ; t.b=s.a + 1 | ret t.b
+field_value_feeds_another_struct | P{a:int64,b:int64} | d P s ; d P t ; s.a=2 ; s.b=3 ; t.a=s.b ; t.b=s.a | ret t.a * 10 + t.b
+struct_field_in_arithmetic_with_narrow_field | P{a:int64,b:uint8} | d P s ; s.a=100 ; s.b=50 | ret s.a + s.b
+function_free_main_returns_modulo | P{a:int64} | d P s ; s.a=1000 | ret s.a
+largest_alignment_struct_with_pointer_field | P{a:uint8,p:ptr} | d P s ; s.a=3 | ret s.a + sizeof:P
+struct_with_bool_field | P{a:uint8,b:uint8} | d P s ; s.a=1 ; s.b=1 | ret s.a + s.b
+struct_with_an_array_of_structs_field | Q{x:int64,y:uint8};P{n:int64,v:Arr[Q:3]} | d P s ; s.n=1 ; s.v[0].x=2 ; s.v[2].x=3 ; s.v[2].y=4 | ret s.n + s.v[0].x * 10 + s.v[2].x * 100 + s.v[2].y * 1000
+copy_struct_with_an_array_of_structs_field | Q{x:int64};P{v:Arr[Q:2]} | d P s ; d P t ; s.v[1].x=5 ; t=s ; s.v[1].x=0 | ret t.v[1].x + s.v[1].x * 10

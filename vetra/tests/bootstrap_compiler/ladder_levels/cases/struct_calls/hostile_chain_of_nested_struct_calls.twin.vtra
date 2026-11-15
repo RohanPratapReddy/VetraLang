@@ -1,0 +1,17 @@
+$buf[uint8:16] bufa;
+$buf[uint8:16] bufb;
+$fn:"inc"(ptr out, ptr s) -> ptr {
+    store_i64(out, load_i64(s) + 1);
+    store_i64(out + 8, load_i64(s + 8) + 2);
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 100) {
+        inc(bufb, bufa);
+        store_i64(bufa, load_i64(bufb));
+        store_i64(bufa + 8, load_i64(bufb + 8));
+        i <- i + 1;
+    }
+    $ret (load_i64(bufa) + load_i64(bufa + 8)) % 251;
+}

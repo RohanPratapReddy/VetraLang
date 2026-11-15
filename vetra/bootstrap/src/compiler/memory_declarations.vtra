@@ -28,6 +28,10 @@ $fn:"xb_line"() -> int64 {
 # first parameter.
 $fn:"xb_param_slot"(int64 count, int64 tw) -> int64 {
     $var: int64 slot <- 0;
+    $var: int64 agn <- ad_param_slot(count, tw);
+    $if (agn >= 0) {
+        $ret agn;
+    }
     $if (lv_level() == 0) {
         $ret count;
     }
@@ -41,6 +45,10 @@ $fn:"xb_param_slot"(int64 count, int64 tw) -> int64 {
 # xb_param_slots(count) -> the number of frame slots of the parameters of a list with count parameters (the value for SL_FE_LOCALS); the
 # parameter count is kept for xb_param_count.
 $fn:"xb_param_slots"(int64 count) -> int64 {
+    $var: int64 agn <- ad_param_slots(count);
+    $if (agn >= 0) {
+        $ret agn;
+    }
     $if (lv_level() == 0) {
         $ret count;
     }
@@ -61,7 +69,7 @@ $fn:"xb_param_count"(int64 slots) -> int64 {
 
 # xb_param_check(tw) -> 0; an array parameter is "array.value" at the type name.
 $fn:"xb_param_check"(int64 tw) -> int64 {
-    $if (lv_level() != 0 && ty_kind(tw) == TY_ARRAY) {
+    $if (lv_level() != 0 && ty_kind(tw) == TY_ARRAY && ag_values() == 0) {
         dg_fail_id(MSG_ARRAY_BY_VALUE, st_get(SL_XB_LINE));
     }
     $ret 0;

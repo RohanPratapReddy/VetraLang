@@ -1,0 +1,18 @@
+$buf[uint8:48] arr;
+$buf[uint8:16] pc;
+$fn:"f"(ptr s) -> int64 {
+    store_i64(s, load_i64(s) + 1000);
+    $ret load_i64(s) + load_i64(s + 8) * 2;
+}
+$fn:"main"() -> int64 {
+    store_i64(arr, 1);
+    store_i64(arr + 8, 2);
+    store_i64(arr + 16, 3);
+    store_i64(arr + 24, 4);
+    store_i64(arr + 32, 5);
+    store_i64(arr + 40, 6);
+    store_i64(pc, load_i64(arr + 16));
+    store_i64(pc + 8, load_i64(arr + 24));
+    $var: int64 r <- f(pc);
+    $ret (r + load_i64(arr + 16) + load_i64(arr + 40)) % 251;
+}

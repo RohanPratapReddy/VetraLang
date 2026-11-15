@@ -1,0 +1,1033 @@
+# hand cases of the aggregate hooks (format: ../aggregate_group.sh); every listing is assembled by GNU as
+@case code_address_of_main
+@head
+slots 1
+a_code_address 1
+@tail
+@asm
+@pro 16
+.bytes 48 b8 0d 01 40 00 00 00 00 00
+@epi
+
+@end
+@case return_copy_small_slot
+@head
+slots 1
+a_return_copy 0 16
+@tail
+@asm
+@pro 16
+mov rsi, rax
+mov rdi, [rbp-8]
+mov ecx, 16
+rep movsb
+mov rax, [rbp-8]
+@epi
+
+@end
+@case return_copy_far_slot_uses_the_long_displacement
+@head
+slots 21
+a_return_copy 20 24
+@tail
+@asm
+@pro 176
+mov rsi, rax
+mov rdi, [rbp-168]
+mov ecx, 24
+rep movsb
+mov rax, [rbp-168]
+@epi
+
+@end
+@case return_copy_last_short_slot
+@head
+slots 16
+a_return_copy 15 8
+@tail
+@asm
+@pro 128
+mov rsi, rax
+mov rdi, [rbp-128]
+mov ecx, 8
+rep movsb
+mov rax, [rbp-128]
+@epi
+
+@end
+@case return_copy_first_long_slot
+@head
+slots 17
+a_return_copy 16 8
+@tail
+@asm
+@pro 144
+mov rsi, rax
+mov rdi, [rbp-136]
+mov ecx, 8
+rep movsb
+mov rax, [rbp-136]
+@epi
+
+@end
+@case return_copy_of_a_large_size
+@head
+slots 1
+a_return_copy 0 65536
+@tail
+@asm
+@pro 16
+mov rsi, rax
+mov rdi, [rbp-8]
+mov ecx, 65536
+rep movsb
+mov rax, [rbp-8]
+@epi
+
+@end
+@case repeat_bytes
+@head
+slots 4
+int 7
+a_repeat 1 3 5 1
+@tail
+@asm
+@pro 32
+mov eax, 7
+lea rdi, [rbp-32]
+mov ecx, 5
+rep stosb
+@epi
+
+@end
+@case repeat_halves
+@head
+slots 4
+a_repeat 1 3 5 2
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-32]
+mov ecx, 5
+rep stosw
+@epi
+
+@end
+@case repeat_dwords
+@head
+slots 4
+a_repeat 1 3 5 4
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-32]
+mov ecx, 5
+rep stosd
+@epi
+
+@end
+@case repeat_words
+@head
+slots 4
+a_repeat 1 3 5 8
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-32]
+mov ecx, 5
+rep stosq
+@epi
+
+@end
+@case repeat_block_at_the_short_limit
+@head
+slots 16
+a_repeat 0 16 100 8
+@tail
+@asm
+@pro 128
+lea rdi, [rbp-128]
+mov ecx, 100
+rep stosq
+@epi
+
+@end
+@case repeat_block_past_the_short_limit
+@head
+slots 17
+a_repeat 0 17 100 8
+@tail
+@asm
+@pro 144
+lea rdi, [rbp-136]
+mov ecx, 100
+rep stosq
+@epi
+
+@end
+@case repeat_of_a_large_count
+@head
+slots 8192
+a_repeat 0 8192 65536 8
+@tail
+@asm
+@pro 65536
+lea rdi, [rbp-65536]
+mov ecx, 65536
+rep stosq
+@epi
+
+@end
+@case field_address_zero_emits_nothing
+@head
+a_field_address 0
+@tail
+@asm
+@pro 0
+@epi
+
+@end
+@case field_address_short
+@head
+a_field_address 8
+@tail
+@asm
+@pro 0
+lea rax, [rax+8]
+@epi
+
+@end
+@case field_address_largest_short
+@head
+a_field_address 127
+@tail
+@asm
+@pro 0
+lea rax, [rax+127]
+@epi
+
+@end
+@case field_address_smallest_long
+@head
+a_field_address 128
+@tail
+@asm
+@pro 0
+lea rax, [rax+128]
+@epi
+
+@end
+@case field_address_large
+@head
+a_field_address 70000
+@tail
+@asm
+@pro 0
+lea rax, [rax+70000]
+@epi
+
+@end
+@case field_address_largest_disp32
+@head
+a_field_address 2147483647
+@tail
+@asm
+@pro 0
+lea rax, [rax+2147483647]
+@epi
+
+@end
+@case field_address_beyond_disp32_adds_a_register
+@head
+a_field_address 2147483648
+@tail
+@asm
+@pro 0
+.bytes 48 b9 00 00 00 80 00 00 00 00
+add rax, rcx
+@epi
+
+@end
+@case indirect_call_one_argument
+@head
+slots 1
+int 5
+call_arg
+local_load 0
+a_call_pointer 1
+depth 0
+@tail
+@asm
+@pro 16
+mov eax, 5
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop rdi
+call r11
+@epi
+
+@end
+@case indirect_call_no_arguments
+@head
+slots 1
+local_load 0
+a_call_pointer 0
+@tail
+@asm
+@pro 16
+mov rax, [rbp-8]
+mov r11, rax
+call r11
+@epi
+
+@end
+@case indirect_call_three_arguments
+@head
+slots 1
+int 1
+call_arg
+int 2
+call_arg
+int 3
+call_arg
+local_load 0
+a_call_pointer 3
+depth 0
+@tail
+@asm
+@pro 16
+mov eax, 1
+push rax
+mov eax, 2
+push rax
+mov eax, 3
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop rdx
+pop rsi
+pop rdi
+call r11
+@epi
+
+@end
+@case indirect_call_six_arguments
+@head
+slots 1
+int 1
+call_arg
+int 2
+call_arg
+int 3
+call_arg
+int 4
+call_arg
+int 5
+call_arg
+int 6
+call_arg
+local_load 0
+a_call_pointer 6
+depth 0
+@tail
+@asm
+@pro 16
+mov eax, 1
+push rax
+mov eax, 2
+push rax
+mov eax, 3
+push rax
+mov eax, 4
+push rax
+mov eax, 5
+push rax
+mov eax, 6
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop r9
+pop r8
+pop rcx
+pop rdx
+pop rsi
+pop rdi
+call r11
+@epi
+
+@end
+@case indirect_call_with_one_waiting_temporary_gets_a_pad
+@head
+slots 1
+int 9
+call_arg
+int 5
+call_arg
+local_load 0
+a_call_pointer 1
+depth 1
+@tail
+@asm
+@pro 16
+mov eax, 9
+push rax
+mov eax, 5
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop rdi
+sub rsp, 8
+call r11
+add rsp, 8
+@epi
+
+@end
+@case indirect_call_with_two_waiting_temporaries_needs_no_pad
+@head
+slots 1
+int 9
+call_arg
+int 8
+call_arg
+int 5
+call_arg
+local_load 0
+a_call_pointer 1
+depth 2
+@tail
+@asm
+@pro 16
+mov eax, 9
+push rax
+mov eax, 8
+push rax
+mov eax, 5
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop rdi
+call r11
+@epi
+
+@end
+@case indirect_call_seven_slots_with_a_stack_argument
+@head
+slots 1
+a_call_open 7
+int 1
+call_arg
+int 2
+call_arg
+int 3
+call_arg
+int 4
+call_arg
+int 5
+call_arg
+int 6
+call_arg
+int 7
+call_stack_arg 7
+local_load 0
+a_call_pointer 7
+depth 0
+@tail
+@asm
+@pro 16
+sub rsp, 16
+mov eax, 1
+push rax
+mov eax, 2
+push rax
+mov eax, 3
+push rax
+mov eax, 4
+push rax
+mov eax, 5
+push rax
+mov eax, 6
+push rax
+mov eax, 7
+mov [rsp+48], rax
+mov rax, [rbp-8]
+mov r11, rax
+pop r9
+pop r8
+pop rcx
+pop rdx
+pop rsi
+pop rdi
+call r11
+add rsp, 16
+@epi
+
+@end
+@case indirect_call_eight_slots_area_without_pad
+@head
+slots 1
+a_call_open 8
+int 1
+call_arg
+int 2
+call_arg
+int 3
+call_arg
+int 4
+call_arg
+int 5
+call_arg
+int 6
+call_arg
+int 7
+call_stack_arg 7
+int 8
+call_stack_arg 8
+local_load 0
+a_call_pointer 8
+depth 0
+@tail
+@asm
+@pro 16
+sub rsp, 16
+mov eax, 1
+push rax
+mov eax, 2
+push rax
+mov eax, 3
+push rax
+mov eax, 4
+push rax
+mov eax, 5
+push rax
+mov eax, 6
+push rax
+mov eax, 7
+mov [rsp+48], rax
+mov eax, 8
+mov [rsp+56], rax
+mov rax, [rbp-8]
+mov r11, rax
+pop r9
+pop r8
+pop rcx
+pop rdx
+pop rsi
+pop rdi
+call r11
+add rsp, 16
+@epi
+
+@end
+@case code_address_of_a_later_function
+@head
+a_code_address 2
+fn_end 0
+fn_begin 2 0
+int 1
+ret 0
+@tail
+@asm
+@pro 0
+mov rax, {ADDR+fn2}
+@epi
+fn2:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+mov eax, 1
+jmp epi2
+epi2:
+leave
+ret
+
+@end
+@case walker_repeat_of_int_values_fills_a_block
+@head
+ty a array @i32 5
+nd v INT @i64 7 0 0 0
+nd r ARRAY_REPEAT @a @v 5 4 2
+te_expr @r
+@tail
+@asm
+@pro 48
+lea rdi, [rbp-40]
+xor eax, eax
+mov ecx, 3
+rep stosq
+mov eax, 7
+lea rdi, [rbp-40]
+mov ecx, 5
+rep stosd
+lea rax, [rbp-40]
+@epi
+
+@end
+@case walker_array_literal_stores_each_element
+@head
+ty a array @i64 3
+nd c1 INT @i64 1 0 0 0
+nd c2 INT @i64 2 0 0 0
+nd c3 INT @i64 3 0 0 0
+nd i1 AGG_ITEM @i64 @c1 0 0 0
+nd i2 AGG_ITEM @i64 @c2 8 0 0
+nd i3 AGG_ITEM @i64 @c3 16 0 0
+link @i1 @i2
+link @i2 @i3
+nd l ARRAY_LIT @a @i1 3 0 0
+te_expr @l
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-24]
+xor eax, eax
+mov ecx, 3
+rep stosq
+mov eax, 1
+push rax
+lea rax, [rbp-24]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+mov eax, 2
+push rax
+lea rax, [rbp-24]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+mov eax, 3
+push rax
+lea rax, [rbp-24]
+lea rax, [rax+16]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+lea rax, [rbp-24]
+@epi
+
+@end
+@case walker_struct_literal_matches_the_worked_sequence
+@head
+ty s struct 16 8
+nd c3 INT @i64 3 0 0 0
+nd c9 INT @i64 9 0 0 0
+nd i1 AGG_ITEM @i32 @c3 0 0 0
+nd i2 AGG_ITEM @i64 @c9 8 0 0
+link @i1 @i2
+nd l AGG_LIT @s @i1 2 0 4
+te_expr @l
+@tail
+@asm
+@pro 48
+lea rdi, [rbp-48]
+xor eax, eax
+mov ecx, 2
+rep stosq
+mov eax, 3
+movsxd rax, eax
+push rax
+lea rax, [rbp-48]
+mov rcx, rax
+pop rax
+mov [rcx], eax
+mov eax, 9
+push rax
+lea rax, [rbp-48]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+lea rax, [rbp-48]
+@epi
+
+@end
+@case walker_struct_copy_into_a_private_temporary
+@head
+ty s struct 16 8
+nd sv LOCAL @s 1 0 0 0
+nd cp AGG_COPY @s @sv 0 0 5
+te_expr @cp
+@tail
+@asm
+@pro 64
+lea rax, [rbp-24]
+push rax
+lea rax, [rbp-56]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+lea rax, [rbp-56]
+@epi
+
+@end
+@case walker_field_load_of_a_struct_local
+@head
+ty s struct 16 8
+nd sv LOCAL @s 1 0 0 0
+nd f SFIELD @i32 @sv 4 1 0
+te_expr @f
+@tail
+@asm
+@pro 0
+lea rax, [rbp-24]
+lea rax, [rax+4]
+movsxd rax, dword ptr [rax]
+@epi
+
+@end
+@case walker_field_at_offset_zero_has_no_lea
+@head
+ty s struct 16 8
+nd sv LOCAL @s 1 0 0 0
+nd f SFIELD @i64 @sv 0 0 0
+te_expr @f
+@tail
+@asm
+@pro 0
+lea rax, [rbp-24]
+mov rax, qword ptr [rax]
+@epi
+
+@end
+@case walker_field_store_through_the_field_address
+@head
+ty s struct 16 8
+nd sv LOCAL @s 1 0 0 0
+nd f SFIELD @i64 @sv 8 1 0
+nd v INT @i64 5 0 0 0
+nd st MEM_STORE @i64 @f @v 0 0
+te_stmt @st
+@tail
+@asm
+@pro 0
+mov eax, 5
+push rax
+lea rax, [rbp-24]
+lea rax, [rax+8]
+mov rcx, rax
+pop rax
+mov [rcx], rax
+@epi
+
+@end
+@case walker_struct_assignment_copies_the_whole_object
+@head
+ty s struct 16 8
+nd a LOCAL @s 1 0 0 0
+nd b LOCAL @s 4 0 0 0
+nd st MEM_STORE @s @a @b 0 0
+te_stmt @st
+@tail
+@asm
+@pro 0
+lea rax, [rbp-48]
+push rax
+lea rax, [rbp-24]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+@epi
+
+@end
+@case walker_bare_struct_declaration_is_zero_filled
+@head
+ty s struct 16 8
+nd v VAR @s 1 0 0 0
+te_stmt @v
+@tail
+@asm
+@pro 32
+lea rdi, [rbp-24]
+xor eax, eax
+mov ecx, 2
+rep stosq
+@epi
+
+@end
+@case walker_struct_declaration_with_initializer_copies
+@head
+ty s struct 16 8
+nd src LOCAL @s 1 0 0 0
+nd v VAR @s 3 @src 0 0
+te_stmt @v
+@tail
+@asm
+@pro 48
+lea rax, [rbp-24]
+push rax
+lea rax, [rbp-40]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+@epi
+
+@end
+@case walker_aggregate_parameter_is_loaded_not_addressed
+@head
+ty s struct 16 8
+nd p PARAM @s 0 0 0 0
+nd f SFIELD @i64 @p 8 1 0
+te_expr @f
+@tail
+@asm
+@pro 0
+mov rax, [rbp-8]
+lea rax, [rax+8]
+mov rax, qword ptr [rax]
+@epi
+
+@end
+@case walker_call_with_an_aggregate_result_passes_the_hidden_pointer
+@head
+ty s struct 16 8
+fn_record callee 1
+nd a INT @i64 5 0 0 0
+nd c CALL @s @callee @a 1 5
+te_expr @c
+@tail
+@asm
+@pro 48
+lea rax, [rbp-48]
+push rax
+mov eax, 5
+push rax
+pop rsi
+pop rdi
+call main
+@epi
+
+@end
+@case walker_call_with_a_copied_aggregate_argument
+@head
+ty s struct 16 8
+fn_record callee 1
+nd sv LOCAL @s 1 0 0 0
+nd cp AGG_COPY @s @sv 0 0 5
+nd c CALL @i64 @callee @cp 1 0
+te_expr @c
+@tail
+@asm
+@pro 64
+lea rax, [rbp-24]
+push rax
+lea rax, [rbp-56]
+mov rdi, rax
+pop rsi
+mov ecx, 16
+rep movsb
+lea rax, [rbp-56]
+push rax
+pop rdi
+call main
+@epi
+
+@end
+@case walker_indirect_call_matches_the_worked_sequence
+@head
+slots 1
+nd p LOCAL @i64 0 0 0 0
+nd a INT @i64 5 0 0 0
+nd c CALL_INDIRECT @i64 @p @a 1 0
+te_expr @c
+@tail
+@asm
+@pro 16
+mov eax, 5
+push rax
+mov rax, [rbp-8]
+mov r11, rax
+pop rdi
+call r11
+@epi
+
+@end
+@case walker_function_address_of_main
+@head
+fn_record callee 1
+nd a FNADDR @i64 @callee 0 0 0
+te_expr @a
+@tail
+@asm
+@pro 0
+.bytes 48 b8 0d 01 40 00 00 00 00 00
+@epi
+
+@end
+@case walker_return_of_a_struct_copies_through_the_result_pointer
+@head
+ty s struct 16 8
+slots 4
+nd sv LOCAL @s 2 0 0 0
+nd r RET @s @sv 0 0 0
+te_stmt @r
+@tail
+@asm
+@pro 32
+lea rax, [rbp-32]
+mov rsi, rax
+mov rdi, [rbp-8]
+mov ecx, 16
+rep movsb
+mov rax, [rbp-8]
+jmp epilogue_main
+epilogue_main:
+leave
+ret
+
+@end
+@case walker_function_with_a_struct_result_spills_the_hidden_pointer_first
+init
+lang 1
+feat 1ffe000
+ty s struct 16 8
+fn_record main 1
+nd v VAR @s 2 0 0 0
+nd sv LOCAL @s 2 0 0 0
+nd r RET @s @sv 0 0 0
+link @v @r
+nd p1 PARAM @i64 1 0 0 0
+nd f FUNCTION @s @main @p1 @v 0
+te_fn @f
+finish
+@asm
+main:
+.bytes 55 48 89 e5 48 81 ec 20 00 00 00
+mov [rbp-8], rdi
+mov [rbp-16], rsi
+lea rdi, [rbp-32]
+xor eax, eax
+mov ecx, 2
+rep stosq
+lea rax, [rbp-32]
+mov rsi, rax
+mov rdi, [rbp-8]
+mov ecx, 16
+rep movsb
+mov rax, [rbp-8]
+jmp epilogue_main
+epilogue_main:
+leave
+ret
+
+@end
+@case static_stub_one_word_leaf
+@head
+s_end 24
+s_leaf 16 8 0 7
+@tail
+@asm
+fn1:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+leave
+ret
+main:
+mov rax, {BSS+16}
+.bytes 48 b9 07 00 00 00 00 00 00 00
+mov [rax], rcx
+jmp fn1
+
+@end
+@case static_stub_widths_one_two_four_eight
+@head
+s_end 64
+s_leaf 16 1 0 7f
+s_leaf 24 2 0 1234
+s_leaf 32 4 0 12345678
+s_leaf 40 8 0 123456789abcdef0
+@tail
+@asm
+fn1:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+leave
+ret
+main:
+mov rax, {BSS+16}
+.bytes 48 b9 7f 00 00 00 00 00 00 00
+mov [rax], cl
+mov rax, {BSS+24}
+.bytes 48 b9 34 12 00 00 00 00 00 00
+mov [rax], cx
+mov rax, {BSS+32}
+.bytes 48 b9 78 56 34 12 00 00 00 00
+mov [rax], ecx
+mov rax, {BSS+40}
+.bytes 48 b9 f0 de bc 9a 78 56 34 12
+mov [rax], rcx
+jmp fn1
+
+@end
+@case static_stub_code_address_leaf
+@head
+s_end 24
+s_leaf 16 8 2 1
+@tail
+@asm
+fn1:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+leave
+ret
+main:
+mov rax, {BSS+16}
+mov rcx, {ADDR+fn1}
+mov [rax], rcx
+jmp fn1
+
+@end
+@case static_stub_segment_address_leaf
+@head
+s_end 48
+s_leaf 16 8 3 20
+@tail
+@asm
+fn1:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+leave
+ret
+main:
+mov rax, {BSS+16}
+mov rcx, {BSS+32}
+mov [rax], rcx
+jmp fn1
+
+@end
+@case static_stub_data_address_leaf
+@head
+string 616263 3
+s_end 24
+s_leaf 16 8 1 0
+@tail
+@databytes 4
+@asm
+fn1:
+.bytes 55 48 89 e5 48 81 ec 00 00 00 00
+mov rax, {STR+0}
+leave
+ret
+main:
+mov rax, {BSS+16}
+mov rcx, {STR+0}
+mov [rax], rcx
+jmp fn1
+
+@end
+@case static_zero_integer_leaf_is_dropped_and_no_stub_exists
+@head
+s_end 24
+s_leaf 16 8 0 0
+@tail
+@asm
+@pro 0
+@epi
+
+@end
+@case static_leaf_limit_is_exact
+@head
+line 9
+rep 65536 s_leaf 0 8 0 1
+s_leaf 0 8 0 1
+@tail
+@fail [ERR_BOOT_001] static initializer is too large (hooks:9)
+
+@end

@@ -1,0 +1,20 @@
+$buf[uint8:512] pool;
+$buf[uint8:16] r1;
+$buf[uint8:16] r2;
+$fn:"fibs"(ptr out, int64 n) -> ptr {
+    $if (n == 0) {
+        store_i64(out, 0);
+        store_i64(out + 8, 1);
+        $ret out;
+    }
+    $var: ptr p <- pool + n * 16;
+    fibs(p, n - 1);
+    store_i64(out, load_i64(p + 8));
+    store_i64(out + 8, load_i64(p) + load_i64(p + 8));
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    fibs(r1, 12);
+    fibs(r2, 7);
+    $ret load_i64(r1) + load_i64(r2 + 8);
+}

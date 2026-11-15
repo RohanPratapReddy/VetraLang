@@ -66,3 +66,17 @@ The parts `memory_templates` and `memory_codegen` join the driver unit; the driv
 | hand cases | `memory/<name>` | `memory/cases.txt` (format in the header of `memory_group.sh`): the code of the hooks equals the listing assembled by as; the `run_*` cases carry no listing and are executed (exit status and the 29 byte bounds line on standard error) |
 | grid | `memory_gen/<name>` | `gen_memory.awk`: index counts times element sizes, slice forms, fat slots, zero fill, fat arguments over the sixth slot, parameters, field offsets, each against its own listing |
 | off | `memory_off/*` | at level 0, with no feature bit and with only level-1a bits every hook emits nothing; each of the seven bits switches the hooks on |
+
+## Aggregate groups (`aggregate_group.sh`, `aggregate/cases.txt`, `driver_aggregate.vtra`)
+
+The aggregate hooks need the symbol, type and token parts (the static pre-scan and the walker use them), so this group builds a second driver from every compiler part except `driver` (order from `order.txt`) plus `driver.vtra` (its dispatch line gets one more handler) and `driver_aggregate.vtra`. The extra ops: `xa NAME [hex]` (a row of `ladder_templates_c.table`), `a_code_address L`, `a_call_open N`, `a_call_pointer N`, `a_return_copy SLOT SIZE`, `a_repeat SLOT M COUNT SIZE`, `a_field_address OFFSET`, `s_leaf OFFSET WIDTH KIND HEXVALUE`, `s_end N`, and a tree builder for the walker: `ty NAME array ELEM COUNT`, `ty NAME struct SIZE ALIGN`, `fn_record NAME LABEL`, `nd NAME KIND TYPE A B C D` (operands decimal or `@NAME`), `link PARENT CHILD`, `te_expr NAME`, `te_stmt NAME`, `te_fn NAME`. The feature mask of `@head` is `1ffe000` (bits 13 to 24).
+
+| Group | Names | Check |
+| :--- | :--- | :--- |
+| build | `aggregate_build` | the unit amalgamates and the primitive compiler accepts it |
+| generator | `generator_aggregate_tamper/*`, `generator_aggregate_stale` | the generator rejects an odd hex string, an unknown hole, a duplicate row, an empty text; `--check` notices a part that lacks a row |
+| rows | `aggregate_row/<id>` | every row of the aggregate table: bytes equal the text assembled by as and equal what `xa_<id>` emits |
+| hand cases | `aggregate/<name>` | the hook or tree script equals the listing assembled by as (prelude included); `@fail TEXT` cases expect exit status 1, that exact line and no output file; `@databytes N` gives the data pool size for the `{BSS+K}` placeholder of `asm_oracle.sh` |
+| off | `aggregate_off/*` | at level 0 and without the feature bits every hook emits nothing; each of the bits 20 to 24 switches the hooks on |
+
+`AGGREGATE_ONLY=1` ends `run.sh` after these groups.

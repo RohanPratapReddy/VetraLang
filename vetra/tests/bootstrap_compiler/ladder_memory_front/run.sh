@@ -14,7 +14,7 @@ SRC=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
 t_init ladder_memory_front
-PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types memory_conversions prescan expression_parser expression_extensions memory_expressions statement_parser statement_extensions memory_statements declaration_parser declaration_extensions memory_declarations"
+PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types memory_conversions aggregate_conversions prescan expression_parser expression_extensions memory_expressions aggregate_expressions statement_parser statement_extensions memory_statements aggregate_statements declaration_parser declaration_extensions memory_declarations aggregate_declarations"
 UNITS=${UNITS:-$HERE/units}
 for f in "$UNITS"/*.vtra; do
     [ -f "$f" ] || continue
@@ -26,6 +26,7 @@ for f in "$UNITS"/*.vtra; do
     for p in $PARTS; do echo "$p"; done > "$d/order.txt"
     sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$d" --out "$d/unit.vtra" > "$d/amalgam.log" 2>&1 || { t_fail "units/$n" "amalgam: $(head -c 300 "$d/amalgam.log" | tr '\n' '|')"; continue; }
     cp "$d/unit.vtra" "$T_DIR/u_$n.vtra"
+    awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate_types/probes/forward_stubs_front.vtra" >> "$T_DIR/u_$n.vtra" || { t_fail "units/$n" "constants (stubs)"; continue; }
     awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$f" >> "$T_DIR/u_$n.vtra" || { t_fail "units/$n" "constants"; continue; }
     if ! "$PRIMITIVE" "$T_DIR/u_$n.vtra" -o "$T_DIR/u_$n" --arena-mb 48 > "$T_DIR/u.build" 2>&1; then t_fail "units/$n" "the primitive compiler rejected the unit: $(head -c 300 "$T_DIR/u.build")"; continue; fi
     ( cd "$T_DIR" && env -i timeout 60 "./u_$n" ) > "$T_DIR/u.out" 2> "$T_DIR/u.err" < /dev/null

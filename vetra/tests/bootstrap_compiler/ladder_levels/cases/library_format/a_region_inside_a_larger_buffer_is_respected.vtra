@@ -1,0 +1,24 @@
+$import: $bt::fmt;
+
+$buf[uint8:4096] t_store;
+$buf[uint8:4096] t_other;
+$buf[uint8:16384] t_text;
+
+$fn:"main"() -> int64 {
+    $var: Fmt f;
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        t_store[i] <- 'Q';
+        i += 1;
+    }
+    fmt_init(&f, t_store + 4, 8, 1);
+    fmt_str(&f, "abcdefgh");
+    fmt_nl(&f);
+    fmt_str(&f, "abcdefghi");
+    fmt_nl(&f);
+    fmt_flush(&f);
+    $if (t_store[3] != 'Q' || t_store[12] != 'Q') {
+        $ret 1;
+    }
+    $ret 0;
+}

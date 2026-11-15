@@ -1,0 +1,467 @@
+# tree_dump.vtra : test main of the layer ladder_aggregate_front. It reads one source file (argument 1), lexes it, runs the front end declaration by
+# declaration (pd_init, pd_next, pd_finish) and prints what the parsing and attribution parts of language level 1c built: every struct with its
+# natural layout, every enum with its discriminants, every static with its position and the leaf records of its initializer, and every function
+# as a tree in preorder, one node per line, indented by depth. Options after the file name: --feat LIST and --lang N as of the compiler.
+# The format is documented in FORMAT.md; the expected text of a case is derived by hand from LADDER_INTERFACES_C.md section 6.3 and the semantics.
+
+$buf[uint8:64] t_numbuf;
+
+$fn:"t_name"(int64 rec) -> int64 {
+    sy_write(FD_STDOUT, sm_get(rec, SM_NAME), sm_get(rec, SM_NAMELEN));
+    $ret 0;
+}
+
+$fn:"t_kind_name"(int64 kind) -> ptr {
+    $if (kind == TY_INT64) { $ret "int64"; }
+    $if (kind == TY_UINT64) { $ret "uint64"; }
+    $if (kind == TY_UINT8) { $ret "uint8"; }
+    $if (kind == TY_BOOL) { $ret "bool"; }
+    $if (kind == TY_PTR) { $ret "ptr"; }
+    $if (kind == TY_VOID) { $ret "void"; }
+    $if (kind == TY_STRUCT) { $ret "struct"; }
+    $if (kind == TY_LIT) { $ret "lit"; }
+    $if (kind == TY_INT8) { $ret "int8"; }
+    $if (kind == TY_INT16) { $ret "int16"; }
+    $if (kind == TY_INT32) { $ret "int32"; }
+    $if (kind == TY_UINT16) { $ret "uint16"; }
+    $if (kind == TY_UINT32) { $ret "uint32"; }
+    $if (kind == TY_REF) { $ret "ref"; }
+    $if (kind == TY_ARRAY) { $ret "array"; }
+    $if (kind == TY_SLICE) { $ret "slice"; }
+    $if (kind == TY_FNPTR) { $ret "fnptr"; }
+    $if (kind == TY_ENUM) { $ret "enum"; }
+    $if (kind == TY_ARRLIT) { $ret "arrlit"; }
+    $ret "none";
+}
+
+# t_type_text(tw) -> prints a type word: a scalar by name, struct(Name), enum(Name), ref(T), slice(T), array(T,N), fnptr(P,...->R).
+$fn:"t_type_text"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 cur <- 0;
+    $if (kind == TY_STRUCT) {
+        sy_puts(FD_STDOUT, "struct(");
+        t_name(ty_struct(tw));
+        sy_puts(FD_STDOUT, ")");
+        $ret 0;
+    }
+    $if (kind == TY_ENUM) {
+        sy_puts(FD_STDOUT, "enum(");
+        t_name(ag_enum_symbol(tw));
+        sy_puts(FD_STDOUT, ")");
+        $ret 0;
+    }
+    $if (kind == TY_FNPTR) {
+        sy_puts(FD_STDOUT, "fnptr(");
+        cur <- ag_fn_first(tw);
+        $while (cur != 0) {
+            t_type_text(ag_args_type(cur));
+            cur <- ag_args_next(cur);
+            $if (cur != 0) { sy_puts(FD_STDOUT, ","); }
+        }
+        sy_puts(FD_STDOUT, "->");
+        t_type_text(ag_fn_result(tw));
+        sy_puts(FD_STDOUT, ")");
+        $ret 0;
+    }
+    sy_puts(FD_STDOUT, t_kind_name(kind));
+    $if (kind == TY_REF || kind == TY_SLICE || kind == TY_ARRAY) {
+        sy_puts(FD_STDOUT, "(");
+        t_type_text(mt_elem(tw));
+        $if (kind == TY_ARRAY) {
+            sy_puts(FD_STDOUT, ",");
+            sy_put_i64(FD_STDOUT, mt_length(tw));
+        }
+        sy_puts(FD_STDOUT, ")");
+    }
+    $ret 0;
+}
+
+$fn:"t_indent"(int64 depth) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < depth) {
+        sy_puts(FD_STDOUT, " ");
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# t_line(depth, name, node) -> prints "<indent><name> type=<type>" without the line feed.
+$fn:"t_line"(int64 depth, ptr name, int64 node) -> int64 {
+    t_indent(depth);
+    sy_puts(FD_STDOUT, name);
+    sy_puts(FD_STDOUT, " type=");
+    t_type_text(nd_get(node, NF_TYPE));
+    $ret 0;
+}
+
+$fn:"t_num"(ptr label, int64 val) -> int64 {
+    sy_puts(FD_STDOUT, " ");
+    sy_puts(FD_STDOUT, label);
+    sy_puts(FD_STDOUT, "=");
+    sy_put_i64(FD_STDOUT, val);
+    $ret 0;
+}
+
+$fn:"t_args"(int64 first, int64 depth) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        t_expr(arg, depth);
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret 0;
+}
+
+$fn:"t_binary"(int64 node, int64 depth) -> int64 {
+    t_line(depth, "BINARY", node);
+    sy_puts(FD_STDOUT, " op=");
+    sy_puts(FD_STDOUT, tk_name(nd_get(node, NF_C)));
+    sy_put_nl(FD_STDOUT);
+    t_expr(nd_get(node, NF_A), depth + 1);
+    t_expr(nd_get(node, NF_B), depth + 1);
+    $ret 0;
+}
+
+# t_items(first, depth) -> prints the ND_AGG_ITEM chain of a literal.
+$fn:"t_items"(int64 first, int64 depth) -> int64 {
+    $var: int64 item <- first;
+    $while (item != 0) {
+        t_line(depth, "ITEM", item);
+        t_num("offset", nd_get(item, NF_B));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(item, NF_A), depth + 1);
+        item <- nd_get(item, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# t_aggregate(node, kind, depth) -> prints one node of the aggregate kinds (ND_SFIELD .. ND_CALL_INDIRECT); returns 1 when the kind was one of them.
+$fn:"t_aggregate"(int64 node, int64 kind, int64 depth) -> int64 {
+    $if (kind == ND_SFIELD) {
+        t_line(depth, "SFIELD", node);
+        t_num("offset", nd_get(node, NF_B));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        $ret 1;
+    }
+    $if (kind == ND_AGG_LIT || kind == ND_ARRAY_LIT) {
+        $if (kind == ND_AGG_LIT) { t_line(depth, "AGG_LIT", node); } $else { t_line(depth, "ARRAY_LIT", node); }
+        t_num("count", nd_get(node, NF_B));
+        t_num("slot", nd_get(node, NF_D));
+        sy_put_nl(FD_STDOUT);
+        t_items(nd_get(node, NF_A), depth + 1);
+        $ret 1;
+    }
+    $if (kind == ND_ARRAY_REPEAT) {
+        t_line(depth, "ARRAY_REPEAT", node);
+        t_num("count", nd_get(node, NF_B));
+        t_num("size", nd_get(node, NF_C));
+        t_num("slot", nd_get(node, NF_D));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        $ret 1;
+    }
+    $if (kind == ND_AGG_COPY) {
+        t_line(depth, "AGG_COPY", node);
+        t_num("slot", nd_get(node, NF_D));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        $ret 1;
+    }
+    $if (kind == ND_FNADDR) {
+        t_line(depth, "FNADDR", node);
+        sy_puts(FD_STDOUT, " callee=");
+        sy_puts(FD_STDOUT, sm_get(nd_get(node, NF_A), SM_NAME));
+        sy_put_nl(FD_STDOUT);
+        $ret 1;
+    }
+    $if (kind == ND_CALL_INDIRECT) {
+        t_line(depth, "CALL_INDIRECT", node);
+        t_num("argc", nd_get(node, NF_C));
+        t_num("result", nd_get(node, NF_D));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        t_args(nd_get(node, NF_B), depth + 1);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# t_memory(node, kind, depth) -> prints one node of the memory kinds (ND_ADDRESS .. ND_SLICE_MAKE); returns 1 when the kind was one of them.
+$fn:"t_memory"(int64 node, int64 kind, int64 depth) -> int64 {
+    $if (kind == ND_ADDRESS) { t_line(depth, "ADDRESS", node); }
+    $if (kind == ND_DEREF) { t_line(depth, "DEREF", node); }
+    $if (kind == ND_INDEX) { t_line(depth, "INDEX", node); t_num("ib", nd_get(node, NF_C)); t_num("n", nd_get(node, NF_D)); }
+    $if (kind == ND_MEMBER) { t_line(depth, "MEMBER", node); t_num("which", nd_get(node, NF_B)); t_num("ib", nd_get(node, NF_C)); t_num("n", nd_get(node, NF_D)); }
+    $if (kind == ND_SLICE_RANGE) { t_line(depth, "SLICE_RANGE", node); }
+    $if (kind == ND_SLICE_MAKE) { t_line(depth, "SLICE_MAKE", node); }
+    $if (kind < ND_MEM_FIRST || kind >= ND_MEM_END || kind == ND_MEM_STORE || kind == ND_MEM_STORE_OP || kind == ND_FOREACH) {
+        $ret 0;
+    }
+    sy_put_nl(FD_STDOUT);
+    $if (kind == ND_ADDRESS || kind == ND_DEREF || kind == ND_MEMBER) { t_expr(nd_get(node, NF_A), depth + 1); }
+    $if (kind == ND_INDEX || kind == ND_SLICE_MAKE) { t_expr(nd_get(node, NF_A), depth + 1); t_expr(nd_get(node, NF_B), depth + 1); }
+    $ret 1;
+}
+
+$fn:"t_expr"(int64 node, int64 depth) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (kind == ND_BINARY) {
+        $ret t_binary(node, depth);
+    }
+    $if (t_aggregate(node, kind, depth) != 0) {
+        $ret 0;
+    }
+    $if (t_memory(node, kind, depth) != 0) {
+        $ret 0;
+    }
+    $if (kind == ND_INT) { t_line(depth, "INT", node); t_num("value", nd_get(node, NF_A)); }
+    $if (kind == ND_STR) { t_line(depth, "STR", node); t_num("len", nd_get(node, NF_B)); }
+    $if (kind == ND_BOOL) { t_line(depth, "BOOL", node); t_num("value", nd_get(node, NF_A)); }
+    $if (kind == ND_LOCAL) { t_line(depth, "LOCAL", node); t_num("slot", nd_get(node, NF_A)); }
+    $if (kind == ND_PARAM) { t_line(depth, "PARAMREF", node); t_num("slot", nd_get(node, NF_A)); }
+    $if (kind == ND_BUF) { t_line(depth, "BUF", node); t_num("offset", sm_get(nd_get(node, NF_A), SM_ADDR)); }
+    $if (kind == ND_FIELD) { t_line(depth, "FIELD", node); t_num("slot", nd_get(node, NF_A)); t_num("offset", nd_get(node, NF_B)); }
+    $if (kind == ND_UNARY) { t_line(depth, "UNARY", node); sy_puts(FD_STDOUT, " op="); sy_puts(FD_STDOUT, tk_name(nd_get(node, NF_B))); }
+    $if (kind == ND_AND) { t_line(depth, "AND", node); }
+    $if (kind == ND_OR) { t_line(depth, "OR", node); }
+    $if (kind == ND_CALL) {
+        t_line(depth, "CALL", node);
+        sy_puts(FD_STDOUT, " callee=");
+        sy_puts(FD_STDOUT, sm_get(nd_get(node, NF_A), SM_NAME));
+        t_num("argc", nd_get(node, NF_C));
+        t_num("result", nd_get(node, NF_D));
+    }
+    $if (kind == ND_ADDROF) { t_line(depth, "ADDROF", node); t_num("slot", nd_get(node, NF_A)); }
+    $if (kind == ND_CAST) { t_line(depth, "CAST", node); }
+    sy_put_nl(FD_STDOUT);
+    $if (kind == ND_UNARY || kind == ND_CAST) { t_expr(nd_get(node, NF_A), depth + 1); }
+    $if (kind == ND_AND || kind == ND_OR) { t_expr(nd_get(node, NF_A), depth + 1); t_expr(nd_get(node, NF_B), depth + 1); }
+    $if (kind == ND_CALL) { t_args(nd_get(node, NF_B), depth + 1); }
+    $ret 0;
+}
+
+$fn:"t_stmts"(int64 first, int64 depth) -> int64 {
+    $var: int64 stmt <- first;
+    $while (stmt != 0) {
+        t_stmt(stmt, depth);
+        stmt <- nd_get(stmt, NF_NEXT);
+    }
+    $ret 0;
+}
+
+$fn:"t_arms"(int64 first, int64 depth) -> int64 {
+    $var: int64 arm <- first;
+    $var: int64 lab <- 0;
+    $while (arm != 0) {
+        t_indent(depth);
+        sy_puts(FD_STDOUT, "CASE");
+        sy_put_nl(FD_STDOUT);
+        lab <- nd_get(arm, NF_A);
+        $while (lab != 0) {
+            t_indent(depth + 1);
+            sy_puts(FD_STDOUT, "LABEL");
+            t_num("lo", nd_get(lab, NF_A));
+            t_num("hi", nd_get(lab, NF_B));
+            t_num("signed", nd_get(lab, NF_C));
+            sy_put_nl(FD_STDOUT);
+            lab <- nd_get(lab, NF_NEXT);
+        }
+        t_stmt(nd_get(arm, NF_B), depth + 1);
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# t_store(node, kind, depth) -> prints the store statements (ND_ASSIGN, ND_FIELDSET, ND_MEM_STORE, ND_MEM_STORE_OP); returns 1 when it was one.
+$fn:"t_store"(int64 node, int64 kind, int64 depth) -> int64 {
+    $if (kind == ND_ASSIGN) { t_line(depth, "ASSIGN", node); t_num("slot", nd_get(node, NF_A)); sy_put_nl(FD_STDOUT); t_expr(nd_get(node, NF_B), depth + 1); $ret 1; }
+    $if (kind == ND_FIELDSET) { t_line(depth, "FIELDSET", node); t_num("slot", nd_get(node, NF_A)); t_num("offset", nd_get(node, NF_C)); sy_put_nl(FD_STDOUT); t_expr(nd_get(node, NF_B), depth + 1); $ret 1; }
+    $if (kind == ND_MEM_STORE) { t_line(depth, "MEM_STORE", node); sy_put_nl(FD_STDOUT); t_expr(nd_get(node, NF_A), depth + 1); t_expr(nd_get(node, NF_B), depth + 1); $ret 1; }
+    $if (kind == ND_MEM_STORE_OP) {
+        t_line(depth, "MEM_STORE_OP", node);
+        sy_puts(FD_STDOUT, " op=");
+        sy_puts(FD_STDOUT, tk_name(nd_get(node, NF_C)));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        t_expr(nd_get(node, NF_B), depth + 1);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn:"t_stmt"(int64 node, int64 depth) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (t_store(node, kind, depth) != 0) {
+        $ret 0;
+    }
+    $if (kind == ND_VAR) { t_line(depth, "VAR", node); t_num("slot", nd_get(node, NF_A)); sy_put_nl(FD_STDOUT); $if (nd_get(node, NF_B) != 0) { t_expr(nd_get(node, NF_B), depth + 1); } }
+    $if (kind == ND_EXPR) { t_indent(depth); sy_puts(FD_STDOUT, "EXPR"); sy_put_nl(FD_STDOUT); t_expr(nd_get(node, NF_A), depth + 1); }
+    $if (kind == ND_RET) { t_line(depth, "RET", node); sy_put_nl(FD_STDOUT); $if (nd_get(node, NF_A) != 0) { t_expr(nd_get(node, NF_A), depth + 1); } }
+    $if (kind == ND_BREAK) { t_indent(depth); sy_puts(FD_STDOUT, "BREAK"); sy_put_nl(FD_STDOUT); }
+    $if (kind == ND_CONTINUE) { t_indent(depth); sy_puts(FD_STDOUT, "CONTINUE"); sy_put_nl(FD_STDOUT); }
+    $if (kind == ND_BLOCK) { t_indent(depth); sy_puts(FD_STDOUT, "BLOCK"); sy_put_nl(FD_STDOUT); t_stmts(nd_get(node, NF_A), depth + 1); }
+    $if (kind == ND_SWITCH) {
+        t_line(depth, "SWITCH", node);
+        t_num("arms", nd_get(node, NF_D));
+        t_num("else", nd_get(node, NF_C) != 0);
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        t_arms(nd_get(node, NF_B), depth + 1);
+        $if (nd_get(node, NF_C) != 0) { t_indent(depth + 1); sy_puts(FD_STDOUT, "ELSE"); sy_put_nl(FD_STDOUT); t_stmt(nd_get(node, NF_C), depth + 2); }
+    }
+    $if (kind == ND_FOREACH) {
+        t_line(depth, "FOREACH", node);
+        t_num("flags", nd_get(node, NF_C));
+        t_num("slot", nd_get(node, NF_D));
+        sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        t_stmt(nd_get(node, NF_B), depth + 1);
+    }
+    $if (kind == ND_WHILE) { t_indent(depth); sy_puts(FD_STDOUT, "WHILE"); sy_put_nl(FD_STDOUT); t_expr(nd_get(node, NF_A), depth + 1); t_stmt(nd_get(node, NF_B), depth + 1); }
+    $if (kind == ND_IF) {
+        t_indent(depth); sy_puts(FD_STDOUT, "IF"); sy_put_nl(FD_STDOUT);
+        t_expr(nd_get(node, NF_A), depth + 1);
+        t_stmt(nd_get(node, NF_B), depth + 1);
+        $if (nd_get(node, NF_C) != 0) { t_indent(depth); sy_puts(FD_STDOUT, "ELSE"); sy_put_nl(FD_STDOUT); t_stmt(nd_get(node, NF_C), depth + 1); }
+    }
+    $ret 0;
+}
+
+$fn:"t_function"(int64 node) -> int64 {
+    $var: int64 par <- nd_get(node, NF_B);
+    sy_puts(FD_STDOUT, "FUNCTION ");
+    sy_puts(FD_STDOUT, sm_get(nd_get(node, NF_A), SM_NAME));
+    sy_puts(FD_STDOUT, " ret=");
+    t_type_text(nd_get(node, NF_TYPE));
+    t_num("slots", nd_get(node, NF_D));
+    sy_put_nl(FD_STDOUT);
+    $while (par != 0) {
+        t_line(1, "PARAM", par);
+        t_num("slot", nd_get(par, NF_A));
+        sy_put_nl(FD_STDOUT);
+        par <- nd_get(par, NF_NEXT);
+    }
+    t_stmts(nd_get(node, NF_C), 1);
+    $ret 0;
+}
+
+# t_struct(rec) -> prints a struct declaration with its natural layout: size and alignment, then every field in declaration order.
+$fn:"t_struct"(int64 rec) -> int64 {
+    $var: int64 fld <- 0;
+    sy_puts(FD_STDOUT, "STRUCT ");
+    t_name(rec);
+    t_num("size", sm_get(rec, SM_SIZE));
+    t_num("align", sm_get(rec, SM_ADDR));
+    t_num("fields", sm_get(rec, SM_NPARAM));
+    sy_put_nl(FD_STDOUT);
+    fld <- sm_get(rec, SM_TYPE);
+    $while (fld != 0) {
+        sy_puts(FD_STDOUT, "  FIELD ");
+        t_name(fld);
+        sy_puts(FD_STDOUT, " type=");
+        t_type_text(sm_get(fld, SM_TYPE));
+        t_num("offset", sm_get(fld, SM_ADDR));
+        sy_put_nl(FD_STDOUT);
+        fld <- sm_get(fld, SM_SIZE);
+    }
+    $ret 0;
+}
+
+# t_enum(rec) -> prints an enum declaration: the underlying type, then every variant with its discriminant in declaration order.
+$fn:"t_enum"(int64 rec) -> int64 {
+    $var: int64 vrec <- ag_variant_first(rec);
+    sy_puts(FD_STDOUT, "ENUM ");
+    t_name(rec);
+    sy_puts(FD_STDOUT, " under=");
+    t_type_text(ag_enum_under(sm_get(rec, SM_TYPE)));
+    t_num("variants", ag_enum_count(rec));
+    sy_put_nl(FD_STDOUT);
+    $while (vrec != 0) {
+        sy_puts(FD_STDOUT, "  VARIANT ");
+        t_name(vrec);
+        t_num("value", ag_enum_value(vrec));
+        sy_put_nl(FD_STDOUT);
+        vrec <- ag_variant_next(vrec);
+    }
+    $ret 0;
+}
+
+# t_leaves(from) -> prints the leaf records appended since the count from: segment offset, width, kind (0 integer, 1 data, 2 code, 3 segment), value.
+$fn:"t_leaves"(int64 from) -> int64 {
+    $var: int64 idx <- from;
+    $var: int64 rec <- 0;
+    $while (idx < st_get(SL_SD_COUNT)) {
+        rec <- ar_base(RG_SPARE_C) + idx * STATIC_REC_BYTES;
+        sy_puts(FD_STDOUT, "  LEAF");
+        t_num("offset", load_i64(rec));
+        t_num("width", load_i64(rec + 8) & 255);
+        t_num("kind", (load_i64(rec + 8) >&s 8) & 255);
+        t_num("value", load_i64(rec + 16));
+        sy_put_nl(FD_STDOUT);
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# t_static(rec, from) -> prints a static declaration (type, segment offset, size) and the leaves its initializer produced.
+$fn:"t_static"(int64 rec, int64 from) -> int64 {
+    sy_puts(FD_STDOUT, "STATIC ");
+    t_name(rec);
+    sy_puts(FD_STDOUT, " type=");
+    t_type_text(sm_get(rec, SM_TYPE));
+    t_num("offset", sm_get(rec, SM_ADDR));
+    t_num("size", sm_get(rec, SM_SIZE));
+    sy_put_nl(FD_STDOUT);
+    t_leaves(from);
+    $ret 0;
+}
+
+$fn:"t_start"(int64 argc, ptr argv) -> int64 {
+    $var: int64 idx <- 2;
+    $var: int64 used <- 0;
+    st_init(argc, argv);
+    st_set(SL_DR_LANGOPT, 2);
+    $while (idx < argc) {
+        used <- lv_option(argc, argv, idx);
+        $if (used == 0) {
+            dg_usage();
+        }
+        idx <- idx + used;
+    }
+    lv_select();
+    $ret 0;
+}
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: ptr src <- 0;
+    $var: int64 len <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 from <- 0;
+    $if (argc < 2) {
+        $ret 2;
+    }
+    t_start(argc, argv);
+    dg_set_source(load_i64(argv + 8));
+    ar_init(24);
+    src <- ar_alloc(RG_SRC, 1048576);
+    len <- sy_read_file(load_i64(argv + 8), src, 1048576);
+    $if (len < 0) {
+        $ret 3;
+    }
+    tk_kw_init();
+    lx_unit(src, len, 0);
+    cg_init();
+    pd_init();
+    from <- st_get(SL_SD_COUNT);
+    kind <- pd_next();
+    $while (kind != DK_EOF) {
+        $if (kind == DK_FN) { t_function(pd_function()); }
+        $if (kind == DK_STRUCT) { t_struct(pd_record()); }
+        $if (kind == DK_ENUM) { t_enum(pd_record()); }
+        $if (kind == DK_STATIC) { t_static(pd_record(), from); from <- st_get(SL_SD_COUNT); }
+        kind <- pd_next();
+    }
+    pd_finish();
+    sy_puts(FD_STDOUT, "done\n");
+    $ret 0;
+}

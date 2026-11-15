@@ -3,9 +3,582 @@
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions
 # PROVIDES ae_*
-# aggregate_expressions.vtra : struct and array literals, field selection, function addresses, indirect calls (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_expressions.vtra : struct and array literals, field selection on struct values, function addresses, calls through function
+# pointer values, enum constants, statics as operands, by-value argument copies (contract: LADDER_INTERFACES_C.md section 6.3; syntax:
+# spec/level_one_c_grammar.md; rules: spec/level_one_c_semantics.md sections 4 to 6 and 8; messages: spec/level_one_c_diagnostics.md).
+# Every function answers "not mine" (zero, the unchanged node) when the level is zero or the feature of the construct is off, so a program
+# that uses no construct of this rung is parsed exactly as at level 1b. A construct is attributed as it is parsed, in token order.
+# Node operands (LADDER_INTERFACES_C.md section 6.3): ND_SFIELD a = base, b = byte offset, c = field record; ND_AGG_LIT a = first item, b = item
+# count, d = first frame slot of the temporary; ND_AGG_ITEM type = field or element type, a = value, b = byte offset, c = field record;
+# ND_ARRAY_LIT as ND_AGG_LIT; ND_ARRAY_REPEAT a = value, b = element count, c = element size, d = first frame slot; ND_AGG_COPY a = source,
+# d = first frame slot; ND_FNADDR a = function record; ND_CALL_INDIRECT a = callee, b = first argument, c = argument count, d = result
+# temporary slot plus one. A static used as an operand is the ND_DEREF of an ND_BUF of the static's record (typed &T): it is read, written
+# and addressed exactly like a buffer object. A parameter of aggregate type is referenced by an ND_PARAM node (its slot holds the address).
+# Frame blocks are handed out in parse order from SL_FE_LOCALS: a literal reserves its block before its items, a copy or result temporary
+# when the argument list is complete; the back end claims every block by its slot number, so only a local declaration, which the walker
+# allocates before its initializer, needs its block first (aggregate_statements reserves it).
 
-# ae_member_variable(rec) -> 0 (placeholder).
-$fn:"ae_member_variable"(int64 rec) -> int64 {
+# ae_on() -> 1 when the struct value meaning and the literals are on.
+$fn:"ae_on"() -> int64 {
+    $ret ag_values() != 0 && lv_on(FT_AGGREGATES) != 0;
+}
+
+# ae_struct_rec(hash, name, len) -> the record of the global struct of the name unless a local variable hides it, else 0.
+$fn:"ae_struct_rec"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- 0;
+    $if (sm_local_find(hash, name, len) != 0) {
+        $ret 0;
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == SK_STRUCT) {
+        $ret rec;
+    }
+    $ret 0;
+}
+
+# ae_temp(tw, line) -> the first frame slot of a new hidden block for a value of the aggregate type word tw. A block over ARRAY_FRAME_MAX
+# bytes is struct.frame (array.frame for an array) at the line.
+$fn:"ae_temp"(int64 tw, int64 line) -> int64 {
+    $var: int64 slot <- st_get(SL_FE_LOCALS);
+    $if (mt_size(tw) > ARRAY_FRAME_MAX) {
+        $if (ty_kind(tw) == TY_STRUCT) {
+            dg_fail_id(MSG_STRUCT_FRAME_SIZE, line);
+        }
+        dg_fail_id(MSG_ARRAY_FRAME_SIZE, line);
+    }
+    st_add(SL_FE_LOCALS, mt_slots(tw));
+    $ret slot;
+}
+
+# ae_is_lvalue(node) -> 1 for a node that denotes an object in memory: a local, a parameter, a field, an element or a dereference.
+$fn:"ae_is_lvalue"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $ret kind == ND_LOCAL || kind == ND_PARAM || kind == ND_SFIELD || kind == ND_INDEX || kind == ND_DEREF;
+}
+
+# ae_struct_of(tw) -> the struct type word that field selection works on: tw for a struct value, the pointee for &S, else 0.
+$fn:"ae_struct_of"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_STRUCT) {
+        $ret tw;
+    }
+    $if (kind == TY_REF && ty_kind(mt_elem(tw)) == TY_STRUCT) {
+        $ret mt_elem(tw);
+    }
+    $ret 0;
+}
+
+# ae_var_node(rec, line) -> the node of a use of a local or parameter: ND_PARAM for a parameter of aggregate type, else ND_LOCAL.
+$fn:"ae_var_node"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $if (sm_kind(rec) == SK_PARAM && ag_values() != 0 && mt_is_aggregate(tw) != 0) {
+        $ret nd_new_full(ND_PARAM, line, tw, sm_get(rec, SM_ADDR), 0, 0);
+    }
+    $ret nd_new_full(ND_LOCAL, line, tw, sm_get(rec, SM_ADDR), 0, 0);
+}
+
+# ae_member_variable(hash, name, len, line) -> the node of a local or parameter of struct, &S or (parameter) array type when a dot follows
+# the name, the cursor staying on the dot so that the postfix rule applies the selector; 0 for every other name.
+$fn:"ae_member_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 tw <- 0;
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec == 0) {
+        $ret 0;
+    }
+    tw <- sm_get(rec, SM_TYPE);
+    $if (ae_struct_of(tw) != 0 || (sm_kind(rec) == SK_PARAM && mt_is_aggregate(tw) != 0)) {
+        $ret ae_var_node(rec, line);
+    }
+    $ret 0;
+}
+
+# ae_static_ref(rec, line) -> the operand node of a static: the dereference of the address of its object, typed with the declared type.
+$fn:"ae_static_ref"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $var: int64 buf <- nd_new_full(ND_BUF, line, mt_ref(tw), rec, 0, 0);
+    $ret nd_new_full(ND_DEREF, line, tw, buf, 0, 0);
+}
+
+# ae_enum_const(erec, line) -> the ND_INT node of  Name :: Variant  with the cursor on the scope token (the name was consumed). The value is
+# the discriminant, the type the enum. An unknown variant is enum.variant.unknown at the variant name.
+$fn:"ae_enum_const"(int64 erec, int64 line) -> int64 {
+    $var: int64 vrec <- 0;
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(MSG_ENUM_UNKNOWN_VARIANT);
+    }
+    tc_next();
+    $ret nd_new_full(ND_INT, line, sm_get(erec, SM_TYPE), ag_enum_value(vrec), 0, 0);
+}
+
+# ae_enum_use(kind, hash, name, len, line) -> the node of an enum name followed by the scope token, the failure enum.name.value for an enum name
+# used as a value (a local variable of that name is an ordinary variable), 0 when the name is no enum. kind is the token after the name.
+$fn:"ae_enum_use"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- ag_enum_find(hash, name, len);
+    $if (rec == 0 || sm_get(rec, SM_TYPE) == 0) {
+        $ret 0;
+    }
+    $if (kind == TK_OP_SCOPE) {
+        $ret ae_enum_const(rec, line);
+    }
+    $if (sm_local_find(hash, name, len) == 0) {
+        dg_fail_id(MSG_ENUM_NAME_VALUE, line);
+    }
+    $ret 0;
+}
+
+# ae_item_seen(first, fld) -> 1 when the item chain that starts at first already holds the field record fld.
+$fn:"ae_item_seen"(int64 first, int64 fld) -> int64 {
+    $var: int64 item <- first;
+    $while (item != 0) {
+        $if (nd_get(item, NF_C) == fld) {
+            $ret 1;
+        }
+        item <- nd_get(item, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# ae_field_item(lit, srec) -> the ND_AGG_ITEM of  name : expr  at the cursor for the struct literal node lit: the field is found, a second
+# occurrence is literal.field.duplicate at its name, the value is converted to the field type as it is stored.
+$fn:"ae_field_item"(int64 lit, int64 srec) -> int64 {
+    $var: int64 fld <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 tw <- 0;
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    nline <- tc_line();
+    fld <- ag_field_find(srec, tc_ptr(), tc_len());
+    $if (fld == 0) {
+        tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
+    }
+    $if (ae_item_seen(nd_get(lit, NF_A), fld) != 0) {
+        tc_fail(MSG_LITERAL_FIELD_DUPLICATE);
+    }
+    tc_next();
+    tc_expect(TK_OP_COLON);
+    tw <- sm_get(fld, SM_TYPE);
+    vline <- tc_line();
+    value <- pe_expr();
+    xe_store(tw, value, vline);
+    $ret nd_new_full(ND_AGG_ITEM, nline, tw, value, sm_get(fld, SM_ADDR), fld);
+}
+
+# ae_struct_literal(srec, line) -> the ND_AGG_LIT node of  Name { f : e , ... }  with the cursor on the opening brace (the name was consumed).
+# The temporary is reserved first, the items are stored in source order, a missing field is literal.field.missing at the closing brace.
+$fn:"ae_struct_literal"(int64 srec, int64 line) -> int64 {
+    $var: int64 tw <- ty_pack(TY_STRUCT, srec);
+    $var: int64 node <- nd_new_full(ND_AGG_LIT, line, tw, 0, 0, 0);
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 item <- 0;
+    nd_nest_enter();
+    ag_layout(srec);
+    nd_set(node, NF_D, ae_temp(tw, line));
+    tc_next();
+    $while (tc_kind() != TK_OP_RBRACE) {
+        item <- ae_field_item(node, srec);
+        $if (count == 0) {
+            nd_set(node, NF_A, item);
+        }
+        last <- nd_link(last, item);
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_RBRACE) {
+        tc_expect(TK_OP_RBRACE);
+    }
+    nd_set(node, NF_B, count);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_literal_closed(node, srec) -> 0; the check that every field was set, run with the cursor on the closing brace.
+$fn:"ae_literal_closed"(int64 node, int64 srec) -> int64 {
+    $if (nd_get(node, NF_B) != sm_get(srec, SM_NPARAM)) {
+        dg_fail_id(MSG_LITERAL_FIELD_MISSING, tc_line());
+    }
+    $ret 0;
+}
+
+# ae_primary(kind, hash, name, len, line) -> the node of an identifier that the aggregate rules own, 0 otherwise; the name was consumed and
+# kind is the token after it. An enum name (a variant with the scope token, else enum.name.value), a struct name followed by a brace, a
+# parameter of aggregate type, a variable followed by a parenthesis (the call is taken by the postfix rule), a static.
+$fn:"ae_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (lv_on(FT_ENUMS) != 0) {
+        rec <- ae_enum_use(kind, hash, name, len, line);
+        $if (rec != 0) {
+            $ret rec;
+        }
+    }
+    $if (kind == TK_OP_LBRACE && ae_on() != 0) {
+        rec <- ae_struct_rec(hash, name, len);
+        $if (rec != 0) {
+            $ret ae_struct_close(rec, line);
+        }
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec != 0) {
+        $ret ae_variable(rec, kind, hash, name, len, line);
+    }
+    $if (lv_on(FT_STATICS) != 0) {
+        rec <- sm_find(hash, 0, name, len);
+        $if (rec != 0 && sm_kind(rec) == SK_STATIC) {
+            $ret ae_static_ref(rec, line);
+        }
+    }
+    $ret 0;
+}
+
+# ae_struct_close(srec, line) -> the struct literal node with its closing brace consumed and the field count checked.
+$fn:"ae_struct_close"(int64 srec, int64 line) -> int64 {
+    $var: int64 node <- ae_struct_literal(srec, line);
+    ae_literal_closed(node, srec);
+    tc_next();
+    $ret node;
+}
+
+# ae_variable(rec, kind, hash, name, len, line) -> the node of a local or parameter that the aggregate rules own (see ae_primary), else 0. A
+# function of the same name keeps its direct call.
+$fn:"ae_variable"(int64 rec, int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 glob <- 0;
+    $if (kind == TK_OP_LPAREN && lv_on(FT_FNPTRS) != 0) {
+        glob <- sm_find(hash, 0, name, len);
+        $if (glob != 0 && sm_kind(glob) == SK_FN) {
+            $ret 0;
+        }
+        $ret ae_var_node(rec, line);
+    }
+    $if (kind != TK_OP_DOT && sm_kind(rec) == SK_PARAM && ag_values() != 0 && mt_is_aggregate(sm_get(rec, SM_TYPE)) != 0) {
+        $ret ae_var_node(rec, line);
+    }
+    $ret 0;
+}
+
+# ae_selects(node) -> 1 when a dot after the node is a field selection of this rung: struct values are on and the node is no slice or array.
+$fn:"ae_selects"(int64 node) -> int64 {
+    $var: int64 kind <- 0;
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    kind <- ty_kind(nd_get(node, NF_TYPE));
+    $ret kind != TY_SLICE && kind != TY_ARRAY;
+}
+
+# ae_selector(base) -> the ND_SFIELD node of  base . field  with the cursor on the dot. A pointer to a struct is dereferenced once; any other
+# type is "field access on a value that is not a struct" at the dot; an unknown field is "unknown struct field" at its name.
+$fn:"ae_selector"(int64 base) -> int64 {
+    $var: int64 bt <- nd_get(base, NF_TYPE);
+    $var: int64 stw <- ae_struct_of(bt);
+    $var: int64 inner <- base;
+    $var: int64 srec <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 mline <- 0;
+    $if (stw == 0) {
+        dg_fail_id(MSG_FIELD_ACCESS_ON_A_VALUE_THAT_IS_NOT_A_STRUCT, tc_line());
+    }
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    mline <- tc_line();
+    srec <- ty_struct(stw);
+    fld <- ag_field_find(srec, tc_ptr(), tc_len());
+    $if (fld == 0) {
+        tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
+    }
+    ag_layout(srec);
+    $if (stw != bt) {
+        inner <- nd_new_full(ND_DEREF, mline, stw, base, 0, 0);
+    }
+    tc_next();
+    $ret nd_new_full(ND_SFIELD, mline, sm_get(fld, SM_TYPE), inner, sm_get(fld, SM_ADDR), fld);
+}
+
+# ae_param_type(callee, fnty, index) -> the declared type word of argument number index: of the function record callee when it is not 0,
+# else of the function pointer type fnty.
+$fn:"ae_param_type"(int64 callee, int64 fnty, int64 index) -> int64 {
+    $if (callee != 0) {
+        $ret sz_param_get(callee, index);
+    }
+    $ret ag_fn_param(fnty, index);
+}
+
+# ae_wrap_one(arg, ptw) -> the argument node, wrapped in an ND_AGG_COPY when the parameter has an aggregate type and the argument is an
+# object in memory (a literal, a call result or an earlier copy owns a temporary already).
+$fn:"ae_wrap_one"(int64 arg, int64 ptw) -> int64 {
+    $var: int64 tw <- nd_get(arg, NF_TYPE);
+    $var: int64 copy <- 0;
+    $if (ptw == 0 || mt_is_aggregate(ptw) == 0 || mt_is_aggregate(tw) == 0 || ae_is_lvalue(arg) == 0) {
+        $ret arg;
+    }
+    copy <- nd_new_full(ND_AGG_COPY, nd_get(arg, NF_LINE), tw, arg, 0, 0);
+    nd_set(copy, NF_D, ae_temp(tw, nd_get(arg, NF_LINE)));
+    $ret copy;
+}
+
+# ae_wrap_args(first, callee, fnty, line) -> the head of the argument list with every object of aggregate type that is passed for an
+# aggregate parameter wrapped in a private copy, left to right. callee is the function record of a direct call, else 0 with the function
+# pointer type fnty.
+$fn:"ae_wrap_args"(int64 first, int64 callee, int64 fnty, int64 line) -> int64 {
+    $var: int64 head <- first;
+    $var: int64 prev <- 0;
+    $var: int64 arg <- first;
+    $var: int64 nxt <- 0;
+    $var: int64 index <- 0;
+    $var: int64 node <- 0;
+    $if (ag_values() == 0) {
+        $ret first;
+    }
+    $while (arg != 0) {
+        nxt <- nd_get(arg, NF_NEXT);
+        node <- ae_wrap_one(arg, ae_param_type(callee, fnty, index));
+        $if (node != arg) {
+            nd_set(node, NF_NEXT, nxt);
+            $if (prev == 0) {
+                head <- node;
+            } $else {
+                nd_set(prev, NF_NEXT, node);
+            }
+        }
+        prev <- node;
+        arg <- nxt;
+        index <- index + 1;
+    }
+    $ret head;
+}
+
+# ae_call_result(node, line) -> 0; a call whose result is an aggregate gets a hidden result temporary: operand d of the call node is its first
+# frame slot plus one.
+$fn:"ae_call_result"(int64 node, int64 line) -> int64 {
+    $var: int64 rtype <- nd_get(node, NF_TYPE);
+    $if (ag_values() != 0 && mt_is_aggregate(rtype) != 0) {
+        nd_set(node, NF_D, ae_temp(rtype, line) + 1);
+    }
+    $ret 0;
+}
+
+# ae_args(fnty) -> the first argument node of the list  ( [expr {, expr}] )  at the cursor, each converted to the parameter type of the
+# function pointer type fnty as it is parsed; the count is left in SL_FE_ARGC. Arguments beyond the declared count are left to the arity check.
+$fn:"ae_args"(int64 fnty) -> int64 {
+    $var: int64 head <- 0;
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 arg <- 0;
+    $var: int64 aline <- 0;
+    $var: int64 want <- ag_fn_count(fnty);
+    tc_expect(TK_OP_LPAREN);
+    $if (tc_kind() != TK_OP_RPAREN) {
+        $while (1) {
+            $if (count >= xe_arg_limit()) {
+                tc_fail(xe_arg_message());
+            }
+            aline <- tc_line();
+            arg <- pe_expr();
+            $if (count < want) {
+                xe_store(ag_fn_param(fnty, count), arg, aline);
+            }
+            $if (head == 0) {
+                head <- arg;
+            }
+            last <- nd_link(last, arg);
+            count <- count + 1;
+            $if (tc_kind() != TK_OP_COMMA) {
+                $break;
+            }
+            tc_next();
+        }
+    }
+    tc_expect(TK_OP_RPAREN);
+    st_set(SL_FE_ARGC, count);
+    $ret head;
+}
+
+# ae_call_postfix(base) -> the ND_CALL_INDIRECT node of  base ( args )  with the cursor on the opening parenthesis: base must have a function
+# pointer type (else call.value at the parenthesis, before the arguments), the count must match (the usual message at the token after the
+# closing parenthesis).
+$fn:"ae_call_postfix"(int64 base) -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 bt <- nd_get(base, NF_TYPE);
+    $var: int64 first <- 0;
+    $var: int64 count <- 0;
+    $var: int64 node <- 0;
+    $if (ty_kind(bt) != TY_FNPTR) {
+        dg_fail_id(MSG_CALL_VALUE, line);
+    }
+    nd_nest_enter();
+    first <- ae_args(bt);
+    count <- st_get(SL_FE_ARGC);
+    $if (count != ag_fn_count(bt)) {
+        tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_IN_CALL);
+    }
+    first <- ae_wrap_args(first, 0, bt, line);
+    node <- nd_new_full(ND_CALL_INDIRECT, line, ag_fn_result(bt), base, first, count);
+    ae_call_result(node, line);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_fn_type_of(rec) -> the function pointer type word of the signature of the function record: the parameter list is built from the last
+# parameter backwards so that equal signatures intern to one word.
+$fn:"ae_fn_type_of"(int64 rec) -> int64 {
+    $var: int64 idx <- sm_get(rec, SM_NPARAM);
+    $var: int64 next <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        next <- ag_args(sz_param_get(rec, idx), next);
+    }
+    $ret ag_fnptr(sm_get(rec, SM_TYPE), next);
+}
+
+# ae_fnaddr(line) -> the ND_FNADDR node of  & name  when the cursor stands on an ampersand followed by the name of a function (not followed
+# by a parenthesis); 0 with nothing consumed otherwise.
+$fn:"ae_fnaddr"(int64 line) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 rec <- 0;
+    $if (lv_on(FT_FNPTRS) == 0 || tc_peek() != TK_IDENT) {
+        $ret 0;
+    }
+    tc_next();
+    $if (sm_local_find(tc_value(), tc_ptr(), tc_len()) == 0) {
+        rec <- sm_find(tc_value(), 0, tc_ptr(), tc_len());
+    }
+    $if (rec == 0 || sm_kind(rec) != SK_FN || tc_peek() == TK_OP_LPAREN) {
+        tc_reset(mark);
+        $ret 0;
+    }
+    tc_next();
+    $ret nd_new_full(ND_FNADDR, line, ae_fn_type_of(rec), rec, 0, 0);
+}
+
+# ae_address(child, line) -> the ND_ADDRESS node of an aggregate local, a parameter of aggregate type or a struct field of any type (a narrow
+# field is addressable), 0 for every other child.
+$fn:"ae_address"(int64 child, int64 line) -> int64 {
+    $var: int64 kind <- nd_get(child, NF_KIND);
+    $var: int64 tw <- nd_get(child, NF_TYPE);
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (kind == ND_SFIELD || (kind == ND_PARAM && mt_is_aggregate(tw) != 0) || (kind == ND_LOCAL && ty_kind(tw) == TY_STRUCT)) {
+        $ret nd_new_full(ND_ADDRESS, line, mt_ref(tw), child, 0, 0);
+    }
+    $ret 0;
+}
+
+# ae_repeat_count(cline) -> the value of the constant at the cursor, the count of a repeated array literal; anything that is not a constant
+# or is below 1 is literal.repeat.count at the line of its first token.
+$fn:"ae_repeat_count"(int64 cline) -> int64 {
+    $var: int64 val <- 0;
+    st_set(SL_CE_LENIENT, 1);
+    st_set(SL_CE_FAIL, 0);
+    val <- ce_expr();
+    st_set(SL_CE_LENIENT, 0);
+    $if (st_get(SL_CE_FAIL) != 0 || val < 1) {
+        st_set(SL_CE_FAIL, 0);
+        dg_fail_id(MSG_LITERAL_REPEAT_COUNT, cline);
+    }
+    $ret val;
+}
+
+# ae_array_literal(line) -> the node of  [ a , b ]  (ND_ARRAY_LIT) or  [ v ; N ]  (ND_ARRAY_REPEAT) with the cursor on the bracket; its type is
+# the pending array literal type until a store site converts it. 0 when array literals are off.
+$fn:"ae_array_literal"(int64 line) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 item <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 node <- 0;
+    $if (lv_on(FT_AGGREGATES) == 0 || lv_on(FT_ARRAYS) == 0) {
+        $ret 0;
+    }
+    nd_nest_enter();
+    tc_next();
+    vline <- tc_line();
+    value <- pe_expr();
+    $if (tc_kind() == TK_OP_SEMI) {
+        tc_next();
+        count <- ae_repeat_count(tc_line());
+        tc_expect(TK_OP_RBRACK);
+        nd_nest_leave();
+        $ret nd_new_full(ND_ARRAY_REPEAT, line, TY_ARRLIT, value, count, 0);
+    }
+    $while (1) {
+        item <- nd_new_full(ND_AGG_ITEM, vline, 0, value, 0, 0);
+        $if (first == 0) {
+            first <- item;
+        }
+        last <- nd_link(last, item);
+        count <- count + 1;
+        $if (tc_kind() != TK_OP_COMMA) {
+            $break;
+        }
+        tc_next();
+        $if (tc_kind() == TK_OP_RBRACK) {
+            $break;
+        }
+        vline <- tc_line();
+        value <- pe_expr();
+    }
+    tc_expect(TK_OP_RBRACK);
+    node <- nd_new_full(ND_ARRAY_LIT, line, TY_ARRLIT, first, count, 0);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_finish_items(node, elem, esize) -> 0; gives every item of a list literal its element type and byte offset.
+$fn:"ae_finish_items"(int64 node, int64 elem, int64 esize) -> int64 {
+    $var: int64 item <- nd_get(node, NF_A);
+    $var: int64 index <- 0;
+    $while (item != 0) {
+        nd_set(item, NF_TYPE, elem);
+        nd_set(item, NF_B, index * esize);
+        index <- index + 1;
+        item <- nd_get(item, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# ae_literal_finish(node, tw) -> 0; the array literal node meets its store site of the array type tw: the length must match
+# (literal.array.length at the bracket), a repeated value needs a scalar element (literal.repeat.element), the node takes the type, the items
+# their offsets and the literal its hidden block.
+$fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
+    $var: int64 line <- nd_get(node, NF_LINE);
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 esize <- mt_size(elem);
+    $var: int64 repeat <- nd_get(node, NF_KIND) == ND_ARRAY_REPEAT;
+    $if (repeat != 0 && mt_is_scalar(elem) == 0) {
+        dg_fail_id(MSG_LITERAL_REPEAT_ELEMENT, line);
+    }
+    $if (nd_get(node, NF_B) != mt_length(tw)) {
+        dg_fail_id(MSG_LITERAL_ARRAY_LENGTH, line);
+    }
+    $if (repeat != 0) {
+        xe_store(elem, nd_get(node, NF_A), line);
+        nd_set(node, NF_C, esize);
+    } $else {
+        ae_finish_items(node, elem, esize);
+    }
+    nd_set(node, NF_TYPE, tw);
+    nd_set(node, NF_D, ae_temp(tw, line));
     $ret 0;
 }

@@ -1,0 +1,21 @@
+$fn:"add_one"(int64 x) -> int64 { $ret x + 1; }
+$fn:"double_it"(int64 x) -> int64 { $ret x * 2; }
+$fn:"square"(int64 x) -> int64 { $ret x * x; }
+$fn:"triple_plus_one"(int64 x) -> int64 { $ret x * 3 + 1; }
+$fn:"call"(int64 sel, int64 x) -> int64 {
+    $if (sel == 0) { $ret add_one(x); }
+    $if (sel == 1) { $ret double_it(x); }
+    $if (sel == 2) { $ret square(x); }
+    $if (sel == 3) { $ret triple_plus_one(x); }
+    $ret 0 - 1;
+}
+$fn:"wrap_result"(int64 x) -> int64 {
+    $var: int64 v <- x + 2147483647;
+    $if (v >= 2147483648) { v <- v - 4294967296; }
+    $ret v;
+}
+$fn:"main"() -> int64 {
+    $var: int64 v <- wrap_result(1);
+    $var: int64 w <- wrap_result(0);
+    $ret (v + 2147483649) + (w - 2147483646);
+}

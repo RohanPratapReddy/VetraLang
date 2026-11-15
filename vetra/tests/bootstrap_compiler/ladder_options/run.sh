@@ -149,7 +149,7 @@ usage feat_name_pointers_in_capitals ok.vtra -o o --feat POINTERS
 usage feat_name_pointer_singular ok.vtra -o o --feat pointer
 usage feat_name_slices_capitalised ok.vtra -o o --feat Slices
 usage feat_name_sizeof_with_parentheses ok.vtra -o o --feat 'sizeof()'
-usage feat_good_level_one_b_id_then_a_bad_one ok.vtra -o o --feat F1.20,F1.26,F1.30
+usage feat_good_level_one_b_id_then_a_bad_one ok.vtra -o o --feat F1.20,F1.26,F1.35
 accept feat_id_pointers ok.vtra 7 --lang 1 --feat F1.20
 accept feat_id_buffers ok.vtra 7 --lang 1 --feat F1.21
 accept feat_id_arrays ok.vtra 7 --lang 1 --feat F1.22

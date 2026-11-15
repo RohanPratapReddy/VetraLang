@@ -3,9 +3,279 @@
 # OWNER bootstrap-backend
 # REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,static_data,tree_emitter,tree_extensions,memory_walker
 # PROVIDES xz_*
-# aggregate_walker.vtra : the tree walker for the aggregate node kinds (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_walker.vtra : the tree walker for the aggregate node kinds ND_SFIELD .. ND_CALL_INDIRECT and for the old node kinds of aggregate types
+# (contract: LADDER_INTERFACES_C.md section 6.4; lowering: spec/level_one_c_semantics.md section 11). tree_emitter calls xz_expr, xz_stmt and
+# xz_function at its hook points; each returns 0 (not mine) at level 0, with the features off and for every node of a program that uses no
+# aggregate construct, so such a tree is walked exactly as before. The temporaries of the front end (operand d of a node) are claimed by slot
+# number: the slot count of the function is raised to cover the block, so the order in which the front end handed the blocks out cannot matter.
 
-# xz_stmt(node) -> 0 (placeholder).
+# xz_agg(tw) -> 1 when the type word is an aggregate under the value meaning of structs (a struct, an array), else 0.
+$fn:"xz_agg"(int64 tw) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $ret mt_is_aggregate(tw);
+}
+
+# xz_claim(slot, m) -> 0; the block of m slots that starts at slot belongs to the function: the slot count covers it.
+$fn:"xz_claim"(int64 slot, int64 m) -> int64 {
+    $if (slot + m > st_get(SL_CG_SLOTS)) {
+        st_set(SL_CG_SLOTS, slot + m);
+    }
+    $ret 0;
+}
+
+# xz_block(slot, m) -> 0; rax = the address of the block of m slots that starts at slot.
+$fn:"xz_block"(int64 slot, int64 m) -> int64 {
+    $ret cg_addr_of(slot + m - 1);
+}
+
+# xz_item(item, slot, m) -> 0; ND_AGG_ITEM: the value, its narrowing, the store of its shape at the item's offset in the block.
+$fn:"xz_item"(int64 item, int64 slot, int64 m) -> int64 {
+    $var: int64 tw <- nd_get(item, NF_TYPE);
+    $var: int64 shape <- xy_shape(tw);
+    $var: int64 detail <- mt_access(tw);
+    te_expr(nd_get(item, NF_A));
+    cg_narrow(te_narrow(tw));
+    xm_store_open(shape);
+    xz_block(slot, m);
+    xc_field_address(nd_get(item, NF_B));
+    $if (shape == SH_ARRAY) {
+        detail <- mt_size(tw);
+    }
+    xm_store_close(shape, detail);
+    $ret 0;
+}
+
+# xz_literal(node) -> 0; ND_AGG_LIT and ND_ARRAY_LIT: the block is zero filled, every item is stored in source order, the value is the block.
+$fn:"xz_literal"(int64 node) -> int64 {
+    $var: int64 m <- mt_slots(nd_get(node, NF_TYPE));
+    $var: int64 slot <- nd_get(node, NF_D);
+    $var: int64 item <- nd_get(node, NF_A);
+    xz_claim(slot, m);
+    xm_zero_fill(slot, m);
+    $while (item != 0) {
+        xz_item(item, slot, m);
+        item <- nd_get(item, NF_NEXT);
+    }
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_repeat(node) -> 0; ND_ARRAY_REPEAT: the block is zero filled, the value is evaluated once and fills the count of elements (only a bool value is
+# normalised: the store of the repeat takes the low bytes of rax, so no other narrowing changes the result).
+$fn:"xz_repeat"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 m <- mt_slots(tw);
+    $var: int64 slot <- nd_get(node, NF_D);
+    xz_claim(slot, m);
+    xm_zero_fill(slot, m);
+    te_expr(nd_get(node, NF_A));
+    $if (te_narrow(mt_elem(tw)) == NK_BOOL) {
+        cg_narrow(NK_BOOL);
+    }
+    xc_repeat(slot, m, nd_get(node, NF_B), nd_get(node, NF_C));
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_copy(node) -> 0; ND_AGG_COPY: the source address, the copy into the private temporary, the value is the temporary.
+$fn:"xz_copy"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 m <- mt_slots(tw);
+    $var: int64 slot <- nd_get(node, NF_D);
+    xz_claim(slot, m);
+    te_expr(nd_get(node, NF_A));
+    xm_copy_open();
+    xz_block(slot, m);
+    xm_copy_close(mt_size(tw));
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_slots(first, hidden) -> the argument slots of a call: the hidden result pointer (hidden is 1), two for a fat argument, one for every other.
+$fn:"xz_slots"(int64 first, int64 hidden) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 slots <- hidden;
+    $while (arg != 0) {
+        $if (ty_kind(nd_get(arg, NF_TYPE)) == TY_SLICE) {
+            slots <- slots + 2;
+        } $else {
+            slots <- slots + 1;
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret slots;
+}
+
+# xz_has_aggregate(first) -> 1 when one of the argument nodes has an aggregate type.
+$fn:"xz_has_aggregate"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xz_agg(nd_get(arg, NF_TYPE)) != 0) {
+            $ret 1;
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# xz_call_args(node, slots, result) -> 0; the area of a call over six slots, the hidden result pointer as argument slot 0 (result is the
+# first slot of the result temporary plus one, 0 for none), then the arguments in source order: fat ones by xm_call_arg_fat, the others pushed
+# or stored into the area.
+$fn:"xz_call_args"(int64 node, int64 slots, int64 result) -> int64 {
+    $var: int64 arg <- nd_get(node, NF_B);
+    $var: int64 index <- 1;
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 m <- 0;
+    $if (slots > MAX_ARGS) {
+        xc_call_open(slots);
+    }
+    $if (result != 0) {
+        m <- mt_slots(tw);
+        xz_claim(result - 1, m);
+        xz_block(result - 1, m);
+        cg_call_arg();
+        index <- 2;
+    }
+    $while (arg != 0) {
+        te_expr(arg);
+        $if (ty_kind(nd_get(arg, NF_TYPE)) == TY_SLICE) {
+            xm_call_arg_fat(index);
+            index <- index + 2;
+        } $else {
+            $if (index <= MAX_ARGS) { cg_call_arg(); } $else { xg_call_stack_arg(index); }
+            index <- index + 1;
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# xz_agg_call(node) -> 1 when the ND_CALL node has an aggregate result (operand d) or an aggregate argument, under the value meaning of structs.
+$fn:"xz_agg_call"(int64 node) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, NF_D) != 0) {
+        $ret 1;
+    }
+    $ret xz_has_aggregate(nd_get(node, NF_B));
+}
+
+# xz_call(node) -> 1 when handled; ND_CALL with an aggregate argument or result and every ND_CALL_INDIRECT. Slot counts include the hidden
+# result pointer; the direct form ends with cg_call or xg_call, the indirect form evaluates the callee after the arguments (xc_call_pointer).
+$fn:"xz_call"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 result <- nd_get(node, NF_D);
+    $var: int64 slots <- 0;
+    $var: int64 hidden <- 0;
+    $if (kind != ND_CALL && kind != ND_CALL_INDIRECT) {
+        $ret 0;
+    }
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (kind == ND_CALL && xz_agg_call(node) == 0) {
+        $ret 0;
+    }
+    $if (result != 0) {
+        hidden <- 1;
+    }
+    slots <- xz_slots(nd_get(node, NF_B), hidden);
+    xz_call_args(node, slots, result);
+    $if (kind == ND_CALL_INDIRECT) {
+        te_expr(nd_get(node, NF_A));
+        xc_call_pointer(slots);
+    } $else $if (slots > MAX_ARGS) {
+        xg_call(sm_label(nd_get(node, NF_A)), slots);
+    } $else {
+        cg_call(sm_label(nd_get(node, NF_A)), slots);
+    }
+    $ret 1;
+}
+
+# xz_value(node) -> 1 when handled; ND_LOCAL of an aggregate type (the address of its block) and ND_PARAM of an aggregate type (the address of the
+# private copy, held in the argument slot).
+$fn:"xz_value"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $if ((kind != ND_LOCAL && kind != ND_PARAM) || xz_agg(tw) == 0) {
+        $ret 0;
+    }
+    $if (kind == ND_PARAM) {
+        cg_local_load(nd_get(node, NF_A));
+    } $else {
+        xz_block(nd_get(node, NF_A), mt_slots(tw));
+    }
+    $ret 1;
+}
+
+# xz_expr(node) -> 1 when the node was emitted here: the kinds ND_AGG_FIRST .. ND_AGG_END - 1, a local or parameter of an aggregate type, a call
+# with an aggregate argument or result.
+$fn:"xz_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (kind < ND_AGG_FIRST || kind >= ND_AGG_END) {
+        $ret xz_other(node);
+    }
+    $if (kind == ND_SFIELD) {
+        te_expr(nd_get(node, NF_A));
+        xc_field_address(nd_get(node, NF_B));
+        xm_load(mt_access(nd_get(node, NF_TYPE)));
+    }
+    $if (kind == ND_AGG_LIT || kind == ND_ARRAY_LIT) { xz_literal(node); }
+    $if (kind == ND_ARRAY_REPEAT) { xz_repeat(node); }
+    $if (kind == ND_AGG_COPY) { xz_copy(node); }
+    $if (kind == ND_FNADDR) { xc_code_address(sm_label(nd_get(node, NF_A))); }
+    $if (kind == ND_CALL_INDIRECT) { xz_call(node); }
+    $if (kind == ND_AGG_ITEM) { te_expr(nd_get(node, NF_A)); }
+    $ret 1;
+}
+
+# xz_other(node) -> 1 when handled; the old node kinds that change meaning with aggregates: a local, a parameter or a call.
+$fn:"xz_other"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (kind == ND_CALL) {
+        $ret xz_call(node);
+    }
+    $ret xz_value(node);
+}
+
+# xz_ret(node) -> 1 when handled; ND_RET of an aggregate: the value, the copy into the caller's object through the hidden pointer, the jump to
+# the epilogue.
+$fn:"xz_ret"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $if (xz_agg(tw) == 0 || nd_get(node, NF_A) == 0) {
+        $ret 0;
+    }
+    te_expr(nd_get(node, NF_A));
+    xc_return_copy(XZ_RESULT_SLOT, mt_size(tw));
+    cg_ret(NK_NONE);
+    $ret 1;
+}
+
+# xz_stmt(node) -> 1 when handled; ND_RET of an aggregate (declarations, assignments and stores go through xy_var and xy_mem_store).
 $fn:"xz_stmt"(int64 node) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, NF_KIND) != ND_RET) {
+        $ret 0;
+    }
+    $ret xz_ret(node);
+}
+
+# xz_function(fn) -> 0; called by te_function before the parameter loop: a function with an aggregate result spills the hidden result pointer
+# first, as parameter 0; the declared parameters follow with their shifted slots.
+$fn:"xz_function"(int64 fn) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (xz_agg(nd_get(fn, NF_TYPE)) != 0) {
+        cg_fn_param(XZ_RESULT_SLOT, NK_NONE);
+    }
     $ret 0;
 }

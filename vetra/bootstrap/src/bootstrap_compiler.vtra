@@ -1385,9 +1385,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 19) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19) or by the feature name, else 0.
+# lv_feature_id(text, len) -> the feature id (1 .. 24) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24)
+# or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1400,9 +1401,12 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         $if (num >= 20 && num <= 26) {
             $ret num - 7;
         }
+        $if (num >= 30 && num <= 34) {
+            $ret num - 10;
+        }
         $ret 0;
     }
-    $while (id <= 19) {
+    $while (id <= 24) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1854,7 +1858,7 @@ $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
     $ret 0;
 }
 
-# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, then the three keywords of typed memory.
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, then the three keywords of typed memory, then the two of aggregates.
 $fn:"xk_init"() -> int64 {
     xk_add(0, 128, "$lang");
     xk_add(1, 129, "$import");
@@ -1873,6 +1877,8 @@ $fn:"xk_init"() -> int64 {
     xk_add(14, 132, "$sizeof");
     xk_add(15, 133, "$alignof");
     xk_add(16, 138, "$slice");
+    xk_add(17, 142, "$static");
+    xk_add(18, 143, "$enum");
     $ret 0;
 }
 
@@ -1901,6 +1907,12 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     }
     $if (kind == 138) {
         $ret 16;
+    }
+    $if (kind == 142) {
+        $ret 22;
+    }
+    $if (kind == 143) {
+        $ret 24;
     }
     $ret 12;
 }
@@ -1948,6 +1960,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 132) { $ret "KW_SIZEOF"; }
     $if (kind == 133) { $ret "KW_ALIGNOF"; }
     $if (kind == 138) { $ret "KW_SLICE"; }
+    $if (kind == 142) { $ret "KW_STATIC"; }
+    $if (kind == 143) { $ret "KW_ENUM"; }
+    $if (kind == 162) { $ret "OP_SCOPE"; }
     $if (kind == 160) { $ret "OP_DOTDOT"; }
     $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
     $if (kind == 166) { $ret "OP_PLUSEQ"; }
@@ -1987,6 +2002,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 132) { $ret "'$sizeof'"; }
     $if (kind == 133) { $ret "'$alignof'"; }
     $if (kind == 138) { $ret "'$slice'"; }
+    $if (kind == 142) { $ret "'$static'"; }
+    $if (kind == 143) { $ret "'$enum'"; }
+    $if (kind == 162) { $ret "'::'"; }
     $if (kind == 160) { $ret "'..'"; }
     $if (kind == 161) { $ret "'..='"; }
     $if (kind == 166) { $ret "'+='"; }
@@ -2071,7 +2089,7 @@ $fn:"xk_suffix_signed"(int64 code) -> int64 {
 }
 
 # xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
-# range operators, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
+# range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
 $fn:"xk_continues"(int64 kind) -> int64 {
     $ret kind == 149 || (kind >= 160 && kind <= 175);
 }
@@ -2915,7 +2933,7 @@ $fn:"lx_restore"(int64 mark) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
 # PROVIDES xl_*
 # lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of spec/level_one_a_grammar.md): character
-# literals, byte and c strings, integer suffixes, unicode escapes, the range and compound assignment operators and the import path. The
+# literals, byte and c strings, integer suffixes, unicode escapes, the range, scope and compound assignment operators and the import path. The
 # lexer calls these through the hooks of LADDER_INTERFACES.md section 7; every one answers "not mine" (0) at level 0 or when the feature of
 # its lexeme is off, so a level-0 compile executes only the early returns.
 
@@ -2957,11 +2975,17 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == 58 && c2 == 58 && lv_on(24) != 0 && st_get(416) == 0) {
+        $ret 162 + 512;
+    }
     $if (c == 46 && c2 == 46 && lv_on(6) != 0) {
         $if (c3 == 61) {
             $ret 161 + 768;
         }
         $ret 160 + 512;
+    }
+    $if (c == 61 && c2 != 61 && lv_on(24) != 0) {
+        $ret 84 + 256;
     }
     $if (lv_on(7) == 0) {
         $ret 0;
@@ -5213,6 +5237,10 @@ $fn:"ty_lenient"() -> int64 {
     $if (mt != 0) {
         $ret mt;
     }
+    $var: int64 ag <- ag_lenient();
+    $if (ag != 0) {
+        $ret ag;
+    }
     $var: int64 hash <- tc_value();
     $var: ptr name <- tc_ptr();
     $var: int64 len <- tc_len();
@@ -5231,6 +5259,10 @@ $fn:"ty_parse"() -> int64 {
     $var: int64 mt <- mt_parse();
     $if (mt != 0) {
         $ret mt;
+    }
+    $var: int64 ag <- ag_parse();
+    $if (ag != 0) {
+        $ret ag;
     }
     $var: int64 hash <- tc_value();
     $var: ptr name <- tc_ptr();
@@ -5554,6 +5586,9 @@ $fn:"ce_primary"() -> int64 {
     $if (mt_const_wanted() != 0) {
         $ret mt_const_primary();
     }
+    $if (ac_const_wanted() != 0) {
+        $ret ac_const_primary();
+    }
     $var: int64 kind <- tc_kind();
     $var: int64 line <- tc_line();
     $var: int64 val <- 0;
@@ -5598,6 +5633,7 @@ $fn:"ce_unary"() -> int64 {
     $var: int64 kind <- tc_kind();
     $var: int64 val <- 0;
     $var: int64 ct <- 0;
+    $var: int64 oline <- tc_line();
     $if (kind != 65 && kind != 83 && kind != 72) {
         $ret ce_primary();
     }
@@ -5606,6 +5642,8 @@ $fn:"ce_unary"() -> int64 {
     val <- ce_unary();
     $if (ce_failed() != 0) { $ret 0; }
     ct <- st_get(608);
+    ac_const_unary(kind, ct, oline);
+    $if (ce_failed() != 0) { $ret 0; }
     st_set(608, at_unary(kind, ct));
     ce_leave();
     $if (kind == 65) { $ret -val; }
@@ -5620,6 +5658,7 @@ $fn:"ce_cast"() -> int64 {
     $var: int64 val <- ce_unary();
     $var: int64 tw <- 0;
     $var: int64 tline <- 0;
+    $var: int64 cok <- 0;
     $if (ce_failed() != 0) { $ret 0; }
     $while (tc_kind() == 149 && lv_on(5) != 0) {
         tc_next();
@@ -5630,7 +5669,11 @@ $fn:"ce_cast"() -> int64 {
             tw <- ty_lenient();
             $if (tw == 0) { $ret ce_fail(116, tline); }
         }
-        $if (sz_cast_ok(tw, st_get(608)) == 0) {
+        cok <- ac_cast_ok(tw, st_get(608));
+        $if (cok == -1) {
+            cok <- sz_cast_ok(tw, st_get(608));
+        }
+        $if (cok == 0) {
             $ret ce_fail(116, tline);
         }
         $if (sz_is_int(ty_kind(tw)) == 0) {
@@ -5646,6 +5689,8 @@ $fn:"ce_cast"() -> int64 {
 # decisions (signed comparison, // and %, arithmetic shift) are those of the run-time node; a zero divisor or the minimum by -1 in a
 # signed division is "division by zero or overflow" at the operator's line.
 $fn:"ce_apply"(int64 op, int64 l, int64 lt, int64 r, int64 rt, int64 line) -> int64 {
+    ac_const_binary(op, lt, rt, line);
+    $if (ce_failed() != 0) { $ret 0; }
     $var: int64 flags <- at_flags(lt, rt);
     $var: int64 res <- sz_arith(op, l, r, at_signed(flags), at_shift_arith(flags));
     $if (st_get(577) != 0) {
@@ -5712,6 +5757,7 @@ $fn:"ce_eval_record"(int64 rec) -> int64 {
     $var: int64 val <- 0;
     sm_set(rec, 3, 1);
     val <- ce_expr();
+    ac_const_check(sm_get(rec, 7), st_get(608), line);
     $if (ce_failed() == 0 && sz_fits(ty_kind(sm_get(rec, 7)), val) == 0) {
         ce_fail(112, line);
     }
@@ -5765,7 +5811,7 @@ $fn:"ce_declare"(int64 rec) -> int64 {
 # ce_check_type(tw, line) -> 0; ends the compilation with "a constant must have an integer or bool type" at the line (of the type name)
 # unless the type word is an integer type or bool.
 $fn:"ce_check_type"(int64 tw, int64 line) -> int64 {
-    $if (sz_const_type_ok(ty_kind(tw)) == 0) {
+    $if (sz_const_type_ok(ty_kind(tw)) == 0 && ac_const_type_ok(tw) == 0) {
         dg_fail_id(108, line);
     }
     $ret 0;
@@ -5775,7 +5821,7 @@ $fn:"ce_check_type"(int64 tw, int64 line) -> int64 {
 # name is a type name or taken. Never fatal (the pre-scan calls it; the main pass reports what the pre-scan left alone).
 $fn:"ce_register"(int64 hash, ptr name, int64 len, int64 tw, int64 firsttok) -> int64 {
     $var: int64 rec <- 0;
-    $if (tw == 0 || sz_const_type_ok(ty_kind(tw)) == 0 || ty_is_typename(name, len) != 0) {
+    $if (tw == 0 || (sz_const_type_ok(ty_kind(tw)) == 0 && ac_const_type_ok(tw) == 0) || ty_is_typename(name, len) != 0) {
         $ret 0;
     }
     $if (sm_find(hash, 0, name, len) != 0) {
@@ -5837,7 +5883,7 @@ $fn:"ce_size_or_fail"() -> int64 {
 
 # mt_on() -> 1 when any feature that adds a type form is on (never at level 0).
 $fn:"mt_on"() -> int64 {
-    $ret lv_on(13) != 0 || lv_on(15) != 0 || lv_on(16) != 0 || lv_on(17) != 0;
+    $ret lv_on(13) != 0 || lv_on(15) != 0 || lv_on(16) != 0 || lv_on(17) != 0 || ag_any() != 0;
 }
 
 # mt_reset() -> 0; forgets every type record (development drivers that compile more than one unit in one process).
@@ -5925,6 +5971,7 @@ $fn:"mt_scalar_size"(int64 tw) -> int64 {
 
 # mt_size(tw) -> $sizeof of the type word (every kind, a struct is 8 bytes per field, void is 0).
 $fn:"mt_size"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_size(tw); }
     $if (mt_is_new(tw) != 0) {
         $ret load_i64(mt_rec(tw) + 24);
     }
@@ -5945,6 +5992,7 @@ $fn:"mt_length"(int64 tw) -> int64 {
 
 # mt_align(tw) -> $alignof of the type word: the element alignment of an array, 8 for a reference, slice, 64-bit kind and struct.
 $fn:"mt_align"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_align(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind == 15) {
         $ret mt_align(mt_elem(tw));
@@ -5956,6 +6004,7 @@ $fn:"mt_align"(int64 tw) -> int64 {
 
 # mt_slots(tw) -> the frame slots of a value of the type: 2 for a slice, ceil(size / 8) (at least 1) for an array, else 1.
 $fn:"mt_slots"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_slots(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $var: int64 num <- 0;
     $if (kind == 16) { $ret 2; }
@@ -5969,6 +6018,7 @@ $fn:"mt_slots"(int64 tw) -> int64 {
 
 # mt_access(tw) -> the access kind (AK_*) of a pointee or element of the type word.
 $fn:"mt_access"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_access(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind == 3 || kind == 4) { $ret 1; }
     $if (kind == 9) { $ret 2; }
@@ -5998,6 +6048,7 @@ $fn:"mt_is_ref"(int64 tw) -> int64 {
 
 # mt_is_scalar(tw) -> 1 for every kind that fits one register (not a slice, not an array).
 $fn:"mt_is_scalar"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_access(tw) != 0; }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $ret kind != 16 && kind != 15;
 }
@@ -6088,7 +6139,7 @@ $fn:"mt_elem_check"(int64 elem, int64 line) -> int64 {
         mt_fail(153, line);
         $ret 0;
     }
-    $if (kind == 7) {
+    $if (kind == 7 && ag_values() == 0) {
         mt_fail(154, line);
         $ret 0;
     }
@@ -6310,7 +6361,7 @@ $fn:"mt_buf_head"() -> int64 {
     st_set(709, 1);
     st_set(710, 0);
     elem <- ty_lenient();
-    $if (elem == 0 || mt_elem_check(elem, 0) == 0) {
+    $if (elem == 0 || mt_elem_check(elem, 0) == 0 || ag_ready(elem) == 0) {
         st_set(710, 1);
     }
     $if (st_get(710) == 0) {
@@ -6348,6 +6399,9 @@ $fn:"mt_buf_element"(int64 tw, int64 count, int64 line) -> int64 {
 # mt_field_check(tw, line) -> 0; fatal field.type for a slice, string or array field type.
 $fn:"mt_field_check"(int64 tw, int64 line) -> int64 {
     $var: int64 kind <- ty_kind(tw);
+    $if (ag_values() != 0) {
+        $ret 0;
+    }
     $if (kind == 16 || kind == 15) {
         dg_fail_id(152, line);
     }
@@ -6399,7 +6453,8 @@ $fn:"mt_const_primary"() -> int64 {
     } $else {
         tw <- ty_lenient();
         $if (tw == 0) { $ret ce_fail(49, tline); }
-        $if (ty_kind(tw) == 7) { $ret ce_fail(109, tline); }
+        $if (ty_kind(tw) == 7 && ag_values() == 0) { $ret ce_fail(109, tline); }
+        $if (ag_ready(tw) == 0) { $ret ce_fail(109, tline); }
     }
     ce_expect(87);
     $if (ce_failed() != 0) { $ret 0; }
@@ -6408,16 +6463,784 @@ $fn:"mt_const_primary"() -> int64 {
     st_set(608, 2);
     $ret val;
 }
+
+# mt_is_aggregate(tw) -> 1 for an array type and for a struct value (feature structvalues): the types whose value is an address.
+$fn:"mt_is_aggregate"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & 0xFFFFFFFF;
+    $if (kind == 15) { $ret 1; }
+    $ret kind == 7 && ag_values() != 0;
+}
 # ---- part: aggregate_types ----
 # PART aggregate_types
 # LEVEL L0
 # OWNER bootstrap-types
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator,memory_types
 # PROVIDES ag_*
-# aggregate_types.vtra : struct values, natural layout, function pointer and enum types (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_types.vtra : struct values with natural layout, function pointer types and enum types (contract: LADDER_INTERFACES_C.md section 6.1).
+# The one predicate of the struct meaning is ag_values() (level 1 or higher and the feature structvalues on); everything here answers "not mine"
+# when it is 0, so the record-pointer meaning of levels 0 to 1b keeps its bytes.
+# Struct records (only with ag_values()): SM_TYPE the first field record (fields are chained in declaration order through the word SM_SIZE of
+# the field records), SM_SIZE the natural size and SM_ADDR the alignment once the flag SYF_LAID is set, SM_NPARAM the field count; the line of
+# the struct's name is kept in a side table. Field records: SM_ADDR the natural byte offset once laid out, SM_SIZE the next field record,
+# SM_NPARAM = index << 32 | line of the type token << 1 | 1 (set when the field is chained by ag_field_note).
+# Enum records (SK_ENUM): SM_TYPE the enum type word (0 while the enum is being declared), SM_NPARAM the variant count, SM_ADDR the first variant
+# record, SM_SIZE the last. Variant records (SK_VARIANT): key = scope mix of the enum (sm_field_scope) and the variant name, SM_ADDR the
+# discriminant, SM_TYPE the enum type word, SM_NPARAM the index, SM_SIZE the next variant record; the flag SYF_DEFINED marks a variant that the
+# main pass has declared (a variant registered by the pre-scan is confirmed, not duplicated).
+# Type records in the type table of memory_types: TY_FNPTR (element = result, length = first TY_FNARGS word or 0, size 8), TY_FNARGS (element =
+# parameter type, length = next TY_FNARGS word or 0, size 0), TY_ENUM (element = underlying type, length = index of the enum record).
+# Two modes as everywhere: strict (the main pass: the first error is fatal) and lenient (the pre-scan and the lenient type and constant reads:
+# a failure sets SL_AG_FAIL and the functions return 0).
 
-# ag_values() -> 0 (placeholder).
+$buf[uint8:1048576] ag_stack;
+$buf[uint8:524288] ag_names;
+
+# ag_values() -> 1 when the struct meaning of language level 1c is on: level 1 or higher and feature structvalues.
 $fn:"ag_values"() -> int64 {
+    $ret lv_on(20);
+}
+
+# ag_any() -> 1 when any feature of the aggregate rung that adds a type form is on.
+$fn:"ag_any"() -> int64 {
+    $ret lv_on(20) != 0 || lv_on(23) != 0 || lv_on(24) != 0 || lv_on(21) != 0;
+}
+
+# ag_lenient() -> the lenient read of a type for the pre-scan: ty_lenient's contract for the forms of this part (0 and nothing consumed when
+# the form is not mine or cannot be read).
+$fn:"ag_lenient"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 prev <- st_get(869);
+    $var: int64 tw <- 0;
+    st_set(869, 1);
+    tw <- ag_form(1);
+    st_set(869, prev);
+    $if (tw == 0) {
+        tc_reset(mark);
+    }
+    $ret tw;
+}
+
+# ag_parse() -> the type word of a $fn( type or an enum name at the cursor, consuming it; 0 and nothing consumed when it is neither.
+$fn:"ag_parse"() -> int64 {
+    $ret ag_form(0);
+}
+
+# ag_lenient_now() -> 1 when a failure must be recorded instead of reported: the pre-scan runs or a lenient type or constant read is open.
+$fn:"ag_lenient_now"() -> int64 {
+    $ret st_get(864) != 0 || st_get(869) != 0 || st_get(709) != 0 || st_get(609) != 0;
+}
+
+# ag_fail(id, line) -> 0; strict: the fatal message at the line; lenient: records the failure.
+$fn:"ag_fail"(int64 id, int64 line) -> int64 {
+    $if (ag_lenient_now() == 0) {
+        dg_fail_id(id, line);
+    }
+    st_set(865, 1);
+    $ret 0;
+}
+
+# ag_enter() -> 1 when one more level of the combined nesting counter is available (it is taken), else the failure "nesting too deep" and 0.
+$fn:"ag_enter"() -> int64 {
+    $if (st_add(522, 1) > 2000) {
+        st_add(522, -1);
+        ag_fail(75, tc_line());
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# ag_leave() -> 0; gives the level back.
+$fn:"ag_leave"() -> int64 {
+    st_add(522, -1);
+    $ret 0;
+}
+
+# ag_unflag(rec, mask) -> 0; clears the flag bits of mask of a symbol record.
+$fn:"ag_unflag"(int64 rec, int64 mask) -> int64 {
+    store_i64(rec + 1 * 8, load_i64(rec + 1 * 8) & ~mask);
+    $ret 0;
+}
+
+# ag_prescan_begin() -> 0; the pre-scan starts: layout failures are recorded, never fatal.
+$fn:"ag_prescan_begin"() -> int64 {
+    st_set(864, 1);
+    st_set(865, 0);
+    $ret 0;
+}
+
+# ag_prescan_end() -> 0; the pre-scan is over.
+$fn:"ag_prescan_end"() -> int64 {
+    st_set(864, 0);
+    st_set(865, 0);
+    $ret 0;
+}
+
+# ag_owns(tw) -> 1 for a type word whose size, alignment, slots or access kind this part decides: a struct value, an array whose innermost
+# element is a struct value, a function pointer, an enum; always 0 when the features are off.
+$fn:"ag_owns"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & 0xFFFFFFFF;
+    $if (kind != 7 && kind != 15 && kind != 17 && kind != 19) { $ret 0; }
+    $if (kind == 17 || kind == 19) { $ret 1; }
+    $if (ag_values() == 0) { $ret 0; }
+    $if (kind == 7) { $ret 1; }
+    $ret ty_kind(ag_base(tw)) == 7;
+}
+
+# ag_base(tw) -> the innermost element type word of nested array types (the type word itself for any other type).
+$fn:"ag_base"(int64 tw) -> int64 {
+    $var: int64 base <- tw;
+    $while (ty_kind(base) == 15) {
+        base <- mt_elem(base);
+    }
+    $ret base;
+}
+
+# ag_name_line(srec) -> the line of the struct's name noted by the pre-scan, else the line of the current token.
+$fn:"ag_name_line"(int64 srec) -> int64 {
+    $var: int64 line <- load_i64(ag_names + sm_index_of(srec) * 8);
+    $if (line == 0) {
+        $ret tc_line();
+    }
+    $ret line;
+}
+
+# ag_struct_note(hash, name, len, line) -> 0; the pre-scan or the main pass remembers the line of a struct's name (no-op without struct values).
+$fn:"ag_struct_note"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $if (ag_values() == 0) { $ret 0; }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 2) {
+        store_i64(ag_names + sm_index_of(rec) * 8, line);
+    }
+    $ret 0;
+}
+
+# ag_field_note(srec, fld, line) -> 0; chains the field record after the earlier fields of the struct (declaration order) and remembers the
+# line of its type token and its index. A field noted twice only has its line updated. No-op without struct values.
+$fn:"ag_field_note"(int64 srec, int64 fld, int64 line) -> int64 {
+    $var: int64 cur <- 0;
+    $var: int64 nxt <- 0;
+    $var: int64 index <- 0;
+    $if (ag_values() == 0) { $ret 0; }
+    $if ((sm_get(fld, 4) & 1) != 0) {
+        sm_set(fld, 4, ((sm_get(fld, 4) >&s 32) <&s 32) | (line <&s 1) | 1);
+        $ret 0;
+    }
+    cur <- sm_get(srec, 7);
+    $if (cur == 0) {
+        sm_set(srec, 7, fld);
+    } $else {
+        index <- 1;
+        nxt <- sm_get(cur, 3);
+        $while (nxt != 0) {
+            cur <- nxt;
+            nxt <- sm_get(cur, 3);
+            index <- index + 1;
+        }
+        sm_set(cur, 3, fld);
+    }
+    sm_set(fld, 4, (index <&s 32) | (line <&s 1) | 1);
+    $ret 0;
+}
+
+# ag_field_line(fld) -> the line of the type token of a chained field (0 when it was never noted).
+$fn:"ag_field_line"(int64 fld) -> int64 {
+    $ret (sm_get(fld, 4) & 4294967295) >&s 1;
+}
+
+# ag_field_index(fld) -> the declaration index of a chained field.
+$fn:"ag_field_index"(int64 fld) -> int64 {
+    $ret sm_get(fld, 4) >&s 32;
+}
+
+# ag_struct_done(srec) -> 0; every field of the struct is registered: its layout may be computed.
+$fn:"ag_struct_done"(int64 srec) -> int64 {
+    $if (ag_values() == 0) { $ret 0; }
+    sm_flag(srec, 8192);
+    $ret 0;
+}
+
+# ag_prepare(tw, fld) -> 1 when the by-value parts of the field type are laid out; a struct that is being laid out (the struct contains itself)
+# is struct.recursive at the field's type token; 0 when a nested struct cannot be laid out.
+$fn:"ag_prepare"(int64 tw, int64 fld) -> int64 {
+    $var: int64 base <- ag_base(tw);
+    $var: int64 inner <- 0;
+    $if (ty_kind(base) != 7) { $ret 1; }
+    inner <- ty_struct(base);
+    $if (sm_has(inner, 16384) != 0) {
+        ag_fail(161, ag_field_line(fld));
+        $ret 0;
+    }
+    $ret ag_layout(inner);
+}
+
+# ag_round(value, align) -> value rounded up to a multiple of align (a power of two).
+$fn:"ag_round"(uint64 value, uint64 align) -> uint64 {
+    $ret (value + align - 1) & ~(align - 1);
+}
+
+# ag_layout_body(srec) -> 1 when every field was placed and the struct record got its size and alignment, else 0.
+$fn:"ag_layout_body"(int64 srec) -> int64 {
+    $var: int64 fld <- sm_get(srec, 7);
+    $var: int64 tw <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 align <- 1;
+    $var: uint64 fa <- 0;
+    $var: int64 count <- 0;
+    $var: uint64 total <- 0;
+    $while (fld != 0) {
+        tw <- sm_get(fld, 7);
+        $if (tw == 0 || ag_prepare(tw, fld) == 0) { $ret 0; }
+        fa <- mt_align(tw);
+        off <- ag_round(off, fa);
+        sm_set(fld, 2, off);
+        off <- off + mt_size(tw);
+        $if (off > 4294967295) {
+            ag_fail(162, ag_name_line(srec));
+            $ret 0;
+        }
+        $if (fa > align) {
+            align <- fa;
+        }
+        count <- count + 1;
+        fld <- sm_get(fld, 3);
+    }
+    $if (count != sm_get(srec, 4)) { $ret 0; }
+    total <- ag_round(off, align);
+    $if (total > 4294967295) {
+        ag_fail(162, ag_name_line(srec));
+        $ret 0;
+    }
+    sm_set(srec, 3, total);
+    sm_set(srec, 2, align);
+    sm_flag(srec, 4096);
+    $ret 1;
+}
+
+# ag_layout(srec) -> 1 when the struct is laid out (size, alignment, field offsets written), computing it on first demand and memoising it
+# in the flag SYF_LAID; 0 when it cannot be laid out now: the fields are not all registered yet (no message), a nested struct is such a
+# struct, or the lenient mode recorded a failure. Strict failures: struct.recursive, struct.size, nesting too deep.
+$fn:"ag_layout"(int64 srec) -> int64 {
+    $var: int64 ok <- 0;
+    $if (sm_has(srec, 4096) != 0) { $ret 1; }
+    $if (sm_has(srec, 8192) == 0) { $ret 0; }
+    $if (ag_enter() == 0) { $ret 0; }
+    sm_flag(srec, 16384);
+    ok <- ag_layout_body(srec);
+    ag_unflag(srec, 16384);
+    ag_leave();
+    $ret ok;
+}
+
+# ag_check_fields(srec) -> 0; the main pass has parsed the whole struct: the fields are complete and the layout is computed strictly
+# (struct.recursive, struct.size). No-op without struct values.
+$fn:"ag_check_fields"(int64 srec) -> int64 {
+    $if (ag_values() == 0) { $ret 0; }
+    sm_flag(srec, 8192);
+    ag_layout(srec);
+    $ret 0;
+}
+
+# ag_ready(tw) -> 1 when the size of the type is final: no by-value struct inside it, or every such struct is laid out.
+$fn:"ag_ready"(int64 tw) -> int64 {
+    $var: int64 base <- 0;
+    $if (ag_values() == 0) { $ret 1; }
+    base <- ag_base(tw);
+    $if (ty_kind(base) != 7) { $ret 1; }
+    $ret ag_layout(ty_struct(base));
+}
+
+# ag_struct_size(tw) -> the natural size of a struct value (the level-0 size 8 per field when the layout is not available).
+$fn:"ag_struct_size"(int64 tw) -> int64 {
+    $var: int64 srec <- ty_struct(tw);
+    $if (sm_has(srec, 4096) == 0) {
+        ag_layout(srec);
+    }
+    $if (sm_has(srec, 4096) == 0) {
+        $ret 8 * sm_get(srec, 4);
+    }
+    $ret sm_get(srec, 3);
+}
+
+# ag_size(tw) -> $sizeof of a type word that ag_owns accepts.
+$fn:"ag_size"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 elem <- 0;
+    $if (kind == 7) { $ret ag_struct_size(tw); }
+    $if (kind == 15) {
+        elem <- mt_elem(tw);
+        $ret mt_length(tw) * mt_size(elem);
+    }
+    $if (kind == 19) { $ret mt_size(ag_enum_under(tw)); }
+    $ret 8;
+}
+
+# ag_align(tw) -> $alignof of a type word that ag_owns accepts.
+$fn:"ag_align"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 srec <- 0;
+    $if (kind == 7) {
+        srec <- ty_struct(tw);
+        $if (sm_has(srec, 4096) == 0) {
+            ag_layout(srec);
+        }
+        $if (sm_has(srec, 4096) == 0) { $ret 8; }
+        $ret sm_get(srec, 2);
+    }
+    $if (kind == 15) { $ret mt_align(mt_elem(tw)); }
+    $if (kind == 19) { $ret mt_align(ag_enum_under(tw)); }
+    $ret 8;
+}
+
+# ag_slots(tw) -> the frame slots of a value of the type: ceil(size / 8) and at least 1 for a struct, 1 for a function pointer and an enum.
+$fn:"ag_slots"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 num <- 0;
+    $if (kind == 7 || kind == 15) {
+        num <- (mt_size(tw) + 7) >&s 3;
+        $if (num < 1) { $ret 1; }
+        $ret num;
+    }
+    $ret 1;
+}
+
+# ag_access(tw) -> the access kind of a value of the type: none for an aggregate (the value is its address), a word for a function
+# pointer, the access kind of the underlying integer for an enum.
+$fn:"ag_access"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == 7 || kind == 15) { $ret 0; }
+    $if (kind == 19) { $ret mt_access(ag_enum_under(tw)); }
+    $ret 7;
+}
+
+# ag_field_find(srec, name, len) -> the field record of the struct with that name, or 0.
+$fn:"ag_field_find"(int64 srec, ptr name, int64 len) -> int64 {
+    $ret sm_field_find(srec, hs_fnv(name, len), name, len);
+}
+
+# ag_field_offset(srec, index) -> the natural byte offset of field number index (0 based) of a laid out struct, -1 when there is none.
+$fn:"ag_field_offset"(int64 srec, int64 index) -> int64 {
+    $var: int64 fld <- sm_get(srec, 7);
+    $var: int64 num <- 0;
+    $while (fld != 0 && num < index) {
+        fld <- sm_get(fld, 3);
+        num <- num + 1;
+    }
+    $if (fld == 0 || sm_has(srec, 4096) == 0) { $ret -1; }
+    $ret sm_get(fld, 2);
+}
+
+# ag_args(param, next) -> the type word of the TY_FNARGS record with the parameter type and the rest of the list.
+$fn:"ag_args"(int64 param, int64 next) -> int64 {
+    $ret mt_intern(18, param, next, 0);
+}
+
+# ag_fnptr(result, first) -> the interned type word of the function pointer type with the result type and the list that starts at first
+# (0 for no parameters).
+$fn:"ag_fnptr"(int64 result, int64 first) -> int64 {
+    $ret mt_intern(17, result, first, 8);
+}
+
+# ag_fn_result(tw) -> the result type word of a function pointer type.
+$fn:"ag_fn_result"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_fn_first(tw) -> the first TY_FNARGS word of a function pointer type (0 for no parameters).
+$fn:"ag_fn_first"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 16);
+}
+
+# ag_args_type(tw) -> the parameter type word of a TY_FNARGS word.
+$fn:"ag_args_type"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_args_next(tw) -> the next TY_FNARGS word of a TY_FNARGS word (0 at the end).
+$fn:"ag_args_next"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 16);
+}
+
+# ag_fn_count(tw) -> the number of parameters of a function pointer type.
+$fn:"ag_fn_count"(int64 tw) -> int64 {
+    $var: int64 cur <- ag_fn_first(tw);
+    $var: int64 num <- 0;
+    $while (cur != 0) {
+        num <- num + 1;
+        cur <- ag_args_next(cur);
+    }
+    $ret num;
+}
+
+# ag_fn_param(tw, index) -> the parameter type word number index (0 based) of a function pointer type, 0 when there is none.
+$fn:"ag_fn_param"(int64 tw, int64 index) -> int64 {
+    $var: int64 cur <- ag_fn_first(tw);
+    $var: int64 num <- 0;
+    $while (cur != 0 && num < index) {
+        num <- num + 1;
+        cur <- ag_args_next(cur);
+    }
+    $if (cur == 0) { $ret 0; }
+    $ret ag_args_type(cur);
+}
+
+# ag_sub_type(lenient) -> the type word of a parameter or result type at the cursor (0 after a lenient failure).
+$fn:"ag_sub_type"(int64 lenient) -> int64 {
+    $var: int64 tw <- 0;
+    $if (lenient == 0) {
+        $ret ty_parse();
+    }
+    tw <- ty_lenient();
+    $if (tw == 0) {
+        st_set(865, 1);
+    }
+    $ret tw;
+}
+
+# ag_fn_params(lenient) -> the number of parameters read, their type words are pushed on the parameter stack; -1 after a lenient failure.
+# The cursor stands after the opening parenthesis and ends after the closing one.
+$fn:"ag_fn_params"(int64 lenient) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 pline <- 0;
+    $while (tc_kind() != 87) {
+        $if (count >= 255) {
+            ag_fail(134, tc_line());
+            $ret -1;
+        }
+        pline <- tc_line();
+        tw <- ag_sub_type(lenient);
+        $if (tw == 0) { $ret -1; }
+        $if (ty_kind(tw) == 6) {
+            ag_fail(55, pline);
+            $ret -1;
+        }
+        $if (st_get(866) >= 131072) {
+            ag_fail(75, pline);
+            $ret -1;
+        }
+        store_i64(ag_stack + st_get(866) * 8, tw);
+        st_add(866, 1);
+        count <- count + 1;
+        $if (tc_kind() != 92) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != 87) {
+        $if (lenient == 0) {
+            tc_expect(87);
+        }
+        st_set(865, 1);
+        $ret -1;
+    }
+    tc_next();
+    $ret count;
+}
+
+# ag_fn_type(lenient) -> the type word of  $fn ( T, ... ) [-> R]  with the cursor on $fn; 0 after a lenient failure. Parameters are read first
+# (and held on the parameter stack), then the list of TY_FNARGS records is built from the last parameter backwards so that equal signatures
+# intern to one word.
+$fn:"ag_fn_type"(int64 lenient) -> int64 {
+    $var: int64 base <- st_get(866);
+    $var: int64 count <- 0;
+    $var: int64 result <- 6;
+    $var: int64 next <- 0;
+    $var: int64 idx <- 0;
+    $if (ag_enter() == 0) { $ret 0; }
+    tc_next();
+    tc_next();
+    count <- ag_fn_params(lenient);
+    $if (count >= 0 && tc_kind() == 85) {
+        tc_next();
+        result <- ag_sub_type(lenient);
+        $if (result == 0) {
+            count <- -1;
+        }
+    }
+    $if (count >= 0) {
+        idx <- count;
+        $while (idx > 0) {
+            idx <- idx - 1;
+            next <- ag_args(load_i64(ag_stack + (base + idx) * 8), next);
+        }
+        result <- ag_fnptr(result, next);
+    }
+    st_set(866, base);
+    ag_leave();
+    $if (count < 0) { $ret 0; }
+    $ret result;
+}
+
+# ag_enum_find(hash, name, len) -> the enum record of that name, or 0.
+$fn:"ag_enum_find"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 9) { $ret rec; }
+    $ret 0;
+}
+
+# ag_form(lenient) -> the type word of a function pointer type or of an enum name at the cursor, consuming it; 0 (nothing consumed unless a
+# lenient read failed half way) when the token starts neither form or its feature is off.
+$fn:"ag_form"(int64 lenient) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $var: int64 rec <- 0;
+    $if (kind == 17) {
+        $if (lv_on(23) == 0 || tc_peek() != 86) { $ret 0; }
+        $ret ag_fn_type(lenient);
+    }
+    $if (kind == 1 && lv_on(24) != 0) {
+        rec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+        $if (rec != 0 && sm_get(rec, 7) != 0) {
+            tc_next();
+            $ret sm_get(rec, 7);
+        }
+    }
+    $ret 0;
+}
+
+# ag_enum_new(srec, under) -> the interned enum type word of the enum record with the underlying integer type word.
+$fn:"ag_enum_new"(int64 srec, int64 under) -> int64 {
+    $ret mt_intern(19, under, sm_index_of(srec), mt_size(under));
+}
+
+# ag_enum_under(tw) -> the underlying integer type word of an enum type word.
+$fn:"ag_enum_under"(int64 tw) -> int64 {
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# ag_enum_symbol(tw) -> the enum record of an enum type word.
+$fn:"ag_enum_symbol"(int64 tw) -> int64 {
+    $ret sm_rec_at(load_i64(mt_rec(tw) + 16));
+}
+
+# ag_enum_value(rec) -> the discriminant of a variant record.
+$fn:"ag_enum_value"(int64 rec) -> int64 {
+    $ret sm_get(rec, 2);
+}
+
+# ag_enum_underlying(min, max, explicit) -> the underlying type word of an enum whose discriminants lie between min and max: the explicit
+# type when there is one (not 0); else the smallest unsigned type that holds max (read unsigned) when no discriminant is negative, the
+# smallest signed type that holds both when one is.
+$fn:"ag_enum_underlying"(int64 min, int64 max, int64 explicit) -> int64 {
+    $var: uint64 umax <- max;
+    $if (explicit != 0) { $ret explicit; }
+    $if (min < 0) {
+        $if (min >= -128 && max <= 127) { $ret 9; }
+        $if (min >= -32768 && max <= 32767) { $ret 10; }
+        $if (min >= -2147483648 && max <= 2147483647) { $ret 11; }
+        $ret 1;
+    }
+    $if (umax <= 255) { $ret 3; }
+    $if (umax <= 65535) { $ret 12; }
+    $if (umax <= 4294967295) { $ret 13; }
+    $ret 2;
+}
+
+# ag_variant_find(erec, hash, name, len) -> the variant record of the enum with that name, or 0.
+$fn:"ag_variant_find"(int64 erec, int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_field_find(erec, hash, name, len);
+    $if (rec != 0 && sm_kind(rec) == 10) { $ret rec; }
+    $ret 0;
+}
+
+# ag_variant_add(erec, hash, name, len, value) -> a new variant record chained after the variants of the enum record (count updated); the
+# caller has checked that the name is free.
+$fn:"ag_variant_add"(int64 erec, int64 hash, ptr name, int64 len, int64 value) -> int64 {
+    $var: int64 rec <- sm_insert(10, hash, sm_field_scope(erec), name, len);
+    $var: int64 last <- sm_get(erec, 3);
+    sm_set(rec, 2, value);
+    sm_set(rec, 7, sm_get(erec, 7));
+    sm_set(rec, 4, sm_get(erec, 4));
+    $if (last == 0) {
+        sm_set(erec, 2, rec);
+    } $else {
+        sm_set(last, 3, rec);
+    }
+    sm_set(erec, 3, rec);
+    sm_set(erec, 4, sm_get(erec, 4) + 1);
+    $ret rec;
+}
+
+# ag_variant_declare(erec, hash, name, len, value, line) -> the variant record: a variant that the pre-scan registered is confirmed (its flag
+# SYF_DEFINED set, the value must be equal), a new name is added; a name the main pass already declared is enum.variant.duplicate at the line.
+$fn:"ag_variant_declare"(int64 erec, int64 hash, ptr name, int64 len, int64 value, int64 line) -> int64 {
+    $var: int64 rec <- ag_variant_find(erec, hash, name, len);
+    $if (rec == 0) {
+        rec <- ag_variant_add(erec, hash, name, len, value);
+        sm_flag(rec, 256);
+        $ret rec;
+    }
+    $if (sm_has(rec, 256) != 0) {
+        dg_fail_id(176, line);
+    }
+    sm_flag(rec, 256);
+    $ret rec;
+}
+
+# ag_variant_first(erec) -> the first variant record of the enum (0 when it has none).
+$fn:"ag_variant_first"(int64 erec) -> int64 {
+    $ret sm_get(erec, 2);
+}
+
+# ag_variant_next(rec) -> the next variant record of the same enum (0 at the end).
+$fn:"ag_variant_next"(int64 rec) -> int64 {
+    $ret sm_get(rec, 3);
+}
+
+# ag_enum_count(erec) -> the number of variants of the enum record.
+$fn:"ag_enum_count"(int64 erec) -> int64 {
+    $ret sm_get(erec, 4);
+}
+
+# ag_enum_finish(erec, under) -> the enum type word; gives the enum record its type word (once) and every variant the type word.
+$fn:"ag_enum_finish"(int64 erec, int64 under) -> int64 {
+    $var: int64 tw <- ag_enum_new(erec, under);
+    $var: int64 vrec <- sm_get(erec, 2);
+    sm_set(erec, 7, tw);
+    $while (vrec != 0) {
+        sm_set(vrec, 7, tw);
+        vrec <- sm_get(vrec, 3);
+    }
+    $ret tw;
+}
+
+# ag_ps_value(prev) -> the discriminant of the variant at the cursor after its name: the constant expression after = or <-, else prev + 1;
+# sets SL_AG_FAIL when it cannot be evaluated leniently or is not an integer.
+$fn:"ag_ps_value"(int64 prev) -> int64 {
+    $var: int64 val <- prev + 1;
+    st_set(865, 0);
+    $if (tc_kind() != 84) { $ret val; }
+    tc_next();
+    st_set(609, 1);
+    st_set(610, 0);
+    val <- ce_expr();
+    st_set(609, 0);
+    $if (st_get(610) != 0 || ty_kind(st_get(608)) == 19) {
+        st_set(610, 0);
+        st_set(865, 1);
+        $ret 0;
+    }
+    $ret val;
+}
+
+# ag_ps_variants(erec, explicit) -> the type word of the underlying type implied by the variants read (a record per variant is added); the cursor
+# stands after the opening brace and ends after the closing one. 0 and SL_AG_FAIL when the enum is not readable or not valid.
+$fn:"ag_ps_variants"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 val <- -1;
+    $var: int64 min <- 0;
+    $var: int64 max <- 0;
+    $var: int64 num <- 0;
+    $var: int64 first <- 1;
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) { $ret 0; }
+        $if (ag_variant_find(erec, tc_value(), tc_ptr(), tc_len()) != 0) { $ret 0; }
+        num <- tc_value();
+        ag_variant_add(erec, num, tc_ptr(), tc_len(), 0);
+        tc_next();
+        val <- ag_ps_value(val);
+        $if (st_get(865) != 0) { $ret 0; }
+        sm_set(sm_get(erec, 3), 2, val);
+        $if (first != 0 || val < min) { min <- val; }
+        $if (first != 0 || val > max) { max <- val; }
+        first <- 0;
+        $if (tc_kind() != 92) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != 89 || first != 0) { $ret 0; }
+    tc_next();
+    $ret ag_enum_underlying(min, max, explicit);
+}
+
+# ag_ps_distinct(erec) -> 1 when every variant of the enum record has its own discriminant.
+$fn:"ag_ps_distinct"(int64 erec) -> int64 {
+    $var: int64 one <- sm_get(erec, 2);
+    $var: int64 two <- 0;
+    $while (one != 0) {
+        two <- sm_get(one, 3);
+        $while (two != 0) {
+            $if (sm_get(one, 2) == sm_get(two, 2)) { $ret 0; }
+            two <- sm_get(two, 3);
+        }
+        one <- sm_get(one, 3);
+    }
+    $ret 1;
+}
+
+# ag_ps_explicit() -> the explicit underlying type word after  : T  at the cursor (0 when there is none, -1 when it is not an integer type).
+$fn:"ag_ps_explicit"() -> int64 {
+    $var: int64 tw <- 0;
+    $if (tc_kind() != 94) { $ret 0; }
+    tc_next();
+    tw <- ty_lenient();
+    $if (tw == 0 || sz_is_int(ty_kind(tw)) == 0) { $ret -1; }
+    $ret tw;
+}
+
+# ag_ps_enum_body(erec, explicit) -> 1 when the body was read and registered completely: types the enum and its variants.
+$fn:"ag_ps_enum_body"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 under <- 0;
+    $var: int64 vrec <- 0;
+    $if (tc_kind() != 88) { $ret 0; }
+    tc_next();
+    under <- ag_ps_variants(erec, explicit);
+    $if (under == 0 || ag_ps_distinct(erec) == 0) { $ret 0; }
+    vrec <- sm_get(erec, 2);
+    $while (vrec != 0) {
+        $if (sz_fits(ty_kind(under), sm_get(vrec, 2)) == 0) { $ret 0; }
+        vrec <- sm_get(vrec, 3);
+    }
+    ag_enum_finish(erec, under);
+    $ret 1;
+}
+
+# ag_ps_enum() -> 1 when the enum declaration at the cursor ($enum) was registered and consumed; else 0 with the cursor back on $enum (the
+# main pass reports what is wrong). A registered enum has its record, type word, variant records and discriminants.
+$fn:"ag_ps_enum"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 erec <- 0;
+    $var: int64 explicit <- 0;
+    $var: int64 ok <- 0;
+    tc_next();
+    $if (tc_kind() == 94) {
+        tc_next();
+    }
+    $if (tc_kind() == 1 && ty_is_typename(tc_ptr(), tc_len()) == 0 && sm_find(tc_value(), 0, tc_ptr(), tc_len()) == 0) {
+        erec <- sm_insert(9, tc_value(), 0, tc_ptr(), tc_len());
+        tc_next();
+        explicit <- ag_ps_explicit();
+        $if (explicit >= 0) {
+            ok <- ag_ps_enum_body(erec, explicit);
+        }
+        $if (ok == 0) {
+            sm_flag(erec, 2048);
+        }
+    }
+    st_set(865, 0);
+    $if (ok == 0) {
+        tc_reset(mark);
+    }
+    $ret ok;
+}
+
+# ag_prescan(pass) -> 1 when the declaration at the cursor ($enum or $static) was consumed by the pre-scan, else 0 with nothing consumed.
+# Enums are registered in the first pass (their names and discriminants are needed by the types of the second) and tried again in the second
+# when a value needed a struct size that was not known yet; a static is handed to
+# sd_ps_static (part static_data), which consumes it in both passes and registers it in the second.
+$fn:"ag_prescan"(int64 pass) -> int64 {
+    $if (tc_kind() == 142 && lv_on(22) != 0) {
+        sd_ps_static(pass);
+        $ret 1;
+    }
+    $if (tc_kind() == 143 && lv_on(24) != 0) {
+        $ret ag_ps_enum();
+    }
+    $ret 0;
+}
+
+# ag_skip_var() -> 0; skips an optional  $var :  before a field type (OC-32) when struct values are on.
+$fn:"ag_skip_var"() -> int64 {
+    $if (ag_values() != 0 && tc_kind() == 18 && tc_peek() == 94) {
+        tc_next();
+        tc_next();
+    }
     $ret 0;
 }
 # ---- part: memory_conversions ----
@@ -6472,6 +7295,8 @@ $fn:"mv_pointerish"(int64 a, int64 b) -> int64 {
 # mv_store(dst, node, line) -> 0; typ2.convert: the value of the node stored into the type word dst; fatal type.mismatch at the line.
 $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
     $var: int64 src <- 0;
+    $var: int64 ac <- ac_store(dst, node, line);
+    $if (ac != 0) { $ret 0; }
     $if (mv_types_on() == 0) { $ret 0; }
     src <- nd_get(node, 1);
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
@@ -6489,6 +7314,8 @@ $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
 # mv_param(callee, index, node, line) -> 0; the same rule for argument index against the parameter type the pre-scan recorded.
 $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
     $var: int64 tw <- 0;
+    $var: int64 ac <- ac_param(callee, index, node, line);
+    $if (ac != 0) { $ret 0; }
     $if (callee == 0 || mv_types_on() == 0) { $ret 0; }
     tw <- sz_param_get(callee, index);
     $if (tw == 0) { $ret 0; }
@@ -6499,6 +7326,8 @@ $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
 $fn:"mv_cast_ok"(int64 dst, int64 src) -> int64 {
     $var: int64 dk <- ty_kind(dst);
     $var: int64 sk <- ty_kind(src);
+    $var: int64 ac <- ac_cast_ok(dst, src);
+    $if (ac != -1) { $ret ac; }
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
         $ret sz_cast_ok(dst, src);
     }
@@ -6557,6 +7386,8 @@ $fn:"mv_fat_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 $fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 lt <- 0;
     $var: int64 rt <- 0;
+    $var: int64 ac <- ac_binary(op, left, right, line);
+    $if (ac != -1) { $ret ac; }
     $if (mt_on() == 0) { $ret -1; }
     lt <- nd_get(left, 1);
     rt <- nd_get(right, 1);
@@ -6570,6 +7401,8 @@ $fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 # mv_unary(op, child, line) -> the result type word of - ! ~ over a child of a new kind, or -1; fatal arith.pointer / operand.notscalar.
 $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
     $var: int64 ct <- 0;
+    $var: int64 ac <- ac_unary(op, child, line);
+    $if (ac != -1) { $ret ac; }
     $if (mt_on() == 0) { $ret -1; }
     ct <- nd_get(child, 1);
     $if (mt_is_new(ct) == 0) { $ret -1; }
@@ -6585,11 +7418,224 @@ $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
 # OWNER bootstrap-types
 # REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions
 # PROVIDES ac_*
-# aggregate_conversions.vtra : conversion, cast and operator rules for aggregates, function pointers and enums (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_conversions.vtra : the conversion rule, the cast rule and the operator typing for struct values, function pointers, enums and the pending
+# type of an array literal (contract: LADDER_INTERFACES_C.md section 6.2; rules typ3.convert, typ3.cast, typ3.struct.operand, typ3.fnptr.operator,
+# typ3.enum.operator, typ3.null of spec/level_one_c_semantics.md), and the constant Name::V of the constant evaluator.
+# Every function returns its "not mine" value (0 for the conversions, -1 for the casts and operators) when no type of this rung is involved: a
+# struct counts only with ag_values(), a function pointer or enum only exists with its feature, TY_ARRLIT only with array literals.
 
-# ac_pending(node) -> 0 (placeholder).
+# ac_involved(kind) -> 1 for a type kind that the rules of this part decide: a struct value, a function pointer, an enum, the pending array literal.
+$fn:"ac_involved"(int64 kind) -> int64 {
+    $if (kind == 17 || kind == 19 || kind == 20) { $ret 1; }
+    $ret kind == 7 && ag_values() != 0;
+}
+
+# ac_pending(node) -> 1 when the node has the pending type of an array literal.
 $fn:"ac_pending"(int64 node) -> int64 {
+    $ret ty_kind(nd_get(node, 1)) == 20;
+}
+
+# ac_mismatch(line) -> never returns; type.mismatch at the line.
+$fn:"ac_mismatch"(int64 line) -> int64 {
+    dg_fail_id(147, line);
     $ret 0;
+}
+
+# ac_items(node, elem) -> 0; converts the value of every item of an ND_ARRAY_LIT node to the element type (the whole rule again, so nested
+# literals recurse), in source order, each at the line of its item.
+$fn:"ac_items"(int64 node, int64 elem) -> int64 {
+    $var: int64 item <- nd_get(node, 3);
+    $while (item != 0) {
+        mv_store(elem, nd_get(item, 3), nd_get(item, 2));
+        item <- nd_get(item, 7);
+    }
+    $ret 0;
+}
+
+# ac_array_literal(dst, node) -> 1; the array literal node (ND_ARRAY_LIT or ND_ARRAY_REPEAT of the pending type) meets the array type dst. A list
+# literal: the length is checked (literal.array.length at the opening bracket, the line of the node) and every element is converted to the
+# element type; then ae_literal_finish retypes the node, gives the items their offsets and allocates the temporary. A repeat is finished
+# directly (it checks the element kind, the count and converts its one value).
+$fn:"ac_array_literal"(int64 dst, int64 node) -> int64 {
+    $if (nd_get(node, 0) == 67) {
+        $if (nd_get(node, 4) != mt_length(dst)) {
+            dg_fail_id(167, nd_get(node, 2));
+        }
+        ac_items(node, mt_elem(dst));
+    }
+    ae_literal_finish(node, dst);
+    $ret 1;
+}
+
+# ac_function_pointer_ok(dst, node) -> 1 when the value of the node may be stored into the function pointer type dst: the identical type or the
+# literal 0 (the null pointer, OC-11).
+$fn:"ac_function_pointer_ok"(int64 dst, int64 node) -> int64 {
+    $ret nd_get(node, 1) == dst || mv_literal_zero(node) != 0;
+}
+
+# ac_store(dst, node, line) -> 1 when the pair was decided here (accepted; an array literal is converted and retyped in place), 0 when no
+# struct value, function pointer, enum or array literal is involved; fatal type.mismatch at the line (typ3.convert rules 1 to 6).
+$fn:"ac_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 src <- nd_get(node, 1);
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (ac_involved(dk) == 0 && ac_involved(sk) == 0) { $ret 0; }
+    $if (sk == 20) {
+        $if (dk != 15) {
+            ac_mismatch(line);
+        }
+        $ret ac_array_literal(dst, node);
+    }
+    $if (dk == 17 && ac_function_pointer_ok(dst, node) != 0) { $ret 1; }
+    $if (dk != 17 && dst == src) { $ret 1; }
+    ac_mismatch(line);
+    $ret 1;
+}
+
+# ac_param(callee, index, node, line) -> 1 when argument index of a call of the function record callee was decided here (as ac_store against the
+# parameter type the pre-scan recorded), else 0.
+$fn:"ac_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
+    $var: int64 tw <- 0;
+    $if (callee == 0) { $ret 0; }
+    tw <- sz_param_get(callee, index);
+    $if (tw == 0) { $ret 0; }
+    $ret ac_store(tw, node, line);
+}
+
+# ac_cast_ok(dst, src) -> 1 when  e as T  is legal, 0 when it is an invalid cast, -1 when no type of this rung is involved (typ3.cast).
+$fn:"ac_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (ac_involved(dk) == 0 && ac_involved(sk) == 0) { $ret -1; }
+    $if (dk == 7 || sk == 7 || sk == 20 || dk == 20 || dk == 19) { $ret 0; }
+    $if (sk == 19) { $ret sz_is_int(dk) != 0; }
+    $if (dk == 17) {
+        $ret dst == src || sz_is_int(sk) != 0 || sk == 8 || sk == 5;
+    }
+    $ret sz_is_int(dk) != 0 || dk == 5;
+}
+
+# ac_relational(op) -> 1 for the operators == and != (the ones an enum and a function pointer take).
+$fn:"ac_relational"(int64 op) -> int64 {
+    $ret op == 75 || op == 76;
+}
+
+# ac_logical(op) -> 1 for && and || (conditions).
+$fn:"ac_logical"(int64 op) -> int64 {
+    $ret op == 81 || op == 82;
+}
+
+# ac_pending_line(left, right) -> the line of the array literal among two operand nodes.
+$fn:"ac_pending_line"(int64 left, int64 right) -> int64 {
+    $if (ac_pending(left) != 0) { $ret nd_get(left, 2); }
+    $ret nd_get(right, 2);
+}
+
+# ac_fnptr_binary(op, left, right, line) -> bool for == and != against the same function pointer type or the literal 0 and for the logical
+# operators; every other use of a function pointer is arith.pointer.
+$fn:"ac_fnptr_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lt <- nd_get(left, 1);
+    $var: int64 rt <- nd_get(right, 1);
+    $if (ac_logical(op) != 0) { $ret 4; }
+    $if (ac_relational(op) != 0) {
+        $if (lt == rt) { $ret 4; }
+        $if (ty_kind(lt) == 17 && mv_literal_zero(right) != 0) { $ret 4; }
+        $if (ty_kind(rt) == 17 && mv_literal_zero(left) != 0) { $ret 4; }
+    }
+    $ret mv_fail(148, line);
+}
+
+# ac_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the operand nodes, or -1 when no type of
+# this rung is involved. Fatal at the line (the operator token): struct.operand, enum.operator, arith.pointer; literal.array.context at the
+# opening bracket of an array literal operand.
+$fn:"ac_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lk <- ty_kind(nd_get(left, 1));
+    $var: int64 rk <- ty_kind(nd_get(right, 1));
+    $if (ac_involved(lk) == 0 && ac_involved(rk) == 0) { $ret -1; }
+    $if (lk == 20 || rk == 20) {
+        $ret mv_fail(168, ac_pending_line(left, right));
+    }
+    $if ((lk == 7 && ag_values() != 0) || (rk == 7 && ag_values() != 0)) {
+        $ret mv_fail(164, line);
+    }
+    $if (lk == 19 || rk == 19) {
+        $if (ac_relational(op) != 0 && nd_get(left, 1) == nd_get(right, 1)) { $ret 4; }
+        $ret mv_fail(181, line);
+    }
+    $ret ac_fnptr_binary(op, left, right, line);
+}
+
+# ac_unary(op, child, line) -> the result type word of the unary operator token kind op over the child node, or -1 when no type of this rung
+# is involved: struct.operand, enum.operator, arith.pointer (! over a function pointer is the non-null test and gives bool), literal.array.context.
+$fn:"ac_unary"(int64 op, int64 child, int64 line) -> int64 {
+    $var: int64 ck <- ty_kind(nd_get(child, 1));
+    $if (ac_involved(ck) == 0) { $ret -1; }
+    $if (ck == 20) {
+        $ret mv_fail(168, nd_get(child, 2));
+    }
+    $if (ck == 7) {
+        $ret mv_fail(164, line);
+    }
+    $if (ck == 19) {
+        $ret mv_fail(181, line);
+    }
+    $if (op == 83) { $ret 4; }
+    $ret mv_fail(148, line);
+}
+
+# ac_const_wanted() -> 1 when the cursor stands on  Name ::  inside a constant expression (enumerations on).
+$fn:"ac_const_wanted"() -> int64 {
+    $if (lv_on(24) == 0) { $ret 0; }
+    $ret tc_kind() == 1 && tc_peek() == 162;
+}
+
+# ac_const_primary() -> the discriminant of the constant  Name :: Variant  at the cursor, its enum type word in SL_CE_TYPE. An unknown enum is
+# "unknown name" at the name, an unknown variant is enum.variant.unknown at the variant name; a lenient evaluation records the failure.
+$fn:"ac_const_primary"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 erec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+    $var: int64 vrec <- 0;
+    $var: int64 vline <- 0;
+    $if (erec == 0) { $ret ce_fail(47, line); }
+    tc_next();
+    tc_next();
+    vline <- tc_line();
+    $if (tc_kind() != 1) {
+        $ret ce_expect(1);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) { $ret ce_fail(180, vline); }
+    $if (sm_get(vrec, 7) == 0) { $ret ce_fail(109, line); }
+    tc_next();
+    st_set(608, sm_get(vrec, 7));
+    $ret ag_enum_value(vrec);
+}
+
+# ac_const_type_ok(tw) -> 1 when the type word, which is not an integer type or bool, may still be the declared type of a $const: an enum (OC-29).
+$fn:"ac_const_type_ok"(int64 tw) -> int64 {
+    $ret ty_kind(tw) == 19;
+}
+
+# ac_const_binary(op, lt, rt, line) -> 0; a binary operator of a constant expression over an enum operand takes only == and != against the same
+# enum (the failure is enum.operator at the operator token).
+$fn:"ac_const_binary"(int64 op, int64 lt, int64 rt, int64 line) -> int64 {
+    $if (ty_kind(lt) != 19 && ty_kind(rt) != 19) { $ret 0; }
+    $if (ac_relational(op) != 0 && lt == rt) { $ret 0; }
+    $ret ce_fail(181, line);
+}
+
+# ac_const_unary(op, ct, line) -> 0; a prefix operator of a constant expression over an enum operand is enum.operator.
+$fn:"ac_const_unary"(int64 op, int64 ct, int64 line) -> int64 {
+    $if (ty_kind(ct) != 19) { $ret 0; }
+    $ret ce_fail(181, line);
+}
+
+# ac_const_check(dst, src, line) -> 0; the value of a constant initializer of the type word src is stored into the declared type dst: an enum
+# converts only to the identical enum and never to another type (type.mismatch at the first token of the initializer).
+$fn:"ac_const_check"(int64 dst, int64 src, int64 line) -> int64 {
+    $if (ty_kind(dst) != 19 && ty_kind(src) != 19) { $ret 0; }
+    $if (dst == src) { $ret 0; }
+    $ret ce_fail(147, line);
 }
 # ---- part: prescan ----
 # PART prescan
@@ -6611,11 +7657,15 @@ $fn:"ac_pending"(int64 node) -> int64 {
 $fn:"ps_fields"(int64 srec) -> int64 {
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
+    $var: int64 line <- 0;
     $while (1) {
         $if (tc_kind() == 89) {
             tc_next();
+            ag_struct_done(srec);
             $ret 0;
         }
+        ag_skip_var();
+        line <- tc_line();
         tw <- ty_lenient();
         $if (tw == 0 || tc_kind() != 1) {
             $ret 1;
@@ -6625,6 +7675,7 @@ $fn:"ps_fields"(int64 srec) -> int64 {
             $ret 1;
         }
         sm_set(fld, 7, tw);
+        ag_field_note(srec, fld, line);
         tc_next();
         $if (tc_kind() != 93) {
             $ret 1;
@@ -6663,6 +7714,7 @@ $fn:"ps_struct"(int64 pass) -> int64 {
             }
         }
     }
+    ag_struct_note(hash, name, len, tc_line());
     tc_next();
     $if (tc_kind() != 88) {
         $ret 0;
@@ -6829,6 +7881,8 @@ $fn:"ps_scan"(int64 pass) -> int64 {
             depth <- ps_buf(pass);
         } $else $if (depth == 0 && kind == 131) {
             depth <- ps_const(pass);
+        } $else $if (depth == 0 && (kind == 143 || kind == 142) && ag_prescan(pass) != 0) {
+            depth <- 0;
         } $else {
             $if (kind == 88) {
                 depth <- depth + 1;
@@ -6845,10 +7899,13 @@ $fn:"ps_scan"(int64 pass) -> int64 {
 # ps_run() -> 0; runs both passes over the whole unit and leaves the cursor on its first token.
 $fn:"ps_run"() -> int64 {
     tc_rewind();
+    ag_prescan_begin();
     ps_scan(0);
     tc_rewind();
     ps_scan(1);
     tc_rewind();
+    sd_layout();
+    ag_prescan_end();
     $ret 0;
 }
 # ---- part: expression_parser ----
@@ -6879,10 +7936,12 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
     $var: int64 node <- 0;
     $if (op == 81) {
         right <- pe_climb(3);
+        aq_logical_check(left, right, line);
         $ret nd_new_full(9, line, 4, left, right, 0);
     }
     $if (op == 82) {
         right <- pe_climb(2);
+        aq_logical_check(left, right, line);
         $ret nd_new_full(10, line, 4, left, right, 0);
     }
     right <- pe_climb(prec + 1);
@@ -6982,6 +8041,12 @@ $fn:"pe_primary"() -> int64 {
     $if (kind >= 32 && kind <= 37) {
         $ret pe_sys(kind, line);
     }
+    $if (kind == 90) {
+        node <- ae_array_literal(line);
+        $if (node != 0) {
+            $ret node;
+        }
+    }
     tc_fail(21);
     $ret 0;
 }
@@ -6993,8 +8058,13 @@ $fn:"pe_ident"() -> int64 {
     $var: int64 len <- tc_len();
     $var: int64 line <- tc_line();
     $var: int64 kind <- 0;
+    $var: int64 agn <- 0;
     tc_next();
     kind <- tc_kind();
+    agn <- ae_primary(kind, hash, name, len, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (kind == 86) {
         $ret pe_call(hash, name, len, line);
     }
@@ -7100,6 +8170,7 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 id <- in_lookup(name, len);
     $var: int64 rec <- 0;
     $var: int64 args <- 0;
+    $var: int64 node <- 0;
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
@@ -7118,7 +8189,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (st_get(527) != sm_get(rec, 4)) {
         tc_fail(58);
     }
-    $ret nd_new_full(11, line, sm_get(rec, 7), rec, args, st_get(527));
+    args <- ae_wrap_args(args, rec, 0, line);
+    node <- nd_new_full(11, line, sm_get(rec, 7), rec, args, st_get(527));
+    ae_call_result(node, line);
+    $ret node;
 }
 
 # pe_addr_of(line) -> the node of addr_of(name); the cursor stands on the opening parenthesis. The operand must be the name of a local
@@ -7369,6 +8443,10 @@ $fn:"xr_address"(int64 child, int64 line) -> int64 {
     $var: int64 ck <- nd_get(child, 0);
     $var: int64 tw <- nd_get(child, 1);
     $var: int64 tk <- ty_kind(tw);
+    $var: int64 agn <- ae_address(child, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (ck == 4 || ck == 6) {
         $if (tk == 7) {
             dg_fail_id(154, line);
@@ -7393,6 +8471,12 @@ $fn:"xr_prefix"(int64 kind, int64 line) -> int64 {
     $if (lv_on(13) == 0 || (kind != 69 && kind != 66)) {
         $ret 0;
     }
+    $if (kind == 69) {
+        node <- ae_fnaddr(line);
+        $if (node != 0) {
+            $ret node;
+        }
+    }
     nd_nest_enter();
     tc_next();
     child <- pe_unary();
@@ -7409,6 +8493,9 @@ $fn:"xr_prefix"(int64 kind, int64 line) -> int64 {
 # bound (at the first token of the bound, recorded in SL_XR_LOWLINE and SL_XR_HIGHLINE).
 $fn:"xr_subscript_check"(int64 base, int64 isslice, int64 bline, int64 lo, int64 hi) -> int64 {
     $var: int64 bk <- ty_kind(nd_get(base, 1));
+    $if (bk == 20) {
+        dg_fail_id(168, nd_get(base, 2));
+    }
     $if (xr_fat_kind(bk) == 0) {
         $if (isslice != 0) {
             dg_fail_id(141, bline);
@@ -7506,18 +8593,22 @@ $fn:"xr_member_of"(int64 base) -> int64 {
 $fn:"xr_postfix"(int64 node) -> int64 {
     $var: int64 cur <- node;
     $var: int64 kind <- tc_kind();
-    $if (kind != 90 && kind != 95) {
+    $if (kind != 90 && kind != 95 && kind != 86) {
         $ret node;
     }
-    $if (xr_index_on() == 0) {
+    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(23) == 0) {
         $ret node;
     }
     $while (1) {
         kind <- tc_kind();
-        $if (kind == 90) {
+        $if (kind == 90 && xr_index_on() != 0) {
             cur <- xr_subscript(cur);
-        } $else $if (kind == 95 && xr_fat_kind(ty_kind(nd_get(cur, 1))) != 0) {
+        } $else $if (kind == 95 && xr_fat_kind(ty_kind(nd_get(cur, 1))) != 0 && xr_index_on() != 0) {
             cur <- xr_member_of(cur);
+        } $else $if (kind == 95 && ae_selects(cur) != 0) {
+            cur <- ae_selector(cur);
+        } $else $if (kind == 86 && lv_on(23) != 0) {
+            cur <- ae_call_postfix(cur);
         } $else {
             $break;
         }
@@ -7531,7 +8622,10 @@ $fn:"xr_postfix"(int64 node) -> int64 {
 $fn:"xr_member"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 rec <- 0;
     $var: int64 kind <- 0;
-    $var: int64 tw <- 0;
+    $var: int64 tw <- ae_member_variable(hash, name, len, line);
+    $if (tw != 0) {
+        $ret tw;
+    }
     $if (xr_index_on() == 0) {
         $ret 0;
     }
@@ -7676,10 +8770,583 @@ $fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions
 # PROVIDES ae_*
-# aggregate_expressions.vtra : struct and array literals, field selection, function addresses, indirect calls (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_expressions.vtra : struct and array literals, field selection on struct values, function addresses, calls through function
+# pointer values, enum constants, statics as operands, by-value argument copies (contract: LADDER_INTERFACES_C.md section 6.3; syntax:
+# spec/level_one_c_grammar.md; rules: spec/level_one_c_semantics.md sections 4 to 6 and 8; messages: spec/level_one_c_diagnostics.md).
+# Every function answers "not mine" (zero, the unchanged node) when the level is zero or the feature of the construct is off, so a program
+# that uses no construct of this rung is parsed exactly as at level 1b. A construct is attributed as it is parsed, in token order.
+# Node operands (LADDER_INTERFACES_C.md section 6.3): ND_SFIELD a = base, b = byte offset, c = field record; ND_AGG_LIT a = first item, b = item
+# count, d = first frame slot of the temporary; ND_AGG_ITEM type = field or element type, a = value, b = byte offset, c = field record;
+# ND_ARRAY_LIT as ND_AGG_LIT; ND_ARRAY_REPEAT a = value, b = element count, c = element size, d = first frame slot; ND_AGG_COPY a = source,
+# d = first frame slot; ND_FNADDR a = function record; ND_CALL_INDIRECT a = callee, b = first argument, c = argument count, d = result
+# temporary slot plus one. A static used as an operand is the ND_DEREF of an ND_BUF of the static's record (typed &T): it is read, written
+# and addressed exactly like a buffer object. A parameter of aggregate type is referenced by an ND_PARAM node (its slot holds the address).
+# Frame blocks are handed out in parse order from SL_FE_LOCALS: a literal reserves its block before its items, a copy or result temporary
+# when the argument list is complete; the back end claims every block by its slot number, so only a local declaration, which the walker
+# allocates before its initializer, needs its block first (aggregate_statements reserves it).
 
-# ae_member_variable(rec) -> 0 (placeholder).
-$fn:"ae_member_variable"(int64 rec) -> int64 {
+# ae_on() -> 1 when the struct value meaning and the literals are on.
+$fn:"ae_on"() -> int64 {
+    $ret ag_values() != 0 && lv_on(21) != 0;
+}
+
+# ae_struct_rec(hash, name, len) -> the record of the global struct of the name unless a local variable hides it, else 0.
+$fn:"ae_struct_rec"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- 0;
+    $if (sm_local_find(hash, name, len) != 0) {
+        $ret 0;
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 2) {
+        $ret rec;
+    }
+    $ret 0;
+}
+
+# ae_temp(tw, line) -> the first frame slot of a new hidden block for a value of the aggregate type word tw. A block over ARRAY_FRAME_MAX
+# bytes is struct.frame (array.frame for an array) at the line.
+$fn:"ae_temp"(int64 tw, int64 line) -> int64 {
+    $var: int64 slot <- st_get(524);
+    $if (mt_size(tw) > 65536) {
+        $if (ty_kind(tw) == 7) {
+            dg_fail_id(163, line);
+        }
+        dg_fail_id(157, line);
+    }
+    st_add(524, mt_slots(tw));
+    $ret slot;
+}
+
+# ae_is_lvalue(node) -> 1 for a node that denotes an object in memory: a local, a parameter, a field, an element or a dereference.
+$fn:"ae_is_lvalue"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $ret kind == 4 || kind == 31 || kind == 64 || kind == 52 || kind == 51;
+}
+
+# ae_struct_of(tw) -> the struct type word that field selection works on: tw for a struct value, the pointee for &S, else 0.
+$fn:"ae_struct_of"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == 7) {
+        $ret tw;
+    }
+    $if (kind == 14 && ty_kind(mt_elem(tw)) == 7) {
+        $ret mt_elem(tw);
+    }
+    $ret 0;
+}
+
+# ae_var_node(rec, line) -> the node of a use of a local or parameter: ND_PARAM for a parameter of aggregate type, else ND_LOCAL.
+$fn:"ae_var_node"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, 7);
+    $if (sm_kind(rec) == 5 && ag_values() != 0 && mt_is_aggregate(tw) != 0) {
+        $ret nd_new_full(31, line, tw, sm_get(rec, 2), 0, 0);
+    }
+    $ret nd_new_full(4, line, tw, sm_get(rec, 2), 0, 0);
+}
+
+# ae_member_variable(hash, name, len, line) -> the node of a local or parameter of struct, &S or (parameter) array type when a dot follows
+# the name, the cursor staying on the dot so that the postfix rule applies the selector; 0 for every other name.
+$fn:"ae_member_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 tw <- 0;
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec == 0) {
+        $ret 0;
+    }
+    tw <- sm_get(rec, 7);
+    $if (ae_struct_of(tw) != 0 || (sm_kind(rec) == 5 && mt_is_aggregate(tw) != 0)) {
+        $ret ae_var_node(rec, line);
+    }
+    $ret 0;
+}
+
+# ae_static_ref(rec, line) -> the operand node of a static: the dereference of the address of its object, typed with the declared type.
+$fn:"ae_static_ref"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, 7);
+    $var: int64 buf <- nd_new_full(5, line, mt_ref(tw), rec, 0, 0);
+    $ret nd_new_full(51, line, tw, buf, 0, 0);
+}
+
+# ae_enum_const(erec, line) -> the ND_INT node of  Name :: Variant  with the cursor on the scope token (the name was consumed). The value is
+# the discriminant, the type the enum. An unknown variant is enum.variant.unknown at the variant name.
+$fn:"ae_enum_const"(int64 erec, int64 line) -> int64 {
+    $var: int64 vrec <- 0;
+    tc_next();
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(180);
+    }
+    tc_next();
+    $ret nd_new_full(1, line, sm_get(erec, 7), ag_enum_value(vrec), 0, 0);
+}
+
+# ae_enum_use(kind, hash, name, len, line) -> the node of an enum name followed by the scope token, the failure enum.name.value for an enum name
+# used as a value (a local variable of that name is an ordinary variable), 0 when the name is no enum. kind is the token after the name.
+$fn:"ae_enum_use"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- ag_enum_find(hash, name, len);
+    $if (rec == 0 || sm_get(rec, 7) == 0) {
+        $ret 0;
+    }
+    $if (kind == 162) {
+        $ret ae_enum_const(rec, line);
+    }
+    $if (sm_local_find(hash, name, len) == 0) {
+        dg_fail_id(182, line);
+    }
+    $ret 0;
+}
+
+# ae_item_seen(first, fld) -> 1 when the item chain that starts at first already holds the field record fld.
+$fn:"ae_item_seen"(int64 first, int64 fld) -> int64 {
+    $var: int64 item <- first;
+    $while (item != 0) {
+        $if (nd_get(item, 5) == fld) {
+            $ret 1;
+        }
+        item <- nd_get(item, 7);
+    }
+    $ret 0;
+}
+
+# ae_field_item(lit, srec) -> the ND_AGG_ITEM of  name : expr  at the cursor for the struct literal node lit: the field is found, a second
+# occurrence is literal.field.duplicate at its name, the value is converted to the field type as it is stored.
+$fn:"ae_field_item"(int64 lit, int64 srec) -> int64 {
+    $var: int64 fld <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 tw <- 0;
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    nline <- tc_line();
+    fld <- ag_field_find(srec, tc_ptr(), tc_len());
+    $if (fld == 0) {
+        tc_fail(48);
+    }
+    $if (ae_item_seen(nd_get(lit, 3), fld) != 0) {
+        tc_fail(166);
+    }
+    tc_next();
+    tc_expect(94);
+    tw <- sm_get(fld, 7);
+    vline <- tc_line();
+    value <- pe_expr();
+    xe_store(tw, value, vline);
+    $ret nd_new_full(66, nline, tw, value, sm_get(fld, 2), fld);
+}
+
+# ae_struct_literal(srec, line) -> the ND_AGG_LIT node of  Name { f : e , ... }  with the cursor on the opening brace (the name was consumed).
+# The temporary is reserved first, the items are stored in source order, a missing field is literal.field.missing at the closing brace.
+$fn:"ae_struct_literal"(int64 srec, int64 line) -> int64 {
+    $var: int64 tw <- ty_pack(7, srec);
+    $var: int64 node <- nd_new_full(65, line, tw, 0, 0, 0);
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 item <- 0;
+    nd_nest_enter();
+    ag_layout(srec);
+    nd_set(node, 6, ae_temp(tw, line));
+    tc_next();
+    $while (tc_kind() != 89) {
+        item <- ae_field_item(node, srec);
+        $if (count == 0) {
+            nd_set(node, 3, item);
+        }
+        last <- nd_link(last, item);
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != 89) {
+        tc_expect(89);
+    }
+    nd_set(node, 4, count);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_literal_closed(node, srec) -> 0; the check that every field was set, run with the cursor on the closing brace.
+$fn:"ae_literal_closed"(int64 node, int64 srec) -> int64 {
+    $if (nd_get(node, 4) != sm_get(srec, 4)) {
+        dg_fail_id(165, tc_line());
+    }
+    $ret 0;
+}
+
+# ae_primary(kind, hash, name, len, line) -> the node of an identifier that the aggregate rules own, 0 otherwise; the name was consumed and
+# kind is the token after it. An enum name (a variant with the scope token, else enum.name.value), a struct name followed by a brace, a
+# parameter of aggregate type, a variable followed by a parenthesis (the call is taken by the postfix rule), a static.
+$fn:"ae_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (lv_on(24) != 0) {
+        rec <- ae_enum_use(kind, hash, name, len, line);
+        $if (rec != 0) {
+            $ret rec;
+        }
+    }
+    $if (kind == 88 && ae_on() != 0) {
+        rec <- ae_struct_rec(hash, name, len);
+        $if (rec != 0) {
+            $ret ae_struct_close(rec, line);
+        }
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec != 0) {
+        $ret ae_variable(rec, kind, hash, name, len, line);
+    }
+    $if (lv_on(22) != 0) {
+        rec <- sm_find(hash, 0, name, len);
+        $if (rec != 0 && sm_kind(rec) == 8) {
+            $ret ae_static_ref(rec, line);
+        }
+    }
+    $ret 0;
+}
+
+# ae_struct_close(srec, line) -> the struct literal node with its closing brace consumed and the field count checked.
+$fn:"ae_struct_close"(int64 srec, int64 line) -> int64 {
+    $var: int64 node <- ae_struct_literal(srec, line);
+    ae_literal_closed(node, srec);
+    tc_next();
+    $ret node;
+}
+
+# ae_variable(rec, kind, hash, name, len, line) -> the node of a local or parameter that the aggregate rules own (see ae_primary), else 0. A
+# function of the same name keeps its direct call.
+$fn:"ae_variable"(int64 rec, int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 glob <- 0;
+    $if (kind == 86 && lv_on(23) != 0) {
+        glob <- sm_find(hash, 0, name, len);
+        $if (glob != 0 && sm_kind(glob) == 1) {
+            $ret 0;
+        }
+        $ret ae_var_node(rec, line);
+    }
+    $if (kind != 95 && sm_kind(rec) == 5 && ag_values() != 0 && mt_is_aggregate(sm_get(rec, 7)) != 0) {
+        $ret ae_var_node(rec, line);
+    }
+    $ret 0;
+}
+
+# ae_selects(node) -> 1 when a dot after the node is a field selection of this rung: struct values are on and the node is no slice or array.
+$fn:"ae_selects"(int64 node) -> int64 {
+    $var: int64 kind <- 0;
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    kind <- ty_kind(nd_get(node, 1));
+    $ret kind != 16 && kind != 15;
+}
+
+# ae_selector(base) -> the ND_SFIELD node of  base . field  with the cursor on the dot. A pointer to a struct is dereferenced once; any other
+# type is "field access on a value that is not a struct" at the dot; an unknown field is "unknown struct field" at its name.
+$fn:"ae_selector"(int64 base) -> int64 {
+    $var: int64 bt <- nd_get(base, 1);
+    $var: int64 stw <- ae_struct_of(bt);
+    $var: int64 inner <- base;
+    $var: int64 srec <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 mline <- 0;
+    $if (stw == 0) {
+        dg_fail_id(23, tc_line());
+    }
+    tc_next();
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    mline <- tc_line();
+    srec <- ty_struct(stw);
+    fld <- ag_field_find(srec, tc_ptr(), tc_len());
+    $if (fld == 0) {
+        tc_fail(48);
+    }
+    ag_layout(srec);
+    $if (stw != bt) {
+        inner <- nd_new_full(51, mline, stw, base, 0, 0);
+    }
+    tc_next();
+    $ret nd_new_full(64, mline, sm_get(fld, 7), inner, sm_get(fld, 2), fld);
+}
+
+# ae_param_type(callee, fnty, index) -> the declared type word of argument number index: of the function record callee when it is not 0,
+# else of the function pointer type fnty.
+$fn:"ae_param_type"(int64 callee, int64 fnty, int64 index) -> int64 {
+    $if (callee != 0) {
+        $ret sz_param_get(callee, index);
+    }
+    $ret ag_fn_param(fnty, index);
+}
+
+# ae_wrap_one(arg, ptw) -> the argument node, wrapped in an ND_AGG_COPY when the parameter has an aggregate type and the argument is an
+# object in memory (a literal, a call result or an earlier copy owns a temporary already).
+$fn:"ae_wrap_one"(int64 arg, int64 ptw) -> int64 {
+    $var: int64 tw <- nd_get(arg, 1);
+    $var: int64 copy <- 0;
+    $if (ptw == 0 || mt_is_aggregate(ptw) == 0 || mt_is_aggregate(tw) == 0 || ae_is_lvalue(arg) == 0) {
+        $ret arg;
+    }
+    copy <- nd_new_full(69, nd_get(arg, 2), tw, arg, 0, 0);
+    nd_set(copy, 6, ae_temp(tw, nd_get(arg, 2)));
+    $ret copy;
+}
+
+# ae_wrap_args(first, callee, fnty, line) -> the head of the argument list with every object of aggregate type that is passed for an
+# aggregate parameter wrapped in a private copy, left to right. callee is the function record of a direct call, else 0 with the function
+# pointer type fnty.
+$fn:"ae_wrap_args"(int64 first, int64 callee, int64 fnty, int64 line) -> int64 {
+    $var: int64 head <- first;
+    $var: int64 prev <- 0;
+    $var: int64 arg <- first;
+    $var: int64 nxt <- 0;
+    $var: int64 index <- 0;
+    $var: int64 node <- 0;
+    $if (ag_values() == 0) {
+        $ret first;
+    }
+    $while (arg != 0) {
+        nxt <- nd_get(arg, 7);
+        node <- ae_wrap_one(arg, ae_param_type(callee, fnty, index));
+        $if (node != arg) {
+            nd_set(node, 7, nxt);
+            $if (prev == 0) {
+                head <- node;
+            } $else {
+                nd_set(prev, 7, node);
+            }
+        }
+        prev <- node;
+        arg <- nxt;
+        index <- index + 1;
+    }
+    $ret head;
+}
+
+# ae_call_result(node, line) -> 0; a call whose result is an aggregate gets a hidden result temporary: operand d of the call node is its first
+# frame slot plus one.
+$fn:"ae_call_result"(int64 node, int64 line) -> int64 {
+    $var: int64 rtype <- nd_get(node, 1);
+    $if (ag_values() != 0 && mt_is_aggregate(rtype) != 0) {
+        nd_set(node, 6, ae_temp(rtype, line) + 1);
+    }
+    $ret 0;
+}
+
+# ae_args(fnty) -> the first argument node of the list  ( [expr {, expr}] )  at the cursor, each converted to the parameter type of the
+# function pointer type fnty as it is parsed; the count is left in SL_FE_ARGC. Arguments beyond the declared count are left to the arity check.
+$fn:"ae_args"(int64 fnty) -> int64 {
+    $var: int64 head <- 0;
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 arg <- 0;
+    $var: int64 aline <- 0;
+    $var: int64 want <- ag_fn_count(fnty);
+    tc_expect(86);
+    $if (tc_kind() != 87) {
+        $while (1) {
+            $if (count >= xe_arg_limit()) {
+                tc_fail(xe_arg_message());
+            }
+            aline <- tc_line();
+            arg <- pe_expr();
+            $if (count < want) {
+                xe_store(ag_fn_param(fnty, count), arg, aline);
+            }
+            $if (head == 0) {
+                head <- arg;
+            }
+            last <- nd_link(last, arg);
+            count <- count + 1;
+            $if (tc_kind() != 92) {
+                $break;
+            }
+            tc_next();
+        }
+    }
+    tc_expect(87);
+    st_set(527, count);
+    $ret head;
+}
+
+# ae_call_postfix(base) -> the ND_CALL_INDIRECT node of  base ( args )  with the cursor on the opening parenthesis: base must have a function
+# pointer type (else call.value at the parenthesis, before the arguments), the count must match (the usual message at the token after the
+# closing parenthesis).
+$fn:"ae_call_postfix"(int64 base) -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 bt <- nd_get(base, 1);
+    $var: int64 first <- 0;
+    $var: int64 count <- 0;
+    $var: int64 node <- 0;
+    $if (ty_kind(bt) != 17) {
+        dg_fail_id(173, line);
+    }
+    nd_nest_enter();
+    first <- ae_args(bt);
+    count <- st_get(527);
+    $if (count != ag_fn_count(bt)) {
+        tc_fail(58);
+    }
+    first <- ae_wrap_args(first, 0, bt, line);
+    node <- nd_new_full(71, line, ag_fn_result(bt), base, first, count);
+    ae_call_result(node, line);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_fn_type_of(rec) -> the function pointer type word of the signature of the function record: the parameter list is built from the last
+# parameter backwards so that equal signatures intern to one word.
+$fn:"ae_fn_type_of"(int64 rec) -> int64 {
+    $var: int64 idx <- sm_get(rec, 4);
+    $var: int64 next <- 0;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        next <- ag_args(sz_param_get(rec, idx), next);
+    }
+    $ret ag_fnptr(sm_get(rec, 7), next);
+}
+
+# ae_fnaddr(line) -> the ND_FNADDR node of  & name  when the cursor stands on an ampersand followed by the name of a function (not followed
+# by a parenthesis); 0 with nothing consumed otherwise.
+$fn:"ae_fnaddr"(int64 line) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 rec <- 0;
+    $if (lv_on(23) == 0 || tc_peek() != 1) {
+        $ret 0;
+    }
+    tc_next();
+    $if (sm_local_find(tc_value(), tc_ptr(), tc_len()) == 0) {
+        rec <- sm_find(tc_value(), 0, tc_ptr(), tc_len());
+    }
+    $if (rec == 0 || sm_kind(rec) != 1 || tc_peek() == 86) {
+        tc_reset(mark);
+        $ret 0;
+    }
+    tc_next();
+    $ret nd_new_full(70, line, ae_fn_type_of(rec), rec, 0, 0);
+}
+
+# ae_address(child, line) -> the ND_ADDRESS node of an aggregate local, a parameter of aggregate type or a struct field of any type (a narrow
+# field is addressable), 0 for every other child.
+$fn:"ae_address"(int64 child, int64 line) -> int64 {
+    $var: int64 kind <- nd_get(child, 0);
+    $var: int64 tw <- nd_get(child, 1);
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (kind == 64 || (kind == 31 && mt_is_aggregate(tw) != 0) || (kind == 4 && ty_kind(tw) == 7)) {
+        $ret nd_new_full(50, line, mt_ref(tw), child, 0, 0);
+    }
+    $ret 0;
+}
+
+# ae_repeat_count(cline) -> the value of the constant at the cursor, the count of a repeated array literal; anything that is not a constant
+# or is below 1 is literal.repeat.count at the line of its first token.
+$fn:"ae_repeat_count"(int64 cline) -> int64 {
+    $var: int64 val <- 0;
+    st_set(609, 1);
+    st_set(610, 0);
+    val <- ce_expr();
+    st_set(609, 0);
+    $if (st_get(610) != 0 || val < 1) {
+        st_set(610, 0);
+        dg_fail_id(170, cline);
+    }
+    $ret val;
+}
+
+# ae_array_literal(line) -> the node of  [ a , b ]  (ND_ARRAY_LIT) or  [ v ; N ]  (ND_ARRAY_REPEAT) with the cursor on the bracket; its type is
+# the pending array literal type until a store site converts it. 0 when array literals are off.
+$fn:"ae_array_literal"(int64 line) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 item <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 node <- 0;
+    $if (lv_on(21) == 0 || lv_on(15) == 0) {
+        $ret 0;
+    }
+    nd_nest_enter();
+    tc_next();
+    vline <- tc_line();
+    value <- pe_expr();
+    $if (tc_kind() == 93) {
+        tc_next();
+        count <- ae_repeat_count(tc_line());
+        tc_expect(91);
+        nd_nest_leave();
+        $ret nd_new_full(68, line, 20, value, count, 0);
+    }
+    $while (1) {
+        item <- nd_new_full(66, vline, 0, value, 0, 0);
+        $if (first == 0) {
+            first <- item;
+        }
+        last <- nd_link(last, item);
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+        $if (tc_kind() == 91) {
+            $break;
+        }
+        vline <- tc_line();
+        value <- pe_expr();
+    }
+    tc_expect(91);
+    node <- nd_new_full(67, line, 20, first, count, 0);
+    nd_nest_leave();
+    $ret node;
+}
+
+# ae_finish_items(node, elem, esize) -> 0; gives every item of a list literal its element type and byte offset.
+$fn:"ae_finish_items"(int64 node, int64 elem, int64 esize) -> int64 {
+    $var: int64 item <- nd_get(node, 3);
+    $var: int64 index <- 0;
+    $while (item != 0) {
+        nd_set(item, 1, elem);
+        nd_set(item, 4, index * esize);
+        index <- index + 1;
+        item <- nd_get(item, 7);
+    }
+    $ret 0;
+}
+
+# ae_literal_finish(node, tw) -> 0; the array literal node meets its store site of the array type tw: the length must match
+# (literal.array.length at the bracket), a repeated value needs a scalar element (literal.repeat.element), the node takes the type, the items
+# their offsets and the literal its hidden block.
+$fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
+    $var: int64 line <- nd_get(node, 2);
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 esize <- mt_size(elem);
+    $var: int64 repeat <- nd_get(node, 0) == 68;
+    $if (repeat != 0 && mt_is_scalar(elem) == 0) {
+        dg_fail_id(169, line);
+    }
+    $if (nd_get(node, 4) != mt_length(tw)) {
+        dg_fail_id(167, line);
+    }
+    $if (repeat != 0) {
+        xe_store(elem, nd_get(node, 3), line);
+        nd_set(node, 5, esize);
+    } $else {
+        ae_finish_items(node, elem, esize);
+    }
+    nd_set(node, 1, tw);
+    nd_set(node, 6, ae_temp(tw, line));
     $ret 0;
 }
 # ---- part: statement_parser ----
@@ -7772,7 +9439,7 @@ $fn:"pt_other"(int64 kind) -> int64 {
     $if (kind == 21) {
         tc_fail(3);
     }
-    $if (kind == 17 || kind == 16 || kind == 19) {
+    $if (kind == 17 || kind == 16 || kind == 19 || kind == 142 || kind == 143) {
         tc_fail(17);
     }
     $if (kind == 88) {
@@ -7786,6 +9453,7 @@ $fn:"pt_expr_stmt"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 expr <- pe_expr();
     $var: int64 st <- 0;
+    aq_context_check(expr);
     $if (tc_kind() == 84 || xs_is_assop(tc_kind()) != 0) {
         st <- xq_store(expr, line);
         $if (st != 0) {
@@ -7828,11 +9496,19 @@ $fn:"pt_var"() -> int64 {
         tc_fail(43);
     }
     tc_next();
-    init <- xq_var_init(tw);
+    init <- aq_var_init(tw);
+    $if (init == -1) {
+        init <- xq_var_init(tw);
+    }
     rec <- sm_local_insert(4, hash, name, len);
-    sm_set(rec, 2, st_get(524));
+    $if (st_get(961) != 0) {
+        sm_set(rec, 2, st_get(960));
+        st_set(961, 0);
+    } $else {
+        sm_set(rec, 2, st_get(524));
+        st_add(524, mt_slots(tw));
+    }
     sm_set(rec, 7, tw);
-    st_add(524, mt_slots(tw));
     tc_expect(93);
     $ret nd_new_full(20, line, tw, sm_get(rec, 2), init, 0);
 }
@@ -7845,11 +9521,14 @@ $fn:"pt_if"() -> int64 {
     $var: int64 node <- 0;
     $var: int64 cond <- 0;
     $var: int64 line <- 0;
+    $var: int64 cline <- 0;
     $while (1) {
         line <- tc_line();
         tc_next();
         tc_expect(86);
+        cline <- tc_line();
         cond <- pe_expr();
+        aq_cond_check(cond, cline);
         tc_expect(87);
         node <- nd_new_full(23, line, 0, cond, pt_block(), 0);
         $if (root == 0) {
@@ -7878,6 +9557,7 @@ $fn:"pt_if"() -> int64 {
 $fn:"pt_while"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 cond <- 0;
+    $var: int64 cline <- 0;
     $var: int64 body <- 0;
     $if (st_get(523) >= 64) {
         dg_fail_id(74, line);
@@ -7885,7 +9565,9 @@ $fn:"pt_while"() -> int64 {
     tc_next();
     st_add(523, 1);
     tc_expect(86);
+    cline <- tc_line();
     cond <- pe_expr();
+    aq_cond_check(cond, cline);
     tc_expect(87);
     body <- pt_block();
     st_add(523, -1);
@@ -7964,12 +9646,17 @@ $fn:"pt_ident"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 rec <- 0;
     $var: int64 kind <- 0;
+    $var: int64 agn <- 0;
     $if (form == 0) {
         $ret pt_expr_stmt();
     }
     rec <- sm_lookup_var(tc_value(), tc_ptr(), tc_len());
     $if (rec == 0) {
         tc_fail(47);
+    }
+    agn <- aq_assign(form, rec, line);
+    $if (agn != 0) {
+        $ret agn;
     }
     kind <- sm_kind(rec);
     $if (kind != 4 && kind != 5) {
@@ -8000,6 +9687,10 @@ $fn:"pt_finish_assign"(int64 kind, int64 line, int64 type, int64 slot, int64 off
 # pt_field_assign(rec, line) -> the node of  s . f <- expr ;  where rec is the variable s (consumed) and the cursor stands on the dot.
 $fn:"pt_field_assign"(int64 rec, int64 line) -> int64 {
     $var: int64 fld <- 0;
+    $var: int64 agn <- aq_field_assign(rec, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     xq_member_assign(rec);
     $if (ty_kind(sm_get(rec, 7)) != 7) {
         tc_fail(24);
@@ -8170,7 +9861,7 @@ $fn:"xs_for"() -> int64 {
 
 # xs_switch_ok(kind) -> 1 when a value of the kind may be switched on: an integer, bool, ptr or a literal.
 $fn:"xs_switch_ok"(int64 kind) -> int64 {
-    $ret sz_is_int(kind) != 0 || kind == 4 || kind == 5 || kind == 8;
+    $ret sz_is_int(kind) != 0 || kind == 4 || kind == 5 || kind == 8 || (kind == 19 && lv_on(24) != 0);
 }
 
 # xs_overlap(sw, lo, hi, sgn) -> 1 when the range lo .. hi shares a value with a label of any arm parsed so far (the arm being built
@@ -8222,6 +9913,9 @@ $fn:"xs_span"(int64 lo, int64 hi, int64 sgn) -> int64 {
 # (last is the arm's last label or zero). Checked in token order: the low value against the type of the scrutinee, then the high value,
 # then an empty range, then overlap with every earlier label.
 $fn:"xs_label"(int64 sw, int64 arm, int64 last, int64 kind, int64 sgn) -> int64 {
+    $if (st_get(962) != 0) {
+        $ret aq_enum_label(sw, arm, last, sgn);
+    }
     $var: int64 lline <- tc_line();
     $var: int64 hline <- 0;
     $var: int64 lo <- ce_expr();
@@ -8338,6 +10032,7 @@ $fn:"xs_switch"() -> int64 {
     $var: int64 scrut <- 0;
     $var: int64 tw <- 0;
     $var: int64 sw <- 0;
+    $var: int64 saved <- 0;
     tc_next();
     tc_expect(86);
     sline <- tc_line();
@@ -8349,11 +10044,15 @@ $fn:"xs_switch"() -> int64 {
     $if (ty_kind(tw) == 8) {
         tw <- 1;
     }
+    saved <- aq_switch_enter(tw);
+    tw <- aq_switch_type(tw);
     tc_expect(87);
     tc_expect(88);
     sw <- nd_new_full(44, line, tw, scrut, 0, 0);
     st_set(642, 0);
     xs_arms(sw, ty_kind(tw));
+    aq_switch_enum(sw, ty_kind(tw));
+    aq_switch_leave(saved);
     tc_expect(89);
     $ret sw;
 }
@@ -8422,7 +10121,7 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
     $if (kind == 137 && lv_on(10) != 0) {
         tc_fail(133);
     }
-    $if (kind == 131 || kind == 129 || kind == 130 || kind == 128) {
+    $if (kind == 131 || kind == 129 || kind == 130 || kind == 128 || kind == 142 || kind == 143) {
         tc_fail(17);
     }
     $ret 0;
@@ -8432,6 +10131,9 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
 # literal; a value without a type (a call of a void function) is "void is not a valid variable type" at the line of the value.
 $fn:"xs_infer"(int64 node, int64 line) -> int64 {
     $var: int64 tw <- nd_get(node, 1);
+    $if (ty_kind(tw) == 20) {
+        dg_fail_id(168, nd_get(node, 2));
+    }
     $if (ty_kind(tw) == 8) {
         $ret 1;
     }
@@ -8452,12 +10154,15 @@ $fn:"xs_var"(int64 line) -> int64 {
     $var: int64 init <- 0;
     $var: int64 tw <- 0;
     $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 slot <- 0;
     $if (lv_on(8) == 0 || tc_kind() != 1 || tc_peek() != 84) {
         $ret 0;
     }
     hash <- tc_value();
     name <- tc_ptr();
     len <- tc_len();
+    nline <- tc_line();
     $if (ty_resolve(hash, name, len) != 0) {
         $ret 0;
     }
@@ -8467,12 +10172,21 @@ $fn:"xs_var"(int64 line) -> int64 {
     tc_next();
     tc_next();
     vline <- tc_line();
+    aq_infer_open();
     init <- pe_expr();
     tw <- xs_infer(init, vline);
+    slot <- aq_infer_close(tw, nline);
+    $if (slot >= 0) {
+        init <- pe_expr();
+    }
     rec <- sm_local_insert(4, hash, name, len);
-    sm_set(rec, 2, st_get(524));
+    $if (slot >= 0) {
+        sm_set(rec, 2, slot);
+    } $else {
+        sm_set(rec, 2, st_get(524));
+        st_add(524, mt_slots(tw));
+    }
     sm_set(rec, 7, tw);
-    st_add(524, mt_slots(tw));
     tc_expect(93);
     $ret nd_new_full(20, line, tw, sm_get(rec, 2), init, 0);
 }
@@ -8619,6 +10333,10 @@ $fn:"xq_store_op"(int64 target, int64 line) -> int64 {
 # "len and ptr cannot be assigned" at the member name.
 $fn:"xq_store"(int64 expr, int64 line) -> int64 {
     $var: int64 kind <- nd_get(expr, 0);
+    $var: int64 agn <- aq_store(expr, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (xq_mem_on() == 0) {
         $ret 0;
     }
@@ -8731,7 +10449,7 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
     }
     et <- mt_elem(ct);
     ek <- ty_kind(et);
-    $if (byref == 0 && (ek == 16 || ek == 15)) {
+    $if (byref == 0 && (ek == 16 || ek == 15 || mt_is_aggregate(et) != 0)) {
         dg_fail_id(159, st_get(800));
     }
     tw <- et;
@@ -8759,10 +10477,285 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements
 # PROVIDES aq_*
-# aggregate_statements.vtra : stores to struct targets, struct declarations, aggregate returns, enum switch checks (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_statements.vtra : stores to struct fields and aggregate parameters, aggregate declarations, the enum switch and the operand rules of
+# conditions (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 7 and 10).
+# Every function answers "not mine" (zero, minus one for aq_var_init) when the level is zero or the feature is off. A store whose target is
+# a field, an aggregate parameter or a static is a ND_MEM_STORE (or ND_MEM_STORE_OP for a compound assignment of a scalar field) whose
+# target node is the ND_SFIELD, the ND_PARAM or the ND_DEREF of the static; a whole local aggregate is still a ND_ASSIGN of the earlier
+# levels. An aggregate local reserves its block of frame slots before its initializer is parsed (the walker allocates the block first), a
+# declaration that infers its type parses the initializer a second time once the type is known.
 
-# aq_field_assign(rec, line) -> 0 (placeholder).
+# aq_rooted(node) -> 1 when a field chain ends in an object in memory: a variable, a parameter, an element, a dereference or a static (a call
+# result or a literal is a temporary and no store target).
+$fn:"aq_rooted"(int64 node) -> int64 {
+    $var: int64 cur <- node;
+    $while (nd_get(cur, 0) == 64) {
+        cur <- nd_get(cur, 3);
+    }
+    $ret ae_is_lvalue(cur);
+}
+
+# aq_store(expr, line) -> the store statement for a target of this rung, the cursor on  <-  or on a compound assignment operator: a struct
+# field, an aggregate parameter or a static. 0 for every other target (the memory rules and the level-zero error follow).
+$fn:"aq_store"(int64 expr, int64 line) -> int64 {
+    $var: int64 kind <- nd_get(expr, 0);
+    $var: int64 mine <- 0;
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == 64 && ag_values() != 0 && aq_rooted(expr) != 0) {
+        mine <- 1;
+    }
+    $if (kind == 31 && ag_values() != 0 && mt_is_aggregate(nd_get(expr, 1)) != 0) {
+        mine <- 1;
+    }
+    $if (kind == 51 && lv_on(22) != 0 && nd_get(nd_get(expr, 3), 0) == 5) {
+        mine <- 1;
+    }
+    $if (mine == 0) {
+        $ret 0;
+    }
+    $if (tc_kind() == 84) {
+        $ret xq_store_plain(expr, line);
+    }
+    $ret xq_store_op(expr, line);
+}
+
+# aq_generic(line) -> the store statement that starts at the identifier under the cursor: the whole target chain is read as an expression, then
+# the store is built from it. Anything that is no store target is "the left side of <- must be a variable or a struct field".
+$fn:"aq_generic"(int64 line) -> int64 {
+    $var: int64 expr <- pe_expr();
+    $var: int64 st <- 0;
+    $if (tc_kind() == 84 || xs_is_assop(tc_kind()) != 0) {
+        st <- xq_store(expr, line);
+        $if (st != 0) {
+            $ret st;
+        }
+    }
+    tc_fail(44);
+    $ret 0;
+}
+
+# aq_field_assign(rec, line) -> the store node of  s . f <- e ;  with the cursor on the dot after the variable rec (a struct or &S variable
+# with struct values on); the whole chain  s . a . b <- e  and compound assignments are read through the expression rules. 0 otherwise.
 $fn:"aq_field_assign"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, 7);
+    $if (ag_values() == 0 || ae_struct_of(tw) == 0) {
+        $ret 0;
+    }
+    tc_reset(tc_mark() - 32);
+    $ret aq_generic(line);
+}
+
+# aq_assign(form, rec, line) -> the store node for the statement forms that the earlier rules do not know, the cursor on the identifier: a
+# static (every form), a parameter of aggregate type  p <- e ; , a compound assignment on a field of a struct variable. 0 otherwise.
+$fn:"aq_assign"(int64 form, int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 kind <- sm_kind(rec);
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == 8 && lv_on(22) != 0) {
+        $ret aq_generic(line);
+    }
+    $if (ag_values() == 0 || (kind != 4 && kind != 5)) {
+        $ret 0;
+    }
+    tw <- sm_get(rec, 7);
+    $if (form == 1 && kind == 5 && mt_is_aggregate(tw) != 0) {
+        $ret aq_generic(line);
+    }
+    $if (form == 4 && ae_struct_of(tw) != 0) {
+        $ret aq_generic(line);
+    }
+    $ret 0;
+}
+
+# aq_frame_check(tw, line) -> 0; an aggregate local over ARRAY_FRAME_MAX bytes is struct.frame (array.frame for an array) at the line.
+$fn:"aq_frame_check"(int64 tw, int64 line) -> int64 {
+    $if (mt_size(tw) > 65536) {
+        $if (ty_kind(tw) == 7) {
+            dg_fail_id(163, line);
+        }
+        dg_fail_id(157, line);
+    }
+    $ret 0;
+}
+
+# aq_var_init(tw) -> the initializer node of a declaration of the type tw whose name was just consumed, 0 for a bare declaration (zero filled),
+# minus one when the type is no aggregate (the earlier rules read the initializer). The block of frame slots is reserved before the
+# initializer is parsed and left for the declaration parser in SL_AQ_SLOT.
+$fn:"aq_var_init"(int64 tw) -> int64 {
+    $var: int64 iline <- 0;
+    $var: int64 init <- 0;
+    $if (ag_values() == 0 || mt_is_aggregate(tw) == 0) {
+        $ret -1;
+    }
+    aq_frame_check(tw, xq_prev_line());
+    st_set(960, st_get(524));
+    st_set(961, 1);
+    st_add(524, mt_slots(tw));
+    $if (tc_kind() == 93) {
+        $ret 0;
+    }
+    tc_expect(84);
+    iline <- tc_line();
+    init <- pe_expr();
+    xe_store(tw, init, iline);
+    $ret init;
+}
+
+# aq_infer_open() -> 0; an inferred declaration is about to parse its initializer: remembers the cursor, the node region and the frame slots.
+$fn:"aq_infer_open"() -> int64 {
+    st_set(963, tc_mark());
+    st_set(964, ar_mark(3));
+    st_set(965, st_get(524));
+    $ret 0;
+}
+
+# aq_infer_close(tw, nline) -> minus one when the inferred type tw is no aggregate (the parsed initializer stands), else the first slot of the
+# block now reserved for the variable: the initializer's nodes and slots are given back and the cursor returns to its first token, so that the
+# caller parses it again after the block (the walker allocates the variable's block first). A block over the frame limit is
+# struct.frame (array.frame) at the name.
+$fn:"aq_infer_close"(int64 tw, int64 nline) -> int64 {
+    $var: int64 slot <- 0;
+    $if (ag_values() == 0 || mt_is_aggregate(tw) == 0) {
+        $ret -1;
+    }
+    aq_frame_check(tw, nline);
+    ar_rewind(3, st_get(964));
+    st_set(524, st_get(965));
+    slot <- st_get(524);
+    st_add(524, mt_slots(tw));
+    tc_reset(st_get(963));
+    $ret slot;
+}
+
+# aq_switch_enter(tw) -> the enum type word of the enclosing switch (0 for none); an enum scrutinee makes the labels of this switch enum
+# labels until aq_switch_leave restores the enclosing value.
+$fn:"aq_switch_enter"(int64 tw) -> int64 {
+    $var: int64 saved <- st_get(962);
+    $if (ty_kind(tw) == 19) {
+        st_set(962, tw);
+    } $else {
+        st_set(962, 0);
+    }
+    $ret saved;
+}
+
+# aq_switch_leave(saved) -> 0; the switch is over: the enclosing switch is current again.
+$fn:"aq_switch_leave"(int64 saved) -> int64 {
+    st_set(962, saved);
+    $ret 0;
+}
+
+# aq_switch_type(tw) -> the type word that the integer lowering of the switch uses: the underlying integer type of an enum, tw otherwise.
+$fn:"aq_switch_type"(int64 tw) -> int64 {
+    $if (ty_kind(tw) == 19) {
+        $ret ag_enum_under(tw);
+    }
+    $ret tw;
+}
+
+# aq_enum_label(sw, arm, last, sgn) -> the ND_CASE_LABEL node of  Name :: Variant  at the cursor for a switch over the enum SL_AQ_SWENUM,
+# appended to the labels of the arm (last is the arm's last label or 0). Anything else (an integer, a variant of another enum, a range) is
+# switch.enum.label at the first token of the label; a label repeated is the duplicate label message of level 1a.
+$fn:"aq_enum_label"(int64 sw, int64 arm, int64 last, int64 sgn) -> int64 {
+    $var: int64 lline <- tc_line();
+    $var: int64 erec <- ag_enum_symbol(st_get(962));
+    $var: int64 vrec <- 0;
+    $var: int64 val <- 0;
+    $var: int64 lab <- 0;
+    $if (tc_kind() != 1 || tc_peek() != 162 || ag_enum_find(tc_value(), tc_ptr(), tc_len()) != erec) {
+        dg_fail_id(183, lline);
+    }
+    tc_next();
+    tc_next();
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(180);
+    }
+    tc_next();
+    val <- ag_enum_value(vrec);
+    $if (tc_kind() == 160) {
+        dg_fail_id(183, lline);
+    }
+    $if (xs_clear(val, val, sgn) == 0 && xs_overlap(sw, val, val, sgn) != 0) {
+        dg_fail_id(132, lline);
+    }
+    xs_span(val, val, sgn);
+    lab <- nd_new_full(46, lline, 0, val, val, sgn);
+    $if (last == 0) {
+        nd_set(arm, 3, lab);
+    } $else {
+        nd_set(last, 7, lab);
+    }
+    $ret lab;
+}
+
+# aq_label_count(sw) -> the number of labels of every arm of the switch node.
+$fn:"aq_label_count"(int64 sw) -> int64 {
+    $var: int64 arm <- nd_get(sw, 4);
+    $var: int64 lab <- 0;
+    $var: int64 count <- 0;
+    $while (arm != 0) {
+        lab <- nd_get(arm, 3);
+        $while (lab != 0) {
+            count <- count + 1;
+            lab <- nd_get(lab, 7);
+        }
+        arm <- nd_get(arm, 7);
+    }
+    $ret count;
+}
+
+# aq_switch_enum(sw, kind) -> 0; after the last arm of a switch over an enum, the cursor on the closing brace: without an else arm every
+# variant must have a label (the labels are distinct), else switch.enum.missing at the closing brace.
+$fn:"aq_switch_enum"(int64 sw, int64 kind) -> int64 {
+    $var: int64 etw <- st_get(962);
+    $if (etw == 0 || nd_get(sw, 5) != 0) {
+        $ret 0;
+    }
+    $if (aq_label_count(sw) < ag_enum_count(ag_enum_symbol(etw))) {
+        dg_fail_id(184, tc_line());
+    }
+    $ret 0;
+}
+
+# aq_cond_check(node, line) -> 0; a condition of struct or enum type is struct.operand or enum.operator at the first token of the condition; a
+# pending array literal is literal.array.context.
+$fn:"aq_cond_check"(int64 node, int64 line) -> int64 {
+    $var: int64 kind <- ty_kind(nd_get(node, 1));
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == 7 && ag_values() != 0) {
+        dg_fail_id(164, line);
+    }
+    $if (kind == 19) {
+        dg_fail_id(181, line);
+    }
+    $if (kind == 20) {
+        dg_fail_id(168, nd_get(node, 2));
+    }
+    $ret 0;
+}
+
+# aq_logical_check(left, right, line) -> 0; the operands of && and || have the rules of a condition, reported at the operator.
+$fn:"aq_logical_check"(int64 left, int64 right, int64 line) -> int64 {
+    aq_cond_check(left, line);
+    aq_cond_check(right, line);
+    $ret 0;
+}
+
+# aq_context_check(node) -> 0; an array literal used as an expression statement meets no store site: literal.array.context.
+$fn:"aq_context_check"(int64 node) -> int64 {
+    $if (lv_level() != 0 && ty_kind(nd_get(node, 1)) == 20) {
+        dg_fail_id(168, nd_get(node, 2));
+    }
     $ret 0;
 }
 # ---- part: declaration_parser ----
@@ -8816,6 +10809,7 @@ $fn:"pd_bss_size"() -> int64 {
 # declaration first.
 $fn:"pd_next"() -> int64 {
     $var: int64 kind <- tc_kind();
+    $var: int64 adk <- 0;
     nd_release();
     st_set(530, 0);
     st_set(534, 0);
@@ -8834,6 +10828,10 @@ $fn:"pd_next"() -> int64 {
     $if (kind == 17) {
         st_set(530, pd_fn());
         $ret 3;
+    }
+    adk <- ad_declaration();
+    $if (adk != 0) {
+        $ret adk;
     }
     kind <- xd_next(kind);
     $if (kind != 0) {
@@ -8856,6 +10854,7 @@ $fn:"pd_finish"() -> int64 {
 # earlier field at a different offset).
 $fn:"pd_struct"() -> int64 {
     $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
     $var: int64 index <- 0;
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
@@ -8875,9 +10874,12 @@ $fn:"pd_struct"() -> int64 {
     }
     st_set(534, rec);
     sm_flag(rec, 256);
+    nline <- tc_line();
+    ag_struct_note(tc_value(), tc_ptr(), tc_len(), nline);
     tc_next();
     tc_expect(88);
     $while (tc_kind() != 89) {
+        ad_field_prefix();
         xb_type_line();
         tw <- ty_parse();
         $if (ty_kind(tw) == 6) {
@@ -8891,7 +10893,8 @@ $fn:"pd_struct"() -> int64 {
         $if (fld == 0) {
             fld <- sm_field_add(rec, tc_value(), tc_ptr(), tc_len());
         }
-        $if (fld == 0 || sm_get(fld, 2) != index * 8) {
+        ad_field_note(rec, fld, xb_line());
+        $if (fld == 0 || ad_field_clash(fld, index) != 0) {
             tc_fail(19);
         }
         sm_set(fld, 7, tw);
@@ -8899,6 +10902,7 @@ $fn:"pd_struct"() -> int64 {
         tc_next();
         tc_expect(93);
     }
+    ad_struct_open(rec, nline);
     tc_next();
     $ret 0;
 }
@@ -9129,12 +11133,14 @@ $fn:"pd_fn"() -> int64 {
     st_set(524, 0);
     sm_fn_begin();
     tc_expect(86);
+    ad_result_peek(name, len);
     params <- pd_params();
     $if (tc_kind() == 85) {
         tc_next();
         xb_type_line();
         rtype <- ty_parse();
         xb_return_check(rtype);
+        ad_result_flag(rtype);
     }
     rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(524)), rtype);
     xd_param_types(rec, params);
@@ -9354,6 +11360,10 @@ $fn:"xb_line"() -> int64 {
 # first parameter.
 $fn:"xb_param_slot"(int64 count, int64 tw) -> int64 {
     $var: int64 slot <- 0;
+    $var: int64 agn <- ad_param_slot(count, tw);
+    $if (agn >= 0) {
+        $ret agn;
+    }
     $if (lv_level() == 0) {
         $ret count;
     }
@@ -9367,6 +11377,10 @@ $fn:"xb_param_slot"(int64 count, int64 tw) -> int64 {
 # xb_param_slots(count) -> the number of frame slots of the parameters of a list with count parameters (the value for SL_FE_LOCALS); the
 # parameter count is kept for xb_param_count.
 $fn:"xb_param_slots"(int64 count) -> int64 {
+    $var: int64 agn <- ad_param_slots(count);
+    $if (agn >= 0) {
+        $ret agn;
+    }
     $if (lv_level() == 0) {
         $ret count;
     }
@@ -9387,7 +11401,7 @@ $fn:"xb_param_count"(int64 slots) -> int64 {
 
 # xb_param_check(tw) -> 0; an array parameter is "array.value" at the type name.
 $fn:"xb_param_check"(int64 tw) -> int64 {
-    $if (lv_level() != 0 && ty_kind(tw) == 15) {
+    $if (lv_level() != 0 && ty_kind(tw) == 15 && ag_values() == 0) {
         dg_fail_id(151, st_get(834));
     }
     $ret 0;
@@ -9428,10 +11442,780 @@ $fn:"xb_buf"() -> int64 {
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations
 # PROVIDES ad_*
-# aggregate_declarations.vtra : enum and static declarations, static initializers, result pointer slots (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_declarations.vtra : $enum and $static declarations, the constant initializers of statics, the checks of struct declarations, the hidden
+# result pointer of the parameter slots (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 5.4, 8, 9;
+# messages: spec/level_one_c_diagnostics.md).
+# Every function answers "not mine" (zero, minus one for the slot functions) when the level is zero or the feature is off.
+# The pre-scan registered enums (with the discriminants), statics (with the declared type, placed by sd_layout) and the fields of structs; the
+# main pass completes them in source order: an enum that the pre-scan could not accept is registered here and every check of the enum
+# rows is reported in the documented order (empty, duplicate variant, underlying type, value range, duplicate value). A static initializer is
+# never turned into nodes: it is evaluated into leaf records, one per scalar (sd_leaf), in offset order inside one static.
 
-# ad_declaration() -> 0 (placeholder).
+# ad_peek_result_type() -> the type word of the result type that follows the parameter list whose closing parenthesis is at the cursor, read
+# without errors; 0 when there is none. The cursor is left anywhere.
+$fn:"ad_peek_result_type"() -> int64 {
+    $if (tc_kind() != 87) {
+        $ret 0;
+    }
+    tc_next();
+    $if (tc_kind() != 85) {
+        $ret 0;
+    }
+    tc_next();
+    $ret ty_lenient();
+}
+
+# ad_result_peek(name, len) -> 0; a function head is being parsed with the cursor after the opening parenthesis: finds out whether its result
+# is an aggregate (a hidden result pointer then takes frame slot 0 and shifts every parameter slot) and whether the function is main. The
+# cursor is put back.
+$fn:"ad_result_peek"(ptr name, int64 len) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 depth <- 1;
+    $var: int64 kind <- 0;
+    $var: int64 tw <- 0;
+    st_set(992, 0);
+    st_set(993, len == 4 && sr_eq(name, "main", 4) != 0);
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $while (depth > 0) {
+        kind <- tc_kind();
+        $if (kind == 0) {
+            $break;
+        }
+        $if (kind == 86) {
+            depth <- depth + 1;
+        } $else $if (kind == 87) {
+            depth <- depth - 1;
+            $if (depth == 0) {
+                $break;
+            }
+        }
+        tc_next();
+    }
+    tw <- ad_peek_result_type();
+    $if (tw != 0 && mt_is_aggregate(tw) != 0) {
+        st_set(992, 1);
+    }
+    tc_reset(mark);
+    $ret 0;
+}
+
+# ad_result_flag(rtype) -> 0; the result type of the function being parsed is known: a result of aggregate type for main is main.result at the
+# result type token.
+$fn:"ad_result_flag"(int64 rtype) -> int64 {
+    $if (ag_values() != 0 && st_get(993) != 0 && mt_is_aggregate(rtype) != 0) {
+        dg_fail_id(174, st_get(834));
+    }
+    $ret 0;
+}
+
+# ad_param_slot(count, tw) -> the frame slot of parameter number count of the type tw: a hidden result pointer takes slot 0, an aggregate
+# parameter takes one slot (it holds the address of the caller's private copy), every other type as in the memory rules. Minus one when
+# struct values are off.
+$fn:"ad_param_slot"(int64 count, int64 tw) -> int64 {
+    $var: int64 slot <- st_get(992);
+    $var: int64 width <- 1;
+    $if (ag_values() == 0) {
+        $ret -1;
+    }
+    $if (count != 0) {
+        slot <- st_get(832);
+    }
+    $if (mt_is_aggregate(tw) == 0) {
+        width <- mt_slots(tw);
+    }
+    st_set(832, slot + width);
+    $ret slot;
+}
+
+# ad_param_slots(count) -> the frame slots of a parameter list of count parameters, the hidden result pointer included; the count is kept for
+# xb_param_count. Minus one when struct values are off.
+$fn:"ad_param_slots"(int64 count) -> int64 {
+    $if (ag_values() == 0) {
+        $ret -1;
+    }
+    st_set(833, count);
+    $if (count == 0) {
+        $ret st_get(992);
+    }
+    $ret st_get(832);
+}
+
+# ad_field_prefix() -> 0; an optional  $var :  before the type of a field is skipped.
+$fn:"ad_field_prefix"() -> int64 {
+    $if (ag_values() != 0 && tc_kind() == 18 && tc_peek() == 94) {
+        tc_next();
+        tc_next();
+    }
+    $ret 0;
+}
+
+# ad_field_note(rec, fld, line) -> 0; the field record of the struct being declared is chained in declaration order (struct values only).
+$fn:"ad_field_note"(int64 rec, int64 fld, int64 line) -> int64 {
+    $if (fld != 0 && ag_values() != 0) {
+        ag_field_note(rec, fld, line);
+    }
+    $ret 0;
+}
+
+# ad_field_clash(fld, index) -> 1 when the field record found for the field number index is the record of an earlier field of the same name.
+$fn:"ad_field_clash"(int64 fld, int64 index) -> int64 {
+    $if (ag_values() != 0) {
+        $ret ag_field_index(fld) != index;
+    }
+    $ret sm_get(fld, 2) != index * 8;
+}
+
+# ad_struct_open(rec, line) -> 0; the whole struct was parsed: no field is struct.empty at the struct's name, then the layout is computed
+# strictly (struct.recursive, struct.size).
+$fn:"ad_struct_open"(int64 rec, int64 line) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (sm_get(rec, 4) == 0) {
+        dg_fail_id(160, line);
+    }
+    ag_check_fields(rec);
+    $ret 0;
+}
+
+# ad_note_first(slot, line) -> 0; keeps the line of the first failure of a kind of the enum being declared.
+$fn:"ad_note_first"(int64 slot, int64 line) -> int64 {
+    $if (st_get(slot) == 0) {
+        st_set(slot, line);
+    }
+    $ret 0;
+}
+
+# ad_variant(erec, hash, name, len, val, vline) -> 0; the variant at the cursor is registered with its discriminant. A name already declared
+# in this enum and a discriminant already used by an earlier variant are noted (the first of each kind) and reported after the whole
+# declaration has been read.
+$fn:"ad_variant"(int64 erec, int64 hash, ptr name, int64 len, int64 val, int64 vline) -> int64 {
+    $var: int64 vrec <- ag_variant_find(erec, hash, name, len);
+    $var: int64 other <- 0;
+    $if (vrec != 0 && sm_has(vrec, 256) != 0) {
+        ad_note_first(994, vline);
+        $ret 0;
+    }
+    $if (vrec == 0) {
+        vrec <- ag_variant_add(erec, hash, name, len, val);
+    }
+    sm_flag(vrec, 256);
+    sm_set(vrec, 2, val);
+    other <- ag_variant_first(erec);
+    $while (other != 0 && other != vrec) {
+        $if (sm_get(other, 2) == val) {
+            ad_note_first(997, vline);
+            $break;
+        }
+        other <- ag_variant_next(other);
+    }
+    $ret 0;
+}
+
+# ad_enum_value(prev, explicit, vline) -> the discriminant of the variant whose name was just consumed: the constant after = or <- , else prev
+# plus one. A value that does not fit the explicit underlying type (not 0) is noted as the range failure at its first token.
+$fn:"ad_enum_value"(int64 prev, int64 explicit, int64 vline) -> int64 {
+    $var: int64 val <- prev + 1;
+    $var: int64 fline <- vline;
+    $if (tc_kind() == 84) {
+        tc_next();
+        fline <- tc_line();
+        val <- ce_expr();
+    }
+    $if (explicit != 0 && sz_fits(ty_kind(explicit), val) == 0) {
+        ad_note_first(996, fline);
+    }
+    $ret val;
+}
+
+# ad_enum_variants(erec, explicit) -> the number of variants read from the cursor (after the opening brace) to the closing brace, which is
+# consumed; the least and greatest discriminant are left in the first two scratch slots of the front range.
+$fn:"ad_enum_variants"(int64 erec, int64 explicit) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 val <- -1;
+    $var: int64 vline <- 0;
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+        vline <- tc_line();
+        hash <- tc_value();
+        name <- tc_ptr();
+        len <- tc_len();
+        tc_next();
+        val <- ad_enum_value(val, explicit, vline);
+        ad_variant(erec, hash, name, len, val, vline);
+        $if (count == 0 || val < st_get(999)) {
+            st_set(999, val);
+        }
+        $if (count == 0 || val > st_get(1000)) {
+            st_set(1000, val);
+        }
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    tc_expect(89);
+    $ret count;
+}
+
+# ad_enum_underlying() -> the explicit underlying type word after  :  at the cursor (0 when there is none); a type that is no integer type
+# is noted as the underlying type failure at the type token.
+$fn:"ad_enum_underlying"() -> int64 {
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $if (tc_kind() != 94) {
+        $ret 0;
+    }
+    tc_next();
+    tline <- tc_line();
+    tw <- ty_parse();
+    $if (sz_is_int(ty_kind(tw)) == 0) {
+        ad_note_first(995, tline);
+        $ret 0;
+    }
+    $ret tw;
+}
+
+# ad_enum_report(count, nline) -> 0; the failures of the enum rows in their documented order.
+$fn:"ad_enum_report"(int64 count, int64 nline) -> int64 {
+    $if (count == 0) {
+        dg_fail_id(175, nline);
+    }
+    $if (st_get(994) != 0) {
+        dg_fail_id(176, st_get(994));
+    }
+    $if (st_get(995) != 0) {
+        dg_fail_id(179, st_get(995));
+    }
+    $if (st_get(996) != 0) {
+        dg_fail_id(178, st_get(996));
+    }
+    $if (st_get(997) != 0) {
+        dg_fail_id(177, st_get(997));
+    }
+    $ret 0;
+}
+
+# ad_enum_record(hash, name, len) -> the enum record this declaration completes: the pre-scan's, or a new one when the pre-scan could not accept
+# the declaration. A name held by anything else, or declared twice, is "name is already declared" at the name.
+$fn:"ad_enum_record"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0) {
+        $ret sm_insert(9, hash, 0, name, len);
+    }
+    $if (sm_kind(rec) != 9 || sm_has(rec, 256 | 512) != 0) {
+        tc_fail(40);
+    }
+    $ret rec;
+}
+
+# ad_enum_body(erec, nline) -> 0; the part of  $enum : Name [: T] { variants }  after the name (the cursor on the colon or the brace).
+$fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
+    $var: int64 explicit <- 0;
+    $var: int64 count <- 0;
+    $var: int64 under <- 0;
+    st_set(994, 0);
+    st_set(995, 0);
+    st_set(996, 0);
+    st_set(997, 0);
+    explicit <- ad_enum_underlying();
+    tc_expect(88);
+    count <- ad_enum_variants(erec, explicit);
+    ad_enum_report(count, nline);
+    under <- ag_enum_underlying(st_get(999), st_get(1000), explicit);
+    $if (sm_get(erec, 7) == 0) {
+        ag_enum_finish(erec, under);
+    }
+    $ret 0;
+}
+
+# ad_enum() -> 0; $enum : Name [ : T ] { A , B = 5 , C <- 7 } with the cursor on $enum. The name is checked as a struct name is.
+$fn:"ad_enum"() -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
+    tc_next();
+    tc_expect(94);
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    $if (ty_is_typename(tc_ptr(), tc_len()) != 0) {
+        tc_fail(39);
+    }
+    nline <- tc_line();
+    rec <- ad_enum_record(tc_value(), tc_ptr(), tc_len());
+    sm_flag(rec, 256);
+    st_set(534, rec);
+    tc_next();
+    $ret ad_enum_body(rec, nline);
+}
+
+# ad_skip_value() -> 0; passes the tokens of one initializer: up to the next comma or closing bracket outside every bracket (not consumed).
+$fn:"ad_skip_value"() -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind != 0) {
+        $if (kind == 86 || kind == 90 || kind == 88) {
+            depth <- depth + 1;
+        } $else $if (kind == 87 || kind == 91 || kind == 89) {
+            $if (depth == 0) {
+                $ret 0;
+            }
+            depth <- depth - 1;
+        } $else $if (kind == 92 && depth == 0) {
+            $ret 0;
+        }
+        tc_next();
+        kind <- tc_kind();
+    }
+    $ret 0;
+}
+
+# ad_const(line) -> the value of the constant expression at the cursor, read without errors: anything that is no constant expression is
+# static.initializer at the line. SL_CE_TYPE is 0 afterwards unless the expression was an enum constant.
+$fn:"ad_const"(int64 line) -> int64 {
+    $var: int64 val <- 0;
+    st_set(609, 1);
+    st_set(610, 0);
+    st_set(608, 0);
+    val <- ce_expr();
+    st_set(609, 0);
+    $if (st_get(610) != 0) {
+        st_set(610, 0);
+        dg_fail_id(171, line);
+    }
+    $ret val;
+}
+
+# ad_integer_kind(tw) -> the integer type kind a scalar of the type word is stored as (the underlying kind of an enum), 0 for no integer.
+$fn:"ad_integer_kind"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == 19) {
+        $ret ty_kind(ag_enum_under(tw));
+    }
+    $if (sz_is_int(kind) != 0 || kind == 4) {
+        $ret kind;
+    }
+    $ret 0;
+}
+
+# ad_wrong_form(line) -> never returns; the initializer at the cursor has the wrong form for the type of the static: type.mismatch when it is a constant or a
+# string (it would convert to another type), else static.initializer, both at the line of its first token.
+$fn:"ad_wrong_form"(int64 line) -> int64 {
+    $if (ad_is_string() != 0) {
+        dg_fail_id(147, line);
+    }
+    ad_const(line);
+    dg_fail_id(147, line);
+    $ret 0;
+}
+
+# ad_static_integer(tw, base) -> 0; the leaf of an integer, bool or enum static: the constant, an enum constant only for that enum (and only
+# an enum constant for an enum type), checked against the range of the type.
+$fn:"ad_static_integer"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 val <- 0;
+    $var: int64 kind <- ad_integer_kind(tw);
+    $var: int64 etw <- 0;
+    $if (ad_is_string() != 0) {
+        dg_fail_id(147, fline);
+    }
+    val <- ad_const(fline);
+    etw <- st_get(608);
+    $if ((ty_kind(etw) == 19 || ty_kind(tw) == 19) && etw != tw) {
+        dg_fail_id(147, fline);
+    }
+    $if (kind != 4 && sz_fits(kind, val) == 0) {
+        dg_fail_id(112, fline);
+    }
+    sd_leaf(base, mt_size(tw), 0, val);
+    $ret 0;
+}
+
+# ad_string_leaf(base, wide) -> 0; the string literal at the cursor: its bytes go to the data pool, the leaf is the pool address (and, when
+# wide is set, the length follows as the second word).
+$fn:"ad_string_leaf"(int64 base, int64 wide) -> int64 {
+    $var: int64 off <- 0;
+    $var: int64 entry <- 0;
+    $var: int64 kind <- tc_kind();
+    $if (kind == 3) {
+        off <- im_data_add(tc_ptr(), tc_len());
+        sd_leaf(base, 8, 1, off);
+        $if (wide != 0) {
+            sd_leaf(base + 8, 8, 0, tc_len());
+        }
+    } $else {
+        entry <- ar_at(6, tc_value());
+        off <- im_data_add(entry + 8, load_i64(entry));
+        sd_leaf(base, 8, 1, off);
+        $if (wide != 0) {
+            sd_leaf(base + 8, 8, 0, load_i64(entry));
+        }
+    }
+    tc_next();
+    $ret 0;
+}
+
+# ad_is_string() -> 1 when the token at the cursor is a string literal of any spelling.
+$fn:"ad_is_string"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $ret kind == 3 || kind == 181 || kind == 182;
+}
+
+# ad_static_path(rec, fline) -> the segment offset of  static { . field | [ constant ] }  with the cursor after the name; the type word of the
+# designated object is left in SL_AD_PATHTYPE. A path through anything but a struct field or an array element is static.initializer.
+$fn:"ad_static_path"(int64 rec, int64 fline) -> int64 {
+    $var: int64 off <- sm_get(rec, 2);
+    $var: int64 tw <- sm_get(rec, 7);
+    $var: int64 fld <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind == 95 || kind == 90) {
+        tc_next();
+        $if (kind == 95) {
+            $if (ty_kind(tw) != 7 || tc_kind() != 1) {
+                dg_fail_id(171, fline);
+            }
+            fld <- ag_field_find(ty_struct(tw), tc_ptr(), tc_len());
+            $if (fld == 0) {
+                tc_fail(48);
+            }
+            ag_layout(ty_struct(tw));
+            off <- off + sm_get(fld, 2);
+            tw <- sm_get(fld, 7);
+            tc_next();
+        } $else {
+            $if (ty_kind(tw) != 15) {
+                dg_fail_id(171, fline);
+            }
+            idx <- ad_const(tc_line());
+            $if (idx < 0 || idx >= mt_length(tw)) {
+                dg_fail_id(171, fline);
+            }
+            tc_expect(91);
+            off <- off + idx * mt_size(mt_elem(tw));
+            tw <- mt_elem(tw);
+        }
+        kind <- tc_kind();
+    }
+    st_set(1001, tw);
+    $ret off;
+}
+
+# ad_static_address(tw, base, fline) -> 0; the leaf of  & name  at the cursor: the code address of a function for a function pointer of the same
+# type, the segment address of a static or of a field or element of one for a pointer of the matching type or ptr. Anything else is
+# static.initializer (a name that is neither) or type.mismatch.
+$fn:"ad_static_address"(int64 tw, int64 base, int64 fline) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 off <- 0;
+    tc_next();
+    $if (tc_kind() != 1) {
+        dg_fail_id(171, fline);
+    }
+    rec <- sm_find(tc_value(), 0, tc_ptr(), tc_len());
+    $if (rec == 0 || (sm_kind(rec) != 1 && sm_kind(rec) != 8)) {
+        dg_fail_id(171, fline);
+    }
+    tc_next();
+    $if (sm_kind(rec) == 1) {
+        $if (ty_kind(tw) != 17 || ae_fn_type_of(rec) != tw) {
+            dg_fail_id(147, fline);
+        }
+        sd_leaf(base, 8, 2, sm_label(rec));
+        $ret 0;
+    }
+    off <- ad_static_path(rec, fline);
+    $if (tw != 5 && tw != mt_ref(st_get(1001))) {
+        dg_fail_id(147, fline);
+    }
+    sd_leaf(base, 8, 3, off);
+    $ret 0;
+}
+
+# ad_static_pointer(tw, base) -> 0; the leaf of a pointer or function pointer static: a string literal for ptr and &uint8, an address (see
+# ad_static_address), or the constant 0.
+$fn:"ad_static_pointer"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 val <- 0;
+    $if (tc_kind() == 69) {
+        $ret ad_static_address(tw, base, fline);
+    }
+    $if (ad_is_string() != 0) {
+        $if (tw != 5 && tw != mt_ref(3)) {
+            dg_fail_id(147, fline);
+        }
+        $ret ad_string_leaf(base, 0);
+    }
+    val <- ad_const(fline);
+    $if (val != 0 || ty_kind(st_get(608)) == 19) {
+        dg_fail_id(147, fline);
+    }
+    $ret 0;
+}
+
+# ad_pair_add(fld, mark) -> the address of a new entry (field record, token mark of its initializer) in the node region; entries added one
+# after the other are contiguous.
+$fn:"ad_pair_add"(int64 fld, int64 mark) -> int64 {
+    $var: int64 at <- ar_alloc(3, 16);
+    store_i64(at, fld);
+    store_i64(at + 8, mark);
+    $ret at;
+}
+
+# ad_pair_seen(first, count, fld) -> 1 when one of the count entries from first holds the field record.
+$fn:"ad_pair_seen"(int64 first, int64 count, int64 fld) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (load_i64(first + idx * 16) == fld) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# ad_pair_sort(first, count) -> 0; orders the entries by the byte offset of their field (insertion sort).
+$fn:"ad_pair_sort"(int64 first, int64 count) -> int64 {
+    $var: int64 idx <- 1;
+    $var: int64 pos <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 mark <- 0;
+    $while (idx < count) {
+        fld <- load_i64(first + idx * 16);
+        mark <- load_i64(first + idx * 16 + 8);
+        pos <- idx;
+        $while (pos > 0 && sm_get(load_i64(first + (pos - 1) * 16), 2) > sm_get(fld, 2)) {
+            store_i64(first + pos * 16, load_i64(first + (pos - 1) * 16));
+            store_i64(first + pos * 16 + 8, load_i64(first + (pos - 1) * 16 + 8));
+            pos <- pos - 1;
+        }
+        store_i64(first + pos * 16, fld);
+        store_i64(first + pos * 16 + 8, mark);
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# ad_struct_fields(srec, tline) -> the number of entries read; reads  { name : value , ... }  with the cursor on the opening brace (consumed
+# with the closing one): each field once, its initializer skipped and remembered by its token mark in the entries at SL_AD_SCRATCH.
+$fn:"ad_struct_fields"(int64 srec, int64 tline) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 at <- 0;
+    tc_next();
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+        fld <- ag_field_find(srec, tc_ptr(), tc_len());
+        $if (fld == 0) {
+            tc_fail(48);
+        }
+        $if (ad_pair_seen(first, count, fld) != 0) {
+            tc_fail(166);
+        }
+        tc_next();
+        tc_expect(94);
+        at <- ad_pair_add(fld, tc_mark());
+        $if (count == 0) {
+            first <- at;
+        }
+        ad_skip_value();
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    st_set(998, first);
+    $ret count;
+}
+
+# ad_static_struct(tw, base) -> 0; the leaves of a struct literal  S { f : e , ... }  for a static of the struct type tw: every field exactly
+# once (the literal rules), the initializers evaluated in field offset order whatever the order of writing.
+$fn:"ad_static_struct"(int64 tw, int64 base) -> int64 {
+    $var: int64 srec <- ty_struct(tw);
+    $var: int64 tline <- tc_line();
+    $var: int64 other <- 0;
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 fld <- 0;
+    $var: int64 end <- 0;
+    $if (tc_kind() != 1 || tc_peek() != 88) {
+        ad_wrong_form(tline);
+    }
+    other <- ae_struct_rec(tc_value(), tc_ptr(), tc_len());
+    $if (other != srec) {
+        $if (other == 0) {
+            dg_fail_id(171, tline);
+        }
+        dg_fail_id(147, tline);
+    }
+    ag_layout(srec);
+    tc_next();
+    count <- ad_struct_fields(srec, tline);
+    first <- st_get(998);
+    $if (tc_kind() != 89) {
+        tc_expect(89);
+    }
+    $if (count != sm_get(srec, 4)) {
+        dg_fail_id(165, tc_line());
+    }
+    tc_next();
+    end <- tc_mark();
+    ad_pair_sort(first, count);
+    $while (idx < count) {
+        fld <- load_i64(first + idx * 16);
+        tc_reset(load_i64(first + idx * 16 + 8));
+        ad_static_init(sm_get(fld, 7), base + sm_get(fld, 2));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# ad_static_repeat(tw, base, mark, tline) -> 0; the rest of a repeated literal  [ v ; N ] : the first element is stored, the element must be a
+# scalar and N must be the array length; the value is read again for every other element.
+$fn:"ad_static_repeat"(int64 tw, int64 base, int64 mark, int64 tline) -> int64 {
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 count <- 0;
+    $var: int64 idx <- 1;
+    $var: int64 end <- 0;
+    tc_next();
+    count <- ae_repeat_count(tc_line());
+    tc_expect(91);
+    end <- tc_mark();
+    $if (mt_is_scalar(elem) == 0) {
+        dg_fail_id(169, tline);
+    }
+    $if (count != mt_length(tw)) {
+        dg_fail_id(167, tline);
+    }
+    $while (idx < count) {
+        tc_reset(mark);
+        ad_static_init(elem, base + idx * mt_size(elem));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# ad_static_array(tw, base) -> 0; the leaves of  [ a , b ]  or  [ v ; N ]  for a static of the array type tw.
+$fn:"ad_static_array"(int64 tw, int64 base) -> int64 {
+    $var: int64 tline <- tc_line();
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 count <- 1;
+    $var: int64 mark <- 0;
+    $if (tc_kind() != 90) {
+        ad_wrong_form(tline);
+    }
+    tc_next();
+    mark <- tc_mark();
+    ad_static_init(elem, base);
+    $if (tc_kind() == 93) {
+        $ret ad_static_repeat(tw, base, mark, tline);
+    }
+    $while (tc_kind() == 92) {
+        tc_next();
+        $if (tc_kind() == 91) {
+            $break;
+        }
+        ad_static_init(elem, base + count * mt_size(elem));
+        count <- count + 1;
+    }
+    tc_expect(91);
+    $if (count != mt_length(tw)) {
+        dg_fail_id(167, tline);
+    }
+    $ret 0;
+}
+
+# ad_static_init(tw, base) -> 0; the leaves of the constant initializer at the cursor for an object of the type tw at the segment offset base:
+# scalars, strings and addresses directly, struct and array literals recursively. Anything else is static.initializer at its first token.
+$fn:"ad_static_init"(int64 tw, int64 base) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 fline <- tc_line();
+    $if (kind == 7 && ag_values() != 0) {
+        $ret ad_static_struct(tw, base);
+    }
+    $if (kind == 15) {
+        $ret ad_static_array(tw, base);
+    }
+    $if (kind == 16) {
+        $if (tw != mt_str() || ad_is_string() == 0) {
+            ad_wrong_form(fline);
+        }
+        $ret ad_string_leaf(base, 1);
+    }
+    $if (kind == 5 || kind == 14 || kind == 17) {
+        $ret ad_static_pointer(tw, base);
+    }
+    $if (ad_integer_kind(tw) != 0) {
+        $ret ad_static_integer(tw, base);
+    }
+    dg_fail_id(171, fline);
+    $ret 0;
+}
+
+# ad_static_record(hash, name, len) -> the record the pre-scan made for the static; a name that is held by anything else or declared twice is
+# "name is already declared" at the name.
+$fn:"ad_static_record"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec == 0 || sm_kind(rec) != 8 || sm_has(rec, 256 | 512) != 0) {
+        tc_fail(40);
+    }
+    $ret rec;
+}
+
+# ad_static() -> 0; $static : type name [ <- initializer ] ;  with the cursor on $static. The initializer is evaluated into leaf records.
+$fn:"ad_static"() -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 rec <- 0;
+    tc_next();
+    tc_expect(94);
+    tw <- ty_parse();
+    $if (ty_kind(tw) == 6) {
+        tc_fail(56);
+    }
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    $if (ty_is_typename(tc_ptr(), tc_len()) != 0) {
+        tc_fail(39);
+    }
+    rec <- ad_static_record(tc_value(), tc_ptr(), tc_len());
+    sm_flag(rec, 256);
+    st_set(534, rec);
+    st_set(6, tc_line());
+    tc_next();
+    $if (tc_kind() == 84) {
+        tc_next();
+        ad_static_init(tw, sm_get(rec, 2));
+    }
+    tc_expect(93);
+    $ret 0;
+}
+
+# ad_declaration() -> DK_ENUM or DK_STATIC after the declaration at the cursor was parsed and checked, 0 when the token starts neither.
 $fn:"ad_declaration"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (kind == 143 && lv_on(24) != 0) {
+        ad_enum();
+        $ret 6;
+    }
+    $if (kind == 142 && lv_on(22) != 0) {
+        ad_static();
+        $ret 5;
+    }
     $ret 0;
 }
 # ---- part: emitter ----
@@ -10677,8 +13461,9 @@ $fn:"im_layout"() -> int64 {
 }
 
 # im_resolve() -> number of records patched; call after im_layout. Adds 0x400000 + R to every string address and B to every buffer
-# address, and reports a call whose function was never defined: "function main is not defined" (tag 4) when main is missing, else
-# "function <name> is not defined" in the order of the calls. Every site must lie inside the emitted code.
+# address, writes ELF_ENTRY + the code offset of the label into every code address (FX_CODE), and reports a call or an address whose
+# function was never defined: "function main is not defined" (tag 4) when main is missing, else "function <name> is not defined" in the
+# order of the records. Every site must lie inside the emitted code.
 $fn:"im_resolve"() -> int64 {
     $var: int64 i <- 0;
     $var: int64 n <- st_get(1028);
@@ -10708,12 +13493,16 @@ $fn:"im_resolve"() -> int64 {
             store_i64(em_base() + site, load_i64(em_base() + site) + st_get(1037));
             patched <- patched + 1;
         }
-        $if (kind == 1 && em_label_defined(load_i64(rec + 8) >&s 8) == 0) {
+        $if ((kind == 1 || kind == 4) && em_label_defined(load_i64(rec + 8) >&s 8) == 0) {
             name <- load_i64(em_label_rec(load_i64(rec + 8) >&s 8) + 16);
             $if (name == 0) {
                 name <- "?";
             }
             dg_fail_undefined(name, st_get(6));
+        }
+        $if (kind == 4) {
+            store_i64(em_base() + site, 0x4000B0 + em_label_offset(load_i64(rec + 8) >&s 8));
+            patched <- patched + 1;
         }
         i <- i + 1;
     }
@@ -11897,6 +14686,7 @@ $fn:"rs_emit_all"() -> int64 {
         em_chain_resolve(st_get(1184 + 3), at);
         st_set(1184 + 3, 0);
     }
+    sd_emit_entry();
     $ret 0;
 }
 # ---- part: memory_codegen ----
@@ -12354,9 +15144,164 @@ $fn:"xm_compare_close"(int64 negate) -> int64 {
 # OWNER bootstrap-backend
 # REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,runtime_stubs,memory_codegen,memory_types,aggregate_types
 # PROVIDES xc_*
-# aggregate_codegen.vtra : code addresses, indirect calls, aggregate returns and repeats (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_codegen.vtra : the code generation hooks of the aggregate features: the address of a function as a value, a call through a pointer,
+# the copy of an aggregate result into the caller's object, the repeat fill of an array literal and the field address of a struct (contract:
+# LADDER_INTERFACES_C.md section 6.4; lowering: spec/level_one_c_semantics.md sections 5.3, 6, 7.3 and 11). Every hook starts with xc_on (a level of
+# at least one and one of the five aggregate features on) and returns 0 at once otherwise. The byte sequences are the rows of
+# ladder_templates_c.table (xa_*) and of the lower tables; the count of waiting temporaries (SL_CG_DEPTH) is kept here.
 
-# xc_param_aggregate(slot) -> 0 (placeholder).
+# xc_on() -> 1 when the level is at least one and an aggregate feature is on.
+$fn:"xc_on"() -> int64 {
+    $if (st_get(7) < 1) {
+        $ret 0;
+    }
+    $ret (st_get(320) & 32505856) != 0;
+}
+
+# xc_code_address(label) -> code offset of the immediate; &name: mov rax, imm64 with the immediate 0 and a fix-up of kind FX_CODE on the
+# label (the image resolver writes ELF_ENTRY + the code offset of the label once the layout is known).
+$fn:"xc_code_address"(int64 label) -> int64 {
+    $var: int64 site <- 0;
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    site <- xa_address_imm64();
+    em_fix_add(site, 4, label);
+    $ret site;
+}
+
+# xc_call_open(slots) -> 0; before the first argument of an indirect call: the stack area for the slots above six (xg_call_open).
+$fn:"xc_call_open"(int64 slots) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $ret xg_call_open(slots);
+}
+
+# xc_area_close(slots) -> 0; frees the stack area that xg_call_open reserved for a call of slots argument slots (the tail of xg_call).
+$fn:"xc_area_close"(int64 slots) -> int64 {
+    $var: int64 n <- st_get(1153) - 1;
+    $var: int64 words <- 0;
+    $var: int64 hole <- 0;
+    $if (n < 0) {
+        cg_internal("internal error: call area closed without being opened");
+    }
+    words <- slots - 6 + load_i64(xg_pads + n * 8);
+    $if (8 * words <= 127) {
+        hole <- xt_stack_area_close_d8();
+        em_put(hole, 8 * words, 1);
+    } $else {
+        hole <- xt_stack_area_close_d32();
+        em_put(hole, 8 * words, 4);
+    }
+    st_add(1040, 0 - words);
+    st_set(1153, n);
+    $ret 0;
+}
+
+# xc_call_pointer(slots) -> 0; the callee value is in rax after the last argument: mov r11, rax ; the pops of the register arguments ; the
+# alignment pad by the parity of the waiting temporaries ; call r11 ; the pad removal ; for more than six slots the area is freed.
+$fn:"xc_call_pointer"(int64 slots) -> int64 {
+    $var: int64 regs <- slots;
+    $var: int64 pad <- 0;
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (regs > 6) {
+        regs <- 6;
+    }
+    xa_indirect_target();
+    cg_pop_args(regs);
+    pad <- st_get(1040) & 1;
+    $if (pad != 0) {
+        tp_pad_sub();
+    }
+    xa_call_r11();
+    $if (pad != 0) {
+        tp_pad_add();
+    }
+    $if (slots > 6) {
+        xc_area_close(slots);
+    }
+    $ret 0;
+}
+
+# xc_load_rdi_slot(slot) -> 0; mov rdi, [rbp + d] for the frame slot (the short form when the displacement fits one byte).
+$fn:"xc_load_rdi_slot"(int64 slot) -> int64 {
+    $var: int64 disp <- 0 - 8 * (slot + 1);
+    $var: int64 hole <- 0;
+    $if (slot < 0 || slot > 0x0FFFFFFF) {
+        em_frame_fail();
+    }
+    $if (disp >= -128) {
+        hole <- xa_load_rdi_slot_d8();
+        em_put(hole, disp, 1);
+    } $else {
+        hole <- xa_load_rdi_slot_d32();
+        em_put(hole, disp, 4);
+    }
+    $ret 0;
+}
+
+# xc_return_copy(sretslot, size) -> 0; $ret of an aggregate: its address is in rax. mov rsi, rax ; mov rdi, [result pointer slot] ; mov ecx,
+# size ; rep movsb ; mov rax, [result pointer slot] (the callee returns the pointer it was given).
+$fn:"xc_return_copy"(int64 sretslot, int64 size) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    xa_mov_rsi_rax();
+    xc_load_rdi_slot(sretslot);
+    em_put(xv_mov_ecx_imm32(), size, 4);
+    xv_rep_movsb();
+    cg_local_load(sretslot);
+    $ret 0;
+}
+
+# xc_repeat(slot, m, count, size) -> 0; [v; N]: the narrowed value is in rax and the block of m slots that starts at slot is zero filled:
+# lea rdi, [lowest slot] ; mov ecx, count ; rep stosb, stosw, stosd or stosq by the element size 1, 2, 4 or 8.
+$fn:"xc_repeat"(int64 slot, int64 m, int64 count, int64 size) -> int64 {
+    $var: int64 disp <- 0 - 8 * (slot + m);
+    $var: int64 hole <- 0;
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (slot < 0 || slot + m - 1 > 0x0FFFFFFF) {
+        em_frame_fail();
+    }
+    $if (size != 1 && size != 2 && size != 4 && size != 8) {
+        cg_internal("internal error: repeat element size out of range");
+    }
+    $if (disp >= -128) {
+        hole <- xv_zero_fill_lea_d8();
+        em_put(hole, disp, 1);
+    } $else {
+        hole <- xv_zero_fill_lea_d32();
+        em_put(hole, disp, 4);
+    }
+    em_put(xv_mov_ecx_imm32(), count, 4);
+    $if (size == 1) { xa_rep_stosb(); }
+    $if (size == 2) { xa_rep_stosw(); }
+    $if (size == 4) { xa_rep_stosd(); }
+    $if (size == 8) { xv_rep_stosq(); }
+    $ret 0;
+}
+
+# xc_field_address(offset) -> 0; the address of a struct is in rax: nothing at offset 0, lea rax, [rax + offset] up to 2147483647, and
+# mov rcx, offset ; add rax, rcx beyond that (a struct larger than 2 GiB exists only behind a pointer).
+$fn:"xc_field_address"(int64 offset) -> int64 {
+    $if (xc_on() == 0 || offset == 0) {
+        $ret 0;
+    }
+    $if (offset > 2147483647) {
+        em_put(xt_mov_rcx_imm64(), offset, 8);
+        xv_add_rax_rcx();
+        $ret 0;
+    }
+    $ret xm_field_address(offset);
+}
+
+# xc_param_aggregate(slot) -> 0; the prologue of an aggregate parameter: nothing, the slot holds the address of the private copy and the
+# scalar spill of the argument register already stored it.
 $fn:"xc_param_aggregate"(int64 slot) -> int64 {
     $ret 0;
 }
@@ -12366,10 +15311,191 @@ $fn:"xc_param_aggregate"(int64 slot) -> int64 {
 # OWNER bootstrap-backend
 # REQUIRES state,diagnostics,levels,emitter,templates,aggregate_templates,image,codegen,memory_types,aggregate_types
 # PROVIDES sd_*
-# static_data.vtra : placement of statics, the leaf record region, the start-up entry stub (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# static_data.vtra : statics ($static): the registration by the pre-scan, the placement after the $buf objects, the leaf records of the constant
+# initializers, and the start-up entry stub that stores the leaves before main runs (contract: LADDER_INTERFACES_C.md section 6.4; semantics
+# spec/level_one_c_semantics.md section 9). A program with no static reaches nothing here except sd_layout and sd_emit_entry, which do
+# nothing for it. A static is read and written through its segment address exactly as a $buf object (sd_ref).
+#
+# A leaf record (STATIC_REC_BYTES = 32 bytes in region RG_SPARE_C, in the order the initializers produced them):
+#   word 0  segment offset of the leaf          word 1  width (1, 2, 4 or 8) in bits 0 .. 7, the value kind SD_KIND_* in bits 8 .. 15
+#   word 2  the value (integer, data pool offset, label, or segment offset)        word 3  unused
 
-# sd_layout() -> 0 (placeholder).
+$buf[uint8:262144] sd_order;
+
+# sd_ps_skip() -> 0 when the tokens up to a semicolon outside every bracket were consumed (the semicolon too), 1 when the walk stopped at the end of
+# the unit or at a closing bracket that has no opener (that token is left). Used by the pre-scan to pass over the initializer of a static.
+$fn:"sd_ps_skip"() -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind != 0) {
+        $if (kind == 86 || kind == 90 || kind == 88) {
+            depth <- depth + 1;
+        } $else $if (kind == 87 || kind == 91 || kind == 89) {
+            depth <- depth - 1;
+            $if (depth < 0) {
+                $ret 1;
+            }
+        } $else $if (kind == 93 && depth == 0) {
+            tc_next();
+            $ret 0;
+        }
+        tc_next();
+        kind <- tc_kind();
+    }
+    $ret 1;
+}
+
+# sd_ps_static(pass) -> 0; the pre-scan stands on $static at entry and the whole declaration is consumed (the semicolon too). Pass 0 only skips it.
+# Pass 1 registers  $static : type name  as a record of kind SK_STATIC (SM_TYPE the declared type) when the type is readable, the name is a
+# valid free name and the table has room; the size and the segment offset come from sd_layout. Nothing is registered otherwise (the main pass
+# reports the declaration in source order).
+$fn:"sd_ps_static"(int64 pass) -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 count <- st_get(1377);
+    tc_next();
+    $if (pass == 0) {
+        sd_ps_skip();
+        $ret 0;
+    }
+    $if (tc_kind() == 94) {
+        tc_next();
+    }
+    tw <- ty_lenient();
+    $if (tw == 0 || tc_kind() != 1 || count >= 32768) {
+        sd_ps_skip();
+        $ret 0;
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    $if (ty_is_typename(name, len) != 0) {
+        sd_ps_skip();
+        $ret 0;
+    }
+    ce_yield(hash, name, len);
+    $if (sm_find(hash, 0, name, len) != 0) {
+        sd_ps_skip();
+        $ret 0;
+    }
+    rec <- sm_insert(8, hash, 0, name, len);
+    sm_set(rec, 7, tw);
+    store_i64(sd_order + count * 8, sm_index_of(rec));
+    st_set(1377, count + 1);
+    sd_ps_skip();
+    $ret 0;
+}
+
+# sd_layout() -> 0; after the second pre-scan pass: places every registered static after the end of the $buf objects (SL_FE_BSS), each aligned to
+# 16, in declaration order, and gives the record its size and segment offset. A type whose size is unknown (a struct the pre-scan could not
+# lay out; the main pass reports it) occupies one byte. SL_SD_END is the end of the last static. No static: nothing changes.
 $fn:"sd_layout"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 n <- st_get(1377);
+    $var: int64 rec <- 0;
+    $var: int64 size <- 0;
+    $var: int64 at <- (st_get(521) + 15) & ~15;
+    $while (i < n) {
+        rec <- sm_rec_at(load_i64(sd_order + i * 8));
+        size <- mt_size(sm_get(rec, 7));
+        $if (size < 1) {
+            size <- 1;
+        }
+        $if (size > 0xFFFFFFFF || at + size > 0xFFFFFFFF) {
+            dg_fail_id(77, st_get(6));
+        }
+        sm_set(rec, 3, size);
+        sm_set(rec, 2, at);
+        st_set(1378, at + size);
+        at <- (at + size + 15) & ~15;
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# sd_leaf(offset, width, kind, value) -> 0; appends a leaf record unless it is an integer of value zero (the segment is zero filled). A leaf past
+# STATIC_LEAF_MAX is "static initializer is too large" (the front end names the static; the line is the current line).
+$fn:"sd_leaf"(int64 offset, int64 width, int64 kind, int64 value) -> int64 {
+    $var: int64 count <- st_get(1376);
+    $var: int64 rec <- 0;
+    $if (kind == 0 && value == 0) {
+        $ret 0;
+    }
+    $if (count >= 65536) {
+        dg_fail_id(172, st_get(6));
+    }
+    rec <- ar_alloc(14, 32);
+    store_i64(rec, offset);
+    store_i64(rec + 8, width | (kind <&s 8));
+    store_i64(rec + 16, value);
+    store_i64(rec + 24, 0);
+    st_set(1376, count + 1);
+    $ret 0;
+}
+
+# sd_ref(rec) -> 0; the address of a static in code: the existing buffer path (a fix-up of kind FX_BSS on the segment offset).
+$fn:"sd_ref"(int64 rec) -> int64 {
+    $ret cg_buf_ref(sm_get(rec, 2));
+}
+
+# sd_store(width) -> 0; mov [rax], cl, cx, ecx or rcx by the width of the leaf.
+$fn:"sd_store"(int64 width) -> int64 {
+    $if (width == 1) { xa_static_store_byte(); }
+    $if (width == 2) { xa_static_store_half(); }
+    $if (width == 4) { xa_static_store_dword(); }
+    $if (width == 8) { xa_static_store_word(); }
+    $ret 0;
+}
+
+# sd_leaf_code(rec) -> 0; the three instructions of one leaf: mov rax, segment address (FX_BSS) ; mov rcx, value (with the fix-up of its kind) ;
+# the store of the width.
+$fn:"sd_leaf_code"(int64 rec) -> int64 {
+    $var: int64 word <- load_i64(rec + 8);
+    $var: int64 kind <- (word >&s 8) & 255;
+    $var: int64 site <- xa_address_imm64();
+    $var: int64 value <- load_i64(rec + 16);
+    em_put(site, load_i64(rec), 8);
+    em_fix_add(site, 3, 0);
+    site <- xt_mov_rcx_imm64();
+    em_put(site, value, 8);
+    $if (kind == 1) { em_fix_add(site, 2, 0); }
+    $if (kind == 2) { em_fix_add(site, 4, value); }
+    $if (kind == 3) { em_fix_add(site, 3, 0); }
+    sd_store(word & 255);
+    $ret 0;
+}
+
+# sd_emit_entry() -> 0; at the end of rs_emit_all, before the layout. The segment size S becomes the larger of the end of the $buf objects and
+# the end of the statics. With at least one leaf the stub is emitted at the current code offset: every leaf in record order, then jmp rel32 to
+# main; the rel32 of the call in the prelude (code offset 10) is re-pointed to the stub (stub offset - 14), the only prelude byte that changes.
+# The stub clobbers only rax and rcx and uses no stack, so rdi and rsi reach main.
+$fn:"sd_emit_entry"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 n <- st_get(1376);
+    $var: int64 at <- 0;
+    $var: int64 site <- 0;
+    $if (st_get(1378) > st_get(1033)) {
+        st_set(1033, st_get(1378));
+    }
+    $if (n == 0) {
+        $ret 0;
+    }
+    at <- em_cur();
+    st_set(1379, at);
+    $while (i < n) {
+        sd_leaf_code(ar_base(14) + i * 32);
+        i <- i + 1;
+    }
+    site <- xa_static_enter_main();
+    $if (em_label_defined(0) != 0) {
+        em_patch_rel32(site, em_label_offset(0));
+    } $else {
+        em_fix_add(site, 1, 0);
+    }
+    em_put(10, at - 14, 4);
     $ret 0;
 }
 # ---- part: tree_emitter ----
@@ -12476,6 +15602,7 @@ $fn:"te_intrinsic"(int64 node) -> int64 {
 $fn:"te_expr"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, 0);
     $if (xy_expr(node) != 0) { $ret 0; }
+    $if (xz_expr(node) != 0) { $ret 0; }
     $if (kind == 1) { cg_int(nd_get(node, 3)); }
     $if (kind == 2) { cg_string(nd_get(node, 3), nd_get(node, 4)); }
     $if (kind == 3) { cg_bool(nd_get(node, 3)); }
@@ -12565,6 +15692,7 @@ $fn:"te_stmt"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, 0);
     $var: int64 tw <- nd_get(node, 1);
     $if (xy_stmt(node) != 0) { $ret 0; }
+    $if (xz_stmt(node) != 0) { $ret 0; }
     $if (kind == 20) { te_expr(nd_get(node, 4)); cg_narrow(te_narrow(tw)); cg_local_store(cg_slot_new()); }
     $if (kind == 21) { te_expr(nd_get(node, 4)); cg_narrow(te_narrow(tw)); cg_local_store(nd_get(node, 3)); }
     $if (kind == 22) { te_expr(nd_get(node, 4)); cg_narrow(te_narrow(tw)); cg_field_store(nd_get(node, 3), nd_get(node, 5) // 8); }
@@ -12604,6 +15732,7 @@ $fn:"te_function"(int64 fn) -> int64 {
     $var: int64 label <- sm_label(rec);
     cg_fn_name(label, sm_get(rec, 5));
     cg_fn_begin(label, pd_is_main(rec));
+    xz_function(fn);
     $while (par != 0) {
         $if (xy_param(par) == 0) { cg_fn_param(nd_get(par, 3), te_narrow(nd_get(par, 1))); }
         par <- nd_get(par, 7);
@@ -12667,6 +15796,9 @@ $fn:"xw_expr"(int64 node) -> int64 {
     $if (nd_get(node, 0) >= 50 && nd_get(node, 0) < 64) {
         $ret xy_expr(node);
     }
+    $if (nd_get(node, 0) >= 64 && nd_get(node, 0) < 80) {
+        $ret xz_expr(node);
+    }
     $if (st_get(7) < 1 || nd_get(node, 0) != 40) {
         $ret 0;
     }
@@ -12682,6 +15814,9 @@ $fn:"xw_call"(int64 node) -> int64 {
     $var: int64 arg <- nd_get(node, 4);
     $if (st_get(7) < 1) {
         $ret 0;
+    }
+    $if (xz_call(node) != 0) {
+        $ret 1;
     }
     $if (xy_call(node) != 0) {
         $ret 1;
@@ -12812,6 +15947,9 @@ $fn:"xw_stmt"(int64 node) -> int64 {
     $if (kind >= 50 && kind < 64) {
         $ret xy_stmt(node);
     }
+    $if (kind >= 64 && kind < 80) {
+        $ret xz_stmt(node);
+    }
     $if (st_get(7) < 1 || kind < 41 || kind > 49) {
         $ret 0;
     }
@@ -12859,15 +15997,15 @@ $fn:"xy_shape"(int64 tw) -> int64 {
     $if (kind == 16) {
         $ret 1;
     }
-    $if (kind == 15) {
+    $if (mt_is_aggregate(tw) != 0) {
         $ret 2;
     }
     $ret 0;
 }
 
-# xy_base_kind(node) -> IB_ARRAY for a node of array type, else IB_FAT.
+# xy_base_kind(node) -> IB_ARRAY for a node of aggregate type (an array), else IB_FAT.
 $fn:"xy_base_kind"(int64 node) -> int64 {
-    $if (xy_kind(node) == 15) {
+    $if (mt_is_aggregate(nd_get(node, 1)) != 0) {
         $ret 0;
     }
     $ret 1;
@@ -12883,7 +16021,7 @@ $fn:"xy_index_address"(int64 node) -> int64 {
     $ret 0;
 }
 
-# xy_address(node) -> 0; the address of an lvalue node: a local, a dereference, an element or a struct field.
+# xy_address(node) -> 0; the address of an lvalue node: a local, a dereference, an element, a record field or a field of a struct value.
 $fn:"xy_address"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, 0);
     $var: int64 tw <- nd_get(node, 1);
@@ -12895,9 +16033,14 @@ $fn:"xy_address"(int64 node) -> int64 {
     } $else $if (kind == 6) {
         cg_local_load(slot);
         xm_field_address(nd_get(node, 4));
+    } $else $if (kind == 64) {
+        te_expr(slot);
+        xc_field_address(nd_get(node, 4));
+    } $else $if (kind == 31 && mt_is_aggregate(tw) != 0) {
+        cg_local_load(slot);
     } $else $if (ty_kind(tw) == 16) {
         cg_addr_of(slot + 1);
-    } $else $if (ty_kind(tw) == 15) {
+    } $else $if (mt_is_aggregate(tw) != 0) {
         cg_addr_of(slot + mt_slots(tw) - 1);
     } $else {
         cg_addr_of(slot);
@@ -13128,6 +16271,11 @@ $fn:"xy_var"(int64 node, int64 fresh) -> int64 {
     $if (init != 0 && ty_kind(tw) == 16) {
         te_expr(init);
     }
+    $if (fresh != 0 && mt_is_aggregate(tw) != 0) {
+        slot <- nd_get(node, 3);
+        xz_claim(slot, slots);
+        fresh <- 0;
+    }
     $while (fresh != 0 && count < slots) {
         $if (count == 0) { slot <- cg_slot_new(); } $else { cg_slot_new(); }
         count <- count + 1;
@@ -13153,7 +16301,7 @@ $fn:"xy_stmt"(int64 node) -> int64 {
         $ret 0;
     }
     tk <- xy_kind(node);
-    $if ((kind == 20 || kind == 21) && (tk == 16 || tk == 15)) {
+    $if ((kind == 20 || kind == 21) && (tk == 16 || mt_is_aggregate(nd_get(node, 1)) != 0)) {
         xy_var(node, kind == 20);
         $ret 1;
     }
@@ -13181,7 +16329,7 @@ $fn:"xy_call"(int64 node) -> int64 {
     $var: int64 arg <- nd_get(node, 4);
     $var: int64 slots <- 0;
     $var: int64 fat <- 0;
-    $if (xy_on() == 0) {
+    $if (xy_on() == 0 || xz_agg_call(node) != 0) {
         $ret 0;
     }
     $while (arg != 0) {
@@ -13231,10 +16379,280 @@ $fn:"xy_call_args"(int64 node, int64 slots) -> int64 {
 # OWNER bootstrap-backend
 # REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,static_data,tree_emitter,tree_extensions,memory_walker
 # PROVIDES xz_*
-# aggregate_walker.vtra : the tree walker for the aggregate node kinds (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_walker.vtra : the tree walker for the aggregate node kinds ND_SFIELD .. ND_CALL_INDIRECT and for the old node kinds of aggregate types
+# (contract: LADDER_INTERFACES_C.md section 6.4; lowering: spec/level_one_c_semantics.md section 11). tree_emitter calls xz_expr, xz_stmt and
+# xz_function at its hook points; each returns 0 (not mine) at level 0, with the features off and for every node of a program that uses no
+# aggregate construct, so such a tree is walked exactly as before. The temporaries of the front end (operand d of a node) are claimed by slot
+# number: the slot count of the function is raised to cover the block, so the order in which the front end handed the blocks out cannot matter.
 
-# xz_stmt(node) -> 0 (placeholder).
+# xz_agg(tw) -> 1 when the type word is an aggregate under the value meaning of structs (a struct, an array), else 0.
+$fn:"xz_agg"(int64 tw) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $ret mt_is_aggregate(tw);
+}
+
+# xz_claim(slot, m) -> 0; the block of m slots that starts at slot belongs to the function: the slot count covers it.
+$fn:"xz_claim"(int64 slot, int64 m) -> int64 {
+    $if (slot + m > st_get(1041)) {
+        st_set(1041, slot + m);
+    }
+    $ret 0;
+}
+
+# xz_block(slot, m) -> 0; rax = the address of the block of m slots that starts at slot.
+$fn:"xz_block"(int64 slot, int64 m) -> int64 {
+    $ret cg_addr_of(slot + m - 1);
+}
+
+# xz_item(item, slot, m) -> 0; ND_AGG_ITEM: the value, its narrowing, the store of its shape at the item's offset in the block.
+$fn:"xz_item"(int64 item, int64 slot, int64 m) -> int64 {
+    $var: int64 tw <- nd_get(item, 1);
+    $var: int64 shape <- xy_shape(tw);
+    $var: int64 detail <- mt_access(tw);
+    te_expr(nd_get(item, 3));
+    cg_narrow(te_narrow(tw));
+    xm_store_open(shape);
+    xz_block(slot, m);
+    xc_field_address(nd_get(item, 4));
+    $if (shape == 2) {
+        detail <- mt_size(tw);
+    }
+    xm_store_close(shape, detail);
+    $ret 0;
+}
+
+# xz_literal(node) -> 0; ND_AGG_LIT and ND_ARRAY_LIT: the block is zero filled, every item is stored in source order, the value is the block.
+$fn:"xz_literal"(int64 node) -> int64 {
+    $var: int64 m <- mt_slots(nd_get(node, 1));
+    $var: int64 slot <- nd_get(node, 6);
+    $var: int64 item <- nd_get(node, 3);
+    xz_claim(slot, m);
+    xm_zero_fill(slot, m);
+    $while (item != 0) {
+        xz_item(item, slot, m);
+        item <- nd_get(item, 7);
+    }
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_repeat(node) -> 0; ND_ARRAY_REPEAT: the block is zero filled, the value is evaluated once and fills the count of elements (only a bool value is
+# normalised: the store of the repeat takes the low bytes of rax, so no other narrowing changes the result).
+$fn:"xz_repeat"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, 1);
+    $var: int64 m <- mt_slots(tw);
+    $var: int64 slot <- nd_get(node, 6);
+    xz_claim(slot, m);
+    xm_zero_fill(slot, m);
+    te_expr(nd_get(node, 3));
+    $if (te_narrow(mt_elem(tw)) == 2) {
+        cg_narrow(2);
+    }
+    xc_repeat(slot, m, nd_get(node, 4), nd_get(node, 5));
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_copy(node) -> 0; ND_AGG_COPY: the source address, the copy into the private temporary, the value is the temporary.
+$fn:"xz_copy"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, 1);
+    $var: int64 m <- mt_slots(tw);
+    $var: int64 slot <- nd_get(node, 6);
+    xz_claim(slot, m);
+    te_expr(nd_get(node, 3));
+    xm_copy_open();
+    xz_block(slot, m);
+    xm_copy_close(mt_size(tw));
+    xz_block(slot, m);
+    $ret 0;
+}
+
+# xz_slots(first, hidden) -> the argument slots of a call: the hidden result pointer (hidden is 1), two for a fat argument, one for every other.
+$fn:"xz_slots"(int64 first, int64 hidden) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 slots <- hidden;
+    $while (arg != 0) {
+        $if (ty_kind(nd_get(arg, 1)) == 16) {
+            slots <- slots + 2;
+        } $else {
+            slots <- slots + 1;
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret slots;
+}
+
+# xz_has_aggregate(first) -> 1 when one of the argument nodes has an aggregate type.
+$fn:"xz_has_aggregate"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xz_agg(nd_get(arg, 1)) != 0) {
+            $ret 1;
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret 0;
+}
+
+# xz_call_args(node, slots, result) -> 0; the area of a call over six slots, the hidden result pointer as argument slot 0 (result is the
+# first slot of the result temporary plus one, 0 for none), then the arguments in source order: fat ones by xm_call_arg_fat, the others pushed
+# or stored into the area.
+$fn:"xz_call_args"(int64 node, int64 slots, int64 result) -> int64 {
+    $var: int64 arg <- nd_get(node, 4);
+    $var: int64 index <- 1;
+    $var: int64 tw <- nd_get(node, 1);
+    $var: int64 m <- 0;
+    $if (slots > 6) {
+        xc_call_open(slots);
+    }
+    $if (result != 0) {
+        m <- mt_slots(tw);
+        xz_claim(result - 1, m);
+        xz_block(result - 1, m);
+        cg_call_arg();
+        index <- 2;
+    }
+    $while (arg != 0) {
+        te_expr(arg);
+        $if (ty_kind(nd_get(arg, 1)) == 16) {
+            xm_call_arg_fat(index);
+            index <- index + 2;
+        } $else {
+            $if (index <= 6) { cg_call_arg(); } $else { xg_call_stack_arg(index); }
+            index <- index + 1;
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret 0;
+}
+
+# xz_agg_call(node) -> 1 when the ND_CALL node has an aggregate result (operand d) or an aggregate argument, under the value meaning of structs.
+$fn:"xz_agg_call"(int64 node) -> int64 {
+    $if (ag_values() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, 6) != 0) {
+        $ret 1;
+    }
+    $ret xz_has_aggregate(nd_get(node, 4));
+}
+
+# xz_call(node) -> 1 when handled; ND_CALL with an aggregate argument or result and every ND_CALL_INDIRECT. Slot counts include the hidden
+# result pointer; the direct form ends with cg_call or xg_call, the indirect form evaluates the callee after the arguments (xc_call_pointer).
+$fn:"xz_call"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $var: int64 result <- nd_get(node, 6);
+    $var: int64 slots <- 0;
+    $var: int64 hidden <- 0;
+    $if (kind != 11 && kind != 71) {
+        $ret 0;
+    }
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (kind == 11 && xz_agg_call(node) == 0) {
+        $ret 0;
+    }
+    $if (result != 0) {
+        hidden <- 1;
+    }
+    slots <- xz_slots(nd_get(node, 4), hidden);
+    xz_call_args(node, slots, result);
+    $if (kind == 71) {
+        te_expr(nd_get(node, 3));
+        xc_call_pointer(slots);
+    } $else $if (slots > 6) {
+        xg_call(sm_label(nd_get(node, 3)), slots);
+    } $else {
+        cg_call(sm_label(nd_get(node, 3)), slots);
+    }
+    $ret 1;
+}
+
+# xz_value(node) -> 1 when handled; ND_LOCAL of an aggregate type (the address of its block) and ND_PARAM of an aggregate type (the address of the
+# private copy, held in the argument slot).
+$fn:"xz_value"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $var: int64 tw <- nd_get(node, 1);
+    $if ((kind != 4 && kind != 31) || xz_agg(tw) == 0) {
+        $ret 0;
+    }
+    $if (kind == 31) {
+        cg_local_load(nd_get(node, 3));
+    } $else {
+        xz_block(nd_get(node, 3), mt_slots(tw));
+    }
+    $ret 1;
+}
+
+# xz_expr(node) -> 1 when the node was emitted here: the kinds ND_AGG_FIRST .. ND_AGG_END - 1, a local or parameter of an aggregate type, a call
+# with an aggregate argument or result.
+$fn:"xz_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (kind < 64 || kind >= 80) {
+        $ret xz_other(node);
+    }
+    $if (kind == 64) {
+        te_expr(nd_get(node, 3));
+        xc_field_address(nd_get(node, 4));
+        xm_load(mt_access(nd_get(node, 1)));
+    }
+    $if (kind == 65 || kind == 67) { xz_literal(node); }
+    $if (kind == 68) { xz_repeat(node); }
+    $if (kind == 69) { xz_copy(node); }
+    $if (kind == 70) { xc_code_address(sm_label(nd_get(node, 3))); }
+    $if (kind == 71) { xz_call(node); }
+    $if (kind == 66) { te_expr(nd_get(node, 3)); }
+    $ret 1;
+}
+
+# xz_other(node) -> 1 when handled; the old node kinds that change meaning with aggregates: a local, a parameter or a call.
+$fn:"xz_other"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $if (kind == 11) {
+        $ret xz_call(node);
+    }
+    $ret xz_value(node);
+}
+
+# xz_ret(node) -> 1 when handled; ND_RET of an aggregate: the value, the copy into the caller's object through the hidden pointer, the jump to
+# the epilogue.
+$fn:"xz_ret"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, 1);
+    $if (xz_agg(tw) == 0 || nd_get(node, 3) == 0) {
+        $ret 0;
+    }
+    te_expr(nd_get(node, 3));
+    xc_return_copy(0, mt_size(tw));
+    cg_ret(0);
+    $ret 1;
+}
+
+# xz_stmt(node) -> 1 when handled; ND_RET of an aggregate (declarations, assignments and stores go through xy_var and xy_mem_store).
 $fn:"xz_stmt"(int64 node) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (nd_get(node, 0) != 27) {
+        $ret 0;
+    }
+    $ret xz_ret(node);
+}
+
+# xz_function(fn) -> 0; called by te_function before the parameter loop: a function with an aggregate result spills the hidden result pointer
+# first, as parameter 0; the declared parameters follow with their shifted slots.
+$fn:"xz_function"(int64 fn) -> int64 {
+    $if (xc_on() == 0) {
+        $ret 0;
+    }
+    $if (xz_agg(nd_get(fn, 1)) != 0) {
+        cg_fn_param(0, 0);
+    }
     $ret 0;
 }
 # ---- part: driver ----

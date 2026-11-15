@@ -55,9 +55,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 19) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19) or by the feature name, else 0.
+# lv_feature_id(text, len) -> the feature id (1 .. 24) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24)
+# or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -70,9 +71,12 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         $if (num >= 20 && num <= 26) {
             $ret num - 7;
         }
+        $if (num >= 30 && num <= 34) {
+            $ret num - 10;
+        }
         $ret 0;
     }
-    $while (id <= 19) {
+    $while (id <= 24) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;

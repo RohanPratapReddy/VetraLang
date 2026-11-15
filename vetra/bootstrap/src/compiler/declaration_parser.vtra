@@ -48,6 +48,7 @@ $fn:"pd_bss_size"() -> int64 {
 # declaration first.
 $fn:"pd_next"() -> int64 {
     $var: int64 kind <- tc_kind();
+    $var: int64 adk <- 0;
     nd_release();
     st_set(SL_FE_FNNODE, 0);
     st_set(SL_FE_LASTREC, 0);
@@ -66,6 +67,10 @@ $fn:"pd_next"() -> int64 {
     $if (kind == TK_KW_FN) {
         st_set(SL_FE_FNNODE, pd_fn());
         $ret DK_FN;
+    }
+    adk <- ad_declaration();
+    $if (adk != 0) {
+        $ret adk;
     }
     kind <- xd_next(kind);
     $if (kind != 0) {
@@ -88,6 +93,7 @@ $fn:"pd_finish"() -> int64 {
 # earlier field at a different offset).
 $fn:"pd_struct"() -> int64 {
     $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
     $var: int64 index <- 0;
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
@@ -107,9 +113,12 @@ $fn:"pd_struct"() -> int64 {
     }
     st_set(SL_FE_LASTREC, rec);
     sm_flag(rec, SYF_DEFINED);
+    nline <- tc_line();
+    ag_struct_note(tc_value(), tc_ptr(), tc_len(), nline);
     tc_next();
     tc_expect(TK_OP_LBRACE);
     $while (tc_kind() != TK_OP_RBRACE) {
+        ad_field_prefix();
         xb_type_line();
         tw <- ty_parse();
         $if (ty_kind(tw) == TY_VOID) {
@@ -123,7 +132,8 @@ $fn:"pd_struct"() -> int64 {
         $if (fld == 0) {
             fld <- sm_field_add(rec, tc_value(), tc_ptr(), tc_len());
         }
-        $if (fld == 0 || sm_get(fld, SM_ADDR) != index * 8) {
+        ad_field_note(rec, fld, xb_line());
+        $if (fld == 0 || ad_field_clash(fld, index) != 0) {
             tc_fail(MSG_DUPLICATE_STRUCT_FIELD);
         }
         sm_set(fld, SM_TYPE, tw);
@@ -131,6 +141,7 @@ $fn:"pd_struct"() -> int64 {
         tc_next();
         tc_expect(TK_OP_SEMI);
     }
+    ad_struct_open(rec, nline);
     tc_next();
     $ret 0;
 }
@@ -361,12 +372,14 @@ $fn:"pd_fn"() -> int64 {
     st_set(SL_FE_LOCALS, 0);
     sm_fn_begin();
     tc_expect(TK_OP_LPAREN);
+    ad_result_peek(name, len);
     params <- pd_params();
     $if (tc_kind() == TK_OP_ARROW) {
         tc_next();
         xb_type_line();
         rtype <- ty_parse();
         xb_return_check(rtype);
+        ad_result_flag(rtype);
     }
     rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(SL_FE_LOCALS)), rtype);
     xd_param_types(rec, params);

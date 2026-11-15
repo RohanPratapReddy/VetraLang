@@ -1,0 +1,16 @@
+$struct:S { int64 a; int64 b; }
+$fn:"clobber"(S s) -> int64 {
+    s.a <- 0;
+    s.b <- 0;
+    $ret 1;
+}
+$fn:"look"(S s) -> S {
+    $ret S { a: s.b, b: s.a };
+}
+$fn:"main"() -> int64 {
+    $var: S x <- S { a: 17, b: 33 };
+    clobber(x);
+    look(x);
+    clobber(look(x));
+    $ret x.a + x.b * 4;
+}

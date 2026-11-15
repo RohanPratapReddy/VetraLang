@@ -3,9 +3,222 @@
 # OWNER bootstrap-types
 # REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions
 # PROVIDES ac_*
-# aggregate_conversions.vtra : conversion, cast and operator rules for aggregates, function pointers and enums (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_conversions.vtra : the conversion rule, the cast rule and the operator typing for struct values, function pointers, enums and the pending
+# type of an array literal (contract: LADDER_INTERFACES_C.md section 6.2; rules typ3.convert, typ3.cast, typ3.struct.operand, typ3.fnptr.operator,
+# typ3.enum.operator, typ3.null of spec/level_one_c_semantics.md), and the constant Name::V of the constant evaluator.
+# Every function returns its "not mine" value (0 for the conversions, -1 for the casts and operators) when no type of this rung is involved: a
+# struct counts only with ag_values(), a function pointer or enum only exists with its feature, TY_ARRLIT only with array literals.
 
-# ac_pending(node) -> 0 (placeholder).
+# ac_involved(kind) -> 1 for a type kind that the rules of this part decide: a struct value, a function pointer, an enum, the pending array literal.
+$fn:"ac_involved"(int64 kind) -> int64 {
+    $if (kind == TY_FNPTR || kind == TY_ENUM || kind == TY_ARRLIT) { $ret 1; }
+    $ret kind == TY_STRUCT && ag_values() != 0;
+}
+
+# ac_pending(node) -> 1 when the node has the pending type of an array literal.
 $fn:"ac_pending"(int64 node) -> int64 {
+    $ret ty_kind(nd_get(node, NF_TYPE)) == TY_ARRLIT;
+}
+
+# ac_mismatch(line) -> never returns; type.mismatch at the line.
+$fn:"ac_mismatch"(int64 line) -> int64 {
+    dg_fail_id(MSG_TYPE_MISMATCH, line);
     $ret 0;
+}
+
+# ac_items(node, elem) -> 0; converts the value of every item of an ND_ARRAY_LIT node to the element type (the whole rule again, so nested
+# literals recurse), in source order, each at the line of its item.
+$fn:"ac_items"(int64 node, int64 elem) -> int64 {
+    $var: int64 item <- nd_get(node, NF_A);
+    $while (item != 0) {
+        mv_store(elem, nd_get(item, NF_A), nd_get(item, NF_LINE));
+        item <- nd_get(item, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# ac_array_literal(dst, node) -> 1; the array literal node (ND_ARRAY_LIT or ND_ARRAY_REPEAT of the pending type) meets the array type dst. A list
+# literal: the length is checked (literal.array.length at the opening bracket, the line of the node) and every element is converted to the
+# element type; then ae_literal_finish retypes the node, gives the items their offsets and allocates the temporary. A repeat is finished
+# directly (it checks the element kind, the count and converts its one value).
+$fn:"ac_array_literal"(int64 dst, int64 node) -> int64 {
+    $if (nd_get(node, NF_KIND) == ND_ARRAY_LIT) {
+        $if (nd_get(node, NF_B) != mt_length(dst)) {
+            dg_fail_id(MSG_LITERAL_ARRAY_LENGTH, nd_get(node, NF_LINE));
+        }
+        ac_items(node, mt_elem(dst));
+    }
+    ae_literal_finish(node, dst);
+    $ret 1;
+}
+
+# ac_function_pointer_ok(dst, node) -> 1 when the value of the node may be stored into the function pointer type dst: the identical type or the
+# literal 0 (the null pointer, OC-11).
+$fn:"ac_function_pointer_ok"(int64 dst, int64 node) -> int64 {
+    $ret nd_get(node, NF_TYPE) == dst || mv_literal_zero(node) != 0;
+}
+
+# ac_store(dst, node, line) -> 1 when the pair was decided here (accepted; an array literal is converted and retyped in place), 0 when no
+# struct value, function pointer, enum or array literal is involved; fatal type.mismatch at the line (typ3.convert rules 1 to 6).
+$fn:"ac_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 src <- nd_get(node, NF_TYPE);
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (ac_involved(dk) == 0 && ac_involved(sk) == 0) { $ret 0; }
+    $if (sk == TY_ARRLIT) {
+        $if (dk != TY_ARRAY) {
+            ac_mismatch(line);
+        }
+        $ret ac_array_literal(dst, node);
+    }
+    $if (dk == TY_FNPTR && ac_function_pointer_ok(dst, node) != 0) { $ret 1; }
+    $if (dk != TY_FNPTR && dst == src) { $ret 1; }
+    ac_mismatch(line);
+    $ret 1;
+}
+
+# ac_param(callee, index, node, line) -> 1 when argument index of a call of the function record callee was decided here (as ac_store against the
+# parameter type the pre-scan recorded), else 0.
+$fn:"ac_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
+    $var: int64 tw <- 0;
+    $if (callee == 0) { $ret 0; }
+    tw <- sz_param_get(callee, index);
+    $if (tw == 0) { $ret 0; }
+    $ret ac_store(tw, node, line);
+}
+
+# ac_cast_ok(dst, src) -> 1 when  e as T  is legal, 0 when it is an invalid cast, -1 when no type of this rung is involved (typ3.cast).
+$fn:"ac_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (ac_involved(dk) == 0 && ac_involved(sk) == 0) { $ret -1; }
+    $if (dk == TY_STRUCT || sk == TY_STRUCT || sk == TY_ARRLIT || dk == TY_ARRLIT || dk == TY_ENUM) { $ret 0; }
+    $if (sk == TY_ENUM) { $ret sz_is_int(dk) != 0; }
+    $if (dk == TY_FNPTR) {
+        $ret dst == src || sz_is_int(sk) != 0 || sk == TY_LIT || sk == TY_PTR;
+    }
+    $ret sz_is_int(dk) != 0 || dk == TY_PTR;
+}
+
+# ac_relational(op) -> 1 for the operators == and != (the ones an enum and a function pointer take).
+$fn:"ac_relational"(int64 op) -> int64 {
+    $ret op == TK_OP_EQ || op == TK_OP_NE;
+}
+
+# ac_logical(op) -> 1 for && and || (conditions).
+$fn:"ac_logical"(int64 op) -> int64 {
+    $ret op == TK_OP_ANDAND || op == TK_OP_OROR;
+}
+
+# ac_pending_line(left, right) -> the line of the array literal among two operand nodes.
+$fn:"ac_pending_line"(int64 left, int64 right) -> int64 {
+    $if (ac_pending(left) != 0) { $ret nd_get(left, NF_LINE); }
+    $ret nd_get(right, NF_LINE);
+}
+
+# ac_fnptr_binary(op, left, right, line) -> bool for == and != against the same function pointer type or the literal 0 and for the logical
+# operators; every other use of a function pointer is arith.pointer.
+$fn:"ac_fnptr_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lt <- nd_get(left, NF_TYPE);
+    $var: int64 rt <- nd_get(right, NF_TYPE);
+    $if (ac_logical(op) != 0) { $ret TY_BOOL; }
+    $if (ac_relational(op) != 0) {
+        $if (lt == rt) { $ret TY_BOOL; }
+        $if (ty_kind(lt) == TY_FNPTR && mv_literal_zero(right) != 0) { $ret TY_BOOL; }
+        $if (ty_kind(rt) == TY_FNPTR && mv_literal_zero(left) != 0) { $ret TY_BOOL; }
+    }
+    $ret mv_fail(MSG_POINTER_ARITHMETIC, line);
+}
+
+# ac_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the operand nodes, or -1 when no type of
+# this rung is involved. Fatal at the line (the operator token): struct.operand, enum.operator, arith.pointer; literal.array.context at the
+# opening bracket of an array literal operand.
+$fn:"ac_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lk <- ty_kind(nd_get(left, NF_TYPE));
+    $var: int64 rk <- ty_kind(nd_get(right, NF_TYPE));
+    $if (ac_involved(lk) == 0 && ac_involved(rk) == 0) { $ret -1; }
+    $if (lk == TY_ARRLIT || rk == TY_ARRLIT) {
+        $ret mv_fail(MSG_LITERAL_ARRAY_CONTEXT, ac_pending_line(left, right));
+    }
+    $if ((lk == TY_STRUCT && ag_values() != 0) || (rk == TY_STRUCT && ag_values() != 0)) {
+        $ret mv_fail(MSG_STRUCT_OPERAND, line);
+    }
+    $if (lk == TY_ENUM || rk == TY_ENUM) {
+        $if (ac_relational(op) != 0 && nd_get(left, NF_TYPE) == nd_get(right, NF_TYPE)) { $ret TY_BOOL; }
+        $ret mv_fail(MSG_ENUM_OPERATOR, line);
+    }
+    $ret ac_fnptr_binary(op, left, right, line);
+}
+
+# ac_unary(op, child, line) -> the result type word of the unary operator token kind op over the child node, or -1 when no type of this rung
+# is involved: struct.operand, enum.operator, arith.pointer (! over a function pointer is the non-null test and gives bool), literal.array.context.
+$fn:"ac_unary"(int64 op, int64 child, int64 line) -> int64 {
+    $var: int64 ck <- ty_kind(nd_get(child, NF_TYPE));
+    $if (ac_involved(ck) == 0) { $ret -1; }
+    $if (ck == TY_ARRLIT) {
+        $ret mv_fail(MSG_LITERAL_ARRAY_CONTEXT, nd_get(child, NF_LINE));
+    }
+    $if (ck == TY_STRUCT) {
+        $ret mv_fail(MSG_STRUCT_OPERAND, line);
+    }
+    $if (ck == TY_ENUM) {
+        $ret mv_fail(MSG_ENUM_OPERATOR, line);
+    }
+    $if (op == TK_OP_BANG) { $ret TY_BOOL; }
+    $ret mv_fail(MSG_POINTER_ARITHMETIC, line);
+}
+
+# ac_const_wanted() -> 1 when the cursor stands on  Name ::  inside a constant expression (enumerations on).
+$fn:"ac_const_wanted"() -> int64 {
+    $if (lv_on(FT_ENUMS) == 0) { $ret 0; }
+    $ret tc_kind() == TK_IDENT && tc_peek() == TK_OP_SCOPE;
+}
+
+# ac_const_primary() -> the discriminant of the constant  Name :: Variant  at the cursor, its enum type word in SL_CE_TYPE. An unknown enum is
+# "unknown name" at the name, an unknown variant is enum.variant.unknown at the variant name; a lenient evaluation records the failure.
+$fn:"ac_const_primary"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 erec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+    $var: int64 vrec <- 0;
+    $var: int64 vline <- 0;
+    $if (erec == 0) { $ret ce_fail(MSG_UNKNOWN_NAME, line); }
+    tc_next();
+    tc_next();
+    vline <- tc_line();
+    $if (tc_kind() != TK_IDENT) {
+        $ret ce_expect(TK_IDENT);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) { $ret ce_fail(MSG_ENUM_UNKNOWN_VARIANT, vline); }
+    $if (sm_get(vrec, SM_TYPE) == 0) { $ret ce_fail(MSG_CONST_NOT_CONSTANT, line); }
+    tc_next();
+    st_set(SL_CE_TYPE, sm_get(vrec, SM_TYPE));
+    $ret ag_enum_value(vrec);
+}
+
+# ac_const_type_ok(tw) -> 1 when the type word, which is not an integer type or bool, may still be the declared type of a $const: an enum (OC-29).
+$fn:"ac_const_type_ok"(int64 tw) -> int64 {
+    $ret ty_kind(tw) == TY_ENUM;
+}
+
+# ac_const_binary(op, lt, rt, line) -> 0; a binary operator of a constant expression over an enum operand takes only == and != against the same
+# enum (the failure is enum.operator at the operator token).
+$fn:"ac_const_binary"(int64 op, int64 lt, int64 rt, int64 line) -> int64 {
+    $if (ty_kind(lt) != TY_ENUM && ty_kind(rt) != TY_ENUM) { $ret 0; }
+    $if (ac_relational(op) != 0 && lt == rt) { $ret 0; }
+    $ret ce_fail(MSG_ENUM_OPERATOR, line);
+}
+
+# ac_const_unary(op, ct, line) -> 0; a prefix operator of a constant expression over an enum operand is enum.operator.
+$fn:"ac_const_unary"(int64 op, int64 ct, int64 line) -> int64 {
+    $if (ty_kind(ct) != TY_ENUM) { $ret 0; }
+    $ret ce_fail(MSG_ENUM_OPERATOR, line);
+}
+
+# ac_const_check(dst, src, line) -> 0; the value of a constant initializer of the type word src is stored into the declared type dst: an enum
+# converts only to the identical enum and never to another type (type.mismatch at the first token of the initializer).
+$fn:"ac_const_check"(int64 dst, int64 src, int64 line) -> int64 {
+    $if (ty_kind(dst) != TY_ENUM && ty_kind(src) != TY_ENUM) { $ret 0; }
+    $if (dst == src) { $ret 0; }
+    $ret ce_fail(MSG_TYPE_MISMATCH, line);
 }

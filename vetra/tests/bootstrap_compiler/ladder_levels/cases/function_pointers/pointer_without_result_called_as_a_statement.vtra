@@ -1,0 +1,14 @@
+$fn:"add_one"(int64 x) -> int64 { $ret x + 1; }
+$fn:"double_it"(int64 x) -> int64 { $ret x * 2; }
+$fn:"square"(int64 x) -> int64 { $ret x * x; }
+$fn:"triple_plus_one"(int64 x) -> int64 { $ret x * 3 + 1; }
+$buf[uint8:8] total;
+$fn:"bump"(int64 d) {
+    store_i64(total, load_i64(total) + d);
+}
+$fn:"main"() -> int64 {
+    $var: $fn(int64) p <- &bump;
+    p(3);
+    p(4);
+    $ret load_i64(total);
+}

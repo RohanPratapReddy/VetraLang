@@ -1,0 +1,36 @@
+$buf[uint8:16] s;
+$buf[uint8:16] t;
+$buf[uint8:16] c6;
+$buf[uint8:56] ab;
+$fn:"cp"(ptr d, ptr s, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(d + i, load_i64(s + i)); i <- i + 8; }
+    $ret 0;
+}
+$fn:"f"(ptr b) -> int64 {
+    $var: ptr s0 <- load_i64(b);
+    $var: ptr s1 <- load_i64(b + 8);
+    $var: ptr s2 <- load_i64(b + 16);
+    $var: ptr s3 <- load_i64(b + 24);
+    $var: ptr s4 <- load_i64(b + 32);
+    $var: ptr s5 <- load_i64(b + 40);
+    $var: ptr s6 <- load_i64(b + 48);
+    store_i64(s6, load_i64(s6) + 1);
+    $ret load_i64(s0) + load_i64(s1) * 2 + load_i64(s2) * 3 + load_i64(s3) * 4 + load_i64(s4) * 5 + load_i64(s5) * 6 + load_i64(s6) * 7 + load_i64(s6 + 8) + load_i64(s0 + 8) + load_i64(s5 + 8);
+}
+$fn:"main"() -> int64 {
+    store_i64(s, 1);
+    store_i64(s + 8, 2);
+    store_i64(t, 3);
+    store_i64(t + 8, 4);
+    cp(c6, s, 16);
+    store_i64(ab, s);
+    store_i64(ab + 8, t);
+    store_i64(ab + 16, s);
+    store_i64(ab + 24, t);
+    store_i64(ab + 32, s);
+    store_i64(ab + 40, t);
+    store_i64(ab + 48, c6);
+    $var: int64 r <- f(ab);
+    $ret r + load_i64(s);
+}

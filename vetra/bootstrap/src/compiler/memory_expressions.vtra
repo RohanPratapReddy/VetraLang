@@ -52,6 +52,10 @@ $fn:"xr_address"(int64 child, int64 line) -> int64 {
     $var: int64 ck <- nd_get(child, NF_KIND);
     $var: int64 tw <- nd_get(child, NF_TYPE);
     $var: int64 tk <- ty_kind(tw);
+    $var: int64 agn <- ae_address(child, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     $if (ck == ND_LOCAL || ck == ND_FIELD) {
         $if (tk == TY_STRUCT) {
             dg_fail_id(MSG_ELEMENT_STRUCT, line);
@@ -76,6 +80,12 @@ $fn:"xr_prefix"(int64 kind, int64 line) -> int64 {
     $if (lv_on(FT_POINTERS) == 0 || (kind != TK_OP_AMP && kind != TK_OP_STAR)) {
         $ret 0;
     }
+    $if (kind == TK_OP_AMP) {
+        node <- ae_fnaddr(line);
+        $if (node != 0) {
+            $ret node;
+        }
+    }
     nd_nest_enter();
     tc_next();
     child <- pe_unary();
@@ -92,6 +102,9 @@ $fn:"xr_prefix"(int64 kind, int64 line) -> int64 {
 # bound (at the first token of the bound, recorded in SL_XR_LOWLINE and SL_XR_HIGHLINE).
 $fn:"xr_subscript_check"(int64 base, int64 isslice, int64 bline, int64 lo, int64 hi) -> int64 {
     $var: int64 bk <- ty_kind(nd_get(base, NF_TYPE));
+    $if (bk == TY_ARRLIT) {
+        dg_fail_id(MSG_LITERAL_ARRAY_CONTEXT, nd_get(base, NF_LINE));
+    }
     $if (xr_fat_kind(bk) == 0) {
         $if (isslice != 0) {
             dg_fail_id(MSG_SLICE_BASE, bline);
@@ -189,18 +202,22 @@ $fn:"xr_member_of"(int64 base) -> int64 {
 $fn:"xr_postfix"(int64 node) -> int64 {
     $var: int64 cur <- node;
     $var: int64 kind <- tc_kind();
-    $if (kind != TK_OP_LBRACK && kind != TK_OP_DOT) {
+    $if (kind != TK_OP_LBRACK && kind != TK_OP_DOT && kind != TK_OP_LPAREN) {
         $ret node;
     }
-    $if (xr_index_on() == 0) {
+    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(FT_FNPTRS) == 0) {
         $ret node;
     }
     $while (1) {
         kind <- tc_kind();
-        $if (kind == TK_OP_LBRACK) {
+        $if (kind == TK_OP_LBRACK && xr_index_on() != 0) {
             cur <- xr_subscript(cur);
-        } $else $if (kind == TK_OP_DOT && xr_fat_kind(ty_kind(nd_get(cur, NF_TYPE))) != 0) {
+        } $else $if (kind == TK_OP_DOT && xr_fat_kind(ty_kind(nd_get(cur, NF_TYPE))) != 0 && xr_index_on() != 0) {
             cur <- xr_member_of(cur);
+        } $else $if (kind == TK_OP_DOT && ae_selects(cur) != 0) {
+            cur <- ae_selector(cur);
+        } $else $if (kind == TK_OP_LPAREN && lv_on(FT_FNPTRS) != 0) {
+            cur <- ae_call_postfix(cur);
         } $else {
             $break;
         }
@@ -214,7 +231,10 @@ $fn:"xr_postfix"(int64 node) -> int64 {
 $fn:"xr_member"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 rec <- 0;
     $var: int64 kind <- 0;
-    $var: int64 tw <- 0;
+    $var: int64 tw <- ae_member_variable(hash, name, len, line);
+    $if (tw != 0) {
+        $ret tw;
+    }
     $if (xr_index_on() == 0) {
         $ret 0;
     }

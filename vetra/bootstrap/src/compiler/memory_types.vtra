@@ -12,7 +12,7 @@
 
 # mt_on() -> 1 when any feature that adds a type form is on (never at level 0).
 $fn:"mt_on"() -> int64 {
-    $ret lv_on(FT_POINTERS) != 0 || lv_on(FT_ARRAYS) != 0 || lv_on(FT_SLICES) != 0 || lv_on(FT_STRINGS) != 0;
+    $ret lv_on(FT_POINTERS) != 0 || lv_on(FT_ARRAYS) != 0 || lv_on(FT_SLICES) != 0 || lv_on(FT_STRINGS) != 0 || ag_any() != 0;
 }
 
 # mt_reset() -> 0; forgets every type record (development drivers that compile more than one unit in one process).
@@ -100,6 +100,7 @@ $fn:"mt_scalar_size"(int64 tw) -> int64 {
 
 # mt_size(tw) -> $sizeof of the type word (every kind, a struct is 8 bytes per field, void is 0).
 $fn:"mt_size"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_size(tw); }
     $if (mt_is_new(tw) != 0) {
         $ret load_i64(mt_rec(tw) + 24);
     }
@@ -120,6 +121,7 @@ $fn:"mt_length"(int64 tw) -> int64 {
 
 # mt_align(tw) -> $alignof of the type word: the element alignment of an array, 8 for a reference, slice, 64-bit kind and struct.
 $fn:"mt_align"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_align(tw); }
     $var: int64 kind <- tw & TY_KIND_MASK;
     $if (kind == TY_ARRAY) {
         $ret mt_align(mt_elem(tw));
@@ -131,6 +133,7 @@ $fn:"mt_align"(int64 tw) -> int64 {
 
 # mt_slots(tw) -> the frame slots of a value of the type: 2 for a slice, ceil(size / 8) (at least 1) for an array, else 1.
 $fn:"mt_slots"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_slots(tw); }
     $var: int64 kind <- tw & TY_KIND_MASK;
     $var: int64 num <- 0;
     $if (kind == TY_SLICE) { $ret 2; }
@@ -144,6 +147,7 @@ $fn:"mt_slots"(int64 tw) -> int64 {
 
 # mt_access(tw) -> the access kind (AK_*) of a pointee or element of the type word.
 $fn:"mt_access"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_access(tw); }
     $var: int64 kind <- tw & TY_KIND_MASK;
     $if (kind == TY_UINT8 || kind == TY_BOOL) { $ret AK_UINT8; }
     $if (kind == TY_INT8) { $ret AK_INT8; }
@@ -173,6 +177,7 @@ $fn:"mt_is_ref"(int64 tw) -> int64 {
 
 # mt_is_scalar(tw) -> 1 for every kind that fits one register (not a slice, not an array).
 $fn:"mt_is_scalar"(int64 tw) -> int64 {
+    $if (ag_owns(tw) != 0) { $ret ag_access(tw) != AK_NONE; }
     $var: int64 kind <- tw & TY_KIND_MASK;
     $ret kind != TY_SLICE && kind != TY_ARRAY;
 }
@@ -263,7 +268,7 @@ $fn:"mt_elem_check"(int64 elem, int64 line) -> int64 {
         mt_fail(MSG_ELEMENT_VOID, line);
         $ret 0;
     }
-    $if (kind == TY_STRUCT) {
+    $if (kind == TY_STRUCT && ag_values() == 0) {
         mt_fail(MSG_ELEMENT_STRUCT, line);
         $ret 0;
     }
@@ -485,7 +490,7 @@ $fn:"mt_buf_head"() -> int64 {
     st_set(SL_MT_LENIENT, 1);
     st_set(SL_MT_FAIL, 0);
     elem <- ty_lenient();
-    $if (elem == 0 || mt_elem_check(elem, 0) == 0) {
+    $if (elem == 0 || mt_elem_check(elem, 0) == 0 || ag_ready(elem) == 0) {
         st_set(SL_MT_FAIL, 1);
     }
     $if (st_get(SL_MT_FAIL) == 0) {
@@ -523,6 +528,9 @@ $fn:"mt_buf_element"(int64 tw, int64 count, int64 line) -> int64 {
 # mt_field_check(tw, line) -> 0; fatal field.type for a slice, string or array field type.
 $fn:"mt_field_check"(int64 tw, int64 line) -> int64 {
     $var: int64 kind <- ty_kind(tw);
+    $if (ag_values() != 0) {
+        $ret 0;
+    }
     $if (kind == TY_SLICE || kind == TY_ARRAY) {
         dg_fail_id(MSG_FIELD_TYPE, line);
     }
@@ -574,7 +582,8 @@ $fn:"mt_const_primary"() -> int64 {
     } $else {
         tw <- ty_lenient();
         $if (tw == 0) { $ret ce_fail(MSG_UNKNOWN_TYPE_NAME, tline); }
-        $if (ty_kind(tw) == TY_STRUCT) { $ret ce_fail(MSG_CONST_NOT_CONSTANT, tline); }
+        $if (ty_kind(tw) == TY_STRUCT && ag_values() == 0) { $ret ce_fail(MSG_CONST_NOT_CONSTANT, tline); }
+        $if (ag_ready(tw) == 0) { $ret ce_fail(MSG_CONST_NOT_CONSTANT, tline); }
     }
     ce_expect(TK_OP_RPAREN);
     $if (ce_failed() != 0) { $ret 0; }
@@ -582,4 +591,11 @@ $fn:"mt_const_primary"() -> int64 {
     $if (ce_failed() != 0) { $ret 0; }
     st_set(SL_CE_TYPE, TY_UINT64);
     $ret val;
+}
+
+# mt_is_aggregate(tw) -> 1 for an array type and for a struct value (feature structvalues): the types whose value is an address.
+$fn:"mt_is_aggregate"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $if (kind == TY_ARRAY) { $ret 1; }
+    $ret kind == TY_STRUCT && ag_values() != 0;
 }

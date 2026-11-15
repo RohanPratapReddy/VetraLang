@@ -1,0 +1,12 @@
+$struct:S { int64 a; int64 b; int64 c; }
+$buf[uint8:8] log;
+$fn:"mk"(int64 x) -> S {
+    store_i64(log, load_i64(log) * 3 + x);
+    $ret S { a: x, b: x, c: x };
+}
+$fn:"main"() -> int64 {
+    mk(1);
+    $var: S k <- mk(2);
+    mk(3);
+    $ret load_i64(log) + k.c;
+}

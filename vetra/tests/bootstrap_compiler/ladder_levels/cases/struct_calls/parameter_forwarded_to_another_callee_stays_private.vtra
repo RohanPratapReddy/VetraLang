@@ -1,0 +1,13 @@
+$struct:S { int64 a; int64 b; }
+$fn:"inner"(S s) -> int64 {
+    s.a <- s.a + 5;
+    $ret s.a;
+}
+$fn:"outer"(S s) -> int64 {
+    $var: int64 r <- inner(s);
+    $ret r + s.a * 2 + s.b * 4;
+}
+$fn:"main"() -> int64 {
+    $var: S s <- S { a: 1, b: 2 };
+    $ret outer(s) + s.a;
+}

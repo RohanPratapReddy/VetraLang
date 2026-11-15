@@ -1,0 +1,14 @@
+$buf[uint8:32] tmp;
+$fn:"mk"(ptr out, int64 x) -> ptr {
+    store_i64(out, x);
+    store_i64(out + 8, x * 2);
+    store_i64(out + 16, x * 3);
+    store_i64(out + 24, x * 4);
+    $ret out;
+}
+$fn:"w"(ptr a) -> int64 {
+    $ret load_i64(a) + load_i64(a + 8) * 2 + load_i64(a + 16) * 4 + load_i64(a + 24) * 8;
+}
+$fn:"main"() -> int64 {
+    $ret w(mk(tmp, 2)) % 251;
+}

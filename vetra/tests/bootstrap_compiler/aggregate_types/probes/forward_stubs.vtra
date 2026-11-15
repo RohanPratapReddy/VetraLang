@@ -1,0 +1,45 @@
+# forward_stubs.vtra : the functions of parts that a unit-test subset does not contain and that the hooks of the parts under test call (the
+# complete compiler has the real ones). Appended before the test main by mkunit.sh.
+
+# sd_layout() -> 0; the static data hook of the pre-scan (part static_data).
+$fn:"sd_layout"() -> int64 {
+    $ret 0;
+}
+
+# sd_ps_static(pass) -> 0; the pre-scan of a $static declaration (part static_data): the stub skips to the semicolon.
+$fn:"sd_ps_static"(int64 pass) -> int64 {
+    $while (tc_kind() != TK_OP_SEMI && tc_kind() != TK_EOF) {
+        tc_next();
+    }
+    tc_next();
+    $ret 0;
+}
+
+# ae_literal_finish(node, tw) -> 0; the finishing of an array literal at its store site (part aggregate_expressions) without the hidden block:
+# the repeat element and count checks, the value of a repeat converted, the items typed and given their offsets, the node retyped.
+$fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
+    $var: int64 elem <- mt_elem(tw);
+    $var: int64 line <- nd_get(node, NF_LINE);
+    $var: int64 item <- 0;
+    $var: int64 index <- 0;
+    $if (nd_get(node, NF_KIND) == ND_ARRAY_REPEAT && mt_is_scalar(elem) == 0) {
+        dg_fail_id(MSG_LITERAL_REPEAT_ELEMENT, line);
+    }
+    $if (nd_get(node, NF_B) != mt_length(tw)) {
+        dg_fail_id(MSG_LITERAL_ARRAY_LENGTH, line);
+    }
+    $if (nd_get(node, NF_KIND) == ND_ARRAY_REPEAT) {
+        mv_store(elem, nd_get(node, NF_A), line);
+        nd_set(node, NF_C, mt_size(elem));
+    } $else {
+        item <- nd_get(node, NF_A);
+        $while (item != 0) {
+            nd_set(item, NF_TYPE, elem);
+            nd_set(item, NF_B, index * mt_size(elem));
+            index <- index + 1;
+            item <- nd_get(item, NF_NEXT);
+        }
+    }
+    nd_set(node, NF_TYPE, tw);
+    $ret 0;
+}

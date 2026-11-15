@@ -1,0 +1,12 @@
+$struct:In { int64 u; int64 v; }
+$struct:Out { int64 tag; In inner; }
+$fn:"f"(In i) -> int64 {
+    i.u <- 0;
+    $ret i.v * 2 + i.u;
+}
+$fn:"main"() -> int64 {
+    $var: Out o <- Out { tag: 1, inner: In { u: 20, v: 30 } };
+    $var: &Out p <- &o;
+    $var: int64 r <- f(p.inner);
+    $ret r + o.inner.u + p.tag;
+}

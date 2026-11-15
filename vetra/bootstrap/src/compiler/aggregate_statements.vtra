@@ -3,9 +3,284 @@
 # OWNER bootstrap-parser
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements
 # PROVIDES aq_*
-# aggregate_statements.vtra : stores to struct targets, struct declarations, aggregate returns, enum switch checks (contract: LADDER_INTERFACES_C.md section 6). Placeholder until the owner fills it; the function below answers "not mine".
+# aggregate_statements.vtra : stores to struct fields and aggregate parameters, aggregate declarations, the enum switch and the operand rules of
+# conditions (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 7 and 10).
+# Every function answers "not mine" (zero, minus one for aq_var_init) when the level is zero or the feature is off. A store whose target is
+# a field, an aggregate parameter or a static is a ND_MEM_STORE (or ND_MEM_STORE_OP for a compound assignment of a scalar field) whose
+# target node is the ND_SFIELD, the ND_PARAM or the ND_DEREF of the static; a whole local aggregate is still a ND_ASSIGN of the earlier
+# levels. An aggregate local reserves its block of frame slots before its initializer is parsed (the walker allocates the block first), a
+# declaration that infers its type parses the initializer a second time once the type is known.
 
-# aq_field_assign(rec, line) -> 0 (placeholder).
+# aq_rooted(node) -> 1 when a field chain ends in an object in memory: a variable, a parameter, an element, a dereference or a static (a call
+# result or a literal is a temporary and no store target).
+$fn:"aq_rooted"(int64 node) -> int64 {
+    $var: int64 cur <- node;
+    $while (nd_get(cur, NF_KIND) == ND_SFIELD) {
+        cur <- nd_get(cur, NF_A);
+    }
+    $ret ae_is_lvalue(cur);
+}
+
+# aq_store(expr, line) -> the store statement for a target of this rung, the cursor on  <-  or on a compound assignment operator: a struct
+# field, an aggregate parameter or a static. 0 for every other target (the memory rules and the level-zero error follow).
+$fn:"aq_store"(int64 expr, int64 line) -> int64 {
+    $var: int64 kind <- nd_get(expr, NF_KIND);
+    $var: int64 mine <- 0;
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == ND_SFIELD && ag_values() != 0 && aq_rooted(expr) != 0) {
+        mine <- 1;
+    }
+    $if (kind == ND_PARAM && ag_values() != 0 && mt_is_aggregate(nd_get(expr, NF_TYPE)) != 0) {
+        mine <- 1;
+    }
+    $if (kind == ND_DEREF && lv_on(FT_STATICS) != 0 && nd_get(nd_get(expr, NF_A), NF_KIND) == ND_BUF) {
+        mine <- 1;
+    }
+    $if (mine == 0) {
+        $ret 0;
+    }
+    $if (tc_kind() == TK_OP_ASSIGN) {
+        $ret xq_store_plain(expr, line);
+    }
+    $ret xq_store_op(expr, line);
+}
+
+# aq_generic(line) -> the store statement that starts at the identifier under the cursor: the whole target chain is read as an expression, then
+# the store is built from it. Anything that is no store target is "the left side of <- must be a variable or a struct field".
+$fn:"aq_generic"(int64 line) -> int64 {
+    $var: int64 expr <- pe_expr();
+    $var: int64 st <- 0;
+    $if (tc_kind() == TK_OP_ASSIGN || xs_is_assop(tc_kind()) != 0) {
+        st <- xq_store(expr, line);
+        $if (st != 0) {
+            $ret st;
+        }
+    }
+    tc_fail(MSG_THE_LEFT_SIDE_OF_ARROW_MUST_BE_A_VARIABLE_OR_A_STRUCT_FIELD);
+    $ret 0;
+}
+
+# aq_field_assign(rec, line) -> the store node of  s . f <- e ;  with the cursor on the dot after the variable rec (a struct or &S variable
+# with struct values on); the whole chain  s . a . b <- e  and compound assignments are read through the expression rules. 0 otherwise.
 $fn:"aq_field_assign"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $if (ag_values() == 0 || ae_struct_of(tw) == 0) {
+        $ret 0;
+    }
+    tc_reset(tc_mark() - TOK_BYTES);
+    $ret aq_generic(line);
+}
+
+# aq_assign(form, rec, line) -> the store node for the statement forms that the earlier rules do not know, the cursor on the identifier: a
+# static (every form), a parameter of aggregate type  p <- e ; , a compound assignment on a field of a struct variable. 0 otherwise.
+$fn:"aq_assign"(int64 form, int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- 0;
+    $var: int64 kind <- sm_kind(rec);
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == SK_STATIC && lv_on(FT_STATICS) != 0) {
+        $ret aq_generic(line);
+    }
+    $if (ag_values() == 0 || (kind != SK_LOCAL && kind != SK_PARAM)) {
+        $ret 0;
+    }
+    tw <- sm_get(rec, SM_TYPE);
+    $if (form == 1 && kind == SK_PARAM && mt_is_aggregate(tw) != 0) {
+        $ret aq_generic(line);
+    }
+    $if (form == 4 && ae_struct_of(tw) != 0) {
+        $ret aq_generic(line);
+    }
+    $ret 0;
+}
+
+# aq_frame_check(tw, line) -> 0; an aggregate local over ARRAY_FRAME_MAX bytes is struct.frame (array.frame for an array) at the line.
+$fn:"aq_frame_check"(int64 tw, int64 line) -> int64 {
+    $if (mt_size(tw) > ARRAY_FRAME_MAX) {
+        $if (ty_kind(tw) == TY_STRUCT) {
+            dg_fail_id(MSG_STRUCT_FRAME_SIZE, line);
+        }
+        dg_fail_id(MSG_ARRAY_FRAME_SIZE, line);
+    }
+    $ret 0;
+}
+
+# aq_var_init(tw) -> the initializer node of a declaration of the type tw whose name was just consumed, 0 for a bare declaration (zero filled),
+# minus one when the type is no aggregate (the earlier rules read the initializer). The block of frame slots is reserved before the
+# initializer is parsed and left for the declaration parser in SL_AQ_SLOT.
+$fn:"aq_var_init"(int64 tw) -> int64 {
+    $var: int64 iline <- 0;
+    $var: int64 init <- 0;
+    $if (ag_values() == 0 || mt_is_aggregate(tw) == 0) {
+        $ret -1;
+    }
+    aq_frame_check(tw, xq_prev_line());
+    st_set(SL_AQ_SLOT, st_get(SL_FE_LOCALS));
+    st_set(SL_AQ_RESERVED, 1);
+    st_add(SL_FE_LOCALS, mt_slots(tw));
+    $if (tc_kind() == TK_OP_SEMI) {
+        $ret 0;
+    }
+    tc_expect(TK_OP_ASSIGN);
+    iline <- tc_line();
+    init <- pe_expr();
+    xe_store(tw, init, iline);
+    $ret init;
+}
+
+# aq_infer_open() -> 0; an inferred declaration is about to parse its initializer: remembers the cursor, the node region and the frame slots.
+$fn:"aq_infer_open"() -> int64 {
+    st_set(SL_AQ_MARK, tc_mark());
+    st_set(SL_AQ_NODES, ar_mark(RG_FN));
+    st_set(SL_AQ_LOCALS, st_get(SL_FE_LOCALS));
+    $ret 0;
+}
+
+# aq_infer_close(tw, nline) -> minus one when the inferred type tw is no aggregate (the parsed initializer stands), else the first slot of the
+# block now reserved for the variable: the initializer's nodes and slots are given back and the cursor returns to its first token, so that the
+# caller parses it again after the block (the walker allocates the variable's block first). A block over the frame limit is
+# struct.frame (array.frame) at the name.
+$fn:"aq_infer_close"(int64 tw, int64 nline) -> int64 {
+    $var: int64 slot <- 0;
+    $if (ag_values() == 0 || mt_is_aggregate(tw) == 0) {
+        $ret -1;
+    }
+    aq_frame_check(tw, nline);
+    ar_rewind(RG_FN, st_get(SL_AQ_NODES));
+    st_set(SL_FE_LOCALS, st_get(SL_AQ_LOCALS));
+    slot <- st_get(SL_FE_LOCALS);
+    st_add(SL_FE_LOCALS, mt_slots(tw));
+    tc_reset(st_get(SL_AQ_MARK));
+    $ret slot;
+}
+
+# aq_switch_enter(tw) -> the enum type word of the enclosing switch (0 for none); an enum scrutinee makes the labels of this switch enum
+# labels until aq_switch_leave restores the enclosing value.
+$fn:"aq_switch_enter"(int64 tw) -> int64 {
+    $var: int64 saved <- st_get(SL_AQ_SWENUM);
+    $if (ty_kind(tw) == TY_ENUM) {
+        st_set(SL_AQ_SWENUM, tw);
+    } $else {
+        st_set(SL_AQ_SWENUM, 0);
+    }
+    $ret saved;
+}
+
+# aq_switch_leave(saved) -> 0; the switch is over: the enclosing switch is current again.
+$fn:"aq_switch_leave"(int64 saved) -> int64 {
+    st_set(SL_AQ_SWENUM, saved);
+    $ret 0;
+}
+
+# aq_switch_type(tw) -> the type word that the integer lowering of the switch uses: the underlying integer type of an enum, tw otherwise.
+$fn:"aq_switch_type"(int64 tw) -> int64 {
+    $if (ty_kind(tw) == TY_ENUM) {
+        $ret ag_enum_under(tw);
+    }
+    $ret tw;
+}
+
+# aq_enum_label(sw, arm, last, sgn) -> the ND_CASE_LABEL node of  Name :: Variant  at the cursor for a switch over the enum SL_AQ_SWENUM,
+# appended to the labels of the arm (last is the arm's last label or 0). Anything else (an integer, a variant of another enum, a range) is
+# switch.enum.label at the first token of the label; a label repeated is the duplicate label message of level 1a.
+$fn:"aq_enum_label"(int64 sw, int64 arm, int64 last, int64 sgn) -> int64 {
+    $var: int64 lline <- tc_line();
+    $var: int64 erec <- ag_enum_symbol(st_get(SL_AQ_SWENUM));
+    $var: int64 vrec <- 0;
+    $var: int64 val <- 0;
+    $var: int64 lab <- 0;
+    $if (tc_kind() != TK_IDENT || tc_peek() != TK_OP_SCOPE || ag_enum_find(tc_value(), tc_ptr(), tc_len()) != erec) {
+        dg_fail_id(MSG_SWITCH_ENUM_LABEL, lline);
+    }
+    tc_next();
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(MSG_ENUM_UNKNOWN_VARIANT);
+    }
+    tc_next();
+    val <- ag_enum_value(vrec);
+    $if (tc_kind() == TK_OP_DOTDOT) {
+        dg_fail_id(MSG_SWITCH_ENUM_LABEL, lline);
+    }
+    $if (xs_clear(val, val, sgn) == 0 && xs_overlap(sw, val, val, sgn) != 0) {
+        dg_fail_id(MSG_CASE_OVERLAP, lline);
+    }
+    xs_span(val, val, sgn);
+    lab <- nd_new_full(ND_CASE_LABEL, lline, 0, val, val, sgn);
+    $if (last == 0) {
+        nd_set(arm, NF_A, lab);
+    } $else {
+        nd_set(last, NF_NEXT, lab);
+    }
+    $ret lab;
+}
+
+# aq_label_count(sw) -> the number of labels of every arm of the switch node.
+$fn:"aq_label_count"(int64 sw) -> int64 {
+    $var: int64 arm <- nd_get(sw, NF_B);
+    $var: int64 lab <- 0;
+    $var: int64 count <- 0;
+    $while (arm != 0) {
+        lab <- nd_get(arm, NF_A);
+        $while (lab != 0) {
+            count <- count + 1;
+            lab <- nd_get(lab, NF_NEXT);
+        }
+        arm <- nd_get(arm, NF_NEXT);
+    }
+    $ret count;
+}
+
+# aq_switch_enum(sw, kind) -> 0; after the last arm of a switch over an enum, the cursor on the closing brace: without an else arm every
+# variant must have a label (the labels are distinct), else switch.enum.missing at the closing brace.
+$fn:"aq_switch_enum"(int64 sw, int64 kind) -> int64 {
+    $var: int64 etw <- st_get(SL_AQ_SWENUM);
+    $if (etw == 0 || nd_get(sw, NF_C) != 0) {
+        $ret 0;
+    }
+    $if (aq_label_count(sw) < ag_enum_count(ag_enum_symbol(etw))) {
+        dg_fail_id(MSG_SWITCH_ENUM_MISSING, tc_line());
+    }
+    $ret 0;
+}
+
+# aq_cond_check(node, line) -> 0; a condition of struct or enum type is struct.operand or enum.operator at the first token of the condition; a
+# pending array literal is literal.array.context.
+$fn:"aq_cond_check"(int64 node, int64 line) -> int64 {
+    $var: int64 kind <- ty_kind(nd_get(node, NF_TYPE));
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $if (kind == TY_STRUCT && ag_values() != 0) {
+        dg_fail_id(MSG_STRUCT_OPERAND, line);
+    }
+    $if (kind == TY_ENUM) {
+        dg_fail_id(MSG_ENUM_OPERATOR, line);
+    }
+    $if (kind == TY_ARRLIT) {
+        dg_fail_id(MSG_LITERAL_ARRAY_CONTEXT, nd_get(node, NF_LINE));
+    }
+    $ret 0;
+}
+
+# aq_logical_check(left, right, line) -> 0; the operands of && and || have the rules of a condition, reported at the operator.
+$fn:"aq_logical_check"(int64 left, int64 right, int64 line) -> int64 {
+    aq_cond_check(left, line);
+    aq_cond_check(right, line);
+    $ret 0;
+}
+
+# aq_context_check(node) -> 0; an array literal used as an expression statement meets no store site: literal.array.context.
+$fn:"aq_context_check"(int64 node) -> int64 {
+    $if (lv_level() != 0 && ty_kind(nd_get(node, NF_TYPE)) == TY_ARRLIT) {
+        dg_fail_id(MSG_LITERAL_ARRAY_CONTEXT, nd_get(node, NF_LINE));
+    }
     $ret 0;
 }

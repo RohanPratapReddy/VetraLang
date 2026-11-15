@@ -32,6 +32,9 @@ $fn:"xw_expr"(int64 node) -> int64 {
     $if (nd_get(node, NF_KIND) >= ND_MEM_FIRST && nd_get(node, NF_KIND) < ND_MEM_END) {
         $ret xy_expr(node);
     }
+    $if (nd_get(node, NF_KIND) >= ND_AGG_FIRST && nd_get(node, NF_KIND) < ND_AGG_END) {
+        $ret xz_expr(node);
+    }
     $if (st_get(SL_LANG) < 1 || nd_get(node, NF_KIND) != ND_CAST) {
         $ret 0;
     }
@@ -47,6 +50,9 @@ $fn:"xw_call"(int64 node) -> int64 {
     $var: int64 arg <- nd_get(node, NF_B);
     $if (st_get(SL_LANG) < 1) {
         $ret 0;
+    }
+    $if (xz_call(node) != 0) {
+        $ret 1;
     }
     $if (xy_call(node) != 0) {
         $ret 1;
@@ -176,6 +182,9 @@ $fn:"xw_stmt"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, NF_KIND);
     $if (kind >= ND_MEM_FIRST && kind < ND_MEM_END) {
         $ret xy_stmt(node);
+    }
+    $if (kind >= ND_AGG_FIRST && kind < ND_AGG_END) {
+        $ret xz_stmt(node);
     }
     $if (st_get(SL_LANG) < 1 || kind < ND_LOOP || kind > ND_UNREACHABLE) {
         $ret 0;

@@ -50,7 +50,7 @@ if unit sized_probe sized_integers,units_loader "$HERE/probes/sized_probe.vtra";
 fi
 
 # ---- constants_evaluator and the pre-scan: random constant expressions against the awk model, blocks used before their declaration ----
-if unit const_probe prescan,constants_evaluator,memory_types,sized_integers,units_loader "$HERE/probes/const_probe.vtra"; then
+if unit const_probe prescan,constants_evaluator,memory_types,sized_integers,units_loader,aggregate_types,aggregate_conversions "$HERE/../aggregate_types/probes/forward_stubs.vtra" "$HERE/probes/const_probe.vtra"; then
     for seed in 1 2 3 4 5 6 7 8; do
         awk -f "$ARITH" -f "$MODEL" -f "$GEN/exprgen.awk" -f "$HERE/oracle/const_unit.awk" -v SRC="$D/const$seed.src" -v WANT="$D/const$seed.want" -v CONSTS="$PARTS/constants.tbl" -v SEED=$seed -v GROUPS=60 /dev/null
         timeout 60 "$B/const_probe" "$D/const$seed.src" > "$W/const$seed.got" 2> "$W/const$seed.err" || t_fail "const_random_$seed" "probe exited $?: $(head -c 200 "$W/const$seed.err")"

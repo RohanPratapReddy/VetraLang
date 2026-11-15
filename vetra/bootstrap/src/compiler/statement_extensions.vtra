@@ -154,7 +154,7 @@ $fn:"xs_for"() -> int64 {
 
 # xs_switch_ok(kind) -> 1 when a value of the kind may be switched on: an integer, bool, ptr or a literal.
 $fn:"xs_switch_ok"(int64 kind) -> int64 {
-    $ret sz_is_int(kind) != 0 || kind == TY_BOOL || kind == TY_PTR || kind == TY_LIT;
+    $ret sz_is_int(kind) != 0 || kind == TY_BOOL || kind == TY_PTR || kind == TY_LIT || (kind == TY_ENUM && lv_on(FT_ENUMS) != 0);
 }
 
 # xs_overlap(sw, lo, hi, sgn) -> 1 when the range lo .. hi shares a value with a label of any arm parsed so far (the arm being built
@@ -206,6 +206,9 @@ $fn:"xs_span"(int64 lo, int64 hi, int64 sgn) -> int64 {
 # (last is the arm's last label or zero). Checked in token order: the low value against the type of the scrutinee, then the high value,
 # then an empty range, then overlap with every earlier label.
 $fn:"xs_label"(int64 sw, int64 arm, int64 last, int64 kind, int64 sgn) -> int64 {
+    $if (st_get(SL_AQ_SWENUM) != 0) {
+        $ret aq_enum_label(sw, arm, last, sgn);
+    }
     $var: int64 lline <- tc_line();
     $var: int64 hline <- 0;
     $var: int64 lo <- ce_expr();
@@ -322,6 +325,7 @@ $fn:"xs_switch"() -> int64 {
     $var: int64 scrut <- 0;
     $var: int64 tw <- 0;
     $var: int64 sw <- 0;
+    $var: int64 saved <- 0;
     tc_next();
     tc_expect(TK_OP_LPAREN);
     sline <- tc_line();
@@ -333,11 +337,15 @@ $fn:"xs_switch"() -> int64 {
     $if (ty_kind(tw) == TY_LIT) {
         tw <- TY_INT64;
     }
+    saved <- aq_switch_enter(tw);
+    tw <- aq_switch_type(tw);
     tc_expect(TK_OP_RPAREN);
     tc_expect(TK_OP_LBRACE);
     sw <- nd_new_full(ND_SWITCH, line, tw, scrut, 0, 0);
     st_set(SL_XS_ANY, 0);
     xs_arms(sw, ty_kind(tw));
+    aq_switch_enum(sw, ty_kind(tw));
+    aq_switch_leave(saved);
     tc_expect(TK_OP_RBRACE);
     $ret sw;
 }
@@ -406,7 +414,7 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
     $if (kind == TK_KW_CASE && lv_on(FT_SWITCH) != 0) {
         tc_fail(MSG_CASE_OUTSIDE_SWITCH);
     }
-    $if (kind == TK_KW_CONST || kind == TK_KW_IMPORT || kind == TK_KW_EXPORT || kind == TK_KW_LANG) {
+    $if (kind == TK_KW_CONST || kind == TK_KW_IMPORT || kind == TK_KW_EXPORT || kind == TK_KW_LANG || kind == TK_KW_STATIC || kind == TK_KW_ENUM) {
         tc_fail(MSG_DECLARATIONS_ARE_NOT_ALLOWED_INSIDE_A_FUNCTION_BODY);
     }
     $ret 0;
@@ -416,6 +424,9 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
 # literal; a value without a type (a call of a void function) is "void is not a valid variable type" at the line of the value.
 $fn:"xs_infer"(int64 node, int64 line) -> int64 {
     $var: int64 tw <- nd_get(node, NF_TYPE);
+    $if (ty_kind(tw) == TY_ARRLIT) {
+        dg_fail_id(MSG_LITERAL_ARRAY_CONTEXT, nd_get(node, NF_LINE));
+    }
     $if (ty_kind(tw) == TY_LIT) {
         $ret TY_INT64;
     }
@@ -436,12 +447,15 @@ $fn:"xs_var"(int64 line) -> int64 {
     $var: int64 init <- 0;
     $var: int64 tw <- 0;
     $var: int64 rec <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 slot <- 0;
     $if (lv_on(FT_INFERENCE) == 0 || tc_kind() != TK_IDENT || tc_peek() != TK_OP_ASSIGN) {
         $ret 0;
     }
     hash <- tc_value();
     name <- tc_ptr();
     len <- tc_len();
+    nline <- tc_line();
     $if (ty_resolve(hash, name, len) != 0) {
         $ret 0;
     }
@@ -451,12 +465,21 @@ $fn:"xs_var"(int64 line) -> int64 {
     tc_next();
     tc_next();
     vline <- tc_line();
+    aq_infer_open();
     init <- pe_expr();
     tw <- xs_infer(init, vline);
+    slot <- aq_infer_close(tw, nline);
+    $if (slot >= 0) {
+        init <- pe_expr();
+    }
     rec <- sm_local_insert(SK_LOCAL, hash, name, len);
-    sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
+    $if (slot >= 0) {
+        sm_set(rec, SM_ADDR, slot);
+    } $else {
+        sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
+        st_add(SL_FE_LOCALS, mt_slots(tw));
+    }
     sm_set(rec, SM_TYPE, tw);
-    st_add(SL_FE_LOCALS, mt_slots(tw));
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(ND_VAR, line, tw, sm_get(rec, SM_ADDR), init, 0);
 }

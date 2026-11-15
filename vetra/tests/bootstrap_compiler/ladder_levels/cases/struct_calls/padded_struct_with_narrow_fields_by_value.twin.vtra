@@ -1,0 +1,25 @@
+$buf[uint8:24] m;
+$buf[uint8:24] pc;
+$buf[uint8:24] tmp;
+$fn:"cp"(ptr d, ptr s, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(d + i, load_i64(s + i)); i <- i + 8; }
+    $ret 0;
+}
+$fn:"f"(ptr p) -> int64 {
+    store_u8(p, 200);
+    $ret load_u8(p) + load_i64(p + 8) + load_u8(p + 16) * 3;
+}
+$fn:"mk"(ptr out, int64 x) -> ptr {
+    store_u8(out, 1);
+    store_i64(out + 8, x);
+    store_u8(out + 16, 2);
+    $ret out;
+}
+$fn:"main"() -> int64 {
+    mk(tmp, 10);
+    cp(m, tmp, 24);
+    cp(pc, m, 24);
+    $var: int64 r <- f(pc);
+    $ret r + load_u8(m) + load_u8(m + 16) * 4;
+}

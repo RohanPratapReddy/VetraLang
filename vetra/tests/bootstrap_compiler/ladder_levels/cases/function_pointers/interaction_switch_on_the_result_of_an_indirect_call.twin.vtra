@@ -1,0 +1,24 @@
+$fn:"add_one"(int64 x) -> int64 { $ret x + 1; }
+$fn:"double_it"(int64 x) -> int64 { $ret x * 2; }
+$fn:"square"(int64 x) -> int64 { $ret x * x; }
+$fn:"triple_plus_one"(int64 x) -> int64 { $ret x * 3 + 1; }
+$fn:"call"(int64 sel, int64 x) -> int64 {
+    $if (sel == 0) { $ret add_one(x); }
+    $if (sel == 1) { $ret double_it(x); }
+    $if (sel == 2) { $ret square(x); }
+    $if (sel == 3) { $ret triple_plus_one(x); }
+    $ret 0 - 1;
+}
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 v <- call(2, 3);
+    $if (v == 6) { r <- 1; }
+    $else $if (v == 9) { r <- 2; }
+    $else $if (v == 12) { r <- 3; }
+    $else { r <- 4; }
+    v <- call(3, 3);
+    $if (v == 9) { r <- r + 10; }
+    $else $if (v == 10) { r <- r + 20; }
+    $else { r <- r + 30; }
+    $ret r;
+}

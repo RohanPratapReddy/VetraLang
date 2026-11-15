@@ -57,7 +57,9 @@ build_driver() {
         END { print "    $if (found == 0) { t_fail(\"unknown template name\"); }"
               print "    $if (n > 2 && size > 0) { em_put(at, t_hex(2), size); }"; print "    $ret 0;"; print "}" }' "$MEMORY_TABLE" > "$U/xv_dispatch.vtra" ||
         { t_fail build "memory dispatcher"; return 1; }
-    cat "$U/unit.vtra" "$U/main.vtra" "$U/xt_dispatch.vtra" "$U/xv_dispatch.vtra" > "$U/full.vtra"
+    # the start-up entry stub of static_data is a part the back end tests do not carry (it needs the front end): a hook that emits nothing
+    printf '$fn:"sd_emit_entry"() -> int64 {\n    $ret 0;\n}\n' > "$U/entry_stub.vtra"
+    cat "$U/unit.vtra" "$U/main.vtra" "$U/xt_dispatch.vtra" "$U/xv_dispatch.vtra" "$U/entry_stub.vtra" > "$U/full.vtra"
     if ! "$PRIMITIVE" "$U/full.vtra" -o "$T_DIR/driver" --arena-mb 48 > "$T_DIR/pc.out" 2> "$T_DIR/pc.err"; then
         t_fail build "the primitive compiler rejects the unit: $(head -c 300 "$T_DIR/pc.err")"; return 1
     fi
@@ -96,6 +98,8 @@ else t_pass generator_tamper; fi
 # ================================================================= language level 1a: ladder table, templates, hook scripts
 . "$HERE/ladder_group.sh"
 . "$HERE/memory_group.sh"
+. "$HERE/aggregate_group.sh"
+if [ -n "${AGGREGATE_ONLY:-}" ]; then t_summary; [ "$T_FAIL" = 0 ]; exit $?; fi
 if [ -n "${MEMORY_ONLY:-}" ]; then t_summary; [ "$T_FAIL" = 0 ]; exit $?; fi
 
 # ================================================================= template rows: every row of the table, byte for byte
