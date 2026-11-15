@@ -1,0 +1,666 @@
+$lang: 1;
+# codec.vtra : charset codecs with error policies and the incremental decoder (doc sections 4.3 and 11.1, `UnicodeTranscoder`, `IncrementalDecoder`).
+# Charsets: UTF-8, UTF-16 and UTF-32 (little and big endian, and the BOM sniffing labels utf-16 and utf-32), US-ASCII and the 28 single
+# byte charsets of charset_tables.vtra. The multi byte legacy charsets (gbk, gb18030, big5, euc-jp, iso-2022-jp, shift_jis, euc-kr) are not provided.
+#
+#   ENC_POLICY_STRICT 0, ENC_POLICY_IGNORE 1, ENC_POLICY_REPLACE 2, ENC_POLICY_BACKSLASH_REPLACE 3, ENC_POLICY_SURROGATE_ESCAPE 4
+#   enc_charset_lookup(&[uint8] label) -> int64        the charset id of a label (case and ASCII space insensitive), -1 when unknown
+#   enc_decode_policy(&[uint8] bytes, uint64 charset, uint64 policy, &[uint8] out, &uint64 written, &EncError e) -> int64
+#         decodes `bytes` of `charset` to UTF-8 in out (surrogateescape produces the three byte generalized form of U+DC80..U+DCFF);
+#         0 on success, -1 on failure: ENC_ERR_INVALID_UTF8_SEQUENCE at the first bad byte (strict), ENC_ERR_OUTPUT_BUFFER_TOO_SMALL,
+#         ENC_ERR_UNKNOWN_CHARSET. Malformed input follows the table of the document: ignore drops, replace emits U+FFFD once per maximal
+#         invalid subsequence, backslashreplace emits \xNN per bad byte, surrogateescape maps bytes 0x80..0xFF to U+DC80..U+DCFF.
+#   enc_encode_policy(&[uint8] text, uint64 charset, uint64 policy, &[uint8] out, &uint64 written, &EncError e) -> int64
+#         encodes UTF-8 text to the charset; a character the charset cannot represent is ENC_ERR_UNREPRESENTABLE_CHAR (strict), dropped (ignore),
+#         "?" (replace), \xNN \uNNNN \UNNNNNNNN in lowercase hex (backslashreplace), or the byte of a U+DC80..U+DCFF escape (surrogateescape).
+#         The utf-16 and utf-32 labels encode little endian without a byte order mark.
+#   $struct:IncDec { charset policy pending npend sniffed bytes }       incremental decoder: a partial code point at the end of a chunk is kept
+#   enc_incdec_init(&IncDec d, uint64 charset, uint64 policy) -> int64   0, or -1 for a charset id that does not exist
+#   enc_incdec_decode(&IncDec d, &[uint8] chunk, bool final, &[uint8] out, &uint64 written, &EncError e) -> int64
+#         the concatenation of the outputs over all chunks equals enc_decode_policy of the concatenated input; with final = true a partial code point
+#         is handled by the policy (strict: ENC_ERR_INCOMPLETE_MULTIBYTE_EOF)
+#   enc_incdec_pending(&IncDec d) -> uint64           buffered bytes (0..7)
+#   enc_incdec_reset(&IncDec d)
+
+$import: ./failures;
+$import: ./unicode;
+$import: ./charset_tables;
+
+$const: uint64 ENC_POLICY_STRICT <- 0;
+$const: uint64 ENC_POLICY_IGNORE <- 1;
+$const: uint64 ENC_POLICY_REPLACE <- 2;
+$const: uint64 ENC_POLICY_BACKSLASH_REPLACE <- 3;
+$const: uint64 ENC_POLICY_SURROGATE_ESCAPE <- 4;
+
+$fn:"enc_charset_exists"(uint64 cs) -> bool {
+    $ret cs <= ENC_CS_ASCII || (cs >= ENC_CS_SINGLE_BASE && cs < ENC_CS_SINGLE_BASE + ENC_CS_SINGLE_COUNT);
+}
+
+# enc_label_norm(label, out) -> length of the lowercase label without ASCII white space, in out (at most 64 bytes)
+$fn:"enc_label_norm"(&[uint8] label, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $for (b in label) {
+        c <- b as uint64;
+        $if (c != ' ' && c != 9 && c != 10 && c != 13 && c != 12) {
+            $if (c >= 'A' && c <= 'Z') {
+                c <- c + 32;
+            }
+            $if (n >= out.len) {
+                $ret out.len + 1;
+            }
+            out[n] <- c as uint8;
+            n += 1;
+        }
+    }
+    $ret n;
+}
+
+$fn:"enc_label_equals"(&[uint8] norm, uint64 n, str word) -> bool {
+    $var: uint64 i <- 0;
+    $if (word.len != n) {
+        $ret false;
+    }
+    $while (i < n) {
+        $if (norm[i] != word[i]) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"enc_charset_lookup"(&[uint8] label) -> int64 {
+    $var: Arr[uint8:64] norm;
+    $var: uint64 n <- enc_label_norm(label, norm[0:64]);
+    $var: str table <- enc_cs_labels();
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 eq <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ok <- 0;
+    $if (n > 64 || n == 0) {
+        $ret -1;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-8") || enc_label_equals(norm[0:64], n, "utf8") || enc_label_equals(norm[0:64], n, "unicode-1-1-utf-8")) {
+        $ret ENC_CS_UTF8 as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-16le") || enc_label_equals(norm[0:64], n, "utf16le")) {
+        $ret ENC_CS_UTF16_LE as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-16be") || enc_label_equals(norm[0:64], n, "utf16be")) {
+        $ret ENC_CS_UTF16_BE as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-16") || enc_label_equals(norm[0:64], n, "utf16")) {
+        $ret ENC_CS_UTF16 as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-32le") || enc_label_equals(norm[0:64], n, "utf32le")) {
+        $ret ENC_CS_UTF32_LE as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-32be") || enc_label_equals(norm[0:64], n, "utf32be")) {
+        $ret ENC_CS_UTF32_BE as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "utf-32") || enc_label_equals(norm[0:64], n, "utf32")) {
+        $ret ENC_CS_UTF32 as int64;
+    }
+    $if (enc_label_equals(norm[0:64], n, "us-ascii") || enc_label_equals(norm[0:64], n, "ascii") || enc_label_equals(norm[0:64], n, "ansi_x3.4-1968")
+        || enc_label_equals(norm[0:64], n, "iso646-us") || enc_label_equals(norm[0:64], n, "us")) {
+        $ret ENC_CS_ASCII as int64;
+    }
+    $while (at < table.len) {
+        start <- at;
+        $while (table[at] != '=') {
+            at += 1;
+        }
+        eq <- at;
+        at += 1;
+        idx <- 0;
+        $while (table[at] != ';') {
+            idx <- idx * 10 + (table[at] as uint64 - '0');
+            at += 1;
+        }
+        at += 1;
+        $if (eq - start == n) {
+            ok <- 1;
+            j <- 0;
+            $while (j < n) {
+                $if (table[start + j] != norm[j]) {
+                    ok <- 0;
+                }
+                j += 1;
+            }
+            $if (ok == 1) {
+                $ret (ENC_CS_SINGLE_BASE + idx) as int64;
+            }
+        }
+    }
+    $ret -1;
+}
+
+# enc_cs_is_utf16(cs), enc_cs_is_utf32(cs), enc_cs_big_endian(cs)
+$fn:"enc_cs_is_utf16"(uint64 cs) -> bool {
+    $ret cs == ENC_CS_UTF16_LE || cs == ENC_CS_UTF16_BE || cs == ENC_CS_UTF16;
+}
+
+$fn:"enc_cs_is_utf32"(uint64 cs) -> bool {
+    $ret cs == ENC_CS_UTF32_LE || cs == ENC_CS_UTF32_BE || cs == ENC_CS_UTF32;
+}
+
+$fn:"enc_cs_is_big"(uint64 cs) -> bool {
+    $ret cs == ENC_CS_UTF16_BE || cs == ENC_CS_UTF32_BE;
+}
+
+# enc_cs_next(cs, d, at, &cp, &len) -> 0 ok, 1 ill formed (len bytes), 2 incomplete at the end (len bytes left); cs is a resolved charset
+$fn:"enc_cs_next"(uint64 cs, &[uint8] d, uint64 at, &uint64 cp, &uint64 len) -> int64 {
+    $var: uint64 n <- d.len - at;
+    $var: uint64 b <- d[at] as uint64;
+    $var: uint64 u <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 big <- 0;
+    $var: uint64 t <- 0;
+    $if (cs == ENC_CS_UTF8) {
+        $ret enc_utf8_next(d, at, cp, len);
+    }
+    *cp <- ENC_REPLACEMENT;
+    $if (enc_cs_is_big(cs)) {
+        big <- 1;
+    }
+    $if (enc_cs_is_utf16(cs)) {
+        $if (n < 2) {
+            *len <- n;
+            $ret 2;
+        }
+        $if (big == 1) { u <- (b <&s 8) | (d[at + 1] as uint64); } $else { u <- b | ((d[at + 1] as uint64) <&s 8); }
+        *len <- 2;
+        $if (u < 0xD800 || u > 0xDFFF) {
+            *cp <- u;
+            $ret 0;
+        }
+        $if (u >= 0xDC00) {
+            $ret 1;
+        }
+        $if (n < 4) {
+            *len <- n;
+            $ret 2;
+        }
+        $if (big == 1) { v <- ((d[at + 2] as uint64) <&s 8) | (d[at + 3] as uint64); } $else { v <- (d[at + 2] as uint64) | ((d[at + 3] as uint64) <&s 8); }
+        $if (v < 0xDC00 || v > 0xDFFF) {
+            $ret 1;
+        }
+        *cp <- 0x10000 + ((u - 0xD800) <&s 10) + (v - 0xDC00);
+        *len <- 4;
+        $ret 0;
+    }
+    $if (enc_cs_is_utf32(cs)) {
+        $if (n < 4) {
+            *len <- n;
+            $ret 2;
+        }
+        $if (big == 1) {
+            v <- (b <&s 24) | ((d[at + 1] as uint64) <&s 16) | ((d[at + 2] as uint64) <&s 8) | (d[at + 3] as uint64);
+        } $else {
+            v <- b | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+        }
+        *len <- 4;
+        $if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
+            $ret 1;
+        }
+        *cp <- v;
+        $ret 0;
+    }
+    *len <- 1;
+    $if (b < 0x80) {
+        *cp <- b;
+        $ret 0;
+    }
+    $if (cs == ENC_CS_ASCII) {
+        $ret 1;
+    }
+    t <- enc_cs_table_value(cs - ENC_CS_SINGLE_BASE, b);
+    $if (t == 0xFFFF) {
+        $ret 1;
+    }
+    *cp <- t;
+    $ret 0;
+}
+
+$struct:EncSink {
+    &[uint8] out;
+    uint64 w;
+    uint64 full;
+}
+
+$fn:"enc_sink_byte"(&EncSink s, uint64 b) {
+    $if (s.w >= s.out.len) {
+        s.full <- 1;
+        $ret;
+    }
+    s.out[s.w] <- b as uint8;
+    s.w <- s.w + 1;
+    $ret;
+}
+
+$fn:"enc_sink_cp"(&EncSink s, uint64 cp) {
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    n <- enc_utf8_encode_raw(cp, tmp[0:4], 0);
+    $if (s.w + n > s.out.len) {
+        s.full <- 1;
+        $ret;
+    }
+    $while (i < n) {
+        s.out[s.w + i] <- tmp[i];
+        i += 1;
+    }
+    s.w <- s.w + n;
+    $ret;
+}
+
+$fn:"enc_hex_digit"(uint64 v) -> uint64 {
+    $if (v < 10) {
+        $ret '0' + v;
+    }
+    $ret 'a' + v - 10;
+}
+
+# enc_sink_hex(s, v, digits): lowercase hexadecimal with exactly `digits` digits
+$fn:"enc_sink_hex"(&EncSink s, uint64 v, uint64 digits) {
+    $var: uint64 i <- digits;
+    $while (i > 0) {
+        i -= 1;
+        enc_sink_byte(s, enc_hex_digit((v >&s (i * 4)) & 15));
+    }
+    $ret;
+}
+
+# enc_bad_decode(sink, policy, d, at, len, incomplete, e) -> 0, or -1 for the strict policy (error recorded)
+$fn:"enc_bad_decode"(&EncSink s, uint64 policy, &[uint8] d, uint64 at, uint64 len, bool incomplete, &EncError e) -> int64 {
+    $var: uint64 i <- 0;
+    $if (policy == ENC_POLICY_STRICT) {
+        enc_error_set(e, ENC_ERR_INVALID_UTF8_SEQUENCE, at);
+        $ret -1;
+    }
+    $if (policy == ENC_POLICY_IGNORE) {
+        $ret 0;
+    }
+    $if (policy == ENC_POLICY_REPLACE) {
+        enc_sink_cp(s, ENC_REPLACEMENT);
+        $ret 0;
+    }
+    $while (i < len) {
+        $if (policy == ENC_POLICY_BACKSLASH_REPLACE) {
+            enc_sink_byte(s, '\\' as uint64);
+            enc_sink_byte(s, 'x' as uint64);
+            enc_sink_hex(s, d[at + i] as uint64, 2);
+        } $else $if (d[at + i] >= 0x80) {
+            enc_sink_cp(s, 0xDC00 + (d[at + i] as uint64));
+        } $else {
+            enc_sink_cp(s, d[at + i] as uint64);
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"enc_resolve_decode"(uint64 cs, &[uint8] bytes, &uint64 skip) -> uint64 {
+    $var: uint64 bomlen <- 0;
+    $var: int64 found <- 0;
+    *skip <- 0;
+    $if (cs == ENC_CS_UTF16) {
+        found <- enc_detect_bom(bytes, &bomlen);
+        $if (found == ENC_CS_UTF16_LE as int64 || found == ENC_CS_UTF16_BE as int64) {
+            *skip <- bomlen;
+            $ret found as uint64;
+        }
+        $ret ENC_CS_UTF16_LE;
+    }
+    $if (cs == ENC_CS_UTF32) {
+        found <- enc_detect_bom(bytes, &bomlen);
+        $if (found == ENC_CS_UTF32_LE as int64 || found == ENC_CS_UTF32_BE as int64) {
+            *skip <- bomlen;
+            $ret found as uint64;
+        }
+        $ret ENC_CS_UTF32_LE;
+    }
+    $ret cs;
+}
+
+$fn:"enc_decode_policy"(&[uint8] bytes, uint64 charset, uint64 policy, &[uint8] out, &uint64 written, &EncError e) -> int64 {
+    $var: EncSink s;
+    $var: uint64 skip <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 st <- 0;
+    *written <- 0;
+    $if (!enc_charset_exists(charset)) {
+        enc_error_set(e, ENC_ERR_UNKNOWN_CHARSET, 0);
+        $ret -1;
+    }
+    cs <- enc_resolve_decode(charset, bytes, &skip);
+    s.out <- out;
+    s.w <- 0;
+    s.full <- 0;
+    at <- skip;
+    $while (at < bytes.len) {
+        st <- enc_cs_next(cs, bytes, at, &cp, &len);
+        $if (st == 0) {
+            enc_sink_cp(&s, cp);
+        } $else {
+            $if (enc_bad_decode(&s, policy, bytes, at, len, st == 2, e) != 0) {
+                $ret -1;
+            }
+        }
+        $if (s.full != 0) {
+            enc_error_set(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, at);
+            $ret -1;
+        }
+        at <- at + len;
+    }
+    *written <- s.w;
+    $ret 0;
+}
+
+# enc_put_unit(sink, cs, cp): one code point in the unit form of a UTF charset (little or big endian); 1 on success
+$fn:"enc_put_utf"(&EncSink s, uint64 cs, uint64 cp) {
+    $var: uint64 big <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 v <- 0;
+    $if (enc_cs_is_big(cs)) {
+        big <- 1;
+    }
+    $if (enc_cs_is_utf32(cs)) {
+        $if (big == 1) {
+            enc_sink_byte(s, (cp >&s 24) & 255); enc_sink_byte(s, (cp >&s 16) & 255); enc_sink_byte(s, (cp >&s 8) & 255); enc_sink_byte(s, cp & 255);
+        } $else {
+            enc_sink_byte(s, cp & 255); enc_sink_byte(s, (cp >&s 8) & 255); enc_sink_byte(s, (cp >&s 16) & 255); enc_sink_byte(s, (cp >&s 24) & 255);
+        }
+        $ret;
+    }
+    $if (cp >= 0x10000) {
+        u <- 0xD800 + ((cp - 0x10000) >&s 10);
+        v <- 0xDC00 + ((cp - 0x10000) & 0x3FF);
+    } $else {
+        u <- cp;
+        v <- 0;
+    }
+    $if (big == 1) { enc_sink_byte(s, u >&s 8); enc_sink_byte(s, u & 255); } $else { enc_sink_byte(s, u & 255); enc_sink_byte(s, u >&s 8); }
+    $if (cp >= 0x10000) {
+        $if (big == 1) { enc_sink_byte(s, v >&s 8); enc_sink_byte(s, v & 255); } $else { enc_sink_byte(s, v & 255); enc_sink_byte(s, v >&s 8); }
+    }
+    $ret;
+}
+
+# enc_single_byte_of(cs, cp) -> the byte of the charset for the code point, or 256 when it has none
+$fn:"enc_single_byte_of"(uint64 cs, uint64 cp) -> uint64 {
+    $var: uint64 b <- 128;
+    $if (cp < 0x80) {
+        $ret cp;
+    }
+    $if (cs == ENC_CS_ASCII) {
+        $ret 256;
+    }
+    $while (b < 256) {
+        $if (enc_cs_table_value(cs - ENC_CS_SINGLE_BASE, b) == cp) {
+            $ret b;
+        }
+        b += 1;
+    }
+    $ret 256;
+}
+
+$fn:"enc_encode_policy"(&[uint8] text, uint64 charset, uint64 policy, &[uint8] out, &uint64 written, &EncError e) -> int64 {
+    $var: EncSink s;
+    $var: uint64 cs <- charset;
+    $var: uint64 at <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 unrep <- 0;
+    *written <- 0;
+    $if (!enc_charset_exists(charset)) {
+        enc_error_set(e, ENC_ERR_UNKNOWN_CHARSET, 0);
+        $ret -1;
+    }
+    $if (cs == ENC_CS_UTF16) { cs <- ENC_CS_UTF16_LE; }
+    $if (cs == ENC_CS_UTF32) { cs <- ENC_CS_UTF32_LE; }
+    s.out <- out;
+    s.w <- 0;
+    s.full <- 0;
+    $while (at < text.len) {
+        st <- enc_utf8_next(text, at, &cp, &len);
+        $if (st != 0) {
+            $if (policy == ENC_POLICY_SURROGATE_ESCAPE && text.len - at >= 3 && text[at] == 0xED && text[at + 1] >= 0xB2 && text[at + 1] <= 0xB3 && enc_utf8_cont(text[at + 2] as uint64)) {
+                cp <- 0xD000 + ((text[at + 1] as uint64 & 0x3F) <&s 6) + (text[at + 2] as uint64 & 0x3F);
+                len <- 3;
+            } $else {
+                enc_error_set(e, ENC_ERR_INVALID_UTF8_SEQUENCE, at);
+                $ret -1;
+            }
+        }
+        unrep <- 0;
+        $if (cs == ENC_CS_UTF8) {
+            $if (cp >= 0xDC80 && cp <= 0xDCFF) {
+                $if (policy == ENC_POLICY_SURROGATE_ESCAPE) {
+                    enc_sink_byte(&s, cp - 0xDC00);
+                } $else {
+                    unrep <- 1;
+                }
+            } $else {
+                enc_sink_cp(&s, cp);
+            }
+        } $else $if (enc_cs_is_utf16(cs) || enc_cs_is_utf32(cs)) {
+            $if (cp >= 0xD800 && cp <= 0xDFFF) {
+                unrep <- 1;
+            } $else {
+                enc_put_utf(&s, cs, cp);
+            }
+        } $else {
+            $if (cp >= 0xDC80 && cp <= 0xDCFF && policy == ENC_POLICY_SURROGATE_ESCAPE) {
+                enc_sink_byte(&s, cp - 0xDC00);
+            } $else {
+                b <- enc_single_byte_of(cs, cp);
+                $if (b < 256) {
+                    enc_sink_byte(&s, b);
+                } $else {
+                    unrep <- 1;
+                }
+            }
+        }
+        $if (unrep == 1) {
+            $if (policy == ENC_POLICY_STRICT) {
+                enc_error_set(e, ENC_ERR_UNREPRESENTABLE_CHAR, at);
+                $ret -1;
+            }
+            $if (policy == ENC_POLICY_REPLACE) {
+                enc_sink_byte(&s, '?' as uint64);
+            }
+            $if (policy == ENC_POLICY_BACKSLASH_REPLACE) {
+                enc_sink_byte(&s, '\\' as uint64);
+                $if (cp < 0x100) {
+                    enc_sink_byte(&s, 'x' as uint64); enc_sink_hex(&s, cp, 2);
+                } $else $if (cp < 0x10000) {
+                    enc_sink_byte(&s, 'u' as uint64); enc_sink_hex(&s, cp, 4);
+                } $else {
+                    enc_sink_byte(&s, 'U' as uint64); enc_sink_hex(&s, cp, 8);
+                }
+            }
+        }
+        $if (s.full != 0) {
+            enc_error_set(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, at);
+            $ret -1;
+        }
+        at <- at + len;
+    }
+    *written <- s.w;
+    $ret 0;
+}
+
+$struct:IncDec {
+    uint64 charset;
+    uint64 policy;
+    Arr[uint8:8] pending;
+    uint64 npend;
+    uint64 sniffed;
+    uint64 bytes;
+}
+
+$fn:"enc_incdec_init"(&IncDec d, uint64 charset, uint64 policy) -> int64 {
+    $if (!enc_charset_exists(charset)) {
+        $ret -1;
+    }
+    d.charset <- charset;
+    d.policy <- policy;
+    d.npend <- 0;
+    d.sniffed <- 0;
+    d.bytes <- 0;
+    $if (charset != ENC_CS_UTF16 && charset != ENC_CS_UTF32) {
+        d.sniffed <- 1;
+    }
+    $ret 0;
+}
+
+$fn:"enc_incdec_reset"(&IncDec d) {
+    $var: uint64 charset <- d.charset;
+    enc_incdec_init(d, charset, d.policy);
+    $ret;
+}
+
+$fn:"enc_incdec_pending"(&IncDec d) -> uint64 {
+    $ret d.npend;
+}
+
+# enc_incdec_decode: the input is the pending bytes followed by the chunk, gathered in a work area of at most 8 + chunk bytes. To keep the
+# interface free of allocation the chunk is consumed in place and only the (at most 8) bytes around a boundary are copied.
+$fn:"enc_incdec_decode"(&IncDec d, &[uint8] chunk, bool final, &[uint8] out, &uint64 written, &EncError e) -> int64 {
+    $var: EncSink s;
+    $var: Arr[uint8:16] join;
+    $var: uint64 cs <- d.charset;
+    $var: uint64 at <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bomlen <- 0;
+    $var: int64 found <- 0;
+    $var: uint64 base <- 0;
+    *written <- 0;
+    s.out <- out;
+    s.w <- 0;
+    s.full <- 0;
+    $if (d.sniffed == 0) {
+        # the byte order mark of utf-16 and utf-32 is decided on the first four bytes (or at the end of the input)
+        $while (d.npend < 4 && at < chunk.len) {
+            d.pending[d.npend] <- chunk[at];
+            d.npend <- d.npend + 1;
+            at += 1;
+        }
+        $if (d.npend < 4 && !final) {
+            $ret 0;
+        }
+        found <- enc_detect_bom(d.pending[0:d.npend], &bomlen);
+        $if (d.charset == ENC_CS_UTF16) {
+            cs <- ENC_CS_UTF16_LE;
+            $if (found == ENC_CS_UTF16_LE as int64 || found == ENC_CS_UTF16_BE as int64) {
+                cs <- found as uint64;
+            } $else {
+                bomlen <- 0;
+            }
+        } $else {
+            cs <- ENC_CS_UTF32_LE;
+            $if (found == ENC_CS_UTF32_LE as int64 || found == ENC_CS_UTF32_BE as int64) {
+                cs <- found as uint64;
+            } $else {
+                bomlen <- 0;
+            }
+        }
+        d.charset <- cs;
+        d.sniffed <- 1;
+        # the bytes after the mark go back to the front of the pending area; drop the mark
+        i <- bomlen;
+        $while (i < d.npend) {
+            d.pending[i - bomlen] <- d.pending[i];
+            i += 1;
+        }
+        d.npend <- d.npend - bomlen;
+    }
+    cs <- d.charset;
+    base <- at;
+    # complete a pending partial code point with the first bytes of the chunk
+    $if (d.npend > 0) {
+        i <- 0;
+        $while (i < d.npend) {
+            join[i] <- d.pending[i];
+            i += 1;
+        }
+        take <- 0;
+        $while (take < 8 && at + take < chunk.len && d.npend + take < 16) {
+            join[d.npend + take] <- chunk[at + take];
+            take += 1;
+        }
+        st <- enc_cs_next(cs, join[0:d.npend + take], 0, &cp, &len);
+        $if (st == 2 && final && d.policy == ENC_POLICY_STRICT) {
+            enc_error_set(e, ENC_ERR_INCOMPLETE_MULTIBYTE_EOF, d.bytes);
+            $ret -1;
+        }
+        $if (st == 2 && !final) {
+            $if (at + take >= chunk.len) {
+                i <- 0;
+                $while (i < d.npend + take) {
+                    d.pending[i] <- join[i];
+                    i += 1;
+                }
+                d.npend <- d.npend + take;
+                d.bytes <- d.bytes + chunk.len;
+                $ret 0;
+            }
+        }
+        $if (st == 0) {
+            enc_sink_cp(&s, cp);
+        } $else {
+            $if (enc_bad_decode(&s, d.policy, join[0:d.npend + take], 0, len, st == 2, e) != 0) {
+                $ret -1;
+            }
+        }
+        at <- at + (len - d.npend);
+        d.npend <- 0;
+    }
+    $while (at < chunk.len) {
+        st <- enc_cs_next(cs, chunk, at, &cp, &len);
+        $if (st == 2 && !final) {
+            i <- 0;
+            $while (i < len) {
+                d.pending[i] <- chunk[at + i];
+                i += 1;
+            }
+            d.npend <- len;
+            at <- chunk.len;
+        } $else {
+            $if (st == 0) {
+                enc_sink_cp(&s, cp);
+            } $else {
+                $if (st == 2 && d.policy == ENC_POLICY_STRICT) {
+                    enc_error_set(e, ENC_ERR_INCOMPLETE_MULTIBYTE_EOF, d.bytes + at);
+                    $ret -1;
+                }
+                $if (enc_bad_decode(&s, d.policy, chunk, at, len, st == 2, e) != 0) {
+                    e.offset <- d.bytes + at;
+                    $ret -1;
+                }
+            }
+            at <- at + len;
+        }
+        $if (s.full != 0) {
+            enc_error_set(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, d.bytes + at);
+            $ret -1;
+        }
+    }
+    d.bytes <- d.bytes + chunk.len;
+    *written <- s.w;
+    $ret 0;
+}

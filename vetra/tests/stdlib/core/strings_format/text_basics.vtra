@@ -1,0 +1,98 @@
+$lang: 1;
+# text_basics : ASCII classification and case conversion (Python str method parity), to_chars_int and from_chars_int (section 4.1 rules: no plus, no white
+# space, no prefix, overflow keeps the output) and the stoi family (section 4.1.1: white space, sign, base 0 detection, whole input or prefix form).
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:256] vo;
+$buf[uint8:256] table;
+$fn:"main"() -> int64 {
+    $var: ToCharsResult t; $var: FromCharsResult f; $var: uint64 u <- 0; $var: int64 v <- 0; $var: uint64 used <- 0; $var: uint64 i <- 0; $var: uint64 raw <- 0;
+    tk_init();
+    tk_check("ascii-classes", ascii_is_digit('7') && !ascii_is_digit('a') && ascii_is_alpha('Q') && ascii_is_alnum('5') && ascii_is_space(9) && ascii_is_space(13) && !ascii_is_space(14)
+        && ascii_is_upper('A') && ascii_is_lower('z') && ascii_is_xdigit('F') && !ascii_is_xdigit('g') && ascii_is_punct('!') && !ascii_is_punct('a') && ascii_is_control(127) && ascii_is_printable(' ') && !ascii_is_graphic(' '));
+    tk_check("ascii-case-of-scalars", ascii_to_upper('a') == 'A' && ascii_to_upper('1') == '1' && ascii_to_lower('Z') == 'z' && ascii_to_lower(0xC9) == 0xC9);
+    tk_check("python-isdigit-isalpha-isalnum", ascii_all("123", ASCII_CLASS_DIGIT) && !ascii_all("12a", ASCII_CLASS_DIGIT) && !ascii_all("", ASCII_CLASS_DIGIT) && ascii_all("abC", ASCII_CLASS_ALPHA) && ascii_all("a1", ASCII_CLASS_ALNUM));
+    tk_check("python-isupper-islower-need-a-cased-letter", ascii_all("ABC", ASCII_CLASS_UPPER) && !ascii_all("AbC", ASCII_CLASS_UPPER) && !ascii_all("123", ASCII_CLASS_UPPER) && ascii_all("a1", ASCII_CLASS_LOWER) && !ascii_all("", ASCII_CLASS_LOWER));
+    tk_check("python-isspace-isascii-isprintable-of-empty", !ascii_all("", ASCII_CLASS_SPACE) && ascii_all("", ASCII_CLASS_ASCII) && ascii_all("", ASCII_CLASS_PRINTABLE) && ascii_all(" \t\n", ASCII_CLASS_SPACE) && !ascii_all("a\xc3\xa9", ASCII_CLASS_ASCII) && !ascii_all("a\nb", ASCII_CLASS_PRINTABLE));
+    tk_check("upper-lower-swap", ascii_upper("Hello, World 1", vo[0:256]) == 14 && tk_hexeq(vo[0:14], "48454c4c4f2c20574f524c442031") && ascii_lower("Hello", vo[0:256]) == 5 && tk_hexeq(vo[0:5], "68656c6c6f") && ascii_swapcase("aBc", vo[0:256]) == 3 && tk_hexeq(vo[0:3], "416243"));
+    tk_check("capitalize", ascii_capitalize("hELLO wORLD", vo[0:256]) == 11 && tk_hexeq(vo[0:11], "48656c6c6f20776f726c64"));
+    tk_check("title", ascii_title("hello wORLD-foo bar's", vo[0:256]) == 21 &&  tk_hexeq(vo[0:21], "48656c6c6f20576f726c642d466f6f204261722753"));
+    tk_check("title-python", ascii_title("hello wORLD-foo", vo[0:256]) == 15 && tk_hexeq(vo[0:15], "48656c6c6f20576f726c642d466f6f"));
+    tk_check("case-buffer-too-small", ascii_upper("abc", vo[0:2]) == 0 - 13322);
+    i <- 0;
+    $while (i < 256) { table[i] <- i as uint8; i += 1; }
+    table['a'] <- 'x' as uint8;
+    tk_check("translate", ascii_translate("banana", table[0:256], vo[0:256]) == 6 && tk_hexeq(vo[0:6], "62786e786e78"));
+    tk_check("expandtabs", ascii_expandtabs("a\tbc\td", 4, vo[0:256]) == 9 && tk_hexeq(vo[0:9], "612020206263202064"));
+    tk_check("expandtabs-column-restarts-at-newline", ascii_expandtabs("ab\n\tc", 4, vo[0:256]) == 8);
+    tk_check("expandtabs-zero-removes-tabs", ascii_expandtabs("a\tb", 0, vo[0:256]) == 2);
+    tk_check("isidentifier", ascii_isidentifier("_x1") && !ascii_isidentifier("1x") && !ascii_isidentifier("") && !ascii_isidentifier("a-b"));
+    # to_chars
+    cc_to_chars_i64(-255, 16, vo[0:256], &t);
+    tk_check("to-chars-negative-hex", t.ok == 1 && t.written == 3 && tk_hexeq(vo[0:3], "2d6666"));
+    cc_to_chars_u64(0, 2, vo[0:256], &t);
+    tk_check("to-chars-zero", t.ok == 1 && t.written == 1 && vo[0] == '0' as uint8);
+    cc_to_chars_u64(35, 36, vo[0:256], &t);
+    tk_check("to-chars-base-36-lowercase", t.written == 1 && vo[0] == 'z' as uint8);
+    cc_to_chars_i64(-9223372036854775807 - 1, 10, vo[0:256], &t);
+    tk_check("to-chars-int64-min", t.written == 20 && vo[0] == '-' as uint8 && vo[19] == '8' as uint8);
+    cc_to_chars_u64(1000, 10, vo[0:3], &t);
+    tk_check("to-chars-buffer-too-small", t.ok == 0 && t.error_code == 13322 && t.written == 3);
+    cc_to_chars_u64(5, 1, vo[0:256], &t);
+    tk_check("to-chars-bad-base-1", t.ok == 0 && t.error_code == 13323);
+    cc_to_chars_u64(5, 37, vo[0:256], &t);
+    tk_check("to-chars-bad-base-37", t.ok == 0 && t.error_code == 13323);
+    cc_to_chars_i64(-5, 10, vo[0:1], &t);
+    tk_check("to-chars-sign-does-not-fit", t.ok == 0 && t.error_code == 13322);
+    # from_chars
+    u <- 7;
+    cc_from_chars_int("+12", 10, 32, true, &u, &f);
+    tk_check("from-chars-rejects-plus", f.ok == 0 && f.error_code == 13324 && f.consumed == 0 && u == 7);
+    cc_from_chars_int(" 12", 10, 32, true, &u, &f);
+    tk_check("from-chars-rejects-white-space", f.ok == 0 && u == 7);
+    cc_from_chars_int("0x12", 16, 32, true, &u, &f);
+    tk_check("from-chars-stops-at-x", f.ok == 1 && f.consumed == 1 && u == 0);
+    cc_from_chars_int("-12", 10, 32, false, &u, &f);
+    tk_check("from-chars-unsigned-rejects-minus", f.ok == 0 && f.consumed == 0);
+    cc_from_chars_int("-12abc", 10, 32, true, &u, &f);
+    tk_check("from-chars-signed", f.ok == 1 && f.consumed == 3 && u as int64 == -12);
+    cc_from_chars_int("128", 10, 8, true, &raw, &f);
+    tk_check("from-chars-int8-overflow-consumes-digits", f.ok == 0 && f.error_code == 13324 && f.consumed == 3);
+    cc_from_chars_int("-128", 10, 8, true, &raw, &f);
+    tk_check("from-chars-int8-min", f.ok == 1 && raw as int64 == -128);
+    cc_from_chars_int("255", 10, 8, false, &raw, &f);
+    tk_check("from-chars-uint8-max", f.ok == 1 && raw == 255);
+    cc_from_chars_int("256", 10, 8, false, &raw, &f);
+    tk_check("from-chars-uint8-overflow", f.ok == 0);
+    cc_from_chars_int("18446744073709551615", 10, 64, false, &raw, &f);
+    tk_check("from-chars-uint64-max", f.ok == 1 && raw == 0xFFFFFFFFFFFFFFFF);
+    cc_from_chars_int("18446744073709551616", 10, 64, false, &raw, &f);
+    tk_check("from-chars-uint64-overflow", f.ok == 0 && f.consumed == 20);
+    cc_from_chars_int("-9223372036854775808", 10, 64, true, &raw, &f);
+    tk_check("from-chars-int64-min", f.ok == 1 && raw == 0x8000000000000000);
+    cc_from_chars_int("9223372036854775808", 10, 64, true, &raw, &f);
+    tk_check("from-chars-int64-overflow", f.ok == 0);
+    cc_from_chars_int("ZZ", 36, 64, false, &raw, &f);
+    tk_check("from-chars-base-36-either-case", f.ok == 1 && raw == 1295);
+    cc_from_chars_int("12", 2, 64, false, &raw, &f);
+    tk_check("from-chars-digit-out-of-base-stops", f.ok == 1 && f.consumed == 1 && raw == 1);
+    cc_from_chars_int("12", 1, 64, false, &raw, &f);
+    tk_check("from-chars-bad-base", f.ok == 0 && f.error_code == 13323);
+    cc_from_chars_int("", 10, 64, false, &raw, &f);
+    tk_check("from-chars-empty", f.ok == 0 && f.consumed == 0);
+    # stoi family
+    tk_check("stoi-white-space-and-sign", cc_stoi("  -42", 10, &v) == 0 && v == -42 && cc_stoi("+7", 10, &v) == 0 && v == 7 && cc_stoi("\n\t 9", 10, &v) == 0 && v == 9);
+    tk_check("stoi-base-0-detects-prefixes", cc_stoi("0x1F", 0, &v) == 0 && v == 31 && cc_stoi("017", 0, &v) == 0 && v == 15 && cc_stoi("17", 0, &v) == 0 && v == 17 && cc_stoi("0", 0, &v) == 0 && v == 0);
+    tk_check("stoi-base-16-optional-prefix", cc_stoi("0xff", 16, &v) == 0 && v == 255 && cc_stoi("ff", 16, &v) == 0 && v == 255);
+    tk_check("stoi-32-bit-range", cc_stoi("2147483647", 10, &v) == 0 && v == 2147483647 && cc_stoi("2147483648", 10, &v) == 0 - 13324 && cc_stoi("-2147483648", 10, &v) == 0 && cc_stoi("-2147483649", 10, &v) == 0 - 13324);
+    tk_check("stoi-trailing-junk-is-an-error", cc_stoi("12abc", 10, &v) == 0 - 13324 && cc_stoi("12 ", 10, &v) == 0 - 13324 && cc_stoi("", 10, &v) == 0 - 13324 && cc_stoi("-", 10, &v) == 0 - 13324);
+    tk_check("stoi-bad-base", cc_stoi("1", 1, &v) == 0 - 13323 && cc_stoi("1", 37, &v) == 0 - 13323);
+    tk_check("stoll-range", cc_stoll("9223372036854775807", 10, &v) == 0 && v == 9223372036854775807 && cc_stoll("-9223372036854775808", 10, &v) == 0 && cc_stoll("9223372036854775808", 10, &v) == 0 - 13324);
+    tk_check("stoul", cc_stoul("18446744073709551615", 10, &u) == 0 && u == 0xFFFFFFFFFFFFFFFF && cc_stoul("18446744073709551616", 10, &u) == 0 - 13324 && cc_stoull("77", 8, &u) == 0 && u == 63);
+    tk_check("stoul-negative", cc_stoul("-1", 10, &u) == 0 - 13324 && cc_stoul("-0", 10, &u) == 0 && u == 0);
+    tk_check("stoi-prefix-form", cc_stoi_prefix("123abc", 10, &v, &used) == 0 && v == 123 && used == 3 && cc_stoi_prefix("  -5x", 10, &v, &used) == 0 && v == -5 && used == 4);
+    tk_check("stoi-prefix-form-no-digits", cc_stoi_prefix("abc", 10, &v, &used) == 0 - 13324);
+    tk_check("stoul-prefix-form", cc_stoul_prefix("0x1fz", 0, &u, &used) == 0 && u == 31 && used == 4);
+    tk_check("stoi-0x-without-digits-is-zero-then-junk", cc_stoi_prefix("0xg", 0, &v, &used) == 0 && v == 0 && used == 1);
+    $ret tk_finish();
+}

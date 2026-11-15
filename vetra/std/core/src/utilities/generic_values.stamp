@@ -1,0 +1,286 @@
+$lang: 1;
+# generic_values : the generic value utilities of docs/std/core/std-utilities-library.md, instantiated for the integer types of stamp.list (the generic
+# spelling needs rung 3a; until then this template is expanded by tests/tools/stamp.awk and the result is committed, checked by stamp_check.sh).
+# For every instance suffix S and type T:
+#   util_min_S(T a, T b) -> T            returns a when equal          util_max_S(T a, T b) -> T      returns b when equal
+#   util_minmax_S(T a, T b, &T lo, &T hi)
+#   util_clamp_S(T v, T lo, T hi) -> T   lo > hi traps ($assert)       util_try_clamp_S(T v, T lo, T hi, &T out) -> int64    0, or 0 - 14109 (ERR_UTIL_CLAMP_BOUNDS)
+#   util_compare_S(T a, T b) -> int64    -1, 0, 1 (Ordering values)    util_swap_S(&T a, &T b)        util_exchange_S(&T obj, T new_val) -> T
+#   util_replace_S(&T obj, T new_val) -> T                             util_take_S(&T obj) -> T       replaces with zero, the default of the integer types
+#   $struct:Pair_S { first second }      util_pair_new_S(T a, T b) -> Pair_S     util_pair_swap_S(&Pair_S p, &Pair_S q)     util_pair_eq_S(Pair_S p, Pair_S q) -> bool
+#   $struct:Opt_S { has value }          util_some_S(T v) -> Opt_S, util_none_S() -> Opt_S, util_has_value_S(&Opt_S o) -> bool,
+#       util_opt_get_S(&Opt_S o, &T out) -> int64 (0, or 0 - 14100 ERR_UTIL_BAD_OPTIONAL_ACCESS), util_value_or_S(&Opt_S o, T dflt) -> T,
+#       util_opt_take_S(&Opt_S o) -> Opt_S (leaves none), util_opt_replace_S(&Opt_S o, T v) -> Opt_S (returns the old one), util_opt_reset_S(&Opt_S o),
+#       util_opt_eq_S(Opt_S a, Opt_S b) -> bool, util_opt_cmp_S(Opt_S a, Opt_S b) -> int64 (none sorts first)
+#   $struct:Exp_S { has value error }    util_exp_value_S(T v) -> Exp_S, util_exp_error_S(uint64 code) -> Exp_S, util_exp_get_S(&Exp_S e, &T out) -> int64
+#       (0, or 0 - 14103 ERR_UTIL_BAD_EXPECTED_ACCESS), util_exp_value_or_S(&Exp_S e, T dflt) -> T, util_exp_error_code_S(&Exp_S e) -> uint64,
+#       util_exp_to_opt_S(&Exp_S e) -> Opt_S
+#   $struct:Either_S { is_left left right }   util_left_S(T v) -> Either_S, util_right_S(T v) -> Either_S, util_either_unwrap_left_S(&Either_S e, &T out) -> int64
+#       (0, or 0 - 14107 ERR_UTIL_EITHER_SIDE), util_either_unwrap_right_S(...), util_either_is_left_S(&Either_S e) -> bool, util_either_flip_S(Either_S e) -> Either_S
+#   $struct:Flow_S { done value }        util_flow_continue_S(T v) -> Flow_S, util_flow_break_S(T v) -> Flow_S, util_flow_is_break_S(&Flow_S f) -> bool
+
+# stamp:begin each
+$struct:Pair_@S@ {
+    @T@ first;
+    @T@ second;
+}
+
+$struct:Opt_@S@ {
+    uint64 has;
+    @T@ value;
+}
+
+$struct:Exp_@S@ {
+    uint64 has;
+    @T@ value;
+    uint64 error;
+}
+
+$struct:Either_@S@ {
+    uint64 is_left;
+    @T@ left;
+    @T@ right;
+}
+
+$struct:Flow_@S@ {
+    uint64 done;
+    @T@ value;
+}
+
+$fn:"util_min_@S@"(@T@ a, @T@ b) -> @T@ {
+    $if (b < a) {
+        $ret b;
+    }
+    $ret a;
+}
+
+$fn:"util_max_@S@"(@T@ a, @T@ b) -> @T@ {
+    $if (b < a) {
+        $ret a;
+    }
+    $ret b;
+}
+
+$fn:"util_minmax_@S@"(@T@ a, @T@ b, &@T@ lo, &@T@ hi) {
+    $if (b < a) {
+        *lo <- b;
+        *hi <- a;
+    } $else {
+        *lo <- a;
+        *hi <- b;
+    }
+    $ret;
+}
+
+$fn:"util_clamp_@S@"(@T@ v, @T@ lo, @T@ hi) -> @T@ {
+    $assert(!(hi < lo), "clamp: lo is greater than hi");
+    $if (v < lo) {
+        $ret lo;
+    }
+    $if (hi < v) {
+        $ret hi;
+    }
+    $ret v;
+}
+
+$fn:"util_try_clamp_@S@"(@T@ v, @T@ lo, @T@ hi, &@T@ out) -> int64 {
+    $if (hi < lo) {
+        $ret 0 - 14109;
+    }
+    *out <- util_clamp_@S@(v, lo, hi);
+    $ret 0;
+}
+
+$fn:"util_compare_@S@"(@T@ a, @T@ b) -> int64 {
+    $if (a < b) {
+        $ret -1;
+    }
+    $if (b < a) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn:"util_swap_@S@"(&@T@ a, &@T@ b) {
+    $var: @T@ t <- *a;
+    *a <- *b;
+    *b <- t;
+    $ret;
+}
+
+$fn:"util_exchange_@S@"(&@T@ obj, @T@ new_val) -> @T@ {
+    $var: @T@ old <- *obj;
+    *obj <- new_val;
+    $ret old;
+}
+
+$fn:"util_replace_@S@"(&@T@ obj, @T@ new_val) -> @T@ {
+    $ret util_exchange_@S@(obj, new_val);
+}
+
+$fn:"util_take_@S@"(&@T@ obj) -> @T@ {
+    $ret util_exchange_@S@(obj, 0);
+}
+
+$fn:"util_pair_new_@S@"(@T@ a, @T@ b) -> Pair_@S@ {
+    $ret Pair_@S@ { first: a, second: b };
+}
+
+$fn:"util_pair_swap_@S@"(&Pair_@S@ p, &Pair_@S@ q) {
+    $var: Pair_@S@ t <- *p;
+    *p <- *q;
+    *q <- t;
+    $ret;
+}
+
+$fn:"util_pair_eq_@S@"(Pair_@S@ p, Pair_@S@ q) -> bool {
+    $ret p.first == q.first && p.second == q.second;
+}
+
+$fn:"util_some_@S@"(@T@ v) -> Opt_@S@ {
+    $ret Opt_@S@ { has: 1, value: v };
+}
+
+$fn:"util_none_@S@"() -> Opt_@S@ {
+    $var: Opt_@S@ o;
+    $ret o;
+}
+
+$fn:"util_has_value_@S@"(&Opt_@S@ o) -> bool {
+    $ret o.has == 1;
+}
+
+$fn:"util_opt_get_@S@"(&Opt_@S@ o, &@T@ out) -> int64 {
+    $if (o.has == 0) {
+        $ret 0 - 14100;
+    }
+    *out <- o.value;
+    $ret 0;
+}
+
+$fn:"util_value_or_@S@"(&Opt_@S@ o, @T@ dflt) -> @T@ {
+    $if (o.has == 1) {
+        $ret o.value;
+    }
+    $ret dflt;
+}
+
+$fn:"util_opt_take_@S@"(&Opt_@S@ o) -> Opt_@S@ {
+    $var: Opt_@S@ old <- *o;
+    $var: Opt_@S@ none;
+    *o <- none;
+    $ret old;
+}
+
+$fn:"util_opt_replace_@S@"(&Opt_@S@ o, @T@ v) -> Opt_@S@ {
+    $var: Opt_@S@ old <- *o;
+    o.has <- 1;
+    o.value <- v;
+    $ret old;
+}
+
+$fn:"util_opt_reset_@S@"(&Opt_@S@ o) {
+    o.has <- 0;
+    o.value <- 0;
+    $ret;
+}
+
+$fn:"util_opt_eq_@S@"(Opt_@S@ a, Opt_@S@ b) -> bool {
+    $if (a.has != b.has) {
+        $ret false;
+    }
+    $ret a.has == 0 || a.value == b.value;
+}
+
+$fn:"util_opt_cmp_@S@"(Opt_@S@ a, Opt_@S@ b) -> int64 {
+    $if (a.has == 0 && b.has == 0) {
+        $ret 0;
+    }
+    $if (a.has == 0) {
+        $ret -1;
+    }
+    $if (b.has == 0) {
+        $ret 1;
+    }
+    $ret util_compare_@S@(a.value, b.value);
+}
+
+$fn:"util_exp_value_@S@"(@T@ v) -> Exp_@S@ {
+    $ret Exp_@S@ { has: 1, value: v, error: 0 };
+}
+
+$fn:"util_exp_error_@S@"(uint64 code) -> Exp_@S@ {
+    $ret Exp_@S@ { has: 0, value: 0, error: code };
+}
+
+$fn:"util_exp_get_@S@"(&Exp_@S@ e, &@T@ out) -> int64 {
+    $if (e.has == 0) {
+        $ret 0 - 14103;
+    }
+    *out <- e.value;
+    $ret 0;
+}
+
+$fn:"util_exp_value_or_@S@"(&Exp_@S@ e, @T@ dflt) -> @T@ {
+    $if (e.has == 1) {
+        $ret e.value;
+    }
+    $ret dflt;
+}
+
+$fn:"util_exp_error_code_@S@"(&Exp_@S@ e) -> uint64 {
+    $ret e.error;
+}
+
+$fn:"util_exp_to_opt_@S@"(&Exp_@S@ e) -> Opt_@S@ {
+    $if (e.has == 1) {
+        $ret util_some_@S@(e.value);
+    }
+    $ret util_none_@S@();
+}
+
+$fn:"util_left_@S@"(@T@ v) -> Either_@S@ {
+    $ret Either_@S@ { is_left: 1, left: v, right: 0 };
+}
+
+$fn:"util_right_@S@"(@T@ v) -> Either_@S@ {
+    $ret Either_@S@ { is_left: 0, left: 0, right: v };
+}
+
+$fn:"util_either_is_left_@S@"(&Either_@S@ e) -> bool {
+    $ret e.is_left == 1;
+}
+
+$fn:"util_either_unwrap_left_@S@"(&Either_@S@ e, &@T@ out) -> int64 {
+    $if (e.is_left == 0) {
+        $ret 0 - 14107;
+    }
+    *out <- e.left;
+    $ret 0;
+}
+
+$fn:"util_either_unwrap_right_@S@"(&Either_@S@ e, &@T@ out) -> int64 {
+    $if (e.is_left == 1) {
+        $ret 0 - 14107;
+    }
+    *out <- e.right;
+    $ret 0;
+}
+
+$fn:"util_either_flip_@S@"(Either_@S@ e) -> Either_@S@ {
+    $ret Either_@S@ { is_left: 1 - e.is_left, left: e.right, right: e.left };
+}
+
+$fn:"util_flow_continue_@S@"(@T@ v) -> Flow_@S@ {
+    $ret Flow_@S@ { done: 0, value: v };
+}
+
+$fn:"util_flow_break_@S@"(@T@ v) -> Flow_@S@ {
+    $ret Flow_@S@ { done: 1, value: v };
+}
+
+$fn:"util_flow_is_break_@S@"(&Flow_@S@ f) -> bool {
+    $ret f.done == 1;
+}
+
+# stamp:end

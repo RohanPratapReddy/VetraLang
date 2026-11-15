@@ -1,0 +1,133 @@
+$lang: 1;
+# props_filters : Bloom filter (no false negative, bounded false positives for a fixed key set, union, intersection, wire format round trip,
+# bad parameters), counting Bloom (insert, remove, saturation) and Count-Min sketch (never undercounts, conservative update is no larger,
+# merge, saturation) with keys drawn from the fixed generator; true counts are tracked by an exact array.
+$import: $tk::testkit;
+$import: $sc::hash;
+$buf[uint64:512] fp_words;
+$buf[uint64:512] fp_words2;
+$buf[uint64:512] fp_words3;
+$buf[uint8:4096] fp_bytes;
+$buf[uint8:1024] fp_counters;
+$buf[uint64:2048] fp_cells;
+$buf[uint64:2048] fp_cells2;
+$buf[uint64:2048] fp_cells3;
+$buf[uint32:100] fp_truth;
+$buf[uint8:16] fp_key;
+$fn:"mkkey"(uint64 n) -> &[uint8] {
+    hash_store_le64(fp_key[0:16], 0, n * 0x9E3779B97F4A7C15);
+    hash_store_le64(fp_key[0:16], 8, n);
+    $ret fp_key[0:16];
+}
+$fn:"main"() -> int64 {
+    $var: BloomFilter f;
+    $var: BloomFilter g;
+    $var: BloomFilter h;
+    $var: CountingBloom c;
+    $var: CountMin a;
+    $var: CountMin b;
+    $var: CountMin cons;
+    $var: uint64 i <- 0;
+    $var: uint64 miss <- 0;
+    $var: uint64 fp <- 0;
+    $var: uint64 st <- 99;
+    $var: uint64 k <- 0;
+    $var: uint64 under <- 0;
+    $var: uint64 consbig <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 ip <- 0;
+    tk_init();
+    tk_check("bloom-init", hash_bloom_init(&f, fp_words[0:512], 16384, 7, 11) == 0);
+    tk_check("bloom-bad-k", hash_bloom_init(&g, fp_words[0:512], 16384, 0, 11) == 1);
+    tk_check("bloom-bad-k33", hash_bloom_init(&g, fp_words[0:512], 16384, 33, 11) == 1);
+    tk_check("bloom-bad-zero-bits", hash_bloom_init(&g, fp_words[0:512], 0, 3, 11) == 1);
+    tk_check("bloom-bad-storage", hash_bloom_init(&g, fp_words[0:8], 16384, 3, 11) == 1);
+    tk_check("bloom-words-for", hash_bloom_words_for(1) == 8 && hash_bloom_words_for(512) == 8 && hash_bloom_words_for(513) == 16);
+    $while (i < 1000) { hash_bloom_insert(&f, mkkey(i)); i += 1; }
+    i <- 0;
+    $while (i < 1000) { $if (!hash_bloom_contains(&f, mkkey(i))) { miss += 1; } i += 1; }
+    tk_check("bloom-no-false-negative", miss == 0);
+    i <- 100000;
+    $while (i < 110000) { $if (hash_bloom_contains(&f, mkkey(i))) { fp += 1; } i += 1; }
+    tk_check("bloom-false-positive-rate-below-two-percent", fp < 200);
+    tk_check("bloom-fresh-insert-true", hash_bloom_insert(&f, mkkey(500000)));
+    tk_check("bloom-repeat-insert-false", !hash_bloom_insert(&f, mkkey(500000)));
+    hash_bloom_init(&g, fp_words2[0:512], 16384, 7, 11);
+    i <- 1000;
+    $while (i < 1500) { hash_bloom_insert(&g, mkkey(i)); i += 1; }
+    hash_bloom_init(&h, fp_words3[0:512], 16384, 7, 12);
+    tk_check("bloom-union-mismatch-seed", hash_bloom_union(&f, &h) == 2);
+    tk_check("bloom-union", hash_bloom_union(&f, &g) == 0);
+    i <- 0; miss <- 0;
+    $while (i < 1500) { $if (!hash_bloom_contains(&f, mkkey(i))) { miss += 1; } i += 1; }
+    tk_check("bloom-union-contains-both", miss == 0);
+    tk_check("bloom-intersect", hash_bloom_intersect(&f, &g) == 0);
+    i <- 1000; miss <- 0;
+    $while (i < 1500) { $if (!hash_bloom_contains(&f, mkkey(i))) { miss += 1; } i += 1; }
+    tk_check("bloom-intersect-keeps-common", miss == 0);
+    tk_check("bloom-popcount-positive", hash_bloom_popcount(&f) > 0 && hash_bloom_popcount(&f) <= hash_bloom_popcount(&g));
+    n <- hash_bloom_to_bytes(&f, fp_bytes[0:4096]);
+    tk_check("bloom-wire-length", n == 24 + 8 * 256);
+    tk_check("bloom-wire-too-small", hash_bloom_to_bytes(&f, fp_bytes[0:100]) == 0);
+    tk_check("bloom-wire-magic", fp_bytes[0] == 'V' as uint8 && fp_bytes[3] == '1' as uint8);
+    tk_check("bloom-wire-from", hash_bloom_from_bytes(&h, fp_words3[0:512], fp_bytes[0:n]) == 0);
+    tk_check("bloom-wire-same-bits", h.bit_count == f.bit_count && h.num_hash == 7 && h.seed == 11 && hash_bloom_popcount(&h) == hash_bloom_popcount(&f));
+    fp_bytes[0] <- 'X' as uint8;
+    tk_check("bloom-wire-bad-magic", hash_bloom_from_bytes(&h, fp_words3[0:512], fp_bytes[0:n]) == 3);
+    fp_bytes[0] <- 'V' as uint8;
+    tk_check("bloom-wire-bad-length", hash_bloom_from_bytes(&h, fp_words3[0:512], fp_bytes[0:n - 8]) == 3);
+    hash_bloom_clear(&f);
+    tk_check("bloom-clear", hash_bloom_popcount(&f) == 0 && !hash_bloom_contains(&f, mkkey(5)));
+
+    tk_check("cbloom-init", hash_cbloom_init(&c, fp_counters[0:1024], 2000, 4, 5) == 0);
+    hash_cbloom_insert(&c, mkkey(1));
+    hash_cbloom_insert(&c, mkkey(2));
+    tk_check("cbloom-contains", hash_cbloom_contains(&c, mkkey(1)) && hash_cbloom_contains(&c, mkkey(2)));
+    tk_check("cbloom-remove", hash_cbloom_remove(&c, mkkey(1)));
+    tk_check("cbloom-removed-gone", !hash_cbloom_contains(&c, mkkey(1)));
+    tk_check("cbloom-other-kept", hash_cbloom_contains(&c, mkkey(2)));
+    tk_check("cbloom-remove-absent", !hash_cbloom_remove(&c, mkkey(777)));
+    i <- 0;
+    $while (i < 20) { hash_cbloom_insert(&c, mkkey(2)); i += 1; }
+    i <- 0;
+    $while (i < 20) { hash_cbloom_remove(&c, mkkey(2)); i += 1; }
+    tk_check("cbloom-saturated-counter-sticks", hash_cbloom_contains(&c, mkkey(2)));
+
+    tk_check("cms-init", hash_cms_init(&a, fp_cells[0:2048], 4, 128) == 0);
+    tk_check("cms-bad-dims", hash_cms_init(&b, fp_cells2[0:2048], 4, 0) == 1);
+    hash_cms_init(&b, fp_cells2[0:2048], 4, 128);
+    hash_cms_init(&cons, fp_cells3[0:2048], 4, 128);
+    i <- 0;
+    $while (i < 100) { fp_truth[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 3000) {
+        st <- tk_lcg(st);
+        k <- (st >&s 33) % 100;
+        fp_truth[k] <- fp_truth[k] + 1;
+        hash_cms_add(&a, mkkey(k), 1);
+        hash_cms_add_conservative(&cons, mkkey(k), 1);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 100) {
+        $if (hash_cms_estimate(&a, mkkey(i)) < fp_truth[i] as uint64) { under += 1; }
+        $if (hash_cms_estimate(&cons, mkkey(i)) < fp_truth[i] as uint64) { under += 1; }
+        $if (hash_cms_estimate(&cons, mkkey(i)) > hash_cms_estimate(&a, mkkey(i))) { consbig += 1; }
+        i += 1;
+    }
+    tk_check("cms-never-undercounts", under == 0);
+    tk_check("cms-conservative-not-larger", consbig == 0);
+    tk_check("cms-total", a.total == 3000 && cons.total == 3000);
+    hash_cms_add(&b, mkkey(7), 10);
+    tk_check("cms-merge", hash_cms_merge(&a, &b) == 0 && a.total == 3010);
+    tk_check("cms-merged-estimate", hash_cms_estimate(&a, mkkey(7)) >= fp_truth[7] as uint64 + 10);
+    hash_cms_init(&b, fp_cells2[0:2048], 2, 128);
+    tk_check("cms-merge-mismatch", hash_cms_merge(&a, &b) == 2);
+    tk_check("cms-inner-mismatch", hash_cms_inner_product(&a, &b, &ip) == 2);
+    tk_check("cms-inner-self", hash_cms_inner_product(&cons, &cons, &ip) == 0 && ip > 0);
+    tk_check("cms-not-saturated", hash_cms_saturated(&a) == 0);
+    hash_cms_add(&b, mkkey(1), 0xFFFFFFFFFFFFFFFF);
+    hash_cms_add(&b, mkkey(1), 5);
+    tk_check("cms-saturates", hash_cms_estimate(&b, mkkey(1)) == 0xFFFFFFFFFFFFFFFF && hash_cms_saturated(&b) >= 2);
+    $ret tk_finish();
+}

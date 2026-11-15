@@ -1,0 +1,85 @@
+$lang: 1;
+# doc_values : statements of docs/std/core/std-encoding-library.md checked one by one (the expectation is the text of the document).
+$import: $tk::testkit;
+$import: $sc::encoding;
+$buf[uint8:256] o;
+$buf[uint8:256] q;
+$fn:"b64"(str s) -> &[uint8] {
+    $var: EncError e;
+    $ret o[0:enc_b64_encode_with(s, ENC_B64_STANDARD, true, o[0:256], &e) as uint64];
+}
+$fn:"main"() -> int64 {
+    $var: EncError e; $var: uint64 n <- 0; $var: uint64 id <- 0; $var: Arr[uint16:4] w; $var: Arr[uint8:16] u; $var: int64 k <- 0;
+    tk_init();
+    tk_check("rfc4648-b64-empty", b64("").len == 0);
+    tk_check("rfc4648-b64-f", tk_hexeq(b64("f"), "5a673d3d"));
+    tk_check("rfc4648-b64-fo", tk_hexeq(b64("fo"), "5a6d383d"));
+    tk_check("rfc4648-b64-foo", tk_hexeq(b64("foo"), "5a6d3976"));
+    tk_check("rfc4648-b64-foobar", tk_hexeq(b64("foobar"), "5a6d3976596d4679"));
+    tk_check("rfc4648-b32-foobar", enc_b32_encode("foobar", false, o[0:256], &e) == 16 && tk_hexeq(o[0:16], "4d5a5857365954424f493d3d3d3d3d3d"));
+    tk_check("rfc4648-b32hex-foobar", enc_b32_encode("foobar", true, o[0:256], &e) == 16 && tk_hexeq(o[0:16], "43504e4d554f4a3145383d3d3d3d3d3d"));
+    tk_check("rfc4648-b16-foobar-upper", enc_hex_encode("foobar", true, o[0:256], &e) == 12 && tk_hexeq(o[0:12], "363636463646363236313732"));
+    tk_check("b64-strict-rejects-noncanonical-trailing-bits", enc_b64_decode_with("Zm9=", ENC_B64_STANDARD, true, o[0:256], &e) == -1 && e.kind == 14005);
+    tk_check("b64-lenient-accepts-noncanonical", enc_b64_decode_with("Zm9=", ENC_B64_STANDARD, false, o[0:256], &e) == 2);
+    tk_check("b64-lenient-skips-whitespace", enc_b64_decode("Zm9v\r\nYmFy \t", o[0:256], &e) == 6);
+    tk_check("b64-strict-rejects-whitespace", enc_b64_decode_with("Zm9v YmFy", ENC_B64_STANDARD, true, o[0:256], &e) == -1);
+    tk_check("b64-lenient-accepts-both-alphabets", enc_b64_decode("-_-_", o[0:256], &e) == 3 && enc_b64_decode("+/+/", q[0:256], &e) == 3 && o[0] == q[0] && o[1] == q[1]);
+    tk_check("b64-lenient-rejects-non-alphabet", enc_b64_decode("Zm9v*mFy", o[0:256], &e) == -1 && e.kind == 14005);
+    tk_check("b64-invalid-padding", enc_b64_decode("Zg=", o[0:256], &e) == -1 && enc_b64_decode("Zg===", o[0:256], &e) == -1 && enc_b64_decode("Z", o[0:256], &e) == -1);
+    tk_check("b64-padding-in-the-middle", enc_b64_decode("Zg==Zg==", o[0:256], &e) == -1);
+    tk_check("b64-encoded-len", enc_b64_encoded_len(0, true) == 0 && enc_b64_encoded_len(1, true) == 4 && enc_b64_encoded_len(3, true) == 4 && enc_b64_encoded_len(4, true) == 8
+        && enc_b64_encoded_len(1, false) == 2 && enc_b64_encoded_len(2, false) == 3 && enc_b64_encoded_len(3, false) == 4);
+    tk_check("b64-decoded-len-upper", enc_b64_decoded_len_upper(4) == 3 && enc_b64_decoded_len_upper(8) == 6 && enc_b64_decoded_len_upper(5) >= 4);
+    tk_check("b64-output-too-small", enc_b64_encode_with("foobar", ENC_B64_STANDARD, true, o[0:7], &e) == -1 && e.kind == 14009);
+    tk_check("b64-decode-into-too-small", enc_b64_decode("Zm9vYmFy", o[0:5], &e) == -1 && e.kind == 14009);
+    tk_check("b64-mime-wraps-at-76-with-crlf", enc_b64_encode_with("0123456789012345678901234567890123456789012345678901234567890123456789", ENC_B64_MIME, true, o[0:256], &e) == 98 && o[76] == 13 && o[77] == 10);
+    tk_check("b64-url-safe-alphabet", enc_b64_encode_with("\xfb\xff\xbf", ENC_B64_URL_SAFE, true, o[0:256], &e) == 4 && o[0] == '-' as uint8 && o[1] == '_' as uint8);
+    tk_check("b64-imap-alphabet-uses-comma", enc_b64_encode_with("\xff\xff\xff", ENC_B64_IMAP, false, o[0:256], &e) == 4 && o[0] == ',' as uint8);
+    tk_check("b64-ct-rejects-whitespace", enc_b64_decode_ct("Zm9v YmFy", o[0:256], &e) == -1);
+    tk_check("b32-decode-casefold", enc_b32_decode("mzxw6ytboi======", false, true, o[0:256], &e) == 6 && enc_b32_decode("mzxw6ytboi======", false, false, o[0:256], &e) == -1);
+    tk_check("b32-invalid-length", enc_b32_decode("MZXW6Y=", false, false, o[0:256], &e) == -1);
+    tk_check("hex-decode-either-case", enc_hex_decode("DeadBEEF", o[0:256], &e) == 4 && tk_hexeq(o[0:4], "deadbeef"));
+    tk_check("hex-odd-length-is-invalid-base-n", enc_hex_decode("abc", o[0:256], &e) == -1 && e.kind == 14005);
+    tk_check("hex-non-hex-is-invalid-base-n", enc_hex_decode("zz", o[0:256], &e) == -1 && e.kind == 14005);
+    tk_check("base58-hello-world", enc_b58_encode("Hello World!", o[0:256], &e) == 17 && tk_hexeq(o[0:17], "324e45706f37545a5252724c5a53693255"));
+    tk_check("base58-leading-zero-bytes-become-ones", enc_b58_encode("\x00\x00\x28\x7f\xb4\xcd", o[0:256], &e) == 8 && tk_hexeq(o[0:8], "3131323333514334"));
+    tk_check("base58-empty", enc_b58_encode("", o[0:256], &e) == 0);
+    tk_check("base58-bad-character", enc_b58_decode("0OIl", o[0:256], &e) == -1 && e.kind == 14005);
+    u[0] <- 0x86; u[1] <- 0x4F; u[2] <- 0xD2; u[3] <- 0x6F; u[4] <- 0xB5; u[5] <- 0x59; u[6] <- 0xF7; u[7] <- 0x5B;
+    tk_check("z85-helloworld", enc_z85_encode(u[0:8], o[0:256], &e) == 10 && tk_hexeq(o[0:10], "48656c6c6f576f726c64"));
+    tk_check("z85-decode-helloworld", enc_z85_decode("HelloWorld", o[0:256], &e) == 8 && tk_hexeq(o[0:8], "864fd26fb559f75b"));
+    tk_check("z85-length-multiple-of-4-for-encode", enc_z85_encode("abc", o[0:256], &e) == -1);
+    tk_check("z85-length-multiple-of-5-for-decode", enc_z85_decode("Hello", o[0:256], &e) == 4 && enc_z85_decode("Hell", o[0:256], &e) == -1);
+    tk_check("a85-zero-group-shortcut", enc_b85_encode("\x00\x00\x00\x00", true, o[0:256], &e) == 5 && tk_hexeq(o[0:5], "3c7e7a7e3e"));
+    tk_check("a85-z-and-y-shortcuts-decode", enc_b85_decode("<~zy~>", true, o[0:256], &e) == 8 && tk_hexeq(o[0:8], "0000000020202020"));
+    tk_check("a85-man", enc_b85_encode("Man ", true, o[0:256], &e) == 9 && tk_hexeq(o[0:9], "3c7e396a716f5e7e3e"));
+    tk_check("utf8-validation-boundaries", enc_utf8_validate("\xe2\x82\xac") && !enc_utf8_validate("\xc0\x80") && !enc_utf8_validate("\xed\xa0\x80") && !enc_utf8_validate("\xf4\x90\x80\x80"));
+    tk_check("utf8-valid-prefix", enc_utf8_valid_prefix("ab\xe2\x82") == 2 && enc_utf8_valid_prefix("abc") == 3 && enc_utf8_valid_prefix("") == 0);
+    tk_check("utf8-encoded-lengths", enc_utf8_len(0x7F) == 1 && enc_utf8_len(0x80) == 2 && enc_utf8_len(0x7FF) == 2 && enc_utf8_len(0x800) == 3 && enc_utf8_len(0xFFFF) == 3 && enc_utf8_len(0x10000) == 4 && enc_utf8_len(0x10FFFF) == 4);
+    tk_check("utf8-surrogates-and-out-of-range-have-no-encoding", enc_utf8_len(0xD800) == 0 && enc_utf8_len(0xDFFF) == 0 && enc_utf8_len(0x110000) == 0);
+    tk_check("utf8-u20ac", enc_utf8_encode(0x20AC, o[0:256], 0) == 3 && tk_hexeq(o[0:3], "e282ac"));
+    tk_check("utf8-u1f600", enc_utf8_encode(0x1F600, o[0:256], 0) == 4 && tk_hexeq(o[0:4], "f09f9880"));
+    tk_check("utf16-of-u1f600", enc_utf8_to_utf16("\xf0\x9f\x98\x80", w[0:4], &n, &e) == 0 && n == 2 && w[0] == 0xD83D && w[1] == 0xDE00);
+    w[0] <- 0xD83D;
+    tk_check("utf16-lone-surrogate-is-invalid-sequence", enc_utf16_to_utf8(w[0:1], o[0:256], &n, &e) == -1 && e.kind == 14003);
+    tk_check("utf32-above-10ffff-is-invalid-sequence", enc_utf32_to_utf8(w2(0x110000), o[0:256], &n, &e) == -1 && e.kind == 14003);
+    tk_check("varint-300-is-ac-02", enc_pb_encode_varint(300, o[0:256]) == 2 && o[0] == 0xAC && o[1] == 0x02);
+    tk_check("percent-unreserved-set", enc_percent_encode("a-._~ b", ENC_PCT_UNRESERVED, o[0:256], &e) == 9 && tk_hexeq(o[0:9], "612d2e5f7e25323062"));
+    tk_check("percent-form-encoding", enc_percent_encode("a b&c", ENC_PCT_FORM, o[0:256], &e) == 7 && tk_hexeq(o[0:7], "612b6225323663"));
+    tk_check("percent-bad-escape-is-invalid-base-n", enc_percent_decode("%zz", o[0:256], &e) == -1 && e.kind == 14005 && enc_percent_decode("%4", o[0:256], &e) == -1);
+    tk_check("percent-decode-utf8", enc_percent_decode_utf8("%E2%82%AC", o[0:256], &e) == 3 && enc_percent_decode_utf8("%FF", o[0:256], &e) == -1 && e.kind == 14003);
+    tk_check("hexdump-xxd-g1-style", enc_hexdump("foobar", 16, o[0:256], &e) == 66 && o[0] == '0' as uint8 && o[8] == ':' as uint8);
+    tk_check("hexdump-bad-width", enc_hexdump("a", 0, o[0:256], &e) == -1 && enc_hexdump("a", 257, o[0:256], &e) == -1);
+    tk_check("crc32-delegates-and-continues", enc_crc32("123456789", 0) == 0xCBF43926 && enc_crc32("6789", enc_crc32("12345", 0)) == 0xCBF43926);
+    tk_check("crc-hqx", enc_crc_hqx("123456789", 0) == 0x31C3 && enc_crc_hqx("6789", enc_crc_hqx("12345", 0)) == 0x31C3);
+    tk_check("uuencode-cat", enc_uu_encode("Cat", o[0:256], &e) == 6 && tk_hexeq(o[0:6], "23305625540a"));
+    tk_check("uudecode-cat", enc_uu_decode("#0V%T\n", o[0:256], &e) == 3 && tk_hexeq(o[0:3], "436174"));
+    tk_check("qp-escapes-equals-and-high-bytes", enc_qp_encode("a=b\xc3\xa9", false, o[0:256], &e) == 11 && tk_hexeq(o[0:11], "613d3344623d43333d4139"));
+    tk_check("qp-trailing-space-is-escaped", enc_qp_encode("a \nb", false, o[0:256], &e) == 6 && tk_hexeq(o[0:6], "613d32300a62"));
+    $ret tk_finish();
+}
+$buf[uint32:2] w2buf;
+$fn:"w2"(uint64 v) -> &[uint32] {
+    w2buf[0] <- v as uint32;
+    $ret w2buf[0:1];
+}

@@ -1,0 +1,112 @@
+$lang: 1;
+# identity.vtra : source location (doc 4.3) and type information (doc 4.4) as records.
+#
+#   $struct:SourceLocation { file line column function }     util_source_location(str file, uint64 line, uint64 column, str function) -> SourceLocation
+#   util_location_file(&SourceLocation l) -> str, util_location_line(&SourceLocation l) -> uint64, util_location_column(...), util_location_function(...) -> str
+#   util_location_format(&SourceLocation l, &[uint8] out) -> int64     "file:line:column" (no function), or 0 - 13322 when out is too short
+#   $struct:TypeInfo { id name size align }                   util_type_info(str name, uint64 size, uint64 align) -> TypeInfo, the id is the FNV-1a 64 bit hash of the name
+#   util_type_info_eq(TypeInfo a, TypeInfo b) -> bool, util_type_info_before(TypeInfo a, TypeInfo b) -> bool (the ordering of type_index: by id, then name),
+#   util_type_info_hash(TypeInfo t) -> uint64, util_type_info_name(TypeInfo t) -> str
+
+$import: ../hash/simple;
+
+$struct:SourceLocation {
+    str file;
+    uint64 line;
+    uint64 column;
+    str function;
+}
+
+$struct:TypeInfo {
+    uint64 id;
+    str name;
+    uint64 size;
+    uint64 align;
+}
+
+$fn:"util_source_location"(str file, uint64 line, uint64 column, str function) -> SourceLocation {
+    $ret SourceLocation { file: file, line: line, column: column, function: function };
+}
+
+$fn:"util_location_file"(&SourceLocation l) -> str { $ret l.file; }
+$fn:"util_location_line"(&SourceLocation l) -> uint64 { $ret l.line; }
+$fn:"util_location_column"(&SourceLocation l) -> uint64 { $ret l.column; }
+$fn:"util_location_function"(&SourceLocation l) -> str { $ret l.function; }
+
+$fn:"util_put_decimal"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: Arr[uint8:20] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $var: uint64 i <- 0;
+    $while (true) {
+        tmp[n] <- ('0' + x % 10) as uint8;
+        x <- x // 10;
+        n += 1;
+        $if (x == 0) { $break; }
+    }
+    $if (at + n > out.len) {
+        $ret 0;
+    }
+    $while (i < n) {
+        out[at + i] <- tmp[n - 1 - i];
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"util_location_format"(&SourceLocation l, &[uint8] out) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (l.file.len + 1 > out.len) {
+        $ret 0 - 13322;
+    }
+    $while (i < l.file.len) {
+        out[w] <- l.file[i];
+        w += 1;
+        i += 1;
+    }
+    out[w] <- ':' as uint8;
+    w += 1;
+    n <- util_put_decimal(out, w, l.line);
+    $if (n == 0 || w + n + 1 > out.len) {
+        $ret 0 - 13322;
+    }
+    w <- w + n;
+    out[w] <- ':' as uint8;
+    w += 1;
+    n <- util_put_decimal(out, w, l.column);
+    $if (n == 0) {
+        $ret 0 - 13322;
+    }
+    $ret (w + n) as int64;
+}
+
+$fn:"util_type_info"(str name, uint64 size, uint64 align) -> TypeInfo {
+    $ret TypeInfo { id: hash_simple_fnv64(name), name: name, size: size, align: align };
+}
+
+$fn:"util_type_info_eq"(TypeInfo a, TypeInfo b) -> bool {
+    $ret a.id == b.id && a.name == b.name;
+}
+
+$fn:"util_type_info_before"(TypeInfo a, TypeInfo b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.name.len;
+    $if (a.id != b.id) {
+        $ret a.id < b.id;
+    }
+    $if (b.name.len < n) {
+        n <- b.name.len;
+    }
+    $while (i < n) {
+        $if (a.name[i] != b.name[i]) {
+            $ret a.name[i] < b.name[i];
+        }
+        i += 1;
+    }
+    $ret a.name.len < b.name.len;
+}
+
+$fn:"util_type_info_hash"(TypeInfo t) -> uint64 { $ret t.id; }
+$fn:"util_type_info_name"(TypeInfo t) -> str { $ret t.name; }

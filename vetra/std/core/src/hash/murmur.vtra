@@ -1,0 +1,269 @@
+$lang: 1;
+# murmur.vtra : MurmurHash3 of the hash module (doc section 3.2, `$std::hash::murmur`): x86_32, x86_128 and x64_128, bit exact with the
+# reference implementation (all reads are explicit little endian). Imports the helpers of `bytes`.
+#
+#   hash_murmur_fmix32(uint64 h) -> uint64                      finalizer; result below 2^32
+#   hash_murmur_fmix64(uint64 k) -> uint64                      a bijection on uint64
+#   hash_murmur_hash32(&[uint8] data, uint64 seed) -> uint64    MurmurHash3_x86_32; result below 2^32
+#   hash_murmur_hash128_x64(&[uint8] data, uint64 seed) -> Hash128     MurmurHash3_x64_128 (seed: low 32 bits)
+#   hash_murmur_hash128_x86(&[uint8] data, uint64 seed, &[uint32] out)  MurmurHash3_x86_128: four words h1..h4 into out[0..4]
+
+$import: ./bytes;
+
+$fn:"hash_murmur_fmix32"(uint64 h) -> uint64 {
+    $var: uint64 x <- h & 0xFFFFFFFF;
+    x <- x ^ (x >&s 16);
+    x <- (x * 0x85ebca6b) & 0xFFFFFFFF;
+    x <- x ^ (x >&s 13);
+    x <- (x * 0xc2b2ae35) & 0xFFFFFFFF;
+    x <- x ^ (x >&s 16);
+    $ret x;
+}
+
+$fn:"hash_murmur_fmix64"(uint64 k) -> uint64 {
+    $var: uint64 x <- k;
+    x <- x ^ (x >&s 33);
+    x <- x * 0xff51afd7ed558ccd;
+    x <- x ^ (x >&s 33);
+    x <- x * 0xc4ceb9fe1a85ec53;
+    x <- x ^ (x >&s 33);
+    $ret x;
+}
+
+$fn:"hash_murmur_hash32"(&[uint8] data, uint64 seed) -> uint64 {
+    $var: uint64 h <- seed & 0xFFFFFFFF;
+    $var: uint64 n <- data.len;
+    $var: uint64 blocks <- n >&s 2;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < blocks) {
+        k <- hash_load_le32(data, i * 4);
+        k <- (k * 0xcc9e2d51) & 0xFFFFFFFF;
+        k <- hash_rotl32(k, 15);
+        k <- (k * 0x1b873593) & 0xFFFFFFFF;
+        h <- h ^ k;
+        h <- hash_rotl32(h, 13);
+        h <- (h * 5 + 0xe6546b64) & 0xFFFFFFFF;
+        i += 1;
+    }
+    k <- 0;
+    $var: uint64 tail <- blocks * 4;
+    $var: uint64 rest <- n & 3;
+    $if (rest >= 3) {
+        k <- k ^ ((data[tail + 2] as uint64) <&s 16);
+    }
+    $if (rest >= 2) {
+        k <- k ^ ((data[tail + 1] as uint64) <&s 8);
+    }
+    $if (rest >= 1) {
+        k <- k ^ (data[tail] as uint64);
+        k <- (k * 0xcc9e2d51) & 0xFFFFFFFF;
+        k <- hash_rotl32(k, 15);
+        k <- (k * 0x1b873593) & 0xFFFFFFFF;
+        h <- h ^ k;
+    }
+    h <- h ^ (n & 0xFFFFFFFF);
+    $ret hash_murmur_fmix32(h);
+}
+
+$fn:"hash_murmur_hash128_x64"(&[uint8] data, uint64 seed) -> Hash128 {
+    $var: uint64 h1 <- seed & 0xFFFFFFFF;
+    $var: uint64 h2 <- seed & 0xFFFFFFFF;
+    $var: uint64 n <- data.len;
+    $var: uint64 blocks <- n >&s 4;
+    $var: uint64 i <- 0;
+    $var: uint64 k1 <- 0;
+    $var: uint64 k2 <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 rest <- 0;
+    $while (i < blocks) {
+        k1 <- hash_load_le64(data, i * 16);
+        k2 <- hash_load_le64(data, i * 16 + 8);
+        k1 <- k1 * 0x87c37b91114253d5;
+        k1 <- hash_rotl64(k1, 31);
+        k1 <- k1 * 0x4cf5ad432745937f;
+        h1 <- h1 ^ k1;
+        h1 <- hash_rotl64(h1, 27);
+        h1 <- h1 + h2;
+        h1 <- h1 * 5 + 0x52dce729;
+        k2 <- k2 * 0x4cf5ad432745937f;
+        k2 <- hash_rotl64(k2, 33);
+        k2 <- k2 * 0x87c37b91114253d5;
+        h2 <- h2 ^ k2;
+        h2 <- hash_rotl64(h2, 31);
+        h2 <- h2 + h1;
+        h2 <- h2 * 5 + 0x38495ab5;
+        i += 1;
+    }
+    tail <- blocks * 16;
+    rest <- n & 15;
+    k1 <- 0;
+    k2 <- 0;
+    $if (rest > 8) {
+        j <- rest;
+        $while (j > 8) {
+            j -= 1;
+            k2 <- k2 ^ ((data[tail + j] as uint64) <&s ((j - 8) * 8));
+        }
+        k2 <- k2 * 0x4cf5ad432745937f;
+        k2 <- hash_rotl64(k2, 33);
+        k2 <- k2 * 0x87c37b91114253d5;
+        h2 <- h2 ^ k2;
+    }
+    $if (rest > 0) {
+        j <- rest;
+        $if (j > 8) {
+            j <- 8;
+        }
+        $while (j > 0) {
+            j -= 1;
+            k1 <- k1 ^ ((data[tail + j] as uint64) <&s (j * 8));
+        }
+        k1 <- k1 * 0x87c37b91114253d5;
+        k1 <- hash_rotl64(k1, 31);
+        k1 <- k1 * 0x4cf5ad432745937f;
+        h1 <- h1 ^ k1;
+    }
+    h1 <- h1 ^ n;
+    h2 <- h2 ^ n;
+    h1 <- h1 + h2;
+    h2 <- h2 + h1;
+    h1 <- hash_murmur_fmix64(h1);
+    h2 <- hash_murmur_fmix64(h2);
+    h1 <- h1 + h2;
+    h2 <- h2 + h1;
+    $ret Hash128 { low64: h1, high64: h2 };
+}
+
+$fn:"hash_murmur_hash128_x86"(&[uint8] data, uint64 seed, &[uint32] out) {
+    $var: uint64 h1 <- seed & 0xFFFFFFFF;
+    $var: uint64 h2 <- h1;
+    $var: uint64 h3 <- h1;
+    $var: uint64 h4 <- h1;
+    $var: uint64 n <- data.len;
+    $var: uint64 blocks <- n >&s 4;
+    $var: uint64 i <- 0;
+    $var: uint64 k1 <- 0;
+    $var: uint64 k2 <- 0;
+    $var: uint64 k3 <- 0;
+    $var: uint64 k4 <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 rest <- 0;
+    $while (i < blocks) {
+        k1 <- hash_load_le32(data, i * 16);
+        k2 <- hash_load_le32(data, i * 16 + 4);
+        k3 <- hash_load_le32(data, i * 16 + 8);
+        k4 <- hash_load_le32(data, i * 16 + 12);
+        k1 <- (k1 * 0x239b961b) & 0xFFFFFFFF;
+        k1 <- hash_rotl32(k1, 15);
+        k1 <- (k1 * 0xab0e9789) & 0xFFFFFFFF;
+        h1 <- h1 ^ k1;
+        h1 <- hash_rotl32(h1, 19);
+        h1 <- (h1 + h2) & 0xFFFFFFFF;
+        h1 <- (h1 * 5 + 0x561ccd1b) & 0xFFFFFFFF;
+        k2 <- (k2 * 0xab0e9789) & 0xFFFFFFFF;
+        k2 <- hash_rotl32(k2, 16);
+        k2 <- (k2 * 0x38b34ae5) & 0xFFFFFFFF;
+        h2 <- h2 ^ k2;
+        h2 <- hash_rotl32(h2, 17);
+        h2 <- (h2 + h3) & 0xFFFFFFFF;
+        h2 <- (h2 * 5 + 0x0bcaa747) & 0xFFFFFFFF;
+        k3 <- (k3 * 0x38b34ae5) & 0xFFFFFFFF;
+        k3 <- hash_rotl32(k3, 17);
+        k3 <- (k3 * 0xa1e38b93) & 0xFFFFFFFF;
+        h3 <- h3 ^ k3;
+        h3 <- hash_rotl32(h3, 15);
+        h3 <- (h3 + h4) & 0xFFFFFFFF;
+        h3 <- (h3 * 5 + 0x96cd1c35) & 0xFFFFFFFF;
+        k4 <- (k4 * 0xa1e38b93) & 0xFFFFFFFF;
+        k4 <- hash_rotl32(k4, 18);
+        k4 <- (k4 * 0x239b961b) & 0xFFFFFFFF;
+        h4 <- h4 ^ k4;
+        h4 <- hash_rotl32(h4, 13);
+        h4 <- (h4 + h1) & 0xFFFFFFFF;
+        h4 <- (h4 * 5 + 0x32ac3b17) & 0xFFFFFFFF;
+        i += 1;
+    }
+    tail <- blocks * 16;
+    rest <- n & 15;
+    k1 <- 0;
+    k2 <- 0;
+    k3 <- 0;
+    k4 <- 0;
+    $if (rest > 12) {
+        j <- rest;
+        $while (j > 12) {
+            j -= 1;
+            k4 <- k4 ^ ((data[tail + j] as uint64) <&s ((j - 12) * 8));
+        }
+        k4 <- (k4 * 0xa1e38b93) & 0xFFFFFFFF;
+        k4 <- hash_rotl32(k4, 18);
+        k4 <- (k4 * 0x239b961b) & 0xFFFFFFFF;
+        h4 <- h4 ^ k4;
+    }
+    $if (rest > 8) {
+        j <- rest;
+        $if (j > 12) {
+            j <- 12;
+        }
+        $while (j > 8) {
+            j -= 1;
+            k3 <- k3 ^ ((data[tail + j] as uint64) <&s ((j - 8) * 8));
+        }
+        k3 <- (k3 * 0x38b34ae5) & 0xFFFFFFFF;
+        k3 <- hash_rotl32(k3, 17);
+        k3 <- (k3 * 0xa1e38b93) & 0xFFFFFFFF;
+        h3 <- h3 ^ k3;
+    }
+    $if (rest > 4) {
+        j <- rest;
+        $if (j > 8) {
+            j <- 8;
+        }
+        $while (j > 4) {
+            j -= 1;
+            k2 <- k2 ^ ((data[tail + j] as uint64) <&s ((j - 4) * 8));
+        }
+        k2 <- (k2 * 0xab0e9789) & 0xFFFFFFFF;
+        k2 <- hash_rotl32(k2, 16);
+        k2 <- (k2 * 0x38b34ae5) & 0xFFFFFFFF;
+        h2 <- h2 ^ k2;
+    }
+    $if (rest > 0) {
+        j <- rest;
+        $if (j > 4) {
+            j <- 4;
+        }
+        $while (j > 0) {
+            j -= 1;
+            k1 <- k1 ^ ((data[tail + j] as uint64) <&s (j * 8));
+        }
+        k1 <- (k1 * 0x239b961b) & 0xFFFFFFFF;
+        k1 <- hash_rotl32(k1, 15);
+        k1 <- (k1 * 0xab0e9789) & 0xFFFFFFFF;
+        h1 <- h1 ^ k1;
+    }
+    h1 <- h1 ^ (n & 0xFFFFFFFF);
+    h2 <- h2 ^ (n & 0xFFFFFFFF);
+    h3 <- h3 ^ (n & 0xFFFFFFFF);
+    h4 <- h4 ^ (n & 0xFFFFFFFF);
+    h1 <- (h1 + h2 + h3 + h4) & 0xFFFFFFFF;
+    h2 <- (h2 + h1) & 0xFFFFFFFF;
+    h3 <- (h3 + h1) & 0xFFFFFFFF;
+    h4 <- (h4 + h1) & 0xFFFFFFFF;
+    h1 <- hash_murmur_fmix32(h1);
+    h2 <- hash_murmur_fmix32(h2);
+    h3 <- hash_murmur_fmix32(h3);
+    h4 <- hash_murmur_fmix32(h4);
+    h1 <- (h1 + h2 + h3 + h4) & 0xFFFFFFFF;
+    h2 <- (h2 + h1) & 0xFFFFFFFF;
+    h3 <- (h3 + h1) & 0xFFFFFFFF;
+    h4 <- (h4 + h1) & 0xFFFFFFFF;
+    out[0] <- h1 as uint32;
+    out[1] <- h2 as uint32;
+    out[2] <- h3 as uint32;
+    out[3] <- h4 as uint32;
+    $ret;
+}

@@ -1,0 +1,65 @@
+$lang: 1;
+# builder : the mutable String surface over caller storage (doc 2 and 8.1): edits, UTF-8 boundary rules, capacity failures that leave the string
+# unchanged, the 23 byte inline condition, from_utf8 and from_utf8_lossy.
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:64] st;
+$buf[uint8:16] small;
+$buf[uint8:64] st2;
+$fn:"is"(&Sbuf s, str expect) -> bool {
+    $ret sv_compare(sbuf_view(s), expect) == 0;
+}
+$fn:"main"() -> int64 {
+    $var: Sbuf s; $var: Sbuf t; $var: Sbuf tiny; $var: uint64 cp <- 0; $var: uint64 b <- 0; $var: str sub <- "";
+    tk_init();
+    sbuf_init(&s, st[0:64]);
+    tk_check("starts-empty", sbuf_empty(&s) && sbuf_len(&s) == 0 && sbuf_capacity(&s) == 64 && sbuf_is_sso_inline(&s));
+    tk_check("append", sbuf_append(&s, "hello") == 0 && is(&s, "hello") && sbuf_len(&s) == 5);
+    tk_check("push-back-and-push", sbuf_push_back(&s, '!') == 0 && sbuf_push(&s, 0xE9) == 0 && is(&s, "hello!\xc3\xa9") && sbuf_char_count(&s) == 7);
+    tk_check("push-rejects-surrogate", sbuf_push(&s, 0xD800) == 0 - 13328 && sbuf_push(&s, 0x110000) == 0 - 13328);
+    tk_check("pop-back-scalar", sbuf_pop_back(&s, &cp) && cp == 0xE9 && is(&s, "hello!") && sbuf_pop_back(&s, &cp) && cp == '!' as uint64);
+    sbuf_clear(&s);
+    tk_check("pop-back-empty", !sbuf_pop_back(&s, &cp));
+    sbuf_append(&s, "a\xf0\x9f\x98\x80");
+    tk_check("pop-back-four-byte-scalar", sbuf_pop_back(&s, &cp) && cp == 0x1F600 && is(&s, "a"));
+    sbuf_clear(&s);
+    sbuf_append(&s, "hello world");
+    tk_check("insert", sbuf_insert(&s, 5, ",") == 0 && is(&s, "hello, world") && sbuf_insert(&s, 0, ">> ") == 0 && is(&s, ">> hello, world") && sbuf_insert(&s, sbuf_len(&s), "!") == 0 && is(&s, ">> hello, world!"));
+    tk_check("insert-out-of-bounds", sbuf_insert(&s, 99, "x") == 0 - 13321 && is(&s, ">> hello, world!"));
+    tk_check("erase", sbuf_erase(&s, 0, 3) == 0 && is(&s, "hello, world!") && sbuf_erase(&s, 5, 2) == 0 && is(&s, "helloworld!") && sbuf_erase(&s, 5, STR_NPOS) == 0 && is(&s, "hello"));
+    tk_check("erase-out-of-bounds", sbuf_erase(&s, 6, 1) == 0 - 13321 && is(&s, "hello"));
+    tk_check("replace-grow-shrink-same", sbuf_replace(&s, 1, 3, "ipp") == 0 && is(&s, "hippo") && sbuf_replace(&s, 1, 3, "e") == 0 && is(&s, "heo") && sbuf_replace(&s, 0, 1, "J") == 0 && is(&s, "Jeo") && sbuf_replace(&s, 1, 100, "ump") == 0 && is(&s, "Jump"));
+    tk_check("replace-all", sbuf_replace_all(&s, "u", "ouuu") == 0 && is(&s, "Jouuump") && sbuf_replace_all(&s, "ouuu", "i") == 0 && is(&s, "Jimp") && sbuf_replace_all(&s, "", "x") == 0 - 13326);
+    tk_check("truncate", sbuf_truncate(&s, 2) == 0 && is(&s, "Ji") && sbuf_truncate(&s, 5) == 0 - 13321);
+    sbuf_clear(&s);
+    sbuf_append(&s, "h\xc3\xa9llo");
+    tk_check("boundary-rules-for-insert-erase-truncate-replace", sbuf_insert(&s, 2, "x") == 0 - 13325 && sbuf_erase(&s, 2, 1) == 0 - 13325 && sbuf_erase(&s, 1, 1) == 0 - 13325 && sbuf_truncate(&s, 2) == 0 - 13325 && sbuf_replace(&s, 0, 2, "x") == 0 - 13325 && is(&s, "h\xc3\xa9llo"));
+    tk_check("erase-whole-scalar", sbuf_erase(&s, 1, 2) == 0 && is(&s, "hllo"));
+    tk_check("substr-checked-view", sbuf_substr(&s, 1, 2, &sub) == 0 && sub.len == 2 && sbuf_substr(&s, 9, 1, &sub) == 0 - 13321);
+    tk_check("find-family", sbuf_find(&s, "lo", 0) == 2 && sbuf_rfind(&s, "l", STR_NPOS) == 2 && sbuf_starts_with(&s, "hl") && sbuf_ends_with(&s, "lo") && sbuf_contains(&s, "ll") && sbuf_find(&s, "z", 0) == STR_NPOS);
+    tk_check("at", sbuf_at(&s, 0, &b) == 0 && b == 104 && sbuf_at(&s, 4, &b) == 0 - 13321);
+    sbuf_init(&tiny, small[0:16]);
+    tk_check("capacity-failure-leaves-the-string", sbuf_append(&tiny, "0123456789abcdef") == 0 && sbuf_append(&tiny, "x") == 0 - 13322 && sbuf_len(&tiny) == 16 && sbuf_push_back(&tiny, 'x') == 0 - 13322 && sbuf_insert(&tiny, 0, "y") == 0 - 13322 && sbuf_replace(&tiny, 0, 1, "yy") == 0 - 13322);
+    sbuf_clear(&tiny);
+    sbuf_append(&tiny, "aaaaaaaa");
+    tk_check("replace-all-capacity-checked-first", sbuf_replace_all(&tiny, "a", "bb") == 0 && sbuf_len(&tiny) == 16 && sbuf_replace_all(&tiny, "b", "ccc") == 0 - 13322 && sbuf_len(&tiny) == 16 && sbuf_at(&tiny, 0, &b) == 0 && b == 98);
+    sbuf_clear(&s);
+    sbuf_append_chars(&s, 'a', 24);
+    tk_check("sso-boundary-23-24", sbuf_is_sso_inline(&s) == false && sbuf_truncate(&s, 23) == 0 && sbuf_is_sso_inline(&s) && sbuf_truncate(&s, 22) == 0 && sbuf_is_sso_inline(&s));
+    sbuf_init(&t, st2[0:64]);
+    sbuf_clear(&s);
+    sbuf_append(&s, "left");
+    sbuf_append(&t, "the right one");
+    tk_check("swap", sbuf_swap(&s, &t) == 0 && is(&s, "the right one") && is(&t, "left"));
+    sbuf_append(&s, "xxxxxxx");
+    tk_check("swap-fails-when-it-does-not-fit", sbuf_swap(&s, &tiny) == 0 - 13322 && is(&s, "the right onexxxxxxx"));
+    sbuf_erase(&s, 13, 7);
+    tk_check("from-utf8-valid", sbuf_from_utf8(&s, "caf\xc3\xa9") == 0 && is(&s, "caf\xc3\xa9"));
+    tk_check("from-utf8-invalid", sbuf_from_utf8(&s, "caf\xc3") == 0 - 13328 && is(&s, "caf\xc3\xa9"));
+    tk_check("from-utf8-lossy", sbuf_from_utf8_lossy(&s, "a\xe2\x82q\xc0\x80") == 0 && is(&s, "a\xef\xbf\xbdq\xef\xbf\xbd\xef\xbf\xbd"));
+    tk_check("append-checked", sbuf_from_chars(&s, 'x', 3) == 0 && is(&s, "xxx") && sbuf_append_checked(&s, "\xff") == 0 - 13328 && sbuf_append_checked(&s, "\xc3\xa9") == 0);
+    sbuf_clear(&s);
+    tk_check("repeat", sbuf_repeat(&s, "ab", 3) == 0 && is(&s, "ababab") && sbuf_repeat(&s, "ab", 100) == 0 - 13322 && is(&s, "ababab"));
+    tk_check("append-chars-multibyte", sbuf_append_chars(&s, 0x20AC, 2) == 0 && sbuf_len(&s) == 12);
+    $ret tk_finish();
+}

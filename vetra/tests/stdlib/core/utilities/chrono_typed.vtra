@@ -1,0 +1,33 @@
+$lang: 1;
+# chrono_typed : durations, casts, sums, comparisons, calendar facts and the time of day split, values from the C++ chrono rules (duration_cast truncates
+# toward zero; floor, ceil and round with ties to even) and the calendar (leap years, month lengths, known dates).
+$import: $tk::testkit;
+$import: $sc::utilities;
+$fn:"main"() -> int64 {
+    $var: Duration d; $var: Duration o; $var: Duration p; $var: HhMmSs h; $var: int64 y <- 0; $var: uint64 m <- 0; $var: uint64 dd <- 0;
+    tk_init();
+    tk_check("cast-minutes-to-seconds", util_duration_cast(util_minutes(2), 1, 1, &o) == 0 && o.count == 120 && o.num == 1 && o.den == 1);
+    tk_check("cast-truncates-toward-zero", util_duration_cast(util_milliseconds(1999), 1, 1, &o) == 0 && o.count == 1 && util_duration_cast(util_milliseconds(-1999), 1, 1, &o) == 0 && o.count == -1);
+    tk_check("floor-ceil", util_floor_to(util_milliseconds(-1500), 1, 1, &o) == 0 && o.count == -2 && util_ceil_to(util_milliseconds(-1500), 1, 1, &o) == 0 && o.count == -1 && util_floor_to(util_milliseconds(1500), 1, 1, &o) == 0 && o.count == 1 && util_ceil_to(util_milliseconds(1500), 1, 1, &o) == 0 && o.count == 2);
+    tk_check("round-ties-to-even", util_round_to(util_milliseconds(2500), 1, 1, &o) == 0 && o.count == 2 && util_round_to(util_milliseconds(3500), 1, 1, &o) == 0 && o.count == 4 && util_round_to(util_milliseconds(-2500), 1, 1, &o) == 0 && o.count == -2 && util_round_to(util_milliseconds(2501), 1, 1, &o) == 0 && o.count == 3);
+    tk_check("cast-overflow-is-reported", util_duration_cast(util_hours(9223372036854775807), 1, 1000000000, &o) == 0 - 1 && util_duration_cast(util_seconds(9223372036854775807), 1, 1, &o) == 0);
+    tk_check("add-common-period", util_duration_add(util_seconds(1), util_milliseconds(500), &o) == 0 && o.count == 1500 && o.num == 1 && o.den == 1000);
+    tk_check("add-minutes-and-hours", util_duration_add(util_minutes(30), util_hours(1), &o) == 0 && o.count == 90 && o.num == 60 && o.den == 1);
+    tk_check("sub", util_duration_sub(util_seconds(1), util_milliseconds(1500), &o) == 0 && o.count == -500 && o.den == 1000);
+    tk_check("add-overflow", util_duration_add(util_nanoseconds(9223372036854775807), util_nanoseconds(1), &o) == 0 - 1 && util_duration_add(util_nanoseconds(-9223372036854775807), util_nanoseconds(-5), &o) == 0 - 1);
+    tk_check("compare", util_duration_compare(util_seconds(1), util_milliseconds(1000)) == 0 && util_duration_compare(util_seconds(1), util_milliseconds(1001)) == -1 && util_duration_compare(util_minutes(1), util_seconds(59)) == 1 && util_duration_compare(util_seconds(-1), util_seconds(1)) == -1);
+    tk_check("abs", util_abs_duration(util_seconds(-3)).count == 3 && util_abs_duration(util_seconds(3)).count == 3);
+    tk_check("period-constructors", util_days(1).num == 86400 && util_weeks(1).num == 604800 && util_hours(1).num == 3600 && util_microseconds(1).den == 1000000 && util_nanoseconds(1).den == 1000000000);
+    tk_check("leap-years", util_is_leap(2000) && !util_is_leap(1900) && util_is_leap(2024) && !util_is_leap(2023) && util_is_leap(1600) && !util_is_leap(2100) && util_is_leap(-4));
+    tk_check("days-in-month", util_days_in_month(2024, 2) == 29 && util_days_in_month(2023, 2) == 28 && util_days_in_month(2023, 4) == 30 && util_days_in_month(2023, 12) == 31 && util_days_in_month(2023, 11) == 30);
+    tk_check("known-dates", util_days_from_civil(1970, 1, 1) == 0 && util_days_from_civil(2000, 3, 1) == 11017 && util_days_from_civil(1969, 12, 31) == -1 && util_days_from_civil(2024, 2, 29) == 19782 && util_days_from_civil(1, 1, 1) == -719162);
+    util_civil_from_days(11017, &y, &m, &dd);
+    tk_check("civil-from-days", y == 2000 && m == 3 && dd == 1);
+    tk_check("weekday", util_weekday_from_days(0) == 4 && util_weekday_from_days(-1) == 3 && util_weekday_from_days(3) == 0 && util_weekday_from_days(19782) == 4);
+    tk_check("unix-seconds", util_to_unix_seconds(1970, 1, 1, 0, 0, 0) == 0 && util_to_unix_seconds(2001, 9, 9, 1, 46, 40) == 1000000000 && util_to_unix_seconds(1969, 12, 31, 23, 59, 59) == -1);
+    h <- util_hhmmss(util_nanoseconds(3723004005006));
+    tk_check("hhmmss-split", h.hours == 1 && h.minutes == 2 && h.seconds == 3 && h.subsecond_ns == 4005006 && h.negative == 0);
+    h <- util_hhmmss(util_seconds(-90061));
+    tk_check("hhmmss-negative-and-days-in-hours", h.hours == 25 && h.minutes == 1 && h.seconds == 1 && h.negative == 1);
+    $ret tk_finish();
+}

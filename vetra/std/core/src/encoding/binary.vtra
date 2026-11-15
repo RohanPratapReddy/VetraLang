@@ -1,0 +1,992 @@
+$lang: 1;
+# binary.vtra : the wire level of the binary formats of doc section 3: Protocol Buffers (varint, zigzag, fixed, reader, writer), MessagePack
+# (encoders with canonical minimal selection, a validating item reader) and CBOR of RFC 8949 (encoders, shortest floats, an item reader).
+# Floating point values travel as their IEEE 754 bit patterns (uint64 for binary64, uint64 low 32 bits for binary32, uint64 low 16 bits for binary16):
+# the language level has no float type, and every conversion here is exact integer work.
+# Return convention as in baseenc (a count or 0 for success, -1 with *e filled).
+#
+# Protocol Buffers
+#   enc_pb_varint_len(uint64 v) -> uint64                          1..10
+#   enc_pb_encode_varint(uint64 v, &[uint8] out) -> uint64         bytes written; a too short out traps (bounds)
+#   enc_pb_decode_varint(&[uint8] in, &uint64 cursor, &uint64 value, &EncError e) -> int64
+#         0 and *cursor advanced; -1 ENC_ERR_VARINT_OVERFLOW_OR_TRUNCATED for more than 10 bytes, a 10th byte above 1, or the end of input;
+#         padded forms such as 80 00 are accepted
+#   enc_pb_is_minimal(&[uint8] in, uint64 start, uint64 end) -> bool    false for a padded varint spanning in[start..end]
+#   enc_pb_zigzag64(int64 v) -> uint64, enc_pb_unzigzag64(uint64 v) -> int64, enc_pb_zigzag32(int64 v) -> uint64, enc_pb_unzigzag32(uint64 v) -> int64
+#   enc_pb_put_fixed32(uint64 v, &[uint8] out), enc_pb_put_fixed64(uint64 v, &[uint8] out)       little endian
+#   $struct:PbReader { data pos strict }
+#   enc_pb_reader_init(&PbReader r, &[uint8] data)
+#   enc_pb_next_field(&PbReader r, &uint64 number, &uint64 wire, &EncError e) -> int64     1 a field, 0 at the end, -1 ENC_ERR_PROTO_WIRE_ERROR
+#         (field number 0 or above 2^29 - 1, wire type 3, 4, 6 or 7) or a varint error
+#   enc_pb_read_varint(&PbReader r, &uint64 v, &EncError e) -> int64, enc_pb_read_fixed32(...), enc_pb_read_fixed64(...)
+#   enc_pb_read_bytes(&PbReader r, &uint64 start, &uint64 len, &EncError e) -> int64   the length prefix is checked against the bytes left
+#   enc_pb_skip_field(&PbReader r, uint64 wire, &EncError e) -> int64                  skips the value of a field whose key was read
+#   enc_pb_remaining(&PbReader r) -> uint64
+#   $struct:PbWriter { out pos failed }
+#   enc_pb_writer_init(&PbWriter w, &[uint8] out)
+#   enc_pb_write_varint_field(&PbWriter w, uint64 number, uint64 v), enc_pb_write_bytes_field(&PbWriter w, uint64 number, &[uint8] data)
+#   enc_pb_write_fixed32_field(&PbWriter w, uint64 number, uint64 v), enc_pb_write_fixed64_field(...)
+#   enc_pb_write_packed_u32(&PbWriter w, uint64 number, &[uint32] vs)
+#   enc_pb_writer_finish(&PbWriter w, &EncError e) -> int64      the length written, -1 ENC_ERR_OUTPUT_BUFFER_TOO_SMALL when any write did not fit
+#
+# MessagePack
+#   $struct:MpWriter { out pos failed }                           enc_mp_writer_init(&MpWriter w, &[uint8] out), enc_mp_finish(&MpWriter w, &EncError e) -> int64
+#   enc_mp_nil(&MpWriter w), enc_mp_bool(&MpWriter w, bool v), enc_mp_uint(&MpWriter w, uint64 v), enc_mp_int(&MpWriter w, int64 v)
+#   enc_mp_float64_bits(&MpWriter w, uint64 bits)       float32 when the value converts losslessly, else float64 (the default of the document)
+#   enc_mp_float64_exact(&MpWriter w, uint64 bits), enc_mp_float32_bits(&MpWriter w, uint64 bits)    force the width
+#   enc_mp_str(&MpWriter w, &[uint8] s), enc_mp_bin(&MpWriter w, &[uint8] b), enc_mp_array(&MpWriter w, uint64 count), enc_mp_map(&MpWriter w, uint64 pairs)
+#   enc_mp_ext(&MpWriter w, int64 type, &[uint8] payload), enc_mp_timestamp(&MpWriter w, int64 seconds, uint64 nanos)    timestamp32, 64 or 96 by magnitude
+#   $struct:MpItem { kind u i len start ext }                      kinds: MP_NIL 0, MP_FALSE 1, MP_TRUE 2, MP_UINT 3, MP_INT 4, MP_FLOAT32 5, MP_FLOAT64 6,
+#                                                                  MP_STR 7, MP_BIN 8, MP_ARRAY 9, MP_MAP 10, MP_EXT 11 (u holds float bits; len is a count or byte length; start the payload offset)
+#   enc_mp_next(&[uint8] d, &uint64 pos, &MpItem item, &EncError e) -> int64     0 and *pos advanced past the item header (and payload for str, bin, ext);
+#         -1: ENC_ERR_PROTO_WIRE_ERROR for the never used byte 0xC1 or a truncated item, ENC_ERR_INVALID_UTF8_SEQUENCE for a str that is not UTF-8
+#
+# CBOR
+#   $struct:CborWriter { out pos failed }                          enc_cbor_writer_init(&CborWriter w, &[uint8] out), enc_cbor_finish(&CborWriter w, &EncError e) -> int64
+#   enc_cbor_uint(&CborWriter w, uint64 v), enc_cbor_nint(&CborWriter w, uint64 n)   (value -1 - n), enc_cbor_int(&CborWriter w, int64 v)
+#   enc_cbor_bytes(&CborWriter w, &[uint8] b), enc_cbor_text(&CborWriter w, &[uint8] s), enc_cbor_array(&CborWriter w, uint64 n), enc_cbor_map(&CborWriter w, uint64 n)
+#   enc_cbor_tag(&CborWriter w, uint64 tag), enc_cbor_simple(&CborWriter w, uint64 v), enc_cbor_bool(&CborWriter w, bool v), enc_cbor_null(&CborWriter w), enc_cbor_undefined(&CborWriter w)
+#   enc_cbor_float64_shortest(&CborWriter w, uint64 bits)    the shortest of half, single and double that holds the value exactly (NaN as F9 7E 00)
+#   enc_cbor_half(&CborWriter w, uint64 bits16), enc_cbor_single(&CborWriter w, uint64 bits32), enc_cbor_double(&CborWriter w, uint64 bits64)
+#   enc_float_to_half(uint64 bits64, &uint64 half) -> bool, enc_float_to_single(uint64 bits64, &uint64 single) -> bool    true when exact
+#   enc_half_to_double_bits(uint64 half) -> uint64, enc_single_to_double_bits(uint64 single) -> uint64
+#   $struct:CborItem { major arg indefinite start len bits }       major 0..7 (7: simple or float); arg the argument; indefinite 1 for 0x5F 0x7F 0x9F 0xBF; for a
+#                                                                  break code (0xFF) major is 7 and indefinite is 2; floats: arg is the bit pattern widened to binary64 in bits
+#   enc_cbor_next(&[uint8] d, &uint64 pos, &CborItem item, &EncError e) -> int64     0 and *pos past the header (and payload of byte and text strings);
+#         -1: ENC_ERR_PROTO_WIRE_ERROR for a reserved additional information (28..30) or a truncated item, ENC_ERR_INVALID_UTF8_SEQUENCE for bad text
+
+$import: ./failures;
+$import: ./unicode;
+
+$const: uint64 MP_NIL <- 0;
+$const: uint64 MP_FALSE <- 1;
+$const: uint64 MP_TRUE <- 2;
+$const: uint64 MP_UINT <- 3;
+$const: uint64 MP_INT <- 4;
+$const: uint64 MP_FLOAT32 <- 5;
+$const: uint64 MP_FLOAT64 <- 6;
+$const: uint64 MP_STR <- 7;
+$const: uint64 MP_BIN <- 8;
+$const: uint64 MP_ARRAY <- 9;
+$const: uint64 MP_MAP <- 10;
+$const: uint64 MP_EXT <- 11;
+
+$fn:"enc_pb_varint_len"(uint64 v) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 x <- v;
+    $while (x >= 128) {
+        x <- x >&s 7;
+        n += 1;
+    }
+    $ret n;
+}
+
+$fn:"enc_pb_encode_varint"(uint64 v, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x >= 128) {
+        out[n] <- ((x & 127) | 128) as uint8;
+        x <- x >&s 7;
+        n += 1;
+    }
+    out[n] <- x as uint8;
+    $ret n + 1;
+}
+
+$fn:"enc_pb_decode_varint"(&[uint8] input, &uint64 cursor, &uint64 value, &EncError e) -> int64 {
+    $var: uint64 at <- *cursor;
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 count <- 0;
+    $while (true) {
+        $if (at >= input.len || count >= 10) {
+            $ret enc_fail(e, ENC_ERR_VARINT_OVERFLOW_OR_TRUNCATED, *cursor);
+        }
+        b <- input[at] as uint64;
+        count += 1;
+        $if (count == 10 && b > 1) {
+            $ret enc_fail(e, ENC_ERR_VARINT_OVERFLOW_OR_TRUNCATED, *cursor);
+        }
+        v <- v | ((b & 127) <&s shift);
+        at += 1;
+        $if ((b & 128) == 0) {
+            *value <- v;
+            *cursor <- at;
+            $ret 0;
+        }
+        shift <- shift + 7;
+    }
+    $ret -1;
+}
+
+$fn:"enc_pb_is_minimal"(&[uint8] input, uint64 start, uint64 end) -> bool {
+    $if (end - start <= 1) {
+        $ret true;
+    }
+    $ret (input[end - 1] & 127) != 0;
+}
+
+$fn:"enc_pb_zigzag64"(int64 v) -> uint64 {
+    $ret ((v as uint64) <&s 1) ^ ((v >&s 63) as uint64);
+}
+
+$fn:"enc_pb_unzigzag64"(uint64 v) -> int64 {
+    $ret ((v >&s 1) ^ (0 - (v & 1))) as int64;
+}
+
+$fn:"enc_pb_zigzag32"(int64 v) -> uint64 {
+    $ret (((v as uint64) <&s 1) ^ ((v >&s 31) as uint64)) & 0xFFFFFFFF;
+}
+
+$fn:"enc_pb_unzigzag32"(uint64 v) -> int64 {
+    $var: uint64 x <- ((v & 0xFFFFFFFF) >&s 1) ^ (0 - (v & 1));
+    $var: uint64 low <- x & 0xFFFFFFFF;
+    $if ((low & 0x80000000) != 0) {
+        $ret (low | 0xFFFFFFFF00000000) as int64;
+    }
+    $ret low as int64;
+}
+
+$fn:"enc_pb_put_fixed32"(uint64 v, &[uint8] out) {
+    out[0] <- (v & 255) as uint8;
+    out[1] <- ((v >&s 8) & 255) as uint8;
+    out[2] <- ((v >&s 16) & 255) as uint8;
+    out[3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"enc_pb_put_fixed64"(uint64 v, &[uint8] out) {
+    enc_pb_put_fixed32(v, out[0:4]);
+    enc_pb_put_fixed32(v >&s 32, out[4:8]);
+    $ret;
+}
+
+$struct:PbReader {
+    &[uint8] data;
+    uint64 pos;
+    uint64 strict;
+}
+
+$fn:"enc_pb_reader_init"(&PbReader r, &[uint8] data) {
+    r.data <- data;
+    r.pos <- 0;
+    r.strict <- 0;
+    $ret;
+}
+
+$fn:"enc_pb_remaining"(&PbReader r) -> uint64 {
+    $ret r.data.len - r.pos;
+}
+
+$fn:"enc_pb_next_field"(&PbReader r, &uint64 number, &uint64 wire, &EncError e) -> int64 {
+    $var: uint64 key <- 0;
+    $var: uint64 start <- r.pos;
+    $if (r.pos >= r.data.len) {
+        $ret 0;
+    }
+    $if (enc_pb_decode_varint(r.data, &r.pos, &key, e) != 0) {
+        $ret -1;
+    }
+    $if ((key >&s 3) == 0 || (key >&s 3) > 0x1FFFFFFF) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, start);
+    }
+    $var: uint64 wt <- key & 7;
+    $if (wt != 0 && wt != 1 && wt != 2 && wt != 5) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, start);
+    }
+    *number <- key >&s 3;
+    *wire <- wt;
+    $ret 1;
+}
+
+$fn:"enc_pb_read_varint"(&PbReader r, &uint64 v, &EncError e) -> int64 {
+    $var: uint64 start <- r.pos;
+    $var: int64 rc <- enc_pb_decode_varint(r.data, &r.pos, v, e);
+    $if (rc == 0 && r.strict != 0 && !enc_pb_is_minimal(r.data, start, r.pos)) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, start);
+    }
+    $ret rc;
+}
+
+$fn:"enc_pb_read_fixed32"(&PbReader r, &uint64 v, &EncError e) -> int64 {
+    $if (r.data.len - r.pos < 4) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, r.pos);
+    }
+    *v <- (r.data[r.pos] as uint64) | ((r.data[r.pos + 1] as uint64) <&s 8) | ((r.data[r.pos + 2] as uint64) <&s 16) | ((r.data[r.pos + 3] as uint64) <&s 24);
+    r.pos <- r.pos + 4;
+    $ret 0;
+}
+
+$fn:"enc_pb_read_fixed64"(&PbReader r, &uint64 v, &EncError e) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $if (enc_pb_read_fixed32(r, &lo, e) != 0) {
+        $ret -1;
+    }
+    $if (enc_pb_read_fixed32(r, &hi, e) != 0) {
+        $ret -1;
+    }
+    *v <- lo | (hi <&s 32);
+    $ret 0;
+}
+
+$fn:"enc_pb_read_bytes"(&PbReader r, &uint64 start, &uint64 len, &EncError e) -> int64 {
+    $var: uint64 n <- 0;
+    $if (enc_pb_decode_varint(r.data, &r.pos, &n, e) != 0) {
+        $ret -1;
+    }
+    $if (n > r.data.len - r.pos) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, r.pos);
+    }
+    *start <- r.pos;
+    *len <- n;
+    r.pos <- r.pos + n;
+    $ret 0;
+}
+
+$fn:"enc_pb_skip_field"(&PbReader r, uint64 wire, &EncError e) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $if (wire == 0) { $ret enc_pb_read_varint(r, &v, e); }
+    $if (wire == 1) { $ret enc_pb_read_fixed64(r, &v, e); }
+    $if (wire == 5) { $ret enc_pb_read_fixed32(r, &v, e); }
+    $if (wire == 2) { $ret enc_pb_read_bytes(r, &s, &n, e); }
+    $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, r.pos);
+}
+
+$struct:PbWriter {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"enc_pb_writer_init"(&PbWriter w, &[uint8] out) {
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $ret;
+}
+
+$fn:"enc_pb_room"(&PbWriter w, uint64 n) -> bool {
+    $if (w.failed != 0 || w.pos + n > w.out.len) {
+        w.failed <- 1;
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn:"enc_pb_put_varint"(&PbWriter w, uint64 v) {
+    $if (enc_pb_room(w, enc_pb_varint_len(v))) {
+        w.pos <- w.pos + enc_pb_encode_varint(v, w.out[w.pos:w.out.len]);
+    }
+    $ret;
+}
+
+$fn:"enc_pb_write_varint_field"(&PbWriter w, uint64 number, uint64 v) {
+    enc_pb_put_varint(w, (number <&s 3) | 0);
+    enc_pb_put_varint(w, v);
+    $ret;
+}
+
+$fn:"enc_pb_write_bytes_field"(&PbWriter w, uint64 number, &[uint8] data) {
+    $var: uint64 i <- 0;
+    enc_pb_put_varint(w, (number <&s 3) | 2);
+    enc_pb_put_varint(w, data.len);
+    $if (enc_pb_room(w, data.len)) {
+        $while (i < data.len) {
+            w.out[w.pos + i] <- data[i];
+            i += 1;
+        }
+        w.pos <- w.pos + data.len;
+    }
+    $ret;
+}
+
+$fn:"enc_pb_write_fixed32_field"(&PbWriter w, uint64 number, uint64 v) {
+    enc_pb_put_varint(w, (number <&s 3) | 5);
+    $if (enc_pb_room(w, 4)) {
+        enc_pb_put_fixed32(v, w.out[w.pos:w.pos + 4]);
+        w.pos <- w.pos + 4;
+    }
+    $ret;
+}
+
+$fn:"enc_pb_write_fixed64_field"(&PbWriter w, uint64 number, uint64 v) {
+    enc_pb_put_varint(w, (number <&s 3) | 1);
+    $if (enc_pb_room(w, 8)) {
+        enc_pb_put_fixed64(v, w.out[w.pos:w.pos + 8]);
+        w.pos <- w.pos + 8;
+    }
+    $ret;
+}
+
+$fn:"enc_pb_write_packed_u32"(&PbWriter w, uint64 number, &[uint32] vs) {
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $while (i < vs.len) {
+        total <- total + enc_pb_varint_len(vs[i] as uint64);
+        i += 1;
+    }
+    enc_pb_put_varint(w, (number <&s 3) | 2);
+    enc_pb_put_varint(w, total);
+    i <- 0;
+    $while (i < vs.len) {
+        enc_pb_put_varint(w, vs[i] as uint64);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"enc_pb_writer_finish"(&PbWriter w, &EncError e) -> int64 {
+    $if (w.failed != 0) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, w.pos);
+    }
+    $ret w.pos as int64;
+}
+
+# ---- shared byte sink of the MessagePack and CBOR writers: the three writer records have the same layout (out, pos, failed)
+$struct:MpWriter {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$struct:CborWriter {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"enc_wr_put"(&[uint8] out, &uint64 pos, &uint64 failed, uint64 b) {
+    $if (*failed != 0 || *pos >= out.len) {
+        *failed <- 1;
+        $ret;
+    }
+    out[*pos] <- (b & 255) as uint8;
+    *pos <- *pos + 1;
+    $ret;
+}
+
+$fn:"enc_wr_be"(&[uint8] out, &uint64 pos, &uint64 failed, uint64 v, uint64 n) {
+    $var: uint64 k <- n;
+    $while (k > 0) {
+        k -= 1;
+        enc_wr_put(out, pos, failed, v >&s (k * 8));
+    }
+    $ret;
+}
+
+$fn:"enc_wr_raw"(&[uint8] out, &uint64 pos, &uint64 failed, &[uint8] data) {
+    $var: uint64 i <- 0;
+    $if (*failed != 0 || *pos + data.len > out.len) {
+        *failed <- 1;
+        $ret;
+    }
+    $while (i < data.len) {
+        out[*pos + i] <- data[i];
+        i += 1;
+    }
+    *pos <- *pos + data.len;
+    $ret;
+}
+
+$fn:"enc_mp_writer_init"(&MpWriter w, &[uint8] out) {
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $ret;
+}
+
+$fn:"enc_mp_finish"(&MpWriter w, &EncError e) -> int64 {
+    $if (w.failed != 0) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, w.pos);
+    }
+    $ret w.pos as int64;
+}
+
+$fn:"enc_mp_nil"(&MpWriter w) { enc_wr_put(w.out, &w.pos, &w.failed, 0xC0); $ret; }
+
+$fn:"enc_mp_bool"(&MpWriter w, bool v) {
+    $if (v) { enc_wr_put(w.out, &w.pos, &w.failed, 0xC3); } $else { enc_wr_put(w.out, &w.pos, &w.failed, 0xC2); }
+    $ret;
+}
+
+$fn:"enc_mp_uint"(&MpWriter w, uint64 v) {
+    $if (v < 128) {
+        enc_wr_put(w.out, &w.pos, &w.failed, v);
+    } $else $if (v < 256) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xCC); enc_wr_put(w.out, &w.pos, &w.failed, v);
+    } $else $if (v < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xCD); enc_wr_be(w.out, &w.pos, &w.failed, v, 2);
+    } $else $if (v < 0x100000000) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xCE); enc_wr_be(w.out, &w.pos, &w.failed, v, 4);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xCF); enc_wr_be(w.out, &w.pos, &w.failed, v, 8);
+    }
+    $ret;
+}
+
+$fn:"enc_mp_int"(&MpWriter w, int64 v) {
+    $if (v >= 0) {
+        enc_mp_uint(w, v as uint64);
+    } $else $if (v >= -32) {
+        enc_wr_put(w.out, &w.pos, &w.failed, v as uint64);
+    } $else $if (v >= -128) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xD0); enc_wr_put(w.out, &w.pos, &w.failed, v as uint64);
+    } $else $if (v >= -32768) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xD1); enc_wr_be(w.out, &w.pos, &w.failed, v as uint64, 2);
+    } $else $if (v >= -2147483648) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xD2); enc_wr_be(w.out, &w.pos, &w.failed, v as uint64, 4);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xD3); enc_wr_be(w.out, &w.pos, &w.failed, v as uint64, 8);
+    }
+    $ret;
+}
+
+$fn:"enc_mp_float32_bits"(&MpWriter w, uint64 bits) {
+    enc_wr_put(w.out, &w.pos, &w.failed, 0xCA);
+    enc_wr_be(w.out, &w.pos, &w.failed, bits, 4);
+    $ret;
+}
+
+$fn:"enc_mp_float64_exact"(&MpWriter w, uint64 bits) {
+    enc_wr_put(w.out, &w.pos, &w.failed, 0xCB);
+    enc_wr_be(w.out, &w.pos, &w.failed, bits, 8);
+    $ret;
+}
+
+$fn:"enc_float_to_single"(uint64 bits, &uint64 single) -> bool {
+    $var: uint64 sign <- bits >&s 63;
+    $var: uint64 exp <- (bits >&s 52) & 0x7FF;
+    $var: uint64 mant <- bits & 0xFFFFFFFFFFFFF;
+    $var: uint64 full <- 0;
+    $var: uint64 shift <- 0;
+    $var: int64 e <- 0;
+    $if (exp == 0x7FF) {
+        $if (mant == 0) {
+            *single <- (sign <&s 31) | 0x7F800000;
+            $ret true;
+        }
+        $if ((mant & 0x1FFFFFFF) == 0) {
+            *single <- (sign <&s 31) | 0x7F800000 | (mant >&s 29);
+            $ret true;
+        }
+        $ret false;
+    }
+    $if (exp == 0 && mant == 0) {
+        *single <- sign <&s 31;
+        $ret true;
+    }
+    $if (exp == 0) {
+        $ret false;
+    }
+    e <- (exp as int64) - 1023;
+    $if (e >= -126 && e <= 127) {
+        $if ((mant & 0x1FFFFFFF) != 0) {
+            $ret false;
+        }
+        *single <- (sign <&s 31) | (((e + 127) as uint64) <&s 23) | (mant >&s 29);
+        $ret true;
+    }
+    $if (e >= -149 && e < -126) {
+        full <- (1 <&s 52) | mant;
+        shift <- 29 + ((-126 - e) as uint64);
+        $if ((full & ((1 <&s shift) - 1)) != 0) {
+            $ret false;
+        }
+        *single <- (sign <&s 31) | (full >&s shift);
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"enc_float_to_half"(uint64 bits, &uint64 half) -> bool {
+    $var: uint64 sign <- bits >&s 63;
+    $var: uint64 exp <- (bits >&s 52) & 0x7FF;
+    $var: uint64 mant <- bits & 0xFFFFFFFFFFFFF;
+    $var: uint64 full <- 0;
+    $var: uint64 shift <- 0;
+    $var: int64 e <- 0;
+    $if (exp == 0x7FF) {
+        $if (mant == 0) {
+            *half <- (sign <&s 15) | 0x7C00;
+            $ret true;
+        }
+        $if ((mant & 0x3FFFFFFFFFF) == 0) {
+            *half <- (sign <&s 15) | 0x7C00 | (mant >&s 42);
+            $ret true;
+        }
+        $ret false;
+    }
+    $if (exp == 0 && mant == 0) {
+        *half <- sign <&s 15;
+        $ret true;
+    }
+    $if (exp == 0) {
+        $ret false;
+    }
+    e <- (exp as int64) - 1023;
+    $if (e >= -14 && e <= 15) {
+        $if ((mant & 0x3FFFFFFFFFF) != 0) {
+            $ret false;
+        }
+        *half <- (sign <&s 15) | (((e + 15) as uint64) <&s 10) | (mant >&s 42);
+        $ret true;
+    }
+    $if (e >= -24 && e < -14) {
+        full <- (1 <&s 52) | mant;
+        shift <- 42 + ((-14 - e) as uint64);
+        $if ((full & ((1 <&s shift) - 1)) != 0) {
+            $ret false;
+        }
+        *half <- (sign <&s 15) | (full >&s shift);
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"enc_single_to_double_bits"(uint64 s) -> uint64 {
+    $var: uint64 sign <- (s >&s 31) & 1;
+    $var: uint64 exp <- (s >&s 23) & 0xFF;
+    $var: uint64 mant <- s & 0x7FFFFF;
+    $var: uint64 e <- 0;
+    $if (exp == 0xFF) {
+        $ret (sign <&s 63) | (0x7FF <&s 52) | (mant <&s 29);
+    }
+    $if (exp == 0) {
+        $if (mant == 0) {
+            $ret sign <&s 63;
+        }
+        e <- 1023 - 126;
+        $while ((mant & 0x800000) == 0) {
+            mant <- mant <&s 1;
+            e <- e - 1;
+        }
+        mant <- mant & 0x7FFFFF;
+        $ret (sign <&s 63) | (e <&s 52) | (mant <&s 29);
+    }
+    $ret (sign <&s 63) | ((exp + 896) <&s 52) | (mant <&s 29);
+}
+
+$fn:"enc_half_to_double_bits"(uint64 h) -> uint64 {
+    $var: uint64 sign <- (h >&s 15) & 1;
+    $var: uint64 exp <- (h >&s 10) & 31;
+    $var: uint64 mant <- h & 0x3FF;
+    $var: uint64 e <- 0;
+    $if (exp == 31) {
+        $ret (sign <&s 63) | (0x7FF <&s 52) | (mant <&s 42);
+    }
+    $if (exp == 0) {
+        $if (mant == 0) {
+            $ret sign <&s 63;
+        }
+        e <- 1023 - 14;
+        $while ((mant & 0x400) == 0) {
+            mant <- mant <&s 1;
+            e <- e - 1;
+        }
+        mant <- mant & 0x3FF;
+        $ret (sign <&s 63) | (e <&s 52) | (mant <&s 42);
+    }
+    $ret (sign <&s 63) | ((exp + 1008) <&s 52) | (mant <&s 42);
+}
+
+$fn:"enc_mp_float64_bits"(&MpWriter w, uint64 bits) {
+    $var: uint64 s <- 0;
+    $if (enc_float_to_single(bits, &s)) {
+        enc_mp_float32_bits(w, s);
+    } $else {
+        enc_mp_float64_exact(w, bits);
+    }
+    $ret;
+}
+
+$fn:"enc_mp_str"(&MpWriter w, &[uint8] s) {
+    $var: uint64 n <- s.len;
+    $if (n < 32) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xA0 | n);
+    } $else $if (n < 256) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xD9); enc_wr_put(w.out, &w.pos, &w.failed, n);
+    } $else $if (n < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDA); enc_wr_be(w.out, &w.pos, &w.failed, n, 2);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDB); enc_wr_be(w.out, &w.pos, &w.failed, n, 4);
+    }
+    enc_wr_raw(w.out, &w.pos, &w.failed, s);
+    $ret;
+}
+
+$fn:"enc_mp_bin"(&MpWriter w, &[uint8] b) {
+    $var: uint64 n <- b.len;
+    $if (n < 256) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xC4); enc_wr_put(w.out, &w.pos, &w.failed, n);
+    } $else $if (n < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xC5); enc_wr_be(w.out, &w.pos, &w.failed, n, 2);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xC6); enc_wr_be(w.out, &w.pos, &w.failed, n, 4);
+    }
+    enc_wr_raw(w.out, &w.pos, &w.failed, b);
+    $ret;
+}
+
+$fn:"enc_mp_array"(&MpWriter w, uint64 count) {
+    $if (count < 16) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0x90 | count);
+    } $else $if (count < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDC); enc_wr_be(w.out, &w.pos, &w.failed, count, 2);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDD); enc_wr_be(w.out, &w.pos, &w.failed, count, 4);
+    }
+    $ret;
+}
+
+$fn:"enc_mp_map"(&MpWriter w, uint64 pairs) {
+    $if (pairs < 16) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0x80 | pairs);
+    } $else $if (pairs < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDE); enc_wr_be(w.out, &w.pos, &w.failed, pairs, 2);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xDF); enc_wr_be(w.out, &w.pos, &w.failed, pairs, 4);
+    }
+    $ret;
+}
+
+$fn:"enc_mp_ext"(&MpWriter w, int64 type, &[uint8] payload) {
+    $var: uint64 n <- payload.len;
+    $if (n == 1) { enc_wr_put(w.out, &w.pos, &w.failed, 0xD4); }
+    $else $if (n == 2) { enc_wr_put(w.out, &w.pos, &w.failed, 0xD5); }
+    $else $if (n == 4) { enc_wr_put(w.out, &w.pos, &w.failed, 0xD6); }
+    $else $if (n == 8) { enc_wr_put(w.out, &w.pos, &w.failed, 0xD7); }
+    $else $if (n == 16) { enc_wr_put(w.out, &w.pos, &w.failed, 0xD8); }
+    $else $if (n < 256) { enc_wr_put(w.out, &w.pos, &w.failed, 0xC7); enc_wr_put(w.out, &w.pos, &w.failed, n); }
+    $else $if (n < 65536) { enc_wr_put(w.out, &w.pos, &w.failed, 0xC8); enc_wr_be(w.out, &w.pos, &w.failed, n, 2); }
+    $else { enc_wr_put(w.out, &w.pos, &w.failed, 0xC9); enc_wr_be(w.out, &w.pos, &w.failed, n, 4); }
+    enc_wr_put(w.out, &w.pos, &w.failed, type as uint64);
+    enc_wr_raw(w.out, &w.pos, &w.failed, payload);
+    $ret;
+}
+
+$fn:"enc_mp_timestamp"(&MpWriter w, int64 seconds, uint64 nanos) {
+    $var: uint64 s <- seconds as uint64;
+    $if (seconds >= 0 && (s >&s 34) == 0) {
+        $if (nanos == 0 && (s >&s 32) == 0) {
+            enc_wr_put(w.out, &w.pos, &w.failed, 0xD6); enc_wr_put(w.out, &w.pos, &w.failed, 0xFF);
+            enc_wr_be(w.out, &w.pos, &w.failed, s, 4);
+        } $else {
+            enc_wr_put(w.out, &w.pos, &w.failed, 0xD7); enc_wr_put(w.out, &w.pos, &w.failed, 0xFF);
+            enc_wr_be(w.out, &w.pos, &w.failed, (nanos <&s 34) | s, 8);
+        }
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xC7); enc_wr_put(w.out, &w.pos, &w.failed, 12); enc_wr_put(w.out, &w.pos, &w.failed, 0xFF);
+        enc_wr_be(w.out, &w.pos, &w.failed, nanos, 4);
+        enc_wr_be(w.out, &w.pos, &w.failed, s, 8);
+    }
+    $ret;
+}
+
+$struct:MpItem {
+    uint64 kind;
+    uint64 u;
+    int64 i;
+    uint64 len;
+    uint64 start;
+    int64 ext;
+}
+
+$fn:"enc_rd_be"(&[uint8] d, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        v <- (v <&s 8) | (d[at + k] as uint64);
+        k += 1;
+    }
+    $ret v;
+}
+
+$fn:"enc_mp_next"(&[uint8] d, &uint64 pos, &MpItem item, &EncError e) -> int64 {
+    $var: uint64 at <- *pos;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hdr <- 0;
+    $var: uint64 payload <- 0;
+    $var: uint64 kind <- 0;
+    item.u <- 0; item.i <- 0; item.len <- 0; item.start <- 0; item.ext <- 0;
+    $if (at >= d.len) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at);
+    }
+    b <- d[at] as uint64;
+    at += 1;
+    $if (b < 0x80) { item.kind <- MP_UINT; item.u <- b; item.i <- b as int64; *pos <- at; $ret 0; }
+    $if (b >= 0xE0) { item.kind <- MP_INT; item.i <- (b | 0xFFFFFFFFFFFFFF00) as int64; item.u <- item.i as uint64; *pos <- at; $ret 0; }
+    $if (b >= 0x80 && b <= 0x8F) { item.kind <- MP_MAP; item.len <- b & 15; *pos <- at; $ret 0; }
+    $if (b >= 0x90 && b <= 0x9F) { item.kind <- MP_ARRAY; item.len <- b & 15; *pos <- at; $ret 0; }
+    $if (b >= 0xA0 && b <= 0xBF) { kind <- MP_STR; payload <- b & 31; hdr <- 0; }
+    $else $if (b == 0xC0) { item.kind <- MP_NIL; *pos <- at; $ret 0; }
+    $else $if (b == 0xC2) { item.kind <- MP_FALSE; *pos <- at; $ret 0; }
+    $else $if (b == 0xC3) { item.kind <- MP_TRUE; *pos <- at; $ret 0; }
+    $else $if (b == 0xC1) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at - 1); }
+    $else $if (b >= 0xC4 && b <= 0xC6) { kind <- MP_BIN; hdr <- 1 <&s (b - 0xC4); }
+    $else $if (b >= 0xC7 && b <= 0xC9) { kind <- MP_EXT; hdr <- 1 <&s (b - 0xC7); }
+    $else $if (b == 0xCA || b == 0xCB) {
+        n <- 4;
+        $if (b == 0xCB) { n <- 8; }
+        $if (d.len - at < n) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.kind <- MP_FLOAT32;
+        $if (n == 8) { item.kind <- MP_FLOAT64; }
+        item.u <- enc_rd_be(d, at, n);
+        *pos <- at + n;
+        $ret 0;
+    }
+    $else $if (b >= 0xCC && b <= 0xCF) {
+        n <- 1 <&s (b - 0xCC);
+        $if (d.len - at < n) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.kind <- MP_UINT;
+        item.u <- enc_rd_be(d, at, n);
+        item.i <- item.u as int64;
+        *pos <- at + n;
+        $ret 0;
+    }
+    $else $if (b >= 0xD0 && b <= 0xD3) {
+        n <- 1 <&s (b - 0xD0);
+        $if (d.len - at < n) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.kind <- MP_INT;
+        item.u <- enc_rd_be(d, at, n);
+        $if (n < 8 && (item.u & (1 <&s (n * 8 - 1))) != 0) {
+            item.u <- item.u | (0xFFFFFFFFFFFFFFFF <&s (n * 8));
+        }
+        item.i <- item.u as int64;
+        *pos <- at + n;
+        $ret 0;
+    }
+    $else $if (b >= 0xD4 && b <= 0xD8) {
+        kind <- MP_EXT;
+        payload <- 1 <&s (b - 0xD4);
+        hdr <- 0;
+    }
+    $else $if (b >= 0xD9 && b <= 0xDB) { kind <- MP_STR; hdr <- 1 <&s (b - 0xD9); }
+    $else $if (b == 0xDC || b == 0xDD) {
+        n <- 2;
+        $if (b == 0xDD) { n <- 4; }
+        $if (d.len - at < n) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.kind <- MP_ARRAY;
+        item.len <- enc_rd_be(d, at, n);
+        *pos <- at + n;
+        $ret 0;
+    }
+    $else $if (b == 0xDE || b == 0xDF) {
+        n <- 2;
+        $if (b == 0xDF) { n <- 4; }
+        $if (d.len - at < n) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.kind <- MP_MAP;
+        item.len <- enc_rd_be(d, at, n);
+        *pos <- at + n;
+        $ret 0;
+    }
+    $else { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at - 1); }
+    # str, bin and ext: an optional length field of hdr bytes (hdr = 0 when the length is inline), then (for ext) the type byte, then the payload
+    $if (hdr > 0) {
+        $if (d.len - at < hdr) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        payload <- enc_rd_be(d, at, hdr);
+        at <- at + hdr;
+    }
+    item.kind <- kind;
+    $if (kind == MP_EXT) {
+        $if (at >= d.len) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
+        item.ext <- (d[at] as uint64 | (0 - (d[at] as uint64 & 128))) as int64;
+        at += 1;
+    }
+    $if (payload > d.len - at) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at);
+    }
+    item.len <- payload;
+    item.start <- at;
+    $if (kind == MP_STR && !enc_utf8_validate(d[at:at + payload])) {
+        $ret enc_fail(e, ENC_ERR_INVALID_UTF8_SEQUENCE, at + enc_utf8_valid_prefix(d[at:at + payload]));
+    }
+    *pos <- at + payload;
+    $ret 0;
+}
+
+# ---------------- CBOR
+$fn:"enc_cbor_writer_init"(&CborWriter w, &[uint8] out) {
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    $ret;
+}
+
+$fn:"enc_cbor_finish"(&CborWriter w, &EncError e) -> int64 {
+    $if (w.failed != 0) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, w.pos);
+    }
+    $ret w.pos as int64;
+}
+
+# enc_cbor_head(w, major, arg): the initial byte and the shortest argument
+$fn:"enc_cbor_head"(&CborWriter w, uint64 major, uint64 arg) {
+    $var: uint64 m <- major <&s 5;
+    $if (arg < 24) {
+        enc_wr_put(w.out, &w.pos, &w.failed, m | arg);
+    } $else $if (arg < 256) {
+        enc_wr_put(w.out, &w.pos, &w.failed, m | 24); enc_wr_put(w.out, &w.pos, &w.failed, arg);
+    } $else $if (arg < 65536) {
+        enc_wr_put(w.out, &w.pos, &w.failed, m | 25); enc_wr_be(w.out, &w.pos, &w.failed, arg, 2);
+    } $else $if (arg < 0x100000000) {
+        enc_wr_put(w.out, &w.pos, &w.failed, m | 26); enc_wr_be(w.out, &w.pos, &w.failed, arg, 4);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, m | 27); enc_wr_be(w.out, &w.pos, &w.failed, arg, 8);
+    }
+    $ret;
+}
+
+$fn:"enc_cbor_uint"(&CborWriter w, uint64 v) { enc_cbor_head(w, 0, v); $ret; }
+$fn:"enc_cbor_nint"(&CborWriter w, uint64 n) { enc_cbor_head(w, 1, n); $ret; }
+
+$fn:"enc_cbor_int"(&CborWriter w, int64 v) {
+    $if (v >= 0) {
+        enc_cbor_head(w, 0, v as uint64);
+    } $else {
+        enc_cbor_head(w, 1, (~(v as uint64)));
+    }
+    $ret;
+}
+
+$fn:"enc_cbor_bytes"(&CborWriter w, &[uint8] b) {
+    enc_cbor_head(w, 2, b.len);
+    enc_wr_raw(w.out, &w.pos, &w.failed, b);
+    $ret;
+}
+
+$fn:"enc_cbor_text"(&CborWriter w, &[uint8] s) {
+    enc_cbor_head(w, 3, s.len);
+    enc_wr_raw(w.out, &w.pos, &w.failed, s);
+    $ret;
+}
+
+$fn:"enc_cbor_array"(&CborWriter w, uint64 n) { enc_cbor_head(w, 4, n); $ret; }
+$fn:"enc_cbor_map"(&CborWriter w, uint64 n) { enc_cbor_head(w, 5, n); $ret; }
+$fn:"enc_cbor_tag"(&CborWriter w, uint64 tag) { enc_cbor_head(w, 6, tag); $ret; }
+
+$fn:"enc_cbor_simple"(&CborWriter w, uint64 v) {
+    $if (v < 24) {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xE0 | v);
+    } $else {
+        enc_wr_put(w.out, &w.pos, &w.failed, 0xF8);
+        enc_wr_put(w.out, &w.pos, &w.failed, v);
+    }
+    $ret;
+}
+
+$fn:"enc_cbor_bool"(&CborWriter w, bool v) {
+    $if (v) { enc_wr_put(w.out, &w.pos, &w.failed, 0xF5); } $else { enc_wr_put(w.out, &w.pos, &w.failed, 0xF4); }
+    $ret;
+}
+
+$fn:"enc_cbor_null"(&CborWriter w) { enc_wr_put(w.out, &w.pos, &w.failed, 0xF6); $ret; }
+$fn:"enc_cbor_undefined"(&CborWriter w) { enc_wr_put(w.out, &w.pos, &w.failed, 0xF7); $ret; }
+
+$fn:"enc_cbor_half"(&CborWriter w, uint64 bits) {
+    enc_wr_put(w.out, &w.pos, &w.failed, 0xF9);
+    enc_wr_be(w.out, &w.pos, &w.failed, bits, 2);
+    $ret;
+}
+
+$fn:"enc_cbor_single"(&CborWriter w, uint64 bits) {
+    enc_wr_put(w.out, &w.pos, &w.failed, 0xFA);
+    enc_wr_be(w.out, &w.pos, &w.failed, bits, 4);
+    $ret;
+}
+
+$fn:"enc_cbor_double"(&CborWriter w, uint64 bits) {
+    enc_wr_put(w.out, &w.pos, &w.failed, 0xFB);
+    enc_wr_be(w.out, &w.pos, &w.failed, bits, 8);
+    $ret;
+}
+
+$fn:"enc_cbor_float64_shortest"(&CborWriter w, uint64 bits) {
+    $var: uint64 x <- 0;
+    $if (((bits >&s 52) & 0x7FF) == 0x7FF && (bits & 0xFFFFFFFFFFFFF) != 0) {
+        enc_cbor_half(w, 0x7E00);
+        $ret;
+    }
+    $if (enc_float_to_half(bits, &x)) {
+        enc_cbor_half(w, x);
+    } $else $if (enc_float_to_single(bits, &x)) {
+        enc_cbor_single(w, x);
+    } $else {
+        enc_cbor_double(w, bits);
+    }
+    $ret;
+}
+
+$struct:CborItem {
+    uint64 major;
+    uint64 arg;
+    uint64 indefinite;
+    uint64 start;
+    uint64 len;
+    uint64 bits;
+}
+
+$fn:"enc_cbor_next"(&[uint8] d, &uint64 pos, &CborItem item, &EncError e) -> int64 {
+    $var: uint64 at <- *pos;
+    $var: uint64 b <- 0;
+    $var: uint64 info <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 major <- 0;
+    item.arg <- 0; item.indefinite <- 0; item.start <- 0; item.len <- 0; item.bits <- 0;
+    $if (at >= d.len) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at);
+    }
+    b <- d[at] as uint64;
+    at += 1;
+    major <- b >&s 5;
+    info <- b & 31;
+    item.major <- major;
+    $if (info >= 28 && info <= 30) {
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at - 1);
+    }
+    $if (info == 31) {
+        $if (major == 7) {
+            item.indefinite <- 2;
+            *pos <- at;
+            $ret 0;
+        }
+        $if (major >= 2 && major <= 5) {
+            item.indefinite <- 1;
+            *pos <- at;
+            $ret 0;
+        }
+        $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at - 1);
+    }
+    $if (info < 24) {
+        item.arg <- info;
+    } $else {
+        n <- 1 <&s (info - 24);
+        $if (d.len - at < n) {
+            $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at);
+        }
+        item.arg <- enc_rd_be(d, at, n);
+        at <- at + n;
+        $if (major == 7) {
+            $if (info == 25) { item.bits <- enc_half_to_double_bits(item.arg); }
+            $if (info == 26) { item.bits <- enc_single_to_double_bits(item.arg); }
+            $if (info == 27) { item.bits <- item.arg; }
+        }
+    }
+    $if (major == 2 || major == 3) {
+        $if (item.arg > d.len - at) {
+            $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at);
+        }
+        item.start <- at;
+        item.len <- item.arg;
+        $if (major == 3 && !enc_utf8_validate(d[at:at + item.arg])) {
+            $ret enc_fail(e, ENC_ERR_INVALID_UTF8_SEQUENCE, at + enc_utf8_valid_prefix(d[at:at + item.arg]));
+        }
+        at <- at + item.arg;
+    }
+    *pos <- at;
+    $ret 0;
+}

@@ -1,0 +1,88 @@
+$lang: 1;
+# traits.vtra : the hashing helpers of doc section 2 over the concrete hashers: hash_combine, ordered and unordered aggregates, the
+# little endian write helpers of the Hasher contract for the SipHash state, and the stability notes.
+#
+#   hash_traits_combine(uint64 seed, uint64 h) -> uint64     seed ^ (h + 0x9E3779B97F4A7C15 + (seed << 12) + (seed >> 4))
+#   hash_traits_splitmix64(uint64 x) -> uint64               the splitmix64 finalizer applied to x + 0x9E3779B97F4A7C15
+#   hash_traits_ordered(&[uint64] hashes) -> uint64          sequence sensitive fold: seed 0, h = combine(h, element)
+#   hash_traits_unordered(&[uint64] hashes) -> uint64        wrapping sum of splitmix64(element); independent of the order
+#   hash_traits_sip_write_u8/u16/u32/u64(&SipState s, uint64 v)   little endian, the width in the name
+#   hash_traits_sip_write_usize(&SipState s, uint64 v)       always 8 bytes
+#   hash_traits_sip_write_str(&SipState s, &[uint8] text)    the bytes followed by 0xFF (prefix free)
+#   hash_traits_sip_write_slice_len(&SipState s, uint64 len) the length prefix of slices, as 8 bytes
+# hash_siphash_finish (siphash.vtra) is idempotent: it works on a copy and the stream continues after it.
+
+$import: ./bytes;
+$import: ./siphash;
+
+$fn:"hash_traits_combine"(uint64 seed, uint64 h) -> uint64 {
+    $ret seed ^ (h + 0x9E3779B97F4A7C15 + (seed <&s 12) + (seed >&s 4));
+}
+
+$fn:"hash_traits_splitmix64"(uint64 x) -> uint64 {
+    $var: uint64 z <- x + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+
+$fn:"hash_traits_ordered"(&[uint64] hashes) -> uint64 {
+    $var: uint64 h <- 0;
+    $for (x in hashes) {
+        h <- hash_traits_combine(h, x);
+    }
+    $ret h;
+}
+
+$fn:"hash_traits_unordered"(&[uint64] hashes) -> uint64 {
+    $var: uint64 h <- 0;
+    $for (x in hashes) {
+        h <- h + hash_traits_splitmix64(x);
+    }
+    $ret h;
+}
+
+$fn:"hash_traits_sip_write_u8"(&SipState s, uint64 v) {
+    $var: Arr[uint8:1] b;
+    b[0] <- (v & 255) as uint8;
+    hash_siphash_write(s, b[0:1]);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_u16"(&SipState s, uint64 v) {
+    $var: Arr[uint8:2] b;
+    b[0] <- (v & 255) as uint8;
+    b[1] <- ((v >&s 8) & 255) as uint8;
+    hash_siphash_write(s, b[0:2]);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_u32"(&SipState s, uint64 v) {
+    $var: Arr[uint8:4] b;
+    hash_store_le32(b[0:4], 0, v);
+    hash_siphash_write(s, b[0:4]);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_u64"(&SipState s, uint64 v) {
+    $var: Arr[uint8:8] b;
+    hash_store_le64(b[0:8], 0, v);
+    hash_siphash_write(s, b[0:8]);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_usize"(&SipState s, uint64 v) {
+    hash_traits_sip_write_u64(s, v);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_slice_len"(&SipState s, uint64 len) {
+    hash_traits_sip_write_u64(s, len);
+    $ret;
+}
+
+$fn:"hash_traits_sip_write_str"(&SipState s, &[uint8] text) {
+    hash_siphash_write(s, text);
+    hash_traits_sip_write_u8(s, 255);
+    $ret;
+}

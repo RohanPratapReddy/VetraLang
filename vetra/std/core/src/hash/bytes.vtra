@@ -1,0 +1,136 @@
+$lang: 1;
+# bytes.vtra : byte-level helpers shared by the parts of the hash module (explicit little and big endian loads, stores, rotations).
+# Every function takes a slice of bytes and an offset; an access outside the slice traps with the bounds trap of the language.
+#
+#   hash_load_le32(&[uint8] d, uint64 at) -> uint64      four bytes, little endian, zero extended
+#   hash_load_le64(&[uint8] d, uint64 at) -> uint64      eight bytes, little endian
+#   hash_load_be32(&[uint8] d, uint64 at) -> uint64      four bytes, big endian
+#   hash_load_be64(&[uint8] d, uint64 at) -> uint64      eight bytes, big endian
+#   hash_store_le32(&[uint8] d, uint64 at, uint64 v)     low 32 bits of v, little endian
+#   hash_store_le64(&[uint8] d, uint64 at, uint64 v)     eight bytes, little endian
+#   hash_store_be32(&[uint8] d, uint64 at, uint64 v)     low 32 bits of v, big endian
+#   hash_store_be64(&[uint8] d, uint64 at, uint64 v)     eight bytes, big endian
+#   hash_rotl32(uint64 x, uint64 r) -> uint64            rotate the low 32 bits left by r (0..31), result below 2^32
+#   hash_rotr32(uint64 x, uint64 r) -> uint64
+#   hash_rotl64(uint64 x, uint64 r) -> uint64            rotate left by r (0..63)
+#   hash_rotr64(uint64 x, uint64 r) -> uint64
+#   hash_mul128(uint64 a, uint64 b, &uint64 hi) -> uint64   the low half is returned, the high half is stored in *hi
+
+$fn:"hash_load_le32"(&[uint8] d, uint64 at) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+
+$fn:"hash_load_le64"(&[uint8] d, uint64 at) -> uint64 {
+    $ret hash_load_le32(d, at) | (hash_load_le32(d, at + 4) <&s 32);
+}
+
+$fn:"hash_load_be32"(&[uint8] d, uint64 at) -> uint64 {
+    $ret ((d[at] as uint64) <&s 24) | ((d[at + 1] as uint64) <&s 16) | ((d[at + 2] as uint64) <&s 8) | (d[at + 3] as uint64);
+}
+
+$fn:"hash_load_be64"(&[uint8] d, uint64 at) -> uint64 {
+    $ret (hash_load_be32(d, at) <&s 32) | hash_load_be32(d, at + 4);
+}
+
+$fn:"hash_store_le32"(&[uint8] d, uint64 at, uint64 v) {
+    d[at] <- (v & 255) as uint8;
+    d[at + 1] <- ((v >&s 8) & 255) as uint8;
+    d[at + 2] <- ((v >&s 16) & 255) as uint8;
+    d[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"hash_store_le64"(&[uint8] d, uint64 at, uint64 v) {
+    hash_store_le32(d, at, v);
+    hash_store_le32(d, at + 4, v >&s 32);
+    $ret;
+}
+
+$fn:"hash_store_be32"(&[uint8] d, uint64 at, uint64 v) {
+    d[at] <- ((v >&s 24) & 255) as uint8;
+    d[at + 1] <- ((v >&s 16) & 255) as uint8;
+    d[at + 2] <- ((v >&s 8) & 255) as uint8;
+    d[at + 3] <- (v & 255) as uint8;
+    $ret;
+}
+
+$fn:"hash_store_be64"(&[uint8] d, uint64 at, uint64 v) {
+    hash_store_be32(d, at, v >&s 32);
+    hash_store_be32(d, at + 4, v);
+    $ret;
+}
+
+$fn:"hash_rotl32"(uint64 x, uint64 r) -> uint64 {
+    $var: uint64 v <- x & 0xFFFFFFFF;
+    $if (r == 0) {
+        $ret v;
+    }
+    $ret ((v <&s r) | (v >&s (32 - r))) & 0xFFFFFFFF;
+}
+
+$fn:"hash_rotr32"(uint64 x, uint64 r) -> uint64 {
+    $ret hash_rotl32(x, (32 - (r & 31)) & 31);
+}
+
+$fn:"hash_rotl64"(uint64 x, uint64 r) -> uint64 {
+    $if (r == 0) {
+        $ret x;
+    }
+    $ret (x <&s r) | (x >&s (64 - r));
+}
+
+$fn:"hash_rotr64"(uint64 x, uint64 r) -> uint64 {
+    $ret hash_rotl64(x, (64 - (r & 63)) & 63);
+}
+
+$fn:"hash_mul128"(uint64 a, uint64 b, &uint64 hi) -> uint64 {
+    $var: uint64 a0 <- a & 0xFFFFFFFF;
+    $var: uint64 a1 <- a >&s 32;
+    $var: uint64 b0 <- b & 0xFFFFFFFF;
+    $var: uint64 b1 <- b >&s 32;
+    $var: uint64 p00 <- a0 * b0;
+    $var: uint64 p01 <- a0 * b1;
+    $var: uint64 p10 <- a1 * b0;
+    $var: uint64 p11 <- a1 * b1;
+    $var: uint64 mid <- (p00 >&s 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
+    *hi <- p11 + (p01 >&s 32) + (p10 >&s 32) + (mid >&s 32);
+    $ret (p00 & 0xFFFFFFFF) | (mid <&s 32);
+}
+
+# The 128-bit result shared by the hashers that produce one (doc section 3.1).
+#   hash128_to_bytes_be(Hash128 h, &[uint8] out)     16 bytes, high64 first, each half big endian (the order printed by xxh128sum)
+#   hash128_from_bytes_be(&[uint8] b) -> Hash128     the inverse
+#   hash128_to_hex(Hash128 h, &[uint8] out)          32 lowercase digits (the bytes of hash128_to_bytes_be)
+#   hash128_make(uint64 low, uint64 high) -> Hash128
+$struct:Hash128 {
+    uint64 low64;
+    uint64 high64;
+}
+
+$fn:"hash128_make"(uint64 low, uint64 high) -> Hash128 {
+    $ret Hash128 { low64: low, high64: high };
+}
+
+$fn:"hash128_to_bytes_be"(Hash128 h, &[uint8] out) {
+    hash_store_be64(out, 0, h.high64);
+    hash_store_be64(out, 8, h.low64);
+    $ret;
+}
+
+$fn:"hash128_from_bytes_be"(&[uint8] b) -> Hash128 {
+    $ret Hash128 { low64: hash_load_be64(b, 8), high64: hash_load_be64(b, 0) };
+}
+
+$fn:"hash128_to_hex"(Hash128 h, &[uint8] out) {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $var: uint64 word <- h.high64;
+    $while (i < 32) {
+        $if (i == 16) {
+            word <- h.low64;
+        }
+        out[i] <- digits[(word >&s (60 - (i & 15) * 4)) & 15];
+        i += 1;
+    }
+    $ret;
+}

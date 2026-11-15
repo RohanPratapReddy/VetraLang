@@ -1,0 +1,329 @@
+$lang: 1;
+# builder.vtra : the mutable `String` method surface of doc section 2 (`BasicString`) over storage the caller provides: a bounded string builder.
+# The 24 byte SSO record and heap growth need the allocator of `mem` and classes (see GAPS.md); what is built here is the whole edit, search and
+# size surface with the UTF-8 boundary rules of section 8.1, with the capacity fixed by the storage slice. Every edit returns a status:
+# 0, or 0 - 13322 (the storage is too small, ERR_STR_002 in place of the allocation failure ERR_STR_007), 0 - 13321 (index out of bounds),
+# 0 - 13325 (the position splits a scalar), 0 - 13328 (invalid UTF-8 given to a UTF-8 entry point). A failed edit leaves the string unchanged.
+#
+#   $struct:Sbuf { buf len }
+#   sbuf_init(&Sbuf s, &[uint8] storage)                      empty string over storage
+#   sbuf_view(&Sbuf s) -> str                                 the current contents (as_view / as_bytes)
+#   sbuf_len(&Sbuf s) -> uint64, sbuf_capacity(&Sbuf s) -> uint64, sbuf_empty(&Sbuf s) -> bool, sbuf_char_count(&Sbuf s) -> uint64
+#   sbuf_is_sso_inline(&Sbuf s) -> bool                       len <= 23: the string would live inline in the 24 byte record of the document
+#   sbuf_clear(&Sbuf s), sbuf_truncate(&Sbuf s, uint64 n) -> int64      n on a scalar boundary and not above len
+#   sbuf_push_back(&Sbuf s, uint8 b) -> int64                 one byte (CharT = char8); sbuf_push(&Sbuf s, uint64 scalar) -> int64 one scalar as UTF-8
+#   sbuf_pop_back(&Sbuf s, &uint64 scalar) -> bool            removes and returns the last scalar; false when empty
+#   sbuf_append(&Sbuf s, str t) -> int64, sbuf_append_chars(&Sbuf s, uint64 scalar, uint64 n) -> int64, sbuf_append_checked(&Sbuf s, str utf8) -> int64
+#   sbuf_insert(&Sbuf s, uint64 pos, str t) -> int64          pos on a boundary
+#   sbuf_erase(&Sbuf s, uint64 pos, uint64 count) -> int64    count STR_NPOS: to the end
+#   sbuf_replace(&Sbuf s, uint64 pos, uint64 count, str t) -> int64
+#   sbuf_replace_all(&Sbuf s, str old, str new) -> int64      an empty old is 0 - 13326
+#   sbuf_substr(&Sbuf s, uint64 pos, uint64 count, &str out) -> int64      checked view (the copy form is sbuf_view + append into another builder)
+#   sbuf_find(&Sbuf s, str needle, uint64 pos) -> uint64, sbuf_rfind(...), sbuf_starts_with, sbuf_ends_with, sbuf_contains
+#   sbuf_at(&Sbuf s, uint64 index, &uint64 value) -> int64     bounds checked byte access (ERR_STR_001)
+#   sbuf_swap(&Sbuf a, &Sbuf b) -> int64                      exchanges the contents when both fit the other's storage, else 0 - 13322
+#   sbuf_from_utf8(&Sbuf s, &[uint8] bytes) -> int64          replaces the contents with validated UTF-8 (String::from_utf8)
+#   sbuf_from_utf8_lossy(&Sbuf s, &[uint8] bytes) -> int64    ill formed stretches become U+FFFD (the maximal subpart rule)
+#   sbuf_repeat(&Sbuf s, str t, uint64 n) -> int64, sbuf_from_chars(&Sbuf s, uint64 scalar, uint64 n) -> int64
+
+$import: ./status;
+$import: ./view;
+$import: ../encoding/unicode;
+
+$struct:Sbuf {
+    &[uint8] buf;
+    uint64 len;
+}
+
+$fn:"sbuf_init"(&Sbuf s, &[uint8] storage) {
+    s.buf <- storage;
+    s.len <- 0;
+    $ret;
+}
+
+$fn:"sbuf_view"(&Sbuf s) -> str {
+    $ret s.buf[0:s.len];
+}
+
+$fn:"sbuf_len"(&Sbuf s) -> uint64 { $ret s.len; }
+$fn:"sbuf_capacity"(&Sbuf s) -> uint64 { $ret s.buf.len; }
+$fn:"sbuf_empty"(&Sbuf s) -> bool { $ret s.len == 0; }
+$fn:"sbuf_char_count"(&Sbuf s) -> uint64 { $ret enc_utf8_char_count(s.buf[0:s.len]); }
+$fn:"sbuf_is_sso_inline"(&Sbuf s) -> bool { $ret s.len <= 23; }
+$fn:"sbuf_clear"(&Sbuf s) { s.len <- 0; $ret; }
+
+$fn:"sbuf_truncate"(&Sbuf s, uint64 n) -> int64 {
+    $if (n > s.len) {
+        $ret 0 - 13321;
+    }
+    $if (!sv_is_char_boundary(s.buf[0:s.len], n)) {
+        $ret 0 - 13325;
+    }
+    s.len <- n;
+    $ret 0;
+}
+
+$fn:"sbuf_push_back"(&Sbuf s, uint8 b) -> int64 {
+    $if (s.len >= s.buf.len) {
+        $ret 0 - 13322;
+    }
+    s.buf[s.len] <- b;
+    s.len <- s.len + 1;
+    $ret 0;
+}
+
+$fn:"sbuf_push"(&Sbuf s, uint64 scalar) -> int64 {
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 n <- enc_utf8_encode(scalar, tmp[0:4], 0);
+    $if (n == 0) {
+        $ret 0 - 13328;
+    }
+    $ret sbuf_append(s, tmp[0:n]);
+}
+
+$fn:"sbuf_pop_back"(&Sbuf s, &uint64 scalar) -> bool {
+    $var: uint64 i <- s.len;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $if (s.len == 0) {
+        $ret false;
+    }
+    # back up over at most three continuation bytes to the lead byte of the last scalar
+    $while (i > 0 && s.len - i < 3 && (s.buf[i - 1] & 0xC0) == 0x80) {
+        i -= 1;
+    }
+    $if (i > 0) { i -= 1; }
+    $if (enc_utf8_next(s.buf[0:s.len], i, &cp, &len) != 0 || i + len != s.len) {
+        i <- s.len - 1;
+        cp <- s.buf[i] as uint64;
+    }
+    *scalar <- cp;
+    s.len <- i;
+    $ret true;
+}
+
+$fn:"sbuf_append"(&Sbuf s, str t) -> int64 {
+    $var: uint64 i <- 0;
+    $if (t.len > s.buf.len - s.len) {
+        $ret 0 - 13322;
+    }
+    $while (i < t.len) {
+        s.buf[s.len + i] <- t[i];
+        i += 1;
+    }
+    s.len <- s.len + t.len;
+    $ret 0;
+}
+
+$fn:"sbuf_append_checked"(&Sbuf s, str utf8) -> int64 {
+    $if (!enc_utf8_validate(utf8)) {
+        $ret 0 - 13328;
+    }
+    $ret sbuf_append(s, utf8);
+}
+
+$fn:"sbuf_append_chars"(&Sbuf s, uint64 scalar, uint64 n) -> int64 {
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 len <- enc_utf8_encode(scalar, tmp[0:4], 0);
+    $var: uint64 i <- 0;
+    $if (len == 0) {
+        $ret 0 - 13328;
+    }
+    $if (len * n > s.buf.len - s.len) {
+        $ret 0 - 13322;
+    }
+    $while (i < n) {
+        sbuf_append(s, tmp[0:len]);
+        i += 1;
+    }
+    $ret 0;
+}
+
+# sbuf_splice(s, pos, remove, t): replaces s[pos .. pos + remove) with t, moving the tail
+$fn:"sbuf_splice"(&Sbuf s, uint64 pos, uint64 remove, str t) -> int64 {
+    $var: uint64 newlen <- s.len - remove + t.len;
+    $var: uint64 i <- 0;
+    $if (newlen > s.buf.len) {
+        $ret 0 - 13322;
+    }
+    $if (t.len > remove) {
+        i <- s.len;
+        $while (i > pos + remove) {
+            i -= 1;
+            s.buf[i + (t.len - remove)] <- s.buf[i];
+        }
+    } $else $if (t.len < remove) {
+        i <- pos + remove;
+        $while (i < s.len) {
+            s.buf[i - (remove - t.len)] <- s.buf[i];
+            i += 1;
+        }
+    }
+    i <- 0;
+    $while (i < t.len) {
+        s.buf[pos + i] <- t[i];
+        i += 1;
+    }
+    s.len <- newlen;
+    $ret 0;
+}
+
+$fn:"sbuf_insert"(&Sbuf s, uint64 pos, str t) -> int64 {
+    $if (pos > s.len) {
+        $ret 0 - 13321;
+    }
+    $if (!sv_is_char_boundary(s.buf[0:s.len], pos)) {
+        $ret 0 - 13325;
+    }
+    $ret sbuf_splice(s, pos, 0, t);
+}
+
+$fn:"sbuf_erase"(&Sbuf s, uint64 pos, uint64 count) -> int64 {
+    $var: uint64 n <- s.len - pos;
+    $if (pos > s.len) {
+        $ret 0 - 13321;
+    }
+    $if (count < n) {
+        n <- count;
+    }
+    $if (!sv_is_char_boundary(s.buf[0:s.len], pos) || !sv_is_char_boundary(s.buf[0:s.len], pos + n)) {
+        $ret 0 - 13325;
+    }
+    $ret sbuf_splice(s, pos, n, "");
+}
+
+$fn:"sbuf_replace"(&Sbuf s, uint64 pos, uint64 count, str t) -> int64 {
+    $var: uint64 n <- 0;
+    $if (pos > s.len) {
+        $ret 0 - 13321;
+    }
+    n <- s.len - pos;
+    $if (count < n) {
+        n <- count;
+    }
+    $if (!sv_is_char_boundary(s.buf[0:s.len], pos) || !sv_is_char_boundary(s.buf[0:s.len], pos + n)) {
+        $ret 0 - 13325;
+    }
+    $ret sbuf_splice(s, pos, n, t);
+}
+
+$fn:"sbuf_replace_all"(&Sbuf s, str old, str new) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 f <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:1] probe;
+    $if (old.len == 0) {
+        $ret 0 - 13326;
+    }
+    # check the capacity first so a failure leaves the string unchanged
+    $if (new.len > old.len && s.len + sv_count_matches(s.buf[0:s.len], old) * (new.len - old.len) > s.buf.len) {
+        $ret 0 - 13322;
+    }
+    $while (true) {
+        f <- sv_find(s.buf[0:s.len], old, at);
+        $if (f == STR_NPOS) {
+            $ret 0;
+        }
+        st <- sbuf_splice(s, f, old.len, new);
+        $if (st != 0) {
+            $ret st;
+        }
+        at <- f + new.len;
+    }
+    $ret 0;
+}
+
+$fn:"sbuf_substr"(&Sbuf s, uint64 pos, uint64 count, &str out) -> int64 {
+    $ret sv_try_substr(s.buf[0:s.len], pos, count, out);
+}
+
+$fn:"sbuf_find"(&Sbuf s, str needle, uint64 pos) -> uint64 { $ret sv_find(s.buf[0:s.len], needle, pos); }
+$fn:"sbuf_rfind"(&Sbuf s, str needle, uint64 pos) -> uint64 { $ret sv_rfind(s.buf[0:s.len], needle, pos); }
+$fn:"sbuf_starts_with"(&Sbuf s, str p) -> bool { $ret sv_starts_with(s.buf[0:s.len], p); }
+$fn:"sbuf_ends_with"(&Sbuf s, str p) -> bool { $ret sv_ends_with(s.buf[0:s.len], p); }
+$fn:"sbuf_contains"(&Sbuf s, str p) -> bool { $ret sv_contains(s.buf[0:s.len], p); }
+
+$fn:"sbuf_at"(&Sbuf s, uint64 index, &uint64 value) -> int64 {
+    $if (index >= s.len) {
+        $ret 0 - 13321;
+    }
+    *value <- s.buf[index] as uint64;
+    $ret 0;
+}
+
+$fn:"sbuf_swap"(&Sbuf a, &Sbuf b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint8 t <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 la <- a.len;
+    $var: uint64 lb <- b.len;
+    $if (la > b.buf.len || lb > a.buf.len) {
+        $ret 0 - 13322;
+    }
+    n <- la;
+    $if (lb > n) {
+        n <- lb;
+    }
+    $while (i < n) {
+        $if (i < la && i < lb) {
+            t <- a.buf[i];
+            a.buf[i] <- b.buf[i];
+            b.buf[i] <- t;
+        } $else $if (i < la) {
+            b.buf[i] <- a.buf[i];
+        } $else {
+            a.buf[i] <- b.buf[i];
+        }
+        i += 1;
+    }
+    a.len <- lb;
+    b.len <- la;
+    $ret 0;
+}
+
+$fn:"sbuf_from_utf8"(&Sbuf s, &[uint8] bytes) -> int64 {
+    $if (!enc_utf8_validate(bytes)) {
+        $ret 0 - 13328;
+    }
+    $if (bytes.len > s.buf.len) {
+        $ret 0 - 13322;
+    }
+    s.len <- 0;
+    $ret sbuf_append(s, bytes);
+}
+
+$fn:"sbuf_from_utf8_lossy"(&Sbuf s, &[uint8] bytes) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 st <- 0;
+    $var: int64 rc <- 0;
+    s.len <- 0;
+    $while (at < bytes.len) {
+        st <- enc_utf8_next(bytes, at, &cp, &len);
+        rc <- sbuf_push(s, cp);
+        $if (rc != 0) {
+            s.len <- 0;
+            $ret rc;
+        }
+        at <- at + len;
+    }
+    $ret 0;
+}
+
+$fn:"sbuf_repeat"(&Sbuf s, str t, uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $if (t.len * n > s.buf.len - s.len) {
+        $ret 0 - 13322;
+    }
+    $while (i < n) {
+        sbuf_append(s, t);
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"sbuf_from_chars"(&Sbuf s, uint64 scalar, uint64 n) -> int64 {
+    s.len <- 0;
+    $ret sbuf_append_chars(s, scalar, n);
+}

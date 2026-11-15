@@ -1,0 +1,100 @@
+$lang: 1;
+# props : round trips and robustness with fixed generator seeds: shortest and 17 digit forms of random binary64 and binary32 patterns read back to the same
+# bits, hexadecimal round trips, integer conversions in every base, printf against to_chars, and 3000 random inputs per entry point that must never trap.
+$import: $tk::testkit;
+$import: $sc::strings_format;
+$buf[uint8:1300] po;
+$buf[uint8:1300] pq;
+$buf[uint8:64] pa;
+$static: uint64 rng <- 11;
+$fn:"next"() -> uint64 { rng <- tk_lcg(rng); $ret rng >&s 20; }
+$fn:"rnd64"() -> uint64 { $ret (next() <&s 40) ^ (next() <&s 20) ^ next(); }
+$fn:"main"() -> int64 {
+    $var: ToCharsResult t; $var: FromCharsResult r; $var: uint64 i <- 0; $var: uint64 b <- 0; $var: uint64 back <- 0; $var: uint64 bad1 <- 0; $var: uint64 bad2 <- 0; $var: uint64 bad3 <- 0;
+    $var: uint64 bad4 <- 0; $var: uint64 bad5 <- 0; $var: uint64 bad6 <- 0; $var: uint64 n <- 0; $var: Arr[FmtArg:2] a; $var: uint64 tr <- 0; $var: int64 m <- 0; $var: uint64 base <- 0;
+    $var: uint64 cnt <- 0; $var: str hot <- "%{}:.eE+-xX0123456789 *$#<>^=,_?fgabdinsucp\\"; $var: int64 sv <- 0; $var: uint64 su <- 0; $var: uint64 j <- 0; $var: uint64 used <- 0;
+    tk_init();
+    $while (i < 300) {
+        b <- rnd64();
+        $if (i % 5 == 1) { b <- b & 0x800FFFFFFFFFFFFF; }
+        $if (i % 5 == 2) { b <- (b & 0x800FFFFFFFFFFFFF) | (((next() % 100) + 970) <&s 52); }
+        $if (i % 5 == 3) { b <- b & 0xFFFFFFFFE0000000; }
+        $if (((b >&s 52) & 0x7FF) != 0x7FF) {
+            fc_to_chars_float(b, 64, FC_SCIENTIFIC, -1, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 64, FC_GENERAL, &back, &r);
+            $if (r.ok != 1 || back != b || r.consumed != t.written) { bad1 += 1; }
+            fc_to_chars_float(b, 64, FC_GENERAL, -1, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 64, FC_GENERAL, &back, &r);
+            $if (r.ok != 1 || back != b) { bad2 += 1; }
+            fc_to_chars_float(b, 64, FC_SCIENTIFIC, 16, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 64, FC_GENERAL, &back, &r);
+            $if (r.ok != 1 || back != b) { bad3 += 1; }
+            fc_to_chars_float(b, 64, FC_HEX, -1, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 64, FC_HEX, &back, &r);
+            $if (r.ok != 1 || back != b) { bad4 += 1; }
+            $if (i % 5 == 0) { fc_to_chars_float(b, 64, FC_FIXED, 400, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 64, FC_GENERAL, &back, &r);
+            $if (b != 0 && b != 0x8000000000000000) { $if (r.ok == 1 && back != b) { bad5 += 1; } } }
+        }
+        b <- b & 0xFFFFFFFF;
+        $if (((b >&s 23) & 0xFF) != 0xFF) {
+            fc_to_chars_float(b, 32, FC_SCIENTIFIC, -1, po[0:1300], &t);
+            fc_from_chars_float(po[0:t.written], 32, FC_GENERAL, &back, &r);
+            $if (r.ok != 1 || back != b) { bad6 += 1; }
+        }
+        i += 1;
+    }
+    tk_label("float-shortest-roundtrip-bad"); tk_u64(bad1); tk_nl();
+    tk_label("float-general-roundtrip-bad"); tk_u64(bad2); tk_nl();
+    tk_label("float-17-digit-roundtrip-bad"); tk_u64(bad3); tk_nl();
+    tk_label("float-hex-roundtrip-bad"); tk_u64(bad4); tk_nl();
+    tk_label("float-400-fraction-digits-roundtrip-bad"); tk_u64(bad5); tk_nl();
+    tk_label("float32-shortest-roundtrip-bad"); tk_u64(bad6); tk_nl();
+    bad1 <- 0; bad2 <- 0; i <- 0;
+    $while (i < 2000) {
+        b <- rnd64();
+        $if (i % 3 == 1) { b <- b >&s (next() % 64); }
+        base <- 2 + next() % 35;
+        cc_to_chars_u64(b, base, po[0:1300], &t);
+        cc_from_chars_u64(po[0:t.written], base, &back, &r);
+        $if (r.ok != 1 || back != b || r.consumed != t.written) { bad1 += 1; }
+        cc_to_chars_i64(b as int64, base, po[0:1300], &t);
+        cc_from_chars_i64(po[0:t.written], base, &sv, &r);
+        $if (r.ok != 1 || sv != b as int64) { bad1 += 1; }
+        a[0] <- fmt_arg_int(b as int64);
+        m <- fmt_printf("%ld", a[0:1], pq[0:1300], &tr);
+        cc_to_chars_i64(b as int64, 10, po[0:1300], &t);
+        $if (m < 0 || m as uint64 != t.written || sv_compare(pq[0:m as uint64], po[0:t.written]) != 0) { bad2 += 1; }
+        m <- fmt_format("{}", a[0:1], pq[0:1300], &tr);
+        $if (m < 0 || m as uint64 != t.written || sv_compare(pq[0:m as uint64], po[0:t.written]) != 0) { bad2 += 1; }
+        i += 1;
+    }
+    tk_label("integer-roundtrip-bad"); tk_u64(bad1); tk_nl();
+    tk_label("printf-and-brace-equal-to-chars-bad"); tk_u64(bad2); tk_nl();
+    # fuzz: random bytes into every parser and formatter
+    i <- 0;
+    $while (i < 3000) {
+        n <- next() % 40; j <- 0;
+        $while (j < n) {
+            m <- (next() % 12) as int64;
+            $if (m < 4) { pa[j] <- (next() & 255) as uint8; } $else $if (m < 6) { pa[j] <- ('0' + next() % 10) as uint8; }
+            $else { pa[j] <- hot[next() % hot.len]; }
+            j += 1;
+        }
+        fc_from_chars_float(pa[0:n], 64, i % 5, &back, &r); fc_from_chars_float(pa[0:n], 32, i % 5, &back, &r);
+        cc_from_chars_int(pa[0:n], 2 + i % 35, 8 + 8 * (i % 4), i % 2 == 0, &back, &r);
+        cc_stoi(pa[0:n], i % 37, &sv); cc_stoull(pa[0:n], i % 37, &su); cc_stoi_prefix(pa[0:n], 0, &sv, &used);
+        a[0] <- fmt_arg_int(rnd64() as int64); a[1] <- fmt_arg_str(pa[0:n]);
+        fmt_printf(pa[0:n], a[0:2], pq[0:1300], &tr);
+        fmt_format(pa[0:n], a[0:2], pq[0:1300], &tr);
+        a[0] <- fmt_arg_f64(rnd64());
+        fmt_printf(pa[0:n], a[0:2], pq[0:1300], &tr);
+        fmt_format(pa[0:n], a[0:2], pq[0:40], &tr);
+        sv_find(pa[0:n], pa[0:n // 2], 0); sv_rfind(pa[0:n], pa[n // 2:n], STR_NPOS); sv_count_matches(pa[0:n], pa[0:1]);
+        sv_escape_debug(pa[0:n], pq[0:1300]); sv_char_count(pa[0:n]); sv_trim(pa[0:n]); sv_replace_all(pa[0:n], pa[0:1], pa[0:n // 3], pq[0:1300]);
+        cnt += 1;
+        i += 1;
+    }
+    tk_check("fuzz-parsers-and-formatters-no-trap-3000-cases", cnt == 3000);
+    $ret tk_finish();
+}
