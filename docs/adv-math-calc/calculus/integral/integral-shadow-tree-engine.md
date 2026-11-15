@@ -6,6 +6,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing `integrals.md` with the helper parser used for the sibling engines (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (Simpson / series / central difference); nothing in this specification was compiled or run.
 - **NOTE**: The classification columns of section 5.4 (`table`, `special`, `named`, ...) are a **heuristic text classification** of catalog entries, not a semantic proof (same status as the `class` column of the GST). Soundness never rests on them: every closed form is verified (section 8.4).
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 3034 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `ed698502b48d...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -495,7 +496,7 @@ transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priorit
 - **Priority** = number of non-placeholder tokens (more specific wins); ties by catalog order (deterministic). `x**n` with `C` exponent loses to `x**2` with `C2`, which loses to the equality fusion `mul/2 V =`.
 - **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>`, equality-marker truth, the **derivative cofactor test** (for `G`-class fusions: ask the derivative GST for `g'`, then test `integrand / (g' * f'(g))` is a constant, 10.1), the integrality of exponents for Chebyshev/binomial rows, and the leaf's `DomainGuard`. A regex hit alone never decides a match.
 - **Set size** *computed*: 2006 flat-matchable leaves (`table`, `special`, `nonelem`, `definite`) against `RegexLimits.max_set_patterns = 4096` -> `ceil(2006 / 4096) = 1` shard, partitioned (if the limit is lowered) by head family; the hot set holds only the fusion-trigger transitions (target: tens to low hundreds of patterns). Every `named` leaf (318) has only a name pattern in the `name-*` shard.
-- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Integral Tree SHA-256 (`fe250b1d...`, section 19).
+- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and keyed by the Integral Tree SHA-256 (`ed698502...`, section 19).
 
 ### Built-in fusion families (each target is a catalog leaf or rule)
 
@@ -1425,7 +1426,7 @@ Second text: `"integral(0..inf) sin(x)/x dx"` hits the Dirichlet leaf (`ConvKind
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `integrals.md`, SHA-256 `fe250b1d954c95b5c6c7e348ddd37cd0140366d6a5f48331267cf1b2702fbeae` (identical to the container's coverage proof) |
+| Catalog source | `integrals.md`, SHA-256 `ed698502b48de3ca8410afe3408e33e9d1591a57b9c11b4e7fc7114dc7d7a4a9` (identical to the container's coverage proof) |
 | Catalog leaves | 2690 (2625 rows + 65 rules), 62 chapters in 7 parts |
 | Heuristic classes (section 5.4) | rule 65, table 774, special 123, named 318, nonelem 18, definite 1091, descr 301 (sum 2690) |
 | Flat-matchable leaves (`table + special + nonelem + definite`) | 2006 |
