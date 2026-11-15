@@ -72,3 +72,26 @@ A generator is a POSIX sh and awk script `gen/<category>.sh` that writes the fil
 ## 7. Self-test
 
 `sh selftest.sh` runs `run.sh` over `selftest/cases` (a return value, a rejection with an exact diagnostic, a twin, program output, program arguments) with four wrapper candidates around the primitive compiler: the faithful one (which drops `--lang N`) must pass; one that changes a character of the diagnostic, one that accepts a program that must be rejected, and one that appends a byte to every output must each make the harness fail.
+
+## 8. Categories of language level 1b (typed memory)
+
+The category directories `cases/<category>/` with their `CATEGORY` files exist (`LADDER_INTERFACES_B.md` section 10). The case author of a category is never its implementer; the rotation is L to T to P to B to L. Oracles are as in section 3; the byte template oracle of `byte_templates_memory` is the text column of `bootstrap/spec/ladder_templates_b.table`.
+
+| Category | Features | Implementer | Author | Minimum hand cases | Oracle |
+| :--- | :--- | :-: | :-: | :-: | :--- |
+| `pointer_types` | F1.20 | P | T | 60 | hand values; level-0 twins with `load_i64`/`store_i64` for the 64-bit pointee cases |
+| `buffers` | F1.21 | T | L | 30 | level-0 twins; byte identity of `$buf[uint8:N]` with the primitive compiler |
+| `arrays` | F1.22 | B | P | 70 + about 5000 generated | awk model of index and bound cases; frame layout by hand |
+| `slices` | F1.23 | B | L | 90 | hand values; level-0 twins using `load_u8`/`load_i64` over a buffer |
+| `strings` | F1.24 | T | P | 60 | hand values; `printf` bytes |
+| `bounds_checks` | F1.22, F1.23 | B | T | 40 | exact stderr (29 bytes) and status 1; stub bytes against `as`/`objdump` |
+| `sizeof_alignof` | F1.25 | T | B | 30 | hand-computed layouts |
+| `foreach` | F1.26 | P | B | 24 | level-0 twins with `$while` |
+| `library_memory` | ports | L | B | 30 | awk model of the same call sequence |
+| `library_strings` | ports | L | B | 40 | `printf` and awk conversions |
+| `library_hashes` | ports | L | T | 40 | published vectors, host `sha256sum` over generated inputs, awk with `u64.awk` for FNV |
+| `byte_templates_memory` | all | B | L | 40 | `as` and `objdump` over the text column of `ladder_templates_b.table` and the worked sequences |
+| `level_one_a_unchanged` | all | I | I | 60 | the level-1a corpus programs compiled with the features of level 1b on and with only the level-1a features: identical bytes |
+| `memory_interactions` | all | I | I | 30 | interaction cases across features (constants and `$sizeof` in lengths, `uint16` elements, loops with `$break` inside memory code) |
+
+Per feature at least: one positive case per documented behaviour, one rejected case per diagnostic of `level_one_b_diagnostics.md` that the feature can raise (exact tag, file, line, text), one boundary case (index at `N-1` and `N`, empty slice, length `0xFFFFFFFF` buffer view, 255 parameters with slices), one interaction case with each neighbouring feature, one hostile case (very long slice chains, deep array nesting), and one feature-off case (`--feat` without the feature expecting the level-0 message). The rules of sections 5 to 7 apply unchanged.

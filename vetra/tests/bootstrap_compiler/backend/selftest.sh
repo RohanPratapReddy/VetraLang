@@ -10,8 +10,9 @@ t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; 
 export PRIMITIVE
 SRC=$ROOT/bootstrap/src/compiler
 TABLE=$ROOT/bootstrap/spec/primitive_templates.table
-PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs constants"
+PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs memory_templates memory_codegen constants"
 
+MEMONLY=
 # mutant NAME FILE SED-EXPRESSION EXPECTED-FAILURE-REGEX
 mutant() {
     n=$1; file=$2; expr=$3; want=$4
@@ -22,7 +23,7 @@ mutant() {
     done
     sed "$expr" "$d/$file" > "$d/$file.new" && mv "$d/$file.new" "$d/$file"
     if cmp -s "$SRC/$file" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
-    BACKEND_PARTS=$d QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
+    BACKEND_PARTS=$d MEMORY_ONLY=$MEMONLY QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
     rc=$?
     if [ $rc = 0 ]; then t_fail "$n" "run.sh passed with the defect"; return; fi
     if grep -Eq -- "$want" "$T_DIR/m.out"; then t_pass "$n"; else t_fail "$n" "run.sh failed but not with /$want/: $(grep -m 2 '^FAIL' "$T_DIR/m.out" | tr '\n' '|' | head -c 300)"; fi
@@ -48,6 +49,21 @@ mutant ladder_stub_target runtime_stubs.vtra 's/em_chain_resolve(st_get(SL_RS_HE
 mutant ladder_for_continue codegen_extensions.vtra 's/em_chain_resolve(load_i64(side + 8), em_cur());/em_chain_resolve(load_i64(side + 8), em_cur() + 1);/' '^FAIL backend/ladder/for_(inclusive_)?continue'
 mutant ladder_for_last_condition codegen_extensions.vtra 's/xt_assert_skip()));/xt_je_rel32()));/' '^FAIL backend/ladder/for_inclusive'
 mutant ladder_param_displacement codegen_extensions.vtra 's/\$var: int64 disp <- 16 + 8/$var: int64 disp <- 24 + 8/' '^FAIL backend/ladder/stack_parameter'
+
+# typed memory features: defects in the memory parts must be caught by the memory groups (the groups run after the ladder groups)
+MEMONLY=1
+mutant memory_template_byte memory_templates.vtra 's/\\x48\\x8b\\x00/\\x48\\x8b\\x01/' '^FAIL backend/memory_row/load_word'
+mutant memory_bounds_jump memory_codegen.vtra 's/    rs_use_jae(STUB_BOUNDS);/    rs_use_ja(STUB_BOUNDS);/' '^FAIL backend/memory(_gen)?/index_'
+mutant memory_slice_default_high memory_codegen.vtra 's/xm_imm(xv_load_rax_stack_d8(), 8, 1);/xm_imm(xv_load_rax_stack_d8(), 16, 1);/' '^FAIL backend/memory/slice_range_open_high'
+mutant memory_slice_depth memory_codegen.vtra 's/st_add(SL_CG_DEPTH, -3);/st_add(SL_CG_DEPTH, -2);/' '^FAIL backend/memory'
+mutant memory_stub_target runtime_stubs.vtra 's/em_chain_resolve(st_get(SL_RS_HEAD + STUB_BOUNDS), at);/em_chain_resolve(st_get(SL_RS_HEAD + STUB_BOUNDS), at + 1);/' '^FAIL backend/memory'
+mutant memory_fat_slot memory_codegen.vtra 's/xm_rdx_slot(1, slot);/xm_rdx_slot(1, slot + 1);/' '^FAIL backend/memory'
+mutant memory_string_negate memory_codegen.vtra 's/    \$if (negate != 0) {/    $if (negate == 0) {/' '^FAIL backend/memory'
+mutant memory_param_slots memory_codegen.vtra 's/st_set(SL_CG_SLOTS, slot + 2);/st_set(SL_CG_SLOTS, slot + 1);/' '^FAIL backend/memory'
+MEMONLY=
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "load_word" { $3 = "488b01" } { print }' "$ROOT/bootstrap/spec/ladder_templates_b.table" > "$T_DIR/memory.bad"
+BACKEND_MEMORY_TABLE=$T_DIR/memory.bad MEMORY_ONLY=1 QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
+if [ $? != 0 ] && grep -q '^FAIL backend/memory_row/load_word' "$T_DIR/m.out"; then t_pass wrong_memory_row; else t_fail wrong_memory_row "run.sh did not fail on a wrong memory table byte"; fi
 
 # a deliberately wrong ladder table: one wrong byte in one row must fail that row against GNU as
 awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "narrow_int8" { $3 = "480fbec1" } { print }' "$ROOT/bootstrap/spec/ladder_templates.table" > "$T_DIR/ladder.bad"

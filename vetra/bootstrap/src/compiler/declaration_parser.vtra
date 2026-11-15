@@ -110,10 +110,12 @@ $fn:"pd_struct"() -> int64 {
     tc_next();
     tc_expect(TK_OP_LBRACE);
     $while (tc_kind() != TK_OP_RBRACE) {
+        xb_type_line();
         tw <- ty_parse();
         $if (ty_kind(tw) == TY_VOID) {
             tc_fail(MSG_VOID_IS_NOT_A_VALID_FIELD_TYPE);
         }
+        xb_field_check(tw, xb_line());
         $if (tc_kind() != TK_IDENT) {
             tc_expect(TK_IDENT);
         }
@@ -160,6 +162,7 @@ $fn:"pd_buf_known"(int64 rec, int64 size) -> int64 {
         tc_fail(MSG_INTERNAL_ERROR_COLON_BUFFER_DIFFERS_FROM_THE_DECLARATION);
     }
     sm_flag(rec, SYF_DEFINED);
+    mt_buf_type(rec);
     tc_next();
     tc_expect(TK_OP_SEMI);
     $ret 0;
@@ -176,21 +179,25 @@ $fn:"pd_buf"() -> int64 {
     $var: int64 noreg <- 0;
     tc_next();
     tc_expect(TK_OP_LBRACK);
-    $if (tc_kind() != TK_IDENT || ty_is(tc_ptr(), tc_len(), "uint8") == 0) {
-        tc_fail(MSG_BUFFER_ELEMENT_TYPE_MUST_BE_UINT8);
-    }
-    tc_next();
-    tc_expect(TK_OP_COLON);
-    $if (xd_buf_wanted() != 0) {
-        size <- xd_buf_size();
+    $if (xb_buf_wanted() != 0) {
+        size <- xb_buf();
     } $else {
-        $if (tc_kind() != TK_INT) {
-            tc_expect(TK_INT);
+        $if (tc_kind() != TK_IDENT || ty_is(tc_ptr(), tc_len(), "uint8") == 0) {
+            tc_fail(MSG_BUFFER_ELEMENT_TYPE_MUST_BE_UINT8);
         }
-        size <- tc_value();
         tc_next();
+        tc_expect(TK_OP_COLON);
+        $if (xd_buf_wanted() != 0) {
+            size <- xd_buf_size();
+        } $else {
+            $if (tc_kind() != TK_INT) {
+                tc_expect(TK_INT);
+            }
+            size <- tc_value();
+            tc_next();
+        }
+        tc_expect(TK_OP_RBRACK);
     }
-    tc_expect(TK_OP_RBRACK);
     $if (tc_kind() != TK_IDENT) {
         tc_expect(TK_IDENT);
     }
@@ -225,6 +232,7 @@ $fn:"pd_buf_lay_out"(int64 hash, ptr name, int64 len, uint64 size, int64 noreg) 
         sm_set(rec, SM_ADDR, off);
         sm_set(rec, SM_SIZE, size);
         sm_set(rec, SM_TYPE, TY_PTR);
+        mt_buf_type(rec);
         sm_flag(rec, SYF_DEFINED);
         st_set(SL_FE_LASTREC, rec);
     }
@@ -250,10 +258,12 @@ $fn:"pd_params"() -> int64 {
             $if (count >= xd_param_limit()) {
                 tc_fail(xd_param_message());
             }
+            xb_type_line();
             tw <- ty_parse();
             $if (ty_kind(tw) == TY_VOID) {
                 tc_fail(MSG_VOID_IS_NOT_A_VALID_PARAMETER_TYPE);
             }
+            xb_param_check(tw);
             $if (tc_kind() != TK_IDENT) {
                 tc_expect(TK_IDENT);
             }
@@ -261,9 +271,9 @@ $fn:"pd_params"() -> int64 {
                 tc_fail(MSG_REDEFINITION_OF_A_PARAMETER_OR_LOCAL_VARIABLE_IN_THE_SAME);
             }
             rec <- sm_local_insert(SK_PARAM, tc_value(), tc_ptr(), tc_len());
-            sm_set(rec, SM_ADDR, count);
+            sm_set(rec, SM_ADDR, xb_param_slot(count, tw));
             sm_set(rec, SM_TYPE, tw);
-            node <- nd_new_full(ND_PARAM, tc_line(), tw, count, 0, 0);
+            node <- nd_new_full(ND_PARAM, tc_line(), tw, sm_get(rec, SM_ADDR), 0, 0);
             $if (head == 0) {
                 head <- node;
             }
@@ -277,7 +287,7 @@ $fn:"pd_params"() -> int64 {
         }
     }
     tc_expect(TK_OP_RPAREN);
-    st_set(SL_FE_LOCALS, count);
+    st_set(SL_FE_LOCALS, xb_param_slots(count));
     $ret head;
 }
 
@@ -354,9 +364,11 @@ $fn:"pd_fn"() -> int64 {
     params <- pd_params();
     $if (tc_kind() == TK_OP_ARROW) {
         tc_next();
+        xb_type_line();
         rtype <- ty_parse();
+        xb_return_check(rtype);
     }
-    rec <- pd_fn_record(hash, name, len, st_get(SL_FE_LOCALS), rtype);
+    rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(SL_FE_LOCALS)), rtype);
     xd_param_types(rec, params);
     sm_flag(rec, SYF_DEFINED | SYF_SIGKNOWN);
     st_set(SL_FE_LASTREC, rec);

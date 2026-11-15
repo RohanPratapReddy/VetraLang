@@ -49,7 +49,7 @@ $fn:"ty_builtin"(ptr name, int64 len) -> int64 {
 
 # ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).
 $fn:"ty_is_typename"(ptr name, int64 len) -> int64 {
-    $ret ty_builtin(name, len) != 0 || sz_reserved(name, len) != 0;
+    $ret ty_builtin(name, len) != 0 || sz_reserved(name, len) != 0 || mt_reserved(name, len) != 0;
 }
 
 # ty_resolve(hash, name, len) -> the type word of the builtin type or of the declared struct of that name, or 0 when there is none.
@@ -79,6 +79,10 @@ $fn:"ty_unsupported"(ptr name, int64 len) -> int64 {
 # ty_lenient() -> the type word of the type the current token names, consuming the identifier; 0 when the identifier is no type.
 # A token that is not an identifier is not consumed and gives 0. Used by the pre-scan, which never reports errors.
 $fn:"ty_lenient"() -> int64 {
+    $var: int64 mt <- mt_lenient();
+    $if (mt != 0) {
+        $ret mt;
+    }
     $var: int64 hash <- tc_value();
     $var: ptr name <- tc_ptr();
     $var: int64 len <- tc_len();
@@ -94,6 +98,10 @@ $fn:"ty_lenient"() -> int64 {
 # Language-1 construct: generic type arguments"), a name of the wider language ("unsupported Language-1 type: <name>"), anything
 # else ("unknown type name").
 $fn:"ty_parse"() -> int64 {
+    $var: int64 mt <- mt_parse();
+    $if (mt != 0) {
+        $ret mt;
+    }
     $var: int64 hash <- tc_value();
     $var: ptr name <- tc_ptr();
     $var: int64 len <- tc_len();

@@ -1,0 +1,390 @@
+# PART memory_walker
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,levels,symbols,types,nodes,memory_types,codegen,codegen_extensions,memory_codegen,tree_emitter,tree_extensions
+# PROVIDES xy_*
+# memory_walker.vtra : the tree walker for the typed memory node kinds and for old nodes of the new types (contract:
+# LADDER_INTERFACES_B.md section 6.4; lowering: spec/level_one_b_semantics.md section 11). tree_emitter calls xy_expr, xy_stmt and xy_param
+# first; each returns 0 (not mine) at level 0 and when no memory feature is on, so such a tree is walked exactly as before.
+
+# xy_on() -> 1 when the level is at least one and a memory feature is on.
+$fn:"xy_on"() -> int64 {
+    $ret xm_on();
+}
+
+# xy_kind(node) -> the type kind of the node's type word.
+$fn:"xy_kind"(int64 node) -> int64 {
+    $ret ty_kind(nd_get(node, NF_TYPE));
+}
+
+# xy_shape(tw) -> SH_FAT, SH_ARRAY or SH_SCALAR for a type word.
+$fn:"xy_shape"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_SLICE) {
+        $ret SH_FAT;
+    }
+    $if (kind == TY_ARRAY) {
+        $ret SH_ARRAY;
+    }
+    $ret SH_SCALAR;
+}
+
+# xy_base_kind(node) -> IB_ARRAY for a node of array type, else IB_FAT.
+$fn:"xy_base_kind"(int64 node) -> int64 {
+    $if (xy_kind(node) == TY_ARRAY) {
+        $ret IB_ARRAY;
+    }
+    $ret IB_FAT;
+}
+
+# xy_index_address(node) -> 0; an ND_INDEX up to the address of the element (no load).
+$fn:"xy_index_address"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_C);
+    te_expr(nd_get(node, NF_A));
+    xm_index_open(kind);
+    te_expr(nd_get(node, NF_B));
+    xm_index_close(kind, nd_get(node, NF_D), mt_size(nd_get(node, NF_TYPE)));
+    $ret 0;
+}
+
+# xy_address(node) -> 0; the address of an lvalue node: a local, a dereference, an element or a struct field.
+$fn:"xy_address"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 slot <- nd_get(node, NF_A);
+    $if (kind == ND_DEREF) {
+        te_expr(slot);
+    } $else $if (kind == ND_INDEX) {
+        xy_index_address(node);
+    } $else $if (kind == ND_FIELD) {
+        cg_local_load(slot);
+        xm_field_address(nd_get(node, NF_B));
+    } $else $if (ty_kind(tw) == TY_SLICE) {
+        cg_addr_of(slot + 1);
+    } $else $if (ty_kind(tw) == TY_ARRAY) {
+        cg_addr_of(slot + mt_slots(tw) - 1);
+    } $else {
+        cg_addr_of(slot);
+    }
+    $ret 0;
+}
+
+# xy_slice_range(node) -> 0; base, bounds and the two checks.
+$fn:"xy_slice_range"(int64 node) -> int64 {
+    $var: int64 base <- nd_get(node, NF_A);
+    $var: int64 shape <- nd_get(node, NF_D);
+    $var: int64 lo <- nd_get(node, NF_B);
+    $var: int64 hi <- nd_get(node, NF_C);
+    te_expr(base);
+    $if ((shape & 255) == IB_ARRAY) {
+        xm_array_length(shape >&s 8);
+    }
+    xm_slice_open();
+    $if (lo == 0) {
+        cg_int(0);
+    } $else {
+        te_expr(lo);
+    }
+    xm_slice_lo();
+    $if (hi == 0) {
+        xm_slice_hi_default();
+    } $else {
+        te_expr(hi);
+    }
+    xm_slice_close(mt_size(mt_elem(nd_get(node, NF_TYPE))));
+    $ret 0;
+}
+
+# xy_member(node) -> 0; .len or .ptr of a fat value or an array.
+$fn:"xy_member"(int64 node) -> int64 {
+    te_expr(nd_get(node, NF_A));
+    $if (nd_get(node, NF_B) == 0) {
+        $if (nd_get(node, NF_C) == IB_FAT) {
+            xm_member_length();
+        } $else {
+            cg_int(nd_get(node, NF_D));
+        }
+    }
+    $ret 0;
+}
+
+# xy_address_of(node) -> 0; ND_ADDRESS: the address of the operand lvalue (a dereference gives its pointer, no load).
+$fn:"xy_address_of"(int64 node) -> int64 {
+    $ret xy_address(nd_get(node, NF_A));
+}
+
+# xy_mem_store(node) -> 0; ND_MEM_STORE: the value, its narrowing, the target address, the store of the shape.
+$fn:"xy_mem_store"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 shape <- xy_shape(tw);
+    $var: int64 detail <- mt_access(tw);
+    te_expr(nd_get(node, NF_B));
+    cg_narrow(te_narrow(tw));
+    xm_store_open(shape);
+    xy_address(nd_get(node, NF_A));
+    $if (shape == SH_ARRAY) {
+        detail <- mt_size(tw);
+    }
+    xm_store_close(shape, detail);
+    $ret 0;
+}
+
+# xy_mem_store_op(node) -> 0; ND_MEM_STORE_OP: the target address once, the old value, the right operand, the operator, the store.
+$fn:"xy_mem_store_op"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 access <- mt_access(tw);
+    $var: int64 op <- nd_get(node, NF_C);
+    xy_address(nd_get(node, NF_A));
+    xm_store_open(SH_SCALAR);
+    xm_load(access);
+    cg_binary_begin();
+    te_expr(nd_get(node, NF_B));
+    cg_binary_end(te_binary_op(op), te_flag(op, nd_get(node, NF_D)));
+    cg_narrow(te_narrow(tw));
+    xm_store_pop(access);
+    $ret 0;
+}
+
+# xy_foreach(node) -> 0; ND_FOREACH: the collection once, the hidden pointer, length and index, then the loop of the range form.
+$fn:"xy_foreach"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 coll <- nd_get(node, NF_A);
+    $var: int64 flags <- nd_get(node, NF_C);
+    $var: int64 slot <- cg_slot_new();
+    $var: int64 size <- mt_size(tw);
+    cg_slot_new();
+    cg_slot_new();
+    cg_slot_new();
+    $if ((flags & 1) != 0) {
+        size <- mt_size(mt_elem(tw));
+    }
+    te_expr(coll);
+    $if (((flags >&s 8) & 255) == IB_ARRAY) {
+        xm_array_length(mt_length(nd_get(coll, NF_TYPE)));
+    }
+    cg_local_store(slot + 1);
+    xm_member_length();
+    cg_local_store(slot + 2);
+    cg_int(0);
+    cg_local_store(slot + 3);
+    xg_for_open();
+    cg_local_load(slot + 3);
+    cg_binary_begin();
+    cg_local_load(slot + 2);
+    cg_binary_end(BOP_LT, 0);
+    xg_for_test();
+    cg_local_load(slot + 1);
+    cg_binary_begin();
+    cg_local_load(slot + 3);
+    xm_scale(size);
+    cg_binary_end(BOP_ADD, 0);
+    $if ((flags & 1) == 0) {
+        xm_load(mt_access(tw));
+    }
+    cg_local_store(slot);
+    te_stmts(nd_get(nd_get(node, NF_B), NF_A));
+    xg_for_next();
+    cg_local_load(slot + 3);
+    cg_binary_begin();
+    cg_int(1);
+    cg_binary_end(BOP_ADD, 0);
+    cg_local_store(slot + 3);
+    xg_for_close();
+    $ret 0;
+}
+
+# xy_pointer_op(node) -> 1 when handled; a binary + or - on a typed pointer and an integer, the integer scaled by the size of the pointee.
+$fn:"xy_pointer_op"(int64 node) -> int64 {
+    $var: int64 left <- nd_get(node, NF_A);
+    $var: int64 right <- nd_get(node, NF_B);
+    $var: int64 op <- te_binary_op(nd_get(node, NF_C));
+    $if (nd_get(node, NF_KIND) != ND_BINARY || (op != BOP_ADD && op != BOP_SUB)) {
+        $ret 0;
+    }
+    $if (xy_kind(left) == TY_REF && xy_kind(right) != TY_REF) {
+        te_expr(left);
+        cg_binary_begin();
+        te_expr(right);
+        xm_scale(mt_size(mt_elem(nd_get(left, NF_TYPE))));
+        cg_binary_end(op, 0);
+        $ret 1;
+    }
+    $if (xy_kind(right) == TY_REF && xy_kind(left) != TY_REF && op == BOP_ADD) {
+        te_expr(left);
+        xm_scale(mt_size(mt_elem(nd_get(right, NF_TYPE))));
+        cg_binary_begin();
+        te_expr(right);
+        cg_binary_end(op, 0);
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# xy_compare(node) -> 1 when handled; == or != between two strings.
+$fn:"xy_compare"(int64 node) -> int64 {
+    $var: int64 op <- nd_get(node, NF_C);
+    $if (nd_get(node, NF_KIND) != ND_BINARY || (op != TK_OP_EQ && op != TK_OP_NE)) {
+        $ret 0;
+    }
+    $if (xy_kind(nd_get(node, NF_A)) != TY_SLICE) {
+        $ret 0;
+    }
+    te_expr(nd_get(node, NF_A));
+    xm_compare_open();
+    te_expr(nd_get(node, NF_B));
+    xm_compare_close(op == TK_OP_NE);
+    $ret 1;
+}
+
+# xy_expr(node) -> 1 when the node was emitted here: a local of slice or array type, a retyped string literal, a string comparison,
+# a pointer operation and the memory node kinds.
+$fn:"xy_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 tk <- 0;
+    $if (xy_on() == 0) {
+        $ret 0;
+    }
+    tk <- xy_kind(node);
+    $if (kind == ND_LOCAL && tk == TY_SLICE) {
+        xm_fat_load(nd_get(node, NF_A));
+        $ret 1;
+    }
+    $if (kind == ND_LOCAL && tk == TY_ARRAY) {
+        cg_addr_of(nd_get(node, NF_A) + mt_slots(nd_get(node, NF_TYPE)) - 1);
+        $ret 1;
+    }
+    $if (kind == ND_STR && tk == TY_SLICE) {
+        cg_string(nd_get(node, NF_A), nd_get(node, NF_B));
+        xm_array_length(nd_get(node, NF_B));
+        $ret 1;
+    }
+    $if (kind == ND_BINARY) {
+        $if (xy_compare(node) != 0) {
+            $ret 1;
+        }
+        $ret xy_pointer_op(node);
+    }
+    $if (kind < ND_MEM_FIRST || kind >= ND_MEM_END) {
+        $ret 0;
+    }
+    $if (kind == ND_ADDRESS) { xy_address_of(node); }
+    $if (kind == ND_DEREF) { te_expr(nd_get(node, NF_A)); xm_load(mt_access(nd_get(node, NF_TYPE))); }
+    $if (kind == ND_INDEX) { xy_index_address(node); xm_load(mt_access(nd_get(node, NF_TYPE))); }
+    $if (kind == ND_SLICE_RANGE) { xy_slice_range(node); }
+    $if (kind == ND_MEMBER) { xy_member(node); }
+    $if (kind == ND_SLICE_MAKE) {
+        te_expr(nd_get(node, NF_A));
+        xm_make_open();
+        te_expr(nd_get(node, NF_B));
+        xm_make_close();
+    }
+    $ret 1;
+}
+
+# xy_var(node, fresh) -> 0; ND_VAR (fresh not 0: new slots) or ND_ASSIGN of a slice or array local.
+$fn:"xy_var"(int64 node, int64 fresh) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 init <- nd_get(node, NF_B);
+    $var: int64 slots <- mt_slots(tw);
+    $var: int64 slot <- nd_get(node, NF_A);
+    $var: int64 count <- 0;
+    $if (init != 0 && ty_kind(tw) == TY_SLICE) {
+        te_expr(init);
+    }
+    $while (fresh != 0 && count < slots) {
+        $if (count == 0) { slot <- cg_slot_new(); } $else { cg_slot_new(); }
+        count <- count + 1;
+    }
+    $if (init == 0) {
+        xm_zero_fill(slot, slots);
+    } $else $if (ty_kind(tw) == TY_SLICE) {
+        xm_fat_store(slot);
+    } $else {
+        te_expr(init);
+        xm_copy_open();
+        cg_addr_of(slot + slots - 1);
+        xm_copy_close(mt_size(tw));
+    }
+    $ret 0;
+}
+
+# xy_stmt(node) -> 1 when handled: a declaration or assignment of a slice or array local and the statement kinds of the memory features.
+$fn:"xy_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, NF_KIND);
+    $var: int64 tk <- 0;
+    $if (xy_on() == 0) {
+        $ret 0;
+    }
+    tk <- xy_kind(node);
+    $if ((kind == ND_VAR || kind == ND_ASSIGN) && (tk == TY_SLICE || tk == TY_ARRAY)) {
+        xy_var(node, kind == ND_VAR);
+        $ret 1;
+    }
+    $if (kind == ND_MEM_STORE) { xy_mem_store(node); $ret 1; }
+    $if (kind == ND_MEM_STORE_OP) { xy_mem_store_op(node); $ret 1; }
+    $if (kind == ND_FOREACH) { xy_foreach(node); $ret 1; }
+    $ret 0;
+}
+
+# xy_param(par) -> 1 when the parameter node is a fat parameter and its prologue was emitted here.
+$fn:"xy_param"(int64 par) -> int64 {
+    $if (xy_on() == 0) {
+        $ret 0;
+    }
+    $if (xy_kind(par) != TY_SLICE) {
+        $ret 0;
+    }
+    xm_param_fat(nd_get(par, NF_A));
+    $ret 1;
+}
+
+# xy_call(node) -> 1 when handled; a call that has a fat argument: slot counts, the stack area when over six slots, fat arguments by
+# xm_call_arg_fat, the others as xw_call.
+$fn:"xy_call"(int64 node) -> int64 {
+    $var: int64 arg <- nd_get(node, NF_B);
+    $var: int64 slots <- 0;
+    $var: int64 fat <- 0;
+    $if (xy_on() == 0) {
+        $ret 0;
+    }
+    $while (arg != 0) {
+        $if (xy_kind(arg) == TY_SLICE) {
+            fat <- 1;
+            slots <- slots + 2;
+        } $else {
+            slots <- slots + 1;
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $if (fat == 0) {
+        $ret 0;
+    }
+    xy_call_args(node, slots);
+    $ret 1;
+}
+
+# xy_call_args(node, slots) -> 0; the body of xy_call.
+$fn:"xy_call_args"(int64 node, int64 slots) -> int64 {
+    $var: int64 arg <- nd_get(node, NF_B);
+    $var: int64 index <- 1;
+    $if (slots > MAX_ARGS) {
+        xg_call_open(slots);
+    }
+    $while (arg != 0) {
+        te_expr(arg);
+        $if (xy_kind(arg) == TY_SLICE) {
+            xm_call_arg_fat(index);
+            index <- index + 2;
+        } $else {
+            $if (index <= MAX_ARGS) { cg_call_arg(); } $else { xg_call_stack_arg(index); }
+            index <- index + 1;
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $if (slots > MAX_ARGS) {
+        xg_call(sm_label(nd_get(node, NF_A)), slots);
+    } $else {
+        cg_call(sm_label(nd_get(node, NF_A)), slots);
+    }
+    $ret 0;
+}

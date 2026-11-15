@@ -33,7 +33,7 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
     }
     right <- pe_climb(prec + 1);
     rt <- nd_get(right, NF_TYPE);
-    node <- nd_new_full(ND_BINARY, line, at_binary(op, lt, rt), left, right, op);
+    node <- nd_new_full(ND_BINARY, line, xr_binary_type(op, left, right, line), left, right, op);
     nd_set(node, NF_D, at_flags(lt, rt));
     $ret node;
 }
@@ -75,13 +75,17 @@ $fn:"pe_unary"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 child <- 0;
     $var: int64 node <- 0;
+    $var: int64 mem <- xr_prefix(kind, line);
+    $if (mem != 0) {
+        $ret mem;
+    }
     $if (kind != TK_OP_MINUS && kind != TK_OP_BANG && kind != TK_OP_TILDE) {
-        $ret pe_primary();
+        $ret xr_postfix(pe_primary());
     }
     nd_nest_enter();
     tc_next();
     child <- pe_unary();
-    node <- nd_new_full(ND_UNARY, line, at_unary(kind, nd_get(child, NF_TYPE)), child, kind, 0);
+    node <- nd_new_full(ND_UNARY, line, xr_unary_type(kind, child, line), child, kind, 0);
     nd_nest_leave();
     $ret node;
 }
@@ -162,7 +166,7 @@ $fn:"pe_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         $ret nd_new_full(ND_LOCAL, line, sm_get(rec, SM_TYPE), sm_get(rec, SM_ADDR), 0, 0);
     }
     $if (kind == SK_BUF) {
-        $ret nd_new_full(ND_BUF, line, TY_PTR, rec, 0, 0);
+        $ret xr_buffer(rec, line);
     }
     $if (kind == SK_FN) {
         dg_fail_id(MSG_A_FUNCTION_NAME_IS_NOT_A_VALUE_LPAREN_CALL_IT_WITH, line);
@@ -177,6 +181,10 @@ $fn:"pe_field"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 rec <- sm_lookup_var(hash, name, len);
     $var: int64 kind <- 0;
     $var: int64 fld <- 0;
+    $var: int64 mem <- xr_member(hash, name, len, line);
+    $if (mem != 0) {
+        $ret mem;
+    }
     $if (rec == 0) {
         dg_fail_id(MSG_UNKNOWN_NAME, line);
     }

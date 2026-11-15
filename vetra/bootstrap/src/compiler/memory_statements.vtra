@@ -1,0 +1,188 @@
+# PART memory_statements
+# LEVEL L0
+# OWNER bootstrap-front
+# REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions,memory_expressions,statement_parser,statement_extensions
+# PROVIDES xq_*
+# memory_statements.vtra : stores through memory targets, memory declarations and the collection loop (contract:
+# LADDER_INTERFACES_B.md sections 6.3 and 7; syntax and semantics: spec/level_one_b_grammar.md and level_one_b_semantics.md section 6).
+# Every function answers "not mine" (zero) or behaves as the level-zero text it replaces when the level is zero or the feature is off.
+# Node operands: ND_MEM_STORE type = type of the target, a = target (ND_DEREF or ND_INDEX), b = value. ND_MEM_STORE_OP type = type of the
+# target, a = target, b = right operand, c = the binary operator token kind (TK_OP_PLUS for +=), d = the decision word of at_flags over the
+# element type and the right operand. ND_FOREACH type = type of the loop variable, a = collection, b = body block, c = flags (bit 0 by
+# reference, bits 8 to 15 IB_FAT or IB_ARRAY), d = frame slot of the variable (the pointer, length and index take the next three).
+
+# xq_mem_on() -> 1 when the level is above zero and a feature that adds memory targets is on.
+$fn:"xq_mem_on"() -> int64 {
+    $ret lv_on(FT_POINTERS) != 0 || lv_on(FT_ARRAYS) != 0 || lv_on(FT_SLICES) != 0 || lv_on(FT_BUFFERS) != 0 || lv_on(FT_STRINGS) != 0;
+}
+
+# xq_store_plain(target, line) -> the ND_MEM_STORE node of  target <- value ;  with the cursor on the arrow. The value is converted to the
+# type of the target after it is parsed, at the line of its first token.
+$fn:"xq_store_plain"(int64 target, int64 line) -> int64 {
+    $var: int64 tw <- nd_get(target, NF_TYPE);
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    tc_next();
+    vline <- tc_line();
+    value <- pe_expr();
+    mv_store(tw, value, vline);
+    tc_expect(TK_OP_SEMI);
+    $ret nd_new_full(ND_MEM_STORE, line, tw, target, value, 0);
+}
+
+# xq_store_op(target, line) -> the ND_MEM_STORE_OP node of  target op= value ;  with the cursor on the operator. The operator is typed as a
+# binary operator whose left operand is the element (a slice, string or array element is "operand.notscalar").
+$fn:"xq_store_op"(int64 target, int64 line) -> int64 {
+    $var: int64 op <- xs_assop_binary(tc_kind());
+    $var: int64 oline <- tc_line();
+    $var: int64 right <- 0;
+    $var: int64 node <- 0;
+    $var: int64 tw <- nd_get(target, NF_TYPE);
+    tc_next();
+    right <- pe_expr();
+    tc_expect(TK_OP_SEMI);
+    xr_binary_type(op, target, right, oline);
+    node <- nd_new_full(ND_MEM_STORE_OP, line, tw, target, right, op);
+    nd_set(node, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));
+    $ret node;
+}
+
+# xq_store(expr, line) -> the store statement whose target is the expression just parsed, the cursor on  <-  or on a compound assignment
+# operator; zero when the expression is no memory target (the caller then reports the level-zero error). A member (len, ptr) is
+# "len and ptr cannot be assigned" at the member name.
+$fn:"xq_store"(int64 expr, int64 line) -> int64 {
+    $var: int64 kind <- nd_get(expr, NF_KIND);
+    $if (xq_mem_on() == 0) {
+        $ret 0;
+    }
+    $if (kind == ND_MEMBER) {
+        dg_fail_id(MSG_MEMBER_ASSIGN, nd_get(expr, NF_LINE));
+    }
+    $if (kind != ND_DEREF && kind != ND_INDEX) {
+        $ret 0;
+    }
+    $if (tc_kind() == TK_OP_ASSIGN) {
+        $ret xq_store_plain(expr, line);
+    }
+    $ret xq_store_op(expr, line);
+}
+
+# xq_member_assign(rec) -> 0; a slice or array variable followed by a dot (the cursor is on the dot, or on the name when the name was
+# not consumed yet) is a member assignment: "len and ptr cannot be assigned", or "unknown member" for another name, at the member name.
+$fn:"xq_member_assign"(int64 rec) -> int64 {
+    $var: int64 mark <- 0;
+    $var: int64 kind <- 0;
+    $if (xq_mem_on() == 0) {
+        $ret 0;
+    }
+    kind <- ty_kind(sm_get(rec, SM_TYPE));
+    $if (kind != TY_SLICE && kind != TY_ARRAY) {
+        $ret 0;
+    }
+    mark <- tc_mark();
+    $if (tc_kind() == TK_IDENT && tc_peek() == TK_OP_DOT) {
+        tc_next();
+    }
+    $if (tc_kind() != TK_OP_DOT) {
+        tc_reset(mark);
+        $ret 0;
+    }
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    $if (ty_is(tc_ptr(), tc_len(), "len") == 0 && ty_is(tc_ptr(), tc_len(), "ptr") == 0) {
+        tc_fail(MSG_MEMBER_UNKNOWN);
+    }
+    tc_fail(MSG_MEMBER_ASSIGN);
+    $ret 0;
+}
+
+# xq_prev_line() -> the line of the token before the cursor (the name of the variable a declaration has just consumed).
+$fn:"xq_prev_line"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 line <- 0;
+    tc_reset(mark - TOK_BYTES);
+    line <- tc_line();
+    tc_reset(mark);
+    $ret line;
+}
+
+# xq_var_init(tw) -> the initializer node of a declaration whose name was just consumed, the cursor after the name; zero for a bare
+# declaration. A slice, string or array may omit the initializer (zero fill); every other type behaves as at level zero: the arrow is
+# required, the value is parsed and converted. An array larger than the frame limit is "array.frame" at the name.
+$fn:"xq_var_init"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 iline <- 0;
+    $var: int64 init <- 0;
+    $if (xq_mem_on() != 0 && kind == TY_ARRAY && mt_size(tw) > ARRAY_FRAME_MAX) {
+        dg_fail_id(MSG_ARRAY_FRAME_SIZE, xq_prev_line());
+    }
+    $if (xq_mem_on() != 0 && (kind == TY_ARRAY || kind == TY_SLICE) && tc_kind() == TK_OP_SEMI) {
+        $ret 0;
+    }
+    tc_expect(TK_OP_ASSIGN);
+    iline <- tc_line();
+    init <- pe_expr();
+    xe_store(tw, init, iline);
+    $ret init;
+}
+
+# xq_foreach_amp() -> 1 when the loop head  $for ( &  has the ampersand (consumed), else 0; leaves the line of the loop variable's name in
+# SL_XQ_NAMELINE. Zero at level zero and with the collection loop off.
+$fn:"xq_foreach_amp"() -> int64 {
+    $var: int64 amp <- 0;
+    $if (lv_on(FT_FOREACH) == 0) {
+        $ret 0;
+    }
+    $if (tc_kind() == TK_OP_AMP) {
+        tc_next();
+        amp <- 1;
+    }
+    st_set(SL_XQ_NAMELINE, tc_line());
+    $ret amp;
+}
+
+# xq_foreach(line, hash, name, len, coll, packed) -> the ND_FOREACH node of the collection loop whose head was read up to the end of the
+# collection expression coll (the cursor is after it). packed holds the by-reference flag in bit 0 and the line of the first token of the
+# collection above bit 8. The loop variable takes four frame slots in a scope of its own; the body block closes the loop depth taken by
+# the caller.
+$fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 packed) -> int64 {
+    $var: int64 byref <- packed & 255;
+    $var: int64 ct <- nd_get(coll, NF_TYPE);
+    $var: int64 ck <- ty_kind(ct);
+    $var: int64 et <- 0;
+    $var: int64 ek <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 ib <- IB_FAT;
+    $var: int64 rec <- 0;
+    $var: int64 body <- 0;
+    $var: int64 node <- 0;
+    tc_expect(TK_OP_RPAREN);
+    $if (ck != TY_ARRAY && ck != TY_SLICE) {
+        dg_fail_id(MSG_FOREACH_BASE, packed >&s 8);
+    }
+    et <- mt_elem(ct);
+    ek <- ty_kind(et);
+    $if (byref == 0 && (ek == TY_SLICE || ek == TY_ARRAY)) {
+        dg_fail_id(MSG_FOREACH_ELEMENT, st_get(SL_XQ_NAMELINE));
+    }
+    tw <- et;
+    $if (byref != 0) {
+        tw <- mt_ref(et);
+    }
+    $if (ck == TY_ARRAY) {
+        ib <- IB_ARRAY;
+    }
+    sm_block_open();
+    rec <- sm_local_insert(SK_LOCAL, hash, name, len);
+    sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
+    sm_set(rec, SM_TYPE, tw);
+    st_add(SL_FE_LOCALS, FOREACH_SLOTS);
+    body <- pt_block();
+    sm_block_close();
+    xs_loop_depth_leave();
+    node <- nd_new_full(ND_FOREACH, line, tw, coll, body, (byref & 1) | (ib <&s 8));
+    nd_set(node, NF_D, sm_get(rec, SM_ADDR));
+    $ret node;
+}

@@ -1,0 +1,355 @@
+# PART memory_expressions
+# LEVEL L0
+# OWNER bootstrap-front
+# REQUIRES state,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions
+# PROVIDES xr_*
+# memory_expressions.vtra : prefix and postfix forms, members, slice construction, size queries and operator type hooks of the typed
+# memory features (contract: LADDER_INTERFACES_B.md sections 6.3 and 7; syntax: spec/level_one_b_grammar.md; messages:
+# spec/level_one_b_diagnostics.md). Every function is reached through a hook of expression_parser or expression_extensions and answers
+# "not mine" (zero, the unchanged node) when the level is zero or the feature of the construct is off, so a program that uses no construct
+# of these features is parsed exactly as at level 1a.
+# Node operands: ND_ADDRESS a = operand lvalue; ND_DEREF a = pointer; ND_INDEX a = base, b = index, c = IB_ARRAY or IB_FAT, d = element count of
+# an array (0 for a fat base); ND_SLICE_RANGE a = base, b = low or 0, c = high or 0, d = IB_* | (count << 8); ND_MEMBER a = base, b = 0 for
+# len and 1 for ptr, c = IB_*, d = element count of an array; ND_SLICE_MAKE a = pointer, b = count. The line of an ND_INDEX and
+# ND_SLICE_RANGE is the line of the opening bracket, the line of an ND_MEMBER the line of the member name.
+
+# xr_narrow(kind) -> 1 for the kinds whose slot is narrower than 64 bits (bool, uint8 and the sized kinds below 64 bits).
+$fn:"xr_narrow"(int64 kind) -> int64 {
+    $if (kind == TY_BOOL || kind == TY_UINT8) {
+        $ret 1;
+    }
+    $ret kind >= TY_INT8 && kind <= TY_UINT32;
+}
+
+# xr_fat_kind(kind) -> 1 for the type kinds that have a length and a pointer: slice and array.
+$fn:"xr_fat_kind"(int64 kind) -> int64 {
+    $ret kind == TY_SLICE || kind == TY_ARRAY;
+}
+
+# xr_index_on() -> 1 when any feature that gives meaning to a subscript is on.
+$fn:"xr_index_on"() -> int64 {
+    $ret lv_on(FT_ARRAYS) != 0 || lv_on(FT_SLICES) != 0 || lv_on(FT_STRINGS) != 0 || lv_on(FT_BUFFERS) != 0;
+}
+
+# xr_mem_on() -> 1 when the level is above zero and a feature that adds types to operators is on.
+$fn:"xr_mem_on"() -> int64 {
+    $ret lv_on(FT_POINTERS) != 0 || xr_index_on() != 0;
+}
+
+# xr_deref(child, line) -> the ND_DEREF node of the pointer-valued child; any other type is "dereference of a value that is not a typed
+# pointer" at the line of the star.
+$fn:"xr_deref"(int64 child, int64 line) -> int64 {
+    $var: int64 ct <- nd_get(child, NF_TYPE);
+    $if (ty_kind(ct) != TY_REF) {
+        dg_fail_id(MSG_DEREFERENCE_NOT_POINTER, line);
+    }
+    $ret nd_new_full(ND_DEREF, line, mt_elem(ct), child, 0, 0);
+}
+
+# xr_address(child, line) -> the ND_ADDRESS node of an lvalue child: a local or parameter, a struct field, a dereference or an element. A
+# value narrower than 64 bits, a struct and anything that is no lvalue have messages of their own, at the line of the ampersand.
+$fn:"xr_address"(int64 child, int64 line) -> int64 {
+    $var: int64 ck <- nd_get(child, NF_KIND);
+    $var: int64 tw <- nd_get(child, NF_TYPE);
+    $var: int64 tk <- ty_kind(tw);
+    $if (ck == ND_LOCAL || ck == ND_FIELD) {
+        $if (tk == TY_STRUCT) {
+            dg_fail_id(MSG_ELEMENT_STRUCT, line);
+        }
+        $if (xr_narrow(tk) != 0) {
+            dg_fail_id(MSG_ADDRESS_NARROW, line);
+        }
+        $ret nd_new_full(ND_ADDRESS, line, mt_ref(tw), child, 0, 0);
+    }
+    $if (ck == ND_DEREF || ck == ND_INDEX) {
+        $ret nd_new_full(ND_ADDRESS, line, mt_ref(tw), child, 0, 0);
+    }
+    dg_fail_id(MSG_ADDRESS_NOT_LVALUE, line);
+    $ret 0;
+}
+
+# xr_prefix(kind, line) -> the node of  & operand  or  * operand  (the token of the given kind and line is at the cursor), zero when the
+# token is neither or the feature is off. The operand is a unary expression.
+$fn:"xr_prefix"(int64 kind, int64 line) -> int64 {
+    $var: int64 child <- 0;
+    $var: int64 node <- 0;
+    $if (lv_on(FT_POINTERS) == 0 || (kind != TK_OP_AMP && kind != TK_OP_STAR)) {
+        $ret 0;
+    }
+    nd_nest_enter();
+    tc_next();
+    child <- pe_unary();
+    $if (kind == TK_OP_STAR) {
+        node <- xr_deref(child, line);
+    } $else {
+        node <- xr_address(child, line);
+    }
+    nd_nest_leave();
+    $ret node;
+}
+
+# xr_subscript_check(base, isslice, bline, lo, hi) -> 0; the checks of a subscript in token order: the base kind (at the bracket), then each
+# bound (at the first token of the bound, recorded in SL_XR_LOWLINE and SL_XR_HIGHLINE).
+$fn:"xr_subscript_check"(int64 base, int64 isslice, int64 bline, int64 lo, int64 hi) -> int64 {
+    $var: int64 bk <- ty_kind(nd_get(base, NF_TYPE));
+    $if (xr_fat_kind(bk) == 0) {
+        $if (isslice != 0) {
+            dg_fail_id(MSG_SLICE_BASE, bline);
+        }
+        dg_fail_id(MSG_INDEX_BASE, bline);
+    }
+    $if (lo != 0 && mv_index_ok(lo) == 0) {
+        dg_fail_id(MSG_INDEX_NOT_INTEGER, st_get(SL_XR_LOWLINE));
+    }
+    $if (hi != 0 && mv_index_ok(hi) == 0) {
+        dg_fail_id(MSG_INDEX_NOT_INTEGER, st_get(SL_XR_HIGHLINE));
+    }
+    $ret 0;
+}
+
+# xr_subscript(base) -> the node of  base [ index ]  or  base [ lo : hi ]  with the cursor on the opening bracket. Either bound of a slice
+# may be omitted.
+$fn:"xr_subscript"(int64 base) -> int64 {
+    $var: int64 bline <- tc_line();
+    $var: int64 lo <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 isslice <- 0;
+    $var: int64 bt <- 0;
+    $var: int64 ib <- IB_FAT;
+    $var: int64 count <- 0;
+    $var: int64 node <- 0;
+    tc_next();
+    st_set(SL_XR_LOWLINE, tc_line());
+    $if (tc_kind() != TK_OP_COLON) {
+        lo <- pe_expr();
+    }
+    $if (tc_kind() == TK_OP_COLON) {
+        isslice <- 1;
+        tc_next();
+        $if (tc_kind() != TK_OP_RBRACK) {
+            st_set(SL_XR_HIGHLINE, tc_line());
+            hi <- pe_expr();
+        }
+    }
+    tc_expect(TK_OP_RBRACK);
+    xr_subscript_check(base, isslice, bline, lo, hi);
+    bt <- nd_get(base, NF_TYPE);
+    $if (ty_kind(bt) == TY_ARRAY) {
+        ib <- IB_ARRAY;
+        count <- mt_length(bt);
+    }
+    $if (isslice == 0) {
+        node <- nd_new_full(ND_INDEX, bline, mt_elem(bt), base, lo, ib);
+        nd_set(node, NF_D, count);
+        $ret node;
+    }
+    $if (ib == IB_ARRAY) {
+        bt <- mt_slice(mt_elem(bt));
+    }
+    node <- nd_new_full(ND_SLICE_RANGE, bline, bt, base, lo, hi);
+    nd_set(node, NF_D, ib | (count <&s 8));
+    $ret node;
+}
+
+# xr_member_of(base) -> the ND_MEMBER node of  base . len  or  base . ptr  with the cursor on the dot. Any other name is "unknown member".
+$fn:"xr_member_of"(int64 base) -> int64 {
+    $var: int64 bt <- nd_get(base, NF_TYPE);
+    $var: int64 which <- 0;
+    $var: int64 mline <- 0;
+    $var: int64 tw <- TY_UINT64;
+    $var: int64 ib <- IB_FAT;
+    $var: int64 count <- 0;
+    $var: int64 node <- 0;
+    tc_next();
+    $if (tc_kind() != TK_IDENT) {
+        tc_expect(TK_IDENT);
+    }
+    mline <- tc_line();
+    $if (ty_is(tc_ptr(), tc_len(), "ptr") != 0) {
+        which <- 1;
+    } $else $if (ty_is(tc_ptr(), tc_len(), "len") == 0) {
+        tc_fail(MSG_MEMBER_UNKNOWN);
+    }
+    tc_next();
+    $if (which != 0) {
+        tw <- mt_ref(mt_elem(bt));
+    }
+    $if (ty_kind(bt) == TY_ARRAY) {
+        ib <- IB_ARRAY;
+        count <- mt_length(bt);
+    }
+    node <- nd_new_full(ND_MEMBER, mline, tw, base, which, ib);
+    nd_set(node, NF_D, count);
+    $ret node;
+}
+
+# xr_postfix(node) -> the node with every  [ subscript ]  and  . member  suffix at the cursor applied. A dot after a value that is no slice,
+# string or array is left unconsumed (the level-zero message follows); a bracket after any other value is "indexing a value that is not an
+# array, slice or string". Nothing is consumed at level zero or without a feature that gives a subscript a meaning.
+$fn:"xr_postfix"(int64 node) -> int64 {
+    $var: int64 cur <- node;
+    $var: int64 kind <- tc_kind();
+    $if (kind != TK_OP_LBRACK && kind != TK_OP_DOT) {
+        $ret node;
+    }
+    $if (xr_index_on() == 0) {
+        $ret node;
+    }
+    $while (1) {
+        kind <- tc_kind();
+        $if (kind == TK_OP_LBRACK) {
+            cur <- xr_subscript(cur);
+        } $else $if (kind == TK_OP_DOT && xr_fat_kind(ty_kind(nd_get(cur, NF_TYPE))) != 0) {
+            cur <- xr_member_of(cur);
+        } $else {
+            $break;
+        }
+    }
+    $ret cur;
+}
+
+# xr_member(hash, name, len, line) -> the base node of  name . member  when name is a slice or array variable or the array view of a
+# buffer (the cursor stays on the dot; the postfix rule takes the member), zero for every other name so that the level-zero field rule
+# applies.
+$fn:"xr_member"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 tw <- 0;
+    $if (xr_index_on() == 0) {
+        $ret 0;
+    }
+    rec <- sm_lookup_var(hash, name, len);
+    $if (rec == 0) {
+        $ret 0;
+    }
+    kind <- sm_kind(rec);
+    tw <- sm_get(rec, SM_TYPE);
+    $if ((kind == SK_LOCAL || kind == SK_PARAM) && xr_fat_kind(ty_kind(tw)) != 0) {
+        $ret nd_new_full(ND_LOCAL, line, tw, sm_get(rec, SM_ADDR), 0, 0);
+    }
+    $if (kind == SK_BUF && lv_on(FT_BUFFERS) != 0 && ty_kind(tw) == TY_ARRAY) {
+        $ret nd_new_full(ND_BUF, line, tw, rec, 0, 0);
+    }
+    $ret 0;
+}
+
+# xr_after_in() -> 1 when the token before the one before the cursor is the keyword in (the cursor stands on the closing parenthesis of a
+# collection loop head whose collection is one name).
+$fn:"xr_after_in"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 kind <- 0;
+    tc_reset(mark - 2 * TOK_BYTES);
+    kind <- tc_kind();
+    tc_reset(mark);
+    $ret kind == TK_KW_IN;
+}
+
+# xr_buffer(rec, line) -> the node of the name of a buffer. With a bracket or a dot next (or as the whole collection of a collection loop)
+# it is the array view of the buffer; otherwise a ptr for a buffer of bytes and a typed pointer for any other element type.
+$fn:"xr_buffer"(int64 rec, int64 line) -> int64 {
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $var: int64 kind <- tc_kind();
+    $var: int64 elem <- 0;
+    $if (lv_on(FT_BUFFERS) == 0 || ty_kind(tw) != TY_ARRAY) {
+        $ret nd_new_full(ND_BUF, line, TY_PTR, rec, 0, 0);
+    }
+    $if (kind == TK_OP_LBRACK || kind == TK_OP_DOT) {
+        $ret nd_new_full(ND_BUF, line, tw, rec, 0, 0);
+    }
+    $if (kind == TK_OP_RPAREN && lv_on(FT_FOREACH) != 0 && xr_after_in() != 0) {
+        $ret nd_new_full(ND_BUF, line, tw, rec, 0, 0);
+    }
+    elem <- mt_elem(tw);
+    $if (ty_kind(elem) == TY_UINT8) {
+        $ret nd_new_full(ND_BUF, line, TY_PTR, rec, 0, 0);
+    }
+    $ret nd_new_full(ND_BUF, line, mt_ref(elem), rec, 0, 0);
+}
+
+# xr_size_of(kind, line) -> the ND_INT node (type uint64) of  $sizeof ( type )  or  $alignof ( type ) , the keyword at the cursor.
+$fn:"xr_size_of"(int64 kind, int64 line) -> int64 {
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 val <- 0;
+    tc_next();
+    tc_expect(TK_OP_LPAREN);
+    tline <- tc_line();
+    tw <- ty_parse();
+    $if (ty_kind(tw) == TY_VOID) {
+        dg_fail_id(MSG_SIZEOF_VOID, tline);
+    }
+    tc_expect(TK_OP_RPAREN);
+    $if (kind == TK_KW_SIZEOF) {
+        val <- mt_size(tw);
+    } $else {
+        val <- mt_align(tw);
+    }
+    $ret nd_new_full(ND_INT, line, TY_UINT64, val, 0, 0);
+}
+
+# xr_slice_make(line) -> the ND_SLICE_MAKE node of  $slice ( pointer , count ) , the keyword at the cursor. A ptr gives a string, a typed
+# pointer a slice of its pointee.
+$fn:"xr_slice_make"(int64 line) -> int64 {
+    $var: int64 pline <- 0;
+    $var: int64 cline <- 0;
+    $var: int64 pnode <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 pk <- 0;
+    $var: int64 tw <- 0;
+    tc_next();
+    tc_expect(TK_OP_LPAREN);
+    pline <- tc_line();
+    pnode <- pe_expr();
+    pk <- ty_kind(nd_get(pnode, NF_TYPE));
+    $if (pk != TY_PTR && pk != TY_REF) {
+        dg_fail_id(MSG_SLICE_MAKE_POINTER, pline);
+    }
+    tc_expect(TK_OP_COMMA);
+    cline <- tc_line();
+    cnt <- pe_expr();
+    $if (mv_index_ok(cnt) == 0) {
+        dg_fail_id(MSG_SLICE_MAKE_COUNT, cline);
+    }
+    tc_expect(TK_OP_RPAREN);
+    tw <- mt_str();
+    $if (pk == TY_REF) {
+        tw <- mt_slice(mt_elem(nd_get(pnode, NF_TYPE)));
+    }
+    $ret nd_new_full(ND_SLICE_MAKE, line, tw, pnode, cnt, 0);
+}
+
+# xr_primary(kind, line) -> the node of $sizeof, $alignof or $slice at the cursor; zero when the token is none of them.
+$fn:"xr_primary"(int64 kind, int64 line) -> int64 {
+    $if (kind == TK_KW_SIZEOF || kind == TK_KW_ALIGNOF) {
+        $ret xr_size_of(kind, line);
+    }
+    $if (kind == TK_KW_SLICE) {
+        $ret xr_slice_make(line);
+    }
+    $ret 0;
+}
+
+# xr_binary_type(op, left, right, line) -> the result type word of the binary node over the operand nodes: the memory rules of the
+# conversions part when an operand has a new kind, else the rule of the earlier levels.
+$fn:"xr_binary_type"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 tw <- -1;
+    $if (xr_mem_on() != 0) {
+        tw <- mv_binary(op, left, right, line);
+    }
+    $if (tw != -1) {
+        $ret tw;
+    }
+    $ret at_binary(op, nd_get(left, NF_TYPE), nd_get(right, NF_TYPE));
+}
+
+# xr_unary_type(kind, child, line) -> the result type word of a unary operator over the child node, likewise.
+$fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
+    $var: int64 tw <- -1;
+    $if (xr_mem_on() != 0) {
+        tw <- mv_unary(kind, child, line);
+    }
+    $if (tw != -1) {
+        $ret tw;
+    }
+    $ret at_unary(kind, nd_get(child, NF_TYPE));
+}

@@ -1,7 +1,7 @@
 # PART runtime_stubs
 # LEVEL L0
 # OWNER bootstrap-backend
-# REQUIRES state,emitter,templates,template_extensions,codegen
+# REQUIRES state,emitter,templates,template_extensions,memory_templates,codegen
 # PROVIDES rs_*
 # runtime_stubs.vtra : the trap routines of language level 1a, appended after the last function and only when a program jumps to them
 # (contract: LADDER_INTERFACES.md section 6.4). The panic stub reads the NUL terminated message whose address the jumping code left in
@@ -20,6 +20,30 @@ $fn:"rs_use"(int64 stub) -> int64 {
     $ret site;
 }
 
+# rs_thread(stub, site) -> site; threads the pending rel32 at site into the chain of the stub (a stub outside the table is an internal error).
+$fn:"rs_thread"(int64 stub, int64 site) -> int64 {
+    $if (stub < 0 || stub >= STUB_COUNT) {
+        cg_internal("internal error: unknown runtime stub");
+    }
+    st_set(SL_RS_HEAD + stub, em_chain_push(st_get(SL_RS_HEAD + stub), site));
+    $ret site;
+}
+
+# rs_use_jae(stub) -> code offset of the rel32; emits jae rel32 and threads it into the chain of the stub.
+$fn:"rs_use_jae"(int64 stub) -> int64 {
+    $ret rs_thread(stub, xv_jae_rel32());
+}
+
+# rs_use_ja(stub) -> code offset of the rel32; emits ja rel32 and threads it into the chain of the stub.
+$fn:"rs_use_ja"(int64 stub) -> int64 {
+    $ret rs_thread(stub, xv_ja_rel32());
+}
+
+# rs_use_call(stub) -> code offset of the rel32; emits call rel32 and threads it into the chain of the stub.
+$fn:"rs_use_call"(int64 stub) -> int64 {
+    $ret rs_thread(stub, xv_call_rel32());
+}
+
 # rs_emit_all() -> 0; at the start of cg_finish: appends every referenced stub, panic first, and lands the jumps of its chain on it.
 $fn:"rs_emit_all"() -> int64 {
     $var: int64 at <- 0;
@@ -34,6 +58,18 @@ $fn:"rs_emit_all"() -> int64 {
         xt_rt_unreachable();
         em_chain_resolve(st_get(SL_RS_HEAD + STUB_UNREACHABLE), at);
         st_set(SL_RS_HEAD + STUB_UNREACHABLE, 0);
+    }
+    $if (st_get(SL_RS_HEAD + STUB_BOUNDS) != 0) {
+        at <- em_cur();
+        xv_rt_trap_bounds();
+        em_chain_resolve(st_get(SL_RS_HEAD + STUB_BOUNDS), at);
+        st_set(SL_RS_HEAD + STUB_BOUNDS, 0);
+    }
+    $if (st_get(SL_RS_HEAD + STUB_STRING_EQUAL) != 0) {
+        at <- em_cur();
+        xv_rt_str_eq();
+        em_chain_resolve(st_get(SL_RS_HEAD + STUB_STRING_EQUAL), at);
+        st_set(SL_RS_HEAD + STUB_STRING_EQUAL, 0);
     }
     $ret 0;
 }

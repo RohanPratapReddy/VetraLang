@@ -103,9 +103,11 @@ $fn:"xs_for"() -> int64 {
     $var: int64 rec <- 0;
     $var: int64 body <- 0;
     $var: int64 node <- 0;
+    $var: int64 byref <- 0;
     xs_loop_depth_enter(line);
     tc_next();
     tc_expect(TK_OP_LPAREN);
+    byref <- xq_foreach_amp();
     $if (tc_kind() != TK_IDENT) {
         tc_expect(TK_IDENT);
     }
@@ -119,6 +121,9 @@ $fn:"xs_for"() -> int64 {
     tc_expect(TK_KW_IN);
     sline <- tc_line();
     start <- pe_expr();
+    $if (lv_on(FT_FOREACH) != 0 && (byref != 0 || tc_kind() == TK_OP_RPAREN)) {
+        $ret xq_foreach(line, hash, name, len, start, byref | (sline <&s 8));
+    }
     $if (tc_kind() != TK_OP_DOTDOT && tc_kind() != TK_OP_DOTDOTEQ) {
         tc_expect(TK_OP_DOTDOT);
     }
@@ -451,7 +456,7 @@ $fn:"xs_var"(int64 line) -> int64 {
     rec <- sm_local_insert(SK_LOCAL, hash, name, len);
     sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
     sm_set(rec, SM_TYPE, tw);
-    st_add(SL_FE_LOCALS, 1);
+    st_add(SL_FE_LOCALS, mt_slots(tw));
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(ND_VAR, line, tw, sm_get(rec, SM_ADDR), init, 0);
 }
@@ -513,6 +518,7 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     $var: int64 op <- 0;
     $var: int64 oline <- 0;
     $var: int64 fld <- 0;
+    xq_member_assign(rec);
     tc_next();
     $if (form == 4) {
         $if (ty_kind(tw) != TY_STRUCT) {
@@ -535,7 +541,7 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     tc_next();
     right <- pe_expr();
     tc_expect(TK_OP_SEMI);
-    bin <- nd_new_full(ND_BINARY, oline, at_binary(op, tw, nd_get(right, NF_TYPE)), left, right, op);
+    bin <- nd_new_full(ND_BINARY, oline, xr_binary_type(op, left, right, oline), left, right, op);
     nd_set(bin, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));
     $if (form == 4) {
         $ret nd_new_full(ND_FIELDSET, line, tw, slot, bin, off);

@@ -255,6 +255,42 @@ $fn:"t_exec_e"(int64 n) -> int64 {
     $ret done;
 }
 
+# t_exec_f(n) -> 1 when the line was a hook of the typed memory features (names start with m_), `feat HEX` (the feature mask) or `depth N`
+# (checks the count of waiting temporaries). Access kinds, shapes and sizes are decimal; the xv op is dispatched by t_xv.
+$fn:"t_exec_f"(int64 n) -> int64 {
+    $var: int64 done <- 1;
+    $if (t_op(0, "feat")) { st_set(SL_LV_FEATURES, t_hex(1)); }
+    $else $if (t_op(0, "depth")) { t_check(cg_depth(), t_dec(1)); }
+    $else $if (t_op(0, "xv")) { t_xv(n); }
+    $else $if (t_op(0, "m_load")) { xm_load(t_dec(1)); }
+    $else $if (t_op(0, "m_store_open")) { xm_store_open(t_dec(1)); }
+    $else $if (t_op(0, "m_store_close")) { xm_store_close(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "m_store_pop")) { xm_store_pop(t_dec(1)); }
+    $else $if (t_op(0, "m_index_open")) { xm_index_open(t_dec(1)); }
+    $else $if (t_op(0, "m_index_close")) { xm_index_close(t_dec(1), t_dec(2), t_dec(3)); }
+    $else $if (t_op(0, "m_scale")) { xm_scale(t_dec(1)); }
+    $else $if (t_op(0, "m_slice_open")) { xm_slice_open(); }
+    $else $if (t_op(0, "m_slice_lo")) { xm_slice_lo(); }
+    $else $if (t_op(0, "m_slice_hi_default")) { xm_slice_hi_default(); }
+    $else $if (t_op(0, "m_slice_close")) { xm_slice_close(t_dec(1)); }
+    $else $if (t_op(0, "m_array_length")) { xm_array_length(t_dec(1)); }
+    $else $if (t_op(0, "m_member_length")) { xm_member_length(); }
+    $else $if (t_op(0, "m_make_open")) { xm_make_open(); }
+    $else $if (t_op(0, "m_make_close")) { xm_make_close(); }
+    $else $if (t_op(0, "m_fat_load")) { xm_fat_load(t_dec(1)); }
+    $else $if (t_op(0, "m_fat_store")) { xm_fat_store(t_dec(1)); }
+    $else $if (t_op(0, "m_zero_fill")) { xm_zero_fill(t_dec(1), t_dec(2)); }
+    $else $if (t_op(0, "m_copy_open")) { xm_copy_open(); }
+    $else $if (t_op(0, "m_copy_close")) { xm_copy_close(t_dec(1)); }
+    $else $if (t_op(0, "m_field_address")) { xm_field_address(t_dec(1)); }
+    $else $if (t_op(0, "m_call_arg_fat")) { xm_call_arg_fat(t_dec(1)); }
+    $else $if (t_op(0, "m_param_fat")) { xm_param_fat(t_dec(1)); }
+    $else $if (t_op(0, "m_compare_open")) { xm_compare_open(); }
+    $else $if (t_op(0, "m_compare_close")) { xm_compare_close(t_dec(1)); }
+    $else { done <- 0; }
+    $ret done;
+}
+
 # t_raw(n) -> 0; emits n zero bytes (4096 at a time) to fill the code buffer in the capacity tests.
 $fn:"t_raw"(int64 n) -> int64 {
     $var: int64 left <- n;
@@ -287,7 +323,7 @@ $fn:"t_line"(ptr line, int64 len) -> int64 {
         n <- 0;
     }
     $if (n > 0) {
-        $if (t_exec_a(n) == 0 && t_exec_b(n) == 0 && t_exec_c(n) == 0 && t_exec_d(n) == 0 && t_exec_e(n) == 0) {
+        $if (t_exec_a(n) == 0 && t_exec_b(n) == 0 && t_exec_c(n) == 0 && t_exec_d(n) == 0 && t_exec_e(n) == 0 && t_exec_f(n) == 0) {
             t_fail("unknown hook op");
         }
     }

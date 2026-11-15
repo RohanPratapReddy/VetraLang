@@ -100,6 +100,13 @@ $fn:"pt_other"(int64 kind) -> int64 {
 $fn:"pt_expr_stmt"() -> int64 {
     $var: int64 line <- tc_line();
     $var: int64 expr <- pe_expr();
+    $var: int64 st <- 0;
+    $if (tc_kind() == TK_OP_ASSIGN || xs_is_assop(tc_kind()) != 0) {
+        st <- xq_store(expr, line);
+        $if (st != 0) {
+            $ret st;
+        }
+    }
     $if (tc_kind() == TK_OP_ASSIGN) {
         tc_fail(MSG_THE_LEFT_SIDE_OF_ARROW_MUST_BE_A_VARIABLE_OR_A_STRUCT_FIELD);
     }
@@ -116,7 +123,6 @@ $fn:"pt_var"() -> int64 {
     $var: int64 len <- 0;
     $var: int64 init <- 0;
     $var: int64 rec <- 0;
-    $var: int64 iline <- 0;
     tc_next();
     tc_expect(TK_OP_COLON);
     rec <- xs_var(line);
@@ -137,14 +143,11 @@ $fn:"pt_var"() -> int64 {
         tc_fail(MSG_REDEFINITION_OF_A_PARAMETER_OR_LOCAL_VARIABLE_IN_THE_SAME);
     }
     tc_next();
-    tc_expect(TK_OP_ASSIGN);
-    iline <- tc_line();
-    init <- pe_expr();
-    xe_store(tw, init, iline);
+    init <- xq_var_init(tw);
     rec <- sm_local_insert(SK_LOCAL, hash, name, len);
     sm_set(rec, SM_ADDR, st_get(SL_FE_LOCALS));
     sm_set(rec, SM_TYPE, tw);
-    st_add(SL_FE_LOCALS, 1);
+    st_add(SL_FE_LOCALS, mt_slots(tw));
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(ND_VAR, line, tw, sm_get(rec, SM_ADDR), init, 0);
 }
@@ -312,6 +315,7 @@ $fn:"pt_finish_assign"(int64 kind, int64 line, int64 type, int64 slot, int64 off
 # pt_field_assign(rec, line) -> the node of  s . f <- expr ;  where rec is the variable s (consumed) and the cursor stands on the dot.
 $fn:"pt_field_assign"(int64 rec, int64 line) -> int64 {
     $var: int64 fld <- 0;
+    xq_member_assign(rec);
     $if (ty_kind(sm_get(rec, SM_TYPE)) != TY_STRUCT) {
         tc_fail(MSG_FIELD_ASSIGNMENT_ON_A_VALUE_THAT_IS_NOT_A_STRUCT);
     }

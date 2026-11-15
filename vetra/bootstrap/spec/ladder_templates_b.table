@@ -1,0 +1,63 @@
+# ladder_templates_b.table : the instruction bytes of the constructs of language level 1b (typed memory) that exist only above level 0 and level 1a.
+# Same format and rules as ladder_templates.table: every row was assembled with GNU as (Intel syntax) and decoded with objdump; the back end tests
+# assemble the text column again and compare. Row: id <TAB> holes <TAB> hex <TAB> Intel text.
+# holes: - none; I32 a 4 byte little endian immediate or displacement at the end; I64 an 8 byte immediate; R32 a rel32 filled by patching;
+# D8 or D32 a frame/stack displacement (one byte or four bytes at the end of the row).
+# The rows of ladder_templates.table (cmp_rax_imm32, mov_rcx_imm64, cmp_rax_rcx, je_rel32, jne_rel32, load_stack_param_*, store_stack_arg_*,
+# stack_area_*, panic_jump, loop_back_jump, narrow_*) are reused unchanged; no id below repeats an id of that table or of primitive_templates.table.
+# The generator emits one function xv_<id> per row (part memory_templates), see ../src/compiler/LADDER_INTERFACES_B.md section 9.
+load_uint8	-	0fb600	movzx eax, byte ptr [rax]
+load_int8	-	480fbe00	movsx rax, byte ptr [rax]
+load_uint16	-	0fb700	movzx eax, word ptr [rax]
+load_int16	-	480fbf00	movsx rax, word ptr [rax]
+load_uint32	-	8b00	mov eax, dword ptr [rax]
+load_int32	-	486300	movsxd rax, dword ptr [rax]
+load_word	-	488b00	mov rax, qword ptr [rax]
+load_fat	-	488b5008488b00	mov rdx, [rax+8] ; mov rax, [rax]
+store_byte	-	8801	mov [rcx], al
+store_half	-	668901	mov [rcx], ax
+store_dword	-	8901	mov [rcx], eax
+store_word	-	488901	mov [rcx], rax
+store_fat	-	48890148895108	mov [rcx], rax ; mov [rcx+8], rdx
+store_prepare	-	4889c158	mov rcx, rax ; pop rax
+store_prepare_fat	-	4889c15a58	mov rcx, rax ; pop rdx ; pop rax
+push_rdx	-	52	push rdx
+pop_rdx	-	5a	pop rdx
+pop_rcx	-	59	pop rcx
+add_rax_rcx	-	4801c8	add rax, rcx
+scale_rax_imm32	I32	4869c0	imul rax, rax, imm32
+scale_rcx_imm32	I32	4869c9	imul rcx, rcx, imm32
+lea_rax_field_d8	D8	488d40	lea rax, [rax+disp8]
+lea_rax_field_d32	D32	488d80	lea rax, [rax+disp32]
+mov_edx_imm32	I32	ba	mov edx, imm32
+mov_rax_rdx	-	4889d0	mov rax, rdx
+mov_rdx_rax	-	4889c2	mov rdx, rax
+cmp_rax_rdx	-	4839d0	cmp rax, rdx
+jae_rel32	R32	0f83	jae rel32
+ja_rel32	R32	0f87	ja rel32
+call_rel32	R32	e8	call rel32
+cmp_rax_stack_d8	D8	483b4424	cmp rax, [rsp+disp8]
+cmp_rcx_rax	-	4839c1	cmp rcx, rax
+sub_rax_rcx	-	4829c8	sub rax, rcx
+drop_stack_word	-	4883c408	add rsp, 8
+load_rax_stack_d8	D8	488b4424	mov rax, [rsp+disp8]
+slice_new_finish	-	4889c258	mov rdx, rax ; pop rax
+load_rdx_slot_d8	D8	488b55	mov rdx, [rbp+disp8]
+load_rdx_slot_d32	D32	488b95	mov rdx, [rbp+disp32]
+store_rdx_slot_d8	D8	488955	mov [rbp+disp8], rdx
+store_rdx_slot_d32	D32	488995	mov [rbp+disp32], rdx
+store_stack_arg_rdx_d8	D8	48895424	mov [rsp+disp8], rdx
+store_stack_arg_rdx_d32	D32	48899424	mov [rsp+disp32], rdx
+zero_fill_lea_d8	D8	488d7d	lea rdi, [rbp+disp8]
+zero_fill_lea_d32	D32	488dbd	lea rdi, [rbp+disp32]
+zero_eax	-	31c0	xor eax, eax
+mov_ecx_imm32	I32	b9	mov ecx, imm32
+rep_stosq	-	f348ab	rep stosq
+copy_prepare	-	4889c75e	mov rdi, rax ; pop rsi
+rep_movsb	-	f3a4	rep movsb
+string_compare_args	-	4889d14889c25e5f	mov rcx, rdx ; mov rdx, rax ; pop rsi ; pop rdi
+flip_low_bit	-	83f001	xor eax, 1
+push_rax	-	50	push rax
+pop_rax	-	58	pop rax
+rt_trap_bounds	-	bf02000000488d3518000000ba1d000000b8010000000f05bf01000000b8e70000000f0576657472613a2072756e74696d6520747261702028626f756e6473290a	stub, 65 bytes: write(2,"vetra: runtime trap (bounds)\n"); exit_group(1)
+rt_str_eq	-	4839ce751d4885f674120fb6073a02751148ffc748ffc248ffceebe9b801000000c331c0c3	stub, 37 bytes: a = rdi:rsi (ptr, len), b = rdx:rcx (ptr, len); eax = 1 when length and bytes are equal, else 0; clobbers rax rdx rsi rdi; uses no stack

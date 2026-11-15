@@ -83,6 +83,9 @@ $fn:"ps_struct"(int64 pass) -> int64 {
 # ps_buf_head() -> 1 when the tokens at the cursor read  [ uint8 : INT ]  (the size is left in SL_FE_BUFSZ and the cursor stands on the
 # token after the closing bracket), 0 when they do not.
 $fn:"ps_buf_head"() -> int64 {
+    $var: int64 mt <- mt_buf_head();
+    $if (mt == 2) { $ret 1; }
+    $if (mt == 3) { $ret 0; }
     $if (tc_kind() != TK_OP_LBRACK) { $ret 0; }
     tc_next();
     $if (tc_kind() != TK_IDENT || ty_is(tc_ptr(), tc_len(), "uint8") == 0) { $ret 0; }
@@ -121,6 +124,7 @@ $fn:"ps_buf"(int64 pass) -> int64 {
     sm_set(rec, SM_ADDR, off);
     sm_set(rec, SM_SIZE, size);
     sm_set(rec, SM_TYPE, TY_PTR);
+    mt_buf_type(rec);
     st_set(SL_FE_BSS, off + size);
     $ret 0;
 }

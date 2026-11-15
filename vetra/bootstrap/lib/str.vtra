@@ -1,0 +1,116 @@
+$lang: 1;
+# str.vtra : string and number conversion primitives of the bootstrap libraries (language level 1b).
+# No allocation; every output goes into a buffer of the caller. A str is a borrowed slice of bytes without terminator.
+# Import: $import: $bt::str;   (compile with --root bt=<this directory>)
+#
+#   str_eq(str a, str b) -> bool                 same length and same bytes
+#   str_find_byte(str s, uint8 b) -> int64       index of the first byte equal to b, or -1
+#   str_starts_with(str s, str prefix) -> bool   prefix is empty or begins s
+#   str_u64_to_dec(&[uint8] out, uint64 v) -> uint64   writes the decimal digits at out[0..], returns their count;
+#                                                a too short out traps (bounds) before any byte is written
+#   str_i64_to_dec(&[uint8] out, int64 v) -> uint64    the same with a leading '-' for a negative value
+#   str_dec_to_u64(str s, &uint64 out) -> int64  status 0: *out holds the value; 1: s is empty or holds a byte that is no digit;
+#                                                2: every byte is a digit but the value exceeds 2^64-1. *out is written only on 0.
+#   str_hex_encode(str src, &[uint8] out) -> uint64    2 * src.len lowercase digits at out[0..]; a too short out traps (bounds)
+
+$fn:"str_eq"(str a, str b) -> bool {
+    $ret a == b;
+}
+
+$fn:"str_find_byte"(str s, uint8 b) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (s[i] == b) {
+            $ret i as int64;
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"str_starts_with"(str s, str prefix) -> bool {
+    $if (prefix.len > s.len) {
+        $ret false;
+    }
+    $ret s[0:prefix.len] == prefix;
+}
+
+# str_dec_digits(v) -> the number of decimal digits of v (at least 1).
+$fn:"str_dec_digits"(uint64 v) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 rest <- v;
+    $while (rest >= 10) {
+        rest //= 10;
+        n += 1;
+    }
+    $ret n;
+}
+
+# str_dec_write(out, first, v) -> the digit count; the digits of v occupy out[first .. first + count], the last one is written first.
+$fn:"str_dec_write"(&[uint8] out, uint64 first, uint64 v) -> uint64 {
+    $var: uint64 n <- str_dec_digits(v);
+    $var: uint64 pos <- first + n;
+    $var: uint64 rest <- v;
+    $while (pos > first) {
+        pos -= 1;
+        out[pos] <- ('0' + (rest % 10)) as uint8;
+        rest //= 10;
+    }
+    $ret n;
+}
+
+$fn:"str_u64_to_dec"(&[uint8] out, uint64 v) -> uint64 {
+    $ret str_dec_write(out, 0, v);
+}
+
+$fn:"str_i64_to_dec"(&[uint8] out, int64 v) -> uint64 {
+    $var: uint64 mag <- v as uint64;
+    $var: uint64 n <- 0;
+    $if (v >= 0) {
+        $ret str_dec_write(out, 0, mag);
+    }
+    mag <- 0 - mag;
+    n <- str_dec_write(out, 1, mag);
+    out[0] <- '-' as uint8;
+    $ret n + 1;
+}
+
+$fn:"str_dec_to_u64"(str s, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 limit <- 1844674407370955161;
+    $if (s.len == 0) {
+        $ret 1;
+    }
+    $while (i < s.len) {
+        $if (s[i] < '0' || s[i] > '9') {
+            $ret 1;
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < s.len) {
+        d <- (s[i] - '0') as uint64;
+        $if (acc > limit || (acc == limit && d > 5)) {
+            $ret 2;
+        }
+        acc <- acc * 10 + d;
+        i += 1;
+    }
+    *out <- acc;
+    $ret 0;
+}
+
+$fn:"str_hex_encode"(str src, &[uint8] out) -> uint64 {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 n <- src.len * 2;
+    $var: &[uint8] part <- out[0:n];
+    $var: uint64 i <- 0;
+    $while (i < src.len) {
+        part[i * 2] <- digits[src[i] >&s 4];
+        part[i * 2 + 1] <- digits[src[i] & 15];
+        i += 1;
+    }
+    $ret n;
+}

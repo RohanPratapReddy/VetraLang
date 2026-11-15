@@ -7,7 +7,7 @@
 | `lint_names.sh` | Naming rules over the whole tree (no numeric prefixes, no ordinal or milestone words in names or text outside `tests/`, no references to the private notes folder) and the primitive-level style rules over the part files. Exceptions live in `lint_names.allow`. |
 | `decls.awk`, `amalgam_check.awk` | Helpers: declaration lister shared by `amalgam.sh` and `lint_names.sh`; cross-part checks and symbol counting. |
 | `gen_messages.sh` | Generates the diagnostic message part `src/compiler/messages.vtra` and the message constants block of `constants.tbl` from `spec/primitive_messages.table` and `src/compiler/messages_extra.table`; `--check` verifies both are current. |
-| `generate_templates.sh` | Generates `src/compiler/templates.vtra` (the fixed instruction byte sequences) after verifying each against `spec/primitive_templates.table`; `--check` verifies it is current. |
+| `generate_templates.sh` | Generates `src/compiler/templates.vtra` (the fixed instruction byte sequences) after verifying each against `spec/primitive_templates.table`, `template_extensions.vtra` (functions `xt_<id>`) from `spec/ladder_templates.table` and `memory_templates.vtra` (functions `xv_<id>`, options `--memory-table`, `--memory-out`, `--memory-stdout`) from `spec/ladder_templates_b.table`; `--check` verifies all three are current. |
 | `extract_messages.sh`, `extract_templates.sh` | Derive `spec/primitive_messages.table` and `spec/primitive_templates.table` from the primitive compiler (its sources and the debug build); `--check` verifies the committed tables. |
 
 Tests: `sh ../../tests/bootstrap_compiler/tools/run.sh` (also run by `sh ../../tests/bootstrap_compiler/run.sh`).

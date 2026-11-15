@@ -268,8 +268,32 @@ MSG_CASE_OVERLAP 132
 MSG_CASE_OUTSIDE_SWITCH 133
 MSG_MORE_THAN_255_PARAMETERS 134
 MSG_MORE_THAN_255_CALL_ARGUMENTS 135
+MSG_DEREFERENCE_NOT_POINTER 136
+MSG_ADDRESS_NOT_LVALUE 137
+MSG_ADDRESS_NARROW 138
+MSG_INDEX_BASE 139
+MSG_INDEX_NOT_INTEGER 140
+MSG_SLICE_BASE 141
+MSG_MEMBER_UNKNOWN 142
+MSG_MEMBER_ASSIGN 143
+MSG_SLICE_MAKE_POINTER 144
+MSG_SLICE_MAKE_COUNT 145
+MSG_SIZEOF_VOID 146
+MSG_TYPE_MISMATCH 147
+MSG_POINTER_ARITHMETIC 148
+MSG_OPERAND_NOT_SCALAR 149
+MSG_COMPARE_SLICE 150
+MSG_ARRAY_BY_VALUE 151
+MSG_FIELD_TYPE 152
+MSG_ELEMENT_VOID 153
+MSG_ELEMENT_STRUCT 154
+MSG_ARRAY_LENGTH_ZERO 155
+MSG_ARRAY_TOO_LARGE 156
+MSG_ARRAY_FRAME_SIZE 157
+MSG_FOREACH_BASE 158
+MSG_FOREACH_ELEMENT 159
 @end
-MSG_COUNT 135
+MSG_COUNT 159
 # ==== section messages end
 
 # ==== section lexer begin
@@ -766,7 +790,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 8190           # feature bits 1 .. 12
+LV_ALL_FEATURES 1048574        # feature bits 1 .. 19
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -780,9 +804,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 14                    # entries of the extended keyword table
+XK_COUNT 17                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 448             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 544             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -926,7 +950,7 @@ NK_UINT32 7
 STUB_PANIC 0
 STUB_UNREACHABLE 1
 @end
-STUB_COUNT 2
+STUB_COUNT 4
 # ---- state slot range of the back end extensions (inside SL_RANGE_BACK): + 128 .. + 191
 SL_XG_FIRST SL_RANGE_BACK + 128
 SL_XG_SWITCHES SL_XG_FIRST        # switches open now
@@ -949,3 +973,129 @@ SL_DR_LADDER SL_RANGE_DRIVER + 16
 SL_DR_LANGOPT SL_RANGE_DRIVER + 17 # --lang value plus one (0 = not given)
 SL_DR_FEATOPT SL_RANGE_DRIVER + 18 # --feat mask with bit 0 set (0 = not given)
 # ==== section ladder driver end
+# ==== section memory lexer begin
+# (owner: lexer and levels author; the shared values below were written by the integrator from LADDER_INTERFACES_B.md section 3)
+# ---- keyword token kinds of the memory features (inside the range 128..191 of the language levels; distinct among all of them)
+@group memory_token_kinds
+TK_KW_SIZEOF 132
+TK_KW_ALIGNOF 133
+TK_KW_SLICE 138
+@end
+# ---- feature ids (bit n of the feature mask)
+@group memory_features
+FT_POINTERS 13
+FT_BUFFERS 14
+FT_ARRAYS 15
+FT_SLICES 16
+FT_STRINGS 17
+FT_SIZEOF 18
+FT_FOREACH 19
+@end
+# ---- state slots of the lexer family: SL_RANGE_LEXER + 71 .. + 95 (SL_LV_FIRST + 7 .. + 31) are free for this section
+# ==== section memory lexer end
+# ==== section memory types begin
+# (owner: types author; the shared values below were written by the integrator from LADDER_INTERFACES_B.md section 3)
+# ---- type kinds of the typed memory forms (NK_NONE is the narrow kind of every one of them)
+@group memory_type_kinds
+TY_REF 14
+TY_ARRAY 15
+TY_SLICE 16
+@end
+# ---- access kinds of a pointee or element type
+@group memory_access_kinds
+AK_NONE 0
+AK_UINT8 1
+AK_INT8 2
+AK_UINT16 3
+AK_INT16 4
+AK_UINT32 5
+AK_INT32 6
+AK_WORD 7
+AK_FAT 8
+@end
+# ---- shapes of a stored value
+@group memory_shapes
+SH_SCALAR 0
+SH_FAT 1
+SH_ARRAY 2
+@end
+# ---- forms of an index or slice base
+@group memory_index_bases
+IB_ARRAY 0
+IB_FAT 1
+@end
+# ---- limits
+MT_TYPE_MAX 65536              # type records
+MT_RECORD_WORDS 4              # words of a type record: kind, element type word, length, byte size
+MT_RECORD_BYTES 32             # bytes of a type record
+MT_TYPE_BYTES 2097152          # MT_TYPE_MAX * MT_RECORD_BYTES
+MT_INTERN_SLOTS 131072         # words of the type hash (record index + 1)
+MT_INTERN_BYTES 1048576        # MT_INTERN_SLOTS * 8
+ARRAY_FRAME_MAX 65536          # largest array held in a frame, in bytes
+ARRAY_COUNT_MAX 4294967295     # largest element count of an array
+OBJECT_MAX 4294967295          # largest object (buffer or array), in bytes
+# ---- state slots: SL_RANGE_FRONT + 192 .. + 223 types (SL_MT_*), + 224 .. + 255 conversions (SL_MV_*)
+SL_MT_FIRST SL_RANGE_FRONT + 192
+SL_MV_FIRST SL_RANGE_FRONT + 224
+# ---- state slots of the type table and the conversions (SL_MT_FIRST + k, SL_MV_FIRST + k)
+@group memory_type_slots
+SL_MT_COUNT SL_MT_FIRST + 0       # type records in use
+SL_MT_TABLE SL_MT_FIRST + 1       # address of the type record table (0 until the first type of a typed memory form)
+SL_MT_HASH SL_MT_FIRST + 2        # address of the intern hash
+SL_MT_BUFTYPE SL_MT_FIRST + 3     # array type word of the buffer head read last (0 when it has none)
+SL_MT_LINE SL_MT_FIRST + 4        # line of the type being parsed
+SL_MT_LENIENT SL_MT_FIRST + 5     # 1 while a type is read leniently (the pre-scan): nothing is reported
+SL_MT_FAIL SL_MT_FIRST + 6        # 1 when a lenient read failed
+SL_MT_LAST SL_MT_FIRST + 7        # type word noted for mt_size_value
+@end
+SL_MV_LINE SL_MV_FIRST + 0        # reserved for the conversions
+# ---- regions: RG_TYPE holds the type records, RG_INTERN the type hash (both unused before the memory features)
+# ==== section memory types end
+# ==== section memory front begin
+# (owner: parser and attribution author; the shared values below were written by the integrator from LADDER_INTERFACES_B.md section 3)
+# ---- node kinds of the memory forms (distinct among themselves and from the other node kinds)
+@group memory_node_kinds
+ND_ADDRESS 50
+ND_DEREF 51
+ND_INDEX 52
+ND_SLICE_RANGE 53
+ND_MEMBER 54
+ND_SLICE_MAKE 55
+ND_MEM_STORE 56
+ND_MEM_STORE_OP 57
+ND_FOREACH 58
+@end
+ND_MEM_FIRST 50                # first node kind handled by the memory walker
+ND_MEM_END 64                  # one past the last
+# ---- limits
+MAX_ARG_SLOTS 510              # argument slots of a call (a slice takes two)
+FOREACH_SLOTS 4                # frame slots of a collection loop: variable, pointer, length, index
+# ---- state slots: SL_RANGE_FRONT + 256 .. + 287 expressions (SL_XR_*), + 288 .. + 319 statements (SL_XQ_*), + 320 .. + 351 declarations (SL_XB_*)
+SL_XR_FIRST SL_RANGE_FRONT + 256
+SL_XQ_FIRST SL_RANGE_FRONT + 288
+SL_XB_FIRST SL_RANGE_FRONT + 320
+# ---- slots of the memory front end (my section): expressions, statements, declarations
+SL_XR_LOWLINE SL_XR_FIRST + 0   # line of the first token of the low bound or index of the subscript being parsed
+SL_XR_HIGHLINE SL_XR_FIRST + 1  # line of the first token of the high bound of the subscript being parsed
+SL_XQ_NAMELINE SL_XQ_FIRST + 0  # line of the name of the collection loop variable being parsed
+SL_XB_SLOTS SL_XB_FIRST + 0     # running frame slot of the parameter list being parsed
+SL_XB_COUNT SL_XB_FIRST + 1     # parameters of the list parsed last (the slot total replaces the count in SL_FE_LOCALS)
+SL_XB_LINE SL_XB_FIRST + 2      # line of the first token of the type parsed last by a declaration
+# ==== section memory front end
+# ==== section memory back begin
+# (owner: back end author; the shared values below were written by the integrator from LADDER_INTERFACES_B.md section 3)
+# ---- runtime stubs added by the memory features (STUB_PANIC 0 and STUB_UNREACHABLE 1 are the stubs of the language levels)
+@group memory_stubs
+STUB_BOUNDS 2
+STUB_STRING_EQUAL 3
+@end
+# ---- limits
+SCALE_MAX 2147483647           # largest element size of a scaled index
+FAT_BYTES 16                   # bytes of a slice or string value in memory
+# ---- state slots: SL_RANGE_BACK + 192 .. + 255 memory code generation (SL_XM_*), + 256 .. + 287 memory walker (SL_XY_*)
+# the chain heads of the two new stubs are SL_RS_HEAD + 2 and SL_RS_HEAD + 3
+XM_FEATURE_MASK 1040384        # feature bits 13 .. 19: the memory features
+XM_IMM32_MAX 2147483647        # largest count of the short compare form
+SL_XM_FIRST SL_RANGE_BACK + 192
+SL_XY_FIRST SL_RANGE_BACK + 256
+# ==== section memory back end

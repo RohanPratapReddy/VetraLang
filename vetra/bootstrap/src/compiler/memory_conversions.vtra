@@ -1,0 +1,158 @@
+# PART memory_conversions
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types
+# PROVIDES mv_*
+# memory_conversions.vtra : the conversion rule, casts and operator typing for the typed memory kinds (language level 1b).
+# Contract: LADDER_INTERFACES_B.md section 6.2; rules typ2.convert, typ2.cast, typ2.pointer.add, typ2.pointer.other, typ2.fat.operand,
+# typ2.compare (spec/level_one_b_semantics.md sections 3 and 4). Every function returns the "not mine" value without reading anything but
+# the level and the feature mask when no feature of the memory types is on, and delegates every pair without a new kind to the level 1a rules.
+
+# mv_types_on() -> 1 when any of the features sized, pointers, arrays, slices is on (the guard of the parameter type table).
+$fn:"mv_types_on"() -> int64 {
+    $ret lv_on(FT_SIZED) != 0 || mt_on() != 0;
+}
+
+# mv_fail(id, line) -> never returns; the message at the line.
+$fn:"mv_fail"(int64 id, int64 line) -> int64 {
+    dg_fail_id(id, line);
+    $ret 0;
+}
+
+# mv_literal_zero(node) -> 1 when the node is the integer literal 0 (the null pointer rule).
+$fn:"mv_literal_zero"(int64 node) -> int64 {
+    $ret nd_get(node, NF_KIND) == ND_INT && nd_get(node, NF_A) == 0;
+}
+
+# mv_index_ok(node) -> 1 when the node has an integer kind or is a literal (an index or a slice bound).
+$fn:"mv_index_ok"(int64 node) -> int64 {
+    $var: int64 kind <- ty_kind(nd_get(node, NF_TYPE));
+    $ret sz_is_int(kind) != 0 || kind == TY_LIT;
+}
+
+# mv_is_int(tw) -> 1 for an integer kind or the literal kind (not bool).
+$fn:"mv_is_int"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $ret sz_is_int(kind) != 0 || kind == TY_LIT;
+}
+
+# mv_strlit(node) -> 1 for a plain or byte string literal node that is still typed ptr (a c string carries 1 in NF_C and never converts).
+$fn:"mv_strlit"(int64 node) -> int64 {
+    $ret nd_get(node, NF_KIND) == ND_STR && nd_get(node, NF_C) == 0 && nd_get(node, NF_TYPE) == TY_PTR;
+}
+
+# mv_pointerish(a, b) -> 1 when one word is ptr and the other a typed pointer.
+$fn:"mv_pointerish"(int64 a, int64 b) -> int64 {
+    $ret (a == TY_PTR && ty_kind(b) == TY_REF) || (b == TY_PTR && ty_kind(a) == TY_REF);
+}
+
+# mv_store(dst, node, line) -> 0; typ2.convert: the value of the node stored into the type word dst; fatal type.mismatch at the line.
+$fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 src <- 0;
+    $if (mv_types_on() == 0) { $ret 0; }
+    src <- nd_get(node, NF_TYPE);
+    $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
+        $ret sz_check_store(dst, node, line);
+    }
+    $if (dst == src || mv_pointerish(dst, src) != 0) { $ret 0; }
+    $if (ty_kind(dst) == TY_REF && mv_literal_zero(node) != 0) { $ret 0; }
+    $if (dst == mt_str() && mv_strlit(node) != 0) {
+        nd_set(node, NF_TYPE, dst);
+        $ret 0;
+    }
+    $ret mv_fail(MSG_TYPE_MISMATCH, line);
+}
+
+# mv_param(callee, index, node, line) -> 0; the same rule for argument index against the parameter type the pre-scan recorded.
+$fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
+    $var: int64 tw <- 0;
+    $if (callee == 0 || mv_types_on() == 0) { $ret 0; }
+    tw <- sz_param_get(callee, index);
+    $if (tw == 0) { $ret 0; }
+    $ret mv_store(tw, node, line);
+}
+
+# mv_cast_ok(dst, src) -> 1 when  e as T  is legal (typ2.cast); the rule of level 1a for pairs without a new kind.
+$fn:"mv_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
+        $ret sz_cast_ok(dst, src);
+    }
+    $if (dk == TY_SLICE || dk == TY_ARRAY || sk == TY_SLICE || sk == TY_ARRAY) { $ret 0; }
+    $if (sk == TY_REF) {
+        $ret dk == TY_REF || dk == TY_PTR || sz_is_int(dk) != 0;
+    }
+    $ret sz_is_int(sk) != 0 || sk == TY_BOOL || sk == TY_PTR || sk == TY_LIT;
+}
+
+# mv_scaled(ref, line) -> the type word ref of a pointer operation; an element size above SCALE_MAX is arith.pointer.
+$fn:"mv_scaled"(int64 ref, int64 line) -> int64 {
+    $if (mt_size(mt_elem(ref)) > SCALE_MAX) {
+        mv_fail(MSG_POINTER_ARITHMETIC, line);
+    }
+    $ret ref;
+}
+
+# mv_ref_binary(op, lt, rt, line) -> the result type word of an operator over a typed pointer and no slice or array.
+$fn:"mv_ref_binary"(int64 op, int64 lt, int64 rt, int64 line) -> int64 {
+    $var: int64 lref <- ty_kind(lt) == TY_REF;
+    $var: int64 rref <- ty_kind(rt) == TY_REF;
+    $if (op >= TK_OP_EQ && op <= TK_OP_OROR) { $ret TY_BOOL; }
+    $if (op == TK_OP_PLUS && lref != 0 && mv_is_int(rt) != 0) { $ret mv_scaled(lt, line); }
+    $if (op == TK_OP_PLUS && rref != 0 && mv_is_int(lt) != 0) { $ret mv_scaled(rt, line); }
+    $if (op == TK_OP_MINUS && lref != 0 && mv_is_int(rt) != 0) { $ret mv_scaled(lt, line); }
+    $ret mv_fail(MSG_POINTER_ARITHMETIC, line);
+}
+
+# mv_fat_binary(op, left, right, line) -> TY_BOOL for a content comparison of two strings (a literal operand is retyped to str); else the
+# failure compare.slice or operand.notscalar. At least one operand is a slice or an array.
+$fn:"mv_fat_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lt <- nd_get(left, NF_TYPE);
+    $var: int64 rt <- nd_get(right, NF_TYPE);
+    $var: int64 sw <- mt_str();
+    $var: int64 lls <- lt == sw || mv_strlit(left) != 0;
+    $var: int64 rls <- rt == sw || mv_strlit(right) != 0;
+    $var: int64 lsl <- ty_kind(lt) == TY_SLICE || mv_strlit(left) != 0;
+    $var: int64 rsl <- ty_kind(rt) == TY_SLICE || mv_strlit(right) != 0;
+    $if (op == TK_OP_EQ || op == TK_OP_NE) {
+        $if (lls != 0 && rls != 0) {
+            nd_set(left, NF_TYPE, sw);
+            nd_set(right, NF_TYPE, sw);
+            $ret TY_BOOL;
+        }
+        $if (lsl != 0 && rsl != 0) {
+            mv_fail(MSG_COMPARE_SLICE, line);
+        }
+    }
+    $ret mv_fail(MSG_OPERAND_NOT_SCALAR, line);
+}
+
+# mv_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the nodes left and right, or -1
+# when neither operand has a new kind (the rules of levels 0 and 1a then give the type); fatal arith.pointer, operand.notscalar,
+# compare.slice at the line (the operator token).
+$fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lt <- 0;
+    $var: int64 rt <- 0;
+    $if (mt_on() == 0) { $ret -1; }
+    lt <- nd_get(left, NF_TYPE);
+    rt <- nd_get(right, NF_TYPE);
+    $if (mt_is_new(lt) == 0 && mt_is_new(rt) == 0) { $ret -1; }
+    $if (mt_is_scalar(lt) == 0 || mt_is_scalar(rt) == 0) {
+        $ret mv_fat_binary(op, left, right, line);
+    }
+    $ret mv_ref_binary(op, lt, rt, line);
+}
+
+# mv_unary(op, child, line) -> the result type word of - ! ~ over a child of a new kind, or -1; fatal arith.pointer / operand.notscalar.
+$fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
+    $var: int64 ct <- 0;
+    $if (mt_on() == 0) { $ret -1; }
+    ct <- nd_get(child, NF_TYPE);
+    $if (mt_is_new(ct) == 0) { $ret -1; }
+    $if (mt_is_scalar(ct) == 0) {
+        $ret mv_fail(MSG_OPERAND_NOT_SCALAR, line);
+    }
+    $if (op == TK_OP_BANG) { $ret TY_BOOL; }
+    $ret mv_fail(MSG_POINTER_ARITHMETIC, line);
+}

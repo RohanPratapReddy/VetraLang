@@ -24,7 +24,7 @@ $fn:"xe_cast"(int64 node) -> int64 {
         tc_next();
         tline <- tc_line();
         tw <- ty_parse_cast();
-        $if (sz_cast_ok(tw, nd_get(cur, NF_TYPE)) == 0) {
+        $if (mv_cast_ok(tw, nd_get(cur, NF_TYPE)) == 0) {
             dg_fail_id(MSG_CAST_INVALID, tline);
         }
         cur <- nd_new_full(ND_CAST, line, tw, cur, 0, 0);
@@ -44,6 +44,9 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     $var: int64 node <- 0;
     $var: int64 code <- 0;
     $var: int64 entry <- 0;
+    $if (kind == TK_KW_SIZEOF || kind == TK_KW_ALIGNOF || kind == TK_KW_SLICE) {
+        $ret xr_primary(kind, line);
+    }
     $if (lv_on(FT_LITERALS) == 0) {
         $ret 0;
     }
@@ -66,7 +69,7 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     }
     $if (kind == TK_BYTESTR || kind == TK_CSTR) {
         entry <- ar_at(RG_STR, tc_value());
-        node <- nd_new_full(ND_STR, line, TY_PTR, entry + STR_HEAD, load_i64(entry), 0);
+        node <- nd_new_full(ND_STR, line, TY_PTR, entry + STR_HEAD, load_i64(entry), kind == TK_CSTR);
         tc_next();
         $ret node;
     }
@@ -116,17 +119,17 @@ $fn:"xe_callee_take"() -> int64 {
 # xe_store(dst, node, line) -> 0; the implicit conversion rule at a store site (initializer, assignment, return value): a value of the
 # type of node stored into the type word dst. The line is the line of the first token of the converted expression.
 $fn:"xe_store"(int64 dst, int64 node, int64 line) -> int64 {
-    $if (lv_on(FT_SIZED) == 0) {
+    $if (lv_level() == 0) {
         $ret 0;
     }
-    $ret sz_check_store(dst, node, line);
+    $ret mv_store(dst, node, line);
 }
 
 # xe_arg_check(callee, index, node, line) -> 0; the same rule for argument number index (zero based) of a call of the function record
 # callee, against the parameter type the pre-scan recorded. Extra arguments are left to the arity check.
 $fn:"xe_arg_check"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
-    $if (callee == 0) {
+    $if (callee == 0 || lv_level() == 0) {
         $ret 0;
     }
-    $ret sz_check_param(callee, index, node, line);
+    $ret mv_param(callee, index, node, line);
 }

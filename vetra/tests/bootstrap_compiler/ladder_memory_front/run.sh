@@ -1,0 +1,34 @@
+#!/bin/sh
+# tests/bootstrap_compiler/ladder_memory_front/run.sh : unit tests of the parsing and attribution parts of language level 1b (memory_expressions,
+# memory_statements, memory_declarations and the hooks of the existing parsers). A test main from units/NAME.vtra is appended to the amalgamated
+# parts of the front end (a subset of order.txt without the back end), compiled by the primitive compiler and run; its standard output must equal
+# units/NAME.out byte for byte. The expected text is derived by hand from the node table of LADDER_INTERFACES_B.md and the typing rules of the
+# semantics, never by running the code under test.
+# Usage: sh run.sh      Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory), UNITS (unit directory)
+HERE=$(cd "$(dirname "$0")" && pwd)
+export LC_ALL=C
+PRIM=$(cd "$HERE/../../primitive" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+SRC=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
+: "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
+export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
+. "$PRIM/lib.sh"
+t_init ladder_memory_front
+PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types memory_conversions prescan expression_parser expression_extensions memory_expressions statement_parser statement_extensions memory_statements declaration_parser declaration_extensions memory_declarations"
+UNITS=${UNITS:-$HERE/units}
+for f in "$UNITS"/*.vtra; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f" .vtra)
+    d=$T_DIR/parts.$n
+    rm -rf "$d"; mkdir -p "$d"
+    for p in $PARTS; do cp "$SRC/$p.vtra" "$d/" || { t_fail "units/$n" "missing part $p"; continue 2; }; done
+    cp "$SRC/constants.tbl" "$d/"
+    for p in $PARTS; do echo "$p"; done > "$d/order.txt"
+    sh "$ROOT/bootstrap/tools/amalgam.sh" --dir "$d" --out "$d/unit.vtra" > "$d/amalgam.log" 2>&1 || { t_fail "units/$n" "amalgam: $(head -c 300 "$d/amalgam.log" | tr '\n' '|')"; continue; }
+    cp "$d/unit.vtra" "$T_DIR/u_$n.vtra"
+    awk -f "$ROOT/bootstrap/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$f" >> "$T_DIR/u_$n.vtra" || { t_fail "units/$n" "constants"; continue; }
+    if ! "$PRIMITIVE" "$T_DIR/u_$n.vtra" -o "$T_DIR/u_$n" --arena-mb 48 > "$T_DIR/u.build" 2>&1; then t_fail "units/$n" "the primitive compiler rejected the unit: $(head -c 300 "$T_DIR/u.build")"; continue; fi
+    ( cd "$T_DIR" && env -i timeout 60 "./u_$n" ) > "$T_DIR/u.out" 2> "$T_DIR/u.err" < /dev/null
+    if cmp -s "$T_DIR/u.out" "$UNITS/$n.out"; then t_pass "units/$n"; else t_fail "units/$n" "output differs: $(diff "$T_DIR/u.out" "$UNITS/$n.out" | head -n 6 | tr '\n' '|')"; fi
+done
+t_summary

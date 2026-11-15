@@ -1,0 +1,585 @@
+# PART memory_types
+# LEVEL L0
+# OWNER bootstrap-types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator
+# PROVIDES mt_*
+# memory_types.vtra : the type table and interning, layout and the type grammar of typed memory (language level 1b).
+# Contract: LADDER_INTERFACES_B.md section 6.1. A type of kind TY_REF, TY_ARRAY or TY_SLICE is a record of four words (kind, element
+# type word, length, byte size) in the region RG_TYPE; its type word is  kind | ((1 + index) <&s 32)  and records are interned through
+# the hash in RG_INTERN, so type equality is word equality. Every function that a level-0 compile can reach tests the level first.
+# Two modes of reading a type: strict (the main pass: the first error is fatal) and lenient (the pre-scan, SL_MT_LENIENT = 1: nothing
+# is reported, a failure sets SL_MT_FAIL and the functions unwind returning 0).
+
+# mt_on() -> 1 when any feature that adds a type form is on (never at level 0).
+$fn:"mt_on"() -> int64 {
+    $ret lv_on(FT_POINTERS) != 0 || lv_on(FT_ARRAYS) != 0 || lv_on(FT_SLICES) != 0 || lv_on(FT_STRINGS) != 0;
+}
+
+# mt_reset() -> 0; forgets every type record (development drivers that compile more than one unit in one process).
+$fn:"mt_reset"() -> int64 {
+    st_set(SL_MT_TABLE, 0);
+    st_set(SL_MT_HASH, 0);
+    st_set(SL_MT_COUNT, 0);
+    ar_reset(RG_TYPE);
+    ar_reset(RG_INTERN);
+    $ret 0;
+}
+
+# mt_table() -> the address of the record table, allocated (with the hash) on first use.
+$fn:"mt_table"() -> int64 {
+    $var: int64 tab <- st_get(SL_MT_TABLE);
+    $if (tab == 0) {
+        tab <- st_set(SL_MT_TABLE, ar_alloc_zero(RG_TYPE, MT_TYPE_BYTES));
+        st_set(SL_MT_HASH, ar_alloc_zero(RG_INTERN, MT_INTERN_BYTES));
+        st_set(SL_MT_COUNT, 0);
+    }
+    $ret tab;
+}
+
+# mt_is_new(tw) -> 1 for a type word of the kinds TY_REF, TY_ARRAY, TY_SLICE.
+$fn:"mt_is_new"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $ret kind >= TY_REF && kind <= TY_SLICE;
+}
+
+# mt_key_hash(kind, elem, length) -> the FNV mix of the three key words.
+$fn:"mt_key_hash"(int64 kind, int64 elem, int64 length) -> int64 {
+    $var: int64 h <- (FNV_OFFSET ^ kind) * FNV_PRIME;
+    h <- (h ^ elem) * FNV_PRIME;
+    $ret (h ^ length) * FNV_PRIME;
+}
+
+# mt_rec(tw) -> the address of the record of a type word of a new kind.
+$fn:"mt_rec"(int64 tw) -> int64 {
+    $ret st_get(SL_MT_TABLE) + ((tw >&s TY_SHIFT) - 1) * MT_RECORD_BYTES;
+}
+
+# mt_intern(kind, elem, length, size) -> the type word of the record with the key, a new record on first sight (the region message
+# when MT_TYPE_MAX records exist).
+$fn:"mt_intern"(int64 kind, int64 elem, int64 length, int64 size) -> int64 {
+    $var: int64 tab <- mt_table();
+    $var: int64 hash <- st_get(SL_MT_HASH);
+    $var: int64 slot <- hs_index(mt_key_hash(kind, elem, length), MT_INTERN_SLOTS);
+    $var: int64 ent <- load_i64(hash + slot * 8);
+    $var: int64 rec <- 0;
+    $var: int64 cnt <- 0;
+    $while (ent != 0) {
+        rec <- tab + (ent - 1) * MT_RECORD_BYTES;
+        $if (load_i64(rec) == kind && load_i64(rec + 8) == elem && load_i64(rec + 16) == length) {
+            $ret kind | (ent <&s TY_SHIFT);
+        }
+        slot <- hs_next(slot, MT_INTERN_SLOTS);
+        ent <- load_i64(hash + slot * 8);
+    }
+    cnt <- st_get(SL_MT_COUNT);
+    $if (cnt >= MT_TYPE_MAX) {
+        dg_fail_region(RG_TYPE, 0);
+    }
+    rec <- tab + cnt * MT_RECORD_BYTES;
+    store_i64(rec, kind);
+    store_i64(rec + 8, elem);
+    store_i64(rec + 16, length);
+    store_i64(rec + 24, size);
+    store_i64(hash + slot * 8, cnt + 1);
+    st_set(SL_MT_COUNT, cnt + 1);
+    $ret kind | ((cnt + 1) <&s TY_SHIFT);
+}
+
+# mt_scalar_size(tw) -> the byte size of a type word of a kind below TY_REF (semantics 2.2); void has none (0).
+$fn:"mt_scalar_size"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $if (kind == TY_VOID) { $ret 0; }
+    $if (kind == TY_UINT8 || kind == TY_BOOL || kind == TY_INT8) { $ret 1; }
+    $if (kind == TY_INT16 || kind == TY_UINT16) { $ret 2; }
+    $if (kind == TY_INT32 || kind == TY_UINT32) { $ret 4; }
+    $if (kind == TY_STRUCT) {
+        $ret 8 * sm_get(ty_struct(tw), SM_NPARAM);
+    }
+    $ret 8;
+}
+
+# mt_size(tw) -> $sizeof of the type word (every kind, a struct is 8 bytes per field, void is 0).
+$fn:"mt_size"(int64 tw) -> int64 {
+    $if (mt_is_new(tw) != 0) {
+        $ret load_i64(mt_rec(tw) + 24);
+    }
+    $ret mt_scalar_size(tw);
+}
+
+# mt_elem(tw) -> the element type word of a reference, slice or array type, 0 for every other type.
+$fn:"mt_elem"(int64 tw) -> int64 {
+    $if (mt_is_new(tw) == 0) { $ret 0; }
+    $ret load_i64(mt_rec(tw) + 8);
+}
+
+# mt_length(tw) -> the element count of an array type, 0 for every other type.
+$fn:"mt_length"(int64 tw) -> int64 {
+    $if (mt_is_new(tw) == 0) { $ret 0; }
+    $ret load_i64(mt_rec(tw) + 16);
+}
+
+# mt_align(tw) -> $alignof of the type word: the element alignment of an array, 8 for a reference, slice, 64-bit kind and struct.
+$fn:"mt_align"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $if (kind == TY_ARRAY) {
+        $ret mt_align(mt_elem(tw));
+    }
+    $if (mt_is_new(tw) != 0 || kind == TY_STRUCT) { $ret 8; }
+    $if (kind == TY_VOID) { $ret 0; }
+    $ret mt_scalar_size(tw);
+}
+
+# mt_slots(tw) -> the frame slots of a value of the type: 2 for a slice, ceil(size / 8) (at least 1) for an array, else 1.
+$fn:"mt_slots"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $var: int64 num <- 0;
+    $if (kind == TY_SLICE) { $ret 2; }
+    $if (kind == TY_ARRAY) {
+        num <- (mt_size(tw) + 7) >&s 3;
+        $if (num < 1) { $ret 1; }
+        $ret num;
+    }
+    $ret 1;
+}
+
+# mt_access(tw) -> the access kind (AK_*) of a pointee or element of the type word.
+$fn:"mt_access"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $if (kind == TY_UINT8 || kind == TY_BOOL) { $ret AK_UINT8; }
+    $if (kind == TY_INT8) { $ret AK_INT8; }
+    $if (kind == TY_UINT16) { $ret AK_UINT16; }
+    $if (kind == TY_INT16) { $ret AK_INT16; }
+    $if (kind == TY_UINT32) { $ret AK_UINT32; }
+    $if (kind == TY_INT32) { $ret AK_INT32; }
+    $if (kind == TY_SLICE) { $ret AK_FAT; }
+    $if (kind == TY_ARRAY) { $ret AK_NONE; }
+    $ret AK_WORD;
+}
+
+# mt_is_fat(tw) -> 1 for a slice type (including str).
+$fn:"mt_is_fat"(int64 tw) -> int64 {
+    $ret (tw & TY_KIND_MASK) == TY_SLICE;
+}
+
+# mt_is_array(tw) -> 1 for an array type.
+$fn:"mt_is_array"(int64 tw) -> int64 {
+    $ret (tw & TY_KIND_MASK) == TY_ARRAY;
+}
+
+# mt_is_ref(tw) -> 1 for a typed pointer type.
+$fn:"mt_is_ref"(int64 tw) -> int64 {
+    $ret (tw & TY_KIND_MASK) == TY_REF;
+}
+
+# mt_is_scalar(tw) -> 1 for every kind that fits one register (not a slice, not an array).
+$fn:"mt_is_scalar"(int64 tw) -> int64 {
+    $var: int64 kind <- tw & TY_KIND_MASK;
+    $ret kind != TY_SLICE && kind != TY_ARRAY;
+}
+
+# mt_ref(elem) -> the type word of &elem.
+$fn:"mt_ref"(int64 elem) -> int64 {
+    $ret mt_intern(TY_REF, elem, 0, 8);
+}
+
+# mt_slice(elem) -> the type word of &[elem].
+$fn:"mt_slice"(int64 elem) -> int64 {
+    $ret mt_intern(TY_SLICE, elem, 0, 16);
+}
+
+# mt_str() -> the type word of str, which is &[uint8].
+$fn:"mt_str"() -> int64 {
+    $ret mt_slice(TY_UINT8);
+}
+
+# mt_array(elem, n) -> the type word of Arr[elem:n] (the caller has checked n and the size).
+$fn:"mt_array"(int64 elem, int64 n) -> int64 {
+    $ret mt_intern(TY_ARRAY, elem, n, n * mt_size(elem));
+}
+
+# mt_reserved(name, len) -> 1 for the names Arr and str while the feature of that type is on.
+$fn:"mt_reserved"(ptr name, int64 len) -> int64 {
+    $if (lv_on(FT_ARRAYS) != 0 && ty_is(name, len, "Arr") != 0) { $ret 1; }
+    $if (lv_on(FT_STRINGS) != 0 && ty_is(name, len, "str") != 0) { $ret 1; }
+    $ret 0;
+}
+
+# mt_fail(id, line) -> 0; strict: the fatal message at the line; lenient: records the failure.
+$fn:"mt_fail"(int64 id, int64 line) -> int64 {
+    $if (st_get(SL_MT_LENIENT) == 0) {
+        dg_fail_id(id, line);
+    }
+    st_set(SL_MT_FAIL, 1);
+    $ret 0;
+}
+
+# mt_failed() -> 1 when a lenient read has failed.
+$fn:"mt_failed"() -> int64 {
+    $ret st_get(SL_MT_FAIL) != 0;
+}
+
+# mt_expect(kind) -> 0; consumes the token of the kind; else strict: "expected X", lenient: a failure.
+$fn:"mt_expect"(int64 kind) -> int64 {
+    $if (tc_kind() == kind) {
+        tc_next();
+        $ret 0;
+    }
+    $if (st_get(SL_MT_LENIENT) == 0) {
+        tc_expect(kind);
+    }
+    st_set(SL_MT_FAIL, 1);
+    $ret 0;
+}
+
+# mt_enter(n) -> 1 when n more levels of the combined nesting counter are available (they are taken), else the failure
+# "nesting too deep" (strict: fatal) and 0.
+$fn:"mt_enter"(int64 n) -> int64 {
+    $if (st_add(SL_FE_NEST, n) > NEST_LIMIT) {
+        st_add(SL_FE_NEST, 0 - n);
+        mt_fail(MSG_NESTING_TOO_DEEP, tc_line());
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# mt_type() -> the type word of the element type at the cursor (0 and a failure when a lenient read finds none).
+$fn:"mt_type"() -> int64 {
+    $var: int64 tw <- 0;
+    $if (st_get(SL_MT_LENIENT) == 0) {
+        $ret ty_parse();
+    }
+    tw <- ty_lenient();
+    $if (tw == 0) {
+        st_set(SL_MT_FAIL, 1);
+    }
+    $ret tw;
+}
+
+# mt_elem_check(elem, line) -> 1 when the type word may be an element; void and a struct type are the failures
+# type.element.void and type.element.struct at the line.
+$fn:"mt_elem_check"(int64 elem, int64 line) -> int64 {
+    $var: int64 kind <- ty_kind(elem);
+    $if (kind == TY_VOID) {
+        mt_fail(MSG_ELEMENT_VOID, line);
+        $ret 0;
+    }
+    $if (kind == TY_STRUCT) {
+        mt_fail(MSG_ELEMENT_STRUCT, line);
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# mt_skip_mut() -> 0; skips the identifier mut after a & of a type.
+$fn:"mt_skip_mut"() -> int64 {
+    $if (tc_kind() == TK_IDENT && ty_is(tc_ptr(), tc_len(), "mut") != 0) {
+        tc_next();
+    }
+    $ret 0;
+}
+
+# mt_slice_body() -> the slice type of  [ T ]  with the cursor on the bracket; 0 after a failure.
+$fn:"mt_slice_body"() -> int64 {
+    $var: int64 elem <- 0;
+    $var: int64 line <- 0;
+    $if (lv_on(FT_SLICES) == 0) {
+        mt_expect(TK_IDENT);
+        $ret 0;
+    }
+    tc_next();
+    line <- tc_line();
+    elem <- mt_type();
+    $if (elem == 0 || mt_elem_check(elem, line) == 0) { $ret 0; }
+    mt_expect(TK_OP_RBRACK);
+    $if (mt_failed() != 0) { $ret 0; }
+    $ret mt_slice(elem);
+}
+
+# mt_ref_parse() -> the type word of  & [mut] T,  & [mut] [ T ]  or the same behind &&  (two levels); the cursor stands on the
+# first & token. 0 after a failure.
+$fn:"mt_ref_parse"() -> int64 {
+    $var: int64 num <- 1;
+    $var: int64 base <- 0;
+    $var: int64 wraps <- 0;
+    $var: int64 line <- 0;
+    $if (tc_kind() == TK_OP_ANDAND) {
+        num <- 2;
+    }
+    $if (mt_enter(num) == 0) { $ret 0; }
+    tc_next();
+    mt_skip_mut();
+    $if (tc_kind() == TK_OP_LBRACK) {
+        base <- mt_slice_body();
+        wraps <- num - 1;
+    } $else {
+        line <- tc_line();
+        base <- mt_type();
+        $if (base != 0 && mt_elem_check(base, line) == 0) {
+            base <- 0;
+        }
+        wraps <- num;
+    }
+    st_add(SL_FE_NEST, 0 - num);
+    $if (base == 0 || mt_failed() != 0) { $ret 0; }
+    $while (wraps > 0) {
+        base <- mt_ref(base);
+        wraps <- wraps - 1;
+    }
+    $ret base;
+}
+
+# mt_const() -> the value of the constant expression at the cursor (a length); a lenient read records a failure; SL_CE_TYPE is kept.
+$fn:"mt_const"() -> int64 {
+    $var: int64 ty <- st_get(SL_CE_TYPE);
+    $var: int64 val <- 0;
+    $var: int64 pl <- 0;
+    $var: int64 pf <- 0;
+    $if (st_get(SL_MT_LENIENT) == 0) {
+        val <- ce_expr();
+        st_set(SL_CE_TYPE, ty);
+        $ret val;
+    }
+    pl <- st_get(SL_CE_LENIENT);
+    pf <- st_get(SL_CE_FAIL);
+    st_set(SL_CE_LENIENT, 1);
+    st_set(SL_CE_FAIL, 0);
+    val <- ce_expr();
+    $if (st_get(SL_CE_FAIL) != 0) {
+        st_set(SL_MT_FAIL, 1);
+    }
+    st_set(SL_CE_LENIENT, pl);
+    st_set(SL_CE_FAIL, pf);
+    st_set(SL_CE_TYPE, ty);
+    $ret val;
+}
+
+# mt_array_make(elem, n, aline, nline) -> the array type word; array.length.zero at nline, array.size at aline (0 after a lenient failure).
+$fn:"mt_array_make"(int64 elem, int64 n, int64 aline, int64 nline) -> int64 {
+    $var: uint64 un <- n;
+    $var: uint64 es <- mt_size(elem);
+    $var: uint64 total <- 0;
+    $if (un == 0) {
+        $ret mt_fail(MSG_ARRAY_LENGTH_ZERO, nline);
+    }
+    $if (un > ARRAY_COUNT_MAX) {
+        $ret mt_fail(MSG_ARRAY_TOO_LARGE, aline);
+    }
+    total <- un * es;
+    $if (total > OBJECT_MAX) {
+        $ret mt_fail(MSG_ARRAY_TOO_LARGE, aline);
+    }
+    $ret mt_array(elem, n);
+}
+
+# mt_array_parse() -> the type word of  Arr [ T : cexpr ]  with the cursor on Arr; 0 after a failure.
+$fn:"mt_array_parse"() -> int64 {
+    $var: int64 aline <- tc_line();
+    $var: int64 eline <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 elem <- 0;
+    $var: int64 n <- 0;
+    tc_next();
+    mt_expect(TK_OP_LBRACK);
+    $if (mt_failed() != 0 || mt_enter(1) == 0) { $ret 0; }
+    eline <- tc_line();
+    elem <- mt_type();
+    $if (elem != 0 && mt_elem_check(elem, eline) == 0) {
+        elem <- 0;
+    }
+    $if (elem != 0) {
+        mt_expect(TK_OP_COLON);
+        nline <- tc_line();
+    }
+    $if (elem != 0 && mt_failed() == 0) {
+        n <- mt_const();
+        mt_expect(TK_OP_RBRACK);
+    }
+    st_add(SL_FE_NEST, -1);
+    $if (elem == 0 || mt_failed() != 0) { $ret 0; }
+    $ret mt_array_make(elem, n, aline, nline);
+}
+
+# mt_start() -> the form of the type at the cursor: 0 not a memory type (or its feature is off), 1 reference or slice, 2 array, 3 str.
+$fn:"mt_start"() -> int64 {
+    $var: int64 kind <- 0;
+    $if (mt_on() == 0) { $ret 0; }
+    kind <- tc_kind();
+    $if (kind == TK_OP_AMP || kind == TK_OP_ANDAND) {
+        $if (lv_on(FT_POINTERS) == 0) { $ret 0; }
+        $if (tc_peek() == TK_OP_LBRACK && lv_on(FT_SLICES) == 0) { $ret 0; }
+        $ret 1;
+    }
+    $if (kind != TK_IDENT) { $ret 0; }
+    $if (ty_is(tc_ptr(), tc_len(), "Arr") != 0 && tc_peek() == TK_OP_LBRACK && lv_on(FT_ARRAYS) != 0 && lv_on(FT_POINTERS) != 0) {
+        $ret 2;
+    }
+    $if (ty_is(tc_ptr(), tc_len(), "str") != 0 && lv_on(FT_STRINGS) != 0 && lv_on(FT_SLICES) != 0 && lv_on(FT_POINTERS) != 0) {
+        $ret 3;
+    }
+    $ret 0;
+}
+
+# mt_body(form) -> the type word of the form that mt_start named, consuming it.
+$fn:"mt_body"(int64 form) -> int64 {
+    $if (form == 1) { $ret mt_ref_parse(); }
+    $if (form == 2) { $ret mt_array_parse(); }
+    tc_next();
+    $ret mt_str();
+}
+
+# mt_parse() -> the type at the cursor when it is &, &&, &mut, &[, Arr[ or str (features on), consuming it; else 0 with nothing consumed.
+$fn:"mt_parse"() -> int64 {
+    $var: int64 form <- mt_start();
+    $if (form == 0) { $ret 0; }
+    $ret mt_body(form);
+}
+
+# mt_lenient() -> as mt_parse for the pre-scan: never fatal; 0 when the type cannot be read (the cursor then stands anywhere).
+$fn:"mt_lenient"() -> int64 {
+    $var: int64 form <- mt_start();
+    $var: int64 pl <- 0;
+    $var: int64 pf <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 failed <- 0;
+    $if (form == 0) { $ret 0; }
+    pl <- st_get(SL_MT_LENIENT);
+    pf <- st_get(SL_MT_FAIL);
+    st_set(SL_MT_LENIENT, 1);
+    st_set(SL_MT_FAIL, 0);
+    tw <- mt_body(form);
+    failed <- st_get(SL_MT_FAIL);
+    st_set(SL_MT_LENIENT, pl);
+    st_set(SL_MT_FAIL, pf);
+    $if (failed != 0) { $ret 0; }
+    $ret tw;
+}
+
+# mt_buf_bytes(elem, n) -> the size in bytes of a buffer of n elements; a count above ARRAY_COUNT_MAX gives a size above OBJECT_MAX.
+$fn:"mt_buf_bytes"(int64 elem, int64 n) -> int64 {
+    $var: uint64 un <- n;
+    $if (un > ARRAY_COUNT_MAX) { $ret OBJECT_MAX + 1; }
+    $ret un * mt_size(elem);
+}
+
+# mt_buf_array(elem, n, size) -> the array type word of a buffer, 0 when the count is 0 or the size is above OBJECT_MAX.
+$fn:"mt_buf_array"(int64 elem, int64 n, uint64 size) -> int64 {
+    $if (n == 0 || size > OBJECT_MAX) { $ret 0; }
+    $ret mt_array(elem, n);
+}
+
+# mt_buf_head() -> pre-scan: at the [ of a $buf with the feature buffers on: reads  [ T : cexpr ],  leaves SL_FE_BUFSZ (bytes) and
+# SL_MT_BUFTYPE (the array type word) and returns 2; 3 when the head is not readable; 0 when it is not mine.
+$fn:"mt_buf_head"() -> int64 {
+    $var: int64 elem <- 0;
+    $var: int64 n <- 0;
+    $var: int64 pl <- 0;
+    $var: int64 pf <- 0;
+    $var: int64 failed <- 0;
+    $var: int64 size <- 0;
+    $if (lv_on(FT_BUFFERS) == 0) { $ret 0; }
+    st_set(SL_MT_BUFTYPE, 0);
+    $if (tc_kind() != TK_OP_LBRACK) { $ret 3; }
+    tc_next();
+    pl <- st_get(SL_MT_LENIENT);
+    pf <- st_get(SL_MT_FAIL);
+    st_set(SL_MT_LENIENT, 1);
+    st_set(SL_MT_FAIL, 0);
+    elem <- ty_lenient();
+    $if (elem == 0 || mt_elem_check(elem, 0) == 0) {
+        st_set(SL_MT_FAIL, 1);
+    }
+    $if (st_get(SL_MT_FAIL) == 0) {
+        mt_expect(TK_OP_COLON);
+        n <- mt_const();
+        mt_expect(TK_OP_RBRACK);
+    }
+    failed <- st_get(SL_MT_FAIL);
+    st_set(SL_MT_LENIENT, pl);
+    st_set(SL_MT_FAIL, pf);
+    $if (failed != 0) { $ret 3; }
+    size <- mt_buf_bytes(elem, n);
+    st_set(SL_FE_BUFSZ, size);
+    st_set(SL_MT_BUFTYPE, mt_buf_array(elem, n, size));
+    $ret 2;
+}
+
+# mt_buf_type(rec) -> 0; gives the buffer record the array type word of its head (no-op without the buffers feature).
+$fn:"mt_buf_type"(int64 rec) -> int64 {
+    $if (lv_on(FT_BUFFERS) == 0 || st_get(SL_MT_BUFTYPE) == 0) { $ret 0; }
+    sm_set(rec, SM_TYPE, st_get(SL_MT_BUFTYPE));
+    $ret 0;
+}
+
+# mt_buf_element(tw, count, line) -> the main pass of a buffer head: the element type word tw (void and struct are fatal at the line), the
+# number of elements; returns the size in bytes (0 and a size above OBJECT_MAX are left to the level-0 buffer messages) and notes the type.
+$fn:"mt_buf_element"(int64 tw, int64 count, int64 line) -> int64 {
+    $var: int64 size <- 0;
+    mt_elem_check(tw, line);
+    size <- mt_buf_bytes(tw, count);
+    st_set(SL_MT_BUFTYPE, mt_buf_array(tw, count, size));
+    $ret size;
+}
+
+# mt_field_check(tw, line) -> 0; fatal field.type for a slice, string or array field type.
+$fn:"mt_field_check"(int64 tw, int64 line) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == TY_SLICE || kind == TY_ARRAY) {
+        dg_fail_id(MSG_FIELD_TYPE, line);
+    }
+    $ret 0;
+}
+
+# mt_const_wanted() -> 1 when the cursor stands on $sizeof or $alignof inside a constant expression.
+$fn:"mt_const_wanted"() -> int64 {
+    $if (lv_on(FT_SIZEOF) == 0) { $ret 0; }
+    $ret tc_kind() == TK_KW_SIZEOF || tc_kind() == TK_KW_ALIGNOF;
+}
+
+# mt_note_type(tw) -> tw; remembers the type word that mt_size_value reads.
+$fn:"mt_note_type"(int64 tw) -> int64 {
+    $ret st_set(SL_MT_LAST, tw);
+}
+
+# mt_size_of(kw, tw, line) -> $sizeof (kw is TK_KW_SIZEOF) or $alignof of the type word; void is the failure sizeof.void at the line
+# (inside a lenient constant evaluation it is recorded instead).
+$fn:"mt_size_of"(int64 kw, int64 tw, int64 line) -> int64 {
+    $if (ty_kind(tw) == TY_VOID) {
+        $ret ce_fail(MSG_SIZEOF_VOID, line);
+    }
+    $if (kw == TK_KW_ALIGNOF) {
+        $ret mt_align(tw);
+    }
+    $ret mt_size(tw);
+}
+
+# mt_size_value(kw, line) -> the value for the type noted by mt_note_type (the contract form of mt_size_of).
+$fn:"mt_size_value"(int64 kw, int64 line) -> int64 {
+    $ret mt_size_of(kw, st_get(SL_MT_LAST), line);
+}
+
+# mt_const_primary() -> the value of  $sizeof ( type )  or  $alignof ( type )  at the cursor, type uint64 in SL_CE_TYPE; a lenient
+# evaluation fails (leaving the declaration to the main pass) for a struct, whose field count the pre-scan may not know yet.
+$fn:"mt_const_primary"() -> int64 {
+    $var: int64 kw <- tc_kind();
+    $var: int64 tline <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 val <- 0;
+    $var: int64 lenient <- st_get(SL_CE_LENIENT);
+    tc_next();
+    ce_expect(TK_OP_LPAREN);
+    $if (ce_failed() != 0) { $ret 0; }
+    tline <- tc_line();
+    $if (lenient == 0) {
+        tw <- ty_parse();
+    } $else {
+        tw <- ty_lenient();
+        $if (tw == 0) { $ret ce_fail(MSG_UNKNOWN_TYPE_NAME, tline); }
+        $if (ty_kind(tw) == TY_STRUCT) { $ret ce_fail(MSG_CONST_NOT_CONSTANT, tline); }
+    }
+    ce_expect(TK_OP_RPAREN);
+    $if (ce_failed() != 0) { $ret 0; }
+    val <- mt_size_of(kw, tw, tline);
+    $if (ce_failed() != 0) { $ret 0; }
+    st_set(SL_CE_TYPE, TY_UINT64);
+    $ret val;
+}

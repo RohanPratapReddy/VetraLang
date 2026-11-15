@@ -163,6 +163,35 @@ $fn:"mg_text_e"(int64 id) -> ptr {
     $if (id == 133) { $ret "$case is only allowed inside a $switch"; }
     $if (id == 134) { $ret "more than 255 parameters"; }
     $if (id == 135) { $ret "more than 255 call arguments"; }
+    $if (id == 136) { $ret "dereference of a value that is not a typed pointer"; }
+    $if (id == 137) { $ret "cannot take the address of this expression"; }
+    $if (id == 138) { $ret "cannot take the address of a variable or field narrower than 64 bits"; }
+    $if (id == 139) { $ret "indexing a value that is not an array, slice or string"; }
+    $if (id == 140) { $ret "index is not an integer"; }
+    $if (id == 141) { $ret "slicing a value that is not an array, slice or string"; }
+    $if (id == 142) { $ret "unknown member; arrays, slices and strings have len and ptr"; }
+    $if (id == 143) { $ret "len and ptr cannot be assigned"; }
+    $if (id == 144) { $ret "the first argument of $slice must be a pointer"; }
+    $if (id == 145) { $ret "the second argument of $slice must be an integer"; }
+    $if (id == 146) { $ret "void has no size"; }
+    $if (id == 147) { $ret "E1000 type mismatch"; }
+    $if (id == 148) { $ret "a typed pointer takes only + or - with an integer"; }
+    $if (id == 149) { $ret "a slice, string or array cannot be an operand of this operator"; }
+    $if (id == 150) { $ret "only strings and byte slices can be compared with == and !="; }
+    $ret "unknown message";
+}
+
+# mg_text_f(id) -> address of the text of ids 151..180, or the unknown-message text.
+$fn:"mg_text_f"(int64 id) -> ptr {
+    $if (id == 151) { $ret "an array cannot be passed or returned by value"; }
+    $if (id == 152) { $ret "a struct field cannot hold a slice, string or array"; }
+    $if (id == 153) { $ret "void cannot be a pointer, array or slice element type"; }
+    $if (id == 154) { $ret "a struct type cannot be a pointer, array or slice element type"; }
+    $if (id == 155) { $ret "array length must be at least 1"; }
+    $if (id == 156) { $ret "E1044 array is larger than the maximum object size"; }
+    $if (id == 157) { $ret "an array in a function frame is limited to 65536 bytes; declare a $buf"; }
+    $if (id == 158) { $ret "$for over a value that is not an array, slice or string"; }
+    $if (id == 159) { $ret "$for over this element type needs the &name form"; }
     $ret "unknown message";
 }
 
@@ -172,14 +201,15 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 31 && id <= 60) { $ret mg_text_b(id); }
     $if (id >= 61 && id <= 90) { $ret mg_text_c(id); }
     $if (id >= 91 && id <= 120) { $ret mg_text_d(id); }
-    $if (id >= 121 && id <= 135) { $ret mg_text_e(id); }
+    $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
+    $if (id >= 151 && id <= 159) { $ret mg_text_f(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
     $if (id < 1 || id > MSG_COUNT) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).

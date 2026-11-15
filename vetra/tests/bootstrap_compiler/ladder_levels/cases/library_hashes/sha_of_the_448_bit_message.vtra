@@ -1,0 +1,83 @@
+$import: $bt::hash;
+$import: $bt::str;
+$import: $bt::mem;
+
+$buf[uint8:4096] t_msg;
+$buf[uint8:4096] t_region;
+$buf[uint8:64] t_records;
+
+$fn:"t_emit"(str s) {
+    $sys_write(1, s.ptr, s.len);
+    $ret;
+}
+
+$fn:"t_line"(str s) {
+    t_emit(s);
+    t_emit("\n");
+    $ret;
+}
+
+$fn:"t_fill"(uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        t_msg[i] <- ((i * 31 + 7) & 255) as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"t_hex_digest"(str data) {
+    $var: Arr[uint8:32] d;
+    $var: Arr[uint8:64] h;
+    hash_sha256(data, &d);
+    str_hex_encode(d[0:32], h[0:64]);
+    t_line(h[0:64]);
+    $ret;
+}
+
+$fn:"t_hex64"(uint64 v) {
+    $var: Arr[uint8:16] h;
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        h[i] <- digits[(v >&s (60 - i * 4)) & 15];
+        i += 1;
+    }
+    t_line(h[0:16]);
+    $ret;
+}
+
+$fn:"t_dec"(uint64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 n <- str_u64_to_dec(b[0:24], v);
+    t_line(b[0:n]);
+    $ret;
+}
+
+$fn:"t_sdec"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 n <- str_i64_to_dec(b[0:24], v);
+    t_line(b[0:n]);
+    $ret;
+}
+
+$fn:"t_hex_bytes"(str s) {
+    $var: Arr[uint8:512] h;
+    $var: uint64 n <- str_hex_encode(s, h[0:512]);
+    t_line(h[0:n]);
+    $ret;
+}
+
+$fn:"t_off"(&uint8 p) {
+    $if ((p as uint64) == 0) {
+        t_line("null");
+        $ret;
+    }
+    t_dec((p as uint64) - (t_region as uint64));
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    t_hex_digest("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    $ret 0;
+}

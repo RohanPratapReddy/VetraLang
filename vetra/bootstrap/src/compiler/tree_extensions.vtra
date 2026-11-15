@@ -29,6 +29,9 @@ $fn:"xw_signed"(int64 kind) -> int64 {
 
 # xw_expr(node) -> 1 when handled; ND_CAST: the operand, then the narrowing of the target type (nothing for 64-bit and pointer targets).
 $fn:"xw_expr"(int64 node) -> int64 {
+    $if (nd_get(node, NF_KIND) >= ND_MEM_FIRST && nd_get(node, NF_KIND) < ND_MEM_END) {
+        $ret xy_expr(node);
+    }
     $if (st_get(SL_LANG) < 1 || nd_get(node, NF_KIND) != ND_CAST) {
         $ret 0;
     }
@@ -44,6 +47,9 @@ $fn:"xw_call"(int64 node) -> int64 {
     $var: int64 arg <- nd_get(node, NF_B);
     $if (st_get(SL_LANG) < 1) {
         $ret 0;
+    }
+    $if (xy_call(node) != 0) {
+        $ret 1;
     }
     $while (arg != 0) {
         count <- count + 1;
@@ -168,6 +174,9 @@ $fn:"xw_switch"(int64 node) -> int64 {
 # xw_stmt(node) -> 1 when handled; the statement kinds of language level 1a: $loop, $for, $switch, $panic, $assert, $unreachable.
 $fn:"xw_stmt"(int64 node) -> int64 {
     $var: int64 kind <- nd_get(node, NF_KIND);
+    $if (kind >= ND_MEM_FIRST && kind < ND_MEM_END) {
+        $ret xy_stmt(node);
+    }
     $if (st_get(SL_LANG) < 1 || kind < ND_LOOP || kind > ND_UNREACHABLE) {
         $ret 0;
     }

@@ -1,0 +1,98 @@
+# PART memory_declarations
+# LEVEL L0
+# OWNER bootstrap-front
+# REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions,memory_expressions,statement_parser,statement_extensions,memory_statements,declaration_parser,declaration_extensions
+# PROVIDES xb_*
+# memory_declarations.vtra : parameter slots, parameter and field type checks and the buffer head of the main pass (contract:
+# LADDER_INTERFACES_B.md sections 6.3 and 7; spec/level_one_b_semantics.md sections 2.3 and 9). Every function answers "not mine" or the
+# level-zero value (one slot per parameter) when the level is zero, so a level-zero program is parsed as before.
+# A parameter takes as many argument slots as its type needs (a slice or string two, every other kind one); the frame slot of a parameter
+# is the running sum of the slots of the parameters before it, not its ordinal. SL_XB_COUNT keeps the number of parameters, because
+# SL_FE_LOCALS holds the slots once the list is parsed.
+
+# xb_type_line() -> 0; remembers the line of the token at the cursor, the first token of a type that is about to be parsed (the line of
+# the messages array.value and field.type).
+$fn:"xb_type_line"() -> int64 {
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $ret st_set(SL_XB_LINE, tc_line());
+}
+
+# xb_line() -> the line remembered by xb_type_line.
+$fn:"xb_line"() -> int64 {
+    $ret st_get(SL_XB_LINE);
+}
+
+# xb_param_slot(count, tw) -> the frame slot of parameter number count (zero based) of the type word tw; the running sum is reset at the
+# first parameter.
+$fn:"xb_param_slot"(int64 count, int64 tw) -> int64 {
+    $var: int64 slot <- 0;
+    $if (lv_level() == 0) {
+        $ret count;
+    }
+    $if (count != 0) {
+        slot <- st_get(SL_XB_SLOTS);
+    }
+    st_set(SL_XB_SLOTS, slot + mt_slots(tw));
+    $ret slot;
+}
+
+# xb_param_slots(count) -> the number of frame slots of the parameters of a list with count parameters (the value for SL_FE_LOCALS); the
+# parameter count is kept for xb_param_count.
+$fn:"xb_param_slots"(int64 count) -> int64 {
+    $if (lv_level() == 0) {
+        $ret count;
+    }
+    st_set(SL_XB_COUNT, count);
+    $if (count == 0) {
+        $ret 0;
+    }
+    $ret st_get(SL_XB_SLOTS);
+}
+
+# xb_param_count(slots) -> the number of parameters of the list just parsed (slots is the value of SL_FE_LOCALS after it).
+$fn:"xb_param_count"(int64 slots) -> int64 {
+    $if (lv_level() == 0) {
+        $ret slots;
+    }
+    $ret st_get(SL_XB_COUNT);
+}
+
+# xb_param_check(tw) -> 0; an array parameter is "array.value" at the type name.
+$fn:"xb_param_check"(int64 tw) -> int64 {
+    $if (lv_level() != 0 && ty_kind(tw) == TY_ARRAY) {
+        dg_fail_id(MSG_ARRAY_BY_VALUE, st_get(SL_XB_LINE));
+    }
+    $ret 0;
+}
+
+# xb_return_check(tw) -> 0; an array result is "array.value" at the type name.
+$fn:"xb_return_check"(int64 tw) -> int64 {
+    $ret xb_param_check(tw);
+}
+
+# xb_field_check(tw, line) -> 0; a slice, string or array field is "field.type" at the type token (the memory types part reports it).
+$fn:"xb_field_check"(int64 tw, int64 line) -> int64 {
+    $if (lv_level() == 0) {
+        $ret 0;
+    }
+    $ret mt_field_check(tw, line);
+}
+
+# xb_buf_wanted() -> 1 when the head of a buffer is read here: the element type is any type and the count a constant expression.
+$fn:"xb_buf_wanted"() -> int64 {
+    $ret lv_on(FT_BUFFERS);
+}
+
+# xb_buf() -> the size in bytes of a buffer whose head is  T : cexpr ]  at the cursor (after the opening bracket); leaves the cursor after the
+# closing bracket. The element type is checked against the buffer rules by the types part.
+$fn:"xb_buf"() -> int64 {
+    $var: int64 tline <- tc_line();
+    $var: int64 tw <- ty_parse();
+    $var: int64 count <- 0;
+    tc_expect(TK_OP_COLON);
+    count <- ce_expr();
+    tc_expect(TK_OP_RBRACK);
+    $ret mt_buf_element(tw, count, tline);
+}

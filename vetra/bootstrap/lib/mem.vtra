@@ -1,0 +1,113 @@
+$lang: 1;
+# mem.vtra : memory primitives of the bootstrap libraries (language level 1b).
+# An arena over a caller-provided region (it never calls the operating system) and the byte primitives copy, move, set and equal.
+# Import: $import: $bt::mem;   (compile with --root bt=<this directory>)
+#
+#   mem_arena_init(Arena a, &uint8 base, uint64 cap)        the arena owns [base, base + cap)
+#   mem_arena_alloc(Arena a, uint64 size, uint64 align)     address of size bytes aligned to align, 0 on exhaustion or when align
+#                                                           is not a power of two
+#   mem_arena_mark(Arena a) / mem_arena_rewind(a, mark)     release everything allocated after the mark
+#   mem_arena_used(Arena a)                                 bytes in use, padding included
+#   mem_copy(&[uint8] dst, str src)                         copies src into dst[0:src.len]; a shorter dst traps (bounds)
+#   mem_move(&[uint8] dst, str src)                         the same, correct when the two overlap
+#   mem_set(&[uint8] dst, uint8 value)                      fills every byte of dst
+#   mem_eq(str a, str b) -> bool                            same length and same bytes
+# An Arena is a record pointer; the caller provides the 24 bytes of the record (a $buf of 24 bytes assigned to an Arena variable).
+
+$struct:Arena { &uint8 base; uint64 cap; uint64 used; }
+
+$fn:"mem_arena_init"(Arena a, &uint8 base, uint64 cap) {
+    a.base <- base;
+    a.cap <- cap;
+    a.used <- 0;
+    $ret;
+}
+
+$fn:"mem_arena_alloc"(Arena a, uint64 size, uint64 align) -> &uint8 {
+    $var: uint64 addr <- 0;
+    $var: uint64 pad <- 0;
+    $var: uint64 room <- 0;
+    $var: uint64 start <- 0;
+    $if (align == 0 || (align & (align - 1)) != 0) {
+        $ret 0;
+    }
+    addr <- (a.base as uint64) + a.used;
+    pad <- (align - (addr & (align - 1))) & (align - 1);
+    room <- a.cap - a.used;
+    $if (pad > room) {
+        $ret 0;
+    }
+    room <- room - pad;
+    $if (size > room) {
+        $ret 0;
+    }
+    start <- a.used + pad;
+    a.used <- start + size;
+    $ret a.base + start;
+}
+
+$fn:"mem_arena_mark"(Arena a) -> uint64 {
+    $ret a.used;
+}
+
+$fn:"mem_arena_rewind"(Arena a, uint64 mark) {
+    $if (mark <= a.used) {
+        a.used <- mark;
+    }
+    $ret;
+}
+
+$fn:"mem_arena_used"(Arena a) -> uint64 {
+    $ret a.used;
+}
+
+$fn:"mem_copy"(&[uint8] dst, str src) {
+    $var: &[uint8] part <- dst[0:src.len];
+    $var: uint64 i <- 0;
+    $while (i < src.len) {
+        part[i] <- src[i];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"mem_move"(&[uint8] dst, str src) {
+    $var: &[uint8] part <- dst[0:src.len];
+    $var: uint64 i <- src.len;
+    $if ((part.ptr as uint64) <= (src.ptr as uint64)) {
+        i <- 0;
+        $while (i < src.len) {
+            part[i] <- src[i];
+            i += 1;
+        }
+        $ret;
+    }
+    $while (i > 0) {
+        i -= 1;
+        part[i] <- src[i];
+    }
+    $ret;
+}
+
+$fn:"mem_set"(&[uint8] dst, uint8 value) {
+    $var: uint64 i <- 0;
+    $while (i < dst.len) {
+        dst[i] <- value;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"mem_eq"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) {
+        $ret false;
+    }
+    $while (i < a.len) {
+        $if (a[i] != b[i]) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
