@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas and the function patterns around them: calculus, elementary and special functions, activations and losses, linear algebra and matrix calculus, vector and tensor calculus, geometry, ODE and PDE, number theory, algebra, combinatorics, probability, sequences and series, physics, automatic-differentiation framework rules, numerical methods, finance and more. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md). Machine-readable copies: [derivatives.csv](./derivatives.csv) (registry), [derivatives-domains.csv](./derivatives-domains.csv); id scheme: [derivatives-id-map.md](./derivatives-id-map.md).
 
-**48,520 entries** in **534 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
+**48,703 entries** in **539 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters. **Every entry has a permanent 16-bit pattern id** (`0x0000`-`0xFFFF`, column `ID`); the high byte is the domain block, so the domain of an entry is `ID >> 8` (except the overflow range `0xF000`-`0xF7FF`, whose logical domain is recorded in the registry) (see [derivatives-id-map.md](./derivatives-id-map.md)).
 
 ## How to read this catalog
 
@@ -24,8 +24,8 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 | Domain | Name | Id range | Assigned | In overflow | Capacity |
 |:---|:---|:---|---:|---:|---:|
-| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,680 | 0 | 3,072 |
-| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,952 | 0 | 3,072 |
+| CALC | Calculus rules and elementary functions | `0x0000`-`0x0BFF` | 1,824 | 0 | 3,072 |
+| SPEC | Special functions | `0x0C00`-`0x17FF` | 1,991 | 0 | 3,072 |
 | ML | Machine learning, autodiff and framework rules | `0x1800`-`0x27FF` | 3,796 | 0 | 4,096 |
 | LA | Vectors, matrices and tensors | `0x2800`-`0x35FF` | 3,196 | 0 | 3,584 |
 | VC | Vector calculus, tensor calculus and coordinate systems | `0x3600`-`0x3FFF` | 1,238 | 0 | 2,560 |
@@ -55,7 +55,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | INFO | Cryptography, coding and information theory | `0xED00`-`0xEFFF` | 332 | 0 | 768 |
 | RESV | Reserved for future patterns and experimental ids | `0xF000`-`0xFFFF` | 0 | 0 | 4,096 |
 
-Assigned **48,520** patterns; 47,095 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
+Assigned **48,703** patterns; 47,278 sit in their domain block and **1,425** are in the overflow range `0xF000`-`0xF7FF` (their logical domain is in the registry `domain` column). `0xF800`-`0xFFFF` is still reserved for future patterns.
 
 ## Contents
 
@@ -595,6 +595,11 @@ Assigned **48,520** patterns; 47,095 sit in their domain block and **1,425** are
 | 532 | [Modular forms: eta-quotient newforms, Gamma_0(N) dimension formulas, theta series, level-N Eisenstein series and the j-function (machine-checked)](#part-532--modular-forms-eta-quotient-newforms-gamma_0n-dimension-formulas-theta-series-level-n-eisenstein-series-and-the-j-function-machine-checked) | 3 | 19 |
 | 533 | [Diophantine equations with machine-checked solution sets: Ramanujan-Nagell, Pillai, Ljunggren, Thue, Fermat-Catalan, Pell records, Waring tables](#part-533--diophantine-equations-with-machine-checked-solution-sets-ramanujan-nagell-pillai-ljunggren-thue-fermat-catalan-pell-records-waring-tables) | 2 | 15 |
 | 534 | [Computed arithmetic statistics: Wieferich bases, pseudoprime counts, Artin densities, least primitive roots, totient multiplicity, amicable, abundant and weird numbers](#part-534--computed-arithmetic-statistics-wieferich-bases-pseudoprime-counts-artin-densities-least-primitive-roots-totient-multiplicity-amicable-abundant-and-weird-numbers) | 2 | 13 |
+| 535 | [Function-value kernels, part 1: exponential, logarithm and trigonometric kernels](#part-535--function-value-kernels-part-1-exponential-logarithm-and-trigonometric-kernels) | 4 | 72 |
+| 536 | [Function-value kernels, part 2: hyperbolic, inverse hyperbolic, inverse trigonometric reciprocal families](#part-536--function-value-kernels-part-2-hyperbolic-inverse-hyperbolic-inverse-trigonometric-reciprocal-families) | 3 | 21 |
+| 537 | [Function-value kernels, part 3: reciprocal and reciprocal-square-root estimates with Newton-Raphson, Horner versus Estrin depth model, Tang tables, in-register and low-precision lookup tables](#part-537--function-value-kernels-part-3-reciprocal-and-reciprocal-square-root-estimates-with-newton-raphson-horner-versus-estrin-depth-model-tang-tables-in-register-and-low-precision-lookup-tables) | 3 | 35 |
+| 538 | [Function-value kernels for special functions: error function, Gaussian, log-gamma and gamma, beta, digamma, Bessel, normal CDF and GELU](#part-538--function-value-kernels-for-special-functions-error-function-gaussian-log-gamma-and-gamma-beta-digamma-bessel-normal-cdf-and-gelu) | 5 | 39 |
+| 539 | [Function-value kernels, part 4: log1p, expm1, softplus, logit and sigmoid stable forms, double-precision reduction constants, special-input and branchless blend plans](#part-539--function-value-kernels-part-4-log1p-expm1-softplus-logit-and-sigmoid-stable-forms-double-precision-reduction-constants-special-input-and-branchless-blend-plans) | 3 | 16 |
 
 ---
 
@@ -67407,3 +67412,423 @@ Assigned **48,520** patterns; 47,095 sit in their domain block and **1,425** are
 | `0x6E06` | `Count of primitive abundant numbers below 50000` | `1598 abundant numbers all of whose proper divisors are deficient lie below 50000 (counted by testing every proper divisor)` |
 | `0x6E07` | `Complete list of weird numbers below 20000` | `abundant numbers that are not semiperfect: 70, 836, 4030, 5830, 7192, 7912, 9272, 10430, 10570, 10792, 10990, 11410, 11690, 12110, 12530, 12670, 13370, 13510, 13790, 13930, 14770, 15610, 15890, 16030, 16310, 16730, 16870, 17272, 17570, 17990, 18410, 18830, 18970, 19390, 19670, 19810 (36 numbers; subset-sum check on the divisors)` |
 | `0x6E08` | `Perfect numbers below 3*10**6` | `6, 28, 496, 8128 (sigma(n) = 2n by sieve; the next perfect number 33550336 is beyond the range)` |
+
+---
+
+## Part 535 — Function-value kernels, part 1: exponential, logarithm and trigonometric kernels
+
+> **Sources.** range reduction, reconstruction, polynomial accuracy; float32 emulation with Fma
+
+### 535.1 Exponential kernel: reduction, Cody-Waite split, reconstruction, clamps
+
+#### 535.1.1 Reduction and reconstruction
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0690` | `exp(x) = 2**n * exp(r) reduction` | `n = round(x*log2(e)), r = x - n*ln(2), abs(r) <= ln(2)/2 = 0.34657359; exp(x) = 2**n * exp(r); log2(e) = 1.44269504088896341 (float32 value 1.44269502162933, relative representation error 1.3e-8, harmless because any integer n is valid and only abs(r) grows by n*1e-8)` |
+| `0x0691` | `Cody-Waite two-constant split of ln(2) (float32)` | `LN2_HI = 0.693359375 = 355/512 (9 significant bits, so n*LN2_HI is exact for abs(n) < 2**15), LN2_LO = -2.12194440e-4 (negative: ln(2) = LN2_HI + LN2_LO), r = x - n*LN2_HI - n*LN2_LO with two FMAs; residual ln(2) - LN2_HI - LN2_LO = 1.65e-12 (the 9-digit LO), contributes at most 127*1.65e-12 = 2.09e-10 to r` |
+| `0x0692` | `Measured reduction error, Cody-Waite versus one constant` | `max abs error of r over 20000 random x in [-87, 88]: two-constant FMA split 1.50e-08 (about one rounding of r), single float32 ln(2) 2.42e-07 (16 times larger); resulting exp kernel error 1.21 ULP versus 4.54 ULP` |
+| `0x0693` | `2**n by exponent-field insertion` | `bits(2**n) = (n + 127) << 23 exact for n in [-126, 127]; n = -127 gives the all-zero field (+0.0) and n = 128 gives the infinity field; p * 2**n is one multiply; AVX-512 vscalefps(p, n) does it in one instruction with correct overflow and subnormal handling; wider n is split as 2**(n/2) * (2**(n - n/2) * p)` |
+| `0x0694` | `Reduced-range width` | `abs(r) <= ln(2)/2 for round-to-nearest n; a floor-based n (r in [0, ln(2))) doubles the interval and costs about one polynomial degree; interval half-width a = 0.34657359` |
+
+#### 535.1.2 Polynomial kernel (single precision)
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0695` | `Cephes expf polynomial, structure exp(r) = 1 + r + r**2 * P5(r)` | `P5 coefficients (descending) 1.9875691500E-4, 1.3981999507E-3, 8.3334519073E-3, 4.1665795894E-2, 1.6666665459E-1, 5.0000001201E-1, evaluated by Horner FMAs and a final FMA(P5, r*r, r + 1); total degree 7 in r (the factor r**2 adds two degrees to the degree-5 P5); max relative error on [-ln2/2, ln2/2] in double evaluation: 1.10e-09` |
+| `0x0696` | `Taylor polynomials of exp on [-ln2/2, ln2/2]` | `max relative error: degree 5 3.24e-06, degree 6 1.61e-07, degree 7 7.03e-09 (all attained at r = -ln(2)/2); the Cephes set (1.10e-09) lies between degree-7 Taylor and the free degree-7 minimax` |
+| `0x0697` | `Free minimax degree 7 for exp on [-ln2/2, ln2/2] (Remez, relative error)` | `max relative error 4.02e-11; coefficients (ascending) 1, 1, 0.5000000105, 0.1666666513, 0.04166622543, 0.00833356109, 0.001394818333, 0.0001977517161 (c0 = 0.99999999996, c1 = 1.00000000024: the free optimum gives up the exact values exp(0) = 1 and slope 1 at 0); the degree-7 Taylor set is 175 times above it` |
+| `0x0698` | `Constrained minimax 1 + r + r**2*P(r) (exp(0) = 1 and slope 1 kept exact)` | `relative-error Remez with the first two coefficients fixed: total degree 6: 5.13e-09, 7: 1.08e-09, 8: 3.52e-12; the degree-7 constrained optimum 1.08e-09 has P5 coefficients (descending) 0.000207390439, 0.00139235839, 0.00833202145, 0.0416666133, 0.166666699, 0.499999999; the Cephes set (1.10e-09) is within 1.3 percent of it although its coefficients differ in the fourth digit, and the structure constraint costs 27 times the free minimax 4.02e-11` |
+| `0x0699` | `Absolute versus relative minimax weight for exp (degree 7)` | `minimising absolute error on [-ln2/2, ln2/2] gives absolute error 4.05e-11 but relative error 5.72e-11; minimising relative error gives relative 4.02e-11 and absolute error 5.69e-11: for a floating-point kernel the weight must be 1/exp(r) (relative), which here is worth a factor 1.42 in relative error` |
+| `0x069A` | `Rounding the degree-7 minimax coefficients to float32` | `float32-rounded coefficients (double evaluation): relative error 1.98e-09 versus 4.02e-11 with exact coefficients (rounding of the coefficients is below the polynomial error here: the sum of coefficient rounding effects stays under 2**-24 * 0.35)` |
+| `0x069B` | `Chebyshev equioscillation error law for exp` | `minimax error on [-a, a] of degree d: E_d = a**(d+1)/((d+1)! * 2**d) to within 0.3 percent for d = 3..11, a = ln(2)/2 (measured ratio law/Remez = 1.00 for every d); example d = 7: law 4.03e-11, Remez 4.02e-11` |
+| `0x069C` | `Minimax versus Chebyshev interpolation versus Taylor for exp (relative error, d = 3,5,7,9)` | `d=3: Taylor 7.94e-04, Chebyshev nodes 9.97e-05, minimax 7.48e-05 / d=5: Taylor 3.24e-06, Chebyshev nodes 1.02e-07, minimax 7.49e-08 / d=7: Taylor 7.03e-09, Chebyshev nodes 5.51e-11, minimax 4.02e-11 / d=9: Taylor 9.45e-12, Chebyshev nodes 1.87e-14, minimax 1.34e-14 (Chebyshev-node interpolation stays within 1.4 times the minimax error while Taylor is 11 to 700 times worse)` |
+| `0x069D` | `Equioscillation of the exp minimax polynomial` | `the degree-d minimax relative error attains +E and -E alternately at d+2 points of the interval: measured 7 alternation points for d = 5 (expected 7)` |
+
+#### 535.1.3 Kernel accuracy in float32
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x069E` | `Full exp kernel (clamp, Cody-Waite, Cephes polynomial, 2**n multiply)` | `max error 1.21 ULP (relative 1.15e-07) on 20000 grid points of [-87.3, 88.3]; with a single-constant reduction 4.54 ULP` |
+| `0x069F` | `Same kernel with the degree-7 Taylor polynomial` | `max error 1.16 ULP (the Cephes coefficients give no gain in float32 over Taylor degree 7: the reduction and the final multiply dominate)` |
+| `0x06A0` | `exp kernel ULP versus minimax degree d (Cody-Waite, FMA Horner, float32 coefficients)` | `d=2: poly error 1.72e-03 -> 23925.68 ULP; d=3: poly error 7.48e-05 -> 1230.10 ULP; d=4: poly error 2.59e-06 -> 39.40 ULP; d=5: poly error 7.49e-08 -> 2.54 ULP; d=6: poly error 1.86e-09 -> 0.88 ULP; d=7: poly error 4.02e-11 -> 0.77 ULP (degree 5 is the 2-3 ULP class, degree 6 and 7 the sub-1-ULP class)` |
+| `0x06A1` | `exp kernel ULP versus Taylor degree d` | `d=4: 660.06 ULP; d=5: 38.94 ULP; d=6: 2.50 ULP; d=7: 0.84 ULP; d=8: 0.77 ULP` |
+| `0x06A2` | `Polynomial degree needed for exp on [-ln2/2, ln2/2]` | `relative error below 2**-24: Taylor degree 7 (7.03e-09), minimax degree 6 (1.86e-09); below 2**-53: Taylor degree 13 (5.72e-18), minimax degree 11 (3.05e-18); the commonly quoted range 11 to 15 for a pure double-precision polynomial is 11 (minimax) to 13 (Taylor)` |
+| `0x06A3` | `exp2(x) on [-1/2, 1/2] and expm1(x)/x on [-ln2/2, ln2/2]` | `2**x: relative error below 2**-24 needs Taylor degree 7, minimax degree 6; below 2**-53 Taylor 13, minimax 11; expm1(x)/x (the kernel of expm1 = x*q(x)): Taylor degree 6, minimax 5 for 2**-24 and 12, 10 for 2**-53 (degree of q)` |
+| `0x06A4` | `SSE assembly variant with five coefficients and one ln(2) constant` | `polynomial truncated to degree 5 (EXP_C3..EXP_C0 only) and r = x - n*0.69314718: polynomial relative error 3.26e-06, kernel error 41 ULP (relative 3.45e-06): the constant pool lists six coefficients but the SSE routine consumes four` |
+
+#### 535.1.4 Limits, clamps, special inputs
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06A5` | `Float32 exp limits` | `overflow threshold ln(FLT_MAX) = 88.72283905206835; results are normal for x >= ln(2**-126) = -87.33654475 and subnormal for x in (ln(2**-150), ln(2**-126)) = (-103.97207708, -87.33654475), rounding to zero below; a clamp of x to +-88.3762626647949 is a conservative range, not the overflow limit` |
+| `0x06A6` | `Upper clamp 88.3762626647949 saturates early` | `for x in (88.3762626647949, 88.72283905206835] the clamped kernel returns exp(88.3762626647949) = 2.4061436e38 instead of up to 3.4028235e38: relative error up to 1 - exp(-0.34657359) = 0.2929 (ratio 1/sqrt(2)); kernel(88.72) = 2.406e38 versus true 3.393e38` |
+| `0x06A7` | `Lower side: n = -127 flushes to zero` | `for x in [-88.3762626647949, -87.683) n = -127, the exponent field n+127 = 0 gives 2**n = +0.0 and the kernel returns 0 although exp(x) is a nonzero subnormal (6.05e-39 at x = -88.0): first nonzero kernel output at x = -87.683; flush-to-zero semantics in a region that holds the largest subnormals` |
+| `0x06A8` | `NaN through the clamp` | `clamp written max(min(x, hi), lo) with x86 MINPS/MAXPS (second source operand returned when either input is NaN): NaN input returns 88.3762626647949 (emulated: 88.3762626647949) and exp(NaN) = 2.4e38; write min(hi, x) so that NaN is the second operand, or add an unordered compare mask` |
+| `0x06A9` | `FMA contraction in the exp kernel` | `replacing every FMA by multiply then add changes the result for 28.2 percent of 50000 random inputs in [-87, 88], by exactly 1 ULP at most (max difference 1.0 ULP); kernel error without FMA 0.91 ULP (not worse here: the sample maximum, not a bound)` |
+| `0x06AA` | `Derivative of the exp kernel` | `d/dx exp(x) = exp(x): the dual-number or JVP rule reuses the kernel value (error 1.21 ULP, no extra polynomial); differentiating the polynomial instead gives p'(r)/e**r - 1 up to 1.69e-08 on the reduced interval (finite-difference-free analytic derivative of the Cephes set) and still needs the same 2**n scale` |
+
+### 535.2 Logarithm kernel: exponent and mantissa split, normalisation constant 0x3f3504f3
+
+#### 535.2.1 Bit-level split
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06AB` | `ln(x) = e*ln(2) + ln(1 + r) with sqrt(2)/2 normalisation` | `bits d = bits(x) - 0x3f3504f3 (integer subtract), e = d >> 23 (arithmetic shift), m = bits((d and 0x007fffff) + 0x3f3504f3) in [0.70710677, 1.4142135), r = m - 1 in [-0.29289323, 0.41421356], ln(x) = e*ln(2) + ln(1 + r); checked on 300000 random normal float32: m*2**e = x to 1e-9 and m in [0.70710719, 1.414211]` |
+| `0x06AC` | `Normalisation constant 0x3f3504f3` | `equals the float32 pattern of sqrt(2)/2 = 0.7071067691 (float32 value of 0.70710678118...); it moves the mantissa wrap point from 1 to sqrt(2) so that r is symmetric about 0 up to the factor sqrt(2): r in [-0.2929, 0.4142] instead of [0, 1)` |
+| `0x06AD` | `AVX-512 vgetexpps / vgetmantps with imm 0x0B` | `mantissa interval [0.75, 1.5) (r in [-0.25, 0.5)) with sign forced positive, exponent as a float: removes the integer subtract and shift; the wider-on-the-right interval makes the same polynomial about 3.7 times less accurate (Taylor degree 7: 8.35e-04 versus 2.29e-04 on the sqrt(2)/2 interval)` |
+| `0x06AE` | `Special inputs of the bit-trick kernel` | `x = 0, denormals, negatives, +inf, NaN are not handled by the split: the kernel returns -88.02969 for x = 0 (true -inf) and -88.02122 for x = 1e-40 (true -92.10341); a blend plan needs masks for x <= 0, NaN, inf and a pre-scale by 2**24 for denormals (e -> e - 24)` |
+
+#### 535.2.2 Polynomial kernels
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06AF` | `Taylor polynomial for ln(1+r), degree 7 (the claimed minimax set)` | `coefficients +-1/k: 1/7, -1/6, 1/5, -1/4, 1/3, -1/2 then r + r**2 * P(r); this is the Taylor series, not a minimax fit; max relative error 2.29e-04 on [sqrt(2)/2 - 1, sqrt(2) - 1] (at r = 0.41421356), kernel error 2450 ULP (relative 2.13e-04)` |
+| `0x06B0` | `Three-term assembly logarithm polynomial` | `p = r - r**2*(0.5 + C*r) with C = -0.3276 (the constant ATAN_C1 reused with the comment ~ +0.3333333): equals r - r**2/2 + 0.3276*r**3, relative error 1.48e-02 on the reduced interval` |
+| `0x06B1` | `Cephes logf polynomial, structure ln(1+r) = r - r**2/2 + r**3 * P8(r)` | `P8 (descending) 7.0376836292E-2, -1.1514610310E-1, 1.1676998740E-1, -1.2420140846E-1, 1.4249322787E-1, -1.6668057665E-1, 2.0000714765E-1, -2.4999993993E-1, 3.3333331174E-1; max relative error 3.40e-09 in double; full kernel 0.91 ULP on [0.01, 100] and 0.96 ULP on the 1000 points nearest x = 1 (r is exact there by the Sterbenz lemma)` |
+| `0x06B2` | `Degree needed for ln(1+r)/r on [sqrt(2)/2 - 1, sqrt(2) - 1]` | `relative error below 2**-24: minimax degree 8 for the quotient q (ln(1+r) = r*q(r), total degree 9) error 2.61e-08, Taylor degree 15; below 2**-53: minimax 19, Taylor 37` |
+| `0x06B3` | `Derivative of ln` | `d/dx ln(x) = 1/x: dual kernel needs one reciprocal (rcp14 plus one NR step, or division) and no polynomial derivative; differentiating the Cephes polynomial gives (1+r)*p'(r) - 1 up to 3.89e-07, i.e. 6 times above the value accuracy` |
+| `0x06B4` | `Near x = 1` | `r = m - 1 is exact for m in [0.5, 2] (Sterbenz) so the kernel keeps full relative accuracy for x near 1; the structure r - r**2/2 + r**3*P keeps ln(1+r) = r*(1 + O(r)) and gives 0.96 ULP on x = 1 + 1e-4*i, abs(i) <= 500` |
+
+### 535.3 Sine, cosine and tangent kernels: quadrant reduction by k = round(2x/pi), three-part pi/2 split, polynomials
+
+#### 535.3.1 Reduction identities and constants
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06B5` | `Quadrant reduction` | `k = round(x*2/pi), r = x - k*pi/2, abs(r) <= pi/4; (sin x, cos x) = (sin r, cos r), (cos r, -sin r), (-sin r, -cos r), (-cos r, sin r) for k mod 4 = 0, 1, 2, 3 (checked for k in [-12, 12], max error 4.14e-15)` |
+| `0x06B6` | `Branchless quadrant reconstruction` | `swap sin and cos polynomials iff k and 1; flip sign of the sine iff k and 2; flip sign of the cosine iff (k + 1) and 2; the integer k comes from cvtps2dq of the rounded float, shifts by 31 (blend mask) and 30 (sign bit); also valid for negative k in two's complement (checked over k in [-20, 20])` |
+| `0x06B7` | `Three-part pi/2 split (float32, FMA)` | `PIO2_HI = 1.57079625129699707 (float32 0x3fc90fda), PIO2_MID = 7.54978941586159635e-8, PIO2_LO = 5.39030252995776476e-15; r = fma(-k, HI, x), then MID, then LO; residual pi/2 - HI - MID - LO = 3.28e-22 (3 parts), 5.39e-15 (HI + MID), 7.55e-08 (HI only)` |
+| `0x06B8` | `Error of the sine kernel versus the number of pi/2 parts, random float32` | `one part: 1297 ULP on [0.01, pi] and 7.84e+06 ULP on [100, 1e4]; two parts: 1.28, 1.49, 27.3 and 74.2 ULP on [0.01, pi], [100, 1e4], [1e4, 1e5], [1e5, 1e6]; three parts: 1.28, 1.49, 1.38, 1.45 ULP on the same ranges` |
+| `0x06B9` | `Same, adversarial inputs (float32 nearest k*pi/2 and 2 neighbours each side)` | `k <= 1e3: one part 2.74e+10 ULP, two parts 1954 ULP, three parts 0.99 ULP; k in [1e3, 1e5]: three parts 1.39 ULP; k in [1e5, 4e6]: three parts 93 ULP, cosine 20.7 ULP; k in [4e6, 2**23]: three parts 2400 ULP: three-part Cody-Waite is a valid kernel up to abs(x) about 1.6e5 (k about 1e5)` |
+| `0x06BA` | `Payne-Hanek reduction for huge arguments` | `x = mant * 2**ex (float32 up to ex = 104): t = x * (2/pi) computed with 2/pi stored to ex + W fractional bits, k = floor(t) rounded, r = (t - k)*pi/2; relative error of r on float32 inputs nearest a multiple of pi/2 (distance to the grid 2**-25 to 2**-26 found at exponents 30, 90, 110, 127): W = 48: 3.04e+00; W = 64: 4.26e-05; W = 80: 5.13e-10; W = 96: 1.02e-14; W = 128: 2.56e-24 (error drops 2**-16 per 16 added bits): about 24 + 25 + 24 = 73 guard bits give float32 accuracy` |
+| `0x06BB` | `Worst-case distance of float32 to a multiple of pi/2 (convergent search)` | `smallest fractional distance of x*2/pi to an integer found per exponent (convergent multiples, an upper bound of the true minimum): exponent 30: 2**-25.03; exponent 90: 2**-25.97; exponent 110: 2**-24.66; exponent 127: 2**-25.02; hence r can be as small as about 2**-25 * pi/2 and cancellation consumes 25 bits beyond the 24-bit mantissa` |
+
+#### 535.3.2 Polynomials
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06BC` | `Sine polynomial, structure sin(r) = r + r**3 * P(r**2), degree 7` | `source coefficients c0 = -0.1666665247, c1 = 0.0083320758, c2 = -0.0001950727: max relative error 4.97e-09 on [-pi/4, pi/4] (double); Cephes sinf set (-1.6666654611E-1, 8.3321608736E-3, -1.9515295891E-4): 3.80e-09, equal to the constrained Remez optimum (structure fixed, leading 1 exact: coefficients -0.0001951528319, 0.008332160762, -0.1666665461, error 3.79e-09); the source set is 31 percent above the constrained optimum (its coefficients are a perturbed variant, not the Remez solution); Taylor degree 7: 4.41e-07 (fails 2**-24); Taylor degree 9: 2.48e-09; free degree-7 minimax: 3.24e-09` |
+| `0x06BD` | `Minimax sin(r)/r on [0, (pi/4)**2] in t = r**2, degree 3 (relative error)` | `q(t) = +0.9999999968*t**0 -0.1666665022*t**1 +0.008332016453*t**2 -0.0001950182201*t**3; max relative error 3.24e-09; float32 evaluation of this set 1.03 ULP versus 0.61 ULP for the source set on [-pi/4, pi/4]` |
+| `0x06BE` | `Cosine polynomial, structure cos(r) = 1 - r**2/2 + r**4 * P(r**2), degree 8` | `coefficients (descending) 0.000024433157, -0.0013887316, 0.0416666456 (Cephes cosf set 2.443315711809948E-5, -1.388731625493765E-3, 4.166664568298827E-2), identical to the constrained Remez solution for the structure 1 - r**2/2 + r**4*P (optimum 1.16e-10 with coefficients 2.443315705e-05, -0.001388731625, 0.04166664568); max relative error of the 10-digit set 1.44e-10 on [-pi/4, pi/4]; Taylor degree 8: 3.46e-08, degree 6: 5.04e-06; minimax cos in t = r**2 needs degree 3 in t (total degree 6) for 2**-24 (error 3.26e-08): the source set is more accurate than float32 needs` |
+| `0x06BF` | `Degree of sin and cos polynomials (relative error, argument range [0, pi/4])` | `2**-24: sin minimax odd degree 7 (3.24e-09), Taylor degree 9; cos minimax even degree 6 (3.26e-08), Taylor degree 8; 2**-53: sin minimax odd degree 13, Taylor 15; cos minimax 12, Taylor 16` |
+| `0x06C0` | `Minimax versus Chebyshev interpolation versus Taylor for sin on [-pi/4, pi/4]` | `degree 5: Taylor 5.13e-05, Chebyshev nodes 1.58e-06, minimax 1.51e-06 / degree 7: Taylor 4.41e-07, Chebyshev nodes 3.40e-09, minimax 3.24e-09 / degree 9: Taylor 2.48e-09, Chebyshev nodes 4.79e-12, minimax 4.55e-12 (relative error)` |
+| `0x06C1` | `Float32 polynomial-only accuracy on [-pi/4, pi/4]` | `source sine polynomial 0.61 ULP, source cosine polynomial 1.22 ULP, minimax sine 1.03 ULP, minimax cosine 1.51 ULP (FMA Horner in t = r*r)` |
+
+#### 535.3.3 Kernel accuracy, reciprocals and derivatives
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06C2` | `Joint sin/cos kernel (three-part reduction, source polynomials)` | `sin 1.35 ULP and cos 1.49 ULP on 20000 points of [-pi, pi]; one reduction serves both outputs and the derivative d/dx sin = cos, d/dx cos = -sin is the other output at no extra cost` |
+| `0x06C3` | `tan(x) = sin(x)/cos(x)` | `2.64 ULP on [0.01, 1.55] (three roundings: sin, cos, division) and 1.58 ULP on 60 points within 6e-3 of pi/2; d/dx tan = 1 + tan(x)**2 (finite-difference check 1.05e-10)` |
+| `0x06C4` | `cot, sec, csc as quotients of the sincos pair` | `cot = cos/sin, sec = 1/cos, csc = 1/sin: one division after the joint kernel, relative error about the sum of the two operand errors (about 2.6 ULP like tan); poles at multiples of pi/2 give +-inf by the division, no extra mask` |
+| `0x06C5` | `Differentiating the polynomial instead of reusing the sibling kernel` | `derivative of the sine polynomial against cos(r): max relative error 2.90e-07 (4.9 times above 2**-24, so unusable at float32); derivative of the cosine polynomial against -sin(r): 1.32e-08; the sibling-kernel reuse gives the cos kernel accuracy (1.49 ULP)` |
+| `0x06C6` | `FMA versus separate multiply-add in the sine polynomial` | `results differ on 1.8 percent of 50000 random r in [-0.78, 0.78] by at most 1 ULP; ULP error 0.65 (FMA) versus 0.71 (no FMA)` |
+
+#### 535.3.4 Assembly variants with reduced accuracy
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06C7` | `Assembly sin with a single pi/2 constant and a two-term cosine` | `r = x - k*1.57079632679 (float32 constant) and cos(r) approximated by 1 - r**2/2 (error 1 - (1 - (pi/4)**2/2)/cos(pi/4) = 2.20e-02 at r = pi/4): max error 260555 ULP (relative 2.20e-02) on [0.01, pi]` |
+| `0x06C8` | `cos(x) = sin(x + pi/2) in float32` | `x + pi/2 rounds to float32 before the reduction: cos(float32(1.5707964)) returns -0 although the exact value is -4.371139e-08 (cancellation destroys all digits near the zeros of cos); the dedicated cos kernel with the swap and sign rules avoids it` |
+| `0x06C9` | `AVX-512 opmask test of k` | `vptestmd k1, k, [127] tests bits 0..6 of k: the swap mask is wrong for k = 2, 4, 6, ...; the mask must test the constant 1 (bit 0 of k)` |
+
+### 535.4 Inverse tangent, inverse sine/cosine, inverse cotangent/secant/cosecant: reductions, polynomials, stable forms
+
+#### 535.4.1 Inverse tangent
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06CA` | `atan range reduction by reciprocal` | `atan(x) = sign(x) * atan(abs(x)) for abs(x) <= 1; atan(x) = sign(x)*(pi/2 - atan(1/abs(x))) for abs(x) > 1; z = min(abs(x), 1/abs(x)) in [0, 1] by one division, one min and a compare mask; x = +-inf gives z = 0 and pi/2 (checked identity error 2.20e-16)` |
+| `0x06CB` | `Second reduction at tan(pi/8)` | `atan(z) = pi/4 + atan((z - 1)/(z + 1)) for z > tan(pi/8) = sqrt(2) - 1 = 0.41421356 (checked error 2.00e-16); with it the polynomial interval shrinks from [0, 1] to [0, 0.41421356]; the Cephes atanf adds the case abs(x) > tan(3*pi/8) = 2.41421356: y = pi/2, z = -1/x` |
+| `0x06CC` | `Source atan polynomial z + z**3*(C1 + C2*z**2 + C3*z**4), degree 7 on [0, 1]` | `C1 = -0.3276227640, C2 = 0.1593142200, C3 = -0.0464964749 (the prose calls it minimax; the coefficients are a low-accuracy fit): value at z = 1 is 0.7851950 versus pi/4 = 0.7853982 (relative error 2.59e-04); max relative error on [0, 1] 2.59e-04 at z = 0.915; float32 kernel 3718 ULP` |
+| `0x06CD` | `Degree of the atan polynomial on [0, 1]` | `minimax atan(z)/z in t = z**2: degree 8 in t (odd total degree 17) for relative error 1.52e-08 (2**-24); degree 19 (total 39) for 2**-53; Taylor does not reach 2**-24 on [0, 1] within 40 terms (alternating series with ratio 1 at z = 1)` |
+| `0x06CE` | `Degree of the atan polynomial on [0, tan(pi/8)]` | `minimax q(t): degree 4 in t (total degree 9, error 1.80e-08) for 2**-24; degree 10 (total 21) for 2**-53; Taylor degree 7 (total 15) and 18 (total 37)` |
+| `0x06CF` | `Cephes atanf polynomial z + z**3*P3(z**2) on [0, tan(pi/8)]` | `P3 (descending in z**2) 8.05374449538e-2, -1.38776856032E-1, 1.99777106478E-1, -3.33329491539E-1; max relative error 2.05e-08 in double; float32 kernel with the three-range reduction 2.02 ULP on [0.001, 100] and 1.47 ULP on negative inputs` |
+| `0x06D0` | `Minimax q(t) for atan on [0, tan(pi/8)], degree 4 in t` | `atan(z) = z*q(z**2), q coefficients (ascending in t) 0.999999982, -0.333327992, 0.199744704, -0.138520883, 0.0798673673; max relative error 1.80e-08; float32 kernel 2.02 ULP; source structure (reduction at 1 only) with the degree-8 minimax in t (total degree 17): polynomial error 1.52e-08, kernel 1.54 ULP` |
+| `0x06D1` | `Derivative of atan` | `d/dx atan(x) = 1/(1 + x**2): one FMA and one reciprocal from the kernel input, independent of the polynomial; the reduction branches have the same derivative formula (checked: both branch identities hold to 2e-16)` |
+
+#### 535.4.2 Inverse sine and cosine
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06D2` | `asin(x) = atan(x/sqrt(1 - x**2))` | `with the FMA form fnmadd(x, x, 1) for 1 - x**2 (exact product): 0.51 ULP on the 3000 float32 below 1 (x = 1 - i*2**-24), without FMA (1 - fl(x*x)) 7.18 ULP; formula (1 - x)*(1 + x) is the FMA-free stable form (error 0.51 ULP); [0.001, 0.9]: 1.54 ULP; x = +-1 gives division by zero -> inf -> atan = pi/2 correctly` |
+| `0x06D3` | `acos(x) = pi/2 - asin(x) versus the stable form` | `pi/2 - asin cancels near x = 1 (acos(1 - eps) = sqrt(2*eps)): 2829 ULP (relative 2.38e-04) on the 3000 float32 below 1; stable form acos(x) = 2*atan(sqrt((1 - x)/(1 + x))) for x >= 0 and pi - 2*atan(sqrt((1 + x)/(1 - x))) for x < 0: 1.31 ULP; on [-0.9, 0.9] naive 4.76 ULP, stable 1.91 ULP` |
+| `0x06D4` | `Derivatives of asin and acos` | `d/dx asin = 1/sqrt(1 - x**2) = 1/d where d = sqrt(1 - x**2) is already computed by the value kernel; d/dx acos = -d/dx asin; the reuse costs one reciprocal and has no cancellation near abs(x) = 1 beyond that of d` |
+
+#### 535.4.3 Reciprocal-argument inverse functions
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06D5` | `acot(x) = pi/2 - atan(x) versus atan(1/x)` | `acot with range (0, pi) is pi/2 - atan(x); for x > 0 large the subtraction cancels: 908170 ULP (relative 9.47e-02) on [10, 1e6]; atan(1/x) for x > 0 (and pi + atan(1/x) for x < 0) gives 0.83 ULP; identity acot(x) = atan(1/x) for x > 0 checked to 7.97e-15` |
+| `0x06D6` | `asec(x) = acos(1/x), abs(x) >= 1` | `1/x rounds before the inverse and acos amplifies the rounding near x = 1: 1101 ULP on [1.00001, 1.01] (stable acos 1/x: 998 ULP); stable form asec(x) = atan(sqrt((x - 1)*(x + 1))) for x >= 1 (x - 1 exact): 1.99 ULP on [1.00001, 1.01] and 0.68 ULP on [1.01, 100]; for x <= -1 asec(x) = pi - asec(abs(x))` |
+| `0x06D7` | `acsc(x) = asin(1/x), abs(x) >= 1` | `stable form acsc(x) = atan(1/sqrt((x - 1)*(x + 1))) for x > 1, acsc(x) = pi/2 at x = 1, odd in x (identity checked to 2.29e-16); plain asin(1/x) inherits the 1/x rounding near abs(x) = 1` |
+
+---
+
+## Part 536 — Function-value kernels, part 2: hyperbolic, inverse hyperbolic, inverse trigonometric reciprocal families
+
+> **Sources.** identities, cancellation hazards, stable forms, measured float32 error
+
+### 536.1 Hyperbolic functions through exp and expm1
+
+#### 536.1.1 sinh, cosh, tanh and reciprocals
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06D8` | `sinh(x) = (e**x - e**-x)/2 (naive) versus expm1 form` | `naive loses all digits near 0 (cancellation of two numbers near 1): 2281 ULP (relative 1.66e-04) on [1e-4, 0.5], 487366 ULP on [1e-6, 1e-4]; at x = 1e-3 it returns 0.0010000169 instead of 0.0010000002; stable form with em = expm1(x): sinh = (em + em/(em + 1))/2: 1.83 ULP on [1e-4, 0.5] and 1.02 ULP on [1e-6, 1e-4]; naive is within 2 ULP only for abs(x) >= 0.247 (switch point)` |
+| `0x06D9` | `sinh on [0.5, 8] and cosh on [0, 8]` | `sinh naive 1.66 ULP, expm1 form 1.50 ULP on [0.5, 8]; cosh = (e**abs(x) + e**-abs(x))/2 has no cancellation: 0.99 ULP on [0, 8]; with the clamped exp kernel as exp: sinh 2.80 ULP on [0.5, 8]` |
+| `0x06DA` | `Overflow window of sinh and cosh` | `exp overflows at x = 88.72283905206835 but sinh(x), cosh(x) stay finite up to ln(2*FLT_MAX) = 89.41598; the formula via exp(x) returns inf at x = 89 (true 2.2448e+38); use exp(x - ln(2)) (one extra constant) or the product exp(x/2)*(exp(x/2)/2) in that window` |
+| `0x06DB` | `tanh(x) = (u - 1)/(u + 1), u = exp(2x) (naive) versus expm1 form` | `naive: 906 ULP (relative 9.87e-05) on [1e-4, 0.5]; stable em = expm1(2x), tanh = em/(em + 2): 2.21 ULP; on [0.5, 8] both give 1.40 ULP; naive switch point (within 2 ULP) abs(x) >= 0.239; with the clamped exp kernel on [1e-4, 0.5]: 3657 ULP` |
+| `0x06DC` | `tanh saturation and overflow of 2x` | `exp(2x) overflows for x > 44.36 giving (inf - 1)/(inf + 1) = NaN (emulated tanh(50): nan); clamping the exp argument (kernel clamp 88.376 gives u = 2.4e38, quotient 1.0) or testing abs(x) >= 9.0110 (tanh rounds to 1.0f from there: 1 - tanh < 2**-25) and blending 1.0 with the sign of x; below the switch point an odd polynomial x + x**3*P(x**2) can replace the expm1 form` |
+| `0x06DD` | `coth, sech, csch as reciprocals` | `coth = 1/tanh, sech = 1/cosh, csch = 1/sinh of the stable parents: 2.14, 2.10, 2.03 ULP on [0.01, 8] (one division adds 0.5 ULP to the parent error); reciprocal by division or rcp14 plus one Newton step; poles: csch and coth at 0 give +-inf by the division` |
+| `0x06DE` | `Switch points for hybrid blends` | `naive formula within 2 ULP from: sinh abs(x) >= 0.247, tanh >= 0.239, asinh >= 0.516, atanh >= 0.454 (measured with correctly rounded component functions); below these points blend in the expm1/log1p form or an odd minimax polynomial, selected by one compare mask` |
+| `0x06DF` | `Odd polynomial for sinh(x)/x on [0, 1]` | `minimax in t = x**2: degree 3 in t (odd total degree 7) for relative error below 2**-24 (error 2.03e-08), Taylor degree 4 in t; for 2**-53: minimax 6, Taylor 8` |
+| `0x06E0` | `Identities checked numerically (double, random points)` | `sinh = (e - 1/e)/2 error 2.19e-16; cosh = (e + 1/e)/2 1.44e-16; tanh = (u - 1)/(u + 1) 4.20e-16; tanh = expm1(2x)/(expm1(2x) + 2) 2.48e-16; sinh = (em + em/(em + 1))/2 1.85e-16` |
+
+#### 536.1.2 Derivatives of the hyperbolic kernels
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06E1` | `d/dx sinh = cosh, d/dx cosh = sinh` | `the two share exp(x) and exp(-x): a joint kernel returns (sinh, cosh) from one exp and one reciprocal, so the dual-number rule costs one multiply-add per output` |
+| `0x06E2` | `d/dx tanh = 1 - tanh(x)**2 versus sech(x)**2` | `1 - t*t cancels for large x: 63 ULP on [1, 3], 32682 ULP on [3, 6], 8.16e+06 ULP on [6, 9] and exactly 0 from x = 9.02 (true sech**2 = 6.1e-8 at x = 9); sech**2 = (1/cosh)**2 stays at 3.02, 2.94, 2.95 ULP on [1, 3], [3, 6], [6, 9]` |
+| `0x06E3` | `d/dx sigmoid(x) = s*(1 - s) versus e**-x/(1 + e**-x)**2` | `s*(1 - s) with s rounded: 7.3 ULP on [0.1, 3], 1023 ULP on [3, 8], 2.09e+06 ULP on [8, 16]; e/(1 + e)**2 with e = exp(-x): 2.83, 3.29, 3.30 ULP` |
+
+### 536.2 Inverse hyperbolic functions through log, log1p and sqrt
+
+#### 536.2.1 asinh, acosh, atanh
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06E4` | `asinh(x) = sign(x)*ln(abs(x) + sqrt(x**2 + 1)) (naive) versus log1p form` | `naive: 1754 ULP (relative 1.18e-04) on [1e-4, 1] (ln of a number near 1), at x = 1e-4 returns 0.0001000116 instead of 9.9999997e-05; overflow of x**2 for abs(x) > 1.8e19: asinh(1e20) returns inf instead of 46.74485; stable: asinh(x) = sign(x)*log1p(a + a**2/(1 + sqrt(1 + a**2))), a = abs(x) (identity error 2.15e-16): 1.38 ULP on [1e-4, 1], 0.75 ULP on [1, 1e3], and for abs(x) > 1e10 ln(a) + ln(2) (gives 46.74485 at 1e20)` |
+| `0x06E5` | `acosh(x) = ln(x + sqrt(x - 1)*sqrt(x + 1)) (naive) versus log1p form` | `naive near 1: 984 ULP (relative 6.77e-05) on x = 1 + i*2**-23, i <= 2000; at x = 1.0001 returns 0.014143233 instead of 0.014143191; on [1.01, 10] 3.43 ULP; stable: t = x - 1 (exact), acosh = log1p(t + sqrt(t*(t + 2))) (identity error 2.12e-16): 1.83 ULP near 1 and 1.32 ULP on [1.01, 10]; for x > 1e8 ln(x) + ln(2)` |
+| `0x06E6` | `atanh(x) = (1/2)*ln((1 + x)/(1 - x)) (naive) versus log1p form` | `naive near 0: 3656 ULP (relative 2.90e-04) on [1e-4, 0.5], at x = 1e-4 returns 0.00010000659 instead of 9.9999998e-05; stable atanh = (1/2)*log1p(2x/(1 - x)) (identity error 2.17e-16): 1.57 ULP on [1e-4, 0.5]; on [0.5, 0.999] naive 1.22 ULP, stable 0.78 ULP; x = +-1 gives +-inf by the division 2x/(1 - x) -> inf, abs(x) > 1 gives NaN` |
+
+#### 536.2.2 Reciprocal-argument inverse hyperbolic functions
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06E7` | `acoth(x) = atanh(1/x), abs(x) > 1` | `1/x rounds before the log: naive 169 ULP on [1.00001, 1.5] and 5.24e+05 ULP (relative 5.86e-02) on [1e3, 1e6]; stable acoth(x) = (1/2)*log1p(2/(x - 1)) for x > 1, odd in x (identity error 2.18e-16): 0.84 ULP and 0.99 ULP on the same ranges` |
+| `0x06E8` | `asech(x) = acosh(1/x), 0 < x <= 1` | `naive 3.55e+05 ULP near x = 1 ([0.9, 0.999999]); stable with s = sqrt((1 - x)*(1 + x)): asech(x) = log1p((s + 1 - x)/x) (identity error 2.53e-15): 2.27 ULP; x -> 0: asech = ln(2/x) - x**2/4 - ...` |
+| `0x06E9` | `acsch(x) = asinh(1/x), x != 0` | `naive 65476 ULP (relative 5.85e-03) on [100, 1e5]; stable: r = 1/abs(x), acsch = sign(x)*log1p(r + r**2/(1 + sqrt(1 + r**2))) (identity error 9.42e-15): 1.46 ULP; overflow of 1/x**2 for abs(x) < 1e-19: use ln(2/abs(x)) there` |
+| `0x06EA` | `Derivatives of the inverse hyperbolic functions` | `d/dx asinh = 1/sqrt(x**2 + 1) (reuses the root of the value kernel), d/dx acosh = 1/(sqrt(x - 1)*sqrt(x + 1)) (reuses both roots), d/dx atanh = 1/(1 - x**2) = 1/((1 - x)*(1 + x)) (stable form, no cancellation); d/dx acoth = 1/(1 - x**2) for abs(x) > 1; d/dx asech = -1/(x*sqrt(1 - x**2)); d/dx acsch = -1/(abs(x)*sqrt(1 + x**2))` |
+
+### 536.3 Inverse trigonometric: derivative-bearing identities already used by the kernels (checked in double)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x06EB` | `Inverse trig through atan only` | `asin(x) = atan(x/sqrt(1 - x**2)) (error 2.20e-16); acos(x) = 2*atan(sqrt((1 - x)/(1 + x))) (2.21e-16); asec(x) = atan(sqrt(x**2 - 1)) for x >= 1 (1.70e-16); acsc(x) = atan(1/sqrt(x**2 - 1)) for x > 1 (2.29e-16); acot(x) = atan(1/x) for x > 0 (7.97e-15): five functions from one atan kernel, one sqrt and one division` |
+| `0x06EC` | `sech(x)**2 = 1 - tanh(x)**2 = 1/cosh(x)**2` | `identity error 1.41e-14 on [0.1, 3]; numerically the form 1/cosh**2 is the stable one for the derivative of tanh` |
+
+---
+
+## Part 537 — Function-value kernels, part 3: reciprocal and reciprocal-square-root estimates with Newton-Raphson, Horner versus Estrin depth model, Tang tables, in-register and low-precision lookup tables
+
+### 537.1 Reciprocal and reciprocal-square-root estimates, Newton-Raphson recurrences
+
+#### 537.1.1 Newton-Raphson recurrences (exact)
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06ED` | `Reciprocal Newton step` | `y1 = y0*(2 - x*y0); with e = 1 - x*y: e1 = e0**2 exactly (verified with exact rational arithmetic on 2000 random triples: 1 - x*y1 == (1 - x*y0)**2 for every triple, True); the iteration converges for 0 < x*y0 < 2 and the relative error is always an underestimate of 1/x after one step` |
+| `0x06EE` | `Bit doubling of the reciprocal step (exact recurrence)` | `estimate with relative error 2**-8: 8, 16, 32 correct bits; 1.5*2**-12 (rcpps bound): 11.42, 22.83, 45.66 bits; 2**-14 (rcp14 bound): 14, 28, 56 bits (the 12-bit estimate does not double exactly because 1.5*2**-12 is 0.585 bits worse than 2**-12)` |
+| `0x06EF` | `Reciprocal-square-root Newton step` | `y1 = y0*(1.5 - 0.5*x*y0**2); with e = 1 - x*y**2: e1 = (3/4)*e0**2 + (1/4)*e0**3 exactly (verified exactly on 2000 random rational triples with x a rational square: True); in terms of the relative error d of y (y = x**-0.5*(1 + d)): d1 = -(3/2)*d0**2 - (1/2)*d0**3 (True): quadratic like the reciprocal but with the constant 3/2, so the bit count grows by 2*b - 0.585` |
+| `0x06F0` | `Bit growth of the rsqrt step` | `relative error 1.5*2**-12: 11.42, 22.24, 43.90 correct bits after 0, 1, 2 steps; 2**-14: 14.00, 27.42, 54.25; 2**-8: 8.00, 15.41, 30.24 (not exactly doubling: each step gives 2*b - 0.585 bits, since d1 is about 1.5*d0**2)` |
+| `0x06F1` | `Residual form of the reciprocal step` | `e = fma(-x, y0, 1) (exact residual), y1 = fma(y0, e, y0): same recurrence e1 = e0**2 but the final rounding is on a correction term, so it is more accurate than y0*(2 - x*y0) in float32 (see the ULP rows)` |
+
+#### 537.1.2 Estimate accuracy
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x06F2` | `x86 estimate instructions (specification values)` | `rcpps/rsqrtps: relative error at most 1.5*2**-12 (about 11.4 correct bits); AVX-512F vrcp14ps/vrsqrt14ps: at most 2**-14; AVX-512ER vrcp28ps/vrsqrt28ps: at most 2**-28 (specification values recalled from the architecture manuals; no table can be emulated offline, so the Newton rows below use a synthetic estimate y0 = (1/x)*(1 +- eps) with eps the stated bound, the worst constant-sign error)` |
+| `0x06F3` | `ARM NEON estimates frecpe/frsqrte` | `8 correct bits, not 12 or 14: emulating the architecture pseudocode (RecipEstimate: a in 256..511, b = 2**19 div (2a + 1), r = (b + 1) div 2; RecipSqrtEstimate with the 2**28 search loop; pseudocode written from memory, not checked against the manual) gives max relative error 2.85e-03 = 2**-8.45 for the reciprocal and 3.28e-03 = 2**-8.25 for the reciprocal square root; frecps/frsqrts are the matching Newton step instructions (2 - a*b and (3 - a*b)/2)` |
+| `0x06F4` | `Estimate plus one Newton step in float32 is not full 24-bit accuracy` | `with the 1.5*2**-12 estimate the relative error after one step is at most 2.25*2**-24 = 1.34e-07 (bound), measured worst 3.25 ULP (y0*(2 - x*y0)) and 2.74 ULP (residual form); with the 2**-14 estimate 1.03 and 0.56 ULP; with the 2**-8 estimate one step leaves 256 ULP (16 bits)` |
+| `0x06F5` | `Two Newton steps in float32 (reciprocal)` | `from the 2**-8 estimate 1.39 ULP, from 1.5*2**-12 1.34 ULP, from 2**-14 1.21 ULP: the second step brings every estimate to the 1.2-1.4 ULP level of the float32 evaluation of the step itself (one step from rcp14 already gives 1.03 ULP with the plain form)` |
+| `0x06F6` | `Reciprocal square root in float32 with Newton steps` | `one step: 4.88 ULP from the 1.5*2**-12 estimate, 1.46 ULP from the 2**-14 estimate, 384 ULP from the 2**-8 estimate; two steps: 1.62, 1.55, 1.65 ULP` |
+| `0x06F7` | `Newton steps needed per target precision` | `float32 (24 bits): estimate 8 bits -> 2 steps; 11.4 bits -> 1 step reaches 22.8 bits (about 3 ULP), 2 steps for 1.4 ULP; 14 bits -> 1 step (28 bits); 28 bits -> 0 steps; float64 (53 bits): 8 bits -> 3 steps (64 bits), 11.4 bits -> 3 steps (91 bits; 2 steps give 45.7), 14 bits -> 2 steps (56 bits), 28 bits -> 1 step; each step costs 2 FMA-class operations for the reciprocal and 3 for the rsqrt` |
+| `0x06F8` | `Division and square root from the estimates` | `a/b = a*y with y = 1/b refined: error about 1 ULP more than y (correct rounding needs the residual step q1 = fma(fma(-b, q0, a), y, q0)); sqrt(x) = x*rsqrt(x) (0*inf = NaN at x = 0 and inf*0 at x = inf: blend those two lanes) or sqrt via the hardware vsqrtps; log and atan kernels use the reciprocal for 1/x and 1/abs(x)` |
+| `0x06F9` | `Derivative statement for the reciprocal-based kernels` | `d/dx (1/x) = -y**2 with y the refined reciprocal: the dual rule reuses y, no second estimate; d/dx rsqrt(x) = -(1/2)*y**3 reuses the rsqrt value` |
+
+### 537.2 Horner and Estrin evaluation: dependency depth and latency model
+
+#### 537.2.1 Dependency depth and operation count (model)
+
+| ID | Expression | Statement (model: FMA and multiply latency 4 cycles, 2 pipes, unlimited registers; list-scheduled DAG, not a hardware measurement) |
+|:---|:---|:---|
+| `0x06FA` | `Horner scheme, degree d` | `d FMAs in one dependency chain: latency 4*d cycles (d = 7: 28, d = 15: 60), issue-slot utilisation of 2 pipes = 1/8 = 12.5 percent for a single polynomial` |
+| `0x06FB` | `Estrin scheme, degree d` | `pairs (c_(2i) + c_(2i+1)*r), then combine with r**2, r**4, ...: FMA depth ceil(log2(d + 1)); powers r**2, r**4 by squaring in parallel; operation counts and model latencies: d=3: 4 ops (3 FMA + 1 mul), 8 cycles unlimited ports, 9 cycles on 2 ports; d=7: 9 ops (7 FMA + 2 mul), 12 cycles unlimited ports, 15 cycles on 2 ports; d=11: 14 ops (11 FMA + 3 mul), 16 cycles unlimited ports, 20 cycles on 2 ports; d=15: 18 ops (15 FMA + 3 mul), 16 cycles unlimited ports, 23 cycles on 2 ports` |
+| `0x06FC` | `Horner model table` | `d=3: 12 cycles, d=5: 20, d=7: 28, d=9: 36, d=11: 44, d=13: 52, d=15: 60 (4*d), zero extra multiplies; Estrin latency for the same degrees (unlimited ports): d=3: 8, d=5: 12, d=7: 12, d=9: 16, d=11: 16, d=13: 16, d=15: 16; speedup in the model at d = 7: 2.3 times (28 versus 12 cycles; 15 on 2 ports), d = 15: 3.8 times (60 versus 16)` |
+| `0x06FD` | `Even/odd (second-order Horner) split in r**2` | `two independent Horner chains of half length plus one combine FMA, used for sin and cos: d = 7: 8 ops, 20 cycles; d = 15: 16 ops, 36 cycles (between Horner and Estrin)` |
+| `0x06FE` | `Port utilisation of Estrin (model)` | `single degree-7 Estrin: 9 ops in 15 cycles on 2 pipes = 30 percent issue-slot use (Horner 12.5 percent); utilisation near 80 percent needs several independent vectors in flight (loop unrolling by 4 to 8) and is a property of the schedule, not of one polynomial; degree 15: 39 percent` |
+| `0x06FF` | `Rounding behaviour of Estrin versus Horner` | `same coefficients, different association: on the degree-7 exp polynomial in float32 the two schemes give different results on 34.3 percent of 60000 random r (max 2 ULP apart) and polynomial-only errors 0.70 ULP (Horner) versus 1.49 ULP (Estrin) in this sample: Estrin is a different kernel for reproducibility purposes and must be selected per profile` |
+| `0x0700` | `Rational kernels with Estrin` | `numerator and denominator are independent trees (depth log2 of each degree) followed by one division (latency several times the FMA latency, core dependent); total critical path = Estrin depth + division, versus Horner depth d_num or d_den then division` |
+
+### 537.3 Table-driven exponential (Tang) and lookup tables: sizes, degrees and interpolation error
+
+#### 537.3.1 Tang table-driven exp
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0701` | `Tang reduction with N table entries` | `k = round(x*N/ln(2)), m = floor(k/N), j = k - m*N (index, log2(N) bits), r = x - k*(ln(2)/N) with a hi/lo split of ln(2)/N, exp(x) = 2**m * T[j] * exp(r), T[j] = 2**(j/N); abs(r) <= ln(2)/(2*N); the table holds N values (float64: 8*N bytes, N = 64 -> 512 bytes, N = 128 -> 1 KiB)` |
+| `0x0702` | `Polynomial degree for exp(r), abs(r) <= ln(2)/(2*N), relative error below 2**-53` | `minimax / Taylor degree by N: N=1: 11 / 13; N=2: 9 / 11; N=4: 8 / 9; N=8: 7 / 8; N=16: 6 / 7; N=32: 5 / 6; N=64: 5 / 5; N=128: 4 / 5; N=256: 4 / 4 (minimax degree 4 first reaches 2**-53 at N = 128 with error 7.58e-17; degree 5 at N = 64 with error 1.09e-18)` |
+| `0x0703` | `Polynomial degree for exp(r) relative error below 2**-24` | `minimax / Taylor degree by N: N=1: 6 / 7; N=2: 5 / 5; N=4: 4 / 4; N=8: 3 / 4; N=16: 3 / 3; N=32: 2 / 3; N=64: 2 / 2; N=128: 2 / 2; N=256: 2 / 2; N = 64 and degree 2 reach 6.62e-09 (minimax)` |
+| `0x0704` | `Smallest table size for a fixed degree (minimax, power-of-two N)` | `relative error below 2**-53: degree 2 needs N = 32768, degree 3 N = 1024, degree 4 N = 128 (error 7.58e-17), degree 5 N = 64; below 2**-24: degree 1 N = 1024, degree 2 N = 32, degree 3 N = 8, degree 4 N = 4; the claim that N = 64 with a degree-2 or degree-3 polynomial gives 53-bit accuracy is wrong (degree 5 is needed at N = 64)` |
+| `0x0705` | `Latency trade-off of Tang versus a pure polynomial (model, FMA latency 4)` | `pure minimax degree 11 for 2**-53 (reduction a = ln(2)/2): Horner 44 cycles, Estrin about 16-20; Tang N = 128, degree 4: Horner 16 cycles plus one dependent table load (about 5 cycles, L1 hit) plus one multiply: about 25 cycles; the gain of Tang is fewer FMAs in a serial chain, not shorter total latency than Estrin` |
+| `0x0706` | `Why float32 SIMD rarely uses memory tables` | `a gather (vgatherdps) issues one load per lane and is limited by the load ports; a pure degree-6 or 7 polynomial (0.88 / 0.77 ULP in the exp kernel above) needs no table; table methods win when the table fits in registers (permute instructions) or the type is 8 or 16 bits wide` |
+
+#### 537.3.2 In-register lookup tables
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0707` | `In-register table capacity (32-bit entries)` | `AVX2 vpermps: 8 entries per ymm; AVX-512 vpermps/vpermi2ps: 16 entries per zmm, 32 entries from two zmm (vpermt2ps); NEON vqtbl1q/vqtbl4q: byte table of 16/64 bytes (16 floats need 4 byte-planes or a packed-int8 table); entries for a 16-entry float table: 16 values times (1 value + 1 slope) = 2 registers for linear interpolation` |
+| `0x0708` | `Piecewise linear interpolation, N equal segments of 2**x on [0, 1) (relative error, measured)` | `chord (endpoint) interpolation: N=4: 3.76e-03, 8: 9.39e-04, 16: 2.35e-04, 32: 5.86e-05, 64: 1.47e-05, 1024: 5.73e-08; formula (h*ln(2))**2/8 with h = 1/N: N = 16 gives 2.35e-04; the shifted (minimax) line halves it: N=16 1.20e-04 (formula (h ln 2)**2/16 = 1.17e-04)` |
+| `0x0709` | `Piecewise quadratic interpolation at Chebyshev nodes, 2**x on [0, 1)` | `relative error N=4: 2.89e-05, 8: 3.50e-06, 16: 4.30e-07, 32: 5.34e-08, 64: 6.64e-09; formula (h*ln(2))**3/192 for h = 1/N (N = 16: 4.23e-07); error falls by 8 per doubling of N for quadratic, 4 for linear` |
+| `0x070A` | `Table size for float32 accuracy by interpolation degree (2**x on [0, 1), relative error below 2**-24)` | `linear chord needs N = 1024 (5.73e-08), linear minimax N = 512 gives 1.15e-07 and N = 1024 2.86e-08; quadratic needs N = 32 (5.34e-08: 24.2 bits); a 32-entry quadratic table has 3 coefficients per entry = 96 values (6 zmm registers, three vpermt2ps lookups); degree 1 at N = 16 gives 13.0 bits, usable for float16 (11 bits) and bfloat16 (8 bits)` |
+| `0x070B` | `16-entry table plus one FMA for float16 and bfloat16` | `2**x with 16 segments: chord interpolation 2**-12.06 (1 FMA: y = a_j + b_j*f, two vpermps lookups for a_j, b_j), minimax-shifted 2**-13.03; float16 has 11 significant bits (half-ulp 2**-11) and bfloat16 8 bits (2**-8): one table lookup pair and one FMA suffice for both, followed by the exponent insertion` |
+
+#### 537.3.3 Tables for 8-bit and 16-bit types
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x070C` | `Full tables by type` | `int8 / fp8 input: 256 entries (256 bytes in L1, or 16 entries in-register for 4-bit indices); float16 and bfloat16: 65536 input patterns (finite float16: 63488 of 65536, finite bfloat16: 65280), 128 KiB for a complete table of 16-bit results` |
+| `0x070D` | `Active input range shrinks the table (float16)` | `exp: results are neither 0 nor inf only for x in [-17.33, 11.09]: 38370 finite float16 inputs of 63488; tanh saturates to 1.0 for abs(x) >= 4.507812: 35076 active inputs; sigmoid saturates for abs(x) >= 8.320312: 36946 active inputs; outside the range a compare mask returns the saturation value` |
+| `0x070E` | `Active input range for bfloat16` | `exp: x in [-103.97, 88.72] covers 34178 of 65280 finite patterns; tanh saturates for abs(x) >= 3.46875 (32956 active inputs)` |
+| `0x070F` | `fp16 overflow and underflow of exp` | `float16 exp overflows (rounds to 65520) at x >= 11.09375 and underflows to zero below ln(2**-25) = -17.3287 (subnormal minimum 2**-24 at -16.64)` |
+
+---
+
+## Part 538 — Function-value kernels for special functions: error function, Gaussian, log-gamma and gamma, beta, digamma, Bessel, normal CDF and GELU
+
+> **Sources.** vector algorithms with measured error
+
+### 538.1 Error function and complementary error function (Abramowitz-Stegun 7.1.26 and polynomial regimes)
+
+#### 538.1.1 A&S 7.1.26 five-term rational-exponential form
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13A0` | `erf(x) = 1 - (a1*t + a2*t**2 + a3*t**3 + a4*t**4 + a5*t**5)*exp(-x**2), t = 1/(1 + p*x), x >= 0` | `p = 0.3275911, a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429; erf(-x) = -erf(x); Horner in t (4 FMAs plus one multiply), one reciprocal, one exp; stated bound abs error <= 1.5e-7; measured max abs error 1.39e-07 at x = 0.04514 on 600000 points of [0, 6] (the bound holds)` |
+| `0x13A1` | `A&S 7.1.26 at the origin` | `sum of the five coefficients = 0.999999999, so the formula gives erf(0) = 1e-09 instead of 0 (an absolute-error fit, not relative): relative error is unbounded at 0: 4.41e-07 at x = 0.1, 5.47e-06 at 0.01, 7.15e-06 at 1e-3, 1.52e-05 at 1e-4; max relative error on [1e-5, 6] 2.11e-05` |
+| `0x13A2` | `erfc via the same form (erfc(x) = P(t)*exp(-x**2))` | `the absolute error stays 1.4e-7 (max 1.39e-07 at x = 0.04514) but the relative error grows in the tail: 6.56e-07 at x = 1, 2.68e-05 at 2, 6.63e-04 at 3, 2.79e-03 at 4, 6.74e-03 at 5, 1.23e-02 at 6, 2.70e-02 at 8: usable for erfc only where abs error is acceptable (float32 erfc needs a regime with relative accuracy)` |
+| `0x13A3` | `Float32 pipeline of the A&S form (clamped exp kernel, FMA Horner)` | `max abs error 4.49e-07 at x = 0.0155 on [0, 6]; erf(1e-3) = 0.00112843 versus exact 0.00112838 (relative 4.9e-5); erf(0) = 0; erf(4) = 1.0 (true 0.9999999846)` |
+| `0x13A4` | `Float32 saturation of erf` | `erf(x) rounds to 1.0f for x >= 3.9193 (erfc(x) <= 2**-25 = 2.98e-8; erfc there = 2.978e-08): a lane mask on abs(x) >= 3.9193 returns +-1 and, when the whole vector satisfies it, the exp and polynomial are skipped (one mask test)` |
+| `0x13A5` | `Derivative of erf` | `d/dx erf(x) = (2/sqrt(pi))*exp(-x**2): reuse the exp(-x**2) computed for the value (exact); differentiating the A&S approximant gives abs error up to 3.21e-06 on [0, 6] (finite differences), 23 times the value error bound, and derivative at 0 = 1.128385 versus 2/sqrt(pi) = 1.128379` |
+
+#### 538.1.2 Polynomial regimes of full-precision implementations
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13A6` | `Odd polynomial erf(x) = x*q(x**2) on [0, 1] (small-argument regime)` | `minimax degree of q: 5 (total odd degree 11) for relative error below 2**-24 (error 3.95e-08); 11 (total 23) for 2**-53 (error 7.30e-18); Taylor needs degree 9 in x**2 (total 19) and 16 (total 33); erf(x)/x -> 2/sqrt(pi) = 1.1283791671 at x -> 0` |
+| `0x13A7` | `Two-region blend structure` | `region 1 (small abs(x)): erf = x*q(x**2), region 2: erf = sign(x)*(1 - exp(-x**2)*R(x)) with R a rational or polynomial in 1/x; lane merge by vblendvps/mask blend, no branch; the asymptotic form erfc(x) ~ exp(-x**2)/(x*sqrt(pi))*(1 - 1/(2x**2) + 3/(4x**4) - ...) is only an asymptotic series (alternating, diverges)` |
+| `0x13A8` | `Fast path for large abs(x)` | `if every lane has abs(x) >= 3.9193 (float32) the result is +-1 and one kortest/movemask skips both regimes` |
+
+### 538.2 Gaussian exp(-x**2): split-argument precision, clamp, underflow
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13A9` | `Naive evaluation error` | `x**2 rounds in float32 with relative error 2**-24, so the exponent has absolute error x**2*2**-24 and exp(-x**2) relative error up to x**2*2**-24 (5.2e-6 at x = 9.3, about 87 ULP); measured with the exp kernel: 1.26 ULP on [0.1, 1], 7.59 on [1, 3], 30.6 on [3, 6], 62.9 on [6, 9.3]; with a correctly rounded exp of the rounded square: 0.96, 7.02, 30.6, 62.9 ULP` |
+| `0x13AA` | `Split-argument identity` | `x = hi + lo with hi = x and 0xFFFFF000 (12 significant bits): exp(-x**2) = exp(-hi**2) * exp(-lo*(2*hi + lo)) exactly; hi**2 needs 24 bits so it is exact in float32, lo = x - hi is exact (verified on 5000 random float32: True), and lo*(2*hi + lo) <= 2**-11*x*(2x) is small (<= 0.086 at x = 9.4) so its rounding error is 0.09 ULP-scale` |
+| `0x13AB` | `Measured improvement of the split` | `with the exp kernel: 1.61 ULP on [0.1, 1], 1.87 on [1, 3], 2.59 on [3, 6], 2.44 on [6, 9.3] (versus 1.26, 7.59, 30.6, 62.9 naive): the error becomes independent of x; with a correctly rounded exp for both factors 1.33, 1.35, 1.69, 1.88 ULP (the cost is a second exp or an expm1-class polynomial for the small factor: exp(-lo*(2hi + lo)) = 1 - u + u**2/2 - ... with u <= 0.086)` |
+| `0x13AC` | `Underflow thresholds of exp(-x**2) in float32` | `smallest normal at x = 9.3454, smallest subnormal at x = 10.1626, rounds to zero for x >= 10.1967 (2**-150 at x**2 = 150*ln(2)); the clamp abs(x) <= 9.4 gives x**2 = 88.36 and a true value 4.224e-39 (subnormal): the clamp threshold 9.4 is not the zero threshold 10.20; the exp kernel returns 0 at -88.36 (exponent field 0), an absolute error of 4.2e-39` |
+| `0x13AD` | `Derivative of the Gaussian` | `d/dx exp(-x**2) = -2*x*exp(-x**2): reuse the value; second derivative (4*x**2 - 2)*exp(-x**2); both inherit the value error plus one multiply; the clamp makes the derivative 0 beyond 9.4 which matches the true value to 1e-38` |
+
+### 538.3 Log-gamma and gamma by Stirling series, argument shift, Lanczos and reflection
+
+#### 538.3.1 Stirling series and shift
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13AE` | `Stirling series for ln Gamma(z), z > 0` | `ln Gamma(z) = (z - 1/2)*ln(z) - z + (1/2)*ln(2*pi) + sum_(k=1..K) B_(2k)/(2k*(2k-1)*z**(2k-1)); coefficients 1/12, -1/360, 1/1260, -1/1680, 1/1188, -691/360360, 1/156 (k = 1..7: 1/12, -1/360, 1/1260, -1/1680, 1/1188, -691/360360, 1/156); (1/2)*ln(2*pi) = 0.9189385332046727; for real z > 0 the truncation error is smaller than the first omitted term and has its sign (verified for z in {3, 4, 5, 7, 10, 20}, K = 1..4: True)` |
+| `0x13AF` | `Minimal argument for K Stirling terms (absolute error of ln Gamma below 2**-24 / 2**-53)` | `z0(K) = (abs(B_(2K+2))/((2K+2)*(2K+1)*tol))**(1/(2K+1)): K=1: 35.99 / 29248.0; K=2: 6.68 / 372.3; K=3: 3.73 / 65.8; K=4: 2.89 / 27.0; K=5: 2.57 / 16.0; K=6: 2.44 / 11.4; K=7: 2.40 / 9.2; K=8: 2.41 / 7.8; verified: K = 3 at z = 3.7269 truncation error 5.43e-08 (target 5.96e-8), at z = 65.84 error 1.11e-16 (target 1.11e-16)` |
+| `0x13B0` | `Argument shift by the recurrence` | `ln Gamma(x) = ln Gamma(x + n) - ln(x*(x + 1)*...*(x + n - 1)); one log of the product when it does not overflow; shift n = ceil(z0 - x) for x < z0; the three-term series (1/12, -1/360, 1/1260) at shift 2 (z = x + 2 >= 2) leaves truncation error 1/(1680*2**7) = 4.65e-06 at x = 0, more than 2**-24; z0 >= 3.73 (shift 4 from x = 0) or K = 5 terms at z >= 2.57 reaches float32` |
+| `0x13B1` | `Float32 lgamma by Stirling(x + 2) - ln(x*(x + 1)) with correctly rounded logs` | `max abs error 2.37e-05 on [0.05, 40] (dominated by float32 rounding of (z - 1/2)*ln(z) - z, about abs(lgamma)*2**-24), 1.03e-06 on [0.5, 1.5], 1.37e-06 on [3, 40] relative; near the zeros x = 1 and x = 2 the subtraction of two numbers about 0.69 gives relative error 0.175 on [0.99, 1.01] and 0.0989 on [1.99, 2.01] (absolute error is fine, relative is not): lgamma needs a polynomial regime around its zeros` |
+| `0x13B2` | `Gamma(x) = exp(lgamma(x)) error amplification` | `relative error of Gamma = absolute error of lgamma, about abs(lgamma(x))*2**-24: 243 ULP on [1, 34], 22.4 ULP on [1, 5], 273 ULP on [20, 34] (float32 pipeline with correctly rounded exp); log2(abs(lgamma)) bits are lost: a float32 Gamma needs the argument shift and product form (Gamma(x) = Gamma(x + n)/(x*(x + 1)*...)) rather than exp of lgamma for full accuracy` |
+| `0x13B3` | `Float32 range of Gamma` | `Gamma(x) exceeds FLT_MAX = 3.4028235e38 from x = 35.04010; Gamma(40) = 2.0398e+46 (infinity in float32) while the product form of the beta function Gamma(20)*Gamma(20)/Gamma(40) = 7.2544e-13 is representable` |
+
+#### 538.3.2 Lanczos, reflection and derivatives
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13B4` | `Lanczos approximation, g = 7, n = 9` | `Gamma(z + 1) = sqrt(2*pi)*(z + g + 1/2)**(z + 1/2)*exp(-(z + g + 1/2))*A(z), A(z) = c0 + sum_(i=1..8) c_i/(z + i) with c = 0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7; log form measured against math.lgamma on [0.5, 40]: max relative error 8.56e-14, max abs error 4.26e-14 (double evaluation)` |
+| `0x13B5` | `Reflection formula` | `Gamma(x)*Gamma(1 - x) = pi/sin(pi*x), ln Gamma(x) = ln(pi/abs(sin(pi*x))) - ln Gamma(1 - x) for x < 1/2; max abs error 9.24e-14 on x in [-20, -0.4] (double); in float32 sin(pi*x) must be computed from the fractional part of x (sinpi) because pi*x rounds with relative 2**-24 and the amplification is abs(pi*x*cot(pi*x)); blend the negative and positive lanes by mask` |
+| `0x13B6` | `Derivative of ln Gamma` | `d/dx ln Gamma(x) = psi(x) (digamma): finite-difference check against the digamma asymptotic evaluation 7.39e-11 at x = 0.7, 2.5, 7 (relative differences about 1e-10 from the difference quotient); d/dx Gamma(x) = Gamma(x)*psi(x): the dual rule needs the value and one digamma, sharing the argument shift of the value kernel` |
+
+### 538.4 Beta function, digamma, trigamma and Bessel functions
+
+#### 538.4.1 Beta
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13B7` | `Beta by log-gamma` | `B(x, y) = exp(ln Gamma(x) + ln Gamma(y) - ln Gamma(x + y)), never Gamma(x)*Gamma(y)/Gamma(x + y) in float32 (Gamma overflows from x = 35.04); betaln absolute error on [1, 30]**2: 2.30e-05 with correctly rounded lgamma and 5.80e-05 with the shifted Stirling kernel above; the relative error of B = absolute error of betaln, about (abs(lgamma x) + abs(lgamma y) + abs(lgamma(x + y)))*2**-24 for large arguments` |
+| `0x13B8` | `Derivatives of beta` | `d/dx B(x, y) = B(x, y)*(psi(x) - psi(x + y)), d/dy likewise with psi(y): two digamma evaluations sharing the shift of the lgamma kernel; d/dx ln B = psi(x) - psi(x + y)` |
+
+#### 538.4.2 Digamma and trigamma
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13B9` | `Digamma asymptotic series` | `psi(z) = ln(z) - 1/(2z) - sum_(k>=1) B_(2k)/(2k*z**(2k)) = ln(z) - 1/(2z) - 1/(12 z**2) + 1/(120 z**4) - 1/(252 z**6) + 1/(240 z**8) - 1/(132 z**10) + 691/(32760 z**12) - ...; coefficients B_(2k)/(2k) = 1/12, -1/120, 1/252, -1/240, 1/132, -691/32760, 1/12; the error is below the first omitted term (alternating)` |
+| `0x13BA` | `Digamma shift and reflection` | `psi(x) = psi(x + n) - sum_(k=0..n-1) 1/(x + k); psi(1 - x) - psi(x) = pi*cot(pi*x) (checked on 99 points of (0, 1): max error 4.62e-14 in double); minimal z for K asymptotic terms (error below 2**-24 / 2**-53): K=1: 19.34 / 2943.4; K=2: 6.37 / 181.5; K=3: 4.03 / 49.8; K=4: 3.24 / 24.2; K=5: 2.90 / 15.5; K=6: 2.75 / 11.5; K=7: 2.69 / 9.4; K=8: 2.68 / 8.2; verified: K = 3 at z = 4.0324 truncation error 5.39e-08, at z = 49.75 error 1.11e-16` |
+| `0x13BB` | `Trigamma` | `psi1(x) = psi1(x + n) + sum_(k=0..n-1) 1/(x + k)**2, asymptotic psi1(z) = 1/z + 1/(2 z**2) + sum_(k>=1) B_(2k)/z**(2k+1) = 1/z + 1/(2z**2) + 1/(6 z**3) - 1/(30 z**5) + 1/(42 z**7) - ...; check against the central difference of the digamma evaluation at x = 0.7, 2.5, 7: max difference 4.35e-10; d/dx psi = psi1` |
+
+#### 538.4.3 Bessel regime split
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13BC` | `I0(x) polynomial regimes (A&S 9.8.1 and 9.8.2 constants)` | `abs(x) < 3.75: y = (x/3.75)**2, I0 = 1 + 3.5156229 y + 3.0899424 y**2 + 1.2067492 y**3 + 0.2659732 y**4 + 0.0360768 y**5 + 0.0045813 y**6; abs(x) >= 3.75: I0 = exp(abs(x))/sqrt(abs(x)) * (0.39894228 + 0.01328592/t + 0.00225319/t**2 - 0.00157565/t**3 + 0.00916281/t**4 - 0.02057706/t**5 + 0.02635537/t**6 - 0.01647633/t**7 + 0.00392377/t**8), t = abs(x)/3.75; measured max relative error against the power series: 3.29e-08 on [0, 3.75), 1.84e-07 on [3.75, 41], 1.24e-07 overall (stated bounds about 1.6e-7 and 1.9e-7)` |
+| `0x13BD` | `Derivative of I0` | `d/dx I0(x) = I1(x) (finite-difference check against the power series: max relative difference 1.14e-10); I1 shares the regime split and the exp factor` |
+| `0x13BE` | `J0(x) Hankel asymptotic regime` | `J0(x) = sqrt(2/(pi*x))*(P*cos(chi) - Q*sin(chi)), chi = x - pi/4, P = 1 - 9/(128 x**2) + 3675/(32768 x**4) - ..., Q = -1/(8x) + 75/(1024 x**3) - ...; terms a_k/x**k with a_k = (1*9*25*...*(2k-1)**2)/(k!*8**k); optimal truncation error is the smallest term: below 2**-24 for x >= 7.53 (actual abs error 4.17e-09 there) and below 2**-53 for x >= 17.37 (actual 1.47e-17); at x = 4 the best truncation still has error 1.62e-05, at x = 8 6.21e-10: the asymptotic regime applies only above these thresholds; the cos(chi), sin(chi) pair comes from the sincos kernel` |
+| `0x13BF` | `Power-series regime of J0 and its cancellation` | `J0(x) = sum_k (-1)**k*(x**2/4)**k/(k!)**2: the largest term is 678 at x = 10, 7.59e+06 at x = 20, 1.86e+15 at x = 40 while J0 is below 1: about log10(max term) digits are lost, so the series is a small-x regime only; the Bessel regime split is x < x0 (series or rational minimax) and x >= x0 (Hankel asymptotic above)` |
+| `0x13C0` | `Derivative of J0` | `d/dx J0(x) = -J1(x); the Hankel regime for J1 uses the same P, Q pair with orders nu = 1: J1 = sqrt(2/(pi*x))*(P1*cos(chi1) - Q1*sin(chi1)), chi1 = x - 3*pi/4` |
+
+### 538.5 Normal CDF, GELU and the activation approximations
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA against float64 math.* in float32 ULP, maximum over sampled inputs; "double" = float64 evaluation of the formula) |
+|:---|:---|:---|
+| `0x13C1` | `Standard normal CDF through erfc` | `Phi(x) = (1/2)*erfc(-x/sqrt(2)) = (1/2)*(1 + erf(x/sqrt(2))) (identity error 1.11e-16 on [-5, 5]); the erfc form keeps relative accuracy in the lower tail where 1 + erf cancels; phi(x) = exp(-x**2/2)/sqrt(2*pi) is the Gaussian kernel with the split-argument trick applied to x/sqrt(2)` |
+| `0x13C2` | `GELU(x) = x*Phi(x) in float32: 1 + erf versus erfc form` | `x*(1 + erf(x/sqrt(2)))/2 loses all digits for x < -3: relative error 1.0 (the result is 0) on [-6, -3] and 99 ULP on [-3, -1] (versus 8.9 ULP for x*erfc(-x/sqrt(2))/2: 41 ULP on [-6, -3], 68 ULP on [-9, -6], growth from the rounding of x/sqrt(2) amplified by 2x**2); on [-1, 1] both are 2 ULP-scale (2.18 / 1.56)` |
+| `0x13C3` | `GELU tanh approximation versus the erf form` | `GELU_tanh(x) = (1/2)*x*(1 + tanh(sqrt(2/pi)*(x + 0.044715*x**3))): max abs difference to the erf form 4.73e-04 at x = -2.6989 (about 4.7e-4), relative difference up to 0.986 at x = -6 in the tail; one tanh instead of one erf and one polynomial; error does not shrink with a better tanh kernel` |
+| `0x13C4` | `GELU sigmoid approximation` | `GELU_sig(x) = x*sigmoid(1.702*x): max abs difference to the erf form 2.03e-02 at x = -2.2704, relative difference up to 3.72e+04 at x = -6; about 43 times worse in absolute error than the tanh form` |
+| `0x13C5` | `Derivative of GELU: erf form versus tanh form` | `d/dx GELU = Phi(x) + x*phi(x) (formula checked by central differences: max difference 1.05e-10 on [-8, 8]); the derivative of the tanh form differs from the erf-form derivative by up to 8.68e-04 (abs): the training-time gradient of the tanh approximation is the gradient of a different function; kernel sharing: phi(x) = exp(-x**2/2)/sqrt(2*pi) and erfc come from the same Gaussian evaluation` |
+| `0x13C6` | `Fusion of the GELU chain` | `0.5*x*(1 + erf(x/sqrt(2))) compiles to one loop body: scale, A&S or polynomial erf (one exp, one reciprocal in the A&S form), add, two multiplies; no intermediate vector leaves registers; the exp(-x**2/2) needed by the derivative is the same Gaussian factor and is computed once when the backward is fused with the forward` |
+
+---
+
+## Part 539 — Function-value kernels, part 4: log1p, expm1, softplus, logit and sigmoid stable forms, double-precision reduction constants, special-input and branchless blend plans
+
+### 539.1 log1p, expm1, softplus, logit and sigmoid: cancellation hazards and stable forms
+
+#### 539.1.1 log1p and expm1 from ln and exp (Kahan corrections)
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0710` | `log1p(x) = ln(1 + x) (naive) versus the correction form` | `naive loses everything below 2**-24: relative error 1.0 (result 0) for x < 6e-8 on [1e-8, 1], 1.68e+07 ULP at the worst point; Kahan form u = fl(1 + x), log1p(x) = ln(u) + (x - (u - 1))/u (and x when u = 1): 1.02 ULP on [1e-8, 1] and 1.44 ULP on [-0.99999, -1e-8] (correctly rounded ln as component)` |
+| `0x0711` | `expm1(x) = exp(x) - 1 (naive) versus the Kahan form` | `naive: relative error 1.0 (result 0) below 6e-8 and 1.68e+07 ULP on [1e-8, 1]; Kahan form u = exp(x): expm1(x) = (u - 1)*x/ln(u) (x when u = 1, u when u = inf, -1 when u - 1 = -1): 1.86 ULP on [1e-8, 1] and 1.44 ULP on x in [-16, -1e-8]` |
+| `0x0712` | `Derivatives of log1p and expm1` | `d/dx log1p(x) = 1/(1 + x) (u = fl(1 + x) from the value kernel, no second addition); d/dx expm1(x) = expm1(x) + 1 = exp(x) (use u from the kernel instead of adding 1 to the cancelling value)` |
+
+#### 539.1.2 Logistic-type functions
+
+| ID | Expression | Statement (ULP = float32 emulation with FMA, error against float64 math.* in float32 ULP of the true value, maximum over 6000-20000 grid or random inputs: a lower bound of the worst case) |
+|:---|:---|:---|
+| `0x0713` | `softplus(x) = ln(1 + e**x) (naive) versus max(x, 0) + log1p(e**-abs(x))` | `naive: exactly 0 for x < -16.64 (true e**x = 2.061e-09 at x = -20), 16262 ULP on [-10, 0], inf for x > 88.72 (x = 89 gives inf); stable form: 0.99 ULP on [-30, -10], 1.35 ULP on [-10, 0], 1.26 on [0, 10], 0.50 on [10, 80]; d/dx softplus = sigmoid(x)` |
+| `0x0714` | `logit(p) = ln(p/(1 - p)) (naive) versus log1p form` | `naive near p = 0.5: 2875 ULP on [0.3, 0.7] (ln of a number near 1); stable logit = log1p((2p - 1)/(1 - p)) (2p - 1 and 1 - p exact for p in [0.25, 1]): 2.26 ULP; d/dp logit = 1/(p*(1 - p)) (use (1 - p) exact, one reciprocal)` |
+| `0x0715` | `sigmoid(x) = 1/(1 + exp(-x)) with the clamped exp kernel` | `2.42 ULP on [-20, 20]; rounds to 1.0f from x = 17.3288 (exp(-x) < 2**-25 = 2.98e-8) and underflows toward e**x for x < -87.3 (subnormal range); for x < 0 the two-branch form exp(x)/(1 + exp(x)) avoids the loss of 1 + exp(-x) rounding at x > 17; d/dx sigmoid = s*(1 - s) is unstable in the tails (see the hyperbolic derivative rows)` |
+
+### 539.2 Double-precision reduction constants (hi/lo splits, verified against 60-digit pi and ln 2)
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x0716` | `ln(2) hi/lo for float64 exp` | `LN2_HI = 6.93147180369123816490e-01 (bit pattern 0x3fe62e42fee00000, 21 trailing zero bits so 32 significant bits and k*LN2_HI exact for abs(k) < 2**20), LN2_LO = 1.90821492927058770002e-10 (0x3dea39ef35793c76); ln(2) - LN2_HI - LN2_LO = 1.16e-26 (verified against 60-digit ln 2)` |
+| `0x0717` | `pi/2 three-stage split for float64 sin and cos (fdlibm constants)` | `pio2_1 = 1.57079632673412561417e+00 (33 significant bits, 22 trailing zero bits), pio2_1t = 6.07710050650619224932e-11; pio2_2 = 6.07710050630396597660e-11, pio2_2t = 2.02226624879595063154e-21; pio2_3 = 2.02226624871116645580e-21, pio2_3t = 8.47842766036889956997e-32; residuals pi/2 - pio2_1 - pio2_1t = 3.52e-27; - pio2_2 - pio2_2t = 1.01e-37; with the third stage 7.40e-49 (verified against 60-digit pi)` |
+| `0x0718` | `Constant-pool structure for the float32 reduction constants` | `float32: ln(2) 2 constants (355/512 and -2.12194440e-4), pi/2 3 constants (0x3fc90fda, 7.54978941586159635e-8, 5.39030252995776476e-15), 2/pi and log2(e) one constant each; float64: 2 and 3 pairs as above; a constant pool of 64-byte aligned broadcast vectors (one cache line per vector register of 512 bits) serves all kernels of one profile` |
+
+### 539.3 Special inputs and branchless blend plans for the elementary kernels
+
+| ID | Expression | Statement |
+|:---|:---|:---|
+| `0x0719` | `exp at the special inputs (clamped kernel)` | `exp(0) = 1 (exact), exp(1) = 2.71828175 versus 2.71828183, exp(-inf) = 0, exp(+inf) = 2.4061436e+38 (the clamp turns +inf into 88.3762626647949, true value inf); an overflow mask x > 88.72283905206835 -> +inf (and x < -103.9721 -> 0) after the kernel repairs exp(+inf) and the early saturation` |
+| `0x071A` | `Overflow blend of exp` | `result = blend(blend(kernel(x), 0, x < -103.9721), +inf, x > 88.72283905206835); two compares and two blends; NaN lanes: ordered compares are false so the NaN reaches the kernel and must survive (see the clamp-order rule): unordered mask or explicit isnan blend` |
+| `0x071B` | `Domain mask plan for ln` | `x < 0 -> NaN, x = 0 -> -inf, x = +inf -> +inf, NaN -> NaN, denormal (bits < 0x00800000) -> scale by 2**24 and subtract 24 from e; four compares plus blends or one fpclass mask (AVX-512 vfpclassps); the bit-trick kernel alone returns -88.03 for 0` |
+| `0x071C` | `Domain masks for asin, acos, acosh, atanh` | `abs(x) > 1 -> NaN for asin/acos/atanh, x < 1 -> NaN for acosh: 1 - x**2 < 0 or x - 1 < 0 makes sqrt return NaN without a compare, atanh(abs(x) > 1) gives log of a negative or NaN; abs(x) = 1 gives +-inf through the division 1 - x = 0 (atanh) or atan(inf) = pi/2 (asin)` |
+| `0x071D` | `Blend instead of branch: cost model` | `a masked blend evaluates both paths for every lane: cost = path 1 + path 2 + 1 compare + 1 blend; skip a path with one movemask/kortest when its mask is all false or all true (profitable when the probability that the whole vector agrees exceeds the path cost ratio); typical splits: erf regimes at abs(x) = 1 and 3.9193, tanh at 0.25 and 9.011, sinh at 0.25, J0 at 7.53, lgamma at z0 = 3.73` |
+| `0x071E` | `tan near its poles` | `tan = sin/cos needs no mask: cos(f32(pi/2)) = -4.37e-8 gives tan = -2.29e7 in float32 (the pole is at an irrational point, never hit exactly); error stays 1.6-2.6 ULP because sin and cos each have 1.5 ULP and the quotient adds rounding` |
+| `0x071F` | `Stable choices by interval for the inverse functions (float32, measured)` | `asinh: log1p form (naive acceptable from abs(x) >= 0.52); acosh: log1p(t + sqrt(t*(t + 2))) always; atanh: log1p form (naive acceptable from 0.45); acos: 2*atan(sqrt((1 - x)/(1 + x))) always; acot, asec, acsc, acoth, asech, acsch: forms in x directly, never through 1/x followed by the plain inverse near the singular point` |

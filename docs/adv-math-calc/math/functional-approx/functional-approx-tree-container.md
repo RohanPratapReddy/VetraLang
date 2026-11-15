@@ -1,7 +1,7 @@
 # FUNCTIONAL APPROXIMATION TREE CONTAINER — `FunctionalApproxTree` (`$std::tree::functional_approx`) : A FROZEN, ASYNC-ACCESSIBLE TREE OF NON-POLYNOMIAL, NON-TRIGONOMETRIC APPROXIMATION METHODS OVER `functional-approx.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::functional_approx` of the **`std-graph-tree`** package (`$default` scope), complementing `$std::tree::series`, `$std::tree::sequence`, the integral tree and the transform trees.
-- **NOTE**: Its leaves are **exactly the 2780 entries** of [`functional-approx.md`](./functional-approx.md) (1128 table rows + 1652 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 2851 entries** of [`functional-approx.md`](./functional-approx.md) (1193 table rows + 1658 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 - **NOTE**: Error codes `E8341..E8348` are an unused range chosen for this container (the neighbouring containers use `E8101..E8338`); the spelling is a **PENDING CONVENTION** until the error documents list it.
 
@@ -12,12 +12,12 @@ Answers *"given a function, operator, kernel, transform or inverse problem, whic
 
 ```mermaid
 flowchart LR
-    CAT["functional-approx.md<br/>(2780 entries)"] --> BLD["FunctionalApproxTreeBuilder"] --> VFAP[".vfap (mmap, CRC32C)"] --> TREE["FunctionalApproxTree"] --> EMIT["FunctionalApproxEmitter / ErrorModel"]
+    CAT["functional-approx.md<br/>(2851 entries)"] --> BLD["FunctionalApproxTreeBuilder"] --> VFAP[".vfap (mmap, CRC32C)"] --> TREE["FunctionalApproxTree"] --> EMIT["FunctionalApproxEmitter / ErrorModel"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **24 Parts**, **120 Chapters**, **225 Groups**, **2780 Leaves** (1652 rules + 1128 rows), **370 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **48084 B (~47.0 KiB)**; Cold (Tier 4) = 16N: 44480 B.
+- 4 levels below root: **25 Parts**, **131 Chapters**, **240 Groups**, **2851 Leaves** (1658 rules + 1193 rows), **397 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **49594 B (~48.4 KiB)**; Cold (Tier 4) = 16N: 45616 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -217,17 +217,29 @@ $export: {
 | P24.C03 | Koopman And DMD Supplementary Rules | 2746 | 2758 | 12 |
 | P24.C04 | Regularisation Supplementary Rules | 2758 | 2774 | 16 |
 | P24.C05 | Flow And Manifold Supplementary Rules | 2774 | 2780 | 6 |
+| **P25** | **FUNCTION-VALUE KERNELS: POLYNOMIAL, RATIONAL AND TABLE METHODS, RANGE REDUCTION, RECIPROCAL ESTIMATES, ACCURACY CLASSES AND VECTORISED SPECIAL FUNCTIONS** | 2780 | 2851 | 71 |
+| P25.C01 | Polynomial kernels for function values: Taylor, Chebyshev, minimax and the error laws | 2780 | 2797 | 17 |
+| P25.C02 | Rational (Pade) value kernels | 2797 | 2802 | 5 |
+| P25.C03 | Range reduction methods and when each is needed | 2802 | 2810 | 8 |
+| P25.C04 | Table-driven methods: Tang, Gal accurate tables, in-register tables, piecewise interpolation | 2810 | 2817 | 7 |
+| P25.C05 | Piecewise approximation and tables for 8-bit and 16-bit types | 2817 | 2821 | 4 |
+| P25.C06 | Reciprocal estimate plus Newton refinement | 2821 | 2828 | 7 |
+| P25.C07 | Branchless domain splitting by masks | 2828 | 2832 | 4 |
+| P25.C08 | ULP accuracy classes and cost | 2832 | 2836 | 4 |
+| P25.C09 | FMA contraction and reproducibility | 2836 | 2839 | 3 |
+| P25.C10 | Vectorised special-function strategies | 2839 | 2845 | 6 |
+| P25.C11 | Kernel recipes by target type (selection rules) | 2845 | 2851 | 6 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `functional-approx.md`, 3445 lines, SHA-256 `6176f6d6d1d71d478018bad5c4913d1691bf29a117fcbda78aae6d0f025a9921` |
-| Table rows parsed | 1128 |
-| Rule lines parsed | 1652 |
-| **Leaves emitted below** | **2780** |
-| Source pipe-lines accounted for | 1372 = 1128 rows + 1652 rule rows + 47 header rows + 47 separator rows |
+| Source file | `functional-approx.md`, 3566 lines, SHA-256 `657be90fa63d0297fb958fe6f6481ad5d05dfd8318856d966d54eeac7e28130a` |
+| Table rows parsed | 1193 |
+| Rule lines parsed | 1658 |
+| **Leaves emitted below** | **2851** |
+| Source pipe-lines accounted for | 1463 = 1193 rows + 1658 rule rows + 57 header rows + 57 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 2780 of 2780 |
+| Entries present in the output | 2851 of 2851 |
 
 ## 16.2 Reading the catalog
 
@@ -4030,6 +4042,161 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 2777 | `484583ff` | `Rule` | `Mobius Transformation On The Circle` | `for the disc automorphism phi_a(z) = (z - a)/(1 - conj(a)*z), abs(a) < 1, the derivative on the unit circle is abs(phi_a'(e**(i*theta))) = (1 - abs(a)**2)/abs(1 - conj(a)*e**(i*theta))**2 (the Poisson kernel), a one parameter flow layer for circular data` |
 | 2778 | `91ce30ce` | `Rule` | `Circular Spline Flows (Rezende et al. 2020)` | `monotone rational quadratic spline maps of the circle (periodic derivatives, identical end values) are diffeomorphisms of the circle and compose with Mobius layers for directional data` |
 | 2779 | `f625f095` | `Rule` | `Additive Logistic Transform` | `x_i = e**(y_i)/(1 + sum_(j<K) e**(y_j)) for i < K and x_K = 1/(1 + sum_j e**(y_j)) maps R**(K-1) to the open simplex with Jacobian determinant prod_(i=1..K) x_i (Aitchison)` |
+
+
+### Part P25 — FUNCTION-VALUE KERNELS: POLYNOMIAL, RATIONAL AND TABLE METHODS, RANGE REDUCTION, RECIPROCAL ESTIMATES, ACCURACY CLASSES AND VECTORISED SPECIAL FUNCTIONS  (leaves 2780..2850)
+
+
+#### P25.C01 Polynomial kernels for function values: Taylor, Chebyshev, minimax and the error laws  (leaves 2780..2796, 17 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **Error laws** | |
+| 2780 | `518bc42c` | `Row` | `Taylor remainder law for a kernel` | `degree-d Taylor of exp on [-a, a], a = ln(2)/2: remainder bound a**(d+1)/(d+1)! = 5.16e-09 at d = 7, the relative error at r = -a is 7.03e-09 (the factor 1.36 = exp(a)-class growth between the bound and the relative error at the left end): Taylor error scales like a**(d+1)` |
+| 2781 | `92a40d21` | `Row` | `Chebyshev minimax error law` | `for an entire function with f**(d+1) close to f on [-a, a] the minimax relative error of degree d is E_d = a**(d+1)/((d+1)! * 2**d): for exp, a = ln(2)/2, d = 3, 5, 7, 9, 11 law/Remez = 1.005 / 1.004 / 1.003 / 1.002 / 1.002: agreement to 0.3 percent (Remez d = 7: 4.02e-11, law 4.03e-11)` |
+| 2782 | `ded5b85f` | `Row` | `Minimax error law for odd functions` | `sin on [-pi/4, pi/4], odd degree 7 (best degree-8 polynomial): law a**9/(9!*2**8) = 1.22e-09 absolute, 1.73e-09 relative to sin(a); measured relative minimax 3.24e-09 (law within a factor 1.9: for odd target the weight 1/sin makes the relative error larger than the absolute law)` |
+| 2783 | `849d8991` | `Row` | `Equioscillation (Chebyshev alternation theorem)` | `the best degree-d approximation has an error curve touching +E and -E alternately at d + 2 points; verified for exp d = 5: 7 alternation points of 7; Remez exchange converges quadratically (the reference points move to the extrema of the error each round)` |
+| 2784 | `da42c239` | `Row` | `Interval-halving factor` | `halving the reduced interval multiplies the minimax error by 2**-(d+1): exp d = 5, a = ln(2)/2 versus a = ln(2)/4: 7.49e-08 versus 1.17e-09, ratio 63.8 (2**6 = 64)` |
+| | | | **Taylor versus Chebyshev versus minimax** | |
+| 2785 | `512e58b0` | `Row` | `Chebyshev-node interpolation versus minimax` | `relative error ratio Chebyshev interpolant / minimax for exp on [-ln2/2, ln2/2]: d=3: 1.33, d=4: 1.35, d=5: 1.36, d=6: 1.36, d=7: 1.37, d=8: 1.37, d=9: 1.39; sin odd degrees 5, 7, 9: 1.050, 1.051, 1.052: interpolation at Chebyshev points is within 1.4 times of the optimum and needs no iteration` |
+| 2786 | `faf91094` | `Row` | `Taylor versus minimax penalty` | `exp on [-ln2/2, ln2/2]: Taylor/minimax error ratio d=3: 11, d=5: 43, d=7: 175, d=9: 704; sin odd degrees 5, 7, 9: 34, 136, 544: Taylor needs about 2 more degrees than minimax for the same accuracy` |
+| 2787 | `7d2a8a7f` | `Row` | `Chebyshev economisation of a Taylor polynomial` | `Taylor degree 12 of exp on [-a, a] economised (higher Chebyshev terms dropped) to degree 5, 6, 7, 8: relative error 1.04e-07, 2.59e-09, 5.61e-11, 1.08e-12 versus minimax 7.49e-08, 1.86e-09, 4.02e-11, 7.74e-13: economisation is within 1.4 of minimax and avoids Remez` |
+| | | | **Degree selection by target accuracy (minimax degree of the reduced-range kernel)** | |
+| 2788 | `a0d14786` | `Row` | `Target 2**-8 (bfloat16 significand) and 2**-11 (float16)` | `minimax degree of the kernel: exp 2 / 3, sin (odd) 3 / 3, cos (even) 2 / 4, ln(1 + r) 3 / 4, atan on [0, tan(pi/8)] (odd) 3 / 5; each pair is (2**-8, 2**-11)` |
+| 2789 | `db9027dc` | `Row` | `Target 2**-24 (float32) and 2**-53 (float64)` | `minimax degree: exp 6 / 11, sin (odd) 7 / 13, cos (even) 6 / 12, ln(1 + r) 9 / 20, atan on [0, tan(pi/8)] (odd) 9 / 21, atan on [0, 1] 17 / 39, erf (odd, [0, 1]) 11 / 23, sinh (odd, [0, 1]) 7 / 13; each pair is (2**-24, 2**-53)` |
+| 2790 | `435b1c20` | `Row` | `Taylor degree for the same targets (2**-24 / 2**-53)` | `exp 7 / 13, sin 9 / 15, cos 8 / 16, ln(1 + r) 16 / 38, atan on [0, tan(pi/8)] 15 / 37, erf 19 / 33; atan on [0, 1] has no Taylor kernel (ratio 1 at the endpoint)` |
+| 2791 | `21de90a7` | `Row` | `Degree selection rule` | `smallest d with E_d <= 2**-p * safety, p = target bits (8, 11, 24, 53); for the exp-type law d is the least integer with a**(d+1)/((d+1)! 2**d) <= 2**-p; the target must leave room for evaluation rounding (kernel ULP at degree 7: 0.77 against polynomial error 4.02e-11)` |
+| | | | **Structure, weights and coefficient rounding** | |
+| 2792 | `41ca4a8f` | `Row` | `Fixed leading coefficients (1 + r + r**2*P)` | `forcing exp(0) = 1 and slope 1 costs accuracy: degree 7: constrained minimax 1.08e-09 versus free minimax 4.02e-11 (27 times); degree 6: 5.13e-09, degree 8: 3.52e-12; sin = r + r**3*P (degree 7): constrained 3.79e-09 versus free 3.24e-09 (1.17 times); cos = 1 - r**2/2 + r**4*P (degree 8): constrained 1.16e-10` |
+| 2793 | `4917158e` | `Row` | `Relative versus absolute weight` | `exp degree 7 on [-ln2/2, ln2/2]: absolute-error minimax has relative error 5.72e-11, relative-error minimax 4.02e-11 (factor 1.42); floating-point kernels need the relative weight 1/f` |
+| 2794 | `6f2a3376` | `Row` | `Rounding the coefficients to float32` | `free degree-7 exp minimax 4.02e-11 becomes 1.98e-09 after rounding every coefficient to float32 (49 times worse: rounding at 2**-24 relative on coefficients near 1, 1, 0.5 dominates); coefficients should be fitted with the rounding in the loop or the leading terms kept exact (constrained structure: Cephes set 1.10e-09 in float64)` |
+| 2795 | `9c1ace24` | `Row` | `Even and odd structure` | `sin(r) = r*q(r**2), cos(r) = c(r**2): degree-7 sine uses 4 coefficients in t = r**2 and one multiply by r, half the multiplies of a general degree-7 polynomial; error is measured on the weight 1/(q) so that the relative error of the function equals that of q` |
+| 2796 | `6bd2e3cd` | `Row` | `Scheme choice, depth model` | `Horner d FMAs in one chain (4*d cycles at latency 4), Estrin ceil(log2(d+1)) FMA levels: degree 7: 28 versus 12 cycles (15 on two pipes, list-scheduled), degree 15: 60 versus 16 (23 on two pipes); Estrin changes the rounding (differs from Horner on 34.3 percent of inputs by up to 2 ULP)` |
+
+
+#### P25.C02 Rational (Pade) value kernels  (leaves 2797..2801, 5 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2797 | `c6cf113d` | `Row` | `Pade [m/m] of exp: coefficients and error constant` | `p_k = (2m - k)! m!/((2m)! k! (m - k)!), q_k = (-1)**k p_k; error constant (m!)**2/((2m)!*(2m+1)!) * x**(2m+1): max relative error on [-ln2/2, ln2/2] measured / constant formula: m=2: 6.99e-06 / 6.94e-06; m=3: 5.99e-09 / 5.96e-09; m=4: 2.85e-12 / 2.84e-12; m=5: 1.11e-15 / 8.61e-16 (m = 5 limited by double rounding)` |
+| 2798 | `fae0490c` | `Row` | `Pade versus minimax polynomial at equal FMA count` | `[3/3] (6 FMAs + 1 division) gives 5.99e-09, Taylor degree 6 gives 1.61e-07, minimax degree 6 1.86e-09: for the entire function exp the rational form beats Taylor but not minimax of the same operation count; rational kernels pay off for functions with poles, saturation or branch points (tanh, erf tails, atan, gamma ratios)` |
+| 2799 | `7b18f4cb` | `Row` | `Lambert continued fraction for tanh` | `tanh(x) = x/(1 + x**2/(3 + x**2/(5 + x**2/(7 + ...)))): truncated at depth n the max relative error is (n = 3, 4, 5, 6, 8) on [0, 1]: 6.24e-06, 6.16e-08, 4.25e-10, 2.15e-12, 4.44e-16; on [0, 3]: 5.23e-03, 4.02e-04, 2.24e-05, 9.44e-07, 8.19e-10` |
+| 2800 | `dd1fe83b` | `Row` | `Estrin on numerator and denominator` | `numerator and denominator trees are independent: depth ceil(log2(m+1)) each, then one division; critical path = Estrin depth + division latency, versus d_num or d_den FMAs for Horner; total issue slots 2m + (powers) + 1 division` |
+| 2801 | `a09cc5ae` | `Row` | `Division inside a rational kernel` | `replace the final division by a reciprocal estimate plus Newton step when the kernel target is 3 ULP or looser (rcp14 plus one step: 1.03 ULP, rcpps plus one step: 3.25 ULP), keep the true division for the 1 ULP class` |
+
+
+#### P25.C03 Range reduction methods and when each is needed  (leaves 2802..2809, 8 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **Additive reduction with exact multiples (Cody-Waite)** | |
+| 2802 | `e65963a4` | `Row` | `Cody-Waite exactness condition` | `x - k*C with C = C1 + C2 + C3: each C_i must have at most p - ceil(log2(kmax)) significant bits so that k*C_i is exact without FMA (p = 24 or 53); with FMA the products are exact for any C_i and only the partial differences need care; ln(2) float32: C1 = 355/512 (9 bits, kmax 2**15); float64: C1 has 32 bits (kmax 2**20)` |
+| 2803 | `83603363` | `Row` | `Residual of the splits` | `ln(2) float32 (2 parts): 1.65e-12; ln(2) float64 (2 parts): 1.16e-26; pi/2 float32 (1, 2, 3 parts): 7.55e-08, 5.39e-15, 3.28e-22; pi/2 float64 (fdlibm pio2_1 + tail, two stages, three stages with tails): 3.52e-27, 1.01e-37, 7.40e-49` |
+| 2804 | `fb6ff568` | `Row` | `Parts needed versus argument size, float32 (measured)` | `sin kernel max ULP: one part: 1297 (x in [0.01, pi]); two parts: 1.28-1.49 for random x up to 1e4, 27 and 74 ULP on [1e4, 1e5], [1e5, 1e6], and 1954 ULP on adversarial k <= 1e3; three parts: 1.28-1.49 ULP for random x up to 1e6, 0.99 ULP adversarial for k <= 1e3 and 1.39 for k <= 1e5, but 93 ULP for k in [1e5, 4e6]: three parts are a valid kernel to abs(x) about 1.6e5` |
+| 2805 | `e8f0333d` | `Row` | `Parts needed versus argument size, float64 (plain products, my own scheme: r = ((x - k*P1) - k*P2) - k*P3, x = nearest double to k*pi/2)` | `relative error of r: one part 1.0e+08 (k <= 1e3), two parts 9.5e-02, three parts 4.0e-12; k about 1e6: 1.2e+08, 3.6e-02, 2.8e-12; k about 1e9: three parts 398: plain three parts without tails are no longer accurate near multiples of pi/2 beyond k about 1e6 and fail at 1e9, where Payne-Hanek is required` |
+| 2806 | `b9472b4d` | `Row` | `Reduction error budget` | `exp: absolute error of r is the relative error of the result (float32 CW: 1.50e-08 versus single constant 2.42e-07); sin and cos near their zeros need the relative accuracy of r, so the tail words (pio2_1t, pio2_2t, ...) are required there, not only the extra parts` |
+| | | | **Payne-Hanek and exponent/mantissa split** | |
+| 2807 | `abb333a2` | `Row` | `Payne-Hanek window` | `x = mant*2**ex, t = x*(2/pi) with 2/pi stored to ex + W fractional bits: absolute error of the fraction below mant*2**-W < 2**(p-W); relative error of r = distance-to-multiple^-1 times that: float32 inputs nearest a multiple of pi/2 (distance 2**-25 .. 2**-26): W = 48: 3.04e+00, 64: 4.26e-05, 80: 5.13e-10, 96: 1.02e-14, 128: 2.56e-24; W = p_in + guard(25) + p_out = about 73 bits for float32` |
+| 2808 | `6bf5340c` | `Row` | `Exponent and mantissa split for logarithms` | `bits(x) - bits(sqrt(2)/2) shifted gives e, masking gives m in [sqrt(2)/2, sqrt(2)): float32 constant 0x3f3504f3, float64 constant 0x3fe6a09e667f3bcd (the bit patterns of the float values of sqrt(2)/2); verified on 3e5 float32 normals` |
+| 2809 | `2773a870` | `Row` | `Reciprocal reduction for atan, asin and friends` | `atan(x) = pi/2 - atan(1/x) (x > 0) and atan(z) = pi/4 + atan((z - 1)/(z + 1)) shrink [0, inf) to [0, tan(pi/8)]: degree 17 on [0, 1] versus degree 9 on [0, 0.41421356] for 2**-24, degree 39 versus 21 for 2**-53` |
+
+
+#### P25.C04 Table-driven methods: Tang, Gal accurate tables, in-register tables, piecewise interpolation  (leaves 2810..2816, 7 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2810 | `4b00a1bd` | `Row` | `Tang table-driven exp, degree and table size law` | `exp(x) = 2**m * T[j] * exp(r), abs(r) <= ln(2)/(2N), T[j] = 2**(j/N); minimax relative error E_d(N) = (ln(2)/(2N))**(d+1)/((d+1)! * 2**d): N=64, d=5: law 1.09e-18 versus Remez 1.09e-18; N=128, d=4: 7.58e-17 versus 7.58e-17; N=32, d=2: 5.29e-08 versus 5.29e-08; N=8, d=3: 1.83e-08 versus 1.83e-08` |
+| 2811 | `03aab374` | `Row` | `Smallest N for a given degree (minimax, relative error below the target)` | `float64 (2**-53): d = 2: N = 32768; d = 3: N = 1024; d = 4: N = 128; d = 5: N = 64; float32 (2**-24): d = 1: N = 1024; d = 2: N = 32; d = 3: N = 8; d = 4: N = 4` |
+| 2812 | `a1bd8252` | `Row` | `Table budget` | `bytes = N * sizeof(T): float64 N = 128 -> 1 KiB (degree 4), N = 64 -> 512 bytes (degree 5), N = 1024 -> 8 KiB (degree 3); one dependent load after the index extraction; for float32 N = 8, 16, 32 (32, 64, 128 bytes) fit one or two vector registers and need no memory access` |
+| 2813 | `bfab6298` | `Row` | `Gal accurate tables` | `choose each table abscissa x_j + delta_j so that f(x_j + delta_j) lies extremely close to a floating-point number: searching K = 1024 offsets of size 2**-30 for 2**x at x = j/64 (float32 target): mean distance to the float32 grid 0.261 ULP at the plain abscissa, 0.000528 ULP after the search (gain 493 times, 8.9 bits, expected 1/(4K) = 0.000244), max over the 64 entries 0.00439 ULP; the extra bits absorb the table rounding in the final result` |
+| 2814 | `5df41dda` | `Row` | `Piecewise-polynomial law (any function with f**(d+1) proportional to f)` | `N equal segments of 2**x on [0, 1) with degree-d minimax per segment: relative error (ln(2)/(2N))**(d+1)/((d+1)! 2**d), N = (ln(2)/2)/((d+1)! 2**d eps)**(1/(d+1)); for eps = 2**-24: d = 1: N = 710, d = 2: N = 30.8, d = 3: N = 6.0; for eps = 2**-11: d = 1: N = 7.8; for 2**-8: d = 1: N = 2.8 (measured linear: N = 16 gives 1.2e-4 = 13.0 bits, N = 8: 11.0 bits, N = 4: 8.9 bits)` |
+| 2815 | `b50fd15c` | `Row` | `Measured interpolation errors, 2**x on [0, 1)` | `chord / shifted-linear / quadratic-at-Chebyshev-nodes relative error: N=8: 9.39e-04 / 4.90e-04 / 3.50e-06; N=16: 2.35e-04 / 1.20e-04 / 4.30e-07; N=32: 5.86e-05 / 2.96e-05 / 5.34e-08; N=64: 1.47e-05 / 7.37e-06 / 6.64e-09; N=1024 linear: 5.73e-08 / 2.86e-08` |
+| 2816 | `c7dd5884` | `Row` | `In-register lookup table sizes` | `AVX2 vpermps: 8 float entries; AVX-512 vpermps: 16, vpermi2ps/vpermt2ps (two registers): 32; NEON vqtbl4q: 64-byte table; a degree-d interpolation table with N entries holds (d + 1)*N coefficients: linear N = 16 uses 2 zmm registers, quadratic N = 32 uses 6 zmm registers (three two-register lookups); the quadratic 32-entry table reaches 5.34e-08 (24.2 bits), enough for float32 without arithmetic beyond one Horner step` |
+
+
+#### P25.C05 Piecewise approximation and tables for 8-bit and 16-bit types  (leaves 2817..2820, 4 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2817 | `813a32f9` | `Row` | `Full tables` | `8-bit input (int8, fp8): 256 entries; float16 and bfloat16: 65536 patterns, finite 63488 and 65280, 128 KiB of 16-bit results; a full table is exact (correctly rounded) and costs one gather per element` |
+| 2818 | `ef46afaa` | `Row` | `Saturation shrinks the active table` | `float16: exp active on 38370 finite inputs (x in [-17.33, 11.09]), tanh on 35076 (abs(x) < 4.507812), sigmoid on 36946 (abs(x) < 8.320312); bfloat16: exp active on 34178, tanh on 32956 (abs(x) < 3.46875); outside the active range a compare mask returns 0, infinity or +-1` |
+| 2819 | `bc816335` | `Row` | `Piecewise linear for 16-bit floats` | `float16 (11 bits) needs N = 8 minimax-linear segments of 2**x (10.99 bits measured) or N = 16 (13.0 bits); bfloat16 (8 bits) needs N = 4 (8.9 bits); the same tables serve exp, exp2 and, through log2, powers; result rounding adds half a unit of the output format` |
+| 2820 | `8759298f` | `Row` | `Polynomial alternative for 16-bit floats` | `minimax degree for relative error below 2**-11: exp 3, sin 3, cos 4, ln(1 + r) 4, atan on [0, tan(pi/8)] 5; below 2**-8: 2, 3, 2, 3, 3: the kernel for 16-bit floats is a 3 to 5 term polynomial evaluated in float32` |
+
+
+#### P25.C06 Reciprocal estimate plus Newton refinement  (leaves 2821..2827, 7 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2821 | `80391efd` | `Row` | `Newton step for 1/x` | `y1 = y0*(2 - x*y0), e = 1 - x*y: e1 = e0**2 exactly (exact rational check on 2000 triples: True); bits 11.42 -> 22.83 -> 45.66 from 1.5*2**-12, 14 -> 28 -> 56 from 2**-14, 8 -> 16 -> 32 from 2**-8` |
+| 2822 | `0c52869a` | `Row` | `Goldschmidt division` | `N1 = N0*R0, D1 = D0*R0, R0 = 2 - D0 with D = 1 - e: e1 = e0**2 exactly (checked exactly on 500 random fractions: True); N and D multiply independently (two parallel multiplies per step) at the cost of error propagation that is not self-correcting: the last step is usually a Newton residual correction` |
+| 2823 | `f0e3adb2` | `Row` | `Newton step for x**-1/2` | `y1 = y0*(1.5 - 0.5*x*y0**2): e1 = (3/4)*e0**2 + (1/4)*e0**3 exactly (True); relative error d1 = -(3/2)*d0**2 - (1/2)*d0**3; bits 11.42 -> 22.24 -> 43.9 from 1.5*2**-12` |
+| 2824 | `ea51b050` | `Row` | `Cubic (Halley-type) step for x**-1/2` | `y1 = y0*(1 + e0/2 + (3/8)*e0**2): e1 = (5/8)*e0**3 + (15/64)*e0**4 + (9/64)*e0**5 exactly (True): cubic convergence from 2 extra FMAs, 12 bits -> about 36 bits, one step reaches float32 from 8-bit estimates (8 -> 24)` |
+| 2825 | `65af102c` | `Row` | `Float32 accuracy of estimate plus one step (worst constant-sign estimate error)` | `reciprocal: 1.5*2**-12 estimate: 3.25 ULP (plain form), 2.74 ULP (residual form fma(y0, fma(-x, y0, 1), y0)); 2**-14 estimate: 1.03 / 0.56 ULP; 2**-8 estimate: 256 ULP; two steps from 2**-8: 1.39 ULP; x**-1/2: 4.88 ULP (1.5*2**-12) and 1.46 ULP (2**-14) with one step` |
+| 2826 | `f11d773e` | `Row` | `Steps per target` | `float32: 8-bit estimate 2 steps, 11.4-bit 1 step (about 3 ULP) or 2 (1.4 ULP), 14-bit 1 step, 28-bit 0; float64: 8-bit 3 steps, 11.4-bit 3 steps (2 give 45.7 bits), 14-bit 2 steps, 28-bit 1 step; ARM frecpe/frsqrte are 8-bit (emulated pseudocode: 2**-8.45 and 2**-8.25)` |
+| 2827 | `a05c8364` | `Row` | `Cost trade against division and square root` | `a refined estimate costs one estimate plus 2 (reciprocal) or 3 (rsqrt) FMA-class operations per step; it beats vdivps/vsqrtps in throughput on cores where the divider is not pipelined (not measured here); accuracy: division gives 0.5 ULP, estimate plus residual step 0.56 ULP at best in this emulation` |
+
+
+#### P25.C07 Branchless domain splitting by masks  (leaves 2828..2831, 4 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2828 | `2ed3ad9e` | `Row` | `Mask blend cost model` | `cost = path 1 + path 2 + 1 compare + 1 blend (both paths run for all lanes); an early-out test (movemask or kortest) pays when the probability that all lanes agree exceeds the cost ratio of the skipped path; per-lane predication (AVX-512 opmask, NEON bsl) removes the separate blend` |
+| 2829 | `df2df6c1` | `Row` | `Regime switch points measured in float32` | `naive within 2 ULP from: sinh 0.247, tanh 0.239, asinh 0.516, atanh 0.454; erf saturates at 3.9193, tanh at 9.0110, sigmoid at 17.33; lgamma Stirling (3 terms) from z = 3.73; J0 Hankel from x = 7.53 (float32) and 17.37 (float64)` |
+| 2830 | `a450da8a` | `Row` | `Mask semantics for special values` | `ordered compares are false for NaN, so NaN lanes fall into the default branch; x86 MINPS/MAXPS return the second operand for NaN (so clamp as min(hi, x)); inf, denormals and zero need explicit masks (the bit-trick logarithm returns -88.03 at 0 and -88.02 at 1e-40 where -inf and -92.10 are correct); exp(+inf) through a clamp gives 2.40614e+38` |
+| 2831 | `5af49883` | `Row` | `Reduction branches by integer quadrant` | `quadrant selection by k and 1 (swap) and k and 2 (sign) needs no compare: sin = blend(sin r, cos r, k&1) xor sign(k&2) verified over k in [-20, 20]; the AVX-512 test constant must be 1` |
+
+
+#### P25.C08 ULP accuracy classes and cost  (leaves 2832..2835, 4 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2832 | `c4b31a02` | `Row` | `Class limits in float32 arithmetic (exp kernel, measured)` | `minimax degree d, kernel max ULP: d=2: 23925.68; d=3: 1230.10; d=4: 39.40; d=5: 2.54; d=6: 0.88; d=7: 0.77; the smallest error seen with float32 reduction and polynomial is 0.77 ULP (0.5 from the final multiply plus reduction and polynomial rounding)` |
+| 2833 | `8c4cb17e` | `Row` | `Operation count of the exp kernel by class` | `operations of the structure-free form: round 1 + reduction 2 FMA + Horner d FMA + scale 3 (convert, add bias, shift) + multiply 1 = d + 7: d = 5 (2.54 ULP, the 3.5 ULP class), d = 6 (0.88 ULP), d = 7 (0.77 ULP): the step from the 2.5 ULP to the sub-1 ULP class costs one FMA` |
+| 2834 | `783ee5cd` | `Row` | `Correctly rounded float32 through float64` | `f32(exp(x)) from a float64 evaluation differs from the correctly rounded float32 only through double rounding (probability about 2**-29 per input): 0 mismatches against 50-digit Decimal rounding on 6000 random float32 in [-20, 20]; this gives the 0.5 ULP class when float64 kernels are available (scalar) but doubles lane width cost in SIMD` |
+| 2835 | `6580c12f` | `Row` | `Accuracy class of the naive versus stable forms` | `naive sinh/tanh/asinh/acosh/atanh near their small-argument or near-1 regimes are in the thousands of ULP class: sinh 2281, tanh 906, asinh 1754, acosh 984, atanh 3656, acos 2829 ULP; the stable forms are in the 1-3 ULP class: 1.83, 2.21, 1.38, 1.83, 1.57, 1.31` |
+
+
+#### P25.C09 FMA contraction and reproducibility  (leaves 2836..2838, 3 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2836 | `197ef088` | `Row` | `Contraction changes bits` | `exp kernel with FMA versus separate multiply and add: results differ on 28.2 percent of 50000 random inputs by at most 1 ULP; sine polynomial 1.8 percent; Estrin versus Horner on the same coefficients 34.3 percent: reproducibility needs one fixed association and one fixed contraction choice per profile` |
+| 2837 | `9abb410d` | `Row` | `Cross-ISA reproducibility` | `fused multiply-add is a single-rounding operation specified by IEEE 754-2008: explicit fma kernels give bit-identical results on x86 (FMA3), ARM (fmla) and in software emulation (the emulation used here: exact double product plus one rounding, double-rounding probability about 2**-29 per operation), while compiler contraction of a*b + c is target-dependent and must be disabled or fixed in a reproducible profile` |
+| 2838 | `f0b901cf` | `Row` | `Error not improved by contraction here` | `measured sample maxima: exp kernel 1.21 ULP with FMA and 0.91 ULP without; sine polynomial 0.65 (FMA) and 0.71 (no FMA): contraction reduces the operation count, not necessarily the maximum error` |
+
+
+#### P25.C10 Vectorised special-function strategies  (leaves 2839..2844, 6 leaves)
+
+| ord | key | kind | expression | statement (measured values: float64 or Decimal evaluation of the stated formula, or float32 emulation with FMA, ULP against float64 math.*) |
+|---:|:---|:---|:---|:---|
+| | | | **General** | |
+| 2839 | `379630fc` | `Row` | `Regime split for erf` | `A&S 7.1.26 rational-exponential form gives abs error 1.39e-07 (stated 1.5e-7) but unbounded relative error at 0 and 2.70e-02 at x = 8 for erfc: use an odd polynomial regime (degree 11 for 2**-24 on [0, 1]) plus an exp-based tail regime, blend by mask, skip both when abs(x) >= 3.9193 (float32 saturation)` |
+| 2840 | `080847eb` | `Row` | `Argument splitting for Gaussians` | `exp(-x**2) with x = hi + lo (hi 12 bits): error independent of x (2.44 ULP on [6, 9.3]) versus 62.9 ULP for the rounded square; applies to every kernel of the form exp(-(a*x)**2) (normal pdf, erf tails)` |
+| 2841 | `958fd6e3` | `Row` | `Shift plus asymptotic series (lgamma, digamma)` | `recurrence shift to z >= z0(K) then K asymptotic terms: lgamma z0 = 3.73 (K = 3) and 2.57 (K = 5) for 2**-24, 65.8 and 16.0 for 2**-53; digamma z0 = 4.03 (K = 3) and 2.90 (K = 5), 49.8 and 15.5 for 2**-53; the shift costs a product of up to ceil(z0) factors, one log for the whole product` |
+| 2842 | `76d67f5c` | `Row` | `Work in the log domain` | `beta, binomial and gamma ratios as exp of sums of lgamma values: betaln absolute error 2.30e-05 on [1, 30]**2 (relative error of the result equals it); Gamma = exp(lgamma) loses log2(abs(lgamma)) bits: 243 ULP on [1, 34]; the direct ratio overflows (Gamma(40) = 2.04e+46)` |
+| 2843 | `7462ba74` | `Row` | `Bessel regime split` | `I0: two polynomial regimes at abs(x) = 3.75 (error 3.29e-08, 1.84e-07); J0: series/rational for x < x0 and Hankel asymptotic with the sincos kernel above x0 = 7.53 (float32) or 17.37 (float64); the power series loses log10(max term) digits (678 at x = 10, 1.9e+15 at x = 40)` |
+| 2844 | `761f3f48` | `Row` | `Activation functions as kernels` | `GELU via erfc keeps relative accuracy where 1 + erf cancels (41 ULP versus relative error 1 on [-6, -3]); tanh form differs from the erf form by 4.73e-04 absolute; softplus = max(x, 0) + log1p(exp(-abs(x))), logit by log1p, sigmoid derivative as e/(1 + e)**2: stable forms measured at 1-3 ULP against 1e3-1e7 ULP for the naive forms` |
+
+
+#### P25.C11 Kernel recipes by target type (selection rules)  (leaves 2845..2850, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 2845 | `5c565e77` | `Rule` | `Kernel Recipe bfloat16 and float16` | `relative target 2**-8 / 2**-11: table-free minimax polynomial of degree 2-3 (exp 2 / 3, sin 3 / 3, cos 2 / 4, ln(1 + r) 3 / 4) evaluated in float32 after reduction, or a 4 / 8 / 16 entry in-register table with one linear FMA (N = 4 gives 8.9 bits, N = 8 11.0 bits, N = 16 13.0 bits for 2**x); full 128 KiB table when the active range is the whole type (float16 exp active on 38370 inputs)` |
+| 2846 | `1a4822c8` | `Rule` | `Kernel Recipe float32 SIMD` | `reduction by Cody-Waite (2 parts for ln 2, 3 parts for pi/2 up to abs(x) about 1.6e5, Payne-Hanek above), minimax or constrained-minimax polynomial of degree 6-7 (0.77-0.88 ULP) or degree 5 for the 2.5 ULP class, Horner for 1 ULP-class sine/cosine in r**2, Estrin when latency matters (degree 7: 28 versus 12 cycles in the model), reciprocal by rcp14 plus one residual step (0.56 ULP) or division` |
+| 2847 | `734077ce` | `Rule` | `Kernel Recipe float64: Tang table N = 128 with degree 4 (1 KiB) or N = 64 with degree 5 (512 bytes) for exp; pure polynomial degree 11 (minimax) with Estrin for exp, odd degree 13 for sin, degree 20 for ln(1 + r) on the sqrt(2) range, degree 21 for atan on [0, tan(pi/8)]; three-stage Cody-Waite with tail words up to k about 1e6, Payne-Hanek beyond; rcp14 plus two steps for reciprocals (14` | `28 -> 56 bits)` |
+| 2848 | `c5d6c04a` | `Rule` | `Kernel Recipe cancellation-prone families` | `sinh, tanh, asinh, atanh, acosh, log1p, expm1, softplus, logit, acos, acot, asec: use expm1/log1p/atan forms in the argument itself (measured 1-3 ULP against 1e3-1e7 ULP for the naive composition); overflow windows (sinh/cosh above 88.72, asinh above 1.8e19, tanh above 44.36 for exp(2x)) are blended with the asymptotic forms` |
+| 2849 | `cfb10d58` | `Rule` | `Kernel Recipe special-function regimes` | `erf: odd polynomial then exp tail, saturate at 3.9193 (float32); Gaussian: split argument; lgamma and digamma: shift to z0(K) then K asymptotic terms, log of the shift product once; Bessel: series or rational below x0, Hankel asymptotic above (7.53 float32, 17.37 float64); beta, binomial: log domain; GELU: erfc form` |
+| 2850 | `3659b8c0` | `Rule` | `Kernel Recipe reproducibility` | `one explicit fma pattern and one association (Horner or Estrin) per kernel and profile, contraction by the compiler disabled; constants as hex bit patterns; the exp kernel changes on 28 percent of inputs between fused and unfused evaluation, so a profile must name the choice` |
 
 
 # 17. REGENERATION
