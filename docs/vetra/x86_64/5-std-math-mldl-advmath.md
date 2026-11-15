@@ -3,7 +3,7 @@
 - **NOTE**: x86-64-only conversion table for every document of [`../../std/math/`](../../std/math/std-math-library.md) (17), [`../../std/ml-dl/`](../../std/ml-dl/std-ml-library.md) (15) and [`../../adv-math-calc/`](../../adv-math-calc/calculus/grad/gradient-tree-container.md) (48: 23 tree containers, 23 catalogs, 2 supporting documents). It deepens the multi-architecture table [`../vetra-bootstrap-tables-std-math-mldl.md`](../vetra-bootstrap-tables-std-math-mldl.md) for x86-64 only and does not copy its other columns. Index: [`0-index.md`](0-index.md); language-construct table: [`1-seed-contract.md`](1-seed-contract.md).
 - **NOTE (phase 0)**: phase 0 is the Stage-0 assembly host compiler plus `Vetra-0` ([`../vetra-asm-self-hosting-bootstrap.md`](../vetra-asm-self-hosting-bootstrap.md) §3, §15, §16). `Vetra-0` has no floating point (§2.2), so NONE of the 80 rows has a phase-0 presence; every row says so and names the smallest x86-64 primitive its first use needs. Platform baseline: [`../vetra-bootstrap-arch-x86-64.md`](../vetra-bootstrap-arch-x86-64.md) (register roles §1.1, syscalls §2.1.1, AVX-512/AMX §5, memory model §6).
 - **NOTE (PROVISIONAL)**: the 48 `adv-math-calc` rows (numbers 33-80) are PROVISIONAL. That tree is owner-managed and locked (another session is editing it); it was read, never modified, and the rows are revised when the owner unlocks it. Gap G6 lists inconsistencies already visible in it.
-- **NOTE (conventions)**: `$xxx` syntax; Apache-2.0; assembly only in `asm` fences (Intel syntax, `#` comments, GNU `as --64`); the snippets of Section 5 were assembled and, where the host CPU allows, executed against C references (bignum, reductions, CRC32C, perfect-hash lookup, FNV-1a, wide multiply, Horner, VNNI dot). The AMX and BF16 snippets (this host has no AMX or AVX512_BF16) were assembled only. Error names reuse `ERR_BOOT_001..016` or the library enums quoted from each spec; nothing new is invented.
+- **NOTE (conventions)**: `$xxx` syntax; Apache-2.0; assembly only in `asm` fences (Intel syntax, `#` comments, GNU `as --64`); the snippets of Section 5 were assembled and, where the host CPU allows, executed against C references (bignum, reductions, CRC32C, perfect-hash lookup, FNV-1a, wide multiply, Horner, VNNI dot). Snippet 11 (vector `exp`/`log`/`sin`/`cos`) was executed at three widths against 90-digit references. The AMX and BF16 snippets (this host has no AMX or AVX512_BF16) were assembled only. Error names reuse `ERR_BOOT_001..016` or the library enums quoted from each spec; nothing new is invented.
 
 ## Table of Contents
 
@@ -52,7 +52,8 @@ A gate is the CPUID bit **and**, for vector and tile state, the `XCR0` bits read
 | Canonical NaN | SSE yields the QNaN "floating-point indefinite" `0xFFC00000` (f32) / `0xFFF8000000000000` (f64), sign bit set, for invalid operations. Vetra compares and hashes the canonical `0x7FC00000` / `0x7FF8000000000000` (snippet 5). `MINSD/MAXSD/MINPD/MAXPD` return the SECOND operand when either is NaN, so IEEE `minNum`/`minimum` need explicit fix-ups. | snippet 5 (hardware `0.0/0.0` measured as `0xFFF8000000000000`) |
 | FMA contraction | `a*b + c` lowers to `mulsd` then `addsd` (two roundings); a fused `vfmadd*` is emitted only for an explicit `fma`. Without FMA3 hardware the explicit `fma` lowers to an exact software routine so x86-64-v1 and v3 builds agree. | snippet 8; `--mcpu` differential tests |
 | Reductions | Fixed tree: logical lane `i mod 8`, lanes accumulate in index order, combine ((L0+L1)+(L2+L3))+((L4+L5)+(L6+L7)); the result is independent of SSE2/AVX2/AVX-512 width and of thread count. Cross-thread combine in rank order, never arrival order. Identity element `+0.0`. | snippet 4 |
-| Estimates | `rcpps/rsqrtps/vrcp14ps/vrsqrt14ps` are NOT used in strict mode: their result bits are not architectural and differ between vendors (gap G2). Strict `rsqrt` = `sqrtsd` + `divsd`. | gap G2 |
+| Estimates | `rcpps/rsqrtps/vrcp14ps/vrsqrt14ps` are NOT used in strict mode: their result bits are not architectural (only the error bound is) and differ between implementations: measured on this host `rsqrtps` and `vrsqrt14ps` differ in 96.55 % of the inputs of `[1, 4)`, and still in 42.08 % after one Newton step. Strict `rsqrt` = `sqrtsd` + `divsd` (bit-identical to `1.0/sqrt(x)`, snippet 11). The `<= 1 ulp` cross-ISA bit identity of the math spec holds only for kernels that use no estimate. | snippet 11, gap G2 |
+| Vector math kernels | `exp`, `log`, `sin`, `cos` and everything derived from them are fixed operation sequences with fixed coefficient tables (math spec Section 10); scalar, 4-lane and 8-lane forms give identical bits (`0` mismatches in 1.8 M to 2.2 M inputs per function); results are defined for the FUSED profile (explicit `vfmadd*`, exact software `fma` without FMA3), never for contracted `mulsd`+`addsd`. | snippet 11 |
 | Conversions | `cvttsd2si` out of range returns the integer indefinite (`0x80000000...`); saturation is explicit code. `roundsd` imm8 selects the rounding explicitly; BF16 conversion is round-to-nearest-even (`vcvtneps2bf16`) or the integer software form. | row 27 test |
 | Denormals | Enabled (FTZ/DAZ off). `vdpbf16ps`, `tdpbf16ps`, `tdpfp16ps` do not follow MXCSR and flush denormals, so they are excluded from bit-exact fp32 reductions unless the reference path models the same flush (gap G1). Integer VNNI/AMX int8 paths are exact and allowed. | rows 13, 14, 18, 25, 32 |
 | Integer big numbers | 64-bit little-endian limbs; `mulx/adcx/adox` path and `mul/adc` path give identical limbs; `div r64` is used only with `RDX < divisor` (else `#DE`). | snippet 3 |
@@ -92,7 +93,7 @@ Columns follow the fixed brief. Execution-class language follows the non-blockin
 
 | # | Spec (link) and namespace | Earliest stage (0/1/2/3) and why | Phase-0/Vetra-0 seed equivalent on x86-64 (what exists before Stage 2: exact asm routine, syscall number, or "none") | Stage-2+ lowering on x86-64 (exact instruction families, ABI, registers, feature gate via CPUID bit) | Execution class (SYNC-GATE / ASYNC / COMPUTE / seed-synchronous) and gate bound | Determinism + verification check (what must be bit-identical, which test or hash) |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | [`std-math-library.md`](../../std/math/std-math-library.md) (`$std::math`) | 2 (library). Stage 1 only needs an integer-only float-literal folder, which is not a consumer of this library | none: `Vetra-0` has no floats ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §2.2). First use needs `vetra_mul64_wide_seed` (snippet 7: 64x64->128 from `imul` and shifts) and `movq` bit moves (snippet 1) | SSE2 scalar `addsd/subsd/mulsd/divsd/sqrtsd` (baseline, no gate); `fma` -> `vfmadd231sd` (FMA3) else exact software fma (128-bit integer product; never `mulsd`+`addsd`); `floor/ceil/trunc/round` -> `roundsd` imm8 (SSE4.1) else integer bit-mask path; sin/cos/exp/log = Vetra polynomial kernels (Horner via `vfmadd213sd`, snippet 8) after Payne-Hanek reduction above `2^20*PI`; vector forms AVX2 `vsqrtpd/vfmadd231pd`, AVX-512 `vgetexppd/vscalefpd`; NO x87 (`fsin/fcos/f2xm1`); `rsqrt` per spec §8.4 uses `rsqrtps` + 3 Newton steps (see gap G2) | COMPUTE (pure, no `$handle`, no gate); `gemm`, `fft_1d`, large `*_arr` kernels also have `*_async` twins (ASYNC); bound = caller stack, no lock | MXCSR asserted 0x1F80 at entry (snippet 1, FTZ/DAZ clear); the <=1 ulp tier uses only `+ - * / sqrt fma`, so SSE2, AVX2 and AVX-512 builds are bit-identical; NaN results canonicalised by snippet 5 before compare/hash; test: hex-float golden vectors (subnormals, +-0, NaN payloads) hashed with SHA-256 per `--mcpu` level; `rsqrt` is NOT bit-portable across vendors: deterministic mode uses `sqrtsd`+`divsd` |
+| 1 | [`std-math-library.md`](../../std/math/std-math-library.md) (`$std::math`) | 2 (library). Stage 1 only needs an integer-only float-literal folder, which is not a consumer of this library | none: `Vetra-0` has no floats ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §2.2). First use needs `vetra_mul64_wide_seed` (snippet 7: 64x64->128 from `imul` and shifts) and `movq` bit moves (snippet 1) | SSE2 scalar `addsd/subsd/mulsd/divsd/sqrtsd` (baseline, no gate); `fma` -> `vfmadd231sd` (FMA3) else exact software fma (128-bit integer product; never `mulsd`+`addsd`); `floor/ceil/trunc/round` -> `roundsd` imm8 (SSE4.1) else integer bit-mask path; sin/cos/exp/log = Vetra polynomial kernels (Horner via `vfmadd213sd`, snippets 8 and 11: Cody-Waite below `2^19`, Payne-Hanek above, interval `[3/4, 3/2)` for `log`, minimax tables of math spec Section 10.5); vector forms AVX2 `vsqrtpd/vfmadd231pd`, AVX-512 `vgetexppd/vgetmantpd/vscalefpd` (all executed, snippet 11); NO x87 (`fsin/fcos/f2xm1`); strict `rsqrt` = `sqrtsd` + `divsd` (spec §8.4, snippet 11); `rsqrt_fast*` start from `rsqrtps`/`vrsqrt14ps` and are not bit-portable (gap G2, measured) | COMPUTE (pure, no `$handle`, no gate); `gemm`, `fft_1d`, large `*_arr` kernels also have `*_async` twins (ASYNC); bound = caller stack, no lock | MXCSR asserted 0x1F80 at entry (snippet 1, FTZ/DAZ clear); the <=1 ulp tier uses only `+ - * / sqrt fma`, so SSE2, AVX2 and AVX-512 builds are bit-identical; NaN results canonicalised by snippet 5 before compare/hash; test: hex-float golden vectors (subnormals, +-0, NaN payloads) hashed with SHA-256 per `--mcpu` level; `rsqrt` is NOT bit-portable across vendors: deterministic mode uses `sqrtsd`+`divsd` |
 | 2 | [`std-numerics-library.md`](../../std/math/std-numerics-library.md) (`$std::numerics`) | 2 (library); BigInt/Decimal need no seed support | none. Seed-side wide product only via `vetra_mul64_wide_seed` (snippet 7); carries in `Vetra-0` are compare-derived (`a + b < a`) | BigInt limbs = 64-bit little-endian: `mul`/`mulx` (BMI2), `adc/sbb`, dual-chain `adcx/adox` (ADX; snippet 3), `div r64` 128/64 for Knuth D (needs `RDX < divisor` else `#DE`), `shld/shrd`, `lzcnt` (LZCNT) else `bsr`; AVX512_IFMA `vpmadd52luq/vpmadd52huq` for radix-2^52 limbs above ~2048 bits; Complex = interleaved re/im with `vfmaddsub231pd`; Xoshiro256** = `rol` + `imul`; Pcg64 = 128-bit `mul`+`adc`; Philox4x32-10 = 32x32->64 `imul`; `RandomDevice` -> `getrandom` (318), `rdseed` only via its gate, `rdrand` never in seeded paths; `with_round` = `ldmxcsr` RC bits 14:13 and restore | COMPUTE; `ValArray` above 2^22 elements and bulk `fill_async` are ASYNC; no SYNC-GATE owned (spec §0.1) | ADX path, `mul/adc` path and software path must give identical limbs: differential test of snippet 3 (200 000 random vectors incl. all-ones limbs); Philox/PCG/Xoshiro known-answer vectors from the spec; MXCSR RC read back after `with_round` (must be 0x1F80 on exit); canonical NaN before hashing |
 | 3 | [`std-advanced-math-library.md`](../../std/math/std-advanced-math-library.md) (`$std::advmath (umbrella, pkg std-advmath)`) | 2 (library umbrella: solver state machine, `CancelToken`, manifest) | none. First use needs only a one-byte cancel flag poll: plain `mov al,[flag]` (TSO acquire) | umbrella dispatch = direct `call rel32` into members 4-9; `CancelToken` = `$atomic[bool]`: poll with plain load, set with `xchg [m],r` (SeqCst store); special-function kernels Horner/Estrin with `vfmadd213sd/pd` (FMA3) and `.rodata` hex-float tables, `vpermpd`/`vpermps` for small in-register tables; continued fractions scalar `divsd`; `*_async` solver forms run on `$tc` workers | COMPUTE for kernels; every long solver has an `*_async` twin (ASYNC); the only gates it can touch are engine-owned (`lock cmpxchg16b` pipeline slot commit) | AdvMathError band E12020..E12039; coefficients stored as hex-float literals so they round-trip exactly; max-ULP bound asserted by `$test` per function; same bits for SSE2 and FMA3 builds only where the spec writes explicit `fma` (otherwise `mulsd`+`addsd`) |
 | 4 | [`std-advmath-calculus-limits-library.md`](../../std/math/std-advmath-calculus-limits-library.md) (`$std::advmath::limits, diff, integrate`) | 2 (library) | none. Seed analogue for a first loop: `$while` with `imul` stride (no floats) | Richardson extrapolation and Gauss-Kronrod rules with `vfmadd231sd/pd`; nodes/weights in `.rodata` as hex-floats; user callbacks `call rax` on the caller stack bounded by `SolverTolerance.max_evals`; sums use the fixed 8-lane pairwise tree (snippet 4), never arrival order; step `h` selection `sqrtsd`; vector forms AVX2 `vaddpd/vmulpd` | COMPUTE (bounded by `max_evals`); expensive callbacks via `*_async` (ASYNC, cancellable); no SYNC-GATE | reduction order = logical lane `i mod 8` then ((L0+L1)+(L2+L3))+((L4+L5)+(L6+L7)) on SSE2, AVX2 and AVX-512 alike (differential test of snippet 4 vs a C reference, 20 000 random lengths); CalculusError band E12060..E12079; no FMA contraction unless written |
@@ -903,6 +904,566 @@ vetra_amx_tdpbssd_16x16:
     ret
 ```
 
+## 5.11 Snippet 11: Vectorised `exp`, `log`, `sin`/`cos` (scalar, AVX2+FMA, AVX-512), Horner versus Estrin, strict `rsqrt`
+
+Rows 1 and 2, and every row whose specification evaluates `exp`, `log`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh` or their inverses (normative text: [`../../std/math/std-math-library.md`](../../std/math/std-math-library.md) Section 10; the SIMD library rules: [`../../std/systems/std-simd-library.md`](../../std/systems/std-simd-library.md) Section 5.2).
+
+**Interface.** SysV ABI, leaf routines, no stack use. `exp`/`log`: `RDI` = source pointer, `RSI` = destination pointer, one group of 4 (`f64x4`), 1 (`f64x1`) or 8 (`f64x8`) doubles per call. `sincos`: `RDI` = source, `RSI` = sine destination, `RDX` = cosine destination, `EAX` = bit mask of lanes outside the fast range (`|x| >= 2^19`, `NaN`, `Inf`; `NaN`/`Inf` lanes already hold `NaN`, finite huge lanes must be redone by the Payne-Hanek helper, which this change does not provide: gap G9). All vector registers are clobbered; the AVX2 and AVX-512 forms end with `VZEROUPPER`. Preconditions: `MXCSR = 0x1F80` (snippet 1), the gate mask of snippet 2 (bit 0 for the `ymm` forms, bit 1 for the `zmm` forms). The constants of the first fence exist once per program; every kernel fence refers to them by name and assembles on its own (undefined symbols are resolved at link time). Each constant is a bit pattern, so no assembler decimal-to-binary conversion is involved.
+
+**Contract.** FUSED profile: every `vfmadd*`/`vfnmadd*`/`vfmsub*` is a single rounding; products are never contracted by the assembler. Results are bit-identical for every width and for the scalar twin (Section 10.9 of the math spec).
+
+Constants (all fences of this snippet use them; the coefficient arrays are the tables of math spec Section 10.5):
+
+```asm
+.section .rodata
+.balign 8
+# ---- shared constants (bit patterns; f64 unless noted) ----
+vetra_k_one: .quad 0x3FF0000000000000   # 1.0
+vetra_k_two: .quad 0x4000000000000000   # 2.0
+vetra_k_half: .quad 0x3FE0000000000000   # 0.5
+vetra_k_shift: .quad 0x4338000000000000   # 1.5 * 2^52: (t + S) - S = rint(t) for |t| < 2^51
+vetra_k_absmask: .quad 0x7FFFFFFFFFFFFFFF
+vetra_k_signmask: .quad 0x8000000000000000
+vetra_k_neginf: .quad 0xFFF0000000000000
+vetra_k_qnan: .quad 0x7FF8000000000000   # canonical quiet NaN
+vetra_k_maxdbl: .quad 0x7FEFFFFFFFFFFFFF   # DBL_MAX
+vetra_k_i_1: .quad 1   # int64 1
+vetra_k_i_2047: .quad 2047   # int64
+vetra_k_i_2048: .quad 2048   # int64
+# ---- exp ----
+vetra_k_exp_hi: .quad 0x4086300000000000   # clamp: exp(710) overflows
+vetra_k_exp_lo: .quad 0xC087500000000000   # clamp: exp(-746) rounds to +0
+vetra_k_log2e: .quad 0x3FF71547652B82FE   # RN(1/ln 2)
+vetra_k_ln2_hi: .quad 0x3FE62E42FEFA3000   # ln 2 truncated to 41 bits (12 trailing zero bits: kd*hi exact for |kd| < 4096)
+vetra_k_ln2_lo: .quad 0x3D53DE6AF278ECE6   # RN(ln 2 - hi)
+vetra_k_exp_q: # Q(r) = (e^r - 1 - r)/r^2, coefficients q0..q9 ascending, minimax relative error 2^-56.3 on |r| <= ln(2)/2
+    .quad 0x3FE000000000000A   # q0 = 0.5000000000000011
+    .quad 0x3FC55555555554FA   # q1 = 0.16666666666666413
+    .quad 0x3FA555555555088C   # q2 = 0.041666666666530267
+    .quad 0x3F81111111127B9D   # q3 = 0.008333333333494336
+    .quad 0x3F56C16C184266DE   # q4 = 0.001388888894359778
+    .quad 0x3F2A01A012A69052   # q5 = 0.00019841269506770898
+    .quad 0x3EFA0199A16DF60C   # q6 = 2.4801493136097612e-05
+    .quad 0x3EC71DF253BE4167   # q7 = 2.7557586274666723e-06
+    .quad 0x3E928AD68A509E1D   # q8 = 2.763023395101817e-07
+    .quad 0x3E5AD7F77FEA9CB0   # q9 = 2.5000069565431402e-08
+# ---- log ----
+vetra_k_minnorm: .quad 0x0010000000000000   # 2^-1022
+vetra_k_two54: .quad 0x4350000000000000   # 2^54
+vetra_k_i_m54: .quad 0xFFFFFFFFFFFFFFCA   # int64 -54
+vetra_k_bits075: .quad 0x3FE8000000000000   # bits of 0.75
+vetra_k_i_800: .quad 0x800   # int64
+vetra_k_mantmask: .quad 0x000FFFFFFFFFFFFF
+vetra_k_log_l: # R(z) = (2 atanh(s) - 2 s)/(s z), z = s^2, coefficients l0..l7 ascending, minimax relative error 2^-61.4 on 0 <= z <= 1/25
+    .quad 0x3FE555555555554F   # l0 = 0.666666666666666
+    .quad 0x3FD999999999C0F7   # l1 = 0.4000000000005594
+    .quad 0x3FD24924921EC0D9   # l2 = 0.28571428556007344
+    .quad 0x3FCC71C7488D8EC4   # l3 = 0.2222222427618502
+    .quad 0x3FC745C4C7AE5E12   # l4 = 0.1818166708951457
+    .quad 0x3FC3B358BAF4A24A   # l5 = 0.15391072395984146
+    .quad 0x3FC0DCF13AB50A09   # l6 = 0.1317426239639448
+    .quad 0x3FC1B69ED0EA5C7E   # l7 = 0.1383856315703475
+# ---- sin / cos ----
+vetra_k_two_over_pi: .quad 0x3FE45F306DC9C883   # RN(2/pi)
+vetra_k_pio2_1: .quad 0x3FF921FB54442D18   # RN(pi/2)
+vetra_k_pio2_2: .quad 0x3C91A62633145C07   # RN(pi/2 - p1)
+vetra_k_pio2_3: .quad 0xB91F1976B7ED8FBC   # RN(pi/2 - p1 - p2)
+vetra_k_trig_lim: .quad 0x4120000000000000   # 2^19: fast range |x| < 2^19 (k < 2^20)
+vetra_k_sin_s: # sin r = r + r^3 S(z), S = (sin r - r)/r^3, z = r^2, s0..s5 ascending, minimax relative error 2^-56.4 on |r| <= pi/4
+    .quad 0xBFC5555555555548   # s0 = -0.1666666666666663
+    .quad 0x3F8111111110F7D0   # s1 = 0.008333333333322118
+    .quad 0xBF2A01A019BFDF03   # s2 = -0.0001984126982958954
+    .quad 0x3EC71DE3567D4896   # s3 = 2.7557313621385676e-06
+    .quad 0xBE5AE5E5A9291691   # s4 = -2.5050747762850355e-08
+    .quad 0x3DE5D8FD1FCF0EC1   # s5 = 1.5896230157221844e-10
+vetra_k_cos_c: # cos r = 1 - z/2 + z^2 C(z), C = (cos r - 1 + z/2)/z^2, c0..c5 ascending, minimax relative error 2^-59.6 on |r| <= pi/4
+    .quad 0x3FA555555555554B   # c0 = 0.041666666666666595
+    .quad 0xBF56C16C16C14F91   # c1 = -0.0013888888888873056
+    .quad 0x3EFA01A019C844F5   # c2 = 2.4801587288851704e-05
+    .quad 0xBE927E4F7EAC4BC6   # c3 = -2.755731417929674e-07
+    .quad 0x3E21EE9D7B4E3F05   # c4 = 2.087570084197473e-09
+    .quad 0xBDA8FA49A0861A9B   # c5 = -1.1358536521387682e-11
+```
+`exp` (4 lanes, AVX2+FMA). `NaN` survives the clamp because `x` is the second operand of `vmaxpd`/`vminpd`; the result is `(p * 2^k1) * 2^k2` with both powers of two built in the exponent field.
+
+```asm
+vetra_exp_f64x4:                          # rdi = src (4 x f64), rsi = dst (4 x f64)
+    vmovupd       ymm0, ymmword ptr [rdi]
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_exp_lo]
+    vmaxpd        ymm0, ymm1, ymm0   # clamp low; the second operand (x) is returned for NaN, so NaN survives
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_exp_hi]
+    vminpd        ymm0, ymm1, ymm0   # clamp high; NaN survives
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_shift]
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_log2e]
+    vmulpd        ymm1, ymm0, ymm1   # t = x * log2(e)
+    vaddpd        ymm3, ymm1, ymm2   # t + 1.5*2^52: rint(t) sits in the low mantissa bits (round to nearest even)
+    vsubpd        ymm1, ymm3, ymm2   # kd = rint(t) as f64
+    vpsubq        ymm3, ymm3, ymm2   # k = bits(t + S) - bits(S), exact int64
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_ln2_hi]
+    vfnmadd231pd  ymm0, ymm1, ymm4   # rh = x - kd*ln2_hi (exact)
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_ln2_lo]
+    vmovapd       ymm6, ymm0
+    vfnmadd231pd  ymm0, ymm1, ymm4   # r = rh - kd*ln2_lo (one rounding)
+    vsubpd        ymm6, ymm6, ymm0   # rh - r (exact)
+    vfnmadd231pd  ymm6, ymm1, ymm4   # rl = (rh - r) - kd*ln2_lo: the rounding error of r
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_exp_q + 72]   # q9
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 64]   # q8
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 56]   # q7
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 48]   # q6
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 40]   # q5
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 32]   # q4
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 24]   # q3
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 16]   # q2
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 8]   # q1
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 0]   # q0
+    vfmadd213pd   ymm5, ymm0, ymm4   # Horner: acc = acc*r + q_i
+    vmulpd        ymm7, ymm0, ymm0   # r2 = r*r
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_one]
+    vaddpd        ymm8, ymm4, ymm0   # s = 1 + r
+    vsubpd        ymm9, ymm8, ymm4   # s - 1
+    vsubpd        ymm9, ymm0, ymm9   # err = r - (s - 1): exact (Fast2Sum, |r| < 1)
+    vfmadd213pd   ymm5, ymm7, ymm9   # tail = Q*r2 + err
+    vaddpd        ymm5, ymm5, ymm6   # tail += rl
+    vaddpd        ymm5, ymm8, ymm5   # p = s + tail  (e^r, the only large rounding), p in [0.70, 1.42]
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_i_2048]
+    vpaddq        ymm6, ymm3, ymm4   # k + 2048 > 0
+    vpsrlq        ymm6, ymm6, 1   # B = floor(k/2) + 1024
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_i_1]
+    vpsubq        ymm7, ymm6, ymm7   # e1 = floor(k/2) + 1023
+    vpsllq        ymm7, ymm7, 52   # s1 = 2^floor(k/2)
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_i_2047]
+    vpsubq        ymm9, ymm3, ymm6
+    vpaddq        ymm8, ymm9, ymm8   # e2 = k - floor(k/2) + 1023
+    vpsllq        ymm8, ymm8, 52   # s2 = 2^(k - floor(k/2))
+    vmulpd        ymm5, ymm5, ymm7   # p*s1 is exact (normal)
+    vmulpd        ymm5, ymm5, ymm8   # the only rounding of the scaling step
+    vmovupd       ymmword ptr [rsi], ymm5
+    vzeroupper
+    ret
+```
+`log` (4 lanes, AVX2+FMA). The interval is `[3/4, 3/2)`; the 12-bit exponent field is sign-extended with `xor`/`sub` because AVX2 has no 64-bit arithmetic shift; three masks (`x == 0`, `x < 0`, `x` above `DBL_MAX` or `NaN`) are applied after the polynomial.
+
+```asm
+vetra_log_f64x4:                          # rdi = src (4 x f64), rsi = dst (4 x f64)
+    vmovupd       ymm0, ymmword ptr [rdi]
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_minnorm]
+    vcmppd        ymm2, ymm0, ymm1, 1   # LT: lanes below 2^-1022 (subnormal, zero, negative); false for NaN
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_two54]
+    vmulpd        ymm1, ymm0, ymm1   # x * 2^54
+    vblendvpd     ymm1, ymm0, ymm1, ymm2   # xs = scaled lanes take x*2^54 (exact for subnormals)
+    vbroadcastsd  ymm3, qword ptr [rip + vetra_k_i_m54]
+    vpand         ymm2, ymm2, ymm3   # kadj = -54 on scaled lanes, else 0
+    vbroadcastsd  ymm3, qword ptr [rip + vetra_k_bits075]
+    vpsubq        ymm4, ymm1, ymm3   # tmp = bits(xs) - bits(0.75)
+    vpsrlq        ymm5, ymm4, 52   # 12-bit exponent field of tmp
+    vbroadcastsd  ymm6, qword ptr [rip + vetra_k_i_800]
+    vpxor         ymm5, ymm5, ymm6
+    vpsubq        ymm5, ymm5, ymm6   # sign-extend 12 bits: k
+    vpaddq        ymm5, ymm5, ymm2   # k += kadj
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_shift]
+    vpaddq        ymm6, ymm5, ymm7
+    vsubpd        ymm6, ymm6, ymm7   # dk = (f64) k, exact
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_mantmask]
+    vpand         ymm4, ymm4, ymm8
+    vpaddq        ymm4, ymm4, ymm3   # bits of m in [0.75, 1.5)
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_one]
+    vsubpd        ymm4, ymm4, ymm8   # f = m - 1 (exact, Sterbenz)
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_two]
+    vaddpd        ymm9, ymm4, ymm9   # 2 + f
+    vdivpd        ymm9, ymm4, ymm9   # s = f/(2+f)
+    vmulpd        ymm10, ymm9, ymm9   # z = s*s
+    vbroadcastsd  ymm11, qword ptr [rip + vetra_k_log_l + 56]   # l7
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 48]   # l6
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 40]   # l5
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 32]   # l4
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 24]   # l3
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 16]   # l2
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 8]   # l1
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_log_l + 0]   # l0
+    vfmadd213pd   ymm11, ymm10, ymm12   # Horner in z
+    vmulpd        ymm11, ymm11, ymm10   # Rt = z*poly(z)
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_half]
+    vmulpd        ymm12, ymm12, ymm4
+    vmulpd        ymm12, ymm12, ymm4   # hfsq = (0.5*f)*f
+    vaddpd        ymm13, ymm12, ymm11   # t = hfsq + Rt
+    vbroadcastsd  ymm14, qword ptr [rip + vetra_k_ln2_lo]
+    vmulpd        ymm14, ymm14, ymm6   # klo = dk*ln2_lo
+    vfmadd213pd   ymm13, ymm9, ymm14   # u = t*s + klo
+    vsubpd        ymm12, ymm12, ymm13   # v = hfsq - u
+    vsubpd        ymm12, ymm12, ymm4   # w = v - f
+    vbroadcastsd  ymm14, qword ptr [rip + vetra_k_ln2_hi]
+    vfmsub231pd   ymm12, ymm6, ymm14   # result = dk*ln2_hi - w
+    vxorpd        ymm1, ymm1, ymm1
+    vcmppd        ymm2, ymm0, ymm1, 0   # EQ: x == 0 (either sign)
+    vcmppd        ymm3, ymm0, ymm1, 1   # LT: x < 0
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_maxdbl]
+    vcmppd        ymm4, ymm0, ymm5, 22   # NLE (unordered true): x > DBL_MAX (+Inf) or NaN
+    vaddpd        ymm7, ymm0, ymm0   # x + x: +Inf stays, NaN is quieted
+    vblendvpd     ymm12, ymm12, ymm7, ymm4
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_neginf]
+    vblendvpd     ymm12, ymm12, ymm7, ymm2   # log(+-0) = -Inf
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_qnan]
+    vblendvpd     ymm12, ymm12, ymm7, ymm3   # log(x < 0) = canonical NaN (includes -Inf)
+    vmovupd       ymmword ptr [rsi], ymm12
+    vzeroupper
+    ret
+```
+`sincos` (4 lanes, AVX2+FMA): one reduction (`r1` exact, `TwoSum` for the second term, Fast2Sum renormalisation), both polynomials, branch-free quadrant selection and sign, `sin(+-0) = +-0`, per-lane slow-path mask in `EAX`.
+
+```asm
+vetra_sincos_f64x4:                       # rdi = src, rsi = dst_sin, rdx = dst_cos (4 x f64 each); EAX = bit mask of lanes with |x| >= 2^19 or NaN/Inf
+    vmovupd       ymm0, ymmword ptr [rdi]
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_two_over_pi]
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_shift]
+    vmulpd        ymm1, ymm0, ymm1   # t = x * 2/pi
+    vaddpd        ymm3, ymm1, ymm2
+    vsubpd        ymm1, ymm3, ymm2   # kd = rint(t)
+    vpsubq        ymm3, ymm3, ymm2   # k as int64
+    vmovapd       ymm4, ymm0
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_pio2_1]
+    vfnmadd231pd  ymm4, ymm1, ymm5   # r1 = x - kd*pio2_1 (exact)
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_pio2_2]
+    vmulpd        ymm6, ymm1, ymm5   # ph = kd*pio2_2
+    vmovapd       ymm7, ymm6
+    vfmsub231pd   ymm7, ymm1, ymm5   # pl = kd*pio2_2 - ph (exact product error)
+    vsubpd        ymm8, ymm4, ymm6   # t = r1 - ph
+    vsubpd        ymm9, ymm8, ymm4   # bb = t - r1   (TwoSum, 6 operations)
+    vsubpd        ymm10, ymm8, ymm9
+    vsubpd        ymm10, ymm4, ymm10
+    vaddpd        ymm11, ymm6, ymm9
+    vsubpd        ymm10, ymm10, ymm11   # te = rounding error of t
+    vsubpd        ymm10, ymm10, ymm7   # rl = te - pl
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_pio2_3]
+    vfnmadd231pd  ymm10, ymm1, ymm5   # rl -= kd*pio2_3
+    vaddpd        ymm4, ymm8, ymm10   # rh = t + rl
+    vsubpd        ymm8, ymm8, ymm4
+    vaddpd        ymm10, ymm8, ymm10   # rl = (t - rh) + rl   (Fast2Sum)
+    vmulpd        ymm5, ymm4, ymm4   # z = rh*rh
+    vbroadcastsd  ymm6, qword ptr [rip + vetra_k_sin_s + 40]   # s5
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_sin_s + 32]   # s4
+    vfmadd213pd   ymm6, ymm5, ymm7   # Horner in z
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_sin_s + 24]   # s3
+    vfmadd213pd   ymm6, ymm5, ymm7   # Horner in z
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_sin_s + 16]   # s2
+    vfmadd213pd   ymm6, ymm5, ymm7   # Horner in z
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_sin_s + 8]   # s1
+    vfmadd213pd   ymm6, ymm5, ymm7   # Horner in z
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_sin_s + 0]   # s0
+    vfmadd213pd   ymm6, ymm5, ymm7   # Horner in z
+    vmulpd        ymm7, ymm5, ymm4   # v = z*rh
+    vfmadd213pd   ymm6, ymm7, ymm10   # tail = S(z)*v + rl
+    vaddpd        ymm6, ymm4, ymm6   # sin_r = rh + tail
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_cos_c + 40]   # c5
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_cos_c + 32]   # c4
+    vfmadd213pd   ymm7, ymm5, ymm8   # Horner in z
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_cos_c + 24]   # c3
+    vfmadd213pd   ymm7, ymm5, ymm8   # Horner in z
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_cos_c + 16]   # c2
+    vfmadd213pd   ymm7, ymm5, ymm8   # Horner in z
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_cos_c + 8]   # c1
+    vfmadd213pd   ymm7, ymm5, ymm8   # Horner in z
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_cos_c + 0]   # c0
+    vfmadd213pd   ymm7, ymm5, ymm8   # Horner in z
+    vmulpd        ymm8, ymm5, ymm5   # zz = z*z
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_half]
+    vmulpd        ymm9, ymm9, ymm5   # hz = z/2
+    vbroadcastsd  ymm12, qword ptr [rip + vetra_k_one]
+    vsubpd        ymm11, ymm12, ymm9   # w = 1 - hz
+    vsubpd        ymm12, ymm12, ymm11
+    vsubpd        ymm12, ymm12, ymm9   # tail0 = (1 - w) - hz
+    vfmadd213pd   ymm7, ymm8, ymm12   # q = C(z)*zz + tail0
+    vfnmadd231pd  ymm7, ymm4, ymm10   # q -= rh*rl
+    vaddpd        ymm7, ymm11, ymm7   # cos_r = w + q
+    vpsllq        ymm8, ymm3, 63   # bit 0 of k to the sign bit
+    vblendvpd     ymm9, ymm6, ymm7, ymm8   # s_sel = swap ? cos_r : sin_r
+    vblendvpd     ymm10, ymm7, ymm6, ymm8   # c_sel = swap ? sin_r : cos_r
+    vbroadcastsd  ymm11, qword ptr [rip + vetra_k_signmask]
+    vpsllq        ymm12, ymm3, 62
+    vpand         ymm12, ymm12, ymm11   # sin sign = (k & 2) << 62
+    vbroadcastsd  ymm13, qword ptr [rip + vetra_k_i_1]
+    vpaddq        ymm13, ymm3, ymm13
+    vpsllq        ymm13, ymm13, 62
+    vpand         ymm13, ymm13, ymm11   # cos sign = ((k + 1) & 2) << 62
+    vxorpd        ymm9, ymm9, ymm12
+    vxorpd        ymm10, ymm10, ymm13
+    vxorpd        ymm2, ymm2, ymm2
+    vcmppd        ymm6, ymm0, ymm2, 0   # EQ: x == 0
+    vblendvpd     ymm9, ymm9, ymm0, ymm6   # sin(+-0) = +-0 (the reduction would lose the sign of -0)
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_absmask]
+    vandpd        ymm2, ymm0, ymm2   # |x|
+    vbroadcastsd  ymm3, qword ptr [rip + vetra_k_trig_lim]
+    vcmppd        ymm5, ymm2, ymm3, 21   # NLT (unordered true): |x| >= 2^19 or NaN
+    vsubpd        ymm4, ymm0, ymm0   # x - x: NaN for Inf and NaN, zero for finite (finite lanes are patched by the slow path)
+    vblendvpd     ymm9, ymm9, ymm4, ymm5
+    vblendvpd     ymm10, ymm10, ymm4, ymm5
+    vmovupd       ymmword ptr [rsi], ymm9
+    vmovupd       ymmword ptr [rdx], ymm10
+    vmovmskpd     eax, ymm5
+    vzeroupper
+    ret
+```
+Scalar twin of `exp` (the baseline against which the vector forms are compared). The twins of `log` and `sincos` are produced from the 4-lane fences by the following mechanical rule (they were generated, assembled and executed, and are not repeated here to keep the file readable): `ymmN` becomes `xmmN`; `vbroadcastsd R, m64` becomes `vmovsd R, m64`; `vmovupd ymm0, [rdi]` becomes `vmovsd xmm0, [rdi]` (and stores likewise); `vaddpd`, `vsubpd`, `vmulpd`, `vdivpd`, `vmaxpd`, `vminpd`, `vfmadd213pd`, `vfnmadd231pd`, `vfmsub231pd` become their `sd` forms; `vcmppd` becomes `vcmpsd`; `vblendvpd`, `vmovapd`, `vpsubq`, `vpaddq`, `vpsllq`, `vpsrlq`, `vpand`, `vpxor`, `vxorpd`, `vandpd` stay as they are on `xmm`; `vmovmskpd eax, xmmN` is followed by `and eax, 1`; `vzeroupper` is dropped.
+
+```asm
+vetra_exp_f64x1:                          # rdi = src (1 x f64), rsi = dst (1 x f64): the scalar twin of the same operation sequence
+    vmovsd        xmm0, qword ptr [rdi]
+    vmovsd        xmm1, qword ptr [rip + vetra_k_exp_lo]
+    vmaxsd        xmm0, xmm1, xmm0   # clamp low; the second operand (x) is returned for NaN, so NaN survives
+    vmovsd        xmm1, qword ptr [rip + vetra_k_exp_hi]
+    vminsd        xmm0, xmm1, xmm0   # clamp high; NaN survives
+    vmovsd        xmm2, qword ptr [rip + vetra_k_shift]
+    vmovsd        xmm1, qword ptr [rip + vetra_k_log2e]
+    vmulsd        xmm1, xmm0, xmm1   # t = x * log2(e)
+    vaddsd        xmm3, xmm1, xmm2   # t + 1.5*2^52: rint(t) sits in the low mantissa bits (round to nearest even)
+    vsubsd        xmm1, xmm3, xmm2   # kd = rint(t) as f64
+    vpsubq        xmm3, xmm3, xmm2   # k = bits(t + S) - bits(S), exact int64
+    vmovsd        xmm4, qword ptr [rip + vetra_k_ln2_hi]
+    vfnmadd231sd  xmm0, xmm1, xmm4   # rh = x - kd*ln2_hi (exact)
+    vmovsd        xmm4, qword ptr [rip + vetra_k_ln2_lo]
+    vmovapd       xmm6, xmm0
+    vfnmadd231sd  xmm0, xmm1, xmm4   # r = rh - kd*ln2_lo (one rounding)
+    vsubsd        xmm6, xmm6, xmm0   # rh - r (exact)
+    vfnmadd231sd  xmm6, xmm1, xmm4   # rl = (rh - r) - kd*ln2_lo: the rounding error of r
+    vmovsd        xmm5, qword ptr [rip + vetra_k_exp_q + 72]   # q9
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 64]   # q8
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 56]   # q7
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 48]   # q6
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 40]   # q5
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 32]   # q4
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 24]   # q3
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 16]   # q2
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 8]   # q1
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmovsd        xmm4, qword ptr [rip + vetra_k_exp_q + 0]   # q0
+    vfmadd213sd   xmm5, xmm0, xmm4   # Horner: acc = acc*r + q_i
+    vmulsd        xmm7, xmm0, xmm0   # r2 = r*r
+    vmovsd        xmm4, qword ptr [rip + vetra_k_one]
+    vaddsd        xmm8, xmm4, xmm0   # s = 1 + r
+    vsubsd        xmm9, xmm8, xmm4   # s - 1
+    vsubsd        xmm9, xmm0, xmm9   # err = r - (s - 1): exact (Fast2Sum, |r| < 1)
+    vfmadd213sd   xmm5, xmm7, xmm9   # tail = Q*r2 + err
+    vaddsd        xmm5, xmm5, xmm6   # tail += rl
+    vaddsd        xmm5, xmm8, xmm5   # p = s + tail  (e^r, the only large rounding), p in [0.70, 1.42]
+    vmovsd        xmm4, qword ptr [rip + vetra_k_i_2048]
+    vpaddq        xmm6, xmm3, xmm4   # k + 2048 > 0
+    vpsrlq        xmm6, xmm6, 1   # B = floor(k/2) + 1024
+    vmovsd        xmm7, qword ptr [rip + vetra_k_i_1]
+    vpsubq        xmm7, xmm6, xmm7   # e1 = floor(k/2) + 1023
+    vpsllq        xmm7, xmm7, 52   # s1 = 2^floor(k/2)
+    vmovsd        xmm8, qword ptr [rip + vetra_k_i_2047]
+    vpsubq        xmm9, xmm3, xmm6
+    vpaddq        xmm8, xmm9, xmm8   # e2 = k - floor(k/2) + 1023
+    vpsllq        xmm8, xmm8, 52   # s2 = 2^(k - floor(k/2))
+    vmulsd        xmm5, xmm5, xmm7   # p*s1 is exact (normal)
+    vmulsd        xmm5, xmm5, xmm8   # the only rounding of the scaling step
+    vmovsd        qword ptr [rsi], xmm5
+    ret
+```
+AVX-512 forms (8 lanes). `exp` replaces the exponent construction by `vscalefpd` (one correctly rounded operation: the same value as the two-multiplication form), `kd = rint(t)` by `vrndscalepd` imm 0. `log` replaces the integer extraction by `vgetexppd` and `vgetmantpd` with interval code 3 (`[3/4, 3/2)`; `k = getexp(x) - getexp(m)` corrects the `m >= 1` case) and the vector masks by `k` registers; both produce the same `(k, m)` as the integer path, hence the same bits. The 8-lane `sincos` (mask registers, `vptestmq`, `vblendmpd`) was derived by the same rule and executed; it is not shown.
+
+```asm
+vetra_exp_f64x8:                          # rdi = src (8 x f64), rsi = dst (8 x f64); AVX-512F
+    vmovupd       zmm0, zmmword ptr [rdi]
+    vbroadcastsd  zmm1, qword ptr [rip + vetra_k_exp_lo]
+    vmaxpd        zmm0, zmm1, zmm0   # clamp low; the second operand (x) is returned for NaN, so NaN survives
+    vbroadcastsd  zmm1, qword ptr [rip + vetra_k_exp_hi]
+    vminpd        zmm0, zmm1, zmm0   # clamp high; NaN survives
+    vbroadcastsd  zmm2, qword ptr [rip + vetra_k_shift]
+    vbroadcastsd  zmm1, qword ptr [rip + vetra_k_log2e]
+    vmulpd        zmm1, zmm0, zmm1   # t = x * log2(e)
+    vrndscalepd   zmm1, zmm1, 0   # kd = rint(t): round to nearest even, same value as the (t + S) - S trick
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_ln2_hi]
+    vfnmadd231pd  zmm0, zmm1, zmm4   # rh = x - kd*ln2_hi (exact)
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_ln2_lo]
+    vmovapd       zmm6, zmm0
+    vfnmadd231pd  zmm0, zmm1, zmm4   # r = rh - kd*ln2_lo (one rounding)
+    vsubpd        zmm6, zmm6, zmm0   # rh - r (exact)
+    vfnmadd231pd  zmm6, zmm1, zmm4   # rl = (rh - r) - kd*ln2_lo: the rounding error of r
+    vbroadcastsd  zmm5, qword ptr [rip + vetra_k_exp_q + 72]   # q9
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 64]   # q8
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 56]   # q7
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 48]   # q6
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 40]   # q5
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 32]   # q4
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 24]   # q3
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 16]   # q2
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 8]   # q1
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_exp_q + 0]   # q0
+    vfmadd213pd   zmm5, zmm0, zmm4   # Horner: acc = acc*r + q_i
+    vmulpd        zmm7, zmm0, zmm0   # r2 = r*r
+    vbroadcastsd  zmm4, qword ptr [rip + vetra_k_one]
+    vaddpd        zmm8, zmm4, zmm0   # s = 1 + r
+    vsubpd        zmm9, zmm8, zmm4   # s - 1
+    vsubpd        zmm9, zmm0, zmm9   # err = r - (s - 1): exact (Fast2Sum, |r| < 1)
+    vfmadd213pd   zmm5, zmm7, zmm9   # tail = Q*r2 + err
+    vaddpd        zmm5, zmm5, zmm6   # tail += rl
+    vaddpd        zmm5, zmm8, zmm5   # p = s + tail  (e^r, the only large rounding), p in [0.70, 1.42]
+    vscalefpd     zmm0, zmm5, zmm1   # p * 2^kd, one correctly rounded operation (subnormal results too)
+    vmovupd       zmmword ptr [rsi], zmm0
+    vzeroupper
+    ret
+```
+```asm
+vetra_log_f64x8:                          # rdi = src, rsi = dst (8 x f64); AVX-512F
+    vmovupd       zmm0, zmmword ptr [rdi]
+    vgetexppd     zmm1, zmm0   # ex = floor(log2 x) (subnormals normalised by the hardware)
+    vgetmantpd    zmm4, zmm0, 3   # m in [0.75, 1.5), exact; interval code 3, sign taken from x
+    vgetexppd     zmm2, zmm4   # -1 when m < 1, else 0
+    vsubpd        zmm6, zmm1, zmm2   # dk = ex - getexp(m) = k with x = m * 2^k
+    vbroadcastsd  zmm8, qword ptr [rip + vetra_k_one]
+    vsubpd        zmm4, zmm4, zmm8   # f = m - 1 (exact, Sterbenz)
+    vbroadcastsd  zmm9, qword ptr [rip + vetra_k_two]
+    vaddpd        zmm9, zmm4, zmm9   # 2 + f
+    vdivpd        zmm9, zmm4, zmm9   # s = f/(2+f)
+    vmulpd        zmm10, zmm9, zmm9   # z = s*s
+    vbroadcastsd  zmm11, qword ptr [rip + vetra_k_log_l + 56]   # l7
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 48]   # l6
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 40]   # l5
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 32]   # l4
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 24]   # l3
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 16]   # l2
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 8]   # l1
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_log_l + 0]   # l0
+    vfmadd213pd   zmm11, zmm10, zmm12   # Horner in z
+    vmulpd        zmm11, zmm11, zmm10   # Rt = z*poly(z)
+    vbroadcastsd  zmm12, qword ptr [rip + vetra_k_half]
+    vmulpd        zmm12, zmm12, zmm4
+    vmulpd        zmm12, zmm12, zmm4   # hfsq = (0.5*f)*f
+    vaddpd        zmm13, zmm12, zmm11   # t = hfsq + Rt
+    vbroadcastsd  zmm14, qword ptr [rip + vetra_k_ln2_lo]
+    vmulpd        zmm14, zmm14, zmm6   # klo = dk*ln2_lo
+    vfmadd213pd   zmm13, zmm9, zmm14   # u = t*s + klo
+    vsubpd        zmm12, zmm12, zmm13   # v = hfsq - u
+    vsubpd        zmm12, zmm12, zmm4   # w = v - f
+    vbroadcastsd  zmm14, qword ptr [rip + vetra_k_ln2_hi]
+    vfmsub231pd   zmm12, zmm6, zmm14   # result = dk*ln2_hi - w
+    vxorpd        zmm1, zmm1, zmm1
+    vcmppd        k2, zmm0, zmm1, 0   # EQ: x == 0 (either sign)
+    vcmppd        k3, zmm0, zmm1, 1   # LT: x < 0
+    vbroadcastsd  zmm5, qword ptr [rip + vetra_k_maxdbl]
+    vcmppd        k4, zmm0, zmm5, 22   # NLE (unordered true): x > DBL_MAX (+Inf) or NaN
+    vaddpd        zmm7, zmm0, zmm0   # x + x: +Inf stays, NaN is quieted
+    vblendmpd     zmm12 {k4}, zmm12, zmm7
+    vbroadcastsd  zmm7, qword ptr [rip + vetra_k_neginf]
+    vblendmpd     zmm12 {k2}, zmm12, zmm7   # log(+-0) = -Inf
+    vbroadcastsd  zmm7, qword ptr [rip + vetra_k_qnan]
+    vblendmpd     zmm12 {k3}, zmm12, zmm7   # log(x < 0) = canonical NaN (includes -Inf)
+    vmovupd       zmmword ptr [rsi], zmm12
+    vzeroupper
+    ret
+```
+Horner versus Estrin on the `exp` polynomial `Q(r)` (`r` in `ymm0`, result in `ymm0`, coefficients `q0..q9` read from `vetra_k_exp_q`). Horner is the normative scheme (9 dependent `fma`); Estrin has a critical path of 5 stages. They are **different functions at the bit level** (below); a target may use only the scheme recorded for the kernel. The scalar twins follow the rule above.
+
+```asm
+vetra_qpoly_horner_f64x4:                  # ymm0 = r (in) -> ymm0 = Q(r) (out); table vetra_k_exp_q = q0..q9; 9 dependent FMAs
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_exp_q + 72]
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 64]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q8
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 56]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q7
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 48]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q6
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 40]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q5
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 32]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q4
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 24]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q3
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 16]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q2
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 8]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q1
+    vbroadcastsd  ymm2, qword ptr [rip + vetra_k_exp_q + 0]
+    vfmadd213pd   ymm1, ymm0, ymm2           # acc = acc*r + q0
+    vmovapd       ymm0, ymm1
+    ret
+vetra_qpoly_estrin_f64x4:                  # ymm0 = r (in) -> ymm0 = Q(r) (out); same table; critical path 5 FMA/MUL stages instead of 9
+    vmulpd       ymm1, ymm0, ymm0              # r2
+    vmulpd       ymm2, ymm1, ymm1              # r4
+    vmulpd       ymm3, ymm2, ymm2              # r8
+    vbroadcastsd  ymm4, qword ptr [rip + vetra_k_exp_q + 8]
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_exp_q + 0]
+    vfmadd213pd   ymm4, ymm0, ymm9           # a0 = q1*r + q0
+    vbroadcastsd  ymm5, qword ptr [rip + vetra_k_exp_q + 24]
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_exp_q + 16]
+    vfmadd213pd   ymm5, ymm0, ymm9           # a1 = q3*r + q2
+    vbroadcastsd  ymm6, qword ptr [rip + vetra_k_exp_q + 40]
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_exp_q + 32]
+    vfmadd213pd   ymm6, ymm0, ymm9           # a2 = q5*r + q4
+    vbroadcastsd  ymm7, qword ptr [rip + vetra_k_exp_q + 56]
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_exp_q + 48]
+    vfmadd213pd   ymm7, ymm0, ymm9           # a3 = q7*r + q6
+    vbroadcastsd  ymm8, qword ptr [rip + vetra_k_exp_q + 72]
+    vbroadcastsd  ymm9, qword ptr [rip + vetra_k_exp_q + 64]
+    vfmadd213pd   ymm8, ymm0, ymm9           # a4 = q9*r + q8
+    vfmadd213pd   ymm5, ymm1, ymm4           # b0 = a1*r2 + a0
+    vfmadd213pd   ymm7, ymm1, ymm6           # b1 = a3*r2 + a2
+    vfmadd213pd   ymm7, ymm2, ymm5           # c0 = b1*r4 + b0
+    vfmadd213pd   ymm8, ymm3, ymm7           # Q = a4*r8 + c0
+    vmovapd       ymm0, ymm8
+    ret
+```
+Strict `rsqrt`: `1.0 / sqrt(x)`, two correctly rounded operations, bit-identical on every ISA (the estimate instructions are not used, rule "Estimates" of Section 1.2).
+
+```asm
+vetra_rsqrt_f64x4:                        # strict rsqrt: rdi = src (4 x f64), rsi = dst; 1.0 / sqrt(x), two correctly rounded operations
+    vmovupd       ymm0, ymmword ptr [rdi]
+    vsqrtpd       ymm0, ymm0
+    vbroadcastsd  ymm1, qword ptr [rip + vetra_k_one]
+    vdivpd        ymm0, ymm1, ymm0
+    vmovupd       ymmword ptr [rsi], ymm0
+    vzeroupper
+    ret
+```
+**Verification (executed on the build host: Intel Xeon Gold 6230R, AVX2, FMA, AVX-512F/DQ/BW/VL; C harness, not shipped).** References: 90-digit decimal arithmetic, cross-checked against `bc -l` (`scale=420`) on 252 values (worst relative difference `1.4e-82`); the harness compiles with `-mno-red-zone` and binds `xmm0`/`ymm0` explicitly when it calls the register-argument routines.
+
+| Check | Result |
+| :--- | :--- |
+| Assembles (`as --64`, Intel syntax) | every fence of this snippet (`check_x86.py`) |
+| `exp`: samples 2.2 M (uniform `[-745, 710]`, `[-1, 1]`, near `k ln2 + ln2/2`, random bit patterns, integers) | max error `0.753` ulp, `2.06 %` not correctly rounded, `0` above 1 ulp, special values (`NaN`, `+-Inf`, `+-0`, `709.782712893384`, `-745.1332191019412`, subnormal `x`) all as the spec table |
+| `log`: samples 1.9 M (random bit patterns, subnormals, `1 +- 2^-k`, `[0.5, 3]`, binade edges) | max `0.830` ulp, `1.98 %` not correctly rounded, `0` above 1 ulp; `log(+-0) = -Inf`, `log(x<0) = NaN`, `log(+Inf) = +Inf`, `log(1) = +0` |
+| `sin`/`cos`: samples 1.8 M on `abs(x) < 2^19`, 0.45 M of them within 4 doubles of `k*RN(pi/2)`, `k <= 2^18` | max `0.823` / `0.876` ulp, `1.82 %` / `1.90 %` not correctly rounded, `0` above 1 ulp; `sin(-x) = -sin(x)` and `cos(-x) = cos(x)` bit for bit |
+| scalar versus 4-lane versus 8-lane (bitwise, every input above) | `exp`: `0` and `0` mismatches; `log`: `0` and `0` (the 8-lane form uses `vgetexppd`/`vgetmantpd`); `sincos`: `0` and `0` for sine and cosine |
+| Horner versus Estrin, 2 000 000 random `r` in `[-ln2/2, ln2/2]` | Horner 1-lane versus 4-lane `0` mismatches, Estrin 1-lane versus 4-lane `0`; Horner versus Estrin differ in `39.21 %` of results, largest difference `2` ulp of `Q`; polynomial contribution to the relative error of `e^r`: Horner `0.141 * 2^-53`, Estrin `0.221 * 2^-53` (20 000 points) |
+| Dependent-chain latency (TSC ticks per evaluation, call and loop `fma` included) | Horner `28.4`, Estrin `15.7`, loop only `5.7` |
+| Strict `rsqrt` | `0` of 2 000 000 random doubles differ from `1.0/sqrt(x)` |
+| Estimates (float, `[1, 4)`, 16 777 216 inputs) | `RSQRTPS` versus `VRSQRT14PS` differ in `96.55 %` (max relative error `2^-11.58` versus `2^-14.02`); after one Newton step still `42.08 %` |
+
 ---
 
 # 6. Verification and pure-Vetra gate
@@ -911,6 +1472,7 @@ vetra_amx_tdpbssd_16x16:
 | :--- | :--- | :--- |
 | Snippets assemble | `python3 .dmp/.oth/round3/x86/tools/check_x86.py` (GNU `as --64`) | every fence of this file is valid Intel-syntax x86-64 |
 | Snippets execute | C harnesses (not shipped) calling snippets 1-9 against reference code: bignum 200 000 random vectors, reductions 20 000 lengths, CRC32C check value `0xE3069283` for "123456789", perfect-hash and dispatch cases, FNV-1a, 500 000 wide multiplies, Horner (explicit `fma` versus separate multiply-add differ in thousands of cases, as intended), VNNI dot | semantics, not only syntax; AMX and BF16 snippets were assembled but not run on the build host |
+| Kernel numerics | snippet 11 harness: 1.8 M to 2.2 M binary64 inputs per function against 90-digit references (cross-checked with `bc -l`), max ulp, special-value table, scalar versus 4-lane versus 8-lane bit comparison, Horner versus Estrin; exhaustive binary32 sweeps (C emulation) are in the math spec Section 10.12 | accuracy and width independence of the kernels, not only syntax |
 | Encodings | assemble with two assemblers and compare ([arch](../vetra-bootstrap-arch-x86-64.md) §10) | no encoding is taken from memory |
 | Feature paths | Intel SDE (`sde64 -- ...`) or `qemu-x86_64 -cpu max` for AVX-512, AMX, BF16 on hosts without them | gated kernels agree with the baseline kernels |
 | Determinism | same inputs, `--mcpu` = x86-64, x86-64-v3, x86-64-v4: SHA-256 of outputs equal where the spec writes explicit `fma`; `Stage 2 == Stage 3` ([bootstrap](../vetra-asm-self-hosting-bootstrap.md) §6.1, `ERR_BOOT_012` on mismatch) | vector width and ISA level do not change bits |
@@ -935,10 +1497,12 @@ $fn:"verify_x86_numeric_gate"(bool mxcsr_default, bool x87_free, bool tree_sha_e
 | Id | Cell | What to verify |
 | :-: | :--- | :--- |
 | G1 | rows 13, 14, 18, 25, 32 (snippet 9, section 1.2) | denormal and MXCSR behaviour of `VDPBF16PS`, `VCVTNEPS2BF16`, `TDPBF16PS`, `TDPFP16PS` (believed: round-to-nearest-even, MXCSR ignored, denormal inputs treated as zero, denormal results flushed) |
-| G2 | rows 1, 8 (and rule "Estimates") | whether `RSQRTPS`/`RCPPS`/`VRSQRT14PS`/`VRCP14PS` results are bit-identical between Intel and AMD cores (believed NOT: only the error bound is architectural); `std-math-library.md` §8.4 uses `rsqrtps` + 3 Newton steps and also claims cross-ISA bit identity for its <= 1 ulp tier |
+| G2 | rows 1, 8 (and rule "Estimates") | RECONCILED for what could be measured: `RSQRTPS` and `VRSQRT14PS` differ in 96.55 % of `[1, 4)` on this Intel host, so estimate-based results are not bit-portable even inside x86-64; `std-math-library.md` §8.4 and Section 10.11 now state the rule (strict `rsqrt` = `1.0/sqrt(x)`; estimate forms are the `_fast` tier). Still open (no hardware): the Intel versus AMD and Intel versus AArch64 comparison, believed different (SDM guarantees only the bound) |
 | G3 | section 1.1, rows 16, 32 | CPUID bit for AVX-VNNI (leaf 7 sub 1 EAX[4]) and AMX-FP16 (leaf 7 sub 1 EAX[21]); AVX-VNNI-INT8 and AVX10 are not assumed |
 | G4 | row 32 | no x86-64 hardware FP8/FP4 is assumed (software conversion); AVX10.2 / AMX-FP8 conversions, if wanted later, must be checked against the current ISE reference |
 | G5 | row 79 | the whitespace set stripped before `key32` hashing (snippet 7 strips 0x20, 0x09, 0x0A, 0x0D); not stated in `derivatives-id-map.md` |
+| G9 | snippet 11 | the Payne-Hanek slow path for `abs(x) >= 2^19` is not implemented in assembly: the 1216-bit `2/pi` table and the algorithm are verified in an integer model (math spec Section 10.4.4, error `2^-107`), the vector kernels only return the lane mask in `EAX` (PENDING CONVENTION MATH-VK-3) |
+| G10 | snippet 11 | the SPLIT FMA profile (rounded multiply then rounded add) has no accuracy figure; the AVX-512 8-lane `sincos` was executed but its fence is not shown; the AMD (Zen) behaviour of the kernels was not run (every instruction used is IEEE-exact, so identical bits are expected) |
 
 **Inconsistencies found (not fixed here; the adv-math-calc tree is locked):**
 

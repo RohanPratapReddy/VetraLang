@@ -1026,6 +1026,200 @@ tile_matmul_sme_bf16:
 | `FEAT_FHM` | `fmlal`/`fmlsl` | widening f16 -> f32 FMA | AMP accumulation |
 | `FEAT_FRINTTS` | `frint32z`, `frint64x` | round to int32/int64 range | `bit_cast`/`as` float-to-int saturation paths |
 
+## 4.8 Elementary-function kernels on NEON and SVE (`exp`, `log`, `sin`, `cos`) -- mapping table and snippets
+
+- **NOTE (status)**: **not executed on the host.** The build host is x86-64 and has no AArch64 emulator or hardware. The two fences below were assembled with clang's integrated assembler (`clang --target=aarch64-linux-gnu -march=armv9-a+sve2 -c`), which checks syntax and encodings only; every mnemonic of the mapping table was assembled the same way. Nothing in this section was run, so no accuracy figure is claimed for AArch64 here (PENDING CONVENTION ARM-VK-1). The measured numbers (accuracy, width identity) belong to the x86-64 execution of the **same operation sequence** ([`x86_64/5-std-math-mldl-advmath.md`](x86_64/5-std-math-mldl-advmath.md) Section 5.11); the claim for AArch64 is a derivation: every instruction below is an IEEE-754 exact operation (fused `fmla`, `fadd`, `fmul`, `fdiv`, `fsqrt`, `frintn`) or an integer operation, so the same sequence gives the same bits.
+- **NOTE (normative text)**: operation sequences, constants and coefficient tables are those of [`../std/math/std-math-library.md`](../std/math/std-math-library.md) Section 10 (FUSED profile, Horner, `log` interval `[3/4, 3/2)`, lane-count independence 10.9). This section only maps them to instructions.
+- **NOTE (environment)**: `FPCR.FZ = 0` (no flush of denormal results), `FPCR.FIZ = 0` and `FPCR.AH = 0` (FEAT_AFP alternate behaviours off), `FPCR.RMode = RN`; `FPCR.DN` may be either (NaN payloads are not part of the contract). Estimate instructions (`frecpe`, `frsqrte`, 8-bit estimates) are **not** used in the strict tier.
+
+| Operation (value to produce) | NEON (`f64x2`) | SVE / SVE2 (vector-length agnostic, predicate `p0`) | Notes |
+| :--- | :--- | :--- | :--- |
+| `fma(a, b, c)`, `c - a*b` | `fmla vd.2d, vn.2d, vm.2d` (`vd += vn*vm`), `fmls` (`vd -= vn*vm`) | `fmla`/`fmls` (accumulator form), `fmad` (`zdn = zdn*zm + za`), `fmsb` | the accumulator is the destination, so a Horner step `acc*r + c` is `fmad` on SVE and `mov v3, c; fmla v3, acc, r; mov acc, v3` on NEON; `movprfx` removes the copy on SVE |
+| `rint` to nearest even | `frintn vd.2d, vn.2d` | `frintn zd.d, p0/m, zn.d` | independent of `FPCR.RMode` |
+| `k = (int64) kd` | `fcvtzs vd.2d, vn.2d` (or `fcvtns`, nearest even) | `fcvtzs zd.d, p0/m, zn.d` | `kd` is already an integer, both are exact |
+| `p * 2^k` | `shl`/`add`/`sshr .2d` to build `2^k1`, `2^k2`, then two `fmul` | `fscale zdn.d, p0/m, zdn.d, zm.d` (one operation) | NEON has no scale instruction; the two-multiplication form is bit-identical to `vscalefpd` and `fscale` |
+| `log` reduction `(k, m)` | `sub vd.2d, vx, vc` (bits of `0.75`), `ushr #52`, `eor`/`sub` sign extension or `sshr`, `and` mantissa mask, `add` | the same with `lsr`/`asr z.d`; SVE2 `flogb zd.d, p0/m, zn.d` returns `floor(log2 x)` | the interval `[3/4, 3/2)` is fixed by the integer path; `flogb` alone cannot produce `m` |
+| compare and select | `fcmgt`, `fcmge`, `fcmeq`, `fcmlt` + `bsl`/`bit`/`bif` | `fcmgt pd.d, p0/z, zn.d, zm.d` + `sel zd.d, pg, zn.d, zm.d` | unordered compares are false, as on x86 `cmp...pd` ordered predicates |
+| clamp that keeps `NaN` | `fmax`/`fmin` (propagate `NaN`) | `fmax`/`fmin zdn.d, p0/m, zdn.d, zm.d` | **never** `fmaxnm`/`fminnm` (they return the number and drop the `NaN`); x86 `maxpd`/`minpd` keep `NaN` by operand order, a different mechanism with the same effect |
+| `div`, `sqrt` | `fdiv`, `fsqrt` (correctly rounded) | `fdiv`, `fsqrt` | not `frecpe`/`frsqrte` + `frecps`/`frsqrts` |
+| lane flag to scalar | `umaxv`/`addv` over the compare mask, `fmov x, d` | `cntp x, p0, pg.d` / `ptest` | for the Payne-Hanek lanes |
+| link register | save `x30` before any `bl` (`stp x29, x30, [sp, #-16]!`) | same | leaf kernels need nothing; a routine that calls another with `bl` and returns with `ret` without saving `x30` returns into itself |
+
+NEON `f64x2` `exp` (all steps of math spec 10.5: clamp, `kd`, two-constant remainder with its error `rl`, degree-9 Horner, Fast2Sum, two-multiplication scaling). Constants are 16-byte vectors (the same pattern twice) so each is one `ldr q`.
+
+```gas
+vetra_exp_f64x2:                          // x0 = src (2 x f64), x1 = dst; V0-V7 and V16-V19 are caller-saved
+    adrp  x2, vetra_kn_exp
+    add   x2, x2, :lo12:vetra_kn_exp
+    ldr   q0, [x0]
+    ldr   q1, [x2, #32]
+    fmax  v0.2d, v0.2d, v1.2d   // FMAX propagates NaN (FMAXNM would drop it)
+    ldr   q1, [x2, #16]
+    fmin  v0.2d, v0.2d, v1.2d
+    ldr   q1, [x2, #48]
+    fmul  v1.2d, v0.2d, v1.2d   // t = x*log2(e)
+    frintn v1.2d, v1.2d   // kd = rint(t), round to nearest even regardless of FPCR.RMode
+    fcvtzs v2.2d, v1.2d   // k as int64 (kd is already an integer)
+    ldr   q3, [x2, #64]
+    mov   v4.16b, v0.16b
+    fmls  v4.2d, v1.2d, v3.2d   // rh = x - kd*ln2_hi (fused, exact)
+    ldr   q3, [x2, #80]
+    mov   v5.16b, v4.16b
+    fmls  v5.2d, v1.2d, v3.2d   // r = rh - kd*ln2_lo
+    fsub  v6.2d, v4.2d, v5.2d
+    fmls  v6.2d, v1.2d, v3.2d   // rl = (rh - r) - kd*ln2_lo
+    ldr   q7, [x2, #240]
+    ldr   q3, [x2, #224]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q8 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #208]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q7 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #192]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q6 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #176]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q5 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #160]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q4 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #144]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q3 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #128]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q2 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #112]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q1 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    ldr   q3, [x2, #96]
+    fmla  v3.2d, v7.2d, v5.2d   // v3 = q0 + acc*r (FMLA adds into its destination)
+    mov   v7.16b, v3.16b
+    fmul  v16.2d, v5.2d, v5.2d   // r2
+    ldr   q3, [x2, #0]
+    fadd  v17.2d, v3.2d, v5.2d   // s = 1 + r
+    fsub  v18.2d, v17.2d, v3.2d
+    fsub  v18.2d, v5.2d, v18.2d   // err = r - (s - 1)
+    mov   v19.16b, v18.16b
+    fmla  v19.2d, v7.2d, v16.2d   // tail = Q*r2 + err
+    fadd  v19.2d, v19.2d, v6.2d   // tail += rl
+    fadd  v7.2d, v17.2d, v19.2d   // p = s + tail
+    sshr  v8.2d, v2.2d, #1   // k1 = floor(k/2) (arithmetic shift)
+    ldr   q3, [x2, #256]
+    add   v9.2d, v8.2d, v3.2d
+    shl   v9.2d, v9.2d, #52   // s1 = 2^k1
+    sub   v10.2d, v2.2d, v8.2d
+    add   v10.2d, v10.2d, v3.2d
+    shl   v10.2d, v10.2d, #52   // s2 = 2^(k-k1)
+    fmul  v7.2d, v7.2d, v9.2d   // exact
+    fmul  v7.2d, v7.2d, v10.2d   // the only rounding of the scaling step
+    str   q7, [x1]
+    ret
+.section .rodata
+.balign 16
+vetra_kn_exp:   // f64x2 vector constants: every entry is the same 64-bit pattern twice (one 16-byte lane pair), 16-byte stride
+    .quad 0x3FF0000000000000, 0x3FF0000000000000   // +0: 1.0
+    .quad 0x4086300000000000, 0x4086300000000000   // +16: clamp high
+    .quad 0xC087500000000000, 0xC087500000000000   // +32: clamp low
+    .quad 0x3FF71547652B82FE, 0x3FF71547652B82FE   // +48: RN(1/ln 2)
+    .quad 0x3FE62E42FEFA3000, 0x3FE62E42FEFA3000   // +64: ln 2 truncated to 41 bits
+    .quad 0x3D53DE6AF278ECE6, 0x3D53DE6AF278ECE6   // +80: RN(ln 2 - hi)
+    .quad 0x3FE000000000000A, 0x3FE000000000000A   // +96: q0
+    .quad 0x3FC55555555554FA, 0x3FC55555555554FA   // +112: q1
+    .quad 0x3FA555555555088C, 0x3FA555555555088C   // +128: q2
+    .quad 0x3F81111111127B9D, 0x3F81111111127B9D   // +144: q3
+    .quad 0x3F56C16C184266DE, 0x3F56C16C184266DE   // +160: q4
+    .quad 0x3F2A01A012A69052, 0x3F2A01A012A69052   // +176: q5
+    .quad 0x3EFA0199A16DF60C, 0x3EFA0199A16DF60C   // +192: q6
+    .quad 0x3EC71DF253BE4167, 0x3EC71DF253BE4167   // +208: q7
+    .quad 0x3E928AD68A509E1D, 0x3E928AD68A509E1D   // +224: q8
+    .quad 0x3E5AD7F77FEA9CB0, 0x3E5AD7F77FEA9CB0   // +240: q9
+    .quad 1023, 1023   // +256: int64 1023
+```
+
+SVE `exp` as a vector-length-agnostic loop (`whilelt`/`b.first`, constants replicated with `ld1rd`; `fscale` replaces the two-multiplication scaling). The loop body is the same operation sequence as the NEON fence, so lanes of every vector length produce the same bits (math spec 10.9).
+
+```gas
+vetra_exp_f64_sve:                        // x0 = src, x1 = dst, x2 = element count; any vector length 128..2048 bits
+    mov    x3, #0
+    whilelt p0.d, x3, x2
+    adrp   x4, vetra_kz_exp
+    add    x4, x4, :lo12:vetra_kz_exp
+.Lexp_loop:
+    ld1d   {z0.d}, p0/z, [x0, x3, lsl #3]
+    ld1rd  {z1.d}, p0/z, [x4, #0]   // exp_lo
+    fmax   z0.d, p0/m, z0.d, z1.d   // FMAX propagates NaN (FMAXNM would drop it)
+    ld1rd  {z1.d}, p0/z, [x4, #8]   // exp_hi
+    fmin   z0.d, p0/m, z0.d, z1.d
+    ld1rd  {z1.d}, p0/z, [x4, #16]   // log2e
+    fmul   z2.d, z0.d, z1.d   // t = x*log2(e)
+    frintn z2.d, p0/m, z2.d   // kd = rint(t), nearest even
+    fcvtzs z4.d, p0/m, z2.d   // k (int64)
+    ld1rd  {z3.d}, p0/z, [x4, #24]   // ln2_hi
+    movprfx z5, z0
+    fmls   z5.d, p0/m, z2.d, z3.d   // rh = x - kd*ln2_hi (fused, exact)
+    ld1rd  {z3.d}, p0/z, [x4, #32]   // ln2_lo
+    movprfx z6, z5
+    fmls   z6.d, p0/m, z2.d, z3.d   // r = rh - kd*ln2_lo
+    fsub   z7.d, z5.d, z6.d
+    fmls   z7.d, p0/m, z2.d, z3.d   // rl = (rh - r) - kd*ln2_lo
+    ld1rd  {z8.d}, p0/z, [x4, #120]   // q9
+    ld1rd  {z9.d}, p0/z, [x4, #112]   // q8
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q8
+    ld1rd  {z9.d}, p0/z, [x4, #104]   // q7
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q7
+    ld1rd  {z9.d}, p0/z, [x4, #96]   // q6
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q6
+    ld1rd  {z9.d}, p0/z, [x4, #88]   // q5
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q5
+    ld1rd  {z9.d}, p0/z, [x4, #80]   // q4
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q4
+    ld1rd  {z9.d}, p0/z, [x4, #72]   // q3
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q3
+    ld1rd  {z9.d}, p0/z, [x4, #64]   // q2
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q2
+    ld1rd  {z9.d}, p0/z, [x4, #56]   // q1
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q1
+    ld1rd  {z9.d}, p0/z, [x4, #48]   // q0
+    fmad   z8.d, p0/m, z6.d, z9.d   // acc = acc*r + q0
+    fmul   z10.d, z6.d, z6.d   // r2
+    ld1rd  {z11.d}, p0/z, [x4, #40]   // one
+    fadd   z12.d, z11.d, z6.d   // s = 1 + r
+    fsub   z13.d, z12.d, z11.d
+    fsub   z13.d, z6.d, z13.d   // err = r - (s - 1)
+    fmad   z8.d, p0/m, z10.d, z13.d   // tail = Q*r2 + err
+    fadd   z8.d, z8.d, z7.d   // tail += rl
+    fadd   z8.d, z12.d, z8.d   // p = s + tail
+    fscale z8.d, p0/m, z8.d, z4.d   // p * 2^k: one correctly rounded operation (same value as the two-multiplication form)
+    st1d   {z8.d}, p0, [x1, x3, lsl #3]
+    incd   x3
+    whilelt p0.d, x3, x2
+    b.first .Lexp_loop
+    ret
+.section .rodata
+.balign 8
+vetra_kz_exp:     // scalar constants, 8-byte stride, replicated by ld1rd
+    .quad 0xC087500000000000   // +0: exp_lo
+    .quad 0x4086300000000000   // +8: exp_hi
+    .quad 0x3FF71547652B82FE   // +16: log2e
+    .quad 0x3FE62E42FEFA3000   // +24: ln2_hi
+    .quad 0x3D53DE6AF278ECE6   // +32: ln2_lo
+    .quad 0x3FF0000000000000   // +40: one
+    .quad 0x3FE000000000000A   // +48: q0
+    .quad 0x3FC55555555554FA   // +56: q1
+    .quad 0x3FA555555555088C   // +64: q2
+    .quad 0x3F81111111127B9D   // +72: q3
+    .quad 0x3F56C16C184266DE   // +80: q4
+    .quad 0x3F2A01A012A69052   // +88: q5
+    .quad 0x3EFA0199A16DF60C   // +96: q6
+    .quad 0x3EC71DF253BE4167   // +104: q7
+    .quad 0x3E928AD68A509E1D   // +112: q8
+    .quad 0x3E5AD7F77FEA9CB0   // +120: q9
+```
+
+`log` and `sincos` follow the same mapping rows (their x86-64 fences are the executed reference: [`x86_64/5-std-math-mldl-advmath.md`](x86_64/5-std-math-mldl-advmath.md) Section 5.11) and are **not** written out for AArch64 here (PENDING CONVENTION ARM-VK-2). Known pitfalls of published NEON kernels, executed or checked against the ISA: `tst v6.4s, v2.4s, v6.4s` is not an AArch64 instruction (`cmtst` is); nested `bl` without saving `x30` loops forever; `fmaxnm`/`fminnm` for the clamp loses `NaN`; `vtstq_s32`-style masks used as `bsl` selectors must be all-ones lanes (`cmtst`/`fcm*` produce them, a plain `and` does not).
+
 ---
 
 # 5. BINARY FORMATS, UNWINDING & CODE COHERENCY
@@ -1270,6 +1464,7 @@ $test: "isa_gate_prefers_sme_then_sve2_then_neon" {
 | SHA-256 CE vs scalar | NIST CAVP vectors + 4 GiB random | digests equal |
 | SME kernels | against a scalar reference for `SVL ∈ {128, 256, 512, 2048}` (QEMU) | max relative error ≤ 2^-8 per BF16 input rounding |
 | Bit-identity | `sha256(stage2) == sha256(stage3)` per host OS | equal (`ERR_BOOT_012` otherwise) |
+| Elementary-function kernels (Section 4.8) | assemble with `clang --target=aarch64-linux-gnu -march=armv9-a+sve2`; run under QEMU or hardware and compare with the x86-64 outputs of the same operation sequence | assembled only on the x86-64 build host, **not executed** (ARM-VK-1); pass criterion when run: bit-equal to the x86-64 scalar twin on the sample set of the math spec Section 10.12 |
 
 ## 8.6 Hyper-Async vs. Minimal AArch64 Synchronous Gates
 
