@@ -4519,8 +4519,12 @@ $fn:"ps_fn"(int64 pass) -> int64 {
     }
     $if (tc_kind() != 88) { $ret 0; }
     ce_yield(hash, name, len);
-    $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
-    rec <- sm_fn_new(hash, name, len);
+    $if (sm_find(hash, 0, name, len) != 0) {
+        rec <- ov_prescan(hash, name, len, count, rtype);
+        $if (rec == 0) { $ret 0; }
+    } $else {
+        rec <- sm_fn_new(hash, name, len);
+    }
     sm_set(rec, 4, count);
     sm_set(rec, 7, rtype);
     sm_flag(rec, 1024);
@@ -4735,6 +4739,9 @@ $fn:"pe_primary"() -> int64 {
             $ret node;
         }
     }
+    $if (kind == 144) {
+        mp_position();
+    }
     tc_fail(21);
     $ret 0;
 }
@@ -4749,6 +4756,10 @@ $fn:"pe_ident"() -> int64 {
     $var: int64 agn <- 0;
     tc_next();
     kind <- tc_kind();
+    agn <- sx_primary(kind, hash, name, len, line);
+    $if (agn != 0) {
+        $ret agn;
+    }
     agn <- ae_primary(kind, hash, name, len, line);
     $if (agn != 0) {
         $ret agn;
@@ -4862,6 +4873,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
+    node <- sx_prelude_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
     rec <- sm_find(hash, 0, name, len);
     $if (rec == 0) {
         $if (sm_lookup_var(hash, name, len) != 0) {
@@ -4872,8 +4887,9 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (sm_kind(rec) != 1) {
         dg_fail_id(15, line);
     }
-    xe_callee(rec);
+    xe_callee(ov_callee(rec));
     args <- pe_args();
+    rec <- ov_select(rec, args, line);
     $if (st_get(527) != sm_get(rec, 4)) {
         tc_fail(58);
     }
@@ -5679,7 +5695,11 @@ $fn:"pd_fn"() -> int64 {
         xb_return_check(rtype);
         ad_result_flag(rtype);
     }
-    rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(524)), rtype);
+    ov_result(rtype);
+    rec <- ov_declare(sm_find(hash, 0, name, len), hash, name, len, line);
+    $if (rec == 0) {
+        rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(524)), rtype);
+    }
     xd_param_types(rec, params);
     sm_flag(rec, 256 | 1024);
     st_set(534, rec);
@@ -5844,7 +5864,7 @@ $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
     $ret 0;
 }
 
-# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, then the three keywords of typed memory, then the two of aggregates.
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match.
 $fn:"xk_init"() -> int64 {
     xk_add(0, 128, "$lang");
     xk_add(1, 129, "$import");
@@ -5865,7 +5885,16 @@ $fn:"xk_init"() -> int64 {
     xk_add(16, 138, "$slice");
     xk_add(17, 142, "$static");
     xk_add(18, 143, "$enum");
+    xk_add(19, 144, "$match");
     $ret 0;
+}
+
+# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match.
+$fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 144) {
+        $ret 2;
+    }
+    $ret 1;
 }
 
 # xk_feature(kind) -> the feature id (FT_*) that governs a keyword kind of the language levels.
@@ -5900,6 +5929,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == 143) {
         $ret 24;
     }
+    $if (kind == 144) {
+        $ret 27;
+    }
     $ret 12;
 }
 
@@ -5916,6 +5948,15 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
+            $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 2) {
+                $if (lv_on_two(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
+                $ret 0;
+            }
             $if (lv_on(xk_feature(kind)) != 0) {
                 $ret kind;
             }
@@ -5948,6 +5989,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 138) { $ret "KW_SLICE"; }
     $if (kind == 142) { $ret "KW_STATIC"; }
     $if (kind == 143) { $ret "KW_ENUM"; }
+    $if (kind == 144) { $ret "KW_MATCH"; }
+    $if (kind == 163) { $ret "OP_FATARROW"; }
+    $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
     $if (kind == 160) { $ret "OP_DOTDOT"; }
     $if (kind == 161) { $ret "OP_DOTDOTEQ"; }
@@ -5990,6 +6034,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 138) { $ret "'$slice'"; }
     $if (kind == 142) { $ret "'$static'"; }
     $if (kind == 143) { $ret "'$enum'"; }
+    $if (kind == 144) { $ret "'$match'"; }
+    $if (kind == 163) { $ret "'=>'"; }
+    $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
     $if (kind == 160) { $ret "'..'"; }
     $if (kind == 161) { $ret "'..='"; }
@@ -6077,7 +6124,7 @@ $fn:"xk_suffix_signed"(int64 code) -> int64 {
 # xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
 # range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
 $fn:"xk_continues"(int64 kind) -> int64 {
-    $ret kind == 149 || (kind >= 160 && kind <= 175);
+    $ret kind == 149 || kind == 163 || (kind >= 160 && kind <= 175);
 }
 
 # xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).
@@ -6136,8 +6183,14 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # ---- operators
 
-# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none.
+# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == 61 && c2 == 62 && lv_on_two(27) != 0) {
+        $ret 163 + 512;
+    }
+    $if (c == 64 && lv_on_two(29) != 0) {
+        $ret 164 + 256;
+    }
     $if (c == 58 && c2 == 58 && lv_on(24) != 0 && st_get(416) == 0) {
         $ret 162 + 512;
     }
@@ -7351,6 +7404,7 @@ $fn:"mt_scalar_size"(int64 tw) -> int64 {
 # mt_size(tw) -> $sizeof of the type word (every kind, a struct is 8 bytes per field, void is 0).
 $fn:"mt_size"(int64 tw) -> int64 {
     $if (ag_owns(tw) != 0) { $ret ag_size(tw); }
+    $if (su_owns(tw) != 0) { $ret su_size(tw); }
     $if (mt_is_new(tw) != 0) {
         $ret load_i64(mt_rec(tw) + 24);
     }
@@ -7372,6 +7426,7 @@ $fn:"mt_length"(int64 tw) -> int64 {
 # mt_align(tw) -> $alignof of the type word: the element alignment of an array, 8 for a reference, slice, 64-bit kind and struct.
 $fn:"mt_align"(int64 tw) -> int64 {
     $if (ag_owns(tw) != 0) { $ret ag_align(tw); }
+    $if (su_owns(tw) != 0) { $ret su_align(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind == 15) {
         $ret mt_align(mt_elem(tw));
@@ -7384,6 +7439,7 @@ $fn:"mt_align"(int64 tw) -> int64 {
 # mt_slots(tw) -> the frame slots of a value of the type: 2 for a slice, ceil(size / 8) (at least 1) for an array, else 1.
 $fn:"mt_slots"(int64 tw) -> int64 {
     $if (ag_owns(tw) != 0) { $ret ag_slots(tw); }
+    $if (su_owns(tw) != 0) { $ret su_slots(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $var: int64 num <- 0;
     $if (kind == 16) { $ret 2; }
@@ -7398,6 +7454,7 @@ $fn:"mt_slots"(int64 tw) -> int64 {
 # mt_access(tw) -> the access kind (AK_*) of a pointee or element of the type word.
 $fn:"mt_access"(int64 tw) -> int64 {
     $if (ag_owns(tw) != 0) { $ret ag_access(tw); }
+    $if (su_owns(tw) != 0) { $ret su_access(tw); }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind == 3 || kind == 4) { $ret 1; }
     $if (kind == 9) { $ret 2; }
@@ -7428,6 +7485,7 @@ $fn:"mt_is_ref"(int64 tw) -> int64 {
 # mt_is_scalar(tw) -> 1 for every kind that fits one register (not a slice, not an array).
 $fn:"mt_is_scalar"(int64 tw) -> int64 {
     $if (ag_owns(tw) != 0) { $ret ag_access(tw) != 0; }
+    $if (su_owns(tw) != 0) { $ret 0; }
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $ret kind != 16 && kind != 15;
 }
@@ -7843,10 +7901,11 @@ $fn:"mt_const_primary"() -> int64 {
     $ret val;
 }
 
-# mt_is_aggregate(tw) -> 1 for an array type and for a struct value (feature structvalues): the types whose value is an address.
+# mt_is_aggregate(tw) -> 1 for an array type, a payload enum and a struct value (feature structvalues): the types whose value is an address.
 $fn:"mt_is_aggregate"(int64 tw) -> int64 {
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind == 15) { $ret 1; }
+    $if (su_owns(tw) != 0) { $ret 1; }
     $ret kind == 7 && ag_values() != 0;
 }
 # ---- part: aggregate_types ----
@@ -7955,14 +8014,15 @@ $fn:"ag_prescan_end"() -> int64 {
 }
 
 # ag_owns(tw) -> 1 for a type word whose size, alignment, slots or access kind this part decides: a struct value, an array whose innermost
-# element is a struct value, a function pointer, an enum; always 0 when the features are off.
+# element is a struct value or a payload enum (their sizes come from the element at each use), a function pointer, an enum; always 0 when the
+# features are off.
 $fn:"ag_owns"(int64 tw) -> int64 {
     $var: int64 kind <- tw & 0xFFFFFFFF;
     $if (kind != 7 && kind != 15 && kind != 17 && kind != 19) { $ret 0; }
     $if (kind == 17 || kind == 19) { $ret 1; }
     $if (ag_values() == 0) { $ret 0; }
     $if (kind == 7) { $ret 1; }
-    $ret ty_kind(ag_base(tw)) == 7;
+    $ret ty_kind(ag_base(tw)) == 7 || ty_kind(ag_base(tw)) == 21;
 }
 
 # ag_base(tw) -> the innermost element type word of nested array types (the type word itself for any other type).
@@ -8044,6 +8104,7 @@ $fn:"ag_struct_done"(int64 srec) -> int64 {
 $fn:"ag_prepare"(int64 tw, int64 fld) -> int64 {
     $var: int64 base <- ag_base(tw);
     $var: int64 inner <- 0;
+    $if (ty_kind(base) == 21) { $ret su_prepare(base, fld); }
     $if (ty_kind(base) != 7) { $ret 1; }
     inner <- ty_struct(base);
     $if (sm_has(inner, 16384) != 0) {
@@ -8125,6 +8186,7 @@ $fn:"ag_ready"(int64 tw) -> int64 {
     $var: int64 base <- 0;
     $if (ag_values() == 0) { $ret 1; }
     base <- ag_base(tw);
+    $if (ty_kind(base) == 21) { $ret su_layout(su_enum(base)); }
     $if (ty_kind(base) != 7) { $ret 1; }
     $ret ag_layout(ty_struct(base));
 }
@@ -8608,6 +8670,9 @@ $fn:"ag_prescan"(int64 pass) -> int64 {
         sd_ps_static(pass);
         $ret 1;
     }
+    $if (tc_kind() == 143 && lv_on(24) != 0 && su_prescan(pass) != 0) {
+        $ret 1;
+    }
     $if (tc_kind() == 143 && lv_on(24) != 0) {
         $ret ag_ps_enum();
     }
@@ -8629,122 +8694,719 @@ $fn:"ag_skip_var"() -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,constants_evaluator,memory_types,aggregate_types
 # PROVIDES su_*
 # sum_types.vtra : payload enums: the feature predicate, layout, variant and payload field records, the pre-scan, queries
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.1).
+# A payload enum is an aggregate by value: tag uint32 at offset 0, payload at offset 8, alignment 8, size 8 + roundup(largest payload, 8).
+# Records: the enum record (SK_ENUM, flag SYF_PAYLOAD) has SM_TYPE the TY_SUM type word (kind in the low half, 1 + record index in the high half),
+# SM_NPARAM the variant count and, once SYF_LAID is set, SM_SIZE the object size and SM_ADDR the alignment. A variant record (SK_VARIANT, key =
+# scope mix of the enum and the variant name) has SM_ADDR the tag, SM_TYPE the enum's type word, SM_NPARAM the payload field count and SM_SIZE the
+# first payload field record; flags SYF_VTUPLE or SYF_VNAMED (neither: a unit variant) and SYF_DEFINED once the main pass confirmed it. A payload
+# field record (SK_FIELD, scope SM_FIELD_SCOPE + the variant record's index) has SM_ADDR the byte offset from the start of the object, SM_TYPE the
+# type, SM_SIZE the next field and SM_NPARAM = index << 32 | line of its type token << 1 | 1 (the packing of struct fields: ag_field_line and
+# ag_field_index read it). A prelude variant owns a second record under its plain name (scope 0, flag SYF_PRELUDE).
+# The variants of an enum are chained through the side table su_side: the word at the enum record's index is its first variant, the word at a
+# variant record's index is the next variant (0 ends); the second word of an enum record holds the token mark of its declaration.
+# Two modes as in aggregate_types: strict (the main pass: fatal) and lenient (the pre-scan: ag_fail records, nothing is fatal).
+# The pre-scan passes are numbered as ps_scan numbers them: pass 0 registers the enum and its variants, pass 1 the payload fields.
+
+$buf[uint8:1048576] su_side;
 
 # su_on(id) -> 1 when the effective level is at least 2 and feature id is on: the one place this part tests the level.
 $fn:"su_on"(int64 id) -> int64 {
     $ret lv_on_two(id);
 }
 
-# su_owns -> 1 for a TY_SUM type word, else 0 (placeholder).
+# su_owns(tw) -> 1 for a TY_SUM type word, else 0.
 $fn:"su_owns"(int64 tw) -> int64 {
+    $ret (tw & 0xFFFFFFFF) == 21;
+}
+
+# su_enum(tw) -> the enum record of a TY_SUM type word, 0 for any other type word.
+$fn:"su_enum"(int64 tw) -> int64 {
+    $if (su_owns(tw) == 0) { $ret 0; }
+    $ret ty_struct(tw);
+}
+
+# su_type(srec) -> the type word of a payload enum record.
+$fn:"su_type"(int64 srec) -> int64 {
+    $ret sm_get(srec, 7);
+}
+
+# su_is_payload(srec) -> 1 when the enum record has at least one payload variant.
+$fn:"su_is_payload"(int64 srec) -> int64 {
+    $ret sm_has(srec, 65536);
+}
+
+# su_link(rec) -> the chain word of an enum or variant record.
+$fn:"su_link"(int64 rec) -> int64 {
+    $ret load_i64(su_side + sm_index_of(rec) * 16);
+}
+
+# su_link_set(rec, val) -> 0; writes the chain word.
+$fn:"su_link_set"(int64 rec, int64 val) -> int64 {
+    store_i64(su_side + sm_index_of(rec) * 16, val);
     $ret 0;
 }
 
-# su_layout -> the layout of a payload enum record (0 = nothing laid out) (placeholder).
+# su_aux(rec) -> the auxiliary word of an enum record (the token mark of its declaration).
+$fn:"su_aux"(int64 rec) -> int64 {
+    $ret load_i64(su_side + sm_index_of(rec) * 16 + 8);
+}
+
+# su_aux_set(rec, val) -> 0; writes the auxiliary word.
+$fn:"su_aux_set"(int64 rec, int64 val) -> int64 {
+    store_i64(su_side + sm_index_of(rec) * 16 + 8, val);
+    $ret 0;
+}
+
+# su_variant_count(srec) -> the number of variants registered.
+$fn:"su_variant_count"(int64 srec) -> int64 {
+    $ret sm_get(srec, 4);
+}
+
+# su_variant(srec, index) -> the variant record number index (0 based, declaration order), 0 when there is none.
+$fn:"su_variant"(int64 srec, int64 index) -> int64 {
+    $var: int64 vrec <- su_link(srec);
+    $var: int64 num <- 0;
+    $while (vrec != 0 && num < index) {
+        vrec <- su_link(vrec);
+        num <- num + 1;
+    }
+    $ret vrec;
+}
+
+# su_variant_find(srec, name, len) -> the variant record of the name in the enum, 0 when there is none.
+$fn:"su_variant_find"(int64 srec, ptr name, int64 len) -> int64 {
+    $ret ag_variant_find(srec, hs_fnv(name, len), name, len);
+}
+
+# su_tag(vrec) -> the tag of a variant record.
+$fn:"su_tag"(int64 vrec) -> int64 {
+    $ret sm_get(vrec, 2);
+}
+
+# su_shape(vrec) -> 0 for a unit variant, 1 tuple, 2 named.
+$fn:"su_shape"(int64 vrec) -> int64 {
+    $if (sm_has(vrec, 262144) != 0) { $ret 1; }
+    $if (sm_has(vrec, 524288) != 0) { $ret 2; }
+    $ret 0;
+}
+
+# su_field_count(vrec) -> the payload field count of a variant record.
+$fn:"su_field_count"(int64 vrec) -> int64 {
+    $ret sm_get(vrec, 4);
+}
+
+# su_field(vrec, index) -> the payload field record number index (0 based), 0 when there is none.
+$fn:"su_field"(int64 vrec, int64 index) -> int64 {
+    $var: int64 fld <- sm_get(vrec, 3);
+    $var: int64 num <- 0;
+    $while (fld != 0 && num < index) {
+        fld <- sm_get(fld, 3);
+        num <- num + 1;
+    }
+    $ret fld;
+}
+
+# su_field_find(vrec, name, len) -> the payload field record of the name (a tuple field: the decimal text of its position), 0 when none.
+$fn:"su_field_find"(int64 vrec, ptr name, int64 len) -> int64 {
+    $ret sm_find(hs_fnv(name, len), sm_field_scope(vrec), name, len);
+}
+
+# su_field_offset(frec) -> the byte offset of a payload field from the start of the object (valid once the enum is laid out).
+$fn:"su_field_offset"(int64 frec) -> int64 {
+    $ret sm_get(frec, 2);
+}
+
+# su_field_type(frec) -> the type word of a payload field record.
+$fn:"su_field_type"(int64 frec) -> int64 {
+    $ret sm_get(frec, 7);
+}
+
+# su_field_index(frec) -> the declaration index of a payload field record inside its variant.
+$fn:"su_field_index"(int64 frec) -> int64 {
+    $ret ag_field_index(frec);
+}
+
+# su_real(prec) -> the variant record of the enum that a prelude record (a variant under its plain name) stands for.
+$fn:"su_real"(int64 prec) -> int64 {
+    $var: int64 srec <- su_enum(sm_get(prec, 7));
+    $if (srec == 0) { $ret 0; }
+    $ret su_variant_find(srec, sm_get(prec, 5), sm_get(prec, 6));
+}
+
+# su_prelude_find(hash, name, len) -> the prelude variant record registered under the plain name, 0 when there is none.
+$fn:"su_prelude_find"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 10 && sm_has(rec, 131072) != 0) { $ret rec; }
+    $ret 0;
+}
+
+# su_prepare(tw, fld) -> 1 when the payload enum behind the type word (the innermost element type of arrays) is laid out; an enum that is being
+# laid out (the enum contains itself by value) is sum.recursive at the type token of the field fld; 0 when it cannot be laid out now.
+$fn:"su_prepare"(int64 tw, int64 fld) -> int64 {
+    $var: int64 inner <- su_enum(tw);
+    $if (inner == 0) { $ret 1; }
+    $if (sm_has(inner, 16384) != 0) {
+        ag_fail(187, ag_field_line(fld));
+        $ret 0;
+    }
+    $ret su_layout(inner);
+}
+
+# su_layout_body(srec) -> 1 when every payload field was placed and the enum record got its size and alignment, else 0.
+$fn:"su_layout_body"(int64 srec) -> int64 {
+    $var: int64 vrec <- su_link(srec);
+    $var: int64 fld <- 0;
+    $var: int64 tw <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 top <- 8;
+    $var: uint64 fa <- 0;
+    $var: int64 count <- 0;
+    $var: int64 num <- 0;
+    $while (vrec != 0) {
+        off <- 8;
+        fld <- sm_get(vrec, 3);
+        num <- 0;
+        $while (fld != 0) {
+            tw <- sm_get(fld, 7);
+            $if (tw == 0 || ag_prepare(tw, fld) == 0) { $ret 0; }
+            fa <- mt_align(tw);
+            off <- ag_round(off, fa);
+            sm_set(fld, 2, off);
+            off <- off + mt_size(tw);
+            $if (off > 4294967295) {
+                ag_fail(188, ag_name_line(srec));
+                $ret 0;
+            }
+            num <- num + 1;
+            fld <- sm_get(fld, 3);
+        }
+        $if (num != sm_get(vrec, 4)) { $ret 0; }
+        $if (off > top) {
+            top <- off;
+        }
+        count <- count + 1;
+        vrec <- su_link(vrec);
+    }
+    $if (count != sm_get(srec, 4)) { $ret 0; }
+    top <- ag_round(top, 8);
+    $if (top > 4294967295) {
+        ag_fail(188, ag_name_line(srec));
+        $ret 0;
+    }
+    sm_set(srec, 3, top);
+    sm_set(srec, 2, 8);
+    sm_flag(srec, 4096);
+    $ret 1;
+}
+
+# su_layout(srec) -> 1 when the payload enum is laid out (size, alignment and every payload field offset written), computing it on first demand
+# and memoising it in the flag SYF_LAID; 0 when it cannot be laid out now: the fields are not all registered yet (no message), a nested type
+# cannot be laid out, or the lenient mode recorded a failure. Strict failures: sum.recursive, sum.size, nesting too deep.
 $fn:"su_layout"(int64 srec) -> int64 {
-    $ret 0;
+    $var: int64 ok <- 0;
+    $if (sm_has(srec, 4096) != 0) { $ret 1; }
+    $if (sm_has(srec, 8192) == 0) { $ret 0; }
+    $if (ag_enter() == 0) { $ret 0; }
+    sm_flag(srec, 16384);
+    ok <- su_layout_body(srec);
+    ag_unflag(srec, 16384);
+    ag_leave();
+    $ret ok;
 }
 
-# su_size -> the object size of a TY_SUM type (placeholder).
+# su_size(tw) -> the object size of a TY_SUM type (16, the smallest, while the layout is not available).
 $fn:"su_size"(int64 tw) -> int64 {
-    $ret 0;
+    $var: int64 srec <- su_enum(tw);
+    $if (srec == 0) { $ret 16; }
+    $if (sm_has(srec, 4096) == 0) {
+        su_layout(srec);
+    }
+    $if (sm_has(srec, 4096) == 0) { $ret 16; }
+    $ret sm_get(srec, 3);
 }
 
-# su_align -> the alignment of a TY_SUM type (placeholder).
+# su_align(tw) -> the alignment of a TY_SUM type: 8.
 $fn:"su_align"(int64 tw) -> int64 {
-    $ret 0;
+    $ret 8;
 }
 
-# su_slots -> the frame slots of a TY_SUM type (placeholder).
+# su_slots(tw) -> the frame slots of a TY_SUM value: ceil(size / 8).
 $fn:"su_slots"(int64 tw) -> int64 {
-    $ret 0;
+    $ret (su_size(tw) + 7) >&s 3;
 }
 
-# su_access -> the access kind of a TY_SUM type (placeholder).
+# su_access(tw) -> the access kind of a TY_SUM value: none (the value is its address).
 $fn:"su_access"(int64 tw) -> int64 {
     $ret 0;
 }
 
-# su_type -> the type word of a payload enum record (placeholder).
-$fn:"su_type"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# su_enum -> the enum record of a TY_SUM type word (placeholder).
-$fn:"su_enum"(int64 tw) -> int64 {
-    $ret 0;
-}
-
-# su_is_payload -> whether the enum record has a payload variant (placeholder).
-$fn:"su_is_payload"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# su_variant_count -> the variant count of an enum record (placeholder).
-$fn:"su_variant_count"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# su_variant -> the variant record at index (placeholder).
-$fn:"su_variant"(int64 srec, int64 index) -> int64 {
-    $ret 0;
-}
-
-# su_variant_find -> the variant record of a name (placeholder).
-$fn:"su_variant_find"(int64 srec, ptr name, int64 len) -> int64 {
-    $ret 0;
-}
-
-# su_tag -> the tag of a variant record (placeholder).
-$fn:"su_tag"(int64 vrec) -> int64 {
-    $ret 0;
-}
-
-# su_shape -> 0 unit, 1 tuple, 2 named (placeholder).
-$fn:"su_shape"(int64 vrec) -> int64 {
-    $ret 0;
-}
-
-# su_field_count -> the payload field count of a variant record (placeholder).
-$fn:"su_field_count"(int64 vrec) -> int64 {
-    $ret 0;
-}
-
-# su_field -> the payload field record at index (placeholder).
-$fn:"su_field"(int64 vrec, int64 index) -> int64 {
-    $ret 0;
-}
-
-# su_field_find -> the payload field record of a name (placeholder).
-$fn:"su_field_find"(int64 vrec, ptr name, int64 len) -> int64 {
-    $ret 0;
-}
-
-# su_field_offset -> the byte offset of a payload field record (placeholder).
-$fn:"su_field_offset"(int64 frec) -> int64 {
-    $ret 0;
-}
-
-# su_field_type -> the type word of a payload field record (placeholder).
-$fn:"su_field_type"(int64 frec) -> int64 {
-    $ret 0;
-}
-
-# su_prescan -> 1 when a payload enum declaration was consumed by the pre-scan, 0 when nothing was consumed (placeholder).
-$fn:"su_prescan"(int64 pass) -> int64 {
-    $ret 0;
-}
-
-# su_register_field -> the field record chained by the main pass (placeholder).
-$fn:"su_register_field"(int64 vrec, ptr name, int64 len, int64 tw, int64 line) -> int64 {
-    $ret 0;
-}
-
-# su_check_fields -> the strict layout after the declaration was parsed (placeholder).
+# su_check_fields(srec) -> 0; the main pass has parsed the whole payload enum: its fields are complete and the layout is computed strictly
+# (sum.recursive, sum.size).
 $fn:"su_check_fields"(int64 srec) -> int64 {
+    sm_flag(srec, 8192);
+    su_layout(srec);
     $ret 0;
+}
+
+# su_shape_flags(shape) -> the symbol flags of a variant shape (0 unit, 1 tuple, 2 named).
+$fn:"su_shape_flags"(int64 shape) -> int64 {
+    $if (shape == 1) { $ret 262144; }
+    $if (shape == 2) { $ret 524288; }
+    $ret 0;
+}
+
+# su_chain(srec, vrec) -> 0; appends the variant record to the chain of the enum record.
+$fn:"su_chain"(int64 srec, int64 vrec) -> int64 {
+    $var: int64 cur <- su_link(srec);
+    $var: int64 nxt <- 0;
+    $if (cur == 0) {
+        su_link_set(srec, vrec);
+        $ret 0;
+    }
+    nxt <- su_link(cur);
+    $while (nxt != 0) {
+        cur <- nxt;
+        nxt <- su_link(cur);
+    }
+    su_link_set(cur, vrec);
+    $ret 0;
+}
+
+# su_variant_new(srec, hash, name, len, shape) -> a new variant record (tag = the variants so far) chained after the earlier ones; the enum's
+# variant count grows; the payload field count is 0 for the caller to set. The caller has checked that the name is free.
+$fn:"su_variant_new"(int64 srec, int64 hash, ptr name, int64 len, int64 shape) -> int64 {
+    $var: int64 vrec <- sm_insert(10, hash, sm_field_scope(srec), name, len);
+    sm_set(vrec, 2, sm_get(srec, 4));
+    sm_set(vrec, 7, sm_get(srec, 7));
+    sm_flag(vrec, su_shape_flags(shape));
+    sm_set(srec, 4, sm_get(srec, 4) + 1);
+    su_chain(srec, vrec);
+    $ret vrec;
+}
+
+# su_declare(srec, line) -> the type word; the main pass makes a fresh enum record a payload enum (the pre-scan could not read the declaration):
+# the flag, the TY_SUM type word and the line of the name for sum.size.
+$fn:"su_declare"(int64 srec, int64 line) -> int64 {
+    $var: int64 tw <- ty_pack(21, srec);
+    sm_flag(srec, 65536);
+    sm_set(srec, 7, tw);
+    store_i64(ag_names + sm_index_of(srec) * 8, line);
+    $ret tw;
+}
+
+# su_variant_declare(srec, hash, name, len, shape) -> the variant record of the main pass: a variant that the pre-scan registered is confirmed
+# (SYF_DEFINED set, shape flags set), a new name is added; 0 when the main pass already declared a variant of that name (duplicate enum variant).
+$fn:"su_variant_declare"(int64 srec, int64 hash, ptr name, int64 len, int64 shape) -> int64 {
+    $var: int64 vrec <- ag_variant_find(srec, hash, name, len);
+    $if (vrec != 0 && sm_has(vrec, 256) != 0) { $ret 0; }
+    $if (vrec == 0) {
+        vrec <- su_variant_new(srec, hash, name, len, shape);
+    }
+    ag_unflag(vrec, 262144 | 524288);
+    sm_flag(vrec, 256 | su_shape_flags(shape));
+    st_set(2080, 0);
+    $ret vrec;
+}
+
+# su_field_make(vrec, index, name, len, tw, line) -> a new payload field record chained after the earlier fields of the variant.
+$fn:"su_field_make"(int64 vrec, int64 index, ptr name, int64 len, int64 tw, int64 line) -> int64 {
+    $var: int64 frec <- sm_insert(6, hs_fnv(name, len), sm_field_scope(vrec), name, len);
+    $var: int64 cur <- sm_get(vrec, 3);
+    sm_set(frec, 7, tw);
+    sm_set(frec, 4, (index <&s 32) | (line <&s 1) | 1);
+    $if (cur == 0) {
+        sm_set(vrec, 3, frec);
+        $ret frec;
+    }
+    $while (sm_get(cur, 3) != 0) {
+        cur <- sm_get(cur, 3);
+    }
+    sm_set(cur, 3, frec);
+    $ret frec;
+}
+
+# su_decimal(index) -> address of a NUL-terminated decimal copy of the index (the name of a tuple field), in the string region.
+$fn:"su_decimal"(int64 index) -> ptr {
+    $var: ptr tmp <- ar_alloc(6, 24);
+    $var: int64 num <- sr_fmt_u64(index, tmp);
+    store_u8(tmp + num, 0);
+    $ret tmp;
+}
+
+# su_register_field(vrec, name, len, tw, line) -> the payload field record of the main pass: a field that the pre-scan registered at the same
+# position is confirmed (type and line updated), a new one is chained; 0 when the variant already has a field of that name at another position
+# (duplicate struct field). Fields of one variant are registered in declaration order; a tuple field is named by the decimal text of its position.
+$fn:"su_register_field"(int64 vrec, ptr name, int64 len, int64 tw, int64 line) -> int64 {
+    $var: int64 index <- 0;
+    $var: int64 frec <- 0;
+    $if (st_get(2080) == vrec) {
+        index <- st_get(2081) + 1;
+    }
+    st_set(2080, vrec);
+    st_set(2081, index);
+    frec <- sm_find(hs_fnv(name, len), sm_field_scope(vrec), name, len);
+    $if (frec != 0) {
+        $if (ag_field_index(frec) != index) { $ret 0; }
+        sm_set(frec, 7, tw);
+        sm_set(frec, 4, (index <&s 32) | (line <&s 1) | 1);
+    } $else {
+        frec <- su_field_make(vrec, index, name, len, tw, line);
+    }
+    $if (index + 1 > sm_get(vrec, 4)) {
+        sm_set(vrec, 4, index + 1);
+    }
+    $ret frec;
+}
+
+# su_open(kind) -> 1 for an opening bracket token kind.
+$fn:"su_open"(int64 kind) -> int64 {
+    $ret kind == 86 || kind == 90 || kind == 88;
+}
+
+# su_close(kind) -> 1 for a closing bracket token kind.
+$fn:"su_close"(int64 kind) -> int64 {
+    $ret kind == 87 || kind == 91 || kind == 89;
+}
+
+
+# su_count(sep) -> the number of items of the bracketed group the cursor stands on (its opening bracket), items separated by the token kind sep at
+# the top level of the group (for commas a last item without a comma counts; for semicolons every semicolon ends one item); the cursor ends after
+# the closing bracket; -1 when the unit ends inside the group.
+$fn:"su_count"(int64 sep) -> int64 {
+    $var: int64 depth <- 1;
+    $var: int64 items <- 0;
+    $var: int64 seen <- 0;
+    $var: int64 kind <- 0;
+    tc_next();
+    $while (1) {
+        kind <- tc_kind();
+        $if (kind == 0) { $ret -1; }
+        $if (su_open(kind) != 0) {
+            depth <- depth + 1;
+            seen <- 1;
+        } $else $if (su_close(kind) != 0) {
+            depth <- depth - 1;
+            $if (depth == 0) {
+                tc_next();
+                $break;
+            }
+            seen <- 1;
+        } $else $if (kind == sep && depth == 1) {
+            $if (sep == 93) {
+                items <- items + 1;
+            } $else {
+                items <- items + seen;
+            }
+            seen <- 0;
+        } $else {
+            seen <- 1;
+        }
+        tc_next();
+    }
+    $if (sep == 92) {
+        items <- items + seen;
+    }
+    $ret items;
+}
+
+# su_skip_value() -> 0; the cursor stands on = or <- after a variant name: skips the value up to the next comma or closing brace outside every
+# bracket (not consumed).
+$fn:"su_skip_value"() -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- tc_kind();
+    $while (kind != 0) {
+        $if (depth == 0 && (kind == 92 || kind == 89)) { $ret 0; }
+        $if (su_open(kind) != 0) {
+            depth <- depth + 1;
+        } $else $if (su_close(kind) != 0) {
+            depth <- depth - 1;
+        }
+        tc_next();
+        kind <- tc_kind();
+    }
+    $ret 0;
+}
+
+# su_variant_scan(srec) -> the number of payload fields of the variant the cursor stands on (its name), registering it in the enum record srec
+# when that is not 0 (a name already registered gives -1); the shape is stored in the state slot SL_SU_SHAPE and a malformed variant gives -1;
+# the cursor ends after the variant (before the comma or the closing brace).
+$fn:"su_variant_scan"(int64 srec) -> int64 {
+    $var: int64 shape <- 0;
+    $var: int64 num <- 0;
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 vrec <- 0;
+    $var: int64 kind <- 0;
+    tc_next();
+    kind <- tc_kind();
+    $if (kind == 86) {
+        shape <- 1;
+        num <- su_count(92);
+    } $else $if (kind == 88) {
+        shape <- 2;
+        num <- su_count(93);
+    } $else $if (kind == 84 || kind == 75) {
+        su_skip_value();
+    }
+    st_set(2087, shape);
+    $if (num < 0) { $ret -1; }
+    $if (srec == 0) { $ret num; }
+    $if (num > 255) { $ret -1; }
+    $if (ag_variant_find(srec, hash, name, len) != 0) { $ret -1; }
+    $if (sm_get(srec, 4) >= 255) { $ret -1; }
+    vrec <- su_variant_new(srec, hash, name, len, shape);
+    sm_set(vrec, 4, num);
+    $ret num;
+}
+
+# su_body(srec) -> the body of a payload enum with the cursor after its opening brace, read to and including the closing brace: 1 when some
+# variant has a tuple or named payload, 0 when none has, -1 when the body is not well formed. With srec not 0 the variants are registered.
+$fn:"su_body"(int64 srec) -> int64 {
+    $var: int64 payload <- 0;
+    $var: int64 num <- 0;
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) { $ret -1; }
+        num <- su_variant_scan(srec);
+        $if (num < 0) { $ret -1; }
+        $if (st_get(2087) != 0) {
+            payload <- 1;
+        }
+        $if (tc_kind() != 92) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != 89) { $ret -1; }
+    tc_next();
+    $ret payload;
+}
+
+# su_attr() -> 1 when the cursor stands on a well formed  @ lang ( STRING )  and it was consumed (the marker is left in SL_SU_MARKER: 1 for
+# "option", 2 for "result", 0 for any other text), else 0.
+$fn:"su_attr"() -> int64 {
+    tc_next();
+    $if (tc_kind() != 1 || ty_is(tc_ptr(), tc_len(), "lang") == 0) { $ret 0; }
+    tc_next();
+    $if (tc_kind() != 86) { $ret 0; }
+    tc_next();
+    $if (tc_kind() != 3) { $ret 0; }
+    $if (sr_eq_slice(tc_ptr(), tc_len(), "option", 6) != 0) {
+        st_set(2086, 1);
+    }
+    $if (sr_eq_slice(tc_ptr(), tc_len(), "result", 6) != 0) {
+        st_set(2086, 2);
+    }
+    tc_next();
+    $if (tc_kind() != 87) { $ret 0; }
+    tc_next();
+    $ret 1;
+}
+
+# su_head() -> 1 when the header  $enum : Name [ : T ] [ @lang ( STRING ) ] {  at the cursor ($enum) is readable: the cursor ends after the
+# opening brace and the name (hash, bytes, length, line) and the marker are left in the state slots; else 0.
+$fn:"su_head"() -> int64 {
+    st_set(2086, 0);
+    tc_next();
+    $if (tc_kind() == 94) {
+        tc_next();
+    }
+    $if (tc_kind() != 1 || ty_is_typename(tc_ptr(), tc_len()) != 0) { $ret 0; }
+    st_set(2082, tc_value());
+    st_set(2083, tc_ptr());
+    st_set(2084, tc_len());
+    st_set(2085, tc_line());
+    tc_next();
+    $if (tc_kind() == 94) {
+        tc_next();
+        $if (tc_kind() != 1) { $ret 0; }
+        tc_next();
+    }
+    $if (tc_kind() == 164) {
+        $if (su_attr() == 0) { $ret 0; }
+    }
+    $if (tc_kind() != 88) { $ret 0; }
+    tc_next();
+    $ret 1;
+}
+
+# su_ahead() -> 1 when the enum body that starts at the cursor (the opening brace) has a variant with a tuple or named payload; the cursor is
+# left where it was. For the main pass, when the pre-scan could not register the declaration.
+$fn:"su_ahead"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 res <- 0;
+    $if (su_on(25) == 0 || tc_kind() != 88) { $ret 0; }
+    tc_next();
+    res <- su_body(0);
+    tc_reset(mark);
+    $ret res == 1;
+}
+
+# su_prelude_shape(srec, marker) -> 1 when the enum has exactly the variants of the marker: None, Some(T) for option; Ok(T), Err(T) for result.
+$fn:"su_prelude_shape"(int64 srec, int64 marker) -> int64 {
+    $var: int64 first <- su_variant(srec, 0);
+    $var: int64 second <- su_variant(srec, 1);
+    $if (su_variant_count(srec) != 2) { $ret 0; }
+    $if (marker == 1) {
+        $ret sr_eq_slice(sm_get(first, 5), sm_get(first, 6), "None", 4) != 0 && su_shape(first) == 0
+            && sr_eq_slice(sm_get(second, 5), sm_get(second, 6), "Some", 4) != 0
+            && su_shape(second) == 1 && sm_get(second, 4) == 1;
+    }
+    $ret sr_eq_slice(sm_get(first, 5), sm_get(first, 6), "Ok", 2) != 0 && su_shape(first) == 1 && sm_get(first, 4) == 1
+        && sr_eq_slice(sm_get(second, 5), sm_get(second, 6), "Err", 3) != 0
+        && su_shape(second) == 1 && sm_get(second, 4) == 1;
+}
+
+# su_prelude_add(vrec) -> 0; registers the variant record under its plain name (flag SYF_PRELUDE, tag and enum type word as the variant's) unless
+# the name is taken (the main pass reports the clash).
+$fn:"su_prelude_add"(int64 vrec) -> int64 {
+    $var: ptr name <- sm_get(vrec, 5);
+    $var: int64 len <- sm_get(vrec, 6);
+    $var: int64 hash <- hs_fnv(name, len);
+    $var: int64 prec <- 0;
+    $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
+    prec <- sm_insert(10, hash, 0, name, len);
+    sm_flag(prec, 131072 | (sm_get(vrec, 1) & (262144 | 524288)));
+    sm_set(prec, 2, sm_get(vrec, 2));
+    sm_set(prec, 7, sm_get(vrec, 7));
+    sm_set(prec, 4, sm_get(vrec, 4));
+    $ret 0;
+}
+
+# su_prelude(srec, marker) -> 0; the variants of an enum with a valid marker become global names (feature preludes).
+$fn:"su_prelude"(int64 srec, int64 marker) -> int64 {
+    $if (marker == 0 || su_on(29) == 0 || su_prelude_shape(srec, marker) == 0) { $ret 0; }
+    su_prelude_add(su_variant(srec, 0));
+    su_prelude_add(su_variant(srec, 1));
+    $ret 0;
+}
+
+# su_first(mark) -> 1 when the payload enum whose header was just read (the cursor after its brace) was registered in the first pass and its
+# declaration consumed; 0 with nothing registered when the enum has no payload variant, is malformed or its name is taken.
+$fn:"su_first"(int64 mark) -> int64 {
+    $var: int64 body <- tc_mark();
+    $var: int64 srec <- 0;
+    $var: ptr name <- st_get(2083);
+    $var: int64 len <- st_get(2084);
+    $var: int64 hash <- st_get(2082);
+    $if (su_body(0) != 1) { $ret 0; }
+    $if (sm_find(hash, 0, name, len) != 0) { $ret 0; }
+    tc_reset(body);
+    srec <- sm_insert(9, hash, 0, name, len);
+    su_declare(srec, st_get(2085));
+    su_aux_set(srec, mark);
+    $if (su_body(srec) != 1) {
+        sm_flag(srec, 2048);
+        $ret 0;
+    }
+    su_prelude(srec, st_get(2086));
+    $ret 1;
+}
+
+# su_tuple_fields(vrec) -> 1 when the tuple payload at the cursor ( ( type, ... ) ) was read leniently and registered with as many fields as the
+# first pass counted; the cursor ends after the closing parenthesis. 0 otherwise.
+$fn:"su_tuple_fields"(int64 vrec) -> int64 {
+    $var: int64 index <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 line <- 0;
+    $var: ptr name <- 0;
+    tc_next();
+    $while (tc_kind() != 87) {
+        line <- tc_line();
+        tw <- ty_lenient();
+        $if (tw == 0 || ty_kind(tw) == 6) { $ret 0; }
+        name <- su_decimal(index);
+        su_field_make(vrec, index, name, sr_len(name), tw, line);
+        index <- index + 1;
+        $if (tc_kind() != 92) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != 87) { $ret 0; }
+    tc_next();
+    $ret index == sm_get(vrec, 4);
+}
+
+# su_named_fields(vrec) -> 1 when the named payload at the cursor ( { type name; ... } ) was read leniently and registered with as many fields as
+# the first pass counted; the cursor ends after the closing brace. 0 otherwise (a repeated name included).
+$fn:"su_named_fields"(int64 vrec) -> int64 {
+    $var: int64 index <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 line <- 0;
+    tc_next();
+    $while (tc_kind() != 89) {
+        ag_skip_var();
+        line <- tc_line();
+        tw <- ty_lenient();
+        $if (tw == 0 || ty_kind(tw) == 6 || tc_kind() != 1) { $ret 0; }
+        $if (sm_find(tc_value(), sm_field_scope(vrec), tc_ptr(), tc_len()) != 0) { $ret 0; }
+        su_field_make(vrec, index, tc_ptr(), tc_len(), tw, line);
+        index <- index + 1;
+        tc_next();
+        $if (tc_kind() != 93) { $ret 0; }
+        tc_next();
+    }
+    tc_next();
+    $ret index == sm_get(vrec, 4);
+}
+
+# su_fields_read(srec) -> 1 when the body of the payload enum (the cursor after its opening brace) was read to its closing brace, which is
+# consumed, and every payload field was registered; else 0.
+$fn:"su_fields_read"(int64 srec) -> int64 {
+    $var: int64 vrec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 ok <- 1;
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) { $ret 0; }
+        vrec <- ag_variant_find(srec, tc_value(), tc_ptr(), tc_len());
+        $if (vrec == 0) { $ret 0; }
+        tc_next();
+        kind <- tc_kind();
+        $if (kind == 86) {
+            ok <- su_tuple_fields(vrec);
+        } $else $if (kind == 88) {
+            ok <- su_named_fields(vrec);
+        } $else $if (kind == 84 || kind == 75) {
+            su_skip_value();
+        }
+        $if (ok == 0) { $ret 0; }
+        $if (tc_kind() != 92) { $break; }
+        tc_next();
+    }
+    $if (tc_kind() != 89) { $ret 0; }
+    tc_next();
+    $ret 1;
+}
+
+# su_second(mark) -> 1 when the payload enum of this declaration (registered by the first pass under the same token mark) got its payload fields
+# registered leniently and its declaration was consumed; SYF_FIELDSDONE is set when every field type was readable. 0 otherwise.
+$fn:"su_second"(int64 mark) -> int64 {
+    $var: int64 srec <- sm_find(st_get(2082), 0, st_get(2083), st_get(2084));
+    $if (srec == 0 || sm_kind(srec) != 9 || sm_has(srec, 65536) == 0 || su_aux(srec) != mark) { $ret 0; }
+    $if (su_fields_read(srec) == 0) { $ret 0; }
+    sm_flag(srec, 8192);
+    $ret 1;
+}
+
+# su_prescan(pass) -> 1 when the payload enum declaration at the cursor ($enum) was consumed by the pre-scan, 0 with nothing consumed (a fieldless
+# enum, an unreadable declaration, a name that is taken, a second pass over a declaration that was not registered). Pass 0 registers the enum
+# record, its variants and the prelude names of a valid marker; pass 1 registers the payload fields with the lenient type reader and sets
+# SYF_FIELDSDONE when every field was readable. Never fatal.
+$fn:"su_prescan"(int64 pass) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 res <- 0;
+    $if (su_on(25) == 0) { $ret 0; }
+    $if (su_head() == 0) {
+        tc_reset(mark);
+        $ret 0;
+    }
+    $if (pass == 0) {
+        res <- su_first(mark);
+    } $else {
+        res <- su_second(mark);
+    }
+    $if (res == 0) {
+        tc_reset(mark);
+    }
+    $ret res;
 }
 # ---- part: memory_conversions ----
 # PART memory_conversions
@@ -8800,6 +9462,8 @@ $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
     $var: int64 src <- 0;
     $var: int64 ac <- ac_store(dst, node, line);
     $if (ac != 0) { $ret 0; }
+    $var: int64 sc <- sc_store(dst, node, line);
+    $if (sc != 0) { $ret 0; }
     $if (mv_types_on() == 0) { $ret 0; }
     src <- nd_get(node, 1);
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
@@ -8819,6 +9483,8 @@ $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
     $var: int64 tw <- 0;
     $var: int64 ac <- ac_param(callee, index, node, line);
     $if (ac != 0) { $ret 0; }
+    $var: int64 sc <- sc_param(callee, index, node, line);
+    $if (sc != 0) { $ret 0; }
     $if (callee == 0 || mv_types_on() == 0) { $ret 0; }
     tw <- sz_param_get(callee, index);
     $if (tw == 0) { $ret 0; }
@@ -8831,6 +9497,8 @@ $fn:"mv_cast_ok"(int64 dst, int64 src) -> int64 {
     $var: int64 sk <- ty_kind(src);
     $var: int64 ac <- ac_cast_ok(dst, src);
     $if (ac != -1) { $ret ac; }
+    $var: int64 sc <- sc_cast_ok(dst, src);
+    $if (sc != -1) { $ret sc; }
     $if (mt_is_new(dst) == 0 && mt_is_new(src) == 0) {
         $ret sz_cast_ok(dst, src);
     }
@@ -8891,6 +9559,8 @@ $fn:"mv_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 rt <- 0;
     $var: int64 ac <- ac_binary(op, left, right, line);
     $if (ac != -1) { $ret ac; }
+    $var: int64 sc <- sc_binary(op, left, right, line);
+    $if (sc != -1) { $ret sc; }
     $if (mt_on() == 0) { $ret -1; }
     lt <- nd_get(left, 1);
     rt <- nd_get(right, 1);
@@ -8906,6 +9576,8 @@ $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
     $var: int64 ct <- 0;
     $var: int64 ac <- ac_unary(op, child, line);
     $if (ac != -1) { $ret ac; }
+    $var: int64 sc <- sc_unary(op, child, line);
+    $if (sc != -1) { $ret sc; }
     $if (mt_on() == 0) { $ret -1; }
     ct <- nd_get(child, 1);
     $if (mt_is_new(ct) == 0) { $ret -1; }
@@ -9108,6 +9780,7 @@ $fn:"ac_const_primary"() -> int64 {
     }
     vrec <- ag_variant_find(erec, tc_value(), tc_ptr(), tc_len());
     $if (vrec == 0) { $ret ce_fail(180, vline); }
+    sc_const_check(vrec, line);
     $if (sm_get(vrec, 7) == 0) { $ret ce_fail(109, line); }
     tc_next();
     st_set(608, sm_get(vrec, 7));
@@ -9144,113 +9817,397 @@ $fn:"ac_const_check"(int64 dst, int64 src, int64 line) -> int64 {
 # PART sum_conversions
 # LEVEL L0
 # OWNER bootstrap-types
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions
+# REQUIRES state,strings,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions
 # PROVIDES sc_*
 # sum_conversions.vtra : payload enums: the conversion rule, casts, operator typing, the condition check and the constant check
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.2; rules typ4.convert, typ4.cast, typ4.operator of spec/level_two_semantics.md section 3).
+# A payload enum converts only to the identical type, is never cast, and is no operand of any operator or condition (it can only be stored,
+# copied, passed, returned, addressed, indexed, matched and measured). Every function answers "not mine" (0 for the conversions, -1 for the casts
+# and operators) when no TY_SUM type is involved: a TY_SUM type word exists only when its feature was on at its declaration, so a program of
+# level 1 and below never reaches a rule here.
 
-# sc_store -> 1 when the pair involves a TY_SUM, 0 when not mine (placeholder).
+# sc_involved(tw) -> 1 when the type word is a payload enum.
+$fn:"sc_involved"(int64 tw) -> int64 {
+    $ret su_owns(tw);
+}
+
+# sc_fail(id, line) -> never returns; the message at the line.
+$fn:"sc_fail"(int64 id, int64 line) -> int64 {
+    dg_fail_id(id, line);
+    $ret 0;
+}
+
+# sc_store(dst, node, line) -> 1 when the pair involves a payload enum and was accepted (identical type words, an aggregate copy); fatal
+# type.mismatch at the line for any other pair with a payload enum; 0 when no payload enum is involved.
 $fn:"sc_store"(int64 dst, int64 node, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 src <- nd_get(node, 1);
+    $if (sc_involved(dst) == 0 && sc_involved(src) == 0) { $ret 0; }
+    $if (dst == src) { $ret 1; }
+    sc_fail(147, line);
+    $ret 1;
 }
 
-# sc_param -> 1 when argument index involves a TY_SUM, 0 when not mine (placeholder).
+# sc_param(callee, index, node, line) -> 1 when argument index of a call of the function record callee was decided here (as sc_store against the
+# parameter type the pre-scan recorded), else 0.
 $fn:"sc_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 tw <- 0;
+    $if (callee == 0) { $ret 0; }
+    tw <- sz_param_get(callee, index);
+    $if (tw == 0) { $ret 0; }
+    $ret sc_store(tw, node, line);
 }
 
-# sc_cast_ok -> 0 for a cast that involves a TY_SUM, -1 when not mine (placeholder).
+# sc_cast_ok(dst, src) -> 0 (invalid cast) when either side is a payload enum, -1 when neither is.
 $fn:"sc_cast_ok"(int64 dst, int64 src) -> int64 {
+    $if (sc_involved(dst) != 0 || sc_involved(src) != 0) { $ret 0; }
     $ret -1;
 }
 
-# sc_binary -> the result type word, -1 when not mine (placeholder).
+# sc_binary(op, left, right, line) -> -1 when no operand is a payload enum; else sum.operand at the line (the operator token).
 $fn:"sc_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
-    $ret -1;
+    $if (sc_involved(nd_get(left, 1)) == 0 && sc_involved(nd_get(right, 1)) == 0) { $ret -1; }
+    $ret sc_fail(193, line);
 }
 
-# sc_unary -> the result type word, -1 when not mine (placeholder).
+# sc_unary(op, child, line) -> -1 when the operand is no payload enum; else sum.operand at the line (the operator token).
 $fn:"sc_unary"(int64 op, int64 child, int64 line) -> int64 {
-    $ret -1;
+    $if (sc_involved(nd_get(child, 1)) == 0) { $ret -1; }
+    $ret sc_fail(193, line);
 }
 
-# sc_operand -> the condition rule for a payload enum value, 0 when not mine (placeholder).
+# sc_operand(node, line) -> 0; a payload enum value in a condition (or any other unchecked operand position) is sum.operand at the line.
 $fn:"sc_operand"(int64 node, int64 line) -> int64 {
+    $if (sc_involved(nd_get(node, 1)) != 0) {
+        sc_fail(193, line);
+    }
     $ret 0;
 }
 
-# sc_const_check -> the constant check of a variant record, 0 when not mine (placeholder).
+# sc_const_check(vrec, line) -> 0; the constant Name::Variant of a variant record of a payload enum is not a constant expression (a lenient
+# evaluation records the failure).
 $fn:"sc_const_check"(int64 vrec, int64 line) -> int64 {
+    $if (sc_involved(sm_get(vrec, 7)) != 0) {
+        ce_fail(109, line);
+    }
     $ret 0;
 }
 # ---- part: overload_sets ----
 # PART overload_sets
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types,memory_conversions
 # PROVIDES ov_*
 # overload_sets.vtra : heads of types, overload sets, resolution by the first argument, the method candidate search
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.3; semantics: spec/level_two_semantics.md sections 5.1 to 5.4).
+# A set is the chain of the function records of one name: the first declared member is the record found by the name (it carries SYF_OVERLOADED
+# once a second member exists); every later member has the key hs_mix(name hash, head of its first parameter); the next-member link of a member is
+# one word of the side table ov_link at the index of its record (0 ends the chain). Heads are computed from the parameter type words of
+# sized_integers, so every function of this part answers "not mine" when the sized feature is off. At level 1 and below nothing here runs: the
+# functions that the front end calls guard on ov_on or on SYF_OVERLOADED, which no record carries below level 2.
+
+$buf[uint8:524288] ov_link;
 
 # ov_on() -> 1 when the overload feature is on at level 2.
 $fn:"ov_on"() -> int64 {
     $ret lv_on_two(31);
 }
 
-# ov_flat -> the flat type word of a head (placeholder).
+# ov_usable() -> 1 when members can be told apart: the overload feature is on and the parameter types are recorded (feature sized).
+$fn:"ov_usable"() -> int64 {
+    $ret ov_on() != 0 && lv_on(4) != 0;
+}
+
+# ov_flat(tw) -> the flat type word of semantics 5.1: the type word itself, except that a reference, slice or array type is only its kind code
+# and an integer literal type is int64.
 $fn:"ov_flat"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == 8) {
+        $ret 1;
+    }
+    $if (kind == 14 || kind == 16 || kind == 15) {
+        $ret kind;
+    }
     $ret tw;
 }
 
-# ov_head -> the head of a type (placeholder).
+# ov_head(tw) -> the head of a type: flat(T) for every type but &U, &[U] (and str) and Arr[U:N], whose heads add the code of the shape to flat(U).
 $fn:"ov_head"(int64 tw) -> int64 {
-    $ret tw;
+    $var: int64 kind <- ty_kind(tw);
+    $if (kind == 14) {
+        $ret 0x0100000000000000 + (ov_flat(mt_elem(tw)) & 0x00FFFFFFFFFFFFFF);
+    }
+    $if (kind == 16) {
+        $ret 0x0200000000000000 + (ov_flat(mt_elem(tw)) & 0x00FFFFFFFFFFFFFF);
+    }
+    $if (kind == 15) {
+        $ret 0x0300000000000000 + (ov_flat(mt_elem(tw)) & 0x00FFFFFFFFFFFFFF);
+    }
+    $ret ov_flat(tw);
 }
 
-# ov_init -> the allocation of the link table (placeholder).
+# ov_init() -> 0; points SL_OV_LINK at the zeroed link table (idempotent: the table is cleared once).
 $fn:"ov_init"() -> int64 {
+    $if (st_get(2048) == 0) {
+        sr_set(ov_link, 0, 524288);
+        st_set(2048, ov_link);
+    }
     $ret 0;
 }
 
-# ov_prescan -> the member record created by the pre-scan, 0 when not mine (placeholder).
-$fn:"ov_prescan"(int64 hash, ptr name, int64 len, int64 count, int64 rtype) -> int64 {
-    $ret 0;
-}
-
-# ov_declare -> the member record a definition belongs to, 0 when not mine (placeholder).
-$fn:"ov_declare"(int64 rec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
-    $ret 0;
-}
-
-# ov_is_set -> whether the record has overload members (placeholder).
+# ov_is_set(rec) -> 1 when the function record has overload members.
 $fn:"ov_is_set"(int64 rec) -> int64 {
-    $ret 0;
+    $if (rec == 0 || sm_kind(rec) != 1) {
+        $ret 0;
+    }
+    $ret sm_has(rec, 32768) != 0;
 }
 
-# ov_next -> the next member of a set (placeholder).
+# ov_next(rec) -> the member after the function record in its set, 0 at the end of the chain (or for a record that is no member of a set).
 $fn:"ov_next"(int64 rec) -> int64 {
-    $ret 0;
+    $if (rec == 0 || st_get(2048) == 0) {
+        $ret 0;
+    }
+    $ret load_i64(st_get(2048) + sm_index_of(rec) * 8);
 }
 
-# ov_first -> the first member of a set (placeholder).
+# ov_first(rec) -> the first declared member of the set that holds the function record (the record found by the name); rec itself when it is not
+# a member of a set.
 $fn:"ov_first"(int64 rec) -> int64 {
-    $ret rec;
+    $var: int64 first <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $if (rec == 0 || sm_kind(rec) != 1) {
+        $ret rec;
+    }
+    name <- sm_get(rec, 5);
+    len <- sm_get(rec, 6);
+    first <- sm_find(hs_fnv(name, len), 0, name, len);
+    $if (first == 0 || sm_kind(first) != 1) {
+        $ret rec;
+    }
+    $ret first;
 }
 
-# ov_select -> the member chosen by the first argument, rec itself when it is not a set (placeholder).
-$fn:"ov_select"(int64 rec, int64 args, int64 line) -> int64 {
-    $ret rec;
+# ov_member_head(rec) -> the head of the first parameter of the function record, 0 when it has none or its types are not recorded.
+$fn:"ov_member_head"(int64 rec) -> int64 {
+    $var: int64 tw <- sz_param_get(rec, 0);
+    $if (tw == 0) {
+        $ret 0;
+    }
+    $ret ov_head(tw);
 }
 
-# ov_find_method -> the unique method candidate, 0 when there is none (placeholder).
-$fn:"ov_find_method"(int64 hash, ptr name, int64 len, int64 xtype) -> int64 {
+# ov_find_head(first, head) -> the member of the set that starts at the record first whose first-parameter head is head, 0 when none.
+$fn:"ov_find_head"(int64 first, int64 head) -> int64 {
+    $var: int64 rec <- first;
+    $while (rec != 0) {
+        $if (ov_member_head(rec) == head) {
+            $ret rec;
+        }
+        rec <- ov_next(rec);
+    }
     $ret 0;
 }
 
-# ov_address_check -> the check of &name for a function (placeholder).
+# ov_append(first, rec) -> 0; links the new member rec behind the last member of the set of first and marks the first member as overloaded.
+$fn:"ov_append"(int64 first, int64 rec) -> int64 {
+    $var: int64 last <- first;
+    ov_init();
+    $while (ov_next(last) != 0) {
+        last <- ov_next(last);
+    }
+    store_i64(st_get(2048) + sm_index_of(last) * 8, rec);
+    sm_flag(first, 32768);
+    $ret 0;
+}
+
+# ov_member_new(hash, name, len, head) -> a new function record of the name whose key is mixed with the head, labelled as sm_fn_new does.
+$fn:"ov_member_new"(int64 hash, ptr name, int64 len, int64 head) -> int64 {
+    $var: int64 rec <- sm_insert(1, hash, head, name, len);
+    store_i64(rec + 3 * 8, st_add(535, 1));
+    store_i64(rec + 2 * 8, -1);
+    $ret rec;
+}
+
+# ov_prescan(hash, name, len, count, rtype) -> the member record the pre-scan creates for a second function of a registered name, or 0 (the
+# redeclaration is then left to the main pass). A member is made when the existing record is a function with parameters, the new function has
+# parameters (the type word of its first one is the first word of the noted list of sized_integers) and its head differs from the head of every
+# member so far. The record is complete but for the parameter list (the caller commits it). Lenient: a clash creates nothing and reports nothing.
+$fn:"ov_prescan"(int64 hash, ptr name, int64 len, int64 count, int64 rtype) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 head <- 0;
+    $var: int64 rec <- 0;
+    $if (ov_usable() == 0 || count < 1) {
+        $ret 0;
+    }
+    first <- sm_find(hash, 0, name, len);
+    $if (first == 0 || sm_kind(first) != 1 || sm_has(first, 512) != 0 || sm_get(first, 4) < 1) {
+        $ret 0;
+    }
+    $if (ov_member_head(first) == 0) {
+        $ret 0;
+    }
+    head <- ov_head(load_i64(sz_pending));
+    $if (head == 0 || ov_find_head(first, head) != 0) {
+        $ret 0;
+    }
+    rec <- ov_member_new(hash, name, len, head);
+    sm_set(rec, 4, count);
+    sm_set(rec, 7, rtype);
+    sm_flag(rec, 1024);
+    ov_append(first, rec);
+    $ret rec;
+}
+
+# ov_result(rtype) -> 0; the declaration being parsed has this return type word: kept for ov_declare, which may have to create the record.
+$fn:"ov_result"(int64 rtype) -> int64 {
+    st_set(2051, rtype);
+    $ret 0;
+}
+
+# ov_declare(rec, hash, name, len, line) -> the member record the $fn definition just parsed (parameters are in the local table, nothing else) belongs
+# to, or 0 when the ordinary rules apply. Called before the ordinary record resolution. Fatal: overload.noparam at line (the later of two functions
+# of one name where one has no parameter), function is defined twice (a member defined again). A definition whose head is no member's (the
+# pre-scan could not read its signature) gets a new member when ov_result gave its return type.
+$fn:"ov_declare"(int64 rec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 count <- st_get(519);
+    $var: int64 head <- 0;
+    $var: int64 mem <- 0;
+    $var: int64 rtype <- st_get(2051);
+    st_set(2051, 0);
+    $if (ov_usable() == 0) {
+        $ret 0;
+    }
+    first <- sm_find(hash, 0, name, len);
+    $if (first == 0 || sm_kind(first) != 1 || sm_has(first, 512) != 0) {
+        $ret 0;
+    }
+    $if (count == 0) {
+        $if (sm_has(first, 256) != 0) {
+            dg_fail_id(222, line);
+        }
+        $ret 0;
+    }
+    $if (sm_get(first, 4) == 0) {
+        dg_fail_id(222, line);
+    }
+    $if (ov_member_head(first) == 0) {
+        $ret 0;
+    }
+    head <- ov_head(sm_get(load_i64(sm_lstack), 7));
+    mem <- ov_find_head(first, head);
+    $if (mem == first) {
+        $ret 0;
+    }
+    $if (mem != 0) {
+        $if (sm_has(mem, 256) != 0) {
+            tc_fail(25);
+        }
+        $ret mem;
+    }
+    $if (rtype == 0) {
+        $ret 0;
+    }
+    mem <- ov_member_new(hash, name, len, head);
+    sm_set(mem, 4, count);
+    sm_set(mem, 7, rtype);
+    ov_append(first, mem);
+    $ret mem;
+}
+
+# ov_callee(rec) -> the function record whose parameter types the argument checks of the call may use while the arguments are parsed: rec, or 0 for a
+# set (its member is not known before the first argument is; ov_select checks the arguments against the member it chooses).
+$fn:"ov_callee"(int64 rec) -> int64 {
+    $if (ov_is_set(rec) != 0) {
+        $ret 0;
+    }
+    $ret rec;
+}
+
+# ov_select(rec, args, line) -> rec when it is not a set; otherwise the member whose first-parameter head equals the head of the type of the first
+# argument node (an integer literal is int64; a string literal, typed ptr until it is stored, also selects the str member when no ptr member exists), after the argument checks of an ordinary call against that member (the count check follows in the caller).
+# Fatal: overload.none at line when no member has the head or the call has no argument.
+$fn:"ov_select"(int64 rec, int64 args, int64 line) -> int64 {
+    $var: int64 mem <- 0;
+    $var: int64 node <- args;
+    $var: int64 idx <- 0;
+    $if (ov_is_set(rec) == 0) {
+        $ret rec;
+    }
+    $if (args == 0) {
+        dg_fail_id(223, line);
+    }
+    mem <- ov_find_head(ov_first(rec), ov_head(nd_get(args, 1)));
+    $if (mem == 0 && mv_strlit(args) != 0) {
+        mem <- ov_find_head(ov_first(rec), 0x0200000000000000 + 3);
+    }
+    $if (mem == 0) {
+        dg_fail_id(223, line);
+    }
+    $while (node != 0) {
+        mv_param(mem, idx, node, nd_get(node, 2));
+        node <- nd_get(node, 7);
+        idx <- idx + 1;
+    }
+    $ret mem;
+}
+
+# ov_method_kind(par, xtype) -> the kind (MC_*) in which a function whose first parameter has the type word par accepts a receiver of the type word
+# xtype (exact, address of the receiver, value behind a reference), 0 when it does not accept it.
+$fn:"ov_method_kind"(int64 par, int64 xtype) -> int64 {
+    $var: int64 head <- ov_head(par);
+    $if (head == ov_head(xtype)) {
+        $ret 1;
+    }
+    $if (head == 0x0100000000000000 + (ov_flat(xtype) & 0x00FFFFFFFFFFFFFF)) {
+        $ret 2;
+    }
+    $if (ty_kind(xtype) == 14 && head == ov_flat(mt_elem(xtype))) {
+        $ret 3;
+    }
+    $ret 0;
+}
+
+# ov_find_method(hash, name, len, xtype) -> the unique function named name whose first parameter accepts a receiver of the type word xtype
+# (semantics 5.4 step 2), 0 when there is none or more than one. Leaves the number of candidates in SL_OV_COUNT and the kind of the unique one in
+# SL_OV_KIND (0 when there is none). Never fatal: the caller raises method.none (count 0) and method.ambiguous (count above 1).
+$fn:"ov_find_method"(int64 hash, ptr name, int64 len, int64 xtype) -> int64 {
+    $var: int64 rec <- sm_find(hash, 0, name, len);
+    $var: int64 found <- 0;
+    $var: int64 count <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 par <- 0;
+    $var: int64 mk <- 0;
+    $if (rec != 0 && (sm_kind(rec) != 1 || sm_has(rec, 512) != 0)) {
+        rec <- 0;
+    }
+    $while (rec != 0) {
+        par <- sz_param_get(rec, 0);
+        $if (par != 0) {
+            mk <- ov_method_kind(par, xtype);
+            $if (mk != 0) {
+                count <- count + 1;
+                found <- rec;
+                kind <- mk;
+            }
+        }
+        rec <- ov_next(rec);
+    }
+    st_set(2049, count);
+    st_set(2050, 0);
+    $if (count != 1) {
+        $ret 0;
+    }
+    st_set(2050, kind);
+    $ret found;
+}
+
+# ov_address_check(rec, line) -> 0; &name of a function record: fatal overload.address at line when the record is an overload set.
 $fn:"ov_address_check"(int64 rec, int64 line) -> int64 {
+    $if (ov_is_set(rec) != 0) {
+        dg_fail_id(224, line);
+    }
     $ret 0;
 }
 # ---- part: expression_extensions ----
@@ -9597,12 +10554,14 @@ $fn:"xr_postfix"(int64 node) -> int64 {
     $if (kind != 90 && kind != 95 && kind != 86) {
         $ret node;
     }
-    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(23) == 0) {
+    $if (xr_index_on() == 0 && ag_values() == 0 && lv_on(23) == 0 && lv_on_two(30) == 0) {
         $ret node;
     }
     $while (1) {
         kind <- tc_kind();
-        $if (kind == 90 && xr_index_on() != 0) {
+        $if (kind == 95 && mc_selects(cur) != 0) {
+            cur <- mc_postfix(cur);
+        } $else $if (kind == 90 && xr_index_on() != 0) {
             cur <- xr_subscript(cur);
         } $else $if (kind == 95 && xr_fat_kind(ty_kind(nd_get(cur, 1))) != 0 && xr_index_on() != 0) {
             cur <- xr_member_of(cur);
@@ -9624,6 +10583,10 @@ $fn:"xr_member"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $var: int64 rec <- 0;
     $var: int64 kind <- 0;
     $var: int64 tw <- ae_member_variable(hash, name, len, line);
+    $if (tw != 0) {
+        $ret tw;
+    }
+    tw <- mc_member_variable(hash, name, len, line);
     $if (tw != 0) {
         $ret tw;
     }
@@ -9808,6 +10771,7 @@ $fn:"ae_struct_rec"(int64 hash, ptr name, int64 len) -> int64 {
 # bytes is struct.frame (array.frame for an array) at the line.
 $fn:"ae_temp"(int64 tw, int64 line) -> int64 {
     $var: int64 slot <- st_get(524);
+    sn_frame_check(tw, line);
     $if (mt_size(tw) > 65536) {
         $if (ty_kind(tw) == 7) {
             dg_fail_id(163, line);
@@ -9997,7 +10961,7 @@ $fn:"ae_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int
             $ret rec;
         }
     }
-    $if (kind == 88 && ae_on() != 0) {
+    $if (kind == 88 && ae_on() != 0 && mp_no_brace() == 0) {
         rec <- ae_struct_rec(hash, name, len);
         $if (rec != 0) {
             $ret ae_struct_close(rec, line);
@@ -10233,6 +11197,7 @@ $fn:"ae_fnaddr"(int64 line) -> int64 {
         tc_reset(mark);
         $ret 0;
     }
+    ov_address_check(rec, tc_line());
     tc_next();
     $ret nd_new_full(70, line, ae_fn_type_of(rec), rec, 0, 0);
 }
@@ -10245,7 +11210,7 @@ $fn:"ae_address"(int64 child, int64 line) -> int64 {
     $if (ag_values() == 0) {
         $ret 0;
     }
-    $if (kind == 64 || (kind == 31 && mt_is_aggregate(tw) != 0) || (kind == 4 && ty_kind(tw) == 7)) {
+    $if (kind == 64 || (kind == 31 && mt_is_aggregate(tw) != 0) || (kind == 4 && (ty_kind(tw) == 7 || sx_is_sum(tw) != 0))) {
         $ret nd_new_full(50, line, mt_ref(tw), child, 0, 0);
     }
     $ret 0;
@@ -10357,22 +11322,288 @@ $fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions
 # PROVIDES sx_*
 # sum_expressions.vtra : payload enums: variant construction, prelude names and the shared tail of a call
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; rules: spec/level_two_semantics.md sections 4 and 6; messages: spec/level_two_diagnostics.md).
+# Every function answers "not mine" (zero, the unchanged node) when the level is below two or the feature of the construct is off, so a program
+# that uses no construct of level 2 is parsed exactly as at level 1c. A construct is attributed as it is parsed, in token order.
+# Node operands: ND_SUM_LIT type = the payload enum type, a = first ND_AGG_ITEM (chained by NF_NEXT), b = the tag, c = item count, d = first frame
+# slot of the temporary; ND_AGG_ITEM type = field type, a = value, b = byte offset from the start of the object, c = field record.
+# The hidden block of the temporary is reserved before the values are parsed (the order of ae_struct_literal).
 
-# sx_primary -> the node of a variant construction, 0 when not mine (placeholder).
+# sx_is_sum(tw) -> 1 for the type word of a payload enum; the one test of a type word other parts make through this part.
+$fn:"sx_is_sum"(int64 tw) -> int64 {
+    $ret su_owns(tw);
+}
+
+# sx_temp(tw, line) -> the first frame slot of a new hidden block for a value of the payload enum type word tw. A block over ARRAY_FRAME_MAX
+# bytes is sum.frame at the line.
+$fn:"sx_temp"(int64 tw, int64 line) -> int64 {
+    $var: int64 slot <- st_get(524);
+    sn_frame_check(tw, line);
+    st_add(524, mt_slots(tw));
+    $ret slot;
+}
+
+# sx_prelude_rec(hash, name, len) -> the global record of the prelude variant of that name unless a local variable hides it, else 0.
+$fn:"sx_prelude_rec"(int64 hash, ptr name, int64 len) -> int64 {
+    $var: int64 rec <- 0;
+    $if (sm_local_find(hash, name, len) != 0) {
+        $ret 0;
+    }
+    rec <- sm_find(hash, 0, name, len);
+    $if (rec != 0 && sm_kind(rec) == 10 && sm_has(rec, 131072) != 0) {
+        $ret rec;
+    }
+    $ret 0;
+}
+
+# sx_field_item(node, vrec) -> the ND_AGG_ITEM of  name : expr  at the cursor for the named constructor node: the field is found (an unknown name is
+# ctor.field.unknown at the name), a second occurrence is ctor.field.duplicate at its name, the value is converted to the field type as it is stored.
+$fn:"sx_field_item"(int64 node, int64 vrec) -> int64 {
+    $var: int64 frec <- 0;
+    $var: int64 nline <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 tw <- 0;
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    nline <- tc_line();
+    frec <- su_field_find(vrec, tc_ptr(), tc_len());
+    $if (frec == 0) {
+        tc_fail(199);
+    }
+    $if (ae_item_seen(nd_get(node, 3), frec) != 0) {
+        tc_fail(198);
+    }
+    tc_next();
+    tc_expect(94);
+    tw <- su_field_type(frec);
+    vline <- tc_line();
+    value <- pe_expr();
+    xe_store(tw, value, vline);
+    $ret nd_new_full(66, nline, tw, value, su_field_offset(frec), frec);
+}
+
+# sx_named(node, vrec) -> 0; the values of  { f : e , ... }  with the cursor on the opening brace (the closing brace is consumed): every field
+# exactly once, in any order, evaluated in source order; a missing field is ctor.field.missing at the closing brace.
+$fn:"sx_named"(int64 node, int64 vrec) -> int64 {
+    $var: int64 last <- 0;
+    $var: int64 count <- 0;
+    $var: int64 item <- 0;
+    tc_next();
+    $while (tc_kind() != 89) {
+        item <- sx_field_item(node, vrec);
+        $if (count == 0) {
+            nd_set(node, 3, item);
+        }
+        last <- nd_link(last, item);
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != 89) {
+        tc_expect(89);
+    }
+    $if (count != su_field_count(vrec)) {
+        tc_fail(197);
+    }
+    nd_set(node, 5, count);
+    tc_next();
+    $ret 0;
+}
+
+# sx_tuple(node, vrec) -> 0; the values of  ( e , ... )  with the cursor on the opening parenthesis (the closing one is consumed): each value is
+# converted to its field type as it is stored, values beyond the field count are parsed and then rejected by ctor.arity at the closing parenthesis.
+$fn:"sx_tuple"(int64 node, int64 vrec) -> int64 {
+    $var: int64 count <- su_field_count(vrec);
+    $var: int64 idx <- 0;
+    $var: int64 last <- 0;
+    $var: int64 item <- 0;
+    $var: int64 vline <- 0;
+    $var: int64 value <- 0;
+    $var: int64 frec <- 0;
+    $var: int64 tw <- 0;
+    tc_next();
+    $if (tc_kind() != 87) {
+        $while (1) {
+            vline <- tc_line();
+            value <- pe_expr();
+            $if (idx < count) {
+                frec <- su_field(vrec, idx);
+                tw <- su_field_type(frec);
+                xe_store(tw, value, vline);
+                item <- nd_new_full(66, vline, tw, value, su_field_offset(frec), frec);
+                $if (idx == 0) {
+                    nd_set(node, 3, item);
+                }
+                last <- nd_link(last, item);
+            }
+            idx <- idx + 1;
+            $if (tc_kind() != 92) {
+                $break;
+            }
+            tc_next();
+            $if (tc_kind() == 87) {
+                $break;
+            }
+        }
+    }
+    $if (tc_kind() != 87) {
+        tc_expect(87);
+    }
+    $if (idx != count) {
+        tc_fail(196);
+    }
+    nd_set(node, 5, count);
+    tc_next();
+    $ret 0;
+}
+
+# sx_construct(erec, vrec, line, vline) -> the ND_SUM_LIT node of a variant of the payload enum record erec with the cursor after the variant name
+# (the variant record is vrec, its name token is on vline, the first token of the expression on line). The form must be the one of the declaration
+# (ctor.shape at the token that was written; for a missing payload at the variant name).
+$fn:"sx_construct"(int64 erec, int64 vrec, int64 line, int64 vline) -> int64 {
+    $var: int64 tw <- su_type(erec);
+    $var: int64 shape <- su_shape(vrec);
+    $var: int64 kind <- tc_kind();
+    $var: int64 written <- 0;
+    $var: int64 node <- 0;
+    su_layout(erec);
+    node <- nd_new_full(80, line, tw, 0, su_tag(vrec), 0);
+    nd_nest_enter();
+    nd_set(node, 6, sx_temp(tw, line));
+    $if (kind == 86 || (kind == 88 && mp_no_brace() == 0)) {
+        written <- kind;
+    }
+    $if (shape == 0) {
+        $if (written != 0) {
+            tc_fail(195);
+        }
+    } $else $if (shape == 1) {
+        $if (written != 86) {
+            $if (written == 0) {
+                dg_fail_id(195, vline);
+            }
+            tc_fail(195);
+        }
+        sx_tuple(node, vrec);
+    } $else {
+        $if (written != 88) {
+            $if (written == 0) {
+                dg_fail_id(195, vline);
+            }
+            tc_fail(195);
+        }
+        sx_named(node, vrec);
+    }
+    nd_nest_leave();
+    $ret node;
+}
+
+# sx_qualified(hash, name, len, line) -> the node of  Enum :: Variant [ payload ]  when the name is a payload enum (the cursor stands on the scope
+# token, the name was consumed), else 0 with nothing consumed. An unknown variant is "unknown enum variant" at its name.
+$fn:"sx_qualified"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 erec <- ag_enum_find(hash, name, len);
+    $var: int64 vrec <- 0;
+    $var: int64 vline <- 0;
+    $if (erec == 0 || sm_get(erec, 7) == 0 || su_is_payload(erec) == 0) {
+        $ret 0;
+    }
+    tc_next();
+    $if (lv_on_two(26) == 0) {
+        tc_fail(180);
+    }
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    vline <- tc_line();
+    vrec <- su_variant_find(erec, tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(180);
+    }
+    tc_next();
+    $ret sx_construct(erec, vrec, line, vline);
+}
+
+# sx_prelude(prec, line) -> the node of the use of the prelude variant record prec (a name that was consumed; the cursor stands on the token after
+# it): the constructor of the real variant of the marked enum.
+$fn:"sx_prelude"(int64 prec, int64 line) -> int64 {
+    $var: int64 erec <- su_enum(sm_get(prec, 7));
+    $var: int64 vrec <- 0;
+    $if (erec == 0) {
+        $ret 0;
+    }
+    vrec <- su_variant_find(erec, sm_get(prec, 5), sm_get(prec, 6));
+    $if (vrec == 0) {
+        $ret 0;
+    }
+    $ret sx_construct(erec, vrec, line, line);
+}
+
+# sx_primary(kind, hash, name, len, line) -> the node of an identifier that the payload enum rules own, 0 otherwise; the name was consumed and kind
+# is the token after it. A payload enum name with the scope token (a variant), or an unqualified prelude variant that no local hides and that is not
+# called (a call is sx_prelude_call).
 $fn:"sx_primary"(int64 kind, int64 hash, ptr name, int64 len, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 prec <- 0;
+    $if (lv_on_two(25) == 0) {
+        $ret 0;
+    }
+    $if (kind == 162) {
+        $ret sx_qualified(hash, name, len, line);
+    }
+    $if (kind == 86 || lv_on_two(26) == 0) {
+        $ret 0;
+    }
+    prec <- sx_prelude_rec(hash, name, len);
+    $if (prec == 0) {
+        $ret 0;
+    }
+    $ret sx_prelude(prec, line);
 }
 
-# sx_prelude_call -> the node of a prelude constructor call, 0 when not mine (placeholder).
+# sx_prelude_call(hash, name, len, line) -> the node of  Some ( x )  and the like, the cursor on the opening parenthesis; 0 when the name is not
+# a prelude variant or a local hides it.
 $fn:"sx_prelude_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 prec <- 0;
+    $if (lv_on_two(25) == 0 || lv_on_two(26) == 0) {
+        $ret 0;
+    }
+    prec <- sx_prelude_rec(hash, name, len);
+    $if (prec == 0) {
+        $ret 0;
+    }
+    $ret sx_prelude(prec, line);
+}
+
+# sx_check_args(rec, first, skip) -> 0; the conversion check of every argument from the index skip on against the parameter types of the function
+# record rec (the call was parsed without a callee). The line of an argument is the line of its node.
+$fn:"sx_check_args"(int64 rec, int64 first, int64 skip) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 idx <- 0;
+    $while (arg != 0) {
+        $if (idx >= skip) {
+            xe_arg_check(rec, idx, arg, nd_get(arg, 2));
+        }
+        idx <- idx + 1;
+        arg <- nd_get(arg, 7);
+    }
     $ret 0;
 }
 
-# sx_call_finish -> the node of a call to the chosen callee (placeholder).
+# sx_call_finish(rec, args, line) -> the ND_CALL node of the callee rec over the argument list args (the count is in SL_FE_ARGC): the count is
+# checked at the token after the closing parenthesis, objects of aggregate type are copied for aggregate parameters, a result temporary is reserved.
 $fn:"sx_call_finish"(int64 rec, int64 args, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 wrapped <- 0;
+    $var: int64 node <- 0;
+    $if (st_get(527) != sm_get(rec, 4)) {
+        tc_fail(58);
+    }
+    wrapped <- ae_wrap_args(args, rec, 0, line);
+    node <- nd_new_full(11, line, sm_get(rec, 7), rec, wrapped, st_get(527));
+    ae_call_result(node, line);
+    $ret node;
 }
 # ---- part: method_calls ----
 # PART method_calls
@@ -10381,27 +11612,148 @@ $fn:"sx_call_finish"(int64 rec, int64 args, int64 line) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions
 # PROVIDES mc_*
 # method_calls.vtra : the method-call postfix: selection, candidate search, receiver adjustment, rewrite
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; rules: spec/level_two_semantics.md section 5.4). A method call  x . f ( args )  is rewritten in the
+# front end to the ordinary ND_CALL node of the function chosen by the candidate search, with the receiver (adjusted: unchanged, its address or its
+# value) as the first argument; nothing downstream knows that sugar was used. The receiver and the arguments are parsed first, so their own errors
+# come first; then method.none, method.ambiguous and method.receiver.lvalue; then the count and the conversion of every argument.
 
-# mc_selects -> 1 when the postfix at the cursor is a method call, 0 when not mine (placeholder).
+# mc_head_type(base) -> the type word that the candidate search uses for the receiver node: an integer literal is int64.
+$fn:"mc_head_type"(int64 base) -> int64 {
+    $var: int64 tw <- nd_get(base, 1);
+    $if (ty_kind(tw) == 8) {
+        $ret 1;
+    }
+    $ret tw;
+}
+
+# mc_field_first(tw, name, len) -> 1 when the member named  name  of a value of the type word tw is a field or a built-in member (a field of a struct or
+# of the struct that a typed pointer points to, len or ptr of an array, a slice or a string): the construct is then the field access of level 1c.
+$fn:"mc_field_first"(int64 tw, ptr name, int64 len) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $var: int64 stw <- 0;
+    $if (kind == 16 || kind == 15) {
+        $ret ty_is(name, len, "len") != 0 || ty_is(name, len, "ptr") != 0;
+    }
+    stw <- ae_struct_of(tw);
+    $if (stw != 0 && ag_values() != 0) {
+        $ret ag_field_find(ty_struct(stw), name, len) != 0;
+    }
+    $ret 0;
+}
+
+# mc_selects(base) -> 1 when the dot at the cursor starts a method call on the node base: the feature is on, the tokens are  . name (  and the member
+# is no field of the type of base (nothing is consumed); 0 otherwise.
 $fn:"mc_selects"(int64 base) -> int64 {
-    $ret 0;
+    $var: int64 mark <- tc_mark();
+    $var: int64 ok <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $if (lv_on_two(30) == 0 || tc_kind() != 95) {
+        $ret 0;
+    }
+    tc_next();
+    $if (tc_kind() == 1 && tc_peek() == 86) {
+        ok <- 1;
+        name <- tc_ptr();
+        len <- tc_len();
+    }
+    tc_reset(mark);
+    $if (ok == 0) {
+        $ret 0;
+    }
+    $ret mc_field_first(nd_get(base, 1), name, len) == 0;
 }
 
-# mc_postfix -> the node of the method call, base itself when not mine (placeholder).
-$fn:"mc_postfix"(int64 base) -> int64 {
-    $ret base;
+# mc_lvalue(node) -> 1 for a node that denotes an object whose address may be taken: a variable, a parameter, a field, an element or a dereference.
+$fn:"mc_lvalue"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $ret kind == 4 || kind == 31 || kind == 64 || kind == 52 || kind == 51 || kind == 6;
 }
 
-# mc_receiver -> the receiver node adjusted for the candidate kind (placeholder).
+# mc_receiver(base, rec, kind, line) -> the receiver node adjusted for the candidate kind: unchanged for MC_EXACT, the address of an lvalue for
+# MC_REFERENCE (method.receiver.lvalue at the line of the method name for anything else), the value pointed to for MC_DEREFERENCE.
 $fn:"mc_receiver"(int64 base, int64 rec, int64 kind, int64 line) -> int64 {
+    $if (kind == 2) {
+        $if (mc_lvalue(base) == 0) {
+            dg_fail_id(221, line);
+        }
+        $ret xr_address(base, line);
+    }
+    $if (kind == 3) {
+        $ret xr_deref(base, line);
+    }
     $ret base;
 }
 
-# mc_member_variable -> the value node of a variable followed by a method call, 0 when not mine (placeholder).
+# mc_choose(hash, name, len, xtype, line) -> the function record of the method call: the unique candidate of the search, else method.none or
+# method.ambiguous at the line of the method name. The kind of the candidate is left in SL_OV_KIND.
+$fn:"mc_choose"(int64 hash, ptr name, int64 len, int64 xtype, int64 line) -> int64 {
+    $var: int64 rec <- ov_find_method(hash, name, len, xtype);
+    $if (st_get(2049) == 0) {
+        dg_fail_id(219, line);
+    }
+    $if (st_get(2049) > 1) {
+        dg_fail_id(220, line);
+    }
+    $ret rec;
+}
+
+# mc_postfix(base) -> the ND_CALL node of the method call  base . name ( args )  with the cursor on the dot (mc_selects said yes): the arguments are
+# parsed without a callee, the candidate is searched, the receiver is adjusted and put in front of the arguments, then the call is finished like
+# a direct call of the chosen function.
+$fn:"mc_postfix"(int64 base) -> int64 {
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 mline <- 0;
+    $var: int64 args <- 0;
+    $var: int64 count <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 recv <- 0;
+    $var: int64 node <- 0;
+    tc_next();
+    mline <- tc_line();
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    nd_nest_enter();
+    xe_callee(0);
+    args <- pe_args();
+    count <- st_get(527);
+    rec <- mc_choose(hash, name, len, mc_head_type(base), mline);
+    recv <- mc_receiver(base, rec, st_get(2050), mline);
+    nd_set(recv, 7, args);
+    st_set(527, count + 1);
+    sx_check_args(rec, recv, 0);
+    node <- sx_call_finish(rec, recv, mline);
+    nd_nest_leave();
+    $ret node;
+}
+
+# mc_member_variable(hash, name, len, line) -> the value node of a local variable or parameter of any type when  . name (  follows it (the cursor
+# stays on the dot, so that the postfix rule applies the method call); 0 for every other name.
 $fn:"mc_member_variable"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
-    $ret 0;
+    $var: int64 rec <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 ok <- 0;
+    $if (lv_on_two(30) == 0 || tc_kind() != 95) {
+        $ret 0;
+    }
+    rec <- sm_local_find(hash, name, len);
+    $if (rec == 0) {
+        $ret 0;
+    }
+    mark <- tc_mark();
+    tc_next();
+    $if (tc_kind() == 1 && tc_peek() == 86) {
+        ok <- 1;
+    }
+    tc_reset(mark);
+    $if (ok == 0) {
+        $ret 0;
+    }
+    $ret ae_var_node(rec, line);
 }
 # ---- part: statement_extensions ----
 # PART statement_extensions
@@ -10737,6 +12089,7 @@ $fn:"xs_switch"() -> int64 {
     sline <- tc_line();
     scrut <- pe_expr();
     tw <- nd_get(scrut, 1);
+    mp_switch_check(tw, sline);
     $if (xs_switch_ok(ty_kind(tw)) == 0) {
         dg_fail_id(127, sline);
     }
@@ -10807,6 +12160,9 @@ $fn:"xs_stmt"(int64 kind) -> int64 {
     }
     $if (kind == 136 && lv_on(10) != 0) {
         $ret xs_switch();
+    }
+    $if (kind == 144 && lv_on_two(27) != 0) {
+        $ret mp_match();
     }
     $if (kind == 139 && lv_on(12) != 0) {
         $ret xs_panic();
@@ -11272,6 +12628,7 @@ $fn:"aq_assign"(int64 form, int64 rec, int64 line) -> int64 {
 
 # aq_frame_check(tw, line) -> 0; an aggregate local over ARRAY_FRAME_MAX bytes is struct.frame (array.frame for an array) at the line.
 $fn:"aq_frame_check"(int64 tw, int64 line) -> int64 {
+    sn_frame_check(tw, line);
     $if (mt_size(tw) > 65536) {
         $if (ty_kind(tw) == 7) {
             dg_fail_id(163, line);
@@ -11294,6 +12651,7 @@ $fn:"aq_var_init"(int64 tw) -> int64 {
     st_set(960, st_get(524));
     st_set(961, 1);
     st_add(524, mt_slots(tw));
+    sn_bare_check(tw);
     $if (tc_kind() == 93) {
         $ret 0;
     }
@@ -11431,6 +12789,7 @@ $fn:"aq_cond_check"(int64 node, int64 line) -> int64 {
     $if (lv_level() == 0) {
         $ret 0;
     }
+    sc_operand(node, line);
     $if (kind == 7 && ag_values() != 0) {
         dg_fail_id(164, line);
     }
@@ -11464,42 +12823,744 @@ $fn:"aq_context_check"(int64 node) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,statement_parser,statement_extensions,memory_statements,aggregate_statements
 # PROVIDES mp_*
 # match_patterns.vtra : the $match statement: scrutinee, patterns, bindings, coverage
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md section 4; rules: spec/level_two_semantics.md section 7;
+# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# Node operands: ND_MATCH type = void, a = the scrutinee node, b = first ND_MATCH_ARM (chained by NF_NEXT), c = the arm count and the MP_FLAG_* bits,
+# d = the hidden frame slot that holds the scrutinee (the address of an aggregate, the value of a scalar); ND_MATCH_ARM a = the arm's block, b = first
+# ND_MATCH_BIND (chained) or 0, c = the tag (variant) or the literal as a 64-bit pattern (literal) or 0 (wildcard), d = the pattern kind MP_KIND_*,
+# line = the line of the first token of the pattern; ND_MATCH_BIND type = the type of the binding, a = its first frame slot, b = the byte offset of the
+# field from the start of the object, c = the slots of its block, line = the line of the binding name. A fieldless enum is matched like an integer: its
+# variant pattern is a literal pattern of the discriminant. The context words of the match being parsed (MP_C_*) live in region RG_TMP, marked on
+# entry and rewound on exit; coverage is read from the arm chain itself (no table), so a match of 4096 arms needs no scratch beyond its context.
 
-# mp_match -> the node of a $match statement, 0 when not mine (placeholder).
-$fn:"mp_match"() -> int64 {
-    $ret 0;
+# mp_get(word) -> the context word of the match being parsed.
+$fn:"mp_get"(int64 word) -> int64 {
+    $ret load_i64(st_get(2177) + word * 8);
 }
 
-# mp_pattern -> one pattern of an arm (placeholder).
-$fn:"mp_pattern"(int64 arm) -> int64 {
-    $ret 0;
+# mp_put(word, val) -> val; stores a context word of the match being parsed.
+$fn:"mp_put"(int64 word, int64 val) -> int64 {
+    store_i64(st_get(2177) + word * 8, val);
+    $ret val;
 }
 
-# mp_cover -> the coverage mark of an arm (placeholder).
-$fn:"mp_cover"(int64 arm) -> int64 {
-    $ret 0;
-}
-
-# mp_finish -> the closing checks of a $match (placeholder).
-$fn:"mp_finish"(int64 sw) -> int64 {
-    $ret 0;
-}
-
-# mp_no_brace -> 1 when the token under the cursor is the opening brace of the match being parsed (placeholder).
+# mp_no_brace() -> 1 when the token under the cursor is the opening brace of the match whose scrutinee is being parsed (a constructor parser then
+# leaves the brace alone).
 $fn:"mp_no_brace"() -> int64 {
-    $ret 0;
+    $ret st_get(2176) != 0 && tc_mark() == st_get(2176);
 }
 
-# mp_position -> the error for $match in an expression position (placeholder).
+# mp_position() -> 0; a $match token where an expression is expected is match.position at the token.
 $fn:"mp_position"() -> int64 {
+    $if (lv_on_two(27) != 0 && tc_kind() == 144) {
+        tc_fail(200);
+    }
     $ret 0;
 }
 
-# mp_switch_check -> the $switch check for a payload enum scrutinee (placeholder).
+# mp_switch_check(tw, line) -> 0; a $switch over a payload enum is sum.switch at the line of the first token of the scrutinee.
 $fn:"mp_switch_check"(int64 tw, int64 line) -> int64 {
+    $if (lv_on_two(25) != 0 && su_owns(tw) != 0) {
+        dg_fail_id(194, line);
+    }
     $ret 0;
+}
+
+# mp_find_brace() -> the token record address of the opening brace of the match whose scrutinee starts at the cursor: the first brace outside every
+# parenthesis and bracket before a semicolon, a closing brace or the end of the input; 0 when there is none. The cursor does not move.
+$fn:"mp_find_brace"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 depth <- 0;
+    $var: int64 found <- 0;
+    $var: int64 kind <- 0;
+    $while (1) {
+        kind <- tc_kind();
+        $if (kind == 0) {
+            $break;
+        }
+        $if (kind == 86 || kind == 90) {
+            depth <- depth + 1;
+        } $else $if (kind == 87 || kind == 91) {
+            $if (depth > 0) {
+                depth <- depth - 1;
+            }
+        } $else $if (depth == 0 && kind == 88) {
+            found <- tc_mark();
+            $break;
+        } $else $if (depth == 0 && (kind == 93 || kind == 89)) {
+            $break;
+        }
+        tc_next();
+    }
+    tc_reset(mark);
+    $ret found;
+}
+
+# mp_classify(tw) -> the MP_CLASS_* of a scrutinee type word, 0 when the type cannot be matched.
+$fn:"mp_classify"(int64 tw) -> int64 {
+    $var: int64 kind <- ty_kind(tw);
+    $if (su_owns(tw) != 0) {
+        $ret 1;
+    }
+    $if (kind == 19 && lv_on(24) != 0) {
+        $ret 2;
+    }
+    $if (kind == 4) {
+        $ret 4;
+    }
+    $if (sz_is_int(kind) != 0) {
+        $ret 3;
+    }
+    $ret 0;
+}
+
+# mp_scrutinee(scrut, sline) -> the scrutinee node, with an implicit dereference for a pointer to a payload enum; the context words are filled. Any
+# type that cannot be matched is match.scrutinee at the line of the first token of the scrutinee.
+$fn:"mp_scrutinee"(int64 scrut, int64 sline) -> int64 {
+    $var: int64 node <- scrut;
+    $var: int64 tw <- nd_get(scrut, 1);
+    $var: int64 cls <- 0;
+    $var: int64 erec <- 0;
+    $var: int64 count <- 0;
+    $if (ty_kind(tw) == 8) {
+        tw <- 1;
+    }
+    $if (ty_kind(tw) == 14 && su_owns(mt_elem(tw)) != 0) {
+        tw <- mt_elem(tw);
+        node <- nd_new_full(51, nd_get(scrut, 2), tw, scrut, 0, 0);
+    }
+    cls <- mp_classify(tw);
+    $if (cls == 0) {
+        dg_fail_id(201, sline);
+    }
+    $if (cls == 1) {
+        erec <- su_enum(tw);
+        su_layout(erec);
+        count <- su_variant_count(erec);
+    }
+    $if (cls == 2) {
+        erec <- ag_enum_symbol(tw);
+        count <- ag_enum_count(erec);
+    }
+    $if (cls == 4) {
+        count <- 2;
+    }
+    mp_put(0, cls);
+    mp_put(1, tw);
+    mp_put(2, erec);
+    mp_put(3, count);
+    $ret node;
+}
+
+# mp_is_wild() -> 1 when the token at the cursor is the identifier _ (the wildcard pattern).
+$fn:"mp_is_wild"() -> int64 {
+    $ret tc_kind() == 1 && tc_len() == 1 && load_u8(tc_ptr()) == 95;
+}
+
+# mp_unsupported() -> never returns; match.pattern.unsupported at the line of the token under the cursor.
+$fn:"mp_unsupported"() -> int64 {
+    dg_fail_id(214, tc_line());
+    $ret 0;
+}
+
+# mp_tail() -> 0; the token after a complete pattern may not continue it in a form the language does not provide: a guard, an or-pattern, a range or
+# a binding with @ is match.pattern.unsupported at that token.
+$fn:"mp_tail"() -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (kind == 70 || kind == 160 || kind == 161 || kind == 164 || kind == 20) {
+        mp_unsupported();
+    }
+    $if (kind == 1 && ty_is(tc_ptr(), tc_len(), "if") != 0) {
+        mp_unsupported();
+    }
+    $ret 0;
+}
+
+# mp_set(arm, kind, value) -> 0; records the pattern kind and the tag or literal of the arm.
+$fn:"mp_set"(int64 arm, int64 kind, int64 value) -> int64 {
+    nd_set(arm, 6, kind);
+    nd_set(arm, 5, value);
+    $ret 0;
+}
+
+# mp_literal(arm) -> 0; the literal pattern at the cursor: [ - ] INT, or true, or false. The type of the scrutinee must be an integer (an integer
+# literal) or bool (a bool literal), else match.pattern.type at the first token; an integer must fit the type (match.literal.range at the first token).
+$fn:"mp_literal"(int64 arm) -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 neg <- 0;
+    $var: int64 val <- 0;
+    $var: int64 isbool <- 0;
+    $var: int64 cls <- mp_get(0);
+    $var: int64 kind <- ty_kind(mp_get(1));
+    $if (tc_kind() == 26 || tc_kind() == 27) {
+        isbool <- 1;
+        val <- tc_kind() == 26;
+        tc_next();
+    } $else {
+        $if (tc_kind() == 65) {
+            neg <- 1;
+            tc_next();
+        }
+        $if (tc_kind() != 2 && (neg != 0 || tc_kind() != 180)) {
+            mp_unsupported();
+        }
+        val <- tc_value();
+        $if (neg != 0) {
+            val <- 0 - val;
+        }
+        tc_next();
+    }
+    $if ((isbool != 0 && cls != 4) || (isbool == 0 && cls != 3)) {
+        dg_fail_id(204, line);
+    }
+    $if (isbool == 0) {
+        $if ((neg != 0 && sz_signed(kind) == 0) || (neg == 0 && val < 0 && sz_signed(kind) != 0) || sz_fits(kind, val) == 0) {
+            dg_fail_id(213, line);
+        }
+    }
+    mp_set(arm, 2, val);
+    $ret 0;
+}
+
+# mp_entry(base, index) -> the address of the binding entry number index of the scratch table at base.
+$fn:"mp_entry"(int64 base, int64 index) -> int64 {
+    $ret base + index * 48;
+}
+
+# mp_note(base, index, line, frec) -> 0; fills the binding entry from the identifier at the cursor (a name; the wildcard is no binding): line, hash,
+# address and length of the name, the field record, and the flag that the entry binds a name.
+$fn:"mp_note"(int64 base, int64 index, int64 line, int64 frec) -> int64 {
+    $var: int64 at <- mp_entry(base, index);
+    store_i64(at, line);
+    store_i64(at + 8, tc_value());
+    store_i64(at + 16, tc_ptr());
+    store_i64(at + 24, tc_len());
+    store_i64(at + 32, frec);
+    store_i64(at + 40, mp_is_wild() == 0);
+    $ret 0;
+}
+
+# mp_bind_token() -> 0; the binding at the cursor must be an identifier (a name or the wildcard); anything else, nested patterns included, is
+# match.pattern.unsupported at the token.
+$fn:"mp_bind_token"() -> int64 {
+    $if (tc_kind() != 1) {
+        mp_unsupported();
+    }
+    $ret 0;
+}
+
+# mp_tuple(base, vrec) -> the number of positions read; reads  ( bind , ... )  with the cursor on the opening parenthesis (the closing one is
+# consumed); the entries for the fields of the variant are filled in the scratch table at base, positions beyond the field count are only counted.
+$fn:"mp_tuple"(int64 base, int64 vrec) -> int64 {
+    $var: int64 count <- su_field_count(vrec);
+    $var: int64 idx <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != 87) {
+        mp_bind_token();
+        $if (idx < count) {
+            frec <- su_field(vrec, idx);
+            mp_note(base, idx, tc_line(), frec);
+        }
+        idx <- idx + 1;
+        tc_next();
+        $if (tc_kind() == 92) {
+            tc_next();
+        } $else $if (tc_kind() != 87) {
+            mp_unsupported();
+        }
+    }
+    tc_next();
+    $ret idx;
+}
+
+# mp_entry_seen(base, count, frec) -> 1 when one of the first count entries of the table holds the field record.
+$fn:"mp_entry_seen"(int64 base, int64 count, int64 frec) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (load_i64(mp_entry(base, idx) + 32) == frec) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_named(base, vrec) -> the number of fields read; reads  { f , g : x , _ : y , .. }  with the cursor on the opening brace (the closing one is
+# consumed). An unknown field is match.pattern.field, a field named twice match.pattern.duplicate, both at the field name; a list that names
+# neither every field nor ends with .. is match.pattern.incomplete at the closing brace.
+$fn:"mp_named"(int64 base, int64 vrec) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 dots <- 0;
+    $var: int64 fline <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != 89) {
+        $if (tc_kind() == 160) {
+            dots <- 1;
+            tc_next();
+            $if (tc_kind() == 92) {
+                tc_next();
+            }
+            $if (tc_kind() != 89) {
+                mp_unsupported();
+            }
+            $break;
+        }
+        mp_bind_token();
+        fline <- tc_line();
+        frec <- su_field_find(vrec, tc_ptr(), tc_len());
+        $if (frec == 0) {
+            dg_fail_id(206, fline);
+        }
+        $if (mp_entry_seen(base, count, frec) != 0) {
+            dg_fail_id(208, fline);
+        }
+        mp_note(base, count, fline, frec);
+        tc_next();
+        $if (tc_kind() == 94) {
+            tc_next();
+            mp_bind_token();
+            mp_note(base, count, tc_line(), frec);
+            tc_next();
+        }
+        count <- count + 1;
+        $if (tc_kind() == 92) {
+            tc_next();
+        } $else $if (tc_kind() != 89) {
+            mp_unsupported();
+        }
+    }
+    $if (dots == 0 && count < su_field_count(vrec)) {
+        dg_fail_id(207, tc_line());
+    }
+    tc_next();
+    $ret count;
+}
+
+# mp_check_names(base, count) -> 0; the names that the entries bind, in order: one that is visible in the function already is the redefinition
+# message, one that repeats an earlier name of the pattern is match.binding.duplicate, both at the name.
+$fn:"mp_check_names"(int64 base, int64 count) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 other <- 0;
+    $var: int64 at <- 0;
+    $var: int64 prev <- 0;
+    $while (idx < count) {
+        at <- mp_entry(base, idx);
+        $if (load_i64(at + 40) != 0) {
+            $if (sm_local_find(load_i64(at + 8), load_i64(at + 16), load_i64(at + 24)) != 0) {
+                dg_fail_id(43, load_i64(at));
+            }
+            other <- 0;
+            $while (other < idx) {
+                prev <- mp_entry(base, other);
+                $if (load_i64(prev + 40) != 0 && sr_eq_slice(load_i64(prev + 16), load_i64(prev + 24), load_i64(at + 16), load_i64(at + 24)) != 0) {
+                    dg_fail_id(209, load_i64(at));
+                }
+                other <- other + 1;
+            }
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_declare(arm, base, count) -> 0; declares the bindings of the entries as locals of the arm's scope, in pattern order, one frame block each, and
+# chains an ND_MATCH_BIND node for every one on the arm.
+$fn:"mp_declare"(int64 arm, int64 base, int64 count) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 at <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 slot <- 0;
+    $var: int64 blocks <- 0;
+    $var: int64 last <- 0;
+    $var: int64 bind <- 0;
+    $var: int64 frec <- 0;
+    $while (idx < count) {
+        at <- mp_entry(base, idx);
+        $if (load_i64(at + 40) != 0) {
+            frec <- load_i64(at + 32);
+            tw <- su_field_type(frec);
+            sn_frame_check(tw, load_i64(at));
+            rec <- sm_local_insert(4, load_i64(at + 8), load_i64(at + 16), load_i64(at + 24));
+            slot <- st_get(524);
+            blocks <- mt_slots(tw);
+            st_add(524, blocks);
+            sm_set(rec, 2, slot);
+            sm_set(rec, 7, tw);
+            bind <- nd_new_full(83, load_i64(at), tw, slot, su_field_offset(frec), blocks);
+            $if (last == 0) {
+                nd_set(arm, 4, bind);
+            }
+            last <- nd_link(last, bind);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# mp_shape(shape, cls) -> 0; the token after the variant name must open the payload form that the declaration has: a tuple needs a parenthesis, a named
+# variant a brace, a unit variant neither (shape is 0, 1 or 2 as su_shape; a fieldless enum is always a unit); anything else is match.pattern.shape at that token.
+$fn:"mp_shape"(int64 shape, int64 cls) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (shape == 0 || cls != 1) {
+        $if (kind == 86 || kind == 88) {
+            tc_fail(205);
+        }
+        $ret 0;
+    }
+    $if ((shape == 1 && kind != 86) || (shape == 2 && kind != 88)) {
+        tc_fail(205);
+    }
+    $ret 0;
+}
+
+# mp_payload(arm, vrec) -> 0; the payload part of a variant pattern of a payload enum with the cursor after the variant name: shape check, the
+# positions or fields, the names, the declaration of the bindings. The scratch table lives in region RG_TMP for the duration of the call.
+$fn:"mp_payload"(int64 arm, int64 vrec) -> int64 {
+    $var: int64 shape <- su_shape(vrec);
+    $var: int64 mark <- ar_mark(11);
+    $var: int64 base <- 0;
+    $var: int64 count <- 0;
+    $var: int64 oline <- tc_line();
+    $var: int64 fields <- su_field_count(vrec);
+    mp_shape(shape, 1);
+    $if (shape == 0) {
+        $ret 0;
+    }
+    base <- ar_alloc_zero(11, (fields + 1) * 48);
+    $if (shape == 1) {
+        count <- mp_tuple(base, vrec);
+        $if (count != fields) {
+            dg_fail_id(205, oline);
+        }
+    } $else {
+        count <- mp_named(base, vrec);
+    }
+    mp_check_names(base, count);
+    mp_declare(arm, base, count);
+    ar_rewind(11, mark);
+    $ret 0;
+}
+
+# mp_variant_of(erec, name, len, line) -> the variant record of the name in the enum (a payload enum or a fieldless one); an unknown name is
+# "unknown enum variant" at the line of the name.
+$fn:"mp_variant_of"(int64 erec, int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 vrec <- 0;
+    $if (mp_get(0) == 1) {
+        vrec <- su_variant_find(erec, name, len);
+    } $else {
+        vrec <- ag_variant_find(erec, hash, name, len);
+    }
+    $if (vrec == 0) {
+        dg_fail_id(180, line);
+    }
+    $ret vrec;
+}
+
+# mp_path(arm) -> 0; the variant pattern at the cursor:  Enum :: Variant [ payload ]  or an unqualified prelude variant. A name that is none of
+# these (a bare identifier, a constant) is match.pattern.unsupported at the name. The enum must be the enum of the scrutinee (match.pattern.type
+# at the first token).
+$fn:"mp_path"(int64 arm) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 hash <- tc_value();
+    $var: ptr name <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $var: int64 vline <- fline;
+    $var: int64 erec <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 prec <- 0;
+    $if (tc_peek() == 162) {
+        erec <- ag_enum_find(hash, name, len);
+        $if (erec == 0) {
+            dg_fail_id(47, fline);
+        }
+        tc_next();
+        tc_next();
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+        vline <- tc_line();
+        hash <- tc_value();
+        name <- tc_ptr();
+        len <- tc_len();
+    } $else {
+        prec <- sx_prelude_rec(hash, name, len);
+        $if (prec == 0) {
+            mp_unsupported();
+        }
+        erec <- su_enum(sm_get(prec, 7));
+    }
+    $if ((mp_get(0) != 1 && mp_get(0) != 2) || erec != mp_get(2)) {
+        dg_fail_id(204, fline);
+    }
+    vrec <- mp_variant_of(erec, hash, name, len, vline);
+    tc_next();
+    $if (mp_get(0) == 2) {
+        mp_shape(0, 2);
+        $ret mp_set(arm, 2, ag_enum_value(vrec));
+    }
+    mp_set(arm, 1, su_tag(vrec));
+    $ret mp_payload(arm, vrec);
+}
+
+# mp_pattern(arm) -> 0; the pattern at the cursor, recorded on the arm node: _, a variant, a literal. Every other form is match.pattern.unsupported
+# at the first token that cannot continue a pattern, and so is a guard or an or-pattern after a complete one.
+$fn:"mp_pattern"(int64 arm) -> int64 {
+    $var: int64 kind <- tc_kind();
+    $if (mp_is_wild() != 0) {
+        tc_next();
+        mp_set(arm, 3, 0);
+    } $else $if (kind == 1) {
+        mp_path(arm);
+    } $else $if (kind == 2 || kind == 180 || kind == 65 || kind == 26 || kind == 27) {
+        mp_literal(arm);
+    } $else {
+        mp_unsupported();
+    }
+    mp_tail();
+    $ret 0;
+}
+
+# mp_seen(arm) -> 1 when an earlier arm has the pattern of the arm (the same variant tag, or the same literal).
+$fn:"mp_seen"(int64 arm) -> int64 {
+    $var: int64 other <- mp_get(4);
+    $while (other != 0) {
+        $if (nd_get(other, 6) == nd_get(arm, 6) && nd_get(other, 5) == nd_get(arm, 5)) {
+            $ret 1;
+        }
+        other <- nd_get(other, 7);
+    }
+    $ret 0;
+}
+
+# mp_cover(arm) -> 0; the coverage rules for the arm whose pattern was just read (feature exhaustiveness): an arm that repeats an earlier pattern is
+# match.duplicate, an arm after a wildcard, or a wildcard after every case is match.unreachable, both at the first token of the pattern. The arm is
+# then chained into the context. Without the feature only the bookkeeping is done.
+$fn:"mp_cover"(int64 arm) -> int64 {
+    $var: int64 kind <- nd_get(arm, 6);
+    $var: int64 line <- nd_get(arm, 2);
+    $if (lv_on_two(28) != 0) {
+        $if (kind != 3 && mp_seen(arm) != 0) {
+            dg_fail_id(210, line);
+        }
+        $if (mp_get(7) != 0) {
+            dg_fail_id(211, line);
+        }
+        $if (kind == 3 && mp_get(0) != 3 && mp_get(8) == mp_get(3)) {
+            dg_fail_id(211, line);
+        }
+    }
+    $if (kind == 3) {
+        mp_put(7, 1);
+    } $else {
+        mp_put(8, mp_get(8) + 1);
+    }
+    $if (mp_get(4) == 0) {
+        mp_put(4, arm);
+    } $else {
+        nd_set(mp_get(5), 7, arm);
+    }
+    mp_put(5, arm);
+    mp_put(6, mp_get(6) + 1);
+    $ret 0;
+}
+
+# mp_covered(value) -> 1 when an arm of the context covers the case: the variant tag of a payload enum, or the literal (the discriminant of a fieldless
+# enum, 0 or 1 for bool).
+$fn:"mp_covered"(int64 value) -> int64 {
+    $var: int64 arm <- mp_get(4);
+    $while (arm != 0) {
+        $if (nd_get(arm, 6) != 3 && nd_get(arm, 5) == value) {
+            $ret 1;
+        }
+        arm <- nd_get(arm, 7);
+    }
+    $ret 0;
+}
+
+# mp_append(dst, text, len) -> the address after the bytes copied to dst, preceded by ", " when dst is not the start of the list at first.
+$fn:"mp_append"(int64 dst, int64 first, ptr text, int64 len) -> int64 {
+    $var: int64 at <- dst;
+    $if (at != first) {
+        store_u8(at, 44);
+        store_u8(at + 1, 32);
+        at <- at + 2;
+    }
+    sr_copy(at, text, len);
+    $ret at + len;
+}
+
+# mp_missing_enum(out) -> the address after the list of the variants of the enum that no arm covers, in declaration order, written at out.
+$fn:"mp_missing_enum"(int64 out) -> int64 {
+    $var: int64 erec <- mp_get(2);
+    $var: int64 idx <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 value <- 0;
+    $var: int64 end <- out;
+    $var: int64 count <- mp_get(3);
+    $if (mp_get(0) == 2) {
+        vrec <- ag_variant_first(erec);
+    }
+    $while (idx < count) {
+        $if (mp_get(0) == 1) {
+            vrec <- su_variant(erec, idx);
+            value <- su_tag(vrec);
+        } $else {
+            value <- ag_enum_value(vrec);
+        }
+        $if (mp_covered(value) == 0) {
+            end <- mp_append(end, out, sm_get(vrec, 5), sm_get(vrec, 6));
+        }
+        $if (mp_get(0) == 2) {
+            vrec <- ag_variant_next(vrec);
+        }
+        idx <- idx + 1;
+    }
+    $ret end;
+}
+
+# mp_missing(sline) -> never returns; match.missing at the line (the closing brace) with the cases no arm covers: the variant names in declaration
+# order, false before true, or _ for an integer; the text is cut at DG_MSG_MAX bytes by the diagnostics part.
+$fn:"mp_missing"(int64 line) -> int64 {
+    $var: int64 out <- ar_alloc_zero(11, 20000);
+    $var: int64 end <- out;
+    $var: int64 cls <- mp_get(0);
+    $if (cls == 3) {
+        end <- mp_append(end, out, "_", 1);
+    } $else $if (cls == 4) {
+        $if (mp_covered(0) == 0) {
+            end <- mp_append(end, out, "false", 5);
+        }
+        $if (mp_covered(1) == 0) {
+            end <- mp_append(end, out, "true", 4);
+        }
+    } $else {
+        end <- mp_missing_enum(out);
+    }
+    store_u8(end, 0);
+    dg_fail_join(1, mg_text(212), " ", out, line);
+    $ret 0;
+}
+
+# mp_finish(sw) -> 0; the closing check of a match with the cursor on the closing brace (feature exhaustiveness): without a _ arm every variant, both
+# bool literals, or (an integer) a _ arm is required, else match.missing at the closing brace. The node gets its arm count and flags.
+$fn:"mp_finish"(int64 sw) -> int64 {
+    $var: int64 flags <- mp_get(6);
+    $if (mp_get(0) == 1) {
+        flags <- flags | 65536;
+    }
+    $if (mp_get(7) != 0) {
+        flags <- flags | 131072;
+    }
+    nd_set(sw, 5, flags);
+    $if (lv_on_two(28) == 0 || mp_get(7) != 0) {
+        $ret 0;
+    }
+    $if (mp_get(0) != 3 && mp_get(8) == mp_get(3)) {
+        $ret 0;
+    }
+    mp_missing(tc_line());
+    $ret 0;
+}
+
+# mp_arrow() -> 0; consumes the arrow of an arm, else "expected '=>'" at the token.
+$fn:"mp_arrow"() -> int64 {
+    $if (tc_kind() != 163) {
+        dg_fail_expected("'=>'", tc_line());
+    }
+    tc_next();
+    $ret 0;
+}
+
+# mp_arm(sw) -> the ND_MATCH_ARM node of  pattern => block  at the cursor, chained into the context. The bindings live in a scope of their own that
+# holds the arm's block. The sixteen-bit arm count is checked at the first token of the arm (match.arms.many).
+$fn:"mp_arm"(int64 sw) -> int64 {
+    $var: int64 ctx <- st_get(2177);
+    $var: int64 line <- tc_line();
+    $var: int64 arm <- 0;
+    $if (mp_get(6) >= 4096) {
+        dg_fail_id(203, line);
+    }
+    arm <- nd_new_full(82, line, 0, 0, 0, 0);
+    sm_block_open();
+    mp_pattern(arm);
+    mp_cover(arm);
+    mp_arrow();
+    $if (tc_kind() != 88) {
+        tc_expect(88);
+    }
+    nd_set(arm, 3, pt_block());
+    sm_block_close();
+    st_set(2177, ctx);
+    $ret arm;
+}
+
+# mp_arms(sw) -> 0; the arms from the cursor (after the opening brace) to the closing brace (not consumed): separated by commas, a comma after the
+# last arm is optional, a missing comma is "expected ','". An empty list is match.empty at the closing brace.
+$fn:"mp_arms"(int64 sw) -> int64 {
+    $var: int64 arm <- 0;
+    $var: int64 last <- 0;
+    $if (tc_kind() == 89) {
+        tc_fail(202);
+    }
+    $while (1) {
+        $if (tc_kind() == 0) {
+            tc_fail(45);
+        }
+        arm <- mp_arm(sw);
+        $if (last == 0) {
+            nd_set(sw, 4, arm);
+        }
+        last <- arm;
+        $if (tc_kind() == 92) {
+            tc_next();
+            $if (tc_kind() == 89) {
+                $break;
+            }
+        } $else $if (tc_kind() == 89) {
+            $break;
+        } $else {
+            tc_expect(92);
+        }
+    }
+    $ret 0;
+}
+
+# mp_match() -> the ND_MATCH node of  $match : scrutinee { arms }  with the cursor on the keyword. The scrutinee is parsed with the brace of the
+# match known to every constructor parser (mp_no_brace), typed (match.scrutinee before the brace), stored in a hidden slot; then the arms are read and
+# the closing checks run with the cursor on the closing brace, which is consumed last. 0 when the feature is off.
+$fn:"mp_match"() -> int64 {
+    $var: int64 line <- tc_line();
+    $var: int64 outer <- st_get(2177);
+    $var: int64 mark <- ar_mark(11);
+    $var: int64 sline <- 0;
+    $var: int64 scrut <- 0;
+    $var: int64 node <- 0;
+    $if (lv_on_two(27) == 0) {
+        $ret 0;
+    }
+    st_set(2177, ar_alloc_zero(11, 80));
+    nd_nest_enter();
+    tc_next();
+    tc_expect(94);
+    st_set(2176, mp_find_brace());
+    sline <- tc_line();
+    scrut <- pe_expr();
+    st_set(2176, 0);
+    scrut <- mp_scrutinee(scrut, sline);
+    node <- nd_new_full(81, line, 6, scrut, 0, 0);
+    nd_set(node, 6, st_get(524));
+    st_add(524, 1);
+    tc_expect(88);
+    mp_arms(node);
+    mp_finish(node);
+    tc_next();
+    nd_nest_leave();
+    ar_rewind(11, mark);
+    st_set(2177, outer);
+    $ret node;
 }
 # ---- part: declaration_extensions ----
 # PART declaration_extensions
@@ -12047,6 +14108,10 @@ $fn:"ad_enum_body"(int64 erec, int64 nline) -> int64 {
     st_set(996, 0);
     st_set(997, 0);
     explicit <- ad_enum_underlying();
+    sn_enum_header(erec);
+    $if (sn_enum_body(erec) != 0) {
+        $ret 0;
+    }
     tc_expect(88);
     count <- ad_enum_variants(erec, explicit);
     # closing the brace moved the cursor onto the next token, which may open the next unit: report under the name of this declaration.
@@ -12468,6 +14533,9 @@ $fn:"ad_static_array"(int64 tw, int64 base) -> int64 {
 $fn:"ad_static_init"(int64 tw, int64 base) -> int64 {
     $var: int64 kind <- ty_kind(tw);
     $var: int64 fline <- tc_line();
+    $if (sn_static(tw, base) != 0) {
+        $ret 0;
+    }
     $if (kind == 7 && ag_values() != 0) {
         $ret ad_static_struct(tw, base);
     }
@@ -12549,26 +14617,523 @@ $fn:"ad_declaration"() -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,match_patterns,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations,aggregate_declarations
 # PROVIDES sn_*
 # sum_declarations.vtra : payload enum declarations, prelude registration, the static initialiser and the frame check
-# (contract: LADDER_INTERFACES_D.md section 6). Placeholder until the owner fills it: every function below answers "not mine", so a program that
-# uses no construct of level 2 is compiled exactly as before.
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md sections 4 and 6; rules: spec/level_two_semantics.md sections 2, 6 and 8;
+# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# The pre-scan (part sum_types) registered the enum record, its variant records and (leniently) its payload fields; the main pass reads the declaration
+# again, strictly, and reports in the documented order: the checks of each variant in token order while the body is read, then at the closing brace the
+# variant values, the underlying type, the layout (recursion, size) and the prelude markers. The unit name of the declaration is restored for these
+# reports, because closing the brace may have moved the cursor into the next unit.
 
-# sn_enum_header -> the marker kind of an enum header (0 none) (placeholder).
-$fn:"sn_enum_header"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# sn_enum_body -> 1 when a payload enum body was handled, 0 when not mine (placeholder).
-$fn:"sn_enum_body"(int64 srec) -> int64 {
-    $ret 0;
-}
-
-# sn_static -> 1 when the static initialiser of a TY_SUM target was parsed, 0 when not mine (placeholder).
-$fn:"sn_static"(int64 tw, int64 base) -> int64 {
-    $ret 0;
-}
-
-# sn_frame_check -> the frame size check of a payload enum block (placeholder).
+# sn_frame_check(tw, line) -> 0; a payload enum block over ARRAY_FRAME_MAX bytes in a function frame (variable, temporary, copy, result, binding) is
+# sum.frame at the line.
 $fn:"sn_frame_check"(int64 tw, int64 line) -> int64 {
+    $if (lv_on_two(25) != 0 && su_owns(tw) != 0 && mt_size(tw) > 65536) {
+        dg_fail_id(189, line);
+    }
+    $ret 0;
+}
+
+# sn_underlying_line() -> the line of the underlying type token of the enum header whose name and optional  : T  were just read (the cursor stands on
+# the token after them), 0 when there is none: the token three back is the keyword $enum exactly when no  : T  was written. The line of the enum's
+# name token is left in SL_SN_NAMELINE (the token three back with  : T , else the one before the cursor).
+$fn:"sn_underlying_line"() -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 line <- 0;
+    tc_reset(mark - 3 * 32);
+    $if (tc_kind() != 143) {
+        st_set(2214, tc_line());
+        tc_reset(mark - 32);
+        line <- tc_line();
+    } $else {
+        tc_reset(mark - 32);
+        st_set(2214, tc_line());
+    }
+    tc_reset(mark);
+    $ret line;
+}
+
+# sn_marker_kind() -> the marker kind (1 option, 2 result) of the string token at the cursor, else prelude.unknown at the string.
+$fn:"sn_marker_kind"() -> int64 {
+    $var: ptr text <- tc_ptr();
+    $var: int64 len <- tc_len();
+    $if (ty_is(text, len, "option") != 0) {
+        $ret 1;
+    }
+    $if (ty_is(text, len, "result") != 0) {
+        $ret 2;
+    }
+    tc_fail(216);
+    $ret 0;
+}
+
+# sn_enum_header(srec) -> the marker kind (0 none, 1 option, 2 result) of the enum header with the cursor after the name and the optional  : T : the
+# optional  @ lang ( "option" | "result" ) is read; any other attribute is attribute.unsupported at the @, a bad marker prelude.unknown at the string.
+# The line of the underlying type token and of the marker string are kept for the closing checks of sn_enum_body.
+$fn:"sn_enum_header"(int64 srec) -> int64 {
+    $if (lv_on_two(25) == 0 && lv_on_two(29) == 0) {
+        $ret 0;
+    }
+    $var: int64 atline <- 0;
+    st_set(2208, 0);
+    st_set(2210, 0);
+    st_set(2209, sn_underlying_line());
+    $if (tc_kind() != 164) {
+        $ret 0;
+    }
+    atline <- tc_line();
+    tc_next();
+    $if (tc_kind() != 1 || ty_is(tc_ptr(), tc_len(), "lang") == 0) {
+        dg_fail_id(215, atline);
+    }
+    tc_next();
+    tc_expect(86);
+    $if (tc_kind() != 3) {
+        tc_expect(3);
+    }
+    st_set(2210, tc_line());
+    st_set(2208, sn_marker_kind());
+    tc_next();
+    tc_expect(87);
+    $ret st_get(2208);
+}
+
+# sn_name_text(value, at) -> the address of a permanent copy of the decimal text of value, its length left in the word at (the name of a tuple field).
+$fn:"sn_name_text"(int64 value, int64 at) -> int64 {
+    $var: int64 tmp <- ar_alloc(11, 24);
+    $var: int64 len <- sr_fmt_u64(value, tmp);
+    store_i64(at, len);
+    $ret sm_name_copy(tmp, len);
+}
+
+# sn_field_type() -> the type word of the payload field at the cursor: a type that is not void, accepted by the field rules of the memory features.
+$fn:"sn_field_type"() -> int64 {
+    $var: int64 tw <- 0;
+    xb_type_line();
+    tw <- ty_parse();
+    $if (ty_kind(tw) == 6) {
+        tc_fail(54);
+    }
+    xb_field_check(tw, xb_line());
+    $ret tw;
+}
+
+# sn_tuple(vrec) -> 0; the types of  ( T , U )  with the cursor on the opening parenthesis (the closing one is consumed): the fields are registered under
+# their decimal position. No type is sum.payload.empty at the parenthesis, more than SUM_FIELD_MAX types is sum.payload.many at the 256th type token.
+$fn:"sn_tuple"(int64 vrec) -> int64 {
+    $var: int64 oline <- tc_line();
+    $var: int64 idx <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 lenat <- 0;
+    $var: int64 name <- 0;
+    $var: int64 mark <- ar_mark(11);
+    tc_next();
+    $if (tc_kind() == 87) {
+        dg_fail_id(191, oline);
+    }
+    lenat <- ar_alloc(11, 8);
+    $while (1) {
+        $if (idx >= 255) {
+            tc_fail(192);
+        }
+        tw <- sn_field_type();
+        name <- sn_name_text(idx, lenat);
+        su_register_field(vrec, name, load_i64(lenat), tw, xb_line());
+        idx <- idx + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+        $if (tc_kind() == 87) {
+            $break;
+        }
+    }
+    ar_rewind(11, mark);
+    tc_expect(87);
+    $ret 0;
+}
+
+# sn_name_seen(table, count, name, len) -> 1 when one of the count (address, length) pairs of the table is the name.
+$fn:"sn_name_seen"(int64 table, int64 count, ptr name, int64 len) -> int64 {
+    $var: int64 idx <- 0;
+    $while (idx < count) {
+        $if (sr_eq_slice(load_i64(table + idx * 16), load_i64(table + idx * 16 + 8), name, len) != 0) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# sn_named(vrec) -> 0; the fields of  { T f ; U g ; }  with the cursor on the opening brace (the closing one is consumed), as the fields of a struct
+# ($var : before a type is accepted): no field is sum.payload.empty at the brace, more than SUM_FIELD_MAX fields sum.payload.many at the 256th type
+# token, a name used twice "duplicate struct field" at the second.
+$fn:"sn_named"(int64 vrec) -> int64 {
+    $var: int64 oline <- tc_line();
+    $var: int64 idx <- 0;
+    $var: int64 tw <- 0;
+    $var: int64 mark <- ar_mark(11);
+    $var: int64 table <- 0;
+    tc_next();
+    $if (tc_kind() == 89) {
+        dg_fail_id(191, oline);
+    }
+    table <- ar_alloc(11, (255 + 1) * 16);
+    $while (tc_kind() != 89) {
+        $if (idx >= 255) {
+            tc_fail(192);
+        }
+        ad_field_prefix();
+        tw <- sn_field_type();
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+        $if (sn_name_seen(table, idx, tc_ptr(), tc_len()) != 0) {
+            tc_fail(19);
+        }
+        store_i64(table + idx * 16, tc_ptr());
+        store_i64(table + idx * 16 + 8, tc_len());
+        su_register_field(vrec, tc_ptr(), tc_len(), tw, xb_line());
+        idx <- idx + 1;
+        tc_next();
+        tc_expect(93);
+    }
+    ar_rewind(11, mark);
+    tc_next();
+    $ret 0;
+}
+
+# sn_variant(srec, count) -> 0; the variant at the cursor in one of its three forms, registered (or confirmed, when the pre-scan registered it) by the
+# types part. A name used twice is "duplicate enum variant" at the second, a 256th variant sum.variants.many at its name. A unit variant may carry
+# = value  or  <- value : the value is skipped and the first one is noted for sum.variant.value at the closing brace.
+$fn:"sn_variant"(int64 srec, int64 count) -> int64 {
+    $var: int64 nline <- tc_line();
+    $var: int64 hash <- 0;
+    $var: ptr name <- 0;
+    $var: int64 len <- 0;
+    $var: int64 shape <- 0;
+    $var: int64 vrec <- 0;
+    $if (tc_kind() != 1) {
+        tc_expect(1);
+    }
+    $if (count >= 255) {
+        dg_fail_id(190, nline);
+    }
+    hash <- tc_value();
+    name <- tc_ptr();
+    len <- tc_len();
+    tc_next();
+    $if (tc_kind() == 86) {
+        shape <- 1;
+    } $else $if (tc_kind() == 88) {
+        shape <- 2;
+    }
+    vrec <- su_variant_declare(srec, hash, name, len, shape);
+    $if (vrec == 0) {
+        dg_fail_id(176, nline);
+    }
+    $if (shape == 1) {
+        sn_tuple(vrec);
+    } $else $if (shape == 2) {
+        sn_named(vrec);
+    } $else $if (tc_kind() == 84) {
+        $if (st_get(2213) == 0) {
+            st_set(2213, tc_line());
+        }
+        tc_next();
+        ad_skip_value();
+    }
+    $ret 0;
+}
+
+# sn_option_shape(srec) -> 1 when the enum is exactly None (a unit variant) then Some (one tuple field).
+$fn:"sn_option_shape"(int64 srec) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 second <- 0;
+    $if (su_variant_count(srec) != 2) {
+        $ret 0;
+    }
+    first <- su_variant(srec, 0);
+    second <- su_variant(srec, 1);
+    $ret ty_is(sm_get(first, 5), sm_get(first, 6), "None") != 0 && su_shape(first) == 0 && ty_is(sm_get(second, 5), sm_get(second, 6), "Some") != 0 && su_shape(second) == 1 && su_field_count(second) == 1;
+}
+
+# sn_result_shape(srec) -> 1 when the enum is exactly Ok then Err, each a tuple variant with one field.
+$fn:"sn_result_shape"(int64 srec) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 second <- 0;
+    $if (su_variant_count(srec) != 2) {
+        $ret 0;
+    }
+    first <- su_variant(srec, 0);
+    second <- su_variant(srec, 1);
+    $ret ty_is(sm_get(first, 5), sm_get(first, 6), "Ok") != 0 && su_shape(first) == 1 && su_field_count(first) == 1 && ty_is(sm_get(second, 5), sm_get(second, 6), "Err") != 0 && su_shape(second) == 1 && su_field_count(second) == 1;
+}
+
+# sn_prelude_check(srec) -> 0; the marker of the header against the declaration just read: the shape (prelude.shape), then that no other enum has
+# the marker (prelude.duplicate), both at the line of the marker string.
+$fn:"sn_prelude_check"(int64 srec) -> int64 {
+    $var: int64 marker <- st_get(2208);
+    $var: int64 slot <- 2211;
+    $var: int64 shape <- 0;
+    $if (marker == 0) {
+        $ret 0;
+    }
+    $if (marker == 1) {
+        shape <- sn_option_shape(srec);
+    } $else {
+        slot <- 2212;
+        shape <- sn_result_shape(srec);
+    }
+    $if (shape == 0) {
+        dg_fail_id(217, st_get(2210));
+    }
+    $if (st_get(slot) != 0 && st_get(slot) != srec) {
+        dg_fail_id(218, st_get(2210));
+    }
+    st_set(slot, srec);
+    $ret 0;
+}
+
+# sn_closing(srec) -> 0; the checks at the closing brace of a payload enum in their documented order: a variant value (sum.variant.value), an underlying
+# type (sum.underlying), the layout (recursion and size, part sum_types), the prelude marker.
+$fn:"sn_closing"(int64 srec) -> int64 {
+    $if (st_get(2213) != 0) {
+        dg_fail_id(185, st_get(2213));
+    }
+    $if (st_get(2209) != 0) {
+        dg_fail_id(186, st_get(2209));
+    }
+    sm_flag(srec, 8192);
+    su_check_fields(srec);
+    sn_prelude_check(srec);
+    $ret 0;
+}
+
+# sn_skip_body() -> 0; passes the tokens of an enum body up to and including its closing brace (the cursor stands after the opening brace).
+$fn:"sn_skip_body"() -> int64 {
+    $var: int64 depth <- 1;
+    $var: int64 kind <- 0;
+    $while (depth > 0) {
+        kind <- tc_kind();
+        $if (kind == 0) {
+            tc_expect(89);
+        }
+        $if (kind == 88) {
+            depth <- depth + 1;
+        } $else $if (kind == 89) {
+            depth <- depth - 1;
+        }
+        tc_next();
+    }
+    $ret 0;
+}
+
+# sn_enum_body(srec) -> 1 when the declaration of the payload enum record srec was read and checked (the cursor stands on the opening brace and ends
+# after the closing one), 0 for a fieldless enum (the rules of level 1c read it, the cursor stays on the brace). An enum whose pre-scan was declined
+# (a repeated variant name, more than 255 variants) is made a payload enum here when its body has a payload variant. A marker on a fieldless enum is
+# prelude.shape.
+$fn:"sn_enum_body"(int64 srec) -> int64 {
+    $var: ptr unitname <- st_get(5);
+    $var: ptr nextname <- 0;
+    $var: int64 count <- 0;
+    $if (lv_on_two(25) == 0 && lv_on_two(29) == 0) {
+        $ret 0;
+    }
+    $if (su_is_payload(srec) == 0) {
+        $if (sm_get(srec, 7) == 0 && su_ahead() != 0) {
+            su_declare(srec, st_get(2214));
+        } $else {
+            $if (st_get(2208) != 0) {
+                tc_next();
+                sn_skip_body();
+                dg_set_source(unitname);
+                dg_fail_id(217, st_get(2210));
+            }
+            $ret 0;
+        }
+    }
+    st_set(2213, 0);
+    tc_next();
+    $while (tc_kind() != 89) {
+        sn_variant(srec, count);
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != 89) {
+        tc_expect(89);
+    }
+    tc_next();
+    nextname <- st_get(5);
+    dg_set_source(unitname);
+    sn_closing(srec);
+    dg_set_source(nextname);
+    $ret 1;
+}
+
+# sn_static_tuple(vrec, base) -> 0; the leaves of  ( v , w )  with the cursor on the opening parenthesis (the closing one is consumed): each value is an
+# initialiser of its field type at the field's offset; a wrong count is ctor.arity at the closing parenthesis.
+$fn:"sn_static_tuple"(int64 vrec, int64 base) -> int64 {
+    $var: int64 count <- su_field_count(vrec);
+    $var: int64 idx <- 0;
+    $var: int64 frec <- 0;
+    tc_next();
+    $while (tc_kind() != 87) {
+        $if (idx < count) {
+            frec <- su_field(vrec, idx);
+            ad_static_init(su_field_type(frec), base + su_field_offset(frec));
+        } $else {
+            ad_skip_value();
+        }
+        idx <- idx + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != 87) {
+        tc_expect(87);
+    }
+    $if (idx != count) {
+        tc_fail(196);
+    }
+    tc_next();
+    $ret 0;
+}
+
+# sn_static_named(vrec, base) -> 0; the leaves of  { f : v , ... }  with the cursor on the opening brace (the closing one is consumed): every field once
+# (ctor.field.unknown, ctor.field.duplicate at the name, ctor.field.missing at the closing brace), the values evaluated in field offset order whatever
+# the order of writing.
+$fn:"sn_static_named"(int64 vrec, int64 base) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 first <- 0;
+    $var: int64 at <- 0;
+    $var: int64 frec <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 end <- 0;
+    tc_next();
+    $while (tc_kind() != 89) {
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+        frec <- su_field_find(vrec, tc_ptr(), tc_len());
+        $if (frec == 0) {
+            tc_fail(199);
+        }
+        $if (ad_pair_seen(first, count, frec) != 0) {
+            tc_fail(198);
+        }
+        tc_next();
+        tc_expect(94);
+        at <- ad_pair_add(frec, tc_mark());
+        $if (count == 0) {
+            first <- at;
+        }
+        ad_skip_value();
+        count <- count + 1;
+        $if (tc_kind() != 92) {
+            $break;
+        }
+        tc_next();
+    }
+    $if (tc_kind() != 89) {
+        tc_expect(89);
+    }
+    $if (count != su_field_count(vrec)) {
+        tc_fail(197);
+    }
+    tc_next();
+    end <- tc_mark();
+    ad_pair_sort(first, count);
+    $while (idx < count) {
+        frec <- load_i64(first + idx * 16);
+        tc_reset(load_i64(first + idx * 16 + 8));
+        ad_static_init(su_field_type(frec), base + su_field_offset(frec));
+        idx <- idx + 1;
+    }
+    tc_reset(end);
+    $ret 0;
+}
+
+# sn_static_enum(tw, fline) -> the payload enum record named by the initialiser at the cursor (an enum name before the scope token, or a prelude
+# variant): a name that is none is static.initializer at fline, the record of another enum is type.mismatch. The cursor stands on the name.
+$fn:"sn_static_enum"(int64 tw, int64 fline) -> int64 {
+    $var: int64 erec <- 0;
+    $var: int64 prec <- 0;
+    $if (tc_kind() != 1) {
+        dg_fail_id(171, fline);
+    }
+    $if (tc_peek() == 162) {
+        erec <- ag_enum_find(tc_value(), tc_ptr(), tc_len());
+    } $else {
+        prec <- sx_prelude_rec(tc_value(), tc_ptr(), tc_len());
+        $if (prec != 0) {
+            erec <- su_enum(sm_get(prec, 7));
+        }
+    }
+    $if (erec == 0 || su_is_payload(erec) == 0) {
+        dg_fail_id(171, fline);
+    }
+    $if (su_type(erec) != tw) {
+        dg_fail_id(147, fline);
+    }
+    $ret erec;
+}
+
+# sn_static(tw, base) -> 1 when the static initialiser at the cursor for the type word tw (a payload enum) was read into leaf records at the segment
+# offset base: the tag leaf (width 4, zero tags are not stored) and the leaves of the payload fields at their offsets; 0 when tw is no payload enum.
+$fn:"sn_static"(int64 tw, int64 base) -> int64 {
+    $var: int64 fline <- tc_line();
+    $var: int64 erec <- 0;
+    $var: int64 vrec <- 0;
+    $var: int64 shape <- 0;
+    $var: int64 kind <- 0;
+    $if (lv_on_two(25) == 0 || su_owns(tw) == 0) {
+        $ret 0;
+    }
+    erec <- sn_static_enum(tw, fline);
+    $if (tc_peek() == 162) {
+        tc_next();
+        tc_next();
+        $if (tc_kind() != 1) {
+            tc_expect(1);
+        }
+    }
+    vrec <- su_variant_find(erec, tc_ptr(), tc_len());
+    $if (vrec == 0) {
+        tc_fail(180);
+    }
+    su_layout(erec);
+    sd_leaf(base, 4, 0, su_tag(vrec));
+    shape <- su_shape(vrec);
+    tc_next();
+    kind <- tc_kind();
+    $if (shape == 0 && (kind == 86 || kind == 88)) {
+        tc_fail(195);
+    }
+    $if (shape == 1) {
+        $if (kind != 86) {
+            dg_fail_id(195, fline);
+        }
+        sn_static_tuple(vrec, base);
+    }
+    $if (shape == 2) {
+        $if (kind != 88) {
+            dg_fail_id(195, fline);
+        }
+        sn_static_named(vrec, base);
+    }
+    $ret 1;
+}
+
+# sn_bare_check(tw) -> 0; a declaration  $var : E e ;  of a payload enum without an initializer is "expected '<-'" at the semicolon (grammar note 12): the
+# cursor stands on the token after the name.
+$fn:"sn_bare_check"(int64 tw) -> int64 {
+    $if (lv_on_two(25) != 0 && su_owns(tw) != 0 && tc_kind() == 93) {
+        tc_expect(84);
+    }
     $ret 0;
 }
 # ---- part: bytes ----

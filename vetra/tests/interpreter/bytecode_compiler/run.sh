@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/interpreter/bytecode_compiler/run.sh : layer "bytecode_compiler" = the Vetra-0 to bytecode compiler on its own (see FORMAT.md).
-#  1. constructs/NAME.vtra: the listing printed by `vmtool dis` equals NAME.dis (reviewed by hand against the register plan), the container verifies,
+#  1. constructs/NAME.vtra: the listing printed by `vmtool dis` equals NAME.dis (reviewed by hand against the register layout), the container verifies,
 #     compiling twice in different directories, umasks and environments gives identical bytes, `compile` + `run` equals `exec`.
 #  2. probes.tbl: one program per row, run with `vmtool exec`; expectations come from the language document's probe table.
 #  3. hashes.txt: sha256 of three compiled containers (checked with sha256sum): the bytes are stable.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/interpreter/tables/run.sh : layer "tables" = the instruction set table and everything generated from it. Checks: the committed generated files are
 # current, the unit is current, every doc-assigned opcode of docs/engines/interpreter-engine.md is present in isa.tbl with the same byte and mnemonic,
-# plan rows never collide with doc rows, row counts, every integer-profile opcode has a handler, and the assembler encodes known words exactly.
+# rows beyond the document never collide with document rows, row counts, every integer-profile opcode has a handler, and the assembler encodes known words exactly.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init tables

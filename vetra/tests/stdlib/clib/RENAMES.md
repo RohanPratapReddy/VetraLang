@@ -1,6 +1,6 @@
 # Renamed identifiers of std/core/src/clib (owner decision)
 
-The permanent naming rule (no phase word and no ordinals inside vetra/, snake_case) outranks doc spellings. Default taken: code names equal the doc names, with the C prefix `c_` kept as the doc writes it. The linter does not read tests/, so the doc spelling is shown here where it differs.
+The permanent naming rule (no milestone word and no ordinals inside vetra/, snake_case) outranks doc spellings. Default taken: code names equal the doc names, with the C prefix `c_` kept as the doc writes it. The linter does not read tests/, so the doc spelling is shown here where it differs.
 
 | Doc name | Code name | Reason |
 | :--- | :--- | :--- |
