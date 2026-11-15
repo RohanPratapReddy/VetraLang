@@ -1,0 +1,79 @@
+$lang: 1;
+$import: $sup::chk;
+$import: $stdlib::mem;
+$static: Arr[&uint8:64] blocks;
+$fn:"main"() -> int64 {
+    $var: BuddyAllocator b;
+    $var: &uint8 p <- 0;
+    $var: &uint8 q <- 0;
+    $var: &uint8 z <- 0;
+    $var: Arr[uint64:8] lens;
+    $var: uint64 i <- 0;
+    chk_begin();
+    chk_group("buddy_bounds");
+    chk_i("min_below_64", BuddyAllocator_new(&b, 32, 1024), 13960);
+    chk_i("max_not_pow2", BuddyAllocator_new(&b, 64, 100), 13960);
+    chk_i("min_not_pow2", BuddyAllocator_new(&b, 96, 1024), 13960);
+    chk_i("min_above_max", BuddyAllocator_new(&b, 128, 64), 13960);
+    chk_i("zero_min", BuddyAllocator_new(&b, 0, 64), 13960);
+    chk_i("single_order_pool", BuddyAllocator_new(&b, 64, 64), 0);
+    chk_i("single_block_alloc", BuddyAllocator_allocate(&b, 64, &p), 0);
+    chk_i("single_block_exhausted", BuddyAllocator_allocate(&b, 1, &q), 13962);
+    chk_group("buddy_split_and_coalesce");
+    chk_i("new_4096", BuddyAllocator_new(&b, 64, 4096), 0);
+    chk_u("all_free", BuddyAllocator_free_bytes(&b), 4096);
+    chk_u("largest_4096", BuddyAllocator_largest_free_block(&b), 4096);
+    chk_i("alloc_64", BuddyAllocator_allocate(&b, 64, &p), 0);
+    chk_u("pool_aligned_to_max", (p as uint64) & 4095, 0);
+    chk_u("free_after_one", BuddyAllocator_free_bytes(&b), 4032);
+    chk_u("largest_2048", BuddyAllocator_largest_free_block(&b), 2048);
+    chk_u("fragmentation_493", BuddyAllocator_fragmentation_index(&b), 493);
+    chk_u("lengths_filled", BuddyAllocator_free_list_lengths(&b, &lens[0], 8), 7);
+    chk_u("order0_has_buddy", lens[0], 1);
+    chk_u("order5_has_one", lens[5], 1);
+    chk_u("order6_empty", lens[6], 0);
+    chk_i("alloc_one_byte_takes_buddy", BuddyAllocator_allocate(&b, 1, &q), 0);
+    chk_u("buddy_adjacent", (q as uint64) - (p as uint64), 64);
+    chk_u("block_size_64", BuddyAllocator_block_size_of(&b, q), 64);
+    chk_i("full_size_oom", BuddyAllocator_allocate(&b, 4096, &q), 13962);
+    chk_i("above_max_oom", BuddyAllocator_allocate(&b, 4097, &q), 13962);
+    chk_i("zero_ok", BuddyAllocator_allocate(&b, 0, &z), 0);
+    chk_u("zero_dangling", z as uint64, 64);
+    chk_i("free_first", BuddyAllocator_deallocate(&b, p), 0);
+    chk_i("double_free", BuddyAllocator_deallocate(&b, p), 13965);
+    chk_i("inside_block_foreign", BuddyAllocator_deallocate(&b, q + 1), 13965);
+    chk_i("free_second", BuddyAllocator_deallocate(&b, q), 0);
+    chk_u("coalesced_back_to_4096", BuddyAllocator_largest_free_block(&b), 4096);
+    chk_u("all_free_again", BuddyAllocator_free_bytes(&b), 4096);
+    chk_group("buddy_rounding");
+    chk_i("alloc_100", BuddyAllocator_allocate(&b, 100, &p), 0);
+    chk_u("rounded_to_128", BuddyAllocator_block_size_of(&b, p), 128);
+    chk_u("block_aligned_to_size", (p as uint64) & 127, 0);
+    chk_i("alloc_129", BuddyAllocator_allocate(&b, 129, &q), 0);
+    chk_u("rounded_to_256", BuddyAllocator_block_size_of(&b, q), 256);
+    chk_u("size_of_non_block", BuddyAllocator_block_size_of(&b, q + 8), 0);
+    chk_group("buddy_checkerboard_fragmentation");
+    BuddyAllocator_new(&b, 64, 4096);
+    i <- 0;
+    $while (i < 64) {
+        BuddyAllocator_allocate(&b, 64, &p);
+        blocks[i] <- p;
+        i += 1;
+    }
+    chk_u("pool_full", BuddyAllocator_free_bytes(&b), 0);
+    i <- 0;
+    $while (i < 64) {
+        BuddyAllocator_deallocate(&b, blocks[i]);
+        i += 2;
+    }
+    chk_u("half_free", BuddyAllocator_free_bytes(&b), 2048);
+    chk_u("no_merge_possible", BuddyAllocator_largest_free_block(&b), 64);
+    chk_u("fragmentation_969", BuddyAllocator_fragmentation_index(&b), 969);
+    i <- 1;
+    $while (i < 64) {
+        BuddyAllocator_deallocate(&b, blocks[i]);
+        i += 2;
+    }
+    chk_u("fully_merged", BuddyAllocator_largest_free_block(&b), 4096);
+    $ret chk_end();
+}

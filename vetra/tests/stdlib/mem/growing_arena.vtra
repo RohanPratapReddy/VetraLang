@@ -1,0 +1,38 @@
+$lang: 1;
+$import: $sup::chk;
+$import: $stdlib::mem;
+$buf[uint8:32768] upstream_region;
+$fn:"main"() -> int64 {
+    $var: ArenaAllocator up;
+    $var: Allocator ua;
+    $var: GrowingArena g;
+    $var: &uint8 p <- 0;
+    $var: &uint8 q <- 0;
+    $var: uint64 i <- 0;
+    chk_begin();
+    chk_group("growing_arena");
+    ArenaAllocator_over(&up, upstream_region, 32768);
+    ArenaAllocator_as_allocator(&up, &ua);
+    GrowingArena_new(&g, 1024, &ua);
+    chk_u("no_chunk_yet", GrowingArena_chunk_count(&g), 0);
+    chk_i("first_alloc", GrowingArena_alloc(&g, 100, 8, &p), 0);
+    chk_u("one_chunk", GrowingArena_chunk_count(&g), 1);
+    chk_u("aligned", (p as uint64) & 7, 0);
+    i <- 0;
+    $while (i < 20) {
+        chk_i("many_allocs", GrowingArena_alloc(&g, 100, 8, &q), 0);
+        i += 1;
+    }
+    chk_true("grew_past_one_chunk", GrowingArena_chunk_count(&g) >= 2);
+    chk_i("oversized_gets_own_chunk", GrowingArena_alloc(&g, 4000, 64, &q), 0);
+    chk_u("oversized_aligned", (q as uint64) & 63, 0);
+    chk_i("zero_size", GrowingArena_alloc(&g, 0, 16, &q), 0);
+    chk_u("zero_dangling", q as uint64, 16);
+    chk_i("bad_align", GrowingArena_alloc(&g, 8, 12, &q), 13961);
+    GrowingArena_reset(&g);
+    chk_u("reset_keeps_largest_chunk_only", GrowingArena_chunk_count(&g), 1);
+    chk_i("alloc_after_reset", GrowingArena_alloc(&g, 3000, 8, &q), 0);
+    chk_u("fits_in_kept_chunk", GrowingArena_chunk_count(&g), 1);
+    chk_i("upstream_exhaustion_reported", GrowingArena_alloc(&g, 40000, 8, &q), 13962);
+    $ret chk_end();
+}

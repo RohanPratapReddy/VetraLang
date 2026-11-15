@@ -1,0 +1,579 @@
+# mem/tlsf.vtra : TlsfAllocator (std-mem-library section 3.5): Two-Level Segregated Fit, constant-time allocate and free.
+# Block layout: a 16 byte header (the previous physical block, then the size with two flag bits) followed by the payload; a free block
+# keeps the free list links (next, previous) in its first 16 payload bytes, so the smallest block is 32 bytes. Sizes are multiples of 16.
+# Block size bit 0 is the free flag. Every pool ends in a sentinel header of size 0. A request maps to (first level, second level) =
+# (floor(log2 size) - 7, the next 5 bits below the leading one) for sizes of 256 and more and (0, size / 8) below that; two bitmaps find
+# the first non empty list at or above the mapped one with a bounded number of steps (at most 64 per bitmap).
+# Freed blocks merge with free neighbours, so two free blocks are never adjacent (check_integrity verifies it).
+$import: $stdlib::mem::errors;
+$import: $stdlib::mem::support;
+$import: $stdlib::mem::interface;
+
+$const: uint64 TLSF_HDR <- 16;
+$const: uint64 TLSF_MIN_BLOCK <- 32;
+$const: uint64 TLSF_SL_COUNT <- 32;
+$const: uint64 TLSF_FL_COUNT <- 36;
+$const: uint64 TLSF_POOLS <- 8;
+$const: uint64 TLSF_MAX_REQUEST <- 0x10000000000;
+
+$struct:TlsfAllocator {
+    uint64 fl_bitmap;
+    Arr[uint64:36] sl_bitmap;
+    Arr[&uint8:1152] heads;
+    Arr[&uint8:8] pool_start;
+    Arr[uint64:8] pool_end;
+    uint64 pools;
+    uint64 used_bytes;
+    uint64 free_bytes;
+    AllocStats st;
+}
+
+$fn:"tlsf_size"(&uint8 b) -> uint64 {
+    $ret memi_load64(b + 8) & 0xFFFFFFFFFFFFFFF0;
+}
+
+$fn:"tlsf_is_free"(&uint8 b) -> bool {
+    $ret (memi_load64(b + 8) & 1) == 1;
+}
+
+$fn:"tlsf_set"(&uint8 b, uint64 size, bool free) {
+    $var: uint64 w <- size;
+    $if (free) {
+        w <- w | 1;
+    }
+    memi_store64(b + 8, w);
+    $ret;
+}
+
+# a header that no longer starts a block (it was merged into a neighbour) is cleared, so a stale pointer to it is recognised as foreign
+$fn:"tlsf_kill"(&uint8 b) {
+    memi_store64(b, 0);
+    memi_store64(b + 8, 0);
+    $ret;
+}
+
+$fn:"tlsf_next_phys"(&uint8 b) -> &uint8 {
+    $ret b + tlsf_size(b);
+}
+
+$fn:"tlsf_floor_log2"(uint64 v) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x > 1) {
+        x <- x >&s 1;
+        n += 1;
+    }
+    $ret n;
+}
+
+# index of the lowest set bit of v (v must not be 0)
+$fn:"tlsf_ctz"(uint64 v) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (((v >&s n) & 1) == 0) {
+        n += 1;
+    }
+    $ret n;
+}
+
+# mapping of a size to its list: rounds the size down (used when inserting a free block)
+$fn:"tlsf_map_down"(uint64 size, &uint64 fl, &uint64 sl) {
+    $var: uint64 f <- 0;
+    $if (size < 256) {
+        *fl <- 0;
+        *sl <- size // 8;
+        $ret;
+    }
+    f <- tlsf_floor_log2(size);
+    *sl <- (size >&s (f - 5)) - 32;
+    *fl <- f - 7;
+    $ret;
+}
+
+# mapping of a request: rounds the size up to the next list so that every block of the list is large enough
+$fn:"tlsf_map_up"(uint64 size, &uint64 fl, &uint64 sl) {
+    $var: uint64 f <- 0;
+    $var: uint64 s <- size;
+    $if (size >= 256) {
+        f <- tlsf_floor_log2(size);
+        s <- size + ((1 <&s (f - 5)) - 1);
+    }
+    tlsf_map_down(s, fl, sl);
+    $ret;
+}
+
+$fn:"tlsf_insert"(&TlsfAllocator t, &uint8 b) {
+    $var: uint64 fl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 slot <- 0;
+    $var: &uint8 next <- 0;
+    tlsf_map_down(tlsf_size(b), &fl, &sl);
+    slot <- fl * TLSF_SL_COUNT + sl;
+    next <- t.heads[slot];
+    memi_store64(b + 16, next as uint64);
+    memi_store64(b + 24, 0);
+    $if (next != 0) {
+        memi_store64(next + 24, b as uint64);
+    }
+    t.heads[slot] <- b;
+    t.fl_bitmap <- t.fl_bitmap | (1 <&s fl);
+    t.sl_bitmap[fl] <- t.sl_bitmap[fl] | (1 <&s sl);
+    t.free_bytes += tlsf_size(b);
+    $ret;
+}
+
+$fn:"tlsf_remove"(&TlsfAllocator t, &uint8 b) {
+    $var: uint64 fl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 slot <- 0;
+    $var: &uint8 next <- memi_load64(b + 16) as &uint8;
+    $var: &uint8 prev <- memi_load64(b + 24) as &uint8;
+    tlsf_map_down(tlsf_size(b), &fl, &sl);
+    slot <- fl * TLSF_SL_COUNT + sl;
+    $if (prev != 0) {
+        memi_store64(prev + 16, next as uint64);
+    }
+    $if (next != 0) {
+        memi_store64(next + 24, prev as uint64);
+    }
+    $if (t.heads[slot] == b) {
+        t.heads[slot] <- next;
+        $if (next == 0) {
+            t.sl_bitmap[fl] <- t.sl_bitmap[fl] & ~(1 <&s sl);
+            $if (t.sl_bitmap[fl] == 0) {
+                t.fl_bitmap <- t.fl_bitmap & ~(1 <&s fl);
+            }
+        }
+    }
+    t.free_bytes -= tlsf_size(b);
+    $ret;
+}
+
+# the first free block at or above the list of a request of `size` bytes, 0 when there is none
+$fn:"tlsf_find"(&TlsfAllocator t, uint64 size) -> &uint8 {
+    $var: uint64 fl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 slmap <- 0;
+    $var: uint64 flmap <- 0;
+    tlsf_map_up(size, &fl, &sl);
+    $if (fl >= TLSF_FL_COUNT) {
+        $ret 0;
+    }
+    slmap <- t.sl_bitmap[fl] & (0xFFFFFFFFFFFFFFFF <&s sl);
+    $if (slmap == 0) {
+        $if (fl + 1 >= 64) {
+            $ret 0;
+        }
+        flmap <- t.fl_bitmap & (0xFFFFFFFFFFFFFFFF <&s (fl + 1));
+        $if (flmap == 0) {
+            $ret 0;
+        }
+        fl <- tlsf_ctz(flmap);
+        slmap <- t.sl_bitmap[fl];
+    }
+    sl <- tlsf_ctz(slmap);
+    $ret t.heads[fl * TLSF_SL_COUNT + sl];
+}
+
+# TlsfAllocator_over(t, region, bytes) -> status: adopt memory; no operating system call
+$fn:"TlsfAllocator_over"(&TlsfAllocator t, &uint8 region, uint64 pool_bytes) -> int64 {
+    $var: uint64 i <- 0;
+    t.fl_bitmap <- 0;
+    $while (i < TLSF_FL_COUNT) {
+        t.sl_bitmap[i] <- 0;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < TLSF_FL_COUNT * TLSF_SL_COUNT) {
+        t.heads[i] <- 0;
+        i += 1;
+    }
+    t.pools <- 0;
+    t.used_bytes <- 0;
+    t.free_bytes <- 0;
+    t.st.allocations <- 0;
+    t.st.deallocations <- 0;
+    t.st.failed_allocations <- 0;
+    t.st.bytes_in_use <- 0;
+    t.st.bytes_high_water <- 0;
+    t.st.bytes_reserved <- 0;
+    t.st.live_objects <- 0;
+    t.st.fragmentation_permille <- 0;
+    $ret TlsfAllocator_add_pool(t, region, pool_bytes);
+}
+
+$fn:"TlsfAllocator_new"(&TlsfAllocator t, uint64 pool_bytes) -> int64 {
+    $var: &uint8 region <- memi_map(pool_bytes);
+    $if (region == 0) {
+        $ret MEM_E_OOM;
+    }
+    $ret TlsfAllocator_over(t, region, pool_bytes);
+}
+
+# TlsfAllocator_add_pool(t, region, bytes) -> status: grow with a second region (at most 8 pools); the region must hold 64 bytes
+$fn:"TlsfAllocator_add_pool"(&TlsfAllocator t, &uint8 region, uint64 bytes) -> int64 {
+    $var: uint64 start <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 usable <- 0;
+    $var: &uint8 b <- 0;
+    $if (t.pools >= TLSF_POOLS || !memi_round_up(region as uint64, 16, &start)) {
+        $ret MEM_E_OOM;
+    }
+    end <- ((region as uint64) + bytes) & 0xFFFFFFFFFFFFFFF0;
+    $if (bytes < 128 || end <= start || end - start < 64) {
+        $ret MEM_E_OOM;
+    }
+    usable <- end - start - TLSF_HDR;
+    b <- start as &uint8;
+    memi_store64(b, 0);
+    tlsf_set(b, usable, true);
+    memi_store64(b + usable, b as uint64);
+    tlsf_set(b + usable, 0, false);
+    t.pool_start[t.pools] <- b;
+    t.pool_end[t.pools] <- end;
+    t.pools += 1;
+    t.st.bytes_reserved += end - start;
+    tlsf_insert(t, b);
+    $ret MEM_OK;
+}
+
+# split `b` (a block that is not on a free list) so that it keeps `need` bytes; the rest becomes a free block merged with a free neighbour
+$fn:"tlsf_trim"(&TlsfAllocator t, &uint8 b, uint64 need) {
+    $var: uint64 total <- tlsf_size(b);
+    $var: bool was_free <- tlsf_is_free(b);
+    $var: &uint8 rem <- 0;
+    $var: &uint8 next <- 0;
+    $var: uint64 rsize <- 0;
+    $if (total - need < TLSF_MIN_BLOCK) {
+        $ret;
+    }
+    rsize <- total - need;
+    rem <- b + need;
+    next <- b + total;
+    tlsf_set(b, need, was_free);
+    memi_store64(rem, b as uint64);
+    $if (tlsf_size(next) != 0 && tlsf_is_free(next)) {
+        tlsf_remove(t, next);
+        rsize <- rsize + tlsf_size(next);
+        tlsf_kill(next);
+        next <- rem + rsize;
+    }
+    tlsf_set(rem, rsize, true);
+    memi_store64(next, rem as uint64);
+    tlsf_insert(t, rem);
+    $ret;
+}
+
+# TlsfAllocator_allocate(t, size, align, out) -> status; align a power of two (default use 8); results are 16 aligned at least
+$fn:"TlsfAllocator_allocate"(&TlsfAllocator t, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $var: uint64 need <- 0;
+    $var: uint64 search <- 0;
+    $var: &uint8 b <- 0;
+    $var: &uint8 nb <- 0;
+    $var: &uint8 after <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 lead <- 0;
+    $var: uint64 rest <- 0;
+    $if (!memi_is_pow2(align)) {
+        AllocStats_note_failure(&t.st);
+        $ret MEM_E_ALIGN;
+    }
+    $if (size == 0) {
+        *out <- align as &uint8;
+        $ret MEM_OK;
+    }
+    $if (size > TLSF_MAX_REQUEST || align > 65536) {
+        AllocStats_note_failure(&t.st);
+        $ret MEM_E_OOM;
+    }
+    need <- ((size + 15) & 0xFFFFFFFFFFFFFFF0) + TLSF_HDR;
+    search <- need;
+    $if (align > 16) {
+        search <- need + align + TLSF_MIN_BLOCK;
+    }
+    b <- tlsf_find(t, search);
+    $if (b == 0) {
+        AllocStats_note_failure(&t.st);
+        $ret MEM_E_OOM;
+    }
+    tlsf_remove(t, b);
+    $if (align > 16 && (((b as uint64) + TLSF_HDR) & (align - 1)) != 0) {
+        memi_round_up((b as uint64) + TLSF_MIN_BLOCK + TLSF_HDR, align, &h);
+        h <- h - TLSF_HDR;
+        lead <- h - (b as uint64);
+        rest <- tlsf_size(b) - lead;
+        nb <- h as &uint8;
+        after <- b + tlsf_size(b);
+        tlsf_set(b, lead, true);
+        memi_store64(nb, b as uint64);
+        tlsf_set(nb, rest, true);
+        memi_store64(after, nb as uint64);
+        tlsf_insert(t, b);
+        b <- nb;
+    }
+    tlsf_trim(t, b, need);
+    tlsf_set(b, tlsf_size(b), false);
+    t.used_bytes += tlsf_size(b);
+    AllocStats_note_alloc(&t.st, tlsf_size(b));
+    *out <- b + TLSF_HDR;
+    $ret MEM_OK;
+}
+
+# TlsfAllocator_find_pool(t, b) -> index of the pool whose block range holds the header address b, or the pool count when none does
+$fn:"tlsf_find_pool"(&TlsfAllocator t, uint64 addr) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.pools) {
+        $if (addr >= (t.pool_start[i] as uint64) && addr < t.pool_end[i]) {
+            $ret i;
+        }
+        i += 1;
+    }
+    $ret t.pools;
+}
+
+# header address of a payload pointer if it is the payload of a block of this allocator (checked as far as the structure allows), else 0
+$fn:"tlsf_block_of"(&TlsfAllocator t, &uint8 ptr) -> &uint8 {
+    $var: uint64 a <- ptr as uint64;
+    $var: uint64 pool <- 0;
+    $var: &uint8 b <- 0;
+    $var: &uint8 next <- 0;
+    $if (a < TLSF_HDR || (a & 15) != 0) {
+        $ret 0;
+    }
+    pool <- tlsf_find_pool(t, a - TLSF_HDR);
+    $if (pool >= t.pools) {
+        $ret 0;
+    }
+    b <- (a - TLSF_HDR) as &uint8;
+    $if (tlsf_size(b) < TLSF_MIN_BLOCK || tlsf_size(b) > t.pool_end[pool] - (b as uint64) - TLSF_HDR) {
+        $ret 0;
+    }
+    next <- b + tlsf_size(b);
+    $if (memi_load64(next) != (b as uint64)) {
+        $ret 0;
+    }
+    $ret b;
+}
+
+# TlsfAllocator_deallocate(t, ptr) -> status: ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR for a pointer that is not a live block
+$fn:"TlsfAllocator_deallocate"(&TlsfAllocator t, &uint8 ptr) -> int64 {
+    $var: &uint8 b <- tlsf_block_of(t, ptr);
+    $var: &uint8 next <- 0;
+    $var: &uint8 prev <- 0;
+    $var: uint64 size <- 0;
+    $if (b == 0 || tlsf_is_free(b)) {
+        $ret MEM_E_FOREIGN;
+    }
+    size <- tlsf_size(b);
+    t.used_bytes -= size;
+    AllocStats_note_free(&t.st, size);
+    next <- b + size;
+    $if (tlsf_size(next) != 0 && tlsf_is_free(next)) {
+        tlsf_remove(t, next);
+        size <- size + tlsf_size(next);
+        tlsf_kill(next);
+    }
+    prev <- memi_load64(b) as &uint8;
+    $if (prev != 0 && tlsf_is_free(prev)) {
+        tlsf_remove(t, prev);
+        size <- size + tlsf_size(prev);
+        tlsf_kill(b);
+        b <- prev;
+    }
+    tlsf_set(b, size, true);
+    memi_store64(b + size, b as uint64);
+    tlsf_insert(t, b);
+    $ret MEM_OK;
+}
+
+# TlsfAllocator_usable_size(t, ptr) -> payload bytes of the block (at least the requested size), 0 for a pointer that is not a live block
+$fn:"TlsfAllocator_usable_size"(&TlsfAllocator t, &uint8 ptr) -> uint64 {
+    $var: &uint8 b <- tlsf_block_of(t, ptr);
+    $if (b == 0 || tlsf_is_free(b)) {
+        $ret 0;
+    }
+    $ret tlsf_size(b) - TLSF_HDR;
+}
+
+# TlsfAllocator_reallocate(t, ptr, new_size, out) -> status. ptr 0 allocates; new_size 0 frees. Shrinks in place, grows into a free
+# successor when it is large enough, and otherwise moves (the new block is 16 aligned; a larger alignment is not carried over).
+$fn:"TlsfAllocator_reallocate"(&TlsfAllocator t, &uint8 ptr, uint64 new_size, &&uint8 out) -> int64 {
+    $var: &uint8 b <- 0;
+    $var: &uint8 next <- 0;
+    $var: uint64 need <- 0;
+    $var: uint64 cap <- 0;
+    $var: int64 st <- 0;
+    $var: &uint8 moved <- 0;
+    $var: uint64 keep <- 0;
+    $if (ptr == 0) {
+        $ret TlsfAllocator_allocate(t, new_size, 16, out);
+    }
+    b <- tlsf_block_of(t, ptr);
+    $if (b == 0 || tlsf_is_free(b)) {
+        $ret MEM_E_FOREIGN;
+    }
+    $if (new_size == 0) {
+        *out <- 16 as &uint8;
+        $ret TlsfAllocator_deallocate(t, ptr);
+    }
+    $if (new_size > TLSF_MAX_REQUEST) {
+        AllocStats_note_failure(&t.st);
+        $ret MEM_E_OOM;
+    }
+    need <- ((new_size + 15) & 0xFFFFFFFFFFFFFFF0) + TLSF_HDR;
+    cap <- tlsf_size(b);
+    $if (need <= cap) {
+        t.used_bytes -= cap;
+        tlsf_trim(t, b, need);
+        t.used_bytes += tlsf_size(b);
+        t.st.bytes_in_use <- t.used_bytes;
+        *out <- ptr;
+        $ret MEM_OK;
+    }
+    next <- b + cap;
+    $if (tlsf_size(next) != 0 && tlsf_is_free(next) && cap + tlsf_size(next) >= need) {
+        tlsf_remove(t, next);
+        t.used_bytes -= cap;
+        tlsf_set(b, cap + tlsf_size(next), false);
+        tlsf_kill(next);
+        memi_store64(b + tlsf_size(b), b as uint64);
+        tlsf_trim(t, b, need);
+        t.used_bytes += tlsf_size(b);
+        t.st.bytes_in_use <- t.used_bytes;
+        *out <- ptr;
+        $ret MEM_OK;
+    }
+    st <- TlsfAllocator_allocate(t, new_size, 16, &moved);
+    $if (st != 0) {
+        $ret st;
+    }
+    keep <- cap - TLSF_HDR;
+    $if (new_size < keep) {
+        keep <- new_size;
+    }
+    memi_copy(moved, ptr, keep);
+    TlsfAllocator_deallocate(t, ptr);
+    *out <- moved;
+    $ret MEM_OK;
+}
+
+# TlsfAllocator_check_integrity(t) -> status: walks every block of every pool and every free list; ERR_MEM_HEAP_CORRUPTION on the first fault
+$fn:"TlsfAllocator_check_integrity"(&TlsfAllocator t) -> int64 {
+    $var: uint64 p <- 0;
+    $var: &uint8 b <- 0;
+    $var: &uint8 prev <- 0;
+    $var: &uint8 node <- 0;
+    $var: uint64 walked_free <- 0;
+    $var: uint64 listed_free <- 0;
+    $var: uint64 free_total <- 0;
+    $var: uint64 used_total <- 0;
+    $var: uint64 size <- 0;
+    $var: bool prev_free <- false;
+    $var: uint64 slot <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 steps <- 0;
+    $while (p < t.pools) {
+        b <- t.pool_start[p];
+        prev <- 0;
+        prev_free <- false;
+        $loop {
+            size <- tlsf_size(b);
+            $if (memi_load64(b) != (prev as uint64)) {
+                $ret MEM_E_CORRUPT;
+            }
+            $if (size == 0) {
+                $if ((b as uint64) + TLSF_HDR != t.pool_end[p] || tlsf_is_free(b)) {
+                    $ret MEM_E_CORRUPT;
+                }
+                $break;
+            }
+            $if (size < TLSF_MIN_BLOCK || (size & 15) != 0 || (b as uint64) + size + TLSF_HDR > t.pool_end[p]) {
+                $ret MEM_E_CORRUPT;
+            }
+            $if (tlsf_is_free(b)) {
+                $if (prev_free) {
+                    $ret MEM_E_CORRUPT;
+                }
+                walked_free += 1;
+                free_total += size;
+            } $else {
+                used_total += size;
+            }
+            prev_free <- tlsf_is_free(b);
+            prev <- b;
+            b <- b + size;
+        }
+        p += 1;
+    }
+    slot <- 0;
+    $while (slot < TLSF_FL_COUNT * TLSF_SL_COUNT) {
+        node <- t.heads[slot];
+        fl <- slot // TLSF_SL_COUNT;
+        steps <- 0;
+        $while (node != 0) {
+            $if (!tlsf_is_free(node) || steps > 0x100000000) {
+                $ret MEM_E_CORRUPT;
+            }
+            tlsf_map_down(tlsf_size(node), &fl, &sl);
+            $if (fl * TLSF_SL_COUNT + sl != slot) {
+                $ret MEM_E_CORRUPT;
+            }
+            listed_free += 1;
+            steps += 1;
+            node <- memi_load64(node + 16) as &uint8;
+        }
+        slot += 1;
+    }
+    $if (walked_free != listed_free || free_total != t.free_bytes || used_total != t.used_bytes) {
+        $ret MEM_E_CORRUPT;
+    }
+    $ret MEM_OK;
+}
+
+$fn:"TlsfAllocator_owns"(&TlsfAllocator t, &uint8 ptr) -> bool {
+    $ret tlsf_find_pool(t, ptr as uint64) < t.pools;
+}
+
+$fn:"TlsfAllocator_free_bytes"(&TlsfAllocator t) -> uint64 {
+    $ret t.free_bytes;
+}
+
+$fn:"TlsfAllocator_used_bytes"(&TlsfAllocator t) -> uint64 {
+    $ret t.used_bytes;
+}
+
+$fn:"TlsfAllocator_stats"(&TlsfAllocator t, &AllocStats out) {
+    *out <- t.st;
+    out.bytes_in_use <- t.used_bytes;
+    $ret;
+}
+
+$fn:"tlsf_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $ret TlsfAllocator_allocate(state as &TlsfAllocator, size, align, out);
+}
+
+$fn:"tlsf_vt_deallocate"(&uint8 state, &uint8 ptr, uint64 size, uint64 align) -> int64 {
+    $if (size == 0) {
+        $ret MEM_OK;
+    }
+    $ret TlsfAllocator_deallocate(state as &TlsfAllocator, ptr);
+}
+
+$fn:"tlsf_vt_owns"(&uint8 state, &uint8 ptr) -> bool {
+    $ret TlsfAllocator_owns(state as &TlsfAllocator, ptr);
+}
+
+$fn:"tlsf_vt_stats"(&uint8 state, &AllocStats out) {
+    TlsfAllocator_stats(state as &TlsfAllocator, out);
+    $ret;
+}
+
+$fn:"TlsfAllocator_as_allocator"(&TlsfAllocator t, &Allocator out) {
+    out.state <- t as &uint8;
+    out.allocate <- &tlsf_vt_allocate;
+    out.deallocate <- &tlsf_vt_deallocate;
+    out.owns <- &tlsf_vt_owns;
+    out.stats <- &tlsf_vt_stats;
+    out.kind <- AllocatorKind::Tlsf;
+    $ret;
+}

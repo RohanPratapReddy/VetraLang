@@ -1,0 +1,88 @@
+$lang: 1;
+$import: $sup::chk;
+$import: $sup::lcg;
+$import: $stdlib::memory_ops_casting;
+$buf[uint8:64] buf;
+$fn:"byte_of"(uint64 v, uint64 i) -> uint8 {
+    $ret ((v >&s (i * 8)) & 0xFF) as uint8;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 i <- 0;
+    chk_begin();
+    chk_group("endian_documented_values");
+    write_be_u32(buf, 0x01020304);
+    chk_u("be_first_byte", buf[0] as uint64, 1);
+    chk_u("be_last_byte", buf[3] as uint64, 4);
+    write_le_u32(buf, 0x01020304);
+    chk_u("le_first_byte", buf[0] as uint64, 4);
+    chk_u("read_native_is_little", read_unaligned_u32(buf) as uint64, 0x01020304);
+    chk_u("to_be_u16", to_be_u16(0x1122) as uint64, 0x2211);
+    chk_u("to_le_is_identity", to_le_u16(0x1122) as uint64, 0x1122);
+    chk_u("from_be_u32", from_be_u32(0x78563412) as uint64, 0x12345678);
+    chk_u("from_le_u64", from_le_u64(0x0102030405060708), 0x0102030405060708);
+    chk_u("to_be_u8_identity", to_be_u8(0xAB) as uint64, 0xAB);
+    chk_u("byteswap_i16_sign", byteswap_i16(1) as int64 + 1, 256 + 1);
+    chk_u("byteswap_i32_minus_one", byteswap_i32(0 - 1) as int64 + 1, 0);
+    write_le_i16(buf, 0 - 2);
+    chk_u("signed_le_low_byte", buf[0] as uint64, 0xFE);
+    chk_u("signed_le_high_byte", buf[1] as uint64, 0xFF);
+    chk_i("signed_roundtrip", read_le_i16(buf) as int64, 0 - 2);
+    chk_group("endian_u16_roundtrip");
+    lcg_seed(11);
+    i <- 0;
+    $while (i < 500) {
+        v <- lcg_next() & 0xFFFF;
+        off <- lcg_below(20);
+        bad <- 0;
+        write_be_u16(buf + off, v as uint16);
+        $if (buf[off] != byte_of(v, 1) || buf[off + 1] != byte_of(v, 0)) { bad += 1; }
+        $if (read_be_u16(buf + off) as uint64 != v) { bad += 1; }
+        $if (read_le_u16(buf + off) as uint64 != byteswap_u16(v as uint16) as uint64) { bad += 1; }
+        write_le_u16(buf + off, v as uint16);
+        $if (buf[off] != byte_of(v, 0) || buf[off + 1] != byte_of(v, 1)) { bad += 1; }
+        $if (read_unaligned_u16(buf + off) as uint64 != v) { bad += 1; }
+        $if (from_be_u16(to_be_u16(v as uint16)) as uint64 != v) { bad += 1; }
+        chk_u("round", bad, 0);
+        i += 1;
+    }
+    chk_group("endian_u32_roundtrip");
+    lcg_seed(22);
+    i <- 0;
+    $while (i < 500) {
+        v <- lcg_next() & 0xFFFFFFFF;
+        off <- lcg_below(20);
+        bad <- 0;
+        write_be_u32(buf + off, v as uint32);
+        $if (buf[off] != byte_of(v, 3) || buf[off + 3] != byte_of(v, 0)) { bad += 1; }
+        $if (read_be_u32(buf + off) as uint64 != v) { bad += 1; }
+        write_le_u32(buf + off, v as uint32);
+        $if (buf[off] != byte_of(v, 0) || buf[off + 3] != byte_of(v, 3)) { bad += 1; }
+        $if (read_le_u32(buf + off) as uint64 != v) { bad += 1; }
+        $if (byteswap_u32(byteswap_u32(v as uint32)) as uint64 != v) { bad += 1; }
+        chk_u("round", bad, 0);
+        i += 1;
+    }
+    chk_group("endian_u64_roundtrip");
+    lcg_seed(33);
+    i <- 0;
+    $while (i < 500) {
+        v <- lcg_next();
+        off <- lcg_below(20);
+        bad <- 0;
+        write_be_u64(buf + off, v);
+        $if (buf[off] != byte_of(v, 7) || buf[off + 7] != byte_of(v, 0)) { bad += 1; }
+        $if (read_be_u64(buf + off) != v) { bad += 1; }
+        write_le_u64(buf + off, v);
+        $if (buf[off] != byte_of(v, 0) || buf[off + 7] != byte_of(v, 7)) { bad += 1; }
+        $if (read_unaligned_u64(buf + off) != v) { bad += 1; }
+        $if (read_le_u64(buf + off) != v) { bad += 1; }
+        $if (byteswap_u64(v) != read_be_u64(buf + off)) { bad += 1; }
+        chk_u("round", bad, 0);
+        i += 1;
+    }
+    $ret chk_end();
+}

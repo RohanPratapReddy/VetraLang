@@ -1,2 +1,13 @@
 # compiler_requests.table : constructs a module needs that no rung offers. One line per request, no prose.
 # Format: <construct>|<doc section id>|<workaround>
+$import: $std::<module> root spelling (the name std is rejected by the import reader)|std-mem-library#9|modules import with the root name stdlib (--root stdlib=...)
+$sys_munmap(addr, len) system call form|std-mem-library#3.2|slabs and chunks are never returned to the kernel; shrink moves empty slabs to a reserve
+$sys_mprotect / mlock / getrlimit system call forms|std-mem-library#5|PageLockedBuffer_alloc reports ERR_MEM_DMA_PAGE_LOCK_FAILED; guard pages are canaries only
+atomic read-modify-write intrinsics (xadd, cmpxchg, xchg) and fence and pause intrinsics|std-sync-library#2.2|plain loads and stores, correct for one thread
+futex wait and wake and thread creation intrinsics|std-sync-library#6|non-blocking status forms only
+rt_sigaction and sigaltstack system call forms|std-errors-and-exceptions-library#7.2|signal rules and classification only
+a clock_gettime system call form|std-mem-library#7|age_ms of LeakRecord is 0; time is a parameter in the resilience types
+the identifier addr_of is a level 0 intrinsic name and cannot be defined|std-memory-ops-and-casting-library#2.1|addr_of is not provided
+casting an integer to an enum type|std-errors-and-exceptions-library#5.4|Enum_from_int helper functions with a switch
+address of a variable narrower than 64 bits|std-memory-ops-and-casting-library#2|out parameters of narrow types are 64 bit slots
+a type alias declaration so that u64 and usize spellings of the docs compile|std-mem-library#2|uint64 spellings

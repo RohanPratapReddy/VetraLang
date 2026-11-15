@@ -1,0 +1,258 @@
+# atomics.stamp : the atomic integer types of std-sync-library section 2.2 for every integer width (stamp.list).
+# Each Atomic_<type> wraps one value. The system interface has no atomic read-modify-write instruction yet (compiler_requests.table), so every
+# operation is a plain load and store: exact in the value it returns and stores (wrapping arithmetic, previous value returned, bit tests),
+# correct for ONE thread only. At the runtime rung the bodies become the atomic intrinsics and the signatures stay. Narrow out values (prev)
+# travel through a 64 bit slot because the address of a narrow variable cannot be taken: the slot holds the value zero or sign extended. Memory orders are
+# accepted for source parity; use order_check_* of the orders part to validate a computed order.
+$import: $stdlib::sync::enums;
+$import: $stdlib::sync::orders;
+
+# stamp:begin each
+$struct:Atomic_@S@ { @T@ value; }
+
+$fn:"Atomic_@S@_new"(@T@ initial) -> Atomic_@S@ {
+    $var: Atomic_@S@ a;
+    a.value <- initial;
+    $ret a;
+}
+
+$fn:"Atomic_@S@_load"(&Atomic_@S@ a, MemoryOrder order) -> @T@ {
+    $ret a.value;
+}
+
+$fn:"Atomic_@S@_store"(&Atomic_@S@ a, @T@ val, MemoryOrder order) {
+    a.value <- val;
+    $ret;
+}
+
+$fn:"Atomic_@S@_swap"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- val;
+    $ret old;
+}
+
+# compare_exchange(a, expected, desired, success, failure, prev) -> 0 when the value was replaced, 1 when it differed (*prev is the observed
+# value either way), ERR_SYNC_INVALID_ORDER (13910) for an invalid pair of orders (nothing is changed)
+$fn:"Atomic_@S@_compare_exchange"(&Atomic_@S@ a, @T@ expected, @T@ desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 {
+    $if (!order_cas_failure_ok(success, failure)) {
+        $ret SYNC_E_INVALID_ORDER;
+    }
+    *prev <- a.value as uint64;
+    $if (a.value == expected) {
+        a.value <- desired;
+        $ret 0;
+    }
+    $ret 1;
+}
+
+$fn:"Atomic_@S@_compare_exchange_weak"(&Atomic_@S@ a, @T@ expected, @T@ desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 {
+    $ret Atomic_@S@_compare_exchange(a, expected, desired, success, failure, prev);
+}
+
+$fn:"Atomic_@S@_fetch_add"(&Atomic_@S@ a, @T@ delta, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- old + delta;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_sub"(&Atomic_@S@ a, @T@ delta, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- old - delta;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_and"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- old & mask;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_or"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- old | mask;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_xor"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- old ^ mask;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_nand"(&Atomic_@S@ a, @T@ mask, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    a.value <- (~(old & mask)) as @T@;
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_min"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    $if (val < old) {
+        a.value <- val;
+    }
+    $ret old;
+}
+
+$fn:"Atomic_@S@_fetch_max"(&Atomic_@S@ a, @T@ val, MemoryOrder order) -> @T@ {
+    $var: @T@ old <- a.value;
+    $if (val > old) {
+        a.value <- val;
+    }
+    $ret old;
+}
+
+# fetch_update(a, f, prev) -> true when f accepted the value: f(old, new_slot) returns true and stores the new value in *new_slot (the Option
+# result of the doc); *prev is the previous value either way
+$fn:"Atomic_@S@_fetch_update"(&Atomic_@S@ a, $fn(@T@, &uint64) -> bool f, &uint64 prev) -> bool {
+    $var: uint64 nv <- 0;
+    *prev <- a.value as uint64;
+    $if (f(a.value, &nv)) {
+        a.value <- nv as @T@;
+        $ret true;
+    }
+    $ret false;
+}
+
+# bit_set / bit_clear / bit_toggle(a, bit) -> the previous value of the bit; a bit number at or above the width does nothing and reads 0
+$fn:"Atomic_@S@_bit_set"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
+    $var: uint64 b <- bit as uint64;
+    $var: uint64 prev <- 0;
+    $if (b >= @W@ * 8) {
+        $ret false;
+    }
+    prev <- ((a.value as uint64) >&s b) & 1;
+    a.value <- (a.value as uint64 | (1 <&s b)) as @T@;
+    $ret prev == 1;
+}
+
+$fn:"Atomic_@S@_bit_clear"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
+    $var: uint64 b <- bit as uint64;
+    $var: uint64 prev <- 0;
+    $if (b >= @W@ * 8) {
+        $ret false;
+    }
+    prev <- ((a.value as uint64) >&s b) & 1;
+    a.value <- ((a.value as uint64) & ~(1 <&s b)) as @T@;
+    $ret prev == 1;
+}
+
+$fn:"Atomic_@S@_bit_toggle"(&Atomic_@S@ a, uint32 bit, MemoryOrder order) -> bool {
+    $var: uint64 b <- bit as uint64;
+    $var: uint64 prev <- 0;
+    $if (b >= @W@ * 8) {
+        $ret false;
+    }
+    prev <- ((a.value as uint64) >&s b) & 1;
+    a.value <- ((a.value as uint64) ^ (1 <&s b)) as @T@;
+    $ret prev == 1;
+}
+
+$fn:"Atomic_@S@_is_lock_free"(&Atomic_@S@ a) -> bool {
+    $ret true;
+}
+
+$fn:"Atomic_@S@_into_inner"(Atomic_@S@ a) -> @T@ {
+    $ret a.value;
+}
+
+$fn:"kill_dependency_@S@"(@T@ value) -> @T@ {
+    $ret value;
+}
+# stamp:end
+
+# ---- AtomicBool and AtomicPtr -----------------------------------------------------------------------------------------------------------
+
+$struct:AtomicBool { bool value; }
+
+$fn:"AtomicBool_new"(bool initial) -> AtomicBool {
+    $var: AtomicBool a;
+    a.value <- initial;
+    $ret a;
+}
+
+$fn:"AtomicBool_load"(&AtomicBool a, MemoryOrder order) -> bool {
+    $ret a.value;
+}
+
+$fn:"AtomicBool_store"(&AtomicBool a, bool val, MemoryOrder order) {
+    a.value <- val;
+    $ret;
+}
+
+$fn:"AtomicBool_swap"(&AtomicBool a, bool val, MemoryOrder order) -> bool {
+    $var: bool old <- a.value;
+    a.value <- val;
+    $ret old;
+}
+
+# compare_exchange(a, expected, desired, success, failure, prev) -> 0 replaced, 1 differed, 13910 invalid orders; *prev is the observed value
+$fn:"AtomicBool_compare_exchange"(&AtomicBool a, bool expected, bool desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 {
+    $if (!order_cas_failure_ok(success, failure)) {
+        $ret SYNC_E_INVALID_ORDER;
+    }
+    *prev <- a.value as uint64;
+    $if (a.value == expected) {
+        a.value <- desired;
+        $ret 0;
+    }
+    $ret 1;
+}
+
+$fn:"AtomicBool_fetch_and"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
+    $var: bool old <- a.value;
+    a.value <- old && v;
+    $ret old;
+}
+
+$fn:"AtomicBool_fetch_or"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
+    $var: bool old <- a.value;
+    a.value <- old || v;
+    $ret old;
+}
+
+$fn:"AtomicBool_fetch_xor"(&AtomicBool a, bool v, MemoryOrder order) -> bool {
+    $var: bool old <- a.value;
+    a.value <- old != v;
+    $ret old;
+}
+
+$fn:"AtomicBool_fetch_not"(&AtomicBool a, MemoryOrder order) -> bool {
+    $var: bool old <- a.value;
+    a.value <- !old;
+    $ret old;
+}
+
+$struct:AtomicPtr { &uint8 value; }
+
+$fn:"AtomicPtr_new"(&uint8 initial) -> AtomicPtr {
+    $var: AtomicPtr a;
+    a.value <- initial;
+    $ret a;
+}
+
+$fn:"AtomicPtr_load"(&AtomicPtr a, MemoryOrder order) -> &uint8 {
+    $ret a.value;
+}
+
+$fn:"AtomicPtr_store"(&AtomicPtr a, &uint8 p, MemoryOrder order) {
+    a.value <- p;
+    $ret;
+}
+
+$fn:"AtomicPtr_swap"(&AtomicPtr a, &uint8 p, MemoryOrder order) -> &uint8 {
+    $var: &uint8 old <- a.value;
+    a.value <- p;
+    $ret old;
+}
+
+$fn:"AtomicPtr_compare_exchange"(&AtomicPtr a, &uint8 expected, &uint8 desired, MemoryOrder success, MemoryOrder failure, &&uint8 prev) -> int64 {
+    $if (!order_cas_failure_ok(success, failure)) {
+        $ret SYNC_E_INVALID_ORDER;
+    }
+    *prev <- a.value;
+    $if (a.value == expected) {
+        a.value <- desired;
+        $ret 0;
+    }
+    $ret 1;
+}

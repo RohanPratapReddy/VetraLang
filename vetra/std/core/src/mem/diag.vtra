@@ -1,0 +1,201 @@
+# mem/diag.vtra : allocation diagnostics (std-mem-library section 7): LeakTracker and the allocator registry.
+# LeakTracker wraps an allocator and keeps one record per live block in a table mapped at attach time. The record carries the address,
+# size, alignment and the allocation site (a str set with LeakTracker_set_site before the allocations it labels). age_ms is 0: there is
+# no clock in the system interface at this rung (GAPS.md). report() needs the format library and is not provided.
+$import: $stdlib::mem::errors;
+$import: $stdlib::mem::support;
+$import: $stdlib::mem::interface;
+
+$struct:LeakRecord {
+    uint64 address;
+    uint64 size;
+    uint64 align;
+    str alloc_site;
+    uint64 age_ms;
+}
+
+$struct:LeakTracker {
+    &Allocator inner;
+    &uint8 table;
+    uint64 capacity;
+    uint64 live;
+    uint64 overflow;
+    str site;
+}
+
+# record layout in the table, 48 bytes: address, size, align, site pointer, site length, reserved
+$fn:"LeakTracker_attach"(&LeakTracker t, &Allocator inner, uint64 max_live) -> int64 {
+    $var: uint64 bytes <- 0;
+    t.inner <- inner;
+    t.capacity <- max_live;
+    t.live <- 0;
+    t.overflow <- 0;
+    t.site <- "";
+    t.table <- 0;
+    $if (max_live == 0) {
+        $ret MEM_OK;
+    }
+    $if (!memi_mul(max_live, 48, &bytes)) {
+        $ret MEM_E_OOM;
+    }
+    t.table <- memi_map(bytes);
+    $if (t.table == 0) {
+        $ret MEM_E_OOM;
+    }
+    $ret MEM_OK;
+}
+
+$fn:"LeakTracker_set_site"(&LeakTracker t, str site) {
+    t.site <- site;
+    $ret;
+}
+
+$fn:"LeakTracker_slot"(&LeakTracker t, uint64 i) -> &uint8 {
+    $ret t.table + i * 48;
+}
+
+$fn:"leak_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $var: &LeakTracker t <- state as &LeakTracker;
+    $var: int64 st <- Allocator_allocate(t.inner, size, align, out);
+    $var: uint64 i <- 0;
+    $var: bool placed <- false;
+    $var: &uint8 r <- 0;
+    $if (st != 0 || size == 0) {
+        $ret st;
+    }
+    $while (i < t.capacity && !placed) {
+        r <- LeakTracker_slot(t, i);
+        $if (memi_load64(r) == 0) {
+            memi_store64(r, (*out) as uint64);
+            memi_store64(r + 8, size);
+            memi_store64(r + 16, align);
+            memi_store64(r + 24, t.site.ptr as uint64);
+            memi_store64(r + 32, t.site.len);
+            placed <- true;
+        }
+        i += 1;
+    }
+    $if (placed) {
+        t.live += 1;
+    } $else {
+        t.overflow += 1;
+    }
+    $ret st;
+}
+
+$fn:"leak_vt_deallocate"(&uint8 state, &uint8 ptr, uint64 size, uint64 align) -> int64 {
+    $var: &LeakTracker t <- state as &LeakTracker;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (size == 0) {
+        $ret MEM_OK;
+    }
+    st <- Allocator_deallocate(t.inner, ptr, size, align);
+    $if (st != 0) {
+        $ret st;
+    }
+    $while (i < t.capacity) {
+        $if (memi_load64(LeakTracker_slot(t, i)) == (ptr as uint64)) {
+            memi_store64(LeakTracker_slot(t, i), 0);
+            t.live -= 1;
+            $ret MEM_OK;
+        }
+        i += 1;
+    }
+    $if (t.overflow > 0) {
+        t.overflow -= 1;
+    }
+    $ret MEM_OK;
+}
+
+$fn:"leak_vt_owns"(&uint8 state, &uint8 ptr) -> bool {
+    $ret Allocator_owns((state as &LeakTracker).inner, ptr);
+}
+
+$fn:"leak_vt_stats"(&uint8 state, &AllocStats out) {
+    Allocator_stats((state as &LeakTracker).inner, out);
+    $ret;
+}
+
+$fn:"LeakTracker_as_allocator"(&LeakTracker t, &Allocator out) {
+    out.state <- t as &uint8;
+    out.allocate <- &leak_vt_allocate;
+    out.deallocate <- &leak_vt_deallocate;
+    out.owns <- &leak_vt_owns;
+    out.stats <- &leak_vt_stats;
+    out.kind <- AllocatorKind::Stats;
+    $ret;
+}
+
+# LeakTracker_live_count(t): live blocks, tracked or not (blocks beyond the table capacity are counted as overflow)
+$fn:"LeakTracker_live_count"(&LeakTracker t) -> uint64 {
+    $ret t.live + t.overflow;
+}
+
+# LeakTracker_live_blocks(t, out) -> the number of records written (at most out.len), in table order
+$fn:"LeakTracker_live_blocks"(&LeakTracker t, &[LeakRecord] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: &uint8 r <- 0;
+    $while (i < t.capacity && k < out.len) {
+        r <- LeakTracker_slot(t, i);
+        $if (memi_load64(r) != 0) {
+            out[k].address <- memi_load64(r);
+            out[k].size <- memi_load64(r + 8);
+            out[k].align <- memi_load64(r + 16);
+            out[k].alloc_site <- $slice(memi_load64(r + 24) as &uint8, memi_load64(r + 32));
+            out[k].age_ms <- 0;
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret k;
+}
+
+# LeakTracker_assert_no_leaks(t) -> status: ERR_MEM_LEAK_DETECTED while any block is live
+$fn:"LeakTracker_assert_no_leaks"(&LeakTracker t) -> int64 {
+    $if (t.live + t.overflow != 0) {
+        $ret MEM_E_LEAK;
+    }
+    $ret MEM_OK;
+}
+
+# ---- registry of allocators for alloc_stats_all ----------------------------------------------------------------------------------------
+
+$const: uint64 REGISTRY_MAX <- 64;
+
+$struct:RegistryEntry { str name; &Allocator allocator; }
+
+$static: Arr[RegistryEntry:64] mem_registry;
+$static: uint64 mem_registry_count;
+
+# alloc_registry_add(name, allocator) -> status (ERR_MEM_ALLOCATOR_OUT_OF_MEMORY when the 64 entries are used)
+$fn:"alloc_registry_add"(str name, &Allocator a) -> int64 {
+    $if (mem_registry_count >= REGISTRY_MAX) {
+        $ret MEM_E_OOM;
+    }
+    mem_registry[mem_registry_count].name <- name;
+    mem_registry[mem_registry_count].allocator <- a;
+    mem_registry_count += 1;
+    $ret MEM_OK;
+}
+
+$fn:"alloc_registry_clear"() {
+    mem_registry_count <- 0;
+    $ret;
+}
+
+# alloc_stats_all_count(): the number of registered allocators
+$fn:"alloc_stats_all_count"() -> uint64 {
+    $ret mem_registry_count;
+}
+
+# alloc_stats_all(i, out_name, out_stats) -> true and the name and statistics of entry i, false past the end
+$fn:"alloc_stats_all"(uint64 i, &str out_name, &AllocStats out) -> bool {
+    $if (i >= mem_registry_count) {
+        $ret false;
+    }
+    *out_name <- mem_registry[i].name;
+    Allocator_stats(mem_registry[i].allocator, out);
+    $ret true;
+}

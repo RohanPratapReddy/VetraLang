@@ -1,0 +1,23 @@
+# memory_ops_casting/support.vtra : internal helpers (prefix opsi_), not part of the documented surface.
+$import: $stdlib::memory_ops_casting::errors;
+
+$fn:"opsi_is_pow2"(uint64 v) -> bool {
+    $ret v != 0 && (v & (v - 1)) == 0;
+}
+
+$fn:"opsi_load64"(&uint8 p) -> uint64 {
+    $ret *(p as &uint64);
+}
+
+$fn:"opsi_store64"(&uint8 p, uint64 v) {
+    *(p as &uint64) <- v;
+    $ret;
+}
+
+# opsi_mask(bits) -> the low `bits` bits set (1..64)
+$fn:"opsi_mask"(uint64 bits) -> uint64 {
+    $if (bits >= 64) {
+        $ret 0xFFFFFFFFFFFFFFFF;
+    }
+    $ret (1 <&s bits) - 1;
+}

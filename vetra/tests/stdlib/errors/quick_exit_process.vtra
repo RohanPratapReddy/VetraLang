@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $stdlib::errors;
+$buf[uint8:8] mark;
+$fn:"say"(uint8 ch) {
+    mark[0] <- ch;
+    mark[1] <- 10;
+    $sys_write(1, mark, 2);
+    $ret;
+}
+$fn:"first"() { say(65); $ret; }
+$fn:"quick_one"() { say(81); $ret; }
+$fn:"quick_two"() { say(82); $ret; }
+$fn:"main"() -> int64 {
+    at_exit(&first);
+    at_quick_exit(&quick_one);
+    at_quick_exit(&quick_two);
+    say(83);
+    quick_exit_process(7);
+    say(88);
+    $ret 0;
+}

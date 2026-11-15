@@ -1,0 +1,160 @@
+# casts.stamp : numeric casts of std-memory-ops-and-casting-library sections 7 and 8 between the eight integer types.
+# A source value is first widened into a Wide (sign, magnitude, source width and signedness) by wide_<src>; the destination is the
+# suffix of the function: checked_cast[Dst](Src) is checked_cast_<dst>(wide_<src>(v), &out). One generic core decides representability, so
+# the whole matrix (8 sources by 8 destinations by 4 functions) is covered by 8 + 32 small functions. Floating point sources need the
+# float rung and are not provided.
+$import: $stdlib::memory_ops_casting::errors;
+$import: $stdlib::memory_ops_casting::support;
+
+$struct:Wide {
+    bool neg;
+    uint64 mag;
+    uint64 bits;
+    bool is_signed;
+}
+
+# stamp:begin each sint
+$fn:"wide_@S@"(@T@ v) -> Wide {
+    $var: Wide w;
+    $var: int64 x <- v as int64;
+    w.neg <- x < 0;
+    w.mag <- x as uint64;
+    $if (x < 0) {
+        w.mag <- (0 - x) as uint64;
+    }
+    w.bits <- @W@ * 8;
+    w.is_signed <- true;
+    $ret w;
+}
+# stamp:end
+
+# stamp:begin each uint
+$fn:"wide_@S@"(@T@ v) -> Wide {
+    $var: Wide w;
+    w.neg <- false;
+    w.mag <- v as uint64;
+    w.bits <- @W@ * 8;
+    w.is_signed <- false;
+    $ret w;
+}
+# stamp:end
+
+# cast_status(w, dst_bits, dst_signed) -> 0 when the value is representable in the destination, else the CastErrorKind code:
+# a negative value into an unsigned type is SignLoss; below the signed minimum Underflow; above the maximum Overflow, except an unsigned
+# source of the same width as a signed destination, which is SignLoss (the doc's i32 <-> u32 row)
+$fn:"cast_status"(Wide w, uint64 dst_bits, bool dst_signed) -> int64 {
+    $var: uint64 limit <- 0;
+    $if (dst_signed) {
+        limit <- 1 <&s (dst_bits - 1);
+        $if (w.neg) {
+            $if (w.mag > limit) {
+                $ret CAST_UNDERFLOW;
+            }
+            $ret 0;
+        }
+        $if (w.mag <= limit - 1) {
+            $ret 0;
+        }
+        $if (!w.is_signed && w.bits == dst_bits) {
+            $ret CAST_SIGN_LOSS;
+        }
+        $ret CAST_OVERFLOW;
+    }
+    $if (w.neg) {
+        $ret CAST_SIGN_LOSS;
+    }
+    $if (w.mag <= opsi_mask(dst_bits)) {
+        $ret 0;
+    }
+    $ret CAST_OVERFLOW;
+}
+
+# cast_wrap_bits(w, dst_bits) -> the two's complement value modulo 2^dst_bits, zero extended to 64 bits
+$fn:"cast_wrap_bits"(Wide w, uint64 dst_bits) -> uint64 {
+    $var: uint64 v <- w.mag;
+    $if (w.neg) {
+        v <- 0 - w.mag;
+    }
+    $ret v & opsi_mask(dst_bits);
+}
+
+# in_range_<dst>(w): does the value fit (C++20 std::in_range)
+# stamp:begin each sint
+$fn:"in_range_@S@"(Wide w) -> bool {
+    $ret cast_status(w, @W@ * 8, true) == 0;
+}
+# stamp:end
+# stamp:begin each uint
+$fn:"in_range_@S@"(Wide w) -> bool {
+    $ret cast_status(w, @W@ * 8, false) == 0;
+}
+# stamp:end
+
+# stamp:begin each sint
+# checked_cast_<dst>(w, out) -> 0 or the CastErrorKind code; *out is the value sign extended
+$fn:"checked_cast_@S@"(Wide w, &int64 out) -> int64 {
+    $var: int64 st <- cast_status(w, @W@ * 8, true);
+    $if (st != 0) {
+        $ret st;
+    }
+    *out <- cast_wrap_bits(w, @W@ * 8) as @T@;
+    $ret 0;
+}
+
+$fn:"saturating_cast_@S@"(Wide w) -> @T@ {
+    $var: uint64 limit <- 1 <&s (@W@ * 8 - 1);
+    $if (w.neg) {
+        $if (w.mag > limit) {
+            $ret (0 - limit) as @T@;
+        }
+        $ret (0 - w.mag) as @T@;
+    }
+    $if (w.mag > limit - 1) {
+        $ret (limit - 1) as @T@;
+    }
+    $ret w.mag as @T@;
+}
+
+$fn:"wrapping_cast_@S@"(Wide w) -> @T@ {
+    $ret cast_wrap_bits(w, @W@ * 8) as @T@;
+}
+
+# lossless_into_<dst>(w): a conversion that is documented never to fail; a value that does not fit is a program error (trap)
+$fn:"lossless_into_@S@"(Wide w) -> @T@ {
+    $assert(cast_status(w, @W@ * 8, true) == 0, "lossless_into: value does not fit the destination");
+    $ret cast_wrap_bits(w, @W@ * 8) as @T@;
+}
+# stamp:end
+
+# stamp:begin each uint
+$fn:"checked_cast_@S@"(Wide w, &uint64 out) -> int64 {
+    $var: int64 st <- cast_status(w, @W@ * 8, false);
+    $if (st != 0) {
+        $ret st;
+    }
+    *out <- cast_wrap_bits(w, @W@ * 8);
+    $ret 0;
+}
+
+$fn:"saturating_cast_@S@"(Wide w) -> @T@ {
+    $if (w.neg) {
+        $ret 0;
+    }
+    $if (w.mag > opsi_mask(@W@ * 8)) {
+        $ret opsi_mask(@W@ * 8) as @T@;
+    }
+    $ret w.mag as @T@;
+}
+
+$fn:"wrapping_cast_@S@"(Wide w) -> @T@ {
+    $ret cast_wrap_bits(w, @W@ * 8) as @T@;
+}
+
+$fn:"lossless_into_@S@"(Wide w) -> @T@ {
+    $assert(cast_status(w, @W@ * 8, false) == 0, "lossless_into: value does not fit the destination");
+    $ret cast_wrap_bits(w, @W@ * 8) as @T@;
+}
+# stamp:end
+
+# enum_to_int is the language cast; try_enum_from_int needs the enum's variant list: the two error enums have MemOpErrorKind_valid,
+# CastErrorKind_valid and the from_int functions in errors

@@ -1,0 +1,301 @@
+# errors/core.vtra : source locations, the error value with its causal chain, error groups and diagnostic reports
+# (std-errors-and-exceptions-library sections 2 and 2.1 to 2.4, 2.7).
+# The doc's `$trait: Error` and `AnyError` over `dyn Error` become one value struct, ErrorValue: code, message, classification, source
+# location and an optional cause pointer. A wrapper node (ErrorValue_context) adds a layer of context over a cause; ErrorChain walks the
+# causes. Storage of every node belongs to the caller (nothing here allocates). Status values follow the convention of the module: 0 or
+# the code of ErrorsLibError (14120..14132).
+$import: $stdlib::errors::enums;
+
+$const: int64 ERRS_OK <- 0;
+$const: int64 ERRS_E_CHAIN_TOO_DEEP <- ErrorsLibError::ERR_ERRORS_CHAIN_TOO_DEEP as int64;
+$const: int64 ERRS_E_DOWNCAST <- ErrorsLibError::ERR_ERRORS_DOWNCAST_MISMATCH as int64;
+$const: int64 ERRS_E_PANIC_IN_HOOK <- ErrorsLibError::ERR_ERRORS_PANIC_IN_HOOK as int64;
+$const: int64 ERRS_E_DOUBLE_PANIC <- ErrorsLibError::ERR_ERRORS_DOUBLE_PANIC as int64;
+$const: int64 ERRS_E_POISONED <- ErrorsLibError::ERR_ERRORS_POISONED as int64;
+$const: int64 ERRS_E_SIGNAL_UNSUPPORTED <- ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED as int64;
+$const: int64 ERRS_E_SIGNAL_RESERVED <- ErrorsLibError::ERR_ERRORS_SIGNAL_RESERVED as int64;
+$const: int64 ERRS_E_NOT_SIGNAL_SAFE <- ErrorsLibError::ERR_ERRORS_NOT_ASYNC_SIGNAL_SAFE as int64;
+$const: int64 ERRS_E_EMPTY_GROUP <- ErrorsLibError::ERR_ERRORS_EMPTY_GROUP as int64;
+$const: int64 ERRS_E_FAULT_INJECTION_OFF <- ErrorsLibError::ERR_ERRORS_FAULT_INJECTION_OFF as int64;
+$const: uint64 ERRS_CHAIN_LIMIT <- 4096;
+
+$struct:SourceLocation {
+    str file_path;
+    uint32 line_no;
+    uint32 col_no;
+    str function_name;
+}
+
+$struct:SourceSpan {
+    str file_path;
+    uint32 start_line;
+    uint32 start_col;
+    uint32 end_line;
+    uint32 end_col;
+}
+
+$fn:"SourceLocation_make"(str file_path, uint32 line_no, uint32 col_no, str function_name) -> SourceLocation {
+    $var: SourceLocation l;
+    l.file_path <- file_path;
+    l.line_no <- line_no;
+    l.col_no <- col_no;
+    l.function_name <- function_name;
+    $ret l;
+}
+
+# ---- Backtrace: no stack walker exists at this rung; the zero cost sentinel is the only value (GAPS.md) -------------------------------
+
+$struct:Backtrace { BacktraceStatus status; uint64 frame_count; }
+
+$fn:"Backtrace_disabled"() -> Backtrace {
+    $var: Backtrace b;
+    b.status <- BacktraceStatus::Disabled;
+    b.frame_count <- 0;
+    $ret b;
+}
+
+# capture and force_capture answer the Unsupported status
+$fn:"Backtrace_capture"() -> Backtrace {
+    $var: Backtrace b;
+    b.status <- BacktraceStatus::Unsupported;
+    b.frame_count <- 0;
+    $ret b;
+}
+
+# ---- ErrorValue and ErrorChain -------------------------------------------------------------------------------------------------------------
+
+$struct:ErrorValue {
+    int32 code;
+    str message;
+    str error_id;
+    DiagnosticSeverity severity;
+    uint64 category;
+    bool transient;
+    SourceLocation loc;
+    &ErrorValue source;
+    uint64 depth;
+}
+
+$struct:AnyError { ErrorValue top; }
+
+# ErrorValue_new(e, code, message): a leaf error: severity Error, no cause, not transient, category 0 (generic)
+$fn:"ErrorValue_new"(&ErrorValue e, int32 code, str message) {
+    e.code <- code;
+    e.message <- message;
+    e.error_id <- "";
+    e.severity <- DiagnosticSeverity::Error;
+    e.category <- 0;
+    e.transient <- false;
+    e.loc <- SourceLocation_make("", 0, 0, "");
+    e.source <- 0;
+    e.depth <- 1;
+    $ret;
+}
+
+$fn:"ErrorValue_with_source"(&ErrorValue e, &ErrorValue cause) -> int64 {
+    $if (cause != 0 && cause.depth + 1 > ERRS_CHAIN_LIMIT) {
+        $ret ERRS_E_CHAIN_TOO_DEEP;
+    }
+    e.source <- cause;
+    e.depth <- 1;
+    $if (cause != 0) {
+        e.depth <- cause.depth + 1;
+    }
+    $ret ERRS_OK;
+}
+
+$fn:"ErrorValue_code"(&ErrorValue e) -> int32 {
+    $ret e.code;
+}
+
+$fn:"ErrorValue_message"(&ErrorValue e) -> str {
+    $ret e.message;
+}
+
+$fn:"ErrorValue_source"(&ErrorValue e) -> &ErrorValue {
+    $ret e.source;
+}
+
+$fn:"ErrorValue_is_transient"(&ErrorValue e) -> bool {
+    $ret e.transient;
+}
+
+# ErrorValue_context(wrapper, inner, ctx_msg, loc) -> status: wraps inner in a layer that carries ctx_msg (context / with_context of AnyError);
+# the wrapper keeps the code and the classification of the inner error and lists it as its source
+$fn:"ErrorValue_context"(&ErrorValue wrapper, &ErrorValue inner, str ctx_msg, SourceLocation loc) -> int64 {
+    $if (inner.depth + 1 > ERRS_CHAIN_LIMIT) {
+        $ret ERRS_E_CHAIN_TOO_DEEP;
+    }
+    wrapper.code <- inner.code;
+    wrapper.message <- ctx_msg;
+    wrapper.error_id <- inner.error_id;
+    wrapper.severity <- inner.severity;
+    wrapper.category <- inner.category;
+    wrapper.transient <- inner.transient;
+    wrapper.loc <- loc;
+    wrapper.source <- inner;
+    wrapper.depth <- inner.depth + 1;
+    $ret ERRS_OK;
+}
+
+$struct:ErrorChain { &ErrorValue cursor; }
+
+$fn:"ErrorChain_new"(&ErrorChain c, &ErrorValue start) {
+    c.cursor <- start;
+    $ret;
+}
+
+# ErrorChain_next(c) -> the current error and moves to its cause, 0 at the end of the chain
+$fn:"ErrorChain_next"(&ErrorChain c) -> &ErrorValue {
+    $var: &ErrorValue cur <- c.cursor;
+    $if (cur == 0) {
+        $ret 0;
+    }
+    c.cursor <- cur.source;
+    $ret cur;
+}
+
+# ErrorChain_collect_messages(c, out, cap) -> the number of messages written (at most cap)
+$fn:"ErrorChain_collect_messages"(&ErrorChain c, &[str] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: &ErrorValue e <- 0;
+    $loop {
+        $if (n >= out.len) {
+            $break;
+        }
+        e <- ErrorChain_next(c);
+        $if (e == 0) {
+            $break;
+        }
+        out[n] <- e.message;
+        n += 1;
+    }
+    $ret n;
+}
+
+$fn:"ErrorValue_root_cause"(&ErrorValue e) -> &ErrorValue {
+    $var: &ErrorValue cur <- e;
+    $while (cur.source != 0) {
+        cur <- cur.source;
+    }
+    $ret cur;
+}
+
+$fn:"ErrorValue_chain_length"(&ErrorValue e) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: &ErrorValue cur <- e;
+    $while (cur != 0) {
+        n += 1;
+        cur <- cur.source;
+    }
+    $ret n;
+}
+
+# AnyError_is(e, code): does the error or any cause carry this code; AnyError_downcast_code(e, code, out) finds the first node with that code
+$fn:"AnyError_is"(&ErrorValue e, int32 code) -> bool {
+    $var: &ErrorValue cur <- e;
+    $while (cur != 0) {
+        $if (cur.code == code) {
+            $ret true;
+        }
+        cur <- cur.source;
+    }
+    $ret false;
+}
+
+# AnyError_downcast_code(e, code, out) -> status: ERR_ERRORS_DOWNCAST_MISMATCH when no node of the chain has the code (e is untouched)
+$fn:"AnyError_downcast_code"(&ErrorValue e, int32 code, &&ErrorValue out) -> int64 {
+    $var: &ErrorValue cur <- e;
+    $while (cur != 0) {
+        $if (cur.code == code) {
+            *out <- cur;
+            $ret ERRS_OK;
+        }
+        cur <- cur.source;
+    }
+    $ret ERRS_E_DOWNCAST;
+}
+
+# ---- ErrorGroup: several independent errors (collect_all, split) -------------------------------------------------------------------------
+
+$const: uint64 GROUP_CAPACITY <- 32;
+
+$struct:ErrorGroup {
+    Arr[&ErrorValue:32] errors;
+    uint64 count;
+}
+
+$fn:"ErrorGroup_new"(&ErrorGroup g) {
+    g.count <- 0;
+    $ret;
+}
+
+# ErrorGroup_push(g, e) -> status: ERR_ERRORS_CHAIN_TOO_DEEP is reused for a full group (capacity 32)
+$fn:"ErrorGroup_push"(&ErrorGroup g, &ErrorValue e) -> int64 {
+    $if (g.count >= GROUP_CAPACITY) {
+        $ret ERRS_E_CHAIN_TOO_DEEP;
+    }
+    g.errors[g.count] <- e;
+    g.count += 1;
+    $ret ERRS_OK;
+}
+
+# ErrorGroup_check(g) -> ERR_ERRORS_EMPTY_GROUP for an empty group (ErrorGroup::new on an empty vector)
+$fn:"ErrorGroup_check"(&ErrorGroup g) -> int64 {
+    $if (g.count == 0) {
+        $ret ERRS_E_EMPTY_GROUP;
+    }
+    $ret ERRS_OK;
+}
+
+# ErrorGroup_collect_all(g, results): fills g with an error for every non zero entry of results (a status per operation) using the
+# caller's storage `nodes` (one ErrorValue per result); returns the number of failures
+$fn:"ErrorGroup_collect_all"(&ErrorGroup g, &[int64] results, &[ErrorValue] nodes) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    g.count <- 0;
+    $while (i < results.len && i < nodes.len) {
+        $if (results[i] != 0) {
+            ErrorValue_new(&nodes[i], results[i] as int32, "operation failed");
+            ErrorGroup_push(g, &nodes[i]);
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+
+# ErrorGroup_split_by_code(g, code, matching, rest): partition by the code of each member (matching gets the members with that code)
+$fn:"ErrorGroup_split_by_code"(&ErrorGroup g, int32 code, &ErrorGroup matching, &ErrorGroup rest) {
+    $var: uint64 i <- 0;
+    ErrorGroup_new(matching);
+    ErrorGroup_new(rest);
+    $while (i < g.count) {
+        $if (g.errors[i].code == code) {
+            ErrorGroup_push(matching, g.errors[i]);
+        } $else {
+            ErrorGroup_push(rest, g.errors[i]);
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+# ---- DiagnosticReport ---------------------------------------------------------------------------------------------------------------------
+
+$struct:DiagnosticReport {
+    str error_id;
+    DiagnosticSeverity severity;
+    str headline;
+    SourceSpan primary_span;
+    bool has_span;
+}
+
+$fn:"DiagnosticReport_from_error"(&ErrorValue e) -> DiagnosticReport {
+    $var: DiagnosticReport r;
+    r.error_id <- e.error_id;
+    r.severity <- e.severity;
+    r.headline <- e.message;
+    r.has_span <- false;
+    $ret r;
+}
