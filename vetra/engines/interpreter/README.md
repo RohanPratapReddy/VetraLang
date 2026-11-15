@@ -15,7 +15,7 @@ Written in Vetra-0 and compiled by the primitive compiler. What exists: the inst
 | `unit/` | generated amalgamated unit (front end parts and interpreter parts) and the entry point |
 | `build.sh` | generate, stage both part directories, amalgamate, compile |
 
-Commands: `vmtool compile src.vtra -o out.vmar`, `vmtool exec [options] src.vtra [args]` (compile, verify, run), `vmtool run`, `vmtool verify`, `vmtool dis`, `vmtool debug`, `canon`, `seal`, `sha256`, `crc32c`, `fuzz` (usage text of `vmtool` without arguments; details in `spec/machine.md`).
+Commands: `vmtool compile src.vtra -o out.vmar`, `vmtool exec [options] src.vtra [args]` (compile, verify, run), `vmtool run`, `vmtool verify`, `vmtool dis`, `vmtool debug`, `canon`, `rehash`, `sha256`, `crc32c`, `fuzz` (usage text of `vmtool` without arguments; details in `spec/machine.md`).
 
 ## Speed (machine against the natively compiled program)
 

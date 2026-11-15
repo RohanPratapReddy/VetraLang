@@ -10,7 +10,7 @@
 | `compile src -o out`, `exec [options] src [args]`, `dis f`, `debug [options] f [args]` | the compiler, compile-and-run, a listing, the monitor session (see `bytecode_compiler.md`, `debugger.md`); `exec` and `debug` take the options of `run` plus `--eol-semicolons`, `--no-debug` |
 | `run [options] f [args]` | verify, load, run; the guest status (0..255), 1 after a trap, 65 verifier rejection, 66 unreadable, 67 cannot load. Options: `--max-steps N --trace --trace-limit N --diag --arena-mb N --stack-mb N --max-frames N --caps LIST --poison FN:PC --argv0 NAME --counters` (`--poison` writes ILLEGAL after verification: the only way to reach the illegal trap) |
 | `canon in out` | reader then writer; a canonical container comes out byte identical |
-| `seal in out` | recompute checksums of an edited image |
+| `rehash in out` | recompute checksums of an edited image |
 | `sha256 f`, `crc32c f` | digests (for known-answer tests) |
 | `fuzz f seed count [steps]` | mutation fuzzing of the verifier, accepted mutants run for `steps` (default 2000) with files denied; prints the counters |
 

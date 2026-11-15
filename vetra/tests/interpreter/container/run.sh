@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/interpreter/container/run.sh : layer "container" = hashes against independent oracles (sha256sum, the published CRC-32C check values), and the
 # container writer/reader against the awk assembler: for every assembled case in the other layers, vmtool canon (reader -> writer) must reproduce the
-# file byte for byte, vmtool seal must leave it unchanged, and the stored section checksums must equal CRC-32C values computed from the section bytes
+# file byte for byte, vmtool rehash must leave it unchanged, and the stored section checksums must equal CRC-32C values computed from the section bytes
 # cut out with dd. Header and table fields are cross-checked with od.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
@@ -31,7 +31,7 @@ for src in "$HERE"/../machine/*.vasm "$HERE"/../verifier/accept/*.vasm; do
     t_asm "$src" "$D/x.vmar" || { t_fail "$name.assemble"; continue; }
     n=$((n + 1))
     "$VMTOOL" canon "$D/x.vmar" "$D/y.vmar" 2>/dev/null; t_assert_cmp "canon.$name" "$D/x.vmar" "$D/y.vmar"
-    "$VMTOOL" seal "$D/x.vmar" "$D/z.vmar" 2>/dev/null; t_assert_cmp "seal.$name" "$D/x.vmar" "$D/z.vmar"
+    "$VMTOOL" rehash "$D/x.vmar" "$D/z.vmar" 2>/dev/null; t_assert_cmp "rehash.$name" "$D/x.vmar" "$D/z.vmar"
     nsec=$(od -An -tu4 -j20 -N4 "$D/x.vmar" | tr -d ' ')
     i=0; bad=
     while [ "$i" -lt "$nsec" ]; do

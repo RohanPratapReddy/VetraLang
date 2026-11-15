@@ -84,14 +84,14 @@ t_hexbytes() {
     LC_ALL=C awk -v h="$1" 'BEGIN { for (i = 1; i <= length(h); i += 2) { v = 0; for (j = 0; j < 2; j++) v = v * 16 + index("0123456789abcdef", tolower(substr(h, i + j, 1))) - 1; printf "%c", v } }'
 }
 
-# t_patch <file> <patch file>: edits a container in place. Lines: "set <decimal offset> <hex bytes>", "truncate <size>", "seal" (re-computes the
+# t_patch <file> <patch file>: edits a container in place. Lines: "set <decimal offset> <hex bytes>", "truncate <size>", "rehash" (re-computes the
 # checksums with vmtool), "#" comments. Returns 1 on a malformed line.
 t_patch() {
     while read -r _op _a _b; do
         case $_op in
             set) t_hexbytes "$_b" | dd of="$1" bs=1 seek="$_a" conv=notrunc 2>/dev/null ;;
             truncate) dd if="$1" of="$1.tmp" bs=1 count="$_a" 2>/dev/null; mv "$1.tmp" "$1" ;;
-            seal) "$VMTOOL" seal "$1" "$1.tmp" >/dev/null 2>&1 || return 1; mv "$1.tmp" "$1" ;;
+            rehash) "$VMTOOL" rehash "$1" "$1.tmp" >/dev/null 2>&1 || return 1; mv "$1.tmp" "$1" ;;
             ""|"#"*) ;;
             *) return 1 ;;
         esac

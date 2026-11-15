@@ -13318,7 +13318,7 @@ $fn:"bc_compile"(ptr path, int64 eol, int64 debug) -> int64 {
 # OWNER interpreter
 # REQUIRES bytes,console,hash,container,verify_driver,machine_run,fuzz,bytecode_compiler,disasm,monitor
 # PROVIDES dr_*
-# driver.vtra : the command line of vmtool. Commands: verify, run, canon, seal, sha256, crc32c, fuzz (see spec/tool.md). Exit statuses: a guest
+# driver.vtra : the command line of vmtool. Commands: verify, run, canon, rehash, sha256, crc32c, fuzz (see spec/tool.md). Exit statuses: a guest
 # program's own status (0..255) after run; 1 after a guest trap; 64 usage; 65 rejected by the verifier or not a container; 66 unreadable input;
 # 67 the program cannot be loaded; 70 internal error.
 
@@ -13440,7 +13440,7 @@ $fn:"dr_usage"() -> int64 {
     io_puts(2, "       vmtool compile [--eol-semicolons] [--no-debug] src.vtra -o out.vmar\n");
     io_puts(2, "       vmtool dis file.vmar|src.vtra   |   vmtool debug [run options] [--stdin FILE] [--replay-steps N] file.vmar|src.vtra [args...]\n");
     io_puts(2, "       vmtool exec [run options] [--eol-semicolons] [--no-debug] src.vtra [args...]\n");
-    io_puts(2, "       vmtool canon in.vmar out.vmar | vmtool seal in.vmar out.vmar\n");
+    io_puts(2, "       vmtool canon in.vmar out.vmar | vmtool rehash in.vmar out.vmar\n");
     io_puts(2, "       vmtool sha256 file | vmtool crc32c file | vmtool fuzz file.vmar seed count [steps]\n");
     $ret 64;
 }
@@ -13841,9 +13841,9 @@ $fn:"dr_cmd_debug"(int64 argc, ptr argv) -> int64 {
     $ret mo_session(vm_cpu(), dr_oget(15), dr_av, dr_oget(13), sin);
 }
 
-# dr_cmd_canon(argc, argv, seal) -> status; canon rewrites a container through the reader and the writer (a canonical container comes out
-# byte-identical); seal re-computes the checksums of an edited image in place.
-$fn:"dr_cmd_canon"(int64 argc, ptr argv, int64 seal) -> int64 {
+# dr_cmd_canon(argc, argv, rehash) -> status; canon rewrites a container through the reader and the writer (a canonical container comes out
+# byte-identical); rehash re-computes the checksums of an edited image in place.
+$fn:"dr_cmd_canon"(int64 argc, ptr argv, int64 rehash) -> int64 {
     $var: int64 n <- 0;
     $var: int64 k <- 1;
     $var: int64 size <- 0;
@@ -13858,7 +13858,7 @@ $fn:"dr_cmd_canon"(int64 argc, ptr argv, int64 seal) -> int64 {
     $if (vr_parse(dr_file, n) != 0) {
         $ret dr_fail("not a well-formed container:", dr_arg(argv, 2), 65);
     }
-    $if (seal != 0) {
+    $if (rehash != 0) {
         vr_seal(dr_file);
         size <- n;
         by_copy(dr_out, dr_file, n);
@@ -13956,7 +13956,7 @@ $fn:"dr_main"(int64 argc, ptr argv) -> int64 {
     $if (dr_streq(cmd, "canon") != 0) {
         $ret dr_cmd_canon(argc, argv, 0);
     }
-    $if (dr_streq(cmd, "seal") != 0) {
+    $if (dr_streq(cmd, "rehash") != 0) {
         $ret dr_cmd_canon(argc, argv, 1);
     }
     $if (dr_streq(cmd, "sha256") != 0) {
