@@ -38,7 +38,8 @@ fi
 FRONT=$VETRA/bootstrap/src/compiler
 mkdir -p "$SCR/parts"
 : > "$SCR/order.txt"
-for p in $(awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$HERE/src/frontend_order.txt"); do
+awk -v dir="$FRONT" -f "$HERE/tools/front_closure.awk" "$HERE/src/frontend_order.txt" > "$SCR/front_parts.txt" || { echo "build.sh: cannot resolve the front end parts" >&2; exit 1; }
+for p in $(cat "$SCR/front_parts.txt"); do
     [ -f "$FRONT/$p.vtra" ] || { echo "build.sh: front end part not found: $p" >&2; exit 1; }
     cp "$FRONT/$p.vtra" "$SCR/parts/$p.vtra"
     echo "$p" >> "$SCR/order.txt"

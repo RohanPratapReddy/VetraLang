@@ -10,7 +10,7 @@ Written in Vetra-0 and compiled by the primitive compiler. What exists: the inst
 | `spec/machine.md`, `spec/assembler.md` | machine and tool, `.vasm` syntax |
 | `spec/bytecode_compiler.md` | register layout, construct map, container sections, limits of the compiler |
 | `spec/debugger.md` | monitor commands, reverse execution, machine support (counters, polls) |
-| `src/*.vtra` | parts (see `src/order.txt`, front end parts in `src/frontend_order.txt`); `isa_tables`, `dispatch_tree`, `verify_messages`, `opcodes.tbl`, `messages.tbl` are generated |
+| `src/*.vtra` | parts (see `src/order.txt`, front end roots in `src/frontend_order.txt`, completed from the part headers by `tools/front_closure.awk`; `front_stubs` stands in for back end functions the front end hooks call); `isa_tables`, `dispatch_tree`, `verify_messages`, `opcodes.tbl`, `messages.tbl` are generated |
 | `tools/` | `assemble.sh`/`.awk`, `expand.awk`, `gen_isa.sh`, `gen_messages.sh` |
 | `unit/` | generated amalgamated unit (front end parts and interpreter parts) and the entry point |
 | `build.sh` | generate, stage both part directories, amalgamate, compile |

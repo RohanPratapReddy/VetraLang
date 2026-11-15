@@ -1,0 +1,30 @@
+# PART front_stubs
+# LEVEL L0
+# OWNER interpreter
+# REQUIRES state
+# PROVIDES sd_*,im_*
+# front_stubs.vtra : stand-ins for the functions of bootstrap front end parts that the interpreter does not stage because they belong to the
+# x86-64 back end (static_data requires the emitter and the code generator). The bytecode compiler runs level-0 programs, for which the
+# front end never registers a static, so each stand-in answers as the real function does when there is nothing to do (contract:
+# bootstrap/src/compiler/LADDER_INTERFACES_C.md).
+
+# sd_layout() -> 0; no static is registered at level 0, so there is nothing to place.
+$fn:"sd_layout"() -> int64 {
+    $ret 0;
+}
+
+# sd_ps_static(pass) -> 0; the pre-scan reaches it only for a $static declaration, which needs the statics feature (off at level 0).
+$fn:"sd_ps_static"(int64 pass) -> int64 {
+    $ret 0;
+}
+
+# sd_leaf(offset, width, kind, value) -> 0; the static initialiser walker is reached only for a $static (feature off at level 0).
+$fn:"sd_leaf"(int64 offset, int64 width, int64 kind, int64 value) -> int64 {
+    $ret 0;
+}
+
+# im_data_add(address, length) -> 0; appends to the data section of the x86-64 image, which the interpreter does not build; reached only by
+# the initialiser of a static (feature off at level 0).
+$fn:"im_data_add"(int64 address, int64 length) -> int64 {
+    $ret 0;
+}
