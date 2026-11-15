@@ -119,6 +119,93 @@ The Stage-0 allocator therefore never assumes a 4 KiB page: ELF `p_align` is `0x
 
 Other Linux numbers used by later stages (the generic `asm-generic/unistd.h` numbering that Linux AArch64 uses; it is a different table from x86-64's): `munmap 215`, `mprotect 226`, `madvise 233`, `brk 214`, `clock_gettime 113`, `nanosleep 101`, `sched_yield 124`, `futex 98`, `getrandom 278`, `memfd_create 279`, `pipe2 59`, `eventfd2 19`, `epoll_create1 20`, `epoll_ctl 21`, `epoll_pwait 22`, `ioctl 29`, `getdents64 61`, `unlinkat 35`, `newfstatat 79`, `clone 220`, `clone3 435`, `execve 221`, `wait4 260`, `prctl 167`, `perf_event_open 241`, `membarrier 283`, `rt_sigaction 134`, `rt_sigreturn 139`, `io_uring_setup 425`, `io_uring_enter 426`, `io_uring_register 427`.
 
+### 2.1.1 The generic syscall table shared by AArch64 and RISC-V 64, and the libc call conventions side by side
+
+Linux AArch64 and Linux RISC-V 64 both use the generic `asm-generic/unistd.h` numbering, so every number in the table above is also the RISC-V 64 number; only the trap instruction and the registers differ. Numbers were checked against the header on the build host (`__NR_openat 56`, `close 57`, `read 63`, `write 64`, `exit 93`, `exit_group 94`, `munmap 215`; `mmap` is `__NR3264_mmap = 222` on 64-bit).
+
+| Item | Linux AArch64 | Linux RISC-V 64 | Linux x86-64 (for comparison) |
+| :--- | :--- | :--- | :--- |
+| Trap instruction | `svc #0` | `ecall` | `syscall` |
+| Number register | `X8` | `A7` | `RAX` |
+| Argument registers | `X0-X5` | `A0-A5` | `RDI, RSI, RDX, R10, R8, R9` |
+| Result | `X0` (`-errno` in `[-4095,-1]`) | `A0` (same) | `RAX` (same) |
+| Preserved by the kernel | all but `X0` | all but `A0` | all but `RAX, RCX, R11` |
+| `read / write / openat / close` | `63 / 64 / 56 / 57` | `63 / 64 / 56 / 57` | `0 / 1 / 257 / 3` |
+| `exit` / `exit_group` | `93 / 94` | `93 / 94` | `60 / 231` |
+| libc integer arguments | `X0-X7` | `A0-A7` | `RDI, RSI, RDX, RCX, R8, R9` |
+| libc float arguments | `V0-V7` | `FA0-FA7` | `XMM0-7` |
+| Callee-saved | `X19-X28`, `X29` (FP); `X30` (LR) holds the return address | `S0-S11`, `SP`; `RA` saved by non-leaf callees | `RBX, RBP, R12-R15` |
+| Stack alignment at call | 16 bytes | 16 bytes | 16 bytes |
+| Variadic float arguments (Linux) | same registers as non-variadic (Apple arm64 puts all variadic arguments on the stack) | passed in integer registers `A0-A7` (hard-float ABI), not `FA*` | `AL` = vector register count, floats in `XMM` |
+
+The `openat` flags `O_WRONLY|O_CREAT|O_TRUNC` are `0x241` on both (generic `fcntl.h`); `mode` is the 4th argument (`X3` / `A3`). Both sequences below were assembled with `clang --target=aarch64-linux-gnu` and `--target=riscv64-linux-gnu`; they were **not executed** (no emulator on the host), so treat the register assignment as checked against the ABI text but not by a run.
+
+```gas
+// AArch64: create a file, write it, close it, exit_group
+.globl _start
+.section .rodata
+fname: .asciz "raw_arm64.txt"
+msg:   .ascii "Direct kernel file write!\n"
+.equ msg_len, . - msg
+.section .text
+_start:
+    mov  x0, #-100                 // AT_FDCWD
+    adrp x1, fname
+    add  x1, x1, :lo12:fname
+    mov  x2, #0x241                // O_WRONLY | O_CREAT | O_TRUNC
+    mov  x3, #0644
+    mov  x8, #56                   // openat
+    svc  #0
+    tbnz x0, #63, 1f               // -errno
+    mov  x19, x0                   // fd
+    mov  x0, x19
+    adrp x1, msg
+    add  x1, x1, :lo12:msg
+    mov  x2, #msg_len
+    mov  x8, #64                   // write
+    svc  #0
+    mov  x0, x19
+    mov  x8, #57                   // close
+    svc  #0
+    mov  x0, #0
+    b    2f
+1:  mov  x0, #1
+2:  mov  x8, #94                   // exit_group
+    svc  #0
+```
+
+```gas
+# RISC-V 64: the same sequence
+.globl _start
+.section .rodata
+fname: .asciz "raw_rv64.txt"
+msg:   .ascii "Direct kernel file write!\n"
+.equ msg_len, . - msg
+.section .text
+_start:
+    li   a0, -100                  # AT_FDCWD
+    la   a1, fname
+    li   a2, 0x241                 # O_WRONLY | O_CREAT | O_TRUNC
+    li   a3, 0644
+    li   a7, 56                    # openat
+    ecall
+    bltz a0, 1f                    # -errno
+    mv   s1, a0                    # fd (callee-saved)
+    mv   a0, s1
+    la   a1, msg
+    li   a2, msg_len
+    li   a7, 64                    # write
+    ecall
+    mv   a0, s1
+    li   a7, 57                    # close
+    ecall
+    li   a0, 0
+    j    2f
+1:  li   a0, 1
+2:  li   a7, 94                    # exit_group
+    ecall
+```
+
 ```gas
 // =============================================================================
 // Vetra Stage-0 AArch64 Syscall Dispatcher (primitive_aarch64.s)  -- Linux ELF64

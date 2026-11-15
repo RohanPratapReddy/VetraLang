@@ -827,3 +827,37 @@ $bench: "bufwriter_1m_small_writes"(iterations: 5, warmup: 1) {
     black_box(w.flush());
 }
 ```
+
+
+## 8.8 C `<stdio.h>` lowering onto raw syscalls (freestanding mapping)
+
+This table states what each C stdio function becomes when the `$std::io` layer runs without libc (the Stage-0/1 seed and `$bootstrap` profile forbid libc symbols), and what a hosted C library does for the same call, so the two can be compared with `strace`. Syscall numbers are Linux x86-64 / Linux AArch64 and RISC-V 64 (generic table); both were checked against `asm/unistd_64.h` and `asm-generic/unistd.h`. Per-architecture register conventions: [`../../vetra/vetra-bootstrap-arch-x86-64.md`](../../vetra/vetra-bootstrap-arch-x86-64.md) Sections 1.3.1 and 2.1.1-2.1.3 and [`../../vetra/vetra-bootstrap-arch-aarch64.md`](../../vetra/vetra-bootstrap-arch-aarch64.md) Section 2.1.1.
+
+| C function | Vetra stream operation | Syscall(s) at the bottom | Notes |
+| :--- | :--- | :--- | :--- |
+| `printf`, `fprintf`, `dprintf` | format into the stream buffer (COMPUTE), flush by `BufferMode` | `write` (`1` / `64`) on the stream's fd | `dprintf(fd, ...)` bypasses the stream buffer (one `write` per call). A freestanding formatter that buffers (`mini_printf` in the x86-64 doc, Section 2.1.3) issues one `write` per flush, not one per character. `%d` is 32-bit, `%ld` 64-bit. |
+| `puts`, `putchar`, `fputc`, `fputs` | append bytes (`puts` adds `\n`) | `write` at flush | `stderr` is `Unbuffered`: one `write(2, ...)` per call. |
+| `scanf`, `fscanf`, `getchar`, `fgetc`, `fgets`, `getline` | refill the read buffer, then scan or copy | `read` (`0` / `63`) of up to the buffer size | `read` returns `0` at end of input (sets the EOF flag) and `-errno` on failure (sets the error flag); a short read is legal, so `fgets` loops until a newline or the destination is full. Reading from a tied `stdin` flushes `stdout` first. |
+| `fopen(path, mode)` | `File.open` then wrap in `CFile` | `openat` (`257` / `56`) with `AT_FDCWD = -100`, flags below, mode `0666` | See the mode table below. A hosted glibc `fopen("t.txt","w")` was observed under `strace` as `openat(AT_FDCWD, "t.txt", O_WRONLY\|O_CREAT\|O_TRUNC, 0666)`; the file mode is `0666` masked by `umask`, not `0644`. |
+| `fwrite(ptr, size, n, fp)` | copy `size*n` bytes into the write buffer | `write` at flush or `fclose` | Argument order is `(ptr, size, nmemb, stream)` = `RDI, RSI, RDX, RCX` on System V. Observed: a 29-byte `fwrite` produced a single `write(3, ..., 29)` at `fclose`. Returns the number of items, not bytes. |
+| `fread(ptr, size, n, fp)` | copy from the read buffer, refilling as needed | `read` | Observed: a 29-byte `fread` issued one `read(3, ..., 4096)` (glibc reads a whole block); the Vetra buffer size is `BufReader`'s capacity. |
+| `fflush` | drain the write buffer | `write` (loop on short writes, retry `-EINTR`) | |
+| `fclose` | flush, then release the fd | `write` (if dirty), `close` (`3` / `57`) | Observed order: `write` then `close`. |
+| `fseek`, `ftell`, `rewind` | flush (or discard the read buffer), then reposition | `lseek` (`8` / `62`) | `ftell` accounts for buffered but unread bytes. |
+| `fileno` | returns the fd | none | |
+| `remove` (file) | `$std::fs` removal, not a stream operation | `unlinkat` (`263` / `35`) with `AT_FDCWD` | AArch64 and RISC-V have no `unlink`. |
+| `exit` | flush every open stream, then terminate | `write` ..., then `exit_group` (`231` / `94`) | `exit` (`60` / `93`) ends only the calling thread. |
+
+`CFileMode` to `openat` flags (Linux generic values, identical on x86-64, AArch64 and RISC-V 64; checked against `asm-generic/fcntl.h`: `O_WRONLY 1`, `O_RDWR 2`, `O_CREAT 0x40`, `O_EXCL 0x80`, `O_TRUNC 0x200`, `O_APPEND 0x400`):
+
+| Mode | Flags | Value |
+| :--- | :--- | :-: |
+| `"r"` | `O_RDONLY` | `0x000` |
+| `"w"` | `O_WRONLY\|O_CREAT\|O_TRUNC` | `0x241` |
+| `"a"` | `O_WRONLY\|O_CREAT\|O_APPEND` | `0x441` |
+| `"r+"` | `O_RDWR` | `0x002` |
+| `"w+"` | `O_RDWR\|O_CREAT\|O_TRUNC` | `0x242` |
+| `"a+"` | `O_RDWR\|O_CREAT\|O_APPEND` | `0x442` |
+| `"wx"` / `"w+x"` (C11 exclusive) | the `"w"` / `"w+"` flags plus `O_EXCL` | `0x2C1` / `0x2C2` |
+
+Other Linux ports (MIPS, Alpha, SPARC, PA-RISC) use different numeric values for some of these bits, so the lowering looks the flags up in a per-target table. Buffer defaults of this specification (64 KiB when redirected, line-buffered on a TTY, `stderr` unbuffered; Section 2.1) differ from glibc's block size (the `st_blksize` of the file, typically 4096), so a trace comparison must set the buffer size explicitly.

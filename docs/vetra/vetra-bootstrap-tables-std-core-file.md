@@ -292,3 +292,18 @@ These two documents are not library specs; they are normative rule books consume
 | :-: | :--- | :--- | :--- | :--- |
 | **O1** | [`regex-rules.md`](../others/regex-rules.md) | rule book consumed by the regex engine | [`../engines/regex-parser-engine.md`](../engines/regex-parser-engine.md), [`../std/core/std-regex-library.md`](../std/core/std-regex-library.md) (row 24) | Stage 2: rules are data tables compiled into the regex engine's matcher tables; no code of their own |
 | **O2** | [`flowchart-rules.md`](../others/flowchart-rules.md) | rule book consumed by the flowchart engine | [`../engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md), [`../std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) (row 33) | Stage 2: rules are data tables compiled into the flowchart parser/layout tables; no code of their own |
+
+
+---
+
+# 8. C `<stdio.h>` AND SYSCALL REFERENCE POINTERS (ADDED)
+
+For the freestanding bottom of `$std::io` and `$std::fs` the seed needs only the six raw intrinsics. The following sections hold the verified detail and were added without changing the rows above:
+
+| Topic | Where |
+| :--- | :--- |
+| C stdio function to syscall mapping, `fopen` mode to `openat` flag table (`0x241` for `"w"`), observed `strace` behaviour of a hosted libc | [`../std/core/std-io-library.md`](../std/core/std-io-library.md) Section 8.8 |
+| Linux x86-64 syscall ABI (`RAX`, `RDI, RSI, RDX, R10, R8, R9`; `RCX`/`R11` clobbered), raw read/write and file-creation sequences, i386 `int 0x80` reference | [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) Sections 2.1.1, 2.1.2, 2.1.4 |
+| Freestanding formatted output (`mini_printf`: `%s %d %u %x %ld %c %%`, buffered, stack arguments, 32-bit `%d`) | [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) Section 2.1.3 |
+| System V versus Microsoft x64 (shadow space, variadic float mirroring, callee-saved sets, red zone) | [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) Section 1.3.1 |
+| Generic syscall table shared by AArch64 and RISC-V 64, libc argument registers of the three 64-bit ISAs | [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) Section 2.1.1 |

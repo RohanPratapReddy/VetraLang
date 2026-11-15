@@ -85,6 +85,54 @@ Additional architectural state relevant to bootstrap (SDM Vol. 1 Ch. 3, 8-14):
 | Unwind | Every non-leaf function has a `RUNTIME_FUNCTION` entry in `.pdata` and `UNWIND_INFO` in `.xdata` (Section 7.2); there is no frame-pointer walking requirement. |
 | System calls | NT system-call numbers change between Windows builds; user programs MUST call `kernel32`/`ntdll` exports. Stage 0 therefore needs an import table (Section 3.2). |
 
+### 1.3.1 System V versus Microsoft x64 at a call site (variadic calls, shadow space)
+
+The same x86-64 instructions run on both operating systems, but the register order, the stack contract and the variadic rule differ. Code written for one ABI corrupts registers or the stack on the other, so a foreign-call thunk (the `$extern "C"` thunk of [`../x86_64/1-seed-contract.md`](x86_64/1-seed-contract.md)) selects the column by target.
+
+| Feature | System V AMD64 (Linux, BSD, macOS) | Microsoft x64 (Windows) |
+| :--- | :--- | :--- |
+| Integer/pointer argument registers | `RDI, RSI, RDX, RCX, R8, R9` (six) | `RCX, RDX, R8, R9` (four) |
+| First stack argument | argument 7 | argument 5, at `[RSP+32]` at the moment of `call` |
+| Floating-point argument registers | `XMM0-7`, assigned by class (independent of the integer counter) | `XMM0-3`, assigned by position (argument *n* uses register *n*) |
+| Shadow (home) space | none | caller always reserves 32 bytes at `[RSP..RSP+31]` before `call`, even for zero or one argument; the callee may spill `RCX, RDX, R8, R9` there |
+| Red zone | 128 bytes below `RSP` (user mode, leaf functions) | none: anything below `RSP` may be overwritten at any time |
+| Variadic call | `AL` = upper bound on the `XMM` registers used (0 when no float is passed); floats stay only in `XMM` | no `AL` convention; every floating-point argument must be present **both** in its `XMMn` and in the integer register of the same position (`RCX/RDX/R8/R9`), because a variadic callee spills only the integer registers |
+| Callee-saved integer registers | `RBX, RBP, R12-R15` | `RBX, RBP, RDI, RSI, R12-R15` (and `RSP`) |
+| Callee-saved vector registers | none (all `XMM` are caller-saved) | `XMM6-XMM15` |
+| Stack alignment | `RSP` 16-byte aligned immediately before `call` | same |
+| Typical frame at entry of `main` | after `push rbp` the stack is aligned | after `push rbp` the stack is aligned; add `sub rsp, 32` for the shadow space; without `push rbp` use `sub rsp, 40` (32 + 8 to undo the return-address misalignment) |
+
+Worked call, `printf("Str: %s, Int: %d, Float: %.2f\n", "Hi", 42, 3.14)` (the second listing is the Windows form; both are in `.intel_syntax noprefix`):
+
+```gas
+# System V: format RDI, "Hi" RSI, 42 RDX, double in XMM0, AL = 1
+    push rbp
+    mov  rbp, rsp
+    lea  rdi, [rip + fmt]
+    lea  rsi, [rip + hi]
+    mov  edx, 42
+    movsd xmm0, qword ptr [rip + pi]
+    mov  eax, 1                      # one vector register used
+    call printf
+    xor  eax, eax
+    pop  rbp
+    ret
+
+# Microsoft x64: format RCX, "Hi" RDX, 42 R8, the double is the 4th slot
+    sub  rsp, 40                     # shadow space (32) + realignment (8)
+    lea  rcx, [rip + fmt]
+    lea  rdx, [rip + hi]
+    mov  r8d, 42
+    movsd xmm3, qword ptr [rip + pi] # slot 4 -> XMM3 (not XMM0)
+    movq r9, xmm3                    # variadic: mirror the double into R9
+    call printf
+    xor  eax, eax
+    add  rsp, 40
+    ret
+```
+
+Verification status: the System V listing was linked with `gcc -no-pie` and run (`Str: Hi, Int: 42, Float: 3.14`). The Windows listing was assembled and linked with `x86_64-w64-mingw32-gcc` (the disassembly shows `sub rsp,0x28` ... `movq r9,xmm3`), but no Windows or Wine runtime was available, so it is **not executed**. Note that `mov $1, % eax` with a space (a typo seen in informal write-ups) does not assemble; write `mov eax, 1`.
+
 ## 1.4 Vetra-0 internal calling convention on x86-64
 
 `Vetra-0` `$fn`s are called with the System V register order on **both** x86-64 OSes (`RDI, RSI, RDX, RCX, R8, R9`, return `RAX`), so the Stage-0 code generator contains exactly one call-lowering routine; on Windows the entry stub (Section 2.1) and every call into `kernel32` perform an explicit register shuffle to the Win64 order and reserve shadow space. Arguments 7+ are pushed right-to-left. Every function body begins with the frame prologue of Section 2.3 and maps parameters to `[RBP-8*i]` slots (all `Vetra-0` locals live in memory; there is no register allocation in Stage 0, which is what makes the emitter ~2,000 instructions).
@@ -186,6 +234,294 @@ On x86-64 Linux the number goes in `RAX`, arguments in `RDI, RSI, RDX, R10, R8, 
 | `getrandom` | 318 | Seed for `$std::rng` (never used in the deterministic bootstrap path) |
 
 **macOS x86-64** (target 9 in [`targets.md`](targets.md)) uses the same register convention but the number is `0x2000000 | BSD_number` (`exit = 0x2000001`, `write = 0x2000004`, `mmap = 0x20000C5`) and failure is signalled by `CF=1` with `errno` in `RAX`; Apple does not guarantee the syscall ABI, so Stage 1+ prefers `libSystem` imports for anything beyond the six intrinsics. **Windows** has no direct-syscall path (Section 3.2).
+
+### 2.1.2 Raw read/write and file creation without libc (verified sequences)
+
+Both listings are `.intel_syntax noprefix`, assemble with `as --64` and link with `ld` (no libc). They were run on an x86-64 Linux host. The first echoes at most 64 bytes of stdin to stdout (`echo "pipe says hi" | ./raw_rw` printed `pipe says hi`, exit status 0); a result `<= 0` from `read` (end of input, or `-errno`) skips the write. The second creates a file (strace showed `openat(AT_FDCWD, "raw_x86.txt", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3`; the resulting file had mode `644` and 26 bytes).
+
+```gas
+.intel_syntax noprefix
+.globl _start
+.section .bss
+buf: .skip 64
+.section .text
+_start:
+    xor  eax, eax            # read(0, buf, 64)
+    xor  edi, edi
+    lea  rsi, [rip + buf]
+    mov  edx, 64
+    syscall
+    test rax, rax
+    jle  1f
+    mov  rdx, rax            # write(1, buf, n)
+    mov  eax, 1
+    mov  edi, 1
+    lea  rsi, [rip + buf]
+    syscall
+1:  mov  eax, 231            # exit_group(0)
+    xor  edi, edi
+    syscall
+```
+
+```gas
+.intel_syntax noprefix
+.globl _start
+.section .rodata
+fname: .asciz "raw_x86.txt"
+msg:   .ascii "Direct kernel file write!\n"
+.equ msg_len, . - msg                 # computed, never typed by hand
+.section .text
+_start:
+    mov  eax, 257                     # openat(AT_FDCWD, fname, 0x241, 0644)
+    mov  rdi, -100
+    lea  rsi, [rip + fname]
+    mov  edx, 0x241                   # O_WRONLY(1) | O_CREAT(0x40) | O_TRUNC(0x200)
+    mov  r10d, 0644                   # 4th syscall argument is R10 (RCX is clobbered by syscall)
+    syscall
+    test rax, rax
+    js   2f                           # -errno: do not use it as an fd
+    mov  r12, rax                     # fd, kept in a register the kernel preserves
+    mov  eax, 1                       # write(fd, msg, msg_len)
+    mov  rdi, r12
+    lea  rsi, [rip + msg]
+    mov  edx, msg_len
+    syscall
+    mov  eax, 3                       # close(fd)
+    mov  rdi, r12
+    syscall
+    xor  edi, edi
+    jmp  3f
+2:  mov  edi, 1
+3:  mov  eax, 231                     # exit_group
+    syscall
+```
+
+Flag arithmetic (checked against `asm-generic/fcntl.h`): `O_WRONLY = 1`, `O_CREAT = 0100 octal = 0x40`, `O_TRUNC = 01000 octal = 0x200`, sum `0x241 = 577`; mode `0644 octal = 420 = 0x1A4`; `AT_FDCWD = -100` (`linux/fcntl.h`). The numeric flag values are the generic ones shared by x86, ARM, AArch64 and RISC-V; some other Linux ports (MIPS, Alpha, SPARC, PA-RISC) renumber `O_CREAT`/`O_TRUNC`, which is one more reason the Stage-0 emitter keeps a per-target table instead of hard-coding `0x241` (not verified here: only the x86 headers are installed).
+
+### 2.1.3 Freestanding formatted output: `mini_printf` (corrected, executed)
+
+A seed or runtime that has no libc still needs a formatter for diagnostics (`[ERR_BOOT_002] ... errno=N`). The routine below supports `%s %d %u %x` (32-bit like C), `%ld %lu %lx` (64-bit), `%c` and `%%`; unknown conversions are skipped; a null `%s` prints `(null)`. Compared with the usual first draft it fixes: (1) one `write` per character, now one `write` per 256-byte buffer flush, with a loop on short writes and a retry on `-EINTR`; (2) `%d` read a full 64-bit slot, but C `%d` is `int`: the low 32 bits are now sign-extended (`%u/%x` zero-extended), and `l` selects 64 bits; (3) only the five register slots (`RSI..R9`) were read, so a sixth variadic argument read garbage: after the spill array the cursor now jumps to the caller's stack arguments at `[RBP+16]`; (4) the digit scratch buffer extended below `RSP` (into the red zone, which a signal can overwrite): the frame is now sized so that all live data lies above `RSP`; (5) the clobber set is explicit: `.Lput` preserves everything except `RAX, RCX, RDX, RSI, RDI, R11`, which is why loop state lives in `R8-R10, R12-R15, RBX`. The routine returns 0 in `RAX` (it does not count bytes).
+
+Execution record: assembled with `as --64` and linked with `ld`; the test line below printed exactly what the C `printf` printed for the same arguments, including a `%d` argument whose upper 32 register bits were `0x1`, a `%ld` of `-5000000000`, a `%u` of `0xFFFFFFFF`, and the two arguments passed on the stack. A second test printed 40 lines of 130 bytes each (5200 bytes, 40 `write` calls under `strace -c`), `INT_MIN` for `%d`, `INT64_MIN` for `%ld`, and matched `printf` byte for byte except that `%s` of a null pointer prints `(null)` here (C leaves it undefined).
+
+```gas
+# Freestanding mini_printf for Linux x86-64 (System V AMD64 ABI), no libc.
+# Build: as --64 mini_printf.s -o mini_printf.o && ld mini_printf.o -o mini_printf
+.intel_syntax noprefix
+.globl _start
+.section .rodata
+fmt:    .asciz "Hello %s! Score: %d, Temp: %d%% ld=%ld u=%u x=%x c=%c\n"
+who:    .asciz "Hacker"
+null_s: .asciz "(null)"
+.section .text
+_start:
+    lea  rdi, [rip + fmt]
+    lea  rsi, [rip + who]
+    mov  rdx, 0x100001068            # %d reads only the low 32 bits: 4200
+    mov  rcx, -15
+    movabs r8, -5000000000           # %ld
+    mov  r9d, 0xFFFFFFFF             # %u
+    push 'Z'                         # 7th slot: %c  (pushed right to left)
+    push 255                         # 6th slot: %x
+    call mini_printf
+    add  rsp, 16
+    mov  eax, 231                    # exit_group(0)
+    xor  edi, edi
+    syscall
+
+# mini_printf(const char *fmt, ...)  -- writes to fd 1, returns 0 in rax
+# Conversions: %s %d %u %x (32-bit, like C) %ld %lu %lx (64-bit) %c %%
+# Output is collected in a 256-byte stack buffer and written with one
+# write(2) per flush (loops on short writes, retries -EINTR).
+# Variadic arguments: rsi,rdx,rcx,r8,r9 are spilled to a local array; after
+# the fifth the cursor jumps to the caller's stack arguments at [rbp+16].
+# Frame (rbp-relative): -8..-40 saved rbx,r12-r15 | -80..-41 arg spill |
+# -112..-80 digit scratch | -368..-112 output buffer (rsp = rbp-368, all
+# live data is above rsp, nothing is placed in the red zone).
+mini_printf:
+    push rbp
+    mov  rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub  rsp, 328
+    mov  [rbp - 80], rsi
+    mov  [rbp - 72], rdx
+    mov  [rbp - 64], rcx
+    mov  [rbp - 56], r8
+    mov  [rbp - 48], r9
+    mov  rbx, rdi                    # format cursor
+    lea  r12, [rbp - 80]             # next variadic slot
+    lea  r14, [rbp - 368]            # output buffer base
+    mov  r13, r14                    # output write cursor
+.Lloop:
+    movzx eax, byte ptr [rbx]
+    test al, al
+    jz   .Ldone
+    inc  rbx
+    cmp  al, '%'
+    je   .Lspec
+    call .Lput
+    jmp  .Lloop
+.Lspec:
+    xor  r15d, r15d                  # r15 = 1 when an 'l' modifier was seen
+.Lmod:
+    movzx eax, byte ptr [rbx]
+    test al, al
+    jz   .Ldone
+    inc  rbx
+    cmp  al, 'l'
+    jne  .Lconv
+    mov  r15d, 1
+    jmp  .Lmod
+.Lconv:
+    cmp  al, '%'
+    je   .Lemit_char
+    cmp  al, 's'
+    je   .Lstr
+    cmp  al, 'c'
+    je   .Lchar
+    cmp  al, 'd'
+    je   .Lsigned
+    cmp  al, 'u'
+    je   .Lunsigned
+    cmp  al, 'x'
+    je   .Lhex
+    jmp  .Lloop                      # unknown conversion: skipped
+.Lemit_char:
+    call .Lput
+    jmp  .Lloop
+.Lchar:
+    call .Lnext_arg
+    call .Lput
+    jmp  .Lloop
+.Lstr:
+    call .Lnext_arg
+    test rax, rax
+    jnz  1f
+    lea  rax, [rip + null_s]
+1:  mov  r8, rax
+2:  movzx eax, byte ptr [r8]
+    test al, al
+    jz   .Lloop
+    call .Lput
+    inc  r8
+    jmp  2b
+.Lsigned:
+    call .Lnext_arg
+    test r15, r15
+    jnz  1f
+    movsxd rax, eax                  # C int: sign-extend the low 32 bits
+1:  lea  r8, [rbp - 80]
+    mov  r9, r8                      # r9 = end of digit scratch (exclusive)
+    xor  esi, esi                    # sign flag
+    test rax, rax
+    jns  2f
+    neg  rax                         # INT64_MIN stays 2^63, read as unsigned
+    mov  esi, 1
+2:  mov  r10d, 10
+    call .Ldigits
+    test esi, esi
+    jz   .Lemit
+    dec  r8
+    mov  byte ptr [r8], '-'
+    jmp  .Lemit
+.Lunsigned:
+    mov  r10d, 10
+    jmp  .Lunsigned_base
+.Lhex:
+    mov  r10d, 16
+.Lunsigned_base:
+    call .Lnext_arg
+    test r15, r15
+    jnz  1f
+    mov  eax, eax                    # C unsigned int: zero-extend
+1:  lea  r8, [rbp - 80]
+    mov  r9, r8
+    call .Ldigits
+.Lemit:                              # write [r8, r9) through .Lput
+    cmp  r8, r9
+    jae  .Lloop
+    movzx eax, byte ptr [r8]
+    call .Lput
+    inc  r8
+    jmp  .Lemit
+.Ldone:
+    call .Lflush
+    xor  eax, eax
+    add  rsp, 328
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    pop  rbp
+    ret
+
+# .Lnext_arg: rax = next 8-byte variadic slot (register spill, then stack)
+.Lnext_arg:
+    lea  rax, [rbp - 40]             # end of the spill array
+    cmp  r12, rax
+    jne  1f
+    lea  r12, [rbp + 16]             # first stack argument
+1:  mov  rax, [r12]
+    add  r12, 8
+    ret
+
+# .Ldigits: rax = unsigned value, r10 = base; writes digits backwards ending
+# at r8 (r8 moves down). Clobbers rax, rdx.
+.Ldigits:
+1:  xor  edx, edx
+    div  r10
+    add  dl, '0'
+    cmp  dl, '9'
+    jbe  2f
+    add  dl, 39                      # ':' + 39 = 'a'
+2:  dec  r8
+    mov  [r8], dl
+    test rax, rax
+    jnz  1b
+    ret
+
+# .Lput: append al to the buffer, flush when full. Preserves everything
+# except rax, rcx, rdx, rsi, rdi, r11.
+.Lput:
+    mov  [r13], al
+    inc  r13
+    lea  rcx, [r14 + 256]
+    cmp  r13, rcx
+    jb   1f
+    call .Lflush
+1:  ret
+
+.Lflush:
+    mov  rsi, r14
+    mov  rdx, r13
+    sub  rdx, rsi
+    jz   .Lflush_end
+.Lflush_try:
+    mov  eax, 1                      # write
+    mov  edi, 1
+    syscall                          # clobbers rcx, r11; rsi, rdx, rdi kept
+    cmp  rax, -4                     # -EINTR: retry
+    je   .Lflush_try
+    test rax, rax
+    jle  .Lflush_end                 # error or zero: drop the buffer
+    add  rsi, rax
+    sub  rdx, rax
+    jnz  .Lflush_try                 # short write: continue
+.Lflush_end:
+    mov  r13, r14
+    ret
+```
+
+Expected output of the listing: `Hello Hacker! Score: 4200, Temp: -15% ld=-5000000000 u=4294967295 x=ff c=Z`.
+
+### 2.1.4 32-bit x86 (i386) Linux reference
+
+Not a Vetra target; recorded because 32-bit tool output and `-m32` test binaries still appear. `int 0x80` (or `sysenter` through the vDSO): number in `EAX`, arguments in `EBX, ECX, EDX, ESI, EDI, EBP`, result or `-errno` in `EAX`; the kernel preserves every other register. Numbers (from `asm/unistd_32.h`): `exit 1`, `read 3`, `write 4`, `open 5`, `close 6`, `mmap 90` (old single-structure form), `mmap2 192`, `exit_group 252`, `openat 295`. The C calling convention (`cdecl`) passes all arguments on the stack, pushed right to left, the caller removes them (`add esp, 4*n`), `EAX/ECX/EDX` are caller-saved and `EBX/ESI/EDI/EBP` callee-saved. A `write(1, msg, 17)` through `int 0x80` was assembled with `as --32`, linked with `ld -m elf_i386` and run (it printed the message, exit status 0).
 
 ## 2.2 Machine Code Instruction Emitters
 
