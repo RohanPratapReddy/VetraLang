@@ -15,9 +15,12 @@ MEMD=$T_DIR/mem
 mkdir -p "$MEMD"
 
 # ---- generator: tampered memory tables are rejected
-for tamper in odd_hex unknown_hole duplicate empty_text; do
+for tamper in odd_hex unknown_hole duplicate empty_text short_trap_bounds long_trap_bounds short_string_compare; do
     case $tamper in
         odd_hex) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "load_uint8" { $3 = $3 "0" } { print }' "$MEMORY_TABLE" ;;
+        short_trap_bounds) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "rt_trap_bounds" { $3 = substr($3, 1, length($3) - 2) } { print }' "$MEMORY_TABLE" ;;
+        long_trap_bounds) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "rt_trap_bounds" { $3 = $3 "00" } { print }' "$MEMORY_TABLE" ;;
+        short_string_compare) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "rt_str_eq" { $3 = substr($3, 1, length($3) - 2) } { print }' "$MEMORY_TABLE" ;;
         unknown_hole) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "jae_rel32" { $2 = "R16" } { print }' "$MEMORY_TABLE" ;;
         duplicate) awk -F'\t' '{ print } $1 == "load_uint8" { print }' "$MEMORY_TABLE" ;;
         empty_text) awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "push_rax" { $4 = "" } { print }' "$MEMORY_TABLE" ;;
@@ -134,3 +137,20 @@ done
 printf 'init\nlang 1\nfeat 1ffe\nfn_begin 1 1\nm_member_length\nfn_end 0\nfinish\n' > "$MEMD/bit.hooks"
 "$DRIVER" "$MEMD/bit.hooks" - --dump-code > "$MEMD/bit.out" 2> /dev/null < /dev/null
 if tr -d '\n ' < "$MEMD/bit.out" | grep -q 4889d0; then t_fail memory_off/level_one_a_bits "a level-1a feature bit switched a memory hook on"; else t_pass memory_off/level_one_a_bits; fi
+
+# ---- the foreach hook: the first slot the loop took must be the slot the front end recorded for the loop variable
+for pair in "5 5" "0 0" "7 6" "3 4"; do
+    set -- $pair
+    printf 'init\nlang 1\nfeat fe000\nfn_begin 1 1\nm_foreach_check %s %s\nfn_end 0\nfinish\n' "$1" "$2" > "$MEMD/fe.hooks"
+    "$DRIVER" "$MEMD/fe.hooks" - --dump-code > "$MEMD/fe.out" 2> "$MEMD/fe.err" < /dev/null; rc=$?
+    n=memory_foreach_slot/slot_${1}_declared_$2
+    if [ "$1" = "$2" ]; then
+        if [ "$rc" = 0 ] && [ ! -s "$MEMD/fe.err" ]; then t_pass "$n"; else t_fail "$n" "equal slots were refused: $(head -c 160 "$MEMD/fe.err")"; fi
+    else
+        if [ "$rc" = 1 ] && grep -q '^\[ERR_BOOT_001\] internal error: loop slot differs from the front end' "$MEMD/fe.err"; then t_pass "$n"
+        else t_fail "$n" "different slots were accepted or the message differs (exit $rc): $(head -c 160 "$MEMD/fe.err")"; fi
+    fi
+done
+# without the memory features the check is silent
+printf 'init\nlang 1\nfeat 1ffe\nfn_begin 1 1\nm_foreach_check 1 2\nfn_end 0\nfinish\n' > "$MEMD/fe.hooks"
+if "$DRIVER" "$MEMD/fe.hooks" - --dump-code > /dev/null 2>&1 < /dev/null; then t_pass memory_foreach_slot/silent_without_the_features; else t_fail memory_foreach_slot/silent_without_the_features "the check fired with the features off"; fi

@@ -1,0 +1,64 @@
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
+    }
+    $if (v < 0) { neg <- 1; }
+    $while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$fn:"main"() -> int64 {
+    $var: str s1 <- "";
+    $var: str s2 <- "\x61";
+    $var: str s3 <- "\x61\x62";
+    $var: str s4 <- "\x61\x00\x62";
+    $var: str s5 <- "\x61\x00";
+    $var: str s6 <- "\x00";
+    $var: str s7 <- "\x00\x00";
+    $var: str s8 <- "\x61\x00\x63";
+    $var: str s9 <- "\x61\x62\x63";
+    $var: str s10 <- "\x61\x62\x00";
+    $var: str s11 <- "\x00\x61";
+    put_i64(s6 == s1); put_nl();
+    put_i64(s6 == s2); put_nl();
+    put_i64(s6 == s3); put_nl();
+    put_i64(s6 == s4); put_nl();
+    put_i64(s6 == s5); put_nl();
+    put_i64(s6 == s6); put_nl();
+    put_i64(s6 == s7); put_nl();
+    put_i64(s6 == s8); put_nl();
+    put_i64(s6 == s9); put_nl();
+    put_i64(s6 == s10); put_nl();
+    put_i64(s6 == s11); put_nl();
+    put_i64(s6 != s1); put_nl();
+    put_i64(s6 != s2); put_nl();
+    put_i64(s6 != s3); put_nl();
+    put_i64(s6 != s4); put_nl();
+    put_i64(s6 != s5); put_nl();
+    put_i64(s6 != s6); put_nl();
+    put_i64(s6 != s7); put_nl();
+    put_i64(s6 != s8); put_nl();
+    put_i64(s6 != s9); put_nl();
+    put_i64(s6 != s10); put_nl();
+    put_i64(s6 != s11); put_nl();
+    $ret 0;
+}

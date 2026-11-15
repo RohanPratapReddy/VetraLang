@@ -203,6 +203,8 @@ function hole(h) { return (h == "I32" || h == "R32" || h == "D32") ? 4 : (h == "
     if (txt == "") { print "generate_templates: " id ": empty instruction text" > "/dev/stderr"; bad = 1; next }
     if (id == "rt_panic" && length(hx) != 222) { print "generate_templates: rt_panic is not 111 bytes" > "/dev/stderr"; bad = 1; next }
     if (id == "rt_unreachable" && length(hx) != 140) { print "generate_templates: rt_unreachable is not 70 bytes" > "/dev/stderr"; bad = 1; next }
+    if (id == "rt_trap_bounds" && length(hx) != 130) { print "generate_templates: rt_trap_bounds is not 65 bytes" > "/dev/stderr"; bad = 1; next }
+    if (id == "rt_str_eq" && length(hx) != 74) { print "generate_templates: rt_str_eq is not 37 bytes" > "/dev/stderr"; bad = 1; next }
     seen[id] = 1; order[++cnt] = id; hole_k[id] = hl; bytes[id] = hx; desc[id] = txt
 }
 END {

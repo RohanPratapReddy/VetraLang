@@ -116,6 +116,18 @@ $fn:"xm_store_pop"(int64 access) -> int64 {
     $ret 0;
 }
 
+# xm_foreach_check(slot, declared) -> 0; the first frame slot the loop of an ND_FOREACH node received must be the slot the front end
+# recorded for the loop variable (NF_D); the hidden pointer, length and index follow it. A difference is an internal error.
+$fn:"xm_foreach_check"(int64 slot, int64 declared) -> int64 {
+    $if (xm_on() == 0) {
+        $ret 0;
+    }
+    $if (slot != declared) {
+        cg_internal("internal error: loop slot differs from the front end");
+    }
+    $ret 0;
+}
+
 # xm_index_open(kind) -> 0; the base is in rax (rax:rdx for a fat base): it waits on the stack.
 $fn:"xm_index_open"(int64 kind) -> int64 {
     $if (xm_on() == 0) {

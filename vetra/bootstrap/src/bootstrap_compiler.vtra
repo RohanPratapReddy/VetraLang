@@ -7382,10 +7382,10 @@ $fn:"xr_subscript"(int64 base) -> int64 {
     $var: int64 node <- 0;
     tc_next();
     st_set(768, tc_line());
-    $if (tc_kind() != 94) {
+    $if (tc_kind() != 94 || lv_on(16) == 0) {
         lo <- pe_expr();
     }
-    $if (tc_kind() == 94) {
+    $if (tc_kind() == 94 && lv_on(16) != 0) {
         isslice <- 1;
         tc_next();
         $if (tc_kind() != 91) {
@@ -11847,6 +11847,18 @@ $fn:"xm_store_pop"(int64 access) -> int64 {
     $ret 0;
 }
 
+# xm_foreach_check(slot, declared) -> 0; the first frame slot the loop of an ND_FOREACH node received must be the slot the front end
+# recorded for the loop variable (NF_D); the hidden pointer, length and index follow it. A difference is an internal error.
+$fn:"xm_foreach_check"(int64 slot, int64 declared) -> int64 {
+    $if (xm_on() == 0) {
+        $ret 0;
+    }
+    $if (slot != declared) {
+        cg_internal("internal error: loop slot differs from the front end");
+    }
+    $ret 0;
+}
+
 # xm_index_open(kind) -> 0; the base is in rax (rax:rdx for a fat base): it waits on the stack.
 $fn:"xm_index_open"(int64 kind) -> int64 {
     $if (xm_on() == 0) {
@@ -12781,6 +12793,7 @@ $fn:"xy_foreach"(int64 node) -> int64 {
     $var: int64 flags <- nd_get(node, 5);
     $var: int64 slot <- cg_slot_new();
     $var: int64 size <- mt_size(tw);
+    xm_foreach_check(slot, nd_get(node, 6));
     cg_slot_new();
     cg_slot_new();
     cg_slot_new();

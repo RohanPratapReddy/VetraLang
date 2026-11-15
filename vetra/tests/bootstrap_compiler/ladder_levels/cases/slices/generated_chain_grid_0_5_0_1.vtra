@@ -1,0 +1,48 @@
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
+    }
+    $if (v < 0) { neg <- 1; }
+    $while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$fn:"main"() -> int64 {
+    $var: Arr[int32:9] a;
+    $var: int64 i <- 0;
+    $while (i < 9) { a[i] <- (i * i + 1) as int32; i <- i + 1; }
+    $var: uint64 a0 <- 0;
+    $var: uint64 b0 <- 5;
+    $var: uint64 c0 <- 0;
+    $var: uint64 d0 <- 1;
+    $var: &[int32] s <- a[a0:b0];
+    put_i64(1); put_nl();
+    $var: &[int32] t <- s[c0:d0];
+    put_i64(2); put_nl();
+    put_i64(t.len as int64); put_nl();
+    put_i64((t.ptr as int64) - (a.ptr as int64)); put_nl();
+    $var: int64 sum <- 0;
+    i <- 0;
+    $while (i < t.len) { sum <- sum + t[i]; i <- i + 1; }
+    put_i64(sum); put_nl();
+    $ret 0;
+}

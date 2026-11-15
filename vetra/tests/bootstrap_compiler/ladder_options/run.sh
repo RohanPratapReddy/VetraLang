@@ -140,6 +140,60 @@ accept root_same_name_sixteen_times ok.vtra 7 --root a=1 --root a=2 --root a=3 -
 usage root_same_name_seventeen_times ok.vtra -o o --root a=1 --root a=2 --root a=3 --root a=4 --root a=5 --root a=6 --root a=7 --root a=8 --root a=9 --root a=10 --root a=11 --root a=12 --root a=13 --root a=14 --root a=15 --root a=16 --root a=17
 accept options_in_any_order_after_the_output ok.vtra 7 --root pkg=dir --arena-mb 24 --lang 1 --eol-semicolons --feat level
 accept ladder_options_do_not_disturb_the_arena_option ok.vtra 7 --lang 1 --arena-mb 17
+# ---- the features of language level 1b: ids F1.20 .. F1.26 and their names (the hole F1.13 .. F1.19 stays invalid)
+usage feat_id_nineteen ok.vtra -o o --feat F1.19
+usage feat_id_twenty_seven ok.vtra -o o --feat F1.27
+usage feat_id_twenty_one_digit ok.vtra -o o --feat F1.2
+usage feat_id_twenty_trailing_comma ok.vtra -o o --feat F1.20,
+usage feat_name_pointers_in_capitals ok.vtra -o o --feat POINTERS
+usage feat_name_pointer_singular ok.vtra -o o --feat pointer
+usage feat_name_slices_capitalised ok.vtra -o o --feat Slices
+usage feat_name_sizeof_with_parentheses ok.vtra -o o --feat 'sizeof()'
+usage feat_good_level_one_b_id_then_a_bad_one ok.vtra -o o --feat F1.20,F1.26,F1.30
+accept feat_id_pointers ok.vtra 7 --lang 1 --feat F1.20
+accept feat_id_buffers ok.vtra 7 --lang 1 --feat F1.21
+accept feat_id_arrays ok.vtra 7 --lang 1 --feat F1.22
+accept feat_id_slices ok.vtra 7 --lang 1 --feat F1.23
+accept feat_id_strings ok.vtra 7 --lang 1 --feat F1.24
+accept feat_id_sizeof ok.vtra 7 --lang 1 --feat F1.25
+accept feat_id_foreach ok.vtra 7 --lang 1 --feat F1.26
+accept feat_name_pointers ok.vtra 7 --lang 1 --feat pointers
+accept feat_name_buffers ok.vtra 7 --lang 1 --feat buffers
+accept feat_name_arrays ok.vtra 7 --lang 1 --feat arrays
+accept feat_name_slices ok.vtra 7 --lang 1 --feat slices
+accept feat_name_strings ok.vtra 7 --lang 1 --feat strings
+accept feat_name_sizeof ok.vtra 7 --lang 1 --feat sizeof
+accept feat_name_foreach ok.vtra 7 --lang 1 --feat foreach
+accept feat_all_level_one_b_ids ok.vtra 7 --lang 1 --feat F1.20,F1.21,F1.22,F1.23,F1.24,F1.25,F1.26
+accept feat_all_level_one_b_names ok.vtra 7 --lang 1 --feat pointers,buffers,arrays,slices,strings,sizeof,foreach
+accept feat_ids_and_names_of_both_rungs_mixed ok.vtra 7 --lang 1 --feat F1.01,sized,F1.20,arrays,F1.26,traps
+accept feat_level_one_b_id_without_lang ok.vtra 7 --feat F1.23
+accept feat_level_one_b_name_at_level_zero_is_accepted ok.vtra 7 --lang 0 --feat slices
+accept feat_repeated_level_one_b_id_and_name ok.vtra 7 --lang 1 --feat F1.24,strings,F1.24
+printf '$fn:"main"() -> int64 { $ret $sizeof(int64); }\n' > fs_sizeof.vtra
+printf '$fn:"main"() -> int64 { $var: int64 x <- 5; $var: &int64 p <- &x; $ret *p; }\n' > fs_pointers.vtra
+printf '$fn:"main"() -> int64 {\n    $var: Arr[int64:4] a;\n    a[1] <- 9;\n    $ret a[1];\n}\n' > fs_arrays.vtra
+printf '$buf[int32:4] b;\n$fn:"main"() -> int64 {\n    b[1] <- 3;\n    $ret b[1];\n}\n' > fs_buffers.vtra
+printf '$buf[uint8:8] b;\n$fn:"main"() -> int64 {\n    $var: &[uint8] s <- $slice(b, 3);\n    $ret s.len;\n}\n' > fs_slices.vtra
+printf '$fn:"main"() -> int64 {\n    $var: str s <- "abc";\n    $ret s.len;\n}\n' > fs_strings.vtra
+printf '$fn:"main"() -> int64 {\n    $var: Arr[int64:3] a;\n    $var: int64 n <- 0;\n    $for (x in a) { n <- n + 1; }\n    $ret n;\n}\n' > fs_foreach.vtra
+accept feat_sizeof_on_gives_the_size fs_sizeof.vtra 8 --lang 1 --feat F1.25
+reject feat_sizeof_off_is_an_unknown_keyword fs_sizeof.vtra "[ERR_BOOT_001] unknown \$-keyword (fs_sizeof.vtra:1)" --lang 1 --feat F1.01
+accept feat_pointers_on_dereferences fs_pointers.vtra 5 --lang 1 --feat F1.20
+reject feat_pointers_off_is_the_level_zero_type_error fs_pointers.vtra "[ERR_BOOT_001] expected identifier (fs_pointers.vtra:1)" --lang 1 --feat F1.01
+accept feat_arrays_on_indexes fs_arrays.vtra 9 --lang 1 --feat F1.20,F1.22
+reject feat_arrays_off_leaves_arr_unknown fs_arrays.vtra "[ERR_BOOT_001] unknown type name (fs_arrays.vtra:2)" --lang 1 --feat F1.20
+accept feat_buffers_on_takes_wide_elements fs_buffers.vtra 3 --lang 1 --feat F1.20,F1.21,F1.22,F1.04
+reject feat_buffers_off_wants_bytes fs_buffers.vtra "[ERR_BOOT_001] buffer element type must be uint8 (fs_buffers.vtra:1)" --lang 1 --feat F1.20,F1.22,F1.04
+accept feat_slices_on_makes_a_slice fs_slices.vtra 3 --lang 1 --feat F1.20,F1.23
+reject feat_slices_off_is_an_unknown_keyword fs_slices.vtra "[ERR_BOOT_001] unknown \$-keyword (fs_slices.vtra:3)" --lang 1 --feat F1.20
+accept feat_strings_on_takes_the_type fs_strings.vtra 3 --lang 1 --feat F1.20,F1.23,F1.24
+reject feat_strings_off_leaves_str_unknown fs_strings.vtra "[ERR_BOOT_001] unknown type name (fs_strings.vtra:2)" --lang 1 --feat F1.20,F1.23
+accept feat_foreach_on_iterates fs_foreach.vtra 3 --lang 1 --feat F1.09,F1.20,F1.22,F1.26
+reject feat_foreach_off_keeps_the_range_loop_message fs_foreach.vtra "[ERR_BOOT_001] expected '..' (fs_foreach.vtra:4)" --lang 1 --feat F1.09,F1.20,F1.22
+printf '$fn:"main"() -> int64 {\n    $var: Arr[int64:4] a;\n    $ret a[1:3].len;\n}\n' > fs_slicing.vtra
+accept feat_slicing_with_slices_on fs_slicing.vtra 2 --lang 1 --feat F1.20,F1.22,F1.23
+reject feat_slicing_with_slices_off_is_an_index_error fs_slicing.vtra "[ERR_BOOT_001] expected ']' (fs_slicing.vtra:3)" --lang 1 --feat F1.20,F1.22
 # ---- a pragma without any level option
 accept pragma_alone_selects_level_one pragma.vtra 65
 reject pragma_alone_and_lang_zero_exceeds pragma.vtra "[ERR_BOOT_001] language level pragma exceeds --lang (pragma.vtra:1)" --lang 0
