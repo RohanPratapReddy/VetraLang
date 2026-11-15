@@ -454,6 +454,117 @@ $fn:"patch_b26"(ptr site, ptr target) -> int64 {
 }
 ```
 
+## 2.5 Raw I/O, variadic spill and the RISC-V 64 comparison (freestanding `printf`)
+
+- **NOTE (verification status)**: nothing in this section was assembled or run on the host (the development host is x86-64 Linux and has no AArch64 or RISC-V assembler or emulator). The numbers 63, 64, 56, 57, 93, 94, 222 were compared with `asm-generic/unistd.h` (the table AArch64 and RISC-V 64 share); the sequences are taken from the architecture manuals and mirror the tested x86-64 routines of [`x86_64/4-std-core-file-others.md`](x86_64/4-std-core-file-others.md) sections 5.4, 5.12 and 5.13. Treat every fence as an **unassembled sketch** until a cross assembler is available.
+- **NOTE (RISC-V)**: RISC-V 64 is an extra target of the manifest and is **not in [`targets.md`](targets.md)**; `vetrac` rejects it with `ERR_BOOT_006` under `PENDING CONVENTION (R2-I1-03)` of [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) (section 6.6). The table below is a reference for that future row, not a supported target.
+
+| Item | Linux AArch64 | Linux RISC-V 64 (extra target) | macOS arm64 |
+| :--- | :--- | :--- | :--- |
+| syscall number register | `x8` | `a7` | `x16` (BSD number, no `0x2000000` class) |
+| argument registers | `x0`-`x5` | `a0`-`a5` | `x0`-`x5` |
+| instruction | `svc #0` | `ecall` | `svc #0x80` |
+| result / error | `x0`, `[-4095,-1]` is `-errno` | `a0`, `[-4095,-1]` is `-errno` | `x0`; carry set means `x0` = positive `errno` |
+| registers destroyed | `x0` | `a0` | `x0`, `x1` |
+| `read` / `write` / `close` | 63 / 64 / 57 | 63 / 64 / 57 | 3 / 4 / 6 |
+| open | `openat` 56, `AT_FDCWD = -100` | `openat` 56, `AT_FDCWD = -100` | `open` 5 |
+| `mmap` / `munmap` | 222 / 215 | 222 / 215 | 197 / 73 |
+| `exit` / `exit_group` | 93 / 94 | 93 / 94 | `exit` 1 |
+| open flags | `O_WRONLY 1`, `O_CREAT 0x40`, `O_TRUNC 0x200`, `0x241` | same values | `O_CREAT 0x200`, `O_TRUNC 0x400` |
+| integer argument registers (calls) | `x0`-`x7` | `a0`-`a7` | `x0`-`x7` |
+| variadic integer values | same registers as named arguments; no count register | same; floats travel in integer registers | **always on the stack** (8-byte slots) |
+| stack alignment | 16 bytes, checked by hardware at every `sp`-based access | 16 bytes | 16 bytes |
+| string address | `adrp x1, sym` + `add x1, x1, :lo12:sym` | `la a1, sym` | `adrp x1, sym@PAGE` + `add x1, x1, sym@PAGEOFF` |
+
+Raw read-echo-exit on Linux AArch64 (the textbook sequence is correct as written; `read` returns the byte count that `write` then forwards, errors are not tested here):
+
+```gas
+// Linux AArch64, GNU as syntax. NOT assembled on the host.
+.global _start
+.section .bss
+buf: .skip 64
+.section .text
+_start:
+    mov   x0, #0                  // fd 0
+    adrp  x1, buf
+    add   x1, x1, :lo12:buf
+    mov   x2, #64
+    mov   x8, #63                 // read
+    svc   #0
+    cmp   x0, #0                  // 0 = EOF, negative = -errno: stop before write
+    b.le  1f
+    mov   x2, x0                  // count = bytes read
+    mov   x0, #1
+    adrp  x1, buf
+    add   x1, x1, :lo12:buf
+    mov   x8, #64                 // write
+    svc   #0
+1:  mov   x0, #0
+    mov   x8, #94                 // exit_group (the textbook uses 93: ends only this thread)
+    svc   #0
+```
+
+```gas
+// Linux RISC-V 64 (RV64GC), GNU as syntax. NOT assembled on the host. RISC-V is an extra target, not in targets.md.
+.global _start
+.section .bss
+buf: .skip 64
+.section .text
+_start:
+    li    a0, 0                   # fd 0
+    la    a1, buf
+    li    a2, 64
+    li    a7, 63                  # read
+    ecall
+    blez  a0, 1f                  # 0 = EOF, negative = -errno
+    mv    a2, a0
+    li    a0, 1
+    la    a1, buf
+    li    a7, 64                  # write
+    ecall
+1:  li    a0, 0
+    li    a7, 94                  # exit_group
+    ecall
+```
+
+**One contiguous variadic array.** `vt_dprintf(fd, fmt, ...)` receives `fd` and `fmt` in the first two integer registers, so the variadic integer values start at `x2` (AArch64) or `a2` (RISC-V) and run to `x7`/`a7` (six registers) and then continue on the caller's stack. A frame of exactly 64 bytes (16 for the saved frame record, 48 for the spill) places the spilled registers immediately below the caller's stack arguments, so value `i` is at `16 + 8*i` from the frame base for every `i`, with no register-or-stack branch (the x86-64 System V routine needs that branch because its spill area cannot be contiguous with the overflow area; Win64 is contiguous by the home-space rule). This covers integer and pointer values; `double` values live in `v0`-`v7` (AArch64) and are not part of the seed subset.
+
+```gas
+// Linux AArch64 prologue of vt_dprintf. NOT assembled on the host. The rest of the routine is the tested x86-64 algorithm.
+vt_dprintf:
+    stp   x29, x30, [sp, #-64]!   // frame record (16 bytes) + spill area (48 bytes at sp+16 .. sp+64)
+    mov   x29, sp
+    stp   x2, x3, [sp, #16]
+    stp   x4, x5, [sp, #32]
+    stp   x6, x7, [sp, #48]       // value i = [x29, #16 + 8*i]; i = 6 is the caller's first stack argument at [x29, #64]
+    // ... walk the format with x19 (cursor), x20 (fd), x21 (index), x22 (buffer fill), x23 (bytes produced)
+    ldp   x29, x30, [sp], #64
+    ret
+// macOS arm64: variadic values are already on the stack at [x29, #16] after a 16-byte frame record, so no spill is needed.
+```
+
+```gas
+# Linux RISC-V 64 prologue of vt_dprintf. NOT assembled on the host.
+vt_dprintf:
+    addi  sp, sp, -64
+    sd    ra, 8(sp)
+    sd    s0, 0(sp)
+    mv    s0, sp
+    sd    a2, 16(sp)
+    sd    a3, 24(sp)
+    sd    a4, 32(sp)
+    sd    a5, 40(sp)
+    sd    a6, 48(sp)
+    sd    a7, 56(sp)              # value i = 16 + 8*i (s0); i = 6 is the caller's first stack argument at 64(sp)
+    # ... walk the format with s1.. (cursor, fd, index, buffer fill, bytes produced)
+    ld    ra, 8(sp)
+    ld    s0, 0(sp)
+    addi  sp, sp, 64
+    ret
+```
+
+Corrections to the common textbook examples: (1) the AArch64 libc example is labelled "Apple Silicon" but uses Linux syntax (`:lo12:`, plain `printf`); on macOS the assembler wants `sym@PAGE`/`sym@PAGEOFF`, a leading underscore on `_printf`/`_scanf`, `-lSystem`, and variadic arguments on the stack (`str x1, [sp]` before `bl _printf`), so the Linux listing cannot be assembled for Darwin; (2) the raw AArch64 and RISC-V examples end with `exit` (93), which terminates only the calling thread; Vetra uses `exit_group` (94); (3) the raw examples use the `read` result as the `write` count without testing it, so a failed `read` (`-errno`) becomes a huge unsigned count; the sketches above stop on `<= 0`; (4) the 32-bit x86 libc example calls `printf` with `esp` 4 bytes off 16-byte alignment (entry `esp % 16 == 12`, one `push ebp`, one argument push, then `call`), which modern i386 ABIs forbid (by inspection; it could not be run, no 32-bit C runtime on the host).
+
 ---
 
 # 3. RING-0 `__pipeline__` ATOMIC DISPATCH (STAGE 2+)

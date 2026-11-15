@@ -15,6 +15,7 @@
 6. Python `io` hierarchy, `mmap`, `selectors`, buffered I/O, C `FILE` parity, Java NIO mapping (`$std::io::buffered`)
 7. Export declarations (`$export`) & worked examples
 8. Extended API reference: seeker/buffered signatures (8.1), contracts (8.2), error model (8.3), thread-safety & platform notes (8.4), parity (8.5), migration (8.6), tests (8.7)
+9. Freestanding (no-libc) I/O over raw system calls: layering (9.1), syscall ABI and number tables for x86-64, AArch64, RISC-V 64, x86-32, macOS, Windows (9.2), write and read paths (9.3), per-architecture call sequences (9.4), relation to libc interop (9.5)
 
 
 ---
@@ -50,6 +51,7 @@ The `$std::io` library provides ultra-low latency, non-blocking asynchronous I/O
 | :--- | :--- |
 | paths, open modes, metadata, directories, file locks, NVMe passthrough, atomic replace | [`std-fs-library.md`](std-fs-library.md) |
 | formatting machinery (`$format`, `{}` specs) used by `println`/`printf` | [`std-strings-and-format-library.md`](std-strings-and-format-library.md) |
+| raw system-call transport, libc-free write/read paths, per-OS ABI tables (section 9 here) and the libc-free `printf` engine | section 9 here; [`std-strings-and-format-library.md`](std-strings-and-format-library.md) section 9 |
 | C++-style `ostream`/`istream` objects, manipulators, `streambuf` | [`std-streams-library.md`](std-streams-library.md) |
 | compression/archive streams layered on `Reader`/`Writer` | [`std-compress-library.md`](std-compress-library.md) |
 | sockets, TLS streams | `std/net`, `std/crypto` libraries |
@@ -861,3 +863,120 @@ This table states what each C stdio function becomes when the `$std::io` layer r
 | `"wx"` / `"w+x"` (C11 exclusive) | the `"w"` / `"w+"` flags plus `O_EXCL` | `0x2C1` / `0x2C2` |
 
 Other Linux ports (MIPS, Alpha, SPARC, PA-RISC) use different numeric values for some of these bits, so the lowering looks the flags up in a per-target table. Buffer defaults of this specification (64 KiB when redirected, line-buffered on a TTY, `stderr` unbuffered; Section 2.1) differ from glibc's block size (the `st_blksize` of the file, typically 4096), so a trace comparison must set the buffer size explicitly.
+
+---
+
+# 9. FREESTANDING (NO-LIBC) I/O OVER RAW SYSTEM CALLS (`$std::io` BOTTOM LAYER)
+
+- **NOTE**: this section specifies how the stream layer of this library bottoms out with **no C library**: the `$bootstrap` profile (Stage 0/1, where `vetra check` forbids libc symbols), static executables and any program that links no `$extern` C runtime. The same API (`Writer`, `Reader`, `BufWriter`, `printf`, `println`) sits on top; only the transport differs. The formatted-output engine that feeds it is specified in [`std-strings-and-format-library.md`](std-strings-and-format-library.md) section 9; the C-ABI bridge for the opposite case (calling a real `printf`) is [`std-clib-library.md`](std-clib-library.md) (sections 7.5 and 9) and is summarised in 9.5.
+- **NOTE**: no new error code is introduced. A raw failure is the `Errc` carried by `IoError` (section 8.3); the seed carrier is a negative `int64` (`-errno`, `Errc` band `E13000 + errno`); every code named here (`Errc::Interrupted` 4, `IoError` 5, `BadFileDescriptor` 9, `IsADirectory` 21, `InvalidArgument` 22, `FileTooLarge` 27, `NoSpaceOnDevice` 28, `BrokenPipe` 32, `ValueTooLarge` 75) already exists in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) section 4.1.
+- **NOTE (verification status)**: the Linux x86-64, x86-32 and `asm-generic` numbers below were compared with the kernel UAPI headers on the build host (`asm/unistd_64.h`, `asm/unistd_32.h`, `asm-generic/unistd.h`); the x86-64 sequences and the x86-32 `int 0x80` write-and-exit sequence were assembled and executed there (tested snippets: [`../../vetra/x86_64/4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) sections 5.4, 5.5, 5.12, 5.13). AArch64, RISC-V 64, macOS and Windows rows were **not assembled on the host** (no cross assembler, no such OS): they are taken from the kernel/ABI documents and cross-checked against each other, and the AArch64/RISC-V encodings are in [`../../vetra/vetra-bootstrap-arch-aarch64.md`](../../vetra/vetra-bootstrap-arch-aarch64.md) section 2.5. RISC-V 64 is an extra target of the manifest, **not in `targets.md`**; its lowering stays under `PENDING CONVENTION (R2-I1-03)` of the scaffolding document.
+
+## 9.1 Layering of the freestanding stack
+
+| Layer | Contract | Freestanding realisation |
+| :-: | :--- | :--- |
+| L0 | one kernel call, no retry, no buffer | `$sys_read`/`$sys_write`/`$sys_open`/`$sys_close`/`$sys_mmap`/`$sys_exit` (master document 16.1); result is a count or `-errno` |
+| L1 | `Reader.read`/`Writer.write`: short counts allowed, `EINTR` surfaces as `IoCause::Interrupted` | L0 plus translation of `-errno` into `IoError` |
+| L2 | `read_exact`, `write_all`, `read_to_end`: retry `EINTR`, loop short counts, `IoCause::WriteZero` when a non-empty write returns 0 | the loops of 9.3 |
+| L3 | `BufWriter`/`BufReader` with `BufferMode` | one fixed buffer (seed: 256 bytes on the stack; Stage 2: 64 KiB in `$vmem.$tier2_dram`) |
+| L4 | formatted output: spill variadics, walk the format, convert, pad | engine of the format library section 9, rendering into an L3 writer or an in-memory sink |
+| L5 | C-parity names: `printf`, `fprintf`, `dprintf`, `puts`, `putchar`, `CFile` | thin wrappers; `dprintf(fd, ...)` is the natural seed entry because it needs no `FILE` object |
+
+The seed implements L0-L2 and a one-buffer L3/L4 fused (the tested x86-64 `vt_dprintf`); `AsyncIoRing` (section 4) replaces L0 from Stage 2 without changing L1-L5 (ASYNC class, section 1.1).
+
+## 9.2 Raw system-call ABI and number tables
+
+| Target | Number in | Arguments | Instruction | Result | Error convention | Registers destroyed |
+| :--- | :-: | :--- | :-: | :-: | :--- | :--- |
+| Linux x86-64 | `rax` | `rdi, rsi, rdx, r10, r8, r9` | `syscall` | `rax` | `rax` in `[-4095,-1]` is `-errno` | `rcx`, `r11` (and `rax`) |
+| Linux AArch64 | `x8` | `x0`-`x5` | `svc #0` | `x0` | `x0` in `[-4095,-1]` is `-errno` | `x0` only |
+| Linux RISC-V 64 (extra target) | `a7` | `a0`-`a5` | `ecall` | `a0` | `a0` in `[-4095,-1]` is `-errno` | `a0` only |
+| Linux x86 32-bit (legacy, not a Vetra target) | `eax` | `ebx, ecx, edx, esi, edi, ebp` | `int 0x80` | `eax` | `eax` in `[-4095,-1]` is `-errno` | `eax` only |
+| macOS x86-64 | `rax` = `0x2000000` or BSD number | `rdi, rsi, rdx, r10, r8, r9` | `syscall` | `rax` | carry flag set, `rax` = positive `errno` | `rcx`, `r11` |
+| macOS arm64 | `x16` = BSD number (no class prefix) | `x0`-`x5` | `svc #0x80` | `x0` | carry flag set, `x0` = positive `errno` | `x0`, `x1` |
+| Windows x64 | none (numbers change per build) | `kernel32` imports, Microsoft x64 ABI | `call [__imp_...]` | `rax` | zero/`INVALID_HANDLE_VALUE`, cause from `GetLastError` | volatile set `rax, rcx, rdx, r8-r11`, `xmm0-5` |
+
+| Service | Linux x86-64 | Linux AArch64 and RISC-V 64 | Linux x86-32 | macOS x86-64 (add `0x2000000`) | macOS arm64 | Windows x64 |
+| :--- | :-: | :-: | :-: | :-: | :-: | :--- |
+| `read` | 0 | 63 | 3 | 3 | 3 | `ReadFile` |
+| `write` | 1 | 64 | 4 | 4 | 4 | `WriteFile` |
+| open | `openat` 257 (`open` 2 exists) | `openat` 56 (no `open`) | `openat` 295 (`open` 5) | `open` 5 | `open` 5 | `CreateFileW` |
+| `close` | 3 | 57 | 6 | 6 | 6 | `CloseHandle` |
+| `lseek` | 8 | 62 | 19 (`_llseek` 140 for 64-bit offsets) | 199 | 199 | `SetFilePointerEx` |
+| `mmap` | 9 | 222 | `mmap2` 192 (offset in 4096-byte pages; old `mmap` 90 takes a struct pointer) | 197 | 197 | `VirtualAlloc` |
+| `munmap` | 11 | 215 | 91 | 73 | 73 | `VirtualFree` |
+| `exit` (calling thread only) | 60 | 93 | 1 | 1 | 1 | n/a |
+| `exit_group` / process exit | 231 | 94 | 252 | `exit` 1 (no thread-group call) | `exit` 1 | `ExitProcess` |
+| `writev` | 20 | 66 | 146 | 121 | 121 | `WriteFileGather` |
+
+- **Flag and constant values** (`openat`): `O_RDONLY 0`, `O_WRONLY 1`, `O_RDWR 2`; Linux `O_CREAT 0x40`, `O_EXCL 0x80`, `O_TRUNC 0x200`, `O_APPEND 0x400`, `O_CLOEXEC 0x80000` and `AT_FDCWD = -100` are identical on x86-64, x86-32, AArch64 and RISC-V; macOS has `O_CREAT 0x200`, `O_TRUNC 0x400`, `O_EXCL 0x800`, `O_CLOEXEC 0x1000000` and `AT_FDCWD = -2`. Anonymous mappings: Linux `MAP_PRIVATE|MAP_ANONYMOUS = 0x22`, macOS `MAP_PRIVATE|MAP_ANON = 0x1002`, with `PROT_READ|PROT_WRITE = 3` everywhere. A file created with `0x241` (`O_WRONLY|O_CREAT|O_TRUNC`) and mode `0644` is `0x1A4`.
+- **Windows calls** (each call reserves the 32-byte shadow space): `GetStdHandle(-10 / -11 / -12)` for stdin/stdout/stderr; `WriteFile(h, buf, n32, &written, NULL)` and `ReadFile(h, buf, n32, &read, NULL)` have five arguments, the fifth at `[rsp+32]`; `CreateFileW(path16, access, share, NULL, disposition, attributes, NULL)` has seven, arguments 5-7 at `[rsp+32]`, `[rsp+40]`, `[rsp+48]`; the count is a 32-bit `DWORD` (a 64-bit length is split like the `0x7FFFF000` rule of section 8.2); the `W` entry points need UTF-16 (`MultiByteToWideChar` with `CP_UTF8` 65001), so paths are transcoded at the boundary and never injected with `\r\n`.
+- **Standard handles**: fds 0, 1, 2 on every POSIX target; on Windows the `HANDLE` is obtained once and cached; a console handle needs `WriteConsoleW` (UTF-16) while a redirected handle accepts `WriteFile` bytes (section 8.4).
+- **macOS** raw numbers are stable in practice but not guaranteed; the Stage-1+ default for anything beyond the six intrinsics is the `libSystem` import (arch document of AArch64, section 2.1).
+
+## 9.3 Write and read paths
+
+| Rule | Behaviour | Error mapping |
+| :--- | :--- | :--- |
+| Short write | loop with the advanced pointer until the requested count is written | none |
+| `EINTR` | retry the same call (the count did not advance) | `Errc::Interrupted` only from a raw `Writer.write` |
+| Zero return for a non-empty buffer | stop, do not spin | `IoCause::WriteZero`; the seed carrier is `-5` (`Errc::IoError`) |
+| Other `-errno` | stop; keep the first error, drop later bytes (sticky) | `IoError { cause: Os, errc }`; surfaced at the next `flush` (section 1.1) |
+| `EPIPE` | `SIGPIPE` is ignored (section 8.4), the call fails | `Errc::BrokenPipe` |
+| Count above `0x7FFFF000` | split into chunks (Linux limit) | none |
+| Read | loop until `0` (EOF); a short read is not EOF | `IoCause::UnexpectedEof` only from `read_exact`; seed `-27` (`Errc::FileTooLarge`) when input remains after a full buffer |
+| Default buffering | `Stdout` `BlockBuffered` (no `isatty` in the seed: `ioctl(TCGETS = 0x5401)` is Stage 2), `Stderr` `Unbuffered` | none |
+
+```vetra
+# Vetra-0 dialect (master document 2.1): L2 write_all over the L0 intrinsic. Result: bytes written, or -errno.
+$fn:"write_all"(int64 fd, ptr data, int64 len) -> int64 {
+    $var: int64 left <- len;
+    $var: ptr cur <- data;
+    $while (left > 0) {
+        $var: int64 n <- $sys_write(fd, cur, left);
+        $if (n == -4) { $continue; }                    # Errc::Interrupted: retry unchanged
+        $if (n < 0) { $ret n; }                         # any other -errno ends the loop
+        $if (n == 0) { $ret -5; }                       # stuck writer: IoCause::WriteZero (carrier Errc::IoError)
+        cur <- cur + n;
+        left <- left - n;
+    }
+    $ret len;
+}
+```
+
+```vetra
+# Language-1 form of the same rule on top of the L1 interface (section 3); `BufWriter` owns the buffer of L3.
+$async $fn:"write_line_stderr"(&mut Writer err, str text) -> Result[void, IoError] {
+    err.write_all(text.as_bytes()).await?;               # loops short writes, retries EINTR, WriteZero on a stuck writer
+    err.write_all(b"\n").await?;
+    $ret Ok(());
+}
+```
+
+## 9.4 What each architecture needs around the call
+
+| Item | x86-64 (tested) | AArch64 | RISC-V 64 (extra target) |
+| :--- | :--- | :--- | :--- |
+| entry stack | `rsp` -> `argc`; no `ret` address | `sp` -> `argc` | `sp` -> `argc` |
+| stack alignment at an internal call | 16 bytes before `call` | 16 bytes always (`sp` is checked by hardware) | 16 bytes |
+| string address | `lea rsi, [rip + sym]` | `adrp x1, sym` + `add x1, x1, :lo12:sym` | `la a1, sym` (auipc + addi pair) |
+| write of `n` bytes at `p` to fd | `mov eax,1 ; syscall` | `mov x8,#64 ; svc #0` | `li a7,64 ; ecall` |
+| process exit | `mov eax,231 ; syscall` | `mov x8,#94 ; svc #0` | `li a7,94 ; ecall` |
+| register that survives the call | all but `rax`, `rcx`, `r11` | all but `x0` | all but `a0` |
+
+The AArch64 and RISC-V rows are **not assembled on the host**; the unassembled sequences are in the AArch64 architecture document section 2.5.
+
+## 9.5 Relation to libc interop (`$extern: "C"`)
+
+A program that links the C runtime can reach a real `printf`; the freestanding stack above does not call it. The two worlds meet only at an `$extern` thunk (clib section 7.5), whose rules are summarised here so that the thunk and the freestanding engine agree on variadic arguments:
+
+| Rule | System V (Linux, macOS x86-64) | Win64 | AAPCS64 Linux | Apple arm64 | RISC-V LP64D |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| integer argument registers | `rdi rsi rdx rcx r8 r9` | `rcx rdx r8 r9` | `x0`-`x7` | `x0`-`x7` (named only) | `a0`-`a7` |
+| variadic value registers | integers as above, doubles in `xmm0`-`xmm7`, **`al` = number of vector registers used** (an upper bound `<= 8`) | doubles must be **duplicated** into the integer register of the same position; no count register | same registers as a non-variadic call | **all variadic values on the stack** (8-byte slots) | integers and doubles both in `a0`-`a7` (floats travel in integer registers) |
+| stack at the `call` | 16-byte aligned (`rsp % 16 == 8` on entry) | 16-byte aligned, **32-byte shadow space** always reserved | 16-byte aligned | 16-byte aligned | 16-byte aligned |
+| `va_list` shape | struct `{gp_offset, fp_offset, overflow_arg_area, reg_save_area}`: two areas | `char *` into one contiguous array (home space + stack) | 5-field struct (`stack, gr_top, vr_top, gr_offs, vr_offs`) | `char *` into the stack | `void *` into one contiguous array |
+| callee spill | prologue stores `rdi`-`r9` and (when `al != 0`) `xmm0`-`xmm7` into the 176-byte register save area | stores `rcx rdx r8 r9` into the home space, which makes arguments contiguous with the stack | stores `x0`-`x7` and `q0`-`q7` | none (already on the stack) | stores `a0`-`a7` below the stack arguments, contiguous |
+
+Consequence for the freestanding engine: on Win64, Apple arm64 and RISC-V the fixed-index walk is one contiguous array; on System V and AAPCS64 it is a register save area followed by an overflow area, so the tested x86-64 engine switches from the spill slot to `[rbp + 16]` at the fifth variadic value. A thunk that calls a foreign variadic function sets `al` (System V) or mirrors the double (Win64) itself; Vetra code never writes these registers. `Errc` mapping of a foreign `errno` follows clib section 9; no code is added here.

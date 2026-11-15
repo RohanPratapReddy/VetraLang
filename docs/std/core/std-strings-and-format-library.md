@@ -15,6 +15,7 @@
 6. State machine
 7. Export & usage
 8. Extended reference: edge cases (8.1), errors (8.2), thread-safety & parity (8.3), migration (8.4), tests (8.5)
+9. Freestanding formatted-output engine (`printf` without libc): pipeline (9.1), conversions and the seed subset (9.2), why `%d` is 32 bit (9.3), return value and error semantics (9.4)
 
 ---
 
@@ -570,3 +571,97 @@ $bench: "string_find_two_way_1mib"(iterations: 100, warmup: 5) {
 ```
 
 Additional guidance: fuzz `from_utf8`, `from_chars_*`, `vformat` and `sscan` with arbitrary bytes (no panics, no OOB, `Err` or valid result only); run the Ryu/Eisel-Lemire parity test against a bignum reference for `10^6` random bit patterns per float width; differential-test `String` against a `Vector[u8]` oracle for random edit scripts (insert/erase/replace at valid boundaries) including SSO transitions at `23 <-> 24` bytes.
+
+---
+
+# 9. FREESTANDING FORMATTED-OUTPUT ENGINE (`printf` WITHOUT LIBC)
+
+- **NOTE**: this section fixes the design of the engine that renders the `printf` family (5.1.1) when no C library exists: it is the engine under `printf`/`fprintf`/`dprintf`/`snprintf` in the `$bootstrap` profile and the reference behaviour that the full engine (`{}` mini-language, floats, `%a`) must reproduce for the C `%` subset. Its transport (raw `write`, buffering, per-architecture system calls) is [`std-io-library.md`](std-io-library.md) section 9. The x86-64 realisation is a tested routine, `vt_dprintf`, in [`../../vetra/x86_64/4-std-core-file-others.md`](../../vetra/x86_64/4-std-core-file-others.md) section 5.12 (assembled, run, and compared byte for byte and by returned count with the coreutils `printf` command and the C library `snprintf`: results in its section 6). The AArch64 and RISC-V 64 variadic-spill rules are tables in [`../../vetra/vetra-bootstrap-arch-aarch64.md`](../../vetra/vetra-bootstrap-arch-aarch64.md) section 2.5 and were **not assembled on the host**.
+- **NOTE**: no new error code: every outcome below reuses `StrError` (section 8.2), the `Errc` values of `std-errors-and-exceptions-library.md` section 4.1 and `IoError`/`IoCause` (io section 8.3).
+
+## 9.1 Pipeline
+
+| Stage | Work | Data it uses | Fails with |
+| :-: | :--- | :--- | :--- |
+| 1 spill | place every variadic value into one indexable array (registers spilled, stack arguments after them; layouts per ABI in io 9.5) | `VaArgs { pack_ptr, count }` (io 2.3) | none |
+| 2 walk | copy literal bytes to the sink; on `%` parse one specification | format cursor | none |
+| 3 parse | flags, width (`*`), `.precision`, length class, conversion | `PrintfFormatSpec` (5), `parse_printf_spec` | `ERR_STR_006` (malformed, `%n`) |
+| 4 fetch | take the next value; width/precision `*` consume an `int` first | argument index against `VaArgs.count` | `ERR_STR_010` (too few), `ERR_STR_011` (class mismatch) when the pack is typed |
+| 5 convert | integer to digits (`to_chars_int` rules: unsigned magnitude, base 10/16/8, upper/lower), string to bytes with precision truncation, character to one byte | charconv (4.1) | none (a stack digit buffer of 24 bytes holds 64-bit values: 20 decimal digits, 16 hex digits) |
+| 6 pad | width minus content, left or right, spaces or zeros (zeros after the sign or `0x`) | `FormatSpec` fill rules | none |
+| 7 emit | append to the sink: an `L3` buffer flushed through `write_all` (io 9.3) or a memory sink (`snprintf`) | sink | latched `IoError` / `ERR_STR_002` for a full memory sink |
+| 8 return | bytes produced, even for a truncated `snprintf` (would-be length) | counter | see 9.4 |
+
+The walker never reads an argument it was not given when the pack is typed: stage 4 compares the index with `count`. A raw register-based seed engine has no count (the C ABI carries none), so a format with more conversions than values reads whatever the caller left in the registers or on the stack; `vetrac` therefore lowers every call in the `$bootstrap` profile through the typed pack and only the foreign (`$extern`) path stays unchecked.
+
+## 9.2 Conversions and the seed subset
+
+| Spec | Value consumed | Output | Seed subset (tested) |
+| :--- | :--- | :--- | :-: |
+| `%d` `%i` | `int` (32 bit) without a length class, 64 bit with `l ll z j t` | optional `-`, decimal; the magnitude is formed as an unsigned negate so `INT_MIN` and `i64::MIN` print correctly | yes |
+| `%u` | unsigned of the same width | decimal | yes |
+| `%x` `%X` | unsigned of the same width | hex digits, lowercase or uppercase, no prefix | yes |
+| `%o` | unsigned | octal | no (full engine) |
+| `%c` | `int`, low byte | one byte, no UTF-8 encoding (a `char32` goes through `{}`) | yes |
+| `%s` | pointer to NUL-terminated bytes (FFI) or `str` | bytes up to NUL or precision; a null pointer prints `(null)` (empty when precision is 0..5) | yes |
+| `%p` | pointer | `0x` and lowercase hex; a null pointer prints `(nil)` | yes |
+| `%%` | none | one `%` | yes |
+| `%f %F %e %E %g %G %a %A` | `f64` | via `to_chars_float` (Ryu for the shortest form, exact digit generation for a precision) | no (needs no x87; Stage 2) |
+| `%n` | any | rejected | rejected |
+
+| Modifier | Rule | Seed subset |
+| :--- | :--- | :-: |
+| `-` | left-justify; overrides `0` | yes |
+| `0` | zero fill after the sign or `0x`; ignored for `%s`, `%c` and with `-` | yes |
+| `+`, space, `#` | sign / alternate form | no: rejected (`ERR_STR_006` / `-22`) |
+| width | decimal, `*` takes an `int` (a negative `*` value means `-` and its magnitude); the seed caps a literal width at 65535 to bound the padding loop | digits only |
+| precision | `%s`: maximum bytes; integers: minimum digits (and `0` flag ignored); floats: digits | `%s` only; on integers rejected |
+| `hh h l ll z j t L` | length classes; `l ll z j t` select 64 bit | `l ll z j t` |
+
+## 9.3 Why `%d` is 32 bit
+
+The variadic ABI promotes `char` and `short` to `int` and passes `int` in a full register whose upper half is unspecified: reading `%d` as 64 bit would print garbage for a negative `int` in a register that was filled by a 32-bit move. The engine therefore sign-extends the low 32 bits (`movsxd` on x86-64) unless a 64-bit length class is present, and `%u`/`%x` zero-extend them. A textbook mini-printf that always reads 64 bits is correct only when every caller passes `long`.
+
+## 9.4 Return value and error semantics
+
+| Outcome | Return (C-parity `i32` form; seed `int64`) | Carried condition | Notes |
+| :--- | :--- | :--- | :--- |
+| success | number of bytes produced (not counting a terminator) | none | equals the length of the output, so `format_to_n` / `snprintf` report the would-be length |
+| count exceeds `i32::MAX` | `-75` | `Errc::ValueTooLarge` | C `EOVERFLOW` rule |
+| malformed or unsupported specification (literal format) | compile error | `ERR_STR_006` | a literal is checked at compile time (io 2.3) |
+| malformed specification (dynamic format, `vformat`) | `Err(ERR_STR_006)` | `StrError` | the call is not partially emitted in the full engine |
+| malformed specification (`i32` entry, seed) | `-22` after the bytes before the specification were written | `Errc::InvalidArgument` with `IoCause::InvalidInput` (io 8.3) | the tested `vt_dprintf` returns `-22` for `%y`, a trailing `%`, `%.3d`, `%+d` |
+| too few or mistyped arguments (typed pack) | `Err(ERR_STR_010)` / `Err(ERR_STR_011)` | `StrError` | not detectable on the raw C ABI |
+| memory sink too small | would-be length, `truncated = true` | `ERR_STR_002` flag | `format_to_n` never splits a code point |
+| first failed `write` (`ENOSPC`, `EPIPE`, `EBADF`, ...) | that `-errno`; later output is dropped | `IoError { cause: Os, errc }` | tested: `/dev/full` returns `-28`, a closed stdout `-9` |
+| zero-byte write for a non-empty buffer | `-5` | `IoCause::WriteZero` (carrier `Errc::IoError`) | loop must not spin |
+
+> **PENDING CONVENTION (R4-IO-01)**: io section 2.3 declares `printf -> i32` and `fprintf -> i32` without saying how a failure is reported. The seed and this section use the C carrier (a negative `-errno` as the `i32`/`int64`). Proposal: keep it for the C-parity names only; the `Result[u64, IoError]` forms (`Writer.write_fmt`, `print`) are the checked API, and the `i32` value converts into an `IoError` through `Errc` (`error_code = -value`). Until the owner decides, new code must call `write_fmt`.
+
+> **PENDING CONVENTION (R4-IO-02)**: the freestanding engine in the `$bootstrap` profile omits `%o`, the `+`/space/`#` flags, integer precision, `*` width and every floating-point conversion (they need `to_chars_float` or an `$extern`-free big-integer path that is Stage 2). The full engine must implement them with identical output to the C library; decide whether an unsupported specification in the seed profile is `ERR_STR_006` at compile time (proposed, since a literal format is visible to `vetrac`) or a run-time `-22` (what the tested assembly does for a dynamic format).
+
+```vetra
+# Language-1 walker over the typed pack (stages 2-8): COMPUTE into a memory sink; an I/O sink drains it with write_all.
+$fn:"render_printf"(&mut String out, str fmt, VaArgs ap) -> Result[u64, StrError] {
+    $var: u64 produced <- 0u;
+    $var: u32 arg_index <- 0u32;
+    $var: StringView rest <- StringView::from_str(fmt);
+    $while (!rest.empty()) {
+        $var: u64 pct <- rest.find("%", 0u);                                          # npos when no specification remains
+        $if (pct == npos) { out.push_str(rest); produced <- produced + rest.len(); $break; }
+        out.push_str(rest.substr(0u, pct)?);                                            # stage 2: literal run
+        produced <- produced + pct;
+        $var: Tuple[PrintfFormatSpec, u64] parsed <- parse_printf_spec_prefix(rest.substr(pct + 1u, rest.len() - pct - 1u)?)?;   # stage 3 (ERR_STR_006)
+        $if (parsed.0.conv_spec == '%' as char8) { out.push_str("%"); produced <- produced + 1u; }
+        $else {
+            $if (arg_index >= ap.count) { $ret Err(StrError::ERR_STR_010); }            # stage 4
+            produced <- produced + render_one(out, parsed.0, ap, arg_index)?;           # stages 5-7
+            arg_index <- arg_index + 1u32;
+        }
+        rest <- rest.substr(pct + 1u + parsed.1, rest.len() - pct - 1u - parsed.1)?;
+    }
+    $ret Ok(produced);                                                                        # stage 8
+}
+```
+
+> **PENDING CONVENTION (R4-IO-03)**: the walker uses two helpers that the library does not yet specify, `parse_printf_spec_prefix(StringView) -> Result[Tuple[PrintfFormatSpec, u64], StrError]` (a prefix form of `parse_printf_spec` that also returns the consumed length) and `render_one(...)`. Proposal: add both to 5 as the formal split of `vformat` for the C subset; the seed assembly implements their union.

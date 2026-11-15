@@ -755,17 +755,19 @@ Hashing is FNV-1a 64 (Section 15.4); the symbol table is open-addressed with lin
 
 ## 16.1 `$sys_*` lowering matrix
 
-| Intrinsic | Linux x86-64 (`syscall`; `RAX`=nr; args `RDI,RSI,RDX,R10,R8,R9`) | Linux AArch64 (`svc #0`; `X8`=nr; args `X0-X5`) | macOS arm64 (`svc #0x80`; `X16`=nr) | Windows x64 (kernel32) |
-| :--- | :--- | :--- | :--- | :--- |
-| `$sys_open(path, flags, mode)` | `openat` 257 (`AT_FDCWD=-100`) | `openat` 56 (`AT_FDCWD=-100`) | `open` 5 (libSystem `_open` in practice) | `CreateFileA` (`GENERIC_READ 0x80000000` / `GENERIC_WRITE 0x40000000`, `OPEN_EXISTING 3` / `CREATE_ALWAYS 2`, `FILE_ATTRIBUTE_NORMAL 0x80`) |
-| `$sys_read(fd, p, n)` | `read` 0 | `read` 63 | `read` 3 | `ReadFile` |
-| `$sys_write(fd, p, n)` | `write` 1 | `write` 64 | `write` 4 | `WriteFile` (stdout/stderr from `GetStdHandle(-11/-12)`) |
-| `$sys_close(fd)` | `close` 3 | `close` 57 | `close` 6 | `CloseHandle` |
-| `$sys_mmap(len)` | `mmap` 9 (`PROT_READ|PROT_WRITE`=3, `MAP_PRIVATE|MAP_ANONYMOUS`=`0x22`) | `mmap` 222 (same flag values) | `mmap` 197 (`MAP_ANON=0x1000`, so flags `0x1002`) | `VirtualAlloc(NULL, len, 0x3000, 0x04)` |
-| `$sys_exit(code)` | `exit_group` 231 | `exit_group` 94 | `exit` 1 | `ExitProcess` |
-| error convention | `RAX` in `[-4095,-1]` = `-errno` | `X0` in `[-4095,-1]` = `-errno` | carry flag set, `X0` = errno | `0`/`INVALID_HANDLE_VALUE`, `GetLastError` (not used by Stage 0) |
+| Intrinsic | Linux x86-64 (`syscall`; `RAX`=nr; args `RDI,RSI,RDX,R10,R8,R9`) | Linux AArch64 (`svc #0`; `X8`=nr; args `X0-X5`) | macOS arm64 (`svc #0x80`; `X16`=nr) | Windows x64 (kernel32) | Linux RISC-V 64 (extra target, not in `targets.md`; not assembled on the host) | Linux x86-32 (legacy, not a target) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `$sys_open(path, flags, mode)` | `openat` 257 (`AT_FDCWD=-100`) | `openat` 56 (`AT_FDCWD=-100`) | `open` 5 (libSystem `_open` in practice) | `CreateFileA` (`GENERIC_READ 0x80000000` / `GENERIC_WRITE 0x40000000`, `OPEN_EXISTING 3` / `CREATE_ALWAYS 2`, `FILE_ATTRIBUTE_NORMAL 0x80`) | `openat` 56 (`ecall`, `a7`=nr, `AT_FDCWD=-100`) | `openat` 295 (`int 0x80`, `eax`=nr; args `ebx,ecx,edx,esi`; `open` 5 also exists) |
+| `$sys_read(fd, p, n)` | `read` 0 | `read` 63 | `read` 3 | `ReadFile` | `read` 63 | `read` 3 |
+| `$sys_write(fd, p, n)` | `write` 1 | `write` 64 | `write` 4 | `WriteFile` (stdout/stderr from `GetStdHandle(-11/-12)`) | `write` 64 | `write` 4 |
+| `$sys_close(fd)` | `close` 3 | `close` 57 | `close` 6 | `CloseHandle` | `close` 57 | `close` 6 |
+| `$sys_mmap(len)` | `mmap` 9 (`PROT_READ|PROT_WRITE`=3, `MAP_PRIVATE|MAP_ANONYMOUS`=`0x22`) | `mmap` 222 (same flag values) | `mmap` 197 (`MAP_ANON=0x1000`, so flags `0x1002`) | `VirtualAlloc(NULL, len, 0x3000, 0x04)` | `mmap` 222 (same flag values) | `mmap2` 192 (6 args in `ebx,ecx,edx,esi,edi,ebp`, offset in 4096-byte pages; `mmap` 90 takes a struct pointer) |
+| `$sys_exit(code)` | `exit_group` 231 | `exit_group` 94 | `exit` 1 | `ExitProcess` | `exit_group` 94 | `exit_group` 252 |
+| error convention | `RAX` in `[-4095,-1]` = `-errno` | `X0` in `[-4095,-1]` = `-errno` | carry flag set, `X0` = errno | `0`/`INVALID_HANDLE_VALUE`, `GetLastError` (not used by Stage 0) | `a0` in `[-4095,-1]` = `-errno` | `eax` in `[-4095,-1]` = `-errno` |
 
-Linux open flags (identical values on both architectures): `O_WRONLY 0x1`, `O_CREAT 0x40`, `O_EXCL 0x80`, `O_TRUNC 0x200`. AArch64 Linux has **no** `open`, `fork`, `dup2`-class legacy calls (only the `asm-generic` set), which is why `$sys_open` is defined as `openat(AT_FDCWD, ...)` everywhere. Additional numbers used after Stage 0: x86-64 `fchmod 91`, `munmap 11`, `mprotect 10`, `clone 56`, `futex 202`, `getrandom 318`; AArch64 `fchmod 52`, `munmap 215`, `mprotect 226`, `clone 220`, `futex 98`, `getrandom 278`; both `io_uring_setup/enter/register = 425/426/427` (unified numbering for syscalls added after 2019).
+The two added columns were checked against the kernel UAPI headers on the build host (`asm/unistd_32.h`, `asm-generic/unistd.h`, which RISC-V 64 shares with AArch64); the RISC-V 64 column is **not assembled on the host** (no cross assembler), and RISC-V stays an extra manifest target whose lowering is `PENDING CONVENTION (R2-I1-03)` in the scaffolding document. Register, instruction and variadic-argument tables per architecture are in [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) section 2.5 and, for the libc-free `printf`, [`../std/core/std-io-library.md`](../std/core/std-io-library.md) section 9 and [`../std/core/std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) section 9.
+
+Linux open flags (identical values on x86-64, AArch64, RISC-V 64 and x86-32): `O_WRONLY 0x1`, `O_CREAT 0x40`, `O_EXCL 0x80`, `O_TRUNC 0x200`. AArch64 Linux has **no** `open`, `fork`, `dup2`-class legacy calls (only the `asm-generic` set), which is why `$sys_open` is defined as `openat(AT_FDCWD, ...)` everywhere. Additional numbers used after Stage 0: x86-64 `fchmod 91`, `munmap 11`, `mprotect 10`, `clone 56`, `futex 202`, `getrandom 318`; AArch64 `fchmod 52`, `munmap 215`, `mprotect 226`, `clone 220`, `futex 98`, `getrandom 278`; both `io_uring_setup/enter/register = 425/426/427` (unified numbering for syscalls added after 2019).
 
 ### 16.1.1 AArch64 operator lowering used by Stage 0 (A64 encodings, verified against the Arm ARM)
 
