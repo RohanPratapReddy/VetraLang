@@ -1,7 +1,7 @@
 # INVERSE Z-TRANSFORM TREE CONTAINER — `InvZTransformTree` (`$std::tree::inv_z_transform`) : A FROZEN, ASYNC-ACCESSIBLE CONTOUR / RESIDUE / LAURENT TREE OVER `inv-z-transforms.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::inv_z_transform` of the **`std-graph-tree`** package (`$default` scope), inverse counterpart to `$std::tree::z_transform`.
-- **NOTE**: Its leaves are **exactly the 843 entries** of [`inv-z-transforms.md`](./inv-z-transforms.md) (627 table rows + 216 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1002 entries** of [`inv-z-transforms.md`](./inv-z-transforms.md) (627 table rows + 375 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a z-domain transform `X(z)` and annular ROC `r_1 < |z| < r_2`, w
 
 ```mermaid
 flowchart LR
-    CAT["inv-z-transforms.md<br/>(843 entries)"] --> BLD["InvZTransformTreeBuilder"] --> VIZT[".vizt (mmap, CRC32C)"] --> TREE["InvZTransformTree"] --> EMIT["InvZEmitter / ResidueLaurent"]
+    CAT["inv-z-transforms.md<br/>(1002 entries)"] --> BLD["InvZTransformTreeBuilder"] --> VIZT[".vizt (mmap, CRC32C)"] --> TREE["InvZTransformTree"] --> EMIT["InvZEmitter / ResidueLaurent"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **3 Parts**, **12 Chapters**, **32 Groups**, **843 Leaves** (216 rules + 627 rows), **48 branch records**.
-- Total Hot Index (Tier 0): **16320 B (~15.9 KiB)**; Cold (Tier 4): 13488 B.
+- 4 levels below root: **4 Parts**, **25 Chapters**, **45 Groups**, **1002 Leaves** (375 rules + 627 rows), **75 branch records**.
+- Total Hot Index (Tier 0): **19832 B (~19.4 KiB)**; Cold (Tier 4): 16032 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -86,17 +86,31 @@ $export: {
 | P03.C07 | Asymptotics of Coefficients (Singularity Analysis, Darboux, Flajolet-Odlyzko, Saddle Point) | 753 | 782 | 29 |
 | P03.C08 | Combinatorial Classes and Standard Constructions (Inverse Direction: from the Transform to the Counting Sequence) | 782 | 806 | 24 |
 | P03.C09 | Transfer Functions to Impulse Responses, Inverse Filtering, Equalization, Factorization, Parametric Estimation and Realization | 806 | 843 | 37 |
+| **P04** | **FALLBACK AND APPROXIMATION METHODS: INVERSE Z TRANSFORM** | 843 | 1002 | 159 |
+| P04.C01 | Inverse Z Fallback Diagnosis And Method Selection (checked items marked checked, others are standard results) | 843 | 849 | 6 |
+| P04.C02 | Power-Series Long Division And Recurrence Inversion | 849 | 863 | 14 |
+| P04.C03 | Numerical Contour Inversion On Circles With FFT | 863 | 877 | 14 |
+| P04.C04 | Lanczos, Abate-Whitt And Weeks Analogues For Z | 877 | 887 | 10 |
+| P04.C05 | Partial Fractions With Clustered Poles And Their Alternatives | 887 | 901 | 14 |
+| P04.C06 | Rational Reduction, Pade And State-Space Realisation Before Inversion | 901 | 913 | 12 |
+| P04.C07 | FFT-Based Deconvolution, Cepstrum And Homomorphic Methods | 913 | 928 | 15 |
+| P04.C08 | Inverse Of Long, Noisy Or Sampled Data And Truncation Estimates | 928 | 942 | 14 |
+| P04.C09 | Asymptotics, Singularity Analysis And Tail Laws | 942 | 955 | 13 |
+| P04.C10 | Validated Numerics, Round-Trip Checks And Certification | 955 | 966 | 11 |
+| P04.C11 | Standard Routines And Known Failure Cases (Inverse Z) | 966 | 978 | 12 |
+| P04.C12 | Inverse Z Cross References And Sibling Catalog Pointers | 978 | 985 | 7 |
+| P04.C13 | Further Inverse Z Methods For Special Structure And High Performance | 985 | 1002 | 17 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `inv-z-transforms.md`, 915 lines, SHA-256 `9bc7b4faa0615bd335215426a1503ce6aae856d46bdce05c3a4dc08aa19b3885` |
+| Source file | `inv-z-transforms.md`, 1102 lines, SHA-256 `f3669f893d7b123b5e3861e6b9912e7160d55e5862052904e9c543cc6b343506` |
 | Table rows parsed | 627 |
-| Rule lines parsed | 216 |
-| **Leaves emitted below** | **843** |
-| Source pipe-lines accounted for | 655 = 627 rows + 216 rule rows + 3 header rows + 3 separator rows |
+| Rule lines parsed | 375 |
+| **Leaves emitted below** | **1002** |
+| Source pipe-lines accounted for | 655 = 627 rows + 375 rule rows + 3 header rows + 3 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 843 of 843 |
+| Entries present in the output | 1002 of 1002 |
 
 ## 16.2 Reading the catalog
 
@@ -1058,6 +1072,259 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 840 | `38b9dba6` | `Rule` | `Inverse Pole Mapping and Aliasing` | `z = e**(s*T) is many-to-one, so the inverse s = ln(z)/T is multivalued with spacing 2*pi*i/T; only the primary strip \|Im s\| < pi/T is unambiguous (Nyquist sampling theorem)` |
 | 841 | `ac016f1e` | `Rule` | `Matrix Logarithm Branch Problem` | `eigenvalues of A_d on the negative real axis correspond to oscillation at exactly half the sampling frequency and have no real-matrix logarithm in general; the continuous-time equivalent is not unique` |
 | 842 | `0fc24927` | `Rule` | `Discrete-to-Continuous Sequence Interpolation by the Inverse Transform` | `given X(z) of samples of a causal exponentially decaying x_c(t) = sum A_k*e**(s_k*t), the Z-transform is sum A_k/(1 - e**(s_k*T)*z**(-1)); inversion yields back the exponentials' samples exactly` |
+
+
+### Part P04 — FALLBACK AND APPROXIMATION METHODS: INVERSE Z TRANSFORM  (leaves 843..1001)
+
+
+#### P04.C01 Inverse Z Fallback Diagnosis And Method Selection (checked items marked checked, others are standard results)  (leaves 843..848, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 843 | `92d5c986` | `Rule` | `Inverse Z fallback ladder: Use when x[n] = (1/(2 pi j)) closed integral of X(z) z^(n-1) dz has no table row and partial fractions are unavailable or ill-conditioned. 1 X rational with well-separated simple poles` | `residues. 2 X rational with clustered or repeated poles, or high degree -> state-space or companion-matrix powers, never explicit residues. 3 only the first N samples wanted -> power-series long division or the recurrence. 4 X known only through values (numerical, noisy, irrational) -> Cauchy contour inversion by FFT on a circle of radius r in the ROC. 5 far-tail n large -> singularity analysis (Darboux, Flajolet-Odlyzko, saddle point). 6 X given by data samples of x already -> deconvolution, cepstrum, Wiener-Hopf factors. 7 certified result -> interval arithmetic on the contour sum or exact rational recursion.` |
+| 844 | `8d3a380e` | `Rule` | `Inverse Z decision features` | `rational or not, degree and clustering of poles (minimum separation delta, maximum multiplicity m), distance of the nearest singularity to the unit circle, causal versus two-sided ROC, number of samples wanted N, dynamic range of x[n] over the range, noise in X, and whether the answer is wanted as values, a closed form or an asymptotic law.` |
+| 845 | `4f131192` | `Rule` | `Cost model for inverse Z` | `one length-M FFT on a circle costs O(M log M) and returns M coefficients; long division costs O(N p) for a degree-p denominator and N outputs; state-space powers cost O(N n^2) by recursion or O(n^3 + N n^2) with a stored decomposition; Ho-Kalman costs O(L^2 K) for an SVD of an L by K Hankel matrix; residue methods cost O(p^2) to O(p^3) for root finding plus O(N p) for evaluation.` |
+| 846 | `7982144a` | `Rule` | `Closed-form-failure signs for inverse Z` | `nonrational X (square roots, logs, fractional powers of 1/z), repeated poles of multiplicity above 4 in double precision, poles within 1e-4 of each other, residue sizes differing by more than 1e8 across poles, denominators of degree above 20 in monomial basis, and X known only on a grid.` |
+| 847 | `263d00e0` | `Rule` | `Two-method check for inverse Z` | `compute x[0..N-1] by the FFT-circle method with two radii r_1,r_2 or two sizes M and 2M and by the recurrence; accept when the agreement is within tolerance for n up to the largest index required; the forward Z transform of the result (round-trip) must match X at three test points in the ROC.` |
+| 848 | `ca5393a4` | `Rule` | `Precision law summary for inverse Z` | `the FFT-circle error is about u r^(-n) max\|X\| \|ROC-amplification\| plus the aliasing r^(-M) x[n+M]; the recurrence error grows like \|max pole\|^n relative growth of rounding perturbations when the pole outside the ROC side dominates; state-space powers lose cond(V) digits for eigenvector matrix V.` |
+
+
+#### P04.C02 Power-Series Long Division And Recurrence Inversion  (leaves 849..862, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 849 | `10d3d6e3` | `Rule` | `Long division of N(w)/D(w), w=1/z, D(0)=1` | `x[n] = b[n] - sum over m=1 to p of d[m] x[n-m], with b[n]=0 for n>deg N and x[n]=0 for n<0; cost O(N p) flops for N outputs; exact in integer or rational arithmetic when coefficients are integers (D(0)=1 keeps the divisions out); verifies a closed-form residue result at the first terms.` |
+| 850 | `af3873bd` | `Rule` | `Forward recursion stability` | `errors of the recurrence evolve with the characteristic roots of D, so the numerical error grows like rho_max^n/\|x[n]\| relative, where rho_max is the largest root modulus; stable when the true x[n] is dominated by the same root (causal ROC outside the largest pole), unstable when the sequence is a subdominant solution; checked: x[n+1]=2.5x[n]-x[n-1] started from x=1, 0.5 (true 0.5^n) with 1e-12 perturbation gives 1.47 at n=40.` |
+| 851 | `868ba028` | `Rule` | `Backward recursion for anticausal sequences` | `if the ROC is inside the smallest pole, run the recurrence in decreasing n from the high-order coefficients; error amplifies with the smallest root modulus in reverse, so the direction must match the ROC.` |
+| 852 | `4f14c8df` | `Rule` | `Miller backward recurrence for the minimal solution` | `to compute a subdominant sequence start from far index with arbitrary values and recur backward, then normalise by a known value (the ratio of the minimal to the dominant solution decays like (rho_min/rho_max)^n); error at index n is about (rho_min/rho_max)^(N-n) of the starting error, so N-n of 40 gives full double precision for ratio 0.3; standard for Bessel-type recurrences and rational x[n] with two real poles.` |
+| 853 | `ee007cd2` | `Rule` | `Olver's algorithm for inhomogeneous recurrences` | `solve the tridiagonal-like boundary value problem in a window with end conditions at index N and a normalisation, using Gaussian elimination in O(N) with a stopping rule that tracks the pivot growth; stable for minimal solutions where forward recursion fails.` |
+| 854 | `93f5d028` | `Rule` | `Recurrence from holonomic (D-finite) generating function` | `if X satisfies a linear ODE with polynomial coefficients in z, the coefficients satisfy a P-recursive recurrence with polynomial coefficients in n of order equal to the ODE degree; evaluate x[n] in O(N) operations over the integers or rationals; or by binary splitting in O(M(N) log N) bit operations for huge n (M the multiplication cost).` |
+| 855 | `f66b8af4` | `Rule` | `Binary splitting for the n-th coefficient of a P-recursive sequence` | `write x[n] as an entry of a product of N polynomial matrices and multiply in a balanced tree; cost O(M(n log n) log n) bit operations versus O(n^2 log n) for the sequential form; used when n exceeds 1e4 and exact digits are wanted.` |
+| 856 | `65ee959b` | `Rule` | `Newton iteration for power-series inverse and exponential` | `1/D(w) mod w^N by the iteration g <- g(2 - D g) doubling the number of correct terms each step, cost O(M(N)) total with fast multiplication; exp and log of series by the same scheme; gives x[n] for a rational X with huge N without sequential recursion.` |
+| 857 | `d89dd2ca` | `Rule` | `Fast series division by FFT multiplication` | `for N above about 1000 the division N(w)/D(w) of truncated series is done by Newton inversion and FFT multiplication with cost O(N log N); the rounding error is the FFT error O(u log N) times max\|x\| and is not safe when coefficients span more than 1e8 in magnitude (use number-theoretic transforms with exact integers).` |
+| 858 | `2a6364ee` | `Rule` | `Number-theoretic transform exact division` | `for integer coefficients below a bound B the result mod a prime P>2B*N is exact; chinese remainder with several primes gives exact big results; cost O(N log N) per prime.` |
+| 859 | `31dab2c0` | `Rule` | `Linear recurrence jump by polynomial arithmetic (Fiduccia)` | `x[n] equals the linear combination of x[0..p-1] with the coefficients of w^n mod the characteristic polynomial; computed by repeated squaring modulo D, cost O(M(p) log n); gives a single far coefficient without computing the earlier ones.` |
+| 860 | `db1b9381` | `Rule` | `Kitamasa and Bostan-Mori algorithm` | `x[n] = [w^n] N(w)/D(w) obtained by the recursion N(w)D(-w) over D(w)D(-w) halving the index at each step; cost O(M(p) log n) and constant memory O(p); handles n up to 1e18 modulo a prime.` |
+| 861 | `ae18b319` | `Rule` | `Matrix-power evaluation of recurrence` | `x[n] = c^T A^n b with companion A; repeated squaring costs O(p^3 log n) for a dense A, O(p^2 log n) with a companion exploiting structure; floating-point rounding errors grow like cond of the power map, so use exact arithmetic when n is large.` |
+| 862 | `7fa828e5` | `Rule` | `Truncation of the long division tail` | `for a rational X with pole radius rho the remainder after N terms of the series decays like rho^N; choose N to reach tolerance eps as N = ceil(ln(eps/C)/ln(rho)); for rho 0.99 and eps 1e-10 this is 2300 samples.` |
+
+
+#### P04.C03 Numerical Contour Inversion On Circles With FFT  (leaves 863..876, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 863 | `56f74d6f` | `Rule` | `Cauchy circle inversion` | `x[n] = r^(-n)(1/M) sum over k=0 to M-1 of X(r e^(2 pi j k/M)) e^(2 pi j k n/M) is the M-point inverse DFT of the samples on \|z\|=r; exact up to aliasing x_hat[n] = sum over integers m of x[n+mM] r^(-mM) r^(0); cost O(M log M) per circle.` |
+| 864 | `0a47125c` | `Rule` | `Aliasing error law of the circle method` | `for causal x with \|x[n]\| <= C rho^n, the error at index n<M is about x[n+M] r^(-M) of order C (rho/r)^M rho^n; requires r>rho; checked: X=1/((1-0.5/z)(1-0.9/z)), n=5: M=16, r=1 error 0.302 versus leading alias 0.246; M=32 error 0.0472 versus 0.0456; M=16, r=1.2 error 0.01345 versus 0.01332.` |
+| 865 | `4db87a75` | `Rule` | `Choice of radius` | `total error budget is aliasing (rho/r)^M plus roundoff amplification u r^(-n); with target eps for all n<N set r = rho eps^(-1/M) so that (rho/r)^M = eps, valid when u r^(-N) stays below eps; for r=1 and rho=0.9 this needs M >= ln(1/eps)/ln(1/0.9), about 87 for eps 1e-4.` |
+| 866 | `12a5ec12` | `Rule` | `Roundoff amplification` | `the error in x[n] from rounding of X samples is about u max\|X\| r^(-n) times (log M factor); relative error grows like r^(-n) when r<1 (small radius) and shrinks for r>1; choose r>=1 when the ROC permits, otherwise accept the loss of n log10(1/r) digits and compensate by extended precision.` |
+| 867 | `211ec102` | `Rule` | `Contour radius near a pole` | `when the nearest pole has modulus rho close to the circle, the samples of X vary like 1/(r-rho) and the trapezoid error is only (rho/r)^M; M must satisfy M >= ln(1/eps)/(1-rho/r) approximately, so a pole at relative gap 0.01 and eps 1e-8 needs M about 1840 (checked arithmetic: 18.4/0.01).` |
+| 868 | `af3f0632` | `Rule` | `Two-radius error estimator` | `compute x_hat from circles r_1 and r_2 both in the ROC; the difference at index n is about x[n+M](r_1^(-M) - r_2^(-M)) and serves as a computable aliasing bound without knowing x[n+M]; cost doubles.` |
+| 869 | `fd40c27b` | `Rule` | `Richardson on M for aliasing` | `x_hat_M[n] - x_hat_(2M)[n] approximates the alias x[n+M] r^(-M); subtract to obtain the next-order accuracy, since the alias of the 2M version is the next term; cost 1.5 times.` |
+| 870 | `acd56dc5` | `Rule` | `Contour inversion for two-sided sequences` | `the same sum on \|z\|=r gives x[n] for -M/2<n<M/2 with alias from both sides; the radius must lie in the annulus; the error is the largest of the two alias tails (rho_+/r)^(M/2) and (r/rho_-)^(M/2).` |
+| 871 | `4d646150` | `Rule` | `Complex-conjugate symmetry saving` | `for real x the samples at r e^(-j w) are conjugates, so only M/2+1 evaluations of X are needed and a real-input FFT of half cost computes x; cost saving factor 2.` |
+| 872 | `6d90f384` | `Rule` | `Trapezoidal rule exponential convergence` | `for X analytic in an annulus rho<\|z\|<R the circle trapezoid with M points has relative error O((r_1/r_2)^M) in the annulus, which is geometrically convergent and spectral; the saturation level is the roundoff floor u max\|X\|/\|x[n]\| and cannot be improved by increasing M.` |
+| 873 | `2361452f` | `Rule` | `Adaptive circle radius for each index n` | `choose r_n minimising r^(-n) max over \|z\|=r of \|X\|, the saddle radius where r d/dr ln M(r) = n, with M(r) the maximum modulus estimated from the circle samples; gives relative error O(u) uniformly in n and avoids amplification; cost one circle per index range.` |
+| 874 | `3d95cafb` | `Rule` | `Cauchy estimate for coefficients at large n` | `\|x[n]\| <= r^(-n) max over the circle of \|X\|; the sharpest bound over r is attained at the saddle r_n where r d/dr ln M(r) = n; use this as an a priori bound for sizing the dynamic range before inverting.` |
+| 875 | `2b0e055b` | `Rule` | `Numerical Laurent expansion about an essential or branch singularity` | `for X with a branch cut inside the unit disc choose r larger than the singularities; coefficients are then exact up to aliasing; for singularities at radius larger than r they appear in the anticausal part and the result is the Laurent series of the other annulus.` |
+| 876 | `51f34817` | `Rule` | `Talbot-type contour for the Z side` | `when X has branch cuts across the unit circle deform the contour by the Laplace Talbot map mapped through z = e^(sT); convergence is about 1.3 digits per node as in the Laplace Talbot method (see the Laplace inverse fallback part); not checked for Z.` |
+
+
+#### P04.C04 Lanczos, Abate-Whitt And Weeks Analogues For Z  (leaves 877..886, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 877 | `e61ad26c` | `Rule` | `Lanczos or Fourier-series method for the Z side` | `since z = e^(sT) maps the Laplace Bromwich strip to circles, the Abate-Whitt Fourier series method (trapezoid on the Bromwich line, Euler summation of the alternating tail) becomes the circle trapezoid above; the Euler acceleration step corresponds to summing aliased terms with an alternating sign and halves the error per extra term.` |
+| 878 | `f2016870` | `Rule` | `Euler summation of the alias series` | `alias terms x[n+mM] r^(-mM) alternate in sign if the circle is replaced by shifting the sampling grid by half a sample (points r e^(2 pi j (k+1/2)/M)) which yields (-1)^m factors; using the binomial Euler average of the first K partial sums accelerates the alias bound from (rho/r)^M to about 2^(-K) times the first term (standard Abate-Whitt device, unchecked for Z).` |
+| 879 | `de644a79` | `Rule` | `Weeks-type expansion in Laguerre functions` | `expand x[n] = sum over k of a_k l_k[n] in the discrete Laguerre basis with parameter a and get a_k by FFT of X on the circle through the all-pass map; convergence geometric with rate set by the distance of the nearest singularity in the mapped plane; cost O(M log M); the parameter a is chosen by Weideman's rule to balance truncation and roundoff.` |
+| 880 | `44aef349` | `Rule` | `Generalised Laguerre to Z by bilinear map` | `the substitution z = (1+s)/(1-s) turns the unit disc into the left half plane so that the Laplace Weeks method applies; sensitivity of the Weeks coefficients is at the roundoff u times the integrand peak; method fails for sequences with sinusoidal components near the unit circle because the Laguerre expansion converges algebraically.` |
+| 881 | `195ec890` | `Rule` | `Pade acceleration of the alias sum` | `treat the sequence of circle-inversion estimates for different M as a sequence and apply the epsilon algorithm; the error contracts for analytic X; practical gain of 3 to 6 digits for r close to rho.` |
+| 882 | `0e88a30c` | `Rule` | `Talbot, Stehfest and Gaver analogues are Laplace methods` | `the Gaver-Stehfest value needs about 2.2 M digits of working precision for M terms and is for Laplace only; for sequences the analogue is the exact FFT method because the Z contour is compact: no counterpart of Stehfest is needed; failure note only.` |
+| 883 | `ca04aa72` | `Rule` | `Hankel contour for the exponential tail of sequences` | `for x[n] decaying like n^(-a) rho^n the loop integral around the branch cut returns the algebraic prefactor; implemented with Gauss-Laguerre quadrature of the discontinuity across the cut; the error is exponentially small in the number of nodes for analytic cut data (see the singularity analysis part).` |
+| 884 | `7946d006` | `Rule` | `Inverse Z from samples of X with random locations` | `when X is only known at scattered points inside the ROC, fit Laurent coefficients by least squares on the monomial basis or by a rational fit (AAA) and then invert the rational surrogate; ill conditioned for non-circular sampling, use a Faber or Chebyshev basis on the sampling region.` |
+| 885 | `69a4688f` | `Rule` | `Inverse by regularised Fourier on a noisy circle` | `noise epsilon in X gives noise epsilon r^(-n) in x[n]; Tikhonov truncation of the FFT index (cut the highest frequencies in x) or low-pass in n restores stability; trade bias h^2 for variance epsilon^2 r^(-2n)/M.` |
+| 886 | `1e1eeaa0` | `Rule` | `Bromwich-like contour for the Z domain` | `for functions with branch cuts on the negative real axis use the circle of radius larger than the cut endpoint and add the cut integral separately; numerically separates the oscillatory term and the monotone term and removes the dominant error.` |
+
+
+#### P04.C05 Partial Fractions With Clustered Poles And Their Alternatives  (leaves 887..900, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 887 | `8e4166b9` | `Rule` | `Residue conditioning` | `for simple poles p_i the residue is N(p_i)/D'(p_i) with D'(p_i)=product over j not i of (p_i-p_j); condition number of the residue scales like 1/min separation to the power (cluster size - 1); with 6 poles within 1e-2 the residue amplitude is about 1e10 and cancellations lose 10 digits.` |
+| 888 | `f60686fb` | `Rule` | `Repeated-pole formulas` | `a pole of multiplicity m yields terms binomial(n+k,k) p^n with coefficients from derivatives of order up to m-1; the derivative evaluation is unstable for m>4 in double precision (numerical differentiation of a high-order quotient); use exact arithmetic or the state-space route.` |
+| 889 | `89ba51e6` | `Rule` | `Splitting into clusters` | `group poles into clusters of radius below delta, compute the cluster as a lumped block with the matrix function f(A_c)=A_c^n of the small block; error O(delta^m) removed by evaluating the block Jordan or Schur form; cost O(sum m_c^3).` |
+| 890 | `b38d2312` | `Rule` | `Companion-matrix power` | `x[n] = c^T C^n e_1 with the companion C of the denominator; stable only for normal-like C; the companion matrix is highly non-normal and sensitive (pseudospectrum large), so forward errors grow like kappa(V) rho^n for the eigenvector matrix V; fine for small n or when pole separation is large.` |
+| 891 | `e99f2bae` | `Rule` | `Schur-form matrix function` | `compute the Schur form A = Q T Q^* with a reordering into clusters (Bartels-Stewart, Parlett recurrence with block Sylvester solves) and evaluate A^n by the Schur-Parlett algorithm; backward stable for blocked clusters of controlled size; cost O(n^3) once, O(n^2) per power.` |
+| 892 | `10cfacd0` | `Rule` | `Krylov evaluation of A^n b` | `Arnoldi or Lanczos with m steps gives A^n b ~ V_m (H_m)^n e_1 \|\|b\|\|; the error is bounded by the best polynomial approximation of t^n on the spectrum of A, geometric with rate set by the numerical range; cost O(m nnz(A) + m^2 n) for sparse A of size n; useful when A is large and sparse or the transfer function comes from a network.` |
+| 893 | `a4016d42` | `Rule` | `Chebyshev polynomial evaluation of the n-th power` | `when the spectrum of A lies in [a,b] (real) use A^n = sum of the Chebyshev expansion of t^n, which converges in about sqrt(n) terms by the nature of the Chebyshev series of t^n (n-th power approximation error geometric after m>sqrt(n)); matrix-vector cost O(sqrt(n) nnz).` |
+| 894 | `acdee290` | `Rule` | `Contour integral matrix function` | `A^n b = (1/(2 pi j)) closed integral of z^n (zI-A)^(-1) b dz on a circle of radius r around the spectrum by trapezoid with M points, one sparse solve per point; error geometric in M; parallel in M; this is the circle method in state-space form and avoids eigenvalues entirely (see Contour methods for matrix functions in the matrix catalog).` |
+| 895 | `5d13e238` | `Rule` | `Rational Krylov for A^n` | `use shift and invert (A - sigma I)^(-1) with poles distributed in the complement of the spectrum; convergence rate set by the logarithmic capacity of the spectrum and poles (Zolotarev numbers), much faster than polynomial Krylov for clustered spectrum; cost one sparse factorisation per shift.` |
+| 896 | `366bcb0e` | `Rule` | `Explicit partial fractions via the Lagrange-Hermite formula` | `x[n] = sum over poles of the polynomial in n times p^n; for distinct poles the unique stable evaluation uses barycentric weights computed through log-sum-exp to avoid overflow (weights w_i = 1/prod (p_i-p_j) computed in the log domain); useful when p up to 100 and separation exceeds 1e-2.` |
+| 897 | `9895c962` | `Rule` | `Stable computation of x[n] for complex conjugate pairs` | `use the real second-order form 2 \|c\| rho^n cos(n theta + phi) with c = residue; avoid separate complex conjugate evaluations; saves a factor 2 and keeps x real exactly.` |
+| 898 | `d0c93532` | `Rule` | `Alternatives to rooting for the denominator` | `the Schur or lattice parametrisation of D by reflection coefficients is perfectly conditioned (\|k\|<1); the recursion for x[n] in the lattice form avoids root finding; failure when poles are cluster-near the unit circle (k near 1).` |
+| 899 | `4522ffae` | `Rule` | `Aberth-Ehrlich and MPSolve polynomial rooting as the explicit residue prerequisite` | `cubic convergence per root with a posteriori inclusion discs (Gerschgorin type), cost O(p^2) per sweep and O(p) sweeps; certified inclusion radii give the residue error bound \|r_i\| <= \|N\|/(prod \|p_i-p_j\|) times radius ratio; use when explicit poles are needed to 1e-12 for clustered cases.` |
+| 900 | `861721c3` | `Rule` | `Diagnosis by pseudospectral radius` | `if the eps pseudospectral radius with eps=u \|\|D\|\| exceeds the unit circle, the roots computed in double precision cannot certify causality or stability; the residue-based inverse is then unreliable and only matrix-power or exact arithmetic results should be trusted.` |
+
+
+#### P04.C06 Rational Reduction, Pade And State-Space Realisation Before Inversion  (leaves 901..912, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 901 | `27dbf96f` | `Rule` | `Pade reduction of X(w)` | `replace X by its [L/M] approximant with L+M+1 matched coefficients; the first L+M+1 values of x are reproduced exactly and later ones by the model; cost O(M^2) by Levinson; error in x[n] after the matched range is governed by the next Pade residual; fails with Froissart doublets in noise (see the Z part).` |
+| 902 | `59fb0f20` | `Rule` | `Ho-Kalman realisation from impulse response data` | `from the Hankel matrix H with entries x[i+j+1] of size L by K compute the SVD H = U S V^T and truncate to rank n; then A = S_n^(-1/2) U_n^T H_shift V_n S_n^(-1/2) with H_shift the Hankel matrix of x[i+j+2], B the first columns of S_n^(1/2) V_n^T and C the first rows of U_n S_n^(1/2); recovers an order-n realisation exactly for noiseless rank-n data; cost O(L K min(L,K)).` |
+| 903 | `620de8c9` | `Rule` | `Eigensystem Realisation Algorithm (ERA, Juang-Pappa)` | `the Ho-Kalman algorithm with the SVD truncation for noisy data and with the choice of L and K about N/2; error in the poles is O(noise/sigma_n) times condition number of the realisation; diagnostics are the Hankel singular values and the residual of the reconstructed impulse response.` |
+| 904 | `f8c16a95` | `Rule` | `Silverman realisation` | `for a rank-factorised Hankel matrix via row-reduction and permutation to find the minimal order realisation from exact data, cost O(n^3) but numerically fragile with noise; prefer SVD forms for numerical data.` |
+| 905 | `3652321d` | `Rule` | `Balanced truncation after realisation` | `compute the controllability and observability Gramians by Stein equations A P A^T - P + B B^T=0, then balance and truncate; Hankel singular values sigma_i give an a priori H-infinity error bound 2 sum_(k>r) sigma_k; cost O(n^3); needed to reduce a high-order realisation before computing the impulse response by matrix powers.` |
+| 906 | `5efb1736` | `Rule` | `Impulse response from state space` | `x[n] = C A^(n-1) B for n>=1 and D for n=0; recursion s_(k+1)=A s_k costs n^2 per step (or n for banded and diagonal blocks); for a diagonalised system x[n] = sum c_i v_i^T b p_i^n costs n per sample; use the block diagonal Schur (real) form for stability and cost 2n per step.` |
+| 907 | `8c293c7d` | `Rule` | `Doubling and squaring for far indices` | `compute A^(2^k) by repeated squaring and apply to the state vector; cost O(n^3 log n) for index n, with growth of rounding error like log n u kappa; apply when n above 1e5 for a stable A; for A with spectral radius near 1 prefer exact arithmetic or extended precision.` |
+| 908 | `4483c9f4` | `Rule` | `Subspace identification (N4SID, MOESP)` | `estimate realisation directly from input-output data through the projection of block Hankel matrices; each SVD costs O(L^2 N); results are consistent under white noise; failure when the excitation is not persistently exciting of sufficient order.` |
+| 909 | `43a8eed1` | `Rule` | `Matrix-valued X(z)` | `Ho-Kalman works for MIMO with block Hankel matrices; the minimal order is the McMillan degree; cost O(mL pK min(mL,pK)) for m inputs and p outputs.` |
+| 910 | `fc70b8e9` | `Rule` | `Minimum-phase and all-pass factorisation before inversion` | `if X = X_min X_ap the inverse transform is the convolution of the two component sequences; the all-pass part has unit modulus on the unit circle and acts as a pure delay-dispersion; the min-phase factor from the cepstrum.` |
+| 911 | `1cac2a9b` | `Rule` | `Truncation to FIR by Hankel-norm optimality` | `the best FIR of order N for an IIR x[n] in the l2 sense is the truncation itself; for the best H-infinity FIR approximation solve a Nehari problem (cost O(n^3)) for the error equal to the Hankel singular value of the tail.` |
+| 912 | `bf85cf08` | `Rule` | `Conversion of a rational X(z) to a sum of exponentials with accuracy control` | `if a pole is clustered with a zero the residue is small and the term can be dropped with error \|r_i\| \|p_i\|^n/(1-\|p_i\|); drop a pole-zero pair when \|p_i - z_j\| < 1e-8 times the pole scale.` |
+
+
+#### P04.C07 FFT-Based Deconvolution, Cepstrum And Homomorphic Methods  (leaves 913..927, 15 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 913 | `4ace7913` | `Rule` | `Frequency-domain deconvolution` | `for y = h * x recover x = IFFT(FFT(y)/FFT(h)) with M>=len(y); noise blowup where \|H(e^jw)\| is small; Wiener regularisation X_hat = conj(H) Y/(\|H\|^2 + lambda) with lambda = noise-to-signal ratio, bias-variance trade-off; cost O(M log M); circular wrap-around is the aliasing error and is removed by padding to len(x)+len(h)-1.` |
+| 914 | `6b49bf97` | `Rule` | `Inverse of a causal minimum-phase filter by recursion` | `1/H(z) is causal and stable iff H is minimum phase; the inverse coefficients follow from the recursion g[0]=1/h[0], g[n] = -(1/h[0]) sum over m=1 to n of h[m] g[n-m]; cost O(N p); fails (growing g) when H has a zero outside the unit circle.` |
+| 915 | `06ffba49` | `Rule` | `Inverse of a non-minimum-phase filter` | `split into minimum phase and maximum-phase factors; the minimum-phase part is inverted causally, the maximum-phase part anticausally (stable noncausal inverse); realised by a finite delay D and FIR truncation with error geometric in D, rate max(\|zeros inside\|,1/\|zeros outside\|)^D.` |
+| 916 | `1e092922` | `Rule` | `Complex cepstrum` | `c[n] = IFFT(log X(e^jw)) with log = ln\|X\| + j arg, arg unwrapped; the sequence x is recovered by x = IFFT(exp(FFT(c))); aliasing error from the finite FFT is the cepstral tail beyond M/2, which decays like pole and zero radii^n/n.` |
+| 917 | `164684c9` | `Rule` | `Phase unwrapping failure modes` | `the unwrapped phase is wrong when the phase step between samples exceeds pi (zeros near the unit circle, sharp transitions); the symptom is a spurious linear-phase term that must be removed by estimating the delay n_0 = -arg X(e^(j pi))/pi; improve by an adaptive unwrapper (Tribolet) with step halving until the increment is below pi, cost growing with the density of zeros near the circle.` |
+| 918 | `f66712ae` | `Rule` | `Zeros on the unit circle` | `log\|X\| diverges and the cepstrum is undefined; the cure is the exponential weighting x[n] r^n (shifting the zero off the circle) with r=0.995 to 0.9999, error amplification r^(-n) in the inverse; the practical cepstral deconvolution uses r close to 1 and a delay estimate.` |
+| 919 | `83c82faf` | `Rule` | `Real cepstrum minimum-phase construction` | `c_hat[n] = c[n] for n=0, 2c[n] for 0<n<M/2, 0 for n>M/2, then H_min = exp(FFT(c_hat)); the magnitude is exactly \|X\|, the phase is the minimum phase one; aliasing error r^(-M) as stated; cost 4 FFTs.` |
+| 920 | `48ce4080` | `Rule` | `Homomorphic deconvolution of convolution of two signals` | `cepstrum of the product is the sum of the cepstra, so separation by liftering (a window in the quefrency domain) removes one factor; success when the two cepstra have disjoint support in quefrency (for example the vocal tract versus the pitch pulses).` |
+| 921 | `b3ac6572` | `Rule` | `Blind deconvolution by cepstral zero-padding` | `use the fact that the complex cepstrum of a short FIR h has a decay 1/n, hence is separable from long signals; error of the separation proportional to the overlap of supports.` |
+| 922 | `db05a5d7` | `Rule` | `Deconvolution by Toeplitz solve` | `the convolution matrix is Toeplitz and the problem T x = y solved by Levinson (O(N^2)) or by the preconditioned conjugate gradient with circulant preconditioner (O(N log N) per iteration, rapid convergence for smooth symbols); the condition number of T is bounded by max\|H\|/min\|H\| of the symbol.` |
+| 923 | `9754b7bd` | `Rule` | `Tikhonov and truncated SVD regularisation of inverse convolution` | `x_lambda = (T^T T + lambda I)^(-1) T^T y, bias grows with lambda and variance is noise^2 times the sum of sigma_k^2/(sigma_k^2+lambda)^2; choose lambda by the discrepancy principle, the L-curve or generalised cross-validation; cost one FFT in the circulant case.` |
+| 924 | `c19b27e4` | `Rule` | `Sparse deconvolution (L1, matching pursuit, iterative shrinkage)` | `minimise \|\|y - h*x\|\|^2 + lambda \|\|x\|\|_1 by ISTA with step 1/L and L = max\|H\|^2 (convergence rate O(1/k)), FISTA accelerates to O(1/k^2); each iteration costs two FFTs; recovers spikes when the support separation exceeds the Rayleigh limit and the relative noise is small (spike-train recovery guarantee of Candes-Fernandez-Granda, minimum separation 2/N, standard, unchecked here).` |
+| 925 | `ebcc2cc9` | `Rule` | `Prony-based inverse for spike trains` | `recover x[n] = sum c_k delta[n - n_k] from 2K Fourier samples by annihilating filters (Prony); exact in the noiseless case with cost O(K^3); condition improves with the separation in the exponent; noise breaks the method when the separation is below 1/N.` |
+| 926 | `ff24df86` | `Rule` | `Wiener-Hopf deconvolution with causality constraint` | `the optimal causal filter has the transfer function [S_xy/G_-]_+ /G_+ where G_+ is the spectral factor of the observations; cost O(N log N) with cepstral factors; error equals the integral of the strictly anticausal part, unreducible.` |
+| 927 | `bbfd786b` | `Rule` | `Homomorphic phase recovery for min-phase check` | `test whether the signal is minimum phase by the identity c[n]=0 for n<0 up to tolerance of the complex cepstrum; an alternative numeric test is the Hilbert relation between log\|X\| and arg X (both computed by FFT) with the aliasing floor given above.` |
+
+
+#### P04.C08 Inverse Of Long, Noisy Or Sampled Data And Truncation Estimates  (leaves 928..941, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 928 | `2e5a2cbb` | `Rule` | `Noise amplification law` | `if the samples of X on \|z\|=r contain independent noise of standard deviation s, the coefficient x[n] has noise s r^(-n)/sqrt(M) per index; the signal-to-noise ratio of x[n] drops like r^n \|x[n]\|/s, so small circles destroy the tail; use the larger radius allowed by the ROC to preserve SNR.` |
+| 929 | `8d97accd` | `Rule` | `Data windowing for inverse of long sequences` | `a sequence longer than M is recovered in blocks using overlap-add of the circle method with block size M and overlap L (L>=filter memory); aliasing control is the same as above with the block length; cost O((N/(M-L)) M log M).` |
+| 930 | `ecd2b357` | `Rule` | `Truncation tail estimate for inverse sums` | `the neglected part of the sum over n>=N of x[n] z^(-n) is bounded by \|x[N]\| \|z\|^(-N)/(1-rho/\|z\|) for geometric decay; compare the last few terms with the geometric extrapolation (ratio test) to certify the choice of N.` |
+| 931 | `cde5988f` | `Rule` | `Tail extrapolation by an AR model` | `fit an AR model of order p to the last N/2 samples (Burg or covariance method) and extend the sequence; the error of the prediction grows like the largest root modulus; for decaying sequences it provides a stable extension and avoids the Gibbs ripple of truncation.` |
+| 932 | `a310f7e2` | `Rule` | `Truncated-sequence spectrum correction` | `the Fourier transform of the truncated sequence is the true one convolved with the Dirichlet kernel; apply a window or extrapolate to reduce the leakage by the factors in the windowing entries of the Z part.` |
+| 933 | `d6335bc1` | `Rule` | `Estimating the asymptotic tail from the first coefficients` | `fit a model x[n] ~ C n^(a) rho^n (1 + b/n) to the last few samples by least squares in log; parameters from the Domb-Sykes plot (see the Z part); error O(1/n^2) after the Richardson step; use when the sequence is known up to n=100 and values up to 1e4 are wanted.` |
+| 934 | `2daca9eb` | `Rule` | `Generating function extrapolation by Pade-Hermite` | `use the first N terms to build a [N/2/N/2] approximant of X, then compute x[n] for n>N from its rational recurrence; the extrapolated terms are accurate when the singular structure is polar and have errors growing like the neglected branch cut mass.` |
+| 935 | `68815133` | `Rule` | `Differential approximants for singular series` | `X satisfies a linear ODE with polynomial coefficients of order K and degree d fitted to N terms, giving a P-recursive recurrence for the later coefficients and the critical exponent at the nearest singularity; recovers algebraic singularities (Guttmann, standard in series analysis).` |
+| 936 | `c8abe251` | `Rule` | `Noisy sparse sequences` | `if x has few nonzero elements (compressed sensing) with N below the Nyquist count, use L1 minimisation on the partial FFT data (restricted isometry property needs about s log(N/s) samples for s spikes), recovery stable with error O(noise) times a constant; failure when the support is not random or the noise is large.` |
+| 937 | `137a9174` | `Rule` | `Low-rank recovery of Hankel structured sequences` | `a sequence of rank r (sum of r exponentials) can be recovered from O(r log^2 N) random samples by nuclear-norm minimisation on the Hankel matrix; solved by ADMM with an SVD per iteration; or by Cadzow alternating projections with cost O(N r L) per iteration; failure when poles are closer than 1/N.` |
+| 938 | `de9084c4` | `Rule` | `Missing-data interpolation by Prony or Pade` | `given samples with gaps, fit the exponential model on contiguous segments (or by the matrix pencil with a gap-aware Hankel completion) then evaluate in the gaps; error proportional to noise times the model conditioning; fails when a gap exceeds the model memory p.` |
+| 939 | `f8423caa` | `Rule` | `Kalman smoothing for streaming inverse Z` | `with a state-space model fit the sequence with a fixed-interval smoother; cost O(N n^3) in the generic form and O(N n^2) with sequential processing; the covariance output provides the uncertainty of every x[n].` |
+| 940 | `9b3b580a` | `Rule` | `Inverse Z for probability generating functions` | `x[n] = Pr(N=n) is non-negative and sums to 1; use the circle method at r=1 (PGF analytic on the closed disc) with M=2^k >= max support; negativity of an inverted value below -u certifies numerical error; mass-preserving renormalisation sum x = X(1) = 1; cost O(M log M).` |
+| 941 | `0dc4a4df` | `Rule` | `Probability tails by the saddle-point radius` | `choose the radius as the saddle of ln X(r) - n ln r (equal to the mean matched exponential tilting) to reduce the relative error of the tail probability; the tilted circle makes the integrand roughly constant in phase and gives about u relative accuracy uniformly (Daniels, Abate-Whitt, standard).` |
+
+
+#### P04.C09 Asymptotics, Singularity Analysis And Tail Laws  (leaves 942..954, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 942 | `3bfc270f` | `Rule` | `Darboux method` | `if X(w) = (1-w/w_0)^(-a) g(w) with g analytic in a larger disc then x[n] ~ g(w_0) n^(a-1) w_0^(-n)/Gamma(a) (1+ O(1/n)); the same with several singularities on the radius of convergence adds sinusoidal oscillations of n; valid for a not a non-positive integer; see discrete limits-and-asymptotics.` |
+| 943 | `4760e9ac` | `Rule` | `Flajolet-Odlyzko transfer theorem` | `for delta-domain analytic X with local expansion X ~ (1-w/w_0)^(-a) the coefficients satisfy x[n] ~ w_0^(-n) n^(a-1)/Gamma(a) with relative error O(1/n); applies to logarithmic factors with terms n^(a-1)(ln n)^b; failure when a Delta-domain does not exist (natural boundary).` |
+| 944 | `b6bde726` | `Rule` | `Saddle point method for entire or fast-growing X` | `x[n] ~ X(r_n) r_n^(-n)/sqrt(2 pi b(r_n)) with r_n the root of r X'(r)/X(r)=n and b the second derivative of the log; error O(1/n) for admissible (Hayman) functions; fails when the saddle is not unique (multiple saddles on the circle give oscillations).` |
+| 945 | `d12a7eec` | `Rule` | `Hayman admissibility` | `if X is of Hayman class the above expansions hold with relative error O(n^(-1/2)) in the Gaussian form; checked class includes exp, products and compositions; the diagnostic is the minimum of the modulus on the circle only at the real axis.` |
+| 946 | `6fbc5086` | `Rule` | `Meinardus theorem for partitions-type X(w) = prod (1-w^k)^(-a_k)` | `asymptotics from the Dirichlet series of the exponents; the classical Hardy-Ramanujan p(n) ~ exp(pi sqrt(2n/3))/(4 n sqrt 3) follows (standard, unchecked).` |
+| 947 | `df711f87` | `Rule` | `Circle method (Hardy-Littlewood-Ramanujan)` | `near-root-of-unity major arcs on \|z\|=r produce the main terms and the minor arcs bound the rest; used for coefficients of modular-type generating functions; gives the exact formula for partitions (Rademacher), with error that shrinks as O(n^(-1/4)) truncated after N terms; use when X is modular.` |
+| 948 | `268ea5e1` | `Rule` | `Rational X asymptotics` | `x[n] = sum over dominant poles of polynomial times p^n; the error after keeping the K largest poles is O(\|p_(K+1)\|^n); the diagnosis of dominance ratio rho_2/rho_1 decides when the asymptotic is accurate: n>ln(1/eps)/ln(rho_1/rho_2).` |
+| 949 | `c0b3be0d` | `Rule` | `Mellin-Perron and Mellin transform for sums over multiplicative structure` | `for sequences from Dirichlet generating functions use Perron's formula and a rectangle contour; error from the truncation of the height T is O(x ln x/T); standard in number-theoretic coefficient extraction.` |
+| 950 | `f42baff7` | `Rule` | `Tauberian theorems` | `if x[n]>=0 and X(w) ~ (1-w)^(-a) as w approaches 1 from below then the partial sums behave like n^a/Gamma(a+1) (Hardy-Littlewood-Karamata); the conclusion is only about averages, not about x[n] itself unless the monotonicity condition holds.` |
+| 951 | `922c0e94` | `Rule` | `Ratio and root diagnostics for the dominant singularity` | `when asymptotic estimates are used with numerical coefficients compare x[n+1]/x[n] with rho^(-1)(1+(a-1)/n); mismatch above 5 percent at n=100 signals the wrong exponent or a nearby second singularity.` |
+| 952 | `6eca560a` | `Rule` | `Inverse Z of delayed and shifted data` | `x[n-d] is the same inverse with an index shift; fractional delay maps to sinc interpolation of the integer-delay sequence with error decaying like 1/n for the ideal sinc (use windowed sinc or Thiran allpass to limit the tail).` |
+| 953 | `ea6d78ce` | `Rule` | `Matrix asymptotics` | `A^n ~ lambda^n (right eigenvector)(left eigenvector)^T/(left^T right) for a simple dominant eigenvalue; relative error O((\|lambda_2\|/\|lambda\|)^n) and a transient growth bounded by the Kreiss constant for non-normal A; Jordan blocks give polynomial prefactors n^(m-1) lambda^n/(m-1)!.` |
+| 954 | `9ce14ab3` | `Rule` | `Warning on circular asymptotics` | `Darboux or Flajolet-Odlyzko estimates are in the exponent n, not uniform in x; checked numerically by comparison with the exact coefficient and the first correction O(1/n) before use.` |
+
+
+#### P04.C10 Validated Numerics, Round-Trip Checks And Certification  (leaves 955..965, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 955 | `334d6f53` | `Rule` | `Round-trip check` | `the forward Z transform of the computed x[0..N-1] evaluated at three points \|z\|>rho must equal X(z) to within the tail bound plus the roundoff; a failure above 1e-8 relative localises a defective index range by comparing partial sums.` |
+| 956 | `3ed5f4b3` | `Rule` | `Interval Cauchy contour` | `evaluating X on the contour with interval arithmetic and summing with the rigorous aliasing bound C (rho/r)^M yields a certified enclosure of x[n]; the cost is a factor 5 to 20 over floating point and the width of the enclosure is dominated by the dependency problem (use Taylor models for the sum).` |
+| 957 | `a3d082e2` | `Rule` | `Arb ball arithmetic style rigour` | `x[n] by the balanced residue sum with mid-radius balls tracks error bounds automatically; the failure mode is overestimation in cancellation, controlled by raising the working precision by the log10 of the largest residue.` |
+| 958 | `3e1a5f8a` | `Rule` | `Exact rational recursion` | `for integer polynomial N and D with D(0)=1 the coefficients x[n] are integers and the recurrence is exact; growth of the integer size is about n log2(rho) bits; check floating-point results against exact values at n=10, 100, 1000.` |
+| 959 | `b7dce1f9` | `Rule` | `A posteriori residual for rational inverses` | `substitute x into D(w) X_hat(w) - N(w) and examine the coefficients to order N; the residual is zero to roundoff when the recursion is correct; the residual sequence is an exact backward error for the computed result.` |
+| 960 | `e4d57a93` | `Rule` | `Backward error of the circle method` | `the computed x_hat is the exact inverse of a perturbed X with relative perturbation O(u log M); the forward error is cond times this where cond = r^(-n) max\|X\|/\|x[n]\| as given above; report both.` |
+| 961 | `46148a44` | `Rule` | `Condition number of inversion at index n` | `kappa_n = max_(\|z\|=r) \|X\| r^(-n)/\|x[n]\|, minimised over r in the ROC (Cauchy bound); a value above 1/u means the entry cannot be computed to any digit with that radius; exploit the freedom of r or use extended precision.` |
+| 962 | `7e935ccd` | `Rule` | `Comparison of two independent methods` | `circle FFT at r=rho(1+delta) versus the recurrence/Fiduccia power at the same index, agreement within tolerance at n=N/4, N/2, N and a randomly chosen index; disagreement indicates the wrong ROC (the recurrence assumes causality).` |
+| 963 | `2c3fae76` | `Rule` | `Regression anchors` | `x[n] = (0.9^(n+1) - 0.5^(n+1))/0.4 for X = 1/((1-0.5/z)(1-0.9/z)) gives x[5] = (0.531441 - 0.015625)/0.4 = 1.28954, matching the recursion x[n] = 1.4 x[n-1] - 0.45 x[n-2] with x[0]=1, x[1]=1.4.` |
+| 964 | `f1c2cc04` | `Rule` | `Stability anchors for recurrences` | `the recursion x[n]=1.4x[n-1]-0.45x[n-2] has characteristic roots 0.9 and 0.5 and is stable forward for the dominant solution; the same recursion run backward blows up at rate 1/0.5 per step for the minimal-solution content.` |
+| 965 | `67eb4099` | `Rule` | `Unit tests for the contour method` | `use a pure delay X=z^(-k) (circle returns a one-hot x with error u), X=1/(1-a/z) (geometric, the alias law above), a two-sided annulus sequence, and a pole at 0.99 (checks that M must grow like 1/(1-rho)).` |
+
+
+#### P04.C11 Standard Routines And Known Failure Cases (Inverse Z)  (leaves 966..977, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 966 | `95646bab` | `Rule` | `Routine - FFT circle inversion` | `sample X at M points of radius r, inverse FFT, scale by r^(-n); parameters M and r chosen from the aliasing and amplification laws above; error estimators the two-radius difference and Richardson on M; known failure when the ROC is unknown or when X has a pole on the circle.` |
+| 967 | `f1a61954` | `Rule` | `Routine - polynomial long division with exact arithmetic` | `use for rational X with integer coefficients and moderate N; known failure when the number of digits grows beyond memory for N above 1e5.` |
+| 968 | `b92a1154` | `Rule` | `Routine - state-space power with Schur form` | `use for high degree or clustered poles; backward stable; known failure when A has eigenvalues on the unit circle with Jordan blocks (polynomial growth, sensitivity to perturbation like eps^(1/m)).` |
+| 969 | `1beb4e1c` | `Rule` | `Routine - residue method with certified roots` | `Aberth-Ehrlich (MPSolve) roots with inclusion discs then residues by the barycentric form; known failure for multiplicity above 4 in double precision.` |
+| 970 | `0b31c9a7` | `Rule` | `Routine - cepstral deconvolution` | `log of FFT, unwrap, fold, exp; known failure with zeros on or very near the unit circle and with phase wrapping errors.` |
+| 971 | `d3044b0c` | `Rule` | `Routine - Ho-Kalman or ERA realisation` | `SVD of the Hankel matrix; known failure when the Hankel singular value gap is smaller than the noise.` |
+| 972 | `9b5b178c` | `Rule` | `Routine - Levinson-Durbin for AR extension` | `O(p^2); known failure when the autocorrelation matrix is nearly singular (poles on the circle).` |
+| 973 | `43f2d96e` | `Rule` | `Counterexample - zero crossing of the unit circle` | `X = 1/(1 - z^(-1)) has a pole on the unit circle and no unit-circle inverse by FFT (aliasing does not decay, alias error r^(-M) with r=1 stays 1); the cure is r=1.01 and the removal of the geometric factor.` |
+| 974 | `4767dc08` | `Rule` | `Counterexample - clustered poles` | `six poles within 1e-2 of 0.95 give residues of size 1e10 and a loss of 10 digits; the state-space Schur block form recovers 14 digits because it never forms residues.` |
+| 975 | `b37cf789` | `Rule` | `Counterexample - non-minimum-phase deconvolution` | `the causal recursion for 1/H with a zero at 1.1 diverges as 1.1^n; the cure is the two-sided split with a truncated anticausal part.` |
+| 976 | `63777689` | `Rule` | `Counterexample - wrong ROC` | `the same X=1/(1-0.9/z) inverts to 0.9^n u[n] for \|z\|>0.9 and to -0.9^n u[-n-1] for \|z\|<0.9; an FFT-circle with r=0.5 returns the second answer only if aliasing is accounted for as anticausal, otherwise the output is the causal one wrapped incorrectly; always attach the ROC.` |
+| 977 | `d5887165` | `Rule` | `Counterexample - M too small for a pole near the circle` | `with rho=0.99, r=1, M=64 the aliasing 0.99^64=0.53 of the value; no useful digit; the law M ~ ln(1/eps)/(1-rho/r) needs M about 1840 for eps 1e-8.` |
+
+
+#### P04.C12 Inverse Z Cross References And Sibling Catalog Pointers  (leaves 978..984, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 978 | `8080dc66` | `Rule` | `Z solution of recurrences` | `see the difference-equations catalog under adv-math-calc/discrete/calculus/difference-equations and the discrete-summation catalog for the exact solution of linear and P-recursive recurrences; this part only adds numerical fallbacks.` |
+| 979 | `51157fd9` | `Rule` | `DFT, DTFT and FFT fallbacks` | `see the dtft-and-sampling, dft-transforms and fft-algorithms catalogs under adv-math-calc/discrete/transformations for aliasing, zero-padding and prime-length FFTs used by the circle method; not duplicated.` |
+| 980 | `2c739a82` | `Rule` | `Laplace inverse fallbacks` | `see the Laplace inverse fallback part for Talbot, Weeks, de Hoog, Stehfest and the precision laws, of which the circle method above is the Z analogue.` |
+| 981 | `9881ce8f` | `Rule` | `Forward Z fallbacks` | `see the Z fallback part (truncated evaluation, Prony, Steiglitz-McBride, Jury, chirp-z, quantisation) for the forward direction and stability tests.` |
+| 982 | `871a2b86` | `Rule` | `Asymptotics of coefficients` | `Darboux, singularity analysis and saddle point are stated here at entry level; the full catalogue is the discrete limits-and-asymptotics catalog.` |
+| 983 | `82ae77d0` | `Rule` | `Partial fractions and residues` | `the exact decomposition rules and the residue theorem are in the partial-fractions and residues fallback parts and catalogs; this part states only the clustered-pole and conditioning cases.` |
+| 984 | `2c998673` | `Rule` | `Functional approximation` | `polynomial, rational and spline approximants are in the functional-approx catalog under adv-math-calc/math/functional-approx; entries here use them by name only.` |
+
+
+#### P04.C13 Further Inverse Z Methods For Special Structure And High Performance  (leaves 985..1001, 17 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 985 | `4c564f14` | `Rule` | `Toeplitz-plus-Hankel and circulant embedding` | `x[n] for a rational symbol with banded structure can be recovered by embedding in a circulant of size M>=N+p and solving by FFT; cost O(M log M); the error is the wrap-around of the impulse response tail, geometric in M with the pole radius.` |
+| 986 | `4f2223a6` | `Rule` | `Overlap-save inverse for streaming filters` | `realise the inverse of 1/D(z) as an IIR block recursion with block FFT, using the state-transfer matrix A^B for block size B; cost O(B log B + p^2) per block; stable for stable D and loses accuracy like cond of A^B for large B.` |
+| 987 | `a4373cad` | `Rule` | `Parallel-prefix evaluation of recurrences` | `x[n] = a_n x[n-1] + b_n is a linear map composition; a parallel scan over 2x2 affine maps evaluates all n in O(N) work and O(log N) depth; rounding error grows like log N u times the condition of the products; the same applies for order p with p+1 by p+1 matrices.` |
+| 988 | `b2bca339` | `Rule` | `Block-Toeplitz Levinson inverse for MIMO` | `matrix-valued recurrence with matrix reflection coefficients; cost O(m^3 p^2) for m channels and order p; fails when the matrix autocorrelation is singular (coincident poles across channels).` |
+| 989 | `43fde0ee` | `Rule` | `Inverse by generating-function differentiation` | `x[n] = (1/n!) d^n/dw^n X(w) at w=0, evaluated by automatic Taylor arithmetic (jets) of order N at cost O(N^2) per forward pass, or O(N log N) with FFT-based series arithmetic; no contour and no roots; exact in exact arithmetic; error accumulates only by roundoff, relative growth about N u for rational X.` |
+| 990 | `244146bb` | `Rule` | `Taylor-mode automatic differentiation for non-rational X` | `compose elementary series (exp, log, power, sqrt) by the Newton and recurrence formulas (for exp: n E[n] = sum over k of k X[k] E[n-k]); cost O(N^2) per composition in the naive form; verified behaviour is exact coefficients up to rounding for functions analytic at w=0.` |
+| 991 | `5bdc9ce2` | `Rule` | `Lagrange inversion for compositional inverses` | `if X(w) = f(g(w)) with known series f,g and g(0)=0, g'(0) nonzero, then the coefficients of the compositional inverse follow from [w^n] g^(-1)(w) = (1/n)[t^(n-1)] (t/g(t))^n; cost O(N^2) via series powers; used for implicit generating functions and tree-type enumerations.` |
+| 992 | `2dc1a3b3` | `Rule` | `Kernel summation by exponential splitting` | `a long-memory kernel x[n] ~ n^(-a) is approximated by a sum of K exponentials rho_k^n with K = O(log(1/eps) log N) so that convolution with x uses O(K) per sample recursion; accuracy eps uniformly on [1,N] (Beylkin-Monzon style, unchecked for this exact count).` |
+| 993 | `ed3fa583` | `Rule` | `Rational reduction with a posteriori error` | `after balanced truncation to order r compute the l1 error bound of the impulse response as sum over n of \|x[n]-x_r[n]\| <= (the H-infinity bound) times sqrt(N) at worst for N samples; use the bound to choose r such that the tail error is below the target.` |
+| 994 | `6f6011f1` | `Rule` | `Lattice inverse by Schur recursion` | `from the autocorrelation sequence recover reflection coefficients and the inverse filter; every step has \|k_m\|<1 for a valid positive definite sequence; a step with \|k_m\| at or above 1 gives a diagnostic of non-positive-definiteness (noise or truncation).` |
+| 995 | `5fad2114` | `Rule` | `Variable-radius circle method for exponentially varying coefficients` | `split the index range into dyadic blocks [2^j, 2^(j+1)) and use a separate circle radius r_j (the saddle radius) for each block, cost O(M log M) per block; this keeps the relative error near u across the whole range even for coefficients varying by 100 orders of magnitude.` |
+| 996 | `542d8b06` | `Rule` | `Exact big-number coefficient by modular FFT` | `for integer-coefficient rational X the n-th coefficient mod several primes by the Bostan-Mori recursion, combined by the Chinese remainder theorem; cost O(M(p) log n) per prime; needed when the coefficients exceed 2^53.` |
+| 997 | `fe487674` | `Rule` | `Sensitivity of the inverse to coefficient perturbations` | `for X = N/D with root p_i the change of x[n] due to dD_k equals n p_i^(n-1) times the pole shift dp_i times residue; the relative error grows linearly in n times the pole shift, so a pole error of 1e-10 at n=1e4 gives a relative error 1e-6; use this as a diagnostic of the needed pole accuracy for a target n.` |
+| 998 | `a7ec0c3f` | `Rule` | `Poles outside the unit circle with causal inverse` | `x[n] grows geometrically and the FFT circle with r>rho is the only choice; the dynamic range rho^n is the main difficulty and requires scaling or logarithmic representation of x[n] (store mantissa and exponent) to avoid overflow beyond n about 700/ln(rho) in double precision.` |
+| 999 | `7dd8d20a` | `Rule` | `Logarithmic-scale evaluation of coefficients` | `compute ln\|x[n]\| directly from the saddle point formula or from log-sum-exp over residues in the complex logarithm form; avoids overflow and underflow; error in the log equals the relative error of x[n]; exact sign and phase are tracked separately.` |
+| 1000 | `95d2cba3` | `Rule` | `Time-varying (periodically varying) systems` | `lift to a block system over the period P and invert the monodromy matrix function; the eigenvalues of the product of P transition matrices (Floquet multipliers) replace poles; cost O(P n^3); stable inverse only when the Floquet multipliers are inside the disc.` |
+| 1001 | `740b6e59` | `Rule` | `Ensemble and uncertainty propagation` | `for coefficient uncertainty use polynomial chaos or Monte Carlo on the pole locations and propagate through the closed form or the recursion; the standard error decays like 1/sqrt(K) for K samples; stratify by pole region when the uncertainty set straddles the unit circle.` |
 
 
 # 17. REGENERATION

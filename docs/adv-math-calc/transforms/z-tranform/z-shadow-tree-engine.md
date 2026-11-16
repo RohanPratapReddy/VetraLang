@@ -7,6 +7,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing the two catalogs with the helper parser used for the sibling engines (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) and in sections 7 and 10 were checked in pure Python (direct series sums, exact `Fraction` / big-integer arithmetic, direct DFT on circles, finite differences); **nothing in this specification was compiled or run** beyond those checks.
 - **NOTE**: The route columns of section 5.4 (`TBL`, `MIR`, `PRP`, ...) are a **chapter-level classification** of catalog entries (with *computed* counts), not a semantic proof (same status as the `class` column of the GST and IST). Soundness never rests on them: every closed form is stamped (section 8.4).
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 1296 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `d73ab56e0cbe...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -442,7 +443,7 @@ All members of the statement classification of the GST (`VarDecl`, the six assig
 
 ## 5.4 Catalog binding: every chapter of both catalogs and both containers
 
-*Computed* from [`z-transforms.md`](./z-transforms.md) (SHA-256 `ecf4726b...`, **1118 leaves = 587 rows + 531 rules**, 23 chapters, 6 parts) and [`inv-z-transforms.md`](../inv-z-transform/inv-z-transforms.md) (SHA-256 `9bc7b4fa...`, **843 leaves = 627 rows + 216 rules**, 12 chapters, 3 parts): **1961 leaves, 35 chapters**.
+*Computed* from [`z-transforms.md`](./z-transforms.md) (SHA-256 `d73ab56e...`, **1118 leaves = 587 rows + 531 rules**, 23 chapters, 6 parts) and [`inv-z-transforms.md`](../inv-z-transform/inv-z-transforms.md) (SHA-256 `f3669f89...`, **843 leaves = 627 rows + 216 rules**, 12 chapters, 3 parts): **1961 leaves, 35 chapters**.
 
 **Route legend** (how the ZST reaches the leaves of a chapter):
 
@@ -1902,8 +1903,8 @@ This table characterises typical documented behaviour of other systems for orien
 
 | Item | Value |
 | :--- | :--- |
-| Forward catalog source | `z-transforms.md`, 1276 lines (parser count, as in the container's coverage proof), SHA-256 `ecf4726b0f3a3e820acb522199e8d815627324f5eadff2af1a6510bb42bdbd92` |
-| Inverse catalog source | `inv-z-transforms.md`, 915 lines, SHA-256 `9bc7b4faa0615bd335215426a1503ce6aae856d46bdce05c3a4dc08aa19b3885` |
+| Forward catalog source | `z-transforms.md`, 1276 lines (parser count, as in the container's coverage proof), SHA-256 `d73ab56e0cbe638ca3e6cebd6a8a80f528241b585c0067b927ce5e021d05be2c` |
+| Inverse catalog source | `inv-z-transforms.md`, 915 lines, SHA-256 `f3669f893d7b123b5e3861e6b9912e7160d55e5862052904e9c543cc6b343506` |
 | Container files (for the automaton key; at the time of writing) | `z-tree-container.md` SHA-256 `33b5c833b0b3035501a7aafc0b23e5c59090f9e217ad8b2650cd0cc46b27223b`; `inv-z-tree-container.md` SHA-256 `00cb538a68488d17bb621b57b6e68e05ad10f99020413223d8d0d544e650effb` |
 | Catalog leaves | forward 1118 (587 rows + 531 rules), 23 chapters, 6 parts; inverse 843 (627 rows + 216 rules), 12 chapters, 3 parts; **1961 leaves, 35 chapters** |
 | Route totals (section 5.4) | forward `NAM` 318, `TBL` 201, `PRP` 81, `SYS` 78, `MLO` 65, `MUL` 63, `PRB` 62, `ROC` 46, `FLT` 42, `GEN` 36, `MAP` 31, `MDZ` 27, `ALG` 26, `REL` 25, `RFM` 17; inverse `MIR` 367, `TBL` 260, `RLZ` 37, `ASY` 29, `PFE` 28, `CTR` 24, `COM` 24, `SER` 23, `NUM` 20, `PRP` 17, `RFM` 14 |
