@@ -1,0 +1,83 @@
+$lang: 1;
+# interactive_shell_smoke : cmd parsing and help, codeop status, history, editor, completer.
+$import: $sup::chk;
+$import: $stdlib::interactive_shell;
+$buf[uint8:512] out;
+$buf[uint8:256] store;
+$buf[uint8:64] ebuf;
+$buf[uint8:64] kbuf;
+$fn:"same"(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len != want.len) { $ret false; }
+    $while (i < got.len) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: ShParse p;
+    $var: ShOne one;
+    $var: Arr[ShCmd:4] tb;
+    $var: Arr[ShItem:4] it;
+    $var: DebugTx tx;
+    $var: ShHistory h;
+    $var: Arr[ShHEnt:4] he;
+    $var: ShEditor ed;
+    $var: ShBind bd;
+    $var: ShBounds bn;
+    $var: ShConsole con;
+    chk_begin();
+    chk_group("cmd");
+    sh_parseline("  ?  topic  ", &p);
+    chk_true("help", same(p.cmd, "help") && same(p.arg, "topic"));
+    sh_parseline("greet bob", &p);
+    chk_true("split", same(p.cmd, "greet") && same(p.arg, "bob"));
+    tb[0].name <- "greet"; tb[0].help <- "say hello"; tb[0].id <- 1;
+    tb[1].name <- "quit"; tb[1].help <- ""; tb[1].id <- 2;
+    chk_u("dispatch", sh_onecmd(tb[0:4], 2, "quit", &p, &one), SH_ONE_CMD);
+    chk_u("index", one.index, 1);
+    chk_u("unknown", sh_onecmd(tb[0:4], 2, "nope", &p, &one), SH_ONE_UNKNOWN);
+    chk_u("eof", sh_onecmd(tb[0:4], 2, "EOF", &p, &one), SH_ONE_EOF);
+    debug_tx_init(&tx, out[0:512]);
+    sh_do_help(&tx, tb[0:4], 2, "greet");
+    chk_true("help text", same(debug_tx_view(&tx), "say hello\n"));
+    it[0].s <- "ab"; it[1].s <- "cd"; it[2].s <- "ef";
+    debug_tx_init(&tx, out[0:512]);
+    sh_columnize(&tx, it[0:4], 3, 80);
+    chk_true("columns", same(debug_tx_view(&tx), "ab  cd  ef\n"));
+    chk_i("complete", sh_complete_names(tb[0:4], 2, "q", 0), 1);
+    chk_group("codeop");
+    chk_i("complete src", sh_source_status("f(1, 2)"), 0);
+    chk_i("open", sh_source_status("f(1,"), 1);
+    chk_i("mismatch", sh_source_status("(]"), 14661);
+    chk_i("strict", sh_compile_command("x = [", true), 14662);
+    sh_console_init(&con, ebuf[0:64]);
+    chk_i("push more", sh_console_push(&con, "g({"), 1);
+    chk_i("push run", sh_console_push(&con, "})"), 0);
+    chk_group("history");
+    sh_hist_init(&h, store[0:256]);
+    sh_hist_add(&h, he[0:4], "one"); sh_hist_add(&h, he[0:4], "two"); sh_hist_add(&h, he[0:4], "three");
+    chk_true("get", same(sh_hist_get(&h, he[0:4], 2), "two"));
+    chk_i("remove", sh_hist_remove(&h, he[0:4], 0), 0);
+    chk_true("after remove", same(sh_hist_get(&h, he[0:4], 1), "two") && same(sh_hist_get(&h, he[0:4], 2), "three"));
+    chk_i("bad index", sh_hist_remove(&h, he[0:4], 5), 14664);
+    sh_hist_set_length(&h, he[0:4], 1);
+    chk_u("trim", sh_hist_current_length(&h), 1);
+    chk_group("editor");
+    sh_editor_init(&ed, ebuf[0:64], kbuf[0:64]);
+    sh_insert_text(&ed, "hello world");
+    sh_edit_apply(&ed, SH_K_BACKWARD_KILL_WORD);
+    chk_true("kill word", same(sh_get_line_buffer(&ed), "hello "));
+    sh_edit_apply(&ed, SH_K_YANK);
+    chk_true("yank", same(sh_get_line_buffer(&ed), "hello world"));
+    chk_i("bind", sh_parse_binding("\"\\C-a\": beginning-of-line", &bd), 0);
+    chk_i("bad bind", sh_parse_binding("nothing", &bd), 14665);
+    sh_completion_bounds("print(fo", 8, sh_default_delims(), &bn);
+    chk_u("bounds", bn.beg, 6);
+    chk_group("completer");
+    $var: ShComplete cm;
+    it[0].s <- "foo"; it[1].s <- "_hid"; it[2].s <- "fob";
+    chk_u("tab", sh_rlc_complete(it[0:4], 3, "", 0, &cm), SH_C_TAB);
+    chk_u("match", sh_rlc_complete(it[0:4], 3, "fo", 1, &cm), SH_C_MATCH);
+    chk_u("second", cm.index, 2);
+    chk_i("hidden", sh_rlc_global_matches(it[0:4], 3, "_", 0), 1);
+    $ret chk_end();
+}

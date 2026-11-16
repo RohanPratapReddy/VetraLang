@@ -1,0 +1,71 @@
+$lang: 1;
+# interactive_shell/completer.vtra : rlcompleter (doc 6) over a caller supplied name table (the keywords and the names in scope); evaluating an expression is not done here.
+#   sh_rlc_complete(&[ShItem] names, n, &[uint8] text, state, &ShComplete out) -> kind SH_C_NONE, SH_C_TAB (empty text: a tab is inserted for state zero), SH_C_MATCH (out.index)
+#   sh_rlc_global_matches(&[ShItem] names, n, text, state) -> index or -1; names starting with `_` or `$` only when the text starts the same way
+#   sh_rlc_attr_split(&[uint8] text, &ShAttr out) -> bool (true when the text has a dot: out.object, out.prefix), sh_rlc_postfix(&DebugTx, is_callable)  writes `(` for callables
+$import: ./errors;
+$import: ./cmd;
+$import: $stdlib::debug::textout;
+
+$const: uint64 SH_C_NONE <- 0;
+$const: uint64 SH_C_TAB <- 1;
+$const: uint64 SH_C_MATCH <- 2;
+
+$struct:ShComplete {
+    uint64 kind;
+    uint64 index;
+}
+
+$struct:ShAttr {
+    &[uint8] object;
+    &[uint8] prefix;
+}
+
+$fn:"sh_rlc_global_matches"(&[ShItem] names, uint64 n, &[uint8] text, uint64 state) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 seen <- 0;
+    $var: bool want_hidden <- text.len > 0 && (text[0] == '_' || text[0] == '$');
+    $while (i < n) {
+        $var: &[uint8] s <- names[i].s;
+        $var: bool hidden <- s.len > 0 && (s[0] == '_' || s[0] == '$');
+        $if (sh_starts(s, text) && (!hidden || want_hidden)) {
+            $if (seen == state) { $ret i as int64; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"sh_rlc_complete"(&[ShItem] names, uint64 n, &[uint8] text, uint64 state, &ShComplete out) -> uint64 {
+    out.index <- 0;
+    $if (sh_strip(text).len == 0) {
+        $if (state == 0) { out.kind <- SH_C_TAB; } $else { out.kind <- SH_C_NONE; }
+        $ret out.kind;
+    }
+    $var: int64 m <- sh_rlc_global_matches(names, n, text, state);
+    $if (m < 0) { out.kind <- SH_C_NONE; $ret SH_C_NONE; }
+    out.kind <- SH_C_MATCH;
+    out.index <- m as uint64;
+    $ret SH_C_MATCH;
+}
+
+$fn:"sh_rlc_attr_split"(&[uint8] text, &ShAttr out) -> bool {
+    $var: uint64 i <- text.len;
+    out.object <- text[0:0];
+    out.prefix <- text;
+    $while (i > 0) {
+        $if (text[i - 1] == '.') {
+            out.object <- text[0:i - 1];
+            out.prefix <- text[i:text.len];
+            $ret true;
+        }
+        i -= 1;
+    }
+    $ret false;
+}
+
+$fn:"sh_rlc_postfix"(&DebugTx tx, bool callable) {
+    $if (callable) { debug_tx_byte(tx, '('); }
+    $ret;
+}

@@ -1,0 +1,57 @@
+$lang: 1;
+# diagnostics_smoke : warnings filters and decisions, traceback text, faulthandler checks.
+$import: $sup::chk;
+$import: $stdlib::diagnostics;
+$buf[uint8:1024] out;
+$fn:"same"(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len != want.len) { $ret false; }
+    $while (i < got.len) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: DiagState s;
+    $var: Arr[DiagFilter:8] f;
+    $var: Arr[DiagSeen:4] seen;
+    $var: DiagSeenCount sc;
+    $var: DiagFilter o;
+    $var: Arr[DiagFrame:8] fr;
+    $var: Arr[DiagExc:2] ex;
+    $var: DebugTx tx;
+    $var: DiagFault ft;
+    $var: uint64 i <- 0;
+    chk_begin();
+    chk_group("warnings");
+    diag_state_init(&s);
+    diag_filters_default(&s, f[0:8]);
+    sc.n <- 0;
+    chk_u("deprecation ignored", diag_warn_decide(&s, f[0:8], seen[0:4], &sc, DIAG_W_DEPRECATION, "old", "lib", 3), DIAG_ACT_IGNORE);
+    chk_u("main shows", diag_warn_decide(&s, f[0:8], seen[0:4], &sc, DIAG_W_DEPRECATION, "old", "__main__", 3), DIAG_ACT_DEFAULT);
+    chk_u("shown once", diag_warn_decide(&s, f[0:8], seen[0:4], &sc, DIAG_W_DEPRECATION, "old", "__main__", 3), DIAG_ACT_IGNORE);
+    chk_u("user default", diag_warn_decide(&s, f[0:8], seen[0:4], &sc, DIAG_W_USER, "x", "m", 1), DIAG_ACT_DEFAULT);
+    chk_i("simple", diag_simplefilter(&s, f[0:8], DIAG_ACT_ERROR, DIAG_W_USER, 0, false), 0);
+    chk_u("error", diag_warn_decide(&s, f[0:8], seen[0:4], &sc, DIAG_W_USER, "y", "m", 2), DIAG_ACT_ERROR);
+    chk_i("bad action", diag_simplefilter(&s, f[0:8], 9, DIAG_W_USER, 0, false), 14612);
+    chk_i("option", diag_parse_option("error:boom:RuntimeWarning:mod:12", &o), 0);
+    chk_true("option fields", o.action == DIAG_ACT_ERROR && o.category == DIAG_W_RUNTIME && o.lineno == 12 && same(o.message, "boom"));
+    debug_tx_init(&tx, out[0:1024]);
+    diag_format_warning(&tx, "a.vtra", 4, DIAG_W_USER, "careful");
+    chk_true("format", same(debug_tx_view(&tx), "a.vtra:4: UserWarning: careful\n"));
+    chk_group("traceback");
+    $while (i < 6) { fr[i].filename <- "a.vtra"; fr[i].lineno <- 9; fr[i].name <- "rec"; fr[i].line <- "  go()"; i += 1; }
+    debug_tx_init(&tx, out[0:1024]);
+    diag_format_frames(&tx, fr[0:8], 0, 6, 0);
+    chk_true("collapse", same(debug_tx_view(&tx), "  File \"a.vtra\", line 9, in rec\n    go()\n  File \"a.vtra\", line 9, in rec\n    go()\n  File \"a.vtra\", line 9, in rec\n    go()\n  [Previous line repeated 3 more times]\n"));
+    ex[0].type_name <- "KeyError"; ex[0].msg <- "k"; ex[0].cause <- 0 - 1; ex[0].context <- 0 - 1; ex[0].suppress_context <- false; ex[0].frame_start <- 0; ex[0].frame_count <- 1;
+    ex[1].type_name <- "RuntimeError"; ex[1].msg <- ""; ex[1].cause <- 0; ex[1].context <- 0 - 1; ex[1].suppress_context <- false; ex[1].frame_start <- 1; ex[1].frame_count <- 0;
+    debug_tx_init(&tx, out[0:1024]);
+    chk_i("exception", diag_format_exception(&tx, ex[0:2], fr[0:8], 1, true, 0), 0);
+    chk_true("chain", same(debug_tx_view(&tx), "Traceback (most recent call last):\n  File \"a.vtra\", line 9, in rec\n    go()\nKeyError: k\n\nThe above exception was the direct cause of the following exception:\n\nRuntimeError\n"));
+    chk_group("fault");
+    diag_fault_init(&ft);
+    diag_fault_enable(&ft, true, false);
+    chk_true("enabled", diag_fault_is_enabled(&ft) && diag_fault_disable(&ft) && !diag_fault_is_enabled(&ft));
+    chk_i("signal", diag_fault_check_signal(11, false), 14618);
+    chk_i("timeout", diag_fault_check_later(0), 14617);
+    $ret chk_end();
+}

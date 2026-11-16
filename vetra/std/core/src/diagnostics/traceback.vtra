@@ -1,0 +1,126 @@
+$lang: 1;
+# diagnostics/traceback.vtra : the traceback module over frame tables supplied by the caller (doc 2, 3). Stack extraction from a live runtime is blocked (stubs.vtra).
+#   DiagFrame { filename, lineno, name, line }, DiagExc { type_name, msg, cause, context, suppress_context, frame_start, frame_count } (cause and context are table indexes, -1 none)
+#   diag_format_frame(&DebugTx, &DiagFrame)  `  File "f", line N, in name` and the stripped source line
+#   diag_format_frames(&DebugTx, &[DiagFrame] frames, start, count, limit) -> status  limit: zero none, positive first N, negative last N; runs of more than three identical frames collapse to
+#       `  [Previous line repeated N more times]`;  DIAG_E_BAD_LIMIT for a limit larger than the table
+#   diag_format_exception_only(&DebugTx, type_name, msg)  "Type: msg" or "Type"
+#   diag_format_exception(&DebugTx, &[DiagExc], &[DiagFrame], idx, chain, limit) -> status (chain: causes and contexts first, depth cap sixteen)
+#   diag_format_exc_none(&DebugTx) "NoneType: None"; diag_print_last_check(has_last) -> status (DIAG_E_NO_LAST_ERROR)
+$import: ./errors;
+$import: ./warnings;
+$import: $stdlib::debug::textout;
+
+$struct:DiagFrame {
+    &[uint8] filename;
+    uint64 lineno;
+    &[uint8] name;
+    &[uint8] line;
+}
+
+$struct:DiagExc {
+    &[uint8] type_name;
+    &[uint8] msg;
+    int64 cause;
+    int64 context;
+    bool suppress_context;
+    uint64 frame_start;
+    uint64 frame_count;
+}
+
+$fn:"diag_format_frame"(&DebugTx tx, &DiagFrame f) {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- f.line.len;
+    debug_tx_text(tx, "  File \"");
+    debug_tx_bytes(tx, f.filename);
+    debug_tx_text(tx, "\", line ");
+    debug_tx_uint(tx, f.lineno);
+    debug_tx_text(tx, ", in ");
+    debug_tx_bytes(tx, f.name);
+    debug_tx_nl(tx);
+    $while (s < e && (f.line[s] == ' ' || f.line[s] == '\t')) { s += 1; }
+    $while (e > s && (f.line[e - 1] == ' ' || f.line[e - 1] == '\t' || f.line[e - 1] == '\n')) { e -= 1; }
+    $if (e > s) { debug_tx_text(tx, "    "); debug_tx_bytes(tx, f.line[s:e]); debug_tx_nl(tx); }
+    $ret;
+}
+
+$fn:"diag_frame_same"(&DiagFrame a, &DiagFrame b) -> bool {
+    $ret a.lineno == b.lineno && diag_same(a.filename, b.filename) && diag_same(a.name, b.name);
+}
+
+$fn:"diag_format_frames"(&DebugTx tx, &[DiagFrame] frames, uint64 start, uint64 count, int64 limit) -> int64 {
+    $var: uint64 from <- start;
+    
+    $var: uint64 end <- start + count;
+    $var: uint64 i <- 0;
+    $var: uint64 run <- 0;
+    $if (end > frames.len) { $ret DIAG_E_BAD_LIMIT; }
+    $if (limit > 0) { $if (limit as uint64 < count) { end <- start + limit as uint64; } }
+    $if (limit < 0) { $if ((0 - limit) as uint64 < count) { from <- end - (0 - limit) as uint64; } }
+    i <- from;
+    $while (i < end) {
+        $if (i > from && diag_frame_same(&frames[i], &frames[i - 1])) {
+            run += 1;
+            $if (run <= 2) { diag_format_frame(tx, &frames[i]); }
+            $else { }
+        } $else {
+            $if (run > 2) {
+                debug_tx_text(tx, "  [Previous line repeated ");
+                debug_tx_uint(tx, run - 2);
+                $if (run - 2 == 1) { debug_tx_text(tx, " more time]\n"); } $else { debug_tx_text(tx, " more times]\n"); }
+            }
+            run <- 0;
+            diag_format_frame(tx, &frames[i]);
+        }
+        i += 1;
+    }
+    $if (run > 2) {
+        debug_tx_text(tx, "  [Previous line repeated ");
+        debug_tx_uint(tx, run - 2);
+        $if (run - 2 == 1) { debug_tx_text(tx, " more time]\n"); } $else { debug_tx_text(tx, " more times]\n"); }
+    }
+    $ret 0;
+}
+
+$fn:"diag_format_exception_only"(&DebugTx tx, &[uint8] type_name, &[uint8] msg) {
+    debug_tx_bytes(tx, type_name);
+    $if (msg.len > 0) { debug_tx_text(tx, ": "); debug_tx_bytes(tx, msg); }
+    debug_tx_nl(tx);
+    $ret;
+}
+
+$fn:"diag_format_exc_one"(&DebugTx tx, &[DiagExc] excs, &[DiagFrame] frames, uint64 idx, bool chain, int64 limit, uint64 depth) -> int64 {
+    $var: int64 st <- 0;
+    $if (depth > 16) { $ret 0; }
+    $if (chain) {
+        $if (excs[idx].cause >= 0) {
+            st <- diag_format_exc_one(tx, excs, frames, excs[idx].cause as uint64, chain, limit, depth + 1);
+            $if (st != 0) { $ret st; }
+            debug_tx_text(tx, "\nThe above exception was the direct cause of the following exception:\n\n");
+        } $else {
+            $if (excs[idx].context >= 0 && !excs[idx].suppress_context) {
+                st <- diag_format_exc_one(tx, excs, frames, excs[idx].context as uint64, chain, limit, depth + 1);
+                $if (st != 0) { $ret st; }
+                debug_tx_text(tx, "\nDuring handling of the above exception, another exception occurred:\n\n");
+            }
+        }
+    }
+    $if (excs[idx].frame_count > 0) {
+        debug_tx_text(tx, "Traceback (most recent call last):\n");
+        st <- diag_format_frames(tx, frames, excs[idx].frame_start, excs[idx].frame_count, limit);
+        $if (st != 0) { $ret st; }
+    }
+    diag_format_exception_only(tx, excs[idx].type_name, excs[idx].msg);
+    $ret 0;
+}
+
+$fn:"diag_format_exception"(&DebugTx tx, &[DiagExc] excs, &[DiagFrame] frames, uint64 idx, bool chain, int64 limit) -> int64 {
+    $ret diag_format_exc_one(tx, excs, frames, idx, chain, limit, 0);
+}
+
+$fn:"diag_format_exc_none"(&DebugTx tx) { debug_tx_text(tx, "NoneType: None\n"); $ret; }
+
+$fn:"diag_print_last_check"(bool has_last) -> int64 {
+    $if (!has_last) { $ret DIAG_E_NO_LAST_ERROR; }
+    $ret 0;
+}
