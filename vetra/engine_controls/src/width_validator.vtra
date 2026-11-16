@@ -1,0 +1,127 @@
+$lang: 1;
+# width_validator.vtra : the width law and the legacy ban of the engine controls (docs/conventions/dunder-variables-and-special-identifiers.md, sections 9 and 13).
+# A control name is "__" + inner + "__"; the inner text has at most 12 bytes in a 128 bit singleton (total at most 16 bytes), at most 28 in a 256 bit
+# singleton (total at most 32) and at most 60 in a 512 bit singleton (total at most 64). Status values are positive diagnostic numbers (805 is E0805).
+#
+#   wv_is_wrapped(s) -> bool                 s starts and ends with two underscores and has at least one inner byte
+#   wv_inner_len(s) -> uint64                length of the inner text of a wrapped name, else 0
+#   wv_lexer_run(s) -> bool                  three or more underscores at the start or at the end (lexer error, E0001)
+#   wv_inner_alphabet_ok(s) -> bool          the inner text matches [a-z][a-z0-9_]* (the 6 bit safe alphabet of a name)
+#   wv_class_for_len(n) -> uint64            128, 256 or 512 by the inner length; 0 when n is above 60
+#   wv_limit_for_class(bits) -> uint64       12, 28 or 60 (0 for any other value)
+#   wv_total_limit_for_class(bits) -> uint64 16, 32 or 64 bytes
+#   wv_fits_mode(n, bits) -> bool            the inner length n is within the limit of the mode
+#   wv_is_legacy(inner) -> bool              the inner text is a banned legacy name (main, init, repr, ...)
+#   wv_check_singleton(s, bits) -> int64     0 for a well formed singleton name of the mode, else 1 (lexer), 805, 807 or 806 in the order of section 9.2
+$const: uint64 WV_E_LEXER <- 1;
+$const: uint64 WV_E_UNREGISTERED <- 805;
+$const: uint64 WV_E_LENGTH <- 806;
+$const: uint64 WV_E_LEGACY <- 807;
+$const: uint64 WV_LIMIT_NAME <- 60;
+
+$fn:"wv_is_wrapped"(str s) -> bool {
+    $if (s.len < 5) { $ret false; }
+    $ret s[0] == '_' && s[1] == '_' && s[s.len - 1] == '_' && s[s.len - 2] == '_';
+}
+
+$fn:"wv_inner_len"(str s) -> uint64 {
+    $if (!wv_is_wrapped(s)) { $ret 0; }
+    $ret s.len - 4;
+}
+
+$fn:"wv_lexer_run"(str s) -> bool {
+    $if (s.len < 3) { $ret false; }
+    $if (s[0] == '_' && s[1] == '_' && s[2] == '_') { $ret true; }
+    $ret s[s.len - 1] == '_' && s[s.len - 2] == '_' && s[s.len - 3] == '_';
+}
+
+$fn:"wv_inner_alphabet_ok"(str s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (s.len == 0) { $ret false; }
+    $if (s[0] < 'a' || s[0] > 'z') { $ret false; }
+    $while (i < s.len) {
+        c <- s[i];
+        $if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"wv_class_for_len"(uint64 n) -> uint64 {
+    $if (n <= 12) { $ret 128; }
+    $if (n <= 28) { $ret 256; }
+    $if (n <= 60) { $ret 512; }
+    $ret 0;
+}
+
+$fn:"wv_limit_for_class"(uint64 bits) -> uint64 {
+    $if (bits == 128) { $ret 12; }
+    $if (bits == 256) { $ret 28; }
+    $if (bits == 512) { $ret 60; }
+    $ret 0;
+}
+
+$fn:"wv_total_limit_for_class"(uint64 bits) -> uint64 {
+    $if (bits == 128) { $ret 16; }
+    $if (bits == 256) { $ret 32; }
+    $if (bits == 512) { $ret 64; }
+    $ret 0;
+}
+
+$fn:"wv_fits_mode"(uint64 n, uint64 bits) -> bool {
+    $var: uint64 limit <- wv_limit_for_class(bits);
+    $if (limit == 0) { $ret false; }
+    $ret n <= limit;
+}
+
+$fn:"wv_is_legacy"(str inner) -> bool {
+    $if (inner == "main") { $ret true; }
+    $if (inner == "name") { $ret true; }
+    $if (inner == "module") { $ret true; }
+    $if (inner == "package") { $ret true; }
+    $if (inner == "file") { $ret true; }
+    $if (inner == "line") { $ret true; }
+    $if (inner == "version") { $ret true; }
+    $if (inner == "doc") { $ret true; }
+    $if (inner == "dict") { $ret true; }
+    $if (inner == "all") { $ret true; }
+    $if (inner == "init") { $ret true; }
+    $if (inner == "del") { $ret true; }
+    $if (inner == "repr") { $ret true; }
+    $if (inner == "str") { $ret true; }
+    $if (inner == "call") { $ret true; }
+    $if (inner == "len") { $ret true; }
+    $if (inner == "matmul") { $ret true; }
+    $if (inner == "rmatmul") { $ret true; }
+    $if (inner == "mul") { $ret true; }
+    $if (inner == "rmul") { $ret true; }
+    $if (inner == "einsum") { $ret true; }
+    $if (inner == "diag") { $ret true; }
+    $if (inner == "diag_embed") { $ret true; }
+    $if (inner == "eig") { $ret true; }
+    $if (inner == "eigvals") { $ret true; }
+    $if (inner == "vec") { $ret true; }
+    $if (inner == "mat") { $ret true; }
+    $if (inner == "tensor") { $ret true; }
+    $if (inner == "poly") { $ret true; }
+    $if (inner == "cross") { $ret true; }
+    $if (inner == "det") { $ret true; }
+    $if (inner == "inv") { $ret true; }
+    $if (inner == "trace") { $ret true; }
+    $if (inner == "deriv") { $ret true; }
+    $if (inner == "integ") { $ret true; }
+    $if (inner == "roots") { $ret true; }
+    $ret false;
+}
+
+$fn:"wv_check_singleton"(str s, uint64 bits) -> int64 {
+    $var: str inner <- "";
+    $if (wv_lexer_run(s)) { $ret WV_E_LEXER as int64; }
+    $if (!wv_is_wrapped(s)) { $ret WV_E_UNREGISTERED as int64; }
+    inner <- s[2:s.len - 2];
+    $if (!wv_inner_alphabet_ok(inner)) { $ret WV_E_UNREGISTERED as int64; }
+    $if (wv_is_legacy(inner)) { $ret WV_E_LEGACY as int64; }
+    $if (inner.len > WV_LIMIT_NAME || !wv_fits_mode(inner.len, bits)) { $ret WV_E_LENGTH as int64; }
+    $ret 0;
+}

@@ -1,0 +1,300 @@
+$lang: 1;
+# dunder_evaluator.vtra : evaluator of a control block, the engine control statements of docs/conventions/dunder-variables-and-special-identifiers.md section 10, in the
+# flat text form
+#     __name__ <- value;            __vmem_tiers__[$tier2_dram] <- { ... };        # comment to the end of the line
+# Values: an unsigned decimal, a quoted word, on/off as "on", "off", true or false, or a braced record (kept as an opaque, brace balanced text span).
+# ctl_eval reads every statement in textual order, classifies the name against the closed registry, rejects a second binding, checks type and range, and fills one
+# EngineSettings record; the record is written only by ctl_eval and is read through the es_ accessors. Absent controls read as their registry default.
+# Status values (positive diagnostic numbers): 0 ok; 1 lexical or syntax error; 804 duplicate binding (a control, or one key of a keyed control); 805, 806, 807
+# unregistered, oversized or legacy name; 814 the required control __pipeline__ is unbound (only when the engine image flag is set); 1000 schema violation (wrong
+# value type, unknown key, out of range; the type system band, the documents allocate no dedicated code). The offset of the failing statement is in es.err_offset.
+#
+#   ctl_eval(src, require_pipeline, &EngineSettings) -> uint64      es_bound(&es, index) -> bool        es_uint(&es, index) -> uint64
+#   es_onoff(&es, index) -> bool        es_word(&es, src, index) -> str      es_record(&es, src, index) -> str     es_tier_bound(&es, tier) -> bool
+#   es_tier_record(&es, src, tier) -> str      es_order_at(&es, k) -> uint64 (registry index of the k-th statement, textual order)      es_count(&es) -> uint64
+$import: ./control_registry;
+$import: ./width_validator;
+$import: ./vmem_startup;
+
+$const: uint64 ES_E_SYNTAX <- 1;
+$const: uint64 ES_E_DUPLICATE <- 804;
+$const: uint64 ES_E_MISSING_REQUIRED <- 814;
+$const: uint64 ES_E_SCHEMA <- 1000;
+
+$struct:EngineSettings {
+    uint64 status;
+    uint64 err_offset;
+    uint64 pos;
+    uint64 count;
+    Arr[uint64:70] bound;
+    Arr[uint64:70] num;
+    Arr[uint64:70] sofs;
+    Arr[uint64:70] slen;
+    Arr[uint64:70] order;
+    Arr[uint64:6] tier_bound;
+    Arr[uint64:6] tier_ofs;
+    Arr[uint64:6] tier_len;
+}
+
+$fn:"es_at"(str src, uint64 pos) -> uint8 {
+    $if (pos >= src.len) { $ret 0; }
+    $ret src[pos];
+}
+
+$fn:"es_fail"(&EngineSettings es, uint64 code, uint64 offset) -> uint64 {
+    es.status <- code;
+    es.err_offset <- offset;
+    $ret code;
+}
+
+$fn:"es_skip"(&EngineSettings es, str src) {
+    $var: uint8 c <- 0;
+    $while (es.pos < src.len) {
+        c <- src[es.pos];
+        $if (c == ' ' || c == 9 || c == 10 || c == 13) {
+            es.pos += 1;
+        }
+        $else {
+            $if (c == '#') {
+                $while (es.pos < src.len && src[es.pos] != 10) { es.pos += 1; }
+            }
+            $else { $ret; }
+        }
+    }
+    $ret;
+}
+
+$fn:"es_ident_byte"(uint8 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+$fn:"es_init"(&EngineSettings es) {
+    $var: uint64 i <- 0;
+    es.status <- 0;
+    es.err_offset <- 0;
+    es.pos <- 0;
+    es.count <- 0;
+    $while (i < 70) {
+        es.bound[i] <- 0;
+        es.num[i] <- 0;
+        es.sofs[i] <- 0;
+        es.slen[i] <- 0;
+        es.order[i] <- 0;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 6) {
+        es.tier_bound[i] <- 0;
+        es.tier_ofs[i] <- 0;
+        es.tier_len[i] <- 0;
+        i += 1;
+    }
+    $ret;
+}
+
+# a quoted word at es.pos: the span of the bytes between the quotes goes to ofs and len; 0 ok
+$fn:"es_quoted"(&EngineSettings es, str src, &uint64 ofs, &uint64 len) -> uint64 {
+    $var: uint64 start <- 0;
+    $if (es_at(src, es.pos) != '"') { $ret ES_E_SCHEMA; }
+    es.pos += 1;
+    start <- es.pos;
+    $while (es.pos < src.len && src[es.pos] != '"' && src[es.pos] != 10) { es.pos += 1; }
+    $if (es_at(src, es.pos) != '"') { $ret ES_E_SYNTAX; }
+    *ofs <- start;
+    *len <- es.pos - start;
+    es.pos += 1;
+    $ret 0;
+}
+
+# a braced record at es.pos: balanced braces, quoted text skipped; the span includes both braces
+$fn:"es_braced"(&EngineSettings es, str src, &uint64 ofs, &uint64 len) -> uint64 {
+    $var: uint64 start <- es.pos;
+    $var: uint64 depth <- 0;
+    $var: uint8 c <- 0;
+    $if (es_at(src, es.pos) != '{') { $ret ES_E_SCHEMA; }
+    $while (es.pos < src.len) {
+        c <- src[es.pos];
+        $if (c == '"') {
+            es.pos += 1;
+            $while (es.pos < src.len && src[es.pos] != '"') { es.pos += 1; }
+            $if (es.pos >= src.len) { $ret ES_E_SYNTAX; }
+        }
+        $if (c == '{') { depth += 1; }
+        $if (c == '}') {
+            depth -= 1;
+            $if (depth == 0) {
+                es.pos += 1;
+                *ofs <- start;
+                *len <- es.pos - start;
+                $ret 0;
+            }
+        }
+        es.pos += 1;
+    }
+    $ret ES_E_SYNTAX;
+}
+
+$fn:"es_uint_value"(&EngineSettings es, str src, uint64 idx) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 d <- 0;
+    $while (es.pos < src.len && src[es.pos] >= '0' && src[es.pos] <= '9') {
+        d <- (src[es.pos] - '0') as uint64;
+        $if (v > (18446744073709551615 - d) // 10) { $ret ES_E_SCHEMA; }
+        v <- v * 10 + d;
+        digits += 1;
+        es.pos += 1;
+    }
+    $if (digits == 0) { $ret ES_E_SCHEMA; }
+    $if (v < ctl_low_at(idx) || v > ctl_high_at(idx)) { $ret ES_E_SCHEMA; }
+    es.num[idx] <- v;
+    $ret 0;
+}
+
+$fn:"es_onoff_value"(&EngineSettings es, str src, uint64 idx) -> uint64 {
+    $var: uint64 ofs <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 st <- 0;
+    $if (es_at(src, es.pos) == '"') {
+        st <- es_quoted(es, src, &ofs, &len);
+        $if (st != 0) { $ret st; }
+        $if (src[ofs:ofs + len] == "on") { es.num[idx] <- 1; $ret 0; }
+        $if (src[ofs:ofs + len] == "off") { es.num[idx] <- 0; $ret 0; }
+        $ret ES_E_SCHEMA;
+    }
+    $if (es_at(src, es.pos) == 't' && es.pos + 4 <= src.len && src[es.pos:es.pos + 4] == "true") {
+        es.pos += 4;
+        es.num[idx] <- 1;
+        $ret 0;
+    }
+    $if (es_at(src, es.pos) == 'f' && es.pos + 5 <= src.len && src[es.pos:es.pos + 5] == "false") {
+        es.pos += 5;
+        es.num[idx] <- 0;
+        $ret 0;
+    }
+    $ret ES_E_SCHEMA;
+}
+
+$fn:"ctl_eval"(str src, uint64 require_pipeline, &EngineSettings es) -> uint64 {
+    $var: uint64 start <- 0;
+    $var: uint64 st <- 0;
+    $var: int64 cls <- 0;
+    $var: int64 found <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ofs <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 tier <- 0;
+    $var: int64 tr <- 0;
+    $var: uint64 keyed <- 0;
+    $var: uint64 kstart <- 0;
+    es_init(es);
+    $while (true) {
+        es_skip(es, src);
+        $if (es.pos >= src.len) { $break; }
+        start <- es.pos;
+        $while (es.pos < src.len && es_ident_byte(src[es.pos])) { es.pos += 1; }
+        $if (es.pos == start) { $ret es_fail(es, ES_E_SYNTAX, start); }
+        cls <- ctl_classify(src[start:es.pos]);
+        $if (cls < 0) { $ret es_fail(es, (0 - cls) as uint64, start); }
+        $if (cls == 0) { $ret es_fail(es, ES_E_SYNTAX, start); }
+        found <- ctl_find_name(src[start:es.pos]);
+        idx <- found as uint64;
+        kind <- ctl_kind_at(idx);
+        keyed <- 0;
+        $if (es_at(src, es.pos) == '[') {
+            $if (kind != CTL_KIND_KEYED) { $ret es_fail(es, ES_E_SCHEMA, start); }
+            es.pos += 1;
+            kstart <- es.pos;
+            $while (es.pos < src.len && src[es.pos] != ']' && src[es.pos] != 10) { es.pos += 1; }
+            $if (es_at(src, es.pos) != ']') { $ret es_fail(es, ES_E_SYNTAX, start); }
+            tr <- vmem_tier_resolve(src[kstart:es.pos]);
+            es.pos += 1;
+            $if (tr < 0) { $ret es_fail(es, ES_E_SCHEMA, start); }
+            tier <- tr as uint64;
+            $if (es.tier_bound[tier] != 0) { $ret es_fail(es, ES_E_DUPLICATE, start); }
+            keyed <- 1;
+        }
+        $else {
+            $if (kind == CTL_KIND_KEYED) { $ret es_fail(es, ES_E_SCHEMA, start); }
+            $if (es.bound[idx] != 0) { $ret es_fail(es, ES_E_DUPLICATE, start); }
+        }
+        es_skip(es, src);
+        $if (es_at(src, es.pos) != '<' || es_at(src, es.pos + 1) != '-') { $ret es_fail(es, ES_E_SYNTAX, start); }
+        es.pos += 2;
+        es_skip(es, src);
+        st <- 0;
+        $if (kind == CTL_KIND_UINT) { st <- es_uint_value(es, src, idx); }
+        $if (kind == CTL_KIND_ONOFF) { st <- es_onoff_value(es, src, idx); }
+        $if (kind == CTL_KIND_WORD) {
+            st <- es_quoted(es, src, &ofs, &len);
+            $if (st == 0 && len == 0) { st <- ES_E_SCHEMA; }
+        }
+        $if (kind == CTL_KIND_RECORD || kind == CTL_KIND_KEYED) {
+            st <- es_braced(es, src, &ofs, &len);
+        }
+        $if (st != 0) { $ret es_fail(es, st, start); }
+        es_skip(es, src);
+        $if (es_at(src, es.pos) != ';') { $ret es_fail(es, ES_E_SYNTAX, start); }
+        es.pos += 1;
+        $if (keyed != 0) {
+            es.tier_bound[tier] <- 1;
+            es.tier_ofs[tier] <- ofs;
+            es.tier_len[tier] <- len;
+            es.bound[idx] <- 1;
+        }
+        $else {
+            es.bound[idx] <- 1;
+            es.sofs[idx] <- ofs;
+            es.slen[idx] <- len;
+        }
+        $if (es.count < 70) {
+            es.order[es.count] <- idx;
+            es.count += 1;
+        }
+    }
+    found <- ctl_find_name("__pipeline__");
+    $if (require_pipeline != 0 && es.bound[found as uint64] == 0) { $ret es_fail(es, ES_E_MISSING_REQUIRED, src.len); }
+    $ret 0;
+}
+
+$fn:"es_bound"(&EngineSettings es, uint64 index) -> bool {
+    $ret es.bound[index] != 0;
+}
+
+$fn:"es_uint"(&EngineSettings es, uint64 index) -> uint64 {
+    $if (es.bound[index] == 0) { $ret ctl_default_uint_at(index); }
+    $ret es.num[index];
+}
+
+$fn:"es_onoff"(&EngineSettings es, uint64 index) -> bool {
+    $if (es.bound[index] == 0) { $ret ctl_default_str_at(index) == "on"; }
+    $ret es.num[index] != 0;
+}
+
+$fn:"es_word"(&EngineSettings es, str src, uint64 index) -> str {
+    $if (es.bound[index] == 0) { $ret ctl_default_str_at(index); }
+    $ret src[es.sofs[index]:es.sofs[index] + es.slen[index]];
+}
+
+$fn:"es_record"(&EngineSettings es, str src, uint64 index) -> str {
+    $if (es.bound[index] == 0) { $ret ""; }
+    $ret src[es.sofs[index]:es.sofs[index] + es.slen[index]];
+}
+
+$fn:"es_tier_bound"(&EngineSettings es, uint64 tier) -> bool {
+    $ret es.tier_bound[tier] != 0;
+}
+
+$fn:"es_tier_record"(&EngineSettings es, str src, uint64 tier) -> str {
+    $if (es.tier_bound[tier] == 0) { $ret ""; }
+    $ret src[es.tier_ofs[tier]:es.tier_ofs[tier] + es.tier_len[tier]];
+}
+
+$fn:"es_order_at"(&EngineSettings es, uint64 k) -> uint64 {
+    $ret es.order[k];
+}
+
+$fn:"es_count"(&EngineSettings es) -> uint64 {
+    $ret es.count;
+}

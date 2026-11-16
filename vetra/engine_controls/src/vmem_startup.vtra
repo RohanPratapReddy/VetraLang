@@ -1,0 +1,215 @@
+$lang: 1;
+# vmem_startup.vtra : pure model of the $vmem startup of docs/engines/memory-safety.md (sections 1.3, 2.1, 2.2, 2.4) as read by the execution engine. No system call is
+# made: the model validates the tier table, the address mode, the partition map, the policy keys and the boot checkpoint zone reservation, one step per state.
+# States: VMEM_S_FRESH -> VMEM_S_TIERS -> VMEM_S_ADDR -> VMEM_S_PARTITION -> VMEM_S_POLICY -> VMEM_S_READY; any failing step moves to VMEM_S_FAILED (sticky).
+# Status values are local small integers (the documents name the errors, they assign no number to them): VMEM_OK 0, VMEM_E_TIER 1 (unknown tier), VMEM_E_POLICY 2
+# (ERR_VMEM_POLICY_INVALID), VMEM_E_CAPACITY 3, VMEM_E_PARTITION 4, VMEM_E_STATE 5 (a step out of order), VMEM_E_ZONE 6 (boot checkpoint zone).
+#
+#   vmem_tier_name(t), vmem_tier_type(t) -> str       canonical name ($tier0_cache ..) and hardware class type of tier t in 0..5
+#   vmem_tier_resolve(name) -> int64                  canonical name or documented alias to the tier number, -1 for an unknown name
+#   vmem_parse_size(text, &uint64 out) -> int64       "64 GB" style sizes (B, KB, MB, GB, TB, PB, powers of 1024) ; 0 on success
+#   vmem_startup_new(&VmemStartup)                    all tiers unbound, compact_64, strict_safety, direct I/O on
+#   vmem_set_tier(&VmemStartup, tier, capacity)       bind one tier (capacity 0 disables it); only before the tier step
+#   vmem_step_tiers(&VmemStartup)                     tier table check: the default home tier 2 stays enabled
+#   vmem_step_address(&VmemStartup, mode, width)      compact_64 with 64, medium_128 with 128, extended_256 with 256
+#   vmem_step_partition(&VmemStartup, &PartitionMap)  1 to 8 fields of at least one bit whose widths add up to 256
+#   vmem_step_policy(&VmemStartup, policy, direct_io, zram_algorithm, coherence)   enumerations of section 2.4
+#   vmem_step_reserve(&VmemStartup, ckpt_enable, zone_bytes)   the boot hot checkpoint zone fits into tier 5
+$const: uint64 VMEM_OK <- 0;
+$const: uint64 VMEM_E_TIER <- 1;
+$const: uint64 VMEM_E_POLICY <- 2;
+$const: uint64 VMEM_E_CAPACITY <- 3;
+$const: uint64 VMEM_E_PARTITION <- 4;
+$const: uint64 VMEM_E_STATE <- 5;
+$const: uint64 VMEM_E_ZONE <- 6;
+$const: uint64 VMEM_S_FRESH <- 0;
+$const: uint64 VMEM_S_TIERS <- 1;
+$const: uint64 VMEM_S_ADDR <- 2;
+$const: uint64 VMEM_S_PARTITION <- 3;
+$const: uint64 VMEM_S_POLICY <- 4;
+$const: uint64 VMEM_S_READY <- 5;
+$const: uint64 VMEM_S_FAILED <- 6;
+$const: uint64 VMEM_TIER_COUNT <- 6;
+
+$struct:VmemStartup {
+    uint64 state;
+    Arr[uint64:6] bound;
+    Arr[uint64:6] capacity;
+    uint64 address_width;
+    uint64 policy;
+    uint64 direct_io;
+    uint64 boot_zone_bytes;
+}
+
+$struct:PartitionMap {
+    Arr[uint64:8] widths;
+    uint64 count;
+}
+
+$fn:"vmem_tier_name"(uint64 t) -> str {
+    $switch (t) {
+        $case 0: { $ret "$tier0_cache"; }
+        $case 1: { $ret "$tier1_vram"; }
+        $case 2: { $ret "$tier2_dram"; }
+        $case 3: { $ret "$tier3_cxl"; }
+        $case 4: { $ret "$tier4_zram"; }
+        $case 5: { $ret "$tier5_storage"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vmem_tier_type"(uint64 t) -> str {
+    $switch (t) {
+        $case 0: { $ret "cache"; }
+        $case 1: { $ret "gpu_vram"; }
+        $case 2: { $ret "host_dram"; }
+        $case 3: { $ret "cxl_fabric"; }
+        $case 4: { $ret "comp_swap"; }
+        $case 5: { $ret "nvme_pci"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vmem_tier_resolve"(str name) -> int64 {
+    $var: uint64 t <- 0;
+    $while (t < VMEM_TIER_COUNT) {
+        $if (vmem_tier_name(t) == name) { $ret t as int64; }
+        t += 1;
+    }
+    $if (name == "$tier1_hbm" || name == "$tier3_gpuram") { $ret 1; }
+    $if (name == "$tier1_sram" || name == "$tier1_gpucache") { $ret 0; }
+    $if (name == "$tier1_secure_sram") { $ret 1; }
+    $if (name == "$tier2_ram" || name == "$tier0_ram") { $ret 2; }
+    $if (name == "$tier3_nvme") { $ret 5; }
+    $if (name == "$tier4_net") { $ret 3; }
+    $ret -1;
+}
+
+$fn:"vmem_unit_shift"(str unit) -> int64 {
+    $if (unit == "B") { $ret 0; }
+    $if (unit == "KB") { $ret 10; }
+    $if (unit == "MB") { $ret 20; }
+    $if (unit == "GB") { $ret 30; }
+    $if (unit == "TB") { $ret 40; }
+    $if (unit == "PB") { $ret 50; }
+    $ret -1;
+}
+
+$fn:"vmem_parse_size"(str text, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $var: int64 sh <- 0;
+    $while (i < text.len && text[i] >= '0' && text[i] <= '9') {
+        $if (v > 1000000000000) { $ret 1; }
+        v <- v * 10 + (text[i] - '0') as uint64;
+        digits += 1;
+        i += 1;
+    }
+    $if (digits == 0) { $ret 1; }
+    $if (i < text.len && text[i] == ' ') { i += 1; }
+    $if (i == text.len) {
+        $if (v != 0) { $ret 1; }
+        *out <- 0;
+        $ret 0;
+    }
+    sh <- vmem_unit_shift(text[i:text.len]);
+    $if (sh < 0) { $ret 1; }
+    $if (v > (18446744073709551615 >&s (sh as uint64))) { $ret 2; }
+    *out <- v <&s (sh as uint64);
+    $ret 0;
+}
+
+$fn:"vmem_startup_new"(&VmemStartup st) {
+    $var: uint64 t <- 0;
+    st.state <- VMEM_S_FRESH;
+    $while (t < VMEM_TIER_COUNT) {
+        st.bound[t] <- 0;
+        st.capacity[t] <- 0;
+        t += 1;
+    }
+    st.address_width <- 64;
+    st.policy <- 0;
+    st.direct_io <- 1;
+    st.boot_zone_bytes <- 0;
+    $ret;
+}
+
+$fn:"vmem_fail"(&VmemStartup st, uint64 code) -> uint64 {
+    st.state <- VMEM_S_FAILED;
+    $ret code;
+}
+
+$fn:"vmem_set_tier"(&VmemStartup st, uint64 tier, uint64 capacity) -> uint64 {
+    $if (st.state != VMEM_S_FRESH) { $ret VMEM_E_STATE; }
+    $if (tier >= VMEM_TIER_COUNT) { $ret vmem_fail(st, VMEM_E_TIER); }
+    $if (st.bound[tier] != 0) { $ret vmem_fail(st, VMEM_E_POLICY); }
+    st.bound[tier] <- 1;
+    st.capacity[tier] <- capacity;
+    $ret VMEM_OK;
+}
+
+$fn:"vmem_step_tiers"(&VmemStartup st) -> uint64 {
+    $if (st.state != VMEM_S_FRESH) { $ret VMEM_E_STATE; }
+    $if (st.bound[2] != 0 && st.capacity[2] == 0) { $ret vmem_fail(st, VMEM_E_CAPACITY); }
+    st.state <- VMEM_S_TIERS;
+    $ret VMEM_OK;
+}
+
+$fn:"vmem_step_address"(&VmemStartup st, str mode, uint64 width) -> uint64 {
+    $var: uint64 want <- 0;
+    $if (st.state != VMEM_S_TIERS) { $ret VMEM_E_STATE; }
+    $if (mode == "compact_64") { want <- 64; }
+    $if (mode == "medium_128") { want <- 128; }
+    $if (mode == "extended_256") { want <- 256; }
+    $if (want == 0 || want != width) { $ret vmem_fail(st, VMEM_E_POLICY); }
+    st.address_width <- width;
+    st.state <- VMEM_S_ADDR;
+    $ret VMEM_OK;
+}
+
+$fn:"vmem_step_partition"(&VmemStartup st, &PartitionMap pm) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $if (st.state != VMEM_S_ADDR) { $ret VMEM_E_STATE; }
+    $if (pm.count == 0 || pm.count > 8) { $ret vmem_fail(st, VMEM_E_PARTITION); }
+    $while (i < pm.count) {
+        $if (pm.widths[i] == 0 || pm.widths[i] > 256) { $ret vmem_fail(st, VMEM_E_PARTITION); }
+        sum += pm.widths[i];
+        i += 1;
+    }
+    $if (sum != 256) { $ret vmem_fail(st, VMEM_E_PARTITION); }
+    st.state <- VMEM_S_PARTITION;
+    $ret VMEM_OK;
+}
+
+$fn:"vmem_step_policy"(&VmemStartup st, str policy, bool direct_io, str zram_algorithm, str coherence) -> uint64 {
+    $if (st.state != VMEM_S_PARTITION) { $ret VMEM_E_STATE; }
+    $if (policy == "strict_safety") { st.policy <- 0; }
+    $else {
+        $if (policy == "performance") { st.policy <- 1; }
+        $else {
+            $if (policy == "realtime") { st.policy <- 2; }
+            $else { $ret vmem_fail(st, VMEM_E_POLICY); }
+        }
+    }
+    $if (!direct_io) { $ret vmem_fail(st, VMEM_E_POLICY); }
+    $if (!(zram_algorithm == "lz4" || zram_algorithm == "zstd" || zram_algorithm == "lzo")) { $ret vmem_fail(st, VMEM_E_POLICY); }
+    $if (!(coherence == "MESI" || coherence == "MOESI" || coherence == "MESIF" || coherence == "none")) { $ret vmem_fail(st, VMEM_E_POLICY); }
+    st.direct_io <- 1;
+    st.state <- VMEM_S_POLICY;
+    $ret VMEM_OK;
+}
+
+$fn:"vmem_step_reserve"(&VmemStartup st, uint64 ckpt_enable, uint64 zone_bytes) -> uint64 {
+    $if (st.state != VMEM_S_POLICY) { $ret VMEM_E_STATE; }
+    $if (ckpt_enable != 0) {
+        $if (zone_bytes == 0) { $ret vmem_fail(st, VMEM_E_ZONE); }
+        $if (st.bound[5] != 0 && (st.capacity[5] == 0 || zone_bytes > st.capacity[5])) { $ret vmem_fail(st, VMEM_E_ZONE); }
+        st.boot_zone_bytes <- zone_bytes;
+    }
+    st.state <- VMEM_S_READY;
+    $ret VMEM_OK;
+}

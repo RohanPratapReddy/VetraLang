@@ -1,0 +1,53 @@
+$lang: 1;
+# vmem_tiers : the startup state machine over the tier table, address mode, partition map, policy and boot zone reservation.
+$import: $tk::testkit;
+$import: $ec::engine_controls;
+
+$static: VmemStartup st;
+$static: PartitionMap pm;
+
+$fn:"main"() -> int64 {
+    $var: uint64 size <- 0;
+    $var: uint64 t <- 0;
+    tk_init();
+    t <- 0;
+    $while (t < 6) { tk_str(vmem_tier_name(t)); tk_str(":"); tk_str(vmem_tier_type(t)); tk_str(" "); t += 1; }
+    tk_nl();
+    tk_str("alias hbm "); tk_i64(vmem_tier_resolve("$tier1_hbm")); tk_str(" ram "); tk_i64(vmem_tier_resolve("$tier2_ram")); tk_str(" bogus "); tk_i64(vmem_tier_resolve("$tier9_x")); tk_nl();
+    tk_str("size "); tk_i64(vmem_parse_size("64 GB", &size)); tk_str(" "); tk_u64(size); tk_str(" "); tk_i64(vmem_parse_size("4TB", &size)); tk_str(" "); tk_u64(size);
+    tk_str(" bad "); tk_i64(vmem_parse_size("12 XB", &size)); tk_nl();
+    vmem_startup_new(&st);
+    pm.widths[0] <- 64; pm.widths[1] <- 64; pm.widths[2] <- 64; pm.widths[3] <- 64; pm.count <- 4;
+    tk_str("early_partition "); tk_u64(vmem_step_partition(&st, &pm)); tk_nl();
+    tk_str("tier5 "); tk_u64(vmem_set_tier(&st, 5, 4398046511104)); tk_str(" tier2 "); tk_u64(vmem_set_tier(&st, 2, 68719476736)); tk_nl();
+    tk_str("tiers "); tk_u64(vmem_step_tiers(&st)); tk_str(" state "); tk_u64(st.state); tk_nl();
+    tk_str("addr_mismatch "); tk_u64(vmem_step_address(&st, "medium_128", 64)); tk_str(" state "); tk_u64(st.state); tk_nl();
+    vmem_startup_new(&st);
+    vmem_set_tier(&st, 5, 4398046511104);
+    vmem_step_tiers(&st);
+    tk_str("addr "); tk_u64(vmem_step_address(&st, "compact_64", 64)); tk_nl();
+    pm.widths[3] <- 63;
+    tk_str("partition_bad "); tk_u64(vmem_step_partition(&st, &pm)); tk_str(" state "); tk_u64(st.state); tk_nl();
+    vmem_startup_new(&st);
+    vmem_set_tier(&st, 5, 4398046511104);
+    vmem_step_tiers(&st);
+    vmem_step_address(&st, "extended_256", 256);
+    pm.widths[3] <- 64;
+    tk_str("partition "); tk_u64(vmem_step_partition(&st, &pm)); tk_nl();
+    tk_str("policy "); tk_u64(vmem_step_policy(&st, "strict_safety", true, "lz4", "MESI")); tk_nl();
+    tk_str("reserve_too_big "); tk_u64(vmem_step_reserve(&st, 1, 8796093022208)); tk_str(" state "); tk_u64(st.state); tk_nl();
+    vmem_startup_new(&st);
+    vmem_set_tier(&st, 5, 4398046511104);
+    vmem_step_tiers(&st);
+    vmem_step_address(&st, "compact_64", 64);
+    vmem_step_partition(&st, &pm);
+    tk_str("policy_bad "); tk_u64(vmem_step_policy(&st, "fastest", true, "lz4", "MESI")); tk_nl();
+    vmem_startup_new(&st);
+    vmem_set_tier(&st, 5, 4398046511104);
+    vmem_step_tiers(&st);
+    vmem_step_address(&st, "compact_64", 64);
+    vmem_step_partition(&st, &pm);
+    vmem_step_policy(&st, "realtime", true, "zstd", "none");
+    tk_str("reserve "); tk_u64(vmem_step_reserve(&st, 1, 1073741824)); tk_str(" state "); tk_u64(st.state); tk_nl();
+    $ret tk_finish();
+}

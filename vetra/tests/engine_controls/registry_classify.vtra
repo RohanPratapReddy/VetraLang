@@ -1,0 +1,48 @@
+$lang: 1;
+# registry_classify : classify ten identifiers, check the width law on every registry name and the registry table invariants.
+# The expectation file was computed by an independent oracle (awk over registry.table and the width rule), not from a run.
+$import: $tk::testkit;
+$import: $ec::engine_controls;
+
+$fn:"cls"(str ident) {
+    tk_str(ident); tk_str(" "); tk_i64(ctl_classify(ident)); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 pass <- 0;
+    $var: uint64 sum <- 0;
+    tk_init();
+    cls("__vmem_tiers__");
+    cls("__comp_pass_schedule__");
+    cls("__init__");
+    cls("__main__");
+    cls("__INIT__");
+    cls("__this_is_far_too_long_xyz__");
+    cls("___foo___");
+    cls("__a__");
+    cls("__x");
+    cls("plain_name");
+    tk_str("mode128 __this_is_far_too_long_xyz__ "); tk_i64(ctl_classify_mode("__this_is_far_too_long_xyz__", 128)); tk_nl();
+    tk_str("mode128 __comp_pass_schedule__ "); tk_i64(ctl_classify_mode("__comp_pass_schedule__", 128)); tk_nl();
+    tk_str("mode256 __comp_pass_schedule__ "); tk_i64(ctl_classify_mode("__comp_pass_schedule__", 256)); tk_nl();
+    tk_str("illegal init "); tk_u64(ctl_is_illegal(ctl_classify("__init__")) as uint64); tk_nl();
+    i <- 0;
+    $while (i < ctl_count()) {
+        $if (wv_check_singleton(ctl_name_at(i), ctl_width_at(i)) == 0) { pass += 1; }
+        sum += ctl_code_at(i);
+        i += 1;
+    }
+    tk_str("widths_pass "); tk_u64(pass); tk_nl();
+    tk_str("code_sum "); tk_u64(sum); tk_nl();
+    tk_str("class_counts "); tk_u64(ctl_count_width(128)); tk_str(" "); tk_u64(ctl_count_width(256)); tk_str(" "); tk_u64(ctl_count_width(512)); tk_nl();
+    tk_str("table_violations "); tk_u64(ctl_registry_check()); tk_nl();
+    tk_str("boundary "); tk_u64(wv_class_for_len(12)); tk_str(" "); tk_u64(wv_class_for_len(13)); tk_str(" "); tk_u64(wv_class_for_len(28));
+    tk_str(" "); tk_u64(wv_class_for_len(29)); tk_str(" "); tk_u64(wv_class_for_len(60)); tk_str(" "); tk_u64(wv_class_for_len(61)); tk_nl();
+    tk_str("by_code 2574 "); tk_str(ctl_name_at(ctl_find_code(2574) as uint64)); tk_nl();
+    tk_str("by_name __pipeline__ "); tk_i64(ctl_find_name("__pipeline__")); tk_nl();
+    tk_str("by_name __nope__ "); tk_i64(ctl_find_name("__nope__")); tk_nl();
+    tk_str("subsystem "); tk_str(ctl_subsystem_name(ctl_subsystem_at(ctl_find_name("__mk_jobs__") as uint64))); tk_nl();
+    $ret tk_finish();
+}
