@@ -7,30 +7,30 @@ t_init doc_sections
 TAB=$(printf '\t')
 want=$T_DIR/want
 {
-printf 'sample-library#sample-library-std-sample\t1\t1\tnormative\t-\tnormative\tSAMPLE LIBRARY ($std::sample)\n'
-printf 'sample-library#table-of-contents\t2\t3\tinformative\t-\tinformative\tTable of contents\n'
-printf 'sample-library#1\t1\t6\tinformative\t-\tinformative\t1. OVERVIEW AND ARCHITECTURE\n'
-printf 'sample-library#1.1\t2\t8\tvmem\tG9\tvmem\t1.1 Allocation tiers\n'
-printf 'sample-library#1.1.1\t3\t10\tnormative\t-\tnormative\t1.1.1 Details\n'
-printf 'sample-library#1.notes\t2\t12\tnormative\t-\tnormative\tNotes\n'
-printf 'sample-library#2\t1\t14\terrors\t-\terrors\t2. ERRORS AND CODES\n'
-printf 'sample-library#2.1\t2\t16\terrors\t-\terrors\t2.1 Error table (E1001)\n'
-printf 'sample-library#3\t1\t33\texport\tG4a\texport\t3. EXPORT DECLARATIONS ($export)\n'
-printf 'sample-library#3.notes\t2\t50\tnormative\t-\tnormative\tNotes\n'
-printf 'sample-library#3.notes-2\t2\t52\tnormative\t-\tnormative\tNotes\n'
-printf 'sample-library#4\t1\t54\texample\t-\texample\t4. WORKED EXAMPLES\n'
-printf 'sample-library#4.1\t2\t56\tstmac\tG7,G8\tstmac,async\t4.1 Async pipeline ($stmac)\n'
-printf 'sample-library#5C.2\t2\t132\texample\t-\texample\t5C.2 Worked numbered forms\n'
-printf 'sample-library#2C-2E\t2\t134\tnormative\t-\tnormative\t2C-2E. Range heading\n'
-printf 'sample-library#appendix\t1\t136\tnormative\t-\tnormative\tAppendix\n'
+printf 'sample_library#sample-library-std-sample\t1\t1\tnormative\t-\tnormative\tSAMPLE LIBRARY ($std::sample)\n'
+printf 'sample_library#table-of-contents\t2\t3\tinformative\t-\tinformative\tTable of contents\n'
+printf 'sample_library#1\t1\t6\tinformative\t-\tinformative\t1. OVERVIEW AND ARCHITECTURE\n'
+printf 'sample_library#1.1\t2\t8\tvmem\tG9\tvmem\t1.1 Allocation tiers\n'
+printf 'sample_library#1.1.1\t3\t10\tnormative\t-\tnormative\t1.1.1 Details\n'
+printf 'sample_library#1.notes\t2\t12\tnormative\t-\tnormative\tNotes\n'
+printf 'sample_library#2\t1\t14\terrors\t-\terrors\t2. ERRORS AND CODES\n'
+printf 'sample_library#2.1\t2\t16\terrors\t-\terrors\t2.1 Error table (E1001)\n'
+printf 'sample_library#3\t1\t33\texport\tG4a\texport\t3. EXPORT DECLARATIONS ($export)\n'
+printf 'sample_library#3.notes\t2\t50\tnormative\t-\tnormative\tNotes\n'
+printf 'sample_library#3.notes-2\t2\t52\tnormative\t-\tnormative\tNotes\n'
+printf 'sample_library#4\t1\t54\texample\t-\texample\t4. WORKED EXAMPLES\n'
+printf 'sample_library#4.1\t2\t56\tstmac\tG7,G8\tstmac,async\t4.1 Async pipeline ($stmac)\n'
+printf 'sample_library#5C.2\t2\t132\texample\t-\texample\t5C.2 Worked numbered forms\n'
+printf 'sample_library#2C-2E\t2\t134\tnormative\t-\tnormative\t2C-2E. Range heading\n'
+printf 'sample_library#appendix\t1\t136\tnormative\t-\tnormative\tAppendix\n'
 } > "$want"
 for a in awk mawk; do
     command -v $a > /dev/null 2>&1 || { t_skip "fixture.$a" "no $a"; continue; }
-    ( cd "$FIX/docs" && $a -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_sections.awk" std/sample-library.md ) > "$T_DIR/out"
+    ( cd "$FIX/docs" && $a -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_sections.awk" std/sample_library.md ) > "$T_DIR/out"
     t_assert_out_file "fixture.$a" "$want"
 done
-( cd "$FIX/docs" && awk -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_sections.awk" cli/sample-cli.md ) > "$T_DIR/out"
-printf 'sample-cli#1\t1\t5\tnormative\t-\tnormative\t1. COMMANDS\n' > "$T_DIR/cli.want"
+( cd "$FIX/docs" && awk -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_sections.awk" cli/sample_cli.md ) > "$T_DIR/out"
+printf 'sample_cli#1\t1\t5\tnormative\t-\tnormative\t1. COMMANDS\n' > "$T_DIR/cli.want"
 t_assert_out_file cli_fixture "$T_DIR/cli.want"
 # determinism and uniqueness of ids over the real documents
 DOCS=$VETRA/../docs

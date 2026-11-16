@@ -3,7 +3,7 @@
 #
 # Usage: sh cover.sh [-d DOCS] [-m MAPDIR] [-r VETRA] [-M MANIFEST] [-w WAVE] [-c WAVE] [-e] [-q]
 #   -d  documents root                                  (default: ../docs next to the vetra directory)
-#   -m  folder of the trace maps *.map and planned.table (default: <vetra>/tests/stdlib/trace)
+#   -m  folder of the trace maps *.map and expected_paths.table (default: <vetra>/tests/stdlib/trace)
 #   -r  the vetra directory the module paths are relative to (default: the one that holds this tools directory)
 #   -M  doc example manifest                            (default: <vetra>/tests/stdlib/doc_examples.manifest)
 #   -w  scope: only the documents owned by this wave or an earlier one (W0..W8); default all documents
@@ -56,7 +56,7 @@ for m in $(ls "$MAPD"/*.map 2>/dev/null | sort); do
     b=$(basename "$m")
     $AWK -v b="$b" '/^#/ || /^[ \t]*$/ { next } { print b ":" FNR "|" $0 }' "$m" >> "$TMP/rules"
 done
-if [ -f "$MAPD/planned.table" ]; then cp "$MAPD/planned.table" "$TMP/planned"; else : > "$TMP/planned"; fi
+if [ -f "$MAPD/expected_paths.table" ]; then cp "$MAPD/expected_paths.table" "$TMP/planned"; else : > "$TMP/planned"; fi
 ( cd "$VETRA" && find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | sort ) > "$TMP/files"
 # declared symbols and codes of module files and tests
 ( cd "$VETRA" && grep -E '^(std/[^/]+/src/|cli/src/|engines/[^/]+/(src|rules)/)' "$TMP/files" | grep '\.vtra$' ) > "$TMP/modfiles"

@@ -16,7 +16,7 @@ trap 'rm -rf "$W"; [ $MODE = check ] && rm -rf "$OUT"' EXIT
 ORACLE=$HERE/../support_text/oracle.awk
 MSGS=$HERE/msgs.table
 LENS=$HERE/lengths.table
-GENERATED="base_table hex_table pct_table transcode_table charset_table utf8_status_table bitcoin_alphabet_table ascii_armor_table json_table"
+GENERATED="base_table hex_table pct_table transcode_table charset_table utf_eight_status_table bitcoin_alphabet_table ascii_armor_table json_table"
 
 msgrows() {
     grep -v '^#' "$MSGS" | awk -F'|' '{ printf "    row(\"%s\", \"%s\");\n", $1, $2 }'
@@ -213,7 +213,7 @@ grep -v '^#' "$HERE/charsets.table" | while IFS='|' read -r name code labels; do
     n=$((n + 1))
 done > "$OUT/charset_table.expect"
 
-# ---------------- utf8_status_table: status classification of every one, two, three and four byte prefix class against the Unicode table
+# ---------------- utf_eight_status_table: status classification of every one, two, three and four byte prefix class against the Unicode table
 {
     unit_head
     cat <<'XX'
@@ -271,7 +271,7 @@ $fn:"main"() -> int64 {
     $ret tk_finish();
 }
 XX
-} > "$OUT/utf8_status_table.vtra"
+} > "$OUT/utf_eight_status_table.vtra"
 gawk -f "$ORACLE" -e 'BEGIN {
     utf8_init()
     for (b0 = 0; b0 < 256; b0++) {
@@ -303,7 +303,7 @@ function cpof(b, n) {
     if (U_len == 2) return (b[0] % 32) * 64 + b[1] % 64
     if (U_len == 3) return (b[0] % 16) * 4096 + (b[1] % 64) * 64 + b[2] % 64
     return 0
-}' > "$OUT/utf8_status_table.expect"
+}' > "$OUT/utf_eight_status_table.expect"
 
 # the awk table oracle itself is checked against iconv on boundary sequences: iconv accepts a sequence as UTF-8 exactly when the oracle calls it valid
 gawk -f "$ORACLE" -e 'BEGIN { utf8_init(); n = split("c080 c1bf c280 dfbf e08080 e0a080 e09fbf ed9fbf eda080 edbfbf ee8080 efbfbf f0808080 f0908080 f08fbfbf f48fbfbf f4908080 f5808080 80 bf c3 e282 f09f98 f09f9880", s, " ")

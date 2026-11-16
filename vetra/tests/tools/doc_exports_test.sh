@@ -5,22 +5,22 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 t_init doc_exports
 cat > "$T_DIR/want" <<'EOT'
-E|sample-library|sample-library#2.1|E1001
-E|sample-library|sample-library#2.1|E10020
-L|sample-library|sample-library#2.1|ERR_SAMPLE_001
-N|sample-library|sample-library#2.1|ERR_SAMPLE_BAD
-N|sample-library|sample-library#2.1|ERR_SAMPLE_ENUM
-N|sample-library|sample-library#2.1|ERR_SAMPLE_OTHER
-N|sample-library|sample-library#2.1|ERR_SAMPLE_WORSE
-X|sample-library|sample-library#3|enum|SampleError
-X|sample-library|sample-library#3|fn|run_it
-X|sample-library|sample-library#3|fn|stop_it
-X|sample-library|sample-library#3|obj|Alpha
-X|sample-library|sample-library#3|obj|Beta
+E|sample_library|sample_library#2.1|E1001
+E|sample_library|sample_library#2.1|E10020
+L|sample_library|sample_library#2.1|ERR_SAMPLE_001
+N|sample_library|sample_library#2.1|ERR_SAMPLE_BAD
+N|sample_library|sample_library#2.1|ERR_SAMPLE_ENUM
+N|sample_library|sample_library#2.1|ERR_SAMPLE_OTHER
+N|sample_library|sample_library#2.1|ERR_SAMPLE_WORSE
+X|sample_library|sample_library#3|enum|SampleError
+X|sample_library|sample_library#3|fn|run_it
+X|sample_library|sample_library#3|fn|stop_it
+X|sample_library|sample_library#3|obj|Alpha
+X|sample_library|sample_library#3|obj|Beta
 EOT
 for a in awk mawk; do
     command -v $a > /dev/null 2>&1 || { t_skip "fixture.$a" "no $a"; continue; }
-    ( cd "$FIX/docs" && $a -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_exports.awk" std/sample-library.md cli/sample-cli.md ) | sort > "$T_DIR/out"
+    ( cd "$FIX/docs" && $a -f "$TOOLS/doc_common.awk" -f "$TOOLS/doc_exports.awk" std/sample_library.md cli/sample_cli.md ) | sort > "$T_DIR/out"
     t_assert_out_file "fixture.$a" "$T_DIR/want"
 done
 # a real document: the export list of the memory library has 52 symbols (18 objects, 14 functions, 14 structs, 5 enums, 1 state machine)
