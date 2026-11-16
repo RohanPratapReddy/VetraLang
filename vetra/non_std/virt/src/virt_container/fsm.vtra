@@ -1,0 +1,29 @@
+$lang: 1;
+# fsm.vtra : container_namespace_lifecycle_fsm (doc section 3). ct_next returns the new state or -1.
+$const: int64 CT_CONFIGURING <- 0;
+$const: int64 CT_NAMESPACES_UNSHARED <- 1;
+$const: int64 CT_ROOT_PIVOTED <- 2;
+$const: int64 CT_INIT_RUNNING <- 3;
+$const: int64 CT_PAUSED <- 4;
+$const: int64 CT_STOPPING <- 5;
+$const: int64 CT_REAPED <- 6;
+$const: int64 CTE_UNSHARE_OK <- 0;
+$const: int64 CTE_ROOTFS_READY <- 1;
+$const: int64 CTE_EXEC_OK <- 2;
+$const: int64 CTE_FREEZE <- 3;
+$const: int64 CTE_THAW <- 4;
+$const: int64 CTE_STOP <- 5;
+$const: int64 CTE_INIT_EXITED <- 6;
+$const: int64 CTE_SETUP_FAILED <- 7;
+
+$fn:"ct_next"(int64 s, int64 ev) -> int64 {
+    $if (s == CT_CONFIGURING && ev == CTE_UNSHARE_OK) { $ret CT_NAMESPACES_UNSHARED; }
+    $if (s == CT_NAMESPACES_UNSHARED && ev == CTE_ROOTFS_READY) { $ret CT_ROOT_PIVOTED; }
+    $if (s == CT_ROOT_PIVOTED && ev == CTE_EXEC_OK) { $ret CT_INIT_RUNNING; }
+    $if (s == CT_INIT_RUNNING && ev == CTE_FREEZE) { $ret CT_PAUSED; }
+    $if (s == CT_PAUSED && ev == CTE_THAW) { $ret CT_INIT_RUNNING; }
+    $if ((s == CT_INIT_RUNNING || s == CT_PAUSED) && ev == CTE_STOP) { $ret CT_STOPPING; }
+    $if ((s == CT_STOPPING || s == CT_INIT_RUNNING) && ev == CTE_INIT_EXITED) { $ret CT_REAPED; }
+    $if ((s == CT_NAMESPACES_UNSHARED || s == CT_ROOT_PIVOTED) && ev == CTE_SETUP_FAILED) { $ret CT_REAPED; }
+    $ret -1;
+}

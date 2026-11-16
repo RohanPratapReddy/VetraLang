@@ -1,0 +1,133 @@
+$lang: 1;
+# mmu.vtra : Intel EPT entry codec, four level walk indexes, memslot table, balloon target check, dirty bitmap (doc sections 2, 3.1, 5, 7).
+#   vmem_pte_make(uint64 hpa, uint64 perm, uint64 memtype, uint64 large) -> uint64      perm bits R 1, W 2, X 4; memtype in bits 3..5; large is bit 7; address bits 12..51
+#   vmem_pte_addr / vmem_pte_perm / vmem_pte_large(uint64 pte) -> uint64
+#   vmem_pte_check(uint64 pte) -> int64      0, or ERR_VIRT_MEMORY_EPT_MISCONFIGURATION (write without read, memtype value two, three or seven)
+#   vmem_index(uint64 gpa, uint64 level) -> uint64     level 4 .. 1, nine bits each from bit 39 down to bit 12
+#   vmem_aligned(uint64 addr, uint64 page) -> int64    page 4096, 2 MiB, 1 GiB; ERR_VIRT_MEMORY_UNALIGNED_ADDRESS
+#   $struct:MemSlots { count gpa[8] size[8] hva[8] }
+#   vmem_slots_init, vmem_slot_add(&MemSlots s, gpa, size, hva) -> int64 (_UNALIGNED_ADDRESS, _MEMSLOT_OVERLAP, _INVALID_CONFIG when full or empty)
+#   vmem_slot_translate(&MemSlots s, uint64 gpa, &uint64 hva) -> int64    _GUEST_PHYSICAL_OUT_OF_RANGE outside every slot
+#   vmem_balloon_check(uint64 target, uint64 min, uint64 max) -> int64    _BALLOON_TARGET_INVALID outside [min, max]
+#   vmem_dirty_set(&[uint8] bm, uint64 pfn) -> int64, vmem_dirty_count(&[uint8] bm) -> uint64   one bit per page; set beyond the bitmap: _INVALID_DIRTY_BITMAP_RANGE
+
+$import: ./errors;
+
+$const: uint64 VMEM_PAGE <- 4096;
+$const: uint64 VMEM_PAGE_TWO_M <- 2097152;
+$const: uint64 VMEM_PAGE_ONE_G <- 1073741824;
+$const: uint64 VMEM_SLOTS_MAX <- 8;
+
+$struct:MemSlots {
+    uint64 count;
+    uint64 gpa0; uint64 gpa1; uint64 gpa2; uint64 gpa3; uint64 gpa4; uint64 gpa5; uint64 gpa6; uint64 gpa7;
+    uint64 size0; uint64 size1; uint64 size2; uint64 size3; uint64 size4; uint64 size5; uint64 size6; uint64 size7;
+    uint64 hva0; uint64 hva1; uint64 hva2; uint64 hva3; uint64 hva4; uint64 hva5; uint64 hva6; uint64 hva7;
+}
+
+$fn:"vmem_pte_make"(uint64 hpa, uint64 perm, uint64 memtype, uint64 large) -> uint64 {
+    $ret (hpa & 0x000FFFFFFFFFF000) | (perm & 7) | ((memtype & 7) <&s 3) | ((large & 1) <&s 7);
+}
+
+$fn:"vmem_pte_addr"(uint64 pte) -> uint64 { $ret pte & 0x000FFFFFFFFFF000; }
+$fn:"vmem_pte_perm"(uint64 pte) -> uint64 { $ret pte & 7; }
+$fn:"vmem_pte_large"(uint64 pte) -> uint64 { $ret (pte >&s 7) & 1; }
+
+$fn:"vmem_pte_check"(uint64 pte) -> int64 {
+    $var: uint64 mt <- (pte >&s 3) & 7;
+    $if ((pte & 2) != 0 && (pte & 1) == 0) { $ret ERR_VIRT_MEMORY_EPT_MISCONFIGURATION; }
+    $if ((pte & 7) != 0 && (mt == 2 || mt == 3 || mt == 7)) { $ret ERR_VIRT_MEMORY_EPT_MISCONFIGURATION; }
+    $ret 0;
+}
+
+$fn:"vmem_index"(uint64 gpa, uint64 level) -> uint64 {
+    $ret (gpa >&s (12 + 9 * (level - 1))) & 511;
+}
+
+$fn:"vmem_aligned"(uint64 addr, uint64 page) -> int64 {
+    $if (addr % page != 0) { $ret ERR_VIRT_MEMORY_UNALIGNED_ADDRESS; }
+    $ret 0;
+}
+
+$fn:"vmem_slots_init"(&MemSlots s) {
+    s.count <- 0;
+    $ret;
+}
+
+$fn:"vmem_slot_get"(&MemSlots s, uint64 i, uint64 what) -> uint64 {
+    $if (what == 0) {
+        $if (i == 0) { $ret s.gpa0; } $if (i == 1) { $ret s.gpa1; } $if (i == 2) { $ret s.gpa2; } $if (i == 3) { $ret s.gpa3; }
+        $if (i == 4) { $ret s.gpa4; } $if (i == 5) { $ret s.gpa5; } $if (i == 6) { $ret s.gpa6; } $ret s.gpa7;
+    }
+    $if (what == 1) {
+        $if (i == 0) { $ret s.size0; } $if (i == 1) { $ret s.size1; } $if (i == 2) { $ret s.size2; } $if (i == 3) { $ret s.size3; }
+        $if (i == 4) { $ret s.size4; } $if (i == 5) { $ret s.size5; } $if (i == 6) { $ret s.size6; } $ret s.size7;
+    }
+    $if (i == 0) { $ret s.hva0; } $if (i == 1) { $ret s.hva1; } $if (i == 2) { $ret s.hva2; } $if (i == 3) { $ret s.hva3; }
+    $if (i == 4) { $ret s.hva4; } $if (i == 5) { $ret s.hva5; } $if (i == 6) { $ret s.hva6; } $ret s.hva7;
+}
+
+$fn:"vmem_slot_put"(&MemSlots s, uint64 i, uint64 g, uint64 z, uint64 h) {
+    $if (i == 0) { s.gpa0 <- g; s.size0 <- z; s.hva0 <- h; $ret; }
+    $if (i == 1) { s.gpa1 <- g; s.size1 <- z; s.hva1 <- h; $ret; }
+    $if (i == 2) { s.gpa2 <- g; s.size2 <- z; s.hva2 <- h; $ret; }
+    $if (i == 3) { s.gpa3 <- g; s.size3 <- z; s.hva3 <- h; $ret; }
+    $if (i == 4) { s.gpa4 <- g; s.size4 <- z; s.hva4 <- h; $ret; }
+    $if (i == 5) { s.gpa5 <- g; s.size5 <- z; s.hva5 <- h; $ret; }
+    $if (i == 6) { s.gpa6 <- g; s.size6 <- z; s.hva6 <- h; $ret; }
+    s.gpa7 <- g; s.size7 <- z; s.hva7 <- h;
+    $ret;
+}
+
+$fn:"vmem_slot_add"(&MemSlots s, uint64 gpa, uint64 size, uint64 hva) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 z <- 0;
+    $if (size == 0 || s.count >= VMEM_SLOTS_MAX) { $ret ERR_VIRT_MEMORY_INVALID_CONFIG; }
+    $if (gpa % VMEM_PAGE != 0 || size % VMEM_PAGE != 0 || hva % VMEM_PAGE != 0) { $ret ERR_VIRT_MEMORY_UNALIGNED_ADDRESS; }
+    $while (i < s.count) {
+        g <- vmem_slot_get(s, i, 0);
+        z <- vmem_slot_get(s, i, 1);
+        $if (gpa < g + z && g < gpa + size) { $ret ERR_VIRT_MEMORY_MEMSLOT_OVERLAP; }
+        i += 1;
+    }
+    vmem_slot_put(s, s.count, gpa, size, hva);
+    s.count += 1;
+    $ret 0;
+}
+
+$fn:"vmem_slot_translate"(&MemSlots s, uint64 gpa, &uint64 hva) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 z <- 0;
+    $while (i < s.count) {
+        g <- vmem_slot_get(s, i, 0);
+        z <- vmem_slot_get(s, i, 1);
+        $if (gpa >= g && gpa < g + z) { *hva <- vmem_slot_get(s, i, 2) + (gpa - g); $ret 0; }
+        i += 1;
+    }
+    $ret ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE;
+}
+
+$fn:"vmem_balloon_check"(uint64 target, uint64 min, uint64 max) -> int64 {
+    $if (target < min || target > max) { $ret ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID; }
+    $ret 0;
+}
+
+$fn:"vmem_dirty_set"(&[uint8] bm, uint64 pfn) -> int64 {
+    $if (pfn >= bm.len * 8) { $ret ERR_VIRT_MEMORY_INVALID_DIRTY_BITMAP_RANGE; }
+    bm[pfn // 8] <- (bm[pfn // 8] as uint64 | (1 <&s (pfn % 8))) as uint8;
+    $ret 0;
+}
+
+$fn:"vmem_dirty_count"(&[uint8] bm) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $while (i < bm.len) {
+        v <- bm[i] as uint64;
+        $while (v != 0) { n += v & 1; v <- v >&s 1; }
+        i += 1;
+    }
+    $ret n;
+}

@@ -1,0 +1,65 @@
+$lang: 1;
+# dns.vtra : DNS wire format helpers (doc 2, RFC 1035).
+#   dns_name_encode(&[uint8] name, &[uint8] out) -> int64      "a.b.c" to length prefixed labels with the zero root label; returns the byte count;
+#         ERR_EDGE_INVALID_CONFIG for an empty label, a label over 63 bytes, a name over 253 bytes or a full out buffer; a trailing dot is allowed
+#   dns_name_decode(&[uint8] msg, uint64 at, &[uint8] out, &uint64 next) -> int64     labels and compression pointers to a dotted name; returns its length;
+#         next is the offset after the name in the message at at; ERR_EDGE_DNS_SERVFAIL for truncation or a pointer loop (more than 16 jumps)
+#   dns_header_flags(uint64 qr, uint64 rd, uint64 rcode) -> uint64    the sixteen bit flags word (opcode 0)
+
+$import: ./errors;
+
+$fn:"dns_name_encode"(&[uint8] name, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 1;
+    $var: uint64 lp <- 0;
+    $var: uint64 ll <- 0;
+    $var: uint64 n <- name.len;
+    $if (n > 0) { $if (name[n - 1] == 46) { n -= 1; } }
+    $if (n == 0 || n > 253) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $while (i <= n) {
+        $var: uint64 sep <- 1;
+        $if (i < n) { $if (name[i] != 46) { sep <- 0; } }
+        $if (sep == 1) {
+            $if (ll == 0 || ll > 63 || lp >= out.len) { $ret ERR_EDGE_INVALID_CONFIG; }
+            out[lp] <- ll as uint8;
+            lp <- o; o += 1; ll <- 0;
+        } $else {
+            $if (o >= out.len) { $ret ERR_EDGE_INVALID_CONFIG; }
+            out[o] <- name[i]; o += 1; ll += 1;
+        }
+        i += 1;
+    }
+    $if (lp >= out.len) { $ret ERR_EDGE_INVALID_CONFIG; }
+    out[lp] <- 0;
+    $ret (lp + 1) as int64;
+}
+
+$fn:"dns_name_decode"(&[uint8] msg, uint64 at, &[uint8] out, &uint64 next) -> int64 {
+    $var: uint64 p <- at;
+    $var: uint64 o <- 0;
+    $var: uint64 jumps <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 jumped <- 0;
+    $while (true) {
+        $if (p >= msg.len) { $ret ERR_EDGE_DNS_SERVFAIL; }
+        l <- msg[p] as uint64;
+        $if (l == 0) { $if (jumped == 0) { *next <- p + 1; } $break; }
+        $if ((l & 192) == 192) {
+            $if (p + 1 >= msg.len || jumps >= 16) { $ret ERR_EDGE_DNS_SERVFAIL; }
+            $if (jumped == 0) { *next <- p + 2; }
+            jumped <- 1; jumps += 1;
+            p <- ((l & 63) <&s 8) | (msg[p + 1] as uint64);
+        } $else {
+            $if (p + 1 + l > msg.len || o + l + 1 > out.len) { $ret ERR_EDGE_DNS_SERVFAIL; }
+            $if (o > 0) { out[o] <- '.'; o += 1; }
+            $var: uint64 k <- 0;
+            $while (k < l) { out[o] <- msg[p + 1 + k]; o += 1; k += 1; }
+            p += 1 + l;
+        }
+    }
+    $ret o as int64;
+}
+
+$fn:"dns_header_flags"(uint64 qr, uint64 rd, uint64 rcode) -> uint64 {
+    $ret ((qr & 1) <&s 15) | ((rd & 1) <&s 8) | (rcode & 15);
+}

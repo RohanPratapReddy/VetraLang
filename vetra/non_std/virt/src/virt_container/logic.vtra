@@ -1,0 +1,91 @@
+$lang: 1;
+# logic.vtra : pure logic of the container library.
+#   CT_NS_PID .. CT_NS_TIME   bits of the namespace mask (new_pid 1, new_net 2, new_mount 4, new_user 8, new_ipc 16, new_uts 32, new_cgroup 64, new_time 128)
+#   ct_clone_flags(uint64 mask) -> uint64      the CLONE_NEW* flag word (doc NamespaceMask.to_clone_flags)
+#   ct_uidmap_line(&[uint8] out, uint64 cid, uint64 hid, uint64 len) -> uint64     "<cid> <hid> <len>\n"; returns the length written
+#   ct_uidmap_check(&[uint64] maps, uint64 count) -> int64    maps are triples (cid hid len); zero length, overflow or overlapping ranges: ERR_CONTAINER_USER_MAP_DENIED
+#   ct_mount_target_ok(&[uint8] path) -> bool   absolute and without a `..` component
+#   ct_create and the other host operations: ERR_CONTAINER_UNSUPPORTED (stub)
+$import: ./errors;
+
+$const: uint64 CT_NS_PID <- 1;
+$const: uint64 CT_NS_NET <- 2;
+$const: uint64 CT_NS_MOUNT <- 4;
+$const: uint64 CT_NS_USER <- 8;
+$const: uint64 CT_NS_IPC <- 16;
+$const: uint64 CT_NS_UTS <- 32;
+$const: uint64 CT_NS_CGROUP <- 64;
+$const: uint64 CT_NS_TIME <- 128;
+
+$fn:"ct_clone_flags"(uint64 mask) -> uint64 {
+    $var: uint64 f <- 0;
+    $if ((mask & CT_NS_PID) != 0) { f <- f | 0x20000000; }
+    $if ((mask & CT_NS_NET) != 0) { f <- f | 0x40000000; }
+    $if ((mask & CT_NS_MOUNT) != 0) { f <- f | 0x00020000; }
+    $if ((mask & CT_NS_USER) != 0) { f <- f | 0x10000000; }
+    $if ((mask & CT_NS_IPC) != 0) { f <- f | 0x08000000; }
+    $if ((mask & CT_NS_UTS) != 0) { f <- f | 0x04000000; }
+    $if ((mask & CT_NS_CGROUP) != 0) { f <- f | 0x02000000; }
+    $if ((mask & CT_NS_TIME) != 0) { f <- f | 0x00000080; }
+    $ret f;
+}
+
+$fn:"ct_put_dec"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 t <- v;
+    $var: uint64 i <- 0;
+    $while (t >= 10) { t <- t // 10; n += 1; }
+    t <- v;
+    i <- n;
+    $while (i > 0) {
+        out[at + i - 1] <- ('0' + t % 10) as uint8;
+        t <- t // 10;
+        i -= 1;
+    }
+    $ret at + n;
+}
+
+$fn:"ct_uidmap_line"(&[uint8] out, uint64 cid, uint64 hid, uint64 len) -> uint64 {
+    $var: uint64 p <- 0;
+    p <- ct_put_dec(out, 0, cid);
+    out[p] <- ' ';
+    p <- ct_put_dec(out, p + 1, hid);
+    out[p] <- ' ';
+    p <- ct_put_dec(out, p + 1, len);
+    out[p] <- '\n';
+    $ret p + 1;
+}
+
+$fn:"ct_uidmap_check"(&[uint64] maps, uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < count) {
+        $if (maps[i * 3 + 2] == 0 || maps[i * 3] + maps[i * 3 + 2] > 0x100000000 || maps[i * 3 + 1] + maps[i * 3 + 2] > 0x100000000) { $ret ERR_CONTAINER_USER_MAP_DENIED; }
+        j <- i + 1;
+        $while (j < count) {
+            $if (maps[i * 3] < maps[j * 3] + maps[j * 3 + 2] && maps[j * 3] < maps[i * 3] + maps[i * 3 + 2]) { $ret ERR_CONTAINER_USER_MAP_DENIED; }
+            $if (maps[i * 3 + 1] < maps[j * 3 + 1] + maps[j * 3 + 2] && maps[j * 3 + 1] < maps[i * 3 + 1] + maps[i * 3 + 2]) { $ret ERR_CONTAINER_USER_MAP_DENIED; }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret CT_OK;
+}
+
+$fn:"ct_mount_target_ok"(&[uint8] path) -> bool {
+    $var: uint64 i <- 0;
+    $if (path.len == 0 || path[0] != '/') { $ret false; }
+    $while (i + 1 < path.len) {
+        $if (path[i] == '.' && path[i + 1] == '.' && (i == 0 || path[i - 1] == '/') && (i + 2 == path.len || path[i + 2] == '/')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"ct_create"(uint64 mask) -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_start"() -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_unshare"(uint64 mask) -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_setns"(uint64 pid, uint64 mask) -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_pivot_root"(&[uint8] new_root, &[uint8] put_old) -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_overlay_mount"() -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }
+$fn:"ct_stop"() -> int64 { $ret ERR_CONTAINER_UNSUPPORTED; }

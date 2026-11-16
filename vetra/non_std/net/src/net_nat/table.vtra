@@ -1,0 +1,105 @@
+$lang: 1;
+# table.vtra : flow table over a caller buffer of uint64 words, eight words per binding (doc 3, 4.2).
+#   word: 0 internal ip, 1 internal port, 2 protocol, 3 external port, 4 state, 5 last seen, 6 remote ip, 7 remote port
+#   state NAT_FREE 0, NAT_ACTIVE 1, NAT_REVOKED 2
+#   $struct:NatTable { ent cap count ext_ip port_lo port_hi next_port }
+#   nat_table_init(&NatTable t, &[uint64] ent, uint64 ext_ip, uint64 port_lo, uint64 port_hi) -> int64      ERR_NAT_INVALID_CONFIG for an empty range or a buffer under eight words
+#   nat_table_create(&NatTable t, uint64 ip, uint64 port, uint64 proto, uint64 now, &uint64 id) -> int64    id is the slot; the same (ip, port, proto) returns the existing binding;
+#         ERR_NAT_TABLE_FULL, ERR_NAT_PORT_EXHAUSTED; external ports are taken sequentially from port_lo, skipping ports in use for the protocol
+#   nat_table_fwd(&NatTable t, uint64 ip, uint64 port, uint64 proto, &uint64 id) -> int64       lookup by internal key; ERR_NAT_BINDING_NOT_FOUND, ERR_NAT_SESSION_REVOKED
+#   nat_table_rev(&NatTable t, uint64 ext_port, uint64 proto, &uint64 id) -> int64              lookup by external port
+#   nat_table_get(&NatTable t, uint64 id, uint64 word) -> uint64
+#   nat_table_free(&NatTable t, uint64 id)
+
+$import: ./errors;
+
+$const: uint64 NAT_FREE <- 0;
+$const: uint64 NAT_ACTIVE <- 1;
+$const: uint64 NAT_REVOKED <- 2;
+$const: uint64 NAT_STRIDE <- 8;
+
+$struct:NatTable {
+    &[uint64] ent;
+    uint64 cap;
+    uint64 count;
+    uint64 ext_ip;
+    uint64 port_lo;
+    uint64 port_hi;
+    uint64 next_port;
+}
+
+$fn:"nat_table_init"(&NatTable t, &[uint64] ent, uint64 ext_ip, uint64 port_lo, uint64 port_hi) -> int64 {
+    $var: uint64 i <- 0;
+    $if (port_lo == 0 || port_hi < port_lo || port_hi > 65535 || ent.len < NAT_STRIDE) { $ret ERR_NAT_INVALID_CONFIG; }
+    t.ent <- ent; t.cap <- ent.len // NAT_STRIDE; t.count <- 0; t.ext_ip <- ext_ip; t.port_lo <- port_lo; t.port_hi <- port_hi; t.next_port <- port_lo;
+    $while (i < ent.len) { ent[i] <- 0; i += 1; }
+    $ret NAT_OK;
+}
+
+$fn:"nat_table_get"(&NatTable t, uint64 id, uint64 word) -> uint64 {
+    $ret t.ent[id * NAT_STRIDE + word];
+}
+
+$fn:"nat_table_free"(&NatTable t, uint64 id) {
+    $var: uint64 k <- 0;
+    $if (t.ent[id * NAT_STRIDE + 4] != NAT_FREE) { t.count -= 1; }
+    $while (k < NAT_STRIDE) { t.ent[id * NAT_STRIDE + k] <- 0; k += 1; }
+    $ret;
+}
+
+$fn:"nat_table_fwd"(&NatTable t, uint64 ip, uint64 port, uint64 proto, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $while (i < t.cap) {
+        b <- i * NAT_STRIDE;
+        $if (t.ent[b + 4] != NAT_FREE && t.ent[b] == ip && t.ent[b + 1] == port && t.ent[b + 2] == proto) {
+            *id <- i;
+            $if (t.ent[b + 4] == NAT_REVOKED) { $ret ERR_NAT_SESSION_REVOKED; }
+            $ret NAT_OK;
+        }
+        i += 1;
+    }
+    $ret ERR_NAT_BINDING_NOT_FOUND;
+}
+
+$fn:"nat_table_rev"(&NatTable t, uint64 ext_port, uint64 proto, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $while (i < t.cap) {
+        b <- i * NAT_STRIDE;
+        $if (t.ent[b + 4] != NAT_FREE && t.ent[b + 3] == ext_port && t.ent[b + 2] == proto) {
+            *id <- i;
+            $if (t.ent[b + 4] == NAT_REVOKED) { $ret ERR_NAT_SESSION_REVOKED; }
+            $ret NAT_OK;
+        }
+        i += 1;
+    }
+    $ret ERR_NAT_BINDING_NOT_FOUND;
+}
+
+$fn:"nat_table_create"(&NatTable t, uint64 ip, uint64 port, uint64 proto, uint64 now, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- 0;
+    $var: uint64 tries <- 0;
+    $var: uint64 span <- t.port_hi - t.port_lo + 1;
+    $var: uint64 p <- 0;
+    $var: uint64 dummy <- 0;
+    $var: int64 st <- nat_table_fwd(t, ip, port, proto, &dummy);
+    $if (st == NAT_OK) { *id <- dummy; $ret NAT_OK; }
+    $if (st == ERR_NAT_SESSION_REVOKED) { $ret st; }
+    $if (t.count >= t.cap) { $ret ERR_NAT_TABLE_FULL; }
+    $while (t.ent[slot * NAT_STRIDE + 4] != NAT_FREE) { slot += 1; }
+    $while (tries < span) {
+        p <- t.next_port;
+        t.next_port <- p + 1;
+        $if (t.next_port > t.port_hi) { t.next_port <- t.port_lo; }
+        tries += 1;
+        $if (nat_table_rev(t, p, proto, &dummy) == ERR_NAT_BINDING_NOT_FOUND) {
+            i <- slot * NAT_STRIDE;
+            t.ent[i] <- ip; t.ent[i + 1] <- port; t.ent[i + 2] <- proto; t.ent[i + 3] <- p; t.ent[i + 4] <- NAT_ACTIVE; t.ent[i + 5] <- now;
+            t.count += 1; *id <- slot;
+            $ret NAT_OK;
+        }
+    }
+    $ret ERR_NAT_PORT_EXHAUSTED;
+}

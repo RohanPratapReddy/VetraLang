@@ -1,0 +1,57 @@
+$lang: 1;
+# logic.vtra : pure logic of the hypervisor library.
+#   Slot tables are caller owned uint64 arrays of four words per entry: slot, guest_phys_addr, size_bytes, flags (bit 0 read only, bit 1 log dirty); `count` entries are valid.
+#   hv_map_check(&[uint64] tab, uint64 count, uint64 gpa, uint64 size) -> int64      ERR_HYPERVISOR_MEMORY_REGION_OVERLAP for an empty, unaligned (4 KiB) or overlapping range
+#   hv_map_translate(&[uint64] tab, uint64 count, uint64 gpa) -> uint64            slot index of the entry holding gpa, else HV_NO_SLOT
+#   hv_dev_check(&[uint64] tab, uint64 count, uint64 base, uint64 len) -> int64    device ranges (base, len pairs); ERR_HYPERVISOR_DEVICE_CONFLICT when overlapping, empty or wrapping
+#   hv_inject_word(uint64 vector, uint64 kind, uint64 has_error) -> uint64          VM_ENTRY_INTR_INFO word: vector | kind << 8 | has_error << 11 | valid << 31 (kind 0 external, 2 NMI, 3 hardware exception, 4 software interrupt)
+#   hv_perm_ok(uint64 perm) -> bool                                                EptPerm value: 0 or a combination of read 1, write 2, execute 4; write without read is refused
+#   hv_enable and the other privileged operations: ERR_HYPERVISOR_BACKEND_UNAVAILABLE (stub)
+$import: ./errors;
+
+$const: uint64 HV_NO_SLOT <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"hv_map_check"(&[uint64] tab, uint64 count, uint64 gpa, uint64 size) -> int64 {
+    $var: uint64 i <- 0;
+    $if (size == 0 || (gpa & 4095) != 0 || (size & 4095) != 0 || gpa + size < gpa) { $ret ERR_HYPERVISOR_MEMORY_REGION_OVERLAP; }
+    $while (i < count) {
+        $if (gpa < tab[i * 4 + 1] + tab[i * 4 + 2] && tab[i * 4 + 1] < gpa + size) { $ret ERR_HYPERVISOR_MEMORY_REGION_OVERLAP; }
+        i += 1;
+    }
+    $ret HV_OK;
+}
+
+$fn:"hv_map_translate"(&[uint64] tab, uint64 count, uint64 gpa) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (gpa >= tab[i * 4 + 1] && gpa - tab[i * 4 + 1] < tab[i * 4 + 2]) { $ret tab[i * 4]; }
+        i += 1;
+    }
+    $ret HV_NO_SLOT;
+}
+
+$fn:"hv_dev_check"(&[uint64] tab, uint64 count, uint64 base, uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $if (len == 0 || base + len < base) { $ret ERR_HYPERVISOR_DEVICE_CONFLICT; }
+    $while (i < count) {
+        $if (base < tab[i * 2] + tab[i * 2 + 1] && tab[i * 2] < base + len) { $ret ERR_HYPERVISOR_DEVICE_CONFLICT; }
+        i += 1;
+    }
+    $ret HV_OK;
+}
+
+$fn:"hv_inject_word"(uint64 vector, uint64 kind, uint64 has_error) -> uint64 {
+    $ret (vector & 255) | ((kind & 7) <&s 8) | ((has_error & 1) <&s 11) | (1 <&s 31);
+}
+
+$fn:"hv_perm_ok"(uint64 perm) -> bool {
+    $if (perm > 7) { $ret false; }
+    $if ((perm & 2) != 0 && (perm & 1) == 0) { $ret false; }
+    $ret true;
+}
+
+$fn:"hv_enable"() -> int64 { $ret ERR_HYPERVISOR_BACKEND_UNAVAILABLE; }
+$fn:"hv_create_vm"() -> int64 { $ret ERR_HYPERVISOR_BACKEND_UNAVAILABLE; }
+$fn:"hv_create_vcpu"(uint64 id) -> int64 { $ret ERR_HYPERVISOR_BACKEND_UNAVAILABLE; }
+$fn:"hv_run"(uint64 id) -> int64 { $ret ERR_HYPERVISOR_BACKEND_UNAVAILABLE; }
+$fn:"hv_snapshot"() -> int64 { $ret ERR_HYPERVISOR_BACKEND_UNAVAILABLE; }

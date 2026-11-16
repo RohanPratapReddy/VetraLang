@@ -1,0 +1,18 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ns::virt_enclave;
+$fn:"main"() -> int64 {
+    $var: EnPolicy p;
+    $var: EnEvidence e;
+    tk_init();
+    p.allow_debug <- 0; p.min_tcb <- 5;
+    e.signature_ok <- 1; e.digest_match <- 1; e.report_data_ok <- 1; e.debug <- 0; e.tcb <- 5; e.revoked <- 0;
+    tk_i64(en_policy_check(&p, &e)); tk_nl();
+    e.tcb <- 4; tk_i64(en_policy_check(&p, &e)); tk_nl();
+    e.tcb <- 6; e.debug <- 1; tk_i64(en_policy_check(&p, &e)); tk_nl();
+    tk_check("digest", en_digest_equal("abc", "abc") && !en_digest_equal("abc", "abd"));
+    tk_i64(en_seal_check(2, 1, 7, 7)); tk_i64(en_seal_check(1, 1, 7, 7)); tk_nl();
+    tk_i64(en_next(EN_MEASUREMENT_LOCKED, ENE_EVIDENCE_ACCEPTED)); tk_i64(en_next(EN_DESTROYED, ENE_DESTROY)); tk_nl();
+    tk_i64(en_create(1)); tk_nl();
+    $ret tk_finish();
+}

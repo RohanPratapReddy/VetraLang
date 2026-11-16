@@ -1,0 +1,76 @@
+$lang: 1;
+# seccomp.vtra : classic BPF program for a syscall allow list and capability masks (doc sections 2, 5, 6).
+#   vsb_insn_put(&[uint8] out, uint64 at, uint64 code, uint64 jt, uint64 jf, uint64 k)   eight bytes: code u16, jt, jf, k u32, little endian
+#   vsb_compile_allow(&[uint8] out, uint64 arch, &[uint64] nrs ... ) is not available (no uint64 arrays): vsb_compile_begin / vsb_compile_nr / vsb_compile_end
+#   $struct:VsbProg { out n count }   n instructions written, count of allowed numbers expected
+#   vsb_compile_begin(&VsbProg p, &[uint8] out, uint64 arch, uint64 count) -> int64     arch check and number load (four instructions); _FILTER_TOO_LARGE over 4096 instructions
+#   vsb_compile_nr(&VsbProg p, uint64 nr) -> int64      jump to allow on a match; _INVALID_SYSCALL_NUMBER for the x32 bit 0x40000000 or a number over 0x7FFFFFFF
+#   vsb_compile_end(&VsbProg p) -> int64                default kill, then allow; returns the instruction count (the program is eight bytes each)
+#   vsb_cap_set / vsb_cap_clear / vsb_cap_has(uint64 mask, uint64 cap) -> uint64 or bool as 0 and 1; capabilities 0 .. 40
+
+$import: ./errors;
+
+$const: uint64 VSB_LD_ABS <- 0x20;
+$const: uint64 VSB_JEQ_K <- 0x15;
+$const: uint64 VSB_RET_K <- 0x06;
+$const: uint64 VSB_RET_ALLOW <- 0x7FFF0000;
+$const: uint64 VSB_RET_KILL_PROCESS <- 0x80000000;
+$const: uint64 VSB_RET_ERRNO <- 0x00050000;
+$const: uint64 VSB_RET_TRAP <- 0x00030000;
+$const: uint64 VSB_RET_NOTIFY <- 0x7FC00000;
+$const: uint64 VSB_ARCH_X86_64 <- 0xC000003E;
+$const: uint64 VSB_ARCH_AARCH64 <- 0xC00000B7;
+$const: uint64 VSB_MAX_INSNS <- 4096;
+$const: uint64 VSB_OFF_NR <- 0;
+$const: uint64 VSB_OFF_ARCH <- 4;
+
+$struct:VsbProg {
+    &[uint8] out;
+    uint64 n;
+    uint64 count;
+    uint64 seen;
+}
+
+$fn:"vsb_insn_put"(&[uint8] out, uint64 at, uint64 code, uint64 jt, uint64 jf, uint64 k) {
+    $var: uint64 o <- at * 8;
+    out[o] <- (code & 255) as uint8;
+    out[o + 1] <- ((code >&s 8) & 255) as uint8;
+    out[o + 2] <- (jt & 255) as uint8;
+    out[o + 3] <- (jf & 255) as uint8;
+    out[o + 4] <- (k & 255) as uint8;
+    out[o + 5] <- ((k >&s 8) & 255) as uint8;
+    out[o + 6] <- ((k >&s 16) & 255) as uint8;
+    out[o + 7] <- ((k >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"vsb_compile_begin"(&VsbProg p, &[uint8] out, uint64 arch, uint64 count) -> int64 {
+    $if (arch != VSB_ARCH_X86_64 && arch != VSB_ARCH_AARCH64) { $ret ERR_VIRT_SANDBOX_UNSUPPORTED_ARCH; }
+    $if (count + 6 > VSB_MAX_INSNS || out.len < (count + 6) * 8) { $ret ERR_VIRT_SANDBOX_FILTER_TOO_LARGE; }
+    p.out <- out; p.n <- 0; p.count <- count; p.seen <- 0;
+    vsb_insn_put(out, 0, VSB_LD_ABS, 0, 0, VSB_OFF_ARCH);
+    vsb_insn_put(out, 1, VSB_JEQ_K, 1, 0, arch);
+    vsb_insn_put(out, 2, VSB_RET_K, 0, 0, VSB_RET_KILL_PROCESS);
+    vsb_insn_put(out, 3, VSB_LD_ABS, 0, 0, VSB_OFF_NR);
+    p.n <- 4;
+    $ret 0;
+}
+
+$fn:"vsb_compile_nr"(&VsbProg p, uint64 nr) -> int64 {
+    $if (nr > 0x3FFFFFFF || p.seen >= p.count) { $ret ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER; }
+    vsb_insn_put(p.out, p.n, VSB_JEQ_K, p.count - p.seen, 0, nr);
+    p.n += 1; p.seen += 1;
+    $ret 0;
+}
+
+$fn:"vsb_compile_end"(&VsbProg p) -> int64 {
+    $if (p.seen != p.count) { $ret ERR_VIRT_SANDBOX_PROFILE_INVALID; }
+    vsb_insn_put(p.out, p.n, VSB_RET_K, 0, 0, VSB_RET_KILL_PROCESS);
+    vsb_insn_put(p.out, p.n + 1, VSB_RET_K, 0, 0, VSB_RET_ALLOW);
+    p.n += 2;
+    $ret p.n as int64;
+}
+
+$fn:"vsb_cap_set"(uint64 mask, uint64 cap) -> uint64 { $ret mask | (1 <&s cap); }
+$fn:"vsb_cap_clear"(uint64 mask, uint64 cap) -> uint64 { $ret mask & (0xFFFFFFFFFFFFFFFF - (1 <&s cap)); }
+$fn:"vsb_cap_has"(uint64 mask, uint64 cap) -> uint64 { $ret (mask >&s cap) & 1; }

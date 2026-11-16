@@ -1,0 +1,15 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ns::sys_observability_security;
+$buf[uint8:64] out;
+$fn:"main"() -> int64 {
+    $var: TraceContext t;
+    tk_init();
+    tk_i64(sec_traceparent_parse("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", &t)); tk_nl();
+    tk_hex(t.trace_hi, 16); tk_nl(); tk_hex(t.span_id, 16); tk_nl(); tk_u64(t.flags); tk_nl();
+    sec_traceparent_format(&t, out[0:55]); tk_bytes(out[0:55]); tk_nl();
+    tk_i64(sec_traceparent_parse("00-00000000000000000000000000000000-b7ad6b7169203331-01", &t)); tk_nl();
+    tk_i64(sec_cert_time_check(100, 50, 90, 5)); tk_i64(sec_cert_time_check(100, 50, 99, 5)); tk_i64(sec_cert_time_check(10, 50, 99, 5)); tk_nl();
+    tk_i64(sec_triage_next(0, 0)); tk_i64(sec_triage_next(1, 2)); tk_i64(sec_triage_next(0, 3)); tk_nl();
+    $ret tk_finish();
+}

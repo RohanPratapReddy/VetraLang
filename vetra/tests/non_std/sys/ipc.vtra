@@ -1,0 +1,22 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ns::sys_ipc;
+$buf[uint8:128] fr;
+$fn:"main"() -> int64 {
+    $var: IpcFrame f; $var: uint64 n <- 0; $var: IpcWindow w;
+    tk_init();
+    tk_hex(compress_crc32c(0, "123456789"), 8); tk_nl();
+    tk_i64(ipc_frame_encode(fr[0:128], 0x0101, 7, IPC_REQUEST, IPC_FLAG_TICKET, 3, 5000, "hello", &n)); tk_u64(n); tk_nl();
+    tk_i64(ipc_frame_decode(fr[0:n], 1024, &f)); tk_u64(f.seq); tk_u64(f.ftype); tk_u64(f.flags); tk_u64(f.stream); tk_u64(f.deadline); tk_u64(f.length); tk_nl();
+    tk_bytes(fr[f.payload_off:f.payload_off + f.length]); tk_nl();
+    tk_i64(ipc_frame_decode(fr[0:n], 4, &f)); tk_nl();
+    fr[n - 1] <- 'X';
+    tk_i64(ipc_frame_decode(fr[0:n], 1024, &f)); tk_nl();
+    fr[0] <- 0;
+    tk_i64(ipc_frame_decode(fr[0:n], 1024, &f)); tk_nl();
+    tk_i64(ipc_frame_encode(fr[0:128], 0x0100, 1, 0, 0, 0, 0, "", &n)); tk_u64(n); tk_i64(ipc_frame_decode(fr[0:n], 1024, &f)); tk_nl();
+    w.bytes <- 0; w.frames <- 0; ipc_window_grant(&w, 10, 1);
+    tk_i64(ipc_window_take(&w, 6)); tk_i64(ipc_window_take(&w, 1)); tk_nl();
+    tk_i64(ipc_deadline_check(100, 300, 50)); tk_nl();
+    $ret tk_finish();
+}

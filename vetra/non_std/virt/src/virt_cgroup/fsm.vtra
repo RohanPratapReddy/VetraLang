@@ -1,0 +1,28 @@
+$lang: 1;
+# fsm.vtra : cgroup_resource_enforcement_fsm (doc section 4). States 0 .. 5, events below; cg_next returns the new state or -1 when no transition exists.
+$const: int64 CG_NODE_CREATED <- 0;
+$const: int64 CG_CONTROLLERS_BOUND <- 1;
+$const: int64 CG_LIMITS_ACTIVE <- 2;
+$const: int64 CG_SOFT_THROTTLING <- 3;
+$const: int64 CG_OOM_TERMINATING <- 4;
+$const: int64 CG_FROZEN_SUSPENDED <- 5;
+$const: int64 CGE_CONTROLLERS_ENABLED <- 0;
+$const: int64 CGE_LIMITS_WRITTEN <- 1;
+$const: int64 CGE_MEMORY_HIGH_BREACHED <- 2;
+$const: int64 CGE_MEMORY_BELOW_HIGH <- 3;
+$const: int64 CGE_OOM_EVENT <- 4;
+$const: int64 CGE_VICTIMS_REAPED <- 5;
+$const: int64 CGE_FREEZE <- 6;
+$const: int64 CGE_THAW <- 7;
+
+$fn:"cg_next"(int64 s, int64 ev) -> int64 {
+    $if (s == CG_NODE_CREATED && ev == CGE_CONTROLLERS_ENABLED) { $ret CG_CONTROLLERS_BOUND; }
+    $if (s == CG_CONTROLLERS_BOUND && ev == CGE_LIMITS_WRITTEN) { $ret CG_LIMITS_ACTIVE; }
+    $if (s == CG_LIMITS_ACTIVE && ev == CGE_MEMORY_HIGH_BREACHED) { $ret CG_SOFT_THROTTLING; }
+    $if (s == CG_SOFT_THROTTLING && ev == CGE_MEMORY_BELOW_HIGH) { $ret CG_LIMITS_ACTIVE; }
+    $if ((s == CG_LIMITS_ACTIVE || s == CG_SOFT_THROTTLING) && ev == CGE_OOM_EVENT) { $ret CG_OOM_TERMINATING; }
+    $if (s == CG_OOM_TERMINATING && ev == CGE_VICTIMS_REAPED) { $ret CG_LIMITS_ACTIVE; }
+    $if (s == CG_LIMITS_ACTIVE && ev == CGE_FREEZE) { $ret CG_FROZEN_SUSPENDED; }
+    $if (s == CG_FROZEN_SUSPENDED && ev == CGE_THAW) { $ret CG_LIMITS_ACTIVE; }
+    $ret -1;
+}

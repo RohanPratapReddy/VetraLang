@@ -1,0 +1,101 @@
+$lang: 1;
+# binary.vtra : WebAssembly binary header and section walk, gas meter, linear memory geometry (doc sections 2, 4, 7).
+#   vwasm_leb_u32(&[uint8] b, uint64 at, &uint64 value) -> int64     bytes used (1 .. 5), or ERR_VIRT_WASM_MALFORMED_MODULE (truncated, over five bytes, value over 32 bits)
+#   vwasm_header_check(&[uint8] b) -> int64     0, or ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION (not "\0asm" and version 1)
+#   vwasm_sections(&[uint8] b, &uint64 count) -> int64     0 and the number of sections; each id <= 12, sizes inside the module, ids except custom (0) strictly ascending in the order the core spec fixes (data count 12 sits between 9 and 10: ranked here by position); ERR_VIRT_WASM_MALFORMED_MODULE
+#   $struct:VwasmGas { limit used }
+#   vwasm_gas_init(&VwasmGas g, uint64 limit), vwasm_gas_charge(&VwasmGas g, uint64 cost) -> int64   ERR_VIRT_WASM_FUEL_EXHAUSTED when used would pass limit (used is then set to limit)
+#   vwasm_mem_check(uint64 pages, uint64 offset, uint64 len) -> int64     ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS when offset + len passes pages * 65536
+#   vwasm_mem_grow(uint64 cur, uint64 delta, uint64 max) -> uint64        the new page count, or 0xFFFFFFFF as memory.grow answers -1 when over max or 65536 pages
+
+$import: ./errors;
+
+$const: uint64 VWASM_PAGE <- 65536;
+$const: uint64 VWASM_MAX_PAGES <- 65536;
+
+$struct:VwasmGas {
+    uint64 limit;
+    uint64 used;
+}
+
+$fn:"vwasm_leb_u32"(&[uint8] b, uint64 at, &uint64 value) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 c <- 0;
+    $while (i < 5) {
+        $if (at + i >= b.len) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
+        c <- b[at + i] as uint64;
+        v <- v | ((c & 127) <&s (7 * i));
+        i += 1;
+        $if ((c & 128) == 0) {
+            $if (v > 0xFFFFFFFF) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
+            *value <- v;
+            $ret i as int64;
+        }
+    }
+    $ret ERR_VIRT_WASM_MALFORMED_MODULE;
+}
+
+$fn:"vwasm_header_check"(&[uint8] b) -> int64 {
+    $if (b.len < 8) { $ret ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION; }
+    $if (b[0] != 0 || b[1] != 'a' || b[2] != 's' || b[3] != 'm') { $ret ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION; }
+    $if (b[4] != 1 || b[5] != 0 || b[6] != 0 || b[7] != 0) { $ret ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION; }
+    $ret 0;
+}
+
+# rank of a section id in the fixed order: type 1, import 2, function 3, table 4, memory 5, tag 13 (after memory), global 6, export 7, start 8, element 9, data count 12, code 10, data 11
+$fn:"vwasm_rank"(uint64 id) -> uint64 {
+    $if (id == 13) { $ret 6; }
+    $if (id <= 9) { $ret id; }
+    $if (id == 12) { $ret 10; }
+    $if (id == 10) { $ret 11; }
+    $ret 12;
+}
+
+$fn:"vwasm_sections"(&[uint8] b, &uint64 count) -> int64 {
+    $var: int64 st <- vwasm_header_check(b);
+    $var: uint64 at <- 8;
+    $var: uint64 id <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 last <- 0;
+    $var: int64 n <- 0;
+    *count <- 0;
+    $if (st != 0) { $ret st; }
+    $while (at < b.len) {
+        id <- b[at] as uint64;
+        $if (id > 13) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
+        n <- vwasm_leb_u32(b, at + 1, &size);
+        $if (n < 0) { $ret n; }
+        at <- at + 1 + (n as uint64);
+        $if (size > b.len - at) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
+        $if (id != 0) {
+            $if (vwasm_rank(id) <= last) { $ret ERR_VIRT_WASM_MALFORMED_MODULE; }
+            last <- vwasm_rank(id);
+        }
+        at <- at + size;
+        *count <- *count + 1;
+    }
+    $ret 0;
+}
+
+$fn:"vwasm_gas_init"(&VwasmGas g, uint64 limit) {
+    g.limit <- limit; g.used <- 0;
+    $ret;
+}
+
+$fn:"vwasm_gas_charge"(&VwasmGas g, uint64 cost) -> int64 {
+    $if (cost > g.limit - g.used) { g.used <- g.limit; $ret ERR_VIRT_WASM_FUEL_EXHAUSTED; }
+    g.used <- g.used + cost;
+    $ret 0;
+}
+
+$fn:"vwasm_mem_check"(uint64 pages, uint64 offset, uint64 len) -> int64 {
+    $var: uint64 size <- pages * VWASM_PAGE;
+    $if (offset > size || len > size - offset) { $ret ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS; }
+    $ret 0;
+}
+
+$fn:"vwasm_mem_grow"(uint64 cur, uint64 delta, uint64 max) -> uint64 {
+    $if (delta > VWASM_MAX_PAGES || cur + delta > max || cur + delta > VWASM_MAX_PAGES) { $ret 0xFFFFFFFF; }
+    $ret cur + delta;
+}

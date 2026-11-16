@@ -1,0 +1,74 @@
+$lang: 1;
+# verbs.vtra : the eight nat verbs by opcode (doc 2) over the flow table.
+#   NAT_OP_NOP 0xA4000A00, _CREATE 0xA40B0A01, _TRANSLATE_FWD 0xA4080A02, _TRANSLATE_REV 0xA4030A03, _LOOKUP 0xA4040A04, _ELEVATE 0xA40A0A05, _REVOKE 0xF4030A06, _EXPIRE 0xA4030A07
+#   nat_verb_known(uint64 op) -> bool
+#   nat_verb_interrupt(uint64 op) -> bool         true only for revoke
+#   nat_revoke(&NatTable t, uint64 id) -> int64   marks the binding revoked (ERR_NAT_BINDING_NOT_FOUND for a free slot)
+#   nat_expire(&NatTable t, uint64 now, uint64 timeout) -> uint64    frees active bindings idle for timeout or more; returns the count
+#   nat_nop(&NatTable t, uint64 id, uint64 now) -> int64   refreshes the idle time; lookups never refresh (doc 14)
+#   nat_translate_fwd(&NatTable t, uint64 ip, uint64 port, uint64 proto, uint64 now, &uint64 ext_ip, &uint64 ext_port) -> int64   creates the binding when absent, refreshes, answers the external pair
+#   nat_translate_rev(&NatTable t, uint64 ext_port, uint64 proto, uint64 now, &uint64 ip, &uint64 port) -> int64
+#   nat_elevate(...) blocked: no permission mask (GAPS.md)
+
+$import: ./table;
+
+$const: uint64 NAT_OP_NOP <- 0xA4000A00;
+$const: uint64 NAT_OP_CREATE <- 0xA40B0A01;
+$const: uint64 NAT_OP_TRANSLATE_FWD <- 0xA4080A02;
+$const: uint64 NAT_OP_TRANSLATE_REV <- 0xA4030A03;
+$const: uint64 NAT_OP_LOOKUP <- 0xA4040A04;
+$const: uint64 NAT_OP_ELEVATE <- 0xA40A0A05;
+$const: uint64 NAT_OP_REVOKE <- 0xF4030A06;
+$const: uint64 NAT_OP_EXPIRE <- 0xA4030A07;
+
+$fn:"nat_verb_known"(uint64 op) -> bool {
+    $ret op == NAT_OP_NOP || op == NAT_OP_CREATE || op == NAT_OP_TRANSLATE_FWD || op == NAT_OP_TRANSLATE_REV
+        || op == NAT_OP_LOOKUP || op == NAT_OP_ELEVATE || op == NAT_OP_REVOKE || op == NAT_OP_EXPIRE;
+}
+
+$fn:"nat_verb_interrupt"(uint64 op) -> bool {
+    $ret op == NAT_OP_REVOKE;
+}
+
+$fn:"nat_revoke"(&NatTable t, uint64 id) -> int64 {
+    $if (id >= t.cap || t.ent[id * NAT_STRIDE + 4] == NAT_FREE) { $ret ERR_NAT_BINDING_NOT_FOUND; }
+    t.ent[id * NAT_STRIDE + 4] <- NAT_REVOKED;
+    $ret NAT_OK;
+}
+
+$fn:"nat_expire"(&NatTable t, uint64 now, uint64 timeout) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < t.cap) {
+        $if (t.ent[i * NAT_STRIDE + 4] != NAT_FREE && now - t.ent[i * NAT_STRIDE + 5] >= timeout) { nat_table_free(t, i); n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"nat_nop"(&NatTable t, uint64 id, uint64 now) -> int64 {
+    $if (id >= t.cap || t.ent[id * NAT_STRIDE + 4] == NAT_FREE) { $ret ERR_NAT_BINDING_NOT_FOUND; }
+    $if (t.ent[id * NAT_STRIDE + 4] == NAT_REVOKED) { $ret ERR_NAT_SESSION_REVOKED; }
+    t.ent[id * NAT_STRIDE + 5] <- now;
+    $ret NAT_OK;
+}
+
+$fn:"nat_translate_fwd"(&NatTable t, uint64 ip, uint64 port, uint64 proto, uint64 now, &uint64 ext_ip, &uint64 ext_port) -> int64 {
+    $var: uint64 id <- 0;
+    $var: int64 st <- nat_table_create(t, ip, port, proto, now, &id);
+    $if (st != NAT_OK) { $ret st; }
+    t.ent[id * NAT_STRIDE + 5] <- now;
+    *ext_ip <- t.ext_ip;
+    *ext_port <- t.ent[id * NAT_STRIDE + 3];
+    $ret NAT_OK;
+}
+
+$fn:"nat_translate_rev"(&NatTable t, uint64 ext_port, uint64 proto, uint64 now, &uint64 ip, &uint64 port) -> int64 {
+    $var: uint64 id <- 0;
+    $var: int64 st <- nat_table_rev(t, ext_port, proto, &id);
+    $if (st != NAT_OK) { $ret st; }
+    t.ent[id * NAT_STRIDE + 5] <- now;
+    *ip <- t.ent[id * NAT_STRIDE];
+    *port <- t.ent[id * NAT_STRIDE + 1];
+    $ret NAT_OK;
+}

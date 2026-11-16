@@ -1,0 +1,24 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ns::virt_cgroup;
+$buf[uint8:64] line;
+$fn:"main"() -> int64 {
+    $var: CgLimits l;
+    $var: uint64 n <- 0;
+    tk_init();
+    l.cpu_quota <- 0; l.cpu_period <- 100000; l.cpu_weight <- 100; l.memory_max <- 1000; l.memory_high <- 2000;
+    l.memory_low <- 0; l.memory_min <- 0; l.io_weight <- 0; l.pids_max <- 0;
+    tk_i64(cg_limits_validate(&l)); tk_nl();
+    l.memory_high <- 900;
+    tk_i64(cg_limits_validate(&l)); tk_nl();
+    n <- cg_cpu_max_line(line[0:64], 0xFFFFFFFFFFFFFFFF, 100000);
+    tk_bytes(line[0:n]); tk_nl();
+    n <- cg_cpu_max_line(line[0:64], 50000, 100000);
+    tk_bytes(line[0:n]); tk_nl();
+    tk_u64(cg_flat_get("usage_usec 123\nuser_usec 77\nnr_throttled 5\n", "user_usec")); tk_nl();
+    tk_check("missing", cg_flat_get("a 1\n", "b") == CG_ABSENT);
+    tk_check("name", cg_name_ok("grp") && !cg_name_ok("a/b") && !cg_name_ok("..x"));
+    tk_i64(cg_next(CG_LIMITS_ACTIVE, CGE_OOM_EVENT)); tk_i64(cg_next(CG_NODE_CREATED, CGE_THAW)); tk_nl();
+    tk_i64(cg_create("x")); tk_nl();
+    $ret tk_finish();
+}

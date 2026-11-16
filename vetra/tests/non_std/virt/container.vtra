@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ns::virt_container;
+$buf[uint8:64] line;
+$buf[uint64:6] maps;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    tk_init();
+    tk_hex(ct_clone_flags(CT_NS_PID | CT_NS_NET | CT_NS_MOUNT | CT_NS_USER), 8); tk_nl();
+    tk_hex(ct_clone_flags(255), 8); tk_nl();
+    n <- ct_uidmap_line(line[0:64], 0, 100000, 65536);
+    tk_bytes(line[0:n]);
+    maps[0] <- 0; maps[1] <- 1000; maps[2] <- 10; maps[3] <- 100; maps[4] <- 2000; maps[5] <- 10;
+    tk_i64(ct_uidmap_check(maps[0:6], 2));
+    maps[3] <- 5;
+    tk_i64(ct_uidmap_check(maps[0:6], 2)); tk_nl();
+    tk_check("mount", ct_mount_target_ok("/proc") && !ct_mount_target_ok("rel") && !ct_mount_target_ok("/a/../b") && ct_mount_target_ok("/a/..b"));
+    tk_i64(ct_next(CT_INIT_RUNNING, CTE_FREEZE)); tk_i64(ct_next(CT_REAPED, CTE_STOP)); tk_nl();
+    tk_i64(ct_create(1)); tk_nl();
+    $ret tk_finish();
+}
