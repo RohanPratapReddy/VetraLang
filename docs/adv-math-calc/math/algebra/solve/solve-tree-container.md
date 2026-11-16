@@ -1,7 +1,7 @@
 # SOLVE TREE CONTAINER — `SolveTree` (`$std::tree::solve`) : A FROZEN, ASYNC-ACCESSIBLE ROOT-FINDING & EQUATION-SOLVING TREE OVER `solve.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::solve` of the **`std-graph-tree`** package (`$default` scope), part of the `adv-math-calc` tree suite.
-- **NOTE**: Its leaves are **exactly the 1270 entries** of [`solve.md`](./solve.md) (1087 table rows + 183 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1544 entries** of [`solve.md`](./solve.md) (1360 table rows + 184 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a scalar equation, polynomial, transcendental relation, or nonli
 
 ```mermaid
 flowchart LR
-    CAT["solve.md<br/>(1270 entries)"] --> BLD["SolveTreeBuilder"] --> BIN[".vsol (mmap, CRC32C)"] --> TREE["SolveTree"] --> EMIT["RootSolver / AlgebraicEmitter"]
+    CAT["solve.md<br/>(1544 entries)"] --> BLD["SolveTreeBuilder"] --> BIN[".vsol (mmap, CRC32C)"] --> TREE["SolveTree"] --> EMIT["RootSolver / AlgebraicEmitter"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **8 Parts**, **30 Chapters**, **58 Groups**, **1270 Leaves** (183 rules + 1087 rows), **97 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **20820 B (~20.3 KiB)**; Cold (Tier 4) = 16N: 20320 B.
+- 4 levels below root: **8 Parts**, **41 Chapters**, **87 Groups**, **1544 Leaves** (184 rules + 1360 rows), **137 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **25612 B (~25.0 KiB)**; Cold (Tier 4) = 16N: 24704 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -104,22 +104,33 @@ $export: {
 | P07.C01 | Core Rules | 1003 | 1024 | 21 |
 | P07.C02 | Inequality Solving Techniques Table | 1024 | 1075 | 51 |
 | P07.C03 | Optimization as Equation Solving Table | 1075 | 1120 | 45 |
-| **P08** | **INTEGRAL, MATRIX AND DIFFERENTIAL EQUATIONS, BOOLEAN/SAT SOLVING, SYMBOLIC SOLVING ALGORITHMS & ML/ENGINEERING SOLVERS** | 1120 | 1270 | 150 |
+| **P08** | **INTEGRAL, MATRIX AND DIFFERENTIAL EQUATIONS, BOOLEAN/SAT SOLVING, SYMBOLIC SOLVING ALGORITHMS & ML/ENGINEERING SOLVERS** | 1120 | 1544 | 424 |
 | P08.C01 | Core Rules | 1120 | 1147 | 27 |
 | P08.C02 | Integral Equations Table | 1147 | 1170 | 23 |
 | P08.C03 | Matrix, Boolean & Differential Equation Table | 1170 | 1227 | 57 |
-| P08.C04 | Symbolic Solving Algorithms and ML/Engineering Solvers Table | 1227 | 1270 | 43 |
+| P08.C04 | Symbolic Solving Algorithms and ML/Engineering Solvers Table | 1227 | 1271 | 44 |
+| P08.C05 | Fallback Diagnosis - Which Solver Fills Which Gap (spot-checked in pure Python) | 1271 | 1295 | 24 |
+| P08.C06 | Scalar Root Finding - Bracketing Methods That Beat Bisection | 1295 | 1312 | 17 |
+| P08.C07 | Scalar Root Finding - Open and High-Order Methods | 1312 | 1337 | 25 |
+| P08.C08 | Polynomial Roots - Simultaneous Iterations, Eigenvalue and Certified Isolation | 1337 | 1369 | 32 |
+| P08.C09 | Nonlinear Systems - Newton Family, Quasi-Newton and Globalization | 1369 | 1401 | 32 |
+| P08.C10 | Linear Systems - Direct, Iterative, Preconditioned and Mixed-Precision Fallbacks | 1401 | 1447 | 46 |
+| P08.C11 | Polynomial Systems - Algebraic and Certified Methods | 1447 | 1466 | 19 |
+| P08.C12 | Transcendental Equations - Special Function and Series Fallbacks | 1466 | 1487 | 21 |
+| P08.C13 | Diophantine, Modular and Lattice Methods | 1487 | 1504 | 17 |
+| P08.C14 | Inequalities, Optimization-Based Solving and Embedded Solving | 1504 | 1524 | 20 |
+| P08.C15 | Stopping Criteria, Orders, Costs and Failure Diagnostics | 1524 | 1544 | 20 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `solve.md`, 1455 lines, SHA-256 `b9179ea0df236bfdcfb36c4d05df8192ac78a36c715dfc8e09ffefec56fe778f` |
-| Table rows parsed | 1087 |
-| Rule lines parsed | 183 |
-| **Leaves emitted below** | **1270** |
-| Source pipe-lines accounted for | 1179 = 1087 rows + 48 group rows + 22 header rows + 22 separator rows |
+| Source file | `solve.md`, 1813 lines, SHA-256 `5c4cd0050d3ab9a51c9725886d417c618512b1e71c90b09d477834ff13e04699` |
+| Table rows parsed | 1360 |
+| Rule lines parsed | 184 |
+| **Leaves emitted below** | **1544** |
+| Source pipe-lines accounted for | 1502 = 1360 rows + 184 rule rows + 33 header rows + 33 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1270 of 1270 |
+| Entries present in the output | 1544 of 1544 |
 
 ## 16.2 Reading the catalog
 
@@ -1474,7 +1485,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1119 | `e74de1f5` | `Row` | `Newton-Schulz for the matrix inverse and sign` | `X_(k+1) = X_k*(2*I - A*X_k) converges quadratically to A**(-1) when norm(I - A*X_0) < 1; sign(A): X_(k+1) = X_k*(3*I - X_k**2)/2` |
 
 
-### Part P08 — INTEGRAL, MATRIX AND DIFFERENTIAL EQUATIONS, BOOLEAN/SAT SOLVING, SYMBOLIC SOLVING ALGORITHMS & ML/ENGINEERING SOLVERS  (leaves 1120..1269)
+### Part P08 — INTEGRAL, MATRIX AND DIFFERENTIAL EQUATIONS, BOOLEAN/SAT SOLVING, SYMBOLIC SOLVING ALGORITHMS & ML/ENGINEERING SOLVERS  (leaves 1120..1543)
 
 
 #### P08.C01 Core Rules  (leaves 1120..1146, 27 leaves)
@@ -1608,7 +1619,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1226 | `d230aae8` | `Row` | `Method of lines` | `discretize space, giving an ODE system y' = F(y); stiff problems use implicit solvers where each step solves a nonlinear equation by Newton-Krylov` |
 
 
-#### P08.C04 Symbolic Solving Algorithms and ML/Engineering Solvers Table  (leaves 1227..1269, 43 leaves)
+#### P08.C04 Symbolic Solving Algorithms and ML/Engineering Solvers Table  (leaves 1227..1270, 44 leaves)
 
 | ord | key | kind | expression | method, guarantee or complexity |
 |---:|:---|:---|:---|:---|
@@ -1657,6 +1668,375 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1267 | `126b31e7` | `Row` | `Solving normal equations by Cholesky versus QR` | `Cholesky of A^T*A costs n**3/3 + m*n**2 flops but squares the condition number; Householder QR costs 2*m*n**2 - 2*n**3/3 and is backward stable; SVD is the most robust` |
 | 1268 | `d3b82b8e` | `Row` | `Regularized least squares via augmentation` | `min norm(A*x - b)**2 + lambda*norm(x)**2 equals the least-squares problem with the stacked matrix [A; sqrt(lambda)*I] and right-hand side [b; 0]` |
 | 1269 | `da027026` | `Row` | `Proximal and ADMM subproblem solutions` | `each ADMM step is a linear solve (quadratic term), a proximal map (soft-threshold, projection, SVT), and a dual update; factor A^T*A + rho*I once and reuse the Cholesky factor` |
+| | | | **Rules** | |
+| 1270 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `SOLVE ====` |
+
+
+#### P08.C05 Fallback Diagnosis - Which Solver Fills Which Gap (spot-checked in pure Python)  (leaves 1271..1294, 24 leaves)
+
+| ord | key | kind | expression | fallback |
+|---:|:---|:---|:---|:---|
+| | | | **Classify the equation first** | |
+| 1271 | `4b53cd28` | `Row` | `Scalar f(x)=0, f continuous, sign change known` | `bracketing hybrid (Brent, Chandrupatla, TOMS 748, ITP): never fails to converge, superlinear on smooth f; use when derivatives are unavailable or f is noisy` |
+| 1272 | `eb43727a` | `Row` | `Scalar f smooth, f' cheap, good start` | `Newton, Halley or Householder with a safeguard bracket (rtsafe pattern): quadratic or cubic order, falls back to bisection when a step leaves the bracket` |
+| 1273 | `3db43109` | `Row` | `Scalar, need ALL roots in an interval with a proof` | `interval Newton with Moore-Skelboe bisection or Chebyshev proxy rootfinding: returns disjoint boxes each containing exactly one root or none` |
+| 1274 | `b3fa9065` | `Row` | `Polynomial of degree n, floating-point roots wanted` | `n <= 3: closed form with Citardauq form; 4 <= n <= 50: companion eigenvalues plus Newton polishing; n large or clustered: Aberth-Ehrlich or MPSolve with a priori inclusion discs` |
+| 1275 | `34ed0d9a` | `Row` | `Polynomial with integer coefficients, real roots only` | `Descartes/VCA or Sturm isolation with exact rationals, then refine each isolating interval by Newton-bisection hybrid` |
+| 1276 | `5f352a3c` | `Row` | `Square nonlinear system F(x)=0, n unknowns` | `Newton with line search or trust region; Jacobian expensive: Broyden or JFNK; start far from root: homotopy continuation` |
+| 1277 | `42480255` | `Row` | `Overdetermined or noisy F(x)=0` | `Gauss-Newton or Levenberg-Marquardt on 0.5*norm(F)**2, report the residual: a nonzero minimum means no solution exists` |
+| 1278 | `928a4daa` | `Row` | `Polynomial system` | `n small and total degree <= 10: homotopy continuation (total-degree or polyhedral); exact answer needed: Groebner (F4 or F5 with modular lifting) or resultants; real solutions in a box: subdivision with Krawczyk` |
+| 1279 | `a65a9f22` | `Row` | `Linear A*x=b, dense, n <= 2000` | `LU with partial pivoting, condition estimate; SPD: Cholesky; rank-deficient: column-pivoted QR or SVD` |
+| 1280 | `b1ba35cc` | `Row` | `Linear, sparse and large` | `SPD: CG with IC or AMG; general: GMRES(m) or BiCGSTAB with ILU or AMG; symmetric indefinite: MINRES or SYMMLQ` |
+| 1281 | `64453198` | `Row` | `Linear, ill-conditioned or noisy right side` | `regularize (Tikhonov, TSVD, LSQR early stopping); never trust a solve whose cond*u > 1` |
+| 1282 | `fed0c5f8` | `Row` | `Transcendental scalar with a closed form via a special function` | `Lambert W, Kepler series, Bring radical, elliptic or hypergeometric representation, then refine by Newton on the original equation` |
+| 1283 | `a8d68897` | `Row` | `Equation holds only over integers or residues` | `LLL lattice reduction, Hensel lifting, CRT recombination, p-adic Newton` |
+| 1284 | `87698858` | `Row` | `Quantities the exact solver must still return` | `residual, backward error, forward error bound cond*backward, certificate (interval, Sturm count, Smale alpha)` |
+| | | | **Measured order checks (200-digit decimal, f = x**3 - 2*x - 5, root 2.0945514815...)** | |
+| 1285 | `a76f9e72` | `Row` | `Newton order check` | `error exponents log(e_(k+1))/log(e_k) = 2.21, 2.11, 2.05, 2.03 -> 2` |
+| 1286 | `f90b2794` | `Row` | `Halley order check` | `3.59, 3.18, 3.06 -> 3` |
+| 1287 | `996ec567` | `Row` | `Secant order check` | `1.56, 1.71, 1.62, 1.64, 1.62 -> phi = 1.618` |
+| 1288 | `b56cb55d` | `Row` | `Newton at double root (x-1)**2*(x+2)` | `error ratio 0.52, 0.511, 0.506, 0.503 -> 1/2 (linear); with multiplicity factor 2*f/f' the exponents 2.53, 2.21, 2.09 -> 2` |
+| 1289 | `3a64d13c` | `Row` | `Steffensen check` | `exponents 0.95, 1.34, 1.43 on the first steps from 2.0 and rising toward 2: the derivative-free quadratic order is only asymptotic and needs a start with abs(f') * abs(e0) small` |
+| 1290 | `339898f6` | `Row` | `Aberth check on x**10 - 1, start on a circle radius 0.9` | `max residual 7.8e-1, 8.1e-3, 8.3e-9, 7.2e-16, 4.5e-16: cubic order (each step squares then cubes the residual) until the rounding floor` |
+| 1291 | `a6f35634` | `Row` | `Broyden check on x**2+y**2=4, x*y=1 from (2,0.4)` | `residual norm 2e-2, 1e-3, 6e-6, 7e-8, 1e-9, 5e-14, 2e-16: superlinear (ratio of consecutive log residuals rising) with ONE Jacobian evaluation in total` |
+| 1292 | `0a203040` | `Row` | `Wilkinson polynomial prod(x-k), k=1..20` | `condition number of the root 15 is 5.0e13 (sum abs(a_i)*15**i / (15*abs(p'(15)))); a perturbation 2**-23 of the x**19 coefficient moves root 15 off the real axis; coefficients are the ill-conditioned representation, not the roots` |
+| 1293 | `44f3f34d` | `Row` | `Mixed-precision refinement check, Hilbert 4 with 24-bit LU` | `error 4.4e-4, 3.9e-8, 3.7e-12, then stalls near 3e-13 (the double-precision residual floor): gain per step about 1/(cond*u_low) as theory states` |
+| 1294 | `f527d2b3` | `Row` | `Mixed-precision refinement failure, Hilbert 8 with 24-bit LU` | `error 5.2, 4.9, 5.2, 5.4, 5.7, 6.0: cond*u_low > 1 so the iteration diverges; switch to a higher-precision factorization or GMRES-IR` |
+
+
+#### P08.C06 Scalar Root Finding - Bracketing Methods That Beat Bisection  (leaves 1295..1311, 17 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Dekker-Brent family** | |
+| 1295 | `b49fc8de` | `Row` | `Dekker method` | `keep bracket [a,b] with b the best iterate; try secant from (b, previous b), accept it only if between b and the midpoint, else bisect; order 1.618 when it works but can need O(n**2) steps when the secant step is tiny and repeated (n = bisection step count); Brent repairs this` |
+| 1296 | `6f79b67a` | `Row` | `Brent method (zeroin/fzero)` | `Dekker plus inverse quadratic interpolation through three points and a rule: accept the interpolation only if the step shrinks below half of the step before last, otherwise bisect; worst case (n+1)**2 evaluations with n = bisection count, typical order about 1.84 (IQI) and 1.62 (secant); one evaluation per step; tolerance 2*eps*abs(b) + 0.5*tol` |
+| 1297 | `9fe28972` | `Row` | `Brent minimization companion` | `same safeguarding with parabolic steps for argmin; use only when the equation is a stationarity condition of an available objective` |
+| 1298 | `c443760b` | `Row` | `Bus-Dekker no-stall guard` | `after k=5 consecutive steps that fail to halve the bracket, force one bisection; guarantees at most about 2*log2((b-a)/tol) steps overall` |
+| | | | **Modern bracketing hybrids** | |
+| 1299 | `c29d5a89` | `Row` | `Chandrupatla method` | `at each step compute xi=(b-a)/(c-b), phi=(fa-fb)/(fc-fb) and use IQI only if phi**2 < xi and (1-phi)**2 < 1-xi, else bisection; fewer evaluations than Brent on flat or multiple roots; same one evaluation per step; used in modern vectorized libraries` |
+| 1300 | `67059727` | `Row` | `TOMS 748 (Alefeld-Potra-Shi)` | `cubic and quadratic inverse interpolation plus double-length secant steps, asymptotic efficiency index 1.6686 per evaluation (Brent about 1.62); bracket always shrinks by factor at least 1/2 every 2 evaluations at worst; best default when f is smooth and expensive` |
+| 1301 | `63c7ef55` | `Row` | `ITP (interpolate, truncate, project)` | `regula falsi step x_f, truncate toward the midpoint by delta = k1*(b-a)**k2, project into the minmax interval of radius r_k = eps*2**(n_half + n0 - k) - (b-a)/2; worst case n_half + n0 evaluations (bisection optimum plus n0 = 0 or 1), average case superlinear order up to 1.618 on smooth f; defaults k1 = 0.2/(b-a), k2 = 2, n0 = 1` |
+| 1302 | `03a095a0` | `Row` | `Illinois algorithm (fallback)` | `regula falsi that halves the retained endpoint value when the same side is kept twice; order 3**(1/3) = 1.442 per evaluation (textbook; the measured per-step exponents are noisy at 1.0 to 1.9 over 14 steps in 200-digit arithmetic); never gets one-sided stuck` |
+| 1303 | `fd33d8b6` | `Row` | `Pegasus method` | `like Illinois but scales the retained value by f_b/(f_b + f_c); order about 1.642 per evaluation; Anderson-Bjorck scales by 1 - f_c/f_b (or 1/2 if not positive) with order about 1.7` |
+| 1304 | `742387f9` | `Row` | `Ridders method` | `evaluate midpoint, fit exponential factor e**(Q*x) to make the points linear, x_new = x_m + (x_m - x_a)*sign(f_a - f_b)*f_m / sqrt(f_m**2 - f_a*f_b); order sqrt(2) = 1.414 per evaluation, 2 evaluations per step, bracket maintained` |
+| 1305 | `066f6d89` | `Row` | `Regula falsi stall diagnosis` | `one endpoint never moves and the error decays like a geometric sequence with ratio f'(r)*(b-r)/(...); the fix is Illinois, Pegasus or ITP; detect by two consecutive same-side updates` |
+| 1306 | `8a912545` | `Row` | `Inverse quadratic interpolation (IQI)` | `x = a*fb*fc/((fa-fb)*(fa-fc)) + b*fa*fc/((fb-fa)*(fb-fc)) + c*fa*fb/((fc-fa)*(fc-fb)); order 1.839 (root of t**3 = t**2 + t + 1); fails when two f values coincide (division by zero) so Brent guards it` |
+| 1307 | `474d8a45` | `Row` | `Muller method` | `quadratic through three points, pick the root nearer the newest iterate, order 1.839 (same polynomial), complex arithmetic gives complex roots from real starts; good for polynomial roots near the real axis with no derivatives` |
+| 1308 | `44e7eab6` | `Row` | `Sidi generalized secant` | `uses k+1 previous points and the derivative of the interpolating polynomial; order the positive root of t**(k+1) = t**k + ... + 1, tends to 2 as k grows; k = 2 gives order 1.839` |
+| 1309 | `beda1341` | `Row` | `Bracket expansion by geometric growth` | `if no sign change is known, step out by factor 1.6 from a start until sign flips (Numerical Recipes zbrac); fails on even-multiplicity roots (no sign change), then minimize f**2 or use derivatives` |
+| 1310 | `cd40952b` | `Row` | `Stopping rules for bracketing` | `stop when b - a <= 2*eps*abs(x) + tol and report the bracket not the point; never use abs(f) < tol alone on badly scaled f; for multiple roots of multiplicity m the achievable accuracy is about eps**(1/m)` |
+| 1311 | `a0d26129` | `Row` | `Safeguarded Newton (rtsafe)` | `take the Newton step if it stays inside the bracket and shrinks at least half the previous step, else bisect; keeps quadratic order near simple roots and the bisection guarantee` |
+
+
+#### P08.C07 Scalar Root Finding - Open and High-Order Methods  (leaves 1312..1336, 25 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Derivative-based** | |
+| 1312 | `3caeee0d` | `Row` | `Halley rational iteration` | `x - 2*f*f'/(2*f'**2 - f*f''); cubic, efficiency index 3**(1/3) = 1.442 per evaluation of (f,f',f''), better than Newton 2**(1/2) = 1.414 only when f'' is cheap; breaks when 2*f'**2 = f*f''` |
+| 1313 | `72297011` | `Row` | `Householder family` | `x_(k+1) = x_k + d*(1/f)**(d-1) / (1/f)**(d) (derivatives of the reciprocal) has order d+1; d=1 Newton, d=2 Halley, d=3 quartic; cost grows with d derivatives so d = 2 or 3 is the practical limit in double precision because the Taylor derivatives lose digits` |
+| 1314 | `4e84b8e5` | `Row` | `Chebyshev method` | `x - (f/f')*(1 + 0.5*f*f''/f'**2); cubic, needs f'' but no division by the Halley denominator; useful when 2*f'**2 - f*f'' may vanish` |
+| 1315 | `457dadae` | `Row` | `Super-Halley and Ostrowski-King` | `Ostrowski: y = x - f/f', x_new = y - f(y)/f'(x) * f(x)/(f(x) - 2*f(y)); fourth order with 3 evaluations (f(x), f'(x), f(y)): efficiency 4**(1/3) = 1.587 per evaluation, the Kung-Traub optimal bound for 3 evaluations` |
+| 1316 | `aba4d9c7` | `Row` | `Kung-Traub optimality conjecture` | `any multipoint method using n evaluations per step without memory has order at most 2**(n-1); Ostrowski (n=3) and Jarratt (n=3) reach 4, King's family reaches 8 with 4 evaluations` |
+| 1317 | `913aa589` | `Row` | `Newton with multiplicity` | `x - m*f/f' restores order 2 when m known; unknown m: apply Newton to u = f/f' (simple root) or estimate m from m ~ 1/(1 - e_(k+1)/e_k); measured ratio 0.5 at a double root, order 2.1 after the factor` |
+| 1318 | `8b6eef5c` | `Row` | `Schroder iteration` | `x - f*f'/(f'**2 - f*f''): Newton on f/f', quadratic order at roots of unknown multiplicity` |
+| 1319 | `8bb23b40` | `Row` | `Newton basin diagnosis` | `the basin is fractal for polynomials of degree >= 3 (cubic z**3 - 1 has three interlaced basins); starts near a critical point of f give huge steps; use damped Newton x - t*f/f' with t halving until abs(f) decreases` |
+| 1320 | `01aa9b9c` | `Row` | `Newton in extended precision` | `when the root is a cluster or abs(f') ~ eps, perform evaluation and division in double-double: error then limited by the extended precision not cond*eps` |
+| | | | **Derivative-free** | |
+| 1321 | `9a77b4fd` | `Row` | `Steffensen method` | `x - f**2/(f(x+f) - f) (Aitken delta-squared on the Picard map x - f); quadratic order with 2 evaluations (efficiency 1.414); needs abs(f(x))*abs(f'(x)) small relative to 1, otherwise diverges: measured exponent only 0.95 on the first steps from 2.0` |
+| 1322 | `d0e25a58` | `Row` | `Traub-Steffensen with parameter` | `x - f/f[x, x + beta*f]; keeps order 2 and widens the convergence set; the parameter beta ~ -1/f' removes the divergence of the classic form` |
+| 1323 | `8590b044` | `Row` | `Secant with memory` | `x_(k+1) = x_k - f_k*(x_k - x_(k-1))/(f_k - f_(k-1)); order 1.618, efficiency 1.618 > Newton 1.414 per evaluation when f' costs as much as f; breakdown when f_k = f_(k-1) (flat) or catastrophic cancellation near convergence: stop when abs(x_k - x_(k-1)) < sqrt(eps)*abs(x_k) and polish` |
+| 1324 | `e7e19c2a` | `Row` | `Newton with finite-difference slope` | `h = sqrt(eps)*max(1, abs(x)) gives about 8 digits of f' and order about 1.5 to 2; h too small gives cancellation, too large gives linear convergence` |
+| 1325 | `a5ecd2e3` | `Row` | `Complex-step Newton` | `f'(x) = Im f(x + i*h)/h with h = 1e-30 has no cancellation; works when f is analytic and implemented without abs, comparisons or conjugates; gives true quadratic order without hand derivatives` |
+| 1326 | `767691e9` | `Row` | `Fixed-point acceleration (Aitken, Wynn epsilon, Anderson depth 1)` | `for x = g(x) with abs(g') < 1 the delta-squared step x - (dx)**2/(d2x) turns linear order into quadratic; fails when g' near 1 (log-type convergence)` |
+| 1327 | `3d1d076b` | `Row` | `Convergence-order estimator` | `p ~ log(abs(e_(k+1)/e_k))/log(abs(e_k/e_(k-1))) from iterates, using the last iterate as the proxy for the root; reliable only above the noise floor sqrt(eps) in e` |
+| 1328 | `ba369934` | `Row` | `Efficiency index law` | `EI = p**(1/c) with c evaluations per step: Newton 1.414 (f,f'), secant 1.618, Halley 1.442, Ostrowski 1.587, Brent about 1.62, TOMS 748 1.6686; choose by EI when evaluation cost dominates` |
+| | | | **Global and certified scalar solving** | |
+| 1329 | `32cfbdff` | `Row` | `Interval Newton operator` | `N(X) = m - f(m)/F'(X) with extended interval division; if N(X) subset interior(X) there is a unique root, if N(X) intersect X is empty there is none, otherwise bisect; quadratic convergence of the enclosure once contraction starts` |
+| 1330 | `d3836add` | `Row` | `Krawczyk operator` | `K(X) = m - Y*f(m) + (I - Y*F'(X))*(X - m) with Y ~ f'(m)**(-1); avoids interval division and works for n >= 1; K(X) in interior(X) proves existence and uniqueness; slower than interval Newton by a constant but never divides by an interval containing zero` |
+| 1331 | `53fb2e42` | `Row` | `Hansen-Sengupta Gauss-Seidel interval Newton` | `solves the interval linear system componentwise by Gauss-Seidel with extended division; tighter than Krawczyk on diagonally dominant Jacobians; produces up to two sub-boxes per component` |
+| 1332 | `f8b94ab6` | `Row` | `Moore-Skelboe branch and bound` | `keep a list of boxes, discard boxes where the interval extension excludes zero (0 not in F(X)), split the widest box; terminates with all roots enclosed in boxes of width <= tol; cost exponential in n and mitigated by interval Newton contraction` |
+| 1333 | `f97ea079` | `Row` | `Chebyshev proxy rootfinding` | `approximate f on [a,b] by a degree-N Chebyshev interpolant (N chosen by coefficient decay below eps), roots from the eigenvalues of the colleague matrix; cost O(N**3) or O(N**2) with recursive subdivision, gives all roots at once to near machine precision; fails for non-analytic f` |
+| 1334 | `b3fde148` | `Row` | `Smale alpha-theory certificate` | `with alpha = beta*gamma, beta = abs(f/f'), gamma = sup over k of abs(f**(k)/(k!*f'))**(1/(k-1)); alpha < 0.157671 (approximately (13 - 3*sqrt(17))/4) guarantees Newton converges quadratically and the approximate zero is certified` |
+| 1335 | `ce4188e3` | `Row` | `Kantorovich theorem` | `if abs(f'(x0)**(-1)) <= B, abs(f'(x0)**(-1)*f(x0)) <= eta and Lipschitz constant L of f' satisfy h = B*eta*L <= 1/2 then a root exists in the ball of radius (1 - sqrt(1-2h))/h*eta and Newton converges quadratically (for systems too)` |
+| 1336 | `57518c08` | `Row` | `Homotopy for a scalar` | `H(x,t) = (1-t)*(x**n - c) + t*f(x), track the real branch by predictor-corrector with arclength; turns around fold points that Newton cannot cross` |
+
+
+#### P08.C08 Polynomial Roots - Simultaneous Iterations, Eigenvalue and Certified Isolation  (leaves 1337..1368, 32 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Simultaneous iteration and global solvers** | |
+| 1337 | `d25b29d6` | `Row` | `Durand-Kerner (Weierstrass)` | `z_i <- z_i - p(z_i)/(a_n*prod over j!=i of (z_i - z_j)); quadratic order for simple roots, linear for multiple roots; O(n**2) per sweep; start on a circle of radius from a Cauchy or Fujiwara bound with irrational angular offset` |
+| 1338 | `0d066200` | `Row` | `Aberth-Ehrlich iteration` | `z_i <- z_i - w_i/(1 - w_i*sum over j!=i of 1/(z_i - z_j)) with w_i = p/p'; cubic order for simple roots; measured residual 7.8e-1, 8.1e-3, 8.3e-9, 7.2e-16 on x**10 - 1; cost O(n**2) per sweep, O(n log n) with fast multipole summation of the 1/(z_i - z_j) terms` |
+| 1339 | `87f097a1` | `Row` | `Aberth starting points (Bini)` | `place n points on circles from the vertices of the upper convex hull of (k, log abs(a_k)) (Newton polygon): radius r = abs(a_i/a_j)**(1/(j-i)) per hull edge; removes the slow initial phase on polynomials with widely varying root moduli` |
+| 1340 | `4e1e153b` | `Row` | `MPSolve` | `Aberth with multiprecision, a priori Newton-polygon starts, a posteriori inclusion discs from Gershgorin on the iteration or Rouche/Newton radius n*abs(p/p'), and precision doubling when discs overlap; certified isolating discs of any prescribed width, handles degree 10**4 and Mandelbrot-like clustered cases` |
+| 1341 | `8b6b300b` | `Row` | `Jenkins-Traub RPOLY (three stage)` | `stage 1 no-shift H polynomial iterations, stage 2 fixed shift, stage 3 variable shift s_(k+1) = s_k - p(s_k)/Hbar(s_k); global convergence in practice, order 2.618 for stage 3, deflation forward by smallest modulus first; cost about 10*n**2 flops; backward stable for deflation in the order of increasing modulus` |
+| 1342 | `5addb26b` | `Row` | `Deflation instability law` | `deflating a root known to relative error d from a polynomial amplifies coefficient error by up to cond; deflate smallest roots first with forward deflation, largest first with backward deflation, then polish each root against the ORIGINAL polynomial` |
+| 1343 | `a7038a5c` | `Row` | `Newton polishing against the original` | `one or two Newton steps on the undeflated p fix deflation damage; for clustered roots instead polish on the p/gcd(p,p') square-free part` |
+| 1344 | `37ef1419` | `Row` | `Laguerre method` | `z - n*p/(p' +- sqrt((n-1)*((n-1)*p'**2 - n*p*p''))); cubic for simple roots, linear for multiple, converges from any start for polynomials with only real roots; complex square root makes it reach complex roots` |
+| 1345 | `1046701b` | `Row` | `Bairstow method` | `quadratic factor x**2 + u*x + v by 2D Newton on the remainders of division; real arithmetic for complex pairs; order 2 but fragile near clusters; replace by Aberth in modern code` |
+| 1346 | `0c4cbc17` | `Row` | `Graeffe root squaring (Dandelin-Lobachevsky)` | `p(x)*p(-x) = q(x**2) iterated k times gives roots r_i**(2**k) and moduli from successive coefficient ratios; numerically unstable beyond a few steps (coefficient range explodes) unless done with scaling; useful for the Newton polygon` |
+| | | | **Eigenvalue formulation** | |
+| 1347 | `bf06bc3a` | `Row` | `Companion matrix eigenvalues` | `roots = eig(C) with Hessenberg QR, cost O(n**3) naive, O(n**2) with structured (unitary plus rank-one) QR of Aurentz-Mach-Vandebril-Watkins; backward stable with balancing only when coefficients are scaled; unscaled can lose 10 or more digits` |
+| 1348 | `34a4b649` | `Row` | `Fiedler and other linearizations` | `pentadiagonal Fiedler companion matrices have the same eigenvalues with different conditioning; Chebyshev colleague matrix for p in Chebyshev basis avoids monomial conditioning` |
+| 1349 | `1ee72efc` | `Row` | `Companion balancing law` | `scale x -> s*x so that the monic coefficients a_k*s**(n-k) are balanced (geometric mean of the Newton polygon slopes); reduces the QR backward error from norm(a) to about the Newton-polygon-weighted coefficients` |
+| 1350 | `9e685bfe` | `Row` | `Bernstein and Chebyshev basis roots` | `poly in Bernstein form on [0,1]: roots by subdivision (de Casteljau) with variation-diminishing bound or by generalized companion (Winkler); condition number is lower than monomial form for real roots in the interval` |
+| 1351 | `34d28fcb` | `Row` | `Arnoldi/Lanczos for dominant roots` | `apply shift-invert or the Hessenberg companion with the Arnoldi method to find roots in a region; cost O(k*n) per matvec on the companion; supports huge sparse recurrences, e.g. roots of orthogonal-polynomial-like recurrences` |
+| 1352 | `a697bc55` | `Row` | `Polynomial eigenvalue problem` | `(A0 + A1*z + ... + Ad*z**d)*v = 0 by linearization to a pencil of size n*d, solve with QZ; scale and balance and choose the linearization with eigenvalue condition near the original (Higham-Mackey-Tisseur)` |
+| | | | **Isolation and counting** | |
+| 1353 | `182b7cb6` | `Row` | `Sturm sequence with subresultants` | `count real roots in (a,b] by sign variations of p, p', -rem(p,p'), ...; use the subresultant PRS to keep integer coefficient growth polynomial (naive Euclid on rationals blows up like 2**n digits); cost O(n**4) bit ops classical` |
+| 1354 | `950a4085` | `Row` | `Descartes bound and Budan-Fourier` | `variations V(p) bound the positive roots; Budan-Fourier gives V(a) - V(b) for (a,b] with derivative sequence; the bounds are exact when the interval is small enough (Vincent-Collins-Akritas)` |
+| 1355 | `dbffad0f` | `Row` | `Vincent-Collins-Akritas (VCA) and Uspensky` | `transform p(x) -> (1+x)**n*p(1/(1+x)) to map (0,inf) to (0,1)-type tests; if variation count is 0 or 1 then 0 or 1 root, else split x -> x+1 or x -> x/2; terminates by Vincent theorem, cost O(n**4 L**2) with continued-fraction (VCF) or O~(n**3 L) with Bernstein/de Casteljau; fastest in practice for sparse high-degree integers` |
+| 1356 | `87b4d5f5` | `Row` | `Bernstein-subdivision isolation (Lane-Riesenfeld, Mourrain)` | `convert to Bernstein basis on [0,1]; if control polygon has no sign change then no roots, one change then one root, else de Casteljau split at 1/2; the count is exact once intervals are narrow enough` |
+| 1357 | `389b3f5d` | `Row` | `Real root isolation with Newton-like acceleration (ANewDsc, Sagraloff-Mehlhorn)` | `Descartes with interval Newton and quadratic interval refinement reaching O~(n**3 + n**2 L) bit complexity near optimal; used in CGAL and MPFI-based tools` |
+| 1358 | `60a119e8` | `Row` | `Root bounds (Cauchy, Fujiwara, Lagrange-Kojima)` | `Cauchy: abs(z) <= 1 + max abs(a_k/a_n); Fujiwara: 2*max abs(a_(n-k)/a_n)**(1/k) (with a_0/2 term); Lagrange-Kojima: tightest of the three with Newton polygon tightness within factor n; use as starting radius and as isolation bound` |
+| 1359 | `be2c379b` | `Row` | `Separation bound (Mahler-Mignotte)` | `for integer p of degree n, norm 2 length M and no multiple roots, distinct roots satisfy abs(z_i - z_j) > sqrt(3)*n**(-(n+2)/2)*M**(1-n); sets the precision needed for isolation: about n*log2(n*M) bits` |
+| 1360 | `6bb82110` | `Row` | `Square-free reduction` | `p/gcd(p,p') (Yun algorithm gives the full square-free factorization in O(M(n) log n)); multiple roots destroy convergence order, so isolate on the square-free part and recover multiplicities by gcd chain` |
+| 1361 | `47649158` | `Row` | `Cluster and multiplicity handling` | `a cluster of k roots of radius rho looks like a root of multiplicity k at distance rho; Newton converges linearly with ratio (k-1)/k; test with the numerical gcd of p and p' (Zeng) or with the Schroder or Rouche cluster test: number of roots in disc D(c,r) is k if abs(p(z)) on the circle exceeds the Taylor tail bound` |
+| 1362 | `c640f490` | `Row` | `Rouche cluster certificate` | `count of roots in D(c,r) equals k if sum over j != k of abs(p**(j)(c)/j!)*r**j < abs(p**(k)(c)/k!)*r**k for the lowest chosen k` |
+| 1363 | `e5b19302` | `Row` | `Pellet theorem (Graeffe iteration variant)` | `on the circle abs(z) = r where the k-th Taylor coefficient dominates the sum of the others there are exactly k roots inside; basis for Schonhage's splitting circle and the Pan near-optimal algorithms` |
+| 1364 | `4650392b` | `Row` | `Pan-Schonhage splitting circle` | `split p into two factors by a circle with a gap annulus, near-optimal bit complexity O~(n**2*(n + L)) for isolating all roots; of theoretical interest, not in everyday libraries` |
+| 1365 | `376c3e39` | `Row` | `Conditioning of roots (Wilkinson)` | `relative condition of a simple root r under perturbation of coefficient a_k is abs(a_k*r**(k-1)/p'(r)); Wilkinson prod(x-k), k=1..20: root 15 has condition 5.0e13, perturbation 2**-23 of x**19 coefficient turns pairs complex; multiple root of multiplicity m has condition about eps**(1/m)/eps` |
+| 1366 | `5db7135f` | `Row` | `Multiple-root accuracy law` | `accuracy of a computed root of a polynomial with data error d is about d**(1/m)/m! for multiplicity m; if the problem is given by coefficients that are exact floating-point numbers still evaluate p with compensated Horner (Graillat-Langlois-Louvet), error about u + cond*u**2` |
+| 1367 | `abff3833` | `Row` | `Compensated Horner scheme` | `error-free transformations (TwoSum, TwoProduct) track the rounding error polynomial and add it back; result accurate as if computed in twice the working precision for cond(p,x)*u**2 << 1 with cost 11 flops per coefficient vs 2` |
+| 1368 | `f28d9822` | `Row` | `Polynomial evaluation near a root` | `use Horner on the original coefficients (backward stable) not on the factored form; for abs(x) > 1 evaluate the reversed polynomial; residual abs(p(x)) < eps*sum abs(a_k)*abs(x)**k is the termination floor` |
+
+
+#### P08.C09 Nonlinear Systems - Newton Family, Quasi-Newton and Globalization  (leaves 1369..1400, 32 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Newton variants** | |
+| 1369 | `4ac2ea3e` | `Row` | `Newton with backtracking line search` | `solve J*s = -F, then x + t*s with t halving until norm(F)**2 decreases by the Armijo factor c*t*grad; global convergence to a stationary point of 0.5*norm(F)**2 which can be a non-root where J is singular; check norm(J**T F) small but norm(F) not` |
+| 1370 | `9258176b` | `Row` | `Damped Newton with affine invariance (NLEQ-ERR)` | `step control from the contraction factor Theta = norm(Delta_x_bar)/norm(Delta_x) with the simplified Newton correction; lambda_new = min(1, mu) where mu = 0.5*norm(Delta_x)*lambda/(norm(Delta_x_bar - (1-lambda)*Delta_x)); affine-invariant, strong for nonlinear PDE discretizations` |
+| 1371 | `e7f93f14` | `Row` | `Inexact Newton (Eisenstat-Walker)` | `solve J*s = -F only to norm(J*s + F) <= eta_k*norm(F); eta_k = gamma*(norm(F_k)/norm(F_(k-1)))**alpha with alpha=(1+sqrt(5))/2, gamma = 0.9 gives order alpha without oversolving; cap eta_k by the previous eta**((1+sqrt5)/2) when it is above 0.1` |
+| 1372 | `c0fdab6f` | `Row` | `Simplified (chord) Newton` | `factor J(x0) once, reuse; linear order with rate norm(I - J0**(-1)*J(x)); cost per step one back-substitution O(n**2) after one O(n**3) factorization; refactor when the contraction exceeds 0.5` |
+| 1373 | `cb08bfce` | `Row` | `Shamanskii method` | `refactor Jacobian every m steps; order m+1 per Jacobian evaluation cycle and about equal cost to Newton when factorization dominates` |
+| 1374 | `742797ae` | `Row` | `Gauss-Newton` | `s = -(J**T J)**(-1)*J**T F by QR of J (never normal equations: squares the condition number); converges quadratically for zero-residual problems and linearly with rate about norm(residual)*curvature otherwise` |
+| 1375 | `3497ec08` | `Row` | `Levenberg-Marquardt with Nielsen update` | `(J**T J + mu*diag or I)*s = -J**T F; update mu by gain ratio rho: if rho > 0 accept and mu *= max(1/3, 1 - (2*rho - 1)**3), nu = 2, else mu *= nu, nu *= 2; Fletcher scaling mu*diag(J**T J) is scale invariant; global convergence to stationary points` |
+| 1376 | `743f73da` | `Row` | `Trust-region dogleg (Powell)` | `step p = pU + tau*(pB - pU) with Cauchy point pU = -(g.g)/(g.B.g)*g and Newton point pB; radius update by actual/predicted ratio; ratio < 0.25 shrink to 0.25*norm(p), > 0.75 and on boundary double; cost one Jacobian factorization per outer step` |
+| 1377 | `de4d545b` | `Row` | `Powell hybrid (MINPACK hybrd/hybrj)` | `dogleg trust region with Broyden rank-one Jacobian updates and finite-difference Jacobian restarts; scaling of unknowns by column norms; 4 or fewer function evaluations per step after the initial n for the Jacobian` |
+| 1378 | `922a085c` | `Row` | `Steihaug-Toint truncated CG` | `solve the trust-region subproblem by CG on B*p = -g, stop at negative curvature or boundary crossing; no factorization needed, suited for large sparse problems` |
+| 1379 | `5ff9c332` | `Row` | `More-Sorensen subproblem solver` | `solve (B + lambda*I)*p = -g with lambda >= max(0, -lambda_min(B)) and norm(p) = Delta by safeguarded Newton on 1/Delta - 1/norm(p(lambda)); converges in 2 to 3 Cholesky factorizations` |
+| 1380 | `1416abd8` | `Row` | `Cubic regularization (ARC)` | `minimize m(s) = f + g.s + 0.5*s.B.s + sigma/3*norm(s)**3, sigma adapted by ratio; worst-case iteration bound O(eps**(-3/2)) for first-order stationarity, better than gradient descent O(eps**(-2))` |
+| 1381 | `6be904de` | `Row` | `Newton on the residual of a fixed-point map` | `root of x - G(x) with G a nonlinear solver of a subproblem (implicit differentiation for the Jacobian I - G'(x)): use when F comes from a PDE or ODE solve (shooting, equilibrium)` |
+| | | | **Quasi-Newton and low-cost Jacobian** | |
+| 1382 | `eb6ea5ac` | `Row` | `Broyden good method` | `B_(k+1) = B_k + (y - B*s)*s**T/(s.s); superlinear local order (ratio of residual logs rising), n-step quadratic; measured residuals 2e-2, 1e-3, 6e-6, 7e-8, 1e-9, 5e-14, 2e-16 on x**2+y**2=4, x*y=1 with one Jacobian evaluation; store H = B**(-1) via Sherman-Morrison: O(n**2) per step` |
+| 1383 | `0448faae` | `Row` | `Broyden bad method` | `H_(k+1) = H + (s - H*y)*y**T/(y.y); same superlinear order but less robust; better when the Jacobian is nearly singular in the Newton direction` |
+| 1384 | `05af7537` | `Row` | `Limited-memory Broyden (inverse form)` | `store m pairs (s_i, y_i), Jacobian-vector product through the Sherman-Morrison chain; memory O(m*n), cost O(m*n) per step; m = 10 to 30 for implicit layers; compact form uses a small m x m solve` |
+| 1385 | `70e7a6fa` | `Row` | `Anderson acceleration (fallback)` | `x_(k+1) = sum alpha_i*(x_(k-m+i) + beta*F_(k-m+i)) with alpha minimizing norm(sum alpha_i*F_i) under sum alpha_i = 1 (least squares of size m); equivalent to a multisecant Broyden (Fang-Saad) with m = 5 to 10; typical cut of iterations by 3 to 10 over plain Picard; fails if the residual matrix becomes rank deficient: regularize by Tikhonov 1e-10*norm or restart` |
+| 1386 | `2907254c` | `Row` | `DIIS (Pulay) and GCROT` | `DIIS = Anderson for SCF chemistry with error vectors; Krylov (GMRES-based) accelerators for fixed points equivalent to Newton-GMRES with matrix-free Jacobian from differences` |
+| 1387 | `f8ac95ce` | `Row` | `Newton-Krylov (JFNK)` | `J*v ~ (F(x + eps*v) - F(x))/eps with eps = sqrt(1 + norm(x))*sqrt(machine eps)/norm(v); GMRES with restarts and right preconditioning; superlinear with Eisenstat-Walker forcing; cost per outer iteration = GMRES iterations times one F evaluation; failure when F is not smooth at the differencing scale (noisy F) or the preconditioner is missing` |
+| 1388 | `dd33affd` | `Row` | `Preconditioned JFNK with physics-based preconditioner` | `use a cheap approximate Jacobian (lagged, split operators, multigrid) as right preconditioner; iteration counts become independent of mesh size when preconditioner spectrally equivalent` |
+| 1389 | `33d5c044` | `Row` | `Secant-free least-change update (Schubert)` | `sparse Broyden: update only the structural nonzeros per row; keeps sparsity; local superlinear` |
+| 1390 | `b4063184` | `Row` | `Finite-difference Jacobian by colouring (Curtis-Powell-Reid)` | `group columns with disjoint row structure; cost = number of colours (about 3 to 20 for PDEs) function evaluations rather than n; add compressed forward and reverse AD for exact derivatives` |
+| 1391 | `7cf1b2ad` | `Row` | `Automatic differentiation Jacobian (forward or reverse, jets)` | `forward mode costs n function-evaluation equivalents for dense, reverse costs m for m outputs; use implicit-function adjoint when F is an inner solve; complex-step as a low-effort alternative` |
+| | | | **Continuation and homotopy** | |
+| 1392 | `ad18469e` | `Row` | `Natural parameter continuation` | `solve F(x,lambda)=0 stepping lambda with Newton corrector from the previous solution; fails at fold (turning) points where J_x is singular` |
+| 1393 | `947b806b` | `Row` | `Pseudo-arclength continuation (Keller)` | `augment with the tangent condition t.(x - x_p) + t_lambda*(lambda - lambda_p) = ds, solve the bordered system; passes folds; step adaptation by corrector iteration count (aim 3 to 5); detect bifurcations by sign change of det(J_x)` |
+| 1394 | `8e8a5d40` | `Row` | `Predictor-corrector homotopy (Davidenko)` | `H(x,t) = (1-t)*G(x) + t*F(x) with gamma trick H = (1-t)*gamma*G + t*F, random complex gamma gives a regular path with probability 1; track t from 0 to 1 by tangent (Euler) prediction plus Newton correction, adaptive step controlled by corrector contraction` |
+| 1395 | `4bf6d6af` | `Row` | `Total-degree homotopy` | `start system x_i**d_i - 1, number of paths = prod d_i (Bezout bound); finds all isolated complex solutions; paths diverging to infinity are discarded after the endgame` |
+| 1396 | `681a8559` | `Row` | `Polyhedral (BKK) homotopy` | `number of paths = mixed volume of the Newton polytopes, much smaller than Bezout for sparse systems (cyclic-n and Katsura benchmark systems); cost of computing mixed cells via lifting; use in PHCpack, HOM4PS` |
+| 1397 | `9570fde5` | `Row` | `Cauchy endgame and winding number` | `near t = 1 for singular solutions use Cauchy integral on a circle around t = 1 with winding number w, path closes after w loops: x(1) = (1/(2*pi*i))*oint x(t)/(t - 1) dt, restoring quadratic accuracy at singular endpoints` |
+| 1398 | `0c674349` | `Row` | `Monodromy solving` | `start with one solution of a parametrized system, move parameters around loops and collect new solutions until a stopping trace test (trace test of Leykin-Rodriguez-Sottile) confirms completeness; cost dominated by path tracking, good when generic solution count is large and a witness is known` |
+| 1399 | `63000c22` | `Row` | `Deflation for singular roots (Ojika, Leykin-Verschelde-Zhao)` | `add equations from the null space of J (determinant minors) to turn a multiplicity-m root into a regular isolated root of an augmented system; applied recursively` |
+| 1400 | `edcdf342` | `Row` | `Smale alpha for systems` | `alpha(F,x) = beta*gamma with beta = norm(J**(-1)*F), gamma = sup over k of norm(J**(-1)*F**(k)/k!)**(1/(k-1)); alpha < 0.157 certifies Newton quadratic convergence (alpha-certified solutions in alphaCertified, NumericalCertification)` |
+
+
+#### P08.C10 Linear Systems - Direct, Iterative, Preconditioned and Mixed-Precision Fallbacks  (leaves 1401..1446, 46 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Direct solves and diagnostics** | |
+| 1401 | `9fc9f9fb` | `Row` | `LU with partial pivoting` | `PA = LU, 2n**3/3 flops, backward error norm(dA) <= c*n*rho*u*norm(A) with growth factor rho <= 2**(n-1) (practically below 10); complete or rook pivoting when rho is suspect; check by the residual and condition estimate` |
+| 1402 | `f43e6ba8` | `Row` | `Cholesky and LDL**T with Bunch-Kaufman` | `SPD: n**3/3 flops, unconditionally backward stable; indefinite symmetric: 1x1 and 2x2 pivots with threshold alpha = (1+sqrt(17))/8 = 0.640 bounds growth` |
+| 1403 | `f0c37297` | `Row` | `Column-pivoted and rank-revealing QR` | `Householder QR with column norm pivoting (Businger-Golub), 4*m*n**2/3 flops minus; numerical rank by abs(R_kk) < tol; strong RRQR (Gu-Eisenstat) bounds sigma ratios by sqrt(1 + f**2*k*(n-k))` |
+| 1404 | `6e135619` | `Row` | `SVD and truncated pseudoinverse` | `x = sum over sigma_i > tol of (u_i.b/sigma_i)*v_i; tol = max(m,n)*eps*sigma_1 default; use when A is rank deficient or minimum-norm solution is required; cost O(m*n**2) with a bidiagonal QR or divide-and-conquer` |
+| 1405 | `c0ad1f81` | `Row` | `Condition estimator (Hager-Higham, LAPACK xGECON)` | `estimate norm(A**(-1))_1 in about 4 solves with the factorization (no inverse formation), estimate within factor 3 in practice; diagnostic: forward error <= cond*backward error` |
+| 1406 | `60a83946` | `Row` | `Backward error and Oettli-Prager` | `componentwise backward error omega = max_i abs(r_i)/(E*abs(x) + f)_i is the smallest relative perturbation making x exact; below 1e-15 means the solve is as good as the data; use before trusting x` |
+| 1407 | `1f9eca5a` | `Row` | `Skeel condition number and equilibration` | `cond_Skeel = norm(abs(A**(-1))*abs(A)) is invariant under row scaling; row-column equilibration (Ruiz iteration, Bunch) reduces cond before factoring and often rescues badly scaled but well-posed systems` |
+| 1408 | `d64a55e8` | `Row` | `Wilkinson growth counterexample` | `the matrix with 1 on the diagonal, -1 below and 1 in the last column has growth 2**(n-1) under partial pivoting: n = 60 produces rho = 5.8e17 so LU fails; extremely rare on random data` |
+| 1409 | `9d80190d` | `Row` | `Sparse direct with fill-reducing ordering` | `approximate minimum degree, nested dissection (2D grid: O(n**1.5) flops, O(n log n) fill; 3D: O(n**2) flops), supernodal and multifrontal assembly; use as an exact reference and as preconditioner factor` |
+| 1410 | `f45cd6d6` | `Row` | `Structured solvers` | `Toeplitz (Levinson O(n**2), superfast O(n log**2 n)), banded O(n*b**2), Cauchy-like by displacement rank, hierarchical (HODLR, HSS) O(n log**2 n) for kernel matrices` |
+| | | | **Krylov methods** | |
+| 1411 | `3408e62d` | `Row` | `Conjugate gradient` | `SPD A, error in A-norm obeys e_k <= 2*((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k*e_0 so iteration count about 0.5*sqrt(kappa)*ln(2/tol); superlinear when eigenvalues cluster; loss of orthogonality in finite precision delays but rarely prevents convergence` |
+| 1412 | `f834ce2f` | `Row` | `CG with residual replacement and pipelined variants` | `recompute r = b - A*x every sqrt(n)-ish or when the true and recursed residuals drift (Van der Vorst-Ye criterion); pipelined CG overlaps reductions with matvec for exascale: one allreduce hidden, stability loss controlled by replacement` |
+| 1413 | `a852acf5` | `Row` | `MINRES and SYMMLQ` | `symmetric indefinite A, three-term Lanczos recurrence, residual minimizing in MINRES; convergence governed by intervals on both sides of zero: rate sqrt(abs(ab)/abs(cd)) for eigenvalues in [-a,-b] and [c,d]` |
+| 1414 | `63732aa5` | `Row` | `GMRES(m)` | `minimize norm of the residual over the Krylov space by Arnoldi plus Givens QR; cost O(k**2 n) and memory k*n, restart m = 20 to 50 trades memory for stagnation; restarted GMRES can stagnate for non-normal A (cyclic examples), check with GMRES(m) vs full` |
+| 1415 | `03409c61` | `Row` | `GMRES with deflated restarting (GMRES-DR, GCRO-DR)` | `keep approximate invariant subspace of smallest eigenvalues across restarts (harmonic Ritz vectors); removes stagnation due to a few small eigenvalues; recycled across multiple right-hand sides` |
+| 1416 | `b62198ff` | `Row` | `Flexible GMRES (FGMRES)` | `right-preconditioned with a different operator per iteration (e.g. inner GMRES, nonlinear smoother) by storing Z_k = M_k**(-1)*V_k; needs 2x memory; required whenever the preconditioner is itself iterative` |
+| 1417 | `a01e26c6` | `Row` | `BiCGSTAB` | `smoothed CGS with local minimization of the residual, two matvecs and no transpose per step, short recurrences O(n) memory; breakdowns when rho or omega nearly zero; BiCGSTAB(l) with l = 2 stabilizes complex eigenvalues` |
+| 1418 | `4f7508e6` | `Row` | `IDR(s)` | `induced dimension reduction with s shadow vectors, short recurrences, finite termination in n + n/s steps in exact arithmetic; competitive with BiCGSTAB with fewer matvecs at s = 4` |
+| 1419 | `935ad42d` | `Row` | `QMR, TFQMR` | `quasi-minimal residual from non-symmetric Lanczos with look-ahead to avoid breakdown; smooth residual but no minimization guarantee` |
+| 1420 | `66f74bea` | `Row` | `LSQR and LSMR` | `Golub-Kahan bidiagonalization for least squares; LSMR minimizes norm(A**T r) giving monotone normal-equation residual and a safer early stop; cost 1 matvec with A and 1 with A**T per iteration` |
+| 1421 | `74c0937d` | `Row` | `CGNE / CGNR` | `CG on A**T A or A A**T squares cond so only when A well-conditioned or preconditioned by R from a QR of a sketch` |
+| | | | **Preconditioners** | |
+| 1422 | `3abec58b` | `Row` | `Incomplete LU ILU(k) and ILUT` | `keep fill up to level k or entries above threshold tau with at most p per row (ILUT(p,tau), typically p = 20 to 50, tau = 1e-3 to 1e-4); fails by zero pivots or unstable triangular solves: compensate by shifts, MILU, or reordering (RCM, nested dissection)` |
+| 1423 | `6635db53` | `Row` | `Incomplete Cholesky with shift` | `factor A + alpha*diag(A) with alpha chosen as the smallest value making all pivots positive (Manteuffel); preconditioned CG iteration count drops from sqrt(kappa) to about kappa**(1/4) with modified IC on Poisson problems` |
+| 1424 | `0322502e` | `Row` | `Algebraic multigrid (classical Ruge-Stuben, smoothed aggregation)` | `strength-of-connection coarsening, interpolation by direct or smoothed prolongation, Galerkin coarse operator P**T A P, V-cycle with Gauss-Seidel smoothing; O(n) work and mesh-independent CG iteration counts for elliptic problems; fails for strongly anisotropic, indefinite Helmholtz and highly non-symmetric advection without special variants` |
+| 1425 | `d3ad9c81` | `Row` | `Sparse approximate inverse (SPAI, AINV)` | `minimize norm(I - A*M)_F column-wise within a sparsity pattern (parallel, no triangular solves); fits GPU; weaker than ILU per nonzero but no recurrence` |
+| 1426 | `2f73f906` | `Row` | `Domain decomposition (additive Schwarz, FETI, BDDC)` | `overlapping subdomains with coarse space correction give condition number O(1 + H/delta) independent of mesh; GenEO coarse spaces handle heterogeneous coefficients; use as preconditioner for GMRES or CG` |
+| 1427 | `d687b05b` | `Row` | `Block, Schur complement and constraint preconditioners` | `for saddle point K = [A B**T; B 0] use block diagonal diag(A, B*A**(-1)*B**T) with MINRES (three eigenvalue clusters, 3 iterations in exact arithmetic) or block triangular with GMRES (two clusters)` |
+| 1428 | `6208a1c4` | `Row` | `Polynomial and Chebyshev preconditioning, Neumann series` | `M**(-1) = p_k(A), p_k a Chebyshev polynomial on the eigenvalue interval [lmin,lmax] (needs bounds from a few Lanczos steps); no inner products, ideal for GPUs, convergence rate ((sqrt(kappa)-1)/(sqrt(kappa)+1))**k as in CG` |
+| 1429 | `9b06d48f` | `Row` | `Deflation and coarse-space deflated CG` | `project out the span of approximate small eigenvectors W: x = W*(W**T A W)**(-1)*W**T b + CG on the projected system; effective condition number becomes lambda_(k+1)/lambda_max` |
+| | | | **Mixed precision and iterative refinement** | |
+| 1430 | `3a8aa8b0` | `Row` | `Classical iterative refinement` | `x <- x + solve(LU_low, b - A*x computed in high precision); converges when cond(A)*u_low < 1 with contraction about cond*u_low per step, limiting backward error about u_high and forward error about cond*u_residual + u_high; measured Hilbert 4 24-bit LU: 4.4e-4, 3.9e-8, 3.7e-12` |
+| 1431 | `2ff13fd0` | `Row` | `Iterative refinement failure criterion` | `cond*u_low >= 1 gives non-convergence: Hilbert 8 with 24-bit LU diverged (error 5.2 then 6.0); remedy is GMRES-IR` |
+| 1432 | `0f8b3bb7` | `Row` | `GMRES-IR (Carson-Higham)` | `three precisions (factorization u_f, working u, residual u_r): solve the correction by GMRES preconditioned with the low-precision LU; the preconditioned operator has condition about 1 + (cond*u_f)**2, so GMRES converges in a few iterations even where classical refinement (needing cond*u_f < 1) is on the edge; the LU can be computed in half or single precision with a double-precision target` |
+| 1433 | `dbbf1be6` | `Row` | `Three-precision refinement accuracy law` | `limiting forward error about u_r*cond(A,x) + u; residual precision more than the working precision is what buys accuracy (extra precision residual, Wilkinson)` |
+| 1434 | `93f0232b` | `Row` | `Fixed-point residual in extended arithmetic` | `compute r = b - A*x with FMA-compensated dot products or double-double so the residual is exact enough; essential to reduce error below cond*u` |
+| | | | **Randomized least squares and sketching** | |
+| 1435 | `2c066da9` | `Row` | `Blendenpik` | `sketch S*A with a fast transform (randomized Hadamard or DCT with sampling) of size about 4n x n, QR of the sketch gives R with cond(A*R**(-1)) = O(1), then LSQR in about 20 to 30 iterations; cost O(m*n*log m + n**3), beats LAPACK QR by factor 3 to 4 for m >> n; fails if A highly coherent without the randomized mixing` |
+| 1436 | `4a28a100` | `Row` | `LSRN` | `Gaussian sketch of 1.5*n to 2*n rows, SVD of the sketch gives preconditioner N = V*Sigma**(-1), iteration count independent of cond (about 100 iterations for 1e-14 with Chebyshev semi-iteration needing no inner products); suits distributed memory and sparse or rank-deficient A` |
+| 1437 | `33ebdbc0` | `Row` | `Sketch-and-solve with subspace embedding` | `solve min norm(S*(A*x - b)) with S an epsilon-subspace embedding (CountSketch O(nnz(A)) with s = O(n**2/eps**2) rows, SRHT O(m*n*log s) with s = O(n*log n/eps**2)); returns (1+eps)-approximate residual norm; use as a start for iterative refinement` |
+| 1438 | `0ffaebf3` | `Row` | `Iterative Hessian sketch` | `for min over constrained x, update x with Hessian sketch (S*A)**T(S*A) and exact gradient; linear convergence with ratio about eps and logarithmic number of iterations` |
+| 1439 | `392d1de5` | `Row` | `Sketched preconditioning for CG on kernels (Nystrom PCG)` | `randomized Nystrom approximation of the kernel matrix as preconditioner for (K + mu*I) (Frangella-Tropp-Udell); iteration count depends on effective dimension not size` |
+| 1440 | `c8e86204` | `Row` | `Randomized Kaczmarz and coordinate descent` | `x <- x + (b_i - a_i.x)/norm(a_i)**2*a_i with row i sampled proportional to norm(a_i)**2 (Strohmer-Vershynin): expected error contraction 1 - 1/(cond_F**2) per step with cond_F = norm(A)_F*norm(A**(-1)); acceleration with momentum and block versions; suited for huge consistent systems` |
+| | | | **Regularization of ill-posed solves** | |
+| 1441 | `41baf8c1` | `Row` | `Tikhonov` | `min norm(A*x - b)**2 + lambda**2*norm(x)**2 solved by SVD filter f_i = sigma_i**2/(sigma_i**2 + lambda**2); lambda by L-curve corner, GCV minimum, or discrepancy principle norm(A*x_lambda - b) = tau*delta with tau about 1.1` |
+| 1442 | `d2399104` | `Row` | `Truncated SVD` | `keep k = number of sigma_i above the noise-induced threshold; bias-variance law: error <= sigma_(k+1) component plus delta/sigma_k; k from discrete Picard plot (abs(u_i.b) vs sigma_i crossing noise plateau)` |
+| 1443 | `7b703484` | `Row` | `Landweber iteration` | `x_(k+1) = x_k + omega*A**T*(b - A*x_k), omega < 2/sigma_1**2; semiconvergence: stop by discrepancy; slow (needs about 1/sigma_k**2 steps) so use for huge operators and with Nesterov or Chebyshev acceleration (nu-methods order sqrt)` |
+| 1444 | `fdff35ac` | `Row` | `Early-stopped LSQR / CGLS` | `regularization by iteration number acts like TSVD with smoother filter; stop at discrepancy principle or when GCV/ L-curve of the Krylov iterates turns; Hybrid methods (Bjorck) apply Tikhonov to the projected bidiagonal problem` |
+| 1445 | `b6850064` | `Row` | `Total variation and sparsity regularization` | `min norm(A*x - b)**2/2 + lambda*TV(x) or lambda*norm(x)_1 by ADMM, Chambolle-Pock or FISTA (O(1/k**2)); fallback when the solution is piecewise smooth or sparse and Tikhonov blurs` |
+| 1446 | `571c2324` | `Row` | `Discrepancy and GCV parameter selection` | `GCV: minimize n*norm((I - A_lambda)*b)**2/trace(I - A_lambda)**2; can fail with correlated noise and has a flat minimum; L-curve can fail for smooth exact solutions` |
+
+
+#### P08.C11 Polynomial Systems - Algebraic and Certified Methods  (leaves 1447..1465, 19 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Elimination** | |
+| 1447 | `b207a2d3` | `Row` | `Groebner basis F4 and F5` | `Buchberger replaced by linear algebra on Macaulay-type matrices (F4: symbolic preprocessing then sparse row reduction; F5: signatures avoid all zero reductions for regular sequences); degree of regularity d_reg governs cost: complexity about C(n + d_reg, n)**omega; generic zero-dimensional systems reach degree at most sum(d_i - 1) + 1` |
+| 1448 | `f18fe951` | `Row` | `Groebner by FGLM change of order` | `compute degrevlex basis (cheap) then convert to lex or shape position by linear algebra on the quotient of dimension D: O(n*D**3) (Faugere-Gianni-Lazard-Mora), Sparse-FGLM improves to O(D*(nnz))` |
+| 1449 | `c8ea842f` | `Row` | `Modular and probabilistic Groebner` | `compute modulo several primes with the same leading-term set, CRT and rational reconstruction; verify by certificate or one prime check; avoids coefficient swell (intermediate coefficient size can reach thousands of digits)` |
+| 1450 | `334f7178` | `Row` | `Rational univariate representation (RUR)` | `x_1..x_n as rational functions of one variable t through a single separating element: roots of f(t) = 0 gives all solutions; Rouillier algorithm, certified; the standard bridge from Groebner to numerical or isolating solutions` |
+| 1451 | `31c36752` | `Row` | `Resultants (Sylvester, Bezout, Macaulay)` | `Res(f,g) in x vanishes iff common root (or leading coefficients both vanish); degree of the univariate eliminant up to the product of degrees; extraneous roots from leading-coefficient vanishing; Sylvester matrix size deg f + deg g; use subresultant PRS for exactness` |
+| 1452 | `e2132787` | `Row` | `Sparse (u-) resultant and hidden variable` | `treat n-1 variables as parameters, matrix of size equal to the mixed volume; eigenvalue problem gives all roots at once; hidden-variable form turns a bivariate system into a polynomial eigenvalue problem solved by QZ` |
+| 1453 | `8cd8b896` | `Row` | `Macaulay matrix eigenvalue method (Stetter, Mourrain, Dreesen)` | `build the Macaulay matrix up to degree d, null space gives the quotient ring basis, multiplication matrices M_x_i commute and their joint eigenvectors give the solutions; cost O(D**3) with D the number of solutions; numerical rank decision at degree d is the fragile step` |
+| 1454 | `c0c17aba` | `Row` | `Border basis and normal-form methods` | `stable replacement for Groebner bases under perturbation: choose an order ideal of monomials by pivoting QR, multiplication tables from border prefixes; avoids leading-term instability` |
+| 1455 | `0742afe4` | `Row` | `Triangular decomposition (Wu, Lazard, regular chains)` | `decompose V(F) into triangular sets with saturation (Kalkbrener, Moreno Maza); gives geometric dimension information and equidimensional components of positive dimension` |
+| 1456 | `fb9e1d80` | `Row` | `Numerical algebraic geometry (witness sets)` | `represent each irreducible component by a generic linear slice and its points; compute by homotopy, decompose by monodromy and trace test; the only practical method for positive-dimensional components of large systems` |
+| | | | **Certified and real solving** | |
+| 1457 | `d9788726` | `Row` | `Interval Krawczyk subdivision for systems` | `evaluate K(X) on boxes, discard if K(X) disjoint from X, report if K(X) in interior(X) (unique solution), else bisect widest component; exponential cost in dimension but with preconditioner Y = J(m)**(-1) quadratic convergence of enclosures; certified` |
+| 1458 | `51e7f1c8` | `Row` | `Rump verifylss / Newton-Kantorovich verification` | `given approximate solution x_a and approximate inverse R, compute rigorous bounds: if norm(I - R*A) < 1 in a verified sense then solution exists within norm(R*r)/(1 - norm(I - R*A)); verified solve costs about 3 to 5 times a plain solve` |
+| 1459 | `5f3ea700` | `Row` | `Certified path tracking (Beltran-Leykin, Duff-Hill-Jensen-Lee-Leykin-Sommars)` | `track solution paths with step size from Smale alpha-theory or Krawczyk so that the path is provably not crossed or lost; costs a factor 2 to 10 over uncertified tracking` |
+| 1460 | `a311b466` | `Row` | `Real root counting via signature` | `number of real solutions of a zero-dimensional ideal equals signature of the trace form (Hermite quadratic form); the rank gives distinct complex solutions; computed from the quotient algebra multiplication matrices` |
+| 1461 | `6069772f` | `Row` | `Cylindrical algebraic decomposition (Collins; Brown projection)` | `project with discriminants, resultants and leading coefficients, lift cell by cell; doubly exponential 2**(2**n) worst case; use for n <= 4 with small degrees; alternatives: virtual term substitution, quantifier elimination by real roots (Weispfenning), cylindrical algebraic coverings` |
+| 1462 | `d3f1d52e` | `Row` | `Positivstellensatz and SOS relaxations` | `certify no real solution or find one by solving a semidefinite program on the moment matrix (Lasserre hierarchy), extract points by flat-extension and Henrion-Lasserre; practical to about 10 variables of low degree` |
+| 1463 | `a0b01c10` | `Row` | `Real solving by critical points` | `solve min norm(F)**2 via critical points of generic projections or distance functions (Safey El Din-Schost), probabilistic algorithms of complexity polynomial in D**n; used when the complex solution count explodes but real are few` |
+| 1464 | `54b9100c` | `Row` | `Bezout and BKK bounds` | `total number of isolated complex solutions <= prod d_i (Bezout), <= mixed volume of Newton polytopes (Bernstein-Kushnirenko-Khovanskii), for generic coefficients exact; nonzero solutions count in (C*)**n` |
+| 1465 | `dd4a2551` | `Row` | `Trace test for completeness` | `sum of the solutions of a pencil of generic parallel slices is linear in the offset; deviation from linearity measures a missing solution; certifies that a monodromy-found set of witness points is complete` |
+
+
+#### P08.C12 Transcendental Equations - Special Function and Series Fallbacks  (leaves 1466..1486, 21 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Closed-form via special functions** | |
+| 1466 | `fd9883be` | `Row` | `Lambert W by Halley with asymptotic start` | `solve w*e**w = x: w ~ ln x - ln ln x + ln ln x/ln x (large x), branch point series w = -1 + p - p**2/3 + 11*p**3/72 - 43*p**4/540 with p = sqrt(2*(e*x + 1)) near x = -1/e; Halley iteration w - (w*e**w - x)/(e**w*(w+1) - (w+2)*(w*e**w - x)/(2*w + 2)) cubic, 2 to 3 steps to double precision (Corless et al.; Fritsch iteration is the same)` |
+| 1467 | `67c0d921` | `Row` | `Lambert W k = -1 branch` | `x in [-1/e, 0): start from branch point series with p = -sqrt(2*(e*x+1)) or from ln(-x) - ln(-ln(-x)); conditioning blows up at x = -1/e (condition number about 1/sqrt(1 + e*x)), so two nearby real roots exist and accuracy is limited to sqrt(eps) in x near the branch point` |
+| 1468 | `6350626a` | `Row` | `Equations a*x + b = c*e**(d*x)` | `solution x = -b/a - (1/d)*W(-(d*c/a)*e**(-d*b/a)); complex-valued W branches give all roots; the real condition is the argument above -1/e` |
+| 1469 | `b40625fb` | `Row` | `Generalized Lambert W (r-Lambert, Mezo-Baricz)` | `solve e**(-c*x) = a_0*(x - r_1)*(x - r_2) type via the 2-parameter generalization; no elementary closed form, use Newton from the asymptotic start` |
+| 1470 | `8a68cc92` | `Row` | `Kepler equation E - e*sin E = M` | `start E_0 = M + e*sin M (or the Danby cubic start M + 0.85*e), then Danby-Burkardt order-4 or order-5 Halley-type iteration; near parabolic limit (e -> 1, M -> 0) use the Mikkola cubic substitution or a series in M**(1/3); 2 to 3 iterations to 1e-15 for all e < 1; fixed-point E = M + e*sin E converges only linearly with factor e` |
+| 1471 | `37b7f9d3` | `Row` | `Hyperbolic Kepler e*sinh H - H = M` | `start H_0 = asinh(M/e) for large M, ln(2*M/e + 1.8) for very large; Halley cubic; same near-parabolic care` |
+| 1472 | `67d86e32` | `Row` | `Kepler series reversion (Lagrange)` | `E = M + sum_(n>=1) (2/n)*J_n(n*e)*sin(n*M) (Bessel series of Kepler); converges for e < 0.6627434 (Laplace limit)` |
+| 1473 | `307d8334` | `Row` | `Series reversion (Lagrange inversion)` | `for y = f(x) = a_1*x + a_2*x**2 + ... with a_1 != 0 the inverse has coefficient [y**n] x = (1/n)*[x**(n-1)]*(x/f(x))**n; computed in O(n**2) with the Brent-Kung O(n log n) variants; radius of convergence is limited by the nearest critical value of f` |
+| 1474 | `10bfd66d` | `Row` | `Newton on a Pade approximant` | `replace f by its [m/m] Pade p/q around x0 and solve p(x) = 0 (rational function roots), cubic or higher order; Halley is the [1/1] case; Pade root iteration of order 2m+1 when each step re-expands` |
+| 1475 | `674ba52e` | `Row` | `Inverse function by Newton or series in complex arithmetic` | `for the inverse of an analytic f, run the Taylor-based iteration x_(k+1) = x_k + sum of the Taylor coefficients of f**(-1) at f(x_k) of order d; Taylor-mode AD gives order d+1 with cost O(d**2)` |
+| 1476 | `267520bd` | `Row` | `Fixed-point form conversions` | `rewrite f(x) = 0 as x = g(x) with abs(g') < 1 by solving the dominating term (e.g. x = ln(c/x) vs x = c*e**(-x)): choose the form whose derivative modulus is smaller at the root; the speed is determined by abs(g'(r))` |
+| 1477 | `a0b569bc` | `Row` | `Contour-integral root finding (Delves-Lyness, Kravanja-Van Barel)` | `count zeros in a region by (1/(2*pi*i))*oint f'/f dz (argument principle by trapezoid rule, exponential convergence on analytic contours) and recover zeros from formal orthogonal polynomials built on the moments s_k = (1/(2*pi*i))*oint z**k*f'/f dz; cost N evaluations of f and f' per contour, handles analytic functions like zeta zeros` |
+| 1478 | `6ff35b98` | `Row` | `Argument principle winding check` | `integrate arg f along the boundary with step control so each step changes arg by under pi/2; total change divided by 2*pi equals number of zeros minus poles inside; fails if f has a zero on the contour or the step misses a fast winding` |
+| 1479 | `b8230972` | `Row` | `Chebyshev approximation and eigenvalue roots` | `for analytic f on an interval, degree N Chebyshev expansion with N from coefficient decay, roots by colleague matrix eigenvalues (stable O(N**3)); accuracy about eps*norm(f) in the absolute sense, relative loses digits when f has huge dynamic range` |
+| 1480 | `91f72dac` | `Row` | `Roots of zeta and L-functions (Riemann-Siegel with Newton)` | `Z(t) real on the critical line, sign changes of Z give the zeros; refine by Brent then Newton with Riemann-Siegel evaluation, cost O(sqrt(t)) per value; Odlyzko-Schonhage evaluates many values at once by FFT-based multipoint summation` |
+| 1481 | `5a42880e` | `Row` | `Eigenvalue-based transcendental solving (Newton in nonlinear eigenproblem)` | `T(lambda)*v = 0 by Newton on the augmented system [T(lambda)*v; u.v - 1] or by contour integral methods (Beyn) with probing matrix; rational interpolation AAA/NLEIGS for entire problems` |
+| | | | **Asymptotic starts** | |
+| 1482 | `6aec94e9` | `Row` | `Large-argument starts for transcendental roots` | `roots of tan x = x: x_n ~ (n + 1/2)*pi - 1/((n + 1/2)*pi) - ...; roots of J_0: McMahon expansion j_(0,n) ~ beta + 1/(8*beta) - 31/(384*beta**3), beta = (n - 1/4)*pi; Newton from these starts reaches double precision in 1 to 2 steps` |
+| 1483 | `8e2e7d46` | `Row` | `Interlacing and spacing starts` | `zeros of Sturm-Liouville eigenfunctions interlace and are asymptotically equispaced; use the Prufer angle theta' = ... integration to count zeros to a given x (Prufer transformation) and bracket the n-th by theta = n*pi` |
+| 1484 | `b2b868d9` | `Row` | `Equations x*ln x = c and x**x = c` | `x*ln x = c gives x = c/W(c); x**x = c gives x = ln c / W(ln c); for c < e**(-1/e) there is no real root, between exp(-1/e) and 1 two real roots (branches W_0 and W_-1)` |
+| 1485 | `b7a0fc8c` | `Row` | `Trigonometric polynomial equations` | `write z = e**(i*x) to get a polynomial of degree 2n in z, roots on the unit circle are real solutions; use companion eigenvalues, accuracy loss near coincident roots (double roots at tangent points)` |
+| 1486 | `f7567811` | `Row` | `Equations with dominant-balance asymptotics` | `for a*x**n = c*e**x style balances apply iterative substitution x_(k+1) = ln(a*x_k**n/c), which converges like log iterates and gives a few digits; follow with Newton` |
+
+
+#### P08.C13 Diophantine, Modular and Lattice Methods  (leaves 1487..1503, 17 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Lattice reduction** | |
+| 1487 | `d94e81e8` | `Row` | `LLL algorithm` | `basis b_i with Gram-Schmidt mu_ij and delta = 0.99: size-reduce abs(mu) <= 1/2, swap when delta*norm(b_k*)**2 > norm(b_(k+1)* + mu*b_k*)**2; terminates in O(n**2 log B) swaps, first vector within 2**((n-1)/2) of the shortest; practice gives about 1.02**n` |
+| 1488 | `46aedbb7` | `Row` | `BKZ and progressive BKZ` | `block size beta enumerations or sieves inside blocks, approximation factor about gamma_beta**(n/(2*(beta-1))), root Hermite factor about 1.011 at beta = 60 and 1.009 at beta = 100; cost 2**(0.292*beta) with sieving` |
+| 1489 | `4933b302` | `Row` | `Fincke-Pohst and Schnorr-Euchner enumeration` | `closest vector or shortest vector exact by depth-first enumeration with pruning (extreme pruning by Gama-Nguyen-Regev), cost 2**(O(n log n)) worst case but fast for n <= 60` |
+| 1490 | `eb896736` | `Row` | `Integer relation PSLQ and LLL-based` | `find integer vector m with m.x = 0 for real vector x (PSLQ of Ferguson-Bailey); needs precision about n*log10(max abs m) digits, otherwise reports a false relation; use to guess algebraic numbers and closed forms` |
+| 1491 | `8420337b` | `Row` | `Knapsack and subset-sum by lattice (Lagarias-Odlyzko)` | `encode a_1..a_n, S in a lattice, LLL finds the 0/1 solution when density d = n/log2(max a) < 0.9408 (CJLOSS); fails at higher density` |
+| 1492 | `0a376ac7` | `Row` | `Linear Diophantine systems by Hermite or Smith normal form` | `A*x = b over Z solvable iff the Smith invariants divide the transformed b; HNF by modular determinant methods (Domich-Kannan-Trotter) in polynomial time; solution lattice basis by LLL to keep entries small` |
+| 1493 | `ef5693c3` | `Row` | `Coppersmith small roots` | `find all x_0 < N**(1/d) with f(x_0) = 0 mod N for monic degree d by an LLL on shifts x**i*f**j*N**(m-j); bound improved to N**(beta**2/d) for roots modulo a divisor of size N**beta; used for partial knowledge attacks` |
+| 1494 | `a0d7a016` | `Row` | `Pell equation x**2 - D*y**2 = 1` | `continued fraction of sqrt(D) gives the fundamental solution as the convergent at the period end (or twice that when period odd); solution size can be exp(sqrt(D)), so output as the regulator or in compact (product) form; Buchmann subexponential algorithm with the answer in compact representation` |
+| 1495 | `66ec5e84` | `Row` | `Index calculus and sieving for discrete logs` | `subexponential L_p[1/3, c] with the number field sieve for prime fields; Pohlig-Hellman splits by prime factors of group order cost O(sum e_i*(log n + sqrt(p_i))); Pollard rho O(sqrt(q)) with negligible memory` |
+| | | | **Hensel and p-adic** | |
+| 1496 | `a7840250` | `Row` | `Hensel lifting (linear and quadratic)` | `lift a simple root of f mod p to mod p**(2**k) by x <- x - f(x)*(f'(x))**(-1) mod p**(2**(k+1)); order 2 in the p-adic sense; for factor lifting of polynomials use quadratic Hensel with Bezout cofactors; needs f'(x_0) invertible mod p (else use Newton polygon branching and Hensel-Gauss)` |
+| 1497 | `6c3c2810` | `Row` | `Zassenhaus factorization and van Hoeij` | `factor mod p, lift to p**k beyond the Mignotte bound, recombine factor subsets; Zassenhaus exponential in the number of modular factors, van Hoeij LLL-based recombination polynomial` |
+| 1498 | `fa0bd558` | `Row` | `p-adic linear solving (Dixon lifting)` | `solve A*x = b over Q by x = x_0 + p*x_1 + ... with A**(-1) mod p computed once and rational reconstruction at the end; cost O(n**3) for the single inverse mod p plus O(n**2) per lifted digit, with intermediate sizes bounded by the answer rather than by fraction-free elimination growth` |
+| 1499 | `6f756afe` | `Row` | `Chinese remaindering (CRT) with early termination` | `combine modular images by Garner mixed radix; stop when the reconstructed value stabilises under additional primes (probabilistic, error chance about 1/p per extra prime)` |
+| 1500 | `92f8b126` | `Row` | `Rational reconstruction (Wang, extended Euclid)` | `from r mod m find a/b with abs(a) <= N, 0 < b <= D, 2*N*D < m: stop the Euclid remainder sequence when remainder < N; unique, and used at the end of every modular algorithm` |
+| 1501 | `f94058d4` | `Row` | `Newton polygon of a p-adic polynomial` | `the valuations of the roots are the negatives of the slopes of the lower convex hull of (k, v_p(a_k)); gives the number of roots in Q_p of each valuation and the starting data for Hensel` |
+| 1502 | `80bcf00c` | `Row` | `Quadratic and cubic congruences (Tonelli-Shanks, Cipolla, Hensel)` | `sqrt mod prime p: p mod 4 = 3 gives a**((p+1)/4); general Tonelli-Shanks O(log**2 p) with a non-residue; modulo prime powers lift by Hensel; composite moduli via CRT with factoring cost` |
+| 1503 | `e1cc7e3e` | `Row` | `Frobenius coin problem` | `for coprime a_1..a_k the largest non-representable number found by the Dijkstra on residues mod a_1 (round-robin algorithm of Bocker-Liptak) in O(k*a_1); k = 2 gives a*b - a - b` |
+
+
+#### P08.C14 Inequalities, Optimization-Based Solving and Embedded Solving  (leaves 1504..1523, 20 leaves)
+
+| ord | key | kind | expression | algorithm, order, cost, failure |
+|---:|:---|:---|:---|:---|
+| | | | **Inequalities and feasibility** | |
+| 1504 | `bb0ebc34` | `Row` | `Polynomial inequality by sign-chart on isolated roots` | `isolate real roots of p (VCA or Sturm), evaluate sign of p at rational points between consecutive roots, report intervals; exact output uses algebraic-number endpoints with isolating intervals` |
+| 1505 | `dab20fc2` | `Row` | `Linear inequality systems by Fourier-Motzkin and simplex` | `Fourier-Motzkin eliminates a variable at doubly exponential worst-case growth of constraints; use dual simplex or interior point (O(sqrt(n)*log(1/eps)) Newton steps) to decide feasibility and return a Farkas certificate on infeasibility` |
+| 1506 | `87faa135` | `Row` | `Nonlinear inequalities by interval constraint propagation` | `contract the box by HC4-revise forward-backward evaluation, bisect, classify boxes as inside (all constraints certainly satisfied), outside (one certainly violated) or boundary; yields inner and outer paving with volume bounds` |
+| 1507 | `4a518c8f` | `Row` | `Sum-of-squares certificates for polynomial inequalities` | `p >= 0 on R**n if p = sum q_i**2, found by an SDP with Gram matrix in the monomial basis of half degree; not all nonnegative p are SOS (Motzkin polynomial x**4*y**2 + x**2*y**4 - 3*x**2*y**2 + 1 is the standard counterexample); on semialgebraic sets use Putinar certificates with multiplier SOS` |
+| 1508 | `0dc5a568` | `Row` | `Equation solving as least squares or merit function` | `minimize norm(F)**2 with trust region or L-BFGS; a nonzero minimum certifies local infeasibility; combine with multistart (Latin hypercube, 20 to 200 starts) for global search` |
+| 1509 | `4d056299` | `Row` | `Complementarity (LCP) by Lemke and semismooth Newton` | `w = M*z + q, w,z >= 0, w.z = 0: Lemke pivoting terminates for copositive-plus M; Fischer-Burmeister smoothing phi(a,b) = sqrt(a**2+b**2) - a - b with Newton gives locally quadratic convergence` |
+| 1510 | `5ce3d66c` | `Row` | `KKT systems by active-set, interior point or SQP` | `active set guesses with working-set updates (finite for convex QP), primal-dual interior point with Mehrotra predictor-corrector (typical 10 to 40 iterations independent of size), SQP with BFGS and filter line search; failure: degenerate constraints, linear dependence of gradients (LICQ fails), nonconvexity` |
+| 1511 | `60365452` | `Row` | `Proximal methods for nonsmooth equations` | `root of 0 in A(x) + B(x) (monotone operators) by Douglas-Rachford, forward-backward, ADMM; O(1/k) in general, linear with strong monotonicity and Lipschitz, accelerated O(1/k**2) for smooth parts (FISTA, Nesterov)` |
+| 1512 | `567d0351` | `Row` | `Global optimization to certify no root` | `branch and bound with McCormick or alpha-BB convex underestimators of norm(F)**2; if the global lower bound exceeds tol then no root in the box; complete solvers: BARON, Couenne, interval GlobSol` |
+| | | | **ODE and DAE embedded solving** | |
+| 1513 | `afdc4fe8` | `Row` | `Boundary value problems by shooting` | `solve the algebraic equation of the end residual R(s) = g(y(b; s)) = 0 with Newton using the variational sensitivities (state augmentation); unstable for growing modes: use multiple shooting with continuity conditions; condition grows like exp(lambda*(b-a)) for single shooting` |
+| 1514 | `b2fe5c13` | `Row` | `Collocation and finite-difference BVP with continuation` | `Gauss-Legendre or Lobatto collocation on an adaptive mesh, damped Newton with banded Jacobian; stiff singular perturbations require continuation in epsilon and mesh adaptation` |
+| 1515 | `eff405c5` | `Row` | `Steady states by pseudo-transient continuation (Kelley-Keyes)` | `solve F(u) = 0 by implicit Euler on du/dt = -F(u) with timestep dt_k = dt_0*norm(F_0)/norm(F_k) (switched evolution relaxation), which converges to Newton at the end; globalization for stiff PDE steady states` |
+| 1516 | `db529ff9` | `Row` | `DAE index reduction and consistent initialization` | `differentiate constraints until an ODE results (Pantelides algorithm for structural index reduction, dummy derivatives); initial values solved from the algebraic equations by Newton to consistent states before integrating` |
+| 1517 | `f88a6467` | `Row` | `Implicit solve inside integrators (Radau, BDF)` | `stage equations by simplified Newton with the same Jacobian for all stages (decoupled by the eigendecomposition of A for Radau IIA 3 stages), iteration count monitored by the contraction rate theta < 0.5 test; failure to converge triggers step reduction` |
+| 1518 | `0131923d` | `Row` | `Newton on implicit layers and deep equilibrium models` | `z* = f(z*, x) found by Anderson or Broyden with m = 5 to 30, backward by the implicit function theorem solve (I - df/dz).T*v = grad (no unrolling), memory O(1) in depth; failure when the Jacobian spectral radius is near or above 1 (non-contractive)` |
+| 1519 | `aaee8987` | `Row` | `Eigenvalue-embedded solving` | `polynomial or rational equations as eigenvalue problems (companion, Macaulay, colleague, Bezout-matrix pencils) so that a dense or Krylov eigen-solver is the only primitive; mix with deflation and balancing` |
+| 1520 | `8eeb8cd1` | `Row` | `Method of lines for functional equations` | `Volterra and Fredholm integral equations discretized by Nystrom (Gauss-Legendre of order p gives error O(h**(2p)) for smooth kernels) and then solved with the linear system tools above; Abel and weakly singular kernels use product integration or Galerkin with graded meshes` |
+| 1521 | `85ec5f43` | `Row` | `Matrix equations by Krylov and low-rank methods` | `Sylvester and Lyapunov A*X + X*B = C: Bartels-Stewart O(n**3) (Schur form), large sparse with low-rank C: ADI iteration with optimal Wachspress shifts (linear rate with log(kappa)**2 iterations) or rational Krylov; Riccati by Newton (Kleinman) with a Lyapunov solve per step, order 2` |
+| 1522 | `2ae26d0f` | `Row` | `Stochastic and sample-based solving` | `randomized restarts, simulated annealing or CMA-ES for non-smooth residuals; standard error 1/sqrt(N) is not a root certificate; always finish with a deterministic local solver and a check of the residual` |
+| 1523 | `477ce7d2` | `Row` | `Differentiable root solving (implicit differentiation)` | `for x*(p) with F(x*, p) = 0: dx*/dp = -F_x**(-1)*F_p, one extra linear solve at the converged point; reuse the factorization from the last Newton step; failure when F_x is singular (bifurcation)` |
+
+
+#### P08.C15 Stopping Criteria, Orders, Costs and Failure Diagnostics  (leaves 1524..1543, 20 leaves)
+
+| ord | key | kind | expression | statement |
+|---:|:---|:---|:---|:---|
+| | | | **Stopping and error control** | |
+| 1524 | `d5d34648` | `Row` | `Mixed absolute-relative stopping` | `stop when abs(x_(k+1) - x_k) <= atol + rtol*abs(x_(k+1)) and the residual satisfies abs(f) <= ftol*(scale of f); with atol = 0 never stop at the root 0; combine with a maximum evaluation count` |
+| 1525 | `9015e864` | `Row` | `Error estimate from the last step` | `for order p convergence the error after step k is about abs(x_(k+1) - x_k) when p >= 2 (quadratically convergent, next error is the square), and abs(x_(k+1) - x_k)*q/(1 - q) for linear rate q; estimate q from three iterates` |
+| 1526 | `d17cd816` | `Row` | `Achievable accuracy floor` | `the computed root of f with evaluation error delta_f and slope f' has error about delta_f/abs(f'(r)) (relative cond), for a root of multiplicity m about (delta_f/abs(f**(m)/m!))**(1/m): double root with 1e-16 residual noise only gives about 1e-8` |
+| 1527 | `4802224b` | `Row` | `Residual versus error (fallback)` | `small residual does not imply small error when abs(f') is small or the system is ill-conditioned: forward error <= cond*backward error; always report cond estimate with the solution` |
+| 1528 | `6683380e` | `Row` | `Newton step-size test` | `declare convergence only if norm(dx_k) <= tol and the previous step satisfied norm(dx_(k-1)) <= sqrt(tol)*scale, so that the quadratic regime is confirmed and the next error is below tol` |
+| 1529 | `5bee3187` | `Row` | `Divergence and stagnation detectors` | `abort when norm(F) rises for 3 consecutive accepted steps, when the step norm exceeds 1e3 times the initial bracket, when two iterates repeat (cycle) or when the line-search factor falls below 2**-30` |
+| 1530 | `90e6f0c7` | `Row` | `Singular Jacobian detector` | `rcond(J) < 10*n*eps from the factorization or smallest pivot ratio; respond by Levenberg-Marquardt regularization, deflation (root of multiplicity) or pseudo-arclength continuation (fold)` |
+| 1531 | `77dd00de` | `Row` | `Order laws summary` | `bisection 1 (factor 1/2), regula falsi 1 (one-sided), Illinois 1.442, secant 1.618, Brent and IQI up to 1.839, TOMS 748 efficiency 1.6686, Newton 2, Halley 3, Householder d+1, Aberth 3, Jenkins-Traub 2.618, Ostrowski 4, Broyden superlinear, Anderson multisecant superlinear, Picard linear with ratio abs(g')` |
+| 1532 | `087a0bea` | `Row` | `Cost per iteration summary` | `Newton dense system O(n**3) factor plus O(n**2) solve, Broyden O(n**2), limited-memory Broyden O(m*n), JFNK O(k_GMRES*cost(F)), Aberth O(n**2) (O(n log n) with fast summation), companion QR O(n**2) to O(n**3), Groebner F5 exponential in d_reg` |
+| 1533 | `10ad7d53` | `Row` | `Failure atlas of scalar solvers` | `Newton: flat start, oscillating cycle (x**3 - 2*x + 2 from 0 cycles between 0 and 1), cusp; secant: f_k = f_(k-1); regula falsi: one-sided stall; Brent: slow only through bisection steps but terminates; interval Newton: extended division by an interval holding zero; Halley: 2*f'**2 = f*f''; Steffensen: large abs(f)` |
+| 1534 | `249a35fa` | `Row` | `Newton cycle example` | `f(x) = x**3 - 2*x + 2 with x_0 = 0 gives x_1 = 1, x_2 = 0, ... a period-2 cycle (exact in rational arithmetic); the damped or bracketed version converges to the root -1.7693` |
+| 1535 | `24bf24eb` | `Row` | `Failure atlas of systems solvers` | `Newton: singular J at the solution (linear convergence) or at an intermediate iterate (huge step); Broyden: loss of rank in the update (restart); Anderson: rank-deficient residual history; LM: mu stuck high at saddle; homotopy: path to infinity or singular endpoint (use endgame), JFNK: nonsmooth F, missing preconditioner` |
+| 1536 | `7458b36c` | `Row` | `Failure atlas of linear solvers` | `LU: large growth factor, zero pivot at singularity (rcond check); CG: indefinite or non-symmetric A; GMRES(m): stagnation for non-normal matrices, restart length too small; BiCGSTAB: breakdown when omega near 0; ILU: unstable triangular solves, negative pivots; AMG: anisotropy, indefiniteness; refinement: cond*u_low >= 1` |
+| 1537 | `e7984802` | `Row` | `Test-set protocol for a solver choice` | `run the candidate solvers on (a) the problem with the data perturbed by 1e-10 relative, (b) a different start or shifted bracket, (c) in higher precision; if the answers agree to the claimed digits adopt the result, else report the conditioning` |
+| 1538 | `24aef2de` | `Row` | `Two-method verification` | `compare a root from Newton with an independent bracketing or interval enclosure; for polynomials compare Aberth roots with companion eigenvalues, and check sum and product of roots (Vieta) against the coefficients to within n*eps` |
+| 1539 | `29cd7c0a` | `Row` | `Interval-certified results` | `return [lo,hi] with a proof (interval Newton contraction, Krawczyk, Rump verification, Sturm count equal to the number of isolating intervals); width reaches about 2*eps*abs(root) for well-conditioned simple roots and eps**(1/m) for multiplicity m` |
+| 1540 | `ae02761e` | `Row` | `Floating-point guard digits for solvers` | `evaluate the residual in double-double or compensated arithmetic (u**2) while iterating in double; the converged root then has error about cond*u**2 + u not cond*u; costs about 11 to 20 times a plain evaluation only for the residual` |
+| 1541 | `e274b254` | `Row` | `Termination on the backward error for linear systems` | `stop an iterative solver when norm(r) <= tol*(norm(A)*norm(x) + norm(b)) (normwise backward error) rather than relative residual norm(r)/norm(b), which can be too strict or too weak when norm(A)*norm(x) >> norm(b)` |
+| 1542 | `610f96f1` | `Row` | `Preconditioner selection diagnostic` | `SPD: try IC(0) or AMG, observe CG iterations about sqrt(kappa); non-symmetric: ILUT(p=30, tau=1e-4) plus GMRES(30); if iterations exceed 3*sqrt(n) escalate to multigrid or a direct factor; if the setup memory exceeds 20 times nnz(A) use a sparse approximate inverse or polynomial preconditioner` |
+| 1543 | `38a104bb` | `Row` | `Precision-escalation ladder` | `single, double, double-double (u about 1e-32), quad-double (1e-64), arbitrary precision with interval tracking; escalate when the condition estimate says cond*u > 0.1 or when two precisions disagree in the leading digits` |
 
 
 # 17. REGENERATION
