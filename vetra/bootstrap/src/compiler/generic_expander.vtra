@@ -1,0 +1,616 @@
+# PART generic_expander
+# LEVEL L0
+# OWNER bootstrap-generics
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,generic_table
+# PROVIDES gx_*
+# generic_expander.vtra : the monomorphizer of language level 7 (spec/level_seven_generics.md). It runs once over the token region after the units
+# are merged and before the declarations are parsed: the templates (generic_table) are cut out of the stream, every use of a template (`Name[args]`
+# in a type or an expression, `name[args](..)` and `name(..)` for a generic function) is replaced by an identifier that names the instance, and
+# the instances are appended as ordinary declarations made from a copy of the template tokens with the arguments substituted for the parameters.
+# The rest of the compiler sees only a stream without generics. A stream without a template is left unchanged (no byte of the output differs).
+# An argument that is a type is a token sequence in its expanded form, so `Pair[Option[int64]]` first becomes `Pair[Option__int64]`.
+
+$buf[uint8:GX_FRAME_TOTAL] gx_frames;
+$buf[uint8:GX_SCRATCH_BYTES] gx_scratch;
+
+# gx_fget(i) -> word i of the frame of the range being scanned; gx_fset(i, val) stores it.
+$fn:"gx_fget"(int64 i) -> int64 {
+    $ret load_i64(gx_frames + gt_get(GXS_LEVEL) * GX_FRAME_BYTES + i * 8);
+}
+
+$fn:"gx_fset"(int64 i, int64 val) -> int64 {
+    store_i64(gx_frames + gt_get(GXS_LEVEL) * GX_FRAME_BYTES + i * 8, val);
+    $ret val;
+}
+
+# gx_emit(rec) -> the address of the copy of the token record appended to the destination region; gx_cursor() -> the next free record address.
+$fn:"gx_emit"(int64 rec) -> int64 {
+    $var: int64 dst <- ar_alloc(gt_get(GXS_DEST), TOK_BYTES);
+    sr_copy(dst, rec, TOK_BYTES);
+    $ret dst;
+}
+
+$fn:"gx_cursor"() -> int64 {
+    $var: int64 reg <- gt_get(GXS_DEST);
+    $ret ar_at(reg, ar_used(reg));
+}
+
+# gx_env_add(hash, first, last) -> 0; a local name with the type written in the token records first .. last.
+$fn:"gx_env_add"(int64 hash, int64 first, int64 last) -> int64 {
+    $var: int64 n <- gt_get(GXS_ENVN);
+    $var: int64 at <- 0;
+    $if (n >= GX_ENV_MAX) {
+        $ret 0;
+    }
+    at <- gt_get(GXS_ENV) + n * 24;
+    store_i64(at, hash);
+    store_i64(at + 8, first);
+    store_i64(at + 16, last);
+    gt_put(GXS_ENVN, n + 1);
+    $ret 0;
+}
+
+# gx_env_find(hash) -> the address of the newest environment entry with the name hash, or 0.
+$fn:"gx_env_find"(int64 hash) -> int64 {
+    $var: int64 n <- gt_get(GXS_ENVN);
+    $var: int64 at <- 0;
+    $while (n > 0) {
+        n <- n - 1;
+        at <- gt_get(GXS_ENV) + n * 24;
+        $if (load_i64(at) == hash) {
+            $ret at;
+        }
+    }
+    $ret 0;
+}
+
+# gx_extent(p, to) -> the address after the type that starts at record p (`&`s, then a name with an optional bracket group, or a slice
+# bracket group), or p when no type starts there.
+$fn:"gx_extent"(int64 p, int64 to) -> int64 {
+    $var: int64 q <- p;
+    $while (q < to && gt_kind(q) == TK_OP_AMP) {
+        q <- q + TOK_BYTES;
+    }
+    $if (q >= to) {
+        $ret p;
+    }
+    $if (gt_kind(q) == TK_OP_LBRACK) {
+        $ret gt_balanced(q);
+    }
+    $if (gt_kind(q) != TK_IDENT) {
+        $ret p;
+    }
+    q <- q + TOK_BYTES;
+    $if (q < to && gt_kind(q) == TK_OP_LBRACK) {
+        q <- gt_balanced(q);
+    }
+    $ret q;
+}
+
+# gx_next_arg(p, end) -> the address of the comma that ends the argument starting at p, or end.
+$fn:"gx_next_arg"(int64 p, int64 end) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (p < end) {
+        kind <- gt_kind(p);
+        $if (kind == TK_OP_COMMA && depth == 0) {
+            $ret p;
+        }
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        p <- p + TOK_BYTES;
+    }
+    $ret end;
+}
+
+# gx_same(a, b, count) -> 1 when the two runs of count token records have equal kinds and values.
+$fn:"gx_same"(int64 a, int64 b, int64 count) -> int64 {
+    $var: int64 at <- 0;
+    $while (at < count) {
+        $if (gt_kind(a + at * TOK_BYTES) != gt_kind(b + at * TOK_BYTES) || gt_val(a + at * TOK_BYTES) != gt_val(b + at * TOK_BYTES)) {
+            $ret 0;
+        }
+        at <- at + 1;
+    }
+    $ret 1;
+}
+
+# gx_set_type(first, last) -> 1; the result of gx_expr_type.
+$fn:"gx_set_type"(int64 first, int64 last) -> int64 {
+    gt_put(GXS_TYS, first);
+    gt_put(GXS_TYE, last);
+    $ret 1;
+}
+
+# gx_ref_type(env) -> 1; the type `&` followed by the type of the environment entry, built in the scratch (0 when it does not fit).
+$fn:"gx_ref_type"(int64 env, int64 amp) -> int64 {
+    $var: int64 cnt <- (load_i64(env + 16) - load_i64(env + 8)) // TOK_BYTES;
+    $if (cnt + 1 > GX_SCRATCH_RECS - 1) {
+        $ret 0;
+    }
+    sr_copy(gx_scratch, amp, TOK_BYTES);
+    sr_copy(gx_scratch + TOK_BYTES, load_i64(env + 8), cnt * TOK_BYTES);
+    $ret gx_set_type(gx_scratch, gx_scratch + (cnt + 1) * TOK_BYTES);
+}
+
+# gx_expr_type(first, last) -> 1 and the type of the simple expression in the output records first .. last in GXS_TYS and GXS_TYE; else 0.
+# Simple: an integer, string, boolean or float literal, a negated integer literal, a local name of known type, `&` and such a name, or
+# anything ending in a cast `as T`.
+$fn:"gx_expr_type"(int64 first, int64 last) -> int64 {
+    $var: int64 n <- (last - first) // TOK_BYTES;
+    $var: int64 kind <- gt_kind(first);
+    $var: int64 env <- 0;
+    $var: int64 depth <- 0;
+    $var: int64 cast <- 0;
+    $var: int64 at <- first;
+    $if (n == 1) {
+        $if (kind == TK_INT) { $ret gx_set_type(gt_canned(GC_INT), gt_canned(GC_INT) + TOK_BYTES); }
+        $if (kind == TK_STR) { $ret gx_set_type(gt_canned(GC_STR), gt_canned(GC_STR) + TOK_BYTES); }
+        $if (kind == TK_KW_TRUE || kind == TK_KW_FALSE) { $ret gx_set_type(gt_canned(GC_BOOL), gt_canned(GC_BOOL) + TOK_BYTES); }
+        $if (kind == TK_FLOAT) { $ret gx_set_type(gt_canned(GC_FLOAT), gt_canned(GC_FLOAT) + TOK_BYTES); }
+        $if (kind == TK_IDENT) {
+            env <- gx_env_find(gt_val(first));
+            $if (env != 0) { $ret gx_set_type(load_i64(env + 8), load_i64(env + 16)); }
+        }
+        $ret 0;
+    }
+    $if (n == 2 && kind == TK_OP_MINUS && gt_kind(first + TOK_BYTES) == TK_INT) {
+        $ret gx_set_type(gt_canned(GC_INT), gt_canned(GC_INT) + TOK_BYTES);
+    }
+    $if (n == 2 && kind == TK_OP_AMP && gt_kind(first + TOK_BYTES) == TK_IDENT) {
+        env <- gx_env_find(gt_val(first + TOK_BYTES));
+        $if (env != 0) { $ret gx_ref_type(env, first); }
+        $ret 0;
+    }
+    $while (at < last) {
+        kind <- gt_kind(at);
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) { depth <- depth + 1; }
+        $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) { depth <- depth - 1; }
+        $if (kind == TK_KW_AS && depth == 0) { cast <- at; }
+        at <- at + TOK_BYTES;
+    }
+    $if (cast != 0 && cast + TOK_BYTES < last) {
+        $ret gx_set_type(cast + TOK_BYTES, last);
+    }
+    $ret 0;
+}
+
+# gx_unify(t, ps, pe, as, ae) -> 1 when the parameter type in the template records ps .. pe matches the argument type in the records as .. ae,
+# binding every parameter of template t on the way (a type parameter takes one whole type, a constant parameter one token); a type parameter that
+# is bound twice must get the same tokens. A use of another generic type in the parameter type matches the arguments of the instance the argument
+# names (`Option[T]` against `Option__int64`).
+$fn:"gx_unify"(int64 t, int64 ps, int64 pe, int64 as, int64 ae) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 ext <- 0;
+    $var: int64 other <- 0;
+    $var: int64 inst <- 0;
+    $var: int64 close <- 0;
+    $var: int64 qs <- 0;
+    $var: int64 qe <- 0;
+    $var: int64 num <- 0;
+    $var: int64 cnt <- 0;
+    $while (ps < pe) {
+        $if (as >= ae) { $ret 0; }
+        k <- -1;
+        other <- -1;
+        $if (gt_kind(ps) == TK_IDENT) {
+            k <- gt_param(t, gt_val(ps));
+            other <- gt_find(gt_val(ps));
+        }
+        $if (k >= 0) {
+            $if (gt_tget(t, 17 + k * 2) != 0) {
+                ext <- as + TOK_BYTES;
+            } $else {
+                ext <- gx_extent(as, ae);
+            }
+            $if (ext == as) { $ret 0; }
+            cnt <- gt_bget(k * 2 + 1);
+            $if (cnt != 0) {
+                $if (cnt != (ext - as) // TOK_BYTES || gx_same(gt_bget(k * 2), as, cnt) == 0) { $ret 0; }
+            } $else {
+                gt_bset(k * 2, as);
+                gt_bset(k * 2 + 1, (ext - as) // TOK_BYTES);
+            }
+            ps <- ps + TOK_BYTES;
+            as <- ext;
+        } $else $if (other >= 0 && gt_tget(other, 0) != GK_FN && gt_kind(ps + TOK_BYTES) == TK_OP_LBRACK) {
+            $if (gt_kind(as) != TK_IDENT) { $ret 0; }
+            inst <- gt_by_name(gt_val(as), other);
+            $if (inst < 0) { $ret 0; }
+            close <- gt_balanced(ps + TOK_BYTES) - TOK_BYTES;
+            qs <- ps + 2 * TOK_BYTES;
+            num <- 0;
+            $while (qs < close) {
+                qe <- gx_next_arg(qs, close);
+                $if (num >= gt_iget(inst, 6)) { $ret 0; }
+                cnt <- gt_iget(inst, 9 + num * 2);
+                $if (gx_unify(t, qs, qe, gt_iget(inst, 8 + num * 2), gt_iget(inst, 8 + num * 2) + cnt * TOK_BYTES) == 0) { $ret 0; }
+                num <- num + 1;
+                qs <- qe;
+                $if (gt_kind(qs) == TK_OP_COMMA) { qs <- qs + TOK_BYTES; }
+            }
+            ps <- close + TOK_BYTES;
+            as <- as + TOK_BYTES;
+        } $else {
+            $if (gt_kind(ps) != gt_kind(as) || gt_val(ps) != gt_val(as)) { $ret 0; }
+            ps <- ps + TOK_BYTES;
+            as <- as + TOK_BYTES;
+        }
+    }
+    $ret as == ae;
+}
+
+# gx_bind_arg(t, p, pe, a, ae, pass) -> 0 on a conflict, else 1; binds the parameters of the parameter type p .. pe from the argument a .. ae. An
+# integer literal for a bare type parameter is flexible: pass 0 leaves it, pass 1 gives int64 to a parameter that is still unbound.
+$fn:"gx_bind_arg"(int64 t, int64 p, int64 pe, int64 a, int64 ae, int64 pass) -> int64 {
+    $var: int64 lit <- 0;
+    $var: int64 bare <- 0;
+    $if ((ae - a == TOK_BYTES && gt_kind(a) == TK_INT) || (ae - a == 2 * TOK_BYTES && gt_kind(a) == TK_OP_MINUS && gt_kind(a + TOK_BYTES) == TK_INT)) {
+        lit <- 1;
+    }
+    $if (pe - p == TOK_BYTES && gt_kind(p) == TK_IDENT && gt_param(t, gt_val(p)) >= 0) {
+        bare <- 1;
+    }
+    $if (bare != 0 && lit != 0) {
+        $if (pass == 0 || gt_bget(gt_param(t, gt_val(p)) * 2 + 1) != 0) {
+            $ret 1;
+        }
+    } $else $if (pass == 1) {
+        $ret 1;
+    }
+    $if (gx_expr_type(a, ae) == 0) {
+        $ret 1;
+    }
+    $ret gx_unify(t, p, pe, gt_get(GXS_TYS), gt_get(GXS_TYE));
+}
+
+# gx_infer(t, place, first, last) -> 0; the call of the generic function t whose name token is the output record place has its arguments in the
+# output records first .. last: bind the parameters from the types of the arguments, request the instance and put its name into place.
+$fn:"gx_infer"(int64 t, int64 place, int64 first, int64 last) -> int64 {
+    $var: int64 n <- gt_tget(t, 4);
+    $var: int64 p <- 0;
+    $var: int64 pe <- 0;
+    $var: int64 a <- 0;
+    $var: int64 ae <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 pass <- 0;
+    $var: int64 inst <- 0;
+    $while (idx < n * 2) {
+        gt_bset(idx, 0);
+        idx <- idx + 1;
+    }
+    $while (pass < 2) {
+        p <- gt_tget(t, 8);
+        a <- first;
+        $if (gt_kind(p) != TK_OP_LPAREN) { gt_fail(MSG_GENERIC_INFER, place); }
+        p <- p + TOK_BYTES;
+        $while (gt_kind(p) != TK_OP_RPAREN) {
+            pe <- gx_extent(p, gt_tget(t, 6));
+            $if (pe == p || gt_kind(pe) != TK_IDENT) { gt_fail(MSG_GENERIC_INFER, place); }
+            $if (a < last) {
+                ae <- gx_next_arg(a, last);
+                $if (gx_bind_arg(t, p, pe, a, ae, pass) == 0) { gt_fail(MSG_GENERIC_CONFLICT, place); }
+                a <- ae;
+                $if (gt_kind(a) == TK_OP_COMMA) { a <- a + TOK_BYTES; }
+            }
+            p <- pe + TOK_BYTES;
+            $if (gt_kind(p) == TK_OP_COMMA) { p <- p + TOK_BYTES; }
+        }
+        pass <- pass + 1;
+    }
+    idx <- 0;
+    $while (idx < n) {
+        $if (gt_bget(idx * 2 + 1) == 0) { gt_fail(MSG_GENERIC_INFER, place); }
+        idx <- idx + 1;
+    }
+    inst <- gt_request(t, n, place);
+    gt_name_ident(place, place, inst);
+    $ret 0;
+}
+
+# gx_arg(first, last, slot) -> 0; expands the argument tokens first .. last (a type or constant of an explicit argument list) and binds the
+# result, copied to the permanent region, to the parameter slot.
+$fn:"gx_arg"(int64 first, int64 last, int64 slot) -> int64 {
+    $var: int64 dest <- gt_get(GXS_DEST);
+    $var: int64 mark <- ar_used(RG_TMP);
+    $var: int64 cnt <- 0;
+    $var: int64 copy <- 0;
+    gt_put(GXS_DEST, RG_TMP);
+    gx_range(first, last);
+    gt_put(GXS_DEST, dest);
+    cnt <- (ar_used(RG_TMP) - mark) // TOK_BYTES;
+    copy <- ar_alloc(RG_PERM, cnt * TOK_BYTES + 8);
+    sr_copy(copy, ar_at(RG_TMP, mark), cnt * TOK_BYTES);
+    ar_rewind(RG_TMP, mark);
+    gt_bset(slot * 2, copy);
+    gt_bset(slot * 2 + 1, cnt);
+    $ret 0;
+}
+
+# gx_instance(t, open, rec) -> the instance of template t for the explicit arguments in the bracket group that opens at open; rec is the name token.
+$fn:"gx_instance"(int64 t, int64 open, int64 rec) -> int64 {
+    $var: int64 end <- gt_balanced(open) - TOK_BYTES;
+    $var: int64 qs <- open + TOK_BYTES;
+    $var: int64 qe <- 0;
+    $var: int64 num <- 0;
+    $while (qs < end) {
+        $if (num >= GX_PARAM_MAX) { gt_fail(MSG_GENERIC_ARITY, rec); }
+        qe <- gx_next_arg(qs, end);
+        gx_arg(qs, qe, num);
+        num <- num + 1;
+        qs <- qe;
+        $if (gt_kind(qs) == TK_OP_COMMA) { qs <- qs + TOK_BYTES; }
+    }
+    $ret gt_request(t, num, rec);
+}
+
+# gx_push(place, t, level) -> 0; a call of generic function t whose name is the output record place waits for the closing parenthesis.
+$fn:"gx_push"(int64 place, int64 t, int64 level) -> int64 {
+    $var: int64 top <- gt_get(GXS_PTOP);
+    $var: int64 at <- gt_get(GXS_PSTACK) + top * 32;
+    $if (top >= GX_PENDING_MAX) { gt_fail(MSG_GENERIC_RECURSION, place); }
+    store_i64(at, place);
+    store_i64(at + 8, t);
+    store_i64(at + 16, level);
+    store_i64(at + 24, 0);
+    gt_put(GXS_PTOP, top + 1);
+    $ret 0;
+}
+
+# gx_open_call(paren) -> 0; the opening parenthesis of the waiting call was emitted: its arguments start at the cursor.
+$fn:"gx_open_call"(int64 paren) -> int64 {
+    $var: int64 top <- gt_get(GXS_PTOP);
+    $var: int64 at <- gt_get(GXS_PSTACK) + (top - 1) * 32;
+    $if (top > gx_fget(GF_PBASE) && load_i64(at + 24) == 0 && load_i64(at + 16) == paren) {
+        store_i64(at + 24, gx_cursor());
+    }
+    $ret 0;
+}
+
+# gx_close_call(paren) -> 0; at a closing parenthesis (not yet emitted) finishes the waiting call that it closes.
+$fn:"gx_close_call"(int64 paren) -> int64 {
+    $var: int64 top <- gt_get(GXS_PTOP);
+    $var: int64 at <- gt_get(GXS_PSTACK) + (top - 1) * 32;
+    $if (top > gx_fget(GF_PBASE) && load_i64(at + 24) != 0 && load_i64(at + 16) == paren) {
+        gt_put(GXS_PTOP, top - 1);
+        gx_infer(load_i64(at + 8), load_i64(at), load_i64(at + 24), gx_cursor());
+    }
+    $ret 0;
+}
+
+# gx_slot() -> the scratch record that holds a synthesized name token before it is emitted (the last record of the scratch).
+$fn:"gx_slot"() -> int64 {
+    $ret gx_scratch + (GX_SCRATCH_RECS - 1) * TOK_BYTES;
+}
+
+# gx_ident(p, to) -> the address after the tokens handled for the identifier at p: the name of a template followed by a bracket group is
+# replaced by the instance name, a generic function followed by an opening parenthesis waits for its arguments; any other identifier is copied.
+$fn:"gx_ident"(int64 p, int64 to) -> int64 {
+    $var: int64 t <- gt_find(gt_val(p));
+    $var: int64 next <- gt_kind(p + TOK_BYTES);
+    $var: int64 inst <- 0;
+    $if (t < 0 || gx_fget(GF_LAST) == TK_OP_DOT || p + TOK_BYTES >= to) {
+        gx_emit(p);
+        $ret p + TOK_BYTES;
+    }
+    $if (gt_get(GXS_SELF) != 0 && gt_iget(gt_get(GXS_SELF) - 1, 0) == t && gt_tget(t, 0) != GK_FN && next != TK_OP_LBRACK) {
+        gt_name_ident(gx_slot(), p, gt_get(GXS_SELF) - 1);
+        gx_emit(gx_slot());
+        $ret p + TOK_BYTES;
+    }
+    $if (next == TK_OP_LBRACK) {
+        inst <- gx_instance(t, p + TOK_BYTES, p);
+        gt_name_ident(gx_slot(), p, inst);
+        gx_emit(gx_slot());
+        $ret gt_balanced(p + TOK_BYTES);
+    }
+    $if (next == TK_OP_LPAREN && gt_tget(t, 0) == GK_FN && lv_on_seven(FT_GENERICINFER) != 0) {
+        gx_push(gx_emit(p), t, gx_fget(GF_PAREN) + 1);
+        $ret p + TOK_BYTES;
+    }
+    gx_emit(p);
+    $ret p + TOK_BYTES;
+}
+
+# gx_param(first, to) -> 0; a parameter type may start at first: remember where its tokens will start in the output.
+$fn:"gx_param"(int64 first, int64 to) -> int64 {
+    $var: int64 end <- gx_extent(first, to);
+    $if (end != first) {
+        gx_fset(GF_PENDSTART, gx_cursor());
+        gx_fset(GF_PENDEND, end);
+    }
+    $ret 0;
+}
+
+# gx_brackets(kind) -> 0; counts the bracket and brace nesting of an emitted token and ends the header of a function at its body.
+$fn:"gx_brackets"(int64 kind) -> int64 {
+    $if (kind == TK_OP_LBRACK) {
+        gx_fset(GF_BRK, gx_fget(GF_BRK) + 1);
+    }
+    $if (kind == TK_OP_RBRACK) {
+        gx_fset(GF_BRK, gx_fget(GF_BRK) - 1);
+    }
+    $if (kind == TK_OP_LBRACE) {
+        $if (gx_fget(GF_BRACE) == 0) {
+            gx_fset(GF_HDR, 0);
+        }
+        gx_fset(GF_BRACE, gx_fget(GF_BRACE) + 1);
+    }
+    $if (kind == TK_OP_RBRACE) {
+        gx_fset(GF_BRACE, gx_fget(GF_BRACE) - 1);
+    }
+    $ret 0;
+}
+
+# gx_punct(p, to, kind) -> the address after the token at p (copied to the output) with the bookkeeping of parentheses, function headers and
+# declarations of locals (`$var: Type name`, parameters `Type name`), whose types are kept for the inference of calls.
+$fn:"gx_punct"(int64 p, int64 to, int64 kind) -> int64 {
+    $var: int64 next <- p + TOK_BYTES;
+    $var: int64 paren <- gx_fget(GF_PAREN);
+    $if (kind == TK_OP_RPAREN) {
+        gx_close_call(paren);
+        gx_fset(GF_PAREN, paren - 1);
+    }
+    gx_emit(p);
+    gx_brackets(kind);
+    $if (kind == TK_OP_LPAREN) {
+        gx_fset(GF_PAREN, paren + 1);
+        gx_open_call(paren + 1);
+        $if (gx_fget(GF_HDR) != 0 && paren == 0) {
+            gx_param(next, to);
+        }
+    }
+    $if (kind == TK_OP_COMMA && gx_fget(GF_HDR) != 0 && paren == 1 && gx_fget(GF_BRK) == 0) {
+        gx_param(next, to);
+    }
+    $if (kind == TK_KW_FN && gx_fget(GF_BRACE) == 0) {
+        gx_fset(GF_HDR, 1);
+        gt_put(GXS_ENVN, 0);
+    }
+    $if (kind == TK_KW_VAR && next < to && gt_kind(next) == TK_OP_COLON) {
+        gx_emit(next);
+        next <- next + TOK_BYTES;
+        gx_param(next, to);
+    }
+    $ret next;
+}
+
+# gx_pend_close(p) -> 0; the token at p ends a remembered type: when it is a name, the local has that type from here on.
+$fn:"gx_pend_close"(int64 p) -> int64 {
+    $if (gt_kind(p) == TK_IDENT) {
+        gx_env_add(gt_val(p), gx_fget(GF_PENDSTART), gx_cursor());
+    }
+    gx_fset(GF_PENDEND, 0);
+    $ret 0;
+}
+
+# gx_range(from, to) -> 0; copies the token records from .. to (an end the caller chose) to the destination region with every generic use
+# replaced; template declarations are left out. Each nesting of a range (the arguments of a generic use) has its own frame.
+$fn:"gx_range"(int64 from, int64 to) -> int64 {
+    $var: int64 p <- from;
+    $var: int64 kind <- 0;
+    $var: int64 skip <- 0;
+    $var: int64 level <- gt_get(GXS_LEVEL) + 1;
+    $var: int64 base <- gt_get(GXS_PTOP);
+    $if (level >= GX_LEVEL_MAX) {
+        gt_fail(MSG_GENERIC_RECURSION, from);
+    }
+    gt_put(GXS_LEVEL, level);
+    sr_set(gx_frames + level * GX_FRAME_BYTES, 0, GX_FRAME_BYTES);
+    gx_fset(GF_PBASE, base);
+    $while (p < to) {
+        kind <- gt_kind(p);
+        $if (gx_fget(GF_PENDEND) == p) {
+            gx_pend_close(p);
+        }
+        skip <- 0;
+        $if (gx_fget(GF_BRACE) == 0 && (kind == TK_KW_FN || kind == TK_KW_STRUCT || kind == TK_KW_ENUM)) {
+            skip <- gt_skip(p);
+        }
+        $if (skip != 0) {
+            p <- skip;
+        } $else $if (kind == TK_IDENT) {
+            p <- gx_ident(p, to);
+        } $else {
+            p <- gx_punct(p, to, kind);
+        }
+        gx_fset(GF_LAST, kind);
+    }
+    gt_put(GXS_PTOP, base);
+    gt_put(GXS_LEVEL, level - 1);
+    $ret 0;
+}
+
+# gx_copy_arg(n, k) -> 0; emits the tokens of the argument k of instance n.
+$fn:"gx_copy_arg"(int64 n, int64 k) -> int64 {
+    $var: int64 tok <- gt_iget(n, 8 + k * 2);
+    $var: int64 cnt <- gt_iget(n, 9 + k * 2);
+    $var: int64 at <- 0;
+    $while (at < cnt) {
+        gx_emit(tok + at * TOK_BYTES);
+        at <- at + 1;
+    }
+    $ret 0;
+}
+
+# gx_lang_end(q) -> the address after the marker `@lang(...)` that starts at q, or q when the tokens there are not that marker.
+$fn:"gx_lang_end"(int64 q) -> int64 {
+    $if (gt_kind(q) == TK_OP_AT && gt_kind(q + TOK_BYTES) == TK_IDENT && gt_kind(q + 2 * TOK_BYTES) == TK_OP_LPAREN
+        && sr_eq_slice(gt_text(q + TOK_BYTES), gt_tlen(q + TOK_BYTES), "lang", 4) != 0) {
+        $ret gt_balanced(q + 2 * TOK_BYTES);
+    }
+    $ret q;
+}
+
+# gx_expand(n) -> 0; appends instance n to the output: the template tokens with the name replaced by the mangled name, the parameter list left out,
+# the prelude marker of an enum removed and every use of a parameter replaced by its argument, then scanned like any other range (a use of a
+# template inside it makes further instances).
+$fn:"gx_expand"(int64 n) -> int64 {
+    $var: int64 t <- gt_iget(n, 0);
+    $var: int64 q <- gt_tget(t, 5);
+    $var: int64 end <- gt_tget(t, 6);
+    $var: int64 name <- gt_tget(t, 9);
+    $var: int64 mark <- ar_used(RG_TMP);
+    $var: int64 k <- 0;
+    $var: int64 jump <- 0;
+    gt_put(GXS_DEST, RG_TMP);
+    $while (q < end) {
+        k <- -1;
+        jump <- gx_lang_end(q);
+        $if (gt_kind(q) == TK_IDENT) {
+            k <- gt_param(t, gt_val(q));
+        }
+        $if (q == name) {
+            $if (gt_tget(t, 0) == GK_FN) {
+                gt_name_str(gx_slot(), q, n);
+            } $else {
+                gt_name_ident(gx_slot(), q, n);
+            }
+            gx_emit(gx_slot());
+            q <- q + TOK_BYTES;
+        } $else $if (q == name + TOK_BYTES) {
+            q <- gt_tget(t, 8);
+        } $else $if (jump != q && gt_tget(t, 0) == GK_ENUM) {
+            q <- jump;
+        } $else $if (k >= 0) {
+            gx_copy_arg(n, k);
+            q <- q + TOK_BYTES;
+        } $else {
+            gx_emit(q);
+            q <- q + TOK_BYTES;
+        }
+    }
+    gt_put(GXS_DEST, RG_TOK);
+    gt_put(GXS_DEPTH, gt_iget(n, 5));
+    gt_put(GXS_SELF, n + 1);
+    gx_range(ar_at(RG_TMP, mark), ar_at(RG_TMP, ar_used(RG_TMP)));
+    gt_put(GXS_SELF, 0);
+    ar_rewind(RG_TMP, mark);
+    $ret 0;
+}
+
+# gx_run() -> 0; the pass over the token region of the unit: with at least one template, a new token run (the stream without templates, the
+# instances, the end-of-file record) is appended and becomes the unit.
+$fn:"gx_run"() -> int64 {
+    $var: int64 first <- ar_at(RG_TOK, st_get(SL_LX_UFIRST) * TOK_BYTES);
+    $var: int64 last <- first + (st_get(SL_LX_UCOUNT) - 1) * TOK_BYTES;
+    $var: int64 start <- 0;
+    gt_init();
+    $if (gt_collect(first, last) == 0) {
+        $ret 0;
+    }
+    start <- ar_used(RG_TOK) // TOK_BYTES;
+    gx_range(first, last);
+    $while (gt_get(GXS_QHEAD) < gt_get(GXS_ICOUNT)) {
+        gx_expand(gt_get(GXS_QHEAD));
+        gt_put(GXS_QHEAD, gt_get(GXS_QHEAD) + 1);
+    }
+    gx_emit(last);
+    st_set(SL_LX_UFIRST, start);
+    st_set(SL_LX_UCOUNT, ar_used(RG_TOK) // TOK_BYTES - start);
+    $ret 0;
+}

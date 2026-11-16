@@ -102,10 +102,14 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `float_types` | `fl_` | 6 | the front end of language level 6: `float32` and `float64`, the flexible literal type, operator typing, the store and cast rules, the literal node, the intrinsics `sqrt` and `fabs` (`LADDER_INTERFACES_H.md`) |
 | `float_templates` | `fe_` | 6 | the byte rows of level 6 (SSE2 scalar sequences), generated from `spec/ladder_templates_h.table` |
 | `float_walker` | `fw_` | 6 | the code of the float nodes: literals, operators, comparisons, conversions, intrinsics; a float is a bit pattern in rax |
+| `generic_table` | `gt_` | 7 | the tables of language level 7: templates, instances with deterministic mangled names, token helpers (contract `LADDER_INTERFACES_I.md`) |
+| `generic_expander` | `gx_` | 7 | the monomorphizer: one pass over the token region that cuts out the templates, names the instances of every use, infers simple calls and appends the instances |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
+
+`--lang 7` and `$lang: 7;` select level 7, generics (`LADDER_INTERFACES_I.md`; the three features `F7.01` .. `F7.03` `generics genericinfer constgenerics` take the feature bits 47 to 49; the parts `generic_table` and `generic_expander`, called by the driver).
 
 `--lang 6` and `$lang: 6;` select level 6, floating-point numbers (`LADDER_INTERFACES_H.md`; the three features `F6.01` .. `F6.03` `floats floatconv floatmath` take the feature bits 44 to 46; the parts `float_types`, `float_templates`, `float_walker`, `xl_float` in `lexer_extensions`).
 

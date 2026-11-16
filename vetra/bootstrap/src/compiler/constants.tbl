@@ -381,8 +381,17 @@ MSG_FLOAT_SLASH 245
 MSG_FLOAT_LITERAL_RANGE 246
 MSG_FLOAT_LITERAL_MALFORMED 247
 MSG_FLOAT_OPERAND 248
+MSG_GENERIC_PARAMETERS 249
+MSG_GENERIC_CONSTRAINT 250
+MSG_GENERIC_DEFAULT 251
+MSG_GENERIC_CONST_OFF 252
+MSG_GENERIC_DUPLICATE 253
+MSG_GENERIC_ARITY 254
+MSG_GENERIC_INFER 255
+MSG_GENERIC_CONFLICT 256
+MSG_GENERIC_RECURSION 257
 @end
-MSG_COUNT 248
+MSG_COUNT 257
 # ==== section messages end
 
 # ==== section lexer begin
@@ -865,7 +874,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 6                       # highest language level this compiler implements
+LV_MAX 7                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -879,7 +888,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 140737488355326    # feature bits 1 .. 46
+LV_ALL_FEATURES 1125899906842622    # feature bits 1 .. 49
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -1665,3 +1674,73 @@ FL_POW_STEP 18                 # the largest power of ten that is an integer reg
 CH_SMALL_E 101
 CH_BIG_E 69
 # ==== section floats end
+# ==== section generics begin
+# (owner: generics author; the shared values below are written from LADDER_INTERFACES_I.md section 2)
+@group generic_features
+FT_GENERICS 47
+FT_GENERICINFER 48
+FT_CONSTGENERICS 49
+@end
+@group generic_kinds
+GK_FN 1                        # template kinds: a generic function, struct, enum
+GK_STRUCT 2
+GK_ENUM 3
+@end
+GX_TEMPLATE_MAX 256            # templates of one program
+GX_TEMPLATE_WORDS 32           # words of one template record
+GX_INSTANCE_MAX 2048           # instances of one program (the limit of the total)
+GX_INSTANCE_WORDS 24           # words of one instance record
+GX_DEPTH_MAX 64                # instance depth: an instance requested while expanding an instance of depth n has depth n + 1
+GX_PARAM_MAX 8                 # parameters of one template
+GX_ENV_MAX 512                 # local names with a known type in one function
+GX_PENDING_MAX 64              # calls waiting for their arguments (nesting of generic calls)
+GX_LEVEL_MAX 200               # nesting of ranges (arguments of arguments)
+GX_FRAME_WORDS 8               # words of one range frame
+GX_NAME_KEEP 44                # bytes of a mangled name kept before the hash suffix
+GX_NAME_BYTES 512              # scratch for a mangled name
+GX_SCRATCH_RECS 16             # token records of the scratch type
+GX_PRIME 1099511628211         # the 64 bit FNV prime, used to combine words of an instance key
+GX_STATE_WORDS 64
+GX_STATE_BYTES 512             # GX_STATE_WORDS * 8
+GX_BIND_BYTES 128              # two words per parameter
+GX_FRAME_BYTES 64              # GX_FRAME_WORDS * 8
+GX_BIND_TOTAL 25728            # (GX_LEVEL_MAX + 1) * GX_BIND_BYTES: one set of bindings per nesting level
+GX_FRAME_TOTAL 12864           # (GX_LEVEL_MAX + 1) * GX_FRAME_BYTES
+GX_SCRATCH_BYTES 512           # GX_SCRATCH_RECS * 32
+@group generic_state_slots
+GXS_TCOUNT 0                   # templates found
+GXS_ICOUNT 1                   # instances so far
+GXS_QHEAD 2                    # next instance to expand
+GXS_DEPTH 3                    # depth of the instance being expanded (0 for the main stream)
+GXS_DEST 4                     # region that receives emitted tokens
+GXS_TEMPL 5                    # address of the template table
+GXS_INST 6                     # address of the instance table
+GXS_ENVN 7                     # names in the environment
+GXS_ENV 8                      # address of the environment (hash, type start, type end)
+GXS_PSTACK 9                   # address of the pending call stack
+GXS_PTOP 10                    # entries on the pending call stack
+GXS_LEVEL 11                   # nesting level of gx_range
+GXS_NAMELEN 12                 # bytes in the mangled name scratch
+GXS_TYS 13                     # result of gx_expr_type: first token record
+GXS_TYE 14                     # result of gx_expr_type: end
+GXS_CANNED 15                  # address of the four canned type tokens
+GXS_BASE 16                    # address the text offsets count from
+GXS_SELF 17                    # the instance being expanded plus one (0 in the main stream): the bare name of its struct or enum means it
+@end
+@group generic_frame_slots
+GF_PAREN 0
+GF_BRK 1
+GF_BRACE 2
+GF_HDR 3
+GF_PENDEND 4
+GF_PENDSTART 5
+GF_PBASE 6
+GF_LAST 7
+@end
+@group generic_canned
+GC_INT 0
+GC_STR 1
+GC_BOOL 2
+GC_FLOAT 3
+@end
+# ==== section generics end

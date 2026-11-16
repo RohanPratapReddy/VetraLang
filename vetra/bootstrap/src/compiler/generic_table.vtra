@@ -1,0 +1,519 @@
+# PART generic_table
+# LEVEL L0
+# OWNER bootstrap-generics
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader
+# PROVIDES gt_*
+# generic_table.vtra : the tables of language level 7 (generics, spec/level_seven_generics.md): the templates found in the token stream (a generic
+# `$fn`, `$struct` or `$enum` whose name is followed by a bracketed parameter list), the instances (one per template and distinct argument token
+# sequence, with a deterministic mangled name) and the helpers on token records. The templates are token ranges; an instance is made later by
+# generic_expander, which substitutes the arguments for the parameters in a copy of the range. Token records are 32 bytes (TOK_*); a token
+# synthesized here carries the line and unit of a token of the program.
+
+$buf[uint8:GX_STATE_BYTES] gt_state;
+$buf[uint8:GX_BIND_TOTAL] gt_bind;
+$buf[uint8:GX_NAME_BYTES] gt_name;
+
+# gt_get(slot) -> the state word; gt_put(slot, val) -> val after storing it.
+$fn:"gt_get"(int64 slot) -> int64 {
+    $ret load_i64(gt_state + slot * 8);
+}
+
+$fn:"gt_put"(int64 slot, int64 val) -> int64 {
+    store_i64(gt_state + slot * 8, val);
+    $ret val;
+}
+
+# token record accessors
+$fn:"gt_kind"(int64 rec) -> int64 {
+    $ret load_i64(rec) & KIND_MASK;
+}
+
+$fn:"gt_val"(int64 rec) -> int64 {
+    $ret load_i64(rec + TOK_W2);
+}
+
+$fn:"gt_line"(int64 rec) -> int64 {
+    $ret load_i64(rec + TOK_W1) & LINE_MASK;
+}
+
+# gt_text(rec) -> address of the name bytes of an identifier or the decoded bytes of a string; gt_tlen(rec) -> their number.
+$fn:"gt_text"(int64 rec) -> int64 {
+    $if (gt_kind(rec) == TK_STR) {
+        $ret ar_at(RG_STR, load_i64(rec + TOK_W2)) + STR_HEAD;
+    }
+    $ret gt_get(GXS_BASE) + (load_i64(rec + TOK_W3) & TEXT_MASK);
+}
+
+$fn:"gt_tlen"(int64 rec) -> int64 {
+    $if (gt_kind(rec) == TK_STR) {
+        $ret load_i64(ar_at(RG_STR, load_i64(rec + TOK_W2)));
+    }
+    $ret load_i64(rec + TOK_W3) >&s TOK_SHIFT;
+}
+
+# gt_fail(id, rec) -> never returns; the message at the line of the token (and in the source of its unit).
+$fn:"gt_fail"(int64 id, int64 rec) -> int64 {
+    un_sync(rec);
+    $ret dg_fail_id(id, gt_line(rec));
+}
+
+# gt_dup(text, len) -> the address of a NUL terminated copy in the source region (the text offsets of identifiers count from its start).
+$fn:"gt_dup"(int64 text, int64 len) -> int64 {
+    $var: int64 copy <- ar_alloc(RG_SRC, len + 1);
+    sr_copy(copy, text, len);
+    store_u8(copy + len, 0);
+    $ret copy;
+}
+
+# gt_ident(dst, ref, text, len) -> dst; writes an identifier token at dst with the line and unit of the token ref (the first line when 0).
+$fn:"gt_ident"(int64 dst, int64 ref, int64 text, int64 len) -> int64 {
+    $var: int64 where <- 1;
+    $if (ref != 0) {
+        where <- load_i64(ref + TOK_W1);
+    }
+    store_i64(dst, TK_IDENT);
+    store_i64(dst + TOK_W1, where);
+    store_i64(dst + TOK_W2, hs_fnv(text, len));
+    store_i64(dst + TOK_W3, (text - gt_get(GXS_BASE)) | (len <&s TOK_SHIFT));
+    $ret dst;
+}
+
+# gt_canned(which) -> address of the token record that spells int64, str, bool or float64 (the types of literals).
+$fn:"gt_canned"(int64 which) -> int64 {
+    $ret gt_get(GXS_CANNED) + which * TOK_BYTES;
+}
+
+# gt_init() -> 0; the tables of one run, in the permanent region.
+$fn:"gt_init"() -> int64 {
+    $var: int64 can <- 0;
+    sr_set(gt_state, 0, GX_STATE_BYTES);
+    gt_put(GXS_BASE, st_get(SL_UN_BASE));
+    gt_put(GXS_TEMPL, ar_alloc(RG_PERM, GX_TEMPLATE_MAX * GX_TEMPLATE_WORDS * 8));
+    gt_put(GXS_INST, ar_alloc(RG_PERM, GX_INSTANCE_MAX * GX_INSTANCE_WORDS * 8));
+    gt_put(GXS_ENV, ar_alloc(RG_PERM, GX_ENV_MAX * 24));
+    gt_put(GXS_PSTACK, ar_alloc(RG_PERM, GX_PENDING_MAX * 32));
+    gt_put(GXS_DEST, RG_TOK);
+    can <- gt_put(GXS_CANNED, ar_alloc(RG_PERM, 4 * TOK_BYTES));
+    gt_ident(can, 0, gt_dup("int64", 5), 5);
+    gt_ident(can + TOK_BYTES, 0, gt_dup("str", 3), 3);
+    gt_ident(can + 2 * TOK_BYTES, 0, gt_dup("bool", 4), 4);
+    gt_ident(can + 3 * TOK_BYTES, 0, gt_dup("float64", 7), 7);
+    $ret 0;
+}
+
+# gt_tget(t, i) -> word i of template t; gt_tset(t, i, val) stores it.
+$fn:"gt_tget"(int64 t, int64 i) -> int64 {
+    $ret load_i64(gt_get(GXS_TEMPL) + (t * GX_TEMPLATE_WORDS + i) * 8);
+}
+
+$fn:"gt_tset"(int64 t, int64 i, int64 val) -> int64 {
+    store_i64(gt_get(GXS_TEMPL) + (t * GX_TEMPLATE_WORDS + i) * 8, val);
+    $ret val;
+}
+
+# gt_iget(n, i) -> word i of instance n; gt_iset(n, i, val) stores it.
+$fn:"gt_iget"(int64 n, int64 i) -> int64 {
+    $ret load_i64(gt_get(GXS_INST) + (n * GX_INSTANCE_WORDS + i) * 8);
+}
+
+$fn:"gt_iset"(int64 n, int64 i, int64 val) -> int64 {
+    store_i64(gt_get(GXS_INST) + (n * GX_INSTANCE_WORDS + i) * 8, val);
+    $ret val;
+}
+
+# gt_bget(i) -> word i of the argument bindings (two words per parameter: first token record, token count); gt_bset stores it.
+$fn:"gt_bget"(int64 i) -> int64 {
+    $ret load_i64(gt_bind + gt_get(GXS_LEVEL) * GX_BIND_BYTES + i * 8);
+}
+
+$fn:"gt_bset"(int64 i, int64 val) -> int64 {
+    store_i64(gt_bind + gt_get(GXS_LEVEL) * GX_BIND_BYTES + i * 8, val);
+    $ret val;
+}
+
+# gt_int_name(rec) -> 1 when the identifier names an integer type (the types of a constant generic parameter).
+$fn:"gt_int_name"(int64 rec) -> int64 {
+    $var: int64 text <- gt_text(rec);
+    $var: int64 len <- gt_tlen(rec);
+    $if (sr_eq_slice(text, len, "int8", 4) != 0 || sr_eq_slice(text, len, "int16", 5) != 0 || sr_eq_slice(text, len, "int32", 5) != 0) {
+        $ret 1;
+    }
+    $if (sr_eq_slice(text, len, "int64", 5) != 0 || sr_eq_slice(text, len, "uint8", 5) != 0 || sr_eq_slice(text, len, "uint16", 6) != 0) {
+        $ret 1;
+    }
+    $ret sr_eq_slice(text, len, "uint32", 6) != 0 || sr_eq_slice(text, len, "uint64", 6) != 0 || sr_eq_slice(text, len, "usize", 5) != 0
+        || sr_eq_slice(text, len, "isize", 5) != 0;
+}
+
+# gt_balanced(q) -> the address after the bracket, parenthesis or brace group that opens at q (the end-of-file record when unbalanced).
+$fn:"gt_balanced"(int64 q) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $while (1) {
+        kind <- gt_kind(q);
+        $if (kind == TK_EOF) {
+            $ret q;
+        }
+        $if (kind == TK_OP_LPAREN || kind == TK_OP_LBRACK || kind == TK_OP_LBRACE) {
+            depth <- depth + 1;
+        }
+        $if (kind == TK_OP_RPAREN || kind == TK_OP_RBRACK || kind == TK_OP_RBRACE) {
+            depth <- depth - 1;
+        }
+        q <- q + TOK_BYTES;
+        $if (depth <= 0) {
+            $ret q;
+        }
+    }
+    $ret q;
+}
+
+# gt_params(t, open) -> the address after the closing bracket of the parameter list of template t that opens at open: `[T, N: usize]`.
+$fn:"gt_params"(int64 t, int64 open) -> int64 {
+    $var: int64 p <- open + TOK_BYTES;
+    $var: int64 n <- 0;
+    $var: int64 isconst <- 0;
+    $while (gt_kind(p) != TK_OP_RBRACK) {
+        $if (gt_kind(p) != TK_IDENT || n >= GX_PARAM_MAX) {
+            gt_fail(MSG_GENERIC_PARAMETERS, p);
+        }
+        isconst <- 0;
+        gt_tset(t, 16 + n * 2, gt_val(p));
+        p <- p + TOK_BYTES;
+        $if (gt_kind(p) == TK_OP_COLON) {
+            p <- p + TOK_BYTES;
+            $if (gt_kind(p) != TK_IDENT) {
+                gt_fail(MSG_GENERIC_PARAMETERS, p);
+            }
+            $if (gt_int_name(p) == 0) {
+                gt_fail(MSG_GENERIC_CONSTRAINT, p);
+            }
+            $if (lv_on_seven(FT_CONSTGENERICS) == 0) {
+                gt_fail(MSG_GENERIC_CONST_OFF, p);
+            }
+            isconst <- 1;
+            p <- p + TOK_BYTES;
+        } $else $if (gt_kind(p) == TK_OP_ASSIGN) {
+            gt_fail(MSG_GENERIC_DEFAULT, p);
+        }
+        gt_tset(t, 17 + n * 2, isconst);
+        n <- n + 1;
+        $if (gt_kind(p) == TK_OP_COMMA) {
+            p <- p + TOK_BYTES;
+        } $else $if (gt_kind(p) != TK_OP_RBRACK) {
+            gt_fail(MSG_GENERIC_PARAMETERS, p);
+        }
+    }
+    $if (n == 0) {
+        gt_fail(MSG_GENERIC_PARAMETERS, p);
+    }
+    gt_tset(t, 4, n);
+    $ret p + TOK_BYTES;
+}
+
+# gt_find(hash) -> the template with the name hash, or -1.
+$fn:"gt_find"(int64 hash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- gt_get(GXS_TCOUNT);
+    $while (idx < count) {
+        $if (gt_tget(idx, 1) == hash) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# gt_param(t, hash) -> the index of the parameter of template t with the name hash, or -1.
+$fn:"gt_param"(int64 t, int64 hash) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- gt_tget(t, 4);
+    $while (idx < count) {
+        $if (gt_tget(t, 16 + idx * 2) == hash) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# gt_declare(p, kind) -> the address after the template that starts at the keyword record p ($fn "name"[...] or $struct / $enum Name[...]).
+$fn:"gt_declare"(int64 p, int64 kind) -> int64 {
+    $var: int64 t <- gt_get(GXS_TCOUNT);
+    $var: int64 name <- p + 2 * TOK_BYTES;
+    $var: int64 hash <- 0;
+    $var: int64 q <- 0;
+    $if (t >= GX_TEMPLATE_MAX) {
+        gt_fail(MSG_GENERIC_RECURSION, p);
+    }
+    hash <- hs_fnv(gt_text(name), gt_tlen(name));
+    $if (gt_find(hash) >= 0) {
+        gt_fail(MSG_GENERIC_DUPLICATE, name);
+    }
+    gt_tset(t, 0, kind);
+    gt_tset(t, 1, hash);
+    gt_tset(t, 2, gt_text(name));
+    gt_tset(t, 3, gt_tlen(name));
+    gt_tset(t, 5, p);
+    gt_tset(t, 7, gt_line(p));
+    gt_tset(t, 9, name);
+    q <- gt_params(t, name + TOK_BYTES);
+    gt_tset(t, 8, q);
+    $while (gt_kind(q) != TK_OP_LBRACE) {
+        $if (gt_kind(q) == TK_EOF) {
+            gt_fail(MSG_GENERIC_PARAMETERS, p);
+        }
+        q <- q + TOK_BYTES;
+    }
+    q <- gt_balanced(q);
+    gt_tset(t, 6, q);
+    gt_put(GXS_TCOUNT, t + 1);
+    $ret q;
+}
+
+# gt_collect(first, last) -> the number of templates; scans the top level of the token records first .. last (the end-of-file record).
+$fn:"gt_collect"(int64 first, int64 last) -> int64 {
+    $var: int64 p <- first;
+    $var: int64 depth <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 want <- 0;
+    $while (p < last) {
+        kind <- gt_kind(p);
+        want <- TK_IDENT;
+        $if (kind == TK_KW_FN) {
+            want <- TK_STR;
+        }
+        $if (depth == 0 && (kind == TK_KW_FN || kind == TK_KW_STRUCT || kind == TK_KW_ENUM) && gt_kind(p + TOK_BYTES) == TK_OP_COLON
+            && gt_kind(p + 2 * TOK_BYTES) == want && gt_kind(p + 3 * TOK_BYTES) == TK_OP_LBRACK) {
+            $if (kind == TK_KW_FN) {
+                p <- gt_declare(p, GK_FN);
+            } $else $if (kind == TK_KW_STRUCT) {
+                p <- gt_declare(p, GK_STRUCT);
+            } $else {
+                p <- gt_declare(p, GK_ENUM);
+            }
+        } $else {
+            $if (kind == TK_OP_LBRACE) {
+                depth <- depth + 1;
+            }
+            $if (kind == TK_OP_RBRACE) {
+                depth <- depth - 1;
+            }
+            p <- p + TOK_BYTES;
+        }
+    }
+    $ret gt_get(GXS_TCOUNT);
+}
+
+# gt_skip(p) -> the address after the template that starts at record p, or 0 when no template starts there.
+$fn:"gt_skip"(int64 p) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- gt_get(GXS_TCOUNT);
+    $while (idx < count) {
+        $if (gt_tget(idx, 5) == p) {
+            $ret gt_tget(idx, 6);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# gt_key(t, nargs) -> the hash of an instance key: the template and every token (kind and value) of every bound argument.
+$fn:"gt_key"(int64 t, int64 nargs) -> int64 {
+    $var: int64 hash <- 0xCBF29CE484222325;
+    $var: int64 idx <- 0;
+    $var: int64 tok <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 at <- 0;
+    hash <- (hash ^ t) * GX_PRIME;
+    $while (idx < nargs) {
+        tok <- gt_bget(idx * 2);
+        cnt <- gt_bget(idx * 2 + 1);
+        at <- 0;
+        $while (at < cnt) {
+            hash <- (hash ^ gt_kind(tok + at * TOK_BYTES)) * GX_PRIME;
+            hash <- (hash ^ gt_val(tok + at * TOK_BYTES)) * GX_PRIME;
+            at <- at + 1;
+        }
+        hash <- (hash ^ 4096) * GX_PRIME;
+        idx <- idx + 1;
+    }
+    $ret hash;
+}
+
+# gt_same(n, t, nargs) -> 1 when instance n of template t has exactly the bound arguments.
+$fn:"gt_same"(int64 n, int64 t, int64 nargs) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 at <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 mine <- 0;
+    $var: int64 other <- 0;
+    $if (gt_iget(n, 0) != t) {
+        $ret 0;
+    }
+    $while (idx < nargs) {
+        cnt <- gt_bget(idx * 2 + 1);
+        $if (gt_iget(n, 9 + idx * 2) != cnt) {
+            $ret 0;
+        }
+        mine <- gt_iget(n, 8 + idx * 2);
+        other <- gt_bget(idx * 2);
+        at <- 0;
+        $while (at < cnt) {
+            $if (gt_kind(mine + at * TOK_BYTES) != gt_kind(other + at * TOK_BYTES) || gt_val(mine + at * TOK_BYTES) != gt_val(other + at * TOK_BYTES)) {
+                $ret 0;
+            }
+            at <- at + 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 1;
+}
+
+# gt_put_text(text, len) -> 0; appends bytes to the mangled name scratch (nothing once it is nearly full).
+$fn:"gt_put_text"(int64 text, int64 len) -> int64 {
+    $var: int64 at <- gt_get(GXS_NAMELEN);
+    $if (at + len + 2 > GX_NAME_BYTES) {
+        $ret 0;
+    }
+    sr_copy(gt_name + at, text, len);
+    gt_put(GXS_NAMELEN, at + len);
+    $ret 0;
+}
+
+# gt_mangle_token(rec) -> 0; appends the word of one argument token: an identifier's name, an integer in decimal, or a word for the punctuation.
+$fn:"gt_mangle_token"(int64 rec) -> int64 {
+    $var: int64 kind <- gt_kind(rec);
+    $var: int64 at <- gt_get(GXS_NAMELEN);
+    $if (kind == TK_IDENT) {
+        $ret gt_put_text(gt_text(rec), gt_tlen(rec));
+    }
+    $if (kind == TK_INT) {
+        $if (at + 24 < GX_NAME_BYTES) {
+            gt_put(GXS_NAMELEN, at + sr_fmt_u64(gt_val(rec), gt_name + at));
+        }
+        $ret 0;
+    }
+    $if (kind == TK_OP_AMP) {
+        $ret gt_put_text("ref", 3);
+    }
+    $if (kind == TK_OP_LBRACK) {
+        $ret gt_put_text("of", 2);
+    }
+    $if (kind == TK_OP_RBRACK) {
+        $ret gt_put_text("end", 3);
+    }
+    $if (kind == TK_OP_COLON) {
+        $ret gt_put_text("by", 2);
+    }
+    $if (kind == TK_OP_COMMA) {
+        $ret gt_put_text("and", 3);
+    }
+    $ret gt_put_text("x", 1);
+}
+
+# gt_mangle(t, nargs, key) -> the length of the mangled name in the scratch: the template name, then "__" and the words of each argument
+# joined by "_" (arguments separated by "__"); a name longer than GX_NAME_KEEP is cut and gets "_" and eight hex digits of the key.
+$fn:"gt_mangle"(int64 t, int64 nargs, int64 key) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 at <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 tok <- 0;
+    gt_put(GXS_NAMELEN, 0);
+    gt_put_text(gt_tget(t, 2), gt_tget(t, 3));
+    $while (idx < nargs) {
+        gt_put_text("__", 2);
+        tok <- gt_bget(idx * 2);
+        cnt <- gt_bget(idx * 2 + 1);
+        at <- 0;
+        $while (at < cnt) {
+            $if (at != 0) {
+                gt_put_text("_", 1);
+            }
+            gt_mangle_token(tok + at * TOK_BYTES);
+            at <- at + 1;
+        }
+        idx <- idx + 1;
+    }
+    $if (gt_get(GXS_NAMELEN) > GX_NAME_KEEP) {
+        gt_put(GXS_NAMELEN, GX_NAME_KEEP);
+        gt_put_text("_", 1);
+        at <- gt_get(GXS_NAMELEN);
+        sr_fmt_hex(key & 0xFFFFFFFF, gt_name + at, 8);
+        gt_put(GXS_NAMELEN, at + 8);
+    }
+    $ret gt_get(GXS_NAMELEN);
+}
+
+# gt_request(t, nargs, rec) -> the instance of template t for the arguments bound in gt_bind, made when it does not exist (the arguments are
+# copied to the permanent region). rec is the token that asks, for the diagnostic of the limits.
+$fn:"gt_request"(int64 t, int64 nargs, int64 rec) -> int64 {
+    $var: int64 key <- gt_key(t, nargs);
+    $var: int64 idx <- 0;
+    $var: int64 count <- gt_get(GXS_ICOUNT);
+    $var: int64 len <- 0;
+    $var: int64 copy <- 0;
+    $var: int64 cnt <- 0;
+    $if (nargs != gt_tget(t, 4)) {
+        gt_fail(MSG_GENERIC_ARITY, rec);
+    }
+    $while (idx < count) {
+        $if (gt_iget(idx, 1) == key && gt_same(idx, t, nargs) != 0) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $if (count >= GX_INSTANCE_MAX || gt_get(GXS_DEPTH) + 1 > GX_DEPTH_MAX) {
+        gt_fail(MSG_GENERIC_RECURSION, rec);
+    }
+    len <- gt_mangle(t, nargs, key);
+    gt_iset(count, 0, t);
+    gt_iset(count, 1, key);
+    gt_iset(count, 2, gt_dup(gt_name, len));
+    gt_iset(count, 3, len);
+    gt_iset(count, 4, hs_fnv(gt_iget(count, 2), len));
+    gt_iset(count, 5, gt_get(GXS_DEPTH) + 1);
+    gt_iset(count, 6, nargs);
+    idx <- 0;
+    $while (idx < nargs) {
+        cnt <- gt_bget(idx * 2 + 1);
+        copy <- ar_alloc(RG_PERM, cnt * TOK_BYTES + 8);
+        sr_copy(copy, gt_bget(idx * 2), cnt * TOK_BYTES);
+        gt_iset(count, 8 + idx * 2, copy);
+        gt_iset(count, 9 + idx * 2, cnt);
+        idx <- idx + 1;
+    }
+    gt_put(GXS_ICOUNT, count + 1);
+    $ret count;
+}
+
+# gt_by_name(hash, t) -> the instance of template t whose mangled name has the hash, or -1.
+$fn:"gt_by_name"(int64 hash, int64 t) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 count <- gt_get(GXS_ICOUNT);
+    $while (idx < count) {
+        $if (gt_iget(idx, 4) == hash && gt_iget(idx, 0) == t) {
+            $ret idx;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# gt_name_ident(dst, ref, n) -> dst; an identifier token that names instance n; gt_name_str the string token of a function instance.
+$fn:"gt_name_ident"(int64 dst, int64 ref, int64 n) -> int64 {
+    $ret gt_ident(dst, ref, gt_iget(n, 2), gt_iget(n, 3));
+}
+
+$fn:"gt_name_str"(int64 dst, int64 ref, int64 n) -> int64 {
+    $var: int64 len <- gt_iget(n, 3);
+    $var: int64 entry <- ar_alloc(RG_STR, STR_HEAD + len + 1);
+    store_i64(entry, len);
+    sr_copy(entry + STR_HEAD, gt_iget(n, 2), len);
+    store_u8(entry + STR_HEAD + len, 0);
+    store_i64(dst, load_i64(ref));
+    store_i64(dst + TOK_W1, load_i64(ref + TOK_W1));
+    store_i64(dst + TOK_W2, entry - ar_base(RG_STR));
+    store_i64(dst + TOK_W3, load_i64(ref + TOK_W3));
+    $ret dst;
+}
