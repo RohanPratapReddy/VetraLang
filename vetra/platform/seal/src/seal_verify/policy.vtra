@@ -1,0 +1,33 @@
+$lang: 4;
+# policy.vtra : the inputs and the result record of the pipeline.
+#   SealPolicy: scopes_needed (bits of the scopes the load needs), min_suite, now (unix seconds), features_supported (VBF required_features bits the local
+#               lowering implements), runtime (packed major.minor.patch of this runtime).
+#   SealReport: check (the V number of the first failure, 0 on success), code (the SealError), gate (0 none, 1 G1 open: V1 to V8, 2 public checks V1 to V10 done, 3 G2 open: key opened and committed, V11 and V12, 4 G3 open: V13 and V14),
+#               container_id and key_id where known, plain_len of the opened payload.
+$struct: SealPolicy {
+    uint64 scopes_needed;
+    uint64 min_suite;
+    uint64 now;
+    uint64 features_supported;
+    uint64 runtime;
+}
+$struct: SealReport {
+    uint64 check;
+    uint64 code;
+    uint64 gate;
+    uint64 plain_len;
+    uint64 pub_off;
+    Arr[uint8:16] container_id;
+    Arr[uint8:16] key_id;
+}
+$fn:"seal_report_init"(&SealReport r) {
+    $var: uint64 i <- 0;
+    r.check <- 0; r.code <- 0; r.gate <- 0; r.plain_len <- 0; r.pub_off <- 0;
+    $while (i < 16) { r.container_id[i] <- 0; r.key_id[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"seal_fail"(&SealReport r, uint64 check, int64 code) -> int64 {
+    r.check <- check;
+    r.code <- code as uint64;
+    $ret code;
+}

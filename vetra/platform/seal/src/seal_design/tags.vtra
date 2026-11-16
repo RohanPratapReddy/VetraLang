@@ -1,0 +1,17 @@
+$lang: 4;
+# tags.vtra : domain separation tags of docs/platform/seal/2 section 8.1. Every function writes the tag at offset at of dst and returns the offset
+# after it. Tags that prefix a message end with a zero byte.
+$import: $sl::seal_design::bytes;
+
+$fn:"seal_tag_nul"(&[uint8] dst, uint64 at, str s) -> uint64 {
+    $var: uint64 p <- seal_put_str(dst, at, s);
+    dst[p] <- 0;
+    $ret p + 1;
+}
+$fn:"seal_tag_manifest"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_tag_nul(dst, at, "vetra-seal/v1/manifest"); }
+$fn:"seal_tag_keyid"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_tag_nul(dst, at, "vetra-seal/v1/keyid"); }
+$fn:"seal_tag_segment"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_tag_nul(dst, at, "vetra-seal/v1/seg"); }
+$fn:"seal_tag_wrap_info"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_tag_nul(dst, at, "vetra-seal/v1/wrap"); }
+$fn:"seal_tag_wrap_aad"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_tag_nul(dst, at, "vetra-seal/v1/wrapaad"); }
+$fn:"seal_tag_section_info"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_put_str(dst, at, "vetra-seal/v1/section"); }
+$fn:"seal_tag_commit_info"(&[uint8] dst, uint64 at) -> uint64 { $ret seal_put_str(dst, at, "vetra-seal/v1/commit"); }

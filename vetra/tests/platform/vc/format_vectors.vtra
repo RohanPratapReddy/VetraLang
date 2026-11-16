@@ -1,0 +1,121 @@
+$lang: 4;
+# format_vectors : the three certificates of docs/platform/seal/20 sections 2 to 5: parse, re-encode the body from the parsed fields, re-sign with the issuer seed, compare with the document bytes, check key ids,
+# certificate ids and the PEM-like armor of the holder certificate; plus one tampered certificate.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::dh_ecc::edwards;
+$import: $vc::vc_format;
+$import: $vc::vc_errors;
+$import: $fx::fixtures;
+$buf[uint8:1024] fbuf;
+$buf[uint8:1024] bbuf;
+$buf[uint8:1024] obuf;
+$buf[uint8:2048] abuf;
+$buf[uint8:2048] tbuf;
+$buf[uint8:64] sk;
+$buf[uint8:32] pk;
+$buf[uint8:32] seedb;
+$buf[uint8:32] idb;
+$buf[uint8:64] hexb;
+$buf[uint8:600] cmp;
+
+$fn:"hexeq"(&[uint8] got, str want) -> bool {
+    $var: uint64 n <- ck_unhex(want, cmp[0:600]);
+    $if (n != got.len) { $ret false; }
+    $ret vc_eq(got, 0, cmp[0:600], 0, n);
+}
+
+$fn:"chk"(str step, str name, bool good) {
+    tk_str(step);
+    tk_str(" ");
+    tk_check(name, good);
+    $ret;
+}
+
+$fn:"one"(str name, str file_hex, str issuer_seed, str issuer_pub, str subj_kid, str id_hex) {
+    $var: VcCert c;
+    $var: uint64 fl <- ck_unhex(file_hex, fbuf[0:1024]);
+    $var: uint64 n <- 0;
+    $var: uint64 pl <- 256;
+    $var: int64 st <- 0;
+    ck_unhex(issuer_seed, seedb[0:32]);
+    ed25519_keypair(seedb[0:32], sk[0:64], pk[0:32]);
+    chk("pub", name, hexeq(pk[0:32], issuer_pub));
+    st <- vc_parse(fbuf[0:fl], &c);
+    chk("parse", name, st == 0);
+    chk("verify", name, vc_cert_verify(fbuf[0:fl], &c, fbuf[c.issuer_key_off:c.issuer_key_off + 32]) == 0);
+    chk("issuer_is_signer", name, hexeq(fbuf[c.issuer_key_off:c.issuer_key_off + 32], issuer_pub));
+    $if (c.has_path == 1) { pl <- c.path_len; }
+    st <- vc_encode_body(bbuf[0:1024], fbuf[c.serial_off:c.serial_off + 16], fbuf[c.subject_key_off:c.subject_key_off + 32],
+        fbuf[c.subject_name_off:c.subject_name_off + c.subject_name_len], fbuf[c.issuer_key_off:c.issuer_key_off + 32],
+        fbuf[c.issuer_name_off:c.issuer_name_off + c.issuer_name_len], c.not_before, c.not_after, c.scopes,
+        pl, fbuf[c.cons_off:c.cons_off + c.cons_len], &n);
+    chk("body", name, st == 0 && n == c.body_len && vc_eq(bbuf[0:n], 0, fbuf[0:1024], 16, n));
+    st <- vc_cert_sign(bbuf[0:n], sk[0:64], obuf[0:1024], &n);
+    chk("file", name, st == 0 && n == fl && vc_eq(obuf[0:n], 0, fbuf[0:1024], 0, n));
+    vc_key_id(fbuf[c.subject_key_off:c.subject_key_off + 32], idb[0:16]);
+    chk("subject_key_id", name, hexeq(idb[0:16], subj_kid));
+    vc_cert_id(fbuf[0:fl], idb[0:32]);
+    chk("cert_id", name, hexeq(idb[0:32], id_hex));
+    $ret;
+}
+
+$fn:"armor"() {
+    $var: uint64 fl <- ck_unhex(fx_holder_file(), fbuf[0:1024]);
+    $var: uint64 an <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: str b64 <- fx_holder_armor_b64();
+    $var: str hdr <- "-----BEGIN VETRA CERTIFICATE-----\n";
+    vc_armor_encode(fbuf[0:fl], 0, abuf[0:2048], &an);
+    # expected text: header, the base64 of the document in 64 character lines, trailer
+    j <- vc_copy(tbuf[0:2048], 0, hdr, 0, hdr.len);
+    $while (i < b64.len) {
+        tbuf[j] <- b64[i];
+        j += 1;
+        i += 1;
+        $if (i % 64 == 0 || i == b64.len) { tbuf[j] <- 10; j += 1; }
+    }
+    j <- vc_copy(tbuf[0:2048], j, "-----END VETRA CERTIFICATE-----\n", 0, 32);
+    chk("armor", "encode_matches_document", an == j && vc_eq(abuf[0:an], 0, tbuf[0:2048], 0, j));
+    chk("armor", "decode_roundtrip", vc_armor_decode(abuf[0:an], 0, obuf[0:1024], &bn) == 0 && bn == fl && vc_eq(obuf[0:bn], 0, fbuf[0:1024], 0, fl));
+    chk("armor", "wrong_label_refused", vc_armor_decode(abuf[0:an], 1, obuf[0:1024], &bn) == VC_E_MALFORMED);
+    $ret;
+}
+
+$fn:"tampered"() {
+    $var: VcCert c;
+    $var: uint64 fl <- ck_unhex(fx_holder_file(), fbuf[0:1024]);
+    $var: int64 st <- 0;
+    ck_unhex(fx_org_pub(), pk[0:32]);
+    fbuf[fl - 1] <- fbuf[fl - 1] ^ 1;
+    vc_parse(fbuf[0:fl], &c);
+    chk("tamper", "last_signature_byte", vc_cert_verify(fbuf[0:fl], &c, pk[0:32]) == VC_E_SIGNATURE_INVALID);
+    fbuf[fl - 1] <- fbuf[fl - 1] ^ 1;
+    fbuf[100] <- fbuf[100] ^ 1;
+    vc_parse(fbuf[0:fl], &c);
+    chk("tamper", "body_byte", vc_cert_verify(fbuf[0:fl], &c, pk[0:32]) == VC_E_SIGNATURE_INVALID);
+    fbuf[100] <- fbuf[100] ^ 1;
+    vc_parse(fbuf[0:fl], &c);
+    ck_unhex(fx_root_pub(), pk[0:32]);
+    chk("tamper", "wrong_issuer_key", vc_cert_verify(fbuf[0:fl], &c, pk[0:32]) == VC_E_SIGNATURE_INVALID);
+    fbuf[0] <- 0;
+    chk("tamper", "bad_magic", vc_parse(fbuf[0:fl], &c) == VC_E_MALFORMED);
+    fbuf[0] <- 0x56;
+    fbuf[8] <- 2;
+    chk("tamper", "major_two", vc_parse(fbuf[0:fl], &c) == VC_E_UNSUPPORTED_VERSION);
+    fbuf[8] <- 1;
+    chk("tamper", "trailing_byte", vc_parse(fbuf[0:fl - 1], &c) == VC_E_MALFORMED);
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    one("root", fx_root_file(), fx_root_seed(), fx_root_pub(), fx_root_kid(), fx_root_id());
+    one("org", fx_org_file(), fx_root_seed(), fx_root_pub(), fx_org_kid(), fx_org_id());
+    one("holder", fx_holder_file(), fx_org_seed(), fx_org_pub(), fx_holder_kid(), fx_holder_id());
+    armor();
+    tampered();
+    $ret tk_finish();
+}

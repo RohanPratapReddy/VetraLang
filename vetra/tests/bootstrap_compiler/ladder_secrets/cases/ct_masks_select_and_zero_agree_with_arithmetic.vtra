@@ -1,0 +1,22 @@
+$lang: 4;
+$buf[uint8:16] scratch;
+$const_time $fn:"pick"($secret int64 m, int64 a, int64 b) -> int64 {
+    $ret ct_select(m, a, b);
+}
+$fn:"main"() -> int64 {
+    $var: int64 eq <- ct_mask_eq(5, 5);
+    $var: int64 ne <- ct_mask_eq(5, 6);
+    $var: int64 lt <- ct_mask_lt(3, 9);
+    $var: int64 ge <- ct_mask_lt(9, 3);
+    $var: int64 hi <- ct_mask_lt(0 - 1, 1);
+    $var: int64 nz <- ct_mask_nonzero(7);
+    $var: int64 z <- ct_mask_nonzero(0);
+    $var: int64 big <- ct_mask_nonzero(0x8000000000000000);
+    store_u8(scratch + 3, 99);
+    secure_zero(scratch, 16);
+    compiler_barrier();
+    $if (load_u8(scratch + 3) != 0) { $ret 90; }
+    $if (eq != -1 || ne != 0 || lt != -1 || ge != 0 || hi != 0 || nz != -1 || z != 0 || big != -1) { $ret 91; }
+    $if (pick(eq, 11, 22) != 11 || pick(ne, 11, 22) != 22) { $ret 92; }
+    $ret 0;
+}

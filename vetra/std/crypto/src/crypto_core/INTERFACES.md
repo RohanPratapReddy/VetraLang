@@ -1,6 +1,6 @@
 # crypto_core: interfaces and conventions
 
-Facade `../crypto_core.vtra`, parts in this folder. Import `$import: $cr::crypto_core;` (compile with `--root cr=<vetra>/std/crypto/src`). Every part also imports on its own (`$import: $cr::crypto_core::ct;`). Language level of the parts: `$lang: 1;`, the concrete subset (no generics, no traits, no payload enums used), like `std/core/src/hash`. Siblings built on this module: `hash_kdf`, `math_rng` (this wave), `symmetric` and `dh_ecc` (next wave).
+Facade `../crypto_core.vtra`, parts in this folder. Import `$import: $cr::crypto_core;` (compile with `--root cr=<vetra>/std/crypto/src`). Every part also imports on its own (`$import: $cr::crypto_core::ct;`). Language level of the parts: `$lang: 1;` except `ct`, `secret` (and `math_rng` `bignum`, `field`, `chacha_rng`) at `$lang: 4;` (constant time, secrets, `$sys_call`), so every root that imports them is level 4; the concrete subset (no generics, no traits, no payload enums used), like `std/core/src/hash`. Siblings built on this module: `hash_kdf`, `math_rng` (this wave), `symmetric` and `dh_ecc` (next wave).
 
 ## Conventions of the concrete subset
 

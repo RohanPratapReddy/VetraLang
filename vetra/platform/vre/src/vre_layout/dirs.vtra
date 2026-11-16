@@ -1,0 +1,98 @@
+$lang: 2;
+# dirs.vtra : the directory table of an installed runtime (reference layout), path classes, required files and the runtime home discovery order.
+#   path class: 1 immutable after installation, 2 configuration (conf, kept on upgrade when modified), 3 writable state (var)
+$import: ./status;
+$import: ./text;
+
+$const: uint64 VRE_PATH_UNKNOWN <- 0;
+$const: uint64 VRE_PATH_IMMUTABLE <- 1;
+$const: uint64 VRE_PATH_CONFIG <- 2;
+$const: uint64 VRE_PATH_STATE <- 3;
+
+$fn:"vre_dir_count"() -> uint64 { $ret 17; }
+# row: path|class (relative to the runtime home)
+$fn:"vre_dir_row"(uint64 i) -> str {
+    $if (i == 0) { $ret "bin|1"; }
+    $if (i == 1) { $ret "lib|1"; }
+    $if (i == 2) { $ret "lib/std|1"; }
+    $if (i == 3) { $ret "lib/native|1"; }
+    $if (i == 4) { $ret "lib/boot|1"; }
+    $if (i == 5) { $ret "conf|2"; }
+    $if (i == 6) { $ret "conf/policy|2"; }
+    $if (i == 7) { $ret "share|1"; }
+    $if (i == 8) { $ret "legal|1"; }
+    $if (i == 9) { $ret "release|1"; }
+    $if (i == 10) { $ret "runtime.yml|1"; }
+    $if (i == 11) { $ret "release.sums|1"; }
+    $if (i == 12) { $ret "var|3"; }
+    $if (i == 13) { $ret "var/cache|3"; }
+    $if (i == 14) { $ret "var/log|3"; }
+    $if (i == 15) { $ret "var/crash|3"; }
+    $if (i == 16) { $ret "var/run|3"; }
+    $ret "";
+}
+# the class of a relative path: the row with the longest path that equals it or is a parent of it
+$fn:"vre_path_class"(str rel) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 cls <- 0;
+    $var: str p <- rel;
+    $while (i < vre_dir_count()) {
+        p <- vre_field(vre_dir_row(i), 0, 124);
+        $if (rel.len >= p.len && rel[0:p.len] == p && (rel.len == p.len || rel[p.len] == 47) && p.len >= best) {
+            best <- p.len;
+            vre_u64(vre_field(vre_dir_row(i), 1, 124), &cls);
+        }
+        i += 1;
+    }
+    $ret cls;
+}
+$fn:"vre_required_count"() -> uint64 { $ret 9; }
+$fn:"vre_required_row"(uint64 i) -> str {
+    $if (i == 0) { $ret "bin/vre"; }
+    $if (i == 1) { $ret "release"; }
+    $if (i == 2) { $ret "runtime.yml"; }
+    $if (i == 3) { $ret "release.sums"; }
+    $if (i == 4) { $ret "legal/LICENSE"; }
+    $if (i == 5) { $ret "conf/vre.yml"; }
+    $if (i == 6) { $ret "conf/limits.yml"; }
+    $if (i == 7) { $ret "conf/logging.yml"; }
+    $if (i == 8) { $ret "conf/modules.yml"; }
+    $ret "";
+}
+# the files of a tree (one relative path per line): 0 when every required file is there, else the 1 based index of the first missing one
+$fn:"vre_layout_missing"(str files) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: bool hit <- false;
+    $while (i < vre_required_count()) {
+        pos <- 0;
+        hit <- false;
+        $while (pos < files.len) {
+            $if (vre_line(files, pos, &nx) == vre_required_row(i)) { hit <- true; }
+            pos <- nx;
+        }
+        $if (hit == false) { $ret i + 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+# the tree may be read only: no file outside var is written by the runtime, so every writable class must live under var
+$fn:"vre_path_is_writable"(str rel) -> bool {
+    $ret vre_path_class(rel) == VRE_PATH_STATE;
+}
+# runtime home discovery: the validity bits say which candidate holds a valid release file; bit 0 flag, 1 env, 2 exe parent, 3 toolchain current, 4 system.
+# Result: the rank 1..5 of the first valid candidate; an invalid explicit flag does not fall through (rank 0, the caller maps it to the bad flag status).
+$fn:"vre_home_rank"(bool flag_given, uint64 valid) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (flag_given) {
+        $if ((valid & 1) != 0) { $ret 1; }
+        $ret 0;
+    }
+    $while (r < 4) {
+        $if ((valid & (2 <&s r)) != 0) { $ret r + 2; }
+        r += 1;
+    }
+    $ret 0;
+}

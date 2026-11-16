@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -965,6 +965,15 @@ $fn:"mg_text_h"(int64 id) -> ptr {
     $if (id == 224) { $ret "an overloaded function name cannot be used as a value"; }
     $if (id == 225) { $ret "an intrinsic operand must be an integer or a pointer"; }
     $if (id == 226) { $ret "a raw system call takes a number and at most six arguments"; }
+    $if (id == 227) { $ret "a branch condition depends on a secret value"; }
+    $if (id == 228) { $ret "a loop bound depends on a secret value"; }
+    $if (id == 229) { $ret "an array index or slice bound depends on a secret value"; }
+    $if (id == 230) { $ret "a memory address depends on a secret value"; }
+    $if (id == 231) { $ret "division and remainder are variable time and cannot take a secret operand"; }
+    $if (id == 232) { $ret "a shift by a secret amount is variable time"; }
+    $if (id == 233) { $ret "a secret value cannot be passed to a function that is not const_time"; }
+    $if (id == 234) { $ret "a constant time operation takes 64 bit integer or pointer operands"; }
+    $if (id == 235) { $ret "const_time must be followed by a function declaration"; }
     $ret "unknown message";
 }
 
@@ -977,19 +986,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
-    $if (id >= 211 && id <= 226) { $ret mg_text_h(id); }
+    $if (id >= 211 && id <= 235) { $ret mg_text_h(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 226) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 235) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 226;
+    $ret 235;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1422,6 +1431,14 @@ $fn:"lv_on_three"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_four(id) -> 1 when the effective level is at least 4 and the feature id is on; the guard of every hook of language level 4.
+$fn:"lv_on_four"(int64 id) -> int64 {
+    $if (st_get(7) < 4) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -1449,10 +1466,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 38) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38)
+# lv_feature_id(text, len) -> the feature id (1 .. 41) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -1484,7 +1501,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 38) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 4 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 38;
+        }
+        $ret 0;
+    }
+    $while (id <= 41) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -1591,7 +1615,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 3) {
+        $if (num < 0 || num > 4) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -1616,7 +1640,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 549755813886);
+    st_set(320, 4398046511102);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -1777,7 +1801,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 3) {
+    $if (val > 4) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -1923,7 +1947,7 @@ $fn:"tk_continues"(int64 kind) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:672] xk_kwtab;
+$buf[uint8:768] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -1959,11 +1983,17 @@ $fn:"xk_init"() -> int64 {
     xk_add(18, 143, "$enum");
     xk_add(19, 144, "$match");
     xk_add(20, 145, "$sys_call");
+    xk_add(21, 146, "$secret");
+    xk_add(22, 147, "$const_time");
+    xk_add(23, 148, "$declassify");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 146 || kind == 147 || kind == 148) {
+        $ret 4;
+    }
     $if (kind == 145) {
         $ret 3;
     }
@@ -2011,6 +2041,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == 145) {
         $ret 32;
     }
+    $if (kind == 146 || kind == 147 || kind == 148) {
+        $ret 39;
+    }
     $ret 12;
 }
 
@@ -2023,11 +2056,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 21) {
+    $while (idx < 24) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 4) {
+                $if (lv_on_four(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 3) {
@@ -2076,6 +2115,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 143) { $ret "KW_ENUM"; }
     $if (kind == 144) { $ret "KW_MATCH"; }
     $if (kind == 145) { $ret "KW_SYS_CALL"; }
+    $if (kind == 146) { $ret "KW_SECRET"; }
+    $if (kind == 147) { $ret "KW_CONST_TIME"; }
+    $if (kind == 148) { $ret "KW_DECLASSIFY"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -2122,6 +2164,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 143) { $ret "'$enum'"; }
     $if (kind == 144) { $ret "'$match'"; }
     $if (kind == 145) { $ret "'$sys_call'"; }
+    $if (kind == 146) { $ret "'$secret'"; }
+    $if (kind == 147) { $ret "'$const_time'"; }
+    $if (kind == 148) { $ret "'$declassify'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -8924,6 +8969,7 @@ $fn:"ov_address_check"(int64 rec, int64 line) -> int64 {
 # ps_fields(srec) -> 0 when the field list was read to its closing brace (which is consumed), 1 when the walk stopped inside the body.
 $fn:"ps_fields"(int64 srec) -> int64 {
     $var: int64 tw <- 0;
+    $var: int64 secret <- 0;
     $var: int64 fld <- 0;
     $var: int64 line <- 0;
     $while (1) {
@@ -8934,6 +8980,12 @@ $fn:"ps_fields"(int64 srec) -> int64 {
         }
         ag_skip_var();
         line <- tc_line();
+        secret <- 0;
+        $if (tc_kind() == 146) {
+            tc_next();
+            secret <- 1;
+            st_set(2816, 1);
+        }
         tw <- ty_lenient();
         $if (tw == 0 || tc_kind() != 1) {
             $ret 1;
@@ -8943,6 +8995,9 @@ $fn:"ps_fields"(int64 srec) -> int64 {
             $ret 1;
         }
         sm_set(fld, 7, tw);
+        $if (secret != 0) {
+            sm_flag(fld, 2097152);
+        }
         ag_field_note(srec, fld, line);
         tc_next();
         $if (tc_kind() != 93) {
@@ -9053,6 +9108,10 @@ $fn:"ps_params"() -> int64 {
         $ret 0;
     }
     $while (1) {
+        $if (tc_kind() == 146) {
+            tc_next();
+            st_set(2816, 1);
+        }
         tw <- ty_lenient();
         $if (tw == 0 || tc_kind() != 1) { $ret -1; }
         sz_param_note(count, tw);
@@ -9071,6 +9130,8 @@ $fn:"ps_params"() -> int64 {
 # ps_fn(pass) -> 0; the cursor stands on $fn at entry. Pass 1 registers the signature of  $fn:"name"(params) [-> type] {  when it is
 # readable, the name is valid, is no type name and is not registered yet. The body is skipped by the caller's brace matching.
 $fn:"ps_fn"(int64 pass) -> int64 {
+    $var: int64 pend <- st_get(2818);
+    st_set(2818, 0);
     $var: ptr name <- 0;
     $var: int64 len <- 0;
     $var: int64 hash <- 0;
@@ -9104,6 +9165,9 @@ $fn:"ps_fn"(int64 pass) -> int64 {
         $if (rec == 0) { $ret 0; }
     } $else {
         rec <- sm_fn_new(hash, name, len);
+    }
+    $if (pend != 0) {
+        sm_flag(rec, 1048576);
     }
     sm_set(rec, 4, count);
     sm_set(rec, 7, rtype);
@@ -9156,6 +9220,10 @@ $fn:"ps_scan"(int64 pass) -> int64 {
         } $else $if (depth == 0 && (kind == 143 || kind == 142) && ag_prescan(pass) != 0) {
             depth <- 0;
         } $else {
+            $if (kind == 147 && depth == 0) {
+                st_set(2818, 1);
+                st_set(2816, 1);
+            }
             $if (kind == 88) {
                 depth <- depth + 1;
             } $else $if (kind == 89 && depth > 0) {
@@ -9404,7 +9472,7 @@ $fn:"pe_field"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         tc_fail(48);
     }
     tc_next();
-    $ret nd_new_full(6, line, sm_get(fld, 7), sm_get(rec, 2), sm_get(fld, 2), 0);
+    $ret xi_field_node(nd_new_full(6, line, sm_get(fld, 7), sm_get(rec, 2), sm_get(fld, 2), 0), fld);
 }
 
 # pe_args() -> the first argument node of the list  ( [expr {, expr}] )  at the cursor, linked through NF_NEXT; the count is left in
@@ -9454,6 +9522,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         $ret pe_intrinsic(id, line);
     }
     node <- xi_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
+    node <- xi_ct_call(hash, name, len, line);
     $if (node != 0) {
         $ret node;
     }
@@ -9593,6 +9665,9 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     }
     $if (kind == 145) {
         $ret xi_primary(kind, line);
+    }
+    $if (kind == 148) {
+        $ret xi_declassify(kind, line);
     }
     $if (lv_on(6) == 0) {
         $ret 0;
@@ -11215,6 +11290,7 @@ $fn:"pt_var"() -> int64 {
     $var: ptr name <- 0;
     $var: int64 len <- 0;
     $var: int64 init <- 0;
+    $var: int64 secret <- 0;
     $var: int64 rec <- 0;
     tc_next();
     tc_expect(94);
@@ -11222,6 +11298,7 @@ $fn:"pt_var"() -> int64 {
     $if (rec != 0) {
         $ret rec;
     }
+    secret <- xi_qual();
     tw <- ty_parse();
     $if (ty_kind(tw) == 6) {
         tc_fail(56);
@@ -11249,6 +11326,7 @@ $fn:"pt_var"() -> int64 {
         st_add(524, mt_slots(tw));
     }
     sm_set(rec, 7, tw);
+    xi_mark_record(rec, secret);
     tc_expect(93);
     $ret nd_new_full(20, line, tw, sm_get(rec, 2), init, 0);
 }
@@ -12006,7 +12084,7 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
         tc_next();
         tw <- sm_get(fld, 7);
         off <- sm_get(fld, 2);
-        left <- nd_new_full(6, line, tw, slot, off, 0);
+        left <- xi_field_node(nd_new_full(6, line, tw, slot, off, 0), fld);
     } $else {
         left <- nd_new_full(4, line, tw, slot, 0, 0);
     }
@@ -13310,6 +13388,10 @@ $fn:"pd_next"() -> int64 {
         $ret 0;
     }
     st_add(532, 1);
+    $if (kind == 147) {
+        xi_attribute();
+        kind <- tc_kind();
+    }
     $if (kind == 16) {
         pd_struct();
         $ret 1;
@@ -13351,6 +13433,7 @@ $fn:"pd_struct"() -> int64 {
     $var: int64 index <- 0;
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
+    $var: int64 secret <- 0;
     tc_next();
     tc_expect(94);
     $if (tc_kind() != 1) {
@@ -13373,6 +13456,7 @@ $fn:"pd_struct"() -> int64 {
     tc_expect(88);
     $while (tc_kind() != 89) {
         ad_field_prefix();
+        secret <- xi_qual();
         xb_type_line();
         tw <- ty_parse();
         $if (ty_kind(tw) == 6) {
@@ -13391,6 +13475,7 @@ $fn:"pd_struct"() -> int64 {
             tc_fail(19);
         }
         sm_set(fld, 7, tw);
+        xi_field_mark(fld, secret);
         index <- index + 1;
         tc_next();
         tc_expect(93);
@@ -13517,12 +13602,14 @@ $fn:"pd_params"() -> int64 {
     $var: int64 count <- 0;
     $var: int64 tw <- 0;
     $var: int64 node <- 0;
+    $var: int64 secret <- 0;
     $var: int64 rec <- 0;
     $if (tc_kind() != 87) {
         $while (1) {
             $if (count >= xd_param_limit()) {
                 tc_fail(xd_param_message());
             }
+            secret <- xi_qual();
             xb_type_line();
             tw <- ty_parse();
             $if (ty_kind(tw) == 6) {
@@ -13538,6 +13625,7 @@ $fn:"pd_params"() -> int64 {
             rec <- sm_local_insert(5, tc_value(), tc_ptr(), tc_len());
             sm_set(rec, 2, xb_param_slot(count, tw));
             sm_set(rec, 7, tw);
+            xi_mark_record(rec, secret);
             node <- nd_new_full(31, tc_line(), tw, sm_get(rec, 2), 0, 0);
             $if (head == 0) {
                 head <- node;
@@ -13591,7 +13679,7 @@ $fn:"pd_fn_name_ok"(ptr name, int64 len) -> int64 {
     $if (sm_fname_valid(name, len) == 0) {
         tc_fail(27);
     }
-    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0) {
+    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0 || xi_ct_reserved(name, len) != 0) {
         tc_fail(28);
     }
     $if (ty_is_typename(name, len) != 0) {
@@ -13640,6 +13728,7 @@ $fn:"pd_fn"() -> int64 {
     $if (rec == 0) {
         rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(524)), rtype);
     }
+    xi_fn_declared(rec);
     xd_param_types(rec, params);
     sm_flag(rec, 256 | 1024);
     st_set(534, rec);
@@ -15612,6 +15701,638 @@ $fn:"xi_array_argument"(int64 tw, int64 node, int64 line) -> int64 {
     nd_set(node, 6, 0);
     $ret 1;
 }
+
+# ==== language level 4: the secret qualifier, const_time, declassify and the constant time intrinsics (contract: LADDER_INTERFACES_F.md; the front end
+# hooks of this level live in this part because the test layers of the front end list their parts by name; the checks are in secret_check and the
+# instruction sequences in secret_walker). Node operands: ND_CTOP a = first argument, b = CT_*; ND_SECZERO a = first argument (the length follows through
+# NF_NEXT); ND_BARRIER none; ND_DECLASS a = operand; a read of a secret field of a record struct (ND_FIELD) carries 1 in operand d.
+
+$buf[uint8:8192] xi_secret_bits;
+
+# xi_secret_any() -> 1 when the level is at least 4 and one of the three features of this level is on.
+$fn:"xi_secret_any"() -> int64 {
+    $if (st_get(7) < 4) {
+        $ret 0;
+    }
+    $ret (st_get(320) & 3848290697216) != 0;
+}
+
+# xi_secret_active() -> 1 when the secret checks must run: the qualifier feature is on and the program has used a secret construct.
+$fn:"xi_secret_active"() -> int64 {
+    $ret lv_on_four(39) != 0 && st_get(2816) != 0;
+}
+
+# ---- the bit set of the secret frame slots
+
+# xi_secret_mark(slot) -> 0; the slot is secret.
+$fn:"xi_secret_mark"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & 65535;
+    $var: int64 at <- xi_secret_bits + (bit >&s 3);
+    store_u8(at, load_u8(at) | (1 <&s (bit & 7)));
+    st_set(2819, 1);
+    $ret 0;
+}
+
+# xi_secret_marked(slot) -> 1 when the slot is secret. A colliding slot (number above 65535) only gets one mark too many, never one too few.
+$fn:"xi_secret_marked"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & 65535;
+    $if (st_get(2819) == 0) {
+        $ret 0;
+    }
+    $ret (load_u8(xi_secret_bits + (bit >&s 3)) >&s (bit & 7)) & 1;
+}
+
+# xi_secret_clear() -> 0; the function was checked: the marks are cleared.
+$fn:"xi_secret_clear"() -> int64 {
+    $if (st_get(2819) != 0) {
+        sr_set(xi_secret_bits, 0, 8192);
+        st_set(2819, 0);
+    }
+    $ret 0;
+}
+
+# ---- the qualifier
+
+# xi_qual() -> 1 when the keyword secret stood at the cursor (it is consumed), else 0. The keyword exists only with the feature on at level 4.
+$fn:"xi_qual"() -> int64 {
+    $if (tc_kind() != 146) {
+        $ret 0;
+    }
+    tc_next();
+    st_set(2816, 1);
+    $ret 1;
+}
+
+# xi_mark_record(rec, secret) -> 0; the parameter or local record is secret when the qualifier was written: its frame slot is marked.
+$fn:"xi_mark_record"(int64 rec, int64 secret) -> int64 {
+    $if (secret != 0) {
+        xi_secret_mark(sm_get(rec, 2));
+    }
+    $ret 0;
+}
+
+# xi_field_mark(fld, secret) -> 0; the field record is secret when the qualifier was written.
+$fn:"xi_field_mark"(int64 fld, int64 secret) -> int64 {
+    $if (secret != 0 && fld != 0) {
+        sm_flag(fld, 2097152);
+    }
+    $ret 0;
+}
+
+# xi_field_node(node, fld) -> node; a read of a secret field of a record struct carries 1 in operand d.
+$fn:"xi_field_node"(int64 node, int64 fld) -> int64 {
+    $if (fld != 0 && sm_has(fld, 2097152) != 0) {
+        nd_set(node, 6, 1);
+    }
+    $ret node;
+}
+
+# ---- the function attribute
+
+# xi_attribute() -> 0; the keyword const_time stands at the cursor: it is consumed and the next token must be $fn (const_time must be followed by a
+# function declaration). The pending flag is taken by xi_fn_declared.
+$fn:"xi_attribute"() -> int64 {
+    tc_next();
+    $if (tc_kind() != 17) {
+        tc_fail(235);
+    }
+    st_set(2817, 1);
+    st_set(2816, 1);
+    $ret 0;
+}
+
+# xi_fn_declared(rec) -> 0; the function record of the definition being parsed: const_time when the attribute was written.
+$fn:"xi_fn_declared"(int64 rec) -> int64 {
+    $if (st_get(2817) != 0) {
+        sm_flag(rec, 1048576);
+        st_set(2817, 0);
+    }
+    $ret 0;
+}
+
+# ---- names
+
+# xi_ct_name(name, len) -> the operation code of a name of the feature ctintrinsics (CT_SELECT .. CT_NONZERO), 10 for secure_zero, 11 for compiler_barrier, 0
+# when the name is none of them or its feature is off.
+$fn:"xi_ct_name"(ptr name, int64 len) -> int64 {
+    $if (xi_secret_any() == 0) {
+        $ret 0;
+    }
+    $if (lv_on_four(40) != 0) {
+        $if (ty_is(name, len, "ct_select") != 0) { $ret 1; }
+        $if (ty_is(name, len, "ct_mask_eq") != 0) { $ret 2; }
+        $if (ty_is(name, len, "ct_mask_lt") != 0) { $ret 3; }
+        $if (ty_is(name, len, "ct_mask_nonzero") != 0) { $ret 4; }
+    }
+    $if (lv_on_four(41) != 0) {
+        $if (ty_is(name, len, "secure_zero") != 0) { $ret 10; }
+        $if (ty_is(name, len, "compiler_barrier") != 0) { $ret 11; }
+    }
+    $ret 0;
+}
+
+# xi_ct_reserved(name, len) -> 1 when the name is an intrinsic of this level whose feature is on: no function may take it.
+$fn:"xi_ct_reserved"(ptr name, int64 len) -> int64 {
+    $ret xi_ct_name(name, len) != 0;
+}
+
+# ---- nodes
+
+# xi_wide(kind) -> 1 for the type kinds a constant time operation takes: the 64 bit integers, an integer literal, the pointers.
+$fn:"xi_wide"(int64 kind) -> int64 {
+    $ret kind == 1 || kind == 2 || kind == 8 || kind == 5 || kind == 14;
+}
+
+# xi_wide_operands(first) -> 0; every operand of the argument chain is wide, else ct.operand at the line of the operand.
+$fn:"xi_wide_operands"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xi_wide(ty_kind(nd_get(arg, 1))) == 0) {
+            dg_fail_id(234, nd_get(arg, 2));
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret 0;
+}
+
+# xi_ct_arity(op) -> the argument count of the operation: 3 for ct_select, 2 for the two masks of two operands and secure_zero, 1 for ct_mask_nonzero, 0 for
+# the barrier.
+$fn:"xi_ct_arity"(int64 op) -> int64 {
+    $if (op == 1) { $ret 3; }
+    $if (op == 2 || op == 3 || op == 10) { $ret 2; }
+    $if (op == 4) { $ret 1; }
+    $ret 0;
+}
+
+# xi_ct_call(hash, name, len, line) -> the node of a call of an intrinsic of language level 4, with the argument list parsed (the cursor stands on the
+# opening parenthesis); 0, with nothing consumed, when the name is none of them or its feature is off.
+$fn:"xi_ct_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 op <- xi_ct_name(name, len);
+    $var: int64 args <- 0;
+    $if (op == 0) {
+        $ret 0;
+    }
+    args <- pe_args();
+    xi_wide_operands(args);
+    xi_arity_check(xi_ct_arity(op));
+    $if (op == 11) {
+        $ret nd_new_full(114, line, 6, 0, 0, 0);
+    }
+    $if (op == 10) {
+        $ret nd_new_full(113, line, 6, args, 0, 0);
+    }
+    $ret nd_new_full(112, line, 2, args, op, 0);
+}
+
+# xi_declassify(kind, line) -> the node of  declassify ( expr )  at the cursor (the keyword is the token), 0 when the token is not that keyword. The operand
+# is an integer or a pointer (the message of the intrinsics); the node has the type of the operand and no secret mark.
+$fn:"xi_declassify"(int64 kind, int64 line) -> int64 {
+    $var: int64 operand <- 0;
+    $if (kind != 148) {
+        $ret 0;
+    }
+    tc_next();
+    tc_expect(86);
+    operand <- pe_expr();
+    $if (xi_scalar(ty_kind(nd_get(operand, 1))) == 0) {
+        dg_fail_id(225, nd_get(operand, 2));
+    }
+    tc_expect(87);
+    st_set(2816, 1);
+    $ret nd_new_full(115, line, nd_get(operand, 1), operand, 0, 0);
+}
+# ---- part: secret_check ----
+# PART secret_check
+# LEVEL L4
+# OWNER bootstrap-secrets
+# REQUIRES state,diagnostics,levels,nodes,symbols,types,intrinsic_expressions
+# PROVIDES sk_*
+# secret_check.vtra : the compile time checks of constant time code (contract: LADDER_INTERFACES_F.md section 7; rules: spec/level_four_semantics.md
+# sections 3 to 6; messages: spec/level_four_diagnostics.md). tree_emitter calls sk_function(fn) before it emits a function; the part reads the tree of the
+# function and emits nothing, so it can never change a byte of the output. The taint is a bit per frame slot (the bit set of secret_expressions): the
+# qualifier marks it at parse time, the check adds a bit when a secret value is assigned to a local, passed through an initializer, stored into an element
+# or field of a local, or iterated. The function is walked silently until no bit is added (at most SQ_PASS_MAX times: a loop may carry a secret back to a
+# variable read earlier), then once more with the diagnostics on. sk_expr returns the taint of an expression (1 secret, 0 public) and raises the
+# diagnostic of every rule that the expression breaks. Memory behind a pointer is not tracked: a load through a public pointer is public, a store
+# through a pointer drops the mark of the value (the rule is stated in the semantics).
+
+# sk_fail(msg, line) -> 0; the diagnostic, in the reporting pass only.
+$fn:"sk_fail"(int64 msg, int64 line) -> int64 {
+    $if (st_get(2849) != 0) {
+        dg_fail_id(msg, line);
+    }
+    $ret 0;
+}
+
+# sk_taint_slot(slot) -> 0; the slot becomes secret (the pass is repeated when it was not yet).
+$fn:"sk_taint_slot"(int64 slot) -> int64 {
+    $if (xi_secret_marked(slot) == 0) {
+        xi_secret_mark(slot);
+        st_set(2848, 1);
+    }
+    $ret 0;
+}
+
+# sk_chain(first) -> 1 when any expression of the sibling chain is secret; every expression is checked.
+$fn:"sk_chain"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $var: int64 any <- 0;
+    $while (arg != 0) {
+        $if (sk_expr(arg) != 0) {
+            any <- 1;
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret any;
+}
+
+# sk_root(node) -> 0; a secret value was stored into the element, field or slice of the node: the local at the root becomes secret.
+$fn:"sk_root"(int64 node) -> int64 {
+    $var: int64 cur <- node;
+    $var: int64 kind <- nd_get(cur, 0);
+    $while (kind == 52 || kind == 64 || kind == 54 || kind == 40) {
+        cur <- nd_get(cur, 3);
+        kind <- nd_get(cur, 0);
+    }
+    $if (kind == 4 || kind == 31 || kind == 6) {
+        sk_taint_slot(nd_get(cur, 3));
+    }
+    $ret 0;
+}
+
+# sk_operator(op, left, right, line) -> 0; the variable time rules of a binary operator: division and remainder take no secret operand, a shift takes no
+# secret amount.
+$fn:"sk_operator"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $if ((op == 67 || op == 68) && (left != 0 || right != 0)) {
+        sk_fail(231, line);
+    }
+    $if ((op == 73 || op == 74) && right != 0) {
+        sk_fail(232, line);
+    }
+    $ret 0;
+}
+
+# sk_call(node) -> the taint of a call: the arguments are checked, a secret argument needs a const_time callee, the result is secret when an argument is.
+$fn:"sk_call"(int64 node) -> int64 {
+    $var: int64 any <- sk_chain(nd_get(node, 4));
+    $if (any != 0 && sm_has(nd_get(node, 3), 1048576) == 0) {
+        sk_fail(233, nd_get(node, 2));
+    }
+    $ret any;
+}
+
+# sk_intrinsic(node) -> 0; a memory intrinsic: the address (first argument) is never secret; the stored value may be.
+$fn:"sk_intrinsic"(int64 node) -> int64 {
+    $var: int64 first <- nd_get(node, 4);
+    $var: int64 rest <- 0;
+    $if (first == 0) {
+        $ret 0;
+    }
+    $if (sk_expr(first) != 0) {
+        sk_fail(230, nd_get(first, 2));
+    }
+    rest <- nd_get(first, 7);
+    $if (rest != 0) {
+        sk_chain(rest);
+    }
+    $ret 0;
+}
+
+# sk_memory(first) -> 0; an atomic or narrow memory intrinsic: the address (first argument) is never secret, the other operands are checked.
+$fn:"sk_memory"(int64 first) -> int64 {
+    $if (first == 0) {
+        $ret 0;
+    }
+    $if (sk_expr(first) != 0) {
+        sk_fail(230, nd_get(first, 2));
+    }
+    sk_chain(nd_get(first, 7));
+    $ret 0;
+}
+
+# sk_leaf(kind) -> 1 for a node kind without operands that carries no secret.
+$fn:"sk_leaf"(int64 kind) -> int64 {
+    $ret kind == 1 || kind == 2 || kind == 3 || kind == 5 || kind == 13 || kind == 70 || kind == 98 || kind == 114;
+}
+
+# sk_expr_extra(node, kind) -> the taint of the node kinds of the memory, aggregate, sum and intrinsic levels.
+$fn:"sk_expr_extra"(int64 node, int64 kind) -> int64 {
+    $var: int64 line <- nd_get(node, 2);
+    $var: int64 base <- 0;
+    $var: int64 left <- 0;
+    $var: int64 right <- 0;
+    $if (kind == 51) {
+        $if (sk_expr(nd_get(node, 3)) != 0) {
+            sk_fail(230, line);
+        }
+        $ret 0;
+    }
+    $if (kind == 52) {
+        base <- sk_expr(nd_get(node, 3));
+        $if (sk_expr(nd_get(node, 4)) != 0) {
+            sk_fail(229, line);
+        }
+        $ret base;
+    }
+    $if (kind == 53) {
+        base <- sk_expr(nd_get(node, 3));
+        left <- 0;
+        $if (nd_get(node, 4) != 0) { left <- sk_expr(nd_get(node, 4)); }
+        $if (nd_get(node, 5) != 0) { right <- sk_expr(nd_get(node, 5)); }
+        $if (left != 0 || right != 0) {
+            sk_fail(229, line);
+        }
+        $ret base;
+    }
+    $if (kind == 54 || kind == 50) {
+        sk_expr(nd_get(node, 3));
+        $ret 0;
+    }
+    $if (kind == 55) {
+        $if (sk_expr(nd_get(node, 3)) != 0) {
+            sk_fail(230, line);
+        }
+        $if (sk_expr(nd_get(node, 4)) != 0) {
+            sk_fail(229, line);
+        }
+        $ret 0;
+    }
+    $if (kind == 64) {
+        base <- sk_expr(nd_get(node, 3));
+        $if (sm_has(nd_get(node, 5), 2097152) != 0) {
+            $ret 1;
+        }
+        $ret base;
+    }
+    $if (kind == 65 || kind == 67 || kind == 80) {
+        $ret sk_chain(nd_get(node, 3));
+    }
+    $if (kind == 66 || kind == 68 || kind == 69 || kind == 40 || kind == 7) {
+        $ret sk_expr(nd_get(node, 3));
+    }
+    $if (kind == 71) {
+        left <- sk_expr(nd_get(node, 3));
+        right <- sk_chain(nd_get(node, 4));
+        $if (right != 0) {
+            sk_fail(233, line);
+        }
+        $ret right;
+    }
+    $if (kind == 97 || kind == 99) {
+        sk_memory(nd_get(node, 3));
+        $ret 0;
+    }
+    $if (kind == 96) {
+        $if (sk_chain(nd_get(node, 3)) != 0) {
+            sk_fail(233, line);
+        }
+        $ret 0;
+    }
+    $if (kind == 112) {
+        $ret sk_chain(nd_get(node, 3));
+    }
+    $if (kind == 113) {
+        base <- nd_get(node, 3);
+        $if (sk_expr(base) != 0) {
+            sk_fail(230, line);
+        }
+        $if (sk_expr(nd_get(base, 7)) != 0) {
+            sk_fail(228, line);
+        }
+        $ret 0;
+    }
+    $if (kind == 115) {
+        sk_expr(nd_get(node, 3));
+        $ret 0;
+    }
+    $ret 0;
+}
+
+# sk_expr(node) -> the taint of the expression (1 secret, 0 public); the rules of the expression kinds are checked on the way.
+$fn:"sk_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $var: int64 left <- 0;
+    $var: int64 right <- 0;
+    $if (sk_leaf(kind) != 0) {
+        $ret 0;
+    }
+    $if (kind == 4 || kind == 31) {
+        $ret xi_secret_marked(nd_get(node, 3));
+    }
+    $if (kind == 6) {
+        $ret nd_get(node, 6) != 0 || xi_secret_marked(nd_get(node, 3)) != 0;
+    }
+    $if (kind == 8) {
+        left <- sk_expr(nd_get(node, 3));
+        right <- sk_expr(nd_get(node, 4));
+        sk_operator(nd_get(node, 5), left, right, nd_get(node, 2));
+        $ret left | right;
+    }
+    $if (kind == 9 || kind == 10) {
+        left <- sk_expr(nd_get(node, 3));
+        $if (left != 0) {
+            sk_fail(227, nd_get(node, 2));
+        }
+        $ret left | sk_expr(nd_get(node, 4));
+    }
+    $if (kind == 11) {
+        $ret sk_call(node);
+    }
+    $if (kind == 12) {
+        sk_intrinsic(node);
+        $ret 0;
+    }
+    $if (kind == 14) {
+        $if (sk_chain(nd_get(node, 4)) != 0) {
+            sk_fail(233, nd_get(node, 2));
+        }
+        $ret 0;
+    }
+    $ret sk_expr_extra(node, kind);
+}
+
+# ---- statements
+
+# sk_stmts(first) -> 0; the statements of a sibling chain.
+$fn:"sk_stmts"(int64 first) -> int64 {
+    $var: int64 stmt <- first;
+    $while (stmt != 0) {
+        sk_stmt(stmt);
+        stmt <- nd_get(stmt, 7);
+    }
+    $ret 0;
+}
+
+# sk_block(block) -> 0; the statements of an ND_BLOCK (0 is an empty block).
+$fn:"sk_block"(int64 block) -> int64 {
+    $if (block != 0) {
+        sk_stmts(nd_get(block, 3));
+    }
+    $ret 0;
+}
+
+# sk_branch(cond) -> 0; a condition: secret is a branch.
+$fn:"sk_branch"(int64 cond) -> int64 {
+    $if (sk_expr(cond) != 0) {
+        sk_fail(227, nd_get(cond, 2));
+    }
+    $ret 0;
+}
+
+# sk_if(node) -> 0; an $if chain: every condition, every block.
+$fn:"sk_if"(int64 node) -> int64 {
+    $var: int64 link <- node;
+    $var: int64 other <- 0;
+    $while (link != 0) {
+        sk_branch(nd_get(link, 3));
+        sk_block(nd_get(link, 4));
+        other <- nd_get(link, 5);
+        link <- 0;
+        $if (other != 0) {
+            $if (nd_get(other, 0) == 23) {
+                link <- other;
+            } $else {
+                sk_block(other);
+            }
+        }
+    }
+    $ret 0;
+}
+
+# sk_loops(node, kind) -> 1 when the node is a loop, switch or match statement (handled here).
+$fn:"sk_loops"(int64 node, int64 kind) -> int64 {
+    $var: int64 arm <- 0;
+    $var: int64 left <- 0;
+    $var: int64 right <- 0;
+    $if (kind == 24) {
+        sk_branch(nd_get(node, 3));
+        sk_block(nd_get(node, 4));
+        $ret 1;
+    }
+    $if (kind == 41) {
+        sk_block(nd_get(node, 4));
+        $ret 1;
+    }
+    $if (kind == 42 || kind == 43) {
+        left <- sk_expr(nd_get(node, 3));
+        right <- sk_expr(nd_get(node, 4));
+        $if (left != 0 || right != 0) {
+            sk_fail(228, nd_get(node, 2));
+        }
+        sk_block(nd_get(node, 5));
+        $ret 1;
+    }
+    $if (kind == 58) {
+        $if (sk_expr(nd_get(node, 3)) != 0) {
+            sk_taint_slot(nd_get(node, 6));
+        }
+        sk_block(nd_get(node, 4));
+        $ret 1;
+    }
+    $if (kind == 44) {
+        sk_branch(nd_get(node, 3));
+        arm <- nd_get(node, 4);
+        $while (arm != 0) {
+            sk_block(nd_get(arm, 4));
+            arm <- nd_get(arm, 7);
+        }
+        sk_block(nd_get(node, 5));
+        $ret 1;
+    }
+    $if (kind == 81) {
+        sk_branch(nd_get(node, 3));
+        arm <- nd_get(node, 4);
+        $while (arm != 0) {
+            sk_block(nd_get(arm, 3));
+            arm <- nd_get(arm, 7);
+        }
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# sk_stmt(node) -> 0; one statement: secret values flow into locals, the rules of the conditions and bounds are checked.
+$fn:"sk_stmt"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $var: int64 value <- 0;
+    $var: int64 left <- 0;
+    $if (sk_loops(node, kind) != 0) {
+        $ret 0;
+    }
+    $if (kind == 20 || kind == 21 || kind == 22) {
+        $if (nd_get(node, 4) != 0) {
+            value <- sk_expr(nd_get(node, 4));
+        }
+        $if (value != 0) {
+            sk_taint_slot(nd_get(node, 3));
+        }
+        $ret 0;
+    }
+    $if (kind == 56) {
+        left <- sk_expr(nd_get(node, 3));
+        $if (sk_expr(nd_get(node, 4)) != 0) {
+            sk_root(nd_get(node, 3));
+        }
+        $ret 0;
+    }
+    $if (kind == 57) {
+        left <- sk_expr(nd_get(node, 3));
+        value <- sk_expr(nd_get(node, 4));
+        sk_operator(nd_get(node, 5), left, value, nd_get(node, 2));
+        $if (left != 0 || value != 0) {
+            sk_root(nd_get(node, 3));
+        }
+        $ret 0;
+    }
+    $if (kind == 28 || kind == 47) {
+        sk_expr(nd_get(node, 3));
+        $ret 0;
+    }
+    $if (kind == 27) {
+        $if (nd_get(node, 3) != 0) {
+            sk_expr(nd_get(node, 3));
+        }
+        $ret 0;
+    }
+    $if (kind == 48) {
+        sk_branch(nd_get(node, 3));
+        $if (nd_get(node, 4) != 0) {
+            sk_expr(nd_get(node, 4));
+        }
+        $ret 0;
+    }
+    $if (kind == 23) {
+        sk_if(node);
+        $ret 0;
+    }
+    $if (kind == 29) {
+        sk_stmts(nd_get(node, 3));
+    }
+    $ret 0;
+}
+
+# sk_function(fn) -> 0; the check of a function before it is emitted: silent passes until the secret slots are stable, then the reporting pass, then
+# the marks are cleared. Nothing runs unless the program used a secret construct (xi_secret_active).
+$fn:"sk_function"(int64 fn) -> int64 {
+    $var: int64 body <- nd_get(fn, 5);
+    $var: int64 pass <- 0;
+    $var: int64 changed <- 1;
+    $if (xi_secret_active() == 0) {
+        $ret 0;
+    }
+    st_set(2849, 0);
+    $while (changed != 0 && pass < 16) {
+        st_set(2848, 0);
+        sk_stmts(body);
+        changed <- st_get(2848);
+        pass <- pass + 1;
+    }
+    st_set(2849, 1);
+    sk_stmts(body);
+    st_set(2849, 0);
+    xi_secret_clear();
+    $ret 0;
+}
 # ---- part: emitter ----
 # PART emitter
 # LEVEL L0
@@ -16997,6 +17718,56 @@ $fn:"xn_spin_pause"() -> int64 {
 # xn_read_counter() -> offset of the first byte; rdtsc ; shl rdx, 32 ; or rax, rdx (time stamp counter as one 64 bit value) (9 bytes)
 $fn:"xn_read_counter"() -> int64 {
     $ret em_bytes("\x0f\x31\x48\xc1\xe2\x20\x48\x09\xd0", 9);
+}
+# ---- part: secret_templates ----
+# PART secret_templates
+# LEVEL L0
+# OWNER bootstrap-backend
+# REQUIRES state,emitter,templates
+# PROVIDES cn_*
+# secret_templates.vtra : GENERATED by tools/generate_templates.sh from spec/ladder_templates_f.table; do not edit by hand.
+# One function per row: it emits the row bytes followed by zero bytes for the hole (an immediate, a displacement or a rel32 that the
+# caller patches with em_put or threads into a jump chain) and returns the code offset of the hole, or of the first byte when the row
+# has no hole. Every row was assembled with GNU as and decoded with objdump when the table was written; the tests assemble them again.
+
+# cn_ct_neg_sbb() -> offset of the first byte; neg rax ; sbb rax, rax (mask of rax != 0: CF of the negation is set exactly for a nonzero value) (6 bytes)
+$fn:"cn_ct_neg_sbb"() -> int64 {
+    $ret em_bytes("\x48\xf7\xd8\x48\x19\xc0", 6);
+}
+
+# cn_ct_not() -> offset of the first byte; not rax (invert a mask) (3 bytes)
+$fn:"cn_ct_not"() -> int64 {
+    $ret em_bytes("\x48\xf7\xd0", 3);
+}
+
+# cn_ct_xor_rax_rcx() -> offset of the first byte; xor rax, rcx (difference of the two operands) (3 bytes)
+$fn:"cn_ct_xor_rax_rcx"() -> int64 {
+    $ret em_bytes("\x48\x31\xc8", 3);
+}
+
+# cn_ct_cmp_sbb() -> offset of the first byte; cmp rcx, rax ; sbb rax, rax (mask of rcx below rax unsigned: CF of the subtraction) (6 bytes)
+$fn:"cn_ct_cmp_sbb"() -> int64 {
+    $ret em_bytes("\x48\x39\xc1\x48\x19\xc0", 6);
+}
+
+# cn_ct_select_tail() -> offset of the first byte; xor rcx, rax ; and rcx, rdx ; xor rax, rcx (rax = rax xor ((rcx xor rax) and mask)) (9 bytes)
+$fn:"cn_ct_select_tail"() -> int64 {
+    $ret em_bytes("\x48\x31\xc1\x48\x21\xd1\x48\x31\xc8", 9);
+}
+
+# cn_ct_mov_rcx_rax() -> offset of the first byte; mov rcx, rax (the byte count of secure_zero) (3 bytes)
+$fn:"cn_ct_mov_rcx_rax"() -> int64 {
+    $ret em_bytes("\x48\x89\xc1", 3);
+}
+
+# cn_ct_clear_eax() -> offset of the first byte; xor eax, eax (the zero byte stored by secure_zero) (2 bytes)
+$fn:"cn_ct_clear_eax"() -> int64 {
+    $ret em_bytes("\x31\xc0", 2);
+}
+
+# cn_ct_rep_stosb() -> offset of the first byte; rep stosb (store al at rdi, rcx times: the wipe) (2 bytes)
+$fn:"cn_ct_rep_stosb"() -> int64 {
+    $ret em_bytes("\xf3\xaa", 2);
 }
 # ---- part: image ----
 # PART image
@@ -19542,6 +20313,7 @@ $fn:"te_expr"(int64 node) -> int64 {
     $if (xz_expr(node) != 0) { $ret 0; }
     $if (xj_expr(node) != 0) { $ret 0; }
     $if (xh_expr(node) != 0) { $ret 0; }
+    $if (cw_expr(node) != 0) { $ret 0; }
     $if (kind == 1) { cg_int(nd_get(node, 3)); }
     $if (kind == 2) { cg_string(nd_get(node, 3), nd_get(node, 4)); }
     $if (kind == 3) { cg_bool(nd_get(node, 3)); }
@@ -19670,6 +20442,7 @@ $fn:"te_function"(int64 fn) -> int64 {
     $var: int64 rec <- nd_get(fn, 3);
     $var: int64 par <- nd_get(fn, 4);
     $var: int64 label <- sm_label(rec);
+    sk_function(fn);
     cg_fn_name(label, sm_get(rec, 5));
     cg_fn_begin(label, pd_is_main(rec));
     xz_function(fn);
@@ -20792,6 +21565,97 @@ $fn:"xh_expr"(int64 node) -> int64 {
     $if (kind == 97) { xh_atomic(node); }
     $if (kind == 98) { xf_cpu(nd_get(node, 3)); }
     $if (kind == 99) { xh_narrow(node); }
+    $ret 1;
+}
+# ---- part: secret_walker ----
+# PART secret_walker
+# LEVEL L4
+# OWNER bootstrap-secrets
+# REQUIRES state,levels,nodes,types,emitter,templates,secret_templates,codegen,tree_emitter,intrinsic_expressions
+# PROVIDES cw_*
+# secret_walker.vtra : the tree walker for ND_CTOP, ND_SECZERO, ND_BARRIER and ND_DECLASS (contract: LADDER_INTERFACES_F.md section 7; lowering:
+# spec/level_four_semantics.md sections 7 and 8). tree_emitter calls cw_expr from te_expr; cw_expr returns 0 (not mine) below level 4, with the features
+# off and for every node of another kind, so a tree that uses no construct of level 4 is walked exactly as before. Every sequence is straight line code of
+# the rows of ladder_templates_f.table and pops of the primitive table: no jump, no conditional move, no call. The operands are evaluated in source order
+# and kept on the stack (cg_call_arg counts the temporaries in SL_CG_DEPTH, the pops below give them back).
+
+# cw_pop_rcx() -> 0; the operand pushed before the last one goes to rcx.
+$fn:"cw_pop_rcx"() -> int64 {
+    tp_pop_rcx();
+    st_add(1040, -1);
+    $ret 0;
+}
+
+# cw_two(first) -> 0; two operands: the first one is left in rcx, the second in rax.
+$fn:"cw_two"(int64 first) -> int64 {
+    te_expr(first);
+    cg_call_arg();
+    te_expr(nd_get(first, 7));
+    cw_pop_rcx();
+    $ret 0;
+}
+
+# cw_ct(node) -> 0; ND_CTOP: ct_mask_nonzero is neg and sbb, ct_mask_eq xor then the same then not, ct_mask_lt a subtraction whose carry sbb spreads,
+# ct_select the mask, the first value and the second value on the stack and rax xor ((rcx xor rax) and mask).
+$fn:"cw_ct"(int64 node) -> int64 {
+    $var: int64 first <- nd_get(node, 3);
+    $var: int64 op <- nd_get(node, 4);
+    $var: int64 second <- nd_get(first, 7);
+    $if (op == 4) {
+        te_expr(first);
+        cn_ct_neg_sbb();
+    }
+    $if (op == 2) {
+        cw_two(first);
+        cn_ct_xor_rax_rcx();
+        cn_ct_neg_sbb();
+        cn_ct_not();
+    }
+    $if (op == 3) {
+        cw_two(first);
+        cn_ct_cmp_sbb();
+    }
+    $if (op == 1) {
+        te_expr(first);
+        cg_call_arg();
+        te_expr(second);
+        cg_call_arg();
+        te_expr(nd_get(second, 7));
+        cw_pop_rcx();
+        tp_pop_rdx();
+        st_add(1040, -1);
+        cn_ct_select_tail();
+    }
+    $ret 0;
+}
+
+# cw_zero(node) -> 0; ND_SECZERO: the pointer is pushed, the length goes to rcx, the pointer to rdi, al is zero, rep stosb. The stores are not removable:
+# the node is a side effect for every later pass (semantics section 8).
+$fn:"cw_zero"(int64 node) -> int64 {
+    $var: int64 first <- nd_get(node, 3);
+    te_expr(first);
+    cg_call_arg();
+    te_expr(nd_get(first, 7));
+    cn_ct_mov_rcx_rax();
+    tp_pop_rdi();
+    st_add(1040, -1);
+    cn_ct_clear_eax();
+    cn_ct_rep_stosb();
+    $ret 0;
+}
+
+# cw_expr(node) -> 1 when the node was emitted here, 0 when not mine.
+$fn:"cw_expr"(int64 node) -> int64 {
+    $var: int64 kind <- nd_get(node, 0);
+    $if (xi_secret_any() == 0) {
+        $ret 0;
+    }
+    $if (kind < 112 || kind >= 128) {
+        $ret 0;
+    }
+    $if (kind == 112) { cw_ct(node); }
+    $if (kind == 113) { cw_zero(node); }
+    $if (kind == 115) { te_expr(nd_get(node, 3)); }
     $ret 1;
 }
 # ---- part: driver ----

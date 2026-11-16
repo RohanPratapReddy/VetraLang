@@ -1,0 +1,64 @@
+$lang: 2;
+# caps.vtra : capability sets, the policy evaluation order of docs/platform/vre/6 section 6.5, image trust levels and the superuser rule.
+$import: $vr::vre_layout::status;
+$import: $vr::vre_layout::text;
+
+$const: uint64 VRE_TRUST_LOCAL <- 0;
+$const: uint64 VRE_TRUST_SIGNED <- 1;
+$const: uint64 VRE_TRUST_LISTED <- 2;
+$const: uint64 VRE_TRUST_UNKNOWN <- 3;
+
+# the capability bit of a name (fs net proc thr clock rng dev gpu tty ffi), or 0 when unknown
+$fn:"vre_cap_bit"(str n) -> uint64 {
+    $if (n == "fs") { $ret 1; }
+    $if (n == "net") { $ret 2; }
+    $if (n == "proc") { $ret 4; }
+    $if (n == "thr") { $ret 8; }
+    $if (n == "clock") { $ret 16; }
+    $if (n == "rng") { $ret 32; }
+    $if (n == "dev") { $ret 64; }
+    $if (n == "gpu") { $ret 128; }
+    $if (n == "tty") { $ret 256; }
+    $if (n == "ffi") { $ret 512; }
+    $ret 0;
+}
+$fn:"vre_caps_parse"(str list, &uint64 bits) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 acc <- 0;
+    $while (k < vre_count_fields(list, 44)) {
+        $if (vre_field(list, k, 44) != "none") {
+            b <- vre_cap_bit(vre_field(list, k, 44));
+            $if (b == 0) { $ret false; }
+            acc <- acc | b;
+        }
+        k += 1;
+    }
+    *bits <- acc;
+    $ret true;
+}
+# 1 select the grants of the entry, 2 clip to the profile ceiling, 3 apply the global deny, 4 intersect with the native allow-list,
+# 5 apply the run time grant (only inside the same ceiling, deny and allow-list) and deny, 6 freeze (the returned set is the immutable capability set)
+$fn:"vre_policy_eval"(uint64 entry, uint64 ceiling, uint64 global_deny, uint64 natives_allow, uint64 run_grant, uint64 run_deny) -> uint64 {
+    $var: uint64 limit <- ceiling & ~global_deny & natives_allow;
+    $var: uint64 s <- entry & limit;
+    s <- s | (run_grant & limit);
+    $ret s & ~run_deny;
+}
+$fn:"vre_trust_level"(bool local, bool signed, bool listed) -> uint64 {
+    $if (local) { $ret 0; }
+    $if (signed) { $ret 1; }
+    $if (listed) { $ret 2; }
+    $ret 3;
+}
+# the sandbox profile an image gets by default: unknown images run under $strict only
+$fn:"vre_trust_profile"(uint64 level) -> str {
+    $if (level == 0) { $ret "$default"; }
+    $if (level == 3) { $ret "$strict"; }
+    $ret "entry";
+}
+# the launcher refuses to run as the superuser without --allow-superuser or policy.allow_superuser, except in the container profile (id 2)
+$fn:"vre_superuser_check"(bool is_root, bool flag_allow, bool policy_allow, uint64 pid) -> int64 {
+    $if (is_root == false || flag_allow || policy_allow || pid == 2) { $ret VRE_OK; }
+    $ret VRE_E_SUPERUSER;
+}

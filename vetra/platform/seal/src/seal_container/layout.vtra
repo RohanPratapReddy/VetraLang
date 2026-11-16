@@ -1,0 +1,121 @@
+$lang: 4;
+# layout.vtra : constants, fixed 64 byte header and 32 byte trailer of the container (docs/platform/seal/3 sections 2, 9). All integers little endian.
+$import: $sc::hash::crc;
+$import: $sl::seal_design::errors;
+$import: $sl::seal_design::bytes;
+
+$const: uint64 SEAL_HEADER_LEN <- 64;
+$const: uint64 SEAL_TRAILER_LEN <- 32;
+$const: uint64 SEAL_SIG_RECORD_LEN <- 112;
+$const: uint64 SEAL_WRAP_RECORD_LEN <- 104;
+$const: uint64 SEAL_RWRAP_RECORD_LEN <- 128;
+$const: uint64 SEAL_SECT_ENTRY_LEN <- 32;
+$const: uint64 SEAL_SECTION_ENTRY_LEN <- 104;
+$const: uint64 SEAL_META_MAX <- 1048576;
+$const: uint64 SEAL_FORMAT_MAJOR <- 1;
+$const: uint64 SEAL_SUITE_ONE <- 1;
+$const: uint64 SEAL_FLAG_ENCRYPTED <- 1;
+$const: uint64 SEAL_FLAG_FAT <- 2;
+$const: uint64 SEAL_FLAG_RECOVERY_WRAPS <- 64;
+$const: uint64 SEAL_KIND_VBF_MODULE <- 1;
+$const: uint64 SEAL_SCOPE_INTERNAL <- 1;
+$const: uint64 SEAL_SCOPE_SHARE <- 2;
+$const: uint64 SEAL_SCOPE_CROSS <- 4;
+
+# parsed fixed header
+$struct: SealHeader {
+    uint64 major;
+    uint64 minor;
+    uint64 suite;
+    uint64 flags;
+    uint64 meta_len;
+    uint64 manifest_off;
+    uint64 manifest_len;
+    uint64 sig_off;
+    uint64 sig_len;
+    uint64 wrap_off;
+    uint64 wrap_len;
+    uint64 sect_off;
+    uint64 sect_len;
+    uint64 sig_count;
+    uint64 wrap_count;
+    uint64 section_count;
+    uint64 rwrap_count;
+}
+
+$fn:"seal_crc32c"(&[uint8] d) -> uint64 {
+    $ret hash_crc_crc32c(d);
+}
+
+$fn:"seal_magic_put"(&[uint8] d, uint64 at) {
+    d[at] <- 86; d[at + 1] <- 83; d[at + 2] <- 69; d[at + 3] <- 65; d[at + 4] <- 76; d[at + 5] <- 13; d[at + 6] <- 10; d[at + 7] <- 26;
+    $ret;
+}
+$fn:"seal_magic_ok"(&[uint8] d, uint64 at) -> bool {
+    $ret d[at] == 86 && d[at + 1] == 83 && d[at + 2] == 69 && d[at + 3] == 65 && d[at + 4] == 76 && d[at + 5] == 13 && d[at + 6] == 10 && d[at + 7] == 26;
+}
+
+# write the 64 byte header into d[0:64] and its CRC
+$fn:"seal_header_put"(&[uint8] d, &SealHeader h) {
+    seal_magic_put(d, 0);
+    seal_put16(d, 8, h.major);
+    seal_put16(d, 10, h.minor);
+    seal_put16(d, 12, h.suite);
+    seal_put16(d, 14, h.flags);
+    seal_put32(d, 16, h.meta_len);
+    seal_put32(d, 20, h.manifest_off);
+    seal_put32(d, 24, h.manifest_len);
+    seal_put32(d, 28, h.sig_off);
+    seal_put32(d, 32, h.sig_len);
+    seal_put32(d, 36, h.wrap_off);
+    seal_put32(d, 40, h.wrap_len);
+    seal_put32(d, 44, h.sect_off);
+    seal_put32(d, 48, h.sect_len);
+    seal_put16(d, 52, h.sig_count);
+    seal_put16(d, 54, h.wrap_count);
+    seal_put16(d, 56, h.section_count);
+    seal_put16(d, 58, h.rwrap_count);
+    seal_put32(d, 60, seal_crc32c(d[0:60]));
+    $ret;
+}
+# read and check magic and CRC; the other framing rules are in the parser
+$fn:"seal_header_get"(&[uint8] d, &SealHeader h) -> int64 {
+    $if (d.len < 64) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_magic_ok(d, 0) == false) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    $if (seal_get32(d, 60) != seal_crc32c(d[0:60])) { $ret ERR_SEAL_CONTAINER_INVALID; }
+    h.major <- seal_get16(d, 8);
+    h.minor <- seal_get16(d, 10);
+    h.suite <- seal_get16(d, 12);
+    h.flags <- seal_get16(d, 14);
+    h.meta_len <- seal_get32(d, 16);
+    h.manifest_off <- seal_get32(d, 20);
+    h.manifest_len <- seal_get32(d, 24);
+    h.sig_off <- seal_get32(d, 28);
+    h.sig_len <- seal_get32(d, 32);
+    h.wrap_off <- seal_get32(d, 36);
+    h.wrap_len <- seal_get32(d, 40);
+    h.sect_off <- seal_get32(d, 44);
+    h.sect_len <- seal_get32(d, 48);
+    h.sig_count <- seal_get16(d, 52);
+    h.wrap_count <- seal_get16(d, 54);
+    h.section_count <- seal_get16(d, 56);
+    h.rwrap_count <- seal_get16(d, 58);
+    $ret 0;
+}
+# trailer at d[at:at + 32]: container offset, container length (up to the trailer), CRC of the first 24 bytes
+$fn:"seal_trailer_put"(&[uint8] d, uint64 at, uint64 container_off, uint64 container_len) {
+    $var: uint64 i <- 0;
+    seal_put_str(d, at, "VSEALTRL");
+    seal_put64(d, at + 8, container_off);
+    seal_put64(d, at + 16, container_len);
+    seal_put32(d, at + 24, seal_crc32c(d[at:at + 24]));
+    seal_put32(d, at + 28, 0);
+    $ret;
+}
+$fn:"seal_trailer_check"(&[uint8] d, uint64 at) -> bool {
+    $var: Arr[uint8:8] m;
+    seal_put_str(m[0:8], 0, "VSEALTRL");
+    $if (seal_eq(d[at:at + 8], m[0:8]) == false) { $ret false; }
+    $if (seal_get32(d, at + 24) != seal_crc32c(d[at:at + 24])) { $ret false; }
+    $ret seal_get32(d, at + 28) == 0;
+}

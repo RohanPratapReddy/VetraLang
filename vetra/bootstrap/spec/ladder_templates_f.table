@@ -1,0 +1,15 @@
+# ladder_templates_f.table : the instruction bytes of the constant time and secure zero intrinsics of language level 4 (constant time and secrets).
+# Same format and rules as ladder_templates_e.table: every row was assembled with GNU as (Intel syntax) and decoded with objdump; the tests assemble the text
+# column again (the whole text with ; as the statement separator) and compare. Row: id <TAB> holes <TAB> hex <TAB> Intel text. No row has a hole and
+# no row contains a jump or a conditional move: every ct_ construct is a straight line of sub, sbb, neg, not, and, or, xor instructions, so that no
+# branch can depend on a secret operand (objdump test of the layer ladder_secrets). Operands: the first operand of a two operand construct is in rcx,
+# the second in rax; ct_select finds mask in rdx, the first value in rcx and the second in rax and leaves its result in rax.
+# The generator emits one function cn_<id> per row (part secret_templates), see ../src/compiler/LADDER_INTERFACES_F.md section 8.
+ct_neg_sbb	-	48f7d84819c0	neg rax ; sbb rax, rax (mask of rax != 0: CF of the negation is set exactly for a nonzero value)
+ct_not	-	48f7d0	not rax (invert a mask)
+ct_xor_rax_rcx	-	4831c8	xor rax, rcx (difference of the two operands)
+ct_cmp_sbb	-	4839c14819c0	cmp rcx, rax ; sbb rax, rax (mask of rcx below rax unsigned: CF of the subtraction)
+ct_select_tail	-	4831c14821d14831c8	xor rcx, rax ; and rcx, rdx ; xor rax, rcx (rax = rax xor ((rcx xor rax) and mask))
+ct_mov_rcx_rax	-	4889c1	mov rcx, rax (the byte count of secure_zero)
+ct_clear_eax	-	31c0	xor eax, eax (the zero byte stored by secure_zero)
+ct_rep_stosb	-	f3aa	rep stosb (store al at rdi, rcx times: the wipe)

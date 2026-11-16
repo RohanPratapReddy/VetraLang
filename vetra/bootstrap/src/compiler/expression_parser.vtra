@@ -221,7 +221,7 @@ $fn:"pe_field"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         tc_fail(MSG_UNKNOWN_STRUCT_FIELD);
     }
     tc_next();
-    $ret nd_new_full(ND_FIELD, line, sm_get(fld, SM_TYPE), sm_get(rec, SM_ADDR), sm_get(fld, SM_ADDR), 0);
+    $ret xi_field_node(nd_new_full(ND_FIELD, line, sm_get(fld, SM_TYPE), sm_get(rec, SM_ADDR), sm_get(fld, SM_ADDR), 0), fld);
 }
 
 # pe_args() -> the first argument node of the list  ( [expr {, expr}] )  at the cursor, linked through NF_NEXT; the count is left in
@@ -271,6 +271,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
         $ret pe_intrinsic(id, line);
     }
     node <- xi_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
+    node <- xi_ct_call(hash, name, len, line);
     $if (node != 0) {
         $ret node;
     }

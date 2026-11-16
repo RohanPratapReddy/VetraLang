@@ -355,3 +355,203 @@ $fn:"xi_array_argument"(int64 tw, int64 node, int64 line) -> int64 {
     nd_set(node, NF_D, 0);
     $ret 1;
 }
+
+# ==== language level 4: the secret qualifier, const_time, declassify and the constant time intrinsics (contract: LADDER_INTERFACES_F.md; the front end
+# hooks of this level live in this part because the test layers of the front end list their parts by name; the checks are in secret_check and the
+# instruction sequences in secret_walker). Node operands: ND_CTOP a = first argument, b = CT_*; ND_SECZERO a = first argument (the length follows through
+# NF_NEXT); ND_BARRIER none; ND_DECLASS a = operand; a read of a secret field of a record struct (ND_FIELD) carries 1 in operand d.
+
+$buf[uint8:SQ_BITS_BYTES] xi_secret_bits;
+
+# xi_secret_any() -> 1 when the level is at least 4 and one of the three features of this level is on.
+$fn:"xi_secret_any"() -> int64 {
+    $if (st_get(SL_LANG) < 4) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) & SQ_FEATURE_MASK) != 0;
+}
+
+# xi_secret_active() -> 1 when the secret checks must run: the qualifier feature is on and the program has used a secret construct.
+$fn:"xi_secret_active"() -> int64 {
+    $ret lv_on_four(FT_SECRETS) != 0 && st_get(SL_SQ_SEEN) != 0;
+}
+
+# ---- the bit set of the secret frame slots
+
+# xi_secret_mark(slot) -> 0; the slot is secret.
+$fn:"xi_secret_mark"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & SQ_SLOT_MASK;
+    $var: int64 at <- xi_secret_bits + (bit >&s 3);
+    store_u8(at, load_u8(at) | (1 <&s (bit & 7)));
+    st_set(SL_SQ_DIRTY, 1);
+    $ret 0;
+}
+
+# xi_secret_marked(slot) -> 1 when the slot is secret. A colliding slot (number above 65535) only gets one mark too many, never one too few.
+$fn:"xi_secret_marked"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & SQ_SLOT_MASK;
+    $if (st_get(SL_SQ_DIRTY) == 0) {
+        $ret 0;
+    }
+    $ret (load_u8(xi_secret_bits + (bit >&s 3)) >&s (bit & 7)) & 1;
+}
+
+# xi_secret_clear() -> 0; the function was checked: the marks are cleared.
+$fn:"xi_secret_clear"() -> int64 {
+    $if (st_get(SL_SQ_DIRTY) != 0) {
+        sr_set(xi_secret_bits, 0, SQ_BITS_BYTES);
+        st_set(SL_SQ_DIRTY, 0);
+    }
+    $ret 0;
+}
+
+# ---- the qualifier
+
+# xi_qual() -> 1 when the keyword secret stood at the cursor (it is consumed), else 0. The keyword exists only with the feature on at level 4.
+$fn:"xi_qual"() -> int64 {
+    $if (tc_kind() != TK_KW_SECRET) {
+        $ret 0;
+    }
+    tc_next();
+    st_set(SL_SQ_SEEN, 1);
+    $ret 1;
+}
+
+# xi_mark_record(rec, secret) -> 0; the parameter or local record is secret when the qualifier was written: its frame slot is marked.
+$fn:"xi_mark_record"(int64 rec, int64 secret) -> int64 {
+    $if (secret != 0) {
+        xi_secret_mark(sm_get(rec, SM_ADDR));
+    }
+    $ret 0;
+}
+
+# xi_field_mark(fld, secret) -> 0; the field record is secret when the qualifier was written.
+$fn:"xi_field_mark"(int64 fld, int64 secret) -> int64 {
+    $if (secret != 0 && fld != 0) {
+        sm_flag(fld, SYF_SECRET);
+    }
+    $ret 0;
+}
+
+# xi_field_node(node, fld) -> node; a read of a secret field of a record struct carries 1 in operand d.
+$fn:"xi_field_node"(int64 node, int64 fld) -> int64 {
+    $if (fld != 0 && sm_has(fld, SYF_SECRET) != 0) {
+        nd_set(node, NF_D, 1);
+    }
+    $ret node;
+}
+
+# ---- the function attribute
+
+# xi_attribute() -> 0; the keyword const_time stands at the cursor: it is consumed and the next token must be $fn (const_time must be followed by a
+# function declaration). The pending flag is taken by xi_fn_declared.
+$fn:"xi_attribute"() -> int64 {
+    tc_next();
+    $if (tc_kind() != TK_KW_FN) {
+        tc_fail(MSG_CT_ATTRIBUTE);
+    }
+    st_set(SL_SQ_PENDING, 1);
+    st_set(SL_SQ_SEEN, 1);
+    $ret 0;
+}
+
+# xi_fn_declared(rec) -> 0; the function record of the definition being parsed: const_time when the attribute was written.
+$fn:"xi_fn_declared"(int64 rec) -> int64 {
+    $if (st_get(SL_SQ_PENDING) != 0) {
+        sm_flag(rec, SYF_CONST_TIME);
+        st_set(SL_SQ_PENDING, 0);
+    }
+    $ret 0;
+}
+
+# ---- names
+
+# xi_ct_name(name, len) -> the operation code of a name of the feature ctintrinsics (CT_SELECT .. CT_NONZERO), 10 for secure_zero, 11 for compiler_barrier, 0
+# when the name is none of them or its feature is off.
+$fn:"xi_ct_name"(ptr name, int64 len) -> int64 {
+    $if (xi_secret_any() == 0) {
+        $ret 0;
+    }
+    $if (lv_on_four(FT_CTINTRINSICS) != 0) {
+        $if (ty_is(name, len, "ct_select") != 0) { $ret CT_SELECT; }
+        $if (ty_is(name, len, "ct_mask_eq") != 0) { $ret CT_EQ; }
+        $if (ty_is(name, len, "ct_mask_lt") != 0) { $ret CT_LT; }
+        $if (ty_is(name, len, "ct_mask_nonzero") != 0) { $ret CT_NONZERO; }
+    }
+    $if (lv_on_four(FT_SECUREZERO) != 0) {
+        $if (ty_is(name, len, "secure_zero") != 0) { $ret 10; }
+        $if (ty_is(name, len, "compiler_barrier") != 0) { $ret 11; }
+    }
+    $ret 0;
+}
+
+# xi_ct_reserved(name, len) -> 1 when the name is an intrinsic of this level whose feature is on: no function may take it.
+$fn:"xi_ct_reserved"(ptr name, int64 len) -> int64 {
+    $ret xi_ct_name(name, len) != 0;
+}
+
+# ---- nodes
+
+# xi_wide(kind) -> 1 for the type kinds a constant time operation takes: the 64 bit integers, an integer literal, the pointers.
+$fn:"xi_wide"(int64 kind) -> int64 {
+    $ret kind == TY_INT64 || kind == TY_UINT64 || kind == TY_LIT || kind == TY_PTR || kind == TY_REF;
+}
+
+# xi_wide_operands(first) -> 0; every operand of the argument chain is wide, else ct.operand at the line of the operand.
+$fn:"xi_wide_operands"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xi_wide(ty_kind(nd_get(arg, NF_TYPE))) == 0) {
+            dg_fail_id(MSG_CT_OPERAND, nd_get(arg, NF_LINE));
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# xi_ct_arity(op) -> the argument count of the operation: 3 for ct_select, 2 for the two masks of two operands and secure_zero, 1 for ct_mask_nonzero, 0 for
+# the barrier.
+$fn:"xi_ct_arity"(int64 op) -> int64 {
+    $if (op == CT_SELECT) { $ret 3; }
+    $if (op == CT_EQ || op == CT_LT || op == 10) { $ret 2; }
+    $if (op == CT_NONZERO) { $ret 1; }
+    $ret 0;
+}
+
+# xi_ct_call(hash, name, len, line) -> the node of a call of an intrinsic of language level 4, with the argument list parsed (the cursor stands on the
+# opening parenthesis); 0, with nothing consumed, when the name is none of them or its feature is off.
+$fn:"xi_ct_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 op <- xi_ct_name(name, len);
+    $var: int64 args <- 0;
+    $if (op == 0) {
+        $ret 0;
+    }
+    args <- pe_args();
+    xi_wide_operands(args);
+    xi_arity_check(xi_ct_arity(op));
+    $if (op == 11) {
+        $ret nd_new_full(ND_BARRIER, line, TY_VOID, 0, 0, 0);
+    }
+    $if (op == 10) {
+        $ret nd_new_full(ND_SECZERO, line, TY_VOID, args, 0, 0);
+    }
+    $ret nd_new_full(ND_CTOP, line, TY_UINT64, args, op, 0);
+}
+
+# xi_declassify(kind, line) -> the node of  declassify ( expr )  at the cursor (the keyword is the token), 0 when the token is not that keyword. The operand
+# is an integer or a pointer (the message of the intrinsics); the node has the type of the operand and no secret mark.
+$fn:"xi_declassify"(int64 kind, int64 line) -> int64 {
+    $var: int64 operand <- 0;
+    $if (kind != TK_KW_DECLASSIFY) {
+        $ret 0;
+    }
+    tc_next();
+    tc_expect(TK_OP_LPAREN);
+    operand <- pe_expr();
+    $if (xi_scalar(ty_kind(nd_get(operand, NF_TYPE))) == 0) {
+        dg_fail_id(MSG_INTRINSIC_OPERAND, nd_get(operand, NF_LINE));
+    }
+    tc_expect(TK_OP_RPAREN);
+    st_set(SL_SQ_SEEN, 1);
+    $ret nd_new_full(ND_DECLASS, line, nd_get(operand, NF_TYPE), operand, 0, 0);
+}

@@ -359,8 +359,17 @@ MSG_OVERLOAD_NONE 223
 MSG_OVERLOAD_ADDRESS 224
 MSG_INTRINSIC_OPERAND 225
 MSG_RAWSYS_ARITY 226
+MSG_CT_BRANCH 227
+MSG_CT_LOOP_BOUND 228
+MSG_CT_INDEX 229
+MSG_CT_ADDRESS 230
+MSG_CT_DIVISION 231
+MSG_CT_SHIFT 232
+MSG_CT_CALL 233
+MSG_CT_OPERAND 234
+MSG_CT_ATTRIBUTE 235
 @end
-MSG_COUNT 226
+MSG_COUNT 235
 # ==== section messages end
 
 # ==== section lexer begin
@@ -843,7 +852,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 3                       # highest language level this compiler implements
+LV_MAX 4                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -857,7 +866,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 549755813886      # feature bits 1 .. 38
+LV_ALL_FEATURES 4398046511102     # feature bits 1 .. 41
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -871,9 +880,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 21                    # entries of the extended keyword table
+XK_COUNT 24                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 672             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 768             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1515,3 +1524,53 @@ SL_XI_WIDTH SL_XI_FIRST + 1     # width in bytes decoded from the name
 SL_XI_ORDER SL_XI_FIRST + 2     # ordering decoded from the name
 SL_XH_DIRTY SL_XH_FIRST + 0     # 1 when the bit set of the narrow locals whose address was taken holds a mark of the function being compiled
 # ==== section intrinsics end
+# ==== section secrets begin
+# (owner: constant time author; the shared values below are written from LADDER_INTERFACES_F.md section 3)
+# ---- token kinds of the secret keywords (inside 128..191)
+@group secret_token_kinds
+TK_KW_SECRET 146
+TK_KW_CONST_TIME 147
+TK_KW_DECLASSIFY 148
+@end
+# ---- feature ids (bits 39 .. 41 of the 64 bit feature mask)
+@group secret_features
+FT_SECRETS 39
+FT_CTINTRINSICS 40
+FT_SECUREZERO 41
+@end
+SQ_FEATURE_MASK 3848290697216     # bits 39 .. 41
+# ---- node kinds of the forms of this level (the intrinsic walker of the level below owns 96..111)
+@group secret_node_kinds
+ND_CTOP 112                    # a = first argument (chain through NF_NEXT), b = operation (CT_*)
+ND_SECZERO 113                 # a = first argument (the pointer, the length follows through NF_NEXT)
+ND_BARRIER 114                 # no operand: a compiler barrier, no code
+ND_DECLASS 115                 # a = operand: the value without its secret mark
+@end
+ND_SECRET_FIRST 112            # first node kind handled by the secret walker
+ND_SECRET_END 128              # one past the last
+@group constant_time_operations
+CT_SELECT 1
+CT_EQ 2
+CT_LT 3
+CT_NONZERO 4
+@end
+# ---- symbol flags: a function record that is const_time, a struct field record that is secret
+@group secret_symbol_flags
+SYF_CONST_TIME 1048576
+SYF_SECRET 2097152
+@end
+# ---- limits
+SQ_BITS_BYTES 8192             # bit set of the secret frame slots (slot number modulo 65536)
+SQ_SLOT_MASK 65535
+SQ_PASS_MAX 16                 # silent passes of the taint check before the reporting pass
+# ---- state slots: SL_RANGE_SECRET + 0 .. 255 (front end 0 .. 31, check 32 .. 63)
+SL_RANGE_SECRET SL_RANGE_SPARE + 768
+SL_SQ_FIRST SL_RANGE_SECRET + 0
+SL_SK_FIRST SL_RANGE_SECRET + 32
+SL_SQ_SEEN SL_SQ_FIRST + 0     # 1 once a secret construct was parsed in the program
+SL_SQ_PENDING SL_SQ_FIRST + 1  # 1 while a const_time keyword waits for its function (pre-scan and main pass use one slot each)
+SL_SQ_PRESCAN SL_SQ_FIRST + 2  # the same for the pre-scan
+SL_SQ_DIRTY SL_SQ_FIRST + 3    # 1 when the bit set of secret slots holds a bit of the function being compiled
+SL_SK_CHANGED SL_SK_FIRST + 0  # 1 when the last pass of the check added a secret slot
+SL_SK_REPORT SL_SK_FIRST + 1   # 1 in the reporting pass
+# ==== section secrets end

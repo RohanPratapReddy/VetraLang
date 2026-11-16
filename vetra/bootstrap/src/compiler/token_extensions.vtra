@@ -43,11 +43,17 @@ $fn:"xk_init"() -> int64 {
     xk_add(18, TK_KW_ENUM, "$enum");
     xk_add(19, TK_KW_MATCH, "$match");
     xk_add(20, TK_KW_SYS_CALL, "$sys_call");
+    xk_add(21, TK_KW_SECRET, "$secret");
+    xk_add(22, TK_KW_CONST_TIME, "$const_time");
+    xk_add(23, TK_KW_DECLASSIFY, "$declassify");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == TK_KW_SECRET || kind == TK_KW_CONST_TIME || kind == TK_KW_DECLASSIFY) {
+        $ret 4;
+    }
     $if (kind == TK_KW_SYS_CALL) {
         $ret 3;
     }
@@ -95,6 +101,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == TK_KW_SYS_CALL) {
         $ret FT_SYSCALLFORM;
     }
+    $if (kind == TK_KW_SECRET || kind == TK_KW_CONST_TIME || kind == TK_KW_DECLASSIFY) {
+        $ret FT_SECRETS;
+    }
     $ret FT_TRAPS;
 }
 
@@ -112,6 +121,12 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(SL_LANG) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 4) {
+                $if (lv_on_four(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 3) {
@@ -160,6 +175,9 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == TK_KW_ENUM) { $ret "KW_ENUM"; }
     $if (kind == TK_KW_MATCH) { $ret "KW_MATCH"; }
     $if (kind == TK_KW_SYS_CALL) { $ret "KW_SYS_CALL"; }
+    $if (kind == TK_KW_SECRET) { $ret "KW_SECRET"; }
+    $if (kind == TK_KW_CONST_TIME) { $ret "KW_CONST_TIME"; }
+    $if (kind == TK_KW_DECLASSIFY) { $ret "KW_DECLASSIFY"; }
     $if (kind == TK_OP_FATARROW) { $ret "OP_FATARROW"; }
     $if (kind == TK_OP_AT) { $ret "OP_AT"; }
     $if (kind == TK_OP_SCOPE) { $ret "OP_SCOPE"; }
@@ -206,6 +224,9 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == TK_KW_ENUM) { $ret "'$enum'"; }
     $if (kind == TK_KW_MATCH) { $ret "'$match'"; }
     $if (kind == TK_KW_SYS_CALL) { $ret "'$sys_call'"; }
+    $if (kind == TK_KW_SECRET) { $ret "'$secret'"; }
+    $if (kind == TK_KW_CONST_TIME) { $ret "'$const_time'"; }
+    $if (kind == TK_KW_DECLASSIFY) { $ret "'$declassify'"; }
     $if (kind == TK_OP_FATARROW) { $ret "'=>'"; }
     $if (kind == TK_OP_AT) { $ret "'@'"; }
     $if (kind == TK_OP_SCOPE) { $ret "'::'"; }

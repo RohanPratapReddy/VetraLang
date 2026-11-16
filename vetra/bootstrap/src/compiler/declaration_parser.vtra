@@ -56,6 +56,10 @@ $fn:"pd_next"() -> int64 {
         $ret DK_EOF;
     }
     st_add(SL_FE_DECLS, 1);
+    $if (kind == TK_KW_CONST_TIME) {
+        xi_attribute();
+        kind <- tc_kind();
+    }
     $if (kind == TK_KW_STRUCT) {
         pd_struct();
         $ret DK_STRUCT;
@@ -97,6 +101,7 @@ $fn:"pd_struct"() -> int64 {
     $var: int64 index <- 0;
     $var: int64 tw <- 0;
     $var: int64 fld <- 0;
+    $var: int64 secret <- 0;
     tc_next();
     tc_expect(TK_OP_COLON);
     $if (tc_kind() != TK_IDENT) {
@@ -119,6 +124,7 @@ $fn:"pd_struct"() -> int64 {
     tc_expect(TK_OP_LBRACE);
     $while (tc_kind() != TK_OP_RBRACE) {
         ad_field_prefix();
+        secret <- xi_qual();
         xb_type_line();
         tw <- ty_parse();
         $if (ty_kind(tw) == TY_VOID) {
@@ -137,6 +143,7 @@ $fn:"pd_struct"() -> int64 {
             tc_fail(MSG_DUPLICATE_STRUCT_FIELD);
         }
         sm_set(fld, SM_TYPE, tw);
+        xi_field_mark(fld, secret);
         index <- index + 1;
         tc_next();
         tc_expect(TK_OP_SEMI);
@@ -263,12 +270,14 @@ $fn:"pd_params"() -> int64 {
     $var: int64 count <- 0;
     $var: int64 tw <- 0;
     $var: int64 node <- 0;
+    $var: int64 secret <- 0;
     $var: int64 rec <- 0;
     $if (tc_kind() != TK_OP_RPAREN) {
         $while (1) {
             $if (count >= xd_param_limit()) {
                 tc_fail(xd_param_message());
             }
+            secret <- xi_qual();
             xb_type_line();
             tw <- ty_parse();
             $if (ty_kind(tw) == TY_VOID) {
@@ -284,6 +293,7 @@ $fn:"pd_params"() -> int64 {
             rec <- sm_local_insert(SK_PARAM, tc_value(), tc_ptr(), tc_len());
             sm_set(rec, SM_ADDR, xb_param_slot(count, tw));
             sm_set(rec, SM_TYPE, tw);
+            xi_mark_record(rec, secret);
             node <- nd_new_full(ND_PARAM, tc_line(), tw, sm_get(rec, SM_ADDR), 0, 0);
             $if (head == 0) {
                 head <- node;
@@ -337,7 +347,7 @@ $fn:"pd_fn_name_ok"(ptr name, int64 len) -> int64 {
     $if (sm_fname_valid(name, len) == 0) {
         tc_fail(MSG_FUNCTION_NAME_IS_NOT_A_VALID_IDENTIFIER);
     }
-    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0) {
+    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0 || xi_ct_reserved(name, len) != 0) {
         tc_fail(MSG_FUNCTION_NAME_IS_RESERVED_FOR_AN_INTRINSIC);
     }
     $if (ty_is_typename(name, len) != 0) {
@@ -386,6 +396,7 @@ $fn:"pd_fn"() -> int64 {
     $if (rec == 0) {
         rec <- pd_fn_record(hash, name, len, xb_param_count(st_get(SL_FE_LOCALS)), rtype);
     }
+    xi_fn_declared(rec);
     xd_param_types(rec, params);
     sm_flag(rec, SYF_DEFINED | SYF_SIGKNOWN);
     st_set(SL_FE_LASTREC, rec);

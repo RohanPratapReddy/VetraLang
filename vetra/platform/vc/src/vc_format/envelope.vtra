@@ -1,0 +1,70 @@
+$lang: 1;
+# envelope.vtra : the file envelope shared by VC, CSR and VRL files: magic(8) major(2) minor(2) body_len(4) body sig_alg(2) sig_len(2) signature(64) (docs/platform/seal/12 section 1, 15 section 2, 16 section 2).
+#   VC_ENV_CERT VC_ENV_CSR VC_ENV_VRL kinds   VC_HEADER_LEN (16)   VC_TRAILER_LEN (68)   VC_FILE_MAX (65536)
+#   vc_magic_put(out, kind)                            writes the eight magic bytes
+#   vc_env_parse(f, kind, &body_len) -> status         magic (VC_E_MALFORMED), major above one (VC_E_UNSUPPORTED_VERSION), exact total length, sig_alg one (VC_E_ALGORITHM_UNSUPPORTED), sig_len 64
+#   vc_env_total(f, pos, kind, &total) -> status       total length of the file that starts at f[pos], from its header
+#   vc_env_build(out, kind, body, sig64) -> length     header, body, trailer
+$import: $vc::vc_errors::codes;
+$import: $vc::vc_format::bytes;
+
+$const: uint64 VC_ENV_CERT <- 0;
+$const: uint64 VC_ENV_CSR <- 1;
+$const: uint64 VC_ENV_VRL <- 2;
+$const: uint64 VC_HEADER_LEN <- 16;
+$const: uint64 VC_TRAILER_LEN <- 68;
+$const: uint64 VC_FILE_MAX <- 65536;
+
+$fn:"vc_magic_put"(&[uint8] out, uint64 pos, uint64 kind) {
+    $if (kind == 0) { vc_unhex("56434552540d0a1a", out, pos); }
+    $if (kind == 1) { vc_unhex("564353520d0a1a0a", out, pos); }
+    $if (kind == 2) { vc_unhex("56524c4953540d0a", out, pos); }
+    $ret;
+}
+
+$fn:"vc_env_magic_ok"(&[uint8] f, uint64 pos, uint64 kind) -> bool {
+    $var: Arr[uint8:8] m;
+    vc_magic_put(m[0:8], 0, kind);
+    $ret vc_eq(f, pos, m[0:8], 0, 8);
+}
+
+$fn:"vc_env_total"(&[uint8] f, uint64 pos, uint64 kind, &uint64 total) -> int64 {
+    $var: uint64 bl <- 0;
+    $if (pos + 16 > f.len) { $ret VC_E_MALFORMED; }
+    $if (vc_env_magic_ok(f, pos, kind) == false) { $ret VC_E_MALFORMED; }
+    bl <- vc_get32(f, pos + 12);
+    $if (bl > 65536) { $ret VC_E_MALFORMED; }
+    *total <- 16 + bl + 68;
+    $if (pos + *total > f.len) { $ret VC_E_MALFORMED; }
+    $ret VC_OK;
+}
+
+$fn:"vc_env_parse"(&[uint8] f, uint64 kind, &uint64 body_len) -> int64 {
+    $var: uint64 total <- 0;
+    $var: uint64 major <- 0;
+    $var: int64 st <- 0;
+    $if (f.len < 84 || f.len > 65536) { $ret VC_E_MALFORMED; }
+    st <- vc_env_total(f, 0, kind, &total);
+    $if (st != 0) { $ret st; }
+    $if (total != f.len) { $ret VC_E_MALFORMED; }
+    major <- vc_get16(f, 8);
+    $if (major > 1) { $ret VC_E_UNSUPPORTED_VERSION; }
+    $if (major == 0) { $ret VC_E_MALFORMED; }
+    *body_len <- total - 84;
+    $if (vc_get16(f, 16 + *body_len) != 1) { $ret VC_E_ALGORITHM_UNSUPPORTED; }
+    $if (vc_get16(f, 18 + *body_len) != 64) { $ret VC_E_MALFORMED; }
+    $ret VC_OK;
+}
+
+$fn:"vc_env_build"(&[uint8] out, uint64 kind, &[uint8] body, &[uint8] sig) -> uint64 {
+    $var: uint64 pos <- 0;
+    vc_magic_put(out, 0, kind);
+    vc_put16(out, 8, 1);
+    vc_put16(out, 10, 0);
+    vc_put32(out, 12, body.len);
+    pos <- vc_copy(out, 16, body, 0, body.len);
+    vc_put16(out, pos, 1);
+    vc_put16(out, pos + 2, 64);
+    pos <- vc_copy(out, pos + 4, sig, 0, 64);
+    $ret pos;
+}

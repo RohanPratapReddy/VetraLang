@@ -123,6 +123,7 @@ $fn:"pt_var"() -> int64 {
     $var: ptr name <- 0;
     $var: int64 len <- 0;
     $var: int64 init <- 0;
+    $var: int64 secret <- 0;
     $var: int64 rec <- 0;
     tc_next();
     tc_expect(TK_OP_COLON);
@@ -130,6 +131,7 @@ $fn:"pt_var"() -> int64 {
     $if (rec != 0) {
         $ret rec;
     }
+    secret <- xi_qual();
     tw <- ty_parse();
     $if (ty_kind(tw) == TY_VOID) {
         tc_fail(MSG_VOID_IS_NOT_A_VALID_VARIABLE_TYPE);
@@ -157,6 +159,7 @@ $fn:"pt_var"() -> int64 {
         st_add(SL_FE_LOCALS, mt_slots(tw));
     }
     sm_set(rec, SM_TYPE, tw);
+    xi_mark_record(rec, secret);
     tc_expect(TK_OP_SEMI);
     $ret nd_new_full(ND_VAR, line, tw, sm_get(rec, SM_ADDR), init, 0);
 }

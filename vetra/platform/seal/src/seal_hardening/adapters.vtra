@@ -1,0 +1,27 @@
+$lang: 4;
+# adapters.vtra : key store kinds of docs/platform/seal/8. Only the in memory store exists; TPM, keychain, DPAPI, secret service and file stores need the
+# operating system and answer ERR_SEAL_KEYSTORE_UNAVAILABLE. Process protections (mlock, no core dumps, no ptrace) answer ERR_SEAL_STAGING_UNPROTECTED.
+$import: $cr::crypto_core;
+$import: $sl::seal_design;
+
+$const: uint64 SEAL_STORE_MEMORY <- 0;
+$const: uint64 SEAL_STORE_FILE <- 1;
+$const: uint64 SEAL_STORE_TPM <- 2;
+$const: uint64 SEAL_STORE_KEYCHAIN <- 3;
+$const: uint64 SEAL_STORE_SECRET_SERVICE <- 4;
+$const: uint64 SEAL_STORE_DPAPI <- 5;
+
+$fn:"seal_store_available"(uint64 kind) -> bool {
+    $ret kind == 0;
+}
+$fn:"seal_store_open"(uint64 kind) -> int64 {
+    $if (seal_store_available(kind) == false) { $ret ERR_SEAL_KEYSTORE_UNAVAILABLE; }
+    $ret 0;
+}
+$fn:"seal_process_protect"() -> int64 {
+    $ret ERR_SEAL_STAGING_UNPROTECTED;
+}
+$fn:"seal_wipe"(&[uint8] secret) {
+    secure_zero_u8(secret);
+    $ret;
+}

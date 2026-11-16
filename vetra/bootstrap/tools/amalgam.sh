@@ -15,7 +15,7 @@
 #
 # Part header (leading '#' comment lines of every part file, before any code):
 #   # PART <name>              required, equals the file name without .vtra
-#   # LEVEL L0|L1|L2|L3        optional language level the part is written in
+#   # LEVEL L0|L1|L2|L3|L4       optional language level the part is written in
 #   # OWNER <agent-id>         optional
 #   # REQUIRES <a>,<b>|none    required; every named part must come EARLIER in the order file
 #   # PROVIDES <prefix>_*,...  required; every function, struct and buffer name of the part must match one pattern
@@ -98,7 +98,7 @@ while read -r name; do
             else if (seen["PART"] != want) printf "error: %s: PART is %s, expected %s\n", file, seen["PART"], want
             if (!("REQUIRES" in seen)) printf "error: %s: missing header field REQUIRES\n", file
             if (!("PROVIDES" in seen)) printf "error: %s: missing header field PROVIDES\n", file
-            if (("LEVEL" in seen) && seen["LEVEL"] !~ /^L[0-3]$/) printf "error: %s: LEVEL must be L0, L1, L2 or L3\n", file
+            if (("LEVEL" in seen) && seen["LEVEL"] !~ /^L[0-4]$/) printf "error: %s: LEVEL must be L0, L1, L2, L3 or L4\n", file
             if ("PROVIDES" in seen) {
                 n = split(seen["PROVIDES"], p, ",")
                 for (i = 1; i <= n; i++) if (p[i] !~ /^[A-Za-z][A-Za-z0-9]*_(\*|[A-Za-z0-9_]+)$/) printf "error: %s: bad PROVIDES pattern %s\n", file, p[i]

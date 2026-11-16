@@ -1,0 +1,129 @@
+$lang: 1;
+# csr.vtra : the certificate request (docs/platform/seal/15 sections 2 and 3, 20 section 7): parse, canonical encoding, proof of possession.
+#   $struct:VcCsr (offsets into the caller's file buffer)
+#   vc_csr_parse(f, &VcCsr) -> status        every structural failure is VC_E_CSR_INVALID; tags one, three, four, nine required, ten iff org-ca, eleven optional, other critical tags refused
+#   vc_csr_verify(f, &VcCsr) -> status       Ed25519 by the subject key over "vetra-vc/v1/csr\0" || body (VC_E_CSR_INVALID)
+#   vc_csr_encode_body(out, subject_key32, subject_name, scopes, path_len, cons, &n) -> status      path_len above 255 means absent, cons of length zero means absent
+#   vc_csr_sign(body, subject_sk64, out, &n) -> status
+$import: $vc::vc_errors::codes;
+$import: $vc::vc_format::bytes;
+$import: $vc::vc_format::envelope;
+$import: $vc::vc_format::signing;
+$import: $vc::vc_format::cert;
+$import: $vc::vc_scopes::constraints;
+
+$struct: VcCsr {
+    uint64 total_len;
+    uint64 body_len;
+    uint64 subject_key_off;
+    uint64 name_off;
+    uint64 name_len;
+    uint64 scopes;
+    uint64 has_path;
+    uint64 path_len;
+    uint64 has_cons;
+    uint64 cons_off;
+    uint64 cons_len;
+    uint64 sig_off;
+}
+
+$fn:"vc_csr_parse"(&[uint8] f, &VcCsr c) -> int64 {
+    $var: uint64 bl <- 0;
+    $var: uint64 pos <- 16;
+    $var: uint64 end <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 last <- 0;
+    $var: bool has_last <- false;
+    $var: uint64 seen <- 0;
+    $var: uint64 ver <- 0;
+    $var: bool known <- false;
+    $var: int64 st <- 0;
+    st <- vc_env_parse(f, 1, &bl);
+    $if (st != 0) { $ret VC_E_CSR_INVALID; }
+    c.total_len <- f.len;
+    c.body_len <- bl;
+    c.sig_off <- 16 + bl + 4;
+    c.has_path <- 0;
+    c.path_len <- 0;
+    c.has_cons <- 0;
+    c.cons_off <- 0;
+    c.cons_len <- 0;
+    end <- 16 + bl;
+    $while (pos < end) {
+        $if (pos + 6 > end) { $ret VC_E_CSR_INVALID; }
+        tag <- vc_get16(f, pos);
+        l <- vc_get32(f, pos + 2);
+        v <- pos + 6;
+        $if (v + l > end) { $ret VC_E_CSR_INVALID; }
+        $if (has_last && tag <= last) { $ret VC_E_CSR_INVALID; }
+        last <- tag;
+        has_last <- true;
+        known <- false;
+        $if (tag == 1) { known <- true; $if (l != 2) { $ret VC_E_CSR_INVALID; } ver <- vc_get16(f, v); }
+        $if (tag == 3) { known <- true; $if (l != 32) { $ret VC_E_CSR_INVALID; } c.subject_key_off <- v; }
+        $if (tag == 4) {
+            known <- true;
+            $if (l < 1 || l > 256 || vc_utf8_ok(f, v, l) == false) { $ret VC_E_CSR_INVALID; }
+            c.name_off <- v;
+            c.name_len <- l;
+        }
+        $if (tag == 9) { known <- true; $if (l != 4) { $ret VC_E_CSR_INVALID; } c.scopes <- vc_get32(f, v); }
+        $if (tag == 10) { known <- true; $if (l != 1) { $ret VC_E_CSR_INVALID; } c.has_path <- 1; c.path_len <- f[v] as uint64; }
+        $if (tag == 11) { known <- true; c.has_cons <- 1; c.cons_off <- v; c.cons_len <- l; }
+        $if (tag == 0x8002) { known <- true; }
+        $if (tag >= 0x8000) { known <- true; }
+        $if (known == false) { $ret VC_E_CSR_INVALID; }
+        $if (tag < 32) { seen |= 1 <&s tag; }
+        pos <- v + l;
+    }
+    $if ((seen & 0x21A) != 0x21A || ver != 1) { $ret VC_E_CSR_INVALID; }
+    $if (c.scopes == 0 || (c.scopes >&s 8) != 0) { $ret VC_E_CSR_INVALID; }
+    $if (c.has_path == 1 && (c.scopes & 128) == 0) { $ret VC_E_CSR_INVALID; }
+    $if (c.has_path == 0 && (c.scopes & 128) != 0) { $ret VC_E_CSR_INVALID; }
+    $if (c.has_cons == 1) {
+        $if (vc_cons_validate(f[c.cons_off:c.cons_off + c.cons_len]) != 0) { $ret VC_E_CSR_INVALID; }
+    }
+    $if (vc_pubkey_ok(f[c.subject_key_off:c.subject_key_off + 32]) == false) { $ret VC_E_CSR_INVALID; }
+    $ret VC_OK;
+}
+
+$fn:"vc_csr_verify"(&[uint8] f, &VcCsr c) -> int64 {
+    $if (vc_verify_body(3, f[c.subject_key_off:c.subject_key_off + 32], f[16:16 + c.body_len], f[c.sig_off:c.sig_off + 64]) != 0) { $ret VC_E_CSR_INVALID; }
+    $ret VC_OK;
+}
+
+$fn:"vc_csr_encode_body"(&[uint8] out, &[uint8] skey, &[uint8] sname, uint64 scopes, uint64 path_len, &[uint8] cons, &uint64 n) -> int64 {
+    $var: uint64 p <- 0;
+    $if (sname.len < 1 || sname.len > 256 || cons.len > 60000 || out.len < 120 + sname.len + cons.len) { $ret VC_E_CSR_INVALID; }
+    p <- vc_tlv_head(out, 0, 1, 2);
+    vc_put16(out, p, 1);
+    p <- vc_tlv_head(out, p + 2, 3, 32);
+    p <- vc_copy(out, p, skey, 0, 32);
+    p <- vc_tlv_head(out, p, 4, sname.len);
+    p <- vc_copy(out, p, sname, 0, sname.len);
+    p <- vc_tlv_head(out, p, 9, 4);
+    vc_put32(out, p, scopes);
+    p += 4;
+    $if (path_len < 256) {
+        p <- vc_tlv_head(out, p, 10, 1);
+        out[p] <- path_len as uint8;
+        p += 1;
+    }
+    $if (cons.len > 0) {
+        p <- vc_tlv_head(out, p, 11, cons.len);
+        p <- vc_copy(out, p, cons, 0, cons.len);
+    }
+    *n <- p;
+    $ret VC_OK;
+}
+
+$fn:"vc_csr_sign"(&[uint8] body, &[uint8] sk, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:64] sig;
+    $var: int64 st <- vc_sign_body(3, sk, body, sig[0:64]);
+    $if (st != 0) { $ret st; }
+    $if (out.len < body.len + 84) { $ret VC_E_CSR_INVALID; }
+    *n <- vc_env_build(out, 1, body, sig[0:64]);
+    $ret VC_OK;
+}

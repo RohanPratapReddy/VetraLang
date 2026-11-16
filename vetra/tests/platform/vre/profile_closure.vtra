@@ -1,0 +1,41 @@
+$lang: 2;
+# profile_closure : the five profiles computed from their definitions over the shipped table: counts 129, 113, 110, 38, 18; every profile dependency closed;
+# the computed sets equal the matrix columns; the table has no unresolved dependency; an image check against slim and embedded; the boot set.
+$import: $tk::testkit;
+$import: $vr::vre_layout;
+$import: $vr::vre_modules::table;
+$import: $vr::vre_profiles;
+
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:256] m;
+    $var: Arr[uint8:256] q;
+    $var: Arr[uint8:256] z;
+    $var: uint64 p <- 0;
+    tk_init();
+    tk_check("rows", vre_shipped_count() == 135);
+    tk_check("unresolved_deps", vre_mod_unresolved() == 0);
+    $while (p < 5) {
+        vre_profile_set(p, m[0:256]);
+        tk_label(vre_profile_name(p));
+        tk_u64(vre_set_count(m[0:256]));
+        tk_nl();
+        tk_check("closed", vre_profile_open_edges(m[0:256]) == 0);
+        tk_check("matrix", vre_profile_matrix_diff(p, m[0:256]) == 0);
+        p += 1;
+    }
+    vre_profile_set(3, m[0:256]);
+    vre_profile_set(4, q[0:256]);
+    tk_check("count_slim", vre_set_count(m[0:256]) == 38);
+    tk_check("count_embedded", vre_set_count(q[0:256]) == 18);
+    tk_check("check_ok", vre_check_profile("fs", m[0:256], z[0:256]) == 0);
+    tk_check("check_missing_net", vre_check_profile("http-client", m[0:256], z[0:256]) > 0);
+    tk_check("closure_fs", vre_closure_probe() == 6);
+    tk_check("boot_set_embedded", vre_boot_set(q[0:256], z[0:256]) > 0);
+    $ret tk_finish();
+}
+$fn:"vre_closure_probe"() -> uint64 {
+    $var: Arr[uint8:256] r;
+    vre_set_clear(r[0:256]);
+    vre_set_add_list(r[0:256], "fs");
+    $ret vre_closure(r[0:256]);
+}

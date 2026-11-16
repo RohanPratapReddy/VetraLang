@@ -1,4 +1,4 @@
-$lang: 1;
+$lang: 4;
 # chacha_rng.vtra : the ChaCha20 core (RFC 8439), the key erasing generator ChaCha20Rng, the operating system source and the RandomSource adapters
 # (docs/std/crypto/std-crypto-math-rng-library.md 4.1, 4.2, 4.4).
 #   chacha_block(&[uint8] key32, uint64 counter, &[uint8] nonce12, &[uint8] out64, uint64 rounds)      RFC 8439 block (32 bit counter), rounds 8, 12 or 20
@@ -11,8 +11,8 @@ $lang: 1;
 #   rng_source_chacha(&ChaChaRng, &RandomSource out)    rng_source_os(&RandomSource out)      RandomSource adapters of crypto_core (failure: CRYPTO_E_ENTROPY_FAILURE)
 #   rng_uniform_u64(&RandomSource, uint64 bound, &uint64 out) -> status        unbiased: draws below the largest multiple of bound are kept (MR_E_BOUND_ZERO)
 #   rng_random_below(&RandomSource, &[uint64] bound, &[uint64] out) -> status  rejection sampling on the top bit mask (MR_E_BOUND_ZERO)
-# The operating system source reads /dev/urandom through $sys_open and $sys_read (the six intrinsic forms); getrandom(2) needs the raw system call
-# form (compiler request) and will replace it. Draws never return partial data: the buffer is zeroed on failure.
+# The operating system source is getrandom(2) through the raw system call form (flags 0: blocks until the pool is seeded, a call interrupted by a
+# signal (EINTR) is repeated, a short read continues). Draws never return partial data: the buffer is zeroed on failure.
 $import: $sc::hash::bytes;
 $import: $cr::crypto_core::errors;
 $import: $cr::crypto_core::secret;
@@ -157,27 +157,19 @@ $fn:"rng_chacha_wipe"(&ChaChaRng r) {
 }
 
 $fn:"rng_os_fill"(&[uint8] out) -> int64 {
-    $var: Arr[uint8:16] path;
-    $var: int64 fd <- 0;
     $var: int64 n <- 0;
     $var: uint64 got <- 0;
-    path[0] <- '/'; path[1] <- 'd'; path[2] <- 'e'; path[3] <- 'v'; path[4] <- '/'; path[5] <- 'u'; path[6] <- 'r'; path[7] <- 'a';
-    path[8] <- 'n'; path[9] <- 'd'; path[10] <- 'o'; path[11] <- 'm'; path[12] <- 0;
-    fd <- $sys_open(path.ptr, 0x80000, 0);
-    $if (fd < 0) {
-        secure_zero_u8(out);
-        $ret MR_E_ENTROPY_UNAVAILABLE;
-    }
     $while (got < out.len) {
-        n <- $sys_read(fd, out.ptr + got, out.len - got);
+        n <- $sys_call(318, out.ptr + got, out.len - got, 0);
+        $if (n == -4) {
+            $continue;
+        }
         $if (n <= 0) {
-            $sys_close(fd);
             secure_zero_u8(out);
             $ret MR_E_ENTROPY_UNAVAILABLE;
         }
         got += n as uint64;
     }
-    $sys_close(fd);
     $ret MR_OK;
 }
 
