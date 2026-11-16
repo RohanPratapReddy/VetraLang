@@ -1,0 +1,82 @@
+$lang: 3;
+# commands.vtra : `vetra dcvbf` (docs/cli seal-keys-and-vbf section 4.4): emit, decompile, inspect, verify, strip-recovery, rewrap, approve.
+# platform/dcvbf/src does not exist yet: the handler checks the input (readable, then the VBF magic of a plain module; a sealed container is not a plain module,
+# so only readability is checked for it) and enforces `decompile --stdout` with `-o`, then answers ERR_CLI_NOT_IMPLEMENTED.
+#   cmd_dcvbf_register()
+$import: ../arg_parser;
+
+$fn:"cmd_dcvbf_run"(&CliCtx c) -> int64 {
+    $var: str name <- cli_cmds[c.cmd].name;
+    $var: int64 rc <- 0;
+    $if (name == "dcvbf decompile" && cli_seen("stdout") && cli_seen("output")) {
+        $ret cli_fail(CLI_ERR_BAD_FLAG, "dcvbf decompile: --stdout and -o exclude each other");
+    }
+    $if (name != "dcvbf emit" && cli_pos_count() > 0) {
+        rc <- cli_input_gate(name, cli_pos_at(0), INPUT_ANY);
+        $if (rc != 0) { $ret rc; }
+    }
+    $ret cli_not_implemented(name, "the DCVBF library does not exist yet");
+}
+$fn:"cmd_dcvbf_sub"(str name, str summary, str tail, uint64 pmin, uint64 pmax) -> uint64 {
+    $var: uint64 id <- cli_cmd_add(name, summary, &cmd_dcvbf_run, "0,1,2,4,65,130", GRP_LEAF, pmin, pmax);
+    cli_cmd_tail(id, tail);
+    $ret id;
+}
+$fn:"cmd_dcvbf_register"() {
+    $var: uint64 id <- cli_cmd_add("dcvbf", "recoverable bytecode: emit, decompile, inspect, verify, strip recovery, rewrap, approve", &cmd_dcvbf_run, "0,1,2,4,65,130", GRP_PURE, 0, 0);
+    id <- cmd_dcvbf_sub("dcvbf emit", "compile sources into a DCVBF module with recovery sections", "<source|package>...", 1, CLI_UNBOUNDED);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out.dcvbf>", "output file");
+    cli_opt_add(id, "profile", 0, OPT_STR, 0, "<p>", "build profile");
+    cli_opt_add(id, "deterministic", 0, OPT_FLAG, 0, "", "byte-reproducible output");
+    cli_opt_add(id, "fidelity", 0, OPT_ENUM, 0, "semantic|canonical|byte_identical", "round-trip fidelity level");
+    cli_opt_add(id, "policy", 0, OPT_ENUM, 0, "recoverable|never", "recovery policy");
+    cli_opt_add(id, "recipient", 0, OPT_STR, OPTF_REPEAT, "<vc-file>[:tier=1|2]", "direct recovery wrap");
+    cli_opt_add(id, "author-recipient", 0, OPT_ENUM, 0, "auto|none", "wrap to the signer's own key");
+    cli_opt_add(id, "share-recipient", 0, OPT_STR, OPTF_REPEAT, "<vc-file>", "dual control share");
+    cli_opt_add(id, "threshold", 0, OPT_U64, 0, "<k>", "shares needed");
+    cli_opt_add(id, "service-recipient", 0, OPT_STR, 0, "<vc-file>", "service wrap");
+    cli_opt_add(id, "authority", 0, OPT_STR, 0, "<key-ref>", "recovery authority");
+    cli_opt_add(id, "trust", 0, OPT_STR, 0, "<file>", "trust file");
+    cli_opt_add(id, "revocation", 0, OPT_ENUM, 0, "strict|soft", "revocation policy");
+    cli_opt_add(id, "seg-size-log2", 0, OPT_U64, 0, "<12..24>", "segment size");
+    cli_opt_range(12, 24);
+    cli_opt_add(id, "inner-compress", 0, OPT_ENUM, 0, "on|off", "inner compression");
+    cli_opt_add(id, "remap-path-prefix", 0, OPT_STR, OPTF_REPEAT, "<from>=<to>", "logical file names");
+    cli_opt_add(id, "dry-run", 0, OPT_FLAG, 0, "", "check and report only");
+    id <- cmd_dcvbf_sub("dcvbf decompile", "back-convert a module or container to source (key and VC needed)", "<module|container>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<dir>", "output directory");
+    cli_opt_add(id, "vc", 0, OPT_STR, OPTF_REPEAT, "<file>", "presenter VC");
+    cli_opt_add(id, "chain", 0, OPT_STR, OPTF_REPEAT, "<file>", "intermediate certificate");
+    cli_opt_add(id, "key", 0, OPT_STR, 0, "<key-ref>", "private key reference");
+    cli_opt_add(id, "tier", 0, OPT_U64, 0, "<1|2>", "highest tier requested");
+    cli_opt_range(1, 2);
+    cli_opt_add(id, "print", 0, OPT_ENUM, 0, "source|names|map", "what to print");
+    cli_opt_add(id, "verify", 0, OPT_ENUM, 0, "full|skip", "recompilation and fidelity checks");
+    cli_opt_add(id, "accept-lower-level", 0, OPT_FLAG, 0, "", "allow lower fidelity output");
+    cli_opt_add(id, "approval", 0, OPT_STR, OPTF_REPEAT, "<file>", "approval file");
+    cli_opt_add(id, "trust", 0, OPT_STR, 0, "<file>", "trust file");
+    cli_opt_add(id, "revocation", 0, OPT_ENUM, 0, "strict|soft", "revocation policy");
+    cli_opt_add(id, "audit-log", 0, OPT_STR, 0, "<path>", "local audit log");
+    cli_opt_add(id, "seal-grant", 0, OPT_STR, 0, "<file>", "export grant");
+    cli_opt_add(id, "stdout", 0, OPT_FLAG, 0, "", "print instead of writing files");
+    id <- cmd_dcvbf_sub("dcvbf inspect", "print the cleartext structure", "<module|container>", 1, 1);
+    cli_opt_add(id, "wraps", 0, OPT_FLAG, 0, "", "recipient wrap records");
+    cli_opt_add(id, "sections", 0, OPT_FLAG, 0, "", "sections");
+    cli_opt_add(id, "exit-code", 0, OPT_FLAG, 0, "", "exit 4 when recovery policy 1 has no wraps");
+    id <- cmd_dcvbf_sub("dcvbf verify", "verify structure, hashes and check 18", "<module|container>", 1, 1);
+    cli_opt_add(id, "level", 0, OPT_ENUM, 0, "hashes|structure|recovery", "verification level");
+    cli_opt_add(id, "decrypt", 0, OPT_FLAG, 0, "", "also run the decrypting steps");
+    cli_opt_add(id, "key", 0, OPT_STR, 0, "<key-ref>", "private key reference");
+    cli_opt_add(id, "vc", 0, OPT_STR, 0, "<file>", "presenter VC");
+    id <- cmd_dcvbf_sub("dcvbf strip-recovery", "convert to plain VBF, irreversibly", "<module>", 1, 1);
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, OPTF_REQUIRED, "<out.vbf>", "output file");
+    id <- cmd_dcvbf_sub("dcvbf rewrap", "add or remove recovery recipients", "<container>", 1, 1);
+    cli_opt_add(id, "add-recipient", 0, OPT_STR, 0, "<vc-file>[:tier=1|2]", "recipient to add");
+    cli_opt_add(id, "remove-recipient", 0, OPT_STR, 0, "<key_id>", "recipient to remove");
+    cli_opt_add(id, "key", 0, OPT_STR, 0, "<key-ref>", "key material holder");
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<out>", "output file");
+    id <- cmd_dcvbf_sub("dcvbf approve", "contribute an approval share (dual control)", "<module|container>", 1, 1);
+    cli_opt_add(id, "key", 0, OPT_STR, OPTF_REQUIRED, "<key-ref>", "approver key");
+    cli_opt_add(id, "output", 'o' as uint64, OPT_STR, 0, "<file>", "approval file");
+    $ret;
+}

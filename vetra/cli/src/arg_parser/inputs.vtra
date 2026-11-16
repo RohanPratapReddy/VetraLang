@@ -1,0 +1,57 @@
+$lang: 3;
+# inputs.vtra : the checks every file-taking command makes before it calls a library.
+#   cli_input_gate(str command, str path, uint64 kind) -> int64     0 when the input may be used, else the exit status after the diagnostic
+#   kinds INPUT_ANY (readable, else exit 1), INPUT_VBF (readable, then the VBF magic, else exit 2), INPUT_CONTAINER (readable, else exit 66)
+#   cli_file_size(str path) -> int64    bytes, or a negative errno
+$import: $stdlib::io::raw;
+$import: ./writer;
+$import: ./errors;
+
+$const: uint64 INPUT_ANY <- 0;
+$const: uint64 INPUT_VBF <- 1;
+$const: uint64 INPUT_CONTAINER <- 2;
+$buf[uint8:8] cli_head_store;
+
+$fn:"cli_file_head"(str path, &[uint8] dst) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY, 0);
+    $var: int64 n <- 0;
+    $if (fd < 0) { $ret fd; }
+    n <- io_read_retry(fd, dst);
+    io_close(fd);
+    $ret n;
+}
+$fn:"cli_vbf_magic"(&[uint8] h) -> bool {
+    $if (h.len < 8) { $ret false; }
+    $ret h[0] == 0x89 && h[1] == 0x56 && h[2] == 0x42 && h[3] == 0x46 && h[4] == 0x0d && h[5] == 0x0a && h[6] == 0x1a && h[7] == 0x0a;
+}
+$fn:"cli_input_gate"(str command, str path, uint64 kind) -> int64 {
+    $var: int64 n <- cli_file_head(path, cli_head_store[0:8]);
+    $var: uint64 id <- CLI_ERR_INPUT_UNREADABLE;
+    $if (n < 0) {
+        $if (kind == INPUT_CONTAINER) { id <- CLI_ERR_CONTAINER_UNREADABLE; }
+        cli_msg_begin();
+        cli_msg_str(command); cli_msg_str(": cannot read '"); cli_msg_str(path); cli_msg_str("'");
+        $ret cli_fail(id, cli_msg_take());
+    }
+    $if (kind == INPUT_VBF && !cli_vbf_magic(cli_head_store[0:n as uint64])) {
+        cli_msg_begin();
+        cli_msg_str(command); cli_msg_str(": '"); cli_msg_str(path); cli_msg_str("' is not a VBF module (bad magic)");
+        $ret cli_fail(CLI_ERR_EXEC_BINARY_INVALID, cli_msg_take());
+    }
+    $ret 0;
+}
+$fn:"cli_file_size"(str path) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY, 0);
+    $var: Arr[uint8:4096] b;
+    $var: int64 n <- 0;
+    $var: int64 total <- 0;
+    $if (fd < 0) { $ret fd; }
+    $loop {
+        n <- io_read_retry(fd, b[0:4096]);
+        $if (n <= 0) { $break; }
+        total <- total + n;
+    }
+    io_close(fd);
+    $if (n < 0) { $ret n; }
+    $ret total;
+}

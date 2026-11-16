@@ -1,0 +1,20 @@
+$lang: 3;
+# cli_main.vtra : the `vetra` executable entry (docs/cli architecture section 4). Wires registry, parser, flag resolution and dispatch.
+#   main(argc, argv): output layer init, table registration, process arguments, JSON pre-scan, parse, resolve, dispatch, flush; the return value is the exit status.
+# Build: bootstrap compiler with --root bt=<bootstrap/lib> --root stdlib=<std/core/src> (tests/cli/build_cli.sh).
+$import: ./command_registry;
+
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: CliCtx c;
+    $var: int64 rc <- 0;
+    cli_out_init();
+    cli_registry_init();
+    cli_args_set(argc as uint64, argv as &uint64);
+    cfg_init_env(argc as uint64, argv as &uint64);
+    cli_prescan();
+    rc <- cli_parse(&c);
+    $if (rc == 0) { rc <- cli_resolve(&c); }
+    $if (rc == 0) { rc <- cli_dispatch(&c); }
+    cli_out_flush();
+    $ret rc;
+}

@@ -1,0 +1,123 @@
+$lang: 3;
+# errors.vtra : the registered CLI diagnostics of docs/cli architecture section 6.4 that this tree emits, their names, registry numbers and exit statuses,
+# and cli_fail, which prints one diagnostic (text on standard error, one JSON line on standard output with --json) and returns the exit status.
+#   CLI_ERR_*       ids (not the registry numbers)         cli_err_name(id)  cli_err_number(id)  cli_err_exit(id)
+#   cli_fail(id, msg) -> int64        cli_fail_help(id, msg, help) -> int64      the returned value is the exit status of the id
+#   cli_warn(name, msg)               a warning line on standard error (JSON: severity warning)
+# ERR_CLI_NOT_IMPLEMENTED has registry number 0 (none allocated yet, GAPS.md): it prints without the E number.
+$import: ./writer;
+
+$const: uint64 CLI_ERR_BAD_FLAG <- 1;
+$const: uint64 CLI_ERR_UNKNOWN_COMMAND <- 2;
+$const: uint64 CLI_ERR_MANIFEST_INVALID <- 3;
+$const: uint64 CLI_ERR_BUILD_FILE_MISSING <- 4;
+$const: uint64 CLI_ERR_DEPENDS_CYCLE <- 5;
+$const: uint64 CLI_ERR_EXEC_BINARY_INVALID <- 6;
+$const: uint64 CLI_ERR_NOT_IMPLEMENTED <- 7;
+$const: uint64 CLI_ERR_INPUT_UNREADABLE <- 8;
+$const: uint64 CLI_ERR_CONTAINER_UNREADABLE <- 9;
+$const: uint64 CLI_ERR_CWD_INVALID <- 10;
+$const: uint64 CLI_ERR_BAD_MESSAGE_FORMAT <- 11;
+$const: uint64 CLI_ERR_BAD_TARGET_TRIPLE <- 12;
+$const: uint64 CLI_ERR_REJECTED <- 13;
+$const: uint64 CLI_ERR_VERIFY_REJECTED <- 14;
+
+$fn:"cli_err_name"(uint64 id) -> str {
+    $switch (id) {
+        $case 1: { $ret "ERR_CLI_BAD_FLAG"; }
+        $case 2: { $ret "ERR_CLI_UNKNOWN_COMMAND"; }
+        $case 3: { $ret "ERR_CLI_MANIFEST_INVALID"; }
+        $case 4: { $ret "ERR_CLI_BUILD_FILE_MISSING"; }
+        $case 5: { $ret "ERR_CLI_DEPENDS_CYCLE"; }
+        $case 6: { $ret "ERR_CLI_EXEC_BINARY_INVALID"; }
+        $case 7: { $ret "ERR_CLI_NOT_IMPLEMENTED"; }
+        $case 8: { $ret "ERR_CLI_INPUT_UNREADABLE"; }
+        $case 9: { $ret "ERR_CLI_CONTAINER_UNREADABLE"; }
+        $case 10: { $ret "ERR_CLI_CWD_INVALID"; }
+        $case 11: { $ret "ERR_CLI_BAD_MESSAGE_FORMAT"; }
+        $case 12: { $ret "ERR_CLI_BAD_TARGET_TRIPLE"; }
+        $case 13: { $ret "ERR_CLI_REJECTED"; }
+        $case 14: { $ret "ERR_INTERP_BYTECODE_VERIFY"; }
+    }
+    $ret "ERR_CLI_UNKNOWN";
+}
+$fn:"cli_err_number"(uint64 id) -> uint64 {
+    $switch (id) {
+        $case 1: { $ret 9230; }
+        $case 2: { $ret 9231; }
+        $case 3: { $ret 9232; }
+        $case 4: { $ret 9233; }
+        $case 5: { $ret 9235; }
+        $case 6: { $ret 9262; }
+        $case 10: { $ret 9266; }
+        $case 11: { $ret 9246; }
+        $case 12: { $ret 9239; }
+    }
+    $ret 0;
+}
+$fn:"cli_err_exit"(uint64 id) -> int64 {
+    $switch (id) {
+        $case 1: { $ret 2; }
+        $case 2: { $ret 2; }
+        $case 3: { $ret 3; }
+        $case 4: { $ret 3; }
+        $case 5: { $ret 1; }
+        $case 6: { $ret 2; }
+        $case 7: { $ret 1; }
+        $case 8: { $ret 1; }
+        $case 9: { $ret 66; }
+        $case 10: { $ret 2; }
+        $case 11: { $ret 2; }
+        $case 12: { $ret 2; }
+        $case 13: { $ret 65; }
+        $case 14: { $ret 1; }
+    }
+    $ret 1;
+}
+
+$static: uint64 cli_color_flag;
+$fn:"cli_color_set"(uint64 on) { cli_color_flag <- on; $ret; }
+
+$fn:"cli_diag"(str sev, str name, uint64 num, str msg, str help, int64 exit) {
+    $var: &Wr o <- &cli_out_w;
+    $if (cli_json_on()) {
+        wr_str(o, "{\"kind\":\"diagnostic\",\"code\":");
+        $if (num != 0) { wr_put(o, 34); wr_put(o, 69); wr_u64(o, num); wr_put(o, 34); } $else { wr_json(o, name); }
+        wr_str(o, ",\"name\":"); wr_json(o, name);
+        wr_str(o, ",\"severity\":"); wr_json(o, sev);
+        wr_str(o, ",\"message\":"); wr_json(o, msg);
+        $if (help.len > 0) { wr_str(o, ",\"help\":"); wr_json(o, help); }
+        $if (exit >= 0) { wr_str(o, ",\"exit\":"); wr_i64(o, exit); }
+        wr_put(o, 125); wr_nl(o);
+        $ret;
+    }
+    o <- &cli_err_w;
+    $if (cli_color_flag != 0) { wr_str(o, "\x1b[31m"); }
+    wr_put(o, 91);
+    $if (num != 0) { wr_put(o, 69); wr_u64(o, num); wr_put(o, 32); }
+    wr_str(o, name);
+    wr_put(o, 93);
+    $if (cli_color_flag != 0) { wr_str(o, "\x1b[0m"); }
+    wr_put(o, 32); wr_str(o, msg); wr_nl(o);
+    $if (help.len > 0) { wr_str(o, "  help: "); wr_str(o, help); wr_nl(o); }
+    $ret;
+}
+$fn:"cli_fail_help"(uint64 id, str msg, str help) -> int64 {
+    $var: int64 rc <- cli_err_exit(id);
+    cli_diag("error", cli_err_name(id), cli_err_number(id), msg, help, rc);
+    $ret rc;
+}
+$fn:"cli_fail"(uint64 id, str msg) -> int64 { $ret cli_fail_help(id, msg, ""); }
+$fn:"cli_warn"(str name, str msg) {
+    cli_diag("warning", name, 0, msg, "", 0 - 1);
+    $ret;
+}
+
+# cli_not_implemented: the stable result of a command whose library is not built (listed per command in the GAPS.md of the module).
+$fn:"cli_not_implemented"(str command, str why) -> int64 {
+    cli_hint_w.pos <- 0;
+    wr_str(&cli_hint_w, command);
+    wr_str(&cli_hint_w, ": not implemented: ");
+    wr_str(&cli_hint_w, why);
+    $ret cli_fail(CLI_ERR_NOT_IMPLEMENTED, cli_hint_w.buf[0:cli_hint_w.pos]);
+}

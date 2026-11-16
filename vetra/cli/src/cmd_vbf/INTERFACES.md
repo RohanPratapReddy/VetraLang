@@ -1,0 +1,3 @@
+# cmd_vbf: interfaces and conventions
+
+Facade `../cmd_vbf.vtra`, part `commands.vtra` in this folder. Level `$lang: 3;`. Export: `cmd_vbf_register()`, called by `command_registry/dispatch`. Argument tables follow docs/cli/vetra-seal-keys-and-vbf-cli.md section 6 (subcommands inspect verify dis asm canon strip hash link diff patch lower upgrade). Exit map 0,1,2,4,130: bad magic 2, verifier rejection 1 (`ERR_INTERP_BYTECODE_VERIFY`). `vbf verify` calls `vbf_read` (level hash) or `vbf_verify` (levels safe, canonical) of `platform/vbf`; build roots `vbf` and `sc`; every row carries its exit map (`CliCmd.exits`). Handlers have the type `$fn(&CliCtx) -> int64`.

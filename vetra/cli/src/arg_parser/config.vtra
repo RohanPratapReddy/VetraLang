@@ -1,0 +1,313 @@
+$lang: 3;
+# config.vtra : the global flags, the configuration layers and the flag resolution order of docs/cli architecture sections 5.1 and 6.2.
+#   Layers, lowest first: CFG_DEFAULT (the code), CFG_USER ($VETRA_HOME/config.yml), CFG_PROJECT (<workspace dir>/.vetra/config.yml), CFG_ENV (VETRA_*),
+#   CFG_FLAG (the global flags and --config key=value). A file holds flat `key=value` or `key: value` lines; `#` starts a comment. The later layer wins.
+#   cli_globals_register()       adds the global flags to the option table (command 0)
+#   cfg_init_env(argc, av)       finds the environment block behind argv        cfg_getenv(name) -> bool (value in cfg_env_val)
+#   cfg_set(layer, key, val)  cfg_get(key) -> str  cfg_has(key) -> bool  cfg_load_file(layer, path) -> int64
+#   cli_resolve(&CliCtx c) -> int64     applies -C, loads the files, imports the environment and the flags, validates, fills the context; 0 or an exit status
+# Not built: the `$profiles` entries of registrar.pkg.yml (layer between project and environment), see GAPS.md.
+$import: $bt::str;
+$import: $stdlib::io::raw;
+$import: ./writer;
+$import: ./errors;
+$import: ./model;
+$import: ./values;
+
+$const: uint64 CFG_DEFAULT <- 0;
+$const: uint64 CFG_USER <- 1;
+$const: uint64 CFG_PROJECT <- 2;
+$const: uint64 CFG_ENV <- 3;
+$const: uint64 CFG_FLAG <- 4;
+$struct:CfgEnt {
+    str key;
+    str val;
+    uint64 layer;
+}
+$static: Arr[CfgEnt:192] cfg_tab;
+$static: uint64 cfg_n;
+$static: uint64 cfg_env_base;
+$static: str cfg_env_val;
+$buf[uint8:16384] cfg_user_store;
+$buf[uint8:16384] cfg_proj_store;
+$buf[uint8:600] cfg_path_store;
+
+$fn:"cli_globals_register"() {
+    cli_opt_add(0, "workspace", 0, OPT_STR, 0, "<path>", "path to registrar.pkg.yml (default ./registrar.pkg.yml)");
+    cli_opt_add(0, "manifest-path", 0, OPT_STR, 0, "<file>", "alias of --workspace for one package file");
+    cli_opt_add(0, "profile", 0, OPT_STR, 0, "<name>", "build profile ($dev $release $realtime $size_opt $bootstrap $baremetal, bare aliases)");
+    cli_opt_add(0, "target", 0, OPT_STR, 0, "<triple>", "target architecture or triple");
+    cli_opt_add(0, "mcpu", 0, OPT_STR, 0, "<cpu>", "ISA extensions (native, znver4, ...)");
+    cli_opt_add(0, "vmem-tier", 0, OPT_U64, OPTF_AUTO, "<0..5|auto>", "vmem tier ceiling");
+    cli_opt_range(0, 5);
+    cli_opt_add(0, "threads", 'j' as uint64, OPT_U64, OPTF_AUTO, "<N|auto>", "worker threads (0 or auto: hardware concurrency)");
+    cli_opt_add(0, "json", 0, OPT_FLAG, 0, "", "machine-readable output: one JSON object per line on standard output");
+    cli_opt_add(0, "sarif", 0, OPT_FLAG, 0, "", "SARIF diagnostics");
+    cli_opt_add(0, "message-format", 0, OPT_ENUM, 0, "human|short|json|sarif", "selector of the output form (--json is json)");
+    cli_opt_add(0, "color", 0, OPT_ENUM, 0, "auto|always|never", "ANSI rendering of diagnostics");
+    cli_opt_add(0, "quiet", 'q' as uint64, OPT_FLAG, 0, "", "less output");
+    cli_opt_add(0, "verbose", 'v' as uint64, OPT_COUNT, 0, "", "more output (-vv trace)");
+    cli_opt_add(0, "cwd", 'C' as uint64, OPT_STR, 0, "<dir>", "change directory before resolving the workspace");
+    cli_opt_add(0, "offline", 0, OPT_FLAG, 0, "", "no registry or network access");
+    cli_opt_add(0, "locked", 0, OPT_FLAG, 0, "", "fail if pkg.lock would change");
+    cli_opt_add(0, "frozen", 0, OPT_FLAG, 0, "", "--locked plus --offline");
+    cli_opt_add(0, "config", 0, OPT_STR, OPTF_REPEAT, "<key=value>", "override a configuration key for this run");
+    cli_opt_add(0, "seal", 0, OPT_STR, 0, "<off|scopes>", "code protection scopes: off or a list of internal,share,cross");
+    cli_opt_add(0, "no-seal", 0, OPT_FLAG, 0, "", "no code protection where policy permits");
+    cli_opt_add(0, "help", 'h' as uint64, OPT_FLAG, 0, "", "print the usage of the command");
+    cli_opt_add(0, "version", 'V' as uint64, OPT_FLAG, 0, "", "print the version");
+    $ret;
+}
+
+$fn:"cfg_init_env"(uint64 argc, &uint64 av) { cfg_env_base <- (av + argc + 1) as uint64; $ret; }
+$fn:"cfg_getenv"(str name) -> bool {
+    $var: &uint64 e <- cfg_env_base as &uint64;
+    $var: uint64 i <- 0;
+    $var: str s <- "";
+    $if (cfg_env_base == 0) { $ret false; }
+    $while (*(e + i) != 0) {
+        s <- cli_cstr(*(e + i));
+        $if (s.len > name.len && s[name.len] == '=' && str_starts_with(s, name)) {
+            cfg_env_val <- s[name.len + 1:s.len];
+            $ret true;
+        }
+        i += 1;
+    }
+    cfg_env_val <- "";
+    $ret false;
+}
+$fn:"cfg_set"(uint64 layer, str key, str val) {
+    $if (cfg_n >= 192) { $ret; }
+    cfg_tab[cfg_n].key <- key;
+    cfg_tab[cfg_n].val <- val;
+    cfg_tab[cfg_n].layer <- layer;
+    cfg_n += 1;
+    $ret;
+}
+# highest layer wins, the later entry within a layer
+$fn:"cfg_find"(str key) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 best <- 0 - 1;
+    $while (i < cfg_n) {
+        $if (cfg_tab[i].key == key) {
+            $if (best < 0 || cfg_tab[i].layer >= cfg_tab[best as uint64].layer) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $ret best;
+}
+$fn:"cfg_has"(str key) -> bool { $ret cfg_find(key) >= 0; }
+$fn:"cfg_get"(str key) -> str {
+    $var: int64 i <- cfg_find(key);
+    $if (i < 0) { $ret ""; }
+    $ret cfg_tab[i as uint64].val;
+}
+$fn:"cfg_trim"(str s) -> str {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.len;
+    $while (a < b && (s[a] == ' ' || s[a] == 9 || s[a] == 13)) { a += 1; }
+    $while (b > a && (s[b - 1] == ' ' || s[b - 1] == 9 || s[b - 1] == 13)) { b -= 1; }
+    $ret s[a:b];
+}
+$fn:"cfg_known_key"(str k) -> bool {
+    $if (str_starts_with(k, "registries.") || str_starts_with(k, "lint.level.") || str_starts_with(k, "alias.")) { $ret true; }
+    $if (k == "build.jobs" || k == "build.target_dir" || k == "build.incremental" || k == "net.offline" || k == "net.retries") { $ret true; }
+    $if (k == "net.timeout" || k == "net.http_proxy" || k == "term.color" || k == "term.progress" || k == "fmt.indent") { $ret true; }
+    $if (k == "test.timeout" || k == "cache.max_size" || k == "run.engine" || k == "profile" || k == "target" || k == "workspace") { $ret true; }
+    $ret false;
+}
+# cfg_parse_text reads flat lines of text into a layer; unknown keys of a file warn (W_CLI_UNKNOWN_CONFIG)
+$fn:"cfg_parse_text"(uint64 layer, str text) {
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $var: str line <- "";
+    $var: int64 sep <- 0;
+    $var: int64 sep2 <- 0;
+    $var: str key <- "";
+    $var: str val <- "";
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] == 10) {
+            line <- cfg_trim(text[start:i]);
+            start <- i + 1;
+            $if (line.len > 0 && line[0] != '#') {
+                sep <- str_find_byte(line, '=' as uint8);
+                sep2 <- str_find_byte(line, ':' as uint8);
+                $if (sep < 0 || (sep2 >= 0 && sep2 < sep)) { sep <- sep2; }
+                $if (sep > 0) {
+                    key <- cfg_trim(line[0:sep as uint64]);
+                    val <- cfg_trim(line[(sep as uint64) + 1:line.len]);
+                    $if (val.len >= 2 && val[0] == 34 && val[val.len - 1] == 34) { val <- val[1:val.len - 1]; }
+                    $if (cfg_known_key(key)) { cfg_set(layer, key, val); }
+                    $else {
+                        cli_msg_begin(); cli_msg_str("unknown configuration key '"); cli_msg_str(key); cli_msg_str("'");
+                        cli_warn("W_CLI_UNKNOWN_CONFIG", cli_msg_take());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"cfg_load_file"(uint64 layer, str path, &[uint8] store) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY, 0);
+    $var: uint64 got <- 0;
+    $var: int64 rc <- 0;
+    $if (fd < 0) { $ret fd; }
+    rc <- io_read_to_end(fd, store, &got);
+    io_close(fd);
+    $if (rc < 0) { $ret rc; }
+    cfg_parse_text(layer, store[0:got]);
+    $ret 0;
+}
+$fn:"cfg_env_map"(str var, str key) {
+    $if (cfg_getenv(var)) { cfg_set(CFG_ENV, key, cfg_env_val); }
+    $ret;
+}
+$fn:"cfg_flag_map"(str flag, str key) {
+    $if (cli_seen(flag)) { cfg_set(CFG_FLAG, key, cli_text(flag)); }
+    $ret;
+}
+$fn:"cfg_path_join"(str a, str b) -> str {
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (a.len + b.len + 2 > 600) { $ret ""; }
+    $while (k < a.len) { cfg_path_store[n] <- a[k]; n += 1; k += 1; }
+    cfg_path_store[n] <- '/' as uint8;
+    n += 1;
+    k <- 0;
+    $while (k < b.len) { cfg_path_store[n] <- b[k]; n += 1; k += 1; }
+    $ret cfg_path_store[0:n];
+}
+
+$fn:"cli_profile_ok"(str p) -> bool {
+    $var: str b <- p;
+    $if (b.len > 0 && b[0] == '$') { b <- b[1:b.len]; }
+    $ret b == "dev" || b == "release" || b == "realtime" || b == "size_opt" || b == "bootstrap" || b == "baremetal";
+}
+$fn:"cli_target_ok"(str t) -> bool {
+    $var: int64 dash <- str_find_byte(t, '-' as uint8);
+    $var: str arch <- t;
+    $if (dash > 0) { arch <- t[0:dash as uint64]; }
+    $ret t == "vvm" || t == "vetra-mpu-v1" || arch == "x86_64" || arch == "aarch64" || arch == "riscv64" || arch == "nvptx64" || arch == "spirv64";
+}
+$fn:"cli_seal_ok"(str s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: str w <- "";
+    $if (s == "off") { $ret true; }
+    $if (s.len == 0) { $ret false; }
+    $while (i <= s.len) {
+        $if (i == s.len || s[i] == ',') {
+            w <- s[start:i];
+            $if (w != "internal" && w != "share" && w != "cross") { $ret false; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"cli_bad_value"(str what, str val, str help) -> int64 {
+    cli_msg_begin();
+    cli_msg_str("invalid ");
+    cli_msg_str(what);
+    cli_msg_str(" '");
+    cli_msg_str(val);
+    cli_msg_str("'");
+    $ret cli_fail_help(CLI_ERR_BAD_FLAG, cli_msg_take(), help);
+}
+
+$fn:"cli_resolve"(&CliCtx c) -> int64 {
+    $var: str v <- "";
+    $var: str ws <- "./registrar.pkg.yml";
+    $var: str dir <- ".";
+    $var: str kv <- "";
+    $var: int64 eq <- 0;
+    $var: int64 sl <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: Arr[uint8:600] cb;
+    $var: uint64 num <- 0;
+    c.cwd <- cli_text("cwd");
+    $if (c.cwd.len > 0) {
+        $if (io_cstr(cb[0:600], c.cwd) != 0 || $sys_call(80, cb.ptr) < 0) {
+            $ret cli_fail(CLI_ERR_CWD_INVALID, "cannot change to the --cwd directory");
+        }
+    }
+    $if (cfg_getenv("VETRA_HOME")) { v <- cfg_env_val; }
+    $if (v.len == 0 && cfg_getenv("HOME")) { v <- cfg_path_join(cfg_env_val, ".vetra"); }
+    $if (v.len > 0) { cfg_load_file(CFG_USER, cfg_path_join(v, "config.yml"), cfg_user_store[0:16384]); }
+    $if (cfg_getenv("VETRA_WORKSPACE")) { ws <- cfg_env_val; }
+    $if (cli_seen("workspace")) { ws <- cli_text("workspace"); }
+    $if (cli_seen("manifest-path")) { ws <- cli_text("manifest-path"); }
+    sl <- 0 - 1;
+    k <- 0;
+    $while (k < ws.len) { $if (ws[k] == '/') { sl <- k as int64; } k += 1; }
+    $if (sl > 0) { dir <- ws[0:sl as uint64]; }
+    cfg_load_file(CFG_PROJECT, cfg_path_join(dir, ".vetra/config.yml"), cfg_proj_store[0:16384]);
+    cfg_env_map("VETRA_PROFILE", "profile");
+    cfg_env_map("VETRA_TARGET", "target");
+    cfg_env_map("VETRA_THREADS", "build.jobs");
+    cfg_env_map("VETRA_OFFLINE", "net.offline");
+    cfg_env_map("VETRA_COLOR", "term.color");
+    cfg_env_map("VETRA_ENGINE", "run.engine");
+    cfg_env_map("VETRA_TARGET_DIR", "build.target_dir");
+    cfg_flag_map("profile", "profile");
+    cfg_flag_map("target", "target");
+    cfg_flag_map("threads", "build.jobs");
+    cfg_flag_map("color", "term.color");
+    $if (cli_seen("offline") || cli_seen("frozen")) { cfg_set(CFG_FLAG, "net.offline", "true"); }
+    k <- 0;
+    $while (k < cli_rep_count("config")) {
+        kv <- cli_rep_text("config", k);
+        eq <- str_find_byte(kv, '=' as uint8);
+        $if (eq <= 0 || !cfg_known_key(kv[0:eq as uint64])) {
+            $ret cli_bad_value("--config entry", kv, "expected a known key and a value: key=value");
+        }
+        cfg_set(CFG_FLAG, kv[0:eq as uint64], kv[(eq as uint64) + 1:kv.len]);
+        k += 1;
+    }
+    c.profile <- "$dev";
+    $if (cfg_has("profile")) { c.profile <- cfg_get("profile"); }
+    $if (!cli_profile_ok(c.profile)) { $ret cli_bad_value("profile", c.profile, "one of dev release realtime size_opt bootstrap baremetal"); }
+    c.target <- cfg_get("target");
+    $if (c.target.len > 0 && !cli_target_ok(c.target)) { $ret cli_bad_value("target", c.target, "x86_64, aarch64, riscv64, nvptx64, spirv64, vetra-mpu-v1 or vvm"); }
+    c.threads <- 0;
+    v <- cfg_get("build.jobs");
+    $if (v.len > 0 && v != "auto") {
+        $if (!cli_parse_u64(v, &num)) { $ret cli_bad_value("thread count", v, "a number or auto"); }
+        c.threads <- num;
+    }
+    c.color <- 0;
+    $if (cli_seen("color")) { c.color <- cli_num("color"); }
+    $else $if (cfg_getenv("NO_COLOR") && cfg_env_val.len > 0) { c.color <- 2; }
+    $else $if (cfg_getenv("CLICOLOR_FORCE") && cfg_env_val.len > 0 && cfg_env_val != "0") { c.color <- 1; }
+    $else $if (cfg_has("term.color")) {
+        v <- cfg_get("term.color");
+        $if (cli_enum_index("auto|always|never", v) < 0) { $ret cli_bad_value("term.color", v, "auto, always or never"); }
+        c.color <- cli_enum_index("auto|always|never", v) as uint64;
+    }
+    c.offline <- 0;
+    v <- cfg_get("net.offline");
+    $if (v.len > 0 && !cli_parse_bool(v, &num)) { $ret cli_bad_value("net.offline", v, "true or false"); }
+    $if (v.len > 0) { c.offline <- num; }
+    c.locked <- 0;
+    $if (cli_seen("locked") || cli_seen("frozen")) { c.locked <- 1; }
+    $if (cli_seen("frozen")) { c.offline <- 1; }
+    c.quiet <- 0;
+    $if (cli_seen("quiet")) { c.quiet <- 1; }
+    c.verbose <- cli_count("verbose");
+    c.workspace <- ws;
+    c.format <- "human";
+    $if (cli_seen("message-format")) { c.format <- cli_text("message-format"); }
+    $if (cli_seen("json")) { c.format <- "json"; }
+    $else $if (cli_seen("sarif") && !cli_seen("message-format")) { c.format <- "sarif"; }
+    c.json <- 0;
+    $if (c.format == "json") { c.json <- 1; }
+    $if (cli_seen("seal") && !cli_seal_ok(cli_text("seal"))) {
+        $ret cli_bad_value("--seal list", cli_text("seal"), "off, or a comma list of internal, share, cross (off cannot be combined)");
+    }
+    cli_json_set(c.json);
+    cli_color_set(c.color == 1);
+    $ret 0;
+}

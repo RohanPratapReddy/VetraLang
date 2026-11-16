@@ -1,0 +1,86 @@
+$lang: 3;
+# values.vtra : typed value checks and the did-you-mean distance.
+#   cli_parse_u64(str s, &uint64 out) -> bool            decimal digits only
+#   cli_parse_bool(str s, &uint64 out) -> bool           true false 1 0 on off yes no
+#   cli_enum_index(str choices, str v) -> int64          position of v in the `|` separated list, -1 when absent
+#   cli_edit_distance(str a, str b) -> uint64            optimal string alignment (insert, delete, substitute, swap of neighbours); longer than 64 bytes is cut
+$import: $bt::str;
+
+$buf[uint64:4225] cli_dm;
+
+$fn:"cli_parse_u64"(str s, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $if (str_dec_to_u64(s, &v) != 0) { $ret false; }
+    *out <- v;
+    $ret true;
+}
+$fn:"cli_parse_bool"(str s, &uint64 out) -> bool {
+    $if (s == "true" || s == "1" || s == "on" || s == "yes") { *out <- 1; $ret true; }
+    $if (s == "false" || s == "0" || s == "off" || s == "no") { *out <- 0; $ret true; }
+    $ret false;
+}
+$fn:"cli_enum_index"(str choices, str v) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: int64 idx <- 0;
+    $while (i <= choices.len) {
+        $if (i == choices.len || choices[i] == '|') {
+            $if (choices[start:i] == v) { $ret idx; }
+            idx += 1;
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+$fn:"cli_min3"(uint64 a, uint64 b, uint64 c) -> uint64 {
+    $var: uint64 m <- a;
+    $if (b < m) { m <- b; }
+    $if (c < m) { m <- c; }
+    $ret m;
+}
+$fn:"cli_edit_distance"(str x, str y) -> uint64 {
+    $var: str a <- x;
+    $var: str b <- y;
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 1;
+    $var: uint64 cost <- 0;
+    $var: uint64 d <- 0;
+    $if (a.len > 64) { a <- a[0:64]; }
+    $if (b.len > 64) { b <- b[0:64]; }
+    i <- 0;
+    $while (i <= a.len) { cli_dm[i * 65] <- i; i += 1; }
+    j <- 0;
+    $while (j <= b.len) { cli_dm[j] <- j; j += 1; }
+    i <- 1;
+    $while (i <= a.len) {
+        j <- 1;
+        $while (j <= b.len) {
+            cost <- 1;
+            $if (a[i - 1] == b[j - 1]) { cost <- 0; }
+            d <- cli_min3(cli_dm[(i - 1) * 65 + j] + 1, cli_dm[i * 65 + j - 1] + 1, cli_dm[(i - 1) * 65 + j - 1] + cost);
+            $if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                $if (cli_dm[(i - 2) * 65 + j - 2] + 1 < d) { d <- cli_dm[(i - 2) * 65 + j - 2] + 1; }
+            }
+            cli_dm[i * 65 + j] <- d;
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret cli_dm[a.len * 65 + b.len];
+}
+# cli_enum_text(choices, idx): the idx-th word of a `|` separated list, empty when out of range
+$fn:"cli_enum_text"(str choices, uint64 idx) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 n <- 0;
+    $while (i <= choices.len) {
+        $if (i == choices.len || choices[i] == '|') {
+            $if (n == idx) { $ret choices[start:i]; }
+            n += 1;
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret "";
+}
