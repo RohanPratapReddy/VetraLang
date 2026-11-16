@@ -1,0 +1,40 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sn::http_client;
+$buf[HcCookie:64] items;
+$buf[uint8:4096] arena;
+$buf[uint8:512] outb;
+$fn:"store"(&HcJar j, &[uint8] url, &[uint8] hdr, int64 now) {
+    tk_i64(hc_jar_store(j, url, hdr, now)); tk_str(" ");
+    $ret;
+}
+$fn:"send"(&HcJar j, &[uint8] url, int64 now) {
+    $var: uint64 n <- 0; $var: int64 st <- hc_jar_cookie_header(j, url, true, now, outb[0:512], &n);
+    tk_i64(st); tk_str(" [Cookie: "); tk_bytes(outb[0:n]); tk_str("]"); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: HcJar j; $var: uint64 n <- 0;
+    tk_init();
+    hc_jar_init(&j, items[0:64], arena[0:4096], 0, 0, 0);
+    # doc vector: a (path /x, created 1), b (path /, created 0) for /x/y
+    store(&j, "https://www.example.com/x/", "b=2; Path=/", 0); store(&j, "https://www.example.com/x/", "a=1; Path=/x", 1);
+    send(&j, "https://www.example.com/x/y", 2);
+    # doc vector: rejections
+    j.count <- 0; j.apos <- 0;
+    store(&j, "https://www.example.com/x/", "a=1; Path=/x", 0); store(&j, "https://www.example.com/x/", "b=2; Domain=com", 0);
+    store(&j, "https://www.example.com/x/", "__Host-c=3; Secure; Path=/", 0); store(&j, "https://www.example.com/x/", "__Host-d=4; Domain=example.com; Secure; Path=/", 0);
+    tk_nl();
+    send(&j, "https://www.example.com/x/q", 1); send(&j, "http://www.example.com/x/q", 1); send(&j, "https://other.example.com/x/q", 1);
+    store(&j, "https://www.example.com/", "s=1; Domain=example.com; Max-Age=100", 10); tk_nl();
+    send(&j, "https://sub.example.com/p", 20); send(&j, "https://sub.example.com/p", 200);
+    store(&j, "https://www.example.com/", "s=; Domain=example.com; Max-Age=0", 30); tk_nl();
+    send(&j, "https://sub.example.com/p", 31);
+    store(&j, "http://h.example/", "t=1; Secure", 0); store(&j, "http://h.example/", "novalue", 0); store(&j, "http://h.example/", "=", 0); store(&j, "http://h.example/", "u=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT", 5);
+    store(&j, "http://h.example/", "v=1; Expires=Mon, 01 Jan 2024 00:00:00 GMT", 5); tk_nl();
+    send(&j, "http://h.example/", 5);
+    tk_check("domain_match", hc_domain_match("a.b.example.com", "example.com") && !hc_domain_match("badexample.com", "example.com") && !hc_domain_match("10.0.0.1", "0.0.1"));
+    tk_check("path_match", hc_path_match("/x/y", "/x") && hc_path_match("/x/y", "/x/") && !hc_path_match("/xy", "/x") && hc_path_match("/x", "/x"));
+    hc_default_path("/a/b/c", outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl(); hc_default_path("/a", outb[0:512], &n); tk_bytes(outb[0:n]); tk_nl();
+    $ret tk_finish();
+}

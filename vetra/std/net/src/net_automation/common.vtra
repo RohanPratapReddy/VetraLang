@@ -1,0 +1,83 @@
+$lang: 1;
+# common.vtra : error band of the network automation library (doc section 7.1) and the stub entry points of the SSH, SFTP, Netmiko, NAPALM, NETCONF and Nornir surfaces.
+#   Status values: 0 success, else ERR_NETAUTO_* (7330 .. 7349) of NetAutoError, same numbers as the document.
+#   na_error_name(int64 code) -> &[uint8]
+#   Entry points that need a transport (na_ssh_connect, na_sftp_open, na_device_connect, na_napalm_open, na_netconf_connect, na_nornir_run) return ERR_NETAUTO_CAPABILITY_MISSING (7348),
+#   the registered code for a capability that is not offered; arguments that are pure logic are checked first: an empty host or a port above 65535 is ERR_NETAUTO_INVENTORY_INVALID
+
+$const: int64 NA_OK <- 0;
+$const: int64 ERR_NETAUTO_AUTH_FAILED <- 7330;
+$const: int64 ERR_NETAUTO_HOST_KEY_MISMATCH <- 7331;
+$const: int64 ERR_NETAUTO_CHANNEL_CLOSED <- 7332;
+$const: int64 ERR_NETAUTO_READ_TIMEOUT <- 7333;
+$const: int64 ERR_NETAUTO_ENABLE_MODE_FAILED <- 7334;
+$const: int64 ERR_NETAUTO_COMMIT_FAILED <- 7335;
+$const: int64 ERR_NETAUTO_NETCONF_RPC_ERROR <- 7336;
+$const: int64 ERR_NETAUTO_SFTP <- 7337;
+$const: int64 ERR_NETAUTO_TEXTFSM_PARSE <- 7338;
+$const: int64 ERR_NETAUTO_KEX_NEGOTIATION_FAILED <- 7339;
+$const: int64 ERR_NETAUTO_PROTOCOL_VIOLATION <- 7340;
+$const: int64 ERR_NETAUTO_KEY_FORMAT_INVALID <- 7341;
+$const: int64 ERR_NETAUTO_FORWARD_REFUSED <- 7342;
+$const: int64 ERR_NETAUTO_UNKNOWN_PLATFORM <- 7343;
+$const: int64 ERR_NETAUTO_CONFIG_LOCKED <- 7344;
+$const: int64 ERR_NETAUTO_INVENTORY_INVALID <- 7345;
+$const: int64 ERR_NETAUTO_VALIDATION_FAILED <- 7346;
+$const: int64 ERR_NETAUTO_ADDRESS_INVALID <- 7347;
+$const: int64 ERR_NETAUTO_CAPABILITY_MISSING <- 7348;
+$const: int64 ERR_NETAUTO_LIMIT_EXCEEDED <- 7349;
+
+$fn:"na_error_name"(int64 code) -> &[uint8] {
+    $if (code == 7330) { $ret "ERR_NETAUTO_AUTH_FAILED"; }
+    $if (code == 7331) { $ret "ERR_NETAUTO_HOST_KEY_MISMATCH"; }
+    $if (code == 7332) { $ret "ERR_NETAUTO_CHANNEL_CLOSED"; }
+    $if (code == 7333) { $ret "ERR_NETAUTO_READ_TIMEOUT"; }
+    $if (code == 7334) { $ret "ERR_NETAUTO_ENABLE_MODE_FAILED"; }
+    $if (code == 7335) { $ret "ERR_NETAUTO_COMMIT_FAILED"; }
+    $if (code == 7336) { $ret "ERR_NETAUTO_NETCONF_RPC_ERROR"; }
+    $if (code == 7337) { $ret "ERR_NETAUTO_SFTP"; }
+    $if (code == 7338) { $ret "ERR_NETAUTO_TEXTFSM_PARSE"; }
+    $if (code == 7339) { $ret "ERR_NETAUTO_KEX_NEGOTIATION_FAILED"; }
+    $if (code == 7340) { $ret "ERR_NETAUTO_PROTOCOL_VIOLATION"; }
+    $if (code == 7341) { $ret "ERR_NETAUTO_KEY_FORMAT_INVALID"; }
+    $if (code == 7342) { $ret "ERR_NETAUTO_FORWARD_REFUSED"; }
+    $if (code == 7343) { $ret "ERR_NETAUTO_UNKNOWN_PLATFORM"; }
+    $if (code == 7344) { $ret "ERR_NETAUTO_CONFIG_LOCKED"; }
+    $if (code == 7345) { $ret "ERR_NETAUTO_INVENTORY_INVALID"; }
+    $if (code == 7346) { $ret "ERR_NETAUTO_VALIDATION_FAILED"; }
+    $if (code == 7347) { $ret "ERR_NETAUTO_ADDRESS_INVALID"; }
+    $if (code == 7348) { $ret "ERR_NETAUTO_CAPABILITY_MISSING"; }
+    $if (code == 7349) { $ret "ERR_NETAUTO_LIMIT_EXCEEDED"; }
+    $ret "ERR_NETAUTO_UNKNOWN";
+}
+
+$fn:"na_endpoint_check"(&[uint8] host, uint64 port) -> int64 {
+    $if (host.len == 0 || port == 0 || port > 65535) { $ret ERR_NETAUTO_INVENTORY_INVALID; }
+    $ret NA_OK;
+}
+
+$fn:"na_ssh_connect"(&[uint8] host, uint64 port) -> int64 {
+    $var: int64 st <- na_endpoint_check(host, port);
+    $if (st != 0) { $ret st; }
+    $ret ERR_NETAUTO_CAPABILITY_MISSING;
+}
+
+$fn:"na_sftp_open"(&[uint8] host, uint64 port) -> int64 {
+    $var: int64 st <- na_endpoint_check(host, port);
+    $if (st != 0) { $ret st; }
+    $ret ERR_NETAUTO_CAPABILITY_MISSING;
+}
+
+$fn:"na_device_connect"(&[uint8] host, uint64 port, &[uint8] platform) -> int64 {
+    $var: int64 st <- na_endpoint_check(host, port);
+    $if (st != 0) { $ret st; }
+    $ret ERR_NETAUTO_CAPABILITY_MISSING;
+}
+
+$fn:"na_napalm_open"(&[uint8] host, &[uint8] driver) -> int64 { $ret ERR_NETAUTO_CAPABILITY_MISSING; }
+$fn:"na_netconf_connect"(&[uint8] host, uint64 port) -> int64 {
+    $var: int64 st <- na_endpoint_check(host, port);
+    $if (st != 0) { $ret st; }
+    $ret ERR_NETAUTO_CAPABILITY_MISSING;
+}
+$fn:"na_nornir_run"(&[uint8] task) -> int64 { $ret ERR_NETAUTO_CAPABILITY_MISSING; }

@@ -1,0 +1,393 @@
+$lang: 1;
+# selector.vtra : CSS selectors over a tree built by std/file xml_html (Playwright locators, Selenium By.CSS_SELECTOR, Scrapy and Crawlee selectors).
+#   $struct:CssSel { src conds nconds comps ncomps groups ngroups } over caller tables: &[CssCond], &[CssComp], &[uint64]
+#   css_compile(&CssSel s, &[uint8] text, &[CssCond] conds, &[CssComp] comps, &[uint64] groups) -> int64     0 or ERR_BROWSER_SELECTOR_INVALID
+#       supported: type, *, #id, .class, [a], [a=v], [a~=v], [a^=v], [a$=v], [a*=v], [a|=v] (quoted or bare values), :first-child, :last-child, :only-child, :empty, :nth-child(N | odd | even),
+#       combinators descendant, >, + and ~, and comma separated lists; names are compared case insensitively for types and exactly for attributes (HTML mode lower-cases both)
+#   css_matches(&XDoc d, uint64 node, &CssSel s) -> bool
+#   css_select_all(&XDoc d, &CssSel s, &[uint64] out, &uint64 n) -> int64     element nodes in document order: n is the total number of matches, out holds the first out.len of them
+#   css_select_first(&XDoc d, &CssSel s) -> uint64     node index or 0
+#   css_count(&XDoc d, &CssSel s) -> uint64
+#   css_strict_one(&XDoc d, &CssSel s, &uint64 node) -> int64     the Playwright strict mode: ERR_BROWSER_STRICT_MODE_VIOLATION for more than one match, ERR_BROWSER_TIMEOUT for none
+#   Not built: XPath, :not, :has, :is, pseudo elements, attribute case flags, namespaces
+
+$import: $sf::xml_html;
+$import: ./common;
+$import: ../net/bytes;
+
+$const: uint64 CC_TAG <- 1;
+$const: uint64 CC_ID <- 2;
+$const: uint64 CC_CLASS <- 3;
+$const: uint64 CC_HAS <- 4;
+$const: uint64 CC_EQ <- 5;
+$const: uint64 CC_WORD <- 6;
+$const: uint64 CC_PREFIX <- 7;
+$const: uint64 CC_SUFFIX <- 8;
+$const: uint64 CC_SUBSTR <- 9;
+$const: uint64 CC_DASH <- 10;
+$const: uint64 CC_FIRST <- 11;
+$const: uint64 CC_LAST <- 12;
+$const: uint64 CC_ONLY <- 13;
+$const: uint64 CC_EMPTY <- 14;
+$const: uint64 CC_NTH <- 15;
+$const: uint64 CC_NTH_ODD <- 100000001;
+$const: uint64 CC_NTH_EVEN <- 100000002;
+
+$const: uint64 CB_NONE <- 0;
+$const: uint64 CB_DESC <- 1;
+$const: uint64 CB_CHILD <- 2;
+$const: uint64 CB_NEXT <- 3;
+$const: uint64 CB_SIBLING <- 4;
+
+$struct:CssCond {
+    uint64 kind;
+    uint64 a_off;
+    uint64 a_len;
+    uint64 v_off;
+    uint64 v_len;
+    uint64 n;
+}
+
+$struct:CssComp {
+    uint64 first;
+    uint64 count;
+    uint64 comb;
+}
+
+$struct:CssSel {
+    &[uint8] src;
+    &[CssCond] conds;
+    uint64 nconds;
+    &[CssComp] comps;
+    uint64 ncomps;
+    &[uint64] groups;
+    uint64 ngroups;
+}
+
+$fn:"css_ident_char"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128;
+}
+
+$fn:"css_space"(uint64 c) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 12; }
+
+$fn:"css_add"(&CssSel s, uint64 kind, uint64 a_off, uint64 a_len, uint64 v_off, uint64 v_len, uint64 n) -> bool {
+    $if (s.nconds >= s.conds.len) { $ret false; }
+    s.conds[s.nconds].kind <- kind; s.conds[s.nconds].a_off <- a_off; s.conds[s.nconds].a_len <- a_len;
+    s.conds[s.nconds].v_off <- v_off; s.conds[s.nconds].v_len <- v_len; s.conds[s.nconds].n <- n;
+    s.nconds += 1;
+    $ret true;
+}
+
+# reads one compound selector at *pos into the condition table; returns false on a syntax error or a full table
+$fn:"css_compound"(&CssSel s, &uint64 pos, uint64 comb) -> bool {
+    $var: &[uint8] t <- s.src;
+    $var: uint64 p <- *pos;
+    $var: uint64 st <- 0;
+    $var: uint64 first <- s.nconds;
+    $var: uint64 c <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 consumed <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 nn <- 0;
+    $var: uint64 done <- 0;
+    $if (s.ncomps >= s.comps.len) { $ret false; }
+    $if (p < t.len && t[p] == '*') { p += 1; consumed <- 1; }
+    $else $if (p < t.len && css_ident_char(t[p] as uint64)) {
+        st <- p;
+        $while (p < t.len && css_ident_char(t[p] as uint64)) { p += 1; }
+        $if (!css_add(s, CC_TAG, st, p - st, 0, 0, 0)) { $ret false; }
+        consumed <- 1;
+    }
+    $while (p < t.len && done == 0) {
+        c <- t[p] as uint64;
+        $if (c == '#' || c == '.') {
+            p += 1; st <- p;
+            $while (p < t.len && css_ident_char(t[p] as uint64)) { p += 1; }
+            $if (p == st) { $ret false; }
+            $if (c == '#') { $if (!css_add(s, CC_ID, 0, 0, st, p - st, 0)) { $ret false; } }
+            $else { $if (!css_add(s, CC_CLASS, 0, 0, st, p - st, 0)) { $ret false; } }
+            consumed <- 1;
+        } $else $if (c == '[') {
+            p += 1;
+            $while (p < t.len && css_space(t[p] as uint64)) { p += 1; }
+            an <- p;
+            $while (p < t.len && css_ident_char(t[p] as uint64)) { p += 1; }
+            ae <- p;
+            $if (ae == an) { $ret false; }
+            $while (p < t.len && css_space(t[p] as uint64)) { p += 1; }
+            $if (p >= t.len) { $ret false; }
+            $if (t[p] == ']') {
+                p += 1;
+                $if (!css_add(s, CC_HAS, an, ae - an, 0, 0, 0)) { $ret false; }
+            } $else {
+                kind <- 0;
+                $if (t[p] == '=') { kind <- CC_EQ; p += 1; }
+                $else $if (p + 1 < t.len && t[p + 1] == '=') {
+                    $if (t[p] == '~') { kind <- CC_WORD; } $else $if (t[p] == '^') { kind <- CC_PREFIX; } $else $if (t[p] == '$') { kind <- CC_SUFFIX; }
+                    $else $if (t[p] == '*') { kind <- CC_SUBSTR; } $else $if (t[p] == '|') { kind <- CC_DASH; }
+                    p += 2;
+                }
+                $if (kind == 0) { $ret false; }
+                $while (p < t.len && css_space(t[p] as uint64)) { p += 1; }
+                $if (p >= t.len) { $ret false; }
+                $if (t[p] == '"' || t[p] == 39) {
+                    q <- t[p] as uint64; p += 1; vs <- p;
+                    $while (p < t.len && t[p] != q) { p += 1; }
+                    $if (p >= t.len) { $ret false; }
+                    ve <- p; p += 1;
+                } $else {
+                    vs <- p;
+                    $while (p < t.len && css_ident_char(t[p] as uint64)) { p += 1; }
+                    ve <- p;
+                    $if (ve == vs) { $ret false; }
+                }
+                $while (p < t.len && css_space(t[p] as uint64)) { p += 1; }
+                $if (p >= t.len || t[p] != ']') { $ret false; }
+                p += 1;
+                $if (!css_add(s, kind, an, ae - an, vs, ve - vs, 0)) { $ret false; }
+            }
+            consumed <- 1;
+        } $else $if (c == ':') {
+            p += 1; st <- p;
+            $while (p < t.len && css_ident_char(t[p] as uint64)) { p += 1; }
+            $if (net_eq(t[st:p], "first-child")) { $if (!css_add(s, CC_FIRST, 0, 0, 0, 0, 0)) { $ret false; } }
+            $else $if (net_eq(t[st:p], "last-child")) { $if (!css_add(s, CC_LAST, 0, 0, 0, 0, 0)) { $ret false; } }
+            $else $if (net_eq(t[st:p], "only-child")) { $if (!css_add(s, CC_ONLY, 0, 0, 0, 0, 0)) { $ret false; } }
+            $else $if (net_eq(t[st:p], "empty")) { $if (!css_add(s, CC_EMPTY, 0, 0, 0, 0, 0)) { $ret false; } }
+            $else $if (net_eq(t[st:p], "nth-child")) {
+                $if (p >= t.len || t[p] != '(') { $ret false; }
+                p += 1; vs <- p;
+                $while (p < t.len && t[p] != ')') { p += 1; }
+                $if (p >= t.len) { $ret false; }
+                ve <- p; p += 1;
+                $if (net_eq(net_trim(t[vs:ve]), "odd")) { nn <- CC_NTH_ODD; }
+                $else $if (net_eq(net_trim(t[vs:ve]), "even")) { nn <- CC_NTH_EVEN; }
+                $else $if (!net_parse_dec(net_trim(t[vs:ve]), &nn) || nn == 0) { $ret false; }
+                $if (!css_add(s, CC_NTH, 0, 0, 0, 0, nn)) { $ret false; }
+            } $else { $ret false; }
+            consumed <- 1;
+        } $else { done <- 1; }
+    }
+    $if (consumed == 0) { $ret false; }
+    s.comps[s.ncomps].first <- first; s.comps[s.ncomps].count <- s.nconds - first; s.comps[s.ncomps].comb <- comb;
+    s.ncomps += 1;
+    *pos <- p;
+    $ret true;
+}
+
+$fn:"css_compile"(&CssSel s, &[uint8] text, &[CssCond] conds, &[CssComp] comps, &[uint64] groups) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 comb <- CB_NONE;
+    $var: uint64 skipped <- 0;
+    $var: uint64 newgroup <- 1;
+    s.src <- text; s.conds <- conds; s.nconds <- 0; s.comps <- comps; s.ncomps <- 0; s.groups <- groups; s.ngroups <- 0;
+    $while (p < text.len && css_space(text[p] as uint64)) { p += 1; }
+    $if (p >= text.len) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+    $while (true) {
+        $if (newgroup == 1) {
+            $if (s.ngroups >= groups.len) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+            groups[s.ngroups] <- s.ncomps; s.ngroups += 1; newgroup <- 0; comb <- CB_NONE;
+        }
+        $if (!css_compound(s, &p, comb)) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+        skipped <- 0;
+        $while (p < text.len && css_space(text[p] as uint64)) { p += 1; skipped <- 1; }
+        $if (p >= text.len) { $break; }
+        $if (text[p] == ',') {
+            p += 1;
+            $while (p < text.len && css_space(text[p] as uint64)) { p += 1; }
+            $if (p >= text.len) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+            newgroup <- 1;
+        } $else $if (text[p] == '>' || text[p] == '+' || text[p] == '~') {
+            $if (text[p] == '>') { comb <- CB_CHILD; } $else $if (text[p] == '+') { comb <- CB_NEXT; } $else { comb <- CB_SIBLING; }
+            p += 1;
+            $while (p < text.len && css_space(text[p] as uint64)) { p += 1; }
+            $if (p >= text.len) { $ret ERR_BROWSER_SELECTOR_INVALID; }
+        } $else $if (skipped == 1) { comb <- CB_DESC; }
+        $else { $ret ERR_BROWSER_SELECTOR_INVALID; }
+    }
+    $ret BS_OK;
+}
+
+$fn:"css_class_has"(&[uint8] classes, &[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $while (i <= classes.len) {
+        $if (i == classes.len || css_space(classes[i] as uint64)) {
+            $if (i > start && net_eq(classes[start:i], name)) { $ret true; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"css_attr_test"(uint64 kind, &[uint8] have, &[uint8] want) -> bool {
+    $if (kind == CC_EQ) { $ret net_eq(have, want); }
+    $if (kind == CC_WORD) { $ret css_class_has(have, want); }
+    $if (kind == CC_PREFIX) { $ret want.len > 0 && net_starts(have, want); }
+    $if (kind == CC_SUFFIX) { $ret want.len > 0 && have.len >= want.len && net_eq(have[have.len - want.len:have.len], want); }
+    $if (kind == CC_SUBSTR) { $ret want.len > 0 && net_find(have, want, 0) >= 0; }
+    $if (kind == CC_DASH) { $ret net_eq(have, want) || (have.len > want.len && net_starts(have, want) && have[want.len] == '-'); }
+    $ret false;
+}
+
+# position of an element among its element siblings (1 based) and the count of element siblings
+$fn:"css_position"(&XDoc d, uint64 node, &uint64 pos, &uint64 total) {
+    $var: uint64 c <- d.nodes[d.nodes[node].parent].first;
+    $var: uint64 i <- 0;
+    *pos <- 0; *total <- 0;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT) {
+            i += 1;
+            $if (c == node) { *pos <- i; }
+        }
+        c <- d.nodes[c].next;
+    }
+    *total <- i;
+    $ret;
+}
+
+$fn:"css_cond_ok"(&XDoc d, uint64 node, &CssSel s, uint64 ci) -> bool {
+    $var: uint64 kind <- s.conds[ci].kind;
+    $var: &[uint8] an <- s.src[s.conds[ci].a_off:s.conds[ci].a_off + s.conds[ci].a_len];
+    $var: &[uint8] want <- s.src[s.conds[ci].v_off:s.conds[ci].v_off + s.conds[ci].v_len];
+    $var: uint64 a <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 n <- s.conds[ci].n;
+    $var: uint64 ch <- 0;
+    $if (kind == CC_TAG) { $ret net_ieq(xml_name(d, node), an); }
+    $if (kind == CC_ID) { a <- xml_attr(d, node, "id"); $ret a != 0 && net_eq(xml_attr_value(d, a), want); }
+    $if (kind == CC_CLASS) { a <- xml_attr(d, node, "class"); $ret a != 0 && css_class_has(xml_attr_value(d, a), want); }
+    $if (kind == CC_HAS) { $ret xml_attr(d, node, an) != 0; }
+    $if (kind >= CC_EQ && kind <= CC_DASH) { a <- xml_attr(d, node, an); $ret a != 0 && css_attr_test(kind, xml_attr_value(d, a), want); }
+    $if (kind == CC_EMPTY) {
+        ch <- d.nodes[node].first;
+        $while (ch != 0) {
+            $if (d.nodes[ch].kind == XML_ELEMENT || d.nodes[ch].kind == XML_TEXT || d.nodes[ch].kind == XML_CDATA) { $ret false; }
+            ch <- d.nodes[ch].next;
+        }
+        $ret true;
+    }
+    css_position(d, node, &pos, &total);
+    $if (kind == CC_FIRST) { $ret pos == 1; }
+    $if (kind == CC_LAST) { $ret pos == total; }
+    $if (kind == CC_ONLY) { $ret total == 1; }
+    $if (kind == CC_NTH) {
+        $if (n == CC_NTH_ODD) { $ret pos % 2 == 1; }
+        $if (n == CC_NTH_EVEN) { $ret pos % 2 == 0; }
+        $ret pos == n;
+    }
+    $ret false;
+}
+
+$fn:"css_comp_ok"(&XDoc d, uint64 node, &CssSel s, uint64 ci) -> bool {
+    $var: uint64 k <- 0;
+    $if (d.nodes[node].kind != XML_ELEMENT) { $ret false; }
+    $while (k < s.comps[ci].count) {
+        $if (!css_cond_ok(d, node, s, s.comps[ci].first + k)) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"css_prev_element"(&XDoc d, uint64 node) -> uint64 {
+    $var: uint64 c <- d.nodes[d.nodes[node].parent].first;
+    $var: uint64 prev <- 0;
+    $while (c != 0 && c != node) {
+        $if (d.nodes[c].kind == XML_ELEMENT) { prev <- c; }
+        c <- d.nodes[c].next;
+    }
+    $ret prev;
+}
+
+# node matches the compound ci and the chain of compounds before it down to gs
+$fn:"css_chain"(&XDoc d, uint64 node, &CssSel s, uint64 ci, uint64 gs) -> bool {
+    $var: uint64 comb <- s.comps[ci].comb;
+    $var: uint64 p <- 0;
+    $var: uint64 sib <- 0;
+    $if (!css_comp_ok(d, node, s, ci)) { $ret false; }
+    $if (ci == gs) { $ret true; }
+    $if (comb == CB_CHILD) {
+        p <- d.nodes[node].parent;
+        $ret p != 0 && css_chain(d, p, s, ci - 1, gs);
+    }
+    $if (comb == CB_DESC) {
+        p <- d.nodes[node].parent;
+        $while (p != 0) {
+            $if (css_chain(d, p, s, ci - 1, gs)) { $ret true; }
+            p <- d.nodes[p].parent;
+        }
+        $ret false;
+    }
+    $if (comb == CB_NEXT) {
+        sib <- css_prev_element(d, node);
+        $ret sib != 0 && css_chain(d, sib, s, ci - 1, gs);
+    }
+    sib <- css_prev_element(d, node);
+    $while (sib != 0) {
+        $if (css_chain(d, sib, s, ci - 1, gs)) { $ret true; }
+        sib <- css_prev_element(d, sib);
+    }
+    $ret false;
+}
+
+$fn:"css_matches"(&XDoc d, uint64 node, &CssSel s) -> bool {
+    $var: uint64 g <- 0;
+    $var: uint64 gs <- 0;
+    $var: uint64 ge <- 0;
+    $while (g < s.ngroups) {
+        gs <- s.groups[g];
+        $if (g + 1 < s.ngroups) { ge <- s.groups[g + 1] - 1; } $else { ge <- s.ncomps - 1; }
+        $if (css_chain(d, node, s, ge, gs)) { $ret true; }
+        g += 1;
+    }
+    $ret false;
+}
+
+$fn:"css_select_all"(&XDoc d, &CssSel s, &[uint64] out, &uint64 n) -> int64 {
+    $var: uint64 cur <- d.nodes[d.root].first;
+    $var: uint64 cnt <- 0;
+    $var: uint64 up <- 0;
+    # pre-order walk over the whole tree
+    $while (cur != 0) {
+        $if (css_matches(d, cur, s)) { $if (cnt < out.len) { out[cnt] <- cur; } cnt += 1; }
+        $if (d.nodes[cur].first != 0) { cur <- d.nodes[cur].first; }
+        $else {
+            up <- cur;
+            $while (up != 0 && d.nodes[up].next == 0) { up <- d.nodes[up].parent; $if (up == d.root) { up <- 0; } }
+            $if (up == 0) { cur <- 0; } $else { cur <- d.nodes[up].next; }
+        }
+    }
+    *n <- cnt;
+    $ret BS_OK;
+}
+
+$fn:"css_count"(&XDoc d, &CssSel s) -> uint64 {
+    $var: Arr[uint64:1] hit;
+    $var: uint64 n <- 0;
+    css_select_all(d, s, hit[0:1], &n);
+    $ret n;
+}
+
+$fn:"css_select_first"(&XDoc d, &CssSel s) -> uint64 {
+    $var: Arr[uint64:1] hit;
+    $var: uint64 n <- 0;
+    css_select_all(d, s, hit[0:1], &n);
+    $if (n == 0) { $ret 0; }
+    $ret hit[0];
+}
+
+$fn:"css_strict_one"(&XDoc d, &CssSel s, &uint64 node) -> int64 {
+    $var: Arr[uint64:2] hits;
+    $var: uint64 n <- 0;
+    css_select_all(d, s, hits[0:2], &n);
+    $if (n == 0) { $ret ERR_BROWSER_TIMEOUT; }
+    $if (n > 1) { $ret ERR_BROWSER_STRICT_MODE_VIOLATION; }
+    *node <- hits[0];
+    $ret BS_OK;
+}

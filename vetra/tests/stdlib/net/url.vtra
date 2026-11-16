@@ -1,0 +1,26 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sn::http_client;
+$buf[uint8:512] outb;
+$fn:"res"(&[uint8] ref) {
+    $var: uint64 n <- 0; $var: int64 st <- hc_url_resolve("http://a/b/c/d;p?q", ref, outb[0:512], &n);
+    tk_i64(st); tk_str(" "); tk_bytes(outb[0:n]); tk_nl();
+    $ret;
+}
+$fn:"parse"(&[uint8] s) {
+    $var: HcUrl u; $var: int64 st <- hc_url_parse(s, &u);
+    tk_i64(st);
+    $if (st == 0) {
+        tk_str(" ["); tk_bytes(hc_url_scheme(&u)); tk_str("]["); tk_bytes(hc_url_userinfo(&u)); tk_str("]["); tk_bytes(hc_url_host(&u)); tk_str("]["); tk_u64(hc_url_port(&u));
+        tk_str("]["); tk_bytes(hc_url_path(&u)); tk_str("]["); tk_bytes(hc_url_query(&u)); tk_str("]["); tk_bytes(hc_url_fragment(&u)); tk_str("]");
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    parse("https://user:pw@Example.COM:8443/a/b?x=1&y=2#frag"); parse("http://[::1]:8080/"); parse("http://host"); parse("/rel/path?q"); parse("mailto:a@b.c");
+    parse("http://a b/"); parse("http://h:99999/"); parse("http:///x"); parse("http://h/%zz"); parse("http://h/a\r\nHost: evil");
+    res("g"); res("../g"); res("//g"); res("?y"); res("g?y#s"); res("../../../g"); res("./g/."); res("g;x=1/../y"); res("g:h"); res("");  res("/g"); res("../.."); res("..");
+    $ret tk_finish();
+}

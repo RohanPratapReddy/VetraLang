@@ -1,0 +1,392 @@
+$lang: 1;
+# ip.vtra : IP address parsing, formatting and classification, CIDR networks, socket addresses (doc section 2.1).
+#   An address is a family (4 or 6) and 16 bytes in network order; an IPv4 address uses the first four bytes. Buffers are `&[uint8]` of at least 16 bytes.
+#   net_ip_four_parse(&[uint8] s, &uint64 value) -> int64     strict dotted quad: no leading zeros, no spaces; 0 or ERR_NET_ADDR_PARSE
+#   net_ip_four_format(uint64 value, &[uint8] out, &uint64 len) -> int64
+#   net_ip_parse(&[uint8] s, &[uint8] addr, &uint64 family) -> int64    IPv4 or IPv6 text (zone ids are rejected)
+#   net_ip_format(uint64 family, &[uint8] addr, &[uint8] out, &uint64 len) -> int64    IPv6 in the RFC 5952 canonical form (lower case, longest zero run of 2 or more groups, no mapped tail form)
+#   net_ip_is_loopback / is_private / is_link_local / is_multicast / is_unspecified / is_global / is_documentation (uint64 family, &[uint8] addr) -> bool
+#   net_ip_is_unique_local(family, addr) -> bool (fc00::/7), net_ip_mapped_to_four(&[uint8] addr, &uint64 value) -> bool (::ffff:a.b.c.d)
+#   net_ip_four_to_mapped(uint64 value, &[uint8] addr)
+#   net_cidr_parse(&[uint8] s, &[uint8] addr, &uint64 family, &uint64 prefix) -> int64     address and prefix length; host bits are kept
+#   net_cidr_network(uint64 family, &[uint8] addr, uint64 prefix, &[uint8] out)           address with the host bits cleared
+#   net_cidr_contains(uint64 family, &[uint8] net, uint64 prefix, uint64 afamily, &[uint8] a) -> bool
+#   net_cidr_overlaps(family, a, pa, b, pb) -> bool, net_cidr_netmask(family, prefix, &[uint8] out)
+#   net_sockaddr_parse(&[uint8] s, &[uint8] addr, &uint64 family, &uint64 port, &uint64 scope) -> int64     "1.2.3.4:80", "[::1]:443", "[fe80::1%2]:22" (numeric scope only)
+#   net_sockaddr_format(uint64 family, &[uint8] addr, uint64 port, uint64 scope, &[uint8] out, &uint64 len) -> int64
+
+$import: ./common;
+$import: ./bytes;
+
+$fn:"net_ip_four_parse"(&[uint8] s, &uint64 value) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 part <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 parts <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 first <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c >= '0' && c <= '9') {
+            $if (digits == 1 && first == 0) { $ret ERR_NET_ADDR_PARSE; }
+            $if (digits == 0) { first <- c - '0'; }
+            part <- part * 10 + (c - '0');
+            digits += 1;
+            $if (digits > 3 || part > 255) { $ret ERR_NET_ADDR_PARSE; }
+        } $else $if (c == '.') {
+            $if (digits == 0 || parts >= 3) { $ret ERR_NET_ADDR_PARSE; }
+            acc <- (acc <&s 8) | part; parts += 1; part <- 0; digits <- 0;
+        } $else { $ret ERR_NET_ADDR_PARSE; }
+        i += 1;
+    }
+    $if (digits == 0 || parts != 3) { $ret ERR_NET_ADDR_PARSE; }
+    *value <- (acc <&s 8) | part;
+    $ret NET_OK;
+}
+
+$fn:"net_ip_four_format"(uint64 value, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    net_out_dec(&w, (value >&s 24) & 255); net_out_byte(&w, '.');
+    net_out_dec(&w, (value >&s 16) & 255); net_out_byte(&w, '.');
+    net_out_dec(&w, (value >&s 8) & 255); net_out_byte(&w, '.');
+    net_out_dec(&w, value & 255);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"net_ip_four_to_bytes"(uint64 value, &[uint8] addr) {
+    addr[0] <- (value >&s 24) as uint8; addr[1] <- (value >&s 16) as uint8; addr[2] <- (value >&s 8) as uint8; addr[3] <- value as uint8;
+    $ret;
+}
+
+$fn:"net_ip_four_of_bytes"(&[uint8] addr) -> uint64 {
+    $ret ((addr[0] as uint64) <&s 24) | ((addr[1] as uint64) <&s 16) | ((addr[2] as uint64) <&s 8) | (addr[3] as uint64);
+}
+
+# one side of an IPv6 text: groups split at ':' into groups[0..n); an IPv4 tail (allow_tail) counts as two groups
+$fn:"net_ip_six_side"(&[uint8] s, &[uint64] groups, &uint64 n, bool allow_tail) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 four <- 0;
+    $var: uint64 dots <- 0;
+    $var: uint64 more <- 1;
+    *n <- 0;
+    $if (s.len == 0) { $ret NET_OK; }
+    $while (more == 1) {
+        $while (i < s.len && s[i] != ':') { i += 1; }
+        $if (i == start) { $ret ERR_NET_ADDR_PARSE; }
+        dots <- 0; k <- start;
+        $while (k < i) { $if (s[k] == '.') { dots += 1; } k += 1; }
+        $if (dots > 0) {
+            $if (!allow_tail || i != s.len) { $ret ERR_NET_ADDR_PARSE; }
+            $if (net_ip_four_parse(s[start:i], &four) != 0) { $ret ERR_NET_ADDR_PARSE; }
+            $if (*n + 2 > groups.len) { $ret ERR_NET_ADDR_PARSE; }
+            groups[*n] <- four >&s 16; groups[*n + 1] <- four & 65535; *n += 2;
+        } $else {
+            v <- 0; digits <- 0; k <- start;
+            $while (k < i) {
+                c <- s[k] as uint64;
+                $if (net_hexval(c) < 0) { $ret ERR_NET_ADDR_PARSE; }
+                v <- v * 16 + (net_hexval(c) as uint64);
+                digits += 1;
+                k += 1;
+            }
+            $if (digits > 4 || *n >= groups.len) { $ret ERR_NET_ADDR_PARSE; }
+            groups[*n] <- v; *n += 1;
+        }
+        $if (i >= s.len) { more <- 0; } $else { i += 1; start <- i; $if (i == s.len) { $ret ERR_NET_ADDR_PARSE; } }
+    }
+    $ret NET_OK;
+}
+
+$fn:"net_ip_six_parse"(&[uint8] s, &[uint8] addr) -> int64 {
+    $var: Arr[uint64:16] left;
+    $var: Arr[uint64:16] right;
+    $var: Arr[uint64:8] g;
+    $var: uint64 nl <- 0;
+    $var: uint64 nr <- 0;
+    $var: int64 dc <- 0 - 1;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (s.len < 2) { $ret ERR_NET_ADDR_PARSE; }
+    $while (i + 1 < s.len) {
+        $if (s[i] == ':' && s[i + 1] == ':') { dc <- i as int64; $break; }
+        i += 1;
+    }
+    $if (dc < 0) {
+        $if (net_ip_six_side(s, left[0:16], &nl, true) != 0 || nl != 8) { $ret ERR_NET_ADDR_PARSE; }
+        k <- 0;
+        $while (k < 8) { g[k] <- left[k]; k += 1; }
+    } $else {
+        $if (net_ip_six_side(s[0:dc as uint64], left[0:16], &nl, false) != 0) { $ret ERR_NET_ADDR_PARSE; }
+        $if (net_ip_six_side(s[(dc as uint64) + 2:s.len], right[0:16], &nr, true) != 0) { $ret ERR_NET_ADDR_PARSE; }
+        $if (nl + nr > 7) { $ret ERR_NET_ADDR_PARSE; }
+        k <- 0;
+        $while (k < 8) { g[k] <- 0; k += 1; }
+        k <- 0;
+        $while (k < nl) { g[k] <- left[k]; k += 1; }
+        k <- 0;
+        $while (k < nr) { g[8 - nr + k] <- right[k]; k += 1; }
+    }
+    k <- 0;
+    $while (k < 8) { addr[k * 2] <- (g[k] >&s 8) as uint8; addr[k * 2 + 1] <- (g[k] & 255) as uint8; k += 1; }
+    $ret NET_OK;
+}
+
+$fn:"net_ip_parse"(&[uint8] s, &[uint8] addr, &uint64 family) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 colon <- 0;
+    $while (i < s.len) { $if (s[i] == ':') { colon <- 1; } i += 1; }
+    $if (colon == 1) {
+        $if (net_ip_six_parse(s, addr) != 0) { $ret ERR_NET_ADDR_PARSE; }
+        *family <- 6;
+        $ret NET_OK;
+    }
+    $if (net_ip_four_parse(s, &v) != 0) { $ret ERR_NET_ADDR_PARSE; }
+    net_ip_four_to_bytes(v, addr);
+    *family <- 4;
+    $ret NET_OK;
+}
+
+$fn:"net_ip_six_format"(&[uint8] addr, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint64:8] g;
+    $var: uint64 k <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 best_len <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 run_start <- 0;
+    net_out_init(&w, out);
+    $while (k < 8) { g[k] <- ((addr[k * 2] as uint64) <&s 8) | (addr[k * 2 + 1] as uint64); k += 1; }
+    k <- 0;
+    $while (k < 8) {
+        $if (g[k] == 0) {
+            $if (run == 0) { run_start <- k; }
+            run += 1;
+            $if (run > best_len) { best_len <- run; best <- run_start; }
+        } $else { run <- 0; }
+        k += 1;
+    }
+    $if (best_len < 2) { best_len <- 0; }
+    k <- 0;
+    $while (k < 8) {
+        $if (best_len > 0 && k == best) {
+            net_out_byte(&w, ':'); net_out_byte(&w, ':');
+            k += best_len;
+        } $else {
+            $if (k > 0 && !(best_len > 0 && k == best + best_len)) { net_out_byte(&w, ':'); }
+            net_out_hex(&w, g[k], 1);
+            k += 1;
+        }
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"net_ip_format"(uint64 family, &[uint8] addr, &[uint8] out, &uint64 len) -> int64 {
+    $if (family == 4) { $ret net_ip_four_format(net_ip_four_of_bytes(addr), out, len); }
+    $if (family == 6) { $ret net_ip_six_format(addr, out, len); }
+    $ret ERR_NET_INVALID_ARGUMENT;
+}
+
+$fn:"net_ip_is_unspecified"(uint64 family, &[uint8] addr) -> bool {
+    $var: uint64 n <- 4;
+    $var: uint64 i <- 0;
+    $if (family == 6) { n <- 16; }
+    $while (i < n) { $if (addr[i] != 0) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"net_ip_is_loopback"(uint64 family, &[uint8] addr) -> bool {
+    $var: uint64 i <- 0;
+    $if (family == 4) { $ret addr[0] == 127; }
+    $while (i < 15) { $if (addr[i] != 0) { $ret false; } i += 1; }
+    $ret addr[15] == 1;
+}
+
+$fn:"net_ip_mapped_to_four"(&[uint8] addr, &uint64 value) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 10) { $if (addr[i] != 0) { $ret false; } i += 1; }
+    $if (addr[10] != 255 || addr[11] != 255) { $ret false; }
+    *value <- net_ip_four_of_bytes(addr[12:16]);
+    $ret true;
+}
+
+$fn:"net_ip_four_to_mapped"(uint64 value, &[uint8] addr) {
+    $var: uint64 i <- 0;
+    $while (i < 10) { addr[i] <- 0; i += 1; }
+    addr[10] <- 255; addr[11] <- 255;
+    net_ip_four_to_bytes(value, addr[12:16]);
+    $ret;
+}
+
+$fn:"net_ip_is_private"(uint64 family, &[uint8] addr) -> bool {
+    $if (family == 4) {
+        $ret addr[0] == 10 || (addr[0] == 172 && (addr[1] & 240) == 16) || (addr[0] == 192 && addr[1] == 168);
+    }
+    $ret (addr[0] & 254) == 252;
+}
+
+$fn:"net_ip_is_unique_local"(uint64 family, &[uint8] addr) -> bool {
+    $ret family == 6 && (addr[0] & 254) == 252;
+}
+
+$fn:"net_ip_is_link_local"(uint64 family, &[uint8] addr) -> bool {
+    $if (family == 4) { $ret addr[0] == 169 && addr[1] == 254; }
+    $ret addr[0] == 254 && (addr[1] & 192) == 128;
+}
+
+$fn:"net_ip_is_multicast"(uint64 family, &[uint8] addr) -> bool {
+    $if (family == 4) { $ret (addr[0] & 240) == 224; }
+    $ret addr[0] == 255;
+}
+
+$fn:"net_ip_is_documentation"(uint64 family, &[uint8] addr) -> bool {
+    $if (family == 4) {
+        $ret (addr[0] == 192 && addr[1] == 0 && addr[2] == 2) || (addr[0] == 198 && addr[1] == 51 && addr[2] == 100) || (addr[0] == 203 && addr[1] == 0 && addr[2] == 113);
+    }
+    $ret addr[0] == 32 && addr[1] == 1 && addr[2] == 13 && addr[3] == 184;
+}
+
+$fn:"net_ip_is_global"(uint64 family, &[uint8] addr) -> bool {
+    $var: uint64 four <- 0;
+    $var: Arr[uint8:4] b;
+    $if (family == 4) {
+        $if (addr[0] == 0 || addr[0] == 10 || addr[0] == 127 || addr[0] >= 224) { $ret false; }
+        $if (addr[0] == 100 && (addr[1] & 192) == 64) { $ret false; }
+        $if (addr[0] == 169 && addr[1] == 254) { $ret false; }
+        $if (addr[0] == 172 && (addr[1] & 240) == 16) { $ret false; }
+        $if (addr[0] == 192 && addr[1] == 0 && addr[2] == 0) { $ret false; }
+        $if (addr[0] == 192 && addr[1] == 168) { $ret false; }
+        $if (addr[0] == 198 && (addr[1] & 254) == 18) { $ret false; }
+        $ret !net_ip_is_documentation(4, addr);
+    }
+    $if (net_ip_mapped_to_four(addr, &four)) {
+        net_ip_four_to_bytes(four, b[0:4]);
+        $ret net_ip_is_global(4, b[0:4]);
+    }
+    $if (net_ip_is_unspecified(6, addr) || net_ip_is_loopback(6, addr) || net_ip_is_multicast(6, addr)) { $ret false; }
+    $ret !net_ip_is_unique_local(6, addr) && !net_ip_is_link_local(6, addr) && !net_ip_is_documentation(6, addr);
+}
+
+$fn:"net_cidr_parse"(&[uint8] s, &[uint8] addr, &uint64 family, &uint64 prefix) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slash <- s.len;
+    $var: uint64 p <- 0;
+    $while (i < s.len) { $if (s[i] == '/') { slash <- i; $break; } i += 1; }
+    $if (slash == s.len) { $ret ERR_NET_ADDR_PARSE; }
+    $if (net_ip_parse(s[0:slash], addr, family) != 0) { $ret ERR_NET_ADDR_PARSE; }
+    $if (slash + 1 >= s.len || s.len - slash - 1 > 3) { $ret ERR_NET_ADDR_PARSE; }
+    $if (s[slash + 1] == '0' && s.len - slash - 1 > 1) { $ret ERR_NET_ADDR_PARSE; }
+    $if (!net_parse_dec(s[slash + 1:s.len], &p)) { $ret ERR_NET_ADDR_PARSE; }
+    $if ((*family == 4 && p > 32) || (*family == 6 && p > 128)) { $ret ERR_NET_INVALID_ARGUMENT; }
+    *prefix <- p;
+    $ret NET_OK;
+}
+
+$fn:"net_cidr_netmask"(uint64 family, uint64 prefix, &[uint8] out) {
+    $var: uint64 n <- 4;
+    $var: uint64 i <- 0;
+    $var: uint64 bits <- 0;
+    $if (family == 6) { n <- 16; }
+    $while (i < n) {
+        $if (prefix >= (i + 1) * 8) { out[i] <- 255; }
+        $else $if (prefix <= i * 8) { out[i] <- 0; }
+        $else { bits <- prefix - i * 8; out[i] <- ((255 <&s (8 - bits)) & 255) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"net_cidr_network"(uint64 family, &[uint8] addr, uint64 prefix, &[uint8] out) {
+    $var: Arr[uint8:16] mask;
+    $var: uint64 n <- 4;
+    $var: uint64 i <- 0;
+    $if (family == 6) { n <- 16; }
+    net_cidr_netmask(family, prefix, mask[0:16]);
+    $while (i < n) { out[i] <- addr[i] & mask[i]; i += 1; }
+    $ret;
+}
+
+$fn:"net_cidr_contains"(uint64 family, &[uint8] net, uint64 prefix, uint64 afamily, &[uint8] a) -> bool {
+    $var: Arr[uint8:16] mask;
+    $var: uint64 n <- 4;
+    $var: uint64 i <- 0;
+    $if (family != afamily) { $ret false; }
+    $if (family == 6) { n <- 16; }
+    net_cidr_netmask(family, prefix, mask[0:16]);
+    $while (i < n) {
+        $if ((a[i] & mask[i]) != (net[i] & mask[i])) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"net_cidr_overlaps"(uint64 family, &[uint8] a, uint64 pa, &[uint8] b, uint64 pb) -> bool {
+    $var: uint64 p <- pa;
+    $if (pb < p) { p <- pb; }
+    $ret net_cidr_contains(family, a, p, family, b);
+}
+
+$fn:"net_sockaddr_parse"(&[uint8] s, &[uint8] addr, &uint64 family, &uint64 port, &uint64 scope) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 close <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 pv <- 0;
+    $var: uint64 pct <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 colons <- 0;
+    *scope <- 0;
+    $if (s.len == 0) { $ret ERR_NET_ADDR_PARSE; }
+    $if (s[0] == '[') {
+        $while (i < s.len && s[i] != ']') { i += 1; }
+        $if (i >= s.len || i + 1 >= s.len || s[i + 1] != ':') { $ret ERR_NET_ADDR_PARSE; }
+        close <- i;
+        end <- close;
+        pct <- close;
+        i <- 1;
+        $while (i < close) { $if (s[i] == '%') { pct <- i; $break; } i += 1; }
+        $if (pct < close) {
+            $if (!net_parse_dec(s[pct + 1:close], scope)) { $ret ERR_NET_ADDR_PARSE; }
+            end <- pct;
+        }
+        $if (net_ip_six_parse(s[1:end], addr) != 0) { $ret ERR_NET_ADDR_PARSE; }
+        *family <- 6;
+        $if (!net_parse_dec(s[close + 2:s.len], &pv) || pv > 65535) { $ret ERR_NET_ADDR_PARSE; }
+        *port <- pv;
+        $ret NET_OK;
+    }
+    i <- 0;
+    $while (i < s.len) { $if (s[i] == ':') { colons += 1; colon <- i; } i += 1; }
+    $if (colons != 1) { $ret ERR_NET_ADDR_PARSE; }
+    $if (net_ip_four_parse(s[0:colon], &pv) != 0) { $ret ERR_NET_ADDR_PARSE; }
+    net_ip_four_to_bytes(pv, addr);
+    *family <- 4;
+    $if (!net_parse_dec(s[colon + 1:s.len], &pv) || pv > 65535) { $ret ERR_NET_ADDR_PARSE; }
+    *port <- pv;
+    $ret NET_OK;
+}
+
+$fn:"net_sockaddr_format"(uint64 family, &[uint8] addr, uint64 port, uint64 scope, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:48] text;
+    $var: uint64 n <- 0;
+    $var: NetOut w;
+    $var: int64 st <- net_ip_format(family, addr, text[0:48], &n);
+    $if (st != 0) { $ret st; }
+    net_out_init(&w, out);
+    $if (family == 6) { net_out_byte(&w, '['); }
+    net_out_str(&w, text[0:n]);
+    $if (family == 6 && scope != 0) { net_out_byte(&w, '%'); net_out_dec(&w, scope); }
+    $if (family == 6) { net_out_byte(&w, ']'); }
+    net_out_byte(&w, ':');
+    net_out_dec(&w, port);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}

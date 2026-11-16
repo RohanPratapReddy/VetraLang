@@ -1,0 +1,136 @@
+$lang: 1;
+# ssh.vtra : SSH algorithm policy as data and pure decisions (doc section 4B; RFC 4253 section 7, OpenSSH strict kex).
+#   Algorithm kinds: NA_ALG_KEX 0, NA_ALG_HOSTKEY 1, NA_ALG_CIPHER 2, NA_ALG_MAC 3, NA_ALG_COMPRESSION 4
+#   na_ssh_default_list(uint64 kind, bool fips) -> &[uint8]    comma separated default names in preference order (the FIPS profile when fips)
+#   na_ssh_legacy_list(uint64 kind) -> &[uint8]                names enabled only by allow_legacy (group1 and group14 sha1, ssh-rsa, ssh-dss, 3des and cbc ciphers, hmac-sha1, hmac-md5)
+#   na_ssh_alg_allowed(uint64 kind, &[uint8] name, bool allow_legacy, bool fips) -> bool
+#   na_ssh_filter(&[uint8] list, uint64 kind, bool allow_legacy, bool fips, &[uint8] out, &uint64 len) -> int64    the allowed names of a comma list, in order
+#   na_ssh_negotiate(&[uint8] client, &[uint8] server, &[uint8] out, &uint64 len) -> int64     first client name that the server also lists; ERR_NETAUTO_KEX_NEGOTIATION_FAILED otherwise
+#   na_ssh_cipher_is_aead(&[uint8] name) -> bool       chacha20-poly1305 and the gcm ciphers need no MAC
+#   na_ssh_has_strict_kex(&[uint8] list) -> bool       "kex-strict-c-v00@openssh.com" or "kex-strict-s-v00@openssh.com" among the names
+#   na_ssh_rsa_bits_ok(uint64 bits, bool fips) -> bool      2048, or 3072 for the FIPS profile
+#   Host key policies: NA_HK_REJECT 0, NA_HK_WARNING 1, NA_HK_AUTOADD 2, NA_HK_TOFU_PIN 3
+#   na_ssh_hostkey_decision(uint64 policy, bool known, bool matches) -> int64     0 accept, 1 accept and record the key, ERR_NETAUTO_HOST_KEY_MISMATCH otherwise (a changed key never passes)
+
+$import: ./common;
+$import: ../net/bytes;
+
+$const: uint64 NA_ALG_KEX <- 0;
+$const: uint64 NA_ALG_HOSTKEY <- 1;
+$const: uint64 NA_ALG_CIPHER <- 2;
+$const: uint64 NA_ALG_MAC <- 3;
+$const: uint64 NA_ALG_COMPRESSION <- 4;
+$const: uint64 NA_HK_REJECT <- 0;
+$const: uint64 NA_HK_WARNING <- 1;
+$const: uint64 NA_HK_AUTOADD <- 2;
+$const: uint64 NA_HK_TOFU_PIN <- 3;
+
+$fn:"na_ssh_default_list"(uint64 kind, bool fips) -> &[uint8] {
+    $if (kind == NA_ALG_KEX) {
+        $if (fips) { $ret "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group14-sha256"; }
+        $ret "curve25519-sha256,sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group14-sha256";
+    }
+    $if (kind == NA_ALG_HOSTKEY) {
+        $if (fips) { $ret "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"; }
+        $ret "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,sk-ssh-ed25519@openssh.com,ssh-ed25519-cert-v01@openssh.com";
+    }
+    $if (kind == NA_ALG_CIPHER) {
+        $if (fips) { $ret "aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"; }
+        $ret "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr";
+    }
+    $if (kind == NA_ALG_MAC) { $ret "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com"; }
+    $if (kind == NA_ALG_COMPRESSION) {
+        $if (fips) { $ret "none"; }
+        $ret "none,zlib@openssh.com";
+    }
+    $ret "";
+}
+
+$fn:"na_ssh_legacy_list"(uint64 kind) -> &[uint8] {
+    $if (kind == NA_ALG_KEX) { $ret "diffie-hellman-group1-sha1,diffie-hellman-group14-sha1"; }
+    $if (kind == NA_ALG_HOSTKEY) { $ret "ssh-rsa,ssh-dss"; }
+    $if (kind == NA_ALG_CIPHER) { $ret "3des-cbc,aes128-cbc,aes192-cbc,aes256-cbc"; }
+    $if (kind == NA_ALG_MAC) { $ret "hmac-sha1,hmac-md5"; }
+    $ret "";
+}
+
+$fn:"na_ssh_in_list"(&[uint8] list, &[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == ',') {
+            $if (i > start && net_eq(list[start:i], name)) { $ret true; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"na_ssh_alg_allowed"(uint64 kind, &[uint8] name, bool allow_legacy, bool fips) -> bool {
+    $if (na_ssh_in_list(na_ssh_default_list(kind, fips), name)) { $ret true; }
+    $ret allow_legacy && !fips && na_ssh_in_list(na_ssh_legacy_list(kind), name);
+}
+
+$fn:"na_ssh_filter"(&[uint8] list, uint64 kind, bool allow_legacy, bool fips, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 first <- 1;
+    net_out_init(&w, out);
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == ',') {
+            $if (i > start && na_ssh_alg_allowed(kind, list[start:i], allow_legacy, fips)) {
+                $if (first == 0) { net_out_byte(&w, ','); }
+                first <- 0;
+                net_out_str(&w, list[start:i]);
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    *len <- w.pos;
+    $if (w.failed != 0) { $ret ERR_NETAUTO_LIMIT_EXCEEDED; }
+    $ret NA_OK;
+}
+
+$fn:"na_ssh_negotiate"(&[uint8] client, &[uint8] server, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $while (i <= client.len) {
+        $if (i == client.len || client[i] == ',') {
+            $if (i > start && na_ssh_in_list(server, client[start:i])) {
+                $if (i - start > out.len) { $ret ERR_NETAUTO_LIMIT_EXCEEDED; }
+                k <- 0;
+                $while (k < i - start) { out[k] <- client[start + k]; k += 1; }
+                *len <- i - start;
+                $ret NA_OK;
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED;
+}
+
+$fn:"na_ssh_cipher_is_aead"(&[uint8] name) -> bool {
+    $ret net_eq(name, "chacha20-poly1305@openssh.com") || net_eq(name, "aes256-gcm@openssh.com") || net_eq(name, "aes128-gcm@openssh.com");
+}
+
+$fn:"na_ssh_has_strict_kex"(&[uint8] list) -> bool {
+    $ret na_ssh_in_list(list, "kex-strict-c-v00@openssh.com") || na_ssh_in_list(list, "kex-strict-s-v00@openssh.com");
+}
+
+$fn:"na_ssh_rsa_bits_ok"(uint64 bits, bool fips) -> bool {
+    $if (fips) { $ret bits >= 3072; }
+    $ret bits >= 2048;
+}
+
+$fn:"na_ssh_hostkey_decision"(uint64 policy, bool known, bool matches) -> int64 {
+    $if (known && matches) { $ret 0; }
+    $if (known) { $ret ERR_NETAUTO_HOST_KEY_MISMATCH; }
+    $if (policy == NA_HK_REJECT) { $ret ERR_NETAUTO_HOST_KEY_MISMATCH; }
+    $if (policy == NA_HK_WARNING) { $ret 0; }
+    $ret 1;
+}

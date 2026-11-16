@@ -1,0 +1,51 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sn::net;
+$buf[uint8:16] addr;
+$buf[uint8:16] other;
+$buf[uint8:64] outb;
+$fn:"show"(&[uint8] s) {
+    $var: uint64 fam <- 0; $var: uint64 n <- 0; $var: int64 st <- net_ip_parse(s, addr[0:16], &fam);
+    $if (st != 0) { tk_str("err "); tk_i64(st); tk_nl(); $ret; }
+    st <- net_ip_format(fam, addr[0:16], outb[0:64], &n);
+    tk_u64(fam); tk_str(" "); tk_bytes(outb[0:n]); tk_nl();
+    $ret;
+}
+$fn:"cls"(&[uint8] s) {
+    $var: uint64 fam <- 0; $var: uint64 four <- 0;
+    net_ip_parse(s, addr[0:16], &fam);
+    tk_str(s); tk_str(":");
+    $if (net_ip_is_loopback(fam, addr[0:16])) { tk_str(" loop"); } $if (net_ip_is_private(fam, addr[0:16])) { tk_str(" priv"); } $if (net_ip_is_link_local(fam, addr[0:16])) { tk_str(" link"); }
+    $if (net_ip_is_multicast(fam, addr[0:16])) { tk_str(" multi"); } $if (net_ip_is_unspecified(fam, addr[0:16])) { tk_str(" unspec"); } $if (net_ip_is_documentation(fam, addr[0:16])) { tk_str(" doc"); }
+    $if (net_ip_is_global(fam, addr[0:16])) { tk_str(" global"); }
+    tk_nl();
+    $ret;
+}
+$fn:"sock"(&[uint8] s) {
+    $var: uint64 fam <- 0; $var: uint64 port <- 0; $var: uint64 scope <- 0; $var: uint64 n <- 0; $var: int64 st <- net_sockaddr_parse(s, addr[0:16], &fam, &port, &scope);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    net_sockaddr_format(fam, addr[0:16], port, scope, outb[0:64], &n); tk_bytes(outb[0:n]); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 fam <- 0; $var: uint64 pre <- 0; $var: uint64 fam2 <- 0; $var: NetSocket sk;
+    tk_init();
+    show("192.168.1.10"); show("010.1.1.1"); show("1.2.3"); show("1.2.3.4.5"); show("256.1.1.1");
+    show("::"); show("::1"); show("2001:DB8:0:0:1:0:0:1"); show("2001:db8::"); show("1::2:3"); show("::ffff:1.2.3.4"); show("fe80::1%eth0"); show("1:2:3:4:5:6:7:8:9"); show("1::2::3");
+    show("1:2:3:4:5:6:7::"); show("::1:2:3:4:5:6:7"); show("1:2:3:4:5:6:7:8"); show("12345::"); show(":1"); show("1:"); show("::1.2.3.4");
+    cls("127.0.0.1"); cls("10.2.3.4"); cls("172.16.0.1"); cls("172.32.0.1"); cls("192.168.0.9"); cls("169.254.1.1"); cls("224.0.0.1"); cls("0.0.0.0"); cls("192.0.2.5"); cls("100.64.0.1"); cls("8.8.8.8"); cls("255.255.255.255");
+    cls("::1"); cls("fe80::1"); cls("fc00::1"); cls("ff02::1"); cls("2001:db8::1"); cls("2606:4700::1"); cls("::");
+    net_cidr_parse("10.1.2.3/8", addr[0:16], &fam, &pre); net_cidr_network(fam, addr[0:16], pre, other[0:16]);
+    tk_u64(pre); tk_str(" "); tk_hexbytes(other[0:4]); tk_nl();
+    net_ip_parse("10.200.1.1", other[0:16], &fam2); tk_check("contains", net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
+    net_ip_parse("11.0.0.1", other[0:16], &fam2); tk_check("not_contains", !net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
+    tk_i64(net_cidr_parse("10.0.0.0/33", addr[0:16], &fam, &pre)); tk_i64(net_cidr_parse("10.0.0.0", addr[0:16], &fam, &pre)); tk_i64(net_cidr_parse("::/129", addr[0:16], &fam, &pre)); tk_i64(net_cidr_parse("1.1.1.1/08", addr[0:16], &fam, &pre)); tk_nl();
+    net_cidr_parse("2001:db8::/33", addr[0:16], &fam, &pre); net_cidr_netmask(fam, pre, other[0:16]); tk_hexbytes(other[0:16]); tk_nl();
+    net_cidr_parse("2001:db8::/32", addr[0:16], &fam, &pre); net_ip_parse("2001:db8:ffff::1", other[0:16], &fam2); tk_check("v6_contains", net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
+    net_ip_parse("2001:db9::1", other[0:16], &fam2); tk_check("v6_not_contains", !net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
+    sock("1.2.3.4:80"); sock("[::1]:443"); sock("[fe80::1%2]:22"); sock("1.2.3.4"); sock("[::1]"); sock("1.2.3.4:70000"); sock("::1:80"); sock("[::1]:80x");
+    tk_i64(net_socket_open(&sk, AF_INET, SOCK_STREAM)); tk_i64(net_socket_open(&sk, 99, SOCK_STREAM)); tk_i64(net_socket_send(&sk, "x", &pre)); tk_i64(net_resolve_host("example.com", 80)); tk_nl();
+    tk_check("sock_fsm", net_socket_transition_ok(NET_SOCK_CLOSED, NET_OP_OPEN) && !net_socket_transition_ok(NET_SOCK_OPEN, NET_OP_SHUTDOWN) && net_socket_transition_ok(NET_SOCK_CONNECTED, NET_OP_SHUTDOWN));
+    tk_bytes(net_error_name(7311)); tk_str(" "); tk_bytes(net_error_name(1)); tk_nl();
+    $ret tk_finish();
+}

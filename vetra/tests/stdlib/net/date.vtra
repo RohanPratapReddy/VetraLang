@@ -1,0 +1,16 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sn::http_client;
+$buf[uint8:64] outb;
+$fn:"main"() -> int64 {
+    $var: int64 t <- 0; $var: uint64 n <- 0;
+    tk_init();
+    tk_check("parse", hc_http_date_parse("Sun, 06 Nov 1994 08:49:37 GMT", &t)); tk_i64(t); tk_nl();
+    tk_check("parse_bad", !hc_http_date_parse("Sun, 06 Nov 1994 08:49:37 UTC", &t));
+    tk_check("parse_epoch", hc_http_date_parse("Thu, 01 Jan 1970 00:00:00 GMT", &t)); tk_i64(t); tk_nl();
+    hc_http_date_parse("Mon, 01 Jan 2024 00:00:00 GMT", &t); tk_i64(t); tk_nl();
+    hc_http_date_format(784111777, outb[0:64], &n); tk_bytes(outb[0:n]); tk_nl();
+    hc_http_date_format(1704067200, outb[0:64], &n); tk_bytes(outb[0:n]); tk_nl();
+    hc_http_date_format(951782400, outb[0:64], &n); tk_bytes(outb[0:n]); tk_nl();
+    $ret tk_finish();
+}

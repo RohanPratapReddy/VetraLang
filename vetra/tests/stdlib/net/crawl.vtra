@@ -1,0 +1,26 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sn::browser_scraping;
+$buf[BsReq:16] items;
+$buf[uint8:1024] arena;
+$buf[uint64:32] seen;
+$buf[uint8:256] outb;
+$buf[uint8:20] dig;
+$buf[uint8:40] hex;
+$fn:"canon"(&[uint8] u) {
+    $var: uint64 n <- 0; $var: int64 st <- bs_canonical_url(u, outb[0:256], &n);
+    tk_i64(st); tk_str(" "); tk_bytes(outb[0:n]); tk_nl();
+    $ret;
+}
+$fn:"push"(&BsFrontier f, &[uint8] u, int64 pr, uint64 depth) { tk_i64(bs_frontier_push(f, u, pr, depth, false)); tk_str(" "); $ret; }
+$fn:"main"() -> int64 {
+    $var: BsFrontier f; $var: uint64 n <- 0; $var: uint64 dp <- 0;
+    tk_init();
+    canon("HTTP://Example.COM:80/a?b=2&a=1&c=%2f#frag"); canon("https://example.com:443"); canon("http://h/p?z=1&a=&m"); canon("http://h:8080/x"); canon("nope");
+    bs_fingerprint("GET", "http://example.com/", "", dig[0:20]); bs_fingerprint_hex(dig[0:20], hex[0:40]); tk_bytes(hex[0:40]); tk_nl();
+    bs_frontier_init(&f, items[0:16], arena[0:1024], seen[0:32], 2, 5);
+    push(&f, "http://h/a", 0, 0); push(&f, "http://h/b?x=1&y=2", 5, 1); push(&f, "http://H:80/b?y=2&x=1#f", 5, 1); push(&f, "http://h/c", 0, 3); push(&f, "http://h/d", 0, 2); push(&f, "bad url", 0, 0);
+    tk_nl(); tk_u64(bs_frontier_pending(&f)); tk_nl();
+    $while (bs_frontier_pop(&f, outb[0:256], &n, &dp) == 0) { tk_bytes(outb[0:n]); tk_str(" d="); tk_u64(dp); tk_nl(); }
+    $ret tk_finish();
+}

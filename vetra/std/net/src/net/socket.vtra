@@ -1,0 +1,68 @@
+$lang: 1;
+# socket.vtra : entry points of the socket, TLS, QUIC and packet I/O surfaces (doc sections 2.2 to 2.4, 2B, 2C to 2E, 3, 4, 5).
+#   Nothing here touches the network: every function validates its arguments where that is pure logic and then returns ERR_NET_UNSUPPORTED_PLATFORM.
+#   $struct:NetSocket { family kind state }     state NET_SOCK_CLOSED 0, NET_SOCK_OPEN 1, NET_SOCK_CONNECTED 2, NET_SOCK_LISTENING 3, NET_SOCK_SHUT 4
+#   net_socket_open(&NetSocket s, uint64 family, uint64 kind) -> int64     ERR_NET_INVALID_ARGUMENT for an unknown family or kind; else the stub error
+#   net_socket_connect(&NetSocket s, uint64 family, &[uint8] addr, uint64 port) -> int64    ERR_NET_ALREADY_CONNECTED, ERR_NET_ADDR_FAMILY_MISMATCH, else the stub error
+#   net_socket_listen / bind / accept / send / recv / close / shutdown, net_tls_wrap, net_quic_connect, net_resolve_host, net_list_interfaces -> the stub error
+#   net_socket_transition_ok(uint64 from, uint64 op) -> bool    the legal state changes of the socket lifecycle (ops: NET_OP_OPEN 0, CONNECT 1, LISTEN 2, SHUTDOWN 3, CLOSE 4)
+
+$import: ./common;
+
+$const: uint64 NET_SOCK_CLOSED <- 0;
+$const: uint64 NET_SOCK_OPEN <- 1;
+$const: uint64 NET_SOCK_CONNECTED <- 2;
+$const: uint64 NET_SOCK_LISTENING <- 3;
+$const: uint64 NET_SOCK_SHUT <- 4;
+$const: uint64 NET_OP_OPEN <- 0;
+$const: uint64 NET_OP_CONNECT <- 1;
+$const: uint64 NET_OP_LISTEN <- 2;
+$const: uint64 NET_OP_SHUTDOWN <- 3;
+$const: uint64 NET_OP_CLOSE <- 4;
+
+$struct:NetSocket {
+    uint64 family;
+    uint64 kind;
+    uint64 state;
+}
+
+$fn:"net_socket_transition_ok"(uint64 from, uint64 op) -> bool {
+    $if (op == NET_OP_OPEN) { $ret from == NET_SOCK_CLOSED; }
+    $if (op == NET_OP_CONNECT) { $ret from == NET_SOCK_OPEN; }
+    $if (op == NET_OP_LISTEN) { $ret from == NET_SOCK_OPEN; }
+    $if (op == NET_OP_SHUTDOWN) { $ret from == NET_SOCK_CONNECTED; }
+    $if (op == NET_OP_CLOSE) { $ret from != NET_SOCK_CLOSED; }
+    $ret false;
+}
+
+$fn:"net_socket_open"(&NetSocket s, uint64 family, uint64 kind) -> int64 {
+    s.state <- NET_SOCK_CLOSED; s.family <- family; s.kind <- kind;
+    $if (family != AF_INET && family != AF_INET6 && family != AF_UNIX) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $if (kind < SOCK_STREAM || kind > SOCK_SEQPACKET) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $ret ERR_NET_UNSUPPORTED_PLATFORM;
+}
+
+$fn:"net_socket_connect"(&NetSocket s, uint64 family, &[uint8] addr, uint64 port) -> int64 {
+    $if (s.state == NET_SOCK_CONNECTED) { $ret ERR_NET_ALREADY_CONNECTED; }
+    $if (s.family != family) { $ret ERR_NET_ADDR_FAMILY_MISMATCH; }
+    $if (port > 65535) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $ret ERR_NET_UNSUPPORTED_PLATFORM;
+}
+
+$fn:"net_socket_listen"(&NetSocket s, uint64 backlog) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_socket_bind"(&NetSocket s, uint64 family, &[uint8] addr, uint64 port) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_socket_accept"(&NetSocket s, &NetSocket peer) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_socket_send"(&NetSocket s, &[uint8] data, &uint64 sent) -> int64 {
+    $if (s.state != NET_SOCK_CONNECTED) { $ret ERR_NET_NOT_CONNECTED; }
+    $ret ERR_NET_UNSUPPORTED_PLATFORM;
+}
+$fn:"net_socket_recv"(&NetSocket s, &[uint8] buf, &uint64 got) -> int64 {
+    $if (s.state != NET_SOCK_CONNECTED) { $ret ERR_NET_NOT_CONNECTED; }
+    $ret ERR_NET_UNSUPPORTED_PLATFORM;
+}
+$fn:"net_socket_shutdown"(&NetSocket s, uint64 how) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_socket_close"(&NetSocket s) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_tls_wrap"(&NetSocket s, &[uint8] server_name) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_quic_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_resolve_host"(&[uint8] host, uint64 port) -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
+$fn:"net_list_interfaces"() -> int64 { $ret ERR_NET_UNSUPPORTED_PLATFORM; }
