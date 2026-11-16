@@ -1,0 +1,40 @@
+$lang: 1;
+# user_credentials/getpass.vtra : getpass and getuser (doc 2.2). The terminal paths need TTY control and are stubs; the pure parts are real.
+#   cred_get_user_pick(&[uint8] logname, user, lname, username) -> index 0..three of the first non empty variable, else -1 (user database fallback is the caller's)
+#   cred_fallback_get_pass(&[uint8] input, &[uint8] out, &CredWarn w) -> length of the line (newline stripped), or negative status on end of input; records the GetPassWarning text
+#   cred_get_pass, cred_get_pass_unix, cred_get_pass_windows, cred_get_user -> stubs answering CRED_E_NOT_IMPLEMENTED (CRED_E_PLATFORM for the windows one off windows)
+$import: ./errors;
+
+$struct:CredWarn {
+    bool warned;
+    uint64 message_code;
+}
+
+$const: uint64 CRED_WARN_ECHO <- 1;
+
+$fn:"cred_get_user_pick"(&[uint8] a, &[uint8] b, &[uint8] c, &[uint8] d) -> int64 {
+    $if (a.len > 0) { $ret 0; }
+    $if (b.len > 0) { $ret 1; }
+    $if (c.len > 0) { $ret 2; }
+    $if (d.len > 0) { $ret 3; }
+    $ret 0 - 1;
+}
+
+$fn:"cred_fallback_get_pass"(&[uint8] input, &[uint8] out, &CredWarn w) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    w.warned <- true;
+    w.message_code <- CRED_WARN_ECHO;
+    $if (input.len == 0) { $ret 0 - CRED_E_INTERRUPTED; }
+    $while (i < input.len && input[i] != '\n') {
+        $if (n < out.len) { out[n] <- input[i]; n += 1; }
+        i += 1;
+    }
+    $if (n > 0 && out[n - 1] == '\r') { n -= 1; }
+    $ret n as int64;
+}
+
+$fn:"cred_get_pass"(str prompt, &[uint8] out) -> int64 { $ret CRED_E_NOT_IMPLEMENTED; }
+$fn:"cred_get_pass_unix"(str prompt, &[uint8] out) -> int64 { $ret CRED_E_NOT_IMPLEMENTED; }
+$fn:"cred_get_pass_windows"(str prompt, &[uint8] out) -> int64 { $ret CRED_E_PLATFORM; }
+$fn:"cred_get_user"(&[uint8] out) -> int64 { $ret CRED_E_NOT_IMPLEMENTED; }

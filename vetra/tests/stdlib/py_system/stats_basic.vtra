@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::stats_basic;
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 a <- 0; $var: int64 b <- 0;
+    $var: Arr[int64:7] v; $var: Arr[int64:9] q; $var: Arr[int64:4] mm;
+    tk_init();
+    v[0] <- 1; v[1] <- 3; v[2] <- 5; v[3] <- 7;
+    tk_i64(stats_median_low(v[0:4], &n)); tk_i64(n); tk_i64(stats_median_high(v[0:4], &n)); tk_i64(n); tk_i64(stats_median_exact(v[0:4], &n, &d)); tk_i64(n); tk_i64(d); tk_nl();
+    tk_i64(stats_mean_exact(v[0:4], &n, &d)); tk_i64(n); tk_i64(d); tk_i64(stats_mean(v[0:0], &n)); tk_nl();
+    v[0] <- 2; v[1] <- 4; v[2] <- 4; v[3] <- 4; v[4] <- 5; v[5] <- 5; v[6] <- 7;
+    tk_i64(stats_pvariance_exact(v[0:7], &n, &d)); tk_i64(n); tk_i64(d); tk_i64(stats_variance_exact(v[0:7], &n, &d)); tk_i64(n); tk_i64(d); tk_nl();
+    tk_i64(stats_variance_exact(v[0:1], &n, &d)); tk_i64(stats_mode(v[0:7], &n)); tk_i64(n); tk_i64(stats_multimode(v[0:7], mm[0:4])); tk_nl();
+    tk_i64(stats_quantiles_exact(v[0:7], 4, 0, q[0:3])); tk_i64(q[0]); tk_i64(q[1]); tk_i64(q[2]);
+    tk_i64(stats_quantiles_exact(v[0:7], 4, 1, q[0:3])); tk_i64(q[0]); tk_i64(q[1]); tk_i64(q[2]); tk_nl();
+    v[0] <- 1; v[1] <- 2; v[2] <- 3; v[3] <- 4; q[0] <- 2; q[1] <- 4; q[2] <- 6; q[3] <- 8;
+    tk_i64(stats_linear_regression_exact(v[0:4], q[0:4], false, &n, &d, &a, &b)); tk_i64(n); tk_i64(d); tk_i64(a); tk_i64(b);
+    tk_i64(stats_covariance_exact(v[0:4], q[0:4], &n, &d)); tk_i64(n); tk_i64(d); tk_nl();
+    tk_i64(stats_isqrt(99)); tk_i64(stats_isqrt(100)); tk_i64(stats_geometric_mean(v[0:4])); tk_nl();
+    $ret tk_finish();
+}

@@ -201,7 +201,7 @@ Band `E14630..E14659` (**PENDING**; request `R13-CLI-01`). Enum `CliArgsError : 
 | Item | Decision |
 | :--- | :--- |
 | `Values.read_module`, `read_file` | not provided (executes code) |
-| `argparse` `_` gettext hooks | map to `tr` of `text_i18n` when present, identity otherwise |
+| `argparse` `_` gettext hooks | map to `tr` of `text_locale` when present, identity otherwise |
 | `argparse` private matching methods | internal; regex algorithm preserved |
 | `optparse` | kept for source compatibility; documented as deprecated, new code uses `ArgumentParser` |
 | `type=float`, `complex` | gated |

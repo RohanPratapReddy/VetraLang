@@ -1,0 +1,48 @@
+$lang: 1;
+# logging_lib/rotation.vtra : rotating file decisions (doc 5), pure logic; the file renames are the file layer's.
+#   log_rotating_should_rollover(max_bytes, current_size, record_len) -> bool (max_bytes zero never rolls)
+#   log_rotation_name(&DebugTx, base, n) -> "base" for zero, "base.N" otherwise
+#   log_when_interval(&[uint8] when, interval) -> seconds, or negative LOG_E_BAD_WHEN  (S M H D midnight W0..W6; midnight and weekdays: one day or one week per unit)
+#   log_when_suffix(&[uint8] when) -> str strftime style suffix for the rotated file name
+#   log_timed_next_rollover(now_secs, interval_secs, at_time_secs, is_midnight) -> next rollover in epoch seconds
+$import: ./errors;
+$import: ./levels;
+$import: $stdlib::debug::textout;
+
+$fn:"log_rotating_should_rollover"(uint64 max_bytes, uint64 size, uint64 rec_len) -> bool {
+    $if (max_bytes == 0) { $ret false; }
+    $ret size + rec_len >= max_bytes;
+}
+
+$fn:"log_rotation_name"(&DebugTx tx, &[uint8] base, uint64 n) {
+    debug_tx_bytes(tx, base);
+    $if (n > 0) { debug_tx_byte(tx, '.'); debug_tx_uint(tx, n); }
+    $ret;
+}
+
+$fn:"log_when_interval"(&[uint8] when, uint64 interval) -> int64 {
+    $if (interval == 0) { $ret 0 - LOG_E_BAD_WHEN; }
+    $if (log_eq(when, "S") || log_eq(when, "s")) { $ret interval as int64; }
+    $if (log_eq(when, "M") || log_eq(when, "m")) { $ret (interval * 60) as int64; }
+    $if (log_eq(when, "H") || log_eq(when, "h")) { $ret (interval * 3600) as int64; }
+    $if (log_eq(when, "D") || log_eq(when, "d") || log_eq(when, "midnight")) { $ret (interval * 86400) as int64; }
+    $if (when.len == 2 && (when[0] == 'W' || when[0] == 'w') && when[1] >= '0' && when[1] <= '6') { $ret (interval * 604800) as int64; }
+    $ret 0 - LOG_E_BAD_WHEN;
+}
+
+$fn:"log_when_suffix"(&[uint8] when) -> str {
+    $if (log_eq(when, "S") || log_eq(when, "s")) { $ret "%Y-%m-%d_%H-%M-%S"; }
+    $if (log_eq(when, "M") || log_eq(when, "m")) { $ret "%Y-%m-%d_%H-%M"; }
+    $if (log_eq(when, "H") || log_eq(when, "h")) { $ret "%Y-%m-%d_%H"; }
+    $ret "%Y-%m-%d";
+}
+
+$fn:"log_timed_next_rollover"(int64 now, int64 interval, int64 at_time, bool midnight) -> int64 {
+    $if (midnight) {
+        $var: int64 day <- now // 86400;
+        $var: int64 t <- day * 86400 + at_time;
+        $if (t <= now) { t <- t + interval; }
+        $ret t;
+    }
+    $ret now + interval;
+}

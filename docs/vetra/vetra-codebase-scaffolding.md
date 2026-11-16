@@ -520,7 +520,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-pretty-print-library.md`](../std/core/std-pretty-print-library.md) | `pretty_print.vtra` |
 | [`std-uuid-ids-library.md`](../std/core/std-uuid-ids-library.md) | `uuid_ids.vtra` |
 | [`std-operator-funcs-library.md`](../std/core/std-operator-funcs-library.md) | `operator_funcs.vtra` |
-| [`std-text-i18n-library.md`](../std/core/std-text-i18n-library.md) | `text_i18n.vtra` |
+| [`std-text-locale-library.md`](../std/core/std-text-locale-library.md) | `text_locale.vtra` |
 | [`std-stats-basic-library.md`](../std/core/std-stats-basic-library.md) | `stats_basic.vtra` |
 | [`std-user-credentials-library.md`](../std/core/std-user-credentials-library.md) | `user_credentials.vtra` |
 | [`std-os-services-library.md`](../std/core/std-os-services-library.md) | `os_services.vtra` |

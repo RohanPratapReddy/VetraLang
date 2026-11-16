@@ -1,0 +1,100 @@
+$lang: 1;
+# account.vtra : pwd and grp over text (doc 2). Parses passwd and group lines held in memory; the resolver lookups are stubs.
+# Records hold byte ranges into the line, so no copy is made. Field order: passwd name:passwd:uid:gid:gecos:dir:shell, group name:passwd:gid:members.
+$import: ./errors;
+$struct:Passwd {
+    uint64 name_start; uint64 name_end; uint64 passwd_start; uint64 passwd_end; uint64 uid; uint64 gid;
+    uint64 gecos_start; uint64 gecos_end; uint64 dir_start; uint64 dir_end; uint64 shell_start; uint64 shell_end;
+}
+$struct:Group {
+    uint64 name_start; uint64 name_end; uint64 passwd_start; uint64 passwd_end; uint64 gid; uint64 mem_start; uint64 mem_end;
+}
+# next colon separated field from pos: sets start/end, returns the position after the colon (or the line length + 1 at the end)
+$fn:"unix_field"(&[uint8] line, uint64 pos, &uint64 start, &uint64 end) -> uint64 {
+    $var: uint64 e <- pos;
+    $while (e < line.len && line[e] != ':') { e += 1; }
+    *start <- pos; *end <- e;
+    $ret e + 1;
+}
+$fn:"unix_parse_uint"(&[uint8] s, &uint64 out) -> bool {
+    $if (s.len == 0) { $ret false; }
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (s[i] < '0' || s[i] > '9') { $ret false; }
+        v <- v * 10 + (s[i] - '0');
+        i += 1;
+    }
+    *out <- v;
+    $ret true;
+}
+$fn:"unix_passwd_parse"(&[uint8] line, &Passwd p) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 u <- 0;
+    pos <- unix_field(line, pos, &a, &b); p.name_start <- a; p.name_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); p.passwd_start <- a; p.passwd_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b);
+    $if (!unix_parse_uint(line[a:b], &u)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    p.uid <- u;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b);
+    $if (!unix_parse_uint(line[a:b], &u)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    p.gid <- u;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); p.gecos_start <- a; p.gecos_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); p.dir_start <- a; p.dir_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); p.shell_start <- a; p.shell_end <- b;
+    $ret 0;
+}
+$fn:"unix_group_parse"(&[uint8] line, &Group g) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 u <- 0;
+    pos <- unix_field(line, pos, &a, &b); g.name_start <- a; g.name_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); g.passwd_start <- a; g.passwd_end <- b;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b);
+    $if (!unix_parse_uint(line[a:b], &u)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    g.gid <- u;
+    $if (b >= line.len) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    pos <- unix_field(line, pos, &a, &b); g.mem_start <- a; g.mem_end <- b;
+    $ret 0;
+}
+# member count of a group record: commas + 1, or 0 when the member field is empty
+$fn:"unix_group_member_count"(&[uint8] line, &Group g) -> uint64 {
+    $if (g.mem_end <= g.mem_start) { $ret 0; }
+    $var: uint64 n <- 1; $var: uint64 i <- g.mem_start;
+    $while (i < g.mem_end) { $if (line[i] == ',') { n += 1; } i += 1; }
+    $ret n;
+}
+# field by position for the index view: 0 name .. 6 shell; fills start/end, false when out of range
+$fn:"unix_passwd_index"(&Passwd p, uint64 i, &uint64 start, &uint64 end) -> bool {
+    $if (i == 0) { *start <- p.name_start; *end <- p.name_end; $ret true; }
+    $if (i == 1) { *start <- p.passwd_start; *end <- p.passwd_end; $ret true; }
+    $if (i == 4) { *start <- p.gecos_start; *end <- p.gecos_end; $ret true; }
+    $if (i == 5) { *start <- p.dir_start; *end <- p.dir_end; $ret true; }
+    $if (i == 6) { *start <- p.shell_start; *end <- p.shell_end; $ret true; }
+    $ret false;
+}
+# a name with a NUL byte is rejected before any lookup
+$fn:"unix_name_valid"(&[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < name.len) { $if (name[i] == 0) { $ret false; } i += 1; }
+    $ret true;
+}
+# the id fits the 32 bit uid/gid width
+$fn:"unix_id_valid"(uint64 id) -> bool { $ret id <= 0xFFFFFFFF; }
+# resolver lookups and the removed spwd/nis modules
+$fn:"unix_getpwuid"(uint64 uid) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getpwnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getpwall"() -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getgrgid"(uint64 gid) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getgrnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getgrall"() -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"unix_getspnam"(&[uint8] name) -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
+$fn:"unix_getspall"() -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
+$fn:"unix_nis_match"(&[uint8] key, &[uint8] map) -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
+$fn:"unix_nis_cat"(&[uint8] map) -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
+$fn:"unix_nis_maps"() -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }
+$fn:"unix_nis_get_default_domain"() -> int64 { $ret 0 - ERR_UNIX_REMOVED_MODULE; }

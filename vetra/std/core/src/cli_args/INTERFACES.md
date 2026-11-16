@@ -1,0 +1,16 @@
+# Cli args module: interfaces and conventions
+
+Facade `../cli_args.vtra`, parts here. Import `$import: $sc::cli_args;` or `$stdlib::cli_args`. Level 1, no allocation, storage is the caller's.
+
+| Spelling in the document | Spelling here |
+| :--- | :--- |
+| `str[]` argument list | one text, arguments separated by a zero byte (`cli_argc`, `cli_argv_at`) |
+| `Result[T, CliArgsError]` | status `int64`, 0 success, else `CLI_E_*` |
+| `ArgumentParser`, `add_argument` | `CliParser`, `CliArg` table, `cli_add_argument` |
+| `Namespace` | `CliSlot` table (one per argument) plus `CliVal` pool for lists |
+| `parse_args`, `parse_known_args` | `cli_parse(..., known, ...)` |
+| `format_usage`, `format_help`, `error` | `cli_format_usage`, `cli_format_help`, `cli_format_error` |
+| `getopt`, `gnu_getopt` | `cli_getopt(..., gnu, ...)` |
+| `ARG_*` types | `CLI_T_*`; actions `CLI_A_*`; nargs `CLI_N_*` |
+
+Detail of each signature: header comment of its part.

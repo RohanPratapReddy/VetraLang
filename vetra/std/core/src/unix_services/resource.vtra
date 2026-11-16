@@ -1,0 +1,32 @@
+$lang: 1;
+# resource.vtra : resource limit constants (Linux x86_64 values) and pure checks (doc 3). System calls are stubs.
+$import: ./errors;
+$const: int64 RLIM_INFINITY <- -1;
+$const: int64 RLIMIT_CPU <- 0; $const: int64 RLIMIT_FSIZE <- 1; $const: int64 RLIMIT_DATA <- 2; $const: int64 RLIMIT_STACK <- 3; $const: int64 RLIMIT_CORE <- 4;
+$const: int64 RLIMIT_RSS <- 5; $const: int64 RLIMIT_NPROC <- 6; $const: int64 RLIMIT_NOFILE <- 7; $const: int64 RLIMIT_OFILE <- 7; $const: int64 RLIMIT_MEMLOCK <- 8;
+$const: int64 RLIMIT_AS <- 9; $const: int64 RLIMIT_SIGPENDING <- 11; $const: int64 RLIMIT_MSGQUEUE <- 12; $const: int64 RLIMIT_NICE <- 13;
+$const: int64 RLIMIT_RTPRIO <- 14; $const: int64 RLIMIT_RTTIME <- 15;
+$const: int64 RUSAGE_SELF <- 0; $const: int64 RUSAGE_CHILDREN <- -1; $const: int64 RUSAGE_BOTH <- -2; $const: int64 RUSAGE_THREAD <- 1;
+$struct:Rlimit { int64 soft; int64 hard; }
+$struct:Rusage {
+    uint64 ru_utime_us; uint64 ru_stime_us; int64 ru_maxrss; int64 ru_ixrss; int64 ru_idrss; int64 ru_isrss; int64 ru_minflt; int64 ru_majflt;
+    int64 ru_nswap; int64 ru_inblock; int64 ru_oublock; int64 ru_msgsnd; int64 ru_msgrcv; int64 ru_nsignals; int64 ru_nvcsw; int64 ru_nivcsw;
+}
+# the resource id exists on this target (the Linux set above; RLIMIT_SWAP, RLIMIT_SBSIZE, RLIMIT_NPTS, RLIMIT_KQUEUES are absent)
+$fn:"resource_supported"(int64 r) -> bool { $ret r >= 0 && r <= 15 && r != 10; }
+# a limit pair is valid when soft <= hard, RLIM_INFINITY (-1) being the largest
+$fn:"resource_limit_valid"(&Rlimit v) -> bool {
+    $if (v.hard == RLIM_INFINITY) { $ret true; }
+    $if (v.soft == RLIM_INFINITY) { $ret false; }
+    $ret v.soft <= v.hard;
+}
+$fn:"resource_setrlimit_check"(int64 r, &Rlimit v) -> int64 {
+    $if (!resource_supported(r)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $if (!resource_limit_valid(v)) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"resource_getpagesize"() -> uint64 { $ret 4096; }
+$fn:"resource_getrlimit"(int64 r, &Rlimit out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"resource_setrlimit"(int64 r, &Rlimit v) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"resource_prlimit"(uint64 pid, int64 r, &Rlimit out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }
+$fn:"resource_getrusage"(int64 who, &Rusage out) -> int64 { $ret 0 - ERR_UNIX_NOT_IMPLEMENTED; }

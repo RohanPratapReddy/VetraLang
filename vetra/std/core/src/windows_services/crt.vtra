@@ -1,0 +1,90 @@
+$lang: 1;
+# crt.vtra : msvcrt (doc 3) and winsound (doc 4). Off Windows every operation that needs the OS returns 0 - 14720 (ERR_WINSVC_NOT_WINDOWS); arguments are
+# validated first, as the doc requires. The one-slot console pushback is real.
+#   msvcrt_ungetch(uint32 ch) -> int64 (0, 0 - 14728 when the slot is full), msvcrt_getch_pushed(&uint32 ch) -> bool (takes the pushed value), msvcrt_pushback_reset()
+#   locking(int32 fd, int32 mode, int64 nbytes) -> int64   0 - 14727 for a mode outside LK_UNLCK..LK_NBRLCK or negative nbytes, else 0 - 14720
+#   setmode(int32 fd, int32 flags) -> int64                0 - 14727 unless flags is O_TEXT or O_BINARY, else 0 - 14720
+#   open_osfhandle(uint64 handle, int32 flags) -> int64, get_osfhandle(int32 fd) -> int64, heapmin() -> int64    0 - 14720
+#   kbhit() -> bool false; getch_status() -> int64 0 - 14720; putch_status(uint32) -> int64 0 - 14720
+#   set_error_mode(uint32 m) -> uint32 (previous), get_error_mode() -> uint32 : a process wide value (the CRT calls need Windows)
+#   beep(uint32 frequency, uint32 duration_ms) -> int64    0 - 14727 outside 37..32767 Hz, else 0 - 14720; beep_bell() -> uint8 the BEL byte of the fallback
+#   play_sound_check(uint32 flags, bool has_sound) -> int64    0 - 14727 for more than one of SND_FILENAME/SND_ALIAS/SND_MEMORY, for SND_MEMORY with SND_ASYNC, for a
+#                                           missing sound without SND_PURGE; else 0
+#   play_sound(uint32 flags, bool has_sound) -> int64      play_sound_check, then 0 - 14720
+#   message_beep(uint32 kind) -> int64                     0 - 14727 for an unknown kind, else 0 - 14720
+
+$import: ./constants;
+
+$static: uint32 crt_pushback;
+$static: bool crt_pushback_full;
+$static: uint32 crt_error_mode;
+
+$fn:"msvcrt_pushback_reset"() { crt_pushback_full <- false; $ret; }
+
+$fn:"msvcrt_ungetch"(uint32 ch) -> int64 {
+    $if (crt_pushback_full) { $ret 0 - 14728; }
+    crt_pushback <- ch;
+    crt_pushback_full <- true;
+    $ret 0;
+}
+
+$fn:"msvcrt_getch_pushed"(&uint32 ch) -> bool {
+    $if (!crt_pushback_full) { $ret false; }
+    *ch <- crt_pushback;
+    crt_pushback_full <- false;
+    $ret true;
+}
+
+$fn:"locking"(int32 fd, int32 mode, int64 nbytes) -> int64 {
+    $if (mode < 0 || mode > 4 || nbytes < 0) { $ret 0 - 14727; }
+    $ret 0 - 14720;
+}
+
+$fn:"setmode"(int32 fd, int32 flags) -> int64 {
+    $if (flags != 0x4000 && flags != 0x8000) { $ret 0 - 14727; }
+    $ret 0 - 14720;
+}
+
+$fn:"open_osfhandle"(uint64 handle, int32 flags) -> int64 { $ret 0 - 14720; }
+$fn:"get_osfhandle"(int32 fd) -> int64 { $ret 0 - 14720; }
+$fn:"heapmin"() -> int64 { $ret 0 - 14720; }
+$fn:"kbhit"() -> bool { $ret false; }
+$fn:"getch_status"() -> int64 { $ret 0 - 14720; }
+$fn:"putch_status"(uint32 ch) -> int64 { $ret 0 - 14720; }
+
+$fn:"set_error_mode"(uint32 m) -> uint32 {
+    $var: uint32 old <- crt_error_mode;
+    crt_error_mode <- m;
+    $ret old;
+}
+
+$fn:"get_error_mode"() -> uint32 { $ret crt_error_mode; }
+
+$fn:"beep"(uint32 frequency, uint32 duration_ms) -> int64 {
+    $if (frequency < 37 || frequency > 32767) { $ret 0 - 14727; }
+    $ret 0 - 14720;
+}
+
+$fn:"beep_bell"() -> uint8 { $ret 7; }
+
+$fn:"play_sound_check"(uint32 flags, bool has_sound) -> int64 {
+    $var: uint32 kinds <- 0;
+    $if ((flags & 0x20000) != 0) { kinds += 1; }
+    $if ((flags & 0x10000) != 0) { kinds += 1; }
+    $if ((flags & 4) != 0) { kinds += 1; }
+    $if (kinds > 1) { $ret 0 - 14727; }
+    $if ((flags & 4) != 0 && (flags & 1) != 0) { $ret 0 - 14727; }
+    $if (!has_sound && (flags & 0x40) == 0) { $ret 0 - 14727; }
+    $ret 0;
+}
+
+$fn:"play_sound"(uint32 flags, bool has_sound) -> int64 {
+    $var: int64 r <- play_sound_check(flags, has_sound);
+    $if (r < 0) { $ret r; }
+    $ret 0 - 14720;
+}
+
+$fn:"message_beep"(uint32 kind) -> int64 {
+    $if (kind != 0 && kind != 0x10 && kind != 0x20 && kind != 0x30 && kind != 0x40) { $ret 0 - 14727; }
+    $ret 0 - 14720;
+}

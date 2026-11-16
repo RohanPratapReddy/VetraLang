@@ -1,0 +1,41 @@
+$lang: 1;
+# syslog.vtra : constants, priority mask macros and option state (doc 7). Sending messages is a stub.
+$import: ./errors;
+$const: int64 LOG_EMERG <- 0; $const: int64 LOG_ALERT <- 1; $const: int64 LOG_CRIT <- 2; $const: int64 LOG_ERR <- 3;
+$const: int64 LOG_WARNING <- 4; $const: int64 LOG_NOTICE <- 5; $const: int64 LOG_INFO <- 6; $const: int64 LOG_DEBUG <- 7;
+$const: int64 LOG_KERN <- 0; $const: int64 LOG_USER <- 8; $const: int64 LOG_MAIL <- 16; $const: int64 LOG_DAEMON <- 24; $const: int64 LOG_AUTH <- 32;
+$const: int64 LOG_SYSLOG <- 40; $const: int64 LOG_LPR <- 48; $const: int64 LOG_NEWS <- 56; $const: int64 LOG_UUCP <- 64; $const: int64 LOG_CRON <- 72; $const: int64 LOG_AUTHPRIV <- 80;
+$const: int64 LOG_LOCAL0 <- 128; $const: int64 LOG_LOCAL1 <- 136; $const: int64 LOG_LOCAL2 <- 144; $const: int64 LOG_LOCAL3 <- 152;
+$const: int64 LOG_LOCAL4 <- 160; $const: int64 LOG_LOCAL5 <- 168; $const: int64 LOG_LOCAL6 <- 176; $const: int64 LOG_LOCAL7 <- 184;
+$const: int64 LOG_PID <- 1; $const: int64 LOG_CONS <- 2; $const: int64 LOG_ODELAY <- 4; $const: int64 LOG_NDELAY <- 8; $const: int64 LOG_NOWAIT <- 16; $const: int64 LOG_PERROR <- 32;
+$static: int64 syslog_mask <- 255;
+$static: int64 syslog_option <- 0;
+$static: int64 syslog_facility <- 8;
+$static: bool syslog_open <- false;
+$fn:"syslog_bit"(int64 pri) -> int64 { $ret (1 <&s (pri as uint64)) as int64; }
+$fn:"syslog_log_mask"(int64 pri) -> int64 { $ret syslog_bit(pri); }
+$fn:"syslog_log_upto"(int64 pri) -> int64 { $ret syslog_bit(pri + 1) - 1; }
+$fn:"syslog_setlogmask"(int64 mask) -> int64 {
+    $var: int64 old <- syslog_mask;
+    $if (mask != 0) { syslog_mask <- mask; }
+    $ret old;
+}
+$fn:"syslog_openlog"(int64 option, int64 facility) -> int64 {
+    $if (facility < 0 || (facility & 7) != 0 || facility > 184) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    syslog_option <- option; syslog_facility <- facility; syslog_open <- true;
+    $ret 0;
+}
+$fn:"syslog_closelog"() { syslog_open <- false; $ret; }
+$fn:"syslog_is_open"() -> bool { $ret syslog_open; }
+# a message passes when its priority bit is in the mask; a NUL in the text is rejected
+$fn:"syslog_check"(int64 priority, &[uint8] message) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < message.len) { $if (message[i] == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; } i += 1; }
+    $if ((syslog_mask & syslog_bit(priority & 7)) == 0) { $ret 1; }
+    $ret 0;
+}
+$fn:"syslog_send"(int64 priority, &[uint8] message) -> int64 {
+    $var: int64 c <- syslog_check(priority, message);
+    $if (c != 0) { $ret c; }
+    $ret 0 - ERR_UNIX_NOT_IMPLEMENTED;
+}

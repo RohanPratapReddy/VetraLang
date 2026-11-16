@@ -1,0 +1,60 @@
+$lang: 1;
+# winapi.vtra : _winapi (doc 5) and nt (doc 6). The typed model is the constants of constants.vtra plus the pure helpers below; the process, pipe, handle and
+# wait operations need Win32 and are stubs: winapi_stub(name) -> int64 is 0 - 14720 for every known operation name and 0 - 14727 for an unknown one.
+#   winapi_op_known(str name) -> bool     the snake names of the doc groups (close_handle .. batched_wait_for_multiple_objects)
+#   std_handle_index(uint32 id) -> int64  0 stdin, 1 stdout, 2 stderr from STD_*_HANDLE, else 0 - 14727
+#   wait_result_kind(uint32 r, uint64 count) -> int64   0 signaled (index in wait_result_index), 1 abandoned, 2 timeout, 3 failed (0xffffffff), else 0 - 14727
+#   wait_result_index(uint32 r) -> uint32               WAIT_OBJECT_0 / WAIT_ABANDONED_0 relative index
+#   logical_drives() -> uint32 (0: stub bitmask), supports_virtual_terminal() -> bool false, is_dev_drive_status() -> int64 0 - 14720
+#   nt_name_known(str name) -> bool       the nt names of doc 6 that map to os_services (no duplicate surface)
+
+$fn:"winapi_op_known"(str n) -> bool {
+    $if (n == "close_handle" || n == "duplicate_handle" || n == "get_std_handle" || n == "get_current_process" || n == "open_process") { $ret true; }
+    $if (n == "create_process" || n == "terminate_process" || n == "exit_code" || n == "exit_process" || n == "module_file_name") { $ret true; }
+    $if (n == "get_version" || n == "get_acp" || n == "need_current_directory_for_exe_path") { $ret true; }
+    $if (n == "create_pipe" || n == "create_named_pipe" || n == "connect_named_pipe" || n == "peek_named_pipe" || n == "set_named_pipe_handle_state") { $ret true; }
+    $if (n == "wait_named_pipe" || n == "create_file" || n == "read_file" || n == "write_file" || n == "get_file_type") { $ret true; }
+    $if (n == "wait_for_single_object" || n == "wait_for_multiple_objects" || n == "create_event" || n == "set_event" || n == "reset_event") { $ret true; }
+    $if (n == "create_junction" || n == "lc_map_string_ex" || n == "long_path_name" || n == "short_path_name" || n == "open_file_mapping") { $ret true; }
+    $if (n == "map_view_of_file" || n == "unmap_view_of_file" || n == "virtual_query_size" || n == "create_file_mapping" || n == "copy_file2") { $ret true; }
+    $if (n == "batched_wait_for_multiple_objects") { $ret true; }
+    $ret false;
+}
+
+$fn:"winapi_stub"(str n) -> int64 {
+    $if (winapi_op_known(n)) { $ret 0 - 14720; }
+    $ret 0 - 14727;
+}
+
+$fn:"std_handle_index"(uint32 id) -> int64 {
+    $if (id == 0xfffffff6) { $ret 0; }
+    $if (id == 0xfffffff5) { $ret 1; }
+    $if (id == 0xfffffff4) { $ret 2; }
+    $ret 0 - 14727;
+}
+
+$fn:"wait_result_kind"(uint32 r, uint64 count) -> int64 {
+    $if (r == 0xffffffff) { $ret 3; }
+    $if (r == 0x102) { $ret 2; }
+    $if (r < count) { $ret 0; }
+    $if (r >= 0x80 && r - 0x80 < count) { $ret 1; }
+    $ret 0 - 14727;
+}
+
+$fn:"wait_result_index"(uint32 r) -> uint32 {
+    $if (r >= 0x80) { $ret r - 0x80; }
+    $ret r;
+}
+
+$fn:"logical_drives"() -> uint32 { $ret 0; }
+$fn:"supports_virtual_terminal"() -> bool { $ret false; }
+$fn:"is_dev_drive_status"() -> int64 { $ret 0 - 14720; }
+
+$fn:"nt_name_known"(str n) -> bool {
+    $if (n == "_getfullpathname" || n == "_getfinalpathname" || n == "_getvolumepathname" || n == "_path_normpath" || n == "_path_isdir") { $ret true; }
+    $if (n == "_path_isfile" || n == "_path_islink" || n == "_path_isjunction" || n == "_path_exists" || n == "_path_splitroot" || n == "_path_isabs") { $ret true; }
+    $if (n == "_getdiskusage" || n == "_getlogicaldrives" || n == "_findfirstfile" || n == "_findnextfile" || n == "_findclose") { $ret true; }
+    $if (n == "_add_dll_directory" || n == "_remove_dll_directory" || n == "_supports_virtual_terminal" || n == "_create_environ") { $ret true; }
+    $if (n == "_isdevdrive" || n == "_path_isdevdrive" || n == "_exit") { $ret true; }
+    $ret false;
+}

@@ -1,0 +1,9 @@
+# stats_basic: interfaces
+
+Facade `../stats_basic.vtra`; import `$import: $sc::stats_basic;` (`--root sc=<vetra>/std/core/src`). Data are `&[int64]`; fractional results are reduced `num`/`den` pairs (`den > 0`); statuses are `int64` (0 success, positive `ERR_STATS_*`). Sums must stay below 2^62. Functions that need order sort the slice in place; `stats_mode` and `stats_multimode` keep input order.
+
+| Part | Exports |
+| :--- | :--- |
+| `exact` | `stats_mean`, `stats_mean_exact`, `stats_fmean_exact` (weights), `stats_median_low/high/exact`, `stats_median_grouped_exact`, `stats_mode`, `stats_multimode`, `stats_pvariance_exact`, `stats_variance_exact`, `stats_pstdev_floor`, `stats_stdev_floor`, `stats_quantiles_exact` (numerators over `n`), `stats_covariance_exact`, `stats_linear_regression_exact`, `stats_isqrt`, `stats_sort`, `stats_gcd`, `stats_frac` |
+| `gated` | kernel, quantile and correlation method constants; stubs for geometric/harmonic mean, correlation, kde, NormalDist |
+| `errors` | `ERR_STATS_*` local values (band pending) |

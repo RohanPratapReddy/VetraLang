@@ -1,0 +1,149 @@
+$lang: 1;
+# logging_lib/record.vtra : LogRecord, message argument expansion and the percent style Formatter (doc 4.3, 4.4).
+#   LogRecord { name, level, pathname, lineno, func_name, msg, created_secs, msecs, process, thread }, LogArg { kind, ival, tval } (LOG_ARG_INT, LOG_ARG_TEXT)
+#   log_format_message(tx, &[uint8] msg, &[LogArg] args) -> status   expands %s %d %x %% (msg % args); too few args or bad type: LOG_E_BAD_FORMAT
+#   log_format_validate(&[uint8] fmt) -> status   checks every %(key)s|d is a known key (name levelno levelname pathname filename module lineno funcName created asctime msecs message process thread)
+#   log_format_record(tx, &LogRecord, &[uint8] fmt) -> status   (percent style; asctime is "YYYY-MM-DD HH:MM:SS,mmm" in utc)
+#   log_format_time(tx, secs, msecs), log_filename(&[uint8] path) -> &[uint8], log_module_name(&[uint8] path) -> &[uint8]
+$import: ./errors;
+$import: ./levels;
+$import: $stdlib::debug::textout;
+
+$const: uint64 LOG_ARG_INT <- 0;
+$const: uint64 LOG_ARG_TEXT <- 1;
+
+$struct:LogArg {
+    uint64 kind;
+    int64 ival;
+    &[uint8] tval;
+}
+
+$struct:LogRecord {
+    &[uint8] name;
+    uint64 level;
+    &[uint8] pathname;
+    uint64 lineno;
+    &[uint8] func_name;
+    &[uint8] msg;
+    int64 created_secs;
+    uint64 msecs;
+    uint64 process;
+    uint64 thread;
+}
+
+$fn:"log_filename"(&[uint8] path) -> &[uint8] {
+    $var: uint64 i <- path.len;
+    $while (i > 0) {
+        $if (path[i - 1] == '/' || path[i - 1] == '\\') { $ret path[i:path.len]; }
+        i -= 1;
+    }
+    $ret path;
+}
+
+$fn:"log_module_name"(&[uint8] path) -> &[uint8] {
+    $var: &[uint8] f <- log_filename(path);
+    $var: uint64 i <- f.len;
+    $while (i > 0) {
+        $if (f[i - 1] == '.') { $ret f[0:i - 1]; }
+        i -= 1;
+    }
+    $ret f;
+}
+
+$fn:"log_format_message"(&DebugTx tx, &[uint8] msg, &[LogArg] args) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < msg.len) {
+        $if (msg[i] != '%') { debug_tx_byte(tx, msg[i] as uint64); i += 1; $continue; }
+        $if (i + 1 >= msg.len) { $ret LOG_E_BAD_FORMAT; }
+        $var: uint64 c <- msg[i + 1] as uint64;
+        i += 2;
+        $if (c == '%') { debug_tx_byte(tx, '%'); $continue; }
+        $if (k >= args.len) { $ret LOG_E_BAD_FORMAT; }
+        $if (c == 's') {
+            $if (args[k].kind == LOG_ARG_TEXT) { debug_tx_bytes(tx, args[k].tval); } $else { debug_tx_int(tx, args[k].ival); }
+        } $else {
+            $if (args[k].kind != LOG_ARG_INT) { $ret LOG_E_BAD_FORMAT; }
+            $if (c == 'd') { debug_tx_int(tx, args[k].ival); } $else {
+                $if (c == 'x') { debug_tx_hex(tx, args[k].ival as uint64, 1); } $else { $ret LOG_E_BAD_FORMAT; }
+            }
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"log_format_key_ok"(&[uint8] k) -> bool {
+    $ret log_eq(k, "name") || log_eq(k, "levelno") || log_eq(k, "levelname") || log_eq(k, "pathname") || log_eq(k, "filename") || log_eq(k, "module") || log_eq(k, "lineno") || log_eq(k, "funcName") || log_eq(k, "created") || log_eq(k, "asctime") || log_eq(k, "msecs") || log_eq(k, "message") || log_eq(k, "process") || log_eq(k, "thread");
+}
+
+$fn:"log_format_validate"(&[uint8] fmt) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < fmt.len) {
+        $if (fmt[i] != '%') { i += 1; $continue; }
+        $if (i + 1 >= fmt.len) { $ret LOG_E_BAD_FORMAT; }
+        $if (fmt[i + 1] == '%') { i += 2; $continue; }
+        $if (fmt[i + 1] != '(') { $ret LOG_E_BAD_FORMAT; }
+        $var: uint64 s <- i + 2;
+        $var: uint64 e <- s;
+        $while (e < fmt.len && fmt[e] != ')') { e += 1; }
+        $if (e + 1 >= fmt.len) { $ret LOG_E_BAD_FORMAT; }
+        $if (!log_format_key_ok(fmt[s:e])) { $ret LOG_E_BAD_FORMAT; }
+        $if (fmt[e + 1] != 's' && fmt[e + 1] != 'd') { $ret LOG_E_BAD_FORMAT; }
+        i <- e + 2;
+    }
+    $ret 0;
+}
+
+# civil date of a day count since 1970-01-01 (days from civil, inverted)
+$fn:"log_format_time"(&DebugTx tx, int64 secs, uint64 msecs) {
+    $var: int64 days <- secs // 86400;
+    $var: int64 rem <- secs - days * 86400;
+    $var: int64 z <- days + 719468;
+    $var: int64 era <- z // 146097;
+    $var: int64 doe <- z - era * 146097;
+    $var: int64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: int64 y <- yoe + era * 400;
+    $var: int64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: int64 mp <- (5 * doy + 2) // 153;
+    $var: int64 d <- doy - (153 * mp + 2) // 5 + 1;
+    $var: int64 m <- mp + 3;
+    $if (m > 12) { m <- m - 12; y <- y + 1; }
+    debug_tx_pad_uint(tx, y as uint64, 4); debug_tx_byte(tx, '-');
+    debug_tx_pad_uint(tx, m as uint64, 2); debug_tx_byte(tx, '-');
+    debug_tx_pad_uint(tx, d as uint64, 2); debug_tx_byte(tx, ' ');
+    debug_tx_pad_uint(tx, (rem // 3600) as uint64, 2); debug_tx_byte(tx, ':');
+    debug_tx_pad_uint(tx, ((rem % 3600) // 60) as uint64, 2); debug_tx_byte(tx, ':');
+    debug_tx_pad_uint(tx, (rem % 60) as uint64, 2); debug_tx_byte(tx, ',');
+    debug_tx_pad_uint(tx, msecs, 3);
+    $ret;
+}
+
+$fn:"log_format_record"(&DebugTx tx, &LogRecord r, &[uint8] fmt) -> int64 {
+    $var: uint64 i <- 0;
+    $if (log_format_validate(fmt) != 0) { $ret LOG_E_BAD_FORMAT; }
+    $while (i < fmt.len) {
+        $if (fmt[i] != '%') { debug_tx_byte(tx, fmt[i] as uint64); i += 1; $continue; }
+        $if (fmt[i + 1] == '%') { debug_tx_byte(tx, '%'); i += 2; $continue; }
+        $var: uint64 s <- i + 2;
+        $var: uint64 e <- s;
+        $while (fmt[e] != ')') { e += 1; }
+        $var: &[uint8] k <- fmt[s:e];
+        $if (log_eq(k, "name")) { debug_tx_bytes(tx, r.name); }
+        $if (log_eq(k, "levelno")) { debug_tx_uint(tx, r.level); }
+        $if (log_eq(k, "levelname")) { log_level_write(tx, r.level); }
+        $if (log_eq(k, "pathname")) { debug_tx_bytes(tx, r.pathname); }
+        $if (log_eq(k, "filename")) { debug_tx_bytes(tx, log_filename(r.pathname)); }
+        $if (log_eq(k, "module")) { debug_tx_bytes(tx, log_module_name(r.pathname)); }
+        $if (log_eq(k, "lineno")) { debug_tx_uint(tx, r.lineno); }
+        $if (log_eq(k, "funcName")) { debug_tx_bytes(tx, r.func_name); }
+        $if (log_eq(k, "created")) { debug_tx_int(tx, r.created_secs); }
+        $if (log_eq(k, "asctime")) { log_format_time(tx, r.created_secs, r.msecs); }
+        $if (log_eq(k, "msecs")) { debug_tx_uint(tx, r.msecs); }
+        $if (log_eq(k, "message")) { debug_tx_bytes(tx, r.msg); }
+        $if (log_eq(k, "process")) { debug_tx_uint(tx, r.process); }
+        $if (log_eq(k, "thread")) { debug_tx_uint(tx, r.thread); }
+        i <- e + 2;
+    }
+    $ret 0;
+}

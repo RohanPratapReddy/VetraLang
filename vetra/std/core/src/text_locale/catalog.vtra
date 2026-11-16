@@ -1,0 +1,161 @@
+$lang: 1;
+# catalog.vtra : GNU .mo reader over bytes in memory, text domain state, language expansion (doc 2.1, 2.2). Reading catalog files from disk is a stub.
+$import: ./errors;
+$import: ./plural;
+$const: uint64 MO_MAGIC <- 0x950412DE;
+$buf[uint8:128] loc_domain;
+$static: uint64 loc_domain_len <- 0;
+$buf[uint8:512] loc_localedir;
+$static: uint64 loc_localedir_len <- 0;
+
+$fn:"mo_u32"(&[uint8] d, uint64 at, bool big) -> uint64 {
+    $if (big) { $ret ((d[at] as uint64) <&s 24) | ((d[at + 1] as uint64) <&s 16) | ((d[at + 2] as uint64) <&s 8) | (d[at + 3] as uint64); }
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+# validate the header; big receives the byte order, count the number of messages. Status 0 or minus ERR_I18N_BAD_CATALOG.
+$fn:"loc_mo_open"(&[uint8] mo, &uint64 big, &uint64 count) -> int64 {
+    $if (mo.len < 28) { $ret 0 - ERR_I18N_BAD_CATALOG; }
+    $var: uint64 m <- mo_u32(mo, 0, false); $var: bool b <- false;
+    $if (m != MO_MAGIC) {
+        m <- mo_u32(mo, 0, true);
+        $if (m != MO_MAGIC) { $ret 0 - ERR_I18N_BAD_CATALOG; }
+        b <- true;
+    }
+    $var: uint64 n <- mo_u32(mo, 8, b); $var: uint64 ot <- mo_u32(mo, 12, b); $var: uint64 tt <- mo_u32(mo, 16, b);
+    $if (ot + n * 8 > mo.len || tt + n * 8 > mo.len) { $ret 0 - ERR_I18N_BAD_CATALOG; }
+    *big <- 0; $if (b) { *big <- 1; } *count <- n;
+    $ret 0;
+}
+# the i-th original or translated string: start and end offsets (the length excludes the NUL), false when out of bounds
+$fn:"loc_mo_entry"(&[uint8] mo, bool big, uint64 table, uint64 i, &uint64 start, &uint64 end) -> bool {
+    $var: uint64 len <- mo_u32(mo, table + i * 8, big); $var: uint64 off <- mo_u32(mo, table + i * 8 + 4, big);
+    $if (off + len > mo.len) { $ret false; }
+    *start <- off; *end <- off + len;
+    $ret true;
+}
+# index of the first NUL in a range, or its end
+$fn:"loc_nul"(&[uint8] d, uint64 s, uint64 e) -> uint64 {
+    $var: uint64 i <- s;
+    $while (i < e && d[i] != 0) { i += 1; }
+    $ret i;
+}
+$fn:"loc_same"(&[uint8] a, &[uint8] b) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# find the translation of key (a plural entry is matched by its singular): the whole translated range in start/end; status 0, or minus ERR_I18N_NO_CATALOG when absent
+$fn:"loc_mo_find"(&[uint8] mo, &[uint8] key, &uint64 start, &uint64 end) -> int64 {
+    $var: uint64 bigv <- 0; $var: bool big <- false; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 x <- 0;
+    $var: int64 st <- loc_mo_open(mo, &bigv, &n);
+    big <- bigv != 0;
+    $if (st != 0) { $ret st; }
+    $var: uint64 ot <- mo_u32(mo, 12, big); $var: uint64 tt <- mo_u32(mo, 16, big);
+    $while (i < n) {
+        $if (loc_mo_entry(mo, big, ot, i, &s, &e)) {
+            x <- loc_nul(mo, s, e);
+            $if (loc_same(mo[s:x], key)) {
+                $if (!loc_mo_entry(mo, big, tt, i, start, end)) { $ret 0 - ERR_I18N_BAD_CATALOG; }
+                $ret 0;
+            }
+        }
+        i += 1;
+    }
+    $ret 0 - ERR_I18N_NO_CATALOG;
+}
+# the idx-th NUL separated form of a translated range; false when absent
+$fn:"loc_mo_form"(&[uint8] mo, uint64 s, uint64 e, uint64 idx, &uint64 fs, &uint64 fe) -> bool {
+    $var: uint64 p <- s; $var: uint64 k <- 0; $var: uint64 x <- 0;
+    $while (p <= e) {
+        x <- loc_nul(mo, p, e);
+        $if (k == idx) { *fs <- p; *fe <- x; $ret true; }
+        k += 1; p <- x + 1;
+    }
+    $ret false;
+}
+# the header text (translation of the empty msgid)
+$fn:"loc_mo_info"(&[uint8] mo, &uint64 start, &uint64 end) -> int64 { $ret loc_mo_find(mo, "", start, end); }
+# context key: ctx 0x04 msg written to out; returns the length or -1
+$fn:"loc_context_key"(&[uint8] context, &[uint8] msg, &[uint8] out) -> int64 {
+    $var: uint64 n <- context.len + 1 + msg.len; $var: uint64 i <- 0;
+    $if (n > out.len) { $ret -1; }
+    $while (i < context.len) { out[i] <- context[i]; i += 1; }
+    out[context.len] <- 4;
+    i <- 0;
+    $while (i < msg.len) { out[context.len + 1 + i] <- msg[i]; i += 1; }
+    $ret n as int64;
+}
+# gettext: the translated range, or the message itself (found false) when absent
+$fn:"loc_mo_gettext"(&[uint8] mo, &[uint8] msg, &uint64 start, &uint64 end) -> bool {
+    $var: uint64 e <- 0;
+    $if (loc_mo_find(mo, msg, start, &e) != 0) { $ret false; }
+    *end <- loc_nul(mo, *start, e);
+    $ret true;
+}
+# ngettext: plural index from the catalog header rule (English rule without a header); form range in start/end, false when absent
+$fn:"loc_mo_ngettext"(&[uint8] mo, &[uint8] singular, uint64 n, &uint64 start, &uint64 end) -> bool {
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 hs <- 0; $var: uint64 he <- 0; $var: uint64 idx <- 0; $var: uint64 ps <- 0; $var: uint64 pe <- 0;
+    $if (loc_mo_find(mo, singular, &s, &e) != 0) { $ret false; }
+    idx <- loc_plural_default(n);
+    $if (loc_mo_info(mo, &hs, &he) == 0 && loc_plural_header(mo[hs:he], &ps, &pe)) {
+        $if (loc_plural_eval(mo[hs + ps:hs + pe], n, &idx) != 0) { idx <- loc_plural_default(n); }
+    }
+    $ret loc_mo_form(mo, s, e, idx, start, end);
+}
+# text domain and locale directory state
+$fn:"loc_text_domain_set"(&[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $if (name.len == 0 || name.len > 128) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < name.len) { loc_domain[i] <- name[i]; i += 1; }
+    loc_domain_len <- name.len;
+    $ret 0;
+}
+$fn:"loc_text_domain_get"(&[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (loc_domain_len == 0) {
+        $if (out.len < 8) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+        out[0] <- 'm'; out[1] <- 'e'; out[2] <- 's'; out[3] <- 's'; out[4] <- 'a'; out[5] <- 'g'; out[6] <- 'e'; out[7] <- 's';
+        $ret 8;
+    }
+    $if (out.len < loc_domain_len) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < loc_domain_len) { out[i] <- loc_domain[i]; i += 1; }
+    $ret loc_domain_len as int64;
+}
+$fn:"loc_bind_text_domain"(&[uint8] dir) -> int64 {
+    $var: uint64 i <- 0;
+    $if (dir.len > 512) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < dir.len) { loc_localedir[i] <- dir[i]; i += 1; }
+    loc_localedir_len <- dir.len;
+    $ret 0;
+}
+$fn:"loc_localedir_length"() -> uint64 { $ret loc_localedir_len; }
+# language expansion of find(): lang[_TERRITORY][.codeset][@modifier] gives every sub combination, most specific first, newline separated in out. Returns the length or -1.
+$fn:"loc_expand_lang"(&[uint8] lang, &[uint8] out) -> int64 {
+    $var: uint64 ls <- 0; $var: uint64 le <- lang.len; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 cs <- 0; $var: uint64 ce <- 0; $var: uint64 ms <- 0; $var: uint64 me <- 0;
+    $var: uint64 mask <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 pos <- 0; $var: uint64 j <- 0; $var: uint64 m <- 0;
+    $while (i < lang.len && lang[i] != '@') { i += 1; }
+    $if (i < lang.len) { ms <- i; me <- lang.len; le <- i; mask <- mask | 4; }
+    i <- 0;
+    $while (i < le && lang[i] != '.') { i += 1; }
+    $if (i < le) { cs <- i; ce <- le; le <- i; mask <- mask | 1; }
+    i <- 0;
+    $while (i < le && lang[i] != '_') { i += 1; }
+    $if (i < le) { ts <- i; te <- le; le <- i; mask <- mask | 2; }
+    k <- mask + 1;
+    $while (k > 0) {
+        k -= 1;
+        $if ((k & (mask ^ 7)) == 0) {
+            $if (pos > 0) { $if (pos >= out.len) { $ret -1; } out[pos] <- 10; pos += 1; }
+            j <- 0;
+            $while (j < le) { $if (pos >= out.len) { $ret -1; } out[pos] <- lang[j]; pos += 1; j += 1; }
+            $if ((k & 2) != 0) { j <- ts; $while (j < te) { $if (pos >= out.len) { $ret -1; } out[pos] <- lang[j]; pos += 1; j += 1; } }
+            $if ((k & 1) != 0) { j <- cs; $while (j < ce) { $if (pos >= out.len) { $ret -1; } out[pos] <- lang[j]; pos += 1; j += 1; } }
+            $if ((k & 4) != 0) { j <- ms; $while (j < me) { $if (pos >= out.len) { $ret -1; } out[pos] <- lang[j]; pos += 1; j += 1; } }
+        }
+    }
+    $ret pos as int64;
+}
+$fn:"loc_find_catalog"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }
+$fn:"loc_translation"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }
+$fn:"loc_install_translations"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }

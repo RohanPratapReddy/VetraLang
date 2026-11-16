@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::unix_services;
+$fn:"main"() -> int64 {
+    $var: Passwd p; $var: Group g; $var: TermiosAttrs t; $var: Rlimit r; $var: int64 m <- 0;
+    $var: Arr[uint8:64] ln;
+    tk_init();
+    tk_i64(unix_passwd_parse("root:x:0:0:root:/root:/bin/bash", &p)); tk_u64(p.uid); tk_u64(p.gid); tk_u64(p.shell_end - p.shell_start); tk_nl();
+    tk_i64(unix_passwd_parse("bad:x:zz:0:::", &p)); tk_i64(unix_passwd_parse("short:x", &p)); tk_nl();
+    tk_i64(unix_group_parse("wheel:x:10:alice,bob,carol", &g)); tk_u64(g.gid); tk_u64(unix_group_member_count("wheel:x:10:alice,bob,carol", &g)); tk_nl();
+    tk_check("nul", !unix_name_valid("a\0b"));
+    r.soft <- 10; r.hard <- 5; tk_i64(resource_setrlimit_check(RLIMIT_NOFILE, &r));
+    r.soft <- 5; r.hard <- RLIM_INFINITY; tk_i64(resource_setrlimit_check(RLIMIT_NOFILE, &r)); tk_i64(resource_setrlimit_check(10, &r)); tk_nl();
+    termios_attrs_init(&t); t.iflag <- 0xFFFF; t.lflag <- 0xFFFF; t.cflag <- 0x1BF;
+    tty_cfmakeraw(&t);
+    tk_hex(t.iflag, 4); tk_hex(t.lflag, 4); tk_hex(t.cflag, 4); tk_u64(termios_cc_get(&t, VMIN)); tk_nl();
+    tk_i64(syslog_log_mask(LOG_ERR)); tk_i64(syslog_log_upto(LOG_ERR)); tk_i64(syslog_setlogmask(15)); tk_i64(syslog_setlogmask(0)); tk_nl();
+    tk_i64(syslog_send(LOG_INFO, "x")); tk_i64(syslog_send(LOG_ERR, "x")); tk_nl();
+    tk_i64(unix_getspnam("root")); tk_i64(pty_openpty(&m, &m)); tk_nl();
+    $ret tk_finish();
+}

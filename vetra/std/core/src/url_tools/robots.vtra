@@ -1,0 +1,256 @@
+$lang: 1;
+# robots.vtra : urllib.robotparser (doc section 9): robots.txt parsing into caller tables, can_fetch with the longest match rule (Allow wins ties, `*` and `$` patterns), crawl delay, request rate, sitemaps.
+#   $struct:UtRRule { group allow path_off path_len }, $struct:UtRAgent { group off len }, $struct:UtRGroup { has_delay delay has_rate req sec }
+#   $struct:UtRobots { src rules rcount agents acount groups gcount allow_all disallow_all mtime }   tables passed by the caller; sitemaps are agent rows with group UT_ROBOTS_SITEMAP
+#   ut_robots_init(&UtRobots r, &[UtRRule] rules, &[UtRAgent] agents, &[UtRGroup] groups)
+#   ut_robots_parse(&UtRobots r, &[uint8] text) -> int64    text is kept by reference; ERR_URL_SHORT_BUFFER when a table is full
+#   ut_robots_set_status(&UtRobots r, uint64 status)         401 and 403 disallow all, other 4xx allow all, 5xx disallow all
+#   ut_robots_can_fetch(&UtRobots r, &[uint8] useragent, &[uint8] path_and_query) -> bool
+#   ut_robots_crawl_delay(&UtRobots r, useragent) -> int64 (-1 absent), ut_robots_request_rate(&UtRobots r, useragent, &uint64 req, &uint64 sec) -> bool
+#   ut_robots_sitemap_count(&UtRobots r) -> uint64, ut_robots_sitemap(&UtRobots r, uint64 i) -> &[uint8]; ut_robots_modified(&UtRobots r, int64 now), ut_robots_mtime(&UtRobots r) -> int64
+#   ut_robots_read(...) -> ERR_URL_TRANSPORT (no network)
+
+$import: $sn::net::bytes;
+$import: $sn::http_client::cookie;
+$import: ./errors;
+
+$const: uint64 UT_ROBOTS_SITEMAP <- 4294967295;
+
+$struct:UtRRule {
+    uint64 group;
+    uint64 allow;
+    uint64 path_off;
+    uint64 path_len;
+}
+
+$struct:UtRAgent {
+    uint64 group;
+    uint64 off;
+    uint64 len;
+}
+
+$struct:UtRGroup {
+    uint64 has_delay;
+    uint64 delay;
+    uint64 has_rate;
+    uint64 req;
+    uint64 sec;
+}
+
+$struct:UtRobots {
+    &[uint8] src;
+    &[UtRRule] rules;
+    uint64 rcount;
+    &[UtRAgent] agents;
+    uint64 acount;
+    &[UtRGroup] groups;
+    uint64 gcount;
+    uint64 allow_all;
+    uint64 disallow_all;
+    int64 mtime;
+}
+
+$fn:"ut_robots_init"(&UtRobots r, &[UtRRule] rules, &[UtRAgent] agents, &[UtRGroup] groups) {
+    r.src <- ""; r.rules <- rules; r.rcount <- 0; r.agents <- agents; r.acount <- 0; r.groups <- groups; r.gcount <- 0;
+    r.allow_all <- 0; r.disallow_all <- 0; r.mtime <- 0;
+    $ret;
+}
+
+$fn:"ut_robots_group_new"(&UtRobots r) -> int64 {
+    $if (r.gcount >= r.groups.len) { $ret 0 - 1; }
+    r.groups[r.gcount].has_delay <- 0; r.groups[r.gcount].delay <- 0; r.groups[r.gcount].has_rate <- 0; r.groups[r.gcount].req <- 0; r.groups[r.gcount].sec <- 0;
+    r.gcount += 1;
+    $ret (r.gcount - 1) as int64;
+}
+
+$fn:"ut_robots_dec"(&[uint8] s, &uint64 v) -> bool { $ret net_parse_dec(s, v); }
+
+# state: 0 none, 1 agents seen, 2 rules seen (as in the Python parser); every stored range is an offset into text
+$fn:"ut_robots_parse"(&UtRobots r, &[uint8] text) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 state <- 0;
+    $var: int64 g <- 0 - 1;
+    $var: uint64 colon <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 n2 <- 0;
+    $var: uint64 slash <- 0;
+    r.src <- text;
+    $while (p < text.len) {
+        e <- p;
+        $while (e < text.len && text[e] != 10) { e += 1; }
+        ls <- p; le <- e;
+        p <- e + 1;
+        k <- ls;
+        $while (k < le) { $if (text[k] == '#') { le <- k; $break; } k += 1; }
+        hc_trim_range(text, &ls, &le);
+        $if (ls >= le) { state <- 0; g <- 0 - 1; $continue; }
+        found <- 0; colon <- ls;
+        $while (colon < le) { $if (text[colon] == ':') { found <- 1; $break; } colon += 1; }
+        $if (found == 0) { $continue; }
+        ks <- ls; ke <- colon; hc_trim_range(text, &ks, &ke);
+        vs <- colon + 1; ve <- le; hc_trim_range(text, &vs, &ve);
+        $if (net_ieq(text[ks:ke], "user-agent")) {
+            $if (state == 2 || g < 0) { g <- ut_robots_group_new(r); $if (g < 0) { $ret ERR_URL_SHORT_BUFFER; } }
+            $if (r.acount >= r.agents.len) { $ret ERR_URL_SHORT_BUFFER; }
+            r.agents[r.acount].group <- g as uint64; r.agents[r.acount].off <- vs; r.agents[r.acount].len <- ve - vs;
+            r.acount += 1; state <- 1;
+        } $else $if (net_ieq(text[ks:ke], "disallow") || net_ieq(text[ks:ke], "allow")) {
+            $if (state != 0 && g >= 0) {
+                $if (r.rcount >= r.rules.len) { $ret ERR_URL_SHORT_BUFFER; }
+                r.rules[r.rcount].group <- g as uint64;
+                r.rules[r.rcount].allow <- 1;
+                $if (net_ieq(text[ks:ke], "disallow") && ve > vs) { r.rules[r.rcount].allow <- 0; }
+                r.rules[r.rcount].path_off <- vs; r.rules[r.rcount].path_len <- ve - vs;
+                r.rcount += 1; state <- 2;
+            }
+        } $else $if (net_ieq(text[ks:ke], "crawl-delay")) {
+            $if (state != 0 && g >= 0 && net_parse_dec(text[vs:ve], &n)) { r.groups[g as uint64].has_delay <- 1; r.groups[g as uint64].delay <- n; state <- 2; }
+        } $else $if (net_ieq(text[ks:ke], "request-rate")) {
+            slash <- vs;
+            $while (slash < ve && text[slash] != '/') { slash += 1; }
+            $if (state != 0 && g >= 0 && slash > vs && slash < ve) {
+                $if (net_parse_dec(text[vs:slash], &n) && net_parse_dec(text[slash + 1:ve], &n2)) {
+                    r.groups[g as uint64].has_rate <- 1; r.groups[g as uint64].req <- n; r.groups[g as uint64].sec <- n2; state <- 2;
+                }
+            }
+        } $else $if (net_ieq(text[ks:ke], "sitemap")) {
+            $if (r.acount >= r.agents.len) { $ret ERR_URL_SHORT_BUFFER; }
+            r.agents[r.acount].group <- UT_ROBOTS_SITEMAP; r.agents[r.acount].off <- vs; r.agents[r.acount].len <- ve - vs;
+            r.acount += 1;
+        }
+    }
+    $ret UT_OK;
+}
+
+$fn:"ut_robots_set_status"(&UtRobots r, uint64 status) {
+    r.allow_all <- 0; r.disallow_all <- 0;
+    $if (status == 401 || status == 403) { r.disallow_all <- 1; }
+    $else $if (status >= 400 && status < 500) { r.allow_all <- 1; }
+    $else $if (status >= 500) { r.disallow_all <- 1; }
+    $ret;
+}
+
+# glob match of a robots path pattern: '*' any run, a final '$' anchors the end, otherwise prefix match
+$fn:"ut_robots_pat_match"(&[uint8] pat, &[uint8] path) -> bool {
+    $var: uint64 pl <- pat.len;
+    $var: uint64 anchored <- 0;
+    $var: uint64 pi <- 0;
+    $var: uint64 si <- 0;
+    $var: uint64 star <- 0;
+    $var: uint64 hasstar <- 0;
+    $var: uint64 mark <- 0;
+    $if (pl > 0 && pat[pl - 1] == '$') { anchored <- 1; pl -= 1; }
+    $while (true) {
+        $if (pi == pl) {
+            $if (anchored == 0 || si == path.len) { $ret true; }
+            $if (hasstar == 1 && mark < path.len) { mark += 1; si <- mark; pi <- star + 1; $continue; }
+            $ret false;
+        }
+        $if (pat[pi] == '*') { hasstar <- 1; star <- pi; pi += 1; mark <- si; $continue; }
+        $if (si < path.len && pat[pi] == path[si]) { pi += 1; si += 1; $continue; }
+        $if (hasstar == 1 && mark < path.len) { mark += 1; si <- mark; pi <- star + 1; $continue; }
+        $ret false;
+    }
+    $ret false;
+}
+
+$fn:"ut_robots_agent_name"(&[uint8] ua) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < ua.len && ua[i] != '/') { i += 1; }
+    $ret ua[0:i];
+}
+
+$fn:"ut_robots_contains_ci"(&[uint8] hay, &[uint8] needle) -> bool {
+    $var: uint64 i <- 0;
+    $if (needle.len == 0) { $ret false; }
+    $while (i + needle.len <= hay.len) {
+        $if (net_ieq(hay[i:i + needle.len], needle)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+# the group that applies: first group naming the agent, else the first group with "*", else -1
+$fn:"ut_robots_group_for"(&UtRobots r, &[uint8] useragent) -> int64 {
+    $var: &[uint8] name <- ut_robots_agent_name(useragent);
+    $var: uint64 i <- 0;
+    $var: int64 star <- 0 - 1;
+    $while (i < r.acount) {
+        $if (r.agents[i].group != UT_ROBOTS_SITEMAP) {
+            $if (net_eq(r.src[r.agents[i].off:r.agents[i].off + r.agents[i].len], "*")) {
+                $if (star < 0) { star <- r.agents[i].group as int64; }
+            } $else $if (ut_robots_contains_ci(name, r.src[r.agents[i].off:r.agents[i].off + r.agents[i].len])) { $ret r.agents[i].group as int64; }
+        }
+        i += 1;
+    }
+    $ret star;
+}
+
+$fn:"ut_robots_can_fetch"(&UtRobots r, &[uint8] useragent, &[uint8] path) -> bool {
+    $var: int64 g <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 allow <- 1;
+    $var: &[uint8] pat <- path;
+    $if (r.disallow_all == 1) { $ret false; }
+    $if (r.allow_all == 1) { $ret true; }
+    g <- ut_robots_group_for(r, useragent);
+    $if (g < 0) { $ret true; }
+    $while (i < r.rcount) {
+        $if (r.rules[i].group == g as uint64) {
+            pat <- r.src[r.rules[i].path_off:r.rules[i].path_off + r.rules[i].path_len];
+            $if (ut_robots_pat_match(pat, path) && (have == 0 || pat.len > best || (pat.len == best && r.rules[i].allow == 1))) {
+                have <- 1; best <- pat.len; allow <- r.rules[i].allow;
+            }
+        }
+        i += 1;
+    }
+    $ret allow == 1;
+}
+
+$fn:"ut_robots_crawl_delay"(&UtRobots r, &[uint8] useragent) -> int64 {
+    $var: int64 g <- ut_robots_group_for(r, useragent);
+    $if (g < 0 || r.groups[g as uint64].has_delay == 0) { $ret 0 - 1; }
+    $ret r.groups[g as uint64].delay as int64;
+}
+
+$fn:"ut_robots_request_rate"(&UtRobots r, &[uint8] useragent, &uint64 req, &uint64 sec) -> bool {
+    $var: int64 g <- ut_robots_group_for(r, useragent);
+    $if (g < 0 || r.groups[g as uint64].has_rate == 0) { $ret false; }
+    *req <- r.groups[g as uint64].req; *sec <- r.groups[g as uint64].sec;
+    $ret true;
+}
+
+$fn:"ut_robots_sitemap_count"(&UtRobots r) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < r.acount) { $if (r.agents[i].group == UT_ROBOTS_SITEMAP) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"ut_robots_sitemap"(&UtRobots r, uint64 want) -> &[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 seen <- 0;
+    $while (i < r.acount) {
+        $if (r.agents[i].group == UT_ROBOTS_SITEMAP) {
+            $if (seen == want) { $ret r.src[r.agents[i].off:r.agents[i].off + r.agents[i].len]; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    $ret r.src[0:0];
+}
+
+$fn:"ut_robots_modified"(&UtRobots r, int64 now) { r.mtime <- now; $ret; }
+$fn:"ut_robots_mtime"(&UtRobots r) -> int64 { $ret r.mtime; }
+$fn:"ut_robots_read"(&UtRobots r, &[uint8] url) -> int64 { $ret ERR_URL_TRANSPORT; }

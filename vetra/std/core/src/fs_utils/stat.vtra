@@ -1,0 +1,69 @@
+$lang: 1;
+# stat.vtra : mode bit constants and predicates (doc 2.1, 2.2). Time fields are integer nanoseconds elsewhere; nothing here needs floats.
+$const: uint64 ST_MODE <- 0; $const: uint64 ST_INO <- 1; $const: uint64 ST_DEV <- 2; $const: uint64 ST_NLINK <- 3; $const: uint64 ST_UID <- 4;
+$const: uint64 ST_GID <- 5; $const: uint64 ST_SIZE <- 6; $const: uint64 ST_ATIME <- 7; $const: uint64 ST_MTIME <- 8; $const: uint64 ST_CTIME <- 9;
+$const: uint64 S_IFMT <- 0xF000; $const: uint64 S_IFDIR <- 0x4000; $const: uint64 S_IFCHR <- 0x2000; $const: uint64 S_IFBLK <- 0x6000;
+$const: uint64 S_IFREG <- 0x8000; $const: uint64 S_IFIFO <- 0x1000; $const: uint64 S_IFLNK <- 0xA000; $const: uint64 S_IFSOCK <- 0xC000;
+$const: uint64 S_IFDOOR <- 0; $const: uint64 S_IFPORT <- 0; $const: uint64 S_IFWHT <- 0;
+$const: uint64 S_ISUID <- 0x800; $const: uint64 S_ISGID <- 0x400; $const: uint64 S_ISVTX <- 0x200; $const: uint64 S_ENFMT <- 0x400;
+$const: uint64 S_IRWXU <- 0x1C0; $const: uint64 S_IRUSR <- 0x100; $const: uint64 S_IWUSR <- 0x80; $const: uint64 S_IXUSR <- 0x40;
+$const: uint64 S_IRWXG <- 0x38; $const: uint64 S_IRGRP <- 0x20; $const: uint64 S_IWGRP <- 0x10; $const: uint64 S_IXGRP <- 0x8;
+$const: uint64 S_IRWXO <- 7; $const: uint64 S_IROTH <- 4; $const: uint64 S_IWOTH <- 2; $const: uint64 S_IXOTH <- 1;
+$const: uint64 S_IREAD <- 0x100; $const: uint64 S_IWRITE <- 0x80; $const: uint64 S_IEXEC <- 0x40;
+$const: uint64 UF_SETTABLE <- 0x0000ffff; $const: uint64 UF_NODUMP <- 0x1; $const: uint64 UF_IMMUTABLE <- 0x2; $const: uint64 UF_APPEND <- 0x4;
+$const: uint64 UF_OPAQUE <- 0x8; $const: uint64 UF_NOUNLINK <- 0x10; $const: uint64 UF_COMPRESSED <- 0x20; $const: uint64 UF_TRACKED <- 0x40;
+$const: uint64 UF_DATAVAULT <- 0x80; $const: uint64 UF_HIDDEN <- 0x8000;
+$const: uint64 SF_SETTABLE <- 0xffff0000; $const: uint64 SF_ARCHIVED <- 0x10000; $const: uint64 SF_IMMUTABLE <- 0x20000; $const: uint64 SF_APPEND <- 0x40000;
+$const: uint64 SF_RESTRICTED <- 0x80000; $const: uint64 SF_NOUNLINK <- 0x100000; $const: uint64 SF_SNAPSHOT <- 0x200000;
+$const: uint64 SF_FIRMLINK <- 0x800000; $const: uint64 SF_DATALESS <- 0x40000000;
+$const: uint64 FILE_ATTRIBUTE_ARCHIVE <- 0x20; $const: uint64 FILE_ATTRIBUTE_COMPRESSED <- 0x800; $const: uint64 FILE_ATTRIBUTE_DEVICE <- 0x40;
+$const: uint64 FILE_ATTRIBUTE_DIRECTORY <- 0x10; $const: uint64 FILE_ATTRIBUTE_ENCRYPTED <- 0x4000; $const: uint64 FILE_ATTRIBUTE_HIDDEN <- 0x2;
+$const: uint64 FILE_ATTRIBUTE_INTEGRITY_STREAM <- 0x8000; $const: uint64 FILE_ATTRIBUTE_NORMAL <- 0x80; $const: uint64 FILE_ATTRIBUTE_NOT_CONTENT_INDEXED <- 0x2000;
+$const: uint64 FILE_ATTRIBUTE_NO_SCRUB_DATA <- 0x20000; $const: uint64 FILE_ATTRIBUTE_OFFLINE <- 0x1000; $const: uint64 FILE_ATTRIBUTE_READONLY <- 0x1;
+$const: uint64 FILE_ATTRIBUTE_REPARSE_POINT <- 0x400; $const: uint64 FILE_ATTRIBUTE_SPARSE_FILE <- 0x200; $const: uint64 FILE_ATTRIBUTE_SYSTEM <- 0x4;
+$const: uint64 FILE_ATTRIBUTE_TEMPORARY <- 0x100; $const: uint64 FILE_ATTRIBUTE_VIRTUAL <- 0x10000;
+$const: uint64 IO_REPARSE_TAG_SYMLINK <- 0xA000000C; $const: uint64 IO_REPARSE_TAG_MOUNT_POINT <- 0xA0000003; $const: uint64 IO_REPARSE_TAG_APPEXECLINK <- 0x8000001B;
+
+$fn:"s_imode"(uint64 mode) -> uint64 { $ret mode & 0xFFF; }
+$fn:"s_ifmt"(uint64 mode) -> uint64 { $ret mode & S_IFMT; }
+$fn:"s_isdir"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFDIR; }
+$fn:"s_ischr"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFCHR; }
+$fn:"s_isblk"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFBLK; }
+$fn:"s_isreg"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFREG; }
+$fn:"s_isfifo"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFIFO; }
+$fn:"s_islnk"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFLNK; }
+$fn:"s_issock"(uint64 mode) -> bool { $ret (mode & S_IFMT) == S_IFSOCK; }
+$fn:"s_isdoor"(uint64 mode) -> bool { $ret false; }
+$fn:"s_isport"(uint64 mode) -> bool { $ret false; }
+$fn:"s_iswht"(uint64 mode) -> bool { $ret false; }
+
+# filemode: ten characters like "-rwxr-xr-x" written to out (needs 10 bytes); returns 10, or -1 when out is short
+$fn:"filemode"(uint64 mode, &[uint8] out) -> int64 {
+    $if (out.len < 10) { $ret -1; }
+    $var: uint64 t <- mode & S_IFMT;
+    $var: uint64 i <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint64 sp <- 0;
+    out[0] <- '-';
+    $if (t == S_IFDIR) { out[0] <- 'd'; }
+    $if (t == S_IFCHR) { out[0] <- 'c'; }
+    $if (t == S_IFBLK) { out[0] <- 'b'; }
+    $if (t == S_IFIFO) { out[0] <- 'p'; }
+    $if (t == S_IFLNK) { out[0] <- 'l'; }
+    $if (t == S_IFSOCK) { out[0] <- 's'; }
+    $while (i < 9) {
+        bit <- 0x100 >&s i;
+        out[1 + i] <- '-';
+        $if ((mode & bit) != 0) {
+            $if (i % 3 == 0) { out[1 + i] <- 'r'; }
+            $if (i % 3 == 1) { out[1 + i] <- 'w'; }
+            $if (i % 3 == 2) { out[1 + i] <- 'x'; }
+        }
+        i += 1;
+    }
+    # setuid, setgid, sticky replace the execute column
+    $if ((mode & S_ISUID) != 0) { $if ((mode & S_IXUSR) != 0) { out[3] <- 's'; } $else { out[3] <- 'S'; } }
+    $if ((mode & S_ISGID) != 0) { $if ((mode & S_IXGRP) != 0) { out[6] <- 's'; } $else { out[6] <- 'S'; } }
+    $if ((mode & S_ISVTX) != 0) { $if ((mode & S_IXOTH) != 0) { out[9] <- 't'; } $else { out[9] <- 'T'; } }
+    $ret 10;
+}

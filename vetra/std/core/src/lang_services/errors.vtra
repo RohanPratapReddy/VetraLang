@@ -1,0 +1,86 @@
+$lang: 1;
+# errors.vtra : LangServicesError band (numbers PENDING in the doc; E14740..E14748 taken here, registry confirmation needed). Status convention: value or 0
+# on success, the negated code on failure. lang_error_name(code) -> str, lang_error_valid(code) -> bool, lang_status(code) -> int64.
+
+$enum: LangServicesError : uint16 {
+    ERR_LANG_SYNTAX = 14740,
+    ERR_LANG_NOT_LITERAL = 14741,
+    ERR_LANG_TOKEN = 14742,
+    ERR_LANG_INDENT_AMBIGUOUS = 14743,
+    ERR_LANG_COMPILE = 14744,
+    ERR_LANG_BAD_OPCODE = 14745,
+    ERR_LANG_BAD_STREAM = 14746,
+    ERR_LANG_IO = 14747,
+    ERR_LANG_NOT_IMPLEMENTED = 14748
+}
+
+$enum: ParseMode : uint8 { MODULE = 0, EXPRESSION = 1, STATEMENT = 2 }
+$enum: ExprContext : uint8 { LOAD = 0, STORE = 1, DEL = 2 }
+$enum: CacheInvalidationMode : uint8 { TIMESTAMP = 0, CHECKED_HASH = 1, UNCHECKED_HASH = 2 }
+$enum: SymbolTableKind : uint8 { MODULE = 0, FUNCTION = 1, CLASS = 2, ANNOTATION = 3, TYPE_ALIAS = 4, TYPE_PARAMETERS = 5, TYPE_VARIABLE = 6 }
+
+$const: uint32 PARSE_FLAG_ONLY_AST <- 0x400;
+$const: uint32 PARSE_FLAG_TYPE_COMMENTS <- 0x1000;
+$const: uint32 PARSE_FLAG_ALLOW_TOP_LEVEL_AWAIT <- 0x2000;
+
+$fn:"lang_error_valid"(int64 code) -> bool {
+    $ret code >= 14740 && code <= 14748;
+}
+
+$fn:"lang_status"(int64 code) -> int64 {
+    $ret 0 - code;
+}
+
+$fn:"lang_error_name"(int64 code) -> str {
+    $switch (code) {
+        $case 14740: { $ret "ERR_LANG_SYNTAX"; }
+        $case 14741: { $ret "ERR_LANG_NOT_LITERAL"; }
+        $case 14742: { $ret "ERR_LANG_TOKEN"; }
+        $case 14743: { $ret "ERR_LANG_INDENT_AMBIGUOUS"; }
+        $case 14744: { $ret "ERR_LANG_COMPILE"; }
+        $case 14745: { $ret "ERR_LANG_BAD_OPCODE"; }
+        $case 14746: { $ret "ERR_LANG_BAD_STREAM"; }
+        $case 14747: { $ret "ERR_LANG_IO"; }
+        $case 14748: { $ret "ERR_LANG_NOT_IMPLEMENTED"; }
+        else: { }
+    }
+    $ret "";
+}
+
+# the doc operator enums (2.1): names of the BoolOp, BinOp, UnaryOp and CmpOp variants by index
+$fn:"binop_name"(uint64 i) -> str {
+    $switch (i as int64) {
+        $case 0: { $ret "ADD"; }
+        $case 1: { $ret "SUB"; }
+        $case 2: { $ret "MUL"; }
+        $case 3: { $ret "MAT_MUL"; }
+        $case 4: { $ret "DIV"; }
+        $case 5: { $ret "MOD"; }
+        $case 6: { $ret "POW"; }
+        $case 7: { $ret "L_SHIFT"; }
+        $case 8: { $ret "R_SHIFT"; }
+        $case 9: { $ret "BIT_OR"; }
+        $case 10: { $ret "BIT_XOR"; }
+        $case 11: { $ret "BIT_AND"; }
+        $case 12: { $ret "FLOOR_DIV"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"cmpop_name"(uint64 i) -> str {
+    $switch (i as int64) {
+        $case 0: { $ret "EQ"; }
+        $case 1: { $ret "NOT_EQ"; }
+        $case 2: { $ret "LT"; }
+        $case 3: { $ret "LT_E"; }
+        $case 4: { $ret "GT"; }
+        $case 5: { $ret "GT_E"; }
+        $case 6: { $ret "IS"; }
+        $case 7: { $ret "IS_NOT"; }
+        $case 8: { $ret "IN"; }
+        $case 9: { $ret "NOT_IN"; }
+        else: { }
+    }
+    $ret "";
+}

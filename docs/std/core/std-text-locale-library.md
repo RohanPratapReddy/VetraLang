@@ -1,4 +1,4 @@
-# TEXT INTERNATIONALIZATION LIBRARY ($std::text_i18n)
+# TEXT INTERNATIONALIZATION LIBRARY ($std::text_locale)
 
 - **NOTE**: Covers Python `gettext`, `locale` and `stringprep` (public constants, functions, classes only). Message catalogs and table lookups are `COMPUTE`; catalog file reads are `ASYNC` through the io library.
 - **NOTE**: Snake_case, no digits/hyphens in identifiers: the RFC 3454 tables are named by meaning, not by number (section 2.5).

@@ -1,0 +1,18 @@
+$lang: 1;
+# mime.vtra : mimetypes (doc section 10): the strict and common type tables, suffix and encoding maps, guess_type, guess_extension, guess_all_extensions, add_type validation, mime.types line parsing.
+#   ut_mime_type_of_ext(&[uint8] ext, bool strict) -> &[uint8]    ext with its dot, "" when unknown (TYPES_MAP, then COMMON_TYPES when not strict)
+#   ut_mime_suffix_map(&[uint8] ext) -> &[uint8], ut_mime_encoding_of_ext(&[uint8] ext) -> &[uint8]      SUFFIX_MAP and ENCODINGS_MAP lookups, "" when absent
+#   $struct:UtGuess { type encoding }   ut_guess_type(&[uint8] url, bool strict, &UtGuess g) -> int64    type and encoding are "" for None
+#   ut_guess_extension(&[uint8] type, bool strict) -> &[uint8] ("" for None), ut_guess_all_extensions(&[uint8] type, bool strict, &[uint8] out, &uint64 len) -> uint64 (extensions joined by a space, count returned)
+#   ut_mime_add_check(&[uint8] type, &[uint8] ext) -> int64    ERR_URL_MIME_BAD_EXT without a leading dot
+#   ut_mime_line_split(&[uint8] line, &uint64 type_len) -> bool    one mime.types line: the type is line[0:type_len], the extensions follow (a comment or blank line gives false)
+
+$import: $sn::net::bytes;
+$import: ./errors;
+
+$struct:UtGuess {
+    &[uint8] type;
+    &[uint8] encoding;
+}
+
+$const: &[uint8] UT_MIME_ALL_EXTS <- ".html .htm .txt .text .bat .c .h .ksh .pl .css .csv .md .rtf .tsv .vcf .xml .xsl .js .mjs .json .jsonld .map .pdf .zip .tar .gz .bz two .xz .doc .dot .wiz .ppt .pot .ppa .pps .pwz .xls .xlb .xlsx .docx .pptx .odt .ods .odp .wasm .bin .exe .dll .o .a .so .obj .jar .pyc .pyo .ps .ai .eps .rdf .nc .cdf .swf .sh .csh .tcl .tex .texi .texinfo .latex .src .ustar .cpio .shar .sv four cpio .sv four crc .tar .oda .m three u eight .wav .mp three .mp two .aif .aifc .aiff .au .snd .ra .ram .flac .ogg .opus .png .jpg .jpeg .jpe .gif .bmp .ico .svg .tif .tiff .webp .avif .heic .pbm .pgm .ppm .pnm .rgb .xbm .xpm .xwd .ras .mp four .mpeg .mpg .mpe .mov .qt .avi .webm .ogv .movie .mht .mhtml .eml .nws .ttf .otf .woff .woff two .mid .midi .pct .pic .pict .xul";

@@ -1,0 +1,55 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::text_locale;
+$buf[uint8:256] ob;
+$buf[uint8:256] mo;
+$fn:"put32"(uint64 at, uint64 v) {
+    mo[at] <- (v & 255) as uint8; mo[at + 1] <- ((v >&s 8) & 255) as uint8; mo[at + 2] <- ((v >&s 16) & 255) as uint8; mo[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+$fn:"puts"(uint64 at, &[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { mo[at + i] <- s[i]; i += 1; }
+    mo[at + s.len] <- 0;
+    $ret at + s.len + 1;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 v <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: int64 n <- 0; $var: uint64 p <- 0; $var: uint64 i <- 0;
+    tk_init();
+    # plural rules
+    tk_i64(loc_plural_eval("n != 1", 1, &v)); tk_u64(v); tk_i64(loc_plural_eval("n != 1", 5, &v)); tk_u64(v);
+    tk_i64(loc_plural_eval("n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2", 22, &v)); tk_u64(v);
+    tk_i64(loc_plural_eval("n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2", 11, &v)); tk_u64(v); tk_nl();
+    tk_i64(loc_compile_plural("n; import os")); tk_i64(loc_compile_plural("n / 0")); tk_i64(loc_compile_plural("(n")); tk_nl();
+    # a little endian catalog with two entries: "" header and "hi" -> "salut", plural "cat" -> "chat" / "chats"
+    i <- 0; $while (i < 256) { mo[i] <- 0; i += 1; }
+    put32(0, 0x950412DE); put32(8, 3); put32(12, 28); put32(16, 52);
+    p <- 100;
+    put32(28, 0); put32(32, p); p <- puts(p, "");
+    put32(36, 2); put32(40, p); p <- puts(p, "hi");
+    put32(44, 3); put32(48, p); p <- puts(p, "cat");
+    put32(52, 41); put32(56, p); p <- puts(p, "Plural-Forms: nplurals=2; plural=(n > 1);\n");
+    put32(60, 5); put32(64, p); p <- puts(p, "salut");
+    put32(68, 10); put32(72, p); p <- puts(p, "chat"); p <- puts(p, "chats");
+    tk_i64(loc_mo_find(mo[0:256], "hi", &s, &e)); tk_bytes(mo[s:e]); tk_nl();
+    tk_check("n1", loc_mo_ngettext(mo[0:256], "cat", 1, &s, &e) && e - s == 4);
+    tk_check("n2", loc_mo_ngettext(mo[0:256], "cat", 2, &s, &e) && e - s == 5);
+    tk_check("missing", loc_mo_find(mo[0:256], "zz", &s, &e) < 0);
+    tk_check("bad", loc_mo_find("garbage garbage garbage garbage", "hi", &s, &e) < 0);
+    tk_check("gettext", loc_mo_gettext(mo[0:256], "hi", &s, &e) && e - s == 5);
+    n <- loc_context_key("menu", "Open", ob[0:256]); tk_i64(n); tk_i64(ob[4] as int64); tk_nl();
+    tk_i64(loc_text_domain_get(ob[0:256])); tk_i64(loc_text_domain_set("app")); tk_i64(loc_text_domain_get(ob[0:256])); tk_nl();
+    n <- loc_expand_lang("de_DE.UTF-8@euro", ob[0:256]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    # locale
+    tk_i64(loc_set_locale(LC_ALL, "C")); tk_i64(loc_set_locale(LC_ALL, "xx_YY")); tk_nl();
+    n <- loc_lang_info(LI_DAY_FIRST + 2, ob[0:256]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    n <- loc_lang_info(LI_ABMON_FIRST + 11, ob[0:256]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    n <- loc_normalize_locale("EN_us.utf8", ob[0:256]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    tk_i64(loc_str_coll("abc", "abd")); tk_i64(loc_str_coll("b", "a")); tk_i64(loc_str_coll("a", "a")); tk_i64(loc_atoi(" -42 ", &n)); tk_i64(n); tk_i64(loc_atoi("4x", &n)); tk_nl();
+    # stringprep
+    tk_check("sp1", in_table_space(0x3000) && !in_table_space(0x41) && in_table_ascii_control(0x7F) && in_table_surrogate(0xD800));
+    tk_check("sp2", in_table_non_character(0xFFFE) && in_table_non_character(0x1FFFF) && !in_table_non_character(0x10000) && in_table_private_use(0xE000));
+    tk_check("sp3", in_table_bidi_right_to_left(0x5D0) && !in_table_bidi_right_to_left(0x41) && in_table_bidi_left_to_right(0x41) && in_table_commonly_mapped_to_nothing(0xAD));
+    n <- map_table_case_fold(0x41, ob[0:256]); tk_bytes(ob[0:n as uint64]); n <- map_table_case_fold(0xDF, ob[0:256]); tk_bytes(ob[0:n as uint64]); tk_nl();
+    $ret tk_finish();
+}

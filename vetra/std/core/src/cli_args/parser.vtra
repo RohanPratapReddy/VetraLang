@@ -1,0 +1,390 @@
+$lang: 1;
+# cli_args/parser.vtra : the argparse engine over caller storage (doc 4.1, 4.3, 4.4, 4.5). Arguments are one zero separated text (see text.vtra).
+#   CliArg { kind (CLI_K_OPT or CLI_K_POS), flag_a, flag_b (option strings, empty when unused), dest, action, nargs, vtype, required, help, metavar, choices ("a,b,c"),
+#            has_default, def_int, def_text, const_int, group (mutually exclusive group id, zero none) }
+#   CliParser { prog, description, epilog, version, count, allow_abbrev, add_help }, cli_parser_init(&CliParser, prog), cli_arg_init(&CliArg, kind, dest)
+#   cli_add_argument(&CliParser, &[CliArg] tbl, &CliArg spec) -> status  (checks BAD_NARGS, BAD_DEST, option string CONFLICT, BAD_ACTION)
+#   CliSlot { set, ival, tval, count }  one per argument (the Namespace); CliVal { slot, ival, tval } pool of every value of append, extend and multi value arguments
+#   CliResult { status, exit_request (0 none, 1 help, 2 version), err_arg, unrecognized, unrec_first, pool_n }
+#   cli_parse(&CliParser, &[CliArg], argv, known, &[CliSlot], &[CliVal], &CliResult) -> status  (known true is parse_known_args: leftovers are counted, not an error)
+#   cli_ns_get_int(&[CliSlot], idx) -> int64, cli_ns_get_text(slots, idx) -> &[uint8], cli_ns_is_set(slots, idx) -> bool, cli_ns_item(&[CliVal], pool_n, slot, k, &CliVal out) -> bool
+#   Boolean optional: option string flag_b "--x" also accepts "--no-x".  Abbreviations of long options obey allow_abbrev (ambiguity: CLI_E_AMBIGUOUS_OPTION).
+$import: ./errors;
+$import: ./text;
+$import: ./consts;
+
+$const: uint64 CLI_K_OPT <- 0;
+$const: uint64 CLI_K_POS <- 1;
+
+$struct:CliArg {
+    uint64 kind;
+    &[uint8] flag_a;
+    &[uint8] flag_b;
+    &[uint8] dest;
+    uint64 action;
+    int64 nargs;
+    uint64 vtype;
+    bool required;
+    &[uint8] help;
+    &[uint8] metavar;
+    &[uint8] choices;
+    bool has_default;
+    int64 def_int;
+    &[uint8] def_text;
+    int64 const_int;
+    uint64 group;
+}
+
+$struct:CliParser {
+    &[uint8] prog;
+    &[uint8] description;
+    &[uint8] epilog;
+    &[uint8] version;
+    uint64 count;
+    bool allow_abbrev;
+    bool add_help;
+}
+
+$struct:CliSlot {
+    bool set;
+    int64 ival;
+    &[uint8] tval;
+    uint64 count;
+}
+
+$struct:CliVal {
+    uint64 slot;
+    int64 ival;
+    &[uint8] tval;
+}
+
+$struct:CliResult {
+    int64 status;
+    uint64 exit_request;
+    int64 err_arg;
+    uint64 unrecognized;
+    uint64 unrec_first;
+    uint64 pool_n;
+}
+
+$fn:"cli_parser_init"(&CliParser p, &[uint8] prog) {
+    p.prog <- prog; p.description <- prog[0:0]; p.epilog <- prog[0:0]; p.version <- prog[0:0];
+    p.count <- 0; p.allow_abbrev <- true; p.add_help <- true;
+    $ret;
+}
+
+$fn:"cli_arg_init"(&CliArg a, uint64 kind, &[uint8] dest) {
+    a.kind <- kind; a.flag_a <- dest[0:0]; a.flag_b <- dest[0:0]; a.dest <- dest; a.action <- CLI_A_STORE;
+    a.nargs <- CLI_N_ONE; a.vtype <- CLI_T_STR; a.required <- false; a.help <- dest[0:0]; a.metavar <- dest[0:0]; a.choices <- dest[0:0];
+    a.has_default <- false; a.def_int <- 0; a.def_text <- dest[0:0]; a.const_int <- 0; a.group <- 0;
+    $ret;
+}
+
+$fn:"cli_takes_value"(&CliArg a) -> bool {
+    $if (a.action == CLI_A_STORE || a.action == CLI_A_APPEND || a.action == CLI_A_EXTEND) { $ret a.nargs != 0; }
+    $ret false;
+}
+
+$fn:"cli_add_argument"(&CliParser p, &[CliArg] tbl, &CliArg spec) -> int64 {
+    $var: uint64 i <- 0;
+    $if (p.count >= tbl.len) { $ret CLI_E_PARSE; }
+    $if (spec.action > CLI_A_PARSERS) { $ret CLI_E_BAD_ACTION; }
+    $if (spec.vtype == CLI_T_FLOAT) { $ret CLI_E_TYPE_UNAVAILABLE; }
+    $if (spec.dest.len == 0) { $ret CLI_E_BAD_DEST; }
+    $if (spec.action == CLI_A_STORE && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
+    $if (spec.kind == CLI_K_POS && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
+    $if (spec.action == CLI_A_BOOLEAN_OPTIONAL && (spec.vtype != CLI_T_STR || spec.choices.len > 0)) { $ret CLI_E_BAD_NARGS; }
+    $if (spec.group > 0 && spec.required) { $ret CLI_E_BAD_EXCLUSIVE_MEMBER; }
+    $while (i < p.count) {
+        $if (spec.kind == CLI_K_OPT && tbl[i].kind == CLI_K_OPT) {
+            $if (spec.flag_a.len > 0 && (cli_same(tbl[i].flag_a, spec.flag_a) || cli_same(tbl[i].flag_b, spec.flag_a))) { $ret CLI_E_CONFLICT; }
+            $if (spec.flag_b.len > 0 && (cli_same(tbl[i].flag_a, spec.flag_b) || cli_same(tbl[i].flag_b, spec.flag_b))) { $ret CLI_E_CONFLICT; }
+        }
+        i += 1;
+    }
+    cli_arg_copy(&tbl[p.count], spec);
+    p.count += 1;
+    $ret 0;
+}
+
+# option lookup: index, -1 unknown, -2 ambiguous abbreviation. set_false is true for the --no- form of a boolean optional.
+$struct:CliLook {
+    bool set_false;
+}
+
+$fn:"cli_find_opt"(&CliParser p, &[CliArg] tbl, &[uint8] name, &CliLook lk) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 hit <- 0 - 1;
+    $var: uint64 hits <- 0;
+    lk.set_false <- false;
+    $while (i < p.count) {
+        $if (tbl[i].kind == CLI_K_OPT && (cli_same(tbl[i].flag_a, name) || cli_same(tbl[i].flag_b, name))) { $ret i as int64; }
+        i += 1;
+    }
+    $if (name.len > 5 && cli_starts(name, "--no-")) {
+        i <- 0;
+        $while (i < p.count) {
+            $if (tbl[i].kind == CLI_K_OPT && tbl[i].action == CLI_A_BOOLEAN_OPTIONAL && tbl[i].flag_b.len == name.len - 3 && cli_same(tbl[i].flag_b[2:tbl[i].flag_b.len], name[5:name.len])) {
+                lk.set_false <- true;
+                $ret i as int64;
+            }
+            i += 1;
+        }
+    }
+    $if (p.allow_abbrev && name.len > 2 && name[1] == '-') {
+        i <- 0;
+        $while (i < p.count) {
+            $if (tbl[i].kind == CLI_K_OPT && (cli_starts(tbl[i].flag_a, name) || cli_starts(tbl[i].flag_b, name))) { hit <- i as int64; hits += 1; }
+            i += 1;
+        }
+        $if (hits > 1) { $ret 0 - 2; }
+    }
+    $ret hit;
+}
+
+$fn:"cli_find_short"(&CliParser p, &[CliArg] tbl, uint64 ch) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (tbl[i].kind == CLI_K_OPT) {
+            $if (tbl[i].flag_a.len == 2 && tbl[i].flag_a[0] == '-' && tbl[i].flag_a[1] == ch && tbl[i].flag_a[1] != '-') { $ret i as int64; }
+            $if (tbl[i].flag_b.len == 2 && tbl[i].flag_b[0] == '-' && tbl[i].flag_b[1] == ch && tbl[i].flag_b[1] != '-') { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"cli_convert"(&CliArg a, &[uint8] text, &CliNum n) -> int64 {
+    n.v <- 0;
+    $if (a.choices.len > 0 && !cli_choice_ok(a.choices, text)) { $ret CLI_E_INVALID_CHOICE; }
+    $if (a.vtype == CLI_T_INT) { $ret cli_parse_int(text, n); }
+    $if (a.vtype == CLI_T_UINT) { $ret cli_parse_uint(text, n); }
+    $if (a.vtype == CLI_T_BOOL) { $ret cli_parse_bool(text, n); }
+    $if (a.vtype == CLI_T_FLOAT) { $ret CLI_E_TYPE_UNAVAILABLE; }
+    $ret 0;
+}
+
+# store one value of argument ai
+$fn:"cli_store"(&[CliArg] tbl, uint64 ai, &[uint8] text, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: CliNum n;
+    $var: int64 st <- cli_convert(&tbl[ai], text, &n);
+    $if (st != 0) { res.err_arg <- ai as int64; $ret st; }
+    slots[ai].ival <- n.v;
+    slots[ai].tval <- text;
+    slots[ai].count += 1;
+    $if (!slots[ai].set || tbl[ai].action == CLI_A_APPEND || tbl[ai].action == CLI_A_EXTEND || tbl[ai].nargs != CLI_N_ONE) {
+        $if (res.pool_n < pool.len) {
+            pool[res.pool_n].slot <- ai; pool[res.pool_n].ival <- n.v; pool[res.pool_n].tval <- text;
+            res.pool_n += 1;
+        } $else { res.err_arg <- ai as int64; $ret CLI_E_PARSE; }
+    }
+    slots[ai].set <- true;
+    $ret 0;
+}
+
+$fn:"cli_apply_flag"(&[CliArg] tbl, uint64 ai, bool negate, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: uint64 act <- tbl[ai].action;
+    slots[ai].set <- true;
+    $if (act == CLI_A_STORE_CONST) { slots[ai].ival <- tbl[ai].const_int; }
+    $if (act == CLI_A_STORE_TRUE) { slots[ai].ival <- 1; }
+    $if (act == CLI_A_STORE_FALSE) { slots[ai].ival <- 0; }
+    $if (act == CLI_A_BOOLEAN_OPTIONAL) { $if (negate) { slots[ai].ival <- 0; } $else { slots[ai].ival <- 1; } }
+    $if (act == CLI_A_COUNT) { slots[ai].count += 1; slots[ai].ival <- slots[ai].count as int64; }
+    $if (act == CLI_A_APPEND_CONST) {
+        slots[ai].count += 1;
+        $if (res.pool_n >= pool.len) { res.err_arg <- ai as int64; $ret CLI_E_PARSE; }
+        pool[res.pool_n].slot <- ai; pool[res.pool_n].ival <- tbl[ai].const_int; pool[res.pool_n].tval <- tbl[ai].dest[0:0];
+        res.pool_n += 1;
+    }
+    $if (act == CLI_A_HELP) { res.exit_request <- 1; }
+    $if (act == CLI_A_VERSION) { res.exit_request <- 2; }
+    $ret 0;
+}
+
+# values consumed from index k (the next argument) for argument ai when no explicit value was attached: returns count taken, negative status on failure
+$fn:"cli_consume"(&[CliArg] tbl, uint64 ai, &[uint8] argv, uint64 k, uint64 argc, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: int64 nargs <- tbl[ai].nargs;
+    $var: uint64 want <- 1;
+    $var: uint64 got <- 0;
+    $var: bool unbounded <- false;
+    $if (nargs >= 0) { want <- nargs as uint64; }
+    $if (nargs == CLI_N_OPT) { want <- 1; }
+    $if (nargs == CLI_N_STAR || nargs == CLI_N_PLUS || nargs == CLI_N_REMAINDER) { want <- argc; unbounded <- true; }
+    $while (got < want && k + got < argc) {
+        $var: &[uint8] v <- cli_argv_at(argv, k + got);
+        $if (cli_option_like(v) && nargs != CLI_N_REMAINDER) { $break; }
+        $var: int64 st <- cli_store(tbl, ai, v, slots, pool, res);
+        $if (st != 0) { $ret 0 - st; }
+        got += 1;
+    }
+    $if (nargs == CLI_N_OPT && got == 0) {
+        slots[ai].set <- true; slots[ai].ival <- tbl[ai].const_int;
+        $ret 0;
+    }
+    $if ((nargs == CLI_N_PLUS && got == 0) || (!unbounded && nargs != CLI_N_OPT && got < want)) {
+        res.err_arg <- ai as int64;
+        $ret 0 - CLI_E_EXPECTED_ARGUMENT;
+    }
+    $if (unbounded && got == 0) { slots[ai].set <- true; }
+    $ret got as int64;
+}
+
+$fn:"cli_min_values"(&CliArg a) -> uint64 {
+    $if (a.nargs >= 0) { $ret a.nargs as uint64; }
+    $if (a.nargs == CLI_N_ONE || a.nargs == CLI_N_PLUS) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"cli_parse"(&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: uint64 argc <- cli_argc(argv);
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: Arr[uint64:64] pos;
+    $var: uint64 pn <- 0;
+    $var: bool only_pos <- false;
+    res.status <- 0; res.exit_request <- 0; res.err_arg <- 0 - 1; res.unrecognized <- 0; res.unrec_first <- 0; res.pool_n <- 0;
+    $while (i < p.count) { slots[i].set <- false; slots[i].ival <- 0; slots[i].tval <- argv[0:0]; slots[i].count <- 0; i += 1; }
+    $while (k < argc) {
+        $var: &[uint8] a <- cli_argv_at(argv, k);
+        $if (!only_pos && cli_eq(a, "--")) { only_pos <- true; k += 1; $continue; }
+        $if (only_pos || !cli_option_like(a)) {
+            $if (pn >= 64) { res.status <- CLI_E_PARSE; $ret CLI_E_PARSE; }
+            pos[pn] <- k; pn += 1; k += 1;
+            $continue;
+        }
+        $var: CliLook lk;
+        $var: int64 ai <- 0 - 1;
+        $var: int64 st <- 0;
+        $if (a.len > 2 && a[1] == '-') {
+            $var: uint64 eq <- 2;
+            $var: bool has_val <- false;
+            $while (eq < a.len && a[eq] != '=') { eq += 1; }
+            $if (eq < a.len) { has_val <- true; }
+            ai <- cli_find_opt(p, tbl, a[0:eq], &lk);
+            $if (ai == 0 - 2) { res.status <- CLI_E_AMBIGUOUS_OPTION; $ret CLI_E_AMBIGUOUS_OPTION; }
+            $if (ai < 0) {
+                $if (res.unrecognized == 0) { res.unrec_first <- k; }
+                res.unrecognized += 1; k += 1; $continue;
+            }
+            $var: uint64 u <- ai as uint64;
+            $if (cli_takes_value(&tbl[u])) {
+                $if (has_val) { st <- cli_store(tbl, u, a[eq + 1:a.len], slots, pool, res); }
+                $else {
+                    $var: int64 c <- cli_consume(tbl, u, argv, k + 1, argc, slots, pool, res);
+                    $if (c < 0) { st <- 0 - c; } $else { k += c as uint64; }
+                }
+            } $else {
+                $if (has_val) { res.err_arg <- ai; res.status <- CLI_E_INVALID_VALUE; $ret CLI_E_INVALID_VALUE; }
+                st <- cli_apply_flag(tbl, u, lk.set_false, slots, pool, res);
+            }
+            $if (st != 0) { res.status <- st; $ret st; }
+            $if (res.exit_request != 0) { $ret 0; }
+            k += 1;
+            $continue;
+        }
+        $var: uint64 j <- 1;
+        $while (j < a.len) {
+            ai <- cli_find_short(p, tbl, a[j] as uint64);
+            $if (ai < 0) {
+                $if (res.unrecognized == 0) { res.unrec_first <- k; }
+                res.unrecognized += 1; $break;
+            }
+            $var: uint64 u2 <- ai as uint64;
+            $if (cli_takes_value(&tbl[u2])) {
+                $if (j + 1 < a.len) {
+                    $var: uint64 vs <- j + 1;
+                    $if (a[vs] == '=') { vs += 1; }
+                    st <- cli_store(tbl, u2, a[vs:a.len], slots, pool, res);
+                } $else {
+                    $var: int64 c2 <- cli_consume(tbl, u2, argv, k + 1, argc, slots, pool, res);
+                    $if (c2 < 0) { st <- 0 - c2; } $else { k += c2 as uint64; }
+                }
+                $if (st != 0) { res.status <- st; $ret st; }
+                $break;
+            }
+            st <- cli_apply_flag(tbl, u2, false, slots, pool, res);
+            $if (st != 0) { res.status <- st; $ret st; }
+            $if (res.exit_request != 0) { $ret 0; }
+            j += 1;
+        }
+        k += 1;
+    }
+    # positionals, in order
+    $var: uint64 used <- 0;
+    $var: uint64 ai2 <- 0;
+    $while (ai2 < p.count) {
+        $if (tbl[ai2].kind == CLI_K_POS) {
+            $var: uint64 later <- 0;
+            $var: uint64 q <- ai2 + 1;
+            $while (q < p.count) { $if (tbl[q].kind == CLI_K_POS) { later += cli_min_values(&tbl[q]); } q += 1; }
+            $var: uint64 remain <- pn - used;
+            $var: uint64 spare <- 0;
+            $if (remain > later) { spare <- remain - later; }
+            $var: uint64 take <- 0;
+            $if (tbl[ai2].nargs >= 0) { take <- tbl[ai2].nargs as uint64; }
+            $if (tbl[ai2].nargs == CLI_N_ONE) { take <- 1; }
+            $if (tbl[ai2].nargs == CLI_N_OPT) { take <- spare; $if (take > 1) { take <- 1; } }
+            $if (tbl[ai2].nargs == CLI_N_STAR || tbl[ai2].nargs == CLI_N_PLUS || tbl[ai2].nargs == CLI_N_REMAINDER) { take <- spare; }
+            $if (take > remain) { take <- remain; }
+            $if (take < cli_min_values(&tbl[ai2])) {
+                res.err_arg <- ai2 as int64; res.status <- CLI_E_REQUIRED_MISSING; $ret CLI_E_REQUIRED_MISSING;
+            }
+            $var: uint64 t <- 0;
+            $while (t < take) {
+                $var: int64 st2 <- cli_store(tbl, ai2, cli_argv_at(argv, pos[used + t]), slots, pool, res);
+                $if (st2 != 0) { res.status <- st2; $ret st2; }
+                t += 1;
+            }
+            $if (take == 0 && (tbl[ai2].nargs == CLI_N_STAR || tbl[ai2].nargs == CLI_N_OPT || tbl[ai2].nargs == CLI_N_REMAINDER)) { slots[ai2].set <- true; slots[ai2].ival <- tbl[ai2].def_int; }
+            used += take;
+        }
+        ai2 += 1;
+    }
+    $while (used < pn) {
+        $if (res.unrecognized == 0) { res.unrec_first <- pos[used]; }
+        res.unrecognized += 1; used += 1;
+    }
+    # defaults, required, exclusive groups
+    $var: uint64 d <- 0;
+    $while (d < p.count) {
+        $if (!slots[d].set) {
+            $if (tbl[d].required) { res.err_arg <- d as int64; res.status <- CLI_E_REQUIRED_MISSING; $ret CLI_E_REQUIRED_MISSING; }
+            $if (tbl[d].has_default) { slots[d].ival <- tbl[d].def_int; slots[d].tval <- tbl[d].def_text; }
+            $if (tbl[d].action == CLI_A_STORE_FALSE && !tbl[d].has_default) { slots[d].ival <- 1; }
+        }
+        $if (tbl[d].group > 0 && slots[d].set) {
+            $var: uint64 e <- d + 1;
+            $while (e < p.count) {
+                $if (tbl[e].group == tbl[d].group && slots[e].set) { res.err_arg <- e as int64; res.status <- CLI_E_EXCLUSIVE_CONFLICT; $ret CLI_E_EXCLUSIVE_CONFLICT; }
+                e += 1;
+            }
+        }
+        d += 1;
+    }
+    $if (res.unrecognized > 0 && !known) { res.status <- CLI_E_UNRECOGNIZED; $ret CLI_E_UNRECOGNIZED; }
+    $ret 0;
+}
+
+$fn:"cli_ns_get_int"(&[CliSlot] slots, uint64 idx) -> int64 { $ret slots[idx].ival; }
+$fn:"cli_ns_get_text"(&[CliSlot] slots, uint64 idx) -> &[uint8] { $ret slots[idx].tval; }
+$fn:"cli_ns_is_set"(&[CliSlot] slots, uint64 idx) -> bool { $ret slots[idx].set; }
+
+$fn:"cli_ns_item"(&[CliVal] pool, uint64 pool_n, uint64 slot, uint64 k, &CliVal out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 seen <- 0;
+    $while (i < pool_n) {
+        $if (pool[i].slot == slot) {
+            $if (seen == k) { out.slot <- pool[i].slot; out.ival <- pool[i].ival; out.tval <- pool[i].tval; $ret true; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"cli_arg_copy"(&CliArg d, &CliArg s) {
+    d.kind <- s.kind; d.flag_a <- s.flag_a; d.flag_b <- s.flag_b; d.dest <- s.dest; d.action <- s.action; d.nargs <- s.nargs; d.vtype <- s.vtype;
+    d.required <- s.required; d.help <- s.help; d.metavar <- s.metavar; d.choices <- s.choices; d.has_default <- s.has_default;
+    d.def_int <- s.def_int; d.def_text <- s.def_text; d.const_int <- s.const_int; d.group <- s.group;
+    $ret;
+}
