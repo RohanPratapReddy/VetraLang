@@ -18,7 +18,7 @@ $fn:"xr_narrow"(int64 kind) -> int64 {
     $if (kind == TY_BOOL || kind == TY_UINT8) {
         $ret 1;
     }
-    $ret kind >= TY_INT8 && kind <= TY_UINT32;
+    $ret (kind >= TY_INT8 && kind <= TY_UINT32) || kind == TY_FLOAT32;
 }
 
 # xr_fat_kind(kind) -> 1 for the type kinds that have a length and a pointer: slice and array.
@@ -359,6 +359,10 @@ $fn:"xr_primary"(int64 kind, int64 line) -> int64 {
 # conversions part when an operand has a new kind, else the rule of the earlier levels.
 $fn:"xr_binary_type"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 tw <- -1;
+    tw <- fl_binary(op, left, right, line);
+    $if (tw != -1) {
+        $ret tw;
+    }
     $if (xr_mem_on() != 0) {
         tw <- mv_binary(op, left, right, line);
     }
@@ -371,6 +375,10 @@ $fn:"xr_binary_type"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 # xr_unary_type(kind, child, line) -> the result type word of a unary operator over the child node, likewise.
 $fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
     $var: int64 tw <- -1;
+    tw <- fl_unary(kind, child, line);
+    $if (tw != -1) {
+        $ret tw;
+    }
     $if (xr_mem_on() != 0) {
         tw <- mv_unary(kind, child, line);
     }

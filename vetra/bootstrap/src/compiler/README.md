@@ -99,10 +99,15 @@ All parts listed in `order.txt` exist, are tested and are joined into the commit
 | `secret_check` | `sk_` | 4 | the taint pass of language level 4: secret marks per frame slot, the rules of branches, bounds, indexes, addresses, divisions, shifts and calls, run before a function is emitted |
 | `secret_templates` | `cn_` | 4 | the byte rows of level 4 (branch free mask, select and wipe sequences), generated from `spec/ladder_templates_f.table` |
 | `secret_walker` | `cw_` | 4 | the walker for `ND_CTOP`, `ND_SECZERO`, `ND_BARRIER`, `ND_DECLASS` (the front end of level 4 lives in `intrinsic_expressions`, see `LADDER_INTERFACES_F.md`) |
+| `float_types` | `fl_` | 6 | the front end of language level 6: `float32` and `float64`, the flexible literal type, operator typing, the store and cast rules, the literal node, the intrinsics `sqrt` and `fabs` (`LADDER_INTERFACES_H.md`) |
+| `float_templates` | `fe_` | 6 | the byte rows of level 6 (SSE2 scalar sequences), generated from `spec/ladder_templates_h.table` |
+| `float_walker` | `fw_` | 6 | the code of the float nodes: literals, operators, comparisons, conversions, intrinsics; a float is a bit pattern in rax |
 
 The unit main is appended by `../../tools/amalgam.sh` (`$fn:"main"(...) { $ret dr_run(argc, argv); }`, option `--entry`): a part cannot provide `main` because the part header grammar needs a prefix. The symbol budget printed by `amalgam.sh` (ceiling 16,384 live symbols at the default arena, 32,768 from `--arena-mb 34`) is 3,110 of 32,768 for the whole compiler with both rungs; the tests build it with `--arena-mb 24` and the chain primitive compiler, first, second and third generation is `../../build_chain.sh`. Features of later language levels land in new part files named for the feature, with a one-line hook in the base part.
 
 ## Language levels at the command line
+
+`--lang 6` and `$lang: 6;` select level 6, floating-point numbers (`LADDER_INTERFACES_H.md`; the three features `F6.01` .. `F6.03` `floats floatconv floatmath` take the feature bits 44 to 46; the parts `float_types`, `float_templates`, `float_walker`, `xl_float` in `lexer_extensions`).
 
 `--lang 4` and `$lang: 4;` select level 4, constant time and secrets (`LADDER_INTERFACES_F.md`; the three features `F4.01` .. `F4.03` `secrets ctintrinsics securezero` take the feature bits 39 to 41; the parts `secret_check`, `secret_templates`, `secret_walker`, the front end hooks in `intrinsic_expressions`).
 

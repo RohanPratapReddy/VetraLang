@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor symbols levels nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check token_extensions lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor symbols levels nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check token_extensions lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -987,6 +987,11 @@ $fn:"mg_text_i"(int64 id) -> ptr {
     $if (id == 241) { $ret "ERR_PKG_PK_RESERVED_NAME: pk is a reserved module name"; }
     $if (id == 242) { $ret "ERR_PKG_PK_HEADER_MISMATCH: a $pkg header is not allowed in a nested directory package"; }
     $if (id == 243) { $ret "ERR_MOD_002: the symbol is not exported by the facade of the directory package"; }
+    $if (id == 244) { $ret "this operator is not defined for floating-point operands (only + - * / and the comparisons are)"; }
+    $if (id == 245) { $ret "the operator / takes floating-point operands; use // for integers"; }
+    $if (id == 246) { $ret "the floating-point literal needs more than 53 significant bits or a decimal exponent beyond 22"; }
+    $if (id == 247) { $ret "malformed floating-point literal"; }
+    $if (id == 248) { $ret "the operand of this intrinsic must be a floating-point value"; }
     $ret "unknown message";
 }
 
@@ -1000,19 +1005,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
-    $if (id >= 241 && id <= 243) { $ret mg_text_i(id); }
+    $if (id >= 241 && id <= 248) { $ret mg_text_i(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 243) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 248) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 243;
+    $ret 248;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -1884,6 +1889,10 @@ $fn:"lx_number"(int64 cur) -> int64 {
     $var: int64 prev <- 0;
     $var: int64 dig <- 0;
     $var: int64 c <- 0;
+    $var: int64 flt <- xl_float(cur);
+    $if (flt != 0) {
+        $ret flt;
+    }
     $if (load_u8(cur) == 48 && cur + 1 < end) {
         $if (load_u8(cur + 1) == 120) {
             base <- 16;
@@ -2895,6 +2904,14 @@ $fn:"lv_on_five"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_six(id) -> 1 when the effective level is at least 6 and the feature id is on; the guard of every hook of language level 6.
+$fn:"lv_on_six"(int64 id) -> int64 {
+    $if (st_get(7) < 6) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -2922,10 +2939,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 43) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43)
+# lv_feature_id(text, len) -> the feature id (1 .. 46) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43), F6.01 .. F6.03 (ids 44 .. 46)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0floats\0floatconv\0floatmath\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -2971,7 +2988,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 43) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 6 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 3) {
+            $ret num + 43;
+        }
+        $ret 0;
+    }
+    $while (id <= 46) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -3078,7 +3102,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 5) {
+        $if (num < 0 || num > 6) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -3103,7 +3127,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 17592186044414);
+    st_set(320, 140737488355326);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -3264,7 +3288,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 5) {
+    $if (val > 6) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -3725,7 +3749,9 @@ $fn:"ty_builtin"(ptr name, int64 len) -> int64 {
     $if (ty_is(name, len, "bool") != 0) { $ret 4; }
     $if (ty_is(name, len, "ptr") != 0) { $ret 5; }
     $if (ty_is(name, len, "void") != 0) { $ret 6; }
-    $ret sz_builtin(name, len);
+    $var: int64 sized <- sz_builtin(name, len);
+    $if (sized != 0) { $ret sized; }
+    $ret fl_builtin(name, len);
 }
 
 # ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).
@@ -3964,6 +3990,7 @@ $fn:"at_precedence"(int64 kind) -> int64 {
     $if (kind == 73 || kind == 74) { $ret 8; }
     $if (kind == 64 || kind == 65) { $ret 9; }
     $if (kind == 66 || kind == 67 || kind == 68) { $ret 10; }
+    $if (kind == 186 && lv_on_six(44) != 0) { $ret 10; }
     $ret 0;
 }
 # ---- part: intrinsics ----
@@ -4974,6 +5001,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (node != 0) {
         $ret node;
     }
+    node <- fl_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
     node <- sx_prelude_call(hash, name, len, line);
     $if (node != 0) {
         $ret node;
@@ -5766,7 +5797,7 @@ $fn:"pd_fn_name_ok"(ptr name, int64 len) -> int64 {
     $if (sm_fname_valid(name, len) == 0) {
         tc_fail(27);
     }
-    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0 || xi_ct_reserved(name, len) != 0) {
+    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0 || xi_ct_reserved(name, len) != 0 || fl_reserved(name, len) != 0) {
         tc_fail(28);
     }
     $if (ty_is_typename(name, len) != 0) {
@@ -6173,6 +6204,8 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 173) { $ret "OP_CARETEQ"; }
     $if (kind == 174) { $ret "OP_SHLEQ"; }
     $if (kind == 175) { $ret "OP_SHREQ"; }
+    $if (kind == 185) { $ret "FLOAT"; }
+    $if (kind == 186) { $ret "OP_SLASH"; }
     $if (kind == 180) { $ret "CHAR"; }
     $if (kind == 181) { $ret "BYTESTR"; }
     $if (kind == 182) { $ret "CSTR"; }
@@ -6230,6 +6263,8 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 181) { $ret "byte string literal"; }
     $if (kind == 182) { $ret "c string literal"; }
     $if (kind == 184) { $ret "import path"; }
+    $if (kind == 185) { $ret "floating-point literal"; }
+    $if (kind == 186) { $ret "'/'"; }
     $ret "?";
 }
 
@@ -6361,6 +6396,9 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == 47 && c2 != 47 && lv_on_six(44) != 0) {
+        $ret 186 + 256;
+    }
     $if (c == 61 && c2 == 62 && lv_on_two(27) != 0) {
         $ret 163 + 512;
     }
@@ -6850,6 +6888,150 @@ $fn:"xl_path"(int64 cur) -> int64 {
     }
     lx_put(184, 0, cur - st_get(276), last - cur);
     $ret last;
+}
+
+# ---- floating-point literals (language level 6, feature floats)
+
+# xl_float_digits(p, mark) -> the cursor after the run of decimal digits at p; the digits are folded into the mantissa state
+# (SL_XL_FMANT, SL_XL_FZERO). A nonzero digit flushes the pending zeros first; a mantissa of 2^53 or more is the range error. mark is 1 for
+# the fraction digits, which also count in SL_XL_FFRAC.
+$fn:"xl_float_digits"(int64 p, int64 mark) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 q <- p;
+    $var: int64 dig <- 0;
+    $var: int64 mant <- st_get(423);
+    $var: int64 zeros <- st_get(424);
+    $while (q < end && load_u8(q) >= 48 && load_u8(q) <= 57) {
+        dig <- load_u8(q) - 48;
+        $if (dig == 0) {
+            zeros <- zeros + 1;
+        } $else {
+            $while (zeros > 0 && mant != 0) {
+                mant <- mant * 10;
+                zeros <- zeros - 1;
+                $if (mant >= 9007199254740992) {
+                    dg_fail_id(246, st_get(266));
+                }
+            }
+            $if (mant == 0) {
+                zeros <- 0;
+            }
+            mant <- mant * 10 + dig;
+            $if (mant >= 9007199254740992) {
+                dg_fail_id(246, st_get(266));
+            }
+        }
+        $if (mark != 0) {
+            st_add(425, 1);
+        }
+        q <- q + 1;
+    }
+    st_set(423, mant);
+    st_set(424, zeros);
+    $ret q;
+}
+
+# xl_float_shape(cur) -> 1 when the decimal digits at cur are followed by a fraction (a dot and a digit) or by an exponent (e or E, an
+# optional sign and a digit): the shape of a floating-point literal.
+$fn:"xl_float_shape"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 p <- cur;
+    $var: int64 c <- 0;
+    $while (p < end && load_u8(p) >= 48 && load_u8(p) <= 57) {
+        p <- p + 1;
+    }
+    $if (p + 1 < end && load_u8(p) == 46 && load_u8(p + 1) >= 48 && load_u8(p + 1) <= 57) {
+        $ret 1;
+    }
+    $if (p < end && (load_u8(p) == 101 || load_u8(p) == 69)) {
+        c <- lx_byte(p + 1);
+        $if (c == 43 || c == 45) {
+            c <- lx_byte(p + 2);
+        }
+        $ret c >= 48 && c <= 57;
+    }
+    $ret 0;
+}
+
+# xl_float_suffix(p) -> the suffix code of an f32 or f64 suffix that ends exactly at the identifier run that starts at p (SFX_NONE when there is
+# no identifier byte at p, the value -1 when the run is not a suffix).
+$fn:"xl_float_suffix"(int64 p) -> int64 {
+    $var: int64 end <- st_get(257);
+    $if (p >= end || lx_isid(load_u8(p)) == 0) {
+        $ret 0;
+    }
+    $if (load_u8(p) != 102 || p + 2 >= end) {
+        $ret -1;
+    }
+    $if (p + 3 < end && lx_isid(load_u8(p + 3)) != 0) {
+        $ret -1;
+    }
+    $if (load_u8(p + 1) == 48 + 3 && load_u8(p + 2) == 48 + 2) {
+        $ret 11;
+    }
+    $if (load_u8(p + 1) == 48 + 6 && load_u8(p + 2) == 48 + 4) {
+        $ret 12;
+    }
+    $ret -1;
+}
+
+# xl_float(cur) -> the cursor after the floating-point literal at cur (digits, an optional fraction, an optional exponent, an optional f32 or
+# f64 suffix), the token TK_FLOAT put into the scratch slots with the value word of the literal (FL_EXP_SHIFT), or 0 when the text at cur is no
+# such literal or the feature is off. A literal whose mantissa needs 2^53 or more, or whose decimal exponent is beyond FL_EXP_LIMIT, is
+# the range error; an identifier run after the number that is no suffix is the malformed literal error.
+$fn:"xl_float"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(257);
+    $var: int64 tl <- st_get(266);
+    $var: int64 p <- cur;
+    $var: int64 exp <- 0;
+    $var: int64 sign <- 1;
+    $var: int64 num <- 0;
+    $var: int64 code <- 0;
+    $var: int64 mant <- 0;
+    $if (lv_on_six(44) == 0 || xl_float_shape(cur) == 0) {
+        $ret 0;
+    }
+    st_set(423, 0);
+    st_set(424, 0);
+    st_set(425, 0);
+    p <- xl_float_digits(p, 0);
+    $if (p + 1 < end && load_u8(p) == 46 && load_u8(p + 1) >= 48 && load_u8(p + 1) <= 57) {
+        p <- xl_float_digits(p + 1, 1);
+    }
+    $if (p < end && (load_u8(p) == 101 || load_u8(p) == 69)) {
+        p <- p + 1;
+        $if (load_u8(p) == 45) {
+            sign <- -1;
+            p <- p + 1;
+        } $else $if (load_u8(p) == 43) {
+            p <- p + 1;
+        }
+        $while (p < end && load_u8(p) >= 48 && load_u8(p) <= 57) {
+            $if (num < 100000) {
+                num <- num * 10 + (load_u8(p) - 48);
+            }
+            p <- p + 1;
+        }
+        exp <- sign * num;
+    }
+    code <- xl_float_suffix(p);
+    $if (code < 0) {
+        dg_fail_id(247, tl);
+    }
+    mant <- st_get(423);
+    exp <- exp - st_get(425) + st_get(424);
+    $if (mant == 0) {
+        exp <- 0;
+    }
+    $if (exp > 22 || exp < 0 - 22) {
+        dg_fail_id(246, tl);
+    }
+    $if (code != 0) {
+        p <- p + 3;
+        st_set(419, code <&s 24);
+    }
+    lx_put(185, mant | ((exp + 64) <&s 54), cur - st_get(276), p - cur);
+    $ret p;
 }
 # ---- part: units_loader ----
 # PART units_loader
@@ -8231,7 +8413,7 @@ $fn:"mt_scalar_size"(int64 tw) -> int64 {
     $if (kind == 6) { $ret 0; }
     $if (kind == 3 || kind == 4 || kind == 9) { $ret 1; }
     $if (kind == 10 || kind == 12) { $ret 2; }
-    $if (kind == 11 || kind == 13) { $ret 4; }
+    $if (kind == 11 || kind == 13 || kind == 22) { $ret 4; }
     $if (kind == 7) {
         $ret 8 * sm_get(ty_struct(tw), 4);
     }
@@ -8297,7 +8479,7 @@ $fn:"mt_access"(int64 tw) -> int64 {
     $if (kind == 9) { $ret 2; }
     $if (kind == 12) { $ret 3; }
     $if (kind == 10) { $ret 4; }
-    $if (kind == 13) { $ret 5; }
+    $if (kind == 13 || kind == 22) { $ret 5; }
     $if (kind == 11) { $ret 6; }
     $if (kind == 16) { $ret 8; }
     $if (kind == 15) { $ret 0; }
@@ -10297,6 +10479,7 @@ $fn:"mv_pointerish"(int64 a, int64 b) -> int64 {
 # mv_store(dst, node, line) -> 0; typ2.convert: the value of the node stored into the type word dst; fatal type.mismatch at the line.
 $fn:"mv_store"(int64 dst, int64 node, int64 line) -> int64 {
     $var: int64 src <- 0;
+    $if (fl_store(dst, node, line) != 0) { $ret 0; }
     $var: int64 ac <- ac_store(dst, node, line);
     $if (ac != 0) { $ret 0; }
     $var: int64 sc <- sc_store(dst, node, line);
@@ -10332,6 +10515,8 @@ $fn:"mv_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
 $fn:"mv_cast_ok"(int64 dst, int64 src) -> int64 {
     $var: int64 dk <- ty_kind(dst);
     $var: int64 sk <- ty_kind(src);
+    $var: int64 fc <- fl_cast_ok(dst, src);
+    $if (fc != -1) { $ret fc; }
     $var: int64 ac <- ac_cast_ok(dst, src);
     $if (ac != -1) { $ret ac; }
     $var: int64 sc <- sc_cast_ok(dst, src);
@@ -11104,6 +11289,9 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     $if (kind == 148) {
         $ret xi_declassify(kind, line);
     }
+    $if (kind == 185) {
+        $ret fl_primary(kind, line);
+    }
     $if (lv_on(6) == 0) {
         $ret 0;
     }
@@ -11211,7 +11399,7 @@ $fn:"xr_narrow"(int64 kind) -> int64 {
     $if (kind == 4 || kind == 3) {
         $ret 1;
     }
-    $ret kind >= 9 && kind <= 13;
+    $ret (kind >= 9 && kind <= 13) || kind == 22;
 }
 
 # xr_fat_kind(kind) -> 1 for the type kinds that have a length and a pointer: slice and array.
@@ -11552,6 +11740,10 @@ $fn:"xr_primary"(int64 kind, int64 line) -> int64 {
 # conversions part when an operand has a new kind, else the rule of the earlier levels.
 $fn:"xr_binary_type"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 tw <- -1;
+    tw <- fl_binary(op, left, right, line);
+    $if (tw != -1) {
+        $ret tw;
+    }
     $if (xr_mem_on() != 0) {
         tw <- mv_binary(op, left, right, line);
     }
@@ -11564,6 +11756,10 @@ $fn:"xr_binary_type"(int64 op, int64 left, int64 right, int64 line) -> int64 {
 # xr_unary_type(kind, child, line) -> the result type word of a unary operator over the child node, likewise.
 $fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
     $var: int64 tw <- -1;
+    tw <- fl_unary(kind, child, line);
+    $if (tw != -1) {
+        $ret tw;
+    }
     $if (xr_mem_on() != 0) {
         tw <- mv_unary(kind, child, line);
     }
@@ -13032,6 +13228,9 @@ $fn:"xs_infer"(int64 node, int64 line) -> int64 {
     $var: int64 tw <- nd_get(node, 1);
     $if (ty_kind(tw) == 20) {
         dg_fail_id(168, nd_get(node, 2));
+    }
+    $if (ty_kind(tw) == 24) {
+        $ret fl_default(node);
     }
     $if (ty_kind(tw) == 8) {
         $ret 1;
@@ -16537,6 +16736,183 @@ $fn:"xi_declassify"(int64 kind, int64 line) -> int64 {
     tc_expect(87);
     st_set(2816, 1);
     $ret nd_new_full(115, line, nd_get(operand, 1), operand, 0, 0);
+}
+# ---- part: float_types ----
+# PART float_types
+# LEVEL L0
+# OWNER bootstrap-floats
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,expression_parser,expression_extensions,intrinsic_expressions
+# PROVIDES fl_*
+# float_types.vtra : the front end of language level 6 (floating-point numbers): the type names float32 and float64, the flexible type of a
+# floating-point literal, the typing of the operators, the conversion rule of a store, the cast rule, the literal node and the intrinsics
+# sqrt and fabs (spec/level_six_floats.md; contract LADDER_INTERFACES_H.md). Every function starts by testing its feature and answers "not
+# mine" (0, -1 or the unchanged node) when it is off, so a program of the levels below is parsed exactly as before. A float value is held
+# in rax as its bit pattern (float32: the low 32 bits, zero extended); nothing here reads or writes a register.
+
+# fl_builtin(name, len) -> the type kind of the names float32 and float64 when the floats feature is on, else 0.
+$fn:"fl_builtin"(ptr name, int64 len) -> int64 {
+    $if (lv_on_six(44) == 0) { $ret 0; }
+    $if (ty_is(name, len, "float32") != 0) { $ret 22; }
+    $if (ty_is(name, len, "float64") != 0) { $ret 23; }
+    $ret 0;
+}
+
+# fl_is(kind) -> 1 for float32 and float64.
+$fn:"fl_is"(int64 kind) -> int64 {
+    $ret kind == 22 || kind == 23;
+}
+
+# fl_any(kind) -> 1 for float32, float64 and the flexible literal type.
+$fn:"fl_any"(int64 kind) -> int64 {
+    $ret kind == 22 || kind == 23 || kind == 24;
+}
+
+# fl_mismatch(line) -> never returns; the type mismatch message at the line.
+$fn:"fl_mismatch"(int64 line) -> int64 {
+    dg_fail_id(147, line);
+    $ret 0;
+}
+
+# fl_retag(node, kind) -> 0; gives the expression tree of flexible float literals (a literal, a minus, an arithmetic operator over such
+# trees) the concrete kind float32 or float64. Nodes of another type are left alone.
+$fn:"fl_retag"(int64 node, int64 kind) -> int64 {
+    $var: int64 nk <- nd_get(node, 0);
+    $if (ty_kind(nd_get(node, 1)) != 24) { $ret 0; }
+    nd_set(node, 1, kind);
+    $if (nk == 7) {
+        fl_retag(nd_get(node, 3), kind);
+    }
+    $if (nk == 8) {
+        fl_retag(nd_get(node, 3), kind);
+        fl_retag(nd_get(node, 4), kind);
+    }
+    $ret 0;
+}
+
+# fl_default(node) -> the type word float64; the literal tree of a variable without a declared type becomes float64.
+$fn:"fl_default"(int64 node) -> int64 {
+    fl_retag(node, 23);
+    $ret 23;
+}
+
+# fl_store(dst, node, line) -> 1 when the store of the value of the node into the type word dst is a matter of floats (the conversion is then
+# decided here: equal float kinds, or a flexible literal into either float kind; anything else with a float on one side is the type mismatch),
+# else 0 (the rule of the levels below applies).
+$fn:"fl_store"(int64 dst, int64 node, int64 line) -> int64 {
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(nd_get(node, 1));
+    $if (lv_on_six(44) == 0) { $ret 0; }
+    $if (fl_any(dk) == 0 && fl_any(sk) == 0) { $ret 0; }
+    $if (fl_is(dk) != 0 && sk == 24) {
+        fl_retag(node, dk);
+        $ret 1;
+    }
+    $if (fl_is(dk) != 0 && dk == sk) { $ret 1; }
+    fl_mismatch(line);
+    $ret 1;
+}
+
+# fl_cast_ok(dst, src) -> 1 or 0 for  e as T  when a float is on either side (float to float; integer to float and float to integer
+# with the conversion feature), -1 when neither side is a float (the rule of the levels below applies).
+$fn:"fl_cast_ok"(int64 dst, int64 src) -> int64 {
+    $var: int64 dk <- ty_kind(dst);
+    $var: int64 sk <- ty_kind(src);
+    $if (lv_on_six(44) == 0) { $ret -1; }
+    $if (fl_any(dk) == 0 && fl_any(sk) == 0) { $ret -1; }
+    $if (fl_is(dk) != 0 && fl_any(sk) != 0) { $ret 1; }
+    $if (lv_on_six(45) == 0) { $ret 0; }
+    $if (fl_is(dk) != 0) { $ret sz_is_int(sk) != 0 || sk == 8; }
+    $if (fl_any(sk) != 0) { $ret sz_is_int(dk) != 0; }
+    $ret 0;
+}
+
+# fl_binary(op, left, right, line) -> the result type word of the binary operator token kind op over the operand nodes when a float is
+# involved, else -1. + - * / over equal float kinds give that kind, the six comparisons give bool; a flexible literal takes the kind of the
+# other operand (both literals stay flexible). Every other operator is the message float.operator, / over non-floats is float.slash, two
+# different kinds or a float with a non-float is the type mismatch.
+$fn:"fl_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lk <- ty_kind(nd_get(left, 1));
+    $var: int64 rk <- ty_kind(nd_get(right, 1));
+    $if (lv_on_six(44) == 0) { $ret -1; }
+    $if (fl_any(lk) == 0 && fl_any(rk) == 0) {
+        $if (op == 186) { dg_fail_id(245, line); }
+        $ret -1;
+    }
+    $if (fl_any(lk) == 0 || fl_any(rk) == 0) { fl_mismatch(line); }
+    $if (lk == 24 && rk != 24) {
+        fl_retag(left, rk);
+        lk <- rk;
+    }
+    $if (rk == 24 && lk != 24) {
+        fl_retag(right, lk);
+        rk <- lk;
+    }
+    $if (lk != rk) { fl_mismatch(line); }
+    $if (op >= 75 && op <= 80) { $ret 4; }
+    $if (op == 64 || op == 65 || op == 66 || op == 186) { $ret lk; }
+    dg_fail_id(244, line);
+    $ret lk;
+}
+
+# fl_unary(kind, child, line) -> the type word of a unary operator over a float child (minus keeps the type), else -1; ! and ~ are
+# float.operator.
+$fn:"fl_unary"(int64 kind, int64 child, int64 line) -> int64 {
+    $var: int64 ct <- nd_get(child, 1);
+    $if (lv_on_six(44) == 0 || fl_any(ty_kind(ct)) == 0) { $ret -1; }
+    $if (kind == 65) { $ret ct; }
+    dg_fail_id(244, line);
+    $ret ct;
+}
+
+# fl_primary(kind, line) -> the node of the floating-point literal token at the cursor (consumed): a = mantissa, b = decimal exponent; its type
+# is float32 or float64 by the suffix, else the flexible literal type. 0 when the token is no such literal.
+$fn:"fl_primary"(int64 kind, int64 line) -> int64 {
+    $var: int64 word <- 0;
+    $var: int64 code <- 0;
+    $var: int64 tw <- 24;
+    $var: int64 node <- 0;
+    $if (kind != 185) { $ret 0; }
+    word <- tc_value();
+    code <- xe_suffix_code();
+    $if (code == 11) { tw <- 22; }
+    $if (code == 12) { tw <- 23; }
+    node <- nd_new_full(128, line, tw, word & 18014398509481983, (word >&s 54) - 64, 0);
+    tc_next();
+    $ret node;
+}
+
+# fl_math_name(name, len) -> FM_SQRT or FM_FABS for the intrinsic names sqrt and fabs when the math feature is on, else 0.
+$fn:"fl_math_name"(ptr name, int64 len) -> int64 {
+    $if (lv_on_six(44) == 0 || lv_on_six(46) == 0) { $ret 0; }
+    $if (ty_is(name, len, "sqrt") != 0) { $ret 1; }
+    $if (ty_is(name, len, "fabs") != 0) { $ret 2; }
+    $ret 0;
+}
+
+# fl_reserved(name, len) -> 1 when the name is an intrinsic of this level (no function may take it).
+$fn:"fl_reserved"(ptr name, int64 len) -> int64 {
+    $ret fl_math_name(name, len) != 0;
+}
+
+# fl_call(hash, name, len, line) -> the node ND_FMATH of a call of sqrt or fabs with the argument list parsed (the cursor stands on the
+# opening parenthesis); the operand is a float (a flexible literal becomes float64) of the type of the result. 0, with nothing consumed, when the
+# name is none of them.
+$fn:"fl_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 op <- fl_math_name(name, len);
+    $var: int64 args <- 0;
+    $var: int64 kind <- 0;
+    $if (op == 0) { $ret 0; }
+    args <- pe_args();
+    xi_arity_check(1);
+    kind <- ty_kind(nd_get(args, 1));
+    $if (kind == 24) {
+        fl_retag(args, 23);
+        kind <- 23;
+    }
+    $if (fl_is(kind) == 0) {
+        dg_fail_id(248, nd_get(args, 2));
+    }
+    $ret nd_new_full(129, line, kind, args, op, 0);
 }
 # ---- part: bytes ----
 # PART bytes

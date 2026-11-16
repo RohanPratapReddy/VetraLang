@@ -44,7 +44,9 @@ $fn:"ty_builtin"(ptr name, int64 len) -> int64 {
     $if (ty_is(name, len, "bool") != 0) { $ret TY_BOOL; }
     $if (ty_is(name, len, "ptr") != 0) { $ret TY_PTR; }
     $if (ty_is(name, len, "void") != 0) { $ret TY_VOID; }
-    $ret sz_builtin(name, len);
+    $var: int64 sized <- sz_builtin(name, len);
+    $if (sized != 0) { $ret sized; }
+    $ret fl_builtin(name, len);
 }
 
 # ty_is_typename(name, len) -> 1 when the name is one of the six builtin type names (which no struct, buffer or function may take).

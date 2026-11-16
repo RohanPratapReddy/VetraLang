@@ -46,6 +46,9 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
 $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+    $if (c == CH_SLASH && c2 != CH_SLASH && lv_on_six(FT_FLOATS) != 0) {
+        $ret TK_OP_SLASH + 256;
+    }
     $if (c == CH_EQ && c2 == CH_GT && lv_on_two(FT_MATCHES) != 0) {
         $ret TK_OP_FATARROW + 512;
     }
@@ -535,4 +538,148 @@ $fn:"xl_path"(int64 cur) -> int64 {
     }
     lx_put(TK_PATH, 0, cur - st_get(SL_LX_BASE), last - cur);
     $ret last;
+}
+
+# ---- floating-point literals (language level 6, feature floats)
+
+# xl_float_digits(p, mark) -> the cursor after the run of decimal digits at p; the digits are folded into the mantissa state
+# (SL_XL_FMANT, SL_XL_FZERO). A nonzero digit flushes the pending zeros first; a mantissa of 2^53 or more is the range error. mark is 1 for
+# the fraction digits, which also count in SL_XL_FFRAC.
+$fn:"xl_float_digits"(int64 p, int64 mark) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 q <- p;
+    $var: int64 dig <- 0;
+    $var: int64 mant <- st_get(SL_XL_FMANT);
+    $var: int64 zeros <- st_get(SL_XL_FZERO);
+    $while (q < end && load_u8(q) >= CH_0 && load_u8(q) <= CH_9) {
+        dig <- load_u8(q) - CH_0;
+        $if (dig == 0) {
+            zeros <- zeros + 1;
+        } $else {
+            $while (zeros > 0 && mant != 0) {
+                mant <- mant * 10;
+                zeros <- zeros - 1;
+                $if (mant >= FL_MANT_LIMIT) {
+                    dg_fail_id(MSG_FLOAT_LITERAL_RANGE, st_get(SL_LX_TLINE));
+                }
+            }
+            $if (mant == 0) {
+                zeros <- 0;
+            }
+            mant <- mant * 10 + dig;
+            $if (mant >= FL_MANT_LIMIT) {
+                dg_fail_id(MSG_FLOAT_LITERAL_RANGE, st_get(SL_LX_TLINE));
+            }
+        }
+        $if (mark != 0) {
+            st_add(SL_XL_FFRAC, 1);
+        }
+        q <- q + 1;
+    }
+    st_set(SL_XL_FMANT, mant);
+    st_set(SL_XL_FZERO, zeros);
+    $ret q;
+}
+
+# xl_float_shape(cur) -> 1 when the decimal digits at cur are followed by a fraction (a dot and a digit) or by an exponent (e or E, an
+# optional sign and a digit): the shape of a floating-point literal.
+$fn:"xl_float_shape"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 p <- cur;
+    $var: int64 c <- 0;
+    $while (p < end && load_u8(p) >= CH_0 && load_u8(p) <= CH_9) {
+        p <- p + 1;
+    }
+    $if (p + 1 < end && load_u8(p) == CH_DOT && load_u8(p + 1) >= CH_0 && load_u8(p + 1) <= CH_9) {
+        $ret 1;
+    }
+    $if (p < end && (load_u8(p) == CH_SMALL_E || load_u8(p) == CH_BIG_E)) {
+        c <- lx_byte(p + 1);
+        $if (c == CH_PLUS || c == CH_MINUS) {
+            c <- lx_byte(p + 2);
+        }
+        $ret c >= CH_0 && c <= CH_9;
+    }
+    $ret 0;
+}
+
+# xl_float_suffix(p) -> the suffix code of an f32 or f64 suffix that ends exactly at the identifier run that starts at p (SFX_NONE when there is
+# no identifier byte at p, the value -1 when the run is not a suffix).
+$fn:"xl_float_suffix"(int64 p) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $if (p >= end || lx_isid(load_u8(p)) == 0) {
+        $ret SFX_NONE;
+    }
+    $if (load_u8(p) != CH_SMALL_F || p + 2 >= end) {
+        $ret -1;
+    }
+    $if (p + 3 < end && lx_isid(load_u8(p + 3)) != 0) {
+        $ret -1;
+    }
+    $if (load_u8(p + 1) == CH_0 + 3 && load_u8(p + 2) == CH_0 + 2) {
+        $ret SFX_F32;
+    }
+    $if (load_u8(p + 1) == CH_0 + 6 && load_u8(p + 2) == CH_0 + 4) {
+        $ret SFX_F64;
+    }
+    $ret -1;
+}
+
+# xl_float(cur) -> the cursor after the floating-point literal at cur (digits, an optional fraction, an optional exponent, an optional f32 or
+# f64 suffix), the token TK_FLOAT put into the scratch slots with the value word of the literal (FL_EXP_SHIFT), or 0 when the text at cur is no
+# such literal or the feature is off. A literal whose mantissa needs 2^53 or more, or whose decimal exponent is beyond FL_EXP_LIMIT, is
+# the range error; an identifier run after the number that is no suffix is the malformed literal error.
+$fn:"xl_float"(int64 cur) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 tl <- st_get(SL_LX_TLINE);
+    $var: int64 p <- cur;
+    $var: int64 exp <- 0;
+    $var: int64 sign <- 1;
+    $var: int64 num <- 0;
+    $var: int64 code <- 0;
+    $var: int64 mant <- 0;
+    $if (lv_on_six(FT_FLOATS) == 0 || xl_float_shape(cur) == 0) {
+        $ret 0;
+    }
+    st_set(SL_XL_FMANT, 0);
+    st_set(SL_XL_FZERO, 0);
+    st_set(SL_XL_FFRAC, 0);
+    p <- xl_float_digits(p, 0);
+    $if (p + 1 < end && load_u8(p) == CH_DOT && load_u8(p + 1) >= CH_0 && load_u8(p + 1) <= CH_9) {
+        p <- xl_float_digits(p + 1, 1);
+    }
+    $if (p < end && (load_u8(p) == CH_SMALL_E || load_u8(p) == CH_BIG_E)) {
+        p <- p + 1;
+        $if (load_u8(p) == CH_MINUS) {
+            sign <- -1;
+            p <- p + 1;
+        } $else $if (load_u8(p) == CH_PLUS) {
+            p <- p + 1;
+        }
+        $while (p < end && load_u8(p) >= CH_0 && load_u8(p) <= CH_9) {
+            $if (num < 100000) {
+                num <- num * 10 + (load_u8(p) - CH_0);
+            }
+            p <- p + 1;
+        }
+        exp <- sign * num;
+    }
+    code <- xl_float_suffix(p);
+    $if (code < 0) {
+        dg_fail_id(MSG_FLOAT_LITERAL_MALFORMED, tl);
+    }
+    mant <- st_get(SL_XL_FMANT);
+    exp <- exp - st_get(SL_XL_FFRAC) + st_get(SL_XL_FZERO);
+    $if (mant == 0) {
+        exp <- 0;
+    }
+    $if (exp > FL_EXP_LIMIT || exp < 0 - FL_EXP_LIMIT) {
+        dg_fail_id(MSG_FLOAT_LITERAL_RANGE, tl);
+    }
+    $if (code != SFX_NONE) {
+        p <- p + 3;
+        st_set(SL_XL_SFX, code <&s SFX_SHIFT);
+    }
+    lx_put(TK_FLOAT, mant | ((exp + FL_EXP_BIAS) <&s FL_EXP_SHIFT), cur - st_get(SL_LX_BASE), p - cur);
+    $ret p;
 }

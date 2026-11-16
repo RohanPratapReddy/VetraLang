@@ -376,8 +376,13 @@ MSG_PK_BYPASS_FACADE 240
 MSG_PK_RESERVED_NAME 241
 MSG_PK_HEADER_MISMATCH 242
 MSG_PK_NOT_EXPORTED 243
+MSG_FLOAT_OPERATOR 244
+MSG_FLOAT_SLASH 245
+MSG_FLOAT_LITERAL_RANGE 246
+MSG_FLOAT_LITERAL_MALFORMED 247
+MSG_FLOAT_OPERAND 248
 @end
-MSG_COUNT 243
+MSG_COUNT 248
 # ==== section messages end
 
 # ==== section lexer begin
@@ -860,7 +865,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 5                       # highest language level this compiler implements
+LV_MAX 6                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -874,7 +879,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 17592186044414    # feature bits 1 .. 43
+LV_ALL_FEATURES 140737488355326    # feature bits 1 .. 46
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -900,6 +905,9 @@ SL_XL_SFX SL_XL_FIRST + 3      # suffix of the integer literal scanned last, alr
 SL_XL_STRMODE SL_XL_FIRST + 4  # string walker mode: 0 plain, 1 byte string, 2 c string
 SL_XL_CP SL_XL_FIRST + 5       # scratch: code point of the escape or character read last
 SL_XL_LEN SL_XL_FIRST + 6      # scratch: bytes of source consumed by the escape or character read last
+SL_XL_FMANT SL_XL_FIRST + 7      # scratch: the mantissa of the floating-point literal being scanned
+SL_XL_FZERO SL_XL_FIRST + 8      # scratch: the zero digits waiting to be folded into the mantissa
+SL_XL_FFRAC SL_XL_FIRST + 9      # scratch: the number of fraction digits
 @end
 CH_SQUOTE 39
 CH_DOT 46
@@ -1615,3 +1623,45 @@ SL_UN_TAIL SL_UN_FIRST + 15    # scratch: offset of the symbol tail of the path 
 SL_UN_PUBPENDING SL_UN_FIRST + 16 # scratch: 1 after a $pub keyword of the scan
 @end
 # ==== section packages end
+# ==== section floats begin
+# (owner: floats author; the shared values below are written from LADDER_INTERFACES_H.md section 3)
+@group float_token_kinds
+TK_FLOAT 185                   # a floating-point literal: value = mantissa | (decimal exponent + FL_EXP_BIAS) << FL_EXP_SHIFT, suffix code in the flag bits
+TK_OP_SLASH 186                # the true division operator /
+@end
+@group float_suffixes
+SFX_F32 11
+SFX_F64 12
+@end
+@group float_types
+TY_FLOAT32 22                  # a 32 bit float is held in rax as its bit pattern, zero extended
+TY_FLOAT64 23                  # a 64 bit float is held in rax as its bit pattern
+TY_FLIT 24                     # the flexible type of a floating-point literal without suffix
+@end
+@group float_features
+FT_FLOATS 44
+FT_FLOATCONV 45
+FT_FLOATMATH 46
+@end
+@group float_node_kinds
+ND_FLOAT 128                   # a = mantissa, b = decimal exponent, type = TY_FLIT, TY_FLOAT32 or TY_FLOAT64
+ND_FMATH 129                   # a = operand, b = operation (FM_*)
+@end
+ND_FLOAT_FIRST 128             # first node kind handled by the float walker
+ND_FLOAT_END 144               # one past the last
+@group float_math_operations
+FM_SQRT 1
+FM_FABS 2
+@end
+# ---- limits and the packing of the literal value word
+FL_EXP_SHIFT 54
+FL_EXP_BIAS 64
+FL_MANT_MASK 18014398509481983 # 2^54 - 1
+FL_MANT_LIMIT 9007199254740992 # 2^53: the largest mantissa that is exact in a 64 bit float
+FL_EXP_LIMIT 22                # the largest decimal exponent whose power of ten is exact in a 64 bit float
+FL_F32_MANT_LIMIT 16777216     # 2^24
+FL_F32_EXP_LIMIT 10
+FL_POW_STEP 18                 # the largest power of ten that is an integer register value
+CH_SMALL_E 101
+CH_BIG_E 69
+# ==== section floats end
