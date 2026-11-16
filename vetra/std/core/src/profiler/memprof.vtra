@@ -1,0 +1,170 @@
+$lang: 1;
+# profiler/memprof.vtra : the allocation profiler wrapper over the mem allocators (std-profiler-library 11C, std-profiling-and-inspection-library section 7).
+# AllocProf_wrap builds an Allocator whose four operations forward to an inner Allocator and record the call: totals, live bytes, the peak, per site statistics (the current site is set
+# with prof_alloc_site, standing for the traceback of a real tracer) and a table of live blocks used for leak and peak attribution.
+#   AllocProf { inner (&Allocator), sites (&[AllocSite]), nsites, live (&[LiveBlock]), nlive, site (current), allocs, frees, failed, bytes_live, bytes_peak, peak_site_bytes[] via the site table }
+#   AllocSite { name (str), allocs, frees, bytes, live_bytes, peak_bytes }, LiveBlock { ptr, size, site }
+#   prof_alloc_new(&AllocProf, &Allocator inner, sites, live), prof_alloc_site(&AllocProf, str name), AllocProf_as_allocator(&AllocProf, &Allocator out)
+#   prof_alloc_leaks(&AllocProf) -> number of live blocks, prof_alloc_leak_bytes(&AllocProf) -> their bytes, prof_alloc_assert_no_leaks(&AllocProf) -> 0 or ERR_PROF_LEAK_ASSERTION_FAILED
+#   prof_alloc_report(&AllocProf, &DebugTx) one line per site "name allocs frees live peak" in registration order
+$import: $stdlib::mem::interface;
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./spans;
+
+$struct:AllocSite {
+    str name;
+    uint64 allocs;
+    uint64 frees;
+    uint64 bytes;
+    uint64 live_bytes;
+    uint64 peak_bytes;
+}
+
+$struct:LiveBlock {
+    &uint8 ptr;
+    uint64 size;
+    uint64 site;
+}
+
+$struct:AllocProf {
+    &Allocator inner;
+    &[AllocSite] sites;
+    uint64 nsites;
+    &[LiveBlock] live;
+    uint64 nlive;
+    uint64 site;
+    uint64 allocs;
+    uint64 frees;
+    uint64 failed;
+    uint64 bytes_live;
+    uint64 bytes_peak;
+}
+
+$fn:"prof_alloc_site"(&AllocProf p, str name) {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: bool same <- false;
+    $while (i < p.nsites) {
+        same <- p.sites[i].name.len == name.len;
+        j <- 0;
+        $while (same && j < name.len) { $if (p.sites[i].name[j] != name[j]) { same <- false; } j += 1; }
+        $if (same) { p.site <- i; $ret; }
+        i += 1;
+    }
+    $if (p.nsites >= p.sites.len) { $ret; }
+    p.sites[p.nsites].name <- name;
+    p.sites[p.nsites].allocs <- 0;
+    p.sites[p.nsites].frees <- 0;
+    p.sites[p.nsites].bytes <- 0;
+    p.sites[p.nsites].live_bytes <- 0;
+    p.sites[p.nsites].peak_bytes <- 0;
+    p.site <- p.nsites;
+    p.nsites += 1;
+    $ret;
+}
+
+$fn:"prof_alloc_new"(&AllocProf p, &Allocator inner, &[AllocSite] sites, &[LiveBlock] live) {
+    p.inner <- inner;
+    p.sites <- sites;
+    p.nsites <- 0;
+    p.live <- live;
+    p.nlive <- 0;
+    p.allocs <- 0;
+    p.frees <- 0;
+    p.failed <- 0;
+    p.bytes_live <- 0;
+    p.bytes_peak <- 0;
+    prof_alloc_site(p, "unattributed");
+    $ret;
+}
+
+$fn:"prof_alloc_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $var: &AllocProf p <- state as &AllocProf;
+    $var: int64 st <- Allocator_allocate(p.inner, size, align, out);
+    $if (st != 0) { p.failed += 1; $ret st; }
+    p.allocs += 1;
+    p.bytes_live += size;
+    $if (p.bytes_live > p.bytes_peak) { p.bytes_peak <- p.bytes_live; }
+    p.sites[p.site].allocs += 1;
+    p.sites[p.site].bytes += size;
+    p.sites[p.site].live_bytes += size;
+    $if (p.sites[p.site].live_bytes > p.sites[p.site].peak_bytes) { p.sites[p.site].peak_bytes <- p.sites[p.site].live_bytes; }
+    $if (p.nlive < p.live.len) {
+        p.live[p.nlive].ptr <- *out;
+        p.live[p.nlive].size <- size;
+        p.live[p.nlive].site <- p.site;
+        p.nlive += 1;
+    }
+    $ret 0;
+}
+
+$fn:"prof_alloc_vt_deallocate"(&uint8 state, &uint8 ptr, uint64 size, uint64 align) -> int64 {
+    $var: &AllocProf p <- state as &AllocProf;
+    $var: uint64 i <- 0;
+    $var: int64 st <- Allocator_deallocate(p.inner, ptr, size, align);
+    $if (st != 0) { $ret st; }
+    p.frees += 1;
+    $while (i < p.nlive) {
+        $if (p.live[i].ptr == ptr) {
+            p.bytes_live -= p.live[i].size;
+            p.sites[p.live[i].site].frees += 1;
+            p.sites[p.live[i].site].live_bytes -= p.live[i].size;
+            p.live[i] <- p.live[p.nlive - 1];
+            p.nlive -= 1;
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"prof_alloc_vt_owns"(&uint8 state, &uint8 ptr) -> bool {
+    $ret Allocator_owns((state as &AllocProf).inner, ptr);
+}
+
+$fn:"prof_alloc_vt_stats"(&uint8 state, &AllocStats out) {
+    Allocator_stats((state as &AllocProf).inner, out);
+    $ret;
+}
+
+$fn:"AllocProf_as_allocator"(&AllocProf p, &Allocator out) {
+    out.state <- p as &uint8;
+    out.allocate <- &prof_alloc_vt_allocate;
+    out.deallocate <- &prof_alloc_vt_deallocate;
+    out.owns <- &prof_alloc_vt_owns;
+    out.stats <- &prof_alloc_vt_stats;
+    out.kind <- p.inner.kind;
+    $ret;
+}
+
+$fn:"prof_alloc_leaks"(&AllocProf p) -> uint64 {
+    $ret p.nlive;
+}
+
+$fn:"prof_alloc_leak_bytes"(&AllocProf p) -> uint64 {
+    $ret p.bytes_live;
+}
+
+$fn:"prof_alloc_assert_no_leaks"(&AllocProf p) -> int64 {
+    $if (p.nlive > 0) { $ret PROF_E_LEAK; }
+    $ret PROF_OK;
+}
+
+$fn:"prof_alloc_report"(&AllocProf p, &DebugTx o) {
+    $var: uint64 i <- 0;
+    $while (i < p.nsites) {
+        debug_tx_text(o, p.sites[i].name);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.sites[i].allocs);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.sites[i].frees);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.sites[i].live_bytes);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.sites[i].peak_bytes);
+        debug_tx_nl(o);
+        i += 1;
+    }
+    $ret;
+}

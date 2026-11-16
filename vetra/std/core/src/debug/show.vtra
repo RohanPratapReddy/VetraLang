@@ -1,0 +1,125 @@
+$lang: 1;
+# debug/show.vtra : the `show` expression printer (std-debug-library section 4.1) as functions over a text writer, plus the debug assertion helpers (section 10.1).
+# The compiler has no span table intrinsic yet, so the caller passes the source text of the expression, the file and the line; the output format is the documented one:
+#   [file:line] <expression text> = <value>
+#   DbgConfig { enabled, include_location, include_function }, debug_show_config(&DbgConfig)  (defaults: enabled, location on)
+#   debug_expr_normalize(str src, &DebugTx out)   collapses every run of whitespace to one space and trims both ends (rule S1)
+#   debug_show_head(&DebugTx, &DbgConfig, str file, uint64 line, str expr), debug_show_int / debug_show_uint / debug_show_bool / debug_show_text(tx, cfg, file, line, expr, value) -> value
+#   debug_show_here(tx, cfg, file, line, str function), debug_show_redacted(tx, cfg, &Redactor, file, line, expr, name, type_path, text) goes through the redactor first
+#   debug_assert_true(tx, cond, str message) -> status, debug_assert_eq_int(tx, str expr, int64 left, int64 right) -> status (14587 style failures are not raised: the status is 1)
+$import: ./errors;
+$import: ./textout;
+$import: ./redact;
+
+$struct:DbgConfig {
+    bool enabled;
+    bool include_location;
+    bool include_function;
+}
+
+$fn:"debug_show_config"(&DbgConfig c) {
+    c.enabled <- true;
+    c.include_location <- true;
+    c.include_function <- false;
+    $ret;
+}
+
+$fn:"debug_expr_normalize"(str src, &DebugTx out) {
+    $var: uint64 i <- 0;
+    $var: bool gap <- false;
+    $var: bool any <- false;
+    $var: uint64 c <- 0;
+    $while (i < src.len) {
+        c <- src[i] as uint64;
+        i += 1;
+        $if (c == 32 || c == 9 || c == 10 || c == 13) { gap <- true; $continue; }
+        $if (gap && any) { debug_tx_byte(out, 32); }
+        gap <- false;
+        any <- true;
+        debug_tx_byte(out, c);
+    }
+    $ret;
+}
+
+$fn:"debug_show_head"(&DebugTx o, &DbgConfig c, str file, uint64 line, str expr) {
+    $if (c.include_location) {
+        debug_tx_byte(o, '[');
+        debug_tx_text(o, file);
+        debug_tx_byte(o, ':');
+        debug_tx_uint(o, line);
+        debug_tx_text(o, "] ");
+    }
+    debug_expr_normalize(expr, o);
+    debug_tx_text(o, " = ");
+    $ret;
+}
+
+$fn:"debug_show_int"(&DebugTx o, &DbgConfig c, str file, uint64 line, str expr, int64 v) -> int64 {
+    $if (c.enabled) { debug_show_head(o, c, file, line, expr); debug_tx_int(o, v); debug_tx_nl(o); }
+    $ret v;
+}
+
+$fn:"debug_show_uint"(&DebugTx o, &DbgConfig c, str file, uint64 line, str expr, uint64 v) -> uint64 {
+    $if (c.enabled) { debug_show_head(o, c, file, line, expr); debug_tx_uint(o, v); debug_tx_nl(o); }
+    $ret v;
+}
+
+$fn:"debug_show_bool"(&DebugTx o, &DbgConfig c, str file, uint64 line, str expr, bool v) -> bool {
+    $if (c.enabled) {
+        debug_show_head(o, c, file, line, expr);
+        $if (v) { debug_tx_text(o, "true"); } $else { debug_tx_text(o, "false"); }
+        debug_tx_nl(o);
+    }
+    $ret v;
+}
+
+$fn:"debug_show_text"(&DebugTx o, &DbgConfig c, str file, uint64 line, str expr, str v) -> str {
+    $if (c.enabled) {
+        debug_show_head(o, c, file, line, expr);
+        debug_tx_json_text(o, v);
+        debug_tx_nl(o);
+    }
+    $ret v;
+}
+
+$fn:"debug_show_here"(&DebugTx o, &DbgConfig c, str file, uint64 line, str function) {
+    $if (!c.enabled) { $ret; }
+    $if (c.include_location) {
+        debug_tx_byte(o, '[');
+        debug_tx_text(o, file);
+        debug_tx_byte(o, ':');
+        debug_tx_uint(o, line);
+        debug_tx_text(o, "] ");
+    }
+    debug_tx_text(o, function);
+    debug_tx_nl(o);
+    $ret;
+}
+
+$fn:"debug_show_redacted"(&DebugTx o, &DbgConfig c, &Redactor r, str file, uint64 line, str expr, str name, str type_path, str text) {
+    $if (!c.enabled) { $ret; }
+    debug_show_head(o, c, file, line, expr);
+    debug_redact_value(r, o, name, type_path, text);
+    debug_tx_nl(o);
+    $ret;
+}
+
+$fn:"debug_assert_true"(&DebugTx o, bool cond, str message) -> int64 {
+    $if (cond) { $ret 0; }
+    debug_tx_text(o, "assertion failed: ");
+    debug_tx_text(o, message);
+    debug_tx_nl(o);
+    $ret 1;
+}
+
+$fn:"debug_assert_eq_int"(&DebugTx o, str expr, int64 left, int64 right) -> int64 {
+    $if (left == right) { $ret 0; }
+    debug_tx_text(o, "assertion failed: ");
+    debug_tx_text(o, expr);
+    debug_tx_text(o, "\n  left: ");
+    debug_tx_int(o, left);
+    debug_tx_text(o, "\n right: ");
+    debug_tx_int(o, right);
+    debug_tx_nl(o);
+    $ret 1;
+}

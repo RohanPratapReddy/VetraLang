@@ -1,0 +1,60 @@
+$lang: 3;
+# fixtures : scope rule, cycle detection, setup failure as outcome Error, module scope built once, lifecycle table.
+$import: $sup::chk;
+$import: $stdlib::profiler;
+$import: $stdlib::testing;
+$buf[uint8:1024] ar;
+$buf[uint8:512] mb;
+$static: uint64 ups <- 0;
+$fn:"t_ok"(&TestCtx c) -> int64 { $ret 0; }
+$fn:"fx_up"(&TestCtx c, &int64 v) -> int64 { ups += 1; *v <- 1; $ret 0; }
+$fn:"fx_bad"(&TestCtx c, &int64 v) -> int64 { $ret 1; }
+$fn:"fx_down"(&TestCtx c, int64 v) -> int64 { $ret 0; }
+$fn:"main"() -> int64 {
+    $var: TestRegistry r;
+    $var: Arr[TestItem:8] items;
+    $var: Arr[str:2] tags;
+    $var: Arr[Fixture:6] fx;
+    $var: Arr[int64:6] vals;
+    $var: Arr[TestResult:8] res;
+    $var: Arr[uint64:8] order;
+    $var: TestRunner t;
+    $var: ProfClock clk;
+    $var: ScriptClock sc;
+    $var: TestCtx cx;
+    $var: DebugTx o;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    chk_begin();
+    chk_group("fixtures");
+    testing_registry_new(&r, items[0:8], ar[0:1024], tags[0:2]);
+    prof_clock_script(&clk, &sc, 0, 1);
+    testing_runner_new(&t, &r, fx[0:6], vals[0:6], res[0:8], order[0:8], mb[0:512], &clk, 1);
+    debug_tx_init(&o, mb[0:512]);
+    testing_ctx_new(&cx, &o, 1);
+    testing_fixture_add(&t, "test", SCOPE_TEST, TESTING_NO_FIXTURE, &fx_up, &fx_down, &a);
+    testing_fixture_add(&t, "session", SCOPE_SESSION, a, &fx_up, &fx_down, &s);
+    chk_i("scope", testing_fixture_build(&t, &cx, s, SCOPE_TEST), 14551);
+    testing_fixture_add(&t, "mod", SCOPE_MODULE, TESTING_NO_FIXTURE, &fx_up, &fx_down, &b);
+    t.fixtures[b].dep <- b;
+    chk_i("cycle", testing_fixture_build(&t, &cx, b, SCOPE_TEST), 14550);
+    t.fixtures[b].dep <- TESTING_NO_FIXTURE;
+    t.fixtures[b].state <- FX_UNBUILT;
+    testing_fixture_add(&t, "bad", SCOPE_TEST, TESTING_NO_FIXTURE, &fx_bad, &fx_down, &i);
+    testing_register(&r, "m", "needs_bad", KIND_TEST, &t_ok, &a);
+    testing_item_needs(&r, a, i);
+    testing_register(&r, "m", "mod1", KIND_TEST, &t_ok, &a);
+    testing_item_needs(&r, a, b);
+    testing_register(&r, "m", "mod2", KIND_TEST, &t_ok, &a);
+    testing_item_needs(&r, a, b);
+    testing_schedule(&t, "", SHUFFLE_NONE, 0, 1);
+    testing_run(&t);
+    chk_u("setup failed is error", testing_result_outcome(&t, 0), OUT_ERROR);
+    chk_u("body ran", testing_result_outcome(&t, 1), OUT_PASSED);
+    chk_u("module fixture built once", ups, 1);
+    chk_u("lifecycle", testing_state_next(ST_RUNNING, EV_BODY_DONE), ST_TEARING_DOWN);
+    chk_u("lifecycle invalid", testing_state_next(ST_REPORTED, EV_SELECT), ST_INVALID);
+    $ret chk_end();
+}

@@ -1,0 +1,81 @@
+$lang: 1;
+# trace_replay : known answer cases of the ring sink, filters, the session machine, the crash actions and the replay log.
+$import: $sup::chk;
+$import: $stdlib::debug;
+$buf[uint8:256] out;
+$buf[uint8:64] data;
+$buf[uint8:16] got;
+$fn:"same"(&[uint8] g, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (g.len != want.len) { $ret false; }
+    $while (i < g.len) { $if (g[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: TraceRing ring;
+    $var: Arr[TraceEvent:3] store;
+    $var: TraceEvent e;
+    $var: TraceFilter f;
+    $var: TraceSession s;
+    $var: DebugTx t;
+    $var: ReplayLog log;
+    $var: Arr[ReplayEntry:8] ents;
+    $var: CrashPolicy cp;
+    $var: CrashRecord cr;
+    $var: Arr[uint8:8] acts;
+    $var: uint64 n <- 0;
+    chk_begin();
+    chk_group("ring");
+    debug_ring_init(&ring, store[0:3], TRACE_DROP_OLD);
+    debug_ring_push(&ring, TRACE_KIND_LOG, 1, "a", 1, 0);
+    debug_ring_push(&ring, TRACE_KIND_LOG, 1, "b", 2, 0);
+    debug_ring_push(&ring, TRACE_KIND_LOG, 1, "c", 3, 0);
+    debug_ring_push(&ring, TRACE_KIND_LOG, 1, "d", 4, 0);
+    chk_u("count", ring.count, 3);
+    chk_u("dropped", ring.dropped, 1);
+    debug_ring_get(&ring, 0, &e);
+    chk_u("oldest", e.seq, 1);
+    debug_tx_init(&t, out[0:256]);
+    debug_ring_render(&ring, &t);
+    chk_true("render", same(debug_tx_view(&t), "1 L1 b 2 0\n2 L1 c 3 0\n3 L1 d 4 0\n"));
+    debug_ring_init(&ring, store[0:3], TRACE_DROP_NEW);
+    debug_ring_push(&ring, 1, 0, "x", 0, 0);
+    debug_ring_push(&ring, 1, 0, "x", 0, 0);
+    debug_ring_push(&ring, 1, 0, "x", 0, 0);
+    chk_i("full", debug_ring_push(&ring, 1, 0, "x", 0, 0), 14574);
+    chk_group("filter");
+    chk_i("parse", debug_filter_parse("level>=2 tag=net*", &f), 0);
+    e.level <- 3; e.kind <- TRACE_KIND_LOG; e.tag <- "net.io";
+    chk_true("match", debug_filter_match(&f, &e));
+    e.tag <- "disk";
+    chk_true("tag miss", !debug_filter_match(&f, &e));
+    chk_i("syntax", debug_filter_parse("bogus=1", &f), 14571);
+    chk_group("session");
+    debug_session_new(&s);
+    chk_i("flushed early", debug_session_step(&s, SES_FLUSHED), 1);
+    debug_session_step(&s, SES_ARM);
+    debug_session_step(&s, SES_FIRST_EVENT);
+    debug_session_step(&s, SES_PAUSE);
+    debug_session_step(&s, SES_RESUME);
+    debug_session_step(&s, SES_END);
+    debug_session_step(&s, SES_FLUSHED);
+    chk_u("closed", s.state, SES_CLOSED);
+    chk_u("probes", s.probes, 0);
+    chk_group("crash");
+    debug_crash_policy(&cp);
+    cp.actions[1] <- CRASH_PAUSE as uint8;
+    cr.interactive <- false;
+    chk_u("actions", debug_crash_actions(&cp, &cr, acts[0:8]), 2);
+    debug_tx_init(&t, out[0:256]);
+    debug_dump_name("app", 1700000000, 255, &t);
+    chk_true("name", same(debug_tx_view(&t), "app-1700000000-00000000000000ff.vdump"));
+    chk_group("replay");
+    debug_replay_init(&log, ents[0:8], data[0:64]);
+    debug_replay_record_nondet(&log, "clock", "ab");
+    debug_replay_record_nondet(&log, "rng", "xyz");
+    chk_i("start", debug_replay_start(&log), 0);
+    chk_i("first", debug_replay_next_nondet(&log, "clock", got[0:16], &n), 0);
+    chk_u("len", n, 2);
+    chk_i("diverged", debug_replay_next_nondet(&log, "clock", got[0:16], &n), 14599);
+    $ret chk_end();
+}

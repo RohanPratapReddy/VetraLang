@@ -1,0 +1,151 @@
+$lang: 1;
+# profiler/sampler.vtra : the sampler data model (std-profiler-library section 11C; std-profiling-and-inspection-library sections 2, 8): interned frames, stacks, weighted samples, folding.
+# A sampler itself (a signal or timer that captures stacks) is the runtime's; this part is what a captured stack is stored and aggregated as. All storage is the caller's.
+#   SampleSet { names (&[uint8]), nbytes, frames (&[ProfFrame]), nframes, pool (&[uint64]), npool, samples (&[ProfSample]), nsamples, rep (&[uint64]), agg (&[uint64]), total_weight }
+#   ProfFrame { off, len }, ProfSample { first, depth, weight, ts }; prof_ss_new(&ss, names, frames, pool, samples, rep, agg)
+#   prof_frame_intern(&ss, str name) -> frame id or PROF_NIL (full), prof_frame_name(&ss, id, &ProfNameRef) via the off and len fields, prof_sample_add(&ss, &[uint64] frames_root_first, weight, ts) -> status
+#   prof_ss_fold(&ss) -> number of distinct stacks; afterwards rep[k] is the sample that represents distinct stack k and agg[k] its summed weight, the stacks ordered by the text of their
+#   folded form ("a;b;c", frames compared byte by byte, the shorter prefix first), which is the order every exporter prints
+$import: ./errors;
+$import: ./spans;
+
+$struct:ProfFrame {
+    uint64 off;
+    uint64 len;
+}
+
+$struct:ProfSample {
+    uint64 first;
+    uint64 depth;
+    uint64 weight;
+    uint64 ts;
+}
+
+$struct:SampleSet {
+    &[uint8] names;
+    uint64 nbytes;
+    &[ProfFrame] frames;
+    uint64 nframes;
+    &[uint64] pool;
+    uint64 npool;
+    &[ProfSample] samples;
+    uint64 nsamples;
+    &[uint64] rep;
+    &[uint64] agg;
+    uint64 total_weight;
+}
+
+$fn:"prof_ss_new"(&SampleSet s, &[uint8] names, &[ProfFrame] frames, &[uint64] pool, &[ProfSample] samples, &[uint64] rep, &[uint64] agg) {
+    s.names <- names;
+    s.nbytes <- 0;
+    s.frames <- frames;
+    s.nframes <- 0;
+    s.pool <- pool;
+    s.npool <- 0;
+    s.samples <- samples;
+    s.nsamples <- 0;
+    s.rep <- rep;
+    s.agg <- agg;
+    s.total_weight <- 0;
+    $ret;
+}
+
+$fn:"prof_frame_intern"(&SampleSet s, str name) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: bool same <- false;
+    $while (i < s.nframes) {
+        $if (s.frames[i].len == name.len) {
+            same <- true;
+            j <- 0;
+            $while (j < name.len) { $if (s.names[s.frames[i].off + j] != name[j]) { same <- false; $break; } j += 1; }
+            $if (same) { $ret i; }
+        }
+        i += 1;
+    }
+    $if (s.nframes >= s.frames.len || s.nbytes + name.len > s.names.len) { $ret PROF_NIL; }
+    j <- 0;
+    $while (j < name.len) { s.names[s.nbytes + j] <- name[j]; j += 1; }
+    s.frames[s.nframes].off <- s.nbytes;
+    s.frames[s.nframes].len <- name.len;
+    s.nbytes += name.len;
+    s.nframes += 1;
+    $ret s.nframes - 1;
+}
+
+$fn:"prof_sample_add"(&SampleSet s, &[uint64] stack, uint64 weight, uint64 ts) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.nsamples >= s.samples.len || s.npool + stack.len > s.pool.len || stack.len == 0) { $ret PROF_E_EXPORT; }
+    $while (i < stack.len) { s.pool[s.npool + i] <- stack[i]; i += 1; }
+    s.samples[s.nsamples].first <- s.npool;
+    s.samples[s.nsamples].depth <- stack.len;
+    s.samples[s.nsamples].weight <- weight;
+    s.samples[s.nsamples].ts <- ts;
+    s.npool += stack.len;
+    s.nsamples += 1;
+    s.total_weight += weight;
+    $ret PROF_OK;
+}
+
+# compare the frame text of two frames: -1, 0, 1
+$fn:"prof_frame_cmp"(&SampleSet s, uint64 a, uint64 b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 la <- s.frames[a].len;
+    $var: uint64 lb <- s.frames[b].len;
+    $while (i < la && i < lb) {
+        $if (s.names[s.frames[a].off + i] < s.names[s.frames[b].off + i]) { $ret 0 - 1; }
+        $if (s.names[s.frames[a].off + i] > s.names[s.frames[b].off + i]) { $ret 1; }
+        i += 1;
+    }
+    $if (la < lb) { $ret 0 - 1; }
+    $if (la > lb) { $ret 1; }
+    $ret 0;
+}
+
+# compare two stacks frame by frame (the ';' that joins frames sorts below every printable name byte, so the shorter prefix is first)
+$fn:"prof_stack_cmp"(&SampleSet s, uint64 x, uint64 y) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 c <- 0;
+    $var: uint64 dx <- s.samples[x].depth;
+    $var: uint64 dy <- s.samples[y].depth;
+    $while (i < dx && i < dy) {
+        c <- prof_frame_cmp(s, s.pool[s.samples[x].first + i], s.pool[s.samples[y].first + i]);
+        $if (c != 0) { $ret c; }
+        i += 1;
+    }
+    $if (dx < dy) { $ret 0 - 1; }
+    $if (dx > dy) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"prof_ss_fold"(&SampleSet s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: bool found <- false;
+    # group identical stacks
+    $while (i < s.nsamples) {
+        found <- false;
+        k <- 0;
+        $while (k < n) {
+            $if (prof_stack_cmp(s, s.rep[k], i) == 0) { s.agg[k] += s.samples[i].weight; found <- true; $break; }
+            k += 1;
+        }
+        $if (!found) { s.rep[n] <- i; s.agg[n] <- s.samples[i].weight; n += 1; }
+        i += 1;
+    }
+    # insertion sort by stack text
+    i <- 1;
+    $while (i < n) {
+        j <- i;
+        $while (j > 0 && prof_stack_cmp(s, s.rep[j - 1], s.rep[j]) > 0) {
+            t <- s.rep[j - 1]; s.rep[j - 1] <- s.rep[j]; s.rep[j] <- t;
+            t <- s.agg[j - 1]; s.agg[j - 1] <- s.agg[j]; s.agg[j] <- t;
+            j -= 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}

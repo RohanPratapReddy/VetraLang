@@ -1,0 +1,155 @@
+$lang: 1;
+# profiler/spans.vtra : spans, counters and the session lifecycle (std-profiler-library sections 3, 8 (session machine), 11C).
+#   ProfSession { clock (&ProfClock), spans (&[ProfSpan]), counters (&[ProfCounter]), nspans, ncounters, stack[64], depth, state, dropped }
+#   states PROF_IDLE, PROF_RUNNING, PROF_PAUSED, PROF_STOPPED; prof_session_new(&s, &ProfClock, spans, counters), prof_start(&s) -> status (a second start is ERR_PROF_SESSION_ALREADY_ACTIVE), prof_pause, prof_resume, prof_stop(&s) (closes the open spans at the stop time)
+#   prof_begin(&s, str name) -> span index or PROF_NIL (paused, stopped or table full: counted in `dropped`), prof_end(&s) -> duration ns of the span that closed (0 when none)
+#   ProfSpan { name, parent, start_ns, end_ns, child_ns, depth }, prof_span_total(&s, i), prof_span_self(&s, i) (total minus children), prof_counter_add(&s, name, delta) -> value, prof_counter_get(&s, name) -> value
+$import: ./errors;
+$import: ./clock;
+
+$const: uint64 PROF_NIL <- 0xFFFFFFFF;
+$const: uint64 PROF_IDLE <- 0;
+$const: uint64 PROF_RUNNING <- 1;
+$const: uint64 PROF_PAUSED <- 2;
+$const: uint64 PROF_STOPPED <- 3;
+$const: uint64 PROF_MAX_DEPTH <- 64;
+
+$struct:ProfSpan {
+    str name;
+    uint64 parent;
+    uint64 start_ns;
+    uint64 end_ns;
+    uint64 child_ns;
+    uint64 depth;
+}
+
+$struct:ProfCounter {
+    str name;
+    uint64 value;
+}
+
+$struct:ProfSession {
+    &ProfClock clock;
+    &[ProfSpan] spans;
+    &[ProfCounter] counters;
+    uint64 nspans;
+    uint64 ncounters;
+    Arr[uint64:64] stack;
+    uint64 depth;
+    uint64 state;
+    uint64 dropped;
+}
+
+$fn:"prof_session_new"(&ProfSession s, &ProfClock clock, &[ProfSpan] spans, &[ProfCounter] counters) {
+    s.clock <- clock;
+    s.spans <- spans;
+    s.counters <- counters;
+    s.nspans <- 0;
+    s.ncounters <- 0;
+    s.depth <- 0;
+    s.state <- PROF_IDLE;
+    s.dropped <- 0;
+    $ret;
+}
+
+$fn:"prof_start"(&ProfSession s) -> int64 {
+    $if (s.state == PROF_RUNNING || s.state == PROF_PAUSED) { $ret PROF_E_SESSION_ACTIVE; }
+    s.nspans <- 0;
+    s.ncounters <- 0;
+    s.depth <- 0;
+    s.dropped <- 0;
+    s.state <- PROF_RUNNING;
+    $ret PROF_OK;
+}
+
+$fn:"prof_pause"(&ProfSession s) -> int64 {
+    $if (s.state != PROF_RUNNING) { $ret PROF_E_EXPORT; }
+    s.state <- PROF_PAUSED;
+    $ret PROF_OK;
+}
+
+$fn:"prof_resume"(&ProfSession s) -> int64 {
+    $if (s.state != PROF_PAUSED) { $ret PROF_E_EXPORT; }
+    s.state <- PROF_RUNNING;
+    $ret PROF_OK;
+}
+
+$fn:"prof_end"(&ProfSession s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 now <- 0;
+    $var: uint64 dur <- 0;
+    $if (s.depth == 0) { $ret 0; }
+    s.depth -= 1;
+    i <- s.stack[s.depth];
+    now <- prof_now(s.clock);
+    s.spans[i].end_ns <- now;
+    dur <- now - s.spans[i].start_ns;
+    $if (s.spans[i].parent != PROF_NIL) { s.spans[s.spans[i].parent].child_ns += dur; }
+    $ret dur;
+}
+
+$fn:"prof_begin"(&ProfSession s, str name) -> uint64 {
+    $var: uint64 i <- s.nspans;
+    $if (s.state != PROF_RUNNING || i >= s.spans.len || s.depth >= PROF_MAX_DEPTH) { s.dropped += 1; $ret PROF_NIL; }
+    s.spans[i].name <- name;
+    s.spans[i].parent <- PROF_NIL;
+    $if (s.depth > 0) { s.spans[i].parent <- s.stack[s.depth - 1]; }
+    s.spans[i].start_ns <- prof_now(s.clock);
+    s.spans[i].end_ns <- 0;
+    s.spans[i].child_ns <- 0;
+    s.spans[i].depth <- s.depth;
+    s.stack[s.depth] <- i;
+    s.depth += 1;
+    s.nspans += 1;
+    $ret i;
+}
+
+$fn:"prof_stop"(&ProfSession s) -> int64 {
+    $if (s.state != PROF_RUNNING && s.state != PROF_PAUSED) { $ret PROF_E_EXPORT; }
+    $while (s.depth > 0) { prof_end(s); }
+    s.state <- PROF_STOPPED;
+    $ret PROF_OK;
+}
+
+$fn:"prof_span_total"(&ProfSession s, uint64 i) -> uint64 {
+    $ret s.spans[i].end_ns - s.spans[i].start_ns;
+}
+
+$fn:"prof_span_self"(&ProfSession s, uint64 i) -> uint64 {
+    $ret prof_span_total(s, i) - s.spans[i].child_ns;
+}
+
+$fn:"prof_counter_find"(&ProfSession s, str name) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: bool same <- false;
+    $while (i < s.ncounters) {
+        $if (s.counters[i].name.len == name.len) {
+            same <- true;
+            j <- 0;
+            $while (j < name.len) { $if (s.counters[i].name[j] != name[j]) { same <- false; $break; } j += 1; }
+            $if (same) { $ret i; }
+        }
+        i += 1;
+    }
+    $ret PROF_NIL;
+}
+
+$fn:"prof_counter_add"(&ProfSession s, str name, uint64 delta) -> uint64 {
+    $var: uint64 i <- prof_counter_find(s, name);
+    $if (i == PROF_NIL) {
+        $if (s.ncounters >= s.counters.len) { s.dropped += 1; $ret 0; }
+        i <- s.ncounters;
+        s.counters[i].name <- name;
+        s.counters[i].value <- 0;
+        s.ncounters += 1;
+    }
+    s.counters[i].value += delta;
+    $ret s.counters[i].value;
+}
+
+$fn:"prof_counter_get"(&ProfSession s, str name) -> uint64 {
+    $var: uint64 i <- prof_counter_find(s, name);
+    $if (i == PROF_NIL) { $ret 0; }
+    $ret s.counters[i].value;
+}

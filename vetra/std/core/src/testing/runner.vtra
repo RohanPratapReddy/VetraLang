@@ -1,0 +1,360 @@
+$lang: 1;
+# testing/runner.vtra : fixtures with scopes and teardown, the deterministic schedule, the serial runner with the item lifecycle (std-testing-library sections 5, 6.3, 7.2, 7.3).
+# Fixtures are registered in a table: { name, scope, dependency, setup, teardown }. setup is `$fn(&TestCtx, &int64 value) -> int64` (0 ok), teardown `$fn(&TestCtx, int64 value) -> int64`.
+# An item lists the fixtures it needs (testing_item_needs); they are built in dependency order before the body, a fixture builds at most once per its scope and tears down in reverse order of building.
+# Rules implemented: F2 (a fixture may only depend on a fixture of the same or a wider scope), F3 (cycle), F4 (setup failure is outcome Error and the body does not run), F5 (a teardown failure never
+# masks the outcome; it is counted as a secondary diagnostic), D1 D2 D6 (one run seed, per item seed splitmix64(seed xor fnv64(id)), same registry and seed give the same outcomes and report bytes),
+# scheduling 7.2 steps 1 to 3 (declaration order, module aware or flat shuffle with Fisher-Yates over splitmix64, shard), report order is registry order.
+#   Fixture { name, scope, dep, setup, teardown, state, value }, TestResult { idx, outcome, dur_ns, seed, msg_off, msg_len, secondary }
+#   TestRunner { reg, fixtures, nfix, results, nresults, order, norder, seed, clock, msgs (&[uint8]), msgw (DebugTx), failfast, stop, secondary, builds[16], nbuilds, vals (&[int64]) }
+#   testing_runner_new(&TestRunner, &TestRegistry, &[Fixture], &[int64] values, &[TestResult], &[uint64] order, &[uint8] msgs, &ProfClock clock, seed)
+#   testing_fixture_add(&Runner, str name, scope, dep (or TESTING_NO_FIXTURE), setup, teardown, &uint64 idx) -> status, testing_item_seed(&TestRunner, idx) -> uint64
+#   testing_schedule(&TestRunner, str select_expr ("" = everything), shuffle (SHUFFLE_NONE, SHUFFLE_MODULE, SHUFFLE_FLAT), shard_index, shard_count) -> status
+#   testing_run(&TestRunner) -> number of results; testing_result_outcome(&TestRunner, k) -> outcome of the k-th result
+$import: $stdlib::hash::simple;
+$import: $stdlib::hash::traits;
+$import: ../debug/textout;
+$import: ../profiler/clock;
+$import: ./errors;
+$import: ./assert;
+$import: ./registry;
+$import: ./select;
+
+$const: uint64 TESTING_NO_FIXTURE <- 0xFFFFFFFF;
+$const: uint64 SHUFFLE_NONE <- 0;
+$const: uint64 SHUFFLE_MODULE <- 1;
+$const: uint64 SHUFFLE_FLAT <- 2;
+$const: uint64 FX_UNBUILT <- 0;
+$const: uint64 FX_BUILT <- 1;
+$const: uint64 FX_BUILDING <- 2;
+$const: uint64 FX_FAILED <- 3;
+
+$struct:Fixture {
+    str name;
+    uint64 scope;
+    uint64 dep;
+    $fn(&TestCtx, &int64) -> int64 setup;
+    $fn(&TestCtx, int64) -> int64 teardown;
+    uint64 state;
+}
+
+$struct:TestResult {
+    uint64 idx;
+    uint64 outcome;
+    uint64 dur_ns;
+    uint64 seed;
+    uint64 msg_off;
+    uint64 msg_len;
+    uint64 secondary;
+}
+
+$struct:TestRunner {
+    &TestRegistry reg;
+    &[Fixture] fixtures;
+    uint64 nfix;
+    &[int64] vals;
+    &[TestResult] results;
+    uint64 nresults;
+    &[uint64] order;
+    uint64 norder;
+    uint64 seed;
+    &ProfClock clock;
+    &[uint8] msgs;
+    DebugTx msgw;
+    bool failfast;
+    bool stop;
+    uint64 secondary;
+    Arr[uint64:16] builds;
+    uint64 nbuilds;
+    uint64 rng;
+    uint64 transitions;
+}
+
+$fn:"testing_runner_new"(&TestRunner t, &TestRegistry reg, &[Fixture] fx, &[int64] values, &[TestResult] results, &[uint64] order, &[uint8] msgs, &ProfClock clock, uint64 seed) {
+    t.reg <- reg;
+    t.fixtures <- fx;
+    t.nfix <- 0;
+    t.vals <- values;
+    t.results <- results;
+    t.nresults <- 0;
+    t.order <- order;
+    t.norder <- 0;
+    t.seed <- seed;
+    t.clock <- clock;
+    t.msgs <- msgs;
+    debug_tx_init(&t.msgw, msgs);
+    t.failfast <- false;
+    t.stop <- false;
+    t.secondary <- 0;
+    t.nbuilds <- 0;
+    t.rng <- seed;
+    t.transitions <- 0;
+    $ret;
+}
+
+$fn:"testing_fixture_add"(&TestRunner t, str name, uint64 scope, uint64 dep, $fn(&TestCtx, &int64) -> int64 setup, $fn(&TestCtx, int64) -> int64 teardown, &uint64 idx) -> int64 {
+    $var: uint64 i <- t.nfix;
+    $if (i >= t.fixtures.len || i >= t.vals.len) { $ret TESTING_E_CAPACITY; }
+    t.fixtures[i].name <- name;
+    t.fixtures[i].scope <- scope;
+    t.fixtures[i].dep <- dep;
+    t.fixtures[i].setup <- setup;
+    t.fixtures[i].teardown <- teardown;
+    t.fixtures[i].state <- FX_UNBUILT;
+    t.nfix += 1;
+    *idx <- i;
+    $ret TESTING_OK;
+}
+
+$fn:"testing_item_seed"(&TestRunner t, uint64 idx) -> uint64 {
+    $var: DebugTx w;
+    $var: Arr[uint8:160] buf;
+    debug_tx_init(&w, buf[0:160]);
+    testing_item_id(t.reg, idx, &w);
+    $ret hash_traits_splitmix64(t.seed ^ hash_simple_fnv64(debug_tx_view(&w)));
+}
+
+# build fixture f (dependencies first). requester_scope is the scope of whoever asks. Statuses: F2, F3, F4.
+$fn:"testing_fixture_build"(&TestRunner t, &TestCtx c, uint64 f, uint64 requester_scope) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 v <- 0;
+    $if (f >= t.nfix) { $ret TESTING_E_CAPACITY; }
+    $if (t.fixtures[f].scope < requester_scope) { $ret TESTING_E_FIXTURE_SCOPE; }
+    $if (t.fixtures[f].state == FX_BUILT) { $ret TESTING_OK; }
+    $if (t.fixtures[f].state == FX_BUILDING) { $ret TESTING_E_FIXTURE_CYCLE; }
+    $if (t.fixtures[f].state == FX_FAILED) { $ret TESTING_E_SETUP_FAILED; }
+    t.fixtures[f].state <- FX_BUILDING;
+    $if (t.fixtures[f].dep != TESTING_NO_FIXTURE) {
+        st <- testing_fixture_build(t, c, t.fixtures[f].dep, t.fixtures[f].scope);
+        $if (st != 0) { t.fixtures[f].state <- FX_FAILED; $ret st; }
+    }
+    st <- t.fixtures[f].setup(c, &v);
+    $if (st != 0 || t.nbuilds >= 16) { t.fixtures[f].state <- FX_FAILED; $ret TESTING_E_SETUP_FAILED; }
+    t.vals[f] <- v;
+    t.builds[t.nbuilds] <- f;
+    t.nbuilds += 1;
+    t.fixtures[f].state <- FX_BUILT;
+    $ret TESTING_OK;
+}
+
+# tear down, in reverse order of building, every built fixture whose scope is at most `scope`; a failing teardown is counted and the rest still run (F5)
+$fn:"testing_teardown_to"(&TestRunner t, &TestCtx c, uint64 scope) -> uint64 {
+    $var: uint64 k <- t.nbuilds;
+    $var: uint64 j <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 failed <- 0;
+    $while (k > 0) {
+        k -= 1;
+        f <- t.builds[k];
+        $if (t.fixtures[f].scope <= scope) {
+            $if (t.fixtures[f].teardown(c, t.vals[f]) != 0) { failed += 1; }
+            t.fixtures[f].state <- FX_UNBUILT;
+            j <- k;
+            $while (j + 1 < t.nbuilds) { t.builds[j] <- t.builds[j + 1]; j += 1; }
+            t.nbuilds -= 1;
+        }
+    }
+    t.secondary += failed;
+    $ret failed;
+}
+
+$fn:"testing_next_random"(&TestRunner t) -> uint64 {
+    t.rng <- t.rng + 0x9E3779B97F4A7C15;
+    $ret hash_traits_splitmix64(t.rng - 0x9E3779B97F4A7C15);
+}
+
+# Fisher-Yates over order[lo .. hi)
+$fn:"testing_shuffle_range"(&TestRunner t, uint64 lo, uint64 hi) {
+    $var: uint64 i <- hi;
+    $var: uint64 j <- 0;
+    $var: uint64 tmp <- 0;
+    $while (i > lo + 1) {
+        i -= 1;
+        j <- lo + testing_next_random(t) % (i - lo + 1);
+        tmp <- t.order[i];
+        t.order[i] <- t.order[j];
+        t.order[j] <- tmp;
+    }
+    $ret;
+}
+
+$fn:"testing_schedule"(&TestRunner t, str expr, uint64 shuffle, uint64 shard_index, uint64 shard_count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 matched <- 1;
+    $var: uint64 off <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 seg <- 0;
+    $var: uint64 mods <- t.reg.nmods;
+    $var: Arr[uint64:64] morder;
+    $var: uint64 k <- 0;
+    $var: uint64 pick <- 0;
+    $var: uint64 tmp <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 select_count <- 0;
+    t.norder <- 0;
+    $if (shard_count == 0) { shard_count <- 1; }
+    $while (i < t.reg.n) {
+        matched <- 1;
+        $if (expr.len > 0) { $if (testing_select_eval(t.reg, i, expr, &matched, &off) != 0) { $ret TESTING_E_SELECT_SYNTAX; } }
+        $if (matched == 1) {
+            t.reg.items[i].state <- ST_DISCOVERED;
+            $if (select_count % shard_count == shard_index) {
+                $if (t.norder >= t.order.len) { $ret TESTING_E_CAPACITY; }
+                t.order[t.norder] <- i;
+                t.norder += 1;
+            }
+            select_count += 1;
+        }
+        i += 1;
+    }
+    $if (shuffle == SHUFFLE_NONE) { $ret TESTING_OK; }
+    t.rng <- t.seed;
+    $if (shuffle == SHUFFLE_FLAT) { testing_shuffle_range(t, 0, t.norder); $ret TESTING_OK; }
+    # module aware: group the scheduled items by module ordinal (declaration order inside a group), shuffle the groups, then the items inside each group
+    $if (mods > 64) { $ret TESTING_E_CAPACITY; }
+    m <- 0;
+    $while (m < mods) { morder[m] <- m; m += 1; }
+    i <- mods;
+    $while (i > 1) {
+        i -= 1;
+        j <- testing_next_random(t) % (i + 1);
+        tmp <- morder[i]; morder[i] <- morder[j]; morder[j] <- tmp;
+    }
+    # stable regroup into the tail of order by walking the modules in morder; use a rotation by selection: collect into place by repeated scans
+    pos <- 0;
+    k <- 0;
+    $while (k < mods) {
+        seg <- pos;
+        i <- pos;
+        $while (i < t.norder) {
+            $if (t.reg.items[t.order[i]].mod_ord == morder[k]) {
+                tmp <- t.order[i];
+                j <- i;
+                $while (j > pos) { t.order[j] <- t.order[j - 1]; j -= 1; }
+                t.order[pos] <- tmp;
+                pos += 1;
+            }
+            i += 1;
+        }
+        testing_shuffle_range(t, seg, pos);
+        k += 1;
+    }
+    $ret TESTING_OK;
+}
+
+$fn:"testing_move"(&TestRunner t, uint64 idx, uint64 event) {
+    t.reg.items[idx].state <- testing_state_next(t.reg.items[idx].state, event);
+    t.transitions += 1;
+    $ret;
+}
+
+$fn:"testing_result_add"(&TestRunner t, uint64 idx, uint64 outcome, uint64 dur, uint64 seed, uint64 mo, uint64 ml, uint64 sec) {
+    $var: uint64 k <- t.nresults;
+    $if (k >= t.results.len) { $ret; }
+    t.results[k].idx <- idx;
+    t.results[k].outcome <- outcome;
+    t.results[k].dur_ns <- dur;
+    t.results[k].seed <- seed;
+    t.results[k].msg_off <- mo;
+    t.results[k].msg_len <- ml;
+    t.results[k].secondary <- sec;
+    t.nresults += 1;
+    t.reg.items[idx].last_outcome <- outcome;
+    $if (outcome == OUT_FAILED || outcome == OUT_ERROR || outcome == OUT_PANICKED || outcome == OUT_TIMED_OUT) { $if (t.failfast) { t.stop <- true; } }
+    $ret;
+}
+
+$fn:"testing_run_one"(&TestRunner t, uint64 idx, &TestCtx c) {
+    $var: uint64 fl <- t.reg.items[idx].flags;
+    $var: uint64 mo <- debug_tx_len(&t.msgw);
+    $var: uint64 t0 <- 0;
+    $var: uint64 dur <- 0;
+    $var: uint64 outcome <- OUT_PASSED;
+    $var: int64 st <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 sec0 <- t.secondary;
+    $var: uint64 seed <- testing_item_seed(t, idx);
+    $var: int64 bs <- 0;
+    testing_move(t, idx, EV_SELECT);
+    $if ((fl & MARK_IGNORE) != 0) {
+        testing_move(t, idx, EV_SKIP);
+        testing_result_add(t, idx, OUT_IGNORED, 0, seed, mo, 0, 0);
+        testing_move(t, idx, EV_REPORT);
+        $ret;
+    }
+    $if ((fl & MARK_SKIP) != 0) {
+        testing_move(t, idx, EV_SKIP);
+        debug_tx_text(&t.msgw, t.reg.items[idx].skip_reason);
+        testing_result_add(t, idx, OUT_SKIPPED, 0, seed, mo, debug_tx_len(&t.msgw) - mo, 0);
+        testing_move(t, idx, EV_REPORT);
+        $ret;
+    }
+    c.out <- &t.msgw;
+    c.seed <- seed;
+    c.case_index <- t.reg.items[idx].case_index;
+    c.param <- t.reg.items[idx].param;
+    c.failed <- 0;
+    c.skipped <- false;
+    c.fx_vals <- t.vals;
+    testing_move(t, idx, EV_SETUP_BEGIN);
+    $while (k < t.reg.items[idx].nfx && bs == 0) {
+        bs <- testing_fixture_build(t, c, t.reg.items[idx].fx[k], SCOPE_TEST);
+        k += 1;
+    }
+    $if (bs != 0) {
+        testing_move(t, idx, EV_SETUP_FAIL);
+        outcome <- OUT_ERROR;
+        debug_tx_text(&t.msgw, "fixture setup failed: E");
+        debug_tx_int(&t.msgw, bs);
+        debug_tx_nl(&t.msgw);
+    } $else {
+        testing_move(t, idx, EV_SETUP_OK);
+        t0 <- prof_now(t.clock);
+        st <- t.reg.items[idx].body(c);
+        dur <- prof_now(t.clock) - t0;
+        testing_move(t, idx, EV_BODY_DONE);
+        $if (st != 0) { outcome <- OUT_PANICKED; }
+        $else { $if (c.skipped) { outcome <- OUT_SKIPPED; } $else { $if (c.failed > 0) { outcome <- OUT_FAILED; } } }
+        $if ((fl & MARK_XFAIL) != 0) {
+            $if (outcome == OUT_FAILED || outcome == OUT_PANICKED) { outcome <- OUT_XFAILED; }
+            $else { $if (outcome == OUT_PASSED) {
+                $if ((fl & MARK_XFAIL_STRICT) != 0) {
+                    outcome <- OUT_FAILED;
+                    debug_tx_text(&t.msgw, "strict xfail passed: E");
+                    debug_tx_int(&t.msgw, TESTING_E_XFAIL_STRICT);
+                    debug_tx_nl(&t.msgw);
+                } $else { outcome <- OUT_XPASSED; }
+            } }
+        }
+    }
+    testing_teardown_to(t, c, SCOPE_TEST);
+    testing_move(t, idx, EV_TEARDOWN_DONE);
+    testing_result_add(t, idx, outcome, dur, seed, mo, debug_tx_len(&t.msgw) - mo, t.secondary - sec0);
+    testing_move(t, idx, EV_REPORT);
+    $ret;
+}
+
+$fn:"testing_run"(&TestRunner t) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: TestCtx c;
+    $var: uint64 prev_mod <- 0xFFFFFFFF;
+    $var: uint64 idx <- 0;
+    testing_ctx_new(&c, &t.msgw, t.seed);
+    t.nresults <- 0;
+    t.stop <- false;
+    $while (i < t.norder && !t.stop) {
+        idx <- t.order[i];
+        $if (prev_mod != 0xFFFFFFFF && t.reg.items[idx].mod_ord != prev_mod) { testing_teardown_to(t, &c, SCOPE_MODULE); }
+        prev_mod <- t.reg.items[idx].mod_ord;
+        testing_run_one(t, idx, &c);
+        i += 1;
+    }
+    testing_teardown_to(t, &c, SCOPE_SESSION);
+    $ret t.nresults;
+}
+
+$fn:"testing_result_outcome"(&TestRunner t, uint64 k) -> uint64 {
+    $ret t.results[k].outcome;
+}

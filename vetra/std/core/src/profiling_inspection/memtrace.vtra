@@ -1,0 +1,68 @@
+$lang: 1;
+# profiling_inspection/memtrace.vtra : memory snapshots, differences, peak attribution and budgets over the allocation profiler (std-profiling-and-inspection-library section 7).
+#   MemSnapshot { sites (&[SiteSnap]), n, live_bytes, peak_bytes }, SiteSnap { name, live_bytes, peak_bytes, allocs }, profi_mem_snapshot(&AllocProf, &MemSnapshot) -> status
+#   profi_mem_diff(&MemSnapshot earlier, &MemSnapshot later, &[int64] out) -> status: out[i] = later live bytes minus earlier live bytes of site i (both snapshots from the same profiler, same site
+#   count, else ERR_PROFI_SNAPSHOT_MISMATCH), profi_mem_peak_site(&MemSnapshot) -> index of the site with the largest peak
+#   profi_mem_budget(&MemSnapshot, str site, uint64 max_live_bytes) -> 0 or ERR_PROFI_BUDGET_EXCEEDED (an empty site name checks the total)
+$import: ../profiler/memprof;
+$import: ../profiler/spans;
+$import: ./errors;
+$import: ./tracer;
+
+$struct:SiteSnap {
+    str name;
+    uint64 live_bytes;
+    uint64 peak_bytes;
+    uint64 allocs;
+}
+
+$struct:MemSnapshot {
+    &[SiteSnap] sites;
+    uint64 n;
+    uint64 live_bytes;
+    uint64 peak_bytes;
+}
+
+$fn:"profi_mem_snapshot"(&AllocProf p, &MemSnapshot s) -> int64 {
+    $var: uint64 i <- 0;
+    $if (p.nsites > s.sites.len) { $ret PROFI_E_FORMAT; }
+    $while (i < p.nsites) {
+        s.sites[i].name <- p.sites[i].name;
+        s.sites[i].live_bytes <- p.sites[i].live_bytes;
+        s.sites[i].peak_bytes <- p.sites[i].peak_bytes;
+        s.sites[i].allocs <- p.sites[i].allocs;
+        i += 1;
+    }
+    s.n <- p.nsites;
+    s.live_bytes <- p.bytes_live;
+    s.peak_bytes <- p.bytes_peak;
+    $ret PROFI_OK;
+}
+
+$fn:"profi_mem_diff"(&MemSnapshot a, &MemSnapshot b, &[int64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (a.n != b.n || out.len < a.n) { $ret PROFI_E_SNAPSHOT; }
+    $while (i < a.n) {
+        $if (!profi_name_eq(a.sites[i].name, b.sites[i].name)) { $ret PROFI_E_SNAPSHOT; }
+        out[i] <- b.sites[i].live_bytes as int64 - a.sites[i].live_bytes as int64;
+        i += 1;
+    }
+    $ret PROFI_OK;
+}
+
+$fn:"profi_mem_peak_site"(&MemSnapshot s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $while (i < s.n) { $if (s.sites[i].peak_bytes > s.sites[best].peak_bytes) { best <- i; } i += 1; }
+    $ret best;
+}
+
+$fn:"profi_mem_budget"(&MemSnapshot s, str site, uint64 max_live_bytes) -> int64 {
+    $var: uint64 i <- 0;
+    $if (site.len == 0) { $if (s.live_bytes > max_live_bytes) { $ret PROFI_E_BUDGET; } $ret PROFI_OK; }
+    $while (i < s.n) {
+        $if (profi_name_eq(s.sites[i].name, site)) { $if (s.sites[i].live_bytes > max_live_bytes) { $ret PROFI_E_BUDGET; } $ret PROFI_OK; }
+        i += 1;
+    }
+    $ret PROFI_E_SNAPSHOT;
+}

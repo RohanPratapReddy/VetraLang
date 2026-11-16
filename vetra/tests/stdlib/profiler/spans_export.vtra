@@ -1,0 +1,85 @@
+$lang: 3;
+# spans_export : known answer cases of spans, counters, histogram, folded stacks, speedscope and Chrome text, pprof bytes, the native clock.
+$import: $sup::chk;
+$import: $stdlib::profiler;
+$buf[uint8:2048] out;
+$buf[uint8:256] names;
+$fn:"same"(&[uint8] g, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (g.len != want.len) { $ret false; }
+    $while (i < g.len) { $if (g[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: ProfClock c;
+    $var: ScriptClock sc;
+    $var: NativeClock nc;
+    $var: ProfSession s;
+    $var: Arr[ProfSpan:8] spans;
+    $var: Arr[ProfCounter:4] ctr;
+    $var: Histogram h;
+    $var: SampleSet ss;
+    $var: Arr[ProfFrame:8] fr;
+    $var: Arr[uint64:32] pool;
+    $var: Arr[ProfSample:8] smp;
+    $var: Arr[uint64:8] rep;
+    $var: Arr[uint64:8] agg;
+    $var: Arr[uint64:4] stk;
+    $var: DebugTx t;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    chk_begin();
+    chk_group("spans");
+    prof_clock_script(&c, &sc, 1000, 100);
+    prof_session_new(&s, &c, spans[0:8], ctr[0:4]);
+    chk_i("start", prof_start(&s), 0);
+    chk_i("again", prof_start(&s), 11001);
+    a <- prof_begin(&s, "outer");
+    b <- prof_begin(&s, "inner");
+    chk_u("inner dur", prof_end(&s), 100);
+    chk_u("outer dur", prof_end(&s), 300);
+    chk_u("outer self", prof_span_self(&s, a), 200);
+    prof_counter_add(&s, "hits", 2);
+    chk_u("counter", prof_counter_add(&s, "hits", 3), 5);
+    prof_stop(&s);
+    debug_tx_init(&t, out[0:2048]);
+    prof_export_chrome(&s, &t);
+    chk_true("chrome", same(debug_tx_view(&t), "{\"traceEvents\":[{\"name\":\"outer\",\"cat\":\"span\",\"ph\":\"X\",\"ts\":1.000,\"dur\":0.300,\"pid\":1,\"tid\":1},{\"name\":\"inner\",\"cat\":\"span\",\"ph\":\"X\",\"ts\":1.100,\"dur\":0.100,\"pid\":1,\"tid\":1},{\"name\":\"hits\",\"cat\":\"counter\",\"ph\":\"C\",\"ts\":1.300,\"pid\":1,\"tid\":1,\"args\":{\"value\":5}}],\"displayTimeUnit\":\"ns\"}"));
+    chk_group("hist");
+    prof_hist_new(&h);
+    a <- 1;
+    $while (a <= 100) { prof_hist_record(&h, a); a += 1; }
+    chk_u("count", h.count, 100);
+    chk_u("p50", prof_hist_percentile(&h, 500), 48);
+    chk_u("p100", prof_hist_percentile(&h, 1000), 96);
+    chk_u("mean", prof_hist_mean(&h), 50);
+    chk_u("low", prof_hist_bucket_low(prof_hist_bucket(1000)), 960);
+    chk_group("sampler");
+    prof_ss_new(&ss, names[0:256], fr[0:8], pool[0:32], smp[0:8], rep[0:8], agg[0:8]);
+    stk[0] <- prof_frame_intern(&ss, "main");
+    stk[1] <- prof_frame_intern(&ss, "work");
+    prof_sample_add(&ss, stk[0:2], 10, 0);
+    stk[1] <- prof_frame_intern(&ss, "idle");
+    prof_sample_add(&ss, stk[0:2], 5, 1);
+    stk[1] <- prof_frame_intern(&ss, "work");
+    prof_sample_add(&ss, stk[0:2], 7, 2);
+    debug_tx_init(&t, out[0:2048]);
+    prof_export_folded(&ss, &t);
+    chk_true("folded", same(debug_tx_view(&t), "main;idle 5\nmain;work 17\n"));
+    debug_tx_init(&t, out[0:2048]);
+    prof_export_speedscope(&ss, "p", &t);
+    chk_true("speedscope", same(debug_tx_view(&t), "{\"$schema\":\"https://www.speedscope.app/file-format-schema.json\",\"shared\":{\"frames\":[{\"name\":\"main\"},{\"name\":\"work\"},{\"name\":\"idle\"}]},\"profiles\":[{\"type\":\"sampled\",\"name\":\"p\",\"unit\":\"nanoseconds\",\"startValue\":0,\"endValue\":22,\"samples\":[[0,2],[0,1]],\"weights\":[5,17]}]}"));
+    debug_tx_init(&t, out[0:2048]);
+    prof_export_pprof(&ss, &t);
+    chk_u("pprof len", debug_tx_len(&t), 108);
+    chk_group("clock");
+    prof_clock_native(&c);
+    t0 <- prof_now(&c);
+    t1 <- prof_now(&c);
+    chk_true("monotonic", t0 > 0 && t1 >= t0);
+    prof_clock_native_id(&c, &nc, 99);
+    chk_u("bad id", prof_now(&c), 0);
+    $ret chk_end();
+}

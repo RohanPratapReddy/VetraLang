@@ -1,0 +1,54 @@
+$lang: 1;
+# show_redact : known answer cases of the expression printer, the redaction engine and the pretty printer.
+$import: $sup::chk;
+$import: $stdlib::debug;
+$buf[uint8:512] out;
+$buf[uint8:64] hole;
+$fn:"same"(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len != want.len) { $ret false; }
+    $while (i < got.len) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: DebugTx t;
+    $var: DbgConfig c;
+    $var: Redactor r;
+    $var: Arr[DbgNode:8] nd;
+    $var: PrettyConfig pc;
+    $var: int64 v <- 0;
+    chk_begin();
+    chk_group("show");
+    debug_show_config(&c);
+    debug_tx_init(&t, out[0:512]);
+    v <- debug_show_int(&t, &c, "src/p.vtra", 12, "price  *\n (1 - rate)", 85);
+    chk_i("ret", v, 85);
+    chk_true("line", same(debug_tx_view(&t), "[src/p.vtra:12] price * (1 - rate) = 85\n"));
+    chk_group("redact");
+    debug_redactor_new(&r, REDACT_STANDARD);
+    debug_tx_init(&t, out[0:512]);
+    debug_redact_value(&r, &t, "api_token", "str", "abc");
+    debug_tx_byte(&t, '|');
+    debug_redact_value(&r, &t, "name", "str", "AKIAABCDEFGHIJKLMNOP");
+    debug_tx_byte(&t, '|');
+    debug_redact_value(&r, &t, "name", "str", "plain");
+    chk_true("values", same(debug_tx_view(&t), "<redacted>|<redacted>|plain"));
+    chk_true("glob", debug_redact_glob("*KEY?", "myKeyX") && !debug_redact_glob("a*b", "ac"));
+    chk_i("bad rule", debug_redactor_add(&r, REDACT_BY_NAME, ""), 14576);
+    chk_group("pretty");
+    debug_pretty_config(&pc);
+    pc.width <- 20;
+    debug_pretty_node(nd[0:8], 0, PP_MAP, 0, "", "");
+    debug_pretty_node(nd[0:8], 1, PP_INT, 7, "", "a");
+    debug_pretty_node(nd[0:8], 2, PP_TEXT, 0, "hello world", "b");
+    debug_pretty_link(nd[0:8], 0, 1);
+    debug_pretty_link(nd[0:8], 0, 2);
+    debug_tx_init(&t, out[0:512]);
+    debug_pretty_render(nd[0:8], 0, &pc, &t);
+    chk_true("broken", same(debug_tx_view(&t), "{\n  a: 7,\n  b: \"hello world\",\n}"));
+    pc.width <- 80;
+    debug_tx_init(&t, out[0:512]);
+    debug_pretty_render(nd[0:8], 0, &pc, &t);
+    chk_true("flat", same(debug_tx_view(&t), "{a: 7, b: \"hello world\"}"));
+    $ret chk_end();
+}

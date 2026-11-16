@@ -1,0 +1,168 @@
+$lang: 1;
+# testing/report.vtra : report sinks as pure functions of the results (std-testing-library section 17): TAP, JUnit XML, JSON Lines, console summary, exit class. Results are written in registry
+# position order (rule R1); secrets never reach a sink because failure text was built from redacted values by the caller (rule R3).
+#   testing_outcome_name(outcome) -> str ("passed", "failed", ...), testing_report_tap(&TestRunner, &DebugTx), testing_report_junit(&TestRunner, str suite, &DebugTx),
+#   testing_report_json(&TestRunner, &DebugTx), testing_report_summary(&TestRunner, &DebugTx), testing_exit_class(&TestRunner, bool allow_flaky) -> 0 or 4
+#   TAP: "TAP version 14", "1..N", "ok n - id" / "not ok n - id" with an indented "message" block, "# SKIP reason" for skipped and ignored, "# TODO reason" for xfail.
+#   JUnit: one testsuite, testcase classname = module, name = item name, time = seconds with three decimals, failure / error / skipped children.
+#   JSON Lines: suite_started (schema "vtest-events/1" and the seed in hex), one item_finished per result, suite_finished with the counters.
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./registry;
+$import: ./runner;
+
+$fn:"testing_outcome_name"(uint64 o) -> str {
+    $if (o == OUT_PASSED) { $ret "passed"; }
+    $if (o == OUT_FAILED) { $ret "failed"; }
+    $if (o == OUT_ERROR) { $ret "error"; }
+    $if (o == OUT_SKIPPED) { $ret "skipped"; }
+    $if (o == OUT_IGNORED) { $ret "ignored"; }
+    $if (o == OUT_XFAILED) { $ret "xfailed"; }
+    $if (o == OUT_XPASSED) { $ret "xpassed"; }
+    $if (o == OUT_TIMED_OUT) { $ret "timedout"; }
+    $if (o == OUT_FLAKY) { $ret "flaky"; }
+    $ret "panicked";
+}
+
+$fn:"testing_result_msg"(&TestRunner t, uint64 k) -> &[uint8] {
+    $ret t.msgs[t.results[k].msg_off:t.results[k].msg_off + t.results[k].msg_len];
+}
+
+$fn:"testing_tx_seconds"(&DebugTx o, uint64 ns) {
+    debug_tx_uint(o, ns // 1000000000);
+    debug_tx_byte(o, '.');
+    debug_tx_pad_uint(o, (ns % 1000000000) // 1000000, 3);
+    $ret;
+}
+
+$fn:"testing_is_red"(uint64 o) -> bool {
+    $ret o == OUT_FAILED || o == OUT_ERROR || o == OUT_TIMED_OUT || o == OUT_PANICKED;
+}
+
+$fn:"testing_report_tap"(&TestRunner t, &DebugTx o) {
+    $var: uint64 k <- 0;
+    $var: uint64 out <- 0;
+    debug_tx_text(o, "TAP version 14\n1..");
+    debug_tx_uint(o, t.nresults);
+    debug_tx_nl(o);
+    $while (k < t.nresults) {
+        out <- t.results[k].outcome;
+        $if (testing_is_red(out)) { debug_tx_text(o, "not ok "); } $else { debug_tx_text(o, "ok "); }
+        debug_tx_uint(o, k + 1);
+        debug_tx_text(o, " - ");
+        testing_item_id(t.reg, t.results[k].idx, o);
+        $if (out == OUT_SKIPPED || out == OUT_IGNORED) { debug_tx_text(o, " # SKIP "); debug_tx_bytes(o, testing_result_msg(t, k)); }
+        $if (out == OUT_XFAILED) { debug_tx_text(o, " # TODO expected failure"); }
+        debug_tx_nl(o);
+        $if (testing_is_red(out)) {
+            debug_tx_text(o, "  ---\n  severity: ");
+            debug_tx_text(o, testing_outcome_name(out));
+            debug_tx_text(o, "\n  message: ");
+            debug_tx_json_text(o, testing_result_msg(t, k));
+            debug_tx_text(o, "\n  ...\n");
+        }
+        k += 1;
+    }
+    $ret;
+}
+
+$fn:"testing_count"(&TestRunner t, uint64 outcome) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $while (k < t.nresults) { $if (t.results[k].outcome == outcome) { n += 1; } k += 1; }
+    $ret n;
+}
+
+$fn:"testing_report_junit"(&TestRunner t, str suite, &DebugTx o) {
+    $var: uint64 k <- 0;
+    $var: uint64 out <- 0;
+    $var: uint64 skipped <- testing_count(t, OUT_SKIPPED) + testing_count(t, OUT_IGNORED) + testing_count(t, OUT_XFAILED);
+    $var: uint64 failures <- testing_count(t, OUT_FAILED);
+    $var: uint64 errors <- testing_count(t, OUT_ERROR) + testing_count(t, OUT_TIMED_OUT) + testing_count(t, OUT_PANICKED);
+    debug_tx_text(o, "<testsuite name=\"");
+    debug_tx_xml_text(o, suite);
+    debug_tx_text(o, "\" tests=\"");
+    debug_tx_uint(o, t.nresults);
+    debug_tx_text(o, "\" failures=\"");
+    debug_tx_uint(o, failures);
+    debug_tx_text(o, "\" errors=\"");
+    debug_tx_uint(o, errors);
+    debug_tx_text(o, "\" skipped=\"");
+    debug_tx_uint(o, skipped);
+    debug_tx_text(o, "\">\n");
+    $while (k < t.nresults) {
+        out <- t.results[k].outcome;
+        debug_tx_text(o, "  <testcase classname=\"");
+        debug_tx_xml_text(o, testing_item_module(t.reg, t.results[k].idx));
+        debug_tx_text(o, "\" name=\"");
+        debug_tx_xml_text(o, testing_item_name(t.reg, t.results[k].idx));
+        debug_tx_text(o, "\" time=\"");
+        testing_tx_seconds(o, t.results[k].dur_ns);
+        debug_tx_text(o, "\"");
+        $if (out == OUT_PASSED || out == OUT_XPASSED || out == OUT_FLAKY) { debug_tx_text(o, "/>\n"); k += 1; $continue; }
+        debug_tx_text(o, ">");
+        $if (out == OUT_FAILED) { debug_tx_text(o, "<failure message=\""); }
+        $if (out == OUT_ERROR || out == OUT_TIMED_OUT || out == OUT_PANICKED) { debug_tx_text(o, "<error message=\""); }
+        $if (out == OUT_SKIPPED || out == OUT_IGNORED || out == OUT_XFAILED) { debug_tx_text(o, "<skipped message=\""); }
+        debug_tx_xml_text(o, testing_result_msg(t, k));
+        debug_tx_text(o, "\"/></testcase>\n");
+        k += 1;
+    }
+    debug_tx_text(o, "</testsuite>\n");
+    $ret;
+}
+
+$fn:"testing_report_json"(&TestRunner t, &DebugTx o) {
+    $var: uint64 k <- 0;
+    debug_tx_text(o, "{\"event\":\"suite_started\",\"schema\":\"vtest-events/1\",\"seed\":\"0x");
+    debug_tx_hex(o, t.seed, 16);
+    debug_tx_text(o, "\",\"items\":");
+    debug_tx_uint(o, t.nresults);
+    debug_tx_text(o, "}\n");
+    $while (k < t.nresults) {
+        debug_tx_text(o, "{\"event\":\"item_finished\",\"id\":\"");
+        testing_item_id(t.reg, t.results[k].idx, o);
+        debug_tx_text(o, "\",\"outcome\":\"");
+        debug_tx_text(o, testing_outcome_name(t.results[k].outcome));
+        debug_tx_text(o, "\",\"dur_ns\":");
+        debug_tx_uint(o, t.results[k].dur_ns);
+        debug_tx_text(o, ",\"seed\":\"0x");
+        debug_tx_hex(o, t.results[k].seed, 16);
+        debug_tx_text(o, "\"");
+        $if (t.results[k].msg_len > 0) { debug_tx_text(o, ",\"message\":"); debug_tx_json_text(o, testing_result_msg(t, k)); }
+        debug_tx_text(o, "}\n");
+        k += 1;
+    }
+    debug_tx_text(o, "{\"event\":\"suite_finished\",\"passed\":");
+    debug_tx_uint(o, testing_count(t, OUT_PASSED));
+    debug_tx_text(o, ",\"failed\":");
+    debug_tx_uint(o, testing_count(t, OUT_FAILED));
+    debug_tx_text(o, "}\n");
+    $ret;
+}
+
+$fn:"testing_report_summary"(&TestRunner t, &DebugTx o) {
+    debug_tx_uint(o, testing_count(t, OUT_PASSED));
+    debug_tx_text(o, " passed; ");
+    debug_tx_uint(o, testing_count(t, OUT_FAILED));
+    debug_tx_text(o, " failed; ");
+    debug_tx_uint(o, testing_count(t, OUT_ERROR) + testing_count(t, OUT_PANICKED) + testing_count(t, OUT_TIMED_OUT));
+    debug_tx_text(o, " errors; ");
+    debug_tx_uint(o, testing_count(t, OUT_SKIPPED) + testing_count(t, OUT_IGNORED));
+    debug_tx_text(o, " skipped; ");
+    debug_tx_uint(o, testing_count(t, OUT_XFAILED));
+    debug_tx_text(o, " xfailed; seed 0x");
+    debug_tx_hex(o, t.seed, 16);
+    debug_tx_nl(o);
+    $ret;
+}
+
+$fn:"testing_exit_class"(&TestRunner t, bool allow_flaky) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < t.nresults) {
+        $if (testing_is_red(t.results[k].outcome)) { $ret 4; }
+        $if (t.results[k].outcome == OUT_FLAKY && !allow_flaky) { $ret 4; }
+        k += 1;
+    }
+    $ret 0;
+}

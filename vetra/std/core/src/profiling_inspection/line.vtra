@@ -1,0 +1,92 @@
+$lang: 1;
+# profiling_inspection/line.vtra : line level attribution (std-profiling-and-inspection-library section 4): a table of (file, line) with hit counts and time, ranked by time.
+#   LineProfile { rows (&[LineRow]), nrows, total_ns, has_line_info }, LineRow { file (str), line, hits, ns }, profi_line_new(&LP, &[LineRow]), profi_line_hit(&LP, str file, line, ns) -> status
+#   profi_line_top(&LP, k, &LineRow out) -> index of the k-th row by descending time (ties by file then line), profi_line_text(&LP, &DebugTx, limit) "file:line hits ns permille" per row
+#   A profile with no recorded line information is reported with ERR_PROFI_LINE_INFO_MISSING (the report then degrades to function level, the caller's choice).
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./tracer;
+
+$struct:LineRow {
+    str file;
+    uint64 line;
+    uint64 hits;
+    uint64 ns;
+}
+
+$struct:LineProfile {
+    &[LineRow] rows;
+    uint64 nrows;
+    uint64 total_ns;
+}
+
+$fn:"profi_line_new"(&LineProfile p, &[LineRow] rows) {
+    p.rows <- rows;
+    p.nrows <- 0;
+    p.total_ns <- 0;
+    $ret;
+}
+
+$fn:"profi_line_hit"(&LineProfile p, str file, uint64 line, uint64 ns) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.nrows) {
+        $if (p.rows[i].line == line && profi_name_eq(p.rows[i].file, file)) { p.rows[i].hits += 1; p.rows[i].ns += ns; p.total_ns += ns; $ret PROFI_OK; }
+        i += 1;
+    }
+    $if (p.nrows >= p.rows.len) { $ret PROFI_E_FORMAT; }
+    p.rows[p.nrows].file <- file;
+    p.rows[p.nrows].line <- line;
+    p.rows[p.nrows].hits <- 1;
+    p.rows[p.nrows].ns <- ns;
+    p.nrows += 1;
+    p.total_ns += ns;
+    $ret PROFI_OK;
+}
+
+# true when row a ranks before row b
+$fn:"profi_line_before"(&LineProfile p, uint64 a, uint64 b) -> bool {
+    $var: uint64 i <- 0;
+    $if (p.rows[a].ns != p.rows[b].ns) { $ret p.rows[a].ns > p.rows[b].ns; }
+    $while (i < p.rows[a].file.len && i < p.rows[b].file.len) {
+        $if (p.rows[a].file[i] != p.rows[b].file[i]) { $ret p.rows[a].file[i] < p.rows[b].file[i]; }
+        i += 1;
+    }
+    $if (p.rows[a].file.len != p.rows[b].file.len) { $ret p.rows[a].file.len < p.rows[b].file.len; }
+    $ret p.rows[a].line < p.rows[b].line;
+}
+
+# the index of the row of rank k (0 is the heaviest): the number of rows ranking before it equals k
+$fn:"profi_line_top"(&LineProfile p, uint64 k) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 before <- 0;
+    $while (i < p.nrows) {
+        before <- 0;
+        j <- 0;
+        $while (j < p.nrows) { $if (j != i && profi_line_before(p, j, i)) { before += 1; } j += 1; }
+        $if (before == k) { $ret i; }
+        i += 1;
+    }
+    $ret PROF_NIL;
+}
+
+$fn:"profi_line_text"(&LineProfile p, &DebugTx o, uint64 limit) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $if (p.nrows == 0) { $ret PROFI_E_LINE_INFO; }
+    $while (k < p.nrows && k < limit) {
+        i <- profi_line_top(p, k);
+        debug_tx_text(o, p.rows[i].file);
+        debug_tx_byte(o, ':');
+        debug_tx_uint(o, p.rows[i].line);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.rows[i].hits);
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, p.rows[i].ns);
+        debug_tx_byte(o, 32);
+        $if (p.total_ns > 0) { debug_tx_uint(o, p.rows[i].ns * 1000 // p.total_ns); } $else { debug_tx_byte(o, '0'); }
+        debug_tx_nl(o);
+        k += 1;
+    }
+    $ret PROFI_OK;
+}

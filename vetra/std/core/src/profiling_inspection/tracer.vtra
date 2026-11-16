@@ -1,0 +1,176 @@
+$lang: 1;
+# profiling_inspection/tracer.vtra : CallTracer, the deterministic call tree profiler (std-profiling-and-inspection-library sections 2.2, 3).
+# enter and exit events build a calling context tree: a node is one distinct path; it counts calls and sums wall time (and CPU time when a second clock is given). Idle time is wall minus CPU.
+#   CallNode { name, parent, first, next, calls, wall_ns, cpu_ns, child_wall_ns, child_cpu_ns }, CallTracer { nodes, nnodes, wall (&ProfClock), cpu (&ProfClock), stack[64] of (node, wall start, cpu start), depth, dropped }
+#   profi_tracer_new(&T, &[CallNode] nodes, &ProfClock wall, &ProfClock cpu)  (cpu may be the same clock as wall: every cpu figure then equals the wall figure)
+#   profi_tracer_enter(&T, str name) -> node index or PROF_NIL (full), profi_tracer_exit(&T) -> wall ns of the call, profi_node_self(&T, i, domain) -> self time in PROFI_WALL / PROFI_CPU / PROFI_IDLE
+#   profi_tracer_samples(&T, &SampleSet) fills a sample set with one sample per node that has self wall time (stack root first, weight = self wall ns), which every exporter then writes
+#   profi_tracer_text(&T, &DebugTx) indented tree "name calls total self" in first-call order
+$import: ../debug/textout;
+$import: ../profiler/clock;
+$import: ../profiler/spans;
+$import: ../profiler/sampler;
+$import: ./errors;
+
+$struct:CallNode {
+    str name;
+    uint64 parent;
+    uint64 first;
+    uint64 next;
+    uint64 calls;
+    uint64 wall_ns;
+    uint64 cpu_ns;
+    uint64 child_wall_ns;
+    uint64 child_cpu_ns;
+}
+
+$struct:CallTracer {
+    &[CallNode] nodes;
+    uint64 nnodes;
+    &ProfClock wall;
+    &ProfClock cpu;
+    Arr[uint64:64] stack;
+    Arr[uint64:64] wall_start;
+    Arr[uint64:64] cpu_start;
+    uint64 depth;
+    uint64 dropped;
+}
+
+$fn:"profi_tracer_new"(&CallTracer t, &[CallNode] nodes, &ProfClock wall, &ProfClock cpu) {
+    t.nodes <- nodes;
+    t.nnodes <- 0;
+    t.wall <- wall;
+    t.cpu <- cpu;
+    t.depth <- 0;
+    t.dropped <- 0;
+    $ret;
+}
+
+$fn:"profi_name_eq"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"profi_tracer_enter"(&CallTracer t, str name) -> uint64 {
+    $var: uint64 parent <- PROF_NIL;
+    $var: uint64 c <- PROF_NIL;
+    $var: uint64 last <- PROF_NIL;
+    $var: uint64 n <- 0;
+    $if (t.depth >= 64) { t.dropped += 1; $ret PROF_NIL; }
+    $if (t.depth > 0) { parent <- t.stack[t.depth - 1]; }
+    # find the child of the current node with this name (roots hang off a virtual parent: the first nodes with parent PROF_NIL)
+    $if (parent == PROF_NIL) {
+        n <- 0;
+        $while (n < t.nnodes) {
+            $if (t.nodes[n].parent == PROF_NIL && profi_name_eq(t.nodes[n].name, name)) { c <- n; $break; }
+            n += 1;
+        }
+    } $else {
+        c <- t.nodes[parent].first;
+        $while (c != PROF_NIL && !profi_name_eq(t.nodes[c].name, name)) { c <- t.nodes[c].next; }
+    }
+    $if (c == PROF_NIL) {
+        $if (t.nnodes >= t.nodes.len) { t.dropped += 1; $ret PROF_NIL; }
+        c <- t.nnodes;
+        t.nnodes += 1;
+        t.nodes[c].name <- name;
+        t.nodes[c].parent <- parent;
+        t.nodes[c].first <- PROF_NIL;
+        t.nodes[c].next <- PROF_NIL;
+        t.nodes[c].calls <- 0;
+        t.nodes[c].wall_ns <- 0;
+        t.nodes[c].cpu_ns <- 0;
+        t.nodes[c].child_wall_ns <- 0;
+        t.nodes[c].child_cpu_ns <- 0;
+        $if (parent != PROF_NIL) {
+            $if (t.nodes[parent].first == PROF_NIL) { t.nodes[parent].first <- c; }
+            $else {
+                last <- t.nodes[parent].first;
+                $while (t.nodes[last].next != PROF_NIL) { last <- t.nodes[last].next; }
+                t.nodes[last].next <- c;
+            }
+        }
+    }
+    t.nodes[c].calls += 1;
+    t.stack[t.depth] <- c;
+    t.wall_start[t.depth] <- prof_now(t.wall);
+    t.cpu_start[t.depth] <- prof_now(t.cpu);
+    t.depth += 1;
+    $ret c;
+}
+
+$fn:"profi_tracer_exit"(&CallTracer t) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 u <- 0;
+    $if (t.depth == 0) { $ret 0; }
+    t.depth -= 1;
+    c <- t.stack[t.depth];
+    w <- prof_now(t.wall) - t.wall_start[t.depth];
+    u <- prof_now(t.cpu) - t.cpu_start[t.depth];
+    t.nodes[c].wall_ns += w;
+    t.nodes[c].cpu_ns += u;
+    $if (t.nodes[c].parent != PROF_NIL) {
+        t.nodes[t.nodes[c].parent].child_wall_ns += w;
+        t.nodes[t.nodes[c].parent].child_cpu_ns += u;
+    }
+    $ret w;
+}
+
+$fn:"profi_node_self"(&CallTracer t, uint64 i, uint64 domain) -> uint64 {
+    $var: uint64 w <- t.nodes[i].wall_ns - t.nodes[i].child_wall_ns;
+    $var: uint64 u <- t.nodes[i].cpu_ns - t.nodes[i].child_cpu_ns;
+    $if (domain == PROFI_CPU) { $ret u; }
+    $if (domain == PROFI_IDLE) { $if (w > u) { $ret w - u; } $ret 0; }
+    $ret w;
+}
+
+$fn:"profi_tracer_samples"(&CallTracer t, &SampleSet s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 n <- 0;
+    $var: Arr[uint64:64] path;
+    $var: Arr[uint64:64] ids;
+    $var: uint64 w <- 0;
+    $while (i < t.nnodes) {
+        w <- profi_node_self(t, i, PROFI_WALL);
+        $if (w > 0) {
+            d <- 0;
+            n <- i;
+            $while (n != PROF_NIL && d < 64) { path[d] <- n; d += 1; n <- t.nodes[n].parent; }
+            n <- 0;
+            $while (d > 0) { d -= 1; ids[n] <- prof_frame_intern(s, t.nodes[path[d]].name); n += 1; }
+            $if (prof_sample_add(s, ids[0:n], w, 0) != 0) { $ret PROFI_E_FORMAT; }
+        }
+        i += 1;
+    }
+    $ret PROFI_OK;
+}
+
+$fn:"profi_tracer_text_node"(&CallTracer t, uint64 n, uint64 depth, &DebugTx o) {
+    $var: uint64 pad <- 0;
+    $var: uint64 c <- 0;
+    $while (pad < depth * 2) { debug_tx_byte(o, 32); pad += 1; }
+    debug_tx_text(o, t.nodes[n].name);
+    debug_tx_byte(o, 32);
+    debug_tx_uint(o, t.nodes[n].calls);
+    debug_tx_byte(o, 32);
+    debug_tx_uint(o, t.nodes[n].wall_ns);
+    debug_tx_byte(o, 32);
+    debug_tx_uint(o, profi_node_self(t, n, PROFI_WALL));
+    debug_tx_nl(o);
+    c <- t.nodes[n].first;
+    $while (c != PROF_NIL) { profi_tracer_text_node(t, c, depth + 1, o); c <- t.nodes[c].next; }
+    $ret;
+}
+
+$fn:"profi_tracer_text"(&CallTracer t, &DebugTx o) {
+    $var: uint64 n <- 0;
+    $while (n < t.nnodes) {
+        $if (t.nodes[n].parent == PROF_NIL) { profi_tracer_text_node(t, n, 0, o); }
+        n += 1;
+    }
+    $ret;
+}

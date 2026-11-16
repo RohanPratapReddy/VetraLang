@@ -1,0 +1,125 @@
+$lang: 3;
+# registry_run : known answer cases of registration, parametrization, selection, scheduling, fixtures, outcomes, reports and snapshots.
+$import: $sup::chk;
+$import: $stdlib::profiler;
+$import: $stdlib::testing;
+$buf[uint8:2048] ar;
+$buf[uint8:1024] mb;
+$buf[uint8:2048] ob;
+$static: uint64 torn <- 0;
+$fn:"same"(&[uint8] g, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (g.len != want.len) { $ret false; }
+    $while (i < g.len) { $if (g[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"t_pass"(&TestCtx c) -> int64 { testing_assert_eq_int(c, "1 + 1 == 2", 1 + 1, 2); $ret 0; }
+$fn:"t_fail"(&TestCtx c) -> int64 { testing_assert_eq_int(c, "a == b", 3, 4); $ret 0; }
+$fn:"t_param"(&TestCtx c) -> int64 { testing_assert_eq_int(c, "param is even", c.param % 2, 0); $ret 0; }
+$fn:"t_fx"(&TestCtx c) -> int64 { testing_assert_eq_int(c, "fixture value", c.fx_vals[0], 42); $ret 0; }
+$fn:"t_text"(&TestCtx c) -> int64 { testing_assert_eq_text(c, "text", "a\nb\nc\n", "a\nx\nc\n"); $ret 0; }
+$fn:"fx_setup"(&TestCtx c, &int64 v) -> int64 { *v <- 42; $ret 0; }
+$fn:"fx_down"(&TestCtx c, int64 v) -> int64 { torn += 1; $ret 0; }
+$fn:"fx_bad"(&TestCtx c, &int64 v) -> int64 { $ret 1; }
+$fn:"main"() -> int64 {
+    $var: TestRegistry r;
+    $var: Arr[TestItem:16] items;
+    $var: Arr[str:4] tags;
+    $var: Arr[Fixture:4] fx;
+    $var: Arr[int64:4] vals;
+    $var: Arr[TestResult:16] res;
+    $var: Arr[uint64:16] order;
+    $var: TestRunner t;
+    $var: ProfClock clk;
+    $var: ScriptClock sc;
+    $var: DebugTx o;
+    $var: uint64 idx <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 fxi <- 0;
+    $var: Arr[int64:3] params;
+    $var: Arr[str:2] ids;
+    $var: TestCtx cx;
+    chk_begin();
+    chk_group("registry");
+    testing_registry_new(&r, items[0:16], ar[0:2048], tags[0:4]);
+    testing_tag_declare(&r, "slow");
+    testing_tag_declare(&r, "net");
+    chk_i("reg", testing_register(&r, "m::a", "passes", KIND_TEST, &t_pass, &idx), 0);
+    chk_i("dup", testing_register(&r, "m::a", "passes", KIND_TEST, &t_pass, &idx), 9203);
+    testing_tag_mask(&r, "net", &mask);
+    testing_item_tags(&r, 0, mask);
+    chk_i("undeclared", testing_tag_mask(&r, "nope", &mask), 14555);
+    testing_register(&r, "m::a", "fails", KIND_TEST, &t_fail, &idx);
+    params[0] <- 2; params[1] <- 3; params[2] <- 4;
+    ids[0] <- "two";
+    chk_i("cases", testing_register_cases(&r, "m::b", "even", KIND_TEST, &t_param, ids[0:1], params[0:3], 3, &first), 0);
+    chk_i("empty cases", testing_register_cases(&r, "m::b", "none", KIND_TEST, &t_param, ids[0:2], params[0:3], 0, &first), 14554);
+    debug_tx_init(&o, ob[0:2048]);
+    testing_item_id(&r, 2, &o);
+    chk_true("case id", same(debug_tx_view(&o), "m::b::even[two]"));
+    chk_group("select");
+    testing_select_eval(&r, 0, "tag(net) and not name(fa*)", &m, &off);
+    chk_u("tag and not", m, 1);
+    testing_select_eval(&r, 1, "tag(net) or path(m::b)", &m, &off);
+    chk_u("or miss", m, 0);
+    testing_select_eval(&r, 3, "name(even[case_?])", &m, &off);
+    chk_u("glob", m, 1);
+    chk_i("syntax", testing_select_eval(&r, 0, "tag(net) and", &m, &off), 14556);
+    chk_i("bad pred", testing_select_eval(&r, 0, "bogus(x)", &m, &off), 14556);
+    chk_group("run");
+    prof_clock_script(&clk, &sc, 0, 5);
+    testing_runner_new(&t, &r, fx[0:4], vals[0:4], res[0:16], order[0:16], mb[0:1024], &clk, 7);
+    testing_fixture_add(&t, "answer", SCOPE_TEST, TESTING_NO_FIXTURE, &fx_setup, &fx_down, &fxi);
+    testing_register(&r, "m::c", "fixtured", KIND_TEST, &t_fx, &idx);
+    testing_item_needs(&r, idx, fxi);
+    testing_register(&r, "m::c", "text", KIND_TEST, &t_text, &idx);
+    testing_register(&r, "m::c", "skipme", KIND_TEST, &t_pass, &idx);
+    testing_item_mark(&r, idx, MARK_SKIP, "no network");
+    testing_register(&r, "m::c", "xf", KIND_TEST, &t_fail, &idx);
+    testing_item_mark(&r, idx, MARK_XFAIL, "known");
+    testing_register(&r, "m::c", "xp", KIND_TEST, &t_pass, &idx);
+    testing_item_mark(&r, idx, MARK_XFAIL | MARK_XFAIL_STRICT, "");
+    chk_i("schedule", testing_schedule(&t, "", SHUFFLE_NONE, 0, 1), 0);
+    chk_u("ran", testing_run(&t), 10);
+    chk_u("o0", testing_result_outcome(&t, 0), OUT_PASSED);
+    chk_u("o1", testing_result_outcome(&t, 1), OUT_FAILED);
+    chk_u("o2", testing_result_outcome(&t, 2), OUT_PASSED);
+    chk_u("o3", testing_result_outcome(&t, 3), OUT_FAILED);
+    chk_u("fixture ok", testing_result_outcome(&t, 5), OUT_PASSED);
+    chk_u("skipped", testing_result_outcome(&t, 7), OUT_SKIPPED);
+    chk_u("xfailed", testing_result_outcome(&t, 8), OUT_XFAILED);
+    chk_u("torn down", torn, 1);
+    chk_u("state", r.items[0].state, ST_REPORTED);
+    chk_u("exit", testing_exit_class(&t, false), 4);
+    chk_group("report");
+    debug_tx_init(&o, ob[0:2048]);
+    testing_report_tap(&t, &o);
+    chk_true("tap head", same(debug_tx_view(&o)[0:25], "TAP version 14\n1..10\nok 1"));
+    debug_tx_init(&o, ob[0:2048]);
+    testing_report_summary(&t, &o);
+    chk_true("summary", same(debug_tx_view(&o), "4 passed; 4 failed; 0 errors; 1 skipped; 1 xfailed; seed 0x0000000000000007\n"));
+    debug_tx_init(&o, ob[0:2048]);
+    testing_report_junit(&t, "s", &o);
+    chk_true("junit", same(debug_tx_view(&o)[0:67], "<testsuite name=\"s\" tests=\"10\" failures=\"4\" errors=\"0\" skipped=\"2\">"));
+    chk_group("shuffle");
+    testing_schedule(&t, "", SHUFFLE_FLAT, 0, 1);
+    m <- t.norder;
+    testing_schedule(&t, "", SHUFFLE_MODULE, 0, 1);
+    chk_u("count", t.norder, m);
+    chk_u("determinism", testing_item_seed(&t, 3), testing_item_seed(&t, 3));
+    chk_i("sharded", testing_schedule(&t, "", SHUFFLE_NONE, 1, 2), 0);
+    chk_u("shard size", t.norder, 5);
+    chk_group("diff");
+    testing_ctx_new(&cx, &o, 1);
+    debug_tx_init(&o, ob[0:2048]);
+    testing_diff_lines(&o, "a\nb\nc\n", "a\nx\nc\n");
+    chk_true("lines", same(debug_tx_view(&o), " a\n-b\n+x\n c\n"));
+    debug_tx_init(&o, ob[0:2048]);
+    chk_i("snap ok", testing_snapshot_check(&cx, "n", "a  \nb\n\n", "a\nb", true, false), 0);
+    chk_i("snap missing", testing_snapshot_check(&cx, "n", "a", "", false, false), 9211);
+    chk_i("snap diff", testing_snapshot_check(&cx, "n", "a", "b", true, false), 2);
+    $ret chk_end();
+}
