@@ -368,8 +368,16 @@ MSG_CT_SHIFT 232
 MSG_CT_CALL 233
 MSG_CT_OPERAND 234
 MSG_CT_ATTRIBUTE 235
+MSG_PK_FACADE_AMBIGUOUS 236
+MSG_PK_NOT_A_PACKAGE 237
+MSG_PK_MODULE_MISSING 238
+MSG_PK_MODULE_DUPLICATE 239
+MSG_PK_BYPASS_FACADE 240
+MSG_PK_RESERVED_NAME 241
+MSG_PK_HEADER_MISMATCH 242
+MSG_PK_NOT_EXPORTED 243
 @end
-MSG_COUNT 235
+MSG_COUNT 243
 # ==== section messages end
 
 # ==== section lexer begin
@@ -852,7 +860,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 4                       # highest language level this compiler implements
+LV_MAX 5                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -866,7 +874,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 4398046511102     # feature bits 1 .. 41
+LV_ALL_FEATURES 17592186044414    # feature bits 1 .. 43
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -880,9 +888,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 24                    # entries of the extended keyword table
+XK_COUNT 28                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 768             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 896             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -933,9 +941,9 @@ SL_UN_FIRSTTOK SL_UN_FIRST + 11 # index of the first stored token
 SL_UN_TOTAL SL_UN_FIRST + 12   # tokens stored so far
 SL_UN_JLEN SL_UN_FIRST + 13    # scratch: length of the joined import path
 @end
-UN_REC_WORDS 9                 # words of a unit record: name, key, source, length, state, skip, imports, import count, line
-UN_REC_BYTES 72
-UN_TABLE_BYTES 294912          # MAX_UNITS * UN_REC_BYTES
+UN_REC_WORDS 11                # words of a unit record: name, key, source, length, state, skip, imports, import count, line, flags, line of $pkg
+UN_REC_BYTES 88
+UN_TABLE_BYTES 360448          # MAX_UNITS * UN_REC_BYTES
 UN_ORDER_BYTES 32768           # MAX_UNITS * 8
 @group unit_fields
 UN_NAME 0                      # address of the NUL-terminated display name
@@ -947,8 +955,10 @@ UN_SKIP 5                      # bytes of the source consumed by its pragma
 UN_IMPS 6                      # address of the import records of the unit
 UN_NIMP 7                      # number of import records
 UN_LINE 8                      # line the lexer starts at (after the pragma of the unit)
+UN_FLAGS 9                     # UF_* bits (language level 5)
+UN_PKGLINE 10                  # line of the $pkg header of the unit (0 = none)
 @end
-UN_IMP_BYTES 24                # an import record: path address, path length, line
+UN_IMP_BYTES 32                # a record of the unit list: text address, text length, line, kind (UK_*)
 UN_PATH_SLACK 16
 UN_EXT_LEN 5                   # length of the file name extension .vtra
 # ==== section ladder lexer end
@@ -1574,3 +1584,34 @@ SL_SQ_DIRTY SL_SQ_FIRST + 3    # 1 when the bit set of secret slots holds a bit 
 SL_SK_CHANGED SL_SK_FIRST + 0  # 1 when the last pass of the check added a secret slot
 SL_SK_REPORT SL_SK_FIRST + 1   # 1 in the reporting pass
 # ==== section secrets end
+# ==== section packages begin
+# (owner: packages author; the shared values below are written from LADDER_INTERFACES_G.md section 3)
+@group package_token_kinds
+TK_KW_MODULE 152
+TK_KW_PUB 153
+TK_KW_REEXPORT 154
+TK_KW_PKG 155
+@end
+@group package_features
+FT_DIRPACKAGES 42
+FT_MODULESURFACE 43
+@end
+# ---- kinds of the records of a unit list (the word after the line): 0 import, 1 module child, 2 $pub module child, 3 exported name, 4 export of everything
+@group package_record_kinds
+UK_IMPORT 0
+UK_MODULE 1
+UK_PUB_MODULE 2
+UK_EXPORT_NAME 3
+UK_EXPORT_ALL 4
+@end
+@group package_unit_flags
+UF_HAS_PKG 1                   # the unit has a $pkg header
+UF_FACADE 2                    # the unit file is a directory facade (pk.vtra, mod.vtra or index.vtra)
+UF_LEGACY 4                    # the facade name is mod.vtra or index.vtra
+@end
+@group package_slots
+SL_UN_DOTFORM SL_UN_FIRST + 14 # scratch: 1 while the import path of the statement resolved is . or .. (the facade of a directory)
+SL_UN_TAIL SL_UN_FIRST + 15    # scratch: offset of the symbol tail of the path (the text after the path proper), plen when none
+SL_UN_PUBPENDING SL_UN_FIRST + 16 # scratch: 1 after a $pub keyword of the scan
+@end
+# ==== section packages end

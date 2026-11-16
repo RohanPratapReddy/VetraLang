@@ -974,6 +974,19 @@ $fn:"mg_text_h"(int64 id) -> ptr {
     $if (id == 233) { $ret "a secret value cannot be passed to a function that is not const_time"; }
     $if (id == 234) { $ret "a constant time operation takes 64 bit integer or pointer operands"; }
     $if (id == 235) { $ret "const_time must be followed by a function declaration"; }
+    $if (id == 236) { $ret "ERR_PKG_PK_FACADE_AMBIGUOUS: a module file and a directory facade (pk.vtra, mod.vtra or index.vtra) both exist for this name"; }
+    $if (id == 237) { $ret "ERR_PKG_PK_NOT_A_PACKAGE: this directory has no pk.vtra; add pk.vtra to make it a package"; }
+    $if (id == 238) { $ret "ERR_PKG_PK_MODULE_MISSING: neither a file nor a directory package exists for this module declaration"; }
+    $if (id == 239) { $ret "ERR_PKG_PK_MODULE_DUPLICATE: this child module is declared twice in one unit"; }
+    $if (id == 240) { $ret "ERR_PKG_PK_BYPASS_FACADE: this path reaches inside a directory package; import its facade or a $pub child"; }
+    $ret "unknown message";
+}
+
+# mg_text_i(id) -> address of the text of ids 241..270, or the unknown-message text.
+$fn:"mg_text_i"(int64 id) -> ptr {
+    $if (id == 241) { $ret "ERR_PKG_PK_RESERVED_NAME: pk is a reserved module name"; }
+    $if (id == 242) { $ret "ERR_PKG_PK_HEADER_MISMATCH: a $pkg header is not allowed in a nested directory package"; }
+    $if (id == 243) { $ret "ERR_MOD_002: the symbol is not exported by the facade of the directory package"; }
     $ret "unknown message";
 }
 
@@ -986,19 +999,20 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
-    $if (id >= 211 && id <= 235) { $ret mg_text_h(id); }
+    $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
+    $if (id >= 241 && id <= 243) { $ret mg_text_i(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 235) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 243) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 235;
+    $ret 243;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -2873,6 +2887,14 @@ $fn:"lv_on_four"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_five(id) -> 1 when the effective level is at least 5 and the feature id is on; the guard of every hook of language level 5.
+$fn:"lv_on_five"(int64 id) -> int64 {
+    $if (st_get(7) < 5) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -2900,10 +2922,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 41) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41)
+# lv_feature_id(text, len) -> the feature id (1 .. 43) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38), F4.01 .. F4.03 (ids 39 .. 41), F5.01 .. F5.02 (ids 42 .. 43)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0secrets\0ctintrinsics\0securezero\0dirpackages\0modulesurface\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -2942,7 +2964,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 41) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 5 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 2) {
+            $ret num + 41;
+        }
+        $ret 0;
+    }
+    $while (id <= 43) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -3049,7 +3078,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 4) {
+        $if (num < 0 || num > 5) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -3074,7 +3103,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 4398046511102);
+    st_set(320, 17592186044414);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -3235,7 +3264,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 4) {
+    $if (val > 5) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -5938,7 +5967,7 @@ $fn:"dc_run"(int64 argc, ptr argv) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:768] xk_kwtab;
+$buf[uint8:896] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -5977,11 +6006,18 @@ $fn:"xk_init"() -> int64 {
     xk_add(21, 146, "$secret");
     xk_add(22, 147, "$const_time");
     xk_add(23, 148, "$declassify");
+    xk_add(24, 152, "$module");
+    xk_add(25, 153, "$pub");
+    xk_add(26, 154, "$reexport");
+    xk_add(27, 155, "$pkg");
     $ret 0;
 }
 
 # xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
+        $ret 5;
+    }
     $if (kind == 146 || kind == 147 || kind == 148) {
         $ret 4;
     }
@@ -6035,6 +6071,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == 146 || kind == 147 || kind == 148) {
         $ret 39;
     }
+    $if (kind == 152 || kind == 153 || kind == 154 || kind == 155) {
+        $ret 43;
+    }
     $ret 12;
 }
 
@@ -6047,11 +6086,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 24) {
+    $while (idx < 28) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 5) {
+                $if (lv_on_five(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 4) {
@@ -6109,6 +6154,10 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 146) { $ret "KW_SECRET"; }
     $if (kind == 147) { $ret "KW_CONST_TIME"; }
     $if (kind == 148) { $ret "KW_DECLASSIFY"; }
+    $if (kind == 152) { $ret "KW_MODULE"; }
+    $if (kind == 153) { $ret "KW_PUB"; }
+    $if (kind == 154) { $ret "KW_REEXPORT"; }
+    $if (kind == 155) { $ret "KW_PKG"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -6158,6 +6207,10 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 146) { $ret "'$secret'"; }
     $if (kind == 147) { $ret "'$const_time'"; }
     $if (kind == 148) { $ret "'$declassify'"; }
+    $if (kind == 152) { $ret "'$module'"; }
+    $if (kind == 153) { $ret "'$pub'"; }
+    $if (kind == 154) { $ret "'$reexport'"; }
+    $if (kind == 155) { $ret "'$pkg'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -6814,17 +6867,17 @@ $fn:"xl_path"(int64 cur) -> int64 {
 # token text offsets count from SL_UN_BASE, the start of the root. Every token keeps its unit number; un_sync switches the name the
 # diagnostics print when the parser moves into another unit.
 
-$buf[uint8:294912] un_tab;
+$buf[uint8:360448] un_tab;
 $buf[uint8:32768] un_ord;
 
 # un_get(unit, field) -> a field (UN_*) of the unit record.
 $fn:"un_get"(int64 unit, int64 field) -> int64 {
-    $ret load_i64(un_tab + unit * 72 + field * 8);
+    $ret load_i64(un_tab + unit * 88 + field * 8);
 }
 
 # un_put(unit, field, val) -> val.
 $fn:"un_put"(int64 unit, int64 field, int64 val) -> int64 {
-    store_i64(un_tab + unit * 72 + field * 8, val);
+    store_i64(un_tab + unit * 88 + field * 8, val);
     $ret val;
 }
 
@@ -7087,6 +7140,449 @@ $fn:"un_find"(int64 key, int64 klen) -> int64 {
     $ret -1;
 }
 
+# ---- directory packages (language level 5: features dirpackages and modulesurface; every function below is reached only when a unit
+# holds a $module declaration or the feature dirpackages is on, so a program of the levels below never runs any of it)
+
+$buf[uint8:8] un_pbuf;
+
+# un_probe(path) -> 0 when the path cannot be opened, 2 for a directory (the read answers -EISDIR), 1 for any other file.
+$fn:"un_probe"(int64 path) -> int64 {
+    $var: int64 fd <- sy_open_retry(path, 0, 0);
+    $var: int64 got <- 0;
+    $if (fd < 0) {
+        $ret 0;
+    }
+    got <- sy_read_retry(fd, un_pbuf, 1);
+    sy_close(fd);
+    $if (got == -21) {
+        $ret 2;
+    }
+    $ret 1;
+}
+
+# un_cat(a, alen, b) -> the address of the NUL-terminated text a[0, alen) followed by the string b (scratch region; length in SL_UN_JLEN).
+$fn:"un_cat"(int64 a, int64 alen, ptr b) -> int64 {
+    $var: int64 bl <- sr_len(b);
+    $var: int64 out <- ar_alloc(11, alen + bl + 2);
+    sr_copy(out, a, alen);
+    sr_copy(out + alen, b, bl);
+    store_u8(out + alen + bl, 0);
+    st_set(365, alen + bl);
+    $ret out;
+}
+
+# un_facade_at(base, blen, name) -> the address of the text base/name (name is "/pk.vtra" and the like; an empty base drops the slash).
+$fn:"un_facade_at"(int64 base, int64 blen, ptr name) -> int64 {
+    $if (blen == 0) {
+        $ret un_cat(base, 0, name + 1);
+    }
+    $ret un_cat(base, blen, name);
+}
+
+# un_name_eq(a, alen, b, blen) -> 1 when the two byte runs are equal.
+$fn:"un_name_eq"(int64 a, int64 alen, int64 b, int64 blen) -> int64 {
+    $if (alen != blen) {
+        $ret 0;
+    }
+    $ret sr_eq(a, b, alen);
+}
+
+# un_last_is_pk(text, len) -> 1 when the last path segment of the text is pk.
+$fn:"un_last_is_pk"(int64 text, int64 len) -> int64 {
+    $if (len < 2 || load_u8(text + len - 1) != 107 || load_u8(text + len - 2) != 112) {
+        $ret 0;
+    }
+    $ret len == 2 || load_u8(text + len - 3) == 47;
+}
+
+# un_warn(unit, line, text) -> 0; one warning line on descriptor 2 (the run goes on): [WARN_PKG_PK_LEGACY_FACADE] text (unit:line).
+$fn:"un_warn"(int64 unit, int64 line, ptr text) -> int64 {
+    sy_puts(2, "[WARN_PKG_PK_LEGACY_FACADE] ");
+    sy_puts(2, text);
+    sy_puts(2, " (");
+    sy_puts(2, un_name(unit));
+    sy_puts(2, ":");
+    sy_put_u64(2, line);
+    sy_puts(2, ")");
+    sy_put_nl(2);
+    $ret 0;
+}
+
+# un_pick(importer, base, blen, line, mode) -> the address of the NUL-terminated path of the file that the name base stands for (length in
+# SL_UN_JLEN). mode 0: an import name, the candidates are base.vtra, base/pk.vtra, base/mod.vtra, base/index.vtra; mode 1: the facade of
+# the directory base (the forms . and ..), no file candidate; mode 2: a $module child. Two candidates, or pk.vtra beside a legacy
+# spelling, are ERR_PKG_PK_FACADE_AMBIGUOUS. A legacy facade (mod.vtra, then index.vtra) is used with a warning. Nothing found: a
+# directory is ERR_PKG_PK_NOT_A_PACKAGE (a child: ERR_PKG_PK_MODULE_MISSING), anything else keeps base.vtra so that the reader reports it.
+$fn:"un_pick"(int64 importer, int64 base, int64 blen, int64 line, int64 mode) -> int64 {
+    $var: int64 kf <- 0;
+    $var: int64 kp <- 0;
+    $var: int64 km <- 0;
+    $var: int64 ki <- 0;
+    $var: int64 pf <- 0;
+    $var: int64 pp <- 0;
+    $var: int64 pm <- 0;
+    $var: int64 pi <- 0;
+    $var: int64 legacy <- 0;
+    $if (mode != 1) {
+        kf <- un_cat(base, blen, ".vtra");
+        $if (un_probe(kf) == 1) {
+            pf <- 1;
+        }
+    }
+    kp <- un_facade_at(base, blen, "/pk.vtra");
+    $if (un_probe(kp) == 1) {
+        pp <- 1;
+    }
+    km <- un_facade_at(base, blen, "/mod.vtra");
+    $if (un_probe(km) == 1) {
+        pm <- 1;
+    }
+    ki <- un_facade_at(base, blen, "/index.vtra");
+    $if (un_probe(ki) == 1) {
+        pi <- 1;
+    }
+    legacy <- pm + pi;
+    $if (pf + pp > 1 || (pf + pp > 0 && legacy > 0)) {
+        un_fail(importer, 236, line);
+    }
+    $if (pf != 0) {
+        st_set(365, blen + 5);
+        $ret kf;
+    }
+    $if (pp != 0) {
+        $ret un_facade_at(base, blen, "/pk.vtra");
+    }
+    $if (pm != 0) {
+        un_warn(importer, line, "mod.vtra is a legacy facade name; rename it to pk.vtra");
+        $ret un_facade_at(base, blen, "/mod.vtra");
+    }
+    $if (pi != 0) {
+        un_warn(importer, line, "index.vtra is a legacy facade name; rename it to pk.vtra");
+        $ret un_facade_at(base, blen, "/index.vtra");
+    }
+    $if (mode == 2) {
+        un_fail(importer, 238, line);
+    }
+    $if (mode == 1 || un_probe(base) == 2) {
+        un_fail(importer, 237, line);
+    }
+    st_set(365, blen + 5);
+    $ret kf;
+}
+
+# un_tail(path, plen) -> the offset where the symbol tail of an import path starts (the text ::Symbol or ::{a, b} after the path proper), plen
+# when there is none or the feature dirpackages is off. A path that starts with a dollar has a tail only in the brace form.
+$fn:"un_tail"(int64 path, int64 plen) -> int64 {
+    $var: int64 idx <- 0;
+    $if (lv_on_five(42) == 0) {
+        $ret plen;
+    }
+    $while (idx + 1 < plen) {
+        $if (load_u8(path + idx) == 58 && load_u8(path + idx + 1) == 58) {
+            $if (load_u8(path) != 36 || (idx + 2 < plen && load_u8(path + idx + 2) == 123)) {
+                $ret idx;
+            }
+        }
+        idx <- idx + 1;
+    }
+    $ret plen;
+}
+
+# un_tail_check(unit, path, tp, plen, line) -> 0; the tail path[tp + 2, plen) is one name or a brace list of names (letters, digits, underscores,
+# blanks and commas); anything else is the invalid path error.
+$fn:"un_tail_check"(int64 unit, int64 path, int64 tp, int64 plen, int64 line) -> int64 {
+    $var: int64 idx <- tp + 2;
+    $var: int64 last <- plen - 1;
+    $var: int64 c <- 0;
+    $if (tp >= plen) {
+        $ret 0;
+    }
+    $if (idx >= plen) {
+        un_fail(unit, 100, line);
+    }
+    $if (load_u8(path + idx) == 123) {
+        $if (last <= idx || load_u8(path + last) != 125) {
+            un_fail(unit, 100, line);
+        }
+        idx <- idx + 1;
+        $while (idx < last) {
+            c <- load_u8(path + idx);
+            $if (lx_isid(c) == 0 && c != 32 && c != 44) {
+                un_fail(unit, 100, line);
+            }
+            idx <- idx + 1;
+        }
+        $ret 0;
+    }
+    $while (idx < plen) {
+        $if (lx_isid(load_u8(path + idx)) == 0) {
+            un_fail(unit, 100, line);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_inside(ikey, dir, dlen) -> 1 when the file path ikey lies below the directory dir[0, dlen) (dlen > 0).
+$fn:"un_inside"(int64 ikey, int64 dir, int64 dlen) -> int64 {
+    $if (sr_len(ikey) <= dlen) {
+        $ret 0;
+    }
+    $ret sr_eq(ikey, dir, dlen) != 0 && load_u8(ikey + dlen) == 47;
+}
+
+# un_facade_flags(key) -> the UF_FACADE or UF_LEGACY bit of a unit path by its file name (pk.vtra; mod.vtra and index.vtra), else 0.
+$fn:"un_facade_flags"(int64 key) -> int64 {
+    $var: int64 name <- key + un_dirlen(key);
+    $if (sr_eq_str(name, "pk.vtra") != 0) {
+        $ret 2;
+    }
+    $if (sr_eq_str(name, "mod.vtra") != 0 || sr_eq_str(name, "index.vtra") != 0) {
+        $ret 4;
+    }
+    $ret 0;
+}
+
+# un_rec_add(addr, len, line, kind) -> 0; appends a record to the list of the unit being scanned (imports, module children, exported names).
+$fn:"un_rec_add"(int64 addr, int64 len, int64 line, int64 kind) -> int64 {
+    $var: int64 rec <- ar_alloc(12, 32);
+    store_i64(rec, addr);
+    store_i64(rec + 8, len);
+    store_i64(rec + 16, line);
+    store_i64(rec + 24, kind);
+    $if (st_get(358) == 0) {
+        st_set(359, rec);
+    }
+    st_add(358, 1);
+    $ret 0;
+}
+
+# un_mod_find(unit, name, nlen) -> the record kind (UK_MODULE or UK_PUB_MODULE) of the child of that name declared by the unit, else -1.
+$fn:"un_mod_find"(int64 unit, int64 name, int64 nlen) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        kind <- load_i64(rec + 24);
+        $if ((kind == 1 || kind == 2) && un_name_eq(load_i64(rec), load_i64(rec + 8), name, nlen) != 0) {
+            $ret kind;
+        }
+        idx <- idx + 1;
+    }
+    $ret -1;
+}
+
+# un_exports(unit, name, nlen) -> 1 when the facade unit publishes the name: an exported or reexported name, an export of everything, or a $pub child.
+$fn:"un_exports"(int64 unit, int64 name, int64 nlen) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        kind <- load_i64(rec + 24);
+        $if (kind == 4) {
+            $ret 1;
+        }
+        $if ((kind == 3 || kind == 2) && un_name_eq(load_i64(rec), load_i64(rec + 8), name, nlen) != 0) {
+            $ret 1;
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_child_key(unit, rec) -> the address of the path of the file of the child that the module record rec of the unit declares (length in
+# SL_UN_JLEN). The children of a facade (pk.vtra, mod.vtra, index.vtra) live in its directory, those of any other file x.vtra in the folder x.
+$fn:"un_child_key"(int64 unit, int64 rec) -> int64 {
+    $var: int64 key <- un_get(unit, 1);
+    $var: int64 dl <- un_dirlen(key);
+    $var: int64 klen <- sr_len(key);
+    $var: int64 base <- 0;
+    $var: int64 blen <- 0;
+    $var: int64 nlen <- load_i64(rec + 8);
+    $if (un_facade_flags(key) != 0) {
+        blen <- dl;
+        base <- ar_alloc(11, dl + nlen + 2);
+        sr_copy(base, key, dl);
+    } $else {
+        blen <- klen - 5 + 1;
+        base <- ar_alloc(11, blen + nlen + 2);
+        sr_copy(base, key, klen - 5);
+        store_u8(base + blen - 1, 47);
+    }
+    sr_copy(base + blen, load_i64(rec), nlen);
+    store_u8(base + blen + nlen, 0);
+    $ret un_pick(unit, base, blen + nlen, load_i64(rec + 16), 2);
+}
+
+# un_is_child(unit, key, klen) -> 1 when the path is the file of a child that the unit declares with $module.
+$fn:"un_is_child"(int64 unit, int64 key, int64 klen) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 ck <- 0;
+    $var: int64 same <- 0;
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        kind <- load_i64(rec + 24);
+        $if (kind == 1 || kind == 2) {
+            mark <- ar_mark(11);
+            ck <- un_child_key(unit, rec);
+            same <- un_name_eq(ck, st_get(365), key, klen);
+            ar_rewind(11, mark);
+            $if (same != 0) {
+                $ret 1;
+            }
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_ensure(importer, line, key, klen, depth) -> the index of the unit of that path: the loaded one, else the unit read and visited now.
+$fn:"un_ensure"(int64 importer, int64 line, int64 key, int64 klen, int64 depth) -> int64 {
+    $var: int64 found <- un_find(key, klen);
+    $var: int64 unit <- 0;
+    $var: int64 copy <- 0;
+    $if (found >= 0) {
+        $ret found;
+    }
+    $if (depth > 64) {
+        un_fail(importer, 104, line);
+    }
+    $if (st_get(354) >= 4096) {
+        un_fail(importer, 105, line);
+    }
+    copy <- un_dup(key, klen);
+    unit <- un_read(importer, line, copy);
+    un_visit(unit, depth);
+    $ret unit;
+}
+
+# un_bypass(importer, key, klen, line, depth) -> 0; a path from outside a directory package (a directory D that holds pk.vtra) must go through its
+# facade: for every such D that does not hold the importer, the first path part below D has to be the pk.vtra of D itself or a child that the
+# facade of D declares with $pub $module (the facade is loaded for that). Anything else is ERR_PKG_PK_BYPASS_FACADE.
+$fn:"un_bypass"(int64 importer, int64 key, int64 klen, int64 line, int64 depth) -> int64 {
+    $var: int64 ikey <- un_get(importer, 1);
+    $var: int64 pos <- klen - 1;
+    $var: int64 mark <- 0;
+    $var: int64 fkey <- 0;
+    $var: int64 fl <- 0;
+    $var: int64 start <- 0;
+    $var: int64 end <- 0;
+    $var: int64 nl <- 0;
+    $var: int64 fu <- 0;
+    $while (pos > 0) {
+        $if (load_u8(key + pos) == 47) {
+            mark <- ar_mark(11);
+            fkey <- un_cat(key, pos, "/pk.vtra");
+            fl <- st_get(365);
+            $if (un_probe(fkey) == 1 && un_name_eq(key, klen, fkey, fl) == 0 && un_inside(ikey, key, pos) == 0) {
+                start <- pos + 1;
+                end <- start;
+                $while (end < klen && load_u8(key + end) != 47) {
+                    end <- end + 1;
+                }
+                nl <- end - start;
+                $if (end == klen && nl > 5) {
+                    nl <- nl - 5;
+                }
+                fu <- un_ensure(importer, line, fkey, fl, depth);
+                $if (un_mod_find(fu, key + start, nl) != 2) {
+                    un_fail(importer, 240, line);
+                }
+            }
+            ar_rewind(11, mark);
+        }
+        pos <- pos - 1;
+    }
+    $ret 0;
+}
+
+# un_declares(target, ikey) -> 1 when the unit target declares the file ikey as one of its $module children.
+$fn:"un_declares"(int64 target, int64 ikey) -> int64 {
+    $ret un_is_child(target, ikey, sr_len(ikey));
+}
+
+# un_surface_one(unit, target, text, n, line) -> 0; every name of the tail text[0, n) (one name or a brace list; "x as y" counts x) has to be
+# published by the facade unit target, else ERR_MOD_002.
+$fn:"un_surface_one"(int64 unit, int64 target, int64 text, int64 n, int64 line) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 start <- 0;
+    $var: int64 nl <- 0;
+    $var: int64 skip <- 0;
+    $while (idx < n) {
+        $if (lx_isid(load_u8(text + idx)) == 0) {
+            idx <- idx + 1;
+            $continue;
+        }
+        start <- idx;
+        $while (idx < n && lx_isid(load_u8(text + idx)) != 0) {
+            idx <- idx + 1;
+        }
+        nl <- idx - start;
+        $if (skip != 0) {
+            skip <- 0;
+            $continue;
+        }
+        $if (nl == 2 && load_u8(text + start) == 97 && load_u8(text + start + 1) == 115) {
+            skip <- 1;
+            $continue;
+        }
+        $if (un_exports(target, text + start, nl) == 0) {
+            un_fail(unit, 243, line);
+        }
+    }
+    $ret 0;
+}
+
+# un_surface_all(unit) -> 0; after the unit and its children are loaded: every import of the unit that names symbols of a directory package
+# from outside it is checked against the export surface of the pk.vtra facade (the visible names are what its $export and $reexport blocks list).
+$fn:"un_surface_all"(int64 unit) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 path <- 0;
+    $var: int64 plen <- 0;
+    $var: int64 tp <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 key <- 0;
+    $var: int64 klen <- 0;
+    $var: int64 found <- 0;
+    $var: int64 dl <- 0;
+    $if (lv_on_five(43) == 0) {
+        $ret 0;
+    }
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        path <- load_i64(rec);
+        plen <- load_i64(rec + 8);
+        tp <- un_tail(path, plen);
+        $if (load_i64(rec + 24) == 0 && tp < plen) {
+            mark <- ar_mark(11);
+            key <- un_key_of(unit, path, plen, load_i64(rec + 16), 0, 0);
+            klen <- st_get(365);
+            found <- un_find(key, klen);
+            dl <- un_dirlen(key);
+            $if (found >= 0 && (un_get(found, 9) & 2) != 0 && dl > 1 && un_inside(un_get(unit, 1), key, dl - 1) == 0) {
+                un_surface_one(unit, found, path + tp + 2, plen - tp - 2, load_i64(rec + 16));
+            }
+            ar_rewind(11, mark);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
 # ---- reading a unit
 
 # un_read(importer, line, key) -> the new unit index; opens and reads the file into the source region (after every unit read so far),
@@ -7127,6 +7623,8 @@ $fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
     un_put(unit, 6, 0);
     un_put(unit, 7, 0);
     un_put(unit, 8, 1);
+    un_put(unit, 9, un_facade_flags(key));
+    un_put(unit, 10, 0);
     dg_set_source(key);
     skip <- lv_pragma(src, got);
     $if (skip > 0) {
@@ -7139,29 +7637,79 @@ $fn:"un_read"(int64 importer, int64 line, int64 key) -> int64 {
     $ret unit;
 }
 
-# un_resolve(importer, path, plen, line, depth) -> the index of a newly read unit for the import path of a statement of the importing unit,
-# or -1 when that unit is already loaded; an unit still being loaded is an import cycle. depth is the nesting depth the new unit would have.
-$fn:"un_resolve"(int64 importer, int64 path, int64 plen, int64 line, int64 depth) -> int64 {
-    $var: int64 mark <- ar_mark(11);
+# un_key_of(importer, path, plen, line, check, depth) -> the address of the NUL-terminated normalized path, extension included, of the file
+# that the import path of a statement of the importing unit names (length in SL_UN_JLEN; scratch region). Below language level 5 (feature
+# dirpackages off) the file is the path with .vtra. With the feature: a symbol tail (::Name or ::{a, b}) is split off; the forms . and ..
+# name the facade of the directory; a path whose last part is pk is the reserved name error; un_pick chooses between the file and the
+# directory facade; check 1 also applies the facade rule (un_bypass, which may load a facade).
+$fn:"un_key_of"(int64 importer, int64 path, int64 plen, int64 line, int64 check, int64 depth) -> int64 {
+    $var: int64 on <- lv_on_five(42);
+    $var: int64 tp <- plen;
     $var: int64 joined <- 0;
     $var: int64 norm <- 0;
+    $var: int64 nlen <- 0;
+    $var: int64 dot <- 0;
+    $var: int64 dl <- 0;
+    $var: int64 klen <- 0;
+    $if (on != 0) {
+        tp <- un_tail(path, plen);
+        un_tail_check(importer, path, tp, plen, line);
+    }
+    un_form_check(importer, path, tp, line);
+    $if (on != 0 && ((tp == 1 && load_u8(path) == 46) || (tp == 2 && load_u8(path) == 46 && load_u8(path + 1) == 46))) {
+        dl <- un_dirlen(un_get(importer, 1));
+        joined <- ar_alloc(11, dl + tp + 8);
+        sr_copy(joined, un_get(importer, 1), dl);
+        sr_copy(joined + dl, path, tp);
+        st_set(365, dl + tp);
+        dot <- 1;
+    } $else $if (load_u8(path) == 36) {
+        joined <- un_root_path(importer, path, tp, line);
+    } $else {
+        joined <- un_rel_path(importer, path, tp, line);
+    }
+    norm <- ar_alloc(11, st_get(365) + 16);
+    nlen <- un_normalize(norm, joined, st_get(365));
+    $if (on == 0) {
+        sr_copy(norm + nlen, ".vtra", 5 + 1);
+        st_set(365, nlen + 5);
+        $ret norm;
+    }
+    $if (dot == 0 && un_last_is_pk(norm, nlen) != 0) {
+        un_fail(importer, 241, line);
+    }
+    norm <- un_pick(importer, norm, nlen, line, dot);
+    klen <- st_get(365);
+    $if (check != 0) {
+        un_bypass(importer, norm, klen, line, depth);
+    }
+    st_set(365, klen);
+    $ret norm;
+}
+
+# un_resolve(importer, path, plen, line, depth) -> the index of a newly read unit for the import path of a statement of the importing unit,
+# or -1 when that unit is already loaded; an unit still being loaded is an import cycle. depth is the nesting depth the new unit would have.
+# With the feature modulesurface: an import of a child that the importing unit declares with $module is left to the declaration (it loads
+# the child after the unit itself), and a unit that declares the importer may be imported back (the child uses the declarations of its facade).
+$fn:"un_resolve"(int64 importer, int64 path, int64 plen, int64 line, int64 depth) -> int64 {
+    $var: int64 mark <- ar_mark(11);
     $var: int64 nlen <- 0;
     $var: int64 found <- 0;
     $var: int64 key <- 0;
     $var: int64 unit <- 0;
-    un_form_check(importer, path, plen, line);
-    $if (load_u8(path) == 36) {
-        joined <- un_root_path(importer, path, plen, line);
-    } $else {
-        joined <- un_rel_path(importer, path, plen, line);
+    $var: int64 norm <- un_key_of(importer, path, plen, line, 1, depth);
+    nlen <- st_get(365);
+    $if (lv_on_five(43) != 0 && un_is_child(importer, norm, nlen) != 0) {
+        ar_rewind(11, mark);
+        $ret -1;
     }
-    norm <- ar_alloc(11, st_get(365) + 16);
-    nlen <- un_normalize(norm, joined, st_get(365));
-    sr_copy(norm + nlen, ".vtra", 5 + 1);
-    nlen <- nlen + 5;
     found <- un_find(norm, nlen);
     $if (found >= 0) {
         $if (un_get(found, 4) == 1) {
+            $if (lv_on_five(43) != 0 && un_declares(found, un_get(importer, 1)) != 0) {
+                ar_rewind(11, mark);
+                $ret -1;
+            }
             un_fail(importer, 103, line);
         }
         ar_rewind(11, mark);
@@ -7204,18 +7752,70 @@ $fn:"un_scan_import"(int64 line) -> int64 {
     $if (kind != 184) {
         dg_fail_expected(xk_spelling(184), st_get(266));
     }
-    rec <- ar_alloc(12, 24);
-    store_i64(rec, st_get(276) + st_get(268));
-    store_i64(rec + 8, st_get(269));
-    store_i64(rec + 16, line);
-    $if (st_get(358) == 0) {
-        st_set(359, rec);
-    }
-    st_add(358, 1);
+    un_rec_add(st_get(276) + st_get(268), st_get(269), line, 0);
     kind <- lx_scan();
     $if (kind != 93) {
         dg_fail_expected("';'", st_get(266));
     }
+    $ret 0;
+}
+
+# un_scan_module(unit, line, pub) -> 0; the scratch token is $module at the top level of the unit being scanned: reads the colon, the child name and
+# the semicolon and appends a module record (kind UK_PUB_MODULE when a $pub precedes). The name pk is reserved; a name declared twice is an error.
+$fn:"un_scan_module"(int64 unit, int64 line, int64 pub) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $var: int64 addr <- 0;
+    $var: int64 len <- 0;
+    $var: int64 imps <- st_get(359);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 want <- 1;
+    $if (kind != 94) {
+        dg_fail_expected("':'", st_get(266));
+    }
+    kind <- lx_scan();
+    $if (kind != 1) {
+        dg_fail_expected("identifier", st_get(266));
+    }
+    addr <- st_get(276) + st_get(268);
+    len <- st_get(269);
+    $if (len == 2 && load_u8(addr) == 112 && load_u8(addr + 1) == 107) {
+        un_fail(unit, 241, line);
+    }
+    $while (idx < st_get(358)) {
+        rec <- imps + idx * 32;
+        $if ((load_i64(rec + 24) == 1 || load_i64(rec + 24) == 2) && un_name_eq(load_i64(rec), load_i64(rec + 8), addr, len) != 0) {
+            un_fail(unit, 239, line);
+        }
+        idx <- idx + 1;
+    }
+    $if (pub != 0) {
+        want <- 2;
+    }
+    un_rec_add(addr, len, line, want);
+    kind <- lx_scan();
+    $if (kind != 93) {
+        dg_fail_expected("';'", st_get(266));
+    }
+    $ret 0;
+}
+
+# un_scan_pkg(unit, line) -> 0; the scratch token is $pkg at the top level: reads the colon, the package name and the semicolon and notes the header.
+$fn:"un_scan_pkg"(int64 unit, int64 line) -> int64 {
+    $var: int64 kind <- lx_scan();
+    $if (kind != 94) {
+        dg_fail_expected("':'", st_get(266));
+    }
+    kind <- lx_scan();
+    $if (kind != 1) {
+        dg_fail_expected("identifier", st_get(266));
+    }
+    kind <- lx_scan();
+    $if (kind != 93) {
+        dg_fail_expected("';'", st_get(266));
+    }
+    un_put(unit, 9, un_get(unit, 9) | 1);
+    un_put(unit, 10, line);
     $ret 0;
 }
 
@@ -7224,6 +7824,7 @@ $fn:"un_scan_import"(int64 line) -> int64 {
 $fn:"un_scan_export"(int64 unit, int64 line) -> int64 {
     $var: int64 kind <- lx_scan();
     $var: int64 depth <- 0;
+    $var: int64 note <- lv_on_five(43);
     $if (kind != 94) {
         un_fail(unit, 107, line);
     }
@@ -7241,9 +7842,14 @@ $fn:"un_scan_export"(int64 unit, int64 line) -> int64 {
             $if (kind == 89) {
                 depth <- depth - 1;
             }
+            $if (kind == 1 && depth == 1 && note != 0) {
+                un_rec_add(st_get(276) + st_get(268), st_get(269), line, 3);
+            }
         }
     } $else $if (kind != 151) {
         un_fail(unit, 107, line);
+    } $else $if (note != 0) {
+        un_rec_add(0, 0, line, 4);
     }
     kind <- lx_scan();
     $if (kind != 93) {
@@ -7278,8 +7884,21 @@ $fn:"un_scan"(int64 unit) -> int64 {
         $if (depth == 0 && kind == 129) {
             un_scan_import(line);
         }
-        $if (depth == 0 && kind == 130) {
+        $if (depth == 0 && (kind == 130 || kind == 154)) {
             un_scan_export(unit, line);
+        }
+        $if (depth == 0 && kind == 152) {
+            un_scan_module(unit, line, 0);
+        }
+        $if (depth == 0 && kind == 155) {
+            un_scan_pkg(unit, line);
+        }
+        $if (depth == 0 && kind == 153) {
+            kind <- lx_scan();
+            $if (kind != 152) {
+                dg_fail_expected(xk_spelling(152), st_get(266));
+            }
+            un_scan_module(unit, line, 1);
         }
     }
     ar_rewind(6, mark);
@@ -7288,8 +7907,86 @@ $fn:"un_scan"(int64 unit) -> int64 {
     $ret 0;
 }
 
+# un_append(unit) -> 0; the unit is done: it joins the post-order.
+$fn:"un_append"(int64 unit) -> int64 {
+    un_put(unit, 4, 2);
+    store_i64(un_ord + st_get(355) * 8, unit);
+    st_add(355, 1);
+    $ret 0;
+}
+
+# un_check_children(unit) -> 0; every child that the unit declares with $module has to resolve (ERR_PKG_PK_MODULE_MISSING or the ambiguity
+# error otherwise), before any import of the unit is opened.
+$fn:"un_check_children"(int64 unit) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 mark <- 0;
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        kind <- load_i64(rec + 24);
+        $if (kind == 1 || kind == 2) {
+            mark <- ar_mark(11);
+            un_child_key(unit, rec);
+            ar_rewind(11, mark);
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# un_visit_children(unit, depth) -> 0; opens the children that the unit declares with $module, in the order of the declarations (a child that an
+# earlier child imported is already loaded; one still being loaded is an import cycle). A child with a $pkg header is the header error.
+$fn:"un_visit_children"(int64 unit, int64 depth) -> int64 {
+    $var: int64 imps <- un_get(unit, 6);
+    $var: int64 nimp <- un_get(unit, 7);
+    $var: int64 idx <- 0;
+    $var: int64 rec <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 mark <- 0;
+    $var: int64 ck <- 0;
+    $var: int64 cl <- 0;
+    $var: int64 found <- 0;
+    $var: int64 key <- 0;
+    $while (idx < nimp) {
+        rec <- imps + idx * 32;
+        kind <- load_i64(rec + 24);
+        $if (kind == 1 || kind == 2) {
+            mark <- ar_mark(11);
+            ck <- un_child_key(unit, rec);
+            cl <- st_get(365);
+            found <- un_find(ck, cl);
+            $if (found < 0) {
+                $if (depth + 1 > 64) {
+                    un_fail(unit, 104, load_i64(rec + 16));
+                }
+                $if (st_get(354) >= 4096) {
+                    un_fail(unit, 105, load_i64(rec + 16));
+                }
+                key <- un_dup(ck, cl);
+                ar_rewind(11, mark);
+                found <- un_read(unit, load_i64(rec + 16), key);
+                un_visit(found, depth + 1);
+            } $else {
+                ar_rewind(11, mark);
+                $if (un_get(found, 4) == 1) {
+                    un_fail(unit, 103, load_i64(rec + 16));
+                }
+            }
+            $if ((un_get(found, 9) & 1) != 0) {
+                un_fail(found, 242, un_get(found, 10));
+            }
+        }
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
 # un_visit(unit, depth) -> 0; discovery of one unit: scan it, then open its imports in source order (each new unit recursively), then
-# append it to the post-order.
+# append it to the post-order. A unit with $module children (language level 5) is appended before them (its declarations come first, then
+# the children in the order of the $module lines, each after what it imports); the root unit stays last.
 $fn:"un_visit"(int64 unit, int64 depth) -> int64 {
     $var: int64 nimp <- 0;
     $var: int64 imps <- 0;
@@ -7300,17 +7997,29 @@ $fn:"un_visit"(int64 unit, int64 depth) -> int64 {
     un_scan(unit);
     nimp <- un_get(unit, 7);
     imps <- un_get(unit, 6);
+    $if (nimp > 0 && lv_on_five(43) != 0) {
+        un_check_children(unit);
+    }
     $while (idx < nimp) {
-        rec <- imps + idx * 24;
-        child <- un_resolve(unit, load_i64(rec), load_i64(rec + 8), load_i64(rec + 16), depth + 1);
-        $if (child >= 0) {
-            un_visit(child, depth + 1);
+        rec <- imps + idx * 32;
+        $if (load_i64(rec + 24) == 0) {
+            child <- un_resolve(unit, load_i64(rec), load_i64(rec + 8), load_i64(rec + 16), depth + 1);
+            $if (child >= 0) {
+                un_visit(child, depth + 1);
+            }
         }
         idx <- idx + 1;
     }
-    un_put(unit, 4, 2);
-    store_i64(un_ord + st_get(355) * 8, unit);
-    st_add(355, 1);
+    $if (unit != 0) {
+        un_append(unit);
+    }
+    $if (nimp > 0 && lv_on_five(43) != 0) {
+        un_visit_children(unit, depth);
+    }
+    $if (unit == 0) {
+        un_append(unit);
+    }
+    un_surface_all(unit);
     $ret 0;
 }
 
@@ -7344,11 +8053,14 @@ $fn:"un_drop"(int64 kind) -> int64 {
     $if (kind == 89 && st_get(362) > 0) {
         st_add(362, -1);
     }
-    $if (st_get(362) == 0 && kind == 129) {
+    $if (st_get(362) == 0 && (kind == 129 || kind == 152 || kind == 155)) {
         st_set(360, 1);
         $ret 1;
     }
-    $if (st_get(362) == 0 && kind == 130) {
+    $if (st_get(362) == 0 && kind == 153) {
+        $ret 1;
+    }
+    $if (st_get(362) == 0 && (kind == 130 || kind == 154)) {
         st_set(360, 2);
         st_set(361, 0);
         $ret 1;
@@ -7402,6 +8114,8 @@ $fn:"un_load_all"(int64 src, int64 len) -> int64 {
     un_put(0, 4, 0);
     un_put(0, 5, st_get(321));
     un_put(0, 8, st_get(322));
+    un_put(0, 9, un_facade_flags(un_get(0, 1)));
+    un_put(0, 10, 0);
     st_set(354, 1);
     st_set(355, 0);
     st_set(356, src);
