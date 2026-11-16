@@ -1,7 +1,7 @@
 # FACTOR-EXPAND TREE CONTAINER — `FactorExpandTree` (`$std::tree::factor_expand`) : A FROZEN POLYNOMIAL & ALGEBRAIC MANIPULATION TREE OVER `factor-expand.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::factor_expand` of the **`std-graph-tree`** package (`$default` scope), part of the `adv-math-calc` tree suite.
-- **NOTE**: Its leaves are **exactly the 1330 entries** of [`factor-expand.md`](./factor-expand.md) (1209 table rows + 121 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1487 entries** of [`factor-expand.md`](./factor-expand.md) (1209 table rows + 278 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a polynomial or rational algebraic expression over C, R, Q, Z, F
 
 ```mermaid
 flowchart LR
-    CAT["factor-expand.md<br/>(1330 entries)"] --> BLD["FactorExpandTreeBuilder"] --> BIN[".vfex (mmap, CRC32C)"] --> TREE["FactorExpandTree"] --> EMIT["PolyAlgebraEmitter / GroebnerNormalizer"]
+    CAT["factor-expand.md<br/>(1487 entries)"] --> BLD["FactorExpandTreeBuilder"] --> BIN[".vfex (mmap, CRC32C)"] --> TREE["FactorExpandTree"] --> EMIT["PolyAlgebraEmitter / GroebnerNormalizer"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **7 Parts**, **30 Chapters**, **80 Groups**, **1330 Leaves** (121 rules + 1209 rows), **118 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **22062 B (~21.5 KiB)**; Cold (Tier 4) = 16N: 21280 B.
+- 4 levels below root: **7 Parts**, **47 Chapters**, **98 Groups**, **1487 Leaves** (278 rules + 1209 rows), **153 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **25006 B (~24.4 KiB)**; Cold (Tier 4) = 16N: 23792 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -98,7 +98,7 @@ $export: {
 | P06.C03 | Hyperbolic & Exponential Expansion Table | 864 | 947 | 83 |
 | P06.C04 | Complex Number Expansion Table | 947 | 977 | 30 |
 | P06.C05 | Infinite Product, Gamma Function & q-Series Factorization Table | 977 | 1035 | 58 |
-| **P07** | **RADICALS, OPERATOR & MATRIX EXPANSIONS, NONCOMMUTATIVE ALGEBRA, EXPANSION ALGORITHMS, IDEALS & GROEBNER BASES, GENERATING FUNCTIONS, INTEGER FACTORING & CANONICAL FORMS** | 1035 | 1330 | 295 |
+| **P07** | **RADICALS, OPERATOR & MATRIX EXPANSIONS, NONCOMMUTATIVE ALGEBRA, EXPANSION ALGORITHMS, IDEALS & GROEBNER BASES, GENERATING FUNCTIONS, INTEGER FACTORING & CANONICAL FORMS** | 1035 | 1487 | 452 |
 | P07.C01 | Core Rules | 1035 | 1058 | 23 |
 | P07.C02 | Radical Denesting & Rationalization Table | 1058 | 1097 | 39 |
 | P07.C03 | Operator, Matrix & Noncommutative Expansion Table | 1097 | 1139 | 42 |
@@ -107,18 +107,35 @@ $export: {
 | P07.C06 | Noncommutative & Free Algebra Expansion Table | 1212 | 1228 | 16 |
 | P07.C07 | Generating Function & Series Expansion Table | 1228 | 1258 | 30 |
 | P07.C08 | Integer Factoring & Number-Theoretic Algorithm Table | 1258 | 1303 | 45 |
-| P07.C09 | Canonical Forms, Identity Testing & Numerical Verification Table | 1303 | 1330 | 27 |
+| P07.C09 | Canonical Forms, Identity Testing & Numerical Verification Table | 1303 | 1331 | 28 |
+| P07.C10 | Diagnosis for factor and expand fallbacks | 1331 | 1336 | 5 |
+| P07.C11 | Univariate factoring over finite fields and Z | 1336 | 1344 | 8 |
+| P07.C12 | Factoring over Z and Q | 1344 | 1355 | 11 |
+| P07.C13 | Sparse and multivariate factoring | 1355 | 1367 | 12 |
+| P07.C14 | Numerical factoring | 1367 | 1376 | 9 |
+| P07.C15 | Fast multiplication of polynomials and integers | 1376 | 1393 | 17 |
+| P07.C16 | Expansion of large products and powers | 1393 | 1407 | 14 |
+| P07.C17 | Evaluation and interpolation, floating-point choices | 1407 | 1419 | 12 |
+| P07.C18 | Interval, ball arithmetic and validated expansion | 1419 | 1426 | 7 |
+| P07.C19 | Probabilistic identity testing and verification | 1426 | 1433 | 7 |
+| P07.C20 | Black-box polynomial arithmetic | 1433 | 1437 | 4 |
+| P07.C21 | Univariate polynomial arithmetic constants | 1437 | 1442 | 5 |
+| P07.C22 | Ostrowski, Newton polygon and irreducibility screening | 1442 | 1452 | 10 |
+| P07.C23 | Expansions in alternative representations | 1452 | 1459 | 7 |
+| P07.C24 | Number-theoretic and symbolic fallbacks | 1459 | 1464 | 5 |
+| P07.C25 | Diagnostics and comparison | 1464 | 1471 | 7 |
+| P07.C26 | More specialised kernels and bounds | 1471 | 1487 | 16 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `factor-expand.md`, 1540 lines, SHA-256 `296a81ef9fa04afaaddaece953d147dd597149d475e08302ed0d27dd00381810` |
+| Source file | `factor-expand.md`, 1715 lines, SHA-256 `c7a03880969dde3d6c69c5b9e79a4f8bea381f195328c20206fea62c5ebd2463` |
 | Table rows parsed | 1209 |
-| Rule lines parsed | 121 |
-| **Leaves emitted below** | **1330** |
-| Source pipe-lines accounted for | 1326 = 1209 rows + 71 group rows + 23 header rows + 23 separator rows |
+| Rule lines parsed | 278 |
+| **Leaves emitted below** | **1487** |
+| Source pipe-lines accounted for | 1326 = 1209 rows + 278 rule rows + 23 header rows + 23 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1330 of 1330 |
+| Entries present in the output | 1487 of 1487 |
 
 ## 16.2 Reading the catalog
 
@@ -1368,7 +1385,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1034 | `a4e9440f` | `Row` | `Hadamard products of order 1` | `1/Gamma has order 1 and genus 1; sin(pi*z) has order 1 genus 1 (pairs of zeros +-n make the exponential factors cancel)` |
 
 
-### Part P07 — RADICALS, OPERATOR & MATRIX EXPANSIONS, NONCOMMUTATIVE ALGEBRA, EXPANSION ALGORITHMS, IDEALS & GROEBNER BASES, GENERATING FUNCTIONS, INTEGER FACTORING & CANONICAL FORMS  (leaves 1035..1329)
+### Part P07 — RADICALS, OPERATOR & MATRIX EXPANSIONS, NONCOMMUTATIVE ALGEBRA, EXPANSION ALGORITHMS, IDEALS & GROEBNER BASES, GENERATING FUNCTIONS, INTEGER FACTORING & CANONICAL FORMS  (leaves 1035..1486)
 
 
 #### P07.C01 Core Rules  (leaves 1035..1057, 23 leaves)
@@ -1701,7 +1718,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1302 | `65e7432f` | `Row` | `Pollard p-1 on 299 = 13*23 with a = 2, bound B = 4` | `gcd(2**(4!) - 1, 299) = 13 (13 - 1 = 12 divides 4! = 24, while 23 - 1 = 22 does not)` |
 
 
-#### P07.C09 Canonical Forms, Identity Testing & Numerical Verification Table  (leaves 1303..1329, 27 leaves)
+#### P07.C09 Canonical Forms, Identity Testing & Numerical Verification Table  (leaves 1303..1330, 28 leaves)
 
 | ord | key | kind | expression | method or guarantee |
 |---:|:---|:---|:---|:---|
@@ -1735,6 +1752,283 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1327 | `32ce50d7` | `Row` | `hypot and scaling` | `hypot(a, b) = sqrt(a**2 + b**2) computed as max*sqrt(1 + (min/max)**2) avoids overflow and underflow` |
 | 1328 | `41ef4b90` | `Row` | `Binomial coefficients without overflow` | `C(n, k) = prod_(i=1..k) (n - k + i)/i computed in this order stays integral at every step (each partial product is C(n - k + i, i))` |
 | 1329 | `e6198ec1` | `Row` | `Large power expansion by repeated squaring` | `x**n in O(log n) multiplications; binary exponentiation also works modulo m and in any monoid (matrices, polynomials)` |
+| | | | **Rules** | |
+| 1330 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `FACTOR AND EXPAND ====` |
+
+
+#### P07.C10 Diagnosis for factor and expand fallbacks  (leaves 1331..1335, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1331 | `11c3dbce` | `Rule` | `Route choice by coefficient domain: univariate over GF(q)` | `distinct-degree plus equal-degree splitting; univariate over Z or Q -> modular factoring with Hensel lifting and recombination (Zassenhaus for few factors, van Hoeij LLL for many); multivariate dense -> evaluate to univariate, factor, lift (Wang EEZ); multivariate sparse -> sparse Hensel or Zippel-type interpolation; floating coefficients -> numerical roots or approximate factorisation; only identity testing needed -> Schwartz-Zippel.` |
+| 1332 | `aecf01e0` | `Rule` | `Route choice for expansion by output size` | `if the expanded product has T terms and T is below memory, use sparse heaps (Johnson, Monagan-Pearce) with O(T log m) cost for m terms per factor; if the output is dense of degree d use FFT or NTT multiplication in O(d log d); if only a few coefficients are needed use binary splitting or Kronecker evaluation and never expand fully.` |
+| 1333 | `7aa6e6da` | `Rule` | `Swell warning thresholds` | `product of k polynomials of degree d each with t terms has up to t**k terms but at most (kd+1)**v for v variables; a symbolic expansion exceeding about 1e7 terms should be replaced by a black-box evaluation scheme or a modular computation with CRT.` |
+| 1334 | `68e1a18e` | `Rule` | `Factoring infeasible signature` | `Swinnerton-Dyer polynomials (degree 2**k, irreducible over Q but reducible mod every prime) force the Zassenhaus recombination to try 2**(deg/2) subsets, which the van Hoeij LLL knapsack avoids; if a factorisation seems to run forever check for modular splitting more than 30 factors.` |
+| 1335 | `754208ea` | `Rule` | `Numerical versus exact decision: coefficients known to precision delta only` | `factorisation is an ill-posed problem unless a structure (multiplicity, factor degrees) is imposed; use approximate factorisation with the distance to the nearest reducible polynomial reported and accept the factors only when it is below delta.` |
+
+
+#### P07.C11 Univariate factoring over finite fields and Z  (leaves 1336..1343, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1336 | `56320e44` | `Rule` | `Squarefree factorisation prelude (Yun) over Q or GF(p)` | `D = prod b_i**i by repeated gcd, O(M(n) log n), mandatory before distinct-degree factorisation; in characteristic p handle f' = 0 by p-th root; skipping it makes all later algorithms return repeated factors.` |
+| 1337 | `d7251ffc` | `Rule` | `Distinct-degree factorisation (DDF) over GF(q)` | `g_i = gcd(f, x**(q**i) - x) for i = 1..n/2, x**(q**i) mod f computed by modular composition, O(n**2 log q) classical, O(n**1.815 log q) with Kaltofen-Shoup baby-step giant-step composition; the product of all irreducible factors of degree i is isolated.` |
+| 1338 | `f42e05e7` | `Rule` | `Cantor-Zassenhaus equal-degree splitting` | `for odd q and factors of degree d, gcd(a**((q**d - 1)/2) - 1, f) for random a splits with probability at least 1/2 (a spot check over GF(7) on x**3 - x found nontrivial splits within 20 trials); for q = 2**k use the trace map; expected cost O(M(n) log n log q) total.` |
+| 1339 | `9ca73f5d` | `Rule` | `Berlekamp algorithm` | `nullspace of (Q - I) where Q is the Frobenius matrix x**(q*i) mod f of size n by n gives the number of irreducible factors r = dim nullspace, factors from gcd(f, g - s) for s in GF(q); cost O(n**3 + r*q*n**2), good for small q (q below 100) and n below ~1000, bad for large q (use Cantor-Zassenhaus).` |
+| 1340 | `624cbce2` | `Rule` | `Kaltofen-Shoup fast factoring` | `polynomial composition by the Brent-Kung algorithm with fast rectangular matrix multiplication gives O(n**1.815 log q) field operations for DDF and the first subquadratic-in-n factoring; the practical break-even over classical O(n**2) is at n around 3000; Kedlaya-Umans gives n**1.5 log**(1+o(1)) q theoretical bound.` |
+| 1341 | `2619f5c5` | `Rule` | `Frobenius map by Kedlaya-Umans modular composition` | `n**(1+o(1)) bit complexity for composing mod f over GF(q) but with huge constants, no implementation beats Brent-Kung below degree 10**5; recorded as a theoretical baseline.` |
+| 1342 | `6a653d4f` | `Rule` | `NTL, FLINT and Shoup factoring pipeline` | `squarefree, DDF with baby-step giant-step with gcd batching, EDF with Cantor-Zassenhaus; for n = 2**20 over GF(2**64) known records take hours, over GF(2) n = 10**6 takes minutes using bit-packed carry-less multiplication (PCLMUL).` |
+| 1343 | `73705446` | `Rule` | `Irreducibility test by Rabin and Ben-Or` | `f irreducible of degree n over GF(q) iff x**(q**n) = x mod f and gcd(x**(q**(n/p)) - x, f) = 1 for each prime p dividing n; cost O(M(n) n log q) naive; Ben-Or stops early with mean cost O(M(n) log n log q) for random f since most f have a small factor.` |
+
+
+#### P07.C12 Factoring over Z and Q  (leaves 1344..1354, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1344 | `557e2433` | `Rule` | `Zassenhaus algorithm` | `factor f mod a good prime p (squarefree image), Hensel lift to p**k with p**k above 2*B*lc where B is the Mignotte bound, then try all subsets of modular factors for true divisors; worst case 2**r subsets for r modular factors; practical for r below ~15; the Mignotte bound is B = 2**n*norm2(f) for factor norms.` |
+| 1345 | `b164000c` | `Rule` | `Hensel lifting quadratic versus linear` | `quadratic lifting doubles the precision per step with cost M(n) at precision 2**k times log p, total O(M(n) log n) bit ops times log of the bound; linear lifting (Zassenhaus original) costs O(n) more steps but each step is cheaper, quadratic is preferred above degree 30.` |
+| 1346 | `c06d0356` | `Rule` | `Mignotte factor bound and bit size` | `any factor g of f in Z[x] satisfies norm_inf(g) <= binomial(n, n/2)*norm_2(f)-type bound; the lifting modulus must exceed 2*lc*B so the symmetric residues represent true coefficients; wrong bound gives missed factors silently.` |
+| 1347 | `78eb1249` | `Rule` | `van Hoeij LLL recombination` | `build a lattice from traces of the modular factors' products and reduce with LLL so true factors appear as short vectors, polynomial time and in practice solves r above 100 modular factors in seconds where Zassenhaus is exponential; cost dominated by lifting to higher precision and an LLL on a matrix of dimension about r + 20.` |
+| 1348 | `cea6dd72` | `Rule` | `Belabas-van Hoeij-Kluners-Steel LLL improvements` | `use partial lifting with gradual addition of traces and early abort via the Schoenhage condition; speeds recombination by 10 to 100 times on polynomials with several hundred modular factors compared to the first van Hoeij implementation.` |
+| 1349 | `112fdb06` | `Rule` | `Swinnerton-Dyer polynomials as the worst case` | `prod (x +- sqrt(p_1) +- ... +- sqrt(p_k)) of degree 2**k is irreducible over Q but splits into factors of degree 1 or 2 mod every prime; Zassenhaus tries about 2**(2**(k-1)) subsets, van Hoeij solves with one LLL call.` |
+| 1350 | `5f986782` | `Rule` | `Kaltofen-Musser-Saunders and Lenstra-Lenstra-Lovasz original` | `polynomial time factoring over Q in O(n**12 + n**9 (log norm)**3) bit operations proven; practical modern implementations (NTL, FLINT) use van Hoeij and are orders faster than the proven bound; degree 2401 with large coefficients factors in seconds.` |
+| 1351 | `975ca2a7` | `Rule` | `Choice of the prime for modular factoring` | `choose p with f squarefree mod p and few factors by trying 3 to 5 small primes and selecting the one with fewest modular factors; the product of factor-degree sets gives a degree-set intersection that rules out many subsets before recombination.` |
+| 1352 | `cdf617fe` | `Rule` | `Degree set pruning` | `combine the degree sets of factors modulo several primes (subset-sum with the Boolean intersection) to discard impossible factor degrees; often proves irreducibility with no lifting, accuracy exact, cost negligible, success probability high for random polynomials.` |
+| 1353 | `6dd6fafa` | `Rule` | `Factorisation over number fields (Trager, Lenstra, Belabas)` | `reduce f over K = Q(alpha) to a norm N(f(x - s*alpha)) = Resultant_y(m(y), f(x - s*y)) in Q[x] for a shift s with N squarefree, factor over Q, then lift gcds back; cost dominated by the resultant of degree n*[K:Q]; Belabas's lifting algorithm avoids the norm blow-up for large extension degrees.` |
+| 1354 | `9f2955fb` | `Rule` | `Absolute factorisation (Gao, Cheze-Lecerf, Kaltofen)` | `factor over the algebraic closure of Q by finding a minimal number field containing coefficients of absolutely irreducible factors, using the trace of a factor or a suitable specialisation; deterministic polynomial time for bivariate case, practical to degree about 60.` |
+
+
+#### P07.C13 Sparse and multivariate factoring  (leaves 1355..1366, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1355 | `e4e853a1` | `Rule` | `Kronecker substitution reduction` | `substitute x_i = x**(D**i) with D above max degree to map multivariate to univariate, factor, then invert; correct only if factors map back to monomial-valid exponents (the substitution can create spurious factors), practical for very low degree only.` |
+| 1356 | `b2e47a08` | `Rule` | `Hensel lifting multivariate (Wang EEZ)` | `choose evaluation point alpha making f(x, alpha) squarefree and the leading coefficient factors distinct, factor the univariate image, then lift variable by variable with the multivariate Diophantine solver; cost O(d**v) dense; failure when the leading coefficient is non-trivial (leading coefficient problem solved by Wang's distribution or Kaltofen's method).` |
+| 1357 | `3e832ecd` | `Rule` | `Wang leading coefficient correction` | `factor the leading coefficient lc(f), distribute prime factors to univariate factors by their degree-compatible values at alpha, then use the scaling lc_j/lc_j(alpha) so lifting is monic-like; fails if the evaluation point yields non-distinct factor values (diagnose by repeated gcd failure and retry another alpha).` |
+| 1358 | `5f412f57` | `Rule` | `Kaltofen multivariate factoring without leading coefficient problem: use random shifts to make the polynomial monic in the main variable (shift x_1` | `x_1 + a), lifting from the origin over the power series ring with quadratic convergence; polynomial time for dense input, expected degree-cubed behaviour.` |
+| 1359 | `adc5f5dd` | `Rule` | `Sparse Hensel lifting (Monagan-Tuncer)` | `lift with sparse interpolation of the factor coefficients (Zippel) in the Diophantine step, cost scaling with the number of terms of the factors rather than the dense box (d**v), good for polynomials with 100 to 10000 terms in 10 to 50 variables.` |
+| 1360 | `b7ff053d` | `Rule` | `Zippel sparse interpolation` | `determine one variable at a time, with the support from the previous variable as skeleton; probabilistic, cost O(n*t*d) evaluations for n variables, t terms, degree d, error probability bounded by Schwartz-Zippel (deg/\|S\|) per test; spot check of the test (x+y)**2 vs x**2+y**2+xy on \|S\|=50 gave a false-positive rate 0.040 versus bound 0.040.` |
+| 1361 | `0a64070b` | `Rule` | `Ben-Or and Tiwari sparse interpolation` | `evaluate at geometric progressions (p_1**k, ..., p_n**k) for k = 0..2t-1 and recover the monomials from the Hankel-Berlekamp-Massey step; 2t evaluations only, but needs exact arithmetic and discrete logs in the final decoding (small primes p_i give monomial values as integers).` |
+| 1362 | `c2e11d8d` | `Rule` | `Javadi-Monagan parallel sparse interpolation` | `black-box evaluation in many independent points modulo a smooth prime, parallel speedup near linear in the number of cores; handles 10**6 term polynomials; failure when the black-box support exceeds the term bound (detect by an extra verification point).` |
+| 1363 | `22d5dedc` | `Rule` | `Giesbrecht-Roche diversification: replace variables by x_i` | `c_i*x_i with random c_i so all coefficients are distinct, enabling sparse interpolation with 2t evaluations (the Prony-like algorithm) and a verification point; small t but large degree handled with cost polynomial in log of degree.` |
+| 1364 | `02bf364e` | `Rule` | `Sparse polynomial multivariate factoring by Hensel with Newton polytope` | `factor the Newton polytope (Minkowski sum decomposition) before any algebra; a polynomial whose Newton polygon is indecomposable (Ostrowski) is irreducible, a necessary-condition test that costs O(t log t) and settles many sparse cases.` |
+| 1365 | `dea495c1` | `Rule` | `Bivariate factoring by Lecerf or Bostan-Lecerf-Salvy-Schost-Wiebelt` | `lift factors with a quasi-linear complexity O(d**(w/2+1)) bit operations in total degree d for matrix exponent w, in practice O(d**3), by the Newton-Hensel method with a reduction to a linear system of size d; used for plane curves.` |
+| 1366 | `80cc4d65` | `Rule` | `Resultant-based irreducibility of bivariate f` | `f(x, y) absolutely irreducible iff the Gao-Rodrigues system of partial differential equations has a one-dimensional nullspace, linear algebra of size 2*d_x*d_y, O(d**3) with the structured version O(d**2.37); gives the exact decision without factoring.` |
+
+
+#### P07.C14 Numerical factoring  (leaves 1367..1375, 9 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1367 | `534d68b8` | `Rule` | `Root finding then grouping` | `find all roots numerically with Aberth, then group roots into factor sets by multiset coefficient reconstruction; accuracy limited by root conditioning, unsuitable for clusters; the grouping into integer-coefficient factors uses LLL on approximate coefficient vectors (Lenstra-style) to recognise exactness.` |
+| 1368 | `fec08297` | `Rule` | `Approximate univariate factorisation by Gauss-Newton` | `given approximate degree split f approx u*v, solve for corrections (du, dv) with du*v + u*dv = f - u*v and degree constraints, a Sylvester linear system, quadratic convergence of the iteration for coprime u, v; cost O(n**3) dense, O(n**2) structured.` |
+| 1369 | `bc0fdafd` | `Rule` | `Kaltofen-May-Yang-Zhi approximate factorisation` | `given a polynomial near a product of factors of known degrees, find the nearest factorisation by Gauss-Newton on the factor coefficients, with the starting values from numerical roots and the certificate from a bound on the Sylvester matrix smallest singular value; extends to multivariate input by interpolation of the univariate pieces.` |
+| 1370 | `a17aef1c` | `Rule` | `Gao-Kaltofen-May-Yang-Zhi bivariate approximate factorisation` | `absolute factorisation of bivariate f over the complex numbers using Ruppert matrix nullspace (Gao 2003) with SVD; the rank deficiency tolerance gives the number of absolute factors and the nullspace gives the logarithmic derivative; cost O(d**6) for d degree in each variable.` |
+| 1371 | `05f1660a` | `Rule` | `Approximate GCD (Corless-Gianni-Trager-Watt, Zeng, Kaltofen-Yang-Zhi, Sanuki)` | `SVD of the Sylvester matrix S(f, g) with singular values below tol gives the degree of gcd, the nullspace gives cofactors; structured total least squares gives the nearest pair with exact gcd of that degree; used both for factoring and for squarefree decompositions of inexact data.` |
+| 1372 | `85db460c` | `Rule` | `Pejorative manifold method for repeated factors` | `Gauss-Newton on the multiplicity pattern (as in Zeng MultRoot for roots) gives the nearest polynomial with prescribed factor multiplicities with error eps instead of eps**(1/m); the pattern selection by gcd chain with the smallest singular value gap.` |
+| 1373 | `a4ccc4b5` | `Rule` | `Hankel-Euclid approximate factorisation` | `Hankel matrix of the coefficient series factored by the Euclidean algorithm provides the approximate factors for smooth data; used when the structure is rational (f/g) with unknown degrees.` |
+| 1374 | `45471f16` | `Rule` | `Numerical irreducibility by Newton polygon and Eisenstein-like estimates` | `Newton polygon of f(x) with respect to a prime or to the real size (log abs a_i) gives the factor root moduli; segments with integer slope and length dividing must be absent for an irreducible polynomial; cost O(n log n), used as a necessary condition screen.` |
+| 1375 | `7f4e0c0a` | `Rule` | `Floating-point factoring errors` | `eigenvalue or root condition kappa_k = sum_j abs(a_j)*abs(z_k)**j/(abs(z_k)*abs(f'(z_k))) amplifies coefficient errors in the reconstructed factors; the product of computed factors reproduces f with relative backward error about n*eps*max kappa, not eps, so always report the residual norm of f - prod u_i.` |
+
+
+#### P07.C15 Fast multiplication of polynomials and integers  (leaves 1376..1392, 17 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1376 | `e2344963` | `Rule` | `Karatsuba multiplication` | `three half-size products give O(n**1.585), break-even with schoolbook at about 16 to 32 coefficients in double and 20 to 40 limbs for integers; error-free for exact arithmetic, with floating point forward error bound O(n**0.585) times the schoolbook bound constant.` |
+| 1377 | `588b6aea` | `Rule` | `Toom-Cook k-way` | `Toom-3 uses 5 evaluations at 0, 1, -1, -2, infinity giving O(n**1.465), break-even about 100 to 300 limbs; Toom-4 O(n**1.404), Toom-6.5 and Toom-8.5 in GMP cover the range between Karatsuba and FFT; division by 2, 3 exact in the interpolation step.` |
+| 1378 | `94628fd0` | `Rule` | `Cook-Toom evaluation point choice` | `points 0, +-1, +-2, +-1/2, infinity minimise growth of the interpolation matrix coefficients; for floating-point polynomial use Chebyshev-like points (Winograd) to keep the conditioning of the evaluation-interpolation matrix below 1e3 for k up to 6.` |
+| 1379 | `3cc37ece` | `Rule` | `FFT multiplication over C in double` | `split coefficients into b-bit pieces so that the result coefficients below 2**53 / (n * 2**(2b)); error of the FFT product about eps*log2(n)*norm(a)*norm(b), so b around 15 to 16 bits for n up to 2**20; cost O(n log n) with constant about 5 n log2 n real flops per transform.` |
+| 1380 | `153cf3e8` | `Rule` | `Number theoretic transform (NTT) multiplication` | `use primes p = c*2**k + 1 with fast Montgomery reduction, three primes (e.g. 998244353, 167772161, 469762049) cover products up to 2**90 with CRT; exact, cost 3 forward + 3 inverse transforms per product, about 3 times floating FFT per bit but with no error analysis.` |
+| 1381 | `b91cacee` | `Rule` | `Truncated Fourier transform and middle product` | `multiply polynomials of non-power-of-two size by the truncated FFT (van der Hoeven) saving up to a factor 2 near powers of two; the middle product for Newton iteration halves the cost of series inversion; both are exact reorganisations.` |
+| 1382 | `9836ede3` | `Rule` | `Schonhage-Strassen integer multiplication` | `ring Z/(2**N + 1) with N = 2**k and FFT with powers of two as roots of unity gives O(n log n log log n), break-even above about 10**4 to 10**5 bits (GMP threshold ~ 3000 limbs); modular reduction and wrap-around negacyclic convolution are integral to the method.` |
+| 1383 | `054627df` | `Rule` | `Harvey-van der Hoeven integer multiplication in O(n log n)` | `proven theoretical optimum with galactic constants (n above 2**(1729**12)); recorded as unusable in practice; the practical ceiling is Schonhage-Strassen or three-prime NTT for n up to 10**9.` |
+| 1384 | `8df63a5e` | `Rule` | `Furer and De-Kurur-Saha-Saptharishi` | `O(n log n 2**(O(log* n))) algorithms of theoretical interest; no implementation is faster than Schonhage-Strassen at feasible sizes.` |
+| 1385 | `969b0791` | `Rule` | `Kronecker substitution for polynomial products` | `evaluate x = 2**s with s above the bit size of the coefficient products plus log2 of the length, multiply as an integer, and read the digits back; reduces polynomial multiplication to one big integer multiplication, used in FLINT and Magma, with s = 2*b + log2(n) + 1 bits per coefficient; also a way to multiply bivariate polynomials by x_2 = x**(2*deg_1+1).` |
+| 1386 | `f8c52008` | `Rule` | `Kronecker packing for multivariate` | `map monomials x**a y**b to a single exponent with strides 2*d_x + 1, giving univariate length (2d_x+1)(2d_y+1); wasteful for sparse inputs (use heaps) but ideal for dense ones; cost bounded by O(M(d**v)) with M the integer multiplication cost.` |
+| 1387 | `344b5793` | `Rule` | `Bluestein and chirp for convolution lengths without power of two` | `product of polynomials of lengths m and n with m + n - 1 not a power of two is padded to the next power of two or evaluated with a split-radix of nearby size; zero padding costs at most a factor 2.` |
+| 1388 | `7fa4a568` | `Rule` | `Nussbaumer convolution` | `Nussbaumer's polynomial transform multiplies polynomials with coefficients in any ring with an element 2 invertible in O(n log n log log n) ring operations, with no roots of unity needed; useful for rings where FFT is unavailable.` |
+| 1389 | `643054fa` | `Rule` | `Cantor-Kaltofen multiplication over arbitrary rings` | `O(n log n log log n) ring operations for algebras without roots of unity and with no division; used for generic multiplication of polynomials over Z/mZ or matrix algebra elements.` |
+| 1390 | `11d69c4c` | `Rule` | `Cache-oblivious and SIMD multiplication kernels` | `block the schoolbook product in 32 by 32 tiles with AVX2/AVX-512 integer FMA (IFMA 52-bit) to reach 2 to 4 GFLOPs-equivalent per core; for sizes below 32 coefficients a hand-written kernel beats Karatsuba by 2 times.` |
+| 1391 | `6f2ee0bf` | `Rule` | `Short product and truncated multiplication` | `the low n coefficients of a product of two degree n polynomials cost about 0.7 of the full product by Mulders' algorithm for Karatsuba-range, essential in power series and Newton iteration; high half variants for division.` |
+| 1392 | `6e09f7f9` | `Rule` | `Squaring specialisation` | `squaring costs about 0.66 of a product in FFT (two transforms instead of three) and 0.5 in schoolbook; use in binary powering and in expanding (a+b)**n by repeated squaring.` |
+
+
+#### P07.C16 Expansion of large products and powers  (leaves 1393..1406, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1393 | `9f72688a` | `Rule` | `Binary splitting for product of linear factors` | `prod_{i=1}^{n}(x - a_i) by a balanced tree of products costs O(M(n) log n) instead of O(n**2); the same tree gives multipoint evaluation by remainder tree in O(M(n) log n) and interpolation in O(M(n) log n) with constant about 3 times the product tree.` |
+| 1394 | `33254ab0` | `Rule` | `Binary splitting for hypergeometric sums` | `sum a_k with a_k/a_{k-1} = p(k)/q(k) as sum of P(0,n)/Q(0,n) with matrices of integer polynomials, cost O(M(n log n) log n) bit operations for n terms (Brent, Karatsuba, Haible-Papanikolaou); used to expand e or pi to a million digits; swell in numerators controlled by gcd cancellation at tree nodes.` |
+| 1395 | `c6463c6f` | `Rule` | `Brent-Kung and Paterson-Stockmeyer for polynomial composition and matrix polynomial evaluation` | `evaluate p(A) with about 2*sqrt(d) matrix multiplications by baby-step giant-step (Paterson-Stockmeyer), polynomial composition g(h(x)) in O(sqrt(d) M(d) + d**2) with Brent-Kung O(d**(w+1)/2 )-type bound; use for p(x) = sum a_k x**k expansions with large degree.` |
+| 1396 | `474d2195` | `Rule` | `Powering f**n by binary exponentiation` | `log2 n squarings and at most log2 n products, cost O(M(n d) log n) for dense; for sparse f of m terms use the multinomial theorem in O(m*n d) or the recurrence for g = f**a by differentiation g' f = a f' g in O(m * D) for D the result's length (J.C.P. Miller recurrence), exact and without any big product.` |
+| 1397 | `3407d029` | `Rule` | `Miller recurrence for power series powers` | `for g = f**a with f(0) = 1, c_k = (1/k) sum_{j=1}^{k} (a*j - (k - j)) f_j c_{k-j}; cost O(N*min(N, m)) for N terms and m nonzero terms of f; exact over Q, cancellation-free over reals when all f_j have equal sign.` |
+| 1398 | `dcc660a0` | `Rule` | `Multinomial coefficient expansion` | `(x_1 + ... + x_k)**n has binomial(n + k - 1, k - 1) terms with coefficients n!/(a_1!...a_k!); cost O(number of terms) with the ratio update c_{a + e_i - e_j} = c_a * a_j/(a_i + 1), no big factorials after the first.` |
+| 1399 | `04e8f275` | `Rule` | `Sparse polynomial multiplication with heaps (Johnson 1974)` | `merge m products via a heap of size m indexed by the product's monomial order, O(m n log m) for polynomials with n and m terms, memory O(m); the standard in Maple and Singular; best when the output is not much larger than the work.` |
+| 1400 | `44b24b93` | `Rule` | `Monagan-Pearce sparse multiplication and division` | `heap algorithms with chaining (merge equal monomials in the heap) and ordering by packed exponent words, 10 to 20 times faster than naive hash accumulation for sparse multivariate polynomials with 10**4 to 10**6 terms; parallel version (Gastineau-Laskar) near-linear speedup.` |
+| 1401 | `287dbb05` | `Rule` | `Monagan-Pearce parallel multiplication via local heaps and merge` | `partition the product by the monomial interval, each thread computes a separate range with its own heap, total memory O(T + p*m) for p threads; speedup of 10 to 14 times on 16 cores recorded for 100000-term inputs.` |
+| 1402 | `8cd59948` | `Rule` | `Hash-based and radix-sort sparse multiplication (Gastineau-Laskar, Tessil)` | `accumulate products in a hash table keyed by packed monomials, then sort; beats heaps when output exceeds input product count by less than 4 times and memory fits cache; chooses the method by the estimate nm versus output size from a random sample.` |
+| 1403 | `03c393a0` | `Rule` | `Dense recursive representation versus distributed` | `for dense multivariate inputs use the recursive dense format with FFT or Karatsuba at the innermost level (Kronecker); the distributed sparse format with heaps is better below about 10% density (nonzero fraction of the box).` |
+| 1404 | `9b46f24c` | `Rule` | `Division with remainder for sparse polynomials (Johnson heap division)` | `quotient terms are generated from a heap in O(m n log m) without intermediate dividend rewriting, avoiding exponential expression swell of the naive repeated subtraction; the exact division test costs a single pass.` |
+| 1405 | `955c621c` | `Rule` | `Pseudo-division and swell control` | `pseudo-division of degree n by degree m multiplies the coefficient bit size by (n - m + 1)*lc size; use subresultant (Collins, Brown) pseudo-remainder sequences to cut growth from exponential to linear, or modular gcd (Brown) to avoid the sequence.` |
+| 1406 | `1290ce08` | `Rule` | `Expression swell control by modular methods and CRT` | `compute the product or gcd modulo several word-size primes, combine by CRT, and reconstruct rational coefficients by the Wang rational reconstruction; the cost scales with output bit size rather than intermediate size, with unlucky primes detected by degree comparison.` |
+
+
+#### P07.C17 Evaluation and interpolation, floating-point choices  (leaves 1407..1418, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1407 | `5f7ce870` | `Rule` | `Horner scheme error analysis` | `relative error of computed p(x) is bounded by gamma_{2n} * sum abs(a_k x**k) / abs(p(x)) with gamma_k = k eps/(1 - k eps); the condition number cond(p,x) = sum abs(a_k x**k)/abs(p(x)) can reach 1e30 near multiple roots, so near a root of multiplicity m the computed value is noise of size eps*n*cond.` |
+| 1408 | `747803c7` | `Rule` | `Compensated Horner (Graillat-Louvet-Langlois)` | `error-free transformations (TwoSum and TwoProduct via FMA) accumulate the rounding error in a second Horner pass; result as accurate as twice the working precision at about 3 times the cost of Horner (11n flops versus 2n with FMA), error bound eps + gamma_{2n}**2 cond(p,x).` |
+| 1409 | `f62b6103` | `Rule` | `Estrin scheme` | `group coefficients as (a_0 + a_1 x) + x**2 (a_2 + a_3 x) + ..., reducing the dependency chain to log2 n at the cost of one extra multiplication per level (n/2 + n/4 + ...) and a slightly larger error bound constant about log2 n; the basis of vectorised libm kernels.` |
+| 1410 | `88223e52` | `Rule` | `Clenshaw and de Casteljau for basis-dependent polynomials` | `evaluate in Chebyshev basis by Clenshaw (n operations, error O(n*eps) for x in [-1,1]) and Bernstein form by de Casteljau (error independent of conditioning, componentwise stable); converting the monomial form to these bases first often removes the cancellation, but cost O(n**2) for the conversion.` |
+| 1411 | `ae6e98d3` | `Rule` | `Second-order and Knuth schemes for degree 4 to 8` | `adapted coefficient forms evaluating p of degree 6 with 4 multiplications instead of 6 (Knuth, Eve); used in fast libm kernels when coefficients can be pre-factored, with their own error analysis (the adapted coefficients must be generated in extended precision).` |
+| 1412 | `00e0170e` | `Rule` | `Multipoint evaluation by remainder tree` | `evaluate p of degree n at n points in O(M(n) log n) by reducing p modulo the subproduct tree, constant about 10 times M(n) log n, break-even above n of about 200 to 1000 compared with plain Horner at O(n**2); numerically unstable over C for general nodes (dynamic range of the tree) so use exact or modular arithmetic.` |
+| 1413 | `bac776d6` | `Rule` | `Fast Fourier evaluation at roots of unity: p of degree n evaluated at all n-th roots of unity by FFT in O(n log n), exactly the DFT of the coefficients; evaluation on a circle of radius r uses scaling a_k` | `a_k r**k, safe when r is within a factor 2 of the root moduli.` |
+| 1414 | `c3b3eff9` | `Rule` | `Chirp-z for evaluation on geometric sequences` | `evaluating p at q**k for k = 0..n-1 by Bluestein as a single convolution of length 2n, O(n log n) for any q, accuracy limited by the dynamic range of q**(k**2/2) so use only for abs(q) very near 1 in floating point, and exactly over modular fields.` |
+| 1415 | `dcdf8b00` | `Rule` | `Interpolation at Chebyshev points` | `p from values at n Chebyshev points via the DCT in O(n log n), backward stable, and the monomial conversion later unstable (cond grows like 2.4**n); keep the Chebyshev form for evaluation and root finding by colleague matrix eigenvalues.` |
+| 1416 | `699a67ca` | `Rule` | `Newton interpolation with Leja ordering` | `ordering interpolation points by the Leja rule (maximise product of distances) keeps the divided differences stable for n up to a few hundred; the Vandermonde system with bad ordering has condition about 2**n.` |
+| 1417 | `e63f3cb7` | `Rule` | `Bjorck-Pereyra for Vandermonde systems` | `solve V c = f in O(n**2) with componentwise accuracy when the nodes are monotone and f has alternating signs (totally positive case), error like n*eps*cond instead of cond*eps unconditionally; useful when interpolating at positive nodes in floating point.` |
+| 1418 | `18392f40` | `Rule` | `Colleague and comrade matrices` | `roots of a Chebyshev- (or orthogonal-) basis polynomial are eigenvalues of the colleague matrix, O(n**3) by QR or O(n**2) with structured QR (Aurentz-Mach-Vandebril-Watkins), backward stable in the sense of the coefficient vector in that basis; avoids conversion to monomials.` |
+
+
+#### P07.C18 Interval, ball arithmetic and validated expansion  (leaves 1419..1425, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1419 | `5206c45f` | `Rule` | `Interval arithmetic for polynomial evaluation` | `naive Horner gives width O(n*w*abs(p')) with strong overestimation (dependency problem, width growth factor up to 2**n); centred forms (mean value form) give quadratic overestimation O(w**2), Taylor models of order k give O(w**(k+1)); prefer Bernstein expansion for tight range bounds on boxes.` |
+| 1420 | `1e975a01` | `Rule` | `Bernstein expansion range enclosure` | `the minimum and maximum of the Bernstein coefficients of p on [0,1] bound the range, tightening quadratically when the box is subdivided; subdivision depth log2(1/tol) with cost O(n**2) per Bernstein conversion; the method for certified positivity of polynomials.` |
+| 1421 | `5263d2f3` | `Rule` | `Midpoint-radius ball arithmetic (Arb)` | `store a polynomial coefficient as c +- r, products and sums propagate radii by the triangle inequality; speeds are 1.5 to 3 times floating point; automatic precision loops: double the precision until the output radius is below the demanded tolerance; zero tests fail (use exact arithmetic for equality).` |
+| 1422 | `c895dfc8` | `Rule` | `Validated factorisation by interval Newton` | `certify that approximate factors u, v contain exact factors by showing the Krawczyk operator maps the box around (u, v) into itself, using the Sylvester matrix inverse; yields guaranteed enclosures of the factor coefficients with quadratic convergence.` |
+| 1423 | `27abaccd` | `Rule` | `Wilkinson amplification for expanded products` | `prod_{k=1}^{20} (x - k) has coefficients up to 1.4e18 and condition of root 15 about 1.5e13; expanding in double precision then solving for roots gives lost digits that exceed the working precision, so never expand then re-root without 80-bit or multiprecision.` |
+| 1424 | `a072a663` | `Rule` | `Floating-point expansion error of binomial form` | `(x - y)**n expanded in monomials loses all relative accuracy when x/y is near 1 (condition number (abs(x)+abs(y))**n/abs(x - y)**n); evaluate in the factored form, which has error n*eps; this is the standard reason factored forms are numerically preferred.` |
+| 1425 | `da2dc5af` | `Rule` | `Error-free transformations for exact expansion` | `sums and products of doubles carried exactly by non-overlapping floating point expansions (Shewchuk adaptive-precision arithmetic), used in robust geometric predicates; cost grows with the number of components, 2 to 20 times double.` |
+
+
+#### P07.C19 Probabilistic identity testing and verification  (leaves 1426..1432, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1426 | `57d914ce` | `Rule` | `Schwartz-Zippel lemma` | `a nonzero polynomial of total degree d over a field vanishes at a random point of S**v with probability at most d/abs(S); to verify an expansion A = B to error probability 2**-k use k*log(d)/log(abs(S)) random points; spot check above: (x+y)**2 versus x**2+y**2+xy over \|S\| = 50 had observed 0.040 versus bound 2/50 = 0.040.` |
+| 1427 | `da33c812` | `Rule` | `Modular identity testing with random primes` | `evaluate an integer-valued polynomial identity modulo several random 63-bit primes and random arguments; false-positive probability at most (d/p)**t plus the chance the nonzero integer is divisible by all primes, below 2**-60 per test; cost O(size of the circuit) per modular trial.` |
+| 1428 | `1e82b4e1` | `Rule` | `DeMillo-Lipton-Schwartz-Zippel for black boxes` | `for a black-box polynomial of unknown size use random evaluation at points in a set of size at least 100*d, repeat 3 times; failure only on a point set of density 1/100, with correctness one-sided (a nonzero value proves non-identity, zeros give only probability).` |
+| 1429 | `c60874ac` | `Rule` | `Identity testing by univariate substitution (Kronecker)` | `replace x_i by x**(D**i) and check a single univariate identity by evaluation at a random point; false positive probability <= D**v*d/abs(S) larger than the multivariate version, so used only when v is small.` |
+| 1430 | `caac9b30` | `Rule` | `Freivalds-type verification of products` | `check A*B = C for polynomials or matrices by comparing A(r)B(r) with C(r) at a random r in O(n) after the evaluations, error probability d/abs(S); for integer products compare residues modulo a random prime for a 1/prime-length false-positive rate.` |
+| 1431 | `18356445` | `Rule` | `Derandomisation and hitting sets` | `explicit hitting sets of size (nd)**O(log log n) are known for depth-3 circuits, with polynomial size for sparse polynomials (Klivans-Spielman), but deterministic identity testing for general circuits remains open; in practice use random evaluation.` |
+| 1432 | `3da59433` | `Rule` | `Verification by numerical evaluation of expansion identities` | `test expand(A) = B at 10 random complex points of modulus near 1 and compare to tolerance 1e3*eps*(sum of absolute term values); this is the same test as Schwartz-Zippel with an explicit rounding model.` |
+
+
+#### P07.C20 Black-box polynomial arithmetic  (leaves 1433..1436, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1433 | `5000797f` | `Rule` | `Black-box factorisation (Kaltofen-Trager)` | `factor a multivariate polynomial given by an evaluation program by evaluating on a random line, factoring the resulting univariate, and lifting by Hensel on the black box; cost polynomial in degree and evaluation time, output factors also as black boxes, useful when expansion is infeasible.` |
+| 1434 | `e4cfee50` | `Rule` | `Straight-line program (SLP) arithmetic` | `represent a product of k polynomials as a circuit of size O(k) and evaluate or differentiate it with automatic differentiation in O(size); degree and zero tests probabilistic; lowers memory from exponential to linear for factored forms.` |
+| 1435 | `831c93d9` | `Rule` | `Gradient and determinant circuits` | `the determinant of a symbolic n by n matrix as an SLP of size O(n**3) (Gaussian elimination without division via Berkowitz O(n**4)) avoids expanding the n! terms; evaluation modulo primes gives the polynomial by interpolation if needed.` |
+| 1436 | `be576639` | `Rule` | `Black-box sparse interpolation with early termination` | `stop when the recovered polynomial is stable under an extra random evaluation (Kaltofen-Lee), with the cost O(t) evaluations for t terms and error probability bounded by Schwartz-Zippel; unknown term bound handled by doubling.` |
+
+
+#### P07.C21 Univariate polynomial arithmetic constants  (leaves 1437..1441, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1437 | `557e75c8` | `Rule` | `Newton division and series inversion` | `1/f mod x**n by g <- g*(2 - f*g) with precision doubling costs about 3 M(n) (2 M(n) with the middle-product trick); division with remainder costs about 5 M(n) in the naive Newton form and 3 M(n) with the fast reciprocal and TFT.` |
+| 1438 | `df01500a` | `Rule` | `Half-gcd (Knuth-Schonhage-Moenck) for polynomial gcd` | `O(M(n) log n) with a large constant (about 8 to 12 M(n) log n); the break-even with Euclid O(n**2) is at degree 300 to 1000 over GF(p), the Euclidean algorithm is faster below that.` |
+| 1439 | `a1516844` | `Rule` | `Subproduct tree interpolation and evaluation cost` | `product tree 0.5*M(n) log n, evaluation 1.5 M(n) log n plus tree inversion, interpolation 2.5 M(n) log n; for n = 10**5 over a 64-bit field the total is a few seconds in FLINT.` |
+| 1440 | `00131cf9` | `Rule` | `Taylor shift p(x + a)` | `the shift by a constant costs O(M(n)) via one convolution (Aho-Steiglitz-Ullman) for characteristic above n or O(n**2) by Horner-like synthetic division; in floating point the convolution form is unstable if abs(a) is large relative to the root scale (factor growth abs(a)**n).` |
+| 1441 | `8b87a62a` | `Rule` | `Composition p(g(x)) mod x**n` | `Brent-Kung in O(n**(w+1)/2 ) ops, Kinoshita-Li in O(M(n) log n) (2024) for power series composition over any field of large characteristic, practical for n above about 100; the fast composition is the engine of modular factoring.` |
+
+
+#### P07.C22 Ostrowski, Newton polygon and irreducibility screening  (leaves 1442..1451, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1442 | `1f2668c2` | `Rule` | `Eisenstein, Perron and Cohn criteria` | `Eisenstein at prime p (p divides a_0..a_{n-1}, not a_n, p**2 does not divide a_0) proves irreducibility in O(n) operations; Perron for dominant coefficient abs(a_{n-1}) > 1 + sum of other abs values; Cohn for a prime digit expansion of f(10); any fail leaves the question open, not a proof of reducibility.` |
+| 1443 | `b8eaf1d6` | `Rule` | `Descartes, Sturm and Budan for real factor counting` | `Sturm sequence gives the exact number of real roots in an interval in O(n**2) bit-size-linear operations; certifies the number of real linear factors before numeric root finding; the real-root isolation (continued fractions) costs O~(n**4 tau).` |
+| 1444 | `1b1e7a4d` | `Rule` | `Cyclotomic factor detection` | `test whether f has cyclotomic factors by checking f(w) at roots of unity of order dividing phi-bounded sets (Beukers-Smyth) in O(n**2) before general factoring; for symmetric (reciprocal) polynomials the Kronecker criterion (all roots on the unit circle with integer coefficients) implies a product of cyclotomic polynomials.` |
+| 1445 | `3c20dd71` | `Rule` | `Cantor-Zassenhaus failure cases` | `for q = 2**k the quadratic-character trick needs the trace polynomial T(a) = a + a**2 + ... + a**(2**(k*d-1)); for characteristic 2 using the odd q formula gives gcd 1 always (no splits), a defect that is diagnosed by observing all gcds trivial after 30 trials.` |
+| 1446 | `fe1b39d2` | `Rule` | `Berlekamp failure` | `the nullspace of Q - I counts distinct irreducible factors only if f is squarefree; otherwise the count is of the radical, and the multiplicity is lost; diagnostic is gcd(f, f') of positive degree.` |
+| 1447 | `be7681b3` | `Rule` | `Hensel lift failure at bad primes` | `the lift requires gcd(f_mod_p) = 1 for the modular factors (squarefree image) and lc not divisible by p; if p divides the discriminant the lift does not exist, diagnosed by a failing Bezout coefficient computation (extended Euclid returns non-unit gcd).` |
+| 1448 | `e4bee214` | `Rule` | `LLL cost and parameters in recombination` | `reduce a lattice of dimension r + c with entries about 2**(precision bits) using LLL parameter delta = 0.99 and floating point Gram-Schmidt (L2 or fplll with double precision for dimension below ~160), cost O(d**4 log B) in the worst case, small in practice since the matrix is nearly reduced; precision grows until the short vectors are consistent.` |
+| 1449 | `b6944633` | `Rule` | `Coppersmith and LLL-based approximate root recovery` | `use LLL to find the integer relation among powers of an approximate algebraic number (PSLQ, Ferguson-Bailey) when the minimal polynomial is wanted from floating values, requiring digits about n*log10 of the height; alternative is the algdep method with the same precision law.` |
+| 1450 | `6d68bf81` | `Rule` | `PSLQ and LLL for hidden integer factors` | `recognise the exact factor coefficients from approximate numerical factors by integer relation detection; the number of digits needed is about (degree + 1) times the digits of the maximum integer coefficient; failure appears as a relation with huge coefficients (above 10**(digits/(n+1))).` |
+| 1451 | `ccda5a31` | `Rule` | `Resultants and discriminants as factor tests` | `discriminant zero iff repeated factor, resultant zero iff common factor; computed by modular methods and CRT in O~(n**2) bit operations; for numerical coefficients the singular values of the Sylvester matrix replace zero tests.` |
+
+
+#### P07.C23 Expansions in alternative representations  (leaves 1452..1458, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1452 | `cf3dd3ec` | `Rule` | `Newton polytope and Minkowski sum` | `the Newton polytope of a product is the Minkowski sum of the factors' polytopes, so the maximal term count and support of a product or the necessary shape of factors can be known before expansion; for v=2 the Minkowski sum costs O(m + n) via edge merging.` |
+| 1453 | `07cab41d` | `Rule` | `Support prediction for expansion` | `the product of polynomials with m and n terms has between max(m, n) and mn terms; the actual count is estimated by sampling (hash a random subset of pair sums) with relative error O(1/sqrt(samples)) to choose the sparse or dense multiplication method.` |
+| 1454 | `340dca24` | `Rule` | `Modular expansion with CRT for integer coefficients` | `compute the product mod several word-size primes using FFT, reconstruct each coefficient by CRT in O(M(b) log b) per coefficient; cost nearly linear in the output bit size, memory bounded by one prime image at a time.` |
+| 1455 | `92e6594c` | `Rule` | `Rational function expansion by series` | `expand f = p/q as a Laurent or Taylor series by Newton iteration for 1/q in O(M(n)) and truncate at precision; asymptotic coefficient information from the dominant singularities via the root of q of smallest modulus.` |
+| 1456 | `93ec34b1` | `Rule` | `Exact versus floating powers (x + y)**n` | `for large n the coefficient binomial(n, k) has size up to 2**n; floating computation overflows near n = 1030 in double so use log-gamma form or the ratio recurrence c_{k+1} = c_k*(n - k)/(k + 1) in scaled mantissas.` |
+| 1457 | `50b8db8b` | `Rule` | `Expansion of products of cyclotomic and q-Pochhammer factors` | `prod (1 - q**k) expansions use Euler pentagonal recurrence in O(N**1.5) for N terms, versus O(N**2) naive; Jacobi triple product identities give sparse expansions for theta-type products.` |
+| 1458 | `06555cc5` | `Rule` | `Sparse Prony-type recovery of the expansion from limited coefficient data` | `if a polynomial has only t terms, 2t samples on a geometric progression determine it exactly (Ben-Or-Tiwari), numerically conditioned like the Vandermonde matrix of the monomial values, so use nodes of modulus 1 and t up to about 30 in double precision.` |
+
+
+#### P07.C24 Number-theoretic and symbolic fallbacks  (leaves 1459..1463, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1459 | `35428994` | `Rule` | `Zippel's gcd (modular sparse gcd)` | `compute gcd of multivariate polynomials by interpolating the images at random points with the sparse structure learned from the first image; expected cost linear in the number of terms of the gcd times degree; failure when evaluation points give a larger gcd (detect by degree check).` |
+| 1460 | `29c19171` | `Rule` | `Brown's modular gcd and Encarnacion` | `gcd of integer polynomials via modular images, rational reconstruction for the Euclidean coefficient ratios in Q[x]; cost O(n**2 (n + b)) classical, which is much cheaper than the PRS with intermediate swell for degree above 15.` |
+| 1461 | `5769e568` | `Rule` | `Heuristic gcd (GCDHEU)` | `evaluate the polynomials at a large integer point, take the integer gcd, and read the polynomial from the base-xi representation; fast when the answer has small coefficients, fails when xi is too small to avoid carries (detected by the division test) and retries with larger xi.` |
+| 1462 | `9edb3b9e` | `Rule` | `Factoring integers as a subroutine of polynomial factoring` | `factoring the content or the leading coefficient requires integer factorisation (ECM, quadratic sieve, number field sieve), for numbers up to 60 digits ECM is enough and beyond 100 digits GNFS dominates with cost L_n[1/3, (64/9)**(1/3)]; polynomial factoring avoids this except in the leading coefficient problem.` |
+| 1463 | `18b710a8` | `Rule` | `Radical and cyclotomic towers` | `factoring over a cyclotomic field Q(w_n) reduces to norms of degree n*phi(n); use fixed-field subfield towers and Trager's method per level; cost doubling degree each level, so for n above 50 prefer the finite field and lifting approach.` |
+
+
+#### P07.C25 Diagnostics and comparison  (leaves 1464..1470, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1464 | `d51b6207` | `Rule` | `Two-method check for a factorisation` | `multiply the factors out in a different order and compare to the input at 5 random evaluation points modulo a large prime (Schwartz-Zippel) and by exact expansion if the size is moderate; an accepted factorisation also needs irreducibility proofs of each factor (Rabin or Ben-Or), which are separate certificates.` |
+| 1465 | `849034ab` | `Rule` | `Failure table for factor-expand fallbacks: Zassenhaus with r above 20 modular factors` | `exponential, use van Hoeij; Berlekamp with q above 1e4 -> O(q) loop, use Cantor-Zassenhaus; FFT multiplication with 53-bit mantissas and n above 2**20 and b=20 bits -> wrong coefficients, reduce b to 15; heaps for dense input -> O(mn log m) slower than FFT; Kronecker substitution with s too small -> carries corrupt neighbours.` |
+| 1466 | `e84dac66` | `Rule` | `Cost summary for the main operations at degree n` | `schoolbook n**2, Karatsuba n**1.585, Toom-3 n**1.465, FFT or NTT n log n, remainder tree evaluation M(n) log n, DDF n**1.815 log q, Berlekamp n**3, Cantor-Zassenhaus M(n) log n log q, van Hoeij factoring dominated by lifting M(n) log n times the bound and LLL of dimension r + 20.` |
+| 1467 | `bf0fe697` | `Rule` | `Selection by size table` | `below 20 terms use schoolbook and generic heaps; 20 to 500 coefficients use Karatsuba or Toom; above 500 coefficients FFT or NTT; above 10**5 coefficients use three-prime NTT with cache-blocking and multi-threading; above 10**8 bits integers Schonhage-Strassen or NTT with out-of-core support.` |
+| 1468 | `ba9eb219` | `Rule` | `Test problems for factor and expand software` | `Swinnerton-Dyer polynomial of degree 32, Wilkinson polynomial prod (x - k) for k up to 20, x**n - 1 for n = 1000, Chebyshev T_100, a product of 30 random sparse trivariate polynomials, and (1 + x + y + z)**200 for expansion; report time, memory, residual and irreducibility certificates.` |
+| 1469 | `9e91d94b` | `Rule` | `Heuristics for stopping` | `factoring over Z stops lifting when the product of the candidate lifted factors divides f exactly (trial division, early termination) even before reaching the Mignotte bound, typically halving lifting cost for random input; failure appears as a non-exact division and triggers further lifting.` |
+| 1470 | `c2d1beab` | `Rule` | `Comparison of factor and root approaches` | `factoring over Z gives exact irreducible factors in polynomial time and must be preferred for rational output; numerical roots give linear factors over C in O(n**2) but with condition limited accuracy; use root finding only for numerical output or when exact factoring is too costly (degree above 3000 with large coefficients).` |
+
+
+#### P07.C26 More specialised kernels and bounds  (leaves 1471..1486, 16 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1471 | `0da21105` | `Rule` | `Lattice bound on LLL recombination success` | `the traces of true factors give a 0-1 relation lattice of rank equal to the number of true factors; stop when the short vector count stabilises and the reduced basis vectors have norm at most sqrt(r) ; sufficient lifting precision is about r*log(p) bits above the trace bound n*B.` |
+| 1472 | `04bef6a5` | `Rule` | `Zassenhaus modular factor combination with early abort` | `test subsets by size, checking first the constant term (lc * a_0 mod p**k divides lc*a_0 over Z) before the full division; reduces average trial cost by 50 to 100 times for r between 8 and 15.` |
+| 1473 | `2bd1a811` | `Rule` | `Multiplicative complexity of small products` | `3x3 polynomial product needs 5 multiplications (Toom-3) and 2x2 needs 3 (Karatsuba); the Winograd bound 2n-1 multiplications for degree n-1 products over fields with at least 2n-2 elements, with the cost shifted to additions; relevant for hardware kernels.` |
+| 1474 | `e3f6a94f` | `Rule` | `Karatsuba floating-point stability` | `the Karatsuba product is stable only in a normwise sense; relative error componentwise can be O(n**0.585) times larger than schoolbook when coefficients vary widely in magnitude (Higham), so scale or use schoolbook for unbalanced coefficients.` |
+| 1475 | `6868e6f4` | `Rule` | `FFT-based product accuracy with unbalanced coefficients` | `the error bound is norm-wise, so coefficients with magnitudes 1e-10 relative to the maximum come out with absolute error eps*norm, not relative; to fix, split into scales (blockwise or exponent-bucketed FFT, Ozaki-like) with cost proportional to the number of scales.` |
+| 1476 | `aa91c2dd` | `Rule` | `Ozaki-style error-free splitting for polynomial products` | `split each polynomial into slices with few mantissa bits such that all partial products are exact in double, compute slice products by FFT without rounding error and add the results exactly; cost O(s**2) FFTs for s slices, exact result given sufficient slices.` |
+| 1477 | `6e69a24d` | `Rule` | `Polynomial interpolation of the expansion from evaluations (dense)` | `to recover a degree-d product from d + 1 evaluations at roots of unity costs O(d log d) with the FFT, the same as direct multiplication, so use the evaluation route when the factors are only available as black boxes or in factored product form.` |
+| 1478 | `0983606a` | `Rule` | `Division-free determinant expansion (Berkowitz, Bareiss)` | `fraction-free elimination with exact division at each step (Bareiss) keeps entries as minors of size at most Hadamard bound, O(n**3) operations on numbers of size O(n log n) bits; the characteristic polynomial by Berkowitz in O(n**4) with no division, parallel O(log**2 n) depth.` |
+| 1479 | `14f658a2` | `Rule` | `Recurrence-based expansion of orthogonal polynomial products` | `use the three-term recurrence and linearisation coefficients (Clebsch-Gordan-type) to expand products T_m T_n = (T_{m+n} + T_{abs(m-n)})/2 without a monomial conversion; cost O(mn) and exact, avoiding monomial growth 2**n.` |
+| 1480 | `2734b694` | `Rule` | `Groebner-based expansion fallback for ideal membership` | `when factor and expand arise inside ideals, reduce by an F4 or F5 Groebner basis with modular computation (FGLM for change of ordering); complexity exponential in the number of variables in the worst case, with sparse modular implementations solving cases with 10 to 20 variables.` |
+| 1481 | `b1ea7106` | `Rule` | `Squarefree and radical computation via Wu-Ritt triangular decomposition` | `when factoring multivariate systems into components use regular chains or characteristic sets with gcd and factoring on univariate steps; cost depends heavily on the order of variables, choose elimination order by degree and sparsity.` |
+| 1482 | `de72f446` | `Rule` | `Brent-Kung and fast Frobenius on large p` | `for GF(p) with p near 2**64 compute x**p by square-and-multiply modular exponentiation in 64 steps, then iterate the Frobenius as a linear map via modular composition of x**p with itself; reduces DDF to O(sqrt(n)) compositions of cost M(n) sqrt(n) per step (Kaltofen-Shoup baby-step giant-step).` |
+| 1483 | `425efe19` | `Rule` | `Modular composition by Paterson-Stockmeyer for Frobenius` | `g(h) mod f for deg n costs O(sqrt(n)) full products plus n**(w+1)/2 scalar ops with w the matrix exponent (w about 2.37 theoretical, 3 practical), giving about 5 to 10 times speedups over naive Horner composition at n = 5000.` |
+| 1484 | `fd9f9419` | `Rule` | `Gao-Mateer additive FFT` | `polynomial multiplication over GF(2**m) in O(n log**1.585 n) (original) or n log n (Lin-Chung-Han, 2014) with no roots of unity, bit-packed carry-less products as base cases; the engine of fast factoring in characteristic 2.` |
+| 1485 | `e2b5ab22` | `Rule` | `Cantor and von zur Gathen-Gerhard FFT over GF(2)` | `multiplication of GF(2)[x] polynomials of degree 10**7 in under a second with carry-less multiplication and Karatsuba-in-hardware (PCLMUL, 128-bit), reducing the DDF step to near memory-bandwidth speed.` |
+| 1486 | `a3a46874` | `Rule` | `Wiedemann and block Lanczos in sparse linear algebra for factor and expand` | `when the Berlekamp matrix (or an NFS matrix) is sparse, use Wiedemann in O(n * nnz) with Berlekamp-Massey for the minimal polynomial; block versions over GF(2) use machine words and parallelise.` |
 
 
 # 17. REGENERATION

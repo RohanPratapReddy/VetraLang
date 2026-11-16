@@ -1,7 +1,7 @@
 # PARTIAL FRACTION TREE CONTAINER — `PartialFractionTree` (`$std::tree::partial_fraction`) : A FROZEN, ASYNC-ACCESSIBLE RATIONAL & MEROMORPHIC DECOMPOSITION TREE OVER `partial-fractions.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::partial_fraction` of the **`std-graph-tree`** package (`$default` scope), shared upstream by `$std::tree::integral`, `$std::tree::inv_laplace`, `$std::tree::inv_z_transform`, and `$std::tree::fourier`.
-- **NOTE**: Its leaves are **exactly the 828 entries** of [`partial-fractions.md`](./partial-fractions.md) (617 table rows + 211 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 982 entries** of [`partial-fractions.md`](./partial-fractions.md) (617 table rows + 365 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a rational, meromorphic, matrix-resolvent, or multivariate fract
 
 ```mermaid
 flowchart LR
-    CAT["partial-fractions.md<br/>(828 entries)"] --> BLD["PFETreeBuilder"] --> VPFE[".vpfe (mmap, CRC32C)"] --> TREE["PartialFractionTree"] --> CONSUMERS["Integral / InvLaplace / InvZ / MatrixResolvent"]
+    CAT["partial-fractions.md<br/>(982 entries)"] --> BLD["PFETreeBuilder"] --> VPFE[".vpfe (mmap, CRC32C)"] --> TREE["PartialFractionTree"] --> CONSUMERS["Integral / InvLaplace / InvZ / MatrixResolvent"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **7 Parts**, **28 Chapters**, **61 Groups**, **828 Leaves** (211 rules + 617 rows), **97 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **14110 B (~13.8 KiB)**; Cold (Tier 4) = 16N: 13248 B.
+- 4 levels below root: **7 Parts**, **50 Chapters**, **83 Groups**, **982 Leaves** (365 rules + 617 rows), **141 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **17156 B (~16.8 KiB)**; Cold (Tier 4) = 16N: 15712 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -102,21 +102,43 @@ $export: {
 | P06.C07 | Algorithms and Symbolic Computation | 736 | 749 | 13 |
 | P06.C08 | Partial Fractions over Fields and Rings | 749 | 761 | 12 |
 | P06.C09 | Multivariate and Parametric Partial Fractions | 761 | 776 | 15 |
-| **P07** | **NUMERICAL CONDITIONING, SIGNAL PROCESSING, AND MACHINE LEARNING USES** | 776 | 828 | 52 |
+| **P07** | **NUMERICAL CONDITIONING, SIGNAL PROCESSING, AND MACHINE LEARNING USES** | 776 | 982 | 206 |
 | P07.C01 | Numerical Conditioning and Stable Evaluation | 776 | 789 | 13 |
 | P07.C02 | Signal Processing and Control | 789 | 806 | 17 |
-| P07.C03 | Rational Approximation, Resolvents, and Learning | 806 | 828 | 22 |
+| P07.C03 | Rational Approximation, Resolvents, and Learning | 806 | 829 | 23 |
+| P07.C04 | Diagnosis for partial fraction fallbacks | 829 | 834 | 5 |
+| P07.C05 | Numerical denominator roots (simple roots) | 834 | 848 | 14 |
+| P07.C06 | Clustered and multiple roots | 848 | 856 | 8 |
+| P07.C07 | Residue evaluation without the factored form | 856 | 864 | 8 |
+| P07.C08 | Rational and barycentric approximation (when no closed partial fraction exists) | 864 | 875 | 11 |
+| P07.C09 | Structured linear solves for coefficients | 875 | 882 | 7 |
+| P07.C10 | Reduction without full factoring | 882 | 892 | 10 |
+| P07.C11 | Sparse and very high-degree rational functions | 892 | 896 | 4 |
+| P07.C12 | Inverse Laplace and Z transforms | 896 | 905 | 9 |
+| P07.C13 | Validated and certified computation | 905 | 911 | 6 |
+| P07.C14 | Rational Krylov and model reduction when the denominator is huge | 911 | 915 | 4 |
+| P07.C15 | Mittag-Leffler and meromorphic fallbacks | 915 | 920 | 5 |
+| P07.C16 | Polynomial-part, scaling and precision control | 920 | 925 | 5 |
+| P07.C17 | Partial fractions over finite fields and rings in modular fallback | 925 | 929 | 4 |
+| P07.C18 | Multi-dimensional and parametric fallbacks | 929 | 934 | 5 |
+| P07.C19 | Numerical stability of integration and special uses | 934 | 939 | 5 |
+| P07.C20 | Fourier-Pade and rational Chebyshev tools | 939 | 944 | 5 |
+| P07.C21 | Exponential-sum and sum-of-poles fits | 944 | 948 | 4 |
+| P07.C22 | Eigenvalue-based decomposition of linear recurrences | 948 | 951 | 3 |
+| P07.C23 | Diagnostics and comparison | 951 | 957 | 6 |
+| P07.C24 | Higher-level reformulations of PF | 957 | 963 | 6 |
+| P07.C25 | Additional high-performance variants and thresholds | 963 | 982 | 19 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `partial-fractions.md`, 1008 lines, SHA-256 `76010a7ba16304db2e5b7e2e79e3b23cd11550e34cd6558e370c5dac58bb5ab5` |
+| Source file | `partial-fractions.md`, 1185 lines, SHA-256 `7e4297d7d6b31ada4d2a4ad743d2c133deac54b51a83f3af3594e1a70afc8085` |
 | Table rows parsed | 617 |
-| Rule lines parsed | 211 |
-| **Leaves emitted below** | **828** |
-| Source pipe-lines accounted for | 696 = 617 rows + 43 group rows + 18 header rows + 18 separator rows |
+| Rule lines parsed | 365 |
+| **Leaves emitted below** | **982** |
+| Source pipe-lines accounted for | 696 = 617 rows + 365 rule rows + 18 header rows + 18 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 828 of 828 |
+| Entries present in the output | 982 of 982 |
 
 ## 16.2 Reading the catalog
 
@@ -1125,7 +1147,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 775 | `2293335c` | `Row` | `1/((x + y)*(x - y))` | `(1/(2*y))*(1/(x - y) - 1/(x + y))` |
 
 
-### Part P07 — NUMERICAL CONDITIONING, SIGNAL PROCESSING, AND MACHINE LEARNING USES  (leaves 776..827)
+### Part P07 — NUMERICAL CONDITIONING, SIGNAL PROCESSING, AND MACHINE LEARNING USES  (leaves 776..981)
 
 
 #### P07.C01 Numerical Conditioning and Stable Evaluation  (leaves 776..788, 13 leaves)
@@ -1172,7 +1194,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 805 | `5fca11d8` | `Rule` | `Final and Initial Value Theorems` | `lim_(t->0+) f(t) = lim_(s->inf) s*F(s); lim_(t->inf) f(t) = lim_(s->0) s*F(s) if all poles of s*F(s) have Re < 0; analogs: x[0] = lim_(z->inf) X(z), x[inf] = lim_(z->1) (z - 1)*X(z)` |
 
 
-#### P07.C03 Rational Approximation, Resolvents, and Learning  (leaves 806..827, 22 leaves)
+#### P07.C03 Rational Approximation, Resolvents, and Learning  (leaves 806..828, 23 leaves)
 
 | ord | key | kind | expression | value |
 |---:|:---|:---|:---|:---|
@@ -1195,11 +1217,319 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 821 | `0eb8231d` | `Rule` | `Queueing Transforms` | `M/M/1 sojourn-time and similar queueing Laplace transforms are rational in s: the dominant (rightmost) pole sets the exponential tail decay rate of the distribution` |
 | 822 | `a7b0cf05` | `Rule` | `Probability Generating Function Inversion` | `G(z) = S(z) + sum_k A_k/(z_k - z) (partial fractions, poles z_k outside the unit disc): P(N = n) = sum_k A_k*z_k**(-n-1) for n > deg S; the nearest pole gives the geometric tail rate 1/\|z_1\|` |
 | 823 | `2080a137` | `Rule` | `Cauchy-type Layers` | `layers computing y_i = sum_j c_j/(x_i - theta_j) (Cauchy layers) are partial fraction evaluation maps with learnable poles theta_j and residues c_j; used for efficient long-range convolution (S4) and rational interpolation` |
+| 824 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `PARTIAL FRACTIONS ====` |
 | | | | **Hypoexponential weights (verified)** | |
-| 824 | `0c62edb4` | `Row` | `L**(-1){a*b*c/((s + a)*(s + b)*(s + c))} (a, b, c distinct, > 0)` | `a*b*c*(e**(-a*t)/((b - a)*(c - a)) + e**(-b*t)/((a - b)*(c - b)) + e**(-c*t)/((a - c)*(b - c))) * H(t)` |
-| 825 | `f6c3c26a` | `Row` | `L**(-1){lambda**2/(s + lambda)**2}` | `lambda**2*t*e**(-lambda*t) * H(t) (Erlang-2 density)` |
-| 826 | `30d02f2e` | `Row` | `L**(-1){lambda**3/(s + lambda)**3}` | `lambda**3*t**2*e**(-lambda*t)/2 * H(t) (Erlang-3 density)` |
-| 827 | `09d01c6c` | `Row` | `Z-transform PGF of Geometric(p) on {1, 2, ...}` | `G(z) = p*z/(1 - (1 - p)*z): P(N = n) = p*(1 - p)**(n-1)` |
+| 825 | `0c62edb4` | `Row` | `L**(-1){a*b*c/((s + a)*(s + b)*(s + c))} (a, b, c distinct, > 0)` | `a*b*c*(e**(-a*t)/((b - a)*(c - a)) + e**(-b*t)/((a - b)*(c - b)) + e**(-c*t)/((a - c)*(b - c))) * H(t)` |
+| 826 | `f6c3c26a` | `Row` | `L**(-1){lambda**2/(s + lambda)**2}` | `lambda**2*t*e**(-lambda*t) * H(t) (Erlang-2 density)` |
+| 827 | `30d02f2e` | `Row` | `L**(-1){lambda**3/(s + lambda)**3}` | `lambda**3*t**2*e**(-lambda*t)/2 * H(t) (Erlang-3 density)` |
+| 828 | `09d01c6c` | `Row` | `Z-transform PGF of Geometric(p) on {1, 2, ...}` | `G(z) = p*z/(1 - (1 - p)*z): P(N = n) = p*(1 - p)**(n-1)` |
+
+
+#### P07.C04 Diagnosis for partial fraction fallbacks  (leaves 829..833, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 829 | `8257c51e` | `Rule` | `PF route choice by denominator knowledge: denominator given in factored form with small integer roots` | `exact cover-up and linear solve; denominator known only as a coefficient vector of degree n <= ~30 and well separated roots -> numerical roots plus residues; n large (10**3 to 10**6) -> never factor, use Hermite/Horowitz-Ostrogradsky reduction, structured solves or FFT-based residue formulas; numerator and denominator only available as samples -> rational approximation (AAA, Thiele, Floater-Hormann, Pade) and read poles from the fit.` |
+| 830 | `b7ec3a4c` | `Rule` | `PF failure signature of full expansion` | `coefficient growth 1/prod(z_i - z_j) exceeds 1/eps when roots cluster (clustering distance delta, multiplicity m gives conditioning ~ delta**-(m-1)); residue sum check sum_k r_k = lim z*f(z) violated by more than 1e3*eps*max abs r_k signals loss of digits; recompute in higher precision or merge the cluster into one higher-order pole.` |
+| 831 | `5415adda` | `Rule` | `PF exact versus numeric threshold` | `over Q with integer coefficients of b bits and degree n, exact squarefree decomposition costs O~(n*b) bit operations per modular image and is always preferred when only the squarefree or Hermite part is needed; numeric roots are needed only when linear factors over C are the deliverable.` |
+| 832 | `bf31ef80` | `Rule` | `PF diagnostic of what is wanted` | `only the integral of p/q (use Hermite then Rothstein-Trager, no roots needed for the rational part); only the inverse Laplace or Z transform at few t (use Talbot contour or sum over residues of dominant poles); only the dominant poles (use Pade or Krylov, not full decomposition); only the polynomial part (one Euclidean division).` |
+| 833 | `d49c4101` | `Rule` | `PF condition number of residue map` | `relative condition of residue r_k = N(z_k)/D'(z_k) with respect to coefficient perturbation of D is about sum_j abs(a_j)*abs(z_k)**j / (abs(z_k)*abs(D'(z_k))) times growth; a Wilkinson-type root set (z_k = 1..20) gives residues of size 1e17 and relative errors 1e-2 in double precision.` |
+
+
+#### P07.C05 Numerical denominator roots (simple roots)  (leaves 834..847, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 834 | `0d066200` | `Rule` | `Aberth-Ehrlich iteration` | `z_k <- z_k - w_k/(1 - w_k*sum_{j!=k} 1/(z_k - z_j)) with w_k = D(z_k)/D'(z_k); cubic local convergence for simple roots (spot check on x**5-1: errors 1.8e-1, 9e-3, 4e-7, 2e-16), cost O(n**2) per sweep, O(n) with fast multipole summation for the pole sum; failure on multiple roots (drops to linear, rate (m-1)/m) and with bad start (use circles from the Newton polygon).` |
+| 835 | `c8f6f9ba` | `Rule` | `Aberth starting points by Newton polygon` | `place n points on circles of radii u_i computed from the upper convex hull of (i, log abs a_i), angles 2*pi*k/n_i + offset sigma; reduces sweeps from O(n) to a small constant for badly scaled polynomials and avoids overflow by working with log-scaled evaluation.` |
+| 836 | `0d78d453` | `Rule` | `Aberth stopping rule with inclusion discs` | `stop when each root has a disc of radius n*abs(D(z))/abs(D'(z)) (Gershgorin-type or Smith bound r_k = n*abs(D(z_k)/prod_{j!=k}(z_k - z_j)/a_n)) disjoint from the others; the disc is a rigorous enclosure when evaluation error bound is added.` |
+| 837 | `4e1e153b` | `Rule` | `MPSolve` | `Aberth with multiprecision, adaptive precision and cluster detection; at working precision p bits needs about p >= log2(1/target accuracy) + log2 of the condition; cost for dense degree n is O(n**2) per iteration with O(log(n)+log(precision)) iterations per root; certified output as discs, handles polynomials given as black-box oracle and sparse or structured coefficients.` |
+| 838 | `ec601ae0` | `Rule` | `Jenkins-Traub three-stage (RPOLY/CPOLY)` | `no-shift, fixed-shift and variable-shift stages with H-polynomial sequence; order of convergence 2.618 (golden ratio squared) for the variable shift stage with real-arithmetic variant for real coefficients; cost about 10 n**2 flops for all roots by deflation; failure: deflation instability when roots are found in increasing modulus is avoided by the stage design but errors accumulate for n above ~50 with clusters.` |
+| 839 | `b6aa01a5` | `Rule` | `Companion matrix eigenvalue root finder (Edelman-Murakami, Francis QR)` | `eigenvalues of the n by n companion matrix by Hessenberg QR give all roots in O(n**3) time, O(n**2) memory; backward stable for the matrix but not for the coefficients unless balanced, with coefficient-wise backward error O(n*eps*norm of coeffs) after Edelman-Murakami scaling.` |
+| 840 | `cd6188b0` | `Rule` | `Fast structured QR for companion matrices (Aurentz-Mach-Vandebril-Watkins)` | `exploit unitary-plus-rank-one structure, O(n**2) time and O(n) memory for all roots, backward stable in the coefficient norm; practical for n up to 10**4 where dense LAPACK QR is impossible.` |
+| 841 | `9d19ba7d` | `Rule` | `Newton with deflation (Wilkinson)` | `find one root by Newton, divide out by synthetic division, continue; use forward deflation for smallest modulus first and backward for largest first, otherwise error grows as the product of deflation errors; always polish each root against the original polynomial (one or two Newton steps).` |
+| 842 | `21e1a06f` | `Rule` | `Laguerre iteration for roots` | `z <- z - n*D/(D' +- sqrt((n-1)*((n-1)*D'**2 - n*D*D''))), cubic convergence for simple roots and practically globally convergent for real-rooted polynomials; linear convergence for multiple roots with factor (m-1)/m; one root costs O(n) per step.` |
+| 843 | `f2802832` | `Rule` | `Durand-Kerner (Weierstrass) simultaneous iteration` | `z_k <- z_k - D(z_k)/(a_n*prod_{j!=k}(z_k - z_j)), quadratic local convergence, O(n**2) per sweep; Aberth is preferred (cubic) with the same cost; both converge linearly on multiple roots.` |
+| 844 | `666b37e6` | `Rule` | `Root finding for real-rooted denominators by Sturm-Hermite or eigenvalues of a Jacobi (tridiagonal) matrix` | `when the denominator is an orthogonal-type polynomial, roots are the eigenvalues of the symmetric tridiagonal recurrence matrix, backward stable O(n**2) by QL, nodes with weights as in Golub-Welsch.` |
+| 845 | `2bf3fa68` | `Rule` | `Newton-Raphson on rational function directly with Halley correction` | `apply to F(z) = N/D for poles search of f via 1/f (zeros of D/N with Halley, cubic) when D is only available as a black-box; preferred over differentiating D numerically.` |
+| 846 | `d59acdb1` | `Rule` | `Deflation by Muller on the rational function` | `Muller's method (order 1.84) applied to f(z)*prod(z - found poles) removes known poles to find the next pole without coefficient arithmetic; used when only evaluations of f are available.` |
+| 847 | `563c5dfd` | `Rule` | `Wilkinson sensitivity of root to coefficient` | `dz_k/da_j = -z_k**j/D'(z_k) so relative root sensitivity abs(a_j)*abs(z_k)**(j-1)/abs(D'(z_k)); Wilkinson polynomial with a_19 perturbed by 2**-23 moves roots 16 and 17 into a complex pair, diagnosing the need for exact or multiprecision coefficients.` |
+
+
+#### P07.C06 Clustered and multiple roots  (leaves 848..855, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 848 | `88d0c30f` | `Rule` | `Numerical multiplicity structure from approximate GCD` | `gcd(D, D') of nearly common factors via SVD of the Sylvester or Bezout matrix (smallest singular value below tol marks degree of gcd), giving squarefree factor D/g with sensitivity set by the gap between sigma_k and sigma_{k+1}.` |
+| 849 | `3d4116bf` | `Rule` | `Zeng multiplicity structure algorithm (MultRoot)` | `Gauss-Newton on the pejorative manifold of a multiplicity pattern (m_1,...,m_k): minimise norm of D - a_n*prod (z - z_j)**m_j over the z_j, with the multiplicities found from successive approximate gcds of D and its derivatives; recovers roots with accuracy about eps**(1) (full backward accuracy) instead of eps**(1/m) from Newton on D alone.` |
+| 850 | `843b7353` | `Rule` | `Kahan pejorative manifold and Gauss-Newton` | `the set of polynomials of fixed degree with root multiplicity pattern is a smooth manifold, its codimension is n - k; a polynomial on or near the manifold has root errors of order eps relative to the manifold, unlike unstructured perturbation (eps**(1/m)); Gauss-Newton converges quadratically for small residual, linearly with rate proportional to residual otherwise.` |
+| 851 | `73f2b439` | `Rule` | `Cluster treatment by contour integrals` | `the sum s_p = sum over cluster roots z_j**p by (1/(2*pi*i)) integral of z**p*D'(z)/D(z) dz on a circle enclosing the cluster, trapezoid with N points is exact to relative error r**N-type geometric decay, stable even when individual roots are ill-conditioned; the cluster centroid and the cluster polynomial coefficients then follow by Newton identities.` |
+| 852 | `3e9879ad` | `Rule` | `Cluster merging rule in partial fractions` | `when roots within distance delta < tol^(1/m) of each other are detected, treat them as one pole of order m at the centroid c and expand f in powers of (z - c)**-j with j=1..m, with coefficients from Taylor coefficients of f*(z - c)**m on a contour (FFT), error O(delta/R) relative to the nearest other pole distance R.` |
+| 853 | `1ebd41a0` | `Rule` | `Pade-Laurent for near-multiple poles` | `fit pole cluster by a rational function with matched local moments, giving the first m Laurent coefficients accurate while the individual poles remain unresolved; the partial fraction of the cluster is replaced by the stable block (c_1/(z - c) + ... + c_m/(z - c)**m).` |
+| 854 | `3c0387d3` | `Rule` | `Root-counting by argument principle before factoring` | `number of zeros in a disc is (1/(2*pi*i)) integral D'/D dz, computed by trapezoid with N >= 8 points (integer rounding gives exact answer when the disc boundary is distance >= 0.1*r from a root); use to choose cluster discs and to certify pole counts.` |
+| 855 | `4e6e1a05` | `Rule` | `Smale alpha-theory certification` | `if alpha(D,z) = max_{k>=2} abs(D(z)/D'(z))*abs(D^(k)(z)/(k!*D'(z)))**(1/(k-1)) < (13 - 3*sqrt(17))/4 = 0.1577 then Newton from z converges quadratically to a unique root; certifies simple root approximants with exact arithmetic only on a few evaluations.` |
+
+
+#### P07.C07 Residue evaluation without the factored form  (leaves 856..863, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 856 | `9aa45c23` | `Rule` | `Residue at simple pole by derivative formula` | `r_k = N(z_k)/D'(z_k), cost O(n) per pole with Horner (O(n**2) total); in fast form use multipoint evaluation of N and D' at all poles in O(M(n) log n) using subproduct trees; stable when the z_k are accurate to relative eps_z because relative error of r_k is about n*eps_z*cond.` |
+| 857 | `00584c00` | `Rule` | `Heaviside cover-up numerics` | `r_k = N(z_k)/prod_{j!=k}(z_k - z_j)/a_n; absolute error of order eps*abs(r_k)*(sum over j of abs(z_k)/abs(z_k - z_j)); loses digits when poles cluster or when abs(N(z_k)) is a difference of large terms; use Horner with compensated (Ogita-Rump-Oishi) evaluation to restore working-precision twice.` |
+| 858 | `a5c25954` | `Rule` | `Residue by Cauchy trapezoid on a circle` | `r_k = (1/N) sum_{m=0}^{N-1} f(z_k + rho*w**m)*rho*w**m with w=e**(2*pi*i/N); error decays like (rho/d)**N where d is the distance to the nearest other pole (spot check on f=1/((z-1)(z-2)(z-3)) at 2 with rho=0.5: N=8,16,32 give errors 3.9e-3, 1.5e-5, 2.3e-10); cost N evaluations of f, requires no knowledge of D'.` |
+| 859 | `a140db55` | `Rule` | `Higher-order pole coefficients by FFT of Laurent series` | `coefficients c_{-j} of the pole of order m at z0 are the DFT of f(z0 + rho*w**k) times rho**-j, the error is geometric (rho/d)**N plus aliasing from c_{-j-N}; choose N >= 2m + 16 and rho = d/2 for 1e-5 relative; ill-conditioned for large j since amplification is rho**-j.` |
+| 860 | `24b60b36` | `Rule` | `Residues at all poles from one contour sample (Prony-free)` | `evaluate f on the unit circle at M points and compute moments mu_p = (1/M) sum f(z_k)*z_k**p = sum_j r_j*z_j**p for the poles inside; then Hankel eigenproblem (Beyn contour integral method, SLICOT-free) gives poles and residues; M must exceed twice the number of poles inside, error geometric in (R_inner/R_outer)**M.` |
+| 861 | `49a5e704` | `Rule` | `Beyn contour method for poles of meromorphic f` | `moments A_0 = (1/(2*pi*i)) integral f(z) V dz, A_1 = (1/(2*pi*i)) integral z f(z) V dz with random probing matrix V; SVD of A_0 gives rank = number of poles inside, eigenvalues of the reduced matrix give the poles; cost = number of quadrature nodes (typically 16-64) evaluations of f, accuracy exponential in the node count.` |
+| 862 | `adeaa32a` | `Rule` | `Residue by Lagrange interpolation form` | `when f is sampled on a grid, r_k = N(z_k)/D'(z_k) is replaced by the barycentric weight w_k = 1/prod_{j!=k}(x_k - x_j); for Chebyshev points of second kind w_k = (-1)**k (halved at ends) so the partial fraction of N/prod(z - x_k) is the barycentric formula with unit-size weights (stable, no cancellation).` |
+| 863 | `932d7946` | `Rule` | `Sum-check and moment diagnostics` | `verify sum_k r_k = coefficient of z**(n-1) of N / a_n (degree deficiency one) and sum_k r_k z_k**p = coefficients of the expansion at infinity for p up to deficiency-2; a relative violation above 100*eps*max abs r_k means bad conditioning, not a bug, so switch to compensated or multiprecision arithmetic.` |
+
+
+#### P07.C08 Rational and barycentric approximation (when no closed partial fraction exists)  (leaves 864..874, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 864 | `6498aa71` | `Rule` | `AAA algorithm (Nakatsukasa-Sete-Trefethen)` | `greedy barycentric rational r(z) = sum w_j f_j/(z - z_j) / sum w_j/(z - z_j) with support points chosen by max residual, weights by the smallest right singular vector of the Loewner matrix; cost O(M m**3) for M samples and degree m; typically converges root-exponentially or exponentially; poles come from a generalised eigenvalue problem of size m+2 and residues from the formula r_j = N(p_j)/D'(p_j).` |
+| 865 | `0b5854bd` | `Rule` | `AAA failure modes and remedies` | `spurious Froissart doublets (pole-zero pairs with residue below 1e-13) are removed by cleanup (delete poles with abs(residue) < tol, refit by least squares); stalls when sample set does not resolve the singularity (add sample points near the branch point); pole accuracy about sqrt(eps) for ill-conditioned problems.` |
+| 866 | `42f479a4` | `Rule` | `AAA-Lawson refinement and AAA-LS` | `after AAA, a few iterations of Lawson reweighting give near-minimax error; AAA-LS for noisy data uses a fixed pole set from AAA and solves a linear least squares problem for residues, which is stable and gives a true partial fraction form with Cauchy matrix columns 1/(z - p_j).` |
+| 867 | `6ad82be3` | `Rule` | `Vector fitting and RKFIT for pole relocation` | `iterate the model r(z) = sum c_k/(z - a_k) by solving the linear problem for sigma(z)=1 + sum d_k/(z - a_k), then take zeros of sigma as new poles, converges in a few iterations for response data with well-separated poles; relaxed vector fitting avoids trivial solution; passivity violations need enforcement for circuit use.` |
+| 868 | `8e8c0701` | `Rule` | `Barycentric rational interpolation with Floater-Hormann weights` | `blending d+1 local polynomials gives a rational interpolant with no real poles on the interval and weights w_k = (-1)**(k-d) sum_{i in J_k} prod_{j=i, j!=k}^{i+d} 1/abs(x_k - x_j) (closed form, no linear solve); error O(h**(d+1)) for equispaced nodes with bounded condition number (Lebesgue constant O(log n) at d fixed); use d = 3 to 8 for equispaced data.` |
+| 869 | `b1714c51` | `Rule` | `Berrut interpolant` | `weights (-1)**k with no real poles, error O(h) only (d=0 case of Floater-Hormann); a baseline for equispaced nodes where polynomial interpolation fails by Runge phenomenon; cost O(n) per evaluation, O(n) setup.` |
+| 870 | `684ac87d` | `Rule` | `Thiele continued fraction interpolation` | `f(x) = f0 + (x-x0)/(rho1 + (x-x1)/(rho2 + ...)) with inverse differences; cost O(n**2) setup, O(n) evaluation, unattainable points possible when an inverse difference is infinite (diagnose by pole proximity to data, then use a different ordering or the barycentric form).` |
+| 871 | `d589ddd2` | `Rule` | `Pade approximant via Toeplitz solve or Pade-Hermite recursion` | `[L/M] from L+M+1 Taylor coefficients by an M by M Toeplitz solve, cost O(M**2) by Levinson or Trench, O(M log**2 M) by fast Hankel; error f - [L/M] = O(z**(L+M+1)); robust variant uses SVD of the Toeplitz matrix (Gonnet-Guettel-Trefethen) to remove degenerate or spurious defect.` |
+| 872 | `8c929c82` | `Rule` | `Robust Pade by SVD truncation (Gonnet-Guettel-Trefethen)` | `choose rank by dropping singular values below tol relative to the largest, which removes Froissart doublets; accuracy is retained to about tol while the degree shrinks to the true degree of the underlying rational function.` |
+| 873 | `0c8749d0` | `Rule` | `Pade-Laplace and Pade-Z diagnostics` | `for f(s) known only by series, poles of the [M-1/M] approximant converge to dominant poles with error ~ rate (\|z_dominant\|/\|z_next\|)**(2M) in the Stieltjes case (de Montessus de Ballore theorem for meromorphic f with M poles inside the disc); use as the pole finder when only the first 2M coefficients exist.` |
+| 874 | `c5030bd4` | `Rule` | `Loewner framework for data-driven rational fit` | `build Loewner and shifted Loewner matrices from left and right samples, rank of Loewner matrix = McMillan degree, realisation (E, A, B, C) gives the transfer function and poles directly, exact interpolation of the data, cost O(M**3) with SVD; ideal for scattering and frequency response samples.` |
+
+
+#### P07.C09 Structured linear solves for coefficients  (leaves 875..881, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 875 | `1c15f38e` | `Rule` | `Cauchy-like displacement structure` | `unknown partial fraction coefficients solve C c = f where C_{ij} = 1/(z_i - p_j) (Cauchy matrix), displacement rank 1 (Z*C - C*P = 1*1**T), solved in O(n**2) by Gohberg-Kailath-Olshevsky (GKO) Gaussian elimination with partial pivoting or O(n log**2 n) by superfast methods; the Cauchy matrix is ill-conditioned for clustered nodes but the pivoted GKO solution is componentwise accurate for many totally positive cases.` |
+| 876 | `22430822` | `Rule` | `Vandermonde-type solves by Bjorck-Pereyra` | `coefficients of the Newton-form or monomial-form partial fraction when numerator is expanded as sum c_k*prod_{j!=k}(z - z_j) cost O(n**2) with componentwise forward error bounded by (n*eps)*condition of the monotone-ordered system, exact accuracy for nodes ordered monotonically on the positive axis.` |
+| 877 | `c38a6e93` | `Rule` | `Fast inverse of a Cauchy matrix by Cauchy formula` | `(C**-1)_{ij} = a_i*b_j/(z_j - p_i)-form with a, b given by products prod(z_j - p_i)/prod(...) so the inverse is itself Cauchy-like and applying it costs O(n**2) or O(n log**2 n) with the fast multipole method; this is the algebraic form of the partial-fraction-to-numerator map.` |
+| 878 | `8d9d5303` | `Rule` | `Fast multipole evaluation of sum r_k/(z - p_k)` | `the Rokhlin-Greengard method reduces the O(n*M) evaluation of the partial fraction at M points to O(n + M) with a tolerance-dependent constant ~ p**2 ops for p = log(1/tol) expansion terms; use for many poles (n above ~200) and for transient evaluation of inverse transforms.` |
+| 879 | `14886b11` | `Rule` | `Fast conversion between partial fraction and rational form` | `numerator of sum r_k/(z - p_k) over common denominator by the divide-and-conquer subproduct tree costs O(M(n) log n); conversion back (residues from numerator and denominator) is multipoint evaluation of N and D', also O(M(n) log n); constants about 5-10 times a single multiplication M(n) per level.` |
+| 880 | `fb768181` | `Rule` | `Interpolation at roots of unity for cyclotomic denominators` | `when D(z) = z**n - 1 the partial fraction coefficients of N/D are r_k = N(w**k)*w**k/n, which is the DFT of N coefficients, cost O(n log n) and unitarily stable; generalises to denominators z**n - c by scaling.` |
+| 881 | `acc26b85` | `Rule` | `Displacement-rank approach to multivariate and matrix PF` | `matrix rational function (zI - A)**-1 = sum P_k/(z - lambda_k) has projectors P_k from the Schur form or from contour integrals; for non-normal A the residues P_k have norm equal to the eigenvalue condition number (up to 1e8 for Jordan-nearby), so decompose in the Schur basis block-wise.` |
+
+
+#### P07.C10 Reduction without full factoring  (leaves 882..891, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 882 | `f93eb646` | `Rule` | `Hermite reduction` | `write N/D = d/dz(c/e) + a/b with b squarefree and e = gcd(D, D') using Euclid-type steps, no root finding; cost O(M(n) log n) with Mack's linear version or Horowitz-Ostrogradsky linear algebra, O(n**3) naive; deliverable is the rational part of the integral plus a squarefree remainder.` |
+| 883 | `a43633f3` | `Rule` | `Horowitz-Ostrogradsky method` | `integral N/D = C/E + integral A/B where B = D/gcd(D,D'), E = gcd(D,D'), deg C < deg E, deg A < deg B; unknown coefficients solve a linear system of order deg D, O(n**3) in dense form, O(n**2) with structured solvers; coefficients stay rational so exact over Q; failure: coefficient swell about n*b bits.` |
+| 884 | `308264c7` | `Rule` | `Rothstein-Trager resultant` | `log part of integral A/B (B squarefree) is sum over roots c of R(t) = resultant_z(B, A - t*B') of c*log(gcd(B, A - c*B')), so the logarithm coefficients are the roots of the resultant of degree deg B; avoids factoring B over C and gives the smallest algebraic extension; cost O~(n**2) with subresultant PRS and modular methods.` |
+| 885 | `6c3724e0` | `Rule` | `Lazard-Rioboo-Trager improvement` | `obtain the gcds from the subresultant polynomial remainder sequence of B and A - t*B' directly, skipping the separate gcd computations; same output as Rothstein-Trager with 2 to 10 times less work for degree above 20.` |
+| 886 | `3f1e5416` | `Rule` | `Squarefree decomposition by Yun` | `g = gcd(D, D'), then iterate b_i = gcd of successive quotients, giving D = prod b_i**i with b_i squarefree and pairwise coprime in O(M(n) log n) operations over characteristic zero; in characteristic p additional p-th root steps are needed (diagnose by D' = 0).` |
+| 887 | `64627759` | `Rule` | `Bronstein-Salvy and Trager splitting` | `factor the denominator only over its splitting field when necessary; compute integral with minimal algebraic extension, the number of algebraic constants equals the number of distinct roots of the Rothstein-Trager resultant, not n.` |
+| 888 | `0decb594` | `Rule` | `Partial fraction without splitting field (irreducible factor basis)` | `decompose over Q into terms a(z)/q_i(z)**j with q_i irreducible over Q and deg a < deg q_i, computed by the Chinese remainder theorem and q-adic expansion with a cost O~(n) per factor; the output stays rational and is correct whenever the roots are not individually required.` |
+| 889 | `91daa3ea` | `Rule` | `Modular and p-adic lifting of partial fractions` | `compute the decomposition modulo a good prime p (squarefree denominator image), then Hensel lift coefficients quadratically to p**(2**k) until rational reconstruction recovers numerators; cost O(M(n) log n) per modular image, bit size of the result bounded by Hadamard-type bound; use when intermediate swell would otherwise dominate.` |
+| 890 | `3ae6fc44` | `Rule` | `Rational reconstruction of coefficients` | `from c mod m with m > 2*N*D recover c = a/b by the half-gcd of (m, c), unique when abs(a) <= N and b <= D with 2*N*D < m; failure signalled by gcd(b, m) > 1 or size bound exceeded, then add a prime and use the CRT.` |
+| 891 | `b9d25e25` | `Rule` | `Chinese-remainder reconstruction of denominators with bad primes` | `primes dividing the resultant of D and D' or the leading coefficient give a wrong degree of squarefree factorisation and are discarded by checking degrees against the majority; probability a random 63-bit prime is bad is about n*b/2**63 so one check is enough.` |
+
+
+#### P07.C11 Sparse and very high-degree rational functions  (leaves 892..895, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 892 | `e2ce6261` | `Rule` | `Sparse rational function interpolation (Ben-Or-Tiwari, Zippel-style Newton-Hankel)` | `recover sparse N and D from black-box evaluations along geometric progressions, 2T evaluations for T terms for the Hankel step plus a normalisation by fixing one coefficient; failure with cancellation of common factors needs a prior gcd step.` |
+| 893 | `2ba33cd6` | `Rule` | `Thiele-Newton rational reconstruction for multivariate parametric PF` | `reconstruct dependence of coefficients on a parameter by Thiele in one variable and Newton in the rest (Cuyt-Lee), with total evaluations about (d_N + d_D + 1)*prod(degrees); used when parametric symbolic expansions are too large for expression swell.` |
+| 894 | `dda9af03` | `Rule` | `Evaluation of huge partial fractions by the fast summation of residues` | `for n above 10**4, truncate the sum to the K poles nearest the evaluation region exactly and cover the far poles by a low-degree multipole expansion; error bound is (R_near/R_far)**p where p is the number of expansion terms.` |
+| 895 | `d538fcb7` | `Rule` | `Black-box rational function PF by modular images` | `evaluate the black-box at points mod p, reconstruct the PF denominators by the Euclidean algorithm in O(d**2) points, then lift; total cost O(d**2) black-box evaluations; limited by the degree bound d which must be known or doubled until the rational reconstruction stabilises.` |
+
+
+#### P07.C12 Inverse Laplace and Z transforms  (leaves 896..904, 9 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 896 | `a8c21640` | `Rule` | `Inverse Laplace via PF in floating point` | `f(t) = sum r_k e**(p_k t) is stable only if sum of abs(r_k) is comparable to abs(f); error is eps*sum abs(r_k*e**(p_k t)); for closely spaced poles r_k alternate in sign with size delta**-(m-1) and the sum cancels, so use cluster merging or a Talbot contour instead.` |
+| 897 | `afdbad87` | `Rule` | `Talbot contour for inverse Laplace of rational F` | `f(t) = (1/(2*pi*i)) integral e**(s t)F(s) ds on s(theta) = (N/t)*(0.5017 theta*cot(0.6407 theta) - 0.6122 + 0.2645 i theta) with N-point trapezoid, error about 1e-(0.6*N) in exact arithmetic, needs working precision of about 0.6*N digits; cost N complex evaluations of F; no PF at all; fails when poles lie to the right of the contour (shift s0 first).` |
+| 898 | `b8a2b344` | `Rule` | `Weideman and Trefethen parameter choice for Talbot` | `with N points the optimal contour of cotangent form gives error O(e**(-1.358 N)) (parabolic variants e**(-1.05 N)), with practical N=16 to 32 giving 1e-10 to 1e-15 in double precision when F is analytic off the negative axis.` |
+| 899 | `f873f14f` | `Rule` | `Zakian and Gaver-Stehfest inversion cautions` | `Gaver-Stehfest uses weights growing like 10**(0.75 N) so N digits of working precision are needed (N=14 gives 1e-5 accuracy in double precision and fails for oscillatory f); use only with multiprecision and for monotone, non-oscillating f.` |
+| 900 | `ce642db3` | `Rule` | `Z-transform inverse by PF versus recursion` | `for a rational X(z) the sequence x_n = sum r_k p_k**n grows as the largest abs(p_k)**n; for n up to 10**6 the PF terms with abs(p_k) < 1 decay and can be dropped after n > log(eps)/log(rho), while an IIR recursion costs O(deg) per step and is stable only when poles are inside the unit disc.` |
+| 901 | `2ad7f9ee` | `Rule` | `Z-transform inverse by Cauchy FFT` | `x_n = (1/N) sum_k X(R*w**k)*(R*w**k)**n evaluated for n=0..N-1 as a DFT, error R**(-N) type aliasing; choose R slightly below the nearest pole modulus minus the radius of convergence margin so the aliasing is below 1e-12, no root finding at all.` |
+| 902 | `d5fa8cf5` | `Rule` | `Series and recurrence use of PF` | `coefficient of z**n in N/D by the linear recurrence of D, cost O(deg D) per term, or Bostan-Mori in O(M(d) log n) for a single far coefficient n (halving n by multiplying numerator and denominator by D(-z)); PF is useful only for asymptotics.` |
+| 903 | `49e3e475` | `Rule` | `Asymptotic of coefficients by dominant poles` | `[z**n] f ~ sum over dominant poles p of Res * p**(-n-1) with relative error O((abs(p_dominant)/abs(p_next))**n); when two poles tie in modulus the sequence oscillates and the error estimate must use their combination.` |
+| 904 | `716ebfd6` | `Rule` | `Partial fraction in control and signal processing` | `sums of first and second order sections from conjugate pole pairs avoid complex arithmetic; parallel form of an IIR filter has noise gain lower than the direct form for narrowband poles but is badly scaled when residues are huge; prefer cascaded second-order sections for numerical stability.` |
+
+
+#### P07.C13 Validated and certified computation  (leaves 905..910, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 905 | `95a5b743` | `Rule` | `Interval residue enclosure` | `compute r_k = N(z_k)/D'(z_k) with z_k replaced by a certified disc (from MPSolve or Krawczyk) and N, D' by Horner in interval arithmetic; the enclosure width is about 2*n*r_disc*max abs derivative of r over the disc, giving a rigorous but pessimistic bound (wrapping effect avoided by centred forms).` |
+| 906 | `99fcf91a` | `Rule` | `Krawczyk and interval Newton for denominator roots` | `K(X) = z0 - D(z0)/D'(z0) + (1 - D'(X)/D'(z0))*(X - z0); if K(X) is a subset of the interior of X a unique root exists; certified isolation of all simple roots with O(n) interval evaluations per disc, quadratic convergence of the enclosures.` |
+| 907 | `da08f22e` | `Rule` | `Arb-style ball arithmetic for PF` | `represent each coefficient and pole by a midpoint-radius ball, propagate radii by first-order rules, increase precision until the final radius is below tolerance; the overhead is about 2 to 5 times floating point, and exactness issues (zero tests) are handled by the doubling of precision with an escape to exact arithmetic.` |
+| 908 | `d07ff08c` | `Rule` | `Descartes and Sturm isolation for real PF` | `Descartes rule (Vincent-Collins-Akritas, continued fractions) isolates real roots in O~(n**4 tau) bit operations (n degree, tau bit size) with tiny constants in practice, certified, and distinguishes poles that coincide numerically from those that merely cluster; choose over Sturm for sparse polynomials.` |
+| 909 | `01bb1829` | `Rule` | `Residue bound a posteriori` | `f_hat(z) = sum r_hat_k/(z - p_hat_k) vs f(z) = N/D at 3 random points off the poles; relative residual above 1e3*eps*max abs terms flags failed decomposition; the residual on a circle of radius 2*max abs p is the stronger test because it controls the polynomial part.` |
+| 910 | `51063157` | `Rule` | `Backward error of a numeric PF` | `a computed decomposition is backward stable if it is the exact PF of a rational function with numerator and denominator perturbed by less than c*n*eps relative; the residue map itself is not backward stable for clusters but its output reproduces f at sample points to eps*max abs terms, so test the function values, not the residues.` |
+
+
+#### P07.C14 Rational Krylov and model reduction when the denominator is huge  (leaves 911..914, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 911 | `8f603e67` | `Rule` | `Rational Krylov pole selection (adaptive Druskin-Knizhnerman)` | `build f(A)b by rational Krylov with poles chosen by the Zolotarev or greedy rule, convergence rate exp(-pi**2*m/(log(4*kappa))) for the Stieltjes class with m poles; the sum-over-poles form is the partial fraction of the approximation.` |
+| 912 | `2dbb8998` | `Rule` | `Zolotarev poles for the sign and inverse square root functions` | `poles and weights of the optimal rational approximant of sign(x) on [-b,-a] union [a,b] have closed form by Jacobi elliptic functions, error exp(-pi*K'(k')*m/(2*K(k')))-type decay with m the degree; the PF form 1/(x - p_k) is used to apply the matrix function by m shifted solves.` |
+| 913 | `e26ffd91` | `Rule` | `Pade approximation for large state-space (PVL, Arnoldi moment matching)` | `the transfer function H(s) = c**T (sI - A)**-1 b is approximated by matching 2m moments with Lanczos in O(m*nnz(A)), poles are eigenvalues of a small tridiagonal matrix, residues from the first components of its eigenvectors; stability not guaranteed (spurious unstable poles), PRIMA restores passivity.` |
+| 914 | `824a34d1` | `Rule` | `Balanced truncation as PF compressor` | `for a stable system with n poles balanced truncation keeps r poles with error <= 2*sum of discarded Hankel singular values, cost O(n**3) dense or O(n r**2) with low-rank ADI Gramians; the reduced model is then expanded into PF of order r.` |
+
+
+#### P07.C15 Mittag-Leffler and meromorphic fallbacks  (leaves 915..919, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 915 | `03e5feaf` | `Rule` | `Mittag-Leffler truncation error` | `for meromorphic f with poles p_k, the truncated sum over abs(p_k) < R leaves a remainder bounded by max over circle R of abs(f) times (a/R) type factors; convergence is algebraic in the number of poles for tan or cot (error O(1/K) of the tail), so apply Euler or Richardson summation to the tail or use the Wynn epsilon.` |
+| 916 | `295f2a6c` | `Rule` | `Cot and tan sums by Eisenstein-type acceleration` | `sum_{k} 1/(z - k) = pi*cot(pi z) removes the infinite pole sum exactly, then the remaining finite correction to a pole-rich meromorphic function is a rapidly convergent series; use whenever poles form arithmetic progressions.` |
+| 917 | `a3cad0fb` | `Rule` | `Epsilon algorithm on partial sums of a pole expansion` | `the Wynn epsilon table applied to a slowly convergent Mittag-Leffler series with algebraic tail gives accuracy gain of 8 to 12 digits from 20 terms for sums like sum 1/k**2, cost O(K**2), diagnostic is agreement of two adjacent diagonals.` |
+| 918 | `d5d78040` | `Rule` | `Sinc and rational interpolation for functions with branch cuts` | `when f has a cut instead of poles, a partial fraction with poles on a conformal pile-up along the cut (Newman-type, root-exponential rate exp(-c*sqrt(n))) approximates f; the AAA poles reveal the branch cut and give the model of the discontinuity.` |
+| 919 | `cca64cec` | `Rule` | `Cauchy integral for the jump across the cut` | `replace the missing pole sum by f(z) = (1/(2*pi*i)) integral over the cut of jump(t)/(t - z) dt, discretised by Gauss-Legendre on the cut with a log-weighted rule near the endpoints; error exponential in the number of nodes while z stays distance above 0.1 times the cut length from the cut.` |
+
+
+#### P07.C16 Polynomial-part, scaling and precision control  (leaves 920..924, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 920 | `4b84e9e2` | `Rule` | `Polynomial part by one division: for deg N >= deg D the quotient comes from synthetic division with relative error n*eps*cond; when D has huge leading-coefficient disparity, scale z` | `s*z with s = geometric mean of root moduli (from the Newton polygon) before dividing so the quotient coefficients are of similar size.` |
+| 921 | `d59c0e9c` | `Rule` | `Variable scaling and balancing: replace D(z) by D(s*z)/s**n with s chosen so max abs coefficient ratios are within 1e4; roots then stay within a ring of modulus 0.1 to 10 and Horner evaluation has no overflow; undo the scaling on the residues by r_k` | `s**0 invariance (residues scale linearly in s).` |
+| 922 | `8e1ce792` | `Rule` | `Evaluation of D and D' by compensated Horner` | `error bound \|D_hat - D\| <= u*\|D\| + gamma_{2n}**2*cond(D,z) with u = eps/2 and gamma_k = k*u/(1 - k*u), i.e. results as accurate as double-double evaluation at about 3 times the cost of plain Horner (Graillat-Langlois-Louvet); essential for residues near clusters.` |
+| 923 | `e49582cb` | `Rule` | `Precision doubling rule` | `if the final residue must have t correct digits and the cluster conditioning is kappa then work with t + log10(kappa) + 3 digits; kappa estimated from pole separation as prod over cluster neighbours of (R/delta) and verified by repeating the computation at 1.5 times the precision and comparing.` |
+| 924 | `d199e564` | `Rule` | `Estrin evaluation for parallel PF numerators` | `pairs of coefficients combined with z, z**2, z**4 reduce critical path from n to log2 n multiplications for vectorised evaluation of N at many poles with the same FMA count; error bound slightly larger by factor log2 n.` |
+
+
+#### P07.C17 Partial fractions over finite fields and rings in modular fallback  (leaves 925..928, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 925 | `15ad1229` | `Rule` | `Distinct-degree factorisation in PF over GF(p)` | `compute x**(p**i) mod D by repeated Frobenius (modular composition, cost M(n) per power with Kedlaya-Umans or Brent-Kung in O(n**1.69) matrix steps); gcd(x**(p**i) - x, D) splits off all irreducible factors of degree i, giving a denominator factorisation without finding roots.` |
+| 926 | `d98a4a16` | `Rule` | `Equal-degree splitting for PF over GF(q) (Cantor-Zassenhaus)` | `pick random a, compute gcd(a**((q**d - 1)/2) - 1, D) for odd q, success probability at least 1/2 per trial (spot check on x**3 - x over GF(7): nontrivial splits of degree 1 and 2 found within 20 trials), expected cost O(M(n) log q) per split.` |
+| 927 | `740cdec2` | `Rule` | `Lifting PF from GF(p) to Z by Hensel with quadratic lift` | `given D = f*g mod p with gcd(f,g) = 1 and s*f + t*g = 1, the lifted pair satisfies D = f_k*g_k mod p**(2**k) after k steps each costing O(M(n)) multiplications of size 2**k*log p bits; the numerator coefficients of the PF lift the same way.` |
+| 928 | `aa85df53` | `Rule` | `Hasse-Weil or char-p squarefree anomalies` | `if D' = 0 mod p the polynomial is a p-th power; use the p-th root and recurse; ignoring this makes Yun's method loop; diagnose by degree of gcd(D, D') equal to deg D.` |
+
+
+#### P07.C18 Multi-dimensional and parametric fallbacks  (leaves 929..933, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 929 | `2573e9d6` | `Rule` | `Multivariate PF by successive univariate PF with a linear change of variables` | `for N(x,y)/D(x,y) expand in x with coefficients rational in y, then in y; cost grows with the product of degrees, expression swell controlled by evaluating at random y and interpolating the y-dependence (Newton or Thiele) from deg_y + 1 samples.` |
+| 930 | `644cb09a` | `Rule` | `Leinartas decomposition for multivariate rational functions` | `write a rational function as a sum of terms whose denominators have algebraically independent factors (no common zeros, Nullstellensatz certificate by Groebner basis); gives a canonical multivariate partial fraction; Groebner cost can be doubly exponential in worst case but is mild for sparse denominators.` |
+| 931 | `b5b65474` | `Rule` | `Parametric PF with symbolic poles` | `when the poles are algebraic functions of a parameter, compute the expansion at sample parameter values numerically and track poles by continuation (predictor-corrector with step control on abs(D'(z))), detect pole collisions as zeros of the discriminant in the parameter.` |
+| 932 | `63635d2b` | `Rule` | `Homotopy continuation for denominators of multivariate systems` | `when the denominator zeros in two variables are required (poles of N/D(x,y)), solve D = 0 along a path with the Bezout-bound number of paths; used in analytic combinatorics (ACSV) to find critical points when exact resultants are too large.` |
+| 933 | `0e27b287` | `Rule` | `Resultant-based elimination for 2D PF` | `eliminating y from D(x,y) and its derivative gives the discriminant locus of x where poles collide; its degree is about 2*deg_x*deg_y, computed by evaluation and interpolation in O~(d**3) or by subresultant methods.` |
+
+
+#### P07.C19 Numerical stability of integration and special uses  (leaves 934..938, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 934 | `8fae1164` | `Rule` | `Integration of N/D without factoring D` | `compute integral by contour or by Gauss-Legendre when poles are far from the real interval (error ~ rho**-2n for Bernstein ellipse parameter rho set by the nearest pole); on intervals with a nearby pole use the double-exponential rule or split at the pole real part and map by a Moebius transformation.` |
+| 935 | `e0866671` | `Rule` | `Principal value integrals of rational functions` | `PV integral over R of N/D with simple poles on the real axis equals pi*i*sum of residues on the axis plus 2*pi*i*sum of residues in the upper half plane; numerically accurate when residues are found by Cauchy trapezoid on small circles that do not enclose the other poles.` |
+| 936 | `d9b586f1` | `Rule` | `Definite integrals of rational functions over R by residues` | `for deg D >= deg N + 2 and no real poles integral = 2*pi*i*sum of upper half plane residues; use argument principle counts to confirm the number of upper-plane poles before trusting numerically found poles near the real axis (imaginary part below 1e-8 requires multiprecision or exact squarefree test).` |
+| 937 | `a155c718` | `Rule` | `Stability of residues near the imaginary axis` | `for Laplace inversion a pole with real part within sqrt(eps) of zero is numerically unstable in sign classification; validate by interval enclosure, then treat as marginal (sustained oscillation) rather than as decaying or growing.` |
+| 938 | `28d2aa0e` | `Rule` | `Numerical Heaviside for matrices` | `residues of (zI - A)**-1 are spectral projectors P_k = prod_{j!=k}(A - lambda_j I)/(lambda_k - lambda_j), which lose accuracy for non-normal A; use the Riesz projector by contour integral P_k = (1/(2*pi*i)) integral (zI - A)**-1 dz with N-point trapezoid (error exponential in N) or the Schur-Parlett algorithm with block reordering.` |
+
+
+#### P07.C20 Fourier-Pade and rational Chebyshev tools  (leaves 939..943, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 939 | `3ec3c909` | `Rule` | `Fourier-Pade (Clenshaw-Lord) approximation` | `rational trigonometric analogues of Pade for periodic functions, same Toeplitz structure, converge geometrically where the Fourier series has algebraic convergence, used to resolve Gibbs oscillation and to find poles of periodic meromorphic data.` |
+| 940 | `3d239526` | `Rule` | `Chebyshev-Pade via Clenshaw-Lord` | `[L/M] with Chebyshev basis solving a Toeplitz-plus-Hankel system, O(M**2) with Levinson-type recursion; more uniform error than Taylor Pade and no bad behaviour near interval endpoints for functions analytic in an ellipse.` |
+| 941 | `ae741acd` | `Rule` | `CF (Caratheodory-Fejer) near-best rational approximation` | `singular values of a Hankel matrix of Chebyshev (or Laurent) coefficients give the error of the best rational approximant to within a factor that is often 1+1e-3, so the near-minimax PF poles are the poles of the CF approximant with cost O(n**3) for the SVD.` |
+| 942 | `3dcf4dfd` | `Rule` | `Remez algorithm for rational minimax` | `iterate over reference sets with linear solves for numerator and denominator coefficients, converges quadratically near the solution; fragile when the denominator vanishes near the interval (defect), AAA-Lawson is the more robust starter.` |
+| 943 | `305bac3f` | `Rule` | `Best rational approximation of exp and sign (Newman, Zolotarev, Cauchy-contour)` | `degree n rational approximations of abs(x) on [-1, 1] converge as exp(-pi*sqrt(n)) versus 1/n for polynomials; their pole structure (clustered geometrically toward the origin) is the model for PF representations of functions with a kink.` |
+
+
+#### P07.C21 Exponential-sum and sum-of-poles fits  (leaves 944..947, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 944 | `08238f47` | `Rule` | `Prony and matrix pencil for exponentials of f(t) = sum c_k*e**(s_k t)` | `form Hankel matrix of samples, its rank gives the number of terms, eigenvalues of the pencil give e**(s_k dt), then linear least squares for c_k; noise limits recoverable terms to those with abs(c_k) above about noise*kappa (kappa = 1e3 to 1e8 depending on separation); cost O(M**3) for SVD of M by M Hankel matrix.` |
+| 945 | `189798c9` | `Rule` | `Sum-of-exponentials for kernels (Beylkin-Monzon)` | `approximate a function by sum c_k*e**(-s_k t) with tolerance eps using a number of terms O(log(1/eps)*log(range)); the Laplace transform of the result is a partial fraction with simple real poles, an alternative to Mittag-Leffler series for completely monotone kernels.` |
+| 946 | `5afd8d1a` | `Rule` | `ESPRIT and subspace pole estimation` | `shift invariance of the signal subspace of the Hankel matrix gives poles without searching; requires about 2K+1 samples for K poles, covariance noise sets resolution of order 1/(SNR**(1/2)*N**1.5) in normalised frequency (Cramer-Rao scale).` |
+| 947 | `ee026870` | `Rule` | `Cadzow denoising of pole data` | `alternating projections between rank-K Hankel matrices (SVD truncation) and Hankel structure (anti-diagonal averaging) converge linearly to a structured low rank approximation; run 5 to 20 iterations before extracting poles from noisy data.` |
+
+
+#### P07.C22 Eigenvalue-based decomposition of linear recurrences  (leaves 948..950, 3 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 948 | `a838c0ee` | `Rule` | `Linear recurrence solution by matrix power` | `x_{n} from companion matrix power C**n computed by repeated squaring in O(d**3 log n) or Bostan-Mori in O(M(d) log n) with no eigenvalues; numerically stable when poles are inside the unit disc, unstable for poles outside beyond growth eps*rho**n.` |
+| 949 | `36f19ee2` | `Rule` | `Berlekamp-Massey for finding the recurrence from data` | `from 2d terms of a sequence over a field recover the minimal linear recurrence in O(d**2) (over Q with rational reconstruction or mod p), the characteristic polynomial then gives the PF denominator; floating point version is unstable and should be replaced by Hankel SVD.` |
+| 950 | `f1b93f52` | `Rule` | `Jordan-block sensitivity in repeated-pole systems` | `a pole of order m corresponds to a Jordan block with eigenvalue sensitivity eps**(1/m); the PF terms 1/(z - p)**j with j up to m are tested for presence by the rank of the Hankel matrix of Laurent coefficients, rank deficiency measured by the gap between singular values.` |
+
+
+#### P07.C23 Diagnostics and comparison  (leaves 951..956, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 951 | `39494a95` | `Rule` | `Two-method comparison for PF` | `compute residues by (a) cover-up with compensated Horner and (b) Cauchy trapezoid and require agreement to 1e-8 relative on all residues larger than 1e-6*max; disagreement identifies clusters; agreement of both with moments sum r_k z_k**p is the accepted certificate.` |
+| 952 | `9d4ad858` | `Rule` | `Failure case table for PF fallbacks: Aberth with multiple roots` | `linear convergence; Jenkins-Traub with degree above 100 -> deflation error; companion QR with unbalanced coefficients -> loss of 1e-6 relative; AAA with noise -> spurious poles of small residue; Talbot with poles right of contour -> blow-up; Stehfest in double precision -> 1e-5 floor; Cauchy trapezoid with small N and near pole -> aliasing floor (rho/d)**N.` |
+| 953 | `955e137c` | `Rule` | `Cost-order summary for PF fallbacks at degree n` | `Aberth O(n**2) per sweep and O(n**2 log) total, fast structured QR O(n**2), dense companion QR O(n**3), FMM evaluation O(n), contour trapezoid O(N*n) for N nodes, GKO Cauchy solve O(n**2), superfast Cauchy O(n log**2 n), Hermite reduction O(M(n) log n), Rothstein-Trager resultant O~(n**2).` |
+| 954 | `55b388e2` | `Rule` | `Selection table for clustered poles by multiplicity m and relative gap delta: m=1 and delta above 1e-2` | `Aberth plus cover-up; m=1 and delta between 1e-6 and 1e-2 -> multiprecision Aberth or contour residues; clusters of size 2 to 6 with delta below 1e-4 -> merge to a higher-order pole by Zeng; delta below 1e-10 -> exact squarefree reduction.` |
+| 955 | `83b54d51` | `Rule` | `Truncation error of PF by dominant poles` | `if only the K poles with abs(p_k) < R are retained, the error at z with abs(z) > R is bounded by sum of abs(r_k)/(abs(z) - abs(p_k)) over the dropped poles, controlled by a Cauchy bound; check by comparing with the contour value of f at abs(z) = 1.5*R.` |
+| 956 | `6c559f7a` | `Rule` | `Test-problem checks for PF software` | `Wilkinson product with roots 1..20, the 20-th roots of unity (residues r_k = w**k/20 exactly), clustered roots 1 + k*1e-3 for k=0..4, a degree 1000 Chebyshev denominator, and 1/(z**n - 1) with n = 2**10; report relative residual at 10 random points and the sum-check.` |
+
+
+#### P07.C24 Higher-level reformulations of PF  (leaves 957..962, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 957 | `8b41ab43` | `Rule` | `Resolvent form` | `replace N/D by c**T (zI - C)**-1 b with companion or controllable canonical C so that PF becomes an eigen-decomposition; conditioning of the eigenvector matrix (cond V) is the amplification, so use Schur form for non-normal systems.` |
+| 958 | `e9efa328` | `Rule` | `Hankel singular value test of pole count` | `number of poles of a stable rational function equals the rank of the Hankel operator of its impulse response, finite precision rank decided by singular value drop below 1e-10 times sigma_1; use to choose the degree before running AAA or Prony.` |
+| 959 | `05cce5a3` | `Rule` | `Structured low-rank (Loewner) test of degree` | `the rank of the Loewner matrix of M samples is the McMillan degree for M above 2*degree, with singular value drop of 8 to 14 orders of magnitude for exact data; replaces the guess of denominator degree needed by Pade and Thiele.` |
+| 960 | `2bb312c5` | `Rule` | `Series reversion for roots of near-unit-circle denominators` | `if D(z) = z**n - epsilon*h(z) with small epsilon, roots are z_k = w**k*(epsilon*h)**(1/n)-expansion by Lagrange inversion; first order correction accurate to epsilon**2 and exposes the pole splitting pattern without any iteration.` |
+| 961 | `cf32395c` | `Rule` | `Perturbation expansion of PF residues` | `for D_eps = D + eps*E, r_k(eps) = r_k + eps*(r_k*E'(z_k) - N'(z_k)*E(z_k)/D'(z_k))/D'(z_k)+..., providing first-order sensitivity to coefficient errors, usable as a condition estimate for each residue at cost O(n) per pole.` |
+| 962 | `0749974a` | `Rule` | `Fast and structured summation of residues with the transposition principle: the map r` | `numerator coefficients is the transpose of multipoint evaluation, so it inherits O(M(n) log n) cost and its algorithm is obtained by transposing the evaluation circuit (Bostan-Lecerf-Schost); numerically it is stable for the same node sets as evaluation.` |
+
+
+#### P07.C25 Additional high-performance variants and thresholds  (leaves 963..981, 19 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 963 | `aa2932d8` | `Rule` | `Ehrlich-Aberth with Gauss-Seidel update` | `using the freshly updated z_j in the pole sum for j<k speeds convergence by a factor about 1.2 to 1.5 in sweeps with the same per-sweep cost, with cubic order retained (MPSolve default); parallel Jacobi form is preferred on GPUs.` |
+| 964 | `19b3a786` | `Rule` | `Aberth on GPU or SIMD` | `the O(n**2) pole sum is a dense reduction, vectorisable with throughput near peak flops; for n = 10**4 one sweep is 1e8 complex operations, about 10 ms on a GPU; switch to FMM summation when n exceeds ~5e4.` |
+| 965 | `c8206f0b` | `Rule` | `Root-neighbourhood Newton polish in extended precision` | `after double-precision roots, one Newton step in double-double on the original D recovers root accuracy to 1e-30 for simple roots with condition below 1e14 (quadratic convergence from 1e-16 error gives 1e-32).` |
+| 966 | `7f4b2253` | `Rule` | `Eigenvalue refinement by inverse iteration for the companion form` | `when the QR roots have error above target, an inverse-iteration or Rayleigh quotient step on the companion matrix with extended precision residual corrects eigenvalues with cubic convergence for normal-ish cases.` |
+| 967 | `7b254418` | `Rule` | `Bini-Fiorentino Newton-Aberth with Gershgorin discs and cluster compression` | `roots with overlapping discs are flagged as clusters and solved at higher precision only for those, so total cost follows the sum over clusters of (cluster size)*precision cost, not n*max precision.` |
+| 968 | `26514106` | `Rule` | `Sasaki-Terui and Sylvester-based tests for multiple roots` | `nonzero entries of the subresultant sequence of (D, D') of index below m-1 indicate gcd of degree m-1; numerical use requires scaled subresultants and singular value gaps, exact use over Q is trivial and cheap (subresultant PRS).` |
+| 969 | `2d372019` | `Rule` | `Gao and Zeng-type approximate factorisation of D` | `for a nearby polynomial with a repeated or clustered root structure find the nearest polynomial with that structure by Gauss-Newton on (u_j, m_j) pairs, residual sqrt(sum of squares) reported as the backward error and used to accept the clustering when below the data uncertainty.` |
+| 970 | `13dddddf` | `Rule` | `Structured pseudozeros` | `pseudozero set of D with coefficient perturbation tolerance delta is the set {z : abs(D(z)) <= delta*sum abs(a_j z**j)}; clusters are merged when pseudozero sets overlap, diagnosing which poles are numerically indistinguishable and so should be merged in the PF.` |
+| 971 | `103c1e2f` | `Rule` | `Choosing between PF and direct evaluation` | `evaluation of N/D at a point costs 2n flops, PF evaluation costs 4n; PF pays off only for the repeated operations of inversion, integration and many time points (above about 10 evaluations per pole), so use direct rational evaluation for single-shot values.` |
+| 972 | `dca2f109` | `Rule` | `Rational reconstruction from a power series in floating point (Pade with error-controlled degree)` | `choose [L/M] by increasing M until the next-order error indicator abs(c_{L+M+1} - predicted) is below tol, using the Toeplitz condition and Froissart cleanup; cost O(M**3) with SVD.` |
+| 973 | `27e04aae` | `Rule` | `Hermite-Pade and simultaneous PF` | `approximate several functions with the same denominator (type I/II Hermite-Pade) so that algebraic or log-containing integrals reduce to PF in the common denominator; construction by block Toeplitz linear system, cost O(M**3) with structure O(M**2).` |
+| 974 | `bc373a89` | `Rule` | `Parallel reductions and tree-form evaluation of the PF sum` | `sum r_k/(z - p_k) added pairwise has error O(log n * eps * sum abs terms) versus O(n*eps) sequentially, and adding in order of increasing magnitude further reduces it; compensated summation (Neumaier) brings it to eps*abs(sum) plus a tiny term.` |
+| 975 | `a58bce02` | `Rule` | `Large-degree numerators by product trees` | `expand N = sum r_k*prod_{j!=k}(z - p_j) by the subproduct tree and the fast sum of fractions in O(M(n) log n), 1e5 poles in seconds with FFT multiplication, error in coefficients grows like the polynomial coefficient growth (use complex FFT in double with scaling to avoid 1e16 dynamic range) .` |
+| 976 | `e0c19f74` | `Rule` | `Inverse Laplace of delay or non-rational factors` | `if F(s) = e**(-s T)*N/D the PF applies to the rational factor and the inverse is the delayed sum, step pieces handled for t above T only; for exponential-polynomial numerators mixing e**(-sT) in the denominator use the Talbot contour with the whole F.` |
+| 977 | `e25c3af7` | `Rule` | `Residue check by argument principle at pole discs` | `for each pole disc the integral of f over its boundary divided by 2*pi*i equals the residue and the integral of f*(z - p) the first-order moment; agreement with N/D' to 1e-10 certifies the pole location to the same relative accuracy in the disc radius.` |
+| 978 | `a97c94f9` | `Rule` | `Rational Gauss and Szego-type quadrature when the partial fraction is the integrand` | `for integrals of sum r_k/(z - p_k) against a weight use quadrature exact for rational functions with prescribed poles (rational Gauss), with nodes from eigenvalues of a rational Lanczos matrix; error zero for all functions in the span of 2n basis functions.` |
+| 979 | `0f28d849` | `Rule` | `Diagnostic of ill-posed PF on numerically given data` | `if the nearest polynomial of degree n-1 to D has coefficient perturbation below the data accuracy then the true degree is lower; compute the singular values of the Sylvester matrix of (N, D) to decide whether N and D share a numerical common factor before decomposing.` |
+| 980 | `50425c93` | `Rule` | `Sparse Cauchy solves by iterative refinement` | `the Cauchy system with preconditioner from a Fourier-based circulant approximation (displacement structure preconditioning) converges in O(log(1/tol)) PCG steps when the poles form quasi-uniform sets, each step O(n log n) by FFT.` |
+| 981 | `9815df74` | `Rule` | `Continuation in the pole set for homotopy PF` | `deform denominators D_t = (1-t)*D_0 + t*D with D_0 = z**n - 1 (known PF), track residues by solving the ODE dr/dt from implicit differentiation, step size controlled by the pole separation; failure when poles cross (detected by a vanishing Jacobian determinant).` |
 
 
 # 17. REGENERATION
