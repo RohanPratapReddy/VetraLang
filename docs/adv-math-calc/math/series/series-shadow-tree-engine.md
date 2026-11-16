@@ -6,6 +6,7 @@
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by parsing `series.md` with the helper parser used for the sibling engines (section 19); *target* numbers are design budgets to be asserted by the benchmark plan (section 18.4), **not measurements**. Numeric values in the worked examples (section 17) were checked in pure Python (exact rational arithmetic for coefficients, `decimal` for the asymptotic example, direct summation for tails); nothing in this specification was compiled or run.
 - **NOTE**: The classification columns of section 5.4 (`tay`, `named`, `rconv`, ...) are a **heuristic text classification** of catalog entries, not a semantic proof (same status as the `class` columns of the GST, IST and LST). Soundness never rests on them: every result is stamped (section 8.4), and no convergence claim is ever derived from a class label.
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 1511 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `27aad09c1836...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -1465,7 +1466,7 @@ Second text: `"sum n!*x**n"`: the `conv` row (radius 0). Z4 ratio: `|a_(n+1)/a_n
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `series.md`, 1525 lines, SHA-256 `5a89d5bf1345f58454202849385913daa8b9b87ff74dabfa963c19ec793b3530` (equal to the container's coverage proof, recomputed) |
+| Catalog source | `series.md`, 1525 lines, SHA-256 `27aad09c1836c56451291517061a54e5f41768da0d24f1c7f3f5fadb3a0ff122` (equal to the container's coverage proof, recomputed) |
 | Container | `series-tree-container.md`, SHA-256 `61c6b3423e1e4b891c4c418864881968f274bba74b6d6270bf65c2636e8812ba` |
 | Catalog leaves | 1327 (969 rows + 358 rules), 23 chapters in 13 parts |
 | Rule classes (section 5.4) | rcore 18, rconv 52, ralg 16, rhyp 17, rfour 66, rlaur 21, rdir 19, rasym 21, rsumm 32, rmat 38, rstoch 58 (sum 358) |

@@ -7,6 +7,7 @@
 - **NOTE**: The classification columns of section 5.4 (`rconv`, `lrs`, `clrs`, ...) are a **heuristic text classification** of catalog entries (by chapter, group and keyword), not a semantic proof (same status as the `class` columns of the GST, IST, LST and SST). Soundness never rests on them: every result is stamped (section 8.4), and no limit, closed form or period is ever derived from a class label.
 - **NOTE**: **Reconciliation with the SST.** The SST ([`series-shadow-tree-engine.md`](../series/series-shadow-tree-engine.md) 10.5, open item 5) defined `SeqLimitRequest`, `SeqLimitReply` and `SeqInfoRequest` as *PENDING CONVENTION* until this engine exists. This document adopts those three layouts **unchanged** as the canonical sequences-engine hand-off (section 10.4, `view = 1`), adds the missing `SeqInfoReply`, and defines the native `SeqRequest` / `SeqReply` superset. The SST's rung Y9 (acceleration) and its `PartialSums` / `Generating` requests are served here (10.4); the SST keeps series, regions and summability.
 
+- **NOTE**: The catalog gained the part FALLBACK AND APPROXIMATION METHODS after the computed counts and the catalog SHA of the first version of this specification were produced; the catalog now has 1444 leaves, and the counts in this specification refer to the catalog before that part (refreshed SHA-256 `f96b9837dce1...`).
 ---
 
 # 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
@@ -1596,7 +1597,7 @@ Second text: `"T(n) = 2*T(n/2) + n, T(1) = 1"`: flat lines `div/2 N C2` -> `Xh2`
 
 | Item | Value |
 | :--- | :--- |
-| Catalog source | `sequences.md`, 1435 lines, SHA-256 `d6290942e6b84a352d566d47feeb2b7d4cbd87abb90452bca03300063382af38` (equal to the container's coverage proof, recomputed) |
+| Catalog source | `sequences.md`, 1435 lines, SHA-256 `f96b9837dce1e703e2265933eec403fcd5054016e88730ca6fae5db53473b5e3` (equal to the container's coverage proof, recomputed) |
 | Container | `sequence-tree-container.md`, SHA-256 `c08d5a7e502ff31bbecd510f9c60c84845266fbb01584e591845b400e61490f7` |
 | Catalog leaves | 1255 (773 rows + 482 rules), 30 chapters in 16 parts, 49 groups |
 | Rule classes (section 5.4) | rconv 82, rdef 30, rrec 45, rdc 21, rfix 40, racc 39, rdif 26, rasy 25, rfun 45, rsto 53, rq 22, rml 54 (sum 482) |

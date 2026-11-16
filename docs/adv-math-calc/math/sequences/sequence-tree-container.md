@@ -1,7 +1,7 @@
 # SEQUENCE TREE CONTAINER — `SequenceTree` (`$std::tree::sequence`) : A FROZEN, ASYNC-ACCESSIBLE SEQUENCE, RECURRENCE & CONVERGENCE TREE OVER `sequences.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::sequence` of the **`std-graph-tree`** package (`$default` scope), complementing `$std::tree::z_transform` and `$std::tree::partial_fraction`.
-- **NOTE**: Its leaves are **exactly the 1255 entries** of [`sequences.md`](./sequences.md) (773 table rows + 482 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1444 entries** of [`sequences.md`](./sequences.md) (783 table rows + 661 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a sequence, series, recurrence, orthogonal family, or stochastic
 
 ```mermaid
 flowchart LR
-    CAT["sequences.md<br/>(1255 entries)"] --> BLD["SequenceTreeBuilder"] --> VSEQ[".vseq (mmap, CRC32C)"] --> TREE["SequenceTree"] --> EMIT["SequenceEmitter / RecurrenceSolver"]
+    CAT["sequences.md<br/>(1444 entries)"] --> BLD["SequenceTreeBuilder"] --> VSEQ[".vseq (mmap, CRC32C)"] --> TREE["SequenceTree"] --> EMIT["SequenceEmitter / RecurrenceSolver"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **16 Parts**, **30 Chapters**, **49 Groups**, **1255 Leaves** (482 rules + 773 rows), **96 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **20574 B (~20.1 KiB)**; Cold (Tier 4) = 16N: 20080 B.
+- 4 levels below root: **16 Parts**, **42 Chapters**, **63 Groups**, **1444 Leaves** (661 rules + 783 rows), **122 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **23856 B (~23.3 KiB)**; Cold (Tier 4) = 16N: 23104 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -114,20 +114,32 @@ $export: {
 | **P15** | **Q-SEQUENCES AND Q-ANALOGUES** | 1122 | 1177 | 55 |
 | P15.C01 | q-Sequence Definitions | 1122 | 1144 | 22 |
 | P15.C02 | q-Sequence Identities Table | 1144 | 1177 | 33 |
-| **P16** | **SEQUENCES IN MACHINE LEARNING AND OPTIMIZATION** | 1177 | 1255 | 78 |
+| **P16** | **SEQUENCES IN MACHINE LEARNING AND OPTIMIZATION** | 1177 | 1444 | 267 |
 | P16.C01 | Machine-Learning Sequence Rules | 1177 | 1231 | 54 |
-| P16.C02 | Machine-Learning Sequences Table | 1231 | 1255 | 24 |
+| P16.C02 | Machine-Learning Sequences Table | 1231 | 1256 | 25 |
+| P16.C03 | Sequence Fallback Diagnosis and Method Selection | 1256 | 1266 | 10 |
+| P16.C04 | Recurrence and Formula Guessing From Terms | 1266 | 1285 | 19 |
+| P16.C05 | Limit Extrapolation by Convergence Class | 1285 | 1319 | 34 |
+| P16.C06 | Rate and Order of Convergence of Iterative Sequences | 1319 | 1325 | 6 |
+| P16.C07 | Error Propagation in Recursions and Stability | 1325 | 1341 | 16 |
+| P16.C08 | Integer Relation and Constant Identification | 1341 | 1349 | 8 |
+| P16.C09 | Automatic Sequences and Finite-Automaton Detection | 1349 | 1359 | 10 |
+| P16.C10 | Pseudorandom and Chaotic Sequence Diagnostics | 1359 | 1384 | 25 |
+| P16.C11 | Statistical and Pseudorandom Diagnostics Counterexamples and Failure Modes | 1384 | 1397 | 13 |
+| P16.C12 | Asymptotics of Recurrences and Perron-Type Fallbacks | 1397 | 1413 | 16 |
+| P16.C13 | Monte Carlo and Stochastic Sequence Diagnostics | 1413 | 1426 | 13 |
+| P16.C14 | Growth-Law Probes and Special Asymptotic Fallbacks for Sequences | 1426 | 1444 | 18 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `sequences.md`, 1436 lines, SHA-256 `d6290942e6b84a352d566d47feeb2b7d4cbd87abb90452bca03300063382af38` |
-| Table rows parsed | 773 |
-| Rule lines parsed | 482 |
-| **Leaves emitted below** | **1255** |
-| Source pipe-lines accounted for | 832 = 773 rows + 27 group rows + 16 header rows + 16 separator rows |
+| Source file | `sequences.md`, 1657 lines, SHA-256 `f96b9837dce1e703e2265933eec403fcd5054016e88730ca6fae5db53473b5e3` |
+| Table rows parsed | 783 |
+| Rule lines parsed | 661 |
+| **Leaves emitted below** | **1444** |
+| Source pipe-lines accounted for | 846 = 783 rows + 661 rule rows + 17 header rows + 17 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1255 of 1255 |
+| Entries present in the output | 1444 of 1444 |
 
 ## 16.2 Reading the catalog
 
@@ -1572,7 +1584,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1176 | `18313917` | `Row` | `q-Lucas theorem at roots of unity` | `for omega a primitive d-th root of unity, [n, k]_omega = C(floor(n/d), floor(k/d))*[n mod d, k mod d]_omega` |
 
 
-### Part P16 — SEQUENCES IN MACHINE LEARNING AND OPTIMIZATION  (leaves 1177..1254)
+### Part P16 — SEQUENCES IN MACHINE LEARNING AND OPTIMIZATION  (leaves 1177..1443)
 
 
 #### P16.C01 Machine-Learning Sequence Rules  (leaves 1177..1230, 54 leaves)
@@ -1636,7 +1648,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1230 | `783775db` | `Rule` | `Training Sequence Metrics` | `perplexity = exp(mean negative log-likelihood); bits per character = ln-loss/ln 2; both are monotone transforms of the cross-entropy sequence` |
 
 
-#### P16.C02 Machine-Learning Sequences Table  (leaves 1231..1254, 24 leaves)
+#### P16.C02 Machine-Learning Sequences Table  (leaves 1231..1255, 25 leaves)
 
 | ord | key | kind | expression | value / limit / bound |
 |---:|:---|:---|:---|:---|
@@ -1665,6 +1677,281 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1252 | `97bf6915` | `Row` | `Xavier / He initialisation variances` | `Var(W) = 2/(n_in + n_out) (Glorot, tanh/linear), 2/n_in (He, ReLU); keeps Var(a_(l+1)) = Var(a_l) to first order` |
 | 1253 | `b851f1c3` | `Row` | `Chinchilla scaling law` | `L(N, D) = E + A/N**alpha + B/D**beta with fitted alpha ~ 0.34, beta ~ 0.28, E ~ 1.69 (Hoffmann et al.); compute-optimal N and D scale roughly equally with compute` |
 | 1254 | `b5089780` | `Row` | `Label smoothing / softmax temperature sequences` | `softmax(z/T) entropy increases monotonically in T from 0 (T -> 0) to ln n (T -> inf)` |
+| | | | **Rules** | |
+| 1255 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `SEQUENCES ====` |
+
+
+#### P16.C03 Sequence Fallback Diagnosis and Method Selection  (leaves 1256..1265, 10 leaves)
+
+| ord | key | kind | expression | method and decision rule |
+|---:|:---|:---|:---|:---|
+| | | | **Decide which fallback applies** | |
+| 1256 | `e473eb79` | `Row` | `Exact terms (integers or rationals), no known rule` | `try in order: constant-recursive guess by Berlekamp-Massey, P-recursive guess by Hankel/Beckermann-Labahn, algebraic or D-finite guess, automatic-sequence kernel test, OEIS-style lookup of differences and transforms, integer relation among the limit constants` |
+| 1257 | `ea0f8848` | `Row` | `Floating terms of a convergent sequence` | `classify convergence by the ratio probe, then extrapolate with the transformation of that class (below), then identify the limit by PSLQ/LLL` |
+| 1258 | `645273d7` | `Row` | `Terms of a divergent sequence` | `fit growth law n**g*c**n (ratio method), exp-polylog growth by log-log fits, or Borel/Pade on the generating function (see series catalog)` |
+| 1259 | `ad1f21b1` | `Row` | `Chaotic, pseudorandom or noisy sequence` | `Lyapunov exponent, correlation dimension, spectral test, statistical test batteries (Statistical and Pseudorandom Diagnostics chapter)` |
+| | | | **Convergence-class probe on d_n = s_(n+1) - s_n** | |
+| 1260 | `3199df99` | `Row` | `ratio d_n/d_(n-1) -> q, abs(q) < 1` | `linear: Aitken/Steffensen/Wynn epsilon; checked Steffensen on x = cos(x) from x0 = 1: one Aitken pass lands on 0.7390851332151607 to double precision (the fixed-point is a linear contraction)` |
+| 1261 | `ec375023` | `Row` | `ratio -> 1 with n*(1 - ratio) -> p + 1` | `logarithmic with s_n - S ~ c*n**-p: Richardson in 1/n (checked below), Levin u, Wynn rho` |
+| 1262 | `b13509b5` | `Row` | `ratio -> -q` | `alternating: Levin t, Euler/Cohen-Villegas-Zagier, epsilon` |
+| 1263 | `54fdc67a` | `Row` | `ratio erratic` | `several modes or noise: Levin u/v with a long window, Pade/Prony fit of modes, or the mode-fitting by Hankel SVD` |
+| 1264 | `9b30e73b` | `Row` | `Exponent probe p ~ log2((s_n - s_(n/2))/(s_(2n) - s_n))` | `measured 0.4996, 0.9995, 1.9992 for p = 0.5, 1, 2 (series sum k**(-1-p)) at n = 2000; the estimate feeds the exponent list of generalised Richardson` |
+| 1265 | `a927f563` | `Row` | `Rate (order) probe for iterations` | `e_n = abs(x_n - x*): estimate order q = ln(e_(n+1)/e_n)/ln(e_n/e_(n-1)); measured q = 2.00 for Newton on x**2 = 2 within three steps; for unknown x* use d_n = abs(x_(n+1) - x_n) instead` |
+
+
+#### P16.C04 Recurrence and Formula Guessing From Terms  (leaves 1266..1284, 19 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1266 | `9880e9cb` | `Rule` | `Berlekamp-Massey Algorithm (fallback)` | `from 2L terms of a linear recurrence of order L over a field it returns the shortest recurrence by iterated discrepancy updates; cost O(N**2) field operations for N terms, O(M(N)*log N) with half-gcd; checked over the rationals: terms 1, 2, 5, 13, ... of a(n) = 3a(n-1) - a(n-2) + 2a(n-3) recovered L = 3 with connection polynomial 1 - 3x + x**2 - 2x**3 from 7 terms` |
+| 1267 | `33c9240b` | `Rule` | `Berlekamp-Massey Termination Rule` | `accept order L only when the discrepancy is 0 for the last N - 2L terms with N - 2L >= 5 spare confirmations; with exactly 2L terms the result is always a recurrence (no verification); failure mode: the sequence has a larger true order than N/2, then BM returns spurious L ~ N/2` |
+| 1268 | `ff598e10` | `Rule` | `Berlekamp-Massey Over Finite Fields and Modular Reconstruction` | `run mod several primes p and reconstruct rational coefficients by CRT plus rational reconstruction (Wang); avoids coefficient swell; cost O(N**2) mod p per prime; use p of 31 to 63 bits and 2 extra primes as check` |
+| 1269 | `a78ac266` | `Rule` | `Linear Complexity Profile Diagnostic` | `BM's L_n versus n should follow n/2 for random sequences with fluctuation O(1); a profile with L_n stuck below n/2 indicates structure (an LFSR of that order); used as pseudo-random test (see statistical chapter)` |
+| 1270 | `ed581a88` | `Rule` | `Hankel Determinant Order Detection` | `the rank of the Hankel matrix H = (a_(i+j)) equals the order of a linear recurrence; numerical rank by SVD with threshold 1e-10 times largest singular value; for exact data use fraction-free determinant or modular rank; a sharp gap in singular values locates the order` |
+| 1271 | `62c8dcd9` | `Rule` | `Pade Approximant Guessing of Rational Generating Functions` | `the diagonal Pade [L/L] of sum a_n x**n with a rank-L Hankel matrix gives P/Q exactly; a_n = (coefficient of 1/Q) satisfy the recurrence from Q; cost O(L**2) with Levinson-type recursions; checked numerically in exact fractions for Fibonacci with L = 2` |
+| 1272 | `a7cccd03` | `Rule` | `Prony and Matrix Pencil Method` | `fit a_n = sum_ c_j*z_j**n from 2K values: the z_j are roots of the Prony polynomial or eigenvalues of the shifted Hankel pencil; cost O(K**3); condition number grows when roots cluster; with noise use Hankel SVD truncation (ESPRIT, matrix pencil) which achieves near Cramer-Rao accuracy` |
+| 1273 | `6908dbaa` | `Rule` | `Holonomic Guessing of P-Recursive Sequences` | `find polynomials p_0..p_r of degree at most d with sum_ p_j(n)*a_(n+j) = 0 by solving a linear system of size (r+1)(d+1) with at least (r+1)(d+1) + margin equations; cost O(((r+1)(d+1))**omega); recovers Catalan numbers (order 1, degree 1) and Apery numbers (order 2, degree 3) as classical tests` |
+| 1274 | `6590337e` | `Rule` | `Guessing by Modular Linear Algebra and Hankel Lattice (Kauers Guess Package Style)` | `solve over F_p, lift by CRT, verify with extra terms; for order r and degree d needs N > (r+1)(d+2) terms; failures: sequences needing high degree (d > 20) or non-holonomic like partition numbers or the primes` |
+| 1275 | `8ab7b71b` | `Rule` | `Beckermann-Labahn Fraction-Free Order Basis` | `computes simultaneous Hermite-Pade and matrix Pade approximants in O(m**omega*M(n)*log n)-type cost without division; yields all recurrences of bounded order and degree as a basis; used to guess systems of P-recurrences and coupled sequences` |
+| 1276 | `ebbb025f` | `Rule` | `Hermite-Pade Guessing of Algebraic Generating Functions` | `find P_j(x) with sum_ P_j(x)*F(x)**j = O(x**N), degree d in x and k in F; needs N > (k+1)(d+1) terms; algebraic gf of Catalan numbers (x*C**2 - C + 1 = 0) recovered from 8 terms` |
+| 1277 | `d2cb538e` | `Rule` | `Guessing Differential Equations for Generating Functions` | `find sum_ q_j(x)*F**(j)(x) = 0 with polynomial q_j; equivalent to P-recursive guess via the transform x**k*d/dx <-> n; use whichever side has smaller degree` |
+| 1278 | `bba34a69` | `Rule` | `Guessing Algebraic Differential Equations (Non-Holonomic)` | `for partition-type series use nonlinear ADEs F'**2 etc. only with specific templates (Klazar style); largest unknown; no general guarantee` |
+| 1279 | `c61c877b` | `Rule` | `Guessing Quasi-Polynomial and Rational Sequences by Finite Differences` | `the difference table of a polynomial sequence of degree d has constant d-th difference; quasi-polynomials (periodic coefficients) produce repeated pattern in differences of lag m; cost one table and O(N**2) with N terms` |
+| 1280 | `2bc80c3e` | `Rule` | `Rational Generating Function from Transfer Matrix Guess` | `assume a_n = u*M**n*v, with M an r x r unknown; the Hankel SVD gives a realisation (Ho-Kalman, balanced truncation of the Hankel matrix) with exact minimal order for noise-free data` |
+| 1281 | `c8206bca` | `Rule` | `Symbolic Regression Alternatives for Closed Forms` | `fit a_n = P(n)*c**n + ... exponential-polynomial by BM roots and the Vandermonde solve for coefficient polynomials; leads to closed form without symbolic solvers; check by two extra terms` |
+| 1282 | `0067a394` | `Rule` | `Combinatorial Species and Transfer-Method Guess` | `if terms count words avoiding patterns, the sequence is C-finite (finite automaton transfer matrix); detect by BM and by minimal DFA construction from small cases` |
+| 1283 | `53f567d2` | `Rule` | `Inverse Symbolic Identification of Terms (OEIS-Style Lookup)` | `canonical keys are the sequence, its differences, partial sums, binomial transform and Euler transform; hash the first 10 to 15 terms with offset normalisation; a unique hit at length 12 is strong evidence, collisions at length 6 are common` |
+| 1284 | `259bc457` | `Rule` | `Binomial and Euler Transforms as Normal Forms` | `b_n = sum_k C(n,k) a_k, Euler transform from the product prod (1 - x**k)**(-a_k); removing them often turns a guess target into a C-finite or algebraic one; each transform costs O(N**2)` |
+
+
+#### P16.C05 Limit Extrapolation by Convergence Class  (leaves 1285..1318, 34 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1285 | `fd01f372` | `Rule` | `Aitken Delta-Squared on Sequences` | `A_n = s_n - (delta s_n)**2/delta2 s_n; exact for s_n = S + c*q**n; error ratio of A_n to s_n tends to 0 for linear convergence q != 1 and tends to 1 for logarithmic convergence (no gain); checked on fixed-point iterations` |
+| 1286 | `9d0d66f3` | `Rule` | `Steffensen Iteration` | `x_(n+1) = x_n - (g(x_n) - x_n)**2/(g(g(x_n)) - 2*g(x_n) + x_n) turns a linearly convergent fixed-point map into a quadratically convergent iteration with two evaluations of g per step; fails when g'(x*) = 1 (logarithmic) and when the second difference vanishes; checked: cos fixed point 0.7390851332151607 in 4 steps` |
+| 1287 | `57a2839d` | `Rule` | `Wynn Epsilon Algorithm for Sequences` | `eps_(k+1)^(n) = eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); even columns equal Shanks transforms e_k(s_n); exact for sums of k geometric modes; cost O(k**2); checked on ln2 partial sums: eps_10 from 13 terms error 4.4e-9 versus raw 3.7e-2` |
+| 1288 | `00cb3fd9` | `Rule` | `Epsilon on Oscillating Sequences` | `for s_n = S + sum c_j*q_j**n with complex-conjugate q_j (oscillation) the epsilon algorithm with k = 2 modes is exact; use even columns only; breakdown near equal consecutive entries (apply singular rule)` |
+| 1289 | `48f4da60` | `Rule` | `Brezinski Theta Algorithm for Sequences` | `theta_(2k+1)^(n) = theta_(2k-1)^(n+1) + 1/delta theta_(2k)^(n), theta_(2k+2)^(n) = theta_(2k)^(n+1) + delta theta_(2k)^(n+1)*delta theta_(2k+1)^(n+1)/delta2 theta_(2k+1)^(n); accelerates some logarithmic sequences where epsilon fails` |
+| 1290 | `8a9a64aa` | `Rule` | `Wynn Rho Algorithm for Sequences` | `rho_(k+1)^(n) = rho_(k-1)^(n+1) + (n + k + 1)/(rho_k^(n+1) - rho_k^(n)); exact for sequences with rational tail in n; accelerates logarithmic convergence s_n ~ S + c/n**p; cost O(k**2)` |
+| 1291 | `75787b9b` | `Rule` | `Richardson Extrapolation on Sequences` | `with nodes N, 2N, 4N, ... T_k = (2**k*T_(k-1)(2N) - T_(k-1)(N))/(2**k - 1) removes powers of 1/N one at a time; checked: partial sums of 1/k**2 at N = 10, 20, ..., 160 give error 3.2e-10 after 4 columns versus 9.5e-2 raw` |
+| 1292 | `2d82fe83` | `Rule` | `Richardson with Geometric Node Ratio Choice` | `doubling nodes (ratio 2) make weights bounded (sum abs weights < 3) and stable; ratio close to 1 (n, n+1, n+2) makes weights grow like n**k and amplifies noise by 10**k; always use geometric node growth unless data comes in sequence` |
+| 1293 | `c02c44c8` | `Rule` | `Generalised Richardson (Bulirsch-Stoer) for Mixed Powers` | `error model sum c_j*h**(p_j) with arbitrary exponents p_j: Neville recursion T_(j,k) = (h_j**(p_k)*T_(j+1,k-1) - h_(j+k)**(p_k)*T_(j,k-1))/(...) (Stoer-Bulirsch); exponent list from probe or from theory (Euler-Maclaurin with endpoint singularity)` |
+| 1294 | `d160d275` | `Rule` | `Levin u, t, v Transformations for Sequences` | `L_k^(n) with remainder estimate omega_n = (n+beta)*delta s_(n-1) (u), delta s_(n-1) (t), delta s_(n-1)*delta s_n/(delta s_(n-1) - delta s_n) (v); u for logarithmic, t for alternating, v for mixed; checked: Levin u on ln2 N=10 error 2.3e-13; on zeta(2) N=12 error 1.6e-10; cost O(k) per entry` |
+| 1295 | `b47586a7` | `Rule` | `Weniger Transformations for Sequences` | `delta (Levin u with Pochhammer weights) and variants for factorially divergent input (Weniger 1989 Computer Physics Reports); accelerates the partial sums of Stieltjes-type divergent series; cost O(k) per entry` |
+| 1296 | `48e8a14a` | `Rule` | `Sidi W and mW Algorithm for Sequences` | `recursion in two arrays with cost O(k**2) per row and no binomial weights, stable; mW for sequences with slowly growing node sets n_l = 2**l or Gauss points; use when abs(delta s_n) has different magnitude scales` |
+| 1297 | `a2941cb1` | `Rule` | `Brezinski-Redivo-Zaglia E-Algorithm for Sequences` | `general linear extrapolation with auxiliary sequences g_j(n); contains Richardson, Shanks, Levin, Overholt, Germain-Bronne; solves the (k+1)-dimensional system by O(k**2) recursion per entry; use when the error model is known but not covered by one named method` |
+| 1298 | `79f7a662` | `Rule` | `Overholt and Germain-Bronne Methods: sequences whose error ratio is asymptotically known (rho_n` | `rho) are accelerated with T_n = (s_(n+1) - rho_n*s_n)/(1 - rho_n); cost O(1); gain depends on how fast rho_n converges` |
+| 1299 | `3c6fa473` | `Rule` | `Iterated Methods and Nested Transformations` | `apply Aitken repeatedly (A**k) for linear, Levin after Aitken for combined classes; each layer removes one error mode but doubles noise amplification` |
+| 1300 | `2bb725f3` | `Rule` | `Chebyshev Extrapolation Through Noise` | `with noisy s_n choose the extrapolation order k by the plateau of column differences; stop when two consecutive columns increase in difference by factor above 2` |
+| 1301 | `211a51a2` | `Rule` | `Stability and Noise Floor of Extrapolation` | `error amplification of column k equals sum abs weights; Levin t on alternating data ~ 1; Levin u on positive data ~ 2**k (digits lost 0.3*k); Richardson ratio 2: below 3; epsilon odd columns: unbounded; reported digits cannot exceed data digits minus log10 amplification` |
+| 1302 | `2d815e37` | `Rule` | `Convergence Acceleration by Cohen-Villegas-Zagier on Alternating Sequences` | `for s_n partial sums of sum (-1)**k a_k with a_k a Hausdorff moment sequence the n-term algorithm gives error below 2*(3+sqrt(8))**-n = 2*5.828**-n times a_0; checked: n = 10 error 3.4e-10 on ln2` |
+| 1303 | `0f723961` | `Rule` | `Euler Transform of Alternating Sequence Sums` | `replace the alternating sum by sum delta**n a_0/2**(n+1); convergent for completely monotone a_k; effective rate about 1/2 per difference; (unchecked) combine with van Wijngaarden averaging to remove log tails` |
+| 1304 | `00914a3f` | `Rule` | `Limit by Trapezoid Rule Analogy for Sums` | `for s_N = sum_(k<=N) f(k) use the Euler-Maclaurin expansion to extract s_infinity - s_N ~ sum of Bernoulli terms at N; error order f**(2m) at N; replaces extrapolation if f analytic` |
+| 1305 | `111dd3f4` | `Rule` | `Padé Extrapolation of Sequences in a Parameter` | `a sequence s(h) with analytic dependence on h = 1/n is extrapolated to h = 0 by rational interpolation (Bulirsch-Stoer rational extrapolation, rho-form of Thiele) beating polynomial Richardson when s has poles near h = 0` |
+| 1306 | `8cca20bf` | `Rule` | `Bulirsch-Stoer Rational Extrapolation` | `Neville-type recursion with the rational (Stoer-Bulirsch) update in h**2 on the step sequence 2, 4, 6, 8, 12, ...; cost like polynomial Richardson; wins when the sequence has poles in h near 0 (textbook statement, recursion not rechecked here)` |
+| 1307 | `6512fa48` | `Rule` | `Anderson Acceleration of Vector Fixed-Point Sequences` | `x_(k+1) = sum_ alpha_j g(x_(k-m+j)) with alpha minimising the residual of the last m differences (least squares); equals a quasi-Newton or GMRES-like method; memory m vectors, cost O(m**2 n) per step; for linear g it matches GMRES(m) (Walker-Ni); failure: stagnation at too small m` |
+| 1308 | `60f63af4` | `Rule` | `Vector Epsilon and Topological Epsilon Algorithms` | `for vector sequences use the vector epsilon (Samuelson inverse of vector) or the topological epsilon (scalar product with fixed vector y); the minimal polynomial extrapolation (MPE) and reduced rank extrapolation (RRE) are the Krylov versions: cost O(k**2 n) for window k; exact for linear iterations after k steps where k is the minimal polynomial degree` |
+| 1309 | `03d4e247` | `Rule` | `Minimal Polynomial Extrapolation and Reduced Rank Extrapolation` | `from differences u_j = x_(j+1) - x_j solve a least-squares problem of the Krylov subspace of dimension k; MPE exact if k >= degree of minimal polynomial of the iteration matrix; restarts every k+1 steps; for nonlinear fixed point they behave like quasi-Newton` |
+| 1310 | `a09b68bf` | `Rule` | `Ratio Method for Radius of Convergence and Growth of Sequences` | `for a_n ~ c*n**g*mu**n use r_n = a_n/a_(n-1) = mu*(1 + g/n + O(1/n**2)); linear fit in 1/n gives mu and g; checked: a_n = 2.5**n*n**(-1.5): from n = 100 and 200 the fit gives mu = 2.49995, g = -1.4944` |
+| 1311 | `7964d8e9` | `Rule` | `Domb-Sykes Plot Method` | `plot ratio r_n against 1/n and extrapolate to 1/n = 0 for mu; the slope over mu gives g; use Richardson in 1/n for more digits; with alternating ratios (complex singularity pair) fit with two-step ratio or use Pade` |
+| 1312 | `e5bbe6c5` | `Rule` | `Neville Extrapolation of Ratio Estimators` | `apply Richardson to r_n in 1/n; each stage removes one correction in 1/n and halves the error 4-fold; measure by two successive estimates` |
+| 1313 | `c7b06d8b` | `Rule` | `Fit of n**g*c**n Form by Least Squares on Logs` | `ln a_n = ln C + g*ln n + n*ln c solve the three-parameter linear least squares on a window n0..n1; unbiased if corrections O(1/n) are included with extra column 1/n; error in g ~ 1/n0 without correction; failure for oscillating signs (take abs, handle sign pattern separately)` |
+| 1314 | `d6ad57e7` | `Rule` | `Differential Approximants for Sequences` | `fit the generating function with a linear ODE with polynomial coefficients (degree K, order d) from the first N coefficients; singularity locations and exponents come out of the ODE; error in the critical exponent 1e-3 to 1e-5 for lattice series of order 20 to 40; cost small linear system` |
+| 1315 | `18088582` | `Rule` | `Biased Fits for Known Singularity` | `if the singular point z_c is known a priori the sequence a_n/c**n is fitted with exponent g from n*(r_n/mu - 1) which converges at O(1/n) with a single parameter, reducing noise` |
+| 1316 | `a0437dfc` | `Rule` | `Asymptotic Series Fit for a_n (Richardson on Gamma-Type Ratios): when a_n ~ n!*c**n*n**g the ratio a_n/(n*a_(n-1))` | `c*(1 + g/n); same linear fit; find C by Richardson on a_n/(n!*c**n*n**g)` |
+| 1317 | `24d9369b` | `Rule` | `Coefficient Asymptotics by Singularity Analysis of Generating Function` | `if the gf has a unique dominant singularity z0 with local form (1 - z/z0)**(-alpha) then a_n ~ z0**-n*n**(alpha-1)/Gamma(alpha); detection by Pade pole position; correction O(1/n)` |
+| 1318 | `f0985587` | `Rule` | `Saddle-Point Asymptotics for Sequences from Generating Functions` | `a_n ~ f(r)/(r**n*sqrt(2*pi*b(r))) with r from r*f'(r)/f(r) = n; for entire-function gf (Bell-type numbers); error O(1/n); fails when saddle merge or oscillating contributions (several saddles)` |
+
+
+#### P16.C06 Rate and Order of Convergence of Iterative Sequences  (leaves 1319..1324, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1319 | `157e2db5` | `Rule` | `Order Estimator by Three Errors` | `q ~ ln(e_(n+1)/e_n)/ln(e_n/e_(n-1)) with e_n = abs(x_n - x*); for unknown x* use d_n = abs(x_(n+1) - x_n); checked: Newton for sqrt(2) estimated order 1.9 to 2.1 over three steps; errors below 1e-12 produce rounding noise, so stop estimating earlier` |
+| 1320 | `6b720820` | `Rule` | `Asymptotic Error Constant Estimator` | `C = e_(n+1)/e_n**q; for linear convergence C = abs(g'(x*)) and equals the ratio probe limit; for Newton C = abs(f''/(2f')); report both order and constant together` |
+| 1321 | `a182af97` | `Rule` | `Computational Order of Convergence (COC)` | `rho ~ ln(abs((x_(n+1) - x*)/(x_n - x*)))/ln(abs((x_n - x*)/(x_(n-1) - x*))) with x* replaced by x_(n+1) from the sequence; biased low by a factor 1 - 1/n-like for fixed truncation` |
+| 1322 | `3ccdd8cd` | `Rule` | `Efficiency Index of Iterations` | `E = q**(1/w) with w evaluations per step (Ostrowski); Newton sqrt(2) = 1.414, Halley 3**(1/3) = 1.442, Steffensen sqrt(2) = 1.414 (derivative-free); choose by the efficiency index; high-order schemes pay only when f evaluation cost dominates` |
+| 1323 | `27f74f4a` | `Rule` | `Secant and Muller Order Laws` | `secant order (1 + sqrt(5))/2 = 1.618, Muller 1.839 (largest root of t**3 = t**2 + t + 1), Steffensen 2; observed order estimator distinguishes them in 5 steps from 1e-2` |
+| 1324 | `e6e5d781` | `Rule` | `Convergence Region Diagnostics for Iterations` | `compute the spectral radius of the Jacobian at the fixed point (linear rate); probes of basin through random starts; failure to converge with period-2 cycle means abs(g') >= 1` |
+
+
+#### P16.C07 Error Propagation in Recursions and Stability  (leaves 1325..1340, 16 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1325 | `0d73e56b` | `Rule` | `Miller Backward Recurrence` | `for the minimal solution of a three-term recurrence start at large N with arbitrary values f_(N+1) = 0, f_N = 1 and recur downward, then normalise by a known sum; error of the result falls like the dominance ratio to the power N - n; checked for J_n(1) via f_(n-1) = 2n*f_n/x - f_(n+1) with N = 40: J_21(1) = 9.2276e-27 (forward recurrence gave -9.7e7 for the same value)` |
+| 1326 | `673aef86` | `Rule` | `Miller Starting Index Rule` | `choose N by increase until the normalised value stabilises to the target digits; verify by doubling N; starting too low gives error of the order of the dominance ratio to the power N - n` |
+| 1327 | `f59f1726` | `Rule` | `Forward Recurrence Instability Law` | `for a recurrence with solutions y_dominant and y_minimal the forward error amplification of the minimal solution is y_dominant(n)/y_minimal(n) times eps; Bessel J_21(1) forward: relative error 1e43; always compute minimal solutions backward` |
+| 1328 | `a79c2a33` | `Rule` | `Olver Algorithm for Inhomogeneous Three-Term Recurrences` | `solve the boundary-value problem by Gaussian elimination of the tridiagonal system with stopping criterion on the pivot sequence; cost O(N) with automatic choice of N by a bound on the error; handles inhomogeneous terms where Miller fails` |
+| 1329 | `50c1b1a4` | `Rule` | `Gautschi Backward Algorithms for Minimal Solutions` | `continued fraction ratio r_n = y_(n+1)/y_n by the Steed or modified Lentz algorithm; the minimal solution is y_n = r_(n-1)*...*r_0*y_0; cost O(N); Lentz modified with tiny = 1e-30 guards against division by zero` |
+| 1330 | `68448494` | `Rule` | `Modified Lentz Algorithm` | `f_0 = b_0 or tiny; C_0 = f_0, D_0 = 0; D_j = 1/(b_j + a_j*D_(j-1)), C_j = b_j + a_j/C_(j-1), f_j = f_(j-1)*C_j*D_j; stop when abs(C_j*D_j - 1) < eps; cost two divisions per term; checked pattern for tan and ratios of Bessel functions` |
+| 1331 | `fa353b92` | `Rule` | `Recurrence Stability Check by Condition of Linear Recurrence` | `for y_(n+1) = a_n*y_n + b_n*y_(n-1) estimate the growth ratio of two independent solutions; if the target solution is the slower one the forward recurrence is unstable (loses digits n*log10 ratio)` |
+| 1332 | `663ae9ba` | `Rule` | `Error Propagation by Linearised Recurrence` | `perturbation delta_(n+1) = (partial map) delta_n; amplification product of derivatives; for the logistic map at r = 4 the error doubles each step (Lyapunov exponent ln 2 = 0.693, measured 0.693143); the forward-computed orbit loses all digits after about 52 iterations in double precision` |
+| 1333 | `c2d1a099` | `Rule` | `Compensated Recurrence Evaluation (Shadowing)` | `chaotic orbits computed numerically follow a true orbit (shadowing) for the whole length though not the orbit of the initial value; use multiple-precision with about L*lambda/ln(2) extra bits to track a specific orbit of length L (L bits at Lyapunov ln 2)` |
+| 1334 | `344875a3` | `Rule` | `Stable Evaluation of Partial Sums by Compensated or Pairwise Schemes` | `see Compensated and Accurate Summation (series part); for sequences defined by prefix sums use Kahan/Neumaier carried through the recursion` |
+| 1335 | `b41c6ea5` | `Rule` | `Condition Number of Linear Recurrence Initial Values` | `for the characteristic roots r_j the sensitivity of a_n to the initial conditions grows like max abs(r_j)**n times Vandermonde conditioning; use exact rational or integer arithmetic for the first terms` |
+| 1336 | `7fe01f58` | `Rule` | `Exact Integer Arithmetic for Recurrences` | `use big integers or modular arithmetic with CRT for recurrences with integer coefficients; matrix power by squaring O(r**3 log n) multiplications for the n-th term of C-finite sequence; Fiduccia O(r**2 log n) by polynomial x**n mod characteristic polynomial; with FFT O(M(r) log r log n)` |
+| 1337 | `6fff85f6` | `Rule` | `Kitamasa and Fiduccia Method for n-th Term` | `compute x**n mod charpoly(x) by repeated squaring and read off the combination of initial terms; cost O(r**2 log n) naive or O(M(r)*log n) with FFT; checked on Fibonacci (r = 2), F_100 recovered exactly` |
+| 1338 | `d1b1be56` | `Rule` | `Binary Splitting for P-Recursive Sequences` | `evaluate a_n for P-recursive recurrences with polynomial coefficients in O(M(n)*log n) bit operations via matrix products arranged as a product tree; fast for factorial-like sequences (n! and Apery numbers)` |
+| 1339 | `35312d72` | `Rule` | `Baby-Step Giant-Step Factorial Algorithm (Chudnovsky-Chudnovsky)` | `n! mod p and holonomic a_N mod p in O(sqrt(N)*log N) operations by evaluating the matrix product at sqrt(N) equally spaced points; used for large-index modular terms` |
+| 1340 | `ed64edc1` | `Rule` | `Lucas and Matrix Methods for Linear Recurrences Modulo m` | `period via Pisano; fast doubling for Fibonacci F_(2n) = F_n*(2*F_(n+1) - F_n); cost O(log n) arithmetic steps; checked F_10 = 55` |
+
+
+#### P16.C08 Integer Relation and Constant Identification  (leaves 1341..1348, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1341 | `2e9fb8f8` | `Rule` | `PSLQ Algorithm` | `finds integer vector m with m.x = 0 for a real vector x using partial sums and Hermite reduction; terminates with a relation of norm below any bound if exists, with working precision at least n*d digits for a relation among n numbers with coefficients of d digits; cost O(n**3 + n**2 log(bound)); checked toy case: relation among 1, sqrt(2), 3 + 2*sqrt(2) is (3, 2, -1) (brute force over small integers returns (-3, -2, 1) up to sign)` |
+| 1342 | `8759eda2` | `Rule` | `LLL Integer Relation Method` | `lattice basis of identity rows with last column scaled by 10**D times x; the shortest reduced vector gives the relation; cost polynomial in n and D; lattice dimension 10 to 50 typical; proceeds with Z-lattice reduction by LLL with delta = 0.99 for sharper short vectors` |
+| 1343 | `97b46665` | `Rule` | `Precision Law for Integer Relation Detection` | `a relation with n terms and coefficient height H is detected only if the working precision exceeds n*log10(H) digits plus a margin of about 10 digits; relation with 5 terms and H = 100 needs 20 digits; a failure at lower precision gives only spurious 'relations' of large norm` |
+| 1344 | `1c2b27f1` | `Rule` | `Fraction Detection by Continued Fractions` | `for a single real x take the continued fraction with convergents p/q and accept when abs(x - p/q) < 10**(-2*digits(q) - margin); error of convergent bound 1/(q*q_(n+1)); used to recognise rational limits from numerical extrapolations` |
+| 1345 | `5b801639` | `Rule` | `Algebraic Number Recognition by Minimal Polynomial Search` | `apply PSLQ to the powers 1, x, ..., x**d for d up to a bound; degree d and height H require (d+1)*log10(H) digits; checked: sqrt(2) + sqrt(3) satisfies x**4 - 10*x**2 + 1 (coefficients 1, 0, -10, 0, 1)` |
+| 1346 | `47236a35` | `Rule` | `Limit Recognition Using Basis of Constants` | `express limit as rational combination of a basis such as 1, pi, pi**2, ln 2, zeta(3), Catalan G; select the basis by weight and structure of the problem (Bailey-Borwein); tolerance 10**-(n*d); verify by recomputation at higher precision` |
+| 1347 | `b87e02aa` | `Rule` | `BBP-Type Formula Discovery` | `PSLQ on 1 and a vector of base-b hypergeometric sums finds digit-extraction formulas pi = sum_ (4/(8k+1) - 2/(8k+4) - 1/(8k+5) - 1/(8k+6))/16**k; each relation needs at least 100 digits for 8 to 10 terms` |
+| 1348 | `0798d49f` | `Rule` | `Euler-Mascheroni and Other Constants by Extrapolation plus Relation` | `sequence H_n - ln n - gamma ~ 1/(2n) - 1/(12n**2) + ...; Richardson in 1/n with subtracted ln n accelerates to 30 digits with n = 2**j*100; then check relation search` |
+
+
+#### P16.C09 Automatic Sequences and Finite-Automaton Detection  (leaves 1349..1358, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1349 | `f1440144` | `Rule` | `Automatic Sequence Definition and Kernel Test` | `sequence a(n) is k-automatic iff its k-kernel (set of subsequences a(k**e*n + r), 0 <= r < k**e) is finite; test by computing kernel elements up to length bound and checking that the number of distinct subsequences stabilises; checked: Thue-Morse t(2n) = t(n), t(2n+1) = 1 - t(n) hold for n < 32 (kernel size 2)` |
+| 1350 | `22f4de40` | `Rule` | `Cobham Theorem for Base Dependence` | `a sequence automatic in two multiplicatively independent bases k, l is eventually periodic; test base dependence by checking the two kernels; excludes automatic detection for sequences already known periodic` |
+| 1351 | `083911bf` | `Rule` | `Automata Inference from Terms (Angluin-Style DFAO Guess)` | `infer the minimal deterministic finite automaton with output from the first k**m terms by merging indistinguishable states (Myhill-Nerode on suffixes of base-k digits); cost O(k**m*m) states bounded; reliable if the actual automaton has fewer than k**(m/2) states` |
+| 1352 | `50f1e350` | `Rule` | `Christol Theorem for Algebraic over Finite Fields` | `a sequence over F_q is q-automatic iff its generating function is algebraic over F_q(x); gives a polynomial equation check by Hermite-Pade over F_p to detect hidden automata (Rudin-Shapiro, paperfolding)` |
+| 1353 | `74e76d75` | `Rule` | `Morphic and Substitutive Sequence Detection` | `sequences a = coding of fixed point of a uniform or non-uniform morphism; detect by factor complexity p(n) (number of distinct length-n factors): automatic sequences have p(n) = O(n); Sturmian have p(n) = n + 1; check by suffix automaton` |
+| 1354 | `2406fa3f` | `Rule` | `Factor Complexity and Subword Complexity Test` | `p(n) <= n for some n implies eventual periodicity (Morse-Hedlund); p(n) = n + 1 for all n means Sturmian (quasi-periodic like Fibonacci word); count factors up to length L = log2(length) to avoid sampling saturation` |
+| 1355 | `dd00f508` | `Rule` | `Rudin-Shapiro, Paperfolding and Thue-Morse Fingerprints` | `Thue-Morse has 2-kernel size 2, Rudin-Shapiro kernel size 4, regular paperfolding kernel size 4; distinct fingerprint by kernel counts; spectrum: Thue-Morse is singular continuous, Rudin-Shapiro absolutely continuous (flat) Fourier spectrum` |
+| 1356 | `ce80f137` | `Rule` | `Regular Sequences (Allouche-Shallit)` | `k-regular sequences (finitely generated Z-module of the k-kernel) include binary digit sums, ruler function, Stern diatomic; guess by a linear representation (Hankel rank of the matrix indexed by words) with O(rank**3) cost; recurrences a(2n) = a(n), a(2n+1) = a(n) + a(n+1) for Stern checked pattern` |
+| 1357 | `fa4fb6ec` | `Rule` | `Hankel Matrix Rank for Regular Sequences` | `the rank of the infinite Hankel-like matrix (a(k**e*n + r)) over the words equals the dimension of the minimal linear representation; compute numerically on n < k**m with SVD; gap detects regularity` |
+| 1358 | `a8900b9a` | `Rule` | `Skew and Morphic Words to Complexity` | `for sequences from non-uniform morphisms Cobham-type tests are replaced by Durand's results on return words; detect by growth of the number of return words; cost small` |
+
+
+#### P16.C10 Pseudorandom and Chaotic Sequence Diagnostics  (leaves 1359..1383, 25 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1359 | `a045ae1a` | `Rule` | `Lyapunov Exponent Estimation for 1D Maps` | `lambda = lim (1/N) sum ln abs f'(x_n); N = 10**5 gives error ~ 1/sqrt N times variance 0.01 to 0.05; checked: logistic r = 4 gives 0.693143 against ln2 = 0.693147; failure at periodic windows (tiny lambda sign ambiguity)` |
+| 1360 | `881b932d` | `Rule` | `Lyapunov Exponent from Time Series (Rosenstein, Wolf)` | `estimate divergence rate of nearest-neighbour pairs after embedding with delay tau and dimension m; cost O(N log N) with kd-tree; sensitivity to noise: bias toward 0 when noise amplitude is above the divergence scale` |
+| 1361 | `45785a7c` | `Rule` | `Embedding Dimension and Delay Selection` | `delay tau from the first minimum of the average mutual information or the first zero of the autocorrelation; embedding dimension from false nearest neighbours (fraction below 1 percent) or Cao's method; typical m = 3 to 7; Takens theorem needs m >= 2d + 1` |
+| 1362 | `4b7b5a9f` | `Rule` | `Correlation Dimension (Grassberger-Procaccia)` | `C(r) = fraction of pairs closer than r scales as r**D2; slope in log-log region; needs N > 10**(D2/2) points (Eckmann-Ruelle); noise saturates slopes at small r; fail when D2 estimated above 2*log10 N` |
+| 1363 | `10454cf3` | `Rule` | `Entropy Estimators for Sequences (Block, Lempel-Ziv, Approximate and Sample Entropy): block entropy H_L/L` | `h; Lempel-Ziv complexity c(n)*log2(n)/n -> h for ergodic sources; ApEn and SampEn with m = 2 and r = 0.2 times standard deviation; sample size at least 10**m to 30**m` |
+| 1364 | `e7571fe7` | `Rule` | `Kolmogorov Complexity Proxy by Compression` | `compress the sequence with LZMA/bzip2 and report length ratio; length ratio below 0.9 on 10**6 bits indicates structure; not a proof of randomness, only a lower detection` |
+| 1365 | `de6fc224` | `Rule` | `Poincare Recurrence and Return-Time Statistics` | `for mixing sequences the return time to an epsilon cylinder is exponentially distributed with mean 1/mu (Kac); deviation detects periodic structure` |
+| 1366 | `231552a8` | `Rule` | `Power Spectrum and Periodogram Tests` | `FFT of the sequence: white noise has flat spectrum with chi-squared (2 dof) fluctuations; peaks above 3 times mean at false-alarm probability e**-3 per frequency (Fisher g-test for the largest peak); cost O(N log N)` |
+| 1367 | `ee5ace73` | `Rule` | `Autocorrelation and Ljung-Box Test` | `Q = N(N+2) sum_(k=1..h) r_k**2/(N-k) is chi-squared with h dof under independence; choose h = ln N; false-positive rate controlled by the level` |
+| 1368 | `6f93e357` | `Rule` | `Serial and Gap Tests of Marsaglia` | `chi-squared tests on overlapping m-tuples (serial), gap lengths between visits to a window, and poker/coupon collector; for a generator pass requires p-values uniform in (0.001, 0.999)` |
+| 1369 | `3fd368b2` | `Rule` | `Birthday Spacings and Collision Tests` | `for N points in a cell space of size M with N**3/M**2 about 1, spacings between sorted birthdays collisions are Poisson with mean N**3/(4M); detects lattice structure in linear congruential generators` |
+| 1370 | `78810b49` | `Rule` | `Spectral Test for Linear Congruential Generators (Knuth)` | `compute the shortest dual lattice vector nu_t via the Fincke-Pohst or Dieter algorithm for each dimension t; figure of merit nu_t/nu_t* above 0.4; failure at nu_2 small (bad multiplier); cost small for t <= 8` |
+| 1371 | `874e395d` | `Rule` | `Diehard, TestU01 (SmallCrush, Crush, BigCrush) and NIST SP 800-22 Batteries` | `collections of p-value tests; quality rule: failures with p < 1e-10 or > 1 - 1e-10 are definitive, p in (1e-4, 1e-2) retest with new seeds; cost BigCrush needs about 10**12 bits and hours` |
+| 1372 | `8cb7b3f0` | `Rule` | `Monobit, Runs and Longest-Run Tests (NIST)` | `monobit statistic S_n/sqrt(n) with erfc(abs(s)/sqrt 2) p-value; runs test on number of runs versus 2 n pi (1 - pi); longest-run-of-ones tests block frequency; each test needs n >= 100 bits (monobit) and n >= 128 for runs` |
+| 1373 | `435b587c` | `Rule` | `Linear Complexity Test with Berlekamp-Massey` | `the linear complexity of a random binary sequence of length N is N/2 + O(1); deviation T = (-1)**M*(L - mu) + 2/9 distribution chi-squared over blocks; detects LFSR-based generators with L < N/2; for N = 10**6 detect LFSR of length 10**4 from 2*10**4 bits` |
+| 1374 | `eb391e04` | `Rule` | `Matrix Rank Test (Binary Rank)` | `rank of 32 x 32 binary matrices from the sequence: probabilities 0.2888, 0.5776, 0.1336 for ranks 32, 31, below 31; detects linear dependence; cost small` |
+| 1375 | `22371959` | `Rule` | `Discrete Fourier (Spectral) Test` | `count of peaks in the DFT above threshold sqrt(2.995732274 n) for bits +-1; expected 95 percent below; detects periodic features` |
+| 1376 | `98891bd0` | `Rule` | `Approximate Entropy and Cumulative Sums Test` | `tests of random-walk excursions in the sequence of +-1; maximum excursion z satisfies Kolmogorov-type distribution; used to detect drift` |
+| 1377 | `51c8691d` | `Rule` | `Random Excursion and Variant Tests` | `counts visits to states -4..4 in cycles of the walk; chi-squared of the visits distribution per state; requires at least 500 cycles` |
+| 1378 | `20fa881b` | `Rule` | `Maurer Universal Statistical Test` | `mean log2 of distances between repeated L-bit blocks (L = 6 to 16, Q = 10*2**L initialisation blocks); expected value tabulated (L = 6: 5.2177052); detects compressibility` |
+| 1379 | `922454c1` | `Rule` | `Kolmogorov-Smirnov and Anderson-Darling for Uniformity` | `for real-valued pseudorandom outputs compare the empirical cdf with uniform; KS statistic D sqrt(n) below 1.36 at 5 percent; Anderson-Darling more sensitive in tails; sample sizes at least 100` |
+| 1380 | `ab5ddf69` | `Rule` | `Randomness Reliability Rule for Test Batteries` | `apply Bonferroni or Benjamini-Hochberg adjustment over the number of tests; 100 independent tests at level 0.01 produce one expected failure so do not reject on a single failure` |
+| 1381 | `3b62cb48` | `Rule` | `Random Walk and Level Crossing Tests of Sequences` | `record maximum and number of returns of the walk of +-1 steps; expected sqrt(2n/pi) maximum scale; used with long-run tests` |
+| 1382 | `d2498da8` | `Rule` | `Weyl Equidistribution and Discrepancy Test for Fractional Parts` | `sequence frac(n*alpha) is equidistributed for irrational alpha with discrepancy bounded by O(log N/N) for alpha of bounded type (Fibonacci ratio 0.618); test D_N for general sequences with KS; (Koksma-Hlawka links to integration error)` |
+| 1383 | `e1cb301a` | `Rule` | `Low-Discrepancy Sequence Fallback Generators` | `when a sequence must fill space evenly use Halton (bases primes), Sobol (direction numbers), Niederreiter, or Kronecker (frac(n*(alpha_1,...,alpha_d))) with alpha_j = frac(sqrt(p_j)); discrepancy O(log**d N/N) versus O(N**-1/2) random` |
+
+
+#### P16.C11 Statistical and Pseudorandom Diagnostics Counterexamples and Failure Modes  (leaves 1384..1396, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1384 | `c290c061` | `Rule` | `Counterexample to Berlekamp-Massey Inference` | `the sequence of primes or partitions has no short recurrence; BM returns L about N/2 and a recurrence with no predictive power; reject when predicted next term fails on 5 holdout terms` |
+| 1385 | `de9b959c` | `Rule` | `Counterexample to Levin Extrapolation` | `oscillating sequence with two incommensurate frequencies and decay n**-1 is poorly handled by t with one mode; use u/v or the Prony fit with 2 complex modes` |
+| 1386 | `7faa3f2f` | `Rule` | `Counterexample to Richardson` | `s_n = S + c*n**-0.5*sin(ln n) (log-periodic correction) has no power expansion; Richardson ladders converge to the wrong value up to the log-periodic amplitude; detect by differences with alternating sign of the extrapolated column` |
+| 1387 | `955d7560` | `Rule` | `Counterexample to Ratio Method` | `a_n = n**g*c**n*(1 + (-1)**n/2) has two interleaved subsequences; ratio oscillates 3 to 1/3; analyse even and odd terms separately before fitting` |
+| 1388 | `3b077f15` | `Rule` | `Counterexample to PSLQ with Insufficient Digits` | `relation of 6 terms with coefficients of 20 digits requires 120 digits; 60-digit input returns bounded-norm junk; always verify with 10 extra digits` |
+| 1389 | `8f61f9bf` | `Rule` | `Counterexample to Aitken on Slowly Varying Ratios` | `s_n = sum 1/k**2 tail ratio r_n = (n/(n+1))**2 near 1; Aitken error remains O(1/n) not smaller` |
+| 1390 | `384956a0` | `Rule` | `Counterexample for Miller Recurrence Without Normalisation Sum` | `using a wrong normalisation (e.g. J_0 only when J_0(x) = 0 near root) divides by tiny number; for x near a zero of J_0 use the sum relation 1 = J_0 + 2*sum J_(2k) instead` |
+| 1391 | `d53fc98e` | `Rule` | `Counterexample to Correlation Dimension on Small Data` | `N = 1000 points of a 6-dimensional chaotic attractor yield D2 near 2.5 only; the bound N >= 10**(D2/2) fails at D2 = 6` |
+| 1392 | `bb7970ed` | `Rule` | `Counterexample to Spectral Test Alone` | `RANDU (multiplier 65539 modulo 2**31) passes one-dimensional tests but all triples lie on 15 planes; the spectral test with t = 3 detects it (textbook statement, figure not rechecked)` |
+| 1393 | `27accb13` | `Rule` | `Diagnostics for Extrapolation Reports` | `report the extrapolated value, the last two column differences, the class assumed, the order k and the noise floor; accept when differences decrease monotonically and agree to the target for three columns` |
+| 1394 | `c27d70a7` | `Rule` | `Cross-Validation of Guessed Recurrences` | `hold out the last 20 percent of terms; a guessed recurrence is accepted only if it predicts all held-out terms exactly (integer) or to relative 1e-12 (floating); use at least 5 held-out terms` |
+| 1395 | `30fddf09` | `Rule` | `Information Criterion for Order Selection` | `choose the order r of a fitted recurrence or mode model by the knee of the singular values or by AIC/BIC computed from residual norm; use for noisy Prony fits` |
+| 1396 | `44d4f1dd` | `Rule` | `Limit Certification by Interval Arithmetic of Tail` | `for monotone bounded sequences certify the limit enclosure [s_n, s_n + bound] using a rigorous bound on the next-difference ratio (contraction rate q < 1: error <= abs(d_n)*q/(1 - q)); for log convergence use the integral tail bound` |
+
+
+#### P16.C12 Asymptotics of Recurrences and Perron-Type Fallbacks  (leaves 1397..1412, 16 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1397 | `3ae6c4ba` | `Rule` | `Poincare-Perron Theorem (fallback): for a_(n+k) + c_1(n)*a_(n+k-1) + ... + c_k(n)*a_n = 0 with c_j(n)` | `c_j and characteristic roots of distinct moduli, the ratio a_(n+1)/a_n tends to a characteristic root; first test for growth rate of a recurrence without closed form; fails when root moduli coincide (use Birkhoff-Trjitzinsky)` |
+| 1398 | `7e4d45b2` | `Rule` | `Birkhoff-Trjitzinsky Asymptotic Series for Recurrences` | `solutions of linear recurrences with polynomial coefficients have formal series a_n ~ Gamma(n)**r * mu**n * n**g * (ln n)**q * sum_j c_j*n**(-j/p); coefficients solve by substitution and Newton polygon of the recurrence; cost O(order**3) per exponent; Wimp-Zeilberger and Kauers-Zeilberger algorithms implement it` |
+| 1399 | `8402158c` | `Rule` | `Wimp-Zeilberger Asymptotics` | `for holonomic recurrence determine growth by Newton polygon of the indicial polynomial; each polygon edge slope gives exponent r (factorial) and root mu; dominant solution may not be the actual sequence, so the initial values must be projected by numerics (compute 200 terms, fit constants by least squares on dominant terms)` |
+| 1400 | `253c00d0` | `Rule` | `Minimal Solution Identification for Three-Term Recurrences` | `the pair of solutions with ratio y_dominant/y_minimal growing; the sequence given by a continued fraction is minimal (Pincherle theorem: continued fraction converges iff a minimal solution exists); gives algorithmic criterion for backward computation` |
+| 1401 | `1542e283` | `Rule` | `Pincherle Theorem Check` | `the continued fraction b_0 + K(a_n/b_n) converges to -y_1/y_0 for the minimal solution; test numerically by comparing modified Lentz at truncations N and 2N; difference below 1e-12 certifies minimal behaviour` |
+| 1402 | `71e071bb` | `Rule` | `Zeilberger Creative Telescoping for Sums as Sequences` | `when a_n = sum_k F(n, k) with hypergeometric F, the algorithm returns a recurrence for a_n of minimal order; cost solves a linear system whose size grows like (order*degree); fails when F is not proper hypergeometric` |
+| 1403 | `df3fd5e0` | `Rule` | `Petkovsek Hyper Algorithm for Hypergeometric Solutions` | `decides whether a linear recurrence with polynomial coefficients has hypergeometric solutions (ratio rational in n) by enumerating leading/trailing coefficient factorisations; cost exponential in worst case for polynomial degrees; fallback when none exists is Abramov d'Alembertian or numerics` |
+| 1404 | `eb506367` | `Rule` | `Abramov-Petkovsek Rational Solution Search` | `find rational solutions via denominator bound from the leading coefficient dispersion; cost polynomial; tested on a_(n+1) = (n+1)*a_n/n type` |
+| 1405 | `5bf37821` | `Rule` | `Richardson on Recurrence Terms for Hidden Asymptotics` | `compute a_n for n = N, 2N, ..., take ratio a_n/(n**g*mu**n) and extrapolate in 1/n; successive refinement achieves 8 to 12 digits for the constant C with N = 50 to 100 terms` |
+| 1406 | `0ca0634e` | `Rule` | `Method of Differences for Polynomial Sequences` | `finite difference table to degree d with constant dth difference identifies polynomial; Newton forward form gives closed form; exact rational arithmetic; detect polynomial of degree 5 from 7 terms with the last difference zero check` |
+| 1407 | `9b100779` | `Rule` | `Sequence Acceleration by Continued Fraction Conversion (Quotient-Difference Algorithm)` | `e_k^(n), q_k^(n) from Rutishauser recurrences q_(k+1)^(n) = q_k^(n+1) + e_k^(n+1) - e_k^(n), e_(k+1)^(n) = e_k^(n+1)*q_(k+1)^(n+1)/q_(k+1)^(n); gives continued-fraction (S-fraction or J-fraction) of the generating function and poles by q_k limits (Hadamard detection of poles); unstable for ill-conditioned data` |
+| 1408 | `41fdc5c7` | `Rule` | `Stieltjes and Chebyshev Algorithms for Moment Sequences` | `from moments mu_k compute J-fraction coefficients alpha_k, beta_k; condition grows like 10**(1.5 n) for monomial moments on [0,1]; use modified moments with Chebyshev basis or discretised Stieltjes procedure to recover accuracy; for Hamburger or Stieltjes sequences the results are the Jacobi matrix of the measure` |
+| 1409 | `c028530c` | `Rule` | `Gauss Quadrature from Moments (Golub-Welsch Reuse)` | `the eigenvalues of the n x n Jacobi matrix (alpha_k, beta_k) give nodes and eigenvector first components squared give weights; cost O(n**2) with QR; applied to estimate limits of moment sequences and to bracket Stieltjes sums` |
+| 1410 | `76b8f05f` | `Rule` | `Continued Fraction Acceleration of Limits` | `the convergents of a continued fraction (Wallis, Euler, Gauss) converge for a larger domain than series; evaluate by modified Lentz with tiny = 1e-30; Euler-Wallis recurrence forward; error bound via the tail: convergence rate set by minimal solution ratio` |
+| 1411 | `34f5717a` | `Rule` | `Stern-Brocot and Farey Search for Rational Limits` | `bounded denominators q <= Q reach best rational approximations within 1/(q*Q); use for detecting rational limits from numerical data with 12 digits: Q up to 10**5` |
+| 1412 | `0d52af69` | `Rule` | `Padé Acceleration of Slowly Convergent Fixed-Point Sequences (Anderson-Shanks Hybrid)` | `for vector sequences use the Anderson window m = 5 to 10 on the residual differences; for scalar use Wynn` |
+
+
+#### P16.C13 Monte Carlo and Stochastic Sequence Diagnostics  (leaves 1413..1425, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1413 | `275e6da5` | `Rule` | `Integrated Autocorrelation Time and Effective Sample Size` | `tau_int = 1/2 + sum_(k>=1) rho_k with windowing (Sokal: cut at k > c*tau_int with c = 5 to 6); N_eff = N/(2*tau_int); standard error of the mean sqrt(2*tau_int*var/N); failure for heavy-tailed or non-stationary chains` |
+| 1414 | `ec70a8f9` | `Rule` | `Batch Means and Overlapping Batch Means` | `split the chain into b batches of length N/b with b = N**(1/2); the variance of batch means estimates asymptotic variance with error O(N**(-1/3)) per Chien-Goldsman-Melamed; consistent without parametric model; cost O(N)` |
+| 1415 | `0ed62173` | `Rule` | `Gelman-Rubin R-hat and Split R-hat` | `compare between-chain and within-chain variance: R-hat = sqrt(((n-1)/n*W + B/n)/W); require split R-hat < 1.01 with at least 4 chains of 1000 or more; failure when chains share the same bias` |
+| 1416 | `9787b9a8` | `Rule` | `Geweke Diagnostic for Stationarity` | `compare the means of the first 10 percent and last 50 percent of a chain with spectral-density variance estimates; z-score within +-2 for convergence; a drift gives a large value` |
+| 1417 | `35c581a5` | `Rule` | `Heidelberger-Welch Stationarity and Half-Width Test` | `iterate discarding initial fractions until a Cramer-von Mises test passes; half-width of the mean confidence interval below a target relative error (0.1); standard in coda` |
+| 1418 | `56a690f0` | `Rule` | `Cumulative Sum (CUSUM) Change Point Detection` | `S_k = sum (x_i - mean) with maximum of abs(S_k)/(sigma*sqrt n) distributed as Kolmogorov (sup of Brownian bridge); change point at argmax; level 1.36 for 5 percent` |
+| 1419 | `6c2c7300` | `Rule` | `Hill Estimator for Heavy-Tailed Sequences` | `alpha_hat^-1 = (1/k)*sum_(i=1..k) ln(x_(i)/x_(k+1)) over top-k order statistics; choose k by plateau in Hill plot (about sqrt N); infinite-variance cases show alpha below 2 (sample variance diverges); bias for slowly varying correction` |
+| 1420 | `3581121a` | `Rule` | `Fit of Extreme Value Distribution to Block Maxima or Exceedances (Pickands-Balkema-de Haan)` | `generalised Pareto fit for excesses over a high threshold u (the 90 to 99 percent quantile); shape xi from maximum likelihood with cost O(N); threshold stability plot to select u` |
+| 1421 | `fdd78727` | `Rule` | `Bootstrap Error Estimate for Sequence Limits` | `block bootstrap for dependent data with block length N**(1/3); estimates the standard error of the extrapolated limit with 200 to 1000 resamples; cost 1000 times the extrapolation` |
+| 1422 | `ca6bc7a8` | `Rule` | `Martingale Convergence Rate Check` | `for sequences satisfying E(x_(n+1)\|F_n) = x_n use the Azuma-Hoeffding bound P(abs(x_n - x_0) > t) <= 2*exp(-t**2/(2*sum c_k**2)) with bounded increments c_k; gives explicit tails for the limit` |
+| 1423 | `e740756b` | `Rule` | `Law of Iterated Logarithm Envelope` | `abs(S_n - n*mu) <= sigma*sqrt(2*n*ln ln n) infinitely often with equality; used as an envelope diagnostic for random walks; useless for finite deterministic sequences` |
+| 1424 | `1b1f4a90` | `Rule` | `Stochastic Approximation Step-Size Fallback (Robbins-Monro, Polyak-Ruppert Averaging)` | `x_(n+1) = x_n - a_n*g_n with a_n = a/n**gamma, gamma in (1/2, 1); averaging gives asymptotically optimal variance with rate 1/sqrt(n); the rate of the last iterate is n**(-gamma/2)` |
+| 1425 | `66ee43cf` | `Rule` | `Quasi-Monte Carlo Error Rate Estimate by Randomised Shifts` | `Cranley-Patterson random shift with 8 to 32 shifts of a Sobol or lattice rule gives an unbiased estimator and an error estimate from the sample standard deviation across shifts; error O(N**-1*(ln N)**d) for smooth integrands` |
+
+
+#### P16.C14 Growth-Law Probes and Special Asymptotic Fallbacks for Sequences  (leaves 1426..1443, 18 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1426 | `a1da8f4c` | `Rule` | `Growth Class Probe by Log Transforms` | `slope of ln a_n against ln n constant means polynomial n**g; slope of ln a_n against n constant means exponential; slope of ln ln a_n against n constant means doubly exponential (Sylvester, Fermat numbers); curvature of ln a_n against n*ln n constant means factorial; choose the plot whose slope stabilises first` |
+| 1427 | `b6cbc3c0` | `Rule` | `Doubly Exponential Sequence Fit: a_(n+1) ~ a_n**2 gives ln a_n ~ c*2**n; estimate c from ln a_n/2**n` | `c converging with error O(2**-n); example Sylvester: ln a_n/2**n converges quickly because the correction is a_n**-1-sized` |
+| 1428 | `d9d5feab` | `Rule` | `Factorial and Stirling Fallback` | `n! ~ sqrt(2*pi*n)*(n/e)**n*(1 + 1/(12n) + 1/(288 n**2) - ...); checked n = 10: relative error of leading term 8.37e-3 against 1/(12n) = 8.33e-3; use Gamma ratios Gamma(n+a)/Gamma(n+b) ~ n**(a-b) with Bernoulli-polynomial corrections` |
+| 1429 | `cc0a4df9` | `Rule` | `Hardy-Ramanujan-Rademacher Expansion for Partition-Type Sequences` | `p(n) ~ exp(pi*sqrt(2n/3))/(4*n*sqrt 3) with relative error O(n**-1/2); the improved argument n - 1/24 and Rademacher's convergent series sum_k A_k(n)*(...) give exact values after about sqrt(n) terms; checked n = 100: p = 190569292, leading form 1.99281e8, shifted form 1.98301e8 (both overshoot, convergent series needed for exactness)` |
+| 1430 | `d795fe9f` | `Rule` | `Prime Counting Fallback Approximations` | `pi(x) ~ li(x) with error O(sqrt(x)*ln x) under RH; Riemann R(x) = sum mu(k)/k*li(x**(1/k)) improves it to a few units for x up to 10**10; for exact need sieving or Meissel-Lehmer-Lagarias-Miller-Odlyzko with O(x**(2/3)) cost` |
+| 1431 | `db0938d5` | `Rule` | `Smoothing by Cesaro, Abel and Riesz Means for Oscillating Sequences` | `the (C,1) mean (1/n)*sum s_k of a bounded oscillating sequence converges when the sequence is Cesaro summable; higher-order (C,k) for polynomially growing amplitude; regular and consistent; slow: error of order 1/n for linear oscillations` |
+| 1432 | `9b8bed9f` | `Rule` | `Subtract-Leading-Term-Then-Extrapolate: remove a known asymptotic leading term (like ln n in H_n - ln n) before Richardson to turn a divergent sequence into a convergent one; for H_n - ln n` | `0.5772156649 the error expansion is 1/(2n) - 1/(12n**2) + ..., so 1/n Richardson applies (digit count not rechecked here)` |
+| 1433 | `22ade557` | `Rule` | `Even-Odd Subsequence Splitting for Two-Frequency Errors` | `if the error has terms in (-1)**n split into even and odd subsequences, extrapolate each (both converge to the same limit) and compare; difference measures the oscillating amplitude; cheaper than a Levin t with a high order` |
+| 1434 | `451a8ecb` | `Rule` | `Variable Change to Fit Algebraic Exponents (h = n**(-1/p))` | `when the error is c*n**(-1/p)*(1 + d/n**(1/p) + ...) use h = n**(-1/p) so that Richardson with integer powers of h applies; need p from the exponent probe` |
+| 1435 | `f61da258` | `Rule` | `Power Method Convergence Law` | `x_(k+1) = A*x_k/norm gives eigenvector error O(abs(lambda_2/lambda_1)**k) and Rayleigh quotient error O(abs(lambda_2/lambda_1)**(2k)) for symmetric A; Aitken on the Rayleigh sequence gains a further factor; stagnation when lambda_2 is close to lambda_1 (use Lanczos)` |
+| 1436 | `41698106` | `Rule` | `Lanczos Ritz Value Convergence Law` | `for symmetric matrices the extreme Ritz value error after k steps is bounded by (tan(angle)/T_(k-1)(1 + 2*gap))**2; convergence rate (1 - sqrt(gap))-like per step; better than the power method by a square root of the gap ratio` |
+| 1437 | `1656c83a` | `Rule` | `Inverse Iteration Shift Law` | `(A - sigma I)**-1 gives rate abs((lambda_1 - sigma)/(lambda_2 - sigma)); Rayleigh quotient iteration is cubic for symmetric A; choose sigma by Gershgorin or by the previous Ritz value` |
+| 1438 | `f8d97a93` | `Rule` | `Sequences Generated by Newton-Type Iterations` | `error recurrence e_(n+1) ~ C*e_n**q gives log(1/e_n) doubling for q = 2; count correct digits d_n and check d_(n+1) = q*d_n; checked: Newton on x**2 = 2 doubles digits per step` |
+| 1439 | `4a15a8bd` | `Rule` | `Contractive Error Bound for Fixed-Point Sequences (A Posteriori)` | `if g is a contraction with constant L < 1 then abs(x_n - x*) <= L/(1 - L)*abs(x_n - x_(n-1)); needs a certified L (interval derivative bound); Aitken estimate replaces L by observed ratio when not certified` |
+| 1440 | `3db3cb7e` | `Rule` | `Kantorovich and Smale alpha-Theory Certification` | `if abs of Newton's first step times a Lipschitz constant satisfies alpha = beta*gamma <= (13 - 3*sqrt 17)/4 = 0.1577 then Newton converges quadratically from x_0; gives certified sequences without exact root knowledge` |
+| 1441 | `e0596d81` | `Rule` | `Hankel SVD Denoising (Cadzow Iteration)` | `alternate projection of a noisy sequence onto Hankel matrices of rank r: SVD truncation then anti-diagonal averaging; converges to a rank-r Hankel structure; cost O(N**2 r) per sweep with Lanczos; recovers modes under 10 to 20 dB noise` |
+| 1442 | `ce438ce0` | `Rule` | `Gaussian Process and Spline Extrapolation of Limits (Not Recommended Without Model)` | `extrapolation outside the sample window has unbounded error; allowed only when a convergence model (Richardson, Levin) fails and only with reported error from the posterior; prefer a model-based fit` |
+| 1443 | `28bbb61f` | `Rule` | `Window Choice for Asymptotic Fits (Stability Plot)` | `repeat the fit on windows n0..N for several n0 and check the parameter against n0; plateau in n0 indicates asymptotic regime; the trend 1/n0 indicates missing correction terms, add an extra term` |
 
 
 # 17. REGENERATION

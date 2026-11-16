@@ -1,7 +1,7 @@
 # SERIES TREE CONTAINER — `SeriesTree` (`$std::tree::series`) : A FROZEN, ASYNC-ACCESSIBLE SERIES EXPANSION & SUMMABILITY TREE OVER `series.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::series` of the **`std-graph-tree`** package (`$default` scope), complementing `$std::tree::sequence` and the integral/transform trees.
-- **NOTE**: Its leaves are **exactly the 1327 entries** of [`series.md`](./series.md) (969 table rows + 358 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1511 entries** of [`series.md`](./series.md) (980 table rows + 531 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 
 ---
@@ -11,12 +11,12 @@ Answers *"given a function, singularity, or operator, what is its Power/Taylor, 
 
 ```mermaid
 flowchart LR
-    CAT["series.md<br/>(1327 entries)"] --> BLD["SeriesTreeBuilder"] --> VSER[".vser (mmap, CRC32C)"] --> TREE["SeriesTree"] --> EMIT["SeriesEmitter / PadeAccel"]
+    CAT["series.md<br/>(1511 entries)"] --> BLD["SeriesTreeBuilder"] --> VSER[".vser (mmap, CRC32C)"] --> TREE["SeriesTree"] --> EMIT["SeriesEmitter / PadeAccel"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **13 Parts**, **23 Chapters**, **69 Groups**, **1327 Leaves** (358 rules + 969 rows), **106 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **21826 B (~21.3 KiB)**; Cold (Tier 4) = 16N: 21232 B.
+- 4 levels below root: **13 Parts**, **33 Chapters**, **80 Groups**, **1511 Leaves** (531 rules + 980 rows), **127 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **24950 B (~24.4 KiB)**; Cold (Tier 4) = 16N: 24176 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -104,20 +104,30 @@ $export: {
 | P11.C02 | Summability Methods and Tauberian Theorems | 1109 | 1168 | 59 |
 | **P12** | **MATRIX, OPERATOR, AND LIE-ALGEBRAIC SERIES** | 1168 | 1230 | 62 |
 | P12.C01 | Matrix and Operator Series | 1168 | 1230 | 62 |
-| **P13** | **STOCHASTIC SERIES, MACHINE LEARNING, AND NUMERICAL ANALYSIS SERIES** | 1230 | 1327 | 97 |
+| **P13** | **STOCHASTIC SERIES, MACHINE LEARNING, AND NUMERICAL ANALYSIS SERIES** | 1230 | 1511 | 281 |
 | P13.C01 | Stochastic Series Expansions | 1230 | 1271 | 41 |
-| P13.C02 | Series in Machine Learning and Numerical Analysis | 1271 | 1327 | 56 |
+| P13.C02 | Series in Machine Learning and Numerical Analysis | 1271 | 1328 | 57 |
+| P13.C03 | Series Fallback Diagnosis and Method Selection | 1328 | 1339 | 11 |
+| P13.C04 | Convergence Acceleration for Classes of Series (Linear and Alternating) | 1339 | 1379 | 40 |
+| P13.C05 | Euler-Maclaurin and Related Sum-to-Integral Fallbacks | 1379 | 1391 | 12 |
+| P13.C06 | Padé, Padé-Hermite, Borel, and Conformal-Map Resummation of Divergent and Slowly Convergent Series | 1391 | 1425 | 34 |
+| P13.C07 | Extraction of Coefficients, Power-Series Arithmetic, Newton Iteration, and Reversion | 1425 | 1452 | 27 |
+| P13.C08 | Rigorous Truncation Bounds for Series Remainders | 1452 | 1462 | 10 |
+| P13.C09 | Bit-Burst and Binary Splitting for Series at High Precision | 1462 | 1475 | 13 |
+| P13.C10 | Compensated and Accurate Summation of Series Terms | 1475 | 1487 | 12 |
+| P13.C11 | Failure Cases, Counterexamples and Diagnostics for Series Fallbacks | 1487 | 1503 | 16 |
+| P13.C12 | Additional Series Fallbacks and Cross-Checks | 1503 | 1511 | 8 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `series.md`, 1525 lines, SHA-256 `5a89d5bf1345f58454202849385913daa8b9b87ff74dabfa963c19ec793b3530` |
-| Table rows parsed | 969 |
-| Rule lines parsed | 358 |
-| **Leaves emitted below** | **1327** |
-| Source pipe-lines accounted for | 1063 = 969 rows + 52 group rows + 21 header rows + 21 separator rows |
+| Source file | `series.md`, 1739 lines, SHA-256 `27aad09c1836c56451291517061a54e5f41768da0d24f1c7f3f5fadb3a0ff122` |
+| Table rows parsed | 980 |
+| Rule lines parsed | 531 |
+| **Leaves emitted below** | **1511** |
+| Source pipe-lines accounted for | 1078 = 980 rows + 531 rule rows + 22 header rows + 22 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1327 of 1327 |
+| Entries present in the output | 1511 of 1511 |
 
 ## 16.2 Reading the catalog
 
@@ -1580,7 +1590,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1229 | `a93b0c0f` | `Row` | `Sherman-Morrison-Woodbury as a Series` | `(A + u*v^T)**(-1) = A**(-1) - (A**(-1)*u*v^T*A**(-1))/(1 + v^T*A**(-1)*u): the Neumann series of the rank-one perturbation sums exactly` |
 
 
-### Part P13 — STOCHASTIC SERIES, MACHINE LEARNING, AND NUMERICAL ANALYSIS SERIES  (leaves 1230..1326)
+### Part P13 — STOCHASTIC SERIES, MACHINE LEARNING, AND NUMERICAL ANALYSIS SERIES  (leaves 1230..1510)
 
 
 #### P13.C01 Stochastic Series Expansions  (leaves 1230..1270, 41 leaves)
@@ -1632,7 +1642,7 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1270 | `d73c1a8a` | `Row` | `Mills ratio (verified at x = 6)` | `(1 - Phi(x))/phi(x) ~ 1/x - 1/x**3 + 3/x**5 - 15/x**7 + 105/x**9 - ..., x -> +inf` |
 
 
-#### P13.C02 Series in Machine Learning and Numerical Analysis  (leaves 1271..1326, 56 leaves)
+#### P13.C02 Series in Machine Learning and Numerical Analysis  (leaves 1271..1327, 57 leaves)
 
 | ord | key | kind | expression | expansion (machine-checked) |
 |---:|:---|:---|:---|:---|
@@ -1668,34 +1678,289 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1299 | `cfd2f6d7` | `Rule` | `Neural Tangent Kernel Expansion` | `f(x; theta_0 + d) = f(x; theta_0) + grad f(x; theta_0).d + O(\|d\|**2): in the wide limit the first-order term is exact and training is kernel regression with K(x, x') = grad f(x).grad f(x')` |
 | 1300 | `6388e3b6` | `Rule` | `Series Solutions of ODEs (Frobenius)` | `y'' + p(x)*y' + q(x)*y = 0 with regular singular point x_0: y = (x - x_0)**r*sum a_n*(x - x_0)**n where r solves the indicial equation r(r - 1) + p_0*r + q_0 = 0; the radius is at least the distance to the nearest other singularity` |
 | 1301 | `1a2bb1ed` | `Rule` | `Picard and Taylor Series Methods for ODEs` | `y' = f(x, y): Taylor series method computes y_k recursively (jets) with step limited by the radius of convergence; Picard iteration y_(n+1) = y_0 + integral f(t, y_n) dt converges locally (contraction mapping)` |
+| 1302 | `da2787ef` | `Rule` | `==== FALLBACK AND APPROXIMATION METHODS` | `SERIES ====` |
 | | | | **Activation functions and ML expansions** | |
-| 1302 | `380f4aa1` | `Row` | `sigmoid(x) = 1/(1 + e**(-x))` | `1/2 + x/4 - x**3/48 + x**5/480 - 17*x**7/80640 + 31*x**9/1451520 - ..., \|x\| < pi` |
-| 1303 | `36ac818d` | `Row` | `softplus(x) = ln(1 + e**x)` | `ln 2 + x/2 + x**2/8 - x**4/192 + x**6/2880 - ..., \|x\| < pi` |
-| 1304 | `07e35f5b` | `Row` | `tanh(x)` | `x - x**3/3 + 2*x**5/15 - 17*x**7/315 + ..., \|x\| < pi/2` |
-| 1305 | `91977a14` | `Row` | `GELU(x) = x*Phi(x)` | `x/2 + (1/sqrt(2*pi))*(x**2 - x**4/6 + x**6/40 - x**8/336 + x**10/3456 - ...), all x` |
-| 1306 | `829fa806` | `Row` | `SiLU/Swish x*sigmoid(x)` | `x/2 + x**2/4 - x**4/48 + x**6/480 - ..., \|x\| < pi` |
-| 1307 | `44312560` | `Row` | `ELU for x < 0 (alpha = 1): e**x - 1` | `x + x**2/2 + x**3/6 + ..., all x` |
-| 1308 | `c676cd89` | `Row` | `Softsign x/(1 + \|x\|) (x > 0)` | `x - x**2 + x**3 - ... = x*sum (-x)**n, 0 < x < 1` |
-| 1309 | `e3cae986` | `Row` | `log(1 + e**(-z)) logistic loss` | `ln 2 - z/2 + z**2/8 - z**4/192 + ..., \|z\| < pi` |
-| 1310 | `e5a58ed6` | `Row` | `Hinge-smoothing: sqrt(1 + x**2) - 1` | `x**2/2 - x**4/8 + x**6/16 - ..., \|x\| < 1 (pseudo-Huber)` |
-| 1311 | `879c9a43` | `Row` | `LogSumExp at the uniform point x = c*1 + d` | `ln n + c + (1/n)*sum d_i + (1/(2n))*sum d_i**2 - (1/(2n**2))*(sum d_i)**2 + O(\|d\|**3)` |
-| 1312 | `86ff1d4f` | `Row` | `softmax(x) at x = 0 (n classes)` | `p_i = 1/n + (1/n)*(x_i - mean(x)) + O(\|x\|**2)` |
+| 1303 | `380f4aa1` | `Row` | `sigmoid(x) = 1/(1 + e**(-x))` | `1/2 + x/4 - x**3/48 + x**5/480 - 17*x**7/80640 + 31*x**9/1451520 - ..., \|x\| < pi` |
+| 1304 | `36ac818d` | `Row` | `softplus(x) = ln(1 + e**x)` | `ln 2 + x/2 + x**2/8 - x**4/192 + x**6/2880 - ..., \|x\| < pi` |
+| 1305 | `07e35f5b` | `Row` | `tanh(x)` | `x - x**3/3 + 2*x**5/15 - 17*x**7/315 + ..., \|x\| < pi/2` |
+| 1306 | `91977a14` | `Row` | `GELU(x) = x*Phi(x)` | `x/2 + (1/sqrt(2*pi))*(x**2 - x**4/6 + x**6/40 - x**8/336 + x**10/3456 - ...), all x` |
+| 1307 | `829fa806` | `Row` | `SiLU/Swish x*sigmoid(x)` | `x/2 + x**2/4 - x**4/48 + x**6/480 - ..., \|x\| < pi` |
+| 1308 | `44312560` | `Row` | `ELU for x < 0 (alpha = 1): e**x - 1` | `x + x**2/2 + x**3/6 + ..., all x` |
+| 1309 | `c676cd89` | `Row` | `Softsign x/(1 + \|x\|) (x > 0)` | `x - x**2 + x**3 - ... = x*sum (-x)**n, 0 < x < 1` |
+| 1310 | `e3cae986` | `Row` | `log(1 + e**(-z)) logistic loss` | `ln 2 - z/2 + z**2/8 - z**4/192 + ..., \|z\| < pi` |
+| 1311 | `e5a58ed6` | `Row` | `Hinge-smoothing: sqrt(1 + x**2) - 1` | `x**2/2 - x**4/8 + x**6/16 - ..., \|x\| < 1 (pseudo-Huber)` |
+| 1312 | `879c9a43` | `Row` | `LogSumExp at the uniform point x = c*1 + d` | `ln n + c + (1/n)*sum d_i + (1/(2n))*sum d_i**2 - (1/(2n**2))*(sum d_i)**2 + O(\|d\|**3)` |
+| 1313 | `86ff1d4f` | `Row` | `softmax(x) at x = 0 (n classes)` | `p_i = 1/n + (1/n)*(x_i - mean(x)) + O(\|x\|**2)` |
 | | | | **Numerical analysis series (checked)** | |
-| 1313 | `d203249d` | `Row` | `Central difference f'(x)` | `(f(x + h) - f(x - h))/(2h) = f'(x) + h**2*f'''(x)/6 + h**4*f**(5)(x)/120 + ...` |
-| 1314 | `d769a4bf` | `Row` | `Second-derivative stencil` | `(f(x + h) - 2f(x) + f(x - h))/h**2 = f''(x) + h**2*f''''(x)/12 + h**4*f**(6)(x)/360 + ...` |
-| 1315 | `eb24d474` | `Row` | `Fourth-order first-derivative stencil` | `(-f(x + 2h) + 8f(x + h) - 8f(x - h) + f(x - 2h))/(12h) = f'(x) - h**4*f**(5)(x)/30 + ...` |
-| 1316 | `4aa0d3d8` | `Row` | `Forward difference (first order)` | `(f(x + h) - f(x))/h = f'(x) + h*f''(x)/2 + h**2*f'''(x)/6 + ...` |
-| 1317 | `a414f0a5` | `Row` | `Complex step` | `f'(x) = Im f(x + i*h)/h + h**2*f'''(x)/6 + ... (checked numerically with h = 1e-20)` |
-| 1318 | `01ac7354` | `Row` | `Chebyshev coefficients of e**x on [-1, 1]` | `c_n = 2*I_n(1): 2.5321, 1.1303, 0.2715, 0.0443, 0.0055, 0.00055, ... (decay faster than any geometric rate; error after degree n about c_(n+1))` |
-| 1319 | `6c65603a` | `Row` | `Clenshaw evaluation of a Chebyshev series` | `b_k = c_k + 2x*b_(k+1) - b_(k+2), S = c_0/2 + x*b_1 - b_2 (checked on e**x)` |
-| 1320 | `e47d42a7` | `Row` | `tanh(x) Pade [3/2]` | `x*(15 + x**2)/(15 + 6*x**2) = tanh(x) + O(x**7)` |
-| 1321 | `25677f9a` | `Row` | `exp(x) Pade [2/2]` | `(12 + 6x + x**2)/(12 - 6x + x**2) = e**x + O(x**5)` |
+| 1314 | `d203249d` | `Row` | `Central difference f'(x)` | `(f(x + h) - f(x - h))/(2h) = f'(x) + h**2*f'''(x)/6 + h**4*f**(5)(x)/120 + ...` |
+| 1315 | `d769a4bf` | `Row` | `Second-derivative stencil` | `(f(x + h) - 2f(x) + f(x - h))/h**2 = f''(x) + h**2*f''''(x)/12 + h**4*f**(6)(x)/360 + ...` |
+| 1316 | `eb24d474` | `Row` | `Fourth-order first-derivative stencil` | `(-f(x + 2h) + 8f(x + h) - 8f(x - h) + f(x - 2h))/(12h) = f'(x) - h**4*f**(5)(x)/30 + ...` |
+| 1317 | `4aa0d3d8` | `Row` | `Forward difference (first order)` | `(f(x + h) - f(x))/h = f'(x) + h*f''(x)/2 + h**2*f'''(x)/6 + ...` |
+| 1318 | `a414f0a5` | `Row` | `Complex step` | `f'(x) = Im f(x + i*h)/h + h**2*f'''(x)/6 + ... (checked numerically with h = 1e-20)` |
+| 1319 | `01ac7354` | `Row` | `Chebyshev coefficients of e**x on [-1, 1]` | `c_n = 2*I_n(1): 2.5321, 1.1303, 0.2715, 0.0443, 0.0055, 0.00055, ... (decay faster than any geometric rate; error after degree n about c_(n+1))` |
+| 1320 | `6c65603a` | `Row` | `Clenshaw evaluation of a Chebyshev series` | `b_k = c_k + 2x*b_(k+1) - b_(k+2), S = c_0/2 + x*b_1 - b_2 (checked on e**x)` |
+| 1321 | `e47d42a7` | `Row` | `tanh(x) Pade [3/2]` | `x*(15 + x**2)/(15 + 6*x**2) = tanh(x) + O(x**7)` |
+| 1322 | `25677f9a` | `Row` | `exp(x) Pade [2/2]` | `(12 + 6x + x**2)/(12 - 6x + x**2) = e**x + O(x**5)` |
 | | | | **Convergence acceleration and tail estimates (checked)** | |
-| 1322 | `a2122192` | `Row` | `Aitken Delta-squared on Leibniz partial sums` | `s'_n = s_n - (s_(n+1) - s_n)**2/(s_(n+2) - 2*s_(n+1) + s_n): 12 partial sums of the Leibniz series gain about two digits` |
-| 1323 | `e0c88182` | `Row` | `Wynn epsilon algorithm` | `eps_(k+1)^(n) = eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); eps_(2k)^(n) are Pade [n + k/k]-type values: 9 Leibniz partial sums give pi/4 to about 5 digits in the eps_6 column (checked)` |
-| 1324 | `42ce311b` | `Row` | `Euler-Maclaurin tail estimate` | `sum_(n>N) 1/n**2 = 1/N - 1/(2N**2) + 1/(6N**3) - 1/(30N**5) + ...` |
-| 1325 | `c5b0c1fe` | `Row` | `Kummer acceleration example` | `sum_(n>=1) 1/(n**2*(n + 1)) = sum (1/n**2 - 1/(n*(n + 1))) = zeta(2) - 1` |
-| 1326 | `ab3a7aeb` | `Row` | `Romberg / Richardson table` | `T_(k,0) trapezoid with 2**k panels; T_(k,m) = (4**m*T_(k,m-1) - T_(k-1,m-1))/(4**m - 1) eliminates the h**(2m) error terms of the Euler-Maclaurin expansion` |
+| 1323 | `a2122192` | `Row` | `Aitken Delta-squared on Leibniz partial sums` | `s'_n = s_n - (s_(n+1) - s_n)**2/(s_(n+2) - 2*s_(n+1) + s_n): 12 partial sums of the Leibniz series gain about two digits` |
+| 1324 | `e0c88182` | `Row` | `Wynn epsilon algorithm` | `eps_(k+1)^(n) = eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); eps_(2k)^(n) are Pade [n + k/k]-type values: 9 Leibniz partial sums give pi/4 to about 5 digits in the eps_6 column (checked)` |
+| 1325 | `42ce311b` | `Row` | `Euler-Maclaurin tail estimate` | `sum_(n>N) 1/n**2 = 1/N - 1/(2N**2) + 1/(6N**3) - 1/(30N**5) + ...` |
+| 1326 | `c5b0c1fe` | `Row` | `Kummer acceleration example` | `sum_(n>=1) 1/(n**2*(n + 1)) = sum (1/n**2 - 1/(n*(n + 1))) = zeta(2) - 1` |
+| 1327 | `ab3a7aeb` | `Row` | `Romberg / Richardson table` | `T_(k,0) trapezoid with 2**k panels; T_(k,m) = (4**m*T_(k,m-1) - T_(k-1,m-1))/(4**m - 1) eliminates the h**(2m) error terms of the Euler-Maclaurin expansion` |
+
+
+#### P13.C03 Series Fallback Diagnosis and Method Selection  (leaves 1328..1338, 11 leaves)
+
+| ord | key | kind | expression | method and decision rule |
+|---:|:---|:---|:---|:---|
+| | | | **Classify the series by the ratio probe** | |
+| 1328 | `ccea70c5` | `Row` | `Ratio r_n = a_(n+1)/a_n tends to q, abs(q) < 1` | `linear convergence: Aitken delta-squared (exact for one geometric mode), Wynn epsilon, or direct summation to n = ln(1/tol)/ln(1/abs(q)); measured: 0.7**n tail needs 30 terms for 1e-5` |
+| 1329 | `80273f3b` | `Row` | `r_n -> 1 with n*(1 - r_n) -> p` | `logarithmic (algebraic) convergence, tail ~ c*n**(1-p): Richardson in 1/n, Levin u, Wynn rho, Euler-Maclaurin tail; plain Aitken or epsilon fail (they gain nothing on logarithmic sequences); measured: zeta(2) after 13 terms err 7.4e-2, Levin u err 1.6e-10` |
+| 1330 | `91580ddb` | `Row` | `r_n -> -q (alternating)` | `Cohen-Villegas-Zagier (rate 5.828**-n, 17.93**-n with Chebyshev-type variants), Euler transform, Levin t or u, Wynn epsilon: ln2 with 13 terms raw err 3.7e-2, epsilon_10 err 4.4e-9, Levin u N=10 err 2.3e-13` |
+| 1331 | `73e97995` | `Row` | `r_n -> 1 slower than 1 - c/n (a_n ~ 1/(n*ln(n)**s))` | `iterated-logarithmic: no extrapolation of partial sums works; use integral test tail, Euler-Maclaurin with analytic a(x), or an analytic reformulation (Kummer comparison series); convergence needs 10**(10**k) terms otherwise` |
+| 1332 | `015f4343` | `Row` | `abs(r_n) -> 1 with oscillating phase` | `several complex modes (Fourier-type tails): Levin t with omega_n = n*a_n or Pade/epsilon of the generating function at z = 1; test e**(i*n*theta)/n by Cesaro-Abel first` |
+| 1333 | `f5ec96f8` | `Row` | `Ratio r_n -> infinity (a_n ~ n!)` | `divergent factorial series: do not accelerate; go to optimal truncation, Borel/Borel-Pade or hyperasymptotics (Divergent Series chapter)` |
+| | | | **Diagnose the sum target** | |
+| 1334 | `3bf59a52` | `Row` | `Is there a closed form` | `try telescoping (Gosper/Zeilberger), hypergeometric summation theorems, partial fractions to digamma, then Abel-Plana/Euler-Maclaurin; if none, numerics with certified tail bound` |
+| 1335 | `add00d73` | `Row` | `Function-valued series sum_ a_n(x)` | `decide by x: inside radius use Horner/Estrin; near the circle use conformal map or Pade; outside use analytic continuation by Pade, Euler transform z/(1-z) map or Mittag-Leffler star expansion` |
+| 1336 | `a8b5bdad` | `Row` | `Required output` | `digits d wanted: linear d/log10(1/q) terms; with acceleration d/(log10 of rate) terms; always compare two independent accelerators (epsilon vs Levin) and accept only when they agree to the target` |
+| 1337 | `2a5287ed` | `Row` | `Two-accelerator agreement test` | `accept S when abs(T1 - T2) < tol and both stagnate for 3 consecutive orders; disagreement beyond tol/10 signals wrong class (logarithmic series fed to epsilon, divergent series to Levin)` |
+| 1338 | `4d9a95ef` | `Row` | `Condition number probe` | `rerun the transform with data perturbed by 1e-8 relative: amplification beyond 1e3 flags cancellation in the transform weights (Levin with beta = 1 on alternating series is stable, on positive series loses digits as 2**N)` |
+
+
+#### P13.C04 Convergence Acceleration for Classes of Series (Linear and Alternating)  (leaves 1339..1378, 40 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1339 | `196e4d92` | `Rule` | `Aitken Delta-Squared Process` | `A_n = s_n - (s_(n+1) - s_n)**2/(s_(n+2) - 2*s_(n+1) + s_n); exact when the error is one geometric mode c*q**n; linear sequences gain one order per application, iterated Aitken (Wynn epsilon on every second column) improves further; fails on logarithmic sequences (limit ratio of errors stays 1) and breaks by division by zero when the second difference vanishes` |
+| 1340 | `49973ad7` | `Rule` | `Iterated Aitken Safeguard` | `stop iterating when the second difference falls below 4*eps*abs(s_n) (noise floor) and use the previous iterate; guard with a denominator test abs(delta2) > 1e-14*abs(s); each pass costs 3 values and loses 2 terms` |
+| 1341 | `21b6d41e` | `Rule` | `Shanks Transformation e_k(s_n)` | `determinant ratio of Hankel-type determinants H_(k+1)(s_n)/H_k(delta2 s_n); exact for sums of k geometric modes s_n = S + sum_(j=1..k) c_j*q_j**n; equals the diagonal Pade approximant [n+k/k](1) of the generating function at z = 1 (checked by Shanks-Pade identity); cost O(k**3) naive, O(k**2) by Wynn` |
+| 1342 | `f17f2602` | `Rule` | `Wynn Epsilon Algorithm` | `eps_(-1)^(n) = 0, eps_0^(n) = s_n, eps_(k+1)^(n) = eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); even columns eps_(2k)^(n) = e_k(s_n); odd columns are auxiliary; cost k**2/2 divisions for k columns; measured on ln2 partial sums: eps_10 error 4.4e-9 from 13 terms` |
+| 1343 | `9a2a8880` | `Rule` | `Epsilon Algorithm Failure Modes` | `division by zero from equal neighbours (cure: singular rules of Wynn, skip the cross-rule 1/(a-b+...)); noise amplification in odd columns, so keep only even columns; instability when data accurate to fewer digits than the target (digits gained cannot exceed input digits minus log10(condition))` |
+| 1344 | `39d97d1e` | `Rule` | `Wynn Singular Rule` | `when eps_k^(n+1) = eps_k^(n) the rule eps_(k+1)^(n) is replaced by the cross rule N-S-E-W: (eps^N - eps^C)**-1 + (eps^S - eps^C)**-1 = (eps^W - eps^C)**-1 + (eps^E - eps^C)**-1, which avoids the infinity; Cordellier version stabilises in finite precision` |
+| 1345 | `9d2d92af` | `Rule` | `Brezinski Theta Algorithm` | `theta_(-1) = 0, theta_0 = s_n, theta_(2k+1)^(n) = theta_(2k-1)^(n+1) + 1/delta(theta_(2k)^(n)), theta_(2k+2)^(n) = theta_(2k)^(n+1) + delta(theta_(2k)^(n+1))*delta(theta_(2k+1)^(n+1))/delta2(theta_(2k+1)^(n)); accelerates some logarithmic sequences where epsilon fails; cost like epsilon` |
+| 1346 | `8e2622b5` | `Rule` | `Wynn Rho Algorithm` | `rho_(k+1)^(n) = rho_(k-1)^(n+1) + (x_(n+k+1) - x_n)/(rho_k^(n+1) - rho_k^(n)) with nodes x_n = n (or n+beta); exact for s_n = S + a/(...) rational-in-n tails; accelerates logarithmic series like sum 1/n**p where Wynn epsilon gives nothing` |
+| 1347 | `c5bcf5bb` | `Rule` | `Overholt Process` | `iterated-delta transformation built only from first differences of the partial sums (no division by second differences), same cost class as Wynn epsilon; exact for geometric-type tails of known ratio class; textbook statement, formula not rechecked (use Wynn epsilon when an exact formula is required)` |
+| 1348 | `8bc60bc5` | `Rule` | `Euler Transform of Alternating Series` | `sum (-1)**k a_k = sum_(n>=0) (-1)**n delta**n a_0/2**(n+1) with forward differences; converges when a_k is completely monotone (differences keep sign); van Wijngaarden form works with repeated averaging of partial sums; (unchecked) the error falls by about 2 per difference used` |
+| 1349 | `f1e4f051` | `Rule` | `Van Wijngaarden Transformation` | `turn alternating sum_ (-1)**k a_k into sum of alternating terms of the sub-series b_j = sum_(i>=0) a_(2**i*(j+1)) * 2**i (Rudolf Sprague style: removes the logarithmic tail), then apply Euler; standard in Numerical Recipes sums where a_k decays only like 1/k**1.01` |
+| 1350 | `2b35e34a` | `Rule` | `Cohen-Villegas-Zagier Algorithm One` | `d = (3 + sqrt(8))**n, d = (d + 1/d)/2, b = -1, c = -d, s = 0; for k = 0..n-1: c = b - c; s += c*a_k; b = (k+n)*(k-n)*b/((k+1/2)*(k+1)); result s/d; error below 2*(3+sqrt(8))**-n = 2*5.828**-n for a_k moment sequence of a positive measure on [0,1]; measured: n = 10 error 3.4e-10, n = 14 error 1.5e-13 for ln2` |
+| 1351 | `162918c5` | `Rule` | `Cohen-Villegas-Zagier Chebyshev Variant` | `replace the nodes by shifted Chebyshev polynomials of the second kind; gives rate 17.93**-n for totally monotone a_k (figure from the literature, not rechecked); cost n terms and O(n) setup; applies only when a_k = integral x**k dmu(x) (Hausdorff moments), check by positivity of differences` |
+| 1352 | `016ee67e` | `Rule` | `Cohen-Villegas-Zagier Moment Condition` | `a_k must be a Hausdorff moment sequence (completely monotone); for non-monotone a_k the method still works if a_k analytic of the form f(k) with f of moderate growth, but the error bound is lost and digits stall near the noise level 10**-(0.77*n)` |
+| 1353 | `a8564332` | `Rule` | `Zeta Alternating Series via Borwein Algorithm` | `eta(s) = sum_ (-1)**(k-1)/k**s accelerated with Chebyshev weights d_k; error about (3+sqrt(8))**-n times a factor growing with abs(Im(s)); zeta(s) = eta(s)/(1 - 2**(1-s)) for Re(s) >= 1/2 with n about 1.31 terms per digit; fails near s = 1 + 2*pi*i*k/ln2 where the denominator vanishes` |
+| 1354 | `3bd306a9` | `Rule` | `Sidi Levin-Type Variable Transformations` | `Levin u omega_n = (beta+n)*a_n for logarithmic series, Levin t omega_n = a_n for alternating series, Levin v omega_n = a_n*a_(n+1)/(a_n - a_(n+1)) for mixed; chosen by the class probe, with beta = 1` |
+| 1355 | `aa525558` | `Rule` | `Levin Transformation General Form` | `L_k^(n)(beta, s, omega) = sum_(j=0..k) (-1)**j*C(k,j)*((beta+n+j)/(beta+n+k))**(k-1)*s_(n+j)/omega_(n+j) divided by the same with 1 in place of s; exact if the remainder is omega_n*(c_0 + c_1/n + ... + c_(k-1)/n**(k-1)); cost O(k) per entry, O(k**2) for a whole row; checked: Levin u on ln2 N=10 err 2.3e-13` |
+| 1356 | `a7edf3d5` | `Rule` | `Levin Weights Stability Law` | `the sum of absolute values of the Levin weights grows like 2**k for alternating-type input (benign, error amplification near 1) but like 2**(2k)-ish for positive logarithmic series, so digits lost ~ 0.6*k; at k = 20 on zeta(2) in double precision accuracy stalls near 1e-10 (measured 1.6e-10 at N=12), use extended precision for more` |
+| 1357 | `9a46bb3d` | `Rule` | `Weniger Delta Transformation` | `delta_k^(n)(beta, s) = Levin u with omega = 1/(beta+n)-type delta and Pochhammer weights (beta+n)_(k-1)/(beta+n+k)_(k-1); strong on factorially divergent Stieltjes and inverse power series (anharmonic oscillator energies); cost O(k) per element; exact for tails c/(n+beta) rational` |
+| 1358 | `86dc8305` | `Rule` | `Weniger Sequence Transformation Choice` | `Weniger delta for alternating divergent (u-type), Weniger y for Euler-type, Weniger C/S/M variants with Pochhammer nodes for logarithmic; Weniger transforms sum divergent series of Stieltjes type with ratio 0 < rho < inf where Pade-like methods are only as good` |
+| 1359 | `d9e5f4dc` | `Rule` | `Sidi W Algorithm` | `for sums with oscillatory remainder, W_k^(n) recursion for the Levin family without computing binomial weights: numerator N_k = (N_(k-1)^(n+1) - N_(k-1)^(n))/(...) with denominators D_k similarly; O(k**2) total, stable; extends to the d-transformation` |
+| 1360 | `8aeab04d` | `Rule` | `Sidi D Transformation for Series with Mixed Terms` | `a_n has asymptotic form sum_ (ln n)**s ... with m modes; D_k^(m) uses omega_n = n**j*delta**j a_n for j = 1..m and solves the (m*k+1)-dimensional linear system; use when terms contain mixed sin(n*theta)/n**p components; cost O((m*k)**3), W recursion O(k)` |
+| 1361 | `25bafeb5` | `Rule` | `Sidi Mixed Gauss-Type Sums` | `for series sum_ f(n) where a_n has both algebraic and geometric components use the mW (modified W) transformation with nodes n_l = 2**l or Gauss-points; geometric growth of the node sequence is essential for stability` |
+| 1362 | `879ce57e` | `Rule` | `Brezinski-Redivo-Zaglia E-Algorithm` | `E_k^(n) = (E_(k-1)^(n)*g_(k-1,n+1)^(k-1) - E_(k-1)^(n+1)*g_(k-1,n)^(k-1))/(g_(k-1,n+1)^(k-1) - g_(k-1,n)^(k-1)) with auxiliary sequences g_(k,n); contains Shanks, Richardson, Levin, Overholt, Germain-Bronne as special cases of the auxiliary choices; one pass cost O(k**2) per row; use when the error model s_n = S + sum_ c_j*g_j(n) is known` |
+| 1363 | `8576c392` | `Rule` | `Germain-Bronne Transformation` | `T_n = (s_(n+1) - rho_n*s_n)/(1 - rho_n) with rho_n chosen so that the error ratio is cancelled; accelerates sequences whose error ratio is known only asymptotically; cost O(1) per term` |
+| 1364 | `337f21b5` | `Rule` | `Brezinski Beta Algorithm` | `beta_k^(n) from error model s_n - S = sum_ c_j*(n+beta)**-j, equals Richardson with nodes n+beta; exact for polynomial-in-1/n error; used on slowly convergent series with known beta (Hurwitz zeta tails)` |
+| 1365 | `e956fdb8` | `Rule` | `Chebyshev and Epsilon Algorithms for Moment Sequences` | `the Chebyshev algorithm computes the three-term recurrence of orthogonal polynomials from moments mu_n; ill-conditioned (condition ~ 10**(1.4*k) for monomial moments), use modified moments to restore stability; applied to Gauss quadrature of Stieltjes series` |
+| 1366 | `6fe03cb6` | `Rule` | `Zeta and Euler-Type Accelerators for Dirichlet Series` | `sum f(n)*n**-s with f periodic is a Hurwitz zeta combination sum_r f(r)*zeta(s, r/N)/N**s, evaluated by Euler-Maclaurin; no acceleration of partial sums needed` |
+| 1367 | `4405b31b` | `Rule` | `Kummer Transformation: subtract a series with known sum and the same asymptotic: sum a_n = sum (a_n - c*b_n) + c*sum b_n with a_n/b_n` | `c; the remainder decays faster by one power of n; repeat k times to reach n**(-k-1); example sum 1/(n**2+1) via sum 1/n**2 gains a factor n; cost one comparison series per application` |
+| 1368 | `1fe74527` | `Rule` | `Euler-Knopp Summation and Shift Transformations` | `for sum a_n z**n with z near -1 use the Euler-Knopp transform with parameter q (series in z/(1+q*(1-z))-type variable); choose q by the distance of the nearest singularity of the sum; textbook statement, parameter rule unchecked` |
+| 1369 | `e1d7b0da` | `Rule` | `Comparison with Kernel Methods (Kummer vs Levin)` | `Kummer needs a closed-form comparison series (exact, stable, order n**(-k)), Levin needs none (numerical, loses digits), so prefer Kummer for sums like zeta-related rational terms and Levin for black-box terms` |
+| 1370 | `a8312fb0` | `Rule` | `Shanks on Power Series Pade-Table Diagonal` | `with generating function at z the Shanks e_k(s_n) are Pade [n+k/k]; use the eps_(2k) column for approximants with numerator degree = denominator degree + n; at z = 1 beyond the radius use analytic continuation by Pade instead of summation` |
+| 1371 | `888dd6d4` | `Rule` | `Padé-Type and Rational Interpolation Extrapolation` | `fit r(n) = (p_0 + p_1 n)/(1 + q_1 n) to s_n for tails with 1/n branch and solve by confluent Thiele continued fractions (inverse differences); cost O(k**2); stable for monotone tails` |
+| 1372 | `64f1e21d` | `Rule` | `Thiele Continued Fraction Extrapolation` | `fit s(h) at h = 1/n by continued fraction with reciprocal differences; evaluate at h = 0; accurate for tails with poles of s in h; finite-precision cure: sort nodes by Leja order` |
+| 1373 | `a9760ac1` | `Rule` | `Richardson-Type Extrapolation for Series Tails (Gragg Form)` | `if sum_ a_n has partial sums s_N = S + c_1/N**p_1 + c_2/N**p_2 + ..., use Neville-Aitken in h = 1/N with the exponent list [p_j]; error after k columns ~ h**p_(k+1); cost k**2/2; weights alternate in sign so cancellation loses 2**k/... digits` |
+| 1374 | `f8efafc3` | `Rule` | `Richardson in Powers of 1/n Exact Law` | `with s_N = S + sum_j c_j N**(-j) and N, 2N, 4N, ... the ladder T_k = (2**k*T_(k-1)(2N) - T_(k-1)(N))/(2**k - 1) kills one power per column; measured: harmonic-like s_N = zeta(2)-partial sums from N = 4..64 give 1e-11 with 5 columns` |
+| 1375 | `4e8fd20d` | `Rule` | `Richardson with Unknown Exponents (Extended Richardson)` | `estimate p_j by successive ratios of differences, then correct; failure when exponents cluster (cond ~ 1/(p_i - p_j)); use the E-algorithm with g_j(n) = n**-p_j, or a least-squares fit to many N values` |
+| 1376 | `3fc0b845` | `Rule` | `Romberg-Like Richardson Applied to Euler-Maclaurin Series` | `for sums over equally spaced points with step h the error expansion in h**2 (analytic f) or h**p with endpoint singularity exponents; choose exponents by the endpoint behaviour (Navot); see Richardson Extrapolation (CALC) for numeric order laws` |
+| 1377 | `95bc47d6` | `Rule` | `Asymptotic Tail Estimate for Positive Terms by Integral` | `tail sum_(k>N) a_k = integral(N..inf) f(x) dx - f(N)/2 - f'(N)/12 + f'''(N)/720 - ...; two-term version has error below f''(N)/12-order; used for zeta(2): N = 10 error 3.3e-11 with 3 corrections` |
+| 1378 | `7bd034d0` | `Rule` | `Remainder Estimation by Dominant Ratio (Ratio-Bound Tail)` | `if a_(k+1)/a_k <= q for k >= N then tail <= a_N*q/(1-q); use as certified bound when ratio is monotone; for q close to 1 it exceeds the true tail by 1/(1-q) so do not use as estimator` |
+
+
+#### P13.C05 Euler-Maclaurin and Related Sum-to-Integral Fallbacks  (leaves 1379..1390, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1379 | `7dc18dd4` | `Rule` | `Euler-Maclaurin Summation Formula` | `sum_(k=a..b) f(k) = integral(a..b) f dx + (f(a)+f(b))/2 + sum_(j=1..m) B_(2j)/(2j)! * (f**(2j-1)(b) - f**(2j-1)(a)) + R_m; R_m bounded by 2*zeta(2m)/(2*pi)**(2m)*integral abs(f**(2m)); cost: derivatives only at endpoints; error order h**(2m) in the step scale; asymptotic not convergent for analytic f with poles` |
+| 1380 | `7379078b` | `Rule` | `Euler-Maclaurin Tail Form for Infinite Series` | `sum_(k=N..inf) f(k) = integral(N..inf) f + f(N)/2 - sum_(j=1..m) B_(2j)/(2j)! * f**(2j-1)(N) + R_m; pick N so that the first omitted term B_(2m+2)*f**(2m+1)(N)/(2m+2)! is below tol; typical N = 10..20 with m = 6 for 1e-15 on f(k) = k**(-s); for zeta(2) N = 10 and m = 3 gives error 3.3e-11 (checked by closed form)` |
+| 1381 | `ce8b39ec` | `Rule` | `Euler-Maclaurin Optimal Truncation` | `terms B_(2j)/(2j)!*f**(2j-1) first fall then rise like (2j)!/(2*pi*N)**(2j); optimal j ~ pi*N for entire-smooth f, minimum term ~ exp(-2*pi*N) giving exponential accuracy in N; beyond this stop` |
+| 1382 | `a7efffe6` | `Rule` | `Euler-Maclaurin with Derivatives by Automatic Differentiation` | `when f**(2j-1) is not available obtain Taylor jets at N by forward Taylor-mode AD (cost O(m**2) per jet); stable; avoids Bernoulli sign cancellation that occurs in finite differences` |
+| 1383 | `011ed4c5` | `Rule` | `Euler-Maclaurin for Singular or Endpoint-Log Terms (Navot Extension)` | `when f(x) ~ x**beta*(ln x)**s near an endpoint the correction terms use zeta(-beta-j) and its derivatives (generalised zeta values), not Bernoulli numbers; fixes the h**2 error floor of plain trapezoid` |
+| 1384 | `c92759ef` | `Rule` | `Abel-Plana Formula (fallback)` | `sum_(k>=0) f(k) = integral(0..inf) f + f(0)/2 + i*integral(0..inf) (f(i*t) - f(-i*t))/(e**(2*pi*t) - 1) dt for f analytic and of at most e**(c*abs(z)) growth, c < 2*pi in the right half plane; gives exponentially convergent sums and zeta/Hurwitz values; fails for f with singularities near the imaginary axis (add residue terms)` |
+| 1385 | `4aec7574` | `Rule` | `Abel-Plana for Alternating Sums` | `sum_ (-1)**k f(k) = f(0)/2 + i*integral(0..inf) (f(i*t) - f(-i*t))/(2*sinh(pi*t)) dt; used for eta values and alternating Bessel sums without acceleration; cost one oscillation-free integral` |
+| 1386 | `4a23f20b` | `Rule` | `Boole Summation Formula` | `alternating analogue of Euler-Maclaurin with Euler polynomials: sum (-1)**k f(k) = 1/2*(f(0)) +- sum_j E_j(0)/(2*j!) f**(j-1) boundary terms; error order f**(m); cost endpoints only` |
+| 1387 | `36616e81` | `Rule` | `Poisson Summation Resummation` | `sum_k f(k) = sum_m fhat(m) with fhat the Fourier transform; for Gaussian-like f swap to the dual sum which converges superexponentially: sum exp(-pi*k**2*t) vs t**-1/2 sum exp(-pi*m**2/t); choose the side with t >= 1 (Jacobi theta); error e**(-pi*N**2*t) after N terms` |
+| 1388 | `c4100b43` | `Rule` | `Poisson Summation with Contour Deformation (Ewald Splitting)` | `split a slowly decaying lattice sum into short-range sum with erfc and long-range sum with Gaussian weights at optimal parameter eta ~ sqrt(pi/h**2); cost O(N) terms for 1e-15 versus O(1/tol**...) direct; used for Madelung and Epstein zeta sums` |
+| 1389 | `27c058df` | `Rule` | `Zeta-Regularisation Fallback for Divergent Power Sums` | `for sum n**k use zeta(-k) as the regularised value only as a coefficient inside an Euler-Maclaurin remainder; never as the series sum` |
+| 1390 | `5e8e6c2f` | `Rule` | `Trapezoid with Analytic Integrand Gives Exponential Sum Accuracy` | `sum_(k=-inf..inf) f(kh) = integral f + O(e**(-2*pi*d/h)) when f is analytic in the strip abs(Im z) < d with decay; reduces bilateral sums to few terms: h = 0.25 for 1e-30 with d = pi/2 and Gaussian-type f` |
+
+
+#### P13.C06 Padé, Padé-Hermite, Borel, and Conformal-Map Resummation of Divergent and Slowly Convergent Series  (leaves 1391..1424, 34 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1391 | `053d02ad` | `Rule` | `Pade Approximant From Taylor Coefficients` | `[L/M] = P/Q with deg P <= L, deg Q <= M and Q*f - P = O(z**(L+M+1)); Q from a Toeplitz system of size M, cost O(M**3) by solve or O(M**2) with Levinson/Hankel recursions or epsilon algorithm; error ~ z**(L+M+1)/(...) on analytic regions; diagonal [M/M] best; checked: [4/4] of exp(z) at z=1 has error 1.1e-7 against 3.1e-6 for the degree-8 Taylor sum (same 9 coefficients)` |
+| 1392 | `b954effc` | `Rule` | `Pade Table Block Structure and Defects` | `if the Toeplitz determinant vanishes the table has square blocks of equal entries (normality fails); detection: pivot below 1e-12*max coefficient, then use the block-aware qd or epsilon algorithm with singular rule; Froissart doublets: spurious pole-zero pairs of residue ~ eps appear at the noise level and mark the number of reliable coefficients` |
+| 1393 | `c06435b9` | `Rule` | `Froissart Doublet Filter` | `remove pole-zero pairs with abs(residue) < 1e-10*norm or abs(pole - zero) < 1e-8 after solving; use SVD-based robust Pade (Gonnet-Guttel-Trefethen) with threshold tol and truncate the numerator and denominator of rank r; fixes spurious poles from noisy coefficients` |
+| 1394 | `e7cd6334` | `Rule` | `Robust Pade by SVD (Gonnet-Guttel-Trefethen)` | `build Toeplitz matrix of coefficients, take SVD, set tiny singular values to zero (rank deficiency), take null vector as Q coefficients, then P by multiplication; removes Froissart doublets at tolerance 1e-14 in double precision, cost O(M**3)` |
+| 1395 | `715b7e7b` | `Rule` | `Pade Convergence Laws (de Montessus de Ballore, Nuttall-Pommerenke): column convergence [L/M]` | `f as L -> inf for f meromorphic with exactly M poles in the disc; diagonal convergence in capacity (Nuttall-Pommerenke) for functions with branch points; Stahl theorem: convergence in capacity to the extremal domain of minimal logarithmic capacity (the Stahl domain), so the cuts of a Pade approximant are not at the cuts of f; no pointwise guarantee, always check by neighbours` |
+| 1396 | `7a3a6f2d` | `Rule` | `Stieltjes Series and Pade Convergence` | `for f(z) = integral dmu(t)/(1 + z*t) the diagonal and sub-diagonal Pade approximants converge for all z outside the negative real axis and bracket f by alternating upper/lower bounds [M-1/M] <= f <= [M/M]; bracketing is checked by comparing consecutive Pade; works for the Euler series sum (-1)**n n! z**n: [9/10](1) = 0.596311 and [10/10](1) = 0.596379 bracket the exact 0.5963473623 (checked, exact rational arithmetic)` |
+| 1397 | `c30b9679` | `Rule` | `Stieltjes Moment Test for a Series` | `coefficients c_n form a Stieltjes moment sequence iff Hankel matrices (c_(i+j)) and (c_(i+j+1)) are positive semidefinite for all sizes; test with Cholesky of 5x5 to 20x20 Hankel; positive pivots confirm Stieltjes character and justify Pade bracketing and Gauss quadrature; negative pivot at k means not Stieltjes (or noisy coefficient)` |
+| 1398 | `0340af37` | `Rule` | `Hamburger Moment Test: Hankel matrix (c_(i+j)) positive semidefinite for all sizes iff moments of a positive measure on the whole real line; the indeterminacy criterion (smallest eigenvalue of finite Hankel` | `0 faster than 1/n! growth) says if the series has non-unique sum, so Borel or Pade sums may differ by non-perturbative terms` |
+| 1399 | `661fe5f2` | `Rule` | `Pade-Hermite and Hermite-Pade Approximants` | `type II simultaneous approximants sum_ P_j(z)*f**j(z) = O(z**(N)) find algebraic approximants of degree d; solve (d+1)(M+1)-dimensional linear system by fraction-free elimination or the Beckermann-Labahn recurrence O(d*M**2); use for functions with branch cuts (square-root singularities) where Pade fails` |
+| 1400 | `9ffdc457` | `Rule` | `Quadratic Pade (Algebraic Approximant)` | `solve P0 + P1*f + P2*f**2 = O(z**N) with polynomials P_j; detects square-root branch points of the form (1 - z/z_0)**(1/2); recommended for series whose Pade poles line up along a cut; cost 3 times Pade size` |
+| 1401 | `b565c348` | `Rule` | `Differential Approximants` | `fit f to a linear ODE with polynomial coefficients sum_(j<=K) P_j(z) f**(j)(z) = Q(z) by matching the first N coefficients; singularity exponents come out as exponents of the ODE at its zeros; standard for lattice-statistics series (critical exponents to 1e-4 from 20 terms); cost one linear solve of size ~ (K+1)*deg` |
+| 1402 | `68538d29` | `Rule` | `Borel Summation (fallback)` | `for f = sum a_n z**n with a_n ~ C*n!/A**n define B(t) = sum a_n t**n/n! and f(z) = integral(0..inf) e**(-t) B(z*t) dt; valid when B has no singularity on the positive real axis (then the sum is unique); Euler series gives integral e**(-t)/(1+z*t) dt = e**(1/z)*E_1(1/z)/z, value 0.5963473623 at z = 1` |
+| 1403 | `8fd78a60` | `Rule` | `Borel-Pade Resummation` | `replace B(t) by its Pade approximant [N/N], then integrate numerically (Gauss-Laguerre or a contour); cost O(N**3) for Pade plus quadrature; convergence in capacity for B with poles on the negative axis; for a_n = (-1)**n n! the diagonal [5/5] gives 0.5974 and [10/10] 0.59638 (checked); with poles on the positive axis the integral is ambiguous (imaginary part of order e**(-A/z)) and one takes the median (Stokes) sum` |
+| 1404 | `ccadcb53` | `Rule` | `Borel Singularity Criterion` | `the nearest singularity of B at t = A determines the factorial growth a_n ~ n!/A**n and the optimal truncation error e**(-A/z); poles at positive real t give non-Borel-summable series (Stokes line), poles at negative t give Borel summable series; check by Pade poles of B` |
+| 1405 | `b051dc2c` | `Rule` | `Lateral Borel Sums and Median Summation` | `S_+- f = integral over rays slightly above/below the positive axis; difference S_+ - S_- = 2*pi*i*Res ~ e**(-A/z) (Stokes jump); median S = (S_+ + S_-)/2 gives real result for real series; used in resurgent trans-series` |
+| 1406 | `1e048859` | `Rule` | `Borel-Leroy Transform` | `replace n! by Gamma(n + b + 1) with the shift b so that Borel transform has better analytic structure; b chosen so that the nearest-singularity exponent matches (estimated by Pade of the log-derivative); lowers Borel-Pade error by factor 10 to 100 in anharmonic oscillator` |
+| 1407 | `ba236eb5` | `Rule` | `Mittag-Leffler Star Expansion` | `Borel summation within the Borel polygon is replaced by the star of f to analytically continue the Borel transform beyond its disc; algorithmic: map the star domain to the unit disc and re-expand; converges for the whole cut plane when the only singularities are on a ray` |
+| 1408 | `d4216af4` | `Rule` | `Conformal Mapping Resummation: map the cut-plane domain of B(t) (or of f) to the unit disc by w = t/(t + A) type map, reexpand in w, sum to w near 1; convergence geometric with ratio set by the conformal radius; with the factorial variable z` | `log: cost O(N**2) reexpansion; Le Guillou-Zinn-Justin for phi**4 critical exponents` |
+| 1409 | `a309c50a` | `Rule` | `Conformal Borel Resummation` | `Borel transform B(t) with the first singularity at t = -A mapped by u = (sqrt(1 + t/A) - 1)/(sqrt(1 + t/A) + 1), resum series in u at u(t)=...; accelerates the Borel integral when the analytic structure is a single cut along negative axis; error geometric in order N` |
+| 1410 | `0fc501a5` | `Rule` | `Euler's Series Transformation (z/(1-z) type): z` | `y = z/(1 + c*z) maps the half-plane Re(z) >= -1/(2c) into the unit disc; the re-expanded series in y converges where the original diverges (alternating Stieltjes series at z > 1); cost O(N**2) by binomial reexpansion; stability poor for large c` |
+| 1411 | `796b97ed` | `Rule` | `Nuttall Compact and Quadratic Pade Methods for Cut Functions` | `find rational approximants with a minimal number of poles along the Stahl cut; used when f has branch points at both ends; cost O(N**3)` |
+| 1412 | `caf30987` | `Rule` | `Optimal Truncation of Asymptotic Series` | `terms a_n z**n with a_n ~ n!/A**n have smallest term at n* = A/z; remainder error ~ sqrt(2*pi*n*)*e**(-A/z) times a_(n*); checked by Euler series: z = 0.1 smallest term at n = 9 (3.6e-4), truncated sum 0.91582 against exact 0.915633; superasymptotics: truncating there gives exponentially small error` |
+| 1413 | `46bbaea6` | `Rule` | `Hyperasymptotic Expansion (Berry-Howls)` | `after optimal truncation re-expand the remainder as integral over Borel plane singularities with Stokes multipliers; each stage squares the accuracy: stage k reaches e**(-k*A/z) error; implemented as terminants (Dingle) with Stokes multipliers computed from the large-order growth; used for Bessel and Airy asymptotics to 1e-30` |
+| 1414 | `68a0ad69` | `Rule` | `Dingle Terminant Method` | `the remainder after optimal truncation is written as a Stokes multiplier times a terminant (incomplete-Gamma-type function); accuracy about e**(-2*A/z) after one stage (textbook statement)` |
+| 1415 | `eedd58d4` | `Rule` | `Resurgent Trans-Series Resummation` | `f = sum_ sigma_k*e**(-k*A/z) z**beta*(series_k) with Stokes constants sigma_k fixed by the large-order behaviour of the perturbative series (a_n ~ sum Stokes_k Gamma(n - beta_k) A**(-n+beta_k)); necessary when the median resummation of one sector is not real or when non-perturbative terms are of same order as the optimally truncated error` |
+| 1416 | `42cfc09a` | `Rule` | `Large-Order Behaviour Fit (Dispersion Relation)` | `estimate Stokes constants and A from a_n ~ S*Gamma(n + b)/A**(n+b) by log-linear fit of ratios a_(n+1)/a_n ~ (n+b)/A; the ratio test gives A and b to 1e-6 with 50 terms for anharmonic-oscillator series; error in A after Richardson in 1/n ~ n**-k` |
+| 1417 | `f32b58e6` | `Rule` | `Lipatov Large-Order Estimate` | `for the number-of-instantons ordering a_n ~ (-1)**n*n!*(..)**n/(n**b) predicts sign pattern; check against the ratios before choosing Borel-Pade sign conventions` |
+| 1418 | `eda85b80` | `Rule` | `Factorial Series Representation` | `f(z) = sum_ c_n n!/(z(z+1)...(z+n)) converges in half-plane Re(z) > lambda for functions with inverse-factorial Borel representation; Norlund-type; used for gamma-function asymptotics and for digamma accelerations; Nielsen factorial series for E_1 at 1e-12 from 40 terms` |
+| 1419 | `9710daf8` | `Rule` | `Asymptotic Series of Stieltjes Type Bounds` | `for f(z) = integral dmu(t)/(1+z*t) the error of the m-term asymptotic truncation is bounded by the next term in absolute value and has the same sign (alternating, monotone); gives certified bound without Borel resummation; check Stieltjes moment condition first` |
+| 1420 | `c3caf770` | `Rule` | `Sequence Transformations for Divergent Series (Weniger vs Pade vs Borel)` | `Weniger delta and Levin u sum Stieltjes-type factorial divergences with errors comparable to Borel-Pade and cost O(N) per entry instead of O(N**3); Borel needs B analytic continuation; choose Levin/Weniger when only the first 30 coefficients are known and the growth is single-factorial` |
+| 1421 | `8d33bf15` | `Rule` | `Shanks Pade Summation of Power-Law Divergent Series: if a_n grows only polynomially use Cesaro/Abel or epsilon with parameter z = 1 - delta then z` | `1 (Abel-Pade); Pade [N/N](1) for the geometric-type divergent sum; exact for 1 + 2z + 3z**2 + ... = 1/(1-z)**2 at z = -1` |
+| 1422 | `3f3823ee` | `Rule` | `Summability Method Selection for Divergent Series` | `Cesaro (C,k) for polynomial-growth terms, Abel for power series on the circle, Borel for factorial growth, Borel-Pade or Weniger for factorial growth with limited coefficients, Mittag-Leffler for exponential-polynomial; order of strength: Cesaro < Abel < Borel < Euler-Borel; consistent sums when more than one applies (regular methods)` |
+| 1423 | `a6433e84` | `Rule` | `Lindelof Summation and Mittag-Leffler Star: sum a_n z**n summed in the star of f by multiplying a_n by n**(-delta*n) (Lindelof factors) with delta` | `0; use when f is analytic in a star-shaped domain around 0 and ordinary Pade fails; textbook statement` |
+| 1424 | `8918de3c` | `Rule` | `Kummer-Type Conformal Map for Branch Points` | `uniformising variable w = 1 - sqrt(1 - z/z_0) maps the cut z-plane to the unit disc; re-expand f as series in w converges geometrically; cost O(N**2); effective for functions with one square-root branch point (ln(1-z) series at z = -10: Taylor diverges, w-series converges)` |
+
+
+#### P13.C07 Extraction of Coefficients, Power-Series Arithmetic, Newton Iteration, and Reversion  (leaves 1425..1451, 27 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1425 | `6c0a41f5` | `Rule` | `FFT and Cauchy Coefficient Extraction` | `a_n = (1/(2*pi*i)) integral f(z)/z**(n+1) dz discretised on M points of radius r: a_n ~ (1/(M*r**n)) sum_k f(r*w**k) w**(-n*k) with w = e**(2*pi*i/M); aliasing error sum_j a_(n+j*M) r**(j*M); choose r near the radius of convergence times 0.9 and M >= 2*N to keep errors below 1e-12 relative to max coefficient; cost O(M log M)` |
+| 1426 | `a0de0cf6` | `Rule` | `Cauchy Radius Selection for Coefficient FFT` | `extraction error is about eps*max abs f on the circle over r**n; choose r minimising max abs f on the circle divided by r**n; error amplification (r/rho)**n for r > rho ... measured in double precision: error 1e-9 at r = 0.99*rho for n = 30` |
+| 1427 | `b675cf97` | `Rule` | `Lyness-Moler Differentiation by FFT` | `derivatives f**(n)(a) = n!*a_n from coefficient extraction; stable only for modest n < 20 in double precision since n!/r**n amplifies rounding; use Taylor jets by AD for higher` |
+| 1428 | `1f890267` | `Rule` | `Coefficient Extraction by Saddle Point Fallback` | `a_n ~ f(r)/(r**n*sqrt(2*pi*b(r))) with r solving r*f'(r)/f(r) = n and b(r) the second log-derivative; relative error O(1/n) for entire-type f; used for combinatorial sums (admissible functions, Hayman); correct to 4 digits at n = 50 for exp(e**z - 1)` |
+| 1429 | `adee3e6e` | `Rule` | `Singularity Analysis (Flajolet-Odlyzko Transfer)` | `if f ~ (1 - z/rho)**(-alpha) near the dominant singularity rho (Delta-analytic) then a_n ~ rho**-n*n**(alpha-1)/Gamma(alpha)*(1 + c_1/n + ...); gives asymptotics when no closed form; error O(1/n) first correction; fails with several dominant singularities of equal modulus (periodic)` |
+| 1430 | `c68633b9` | `Rule` | `Power Series Multiplication by FFT/Karatsuba: Karatsuba O(n**1.585) beats classical O(n**2) at n > 30; FFT O(n log n) beats Karatsuba at n > ~ 500 in floating point; rounding growth ~ eps*log n*max coefficient ratio; scaling z` | `r*z needed to equalise magnitudes` |
+| 1431 | `e5e84044` | `Rule` | `Power Series Reciprocal by Newton Iteration` | `g_(k+1) = g_k*(2 - f*g_k) mod z**(2**(k+1)) starting from 1/f(0); quadratic convergence doubles precision each step; total cost 2*M(n) (M(n) = multiplication cost); error recurrence e_(k+1) = e_k**2 in the ring; verified: 10 terms of 1/(1 - z - z**2) by 4 steps` |
+| 1432 | `c1b4a6b0` | `Rule` | `Power Series Square Root and Power by Newton` | `g_(k+1) = (g_k + f/g_k)/2 mod z**(2**(k+1)) or via exp(alpha*log f); cost a small constant times M(n); avoid when f(0) = 0 (use Puiseux shift)` |
+| 1433 | `33876278` | `Rule` | `Power Series Exponential by Newton` | `g_(k+1) = g_k*(1 + h - log g_k) mod z**(2**(k+1)), log via integral of g'/g; cost about 4.5*M(n) with log by Newton reciprocal, improved by the Bostan-Schost scheme to a smaller constant; log itself is O(M(n)); textbook statement, constants not rechecked` |
+| 1434 | `b3ed7371` | `Rule` | `Power Series Composition (Brent-Kung)` | `f(g(z)) mod z**n with baby-step giant-step costing O(sqrt(n)*M(n)) or O(n**(omega/2)) with rectangular matrix multiplication; use when g(0) = 0; for n = 1000 about 30 times faster than Horner composition (Horner needs n multiplications of size n)` |
+| 1435 | `ee34422a` | `Rule` | `Brent-Kung Composition Algorithm One and Two` | `choose m = ceil(sqrt(n)), compute g**0..g**m, then write f(g) = sum_j f_j(g)*(g**m)**j: matrix product of an m x m by m x n matrix; exact in rational arithmetic` |
+| 1436 | `8b3bcd7c` | `Rule` | `Series Reversion by Lagrange Inversion` | `if y = f(x) = x + a_2*x**2 + ..., then [y**n] x = (1/n)*[x**(n-1)] (x/f(x))**n; each coefficient costs O(n) multiplications of series giving total O(n**3) naive or O(n*M(n)) with powers by log/exp; checked: reversion of sin gives arcsin coefficients 1, 1/6, 3/40, 5/112` |
+| 1437 | `bdc5ef5d` | `Rule` | `Reversion by Newton Iteration` | `solve f(g(y)) = y with g_(k+1) = g_k - (f(g_k) - y)/f'(g_k) mod y**(2**(k+1)); cost about 2*M(n)*composition cost; with Brent-Kung composition total O(sqrt(n)*M(n)*log n); preferable for n > 100` |
+| 1438 | `cd76472b` | `Rule` | `Fast Reversion by Doubling Precision` | `r_(k+1) = r_k - f(r_k)/f'(r_k) with precision doubling and Brent-Kung compositions of cost O(sqrt(n)*M(n)); not recommended below n = about 200` |
+| 1439 | `925873eb` | `Rule` | `Bostan-Salvy-Schost Power Series Composition` | `composition f(g) with g algebraic (or f D-finite) in O(M(n)) via linear ODE satisfied by f(g) rather than generic composition; D-finite closure: f D-finite of order r then f(g) D-finite of order r with polynomial coefficients; reduces cost from O(n**1.5) to O(n*log n)` |
+| 1440 | `a97e2138` | `Rule` | `Differential Equation by Coefficient Recurrence for D-Finite Series` | `if f satisfies sum_ p_j(z) f**(j) = 0 then coefficients satisfy a P-recurrence of order r; computing n coefficients by recurrence costs O(n) multiplications (O(n log n) bit operations with binary splitting); stable only if the recurrence is dominant; otherwise use Miller backward recurrence (see sequences)` |
+| 1441 | `21f7b36c` | `Rule` | `Newton Iteration for Implicit Series (Fixed Point on Power Series)` | `solve F(z, y(z)) = 0 with simple root y_0 by y_(k+1) = y_k - F(z, y_k)/F_y(z, y_k) mod z**(2**(k+1)); quadratic convergence; used for algebraic generating functions (Catalan: y = 1 + z*y**2); verified: 8 coefficients of Catalan GF in 3 steps` |
+| 1442 | `9e9fe712` | `Rule` | `Newton-Puiseux Polygon for Algebraic Series` | `expansions of branches y(z) of P(z, y) = 0 near z = 0: slope segments of the Newton polygon give exponents; iterate with substitution y = z**(p/q)*(c + y1); terminates with ramification; algorithm costs O(d**3) per branch; produces Puiseux series coefficients to arbitrary order` |
+| 1443 | `10def6c6` | `Rule` | `Hensel-Newton Lifting of Power Series Solutions` | `lift a root mod z to mod z**(2**k) of F(z, y); cost doubles per step; the same scheme gives p-adic expansions; correctness requires F_y(0, y_0) != 0 (simple root), fails at branch points where it is replaced by Puiseux expansion` |
+| 1444 | `7e2a692a` | `Rule` | `Reciprocal and Division of Series in Floating Point: Newton iteration is self-correcting in each step but input rounding is carried through unchanged; condition number of the division = 1/abs(f(0)) so keep f(0) not too small; use scaling z` | `s*z to equalise coefficient sizes` |
+| 1445 | `91e3cc88` | `Rule` | `Series Truncation for Rational Function Evaluation (Chebyshev Economisation)` | `replace a truncated Taylor series by Chebyshev truncation of the same degree to cut the maximum error by up to 2**(n-1) factor; coefficients obtained by the Chebyshev-to-monomial conversion with exact fraction arithmetic; max error of degree-6 exp on [-1,1]: Taylor 2.2e-4, Chebyshev truncation 4.2e-6, minimax 2.5e-6 (cross-reference Remez minimax in functional-approx)` |
+| 1446 | `561a0a81` | `Rule` | `Lanczos tau Method and Telescoping of Power Series` | `perturb the differential equation by tau-terms of Chebyshev polynomials to get polynomial solutions with near-minimax error; degree n solution error ~ max tau term; cost solves a banded linear system O(n)` |
+| 1447 | `23b99a8b` | `Rule` | `Minimax Replacement of Taylor by Remez Exchange` | `replace truncation to degree n with the Remez best uniform polynomial: the error is equioscillating with n+2 extrema, near-best factor at most 1 + (2/pi)*ln(n); typical improvement 8x over Taylor for exp degree 6 on [-1,1]; see Remez Exchange Algorithm (functional-approx)` |
+| 1448 | `779dbdc9` | `Rule` | `Carathéodory-Fejer Approximation` | `near-best rational/polynomial approximants from the singular values of the Hankel matrix of Chebyshev coefficients; error is approximately the (n+1)st singular value sigma_(n+1) with relative error 1e-10 to the true minimax for analytic f; cost O(N**3) for Hankel SVD or O(N**2) by Lanczos; used as a starting guess for Remez` |
+| 1449 | `8d943f0f` | `Rule` | `Chebyshev Series from Taylor by Fast Transform` | `Chebyshev coefficients c_k = (2/N)*sum f(cos(pi*(j+1/2)/N))*cos(k*pi*(j+1/2)/N) by DCT in O(N log N); decay rate rho**-k for analytic in Bernstein ellipse rho: truncate at k where abs c_k < tol; robust, no Gibbs issues if f analytic` |
+| 1450 | `0d4e4ead` | `Rule` | `Clenshaw Evaluation of Chebyshev Series` | `b_k = c_k + 2*x*b_(k+1) - b_(k+2); result value (b_0 - b_2 + c_0)/2 with the c_0 convention; forward stable for abs x <= 1; error bound ~ n*eps*sum abs c_k; cost n multiply-adds; do not use monomial Horner after conversion since cancellation grows like (1+sqrt 2)**n` |
+| 1451 | `9b15c9fd` | `Rule` | `Rational Chebyshev and Pade-Chebyshev Approximants` | `Pade conditions applied to Chebyshev coefficients (not Taylor); error equioscillates nearly; used for functions with poles or decays; dual-error comparison to Taylor-Pade at same degree` |
+
+
+#### P13.C08 Rigorous Truncation Bounds for Series Remainders  (leaves 1452..1461, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1452 | `b1023484` | `Rule` | `Cauchy Estimate Bound` | `if f analytic with abs f <= M on abs z <= r then abs a_n <= M/r**n; remainder after N terms for abs z = rho < r is at most M*(rho/r)**(N+1)/(1 - rho/r); certified and cheap; sharpness: tight for f with pole on the circle` |
+| 1453 | `4d9c9a5d` | `Rule` | `Lagrange Remainder Bound` | `abs R_N(x) <= max_t abs f**(N+1)(t)*abs(x - a)**(N+1)/(N+1)!; evaluate derivative maximum by interval arithmetic or Cauchy estimate; real-variable sufficient; for exp: abs R_N(x) <= e**abs(x)*abs(x)**(N+1)/(N+1)!; N = 17 gives 1e-16 at x = 1` |
+| 1454 | `eefe792b` | `Rule` | `Taylor Model Bound (Makino-Berz)` | `represent f as polynomial plus interval remainder; arithmetic propagates both, so a rigorous bound results with dependency-problem reduction; remainder shrinks as h**(N+1); cost O(N**2) per multiplication in one variable` |
+| 1455 | `fc31ae2a` | `Rule` | `Alternating Series Remainder` | `if terms decrease monotonically to 0 then abs R_N <= a_(N+1) and R_N has the sign of the first omitted term; check monotonicity by ratio; not valid if terms increase at some step (verify by difference sign)` |
+| 1456 | `b3f8f1a0` | `Rule` | `Integral Test Remainder` | `for a_n = f(n) with f positive decreasing, integral(N+1..inf) f <= R_N <= integral(N..inf) f; sharpened by Euler-Maclaurin (two-sided with Bernoulli corrections); bracket width f(N+1) in plain form` |
+| 1457 | `0d1bafa6` | `Rule` | `Ratio and Root Bound Remainder` | `if abs(a_(k+1)/a_k) <= q < 1 for k >= N then R_N <= abs(a_(N+1))/(1 - q); root version R_N <= q**(N+1)/(1 - q) with q >= limsup abs(a_k)**(1/k); safe but loose by factor 1/(1-q) for slowly decaying ratios` |
+| 1458 | `8a5159e1` | `Rule` | `Dirichlet and Abel Summation Bound` | `sum a_k*b_k with partial sums of a bounded by A and b_k monotone to 0 has remainder <= 2*A*b_(N+1); used for trigonometric series like sum sin(k*x)/k with A = 1/sin(x/2) giving error 2/(abs(sin(x/2))*N)` |
+| 1459 | `e9e16032` | `Rule` | `Carlson and Padé Remainder Bounds via Stieltjes Bracketing` | `[N-1/N] and [N/N] give sharp rigorous two-sided bounds for Stieltjes series; the interval width is a few orders smaller than the Borel optimal-truncation error; use for certification` |
+| 1460 | `9f7d049a` | `Rule` | `Interval Arithmetic Evaluation of Truncated Series` | `evaluate the polynomial part with interval Horner (width ~ n*eps*sum abs terms) and add the rigorous remainder interval; yields guaranteed enclosure; widening due to dependency grows as n*eps*sum_abs/sum for cancelling series` |
+| 1461 | `b0460d92` | `Rule` | `Ball Arithmetic with Rigorous Bounds (Arb Style)` | `midpoint-radius arithmetic with error propagation; remainder bounds from tail majorants (geometric/tail integral); analytic for hypergeometric functions with automatic term count; cost 1.1 to 3 times floating point` |
+
+
+#### P13.C09 Bit-Burst and Binary Splitting for Series at High Precision  (leaves 1462..1474, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1462 | `0275de95` | `Rule` | `Binary Splitting for Hypergeometric Series` | `for sum_ p(k)/q(k)-type terms with rational term ratio t_(k+1)/t_k = P(k)/Q(k) compute P, Q, T recursively on halves: T(a,b) = T(a,m)*Q(m,b) + P(a,m)*T(m,b); cost O(M(N)*log N) for N-bit result, versus O(N**2) naive; e to 10**6 digits in seconds; verified: e from 20 terms by splitting equals direct sum` |
+| 1463 | `993bd415` | `Rule` | `Binary Splitting for Constants (Chudnovsky)` | `1/pi = 12*sum (-1)**k*(6k)!*(13591409 + 545140134*k)/((3k)!*(k!)**3*640320**(3k+3/2)) gives 14.18 digits per term; with binary splitting cost O(M(n)*log**2 n) for n digits; check: 1 term gives pi = 3.141592653589734 (error 6e-14)` |
+| 1464 | `43b05330` | `Rule` | `Bit-Burst Algorithm` | `evaluate f(x) for a real x at precision p by splitting x = x_0 + x_1 + ... with x_j having 2**j bits, using the Taylor expansion of f around the previous point with rational shifts, each by binary splitting; cost O(M(p)*log**2 p) versus O(p**2); applied to exp, sin, log, hypergeometric and D-finite functions` |
+| 1465 | `efa2b86b` | `Rule` | `Rectangular Splitting (Paterson-Stockmeyer)` | `evaluate p(x) of degree n with about 2*sqrt(n) nonscalar multiplications: precompute x**2..x**m, group coefficients into blocks, Horner over x**m; for n = 100 uses 19 nonscalar mults instead of 99; scalar multiplications count n; for rational coefficients scalar steps are cheap` |
+| 1466 | `4461834c` | `Rule` | `Smith Rectangular Splitting for Series in Arb` | `reuse x**j for j <= m ~ sqrt(n) and combine by Horner with power x**m; error accumulates only in the last Horner step so bounded by m*eps*sum abs; used for exp/sin/cos at precision up to 10**5 bits` |
+| 1467 | `24c043f1` | `Rule` | `Argument Reduction Before Series` | `reduce by halving r times (exp(x) = (exp(x/2**r))**(2**r)) with r ~ sqrt(p) bits; terms needed ~ p/(r+log(p)) vs p/log p; squarings lose r bits so add r guard bits; optimum r ~ sqrt(p/2) for Taylor of exp; total cost O(M(p)*p**(1/2))` |
+| 1468 | `726ab3a1` | `Rule` | `Argument Reduction by Addition Formula for Trigonometric` | `compute cos(x/2**r) by Taylor then double with cos(2t) = 2*cos(t)**2 - 1 (loses bits near cos = 1; prefer sin(2t) = 2*sin(t)*cos(t) with cos from sqrt(1 - sin**2)); stable forms; checked: r = 4 doubling of sin on 1.0 retains 14 digits at 53-bit` |
+| 1469 | `3c3edb23` | `Rule` | `Estrin Scheme` | `p(x) = (a0 + a1*x) + x**2*(a2 + a3*x) + x**4*(...): depth log2 n, n multiply-adds and log n squarings; two to three times faster than Horner on pipelined/SIMD hardware for degree 8 to 16; rounding error comparable to Horner (bound ~ 2*n*eps*sum abs a_k abs x**k)` |
+| 1470 | `4c0b1262` | `Rule` | `Horner Scheme Error Law` | `backward-stable with relative error bounded by gamma_(2n) * sum abs a_k*abs(x)**k, i.e. condition number sum abs a_k abs x**k / abs p(x); fails near roots (no correct digits when abs p small); compensated Horner (Graillat-Langlois-Louvet) squares the precision: error <= u + gamma_(2n)**2*cond` |
+| 1471 | `d990255a` | `Rule` | `Compensated Horner (Error-Free Transformations)` | `computes the Horner step with TwoSum and TwoProd and accumulates the error polynomial in a second Horner, giving results as accurate as double-double with cost about 3x to 4x; relative error <= u + gamma_(2n)**2*cond so correct to u while cond < 1/u` |
+| 1472 | `cc2ff5fa` | `Rule` | `Double Exponential Argument Conditioning for Power Series` | `scale the variable so the series coefficients are O(1): z = r*w with r = radius/2; rounding bound improves by (r/rho)**n factor; use rescaling when coefficients span more than 1e8` |
+| 1473 | `7b940375` | `Rule` | `Dense Output via Taylor Coefficients (Jets)` | `cheap formula f(x0 + h) from stored Taylor jet of order m; error ~ f**(m+1)*h**(m+1)/(m+1)!; recompute jet when h > 0.5*rho; used in Taylor ODE integrators and series reflection steps` |
+| 1474 | `a3f0b0c1` | `Rule` | `Nevanlinna-Pick and Hardy-Space Resummation Check` | `for functions of positive real part in the half plane (Herglotz) the Pade approximants have interlacing poles on the real axis; check if all Pade poles are real and negative to confirm the Stieltjes character; violations mean noise in coefficients` |
+
+
+#### P13.C10 Compensated and Accurate Summation of Series Terms  (leaves 1475..1486, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1475 | `a9093d8c` | `Rule` | `Kahan Compensated Summation` | `carry c = (t - s) - y, y = x - c, t = s + y; error bound 2*eps*sum abs x_i + O(n*eps**2)*sum abs x_i independent of n to leading order, versus n*eps for naive; cost 4 flops per term; failure: breaks under value-unsafe optimisations (-ffast-math) and when abs x_i exceeds abs s (use Neumaier)` |
+| 1476 | `8ca42513` | `Rule` | `Neumaier Compensated Summation (Improved Kahan-Babuska)` | `t = s + x; c += (s - t) + x if abs s >= abs x else (x - t) + s; result s + c; error bound 2*eps*abs(sum) + O(n*eps**2)*sum abs x, correct also when terms exceed running sum; cost 7 to 8 flops per term` |
+| 1477 | `f524d998` | `Rule` | `Pairwise Cascade Summation` | `recursive halving with base blocks of 8 to 128 terms summed naively; error bound eps*log2(n)*sum abs x versus eps*n; cost n-1 additions, no extra flops, good SIMD behaviour; used in numerical libraries for dot products and sums` |
+| 1478 | `b0fc910e` | `Rule` | `Sum2 and SumK (Ogita-Rump-Oishi)` | `repeated TwoSum error-free transformations; Sum2 gives result as if computed in twice precision; SumK gives K-fold precision: error <= eps*abs(sum) + gamma_(n-1)**K*sum abs x; cost about 7*(K-1)*n flops; correct to full precision while cond*eps**K < 1` |
+| 1479 | `ca2c2807` | `Rule` | `Priest Doubly Compensated Summation` | `sort descending by magnitude and use Kahan style compensation twice: error <= 2*eps*abs(sum) independent of n; cost n log n sort; use for sums with terms in huge dynamic range; the strongest in precision but slow` |
+| 1480 | `c11bc857` | `Rule` | `Exact Summation by Long Accumulator (Kulisch, Zhu-Hayes iFastSum, Demmel-Nguyen ReproBLAS)` | `superaccumulator of 4000 bits or expansion arithmetic produces correctly rounded or reproducible sums; cost 2x to 10x; use when bitwise reproducibility required across parallel reductions` |
+| 1481 | `51c6ced0` | `Rule` | `Reproducible Summation by Binning (Demmel-Nguyen)` | `pre-rounding to exponent bins gives the same answer independent of order and thread count; error bound ~ n*eps*2**(-W)*max abs for bin width W; cost 1.2x to 3x of naive; suited for ReproBLAS-type reductions` |
+| 1482 | `8c5c9953` | `Rule` | `Smallest-First or Reverse Order Summation` | `sum terms of a decreasing positive series from the smallest term up to avoid absorption; for sum 1/k**2 to 1e6 terms ascending error 7e-17 versus descending 1e-10 (rounding drift); cost zero; for alternating or oscillating terms use pairwise instead` |
+| 1483 | `b2c875a5` | `Rule` | `Sum of Positive Series with Terms Below Eps Fraction` | `stop when term < eps*partial sum/(1 - ratio)-bound; the sum is already complete within rounding; with log-convergent terms use the tail integral estimate` |
+| 1484 | `61289462` | `Rule` | `Dot Product Compensated (Dot2)` | `TwoProd via FMA or Veltkamp split and TwoSum; error <= eps*abs(dot) + gamma_n**2*sum abs xy; cost about 25 flops without FMA, ~10 with FMA; used for series of products` |
+| 1485 | `12ba36af` | `Rule` | `Veltkamp-Dekker Splitting for Series Terms` | `split a = a_h + a_l with a_h = fl(c*a - fl(c*a - a)) and c = 2**27 + 1; products by Dekker give the exact error term in 17 flops without FMA; precondition: no overflow of c*a` |
+| 1486 | `841d2a9d` | `Rule` | `Double-Double and Quad-Double Series Evaluation` | `evaluate the truncated series in double-double (106 bit) when compensated sums are not enough; 8x to 12x of double cost; quad-double 212 bit 60x; adequate for coefficient extraction and Pade of ill-conditioned Hankel systems` |
+
+
+#### P13.C11 Failure Cases, Counterexamples and Diagnostics for Series Fallbacks  (leaves 1487..1502, 16 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1487 | `2ffde5ad` | `Rule` | `Epsilon Algorithm on Logarithmic Series Counterexample` | `partial sums of sum k**-2 after 13 terms through epsilon column 6 improve error by factor only 1.3 while Levin u improves 4.6e8-fold; always probe the class first` |
+| 1488 | `f07ac70e` | `Rule` | `Levin Transform on Divergent Positive Series Counterexample` | `for sum n! z**n with z = 1 the transform gives a finite number without meaning; check convergence class by ratio probe and Stieltjes test, since transformations of divergent series produce spurious limits` |
+| 1489 | `a904ae6d` | `Rule` | `Pade Spurious Pole Counterexample` | `[3/3] of a function with coefficients rounded to 1e-6 gives poles inside the unit circle of modulus 1e-3 (Froissart); reliability limit: usable order <= number of digits/2 in coefficients` |
+| 1490 | `a77e2e01` | `Rule` | `Borel-Pade on Non-Borel-Summable Series` | `the Borel integral along the real axis hits a pole; the numerical integral depends on contour side and the result differs by 2*pi*Res ~ e**(-A/z); mark by poles of the Pade on positive real axis and switch to median sum or hyperasymptotics` |
+| 1491 | `913375d1` | `Rule` | `Aitken Applied to Logarithmic Series Counterexample` | `for s_n = sum k**-1.5 the Aitken sequence still has error ~ 1/sqrt n, same order as raw; only the Richardson in n**(-1/2) cures` |
+| 1492 | `702d18b7` | `Rule` | `Euler-Maclaurin Divergence Counterexample` | `for f(x) = 1/(1 + x**2) at spacing 1 the Bernoulli series diverges (poles at +-i), the best accuracy ~ e**(-2*pi) = 1.9e-3 only; use Abel-Plana with residue terms (exactly: coth(pi) series) or partial fractions` |
+| 1493 | `fe7aff92` | `Rule` | `Cohen-Villegas-Zagier on Non-Monotone Terms Counterexample` | `for a_k = cos(k*theta)/k with theta = 2.5 the error stalls near 1e-4 where the moment assumption fails; use Levin t or Euler transform with complex arithmetic` |
+| 1494 | `73ac4da8` | `Rule` | `Richardson with Wrong Exponent Counterexample` | `assuming error ~ 1/n when true error is n**(-1/2) leaves error ~ n**(-1/2) (the extrapolation produces no gain); estimate the exponent first by the three-point formula p ~ log2((s_n - s_(n/2))/(s_(2n) - s_n))` |
+| 1495 | `065caa3d` | `Rule` | `Rounding Floor Diagnostic for Acceleration` | `all nonlinear transforms have a noise floor at about eps*condition ~ eps*2**(k) for k columns; stop when the column difference stops decreasing for two columns in a row` |
+| 1496 | `908842b2` | `Rule` | `Truncation versus Rounding Balance for Series` | `choose N so that remainder bound ~ unit roundoff times partial sum; additional terms beyond that add noise only; with Kahan the roundoff term is eps and truncation term dominates` |
+| 1497 | `9ccb6dff` | `Rule` | `Numerical Evidence of Radius of Convergence by Domb-Sykes Plot` | `plot a_n/a_(n-1) against 1/n; the intercept at 1/n = 0 is 1/rho and the slope gives the exponent: a_n/a_(n-1) ~ (1/rho)*(1 + (alpha - 1)/n); linear fit with Richardson improves rho to 1e-6 at 30 terms; fails with complex-conjugate singularities (oscillating ratios) where Pade poles must be used` |
+| 1498 | `1b8549a2` | `Rule` | `Mercer-Roberts Fit for Complex Singularity Pair` | `the ratio method with oscillation a_n ~ rho**-n*n**(alpha-1)*cos(n*theta + phi) is fit by a three-term linear recurrence fitted by least squares; recovers rho*e**(+-i*theta) and alpha` |
+| 1499 | `88c346ab` | `Rule` | `Hankel Rank Detection of Rational Generating Functions` | `the Hankel determinant rank of (a_(i+j)) equals the denominator degree for rational f; numerical rank by SVD with threshold 1e-10; use to decide if the series is exactly summable by Pade (rank r < N) or needs an infinite expansion` |
+| 1500 | `5c5b8fc0` | `Rule` | `Padé Diagonal Test for Meromorphic Character` | `the convergence of the Pade poles to fixed positions with increasing order marks poles of f; poles that wander along curves mark a branch cut (Stahl); the distinction fixes whether a rational or algebraic/Hermite-Pade approximant is appropriate` |
+| 1501 | `7a508b28` | `Rule` | `Cross-Check of Sum by Two Domains` | `evaluate the same sum by Euler-Maclaurin and by direct acceleration on shifted tail start N and 2*N; the agreement of tails to 3 digits above the target verifies the truncation bound` |
+| 1502 | `25f9a32b` | `Rule` | `Parameter Study of Truncation Index in Levin Method` | `scan k = 4..30 with beta = 1 and 2; choose the stable plateau where consecutive transforms agree to tolerance; report the width of the plateau as accuracy estimate` |
+
+
+#### P13.C12 Additional Series Fallbacks and Cross-Checks  (leaves 1503..1510, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1503 | `f3402a9a` | `Rule` | `Wynn Epsilon Cross-Check with Pade Table Equivalence` | `the even epsilon column of partial sums of a power series at z equals the Pade value [n+k/k](z); computing both and comparing validates implementation; a mismatch above 1e-10 indicates rounding or singular blocks` |
+| 1504 | `bc239c90` | `Rule` | `Direct Shanks on Complex-Conjugate Mode Series` | `for tails with q e**(+-i*theta) (trigonometric-like series sum cos(n*theta)*r**n) the e_2 transform is exact; use even epsilon columns with complex arithmetic only if data is complex; real data keep real` |
+| 1505 | `e08e3698` | `Rule` | `Series of Functions on Boundary of Convergence (Pade at the Circle)` | `at abs z = rho with a single singularity use Pade [N/N] of the Taylor series, which analytically continues beyond; convergence at the boundary is geometric with ratio set by the second singularity; ill-behaved near the singularity itself` |
+| 1506 | `e9e1a343` | `Rule` | `Sum of Slowly Convergent Hypergeometric Series at Argument 1 by Contiguity` | `2F1(a,b;c;1) has Gauss closed form when Re(c - a - b) > 0; for argument -1 or near 1 use transformations (Pfaff, Euler, Kummer 1 - z) to a convergent argument before summing; Kummer-type acceleration of 3F2(1) by Thomae transformations reduces the exponent` |
+| 1507 | `8bfa79a6` | `Rule` | `Thomae Transformations for Slowly Convergent 3F2(1)` | `relations among 3F2(a,b,c;d,e;1) that shift parameters to raise the saalschutzian excess s = d + e - a - b - c, which determines the convergence order n**(-s-1) of terms; choose the transform with the largest s` |
+| 1508 | `e4eae476` | `Rule` | `Lerch and Hurwitz Zeta by Euler-Maclaurin or Borwein Algorithm` | `sum 1/(n+a)**s computed with Euler-Maclaurin tail at N = 10 to 20, derivatives of (n+a)**-s computed in closed form; cost 20 terms for 1e-16; fails when s has large imaginary part (use Riemann-Siegel-type formula)` |
+| 1509 | `c346fff3` | `Rule` | `Tail Estimation of Series with Oscillatory Terms by Complex Integration` | `sum f(n) e**(i*n*theta) replaced by contour integration with Abel-Plana plus residues; exponentially convergent when f analytic in a half-plane; for theta near 0 mod 2*pi it is the Euler-Maclaurin case` |
+| 1510 | `758a7380` | `Rule` | `Convergence-Check Heuristic via Block Sums` | `compare the sums of consecutive blocks of length 2**j; block sums decreasing like a power 2**(-j*(p-1)) classify algebraic convergence and give p; a constant block sum means divergence; cost O(N)` |
 
 
 # 17. REGENERATION
