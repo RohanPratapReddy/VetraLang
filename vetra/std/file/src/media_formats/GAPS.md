@@ -11,3 +11,4 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 5 metadata, tags | blocked | stubs |
 | 6 decode limits | subset | bomb check, CRC-32 |
 | 7 errors | done | band E8800..E8819 constants |
+| models (added) | subset | wav read and write, box walk, id3, ogg page, exif header, resize, luma conversion; fixed capacity tables, status codes; rigorous corpora still to write |

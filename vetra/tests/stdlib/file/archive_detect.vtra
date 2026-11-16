@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::archive_bundle;
+$buf[uint8:4096] arch;
+$buf[uint8:64] names;
+$buf[uint64:4] offs;
+$buf[uint64:4] lens;
+$static: CompDeflate ws;
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: ZipWriter zw; $var: ZipReader zr; $var: TarWriter tw; $var: uint64 base <- 100;
+    arc_zip_writer(&zw, arch[0:4096]);
+    arc_zip_add(&zw, &ws, "a.txt", "hello", 0, 0);
+    arc_zip_add(&zw, &ws, "b.txt", "world!", 0, 0);
+    arc_zip_finish(&zw);
+    tk_str(arc_format_name(arc_detect(arch[0:zw.pos]))); tk_nl();
+    arc_zip_open(&zr, arch[0:zw.pos], 0, 0, 0);
+    $match: arc_zip_visit[uint64](&zr, names[0:64], 0, |uint64 acc, &ArcEntry en| -> uint64 acc + en.size + base) { ArcResult[uint64]::Ok(v) => { tk_u64(v); }, ArcResult[uint64]::Err(e) => { tk_i64(e); } }
+    tk_nl();
+    arc_tar_writer(&tw, arch[0:4096]); arc_tar_add(&tw, "x", "y", 0, 420, 0); arc_tar_finish(&tw);
+    tk_str(arc_format_name(arc_detect(arch[0:tw.pos]))); tk_str(arc_format_name(arc_detect("\x1F\x8B\x08"))); tk_str(arc_format_name(arc_detect("zz"))); tk_nl();
+    tk_i64(arc_name_check_windows("dir/CON.txt")); tk_i64(arc_name_check_windows("a/com1")); tk_i64(arc_name_check_windows("a/ok.txt")); tk_i64(arc_name_check_windows("x.")); tk_i64(arc_name_check_windows("f:s")); tk_i64(arc_name_check_windows("./a/..")); tk_nl();
+    offs[0] <- 0; lens[0] <- 10; offs[1] <- 10; lens[1] <- 5; tk_i64(arc_overlap_check(offs[0:4], lens[0:4], 2));
+    offs[1] <- 9; tk_i64(arc_overlap_check(offs[0:4], lens[0:4], 2)); tk_nl();
+    $ret tk_finish();
+}

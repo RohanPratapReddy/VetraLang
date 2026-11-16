@@ -1,0 +1,21 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"main"() -> int64 {
+    $var: MmioRegion m; $var: RegBlock rb; $var: DrvRegistry reg; $var: Devres dr; $var: DmaRing ring; $var: DmaAlloc al; $var: IommuDomain io; $var: IrqCtl ic; $var: PowerMgr pm; $var: PciCfg pc; $var: int64 base <- 5;
+    tk_init();
+    mmio_region_map(&m, 16); tk_i64(mmio_region_write_u32(&m, 4, 0x11223344)); tk_hex(drv_res_or(mmio_region_read_u32(&m, 4), 0), 8); tk_hex(drv_res_or(mmio_region_ext_read_u32_be(&m, 4), 0), 8); tk_i64(drv_res_code(mmio_region_read_u32(&m, 14))); tk_nl();
+    register_block_new(&rb, 4); register_block_define(&rb, 0, 1, 0); tk_i64(register_block_write(&rb, 0, 0xF0)); tk_i64(register_block_modify(&rb, 0, 0, 4, 0x5)); tk_hex(rb.v[0], 4);
+    tk_i64(register_block_wait_for(&rb, 0, 0x100, 0x100, 4, |uint64 v| -> uint64 v + 0x80)); tk_i64(register_block_wait_for(&rb, 1, 1, 1, 2, |uint64 v| -> uint64 v)); tk_nl();
+    driver_registry_register(&reg, 0x8086, 0x100e);
+    tk_u64(drv_res_or(driver_registry_bind(&reg, 7, 0x8086, 0x100e, |uint64 b| -> int64 0), 99)); tk_i64(drv_res_code(driver_registry_bind(&reg, 8, 0x8086, 0x100e, |uint64 b| -> int64 0))); tk_i64(drv_res_code(driver_registry_bind(&reg, 8, 1, 2, |uint64 b| -> int64 0))); tk_nl();
+    devres_add_action(&dr, |uint64 a| -> uint64 a, 1); devres_add_action(&dr, |uint64 a| -> uint64 a + base as uint64, 2); tk_u64(devres_release_all(&dr)); tk_nl();
+    dma_ring_buffer_new(&ring, 2); tk_i64(dma_ring_buffer_submit_transfer(&ring, 1)); dma_ring_buffer_submit_transfer(&ring, 2); tk_i64(dma_ring_buffer_submit_transfer(&ring, 3)); tk_u64(dma_ring_buffer_reap_completions(&ring, 5)); tk_nl();
+    dma_allocator_init(&al, 0x1000, 0x100000, 32); tk_u64(drv_res_or(dma_allocator_alloc_coherent(&al, 100, 64), 0)); tk_u64(drv_res_or(dma_allocator_alloc_coherent(&al, 100, 4096), 0)); tk_i64(drv_res_code(dma_allocator_alloc_coherent(&al, 0x200000, 8))); tk_nl();
+    iommu_domain_create(&io); tk_i64(iommu_domain_map_iova(&io, 0x4000, 0x9000)); tk_hex(drv_res_or(iommu_domain_translate(&io, 0x4123), 0), 6); tk_i64(drv_res_code(iommu_domain_translate(&io, 0x5000))); tk_nl();
+    interrupt_controller_register_irq(&ic, 3, |uint64 l| -> uint64 l * 7); tk_u64(drv_res_or(interrupt_controller_raise(&ic, 3), 99)); interrupt_controller_mask_irq(&ic, 3); tk_u64(drv_res_or(interrupt_controller_raise(&ic, 3), 99)); tk_nl();
+    tk_i64(power_manager_runtime_get(&pm)); tk_i64(power_manager_set_state(&pm, 3)); power_manager_runtime_put_autosuspend(&pm); tk_u64(pm.state); tk_nl();
+    pci_device_ext_write_config_u16(&pc, 0x34, 0x40); pc.b[0x40] <- 5; pc.b[0x41] <- 0x50; pc.b[0x50] <- 0x11; pc.b[0x51] <- 0; tk_u64(drv_res_or(pci_device_ext_find_capability(&pc, 0x11), 0)); tk_i64(drv_res_code(pci_device_ext_find_capability(&pc, 0x22))); tk_nl();
+    tk_hex(drv_res_or(char_device_encode_ioctl(2, 8, 0x41, 7), 0), 8); tk_nl();
+    $ret tk_finish();
+}

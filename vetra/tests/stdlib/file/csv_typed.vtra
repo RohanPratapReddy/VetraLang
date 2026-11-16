@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::csv_tsv;
+$buf[uint8:256] scratch;
+$buf[uint64:16] ends;
+$buf[uint8:64] outb;
+$fn:"addf"(float64 acc, &[uint8] f, float64 k) -> float64 {
+    $match: csv_parse_f64(f) { CsvResult[float64]::Ok(v) => { $ret acc + k * v; }, CsvResult[float64]::Err(e) => { $ret acc; } }
+    $ret acc;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: CsvDialect d; $var: CsvReader r; $var: CsvIntCell ic; $var: CsvFloatCell fc; $var: uint64 n <- 0; $var: float64 scale <- 2.0;
+    csv_dialect_csv(&d);
+    $match: csv_parse_i64("-42") { CsvResult[int64]::Ok(v) => { tk_i64(v); }, CsvResult[int64]::Err(e) => { tk_i64(e); } }
+    $match: csv_parse_i64("4x") { CsvResult[int64]::Ok(v) => { tk_i64(v); }, CsvResult[int64]::Err(e) => { tk_i64(e); } }
+    $match: csv_parse_f64("2.5e1") { CsvResult[float64]::Ok(v) => { tk_i64(v as int64); }, CsvResult[float64]::Err(e) => { tk_i64(e); } }
+    $match: csv_parse_bool("TRUE") { CsvResult[bool]::Ok(v) => { tk_i64(v as int64); }, CsvResult[bool]::Err(e) => { tk_i64(e); } }
+    tk_nl();
+    tk_i64(ic.cell_parse("77")); tk_i64(ic.v); tk_i64(fc.cell_parse("0.125")); tk_i64((fc.v * 1000.0) as int64); tk_i64(fc.cell_parse("z")); tk_nl();
+    csv_neutralize("=SUM(A1)", outb[0:64], &n); tk_bytes(outb[0:n]); csv_neutralize("ok", outb[0:64], &n); tk_bytes(outb[0:n]); tk_nl();
+    csv_reader_init(&r, "a,1.5\nb,2.25\n", &d);
+    $match: csv_column_fold[float64](&r, 1, scratch[0:256], ends[0:16], 0.0, |float64 acc, &[uint8] fld| -> float64 addf(acc, fld, scale)) { CsvResult[float64]::Ok(v) => { tk_i64((v * 100.0) as int64); }, CsvResult[float64]::Err(e) => { tk_i64(e); } }
+    tk_nl();
+    $ret tk_finish();
+}

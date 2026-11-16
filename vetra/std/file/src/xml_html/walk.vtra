@@ -1,0 +1,60 @@
+$lang: 9;
+# walk.vtra : SAX style event walk with a handler trait (doc 5B.2) and closure based element search.
+#   $trait: XmlHandler { sax_start(&Self self, &XDoc d, uint64 n) -> int64;  sax_end(&Self self, &XDoc d, uint64 n) -> int64;  sax_text(&Self self, &XDoc d, uint64 n) -> int64; }
+#       a handler returns 0 to continue, else a status that stops the walk and is returned by it
+#   xml_sax_walk[H: XmlHandler](&XDoc d, uint64 root, &H h) -> int64   document order events for the descendants of root: start and end for elements, text for TEXT and CDATA nodes; iterative (no recursion)
+#   xml_find_all(&XDoc d, uint64 root, fn(&XDoc, uint64) -> bool pred, &[uint64] out) -> uint64   element descendants for which pred holds, in document order, at most out.len of them (the count stored)
+#   xml_count_with[T](&XDoc d, uint64 root, T init, fn(T, &XDoc, uint64) -> T f) -> T   folds every node below root
+
+$import: ./common;
+
+$trait: XmlHandler {
+    $fn:"sax_start"(&Self self, &XDoc d, uint64 n) -> int64;
+    $fn:"sax_end"(&Self self, &XDoc d, uint64 n) -> int64;
+    $fn:"sax_text"(&Self self, &XDoc d, uint64 n) -> int64;
+}
+
+$fn:"xml_sax_walk"[H: XmlHandler](&XDoc d, uint64 root, &H h) -> int64 {
+    $var: uint64 cur <- d.nodes[root].first; $var: int64 st <- 0; $var: uint64 k <- 0;
+    $while (cur != 0) {
+        k <- d.nodes[cur].kind;
+        $if (k == XML_ELEMENT) { st <- h.sax_start(d, cur); $if (st != 0) { $ret st; } }
+        $else $if (k == XML_TEXT || k == XML_CDATA) { st <- h.sax_text(d, cur); $if (st != 0) { $ret st; } }
+        $if (k == XML_ELEMENT && d.nodes[cur].first != 0) { cur <- d.nodes[cur].first; $continue; }
+        $while (true) {
+            $if (d.nodes[cur].kind == XML_ELEMENT) { st <- h.sax_end(d, cur); $if (st != 0) { $ret st; } }
+            $if (d.nodes[cur].next != 0) { cur <- d.nodes[cur].next; $break; }
+            cur <- d.nodes[cur].parent;
+            $if (cur == root || cur == 0) { cur <- 0; $break; }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"xml_find_all"(&XDoc d, uint64 root, fn(&XDoc, uint64) -> bool pred, &[uint64] out) -> uint64 {
+    $var: uint64 cur <- d.nodes[root].first; $var: uint64 n <- 0;
+    $while (cur != 0) {
+        $if (d.nodes[cur].kind == XML_ELEMENT && pred(d, cur) && n < out.len) { out[n] <- cur; n += 1; }
+        $if (d.nodes[cur].first != 0) { cur <- d.nodes[cur].first; $continue; }
+        $while (cur != 0 && d.nodes[cur].next == 0) {
+            cur <- d.nodes[cur].parent;
+            $if (cur == root) { cur <- 0; }
+        }
+        $if (cur != 0) { cur <- d.nodes[cur].next; }
+    }
+    $ret n;
+}
+
+$fn:"xml_count_with"[T](&XDoc d, uint64 root, T init, fn(T, &XDoc, uint64) -> T f) -> T {
+    $var: T acc <- init; $var: uint64 cur <- d.nodes[root].first;
+    $while (cur != 0) {
+        acc <- f(acc, d, cur);
+        $if (d.nodes[cur].first != 0) { cur <- d.nodes[cur].first; $continue; }
+        $while (cur != 0 && d.nodes[cur].next == 0) {
+            cur <- d.nodes[cur].parent;
+            $if (cur == root) { cur <- 0; }
+        }
+        $if (cur != 0) { cur <- d.nodes[cur].next; }
+    }
+    $ret acc;
+}

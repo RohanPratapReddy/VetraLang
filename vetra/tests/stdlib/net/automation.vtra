@@ -1,0 +1,19 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sn::net_automation;
+$fn:"main"() -> int64 {
+    $var: NaMockDevice d; $var: Arr[uint8:128] o; $var: uint64 n <- 0; $var: NaInventory v; $var: NaRunResult r; $var: uint64 s <- 0; $var: uint64 off <- 0; $var: uint64 ln <- 0; $var: int64 bad <- 3;
+    tk_init();
+    d.calls <- 0; d.latency <- 2; d.drop_after <- 0;
+    tk_i64(na_run_command[NaMockDevice](&d, "cisco_ios", "show clock", o[0:128], &n)); tk_str(" "); tk_bytes(o[0:n]); tk_nl();
+    tk_i64(na_run_command[NaMockDevice](&d, "cisco_ios", "bad cmd", o[0:128], &n)); tk_i64(na_run_command[NaMockDevice](&d, "nope", "x", o[0:128], &n)); tk_nl();
+    na_inv_init(&v); tk_i64(na_inv_add(&v, 10, 1)); tk_i64(na_inv_add(&v, 11, 2)); tk_i64(na_inv_add(&v, 10, 1)); na_inv_add(&v, 12, 1);
+    tk_i64(na_nornir_run(&v, 1, |uint64 h| -> int64 (h as int64) - bad - 7, &r)); tk_u64(r.ran); tk_u64(r.ok); tk_u64(r.failed); tk_i64(na_nornir_run(&v, 9, |uint64 h| -> int64 0, &r)); tk_nl();
+    tk_i64(na_nc_step(&s, 0)); tk_i64(na_nc_step(&s, 1)); tk_i64(na_nc_step(&s, 2)); tk_i64(na_nc_step(&s, 2)); tk_i64(na_nc_step(&s, 3)); tk_i64(na_nc_step(&s, 4)); tk_u64(s); tk_nl();
+    d.calls <- 0; d.latency <- 2;
+    $var: async__na_async_session f <- na_async_session(&d, 2);
+    tk_i64(poll(&f)); tk_i64(poll(&f)); tk_i64(poll(&f)); tk_i64(take(&f)); tk_nl();
+    tk_check("cell", na_table_cell("a b c\nd  e f", 1, 1, &off, &ln) && off == 9 && ln == 1); tk_check("nocell", !na_table_cell("a b", 0, 2, &off, &ln));
+    tk_i64(na_retry_delay_s(1.5, 2.0, 3, 100.0) as int64); tk_i64(na_retry_delay_s(1.5, 2.0, 9, 100.0) as int64); tk_nl();
+    $ret tk_finish();
+}

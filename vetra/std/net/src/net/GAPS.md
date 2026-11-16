@@ -5,7 +5,8 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2.1 IP addressing | subset | parse, RFC 5952 format, classification, CIDR network, contains, overlaps, netmask, socket addresses; no `hosts`, `subnets`, `supernet` iterators (see net_automation ipnet); mapped addresses print in hex form |
-| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | blocked | `net_socket_*` stubs and a lifecycle table only |
+| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS, QUIC, interfaces stay stubs (need the OS) |
+| RTT timer | done | `net_rtt_*` float64 RFC 6298 |
 | 2.5 DNS | subset | name rules, wire encode and decode with compression, query builder, response header and record walker, A and AAAA rdata, reverse names, type table; no resolver, no cache, no DNSSEC |
 | 2.6 interfaces and routes | blocked | stub |
 | 2.7 constants | subset | families and socket kinds; option and message flag constants are not defined |

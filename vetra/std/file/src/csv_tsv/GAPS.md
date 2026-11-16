@@ -6,7 +6,7 @@
 | :--- | :--- | :--- |
 | 2, 3 dialects, presets | subset | delimiter, quote, escape, strict, skip_blank, terminator, quote_all, TSV escapes; no encoding option, no comment lines, no `trim` |
 | 4 record reading (RFC 4180) | done | quotes, doubled quotes, embedded newlines, LF/CRLF/CR, BOM, limits (max_field, max_fields, expect_cols) |
-| 4.1 typed columns, 4.2 formula neutralization | blocked | needs floats, enums, `Result` payloads |
+| 4.1 typed columns, 4.2 formula neutralization | subset | `typed`: `CsvResult[T]`, int64, float64, bool parsers, `CsvCell` trait (int and float cells), `csv_neutralize`, `csv_column_fold` closure fold; enums blocked |
 | 5 writing | done | minimal quoting or quote_all, CRLF or LF |
 | 6.1 grammar | done | strict mode rejects stray quotes |
 | 6.2 SIMD indexing, 6.3 parallel splitting, 6.4 random access | blocked | needs SIMD intrinsics, threads, seek |

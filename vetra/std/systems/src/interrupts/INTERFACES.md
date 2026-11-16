@@ -11,3 +11,5 @@ Facade `../interrupts.vtra`, parts `errors`, `fsm`, `logic`, `surface` in this f
 | floating point values | integers (fixed point as named in each function comment) | floats |
 
 Manifest: `*_symbol_name(i)` and `*_symbol_kind(i)` list the 99 exported symbols of the document; 187 stub functions return `ERR_INTR_REMAP_NOT_SUPPORTED`.
+
+Model part (`model`, level nine): guard, IDT, PIC, local APIC, IO-APIC, MSI-X, PLIC, NVIC, shared chain, soft IRQ, custom interrupt hooks, timer, storm breaker, IRQ domain, latency probe (float64), IRTE. Calls take the model state struct by reference (`&State`), fallible calls return the module result enum (`<Mod>Res[T]`, `Ok` or `Err(code)`) with `*_res_or` / `*_res_code` helpers; callbacks are closures. Tests import at `$lang: 9`.

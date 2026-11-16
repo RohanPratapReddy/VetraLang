@@ -10,3 +10,4 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 4 scientific and legacy stores | blocked | stubs |
 | 5 inspector, converters, FSM | blocked | stubs |
 | 6 errors | done | band E8890..E8899 constants (ten variants) |
+| models (added) | subset | open, inspect, gguf, netcdf, safetensors, pickle screen with allowlist closure, protobuf walk, avro, msgpack, cbor, bson, flatbuffers, fits; fixed capacity tables, status codes; rigorous corpora still to write |

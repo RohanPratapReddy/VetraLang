@@ -9,3 +9,5 @@ Facade `../browser_scraping.vtra`, parts `common`, `selector`, `extract`, `robot
 | `Page`, `Browser`, `WebDriver` | `bs_page_*`, `bs_browser_launch`, `bs_webdriver_new_session` stubs returning `ERR_BROWSER_NAVIGATION_FAILED` | a browser process |
 
 Documents are parsed by `std/file` `xml_html` (`$sf::xml_html`), not by a second parser. The selector tables, the extraction buffers and the frontier tables are passed in by the caller.
+
+Part `browser` (language level 9): generics, traits, closures, async and float64 models over in-memory transports; see GAPS.md.

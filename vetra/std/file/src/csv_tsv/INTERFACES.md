@@ -10,3 +10,5 @@ Facade `../csv_tsv.vtra`, parts `dialect`, `reader`, `writer` in this folder. Im
 | classes (`CsvReader`, `CsvWriter`) | records `CsvReader`, `CsvWriter` and functions `csv_*` | classes |
 
 Functions: `csv_dialect_csv/tsv/check`, `csv_sniff`, `csv_reader_init`, `csv_next`, `csv_field`, `csv_writer_init`, `csv_write_field`, `csv_write_end`, `csv_writer_len`. Errors: `ERR_CSV_*` constants of the registered band (`dialect.vtra`).
+
+Part `typed` added (`$lang: 9`): typed cells, formula neutralization, column fold with a closure.

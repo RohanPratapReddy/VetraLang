@@ -37,3 +37,5 @@ Facade `std/systems/src/supervisor_sync.vtra`, parts in this folder. Import with
 * `mailbox_post` of 0 is refused with `ERR_SSYNC_RING_FULL` (0 means empty).
 * `epoch_retire` is single producer per CPU ring, `epoch_poll_reclaim` single consumer (one poller at a time).
 * Precedence: `&` binds looser than `==` and `!=`; every mask test is parenthesised.
+
+Model part `model` (level nine): closure bounded update and simulated CPU forms; test roots run at `$lang: 9`.

@@ -9,3 +9,4 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 4 Arrow IPC | subset | stream message framing and file magic; flatbuffer metadata blocked |
 | 5 datasets, pushdown | blocked | needs filesystem, generics; stubs |
 | 6 errors | done | band E8700..E8719 constants |
+| models (added) | subset | rle hybrid, dictionary, plain pages, statistics, generic pushdown, bloom probe, schema merge, batch slice, buffer view, partitions, snappy; fixed capacity tables, status codes; rigorous corpora still to write |

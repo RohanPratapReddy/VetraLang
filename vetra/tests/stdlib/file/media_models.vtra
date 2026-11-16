@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::media_formats;
+$buf[uint8:64] wb;
+$buf[uint8:64] bx;
+$buf[uint8:16] g1;
+$buf[uint8:16] g2;
+$fn:"cnt"(&uint64 a, uint64 sz) -> int64 { *a <- *a + sz; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: MfWav w; $var: uint64 n <- 0; $var: uint64 tot <- 0; $var: uint64 v <- 0; $var: uint64 t <- 0; $var: uint64 gr <- 0;
+    tk_init();
+    n <- mf_wav_write(wb[0:64], 2, 8000, 16, 16000);
+    mf_put_le(wb[0:64], 44, 0, 4);
+    tk_check("wav_write", n == 44 && wb[0] == 'R' && wb[22] == 2 && wb[24] == 0x40 && wb[25] == 0x1f && wb[40] == 0x80 && wb[41] == 0x3e);
+    mf_put_le(wb[0:64], 40, 8, 4);
+    tk_check("wav_read", mf_wav_read(wb[0:52], &w) == 0 && w.data_off == 44 && w.data_len == 8 && w.seconds == 0.00025 && mf_wav_read(wb[0:50], &w) == ERR_MEDIA_TRUNCATED);
+    mf_put_le(bx[0:64], 0, 0, 1); bx[0] <- 0; bx[1] <- 0; bx[2] <- 0; bx[3] <- 12; mf_put_str(bx[0:64], 4, "ftypabcd"); bx[12] <- 0; bx[13] <- 0; bx[14] <- 0; bx[15] <- 8; mf_put_str(bx[0:64], 16, "free");
+    tk_check("box_walk", mf_box_walk(bx[0:64], 0, 20, |uint64 ty, uint64 o, uint64 sz| -> int64 cnt(&tot, sz)) == 0 && tot == 20 && mf_box_walk(bx[0:64], 0, 18, |uint64 ty, uint64 o, uint64 sz| -> int64 0) == ERR_MEDIA_TRUNCATED);
+    mf_put_str(bx[0:64], 0, "ID3"); bx[3] <- 4; bx[4] <- 0; bx[5] <- 0; bx[6] <- 0; bx[7] <- 0; bx[8] <- 2; bx[9] <- 1;
+    tk_check("id3", mf_id3_read(bx[0:64], &v, &t) == 0 && v == 4 && t == 257);
+    g1[0] <- 1; g1[1] <- 2; g1[2] <- 3; g1[3] <- 4;
+    tk_check("resize", mf_image_resize(g1[0:16], 2, 2, g2[0:16], 4, 4) == 0 && g2[0] == 1 && g2[3] == 2 && g2[12] == 3 && g2[15] == 4);
+    g1[0] <- 255; g1[1] <- 255; g1[2] <- 255; g1[3] <- 255; g1[4] <- 0; g1[5] <- 0;
+    tk_check("luma", mf_image_convert(g1[0:16], g2[0:16], 2) == 0 && g2[0] == 255 && g2[1] == 76);
+    $ret tk_finish();
+}

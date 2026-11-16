@@ -12,3 +12,5 @@ Facade `../net_automation.vtra`, parts `common`, `ipnet`, `ssh`, `platform`, `se
 | SSH, SFTP, Netmiko, NAPALM, NETCONF, Nornir clients | `na_ssh_connect`, `na_device_connect`, ... return `ERR_NETAUTO_CAPABILITY_MISSING` after checking the host and port | sockets and SSH transport |
 
 No function in this module reads a file or the network.
+
+Part `automation` (language level 9): generics, traits, closures, async and float64 models over in-memory transports; see GAPS.md.

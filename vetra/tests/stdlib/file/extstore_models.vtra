@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::external_store_formats;
+$buf[uint8:16] ob;
+$buf[uint8:8] pb;
+$fn:"addf"(&uint64 a, uint64 f, uint64 w, uint64 v) -> int64 { *a <- *a + f * 100 + w * 10 + v; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 v <- 0; $var: uint64 acc <- 0; $var: uint64 ok <- 0; $var: uint64 mj <- 0; $var: uint64 ag <- 0; $var: EsInfo inf;
+    tk_init();
+    n <- es_avro_write(0 - 3, ob[0:16]);
+    tk_check("avro", n == 1 && ob[0] == 5 && es_avro_read(ob[0:16], 0, &v) == 1 && v == -3 && es_avro_write(64, ob[0:16]) == 2 && ob[0] == 0x80 && ob[1] == 1 && es_avro_read(ob[0:16], 0, &v) == 2 && v == 64);
+    pb[0] <- 0x80; pb[1] <- 2; pb[2] <- 0x4e; pb[3] <- '.';
+    tk_check("pickle", es_pickle_load_safe(pb[0:4], |uint64 op| -> bool false, &n) == 0 && n == 3);
+    pb[2] <- 'R';
+    tk_check("pickle_unsafe", es_pickle_load_safe(pb[0:4], |uint64 op| -> bool false, &n) == ERR_EXT_SANDBOX_VIOLATION && es_pickle_load_safe(pb[0:4], |uint64 op| -> bool op == 'R', &n) == 0);
+    ob[0] <- 8; ob[1] <- 150; ob[2] <- 1; ob[3] <- 18; ob[4] <- 2; ob[5] <- 'h'; ob[6] <- 'i';
+    tk_check("protobuf", es_protobuf_decode(ob[0:7], |uint64 f, uint64 w, uint64 val| -> int64 addf(&acc, f, w, val)) == 0 && acc == 100 * 1 + 0 + 150 + 100 * 2 + 20 + 2);
+    ob[0] <- 0x19; ob[1] <- 1; ob[2] <- 0;
+    tk_check("cbor", es_cbor_read(ob[0:16], 0, &mj, &ag) == 3 && mj == 0 && ag == 256);
+    ob[0] <- 0xcd; ob[1] <- 1; ob[2] <- 2;
+    tk_check("msgpack", es_msgpack_read(ob[0:16], 0, &v) == 3 && v == 258 && es_msgpack_read("\xff", 0, &v) == 1 && v == -1);
+    ob[0] <- 6; ob[1] <- 0; ob[2] <- 0; ob[3] <- 0; ob[4] <- 1; ob[5] <- 0;
+    tk_check("bson", es_bson_read(ob[0:6], &n) == 0 && n == 6);
+    tk_check("gguf", es_inspect("GGUF\x03\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00", &inf) == 0 && inf.kind == 4 && inf.version == 3 && inf.count_a == 2 && inf.count_b == 7);
+    $ret tk_finish();
+}

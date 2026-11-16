@@ -11,3 +11,5 @@ Facade `../process.vtra`, parts `errors`, `fsm`, `logic`, `surface` in this fold
 | floating point values | integers (fixed point as named in each function comment) | floats |
 
 Manifest: `*_symbol_name(i)` and `*_symbol_kind(i)` list the 62 exported symbols of the document; 138 stub functions return `ERR_PROC_NOT_SUPPORTED`.
+
+Model part (`model`, level nine): command builder, process table with closure programs, wait and kill, pipelines, shm channel, pipe, doorbell, signal stream, rlimits, CPU and NUMA topology, socket pair. Calls take the model state struct by reference (`&State`), fallible calls return the module result enum (`<Mod>Res[T]`, `Ok` or `Err(code)`) with `*_res_or` / `*_res_code` helpers; callbacks are closures. Tests import at `$lang: 9`.

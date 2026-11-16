@@ -1,0 +1,174 @@
+$lang: 9;
+$import: ./errors;
+$import: ./core;
+# models.vtra : workbook model (sheets, cells, merges), float64 formula evaluator, fixed decimal number format, range visitor with a closure.
+# Fixed capacity tables: 16 sheets of 31 name bytes, 64 cells and 8 merges per sheet. Results are int64 status (0 success) or Option/Result enums.
+$enum: XlResult[T] { Ok(T), Err(int64) }
+$struct: XlSheet { Arr[uint64:64] col; Arr[uint64:64] row; Arr[float64:64] val; uint64 ncell; Arr[uint64:32] mg; uint64 nmerge; }
+$struct: XlBook { Arr[uint8:512] names; Arr[uint64:16] nlen; uint64 count; }
+
+$fn:"xl_book_init"(&XlBook b) { b.count <- 0; }
+$fn:"xl_lower"(uint8 c) -> uint8 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+$fn:"xl_sheet_find"(&XlBook b, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool same <- true;
+    $while (i < b.count) {
+        $if (b.nlen[i] == name.len) {
+            same <- true; k <- 0;
+            $while (k < name.len) { $if (xl_lower(b.names[i * 32 + k]) != xl_lower(name[k])) { same <- false; } k += 1; }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn:"xl_sheet_add"(&XlBook b, &[uint8] name) -> int64 {
+    $var: int64 st <- xl_sheet_name_check(name); $var: uint64 k <- 0;
+    $if (st != 0) { $ret st; }
+    $if (xl_sheet_find(b, name) >= 0) { $ret ERR_EXCEL_DUPLICATE_SHEET_NAME; }
+    $if (b.count >= 16) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    $while (k < name.len) { b.names[b.count * 32 + k] <- name[k]; k += 1; }
+    b.nlen[b.count] <- name.len; b.count += 1;
+    $ret 0;
+}
+$fn:"xl_sheet_remove"(&XlBook b, &[uint8] name) -> int64 {
+    $var: int64 f <- xl_sheet_find(b, name); $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $if (f < 0) { $ret ERR_EXCEL_SHEET_NOT_FOUND; }
+    i <- f as uint64;
+    $while (i + 1 < b.count) {
+        k <- 0;
+        $while (k < 32) { b.names[i * 32 + k] <- b.names[(i + 1) * 32 + k]; k += 1; }
+        b.nlen[i] <- b.nlen[i + 1]; i += 1;
+    }
+    b.count -= 1;
+    $ret 0;
+}
+$fn:"xl_sheet_rename"(&XlBook b, &[uint8] from, &[uint8] to) -> int64 {
+    $var: int64 f <- xl_sheet_find(b, from); $var: int64 g <- 0; $var: int64 st <- xl_sheet_name_check(to); $var: uint64 k <- 0;
+    $if (f < 0) { $ret ERR_EXCEL_SHEET_NOT_FOUND; }
+    $if (st != 0) { $ret st; }
+    g <- xl_sheet_find(b, to);
+    $if (g >= 0 && g != f) { $ret ERR_EXCEL_DUPLICATE_SHEET_NAME; }
+    $while (k < to.len) { b.names[(f as uint64) * 32 + k] <- to[k]; k += 1; }
+    b.nlen[f as uint64] <- to.len;
+    $ret 0;
+}
+$fn:"xl_cell_find"(&XlSheet s, uint64 c, uint64 r) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.ncell) { $if (s.col[i] == c && s.row[i] == r) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+$fn:"xl_cell_set"(&XlSheet s, uint64 c, uint64 r, float64 v) -> int64 {
+    $var: int64 f <- 0;
+    $if (c == 0 || c > 16384 || r == 0 || r > 1048576) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+    f <- xl_cell_find(s, c, r);
+    $if (f >= 0) { s.val[f as uint64] <- v; $ret 0; }
+    $if (s.ncell >= 64) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    s.col[s.ncell] <- c; s.row[s.ncell] <- r; s.val[s.ncell] <- v; s.ncell += 1;
+    $ret 0;
+}
+$fn:"xl_cell_get"(&XlSheet s, uint64 c, uint64 r) -> XlResult[float64] {
+    $var: int64 f <- xl_cell_find(s, c, r);
+    $if (f < 0) { $ret XlResult[float64]::Err(ERR_EXCEL_INVALID_CELL_COORD); }
+    $ret XlResult[float64]::Ok(s.val[f as uint64]);
+}
+# visits the stored cells inside the rectangle in storage order; stops at the first nonzero closure result and returns it
+$fn:"xl_range_read"(&XlSheet s, uint64 c1, uint64 r1, uint64 c2, uint64 r2, fn(uint64, uint64, float64) -> int64 f) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $while (i < s.ncell) {
+        $if (s.col[i] >= c1 && s.col[i] <= c2 && s.row[i] >= r1 && s.row[i] <= r2) {
+            st <- f(s.col[i], s.row[i], s.val[i]);
+            $if (st != 0) { $ret st; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"xl_merge_cells"(&XlSheet s, uint64 c1, uint64 r1, uint64 c2, uint64 r2) -> int64 {
+    $var: uint64 i <- 0;
+    $if (c1 > c2 || r1 > r2 || c1 == 0 || r1 == 0 || c2 > 16384 || r2 > 1048576) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+    $while (i < s.nmerge) {
+        $if (!(c2 < s.mg[i * 4] || c1 > s.mg[i * 4 + 2] || r2 < s.mg[i * 4 + 1] || r1 > s.mg[i * 4 + 3])) { $ret ERR_EXCEL_MERGE_CONFLICT; }
+        i += 1;
+    }
+    $if (s.nmerge >= 8) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    s.mg[s.nmerge * 4] <- c1; s.mg[s.nmerge * 4 + 1] <- r1; s.mg[s.nmerge * 4 + 2] <- c2; s.mg[s.nmerge * 4 + 3] <- r2; s.nmerge += 1;
+    $ret 0;
+}
+# number format "0", "0.0", "0.00" ...: writes the value rounded half away from zero; returns the byte count, 0 on a bad format or a short buffer
+$fn:"xl_number_format"(&[uint8] fmt, float64 v, &[uint8] out) -> uint64 {
+    $var: uint64 dec <- 0; $var: uint64 i <- 1; $var: float64 scale <- 1.0; $var: float64 a <- v; $var: uint64 n <- 0; $var: uint64 ip <- 0; $var: uint64 fp <- 0;
+    $var: uint64 d <- 0; $var: uint64 div <- 1; $var: uint64 t <- 0; $var: uint64 p <- 1;
+    $if (fmt.len == 0 || fmt[0] != '0') { $ret 0; }
+    $if (fmt.len > 1) {
+        $if (fmt[1] != '.') { $ret 0; }
+        i <- 2;
+        $while (i < fmt.len) { $if (fmt[i] != '0') { $ret 0; } dec += 1; i += 1; }
+        $if (dec == 0 || dec > 6) { $ret 0; }
+    }
+    $if (a < 0.0) { a <- 0.0 - a; }
+    $while (d < dec) { scale <- scale * 10.0; div <- div * 10; d += 1; }
+    t <- (a * scale + 0.5) as uint64;
+    ip <- t // div; fp <- t % div;
+    $if (v < 0.0 && t != 0) { $if (out.len < 1) { $ret 0; } out[n] <- '-'; n += 1; }
+    # integer digits
+    d <- 1; t <- ip;
+    $while (t >= 10) { t <- t // 10; d += 1; }
+    $if (n + d + dec + 1 > out.len) { $ret 0; }
+    t <- 0;
+    $while (t < d) { p <- 1; i <- 0; $while (i < d - 1 - t) { p <- p * 10; i += 1; } out[n] <- ('0' + (ip // p) % 10) as uint8; n += 1; t += 1; }
+    $if (dec > 0) {
+        out[n] <- '.'; n += 1; t <- 0;
+        $while (t < dec) { p <- 1; i <- 0; $while (i < dec - 1 - t) { p <- p * 10; i += 1; } out[n] <- ('0' + (fp // p) % 10) as uint8; n += 1; t += 1; }
+    }
+    $ret n;
+}
+# formula evaluator: + - * / unary minus, parentheses, decimal numbers; recursive descent over a cursor
+$struct: XlParse { uint64 pos; int64 err; }
+$fn:"xl_skip"(&[uint8] s, &XlParse p) { $while (p.pos < s.len && s[p.pos] == ' ') { p.pos += 1; } }
+$fn:"xl_parse_atom"(&[uint8] s, &XlParse p) -> float64 {
+    $var: float64 v <- 0.0; $var: float64 f <- 0.1; $var: uint64 nd <- 0;
+    xl_skip(s, p);
+    $if (p.pos >= s.len) { p.err <- ERR_EXCEL_FORMULA_PARSE; $ret 0.0; }
+    $if (s[p.pos] == '-') { p.pos += 1; v <- xl_parse_atom(s, p); $ret 0.0 - v; }
+    $if (s[p.pos] == '(') {
+        p.pos += 1; v <- xl_parse_sum(s, p); xl_skip(s, p);
+        $if (p.pos >= s.len || s[p.pos] != ')') { p.err <- ERR_EXCEL_FORMULA_PARSE; $ret 0.0; }
+        p.pos += 1; $ret v;
+    }
+    $while (p.pos < s.len && s[p.pos] >= '0' && s[p.pos] <= '9') { v <- v * 10.0 + ((s[p.pos] - '0') as float64); p.pos += 1; nd += 1; }
+    $if (p.pos < s.len && s[p.pos] == '.') {
+        p.pos += 1;
+        $while (p.pos < s.len && s[p.pos] >= '0' && s[p.pos] <= '9') { v <- v + ((s[p.pos] - '0') as float64) * f; f <- f / 10.0; p.pos += 1; nd += 1; }
+    }
+    $if (nd == 0) { p.err <- ERR_EXCEL_FORMULA_PARSE; }
+    $ret v;
+}
+$fn:"xl_parse_prod"(&[uint8] s, &XlParse p) -> float64 {
+    $var: float64 v <- xl_parse_atom(s, p); $var: float64 w <- 0.0; $var: uint8 op <- 0;
+    $while (p.err == 0) {
+        xl_skip(s, p);
+        $if (p.pos >= s.len || (s[p.pos] != '*' && s[p.pos] != '/')) { $ret v; }
+        op <- s[p.pos]; p.pos += 1; w <- xl_parse_atom(s, p);
+        $if (op == '*') { v <- v * w; } $else { $if (w == 0.0) { p.err <- ERR_EXCEL_FORMULA_PARSE; $ret 0.0; } v <- v / w; }
+    }
+    $ret v;
+}
+$fn:"xl_parse_sum"(&[uint8] s, &XlParse p) -> float64 {
+    $var: float64 v <- xl_parse_prod(s, p); $var: float64 w <- 0.0; $var: uint8 op <- 0;
+    $while (p.err == 0) {
+        xl_skip(s, p);
+        $if (p.pos >= s.len || (s[p.pos] != '+' && s[p.pos] != '-')) { $ret v; }
+        op <- s[p.pos]; p.pos += 1; w <- xl_parse_prod(s, p);
+        $if (op == '+') { v <- v + w; } $else { v <- v - w; }
+    }
+    $ret v;
+}
+$fn:"xl_formula_evaluate"(&[uint8] f, &float64 out) -> int64 {
+    $var: XlParse p; $var: float64 v <- 0.0;
+    p.pos <- 0; p.err <- 0;
+    v <- xl_parse_sum(f, &p); xl_skip(f, &p);
+    $if (p.err != 0) { $ret p.err; }
+    $if (p.pos != f.len) { $ret ERR_EXCEL_FORMULA_PARSE; }
+    *out <- v;
+    $ret 0;
+}

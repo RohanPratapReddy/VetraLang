@@ -1,0 +1,24 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sn::net;
+$fn:"main"() -> int64 {
+    $var: NetHub h; $var: NetRtt r; $var: int64 rounds <- 0; $var: int64 k <- 7; $var: uint64 cid <- 0;
+    tk_init();
+    net_hub_init(&h);
+    $var: NetResult[uint64] cr <- net_hub_connect(&h, 80);
+    $match: cr { NetResult[uint64]::Ok(x) => { tk_str("conn"); }, NetResult[uint64]::Err(e) => { tk_str("refused "); tk_i64(e); } }
+    tk_nl();
+    tk_i64(net_result_unwrap_or[uint64](net_hub_listen(&h, 80), 99)); tk_i64(net_result_unwrap_or[uint64](net_hub_listen(&h, 80), 99)); tk_nl();
+    net_hub_init(&h);
+    $var: async__net_loop_server sv <- net_loop_server(&h, 80);
+    $var: async__net_loop_client cl <- net_loop_client(&h, 80, 41);
+    rounds <- net_pump_two[async__net_loop_server, async__net_loop_client](&sv, &cl);
+    tk_i64(rounds); tk_i64(take(&cl)); tk_i64(take(&sv)); tk_nl();
+    tk_i64(net_result_unwrap_or[uint64](net_resolve_via("abcd", |&[uint8] x| -> int64 k), 0) as int64);
+    net_rtt_init(&r); net_rtt_sample(&r, 100.0); net_rtt_sample(&r, 140.0);
+    tk_i64(r.srtt as int64); tk_i64(r.rttvar as int64); tk_i64(r.rto as int64); tk_nl();
+    $var: NetSocket sk; sk.family <- AF_INET; sk.kind <- SOCK_STREAM; sk.state <- NET_SOCK_OPEN; sk.port <- 0;
+    tk_i64(net_socket_listen(&sk, 0)); tk_i64(net_socket_bind(&sk, AF_INET, "x", 8080)); tk_i64(net_socket_listen(&sk, 5)); tk_i64(sk.state as int64); tk_i64(sk.port as int64); tk_i64(net_socket_close(&sk)); tk_i64(net_socket_close(&sk)); tk_nl();
+    tk_i64(net_resolve_host("127.0.0.1", 80)); tk_i64(net_resolve_host("localhost", 80)); tk_i64(net_resolve_host("example.com", 80)); tk_nl();
+    $ret tk_finish();
+}

@@ -9,3 +9,5 @@ Facade `../archive_bundle.vtra`, parts `common`, `tar`, `zip`. Import `$import: 
 | `ExtractPolicy` | arguments `max_entries`, `max_total`, `max_ratio`; paths are always checked by `arc_path_check`; links are rejected unless `TarReader.allow_links` | policy records |
 
 Functions: `arc_path_check`, `arc_tar_open/next`, `arc_tar_writer/add/finish`, `arc_zip_open/next/extract`, `arc_zip_writer/add/finish`, `arc_le16/le32`, `arc_put_le16/le32`. Writers produce deterministic output (fixed zip time, caller given tar time). Nothing touches the file system: extraction to disk is the caller's job after `arc_path_check`.
+
+Part `detect` added (`$lang: 9`): `ArcResult[T]`, `arc_detect`, `arc_zip_visit` closure fold, name and overlap checks.

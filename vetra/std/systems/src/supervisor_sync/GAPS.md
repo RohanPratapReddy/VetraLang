@@ -23,6 +23,7 @@ Status values: `done`, `subset` (deviations named), `blocked` (needs a rung, an 
 | 17, 26 `$export` manifest | subset | the facade exports `$all`; the doc's class names do not exist at this rung |
 | 18-22 ownership, equivalents, verification, threat model | informative | |
 | 21 testing | subset | small tests only (below) |
+| 3, 8, 9 model forms | subset | `model` part: `gate_update_bounded_fn` (closure update, replaces the data-only kind limit), simulated CPU (`critical_enter_sim`, `ipi_doorbell_write_sim`, `tlb_invalidate_local_sim`) and `gate_cas_once_wide_sim` (single thread model); the real stubs in `arch` and `gate` stay (ring 0 and cmpxchg16b); tests run at language level nine |
 
 ## Tests (`tests/stdlib/supervisor_sync/run.sh`)
 

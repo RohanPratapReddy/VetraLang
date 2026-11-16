@@ -1,6 +1,6 @@
 # net module: interfaces and conventions
 
-Facade `../net.vtra`, parts `common`, `bytes`, `ip`, `dns`, `socket`. Import `$import: $sn::net;` (compile with `--root sn=<vetra>/std/net/src`). Language level 1. Names are `net_*`, `ERR_NET_*`, `DNS_*`, `AF_*`, `SOCK_*`.
+Facade `../net.vtra`, parts `common`, `bytes`, `ip`, `dns`, `socket`. Import `$import: $sn::net;` (compile with `--root sn=<vetra>/std/net/src`). Language level 9 (part `loopback`; the other parts need level 1). Names are `net_*`, `ERR_NET_*`, `DNS_*`, `AF_*`, `SOCK_*`.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |
@@ -10,3 +10,5 @@ Facade `../net.vtra`, parts `common`, `bytes`, `ip`, `dns`, `socket`. Import `$i
 | `TcpStream`, `UdpSocket`, TLS, QUIC, DPDK | `net_socket_*` stubs returning `ERR_NET_UNSUPPORTED_PLATFORM` | OS and network access |
 
 `bytes.vtra` holds the byte helpers (output cursor `NetOut`, comparisons, decimal and hex) that the other three net modules import as `../net/bytes`. Nothing in this module reads a file or the network.
+
+Part `loopback` (language level 9): generics, traits, closures, async and float64 models over in-memory transports; see GAPS.md.

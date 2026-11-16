@@ -5,7 +5,7 @@ Rigorous tests still to write: XML conformance corpus (well-formed and not), ent
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 5B.1 standards, well-formedness | subset | XML 1.0 well-formedness of elements, attributes, references, characters, one root; names ASCII plus any byte >= 128; no namespace processing (8647 not produced), no DTD validity |
-| 5B.2 SAX, StAX, DOM level 3, catalogs, XInclude | blocked | tree and writer only |
+| 5B.2 SAX, StAX, DOM level 3, catalogs, XInclude | subset | `walk`: `XmlHandler` trait with generic `xml_sax_walk`, closure search and fold; StAX, catalogs, XInclude blocked |
 | 5B.3 feeds, sitemaps, plist | blocked | not built |
 | 5B.4 HTML5 parsing | subset | tolerant tokenizer and tree builder, void and raw text elements, a small implicit end tag table; not the full HTML5 tree construction algorithm; no encoding sniffing; entity table of 25 names |
 | CSS selectors, XPath, XSLT, XSD, C14N | blocked | not built |

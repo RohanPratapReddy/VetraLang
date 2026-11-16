@@ -9,3 +9,5 @@ Facade `../text_markdown.vtra`, parts `common`, `text`, `block`, `html`. Import 
 | `MarkdownOptions` | fields of `MdDoc` (`max_nesting`, `allow_html`) | records of options |
 
 Functions: `md_doc_init`, `md_parse`, `md_html`, `txt_utf8_check`, `txt_next_line`, `txt_frontmatter`. Raw HTML is escaped unless `d.allow_html` is 1.
+
+Part `slug` added (`$lang: 9`): slugs, line fold, wrapping.

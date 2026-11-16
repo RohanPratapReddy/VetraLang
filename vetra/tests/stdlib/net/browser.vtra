@@ -1,0 +1,19 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sn::browser_scraping;
+$fn:"pipe"(&[uint8] body, uint64 d) -> int64 { $if (body.len > 100) { $ret ERR_BROWSER_DROP_ITEM; } $ret 0; }
+$fn:"main"() -> int64 {
+    $var: BsPage p; $var: BsStaticFetcher f; $var: BsFrontier fr; $var: BsRunStats s; $var: Arr[BsReq:8] items; $var: Arr[uint8:512] arena; $var: Arr[uint64:16] seen;
+    tk_init();
+    bs_page_init(&p);
+    bs_static_fetcher_init(&f, "<html><body><a id=g href='http://h/two'>go</a><input id=q><p>a</p><p>b</p></body></html>");
+    tk_i64(bs_page_click[BsStaticFetcher](&p, &f, "#g")); tk_i64(bs_page_goto[BsStaticFetcher](&p, &f, "ftp://x")); tk_i64(bs_page_goto[BsStaticFetcher](&p, &f, "http://h/one"));
+    tk_i64(bs_page_count(&p, "p")); tk_i64(bs_page_count(&p, "p[")); tk_i64(bs_page_click[BsStaticFetcher](&p, &f, "p")); tk_nl();
+    tk_i64(bs_page_click[BsStaticFetcher](&p, &f, "#g")); tk_i64(p.navs as int64); tk_i64(bs_page_fill(&p, "#q", "hello")); tk_i64(p.vlen as int64); tk_i64(bs_page_fill(&p, "#g", "x")); tk_nl();
+    bs_frontier_init(&fr, items[0:8], arena[0:512], seen[0:16], 3, 8);
+    bs_frontier_push(&fr, "http://h/a", 0, 0, false); bs_frontier_push(&fr, "http://h/private/b", 0, 0, false); bs_frontier_push(&fr, "http://h/c", 0, 0, false);
+    tk_i64(bs_crawl_run[BsStaticFetcher](&fr, &f, "User-agent: *\nDisallow: /private", |&[uint8] b, uint64 d| -> int64 pipe(b, d), &s));
+    tk_u64(s.fetched); tk_u64(s.blocked); tk_u64(s.dropped); tk_u64(s.state); tk_nl();
+    tk_u64(bs_sched_next(0, 0)); tk_u64(bs_sched_next(1, 2)); tk_u64(bs_sched_next(2, 3)); tk_u64(bs_sched_next(3, 0)); tk_nl();
+    $ret tk_finish();
+}

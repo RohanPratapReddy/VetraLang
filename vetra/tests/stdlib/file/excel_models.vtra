@@ -1,0 +1,20 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::excel;
+$buf[uint8:32] ob;
+$fn:"acc_add"(&int64 a, int64 v) -> int64 { *a <- *a + v; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: XlBook b; $var: XlSheet s; $var: float64 v <- 0.0; $var: int64 acc <- 0; $var: uint64 n <- 0; $var: int64 base <- 100;
+    tk_init(); xl_book_init(&b); s.ncell <- 0; s.nmerge <- 0;
+    tk_check("sheets", xl_sheet_add(&b, "Data") == 0 && xl_sheet_add(&b, "data") == ERR_EXCEL_DUPLICATE_SHEET_NAME && xl_sheet_add(&b, "Sum") == 0 && xl_sheet_rename(&b, "Sum", "Tot") == 0 && xl_sheet_find(&b, "tot") == 1 && xl_sheet_remove(&b, "Data") == 0 && xl_sheet_find(&b, "Tot") == 0 && xl_sheet_remove(&b, "x") == ERR_EXCEL_SHEET_NOT_FOUND);
+    tk_check("cells", xl_cell_set(&s, 1, 1, 2.5) == 0 && xl_cell_set(&s, 2, 1, 4.0) == 0 && xl_cell_set(&s, 1, 1, 3.5) == 0 && xl_cell_set(&s, 0, 1, 1.0) == ERR_EXCEL_INVALID_CELL_COORD && s.ncell == 2);
+    $var: XlResult[float64] g <- xl_cell_get(&s, 1, 1);
+    $match: g { XlResult[float64]::Ok(x) => { tk_check("cell_get", x == 3.5); }, XlResult[float64]::Err(e) => { tk_check("cell_get", false); } }
+    xl_range_read(&s, 1, 1, 2, 1, |uint64 c, uint64 r, float64 x| -> int64 acc_add(&acc, (x as int64) + base));
+    tk_check("range", acc == 207);
+    tk_check("merge", xl_merge_cells(&s, 1, 1, 2, 2) == 0 && xl_merge_cells(&s, 2, 2, 3, 3) == ERR_EXCEL_MERGE_CONFLICT && xl_merge_cells(&s, 3, 3, 4, 4) == 0);
+    tk_check("formula", xl_formula_evaluate("1 + 2 * (3 - 1) / 4", &v) == 0 && v == 2.0 && xl_formula_evaluate("1.5*4", &v) == 0 && v == 6.0 && xl_formula_evaluate("1/0", &v) == ERR_EXCEL_FORMULA_PARSE && xl_formula_evaluate("(1", &v) == ERR_EXCEL_FORMULA_PARSE);
+    n <- xl_number_format("0.00", 3.14159, ob[0:32]); tk_check("numfmt", n == 4 && ob[0] == '3' && ob[1] == '.' && ob[2] == '1' && ob[3] == '4');
+    n <- xl_number_format("0", 0.0 - 12.5, ob[0:32]); tk_check("numfmt_neg", n == 3 && ob[0] == '-' && ob[1] == '1' && ob[2] == '3');
+    $ret tk_finish();
+}

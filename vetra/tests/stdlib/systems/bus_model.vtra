@@ -1,0 +1,22 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: I2cBus i; $var: SpiBus s; $var: UartCh u; $var: CanCtl c; $var: CanFrame f; $var: GpioPort g; $var: PwmCh p;
+    $var: Arr[uint8:4] tx; $var: Arr[uint8:4] rx; $var: int64 seen <- 0; $var: int64 k <- 3;
+    tk_init();
+    tk_i64(i2c_controller_open(&i, 400000)); tk_i64(i2c_sim_attach(&i, 0x48, 0)); tk_i64(i2c_controller_write_register(&i, 0x48, 2, 0x34)); tk_i64(i2c_controller_write_register(&i, 0x48, 3, 0x12));
+    tk_hex(bus_res_or(i2c_controller_read_register_sixteen(&i, 0x48, 2), 0), 4); tk_i64(bus_res_code(i2c_controller_read_register(&i, 0x49, 0))); tk_u64(i2c_controller_scan_bus(&i)); tk_nl();
+    tx[0] <- 1; tx[1] <- 2; tx[2] <- 3; tx[3] <- 4;
+    tk_i64(spi_bus_open(&s, 0, 8000000, 1000000)); tk_i64(spi_bus_transfer_full_duplex(&s, tx[0:4], rx[0:4], |uint64 x| -> uint64 x * 2 + k)); tk_u64(rx[3] as uint64); tk_nl();
+    tk_i64(uart_channel_open(&u, 84000000, 115200)); tx[0] <- 65; tx[1] <- 10; tx[2] <- 66; uart_channel_write(&u, tx[0:3]);
+    tk_u64(bus_res_or(uart_channel_read_until(&u, 10, rx[0:4]), 99)); tk_u64(uart_channel_bytes_available(&u)); tk_nl();
+    can_bus_controller_open(&c); can_bus_controller_set_loopback(&c, true); can_bus_controller_set_filters(&c, 0x100, 0x700);
+    tk_i64(can_bus_controller_send_frame(&c, 0x123, false, 8, 77)); can_bus_controller_send_frame(&c, 0x223, false, 8, 5);
+    tk_i64(can_bus_controller_receive_frame(&c, &f)); tk_u64(f.data); tk_i64(can_bus_controller_receive_frame(&c, &f)); tk_nl();
+    gpio_port_init(&g); gpio_pin_configure(&g, 1, false); tk_i64(gpio_pin_configure(&g, 1, true));
+    gpio_pin_attach_interrupt(&g, 1, |uint64 v| -> uint64 v + k); gpio_sim_drive(&g, 1, true); gpio_sim_drive(&g, 1, true); gpio_sim_drive(&g, 1, false); tk_u64(g.edges);
+    tk_nl();
+    pwm_channel_open(&p, 1000.0, 1001); tk_i64(pwm_channel_set_duty(&p, 0.25)); tk_u64(pwm_channel_compare_value(&p)); tk_i64(pwm_channel_set_duty(&p, 1.5)); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,25 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::yaml_toml_ini;
+$import: $sc::serialization_marshal;
+$buf[SerNode:64] nodes;
+$buf[uint8:1024] arena;
+$fn:"scaled"(&SerDoc d, uint64 n) -> CfgResult[int64] {
+    $match: cfg_get_f64(d, n) { CfgResult[float64]::Ok(x) => { $ret CfgResult[int64]::Ok((x * 100.0) as int64); }, CfgResult[float64]::Err(e) => { $ret CfgResult[int64]::Err(e); } }
+    $ret CfgResult[int64]::Err(1);
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: SerDoc d; $var: SerError e; $var: float64 v <- 0.0; $var: int64 st <- 0; $var: uint64 k <- 0; $var: uint64 val <- 0;
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 0);
+    st <- cfg_toml_parse(&d, "pi = 3.14\nbig = 1_0e2\nneg = -2.5e-1\nn = 7\nx = inf\n", &e); tk_i64(st); tk_nl();
+    k <- cfg_map_find(&d, d.root, "pi"); val <- d.nodes[k].next;
+    tk_i64(cfg_get_with[int64](&d, val, |&SerDoc dd, uint64 nn| -> CfgResult[int64] scaled(dd, nn), -1)); tk_nl();
+    k <- cfg_map_find(&d, d.root, "big"); tk_i64(cfg_get_with[int64](&d, d.nodes[k].next, |&SerDoc dd, uint64 nn| -> CfgResult[int64] scaled(dd, nn), -1)); tk_nl();
+    k <- cfg_map_find(&d, d.root, "neg"); tk_i64(cfg_get_with[int64](&d, d.nodes[k].next, |&SerDoc dd, uint64 nn| -> CfgResult[int64] scaled(dd, nn), -1)); tk_nl();
+    k <- cfg_map_find(&d, d.root, "n"); tk_i64(cfg_get_with[int64](&d, d.nodes[k].next, |&SerDoc dd, uint64 nn| -> CfgResult[int64] scaled(dd, nn), -1)); tk_nl();
+    k <- cfg_map_find(&d, d.root, "x"); tk_i64(cfg_num_f64(ser_text(&d, d.nodes[k].next), &v)); tk_i64((v > 1.0e22) as int64); tk_nl();
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 0);
+    tk_i64(cfg_toml_parse(&d, "a = 1.\n", &e)); tk_nl();
+    $ret tk_finish();
+}

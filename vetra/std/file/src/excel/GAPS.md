@@ -6,8 +6,9 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | :--- | :--- | :--- |
 | 1 formats and capability matrix | blocked | needs zip plus xml wiring over archive_bundle and xml_html; stubs |
 | 2 workbook, sheets | subset | sheet name rules, A1 references, column letters |
-| 3 cell values, styles, number formats | blocked | needs maps, floats; stubs |
+| 3 cell values, styles, number formats | subset | cells as float64, fixed decimal formats; styles and maps stubs |
 | 4 dates | subset | serial to civil date in the 1900 (with the false leap day) and 1904 systems; civil to serial not built |
-| 5 formulas | blocked | needs a floating point evaluator; stubs |
+| 5 formulas | subset | + - * / and parentheses evaluator; functions and references blocked |
 | 6 streaming | blocked | needs streams |
 | 9 errors | done | band E8760..E8779 constants |
+| models (added) | subset | sheets (add, remove, rename, find), cells, merges, range visitor closure, fixed decimal number format, float64 formula evaluator; fixed capacity tables, status codes; rigorous corpora still to write |

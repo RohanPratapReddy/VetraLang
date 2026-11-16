@@ -10,3 +10,5 @@ Facade `../json_jsonl.vtra`, parts `json` and `jsonl`. Import `$import: $sf::jso
 | iterator over JSONL lines | `jsonl_next` resets the document and parses the next line | iterators |
 
 Functions: `json_loads`, `json_check_duplicates`, `json_dumps` (compact or pretty), `json_pointer_get`, `json_error_code`, `jsonl_init`, `jsonl_next`, `jsonl_write`.
+
+Parts added with the language ladder: `jfloat` (`$lang: 9`, so units that import the facade compile at that level).

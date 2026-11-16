@@ -1,0 +1,32 @@
+$lang: 9;
+# model.vtra : closure forms and a simulated CPU for the pieces whose real form needs ring 0 or a double word CAS. The real stubs in arch and gate stay; these names are the model forms (suffix sim).
+$import: ./errors;
+$import: ./gate;
+
+# bounded update with a closure instead of the data driven kind: retries at most min(budget, SSYNC_GATE_OPS_MAX), answers SSYNC_E_BOUND when the budget ran out
+$fn:"gate_update_bounded_fn"(&uint8 word, uint64 budget, fn(uint64) -> uint64 f, &uint64 result) -> int64 {
+    $var: uint64 tries <- 0; $var: uint64 cur <- atomic_load_acquire_u64(word); $var: uint64 want <- 0; $var: uint64 old <- 0;
+    $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    $if (budget > SSYNC_GATE_OPS_MAX) { budget <- SSYNC_GATE_OPS_MAX; }
+    $while (tries < budget) {
+        want <- f(cur); old <- atomic_compare_exchange_u64(word, cur, want);
+        $if (old == cur) { *result <- want; $ret SSYNC_OK; }
+        cur <- old; tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+
+# simulated CPU: interrupt flag with a saved-state token, doorbell bitmask, TLB invalidation log
+$struct: SimCpu { bool irq_on; uint64 nest; uint64 doorbells; Arr[uint64:8] tlb_log; uint64 tlb_n; }
+$fn:"sim_cpu_init"(&SimCpu c) -> int64 { c.irq_on <- true; c.nest <- 0; c.doorbells <- 0; c.tlb_n <- 0; $ret 0; }
+$fn:"critical_enter_sim"(&SimCpu c, &uint64 saved) -> int64 { $if (c.irq_on) { *saved <- 1; } $else { *saved <- 0; } c.irq_on <- false; c.nest += 1; $ret SSYNC_OK; }
+$fn:"critical_exit_sim"(&SimCpu c, uint64 saved) -> int64 { $if (c.nest == 0) { $ret SSYNC_E_NOT_SUPPORTED; } c.nest -= 1; c.irq_on <- saved == 1; $ret SSYNC_OK; }
+$fn:"ipi_doorbell_write_sim"(&SimCpu c, uint64 cpu) -> int64 { $if (cpu >= 64) { $ret SSYNC_E_NOT_SUPPORTED; } c.doorbells |= 1 <&s cpu; $ret SSYNC_OK; }
+$fn:"tlb_invalidate_local_sim"(&SimCpu c, uint64 address) -> int64 { $if (c.tlb_n == 8) { $ret SSYNC_E_BOUND; } c.tlb_log[c.tlb_n] <- address & 0xFFFFFFFFFFFFF000; c.tlb_n += 1; $ret SSYNC_OK; }
+
+# double word compare and exchange as a model over two words (single thread; the real form needs cmpxchg16b)
+$struct: WideCell { uint64 lo; uint64 hi; }
+$fn:"gate_cas_once_wide_sim"(&WideCell c, uint64 exp_lo, uint64 exp_hi, uint64 new_lo, uint64 new_hi) -> int64 {
+    $if (c.lo == exp_lo && c.hi == exp_hi) { c.lo <- new_lo; c.hi <- new_hi; $ret 0; }
+    $ret 1;
+}
