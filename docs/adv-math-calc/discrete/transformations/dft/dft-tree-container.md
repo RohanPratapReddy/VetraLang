@@ -1,7 +1,7 @@
 # DISCRETE FOURIER TRANSFORM TREE CONTAINER — `DftTree` (`$std::tree::dft`) : A FROZEN, ASYNC-ACCESSIBLE TREE OVER `dft-transforms.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::dft` of the **`std-graph-tree`** package (`$default` scope), part of the discrete-mathematics tree (`discrete/DISCRETE-INDEX.md`), complementing the continuous catalog trees.
-- **NOTE**: Its leaves are **exactly the 1010 entries** of [`dft-transforms.md`](./dft-transforms.md) (371 table rows + 639 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1110 entries** of [`dft-transforms.md`](./dft-transforms.md) (371 table rows + 739 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 - **NOTE**: Error codes `E16201..E16208` are an unused block chosen for this container; the spelling is a **PENDING CONVENTION** until the error documents list it.
 
@@ -12,12 +12,12 @@ Answers *"given a finite sequence, a convention, a property or a size, what is i
 
 ```mermaid
 flowchart LR
-    CAT["dft-transforms.md<br/>(1010 entries)"] --> BLD["DftTreeBuilder"] --> V[".vdft (mmap, CRC32C)"] --> TREE["DftTree"] --> EMIT["DftEmitter"]
+    CAT["dft-transforms.md<br/>(1110 entries)"] --> BLD["DftTreeBuilder"] --> V[".vdft (mmap, CRC32C)"] --> TREE["DftTree"] --> EMIT["DftEmitter"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **17 Parts**, **44 Chapters**, **77 Groups**, **1010 Leaves** (639 rules + 371 rows), **139 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **17548 B (~17.1 KiB)**; Cold (Tier 4) = 16N: 16160 B.
+- 4 levels below root: **18 Parts**, **53 Chapters**, **86 Groups**, **1110 Leaves** (739 rules + 371 rows), **158 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **19368 B (~18.9 KiB)**; Cold (Tier 4) = 16N: 17760 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -132,17 +132,27 @@ $export: {
 | P16.C02 | Floating-Point Error Models | 974 | 995 | 21 |
 | **P17** | **RELATIONS TO THE DCT AND DHT (POINTERS TO SIBLING CATALOGS)** | 995 | 1010 | 15 |
 | P17.C01 | Brief Relations to Real Transforms | 995 | 1010 | 15 |
+| **P18** | **FALLBACK AND APPROXIMATION METHODS: DFT** | 1010 | 1110 | 100 |
+| P18.C01 | Diagnosis: choosing a DFT algorithm when the plain radix-2 FFT does not apply | 1010 | 1016 | 6 |
+| P18.C02 | Mixed-radix and prime-length algorithms | 1016 | 1031 | 15 |
+| P18.C03 | Huge sizes, memory hierarchy and parallel FFT | 1031 | 1040 | 9 |
+| P18.C04 | Sparse spectra and parametric spectral estimation | 1040 | 1052 | 12 |
+| P18.C05 | Non-uniform data and NUFFT | 1052 | 1065 | 13 |
+| P18.C06 | Fixed point, low precision and numerical accuracy | 1065 | 1076 | 11 |
+| P18.C07 | Approximate, pruned and partial DFTs | 1076 | 1088 | 12 |
+| P18.C08 | Low-rank and butterfly approximations of Fourier-like operators | 1088 | 1094 | 6 |
+| P18.C09 | Diagnostics, failure modes and certification | 1094 | 1110 | 16 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `dft-transforms.md`, 1249 lines, SHA-256 `98e1c1a7d954c4c3634c07bbab1e8129c9b704c4e64455216590daea28ba800d` |
+| Source file | `dft-transforms.md`, 1360 lines, SHA-256 `c0ac207e6c458b691b8a4af2a23e9e17eb08dc4303e23a7214d7e914634f1fff` |
 | Table rows parsed | 371 |
-| Rule lines parsed | 639 |
-| **Leaves emitted below** | **1010** |
-| Source pipe-lines accounted for | 428 = 371 rows + 639 rule rows + 9 header rows + 9 separator rows |
+| Rule lines parsed | 739 |
+| **Leaves emitted below** | **1110** |
+| Source pipe-lines accounted for | 428 = 371 rows + 739 rule rows + 9 header rows + 9 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1010 of 1010 |
+| Entries present in the output | 1110 of 1110 |
 
 ## 16.2 Reading the catalog
 
@@ -1550,6 +1560,172 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 1007 | `0fe40f2e` | `Rule` | `Relation to FFT algorithm siblings` | `operation counts, butterflies, radix variants, Bluestein, Rader and Winograd implementations are in the FFT sibling catalog; this catalog states only the transform and its mathematics` |
 | 1008 | `6783903d` | `Rule` | `Relation to multidimensional siblings` | `separable 2D and N-D transforms and fftshift in higher dimensions are in the FFT2/ND sibling catalog` |
 | 1009 | `d9af29f7` | `Rule` | `Relation to the NTT sibling` | `the DFT over a finite field or Z_p (group part) is developed in the NTT sibling catalog` |
+
+
+### Part P18 — FALLBACK AND APPROXIMATION METHODS: DFT  (leaves 1010..1109)
+
+
+#### P18.C01 Diagnosis: choosing a DFT algorithm when the plain radix-2 FFT does not apply  (leaves 1010..1015, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1010 | `001fae6a` | `Rule` | `Fallback decision by length factorisation: N power of 2` | `split-radix or radix-4/8 Stockham; N smooth (largest prime factor <= ~13) -> mixed-radix Cooley-Tukey with small-prime codelets; N = N1*N2 with gcd 1 -> Good-Thomas; N with a large prime factor p -> Rader (p-1 smooth) or Bluestein; always cost O(N log N) with a larger constant than the power-of-2 case.` |
+| 1011 | `9bde2a26` | `Rule` | `Fallback decision by data layout: non-uniform sample times` | `NUFFT; only K<<N outputs wanted -> Goertzel, pruned FFT or chirp-z; spectrum k-sparse with k<<N -> sparse FFT or Prony-type parametric methods; N too big for memory -> out-of-core/six-step/distributed FFT; fixed-point hardware -> scaled fixed-point or block floating point FFT.` |
+| 1012 | `ef5fbcfd` | `Rule` | `Fallback decision by accuracy need` | `double precision FFT gives relative RMS error about 1e-16*sqrt(log2 N) with accurate twiddles; if more digits are required use extended or multiprecision FFT (cost grows with the multiplication cost M(p) of p-bit numbers) or a number-theoretic transform for exact integer results.` |
+| 1013 | `a946cea8` | `Rule` | `Fallback decision by model mismatch: non-integer number of periods (leakage)` | `window plus interpolated peak estimator; finite sum of damped exponentials -> Prony/matrix pencil/ESPRIT; unequal gaps -> Lomb-Scargle or NUFFT with iterative inversion; chirp-like or non-stationary signal -> fractional DFT or time-frequency catalog; the plain DFT is still the right tool when N samples are uniform and the content is band-limited with an integer-period fit.` |
+| 1014 | `b309719c` | `Rule` | `Failure-signature table for the plain FFT` | `large relative error only on small bins means dynamic range exceeds 1/eps (use higher precision or windowing); a spectrum smeared by a ridge means leakage not rounding; wrong output of an FFTW-style plan for prime N means a generic O(N**2) path was chosen (check the plan, not the maths).` |
+| 1015 | `86e8c3eb` | `Rule` | `Decision threshold direct versus FFT` | `for N <= ~16 a hard-coded straight-line codelet beats any loop; for K requested bins the Goertzel total cost ~ 3*K*N real flops beats the FFT 5*N*log2(N) flops when K < ~ 1.7*log2(N), so the crossover is K ~ log2 N.` |
+
+
+#### P18.C02 Mixed-radix and prime-length algorithms  (leaves 1016..1030, 15 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1016 | `67cb21ff` | `Rule` | `Mixed-radix Cooley-Tukey: N=N1*N2` | `N2 DFTs of length N1, twiddle multiply by w_N**(n2*k1), N1 DFTs of length N2; cost sum over prime factors p_i of N of N*(cost of DFT_{p_i}); with generic O(p**2) kernels the cost is N*sum(p_i) so large primes dominate and must be replaced by Rader or Bluestein.` |
+| 1017 | `a3d868fa` | `Rule` | `Stockham autosort FFT` | `ping-pong buffers remove the bit-reversal permutation; unit-stride inner loops vectorise; extra memory N complex; preferred on SIMD and GPU, cost identical to Cooley-Tukey in flops.` |
+| 1018 | `c87ef334` | `Rule` | `Split-radix FFT` | `N power of 2; real flop count 4*N*log2(N) - 6*N + 8 (Yavne, Duhamel-Hollmann); conjugate-pair and modified split-radix variants reach the same 34/9*N*log2(N) asymptote with fewer twiddle loads; lowest known flop count for power-of-2 sizes without exotic tricks.` |
+| 1019 | `b1da29f2` | `Rule` | `Radix-4 and radix-8 kernels` | `radix-4 butterflies need 3 twiddle multiplications per 4 outputs instead of 4 with radix-2 and halve the number of passes over memory; radix-8 with 8-point codelet reaches about 4.1*N*log2(N) real flops; choose the radix so that the register file holds the butterfly.` |
+| 1020 | `696bf00b` | `Rule` | `Good-Thomas prime-factor algorithm` | `N=N1*N2 with gcd(N1,N2)=1; input map n=(N2*n1+N1*n2) mod N and output map k1=k mod N1, k2=k mod N2 give an exact 2-D DFT N1 x N2 with NO twiddle factors (checked on 3x5 to 1e-14); cost N1*C(N2) + N2*C(N1) where C(m) is the cost of a length-m DFT (short Winograd modules); the map above needs the CRT only on the input side, the fully symmetric CRT form uses it on both sides.` |
+| 1021 | `80514747` | `Rule` | `Winograd short-length DFT` | `for N = 2,3,4,5,7,8,9,16 the DFT is factored as additions - diagonal multiplication - additions with the minimum number of multiplications (multiplicative complexity from cyclotomic polynomial factorisation); WFTA nests them via the prime-factor map; fewer multiplications but more additions and irregular data flow, so it only wins on hardware where multiplication is much slower than addition.` |
+| 1022 | `6c39582d` | `Rule` | `Rader prime-length algorithm: N=p prime, generator g, a_q=x[g**q mod p], b_m=exp(-2*pi*i*g**(-m)/p)` | `X[g**(-m)] = x[0] + (a cyclic-conv b)[m], X[0] = sum x; the cyclic convolution of length p-1 is done by FFTs of length p-1 (smooth) or by zero-padding to M >= 2*(p-1)-1 (power of 2); transform of b precomputed; checked p=13 to 1.3e-14.` |
+| 1023 | `e214f8ee` | `Rule` | `Rader cost law` | `with FFT length M the cost is 2 FFT(M) + O(p) per transform, about 2 to 4 times a power-of-2 FFT of the same size; if p-1 has a large prime factor Rader recurses (Rader of Rader) so pad to a power of 2 instead; failure mode is a bad generator search O(sqrt p) trivial but needed once per plan.` |
+| 1024 | `cdbf464a` | `Rule` | `Bluestein chirp-z reformulation: n*k = (n**2 + k**2 - (k-n)**2)/2` | `X[k] = w[k]*sum_n (x[n]*w[n]) * conj(w[k-n]) with w[n]=exp(-i*pi*n**2/N); circular convolution of length M >= 2*N-1 (power of 2, so M <= 4*N-4) done with 3 FFTs (one precomputed); works for ANY N including primes, checked N=11 M=32 to 1e-14.` |
+| 1025 | `e767c784` | `Rule` | `Bluestein accuracy and phase trap` | `compute n**2 mod 2*N in integer arithmetic before forming the angle pi*(n**2 mod 2N)/N, otherwise the phase error grows like eps*n**2 and destroys accuracy for N > ~1e4; with the reduction the error is the same order as the FFT, O(eps*log M).` |
+| 1026 | `7eccaa89` | `Rule` | `Bluestein versus Rader versus pad-and-interpolate` | `Rader needs a prime or prime power structure and gives a slightly smaller transform (p-1 versus 2N), Bluestein is universal and simpler; zero-padding the input to a nearby smooth length does NOT give the length-N DFT (it samples a different frequency grid), so it is a fallback only when the frequency grid may change.` |
+| 1027 | `703f70f6` | `Rule` | `Prime power and Agarwal-Cooley types` | `for N=p**k Rader on the p-part plus a Cooley-Tukey twist; for N=N1*N2 with common factors use the Cooley-Tukey twist for the shared part and Good-Thomas for the coprime part (Agarwal-Cooley hybrid, mixed Good-Thomas/Cooley-Tukey).` |
+| 1028 | `856ac939` | `Rule` | `Real-input and multi-dimensional shortcuts` | `real input of length N via one complex FFT of length N/2 plus an O(N) twist (half cost and half memory); two real vectors via one complex FFT; multi-dimensional arrays by row-column decomposition with the transposition cost counted; vector-radix for cache locality.` |
+| 1029 | `fcc0a36d` | `Rule` | `Number-theoretic transform exact convolution` | `NTT over Z_p with p = c*2**k + 1 (for example 998244353 = 119*2**23 + 1, generator 3) gives exact integer cyclic convolutions of length up to 2**k with no rounding; three primes plus the CRT cover coefficients up to ~2**89; Schonhage-Strassen uses ring Z/(2**m+1) with 2 as root of unity.` |
+| 1030 | `dad6ced5` | `Rule` | `Floating-point exact-convolution rule of thumb` | `for double precision and length N the product coefficients N*B**2 (B = limb size) must stay below about 2**53/(c*log2 N) with safety factor c ~ 10-100, so split 64-bit integers into limbs of 15-16 bits for N up to ~2**20; random-sign data allows larger limbs by the sqrt(N) rms law (rule of thumb, not checked).` |
+
+
+#### P18.C03 Huge sizes, memory hierarchy and parallel FFT  (leaves 1031..1039, 9 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1031 | `3a5d3daf` | `Rule` | `Four-step and six-step FFT (Bailey)` | `N=n1*n2, view as n1 x n2 matrix; n2 column FFTs of length n1, multiply by twiddles w_N**(j*k), n1 row FFTs of length n2, transpose; the six-step form adds explicit transposes so every FFT is stride-1; memory traffic about 3 passes over the array instead of log2 N passes.` |
+| 1032 | `69a633dc` | `Rule` | `Cache-oblivious FFT (Frigo-Leiserson-Prokop-Ramachandran)` | `recursive sqrt(N) x sqrt(N) decomposition achieves Theta(1 + (N/L)*(1 + log_Z N)) cache misses for cache size Z and line L without tuning, matching the Hong-Kung I/O lower bound within constants; the price is recursion overhead and worse register reuse than tuned codelets.` |
+| 1033 | `f0782b37` | `Rule` | `Out-of-core FFT` | `for N beyond RAM the six-step algorithm needs about 2 to 4 sequential passes over the data on disk (blocked transpose, column FFT, twiddle, row FFT); I/O volume lower bound Omega((N/B)*log_{M/B}(N/B)) block transfers; use large blocks (MiB) to stay bandwidth-bound and overlap compute with reads.` |
+| 1034 | `b626306a` | `Rule` | `Distributed 1-D FFT by transposition` | `each of 3 global transposes is an all-to-all moving (P-1)/P of the data, so the time is dominated by bisection bandwidth, T ~ 3*N*16 bytes/(P*beta_link) + O(N log N/P) flops; at large P the communication dominates by 10x or more over compute.` |
+| 1035 | `33e3cf66` | `Rule` | `Distributed 3-D FFT decompositions` | `slab decomposition limits the process count to P <= N (one all-to-all, big messages); pencil decomposition allows P <= N**2 (two all-to-alls on sub-communicators, smaller messages); choose by P versus N and by network latency; failure mode is load imbalance when N is not divisible by the process grid.` |
+| 1036 | `4603bc79` | `Rule` | `Communication-avoiding FFT (SOI, segment-of-interest, Tang et al.)` | `replaces 3 all-to-alls by 1 using a convolution with a window plus oversampling of a few percent to tens of percent, trading extra flops for fewer messages with accuracy set by the window (about 1e-10 to 1e-14 for double); verification not done here.` |
+| 1037 | `951abc8d` | `Rule` | `Planner-based tuning (FFTW style)` | `dynamic programming over factorisations N=n1*n2 with measured timings, wisdom stored per size and flags; codelets generated by a symbolic scheduler (genfft) for sizes up to ~64; failure mode is a plan optimised for aligned data used on unaligned data, or for one thread count reused for another.` |
+| 1038 | `043552b2` | `Rule` | `GPU FFT considerations` | `shared-memory 4-step with coalesced transposes; batch many small transforms to hide latency; precision tradeoff fp32 versus fp64 versus fp16 FFT (fp16 loses ~3 to 4 digits and needs scaling); occupancy bound for 1-D sizes above ~2**13 per block.` |
+| 1039 | `63e4c7ca` | `Rule` | `Overlap-add and overlap-save for long streams` | `filtering an infinite stream with a length-L filter via FFT blocks of size M >= 2*L costs O(log M) per output sample; optimum M ~ 4 to 16 times L; uniformly partitioned convolution splits the filter into blocks for latency control.` |
+
+
+#### P18.C04 Sparse spectra and parametric spectral estimation  (leaves 1040..1051, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1040 | `403bb73b` | `Rule` | `Sparse FFT (Hassanieh-Indyk-Katabi-Price)` | `k-sparse spectrum of length N hashed into B ~ k buckets by a flat-window filter after random permutation (sigma*n + b mod N), locate by phase of bucket value at two time shifts, estimate by bucket value; iterate; exactly sparse O(k log N) time, noisy O(k log N log(N/k)); lower bound Omega(k log(N/k)) samples.` |
+| 1041 | `70c6efb5` | `Rule` | `Sparse FFT failure modes` | `collisions of hashed frequencies (probability ~ 1/B per pair, reduced by repeated permutations), leakage from filter tails (flat-window tails ~ 1e-6 to 1e-9), and speedup only for k < ~ N/2**10 in practice versus FFTW; noise breaks location by phase (needs SNR above ~ 10 dB per bucket).` |
+| 1042 | `a0e5e20b` | `Rule` | `Sparse FFT earlier algorithms` | `Gilbert-Muthukrishnan-Strauss O(k*poly(log N)) with large exponents; sFFT 1 O(log N * sqrt(N*k)); the aliasing-filter variant for exactly sparse data uses co-prime subsampling and CRT recovery of frequency indices, cost O(k log k) after k samples per subsampling factor.` |
+| 1043 | `02facb04` | `Rule` | `Compressed-sensing recovery from partial Fourier data` | `m random rows of the DFT matrix suffice for k-sparse recovery by basis pursuit when m >= C*k*log N (up to log factors, Rudelson-Vershynin RIP bound); greedy solvers OMP, CoSaMP and iterative hard thresholding cost O(m*k) or O(N log N) per iteration with the NUFFT/FFT; failure when frequencies are off-grid (basis mismatch).` |
+| 1044 | `01317162` | `Rule` | `Prony's method` | `signal x[n] = sum_{j=1..K} a_j*z_j**n sampled for n=0..2K-1; solve the Hankel system for the coefficients c of the annihilating polynomial prod(z - z_j), roots give z_j, then Vandermonde solve for a_j; exact for noise-free data (checked K=2 to 1e-16) but extremely noise sensitive because of polynomial rooting and ill-conditioned Hankel/Vandermonde matrices.` |
+| 1045 | `4befec78` | `Rule` | `Matrix pencil method (Hua-Sarkar)` | `from the Hankel matrix H of size (N-L) x (L+1) with L between N/3 and N/2, the poles are the generalised eigenvalues of the pair (H_1, H_0) restricted to the K dominant singular vectors; near-optimal in variance (close to the Cramer-Rao bound) at moderate SNR; cost O(N*L**2) for the SVD, stable versus Prony.` |
+| 1046 | `42fe37b6` | `Rule` | `ESPRIT` | `with the signal subspace U_s (K dominant left singular vectors of the Hankel matrix) the poles are the eigenvalues of U_1^+ U_2 where U_1,U_2 are U_s with last/first row removed; rotational invariance; total least squares variant reduces bias; model order K from SVD gap or MDL/AIC.` |
+| 1047 | `d40c71ed` | `Rule` | `MUSIC pseudospectrum` | `P(w) = 1/\|\|E_n^H a(w)\|\|**2 with a(w) = (1, e**(i*w), ..., e**(i*(L-1)*w)) and E_n the noise subspace; peaks at the frequencies, super-resolution beyond the 2*pi/N DFT resolution when SNR is high; fails for coherent sources and wrong model order (spurious or merged peaks).` |
+| 1048 | `fa9bdc3a` | `Rule` | `Resolution and conditioning limits for spectral super-resolution` | `if frequency separation Delta (cycles/sample) exceeds 1/(m-1) for m samples then the Vandermonde matrix is well conditioned with sigma_max**2/sigma_min**2 <= (m + 1/Delta - 1)/(m - 1/Delta - 1) (Moitra); below the separation the condition number grows like (1/(m*Delta))**(2*r-2) for r clustered frequencies.` |
+| 1049 | `a914cd9e` | `Rule` | `Cramer-Rao bound for a single complex sinusoid` | `var(f_hat) >= 6*sigma**2/((2*pi)**2*A**2*N*(N**2-1)) in (cycles/sample)**2, about N**-3 decay versus N**-1 for amplitude; use as the target accuracy of any peak interpolation or parametric method.` |
+| 1050 | `1a67ed86` | `Rule` | `Interpolated DFT peak estimators` | `Jacobsen d = Re[(X[k-1]-X[k+1])/(2*X[k]-X[k-1]-X[k+1])] for rectangular window; checked on N=64 with true offsets 0.1, 0.25, 0.4 giving 0.0999, 0.2498, 0.3997 (error < 5e-4); Quinn and Macleod variants and Candan's bias-correction reach near the Cramer-Rao bound; apply only to one isolated peak.` |
+| 1051 | `f39c6d12` | `Rule` | `Zero-padding versus parametric refinement` | `zero-padding by factor Z interpolates the same N-sample spectrum (it does not add resolution) at cost O(Z*N log(Z*N)); refine a single peak with the chirp-z transform on a narrow band at cost O((N+K) log(N+K)) instead.` |
+
+
+#### P18.C05 Non-uniform data and NUFFT  (leaves 1052..1064, 13 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1052 | `5fbe77d3` | `Rule` | `Nonuniform DFT types` | `type 1 f_k = sum_j c_j*exp(+-i*k*x_j) from non-uniform points to uniform modes, type 2 c_j = sum_k f_k*exp(+-i*k*x_j) the adjoint, type 3 non-uniform to non-uniform; direct cost O(M*N), NUFFT cost O(N log N + M*w**d) with kernel width w and dimension d.` |
+| 1053 | `91ca3f2d` | `Rule` | `NUFFT algorithm (Dutt-Rokhlin, Greengard-Lee, Beylkin)` | `spread the strengths onto an oversampled grid (factor sigma ~ 2, sigma in [1.25, 2]) with a compactly supported kernel phi, FFT the grid, deconvolve by dividing by the Fourier transform of phi; the error is the kernel aliasing and truncation error and is controlled by w.` |
+| 1054 | `c0e6d619` | `Rule` | `Exponential of semicircle kernel (FINUFFT, Barnett-Magland-af Klinteberg)` | `phi(z) = exp(beta*(sqrt(1-z**2)-1)) on [-1,1], beta = 2.30*w for sigma=2, width w = ceil(log10(1/eps)) + 1 so eps ~ 10**(-(w-1)); simple evaluation without Bessel functions and as accurate as Kaiser-Bessel at the same width; 1e-12 needs w=13, sigma=2.` |
+| 1055 | `ce5498da` | `Rule` | `Kaiser-Bessel gridding kernel` | `phi(x) = I0(beta*sqrt(1-(2x/w)**2)) with Beatty choice beta = pi*sqrt((w/sigma)**2*(sigma-1/2)**2 - 0.8) for sigma in (1.25, 2); error decays exponentially in w, reaching about 1e-6 at w=6 for sigma=2 (typical MRI gridding figures, unchecked); sigma=1.25 reduces FFT cost 3x in 2-D at the price of larger w.` |
+| 1056 | `e07041e5` | `Rule` | `Gaussian gridding kernel (Dutt-Rokhlin, Greengard-Lee)` | `phi(x) = exp(-x**2/(4*tau)) with tau = pi/(N**2*sigma*(sigma-0.5)) type scaling and truncation at m_sp ~ 12 grid points per side for 1e-12 at sigma=2; wider support than exponential-of-semicircle at the same accuracy, but trivially separable and accelerated by fast Gaussian gridding.` |
+| 1057 | `e26880c1` | `Rule` | `Min-max interpolation (Fessler-Sutton)` | `pick interpolation coefficients that minimise the worst-case error over unit-modulus inputs with J neighbours per axis and oversampling K/N; at J=6, K=2N error ~ 1e-5 and J=8 about 1e-7 (typical, unchecked); heavier setup but best error for small J.` |
+| 1058 | `b839732b` | `Rule` | `Direct nonuniform DFT by interpolation (Dutt-Rokhlin early form)` | `Lagrange or Taylor-type local expansions give O(N log N + N log(1/eps)); the Taylor version loses about one digit per few orders because of factorial cancellation; use Gaussian or ES kernels in practice.` |
+| 1059 | `ce2ff748` | `Rule` | `Type-3 NUFFT` | `nonuniform sources to nonuniform targets by composing a type-1-like spread, an FFT on a rescaled grid and a type-2-like interpolation; the grid size is set by the product of the source extent and target extent, giving cost O(N_grid log N_grid + (M+Mt)*w**d); fails (grid too big) when both point sets have a huge spread with small separation.` |
+| 1060 | `4fadef3c` | `Rule` | `Inverse NUFFT by conjugate gradients` | `solve min \|\|A*f - c\|\|**2 + lambda*\|\|f\|\|**2 by CG on A^H*W*A with density compensation weights W (Voronoi cell area, Pipe-Menon iteration); each CG step costs one type-2 plus one type-1; convergence rate (sqrt(kappa)-1)/(sqrt(kappa)+1) where kappa depends on the sampling density versus the Nyquist-Landau density.` |
+| 1061 | `d8ed0773` | `Rule` | `Toeplitz embedding for normal operator` | `A^H*A with uniform grid output is Toeplitz, applied by a 2**d times larger circulant FFT with kernel precomputed once, so each CG iteration costs two FFTs and no gridding; valid only for the Toeplitz structure exactly (Cartesian output grid).` |
+| 1062 | `6708b74b` | `Rule` | `Lomb-Scargle periodogram by extirpolation (Press-Rybicki)` | `the sums sum_j y_j*cos(w*(t_j - tau)) for an evenly spaced grid of frequencies are computed with FFTs after spreading data to an equispaced grid with Lagrange weights of order m ~ 4 to 6, cost O(N log N); handles unevenly sampled data with gaps.` |
+| 1063 | `86851439` | `Rule` | `Band-limited extrapolation (Papoulis-Gerchberg) for gapped data` | `alternate projections between known samples and spectrum support, each iteration one FFT; convergence is geometric with ratio set by the Slepian eigenvalue of the gap-bandwidth product and stalls when the gap length times bandwidth exceeds ~ 2 (ill-posed).` |
+| 1064 | `6df49b40` | `Rule` | `Resampling to uniform grid by sinc or spline interpolation` | `sinc-type reconstruction truncated to J terms has error ~ 1/J with abrupt windows, cubic spline resampling error O(h**4) with an FFT-friendly grid; precision loss at the Nyquist band motivates the NUFFT instead.` |
+
+
+#### P18.C06 Fixed point, low precision and numerical accuracy  (leaves 1065..1075, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1065 | `df5da5a4` | `Rule` | `FFT floating-point error law` | `with accurate twiddles the computed Y satisfies \|\|Y - F*x\|\|/\|\|F*x\|\| <= c*eps*log2(N) in the worst case (Higham, Brent-Percival-Zimmermann) and about 0.3*eps*sqrt(log2 N) for rms on random data; direct summation has worst case O(eps*N) and rms O(eps*sqrt N).` |
+| 1066 | `26df656b` | `Rule` | `Checked error growth (N=64, 256, 1024, uniform random data, reference by fsum direct sum)` | `FFT relative rms error 3.0e-16, 3.2e-16, 4.0e-16 (nearly flat), versus a naive double-loop DFT with unreduced angle 2*pi*j*k/N giving 1.1e-14, 4.0e-14, 1.7e-13 (growth ~ N), so the cure for the naive form is angle reduction (j*k mod N) before the cosine.` |
+| 1067 | `8edb4bb4` | `Rule` | `Kahan and accurate twiddle generation` | `compute w_N**k by a direct sin/cos call after octant reduction (k to [0, N/8]) with exact symmetric copies, never by the trigonometric recurrence w**(k+1)=w**k*w (error grows like eps*k) nor by repeated multiplication; a half-angle bisection recurrence is acceptable with error eps*log N; tables of size N/4 to N/8.` |
+| 1068 | `0736794c` | `Rule` | `Twiddle table error propagation` | `if each twiddle has relative error delta then the output relative rms error grows by delta*sqrt(log2 N); table precision at least eps/10 required to keep the error at the algorithm's own level; in fp32 FFTs use fp64 to precompute the table.` |
+| 1069 | `aacf4abc` | `Rule` | `Scaled fixed-point FFT` | `with a 1/2 scale per radix-2 stage the output is X/N and cannot overflow (\|X[k]\| <= N*max\|x\|); the rounding-noise variance per stage is unchanged but is attenuated by later stages, giving an output signal-to-noise ratio that drops about 3 dB per doubling of N for random input (Welch, Oppenheim-Schafer); unscaled needs log2 N extra guard bits.` |
+| 1070 | `d7472ada` | `Rule` | `Block floating point FFT` | `one common exponent for the whole block per stage, shifted right only when the maximum exceeds a threshold; better SQNR than fixed 1/2 scaling for signals with small dynamic range (about 6 dB per bit of slack recovered) and no overflow; cost one max-reduction per stage and the loss of precision for small elements.` |
+| 1071 | `0e75019b` | `Rule` | `Conditional scaling and twiddle quantisation in fixed point` | `round twiddles to b bits gives coefficient error 2**(-b)/sqrt 12 in rms and a floor at about -6.02*b dB relative spur level; use symmetric rounding of cos and sin tables and a gain correction 1/sqrt 2 for radix-2 butterflies.` |
+| 1072 | `f67e8a22` | `Rule` | `Low-precision floating formats` | `for half precision (eps ~ 2**-11) the error bound c*eps*log2 N predicts 1e-3 after log2 N=10, so split the data into a high part and a low part (two-term compensation) or use fp32 accumulation; mixed-precision FFT improves accuracy at 2x cost (Tensor-core FFT works use this).` |
+| 1073 | `02931cba` | `Rule` | `Error-free and compensated DFT sums` | `Kahan or Neumaier summation in the O(N**2) direct DFT reduces the worst case from eps*N to eps*(2 + O(N*eps)); for a single bin (Goertzel) use the Clenshaw recurrence form with Kahan compensation to bound the O(sqrt N) drift of the marginally stable recursion.` |
+| 1074 | `0b393820` | `Rule` | `Algorithm error diagnostics` | `compare the forward-inverse round trip \|\|x - F^-1 F x\|\|/\|\|x\|\| (should be ~ eps*log N), the Parseval ratio sum\|X\|**2/(N*sum\|x\|**2) (should be 1 within eps*log N), and a random-vector test against a direct sum evaluated at 3 random bins (cost O(3*N)).` |
+| 1075 | `6de2ae8b` | `Rule` | `Linear-time accuracy test of an FFT implementation (Parseval/round-trip/linearity trio)` | `choose 2 random vectors u,v and scalar a; check F(a*u+v) - a*F u - F v is zero to rounding; check impulse and shifted impulse; the test cost is O(N log N) and catches ~ all twiddle table bugs.` |
+
+
+#### P18.C07 Approximate, pruned and partial DFTs  (leaves 1076..1087, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1076 | `ed60aead` | `Rule` | `Goertzel single-bin recursion` | `s[n] = x[n] + 2*cos(2*pi*k/N)*s[n-1] - s[n-2], X[k] = s[N-1]*e**(i*2*pi*k/N) - s[N-2] (checked on N=16 bin 3 to 2e-16); one real multiplication per real sample; power without complex arithmetic \|X[k]\|**2 = s1**2 + s2**2 - 2*cos(2*pi*k/N)*s1*s2.` |
+| 1077 | `3e137b01` | `Rule` | `Goertzel stability and bins` | `the recursion has poles on the unit circle (marginal stability), the rounding error grows like eps*sqrt(N) rms and eps*N in worst case; for k close to 0 or N/2 the coefficient 2*cos is near +-2 and cancellation increases error, so Reinsch's modified recursion on differences is used for small frequencies.` |
+| 1078 | `b9ffbb7c` | `Rule` | `Sliding DFT (fallback)` | `X_k[n] = (X_k[n-1] - x[n-N] + x[n])*e**(i*2*pi*k/N) updates one bin in O(1) per sample (checked against the direct DFT to 6e-15 after 44 updates); all N bins O(N) per sample instead of O(N log N); stability fix with damping factor r<1 in both terms (Jacobsen-Lyons), or modulated and guaranteed stable variants.` |
+| 1079 | `cb0728dc` | `Rule` | `Sliding DFT drift and refresh` | `with exact twiddles the pole sits on the unit circle and a rounding error of size eps accumulates like a random walk (sqrt of the number of samples) and without damping like linear in the worst case; refresh by a direct DFT every ~ 1/eps**(1/2) samples or damp with r = 1 - O(eps) and correct the window term by r**N.` |
+| 1080 | `38a11fb0` | `Rule` | `Chirp-z transform` | `X[m] = sum_n x[n]*A**(-n)*W**(n*m) at K points on a spiral or arc; with the Bluestein identity n*m = (n**2 + m**2 - (m-n)**2)/2 it is one linear convolution of length N+K-1, so cost O((N+K) log(N+K)); checked on a 8-point zoom to 1e-15.` |
+| 1081 | `98fc320e` | `Rule` | `CZT numerical limits` | `\|W\| != 1 yields a chirp \|W\|**(m**2/2) that over/underflows once K*log\|W\| is large; keep \|W\| = 1 (arc on the unit circle) or limit (K**2/2)*\|log\|W\|\| < ~ 700 in double; spiral contours for pole location demand scaling of the data by \|A\|**-n which loses precision at large n.` |
+| 1082 | `2317c4ad` | `Rule` | `Zoom FFT by heterodyne decimation` | `shift the band of interest to 0 by multiplying by e**(-i*w0*n), low-pass filter and decimate by D, FFT of length N/D; cost O(N + (N/D) log(N/D)) with filter attenuation set by the stop-band; versus CZT it is faster for D >> 1 but has a filter transition-band loss.` |
+| 1083 | `7ff02623` | `Rule` | `Pruned FFT (Markel, Skinner, Sreenivas-Rao)` | `when only K of N outputs are needed (or only K inputs are non-zero) cost reduces to O(N log K); transform decomposition (Sorensen-Burrus) splits the output set into groups and uses a pruned decomposition, saving about 2x when K < N/8; speedups vanish if the retained outputs are not contiguous.` |
+| 1084 | `66cef91c` | `Rule` | `Partial DFT of M consecutive bins` | `fold (alias-sum) the input into blocks of length M then take one length-M FFT per frequency group, cost O(N + M log M) per group; arbitrary bin sets use Goertzel for K < log2 N and the full FFT otherwise.` |
+| 1085 | `03450bda` | `Rule` | `Randomized subsampled DFT` | `sampling m = O(k*log N) frequencies (partial Fourier ensemble) gives a restricted-isometry-type embedding; the subsampled randomized Fourier transform (SRFT: random signs, FFT, random row sampling) costs O(N log m) per vector and preconditions least squares or low-rank sketches (Woolfe-Liberty-Rokhlin-Tygert, Ailon-Chazelle fast Johnson-Lindenstrauss).` |
+| 1086 | `52bc5bb4` | `Rule` | `Fractional DFT (Candan-Kutay-Ozaktas, Pei-Yeh)` | `matrix power F**a defined through the Hermite-Gauss-like eigenvectors of the DFT matrix of eigenvalues exp(-i*pi*k*a/2); satisfies F**a F**b = F**(a+b) and F**1 = DFT; fast evaluation by chirp multiplication, convolution and chirp multiplication (Bluestein-type) in O(N log N) for the sampled continuous FrFT (Ozaktas) with quality loss when \|a\| is near 0 mod 2.` |
+| 1087 | `f8b6cd22` | `Rule` | `Fractional DFT definition ambiguity` | `the eigen-decomposition one (orthogonal, index additive, Candan 2000) and the sampled-continuous one (not unitary, not index additive) differ; pick the eigenvalue-based version when exact unitarity and additivity are required, and the sampled one when matching the continuous FrFT on band-limited chirps.` |
+
+
+#### P18.C08 Low-rank and butterfly approximations of Fourier-like operators  (leaves 1088..1093, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1088 | `e26ab21b` | `Rule` | `Complementary low-rank property` | `for the Fourier integral operator matrix K(x_i,k_j) = exp(i*Phi(x_i,k_j)) with smooth phase, the block of any dyadic box pair with product of side lengths ~ 1 has numerical rank r = O(log(1/eps))**d independent of N; ties the operator to a butterfly (log N levels) factorisation.` |
+| 1089 | `30621c7e` | `Rule` | `Butterfly factorisation for non-uniform and general Fourier operators (Michielssen-Boag 1996, O'Neil-Woolfe-Rokhlin 2010, Li-Yang-Martin-Ho-Ying 2015)` | `O(N log N) application and O(N**1.5)-to-O(N log N) construction with interpolative decomposition; memory O(r*N log N); fails for phase functions with caustics or non-smooth mapping where rank grows.` |
+| 1090 | `df0d96f9` | `Rule` | `Interpolative butterfly factorization` | `Chebyshev-grid interpolation of the kernel across the dyadic tree with r = O(log(1/eps))**d points per box pair and only O(N) sampled kernel entries needed; error eps per level times log N; unit test on the DFT matrix itself recovers the FFT sparsity pattern (good oracle).` |
+| 1091 | `a99b312c` | `Rule` | `Nonuniform FFT via butterfly (Candes-Demanet-Ying style FIO)` | `when the frequency set is non-uniform and irregular and a pure NUFFT has too wide a kernel the butterfly handles the phase exp(2*pi*i*x*xi) at O(N log N) with controllable accuracy, but its constant is larger than FINUFFT's by 5 to 20x, so use it only for curvilinear phases.` |
+| 1092 | `825b69f4` | `Rule` | `Fast approximation of the DFT of a sparse-in-sample sequence` | `if x has only s non-zeros, X[k] = sum_j x_j*w**(j*k) costs O(s*N) direct versus O(N log N) FFT; use direct form when s < log2 N, a pruned input FFT when s clusters in blocks.` |
+| 1093 | `f7e61682` | `Rule` | `Fast multipole based Fourier transform for large gaps` | `the oscillatory kernel e**(i*w*t) with bandwidth x time product B can be handled by directional FMM at O(B log B) with expansion rank growing like B; useful at B above 1e6 where a NUFFT grid does not fit.` |
+
+
+#### P18.C09 Diagnostics, failure modes and certification  (leaves 1094..1109, 16 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1094 | `10662d92` | `Rule` | `Aliasing diagnostic` | `energy in the top 10 percent of bins above 1e-3 of total indicates aliasing or leakage; confirm by rerunning at 2x the sampling rate or by a Hann window and checking that the bin energies change by less than the window gain predictions.` |
+| 1095 | `db1d6867` | `Rule` | `Leakage failure of the DFT versus parametric fits` | `a non-integer number of periods turns an exact line into the Dirichlet kernel with sidelobes decaying like 1/\|k\| (rectangular window, -13.3 dB first lobe); Hann gives -31.5 dB first lobe with 18 dB per octave decay; use a window with the smallest sidelobe level compatible with the main-lobe width requirement.` |
+| 1096 | `70c6e298` | `Rule` | `Condition number of the DFT matrix` | `F/sqrt N is unitary so cond_2 = 1; the problem becomes ill-conditioned only for sub-sampled or non-uniform variants (partial DFT, NUFFT inverse) where cond is governed by the sampling density, by the oversampling ratio and by the separation of nodes (Vandermonde-type).` |
+| 1097 | `80b6adb9` | `Rule` | `Backward error test for a computed transform` | `for the computed Y of x the residual \|\|x - F**-1*Y\|\| / \|\|x\|\| bounds the backward error by cond*eps (cond = 1 for F), so a round trip of ~ 1e-15 certifies a full transform to double precision; it does NOT certify a partial/Goertzel result.` |
+| 1098 | `a4385ead` | `Rule` | `A posteriori NUFFT error estimate` | `compute the transform with two kernel widths w and w+2 (or two oversampling factors) and compare; the difference estimates the lower-width error to within a factor ~ 2 (the error decays like 10**(-w) so the higher width is far more accurate); also compare a direct sum at 50 random targets for O(50*N) cost.` |
+| 1099 | `9ff01e34` | `Rule` | `Sparse FFT verification` | `after recovery of k coefficients reconstruct the time samples and compare at 10*k random samples; residual energy above the noise floor flags missed or false peaks; compute the estimated missed energy as residual power over total power.` |
+| 1100 | `fa12c1a4` | `Rule` | `Parametric model order check` | `singular values of the Hankel matrix should show K large values then a noise floor; ratio sigma_K/sigma_{K+1} > 10 certifies the order and ratio near 1 means the data are not K-exponential; verify with the reconstruction residual below noise level times sqrt N.` |
+| 1101 | `f7ba853a` | `Rule` | `Interval and certified evaluation of the DFT` | `ball arithmetic (Arb style) gives a rigorous enclosure of each bin using twiddles as balls of radius 2**-p; the width after an FFT grows like 2**-p*N*log N in the worst case; use p = 53 + log2(N) + 10 to certify a double-precision result to one ulp.` |
+| 1102 | `2001491b` | `Rule` | `Multiprecision and large-integer FFT` | `for p-bit numbers the product error bound in floating FFT is ~ 2**(-m)*N*B**2*log N for mantissa m so the limb size shrinks with N; Percival's rigorous bounds make a certified FFT multiplication; the NTT avoids the question with exact arithmetic at a 2 to 4 times speed cost.` |
+| 1103 | `ffb964a7` | `Rule` | `Known counterexamples` | `the DFT of a pure tone at an off-grid frequency never has a sparse spectrum so sparse FFT and compressed sensing fail without a continuous refinement; Rader fails to speed up N=p when p-1 is itself a large prime (needs recursion or padding); Winograd N=11 and N=13 give irregular large addition counts not worth coding.` |
+| 1104 | `054c2a2f` | `Rule` | `Sibling-catalog pointers (see by name)` | `see Chebyshev-Pade approximation (functional-approx catalog) and exponential-sum fitting (Prony, matrix pencil) in the functional-approx catalog for the approximation side, and the Z-transform catalog for pole recovery by Prony roots.` |
+| 1105 | `40b2561e` | `Rule` | `Decimation-in-frequency versus decimation-in-time` | `DIF puts the twiddle multiply after the butterfly and gives bit-reversed output order, DIT before it with bit-reversed input; with a following pointwise multiply and inverse transform (convolution) pair DIF forward with DIT inverse and skip both bit-reversals; flops identical.` |
+| 1106 | `83566491` | `Rule` | `Truncated FFT and odd-length padding` | `for a length N between powers of 2 the truncated (van der Hoeven) FFT computes the first N outputs in about the cost of N log N with smoothly increasing runtime, avoiding the up-to-2x staircase of padding to the next power of 2; the output is the length-2**m DFT subset, not the length-N DFT.` |
+| 1107 | `f5130a75` | `Rule` | `Frequency-domain interpolation by the DFT (trigonometric interpolation)` | `zero-pad the middle of the spectrum (not the end) and split the Nyquist bin of even N into two halves to retain real output; error is spectrally small for smooth periodic data and O(1/N) with Gibbs overshoot (about 9 percent) at jumps.` |
+| 1108 | `389eda02` | `Rule` | `Chirp-signal DFT fallback` | `a linear chirp with sweep B*T > ~ 1 smears over many bins; dechirp by multiplying with e**(-i*pi*c*n**2) (or use the fractional DFT of order a with cot(a*pi/2) matching the chirp rate) to collapse it to one bin, at O(N log N) cost.` |
+| 1109 | `6d14e32d` | `Rule` | `Dynamic-range limit of floating-point FFT spectra` | `the FFT noise floor is ~ eps*sqrt(log2 N)*\|\|x\|\| per bin (about -300 dB re full scale in double, -140 dB in fp32 for N=2**20); in fp32 a signal needing more than ~ 130 dB range requires double accumulation or a pre-whitening filter.` |
 
 
 # 17. REGENERATION
