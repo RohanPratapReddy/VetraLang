@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sg::disp;
+$fn:"main"() -> int64 {
+    $var: DispRect a; $var: DispRect b; $var: DispRect o; $var: int64 e <- 0;
+    tk_init();
+    tk_check("format", disp_bytes_per_pixel(0) == 4 && disp_bytes_per_pixel(3) == 8 && disp_format_check(2, 0) == ERR_DISP_HDR_UNSUPPORTED && disp_format_check(9, 1) == ERR_DISP_UNSUPPORTED_COLOR_FORMAT && disp_format_check(0, 0) == 0);
+    tk_check("present", disp_present_check(4, 0) == ERR_DISP_VRR_UNSUPPORTED && disp_present_check(2, 0) == 0 && disp_mode_may_tear(0) && !disp_mode_may_tear(2));
+    tk_check("interval", disp_frame_interval_ns(60000) == 16666666 && disp_frame_interval_ns(144000) == 6944444 && disp_image_count(1, 2, 8) == 3 && disp_image_count(2, 2, 8) == 2 && disp_image_count(1, 2, 2) == 2);
+    a.x <- 0; a.y <- 0; a.w <- 10; a.h <- 10; b.x <- 5; b.y <- 5; b.w <- 10; b.h <- 10;
+    tk_check("intersect", disp_rect_intersect(&a, &b, &o) && o.x == 5 && o.w == 5 && o.h == 5);
+    disp_rect_union(&a, &b, &o);
+    tk_check("union", o.x == 0 && o.w == 15 && o.h == 15);
+    b.x <- 20; tk_check("disjoint", !disp_rect_intersect(&a, &b, &o) && disp_rect_contains(&a, 9, 9) && !disp_rect_contains(&a, 10, 0));
+    tk_check("damage", disp_damage_check(&a, 10, 10) == 0 && disp_damage_check(&a, 9, 10) == ERR_DISP_DAMAGE_RECT_INVALID);
+    tk_check("frame", disp_frame_next(0, 0, &e) == 1 && disp_frame_next(1, 1, &e) == 2 && disp_frame_next(0, 1, &e) == 0 && e == ERR_DISP_FRAME_NOT_ACQUIRED && disp_frame_next(2, 1, &e) == 2 && e == ERR_DISP_FRAME_ALREADY_PRESENTED);
+    tk_check("stub", disp_swapchain_present() == ERR_DISP_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

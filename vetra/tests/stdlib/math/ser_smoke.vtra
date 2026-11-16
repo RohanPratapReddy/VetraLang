@@ -1,0 +1,19 @@
+$lang: 1;
+# ser_smoke : Bernoulli numbers, Taylor value of exp(1), Lagrange interpolation, continued fraction of 355/113.
+$import: $tk::testkit;
+$import: $sm::advmath_series_approx;
+$buf[int64:16] pa; $buf[int64:16] pb; $buf[int64:16] pc;
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 r <- 0; $var: Rat q; $var: int64 n <- 0;
+    tk_init();
+    st <- ser_bernoulli(2, &q); tk_i64(st); tk_str(" "); tk_i64(q.num); tk_str("/"); tk_i64(q.den); tk_nl();
+    ser_bernoulli(12, &q); tk_i64(q.num); tk_str("/"); tk_i64(q.den); tk_nl();
+    st <- ser_series_eval_fx(0, 14, 4294967296, &r); tk_i64(st); tk_str(" "); tk_i64(r // 1000); tk_nl();
+    pa[0] <- 0; pa[1] <- 1; pa[2] <- 2; pb[0] <- 1; pb[1] <- 3; pb[2] <- 9;
+    ser_lagrange_rat(pa[0:3], pb[0:3], 3, rat_from_int(3), &q); tk_i64(q.num); tk_str("/"); tk_i64(q.den); tk_nl();
+    ser_cf_expand(rat_make_val(355, 113), pc[0:8], &n);
+    tk_i64(n); tk_str(" "); tk_i64(pc[0]); tk_str(" "); tk_i64(pc[1]); tk_str(" "); tk_i64(pc[2]); tk_nl();
+    ser_sum_powers(10, 3, &r); tk_i64(r); tk_nl();
+    $ret tk_finish();
+}
+$fn:"rat_make_val"(int64 a, int64 b) -> Rat { $var: Rat r; rat_make(a, b, &r); $ret r; }

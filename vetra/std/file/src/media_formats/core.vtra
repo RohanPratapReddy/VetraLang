@@ -1,0 +1,68 @@
+$lang: 1;
+# core.vtra : pure logic and tables of the media_formats module (doc: detection, dimensions, bomb guard, crc); see INTERFACES.md.
+$import: ./errors;
+
+# container detection and header dimensions (doc 1, 2). Detection ids: 1 png 2 jpeg 3 gif 4 webp 5 bmp 6 wav 7 flac 8 ogg 9 mp3 10 mp4 11 tiff 12 aiff 0 unknown.
+$fn:"mf_starts"(&[uint8] b, uint64 off, &[uint8] m) -> bool {
+    $var: uint64 i <- 0;
+    $if (off + m.len > b.len) { $ret false; }
+    $while (i < m.len) { $if (b[off + i] != m[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"mf_detect"(&[uint8] b) -> uint64 {
+    $if (b.len >= 8 && b[0] == 0x89 && mf_starts(b, 1, "PNG\r\n") && b[6] == 0x1a && b[7] == 10) { $ret 1; }
+    $if (b.len >= 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) { $ret 2; }
+    $if (mf_starts(b, 0, "GIF87a") || mf_starts(b, 0, "GIF89a")) { $ret 3; }
+    $if (b.len >= 12 && mf_starts(b, 0, "RIFF") && mf_starts(b, 8, "WEBP")) { $ret 4; }
+    $if (mf_starts(b, 0, "BM") && b.len >= 26) { $ret 5; }
+    $if (b.len >= 12 && mf_starts(b, 0, "RIFF") && mf_starts(b, 8, "WAVE")) { $ret 6; }
+    $if (mf_starts(b, 0, "fLaC")) { $ret 7; }
+    $if (mf_starts(b, 0, "OggS")) { $ret 8; }
+    $if (mf_starts(b, 0, "ID3") || (b.len >= 2 && b[0] == 0xff && (b[1] & 0xe0) == 0xe0)) { $ret 9; }
+    $if (b.len >= 12 && mf_starts(b, 4, "ftyp")) { $ret 10; }
+    $if (mf_starts(b, 0, "II*\0") || mf_starts(b, 0, "MM\0*")) { $ret 11; }
+    $if (b.len >= 12 && mf_starts(b, 0, "FORM") && mf_starts(b, 8, "AIFF")) { $ret 12; }
+    $ret 0;
+}
+$fn:"mf_be32"(&[uint8] b, uint64 o) -> uint64 { $ret (b[o] as uint64) * 16777216 + (b[o + 1] as uint64) * 65536 + (b[o + 2] as uint64) * 256 + (b[o + 3] as uint64); }
+$fn:"mf_le32"(&[uint8] b, uint64 o) -> uint64 { $ret (b[o + 3] as uint64) * 16777216 + (b[o + 2] as uint64) * 65536 + (b[o + 1] as uint64) * 256 + (b[o] as uint64); }
+$fn:"mf_le16"(&[uint8] b, uint64 o) -> uint64 { $ret (b[o + 1] as uint64) * 256 + (b[o] as uint64); }
+# width and height from the PNG IHDR, the GIF logical screen or the BMP info header
+$fn:"mf_dimensions"(&[uint8] b, &uint64 w, &uint64 h) -> int64 {
+    $var: uint64 k <- mf_detect(b);
+    $if (k == 1) {
+        $if (b.len < 24 || !mf_starts(b, 12, "IHDR")) { $ret ERR_MEDIA_TRUNCATED; }
+        *w <- mf_be32(b, 16); *h <- mf_be32(b, 20); $ret 0;
+    }
+    $if (k == 3) { $if (b.len < 10) { $ret ERR_MEDIA_TRUNCATED; } *w <- mf_le16(b, 6); *h <- mf_le16(b, 8); $ret 0; }
+    $if (k == 5) { $if (b.len < 26) { $ret ERR_MEDIA_TRUNCATED; } *w <- mf_le32(b, 18); *h <- mf_le32(b, 22); $ret 0; }
+    $if (k == 0) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    $ret ERR_MEDIA_UNSUPPORTED_CODEC;
+}
+# decode bomb guard: width * height * bytes per pixel * frames must not exceed the allowance
+$fn:"mf_bomb_check"(uint64 w, uint64 h, uint64 bpp, uint64 frames, uint64 max_bytes) -> int64 {
+    $if (w == 0 || h == 0) { $ret ERR_MEDIA_INVALID_PARAMETER; }
+    $if (w > 4294967295 || h > 4294967295) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $if (h > max_bytes // w || w * h > max_bytes // (bpp * frames + 1)) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $ret 0;
+}
+# PCM byte rate and frame size
+$fn:"mf_pcm_frame_bytes"(uint64 channels, uint64 bits) -> uint64 { $ret channels * ((bits + 7) // 8); }
+$fn:"mf_pcm_duration_ms"(uint64 bytes, uint64 rate, uint64 frame_bytes) -> uint64 { $if (rate == 0 || frame_bytes == 0) { $ret 0; } $ret (bytes // frame_bytes) * 1000 // rate; }
+# WAV format chunk: audio format, channels, rate, bits at the standard offsets of the first chunk
+$fn:"mf_wav_format"(&[uint8] b, &uint64 channels, &uint64 rate, &uint64 bits) -> int64 {
+    $if (mf_detect(b) != 6) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    $if (b.len < 36 || !mf_starts(b, 12, "fmt ")) { $ret ERR_MEDIA_TRUNCATED; }
+    *channels <- mf_le16(b, 22); *rate <- mf_le32(b, 24); *bits <- mf_le16(b, 34);
+    $ret 0;
+}
+# CRC-32 (zlib polynomial) over a slice, as used by PNG chunks
+$fn:"mf_crc32"(&[uint8] b) -> uint64 {
+    $var: uint64 c <- 4294967295; $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < b.len) {
+        c <- c ^ (b[i] as uint64); k <- 0;
+        $while (k < 8) { $if ((c & 1) == 1) { c <- (c // 2) ^ 3988292384; } $else { c <- c // 2; } k += 1; }
+        i += 1;
+    }
+    $ret c ^ 4294967295;
+}

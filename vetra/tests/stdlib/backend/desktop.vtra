@@ -1,0 +1,14 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend_desktop;
+$import: $sb::backend_fullstack;
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("glob", bdsk_glob("/home/*/doc", "/home/me/doc") && !bdsk_glob("/home/*/doc", "/home/a/b/doc") && bdsk_glob("/home/**", "/home/a/b/c") && bdsk_glob("*.txt", "n.txt"));
+    tk_check("decide", bdsk_decide(1, 1) == 0 && bdsk_decide(0, 1) == 1 && bdsk_decide(0, 0) == 0);
+    tk_check("perm", bdsk_permission_ok("fs:read") && !bdsk_permission_ok("fsread") && !bdsk_permission_ok(":x") && !bdsk_permission_ok("a:b:c"));
+    tk_check("updater", bdsk_updater_next(0, 0) == 1 && bdsk_updater_next(1, 1) == 2 && bdsk_updater_next(3, 4) == 4 && bdsk_updater_next(5, 7) == 0 && bdsk_updater_next(0, 4) == 99);
+    tk_check("segments", bfs_segment_kind("blog") == 0 && bfs_segment_kind("[id]") == 1 && bfs_segment_kind("[...s]") == 2 && bfs_segment_kind("[[...s]]") == 3 && bfs_segment_kind("(g)") == 4 && bfs_segment_kind("@a") == 5 && bfs_segment_kind("_x") == 6 && bfs_segment_kind("(.)p") == 7);
+    tk_check("isr", bfs_isr_next(0, 2) == 2 && bfs_isr_next(2, 3) == 3 && bfs_isr_next(3, 4) == 0 && bfs_isr_next(0, 5) == 4 && bfs_isr_next(4, 6) == 3 && bfs_serves_stale(3));
+    $ret tk_finish();
+}

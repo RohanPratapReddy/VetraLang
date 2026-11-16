@@ -1,0 +1,41 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sf::pdf_docx;
+$import: $sf::media_formats;
+$import: $sf::sqlite_hdf_five_binary;
+$import: $sf::external_store_formats;
+$buf[uint8:128] b;
+$fn:"zero"() { $var: uint64 i <- 0; $while (i < 128) { b[i] <- 0; i += 1; } $ret; }
+$fn:"put"(uint64 at, &[uint8] s) { $var: uint64 i <- 0; $while (i < s.len) { b[at + i] <- s[i]; i += 1; } $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 c <- 0; $var: uint64 w <- 0; $var: uint64 h <- 0;
+    tk_init();
+    zero(); put(0, "%PDF-1.7\n"); put(100, "startxref\n42\n%%EOF");
+    tk_check("pdf_header", pd_header(b[0:128], &a) == 0 && a == 17 && pd_startxref(b[0:128], &c) == 0 && c == 42 && pd_header(b[9:128], &a) == ERR_DOC_INVALID_PDF_HEADER);
+    tk_check("pdf_units", pd_emu_from_twips(1440) == 914400 && pd_emu_from_points(72) == 914400 && pd_points_from_emu(914400) == 72 && pd_page_check(3, 3) == ERR_DOC_PAGE_OUT_OF_RANGE && pd_paper_width(0) == 595 && pd_paper_height(2) == 792);
+    zero(); b[0] <- 0x89; put(1, "PNG\r\n"); b[6] <- 0x1a; b[7] <- 10; put(12, "IHDR"); b[19] <- 200; b[23] <- 100;
+    tk_check("png", mf_detect(b[0:128]) == 1 && mf_dimensions(b[0:128], &w, &h) == 0 && w == 200 && h == 100);
+    zero(); put(0, "GIF89a"); b[6] <- 10; b[8] <- 20;
+    tk_check("gif", mf_detect(b[0:128]) == 3 && mf_dimensions(b[0:128], &w, &h) == 0 && w == 10 && h == 20);
+    zero(); put(0, "RIFF"); put(8, "WAVEfmt "); b[22] <- 2; b[24] <- 0x44; b[25] <- 0xac; b[34] <- 16;
+    tk_check("wav", mf_detect(b[0:128]) == 6 && mf_wav_format(b[0:128], &a, &c, &w) == 0 && a == 2 && c == 44100 && w == 16 && mf_pcm_frame_bytes(2, 16) == 4 && mf_pcm_duration_ms(176400, 44100, 4) == 1000);
+    tk_check("bomb", mf_bomb_check(1000, 1000, 4, 1, 8000000) == 0 && mf_bomb_check(4000, 4000, 4, 1, 8000000) == ERR_MEDIA_DECODE_BOMB_BLOCKED && mf_bomb_check(0, 5, 4, 1, 100) == ERR_MEDIA_INVALID_PARAMETER);
+    tk_check("crc", mf_crc32("123456789") == 0xcbf43926 && mf_crc32("") == 0 && mf_detect("junk") == 0);
+    zero(); put(0, "SQLite format 3"); b[16] <- 4; b[17] <- 0; b[59] <- 1;
+    tk_check("sqlite", bf_sqlite_header(b[0:128], &a, &c) == 0 && a == 1024 && c == 1);
+    b[16] <- 0; b[17] <- 1; tk_check("sqlite_big", bf_sqlite_header(b[0:128], &a, &c) == 0 && a == 65536);
+    b[16] <- 3; tk_check("sqlite_bad", bf_sqlite_header(b[0:128], &a, &c) == ERR_BIN_SQLITE_CORRUPT);
+    b[0] <- 0x81; b[1] <- 0x00; tk_check("sqlite_varint", bf_sqlite_varint(b[0:2], 0, &a) == 2 && a == 128 && bf_leb128(b[0:2], 0, 1, &a) == 0);
+    zero(); b[0] <- 0xE5; b[1] <- 0x8E; b[2] <- 0x26;
+    tk_check("leb", bf_leb128(b[0:3], 0, 1, &a) == 3 && a == 624485 && bf_dtype_size('d') == 8 && bf_dtype_size('z') == 0 && bf_tfrecord_frame(10) == 26);
+    zero(); b[0] <- 16; b[8] <- '{';
+    tk_check("safetensors", bf_safetensors_header(b[0:128], &a) == 0 && a == 16 && bf_tensor_overlap(0, 10, 10, 20) == 0 && bf_tensor_overlap(0, 11, 10, 20) == ERR_BIN_SAFE_TENSOR_OVERLAP && bf_tensor_bounds(5, 20, 10) == ERR_BIN_BOUNDS_EXCEEDED);
+    zero(); b[0] <- 0x93; put(1, "NUMPY"); b[6] <- 1; b[8] <- 118;
+    tk_check("npy", bf_npy_header(b[0:128], &a) == 0 && a == 128 && bf_npy_header(b[0:100], &a) == ERR_BIN_NPY_HEADER_INVALID);
+    zero(); put(0, "GGUF"); b[4] <- 3;
+    tk_check("detect", es_detect(b[0:128]) == 4 && es_gguf_aligned(64, 32) && !es_gguf_aligned(65, 32) && es_detect_check("zzzzzzzz") == ERR_EXT_UNKNOWN_FORMAT);
+    zero(); b[0] <- 0x80; b[1] <- 4;
+    tk_check("detect_pickle", es_detect(b[0:128]) == 2 && es_pickle_opcode_unsafe('c') && es_pickle_opcode_unsafe(0x93) && !es_pickle_opcode_unsafe('K') && es_pickle_check('R', 0) == ERR_EXT_SANDBOX_VIOLATION && es_pickle_check('R', 1) == 0);
+    tk_check("limits", es_limit_check(10, 1000, 100, 1, 4) == 0 && es_limit_check(10, 100000, 100, 1, 4) == ERR_EXT_CORRUPTED && es_limit_check(10, 100, 100, 5, 4) == ERR_EXT_CORRUPTED && es_open() == ERR_ES_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

@@ -1,0 +1,25 @@
+$lang: 1;
+# dtr_smoke : NTT convolution, Walsh-Hadamard round trip, Haar round trip, Karatsuba against direct.
+$import: $tk::testkit;
+$import: $sm::advmath_discrete_transforms;
+$buf[uint64:64] ua; $buf[uint64:64] ub; $buf[uint64:64] uc; $buf[uint64:64] ud; $buf[uint64:64] ue;
+$buf[int64:128] ia; $buf[int64:128] ib; $buf[int64:128] ic; $buf[int64:128] id;
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 i <- 0; $var: bool same <- true;
+    tk_init();
+    ua[0] <- 1; ua[1] <- 2; ua[2] <- 3; ub[0] <- 4; ub[1] <- 5;
+    st <- dtr_ntt_convolve(ua[0:3], 3, ub[0:2], 2, 998244353, 3, uc[0:4], ud[0:8], ue[0:8]);
+    tk_i64(st); tk_str(" "); tk_u64(uc[0]); tk_str(" "); tk_u64(uc[1]); tk_str(" "); tk_u64(uc[2]); tk_str(" "); tk_u64(uc[3]); tk_nl();
+    ia[0] <- 1; ia[1] <- 0; ia[2] <- 1; ia[3] <- 0; ia[4] <- 0; ia[5] <- 1; ia[6] <- 1; ia[7] <- 0;
+    dtr_wht(ia[0:8], 8); tk_i64(ia[0]); tk_str(" "); tk_i64(ia[1]); tk_str(" "); tk_i64(ia[7]); tk_nl();
+    st <- dtr_wht_inverse(ia[0:8], 8); tk_i64(st); tk_str(" "); tk_i64(ia[2]); tk_nl();
+    ia[0] <- 5; ia[1] <- 3; ia[2] <- 8; ia[3] <- 1;
+    dtr_haar_fwd(ia[0:4], 4, ib[0:4]); tk_i64(ia[0]); tk_str(" "); tk_i64(ia[2]); tk_nl();
+    dtr_haar_inv(ia[0:4], 4, ib[0:4]); tk_i64(ia[0]); tk_str(" "); tk_i64(ia[1]); tk_str(" "); tk_i64(ia[2]); tk_str(" "); tk_i64(ia[3]); tk_nl();
+    i <- 0; $while (i < 16) { ia[i] <- i * 3 - 7; ib[i] <- 11 - i * 2; i <- i + 1; }
+    st <- dtr_karatsuba(ia[0:16], ib[0:16], 16, ic[0:32], id[0:96]);
+    dtr_conv_linear(ia[0:16], 16, ib[0:16], 16, id[0:31]);
+    i <- 0; $while (i < 31) { $if (ic[i] != id[i]) { same <- false; } i <- i + 1; }
+    tk_check("karatsuba", same);
+    $ret tk_finish();
+}

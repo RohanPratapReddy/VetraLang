@@ -1,0 +1,57 @@
+$lang: 1;
+# core.vtra : pure logic and tables of the parquet_arrow module (doc: magic, footer, varint, zigzag); see INTERFACES.md.
+$import: ./errors;
+
+# Parquet and Arrow IPC framing and Thrift compact varints (doc 2, 6). Files are caller byte slices.
+$fn:"pa_starts"(&[uint8] b, uint64 off, &[uint8] m) -> bool {
+    $var: uint64 i <- 0;
+    $if (off + m.len > b.len) { $ret false; }
+    $while (i < m.len) { $if (b[off + i] != m[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# PAR1 at both ends (a file of at least 12 bytes)
+$fn:"pa_parquet_check"(&[uint8] f) -> int64 {
+    $if (f.len < 12 || !pa_starts(f, 0, "PAR1") || !pa_starts(f, f.len - 4, "PAR1")) { $ret ERR_PARQUET_ARROW_INVALID_MAGIC; }
+    $ret 0;
+}
+# footer length (u32 little endian before the trailing magic) must fit inside the file
+$fn:"pa_footer_len"(&[uint8] f, &uint64 len) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- pa_parquet_check(f);
+    $if (st != 0) { $ret st; }
+    n <- (f[f.len - 8] as uint64) + (f[f.len - 7] as uint64) * 256 + (f[f.len - 6] as uint64) * 65536 + (f[f.len - 5] as uint64) * 16777216;
+    $if (n + 12 > f.len) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+    *len <- n;
+    $ret 0;
+}
+# Arrow IPC stream message starts with the continuation marker ffffffff then a little endian metadata length
+$fn:"pa_arrow_message"(&[uint8] b, &uint64 meta_len) -> int64 {
+    $if (b.len < 8 || b[0] != 255 || b[1] != 255 || b[2] != 255 || b[3] != 255) { $ret ERR_PARQUET_ARROW_INVALID_MAGIC; }
+    *meta_len <- (b[4] as uint64) + (b[5] as uint64) * 256 + (b[6] as uint64) * 65536 + (b[7] as uint64) * 16777216;
+    $ret 0;
+}
+# Arrow file format: ARROW1 plus two padding bytes at both ends
+$fn:"pa_arrow_file_check"(&[uint8] f) -> int64 {
+    $if (f.len < 16 || !pa_starts(f, 0, "ARROW1") || !pa_starts(f, f.len - 6, "ARROW1")) { $ret ERR_PARQUET_ARROW_INVALID_MAGIC; }
+    $ret 0;
+}
+# unsigned LEB128 (Thrift compact): value and bytes used, 0 bytes on a truncated or over long (more than 10 bytes) input
+$fn:"pa_varint"(&[uint8] b, uint64 off, &uint64 val) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 mul <- 1; $var: uint64 c <- 0;
+    $while (off + i < b.len && i < 10) {
+        c <- b[off + i] as uint64;
+        v <- v + (c & 127) * mul;
+        i += 1;
+        $if ((c & 128) == 0) { *val <- v; $ret i; }
+        mul *= 128;
+    }
+    $ret 0;
+}
+$fn:"pa_zigzag_decode"(uint64 v) -> int64 {
+    $if (v % 2 == 0) { $ret (v // 2) as int64; }
+    $ret (0 - ((v // 2) as int64)) - 1;
+}
+# bit width needed for values up to max (RLE/bit-packing hybrid level width)
+$fn:"pa_bit_width"(uint64 max) -> uint64 { $var: uint64 w <- 0; $var: uint64 v <- max; $while (v > 0) { w += 1; v <- v // 2; } $ret w; }
+# physical type sizes: 0 BOOLEAN(bit) 1 INT32 2 INT64 3 INT96 4 FLOAT 5 DOUBLE 6 BYTE_ARRAY(variable) 7 FIXED_LEN_BYTE_ARRAY(variable)
+$fn:"pa_type_size"(uint64 t) -> uint64 { $if (t == 1 || t == 4) { $ret 4; } $if (t == 2 || t == 5) { $ret 8; } $if (t == 3) { $ret 12; } $ret 0; }

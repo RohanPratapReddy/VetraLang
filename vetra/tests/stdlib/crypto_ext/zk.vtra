@@ -1,0 +1,27 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $cr::zk_mpc_fhe;
+$buf[uint64:3] c;
+$buf[uint64:3] xs;
+$buf[uint64:3] ys;
+$buf[uint64:3] sh;
+$fn:"main"() -> int64 {
+    $var: int64 e <- 0; $var: uint64 i <- 0; $var: uint64 x <- 0;
+    tk_init();
+    tk_check("field", zk_mulmod(2147483646, 2147483646) == 1 && zk_powmod(2, 31) == 1 && zk_mulmod(zk_invmod(12345), 12345) == 1);
+    tk_check("bits", zk_bits_check(32) == 0 && zk_bits_check(12) == ERR_ZK_MPC_FHE_INVALID_BIT_WIDTH && zk_range_fits(255, 8) && !zk_range_fits(256, 8) && zk_range_fits(0 - 1, 64));
+    c[0] <- 424242; c[1] <- 1111; c[2] <- 2222;
+    xs[0] <- 1; xs[1] <- 3; xs[2] <- 5;
+    $while (i < 3) { ys[i] <- zk_shamir_eval(c[0:3], xs[i]); i += 1; }
+    tk_check("shamir", zk_shamir_eval(c[0:3], 0) == 424242 && zk_shamir_reconstruct(xs[0:3], ys[0:3]) == 424242 && zk_shamir_reconstruct(xs[0:2], ys[0:2]) != 424242);
+    sh[0] <- 0xFFFFFFFFFFFFFFF0; sh[1] <- 77;
+    sh[2] <- zk_additive_last(1000, sh[0:2]);
+    tk_check("additive", zk_additive_sum(sh[0:3]) == 1000);
+    # x = 7, y = 9: a = 3, b = 4, c = 12 split as (a0 = 1, a1 = 2), (b0 = 1, b1 = 3), (c0 = 5, c1 = 7); d = 4, e = 5
+    x <- zk_beaver_share(0, 4, 5, 1, 1, 5) + zk_beaver_share(1, 4, 5, 2, 3, 7);
+    tk_check("beaver", x == 63);
+    tk_check("threshold", zk_threshold_check(2, 3) == 0 && zk_threshold_check(4, 3) == ERR_MPC_THRESHOLD_INVALID && zk_threshold_check(1, 1) == ERR_MPC_PARTY_COUNT_INVALID);
+    tk_check("fhe", zk_paillier_check(1024) == ERR_FHE_PARAMS_INSECURE && zk_ring_dim_check(4096) == 0 && zk_ring_dim_check(3000) == ERR_FHE_PARAMS_INSECURE && zk_ckks_slots_check(8192, 4096) == 0 && zk_ckks_slots_check(8192, 4097) == ERR_FHE_SLOT_COUNT_EXCEEDED && zk_level_after_mul(2, &e) == 1 && zk_level_after_mul(0, &e) == 0 && e == ERR_FHE_LEVEL_EXHAUSTED);
+    tk_check("stub", zk_paillier_keygen() == ERR_ZK_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

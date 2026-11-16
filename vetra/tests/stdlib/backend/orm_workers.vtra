@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend_orm_auth;
+$import: $sb::backend_workers;
+$buf[uint8:20] dig;
+$fn:"main"() -> int64 {
+    $var: uint64 ok <- 0; $var: uint64 i <- 0;
+    tk_init();
+    tk_check("lookup", boa_lookup_id("icontains") == 4 && boa_lookup_id("nope") == 0 && boa_lookup_check("zz") == ERR_ORM_AUTH_FIELD_LOOKUP_INVALID && boa_in_chunks(70000, 0) == 3 && boa_in_chunks(70000, 1) == 2);
+    # RFC 4226 count 0 digest cc93cf18508d94934c64b65d8ba7667fb7cde4b0 -> 755224
+    dig[0] <- 0xcc; dig[1] <- 0x93; dig[2] <- 0xcf; dig[3] <- 0x18; dig[4] <- 0x50; dig[5] <- 0x8d; dig[6] <- 0x94; dig[7] <- 0x93; dig[8] <- 0x4c; dig[9] <- 0x64;
+    dig[10] <- 0xb6; dig[11] <- 0x5d; dig[12] <- 0x8b; dig[13] <- 0xa7; dig[14] <- 0x66; dig[15] <- 0x7f; dig[16] <- 0xb7; dig[17] <- 0xcd; dig[18] <- 0xe4; dig[19] <- 0xb0;
+    tk_check("hotp", boa_hotp_truncate(dig[0:20], 6) == 755224 && boa_totp_counter(59, 30) == 1 && boa_totp_step_ok(2, 1) && !boa_totp_step_ok(1, 1));
+    tk_check("rbac", boa_perm_match("app.*", "app.read") && !boa_perm_match("app.*", "ap") && boa_perm_match("*", "x") && boa_perm_match("a.b", "a.b") && !boa_perm_match("a.b", "a.c"));
+    tk_check("jwt", boa_jwt_time_check(100, 50, 200, 0) == 0 && boa_jwt_time_check(10, 50, 200, 0) == ERR_ORM_AUTH_TOKEN_NOT_YET_VALID && boa_jwt_time_check(300, 50, 200, 10) == ERR_ORM_AUTH_TOKEN_EXPIRED);
+    tk_check("backoff", bwk_backoff_ms(1, 100, 2, 1000) == 100 && bwk_backoff_ms(4, 100, 2, 1000) == 800 && bwk_backoff_ms(9, 100, 2, 1000) == 1000 && bwk_retry_decision(4, 3) == 1 && bwk_retry_decision(3, 3) == 0);
+    tk_check("cron", bwk_cron_field("*/15", 30, 0, 59) == 1 && bwk_cron_field("*/15", 31, 0, 59) == 0 && bwk_cron_field("1,5-7", 6, 0, 59) == 1 && bwk_cron_field("5-7", 8, 0, 59) == 0 && bwk_cron_field("x", 1, 0, 59) == 2 && bwk_cron_field("70", 1, 0, 59) == 2);
+    i <- bwk_bucket_take(500, 500, 1, 5, &ok);
+    tk_check("bucket", ok == 1 && i == 0 && bwk_bucket_take(0, 100, 1, 5, &ok) == 100 && ok == 0);
+    $ret tk_finish();
+}

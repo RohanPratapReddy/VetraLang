@@ -1,0 +1,21 @@
+$lang: 1;
+# vmat_smoke : matrix product, determinant, power, Kronecker size of the integer forms.
+$import: $tk::testkit;
+$import: $sm::linalg_vectors_matrices;
+$buf[int64:64] ma; $buf[int64:64] mb; $buf[int64:64] mc; $buf[int64:64] md; $buf[int64:64] me;
+$fn:"main"() -> int64 {
+    $var: int64 d <- 0; $var: int64 st <- 0;
+    tk_init();
+    ma[0] <- 1; ma[1] <- 2; ma[2] <- 3; ma[3] <- 4;
+    vmat_matmul(ma[0:4], 2, 2, ma[0:4], 2, mb[0:4]);
+    tk_i64(mb[0]); tk_str(" "); tk_i64(mb[1]); tk_str(" "); tk_i64(mb[2]); tk_str(" "); tk_i64(mb[3]); tk_nl();
+    vmat_det(ma[0:4], 2, mc[0:4], &d); tk_i64(d); tk_nl();
+    ma[0] <- 2; ma[1] <- 0; ma[2] <- 0; ma[3] <- 1; ma[4] <- 5; ma[5] <- 0; ma[6] <- 7; ma[7] <- 1; ma[8] <- 3;
+    vmat_det(ma[0:9], 3, mc[0:9], &d); tk_i64(d); tk_nl();
+    ma[0] <- 1; ma[1] <- 1; ma[2] <- 1; ma[3] <- 0;
+    st <- vmat_matpow(ma[0:4], 2, 10, mb[0:4], mc[0:4], md[0:4]); tk_i64(st); tk_str(" "); tk_i64(mb[1]); tk_nl();
+    ma[0] <- 1; ma[1] <- 2; ma[2] <- 3;
+    st <- vmat_cross3(ma[0:3], ma[1:4], mb[0:3]); tk_i64(mb[0]); tk_str(" "); tk_i64(mb[1]); tk_str(" "); tk_i64(mb[2]); tk_nl();
+    tk_i64(vmat_surface_count()); tk_nl();
+    $ret tk_finish();
+}

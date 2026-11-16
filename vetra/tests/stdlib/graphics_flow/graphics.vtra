@@ -1,0 +1,17 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sg::graphics;
+$fn:"main"() -> int64 {
+    $var: GfxBox a; $var: GfxBox b;
+    tk_init();
+    tk_check("lerp", gfx_lerp_q16(0, 100, 32768) == 50 && gfx_lerp_q16(100, 0, 32768) == 50 && gfx_mul_q16(32768, 32768) == 16384);
+    tk_check("bezier", gfx_bezier_cubic_q16(0, 0, 65536, 65536, 0) == 0 && gfx_bezier_cubic_q16(0, 0, 65536, 65536, 65536) == 65536 && gfx_bezier_cubic_q16(0, 0, 65536, 65536, 32768) == 32768);
+    tk_check("ease", gfx_ease_q16(0, 123) == 123 && gfx_ease_q16(1, 32768) == 16384 && gfx_ease_q16(2, 32768) == 49152 && gfx_ease_q16(3, 32768) == 32768 && gfx_ease_q16(6, 65536) == 65536 && gfx_ease_q16(5, 0) == 0);
+    tk_check("line", gfx_line_pixels(0, 0, 9, 3) == 10 && gfx_line_pixels(5, 5, 5, 5) == 1 && gfx_line_pixels(0, 8, 2, 0) == 9);
+    tk_check("morton", gfx_morton_three(1, 0, 0) == 1 && gfx_morton_three(0, 1, 0) == 2 && gfx_morton_three(0, 0, 1) == 4 && gfx_morton_three(3, 3, 3) == 63 && gfx_morton_three(1023, 1023, 1023) == 1073741823);
+    a.x0 <- 0; a.y0 <- 0; a.z0 <- 0; a.x1 <- 2; a.y1 <- 3; a.z1 <- 4; b.x0 <- 2; b.y0 <- 3; b.z0 <- 4; b.x1 <- 5; b.y1 <- 5; b.z1 <- 5;
+    tk_check("box", gfx_box_overlap(&a, &b) && gfx_box_area(&a) == 52 && !gfx_box_overlap(&a, &b) == false);
+    tk_check("luma", gfx_luma_u8(255, 255, 255) == 255 && gfx_luma_u8(0, 0, 0) == 0);
+    tk_check("target", gfx_target_check(100, 100, 4, 30000) == ERR_GFX_LIMIT_EXCEEDED && gfx_target_check(100, 100, 4, 40000) == 0 && gfx_target_check(0, 1, 1, 9) == ERR_GFX_INVALID_PARAMETER);
+    $ret tk_finish();
+}

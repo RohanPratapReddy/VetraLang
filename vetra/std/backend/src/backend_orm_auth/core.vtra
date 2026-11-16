@@ -1,0 +1,65 @@
+$lang: 1;
+# core.vtra : pure logic and tables of the backend_orm_auth module (doc: lookups, HOTP, RBAC, time claims); see INTERFACES.md.
+$import: ./errors;
+
+# lookup catalogue (doc 2.4), HOTP truncation and TOTP counter (RFC 4226 / 6238, doc 6.2), password length policy, RBAC wildcard.
+$fn:"boa_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# lookup id 1..: exact iexact contains icontains startswith istartswith endswith iendswith in gt gte lt lte range isnull regex iregex; 0 unknown
+$fn:"boa_lookup_id"(&[uint8] n) -> uint64 {
+    $if (boa_eq(n, "exact")) { $ret 1; } $if (boa_eq(n, "iexact")) { $ret 2; }
+    $if (boa_eq(n, "contains")) { $ret 3; } $if (boa_eq(n, "icontains")) { $ret 4; }
+    $if (boa_eq(n, "startswith")) { $ret 5; } $if (boa_eq(n, "istartswith")) { $ret 6; }
+    $if (boa_eq(n, "endswith")) { $ret 7; } $if (boa_eq(n, "iendswith")) { $ret 8; }
+    $if (boa_eq(n, "in")) { $ret 9; } $if (boa_eq(n, "gt")) { $ret 10; } $if (boa_eq(n, "gte")) { $ret 11; }
+    $if (boa_eq(n, "lt")) { $ret 12; } $if (boa_eq(n, "lte")) { $ret 13; } $if (boa_eq(n, "range")) { $ret 14; }
+    $if (boa_eq(n, "isnull")) { $ret 15; } $if (boa_eq(n, "regex")) { $ret 16; } $if (boa_eq(n, "iregex")) { $ret 17; }
+    $ret 0;
+}
+# status of resolving a lookup name: 0 or ERR_ORM_AUTH_FIELD_LOOKUP_INVALID
+$fn:"boa_lookup_check"(&[uint8] n) -> int64 { $if (boa_lookup_id(n) == 0) { $ret ERR_ORM_AUTH_FIELD_LOOKUP_INVALID; } $ret 0; }
+# IN operand chunking: limit 32766 (backend 0 sqlite) or 65535 (backend 1 postgres); number of OR-ed groups
+$fn:"boa_in_chunks"(uint64 operands, uint64 backend) -> uint64 {
+    $var: uint64 lim <- 32766;
+    $if (backend == 1) { lim <- 65535; }
+    $if (operands == 0) { $ret 1; }
+    $ret (operands + lim - 1) // lim;
+}
+# RFC 4226 dynamic truncation of a digest (at least 20 bytes), digits 6..9
+$fn:"boa_hotp_truncate"(&[uint8] d, uint64 digits) -> uint64 {
+    $var: uint64 o <- (d[d.len - 1] as uint64) & 15;
+    $var: uint64 v <- (((d[o] as uint64) & 127) * 16777216) + ((d[o + 1] as uint64) * 65536) + ((d[o + 2] as uint64) * 256) + (d[o + 3] as uint64);
+    $var: uint64 m <- 1; $var: uint64 i <- 0;
+    $while (i < digits) { m *= 10; i += 1; }
+    $ret v % m;
+}
+$fn:"boa_totp_counter"(uint64 unix_secs, uint64 period) -> uint64 { $if (period == 0) { $ret 0; } $ret unix_secs // period; }
+# replay rule: a code is accepted only for a time step after the last accepted one
+$fn:"boa_totp_step_ok"(uint64 step, uint64 last_step) -> bool { $ret step > last_step; }
+$fn:"boa_password_policy"(&[uint8] pw, uint64 min_len) -> int64 {
+    $if (pw.len < min_len) { $ret ERR_ORM_AUTH_PASSWORD_POLICY_VIOLATION; }
+    $ret 0;
+}
+# RBAC wildcard: grant "app.*" covers "app.read"; "*" covers all
+$fn:"boa_perm_match"(&[uint8] grant, &[uint8] perm) -> bool {
+    $if (grant.len == 1 && grant[0] == '*') { $ret true; }
+    $if (grant.len >= 2 && grant[grant.len - 1] == '*') {
+        $var: uint64 k <- grant.len - 1; $var: uint64 i <- 0;
+        $if (perm.len < k) { $ret false; }
+        $while (i < k) { $if (grant[i] != perm[i]) { $ret false; } i += 1; }
+        $ret true;
+    }
+    $ret boa_eq(grant, perm);
+}
+# refresh rotation: presenting an already used token is reuse (whole family revoked)
+$fn:"boa_refresh_check"(uint64 used) -> int64 { $if (used == 1) { $ret ERR_ORM_AUTH_REFRESH_REUSE_DETECTED; } $ret 0; }
+# JWT time claims: now vs nbf and exp with leeway seconds
+$fn:"boa_jwt_time_check"(uint64 now, uint64 nbf, uint64 exp, uint64 leeway) -> int64 {
+    $if (now + leeway < nbf) { $ret ERR_ORM_AUTH_TOKEN_NOT_YET_VALID; }
+    $if (now > exp + leeway) { $ret ERR_ORM_AUTH_TOKEN_EXPIRED; }
+    $ret 0;
+}
