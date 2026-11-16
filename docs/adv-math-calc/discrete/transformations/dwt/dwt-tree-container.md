@@ -1,7 +1,7 @@
 # DISCRETE WAVELET TRANSFORMS TREE CONTAINER — `DwtTree` (`$std::tree::dwt`) : A FROZEN, ASYNC-ACCESSIBLE TREE OVER `discrete-wavelet-transforms.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::dwt` of the **`std-graph-tree`** package (`$default` scope), part of the discrete-mathematics tree (`discrete/DISCRETE-INDEX.md`), complementing the continuous catalog trees.
-- **NOTE**: Its leaves are **exactly the 1042 entries** of [`discrete-wavelet-transforms.md`](./discrete-wavelet-transforms.md) (402 table rows + 640 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1086 entries** of [`discrete-wavelet-transforms.md`](./discrete-wavelet-transforms.md) (402 table rows + 684 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 - **NOTE**: Error codes `E16271..E16278` are an unused block chosen for this container; the spelling is a **PENDING CONVENTION** until the error documents list it.
 
@@ -12,12 +12,12 @@ Answers *"given a discrete signal, a filter-bank requirement or a denoising/comp
 
 ```mermaid
 flowchart LR
-    CAT["discrete-wavelet-transforms.md<br/>(1042 entries)"] --> BLD["DwtTreeBuilder"] --> V[".vdwt (mmap, CRC32C)"] --> TREE["DwtTree"] --> EMIT["DwtEmitter"]
+    CAT["discrete-wavelet-transforms.md<br/>(1086 entries)"] --> BLD["DwtTreeBuilder"] --> V[".vdwt (mmap, CRC32C)"] --> TREE["DwtTree"] --> EMIT["DwtEmitter"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **16 Parts**, **51 Chapters**, **71 Groups**, **1042 Leaves** (640 rules + 402 rows), **139 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **18030 B (~17.6 KiB)**; Cold (Tier 4) = 16N: 16672 B.
+- 4 levels below root: **17 Parts**, **56 Chapters**, **76 Groups**, **1086 Leaves** (684 rules + 402 rows), **150 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **18874 B (~18.4 KiB)**; Cold (Tier 4) = 16N: 17376 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -130,25 +130,31 @@ $export: {
 | P15.C01 | JPEG 2000 Codestream And File Format Facts | 931 | 947 | 16 |
 | P15.C02 | Library Conventions (PyWavelets Documentation) | 947 | 958 | 11 |
 | P15.C03 | Family Overview Table | 958 | 974 | 16 |
-| **P16** | **FALLBACK AND APPROXIMATION METHODS: DISCRETE WAVELET TRANSFORMS** | 974 | 1042 | 68 |
-| P16.C01 | Diagnosis: Which Wavelet Method Applies When No Catalog Entry Matches | 974 | 984 | 10 |
-| P16.C02 | Spectral Factorisation, High-Precision Filter Construction And Certification | 984 | 995 | 11 |
-| P16.C03 | Adaptive, Nonlinear And Integer Lifting | 995 | 1002 | 7 |
-| P16.C04 | Wavelet-Domain Sparse Inversion | 1002 | 1016 | 14 |
-| P16.C05 | Irregular Grids, Second-Generation, Spherical And Graph Wavelets | 1016 | 1022 | 6 |
-| P16.C06 | Fast Implementation And Error-Control Practices | 1022 | 1037 | 15 |
-| P16.C07 | Lattice Angles Of The Daubechies Filters (Computed By Peeling) | 1037 | 1042 | 5 |
+| **P16** | **ADDITIONAL WAVELET COEFFICIENT FAMILIES: COIFLETS 4-5, SYMLET REVIEW, DISCRETE MEYER, BEYLKIN AND CDF-TYPE BIORTHOGONAL PAIRS** | 974 | 1018 | 44 |
+| P16.C01 | Coiflets coif4 And coif5 (Computed In 60-Digit Arithmetic) | 974 | 987 | 13 |
+| P16.C02 | Symlet Review For p >= 6 Against Recomputed Spectral Factors | 987 | 1002 | 15 |
+| P16.C03 | Discrete Meyer (dmey) Construction Notes | 1002 | 1011 | 9 |
+| P16.C04 | Beylkin Filter (Construction Rule Only, Coefficients Not Reproduced) | 1011 | 1014 | 3 |
+| P16.C05 | Biorthogonal bior5.5 And bior6.8 (Construction Rule Only, Coefficients Not Reproduced) | 1014 | 1018 | 4 |
+| **P17** | **FALLBACK AND APPROXIMATION METHODS: DISCRETE WAVELET TRANSFORMS** | 1018 | 1086 | 68 |
+| P17.C01 | Diagnosis: Which Wavelet Method Applies When No Catalog Entry Matches | 1018 | 1028 | 10 |
+| P17.C02 | Spectral Factorisation, High-Precision Filter Construction And Certification | 1028 | 1039 | 11 |
+| P17.C03 | Adaptive, Nonlinear And Integer Lifting | 1039 | 1046 | 7 |
+| P17.C04 | Wavelet-Domain Sparse Inversion | 1046 | 1060 | 14 |
+| P17.C05 | Irregular Grids, Second-Generation, Spherical And Graph Wavelets | 1060 | 1066 | 6 |
+| P17.C06 | Fast Implementation And Error-Control Practices | 1066 | 1081 | 15 |
+| P17.C07 | Lattice Angles Of The Daubechies Filters (Computed By Peeling) | 1081 | 1086 | 5 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `discrete-wavelet-transforms.md`, 1316 lines, SHA-256 `7ac061c6071cef4431dd5725f5533148b45660f3140920d52d52752b05872a74` |
+| Source file | `discrete-wavelet-transforms.md`, 1377 lines, SHA-256 `0c0c2b4513af30bbd5a4296909dae840a24c25e3e7d189fc6412e481b49440aa` |
 | Table rows parsed | 402 |
-| Rule lines parsed | 640 |
-| **Leaves emitted below** | **1042** |
-| Source pipe-lines accounted for | 461 = 402 rows + 640 rule rows + 13 header rows + 13 separator rows |
+| Rule lines parsed | 684 |
+| **Leaves emitted below** | **1086** |
+| Source pipe-lines accounted for | 461 = 402 rows + 684 rule rows + 13 header rows + 13 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 1042 of 1042 |
+| Entries present in the output | 1086 of 1086 |
 
 ## 16.2 Reading the catalog
 
@@ -1503,124 +1509,206 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 973 | `eaa5656f` | `Row` | `Contourlets` | `Laplacian pyramid plus directional filter bank, redundancy 4/3` |
 
 
-### Part P16 — FALLBACK AND APPROXIMATION METHODS: DISCRETE WAVELET TRANSFORMS  (leaves 974..1041)
+### Part P16 — ADDITIONAL WAVELET COEFFICIENT FAMILIES: COIFLETS 4-5, SYMLET REVIEW, DISCRETE MEYER, BEYLKIN AND CDF-TYPE BIORTHOGONAL PAIRS  (leaves 974..1017)
 
 
-#### P16.C01 Diagnosis: Which Wavelet Method Applies When No Catalog Entry Matches  (leaves 974..983, 10 leaves)
-
-| ord | key | kind | expression | result / statement |
-|---:|:---|:---|:---|:---|
-| | | | **Rules** | |
-| 974 | `d6d519f6` | `Rule` | `Decision By Signal Class` | `piecewise smooth 1D data with few singularities use orthogonal db/sym with p vanishing moments (p = 2..4 for sharp edges, larger for smooth data); images for lossless coding use integer 5/3 (non-expansive, reversible), for lossy coding 9/7; data with oscillatory textures use wavelet packets or MDCT/Gabor; curve-like image singularities use curvelet/shearlet/contourlet (redundant) or bandelets (adaptive basis)` |
-| 975 | `824d70d8` | `Rule` | `Decision By Required Properties: need orthogonality (energy preservation, white noise stays white)` | `periodised orthogonal DWT; need symmetric filters and linear phase -> biorthogonal spline or CDF 9/7 with symmetric extension; need translation invariance -> SWT/MODWT or dual-tree; need integers -> lifting with rounding; need irregular grids -> second-generation lifting` |
-| 976 | `68b56852` | `Rule` | `Decision By Cost Budget` | `critically sampled DWT O(N), SWT O(N*J), dual-tree about 2**d times the DWT, curvelet and shearlet O(N**2 log N) for images, best basis O(N log N); memory 1 x, (J + 1) x, 2**d x respectively` |
-| 977 | `3161d2a7` | `Rule` | `Decision By Boundary: periodic data` | `periodization; smooth non-periodic data -> antireflect/smooth or boundary wavelets; symmetric biorthogonal filters -> whole/half-sample symmetric extension with non-expansive output; do not use zero padding when boundary details matter` |
-| 978 | `d1f28487` | `Rule` | `Failure Mode Of Short Orthogonal Filters` | `Haar and db2 create blocking and ringing in denoised or compressed output because of their poor frequency selectivity and low regularity (db2 Holder 0.55), hence longer sym or biorthogonal filters for images` |
-| 979 | `0f62d72b` | `Rule` | `Failure Mode Of Hard Thresholding` | `pseudo-Gibbs artefacts and discontinuous dependence on the data; remedy: cycle spinning or garrote/SCAD/firm rules` |
-| 980 | `6a03142b` | `Rule` | `Failure Mode Of Universal Threshold` | `oversmoothing for large n (threshold sigma*sqrt(2 log n) grows); remedy: SURE, BayesShrink or block/neighbour thresholding which adapt the threshold to the subband` |
-| 981 | `391f5eaf` | `Rule` | `Failure Mode Of SURE For Sparse Coefficients` | `the SURE estimate has large variance when almost all coefficients are noise; the hybrid rule of SureShrink falls back on the universal threshold when sum(x**2 - 1)/d <= (log2 d)**(3/2)/sqrt(d)` |
-| 982 | `d2dbfd1d` | `Rule` | `Failure Mode Of DWT Shift Variance` | `a single-sample shift of the input changes the coefficient magnitudes strongly (energy moves between levels); remedy: SWT, dual-tree or cycle spinning at the price of redundancy` |
-| 983 | `b4a30ff1` | `Rule` | `Failure Mode Of Spectral Factorisation By Root Finding` | `for large vanishing-moment counts the roots of the half-band polynomial cluster and double-precision root finders lose accuracy; remedy: cepstral factorisation or high-precision Newton polishing (next chapters)` |
-
-
-#### P16.C02 Spectral Factorisation, High-Precision Filter Construction And Certification  (leaves 984..994, 11 leaves)
+#### P16.C01 Coiflets coif4 And coif5 (Computed In 60-Digit Arithmetic)  (leaves 974..986, 13 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 984 | `757577eb` | `Rule` | `Cepstral Factorisation Check` | `the minimum-phase factor L of P_p(sin(w/2)**2) computed with M = 1024 samples (naive DFT) multiplied by (1 + z**(-1))**p and normalised to sum sqrt(2) reproduces the extremal-phase db_p to 5.6e-17 (p = 2), 2.2e-16 (p = 4) and 4.3e-16 (p = 6)` |
-| 985 | `70074863` | `Rule` | `Why The Factor (1 + z) Is Separated` | `P_p(y) >= 1 on y in [0, 1] so log P_p is smooth and the cepstrum decays geometrically, while the full half-band polynomial vanishes at w = pi and has a logarithmic singularity there` |
-| 986 | `b097fc89` | `Rule` | `Newton Polishing In Extended Precision` | `solve sum h = sqrt(2), the p orthogonality equations and the p - 1 moment equations sum (-1)**k*k**l*h_k = 0 (l = 1..p-1) by Gauss-Newton in 60-digit decimal arithmetic starting from the double-precision spectral factor; quadratic convergence in 4 to 6 iterations; the double-precision filters from root finding changed by up to 7.4e-12 (db3) and 4.5e-12 (sym10) after polishing, residuals below 1e-29 afterwards (measured)` |
-| 987 | `3939b3a1` | `Rule` | `Conditioning Of The Moment Equations` | `the Vandermonde-like moment equations sum (-1)**k*k**l*h_k = 0 are badly scaled for N = 2p > 20 (entries up to (2p)**p); use scaled indices k/N or the equivalent root-based form before polishing` |
-| 988 | `03186ecc` | `Rule` | `Lattice (Givens) Parametrisation Of Orthogonal Banks` | `E(z) = R(theta_(K-1))*Lambda(z)*R(theta_(K-2))*...*Lambda(z)*R(theta_0) applied to (1, 0)**T with R(theta) = [[cos, -sin], [sin, cos]] and Lambda(z) = diag(1, z**(-1)) gives every real orthogonal lowpass of length 2*K; h[2n] and h[2n+1] are the coefficients of the two components; round-trip from the filter to the angles and back is exact to 1e-14 (db1..db6, sym4)` |
-| 989 | `ebbfa34d` | `Rule` | `Lattice Angle Sum Rule` | `sum_k theta_k = pi/4 (mod pi) is equivalent to sum h = sqrt(2) (lowpass DC gain, verified for db1..db6: sums pi/4; sym4 gives 9*pi/4)` |
-| 990 | `4aa87ee6` | `Rule` | `Lattice Peeling Algorithm` | `the last angle follows from the highest-degree coefficients (a_(K-1), b_(K-1)) = c*(-sin theta, cos theta), theta_(K-1) = atan2(-a_(K-1), b_(K-1)); undo R and the delay on the second component and repeat; cost O(K**2)` |
-| 991 | `0f36c22e` | `Rule` | `Lattice Angles Of Daubechies Filters` | `see the table below; db2 has angles (-pi/12, pi/3) after reduction mod pi, and the angles are not unique (mod pi each, plus the trivial symmetry of the mirrored filter)` |
-| 992 | `6c3d9972` | `Rule` | `Vanishing Moments As Angle Constraints` | `p vanishing moments at pi impose p - 1 nonlinear equations on the K = N/2 angles (the zero at pi of order p reduces to p equations with one equal to the sum rule); the remaining K - p angles are free parameters (for N = 2p all are fixed: the Daubechies solution)` |
-| 993 | `de8e10ac` | `Rule` | `Learned Orthogonal Filter Banks` | `parametrise by the K lattice angles, minimise a task loss (sparsity of coefficients, entropy, coding gain) by gradient descent with the exact gradient d h/d theta from the lattice recursion; orthogonality and PR hold at every iterate (no penalty needed); add the vanishing moment constraints by projection or Lagrangian` |
-| 994 | `13a29be2` | `Rule` | `Constructive Existence Check Of A Biorthogonal Pair` | `verify the half-band condition exactly in rational arithmetic (even-offset taps of the product vanish except the centre) before accepting any factorisation of a half-band polynomial; the twelve spline pairs of this catalog pass with Fraction arithmetic` |
+| 974 | `1ea9c3f6` | `Rule` | `Coiflet coif4 Filter` | `N = 24 taps, centre index 8, scaling filter h = (0.000892313902537, -0.00162949242523, -0.00734616793627, 0.0160689471316, 0.0266823046696, -0.0812667102492, -0.0560773196036, 0.415308427001, 0.782238934424, 0.434386033114, -0.0666274723668, -0.096220424536, 0.0393344226056, 0.0250822533379, -0.0152117281877, -0.00565828380013, 0.00375143469715, 0.00126656107893, -0.000589020224633, -0.000259974337122, 6.23388543128e-05, 3.12298615992e-05, -3.25964794003e-06, -1.78499091449e-06) (sum = sqrt(2), centre-8 orientation of the coif1-coif3 table rows; the reversed sequence is the mirror-image solution)` |
+| 975 | `8f1a5a5f` | `Rule` | `Coiflet coif4 Verification` | `\|sum h - sqrt(2)\| below 1e-50, max orthonormality residual sum_n h_n*h_(n+2k) - delta_k below 3e-34 (k = 0..11), wavelet moments sum (-1)**n*n**j*h_n = 0 for j = 0..7 (relative residual of the highest order 1e-19), scaling moments sum (n - 8)**j*h_n = 0 for j = 1..7 (residual below 1e-30)` |
+| 976 | `0dd88979` | `Rule` | `Coiflet coif4 Properties` | `8 vanishing wavelet moments (first nonvanishing sum (-1)**n*n**8*h_n = 14815.2), 7 vanishing scaling moments about the centre, scaling-function mean mu_1 = sum k*h_k/sqrt(2) = 8 (checked to 1e-30), largest tap 0.782238934424 at index 8, support of phi and psi of length 23` |
+| 977 | `7fb252c4` | `Rule` | `Coiflet coif4 Tail Taps` | `first tap 0.000892314, last tap -1.78499e-06; \|h\| is below 1e-3 for 7 of the taps` |
+| 978 | `81959da1` | `Rule` | `Coiflet coif5 Filter` | `N = 30 taps, centre index 10, scaling filter h = (-0.000212081862067, 0.000358577741162, 0.00217829437785, -0.00415931262758, -0.0101315848469, 0.0234083221189, 0.0281697442705, -0.0919215880601, -0.0520466702536, 0.421571266731, 0.77429362286, 0.437982306659, -0.062037751575, -0.105563151307, 0.0412875304721, 0.0326747994671, -0.019758391601, -0.00915950733868, 0.00676152022062, 0.00243157544254, -0.00166162730393, -0.000637558926126, 0.000301857941668, 0.000140356328124, -4.12198619243e-05, -2.12702216725e-05, 3.70072771134e-06, 2.06122039858e-06, -1.6237995172e-07, -9.60401011277e-08) (sum = sqrt(2), centre-10 orientation of the coif1-coif3 table rows; the reversed sequence is the mirror-image solution)` |
+| 979 | `7f7c8fd0` | `Rule` | `Coiflet coif5 Verification` | `\|sum h - sqrt(2)\| below 1e-50, max orthonormality residual sum_n h_n*h_(n+2k) - delta_k below 1e-31 (k = 0..14), wavelet moments sum (-1)**n*n**j*h_n = 0 for j = 0..9 (relative residual of the highest order 8e-19), scaling moments sum (n - 10)**j*h_n = 0 for j = 1..9 (residual below 1e-30)` |
+| 980 | `45d44a5e` | `Rule` | `Coiflet coif5 Properties` | `10 vanishing wavelet moments (first nonvanishing sum (-1)**n*n**10*h_n = 1.23245e+06), 9 vanishing scaling moments about the centre, scaling-function mean mu_1 = sum k*h_k/sqrt(2) = 10 (checked to 1e-30), largest tap 0.77429362286 at index 10, support of phi and psi of length 29` |
+| 981 | `50f0f2db` | `Rule` | `Coiflet coif5 Tail Taps` | `first tap -0.000212082, last tap -9.60401e-08; \|h\| is below 1e-3 for 11 of the taps` |
+| 982 | `a58a20c1` | `Rule` | `Coiflet Solve Procedure` | `unknowns h_0..h_(6L-1); equations sum h = sqrt(2), orthonormality for k = 0..3L-1, wavelet moments j = 1..2L-1, scaling moments j = 1..2L-1 about 2L (7L - 1 equations, 6L unknowns, rank deficient); initial guess a Hann-windowed half-band interpolation sinc(n - 2L over 2)/sqrt(2), Levenberg-Marquardt in double precision, then Gauss-Newton on the normal equations with ridge 1e-45 in 60-digit decimals` |
+| 983 | `f9871661` | `Rule` | `Coiflet Convergence Behaviour` | `because the Jacobian is rank deficient near the solution the high-precision Gauss-Newton converges only linearly (residual factor about 1/64 per three iterations, from 1e-5 to 1e-35 in about 12 rounds for coif3, coif4, coif5)` |
+| 984 | `849869ee` | `Rule` | `Coiflet coif3 Cross-Check` | `the same procedure reproduces the coif3 table row (18 taps) to 3e-12 maximal tap difference, so the coif4 and coif5 rows follow the identical selection (unimodal near-symmetric solution)` |
+| 985 | `a5040b6d` | `Rule` | `Coiflet Family Sizes` | `coif_L has 6L taps, 2L vanishing wavelet moments and 2L - 1 vanishing scaling moments: coif1 6 taps, coif2 12, coif3 18, coif4 24, coif5 30 taps, support lengths 5, 11, 17, 23, 29` |
+| 986 | `d597fc5f` | `Rule` | `Coiflet Almost-Interpolating Property` | `because the scaling moments about 2L vanish, sum_n phi(n + 2L)*f(n) reproduces sampled polynomials of degree below 2L up to an O(h**(2L)) error, so scaling coefficients of a smooth function are the samples f(2**(-J)*(k + 2L)) up to a relative error that shrinks with L` |
 
 
-#### P16.C03 Adaptive, Nonlinear And Integer Lifting  (leaves 995..1001, 7 leaves)
-
-| ord | key | kind | expression | result / statement |
-|---:|:---|:---|:---|:---|
-| | | | **Rules** | |
-| 995 | `ee97febb` | `Rule` | `Adaptive Prediction Lifting (Claypoole-Davis-Sweldens-Baraniuk 2003)` | `choose per sample between a linear and a higher-order predictor (or a median/min based nonlinear one) using only the even samples (or only already decoded data) so that the decoder can repeat the decision; the transform is invertible for any decision rule that depends only on the unmodified channel` |
-| 996 | `20ab81ab` | `Rule` | `Invertibility Principle For Nonlinear Lifting` | `a lifting step x_a += f(x_b) is invertible for any (even nonlinear, data-dependent) function f of the other channel, since the inverse x_a -= f(x_b) sees the same x_b; decisions may therefore depend on x_b and on side information but never on x_a` |
-| 997 | `dac88147` | `Rule` | `Adaptive Update Lifting (Piella-Heijmans 2002)` | `the update weights depend on a decision map computed from the detail channel (for example the gradient energy) so that edges are not smeared in the lowpass band; the inverse recomputes the decision from d, which is unchanged by the update` |
-| 998 | `6fb395fd` | `Rule` | `Median And Morphological Lifting` | `replace the linear predictor by a median of neighbouring even samples or a max/min pair (Heijmans-Goutsias 2000): nonlinear multiresolution with exact PR, no linear vanishing moments but robust to impulsive noise` |
-| 999 | `e302e972` | `Rule` | `Edge-Adaptive Boundary Handling` | `choose between symmetric and antisymmetric extension per boundary by comparing prediction errors, signalled as a flag (does not alter PR when the decoder reads the flag)` |
-| 1000 | `8bda7e80` | `Rule` | `Rounding Within Lifting For Lossless Coding` | `the rounding operation inside every step must be the same in forward and inverse; for steps with symmetric predictors use floor(x + 1/2) consistently; the S-transform is the minimal example (d = o - e, s = e + floor(d/2))` |
-| 1001 | `4f31df55` | `Rule` | `Integer-To-Integer Rotations` | `a plane rotation as three shears with rounding (x += round(tan(t/2)*y); y += round(sin(t)*x); x += round(tan(t/2)*y)) is exactly reversible (verified algebraically), the basis for reversible orthogonal wavelet implementations (reversible db2 via D4 lifting with rounding)` |
-
-
-#### P16.C04 Wavelet-Domain Sparse Inversion  (leaves 1002..1015, 14 leaves)
+#### P16.C02 Symlet Review For p >= 6 Against Recomputed Spectral Factors  (leaves 987..1001, 15 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 1002 | `8495c40c` | `Rule` | `Synthesis-Form l1 Problem` | `min_c (1/2)*\|\|y - A*W**T*c\|\|**2 + lambda*\|\|c\|\|_1 for an orthonormal wavelet synthesis W**T; ISTA step c <- soft(c - (1/L)*W*A**T*(A*W**T*c - y), lambda/L) with L >= \|\|A\|\|**2 (measured \|\|A\|\|**2 = 5.64 by power iteration in the test)` |
-| 1003 | `56553b23` | `Rule` | `ISTA Convergence` | `F(c_k) - F* <= L*\|\|c_0 - c*\|\|**2/(2*k), i.e. O(1/k) (Beck-Teboulle 2009); the step 1/L is safe, line search or backtracking can enlarge it` |
-| 1004 | `8b36e83c` | `Rule` | `FISTA Momentum` | `t_(k+1) = (1 + sqrt(1 + 4*t_k**2))/2, z_(k+1) = c_(k+1) + ((t_k - 1)/t_(k+1))*(c_(k+1) - c_k), gradient step evaluated at z; F(c_k) - F* <= 2*L*\|\|c_0 - c*\|\|**2/(k + 1)**2 (O(1/k**2)); measured objective gap on a 32 x 64 random test after 20 and 60 iterations: ISTA 1.3e-1 and 8.3e-2, FISTA 8.1e-2 and 4.0e-3` |
-| 1005 | `28430747` | `Rule` | `Adaptive Restart (O'Donoghue-Candes)` | `reset the momentum t_k = 1 when F(c_(k+1)) > F(c_k) (function restart) or when the gradient mapping direction opposes the momentum, restoring monotone behaviour and linear rates on locally strongly convex problems` |
-| 1006 | `137a00cf` | `Rule` | `SpaRSA (Wright-Nowak-Figueiredo 2009)` | `replace 1/L by a Barzilai-Borwein step (s**T*s)/(s**T*r) with s = c_k - c_(k-1) and r = grad_k - grad_(k-1) accepted with a nonmonotone safeguard; often much faster than the constant step` |
-| 1007 | `1952fbbc` | `Rule` | `Approximate Message Passing (Donoho-Maleki-Montanari 2009)` | `for A with iid Gaussian entries c_(k+1) = eta(c_k + A**T*r_k; theta_k), r_k = y - A*c_k + (1/delta)*r_(k-1)*<eta'(c_(k-1) + A**T*r_(k-1))> with the Onsager correction term; state evolution predicts the error; fails (diverges) for structured or ill-conditioned A without damping` |
-| 1008 | `44cd7ab2` | `Rule` | `Warm Start And Continuation` | `solve for a decreasing sequence lambda_0 > lambda_1 > ... (geometric factor 0.5 to 0.9) starting from lambda_0 = \|\|W*A**T*y\|\|_inf (above which the solution is zero), warm-starting each solve; reduces the iteration count by an order of magnitude for small final lambda` |
-| 1009 | `75092b14` | `Rule` | `Analysis-Form Problem For Frames` | `min_x (1/2)*\|\|y - A*x\|\|**2 + lambda*\|\|W*x\|\|_1 with W a redundant transform (SWT, dual-tree, curvelet): the proximal operator of \|\|W*x\|\|_1 is not soft thresholding (unless W is orthogonal); solve by ADMM (SALSA, Afonso-Bioucas-Dias-Figueiredo 2011: the x-update is a linear solve with closed form for Parseval frames) or by Chambolle-Pock primal-dual iterations with step sizes tau*sigma*\|\|W\|\|**2 < 1 (\|\|W\|\| = 1 for a Parseval frame)` |
-| 1010 | `950e4341` | `Rule` | `Chambolle-Pock For Wavelet Analysis Prior` | `x_(k+1) = prox_(tau*f)(x_k - tau*W**T*u_k), u_(k+1) = clip(u_k + sigma*W*(2*x_(k+1) - x_k), lambda) (projection onto the l-infinity ball of radius lambda), convergence for tau*sigma*\|\|W\|\|**2 < 1, O(1/k) ergodic gap` |
-| 1011 | `2d372769` | `Rule` | `Iterative Hard Thresholding And Greedy Methods` | `IHT c <- H_s(c + mu*A**T*(y - A*c)) with step mu < 1/\|\|A\|\|**2 under RIP, OMP and CoSaMP as non-convex alternatives for exactly sparse wavelet coefficients; no convexity guarantee outside RIP regimes` |
-| 1012 | `1b722f18` | `Rule` | `Monte Carlo SURE For Black-Box Denoisers (Ramani-Blu-Unser 2008): estimate the divergence of any denoiser h by (1/eps)*b**T*(h(x + eps*b) - h(x)) with b ~ N(0, I) and eps about 1e-3*sigma; unbiased as eps` | `0 (measured on a soft-threshold at d = 400: 109.1 versus exact 108, probe standard deviation 13.4 for one probe)` |
-| 1013 | `ede768a1` | `Rule` | `SURE-LET (Blu-Luisier 2007)` | `write the denoiser as a linear combination of K fixed thresholding functions h = sum_k a_k*h_k(x); SURE is quadratic in a = (a_1..a_K) so the optimal weights solve a K x K linear system; no gradient search over thresholds` |
-| 1014 | `9f66f973` | `Rule` | `Empirical Bayes Thresholding (Johnstone-Silverman 2005, EBayesThresh)` | `prior (1 - w)*delta_0 + w*Laplace(a) per level, hyperparameters (w, a) by marginal maximum likelihood, posterior median as the estimate (a thresholding rule with level-adaptive threshold); robust for sparse levels` |
-| 1015 | `652050a2` | `Rule` | `Noise Level Estimation For Images (Immerkaer 1996)` | `sigma_hat = sqrt(pi/2)*(1/(6*(W - 2)*(H - 2)))*sum \|I convolved with N\| with the 3 x 3 mask N = [[1, -2, 1], [-2, 4, -2], [1, -2, 1]] (cancels planar structure); a fast alternative to the wavelet MAD` |
+| 987 | `2050f69a` | `Rule` | `Symlet Candidate Counts` | `the half-band polynomial roots form floor(p/2) conjugate-reciprocal groups, giving 2**floor(p/2) real minimum-asymmetry candidates: 8 for p = 6, 8 for p = 7, 16 for p = 8, 16 for p = 9, 32 for p = 10 (enumerated here)` |
+| 988 | `f786db1e` | `Rule` | `Symlet sym6 Recomputed Filter` | `N = 12 taps, h = (0.015404109327, 0.00349071208422, -0.117990111149, -0.0483117425857, 0.491055941928, 0.787641141029, 0.337929421728, -0.0726375227864, -0.0210602925124, 0.0447249017708, 0.00176771186425, -0.00780070832503) (agrees with the existing sym6 row)` |
+| 989 | `799a4765` | `Rule` | `Symlet sym6 Recomputed Checks` | `\|sum h - sqrt(2)\| below 1e-50, orthonormality residual below 9e-37, vanishing moments j = 0..5 to a relative residual below 1e-16` |
+| 990 | `c5730309` | `Rule` | `Symlet sym7 Recomputed Filter` | `N = 14 taps, h = (0.00268181456826, -0.00104738488868, -0.0126363034032, 0.0305155131659, 0.0678926935012, -0.049552834937, 0.0174412550868, 0.536101917091, 0.767764317005, 0.288629631751, -0.140047240443, -0.107808237703, 0.00401024487152, 0.0102681767085) (DIFFERS from the existing sym7 row, which uses another spectral factor; this is the standard sym7 of the common libraries)` |
+| 991 | `a175ead6` | `Rule` | `Symlet sym7 Recomputed Checks` | `\|sum h - sqrt(2)\| below 1e-50, orthonormality residual below 8e-37, vanishing moments j = 0..6 to a relative residual below 1e-16` |
+| 992 | `7d46c258` | `Rule` | `Symlet sym8 Recomputed Filter` | `N = 16 taps, h = (0.00188995033277, -0.000302920514724, -0.0149522583371, 0.00380875201389, 0.0491371796737, -0.0272190299171, -0.0519458381079, 0.364441894836, 0.7771857517, 0.481359651259, -0.0612733590678, -0.143294238351, 0.00760748732498, 0.0316950878115, -0.0005421323318, -0.00338241595101) (agrees with the existing sym8 row)` |
+| 993 | `2bf61287` | `Rule` | `Symlet sym8 Recomputed Checks` | `\|sum h - sqrt(2)\| below 1e-50, orthonormality residual below 9e-36, vanishing moments j = 0..7 to a relative residual below 1e-16` |
+| 994 | `2ce116ab` | `Rule` | `Symlet sym9 Recomputed Filter` | `N = 18 taps, h = (0.00106949003291, -0.00047315449868, -0.0102640640276, 0.0088592674934, 0.0620777893029, -0.0182337707794, -0.191550831297, 0.0352724880353, 0.617338449141, 0.717897082764, 0.238760914607, -0.0545689584308, 0.000583462746125, 0.0302248788583, -0.0115282102077, -0.0132719677818, 0.000619780888986, 0.00140091552591) (agrees with the existing sym9 row)` |
+| 995 | `876ce648` | `Rule` | `Symlet sym9 Recomputed Checks` | `\|sum h - sqrt(2)\| below 1e-50, orthonormality residual below 3e-35, vanishing moments j = 0..8 to a relative residual below 1e-16` |
+| 996 | `5e749745` | `Rule` | `Symlet sym10 Recomputed Filter` | `N = 20 taps, h = (0.000770159809114, 9.56326707229e-05, -0.00864129927702, -0.0014653825813, 0.0459272392311, 0.0116098939037, -0.159494278885, -0.0708805357832, 0.471690666938, 0.769510037021, 0.383826761067, -0.0355367404738, -0.0319900568824, 0.0499949720774, 0.00576491203358, -0.0203549398123, -0.000804358932016, 0.00459317358531, 5.70360836185e-05, -0.000459329421005) (DIFFERS from the existing sym10 row, which uses another spectral factor; this is the standard sym10 of the common libraries)` |
+| 997 | `d0eb80ba` | `Rule` | `Symlet sym10 Recomputed Checks` | `\|sum h - sqrt(2)\| below 1e-50, orthonormality residual below 7e-35, vanishing moments j = 0..9 to a relative residual below 1e-16` |
+| 998 | `0949460f` | `Rule` | `Symlet Existing Rows Status` | `sym6, sym8 and sym9 rows reproduce the standard filters to the printed 12 digits; the sym7 and sym10 rows are valid orthogonal filters with p vanishing moments but belong to a different spectral factor than the standard symlets` |
+| 999 | `76e4e069` | `Rule` | `Symlet Group-Delay Criterion Numbers` | `m0-power-weighted standard deviation of the group delay (samples) of the standard selection versus the minimum of the criterion: p = 6 0.1727 and 0.1727, p = 7 0.3406 and 0.1674, p = 8 0.232 and 0.232, p = 9 0.327 and 0.327, p = 10 0.2822 and 0.1568` |
+| 1000 | `b272bf6d` | `Rule` | `Symlet Selection Remark` | `the standard symlets are the published least-asymmetric choice (phase-nonlinearity criterion, identified here by comparison with the standard library values to 5 digits); it coincides with the weighted group-delay minimum for p = 6, 8, 9 and not for p = 7 and p = 10 in this enumeration, so a symlet table must be identified by its selection criterion or by coefficients, not only by the order p` |
+| 1001 | `8cec2655` | `Rule` | `Symlet Orientation` | `the standard sym7 and sym10 sequences listed here start with the small tap 0.00268181456826 and 0.000770159809114 respectively; reversing a sequence gives the equally valid mirror filter with the same magnitude response` |
 
 
-#### P16.C05 Irregular Grids, Second-Generation, Spherical And Graph Wavelets  (leaves 1016..1021, 6 leaves)
-
-| ord | key | kind | expression | result / statement |
-|---:|:---|:---|:---|:---|
-| | | | **Rules** | |
-| 1016 | `d3b93347` | `Rule` | `Lifting On Irregular Samples (Sweldens)` | `predict d_i = x_i - sum_j w_(ij)*x_j where the weights w_(ij) are the Lagrange interpolation weights of the actual neighbouring positions t_j evaluated at t_i (exact for polynomials of degree < number of neighbours); update weights from the requirement that sum of s_i*(cell length) preserves the integral; invertible for any positions` |
-| 1017 | `19338446` | `Rule` | `Lagrange Weights For Irregular Predict` | `w_j = prod_(m != j) (t_i - t_m)/(t_j - t_m) over the chosen neighbours t_j; for equispaced neighbours these reduce to the Deslauriers-Dubuc weights listed in the lifting part` |
-| 1018 | `1c1ab19c` | `Rule` | `Boundary-Adapted Wavelets On The Interval (Cohen-Daubechies-Vial 1993)` | `orthonormal wavelets on [0, 1] with p vanishing moments built from interior filters plus p boundary scaling functions at each end obtained by orthonormalising truncated polynomial-reproducing combinations; the number of scaling functions at level j is 2**j and the coarsest level must be large enough that the two boundary layers do not overlap (2**j >= 2*p)` |
-| 1019 | `a9cae5b6` | `Rule` | `Periodic Folding Versus Boundary Wavelets` | `periodization introduces a jump at the ends of non-periodic data (boundary coefficients of size comparable to the jump), boundary wavelets keep p vanishing moments up to the boundary and give no boundary artefacts for smooth data` |
-| 1020 | `befb5c49` | `Rule` | `Spherical Second-Generation Wavelets (Schroder-Sweldens 1995)` | `lifting on a hierarchy of triangulations of the sphere (subdividing each triangle into four) with predict from the parent vertices and update preserving the mean; O(N) transform, no translation invariance; see the graph-signal catalog for the spectral counterparts` |
-| 1021 | `6f551f9b` | `Rule` | `Spectral Graph Wavelets (Hammond-Vandergheynst-Gribonval 2011)` | `W_f(s, n) = sum_l g(s*lambda_l)*chi_l(n)*<chi_l, f> computed without diagonalisation by an order-K Chebyshev polynomial approximation of g(s*lambda), cost O(K*\|E\|) per scale; the frame bounds follow from sum_s g(s*lambda)**2 (see the graph-signal catalog)` |
-
-
-#### P16.C06 Fast Implementation And Error-Control Practices  (leaves 1022..1036, 15 leaves)
+#### P16.C03 Discrete Meyer (dmey) Construction Notes  (leaves 1002..1010, 9 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 1022 | `f5199266` | `Rule` | `Vectorised Lifting` | `deinterleave once, perform each step as a stride-1 axpy on whole arrays (SIMD friendly), mirror the boundary samples by two scalar fixes; the 9/7 has dependency depth 4 but each step is embarrassingly parallel` |
-| 1023 | `902f4872` | `Rule` | `Rounding-Error Check By Round Trip` | `run forward then inverse on random data and report max error divided by the data norm times machine epsilon times level count; double precision orthogonal DWT shows about 1.3e-15 to 2.2e-15 for N = 4096, J = 6 (measured db4, db10, sym8)` |
-| 1024 | `1892d5f0` | `Rule` | `Orthogonality Defect Diagnostic` | `compute W*W**T - I in exact or high-precision arithmetic for a candidate orthogonal bank (max entry below 1e-15 in double for the table filters); a defect above 1e-8 flags a non-orthogonal truncation such as the 62-tap discrete Meyer filter` |
-| 1025 | `502c9863` | `Rule` | `Error Control Of Thresholded Reconstruction` | `with orthonormal W the signal-domain squared error equals the squared sum of discarded and perturbed coefficients exactly, so a truncation error budget eps**2 is met by keeping the largest coefficients until the discarded energy falls below eps**2 (optimal for the given budget)` |
-| 1026 | `fa8c3ab4` | `Rule` | `Cepstral (Kolmogorov) Spectral Factorisation Algorithm` | `for a strictly positive trigonometric polynomial P compute the real cepstrum c_n = (1/M)*sum_t log(sqrt(P(w_t)))*cos(n*w_t) on an M-point grid, form the causal cepstrum (c_0, 2*c_1, 2*c_2, ...) and exponentiate it by the series recursion l[n] = sum_(k=1..n) (k/n)*ccausal_k*l[n - k]; cost O(M log M) with an FFT, accuracy set by the time aliasing of the cepstrum (geometric in M for a polynomial with roots away from the circle); yields the minimum-phase factor` |
-| 1027 | `f95fc053` | `Rule` | `Learned Biorthogonal Banks By Lifting Parameters` | `parametrise the bank by lifting filters (P, U) so that PR holds for every parameter value; vanishing moments are linear constraints on the predict weights (reproduction of polynomials) and can be imposed by an affine parametrisation` |
-| 1028 | `c7ce055d` | `Rule` | `Coding Gain As Learning Objective` | `for a Gaussian autoregressive source the transform coding gain is the ratio of the arithmetic to the geometric mean of the subband variances (weighted by sample counts); optimising it over lattice angles drives the bank toward the Karhunen-Loeve transform of the source at that size` |
-| 1029 | `95be401b` | `Rule` | `Multiplierless 9/7 Lifting` | `replace alpha, beta, gamma, delta by dyadic rationals a/2**k so that each step is shifts and adds; PR persists exactly (the structure is kept), the frequency response and the cancellation of the highpass DC gain degrade with the constants unless they satisfy the corresponding relation` |
-| 1030 | `edbd9e8b` | `Rule` | `Cross-Validation Threshold Selection (Nason 1996)` | `split the data into even and odd samples, denoise one half, predict the other by interpolation, choose the threshold minimising the prediction error and rescale it for the full sample size` |
-| 1031 | `9353709e` | `Rule` | `Line-Based Wavelet Transform (Chrysafis-Ortega 1998)` | `process the image row by row keeping only about L lines per level in memory, identical output with memory proportional to the image width rather than the image size` |
-| 1032 | `3821427a` | `Rule` | `Randomised Cycle Spinning Statement` | `averaging the denoiser over S randomly chosen circular shifts gives an unbiased estimate of the full-shift average whose variance falls like 1/S` |
-| 1033 | `3f10b53a` | `Rule` | `Interval Arithmetic For Lifting` | `with outward rounding each lifting step contributes a rounding enclosure of relative width u, so the reconstruction error is enclosed rigorously by about (number of steps)*J*u*max\|x\| for floating-point lifting; integer lifting needs no enclosure` |
-| 1034 | `2778749d` | `Rule` | `Diffusion Wavelets (Coifman-Maggioni 2006)` | `multiscale analysis from dyadic powers T**(2**j) of a diffusion operator with compression of the numerical range at each level by a rank-revealing QR to precision epsilon` |
-| 1035 | `072355b2` | `Rule` | `Needlets (Narcowich-Petrushev-Ward 2006)` | `localised tight frame on the sphere built from spherical harmonics with a compactly supported window b(l/B**j) and cubature points, with localisation faster than any inverse polynomial` |
-| 1036 | `82f91c11` | `Rule` | `Spectral Graph Frame Bounds` | `the spectral graph wavelet frame has bounds A = min over lambda of sum_s g(s*lambda)**2 and B = max over lambda of the same sum (Hammond-Vandergheynst-Gribonval 2011)` |
+| 1002 | `78b40a23` | `Rule` | `Meyer Auxiliary Function` | `nu(x) = x**4*(35 - 84*x + 70*x**2 - 20*x**3) on [0,1], nu(0) = 0, nu(1) = 1, nu(x) + nu(1 - x) = 1 (maximal deviation 2e-14 on a 1001-point grid), C^3 at the end points` |
+| 1003 | `22cb5475` | `Rule` | `Meyer Scaling Spectrum` | `Phi(xi) = 1 for \|xi\| <= 2*pi/3, cos((pi/2)*nu(3*\|xi\|/(2*pi) - 1)) for 2*pi/3 <= \|xi\| <= 4*pi/3, 0 beyond; Phi(xi)**2 + Phi(xi - 2*pi)**2 = 1 on [2*pi/3, 4*pi/3] by the symmetry of nu` |
+| 1004 | `4fd0f1ce` | `Rule` | `Meyer Lowpass Filter` | `m0(w) = sqrt(2)*Phi(2*w) on [-pi, pi], periodised with period 2*pi; \|m0(w)\|**2 + \|m0(w + pi)\|**2 = 2 exactly, equal to 1 on [-pi/3, pi/3] and 0 on [2*pi/3, pi] (band limited, infinitely many vanishing moments in the limit of the exact definition)` |
+| 1005 | `3c331529` | `Rule` | `Meyer Filter Taps` | `h_n = (sqrt(2)/pi) * integral_0^(2*pi/3) Phi(2*w)*cos(n*w) dw, symmetric h_(-n) = h_n, centred on n = 0, with sum_n h_n = m0(0) = sqrt(2) and nonvanishing even taps h_(2k) (the filter is not zero at even lags, orthogonality holds only through the autocorrelation condition)` |
+| 1006 | `4d78c6c8` | `Rule` | `Meyer Computed Taps` | `from Simpson quadrature with 20000 panels h_0 = 0.7437504001, h_(+-1) = 0.4440946696, h_(+-2) = -0.0350482589, h_(+-3) = -0.1326965075, h_(+-10) = -1.104e-02, h_(+-30) = 6.188e-06` |
+| 1007 | `834d9148` | `Rule` | `Meyer Truncation To 61 Taps` | `keeping n = -30..30 gives \|sum h - sqrt(2)\| = 4.9e-06, autocorrelation at even lags 2, 4, 6: 1.1e-09, 8.2e-10, 3.5e-09, worst even-lag autocorrelation 7.7e-06, discarded energy beyond \|n\| = 30 equal to 1.1e-09; the truncated filter is therefore only approximately orthogonal` |
+| 1008 | `c186bfeb` | `Rule` | `Meyer Tail Decay` | `with the C^3 transition function nu above the measured end taps are h_(+-30) about 6e-6 and h_(+-40) about 3e-6 (slow algebraic decay), so a more regular nu or smoothing is needed for ends near 1e-12; the exact coefficient table of the library dmey filter is NOT reproduced here and no dmey table is given` |
+| 1009 | `5442ee56` | `Rule` | `Meyer Exactly Orthogonal Sampled Version` | `sampling m0 at M equally spaced frequencies (M = 64) and inverse DFT gives a periodic filter of M taps whose even-lag circular autocorrelation vanishes to 3.5e-15, because the power-complementarity identity holds exactly at the sampled points w and w + pi (M even); truncation to a short FIR filter destroys this exactness` |
+| 1010 | `9f30ea61` | `Rule` | `Meyer Role` | `dmey is used for the DWT with a nearly band-limited, symmetric, very smooth scaling function (support not compact); fast-decaying but not finite impulse response in the exact definition` |
 
 
-#### P16.C07 Lattice Angles Of The Daubechies Filters (Computed By Peeling)  (leaves 1037..1041, 5 leaves)
+#### P16.C04 Beylkin Filter (Construction Rule Only, Coefficients Not Reproduced)  (leaves 1011..1013, 3 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1011 | `4634ae89` | `Rule` | `Beylkin Filter Defining Rule` | `orthogonal two-channel scaling filter with 18 taps designed for fast application of integral operators: the 9 orthonormality conditions, sum h = sqrt(2) and a reduced number of vanishing moments (fewer than the 9 of db9) leaving free parameters that are fixed to make the scaling function approximately interpolating (small first moments about a centre), so it behaves like an asymmetric near-coiflet` |
+| 1012 | `c18b5d61` | `Rule` | `Beylkin Filter Status` | `the 18 coefficients were not reproduced because the extra design conditions of the original construction were not pinned down here; no numbers are given and db9 or coif3 (18 taps each) should not be substituted when Beylkin-specific operator compression constants are required` |
+| 1013 | `1237386e` | `Rule` | `Beylkin Filter Verification Recipe` | `any candidate 18-tap filter must satisfy sum h = sqrt(2) and sum_n h_n*h_(n+2k) = delta_k (k = 0..8) to 1e-30 in extended precision, plus its stated vanishing moments, before being accepted` |
+
+
+#### P16.C05 Biorthogonal bior5.5 And bior6.8 (Construction Rule Only, Coefficients Not Reproduced)  (leaves 1014..1017, 4 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1014 | `e6932f29` | `Rule` | `bior5.5 And bior6.8 Are Not Spline Pairs` | `the spline family of this catalogue (analysis factor ((1 + u)/2)**Nd times a Daubechies-type cofactor) would give 14 taps for the 5.5 pair and 2*L + Nd - 1 taps for 6.8 with L = (N + Nd)/2, which is longer than the nearly equal-length filters expected of bior5.5 and bior6.8, so these two pairs are taken to follow a different Cohen-Daubechies-Feauveau-type split of the half-band product (not verified here)` |
+| 1015 | `66d27de9` | `Rule` | `bior5.5 And bior6.8 Construction Rule` | `choose a half-band product P(z) = H0(z)*G0(z) of degree 4K - 2 containing ((1 + z)*(1 + 1/z)/4)**K times Q_K(y), y = (2 - z - 1/z)/4, split the symmetric root groups of Q_K between the two linear-phase factors so the filter lengths are nearly equal, normalise sum h0 = sqrt(2), and verify the half-band condition P(z) - P(-z) = 2*c*z**(-d) with d odd` |
+| 1016 | `edb297a4` | `Rule` | `bior5.5 And bior6.8 Status` | `the library coefficient tables for these two pairs were not reproduced (the assignment of root groups and the normalisation used by the library were not established), so no coefficients are listed; use the lifting or spectral-factorisation recipe with an explicit half-band check` |
+| 1017 | `84597b07` | `Rule` | `bior5.5 And bior6.8 Verification Recipe` | `the pair is accepted only if the high-precision product H0*G0 has all odd-index coefficients zero except one, both filters are symmetric (whole or half sample), and the vanishing-moment counts match the name digits` |
+
+
+### Part P17 — FALLBACK AND APPROXIMATION METHODS: DISCRETE WAVELET TRANSFORMS  (leaves 1018..1085)
+
+
+#### P17.C01 Diagnosis: Which Wavelet Method Applies When No Catalog Entry Matches  (leaves 1018..1027, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1018 | `d6d519f6` | `Rule` | `Decision By Signal Class` | `piecewise smooth 1D data with few singularities use orthogonal db/sym with p vanishing moments (p = 2..4 for sharp edges, larger for smooth data); images for lossless coding use integer 5/3 (non-expansive, reversible), for lossy coding 9/7; data with oscillatory textures use wavelet packets or MDCT/Gabor; curve-like image singularities use curvelet/shearlet/contourlet (redundant) or bandelets (adaptive basis)` |
+| 1019 | `824d70d8` | `Rule` | `Decision By Required Properties: need orthogonality (energy preservation, white noise stays white)` | `periodised orthogonal DWT; need symmetric filters and linear phase -> biorthogonal spline or CDF 9/7 with symmetric extension; need translation invariance -> SWT/MODWT or dual-tree; need integers -> lifting with rounding; need irregular grids -> second-generation lifting` |
+| 1020 | `68b56852` | `Rule` | `Decision By Cost Budget` | `critically sampled DWT O(N), SWT O(N*J), dual-tree about 2**d times the DWT, curvelet and shearlet O(N**2 log N) for images, best basis O(N log N); memory 1 x, (J + 1) x, 2**d x respectively` |
+| 1021 | `3161d2a7` | `Rule` | `Decision By Boundary: periodic data` | `periodization; smooth non-periodic data -> antireflect/smooth or boundary wavelets; symmetric biorthogonal filters -> whole/half-sample symmetric extension with non-expansive output; do not use zero padding when boundary details matter` |
+| 1022 | `d1f28487` | `Rule` | `Failure Mode Of Short Orthogonal Filters` | `Haar and db2 create blocking and ringing in denoised or compressed output because of their poor frequency selectivity and low regularity (db2 Holder 0.55), hence longer sym or biorthogonal filters for images` |
+| 1023 | `0f62d72b` | `Rule` | `Failure Mode Of Hard Thresholding` | `pseudo-Gibbs artefacts and discontinuous dependence on the data; remedy: cycle spinning or garrote/SCAD/firm rules` |
+| 1024 | `6a03142b` | `Rule` | `Failure Mode Of Universal Threshold` | `oversmoothing for large n (threshold sigma*sqrt(2 log n) grows); remedy: SURE, BayesShrink or block/neighbour thresholding which adapt the threshold to the subband` |
+| 1025 | `391f5eaf` | `Rule` | `Failure Mode Of SURE For Sparse Coefficients` | `the SURE estimate has large variance when almost all coefficients are noise; the hybrid rule of SureShrink falls back on the universal threshold when sum(x**2 - 1)/d <= (log2 d)**(3/2)/sqrt(d)` |
+| 1026 | `d2dbfd1d` | `Rule` | `Failure Mode Of DWT Shift Variance` | `a single-sample shift of the input changes the coefficient magnitudes strongly (energy moves between levels); remedy: SWT, dual-tree or cycle spinning at the price of redundancy` |
+| 1027 | `b4a30ff1` | `Rule` | `Failure Mode Of Spectral Factorisation By Root Finding` | `for large vanishing-moment counts the roots of the half-band polynomial cluster and double-precision root finders lose accuracy; remedy: cepstral factorisation or high-precision Newton polishing (next chapters)` |
+
+
+#### P17.C02 Spectral Factorisation, High-Precision Filter Construction And Certification  (leaves 1028..1038, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1028 | `757577eb` | `Rule` | `Cepstral Factorisation Check` | `the minimum-phase factor L of P_p(sin(w/2)**2) computed with M = 1024 samples (naive DFT) multiplied by (1 + z**(-1))**p and normalised to sum sqrt(2) reproduces the extremal-phase db_p to 5.6e-17 (p = 2), 2.2e-16 (p = 4) and 4.3e-16 (p = 6)` |
+| 1029 | `70074863` | `Rule` | `Why The Factor (1 + z) Is Separated` | `P_p(y) >= 1 on y in [0, 1] so log P_p is smooth and the cepstrum decays geometrically, while the full half-band polynomial vanishes at w = pi and has a logarithmic singularity there` |
+| 1030 | `b097fc89` | `Rule` | `Newton Polishing In Extended Precision` | `solve sum h = sqrt(2), the p orthogonality equations and the p - 1 moment equations sum (-1)**k*k**l*h_k = 0 (l = 1..p-1) by Gauss-Newton in 60-digit decimal arithmetic starting from the double-precision spectral factor; quadratic convergence in 4 to 6 iterations; the double-precision filters from root finding changed by up to 7.4e-12 (db3) and 4.5e-12 (sym10) after polishing, residuals below 1e-29 afterwards (measured)` |
+| 1031 | `3939b3a1` | `Rule` | `Conditioning Of The Moment Equations` | `the Vandermonde-like moment equations sum (-1)**k*k**l*h_k = 0 are badly scaled for N = 2p > 20 (entries up to (2p)**p); use scaled indices k/N or the equivalent root-based form before polishing` |
+| 1032 | `03186ecc` | `Rule` | `Lattice (Givens) Parametrisation Of Orthogonal Banks` | `E(z) = R(theta_(K-1))*Lambda(z)*R(theta_(K-2))*...*Lambda(z)*R(theta_0) applied to (1, 0)**T with R(theta) = [[cos, -sin], [sin, cos]] and Lambda(z) = diag(1, z**(-1)) gives every real orthogonal lowpass of length 2*K; h[2n] and h[2n+1] are the coefficients of the two components; round-trip from the filter to the angles and back is exact to 1e-14 (db1..db6, sym4)` |
+| 1033 | `ebbfa34d` | `Rule` | `Lattice Angle Sum Rule` | `sum_k theta_k = pi/4 (mod pi) is equivalent to sum h = sqrt(2) (lowpass DC gain, verified for db1..db6: sums pi/4; sym4 gives 9*pi/4)` |
+| 1034 | `4aa87ee6` | `Rule` | `Lattice Peeling Algorithm` | `the last angle follows from the highest-degree coefficients (a_(K-1), b_(K-1)) = c*(-sin theta, cos theta), theta_(K-1) = atan2(-a_(K-1), b_(K-1)); undo R and the delay on the second component and repeat; cost O(K**2)` |
+| 1035 | `0f36c22e` | `Rule` | `Lattice Angles Of Daubechies Filters` | `see the table below; db2 has angles (-pi/12, pi/3) after reduction mod pi, and the angles are not unique (mod pi each, plus the trivial symmetry of the mirrored filter)` |
+| 1036 | `6c3d9972` | `Rule` | `Vanishing Moments As Angle Constraints` | `p vanishing moments at pi impose p - 1 nonlinear equations on the K = N/2 angles (the zero at pi of order p reduces to p equations with one equal to the sum rule); the remaining K - p angles are free parameters (for N = 2p all are fixed: the Daubechies solution)` |
+| 1037 | `de8e10ac` | `Rule` | `Learned Orthogonal Filter Banks` | `parametrise by the K lattice angles, minimise a task loss (sparsity of coefficients, entropy, coding gain) by gradient descent with the exact gradient d h/d theta from the lattice recursion; orthogonality and PR hold at every iterate (no penalty needed); add the vanishing moment constraints by projection or Lagrangian` |
+| 1038 | `13a29be2` | `Rule` | `Constructive Existence Check Of A Biorthogonal Pair` | `verify the half-band condition exactly in rational arithmetic (even-offset taps of the product vanish except the centre) before accepting any factorisation of a half-band polynomial; the twelve spline pairs of this catalog pass with Fraction arithmetic` |
+
+
+#### P17.C03 Adaptive, Nonlinear And Integer Lifting  (leaves 1039..1045, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1039 | `ee97febb` | `Rule` | `Adaptive Prediction Lifting (Claypoole-Davis-Sweldens-Baraniuk 2003)` | `choose per sample between a linear and a higher-order predictor (or a median/min based nonlinear one) using only the even samples (or only already decoded data) so that the decoder can repeat the decision; the transform is invertible for any decision rule that depends only on the unmodified channel` |
+| 1040 | `20ab81ab` | `Rule` | `Invertibility Principle For Nonlinear Lifting` | `a lifting step x_a += f(x_b) is invertible for any (even nonlinear, data-dependent) function f of the other channel, since the inverse x_a -= f(x_b) sees the same x_b; decisions may therefore depend on x_b and on side information but never on x_a` |
+| 1041 | `dac88147` | `Rule` | `Adaptive Update Lifting (Piella-Heijmans 2002)` | `the update weights depend on a decision map computed from the detail channel (for example the gradient energy) so that edges are not smeared in the lowpass band; the inverse recomputes the decision from d, which is unchanged by the update` |
+| 1042 | `6fb395fd` | `Rule` | `Median And Morphological Lifting` | `replace the linear predictor by a median of neighbouring even samples or a max/min pair (Heijmans-Goutsias 2000): nonlinear multiresolution with exact PR, no linear vanishing moments but robust to impulsive noise` |
+| 1043 | `e302e972` | `Rule` | `Edge-Adaptive Boundary Handling` | `choose between symmetric and antisymmetric extension per boundary by comparing prediction errors, signalled as a flag (does not alter PR when the decoder reads the flag)` |
+| 1044 | `8bda7e80` | `Rule` | `Rounding Within Lifting For Lossless Coding` | `the rounding operation inside every step must be the same in forward and inverse; for steps with symmetric predictors use floor(x + 1/2) consistently; the S-transform is the minimal example (d = o - e, s = e + floor(d/2))` |
+| 1045 | `4f31df55` | `Rule` | `Integer-To-Integer Rotations` | `a plane rotation as three shears with rounding (x += round(tan(t/2)*y); y += round(sin(t)*x); x += round(tan(t/2)*y)) is exactly reversible (verified algebraically), the basis for reversible orthogonal wavelet implementations (reversible db2 via D4 lifting with rounding)` |
+
+
+#### P17.C04 Wavelet-Domain Sparse Inversion  (leaves 1046..1059, 14 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1046 | `8495c40c` | `Rule` | `Synthesis-Form l1 Problem` | `min_c (1/2)*\|\|y - A*W**T*c\|\|**2 + lambda*\|\|c\|\|_1 for an orthonormal wavelet synthesis W**T; ISTA step c <- soft(c - (1/L)*W*A**T*(A*W**T*c - y), lambda/L) with L >= \|\|A\|\|**2 (measured \|\|A\|\|**2 = 5.64 by power iteration in the test)` |
+| 1047 | `56553b23` | `Rule` | `ISTA Convergence` | `F(c_k) - F* <= L*\|\|c_0 - c*\|\|**2/(2*k), i.e. O(1/k) (Beck-Teboulle 2009); the step 1/L is safe, line search or backtracking can enlarge it` |
+| 1048 | `8b36e83c` | `Rule` | `FISTA Momentum` | `t_(k+1) = (1 + sqrt(1 + 4*t_k**2))/2, z_(k+1) = c_(k+1) + ((t_k - 1)/t_(k+1))*(c_(k+1) - c_k), gradient step evaluated at z; F(c_k) - F* <= 2*L*\|\|c_0 - c*\|\|**2/(k + 1)**2 (O(1/k**2)); measured objective gap on a 32 x 64 random test after 20 and 60 iterations: ISTA 1.3e-1 and 8.3e-2, FISTA 8.1e-2 and 4.0e-3` |
+| 1049 | `28430747` | `Rule` | `Adaptive Restart (O'Donoghue-Candes)` | `reset the momentum t_k = 1 when F(c_(k+1)) > F(c_k) (function restart) or when the gradient mapping direction opposes the momentum, restoring monotone behaviour and linear rates on locally strongly convex problems` |
+| 1050 | `137a00cf` | `Rule` | `SpaRSA (Wright-Nowak-Figueiredo 2009)` | `replace 1/L by a Barzilai-Borwein step (s**T*s)/(s**T*r) with s = c_k - c_(k-1) and r = grad_k - grad_(k-1) accepted with a nonmonotone safeguard; often much faster than the constant step` |
+| 1051 | `1952fbbc` | `Rule` | `Approximate Message Passing (Donoho-Maleki-Montanari 2009)` | `for A with iid Gaussian entries c_(k+1) = eta(c_k + A**T*r_k; theta_k), r_k = y - A*c_k + (1/delta)*r_(k-1)*<eta'(c_(k-1) + A**T*r_(k-1))> with the Onsager correction term; state evolution predicts the error; fails (diverges) for structured or ill-conditioned A without damping` |
+| 1052 | `44cd7ab2` | `Rule` | `Warm Start And Continuation` | `solve for a decreasing sequence lambda_0 > lambda_1 > ... (geometric factor 0.5 to 0.9) starting from lambda_0 = \|\|W*A**T*y\|\|_inf (above which the solution is zero), warm-starting each solve; reduces the iteration count by an order of magnitude for small final lambda` |
+| 1053 | `75092b14` | `Rule` | `Analysis-Form Problem For Frames` | `min_x (1/2)*\|\|y - A*x\|\|**2 + lambda*\|\|W*x\|\|_1 with W a redundant transform (SWT, dual-tree, curvelet): the proximal operator of \|\|W*x\|\|_1 is not soft thresholding (unless W is orthogonal); solve by ADMM (SALSA, Afonso-Bioucas-Dias-Figueiredo 2011: the x-update is a linear solve with closed form for Parseval frames) or by Chambolle-Pock primal-dual iterations with step sizes tau*sigma*\|\|W\|\|**2 < 1 (\|\|W\|\| = 1 for a Parseval frame)` |
+| 1054 | `950e4341` | `Rule` | `Chambolle-Pock For Wavelet Analysis Prior` | `x_(k+1) = prox_(tau*f)(x_k - tau*W**T*u_k), u_(k+1) = clip(u_k + sigma*W*(2*x_(k+1) - x_k), lambda) (projection onto the l-infinity ball of radius lambda), convergence for tau*sigma*\|\|W\|\|**2 < 1, O(1/k) ergodic gap` |
+| 1055 | `2d372769` | `Rule` | `Iterative Hard Thresholding And Greedy Methods` | `IHT c <- H_s(c + mu*A**T*(y - A*c)) with step mu < 1/\|\|A\|\|**2 under RIP, OMP and CoSaMP as non-convex alternatives for exactly sparse wavelet coefficients; no convexity guarantee outside RIP regimes` |
+| 1056 | `1b722f18` | `Rule` | `Monte Carlo SURE For Black-Box Denoisers (Ramani-Blu-Unser 2008): estimate the divergence of any denoiser h by (1/eps)*b**T*(h(x + eps*b) - h(x)) with b ~ N(0, I) and eps about 1e-3*sigma; unbiased as eps` | `0 (measured on a soft-threshold at d = 400: 109.1 versus exact 108, probe standard deviation 13.4 for one probe)` |
+| 1057 | `ede768a1` | `Rule` | `SURE-LET (Blu-Luisier 2007)` | `write the denoiser as a linear combination of K fixed thresholding functions h = sum_k a_k*h_k(x); SURE is quadratic in a = (a_1..a_K) so the optimal weights solve a K x K linear system; no gradient search over thresholds` |
+| 1058 | `9f66f973` | `Rule` | `Empirical Bayes Thresholding (Johnstone-Silverman 2005, EBayesThresh)` | `prior (1 - w)*delta_0 + w*Laplace(a) per level, hyperparameters (w, a) by marginal maximum likelihood, posterior median as the estimate (a thresholding rule with level-adaptive threshold); robust for sparse levels` |
+| 1059 | `652050a2` | `Rule` | `Noise Level Estimation For Images (Immerkaer 1996)` | `sigma_hat = sqrt(pi/2)*(1/(6*(W - 2)*(H - 2)))*sum \|I convolved with N\| with the 3 x 3 mask N = [[1, -2, 1], [-2, 4, -2], [1, -2, 1]] (cancels planar structure); a fast alternative to the wavelet MAD` |
+
+
+#### P17.C05 Irregular Grids, Second-Generation, Spherical And Graph Wavelets  (leaves 1060..1065, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1060 | `d3b93347` | `Rule` | `Lifting On Irregular Samples (Sweldens)` | `predict d_i = x_i - sum_j w_(ij)*x_j where the weights w_(ij) are the Lagrange interpolation weights of the actual neighbouring positions t_j evaluated at t_i (exact for polynomials of degree < number of neighbours); update weights from the requirement that sum of s_i*(cell length) preserves the integral; invertible for any positions` |
+| 1061 | `19338446` | `Rule` | `Lagrange Weights For Irregular Predict` | `w_j = prod_(m != j) (t_i - t_m)/(t_j - t_m) over the chosen neighbours t_j; for equispaced neighbours these reduce to the Deslauriers-Dubuc weights listed in the lifting part` |
+| 1062 | `1c1ab19c` | `Rule` | `Boundary-Adapted Wavelets On The Interval (Cohen-Daubechies-Vial 1993)` | `orthonormal wavelets on [0, 1] with p vanishing moments built from interior filters plus p boundary scaling functions at each end obtained by orthonormalising truncated polynomial-reproducing combinations; the number of scaling functions at level j is 2**j and the coarsest level must be large enough that the two boundary layers do not overlap (2**j >= 2*p)` |
+| 1063 | `a9cae5b6` | `Rule` | `Periodic Folding Versus Boundary Wavelets` | `periodization introduces a jump at the ends of non-periodic data (boundary coefficients of size comparable to the jump), boundary wavelets keep p vanishing moments up to the boundary and give no boundary artefacts for smooth data` |
+| 1064 | `befb5c49` | `Rule` | `Spherical Second-Generation Wavelets (Schroder-Sweldens 1995)` | `lifting on a hierarchy of triangulations of the sphere (subdividing each triangle into four) with predict from the parent vertices and update preserving the mean; O(N) transform, no translation invariance; see the graph-signal catalog for the spectral counterparts` |
+| 1065 | `6f551f9b` | `Rule` | `Spectral Graph Wavelets (Hammond-Vandergheynst-Gribonval 2011)` | `W_f(s, n) = sum_l g(s*lambda_l)*chi_l(n)*<chi_l, f> computed without diagonalisation by an order-K Chebyshev polynomial approximation of g(s*lambda), cost O(K*\|E\|) per scale; the frame bounds follow from sum_s g(s*lambda)**2 (see the graph-signal catalog)` |
+
+
+#### P17.C06 Fast Implementation And Error-Control Practices  (leaves 1066..1080, 15 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1066 | `f5199266` | `Rule` | `Vectorised Lifting` | `deinterleave once, perform each step as a stride-1 axpy on whole arrays (SIMD friendly), mirror the boundary samples by two scalar fixes; the 9/7 has dependency depth 4 but each step is embarrassingly parallel` |
+| 1067 | `902f4872` | `Rule` | `Rounding-Error Check By Round Trip` | `run forward then inverse on random data and report max error divided by the data norm times machine epsilon times level count; double precision orthogonal DWT shows about 1.3e-15 to 2.2e-15 for N = 4096, J = 6 (measured db4, db10, sym8)` |
+| 1068 | `1892d5f0` | `Rule` | `Orthogonality Defect Diagnostic` | `compute W*W**T - I in exact or high-precision arithmetic for a candidate orthogonal bank (max entry below 1e-15 in double for the table filters); a defect above 1e-8 flags a non-orthogonal truncation such as the 62-tap discrete Meyer filter` |
+| 1069 | `502c9863` | `Rule` | `Error Control Of Thresholded Reconstruction` | `with orthonormal W the signal-domain squared error equals the squared sum of discarded and perturbed coefficients exactly, so a truncation error budget eps**2 is met by keeping the largest coefficients until the discarded energy falls below eps**2 (optimal for the given budget)` |
+| 1070 | `fa8c3ab4` | `Rule` | `Cepstral (Kolmogorov) Spectral Factorisation Algorithm` | `for a strictly positive trigonometric polynomial P compute the real cepstrum c_n = (1/M)*sum_t log(sqrt(P(w_t)))*cos(n*w_t) on an M-point grid, form the causal cepstrum (c_0, 2*c_1, 2*c_2, ...) and exponentiate it by the series recursion l[n] = sum_(k=1..n) (k/n)*ccausal_k*l[n - k]; cost O(M log M) with an FFT, accuracy set by the time aliasing of the cepstrum (geometric in M for a polynomial with roots away from the circle); yields the minimum-phase factor` |
+| 1071 | `f95fc053` | `Rule` | `Learned Biorthogonal Banks By Lifting Parameters` | `parametrise the bank by lifting filters (P, U) so that PR holds for every parameter value; vanishing moments are linear constraints on the predict weights (reproduction of polynomials) and can be imposed by an affine parametrisation` |
+| 1072 | `c7ce055d` | `Rule` | `Coding Gain As Learning Objective` | `for a Gaussian autoregressive source the transform coding gain is the ratio of the arithmetic to the geometric mean of the subband variances (weighted by sample counts); optimising it over lattice angles drives the bank toward the Karhunen-Loeve transform of the source at that size` |
+| 1073 | `95be401b` | `Rule` | `Multiplierless 9/7 Lifting` | `replace alpha, beta, gamma, delta by dyadic rationals a/2**k so that each step is shifts and adds; PR persists exactly (the structure is kept), the frequency response and the cancellation of the highpass DC gain degrade with the constants unless they satisfy the corresponding relation` |
+| 1074 | `edbd9e8b` | `Rule` | `Cross-Validation Threshold Selection (Nason 1996)` | `split the data into even and odd samples, denoise one half, predict the other by interpolation, choose the threshold minimising the prediction error and rescale it for the full sample size` |
+| 1075 | `9353709e` | `Rule` | `Line-Based Wavelet Transform (Chrysafis-Ortega 1998)` | `process the image row by row keeping only about L lines per level in memory, identical output with memory proportional to the image width rather than the image size` |
+| 1076 | `3821427a` | `Rule` | `Randomised Cycle Spinning Statement` | `averaging the denoiser over S randomly chosen circular shifts gives an unbiased estimate of the full-shift average whose variance falls like 1/S` |
+| 1077 | `3f10b53a` | `Rule` | `Interval Arithmetic For Lifting` | `with outward rounding each lifting step contributes a rounding enclosure of relative width u, so the reconstruction error is enclosed rigorously by about (number of steps)*J*u*max\|x\| for floating-point lifting; integer lifting needs no enclosure` |
+| 1078 | `2778749d` | `Rule` | `Diffusion Wavelets (Coifman-Maggioni 2006)` | `multiscale analysis from dyadic powers T**(2**j) of a diffusion operator with compression of the numerical range at each level by a rank-revealing QR to precision epsilon` |
+| 1079 | `072355b2` | `Rule` | `Needlets (Narcowich-Petrushev-Ward 2006)` | `localised tight frame on the sphere built from spherical harmonics with a compactly supported window b(l/B**j) and cubature points, with localisation faster than any inverse polynomial` |
+| 1080 | `82f91c11` | `Rule` | `Spectral Graph Frame Bounds` | `the spectral graph wavelet frame has bounds A = min over lambda of sum_s g(s*lambda)**2 and B = max over lambda of the same sum (Hammond-Vandergheynst-Gribonval 2011)` |
+
+
+#### P17.C07 Lattice Angles Of The Daubechies Filters (Computed By Peeling)  (leaves 1081..1085, 5 leaves)
 
 | ord | key | kind | expression | statement |
 |---:|:---|:---|:---|:---|
 | | | | **Lattice angles** | |
-| 1037 | `134d2d63` | `Row` | `db2` | `lattice angles theta_0..theta_1 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.083333, 0.333333); sum = 0.250000*pi mod 1` |
-| 1038 | `124d2bd0` | `Row` | `db3` | `lattice angles theta_0..theta_2 reduced mod pi to (-pi/2, pi/2], in units of pi: (0.033581, -0.159104, 0.375524); sum = 0.250000*pi mod 1` |
-| 1039 | `194d36d5` | `Row` | `db4` | `lattice angles theta_0..theta_3 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.014632, 0.080757, -0.216887, 0.400762); sum = 0.250000*pi mod 1` |
-| 1040 | `184d3542` | `Row` | `db5` | `lattice angles theta_0..theta_4 reduced mod pi to (-pi/2, pi/2], in units of pi: (0.006631, -0.042146, 0.127873, -0.259858, 0.417500); sum = 0.250000*pi mod 1` |
-| 1041 | `174d33af` | `Row` | `db6` | `lattice angles theta_0..theta_5 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.003074, 0.022245, -0.075883, 0.169580, -0.292268, 0.429400); sum = 0.250000*pi mod 1` |
+| 1081 | `134d2d63` | `Row` | `db2` | `lattice angles theta_0..theta_1 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.083333, 0.333333); sum = 0.250000*pi mod 1` |
+| 1082 | `124d2bd0` | `Row` | `db3` | `lattice angles theta_0..theta_2 reduced mod pi to (-pi/2, pi/2], in units of pi: (0.033581, -0.159104, 0.375524); sum = 0.250000*pi mod 1` |
+| 1083 | `194d36d5` | `Row` | `db4` | `lattice angles theta_0..theta_3 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.014632, 0.080757, -0.216887, 0.400762); sum = 0.250000*pi mod 1` |
+| 1084 | `184d3542` | `Row` | `db5` | `lattice angles theta_0..theta_4 reduced mod pi to (-pi/2, pi/2], in units of pi: (0.006631, -0.042146, 0.127873, -0.259858, 0.417500); sum = 0.250000*pi mod 1` |
+| 1085 | `174d33af` | `Row` | `db6` | `lattice angles theta_0..theta_5 reduced mod pi to (-pi/2, pi/2], in units of pi: (-0.003074, 0.022245, -0.075883, 0.169580, -0.292268, 0.429400); sum = 0.250000*pi mod 1` |
 
 
 # 17. REGENERATION
