@@ -234,8 +234,9 @@ vetra/
 │   │                                            #+ symmetric, x509_pki, zk_mpc_fhe, ssl_tls
 │   ├── net/src/                                 # 4 modules: net, net_automation, http_client, browser_scraping
 │   ├── db/src/                                  # 5 modules: db_core, db_sqlalchemy, db_orm, db_nosql, dataframe
-│   ├── math/src/                                # 17 modules: math, numerics, advanced_math, advmath_calculus_limits, advmath_combinatorics_prob,
+│   ├── math/src/                                # 17 modules (+3 catalog modules, below): math, numerics, advanced_math, advmath_calculus_limits, advmath_combinatorics_prob,
 │   │   │                                        #+ advmath_diffeq, advmath_geometry_fields, advmath_roots_optimize, advmath_series_approx,
+│   │   │                                        #+ catalog modules (add-only): advmath_discrete_math, advmath_discrete_calculus, advmath_discrete_transforms
 │   │   │                                        #+ linalg_decompositions_solvers, linalg_polynomials, linalg_tensors, linalg_vectors_matrices,
 │   │   │                                        #+ matrix_tensor, signals, transforms, control
 │   │   └── lookup/                              # PROVISIONAL (structure only, not built): 2^n geometric-progression lookup tables, O(1) index + 1-FMA interpolation
@@ -577,6 +578,10 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-numerics-library.md`](../std/math/std-numerics-library.md) | `numerics.vtra` |
 | [`std-signals-library.md`](../std/math/std-signals-library.md) | `signals.vtra` |
 | [`std-transforms-library.md`](../std/math/std-transforms-library.md) | `transforms.vtra` |
+| [`std-advmath-discrete-math-library.md`](../std/math/std-advmath-discrete-math-library.md) | `advmath_discrete_math.vtra` (NEW, catalog) |
+| [`std-advmath-discrete-calculus-library.md`](../std/math/std-advmath-discrete-calculus-library.md) | `advmath_discrete_calculus.vtra` (NEW, catalog) |
+| [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | `advmath_discrete_transforms.vtra` (NEW, catalog) |
+| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | index only, no module |
 
 ### `std/ml-dl/` (15 Specs -> `vetra/std/ml_dl/src/`)
 | Specification | Target `.vtra` module |

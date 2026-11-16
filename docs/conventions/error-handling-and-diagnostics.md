@@ -1712,3 +1712,6 @@ The table is the **single** numbering of these tags; the three CLI documents now
 **Decided 2026-11-13 (R3-REG-07).** `CliToolError` keeps the 60 conditions as written: 40 in `E9230..E9269` (makefile and debug documents) plus 20 in the overflow band (including the architecture document's colliding `033`..`044`); the underlying type is `u64`.
 
 **Decided 2026-11-13 (R3-REG-08).** `ERR_MK_001`..`028` and `ERR_BOOT_*` stay symbolic names and get no numeric codes.
+
+
+- **Addendum (catalog errors, add-only)**: `E12600`..`E12979` slots for 23 continuous + 36 discrete tree containers and the 3 catalog host modules stay unassigned: per-container numbers PENDING. Catalog engine drafts use `E16001`..`E16008` (outside MATHSCI; re-home PENDING).

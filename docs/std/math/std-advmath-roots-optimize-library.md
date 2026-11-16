@@ -776,3 +776,13 @@ $bench: "aberth_ehrlich_degree_200"(iterations: 20, warmup: 2) {
 | DL optimizers | none | `libtorch` `torch::optim` | DL4J updaters | `torch.optim.*`, `optax` | `burn::optim`, `candle-nn::optim` | `FirstOrderDlOptimizerKernels`, `LrScheduleMathKernels` |
 
 Not provided: `scipy.optimize.minimize(method="Custom")` / Python callback objects (replaced by `SolverCallback`); GIL-bound `multiprocessing` workers in `differential_evolution(workers=)` (replaced by the `$worker_pool`); `scipy.optimize.show_options` and the `OptimizeWarning` machinery (statuses are `ConvergenceStatus` data); `scipy.optimize.LbfgsInvHessProduct` is provided as `LbfgsInvHessProduct`; `scipy.optimize.Bounds`/`LinearConstraint`/`NonlinearConstraint`/`BFGS`/`SR1`/`HessianUpdateStrategy` are provided as in Section 2.2.
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `solve_equation` | eq(s), vars | solutions | `NoSolution`, `Underdetermined` | numeric root finder | [solve](../../adv-math-calc/math/algebra/solve/solve.md) |

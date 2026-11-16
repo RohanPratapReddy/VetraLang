@@ -939,3 +939,13 @@ $bench: "interval_tree_stab_1e6"(iterations: 50, warmup: 5) {
 > **PENDING CONVENTION (R2-A3-12)**: the `$lambda(e): *e.0` lambda and `RadixHeap::try_push` (the `Result`-returning twin of `push`, whose printed `-> void` form aborts on violation) follow dominant sibling usage; lambdas follow conventions Section 30.1.
 - **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md), [`database-engine.md`](../../engines/database-engine.md), [`std-algo-library.md`](../core/std-algo-library.md), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `$std::tree::<name>` lookup/hot-patch for all catalog containers | key | rule program | `MissingRule` | linear scan | [index](../math/std-advmath-catalog-index.md); errors `E12600`..`E12979` PENDING |

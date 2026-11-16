@@ -790,3 +790,16 @@ $async $fn:"integrate_with_deadline"(Fn[float64(float64)] f) -> Result[float64, 
 > **PENDING CONVENTION (R2-D5-03)**: `McEngineKind::MiserStratified` (GSL `MISER` recursive stratified sampling) is listed in the migration table but not added to the `McEngineKind` enum; proposed as an additive variant after the registry/enum freeze of the owner of `std-advmath`.
 
 - Cross-links: [`std-advanced-math-library.md`](std-advanced-math-library.md) (`SolverReport`, `CancelToken`), [`std-advmath-series-approx-library.md`](std-advmath-series-approx-library.md) (closed-form sums, `taylor_series`, Wynn/Levin in `sequences_series`), [`std-advmath-diffeq-library.md`](std-advmath-diffeq-library.md) (`solve_ivp`), [`std-linalg-decompositions-solvers-library.md`](std-linalg-decompositions-solvers-library.md) (`Mat`, QR/SVD used by `lstsq` stencils), [`std-transforms-library.md`](std-transforms-library.md) (FFT convolution for fractional kernels and Filon weights), [`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md) (WUBE tensor autograd), [`state-machines.md`](../../conventions/state-machines.md).
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `derivative`, `gradient`, `jacobian`, `hessian` | expr, vars | expr | `DomainError` | finite differences | [grad](../../adv-math-calc/calculus/grad/derivatives.md) |
+| `integrate`, `integrate_definite` | expr, var, bounds | expr + domain + C | `NonElementary`, `Diverges` | adaptive quadrature | [integral](../../adv-math-calc/calculus/integral/integrals.md) |
+| `limit` | expr, point, side | value/Inf | `Undetermined` | series hand-off | [limits](../../adv-math-calc/calculus/limits/limits.md) |
+| `residue`, `contour_integral` | f, pole/contour | complex | `EssentialSingularity` | numeric contour | [residues](../../adv-math-calc/calculus/residues/residues.md) |

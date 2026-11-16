@@ -1345,3 +1345,13 @@ $bench: "hinfinity_norm_n20"(iterations: 100, warmup: 5) {
 
 The full line-by-line ledger (python-control, MATLAB CST/Robust Control/MPC/System ID toolboxes, `scipy.signal` LTI/DLTI, `slycot` routines) is in `/root/projects/Vetra/.dmp/.oth/round2/ledgers/std__math__std-control-library.md.md`. Consciously not provided: Simulink-style graphical block-diagram files (`.slx`; covered by `$flowchart`/`$stmac`), symbolic Laplace manipulation (`sympy.physics.control`: use `$std::transforms` rational types), `python-control` plotting front-ends (`bode_plot` draws; Vetra returns data, plotting is [`std-graphics-library.md`](../graphics-flow/std-graphics-library.md)), and Fortran `slycot` binding mechanics (the algorithms - SLICOT `SB02OD`, `SB10AD`, `AB09AD`, `SB16AD` - are the intended numerical references for the Riccati, `H-inf`, balanced-truncation and `mu` solvers).
 
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `lti_from_laplace`, `stability_schur_jury` | tf | model/verdict | `Improper` | numeric poles | [laplace](../../adv-math-calc/transforms/laplacian/laplace-transforms.md), [difference-equations](../../adv-math-calc/discrete/calculus/difference-equations/difference-equations.md) |

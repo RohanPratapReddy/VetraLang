@@ -1289,3 +1289,14 @@ The x86-64 fences of snippet 14 (`vetra_fma_f64`, `vetra_frexp_f64`, `vetra_ldex
 | R5-SPEC-10 | elliptic, Legendre, Hermite, Laguerre, `expint`, `riemann_zeta` kernels | specified in 9.2; algorithms (Carlson duplication or AGM with an adaptive count, three-term recurrences, Euler-Maclaurin, Hankel/Miller) are described in 18.6 and 19.9 only as corrections |
 
 ---
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `quadrature_rule` (nodes, weights) | family, n | rule | `BadOrder` | adaptive | [integral P07.C14](../../adv-math-calc/calculus/integral/integrals.md) |
+| `sum_numeric`, `extrapolate_limit` | term | value + error | `NoConvergence` | Richardson | [discrete-sums](../../adv-math-calc/discrete/calculus/discrete-sums/discrete-summation.md) |

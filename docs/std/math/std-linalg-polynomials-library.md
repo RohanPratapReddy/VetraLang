@@ -657,3 +657,14 @@ $export: {
 | Rust | `polynomial` crate, `nalgebra::polynomial` (companion roots), `ndarray-polynomial` | `Poly`, `polycompanion` |
 | Mathematica/Maple | `GroebnerBasis`, `Resultant`, `Apart` | `groebner_basis`, `resultant`, `partial_fractions` |
 | Not provided | Symbolic-coefficient polynomial rings, sparse multivariate factorisation, F5 Groebner, real algebraic numbers (CAD) | out of scope |
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `apart`, `together` | rational function | partial fractions | `NonRational` | numeric roots | [partial-fractions](../../adv-math-calc/math/partial-fractions/partial-fractions.md) |
+| `factor`, `expand` | poly expr | expr | `NotFactorable` | numeric roots | [factor-expand](../../adv-math-calc/math/algebra/factor-expand/factor-expand.md) |

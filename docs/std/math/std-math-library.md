@@ -1083,3 +1083,13 @@ The kernels of this section are the building blocks of the special-function kern
 1. **Rounding mode.** The `exp` kernel's `(t + SHIFT) - SHIFT` rounding and every `fma`-compensated form assume `RN`; measured, `erfc` reaches `1.7e5` ulp when the rounding control is `Upward` (numerics 19.10). The 10.2 statement "the rounding mode is round-to-nearest-even" is therefore a **requirement on the caller or on the `$fenv` scope** (save, load `MXCSR = 0x1F80`, call, restore), not a property that survives a directed-rounding scope.
 2. **Accuracy of dependents.** A function that composes a kernel of this section with a correctly rounded operation inherits the contract of 10.2 plus the condition of the composition: `erfc` `<= 3` ulp (`exp` `0.75` + table `<= 1.8` + one rounding), `lgamma` for `x < 0` `<= 4` ulp of `max(1, abs(result))`. The tables of numerics 19.3 and 19.5 are Chebyshev interpolants (near-minimax), not exchange-algorithm fits; their floors (`0.8` to `1.8` of `2^-53`) are rounding floors.
 3. **The `<math.h>` parity table.** Every function of C23 7.12, the C++17 special functions and the `<fenv.h>` surface has a row (Vetra name, tier, special values, policy) in numerics Section 20; `log2`, `atan2`, `pow` remain design targets (MATH-VK-6). The exact operations `fma`, `frexp`, `ldexp`, `fmod`, `remainder`, `nextafter` are specified in numerics 20.4 and were compared bit for bit with glibc (`0` mismatches in 3 000 000 pairs each).
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| pointers only | - | - | - | - | see [catalog index](std-advmath-catalog-index.md) |

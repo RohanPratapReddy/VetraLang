@@ -674,3 +674,14 @@ $bench: "advmath_nuts_100d_gaussian"(iterations: 5, warmup: 1) { }         # rep
 | `scipy.cluster.vq/hierarchy` | `ClusterVQ`, `ClusterHierarchy` | identical linkage-matrix layout (`n-1` rows of `idx1, idx2, dist, count`) |
 | `torch.distributions`, TensorFlow Probability `Bijector` | `TorchDistributionEngine`, `BijectorTransform`, `KlRegistry` | reparameterised sampling through the WUBE tape |
 | `hmmlearn`, `statsmodels` HMM, `copulas`/`copulae` | `HiddenMarkovModel`, `CopulaModel` | 5.1 |
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `binomial`, `stirling`, `partition_count`, `genfunc_coeff` | n,k | bigint | `Overflow` | float log-gamma | [combinatorics](../../adv-math-calc/discrete/math/combinatorics/) , [recurrences-genfuncs](../../adv-math-calc/discrete/math/recurrences-genfuncs/) |
+| `discrete_distribution` | params | pmf/cdf | `BadParam` | sampling | [discrete-probability](../../adv-math-calc/discrete/math/discrete-probability/) |

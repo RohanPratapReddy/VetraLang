@@ -1227,3 +1227,14 @@ $bench: "upols_block_128_ir_240k"(iterations: 100_000, warmup: 1_000) {
 | Rust `dasp`, `biquad`, `rustfft`, `sci-rs` (signal), `fundsp` | biquads, FFT, resampling | `BiquadSection`, `SosCascade`, `$std::transforms`, `resample_poly` |
 | Python `librosa` | `stft`, `mel`, `mfcc` | STFT/mel bands in transforms/ML audio docs; not duplicated here |
 | Not provided | GNU Radio-style runtime graph scheduler, FPGA HDL generation, Simulink-style block diagram simulation | out of scope |
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `dtft_response`, `window_spectrum`, `polyphase_decimate` | filter/window | response | `BadLength` | FFT-sampled | [dtft](../../adv-math-calc/discrete/transformations/dtft/dtft-and-sampling.md) |
+| `stft`, `istft` (COLA check) | signal, window, hop | spectrogram | `ColaViolated` | WOLA | [time-frequency](../../adv-math-calc/discrete/transformations/time-frequency/discrete-time-frequency-transforms.md) |

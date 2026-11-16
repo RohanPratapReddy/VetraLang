@@ -244,3 +244,14 @@ Across `std/math`, `std/ml-dl` and the tree containers, **only** required Vetra-
 ## 6.5 Verification & Cross-Links
 - **Verification**: Run finite-difference gradient tests, IEEE-754 special-value tests (`NaN`, `Inf`, subnormals), cross-ISA ULP goldens, and `.vts`/`.vtm`/`.vgt`-class zero-copy mmap roundtrips in CI; verify that the number of rows in Sections 1-3 equals the computed inventory.
 - **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md) · [`../engines/weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) · [`../std/graphs/std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md)
+
+
+## Addendum: catalog host modules (add-only)
+
+| module | spec | stage |
+| :-: | :--- | :-: |
+| `advmath_discrete_math` | [`std-advmath-discrete-math-library.md`](../std/math/std-advmath-discrete-math-library.md) | PENDING |
+| `advmath_discrete_calculus` | [`std-advmath-discrete-calculus-library.md`](../std/math/std-advmath-discrete-calculus-library.md) | PENDING |
+| `advmath_discrete_transforms` | [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | PENDING |
+
+Discrete tree containers (`discrete/`, 36) have no rows yet: PENDING. Map: [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md).

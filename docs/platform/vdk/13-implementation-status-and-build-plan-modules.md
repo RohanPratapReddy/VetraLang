@@ -362,3 +362,6 @@ Plan 7 Section 8 lists risks (symbol ceiling of the bootstrap path, the size of 
 # 17. Cross-Links
 
 [`1-contents-and-installed-layout.md`](1-contents-and-installed-layout.md) · [`3-compiler-pipeline-and-bytecode-generation.md`](3-compiler-pipeline-and-bytecode-generation.md) · [`8-test-benchmark-and-fuzz-tools.md`](8-test-benchmark-and-fuzz-tools.md) · [`12-bootstrap-and-reproducible-builds.md`](12-bootstrap-and-reproducible-builds.md) · [`15-versioning-compatibility-and-conformance.md`](15-versioning-compatibility-and-conformance.md) · [`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) · [`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) · [`../../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md)
+
+
+- **Addendum (catalog, add-only)**: `docs/std/math` gained 3 catalog host specs (`advmath_discrete_math`, `advmath_discrete_calculus`, `advmath_discrete_transforms`) + index `std-advmath-catalog-index.md`; module build order PENDING; `std/math` is now 20 specs.

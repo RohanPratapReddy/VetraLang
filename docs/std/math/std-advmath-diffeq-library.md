@@ -672,3 +672,14 @@ $fn: "hutchinson_dde"() -> Result[OdeResult, DiffEqError] {
 | Array layout of solution | row-major `y[i][n]` | `std::vector<state>` | `double[][]` | `y.shape = (n, nt)` (column per time) | `Vec<Vec<f64>>` time-major | `y[i_t][component]` (time-major; the transpose of scipy) |
 
 Not provided: `scipy.integrate.ode` (legacy VODE/ZVODE/DOPRI5 class interface, superseded by `OdeSolver` + `OdeStepper`); `scipy.integrate.complex_ode` (complex-valued states are integrated by splitting into real and imaginary parts: the solvers are `float64`-state only in 1.0); Python-callable `jac=` arguments are the typed `JacobianSpec`.
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `ode_classify`, `ode_solve_symbolic` | ode | class/solution | `Unsolvable` | `ode_solve_numeric` | [ode](../../adv-math-calc/calculus/differential-equations/ode/ode.md) |
+| `pde_classify`, `pde_solve_separable` | pde, bc | solution | `NotSeparable` | finite difference | [pde](../../adv-math-calc/calculus/differential-equations/pde/pde.md) |

@@ -881,3 +881,15 @@ $export: {
     PreconditionerFactory, AmgOptions, AmgHierarchy
 };
 ```
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `eigen_catalog_lookup` | structured matrix | spectrum | `NotStructured` | numeric eigensolver | [eigen](../../adv-math-calc/math/linear-algebra/eigen/eigen.md) |
+| `matrix_identity` | expr | simplified | `ShapeError` | none | [matrix](../../adv-math-calc/math/linear-algebra/matrix/matrix.md) |
+| `smith_normal_form`, `gf_solve` | int/GF matrix | form | `NotRing` | none | [discrete-linear-algebra](../../adv-math-calc/discrete/math/discrete-linear-algebra/) |

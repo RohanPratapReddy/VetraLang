@@ -992,3 +992,16 @@ $bench: "chebyshev_fit_adaptive_runge"(iterations: 50, warmup: 5) {
 - Package parent and sibling members: [`std-advanced-math-library.md`](std-advanced-math-library.md) (`SolverReport`, `SolverTolerance`, `ConvergenceStatus`), [`std-advmath-calculus-limits-library.md`](std-advmath-calculus-limits-library.md) (limits, Romberg/Richardson integration), [`std-advmath-roots-optimize-library.md`](std-advmath-roots-optimize-library.md) (root finding used by `roots`), [`std-advmath-combinatorics-prob-library.md`](std-advmath-combinatorics-prob-library.md) (distributions built on `gammainc`/`betainc`), [`std-advmath-diffeq-library.md`](std-advmath-diffeq-library.md) (Taylor-series ODE integrators reuse `TaylorJet`).
 - Base math: [`std-math-library.md`](std-math-library.md) (`sin`, `exp`, `ln2_v`), [`std-numerics-library.md`](std-numerics-library.md) (C++17 special functions, `<numbers>` constants), [`std-linalg-polynomials-library.md`](std-linalg-polynomials-library.md) (`Polynomial[T]`, colleague matrices), [`std-linalg-decompositions-solvers-library.md`](std-linalg-decompositions-solvers-library.md) (SVD for AAA, Cholesky for RBF/GP), [`std-transforms-library.md`](std-transforms-library.md) (DCT for Chebyshev coefficients).
 - Conventions: [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8 (bands), [`state-machines.md`](../../conventions/state-machines.md) (`$stmac`), [`containers-vector,matrix,tensor-and-polynomials.md`](../../conventions/containers-vector,matrix,tensor-and-polynomials.md).
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `series_expand`, `series_sum`, `test_series_convergence` | expr/term | series/verdict | `Divergent` | Pade/acceleration | [series](../../adv-math-calc/math/series/series.md) |
+| `sequence_closed_form`, `sequence_limit` | recurrence | form | `NoClosedForm` | numeric iterate | [sequences](../../adv-math-calc/math/sequences/sequences.md) |
+| `approximate_function` (Pade, Chebyshev, minimax) | f, interval, degree | approximant + error bound | `NoConvergence` | AAA | [functional-approx](../../adv-math-calc/math/functional-approx/functional-approx.md) |
+| `laurent_series` | f, point | series + residue | `NotMeromorphic` | numeric | [residues](../../adv-math-calc/calculus/residues/residues.md) |

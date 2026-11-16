@@ -1025,3 +1025,13 @@ $bench: "bfs_direction_optimizing_rmat26"(iterations: 5, warmup: 1) { black_box(
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `GraphAlgoError` -> `@error_band("E8130..E8159")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 > **PENDING CONVENTION (R2-E1-03)**: `*_async` twin naming plus the trailing `AlgoCtx` parameter follow the execution-model pattern of the other std libraries (e.g. `std-science-thermodynamics-library.md`); `AlgoCtx` itself is a library struct proposed here. `$par_for` usage follows `conditional,control-and-loops.md` Section 10.3. Logged in `gaps/E1.md`.
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `matroid_greedy`, `flow_min_cost`, `graph_spectrum` | graph | result | `Infeasible` | heuristic | [graph-theory](../../adv-math-calc/discrete/math/graph-theory/), [discrete-optimization](../../adv-math-calc/discrete/math/discrete-optimization/) |

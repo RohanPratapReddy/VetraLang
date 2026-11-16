@@ -780,3 +780,14 @@ $bench: "orient2d_filtered"(iterations: 100_000_000, warmup: 1_000_000) {
 | Python SymPy `vector`, `sympy.diffgeom` | curvilinear operators, differential forms | Section 2.1, 3 (symbolic form algebra not provided; numeric DEC) |
 | Java Apache Commons Math `geometry`, JTS `DistanceOp` | Euclidean/spherical geometry | Section 1.3 |
 | Not provided | mesh generation (TetGen/gmsh class), 3D polyhedral booleans (CGAL Nef), alpha-shapes, persistent homology | out of scope |
+
+---
+
+# CATALOG METHODS (`adv-math-calc`, add-only)
+
+- **NOTE**: backends for the catalogs below; rules via `$std::tree::*` (index: [`std-advmath-catalog-index.md`](std-advmath-catalog-index.md)). `COMPUTE`; errors `MathError` (tree slots `E12600`..`E12979` PENDING).
+
+| method | inputs | outputs | errors | fallback | catalog |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `curl`, `divergence` | field, coords | field | `DimMismatch` | numeric stencil | [curl](../../adv-math-calc/calculus/vector-calc/curl/curl.md), [divergence](../../adv-math-calc/calculus/vector-calc/divergence/divergence.md) |
+| `polytope_info`, `matroid_rank` | structure | invariants | `Degenerate` | none | [discrete-geometry](../../adv-math-calc/discrete/math/discrete-geometry/discrete-geometry-matroids.md) |
