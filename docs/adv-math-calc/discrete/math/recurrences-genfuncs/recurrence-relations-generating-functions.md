@@ -739,6 +739,437 @@ Hayman Admissible Functions: An entire function f with positive coefficients is 
 Meinardus-Type Partition Asymptotics: For GFs prod (1-q**n)**(-a_n) with Dirichlet series D(s) = sum a_n/n**s having a simple pole at s = alpha, the coefficients grow like exp(c*n**(alpha/(alpha+1)))*power factors (Meinardus 1954); p(n) is the case a_n = 1, alpha = 1
 Tauberian Route for Divergent Series Coefficients: If the GF behaves like (1-x)**(-alpha)*L(1/(1-x)) as x -> 1- with monotone coefficients then sum_(k<=n) a_k ~ n**alpha*L(n)/Gamma(alpha+1) (Hardy-Littlewood-Karamata); monotonicity or one-sided bounds are needed to pass from sums to individual coefficients
 
+==================== GENERATING FUNCTION TABLES OF NAMED SEQUENCES: SECOND SERIES ====================
+
+Further linear-recurrent, figurate and Fibonacci-derived generating functions:
+
+| Sequence a_n | Generating function and first terms (OGF unless marked EGF; each row verified by exact Fraction series expansion against the direct definition) |
+|---|---|
+| **Lucas-type, Pell-type and Fibonacci-derived sequences** | |
+| Pell-Lucas numbers Q_n = 2,2,6,14,34 | (2-2*x)/(1-2*x-x**2); terms 2, 2, 6, 14, 34, 82, 198, 478, 1154, 2786 |
+| Jacobsthal-Lucas numbers j_n = 2**n + (-1)**n | (2-x)/(1-x-2*x**2); terms 2, 1, 5, 7, 17, 31, 65, 127, 257, 511 |
+| Narayana's cows sequence a_n = a_(n-1) + a_(n-3) | 1/(1-x-x**3); terms 1, 1, 1, 2, 3, 4, 6, 9, 13, 19 |
+| Tribonacci with initial values 1,1,2 | 1/(1-x-x**2-x**3); terms 1, 1, 2, 4, 7, 13, 24, 44, 81, 149 |
+| Tetranacci (0,0,0,1) | x**3/(1-x-x**2-x**3-x**4); terms 0, 0, 0, 1, 1, 2, 4, 8, 15, 29 |
+| Even-index Fibonacci F_(2n) | x/(1-3*x+x**2); terms 0, 1, 3, 8, 21, 55, 144, 377, 987, 2584 |
+| Odd-index Fibonacci F_(2n+1) | (1-x)/(1-3*x+x**2); terms 1, 2, 5, 13, 34, 89, 233, 610, 1597, 4181 |
+| Fibonacci F_(3n) | 2*x/(1-4*x-x**2); terms 0, 2, 8, 34, 144, 610, 2584, 10946, 46368, 196418 |
+| Fibonacci F_(4n) | 3*x/(1-7*x+x**2); terms 0, 3, 21, 144, 987, 6765, 46368, 317811, 2178309, 14930352 |
+| Fibonacci squares F_n**2 | x*(1-x)/((1+x)*(1-3*x+x**2)); terms 0, 1, 1, 4, 9, 25, 64, 169, 441, 1156 |
+| Fibonacci products F_n*F_(n+1) | x/((1+x)*(1-3*x+x**2)); terms 0, 1, 2, 6, 15, 40, 104, 273, 714, 1870 |
+| Fibonacci partial sums sum_(k<=n) F_k = F_(n+2) - 1 | x/((1-x)*(1-x-x**2)); terms 0, 1, 2, 4, 7, 12, 20, 33, 54, 88 |
+| Lucas squares L_n**2 | (4-7*x-x**2)/((1+x)*(1-3*x+x**2)); terms 4, 1, 9, 16, 49, 121, 324, 841, 2209, 5776 |
+| Weighted Fibonacci n*F_n | x*(1+x**2)/(1-x-x**2)**2; terms 0, 1, 2, 6, 12, 25, 48, 91, 168, 306 |
+| Fibonacci with alternating sign (-1)**n*F_n | -x/(1+x-x**2); terms 0, -1, 1, -2, 3, -5, 8, -13, 21, -34 |
+| Fibonacci F_(n+1) shifted-Pell mix a_n = 3*a_(n-1) + a_(n-2) | (1)/(1-3*x-x**2) with a_0 = 1,a_1 = 3; terms 1, 3, 10, 33, 109, 360, 1189, 3927, 12970, 42837 |
+| **Figurate numbers** | |
+| Pronic numbers n(n+1) | 2*x/(1-x)**3; terms 0, 2, 6, 12, 20, 30, 42, 56, 72, 90 |
+| Hexagonal numbers n(2n-1) | x*(1+3*x)/(1-x)**3; terms 0, 1, 6, 15, 28, 45, 66, 91, 120, 153 |
+| Square pyramidal numbers n(n+1)(2n+1)/6 | x*(1+x)/(1-x)**4; terms 0, 1, 5, 14, 30, 55, 91, 140, 204, 285 |
+| Octahedral numbers n(2n**2+1)/3 | x*(1+x)**2/(1-x)**4; terms 0, 1, 6, 19, 44, 85, 146, 231, 344, 489 |
+| Centered square numbers 2n(n+1)+1 | (1+x)**2/(1-x)**3; terms 1, 5, 13, 25, 41, 61, 85, 113, 145, 181 |
+| Centered hexagonal numbers 3n(n+1)+1 | (1+4*x+x**2)/(1-x)**3; terms 1, 7, 19, 37, 61, 91, 127, 169, 217, 271 |
+| Star numbers 6n(n-1)+1 for n >= 1 (a_0 = 0) | x*(1+10*x+x**2)/(1-x)**3; terms 0, 1, 13, 37, 73, 121, 181, 253, 337, 433 |
+| Pentatope numbers C(n+3,4) | x/(1-x)**5; terms 0, 1, 5, 15, 35, 70, 126, 210, 330, 495 |
+| Sums of consecutive cubes (sum k**3) | x*(1+4*x+x**2)/(1-x)**5; terms 0, 1, 9, 36, 100, 225, 441, 784, 1296, 2025 |
+| Squares times 2**n: n**2*2**n | 2*x*(1+2*x)/(1-2*x)**3; terms 0, 2, 16, 72, 256, 800, 2304, 6272, 16384, 41472 |
+| Binomial-weighted sequence n*C(n,2)... n*3**n | 3*x/(1-3*x)**2; terms 0, 3, 18, 81, 324, 1215, 4374, 15309, 52488, 177147 |
+| Alternating-sign geometric (-2)**n | 1/(1+2*x); terms 1, -2, 4, -8, 16, -32, 64, -128, 256, -512 |
+| Odd squares (2n+1)**2 | (1+6*x+x**2)/(1-x)**3; terms 1, 9, 25, 49, 81, 121, 169, 225, 289, 361 |
+| Floor of n/2 | x**2/((1-x)*(1-x**2)); terms 0, 0, 1, 1, 2, 2, 3, 3, 4, 4 |
+| Floor of n/3 (also ceil((n-2)/3)) | x**3/((1-x)*(1-x**3)); terms 0, 0, 0, 1, 1, 1, 2, 2, 2, 3 |
+| Characteristic of multiples of 3 plus linear term n mod 3 | (x+2*x**2)/(1-x**3); terms 0, 1, 2, 0, 1, 2, 0, 1, 2, 0 |
+| Parity sequence n mod 2 | x/(1-x**2); terms 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 |
+| **Catalan-type families not in the preceding table** | |
+| Riordan numbers (Motzkin paths without level steps at height 0) | (1+x-sqrt(1-2*x-3*x**2))/(2*x*(1+x)); satisfies M_n = R_n + R_(n+1) (checked n < 13); terms 1, 0, 1, 1, 3, 6, 15, 36, 91, 232 |
+| Little Schroeder (super-Catalan) numbers s_n = S_n/2 (n >= 1) | (1+x-sqrt(1-6*x+x**2))/(4*x); recurrence (n+1)*S_n = 3*(2*n-1)*S_(n-1) - (n-2)*S_(n-2) checked n < 14; terms 1, 1, 3, 11, 45, 197, 903, 4279, 20793, 103049 |
+| Partial sums of Catalan numbers sum_(k<=n) C_k | C(x)/(1-x); terms 1, 2, 4, 9, 23, 65, 197, 626, 2056, 6918 |
+| Ballot (Catalan triangle) numbers B(n,k) = (n-k+1)/(n+1)*C(n+k,k) | column GF x**k*C(x)**(k+1)... row n >= k: sum over k of row n equals C_(n+1); row 4 = 1, 4, 9, 14, 14 (checked) |
+| **Partition families beyond the preceding table** | |
+| Overpartitions (first occurrence of each part size may be overlined) | prod_(k>=1) (1+x**k)/(1-x**k); terms 1, 2, 4, 8, 14, 24, 40, 64, 100, 154 |
+| Bipartitions (2-coloured partitions) | prod_(k>=1) 1/(1-x**k)**2; terms 1, 2, 5, 10, 20, 36, 65, 110, 185, 300 |
+| Tripartitions (3-coloured partitions) | prod_(k>=1) 1/(1-x**k)**3; terms 1, 3, 9, 22, 51, 108, 221, 429, 810, 1479 |
+| Partitions into primes | prod_(p prime) 1/(1-x**p); terms 1, 0, 1, 1, 1, 2, 2, 3, 3, 4 |
+| Partitions into squares | prod_(k>=1) 1/(1-x**(k**2)); terms 1, 1, 1, 1, 2, 2, 2, 2, 3, 4 |
+| Partitions into powers of 2 (binary partitions) | prod_(j>=0) 1/(1-x**(2**j)); terms 1, 1, 2, 2, 4, 4, 6, 6, 10, 10 |
+| Partitions with all parts at most 4 | 1/((1-x)*(1-x**2)*(1-x**3)*(1-x**4)); terms 1, 1, 2, 3, 5, 6, 9, 11, 15, 18 |
+| Partitions with parts congruent to 1 or 4 mod 5 (Rogers-Ramanujan) | prod_(k>=0) 1/((1-x**(5*k+1))*(1-x**(5*k+4))); terms 1, 1, 1, 1, 2, 2, 3, 3, 4, 5 |
+| Partitions with parts congruent to 2 or 3 mod 5 | prod_(k>=0) 1/((1-x**(5*k+2))*(1-x**(5*k+3))); terms 1, 0, 1, 1, 1, 1, 2, 2, 3, 3 |
+| Partitions into distinct odd parts | prod_(k>=1) (1+x**(2*k-1)); terms 1, 1, 0, 1, 1, 1, 1, 1, 2, 2 |
+| Partitions into parts not divisible by 3 (equals 2-regular-free count: each part at most twice) | prod_(k>=1) (1-x**(3*k))/(1-x**k); terms 1, 1, 2, 2, 4, 5, 7, 9, 13, 16 |
+| Euler pentagonal product (series with signs) | prod_(k>=1) (1-x**k) = sum_(m in Z) (-1)**m*x**(m*(3*m-1)/2); terms 1, -1, -1, 0, 0, 1, 0, 1, 0, 0 |
+| Partitions into distinct parts, each part at most 5 | prod_(k=1..5) (1+x**k); terms 1, 1, 1, 2, 2, 3, 3, 3, 3, 3 |
+| Partitions of n with at most 2 parts (floor(n/2)+1) | 1/((1-x)*(1-x**2)); terms 1, 1, 2, 2, 3, 3, 4, 4, 5, 5 |
+| Compositions of n into parts at least 2 (Fibonacci F_(n-1)) | (1-x)/(1-x-x**2); terms 1, 0, 1, 1, 2, 3, 5, 8, 13, 21 |
+| Compositions of n into odd parts (F_n) | (x/(1-x**2))/(1-x/(1-x**2)) = x/(1-x-x**2); terms 0, 1, 1, 2, 3, 5, 8, 13, 21, 34 |
+| Compositions of n into parts of size at most 3 (tribonacci) | 1/(1-x-x**2-x**3); terms 1, 1, 2, 4, 7, 13, 24, 44, 81, 149 |
+| Compositions of n into parts from {1,3} | 1/(1-x-x**3); terms 1, 1, 1, 2, 3, 4, 6, 9, 13, 19 |
+| Compositions of n with no part equal to 1 and parts at most 3 | 1/(1-x**2-x**3); terms 1, 0, 1, 1, 1, 2, 2, 3, 4, 5 |
+| **Exponential generating functions of restricted permutations and set partitions** | |
+| Set partitions with all blocks of size at most 3 | EGF exp(x+x**2/2+x**3/6); terms 1, 1, 2, 5, 14, 46, 166, 652, 2780, 12644 |
+| Set partitions with all blocks of size exactly 3 | EGF exp(x**3/6); terms 1, 0, 0, 1, 0, 0, 10, 0, 0, 280 |
+| Set partitions with all blocks of size 1 or 3 | EGF exp(x+x**3/6); terms 1, 1, 1, 2, 5, 11, 31, 106, 337, 1205 |
+| Set partitions with all blocks of odd size | EGF exp(sinh(x)); terms 1, 1, 1, 2, 5, 12, 37, 128, 457, 1872 |
+| Set partitions with all blocks of even size | EGF exp(cosh(x)-1); terms 1, 0, 1, 0, 4, 0, 31, 0, 379, 0 |
+| Set partitions with blocks of size 2 or more and at most 4 | EGF exp(x**2/2+x**3/6+x**4/24); terms 1, 0, 1, 1, 4, 10, 40, 140, 630, 2800 |
+| Permutations with all cycles of length at most 3 | EGF exp(x+x**2/2+x**3/3); terms 1, 1, 2, 6, 18, 66, 276, 1212, 5916, 31068 |
+| Permutations with all cycle lengths dividing 4 (sigma**4 = id) | EGF exp(x+x**2/2+x**4/4); terms 1, 1, 2, 4, 16, 56, 256, 1072, 6224, 33616 |
+| Permutations with all cycle lengths dividing 6 (sigma**6 = id) | EGF exp(x+x**2/2+x**3/3+x**6/6); terms 1, 1, 2, 6, 18, 66, 396, 2052, 12636, 91548 |
+| Permutations without 2-cycles | EGF exp(-x**2/2)/(1-x); terms 1, 1, 1, 3, 15, 75, 435, 3045, 24465, 220185 |
+| Permutations without fixed points and without 2-cycles | EGF exp(-x-x**2/2)/(1-x); terms 1, 0, 0, 2, 6, 24, 160, 1140, 8988, 80864 |
+| Permutations with all cycles of length at least 3 and at most 4 | EGF exp(x**3/3+x**4/4); terms 1, 0, 0, 2, 6, 0, 40, 420, 1260, 2240 |
+
+==================== WORKED SEQUENCE TRANSFORMS, LAMBERT AND DIRICHLET SERIES, BIVARIATE GENERATING FUNCTIONS AND RIORDAN ARRAY MATRICES ====================
+
+Worked sequence transforms with computed outputs:
+
+| Transform and input | Output sequence and generating-function statement (each output recomputed from the definition; binomial rows also checked against the GF rule) |
+|---|---|
+| **Binomial transform b_n = sum_k C(n,k)*a_k** | |
+| a_n = 1 | binomial transform b_n = 2**n; terms 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 |
+| a_n = n | binomial transform b_n = n*2**(n-1); terms 0, 1, 4, 12, 32, 80, 192, 448, 1024, 2304 |
+| a_n = 2**n | binomial transform b_n = 3**n; terms 1, 3, 9, 27, 81, 243, 729, 2187, 6561, 19683 |
+| a_n = (-1)**n | binomial transform b_n = 0**n (1,0,0,...); terms 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 |
+| a_n = F_n (Fibonacci) | binomial transform b_n = F_(2n); terms 0, 1, 3, 8, 21, 55, 144, 377, 987, 2584 |
+| a_n = L_n (Lucas) | binomial transform b_n = L_(2n); terms 2, 3, 7, 18, 47, 123, 322, 843, 2207, 5778 |
+| a_n = Catalan C_n | binomial transform b_n = 1, 2, 5, 15, 51, 188 (A007317); GF C(x/(1-x))/(1-x); terms 1, 2, 5, 15, 51, 188, 731, 2950, 12235, 51822 |
+| a_n = C(2n,n) | binomial transform binomial transform has GF 1/sqrt((1-x)*(1-5*x)) = 1/sqrt(1-6*x+5*x**2); terms 1, 3, 11, 45, 195, 873, 3989, 18483, 86515, 408105 |
+| **Inverse binomial transform a_n = sum_k (-1)**(n-k)*C(n,k)*b_k** | |
+| b_n = n**2 | a_n = 0, 1, 2, 0, 0, ... (finite differences of n**2 vanish beyond order 2); terms 0, 1, 2, 0, 0, 0, 0, 0, 0, 0 |
+| b_n = Bell numbers | a_n = Bell numbers shifted: 1,0,1,1,4,11,41,162,715,3425 (A000296, set partitions without singletons); terms 1, 0, 1, 1, 4, 11, 41, 162, 715, 3425 |
+| b_n = 3**n | a_n = 2**n; terms 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 |
+| b_n = Fubini numbers | a_n = 1, 0, 2, 6, 38, 270, 2342, 23646, 272918, 3543630 (computed); terms 1, 0, 2, 6, 38, 270, 2342, 23646, 272918, 3543630 |
+| **Euler transform, INVERT and Stirling transforms** | |
+| Euler transform of a_k = 1 (all k >= 1) | Euler transform = partition numbers p(n); terms 1, 1, 2, 3, 5, 7, 11, 15, 22, 30 |
+| Euler transform of a_k = 1 for k odd, 0 for k even | partitions into odd parts (distinct parts count); terms 1, 1, 1, 2, 2, 3, 4, 5, 6, 8 |
+| Euler transform of a_k = k | plane partitions of n (MacMahon); terms 1, 1, 3, 6, 13, 24, 48, 86, 160, 282 |
+| Euler transform of a_k = 2 | 2-coloured partitions; terms 1, 2, 5, 10, 20, 36, 65, 110, 185, 300 |
+| Euler transform of a_k = rooted trees A000081 (1,1,2,4,9,20,48,115,286,719,1842,4766,12486 shifted) | Euler transform = 1,1,2,4,9,20,48,115,... shifted by one: unlabelled rooted forests count; identity b_(n+1) = a_(n+1) at n >= 1 checked; terms 1, 1, 2, 4, 9, 20, 48, 115, 286, 719 |
+| INVERT transform 1/(1-A(x)) of a_n = 1 (n >= 1) | sequence of compositions weighted by parts; terms 1, 1, 2, 4, 8, 16, 32, 64, 128, 256 |
+| INVERT transform 1/(1-A(x)) of a_n = n | sequence of compositions weighted by parts; terms 1, 1, 3, 8, 21, 55, 144, 377, 987, 2584 |
+| INVERT transform 1/(1-A(x)) of a_n = F_n | sequence of compositions weighted by parts; terms 1, 1, 2, 5, 12, 29, 70, 169, 408, 985 |
+| INVERT transform 1/(1-A(x)) of a_n = 2**(n-1) (n >= 1) | sequence of compositions weighted by parts; terms 1, 1, 3, 9, 27, 81, 243, 729, 2187, 6561 |
+| INVERT transform 1/(1-A(x)) of a_n = C_(n-1) (Catalan, n >= 1) | sequence of compositions weighted by parts; terms 1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862 |
+| Stirling transform b_n = sum_k S(n,k)*a_k of a_k = 1 | Bell numbers: EGF exp(e**x-1); terms 1, 1, 2, 5, 15, 52, 203, 877, 4140, 21147 |
+| Stirling transform of a_k = k | b_n = sum_k k*S(n,k); terms 0, 1, 3, 10, 37, 151, 674, 3263, 17007, 94828 (A005493 type: B_(n+1) - B_n, checked) |
+| Stirling transform of a_k = 2**k | Touchard polynomial T_n(2); EGF exp(2*(e**x-1)); terms 1, 2, 6, 22, 94, 454, 2430, 14214, 89918, 610182 |
+| Inverse Stirling transform with unsigned Stirling numbers of the first kind sign (-1)**(n-k)*c(n,k) | inverts b_n = sum_k S(n,k)*a_k; applied to the Bell numbers returns 1,1,1,... (checked n < 14) |
+| Boustrophedon transform of 1,0,0,0,... | Euler zigzag numbers, EGF sec(x)+tan(x); terms 1, 1, 1, 2, 5, 16, 61, 272, 1385, 7936 |
+| Boustrophedon transform of the all-ones sequence | EGF (sec(x)+tan(x))*e**x; terms 1, 2, 4, 9, 24, 77, 294, 1309, 6664, 38177 |
+| Boustrophedon transform of a_n = n | terms 0, 1, 4, 12, 36, 120, 462, 2058, 10472, 59976 (computed from the definition) |
+| **Hadamard products and Lambert series** | |
+| Hadamard product of 1/(1-x) and 1/(1-2*x) | 1/(1-2*x) (a_n*b_n = 2**n); Hadamard product with a geometric series 1/(1-c*x) rescales: A(x) -> A(c*x) |
+| Hadamard product of Fibonacci and 2**n | F_n*2**n has GF 2*x/(1-2*x-4*x**2); terms 0, 2, 4, 16, 48, 160, 512, 1664, 5376, 17408 |
+| Hadamard square of the Fibonacci GF | F_n**2 has GF x*(1-x)/((1+x)*(1-3*x+x**2)); terms 0, 1, 1, 4, 9, 25, 64, 169, 441, 1156 |
+| Hadamard product of x**2/(1-x)**3 with itself | C(n,2)**2 computed terms 0, 0, 1, 9, 36, 100, 225, 441, 784, 1296 (rational GF with denominator (1-x)**5) |
+| Lambert series sum_(k>=1) x**k/(1-x**k) | = sum_(n>=1) d(n)*x**n (divisor-count d); terms 0, 1, 2, 2, 3, 2, 4, 2, 4, 3 |
+| Lambert series sum_(k>=1) k*x**k/(1-x**k) | = sum sigma(n)*x**n; terms 0, 1, 3, 4, 7, 6, 12, 8, 15, 13 |
+| Lambert series sum_(k>=1) phi(k)*x**k/(1-x**k) | = x/(1-x)**2 (sum_(d\|n) phi(d) = n; Gauss), terms 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 |
+| Lambert series sum_(k>=1) mu(k)*x**k/(1-x**k) | = x (sum_(d\|n) mu(d) = [n = 1]) |
+| Lambert series sum_(k>=1) (-1)**(k-1)*x**k/(1-x**k) | coefficient = number of odd divisors minus number of even divisors of n; terms 0, 1, 0, 2, -1, 2, 0, 2, -2, 3 |
+| Lambert series for sum_(k>=1) x**k/(1+x**k) | has coefficient = number of divisors d of n with n/d odd; terms 0, 1, 1, 2, 1, 2, 2, 2, 1, 3 |
+| Jacobi sum of two squares via Lambert series | theta3(x)**2 = 1 + 4*sum_(k>=0) (-1)**k*x**(2*k+1)/(1-x**(2*k+1)); r_2(n) terms 1, 4, 4, 0, 4, 8, 0, 0, 4, 4 (checked by direct count of lattice points) |
+| Lambert-type four-square generating function | theta3(x)**4 with Jacobi's formula r_4(n) = 8*sum_(d\|n, 4 not\|d) d; checked n = 1..7: 8, 24, 32, 24, 48, 96, 64 |
+| **Dirichlet series and Dirichlet convolution of sequences** | |
+| Dirichlet generating function of 1 | zeta(s) = sum_(n>=1) n**(-s) for Re(s) > 1; Dirichlet convolution (f*g)(n) = sum_(d\|n) f(d)*g(n/d) corresponds to the product of series |
+| Dirichlet series of the divisor function | sum d(n)*n**(-s) = zeta(s)**2 (d = 1*1); sigma: zeta(s)*zeta(s-1); phi: zeta(s-1)/zeta(s); mu: 1/zeta(s); Jordan J_k: zeta(s-k)/zeta(s) |
+| Dirichlet convolution identities | 1*1 = d, 1*id = sigma, mu*id = phi, mu*1 = epsilon (epsilon(n) = [n = 1]), phi*1 = id (checked n < 60) |
+| Dirichlet series of Liouville and square indicator | sum lambda(n)*n**(-s) = zeta(2*s)/zeta(s); sum [n square]*n**(-s) = zeta(2*s); sum abs(mu(n))*n**(-s) = zeta(s)/zeta(2*s) |
+| Euler product for a multiplicative function | sum f(n)*n**(-s) = prod_p sum_(k>=0) f(p**k)*p**(-k*s) when f is multiplicative and the series converges absolutely; e.g. zeta(s) = prod_p 1/(1-p**(-s)) |
+| Perron inversion formula for Dirichlet series sums | sum_(n<=x) a_n = (1/(2*pi*i))*integral_(c-i*T..c+i*T) A(s)*x**s/s ds + error, c > abscissa of absolute convergence; the discrete summation counterpart of Mellin inversion |
+| Abscissa of convergence | sigma_c = limsup log\|a_1+...+a_n\|/log n for divergent partial sums (sigma_c <= sigma_a <= sigma_c + 1); for a_n = (-1)**(n-1) (the eta function) sigma_c = 0 and sigma_a = 1 |
+| **Poisson, exponential and bivariate generating functions** | |
+| Poisson generating function of a sequence | P(z) = e**(-z)*sum_n a_n*z**n/n! = e**(-z)*EGF(z); a_n = n! [z**n] e**z*P(z) is the Poisson transform inverse; Poissonization of a fixed-n quantity |
+| Poisson generating function of the all-ones sequence | P(z) = 1 (the Poisson mean of a constant); of a_n = n: z; of a_n = n**2: z + z**2; of a_n = n*(n-1)*...*(n-k+1): z**k (factorial moments) |
+| Dobinski formula via Poisson transform | Bell numbers B_n = E[X**n] for X Poisson(1): B_n = e**(-1)*sum_(k>=0) k**n/k! (checked numerically for n <= 8 with 60 terms) |
+| Pascal triangle bivariate GF | sum_(n,k) C(n,k)*x**n*y**k = 1/(1-x*(1+y)); row sums 2**n, alternating row sums 0**n; column k GF x**k/(1-x)**(k+1) |
+| Stirling numbers of the second kind bivariate EGF | sum S(n,k)*y**k*x**n/n! = exp(y*(e**x-1)); ordinary row form sum_n S(n,k)*x**n = x**k/((1-x)*(1-2*x)*...*(1-k*x)) |
+| Unsigned Stirling numbers of the first kind bivariate EGF | sum c(n,k)*y**k*x**n/n! = (1-x)**(-y); row polynomial y*(y+1)*...*(y+n-1) |
+| Eulerian numbers bivariate EGF | sum_n A_n(y)*x**n/n! = (y-1)/(y - e**((y-1)*x)) with A_n(y) = sum_k A(n,k)*y**k, n >= 1 (A_n(1) = n!); row 4 = 1, 11, 11, 1 (checked) |
+| Narayana numbers bivariate GF | N(x,y) = sum_(n>=1,k) (1/n)*C(n,k)*C(n,k-1)*x**n*y**k satisfies N = x*(1+N)*(y+N) (so row sums are Catalan); row 4 = 1, 6, 6, 1 (checked) |
+| Delannoy numbers bivariate GF | sum D(m,n)*x**m*y**n = 1/(1-x-y-x*y), D(m,n) = D(m-1,n)+D(m,n-1)+D(m-1,n-1); diagonal D(n,n) = 1, 3, 13, 63, 321 |
+| Multivariate GF of words by letter counts | sum over words w in {a1..ak}* of x1**(#a1)*...*xk**(#ak) = 1/(1-x1-...-xk); set all x_i = x for the length GF 1/(1-k*x) |
+| Lattice path GF with catalytic variable | paths with steps +1, -1 staying nonnegative by length and height: F(x,u) = 1 + x*u*F + x*(F - F(x,0))/u; kernel method u -> root of u = x*(1+u**2) gives F(x,0) = Catalan GF in x**2 |
+| **Riordan arrays with example matrices (column k has GF g(x)*f(x)**k)** | |
+| Pascal array (1/(1-x), x/(1-x)) | rows 0..5: 1; 1, 1; 1, 2, 1; 1, 3, 3, 1; 1, 4, 6, 4, 1; 1, 5, 10, 10, 5, 1; rows are binomial coefficients C(n,k); row sums 2**n |
+| Row sums of Pascal array | GF g(x)/(1-f(x)) = 1, 2, 4, 8, 16, 32 (checked) |
+| Inverse Pascal array (1/(1+x), x/(1+x)) | rows 0..5: 1; -1, 1; 1, -2, 1; -1, 3, -3, 1; 1, -4, 6, -4, 1; -1, 5, -10, 10, -5, 1; entries (-1)**(n-k)*C(n,k); inverse of the Pascal array |
+| Row sums of Inverse Pascal array | GF g(x)/(1-f(x)) = 1, 0, 0, 0, 0, 0 (checked) |
+| Catalan Bell array (C(x), x*C(x)) | rows 0..5: 1; 1, 1; 2, 2, 1; 5, 5, 3, 1; 14, 14, 9, 4, 1; 42, 42, 28, 14, 5, 1; ballot-type numbers; first column is the Catalan numbers |
+| Row sums of Catalan Bell array | GF g(x)/(1-f(x)) = 1, 2, 5, 14, 42, 132 (checked) |
+| Fibonacci-type array (1/(1-x), x/(1-x**2)) | rows 0..5: 1; 1, 1; 1, 1, 1; 1, 2, 1, 1; 1, 2, 3, 1, 1; 1, 3, 3, 4, 1, 1; entry C((n+k)/2,k) for n+k even; row sums are Fibonacci-type |
+| Row sums of Fibonacci-type array | GF g(x)/(1-f(x)) = 1, 2, 3, 5, 8, 13 (checked) |
+| Delannoy-type array (1/(1-x), x*(1+x)/(1-x)) | rows 0..5: 1; 1, 1; 1, 3, 1; 1, 5, 5, 1; 1, 7, 13, 7, 1; 1, 9, 25, 25, 9, 1; row sums 1, 2, 5, 12, 29, 70 (Pell numbers P_(n+1)) |
+| Row sums of Delannoy-type array | GF g(x)/(1-f(x)) = 1, 2, 5, 12, 29, 70 (checked) |
+| Lah-type ordinary array (1/(1-x), x/(1-x)**2) | rows 0..5: 1; 1, 1; 1, 3, 1; 1, 6, 5, 1; 1, 10, 15, 7, 1; 1, 15, 35, 28, 9, 1; entries C(n+k,2*k); row sums are Fibonacci numbers F_(2n+2) |
+| Row sums of Lah-type ordinary array | GF g(x)/(1-f(x)) = 1, 2, 5, 13, 34, 89 (checked) |
+
+==================== SYMBOLIC METHOD COUNTED CLASSES, NECKLACES, TREES AND WORD ENUMERATION ====================
+
+Symbolic method: further constructions and counted classes with brute-force or exact checks:
+
+| Specification | Generating function, counting formula and first counts (each recomputed from the specification by exact series arithmetic or brute force) |
+|---|---|
+| **Unlabelled MSET, PSET and CYC on the atom class Z (one object per size)** | |
+| MSET(Z) | prod 1/(1-x**k); integer partitions: terms 1, 1, 2, 3, 5, 7, 11, 15, 22, 30 |
+| PSET(Z) | prod (1+x**k); partitions into distinct parts: terms 1, 1, 1, 2, 2, 3, 4, 5, 6, 8 |
+| MSET_(>=1)(Z) | prod 1/(1-x**k) - 1: non-empty multisets, equals p(n) for n >= 1 |
+| MSET(Z) x MSET(Z) | prod 1/(1-x**k)**2; pairs of partitions (bipartitions) 1, 2, 5, 10, 20, 36, 65, 110, 185, 300 |
+| CYC_(= n)(Z-coloured with k colours) (necklaces) | N_k(n) = (1/n)*sum_(d\|n) phi(d)*k**(n/d); k = 2: 2, 3, 4, 6, 8, 14, 20, 36, 60, 108; k = 3: 3, 6, 11, 24, 51, 130, 315, 834, 2195, 5934 (verified against brute-force orbit enumeration for n <= 8) |
+| Lyndon words over k letters | L_k(n) = (1/n)*sum_(d\|n) mu(d)*k**(n/d); k = 2: 2, 1, 2, 3, 6, 9, 18, 30, 56, 99 (checked against brute-force enumeration n <= 7); factorization of words: SEQ(A) = MSET(Lyndon words) |
+| Bracelets (necklaces up to reflection), k = 2 | B(n) = (N(n) + R(n))/2 with R(n) = 2**((n+1)/2) for n odd, 3*2**(n/2-1) for n even; terms n = 1..10: 2, 3, 4, 6, 8, 13, 18, 30, 46, 78 (checked n <= 9) |
+| **Rooted unlabelled trees and tree-like classes** | |
+| Rooted unlabelled (Polya) trees T = Z x MSET(T) | T(x) = x*exp(sum_(k>=1) T(x**k)/k); counts 1, 1, 2, 4, 9, 20, 48, 115, 286, 719 (checked by the functional equation to n = 13); growth c*rho**(-n)*n**(-3/2), rho = 0.33832 |
+| Unlabelled non-plane binary rooted trees (Wedderburn-Etherington) W = Z + MSET_2(W) | W(x) = x + (W(x)**2 + W(x**2))/2; counts by leaves 1, 1, 1, 2, 3, 6, 11, 23, 46, 98 (checked) |
+| Free trees by Otter's dissimilarity formula (corrected counts) | F(x) = T(x) - (T(x)**2 - T(x**2))/2 gives counts for n = 1..10: 1, 1, 1, 2, 3, 6, 11, 23, 47, 106 (checked from the rooted-tree counts) |
+| Plane (ordered) rooted trees with n nodes | P = Z x SEQ(P); P(x) = x/(1-P(x)) = x*C(x); counts C_(n-1) = 1, 1, 2, 5, 14, 42 |
+| Plane trees with node degrees in a set Omega | T = Z x SEQ_(in Omega)(T); Lagrange: [x**n] T = (1/n)*[u**(n-1)] phi(u)**n with phi(u) = sum_(k in Omega) u**k; Omega = {0,2}: Catalan C_((n-1)/2) for n odd |
+| **Labelled constructions with exact checks** | |
+| Labelled rooted trees T = Z * SET(T) | T(x) = x*e**T(x) = -W(-x) (Lambert W); T_n = n**(n-1) (checked: T = x*exp(T) to n = 12) |
+| Labelled forests of exactly 2 rooted trees SET_2(T) | T(x)**2/2!; counts 0, 0, 1, 6, 48, 500, 6480, 100842, 1835008, 38263752; formula C(n,2)*2*n**(n-2-1) (checked n <= 12) |
+| Labelled forests of exactly 3 rooted trees SET_3(T) | T(x)**3/3!; counts 0, 0, 0, 1, 12, 150, 2160, 36015, 688128, 14880348; formula C(n,3)*3*n**(n-3-1) (checked n <= 12) |
+| Mappings (functional graphs) M = SET(CYC(T)) | M(x) = 1/(1-T(x)); n**n = 1, 1, 4, 27, 256, 3125 (checked via 1/(1-T) to n = 12) |
+| Connected components of a random mapping | CYC(T) = log 1/(1-T(x)); expected number of components ~ (1/2)*log n; expected cyclic points ~ sqrt(pi*n/2) |
+| Unrooted labelled trees via dissymmetry | U = T - T**2/2 (dissymmetry theorem for trees; checked, gives n**(n-2)) |
+| Labelled set partitions with blocks as sets (SET(SET_(>=1)(Z))) | exp(e**x-1); Bell numbers 1, 1, 2, 5, 15, 52, 203; Stirling distribution of block count by exp(y*(e**x-1)) |
+| Surjections onto k blocks SEQ_k(SET_(>=1)(Z)) | (e**x-1)**k, count k!*S(n,k) = sum_j (-1)**j*C(k,j)*(k-j)**n; k = 3: 0, 0, 0, 6, 36, 150, 540, 1806, 5796, 18150 |
+| Ordered Bell numbers with blocks of size at least 2 SEQ(SET_(>=2)(Z)) | 1/(1-(e**x-1-x)) = 1/(2+x-e**x); counts 1, 0, 1, 1, 7, 21, 141, 743, 5699, 42241 (computed) |
+| Cyclic arrangements of labelled objects CYC_(>=2)(Z) | log(1/(1-x)) - x; (n-1)! cycles for n >= 2: 0, 0, 1, 2, 6, 24 |
+| Permutations as sets of cycles SET(CYC(Z)) | exp(log(1/(1-x))) = 1/(1-x), n! (the fundamental bijection); marking cycles by u gives (1-x)**(-u), Stirling numbers of the first kind |
+| Permutations with no cycle of length k (k fixed) | exp(-x**k/k)/(1-x); counts: k = 1 derangements 1,0,1,2,9,44; k = 2: 1, 1, 1, 3, 15, 75, 435 (checked by brute-force enumeration of permutations n <= 6, and k = 1 to n <= 6) |
+| Boxed product (minimum label in the first component) | (A box_x B)(x) = integral_0^x A'(t)*B(t) dt; counts increasing structures |
+| Increasing binary (plane) trees by boxed product I = Z^box x (1 + I)**2 | I' = (1+I)**2, I(0) = 0, so I = x/(1-x) and the count of size n is n! (permutations by decreasing tree encoding) |
+| Alternating permutations via boxed product | up-down permutations: E' = 1 + E**2 (E = tan x + sec x relation 2*E' = 1+E**2 with E = sec + tan), counts 1, 1, 1, 2, 5, 16, 61, 272 (checked by boustrophedon) |
+| Increasing Cayley trees (recursive trees) I = Z^box x SET(I) | I' = e**I so I = log(1/(1-x)); count (n-1)! recursive trees on n nodes |
+| Increasing unary-binary plane trees I' = 1 + I + I**2 | EGF coefficients a_(n+1) = [n = 0] + a_n + sum_k C(n,k)*a_k*a_(n-k), a_0 = 0: 0, 1, 1, 3, 9, 39, 189, 1107, 7281, 54351 (computed from the ODE) |
+| **Word and composition classes** | |
+| Binary words avoiding 000 | (1+x+x**2)/(1-x-x**2-x**3); counts 1, 2, 4, 7, 13, 24, 44, 81 (checked by enumeration n <= 12) |
+| Binary words avoiding 010 (Guibas-Odlyzko, autocorrelation polynomial c(x)) | c(x)/(x**3 + (1-2*x)*c(x)); counts 1, 2, 4, 7, 12, 21, 37, 65, 114, 200 (checked by enumeration n <= 10) |
+| Binary words avoiding 001 (Guibas-Odlyzko, autocorrelation polynomial c(x)) | c(x)/(x**3 + (1-2*x)*c(x)); counts 1, 2, 4, 7, 12, 20, 33, 54, 88, 143 (checked by enumeration n <= 10) |
+| Binary words avoiding 0110 (Guibas-Odlyzko, autocorrelation polynomial c(x)) | c(x)/(x**4 + (1-2*x)*c(x)); counts 1, 2, 4, 8, 15, 28, 52, 97, 181, 338 (checked by enumeration n <= 10) |
+| Binary words avoiding 0000 (Guibas-Odlyzko, autocorrelation polynomial c(x)) | c(x)/(x**4 + (1-2*x)*c(x)); counts 1, 2, 4, 8, 15, 29, 56, 108, 208, 401 (checked by enumeration n <= 10) |
+| Binary words avoiding 0101 (Guibas-Odlyzko, autocorrelation polynomial c(x)) | c(x)/(x**4 + (1-2*x)*c(x)); counts 1, 2, 4, 8, 15, 28, 53, 100, 188, 354 (checked by enumeration n <= 10) |
+| Ternary words avoiding the factor 01 | c(x)/(x**2+(1-3*x)*c(x)) with c = 1, i.e. 1/(1-3*x+x**2); counts 1, 3, 8, 21, 55, 144, 377, 987 (checked n <= 7) |
+| Smirnov words (no two equal adjacent letters) over k letters | GF (1+x)/(1-(k-1)*x) , count k*(k-1)**(n-1) for n >= 1; k = 3: 1, 3, 6, 12, 24, 48 (checked n <= 8) |
+| Carlitz compositions (adjacent parts differ) | 1/(1 - sum_(k>=1) x**k/(1+x**k)); counts 1, 1, 1, 3, 3, 7, 9, 19, 25, 45 (checked by enumeration n <= 9) |
+| Carlitz compositions (adjacent parts differ) counts | 1, 1, 1, 3, 4, 7, 14, 23, 39, 71; GF 1/(1 - sum_(k>=1) x**k/(1+x**k)) (checked by enumeration n <= 9) |
+| Compositions of n with exactly k parts | C(n-1,k-1); GF x**k/(1-x)**k; the sum over k gives 2**(n-1); the bivariate GF is u*x/(1-x*(1+u)) |
+| Compositions with parts at most m | 1/(1 - x*(1-x**m)/(1-x)); m = 2 Fibonacci, m = 3 tribonacci, m = 4 tetranacci; as m -> infinity the growth rate tends to 2 |
+| Palindromic compositions of n (n >= 1) | count 2**floor(n/2) (checked n <= 10 by enumeration) |
+| Compositions of n into distinct parts | prod (1+x**k) counted with orderings: sum_k k!*[u**k] prod (1+u*x**j); counts 1, 1, 1, 3, 3, 5, 11, 13, 19, 27 (checked by enumeration n <= 9) |
+
+==================== DIVIDE-AND-CONQUER RECURRENCES: EXACT SOLUTIONS AND NAMED ALGORITHMS ====================
+
+Exact divide-and-conquer recurrence solutions with floors, ceilings and named algorithms:
+
+| Recurrence and algorithm | Exact solution (each closed form compared with the recurrence for all n <= 300) |
+|---|---|
+| T(n) = T(floor(n/2)) + 1, T(1) = 1 (binary search worst case, successful or not) | T(n) = floor(lg n) + 1 = number of binary digits of n |
+| T(n) = T(ceil(n/2)) + 1, T(1) = 0 | T(n) = ceil(lg n) |
+| T(n) = 2*T(floor(n/2)) + 1, T(1) = 1 | T(n) = 2**(floor(lg n)+1) - 1 (largest all-ones binary number not exceeding 2n) |
+| T(n) = T(floor(n/2)) + T(ceil(n/2)) + n - 1, T(1) = 0 (mergesort worst-case comparisons) | T(n) = n*ceil(lg n) - 2**ceil(lg n) + 1; equals sum_(k=1..n) ceil(lg k) (binary insertion sort worst case) |
+| T(n) = T(floor(n/2)) + T(ceil(n/2)) + n, T(1) = 0 | T(n) = n*ceil(lg n) - 2**ceil(lg n) + n |
+| T(n) = 2*T(floor(n/2)) + n, T(1) = 1 | T(n) = sum_(j=0..floor(lg n)) 2**j*floor(n/2**j); for n = 2**k: (k+1)*2**k |
+| T(n) = T(floor(n/2)) + floor(n/2), T(1) = 0 | T(n) = n - popcount(n) = exponent of 2 in n! (Legendre) |
+| T(n) = T(floor(n/2)) + T(ceil(n/2)) + floor(n/2), T(1) = 0 | T(n) = sum_(k=0..n-1) popcount(k) (total binary digit sum); T(2**k) = k*2**(k-1) (best-case mergesort comparisons) |
+| T(n) = T(floor(n/2)) + T(ceil(n/2)) + 2, T(1) = 0, T(2) = 1 (simultaneous maximum and minimum by pairing) | T(2**k) = 3*2**(k-1) - 2 comparisons; for general n the pairing algorithm achieves ceil(3*n/2) - 2 (the recurrence itself gives a larger value, e.g. 8 for n = 6) |
+| Josephus J(1) = 1, J(2n) = 2*J(n) - 1, J(2n+1) = 2*J(n) + 1 | J(n) = 2*L + 1 for n = 2**m + L, 0 <= L < 2**m (left cyclic shift of the binary representation of n) |
+| Towers of Hanoi T(n) = 2*T(n-1) + 1, T(0) = 0 | T(n) = 2**n - 1 moves; the Frame-Stewart four-peg numbers satisfy T(n) = min_k 2*T_4(k) + 2**(n-k) - 1 with increments 1, 2, 2, 3, 3, 3, 4, 4, 4, 4 |
+| Frame-Stewart numbers for four pegs (T_4(n), n = 1..10) | 1, 3, 5, 9, 13, 17, 25, 33, 41, 49 (computed from the minimization; optimality of the strategy is the open Frame-Stewart conjecture for four pegs, proved only for three pegs) |
+| K(n) = 3*K(n/2) + n, K(1) = 1, n = 2**k (Karatsuba multiplication of n-digit numbers) | K(n) = 3**(k+1) - 2**(k+1) = 3*n**(lg 3) - 2*n |
+| S(n) = 7*S(n/2) + (9/2)*n**2, S(1) = 1, n = 2**k (Strassen multiplication with 18 additions of (n/2)-blocks) | S(n) = 7**(k+1) - 6*4**k = 7*n**(lg 7) - 6*n**2; exponent lg 7 = 2.80735 |
+| W(n) = 7*W(n/2) + (15/4)*n**2, W(1) = 1 (Strassen-Winograd with 15 block additions) | W(n) = 6*7**k - 5*4**k = 6*n**(lg 7) - 5*n**2 for n = 2**k |
+| Stooge sort T(n) = 3*T(ceil(2*n/3)) + 1 | T(n) = Theta(n**(ln 3/ln 1.5)) = Theta(n**2.7095) |
+| Odd-even merge: M(2) = 1, M(n) = 2*M(n/2) + n/2 - 1 (Batcher comparators) | M(2**k) = (k-1)*2**(k-1) + 1 |
+| Odd-even mergesort network C(2) = 1, C(n) = 2*C(n/2) + M(n) | C(2**k) = (k**2 - k + 4)*2**(k-2) - 1 comparators; k = 1..6: 1, 5, 19, 63, 191, 543 |
+| Bitonic sorting network B(2) = 1, B(n) = 2*B(n/2) + n*lg(n)/2 | B(2**k) = k*(k+1)*2**(k-2) comparators; k = 1..6: 1, 6, 24, 80, 240, 672 |
+| Successful binary search average (n = 2**k - 1 keys, uniform key) | average probes ((k-1)*2**k + 1)/(2**k - 1) = sum_(i=1..k) i*2**(i-1)/(2**k-1) |
+| Karatsuba on arbitrary n: K(n) = K(floor(n/2)) + 2*K(ceil(n/2)) + n | K(n) = Theta(n**(lg 3)); exact for n = 2**k: 3**(k+1) - 2**(k+1) |
+| Akra-Bazzi T(n) = T(n/3) + T(2*n/3) + n | p = 1 (since 1/3 + 2/3 = 1), T = Theta(n*log n) |
+| Akra-Bazzi T(n) = T(n/5) + T(7*n/10) + n | p solves (1/5)**p + (7/10)**p = 1, p = 0.8398 < 1, integral term dominates: T = Theta(n) |
+| Akra-Bazzi T(n) = T(n/2) + T(n/3) + T(n/6) + n | p = 1 (1/2 + 1/3 + 1/6 = 1): T = Theta(n*log n) |
+| Akra-Bazzi T(n) = 7*T(n/2) + n**2 | p = lg 7 = 2.80735 > 2: T = Theta(n**(lg 7)) |
+| Akra-Bazzi T(n) = 3*T(n/4) + n*lg(n) | p = log_4 3 = 0.79248 < 1: T = Theta(n*log n) |
+| Akra-Bazzi T(n) = 4*T(n/2) + n**2/lg(n) | p = 2 and the integral of u/(u**3*lg u) diverges like log log n: T = Theta(n**2*log log n) |
+| Square-root recurrence T(n) = T(sqrt(n)) + 1 | T(n) = Theta(log log n); set n = 2**m: S(m) = S(m/2) + 1 |
+| Square-root recurrence T(n) = 2*T(sqrt(n)) + lg(n) | T(n) = Theta(lg n*lg lg n): S(m) = 2*S(m/2) + m with m = lg n |
+| Van Emde Boas recurrence T(u) = T(sqrt(u)) + O(1) | operations O(lg lg u) per predecessor query for universe size u |
+| Median of medians selection T(n) <= T(ceil(n/5)) + T(7*n/10 + 6) + a*n | T(n) = O(n) since 1/5 + 7/10 < 1 (Akra-Bazzi p < 1) |
+| Closest pair / maximum subarray T(n) = 2*T(n/2) + Theta(n) | T(n) = Theta(n*log n) (master theorem case 2) |
+| Fast Fourier transform radix 2 T(N) = 2*T(N/2) + N/2 butterflies | (N/2)*lg N butterflies, N = 2**k; complex additions N*lg N |
+| Split-radix FFT flop recurrence | adds the 4*N*lg(N) - 6*N + 8 real-operation count of the classical split-radix algorithm (standard; unchecked here) |
+| Binary exponentiation T(n) = T(floor(n/2)) + 2 | T(n) <= 2*floor(lg n) + 1 multiplications, exactly floor(lg n) + popcount(n) - 1 |
+| Euclid gcd with Fibonacci inputs T(F_(k+1), F_k) = k - 1 division steps | worst-case input of Lame's theorem: steps <= log_phi(sqrt(5)*(min+1/2)) - 2 |
+
+==================== HOLONOMIC SEQUENCE TABLES AND LAGRANGE INVERSION WORKED CASES ====================
+
+Named holonomic sequences with checked recurrences (polynomial coefficients, orders and degrees):
+
+| Sequence | P-recursive recurrence (checked on the first 40 terms by exact integer or Fraction arithmetic) and notes |
+|---|---|
+| Central binomial a_n = C(2n,n) | (n+1)*a_(n+1) = 2*(2*n+1)*a_n; order 1 degree 1 (hypergeometric term); ratio a_(n+1)/a_n -> 4 |
+| Catalan numbers C_n as a hypergeometric term | (n+2)*C_(n+1) = 2*(2*n+1)*C_n; order 1, degree 1 |
+| Motzkin M_n = sum_k C(n,2k)*C_k | (n+2)*M_n = (2*n+1)*M_(n-1) + 3*(n-1)*M_(n-2); order 2, degree 1 (checked against the binomial-sum definition) |
+| Central trinomial T_n = sum_k C(n,2k)*C(2k,k) | n*T_n = (2*n-1)*T_(n-1) + 3*(n-1)*T_(n-2); order 2, degree 1; growth 3**n*sqrt(3/(4*pi*n)) |
+| Central Delannoy D_n = sum_k C(n,k)*C(n+k,k) | n*D_n = 3*(2*n-1)*D_(n-1) - (n-1)*D_(n-2); order 2, degree 1; growth (3+2*sqrt(2))**n |
+| Large Schroeder S_n = sum_k C(n,k)*C(n+k,k)/(k+1) | (n+1)*S_n = 3*(2*n-1)*S_(n-1) - (n-2)*S_(n-2); order 2, degree 1 |
+| Riordan numbers R_n | (n+1)*R_n = (n-1)*(2*R_(n-1) + 3*R_(n-2)); order 2, degree 1 |
+| Franel numbers f_n = sum_k C(n,k)**3 | (n+1)**2*f_(n+1) = (7*n**2 + 7*n + 2)*f_n + 8*n**2*f_(n-1); order 2, degree 2; terms 1, 2, 10, 56, 346, 2252 |
+| Apery numbers for zeta(3): b_n = sum_k C(n,k)**2*C(n+k,k)**2 | (n+1)**3*b_(n+1) = (34*n**3 + 51*n**2 + 27*n + 5)*b_n - n**3*b_(n-1); order 2, degree 3; terms 1, 5, 73, 1445, 33001; the ratio b_n/a_n of the two solutions converges to zeta(3) |
+| Apery numbers for zeta(2): a_n = sum_k C(n,k)**2*C(n+k,k) | (n+1)**2*a_(n+1) = (11*n**2 + 11*n + 3)*a_n + n**2*a_(n-1); terms 1, 3, 19, 147, 1251 |
+| Domb numbers D_n = sum_k C(n,k)**2*C(2k,k)*C(2n-2k,n-k) | (n+1)**3*D_(n+1) = 2*(2*n+1)*(5*n**2 + 5*n + 2)*D_n - 64*n**3*D_(n-1); terms 1, 4, 28, 256, 2716 (growth 16**n) |
+| Involution numbers I_n recurrence | I_n = I_(n-1) + (n-1)*I_(n-2); order 2 degree 1; EGF exp(x + x**2/2) satisfies f' = (1+x)*f; terms 1, 1, 2, 4, 10, 26, 76, 232, 764, 2620 |
+| Derangement numbers D_n recurrences | D_n = (n-1)*(D_(n-1) + D_(n-2)) and D_n = n*D_(n-1) + (-1)**n; EGF e**(-x)/(1-x) satisfies (1-x)*f' = x*f |
+| Harmonic numbers H_n as a P-recursive sequence | (n+2)*H_(n+2) - (2*n+3)*H_(n+1) + (n+1)*H_n = 0; order 2 degree 1 homogeneous (the inhomogeneous order-1 form is (n+1)*(H_(n+1) - H_n) = 1) |
+| Ternary tree numbers as a hypergeometric term | (2*n+2)*(2*n+3)*a_(n+1) = 3*(3*n+1)*(3*n+2)*a_n; hypergeometric 3F2-type ratio, growth (27/4)**n |
+| Hypergeometric term closure: ratio test | t_n is hypergeometric iff t_(n+1)/t_n is a rational function of n; Gosper's algorithm decides whether sum_n t_n is hypergeometric; Zeilberger's creative telescoping gives a recurrence for sum_k F(n,k) (e.g. the Franel and Apery numbers above) |
+| Legendre polynomials P_n(x) | (n+1)*P_(n+1) = (2*n+1)*x*P_n - n*P_(n-1), P_0 = 1, P_1 = x (checked at x = 1/3 against the explicit sum); EGF-free generating function 1/sqrt(1-2*x*t+t**2) |
+| Probabilists' Hermite polynomials He_n(x) | He_(n+1) = x*He_n - n*He_(n-1), generating function exp(x*t - t**2/2) (EGF in t); checked at x = 1/3 against the explicit sum |
+| Laguerre polynomials L_n(x) | (n+1)*L_(n+1) = (2*n+1-x)*L_n - n*L_(n-1), generating function exp(-x*t/(1-t))/(1-t) (checked at x = 1/3) |
+| Chebyshev polynomials T_n(x), U_n(x) | T_(n+1) = 2*x*T_n - T_(n-1), U_(n+1) = 2*x*U_n - U_(n-1) (C-finite in n for fixed x); OGF sum T_n*t**n = (1-x*t)/(1-2*x*t+t**2), sum U_n*t**n = 1/(1-2*x*t+t**2) |
+| Bell numbers are not holonomic | Klazar (2003): the OGF of the Bell numbers satisfies no linear ODE with polynomial coefficients; consequently B_n satisfies no P-recursive recurrence; by contrast n! is P-recursive (a_(n+1) = (n+1)*a_n) and its divergent OGF is a formal D-finite series |
+| Partition numbers are not holonomic | the OGF prod 1/(1-x**k) has the unit circle as natural boundary, so it is not D-finite (a D-finite GF has finitely many singularities); the same holds for the Euler product and theta functions |
+| Natural-boundary criterion for non-holonomy | a power series with infinitely many singularities (e.g. a lacunary series sum x**(2**k), natural boundary on the unit circle) cannot satisfy a linear ODE with polynomial coefficients; Polya-Carlson: a series with integer coefficients and radius 1 is rational or has the unit circle as natural boundary |
+
+Lagrange inversion and algebraic coefficient cases with exact series checks:
+
+| Statement | Formula and checked cases (series computed to order 13 in exact Fractions) |
+|---|---|
+| Tree function T = x*exp(T) | [x**n] T = n**(n-1)/n!; Lambert W(x) = -T(-x); [x**n] exp(a*T) = a*(a+n)**(n-1)/n! (Abel; checked) |
+| Abel identity from Lagrange | sum_k C(n,k)*a*(a+k)**(k-1)*b*(b+n-k)**(n-k-1) = (a+b)*(a+b+n)**(n-1) (checked n <= 8 for a = 2, b = 3) |
+| Reversion of sin: arcsin | [x**n] arcsin x = (1/n)*[u**(n-1)] (u/sin u)**n gives 1, 0, 1/6, 0, 3/40, 0, 5/112 (checked) |
+| Reversion of tan: arctan | [x**n] arctan x = (1/n)*[u**(n-1)] (u/tan u)**n gives 1, 0, -1/3, 0, 1/5, 0, -1/7 (checked) |
+| Catalan from reversion of x - x**2 | y = x - x**2 has inverse (1 - sqrt(1-4*x))/2 = x*C(x), so [x**n] = C_(n-1) (Lagrange with phi(u) = 1/(1-u): (1/n)*C(2n-2,n-1) = C_(n-1)) |
+| Fuss-Catalan by Lagrange | B = 1 + x*B**t: [x**n] B**r = r/(t*n + r)*C(t*n + r, n); t = 3, r = 1: 1, 1, 3, 12, 55, 273; t = 2: Catalan; checked |
+| Number of ordered rooted trees with outdegrees in Omega | [x**n] T = (1/n)*[u**(n-1)] phi(u)**n with phi(u) = sum_(k in Omega) u**k; Omega = {0,3}: ternary trees by leaves; Omega = all k: Catalan; Omega = {0,1,2}: Motzkin M_(n-1) |
+| Lagrange-Burmann formula (composite form) | [x**n] H(T(x)) = (1/n)*[u**(n-1)] H'(u)*phi(u)**n = [u**n] H(u)*phi(u)**(n-1)*(phi(u) - u*phi'(u)); with H = log(1+u): counts of marked structures |
+| Multivariate Lagrange-Good | for T_i = x_i*phi_i(T_1..T_m): [x**n] H(T) = [u**n] H(u)*phi(u)**n*det(delta_ij - (u_j/phi_i)*d phi_i/d u_j) (Good, 1960); applied to bivariate tree counts |
+| Quadratic method for algebraic GFs | Brown-Tutte quadratic method: for a functional equation with one catalytic variable of the form P(F(u),F(0),u,x) = 0 that is quadratic in F(u), the discriminant in F must have a double root in u, giving a polynomial system for F(0) (used by Tutte for planar maps; standard statement) |
+| Rooted planar maps (Tutte) | M_n = 2*3**n*(2*n)!/(n!*(n+2)!): 2, 9, 54, 378, 2916 for n = 1..5 (computed); GF algebraic of degree 2 in 3*x-related parameter; asymptotic growth 12**n*n**(-5/2) |
+
+==================== HANKEL VALUES, CONTINUED FRACTIONS, PADE VALUES AND PERIOD TABLES ====================
+
+Hankel determinant values and continued-fraction coefficients for further named sequences:
+
+| Sequence | Hankel determinants H_k = det(a_(i+j))_(0<=i,j<k) for k = 1..6 (exact Fraction elimination) and pattern |
+|---|---|
+| Catalan numbers shifted by two C_(n+2) | H_k = 2, 3, 4, 5, 6, 7; H_k = k+1 |
+| Catalan numbers shifted by one C_(n+1) | H_k = 1, 1, 1, 1, 1, 1; H_k = 1 |
+| Hankel values of central binomial coefficients | H_k = 1, 2, 4, 8, 16, 32; H_k = 2**(k-1) |
+| Central binomial coefficients shifted by one C(2n+2,n+1) | H_k = 2, 4, 8, 16, 32, 64; H_k = 2**k |
+| Large Schroeder numbers S_n | H_k = 1, 2, 8, 64, 1024, 32768; H_k = 2**(k*(k-1)/2) |
+| Little Schroeder numbers (1, 1, 3, 11, 45, ...) | H_k = 1, 2, 8, 64, 1024, 32768; H_k = 2**(k*(k-1)/2) (same as the large numbers) |
+| Large Schroeder numbers shifted by one S_(n+1) | H_k = 2, 8, 64, 1024, 32768, 2097152; H_k = 2**(k*(k+1)/2) |
+| Hankel values of central trinomial coefficients | H_k = 1, 2, 4, 8, 16, 32; H_k = 2**(k-1) (checked k <= 6) |
+| Hankel values of central Delannoy numbers | H_k = 1, 4, 32, 512, 16384, 1048576; H_k = 2**(k*(k+1)/2 - 1) |
+| Hankel values of involution numbers I_n | H_k = 1, 1, 2, 12, 288, 34560; H_k = prod_(j<k) j! |
+| Derangement numbers D_n | H_k = 1, 1, 4, 144, 82944, 1194393600; H_k = (prod_(j<k) j!)**2 |
+| Fubini (ordered Bell) numbers | H_k = 1, 2, 32, 9216, 84934656, 39137889484800; H_k = 2**(k*(k-1)/2)*(prod_(j<k) j!)**2 |
+| Pell numbers P_n | H_k = 0, -1, 0, 0, 0, 0; rank 2: H_k = 0 for k >= 3 (order-2 C-finite sequence; H_2 = -1 for the Fibonacci-type det P_0*P_2 - P_1**2) |
+| Powers of two 2**n | H_k = 1, 0, 0, 0, 0, 0; rank 1: H_k = 0 for k >= 2 |
+| Hankel determinant of a rank-r sequence | a_n C-finite of order r (rational GF of degree r) iff H_k = 0 for all k > r while H_r != 0 (Kronecker); the numbers above for Pell and 2**n illustrate r = 2, 1 |
+
+Stieltjes continued fractions, Pade approximants and orders of known tables:
+
+| Series or sequence | Continued-fraction coefficients and Pade values (algorithms exact in Fractions; checked) |
+|---|---|
+| Catalan GF S-fraction | C(x) = 1/(1 - x/(1 - x/(1 - x/...))): all Stieltjes coefficients a_k = 1 (computed) |
+| Central binomial GF S-fraction | 1/sqrt(1-4*x) = 1/(1 - 2*x/(1 - x/(1 - x/(1 - x/...)))): coefficients computed: 2, 1, 1, 1, 1, 1, 1, 1 |
+| Large Schroeder GF S-fraction | coefficients a_k: 2, 1, 2, 1, 2, 1, 2, 1 (computed) |
+| Factorial series S-fraction | sum n!*x**n = 1/(1 - x/(1 - x/(1 - 2*x/(1 - 2*x/(1 - 3*x/(1 - 3*x/...)))))): a_k = ceil(k/2) (Euler's continued fraction; computed to k = 8) |
+| Bell numbers S-fraction | Stieltjes coefficients 1, 1, 1, 2, 1, 3, 1, 4 (computed); J-fraction b_k = k+1, lambda_k = k (Flajolet), consistent with H_k = prod_(j<k) j! for Bell |
+| Hankel determinants of Bell numbers | H_k = prod_(j=0..k-1) j! = 1, 1, 2, 12, 288, 34560 (checked); orthogonal polynomials are the Charlier polynomials with parameter 1 |
+| Pade [2/2] of exp(x) | (1 + x/2 + x**2/12)/(1 - x/2 + x**2/12); error exp(x) - [2/2] = x**5/720 + O(x**6) (checked) |
+| Pade [3/3] of exp(x) | (1 + x/2 + x**2/10 + x**3/120)/(1 - x/2 + x**2/10 - x**3/120) (checked); diagonal Pade of exp is the Cayley-type A-stable Pade/Gauss-Legendre stability function |
+| Pade [2/2] of log(1+x) | (x+x**2/2)/(1+x+x**2/6) : numerator ['0', '1', '1/2'], denominator ['1', '1', '1/6'] (computed; = x*(6+3*x)/(6+6*x+x**2)) |
+| Pade [1/1] of sqrt(1+x) | (1 + 3*x/4)/(1 + x/4) (checked); Newton/Heron-type iterations are the Pade table of the square root |
+| Pade table of exp(x): closed form | [L/M] numerator sum_(j=0..L) (L+M-j)!*L!/((L+M)!*j!*(L-j)!)*x**j, denominator the same with M and -x; [L/M] error constant (-1)**M*L!*M!/((L+M)!*(L+M+1)!)*x**(L+M+1) (Pade 1892; [2/2] case checked) |
+| Nuttall-Pommerenke convergence in measure | a Pade sequence of an analytic function with single-valued continuation off a set of zero logarithmic capacity converges in capacity; Stahl's theorem identifies the limit set for algebraic functions (statement, unchecked) |
+
+Pisano and related periods with computed tables:
+
+| Quantity | Computed values and verified relations |
+|---|---|
+| Pisano periods pi(m) for m = 2..12 | 2:3, 3:8, 4:6, 5:20, 6:24, 7:16, 8:12, 9:24, 10:60, 11:10, 12:24 (computed) |
+| Pisano periods at primes p = 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 | 2:3, 3:8, 5:20, 7:16, 11:10, 13:28, 17:36, 19:18, 23:48, 29:14, 31:30, 37:76 (computed) |
+| Pisano period divisibility by Fibonacci root type | for primes p != 2, 5: p = +-1 mod 5 gives pi(p) \| p-1; p = +-2 mod 5 gives pi(p) \| 2*(p+1) (checked for all primes < 200) |
+| Pisano period of prime powers (Wall) | pi(p**k) divides p**(k-1)*pi(p); equality holds for every prime power tested (no Wall-Sun-Sun prime is known): checked pi(5**k) = 4*5**k for k = 1..4, pi(2**k) = 3*2**(k-1), pi(3**k) = 8*3**(k-1) for k <= 4 |
+| Pisano periods of powers of ten | pi(10**k) = 15*10**(k-1) for k >= 3: pi(10) = 60, pi(100) = 300, pi(1000) = 1500, pi(10000) = 15000 (computed) |
+| Pisano period of a product | pi(lcm(m,n)) = lcm(pi(m),pi(n)) (CRT on the state vector; checked for all coprime m,n <= 30) |
+| Fibonacci entry point (rank of apparition) alpha(m) | smallest n >= 1 with m \| F_n; alpha(p) for p = 2, 3, 5, 7, 11, 13, 17, 19: 3, 4, 5, 8, 10, 7, 9, 18; F_k divisible by m iff alpha(m) \| k (checked) |
+| Ratio pi(m)/alpha(m) | always 1, 2 or 4 (Wall); checked for all 2 <= m < 200; alpha(m) divides pi(m) |
+| Lucas number periods modulo m = 2..12 | 2:3, 3:8, 4:6, 5:4, 6:24, 7:16, 8:12, 9:24, 10:12, 11:10, 12:24 (computed); the Lucas period divides pi(m) (checked m < 100) and equals it for m = 2..12 except m = 5 (4 versus 20) and m = 10 (12 versus 60) |
+| Pell number periods modulo m = 2..12 | 2:2, 3:8, 4:4, 5:12, 6:8, 7:6, 8:8, 9:24, 10:12, 11:24, 12:8 (computed) |
+| Tribonacci periods modulo m = 2..12 | 2:4, 3:13, 4:8, 5:31, 6:52, 7:48, 8:16, 9:39, 10:124, 11:110, 12:104 (computed); period at p = 2 is 4, at 3 is 13 |
+| Period of C-finite sequences over GF(p) | order-r sequence with characteristic polynomial f irreducible of degree r: period divides p**r - 1 and equals the order of a root of f (equal to p**r - 1 exactly when f is primitive); repeated or reducible f: period lcm of component periods times a power of p |
+| Pisano period parity | pi(m) is even for every m > 2 (checked m <= 200) and pi(m) <= 6*m with equality iff m = 2*5**k (Freyd-Brown); the maximal ratio 6 is attained at m = 10: pi(10) = 60 |
+
+==================== TRANSFER-MATRIX, TILING AND FORBIDDEN-PATTERN TABLES ====================
+
+Transfer-matrix and tiling tables with brute-force and recurrence checks:
+
+| Structure | Counts, recurrence and transfer-matrix facts (each count list recomputed by an independent method) |
+|---|---|
+| Domino tilings of a 2 x n strip | 1, 1, 2, 3, 5, 8, 13, 21, 34, 55 (Fibonacci F_(n+1)); transfer matrix [[1,1],[1,0]]; GF 1/(1-x-x**2) (brute-force checked n <= 10) |
+| Domino tilings of a 3 x n strip | 1, 0, 3, 0, 11, 0, 41, 0, 153, 0, 571; a_(2m) = 4*a_(2m-2) - a_(2m-4); with y = x**2 the even terms satisfy sum a_(2m)*y**m = (1-y)/(1-4*y+y**2) (brute-force checked n <= 10) |
+| Domino tilings of a 4 x n strip | 1, 1, 5, 11, 36, 95, 281, 781, 2245, 6336; recurrence a_n = a_(n-1) + 5*a_(n-2) + a_(n-3) - a_(n-4); transfer matrix of size 16 reduced to 5 by symmetry (checked, recurrence verified to n = 9) |
+| Domino tilings of a 5 x n strip | 1, 0, 8, 0, 95, 0, 1183, 0, 14824 (zero for odd n since 5n is odd; brute-force checked) |
+| Domino tilings of the m x n rectangle (square boards) | 2 x 2: 2, 4 x 4: 36, 6 x 6: 6728 (computed); Kasteleyn-Temperley-Fisher product formula 2**(m*n/2)*prod_(j=1..m/2) prod_(k=1..n/2) (cos**2(pi*j/(m+1)) + cos**2(pi*k/(n+1))) for even m*n; 8 x 8: 12988816 (standard value) |
+| Kasteleyn product (numerical check of the formula) | prod_(j=1..ceil(m/2)) prod_(k=1..ceil(n/2)) 4*(cos(pi*j/(m+1))**2 + cos(pi*k/(n+1))**2) equals the tiling count for (m,n) = (2,2), (4,4), (4,5), (6,6), (2,7), (3,4) (checked to relative 1e-6); entropy per site tends to G/pi = 0.29156 (G Catalan's constant; standard) |
+| Tilings of a 2 x n strip by dominoes and 2 x 2 squares | 1, 1, 3, 5, 11, 21, 43, 85, 171, 341 (Jacobsthal J_(n+1)); a_n = a_(n-1) + 2*a_(n-2) (brute-force checked) |
+| Tilings of a 1 x n strip by squares and dominoes | Fibonacci F_(n+1); with tiles of lengths in a set L the GF is 1/(1 - sum_(l in L) x**l) |
+| Tilings of a 3 x n board by 1 x 3 trominoes | 1, 1, 1, 2, 3, 4, 6, 9, 13, 19 (brute-force computed); a_n = a_(n-1) + a_(n-3) (verified n <= 9) |
+| Independent sets of the path P_n | F_(n+2): 2, 3, 5, 8, 13, 21 (n = 1..6); transfer matrix [[1,1],[1,0]]; of the cycle C_n: trace of the n-th power = Lucas number L_n |
+| Independent sets of the cycle C_n (n >= 3) | Lucas numbers L_n = 4, 7, 11, 18, 29, 47, 76 (n = 3..9); checked by enumeration n <= 11 |
+| Matchings of the path P_n | F_(n+1) (matchings = independent edge sets = independent sets of the line graph, a path with n-1 vertices); Hosoya index |
+| Independent sets of the ladder 2 x n | 1, 3, 7, 17, 41, 99, 239 (n = 0..6; a_n = 2*a_(n-1) + a_(n-2), Pell-type; transfer matrix [[1,1],[1,0]] extended to states {empty, top, bottom} with matrix [[1,1,1],[1,0,1],[1,1,0]]; brute-force checked) |
+| Independent sets (hard squares) of the 3 x n grid | 1, 5, 17, 63, 227, 827 (n = 0..5, brute force); transfer matrix on 5 admissible columns (000, 100, 010, 001, 101); growth rate per column tends to the hard-square entropy exp(kappa) (hard-square constant kappa = 1.50304808..., standard, unchecked) |
+| Proper k-colourings of the path P_n and cycle C_n | k*(k-1)**(n-1) and (k-1)**n + (-1)**n*(k-1) (chromatic polynomial; trace of the transfer matrix J - I); k = 3, n = 3..8: 6, 18, 30, 66, 126, 258 (cycle formula checked by enumeration n <= 7) |
+| Proper 3-colourings of the ladder 2 x n | 6*3**(n-1) (chromatic polynomial of the ladder k*(k-1)*(k**2-3*k+3)**(n-1) at k = 3; brute-force checked n <= 5) |
+| Binary words with no run of three equal letters | 2*F_(n+1): 2, 4, 6, 10, 16, 26, 42, 68 (n = 1..8; GF 2*x*(1+x)/(1-x-x**2)); brute-force checked n <= 9 |
+| Binary words with no run of four equal letters | 2, 4, 8, 14, 26, 48, 88, 162 (n = 1..8; tribonacci-type a_n = a_(n-1) + a_(n-2) + a_(n-3), n >= 5; brute-force checked n <= 8) |
+| Binary words avoiding both 00 and 11 | 2 (alternating words only) for every n >= 1; transfer matrix with zero diagonal [[0,1],[1,0]], eigenvalues +-1 |
+| Goulden-Jackson cluster method | words over k letters avoiding the factor set B: 1/(1 - k*x - Cl(x)) with the cluster GF Cl(x) = sum over clusters of (-1)**(number of marked factors)*x**length; for a single factor it reduces to the Guibas-Odlyzko form c(x)/(x**m + (1-k*x)*c(x)) used above (checked for 010, 001, 0110, 0000, 0101) |
+| Permutations avoiding 123 (equivalently any pattern of length 3) | Catalan numbers 1, 2, 5, 14, 42, 132, 429 (Knuth; brute-force checked n <= 7); avoiding two patterns of length 3 gives Fibonacci or 2**(n-1) or C(n,2)+1 families (Simion-Schmidt) |
+| Permutations avoiding both 123 and 321 | 1, 2, 4, 4, 0, 0, ... by the Erdos-Szekeres theorem every permutation of length >= 5 contains a monotone subsequence of length 3 (checked n <= 6) |
+| Permutations avoiding 1324 | counts 1, 2, 6, 23, 103, 513, 2762 (A061552); no closed formula, algebraic or D-finite GF is known and the exact growth rate is unknown (counts checked n <= 7) |
+| Permutations avoiding 1342 | Bona: counts 1, 2, 6, 23, 103, 512, 2740 with algebraic GF (A022558); growth rate 8 (checked n <= 7) |
+| Permutations avoiding 1234 | 1, 2, 6, 23, 103, 513, 2761 (checked n <= 7); the GF is D-finite (Gessel 1990; statement from the literature, unchecked) |
+| Transfer-matrix principle for strips | for a strip of width m and local rules, the count of length-n configurations is u**T*A**n*v with A of size <= (number of states) and GF a rational function of degree <= number of states (Cayley-Hamilton); the growth rate is the Perron root when A is irreducible and primitive |
+| Perron-Frobenius for transfer matrices | for a nonnegative irreducible aperiodic matrix A the spectral radius lambda is a simple eigenvalue with positive eigenvector and a_n = c*lambda**n*(1 + O(abs(mu/lambda)**n)); periodic (imprimitive) case: several eigenvalues of modulus lambda, counts oscillate (e.g. 3 x n dominoes with zeros for odd n) |
+| Closed walks and cyclic structures | number of cyclic configurations of length n = trace(A**n) = sum of n-th powers of eigenvalues; necklaces then follow by Burnside: (1/n)*sum_(d\|n) phi(d)*trace(A**(n/d)) |
+
+==================== WORKED RECURRENCES AND IDENTITY TABLES WITH VERIFIED CLOSED FORMS ====================
+
+
+Named recurrences with closed forms (each closed form checked against the recurrence for n < 40):
+
+| Recurrence and initial values | Closed form (machine-checked by iterating the recurrence and comparing; the last three rows verified in exact rationals or integers) |
+|---|---|
+| **Linear recurrences with explicit solution** | |
+| s_n = s_(n-1) + n, s_0 = 0 | closed form n(n+1)/2 |
+| s_n = s_(n-1) + n**2, s_0 = 0 | closed form n(n+1)(2n+1)/6 |
+| s_n = s_(n-1) + n**3, s_0 = 0 | closed form (n(n+1)/2)**2 |
+| s_n = 2*s_(n-1) + 1, s_0 = 0 | closed form 2**n - 1 |
+| s_n = 2*s_(n-1) + n, s_0 = 1 | closed form 3*2**n - n - 2 |
+| s_n = 3*s_(n-1) - 2*s_(n-2), s_0 = 0, s_1 = 1 | closed form 2**n - 1 |
+| s_n = 4*s_(n-1) - 4*s_(n-2), s_0 = 1, s_1 = 4 | closed form (n+1)*2**n |
+| s_n = 2*s_(n-1) - 2*s_(n-2), s_0 = 1, s_1 = 1 (complex roots 1+-i) | closed form 2**(n/2)*cos(n*pi/4) |
+| s_n = s_(n-1) + 2*s_(n-2), s_0 = 0, s_1 = 1 (Jacobsthal) | closed form (2**n - (-1)**n)/3 |
+| s_n = 5*s_(n-1) - 6*s_(n-2), s_0 = 2, s_1 = 5 | closed form 2**n + 3**n |
+| s_n = s_(n-2) + 1 (period-2 drift), s_0 = s_1 = 0 | closed form floor(n/2) |
+| s_n = s_(n-1) + s_(n-2) + 1, s_0 = 0, s_1 = 0 | closed form F_(n+1) - 1 |
+| s_n = n*s_(n-1), s_0 = 1 | closed form n! |
+| s_n = (2n-1)*s_(n-1), s_0 = 1 | closed form (2n-1)!! |
+| s_n = s_(n-1) + C(n,2), s_1 = 0 | closed form C(n+1,3) |
+| **Combinatorial and averaging recurrences** | |
+| D_n = n*D_(n-1) + (-1)**n, D_0 = 1 (derangements) | closed form round(n!/e), D_n = n!*sum (-1)**k/k! |
+| T_n = T_(n-1) + T_(n-2) + T_(n-3), 0,0,1 (Tribonacci) | closed form dominant root 1.8393 |
+| s_n = 2*s_(n-1) + 3*s_(n-2), s_0 = 1, s_1 = 3 | closed form 3**n |
+| Catalan C_(n+1) = sum_(k<=n) C_k*C_(n-k), C_0 = 1 | closed form C(2n,n)/(n+1) |
+| Bell B_(n+1) = sum_k C(n,k)*B_k, B_0 = 1 | closed form Dobinski: e**(-1)*sum k**n/k! |
+| Quicksort average C_n = n - 1 + (2/n)*sum_(k<n) C_k, C_0 = 0 | closed form 2(n+1)H_n - 4n |
+
 ==================== FALLBACK AND APPROXIMATION METHODS: RECURRENCES AND GENERATING FUNCTIONS ====================
 
 
@@ -837,34 +1268,20 @@ Condition Numbers of Hankel and Pade Systems: The Hankel matrix of moments s_n o
 Backward Stability of Berlekamp-Massey over R: BM over the reals is numerically unstable because it makes exact zero-tests on discrepancies; use thresholds relative to the data scale, or use a Hankel SVD / Prony method; over finite fields and Q exact arithmetic BM has no stability issue and only the cost O(L**2) matters
 Unified Failure Checklist: Before trusting a recurrence/GF result: (1) verify on unused terms; (2) cross-check by a second method (e.g. Cauchy FFT against recurrence at one index); (3) check growth rate rho against the nearest singularity; (4) check the sign of coefficients when positivity is expected; (5) for floating point, compare working precision and doubled precision; (6) for rigorous results use interval or exact arithmetic
 
-==================== WORKED RECURRENCES AND IDENTITY TABLES WITH VERIFIED CLOSED FORMS ====================
+Further fallback methods for coefficients, composition and unknown generating functions:
 
-
-Named recurrences with closed forms (each closed form checked against the recurrence for n < 40):
-
-| Recurrence and initial values | Closed form (machine-checked by iterating the recurrence and comparing; the last three rows verified in exact rationals or integers) |
-|---|---|
-| **Linear recurrences with explicit solution** | |
-| s_n = s_(n-1) + n, s_0 = 0 | closed form n(n+1)/2 |
-| s_n = s_(n-1) + n**2, s_0 = 0 | closed form n(n+1)(2n+1)/6 |
-| s_n = s_(n-1) + n**3, s_0 = 0 | closed form (n(n+1)/2)**2 |
-| s_n = 2*s_(n-1) + 1, s_0 = 0 | closed form 2**n - 1 |
-| s_n = 2*s_(n-1) + n, s_0 = 1 | closed form 3*2**n - n - 2 |
-| s_n = 3*s_(n-1) - 2*s_(n-2), s_0 = 0, s_1 = 1 | closed form 2**n - 1 |
-| s_n = 4*s_(n-1) - 4*s_(n-2), s_0 = 1, s_1 = 4 | closed form (n+1)*2**n |
-| s_n = 2*s_(n-1) - 2*s_(n-2), s_0 = 1, s_1 = 1 (complex roots 1+-i) | closed form 2**(n/2)*cos(n*pi/4) |
-| s_n = s_(n-1) + 2*s_(n-2), s_0 = 0, s_1 = 1 (Jacobsthal) | closed form (2**n - (-1)**n)/3 |
-| s_n = 5*s_(n-1) - 6*s_(n-2), s_0 = 2, s_1 = 5 | closed form 2**n + 3**n |
-| s_n = s_(n-2) + 1 (period-2 drift), s_0 = s_1 = 0 | closed form floor(n/2) |
-| s_n = s_(n-1) + s_(n-2) + 1, s_0 = 0, s_1 = 0 | closed form F_(n+1) - 1 |
-| s_n = n*s_(n-1), s_0 = 1 | closed form n! |
-| s_n = (2n-1)*s_(n-1), s_0 = 1 | closed form (2n-1)!! |
-| s_n = s_(n-1) + C(n,2), s_1 = 0 | closed form C(n+1,3) |
-| **Combinatorial and averaging recurrences** | |
-| D_n = n*D_(n-1) + (-1)**n, D_0 = 1 (derangements) | closed form round(n!/e), D_n = n!*sum (-1)**k/k! |
-| T_n = T_(n-1) + T_(n-2) + T_(n-3), 0,0,1 (Tribonacci) | closed form dominant root 1.8393 |
-| s_n = 2*s_(n-1) + 3*s_(n-2), s_0 = 1, s_1 = 3 | closed form 3**n |
-| Catalan C_(n+1) = sum_(k<=n) C_k*C_(n-k), C_0 = 1 | closed form C(2n,n)/(n+1) |
-| Bell B_(n+1) = sum_k C(n,k)*B_k, B_0 = 1 | closed form Dobinski: e**(-1)*sum k**n/k! |
-| Quicksort average C_n = n - 1 + (2/n)*sum_(k<n) C_k, C_0 = 0 | closed form 2(n+1)H_n - 4n |
-
+Cauchy Radius Selection and Aliasing: extracting [z**n] f by N equispaced samples on |z| = r returns sum_(k>=0) a_(n+k*N)*r**(k*N); choose r near the saddle radius minimising M(r)/r**n (M(r) = max |f| on the circle) and N > n + log(1/eps)/log(rho/r) with rho the radius of convergence, so the aliasing error is below eps relative to a_n*r**n; cancellation costs a factor M(r)/(abs(a_n)*r**n) of precision (statement standard, unchecked here)
+Bostan-Mori Coefficient Halving: [x**N] P(x)/Q(x) of degree d by repeated Q(x)*Q(-x) = V(x**2) halving N; cost O(M(d)*log N) operations (O(d*log d*log N) with FFT), constants about half of the Fiduccia matrix-power method; works over any ring and gives N-th terms of C-finite sequences mod m with N of thousands of digits
+Kitamasa and Fiduccia Polynomial Method: x**N mod the characteristic polynomial computed by square-and-reduce costs O(M(d)*log N) with fast reduction; for small d (d <= 20) plain d**2*log N is faster than any FFT variant
+Brent-Kung Composition: A(B(x)) mod x**n by baby-step giant-step on powers of B costs about sqrt(n) multiplications of length-n series plus one sqrt(n) x sqrt(n) matrix product (Brent-Kung 1978); practical default for composition below n of about 10**4
+Near-Linear Power Series Composition: Kinoshita-Li (2024) compute A(B(x)) mod x**n in O(M(n)*log n) operations by power projection; with it reversion and Lagrange inversion also cost O(M(n)*log n) (statement from the literature, not implemented or checked here)
+Lagrange Inversion by Power Projection: [x**n] H(f**(-1)) = (1/n)*[x**(n-1)] H'(x)*(x/f(x))**n evaluated for a single n costs one series power (O(M(n)) through log/exp) instead of a full reversion; use it when only one coefficient is needed
+Newton-Hensel Lifting for Algebraic Series: for P(x,y) = 0 with P_y(0,y0) != 0 the iteration y <- y - P(x,y)/P_y(x,y) mod x**(2m) doubles the correct terms; cost O(M(n)*d) with d the degree of P in y, and the first n coefficients of an algebraic series are obtained without the closed form
+Hermite-Pade Guessing of Algebraic and D-Finite Series: find polynomials p_0..p_d of degree <= e with sum p_i(x)*f(x)**i = O(x**N) (algebraic) or sum p_i(x)*f**(i)(x) = O(x**N) (D-finite) by a nullspace of size (d+1)*(e+1); need N > (d+1)*(e+1) + margin extra terms to certify, otherwise the relation is spurious
+Domb-Sykes and Richardson Extrapolation of Coefficients: for a_n ~ c*rho**(-n)*n**(alpha-1)*(1 + c1/n + ...) the ratios r_n = a_(n+1)/a_n = (1/rho)*(1 + (alpha-1)/n + O(1/n**2)); plot r_n against 1/n (Domb-Sykes) and apply Richardson (Bender-Richmond-Wormald) to read rho and alpha; fails when two singularities of equal modulus oscillate the ratios
+Differential Approximants for Singular Behaviour: fit f from many terms by a first-order ODE with polynomial coefficients P(x)*f' = Q(x)*f + R(x); the singularity position and exponent are read from the zeros of P and the residue Q/P', robust for non-algebraic singularities such as logarithms (Guttmann-Joyce)
+Lindstrom-Gessel-Viennot Lemma: the number of families of vertex-disjoint paths from sources a_i to sinks b_j in an acyclic graph equals det(e(a_i,b_j)) with e the path counts; reduces many counting problems with non-intersection conditions (plane partitions, tilings, tableaux) to a Hankel or binomial determinant
+Corner Transfer Matrix and DMRG for Wide Strips: when the strip width makes the transfer matrix too large (more than about 10**6 states) compute the dominant eigenpair by Lanczos or Arnoldi on the sparse matrix, or use Baxter's corner transfer matrix recursion; finite-size scaling in the width then extrapolates the entropy per site (method statement, unchecked)
+Interval and Ball Arithmetic for Series: carry each coefficient as a ball [mid +- rad] (Arb) with a majorant tail bound sum_(k>N) abs(a_k)*r**k <= M*(r/R)**(N+1)/(1 - r/R); P-recursive tails use Mezzarobba majorant series so the enclosure of a_n and of f(x) is rigorous (statement from the literature)
+Kronecker Substitution for Bivariate Series: a bivariate truncated product in x (degree < n) and y (degree < m) is one univariate product after x -> x, y -> x**(2*n-1); costs O(M(n*m)) with FFT and avoids dense 2D transforms, but doubles the length so memory is 2*n*m coefficients
+Determinant and Pfaffian Fallback for Matching Problems: when a transfer matrix is infeasible, the number of perfect matchings of a planar graph is the Pfaffian of a Kasteleyn-oriented skew matrix (cost O(n**3) or O(n**1.5) by nested dissection for planar graphs); non-planar graphs need the permanent (#P-hard) and use Ryser O(2**n*n) or sampling
