@@ -1,0 +1,65 @@
+$lang: 6;
+# science_float/physics.vtra : float64 formulas that the level one science modules could not carry. Status int64: 0 ok, 12480 domain (mechanics band start), results in out parameters.
+$import: ../../../math/src/numerics_float;
+$const: int64 SCF_OK <- 0;
+$const: int64 SCF_E_DOMAIN <- 12480;
+$const: int64 SCF_E_LENGTH <- 12481;
+# mechanics: one leapfrog (kick-drift-kick) step of the two body problem; s = [x, y, vx, vy], gravitational parameter mu
+$fn:"mec_orbit_step_float"(&[float64] s, float64 mu, float64 dt) -> int64 {
+    $if (s.len != 4) { $ret SCF_E_LENGTH; }
+    $var: float64 r2 <- s[0] * s[0] + s[1] * s[1];
+    $if (r2 == 0.0) { $ret SCF_E_DOMAIN; }
+    $var: float64 r3 <- r2 * sqrt(r2);
+    $var: float64 vx <- s[2] - 0.5 * dt * mu * s[0] / r3; $var: float64 vy <- s[3] - 0.5 * dt * mu * s[1] / r3;
+    $var: float64 x <- s[0] + dt * vx; $var: float64 y <- s[1] + dt * vy;
+    r2 <- x * x + y * y; r3 <- r2 * sqrt(r2);
+    s[0] <- x; s[1] <- y; s[2] <- vx - 0.5 * dt * mu * x / r3; s[3] <- vy - 0.5 * dt * mu * y / r3;
+    $ret SCF_OK;
+}
+$fn:"mec_lorentz_gamma"(float64 v, float64 c, &float64 out) -> int64 {
+    $if (c <= 0.0 || fabs(v) >= c) { $ret SCF_E_DOMAIN; }
+    *out <- 1.0 / sqrt(1.0 - v * v / (c * c)); $ret SCF_OK;
+}
+$fn:"mec_projectile_range"(float64 v0, float64 angle, float64 g, &float64 out) -> int64 {
+    $if (g <= 0.0) { $ret SCF_E_DOMAIN; }
+    *out <- v0 * v0 * num_sin(2.0 * angle) / g; $ret SCF_OK;
+}
+# optics: Snell refraction, angles in radians; total internal reflection is a domain error
+$fn:"opx_snell_float"(float64 n1, float64 n2, float64 theta_i, &float64 theta_t) -> int64 {
+    $if (n1 <= 0.0 || n2 <= 0.0) { $ret SCF_E_DOMAIN; }
+    $var: float64 s <- n1 * num_sin(theta_i) / n2;
+    $if (fabs(s) > 1.0) { $ret SCF_E_DOMAIN; }
+    *theta_t <- num_asin(s); $ret SCF_OK;
+}
+# Fresnel power reflectance for s and p polarisation
+$fn:"opx_fresnel_reflectance"(float64 n1, float64 n2, float64 theta_i, &float64 rs, &float64 rp) -> int64 {
+    $var: float64 tt <- 0.0; $var: int64 st <- opx_snell_float(n1, n2, theta_i, &tt);
+    $if (st != SCF_OK) { $ret st; }
+    $var: float64 ci <- num_cos(theta_i); $var: float64 ct <- num_cos(tt);
+    $var: float64 a <- (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct); $var: float64 b <- (n2 * ci - n1 * ct) / (n2 * ci + n1 * ct);
+    *rs <- a * a; *rp <- b * b; $ret SCF_OK;
+}
+# thermodynamics: van der Waals pressure and the canonical two level partition function
+$fn:"thm_van_der_waals_pressure"(float64 n, float64 v, float64 t, float64 a, float64 b, &float64 out) -> int64 {
+    $if (v <= n * b || t < 0.0) { $ret SCF_E_DOMAIN; }
+    *out <- n * 8.314462618 * t / (v - n * b) - a * n * n / (v * v); $ret SCF_OK;
+}
+$fn:"thm_partition_two_level"(float64 gap, float64 kt, &float64 out) -> int64 {
+    $if (kt <= 0.0) { $ret SCF_E_DOMAIN; }
+    *out <- 1.0 + num_exp(0.0 - gap / kt); $ret SCF_OK;
+}
+# electrodynamics: one Yee step of the one dimensional FDTD (ez at integer, hy at half cells), courant number c, ends of ez fixed
+$fn:"edy_fdtd_step_float"(&[float64] ez, &[float64] hy, float64 c) -> int64 {
+    $var: int64 n <- ez.len;
+    $if (n < 3 || hy.len != n || c <= 0.0 || c > 1.0) { $ret SCF_E_DOMAIN; }
+    $var: int64 i <- 0;
+    $while (i < n - 1) { hy[i] <- hy[i] + c * (ez[i + 1] - ez[i]); i <- i + 1; }
+    i <- 1; $while (i < n - 1) { ez[i] <- ez[i] + c * (hy[i] - hy[i - 1]); i <- i + 1; }
+    $ret SCF_OK;
+}
+# electrical power systems: rectangular to polar phasor (magnitude, angle in radians)
+$fn:"ele_phasor_polar"(float64 re, float64 im, &float64 mag, &float64 ang) -> int64 {
+    *mag <- num_hypot(re, im); *ang <- num_atan_two(im, re); $ret SCF_OK;
+}
+# quantum: probability of measuring 1 after RY(theta) on |0>
+$fn:"qtm_ry_probability_one"(float64 theta) -> float64 { $var: float64 s <- num_sin(theta * 0.5); $ret s * s; }

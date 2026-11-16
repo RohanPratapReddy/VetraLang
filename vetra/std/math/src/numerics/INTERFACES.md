@@ -10,3 +10,5 @@ Facade `../numerics.vtra`, parts `prng`, `dist`, `cmplx`, `fpbits`, `valarray`, 
 | exported types and classes | names kept as data in `surface` (`num_surface_name(i)`, `num_surface_kind(i)`) | the real types |
 
 Built: splitmix, xoshiro, pcg, minstd, mt (engines match the C++ reference outputs), integer distributions, Q32.32 complex numbers, binary64 classification on bit patterns, valarray reductions. Prefix of the functions: `num_`. Gated entries answer `ADV_E_GATE_NUMERICS`.
+
+Float scalar functions: see ../numerics_float (level six, own package) because a level one root cannot import a higher pragma unit.

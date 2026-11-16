@@ -1,0 +1,20 @@
+#
+# science_float : float64 formulas of the science modules, micro units.
+$import: $tk::testkit;
+$import: $sm::science_float;
+$buf[float64:4] s; $buf[float64:5] ez; $buf[float64:5] hy;
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"main"() -> int64 {
+    $var: float64 r <- 0.0; $var: float64 q <- 0.0; $var: int64 i <- 0;
+    tk_init();
+    s[0] <- 1.0; s[1] <- 0.0; s[2] <- 0.0; s[3] <- 1.0;
+    $while (i < 1000) { mec_orbit_step(s[0:4], 1.0, 0.001); i <- i + 1; }
+    tk_i64(m6(s[0])); tk_str(" "); tk_i64(m6(s[1])); tk_nl();
+    mec_lorentz_gamma(0.6, 1.0, &r); tk_i64(m6(r)); tk_str(" "); mec_projectile_range(10.0, 0.5235987755982988, 9.80665, &r); tk_i64(m6(r)); tk_nl();
+    opx_snell(1.0, 1.5, 0.5235987755982988, &r); tk_i64(m6(r)); tk_str(" "); opx_fresnel_reflectance(1.0, 1.5, 0.0, &r, &q); tk_i64(m6(r)); tk_str(" "); tk_i64(opx_snell(1.5, 1.0, 1.0, &r)); tk_nl();
+    thm_van_der_waals_pressure(1.0, 0.001, 300.0, 0.364, 0.0000427, &r); tk_i64(num_lround(r)); tk_str(" "); thm_partition_two_level(1.0, 1.0, &r); tk_i64(m6(r)); tk_nl();
+    i <- 0; $while (i < 5) { ez[i] <- 0.0; hy[i] <- 0.0; i <- i + 1; }
+    ez[2] <- 1.0; edy_fdtd_step(ez[0:5], hy[0:5], 0.5); tk_i64(m6(hy[1])); tk_str(" "); tk_i64(m6(hy[2])); tk_str(" "); tk_i64(m6(ez[2])); tk_nl();
+    ele_phasor_polar(3.0, 4.0, &r, &q); tk_i64(m6(r)); tk_str(" "); tk_i64(m6(q)); tk_str(" "); tk_i64(m6(qtm_ry_probability_one(1.570796326794896))); tk_nl();
+    $ret tk_finish();
+}
