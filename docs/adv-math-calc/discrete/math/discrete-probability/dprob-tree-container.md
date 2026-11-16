@@ -1,7 +1,7 @@
 # DISCRETE PROBABILITY TREE CONTAINER — `DprobTree` (`$std::tree::dprob`) : A FROZEN, ASYNC-ACCESSIBLE TREE OVER `discrete-probability.md`
 
 - **NOTE**: New **sub-namespace member** `$std::tree::dprob` of the **`std-graph-tree`** package (`$default` scope), part of the discrete-mathematics tree (`discrete/DISCRETE-INDEX.md`), complementing the continuous catalog trees.
-- **NOTE**: Its leaves are **exactly the 788 entries** of [`discrete-probability.md`](./discrete-probability.md) (105 table rows + 683 rule lines), verified against the source by SHA-256 (§16.3).
+- **NOTE**: Its leaves are **exactly the 1074 entries** of [`discrete-probability.md`](./discrete-probability.md) (188 table rows + 886 rule lines), verified against the source by SHA-256 (§16.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`), and `$stmac` defines each state as `$struct: $state_*`.
 - **NOTE**: Error codes `E16491..E16498` are an unused block chosen for this container; the spelling is a **PENDING CONVENTION** until the error documents list it.
 
@@ -12,12 +12,12 @@ Answers *"discrete probability: distributions, concentration, Markov chains, wal
 
 ```mermaid
 flowchart LR
-    CAT["discrete-probability.md<br/>(788 entries)"] --> BLD["DprobTreeBuilder"] --> V[".vdprob (mmap, CRC32C)"] --> TREE["DprobTree"] --> EMIT["DprobEmitter"]
+    CAT["discrete-probability.md<br/>(1074 entries)"] --> BLD["DprobTreeBuilder"] --> V[".vdprob (mmap, CRC32C)"] --> TREE["DprobTree"] --> EMIT["DprobEmitter"]
 ```
 
 # 2–5. ARCHITECTURE, TAXONOMY, DATA MODEL & BUDGET (*computed*)
-- 4 levels below root: **11 Parts**, **42 Chapters**, **58 Groups**, **788 Leaves** (683 rules + 105 rows), **112 branch records**.
-- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **13746 B (~13.4 KiB)**; Cold (Tier 4) = 16N: 12608 B.
+- 4 levels below root: **17 Parts**, **65 Chapters**, **95 Groups**, **1074 Leaves** (886 rules + 188 rows), **178 branch records**.
+- Total Hot Index (Tier 0) = 8N + 16B + HeadIndex(6 B/slot at load 0.9 + 2 B/4 leaves): **19142 B (~18.7 KiB)**; Cold (Tier 4) = 16N: 17184 B.
 
 ```vetra
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
@@ -117,24 +117,53 @@ $export: {
 | **P10** | **LIMIT THEOREMS, MARTINGALES AND STOPPING IN DISCRETE PROBABILITY** | 646 | 692 | 46 |
 | P10.C01 | Limit Theorems And Approximation Error Laws | 646 | 672 | 26 |
 | P10.C02 | Martingales, Stopping Times And Wald-Type Identities | 672 | 692 | 20 |
-| **P11** | **FALLBACK AND APPROXIMATION METHODS: DISCRETE PROBABILITY** | 692 | 788 | 96 |
-| P11.C01 | Diagnosis And Method Selection | 692 | 700 | 8 |
-| P11.C02 | Poisson, Binomial And Compound Approximations With Error Laws | 700 | 711 | 11 |
-| P11.C03 | Normal, Edgeworth And Saddlepoint Approximations | 711 | 726 | 15 |
-| P11.C04 | Importance Sampling, Splitting And Rare Events | 726 | 743 | 17 |
-| P11.C05 | MCMC And Perfect Sampling With Diagnostics | 743 | 766 | 23 |
-| P11.C06 | Markov Chain Numerical Linear Algebra And Certification | 766 | 788 | 22 |
+| **P11** | **EXTENDED DISCRETE DISTRIBUTION FAMILIES** | 692 | 724 | 32 |
+| P11.C01 | Zero-Modified, Truncated And Shifted Variants | 692 | 701 | 9 |
+| P11.C02 | Mixed And Heavy-Tailed Families | 701 | 715 | 14 |
+| P11.C03 | Extremes And Order Statistics Of Discrete Variables | 715 | 719 | 4 |
+| P11.C04 | Sampling Methods For The Extended Families | 719 | 724 | 5 |
+| **P12** | **EXTENDED OCCUPANCY, URN, COUPON AND BIRTHDAY RESULTS** | 724 | 754 | 30 |
+| P12.C01 | Occupancy Distribution Formulas | 724 | 732 | 8 |
+| P12.C02 | Coupon Collector Variants And Exact Values | 732 | 740 | 8 |
+| P12.C03 | Birthday And Collision Variants | 740 | 747 | 7 |
+| P12.C04 | Urn Models And Their Exact Laws | 747 | 754 | 7 |
+| **P13** | **EXTENDED CONCENTRATION AND ANTI-CONCENTRATION RESULTS** | 754 | 789 | 35 |
+| P13.C01 | Refined Sub-Gaussian And Bernstein-Type Statements | 754 | 762 | 8 |
+| P13.C02 | Anti-Concentration Results | 762 | 770 | 8 |
+| P13.C03 | Sampling Without Replacement And Empirical Processes | 770 | 775 | 5 |
+| P13.C04 | Correlation Inequalities And Dependence | 775 | 783 | 8 |
+| P13.C05 | Martingale Concentration Details | 783 | 789 | 6 |
+| **P14** | **EXTENDED MARKOV CHAIN, MIXING AND RANDOM WALK RESULTS** | 789 | 839 | 50 |
+| P14.C01 | Named Chains With Exact Stationary Distributions | 789 | 800 | 11 |
+| P14.C02 | Hitting And Commute Times On Standard Graphs | 800 | 811 | 11 |
+| P14.C03 | Mixing, Spectral And Cutoff Facts | 811 | 821 | 10 |
+| P14.C04 | Random Walks On Lattices And Graphs, Further Results | 821 | 839 | 18 |
+| **P15** | **EXTENDED BRANCHING PROCESS AND INFORMATION MEASURE RESULTS** | 839 | 883 | 44 |
+| P15.C01 | Branching Process Generating Functions And Limit Laws | 839 | 854 | 15 |
+| P15.C02 | Entropy Of Named Discrete Distributions | 854 | 863 | 9 |
+| P15.C03 | Mutual Information, Divergences And Channels | 863 | 875 | 12 |
+| P15.C04 | Source Coding Details And Codes | 875 | 883 | 8 |
+| **P16** | **EXTENDED EXACT TABLES (MACHINE COMPUTED)** | 883 | 966 | 83 |
+| P16.C01 | Exact Tables For Occupancy, Walks, Chains And Channels | 883 | 966 | 83 |
+| **P17** | **FALLBACK AND APPROXIMATION METHODS: DISCRETE PROBABILITY** | 966 | 1074 | 108 |
+| P17.C01 | Diagnosis And Method Selection | 966 | 974 | 8 |
+| P17.C02 | Poisson, Binomial And Compound Approximations With Error Laws | 974 | 985 | 11 |
+| P17.C03 | Normal, Edgeworth And Saddlepoint Approximations | 985 | 1000 | 15 |
+| P17.C04 | Importance Sampling, Splitting And Rare Events | 1000 | 1017 | 17 |
+| P17.C05 | MCMC And Perfect Sampling With Diagnostics | 1017 | 1040 | 23 |
+| P17.C06 | Markov Chain Numerical Linear Algebra And Certification | 1040 | 1062 | 22 |
+| P17.C07 | Additional Fallback Methods For Distributions, Chains And Information Measures | 1062 | 1074 | 12 |
 
 ## 16.3 Coverage proof
 | Check | Result (*computed at generation*) |
 | :--- | :--- |
-| Source file | `discrete-probability.md`, 972 lines, SHA-256 `ce16251fdf52e457df71f723591fa8e8e421ba27ab62ae54a687ceabf29b7e19` |
-| Table rows parsed | 105 |
-| Rule lines parsed | 683 |
-| **Leaves emitted below** | **788** |
-| Source pipe-lines accounted for | 139 = 105 rows + 683 rule rows + 6 header rows + 6 separator rows |
+| Source file | `discrete-probability.md`, 1310 lines, SHA-256 `325a4de083dcb23d9b5d81727e0c0f864fd98a18268feaa1acea60ab3a0d5f07` |
+| Table rows parsed | 188 |
+| Rule lines parsed | 886 |
+| **Leaves emitted below** | **1074** |
+| Source pipe-lines accounted for | 239 = 188 rows + 886 rule rows + 7 header rows + 7 separator rows |
 | Unparsed / dropped lines | 0 |
-| Entries present in the output | 788 of 788 |
+| Entries present in the output | 1074 of 1074 |
 
 ## 16.2 Reading the catalog
 
@@ -1132,145 +1161,624 @@ Text is reproduced verbatim from the catalog (pipes escaped as `\|`; only the ba
 | 691 | `2927784f` | `Rule` | `Cycle Lemma` | `for integers x_1..x_n with each x_i <= 1 and sum k > 0 exactly k cyclic shifts have all partial sums positive; it proves the hitting time theorem P(first passage to k at time n) = (k/n) P(S_n = k) (verified in Random Walks)` |
 
 
-### Part P11 — FALLBACK AND APPROXIMATION METHODS: DISCRETE PROBABILITY  (leaves 692..787)
+### Part P11 — EXTENDED DISCRETE DISTRIBUTION FAMILIES  (leaves 692..723)
 
 
-#### P11.C01 Diagnosis And Method Selection  (leaves 692..699, 8 leaves)
-
-| ord | key | kind | expression | result / statement |
-|---:|:---|:---|:---|:---|
-| | | | **Rules** | |
-| 692 | `28c55847` | `Rule` | `Decision Tree For An Intractable Probability` | `first try exact structure (pgf product, convolution, recurrence, transfer matrix, inclusion-exclusion, symmetry reduction); then deterministic approximation with an error law (Poisson for rare weakly dependent events, normal/Edgeworth for many moderate summands, saddlepoint for tails); then a rigorous bound (Chernoff, Hoeffding, Bernstein, McDiarmid) when only a certificate is needed; then simulation (importance sampling or splitting for rare events, MCMC for unnormalised targets)` |
-| 693 | `8dc46593` | `Rule` | `Selection By Event Probability` | `for P >= 1e-3 plain Monte Carlo has relative standard deviation sqrt((1-P)/(P N)) (about 15.6 at P = 2e-7 and N = 20000, checked); below 1e-6 use tilting or splitting; below 1e-12 use exact or saddlepoint methods validated by one other method` |
-| 694 | `1bf2704a` | `Rule` | `Selection By Dependence Structure` | `independent summands use pgf, FFT or saddlepoint; negatively associated (urns, sampling without replacement, balls in bins) use Chernoff directly; local dependence uses Chen-Stein; Markov dependence uses transfer-matrix pgf, spectral or regeneration methods; martingale structure uses Azuma-Freedman` |
-| 695 | `f07014b0` | `Rule` | `Selection By Lattice Effects` | `integer-valued sums need continuity correction, lattice Edgeworth or lattice saddlepoint; the continuous formulas lose a factor n**(-1/2) accuracy at the jump size 1/sigma` |
-| 696 | `ea7e907b` | `Rule` | `Exact Versus Approximate Cost Table` | `Poisson-binomial pmf O(n**2) exact or O(n log**2 n) by FFT divide and conquer; hypergeometric tail O(min(k, n-k)) by recursion; multinomial coordinates conditioned on a sum O(k n); Markov chain n-step law O(s**2 n) dense, O(nnz n) sparse, or O(s**3) once by diagonalisation then O(s) per step` |
-| 697 | `b8ac3c4e` | `Rule` | `Failure Diagnosis Checklist` | `a Monte Carlo estimate with sample variance dominated by few draws (effective sample size below 1 percent of N) signals heavy-tailed weights; an MCMC chain with R-hat above 1.01 or ESS below 100 per parameter is not usable; a saddlepoint with relative error not decaying like 1/n signals a nearly lattice-degenerate or multimodal mgf` |
-| 698 | `4abd76d9` | `Rule` | `Two-Method Agreement Rule` | `certify an approximation by comparing two independent methods (for example saddlepoint and exact convolution on a reduced instance, or Chernoff upper and Monte Carlo) and requiring agreement within the stated error laws; disagreement beyond the error law identifies a bug or violated hypothesis` |
-| 699 | `f78c092c` | `Rule` | `Rational Exact Arithmetic Fallback` | `when floating point cancellation or underflow is suspected (probabilities below 1e-300, alternating inclusion-exclusion sums) recompute with exact rationals or with log-sum-exp; alternating sums such as derangement counts lose all digits in float beyond n about 20 but are exact in integers` |
-
-
-#### P11.C02 Poisson, Binomial And Compound Approximations With Error Laws  (leaves 700..710, 11 leaves)
+#### P11.C01 Zero-Modified, Truncated And Shifted Variants  (leaves 692..700, 9 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 700 | `29784ede` | `Rule` | `Le Cam Bound Use` | `replace a sum of independent Bernoulli(p_i) by Poisson(lambda) when sum p_i**2 is small: d_TV <= min(1, 1/lambda) sum p_i**2; for n = 1000 and p = 0.001 the bound is 0.001 (the Poisson cdf 0.919699 against exact 0.919791 in the computed table)` |
-| 701 | `570b43bd` | `Rule` | `Chen-Stein With Local Dependence: for dependent rare events (pattern counts, triangles, coincidences) bound d_TV by min(1,1/lambda)(b_1 + b_2) + min(1, 1.4/sqrt(lambda)) b_3; the three terms are computable from neighbourhood structure with cost O(n d) for neighbourhood size d; sharp when b_1 + b_2 + b_3` | `0` |
-| 702 | `d1c4567d` | `Rule` | `Poisson Approximation Failure Modes` | `fails when events cluster (runs, repeated words); use compound Poisson with clump size law (Barbour-Chryssaphinou) or the Poisson clumping heuristic with clump rate from the autocorrelation of the pattern (Conway overlap polynomial)` |
-| 703 | `53b2ec45` | `Rule` | `Binomial Approximation Of Poisson-Binomial` | `use Binomial(n, pbar) when p_i are of moderate size: Ehm bound sum (p_i - pbar)**2/(2 (n+1) pbar (1 - pbar)); use a translated Poisson (Rollin, Barbour-Xia) with d_TV = O(1/sqrt(sum p_i q_i)) when variance is large` |
-| 704 | `d8083e0d` | `Rule` | `Translated Poisson Approximation` | `approximate an integer sum W by k + Poisson(lambda) matching mean and variance with k = floor(mu - sigma**2) and lambda = sigma**2 + frac; total variation error O(1/sigma) under local dependence (Rollin 2007), better than normal when W is skewed` |
-| 705 | `c0e88e8e` | `Rule` | `Negative Binomial Approximation` | `for overdispersed counts match mean and variance with NB(r,p), r = mu**2/(sigma**2 - mu); Stein-method bounds exist for sums with positive dependence; use when sigma**2 > mu and the pgf is dominated by a pole` |
-| 706 | `6bc2d994` | `Rule` | `Poisson Mixture Calibration` | `fit zero-inflated, hurdle or gamma-Poisson models by moment or EM matching; the diagnostic is the dispersion index and the zero fraction versus exp(-mu)` |
-| 707 | `d7b02d39` | `Rule` | `Hypergeometric Via Binomial And Exact Recursion` | `for n << N use Binomial with finite-population correction (N-n)/(N-1) in the variance; the exact upper tail is computed in O(n) by the ratio recursion P(k+1)/P(k) = (K-k)(n-k)/((k+1)(N-K-n+k+1)) from the mode outward in log space` |
-| 708 | `36de21a3` | `Rule` | `Continued Fraction For Binomial And Poisson Tails` | `the regularised incomplete beta I_x(a,b) (binomial tail) and incomplete gamma (Poisson tail) are evaluated by the modified Lentz continued fraction with convergence in O(sqrt(max(a,b))) terms; switch the continued fraction when x > (a+1)/(a+b+2) to preserve stability and avoid cancellation` |
-| 709 | `e5f8c2c9` | `Rule` | `Temme Uniform Asymptotics` | `for incomplete gamma P(a,x) with large a uniformly in x/a use Temme's erfc expansion with relative error O(a**(-1)) per order, avoiding the transition-region failure of the normal and Poisson-series methods (DLMF 8.12)` |
-| 710 | `82617e12` | `Rule` | `Exact Tail By Recursion In Log Space` | `compute pmf values from the mode with ratios and sum outward until terms fall below eps times the sum; error below eps, cost O(sigma sqrt(log(1/eps))); never evaluate C(n,k) directly for n above 1e3 in float` |
+| 692 | `4533f17e` | `Rule` | `Zero-Inflated Binomial` | `P(0) = pi + (1-pi)(1-p)**n, P(k) = (1-pi) C(n,k) p**k (1-p)**(n-k) for k >= 1; mean (1-pi) n p, variance (1-pi) n p (1 - p + pi n p), pgf pi + (1-pi)(1-p+p z)**n; sampling is a Bernoulli(pi) gate followed by a binomial draw` |
+| 693 | `4cd9825f` | `Rule` | `Zero-Inflated Poisson Moments` | `mean (1-pi) lambda, variance (1-pi) lambda (1 + pi lambda), index of dispersion 1 + pi lambda > 1 for pi > 0 (overdispersion), pgf pi + (1-pi) e**(lambda (z-1)); the zero probability exceeds e**(-lambda) by pi (1 - e**(-lambda)) (machine checked by direct summation)` |
+| 694 | `ca694403` | `Rule` | `Zero-Inflated Negative Binomial: base NB with mean m and size r (variance m + m**2/r): mean (1-pi) m, variance (1-pi) m (1 + m/r + pi m); the Poisson and binomial cases are the limits r` | `inf and the integer-r Pascal form` |
+| 695 | `e44e0ec5` | `Rule` | `Zero-Truncated Binomial` | `P(k) = C(n,k) p**k q**(n-k)/(1 - q**n), k = 1..n, q = 1-p; mean n p/(1 - q**n); arises when only nonempty groups are observed (ascertainment bias in family-size data)` |
+| 696 | `f2d95e6c` | `Rule` | `Zero-Truncated Negative Binomial: P(k) = C(k+r-1,k) p**r q**k/(1 - p**r), k >= 1; mean r q/(p (1 - p**r)); the limit r` | `0 is the logarithmic series with parameter q (Fisher)` |
+| 697 | `e4584432` | `Rule` | `Hurdle Poisson` | `P(0) = pi, P(k) = (1-pi) e**(-lambda) lambda**k/(k! (1 - e**(-lambda))), k >= 1; mean (1-pi) lambda/(1 - e**(-lambda)); the zero part and the positive part are separately parametrised, unlike zero inflation where zeros also come from the base law` |
+| 698 | `a843caa5` | `Rule` | `Truncated Geometric On 0..N` | `P(k) = (1-q) q**k/(1 - q**(N+1)); mean q/(1-q) - (N+1) q**(N+1)/(1 - q**(N+1)) (machine checked); the maximum-entropy law on 0..N for a given mean is of this form for any q > 0 including q > 1` |
+| 699 | `d69b44f6` | `Rule` | `Memoryless Truncation Of Geometric` | `if X is geometric on {0,1,...} then X given X >= j equals j + an independent copy of X in law; hence the zero-truncation of a geometric law is 1 + the same geometric` |
+| 700 | `24d13eca` | `Rule` | `(a,b,1) Class Of Zero-Modified Laws` | `p_k = (a + b/k) p_(k-1) for k >= 2 with p_0 and p_1 free; the logarithmic law is a = q, b = -q (since p_k proportional to q**k/k), and zero-truncated and zero-modified versions of the (a,b,0) laws all belong to it` |
 
 
-#### P11.C03 Normal, Edgeworth And Saddlepoint Approximations  (leaves 711..725, 15 leaves)
+#### P11.C02 Mixed And Heavy-Tailed Families  (leaves 701..714, 14 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 711 | `b1ffdd74` | `Rule` | `Normal Approximation With Berry-Esseen Certificate` | `P(S <= x) = Phi(z) +- 0.4748 rho/(sigma**3 sqrt n) (iid); for Binomial(100,0.05) the certificate is 0.4748 (p**2 + q**2)/sqrt(n p q) = 0.197, about 16 times the actual error and too loose to be useful, while the actual continuity-corrected error at k = 3 is 0.012; use only when n p q > 100 or when a certified bound is required` |
-| 712 | `2b504101` | `Rule` | `Continuity Correction Rule` | `use Phi((k + 1/2 - mu)/sigma) for P(S <= k) and the symmetric half-integer shifts for P(S = k) and P(a <= S <= b); without it relative errors reach 61 percent (Binomial(100,0.05) <= 3: exact 0.2578, corrected 0.2456, uncorrected 0.1794)` |
-| 713 | `6364dd08` | `Rule` | `Edgeworth Expansion Use` | `P(S_n <= x) = Phi(z) - phi(z) (kappa_3/(6 sigma**3 sqrt n)) (z**2 - 1) + O(1/n) (non-lattice, Cramer condition); with the next term of order 1/n involving kappa_4 and kappa_3**2; accurate near the centre, can go negative in the tails so never used for events below 1e-3` |
-| 714 | `771026e9` | `Rule` | `Cornish-Fisher Quantile Expansion` | `z_p + (z_p**2 - 1) kappa_3/(6 sigma**3 sqrt n) + ... inverts the Edgeworth series for quantiles with error O(1/n); a fast quantile for count data at n of order 100` |
-| 715 | `93fb8fec` | `Rule` | `Saddlepoint Approximation Of The pmf` | `p(k) = (1/sqrt(2 pi K''(theta))) exp(K(theta) - theta k) (1 + O(1/n)) with K'(theta) = k, one Newton solve for theta; valid with relative error uniformly in large deviation ranges; costs O(1) per pmf value instead of O(n) convolution` |
-| 716 | `de10ed8c` | `Rule` | `Lugannani-Rice Tail Formula With Lattice Correction` | `P(S >= k) ~ 1 - Phi(w) + phi(w) (1/u - 1/w) with w = sgn(theta) sqrt(2 n (theta a - K(theta))), u = (1 - e**(-theta)) sqrt(n K''(theta)) and a = k/n for integer sums; measured relative errors 4e-4, 1e-4 and 1.5e-4 for Binomial(100,0.1) >= 20, Binomial(400,0.5) >= 221 and Binomial(1000,0.01) >= 30 against -61 percent, +0.3 percent and -99.9 percent for the continuity-corrected normal` |
-| 717 | `f476f0ce` | `Rule` | `Saddlepoint Failure Modes` | `breaks down at the mean (w = 0, use the limiting form 1/2 + K'''/(6 sqrt(2 pi) K''**(3/2)) with n factors), when the mgf is infinite near the required theta (heavy tails), and for sums of few terms with multimodal laws; check by comparing with a 3-point exact convolution` |
-| 718 | `88f6bced` | `Rule` | `Saddlepoint For Conditional And Multivariate Problems` | `conditional distributions (Skovgaard) and marginal tails of multinomial and contingency tables use the double saddlepoint (Booth-Butler) with relative error O(1/n); the exact conditional p-value of Fisher tests is approximated this way when enumeration is infeasible` |
-| 719 | `f6c0a0f3` | `Rule` | `Large Deviation Rate Fallback` | `when only logarithmic accuracy is needed use Cramer exp(-n I(a)) with Bahadur-Rao prefactor 1/((1 - e**(-theta)) sigma_theta sqrt(2 pi n)) for lattice sums; measured ratio to the exact tail 0.88 at n = 100 and 0.997 at n = 6400 for Binomial with p = 0.3 and a = 0.4` |
-| 720 | `c13f8127` | `Rule` | `Exponential Tilting Identity` | `P(S >= k) = M(theta)**n E_theta[e**(-theta S) 1(S >= k)] with tilted law Q_theta; the tilt chosen so that E_theta S = k removes the exponential factor and yields both the saddlepoint formula and the optimal importance sampler` |
-| 721 | `5d854f22` | `Rule` | `Stirling And Entropy Forms For Binomial Coefficients` | `use the bracketed Stirling series or C(n,k) between 2**(n h(k/n))/sqrt(8 n x (1-x)) and 2**(n h(k/n))/sqrt(2 pi n x (1-x)) when logs are needed with relative accuracy below 5 percent on the prefactor` |
-| 722 | `f3942082` | `Rule` | `Fast Fourier Transform Convolution Of Pmfs` | `the pmf of a sum of n independent integer variables supported on [0,m] is computed by DFT of each pmf, pointwise product, inverse DFT in O(N log N) with N the next power of two above the support; the characteristic-function method for Poisson-binomial (Hong 2013) evaluates the pmf at all points in O(n**2) or O(n log n) with FFT; roundoff gives absolute error about 1e-16 times log N, so tiny tails need the log-space recursion instead` |
-| 723 | `229c1a22` | `Rule` | `Divide And Conquer Pgf Product` | `multiply the n linear factors (1 - p_i + p_i z) in a balanced tree with FFT polynomial products for O(n log**2 n) total; the direct dynamic programme is O(n k) when only P(S <= k) is needed` |
-| 724 | `b441cf32` | `Rule` | `Transfer-Matrix Pgf For Markov-Dependent Counts` | `for counts of patterns or visits along a Markov chain the pgf is the dominant behaviour of the matrix with entries P(i,j) z**(w(i,j)); the pmf comes from the characteristic polynomial series in O(s**3 n) and the tail from the dominant eigenvalue singularity (see Recurrences and Generating Functions M09 once written)` |
-| 725 | `7f1a70df` | `Rule` | `Poissonisation Fallback` | `replace a fixed n by Poisson(n) to decouple bin counts, compute the independent-count probability, then de-Poissonise with the factor e sqrt(n) (any event) or 2 (monotone events); the loss is lower order for concentration statements` |
+| 701 | `aa533b5a` | `Rule` | `Zeta Distribution Raw Moments` | `P(X=k) = k**(-s)/zeta(s), k >= 1, s > 1; E[X**m] = zeta(s-m)/zeta(s), finite exactly when s > m + 1, so the mean needs s > 2 and the variance s > 3; pgf Li_s(z)/zeta(s)` |
+| 702 | `dd765637` | `Rule` | `Zeta Divisibility Independence Property` | `for a zeta(s) variable the events {p divides X} for distinct primes p are independent with probability p**(-s) (Golomb), because P(d divides X) = d**(-s) for every d; hence the prime factorisation exponents are independent geometric variables with ratio p**(-s)` |
+| 703 | `8815f65f` | `Rule` | `Zeta Coprime Pair Probability` | `for independent zeta(s) variables P(gcd(X,Y) = 1) = prod_p (1 - p**(-2 s)) = 1/zeta(2 s); for the uniform law on 1..N the limit is 6/pi**2 = 0.6079` |
+| 704 | `671c590d` | `Rule` | `Beta-Geometric Distribution` | `r = 1 case, P(X=k) = B(alpha+1, beta+k)/B(alpha,beta), k >= 0; mean beta/(alpha-1) for alpha > 1; models heterogeneous per-trial success probability (machine checked: sums to 1, mean beta/(alpha-1))` |
+| 705 | `fc9482ab` | `Rule` | `Beta-Binomial Intraclass Correlation Form` | `with rho = 1/(alpha+beta+1) and p = alpha/(alpha+beta) the variance is n p (1-p) (1 + (n-1) rho) = n p (1-p)(alpha+beta+n)/(alpha+beta+1); rho is the correlation between any two trials of the exchangeable Bernoulli sequence` |
+| 706 | `eb8ca784` | `Rule` | `Dirichlet-Multinomial Covariance: with A = sum alpha_i and p_i = alpha_i/A, Var(X_i) = n p_i (1-p_i)(n+A)/(1+A) and Cov(X_i,X_j) = -n p_i p_j (n+A)/(1+A); the factor (n+A)/(1+A) exceeds 1 and tends to 1 as A` | `inf (multinomial limit)` |
+| 707 | `d51bc663` | `Rule` | `Polya Urn Sequence Probability` | `drawing with replacement of one extra ball of the drawn colour from an urn with a red and b black, a specific sequence with k reds in n draws has probability a**(k rising) b**((n-k) rising)/(a+b)**(n rising), the same for every ordering (exchangeability), and the red fraction converges to Beta(a,b) (de Finetti)` |
+| 708 | `4ef8f7b9` | `Rule` | `Logarithmic-Poisson Compound Identity` | `a Poisson number with mean -r log(1-theta) of independent log-series(theta) summands is NB(r, 1-theta); in pgf terms exp(-r log(1-theta) (log(1-theta z)/log(1-theta) - 1)) = ((1-theta)/(1-theta z))**r (Fisher, Williams)` |
+| 709 | `8648cdd2` | `Rule` | `Logarithmic Series Geometric Mixture Sampler` | `if U is uniform on (0,1), Q = 1 - (1-theta)**U and X is geometric on {1,2,...} with P(X=k) = Q**(k-1)(1-Q) then X is logarithmic with parameter theta (machine checked numerically for k = 1,2,3)` |
+| 710 | `b239f1f5` | `Rule` | `Generalized Poisson Distribution (Consul)` | `P(k) = theta (theta + lambda k)**(k-1) e**(-theta - lambda k)/k!, 0 <= lambda < 1; mean theta/(1-lambda), variance theta/(1-lambda)**3 (machine checked); lambda = 0 is Poisson and the Borel family is a limiting case` |
+| 711 | `ecae53e3` | `Rule` | `Discrete Weibull Type I` | `P(X >= k) = q**(k**beta), k >= 0, 0 < q < 1, beta > 0; hazard 1 - q**((k+1)**beta - k**beta); beta = 1 is geometric; inversion X = floor((log U/log q)**(1/beta)) for U uniform on (0,1)` |
+| 712 | `76a9fcba` | `Rule` | `Discrete Laplace Distribution` | `P(k) = (1-a)/(1+a) a**abs(k), k in Z, 0 < a < 1; mean 0, variance 2 a/(1-a)**2; equals the difference of two independent geometric variables with ratio a, and with a = e**(-epsilon) it is the noise of the epsilon-differentially-private geometric mechanism for integer counts` |
+| 713 | `02e7cc1a` | `Rule` | `Noncentral Hypergeometric (Fisher)` | `P(X=x) proportional to C(K,x) C(N-K,n-x) omega**x with odds ratio omega, the conditional law of the first of two independent binomials given their sum; omega = 1 recovers the central hypergeometric law` |
+| 714 | `aa6a6de4` | `Rule` | `Multivariate Hypergeometric Covariance` | `for n draws without replacement from N items with K_i of type i, Cov(X_i,X_j) = -n (K_i/N)(K_j/N)(N-n)/(N-1) and Var(X_i) = n (K_i/N)(1 - K_i/N)(N-n)/(N-1); the finite population factor (N-n)/(N-1) applies to every covariance` |
 
 
-#### P11.C04 Importance Sampling, Splitting And Rare Events  (leaves 726..742, 17 leaves)
-
-| ord | key | kind | expression | result / statement |
-|---:|:---|:---|:---|:---|
-| | | | **Rules** | |
-| 726 | `b304984c` | `Rule` | `Importance Sampling Estimator` | `P(A) = E_Q[1_A (dP/dQ)] estimated by (1/N) sum w_i 1_A(X_i), unbiased with variance (E_Q[1_A w**2] - P(A)**2)/N; zero-variance proposal Q* = P(. \| A) is unusable directly but guides the choice` |
-| 727 | `040e98b4` | `Rule` | `Exponential Tilting For Sums` | `sample Binomial(n,q) with q = k/n and weight w = (p/q)**x ((1-p)/(1-q))**(n-x); for P(Binomial(1000,0.01) >= 30) = 2.06e-7 with N = 20000 draws the estimate is 2.11e-7 with standard error 3.7e-9 (1.8 percent), against relative standard deviation 15.6 for plain Monte Carlo` |
-| 728 | `2c9b8d80` | `Rule` | `Asymptotic Optimality Of Tilting` | `for sums of iid variables the tilted sampler has bounded relative error as n grows for the Cramer event (strong efficiency requires e.g. light tails) while plain Monte Carlo needs N of order 1/P draws` |
-| 729 | `da8ca974` | `Rule` | `Heavy-Tail Importance Sampling Failure` | `exponential tilting is infeasible for zeta or Yule-Simon summands (no mgf); use conditional Monte Carlo (Asmussen-Kroese: condition on all summands but the largest) or hazard-rate twisting, achieving bounded relative error for subexponential sums` |
-| 730 | `023d5fd8` | `Rule` | `Cross-Entropy Method For Rare Events` | `iteratively pick the proposal in a parametric family minimising KL divergence to the optimal sampler using elite samples at an adaptive level (rho about 0.1), update parameters by weighted maximum likelihood (closed form for exponential families), converge in typically 5 to 15 iterations; final estimate uses a fresh sample` |
-| 731 | `02d928ea` | `Rule` | `Effective Sample Size Diagnostic` | `ESS = (sum w_i)**2/sum w_i**2 should be at least 1 percent of N; ESS collapse indicates a mismatched proposal; the coefficient of variation of weights estimates the chi-square divergence between proposal and target` |
-| 732 | `6b487a73` | `Rule` | `Self-Normalised Importance Sampling` | `for unnormalised targets use sum w_i f(X_i)/sum w_i with bias O(1/N) and asymptotic variance E_Q[w**2 (f - mu)**2]/(E_Q w)**2; the Renyi divergence D_2 controls the needed N (N of order exp(D_2))` |
-| 733 | `b6487ac4` | `Rule` | `Multilevel Splitting Fixed Effort` | `with levels L_0 < ... < L_m and conditional level-crossing probabilities p_j the rare probability is prod p_j estimated by N particles per level (cloning survivors); variance relative to P is about sum (1 - p_j)/(N p_j), optimal p_j near 0.2 to 0.3 per level` |
-| 734 | `caaf797c` | `Rule` | `Adaptive Multilevel Splitting (AMS)` | `choose each level as the (1 - 1/k)-quantile of the maximum of the particle trajectories and kill the lowest k particles per round (Cerou-Guyader), giving an unbiased estimator of P with relative variance about (-ln P)/N for the last-particle version and no manual level design` |
-| 735 | `52ddd440` | `Rule` | `Subset Simulation` | `estimate P(F) = prod P(F_{j+1} \| F_j) with MCMC (modified Metropolis) sampling from each conditional level at p_0 = 0.1; cost per level N evaluations, levels about log P / log p_0; estimates are biased by O(1/N) and correlated, so report the coefficient of variation with the chain autocorrelation factor` |
-| 736 | `5bd1e2ac` | `Rule` | `Importance Splitting Versus Tilting` | `splitting needs only a score function and a Markov simulator, no closed-form likelihood ratio; tilting needs the mgf; splitting is the fallback for path-dependent events on Markov chains and queues` |
-| 737 | `2a797fb1` | `Rule` | `Conditional Monte Carlo And Rao-Blackwellisation` | `replace an indicator by its conditional probability given part of the randomness (for sums of exponentials or geometrics condition on all but one term); variance never increases (law of total variance) and often drops by orders of magnitude for tail probabilities` |
-| 738 | `5d77d9b3` | `Rule` | `Control Variates` | `with a control C of known mean E[C], estimate E[Y] by mean(Y - beta (C - E C)) with beta = Cov(Y,C)/Var(C); variance factor 1 - rho**2; for counts use the Poisson or binomial surrogate with known moments` |
-| 739 | `4818399d` | `Rule` | `Antithetic And Stratified Sampling` | `antithetic pairs reduce variance for monotone integrands; stratifying a discrete input with proportional allocation never increases variance; Latin hypercube for several independent discrete inputs` |
-| 740 | `ea4066cf` | `Rule` | `Quasi-Monte Carlo For Discrete Problems` | `map Sobol or Halton points through inverse cdfs; error O((log N)**d/N) for smooth d-dimensional functionals but loses the benefit for indicator functions of rare events (discontinuities give O(N**(-1/2 - 1/(2d))))` |
-| 741 | `1dab82e1` | `Rule` | `Splitting And Tilting For Gambler Ruin Type Events` | `for walks with negative drift the ruin-probability tilt is the conjugate walk with p and q exchanged (Lundberg), giving the exact unbiased estimator with weight (q/p)**(S_T) equal to a constant, i.e. zero variance` |
-| 742 | `c599afde` | `Rule` | `Cost Table For Rare Event Estimators` | `plain Monte Carlo cost 1/(P eps**2); exponential tilting 1/eps**2 with bounded relative error; cross-entropy 1/eps**2 plus tuning iterations; splitting (ln(1/P))**2/eps**2 times effort constant; subset simulation (ln(1/P))**2/eps**2 times autocorrelation factor` |
-
-
-#### P11.C05 MCMC And Perfect Sampling With Diagnostics  (leaves 743..765, 23 leaves)
+#### P11.C03 Extremes And Order Statistics Of Discrete Variables  (leaves 715..718, 4 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 743 | `0a07dc94` | `Rule` | `Metropolis-Hastings Tuning` | `random-walk proposals have optimal acceptance about 0.234 in high dimensions (Roberts-Gelman-Gilks) and 0.44 in one dimension, with proposal scale 2.38/sqrt(d) times target scale; discrete targets use symmetric moves on the lattice and the same acceptance heuristics` |
-| 744 | `8ed6a9f9` | `Rule` | `Gibbs And Block Gibbs Scans` | `update strongly correlated coordinates jointly; random scan is reversible, systematic scan is not but has the same stationary law; collapsed sampling integrates out nuisance parameters for faster mixing` |
-| 745 | `9f35f014` | `Rule` | `Glauber And Swendsen-Wang For Spin Systems` | `single-spin Glauber mixes in O(n log n) at high temperature and exponentially slowly near and below criticality on the complete graph; the Swendsen-Wang and Wolff cluster updates remove critical slowing down on lattices (dynamic exponent z about 0.2 to 0.5 in 2D) but not on frustrated models` |
-| 746 | `886ff459` | `Rule` | `Parallel Tempering` | `run replicas at inverse temperatures beta_1 < ... < beta_m and swap neighbours with probability min(1, exp((beta_i - beta_j)(E_i - E_j))); the temperature ladder is spaced so swap acceptance is near 0.2 to 0.4, number of replicas of order sqrt(heat capacity); fixes multimodality at cost m` |
-| 747 | `84e7ea17` | `Rule` | `Wang-Landau And Multicanonical Sampling: estimate the density of states g(E) adaptively with a flat-histogram rule and a modification factor f` | `sqrt(f); error saturates at about sqrt(ln f) so use 1/t schedules for convergence` |
-| 748 | `4891854e` | `Rule` | `Pseudo-Marginal And Exact-Approximate MCMC` | `replacing the likelihood by an unbiased nonnegative estimate keeps the target exactly invariant (Andrieu-Roberts) provided the estimator variance is O(1) (log-likelihood variance about 1.7 at the optimum)` |
-| 749 | `aabc068c` | `Rule` | `Burn-In And Initialisation` | `discard a transient guided by the relaxation time rather than a fixed 10 percent; start from several overdispersed points; for exact initial law use a perfect sampler or a stationary draw from a short-run pilot` |
-| 750 | `57a0c2f4` | `Rule` | `Gelman-Rubin R-hat` | `with m chains of length n, W the mean within-chain variance and B/n the between-chain variance of means, R-hat = sqrt(((n-1)/n W + B/n)/W); split chains and use rank normalisation (Vehtari et al. 2021) and require R-hat < 1.01` |
-| 751 | `667c79c4` | `Rule` | `Effective Sample Size And Integrated Autocorrelation` | `ESS = N/(1 + 2 sum_k rho_k) with a Geyer initial positive sequence truncation, asymptotic variance sigma_as**2 = Var_pi(f) (1 + 2 sum rho_k); report the Monte Carlo standard error sqrt(sigma_as**2/N) not sqrt(Var/N)` |
-| 752 | `bcaa1880` | `Rule` | `Batch Means And Spectral Variance Estimators` | `batch means with batch size about N**(1/2) or N**(1/3) estimate sigma_as**2 consistently with rate N**(-1/6) to N**(-1/3); overlapping batch means reduce variance by one third; initial sequence estimators are conservative for reversible chains` |
-| 753 | `58521196` | `Rule` | `Fixed-Width Stopping Rule` | `stop when the half-width t_alpha sigma_hat/sqrt(N) falls below the target (Jones-Haran-Caffo-Neath); simultaneous relative-standard-deviation rules control multivariate error` |
-| 754 | `d099bdf7` | `Rule` | `Geweke And Heidelberger-Welch Tests` | `compare the first 10 percent with the last 50 percent by a spectral z-score; stationarity tests detect drift but cannot prove convergence, only certify its absence` |
-| 755 | `0c7c0531` | `Rule` | `Mixing Time Estimation By Coupling Experiments` | `run two copies from extreme states with a coupling (grand coupling for monotone systems) and take the 0.75 quantile of coalescence times; gives an upper bound on t_mix(1/4) up to constant; rigorous bounds need path coupling or the contraction condition` |
-| 756 | `b3ab2d50` | `Rule` | `Spectral Gap Estimation` | `estimate the second eigenvalue of a reversible chain by power iteration on a deflated operator or via the autocorrelation decay rate of a slow test function; the relaxation time t_rel = 1/(1 - lambda_2) controls autocorrelation of every L2 function` |
-| 757 | `145a2b38` | `Rule` | `Coupling From The Past (Propp-Wilson)` | `run the chain from time -T with common random maps f_t for increasing T = 1, 2, 4, ... until the composition F_(-T..0) is constant; output is exactly stationary (not biased by burn-in); expected number of steps is at most 2 E[coalescence time] times the doubling overhead (2 to 4)` |
-| 758 | `bea9c48c` | `Rule` | `Monotone Coupling From The Past` | `for a monotone chain with extremal states s_min and s_max only the two trajectories started at s_min and s_max need be tracked; coalescence of the two sandwiches all states; applied to Ising, random-cluster, permutations and queueing with cost O(number of chains steps) per sample` |
-| 759 | `dfea57d1` | `Rule` | `Dominated CFTP And Read-Once CFTP` | `dominated CFTP handles infinite or unbounded state spaces by a dominating process run backwards (Kendall); read-once CFTP (Wilson) uses forward simulation in blocks with O(1) memory and stops by a verification event` |
-| 760 | `69cd3be5` | `Rule` | `Fill Algorithm` | `an interruptible perfect sampler that decouples the output from the running time by sampling the path conditionally on coalescence (Fill 1998); avoids the bias of impatient CFTP users who abort long runs` |
-| 761 | `a7699c79` | `Rule` | `Perfect Sampling Failure Modes` | `restarting with fresh randomness instead of reusing the past maps produces bias; aborting runs longer than a cutoff biases the output; coalescence time is the mixing-time analogue, exponential in torpid regimes; verify exactness by chi-square on a small instance where pi is known` |
-| 762 | `0eb6c2d6` | `Rule` | `Unbiased MCMC With Couplings` | `run two coupled chains offset by one lag until they meet at time tau and form the telescoping estimator H = f(X_k) + sum_(t=k+1..tau-1) (f(X_t) - f(Y_(t-1))) (Jacob-O'Leary-Atchade) which is unbiased and embarrassingly parallel; finite variance if tau has a geometric tail` |
-| 763 | `1ea0dd55` | `Rule` | `Wilson Algorithm For Random Spanning Trees` | `uniform spanning tree by loop-erased walks with expected steps equal to mean commute time, O(n) to O(n**3); generalises to exact sampling of determinantal and weighted trees` |
-| 764 | `b9084d81` | `Rule` | `Exact Sampling Of Discrete Gaussian And Laplace Noise` | `use the integer-only Bernoulli(exp(-gamma)) subroutines and discrete Laplace proposals so the output has no floating-point leakage (privacy-critical samplers); expected O(1) iterations` |
-| 765 | `3657a413` | `Rule` | `Importance Resampling And Particle Filters For Discrete State Spaces` | `sequential importance resampling with ESS threshold N/2 and systematic resampling (variance below multinomial resampling) gives unbiased likelihood estimates; error of order 1/sqrt(N) uniform in time under mixing assumptions` |
+| 715 | `28bc5f96` | `Rule` | `Minimum Of Independent Geometric Variables` | `the minimum of independent geometric variables on {1,2,...} with ratios q_i is geometric with ratio prod q_i, since P(min > k) = prod q_i**k; the identity fails for the maximum` |
+| 716 | `9dd89496` | `Rule` | `Expected Maximum Of Geometric Variables` | `n iid geometric variables on {1,2,...} with ratio q have E[max] = sum_(j=1..n) (-1)**(j+1) C(n,j)/(1 - q**j) (machine checked against the tail sum), approximately log(n)/log(1/q) + 1/2 + gamma/log(1/q) up to a bounded oscillating term` |
+| 717 | `ae244824` | `Rule` | `Discrete Order Statistic Law` | `for iid variables with cdf F the k-th smallest of n has P(X_(k) <= x) = sum_(j=k..n) C(n,j) F(x)**j (1-F(x))**(n-j), a binomial tail, and its pmf follows by differencing; ties make the pmf differ from the continuous beta formula` |
+| 718 | `da897e88` | `Rule` | `Maximum Of Uniform Discrete Variables` | `for n iid uniform on {1..m} P(max <= x) = (x/m)**n and E[max] = m - sum_(x=1..m-1) (x/m)**n, tending to m - m/(n+1) for large m` |
 
 
-#### P11.C06 Markov Chain Numerical Linear Algebra And Certification  (leaves 766..787, 22 leaves)
+#### P11.C04 Sampling Methods For The Extended Families  (leaves 719..723, 5 leaves)
 
 | ord | key | kind | expression | result / statement |
 |---:|:---|:---|:---|:---|
 | | | | **Rules** | |
-| 766 | `dce24488` | `Rule` | `GTH Algorithm For Stationary Vectors` | `Grassmann-Taksar-Heyman eliminates states with subtraction-free updates (diagonals computed as sums of off-diagonal entries), cost O(s**3) and componentwise high relative accuracy even for nearly decomposable chains; reproduced pi = (1/4, 3/8, 3/8) exactly on the three-state example` |
-| 767 | `137226ca` | `Rule` | `Power Iteration And Lazy Chains` | `iterate x P; convergence factor \|lambda_2\| per step, fails for periodic chains (lambda = -1) so use (P + I)/2; stop when the l1 residual \|\|x P - x\|\| is below tol times the gap estimate` |
-| 768 | `86adae9d` | `Rule` | `Krylov And Sparse Stationary Solvers` | `solve (I - P**T) x = 0 with normalisation by GMRES or BiCGStab with ILU preconditioner, or by Arnoldi for the unit eigenvalue; cost O(nnz) per iteration; conditioning of the stationary problem is governed by the group inverse norm` |
-| 769 | `5f6df190` | `Rule` | `Aggregation-Disaggregation And Multigrid` | `iterative aggregation-disaggregation (Koury-McAllister-Stewart) accelerates nearly completely decomposable chains by solving a coarse chain on aggregated states with convergence factor tied to the coupling strength epsilon, not to the slow mixing` |
-| 770 | `e407efee` | `Rule` | `Perturbation Bounds For Stationary Vectors` | `the stationary vector changes by \|\|pi~ - pi\|\|_1 <= kappa \|\|E\|\|_inf with condition number kappa = max_(i,j) \|(Z_ij)\| or 1/(2 (1 - tau_1)) with tau_1 the Dobrushin coefficient; mean first passage times are the sensitivity currency (Meyer, Seneta)` |
-| 771 | `eead20b8` | `Rule` | `Uniformisation For Continuous-Time Chains` | `e**(tQ) v = sum_k Poisson(q t; k) (I + Q/q)**k v with q >= max exit rate; truncate at the Fox-Glynn window with error below eps; cost O(nnz q t) and unconditionally stable (all terms nonnegative); for stiff chains use Krylov exponentials (Expokit)` |
-| 772 | `24a3fa6c` | `Rule` | `Absorption Probabilities And Hitting Times Via Linear Systems` | `solve (I - Q) h = 1 or (I - Q) b = r sparsely; for nearly-decomposable transient blocks use GTH-style state reduction; condition number of I - Q is about the largest expected absorption time` |
-| 773 | `f1bd3a84` | `Rule` | `Matrix Power By Squaring And Spectral Decomposition` | `P**t via O(s**3 log t) repeated squaring or via diagonalisation with O(s**3) setup and O(s) per entry; for reversible chains symmetrise D**(1/2) P D**(-1/2) and use a symmetric eigensolver for stable eigenvalues` |
-| 774 | `84ec19da` | `Rule` | `Exact Rational Verification Of Chains` | `stationary vectors, hitting times and fundamental matrices of small chains are exact with fraction arithmetic (all hitting-time tables of this catalogue are computed this way); denominators grow like s log s bits so use for s up to a few hundred` |
-| 775 | `2dd6c299` | `Rule` | `Lumping And State-Space Reduction` | `exploit symmetries (orbit chains, Hamming weight for hypercube, partition counts for urn models) to reduce an exponential state space to polynomial before any numerical solve; verify strong lumpability by checking row-block sums are constant` |
-| 776 | `6b647d0f` | `Rule` | `Spectral Certificate Of Mixing` | `lower and upper bounds t_mix in [(t_rel - 1) ln(1/(2 eps)), t_rel ln(1/(eps pi_min))] (reversible chains); the gap is computed to certified precision by interval Lanczos or Sturm sequences for tridiagonal birth-death chains` |
-| 777 | `d388ad39` | `Rule` | `Birth-Death Chain Exact Methods` | `stationary law by the product formula, hitting times by two-sided recursions in O(s), eigenvalues of the tridiagonal Jacobi matrix by bisection with Sturm counts; numerically stable and rigorous, the fallback for any one-dimensional chain` |
-| 778 | `505965e3` | `Rule` | `Canonical Paths And Conductance Certificates` | `certify a spectral gap lower bound 1/rho via explicit canonical paths (Diaconis-Stroock, Sinclair) or Cheeger conductance with bottleneck search over cuts (NP-hard in general; use sweep cuts of the second eigenvector with the Cheeger guarantee Phi <= sqrt(2 gamma))` |
-| 779 | `2b0e9de0` | `Rule` | `Concentration Bound Selection Guide` | `with variance known and summands bounded use Bennett or Bernstein; Bernoulli near the boundary use the KL Chernoff form which is never worse than Hoeffding (D >= 2 t**2); adaptivity or dependence use Azuma-Freedman or McDiarmid; heavy tails use truncation plus Bernstein, median-of-means or Catoni; computed example (Binomial(1000,0.01) >= 30) exact 2.06e-7, KL Chernoff 1.9e-6, Bernstein 5.7e-6, Hoeffding 0.45` |
-| 780 | `e331dc82` | `Rule` | `Median-Of-Means And Catoni Estimators` | `split N samples into k = ceil(8 ln(1/delta)) blocks and take the median of block means to achieve error sigma sqrt(ln(1/delta)/N) with probability 1 - delta under only a finite variance (sub-Gaussian-type confidence)` |
-| 781 | `8ac84073` | `Rule` | `Union Bound Budgeting` | `for M simultaneous events allocate delta/M each (inflating ln(1/delta) by ln M); chaining and Gaussian-process arguments or Bonferroni-Holm give sharper simultaneous bands when events are correlated` |
-| 782 | `ddea402d` | `Rule` | `Exact Binomial Confidence Intervals` | `Clopper-Pearson from the Beta quantiles is guaranteed conservative; Wilson and Jeffreys intervals have near-nominal average coverage; Hoeffding-width intervals are guaranteed but wide by factor about 2 for small p` |
-| 783 | `1fe99fc7` | `Rule` | `Exact Tests By Network And Monte Carlo Methods` | `exact p-values for r x c tables (network algorithm of Mehta-Patel) are feasible up to moderate totals; beyond that use Metropolis sampling on the fibre of the table (Diaconis-Sturmfels Markov bases) or the double saddlepoint with relative error O(1/n)` |
-| 784 | `25c0e842` | `Rule` | `Fast Samplers For Repeated Draws` | `alias tables give O(1) per draw after O(n) setup (Vose); use FLDR or Knuth-Yao when random bits are the cost, Fenwick trees for dynamic weights, Gumbel-top-k for sampling without replacement in parallel, Philox or Threefry counters for reproducible streams (Exact Sampling Algorithms)` |
-| 785 | `91f8d181` | `Rule` | `Rejection-Inversion For Zipf Type Laws` | `Hormann-Derflinger rejection-inversion samples monotone discrete densities with O(1) expected time and no table, acceptance probability above 0.9 on typical Zipf parameters; use alias when the draw count exceeds the setup cost n` |
-| 786 | `35d92a85` | `Rule` | `Lower-Bound Certificates For Estimators` | `Fano and Le Cam two-point methods (TV or chi-square between two hypotheses) give minimax lower bounds on estimation error; match with an upper bound to certify optimality of a method (Entropy part)` |
-| 787 | `8249c1ee` | `Rule` | `Interval And Validated Bounds For Probabilities` | `bound sums of nonnegative terms by monotone envelopes (geometric tails with explicit ratio) with outward-rounded interval arithmetic; certify tail sums of pmfs by P(X >= k) <= P(k) / (1 - r) with r the ratio bound at k` |
+| 719 | `a70a97fb` | `Rule` | `Sampling Zero-Modified Laws` | `draw the Bernoulli gate first, then the base law only when needed; for truncated laws use inversion from the truncated cdf (renormalise by 1 - P0) rather than rejection when P0 is close to 1` |
+| 720 | `27f3983f` | `Rule` | `Sampling Skellam And Discrete Laplace` | `Skellam is the difference of two independent Poisson draws, discrete Laplace the difference of two independent geometric draws, both exact; cost is two base-law draws` |
+| 721 | `1b119683` | `Rule` | `Sampling Compound And Mixture Laws` | `draw the mixing parameter (gamma, beta, Dirichlet) then the conditional law; Beta-Binomial and Dirichlet-Multinomial need one beta or Dirichlet draw and one binomial or multinomial draw, which avoids tabulating the pmf` |
+| 722 | `f8bcc91e` | `Rule` | `Sampling Polya Urn Sequences Exactly` | `simulate the urn directly in O(n) or draw the Beta(a,b) limit fraction and then iid Bernoulli (exact by de Finetti for the exchangeable infinite sequence, exact for finite n with the Beta-Binomial draw)` |
+| 723 | `4245b239` | `Rule` | `Sampling Truncated And Bounded Laws` | `for a pmf bounded by a constant M on 0..N use rejection with acceptance rate 1/(M (N+1)); prefer alias tables when the support is below 10**6 and the draw count is large` |
+
+
+### Part P12 — EXTENDED OCCUPANCY, URN, COUPON AND BIRTHDAY RESULTS  (leaves 724..753)
+
+
+#### P12.C01 Occupancy Distribution Formulas  (leaves 724..731, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 724 | `944d9794` | `Rule` | `Probability Of No Empty Bin` | `m balls into n bins uniformly at random fill every bin with probability n! S(m,n)/n**m = sum_(j=0..n) (-1)**j C(n,j) (1 - j/n)**m, with S the Stirling number of the second kind (see combinatorics for S(m,n))` |
+| 725 | `00e56bad` | `Rule` | `Occupancy Of Exactly k Empty Bins` | `P(exactly k bins empty) = C(n,k) sum_(j=0..n-k) (-1)**j C(n-k,j) (1 - (k+j)/n)**m; the number of empty bins has mean n (1-1/n)**m and variance n (1-1/n)**m + n (n-1)(1-2/n)**m - n**2 (1-1/n)**(2 m)` |
+| 726 | `c74c96a3` | `Rule` | `Expected Number Of Occupied Bins` | `n (1 - (1-1/n)**m), the same as the expected number of distinct values in m uniform draws from n values; for m = n it is n (1 - (1-1/n)**n), approaching n (1 - 1/e) = 0.6321 n` |
+| 727 | `7c4aada8` | `Rule` | `Occupancy Poisson Limit Regimes` | `for m = n log n + c n the number of empty bins converges to Poisson(e**(-c)); for m = alpha n the number of empty bins is asymptotically normal with mean n e**(-alpha); for m = o(sqrt n) there are no collisions with high probability` |
+| 728 | `b3bd6412` | `Rule` | `Maximum Load Single Choice` | `for m = n balls the maximum load is (1 + o(1)) ln n/ln ln n with high probability (Gonnet gives the expectation Gamma**(-1)(n) - 3/2 + o(1)); for m >> n log n it is m/n + sqrt(2 (m/n) ln n) (1 + o(1))` |
+| 729 | `48621f2d` | `Rule` | `Power Of Two Choices` | `placing each of n balls in the less loaded of two random bins gives maximum load ln ln n/ln 2 + O(1) with high probability (Azar-Broder-Karlin-Upfal); d choices give ln ln n/ln d + O(1); the heavily loaded case m >> n keeps the gap m-independent (Berenbrink-Czumaj-Steger-Vocking)` |
+| 730 | `256c2886` | `Rule` | `Always-Go-Left Choice` | `with d choices from d groups and ties broken to the left (Voecking) the maximum load is ln ln n/(d ln phi_d) + O(1) where phi_d is the growth rate of the d-step Fibonacci recurrence, below ln ln n/ln d` |
+| 731 | `c0fb0d88` | `Rule` | `Multiple-Choice Hashing Load Threshold` | `cuckoo hashing with two choices and one item per bucket is feasible when the load factor is below 1/2, with d >= 3 choices the thresholds are 0.9179 (d=3) and 0.9768 (d=4), and 2 items per bucket with two choices 0.8970` |
+
+
+#### P12.C02 Coupon Collector Variants And Exact Values  (leaves 732..739, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 732 | `d676ab5f` | `Rule` | `Coupon Collector Exact Distribution` | `for n equally likely types P(T <= m) = sum_(j=0..n) (-1)**j C(n,j) (1 - j/n)**m = n! S(m,n)/n**m; the variance is n**2 sum_(k=1..n) 1/k**2 - n H_n` |
+| 733 | `819c8e4b` | `Rule` | `Coupon Collector Gumbel Limit: P(T <= n ln n + c n)` | `exp(-e**(-c)) as n -> inf (Erdos-Renyi), so the fluctuation of T around n ln n is n times a standard Gumbel variable with mean gamma` |
+| 734 | `56e9a489` | `Rule` | `Double Coupon Collector` | `expected time to see every one of n equally likely types at least twice is n (ln n + ln ln n + gamma + o(1)) (Erdos-Renyi, Newman-Shepp); the exact Poissonised form is the integral over t >= 0 of 1 - (1 - e**(-t)(1+t))**n, expanded exactly in the table below` |
+| 735 | `f4f8cfb1` | `Rule` | `Collecting m Copies Of Each Coupon` | `expected time n (ln n + (m-1) ln ln n + C_m + o(1)) with C_m = gamma - ln((m-1)!) (Newman-Shepp); the first-order term n ln n is unchanged by m` |
+| 736 | `2718f6d6` | `Rule` | `Coupon Collector With Unequal Probabilities` | `E[T] = integral_0^inf (1 - prod_i (1 - e**(-p_i t))) dt = sum_(nonempty S) (-1)**(abs(S)+1)/sum_(i in S) p_i (Flajolet-Gardy-Thimonier); equal probabilities minimise E[T]` |
+| 737 | `e4310bec` | `Rule` | `Coupon Collector Zipf Probabilities` | `for p_i proportional to 1/i the expected completion time is of order n (ln n)**2 (and for p_i proportional to i**(-s) with s > 1 of order n**s); rare coupons dominate` |
+| 738 | `675ddcb6` | `Rule` | `Coupon Collector Batch Version` | `drawing a uniform set of s distinct types per step needs about (n/s) ln n steps; exactly E[T] = sum_(j=1..n) (-1)**(j+1) C(n,j)/(1 - C(n-j,s)/C(n,s)) since j given types are all absent from one step with probability C(n-j,s)/C(n,s)` |
+| 739 | `9984a8e4` | `Rule` | `Good-Turing Missing Mass Estimate` | `the probability of types unseen in m draws is estimated by N_1/m with N_1 the number of types seen exactly once; its expectation is the exact expected probability mass of types seen once among m+1 draws minus nothing, so the estimator is nearly unbiased (bias at most the mass seen once at m+1 draws)` |
+
+
+#### P12.C03 Birthday And Collision Variants  (leaves 740..746, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 740 | `22e5a6e3` | `Rule` | `Birthday Problem Exact And Approximate` | `P(no collision among n of d) = prod_(k=0..n-1)(1 - k/d) and the smallest n with collision probability at least 1/2 is about 1.1774 sqrt d (d = 365 gives 23); expected number of colliding pairs is C(n,2)/d` |
+| 741 | `adaafb2a` | `Rule` | `Birthday Expected First Collision` | `the number of draws until the first repeat has E = sum_(n>=0) prod_(k<n)(1-k/d) = sqrt(pi d/2) + 2/3 + O(1/sqrt d) (Ramanujan Q-function); for d = 365 the exact value is 24.617` |
+| 742 | `e5169fe8` | `Rule` | `Birthday Problem k-Fold Coincidence` | `the smallest n for which some value is hit k times with probability 1/2 is about (k! d**(k-1) ln 2)**(1/k); k = 3 gives 88 for d = 365 (machine value in the exact tables above)` |
+| 743 | `ca62d23b` | `Rule` | `Birthday Problem Two Groups` | `for independent groups of sizes m and n drawn uniformly from d values the probability of a shared value is 1 - prod over group-A distinct values of (1-1/d)**n-type terms, approximately 1 - exp(-m n/d) when m n << d**2; sqrt d draws each give probability about 1 - 1/e` |
+| 744 | `3c695b36` | `Rule` | `Birthday Uniform Minimises Collision` | `among all laws on d values the uniform law has the smallest collision probability (sum p_i**2 >= 1/d by Cauchy-Schwarz, and the probability of at least one coincidence among n draws is Schur-concave in the vector p reversed), so uniform is the best case for avoiding collisions` |
+| 745 | `0044dec9` | `Rule` | `Birthday Paradox For Hash Functions` | `a b-bit hash gives a collision among n items with probability about n**2/2**(b+1) for n << 2**(b/2); 50 percent at n = 1.177 * 2**(b/2); the cost of a generic collision attack is 2**(b/2)` |
+| 746 | `77b0dadc` | `Rule` | `Matching Problems Beyond Rencontres` | `the number of fixed points of a uniform permutation has factorial moments all equal to 1 (E[X(X-1)...(X-k+1)] = 1 for k <= n), so it converges to Poisson(1) in total variation with error at most 2**n/n! (see Random Permutation And Selection Problems for the exact table)` |
+
+
+#### P12.C04 Urn Models And Their Exact Laws  (leaves 747..753, 7 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 747 | `303b688d` | `Rule` | `Ehrenfest Urn Exact Transition Law: with d balls the number in urn A moves j` | `j-1 with probability j/d and j -> j+1 with probability (d-j)/d; the stationary law is Binomial(d,1/2), the eigenvalues are 1 - 2 i/d with multiplicity 1 each, and the mean decays as (1 - 2/d)**t` |
+| 748 | `f47c5290` | `Rule` | `Bernoulli-Laplace Diffusion Model` | `two urns of n balls each (n red, n white overall) swap one random ball per step; the number of red balls in the first urn has stationary law hypergeometric C(n,j)**2/C(2n,n) (reversible birth-death chain with rates ((n-j)/n)**2 up and (j/n)**2 down)` |
+| 749 | `33ac6727` | `Rule` | `Hypergeometric Draws Without Versus With Replacement` | `the total variation distance between n ordered draws without replacement from N items and with replacement is at most n(n-1)/(2N) (the birthday union bound for a repeated index)` |
+| 750 | `78bdb901` | `Rule` | `Sampling Without Replacement Exchangeability` | `the sequence of draws is exchangeable, each position has the same marginal, and Cov(X_i, X_j) = -sigma**2/(N-1) for population variance sigma**2; the sample mean variance is (sigma**2/n)(N-n)/(N-1)` |
+| 751 | `5b77ec1f` | `Rule` | `Random Allocation Of Indistinguishable Balls` | `Bose-Einstein statistics place m balls in n bins with all C(m+n-1, n-1) arrangements equally likely; the occupancy of a bin is geometric-like with P(load = j) = C(m-j+n-2, n-2)/C(m+n-1,n-1)` |
+| 752 | `47faa6b9` | `Rule` | `Maxwell-Boltzmann Versus Bose-Einstein Versus Fermi-Dirac` | `distinguishable balls give n**m equally likely allocations, indistinguishable balls C(m+n-1,m), and at most one ball per bin C(n,m); the birthday collision probability under Bose-Einstein for m = 2 is 2/(n+1) instead of 1/n` |
+| 753 | `08258eb3` | `Rule` | `Polya Urn Predictive Probability` | `after observing k reds in n draws from an urn starting with a red and b black balls, the next ball is red with probability (a+k)/(a+b+n); under Dirichlet(alpha) the next category i has probability (alpha_i + n_i)/(sum alpha + n) (the Chinese restaurant predictive rule is the alpha-theta limit)` |
+
+
+### Part P13 — EXTENDED CONCENTRATION AND ANTI-CONCENTRATION RESULTS  (leaves 754..788)
+
+
+#### P13.C01 Refined Sub-Gaussian And Bernstein-Type Statements  (leaves 754..761, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 754 | `360ed970` | `Rule` | `Bennett Function Lower Bound` | `with h(u) = (1+u) ln(1+u) - u one has h(u) >= u**2/(2 (1 + u/3)) for u >= 0 (machine checked at u = 0.1, 1, 5, 50), which turns Bennett into Bernstein: P(S >= t) <= exp(-t**2/(2 (v + b t/3)))` |
+| 755 | `3ee4b389` | `Rule` | `Bennett Inequality Statement` | `for independent X_i <= b with mean 0 and total variance v, P(sum X_i >= t) <= exp(-(v/b**2) h(b t/v)); the Poisson regime is visible since h(u) ~ u ln u for large u, giving tails like (e v/(b t))**(t/b)` |
+| 756 | `3c5c983b` | `Rule` | `Sub-Exponential Tail Regimes` | `Bernstein bounds exhibit a Gaussian regime exp(-t**2/(4 v)) for t <= v/c and an exponential regime exp(-t/(4 c)) beyond; chi-square variables with k degrees of freedom have v = 4 k, c = 4 (Laurent-Massart gives the sharper P(X - k >= 2 sqrt(k x) + 2 x) <= e**(-x))` |
+| 757 | `71ffc686` | `Rule` | `Empirical Bernstein Inequality (Maurer-Pontil)` | `for iid X_i in [0,1] with sample variance V_n, with probability at least 1 - delta, E X - mean <= sqrt(2 V_n ln(2/delta)/n) + 7 ln(2/delta)/(3 (n-1)), replacing the unknown variance by its empirical estimate` |
+| 758 | `3b690f11` | `Rule` | `Hoeffding Lemma Constant` | `a bounded random variable with range [a,b] and mean 0 has E e**(s X) <= e**(s**2 (b-a)**2/8), the constant 1/8 being attained by the symmetric two-point law on {a,b} with a = -b` |
+| 759 | `222c91b4` | `Rule` | `Sub-Gaussian Binomial Optimal Proxy` | `Bernoulli(p) is sub-Gaussian with optimal variance proxy (1-2p)/(2 ln((1-p)/p)) for p != 1/2 and 1/4 at p = 1/2; tails of Bin(n,p) near p small are therefore better than Hoeffding by a factor of order 1/(4 p) in the exponent for small p (Kearns-Saul; Bernstein/Chernoff regime)` |
+| 760 | `518a5dd3` | `Rule` | `Chernoff Bound Multiplicative Forms` | `for S a sum of independent Bernoulli variables with mean mu, P(S >= (1+d) mu) <= exp(-d**2 mu/(2+d)) for d > 0 and P(S <= (1-d) mu) <= exp(-d**2 mu/2) for 0 < d < 1, and P(S >= R) <= 2**(-R) for R >= 6 mu` |
+| 761 | `3a35dacf` | `Rule` | `Chernoff Poisson Upper Tail Closed Form` | `P(Poisson(lambda) >= k) <= e**(-lambda) (e lambda/k)**k for k > lambda, and P(Poisson(lambda) <= k) <= e**(-lambda) (e lambda/k)**k for k < lambda; the same exponent as Bennett with v = b = 1` |
+
+
+#### P13.C02 Anti-Concentration Results  (leaves 762..769, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 762 | `479a6bf6` | `Rule` | `Littlewood-Offord Erdos Bound` | `for nonzero reals with abs(a_i) >= 1 and independent signs, every open interval of length 2 contains sum a_i epsilon_i with probability at most C(n, floor(n/2))/2**n ~ sqrt(2/(pi n)), attained for a_i = 1` |
+| 763 | `a1e7972a` | `Rule` | `Kolmogorov-Rogozin Inequality` | `for independent X_i with concentration function Q(X;L) = sup_x P(x <= X <= x + L), Q(S_n; L) <= C L/sqrt(sum_i (1 - Q(X_i; L_i)) L_i**2) for L >= max L_i; sums of many spread-out terms are spread out` |
+| 764 | `47e55c22` | `Rule` | `Berry-Esseen Constants` | `sup_x abs(P(S_n/(sigma sqrt n) <= x) - Phi(x)) <= C rho/(sigma**3 sqrt n) with C <= 0.4748 for iid (Shevtsova) and C <= 0.56 for non-identically distributed summands; the lower bound on the best constant is 0.4097 (Esseen)` |
+| 765 | `0a0224fa` | `Rule` | `Khintchine Inequality Optimal Constants` | `for Rademacher sums E abs(sum a_i epsilon_i) >= (1/sqrt 2) (sum a_i**2)**(1/2) with the constant 1/sqrt 2 sharp (Szarek), and E abs(...)**p <= (sum a_i**2)**(p/2) E abs(g)**p for p >= 2 with g standard normal (Haagerup)` |
+| 766 | `1fb34aa9` | `Rule` | `Paley-Zygmund Variants` | `P(X > theta E X) >= (1-theta)**2 (E X)**2/E[X**2] for 0 <= theta <= 1, the Chung-Erdos form P(union A_i) >= (sum P(A_i))**2/sum_(i,j) P(A_i and A_j), and the Kochen-Stone liminf form for infinitely occurring events` |
+| 767 | `3bd97f2d` | `Rule` | `Second Moment Method For Subgraph Counts: for a nonnegative count X with E X` | `inf, P(X > 0) >= (E X)**2/E[X**2] = 1/(1 + Var X/(E X)**2), so X > 0 with high probability when Var X = o((E X)**2); applied to threshold results of random graphs` |
+| 768 | `78592df0` | `Rule` | `Bretagnolle-Huber Two-Point Bound` | `for distributions P, Q, the sum of the two error probabilities of any test is at least (1/2) exp(-D(P \|\| Q)), giving minimax lower bounds that are not weaker than Pinsker for small distances` |
+| 769 | `b9dd5741` | `Rule` | `Le Cam Two-Point Lower Bound` | `the minimax risk over two hypotheses theta_0, theta_1 with loss separation delta is at least (delta/2)(1 - TV(P_0,P_1)); with n iid samples TV is bounded by sqrt(n D/2) (Pinsker)` |
+
+
+#### P13.C03 Sampling Without Replacement And Empirical Processes  (leaves 770..774, 5 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 770 | `b18353ce` | `Rule` | `Serfling Inequality` | `for a sample of size n without replacement from N values in [a,b] the mean deviates by t with probability at most exp(-2 n t**2/((1 - (n-1)/N)(b-a)**2)), a Hoeffding bound with the finite population correction in the exponent` |
+| 771 | `65191252` | `Rule` | `Hoeffding Reduction For Sampling Without Replacement` | `any convex function of the sum of a without-replacement sample is bounded in expectation by the same function of the with-replacement sum, so all Chernoff and Hoeffding bounds for independent draws also hold for hypergeometric variables` |
+| 772 | `ab06befb` | `Rule` | `Hypergeometric Chvatal Bound` | `for H hypergeometric with n draws and success fraction p = K/N, P(H >= (p + t) n) <= exp(-n D(p + t \|\| p)) <= exp(-2 t**2 n)` |
+| 773 | `67201ffb` | `Rule` | `Dvoretzky-Kiefer-Wolfowitz Inequality` | `for the empirical cdf F_n of n iid samples P(sup_x abs(F_n(x) - F(x)) > epsilon) <= 2 exp(-2 n epsilon**2) with the sharp constant 2 (Massart); for lattice laws the bound is conservative` |
+| 774 | `9845fed3` | `Rule` | `Kolmogorov Distribution Limit` | `sqrt n sup abs(F_n - F) converges to the Kolmogorov law with P(K <= x) = 1 - 2 sum_(k>=1) (-1)**(k-1) e**(-2 k**2 x**2) for continuous F; discrete F makes the statistic stochastically smaller than this law` |
+
+
+#### P13.C04 Correlation Inequalities And Dependence  (leaves 775..782, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 775 | `06786d74` | `Rule` | `Harris-FKG Inequality` | `for product measure on {0,1}**n and increasing events A, B, P(A and B) >= P(A) P(B); decreasing events likewise, and one increasing with one decreasing event are negatively correlated` |
+| 776 | `46618e79` | `Rule` | `Holley Inequality` | `if mu_1 and mu_2 are distributions on {0,1}**n with mu_2(x or y) mu_1(x and y) >= mu_2(x) mu_1(y) for all x, y then mu_1 is stochastically dominated by mu_2; the lattice condition proves FKG for the Ising model` |
+| 777 | `33d51855` | `Rule` | `van den Berg-Kesten Inequality` | `for events A, B on a product space, the probability that A and B occur disjointly (witnessed on disjoint coordinate sets, A box B) is at most P(A) P(B) (proved for all events by Reimer)` |
+| 778 | `5fc25a5c` | `Rule` | `Negative Association And Negative Dependence` | `multinomial counts, hypergeometric indicators, and permutation-sampling indicators are negatively associated, so Chernoff-Hoeffding upper tails for sums of nondecreasing functions of disjoint subsets hold as for independent variables (Dubhashi-Ranjan)` |
+| 779 | `3c49e071` | `Rule` | `Suen Inequality` | `for indicators with dependency graph G, P(no event) <= exp(-mu + Delta e**(2 delta)) with Delta the sum over unordered adjacent pairs of P(A_i and A_j) and delta the maximum over i of the sum over neighbours j of P(A_j); a Janson-type bound that tolerates dependence graphs` |
+| 780 | `80248d16` | `Rule` | `Janson Lower Tail Statement` | `for X sum of indicators of increasing events with mean mu and Delta = sum over dependent ordered pairs (i != j) P(A_i and A_j), P(X <= (1-t) mu) <= exp(-t**2 mu**2/(2 (mu + Delta))); the probability of X = 0 is at most exp(-mu + Delta/2)` |
+| 781 | `10b16ea0` | `Rule` | `Lovasz Local Lemma Algorithmic Form` | `the Moser-Tardos resampling algorithm finds a point avoiding all bad events whenever the asymmetric LLL condition holds with weights x_i, with expected number of resamplings of event i at most x_i/(1 - x_i)` |
+| 782 | `9b2d12df` | `Rule` | `Shearer Bound` | `the optimal condition for the lopsided/dependency-graph LLL is that the independence polynomial of the dependency graph at -p is positive on every induced subgraph; for degree d and p <= 1/(e (d+1)) it is implied, and p <= (d-1)**(d-1)/d**d is the exact threshold for trees` |
+
+
+#### P13.C05 Martingale Concentration Details  (leaves 783..788, 6 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 783 | `2bd20b1b` | `Rule` | `Doob Maximal Inequality For Submartingales` | `for a nonnegative submartingale P(max_(k<=n) X_k >= t) <= E[X_n; max >= t]/t <= E X_n/t, and in L**p form E[max_k X_k**p] <= (p/(p-1))**p E[X_n**p] for p > 1` |
+| 784 | `a2e46e11` | `Rule` | `Azuma-Hoeffding With Predictable Ranges` | `for a martingale with differences bounded by c_k, P(M_n - M_0 >= t) <= exp(-t**2/(2 sum c_k**2)); with one-sided differences in [A_k, A_k + c_k] (A_k predictable) the bound is exp(-2 t**2/sum c_k**2)` |
+| 785 | `5933f5de` | `Rule` | `Doob Martingale Edge And Vertex Exposure` | `exposing the edges (or vertices) of G(n,p) one by one gives a martingale for a graph parameter; the chromatic number has vertex-exposure differences at most 1 (Shamir-Spencer), so it is concentrated in about sqrt n values` |
+| 786 | `cba0e666` | `Rule` | `Bounded Differences Application To Occupancy` | `the number of empty bins as a function of m ball positions has Lipschitz constant 1, so McDiarmid gives P(abs(Z - E Z) >= t) <= 2 exp(-2 t**2/m)` |
+| 787 | `37683ec1` | `Rule` | `Lipschitz Concentration On The Permutation Group` | `for f on S_n with abs(f(sigma) - f(sigma tau)) <= 1 for every transposition tau, the martingale exposing sigma(1), sigma(2), ... has differences at most 2, so P(f - E f >= t) <= exp(-t**2/(8 n)) by Azuma (the sharper Maurey constant is not claimed)` |
+| 788 | `f43635a8` | `Rule` | `Talagrand Inequality For Certifiable Functions` | `if f is c-Lipschitz and (r)-certifiable with certificate size r f(x) then for the median M, P(f <= M - t) <= 2 exp(-t**2/(4 c**2 r M)) and P(f >= M + t) <= 2 exp(-t**2/(4 c**2 r (M + t))); this gives sqrt(n) concentration for the longest increasing subsequence` |
+
+
+### Part P14 — EXTENDED MARKOV CHAIN, MIXING AND RANDOM WALK RESULTS  (leaves 789..838)
+
+
+#### P14.C01 Named Chains With Exact Stationary Distributions  (leaves 789..799, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 789 | `b8b48e50` | `Rule` | `Random Walk On Graph Stationary Law` | `the simple random walk on a connected graph has pi(v) = deg(v)/(2 m), is reversible, and is unique; the expected return time to v is 2 m/deg(v) (Kac)` |
+| 790 | `f845f8d3` | `Rule` | `Knight Walk On The Chessboard` | `the knight graph on 8 by 8 has 168 edges (2 m = 336), pi(v) = deg(v)/336, corner degree 2 so the expected return time to a corner is 168 (machine checked edge count)` |
+| 791 | `5fc4b209` | `Rule` | `King Walk On The Chessboard` | `the king graph on 8 by 8 has 210 edges (2 m = 420), corner degree 3 and the expected return time to a corner is 140 (machine checked edge count)` |
+| 792 | `d11be367` | `Rule` | `Rook Walk And Regular Graphs` | `the rook graph on 8 by 8 is regular of degree 14 so the stationary law is uniform and every expected return time is 64; the bishop graph on 8 by 8 has two components (one per square colour)` |
+| 793 | `a34cea7a` | `Rule` | `Reflecting Walk On A Path` | `SRW on {0..N} with reflection (hold at ends with probability 1/2) has uniform stationary law, whereas the graph walk on the path P_(N+1) has pi(i) = 1/N for 0 < i < N and 1/(2N) at the endpoints` |
+| 794 | `d51d77c5` | `Rule` | `Ehrenfest Chain Eigenstructure` | `eigenvalues 1 - 2 j/d (j = 0..d) with Krawtchouk polynomial eigenvectors, stationary Binomial(d,1/2); the lazy version has eigenvalues 1 - j/d and relaxation time d` |
+| 795 | `47644986` | `Rule` | `Moran Process Neutral Fixation` | `for the neutral Moran process on N individuals the number of copies of a type is a martingale, so a type with i copies fixes with probability i/N (optional stopping at absorption)` |
+| 796 | `5e553f85` | `Rule` | `Wright-Fisher Neutral Fixation` | `with population size N and neutral alleles the allele count is a martingale, so the fixation probability from i copies is i/N and the expected heterozygosity decays by the factor 1 - 1/N per generation` |
+| 797 | `2d24351c` | `Rule` | `Discrete-Time M/M/1/K Queue` | `the embedded chain on {0..K} with up probability a and down probability b (a + b <= 1) has truncated geometric stationary law pi(i) proportional to (a/b)**i; blocking probability pi(K) = (1 - r) r**K/(1 - r**(K+1)) with r = a/b` |
+| 798 | `ac5be751` | `Rule` | `Two-State Chain Closed Forms` | `P = [[1-a, a],[b, 1-b]] has eigenvalues 1 and 1 - a - b, stationary law (b, a)/(a+b), and P**n(0,0) = b/(a+b) + a (1-a-b)**n/(a+b); total variation from stationarity decays exactly as max(a,b)/(a+b) abs(1-a-b)**n` |
+| 799 | `f222727b` | `Rule` | `Top-To-Random Shuffle Strong Stationary Time` | `the time for the original bottom card to reach the top plus one more step is a strong stationary time with expectation n H_(n-1) + 1; the mixing time is n ln n (1 + o(1)) with cutoff` |
+
+
+#### P14.C02 Hitting And Commute Times On Standard Graphs  (leaves 800..810, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 800 | `e1dba8ba` | `Rule` | `Hitting Times On The Cycle` | `SRW on the n-cycle has E_0 T_k = k (n - k); the commute time between antipodal vertices is n**2/2 and the cover time is n (n - 1)/2` |
+| 801 | `9a56a073` | `Rule` | `Hitting Times On The Path` | `SRW on the path 0..n started at 0 with reflection at 0 has E_0 T_n = n**2 and the commute time between the endpoints is 2 n**2; started in the middle E_(n/2) T_(0 or n) = (n/2)**2` |
+| 802 | `316a9559` | `Rule` | `Hitting Times On The Complete Graph` | `on K_n every hitting time between distinct vertices is n - 1 (geometric), the commute time is 2 (n - 1), and the cover time is (n - 1) H_(n-1), a coupon collector` |
+| 803 | `1262ce8c` | `Rule` | `Hypercube Antipodal Hitting Time Formula` | `for SRW on the d-cube E_(0) T_(1...1) = 2**(d-1) sum_(i=0..d-1) 1/C(d-1,i) (machine checked against the lumped chain for d = 1..7, e.g. 1, 4, 10, 64/3, 128/3), asymptotically 2**d (1 + 1/d + O(1/d**2))` |
+| 804 | `180e3ca6` | `Rule` | `Star Graph Hitting Times` | `on the star with n leaves, E_leaf T_centre = 1, E_centre T_leaf = 2 n - 1, so the commute time is 2 n (matching 2 m R_eff = 2 n)` |
+| 805 | `fa43a496` | `Rule` | `Lollipop Extremal Hitting Time` | `the maximum expected hitting time over graphs with n vertices is attained by the lollipop (clique of about 2n/3 vertices attached to a path of about n/3) and equals (4/27) n**3 (1 + o(1)) (Brightwell-Winkler)` |
+| 806 | `bafe79ad` | `Rule` | `Aleliunas Cover Time Bound` | `the cover time of any connected graph with m edges and n vertices is at most 2 m (n - 1) (spanning-tree traversal argument via commute times), hence O(n**3), and Feige proved a lower bound (1 - o(1)) n ln n for every graph` |
+| 807 | `692eaca0` | `Rule` | `Cover Time Of The Two-Dimensional Torus` | `the cover time of the n-vertex discrete torus Z_k**2 (n = k**2) is (4/pi) n (ln n)**2 (1 + o(1)) (Dembo-Peres-Rosen-Zeitouni)` |
+| 808 | `6dffa82a` | `Rule` | `Cover Time Of Random Regular Graphs And Trees` | `random regular graphs have cover time (1 + o(1)) n ln n (Cooper-Frieze), and the complete binary tree on n vertices has cover time of order n (ln n)**2 (Aldous)` |
+| 809 | `858a8c9e` | `Rule` | `Return And Hitting Time Identities` | `E_pi T_x = Z_(xx)/pi(x) (fundamental matrix), E_x T_y = (Z_(yy) - Z_(xy))/pi(y), and the random target lemma says sum_y pi(y) E_x T_y does not depend on x (Kemeny constant)` |
+| 810 | `1a545a27` | `Rule` | `Kemeny Constant Value` | `K = sum_(i>=2) 1/(1 - lambda_i) over the nonunit eigenvalues of an ergodic chain (independent of the start by the random target lemma); for the SRW on K_n the eigenvalue -1/(n-1) has multiplicity n-1, so K = (n-1)**2/n` |
+
+
+#### P14.C03 Mixing, Spectral And Cutoff Facts  (leaves 811..820, 10 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 811 | `53f033f4` | `Rule` | `Relaxation Time Mixing Bounds` | `for a reversible chain with relaxation time t_rel = 1/gamma_star, (t_rel - 1) ln(1/(2 eps)) <= t_mix(eps) <= t_rel ln(1/(eps pi_min)); the lower bound is attained by two-state chains` |
+| 812 | `e29929b9` | `Rule` | `Spectral Gap Of Standard Graph Walks` | `lazy SRW gaps are 1/d on the d-cube, (1 - cos(2 pi/n))/2 ~ pi**2/n**2 on the n-cycle; for the non-lazy SRW on K_n the second eigenvalue is -1/(n-1) so 1 - lambda_2 = 1 + 1/(n-1)` |
+| 813 | `761fa868` | `Rule` | `Eigenvalues Of Simple Walks On Basic Graphs` | `cycle C_n: cos(2 pi j/n), j = 0..n-1; path on n vertices (nonlazy): cos(pi j/(n-1)), j = 0..n-1; complete graph K_n: 1 and -1/(n-1) (multiplicity n-1); complete bipartite K_(a,b): 1, -1 and 0 (multiplicity a+b-2); d-cube: 1 - 2 j/d with multiplicity C(d,j)` |
+| 814 | `b42d665d` | `Rule` | `Cutoff Phenomenon Definition And Known Cases` | `a family has cutoff at t_n with window w_n = o(t_n) if the distance to stationarity drops from near 1 to near 0 within t_n +- O(w_n); known cutoffs: hypercube coordinate-refresh walk (1/2) d ln d, Ehrenfest urn (1/4) d ln d, random transpositions (1/2) n ln n, riffle shuffle (3/2) log_2 n, top-to-random n ln n` |
+| 815 | `2bff5866` | `Rule` | `Conductance And Cheeger Inequality For Chains` | `with Phi_star = min over S with pi(S) <= 1/2 of Q(S, S**c)/pi(S), a lazy reversible chain has spectral gap gamma with Phi_star**2/2 <= gamma <= 2 Phi_star (Jerrum-Sinclair, Lawler-Sokal), and t_mix = O(ln(1/pi_min)/Phi_star**2)` |
+| 816 | `a3d3e8c8` | `Rule` | `Comparison Of Dirichlet Forms` | `if E_P(f) >= c E_P'(f) for all f and pi, pi' are comparable then the gaps and mixing times of P and P' compare; used to transfer exact results on the complete-graph walk to other walks (Diaconis-Saloff-Coste)` |
+| 817 | `37bda6d5` | `Rule` | `Lumpability Conditions` | `a function f(X) is a Markov chain for every initial law iff the partition is strongly lumpable (rows sums into each block constant within blocks); weak lumpability holds only for specific initial laws; Ehrenfest and hypercube Hamming-weight chains are lumpings of the hypercube walk` |
+| 818 | `cd7dc53a` | `Rule` | `Absorbing Chain Formulas Table` | `fundamental matrix N = (I - Q)**(-1), absorption probabilities B = N R, expected steps t = N 1, variance of steps (2 N - I) t - t squared entrywise, expected visits N(i,j), and probability of visiting j before absorption from i is (N(i,j) - delta_(ij))/N(j,j)` |
+| 819 | `f3b38d1a` | `Rule` | `Perturbation Of Stationary Laws` | `if P~ = P + E is again stochastic with stationary law pi~ then pi~ - pi = pi~ E Z with Z = (I - P + 1 pi)**(-1) the fundamental matrix of P (exact identity), so sensitivity is governed by the size of Z, which is controlled by the mixing time` |
+| 820 | `a0930d1b` | `Rule` | `Pagerank Convergence Rate` | `power iteration for P_alpha = alpha P + (1 - alpha) 1 v**T converges as alpha**t in 1-norm, so about log(eps)/log(alpha) iterations suffice (about 57 for alpha = 0.85 and eps = 1e-4); the second eigenvalue is at most alpha in modulus (Haveliwala-Kamvar)` |
+
+
+#### P14.C04 Random Walks On Lattices And Graphs, Further Results  (leaves 821..838, 18 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 821 | `7cb3f13f` | `Rule` | `Return Probability Asymptotics On Z**d` | `P(S_2n = 0) ~ 2 (d/(4 pi n))**(d/2) for the SRW on Z**d, which is (pi n)**(-1/2) for d = 1 and (pi n)**(-1) for d = 2, summable for d >= 3 (transient)` |
+| 822 | `76a81e6c` | `Rule` | `Probability Of First Return On Z` | `P(first return to 0 at step 2n) = C(2n,n)/((2n-1) 4**n) = u_(2n-2)/(2n) (machine checked n = 1: 1/2), with tail P(first return > 2n) = u_(2n) = C(2n,n)/4**n` |
+| 823 | `cd8847ee` | `Rule` | `Reflection Principle Maximum Law` | `P(max_(k<=n) S_k >= r) = 2 P(S_n > r) + P(S_n = r) for the SRW and r >= 1 (machine checked exhaustively for n = 10, r = 3)` |
+| 824 | `df12ac27` | `Rule` | `Ballot Probability With Ties Allowed` | `in a count of a votes for A against b votes for B (a >= b) the probability that A is never behind equals (a - b + 1)/(a + 1); strictly ahead throughout it is (a - b)/(a + b)` |
+| 825 | `58d6536a` | `Rule` | `Catalan Path Counts` | `paths of 2n steps from 0 to 0 never going below 0 number C_n = C(2n,n)/(n+1), and the probability a SRW of length 2n is nonnegative throughout is u_(2n) = C(2n,n)/4**n (Sparre Andersen, Feller)` |
+| 826 | `f40b087e` | `Rule` | `Arcsine Law For The Last Zero` | `P(last zero up to time 2n occurs at time 2k) = u_(2k) u_(2n-2k) = C(2k,k) C(2n-2k,n-k)/4**n, converging to the arcsine density 1/(pi sqrt(x(1-x))); the fraction of time spent positive has the same limit law (Levy; exact table below)` |
+| 827 | `2f6e346e` | `Rule` | `Arcsine Law Time Spent Positive` | `the number of the first 2n steps spent on the positive side has the discrete arcsine law u_(2k) u_(2n-2k) (Chung-Feller), so the most likely fractions are 0 and 1, and the median is 1/2` |
+| 828 | `65bb6486` | `Rule` | `Gambler Ruin Duration Unfair` | `starting at i with absorbing barriers 0 and N and up probability p != q = 1 - p, expected duration is i/(q-p) - (N/(q-p)) (1 - (q/p)**i)/(1 - (q/p)**N) (machine checked against exact linear solve for p = 2/5, N = 6, i = 2); for p = 1/2 it is i (N - i)` |
+| 829 | `a4a9de2b` | `Rule` | `Gambler Ruin Against An Infinite Bank` | `starting from i with up probability p > 1/2 the ruin probability is (q/p)**i, and for p <= 1/2 ruin is certain with finite mean time i/(q - p) when p < 1/2 and infinite mean at p = 1/2` |
+| 830 | `2650fdbd` | `Rule` | `Lazy Gambler Ruin` | `adding a hold probability r (move up p, down q, hold r with p + q + r = 1) leaves the ruin probabilities as in the (p/(p+q), q/(p+q)) walk and multiplies the expected duration by 1/(1 - r)` |
+| 831 | `fa184388` | `Rule` | `Random Walk Maximum Of Biased Walks` | `for SRW with up probability p < 1/2 the all-time maximum is geometric with P(M >= k) = (p/q)**k, so E M = p/(q - p)` |
+| 832 | `6083beb5` | `Rule` | `Walk On Z With Reflecting Barrier` | `reflected SRW on N has \|S_n\| as its law (Levy), so P(R_n = k) = P(S_n = k) + P(S_n = -k) for k >= 1 and P(R_n = 0) = P(S_n = 0)` |
+| 833 | `2e6400de` | `Rule` | `Local Time At Zero` | `the number of returns to 0 of the SRW in 2n steps is asymptotically sqrt(2n) times the absolute value of a standard normal, so its mean is about sqrt(4 n/pi) (Chung-Hunt, Levy)` |
+| 834 | `92c7c1b3` | `Rule` | `Distinct Sites Visited` | `the expected number of distinct sites after n steps of the SRW is sqrt(8 n/pi) in d = 1, pi n/ln n in d = 2 and gamma_d n in d >= 3 with gamma_d the escape probability 1 - F_d (Dvoretzky-Erdos)` |
+| 835 | `f5f21003` | `Rule` | `Electrical Network Facts For Walk Probabilities` | `for conductances c_xy the probability from x to reach a before b is the voltage v(x) with v(a) = 1, v(b) = 0, and P_a(hit b before returning to a) = 1/(c_a R_eff(a,b)) with c_a = sum_y c_ay; Thomson and Rayleigh principles bound R_eff above and below` |
+| 836 | `fac96b30` | `Rule` | `Rayleigh Monotonicity` | `raising any conductance cannot raise an effective resistance, so a subgraph of a recurrent graph is recurrent and a supergraph of a transient graph is transient` |
+| 837 | `8dc3522b` | `Rule` | `Recurrence Criteria For Walks On Trees And Graphs` | `a network is recurrent iff R_eff to infinity is infinite (Nash-Williams: if disjoint cutsets Pi_n separate the root from infinity and sum 1/c(Pi_n) = inf then recurrent), so Z and Z**2 are recurrent, Z**3 and binary trees transient` |
+| 838 | `ca8b1576` | `Rule` | `Tree Random Walk Speed` | `the SRW on the regular tree of degree d+1 escapes to infinity at speed (d-1)/(d+1) per step with a deterministic limit (law of large numbers)` |
+
+
+### Part P15 — EXTENDED BRANCHING PROCESS AND INFORMATION MEASURE RESULTS  (leaves 839..882)
+
+
+#### P15.C01 Branching Process Generating Functions And Limit Laws  (leaves 839..853, 15 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 839 | `5b3dbdae` | `Rule` | `Total Progeny Functional Equation` | `the pgf T(z) of the total progeny of a Galton-Watson tree satisfies T(z) = z f(T(z)) with f the offspring pgf, and by Lagrange inversion P(T=n) = (1/n) [s**(n-1)] f(s)**n (Otter-Dwass)` |
+| 840 | `6a40a8e7` | `Rule` | `Dwass Hitting Time Formula` | `P(T = n) = (1/n) P(X_1 + ... + X_n = n - 1) for iid offspring counts X_i; this is the cycle lemma applied to the Lukasiewicz path of the tree` |
+| 841 | `148a867c` | `Rule` | `Binary Branching Total Progeny` | `offspring 0 with probability 1-p and 2 with probability p gives P(T = 2n+1) = C_n p**n (1-p)**(n+1) where C_n = C(2n,n)/(n+1) is the Catalan number, and extinction probability min(1, (1-p)/p)` |
+| 842 | `7898ffb8` | `Rule` | `Geometric Offspring Critical Case Iterates` | `offspring law P(k) = 2**(-(k+1)) has f(s) = 1/(2 - s) and n-th iterate f_n(s) = (n - (n-1) s)/((n+1) - n s), so P(Z_n > 0) = 1/(n+1) (machine checked in the table below)` |
+| 843 | `ebd0df0f` | `Rule` | `Linear Fractional Offspring Law` | `for offspring pgf a linear fractional function (a zero-modified geometric law) every iterate f_n is again linear fractional with explicit coefficients, so the law of Z_n, the extinction probabilities and the conditioned limit laws are available in closed form, with convergence at geometric speed m**(-n) in the supercritical case` |
+| 844 | `bae0cad3` | `Rule` | `Kolmogorov Critical Survival Estimate` | `for a critical process with variance sigma**2 < inf, P(Z_n > 0) ~ 2/(n sigma**2) (Kolmogorov), and given survival Z_n/n converges in law to an exponential with mean sigma**2/2 (Yaglom)` |
+| 845 | `92d6def6` | `Rule` | `Subcritical Branching Survival` | `for m < 1, P(Z_n > 0) <= m**n (Markov), and P(Z_n > 0) ~ c m**n with c > 0 iff E[Z_1 ln Z_1] < inf (Heathcote-Seneta-Vere-Jones)` |
+| 846 | `60ea9dcc` | `Rule` | `Kesten-Stigum Theorem: for m > 1 the martingale W_n = Z_n/m**n converges a.s. to W with E W = 1 (nondegenerate) iff E[Z_1 ln Z_1] < inf, and W = 0 a.s. otherwise; the Seneta-Heyde norming constants c_n with Z_n/c_n` | `W nondegenerate always exist` |
+| 847 | `d9b70c03` | `Rule` | `Extinction Probability Equation` | `the extinction probability q is the smallest root in [0,1] of s = f(s); with Poisson(c) offspring q solves q = e**(c (q-1)), so the survival probability rho = 1 - q solves rho = 1 - e**(-c rho) with rho = 0.7968 for c = 2 (machine checked)` |
+| 848 | `9fcb87b6` | `Rule` | `Multi-Type Branching Threshold` | `with mean offspring matrix M and Perron root rho, extinction is certain iff rho <= 1 for positively regular nonsingular processes; the extinction probabilities are the smallest solutions of s_i = f_i(s)` |
+| 849 | `669843e8` | `Rule` | `Branching In Random Environment` | `with iid random offspring pgfs, the process survives with positive probability iff E ln m > 0 (supercritical) and dies a.s. if E ln m < 0 or = 0 (nondegenerate); criticality can occur with annealed mean above 1 (Smith-Wilkinson)` |
+| 850 | `b1c5cf4a` | `Rule` | `Total Progeny Mean And Variance` | `for m < 1 the total progeny has mean 1/(1-m) and variance sigma**2/(1-m)**3 (machine checkable from T = 1 + sum of T_i over the first generation); for m = 1 the mean is infinite and P(T > n) ~ c n**(-1/2)` |
+| 851 | `0ac0b722` | `Rule` | `Critical Total Progeny Tail` | `for a critical offspring law with variance sigma**2 < inf, P(T = n) ~ n**(-3/2)/(sigma sqrt(2 pi)) along lattice points n; the height of the tree has tail P(height >= n) ~ 2/(sigma**2 n)` |
+| 852 | `f6ce15aa` | `Rule` | `Branching Process Extinction Time` | `P(extinct by generation n) = f_n(0), increasing to q; with m > 1 the convergence is geometric at rate f'(q) < 1, and with m = 1 it is of order 1 - 2/(n sigma**2)` |
+| 853 | `a9646b86` | `Rule` | `Poisson Galton-Watson And Erdos-Renyi Components` | `exploring a component of G(n, c/n) is dominated by a Poisson(c) branching process and for c > 1 the giant component has size rho n with rho the survival probability above (see graph-theory for components)` |
+
+
+#### P15.C02 Entropy Of Named Discrete Distributions  (leaves 854..862, 9 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 854 | `5abffea1` | `Rule` | `Entropy Of The Geometric Law` | `for P(k) = (1-q) q**k on k >= 0, H = (-(1-q) log(1-q) - q log q)/(1-q) = h(q)/(1-q) with h the binary entropy function, which is maximal among laws on N with mean q/(1-q)` |
+| 855 | `0ad3e53f` | `Rule` | `Maximum Entropy On Naturals With Given Mean` | `among distributions on {0,1,2,...} with mean mu the geometric law with ratio mu/(1+mu) has maximum entropy (1+mu) log(1+mu) - mu log mu; on {1..N} with a mean constraint the maximiser is the truncated geometric (Gibbs) law` |
+| 856 | `97035191` | `Rule` | `Maximum Entropy With Constraints Gibbs Form` | `the maximiser of H subject to E f_j(X) = c_j has pmf proportional to exp(sum lambda_j f_j(x)); uniform without constraints, geometric (truncated geometric on a finite support) with a mean constraint, discrete Gaussian-type with a second moment constraint` |
+| 857 | `d6b3afcc` | `Rule` | `Entropy Of Binomial And Poisson Asymptotics` | `H(Bin(n,p)) = (1/2) log(2 pi e n p q) + O(1/n) and H(Poisson(lambda)) = (1/2) log(2 pi e lambda) - 1/(12 lambda) + O(lambda**(-2)) in nats; both are below the Gaussian value (1/2) log(2 pi e sigma**2)` |
+| 858 | `d2394ecc` | `Rule` | `Entropy Of The Zeta Law` | `H = ln zeta(s) + s (-zeta'(s)/zeta(s)) in nats, finite for every s > 1, because sum (ln k) k**(-s) converges` |
+| 859 | `3d518083` | `Rule` | `Entropy Of A Poisson Binomial Sum` | `for a sum of independent Bernoulli(p_i) with fixed mean the entropy is maximal when all p_i are equal, i.e. at the binomial law (Shepp-Olkin, Schur-concavity); concavity of the entropy along affine paths of success probabilities is the Shepp-Olkin conjecture proved by Hillion-Johnson` |
+| 860 | `d4a72a74` | `Rule` | `Entropy Power And Sum Inequalities` | `H(X + Y) >= max(H(X), H(Y)) for independent discrete X, Y, with equality iff one is a point mass; for the sum of n iid Bernoulli(1/2), H = (1/2) log(pi e n/2) + o(1)` |
+| 861 | `ed45b44e` | `Rule` | `Entropy Of The Maximum Of Independent Variables` | `no general formula; for iid uniform on {1..m}, the maximum has pmf (x**n - (x-1)**n)/m**n and entropy computed by direct summation, bounded by log m` |
+| 862 | `6aab997e` | `Rule` | `Shearer And Han Inequalities` | `for a family of subsets of [n] covering each index at least k times, k H(X_[n]) <= sum_(S) H(X_S) (Shearer); Han's inequality gives H(X_[n])/n <= (average of H over (n-1)-subsets)/(n-1), the basis of the Loomis-Whitney and Kruskal-Katona-type counting bounds` |
+
+
+#### P15.C03 Mutual Information, Divergences And Channels  (leaves 863..874, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 863 | `58b10e7c` | `Rule` | `Mutual Information Of The Binary Symmetric Channel` | `with input Bernoulli(a) and crossover p, I = h(a (1-p) + (1-a) p) - h(p), maximised at a = 1/2 giving capacity C = 1 - h(p) bits` |
+| 864 | `8ea7d9c8` | `Rule` | `Capacity Of The Binary Erasure Channel` | `C = 1 - epsilon bits per use, attained by the uniform input, and linear codes achieve it with decoding complexity linear in n (LDPC, Luby et al.)` |
+| 865 | `6b237b5d` | `Rule` | `Z-Channel Capacity: the binary channel with 1` | `1 always and 0 -> 1 with probability p has capacity log2(1 + (1-p) p**(p/(1-p))) bits, attained at a non-uniform input` |
+| 866 | `bf4798d1` | `Rule` | `q-ary Symmetric Channel Capacity` | `C = log q - p log(q-1) - h(p) bits (logs base 2 throughout), reducing to 1 - h(p) for q = 2 and maximised by the uniform input` |
+| 867 | `ad77660c` | `Rule` | `Mrs. Gerber Lemma` | `for X binary and Y the output of a BSC(p), the output entropy satisfies h**(-1)(H(Y)) >= p + (1-2p) h**(-1)(H(X)) with h**(-1) the inverse of the binary entropy on [0,1/2], a key step in converse proofs of multiterminal source and channel coding` |
+| 868 | `ed7fdb13` | `Rule` | `Chain Rules And Basic Inequalities` | `H(X,Y) = H(X) + H(Y given X), I(X;Y,Z) = I(X;Y) + I(X;Z given Y), conditioning reduces entropy H(X given Y) <= H(X), and data processing I(X;Z) <= I(X;Y) for X - Y - Z; all follow from nonnegativity of KL divergence` |
+| 869 | `14eb35e1` | `Rule` | `Total Variation Hellinger Sandwich` | `with H**2 = 1 - sum sqrt(p q) one has H**2 <= TV <= sqrt(H**2 (2 - H**2)) (Le Cam), and TV <= sqrt(D/2) (Pinsker), D >= -2 ln(1 - H**2) (the Hellinger lower bound for KL)` |
+| 870 | `0ac51480` | `Rule` | `KL Chi-Square Bound` | `D(P \|\| Q) <= ln(1 + chi2(P \|\| Q)) <= chi2(P \|\| Q) with chi2 = sum (p-q)**2/q, since D <= D_2 = ln(1 + chi2) by monotonicity of Renyi divergence in the order` |
+| 871 | `18180e61` | `Rule` | `Jensen-Shannon Divergence Properties` | `JS(P,Q) = (D(P \|\| M) + D(Q \|\| M))/2 with M = (P+Q)/2 is bounded by ln 2 nats (1 bit), and the square root of JS is a metric (Endres-Schindelin, Ostebo)` |
+| 872 | `c10436a9` | `Rule` | `Chernoff Information And Hypothesis Testing` | `the best error exponent for equal-prior testing between P and Q on n iid samples is C(P,Q) = -min_(0<=s<=1) ln sum p**s q**(1-s); Stein's lemma gives the type-II exponent D(P \|\| Q) for a fixed type-I level` |
+| 873 | `ae9237d3` | `Rule` | `Sanov Theorem Discrete` | `for iid samples with law Q on a finite alphabet and a set E of types, P(empirical type in E) = exp(-n min_(P in E) D(P \|\| Q) + o(n)); upper bound (n+1)**k exp(-n D) holds for every n` |
+| 874 | `21e2b7ce` | `Rule` | `Number Of Types` | `the number of types (empirical distributions) of length-n sequences over alphabet size k is C(n+k-1, k-1) <= (n+1)**k; the type class of P has size at least (n+1)**(-k) 2**(n H(P)) and at most 2**(n H(P))` |
+
+
+#### P15.C04 Source Coding Details And Codes  (leaves 875..882, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 875 | `fa9ce317` | `Rule` | `Huffman Redundancy Bound` | `expected Huffman length is below H + 1 and the redundancy is at most p_max + log2((2 log2 e)/e) = p_max + 0.0860713 (Gallager) when p_max < 1/2` |
+| 876 | `59097d9b` | `Rule` | `Kraft And McMillan` | `any uniquely decodable code with lengths l_i satisfies sum 2**(-l_i) <= 1 and any such lengths are realised by a prefix code; Shannon code lengths ceil(log2(1/p_i)) achieve expected length below H + 1` |
+| 877 | `1418df35` | `Rule` | `Elias Gamma And Delta Codes` | `the gamma code of n >= 1 has length 2 floor(log2 n) + 1 and the delta code floor(log2 n) + 2 floor(log2(floor(log2 n) + 1)) + 1; both are universal for sources with a decreasing pmf with finite entropy` |
+| 878 | `4e9747a6` | `Rule` | `Golomb Code For Geometric Sources` | `for geometric P(k) = (1-q) q**k the optimal prefix code is a Golomb code with parameter m = ceil(-ln(1+q)/ln q) (Gallager-Van Voorhis); Rice codes are the case m = 2**r` |
+| 879 | `9604162c` | `Rule` | `Run-Length And Arithmetic Coding Overhead` | `arithmetic coding achieves expected length at most H + 2 bits per sequence with finite precision overhead of order n 2**(-precision); adaptive Krichevsky-Trofimov estimation has redundancy (1/2) log n + O(1) per parameter` |
+| 880 | `4a72208c` | `Rule` | `Minimum Description Length Redundancy` | `universal coding of iid sequences over an alphabet of size k (k-1 free parameters) has minimax redundancy ((k-1)/2) log2(n/(2 pi)) + log2(pi**(k/2)/Gamma(k/2)) + o(1) bits (Rissanen, Clarke-Barron)` |
+| 881 | `59bd79dd` | `Rule` | `Fano Inequality Statement` | `for X over alphabet size M estimated from Y with error probability P_e, H(X given Y) <= h(P_e) + P_e log(M-1); with M = 2 this is an equality case (the BSC)` |
+| 882 | `a43cc01e` | `Rule` | `Information-Theoretic Sorting Lower Bound` | `any comparison sort distinguishes n! orderings so needs at least ceil(log2 n!) comparisons in the worst case (machine values 7 for n = 5 and 10 for n = 6), about n log2 n - 1.4427 n` |
+
+
+### Part P16 — EXTENDED EXACT TABLES (MACHINE COMPUTED)  (leaves 883..965)
+
+
+#### P16.C01 Exact Tables For Occupancy, Walks, Chains And Channels  (leaves 883..965, 83 leaves)
+
+| ord | key | kind | expression | Computed values |
+|---:|:---|:---|:---|:---|
+| | | | **Probability that all 6 faces of a fair die appear in m rolls (inclusion-exclusion, exact)** | |
+| 883 | `a210550b` | `Row` | `m = 6` | `0.015432` |
+| 884 | `a01051e5` | `Row` | `m = 8` | `0.114026` |
+| 885 | `d8c22b2e` | `Row` | `m = 10` | `0.271812` |
+| 886 | `d6c22808` | `Row` | `m = 12` | `0.437816` |
+| 887 | `ddc2330d` | `Row` | `m = 15` | `0.644213` |
+| 888 | `d2bfe325` | `Row` | `m = 20` | `0.847988` |
+| 889 | `cdbfdb46` | `Row` | `m = 25` | `0.937698` |
+| 890 | `ccbd9b1c` | `Row` | `m = 30` | `0.974802` |
+| | | | **Coupon collector with 5 types: probability all types seen after m draws** | |
+| 891 | `a310569e` | `Row` | `m = 5` | `0.038400 (= 5! S(m,5)/5**m)` |
+| 892 | `a1105378` | `Row` | `m = 7` | `0.215040 (= 5! S(m,5)/5**m)` |
+| 893 | `d8c22b2e` | `Row` | `m = 10` | `0.522547 (= 5! S(m,5)/5**m)` |
+| 894 | `ddc2330d` | `Row` | `m = 15` | `0.828769 (= 5! S(m,5)/5**m)` |
+| 895 | `d2bfe325` | `Row` | `m = 20` | `0.942719 (= 5! S(m,5)/5**m)` |
+| 896 | `ccbd9b1c` | `Row` | `m = 30` | `0.993813 (= 5! S(m,5)/5**m)` |
+| | | | **Double coupon collector: Poissonised expected time (in units of the rate-1 clock, equal to the expected number of draws divided by n) to see every one of n types twice** | |
+| 897 | `59e6f94f` | `Row` | `n = 1` | `2 = 2.000000` |
+| 898 | `5ae6fae2` | `Row` | `n = 2` | `11/4 = 2.750000` |
+| 899 | `5be6fc75` | `Row` | `n = 3` | `347/108 = 3.212963` |
+| 900 | `54e6f170` | `Row` | `n = 4` | `12259/3456 = 3.547164` |
+| 901 | `56e6f496` | `Row` | `n = 6` | `390968681/97200000 = 4.022312` |
+| 902 | `60e70454` | `Row` | `n = 8` | `2859481756726972261/655756325683200000 = 4.360586` |
+| | | | **Six balls in six bins: P(maximum load <= c) (exact)** | |
+| 903 | `ca08d264` | `Row` | `c = 1` | `5/324 = 0.015432` |
+| 904 | `cd08d71d` | `Row` | `c = 2` | `205/324 = 0.632716` |
+| 905 | `cc08d58a` | `Row` | `c = 3` | `3685/3888 = 0.947788` |
+| 906 | `c708cdab` | `Row` | `c = 4` | `7745/7776 = 0.996013` |
+| 907 | `c608cc18` | `Row` | `c = 5` | `7775/7776 = 0.999871` |
+| 908 | `c908d0d1` | `Row` | `c = 6` | `1 = 1.000000` |
+| | | | **Expected number of empty bins n (1-1/n)**n with m = n balls** | |
+| 909 | `55e6f303` | `Row` | `n = 5` | `1.6384 (n/e = 1.8394)` |
+| 910 | `059ac2ed` | `Row` | `n = 10` | `3.4868 (n/e = 3.6788)` |
+| 911 | `eb9cd896` | `Row` | `n = 20` | `7.1697 (n/e = 7.3576)` |
+| 912 | `6d90d949` | `Row` | `n = 50` | `18.2085 (n/e = 18.3940)` |
+| 913 | `afa0c1e7` | `Row` | `n = 100` | `36.6032 (n/e = 36.7879)` |
+| | | | **Expected number of distinct values in n uniform draws from d = 365 values, d (1-(1-1/d)**n)** | |
+| 914 | `059ac2ed` | `Row` | `n = 10` | `9.8776` |
+| 915 | `ea9cd703` | `Row` | `n = 23` | `22.3200` |
+| 916 | `6d90d949` | `Row` | `n = 50` | `46.7863` |
+| 917 | `afa0c1e7` | `Row` | `n = 100` | `87.5755` |
+| 918 | `837b1ea4` | `Row` | `n = 365` | `230.9082` |
+| 919 | `51112575` | `Row` | `n = 1000` | `341.5138` |
+| | | | **Bose-Einstein occupancy: P(a given bin is empty) with m balls and n bins is C(m+n-2,m)/C(m+n-1,m) = (n-1)/(m+n-1)** | |
+| 920 | `e938ea69` | `Row` | `m = 2, n = 3` | `1/2` |
+| 921 | `5516c4c1` | `Row` | `m = 5, n = 4` | `3/8` |
+| 922 | `5140a90e` | `Row` | `m = 10, n = 10` | `9/19` |
+| | | | **Arcsine law for the last zero of a 8-step simple random walk: P(last zero at time 2k) = C(2k,k) C(8-2k,4-k)/256** | |
+| 923 | `2ba048cf` | `Row` | `2k = 0` | `35/128` |
+| 924 | `2da04bf5` | `Row` | `2k = 2` | `5/32` |
+| 925 | `27a04283` | `Row` | `2k = 4` | `9/64` |
+| 926 | `29a045a9` | `Row` | `2k = 6` | `5/32` |
+| 927 | `33a05567` | `Row` | `2k = 8` | `35/128` |
+| | | | **Antipodal hitting time of the simple random walk on the d-cube, 2**(d-1) sum_i 1/C(d-1,i) (exact, matches the lumped linear system)** | |
+| 928 | `24e45d21` | `Row` | `d = 1` | `1 = 1.0000` |
+| 929 | `21e45868` | `Row` | `d = 2` | `4 = 4.0000` |
+| 930 | `22e459fb` | `Row` | `d = 3` | `10 = 10.0000` |
+| 931 | `27e461da` | `Row` | `d = 4` | `64/3 = 21.3333` |
+| 932 | `28e4636d` | `Row` | `d = 5` | `128/3 = 42.6667` |
+| 933 | `25e45eb4` | `Row` | `d = 6` | `416/5 = 83.2000` |
+| 934 | `26e46047` | `Row` | `d = 7` | `2416/15 = 161.0667` |
+| 935 | `1be44ef6` | `Row` | `d = 8` | `32768/105 = 312.0762` |
+| | | | **Critical geometric offspring (P(k) = 2**-(k+1)): P(Z_n > 0) = 1 - f_n(0) = 1/(n+1)** | |
+| 936 | `59e6f94f` | `Row` | `n = 1` | `1/2` |
+| 937 | `5ae6fae2` | `Row` | `n = 2` | `1/3` |
+| 938 | `55e6f303` | `Row` | `n = 5` | `1/6` |
+| 939 | `059ac2ed` | `Row` | `n = 10` | `1/11` |
+| 940 | `afa0c1e7` | `Row` | `n = 100` | `1/101` |
+| | | | **Survival probability of Poisson(c) branching, solution of rho = 1 - exp(-c rho)** | |
+| 941 | `83693a5d` | `Row` | `c = 1.1` | `0.176134` |
+| 942 | `7f693411` | `Row` | `c = 1.5` | `0.582812` |
+| 943 | `cd08d71d` | `Row` | `c = 2` | `0.796812` |
+| 944 | `cc08d58a` | `Row` | `c = 3` | `0.940480` |
+| 945 | `c608cc18` | `Row` | `c = 5` | `0.993023` |
+| | | | **Channel capacities in bits per use** | |
+| 946 | `a8567fba` | `Row` | `BSC crossover 0.01` | `0.919207` |
+| 947 | `a456796e` | `Row` | `BSC crossover 0.05` | `0.713603` |
+| 948 | `a4543ad7` | `Row` | `BSC crossover 0.11` | `0.500084` |
+| 949 | `3fa4c0d5` | `Row` | `BSC crossover 0.2` | `0.278072` |
+| 950 | `90b7a625` | `Row` | `BEC erasure 0.1` | `0.90` |
+| 951 | `8cb79fd9` | `Row` | `BEC erasure 0.5` | `0.50` |
+| 952 | `43a32cf5` | `Row` | `Z-channel p = 0.1` | `0.762848` |
+| 953 | `41a329cf` | `Row` | `Z-channel p = 0.3` | `0.503692` |
+| 954 | `3fa326a9` | `Row` | `Z-channel p = 0.5` | `0.321928` |
+| 955 | `b22b1a9f` | `Row` | `4-ary symmetric, p = 0.1` | `1.372508` |
+| 956 | `4bdf28de` | `Row` | `8-ary symmetric, p = 0.2` | `1.716601` |
+| | | | **Eigenvalues of simple random walks (small cases, exact)** | |
+| 957 | `de4e3cc7` | `Row` | `cycle C_6` | `1, 1/2, -1/2, -1, -1/2, 1/2 (cos(2 pi j/6))` |
+| 958 | `544a086a` | `Row` | `path on 4 vertices` | `1, 1/2, -1/2, -1 (cos(pi j/3))` |
+| 959 | `ebcca9f3` | `Row` | `complete graph K_5` | `1 and -1/4 with multiplicity 4` |
+| 960 | `171fa537` | `Row` | `4-cube` | `1, 1/2 (x4), 0 (x6), -1/2 (x4), -1 (x1)` |
+| 961 | `c0f23f96` | `Row` | `complete bipartite K_(2,3)` | `1, -1, 0 (x3)` |
+| | | | **Binomial coefficient entropy bounds C(n,k) vs 2**(n h(k/n)) and the lower bound (8 n lam (1-lam))**(-1/2) 2**(n h(lam))** | |
+| 962 | `3080783b` | `Row` | `(n,k) = (20,6)` | `C = 3.8760e+04, upper 2.0226e+05, lower 3.4892e+04` |
+| 963 | `84be99b5` | `Row` | `(n,k) = (50,25)` | `C = 1.2641e+14, upper 1.1259e+15, lower 1.1259e+14` |
+| 964 | `6363a388` | `Row` | `(n,k) = (100,13)` | `C = 7.1105e+15, upper 6.0334e+16, lower 6.3429e+15` |
+| | | | **Ceiling of log2 n! (comparison-sort lower bound)** | |
+| 965 | `ca0f56f2` | `Row` | `n = 2..8` | `1, 3, 5, 7, 10, 13, 16` |
+
+
+### Part P17 — FALLBACK AND APPROXIMATION METHODS: DISCRETE PROBABILITY  (leaves 966..1073)
+
+
+#### P17.C01 Diagnosis And Method Selection  (leaves 966..973, 8 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 966 | `28c55847` | `Rule` | `Decision Tree For An Intractable Probability` | `first try exact structure (pgf product, convolution, recurrence, transfer matrix, inclusion-exclusion, symmetry reduction); then deterministic approximation with an error law (Poisson for rare weakly dependent events, normal/Edgeworth for many moderate summands, saddlepoint for tails); then a rigorous bound (Chernoff, Hoeffding, Bernstein, McDiarmid) when only a certificate is needed; then simulation (importance sampling or splitting for rare events, MCMC for unnormalised targets)` |
+| 967 | `8dc46593` | `Rule` | `Selection By Event Probability` | `for P >= 1e-3 plain Monte Carlo has relative standard deviation sqrt((1-P)/(P N)) (about 15.6 at P = 2e-7 and N = 20000, checked); below 1e-6 use tilting or splitting; below 1e-12 use exact or saddlepoint methods validated by one other method` |
+| 968 | `1bf2704a` | `Rule` | `Selection By Dependence Structure` | `independent summands use pgf, FFT or saddlepoint; negatively associated (urns, sampling without replacement, balls in bins) use Chernoff directly; local dependence uses Chen-Stein; Markov dependence uses transfer-matrix pgf, spectral or regeneration methods; martingale structure uses Azuma-Freedman` |
+| 969 | `f07014b0` | `Rule` | `Selection By Lattice Effects` | `integer-valued sums need continuity correction, lattice Edgeworth or lattice saddlepoint; the continuous formulas lose a factor n**(-1/2) accuracy at the jump size 1/sigma` |
+| 970 | `ea7e907b` | `Rule` | `Exact Versus Approximate Cost Table` | `Poisson-binomial pmf O(n**2) exact or O(n log**2 n) by FFT divide and conquer; hypergeometric tail O(min(k, n-k)) by recursion; multinomial coordinates conditioned on a sum O(k n); Markov chain n-step law O(s**2 n) dense, O(nnz n) sparse, or O(s**3) once by diagonalisation then O(s) per step` |
+| 971 | `b8ac3c4e` | `Rule` | `Failure Diagnosis Checklist` | `a Monte Carlo estimate with sample variance dominated by few draws (effective sample size below 1 percent of N) signals heavy-tailed weights; an MCMC chain with R-hat above 1.01 or ESS below 100 per parameter is not usable; a saddlepoint with relative error not decaying like 1/n signals a nearly lattice-degenerate or multimodal mgf` |
+| 972 | `4abd76d9` | `Rule` | `Two-Method Agreement Rule` | `certify an approximation by comparing two independent methods (for example saddlepoint and exact convolution on a reduced instance, or Chernoff upper and Monte Carlo) and requiring agreement within the stated error laws; disagreement beyond the error law identifies a bug or violated hypothesis` |
+| 973 | `f78c092c` | `Rule` | `Rational Exact Arithmetic Fallback` | `when floating point cancellation or underflow is suspected (probabilities below 1e-300, alternating inclusion-exclusion sums) recompute with exact rationals or with log-sum-exp; alternating sums such as derangement counts lose all digits in float beyond n about 20 but are exact in integers` |
+
+
+#### P17.C02 Poisson, Binomial And Compound Approximations With Error Laws  (leaves 974..984, 11 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 974 | `29784ede` | `Rule` | `Le Cam Bound Use` | `replace a sum of independent Bernoulli(p_i) by Poisson(lambda) when sum p_i**2 is small: d_TV <= min(1, 1/lambda) sum p_i**2; for n = 1000 and p = 0.001 the bound is 0.001 (the Poisson cdf 0.919699 against exact 0.919791 in the computed table)` |
+| 975 | `570b43bd` | `Rule` | `Chen-Stein With Local Dependence: for dependent rare events (pattern counts, triangles, coincidences) bound d_TV by min(1,1/lambda)(b_1 + b_2) + min(1, 1.4/sqrt(lambda)) b_3; the three terms are computable from neighbourhood structure with cost O(n d) for neighbourhood size d; sharp when b_1 + b_2 + b_3` | `0` |
+| 976 | `d1c4567d` | `Rule` | `Poisson Approximation Failure Modes` | `fails when events cluster (runs, repeated words); use compound Poisson with clump size law (Barbour-Chryssaphinou) or the Poisson clumping heuristic with clump rate from the autocorrelation of the pattern (Conway overlap polynomial)` |
+| 977 | `53b2ec45` | `Rule` | `Binomial Approximation Of Poisson-Binomial` | `use Binomial(n, pbar) when p_i are of moderate size: Ehm bound sum (p_i - pbar)**2/(2 (n+1) pbar (1 - pbar)); use a translated Poisson (Rollin, Barbour-Xia) with d_TV = O(1/sqrt(sum p_i q_i)) when variance is large` |
+| 978 | `d8083e0d` | `Rule` | `Translated Poisson Approximation` | `approximate an integer sum W by k + Poisson(lambda) matching mean and variance with k = floor(mu - sigma**2) and lambda = sigma**2 + frac; total variation error O(1/sigma) under local dependence (Rollin 2007), better than normal when W is skewed` |
+| 979 | `c0e88e8e` | `Rule` | `Negative Binomial Approximation` | `for overdispersed counts match mean and variance with NB(r,p), r = mu**2/(sigma**2 - mu); Stein-method bounds exist for sums with positive dependence; use when sigma**2 > mu and the pgf is dominated by a pole` |
+| 980 | `6bc2d994` | `Rule` | `Poisson Mixture Calibration` | `fit zero-inflated, hurdle or gamma-Poisson models by moment or EM matching; the diagnostic is the dispersion index and the zero fraction versus exp(-mu)` |
+| 981 | `d7b02d39` | `Rule` | `Hypergeometric Via Binomial And Exact Recursion` | `for n << N use Binomial with finite-population correction (N-n)/(N-1) in the variance; the exact upper tail is computed in O(n) by the ratio recursion P(k+1)/P(k) = (K-k)(n-k)/((k+1)(N-K-n+k+1)) from the mode outward in log space` |
+| 982 | `36de21a3` | `Rule` | `Continued Fraction For Binomial And Poisson Tails` | `the regularised incomplete beta I_x(a,b) (binomial tail) and incomplete gamma (Poisson tail) are evaluated by the modified Lentz continued fraction with convergence in O(sqrt(max(a,b))) terms; switch the continued fraction when x > (a+1)/(a+b+2) to preserve stability and avoid cancellation` |
+| 983 | `e5f8c2c9` | `Rule` | `Temme Uniform Asymptotics` | `for incomplete gamma P(a,x) with large a uniformly in x/a use Temme's erfc expansion with relative error O(a**(-1)) per order, avoiding the transition-region failure of the normal and Poisson-series methods (DLMF 8.12)` |
+| 984 | `82617e12` | `Rule` | `Exact Tail By Recursion In Log Space` | `compute pmf values from the mode with ratios and sum outward until terms fall below eps times the sum; error below eps, cost O(sigma sqrt(log(1/eps))); never evaluate C(n,k) directly for n above 1e3 in float` |
+
+
+#### P17.C03 Normal, Edgeworth And Saddlepoint Approximations  (leaves 985..999, 15 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 985 | `b1ffdd74` | `Rule` | `Normal Approximation With Berry-Esseen Certificate` | `P(S <= x) = Phi(z) +- 0.4748 rho/(sigma**3 sqrt n) (iid); for Binomial(100,0.05) the certificate is 0.4748 (p**2 + q**2)/sqrt(n p q) = 0.197, about 16 times the actual error and too loose to be useful, while the actual continuity-corrected error at k = 3 is 0.012; use only when n p q > 100 or when a certified bound is required` |
+| 986 | `2b504101` | `Rule` | `Continuity Correction Rule` | `use Phi((k + 1/2 - mu)/sigma) for P(S <= k) and the symmetric half-integer shifts for P(S = k) and P(a <= S <= b); without it relative errors reach 61 percent (Binomial(100,0.05) <= 3: exact 0.2578, corrected 0.2456, uncorrected 0.1794)` |
+| 987 | `6364dd08` | `Rule` | `Edgeworth Expansion Use` | `P(S_n <= x) = Phi(z) - phi(z) (kappa_3/(6 sigma**3 sqrt n)) (z**2 - 1) + O(1/n) (non-lattice, Cramer condition); with the next term of order 1/n involving kappa_4 and kappa_3**2; accurate near the centre, can go negative in the tails so never used for events below 1e-3` |
+| 988 | `771026e9` | `Rule` | `Cornish-Fisher Quantile Expansion` | `z_p + (z_p**2 - 1) kappa_3/(6 sigma**3 sqrt n) + ... inverts the Edgeworth series for quantiles with error O(1/n); a fast quantile for count data at n of order 100` |
+| 989 | `93fb8fec` | `Rule` | `Saddlepoint Approximation Of The pmf` | `p(k) = (1/sqrt(2 pi K''(theta))) exp(K(theta) - theta k) (1 + O(1/n)) with K'(theta) = k, one Newton solve for theta; valid with relative error uniformly in large deviation ranges; costs O(1) per pmf value instead of O(n) convolution` |
+| 990 | `de10ed8c` | `Rule` | `Lugannani-Rice Tail Formula With Lattice Correction` | `P(S >= k) ~ 1 - Phi(w) + phi(w) (1/u - 1/w) with w = sgn(theta) sqrt(2 n (theta a - K(theta))), u = (1 - e**(-theta)) sqrt(n K''(theta)) and a = k/n for integer sums; measured relative errors 4e-4, 1e-4 and 1.5e-4 for Binomial(100,0.1) >= 20, Binomial(400,0.5) >= 221 and Binomial(1000,0.01) >= 30 against -61 percent, +0.3 percent and -99.9 percent for the continuity-corrected normal` |
+| 991 | `f476f0ce` | `Rule` | `Saddlepoint Failure Modes` | `breaks down at the mean (w = 0, use the limiting form 1/2 + K'''/(6 sqrt(2 pi) K''**(3/2)) with n factors), when the mgf is infinite near the required theta (heavy tails), and for sums of few terms with multimodal laws; check by comparing with a 3-point exact convolution` |
+| 992 | `88f6bced` | `Rule` | `Saddlepoint For Conditional And Multivariate Problems` | `conditional distributions (Skovgaard) and marginal tails of multinomial and contingency tables use the double saddlepoint (Booth-Butler) with relative error O(1/n); the exact conditional p-value of Fisher tests is approximated this way when enumeration is infeasible` |
+| 993 | `f6c0a0f3` | `Rule` | `Large Deviation Rate Fallback` | `when only logarithmic accuracy is needed use Cramer exp(-n I(a)) with Bahadur-Rao prefactor 1/((1 - e**(-theta)) sigma_theta sqrt(2 pi n)) for lattice sums; measured ratio to the exact tail 0.88 at n = 100 and 0.997 at n = 6400 for Binomial with p = 0.3 and a = 0.4` |
+| 994 | `c13f8127` | `Rule` | `Exponential Tilting Identity` | `P(S >= k) = M(theta)**n E_theta[e**(-theta S) 1(S >= k)] with tilted law Q_theta; the tilt chosen so that E_theta S = k removes the exponential factor and yields both the saddlepoint formula and the optimal importance sampler` |
+| 995 | `5d854f22` | `Rule` | `Stirling And Entropy Forms For Binomial Coefficients` | `use the bracketed Stirling series or C(n,k) between 2**(n h(k/n))/sqrt(8 n x (1-x)) and 2**(n h(k/n))/sqrt(2 pi n x (1-x)) when logs are needed with relative accuracy below 5 percent on the prefactor` |
+| 996 | `f3942082` | `Rule` | `Fast Fourier Transform Convolution Of Pmfs` | `the pmf of a sum of n independent integer variables supported on [0,m] is computed by DFT of each pmf, pointwise product, inverse DFT in O(N log N) with N the next power of two above the support; the characteristic-function method for Poisson-binomial (Hong 2013) evaluates the pmf at all points in O(n**2) or O(n log n) with FFT; roundoff gives absolute error about 1e-16 times log N, so tiny tails need the log-space recursion instead` |
+| 997 | `229c1a22` | `Rule` | `Divide And Conquer Pgf Product` | `multiply the n linear factors (1 - p_i + p_i z) in a balanced tree with FFT polynomial products for O(n log**2 n) total; the direct dynamic programme is O(n k) when only P(S <= k) is needed` |
+| 998 | `b441cf32` | `Rule` | `Transfer-Matrix Pgf For Markov-Dependent Counts` | `for counts of patterns or visits along a Markov chain the pgf is the dominant behaviour of the matrix with entries P(i,j) z**(w(i,j)); the pmf comes from the characteristic polynomial series in O(s**3 n) and the tail from the dominant eigenvalue singularity (see Recurrences and Generating Functions M09 once written)` |
+| 999 | `7f1a70df` | `Rule` | `Poissonisation Fallback` | `replace a fixed n by Poisson(n) to decouple bin counts, compute the independent-count probability, then de-Poissonise with the factor e sqrt(n) (any event) or 2 (monotone events); the loss is lower order for concentration statements` |
+
+
+#### P17.C04 Importance Sampling, Splitting And Rare Events  (leaves 1000..1016, 17 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1000 | `b304984c` | `Rule` | `Importance Sampling Estimator` | `P(A) = E_Q[1_A (dP/dQ)] estimated by (1/N) sum w_i 1_A(X_i), unbiased with variance (E_Q[1_A w**2] - P(A)**2)/N; zero-variance proposal Q* = P(. \| A) is unusable directly but guides the choice` |
+| 1001 | `040e98b4` | `Rule` | `Exponential Tilting For Sums` | `sample Binomial(n,q) with q = k/n and weight w = (p/q)**x ((1-p)/(1-q))**(n-x); for P(Binomial(1000,0.01) >= 30) = 2.06e-7 with N = 20000 draws the estimate is 2.11e-7 with standard error 3.7e-9 (1.8 percent), against relative standard deviation 15.6 for plain Monte Carlo` |
+| 1002 | `2c9b8d80` | `Rule` | `Asymptotic Optimality Of Tilting` | `for sums of iid variables the tilted sampler has bounded relative error as n grows for the Cramer event (strong efficiency requires e.g. light tails) while plain Monte Carlo needs N of order 1/P draws` |
+| 1003 | `da8ca974` | `Rule` | `Heavy-Tail Importance Sampling Failure` | `exponential tilting is infeasible for zeta or Yule-Simon summands (no mgf); use conditional Monte Carlo (Asmussen-Kroese: condition on all summands but the largest) or hazard-rate twisting, achieving bounded relative error for subexponential sums` |
+| 1004 | `023d5fd8` | `Rule` | `Cross-Entropy Method For Rare Events` | `iteratively pick the proposal in a parametric family minimising KL divergence to the optimal sampler using elite samples at an adaptive level (rho about 0.1), update parameters by weighted maximum likelihood (closed form for exponential families), converge in typically 5 to 15 iterations; final estimate uses a fresh sample` |
+| 1005 | `02d928ea` | `Rule` | `Effective Sample Size Diagnostic` | `ESS = (sum w_i)**2/sum w_i**2 should be at least 1 percent of N; ESS collapse indicates a mismatched proposal; the coefficient of variation of weights estimates the chi-square divergence between proposal and target` |
+| 1006 | `6b487a73` | `Rule` | `Self-Normalised Importance Sampling` | `for unnormalised targets use sum w_i f(X_i)/sum w_i with bias O(1/N) and asymptotic variance E_Q[w**2 (f - mu)**2]/(E_Q w)**2; the Renyi divergence D_2 controls the needed N (N of order exp(D_2))` |
+| 1007 | `b6487ac4` | `Rule` | `Multilevel Splitting Fixed Effort` | `with levels L_0 < ... < L_m and conditional level-crossing probabilities p_j the rare probability is prod p_j estimated by N particles per level (cloning survivors); variance relative to P is about sum (1 - p_j)/(N p_j), optimal p_j near 0.2 to 0.3 per level` |
+| 1008 | `caaf797c` | `Rule` | `Adaptive Multilevel Splitting (AMS)` | `choose each level as the (1 - 1/k)-quantile of the maximum of the particle trajectories and kill the lowest k particles per round (Cerou-Guyader), giving an unbiased estimator of P with relative variance about (-ln P)/N for the last-particle version and no manual level design` |
+| 1009 | `52ddd440` | `Rule` | `Subset Simulation` | `estimate P(F) = prod P(F_{j+1} \| F_j) with MCMC (modified Metropolis) sampling from each conditional level at p_0 = 0.1; cost per level N evaluations, levels about log P / log p_0; estimates are biased by O(1/N) and correlated, so report the coefficient of variation with the chain autocorrelation factor` |
+| 1010 | `5bd1e2ac` | `Rule` | `Importance Splitting Versus Tilting` | `splitting needs only a score function and a Markov simulator, no closed-form likelihood ratio; tilting needs the mgf; splitting is the fallback for path-dependent events on Markov chains and queues` |
+| 1011 | `2a797fb1` | `Rule` | `Conditional Monte Carlo And Rao-Blackwellisation` | `replace an indicator by its conditional probability given part of the randomness (for sums of exponentials or geometrics condition on all but one term); variance never increases (law of total variance) and often drops by orders of magnitude for tail probabilities` |
+| 1012 | `5d77d9b3` | `Rule` | `Control Variates` | `with a control C of known mean E[C], estimate E[Y] by mean(Y - beta (C - E C)) with beta = Cov(Y,C)/Var(C); variance factor 1 - rho**2; for counts use the Poisson or binomial surrogate with known moments` |
+| 1013 | `4818399d` | `Rule` | `Antithetic And Stratified Sampling` | `antithetic pairs reduce variance for monotone integrands; stratifying a discrete input with proportional allocation never increases variance; Latin hypercube for several independent discrete inputs` |
+| 1014 | `ea4066cf` | `Rule` | `Quasi-Monte Carlo For Discrete Problems` | `map Sobol or Halton points through inverse cdfs; error O((log N)**d/N) for smooth d-dimensional functionals but loses the benefit for indicator functions of rare events (discontinuities give O(N**(-1/2 - 1/(2d))))` |
+| 1015 | `1dab82e1` | `Rule` | `Splitting And Tilting For Gambler Ruin Type Events` | `for walks with negative drift the ruin-probability tilt is the conjugate walk with p and q exchanged (Lundberg), giving the exact unbiased estimator with weight (q/p)**(S_T) equal to a constant, i.e. zero variance` |
+| 1016 | `c599afde` | `Rule` | `Cost Table For Rare Event Estimators` | `plain Monte Carlo cost 1/(P eps**2); exponential tilting 1/eps**2 with bounded relative error; cross-entropy 1/eps**2 plus tuning iterations; splitting (ln(1/P))**2/eps**2 times effort constant; subset simulation (ln(1/P))**2/eps**2 times autocorrelation factor` |
+
+
+#### P17.C05 MCMC And Perfect Sampling With Diagnostics  (leaves 1017..1039, 23 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1017 | `0a07dc94` | `Rule` | `Metropolis-Hastings Tuning` | `random-walk proposals have optimal acceptance about 0.234 in high dimensions (Roberts-Gelman-Gilks) and 0.44 in one dimension, with proposal scale 2.38/sqrt(d) times target scale; discrete targets use symmetric moves on the lattice and the same acceptance heuristics` |
+| 1018 | `8ed6a9f9` | `Rule` | `Gibbs And Block Gibbs Scans` | `update strongly correlated coordinates jointly; random scan is reversible, systematic scan is not but has the same stationary law; collapsed sampling integrates out nuisance parameters for faster mixing` |
+| 1019 | `9f35f014` | `Rule` | `Glauber And Swendsen-Wang For Spin Systems` | `single-spin Glauber mixes in O(n log n) at high temperature and exponentially slowly near and below criticality on the complete graph; the Swendsen-Wang and Wolff cluster updates remove critical slowing down on lattices (dynamic exponent z about 0.2 to 0.5 in 2D) but not on frustrated models` |
+| 1020 | `886ff459` | `Rule` | `Parallel Tempering` | `run replicas at inverse temperatures beta_1 < ... < beta_m and swap neighbours with probability min(1, exp((beta_i - beta_j)(E_i - E_j))); the temperature ladder is spaced so swap acceptance is near 0.2 to 0.4, number of replicas of order sqrt(heat capacity); fixes multimodality at cost m` |
+| 1021 | `84e7ea17` | `Rule` | `Wang-Landau And Multicanonical Sampling: estimate the density of states g(E) adaptively with a flat-histogram rule and a modification factor f` | `sqrt(f); error saturates at about sqrt(ln f) so use 1/t schedules for convergence` |
+| 1022 | `4891854e` | `Rule` | `Pseudo-Marginal And Exact-Approximate MCMC` | `replacing the likelihood by an unbiased nonnegative estimate keeps the target exactly invariant (Andrieu-Roberts) provided the estimator variance is O(1) (log-likelihood variance about 1.7 at the optimum)` |
+| 1023 | `aabc068c` | `Rule` | `Burn-In And Initialisation` | `discard a transient guided by the relaxation time rather than a fixed 10 percent; start from several overdispersed points; for exact initial law use a perfect sampler or a stationary draw from a short-run pilot` |
+| 1024 | `57a0c2f4` | `Rule` | `Gelman-Rubin R-hat` | `with m chains of length n, W the mean within-chain variance and B/n the between-chain variance of means, R-hat = sqrt(((n-1)/n W + B/n)/W); split chains and use rank normalisation (Vehtari et al. 2021) and require R-hat < 1.01` |
+| 1025 | `667c79c4` | `Rule` | `Effective Sample Size And Integrated Autocorrelation` | `ESS = N/(1 + 2 sum_k rho_k) with a Geyer initial positive sequence truncation, asymptotic variance sigma_as**2 = Var_pi(f) (1 + 2 sum rho_k); report the Monte Carlo standard error sqrt(sigma_as**2/N) not sqrt(Var/N)` |
+| 1026 | `bcaa1880` | `Rule` | `Batch Means And Spectral Variance Estimators` | `batch means with batch size about N**(1/2) or N**(1/3) estimate sigma_as**2 consistently with rate N**(-1/6) to N**(-1/3); overlapping batch means reduce variance by one third; initial sequence estimators are conservative for reversible chains` |
+| 1027 | `58521196` | `Rule` | `Fixed-Width Stopping Rule` | `stop when the half-width t_alpha sigma_hat/sqrt(N) falls below the target (Jones-Haran-Caffo-Neath); simultaneous relative-standard-deviation rules control multivariate error` |
+| 1028 | `d099bdf7` | `Rule` | `Geweke And Heidelberger-Welch Tests` | `compare the first 10 percent with the last 50 percent by a spectral z-score; stationarity tests detect drift but cannot prove convergence, only certify its absence` |
+| 1029 | `0c7c0531` | `Rule` | `Mixing Time Estimation By Coupling Experiments` | `run two copies from extreme states with a coupling (grand coupling for monotone systems) and take the 0.75 quantile of coalescence times; gives an upper bound on t_mix(1/4) up to constant; rigorous bounds need path coupling or the contraction condition` |
+| 1030 | `b3ab2d50` | `Rule` | `Spectral Gap Estimation` | `estimate the second eigenvalue of a reversible chain by power iteration on a deflated operator or via the autocorrelation decay rate of a slow test function; the relaxation time t_rel = 1/(1 - lambda_2) controls autocorrelation of every L2 function` |
+| 1031 | `145a2b38` | `Rule` | `Coupling From The Past (Propp-Wilson)` | `run the chain from time -T with common random maps f_t for increasing T = 1, 2, 4, ... until the composition F_(-T..0) is constant; output is exactly stationary (not biased by burn-in); expected number of steps is at most 2 E[coalescence time] times the doubling overhead (2 to 4)` |
+| 1032 | `bea9c48c` | `Rule` | `Monotone Coupling From The Past` | `for a monotone chain with extremal states s_min and s_max only the two trajectories started at s_min and s_max need be tracked; coalescence of the two sandwiches all states; applied to Ising, random-cluster, permutations and queueing with cost O(number of chains steps) per sample` |
+| 1033 | `dfea57d1` | `Rule` | `Dominated CFTP And Read-Once CFTP` | `dominated CFTP handles infinite or unbounded state spaces by a dominating process run backwards (Kendall); read-once CFTP (Wilson) uses forward simulation in blocks with O(1) memory and stops by a verification event` |
+| 1034 | `69cd3be5` | `Rule` | `Fill Algorithm` | `an interruptible perfect sampler that decouples the output from the running time by sampling the path conditionally on coalescence (Fill 1998); avoids the bias of impatient CFTP users who abort long runs` |
+| 1035 | `a7699c79` | `Rule` | `Perfect Sampling Failure Modes` | `restarting with fresh randomness instead of reusing the past maps produces bias; aborting runs longer than a cutoff biases the output; coalescence time is the mixing-time analogue, exponential in torpid regimes; verify exactness by chi-square on a small instance where pi is known` |
+| 1036 | `0eb6c2d6` | `Rule` | `Unbiased MCMC With Couplings` | `run two coupled chains offset by one lag until they meet at time tau and form the telescoping estimator H = f(X_k) + sum_(t=k+1..tau-1) (f(X_t) - f(Y_(t-1))) (Jacob-O'Leary-Atchade) which is unbiased and embarrassingly parallel; finite variance if tau has a geometric tail` |
+| 1037 | `1ea0dd55` | `Rule` | `Wilson Algorithm For Random Spanning Trees` | `uniform spanning tree by loop-erased walks with expected steps equal to mean commute time, O(n) to O(n**3); generalises to exact sampling of determinantal and weighted trees` |
+| 1038 | `b9084d81` | `Rule` | `Exact Sampling Of Discrete Gaussian And Laplace Noise` | `use the integer-only Bernoulli(exp(-gamma)) subroutines and discrete Laplace proposals so the output has no floating-point leakage (privacy-critical samplers); expected O(1) iterations` |
+| 1039 | `3657a413` | `Rule` | `Importance Resampling And Particle Filters For Discrete State Spaces` | `sequential importance resampling with ESS threshold N/2 and systematic resampling (variance below multinomial resampling) gives unbiased likelihood estimates; error of order 1/sqrt(N) uniform in time under mixing assumptions` |
+
+
+#### P17.C06 Markov Chain Numerical Linear Algebra And Certification  (leaves 1040..1061, 22 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1040 | `dce24488` | `Rule` | `GTH Algorithm For Stationary Vectors` | `Grassmann-Taksar-Heyman eliminates states with subtraction-free updates (diagonals computed as sums of off-diagonal entries), cost O(s**3) and componentwise high relative accuracy even for nearly decomposable chains; reproduced pi = (1/4, 3/8, 3/8) exactly on the three-state example` |
+| 1041 | `137226ca` | `Rule` | `Power Iteration And Lazy Chains` | `iterate x P; convergence factor \|lambda_2\| per step, fails for periodic chains (lambda = -1) so use (P + I)/2; stop when the l1 residual \|\|x P - x\|\| is below tol times the gap estimate` |
+| 1042 | `86adae9d` | `Rule` | `Krylov And Sparse Stationary Solvers` | `solve (I - P**T) x = 0 with normalisation by GMRES or BiCGStab with ILU preconditioner, or by Arnoldi for the unit eigenvalue; cost O(nnz) per iteration; conditioning of the stationary problem is governed by the group inverse norm` |
+| 1043 | `5f6df190` | `Rule` | `Aggregation-Disaggregation And Multigrid` | `iterative aggregation-disaggregation (Koury-McAllister-Stewart) accelerates nearly completely decomposable chains by solving a coarse chain on aggregated states with convergence factor tied to the coupling strength epsilon, not to the slow mixing` |
+| 1044 | `e407efee` | `Rule` | `Perturbation Bounds For Stationary Vectors` | `the stationary vector changes by \|\|pi~ - pi\|\|_1 <= kappa \|\|E\|\|_inf with condition number kappa = max_(i,j) \|(Z_ij)\| or 1/(2 (1 - tau_1)) with tau_1 the Dobrushin coefficient; mean first passage times are the sensitivity currency (Meyer, Seneta)` |
+| 1045 | `eead20b8` | `Rule` | `Uniformisation For Continuous-Time Chains` | `e**(tQ) v = sum_k Poisson(q t; k) (I + Q/q)**k v with q >= max exit rate; truncate at the Fox-Glynn window with error below eps; cost O(nnz q t) and unconditionally stable (all terms nonnegative); for stiff chains use Krylov exponentials (Expokit)` |
+| 1046 | `24a3fa6c` | `Rule` | `Absorption Probabilities And Hitting Times Via Linear Systems` | `solve (I - Q) h = 1 or (I - Q) b = r sparsely; for nearly-decomposable transient blocks use GTH-style state reduction; condition number of I - Q is about the largest expected absorption time` |
+| 1047 | `f1bd3a84` | `Rule` | `Matrix Power By Squaring And Spectral Decomposition` | `P**t via O(s**3 log t) repeated squaring or via diagonalisation with O(s**3) setup and O(s) per entry; for reversible chains symmetrise D**(1/2) P D**(-1/2) and use a symmetric eigensolver for stable eigenvalues` |
+| 1048 | `84ec19da` | `Rule` | `Exact Rational Verification Of Chains` | `stationary vectors, hitting times and fundamental matrices of small chains are exact with fraction arithmetic (all hitting-time tables of this catalogue are computed this way); denominators grow like s log s bits so use for s up to a few hundred` |
+| 1049 | `2dd6c299` | `Rule` | `Lumping And State-Space Reduction` | `exploit symmetries (orbit chains, Hamming weight for hypercube, partition counts for urn models) to reduce an exponential state space to polynomial before any numerical solve; verify strong lumpability by checking row-block sums are constant` |
+| 1050 | `6b647d0f` | `Rule` | `Spectral Certificate Of Mixing` | `lower and upper bounds t_mix in [(t_rel - 1) ln(1/(2 eps)), t_rel ln(1/(eps pi_min))] (reversible chains); the gap is computed to certified precision by interval Lanczos or Sturm sequences for tridiagonal birth-death chains` |
+| 1051 | `d388ad39` | `Rule` | `Birth-Death Chain Exact Methods` | `stationary law by the product formula, hitting times by two-sided recursions in O(s), eigenvalues of the tridiagonal Jacobi matrix by bisection with Sturm counts; numerically stable and rigorous, the fallback for any one-dimensional chain` |
+| 1052 | `505965e3` | `Rule` | `Canonical Paths And Conductance Certificates` | `certify a spectral gap lower bound 1/rho via explicit canonical paths (Diaconis-Stroock, Sinclair) or Cheeger conductance with bottleneck search over cuts (NP-hard in general; use sweep cuts of the second eigenvector with the Cheeger guarantee Phi <= sqrt(2 gamma))` |
+| 1053 | `2b0e9de0` | `Rule` | `Concentration Bound Selection Guide` | `with variance known and summands bounded use Bennett or Bernstein; Bernoulli near the boundary use the KL Chernoff form which is never worse than Hoeffding (D >= 2 t**2); adaptivity or dependence use Azuma-Freedman or McDiarmid; heavy tails use truncation plus Bernstein, median-of-means or Catoni; computed example (Binomial(1000,0.01) >= 30) exact 2.06e-7, KL Chernoff 1.9e-6, Bernstein 5.7e-6, Hoeffding 0.45` |
+| 1054 | `e331dc82` | `Rule` | `Median-Of-Means And Catoni Estimators` | `split N samples into k = ceil(8 ln(1/delta)) blocks and take the median of block means to achieve error sigma sqrt(ln(1/delta)/N) with probability 1 - delta under only a finite variance (sub-Gaussian-type confidence)` |
+| 1055 | `8ac84073` | `Rule` | `Union Bound Budgeting` | `for M simultaneous events allocate delta/M each (inflating ln(1/delta) by ln M); chaining and Gaussian-process arguments or Bonferroni-Holm give sharper simultaneous bands when events are correlated` |
+| 1056 | `ddea402d` | `Rule` | `Exact Binomial Confidence Intervals` | `Clopper-Pearson from the Beta quantiles is guaranteed conservative; Wilson and Jeffreys intervals have near-nominal average coverage; Hoeffding-width intervals are guaranteed but wide by factor about 2 for small p` |
+| 1057 | `1fe99fc7` | `Rule` | `Exact Tests By Network And Monte Carlo Methods` | `exact p-values for r x c tables (network algorithm of Mehta-Patel) are feasible up to moderate totals; beyond that use Metropolis sampling on the fibre of the table (Diaconis-Sturmfels Markov bases) or the double saddlepoint with relative error O(1/n)` |
+| 1058 | `25c0e842` | `Rule` | `Fast Samplers For Repeated Draws` | `alias tables give O(1) per draw after O(n) setup (Vose); use FLDR or Knuth-Yao when random bits are the cost, Fenwick trees for dynamic weights, Gumbel-top-k for sampling without replacement in parallel, Philox or Threefry counters for reproducible streams (Exact Sampling Algorithms)` |
+| 1059 | `91f8d181` | `Rule` | `Rejection-Inversion For Zipf Type Laws` | `Hormann-Derflinger rejection-inversion samples monotone discrete densities with O(1) expected time and no table, acceptance probability above 0.9 on typical Zipf parameters; use alias when the draw count exceeds the setup cost n` |
+| 1060 | `35d92a85` | `Rule` | `Lower-Bound Certificates For Estimators` | `Fano and Le Cam two-point methods (TV or chi-square between two hypotheses) give minimax lower bounds on estimation error; match with an upper bound to certify optimality of a method (Entropy part)` |
+| 1061 | `8249c1ee` | `Rule` | `Interval And Validated Bounds For Probabilities` | `bound sums of nonnegative terms by monotone envelopes (geometric tails with explicit ratio) with outward-rounded interval arithmetic; certify tail sums of pmfs by P(X >= k) <= P(k) / (1 - r) with r the ratio bound at k` |
+
+
+#### P17.C07 Additional Fallback Methods For Distributions, Chains And Information Measures  (leaves 1062..1073, 12 leaves)
+
+| ord | key | kind | expression | result / statement |
+|---:|:---|:---|:---|:---|
+| | | | **Rules** | |
+| 1062 | `fbf45bcf` | `Rule` | `Recursive Pmf Evaluation For Mixed And Compound Laws` | `when no closed form exists, evaluate pmfs by the Panjer (a,b,0/1) recursion at O(n**2) or by FFT of the pgf at O(n log n), with exponential tilting of the pgf to keep the relative error of tail probabilities small` |
+| 1063 | `7bd3b2d3` | `Rule` | `Exact Poisson-Binomial And Occupancy Tails By Dynamic Programming` | `P(S = k) for independent Bernoulli(p_i) by the O(n k) convolution recursion or the DFT-CF method (Hong) at O(n log n) for all k; for occupancy and coupon problems use the inclusion-exclusion sum only with high precision since alternating terms cancel catastrophically` |
+| 1064 | `3701f033` | `Rule` | `Truncated Series Certificates For Heavy-Tailed Laws` | `for zeta, Yule-Simon and Zipf-type laws sum the pmf to K and bound the remainder by an integral comparison (sum_(k>K) k**(-s) <= K**(1-s)/(s-1)); Euler-Maclaurin gives the sharp tail with relative error O(K**(-2))` |
+| 1065 | `16b3a475` | `Rule` | `Saddlepoint With Lattice Correction For Counts` | `for sums of lattice variables use the Daniels saddlepoint pmf and the lattice (Esscher-type) tail correction in the Lugannani-Rice formula, with relative error O(1/n) uniformly over large deviation ranges` |
+| 1066 | `3b65be7a` | `Rule` | `Stationary Distribution Of Large Chains By Aggregation` | `use iterative aggregation-disaggregation (Takahashi, Koury-McAllister-Stewart) for nearly completely decomposable chains, with convergence factor governed by the coupling strength epsilon, and GTH elimination for exact stationary vectors without subtraction error` |
+| 1067 | `ff388433` | `Rule` | `Hitting Time And Absorption Computation By Sparse Solvers` | `solve (I - Q) t = 1 by preconditioned Krylov (GMRES, BiCGSTAB) with ILU preconditioning for large sparse chains; for nearly uncoupled states use the Grassmann-Taksar-Heyman form, and for rare absorption use importance splitting with fixed effort` |
+| 1068 | `2cf85a0b` | `Rule` | `Cutoff And Mixing Time Estimation From Spectra` | `estimate t_mix from the relaxation time via Lanczos on the symmetrised chain D**(1/2) P D**(-1/2) at O(m) per matvec, and certify with the Wilson coupling or the Dirichlet-form comparison; the bounds can differ by a ln(1/pi_min) factor, so report both` |
+| 1069 | `6dc0d73d` | `Rule` | `Coupling From The Past For Monotone Chains` | `exact stationary samples from monotone chains (Ising, bounded-degree lattice gases) via Propp-Wilson with doubling start times, expected cost within a logarithmic factor of the mixing time and no bias, avoiding burn-in diagnostics` |
+| 1070 | `5cd7f7bf` | `Rule` | `Parallel Walk Simulation And Variance Reduction` | `antithetic and common-random-number coupling reduce the variance of hitting-time estimates; regenerative and splitting estimators give confidence intervals from independent cycles, with batch-means standard errors needing at least 30 batches of length several t_mix` |
+| 1071 | `ba8764a5` | `Rule` | `Entropy And Divergence Estimation From Samples` | `plug-in entropy has bias -(K-1)/(2n) (Miller-Madow correction adds it back), Chao-Shen and Valiant-Valiant estimators handle undersampled alphabets (sample size n/log n suffices for K symbols), and bootstrap or jackknife intervals quantify the error` |
+| 1072 | `866c946d` | `Rule` | `Large Deviation Probability By Exponential Tilting And Types` | `P(empirical type in E) via the Sanov rate with the polynomial prefactor from the Bahadur-Rao local expansion; tilt by the dual parameter found by Newton iteration on the log-moment generating function, certified by the Chernoff upper bound` |
+| 1073 | `84c3a74f` | `Rule` | `Certified Bounds For Discrete Concentration Constants` | `bound tails by the minimum over a grid of Chernoff parameters, verify monotonicity of the exponent on the grid (convex function so grid plus Lipschitz bound is a rigorous interval), and compare against the exact binomial or Poisson tail computed by the regularised incomplete beta or gamma function` |
 
 
 # 17. REGENERATION

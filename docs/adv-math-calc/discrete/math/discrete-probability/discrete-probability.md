@@ -854,6 +854,331 @@ Poisson Process Discrete Embedding: independent Bernoulli(p) trials at times k/n
 Bernoulli Process Facts: successes at i.i.d. Bernoulli(p) trials; the k-th success time is negative binomial, the gaps are geometric, and the number of successes in a window is binomial; splitting and merging preserve the form
 Cycle Lemma: for integers x_1..x_n with each x_i <= 1 and sum k > 0 exactly k cyclic shifts have all partial sums positive; it proves the hitting time theorem P(first passage to k at time n) = (k/n) P(S_n = k) (verified in Random Walks)
 
+==================== EXTENDED DISCRETE DISTRIBUTION FAMILIES ====================
+Zero-Modified, Truncated And Shifted Variants:
+Zero-Inflated Binomial: P(0) = pi + (1-pi)(1-p)**n, P(k) = (1-pi) C(n,k) p**k (1-p)**(n-k) for k >= 1; mean (1-pi) n p, variance (1-pi) n p (1 - p + pi n p), pgf pi + (1-pi)(1-p+p z)**n; sampling is a Bernoulli(pi) gate followed by a binomial draw
+Zero-Inflated Poisson Moments: mean (1-pi) lambda, variance (1-pi) lambda (1 + pi lambda), index of dispersion 1 + pi lambda > 1 for pi > 0 (overdispersion), pgf pi + (1-pi) e**(lambda (z-1)); the zero probability exceeds e**(-lambda) by pi (1 - e**(-lambda)) (machine checked by direct summation)
+Zero-Inflated Negative Binomial: base NB with mean m and size r (variance m + m**2/r): mean (1-pi) m, variance (1-pi) m (1 + m/r + pi m); the Poisson and binomial cases are the limits r -> inf and the integer-r Pascal form
+Zero-Truncated Binomial: P(k) = C(n,k) p**k q**(n-k)/(1 - q**n), k = 1..n, q = 1-p; mean n p/(1 - q**n); arises when only nonempty groups are observed (ascertainment bias in family-size data)
+Zero-Truncated Negative Binomial: P(k) = C(k+r-1,k) p**r q**k/(1 - p**r), k >= 1; mean r q/(p (1 - p**r)); the limit r -> 0 is the logarithmic series with parameter q (Fisher)
+Hurdle Poisson: P(0) = pi, P(k) = (1-pi) e**(-lambda) lambda**k/(k! (1 - e**(-lambda))), k >= 1; mean (1-pi) lambda/(1 - e**(-lambda)); the zero part and the positive part are separately parametrised, unlike zero inflation where zeros also come from the base law
+Truncated Geometric On 0..N: P(k) = (1-q) q**k/(1 - q**(N+1)); mean q/(1-q) - (N+1) q**(N+1)/(1 - q**(N+1)) (machine checked); the maximum-entropy law on 0..N for a given mean is of this form for any q > 0 including q > 1
+Memoryless Truncation Of Geometric: if X is geometric on {0,1,...} then X given X >= j equals j + an independent copy of X in law; hence the zero-truncation of a geometric law is 1 + the same geometric
+(a,b,1) Class Of Zero-Modified Laws: p_k = (a + b/k) p_(k-1) for k >= 2 with p_0 and p_1 free; the logarithmic law is a = q, b = -q (since p_k proportional to q**k/k), and zero-truncated and zero-modified versions of the (a,b,0) laws all belong to it
+Mixed And Heavy-Tailed Families:
+Zeta Distribution Raw Moments: P(X=k) = k**(-s)/zeta(s), k >= 1, s > 1; E[X**m] = zeta(s-m)/zeta(s), finite exactly when s > m + 1, so the mean needs s > 2 and the variance s > 3; pgf Li_s(z)/zeta(s)
+Zeta Divisibility Independence Property: for a zeta(s) variable the events {p divides X} for distinct primes p are independent with probability p**(-s) (Golomb), because P(d divides X) = d**(-s) for every d; hence the prime factorisation exponents are independent geometric variables with ratio p**(-s)
+Zeta Coprime Pair Probability: for independent zeta(s) variables P(gcd(X,Y) = 1) = prod_p (1 - p**(-2 s)) = 1/zeta(2 s); for the uniform law on 1..N the limit is 6/pi**2 = 0.6079
+Beta-Geometric Distribution: r = 1 case, P(X=k) = B(alpha+1, beta+k)/B(alpha,beta), k >= 0; mean beta/(alpha-1) for alpha > 1; models heterogeneous per-trial success probability (machine checked: sums to 1, mean beta/(alpha-1))
+Beta-Binomial Intraclass Correlation Form: with rho = 1/(alpha+beta+1) and p = alpha/(alpha+beta) the variance is n p (1-p) (1 + (n-1) rho) = n p (1-p)(alpha+beta+n)/(alpha+beta+1); rho is the correlation between any two trials of the exchangeable Bernoulli sequence
+Dirichlet-Multinomial Covariance: with A = sum alpha_i and p_i = alpha_i/A, Var(X_i) = n p_i (1-p_i)(n+A)/(1+A) and Cov(X_i,X_j) = -n p_i p_j (n+A)/(1+A); the factor (n+A)/(1+A) exceeds 1 and tends to 1 as A -> inf (multinomial limit)
+Polya Urn Sequence Probability: drawing with replacement of one extra ball of the drawn colour from an urn with a red and b black, a specific sequence with k reds in n draws has probability a**(k rising) b**((n-k) rising)/(a+b)**(n rising), the same for every ordering (exchangeability), and the red fraction converges to Beta(a,b) (de Finetti)
+Logarithmic-Poisson Compound Identity: a Poisson number with mean -r log(1-theta) of independent log-series(theta) summands is NB(r, 1-theta); in pgf terms exp(-r log(1-theta) (log(1-theta z)/log(1-theta) - 1)) = ((1-theta)/(1-theta z))**r (Fisher, Williams)
+Logarithmic Series Geometric Mixture Sampler: if U is uniform on (0,1), Q = 1 - (1-theta)**U and X is geometric on {1,2,...} with P(X=k) = Q**(k-1)(1-Q) then X is logarithmic with parameter theta (machine checked numerically for k = 1,2,3)
+Generalized Poisson Distribution (Consul): P(k) = theta (theta + lambda k)**(k-1) e**(-theta - lambda k)/k!, 0 <= lambda < 1; mean theta/(1-lambda), variance theta/(1-lambda)**3 (machine checked); lambda = 0 is Poisson and the Borel family is a limiting case
+Discrete Weibull Type I: P(X >= k) = q**(k**beta), k >= 0, 0 < q < 1, beta > 0; hazard 1 - q**((k+1)**beta - k**beta); beta = 1 is geometric; inversion X = floor((log U/log q)**(1/beta)) for U uniform on (0,1)
+Discrete Laplace Distribution: P(k) = (1-a)/(1+a) a**abs(k), k in Z, 0 < a < 1; mean 0, variance 2 a/(1-a)**2; equals the difference of two independent geometric variables with ratio a, and with a = e**(-epsilon) it is the noise of the epsilon-differentially-private geometric mechanism for integer counts
+Noncentral Hypergeometric (Fisher): P(X=x) proportional to C(K,x) C(N-K,n-x) omega**x with odds ratio omega, the conditional law of the first of two independent binomials given their sum; omega = 1 recovers the central hypergeometric law
+Multivariate Hypergeometric Covariance: for n draws without replacement from N items with K_i of type i, Cov(X_i,X_j) = -n (K_i/N)(K_j/N)(N-n)/(N-1) and Var(X_i) = n (K_i/N)(1 - K_i/N)(N-n)/(N-1); the finite population factor (N-n)/(N-1) applies to every covariance
+Extremes And Order Statistics Of Discrete Variables:
+Minimum Of Independent Geometric Variables: the minimum of independent geometric variables on {1,2,...} with ratios q_i is geometric with ratio prod q_i, since P(min > k) = prod q_i**k; the identity fails for the maximum
+Expected Maximum Of Geometric Variables: n iid geometric variables on {1,2,...} with ratio q have E[max] = sum_(j=1..n) (-1)**(j+1) C(n,j)/(1 - q**j) (machine checked against the tail sum), approximately log(n)/log(1/q) + 1/2 + gamma/log(1/q) up to a bounded oscillating term
+Discrete Order Statistic Law: for iid variables with cdf F the k-th smallest of n has P(X_(k) <= x) = sum_(j=k..n) C(n,j) F(x)**j (1-F(x))**(n-j), a binomial tail, and its pmf follows by differencing; ties make the pmf differ from the continuous beta formula
+Maximum Of Uniform Discrete Variables: for n iid uniform on {1..m} P(max <= x) = (x/m)**n and E[max] = m - sum_(x=1..m-1) (x/m)**n, tending to m - m/(n+1) for large m
+Sampling Methods For The Extended Families:
+Sampling Zero-Modified Laws: draw the Bernoulli gate first, then the base law only when needed; for truncated laws use inversion from the truncated cdf (renormalise by 1 - P0) rather than rejection when P0 is close to 1
+Sampling Skellam And Discrete Laplace: Skellam is the difference of two independent Poisson draws, discrete Laplace the difference of two independent geometric draws, both exact; cost is two base-law draws
+Sampling Compound And Mixture Laws: draw the mixing parameter (gamma, beta, Dirichlet) then the conditional law; Beta-Binomial and Dirichlet-Multinomial need one beta or Dirichlet draw and one binomial or multinomial draw, which avoids tabulating the pmf
+Sampling Polya Urn Sequences Exactly: simulate the urn directly in O(n) or draw the Beta(a,b) limit fraction and then iid Bernoulli (exact by de Finetti for the exchangeable infinite sequence, exact for finite n with the Beta-Binomial draw)
+Sampling Truncated And Bounded Laws: for a pmf bounded by a constant M on 0..N use rejection with acceptance rate 1/(M (N+1)); prefer alias tables when the support is below 10**6 and the draw count is large
+
+==================== EXTENDED OCCUPANCY, URN, COUPON AND BIRTHDAY RESULTS ====================
+Occupancy Distribution Formulas:
+Probability Of No Empty Bin: m balls into n bins uniformly at random fill every bin with probability n! S(m,n)/n**m = sum_(j=0..n) (-1)**j C(n,j) (1 - j/n)**m, with S the Stirling number of the second kind (see combinatorics for S(m,n))
+Occupancy Of Exactly k Empty Bins: P(exactly k bins empty) = C(n,k) sum_(j=0..n-k) (-1)**j C(n-k,j) (1 - (k+j)/n)**m; the number of empty bins has mean n (1-1/n)**m and variance n (1-1/n)**m + n (n-1)(1-2/n)**m - n**2 (1-1/n)**(2 m)
+Expected Number Of Occupied Bins: n (1 - (1-1/n)**m), the same as the expected number of distinct values in m uniform draws from n values; for m = n it is n (1 - (1-1/n)**n), approaching n (1 - 1/e) = 0.6321 n
+Occupancy Poisson Limit Regimes: for m = n log n + c n the number of empty bins converges to Poisson(e**(-c)); for m = alpha n the number of empty bins is asymptotically normal with mean n e**(-alpha); for m = o(sqrt n) there are no collisions with high probability
+Maximum Load Single Choice: for m = n balls the maximum load is (1 + o(1)) ln n/ln ln n with high probability (Gonnet gives the expectation Gamma**(-1)(n) - 3/2 + o(1)); for m >> n log n it is m/n + sqrt(2 (m/n) ln n) (1 + o(1))
+Power Of Two Choices: placing each of n balls in the less loaded of two random bins gives maximum load ln ln n/ln 2 + O(1) with high probability (Azar-Broder-Karlin-Upfal); d choices give ln ln n/ln d + O(1); the heavily loaded case m >> n keeps the gap m-independent (Berenbrink-Czumaj-Steger-Vocking)
+Always-Go-Left Choice: with d choices from d groups and ties broken to the left (Voecking) the maximum load is ln ln n/(d ln phi_d) + O(1) where phi_d is the growth rate of the d-step Fibonacci recurrence, below ln ln n/ln d
+Multiple-Choice Hashing Load Threshold: cuckoo hashing with two choices and one item per bucket is feasible when the load factor is below 1/2, with d >= 3 choices the thresholds are 0.9179 (d=3) and 0.9768 (d=4), and 2 items per bucket with two choices 0.8970
+Coupon Collector Variants And Exact Values:
+Coupon Collector Exact Distribution: for n equally likely types P(T <= m) = sum_(j=0..n) (-1)**j C(n,j) (1 - j/n)**m = n! S(m,n)/n**m; the variance is n**2 sum_(k=1..n) 1/k**2 - n H_n
+Coupon Collector Gumbel Limit: P(T <= n ln n + c n) -> exp(-e**(-c)) as n -> inf (Erdos-Renyi), so the fluctuation of T around n ln n is n times a standard Gumbel variable with mean gamma
+Double Coupon Collector: expected time to see every one of n equally likely types at least twice is n (ln n + ln ln n + gamma + o(1)) (Erdos-Renyi, Newman-Shepp); the exact Poissonised form is the integral over t >= 0 of 1 - (1 - e**(-t)(1+t))**n, expanded exactly in the table below
+Collecting m Copies Of Each Coupon: expected time n (ln n + (m-1) ln ln n + C_m + o(1)) with C_m = gamma - ln((m-1)!) (Newman-Shepp); the first-order term n ln n is unchanged by m
+Coupon Collector With Unequal Probabilities: E[T] = integral_0^inf (1 - prod_i (1 - e**(-p_i t))) dt = sum_(nonempty S) (-1)**(abs(S)+1)/sum_(i in S) p_i (Flajolet-Gardy-Thimonier); equal probabilities minimise E[T]
+Coupon Collector Zipf Probabilities: for p_i proportional to 1/i the expected completion time is of order n (ln n)**2 (and for p_i proportional to i**(-s) with s > 1 of order n**s); rare coupons dominate
+Coupon Collector Batch Version: drawing a uniform set of s distinct types per step needs about (n/s) ln n steps; exactly E[T] = sum_(j=1..n) (-1)**(j+1) C(n,j)/(1 - C(n-j,s)/C(n,s)) since j given types are all absent from one step with probability C(n-j,s)/C(n,s)
+Good-Turing Missing Mass Estimate: the probability of types unseen in m draws is estimated by N_1/m with N_1 the number of types seen exactly once; its expectation is the exact expected probability mass of types seen once among m+1 draws minus nothing, so the estimator is nearly unbiased (bias at most the mass seen once at m+1 draws)
+Birthday And Collision Variants:
+Birthday Problem Exact And Approximate: P(no collision among n of d) = prod_(k=0..n-1)(1 - k/d) and the smallest n with collision probability at least 1/2 is about 1.1774 sqrt d (d = 365 gives 23); expected number of colliding pairs is C(n,2)/d
+Birthday Expected First Collision: the number of draws until the first repeat has E = sum_(n>=0) prod_(k<n)(1-k/d) = sqrt(pi d/2) + 2/3 + O(1/sqrt d) (Ramanujan Q-function); for d = 365 the exact value is 24.617
+Birthday Problem k-Fold Coincidence: the smallest n for which some value is hit k times with probability 1/2 is about (k! d**(k-1) ln 2)**(1/k); k = 3 gives 88 for d = 365 (machine value in the exact tables above)
+Birthday Problem Two Groups: for independent groups of sizes m and n drawn uniformly from d values the probability of a shared value is 1 - prod over group-A distinct values of (1-1/d)**n-type terms, approximately 1 - exp(-m n/d) when m n << d**2; sqrt d draws each give probability about 1 - 1/e
+Birthday Uniform Minimises Collision: among all laws on d values the uniform law has the smallest collision probability (sum p_i**2 >= 1/d by Cauchy-Schwarz, and the probability of at least one coincidence among n draws is Schur-concave in the vector p reversed), so uniform is the best case for avoiding collisions
+Birthday Paradox For Hash Functions: a b-bit hash gives a collision among n items with probability about n**2/2**(b+1) for n << 2**(b/2); 50 percent at n = 1.177 * 2**(b/2); the cost of a generic collision attack is 2**(b/2)
+Matching Problems Beyond Rencontres: the number of fixed points of a uniform permutation has factorial moments all equal to 1 (E[X(X-1)...(X-k+1)] = 1 for k <= n), so it converges to Poisson(1) in total variation with error at most 2**n/n! (see Random Permutation And Selection Problems for the exact table)
+Urn Models And Their Exact Laws:
+Ehrenfest Urn Exact Transition Law: with d balls the number in urn A moves j -> j-1 with probability j/d and j -> j+1 with probability (d-j)/d; the stationary law is Binomial(d,1/2), the eigenvalues are 1 - 2 i/d with multiplicity 1 each, and the mean decays as (1 - 2/d)**t
+Bernoulli-Laplace Diffusion Model: two urns of n balls each (n red, n white overall) swap one random ball per step; the number of red balls in the first urn has stationary law hypergeometric C(n,j)**2/C(2n,n) (reversible birth-death chain with rates ((n-j)/n)**2 up and (j/n)**2 down)
+Hypergeometric Draws Without Versus With Replacement: the total variation distance between n ordered draws without replacement from N items and with replacement is at most n(n-1)/(2N) (the birthday union bound for a repeated index)
+Sampling Without Replacement Exchangeability: the sequence of draws is exchangeable, each position has the same marginal, and Cov(X_i, X_j) = -sigma**2/(N-1) for population variance sigma**2; the sample mean variance is (sigma**2/n)(N-n)/(N-1)
+Random Allocation Of Indistinguishable Balls: Bose-Einstein statistics place m balls in n bins with all C(m+n-1, n-1) arrangements equally likely; the occupancy of a bin is geometric-like with P(load = j) = C(m-j+n-2, n-2)/C(m+n-1,n-1)
+Maxwell-Boltzmann Versus Bose-Einstein Versus Fermi-Dirac: distinguishable balls give n**m equally likely allocations, indistinguishable balls C(m+n-1,m), and at most one ball per bin C(n,m); the birthday collision probability under Bose-Einstein for m = 2 is 2/(n+1) instead of 1/n
+Polya Urn Predictive Probability: after observing k reds in n draws from an urn starting with a red and b black balls, the next ball is red with probability (a+k)/(a+b+n); under Dirichlet(alpha) the next category i has probability (alpha_i + n_i)/(sum alpha + n) (the Chinese restaurant predictive rule is the alpha-theta limit)
+
+==================== EXTENDED CONCENTRATION AND ANTI-CONCENTRATION RESULTS ====================
+Refined Sub-Gaussian And Bernstein-Type Statements:
+Bennett Function Lower Bound: with h(u) = (1+u) ln(1+u) - u one has h(u) >= u**2/(2 (1 + u/3)) for u >= 0 (machine checked at u = 0.1, 1, 5, 50), which turns Bennett into Bernstein: P(S >= t) <= exp(-t**2/(2 (v + b t/3)))
+Bennett Inequality Statement: for independent X_i <= b with mean 0 and total variance v, P(sum X_i >= t) <= exp(-(v/b**2) h(b t/v)); the Poisson regime is visible since h(u) ~ u ln u for large u, giving tails like (e v/(b t))**(t/b)
+Sub-Exponential Tail Regimes: Bernstein bounds exhibit a Gaussian regime exp(-t**2/(4 v)) for t <= v/c and an exponential regime exp(-t/(4 c)) beyond; chi-square variables with k degrees of freedom have v = 4 k, c = 4 (Laurent-Massart gives the sharper P(X - k >= 2 sqrt(k x) + 2 x) <= e**(-x))
+Empirical Bernstein Inequality (Maurer-Pontil): for iid X_i in [0,1] with sample variance V_n, with probability at least 1 - delta, E X - mean <= sqrt(2 V_n ln(2/delta)/n) + 7 ln(2/delta)/(3 (n-1)), replacing the unknown variance by its empirical estimate
+Hoeffding Lemma Constant: a bounded random variable with range [a,b] and mean 0 has E e**(s X) <= e**(s**2 (b-a)**2/8), the constant 1/8 being attained by the symmetric two-point law on {a,b} with a = -b
+Sub-Gaussian Binomial Optimal Proxy: Bernoulli(p) is sub-Gaussian with optimal variance proxy (1-2p)/(2 ln((1-p)/p)) for p != 1/2 and 1/4 at p = 1/2; tails of Bin(n,p) near p small are therefore better than Hoeffding by a factor of order 1/(4 p) in the exponent for small p (Kearns-Saul; Bernstein/Chernoff regime)
+Chernoff Bound Multiplicative Forms: for S a sum of independent Bernoulli variables with mean mu, P(S >= (1+d) mu) <= exp(-d**2 mu/(2+d)) for d > 0 and P(S <= (1-d) mu) <= exp(-d**2 mu/2) for 0 < d < 1, and P(S >= R) <= 2**(-R) for R >= 6 mu
+Chernoff Poisson Upper Tail Closed Form: P(Poisson(lambda) >= k) <= e**(-lambda) (e lambda/k)**k for k > lambda, and P(Poisson(lambda) <= k) <= e**(-lambda) (e lambda/k)**k for k < lambda; the same exponent as Bennett with v = b = 1
+Anti-Concentration Results:
+Littlewood-Offord Erdos Bound: for nonzero reals with abs(a_i) >= 1 and independent signs, every open interval of length 2 contains sum a_i epsilon_i with probability at most C(n, floor(n/2))/2**n ~ sqrt(2/(pi n)), attained for a_i = 1
+Kolmogorov-Rogozin Inequality: for independent X_i with concentration function Q(X;L) = sup_x P(x <= X <= x + L), Q(S_n; L) <= C L/sqrt(sum_i (1 - Q(X_i; L_i)) L_i**2) for L >= max L_i; sums of many spread-out terms are spread out
+Berry-Esseen Constants: sup_x abs(P(S_n/(sigma sqrt n) <= x) - Phi(x)) <= C rho/(sigma**3 sqrt n) with C <= 0.4748 for iid (Shevtsova) and C <= 0.56 for non-identically distributed summands; the lower bound on the best constant is 0.4097 (Esseen)
+Khintchine Inequality Optimal Constants: for Rademacher sums E abs(sum a_i epsilon_i) >= (1/sqrt 2) (sum a_i**2)**(1/2) with the constant 1/sqrt 2 sharp (Szarek), and E abs(...)**p <= (sum a_i**2)**(p/2) E abs(g)**p for p >= 2 with g standard normal (Haagerup)
+Paley-Zygmund Variants: P(X > theta E X) >= (1-theta)**2 (E X)**2/E[X**2] for 0 <= theta <= 1, the Chung-Erdos form P(union A_i) >= (sum P(A_i))**2/sum_(i,j) P(A_i and A_j), and the Kochen-Stone liminf form for infinitely occurring events
+Second Moment Method For Subgraph Counts: for a nonnegative count X with E X -> inf, P(X > 0) >= (E X)**2/E[X**2] = 1/(1 + Var X/(E X)**2), so X > 0 with high probability when Var X = o((E X)**2); applied to threshold results of random graphs
+Bretagnolle-Huber Two-Point Bound: for distributions P, Q, the sum of the two error probabilities of any test is at least (1/2) exp(-D(P \|\| Q)), giving minimax lower bounds that are not weaker than Pinsker for small distances
+Le Cam Two-Point Lower Bound: the minimax risk over two hypotheses theta_0, theta_1 with loss separation delta is at least (delta/2)(1 - TV(P_0,P_1)); with n iid samples TV is bounded by sqrt(n D/2) (Pinsker)
+Sampling Without Replacement And Empirical Processes:
+Serfling Inequality: for a sample of size n without replacement from N values in [a,b] the mean deviates by t with probability at most exp(-2 n t**2/((1 - (n-1)/N)(b-a)**2)), a Hoeffding bound with the finite population correction in the exponent
+Hoeffding Reduction For Sampling Without Replacement: any convex function of the sum of a without-replacement sample is bounded in expectation by the same function of the with-replacement sum, so all Chernoff and Hoeffding bounds for independent draws also hold for hypergeometric variables
+Hypergeometric Chvatal Bound: for H hypergeometric with n draws and success fraction p = K/N, P(H >= (p + t) n) <= exp(-n D(p + t \|\| p)) <= exp(-2 t**2 n)
+Dvoretzky-Kiefer-Wolfowitz Inequality: for the empirical cdf F_n of n iid samples P(sup_x abs(F_n(x) - F(x)) > epsilon) <= 2 exp(-2 n epsilon**2) with the sharp constant 2 (Massart); for lattice laws the bound is conservative
+Kolmogorov Distribution Limit: sqrt n sup abs(F_n - F) converges to the Kolmogorov law with P(K <= x) = 1 - 2 sum_(k>=1) (-1)**(k-1) e**(-2 k**2 x**2) for continuous F; discrete F makes the statistic stochastically smaller than this law
+Correlation Inequalities And Dependence:
+Harris-FKG Inequality: for product measure on {0,1}**n and increasing events A, B, P(A and B) >= P(A) P(B); decreasing events likewise, and one increasing with one decreasing event are negatively correlated
+Holley Inequality: if mu_1 and mu_2 are distributions on {0,1}**n with mu_2(x or y) mu_1(x and y) >= mu_2(x) mu_1(y) for all x, y then mu_1 is stochastically dominated by mu_2; the lattice condition proves FKG for the Ising model
+van den Berg-Kesten Inequality: for events A, B on a product space, the probability that A and B occur disjointly (witnessed on disjoint coordinate sets, A box B) is at most P(A) P(B) (proved for all events by Reimer)
+Negative Association And Negative Dependence: multinomial counts, hypergeometric indicators, and permutation-sampling indicators are negatively associated, so Chernoff-Hoeffding upper tails for sums of nondecreasing functions of disjoint subsets hold as for independent variables (Dubhashi-Ranjan)
+Suen Inequality: for indicators with dependency graph G, P(no event) <= exp(-mu + Delta e**(2 delta)) with Delta the sum over unordered adjacent pairs of P(A_i and A_j) and delta the maximum over i of the sum over neighbours j of P(A_j); a Janson-type bound that tolerates dependence graphs
+Janson Lower Tail Statement: for X sum of indicators of increasing events with mean mu and Delta = sum over dependent ordered pairs (i != j) P(A_i and A_j), P(X <= (1-t) mu) <= exp(-t**2 mu**2/(2 (mu + Delta))); the probability of X = 0 is at most exp(-mu + Delta/2)
+Lovasz Local Lemma Algorithmic Form: the Moser-Tardos resampling algorithm finds a point avoiding all bad events whenever the asymmetric LLL condition holds with weights x_i, with expected number of resamplings of event i at most x_i/(1 - x_i)
+Shearer Bound: the optimal condition for the lopsided/dependency-graph LLL is that the independence polynomial of the dependency graph at -p is positive on every induced subgraph; for degree d and p <= 1/(e (d+1)) it is implied, and p <= (d-1)**(d-1)/d**d is the exact threshold for trees
+Martingale Concentration Details:
+Doob Maximal Inequality For Submartingales: for a nonnegative submartingale P(max_(k<=n) X_k >= t) <= E[X_n; max >= t]/t <= E X_n/t, and in L**p form E[max_k X_k**p] <= (p/(p-1))**p E[X_n**p] for p > 1
+Azuma-Hoeffding With Predictable Ranges: for a martingale with differences bounded by c_k, P(M_n - M_0 >= t) <= exp(-t**2/(2 sum c_k**2)); with one-sided differences in [A_k, A_k + c_k] (A_k predictable) the bound is exp(-2 t**2/sum c_k**2)
+Doob Martingale Edge And Vertex Exposure: exposing the edges (or vertices) of G(n,p) one by one gives a martingale for a graph parameter; the chromatic number has vertex-exposure differences at most 1 (Shamir-Spencer), so it is concentrated in about sqrt n values
+Bounded Differences Application To Occupancy: the number of empty bins as a function of m ball positions has Lipschitz constant 1, so McDiarmid gives P(abs(Z - E Z) >= t) <= 2 exp(-2 t**2/m)
+Lipschitz Concentration On The Permutation Group: for f on S_n with abs(f(sigma) - f(sigma tau)) <= 1 for every transposition tau, the martingale exposing sigma(1), sigma(2), ... has differences at most 2, so P(f - E f >= t) <= exp(-t**2/(8 n)) by Azuma (the sharper Maurey constant is not claimed)
+Talagrand Inequality For Certifiable Functions: if f is c-Lipschitz and (r)-certifiable with certificate size r f(x) then for the median M, P(f <= M - t) <= 2 exp(-t**2/(4 c**2 r M)) and P(f >= M + t) <= 2 exp(-t**2/(4 c**2 r (M + t))); this gives sqrt(n) concentration for the longest increasing subsequence
+
+==================== EXTENDED MARKOV CHAIN, MIXING AND RANDOM WALK RESULTS ====================
+Named Chains With Exact Stationary Distributions:
+Random Walk On Graph Stationary Law: the simple random walk on a connected graph has pi(v) = deg(v)/(2 m), is reversible, and is unique; the expected return time to v is 2 m/deg(v) (Kac)
+Knight Walk On The Chessboard: the knight graph on 8 by 8 has 168 edges (2 m = 336), pi(v) = deg(v)/336, corner degree 2 so the expected return time to a corner is 168 (machine checked edge count)
+King Walk On The Chessboard: the king graph on 8 by 8 has 210 edges (2 m = 420), corner degree 3 and the expected return time to a corner is 140 (machine checked edge count)
+Rook Walk And Regular Graphs: the rook graph on 8 by 8 is regular of degree 14 so the stationary law is uniform and every expected return time is 64; the bishop graph on 8 by 8 has two components (one per square colour)
+Reflecting Walk On A Path: SRW on {0..N} with reflection (hold at ends with probability 1/2) has uniform stationary law, whereas the graph walk on the path P_(N+1) has pi(i) = 1/N for 0 < i < N and 1/(2N) at the endpoints
+Ehrenfest Chain Eigenstructure: eigenvalues 1 - 2 j/d (j = 0..d) with Krawtchouk polynomial eigenvectors, stationary Binomial(d,1/2); the lazy version has eigenvalues 1 - j/d and relaxation time d
+Moran Process Neutral Fixation: for the neutral Moran process on N individuals the number of copies of a type is a martingale, so a type with i copies fixes with probability i/N (optional stopping at absorption)
+Wright-Fisher Neutral Fixation: with population size N and neutral alleles the allele count is a martingale, so the fixation probability from i copies is i/N and the expected heterozygosity decays by the factor 1 - 1/N per generation
+Discrete-Time M/M/1/K Queue: the embedded chain on {0..K} with up probability a and down probability b (a + b <= 1) has truncated geometric stationary law pi(i) proportional to (a/b)**i; blocking probability pi(K) = (1 - r) r**K/(1 - r**(K+1)) with r = a/b
+Two-State Chain Closed Forms: P = [[1-a, a],[b, 1-b]] has eigenvalues 1 and 1 - a - b, stationary law (b, a)/(a+b), and P**n(0,0) = b/(a+b) + a (1-a-b)**n/(a+b); total variation from stationarity decays exactly as max(a,b)/(a+b) abs(1-a-b)**n
+Top-To-Random Shuffle Strong Stationary Time: the time for the original bottom card to reach the top plus one more step is a strong stationary time with expectation n H_(n-1) + 1; the mixing time is n ln n (1 + o(1)) with cutoff
+Hitting And Commute Times On Standard Graphs:
+Hitting Times On The Cycle: SRW on the n-cycle has E_0 T_k = k (n - k); the commute time between antipodal vertices is n**2/2 and the cover time is n (n - 1)/2
+Hitting Times On The Path: SRW on the path 0..n started at 0 with reflection at 0 has E_0 T_n = n**2 and the commute time between the endpoints is 2 n**2; started in the middle E_(n/2) T_(0 or n) = (n/2)**2
+Hitting Times On The Complete Graph: on K_n every hitting time between distinct vertices is n - 1 (geometric), the commute time is 2 (n - 1), and the cover time is (n - 1) H_(n-1), a coupon collector
+Hypercube Antipodal Hitting Time Formula: for SRW on the d-cube E_(0) T_(1...1) = 2**(d-1) sum_(i=0..d-1) 1/C(d-1,i) (machine checked against the lumped chain for d = 1..7, e.g. 1, 4, 10, 64/3, 128/3), asymptotically 2**d (1 + 1/d + O(1/d**2))
+Star Graph Hitting Times: on the star with n leaves, E_leaf T_centre = 1, E_centre T_leaf = 2 n - 1, so the commute time is 2 n (matching 2 m R_eff = 2 n)
+Lollipop Extremal Hitting Time: the maximum expected hitting time over graphs with n vertices is attained by the lollipop (clique of about 2n/3 vertices attached to a path of about n/3) and equals (4/27) n**3 (1 + o(1)) (Brightwell-Winkler)
+Aleliunas Cover Time Bound: the cover time of any connected graph with m edges and n vertices is at most 2 m (n - 1) (spanning-tree traversal argument via commute times), hence O(n**3), and Feige proved a lower bound (1 - o(1)) n ln n for every graph
+Cover Time Of The Two-Dimensional Torus: the cover time of the n-vertex discrete torus Z_k**2 (n = k**2) is (4/pi) n (ln n)**2 (1 + o(1)) (Dembo-Peres-Rosen-Zeitouni)
+Cover Time Of Random Regular Graphs And Trees: random regular graphs have cover time (1 + o(1)) n ln n (Cooper-Frieze), and the complete binary tree on n vertices has cover time of order n (ln n)**2 (Aldous)
+Return And Hitting Time Identities: E_pi T_x = Z_(xx)/pi(x) (fundamental matrix), E_x T_y = (Z_(yy) - Z_(xy))/pi(y), and the random target lemma says sum_y pi(y) E_x T_y does not depend on x (Kemeny constant)
+Kemeny Constant Value: K = sum_(i>=2) 1/(1 - lambda_i) over the nonunit eigenvalues of an ergodic chain (independent of the start by the random target lemma); for the SRW on K_n the eigenvalue -1/(n-1) has multiplicity n-1, so K = (n-1)**2/n
+Mixing, Spectral And Cutoff Facts:
+Relaxation Time Mixing Bounds: for a reversible chain with relaxation time t_rel = 1/gamma_star, (t_rel - 1) ln(1/(2 eps)) <= t_mix(eps) <= t_rel ln(1/(eps pi_min)); the lower bound is attained by two-state chains
+Spectral Gap Of Standard Graph Walks: lazy SRW gaps are 1/d on the d-cube, (1 - cos(2 pi/n))/2 ~ pi**2/n**2 on the n-cycle; for the non-lazy SRW on K_n the second eigenvalue is -1/(n-1) so 1 - lambda_2 = 1 + 1/(n-1)
+Eigenvalues Of Simple Walks On Basic Graphs: cycle C_n: cos(2 pi j/n), j = 0..n-1; path on n vertices (nonlazy): cos(pi j/(n-1)), j = 0..n-1; complete graph K_n: 1 and -1/(n-1) (multiplicity n-1); complete bipartite K_(a,b): 1, -1 and 0 (multiplicity a+b-2); d-cube: 1 - 2 j/d with multiplicity C(d,j)
+Cutoff Phenomenon Definition And Known Cases: a family has cutoff at t_n with window w_n = o(t_n) if the distance to stationarity drops from near 1 to near 0 within t_n +- O(w_n); known cutoffs: hypercube coordinate-refresh walk (1/2) d ln d, Ehrenfest urn (1/4) d ln d, random transpositions (1/2) n ln n, riffle shuffle (3/2) log_2 n, top-to-random n ln n
+Conductance And Cheeger Inequality For Chains: with Phi_star = min over S with pi(S) <= 1/2 of Q(S, S**c)/pi(S), a lazy reversible chain has spectral gap gamma with Phi_star**2/2 <= gamma <= 2 Phi_star (Jerrum-Sinclair, Lawler-Sokal), and t_mix = O(ln(1/pi_min)/Phi_star**2)
+Comparison Of Dirichlet Forms: if E_P(f) >= c E_P'(f) for all f and pi, pi' are comparable then the gaps and mixing times of P and P' compare; used to transfer exact results on the complete-graph walk to other walks (Diaconis-Saloff-Coste)
+Lumpability Conditions: a function f(X) is a Markov chain for every initial law iff the partition is strongly lumpable (rows sums into each block constant within blocks); weak lumpability holds only for specific initial laws; Ehrenfest and hypercube Hamming-weight chains are lumpings of the hypercube walk
+Absorbing Chain Formulas Table: fundamental matrix N = (I - Q)**(-1), absorption probabilities B = N R, expected steps t = N 1, variance of steps (2 N - I) t - t squared entrywise, expected visits N(i,j), and probability of visiting j before absorption from i is (N(i,j) - delta_(ij))/N(j,j)
+Perturbation Of Stationary Laws: if P~ = P + E is again stochastic with stationary law pi~ then pi~ - pi = pi~ E Z with Z = (I - P + 1 pi)**(-1) the fundamental matrix of P (exact identity), so sensitivity is governed by the size of Z, which is controlled by the mixing time
+Pagerank Convergence Rate: power iteration for P_alpha = alpha P + (1 - alpha) 1 v**T converges as alpha**t in 1-norm, so about log(eps)/log(alpha) iterations suffice (about 57 for alpha = 0.85 and eps = 1e-4); the second eigenvalue is at most alpha in modulus (Haveliwala-Kamvar)
+Random Walks On Lattices And Graphs, Further Results:
+Return Probability Asymptotics On Z**d: P(S_2n = 0) ~ 2 (d/(4 pi n))**(d/2) for the SRW on Z**d, which is (pi n)**(-1/2) for d = 1 and (pi n)**(-1) for d = 2, summable for d >= 3 (transient)
+Probability Of First Return On Z: P(first return to 0 at step 2n) = C(2n,n)/((2n-1) 4**n) = u_(2n-2)/(2n) (machine checked n = 1: 1/2), with tail P(first return > 2n) = u_(2n) = C(2n,n)/4**n
+Reflection Principle Maximum Law: P(max_(k<=n) S_k >= r) = 2 P(S_n > r) + P(S_n = r) for the SRW and r >= 1 (machine checked exhaustively for n = 10, r = 3)
+Ballot Probability With Ties Allowed: in a count of a votes for A against b votes for B (a >= b) the probability that A is never behind equals (a - b + 1)/(a + 1); strictly ahead throughout it is (a - b)/(a + b)
+Catalan Path Counts: paths of 2n steps from 0 to 0 never going below 0 number C_n = C(2n,n)/(n+1), and the probability a SRW of length 2n is nonnegative throughout is u_(2n) = C(2n,n)/4**n (Sparre Andersen, Feller)
+Arcsine Law For The Last Zero: P(last zero up to time 2n occurs at time 2k) = u_(2k) u_(2n-2k) = C(2k,k) C(2n-2k,n-k)/4**n, converging to the arcsine density 1/(pi sqrt(x(1-x))); the fraction of time spent positive has the same limit law (Levy; exact table below)
+Arcsine Law Time Spent Positive: the number of the first 2n steps spent on the positive side has the discrete arcsine law u_(2k) u_(2n-2k) (Chung-Feller), so the most likely fractions are 0 and 1, and the median is 1/2
+Gambler Ruin Duration Unfair: starting at i with absorbing barriers 0 and N and up probability p != q = 1 - p, expected duration is i/(q-p) - (N/(q-p)) (1 - (q/p)**i)/(1 - (q/p)**N) (machine checked against exact linear solve for p = 2/5, N = 6, i = 2); for p = 1/2 it is i (N - i)
+Gambler Ruin Against An Infinite Bank: starting from i with up probability p > 1/2 the ruin probability is (q/p)**i, and for p <= 1/2 ruin is certain with finite mean time i/(q - p) when p < 1/2 and infinite mean at p = 1/2
+Lazy Gambler Ruin: adding a hold probability r (move up p, down q, hold r with p + q + r = 1) leaves the ruin probabilities as in the (p/(p+q), q/(p+q)) walk and multiplies the expected duration by 1/(1 - r)
+Random Walk Maximum Of Biased Walks: for SRW with up probability p < 1/2 the all-time maximum is geometric with P(M >= k) = (p/q)**k, so E M = p/(q - p)
+Walk On Z With Reflecting Barrier: reflected SRW on N has |S_n| as its law (Levy), so P(R_n = k) = P(S_n = k) + P(S_n = -k) for k >= 1 and P(R_n = 0) = P(S_n = 0)
+Local Time At Zero: the number of returns to 0 of the SRW in 2n steps is asymptotically sqrt(2n) times the absolute value of a standard normal, so its mean is about sqrt(4 n/pi) (Chung-Hunt, Levy)
+Distinct Sites Visited: the expected number of distinct sites after n steps of the SRW is sqrt(8 n/pi) in d = 1, pi n/ln n in d = 2 and gamma_d n in d >= 3 with gamma_d the escape probability 1 - F_d (Dvoretzky-Erdos)
+Electrical Network Facts For Walk Probabilities: for conductances c_xy the probability from x to reach a before b is the voltage v(x) with v(a) = 1, v(b) = 0, and P_a(hit b before returning to a) = 1/(c_a R_eff(a,b)) with c_a = sum_y c_ay; Thomson and Rayleigh principles bound R_eff above and below
+Rayleigh Monotonicity: raising any conductance cannot raise an effective resistance, so a subgraph of a recurrent graph is recurrent and a supergraph of a transient graph is transient
+Recurrence Criteria For Walks On Trees And Graphs: a network is recurrent iff R_eff to infinity is infinite (Nash-Williams: if disjoint cutsets Pi_n separate the root from infinity and sum 1/c(Pi_n) = inf then recurrent), so Z and Z**2 are recurrent, Z**3 and binary trees transient
+Tree Random Walk Speed: the SRW on the regular tree of degree d+1 escapes to infinity at speed (d-1)/(d+1) per step with a deterministic limit (law of large numbers)
+
+==================== EXTENDED BRANCHING PROCESS AND INFORMATION MEASURE RESULTS ====================
+Branching Process Generating Functions And Limit Laws:
+Total Progeny Functional Equation: the pgf T(z) of the total progeny of a Galton-Watson tree satisfies T(z) = z f(T(z)) with f the offspring pgf, and by Lagrange inversion P(T=n) = (1/n) [s**(n-1)] f(s)**n (Otter-Dwass)
+Dwass Hitting Time Formula: P(T = n) = (1/n) P(X_1 + ... + X_n = n - 1) for iid offspring counts X_i; this is the cycle lemma applied to the Lukasiewicz path of the tree
+Binary Branching Total Progeny: offspring 0 with probability 1-p and 2 with probability p gives P(T = 2n+1) = C_n p**n (1-p)**(n+1) where C_n = C(2n,n)/(n+1) is the Catalan number, and extinction probability min(1, (1-p)/p)
+Geometric Offspring Critical Case Iterates: offspring law P(k) = 2**(-(k+1)) has f(s) = 1/(2 - s) and n-th iterate f_n(s) = (n - (n-1) s)/((n+1) - n s), so P(Z_n > 0) = 1/(n+1) (machine checked in the table below)
+Linear Fractional Offspring Law: for offspring pgf a linear fractional function (a zero-modified geometric law) every iterate f_n is again linear fractional with explicit coefficients, so the law of Z_n, the extinction probabilities and the conditioned limit laws are available in closed form, with convergence at geometric speed m**(-n) in the supercritical case
+Kolmogorov Critical Survival Estimate: for a critical process with variance sigma**2 < inf, P(Z_n > 0) ~ 2/(n sigma**2) (Kolmogorov), and given survival Z_n/n converges in law to an exponential with mean sigma**2/2 (Yaglom)
+Subcritical Branching Survival: for m < 1, P(Z_n > 0) <= m**n (Markov), and P(Z_n > 0) ~ c m**n with c > 0 iff E[Z_1 ln Z_1] < inf (Heathcote-Seneta-Vere-Jones)
+Kesten-Stigum Theorem: for m > 1 the martingale W_n = Z_n/m**n converges a.s. to W with E W = 1 (nondegenerate) iff E[Z_1 ln Z_1] < inf, and W = 0 a.s. otherwise; the Seneta-Heyde norming constants c_n with Z_n/c_n -> W nondegenerate always exist
+Extinction Probability Equation: the extinction probability q is the smallest root in [0,1] of s = f(s); with Poisson(c) offspring q solves q = e**(c (q-1)), so the survival probability rho = 1 - q solves rho = 1 - e**(-c rho) with rho = 0.7968 for c = 2 (machine checked)
+Multi-Type Branching Threshold: with mean offspring matrix M and Perron root rho, extinction is certain iff rho <= 1 for positively regular nonsingular processes; the extinction probabilities are the smallest solutions of s_i = f_i(s)
+Branching In Random Environment: with iid random offspring pgfs, the process survives with positive probability iff E ln m > 0 (supercritical) and dies a.s. if E ln m < 0 or = 0 (nondegenerate); criticality can occur with annealed mean above 1 (Smith-Wilkinson)
+Total Progeny Mean And Variance: for m < 1 the total progeny has mean 1/(1-m) and variance sigma**2/(1-m)**3 (machine checkable from T = 1 + sum of T_i over the first generation); for m = 1 the mean is infinite and P(T > n) ~ c n**(-1/2)
+Critical Total Progeny Tail: for a critical offspring law with variance sigma**2 < inf, P(T = n) ~ n**(-3/2)/(sigma sqrt(2 pi)) along lattice points n; the height of the tree has tail P(height >= n) ~ 2/(sigma**2 n)
+Branching Process Extinction Time: P(extinct by generation n) = f_n(0), increasing to q; with m > 1 the convergence is geometric at rate f'(q) < 1, and with m = 1 it is of order 1 - 2/(n sigma**2)
+Poisson Galton-Watson And Erdos-Renyi Components: exploring a component of G(n, c/n) is dominated by a Poisson(c) branching process and for c > 1 the giant component has size rho n with rho the survival probability above (see graph-theory for components)
+Entropy Of Named Discrete Distributions:
+Entropy Of The Geometric Law: for P(k) = (1-q) q**k on k >= 0, H = (-(1-q) log(1-q) - q log q)/(1-q) = h(q)/(1-q) with h the binary entropy function, which is maximal among laws on N with mean q/(1-q)
+Maximum Entropy On Naturals With Given Mean: among distributions on {0,1,2,...} with mean mu the geometric law with ratio mu/(1+mu) has maximum entropy (1+mu) log(1+mu) - mu log mu; on {1..N} with a mean constraint the maximiser is the truncated geometric (Gibbs) law
+Maximum Entropy With Constraints Gibbs Form: the maximiser of H subject to E f_j(X) = c_j has pmf proportional to exp(sum lambda_j f_j(x)); uniform without constraints, geometric (truncated geometric on a finite support) with a mean constraint, discrete Gaussian-type with a second moment constraint
+Entropy Of Binomial And Poisson Asymptotics: H(Bin(n,p)) = (1/2) log(2 pi e n p q) + O(1/n) and H(Poisson(lambda)) = (1/2) log(2 pi e lambda) - 1/(12 lambda) + O(lambda**(-2)) in nats; both are below the Gaussian value (1/2) log(2 pi e sigma**2)
+Entropy Of The Zeta Law: H = ln zeta(s) + s (-zeta'(s)/zeta(s)) in nats, finite for every s > 1, because sum (ln k) k**(-s) converges
+Entropy Of A Poisson Binomial Sum: for a sum of independent Bernoulli(p_i) with fixed mean the entropy is maximal when all p_i are equal, i.e. at the binomial law (Shepp-Olkin, Schur-concavity); concavity of the entropy along affine paths of success probabilities is the Shepp-Olkin conjecture proved by Hillion-Johnson
+Entropy Power And Sum Inequalities: H(X + Y) >= max(H(X), H(Y)) for independent discrete X, Y, with equality iff one is a point mass; for the sum of n iid Bernoulli(1/2), H = (1/2) log(pi e n/2) + o(1)
+Entropy Of The Maximum Of Independent Variables: no general formula; for iid uniform on {1..m}, the maximum has pmf (x**n - (x-1)**n)/m**n and entropy computed by direct summation, bounded by log m
+Shearer And Han Inequalities: for a family of subsets of [n] covering each index at least k times, k H(X_[n]) <= sum_(S) H(X_S) (Shearer); Han's inequality gives H(X_[n])/n <= (average of H over (n-1)-subsets)/(n-1), the basis of the Loomis-Whitney and Kruskal-Katona-type counting bounds
+Mutual Information, Divergences And Channels:
+Mutual Information Of The Binary Symmetric Channel: with input Bernoulli(a) and crossover p, I = h(a (1-p) + (1-a) p) - h(p), maximised at a = 1/2 giving capacity C = 1 - h(p) bits
+Capacity Of The Binary Erasure Channel: C = 1 - epsilon bits per use, attained by the uniform input, and linear codes achieve it with decoding complexity linear in n (LDPC, Luby et al.)
+Z-Channel Capacity: the binary channel with 1 -> 1 always and 0 -> 1 with probability p has capacity log2(1 + (1-p) p**(p/(1-p))) bits, attained at a non-uniform input
+q-ary Symmetric Channel Capacity: C = log q - p log(q-1) - h(p) bits (logs base 2 throughout), reducing to 1 - h(p) for q = 2 and maximised by the uniform input
+Mrs. Gerber Lemma: for X binary and Y the output of a BSC(p), the output entropy satisfies h**(-1)(H(Y)) >= p + (1-2p) h**(-1)(H(X)) with h**(-1) the inverse of the binary entropy on [0,1/2], a key step in converse proofs of multiterminal source and channel coding
+Chain Rules And Basic Inequalities: H(X,Y) = H(X) + H(Y given X), I(X;Y,Z) = I(X;Y) + I(X;Z given Y), conditioning reduces entropy H(X given Y) <= H(X), and data processing I(X;Z) <= I(X;Y) for X - Y - Z; all follow from nonnegativity of KL divergence
+Total Variation Hellinger Sandwich: with H**2 = 1 - sum sqrt(p q) one has H**2 <= TV <= sqrt(H**2 (2 - H**2)) (Le Cam), and TV <= sqrt(D/2) (Pinsker), D >= -2 ln(1 - H**2) (the Hellinger lower bound for KL)
+KL Chi-Square Bound: D(P \|\| Q) <= ln(1 + chi2(P \|\| Q)) <= chi2(P \|\| Q) with chi2 = sum (p-q)**2/q, since D <= D_2 = ln(1 + chi2) by monotonicity of Renyi divergence in the order
+Jensen-Shannon Divergence Properties: JS(P,Q) = (D(P \|\| M) + D(Q \|\| M))/2 with M = (P+Q)/2 is bounded by ln 2 nats (1 bit), and the square root of JS is a metric (Endres-Schindelin, Ostebo)
+Chernoff Information And Hypothesis Testing: the best error exponent for equal-prior testing between P and Q on n iid samples is C(P,Q) = -min_(0<=s<=1) ln sum p**s q**(1-s); Stein's lemma gives the type-II exponent D(P \|\| Q) for a fixed type-I level
+Sanov Theorem Discrete: for iid samples with law Q on a finite alphabet and a set E of types, P(empirical type in E) = exp(-n min_(P in E) D(P \|\| Q) + o(n)); upper bound (n+1)**k exp(-n D) holds for every n
+Number Of Types: the number of types (empirical distributions) of length-n sequences over alphabet size k is C(n+k-1, k-1) <= (n+1)**k; the type class of P has size at least (n+1)**(-k) 2**(n H(P)) and at most 2**(n H(P))
+Source Coding Details And Codes:
+Huffman Redundancy Bound: expected Huffman length is below H + 1 and the redundancy is at most p_max + log2((2 log2 e)/e) = p_max + 0.0860713 (Gallager) when p_max < 1/2
+Kraft And McMillan: any uniquely decodable code with lengths l_i satisfies sum 2**(-l_i) <= 1 and any such lengths are realised by a prefix code; Shannon code lengths ceil(log2(1/p_i)) achieve expected length below H + 1
+Elias Gamma And Delta Codes: the gamma code of n >= 1 has length 2 floor(log2 n) + 1 and the delta code floor(log2 n) + 2 floor(log2(floor(log2 n) + 1)) + 1; both are universal for sources with a decreasing pmf with finite entropy
+Golomb Code For Geometric Sources: for geometric P(k) = (1-q) q**k the optimal prefix code is a Golomb code with parameter m = ceil(-ln(1+q)/ln q) (Gallager-Van Voorhis); Rice codes are the case m = 2**r
+Run-Length And Arithmetic Coding Overhead: arithmetic coding achieves expected length at most H + 2 bits per sequence with finite precision overhead of order n 2**(-precision); adaptive Krichevsky-Trofimov estimation has redundancy (1/2) log n + O(1) per parameter
+Minimum Description Length Redundancy: universal coding of iid sequences over an alphabet of size k (k-1 free parameters) has minimax redundancy ((k-1)/2) log2(n/(2 pi)) + log2(pi**(k/2)/Gamma(k/2)) + o(1) bits (Rissanen, Clarke-Barron)
+Fano Inequality Statement: for X over alphabet size M estimated from Y with error probability P_e, H(X given Y) <= h(P_e) + P_e log(M-1); with M = 2 this is an equality case (the BSC)
+Information-Theoretic Sorting Lower Bound: any comparison sort distinguishes n! orderings so needs at least ceil(log2 n!) comparisons in the worst case (machine values 7 for n = 5 and 10 for n = 6), about n log2 n - 1.4427 n
+
+==================== EXTENDED EXACT TABLES (MACHINE COMPUTED) ====================
+Exact Tables For Occupancy, Walks, Chains And Channels:
+| Case | Computed values |
+|---|---|
+| **Probability that all 6 faces of a fair die appear in m rolls (inclusion-exclusion, exact)** | |
+| m = 6 | 0.015432 |
+| m = 8 | 0.114026 |
+| m = 10 | 0.271812 |
+| m = 12 | 0.437816 |
+| m = 15 | 0.644213 |
+| m = 20 | 0.847988 |
+| m = 25 | 0.937698 |
+| m = 30 | 0.974802 |
+| **Coupon collector with 5 types: probability all types seen after m draws** | |
+| m = 5 | 0.038400 (= 5! S(m,5)/5**m) |
+| m = 7 | 0.215040 (= 5! S(m,5)/5**m) |
+| m = 10 | 0.522547 (= 5! S(m,5)/5**m) |
+| m = 15 | 0.828769 (= 5! S(m,5)/5**m) |
+| m = 20 | 0.942719 (= 5! S(m,5)/5**m) |
+| m = 30 | 0.993813 (= 5! S(m,5)/5**m) |
+| **Double coupon collector: Poissonised expected time (in units of the rate-1 clock, equal to the expected number of draws divided by n) to see every one of n types twice** | |
+| n = 1 | 2 = 2.000000 |
+| n = 2 | 11/4 = 2.750000 |
+| n = 3 | 347/108 = 3.212963 |
+| n = 4 | 12259/3456 = 3.547164 |
+| n = 6 | 390968681/97200000 = 4.022312 |
+| n = 8 | 2859481756726972261/655756325683200000 = 4.360586 |
+| **Six balls in six bins: P(maximum load <= c) (exact)** | |
+| c = 1 | 5/324 = 0.015432 |
+| c = 2 | 205/324 = 0.632716 |
+| c = 3 | 3685/3888 = 0.947788 |
+| c = 4 | 7745/7776 = 0.996013 |
+| c = 5 | 7775/7776 = 0.999871 |
+| c = 6 | 1 = 1.000000 |
+| **Expected number of empty bins n (1-1/n)**n with m = n balls** | |
+| n = 5 | 1.6384 (n/e = 1.8394) |
+| n = 10 | 3.4868 (n/e = 3.6788) |
+| n = 20 | 7.1697 (n/e = 7.3576) |
+| n = 50 | 18.2085 (n/e = 18.3940) |
+| n = 100 | 36.6032 (n/e = 36.7879) |
+| **Expected number of distinct values in n uniform draws from d = 365 values, d (1-(1-1/d)**n)** | |
+| n = 10 | 9.8776 |
+| n = 23 | 22.3200 |
+| n = 50 | 46.7863 |
+| n = 100 | 87.5755 |
+| n = 365 | 230.9082 |
+| n = 1000 | 341.5138 |
+| **Bose-Einstein occupancy: P(a given bin is empty) with m balls and n bins is C(m+n-2,m)/C(m+n-1,m) = (n-1)/(m+n-1)** | |
+| m = 2, n = 3 | 1/2 |
+| m = 5, n = 4 | 3/8 |
+| m = 10, n = 10 | 9/19 |
+| **Arcsine law for the last zero of a 8-step simple random walk: P(last zero at time 2k) = C(2k,k) C(8-2k,4-k)/256** | |
+| 2k = 0 | 35/128 |
+| 2k = 2 | 5/32 |
+| 2k = 4 | 9/64 |
+| 2k = 6 | 5/32 |
+| 2k = 8 | 35/128 |
+| **Antipodal hitting time of the simple random walk on the d-cube, 2**(d-1) sum_i 1/C(d-1,i) (exact, matches the lumped linear system)** | |
+| d = 1 | 1 = 1.0000 |
+| d = 2 | 4 = 4.0000 |
+| d = 3 | 10 = 10.0000 |
+| d = 4 | 64/3 = 21.3333 |
+| d = 5 | 128/3 = 42.6667 |
+| d = 6 | 416/5 = 83.2000 |
+| d = 7 | 2416/15 = 161.0667 |
+| d = 8 | 32768/105 = 312.0762 |
+| **Critical geometric offspring (P(k) = 2**-(k+1)): P(Z_n > 0) = 1 - f_n(0) = 1/(n+1)** | |
+| n = 1 | 1/2 |
+| n = 2 | 1/3 |
+| n = 5 | 1/6 |
+| n = 10 | 1/11 |
+| n = 100 | 1/101 |
+| **Survival probability of Poisson(c) branching, solution of rho = 1 - exp(-c rho)** | |
+| c = 1.1 | 0.176134 |
+| c = 1.5 | 0.582812 |
+| c = 2 | 0.796812 |
+| c = 3 | 0.940480 |
+| c = 5 | 0.993023 |
+| **Channel capacities in bits per use** | |
+| BSC crossover 0.01 | 0.919207 |
+| BSC crossover 0.05 | 0.713603 |
+| BSC crossover 0.11 | 0.500084 |
+| BSC crossover 0.2 | 0.278072 |
+| BEC erasure 0.1 | 0.90 |
+| BEC erasure 0.5 | 0.50 |
+| Z-channel p = 0.1 | 0.762848 |
+| Z-channel p = 0.3 | 0.503692 |
+| Z-channel p = 0.5 | 0.321928 |
+| 4-ary symmetric, p = 0.1 | 1.372508 |
+| 8-ary symmetric, p = 0.2 | 1.716601 |
+| **Eigenvalues of simple random walks (small cases, exact)** | |
+| cycle C_6 | 1, 1/2, -1/2, -1, -1/2, 1/2 (cos(2 pi j/6)) |
+| path on 4 vertices | 1, 1/2, -1/2, -1 (cos(pi j/3)) |
+| complete graph K_5 | 1 and -1/4 with multiplicity 4 |
+| 4-cube | 1, 1/2 (x4), 0 (x6), -1/2 (x4), -1 (x1) |
+| complete bipartite K_(2,3) | 1, -1, 0 (x3) |
+| **Binomial coefficient entropy bounds C(n,k) vs 2**(n h(k/n)) and the lower bound (8 n lam (1-lam))**(-1/2) 2**(n h(lam))** | |
+| (n,k) = (20,6) | C = 3.8760e+04, upper 2.0226e+05, lower 3.4892e+04 |
+| (n,k) = (50,25) | C = 1.2641e+14, upper 1.1259e+15, lower 1.1259e+14 |
+| (n,k) = (100,13) | C = 7.1105e+15, upper 6.0334e+16, lower 6.3429e+15 |
+| **Ceiling of log2 n! (comparison-sort lower bound)** | |
+| n = 2..8 | 1, 3, 5, 7, 10, 13, 16 |
+
 ==================== FALLBACK AND APPROXIMATION METHODS: DISCRETE PROBABILITY ====================
 
 Diagnosis And Method Selection:
@@ -969,3 +1294,16 @@ Fast Samplers For Repeated Draws: alias tables give O(1) per draw after O(n) set
 Rejection-Inversion For Zipf Type Laws: Hormann-Derflinger rejection-inversion samples monotone discrete densities with O(1) expected time and no table, acceptance probability above 0.9 on typical Zipf parameters; use alias when the draw count exceeds the setup cost n
 Lower-Bound Certificates For Estimators: Fano and Le Cam two-point methods (TV or chi-square between two hypotheses) give minimax lower bounds on estimation error; match with an upper bound to certify optimality of a method (Entropy part)
 Interval And Validated Bounds For Probabilities: bound sums of nonnegative terms by monotone envelopes (geometric tails with explicit ratio) with outward-rounded interval arithmetic; certify tail sums of pmfs by P(X >= k) <= P(k) / (1 - r) with r the ratio bound at k
+Additional Fallback Methods For Distributions, Chains And Information Measures:
+Recursive Pmf Evaluation For Mixed And Compound Laws: when no closed form exists, evaluate pmfs by the Panjer (a,b,0/1) recursion at O(n**2) or by FFT of the pgf at O(n log n), with exponential tilting of the pgf to keep the relative error of tail probabilities small
+Exact Poisson-Binomial And Occupancy Tails By Dynamic Programming: P(S = k) for independent Bernoulli(p_i) by the O(n k) convolution recursion or the DFT-CF method (Hong) at O(n log n) for all k; for occupancy and coupon problems use the inclusion-exclusion sum only with high precision since alternating terms cancel catastrophically
+Truncated Series Certificates For Heavy-Tailed Laws: for zeta, Yule-Simon and Zipf-type laws sum the pmf to K and bound the remainder by an integral comparison (sum_(k>K) k**(-s) <= K**(1-s)/(s-1)); Euler-Maclaurin gives the sharp tail with relative error O(K**(-2))
+Saddlepoint With Lattice Correction For Counts: for sums of lattice variables use the Daniels saddlepoint pmf and the lattice (Esscher-type) tail correction in the Lugannani-Rice formula, with relative error O(1/n) uniformly over large deviation ranges
+Stationary Distribution Of Large Chains By Aggregation: use iterative aggregation-disaggregation (Takahashi, Koury-McAllister-Stewart) for nearly completely decomposable chains, with convergence factor governed by the coupling strength epsilon, and GTH elimination for exact stationary vectors without subtraction error
+Hitting Time And Absorption Computation By Sparse Solvers: solve (I - Q) t = 1 by preconditioned Krylov (GMRES, BiCGSTAB) with ILU preconditioning for large sparse chains; for nearly uncoupled states use the Grassmann-Taksar-Heyman form, and for rare absorption use importance splitting with fixed effort
+Cutoff And Mixing Time Estimation From Spectra: estimate t_mix from the relaxation time via Lanczos on the symmetrised chain D**(1/2) P D**(-1/2) at O(m) per matvec, and certify with the Wilson coupling or the Dirichlet-form comparison; the bounds can differ by a ln(1/pi_min) factor, so report both
+Coupling From The Past For Monotone Chains: exact stationary samples from monotone chains (Ising, bounded-degree lattice gases) via Propp-Wilson with doubling start times, expected cost within a logarithmic factor of the mixing time and no bias, avoiding burn-in diagnostics
+Parallel Walk Simulation And Variance Reduction: antithetic and common-random-number coupling reduce the variance of hitting-time estimates; regenerative and splitting estimators give confidence intervals from independent cycles, with batch-means standard errors needing at least 30 batches of length several t_mix
+Entropy And Divergence Estimation From Samples: plug-in entropy has bias -(K-1)/(2n) (Miller-Madow correction adds it back), Chao-Shen and Valiant-Valiant estimators handle undersampled alphabets (sample size n/log n suffices for K symbols), and bootstrap or jackknife intervals quantify the error
+Large Deviation Probability By Exponential Tilting And Types: P(empirical type in E) via the Sanov rate with the polynomial prefactor from the Bahadur-Rao local expansion; tilt by the dual parameter found by Newton iteration on the log-moment generating function, certified by the Chernoff upper bound
+Certified Bounds For Discrete Concentration Constants: bound tails by the minimum over a grid of Chernoff parameters, verify monotonicity of the exponent on the grid (convex function so grid plus Lipschitz bound is a rigorous interval), and compare against the exact binomial or Poisson tail computed by the regularised incomplete beta or gamma function
