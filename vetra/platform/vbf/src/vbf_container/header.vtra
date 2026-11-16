@@ -1,0 +1,182 @@
+$lang: 1;
+# header.vtra : the VBF version two container (doc 3): the 96 byte header, the section table, the section payloads (VLZ decoded
+# through the compress module) and the section kind catalogue. No hashes here (module vbf_hashes), no payload decoding (vbf_pools,
+# vbf_functions).
+#
+#   $struct:VbfCont                                the parsed header and table (at most 64 sections)
+#   vbf_cont_parse(&VbfCont c, &[uint8] data, &VbfDiag d) -> int64      checks V1.01 .. V1.10, V1.13, V1.14, V2.01, V2-07 (status 0 ok)
+#   vbf_cont_payload(&VbfCont c, &[uint8] data, uint64 i) -> &[uint8]   the raw (decompressed) bytes of section index i
+#   vbf_cont_find(&VbfCont c, uint64 kind) -> int64                      index of the section of that kind, or -1
+#   vbf_cont_kind_name(uint64 kind) -> str                               META IMPI TYPS CNST DATA ENTY EXPT GRPH FLOW TREQ PROF DBGL DBGS SRCH, else empty
+#   vbf_cont_kind_by_name(str name) -> int64                             the inverse, -1 when unknown
+# Constants: VBF_KIND_* (section kinds), VBF_HEADER_SIZE, VBF_MAX_SECTIONS, VBF_FEATURE_VLZ.
+
+$import: $sc::hash::bytes;
+$import: $sc::compress::errors;
+$import: $sc::compress::vlz_decoder;
+$import: ./leb;
+
+$const: uint64 VBF_HEADER_SIZE <- 96;
+$const: uint64 VBF_MAX_SECTIONS <- 64;
+$const: uint64 VBF_KIND_META <- 1;
+$const: uint64 VBF_KIND_IMPI <- 2;
+$const: uint64 VBF_KIND_TYPS <- 3;
+$const: uint64 VBF_KIND_CNST <- 4;
+$const: uint64 VBF_KIND_DATA <- 5;
+$const: uint64 VBF_KIND_ENTY <- 6;
+$const: uint64 VBF_KIND_EXPT <- 7;
+$const: uint64 VBF_KIND_GRPH <- 8;
+$const: uint64 VBF_KIND_FLOW <- 10;
+$const: uint64 VBF_KIND_TREQ <- 11;
+$const: uint64 VBF_KIND_PROF <- 12;
+$const: uint64 VBF_FEATURE_VLZ <- 16384;
+$const: uint64 VBF_WORK_SIZE <- 524288;
+
+$struct:VbfCont {
+    uint64 major;
+    uint64 minor;
+    uint64 flags;
+    uint64 req;
+    uint64 opt;
+    uint64 fsize;
+    uint64 nsec;
+    uint64 tlen;
+    Arr[uint8:32] core;
+    Arr[uint8:32] full;
+    Arr[uint64:64] kind;
+    Arr[uint64:64] sopt;
+    Arr[uint64:64] comp;
+    Arr[uint64:64] stored;
+    Arr[uint64:64] raw;
+    Arr[uint64:64] off;
+    Arr[uint64:64] woff;
+}
+
+# decompression workspace: the plain texts of every VLZ section in section order, and the decoder state
+$buf[uint8:524288] vbf_cont_work;
+$buf[uint8:16] vbf_cont_nodict;
+$static: CompLzma vbf_cont_lzma;
+
+$fn:"vbf_cont_kind_name"(uint64 kind) -> str {
+    $switch (kind) {
+        $case 1: { $ret "META"; }
+        $case 2: { $ret "IMPI"; }
+        $case 3: { $ret "TYPS"; }
+        $case 4: { $ret "CNST"; }
+        $case 5: { $ret "DATA"; }
+        $case 6: { $ret "ENTY"; }
+        $case 7: { $ret "EXPT"; }
+        $case 8: { $ret "GRPH"; }
+        $case 10: { $ret "FLOW"; }
+        $case 11: { $ret "TREQ"; }
+        $case 12: { $ret "PROF"; }
+        $case 32: { $ret "DBGL"; }
+        $case 34: { $ret "DBGS"; }
+        $case 35: { $ret "SRCH"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vbf_cont_kind_by_name"(str name) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < 64) {
+        $if (vbf_cont_kind_name(k).len != 0 && vbf_cont_kind_name(k) == name) { $ret k as int64; }
+        k += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_cont_find"(&VbfCont c, uint64 kind) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.nsec) {
+        $if (c.kind[i] == kind) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_cont_payload"(&VbfCont c, &[uint8] data, uint64 i) -> &[uint8] {
+    $if (c.comp[i] == 0) { $ret data[c.off[i]:c.off[i] + c.stored[i]]; }
+    $ret vbf_cont_work[c.woff[i]:c.woff[i] + c.raw[i]];
+}
+
+$fn:"vbf_cont_parse"(&VbfCont c, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: VbfRd r;
+    $var: uint64 k <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 wuse <- 0;
+    $var: uint64 oat <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 anyvlz <- 0;
+    $var: int64 st <- 0;
+    $if (data.len < 96) { $ret vbf_fail(d, "container", "V1.01", "file shorter than the 96-byte header"); }
+    $if (data[0] != 0x89 || data[1] != 0x56 || data[2] != 0x42 || data[3] != 0x46 || data[4] != 0x0D || data[5] != 0x0A || data[6] != 0x1A || data[7] != 0x0A) {
+        $ret vbf_fail(d, "container", "V1.02", "bad magic");
+    }
+    c.major <- (data[8] as uint64) | ((data[9] as uint64) <&s 8);
+    c.minor <- (data[10] as uint64) | ((data[11] as uint64) <&s 8);
+    c.flags <- (data[14] as uint64) | ((data[15] as uint64) <&s 8);
+    c.req <- hash_load_le32(data, 16);
+    c.opt <- hash_load_le32(data, 20);
+    c.fsize <- hash_load_le32(data, 24);
+    c.nsec <- (data[28] as uint64) | ((data[29] as uint64) <&s 8);
+    k <- (data[12] as uint64) | ((data[13] as uint64) <&s 8);
+    $if (c.major != 2) { $ret vbf_fail(d, "container", "V1.03", "major is not two"); }
+    $if (k != 96 || data[30] != 0 || data[31] != 0 || (c.flags & 0xFFFC) != 0) { $ret vbf_fail(d, "container", "V1.04", "header_size, reserved or flags"); }
+    $if ((c.req >&s 16) != 0) { $ret vbf_fail(d, "container", "V1.05", "reserved required feature bit set"); }
+    $if (c.nsec > 64) { $ret vbf_fail(d, "container", "V1.06", "section_count above 64"); }
+    $if (c.fsize != data.len) { $ret vbf_fail(d, "container", "V1.07", "file_size differs from the length"); }
+    k <- 0;
+    $while (k < 32) { c.core[k] <- data[32 + k]; c.full[k] <- data[64 + k]; k += 1; }
+    vbf_rd_init(&r, data, 96, data.len);
+    k <- 0;
+    $while (k < c.nsec) {
+        c.kind[k] <- vbf_rd_uleb(&r);
+        fl <- vbf_rd_u8(&r);
+        c.stored[k] <- vbf_rd_uleb(&r);
+        $if (r.err != 0) { $ret vbf_fail(d, "container", "V1.06", "section table truncated or malformed"); }
+        $if (c.kind[k] > 65535 || (have != 0 && c.kind[k] <= prev)) { $ret vbf_fail(d, "container", "V1.08", "section kinds not strictly ascending"); }
+        prev <- c.kind[k];
+        have <- 1;
+        $if ((fl & 0xF0) != 0) { $ret vbf_fail(d, "container", "V1.10", "section flag bits four to seven set"); }
+        c.sopt[k] <- fl & 1;
+        c.comp[k] <- (fl >&s 1) & 7;
+        $if (c.comp[k] > 2) { $ret vbf_fail(d, "container", "V1.10", "compression method refused"); }
+        c.raw[k] <- c.stored[k];
+        $if (c.comp[k] != 0) { c.raw[k] <- vbf_rd_uleb(&r); }
+        $if (r.err != 0) { $ret vbf_fail(d, "container", "V1.06", "section table truncated or malformed"); }
+        k += 1;
+    }
+    c.tlen <- r.i - 96;
+    off <- 96 + c.tlen;
+    k <- 0;
+    $while (k < c.nsec) { sum += c.stored[k]; k += 1; }
+    $if (off + sum != c.fsize) { $ret vbf_fail(d, "container", "V1.14", "96 + table + sum of stored sizes differs from file_size"); }
+    k <- 0;
+    $while (k < c.nsec) {
+        c.off[k] <- off;
+        off += c.stored[k];
+        $if (c.raw[k] == 0) { $ret vbf_fail(d, "container", "V1.08", "empty section"); }
+        $if (c.raw[k] > 2147483647 || c.raw[k] > 1024 * (c.stored[k] + (c.stored[k] == 0) as uint64)) { $ret vbf_fail(d, "container", "V1.13", "raw_size limit or ratio above 1024"); }
+        $if (c.comp[k] == 2) {
+            $if ((c.req & VBF_FEATURE_VLZ) == 0) { $ret vbf_fail(d, "features", "V2.01", "VLZ section without the VLZ feature"); }
+            anyvlz <- 1;
+            $if (wuse + c.raw[k] > VBF_WORK_SIZE) { $ret vbf_fail(d, "limits", "V16.01", "decompression workspace exhausted"); }
+            c.woff[k] <- wuse;
+            st <- compress_vlz_decode(&vbf_cont_lzma, data[c.off[k]:c.off[k] + c.stored[k]], vbf_cont_work[wuse:wuse + c.raw[k]], vbf_cont_nodict[0:0], c.raw[k], &oat, &olen);
+            $if (st != 0 || olen != c.raw[k]) { $ret vbf_fail(d, "container", "V1.13", "VLZ stream malformed"); }
+            $if (oat != 0) { $ret vbf_fail(d, "container", "V1.13", "VLZ output not at the start of the workspace"); }
+            $if (data[c.off[k]] != 0) { $ret vbf_fail(d, "container", "V1.13", "props or dict_id of a plain VBF section must be zero"); }
+            $if (c.stored[k] >= c.raw[k]) { $ret vbf_fail(d, "canonical", "V2-07", "VLZ section not smaller than raw"); }
+            wuse += c.raw[k];
+        }
+        k += 1;
+    }
+    $if ((c.req & VBF_FEATURE_VLZ) != 0 && anyvlz == 0) { $ret vbf_fail(d, "features", "V2.01", "VLZ feature declared but no VLZ section"); }
+    $ret 0;
+}

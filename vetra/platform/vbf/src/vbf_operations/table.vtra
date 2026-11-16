@@ -1,0 +1,258 @@
+$lang: 1;
+# table.vtra : the operation table of the VBF version two instruction set (doc 6, Appendix B of the format contract): opcode, mnemonic,
+# operand template, destination class and purity of every operation this library encodes, decodes and verifies.
+#
+#   Template letters: v value (ULEB distance), t type (ULEB type id), s signed immediate (SLEB), u ULEB immediate, b byte, m memory flags byte,
+#                     X entity (ULEB uid), L list (ULEB count then values), E edge (ULEB target and argument flag, then arguments).
+#   Destination class: VBF_CLASS_VALUE (one result), VBF_CLASS_EFFECT (no result), VBF_CLASS_CONTROL (terminator), VBF_CLASS_NONE (not implemented).
+#
+#   vbf_ops_init()                       builds the table once (every other function calls it)
+#   vbf_op_class(uint64 op) -> uint64, vbf_op_name(op) -> str, vbf_op_tpl(op) -> str, vbf_op_pure(op) -> bool
+#   vbf_op_by_name(str name) -> int64    opcode or -1
+#   vbf_op_assigned(uint64 op) -> bool   true for an opcode the contract assigns, implemented or not (reported as V9.05 instead of V9.02)
+#   vbf_op_imm_of(uint64 op) -> int64    the immediate form of a register arithmetic operation, or -1
+#   vbf_op_commutes(uint64 op) -> bool
+#   vbf_op_imm_fits(uint64 width, int64 v) -> bool   v is representable as a signed integer of that width (width 0 stands for intptr)
+
+$const: uint64 VBF_CLASS_NONE <- 0;
+$const: uint64 VBF_CLASS_VALUE <- 1;
+$const: uint64 VBF_CLASS_EFFECT <- 2;
+$const: uint64 VBF_CLASS_CONTROL <- 3;
+
+$const: uint64 VBF_OP_RET <- 0x00;
+$const: uint64 VBF_OP_BR <- 0x01;
+$const: uint64 VBF_OP_BRIF <- 0x02;
+$const: uint64 VBF_OP_UNREACHABLE <- 0x04;
+$const: uint64 VBF_OP_TRAP <- 0x09;
+$const: uint64 VBF_OP_RET_VOID <- 0x0B;
+$const: uint64 VBF_OP_RET_IMM <- 0x0C;
+$const: uint64 VBF_OP_ICONST <- 0x10;
+$const: uint64 VBF_OP_ZERO <- 0x13;
+$const: uint64 VBF_OP_GADDR <- 0x15;
+$const: uint64 VBF_OP_FADDR <- 0x16;
+$const: uint64 VBF_OP_ICONST_EIGHT <- 0x18;
+$const: uint64 VBF_OP_ICONST_PTR <- 0x1C;
+$const: uint64 VBF_OP_ADD_WRAP <- 0x20;
+$const: uint64 VBF_OP_SUB_WRAP <- 0x25;
+$const: uint64 VBF_OP_MUL_WRAP <- 0x2A;
+$const: uint64 VBF_OP_NEG_WRAP <- 0x2F;
+$const: uint64 VBF_OP_AND <- 0x40;
+$const: uint64 VBF_OP_OR <- 0x41;
+$const: uint64 VBF_OP_XOR <- 0x42;
+$const: uint64 VBF_OP_NOT <- 0x43;
+$const: uint64 VBF_OP_ICMP_EQ <- 0x58;
+$const: uint64 VBF_OP_SELECT <- 0x63;
+$const: uint64 VBF_OP_TRUNC <- 0x78;
+$const: uint64 VBF_OP_ZEXT <- 0x79;
+$const: uint64 VBF_OP_SEXT <- 0x7A;
+$const: uint64 VBF_OP_LOAD <- 0x88;
+$const: uint64 VBF_OP_STORE <- 0x89;
+$const: uint64 VBF_OP_GEP_FIELD <- 0x8A;
+$const: uint64 VBF_OP_GEP_ELEM <- 0x8B;
+$const: uint64 VBF_OP_ALLOCA <- 0x90;
+$const: uint64 VBF_OP_LOAD_NATURAL <- 0xAA;
+$const: uint64 VBF_OP_STORE_NATURAL <- 0xAB;
+$const: uint64 VBF_OP_STORE_IMM <- 0xAC;
+$const: uint64 VBF_OP_GEP_FIELD_POINTEE <- 0xAD;
+$const: uint64 VBF_OP_GEP_ELEM_SIGNED <- 0xAE;
+$const: uint64 VBF_OP_GEP_ELEM_UNSIGNED <- 0xAF;
+$const: uint64 VBF_OP_GEP_ELEM_U <- 0xBA;
+$const: uint64 VBF_OP_EXTRACT <- 0xBB;
+$const: uint64 VBF_OP_INSERT <- 0xBC;
+$const: uint64 VBF_OP_BOUNDS <- 0xBD;
+$const: uint64 VBF_OP_TRAP_IF <- 0xBE;
+$const: uint64 VBF_OP_PTRCAST <- 0xBF;
+$const: uint64 VBF_OP_CALL <- 0xC0;
+$const: uint64 VBF_OP_ADD_IMM <- 0xC3;
+$const: uint64 VBF_OP_BRCMP_EQ <- 0xE8;
+$const: uint64 VBF_OP_BRCMP_EQ_IMM <- 0xF2;
+
+$static: Arr[str:256] vbf_op_names;
+$static: Arr[str:256] vbf_op_tpls;
+$static: Arr[uint8:256] vbf_op_classes;
+$static: Arr[uint8:256] vbf_op_pures;
+$static: uint64 vbf_ops_ready <- 0;
+
+$fn:"vbf_op_def"(uint64 code, str name, str tpl, uint64 cls, uint64 pure) {
+    vbf_op_names[code] <- name;
+    vbf_op_tpls[code] <- tpl;
+    vbf_op_classes[code] <- cls as uint8;
+    vbf_op_pures[code] <- pure as uint8;
+    $ret;
+}
+
+$fn:"vbf_ops_init"() {
+    $if (vbf_ops_ready != 0) { $ret; }
+    vbf_ops_ready <- 1;
+    vbf_op_def(0x00, "ret", "v", 3, 0);
+    vbf_op_def(0x01, "br", "E", 3, 0);
+    vbf_op_def(0x02, "brif", "vEE", 3, 0);
+    vbf_op_def(0x04, "unreachable", "", 3, 0);
+    vbf_op_def(0x09, "trap", "b", 3, 0);
+    vbf_op_def(0x0B, "ret.void", "", 3, 0);
+    vbf_op_def(0x0C, "ret.i", "s", 3, 0);
+    vbf_op_def(0x10, "iconst", "ts", 1, 1);
+    vbf_op_def(0x13, "zero", "t", 1, 1);
+    vbf_op_def(0x15, "gaddr", "X", 1, 1);
+    vbf_op_def(0x16, "faddr", "X", 1, 1);
+    vbf_op_def(0x18, "iconst.8", "s", 1, 1);
+    vbf_op_def(0x19, "iconst.16", "s", 1, 1);
+    vbf_op_def(0x1A, "iconst.32", "s", 1, 1);
+    vbf_op_def(0x1B, "iconst.64", "s", 1, 1);
+    vbf_op_def(0x1C, "iconst.ptr", "s", 1, 1);
+    vbf_op_def(0x20, "add.wrap", "vv", 1, 1);
+    vbf_op_def(0x25, "sub.wrap", "vv", 1, 1);
+    vbf_op_def(0x2A, "mul.wrap", "vv", 1, 1);
+    vbf_op_def(0x2F, "neg.wrap", "v", 1, 1);
+    vbf_op_def(0x30, "udiv", "vv", 1, 1);
+    vbf_op_def(0x31, "sdiv", "vv", 1, 0);
+    vbf_op_def(0x32, "urem", "vv", 1, 1);
+    vbf_op_def(0x33, "srem", "vv", 1, 0);
+    vbf_op_def(0x3C, "sdiv.fl", "vv", 1, 0);
+    vbf_op_def(0x3D, "srem.fl", "vv", 1, 0);
+    vbf_op_def(0x40, "and", "vv", 1, 1);
+    vbf_op_def(0x41, "or", "vv", 1, 1);
+    vbf_op_def(0x42, "xor", "vv", 1, 1);
+    vbf_op_def(0x43, "not", "v", 1, 1);
+    vbf_op_def(0x44, "shl.def", "vv", 1, 1);
+    vbf_op_def(0x45, "lshr.def", "vv", 1, 1);
+    vbf_op_def(0x46, "ashr.def", "vv", 1, 1);
+    vbf_op_def(0x58, "icmp.eq", "vv", 1, 1);
+    vbf_op_def(0x59, "icmp.ne", "vv", 1, 1);
+    vbf_op_def(0x5A, "icmp.ult", "vv", 1, 1);
+    vbf_op_def(0x5B, "icmp.ule", "vv", 1, 1);
+    vbf_op_def(0x5C, "icmp.ugt", "vv", 1, 1);
+    vbf_op_def(0x5D, "icmp.uge", "vv", 1, 1);
+    vbf_op_def(0x5E, "icmp.slt", "vv", 1, 1);
+    vbf_op_def(0x5F, "icmp.sle", "vv", 1, 1);
+    vbf_op_def(0x60, "icmp.sgt", "vv", 1, 1);
+    vbf_op_def(0x61, "icmp.sge", "vv", 1, 1);
+    vbf_op_def(0x63, "select", "vvv", 1, 1);
+    vbf_op_def(0x78, "trunc", "tv", 1, 1);
+    vbf_op_def(0x79, "zext", "tv", 1, 1);
+    vbf_op_def(0x7A, "sext", "tv", 1, 1);
+    vbf_op_def(0x88, "load", "tvm", 1, 0);
+    vbf_op_def(0x89, "store", "vvm", 2, 0);
+    vbf_op_def(0x8A, "gep.field", "vtu", 1, 1);
+    vbf_op_def(0x8B, "gep.elem", "vtv", 1, 1);
+    vbf_op_def(0x90, "alloca", "tb", 1, 1);
+    vbf_op_def(0xAA, "load.n", "v", 1, 0);
+    vbf_op_def(0xAB, "store.n", "vv", 2, 0);
+    vbf_op_def(0xAC, "store.i", "vs", 2, 0);
+    vbf_op_def(0xAD, "gep.field.p", "vu", 1, 1);
+    vbf_op_def(0xAE, "gep.elem.ps", "vv", 1, 1);
+    vbf_op_def(0xAF, "gep.elem.pu", "vv", 1, 1);
+    vbf_op_def(0xBA, "gep.elem.u", "vtv", 1, 1);
+    vbf_op_def(0xBB, "extract", "vu", 1, 1);
+    vbf_op_def(0xBC, "insert", "vvu", 1, 1);
+    vbf_op_def(0xBD, "bounds", "vv", 2, 0);
+    vbf_op_def(0xBE, "trap.if", "vb", 2, 0);
+    vbf_op_def(0xBF, "ptrcast", "tv", 1, 1);
+    vbf_op_def(0xC0, "call", "XL", 1, 0);
+    vbf_op_def(0xC3, "add.i", "vs", 1, 1);
+    vbf_op_def(0xC4, "sub.i", "vs", 1, 1);
+    vbf_op_def(0xC5, "mul.i", "vs", 1, 1);
+    vbf_op_def(0xC6, "and.i", "vs", 1, 1);
+    vbf_op_def(0xC7, "or.i", "vs", 1, 1);
+    vbf_op_def(0xC8, "xor.i", "vs", 1, 1);
+    vbf_op_def(0xC9, "shl.i", "vs", 1, 1);
+    vbf_op_def(0xCA, "lshr.i", "vs", 1, 1);
+    vbf_op_def(0xCB, "ashr.i", "vs", 1, 1);
+    vbf_op_def(0xCC, "udiv.i", "vs", 1, 0);
+    vbf_op_def(0xCD, "sdiv.i", "vs", 1, 0);
+    vbf_op_def(0xCE, "urem.i", "vs", 1, 0);
+    vbf_op_def(0xCF, "srem.i", "vs", 1, 0);
+    vbf_op_def(0xE8, "brcmp.eq", "vvEE", 3, 0);
+    vbf_op_def(0xE9, "brcmp.ne", "vvEE", 3, 0);
+    vbf_op_def(0xEA, "brcmp.ult", "vvEE", 3, 0);
+    vbf_op_def(0xEB, "brcmp.ule", "vvEE", 3, 0);
+    vbf_op_def(0xEC, "brcmp.ugt", "vvEE", 3, 0);
+    vbf_op_def(0xED, "brcmp.uge", "vvEE", 3, 0);
+    vbf_op_def(0xEE, "brcmp.slt", "vvEE", 3, 0);
+    vbf_op_def(0xEF, "brcmp.sle", "vvEE", 3, 0);
+    vbf_op_def(0xF0, "brcmp.sgt", "vvEE", 3, 0);
+    vbf_op_def(0xF1, "brcmp.sge", "vvEE", 3, 0);
+    vbf_op_def(0xF2, "brcmp.eq.i", "vsEE", 3, 0);
+    vbf_op_def(0xF3, "brcmp.ne.i", "vsEE", 3, 0);
+    vbf_op_def(0xF4, "brcmp.ult.i", "vsEE", 3, 0);
+    vbf_op_def(0xF5, "brcmp.ule.i", "vsEE", 3, 0);
+    vbf_op_def(0xF6, "brcmp.ugt.i", "vsEE", 3, 0);
+    vbf_op_def(0xF7, "brcmp.uge.i", "vsEE", 3, 0);
+    vbf_op_def(0xF8, "brcmp.slt.i", "vsEE", 3, 0);
+    vbf_op_def(0xF9, "brcmp.sle.i", "vsEE", 3, 0);
+    vbf_op_def(0xFA, "brcmp.sgt.i", "vsEE", 3, 0);
+    vbf_op_def(0xFB, "brcmp.sge.i", "vsEE", 3, 0);
+    $ret;
+}
+
+$fn:"vbf_op_class"(uint64 op) -> uint64 {
+    vbf_ops_init();
+    $ret vbf_op_classes[op & 255] as uint64;
+}
+
+$fn:"vbf_op_name"(uint64 op) -> str {
+    vbf_ops_init();
+    $ret vbf_op_names[op & 255];
+}
+
+$fn:"vbf_op_tpl"(uint64 op) -> str {
+    vbf_ops_init();
+    $ret vbf_op_tpls[op & 255];
+}
+
+$fn:"vbf_op_pure"(uint64 op) -> bool {
+    vbf_ops_init();
+    $ret vbf_op_pures[op & 255] != 0;
+}
+
+$fn:"vbf_op_by_name"(str name) -> int64 {
+    $var: uint64 k <- 0;
+    vbf_ops_init();
+    $while (k < 256) {
+        $if (vbf_op_classes[k] != 0 && vbf_op_names[k] == name) { $ret k as int64; }
+        k += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_op_range"(uint64 op, uint64 lo, uint64 hi) -> bool {
+    $ret op >= lo && op <= hi;
+}
+
+$fn:"vbf_op_assigned"(uint64 op) -> bool {
+    $ret vbf_op_range(op, 0x00, 0x0C) || vbf_op_range(op, 0x10, 0x16) || vbf_op_range(op, 0x18, 0x1C) || vbf_op_range(op, 0x20, 0x3D) || vbf_op_range(op, 0x40, 0x52)
+        || vbf_op_range(op, 0x58, 0x63) || vbf_op_range(op, 0x68, 0x71) || vbf_op_range(op, 0x78, 0x83) || vbf_op_range(op, 0x88, 0x97) || vbf_op_range(op, 0x98, 0xA9)
+        || vbf_op_range(op, 0xAA, 0xAF) || vbf_op_range(op, 0xB0, 0xB9) || vbf_op_range(op, 0xBA, 0xBF) || vbf_op_range(op, 0xC0, 0xC1) || vbf_op_range(op, 0xC3, 0xCF)
+        || vbf_op_range(op, 0xD0, 0xE7) || vbf_op_range(op, 0xE8, 0xFB);
+}
+
+$fn:"vbf_op_imm_of"(uint64 op) -> int64 {
+    $switch (op) {
+        $case 0x20: { $ret 0xC3; }
+        $case 0x25: { $ret 0xC4; }
+        $case 0x2A: { $ret 0xC5; }
+        $case 0x40: { $ret 0xC6; }
+        $case 0x41: { $ret 0xC7; }
+        $case 0x42: { $ret 0xC8; }
+        $case 0x44: { $ret 0xC9; }
+        $case 0x45: { $ret 0xCA; }
+        $case 0x46: { $ret 0xCB; }
+        $case 0x30: { $ret 0xCC; }
+        $case 0x31: { $ret 0xCD; }
+        $case 0x32: { $ret 0xCE; }
+        $case 0x33: { $ret 0xCF; }
+        else: { $ret 0 - 1; }
+    }
+    $ret 0 - 1;
+}
+
+$fn:"vbf_op_commutes"(uint64 op) -> bool {
+    $ret op == 0x20 || op == 0x2A || op == 0x40 || op == 0x41 || op == 0x42;
+}
+
+$fn:"vbf_op_imm_fits"(uint64 width, int64 v) -> bool {
+    $var: int64 lim <- 0;
+    $if (width == 0 || width >= 64) { $ret true; }
+    lim <- 1 <&s (width - 1);
+    $ret v >= 0 - lim && v < lim;
+}

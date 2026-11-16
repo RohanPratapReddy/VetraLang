@@ -1,0 +1,136 @@
+$lang: 1;
+# check.vtra : the small checks of the VBF library (a prototype oracle supplied the fixtures): the writer reproduces the demo_sum file byte for
+# byte from its textual listing (and the hashes), the reader and the disassembler give the listing back, the verifier accepts the convert
+# fixture and rejects a corrupted copy. Run by sh run.sh from this folder.
+$import: $tk::testkit;
+$import: $vbf::vbf_container;
+$import: $vbf::vbf_pools;
+$import: $vbf::vbf_text;
+$import: $vbf::vbf_writer;
+$import: $vbf::vbf_reader;
+$import: $vbf::vbf_verifier;
+
+$buf[uint8:65536] ck_data;
+$buf[uint8:65536] ck_text;
+$buf[uint8:65536] ck_out;
+$buf[uint8:65536] ck_back;
+$static: VbfModule ck_mod;
+$static: VbfCont ck_cont;
+$static: VbfDiag ck_diag;
+
+$fn:"ck_load"(&[uint8] path, &[uint8] buf) -> uint64 {
+    $var: int64 fd <- $sys_open(path.ptr, 0, 0);
+    $var: int64 got <- 0;
+    $var: uint64 n <- 0;
+    $if (fd < 0) { $ret 0; }
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn:"ck_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 k <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (k < a.len) { $if (a[k] != b[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"ck_hash_prefix"(&[uint8] file, uint64 at, uint64 want) -> bool {
+    $ret ((file[at] as uint64) <&s 24 | (file[at + 1] as uint64) <&s 16 | (file[at + 2] as uint64) <&s 8 | (file[at + 3] as uint64)) == want;
+}
+
+$fn:"ck_report"(str name) {
+    $var: uint64 n <- 0;
+    tk_str(name);
+    tk_str(": ");
+    n <- vbf_diag_format(&ck_diag, ck_back[0:4096]);
+    tk_bytes(ck_back[0:n]);
+    tk_nl();
+    $ret;
+}
+
+# index of the first byte of the text s inside b, or b.len
+$fn:"ck_find"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $while (k + s.len <= b.len) {
+        j <- 0;
+        $while (j < s.len && b[k + j] == s[j]) { j += 1; }
+        $if (j == s.len) { $ret k; }
+        k += 1;
+    }
+    $ret b.len;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 dn <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    # (a) assemble the demo_sum listing, write it, compare with the fixture
+    dn <- ck_load("demo_sum.vbf", ck_data[0:65536]);
+    tn <- ck_load("demo_sum.vbfs", ck_text[0:65536]);
+    tk_check("a.fixtures loaded", dn == 156 && tn > 0);
+    st <- vbf_text_parse(&ck_mod, ck_text[0:tn], &ck_diag);
+    $if (st != 0) { ck_report("a.parse"); }
+    tk_check("a.assemble", st == 0);
+    st <- vbf_write(&ck_mod, ck_out[0:65536], &on, &ck_diag);
+    tk_check("a.write", st == 0 && on == 156);
+    tk_check("a.bytes equal the fixture", ck_same(ck_out[0:on], ck_data[0:dn]));
+    tk_check("a.core_hash fe299cd4", ck_hash_prefix(ck_out[0:on], 32, 0xfe299cd4));
+    tk_check("a.full_hash c1e03789", ck_hash_prefix(ck_out[0:on], 64, 0xc1e03789));
+    # (b) read the fixture and print the listing
+    st <- vbf_read(&ck_mod, &ck_cont, ck_data[0:dn], 1, &ck_diag);
+    $if (st != 0) { ck_report("b.read"); }
+    tk_check("b.read", st == 0);
+    st <- vbf_text_print(&ck_mod, ck_back[0:65536], &bn, &ck_diag);
+    $if (st != 0) { ck_report("b.print"); }
+    tk_check("b.listing equals the fixture", st == 0 && ck_same(ck_back[0:bn], ck_text[0:tn]));
+    # the larger fixture: read, print, compare; assemble and write back to the same bytes
+    dn <- ck_load("convert_vtra.vbf", ck_data[0:65536]);
+    tn <- ck_load("convert_vtra.vbfs", ck_text[0:65536]);
+    st <- vbf_verify(&ck_mod, &ck_cont, ck_data[0:dn], 1, &ck_diag);
+    $if (st != 0) { ck_report("c.verify"); }
+    tk_check("c.convert fixture verifies (canonical)", st == 0);
+    st <- vbf_text_print(&ck_mod, ck_back[0:65536], &bn, &ck_diag);
+    $if (st != 0) { ck_report("c.print"); }
+    tk_check("c.convert listing equals the fixture", st == 0 && ck_same(ck_back[0:bn], ck_text[0:tn]));
+    st <- vbf_text_parse(&ck_mod, ck_text[0:tn], &ck_diag);
+    $if (st != 0) { ck_report("c.parse"); }
+    st <- vbf_write(&ck_mod, ck_out[0:65536], &on, &ck_diag);
+    tk_check("c.convert text assembles to the fixture bytes", st == 0 && ck_same(ck_out[0:on], ck_data[0:dn]));
+    # a corrupted copy: one flipped bit inside the FLOW payload
+    ck_data[dn - 20] <- (ck_data[dn - 20] ^ 8) as uint8;
+    st <- vbf_verify(&ck_mod, &ck_cont, ck_data[0:dn], 1, &ck_diag);
+    tk_check("c.corrupted copy is rejected", st != 0);
+    $if (st != 0) { ck_report("c.rejected with"); }
+    # a listing mutated to export an entity that does not exist: assembles and writes, the verifier rejects it
+    dn <- ck_load("demo_sum.vbf", ck_data[0:65536]);
+    tn <- ck_load("demo_sum.vbfs", ck_text[0:65536]);
+    k <- ck_find(ck_text[0:tn], "export @e0");
+    ck_text[k + 9] <- '1';
+    st <- vbf_text_parse(&ck_mod, ck_text[0:tn], &ck_diag);
+    st <- vbf_write(&ck_mod, ck_out[0:65536], &on, &ck_diag);
+    st <- vbf_verify(&ck_mod, &ck_cont, ck_out[0:on], 1, &ck_diag);
+    tk_check("c.mutated listing is rejected", st != 0);
+    $if (st != 0) { ck_report("c.rejected with"); }
+    # the VLZ variant of the convert fixture: verify, list, and write again with the FLOW section compressed
+    dn <- ck_load("convert_vtra_vlz.vbf", ck_data[0:65536]);
+    tn <- ck_load("convert_vtra_vlz.vbfs", ck_text[0:65536]);
+    st <- vbf_verify(&ck_mod, &ck_cont, ck_data[0:dn], 1, &ck_diag);
+    $if (st != 0) { ck_report("d.verify"); }
+    tk_check("d.vlz fixture verifies", st == 0);
+    st <- vbf_text_print(&ck_mod, ck_back[0:65536], &bn, &ck_diag);
+    tk_check("d.vlz listing equals the fixture", st == 0 && ck_same(ck_back[0:bn], ck_text[0:tn]));
+    st <- vbf_text_parse(&ck_mod, ck_text[0:tn], &ck_diag);
+    st <- vbf_write(&ck_mod, ck_out[0:65536], &on, &ck_diag);
+    tk_check("d.vlz text assembles to the fixture bytes", st == 0 && ck_same(ck_out[0:on], ck_data[0:dn]));
+    $ret tk_finish();
+}

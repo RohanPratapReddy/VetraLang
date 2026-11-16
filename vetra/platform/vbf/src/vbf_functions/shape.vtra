@@ -1,0 +1,56 @@
+$lang: 1;
+# shape.vtra : the decoded form of one function body (doc 5): values with their types and defining blocks, blocks with their derived
+# parameters, instructions with their operands, and the control flow edges. A decoder fills it for one function at a time.
+#
+#   $struct:VbfBody     capacities VBF_BODY_VALS, VBF_BODY_BLOCKS, VBF_BODY_INSNS, VBF_BODY_ARGS, VBF_BODY_EDGES
+#   Operand kinds (a_kind): 118 v value, 116 t type, 115 s signed immediate, 117 u unsigned, 98 b byte, 109 m memory flags, 88 X entity, 76 L list, 69 E edge
+#   (the byte codes of the template letters of vbf_operations); a_x is the first payload, a_y the second (list length).
+#   Value kinds (vkind): 0 function parameter, 1 block parameter, 2 instruction result.
+
+$const: uint64 VBF_BODY_VALS <- 4096;
+$const: uint64 VBF_BODY_BLOCKS <- 1024;
+$const: uint64 VBF_BODY_INSNS <- 4096;
+$const: uint64 VBF_BODY_ARGS <- 16384;
+$const: uint64 VBF_BODY_EDGES <- 2048;
+$const: uint64 VBF_BODY_EARGS <- 8192;
+$const: uint64 VBF_NONE <- 0xFFFFFFFF;
+
+$struct:VbfBody {
+    uint64 uid;
+    uint64 nparams;
+    uint64 nvals;
+    uint64 nblocks;
+    uint64 ninsns;
+    uint64 nargs;
+    uint64 nedges;
+    uint64 neargs;
+    uint64 nlist;
+    uint64 size;
+    uint64 start;
+    uint64 end;
+    uint64 cur_bb;
+    uint64 cur_ii;
+    Arr[uint32:4096] vt;
+    Arr[uint32:4096] vdef;
+    Arr[uint8:4096] vkind;
+    Arr[uint32:1024] b_first;
+    Arr[uint32:1024] b_np;
+    Arr[uint32:1024] b_ins;
+    Arr[uint32:1024] b_ni;
+    Arr[uint32:1024] b_fedge;
+    Arr[uint8:1024] b_seen;
+    Arr[uint8:4096] i_op;
+    Arr[uint32:4096] i_res;
+    Arr[uint32:4096] i_arg;
+    Arr[uint32:4096] i_na;
+    Arr[uint32:4096] i_blk;
+    Arr[uint8:16384] a_kind;
+    Arr[int64:16384] a_x;
+    Arr[int64:16384] a_y;
+    Arr[uint32:2048] e_src;
+    Arr[uint32:2048] e_dst;
+    Arr[uint32:2048] e_arg;
+    Arr[uint32:2048] e_n;
+    Arr[uint32:8192] eargs;
+    Arr[uint32:8192] lpool;
+}

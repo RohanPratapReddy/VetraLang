@@ -1,0 +1,163 @@
+$lang: 1;
+# model.vtra : the in memory module of the VBF version two library: header words, META, the import table, the type pool, the entity table,
+# the export list and the encoded function bodies. All storage is inside the record (nothing allocates); the capacities are the VBF_MAX_*
+# constants and a module that needs more is refused with rule V16.xx.
+#
+#   $struct:VbfModule
+#   vbf_mod_clear(&VbfModule m)                         empty module: version 2.0, profile release, flags library
+#   vbf_ty_intern_int(&VbfModule m, uint64 width) -> uint64      type id of iN, appended to the working rows when absent (VBF_NO_TYPE when full)
+#   vbf_ty_intern_ptr(&VbfModule m, uint64 child, uint64 tier) -> uint64
+#   vbf_ty_intern_simple(&VbfModule m, uint64 tag) -> uint64       the row of a tag without fields (void, never, intptr)
+#   vbf_ty_same(&VbfModule m, uint64 i, uint64 j) -> bool        structural equality of two rows (children compared by id)
+#   vbf_ty_is_int(m, t) -> bool, vbf_ty_is_intptr, vbf_ty_is_ptr, vbf_ty_is_fn, vbf_ty_is_sized(m, t) -> bool
+#   vbf_ty_width(m, t) -> uint64                       integer width (intptr counts as 64)
+# Type rows: ty_tag is the format tag (1 int, 3 ptr, 6 array, 7 struct, 9 void, 10 never, 11 fn, 14 intptr); the fields are
+#   int: a width. ptr: a pointee id, b tier. array: a element id, b count. struct: a layout byte, b align, c field count, d pool offset.
+#   fn: a parameter count, b result id, d pool offset (parameter ids in the pool).
+
+$const: uint64 VBF_MAX_TYPES <- 2048;
+$const: uint64 VBF_MAX_ENTS <- 1024;
+$const: uint64 VBF_MAX_IMPORTS <- 128;
+$const: uint64 VBF_MAX_USED <- 2048;
+$const: uint64 VBF_MAX_POOL <- 8192;
+$const: uint64 VBF_MAX_FLOW <- 262144;
+$const: uint64 VBF_NO_TYPE <- 0xFFFFFFFF;
+
+$const: uint64 VBF_TAG_INT <- 1;
+$const: uint64 VBF_TAG_PTR <- 3;
+$const: uint64 VBF_TAG_ARRAY <- 6;
+$const: uint64 VBF_TAG_STRUCT <- 7;
+$const: uint64 VBF_TAG_VOID <- 9;
+$const: uint64 VBF_TAG_NEVER <- 10;
+$const: uint64 VBF_TAG_FN <- 11;
+$const: uint64 VBF_TAG_INTPTR <- 14;
+
+$struct:VbfModule {
+    uint64 major;
+    uint64 minor;
+    uint64 flags;
+    uint64 req;
+    uint64 opt;
+    Arr[uint64:3] ver;
+    uint64 pof;
+    uint64 ptrw;
+    uint64 lang;
+    uint64 entry;
+    Arr[uint8:16] comp;
+    uint64 nimp;
+    Arr[uint64:128] imp_flags;
+    Arr[uint64:128] imp_nused;
+    Arr[uint64:128] imp_used_at;
+    Arr[uint8:4096] imp_ident;
+    uint64 nused;
+    Arr[uint64:2048] used;
+    uint64 ntypes;
+    uint64 ntable;
+    Arr[uint8:2048] ty_tag;
+    Arr[uint64:2048] ty_a;
+    Arr[uint64:2048] ty_b;
+    Arr[uint64:2048] ty_c;
+    Arr[uint64:2048] ty_d;
+    uint64 npool;
+    Arr[uint64:8192] pool;
+    uint64 nent;
+    uint64 nimprows;
+    uint64 nroots;
+    Arr[uint8:1024] ent_kind;
+    Arr[uint8:1024] ent_keep;
+    Arr[uint64:1024] ent_type;
+    Arr[uint64:1024] ent_ext;
+    uint64 nexp;
+    Arr[uint64:1024] exports;
+    uint64 nfn;
+    Arr[uint64:1024] fn_uid;
+    Arr[uint64:1024] fn_at;
+    Arr[uint64:1024] fn_len;
+    uint64 flowlen;
+    Arr[uint8:262144] flow;
+}
+
+$fn:"vbf_mod_clear"(&VbfModule m) {
+    $var: uint64 k <- 0;
+    m.major <- 2;
+    m.minor <- 0;
+    m.flags <- 2;
+    m.req <- 0;
+    m.opt <- 0;
+    m.ver[0] <- 0; m.ver[1] <- 0; m.ver[2] <- 0;
+    m.pof <- 1 | (2 <&s 5);
+    m.ptrw <- 0;
+    m.lang <- 0;
+    m.entry <- 0;
+    $while (k < 16) { m.comp[k] <- 0; k += 1; }
+    m.nimp <- 0; m.nused <- 0; m.ntypes <- 0; m.ntable <- 0; m.npool <- 0;
+    m.nent <- 0; m.nimprows <- 0; m.nroots <- 0; m.nexp <- 0; m.nfn <- 0; m.flowlen <- 0;
+    $ret;
+}
+
+$fn:"vbf_ty_is_int"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 1; }
+$fn:"vbf_ty_is_intptr"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 14; }
+$fn:"vbf_ty_is_ptr"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 3; }
+$fn:"vbf_ty_is_fn"(&VbfModule m, uint64 t) -> bool { $ret m.ty_tag[t] == 11; }
+$fn:"vbf_ty_is_sized"(&VbfModule m, uint64 t) -> bool {
+    $var: uint64 g <- m.ty_tag[t] as uint64;
+    $ret g == 1 || g == 3 || g == 6 || g == 7 || g == 14;
+}
+
+$fn:"vbf_ty_width"(&VbfModule m, uint64 t) -> uint64 {
+    $if (m.ty_tag[t] == 14) { $ret 64; }
+    $ret m.ty_a[t];
+}
+
+$fn:"vbf_ty_same"(&VbfModule m, uint64 i, uint64 j) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $if (m.ty_tag[i] != m.ty_tag[j]) { $ret false; }
+    $if (m.ty_a[i] != m.ty_a[j] || m.ty_b[i] != m.ty_b[j] || m.ty_c[i] != m.ty_c[j]) { $ret false; }
+    $if (m.ty_tag[i] == 7) { n <- m.ty_c[i]; }
+    $if (m.ty_tag[i] == 11) { n <- m.ty_a[i]; }
+    $while (k < n) {
+        $if (m.pool[m.ty_d[i] + k] != m.pool[m.ty_d[j] + k]) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+
+$fn:"vbf_ty_intern_int"(&VbfModule m, uint64 width) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < m.ntypes) {
+        $if (m.ty_tag[k] == 1 && m.ty_a[k] == width) { $ret k; }
+        k += 1;
+    }
+    $if (m.ntypes >= 2048) { $ret VBF_NO_TYPE; }
+    k <- m.ntypes;
+    m.ty_tag[k] <- 1; m.ty_a[k] <- width; m.ty_b[k] <- 0; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    m.ntypes <- k + 1;
+    $ret k;
+}
+
+$fn:"vbf_ty_intern_simple"(&VbfModule m, uint64 tag) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < m.ntypes) {
+        $if (m.ty_tag[k] == tag) { $ret k; }
+        k += 1;
+    }
+    $if (m.ntypes >= 2048) { $ret VBF_NO_TYPE; }
+    k <- m.ntypes;
+    m.ty_tag[k] <- tag as uint8; m.ty_a[k] <- 0; m.ty_b[k] <- 0; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    m.ntypes <- k + 1;
+    $ret k;
+}
+
+$fn:"vbf_ty_intern_ptr"(&VbfModule m, uint64 child, uint64 tier) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < m.ntypes) {
+        $if (m.ty_tag[k] == 3 && m.ty_a[k] == child && m.ty_b[k] == tier) { $ret k; }
+        k += 1;
+    }
+    $if (m.ntypes >= 2048) { $ret VBF_NO_TYPE; }
+    k <- m.ntypes;
+    m.ty_tag[k] <- 3; m.ty_a[k] <- child; m.ty_b[k] <- tier; m.ty_c[k] <- 0; m.ty_d[k] <- 0;
+    m.ntypes <- k + 1;
+    $ret k;
+}
