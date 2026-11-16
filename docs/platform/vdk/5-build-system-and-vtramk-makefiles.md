@@ -50,6 +50,10 @@ The makefile document states the execution class: every driver operation is `ASY
 
 Key reference: [`../../conventions/modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) Section 1.2. Build-relevant keys: `$targets` (`$lib`, `$bin`, `$examples`, `$tests`, `$benches`, `$fuzz`, `$kernels`, `$cdylib`, `$staticlib`), `$dependencies`, `$dev_dependencies`, `$build_dependencies`, `$features`, `$workspace` and `$members`, `$profiles`, `$edition`, `$min_vetra`, `$links`, `$error_band`. The root manifest of the repository workspace lists the ten targets of `targets.md` first, then extras, the four profiles `$dev`, `$release`, `$bootstrap`, `$baremetal`, and the members `engine_controls`, `compiler/*`, `cli`, `engines/*`, `std/*`, `non_std/*`, `data/*`, `bootstrap`, `tests`, `examples` ([`../../vetra/vetra-codebase-scaffolding.md`](../../vetra/vetra-codebase-scaffolding.md) Section 1). The file `vetra/registrar.pkg.yml` does not exist yet.
 
+### 2.1a Directory packages and the build
+
+The manifest root (`registrar.pkg.yml`) and the package roots (directories with `pk.vtra`, below `src/`) are different things ([`../../conventions/modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) Section 10): the manifest decides *what is built and with which dependencies*, `pk.vtra` decides *how sources inside it are grouped and exposed*. Build rules treat each `pk.vtra` in the import closure as an input (its content hash joins the rule's cache key), the tree hash of a manifest package covers every `pk.vtra`, and `vetra build` fails with the `ERR_PKG_PK_*` id before any rule runs when a facade is ambiguous, missing or bypassed. A `.vtramk` never enumerates sources of a directory package; it names the manifest or the facade and lets the compiler discover the declared children.
+
 ## 2.2 Build profiles
 
 Two documents define profile names (conflict C-3 of [`2-tool-catalog-and-command-line-reference.md`](2-tool-catalog-and-command-line-reference.md) Section 12; **PENDING CONVENTION R6-VDK-09**):

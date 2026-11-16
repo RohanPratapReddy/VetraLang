@@ -331,6 +331,8 @@ C/C++ builds need compiler-emitted header dependency files; Vetra does not: `vet
 vetrac compile <unit.vtra> --emit=deps -o build/<unit>.vdep   # one record per resolved module + std/lib package hash
 ```
 
+Every `pk.vtra` facade met while resolving the closure is a recorded input of the unit (its content hash joins the rule's cache key), and a `$module` child is an input of its package even when only the facade's exports are used downstream; `vetra build` / `vetrac compile --workspace` resolve directory packages by [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10 and report `ERR_PKG_PK_*` ids before any rule runs. A `.vtramk` that lists sources by glob must not list files that a `pk.vtra` does not declare (`WARN_PKG_PK_ORPHAN_FILE`).
+
 The `.vdep` file is consumed by the driver (never by `make`-syntax parsers), merged into the rule's input set, and stored in `journal.vjrn`. Foreign sources (`$translate: true`) contribute the foreign compiler's own dependency file (`.d`, ninja depfile format) through `$mk_depfile: "<path>"`, parsed by `$std::file` with the ninja `deps = gcc` subset (escaped spaces, `\` continuation).
 
 | Upstream mechanism | Vetra |
@@ -1026,7 +1028,7 @@ $bench: "mk_dag_load_100k_targets"(iterations: 20, warmup: 3) {
 
 ## 6.5 Cross-Links
 - Directives, `@cfg`, build profiles: [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)
-- Package manifest/lockfile consumed by `vetra build`: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md)
+- Package manifest/lockfile consumed by `vetra build`: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) (directory packages, `pk.vtra`: Section 10)
 - Compiler pipeline behind `vetrac compile`: [`compilation-engine.md`](../engines/compilation-engine.md)
 - CLI command catalog and exit-code contract: [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md)
 - Seal, keys and VBF command reference: [`vetra-seal-keys-and-vbf-cli.md`](vetra-seal-keys-and-vbf-cli.md); seal container format: [`../platform/seal/3-container-format.md`](../platform/seal/3-container-format.md); VBF: [`../platform/vbf/1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md); VDK build system view: [`../platform/vdk/5-build-system-and-vtramk-makefiles.md`](../platform/vdk/5-build-system-and-vtramk-makefiles.md)

@@ -1356,5 +1356,9 @@ $test: "translate_unrepresentable_is_strict_error" {
 
 Upstream parity: LLVM's `llvm-lit`/FileCheck (golden-output tests), Clang's `-fsyntax-only` AST tests, rustc `ui` tests, Python `ctypes.sizeof/alignment` struct assertions and `cffi.verify()` layout verification are the practices these tests mirror.
 
+## 19.3 Foreign Sources Inside Directory Packages
+
+A foreign source (`$translate: true`, [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) Section 3) placed under a directory package is reached only through the package facade: `pk.vtra` imports it with the canonical `$lang:$properties` form and re-publishes the translated symbols with `$reexport`; callers import the directory, never the foreign file (`ERR_PKG_PK_BYPASS_FACADE`). The translation cache key (Section 3.4 of the imports document) includes the content hash of the owning `pk.vtra` when the descriptor lives there. Directory-package rules: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10.
+
 # 20. CROSS-LINKS
 [`compilation-engine.md`](compilation-engine.md) · [`memory-safety.md`](memory-safety.md) · [`tensor-engine.md`](tensor-engine.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`database-engine.md`](database-engine.md) · [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) · [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)

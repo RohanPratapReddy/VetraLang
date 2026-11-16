@@ -139,7 +139,7 @@ Rules: (1) no other `vetra` command emits a status in `64`–`78`; (2) a program
 | **Utility & Introspection** | `vetra clean`, `vetra explain <code>`, `vetra env`, `vetra version`, `vetra metadata`, `vetra repl`, `vetra install` / `vetra uninstall` | Section 3.6 of this document; `vetra repl` -> [`interpreter-engine.md`](../engines/interpreter-engine.md) |
 
 - Every command listed above is reachable as `vetra <command>`; `vetrac` is the compiler-only alias exposing `build\|compile\|emit-ir\|emit-asm\|check\|bootstrap` (Section 1). `vetra <external>` falls back to an executable named `vetra-<external>` on `$PATH` (git/cargo external-subcommand convention); built-in command names always win and cannot be shadowed.
-- Backing-spec cross-check: `vetra check` diagnostics follow [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §3; `vetra pkg` semantics (MVS, `pkg.lock`, workspaces) follow [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) §1–§3; `vetra test/bench/fuzz` follow [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) §1–§3.
+- Backing-spec cross-check: `vetra check` diagnostics follow [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §3; `vetra pkg` semantics (MVS, `pkg.lock`, workspaces) follow [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) §1–§3; directory packages (`pk.vtra`: a directory with `pk.vtra` is a package and `$import: pkg::dir` resolves to it) follow §10 of the same document, and `vetra pkg tree --edges=normal` prints packages with their `pk.vtra` facade paths; `vetra test/bench/fuzz` follow [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) §1–§3.
 
 ---
 
@@ -155,7 +155,7 @@ vetra init [--workspace] [--template=...] [--edition=2026] [--force]
 ```
 | Flag | Default | Behaviour |
 | :--- | :--- | :--- |
-| `--template` | `app` | `app`: `src/main.vtra` + `$bin`; `lib`: `src/lib.vtra` + one `$export` block; `baremetal`: `$profile=$baremetal`, linker script stub, no `$std::io` dependency; `ml_dl`: `$std::dl` + `$tensor` skeleton; `server`: `$std::backend` skeleton; `workspace`: root `registrar.pkg.yml` with `$members: []`; `plugin`: crate-type-style dynamic library exporting an `$ffi` surface |
+| `--template` | `app` | `app`: `src/main.vtra` + `$bin`; `lib`: `src/lib.vtra` + one `$export` block (target form after the pk.vtra step: `src/pk.vtra`, [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10, PENDING owner confirmation); `baremetal`: `$profile=$baremetal`, linker script stub, no `$std::io` dependency; `ml_dl`: `$std::dl` + `$tensor` skeleton; `server`: `$std::backend` skeleton; `workspace`: root `registrar.pkg.yml` with `$members: []`; `plugin`: crate-type-style dynamic library exporting an `$ffi` surface |
 | `--vcs` | `git` | Writes `.gitignore` (`/target`, `/.cache`, `pkg.lock` kept for `app`, ignored for `lib` like cargo) when `git` |
 | `--edition` | newest | Writes `$edition` into `registrar.pkg.yml` (modules doc §1.1) |
 | `--license` | none | SPDX identifier; also emits `LICENSE` header from the SPDX template store |
@@ -188,6 +188,7 @@ vetra pkg owner <pkg_name> [--add=<id>|--remove=<id>|--list]
 vetra pkg login [--registry=<name>] [--token-stdin]
 vetra pkg logout [--registry=<name>]
 vetra pkg cache <info|clean|gc> [--max-age=<dur>] [--max-size=<size>]
+vetra pkg facades [--to-pk] [--check] [--path=<dir>]   # PENDING: list directory packages (pk.vtra); --to-pk rewrites mod.vtra / <m>.vtra facades to <m>/pk.vtra; --check only reports (exit 1 when a rewrite is needed)
 ```
 | Subcommand | Reads | Writes | Execution class | Exit codes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -196,7 +197,8 @@ vetra pkg cache <info|clean|gc> [--max-age=<dur>] [--max-size=<size>]
 | `sync` | manifest, `pkg.lock` | cache, optional vendor dir | `ASYNC`; with `--frozen-lockfile` fails `3` if lock is missing/out of date | `0`, `3`, `8` |
 | `tree` / `why` / `outdated` | manifest, lock | stdout only | `ASYNC` (read-only) | `0`, `3` (`outdated --exit-code`: `1` when updates exist) |
 | `audit` | lock, advisory db | stdout / `--json` | `ASYNC` | `0`, `1` (advisory >= `--deny`), `8` |
-| `publish` | manifest, sources | registry upload, git tag if configured | `ASYNC`; Ed25519/ECDSA signing via `$std::crypto` | `0`, `3`, `8` |
+| `publish` | manifest, sources | registry upload, git tag if configured | `ASYNC`; Ed25519/ECDSA signing via `$std::crypto`; validates the directory-package tree first (no orphan, no `ERR_PKG_PK_*`, reported as `ERR_PKG_016`) | `0`, `3`, `8` |
+| `facades` | source tree | source tree (`--to-pk` only; never touches `pkg.lock` content, the tree hash changes by design) | `ASYNC` file I/O | `0`, `1` (`--check`), `3` |
 
 Semantics (normative):
 1. **Resolution** is Minimal Version Selection (modules doc §2.2): `add pkg --version=^1.0` records the constraint, resolves the *minimum* satisfying version for each requirement, never "newest". `update` is the only command that raises locked versions; `--precise=<ver>` pins one package; `--aggressive` also raises transitive packages whose constraints allow it.
@@ -1227,3 +1229,5 @@ vetra inspect <file> [--json]       # sniffs the magic and dispatches; read-only
 | R9-CLI-17 | formatter version identity of `vetra fmt` | `--print-ident`, `--ident=<fmt_ident>`, JSON key `fmt_ident` (Section 3.3); owner id R10-DCV-02 |
 
 All other conventions used in Sections 7 and 8 keep the ids of their owners (`R6-VVM-nn`, `R6-VRE-nn`, `R6-VDK-nn`, `R7-SEAL-nn`, `R8-VBF-nn`, `R10-DCV-nn`).
+
+> **PENDING (pk facade commands)**: `vetra pkg facades`, the `--to-pk` rewrite and the `src/pk.vtra` library template are proposals of [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10.10; the owner has not fixed their spelling. `vetra check --verify-scaffolding` and `vetra lint` report the `ERR_PKG_PK_*` / `WARN_PKG_PK_*` ids of that section.

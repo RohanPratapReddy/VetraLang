@@ -377,11 +377,13 @@ The `data/adv_math_calc/` inputs are *generated* by the `vetra/std/graphs/src/ge
 
 ## 2.1 Module folder: facade plus parts folder (std and platform)
 
+> **Going forward: `pk.vtra` is the package facade.** The std, non_std and platform trees (and every other source tree under `vetra/`) use the directory-package file **`pk.vtra`** as the facade of a module folder and of every nested package folder: `<module>/pk.vtra` declares the parts with `$module`, holds package-level declarations and re-exports the public surface, exactly as `__init__.py` / `mod.rs` do in other ecosystems. Specification: [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10 (a directory with `pk.vtra` is a package; a directory without it is a plain folder). The `<module>.vtra` plus `<module>/` form described below is the **transitional form**: it stays valid and is not ambiguous until a `pk.vtra` appears in the parts folder, at which point both together are `ERR_PKG_PK_FACADE_AMBIGUOUS`. Migration is mechanical (move the facade content into `<module>/pk.vtra`, delete `<module>.vtra`, update the trace row of Section 3, which then names `<module>/pk.vtra`). `bootstrap/tools/lint_names.sh` and `tests/tools/check_layout.sh` learn the rules of Section 10.8 of the modules document when the code step lands; `pk` is a documented layout name (lowercase, no digit). Planned tree entries below that read `<m>.vtra` as a facade mean `<m>/pk.vtra` once migrated.
+
 Every module of `std/`, `non_std/` and `platform/` is a **facade** `<module>.vtra` next to a **parts folder** `<module>/`; there is exactly one parts folder per facade.
 
 | Entry | Rule |
 | :--- | :--- |
-| `<module>.vtra` | public facade; imports the parts and re-exports the public surface; the row of Section 3 names this file |
+| `<module>.vtra` (transitional) or `<module>/pk.vtra` (target) | public facade; imports the parts and re-exports the public surface; the row of Section 3 names this file |
 | `<module>/*.vtra` | the parts, named by function (no numbers, no stage words) |
 | `<module>/INTERFACES.md` | the module contract (exports, error ranges, decisions); required |
 | `<module>/GAPS.md` | open points against the library document; required |
