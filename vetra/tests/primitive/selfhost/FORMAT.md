@@ -15,6 +15,6 @@ string (to the next unescaped `"`); operators by longest match (`<&s >&s <- -> /
 whitespace, `# ...` and `/? ... ?/` are skipped. `true`, `false` and type names are plain identifiers.
 
 Expected values are independent of the compiler: `gen.sh` computes them with an awk lexer / table emulation using the exact
-64-bit routines of `../arith/u64.awk`, and writes the header bytes from the arch 3.1 field table by hand. `sh gen.sh` regenerates
+64-bit routines of `../arith/u_sixty_four.awk`, and writes the header bytes from the arch 3.1 field table by hand. `sh gen.sh` regenerates
 `in/` and `elfhdr.exp` (deterministic). The programs were additionally run through an independent Vetra-0 -> C++ translator
 (scratch only) before any real compiler existed, and matched.

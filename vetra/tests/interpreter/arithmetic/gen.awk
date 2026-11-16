@@ -1,5 +1,5 @@
 # gen.awk : generates one arithmetic differential program (.vasm) and its expected output (.out) for an instruction and an operand set.
-# Usage:  awk -f ../../primitive/arith/u64.awk -f gen.awk -v op=<name> -v set=<edge|random|small> -v seed=<n> -v outdir=<dir>
+# Usage:  awk -f ../../primitive/arith/u_sixty_four.awk -f gen.awk -v op=<name> -v set=<edge|random|small> -v seed=<n> -v outdir=<dir>
 # The expected results come from the exact 64-bit routines of u64.awk (an oracle independent of the machine and of the compiler that builds it).
 # Program shape: for every operand pair two constants are loaded, the instruction under test runs, and the 64-bit result is stored in a global array;
 # the array is written to standard output (8 bytes per pair, little endian).

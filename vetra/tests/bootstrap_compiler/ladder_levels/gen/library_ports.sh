@@ -5,7 +5,7 @@
 # the committed files differ.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-ARITH=$HERE/../../../primitive/arith/u64.awk
+ARITH=$HERE/../../../primitive/arith/u_sixty_four.awk
 OUT=${1:-$HERE/../cases}
 if [ -n "${REGEN_CHECK:-}" ]; then
     SCR=$(mktemp -d "${TMPDIR:-/tmp}/genlib.XXXXXX") || exit 99

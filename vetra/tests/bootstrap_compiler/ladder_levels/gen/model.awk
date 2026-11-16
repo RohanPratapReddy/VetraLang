@@ -1,5 +1,5 @@
 # model.awk : the sized-integer model of language level 1a in awk, for the generators of the corpus (sized, casts, constants).
-# Needs tests/primitive/arith/u64.awk (loaded first): values are 16-digit lowercase hex strings (64-bit patterns). It is written from
+# Needs tests/primitive/arith/u_sixty_four.awk (loaded first): values are 16-digit lowercase hex strings (64-bit patterns). It is written from
 # bootstrap/spec/level_one_a_semantics.md only (typ1.canon, const.range, typ1.signed, const.eval), not from the compiler sources.
 # Kinds are the names of the types: int8 int16 int32 int64 uint8 uint16 uint32 uint64 bool (usize is uint64, isize is int64).
 function m_alias(k) { if (k == "usize") return "uint64"; if (k == "isize") return "int64"; return k }

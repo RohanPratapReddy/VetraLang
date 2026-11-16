@@ -133,7 +133,7 @@ done
 for layer in codegen disasm end_to_end parse selfhost; do
     for src in "$PRIM/$layer"/*.vtra; do
         b=${src%.vtra}; base=$(basename "$b")
-        case $layer in parse) case $base in a-*) ;; *) continue ;; esac ;; esac
+        case $layer in parse) case $base in a_*) ;; *) continue ;; esac ;; esac
         [ -f "$b.flags" ] && continue
         sample || continue
         "$PRIMITIVE" "$src" -o "$T_DIR/probe.bin" > /dev/null 2>&1 || continue
@@ -220,7 +220,7 @@ if [ "$rc" = 1 ] && grep -q '^\[ERR_BOOT_004\] function main is not defined (hoo
 
 # ================================================================= ELF validity, determinism
 mkdir -p "$T_DIR/elf"
-for pair in codegen/string-two-literals codegen/buf-large-offset-align16 codegen/call-forward end_to_end/hello_escapes; do
+for pair in codegen/string_two_literals codegen/buf_large_offset_align_sixteen codegen/call_forward end_to_end/hello_escapes; do
     src=$PRIM/$pair.vtra; n=$(basename "$pair")
     [ -f "$src" ] || { t_skip "elf/$n" "no such program"; continue; }
     awk -f "$TR" "$src" > "$T_DIR/e.hooks" 2> /dev/null
@@ -238,7 +238,7 @@ for pair in codegen/string-two-literals codegen/buf-large-offset-align16 codegen
     readelf -h -l -W "$T_DIR/elf/$n.ref" > "$T_DIR/elf/$n.reftxt" 2> /dev/null
     if cmp -s "$T_DIR/elf/$n.txt" "$T_DIR/elf/$n.reftxt"; then t_pass "elf/$n"; else t_fail "elf/$n" "readelf output differs from the primitive compiler's file"; fi
 done
-for pair in codegen/call-forward end_to_end/hello_escapes codegen/buf-large-offset-align16; do
+for pair in codegen/call_forward end_to_end/hello_escapes codegen/buf_large_offset_align_sixteen; do
     src=$PRIM/$pair.vtra; n=$(basename "$pair")
     [ -f "$src" ] || continue
     awk -f "$TR" "$src" > "$T_DIR/d.hooks" 2> /dev/null

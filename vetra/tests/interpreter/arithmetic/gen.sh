@@ -1,11 +1,11 @@
 #!/bin/sh
 # gen.sh : regenerates the arithmetic differential corpus of this directory (POSIX sh + awk).
 # Usage: sh gen.sh [outdir]       (default: this directory). Every <op>_<set>.vasm and <op>_<set>.out is derived with gen.awk and the exact 64-bit
-# routines of ../../primitive/arith/u64.awk; nothing here runs the machine or the compiler. See FORMAT.md of the parent directory.
+# routines of ../../primitive/arith/u_sixty_four.awk; nothing here runs the machine or the compiler. See FORMAT.md of the parent directory.
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE}
 mkdir -p "$OUT"
-U64=$HERE/../../primitive/arith/u64.awk
+U64=$HERE/../../primitive/arith/u_sixty_four.awk
 n=0
 for op in add sub mul floordiv floormod udiv urem and or xor shl shr sar rotl rotr cmp_eq cmp_ne cmp_lt cmp_le cmp_ult cmp_ule \
           jmp_eq jmp_ne jmp_lt jmp_le jmp_ult neg not lnot add_imm shli ext_signed_byte ext_signed_half ext_signed_word ext_unsigned_byte ext_unsigned_half ext_unsigned_word; do

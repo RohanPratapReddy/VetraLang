@@ -10,7 +10,7 @@
   The compiler is run with cwd = this directory so the name is the bare file name.
 * Message text: compared with `golden/<name>.msg` (the part between the tag and the ` (file:line)` suffix). Because parser
   messages were written concurrently with these tests, the goldens do not exist until reviewed:
-  1. `PRIMITIVE=<release binary> sh regen-golden.sh` writes a golden only when tag and line already agree with the table
+  1. `PRIMITIVE=<release binary> sh regen_golden.sh` writes a golden only when tag and line already agree with the table
      (a disagreement is listed as NOT WRITTEN: that is a compiler or table defect to settle first);
   2. review every message (`cat golden/*.msg | sort | uniq -c`): spelling, no internal jargon, same wording for the same
      fault, the `--arena-mb` hint present where required;
@@ -29,4 +29,4 @@ A call to a function defined later with a different parameter count is reported 
 `g_buf_size_expr`, `g_buf_negative_size`, `g_struct_chained_dot`: if the compiler owners decide otherwise, change the row, not the compiler.
 
 Status: `golden/` was generated once from the first complete compiler (all 214 rows agreed with the table before the goldens were
-written) after reading the distinct messages (`cat golden/*.msg | sort | uniq -c`). The review found internal token-kind names in parser messages and two wordings of the same fault; both were fixed in the compiler (messages now read `expected ';'`, one wording per fault) and the goldens regenerated. If the wording changes again, rerun `regen-golden.sh` and re-review; tag and line checks are unaffected.
+written) after reading the distinct messages (`cat golden/*.msg | sort | uniq -c`). The review found internal token-kind names in parser messages and two wordings of the same fault; both were fixed in the compiler (messages now read `expected ';'`, one wording per fault) and the goldens regenerated. If the wording changes again, rerun `regen_golden.sh` and re-review; tag and line checks are unaffected.

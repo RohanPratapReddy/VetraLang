@@ -67,14 +67,14 @@ M_HI="non-ASCII byte outside a string literal or comment"
 for p in struct:STRUCT fn:FN var:VAR buf:BUF if:IF else:ELSE while:WHILE break:BREAK continue:CONTINUE ret:RET \
          sys_open:SYS_OPEN sys_read:SYS_READ sys_write:SYS_WRITE sys_close:SYS_CLOSE sys_mmap:SYS_MMAP sys_exit:SYS_EXIT; do
     w=${p%%:*}; k=${p#*:}
-    printf 'KW_%s 1\nEOF 2\n' "$k" | ok "kw-$w" "\$$w\n"
+    printf 'KW_%s 1\nEOF 2\n' "$k" | ok "kw_$w" "\$$w\n"
 done
-printf 'KW_TRUE 1\nEOF 2\n' | ok kw-true 'true\n'
-printf 'KW_FALSE 1\nEOF 2\n' | ok kw-false 'false\n'
+printf 'KW_TRUE 1\nEOF 2\n' | ok kw_true 'true\n'
+printf 'KW_FALSE 1\nEOF 2\n' | ok kw_false 'false\n'
 
 # ---- every operator and punctuator on its own (32) --------------------------------------------------
 opc() { # name source KIND
-    printf 'OP_%s 1\nEOF 2\n' "$3" | ok "op-$1" "$2\n"
+    printf 'OP_%s 1\nEOF 2\n' "$3" | ok "op_$1" "$2\n"
 }
 opc plus '+' PLUS
 opc minus '-' MINUS
@@ -110,7 +110,7 @@ opc colon ':' COLON
 opc dot '.' DOT
 
 # ---- longest match and adjacency --------------------------------------------------------------------
-ok lm-shifts-two-compares 'a << b >> c\n' <<'EOF'
+ok lm_shifts_two_compares 'a << b >> c\n' <<'EOF'
 IDENT 1 @H:a a
 OP_LT 1
 OP_LT 1
@@ -120,7 +120,7 @@ OP_GT 1
 IDENT 1 @H:c c
 EOF 2
 EOF
-ok lm-unspaced-all 'a<-b->c<=d>=e<&sf>&sg//h\n' <<'EOF'
+ok lm_unspaced_all 'a<-b->c<=d>=e<&sf>&sg//h\n' <<'EOF'
 IDENT 1 @H:a a
 OP_ASSIGN 1
 IDENT 1 @H:b b
@@ -138,7 +138,7 @@ OP_FLOORDIV 1
 IDENT 1 @H:h h
 EOF 2
 EOF
-ok lm-shl-amp-no-s '<& <&x >&\n' <<'EOF'
+ok lm_shl_amp_no_s '<& <&x >&\n' <<'EOF'
 OP_LT 1
 OP_AMP 1
 OP_LT 1
@@ -148,69 +148,69 @@ OP_GT 1
 OP_AMP 1
 EOF 2
 EOF
-ok lm-shl-uppercase-s '<&S\n' <<'EOF'
+ok lm_shl_uppercase_s '<&S\n' <<'EOF'
 OP_LT 1
 OP_AMP 1
 IDENT 1 @H:S S
 EOF 2
 EOF
-ok lm-triple-lt '<<<\n' <<'EOF'
+ok lm_triple_lt '<<<\n' <<'EOF'
 OP_LT 1
 OP_LT 1
 OP_LT 1
 EOF 2
 EOF
-ok lm-lt-lt-minus '<<-\n' <<'EOF'
+ok lm_lt_lt_minus '<<-\n' <<'EOF'
 OP_LT 1
 OP_ASSIGN 1
 EOF 2
 EOF
-ok lm-minus-arrow '-->\n' <<'EOF'
+ok lm_minus_arrow '-->\n' <<'EOF'
 OP_MINUS 1
 OP_ARROW 1
 EOF 2
 EOF
-ok lm-assign-then-minus '<--\n' <<'EOF'
+ok lm_assign_then_minus '<--\n' <<'EOF'
 OP_ASSIGN 1
 OP_MINUS 1
 EOF 2
 EOF
-ok lm-triple-amp '&&&\n' <<'EOF'
+ok lm_triple_amp '&&&\n' <<'EOF'
 OP_ANDAND 1
 OP_AMP 1
 EOF 2
 EOF
-ok lm-triple-pipe '|||\n' <<'EOF'
+ok lm_triple_pipe '|||\n' <<'EOF'
 OP_OROR 1
 OP_PIPE 1
 EOF 2
 EOF
-ok lm-bang-bang-ne '!!=\n' <<'EOF'
+ok lm_bang_bang_ne '!!=\n' <<'EOF'
 OP_BANG 1
 OP_NE 1
 EOF 2
 EOF
-ok lm-ge-then-gt '>=>\n' <<'EOF'
+ok lm_ge_then_gt '>=>\n' <<'EOF'
 OP_GE 1
 OP_GT 1
 EOF 2
 EOF
-ok lm-le-then-minus '<=-\n' <<'EOF'
+ok lm_le_then_minus '<=-\n' <<'EOF'
 OP_LE 1
 OP_MINUS 1
 EOF 2
 EOF
-ok lm-floordiv-spaced '// //\n' <<'EOF'
+ok lm_floordiv_spaced '// //\n' <<'EOF'
 OP_FLOORDIV 1
 OP_FLOORDIV 1
 EOF 2
 EOF
-ok lm-eq-eq-ne '==!=\n' <<'EOF'
+ok lm_eq_eq_ne '==!=\n' <<'EOF'
 OP_EQ 1
 OP_NE 1
 EOF 2
 EOF
-ok lm-dot-chain 'a.b.c\n' <<'EOF'
+ok lm_dot_chain 'a.b.c\n' <<'EOF'
 IDENT 1 @H:a a
 OP_DOT 1
 IDENT 1 @H:b b
@@ -218,18 +218,18 @@ OP_DOT 1
 IDENT 1 @H:c c
 EOF 2
 EOF
-bad lm-slash-lone-after-floordiv '///\n' "$M_SLASH" 1
-bad lm-assign-lone 'a = b\n' "$M_EQ" 1
-bad lm-slash-between-idents 'a / b\n' "$M_SLASH" 1
-bad lm-slash-eof '/' "$M_SLASH" 1
-bad lm-slash-then-newline 'x\n/\n' "$M_SLASH" 2
-bad lm-slash-space-slash '/ /\n' "$M_SLASH" 1
-bad lm-qmark '?\n' "$M_CHR" 1
-bad lm-backslash 'a \\ b\n' "$M_CHR" 1
-bad lm-at '@\n' "$M_CHR" 1
-bad lm-backtick '`\n' "$M_CHR" 1
-bad lm-single-quote "'a'\n" "$M_CHR" 1
-ok lm-double-colon-then-eqs 'a::b ==\n== ' <<'EOF'
+bad lm_slash_lone_after_floordiv '///\n' "$M_SLASH" 1
+bad lm_assign_lone 'a = b\n' "$M_EQ" 1
+bad lm_slash_between_idents 'a / b\n' "$M_SLASH" 1
+bad lm_slash_eof '/' "$M_SLASH" 1
+bad lm_slash_then_newline 'x\n/\n' "$M_SLASH" 2
+bad lm_slash_space_slash '/ /\n' "$M_SLASH" 1
+bad lm_qmark '?\n' "$M_CHR" 1
+bad lm_backslash 'a \\ b\n' "$M_CHR" 1
+bad lm_at '@\n' "$M_CHR" 1
+bad lm_backtick '`\n' "$M_CHR" 1
+bad lm_single_quote "'a'\n" "$M_CHR" 1
+ok lm_double_colon_then_eqs 'a::b ==\n== ' <<'EOF'
 IDENT 1 @H:a a
 OP_COLON 1
 OP_COLON 1
@@ -240,44 +240,44 @@ EOF 2
 EOF
 
 # ---- integer literals ---------------------------------------------------------------------------------
-ok int-zero '0\n' <<'EOF'
+ok int_zero '0\n' <<'EOF'
 INT 1 0
 EOF 2
 EOF
-ok int-decimals '1 42 1234567890\n' <<'EOF'
+ok int_decimals '1 42 1234567890\n' <<'EOF'
 INT 1 1
 INT 1 42
 INT 1 1234567890
 EOF 2
 EOF
-ok int-leading-zeros '007 0000 09\n' <<'EOF'
+ok int_leading_zeros '007 0000 09\n' <<'EOF'
 INT 1 7
 INT 1 0
 INT 1 9
 EOF 2
 EOF
-ok int-max-i64 '9223372036854775807\n' <<'EOF'
+ok int_max_i_sixty_four '9223372036854775807\n' <<'EOF'
 INT 1 9223372036854775807
 EOF 2
 EOF
-ok int-2pow63 '9223372036854775808\n' <<'EOF'
+ok int_two_pow_sixty_three '9223372036854775808\n' <<'EOF'
 INT 1 9223372036854775808
 EOF 2
 EOF
-ok int-max-u64 '18446744073709551615\n' <<'EOF'
+ok int_max_u_sixty_four '18446744073709551615\n' <<'EOF'
 INT 1 18446744073709551615
 EOF 2
 EOF
-ok int-dec-near-wrap '18446744073709551614 9223372036854775809\n' <<'EOF'
+ok int_dec_near_wrap '18446744073709551614 9223372036854775809\n' <<'EOF'
 INT 1 18446744073709551614
 INT 1 9223372036854775809
 EOF 2
 EOF
-bad int-2pow64-rejected '18446744073709551616\n' "$M_OVF" 1
-bad int-dec-huge-rejected '99999999999999999999999\n' "$M_OVF" 1
-bad int-dec-overflow-line3 'a\nb\n  18446744073709551620\n' "$M_OVF" 3
-bad int-dec-20-digits-overflow '100000000000000000000\n' "$M_OVF" 1
-ok int-hex '0x0 0xff 0xFF 0xaB 0x10\n' <<'EOF'
+bad int_two_pow_sixty_four_rejected '18446744073709551616\n' "$M_OVF" 1
+bad int_dec_huge_rejected '99999999999999999999999\n' "$M_OVF" 1
+bad int_dec_overflow_line_three 'a\nb\n  18446744073709551620\n' "$M_OVF" 3
+bad int_dec_twenty_digits_overflow '100000000000000000000\n' "$M_OVF" 1
+ok int_hex '0x0 0xff 0xFF 0xaB 0x10\n' <<'EOF'
 INT 1 0
 INT 1 255
 INT 1 255
@@ -285,30 +285,30 @@ INT 1 171
 INT 1 16
 EOF 2
 EOF
-ok int-hex-max '0xFFFFFFFFFFFFFFFF\n' <<'EOF'
+ok int_hex_max '0xFFFFFFFFFFFFFFFF\n' <<'EOF'
 INT 1 18446744073709551615
 EOF 2
 EOF
-ok int-hex-7fff '0x7FFF_FFFF_FFFF_FFFF\n' <<'EOF'
+ok int_hex_seven_fff '0x7FFF_FFFF_FFFF_FFFF\n' <<'EOF'
 INT 1 9223372036854775807
 EOF 2
 EOF
-ok int-hex-8000 '0x8000_0000_0000_0000\n' <<'EOF'
+ok int_hex_eight_thousand '0x8000_0000_0000_0000\n' <<'EOF'
 INT 1 9223372036854775808
 EOF 2
 EOF
-ok int-hex-leading-zeros '0x0000000000000000000000FF\n' <<'EOF'
+ok int_hex_leading_zeros '0x0000000000000000000000FF\n' <<'EOF'
 INT 1 255
 EOF 2
 EOF
-ok int-hex-deadbeef '0xdead_beef\n' <<'EOF'
+ok int_hex_deadbeef '0xdead_beef\n' <<'EOF'
 INT 1 3735928559
 EOF 2
 EOF
-bad int-hex-overflow-underscore '0x1_0000_0000_0000_0000\n' "$M_OVF" 1
-bad int-hex-overflow-17-digits '0x10000000000000000\n' "$M_OVF" 1
-bad int-hex-overflow-ff '0xFFFFFFFFFFFFFFFFF\n' "$M_OVF" 1
-ok int-bin '0b0 0b1 0b101 0b1111_1111\n' <<'EOF'
+bad int_hex_overflow_underscore '0x1_0000_0000_0000_0000\n' "$M_OVF" 1
+bad int_hex_overflow_seventeen_digits '0x10000000000000000\n' "$M_OVF" 1
+bad int_hex_overflow_ff '0xFFFFFFFFFFFFFFFFF\n' "$M_OVF" 1
+ok int_bin '0b0 0b1 0b101 0b1111_1111\n' <<'EOF'
 INT 1 0
 INT 1 1
 INT 1 5
@@ -316,22 +316,22 @@ INT 1 255
 EOF 2
 EOF
 B64=$(printf '%64s' '' | tr ' ' 1)
-ok int-bin-64-ones "0b$B64\\n" <<'EOF'
+ok int_bin_sixty_four_ones "0b$B64\\n" <<'EOF'
 INT 1 18446744073709551615
 EOF 2
 EOF
-ok int-bin-2pow63 "0b1$(printf '%63s' '' | tr ' ' 0)\\n" <<'EOF'
+ok int_bin_two_pow_sixty_three "0b1$(printf '%63s' '' | tr ' ' 0)\\n" <<'EOF'
 INT 1 9223372036854775808
 EOF 2
 EOF
-bad int-bin-2pow64-rejected "0b1$(printf '%64s' '' | tr ' ' 0)\\n" "$M_OVF" 1
-ok int-underscores-dec '1_000_000 1_2_3 0_1\n' <<'EOF'
+bad int_bin_two_pow_sixty_four_rejected "0b1$(printf '%64s' '' | tr ' ' 0)\\n" "$M_OVF" 1
+ok int_underscores_dec '1_000_000 1_2_3 0_1\n' <<'EOF'
 INT 1 1000000
 INT 1 123
 INT 1 1
 EOF 2
 EOF
-ok int-adjacent-ops '5-3 3.14 -5\n' <<'EOF'
+ok int_adjacent_ops '5-3 3.14 -5\n' <<'EOF'
 INT 1 5
 OP_MINUS 1
 INT 1 3
@@ -342,140 +342,140 @@ OP_MINUS 1
 INT 1 5
 EOF 2
 EOF
-bad int-hex-empty '0x\n' "$M_NUM" 1
-bad int-bin-empty '0b\n' "$M_NUM" 1
-bad int-hex-empty-eof '0x' "$M_NUM" 1
-bad int-hex-leading-underscore '0x_1\n' "$M_NUM" 1
-bad int-bin-leading-underscore '0b_1\n' "$M_NUM" 1
-bad int-trailing-underscore '1_\n' "$M_NUM" 1
-bad int-trailing-underscore-hex '0x1_\n' "$M_NUM" 1
-bad int-double-underscore '1__0\n' "$M_NUM" 1
-bad int-underscore-then-letter '1_a\n' "$M_NUM" 1
-bad int-bin-digit-2 '0b2\n' "$M_NUM" 1
-bad int-bin-digit-12 '0b12\n' "$M_NUM" 1
-bad int-letters-after-digits '12ab\n' "$M_NUM" 1
-bad int-hex-bad-digit '0xZ\n' "$M_NUM" 1
-bad int-hex-then-g '0xfg\n' "$M_NUM" 1
-bad int-exponent '1e5\n' "$M_NUM" 1
-bad int-uppercase-x '0X1\n' "$M_NUM" 1
-bad int-uppercase-b '0B1\n' "$M_NUM" 1
-bad int-malformed-line2 'a\n0b3\n' "$M_NUM" 2
-bad int-digit-then-ident-underscore '7_x\n' "$M_NUM" 1
+bad int_hex_empty '0x\n' "$M_NUM" 1
+bad int_bin_empty '0b\n' "$M_NUM" 1
+bad int_hex_empty_eof '0x' "$M_NUM" 1
+bad int_hex_leading_underscore '0x_1\n' "$M_NUM" 1
+bad int_bin_leading_underscore '0b_1\n' "$M_NUM" 1
+bad int_trailing_underscore '1_\n' "$M_NUM" 1
+bad int_trailing_underscore_hex '0x1_\n' "$M_NUM" 1
+bad int_double_underscore '1__0\n' "$M_NUM" 1
+bad int_underscore_then_letter '1_a\n' "$M_NUM" 1
+bad int_bin_digit_two '0b2\n' "$M_NUM" 1
+bad int_bin_digit_twelve '0b12\n' "$M_NUM" 1
+bad int_letters_after_digits '12ab\n' "$M_NUM" 1
+bad int_hex_bad_digit '0xZ\n' "$M_NUM" 1
+bad int_hex_then_g '0xfg\n' "$M_NUM" 1
+bad int_exponent '1e5\n' "$M_NUM" 1
+bad int_uppercase_x '0X1\n' "$M_NUM" 1
+bad int_uppercase_b '0B1\n' "$M_NUM" 1
+bad int_malformed_line_two 'a\n0b3\n' "$M_NUM" 2
+bad int_digit_then_ident_underscore '7_x\n' "$M_NUM" 1
 
 # ---- string literals ----------------------------------------------------------------------------------
-ok str-empty '""\n' <<'EOF'
+ok str_empty '""\n' <<'EOF'
 STR 1 0 ""
 EOF 2
 EOF
-ok str-simple '"hello"\n' <<'EOF'
+ok str_simple '"hello"\n' <<'EOF'
 STR 1 5 "hello"
 EOF 2
 EOF
-ok str-escape-n '"a\\nb"\n' <<'EOF'
+ok str_escape_n '"a\\nb"\n' <<'EOF'
 STR 1 3 "a\nb"
 EOF 2
 EOF
-ok str-escape-t '"\\t"\n' <<'EOF'
+ok str_escape_t '"\\t"\n' <<'EOF'
 STR 1 1 "\t"
 EOF 2
 EOF
-ok str-escape-r '"\\r"\n' <<'EOF'
+ok str_escape_r '"\\r"\n' <<'EOF'
 STR 1 1 "\r"
 EOF 2
 EOF
-ok str-escape-backslash '"\\\\"\n' <<'EOF'
+ok str_escape_backslash '"\\\\"\n' <<'EOF'
 STR 1 1 "\\"
 EOF 2
 EOF
-ok str-escape-quote '"\\""\n' <<'EOF'
+ok str_escape_quote '"\\""\n' <<'EOF'
 STR 1 1 "\""
 EOF 2
 EOF
-ok str-escape-nul '"\\0"\n' <<'EOF'
+ok str_escape_nul '"\\0"\n' <<'EOF'
 STR 1 1 "\0"
 EOF 2
 EOF
-ok str-escape-hex '"\\x41\\x7a\\xFF\\x00\\x0a"\n' <<'EOF'
+ok str_escape_hex '"\\x41\\x7a\\xFF\\x00\\x0a"\n' <<'EOF'
 STR 1 5 "Az\xFF\0\n"
 EOF 2
 EOF
-ok str-escape-hex-mixed-case '"\\xaB\\xCd"\n' <<'EOF'
+ok str_escape_hex_mixed_case '"\\xaB\\xCd"\n' <<'EOF'
 STR 1 2 "\xAB\xCD"
 EOF 2
 EOF
-ok str-all-escapes '"\\n\\t\\r\\\\\\"\\0\\x41"\n' <<'EOF'
+ok str_all_escapes '"\\n\\t\\r\\\\\\"\\0\\x41"\n' <<'EOF'
 STR 1 7 "\n\t\r\\\"\0A"
 EOF 2
 EOF
-ok str-nul-then-digit '"\\0" "\\x00" "\\0\\x30"\n' <<'EOF'
+ok str_nul_then_digit '"\\0" "\\x00" "\\0\\x30"\n' <<'EOF'
 STR 1 1 "\0"
 STR 1 1 "\0"
 STR 1 2 "\00"
 EOF 2
 EOF
-ok str-utf8-inside '"\303\251"\n' <<'EOF'
+ok str_utf_eight_inside '"\303\251"\n' <<'EOF'
 STR 1 2 "\xC3\xA9"
 EOF 2
 EOF
-ok str-raw-tab 'x "a\tb"\n' <<'EOF'
+ok str_raw_tab 'x "a\tb"\n' <<'EOF'
 IDENT 1 @H:x x
 STR 1 3 "a\tb"
 EOF 2
 EOF
-ok str-control-bytes '"\001\177"\n' <<'EOF'
+ok str_control_bytes '"\001\177"\n' <<'EOF'
 STR 1 2 "\x01\x7F"
 EOF 2
 EOF
-ok str-comment-markers-inside '"#/?x?/ // <-"\n' <<'EOF'
+ok str_comment_markers_inside '"#/?x?/ // <-"\n' <<'EOF'
 STR 1 12 "#/?x?/ // <-"
 EOF 2
 EOF
-ok str-adjacent '"a""b"\n' <<'EOF'
+ok str_adjacent '"a""b"\n' <<'EOF'
 STR 1 1 "a"
 STR 1 1 "b"
 EOF 2
 EOF
-ok str-then-ident '"a"b\n' <<'EOF'
+ok str_then_ident '"a"b\n' <<'EOF'
 STR 1 1 "a"
 IDENT 1 @H:b b
 EOF 2
 EOF
-ok str-lines '"a"\n\n"bc"\n' <<'EOF'
+ok str_lines '"a"\n\n"bc"\n' <<'EOF'
 STR 1 1 "a"
 STR 3 2 "bc"
 EOF 4
 EOF
 X1000=$(printf '%1000s' '' | tr ' ' x)
-ok str-long-1000 "\"$X1000\"\\n" <<EOF
+ok str_long_one_thousand "\"$X1000\"\\n" <<EOF
 STR 1 1000 "$X1000"
 EOF 2
 EOF
-ok str-space-and-symbols '"  +-*/%%&|^~!<>=(){}[],;:."\n' <<'EOF'
+ok str_space_and_symbols '"  +-*/%%&|^~!<>=(){}[],;:."\n' <<'EOF'
 STR 1 25 "  +-*/%&|^~!<>=(){}[],;:."
 EOF 2
 EOF
-bad str-unterminated-eof '"abc' "$M_STRU" 1
-bad str-unterminated-line3 'x\ny\n"abc' "$M_STRU" 3
-bad str-newline-inside '"abc\nx"\n' "$M_STNL" 1
-bad str-newline-inside-line2 '\n"abc\n' "$M_STNL" 2
-bad str-cr-inside '"ab\015cd"\n' "$M_STNL" 1
-bad str-escape-q '"\\q"\n' "$M_ESC" 1
-bad str-escape-digit '"\\1"\n' "$M_ESC" 1
-bad str-escape-upper-n '"\\N"\n' "$M_ESC" 1
-bad str-escape-upper-x '"\\X41"\n' "$M_ESC" 1
-bad str-escape-hex-short '"\\x4"\n' "$M_ESC" 1
-bad str-escape-hex-bad '"\\xG0"\n' "$M_ESC" 1
-bad str-escape-hex-bad2 '"\\x0G"\n' "$M_ESC" 1
-bad str-escape-hex-eof '"\\x' "$M_ESC" 1
-bad str-escape-hex-one-digit-eof '"\\x4' "$M_ESC" 1
-bad str-backslash-eof '"\\' "$M_STRU" 1
-bad str-backslash-newline '"a\\\nb"\n' "$M_ESC" 1
-bad str-escape-line4 'a\nb\nc\n"\\z"\n' "$M_ESC" 4
-bad str-raw-nul '"a\000b"\n' "$M_NUL" 1
-bad str-escape-space '"\\ "\n' "$M_ESC" 1
+bad str_unterminated_eof '"abc' "$M_STRU" 1
+bad str_unterminated_line_three 'x\ny\n"abc' "$M_STRU" 3
+bad str_newline_inside '"abc\nx"\n' "$M_STNL" 1
+bad str_newline_inside_line_two '\n"abc\n' "$M_STNL" 2
+bad str_cr_inside '"ab\015cd"\n' "$M_STNL" 1
+bad str_escape_q '"\\q"\n' "$M_ESC" 1
+bad str_escape_digit '"\\1"\n' "$M_ESC" 1
+bad str_escape_upper_n '"\\N"\n' "$M_ESC" 1
+bad str_escape_upper_x '"\\X41"\n' "$M_ESC" 1
+bad str_escape_hex_short '"\\x4"\n' "$M_ESC" 1
+bad str_escape_hex_bad '"\\xG0"\n' "$M_ESC" 1
+bad str_escape_hex_bad_two '"\\x0G"\n' "$M_ESC" 1
+bad str_escape_hex_eof '"\\x' "$M_ESC" 1
+bad str_escape_hex_one_digit_eof '"\\x4' "$M_ESC" 1
+bad str_backslash_eof '"\\' "$M_STRU" 1
+bad str_backslash_newline '"a\\\nb"\n' "$M_ESC" 1
+bad str_escape_line_four 'a\nb\nc\n"\\z"\n' "$M_ESC" 4
+bad str_raw_nul '"a\000b"\n' "$M_NUL" 1
+bad str_escape_space '"\\ "\n' "$M_ESC" 1
 
 # ---- identifiers, $words, dunders ---------------------------------------------------------------------
-ok id-simple 'foo bar_1 _x X9 a1b2c3\n' <<'EOF'
+ok id_simple 'foo bar_1 _x X9 a1b2c3\n' <<'EOF'
 IDENT 1 @H:foo foo
 IDENT 1 @H:bar_1 bar_1
 IDENT 1 @H:_x _x
@@ -483,7 +483,7 @@ IDENT 1 @H:X9 X9
 IDENT 1 @H:a1b2c3 a1b2c3
 EOF 2
 EOF
-ok id-underscore-forms '_ __ ___ ____ _____ ___x__ __x x__ _x_ __x_\n' <<'EOF'
+ok id_underscore_forms '_ __ ___ ____ _____ ___x__ __x x__ _x_ __x_\n' <<'EOF'
 IDENT 1 @H:_ _
 IDENT 1 @H:__ __
 IDENT 1 @H:___ ___
@@ -496,7 +496,7 @@ IDENT 1 @H:_x_ _x_
 IDENT 1 @H:__x_ __x_
 EOF 2
 EOF
-ok id-keyword-like 'fn struct int64 uint8 bool ptr void True False TRUE trueish true1 ret\n' <<'EOF'
+ok id_keyword_like 'fn struct int64 uint8 bool ptr void True False TRUE trueish true1 ret\n' <<'EOF'
 IDENT 1 @H:fn fn
 IDENT 1 @H:struct struct
 IDENT 1 @H:int64 int64
@@ -514,49 +514,49 @@ EOF 2
 EOF
 N60=$(printf '%60s' '' | tr ' ' a)
 N61=$(printf '%61s' '' | tr ' ' a)
-ok id-len-60-ok "$N60\\n" <<EOF
+ok id_len_sixty_ok "$N60\\n" <<EOF
 IDENT 1 @H:$N60 $N60
 EOF 2
 EOF
-bad id-len-61-rejected "$N61\\n" "$M_IDL" 1
-bad id-len-61-line2 "x\\n$N61\\n" "$M_IDL" 2
-ok id-len-60-underscores "$(printf '%60s' '' | tr ' ' _)\\n" <<EOF
+bad id_len_sixty_one_rejected "$N61\\n" "$M_IDL" 1
+bad id_len_sixty_one_line_two "x\\n$N61\\n" "$M_IDL" 2
+ok id_len_sixty_underscores "$(printf '%60s' '' | tr ' ' _)\\n" <<EOF
 IDENT 1 @H:$(printf '%60s' '' | tr ' ' _) $(printf '%60s' '' | tr ' ' _)
 EOF 2
 EOF
-bad id-dollar-len-61-rejected "\$$N61\\n" "$M_IDL" 1
-bad id-dollar-len-60-unknown "\$$N60\\n" "$M_KW" 1
-bad id-dunder-x '__x__\n' "$M_DUN" 1
-bad id-dunder-init '__init__\n' "$M_DUN" 1
-bad id-dunder-main-line3 'a\nb\n  __main__\n' "$M_DUN" 3
-bad id-dunder-digits '__a1__\n' "$M_DUN" 1
-bad id-dunder-upper '__X__\n' "$M_DUN" 1
-bad id-dunder-minimal-with-underscore-inside '__a_b__\n' "$M_DUN" 1
-bad id-dunder-after-statement '$ret __x__;\n' "$M_DUN" 1
-ok id-not-dunder-trailing 'abc__ __abc __x__y\n' <<'EOF'
+bad id_dollar_len_sixty_one_rejected "\$$N61\\n" "$M_IDL" 1
+bad id_dollar_len_sixty_unknown "\$$N60\\n" "$M_KW" 1
+bad id_dunder_x '__x__\n' "$M_DUN" 1
+bad id_dunder_init '__init__\n' "$M_DUN" 1
+bad id_dunder_main_line_three 'a\nb\n  __main__\n' "$M_DUN" 3
+bad id_dunder_digits '__a1__\n' "$M_DUN" 1
+bad id_dunder_upper '__X__\n' "$M_DUN" 1
+bad id_dunder_minimal_with_underscore_inside '__a_b__\n' "$M_DUN" 1
+bad id_dunder_after_statement '$ret __x__;\n' "$M_DUN" 1
+ok id_not_dunder_trailing 'abc__ __abc __x__y\n' <<'EOF'
 IDENT 1 @H:abc__ abc__
 IDENT 1 @H:__abc __abc
 IDENT 1 @H:__x__y __x__y
 EOF 2
 EOF
-bad id-nonascii-alone '\303\251\n' "$M_HI" 1
-bad id-nonascii-after-ident 'a\303\251\n' "$M_HI" 1
-bad kw-dollar-alone '$\n' "$M_KW" 1
-bad kw-dollar-eof '$' "$M_KW" 1
-bad kw-dollar-space '$ fn\n' "$M_KW" 1
-bad kw-unknown-word '$foo\n' "$M_KW" 1
-bad kw-digit-after-dollar '$1\n' "$M_KW" 1
-bad kw-prefix-of-keyword '$fn_\n' "$M_KW" 1
-bad kw-uppercase '$FN\n' "$M_KW" 1
-bad kw-double-dollar '$$\n' "$M_KW" 1
-bad kw-dollar-after-keyword '$fn$\n' "$M_KW" 1
-bad kw-underscore-word '$_x\n' "$M_KW" 1
-bad kw-sys-unknown '$sys_exit2\n' "$M_KW" 1
-bad kw-sys-prefix '$sys\n' "$M_KW" 1
-bad kw-true-with-dollar '$true\n' "$M_KW" 1
-bad kw-unknown-line3 'a\nb\n$nope\n' "$M_KW" 3
-bad kw-dollar-then-paren '$(x)\n' "$M_KW" 1
-ok kw-adjacent-punct '$fn.x $ret;$struct:P{$buf[uint8:16]b;\n' <<'EOF'
+bad id_nonascii_alone '\303\251\n' "$M_HI" 1
+bad id_nonascii_after_ident 'a\303\251\n' "$M_HI" 1
+bad kw_dollar_alone '$\n' "$M_KW" 1
+bad kw_dollar_eof '$' "$M_KW" 1
+bad kw_dollar_space '$ fn\n' "$M_KW" 1
+bad kw_unknown_word '$foo\n' "$M_KW" 1
+bad kw_digit_after_dollar '$1\n' "$M_KW" 1
+bad kw_prefix_of_keyword '$fn_\n' "$M_KW" 1
+bad kw_uppercase '$FN\n' "$M_KW" 1
+bad kw_double_dollar '$$\n' "$M_KW" 1
+bad kw_dollar_after_keyword '$fn$\n' "$M_KW" 1
+bad kw_underscore_word '$_x\n' "$M_KW" 1
+bad kw_sys_unknown '$sys_exit2\n' "$M_KW" 1
+bad kw_sys_prefix '$sys\n' "$M_KW" 1
+bad kw_true_with_dollar '$true\n' "$M_KW" 1
+bad kw_unknown_line_three 'a\nb\n$nope\n' "$M_KW" 3
+bad kw_dollar_then_paren '$(x)\n' "$M_KW" 1
+ok kw_adjacent_punct '$fn.x $ret;$struct:P{$buf[uint8:16]b;\n' <<'EOF'
 KW_FN 1
 OP_DOT 1
 IDENT 1 @H:x x
@@ -578,219 +578,219 @@ EOF 2
 EOF
 
 # ---- comments, whitespace, empty files ----------------------------------------------------------------
-ok empty-file '' <<'EOF'
+ok empty_file '' <<'EOF'
 EOF 1
 EOF
-ok only-newline '\n' <<'EOF'
+ok only_newline '\n' <<'EOF'
 EOF 2
 EOF
-ok only-blank-lines-spaces-tabs ' \t\n\t \n\n' <<'EOF'
+ok only_blank_lines_spaces_tabs ' \t\n\t \n\n' <<'EOF'
 EOF 4
 EOF
-ok only-hash-comment '# hello\n' <<'EOF'
+ok only_hash_comment '# hello\n' <<'EOF'
 EOF 2
 EOF
-ok only-hash-comments-many '# a\n# b\n\n# c\n' <<'EOF'
+ok only_hash_comments_many '# a\n# b\n\n# c\n' <<'EOF'
 EOF 5
 EOF
-ok only-block-comment '/? hello ?/\n' <<'EOF'
+ok only_block_comment '/? hello ?/\n' <<'EOF'
 EOF 2
 EOF
-ok only-comments-mixed '# one\n/? two\nthree ?/ # four\n/? five ?/\n' <<'EOF'
+ok only_comments_mixed '# one\n/? two\nthree ?/ # four\n/? five ?/\n' <<'EOF'
 EOF 5
 EOF
-ok hash-comment-eof-no-newline '# hello' <<'EOF'
+ok hash_comment_eof_no_newline '# hello' <<'EOF'
 EOF 1
 EOF
-ok hash-comment-after-token-eof 'a # b' <<'EOF'
+ok hash_comment_after_token_eof 'a # b' <<'EOF'
 IDENT 1 @H:a a
 EOF 1
 EOF
-ok hash-comment-empty '#\nx\n' <<'EOF'
+ok hash_comment_empty '#\nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok hash-comment-then-token '# c\nx\n' <<'EOF'
+ok hash_comment_then_token '# c\nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok hash-comment-mid-line 'a # b c\nd\n' <<'EOF'
+ok hash_comment_mid_line 'a # b c\nd\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:d d
 EOF 3
 EOF
-ok hash-comment-hides-everything '# $fn "unterminated /? ?/ @ \\ 0x\nx\n' <<'EOF'
+ok hash_comment_hides_everything '# $fn "unterminated /? ?/ @ \\ 0x\nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok hash-hides-block-open '# /? \nx\n' <<'EOF'
+ok hash_hides_block_open '# /? \nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok block-simple '/? c ?/ x\n' <<'EOF'
+ok block_simple '/? c ?/ x\n' <<'EOF'
 IDENT 1 @H:x x
 EOF 2
 EOF
-ok block-multiline '/? l1\nl2\nl3 ?/ x\n' <<'EOF'
+ok block_multiline '/? l1\nl2\nl3 ?/ x\n' <<'EOF'
 IDENT 3 @H:x x
 EOF 4
 EOF
-ok block-adjacent-tokens 'a/?x?/b\n' <<'EOF'
+ok block_adjacent_tokens 'a/?x?/b\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 1 @H:b b
 EOF 2
 EOF
-ok block-empty '/??/ x\n' <<'EOF'
+ok block_empty '/??/ x\n' <<'EOF'
 IDENT 1 @H:x x
 EOF 2
 EOF
-ok block-no-nesting '/? /? ?/ x\n' <<'EOF'
+ok block_no_nesting '/? /? ?/ x\n' <<'EOF'
 IDENT 1 @H:x x
 EOF 2
 EOF
-ok block-hides-hash-and-quote '/? # " ?/ x\n' <<'EOF'
+ok block_hides_hash_and_quote '/? # " ?/ x\n' <<'EOF'
 IDENT 1 @H:x x
 EOF 2
 EOF
-ok block-hides-newline-hash '/? a\n# b ?/ x\n' <<'EOF'
+ok block_hides_newline_hash '/? a\n# b ?/ x\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok block-line-numbers 'a /? \n\n ?/ b\nc\n' <<'EOF'
+ok block_line_numbers 'a /? \n\n ?/ b\nc\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 3 @H:b b
 IDENT 4 @H:c c
 EOF 5
 EOF
-ok block-then-eof-no-newline '/? x ?/' <<'EOF'
+ok block_then_eof_no_newline '/? x ?/' <<'EOF'
 EOF 1
 EOF
-ok block-with-slashes '/? // / ? /? ?/ y\n' <<'EOF'
+ok block_with_slashes '/? // / ? /? ?/ y\n' <<'EOF'
 IDENT 1 @H:y y
 EOF 2
 EOF
-ok block-high-bytes '/? \303\251 \377 ?/ x\n' <<'EOF'
+ok block_high_bytes '/? \303\251 \377 ?/ x\n' <<'EOF'
 IDENT 1 @H:x x
 EOF 2
 EOF
-ok hash-high-bytes '# \303\251 \377\nx\n' <<'EOF'
+ok hash_high_bytes '# \303\251 \377\nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-ok hash-then-block-close-stray '# /? \nx\n' <<'EOF'
+ok hash_then_block_close_stray '# /? \nx\n' <<'EOF'
 IDENT 2 @H:x x
 EOF 3
 EOF
-bad block-nested-leaves-close '/? /? ?/ x ?/\n' "$M_CHR" 1
-bad block-unterminated '/? abc\n' "$M_BCOM" 1
-bad block-unterminated-line3 '\n\n/? a\nb\n' "$M_BCOM" 3
-bad block-open-eof '/?' "$M_BCOM" 1
-bad block-opener-closer-overlap '/?/\n' "$M_BCOM" 1
-bad block-trailing-qmark '/? a ?' "$M_BCOM" 1
-bad block-trailing-qmark-newline '/? a ?\n' "$M_BCOM" 1
-bad block-after-code-unterminated 'x y\nz /? q\n' "$M_BCOM" 2
-bad comment-nul-in-hash '# a\000b\nx\n' "$M_NUL" 1
-bad comment-nul-in-block '/? a\nb\000 ?/\n' "$M_NUL" 2
-ok ws-tabs '\ta\t\tb\t\n' <<'EOF'
+bad block_nested_leaves_close '/? /? ?/ x ?/\n' "$M_CHR" 1
+bad block_unterminated '/? abc\n' "$M_BCOM" 1
+bad block_unterminated_line_three '\n\n/? a\nb\n' "$M_BCOM" 3
+bad block_open_eof '/?' "$M_BCOM" 1
+bad block_opener_closer_overlap '/?/\n' "$M_BCOM" 1
+bad block_trailing_qmark '/? a ?' "$M_BCOM" 1
+bad block_trailing_qmark_newline '/? a ?\n' "$M_BCOM" 1
+bad block_after_code_unterminated 'x y\nz /? q\n' "$M_BCOM" 2
+bad comment_nul_in_hash '# a\000b\nx\n' "$M_NUL" 1
+bad comment_nul_in_block '/? a\nb\000 ?/\n' "$M_NUL" 2
+ok ws_tabs '\ta\t\tb\t\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 1 @H:b b
 EOF 2
 EOF
-ok ws-cr-alone-is-space 'a\rb\n' <<'EOF'
+ok ws_cr_alone_is_space 'a\rb\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 1 @H:b b
 EOF 2
 EOF
-ok ws-many-spaces '   a      b   \n' <<'EOF'
+ok ws_many_spaces '   a      b   \n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 1 @H:b b
 EOF 2
 EOF
 
 # ---- CRLF == LF (pairs have identical goldens) ---------------------------------------------------------
-ok crlf-lf-simple-lf 'a\nb\n' <<'EOF'
+ok crlf_lf_simple_lf 'a\nb\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:b b
 EOF 3
 EOF
-ok crlf-lf-simple-crlf 'a\r\nb\r\n' <<'EOF'
+ok crlf_lf_simple_crlf 'a\r\nb\r\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:b b
 EOF 3
 EOF
-ok crlf-lf-comments-lf '# c\n/? x\ny ?/ z\n' <<'EOF'
+ok crlf_lf_comments_lf '# c\n/? x\ny ?/ z\n' <<'EOF'
 IDENT 3 @H:z z
 EOF 4
 EOF
-ok crlf-lf-comments-crlf '# c\r\n/? x\r\ny ?/ z\r\n' <<'EOF'
+ok crlf_lf_comments_crlf '# c\r\n/? x\r\ny ?/ z\r\n' <<'EOF'
 IDENT 3 @H:z z
 EOF 4
 EOF
-ok crlf-lf-blank-lf '\n\nx\n' <<'EOF'
+ok crlf_lf_blank_lf '\n\nx\n' <<'EOF'
 IDENT 3 @H:x x
 EOF 4
 EOF
-ok crlf-lf-blank-crlf '\r\n\r\nx\r\n' <<'EOF'
+ok crlf_lf_blank_crlf '\r\n\r\nx\r\n' <<'EOF'
 IDENT 3 @H:x x
 EOF 4
 EOF
-ok crlf-no-final-newline 'a\r\nb' <<'EOF'
+ok crlf_no_final_newline 'a\r\nb' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:b b
 EOF 2
 EOF
-ok crlf-string-after '"a"\r\n"b"\r\n' <<'EOF'
+ok crlf_string_after '"a"\r\n"b"\r\n' <<'EOF'
 STR 1 1 "a"
 STR 2 1 "b"
 EOF 3
 EOF
-ok crlf-hash-comment-eof '# c\r' <<'EOF'
+ok crlf_hash_comment_eof '# c\r' <<'EOF'
 EOF 1
 EOF
-bad crlf-error-line '\r\na\r\n@\r\n' "$M_CHR" 3
-bad lf-error-line '\na\n@\n' "$M_CHR" 3
+bad crlf_error_line '\r\na\r\n@\r\n' "$M_CHR" 3
+bad lf_error_line '\na\n@\n' "$M_CHR" 3
 
 # ---- control / non-ASCII / NUL bytes ---------------------------------------------------------------------
-bad byte-formfeed 'a\014b\n' "$M_CHR" 1
-bad byte-vtab 'a\013b\n' "$M_CHR" 1
-bad byte-ctrl-01 '\001\n' "$M_CHR" 1
-bad byte-ctrl-1f '\037\n' "$M_CHR" 1
-bad byte-del '\177\n' "$M_CHR" 1
-bad byte-nul-in-code 'a\000b\n' "$M_NUL" 1
-bad byte-nul-first '\000' "$M_NUL" 1
-bad byte-nul-eof-line3 'a\nb\nc \000' "$M_NUL" 3
-bad byte-high-80 '\200\n' "$M_HI" 1
-bad byte-high-ff 'x \377\n' "$M_HI" 1
-bad byte-high-after-string '"a" \303\251\n' "$M_HI" 1
-bad byte-utf8-bom '\357\273\277x\n' "$M_HI" 1
-bad byte-utf8-after-comment '# c\n\342\202\254\n' "$M_HI" 2
-ok byte-high-only-in-string-and-comment '"\342\202\254" # \303\251\n/? \377 ?/ x\n' <<'EOF'
+bad byte_formfeed 'a\014b\n' "$M_CHR" 1
+bad byte_vtab 'a\013b\n' "$M_CHR" 1
+bad byte_ctrl_zero_one '\001\n' "$M_CHR" 1
+bad byte_ctrl_one_f '\037\n' "$M_CHR" 1
+bad byte_del '\177\n' "$M_CHR" 1
+bad byte_nul_in_code 'a\000b\n' "$M_NUL" 1
+bad byte_nul_first '\000' "$M_NUL" 1
+bad byte_nul_eof_line_three 'a\nb\nc \000' "$M_NUL" 3
+bad byte_high_eighty '\200\n' "$M_HI" 1
+bad byte_high_ff 'x \377\n' "$M_HI" 1
+bad byte_high_after_string '"a" \303\251\n' "$M_HI" 1
+bad byte_utf_eight_bom '\357\273\277x\n' "$M_HI" 1
+bad byte_utf_eight_after_comment '# c\n\342\202\254\n' "$M_HI" 2
+ok byte_high_only_in_string_and_comment '"\342\202\254" # \303\251\n/? \377 ?/ x\n' <<'EOF'
 STR 1 3 "\xE2\x82\xAC"
 IDENT 2 @H:x x
 EOF 3
 EOF
-bad err-line-after-comments '# a\n/? b\nc ?/\n\n@\n' "$M_CHR" 5
-bad err-line-after-tabs '\t\t@\n' "$M_CHR" 1
-bad err-line-after-strings '"a"\n"b"\n\n@' "$M_CHR" 4
-bad err-line-after-cr-only 'a\rb\r@' "$M_CHR" 1
+bad err_line_after_comments '# a\n/? b\nc ?/\n\n@\n' "$M_CHR" 5
+bad err_line_after_tabs '\t\t@\n' "$M_CHR" 1
+bad err_line_after_strings '"a"\n"b"\n\n@' "$M_CHR" 4
+bad err_line_after_cr_only 'a\rb\r@' "$M_CHR" 1
 
 # ---- line numbers --------------------------------------------------------------------------------------
-ok lines-blank-lines '\n\n\nx\n\n' <<'EOF'
+ok lines_blank_lines '\n\n\nx\n\n' <<'EOF'
 IDENT 4 @H:x x
 EOF 6
 EOF
-ok lines-eof-no-newline 'x\ny' <<'EOF'
+ok lines_eof_no_newline 'x\ny' <<'EOF'
 IDENT 1 @H:x x
 IDENT 2 @H:y y
 EOF 2
 EOF
-ok lines-each-token 'a\nb\nc\n' <<'EOF'
+ok lines_each_token 'a\nb\nc\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:b b
 IDENT 3 @H:c c
 EOF 4
 EOF
-ok lines-comment-and-block-between 'a\n# c\n/? q\nr ?/\nb\n' <<'EOF'
+ok lines_comment_and_block_between 'a\n# c\n/? q\nr ?/\nb\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 5 @H:b b
 EOF 6
@@ -798,7 +798,7 @@ EOF
 
 # ---- --eol-semicolons ------------------------------------------------------------------------------------
 EOLF=--eol-semicolons
-ok eol-basic '$var: int64 a <- 1\n$var: int64 b <- 2\n' $EOLF <<'EOF'
+ok eol_basic '$var: int64 a <- 1\n$var: int64 b <- 2\n' $EOLF <<'EOF'
 KW_VAR 1
 OP_COLON 1
 IDENT 1 @H:int64 int64
@@ -815,7 +815,7 @@ INT 2 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-continuation-plus 'x <- 1 +\n2\n' $EOLF <<'EOF'
+ok eol_continuation_plus 'x <- 1 +\n2\n' $EOLF <<'EOF'
 IDENT 1 @H:x x
 OP_ASSIGN 1
 INT 1 1
@@ -824,7 +824,7 @@ INT 2 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-continuation-set 'a +\nb -\nc *\nd &&\ne ||\nf <-\ng ->\nh ,\ni .\nj\n' $EOLF <<'EOF'
+ok eol_continuation_set 'a +\nb -\nc *\nd &&\ne ||\nf <-\ng ->\nh ,\ni .\nj\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_PLUS 1
 IDENT 2 @H:b b
@@ -847,7 +847,7 @@ IDENT 10 @H:j j
 OP_SEMI 10
 EOF 11
 EOF
-ok eol-noncontinuation-eq-floordiv 'a ==\nb //\nc\n' $EOLF <<'EOF'
+ok eol_noncontinuation_eq_floordiv 'a ==\nb //\nc\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_EQ 1
 OP_SEMI 1
@@ -858,7 +858,7 @@ IDENT 3 @H:c c
 OP_SEMI 3
 EOF 4
 EOF
-ok eol-parens-span 'f(a,\nb)\n' $EOLF <<'EOF'
+ok eol_parens_span 'f(a,\nb)\n' $EOLF <<'EOF'
 IDENT 1 @H:f f
 OP_LPAREN 1
 IDENT 1 @H:a a
@@ -868,7 +868,7 @@ OP_RPAREN 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-brackets-span 'a[\n1]\n' $EOLF <<'EOF'
+ok eol_brackets_span 'a[\n1]\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_LBRACK 1
 INT 2 1
@@ -876,7 +876,7 @@ OP_RBRACK 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-braces-body '$fn f() {\n$ret 1\n}\n' $EOLF <<'EOF'
+ok eol_braces_body '$fn f() {\n$ret 1\n}\n' $EOLF <<'EOF'
 KW_FN 1
 IDENT 1 @H:f f
 OP_LPAREN 1
@@ -888,94 +888,94 @@ OP_SEMI 2
 OP_RBRACE 3
 EOF 4
 EOF
-ok eol-explicit-semis-not-doubled 'a;\nb;\n' $EOLF <<'EOF'
+ok eol_explicit_semis_not_doubled 'a;\nb;\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 2 @H:b b
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-blank-and-comments 'a # c\n\n# only\nb /? x ?/\n' $EOLF <<'EOF'
+ok eol_blank_and_comments 'a # c\n\n# only\nb /? x ?/\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 4 @H:b b
 OP_SEMI 4
 EOF 5
 EOF
-ok eol-block-comment-with-newline 'a /? x\ny ?/ b\n' $EOLF <<'EOF'
+ok eol_block_comment_with_newline 'a /? x\ny ?/ b\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 2 @H:b b
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-eof-without-newline 'a\nb' $EOLF <<'EOF'
+ok eol_eof_without_newline 'a\nb' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 2 @H:b b
 OP_SEMI 2
 EOF 2
 EOF
-ok eol-eof-after-operator 'a +' $EOLF <<'EOF'
+ok eol_eof_after_operator 'a +' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_PLUS 1
 EOF 1
 EOF
-ok eol-two-statements-one-line 'a; b\n' $EOLF <<'EOF'
+ok eol_two_statements_one_line 'a; b\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 1 @H:b b
 OP_SEMI 1
 EOF 2
 EOF
-ok eol-string-and-ret-bare '"s"\n$ret\n' $EOLF <<'EOF'
+ok eol_string_and_ret_bare '"s"\n$ret\n' $EOLF <<'EOF'
 STR 1 1 "s"
 OP_SEMI 1
 KW_RET 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-break-continue '$break\n$continue\n' $EOLF <<'EOF'
+ok eol_break_continue '$break\n$continue\n' $EOLF <<'EOF'
 KW_BREAK 1
 OP_SEMI 1
 KW_CONTINUE 2
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-unmatched-close-paren ')\n' $EOLF <<'EOF'
+ok eol_unmatched_close_paren ')\n' $EOLF <<'EOF'
 OP_RPAREN 1
 OP_SEMI 1
 EOF 2
 EOF
-ok eol-depth-across-comments 'f(\n# c\n/? x\ny ?/\n)\n' $EOLF <<'EOF'
+ok eol_depth_across_comments 'f(\n# c\n/? x\ny ?/\n)\n' $EOLF <<'EOF'
 IDENT 1 @H:f f
 OP_LPAREN 1
 OP_RPAREN 5
 OP_SEMI 5
 EOF 6
 EOF
-ok eol-crlf 'a\r\nb\r\n' $EOLF <<'EOF'
+ok eol_crlf 'a\r\nb\r\n' $EOLF <<'EOF'
 IDENT 1 @H:a a
 OP_SEMI 1
 IDENT 2 @H:b b
 OP_SEMI 2
 EOF 3
 EOF
-ok eol-empty-file '' $EOLF <<'EOF'
+ok eol_empty_file '' $EOLF <<'EOF'
 EOF 1
 EOF
-ok eol-only-comments '# a\n/? b ?/\n' $EOLF <<'EOF'
+ok eol_only_comments '# a\n/? b ?/\n' $EOLF <<'EOF'
 EOF 3
 EOF
-ok eol-off-by-default 'a\nb\n' <<'EOF'
+ok eol_off_by_default 'a\nb\n' <<'EOF'
 IDENT 1 @H:a a
 IDENT 2 @H:b b
 EOF 3
 EOF
-bad eol-error-still-reported 'a\n@\n' "$M_CHR" 2 $EOLF
+bad eol_error_still_reported 'a\n@\n' "$M_CHR" 2 $EOLF
 
 # ---- whole programs -------------------------------------------------------------------------------------
-ok prog-hello '$fn:"main"() -> int64 {\n    $sys_write(1, "hi\\n", 3);\n    $ret 0;\n}\n' <<'EOF'
+ok prog_hello '$fn:"main"() -> int64 {\n    $sys_write(1, "hi\\n", 3);\n    $ret 0;\n}\n' <<'EOF'
 KW_FN 1
 OP_COLON 1
 STR 1 4 "main"
@@ -999,7 +999,7 @@ OP_SEMI 3
 OP_RBRACE 4
 EOF 5
 EOF
-ok prog-struct-buf '$struct:Point { int64 x; int64 y; }\n$buf[uint8:64] scratch;\n$fn:"add"(int64 a, int64 b) -> int64 {\n    $ret a + b;\n}\n' <<'EOF'
+ok prog_struct_buf '$struct:Point { int64 x; int64 y; }\n$buf[uint8:64] scratch;\n$fn:"add"(int64 a, int64 b) -> int64 {\n    $ret a + b;\n}\n' <<'EOF'
 KW_STRUCT 1
 OP_COLON 1
 IDENT 1 @H:Point Point
@@ -1040,7 +1040,7 @@ OP_SEMI 4
 OP_RBRACE 5
 EOF 6
 EOF
-ok prog-control-flow '$while (i < n && !(i == 3)) {\n  $if (i %% 2 == 0) { i <- i + 1; $continue; } $else $if (i >= 7) { $break; }\n  i <- i <&s 1 | 0x10 ^ ~i;\n}\n' <<'EOF'
+ok prog_control_flow '$while (i < n && !(i == 3)) {\n  $if (i %% 2 == 0) { i <- i + 1; $continue; } $else $if (i >= 7) { $break; }\n  i <- i <&s 1 | 0x10 ^ ~i;\n}\n' <<'EOF'
 KW_WHILE 1
 OP_LPAREN 1
 IDENT 1 @H:i i
@@ -1098,7 +1098,7 @@ OP_SEMI 3
 OP_RBRACE 4
 EOF 5
 EOF
-ok prog-crlf-with-comments '# header\r\n$fn:"f"() { /? note ?/\r\n  $ret 0xFF_00; # tail\r\n}\r\n' <<'EOF'
+ok prog_crlf_with_comments '# header\r\n$fn:"f"() { /? note ?/\r\n  $ret 0xFF_00; # tail\r\n}\r\n' <<'EOF'
 KW_FN 2
 OP_COLON 2
 STR 2 1 "f"
@@ -1111,7 +1111,7 @@ OP_SEMI 3
 OP_RBRACE 4
 EOF 5
 EOF
-ok prog-all-keywords-line '$struct $fn $var $buf $if $else $while $break $continue $ret $sys_open $sys_read $sys_write $sys_close $sys_mmap $sys_exit true false\n' <<'EOF'
+ok prog_all_keywords_line '$struct $fn $var $buf $if $else $while $break $continue $ret $sys_open $sys_read $sys_write $sys_close $sys_mmap $sys_exit true false\n' <<'EOF'
 KW_STRUCT 1
 KW_FN 1
 KW_VAR 1
@@ -1132,7 +1132,7 @@ KW_TRUE 1
 KW_FALSE 1
 EOF 2
 EOF
-ok prog-all-operators-line '<&s >&s <= >= == != && || <- -> // + - * %% & | ^ ~ < > ! ( ) { } [ ] , ; : .\n' <<'EOF'
+ok prog_all_operators_line '<&s >&s <= >= == != && || <- -> // + - * %% & | ^ ~ < > ! ( ) { } [ ] , ; : .\n' <<'EOF'
 OP_SHL 1
 OP_SHR 1
 OP_LE 1
@@ -1167,7 +1167,7 @@ OP_COLON 1
 OP_DOT 1
 EOF 2
 EOF
-ok prog-fnv-style 'h <- (h ^ c) * 0x100_0000_01B3;\nh <- h <&s 13 | h >&s 51;\n' <<'EOF'
+ok prog_fnv_style 'h <- (h ^ c) * 0x100_0000_01B3;\nh <- h <&s 13 | h >&s 51;\n' <<'EOF'
 IDENT 1 @H:h h
 OP_ASSIGN 1
 OP_LPAREN 1

@@ -1,12 +1,12 @@
 #!/bin/sh
 # gen.sh : regenerates every end_to_end case (*.vtra, *.out, *.rc, optional *.in *.args *.dat *.err) in this directory.
 # Expected results are derived INDEPENDENTLY of the compiler: hand-computed, or computed here with awk/shell/coreutils
-# (exact 64-bit arithmetic comes from ../arith/u64.awk). Run:  sh gen.sh   (from anywhere). Idempotent and deterministic.
+# (exact 64-bit arithmetic comes from ../arith/u_sixty_four.awk). Run:  sh gen.sh   (from anywhere). Idempotent and deterministic.
 # POSIX sh + awk + coreutils only. Library fragments (lib/*.vt) are spliced into programs at "#@lib <name>" lines, so
 # every committed .vtra file is self-contained.
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
-U64=$HERE/../arith/u64.awk
+U64=$HERE/../arith/u_sixty_four.awk
 UAWK_P=${TMPDIR:-/tmp}/.uawk.$$
 trap 'rm -f "$UAWK_P"' EXIT
 # uawk <program text> : awk with the exact 64-bit library preloaded; stdin passes through
@@ -29,7 +29,14 @@ MAINH='$fn:"main"(int64 argc, ptr argv) -> int64 {'
 # ============================================================ exit codes
 for spec in "0 0" "1 1" "42 42" "255 255" "256 0" "257 1" "-1 255" "-256 0" "4294967338 42" "-214 42"; do
     set -- $spec
-    nm="exit_ret_$(echo "$1" | tr -- '-' 'm')"
+    case "$1" in
+        0) w=zero ;; 1) w=one ;; 42) w=forty_two ;; 255) w=two_hundred_fifty_five ;; 256) w=two_hundred_fifty_six ;;
+        257) w=two_hundred_fifty_seven ;; -1) w=m_one ;; -256) w=m_two_hundred_fifty_six ;;
+        4294967338) w=four_billion_two_hundred_ninety_four_million_nine_hundred_sixty_seven_thousand_three_hundred_thirty_eight ;;
+        -214) w=m_two_hundred_fourteen ;;
+        *) echo "gen.sh: no name word for exit value $1" >&2; exit 1 ;;
+    esac
+    nm="exit_ret_$w"
     prog "$nm" <<EOF
 \$fn:"main"(int64 argc, ptr argv) -> int64 {
     \$ret $1;
@@ -37,20 +44,20 @@ for spec in "0 0" "1 1" "42 42" "255 255" "256 0" "257 1" "-1 255" "-256 0" "429
 EOF
     : > "$nm.out"; echo "$2" > "$nm.rc"
 done
-prog exit_sys7 <<'EOF'
+prog exit_sys_seven <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $sys_exit(7);
     $ret 3;
 }
 EOF
-: > exit_sys7.out; echo 7 > exit_sys7.rc
-prog exit_sys300 <<'EOF'
+: > exit_sys_seven.out; echo 7 > exit_sys_seven.rc
+prog exit_sys_three_hundred <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $sys_exit(300);
     $ret 3;
 }
 EOF
-: > exit_sys300.out; echo 44 > exit_sys300.rc
+: > exit_sys_three_hundred.out; echo 44 > exit_sys_three_hundred.rc
 prog exit_noparams <<'EOF'
 $fn:"main"() -> int64 {
     $ret 5;
@@ -128,7 +135,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
 }
 EOF
 printf '1\n' > args_none.out; echo 1 > args_none.rc
-prog args_argv0 <<'EOF'
+prog args_argv_zero <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $var: ptr p <- load_i64(argv);
     $if (load_u8(p) == 0) { $ret 1; }
@@ -136,7 +143,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-: > args_argv0.out; echo 0 > args_argv0.rc
+: > args_argv_zero.out; echo 0 > args_argv_zero.rc
 prog args_count_ret <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret argc * 10 + load_u8(load_i64(argv + 8));
@@ -351,7 +358,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
 }
 EOF
 awk 'BEGIN{ v = "1"; for (k = 0; k < 19; k++) { print v; print "-" v; v = v "0" } }' > dec_powers.out; echo 0 > dec_powers.rc
-prog dec_pow2 <<'EOF'
+prog dec_pow_two <<'EOF'
 #@lib itoa
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $var: int64 v <- 1;
@@ -364,7 +371,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-uawk 'BEGIN{ v = u_from(1); for (k = 0; k < 64; k++) { print u_sdec(v); v = u_add(v, v) } }' > dec_pow2.out; echo 0 > dec_pow2.rc
+uawk 'BEGIN{ v = u_from(1); for (k = 0; k < 64; k++) { print u_sdec(v); v = u_add(v, v) } }' > dec_pow_two.out; echo 0 > dec_pow_two.rc
 prog hex_basic <<'EOF'
 #@lib hex
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -470,7 +477,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
 EOF
 i=0; : > /tmp/.allb.$$; while [ $i -lt 256 ]; do printf "$(printf '\\%03o' $i)" >> /tmp/.allb.$$; i=$((i+1)); done
 fnvawk < /tmp/.allb.$$ > fnv_allbytes.out; rm -f /tmp/.allb.$$; echo 0 > fnv_allbytes.rc
-cat > fnv_master23.vtra <<'EOF'
+cat > fnv_master_twenty_three.vtra <<'EOF'
 $struct: Slice {
     ptr data;
     int64 len;
@@ -496,7 +503,7 @@ $fn:"main"() -> int64 {
     $ret 1;
 }
 EOF
-: > fnv_master23.out; echo 0 > fnv_master23.rc
+: > fnv_master_twenty_three.out; echo 0 > fnv_master_twenty_three.rc
 uawk 'BEGIN{ if (u_sdec("af63dc4c8601ec8c") != "-5808556873153909620" || u_sdec("cbf29ce484222325") != "-3750763034362895579") { print "master 2.3 constants mismatch" > "/dev/stderr"; exit 1 } }' || echo "gen.sh: WARNING master 2.3 constant check failed" >&2
 
 # ============================================================ algorithms
@@ -782,7 +789,7 @@ EOF
 }
 mkq sort_quick 9 400
 mkq sort_quick_single 0 1
-prog sort_i64_quick_rec <<'EOF'
+prog sort_i_sixty_four_quick_rec <<'EOF'
 #@lib itoa
 $buf[uint8:8192] a;
 $fn:"qs"(int64 lo, int64 hi) -> int64 {
@@ -820,7 +827,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-awk 'BEGIN{ x = 12345; for (i = 0; i < 500; i++) { x = (x * 75 + 74) % 65537; printf "%d\n", (x - 32768) * 1000003 } }' | sort -n > sort_i64_quick_rec.out; echo 0 > sort_i64_quick_rec.rc
+awk 'BEGIN{ x = 12345; for (i = 0; i < 500; i++) { x = (x * 75 + 74) % 65537; printf "%d\n", (x - 32768) * 1000003 } }' | sort -n > sort_i_sixty_four_quick_rec.out; echo 0 > sort_i_sixty_four_quick_rec.rc
 
 # ============================================================ structs
 prog struct_rw <<'EOF'
@@ -905,7 +912,8 @@ want struct_list 0 <<'EOF'
 EOF
 # structs with N fields: field k <- k*k + 1, sum printed, plus the last field read through load_i64
 for nf in 1 2 8 20 40; do
-    nm=struct_fields_$nf
+    case $nf in 1) nfw=one ;; 2) nfw=two ;; 8) nfw=eight ;; 20) nfw=twenty ;; 40) nfw=forty ;; *) echo "gen.sh: no name word for $nf" >&2; exit 1 ;; esac
+    nm=struct_fields_$nfw
     {
         echo '#@lib itoa'
         echo '$struct: Rec {'
@@ -1433,7 +1441,7 @@ EOF
 printf '0\n-9\n' > sys_close_twice.out; echo 0 > sys_close_twice.rc
 
 # ============================================================ memory intrinsics
-prog mem_u8 <<'EOF'
+prog mem_u_eight <<'EOF'
 #@lib itoa
 $buf[uint8:16] m;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -1449,14 +1457,14 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-want mem_u8 0 <<'EOF'
+want mem_u_eight 0 <<'EOF'
 255
 255
 65
 0
 0
 EOF
-prog mem_i64 <<'EOF'
+prog mem_i_sixty_four <<'EOF'
 #@lib itoa
 $buf[uint8:64] m;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -1472,7 +1480,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-want mem_i64 0 <<'EOF'
+want mem_i_sixty_four 0 <<'EOF'
 -1
 9223372036854775807
 -9223372036854775808
@@ -2145,7 +2153,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
 }
 EOF
 printf '1019\n5\n7\n' > call_param_copy.out; echo 0 > call_param_copy.rc
-prog call_depth_10000 <<'EOF'
+prog call_depth_ten_thousand <<'EOF'
 #@lib itoa
 $fn:"sum"(int64 n) -> int64 {
     $if (n == 0) { $ret 0; }
@@ -2157,7 +2165,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-printf '50005000\n1250025000\n' > call_depth_10000.out; echo 0 > call_depth_10000.rc
+printf '50005000\n1250025000\n' > call_depth_ten_thousand.out; echo 0 > call_depth_ten_thousand.rc
 prog call_result_discard <<'EOF'
 #@lib itoa
 $buf[uint8:8] ctr;
@@ -2245,11 +2253,11 @@ EOF
     printf 'before\n' > "$1.out"; echo 1 > "$1.rc"
     printf 'vetra: runtime trap (arithmetic)\n' > "$1.err"
 }
-trapprog trap_div0 x 'dv(5, zero);'
-trapprog trap_mod0 x 'md(5, zero);'
-trapprog trap_min_div_m1 x 'dv(mn, m1);'
-trapprog trap_min_mod_m1 x 'md(mn, m1);'
-trapprog trap_div0_neg x 'dv(-5, zero);'
+trapprog trap_div_zero x 'dv(5, zero);'
+trapprog trap_mod_zero x 'md(5, zero);'
+trapprog trap_min_div_m_one x 'dv(mn, m1);'
+trapprog trap_min_mod_m_one x 'md(mn, m1);'
+trapprog trap_div_zero_neg x 'dv(-5, zero);'
 trapprog trap_zero_div_zero x 'dv(zero, zero);'
 trapprog trap_inline x '1 + (7 // (zero * 3));'
 prog trap_no_false_positive <<'EOF'
@@ -2281,7 +2289,7 @@ BEGIN{ mn = "8000000000000000"; m1 = "ffffffffffffffff"; one = u_from(1); two = 
  show(mn, one); shr(mn, one); show(u_from(5), m1); shr(u_from(5), m1); show(u_add(mn, one), m1); show(mn, two); shr(mn, two)
  show(mn, u_from(3)); shr(mn, u_from(3)); m3 = u_neg(u_from(3)); show(mn, m3); shr(mn, m3); show(u_from(0), m1); show(m1, m1); shr(m1, m1) }' > trap_no_false_positive.out; echo 0 > trap_no_false_positive.rc
 
-# ============================================================ arithmetic semantics spot checks (exact values from u64.awk)
+# ============================================================ arithmetic semantics spot checks (exact values from u_sixty_four.awk)
 prog ops_wrap <<'EOF'
 #@lib itoa
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -2308,7 +2316,7 @@ EOF
 uawk 'BEGIN{ mx = "7fffffffffffffff"; mn = "8000000000000000"; one = u_from(1); two = u_from(2); m1 = "ffffffffffffffff"; b = u_from(3037000500)
  print u_sdec(u_add(mx, one)); print u_sdec(u_sub(mn, one)); print u_sdec(u_mul(mx, two)); print u_sdec(u_mul(mn, m1)); print u_sdec(u_mul(mx, mx))
  print u_sdec(u_neg(mn)); print u_sdec(u_neg(mn)); print u_sdec(u_mul(b, b)); print u_sdec(u_add(mn, mn)); print u_sdec(u_add(mx, mx)); print u_sdec(u_mul(mn, mn)); print u_sdec(u_sub(mn, mx)) }' > ops_wrap.out; echo 0 > ops_wrap.rc
-# floor division table: expected from u64.awk floor routine
+# floor division table: expected from u_sixty_four.awk floor routine
 {
     echo '#@lib itoa'
     echo '$fn:"row"(int64 a, int64 b) -> int64 {'
@@ -2442,7 +2450,7 @@ printf '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret 17;\n}' > misc_no_
 : > misc_no_newline.out; echo 17 > misc_no_newline.rc
 printf '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret 18;\n}\n# trailing comment without newline' > misc_comment_eof.vtra
 : > misc_comment_eof.out; echo 18 > misc_comment_eof.rc
-prog misc_utf8 <<'EOF'
+prog misc_utf_eight <<'EOF'
 #@lib io
 # commentaire en français: é à ü → ✓ 日本語
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -2451,7 +2459,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-printf 'héllo → ✓ 日本\n' > misc_utf8.out; echo 0 > misc_utf8.rc
+printf 'héllo → ✓ 日本\n' > misc_utf_eight.out; echo 0 > misc_utf_eight.rc
 prog misc_hash_in_string <<'EOF'
 #@lib io
 $fn:"main"(int64 argc, ptr argv) -> int64 {
@@ -2511,6 +2519,7 @@ want misc_ident_forms 0 <<'EOF'
 20
 EOF
 for nl in 60 200; do
+    case $nl in 60) nlw=sixty ;; 200) nlw=two_hundred ;; esac
     {
         echo '#@lib itoa'
         echo '$fn:"main"(int64 argc, ptr argv) -> int64 {'
@@ -2520,8 +2529,8 @@ for nl in 60 200; do
         printf '    put_i64(s); put_nl();\n    put_i64(v0); put_nl();\n    put_i64(v%d); put_nl();\n' $((nl - 1))
         echo '    $ret 0;'
         echo '}'
-    } | prog "misc_locals_$nl"
-    awk -v n=$nl 'BEGIN{ s = 0; for (k = 0; k < n; k++) s += (k + 1) * (k % 7 + 1); print s; print 1 + s; print n + s }' > "misc_locals_$nl.out"; echo 0 > "misc_locals_$nl.rc"
+    } | prog "misc_locals_$nlw"
+    awk -v n=$nl 'BEGIN{ s = 0; for (k = 0; k < n; k++) s += (k + 1) * (k % 7 + 1); print s; print 1 + s; print n + s }' > "misc_locals_$nlw.out"; echo 0 > "misc_locals_$nlw.rc"
 done
 prog misc_empty_blocks <<'EOF'
 #@lib itoa
@@ -2566,7 +2575,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
 }
 EOF
 awk 'BEGIN{ for (i = 0; i < 1048576; i++) printf "%c", 65 + i % 26 }' > misc_stdout_big.out; echo 0 > misc_stdout_big.rc
-prog misc_uint8_vars <<'EOF'
+prog misc_uint_eight_vars <<'EOF'
 #@lib itoa
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $var: uint8 a <- 100;
@@ -2579,7 +2588,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-printf '155\n49\n1\n' > misc_uint8_vars.out; echo 0 > misc_uint8_vars.rc
+printf '155\n49\n1\n' > misc_uint_eight_vars.out; echo 0 > misc_uint_eight_vars.rc
 
 # ============================================================ finish: every case needs .out and .rc
 for f in *.vtra; do

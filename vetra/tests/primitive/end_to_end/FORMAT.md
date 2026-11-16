@@ -17,7 +17,7 @@ Every program runs in a fresh private directory under `timeout 5` and `ulimit -v
 `gen.sh` regenerates the whole corpus (`sh gen.sh`). It is the single source of truth: the programs are heredocs in it,
 `lib/*.vt` are fragments spliced in at `#@lib <name>` lines (so each committed `.vtra` is self-contained), and every
 expected value is derived without the compiler: hand-computed constants, or computed with awk/shell/coreutils
-(`sort`, `tr`, `rev`, `od`) and the exact 64-bit routines of `../arith/u64.awk` (awk doubles are not exact).
+(`sort`, `tr`, `rev`, `od`) and the exact 64-bit routines of `../arith/u_sixty_four.awk` (awk doubles are not exact).
 Independent known answers used: FNV-1a("a") = AF63DC4C8601EC8C, FNV-1a("foobar") = 85944171F73967E8, FNV-1a("") = CBF29CE484222325.
 
 Language assumptions the corpus relies on (all from master 2.1-2.3 and 15.1-15.2; failing programs here are only a
@@ -25,7 +25,7 @@ compiler defect if the assumption is in the spec):
 * names are declared before use except functions (forward calls allowed); a local name is declared once per function;
 * every non-void function ends with `$ret`;
 * `//` and `%` trap (exit 1, stderr `vetra: runtime trap (arithmetic)`) for a zero divisor and for `INT64_MIN` with divisor -1
-  (the design applies the check to both operators; `trap_min_mod_m1` encodes that choice);
+  (the design applies the check to both operators; `trap_min_mod_m_one` encodes that choice);
 * arguments of calls are never relied on to be evaluated in a particular order;
 * hexadecimal and binary literals use a lowercase prefix (`0x`, `0b`) as in master 15.1; `007` leading zeros are fine;
 * operands of one operator have the same declared signedness (signed `int64`/`ptr`, unsigned `uint64`/`uint8`);

@@ -6,7 +6,7 @@ routine, taken from `../end_to_end/lib/itoa.vt`), `X.exp` (expected stdout) and 
 used by run.sh to say which case failed). `run.sh` generates into a temp dir, compiles each program with `$PRIMITIVE`, runs it
 and compares with `cmp`. The default corpus has 30 categories and about 62,000 cases (the minimum is 400).
 
-Oracle: `u64.awk`, an exact 64-bit integer library in plain awk (values are 16-digit hex strings; add/mul on 16-bit limbs,
+Oracle: `u_sixty_four.awk`, an exact 64-bit integer library in plain awk (values are 16-digit hex strings; add/mul on 16-bit limbs,
 bitwise ops through digit tables, shifts on the bit string, long division by restoring shift-subtract). It does not use awk
 doubles beyond 2^48, bc or dc, and runs identically in gawk and mawk (verified: byte-identical corpora). Semantics encoded:
 two's complement wraparound for `+ - *`, unary `-` and `~`; `//` floor division and `%` with the sign of the divisor

@@ -5,7 +5,7 @@
 # the files in OUTDIR differ. The files are generated at test time (tests/bootstrap_compiler/ladder_types/run.sh) and not committed.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
-ARITH=$HERE/../../../primitive/arith/u64.awk
+ARITH=$HERE/../../../primitive/arith/u_sixty_four.awk
 OUT=${1:-$HERE/../cases/sized/generated}
 if [ -n "${REGEN_CHECK:-}" ]; then
     SCR=$(mktemp -d "${TMPDIR:-/tmp}/gensized.XXXXXX") || exit 99

@@ -18,7 +18,7 @@ Environment: `PRIMITIVE` (release primitive compiler, built when unset), `TMPDIR
 | `selftest.sh` | mutation check of the layer: ten broken parts, one broken oracle, one wrong hand expectation |
 | `probes/sized_probe.vtra` | test main of `sized_integers`: one command per line (fit and extension, operators with decisions, conversion and cast rules, unary kinds, suffix types, kind properties) |
 | `probes/const_probe.vtra` | test main of `constants_evaluator` and the pre-scan: constant statements, declarations used before they are declared, lenient buffer sizes, diagnostics |
-| `oracle/sized_unit.awk` | writes the commands and expected lines of the sized probe from `../ladder_levels/gen/model.awk` (and `tests/primitive/arith/u64.awk`) |
+| `oracle/sized_unit.awk` | writes the commands and expected lines of the sized probe from `../ladder_levels/gen/model.awk` (and `tests/primitive/arith/u_sixty_four.awk`) |
 | `oracle/const_unit.awk` | writes random constant statements and expected output from `../ladder_levels/gen/exprgen.awk` |
 | `cases/*.src` | hand cases of the constants probe: `.want` the expected output, `.err` the expected diagnostic line (the probe must then exit 1) |
 

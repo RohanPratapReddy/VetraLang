@@ -8,7 +8,7 @@ export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init ladder_types
 PARTS=${PARTS_DIR:-$ROOT/bootstrap/src/compiler}
-ARITH=$ROOT/tests/primitive/arith/u64.awk
+ARITH=$ROOT/tests/primitive/arith/u_sixty_four.awk
 GEN=$HERE/../ladder_levels/gen
 MODEL=$GEN/model.awk
 t_primitive || { echo "FAIL ladder_types/primitive: the primitive compiler is not available"; exit 1; }

@@ -60,11 +60,11 @@ for src in "$HERE"/*.vtra; do
     fi
 done
 
-# ---- CRLF == LF: the *-crlf / *-lf pairs must give identical dumps ----------------------------------------
-for lf in "$HERE"/crlf-lf-*-lf.vtra; do
-    b=$(basename "$lf" -lf.vtra)
-    run "$HERE" "$b-lf.vtra" --dump-tokens; cp "$T/out" "$T/lf.out"
-    run "$HERE" "$b-crlf.vtra" --dump-tokens
+# ---- CRLF == LF: the *_crlf / *_lf pairs must give identical dumps ----------------------------------------
+for lf in "$HERE"/crlf_lf_*_lf.vtra; do
+    b=$(basename "$lf" _lf.vtra)
+    run "$HERE" "${b}_lf.vtra" --dump-tokens; cp "$T/out" "$T/lf.out"
+    run "$HERE" "${b}_crlf.vtra" --dump-tokens
     if cmp -s "$T/out" "$T/lf.out"; then good; else bad "$b: CRLF and LF dumps differ"; fi
 done
 
@@ -123,7 +123,7 @@ gen_check str-100000-bytes
 
 # ---- in-binary selftest of the lexer ---------------------------------------------------------------------------
 if [ -n "${PRIMITIVE_SELFTEST:-}" ] && [ -x "${PRIMITIVE_SELFTEST}" ]; then
-    "$PRIMITIVE_SELFTEST" "$HERE/prog-hello.vtra" -o "$T/a.out" > "$T/st.out" 2> "$T/st.err"
+    "$PRIMITIVE_SELFTEST" "$HERE/prog_hello.vtra" -o "$T/a.out" > "$T/st.out" 2> "$T/st.err"
     np=$(grep -c '^PASS lex-' "$T/st.out")
     nf=$(grep -c '^FAIL lex-' "$T/st.out")
     if [ "$nf" -eq 0 ] && [ "$np" -ge 20 ]; then pass=$((pass + np)); else bad "selftest: lex PASS=$np FAIL=$nf"; grep '^FAIL lex-' "$T/st.out"; fi

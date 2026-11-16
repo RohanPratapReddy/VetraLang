@@ -736,23 +736,23 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret $sys_read(0, "x", 1, 2);   #@ERR
 }
 EOF
-d n_arity_load_u8 $E <<'EOF'
+d n_arity_load_u_eight $E <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret load_u8();   #@ERR
 }
 EOF
-d n_arity_store_u8 $E <<'EOF'
+d n_arity_store_u_eight $E <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     store_u8(argv);   #@ERR
     $ret 0;
 }
 EOF
-d n_arity_load_i64 $E <<'EOF'
+d n_arity_load_i_sixty_four $E <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret load_i64(argv, 1);   #@ERR
 }
 EOF
-d n_arity_store_i64 $E <<'EOF'
+d n_arity_store_i_sixty_four $E <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     store_i64(argv, 1, 2);   #@ERR
     $ret 0;
@@ -993,7 +993,7 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 EOF
-dl l_unterminated_block_line5 $E 4 <<'EOF'
+dl l_unterminated_block_line_five $E 4 <<'EOF'
 # one
 # two
 
@@ -1059,18 +1059,18 @@ $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret 12_;   #@ERR
 }
 EOF
-d l_ident_61 $E <<EOF
+d l_ident_sixty_one $E <<EOF
 \$fn:"main"(int64 argc, ptr argv) -> int64 {
     \$var: int64 $(awk 'BEGIN{ for (i = 0; i < 61; i++) printf "a" }') <- 1;   #@ERR
     \$ret 0;
 }
 EOF
-d l_ident_61_use $E <<EOF
+d l_ident_sixty_one_use $E <<EOF
 \$fn:"main"(int64 argc, ptr argv) -> int64 {
     \$ret $(awk 'BEGIN{ for (i = 0; i < 61; i++) printf "b" }');   #@ERR
 }
 EOF
-d l_fn_name_61 $E <<EOF
+d l_fn_name_sixty_one $E <<EOF
 \$fn:"$(awk 'BEGIN{ for (i = 0; i < 61; i++) printf "c" }')"() -> int64 { \$ret 0; }   #@ERR
 EOF
 # line numbers after assorted prefixes
@@ -1083,7 +1083,7 @@ dp l_line_after_block_same_line $E 3 '/? a ?/ /? b\nc ?/\n$fn:"main"() -> int64 
 dp l_line_after_strings $E 4 '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $sys_write(1, "a\\n", 2); $sys_write(1, "b#c", 3);\n\n    $ret @;\n}\n'
 dp l_line_cr_only $E 1 '$fn:"main"(int64 argc, ptr argv) -> int64 {\r    $ret @;\r}\r'
 dp l_line_no_trailing_newline $E 3 '$fn:"main"(int64 argc, ptr argv) -> int64 {\n    $ret 0;\n} @'
-awk 'BEGIN{ for (i = 0; i < 100; i++) printf "\n"; printf "@\n" }' > l_line_blank_lines_100.vtra; echo "l_line_blank_lines_100 $E 101" >> diag.tbl
+awk 'BEGIN{ for (i = 0; i < 100; i++) printf "\n"; printf "@\n" }' > l_line_blank_lines_one_hundred.vtra; echo "l_line_blank_lines_one_hundred $E 101" >> diag.tbl
 dp l_line_long_line $E 2 '# %s\n@\n' "$(awk 'BEGIN{ for (i = 0; i < 5000; i++) printf "x" }')"
 
 # ------------------------------------------------------------------ whole-program errors

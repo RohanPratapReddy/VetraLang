@@ -4,7 +4,7 @@
 # "<name>.vtra"), require exit status 1, no output file, exactly one stderr line of the form
 #   [ERR_BOOT_nnn] <message> (<name>.vtra:<line>)
 # with the table's tag and line (strict), and the message text equal to golden/<name>.msg when that file exists.
-# Goldens are generated once after review with regen-golden.sh; until then the message check is reported as one SKIP line.
+# Goldens are generated once after review with regen_golden.sh; until then the message check is reported as one SKIP line.
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib.sh"
 t_init diag
@@ -46,7 +46,7 @@ while read -r name tag line; do
     t_pass "$name"
 done < "$HERE/diag.tbl"
 [ "$checked" -ge 100 ] || t_fail table.size "only $checked rows in diag.tbl"
-if [ "$missing" -gt 0 ]; then t_skip messages "$missing message goldens not generated yet (review, then sh regen-golden.sh)"; fi
+if [ "$missing" -gt 0 ]; then t_skip messages "$missing message goldens not generated yet (review, then sh regen_golden.sh)"; fi
 
 # ---- usage errors: exit 2, usage text on stderr, nothing created
 U=$D/usage

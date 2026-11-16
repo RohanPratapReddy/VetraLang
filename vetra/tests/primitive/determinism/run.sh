@@ -8,7 +8,7 @@ t_init determinism
 . "$HERE/../end_to_end/common.sh"
 D=$T_DIR
 E=$HERE/../end_to_end
-PROGS="hello fnv_stdin fib_rec factorial ackermann sieve_small sort_quick sort_bubble struct_list struct_fields_40 str_cmp mutual_rec expr_deep sys_errors mem_endian shift_arith cmp_unsigned sc_and_or ctl_nested_break_continue call_six_args trap_div0 ops_floordiv misc_many_strings misc_locals_60 misc_comments"
+PROGS="hello fnv_stdin fib_rec factorial ackermann sieve_small sort_quick sort_bubble struct_list struct_fields_forty str_cmp mutual_rec expr_deep sys_errors mem_endian shift_arith cmp_unsigned sc_and_or ctl_nested_break_continue call_six_args trap_div_zero ops_floordiv misc_many_strings misc_locals_sixty misc_comments"
 [ "${DETERMINISM_QUICK:-}" ] && PROGS="hello fib_rec struct_list misc_comments"
 n_progs=0
 for p in $PROGS; do n_progs=$((n_progs + 1)); done
@@ -76,7 +76,7 @@ for p in $PROGS; do
         t_skip "$p.taskset" "taskset not permitted"
     fi
     # 12. CRLF versus LF line endings
-    case $p in misc_comments|trap_div0) : ;; esac
+    case $p in misc_comments|trap_div_zero) : ;; esac
     if ! grep -q "$(printf '\r')" "$SRC"; then
         sed 's/$/\r/' "$SRC" > "$WORK/$p.crlf.vtra"
         O=$WORK/$p.crlf; timeout 20 "$PRIMITIVE" "$WORK/$p.crlf.vtra" -o "$O" >/dev/null 2>&1; same "$p" crlf_source "$O"

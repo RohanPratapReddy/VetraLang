@@ -1,10 +1,10 @@
 #!/bin/sh
 # selfhost/gen.sh : regenerates the workload inputs (in/*) and the expected outputs (in/*.exp, elfhdr.exp).
-# Expected values are computed WITHOUT the compiler: an awk lexer + the exact 64-bit routines of ../arith/u64.awk, and printf.
+# Expected values are computed WITHOUT the compiler: an awk lexer + the exact 64-bit routines of ../arith/u_sixty_four.awk, and printf.
 # POSIX sh + awk + coreutils.
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
-U64=$HERE/../arith/u64.awk
+U64=$HERE/../arith/u_sixty_four.awk
 END_TO_END=$HERE/../end_to_end
 mkdir -p in
 rm -f in/*
@@ -13,7 +13,7 @@ trap 'rm -f "$UAWK_P"' EXIT
 uawk() { printf "%s\n" "$1" > "$UAWK_P"; shift; awk -f "$U64" -f "$UAWK_P" "$@"; }
 
 # ---------------------------------------------------------------- (a) lexer inputs
-for f in fnv_master23 prec_table ctl_else_if misc_comments misc_hash_in_string str_atoi shift_logical; do cp "$END_TO_END/$f.vtra" "in/lex_$f.src"; done
+for f in fnv_master_twenty_three prec_table ctl_else_if misc_comments misc_hash_in_string str_atoi shift_logical; do cp "$END_TO_END/$f.vtra" "in/lex_$f.src"; done
 cp lexer.vtra in/lex_self.src
 cp symtab_fnv.vtra in/lex_symtab.src
 printf '' > in/lex_empty.src

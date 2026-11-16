@@ -10,44 +10,44 @@ acc() { cat > "$1.vtra"; : > "$1.ok"; }
 rej() { cat > "$1.vtra"; printf '[ERR_BOOT_%s] %s (%s.vtra:%s)\n' "$2" "$4" "$1" "$3" > "$1.err"; }
 
 # ================================================================ accept: every grammar production
-acc a-minimal <<'EOF'
+acc a_minimal <<'EOF'
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-main-argc-argv <<'EOF'
+acc a_main_argc_argv <<'EOF'
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $ret argc;
 }
 EOF
-acc a-struct-empty <<'EOF'
+acc a_struct_empty <<'EOF'
 $struct: E { }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-struct-fields <<'EOF'
+acc a_struct_fields <<'EOF'
 $struct: P { int64 x; uint64 y; uint8 z; bool b; ptr p; }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-struct-nested-type <<'EOF'
+acc a_struct_nested_type <<'EOF'
 $struct: A { int64 v; }
 $struct: B { A inner; ptr next; B self; }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-buf <<'EOF'
+acc a_buf <<'EOF'
 $buf[uint8:16] b1;
 $buf[uint8:0x20] b2;
 $buf[uint8:0b101] b3;
 $buf[uint8:1_000] b4;
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-fn-void <<'EOF'
+acc a_fn_void <<'EOF'
 $fn:"f"() { $ret; }
 $fn:"g"() -> void { }
 $fn:"main"() -> int64 { f(); g(); $ret 0; }
 EOF
-acc a-fn-six-params <<'EOF'
+acc a_fn_six_params <<'EOF'
 $fn:"f"(int64 a, uint64 b, uint8 c, bool d, ptr e, int64 f) -> int64 { $ret a; }
 $fn:"main"() -> int64 { $ret f(1, 2, 3, true, 5, 6); }
 EOF
-acc a-var-all-types <<'EOF'
+acc a_var_all_types <<'EOF'
 $struct: S { int64 v; }
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
@@ -59,7 +59,7 @@ $fn:"main"() -> int64 {
     $ret a;
 }
 EOF
-acc a-assign <<'EOF'
+acc a_assign <<'EOF'
 $struct: S { int64 v; ptr q; }
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
@@ -70,19 +70,19 @@ $fn:"main"() -> int64 {
     $ret a;
 }
 EOF
-acc a-if <<'EOF'
+acc a_if <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $ret 1; }
     $ret 0;
 }
 EOF
-acc a-if-else <<'EOF'
+acc a_if_else <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $ret 1; } $else { $ret 2; }
     $ret 0;
 }
 EOF
-acc a-else-if-chain <<'EOF'
+acc a_else_if_chain <<'EOF'
 $fn:"main"(int64 n) -> int64 {
     $if (n == 0) { $ret 10; }
     $else $if (n == 1) { $ret 11; }
@@ -91,14 +91,14 @@ $fn:"main"(int64 n) -> int64 {
     $ret 0;
 }
 EOF
-acc a-while <<'EOF'
+acc a_while <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 i <- 0;
     $while (i < 10) { i <- i + 1; }
     $ret i;
 }
 EOF
-acc a-break-continue <<'EOF'
+acc a_break_continue <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 i <- 0;
     $while (1) {
@@ -109,7 +109,7 @@ $fn:"main"() -> int64 {
     $ret i;
 }
 EOF
-acc a-nested-loops <<'EOF'
+acc a_nested_loops <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 i <- 0;
     $var: int64 j <- 0;
@@ -122,15 +122,15 @@ $fn:"main"() -> int64 {
     $ret i;
 }
 EOF
-acc a-ret-void <<'EOF'
+acc a_ret_void <<'EOF'
 $fn:"f"(int64 x) -> void { $if (x) { $ret; } }
 $fn:"main"() -> int64 { f(1); $ret 0; }
 EOF
-acc a-expr-stmt <<'EOF'
+acc a_expr_stmt <<'EOF'
 $fn:"f"() -> int64 { $ret 1; }
 $fn:"main"() -> int64 { f(); 1 + 2; (3); $ret 0; }
 EOF
-acc a-all-binops <<'EOF'
+acc a_all_binops <<'EOF'
 $fn:"main"(int64 a, int64 b) -> int64 {
     $var: int64 r <- a + b - a * b;
     r <- r // 3;
@@ -151,15 +151,15 @@ $fn:"main"(int64 a, int64 b) -> int64 {
     $ret r;
 }
 EOF
-acc a-unary <<'EOF'
+acc a_unary <<'EOF'
 $fn:"main"(int64 a) -> int64 { $ret - - a + ~a + !a + -(~(!a)); }
 EOF
-acc a-parens-precedence <<'EOF'
+acc a_parens_precedence <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 {
     $ret ((a + b) * c) - (a // (b + 1)) + (a % (c + 1));
 }
 EOF
-acc a-literals <<'EOF'
+acc a_literals <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 0xFF + 0b11 + 1_0 + 0x7FFFFFFFFFFFFFFF + 0xFFFFFFFFFFFFFFFF;
     $var: bool t <- true;
@@ -168,7 +168,7 @@ $fn:"main"() -> int64 {
     $ret a;
 }
 EOF
-acc a-intrinsics <<'EOF'
+acc a_intrinsics <<'EOF'
 $buf[uint8:64] b;
 $fn:"main"() -> int64 {
     $var: int64 k <- 0;
@@ -179,7 +179,7 @@ $fn:"main"() -> int64 {
     $ret x;
 }
 EOF
-acc a-sys-all <<'EOF'
+acc a_sys_all <<'EOF'
 $buf[uint8:64] b;
 $fn:"main"() -> int64 {
     $var: int64 fd <- $sys_open("/dev/null", 0, 0);
@@ -191,20 +191,20 @@ $fn:"main"() -> int64 {
     $ret 0;
 }
 EOF
-acc a-forward-call <<'EOF'
+acc a_forward_call <<'EOF'
 $fn:"main"() -> int64 { $ret later(1, 2); }
 $fn:"later"(int64 a, int64 b) -> int64 { $ret a + b; }
 EOF
-acc a-recursion <<'EOF'
+acc a_recursion <<'EOF'
 $fn:"f"(int64 n) -> int64 { $if (n == 0) { $ret 0; } $ret f(n - 1); }
 $fn:"main"() -> int64 { $ret f(3); }
 EOF
-acc a-mutual-recursion <<'EOF'
+acc a_mutual_recursion <<'EOF'
 $fn:"even"(int64 n) -> int64 { $if (n == 0) { $ret 1; } $ret odd(n - 1); }
 $fn:"odd"(int64 n) -> int64 { $if (n == 0) { $ret 0; } $ret even(n - 1); }
 $fn:"main"() -> int64 { $ret even(10); }
 EOF
-acc a-comments <<'EOF'
+acc a_comments <<'EOF'
 # line comment
 $fn:"main"() -> int64 { # trailing
     /? block
@@ -212,55 +212,55 @@ $fn:"main"() -> int64 { # trailing
     $ret /? inline ?/ 0;
 }
 EOF
-acc a-struct-param-field-read <<'EOF'
+acc a_struct_param_field_read <<'EOF'
 $struct: P { int64 x; int64 y; }
 $fn:"sum"(P p) -> int64 { $ret p.x + p.y; }
 $fn:"main"() -> int64 { $var: P p <- 0; $ret sum(p); }
 EOF
-acc a-buf-as-pointer <<'EOF'
+acc a_buf_as_pointer <<'EOF'
 $buf[uint8:8] b;
 $fn:"f"(ptr p) -> int64 { $ret load_u8(p); }
 $fn:"main"() -> int64 { $ret f(b) + f(b + 1); }
 EOF
-acc a-eq-chain-ok <<'EOF'
+acc a_eq_chain_ok <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 { $ret a == b == c; }
 EOF
-acc a-rel-parenthesized <<'EOF'
+acc a_rel_parenthesized <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 { $ret (a < b) < c; }
 EOF
-acc a-shift-rel-mix <<'EOF'
+acc a_shift_rel_mix <<'EOF'
 $fn:"main"(int64 a, int64 b) -> int64 { $ret a <&s 1 < b >&s 2; }
 EOF
-acc a-ret-in-while <<'EOF'
+acc a_ret_in_while <<'EOF'
 $fn:"main"() -> int64 {
     $while (1) { $ret 3; }
     $ret 0;
 }
 EOF
-acc a-logical-nested <<'EOF'
+acc a_logical_nested <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 { $ret a && b || c && !a || (b || c) && a; }
 EOF
-acc a-semicolon-heavy-main-void-fns <<'EOF'
+acc a_semicolon_heavy_main_void_fns <<'EOF'
 $fn:"a"() { }
 $fn:"b"() { a(); a(); }
 $fn:"main"() -> int64 { b(); $ret 0; }
 EOF
-acc a-var-in-loop-body <<'EOF'
+acc a_var_in_loop_body <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 i <- 0;
     $while (i < 3) { $var: int64 t <- i * 2; i <- i + t + 1; }
     $ret i;
 }
 EOF
-acc a-param-assign <<'EOF'
+acc a_param_assign <<'EOF'
 $fn:"f"(int64 n) -> int64 { n <- n + 1; $ret n; }
 $fn:"main"() -> int64 { $ret f(1); }
 EOF
-acc a-global-shadow-by-local <<'EOF'
+acc a_global_shadow_by_local <<'EOF'
 $buf[uint8:8] b;
 $fn:"main"() -> int64 { $var: int64 b <- 1; $ret b; }
 EOF
-acc a-deep-loops <<'EOF'
+acc a_deep_loops <<'EOF'
 $fn:"main"() -> int64 {
     $while (0) { $while (0) { $while (0) { $while (0) { $break; } } } }
     $ret 0;
@@ -268,76 +268,76 @@ $fn:"main"() -> int64 {
 EOF
 
 # ================================================================ reject: ERR_BOOT_001 grammar / semantic errors
-rej r-rel-chain 001 2 "comparison operators cannot be chained" <<'EOF'
+rej r_rel_chain 001 2 "comparison operators cannot be chained" <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 {
     $ret a < b < c;
 }
 EOF
-rej r-rel-chain-mixed 001 2 "comparison operators cannot be chained" <<'EOF'
+rej r_rel_chain_mixed 001 2 "comparison operators cannot be chained" <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 {
     $ret a <= b > c;
 }
 EOF
-rej r-rel-chain-after-add 001 2 "comparison operators cannot be chained" <<'EOF'
+rej r_rel_chain_after_add 001 2 "comparison operators cannot be chained" <<'EOF'
 $fn:"main"(int64 a, int64 b, int64 c) -> int64 {
     $ret a + 1 < b * 2 >= c;
 }
 EOF
-rej r-slash-operator 001 2 "'/' is not an operator in Vetra-0; use // for floor division" <<'EOF'
+rej r_slash_operator 001 2 "'/' is not an operator in Vetra-0; use // for floor division" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $ret a / 2;
 }
 EOF
-rej r-shl-operator 001 2 "expected an expression" <<'EOF'
+rej r_shl_operator 001 2 "expected an expression" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $ret a << 2;
 }
 EOF
-rej r-shr-operator 001 2 "expected an expression" <<'EOF'
+rej r_shr_operator 001 2 "expected an expression" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $ret a >> 2;
 }
 EOF
-rej r-eq-assign 001 3 "'=' is not an operator in Vetra-0; use <- to assign and == to compare" <<'EOF'
+rej r_eq_assign 001 3 "'=' is not an operator in Vetra-0; use <- to assign and == to compare" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
     a = 2;
     $ret a;
 }
 EOF
-rej r-unknown-name-expr 001 2 "unknown name" <<'EOF'
+rej r_unknown_name_expr 001 2 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     $ret nosuch;
 }
 EOF
-rej r-unknown-name-assign 001 2 "unknown name" <<'EOF'
+rej r_unknown_name_assign 001 2 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     nosuch <- 1;
     $ret 0;
 }
 EOF
-rej r-use-before-decl 001 2 "unknown name" <<'EOF'
+rej r_use_before_decl 001 2 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- a + 1;
     $ret a;
 }
 EOF
-rej r-local-out-of-function 001 5 "unknown name" <<'EOF'
+rej r_local_out_of_function 001 5 "unknown name" <<'EOF'
 $fn:"f"() -> int64 {
     $var: int64 secret <- 1;
     $ret secret;
 }
 $fn:"main"() -> int64 { $ret secret; }
 EOF
-rej r-arity-too-many 001 2 "wrong number of arguments in call" <<'EOF'
+rej r_arity_too_many 001 2 "wrong number of arguments in call" <<'EOF'
 $fn:"f"(int64 a) -> int64 { $ret a; }
 $fn:"main"() -> int64 { $ret f(1, 2); }
 EOF
-rej r-arity-too-few 001 2 "wrong number of arguments in call" <<'EOF'
+rej r_arity_too_few 001 2 "wrong number of arguments in call" <<'EOF'
 $fn:"f"(int64 a, int64 b) -> int64 { $ret a; }
 $fn:"main"() -> int64 { $ret f(1); }
 EOF
-rej r-arity-forward-vs-call 001 3 "wrong number of arguments in call" <<'EOF'
+rej r_arity_forward_vs_call 001 3 "wrong number of arguments in call" <<'EOF'
 $fn:"main"() -> int64 {
     f(1);
     f(1, 2);
@@ -345,428 +345,428 @@ $fn:"main"() -> int64 {
 }
 $fn:"f"(int64 a) -> void { }
 EOF
-rej r-arity-forward-vs-def 001 1 "wrong number of arguments in call" <<'EOF'
+rej r_arity_forward_vs_def 001 1 "wrong number of arguments in call" <<'EOF'
 $fn:"main"() -> int64 { $ret f(1, 2); }
 $fn:"f"(int64 a) -> int64 { $ret a; }
 EOF
-rej r-seven-args 001 3 "more than 6 call arguments" <<'EOF'
+rej r_seven_args 001 3 "more than 6 call arguments" <<'EOF'
 $fn:"f"(int64 a) -> int64 { $ret a; }
 $fn:"main"() -> int64 {
     $ret f(1, 2, 3, 4, 5, 6, 7);
 }
 EOF
-rej r-seven-params 001 1 "more than 6 parameters" <<'EOF'
+rej r_seven_params 001 1 "more than 6 parameters" <<'EOF'
 $fn:"f"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g) -> int64 { $ret a; }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-rej r-unknown-type-var 001 2 "unknown type name" <<'EOF'
+rej r_unknown_type_var 001 2 "unknown type name" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Nosuch x <- 0;
     $ret 0;
 }
 EOF
-rej r-unknown-type-param 001 1 "unknown type name" <<'EOF'
+rej r_unknown_type_param 001 1 "unknown type name" <<'EOF'
 $fn:"f"(Nosuch x) -> int64 { $ret 0; }
 EOF
-rej r-unknown-type-ret 001 1 "unknown type name" <<'EOF'
+rej r_unknown_type_ret 001 1 "unknown type name" <<'EOF'
 $fn:"f"() -> Nosuch { }
 EOF
-rej r-type-float32 001 2 "unsupported Language-1 type: float32" <<'EOF'
+rej r_type_float_thirty_two 001 2 "unsupported Language-1 type: float32" <<'EOF'
 $fn:"main"() -> int64 {
     $var: float32 x <- 0;
     $ret 0;
 }
 EOF
-rej r-type-int32-field 001 1 "unsupported Language-1 type: int32" <<'EOF'
+rej r_type_int_thirty_two_field 001 1 "unsupported Language-1 type: int32" <<'EOF'
 $struct: S { int32 v; }
 EOF
-rej r-type-generic 001 2 "unsupported Language-1 construct: generic type arguments" <<'EOF'
+rej r_type_generic 001 2 "unsupported Language-1 construct: generic type arguments" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Vec<int64> x <- 0;
     $ret 0;
 }
 EOF
-rej r-void-var 001 2 "void is not a valid variable type" <<'EOF'
+rej r_void_var 001 2 "void is not a valid variable type" <<'EOF'
 $fn:"main"() -> int64 {
     $var: void x <- 0;
     $ret 0;
 }
 EOF
-rej r-void-param 001 1 "void is not a valid parameter type" <<'EOF'
+rej r_void_param 001 1 "void is not a valid parameter type" <<'EOF'
 $fn:"f"(void x) -> int64 { $ret 0; }
 EOF
-rej r-void-field 001 1 "void is not a valid field type" <<'EOF'
+rej r_void_field 001 1 "void is not a valid field type" <<'EOF'
 $struct: S { void v; }
 EOF
-rej r-redef-var 001 3 "redefinition of a parameter or local variable in the same function" <<'EOF'
+rej r_redef_var 001 3 "redefinition of a parameter or local variable in the same function" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
     $var: int64 a <- 2;
     $ret a;
 }
 EOF
-rej r-redef-var-param 001 2 "redefinition of a parameter or local variable in the same function" <<'EOF'
+rej r_redef_var_param 001 2 "redefinition of a parameter or local variable in the same function" <<'EOF'
 $fn:"f"(int64 a) -> int64 {
     $var: int64 a <- 2;
     $ret a;
 }
 EOF
-rej r-redef-param 001 1 "redefinition of a parameter or local variable in the same function" <<'EOF'
+rej r_redef_param 001 1 "redefinition of a parameter or local variable in the same function" <<'EOF'
 $fn:"f"(int64 a, int64 a) -> int64 { $ret a; }
 EOF
-rej r-redef-function 001 2 "function is defined twice" <<'EOF'
+rej r_redef_function 001 2 "function is defined twice" <<'EOF'
 $fn:"f"() -> int64 { $ret 1; }
 $fn:"f"() -> int64 { $ret 2; }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-rej r-redef-struct 001 2 "name is already declared" <<'EOF'
+rej r_redef_struct 001 2 "name is already declared" <<'EOF'
 $struct: S { int64 a; }
 $struct: S { int64 b; }
 EOF
-rej r-redef-buf 001 2 "name is already declared" <<'EOF'
+rej r_redef_buf 001 2 "name is already declared" <<'EOF'
 $buf[uint8:8] b;
 $buf[uint8:8] b;
 EOF
-rej r-redef-buf-as-struct 001 2 "name is already declared" <<'EOF'
+rej r_redef_buf_as_struct 001 2 "name is already declared" <<'EOF'
 $buf[uint8:8] S;
 $struct: S { int64 a; }
 EOF
-rej r-fn-name-is-struct 001 2 "function name is already declared as something else" <<'EOF'
+rej r_fn_name_is_struct 001 2 "function name is already declared as something else" <<'EOF'
 $struct: S { int64 a; }
 $fn:"S"() -> int64 { $ret 0; }
 EOF
-rej r-missing-return-empty 001 1 "missing return at the end of a non-void function" <<'EOF'
+rej r_missing_return_empty 001 1 "missing return at the end of a non-void function" <<'EOF'
 $fn:"main"() -> int64 { }
 EOF
-rej r-missing-return-assign 001 4 "missing return at the end of a non-void function" <<'EOF'
+rej r_missing_return_assign 001 4 "missing return at the end of a non-void function" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
     a <- 2;
 }
 EOF
-rej r-missing-return-if-else 001 4 "missing return at the end of a non-void function" <<'EOF'
+rej r_missing_return_if_else 001 4 "missing return at the end of a non-void function" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $if (a) { $ret 1; } $else { $ret 2; }
     # both branches return, but only a final $ret counts (structural check)
 }
 EOF
-rej r-missing-return-nested-ret 001 3 "missing return at the end of a non-void function" <<'EOF'
+rej r_missing_return_nested_ret 001 3 "missing return at the end of a non-void function" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $while (a) { $ret 1; }
 }
 EOF
-rej r-break-outside 001 2 "\$break outside of a loop" <<'EOF'
+rej r_break_outside 001 2 "\$break outside of a loop" <<'EOF'
 $fn:"main"() -> int64 {
     $break;
     $ret 0;
 }
 EOF
-rej r-continue-outside 001 2 "\$continue outside of a loop" <<'EOF'
+rej r_continue_outside 001 2 "\$continue outside of a loop" <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $continue; }
     $ret 0;
 }
 EOF
-rej r-break-after-loop 001 3 "\$break outside of a loop" <<'EOF'
+rej r_break_after_loop 001 3 "\$break outside of a loop" <<'EOF'
 $fn:"main"() -> int64 {
     $while (0) { }
     $break;
     $ret 0;
 }
 EOF
-rej r-assign-literal 001 2 "the left side of <- must be a variable or a struct field" <<'EOF'
+rej r_assign_literal 001 2 "the left side of <- must be a variable or a struct field" <<'EOF'
 $fn:"main"() -> int64 {
     1 <- 2;
     $ret 0;
 }
 EOF
-rej r-assign-call 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
+rej r_assign_call 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
 $fn:"f"() -> int64 { $ret 0; }
 $fn:"main"() -> int64 {
     f() <- 2;
     $ret 0;
 }
 EOF
-rej r-assign-buf 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
+rej r_assign_buf 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
 $buf[uint8:8] b;
 $fn:"main"() -> int64 {
     b <- 2;
     $ret 0;
 }
 EOF
-rej r-assign-function 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
+rej r_assign_function 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
 $fn:"f"() -> int64 { $ret 0; }
 $fn:"main"() -> int64 {
     f <- 2;
     $ret 0;
 }
 EOF
-rej r-assign-expr-lhs 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
+rej r_assign_expr_lhs 001 3 "the left side of <- must be a variable or a struct field" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $var: int64 b <- 1;
     a + b <- 2;
     $ret 0;
 }
 EOF
-rej r-field-unknown-read 001 3 "unknown struct field" <<'EOF'
+rej r_field_unknown_read 001 3 "unknown struct field" <<'EOF'
 $struct: S { int64 a; }
 $fn:"main"(S s) -> int64 {
     $ret s.nosuch;
 }
 EOF
-rej r-field-unknown-assign 001 3 "unknown struct field" <<'EOF'
+rej r_field_unknown_assign 001 3 "unknown struct field" <<'EOF'
 $struct: S { int64 a; }
 $fn:"main"(S s) -> int64 {
     s.nosuch <- 1;
     $ret 0;
 }
 EOF
-rej r-field-on-int 001 2 "field access on a value that is not a struct" <<'EOF'
+rej r_field_on_int 001 2 "field access on a value that is not a struct" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $ret a.x;
 }
 EOF
-rej r-field-assign-on-int 001 2 "field assignment on a value that is not a struct" <<'EOF'
+rej r_field_assign_on_int 001 2 "field assignment on a value that is not a struct" <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     a.x <- 1;
     $ret 0;
 }
 EOF
-rej r-field-on-buf 001 3 "field access on a value that is not a struct" <<'EOF'
+rej r_field_on_buf 001 3 "field access on a value that is not a struct" <<'EOF'
 $buf[uint8:8] b;
 $fn:"main"() -> int64 {
     $ret b.x;
 }
 EOF
-rej r-field-duplicate 001 2 "duplicate struct field" <<'EOF'
+rej r_field_duplicate 001 2 "duplicate struct field" <<'EOF'
 $struct: S { int64 a;
     int64 a; }
 EOF
-rej r-dunder-ident 001 2 "dunder identifier (__x__) is not allowed in Vetra-0" <<'EOF'
+rej r_dunder_ident 001 2 "dunder identifier (__x__) is not allowed in Vetra-0" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 __x__ <- 1;
     $ret 0;
 }
 EOF
-rej r-keyword-cls 001 1 "unknown \$-keyword" <<'EOF'
+rej r_keyword_cls 001 1 "unknown \$-keyword" <<'EOF'
 $cls: Foo { }
 EOF
-rej r-keyword-stmac 001 1 "unknown \$-keyword" <<'EOF'
+rej r_keyword_stmac 001 1 "unknown \$-keyword" <<'EOF'
 $stmac: M { }
 EOF
-rej r-keyword-import 001 1 "unknown \$-keyword" <<'EOF'
+rej r_keyword_import 001 1 "unknown \$-keyword" <<'EOF'
 $import: "x";
 EOF
-rej r-float-literal 001 2 "unsupported Language-1 construct: floating-point literal" <<'EOF'
+rej r_float_literal 001 2 "unsupported Language-1 construct: floating-point literal" <<'EOF'
 $fn:"main"() -> int64 {
     $ret 1.5;
 }
 EOF
-rej r-top-level-stmt 001 1 "expected a declaration (\$struct, \$buf or \$fn) at the top level" <<'EOF'
+rej r_top_level_stmt 001 1 "expected a declaration (\$struct, \$buf or \$fn) at the top level" <<'EOF'
 $var: int64 x <- 1;
 EOF
-rej r-top-level-ident 001 1 "expected a declaration (\$struct, \$buf or \$fn) at the top level" <<'EOF'
+rej r_top_level_ident 001 1 "expected a declaration (\$struct, \$buf or \$fn) at the top level" <<'EOF'
 foo
 EOF
-rej r-missing-semicolon 001 3 "expected ';'" <<'EOF'
+rej r_missing_semicolon 001 3 "expected ';'" <<'EOF'
 $fn:"main"() -> int64 {
     $ret 1
 }
 EOF
-rej r-missing-semicolon-var 001 3 "expected ';'" <<'EOF'
+rej r_missing_semicolon_var 001 3 "expected ';'" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 1
     $ret a;
 }
 EOF
-rej r-missing-rbrace 001 3 "unexpected end of file inside a block (missing })" <<'EOF'
+rej r_missing_rbrace 001 3 "unexpected end of file inside a block (missing })" <<'EOF'
 $fn:"main"() -> int64 {
     $ret 1;
 EOF
-rej r-missing-lparen-if 001 2 "expected '('" <<'EOF'
+rej r_missing_lparen_if 001 2 "expected '('" <<'EOF'
 $fn:"main"() -> int64 {
     $if 1 { $ret 1; }
     $ret 0;
 }
 EOF
-rej r-missing-rparen 001 2 "expected ')'" <<'EOF'
+rej r_missing_rparen 001 2 "expected ')'" <<'EOF'
 $fn:"main"() -> int64 {
     $ret (1 + 2;
 }
 EOF
-rej r-missing-arrow-type 001 1 "expected identifier" <<'EOF'
+rej r_missing_arrow_type 001 1 "expected identifier" <<'EOF'
 $fn:"main"() -> { }
 EOF
-rej r-missing-fn-colon 001 1 "expected ':'" <<'EOF'
+rej r_missing_fn_colon 001 1 "expected ':'" <<'EOF'
 $fn "main"() { }
 EOF
-rej r-fn-name-not-string 001 1 "expected string literal" <<'EOF'
+rej r_fn_name_not_string 001 1 "expected string literal" <<'EOF'
 $fn:main() { }
 EOF
-rej r-var-no-init 001 2 "expected '<-'" <<'EOF'
+rej r_var_no_init 001 2 "expected '<-'" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a;
     $ret 0;
 }
 EOF
-rej r-var-no-colon 001 2 "expected ':'" <<'EOF'
+rej r_var_no_colon 001 2 "expected ':'" <<'EOF'
 $fn:"main"() -> int64 {
     $var int64 a <- 1;
     $ret 0;
 }
 EOF
-rej r-stray-else 001 2 "\$else without a matching \$if" <<'EOF'
+rej r_stray_else 001 2 "\$else without a matching \$if" <<'EOF'
 $fn:"main"() -> int64 {
     $else { }
     $ret 0;
 }
 EOF
-rej r-else-bad 001 1 "expected { or \$if after \$else" <<'EOF'
+rej r_else_bad 001 1 "expected { or \$if after \$else" <<'EOF'
 $fn:"main"(int64 a) -> int64 { $if (a) { } $else $ret 1;
     $ret 0;
 }
 EOF
-rej r-decl-in-function 001 2 "declarations are not allowed inside a function body" <<'EOF'
+rej r_decl_in_function 001 2 "declarations are not allowed inside a function body" <<'EOF'
 $fn:"main"() -> int64 {
     $fn:"inner"() { }
     $ret 0;
 }
 EOF
-rej r-struct-in-function 001 2 "declarations are not allowed inside a function body" <<'EOF'
+rej r_struct_in_function 001 2 "declarations are not allowed inside a function body" <<'EOF'
 $fn:"main"() -> int64 {
     $struct: S { }
     $ret 0;
 }
 EOF
-rej r-bare-block 001 2 "a bare block is not a statement" <<'EOF'
+rej r_bare_block 001 2 "a bare block is not a statement" <<'EOF'
 $fn:"main"() -> int64 {
     { }
     $ret 0;
 }
 EOF
-rej r-ret-value-in-void 001 1 "a void function cannot return a value" <<'EOF'
+rej r_ret_value_in_void 001 1 "a void function cannot return a value" <<'EOF'
 $fn:"f"() { $ret 1; }
 EOF
-rej r-ret-no-value 001 1 "a non-void function must return a value" <<'EOF'
+rej r_ret_no_value 001 1 "a non-void function must return a value" <<'EOF'
 $fn:"f"() -> int64 { $ret; }
 EOF
-rej r-empty-expr 001 2 "expected an expression" <<'EOF'
+rej r_empty_expr 001 2 "expected an expression" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- ;
     $ret 0;
 }
 EOF
-rej r-trailing-comma-arg 001 2 "expected an expression" <<'EOF'
+rej r_trailing_comma_arg 001 2 "expected an expression" <<'EOF'
 $fn:"f"(int64 a) -> int64 { $ret a; }
 $fn:"main"() -> int64 { $ret f(1,); }
 EOF
-rej r-keyword-in-expr 001 2 "expected an expression" <<'EOF'
+rej r_keyword_in_expr 001 2 "expected an expression" <<'EOF'
 $fn:"main"() -> int64 {
     $ret $if;
 }
 EOF
-rej r-call-non-function 001 3 "called name is not a function" <<'EOF'
+rej r_call_non_function 001 3 "called name is not a function" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 x <- 1;
     $ret x(1);
 }
 EOF
-rej r-function-as-value 001 2 "a function name is not a value (call it with arguments)" <<'EOF'
+rej r_function_as_value 001 2 "a function name is not a value (call it with arguments)" <<'EOF'
 $fn:"f"() -> int64 { $ret 0; }
 $fn:"main"() -> int64 { $ret f; }
 EOF
-rej r-struct-as-value 001 2 "a struct name is not a value" <<'EOF'
+rej r_struct_as_value 001 2 "a struct name is not a value" <<'EOF'
 $struct: S { int64 a; }
 $fn:"main"() -> int64 { $ret S; }
 EOF
-rej r-buf-elem-type 001 1 "buffer element type must be uint8" <<'EOF'
+rej r_buf_elem_type 001 1 "buffer element type must be uint8" <<'EOF'
 $buf[int64:8] b;
 EOF
-rej r-buf-size-zero 001 1 "buffer size must be at least 1" <<'EOF'
+rej r_buf_size_zero 001 1 "buffer size must be at least 1" <<'EOF'
 $buf[uint8:0] b;
 EOF
-rej r-buf-size-ident 001 1 "expected integer literal" <<'EOF'
+rej r_buf_size_ident 001 1 "expected integer literal" <<'EOF'
 $buf[uint8:n] b;
 EOF
-rej r-buf-no-semicolon 001 2 "expected ';'" <<'EOF'
+rej r_buf_no_semicolon 001 2 "expected ';'" <<'EOF'
 $buf[uint8:8] b
 $fn:"main"() { }
 EOF
-rej r-fn-reserved-name 001 1 "function name is reserved for an intrinsic" <<'EOF'
+rej r_fn_reserved_name 001 1 "function name is reserved for an intrinsic" <<'EOF'
 $fn:"load_u8"(ptr p) -> int64 { $ret 0; }
 EOF
-rej r-fn-invalid-name-empty 001 1 "function name is not a valid identifier" <<'EOF'
+rej r_fn_invalid_name_empty 001 1 "function name is not a valid identifier" <<'EOF'
 $fn:""() { }
 EOF
-rej r-fn-invalid-name-chars 001 1 "function name is not a valid identifier" <<'EOF'
+rej r_fn_invalid_name_chars 001 1 "function name is not a valid identifier" <<'EOF'
 $fn:"a b"() { }
 EOF
-rej r-fn-invalid-name-digit 001 1 "function name is not a valid identifier" <<'EOF'
+rej r_fn_invalid_name_digit 001 1 "function name is not a valid identifier" <<'EOF'
 $fn:"1a"() { }
 EOF
-rej r-fn-invalid-name-dunder 001 1 "function name is not a valid identifier" <<'EOF'
+rej r_fn_invalid_name_dunder 001 1 "function name is not a valid identifier" <<'EOF'
 $fn:"__init__"() { }
 EOF
-rej r-intrinsic-arity-load 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
+rej r_intrinsic_arity_load 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
 $fn:"main"() -> int64 {
     $ret load_u8(1, 2);
 }
 EOF
-rej r-intrinsic-arity-store 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
+rej r_intrinsic_arity_store 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
 $fn:"main"() -> int64 {
     store_u8(1);
     $ret 0;
 }
 EOF
-rej r-intrinsic-arity-store-three 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
+rej r_intrinsic_arity_store_three 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
 $fn:"main"() -> int64 {
     store_i64(1, 2, 3);
     $ret 0;
 }
 EOF
-rej r-sys-arity-write 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
+rej r_sys_arity_write 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
 $fn:"main"() -> int64 {
     $ret $sys_write(1, 2);
 }
 EOF
-rej r-sys-arity-exit 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
+rej r_sys_arity_exit 001 2 "wrong number of arguments for an intrinsic" <<'EOF'
 $fn:"main"() -> int64 {
     $sys_exit();
     $ret 0;
 }
 EOF
-rej r-addr-of-literal 001 2 "addr_of needs the name of a local variable or parameter" <<'EOF'
+rej r_addr_of_literal 001 2 "addr_of needs the name of a local variable or parameter" <<'EOF'
 $fn:"main"() -> int64 {
     $ret addr_of(1);
 }
 EOF
-rej r-addr-of-buf 001 3 "addr_of needs the name of a local variable or parameter" <<'EOF'
+rej r_addr_of_buf 001 3 "addr_of needs the name of a local variable or parameter" <<'EOF'
 $buf[uint8:8] b;
 $fn:"main"() -> int64 {
     $ret addr_of(b);
 }
 EOF
-rej r-lex-bad-int 001 2 "malformed integer literal" <<'EOF'
+rej r_lex_bad_int 001 2 "malformed integer literal" <<'EOF'
 $fn:"main"() -> int64 {
     $ret 12ab;
 }
 EOF
-rej r-lex-int-overflow 001 2 "integer literal does not fit in 64 bits" <<'EOF'
+rej r_lex_int_overflow 001 2 "integer literal does not fit in 64 bits" <<'EOF'
 $fn:"main"() -> int64 {
     $ret 0x1FFFFFFFFFFFFFFFF;
 }
 EOF
-rej r-lex-unterminated-string 001 2 "newline in string literal" <<'EOF'
+rej r_lex_unterminated_string 001 2 "newline in string literal" <<'EOF'
 $fn:"main"() -> int64 {
     $ret "abc;
 }
 EOF
-rej r-lex-block-comment 001 2 "unterminated block comment" <<'EOF'
+rej r_lex_block_comment 001 2 "unterminated block comment" <<'EOF'
 $fn:"main"() -> int64 {
     /? never closed
 }
 EOF
-rej r-line-after-comments 001 6 "unknown name" <<'EOF'
+rej r_line_after_comments 001 6 "unknown name" <<'EOF'
 # one
 /? two
 three ?/
@@ -778,7 +778,7 @@ EOF
 
 
 # ---- block scoping, declaration pre-scan, typing rules (review items D01-D12)
-acc a-block-sibling-reuse <<'EOF'
+acc a_block_sibling_reuse <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $var: int64 t <- 1; }
     $if (1) { $var: int64 t <- 2; }
@@ -786,42 +786,42 @@ $fn:"main"() -> int64 {
     $ret 0;
 }
 EOF
-acc a-block-outer-after-inner-closed <<'EOF'
+acc a_block_outer_after_inner_closed <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $var: int64 t <- 1; }
     $var: int64 t <- 5;
     $ret t;
 }
 EOF
-acc a-struct-use-before-definition <<'EOF'
+acc a_struct_use_before_definition <<'EOF'
 $fn:"f"(S s) -> int64 { $ret s.v; }
 $struct: S { int64 v; T next; }
 $struct: T { S back; int64 w; }
 $fn:"main"() -> int64 { $var: S s <- 0; $var: T t <- s.next; $ret f(s) + t.w; }
 EOF
-acc a-struct-mutually-recursive <<'EOF'
+acc a_struct_mutually_recursive <<'EOF'
 $struct: A { B b; int64 x; }
 $struct: B { A a; int64 y; }
 $fn:"main"() -> int64 { $ret 0; }
 EOF
-acc a-forward-call-types <<'EOF'
+acc a_forward_call_types <<'EOF'
 $fn:"main"() -> int64 { $var: uint64 r <- later(1, 2); $ret r > 5; }
 $fn:"later"(int64 a, int64 b) -> uint64 { $ret 0x9000000000000000; }
 EOF
-acc a-local-named-like-function <<'EOF'
+acc a_local_named_like_function <<'EOF'
 $fn:"main"() -> int64 { $var: int64 f <- 3; $ret f(); }
 $fn:"f"() -> int64 { $ret 7; }
 EOF
-acc a-ptr-difference <<'EOF'
+acc a_ptr_difference <<'EOF'
 $fn:"main"(ptr p, ptr q) -> int64 { $ret (p - q) < 0; }
 EOF
-acc a-literal-adoption <<'EOF'
+acc a_literal_adoption <<'EOF'
 $fn:"main"(uint64 big) -> int64 { $ret (5 < big) + (7 // big) + (big >&s 1) + (1 + 2 < big); }
 EOF
-acc a-void-main-expression-statement <<'EOF'
+acc a_void_main_expression_statement <<'EOF'
 $fn:"main"() { 77 + 1; }
 EOF
-acc a-narrowing <<'EOF'
+acc a_narrowing <<'EOF'
 $struct: N { uint8 b; bool f; }
 $fn:"g"(uint8 a, bool c) -> uint8 { $ret a + 1; }
 $fn:"h"(int64 x) -> bool { $ret x; }
@@ -834,7 +834,7 @@ $fn:"main"() -> int64 {
     $ret g(255, 3) + h(9);
 }
 EOF
-acc a-long-else-if-chain <<'EOF'
+acc a_long_else_if_chain <<'EOF'
 $fn:"main"(int64 a) -> int64 {
     $if (a == 0) { $ret 0; } $else $if (a == 1) { $ret 1; } $else $if (a == 2) { $ret 2; }
     $else $if (a == 3) { $ret 3; } $else $if (a == 4) { $ret 4; } $else $if (a == 5) { $ret 5; }
@@ -843,26 +843,26 @@ $fn:"main"(int64 a) -> int64 {
 }
 EOF
 
-rej r-block-var-after-block 001 3 "unknown name" <<'EOF'
+rej r_block_var_after_block 001 3 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     $if (1) { $var: int64 t <- 1; }
     $ret t;
 }
 EOF
-rej r-block-shadow-outer 001 3 "redefinition of a parameter or local variable in the same function" <<'EOF'
+rej r_block_shadow_outer 001 3 "redefinition of a parameter or local variable in the same function" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 t <- 0;
     $if (1) { $var: int64 t <- 1; }
     $ret t;
 }
 EOF
-rej r-block-shadow-param 001 2 "redefinition of a parameter or local variable in the same function" <<'EOF'
+rej r_block_shadow_param 001 2 "redefinition of a parameter or local variable in the same function" <<'EOF'
 $fn:"main"(int64 t) -> int64 {
     $while (0) { $var: int64 t <- 1; }
     $ret t;
 }
 EOF
-rej r-block-inner-var-nested-use 001 4 "unknown name" <<'EOF'
+rej r_block_inner_var_nested_use 001 4 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     $while (0) {
         $if (1) { $var: int64 t <- 1; }
@@ -871,22 +871,22 @@ $fn:"main"() -> int64 {
     $ret 0;
 }
 EOF
-rej r-call-local-not-function 001 2 "called name is not a function" <<'EOF'
+rej r_call_local_not_function 001 2 "called name is not a function" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 x <- 1; $ret x(1);
 }
 EOF
-rej r-call-buf-not-function 001 2 "called name is not a function" <<'EOF'
+rej r_call_buf_not_function 001 2 "called name is not a function" <<'EOF'
 $buf[uint8:8] b;
 $fn:"main"() -> int64 { $ret b(1); }
 EOF
-rej r-undefined-function-line-of-call 004 3 "function nosuch is not defined" <<'EOF'
+rej r_undefined_function_line_of_call 004 3 "function nosuch is not defined" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 1;
     $ret a + nosuch(a);
 }
 EOF
-rej r-unknown-name-line-of-name 001 2 "unknown name" <<'EOF'
+rej r_unknown_name_line_of_name 001 2 "unknown name" <<'EOF'
 $fn:"main"() -> int64 {
     $ret foo
 
@@ -895,38 +895,38 @@ $fn:"main"() -> int64 {
     + 1;
 }
 EOF
-rej r-fn-then-struct-same-name 001 2 "name is already declared" <<'EOF'
+rej r_fn_then_struct_same_name 001 2 "name is already declared" <<'EOF'
 $fn:"S"() { }
 $struct: S { }
 EOF
-rej r-struct-then-fn-same-name 001 2 "function name is already declared as something else" <<'EOF'
+rej r_struct_then_fn_same_name 001 2 "function name is already declared as something else" <<'EOF'
 $struct: S { }
 $fn:"S"() { }
 EOF
-rej r-buf-then-fn-same-name 001 2 "function name is already declared as something else" <<'EOF'
+rej r_buf_then_fn_same_name 001 2 "function name is already declared as something else" <<'EOF'
 $buf[uint8:8] thing;
 $fn:"thing"() { }
 EOF
-rej r-fn-then-buf-same-name 001 2 "name is already declared" <<'EOF'
+rej r_fn_then_buf_same_name 001 2 "name is already declared" <<'EOF'
 $fn:"thing"() { }
 $buf[uint8:8] thing;
 EOF
-rej r-struct-defined-twice-after-use 001 3 "name is already declared" <<'EOF'
+rej r_struct_defined_twice_after_use 001 3 "name is already declared" <<'EOF'
 $fn:"f"(S s) { }
 $struct: S { int64 a; }
 $struct: S { int64 b; }
 EOF
-rej r-struct-field-dup-prescan 001 2 "duplicate struct field" <<'EOF'
+rej r_struct_field_dup_prescan 001 2 "duplicate struct field" <<'EOF'
 $struct: S { int64 a;
     int64 a; }
 $fn:"f"(S s) { }
 EOF
-rej r-struct-field-bad-type-after-use 001 2 "unknown type name" <<'EOF'
+rej r_struct_field_bad_type_after_use 001 2 "unknown type name" <<'EOF'
 $struct: S { int64 a;
     Nosuch b; }
 $fn:"f"(S s) -> int64 { $ret s.b; }
 EOF
-rej r-unsupported-type-after-prescan 001 3 "unsupported Language-1 type: int32" <<'EOF'
+rej r_unsupported_type_after_prescan 001 3 "unsupported Language-1 type: int32" <<'EOF'
 $fn:"main"() -> int64 {
     $var: int64 a <- 0;
     $var: int32 b <- 0;
@@ -936,7 +936,7 @@ EOF
 
 
 # ---- re-review items R1, R6, R7
-acc a-struct-pointer-difference <<'EOF'
+acc a_struct_pointer_difference <<'EOF'
 $struct: N { int64 v; }
 $buf[uint8:256] bb;
 $fn:"main"() -> int64 {
@@ -946,7 +946,7 @@ $fn:"main"() -> int64 {
     $ret ((a - b) < 0) + ((a - b) // 8) + ((p - b) < 0) + ((a - p) > 0);
 }
 EOF
-acc a-buf-used-before-declaration <<'EOF'
+acc a_buf_used_before_declaration <<'EOF'
 $fn:"main"() -> int64 {
     store_u8(late, 7);
     store_i64(late2 + 8, 9);
@@ -955,61 +955,61 @@ $fn:"main"() -> int64 {
 $buf[uint8:3] late;
 $buf[uint8:64] late2;
 EOF
-acc a-buf-used-before-declaration-between-fns <<'EOF'
+acc a_buf_used_before_declaration_between_fns <<'EOF'
 $fn:"a"() -> int64 { $ret load_u8(mid); }
 $buf[uint8:8] mid;
 $fn:"main"() -> int64 { $ret a() + load_u8(tail); }
 $buf[uint8:8] tail;
 EOF
-rej r-reserved-struct-int64 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_struct_int_sixty_four 001 1 "name is a reserved type name" <<'EOF'
 $struct: int64 { }
 EOF
-rej r-reserved-struct-void 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_struct_void 001 1 "name is a reserved type name" <<'EOF'
 $struct: void { int64 a; }
 EOF
-rej r-reserved-struct-ptr 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_struct_ptr 001 1 "name is a reserved type name" <<'EOF'
 $struct: ptr { }
 EOF
-rej r-reserved-buf-ptr 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_buf_ptr 001 1 "name is a reserved type name" <<'EOF'
 $buf[uint8:8] ptr;
 EOF
-rej r-reserved-buf-bool 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_buf_bool 001 1 "name is a reserved type name" <<'EOF'
 $buf[uint8:8] bool;
 EOF
-rej r-reserved-buf-uint8 001 2 "name is a reserved type name" <<'EOF'
+rej r_reserved_buf_uint_eight 001 2 "name is a reserved type name" <<'EOF'
 $fn:"main"() { }
 $buf[uint8:8] uint8;
 EOF
-rej r-reserved-fn-int64 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_fn_int_sixty_four 001 1 "name is a reserved type name" <<'EOF'
 $fn:"int64"() { }
 EOF
-rej r-reserved-fn-uint64 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_fn_uint_sixty_four 001 1 "name is a reserved type name" <<'EOF'
 $fn:"uint64"(int64 a) -> int64 { $ret a; }
 EOF
-rej r-reserved-fn-bool 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_fn_bool 001 1 "name is a reserved type name" <<'EOF'
 $fn:"bool"() { }
 EOF
-rej r-reserved-fn-void 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_fn_void 001 1 "name is a reserved type name" <<'EOF'
 $fn:"void"() { }
 EOF
-rej r-reserved-fn-uint8 001 1 "name is a reserved type name" <<'EOF'
+rej r_reserved_fn_uint_eight 001 1 "name is a reserved type name" <<'EOF'
 $fn:"uint8"() { }
 EOF
-rej r-buf-dup-after-use 001 3 "name is already declared" <<'EOF'
+rej r_buf_dup_after_use 001 3 "name is already declared" <<'EOF'
 $fn:"main"() -> int64 { store_u8(b, 1); $ret 0; }
 $buf[uint8:8] b;
 $buf[uint8:8] b;
 EOF
-rej r-buf-size-zero-after-use 001 2 "buffer size must be at least 1" <<'EOF'
+rej r_buf_size_zero_after_use 001 2 "buffer size must be at least 1" <<'EOF'
 $fn:"main"() -> int64 { $ret 0; }
 $buf[uint8:0] b;
 EOF
 
 # ================================================================ reject: other tags (limits / unresolved symbols)
-rej r4-undefined-function 004 1 "function nosuch is not defined" <<'EOF'
+rej r_four_undefined_function 004 1 "function nosuch is not defined" <<'EOF'
 $fn:"main"() -> int64 { $ret nosuch(1); }
 EOF
-rej r4-main-missing 004 2 "function main is not defined" <<'EOF'
+rej r_four_main_missing 004 2 "function main is not defined" <<'EOF'
 $fn:"f"() -> int64 { $ret 0; }
 EOF
 {
@@ -1017,19 +1017,19 @@ EOF
   i=0; while [ $i -lt 65 ]; do printf '$while (0) {\n'; i=$((i + 1)); done
   i=0; while [ $i -lt 65 ]; do printf '}\n'; i=$((i + 1)); done
   printf '$ret 0;\n}\n'
-} > r2-loop-depth-65.vtra
-printf '[ERR_BOOT_002] loops nested deeper than 64 levels (r2-loop-depth-65.vtra:66)\n' > r2-loop-depth-65.err
+} > r_two_loop_depth_sixty_five.vtra
+printf '[ERR_BOOT_002] loops nested deeper than 64 levels (r_two_loop_depth_sixty_five.vtra:66)\n' > r_two_loop_depth_sixty_five.err
 {
   printf '$fn:"main"() -> int64 {\n'
   i=0; while [ $i -lt 64 ]; do printf '$while (0) {\n'; i=$((i + 1)); done
   i=0; while [ $i -lt 64 ]; do printf '}\n'; i=$((i + 1)); done
   printf '$ret 0;\n}\n'
-} > a-loop-depth-64.vtra
-: > a-loop-depth-64.ok
-rej r2-buf-too-big 002 2 "total \$buf size exceeds 4 GiB" <<'EOF'
+} > a_loop_depth_sixty_four.vtra
+: > a_loop_depth_sixty_four.ok
+rej r_two_buf_too_big 002 2 "total \$buf size exceeds 4 GiB" <<'EOF'
 $buf[uint8:0xF0000000] a;
 $buf[uint8:0x20000000] b;
 EOF
-rej r2-buf-huge 002 1 "total \$buf size exceeds 4 GiB" <<'EOF'
+rej r_two_buf_huge 002 1 "total \$buf size exceeds 4 GiB" <<'EOF'
 $buf[uint8:0x100000000] a;
 EOF
