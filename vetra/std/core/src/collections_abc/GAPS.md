@@ -10,7 +10,7 @@ Rigorous tests still to write: differential tests of OrdTable against an awk mod
 | 2.4 ChainMap | subset | four layers, new_child, parents, flatten |
 | 2.5 namedtuple, 2.7 User* | blocked | `$comptime` type factory, inheritance |
 | 2.6 BoundedDeque | done | in `collections` |
-| 3 ABC traits | subset | data tables, conformance, inference, registration; traits and `$dyn` dispatch blocked |
+| 3 ABC traits | subset | `$trait` Sized, Container, Mapping with impls for OrdTable, Counter, DefaultDict and bounded helpers (`abc_traits`, level 8); data tables, conformance, inference, registration; traits and `$dyn` dispatch blocked |
 | 4 generator and coroutine machines | blocked | `$stmac`, async |
 | `str` keys | not-built | OrdTable keys are words (collections has `StrMap`) |
 | 13.4 errors | done | in `collections/errors` |

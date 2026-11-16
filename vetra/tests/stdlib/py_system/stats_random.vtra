@@ -1,0 +1,15 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::stats_basic;
+$fn:"main"() -> int64 {
+    $var: NormalDist x; $var: NormalDist y; $var: float64 o <- 0.0; $var: StatsRng g; $var: Arr[float64:400] s; $var: float64 m <- 0.0; $var: float64 sd <- 0.0;
+    tk_init();
+    stats_normaldist_new(0.0, 1.0, &x); stats_normaldist_new(1.0, 2.0, &y);
+    tk_i64(stats_normaldist_inv_cdf(&y, 0.975, &o)); tk_i64((o * 1000.0) as int64);
+    tk_i64(stats_normaldist_overlap(&x, &y, &o)); tk_i64((o * 1000.0) as int64);
+    stats_rng_seed(&g, 7);
+    tk_i64(stats_normaldist_samples(&x, &g, s[0:400])); stats_fmean(s[0:400], &m); stats_fstdev(s[0:400], &sd);
+    tk_i64((fabs(m) < 0.2) as int64); tk_i64((fabs(sd - 1.0) < 0.2) as int64);
+    tk_i64(stats_kde_random(s[0:5], 1.0, 3, &g, s[10:20])); tk_nl();
+    $ret tk_finish();
+}

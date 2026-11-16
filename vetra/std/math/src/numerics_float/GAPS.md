@@ -7,3 +7,6 @@
 | ulp-level accuracy | subset | about 1e-14 relative; rigorous tests against a long precision oracle still to write |
 | transforms (dft, fft, dct, dst, dht, wht, goertzel, ntt, prev_fast_len) | done | ftransform part; n up to 4096, O(n^2) for dft/dct/dst/dht; rest of the tr_ stubs (stft, wavelets, cwt, czt, multi dimensional, radon, hough) stay blocked: need generics or tensors |
 | vectors (dot, hermitian, metric, cross, triple products, outer, project, MGS, householder, givens) | done | fvector part; get_blas_funcs, get_lapack_funcs, tiled gemm pipeline stay blocked (closures, async) |
+| bit level, complex (pairs), special (zeta, expint, bessel j i k y, spherical), orthogonal polynomials, random helpers, narrow ops, fma (error free), fromfp | done | fscalar_more; fma is exact except rare double rounding; narrow ops round twice |
+| real, short time, n dimensional, lapped, wavelet, chirp, projection transforms; idst; exact ntt convolution; fourier series; residue_s | done | ftransform_more, ftransform |
+| fht, ifht, fhtoffset (FFTLog, complex gamma), residuez, prng entropy seeding fsm, pipelines | blocked | complex gamma and unit delay forms not built; fsm needs the machine directive |

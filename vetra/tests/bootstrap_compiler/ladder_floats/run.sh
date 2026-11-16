@@ -20,7 +20,7 @@ REF=$PRIMITIVE
 TABLE=${FLOAT_TABLE:-$ROOT/bootstrap/spec/ladder_templates_h.table}
 TOOLS=$ROOT/bootstrap/tools
 if [ -z "${CANDIDATE:-}" ]; then
-    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 24 > "$T_DIR/build.out" 2>&1 \
+    "$REF" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/candidate" --arena-mb 64 > "$T_DIR/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit: $(head -c 300 "$T_DIR/build.out")"; t_summary; exit 1; }
     CANDIDATE=$T_DIR/candidate
 fi

@@ -35,3 +35,4 @@ Facade `../time.vtra`, parts in this folder. Import `$import: $stdlib::time;` (c
 * Parsers are strict: the whole input must match, a weekday name must agree with the date, an offset is required for `time_parse_datetime` (except with `%s`, which is UTC), seconds default to zero only when the pattern has no seconds field. `time_parse_rfc2822` also accepts the obsolete zone names (`UT GMT EST EDT CST CDT MST MDT PST PDT`).
 * Human durations: `month` is 2630016 s and `year` 31557600 s (humantime); fractions are refused; a bare number is seconds only when it is the whole text.
 * Rounding of durations (`floor_to`, `ceil_to`, `round_to`) is exact on 128 bit counts; round is nearest with ties to even.
+`floatdur` (level 6): `TimeDuration_from_secs_f64/f32`, `_as_secs_f64/f32`, `_mul_f64`, `_div_f64`, `_div_duration_f64`, `SignedDuration_as_secs_f64`; TIME_E_INVALID_FLOAT on bad input. The facade is level 6.

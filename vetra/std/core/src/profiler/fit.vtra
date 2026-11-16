@@ -1,0 +1,49 @@
+$lang: 8;
+# fit.vtra : the float parts of the profiler (doc 5, 6): least squares line, drift slope of a sample series, power law exponent estimate for complexity, and a closure based timed call.
+$fn:"prof_linear_fit"(&[float64] x, &[float64] y, &float64 slope, &float64 intercept) -> int64 {
+    $if (x.len != y.len || x.len < 2) { $ret 1; }
+    $var: float64 n <- x.len as float64; $var: float64 sx <- 0.0; $var: float64 sy <- 0.0; $var: float64 sxx <- 0.0; $var: float64 sxy <- 0.0; $var: uint64 i <- 0;
+    $while (i < x.len) { sx <- sx + x[i]; sy <- sy + y[i]; sxx <- sxx + x[i] * x[i]; sxy <- sxy + x[i] * y[i]; i += 1; }
+    $var: float64 d <- n * sxx - sx * sx;
+    $if (d == 0.0) { $ret 2; }
+    *slope <- (n * sxy - sx * sy) / d;
+    *intercept <- (sy - *slope * sx) / n;
+    $ret 0;
+}
+# drift: slope of the series against its index
+$fn:"prof_drift_slope"(&[float64] samples, &float64 slope) -> int64 {
+    $if (samples.len < 2) { $ret 1; }
+    $var: float64 sx <- 0.0; $var: float64 sy <- 0.0; $var: float64 sxx <- 0.0; $var: float64 sxy <- 0.0; $var: uint64 i <- 0; $var: float64 xi <- 0.0; $var: float64 n <- samples.len as float64;
+    $while (i < samples.len) { xi <- i as float64; sx <- sx + xi; sy <- sy + samples[i]; sxx <- sxx + xi * xi; sxy <- sxy + xi * samples[i]; i += 1; }
+    *slope <- (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    $ret 0;
+}
+$fn:"prof_ln"(float64 x) -> float64 {
+    $var: float64 m <- x; $var: float64 e <- 0.0;
+    $while (m > 1.5) { m <- m * 0.5; e <- e + 1.0; }
+    $while (m < 0.75) { m <- m * 2.0; e <- e - 1.0; }
+    $var: float64 z <- (m - 1.0) / (m + 1.0); $var: float64 z2 <- z * z; $var: float64 t <- z; $var: float64 s <- 0.0; $var: int64 i <- 1;
+    $while (i < 60) { s <- s + t / (i as float64); t <- t * z2; i += 2; }
+    $ret 2.0 * s + e * 0.6931471805599453;
+}
+# exponent k of time ~ size^k from measurements (log log slope); the class is 0 constant, 1 linear, 2 quadratic, 3 cubic or higher by rounding k
+$fn:"prof_estimate_exponent"(&[float64] size, &[float64] time, &float64 k) -> int64 {
+    $if (size.len != time.len || size.len < 2) { $ret 1; }
+    $var: float64 sx <- 0.0; $var: float64 sy <- 0.0; $var: float64 sxx <- 0.0; $var: float64 sxy <- 0.0; $var: uint64 i <- 0; $var: float64 lx <- 0.0; $var: float64 ly <- 0.0; $var: float64 n <- size.len as float64;
+    $while (i < size.len) {
+        $if (size[i] <= 0.0 || time[i] <= 0.0) { $ret 3; }
+        lx <- prof_ln(size[i]); ly <- prof_ln(time[i]);
+        sx <- sx + lx; sy <- sy + ly; sxx <- sxx + lx * lx; sxy <- sxy + lx * ly; i += 1;
+    }
+    $var: float64 d <- n * sxx - sx * sx;
+    $if (d == 0.0) { $ret 2; }
+    *k <- (n * sxy - sx * sy) / d;
+    $ret 0;
+}
+# elapsed time of f(arg) read through a clock closure
+$fn:"prof_timed_call"[A, R](fn() -> uint64 clock, fn(A) -> R f, A arg, &uint64 elapsed) -> R {
+    $var: uint64 t0 <- clock();
+    $var: R r <- f(arg);
+    *elapsed <- clock() - t0;
+    $ret r;
+}

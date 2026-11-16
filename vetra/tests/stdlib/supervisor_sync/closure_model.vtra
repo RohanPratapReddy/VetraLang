@@ -1,0 +1,18 @@
+# closure_model.vtra : closure update and simulated CPU forms; exit status is the number of the first failing check.
+$lang: 9;
+$import: $ts::thread_support;
+$import: $stdlib::supervisor_sync;
+$fn:"main"() -> int64 {
+    $var: SimCpu c; $var: WideCell w; $var: uint64 saved <- 0; $var: uint64 res <- 0; $var: uint64 k <- 5;
+    $var: &uint8 wp <- thread_arena() + 61000;
+    atomic_store_u64(wp, 10);
+    $if (gate_update_bounded_fn(wp, 4, |uint64 x| -> uint64 x * 2 + k, &res) != 0) { $ret 1; }
+    $if (res != 25) { $ret 2; }
+    sim_cpu_init(&c); critical_enter_sim(&c, &saved); $if (c.irq_on || saved != 1) { $ret 3; }
+    critical_enter_sim(&c, &saved); $if (saved != 0) { $ret 4; }
+    critical_exit_sim(&c, 0); critical_exit_sim(&c, 1); $if (!c.irq_on) { $ret 5; }
+    ipi_doorbell_write_sim(&c, 3); $if (c.doorbells != 8) { $ret 6; }
+    tlb_invalidate_local_sim(&c, 0x12345); $if (c.tlb_log[0] != 0x12000) { $ret 7; }
+    w.lo <- 1; w.hi <- 2; $if (gate_cas_once_wide_sim(&w, 1, 3, 9, 9) != 1 || gate_cas_once_wide_sim(&w, 1, 2, 7, 8) != 0 || w.hi != 8) { $ret 8; }
+    $ret 0;
+}

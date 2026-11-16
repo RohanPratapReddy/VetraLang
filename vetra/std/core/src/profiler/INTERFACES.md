@@ -12,3 +12,4 @@ Facade `../profiler.vtra`, parts in this folder; import `$stdlib::profiler` (or 
 
 Parts: `errors`, `clock`, `hist` (`prof_hist_*`), `spans` (`prof_start/pause/resume/stop/begin/end`, `prof_counter_*`), `sampler` (`SampleSet`, `prof_frame_intern`, `prof_sample_add`, `prof_ss_fold`), `export` (`prof_export_folded/speedscope/chrome/pprof`), `memprof` (`AllocProf`, `AllocProf_as_allocator`, leak and site statistics).
 Depends on `debug::textout` for the writer and `mem::interface` for the allocator type.
+`fit` (level 8): `prof_linear_fit`, `prof_drift_slope`, `prof_estimate_exponent`, `prof_ln`, `prof_timed_call[A, R]`.

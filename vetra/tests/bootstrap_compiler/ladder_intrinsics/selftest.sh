@@ -16,7 +16,7 @@ export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 t_init ladder_intrinsics_selftest
 W=$T_DIR/m; mkdir -p "$W"
 if [ -z "${CANDIDATE:-}" ]; then
-    "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$W/real" --arena-mb 24 > "$W/build.out" 2>&1 \
+    "$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$W/real" --arena-mb 64 > "$W/build.out" 2>&1 \
         || { t_fail build "the primitive compiler rejected the committed unit"; t_summary; exit 1; }
     CANDIDATE=$W/real
 fi

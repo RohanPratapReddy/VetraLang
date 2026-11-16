@@ -12,7 +12,7 @@ export STRESS_NO_CHAIN=1 STRESS_FUZZ_N=150 STRESS_SCALE=5
 ROOT=$(cd "$HERE/../../.." && pwd)
 PRIMITIVE=${PRIMITIVE:-$(sh "$ROOT/bootstrap/primitive/build.sh" release "$tmp/pb")} || fail "primitive build"
 export PRIMITIVE
-"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$tmp/real" --arena-mb 24 || fail "candidate build"
+"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$tmp/real" --arena-mb 64 || fail "candidate build"
 CANDIDATE=$tmp/real sh "$HERE/run.sh" structs big params fnptr enum expr recur limits hand fuzz > "$tmp/good.out" 2>&1 || { cat "$tmp/good.out"; fail "the faithful run failed"; }
 STRESS_CORRUPT=1 CANDIDATE=$tmp/real sh "$HERE/run.sh" structs big params fnptr enum expr recur limits > "$tmp/bad.out" 2>&1 && fail "corrupted expectations were accepted"
 for fam in structs big params fnptr enum expr recur limits; do grep -q "FAIL aggregate_stress/$fam/" "$tmp/bad.out" || fail "family $fam did not fail on a corrupted expectation"; done

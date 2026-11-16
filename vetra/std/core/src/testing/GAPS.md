@@ -13,8 +13,8 @@
 | 6.3 outcomes | subset | Passed, Failed, Error, Skipped, Ignored, XFailed, XPassed, Panicked produced; TimedOut and Flaky declared only |
 | 6.4 selection language | done | tag, path, name, kind, outcome predicates, syntax error offset; `changed(since:)` is a syntax error |
 | 7.2, 7.3 scheduling, determinism | subset | declaration order, flat or module aware shuffle, shard, per item seed (D1 D2 D6), report order; one worker, no timeouts, repeat or matrix |
-| 8 property testing | blocked | needs generics and closures |
-| 9 mocking | blocked | needs traits and closures |
+| 8 property testing | subset (`property`, level 8) | `testing_prop_check[T]` with generator, property and shrink closures, shrunk counterexample; no stateful or collection strategies |
+| 9 mocking | subset | `TestMock` call recorder over a stub closure; trait based mocks not built |
 | 10 snapshot and golden | subset | in memory compare with trailing whitespace normalisation, accept mode, path form; file IO and inline rewrite not built |
 | 11 doubles for time, fs, network | blocked | the time module offers a scripted backend already |
 | 12 to 16 bench, coverage, mutation, fuzz | blocked | engine services |

@@ -10,3 +10,4 @@ Facade `../builtins_ref.vtra`; import `$import: $sc::builtins_ref;` (`--root sc=
 | `Option[T]` | `bool` found plus out parameter | payload enums |
 
 Functions: `builtins_bin oct hex chr ord abs divmod pow mul_ok sum min max all any sorted reversed zip_strict_check round_even exc_table exc_count exc_parent is_subclass info_text dynamic_code unsupported checklist_count debug`.
+`generic` (level 8): see GAPS.md; structs `BiPair[A, B]`, `BiIndexed[T]`, `BiIter[T]`.

@@ -1,0 +1,12 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::testing;
+$fn:"main"() -> int64 {
+    $var: int64 o <- 0; $var: TestMock m; $var: int64 lim <- 1000;
+    tk_init();
+    tk_i64(testing_prop_check[int64](1, 200, |uint64 r| -> int64 ((r % 2000) as int64) - 1000, |int64 x| -> bool x * x >= 0, |int64 x| -> int64 x // 2, &o));
+    tk_i64(testing_prop_check[int64](1, 200, |uint64 r| -> int64 ((r % 2000) as int64) - 1000, |int64 x| -> bool x < 5, |int64 x| -> int64 x - 1, &o)); tk_i64(o);
+    testing_mock_new(&m); tk_i64(testing_mock_call(&m, |int64 x| -> int64 x + lim, 4)); tk_i64(testing_mock_call(&m, |int64 x| -> int64 x + lim, 7));
+    tk_i64(testing_mock_verify_times(&m, 2) as int64); tk_i64(m.last_arg); tk_nl();
+    $ret tk_finish();
+}

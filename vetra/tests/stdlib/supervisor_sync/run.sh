@@ -8,11 +8,12 @@ RUN=$(mktemp -d "${TMPDIR:-/tmp}/ssync.XXXXXX") || exit 99
 trap 'rm -rf "$RUN"' EXIT
 if [ -z "${BOOT_COMPILER:-}" ]; then
     PRIM=$(sh "$VETRA/bootstrap/primitive/build.sh" release "$RUN/prim") || { echo "run.sh: primitive build failed"; exit 1; }
-    "$PRIM" "$VETRA/bootstrap/src/bootstrap_compiler.vtra" -o "$RUN/boot" --arena-mb 24 || { echo "run.sh: compiler build failed"; exit 1; }
+    "$PRIM" "$VETRA/bootstrap/src/bootstrap_compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot
 fi
+export BOOT_COMPILER
 rc=0
-for u in single_thread threads_gate threads_join threads_ring threads_seq threads_ipi; do
+for u in single_thread closure_model threads_gate threads_join threads_ring threads_seq threads_ipi; do
     sh "$(dirname "$0")/../../tools/boot_pk.sh" "$HERE/$u.vtra" -o "$RUN/$u" --arena-mb 48 --root stdlib="$VETRA/std/systems/src" --root ts="$HERE" || { echo "FAIL $u: compile"; rc=1; continue; }
     timeout 60 "$RUN/$u"; st=$?
     if [ "$st" -eq 0 ]; then echo "ok   $u"; else echo "FAIL $u: status $st"; rc=1; fi

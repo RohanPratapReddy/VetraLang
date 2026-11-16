@@ -152,3 +152,64 @@ $fn:"stats_geometric_mean"(&[int64] a) -> int64 {
     $while (i < a.len) { $if (a[i] <= 0) { $ret 0 - ERR_STATS_DOMAIN; } s <- s + stats_flog(a[i] as float64); i += 1; }
     $ret (stats_fexp(s / (a.len as float64)) + 0.0000001) as int64;
 }
+# deterministic xorshift64 star generator for samples and kde_random
+$struct: StatsRng { uint64 s; }
+$fn:"stats_rng_seed"(&StatsRng g, uint64 seed) { $if (seed == 0) { g.s <- 88172645463325252; } $else { g.s <- seed; } $ret; }
+# uniform in the open interval (0, 1)
+$fn:"stats_rng_uniform"(&StatsRng g) -> float64 {
+    $var: uint64 x <- g.s;
+    x <- x ^ (x >&s 12); x <- x ^ (x <&s 25); x <- x ^ (x >&s 27);
+    g.s <- x;
+    $var: uint64 r <- (x * 2685821657736338717) >&s 11;
+    $ret ((r as float64) + 0.5) / (4503599627370496.0 * 2.0);
+}
+# standard normal quantile by bisection over [-8, 8] on the erf based cdf
+$fn:"stats_std_inv_cdf"(float64 p) -> float64 {
+    $var: float64 lo <- -8.0; $var: float64 hi <- 8.0; $var: float64 mid <- 0.0; $var: int64 i <- 0;
+    $while (i < 70) {
+        mid <- 0.5 * (lo + hi);
+        $if (0.5 * (1.0 + stats_erf(mid / 1.414213562373095)) < p) { lo <- mid; } $else { hi <- mid; }
+        i += 1;
+    }
+    $ret 0.5 * (lo + hi);
+}
+$fn:"stats_normaldist_inv_cdf"(&NormalDist d, float64 p, &float64 out) -> int64 {
+    $if (p <= 0.0 || p >= 1.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (d.sigma <= 0.0) { $ret ERR_STATS_DEGENERATE; }
+    *out <- d.mu + d.sigma * stats_std_inv_cdf(p);
+    $ret STATS_OK;
+}
+$fn:"stats_normaldist_overlap"(&NormalDist x, &NormalDist y, &float64 out) -> int64 {
+    $if (x.sigma <= 0.0 || y.sigma <= 0.0) { $ret ERR_STATS_DEGENERATE; }
+    $var: float64 vx <- x.sigma * x.sigma; $var: float64 vy <- y.sigma * y.sigma; $var: float64 dv <- vy - vx;
+    $if (dv == 0.0) { *out <- 1.0 - stats_erf(fabs(y.mu - x.mu) / (2.82842712474619 * x.sigma)); $ret STATS_OK; }
+    $var: float64 a <- x.mu * vy - y.mu * vx; $var: float64 dm <- y.mu - x.mu;
+    $var: float64 b <- x.sigma * y.sigma * sqrt(dm * dm + dv * (stats_flog(vy / vx)));
+    $var: float64 x1 <- (a + b) / dv; $var: float64 x2 <- (a - b) / dv;
+    $var: float64 cx1 <- 0.0; $var: float64 cy1 <- 0.0; $var: float64 cx2 <- 0.0; $var: float64 cy2 <- 0.0;
+    stats_normaldist_cdf(x, x1, &cx1); stats_normaldist_cdf(y, x1, &cy1); stats_normaldist_cdf(x, x2, &cx2); stats_normaldist_cdf(y, x2, &cy2);
+    *out <- 1.0 - (fabs(cy1 - cx1) + fabs(cy2 - cx2));
+    $ret STATS_OK;
+}
+$fn:"stats_normaldist_samples"(&NormalDist d, &StatsRng g, &[float64] out) -> int64 {
+    $if (d.sigma < 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $var: uint64 i <- 0;
+    $while (i < out.len) { out[i] <- d.mu + d.sigma * stats_std_inv_cdf(stats_rng_uniform(g)); i += 1; }
+    $ret STATS_OK;
+}
+# draws from the kernel density estimate: a random data point plus h times a kernel draw (normal, rectangular or triangular kernels)
+$fn:"stats_kde_random"(&[float64] a, float64 h, int64 kernel, &StatsRng g, &[float64] out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (kernel != 0 && kernel != 3 && kernel != 4) { $ret ERR_STATS_NOT_IMPLEMENTED; }
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: float64 u <- 0.0; $var: float64 e <- 0.0;
+    $while (i < out.len) {
+        k <- ((stats_rng_uniform(g) * (a.len as float64)) as uint64) % a.len;
+        u <- stats_rng_uniform(g);
+        $if (kernel == 0) { e <- stats_std_inv_cdf(u); }
+        $if (kernel == 3) { e <- 2.0 * u - 1.0; }
+        $if (kernel == 4) { $if (u < 0.5) { e <- sqrt(2.0 * u) - 1.0; } $else { e <- 1.0 - sqrt(2.0 * (1.0 - u)); } }
+        out[i] <- a[k] + h * e; i += 1;
+    }
+    $ret STATS_OK;
+}

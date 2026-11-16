@@ -9,7 +9,7 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 export PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
 t_init driver-selftest
-"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/real" --arena-mb 24 || { echo "FAIL driver-selftest: cannot build the candidate"; exit 1; }
+"$PRIMITIVE" "$ROOT/bootstrap/src/bootstrap_compiler.vtra" -o "$T_DIR/real" --arena-mb 64 || { echo "FAIL driver-selftest: cannot build the candidate"; exit 1; }
 mk() { { printf '#!/bin/sh\nREAL=%s\n' "$T_DIR/real"; cat; } > "$T_DIR/$1"; chmod +x "$T_DIR/$1"; }
 mk faithful <<'W'
 exec "$REAL" "$@"

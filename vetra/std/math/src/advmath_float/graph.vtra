@@ -1,0 +1,142 @@
+$lang: 6;
+# advmath_float/graph.vtra : graph and data driven discrete transforms (Jacobi eigen solver, graph Laplacian, graph Fourier, KLT), stationary and packet wavelets, big O classification.
+$import: ../advmath_common/gate;
+$import: ../numerics_float;
+# Jacobi eigenvalue iteration of a symmetric n x n matrix a (row major, destroyed): eigenvalues ascending in ev, eigenvectors as columns of vec (n x n)
+$fn:"dtr_jacobi_eigen"(&[float64] a, int64 n, &[float64] ev, &[float64] vec) -> int64 {
+    $if (n < 1 || n > 16 || a.len < n * n || ev.len < n || vec.len < n * n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 sweep <- 0;
+    $while (i < n * n) { vec[i] <- 0.0; i <- i + 1; }
+    i <- 0; $while (i < n) { vec[i * n + i] <- 1.0; i <- i + 1; }
+    $while (sweep < 100) {
+        $var: float64 off <- 0.0; i <- 0;
+        $while (i < n) { j <- i + 1; $while (j < n) { off <- off + a[i * n + j] * a[i * n + j]; j <- j + 1; } i <- i + 1; }
+        $if (off < 1.0e-22) { $break; }
+        i <- 0;
+        $while (i < n - 1) {
+            j <- i + 1;
+            $while (j < n) {
+                $if (fabs(a[i * n + j]) > 1.0e-18) {
+                    $var: float64 th <- (a[j * n + j] - a[i * n + i]) / (2.0 * a[i * n + j]);
+                    $var: float64 sg <- 1.0; $if (th < 0.0) { sg <- 0.0 - 1.0; }
+                    $var: float64 t <- sg / (fabs(th) + sqrt(th * th + 1.0)); $var: float64 c <- 1.0 / sqrt(t * t + 1.0); $var: float64 s <- t * c;
+                    k <- 0;
+                    $while (k < n) { $var: float64 x <- a[k * n + i]; $var: float64 y <- a[k * n + j]; a[k * n + i] <- c * x - s * y; a[k * n + j] <- s * x + c * y; k <- k + 1; }
+                    k <- 0;
+                    $while (k < n) { $var: float64 x2 <- a[i * n + k]; $var: float64 y2 <- a[j * n + k]; a[i * n + k] <- c * x2 - s * y2; a[j * n + k] <- s * x2 + c * y2; k <- k + 1; }
+                    k <- 0;
+                    $while (k < n) { $var: float64 x3 <- vec[k * n + i]; $var: float64 y3 <- vec[k * n + j]; vec[k * n + i] <- c * x3 - s * y3; vec[k * n + j] <- s * x3 + c * y3; k <- k + 1; }
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        sweep <- sweep + 1;
+    }
+    i <- 0; $while (i < n) { ev[i] <- a[i * n + i]; i <- i + 1; }
+    i <- 0;
+    $while (i < n - 1) {
+        $var: int64 m <- i; j <- i + 1; $while (j < n) { $if (ev[j] < ev[m]) { m <- j; } j <- j + 1; }
+        $if (m != i) {
+            $var: float64 t2 <- ev[i]; ev[i] <- ev[m]; ev[m] <- t2; k <- 0;
+            $while (k < n) { t2 <- vec[k * n + i]; vec[k * n + i] <- vec[k * n + m]; vec[k * n + m] <- t2; k <- k + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# combinatorial Laplacian L = D - A of an n x n adjacency matrix
+$fn:"dtr_discrete_laplace"(&[float64] adj, int64 n, &[float64] out) -> int64 {
+    $if (n < 1 || adj.len < n * n || out.len < n * n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < n) {
+        $var: float64 d <- 0.0; j <- 0;
+        $while (j < n) { d <- d + adj[i * n + j]; out[i * n + j] <- 0.0 - adj[i * n + j]; j <- j + 1; }
+        out[i * n + i] <- out[i * n + i] + d; i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+$buf[float64:256] gf_l; $buf[float64:256] gf_v; $buf[float64:16] gf_e;
+# graph Fourier transform: coefficients of the signal x in the Laplacian eigenbasis; freq receives the eigenvalues
+$fn:"dtr_graph_fourier"(&[float64] adj, int64 n, &[float64] x, &[float64] freq, &[float64] coef) -> int64 {
+    $var: int64 st <- dtr_discrete_laplace(adj, n, gf_l[0:256]);
+    $if (st != ADV_OK) { $ret st; }
+    $if (n > 16 || x.len < n || freq.len < n || coef.len < n) { $ret ADV_E_LENGTH; }
+    st <- dtr_jacobi_eigen(gf_l[0:256], n, freq, gf_v[0:256]); $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $var: int64 k <- 0;
+    $while (i < n) { $var: float64 s <- 0.0; k <- 0; $while (k < n) { s <- s + gf_v[k * n + i] * x[k]; k <- k + 1; } coef[i] <- s; i <- i + 1; }
+    $ret ADV_OK;
+}
+# spectral graph filter: the signal x with response h[i] applied to the i-th Laplacian eigencomponent
+$fn:"dtr_graph_filter"(&[float64] adj, int64 n, &[float64] x, &[float64] h, &[float64] out) -> int64 {
+    $var: int64 st <- dtr_discrete_laplace(adj, n, gf_l[0:256]);
+    $if (st != ADV_OK) { $ret st; }
+    $if (n > 16 || x.len < n || h.len < n || out.len < n) { $ret ADV_E_LENGTH; }
+    st <- dtr_jacobi_eigen(gf_l[0:256], n, gf_e[0:16], gf_v[0:256]); $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $var: int64 k <- 0; $var: int64 m <- 0;
+    $while (k < n) { out[k] <- 0.0; k <- k + 1; }
+    $while (i < n) {
+        $var: float64 s <- 0.0; k <- 0; $while (k < n) { s <- s + gf_v[k * n + i] * x[k]; k <- k + 1; }
+        m <- 0; $while (m < n) { out[m] <- out[m] + h[i] * s * gf_v[m * n + i]; m <- m + 1; }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# Karhunen-Loeve transform: samples is an m x n matrix (m observations of n variables); mean receives the column means, ev the covariance eigenvalues (ascending) and basis the eigenvectors as columns
+$fn:"dtr_klt"(&[float64] samples, int64 m, int64 n, &[float64] mean, &[float64] ev, &[float64] basis) -> int64 {
+    $if (m < 2 || n < 1 || n > 16 || samples.len < m * n || mean.len < n || ev.len < n || basis.len < n * n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
+    $while (j < n) { $var: float64 s <- 0.0; i <- 0; $while (i < m) { s <- s + samples[i * n + j]; i <- i + 1; } mean[j] <- s / (m as float64); j <- j + 1; }
+    i <- 0;
+    $while (i < n) {
+        j <- 0;
+        $while (j < n) { $var: float64 s2 <- 0.0; k <- 0; $while (k < m) { s2 <- s2 + (samples[k * n + i] - mean[i]) * (samples[k * n + j] - mean[j]); k <- k + 1; } gf_l[i * n + j] <- s2 / ((m - 1) as float64); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret dtr_jacobi_eigen(gf_l[0:256], n, ev, basis);
+}
+# stationary (undecimated) Haar wavelet transform of one level with periodic extension: approx and detail have n entries each
+$fn:"dtr_swt"(&[float64] x, int64 n, &[float64] approx, &[float64] detail) -> int64 {
+    $if (n < 2 || x.len < n || approx.len < n || detail.len < n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0;
+    $while (i < n) { $var: float64 nx <- x[(i + 1) % n]; approx[i] <- (x[i] + nx) * (0.707106781186547 + 5.2e-16); detail[i] <- (x[i] - nx) * (0.707106781186547 + 5.2e-16); i <- i + 1; }
+    $ret ADV_OK;
+}
+# full Haar wavelet packet tree to the given depth: level l holds 2^l bands of n / 2^l coefficients in out[l * n ..]; n a power of two, out has (depth + 1) * n entries
+$buf[float64:256] wp_t;
+$fn:"dtr_wavelet_packet"(&[float64] x, int64 n, int64 depth, &[float64] out) -> int64 {
+    $if (n < 2 || n > 256 || (n & (n - 1)) != 0 || depth < 1 || out.len < (depth + 1) * n || x.len < n) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 l <- 0; $var: int64 b <- 0;
+    $while (i < n) { out[i] <- x[i]; i <- i + 1; }
+    $while (l < depth) {
+        $var: int64 bands <- 1; $var: int64 q <- 0; $while (q < l) { bands <- bands * 2; q <- q + 1; }
+        $var: int64 w <- n // bands; b <- 0;
+        $if (w < 2) { $ret ADV_E_LENGTH; }
+        $while (b < bands) {
+            i <- 0;
+            $while (i < w // 2) {
+                $var: float64 u <- out[l * n + b * w + 2 * i]; $var: float64 v <- out[l * n + b * w + 2 * i + 1];
+                out[(l + 1) * n + b * w + i] <- (u + v) * (0.707106781186547 + 5.2e-16); out[(l + 1) * n + b * w + w // 2 + i] <- (u - v) * (0.707106781186547 + 5.2e-16);
+                i <- i + 1;
+            }
+            b <- b + 1;
+        }
+        l <- l + 1;
+    }
+    $ret ADV_OK;
+}
+# growth class from samples f(2^k), k = 0 .. n-1: 0 constant, 1 logarithmic, 2 linear, 3 n log n, 4 quadratic, 5 cubic, 6 exponential
+$fn:"dmath_big_o_of"(&[float64] f, &int64 cls) -> int64 {
+    $var: int64 n <- f.len;
+    $if (n < 6) { $ret ADV_E_LENGTH; }
+    $var: float64 r1 <- f[n - 1] / f[n - 2]; $var: float64 r2 <- f[n - 2] / f[n - 3];
+    $var: float64 a1 <- f[n - 1] - f[n - 2]; $var: float64 a2 <- f[n - 2] - f[n - 3];
+    $if (r1 > 2.5 && r1 > 1.4 * r2) { *cls <- 6; $ret ADV_OK; }
+    $if (r1 < 1.03) { $if (fabs(a1) < 1.0e-9 * fabs(f[n - 1])) { *cls <- 0; } $else { *cls <- 1; } $ret ADV_OK; }
+    $if (r1 < 1.6) { *cls <- 1; $ret ADV_OK; }
+    $if (r1 < 2.06) { *cls <- 2; $ret ADV_OK; }
+    $if (r1 < 3.0) { *cls <- 3; $ret ADV_OK; }
+    $if (r1 < 6.0) { *cls <- 4; $ret ADV_OK; }
+    $if (r1 < 12.0) { *cls <- 5; $ret ADV_OK; }
+    *cls <- 6; $ret ADV_OK;
+}

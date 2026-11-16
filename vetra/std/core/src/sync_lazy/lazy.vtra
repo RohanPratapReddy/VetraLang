@@ -1,0 +1,29 @@
+$lang: 8;
+# lazy.vtra : generic Once, Lazy, a guarded cell and the float atomics of std-sync-library as single thread models over closures and generics (no memory ordering: the plain model of atomics.vtra applies).
+$struct: SyncOnce[T] { T value; int64 state; }
+$fn:"sync_once_new"[T](&SyncOnce[T] c) { c.state <- 0; $ret; }
+# runs init once; later calls return the stored value
+$fn:"sync_once_get_or_init"[T](&SyncOnce[T] c, fn() -> T init) -> T {
+    $if (c.state == 0) { c.value <- init(); c.state <- 1; }
+    $ret c.value;
+}
+$fn:"sync_once_is_done"[T](&SyncOnce[T] c) -> bool { $ret c.state == 1; }
+# guarded cell: with_lock applies a closure to the value; a nested lock attempt answers 1 (would block)
+$struct: SyncGuarded[T] { T value; int64 locked; }
+$fn:"sync_guarded_new"[T](&SyncGuarded[T] g, T v) { g.value <- v; g.locked <- 0; $ret; }
+$fn:"sync_guarded_with"[T](&SyncGuarded[T] g, fn(T) -> T f) -> int64 {
+    $if (g.locked != 0) { $ret 1; }
+    g.locked <- 1; g.value <- f(g.value); g.locked <- 0;
+    $ret 0;
+}
+$fn:"sync_guarded_get"[T](&SyncGuarded[T] g) -> T { $ret g.value; }
+$struct: SyncAtomicF64 { float64 value; }
+$fn:"sync_atomic_f64_new"(&SyncAtomicF64 a, float64 v) { a.value <- v; $ret; }
+$fn:"sync_atomic_f64_load"(&SyncAtomicF64 a) -> float64 { $ret a.value; }
+$fn:"sync_atomic_f64_store"(&SyncAtomicF64 a, float64 v) { a.value <- v; $ret; }
+$fn:"sync_atomic_f64_swap"(&SyncAtomicF64 a, float64 v) -> float64 { $var: float64 o <- a.value; a.value <- v; $ret o; }
+$fn:"sync_atomic_f64_fetch_add"(&SyncAtomicF64 a, float64 d) -> float64 { $var: float64 o <- a.value; a.value <- o + d; $ret o; }
+$fn:"sync_atomic_f64_compare_exchange"(&SyncAtomicF64 a, float64 expected, float64 desired) -> bool {
+    $if (a.value == expected) { a.value <- desired; $ret true; }
+    $ret false;
+}

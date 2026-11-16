@@ -13,3 +13,4 @@ Facade `../testing.vtra`; import `$stdlib::testing` from a level 3 unit (it uses
 
 Parts: `errors`, `assert` (also line diff), `registry`, `select`, `runner` (fixtures, schedule, serial run), `report`, `snapshot`.
 Selection language and glob rules: header of `select.vtra`. A test id is `<module>::<name>`; a case id is `name[id]`, default id `case_<index>`.
+`property` (level 8): `testing_prop_check[T]`, `TestMock`, `testing_mock_new/call/verify_times`.

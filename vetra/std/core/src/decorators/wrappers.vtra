@@ -72,3 +72,8 @@ $fn:"dec_rate_limited_call"(&TokenBucket b, uint64 now_ms, fn(int64) -> int64 f,
     *out <- f(arg);
     $ret DEC_OK;
 }
+# delay with jitter: a value in [0, delay] from the caller's uniform closure (returns a number in [0, 1000)); closure replaces the missing generator
+$fn:"dec_retry_delay_jitter_ms"(uint64 backoff_ms, uint64 attempt, fn() -> uint64 uniform_milli) -> uint64 {
+    $var: uint64 d <- dec_retry_delay_ms(backoff_ms, attempt);
+    $ret d * (uniform_milli() % 1000) // 1000;
+}

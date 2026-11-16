@@ -7,7 +7,8 @@
 | quantiles, covariance, linear_regression | done exact |
 | geometric_mean, harmonic_mean, fmean (weighted), pvariance, variance, pstdev, stdev, linear correlation | done over float64 (`floats`, level 8); exp and log by series, about 1e-12 relative |
 | kde at a point with closure kernels (normal, rectangular, triangular, parabolic), NormalDist as a struct with new, from_samples, pdf, cdf | done; cdf uses the Maclaurin erf (accurate to about 1e-6 for |z| below 3.5, saturated beyond 5) |
-| kde_random, NormalDist inv_cdf, overlap, samples, remaining kernels, ranked correlation | blocked: random engines, inverse erf (stubs in `gated`) |
+| kde_random (normal, rectangular, triangular), NormalDist inv_cdf (bisection), overlap, samples with a xorshift generator `StatsRng` | done |
+| remaining kde kernels, ranked correlation | not built |
 | generic `T: Real` over Rational and Decimal data | blocked: Rational and Decimal types; integer sums limited to 2^62 |
 
 Rigorous tests needed later: Python doc examples, ties, overflow limits, both quantile methods with n of 10, degenerate regression.

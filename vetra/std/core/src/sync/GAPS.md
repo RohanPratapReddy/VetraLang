@@ -40,3 +40,5 @@ $state_bar_broken $state_bar_gathering $state_bar_tripped $state_chan_closed $st
 The `$state_*` names are `$stmac` states (G7); the Once, barrier, channel and pool machines have no state structs here.
 
 Renamed identifiers (owner decision): code names differ from the doc in one place where the permanent naming rule forces it; the table is in tests/stdlib/sync/RENAMES.md.
+
+Generic Once, Guarded and float atomic models live in the separate module `sync_lazy` (level 8) so that sync stays level 1 for its many importers; real threads and memory orders stay blocked.
