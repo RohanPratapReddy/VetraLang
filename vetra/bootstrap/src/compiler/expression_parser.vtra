@@ -270,6 +270,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
+    node <- xi_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
     node <- sx_prelude_call(hash, name, len, line);
     $if (node != 0) {
         $ret node;
@@ -315,6 +319,7 @@ $fn:"pe_addr_of"(int64 line) -> int64 {
     }
     tc_next();
     tc_expect(TK_OP_RPAREN);
+    xi_note_address(rec);
     $ret nd_new_full(ND_ADDROF, line, TY_PTR, sm_get(rec, SM_ADDR), 0, 0);
 }
 

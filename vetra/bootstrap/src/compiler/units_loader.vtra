@@ -157,7 +157,7 @@ $fn:"un_form_check"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
 }
 
 # un_root_path(unit, path, plen, line) -> the address of the joined text of a $name::a::b path (DIR/a/b, length in SL_UN_JLEN) in the
-# scratch region. $std and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
+# scratch region. $std (unless stdroot is on: then it names the root std) and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
 $fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
     $var: int64 q <- 1;
     $var: int64 nlen <- 0;
@@ -175,7 +175,7 @@ $fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
     $if (nlen == 0 || q + 1 >= plen || load_u8(path + q + 1) != CH_COLON) {
         un_fail(unit, MSG_IMPORT_PATH_INVALID, line);
     }
-    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 || sr_eq(path + 1, "lib", 3) != 0)) {
+    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 && lv_on_three(FT_STDROOT) == 0 || sr_eq(path + 1, "lib", 3) != 0)) {
         un_fail(unit, MSG_IMPORT_FORM_UNSUPPORTED, line);
     }
     dir <- lv_roots_find(path + 1, nlen);

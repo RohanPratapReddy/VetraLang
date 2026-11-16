@@ -1,0 +1,15 @@
+$lang: 3;
+$buf[uint8:64] data;
+$fn:"main"() -> int64 {
+    $var: int64 fd <- $sys_call(257, -100, "raw_calls_scratch_a", 66, 384);
+    $if (fd < 0) { $ret 1; }
+    $if ($sys_call(1, fd, "abcdef", 6) != 6) { $ret 2; }
+    $if ($sys_call(8, fd, 2, 0) != 2) { $ret 3; }
+    $if ($sys_call(0, fd, data, 16) != 4) { $ret 4; }
+    $if (load_u8(data) != 99) { $ret 9; }
+    $if ($sys_call(3, fd) != 0) { $ret 5; }
+    $if ($sys_call(82, "raw_calls_scratch_a", "raw_calls_scratch_b") != 0) { $ret 6; }
+    $if ($sys_call(87, "raw_calls_scratch_a") != -2) { $ret 7; }
+    $if ($sys_call(87, "raw_calls_scratch_b") != 0) { $ret 8; }
+    $ret 0;
+}

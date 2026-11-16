@@ -1,0 +1,18 @@
+$enum: E { A(int64), B(int64), C }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < 10) {
+        $var: E e <- E::A(i);
+        $if (i == 3) { e <- E::B(i); }
+        $if (i == 5) { e <- E::C; }
+        i <- i + 1;
+        $match: e {
+            E::A(v) => { r <- r + v; $continue; },
+            E::B(v) => { r <- r + 100; $continue; },
+            E::C => { $break; }
+        }
+        r <- r + 1000;
+    }
+    $ret r;
+}

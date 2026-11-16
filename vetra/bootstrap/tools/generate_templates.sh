@@ -4,6 +4,7 @@
 # Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]
 #                                 [--memory-out FILE] [--memory-stdout] [--memory-table FILE]
 #                                 [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]
+#                                 [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE]
 #   (no option)  regenerate src/compiler/templates.vtra and src/compiler/template_extensions.vtra
 #   --check      regenerate into scratch files and require both to equal the committed parts (exit 1 when stale or missing)
 #   --out FILE / --stdout   write the primitive templates somewhere else
@@ -14,6 +15,8 @@
 #                           (spec/ladder_templates_b.table -> memory_templates.vtra, one function xv_<id> per row)
 #   --aggregate-out FILE / --aggregate-stdout / --aggregate-table FILE   the same for the aggregate templates
 #                           (spec/ladder_templates_c.table -> aggregate_templates.vtra, one function xa_<id> per row)
+#   --intrinsic-out FILE / --intrinsic-stdout / --intrinsic-table FILE   the same for the intrinsic templates
+#                           (spec/ladder_templates_e.table -> intrinsic_templates.vtra, one function xn_<id> per row)
 #
 # The inventory below lists every fixed instruction sequence the primitive compiler copies into the code (name, the row of
 # spec/primitive_templates.table that contains it, its bytes, the instruction text). Each sequence is VERIFIED against that
@@ -35,10 +38,13 @@ MEMORY_TABLE=$BOOT/spec/ladder_templates_b.table
 MEMORY_OUT=$BOOT/src/compiler/memory_templates.vtra
 AGGREGATE_TABLE=$BOOT/spec/ladder_templates_c.table
 AGGREGATE_OUT=$BOOT/src/compiler/aggregate_templates.vtra
-USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]"
+INTRINSIC_TABLE=$BOOT/spec/ladder_templates_e.table
+INTRINSIC_OUT=$BOOT/src/compiler/intrinsic_templates.vtra
+USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE] [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE]"
 LMODE=write
 MMODE=write
 AMODE=write
+NMODE=write
 while [ $# -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
@@ -46,6 +52,9 @@ while [ $# -gt 0 ]; do
         --ladder-stdout) LMODE=stdout ;;
         --memory-stdout) MMODE=stdout ;;
         --aggregate-stdout) AMODE=stdout ;;
+        --intrinsic-stdout) NMODE=stdout ;;
+        --intrinsic-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; INTRINSIC_OUT=$1 ;;
+        --intrinsic-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; INTRINSIC_TABLE=$1 ;;
         --aggregate-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; AGGREGATE_OUT=$1 ;;
         --aggregate-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; AGGREGATE_TABLE=$1 ;;
         --memory-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; MEMORY_OUT=$1 ;;
@@ -246,6 +255,7 @@ END {
 gen_ladder "$LADDER_TABLE" "$W/lout" template_extensions state,emitter,templates xt spec/ladder_templates.table || exit 1
 gen_ladder "$MEMORY_TABLE" "$W/mout" memory_templates state,emitter,templates xv spec/ladder_templates_b.table || exit 1
 gen_ladder "$AGGREGATE_TABLE" "$W/aout" aggregate_templates state,emitter,templates xa spec/ladder_templates_c.table || exit 1
+gen_ladder "$INTRINSIC_TABLE" "$W/nout" intrinsic_templates state,emitter,templates xn spec/ladder_templates_e.table || exit 1
 
 status=0
 case $MODE in
@@ -294,6 +304,18 @@ case $AMODE in
         else
             cp "$W/aout" "$AGGREGATE_OUT" || exit 1
             echo "generate_templates: wrote $AGGREGATE_OUT ($(grep -c '^\$fn' "$AGGREGATE_OUT") templates)"
+        fi ;;
+esac
+case $NMODE in
+    stdout) cat "$W/nout" ;;
+    *)
+        if [ "$MODE" = check ]; then
+            [ -f "$INTRINSIC_OUT" ] || { echo "generate_templates: error: part missing: $INTRINSIC_OUT" >&2; exit 1; }
+            if cmp -s "$W/nout" "$INTRINSIC_OUT"; then echo "generate_templates: intrinsic part is up to date"
+            else echo "generate_templates: error: intrinsic part is stale: $INTRINSIC_OUT (run sh tools/generate_templates.sh)" >&2; status=1; fi
+        else
+            cp "$W/nout" "$INTRINSIC_OUT" || exit 1
+            echo "generate_templates: wrote $INTRINSIC_OUT ($(grep -c '^\$fn' "$INTRINSIC_OUT") templates)"
         fi ;;
 esac
 exit $status

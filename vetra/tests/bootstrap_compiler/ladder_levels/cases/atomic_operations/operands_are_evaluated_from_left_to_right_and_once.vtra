@@ -1,0 +1,21 @@
+$lang: 3;
+$buf[uint8:64] trail;
+$buf[uint8:16] cell;
+$fn:"note"(int64 k) -> int64 {
+    $var: int64 n <- load_i64(trail);
+    store_u8(trail + 8 + n, 48 + k);
+    store_i64(trail, n + 1);
+    $ret k;
+}
+$fn:"main"() -> int64 {
+    $var: ptr p <- cell;
+    atomic_store_u32(p, 10);
+    $var: uint32 old <- atomic_compare_exchange_u32(p + note(0), note(10), note(20));
+    $if (old != 10) { $ret 1; }
+    $if (atomic_load_u32(p) != 20) { $ret 2; }
+    $if (load_i64(trail) != 3) { $ret 3; }
+    $if (load_u8(trail + 8) != 48) { $ret 4; }
+    $if (load_u8(trail + 9) != 58) { $ret 5; }
+    $if (load_u8(trail + 10) != 68) { $ret 6; }
+    $ret 0;
+}

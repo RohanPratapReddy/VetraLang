@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under src/compiler;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor symbols levels nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check token_extensions lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions tokens lexer token_cursor symbols levels nodes sized_integers types attribution intrinsics constants_evaluator prescan expression_parser statement_parser declaration_parser driver_check token_extensions lexer_extensions units_loader memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_extensions memory_statements aggregate_statements match_patterns declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions bytes console hash container bytecode_emit isa_tables verify_messages verify_core verify_header verify_flow verify_dataflow verify_driver machine_state dispatch_tree machine_data machine_arith machine_flow machine_run fuzz disasm monitor tree_to_bytecode bytecode_compiler front_stubs driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -963,6 +963,8 @@ $fn:"mg_text_h"(int64 id) -> ptr {
     $if (id == 222) { $ret "a function without parameters cannot share its name with another function"; }
     $if (id == 223) { $ret "no function of this name accepts the type of the first argument"; }
     $if (id == 224) { $ret "an overloaded function name cannot be used as a value"; }
+    $if (id == 225) { $ret "an intrinsic operand must be an integer or a pointer"; }
+    $if (id == 226) { $ret "a raw system call takes a number and at most six arguments"; }
     $ret "unknown message";
 }
 
@@ -975,19 +977,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 121 && id <= 150) { $ret mg_text_e(id); }
     $if (id >= 151 && id <= 180) { $ret mg_text_f(id); }
     $if (id >= 181 && id <= 210) { $ret mg_text_g(id); }
-    $if (id >= 211 && id <= 224) { $ret mg_text_h(id); }
+    $if (id >= 211 && id <= 226) { $ret mg_text_h(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 224) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 226) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 224;
+    $ret 226;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -2846,6 +2848,14 @@ $fn:"lv_on_two"(int64 id) -> int64 {
     $ret (st_get(320) >&s id) & 1;
 }
 
+# lv_on_three(id) -> 1 when the effective level is at least 3 and the feature id is on; the guard of every hook of language level 3.
+$fn:"lv_on_three"(int64 id) -> int64 {
+    $if (st_get(7) < 3) {
+        $ret 0;
+    }
+    $ret (st_get(320) >&s id) & 1;
+}
+
 # lv_idc(c) -> 1 for a byte of an identifier.
 $fn:"lv_idc"(int64 c) -> int64 {
     $var: int64 low <- c | 32;
@@ -2873,10 +2883,10 @@ $fn:"lv_number"(ptr text, int64 len) -> int64 {
     $ret val;
 }
 
-# lv_feature_id(text, len) -> the feature id (1 .. 31) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31)
+# lv_feature_id(text, len) -> the feature id (1 .. 38) named by F1.01 .. F1.12, F1.20 .. F1.26 (ids 13 .. 19), F1.30 .. F1.34 (ids 20 .. 24), F2.01 .. F2.07 (ids 25 .. 31), F3.01 .. F3.07 (ids 32 .. 38)
 # or by the feature name, else 0.
 $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
-    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0";
+    $var: ptr names <- "level\0imports\0constants\0sized\0casts\0literals\0assignops\0inference\0loops\0switch\0manyparams\0traps\0pointers\0buffers\0arrays\0slices\0strings\0sizeof\0foreach\0structvalues\0aggregateliterals\0staticdata\0functionpointers\0enumerations\0payloadenums\0constructors\0matches\0exhaustiveness\0preludes\0methods\0overloads\0syscallform\0atomics\0cpuops\0narrowmemory\0narrowaddress\0stdroot\0arrayarguments\0";
     $var: int64 at <- 0;
     $var: int64 id <- 1;
     $var: int64 nl <- 0;
@@ -2901,7 +2911,14 @@ $fn:"lv_feature_id"(ptr text, int64 len) -> int64 {
         }
         $ret 0;
     }
-    $while (id <= 31) {
+    $if (len == 5 && load_u8(text) == 70 && load_u8(text + 1) == 48 + 3 && load_u8(text + 2) == 46) {
+        num <- lv_number(text + 3, 2);
+        $if (num >= 1 && num <= 7) {
+            $ret num + 31;
+        }
+        $ret 0;
+    }
+    $while (id <= 38) {
         nl <- sr_len(names + at);
         $if (nl == len && sr_eq(names + at, text, len) != 0) {
             $ret id;
@@ -3008,7 +3025,7 @@ $fn:"lv_option"(int64 argc, ptr argv, int64 idx) -> int64 {
     val <- load_i64(argv + (idx + 1) * 8);
     $if (isl != 0) {
         num <- lv_number(val, sr_len(val));
-        $if (num < 0 || num > 2) {
+        $if (num < 0 || num > 3) {
             dg_usage();
         }
         st_set(1553, num + 1);
@@ -3033,7 +3050,7 @@ $fn:"lv_select"() -> int64 {
     $if (opt > 0) {
         st_set(7, opt - 1);
     }
-    st_set(320, 4294967294);
+    st_set(320, 549755813886);
     $if (fopt != 0) {
         st_set(320, fopt & ~1);
     }
@@ -3194,7 +3211,7 @@ $fn:"lv_probe"(ptr src, int64 len) -> int64 {
         $ret 0;
     }
     val <- st_get(324);
-    $if (val > 2) {
+    $if (val > 3) {
         dg_fail_id(97, st_get(325));
     }
     $if (opt > 0 && val > opt - 1) {
@@ -4873,6 +4890,10 @@ $fn:"pe_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
     $if (id != 0) {
         $ret pe_intrinsic(id, line);
     }
+    node <- xi_call(hash, name, len, line);
+    $if (node != 0) {
+        $ret node;
+    }
     node <- sx_prelude_call(hash, name, len, line);
     $if (node != 0) {
         $ret node;
@@ -4918,6 +4939,7 @@ $fn:"pe_addr_of"(int64 line) -> int64 {
     }
     tc_next();
     tc_expect(87);
+    xi_note_address(rec);
     $ret nd_new_full(13, line, 5, sm_get(rec, 2), 0, 0);
 }
 
@@ -5651,7 +5673,7 @@ $fn:"pd_fn_name_ok"(ptr name, int64 len) -> int64 {
     $if (sm_fname_valid(name, len) == 0) {
         tc_fail(27);
     }
-    $if (in_lookup(name, len) != 0) {
+    $if (in_lookup(name, len) != 0 || xi_reserved(name, len) != 0) {
         tc_fail(28);
     }
     $if (ty_is_typename(name, len) != 0) {
@@ -5851,7 +5873,7 @@ $fn:"dc_run"(int64 argc, ptr argv) -> int64 {
 # TK_LADDER_END, contract: LADDER_INTERFACES.md section 6.1): the extended keyword table, the integer suffix table and the name and
 # spelling of every new kind. Every lookup answers "not mine" at level 0.
 
-$buf[uint8:640] xk_kwtab;
+$buf[uint8:672] xk_kwtab;
 
 # xk_add(slot, kind, text) -> 0; fills entry slot of the extended keyword table: hash, kind, length, text address.
 $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
@@ -5864,7 +5886,7 @@ $fn:"xk_add"(int64 slot, int64 kind, ptr text) -> int64 {
     $ret 0;
 }
 
-# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match.
+# xk_init() -> 0; builds the extended keyword table (idempotent): twelve $-keywords, then as and in, the three keywords of typed memory, the two of aggregates, $match, $sys_call.
 $fn:"xk_init"() -> int64 {
     xk_add(0, 128, "$lang");
     xk_add(1, 129, "$import");
@@ -5886,11 +5908,15 @@ $fn:"xk_init"() -> int64 {
     xk_add(17, 142, "$static");
     xk_add(18, 143, "$enum");
     xk_add(19, 144, "$match");
+    xk_add(20, 145, "$sys_call");
     $ret 0;
 }
 
-# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match.
+# xk_minlevel(kind) -> the lowest language level at which the keyword kind exists: 1 for the keywords of the first rungs, 2 for $match, 3 for $sys_call.
 $fn:"xk_minlevel"(int64 kind) -> int64 {
+    $if (kind == 145) {
+        $ret 3;
+    }
     $if (kind == 144) {
         $ret 2;
     }
@@ -5932,6 +5958,9 @@ $fn:"xk_feature"(int64 kind) -> int64 {
     $if (kind == 144) {
         $ret 27;
     }
+    $if (kind == 145) {
+        $ret 32;
+    }
     $ret 12;
 }
 
@@ -5944,11 +5973,17 @@ $fn:"xk_lookup"(int64 hash, ptr text, int64 len) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    $while (idx < 20) {
+    $while (idx < 21) {
         rec <- xk_kwtab + idx * 32;
         $if (load_i64(rec) == hash && load_i64(rec + 16) == len && sr_eq(load_i64(rec + 24), text, len) != 0) {
             kind <- load_i64(rec + 8);
             $if (st_get(7) < xk_minlevel(kind)) {
+                $ret 0;
+            }
+            $if (xk_minlevel(kind) >= 3) {
+                $if (lv_on_three(xk_feature(kind)) != 0) {
+                    $ret kind;
+                }
                 $ret 0;
             }
             $if (xk_minlevel(kind) >= 2) {
@@ -5990,6 +6025,7 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 142) { $ret "KW_STATIC"; }
     $if (kind == 143) { $ret "KW_ENUM"; }
     $if (kind == 144) { $ret "KW_MATCH"; }
+    $if (kind == 145) { $ret "KW_SYS_CALL"; }
     $if (kind == 163) { $ret "OP_FATARROW"; }
     $if (kind == 164) { $ret "OP_AT"; }
     $if (kind == 162) { $ret "OP_SCOPE"; }
@@ -6035,6 +6071,7 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 142) { $ret "'$static'"; }
     $if (kind == 143) { $ret "'$enum'"; }
     $if (kind == 144) { $ret "'$match'"; }
+    $if (kind == 145) { $ret "'$sys_call'"; }
     $if (kind == 163) { $ret "'=>'"; }
     $if (kind == 164) { $ret "'@'"; }
     $if (kind == 162) { $ret "'::'"; }
@@ -6835,7 +6872,7 @@ $fn:"un_form_check"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
 }
 
 # un_root_path(unit, path, plen, line) -> the address of the joined text of a $name::a::b path (DIR/a/b, length in SL_UN_JLEN) in the
-# scratch region. $std and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
+# scratch region. $std (unless stdroot is on: then it names the root std) and $lib are unsupported forms, an unknown name is an unknown root, any other defect an invalid path.
 $fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
     $var: int64 q <- 1;
     $var: int64 nlen <- 0;
@@ -6853,7 +6890,7 @@ $fn:"un_root_path"(int64 unit, int64 path, int64 plen, int64 line) -> int64 {
     $if (nlen == 0 || q + 1 >= plen || load_u8(path + q + 1) != 58) {
         un_fail(unit, 100, line);
     }
-    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 || sr_eq(path + 1, "lib", 3) != 0)) {
+    $if (nlen == 3 && (sr_eq(path + 1, "std", 3) != 0 && lv_on_three(37) == 0 || sr_eq(path + 1, "lib", 3) != 0)) {
         un_fail(unit, 101, line);
     }
     dir <- lv_roots_find(path + 1, nlen);
@@ -9674,6 +9711,7 @@ $fn:"ac_param"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
     $if (callee == 0) { $ret 0; }
     tw <- sz_param_get(callee, index);
     $if (tw == 0) { $ret 0; }
+    $if (xi_array_argument(tw, node, line) != 0) { $ret 1; }
     $ret ac_store(tw, node, line);
 }
 
@@ -10260,6 +10298,9 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
     $if (kind == 132 || kind == 133 || kind == 138) {
         $ret xr_primary(kind, line);
     }
+    $if (kind == 145) {
+        $ret xi_primary(kind, line);
+    }
     $if (lv_on(6) == 0) {
         $ret 0;
     }
@@ -10409,7 +10450,7 @@ $fn:"xr_address"(int64 child, int64 line) -> int64 {
         $if (tk == 7) {
             dg_fail_id(154, line);
         }
-        $if (xr_narrow(tk) != 0) {
+        $if (xr_narrow(tk) != 0 && xi_narrow_address(child) == 0) {
             dg_fail_id(138, line);
         }
         $ret nd_new_full(50, line, mt_ref(tw), child, 0, 0);
@@ -15135,6 +15176,364 @@ $fn:"sn_bare_check"(int64 tw) -> int64 {
         tc_expect(84);
     }
     $ret 0;
+}
+# ---- part: intrinsic_expressions ----
+# PART intrinsic_expressions
+# LEVEL L3
+# OWNER bootstrap-intrinsics
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,memory_types,expression_parser,memory_expressions,aggregate_conversions
+# PROVIDES xi_*
+# intrinsic_expressions.vtra : the front end of language level 3 (contract: LADDER_INTERFACES_E.md sections 5 and 6; syntax: spec/level_three_grammar.md;
+# typing: spec/level_three_semantics.md; messages: spec/level_three_diagnostics.md). Four things live here: the raw system call form $sys_call, the
+# intrinsics that are plain identifiers (atomic operations, fences, pause, the time stamp counter, the narrow loads and stores), the addressing of narrow
+# locals and the conversion of an array literal that meets a slice parameter. Every function is reached through a hook of the expression parser, the
+# declaration parser, the constants evaluator or the aggregate conversions, and answers "not mine" (zero) below level 3 and with its feature off, so a
+# program of level 2 and below is parsed exactly as before. The names of the plain identifier intrinsics are reserved (no function or constant may take
+# one) exactly while their feature is on.
+# Node operands: ND_RAWSYS a = first argument, b = argument count; ND_ATOMIC a = first argument, b = AO_*, c = width in bytes, d = AORD_*;
+# ND_CPUOP a = CO_*; ND_NMEM a = first argument, b = NM_*.
+
+# xi_any() -> 1 when the level is at least 3 and one of the seven intrinsic features is on.
+$fn:"xi_any"() -> int64 {
+    $if (st_get(7) < 3) {
+        $ret 0;
+    }
+    $ret (st_get(320) & 545460846592) != 0;
+}
+
+# xi_scalar(kind) -> 1 for the type kinds an intrinsic takes as an operand: every integer kind, bool, an integer literal, a pointer, a typed pointer.
+$fn:"xi_scalar"(int64 kind) -> int64 {
+    $if (kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 8 || kind == 14) {
+        $ret 1;
+    }
+    $ret kind >= 9 && kind <= 13;
+}
+
+# xi_operands(first) -> 0; every operand of the argument chain is a scalar, else intrinsic.operand at the line of the operand.
+$fn:"xi_operands"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xi_scalar(ty_kind(nd_get(arg, 1))) == 0) {
+            dg_fail_id(225, nd_get(arg, 2));
+        }
+        arg <- nd_get(arg, 7);
+    }
+    $ret 0;
+}
+
+# xi_arity_check(want) -> 0; the number of arguments parsed last must be want, else the message of the memory intrinsics at the token examined.
+$fn:"xi_arity_check"(int64 want) -> int64 {
+    $if (st_get(527) != want) {
+        tc_fail(57);
+    }
+    $ret 0;
+}
+
+# ---- names
+
+# xi_width(name, len) -> the width in bytes named by the suffix _u8, _u16, _u32 or _u64 of the name, 0 when there is none.
+$fn:"xi_width"(ptr name, int64 len) -> int64 {
+    $if (sr_ends(name, len, "_u8", 3) != 0) { $ret 1; }
+    $if (sr_ends(name, len, "_u16", 4) != 0) { $ret 2; }
+    $if (sr_ends(name, len, "_u32", 4) != 0) { $ret 4; }
+    $if (sr_ends(name, len, "_u64", 4) != 0) { $ret 8; }
+    $ret 0;
+}
+
+# xi_suffix_len(width) -> the length of the suffix _u8 (3) or of _u16, _u32, _u64 (4).
+$fn:"xi_suffix_len"(int64 width) -> int64 {
+    $if (width == 1) {
+        $ret 3;
+    }
+    $ret 4;
+}
+
+# xi_stem_index(stem, slen) -> 1 .. 14, the position of the stem in the table of atomic operation names, 0 when it is none.
+$fn:"xi_stem_index"(ptr stem, int64 slen) -> int64 {
+    $var: ptr names <- "load\0load_acquire\0load_relaxed\0store\0store_release\0store_relaxed\0exchange\0compare_exchange\0compare_exchange_ok\0fetch_add\0fetch_sub\0fetch_and\0fetch_or\0fetch_xor\0";
+    $var: int64 at <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 nl <- 0;
+    $while (idx < 14) {
+        nl <- sr_len(names + at);
+        $if (nl == slen && sr_eq(names + at, stem, slen) != 0) {
+            $ret idx + 1;
+        }
+        at <- at + nl + 1;
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# xi_stem_op(idx) -> the operation (AO_*) of a stem position.
+$fn:"xi_stem_op"(int64 idx) -> int64 {
+    $if (idx <= 3) { $ret 1; }
+    $if (idx <= 6) { $ret 2; }
+    $if (idx == 7) { $ret 3; }
+    $if (idx == 8) { $ret 4; }
+    $if (idx == 9) { $ret 5; }
+    $if (idx == 10) { $ret 6; }
+    $if (idx == 11) { $ret 7; }
+    $if (idx == 12) { $ret 8; }
+    $if (idx == 13) { $ret 9; }
+    $ret 10;
+}
+
+# xi_stem_order(idx) -> the ordering (AORD_*) of a stem position: only the loads and stores carry one, every other operation is sequentially consistent.
+$fn:"xi_stem_order"(int64 idx) -> int64 {
+    $if (idx == 2) { $ret 1; }
+    $if (idx == 5) { $ret 2; }
+    $if (idx == 3 || idx == 6) { $ret 3; }
+    $ret 0;
+}
+
+# xi_atomic_name(name, len) -> 1 when the name is atomic_<operation>_<width> and the feature is on; the operation, width and ordering are left in
+# SL_XI_OP, SL_XI_WIDTH and SL_XI_ORDER.
+$fn:"xi_atomic_name"(ptr name, int64 len) -> int64 {
+    $var: int64 width <- 0;
+    $var: int64 idx <- 0;
+    $if (lv_on_three(33) == 0 || sr_starts(name, len, "atomic_", 7) == 0) {
+        $ret 0;
+    }
+    width <- xi_width(name, len);
+    $if (width == 0) {
+        $ret 0;
+    }
+    idx <- xi_stem_index(name + 7, len - 7 - xi_suffix_len(width));
+    $if (idx == 0) {
+        $ret 0;
+    }
+    st_set(2560, xi_stem_op(idx));
+    st_set(2561, width);
+    st_set(2562, xi_stem_order(idx));
+    $ret 1;
+}
+
+# xi_cpu_name(name, len) -> the processor operation (CO_*) of fence_full, fence_store, fence_load, cpu_pause or cpu_rdtsc when the feature is on, else 0.
+$fn:"xi_cpu_name"(ptr name, int64 len) -> int64 {
+    $if (lv_on_three(34) == 0) {
+        $ret 0;
+    }
+    $if (ty_is(name, len, "fence_full") != 0) { $ret 1; }
+    $if (ty_is(name, len, "fence_store") != 0) { $ret 2; }
+    $if (ty_is(name, len, "fence_load") != 0) { $ret 3; }
+    $if (ty_is(name, len, "cpu_pause") != 0) { $ret 4; }
+    $if (ty_is(name, len, "cpu_rdtsc") != 0) { $ret 5; }
+    $ret 0;
+}
+
+# xi_narrow_name(name, len) -> the narrow memory operation (NM_*) of load_u16, load_u32, load_i8, load_i16, load_i32, store_u16 or store_u32 when the
+# feature is on, else 0.
+$fn:"xi_narrow_name"(ptr name, int64 len) -> int64 {
+    $if (lv_on_three(35) == 0) {
+        $ret 0;
+    }
+    $if (ty_is(name, len, "load_u16") != 0) { $ret 1; }
+    $if (ty_is(name, len, "load_u32") != 0) { $ret 2; }
+    $if (ty_is(name, len, "load_i8") != 0) { $ret 3; }
+    $if (ty_is(name, len, "load_i16") != 0) { $ret 4; }
+    $if (ty_is(name, len, "load_i32") != 0) { $ret 5; }
+    $if (ty_is(name, len, "store_u16") != 0) { $ret 6; }
+    $if (ty_is(name, len, "store_u32") != 0) { $ret 7; }
+    $ret 0;
+}
+
+# xi_kind(name, len) -> 1 for an atomic name, 2 for a processor operation name, 3 for a narrow memory name, 0 for any other name. The codes of the
+# operation are left in the state slots (SL_XI_OP for all three kinds).
+$fn:"xi_kind"(ptr name, int64 len) -> int64 {
+    $var: int64 op <- 0;
+    $if (xi_any() == 0) {
+        $ret 0;
+    }
+    $if (xi_atomic_name(name, len) != 0) {
+        $ret 1;
+    }
+    op <- xi_cpu_name(name, len);
+    $if (op != 0) {
+        st_set(2560, op);
+        $ret 2;
+    }
+    op <- xi_narrow_name(name, len);
+    $if (op != 0) {
+        st_set(2560, op);
+        $ret 3;
+    }
+    $ret 0;
+}
+
+# xi_reserved(name, len) -> 1 when the name is an intrinsic of language level 3 whose feature is on: no function, constant or buffer may take it.
+$fn:"xi_reserved"(ptr name, int64 len) -> int64 {
+    $ret xi_kind(name, len) != 0;
+}
+
+# ---- types and nodes
+
+# xi_unsigned(width) -> the type word of the unsigned integer of the width in bytes.
+$fn:"xi_unsigned"(int64 width) -> int64 {
+    $if (width == 1) { $ret 3; }
+    $if (width == 2) { $ret 12; }
+    $if (width == 4) { $ret 13; }
+    $ret 2;
+}
+
+# xi_atomic_type(op, width) -> the result type: void for a store, bool for compare_exchange_ok, the unsigned integer of the width otherwise.
+$fn:"xi_atomic_type"(int64 op, int64 width) -> int64 {
+    $if (op == 2) { $ret 6; }
+    $if (op == 5) { $ret 4; }
+    $ret xi_unsigned(width);
+}
+
+# xi_atomic_arity(op) -> the number of arguments of an atomic operation: 1 for a load, 3 for a compare-exchange, 2 for the others.
+$fn:"xi_atomic_arity"(int64 op) -> int64 {
+    $if (op == 1) { $ret 1; }
+    $if (op == 4 || op == 5) { $ret 3; }
+    $ret 2;
+}
+
+# xi_narrow_type(op) -> the result type of a narrow memory operation: the loaded type, void for a store.
+$fn:"xi_narrow_type"(int64 op) -> int64 {
+    $if (op == 1) { $ret 12; }
+    $if (op == 2) { $ret 13; }
+    $if (op == 3) { $ret 9; }
+    $if (op == 4) { $ret 10; }
+    $if (op == 5) { $ret 11; }
+    $ret 6;
+}
+
+# xi_call(hash, name, len, line) -> the node of a call of an intrinsic of language level 3 that is an identifier, with the argument list parsed (the
+# cursor stands on the opening parenthesis); 0, with nothing consumed, when the name is none of them or its feature is off.
+$fn:"xi_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 kind <- xi_kind(name, len);
+    $var: int64 op <- st_get(2560);
+    $var: int64 width <- st_get(2561);
+    $var: int64 order <- st_get(2562);
+    $var: int64 args <- 0;
+    $var: int64 node <- 0;
+    $if (kind == 0) {
+        $ret 0;
+    }
+    args <- pe_args();
+    xi_operands(args);
+    $if (kind == 1) {
+        xi_arity_check(xi_atomic_arity(op));
+        node <- nd_new_full(97, line, xi_atomic_type(op, width), args, op, width);
+        nd_set(node, 6, order);
+        $ret node;
+    }
+    $if (kind == 2) {
+        xi_arity_check(0);
+        $if (op == 5) {
+            $ret nd_new_full(98, line, 2, op, 0, 0);
+        }
+        $ret nd_new_full(98, line, 6, op, 0, 0);
+    }
+    $if (op >= 6) {
+        xi_arity_check(2);
+    } $else {
+        xi_arity_check(1);
+    }
+    $ret nd_new_full(99, line, xi_narrow_type(op), args, op, 0);
+}
+
+# xi_sys_call(line) -> the node of  $sys_call ( number , a1 .. a6 ) , the keyword at the cursor; int64 (the raw result of the system call).
+$fn:"xi_sys_call"(int64 line) -> int64 {
+    $var: int64 args <- 0;
+    $var: int64 count <- 0;
+    tc_next();
+    args <- pe_args();
+    count <- st_get(527);
+    $if (count < 1 || count > 7) {
+        dg_fail_id(226, line);
+    }
+    xi_operands(args);
+    $ret nd_new_full(96, line, 1, args, count, 0);
+}
+
+# xi_primary(kind, line) -> the node of $sys_call at the cursor, 0 when the token is not that keyword.
+$fn:"xi_primary"(int64 kind, int64 line) -> int64 {
+    $if (kind != 145) {
+        $ret 0;
+    }
+    $ret xi_sys_call(line);
+}
+
+# ---- narrow locals
+
+$buf[uint8:8192] xi_bits;
+
+# xi_mark(slot) -> 0; the address of the local at the frame slot was taken: bit slot modulo 65536 of the set is set. The function is walked right after it was
+# parsed, so every read of the slot in that function sees the mark; xi_clear_marks clears the set. A colliding slot (number above 65535) only gets one narrowing
+# too many, never one too few.
+$fn:"xi_mark"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & 65535;
+    $var: int64 at <- xi_bits + (bit >&s 3);
+    store_u8(at, load_u8(at) | (1 <&s (bit & 7)));
+    st_set(2624, 1);
+    $ret 0;
+}
+
+# xi_marked(slot) -> 1 when the slot was marked in the function being walked.
+$fn:"xi_marked"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & 65535;
+    $if (st_get(2624) == 0) {
+        $ret 0;
+    }
+    $ret (load_u8(xi_bits + (bit >&s 3)) >&s (bit & 7)) & 1;
+}
+
+# xi_clear_marks() -> 0; the function was walked: the marks are cleared.
+$fn:"xi_clear_marks"() -> int64 {
+    $if (st_get(2624) != 0) {
+        sr_set(xi_bits, 0, 8192);
+        st_set(2624, 0);
+    }
+    $ret 0;
+}
+
+# xi_note_address(rec) -> 0; addr_of names the local or parameter record: with narrowaddress on and a narrow type, its frame slot is marked, so that
+# every read of it in the function is canonicalised again after the memory behind the address may have changed.
+$fn:"xi_note_address"(int64 rec) -> int64 {
+    $if (lv_on_three(36) == 0) {
+        $ret 0;
+    }
+    $if (xr_narrow(ty_kind(sm_get(rec, 7))) != 0) {
+        xi_mark(sm_get(rec, 2));
+    }
+    $ret 0;
+}
+
+# xi_narrow_address(child) -> 1 when the operand of the address operator is a local or parameter of a narrow type and narrowaddress is on (its slot is
+# marked as by xi_note_address), else 0 (the old message stays).
+$fn:"xi_narrow_address"(int64 child) -> int64 {
+    $if (lv_on_three(36) == 0 || nd_get(child, 0) != 4) {
+        $ret 0;
+    }
+    xi_mark(nd_get(child, 3));
+    $ret 1;
+}
+
+# ---- array literals as slice arguments
+
+# xi_array_argument(tw, node, line) -> 1 when the argument node is an array literal that meets the slice parameter type tw (arrayarguments on): the
+# literal becomes an array of the element type and the length of the literal (its hidden block as at any store site) and the argument node becomes
+# the slice over that block, as  $slice(block, count)  is. 0 when not mine.
+$fn:"xi_array_argument"(int64 tw, int64 node, int64 line) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 lit <- 0;
+    $if (lv_on_three(38) == 0 || ty_kind(tw) != 16 || ac_pending(node) == 0) {
+        $ret 0;
+    }
+    count <- nd_get(node, 4);
+    ac_array_literal(mt_array(mt_elem(tw), count), node);
+    lit <- nd_new_full(nd_get(node, 0), nd_get(node, 2), nd_get(node, 1), nd_get(node, 3), nd_get(node, 4), nd_get(node, 5));
+    nd_set(lit, 6, nd_get(node, 6));
+    nd_set(node, 0, 55);
+    nd_set(node, 1, tw);
+    nd_set(node, 3, lit);
+    nd_set(node, 4, nd_new_full(1, line, 8, count, 0, 0));
+    nd_set(node, 5, 0);
+    nd_set(node, 6, 0);
+    $ret 1;
 }
 # ---- part: bytes ----
 # PART bytes

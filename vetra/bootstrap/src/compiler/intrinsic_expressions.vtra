@@ -1,0 +1,357 @@
+# PART intrinsic_expressions
+# LEVEL L3
+# OWNER bootstrap-intrinsics
+# REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,memory_types,expression_parser,memory_expressions,aggregate_conversions
+# PROVIDES xi_*
+# intrinsic_expressions.vtra : the front end of language level 3 (contract: LADDER_INTERFACES_E.md sections 5 and 6; syntax: spec/level_three_grammar.md;
+# typing: spec/level_three_semantics.md; messages: spec/level_three_diagnostics.md). Four things live here: the raw system call form $sys_call, the
+# intrinsics that are plain identifiers (atomic operations, fences, pause, the time stamp counter, the narrow loads and stores), the addressing of narrow
+# locals and the conversion of an array literal that meets a slice parameter. Every function is reached through a hook of the expression parser, the
+# declaration parser, the constants evaluator or the aggregate conversions, and answers "not mine" (zero) below level 3 and with its feature off, so a
+# program of level 2 and below is parsed exactly as before. The names of the plain identifier intrinsics are reserved (no function or constant may take
+# one) exactly while their feature is on.
+# Node operands: ND_RAWSYS a = first argument, b = argument count; ND_ATOMIC a = first argument, b = AO_*, c = width in bytes, d = AORD_*;
+# ND_CPUOP a = CO_*; ND_NMEM a = first argument, b = NM_*.
+
+# xi_any() -> 1 when the level is at least 3 and one of the seven intrinsic features is on.
+$fn:"xi_any"() -> int64 {
+    $if (st_get(SL_LANG) < 3) {
+        $ret 0;
+    }
+    $ret (st_get(SL_LV_FEATURES) & XI_FEATURE_MASK) != 0;
+}
+
+# xi_scalar(kind) -> 1 for the type kinds an intrinsic takes as an operand: every integer kind, bool, an integer literal, a pointer, a typed pointer.
+$fn:"xi_scalar"(int64 kind) -> int64 {
+    $if (kind == TY_INT64 || kind == TY_UINT64 || kind == TY_UINT8 || kind == TY_BOOL || kind == TY_PTR || kind == TY_LIT || kind == TY_REF) {
+        $ret 1;
+    }
+    $ret kind >= TY_INT8 && kind <= TY_UINT32;
+}
+
+# xi_operands(first) -> 0; every operand of the argument chain is a scalar, else intrinsic.operand at the line of the operand.
+$fn:"xi_operands"(int64 first) -> int64 {
+    $var: int64 arg <- first;
+    $while (arg != 0) {
+        $if (xi_scalar(ty_kind(nd_get(arg, NF_TYPE))) == 0) {
+            dg_fail_id(MSG_INTRINSIC_OPERAND, nd_get(arg, NF_LINE));
+        }
+        arg <- nd_get(arg, NF_NEXT);
+    }
+    $ret 0;
+}
+
+# xi_arity_check(want) -> 0; the number of arguments parsed last must be want, else the message of the memory intrinsics at the token examined.
+$fn:"xi_arity_check"(int64 want) -> int64 {
+    $if (st_get(SL_FE_ARGC) != want) {
+        tc_fail(MSG_WRONG_NUMBER_OF_ARGUMENTS_FOR_AN_INTRINSIC);
+    }
+    $ret 0;
+}
+
+# ---- names
+
+# xi_width(name, len) -> the width in bytes named by the suffix _u8, _u16, _u32 or _u64 of the name, 0 when there is none.
+$fn:"xi_width"(ptr name, int64 len) -> int64 {
+    $if (sr_ends(name, len, "_u8", 3) != 0) { $ret 1; }
+    $if (sr_ends(name, len, "_u16", 4) != 0) { $ret 2; }
+    $if (sr_ends(name, len, "_u32", 4) != 0) { $ret 4; }
+    $if (sr_ends(name, len, "_u64", 4) != 0) { $ret 8; }
+    $ret 0;
+}
+
+# xi_suffix_len(width) -> the length of the suffix _u8 (3) or of _u16, _u32, _u64 (4).
+$fn:"xi_suffix_len"(int64 width) -> int64 {
+    $if (width == 1) {
+        $ret 3;
+    }
+    $ret 4;
+}
+
+# xi_stem_index(stem, slen) -> 1 .. 14, the position of the stem in the table of atomic operation names, 0 when it is none.
+$fn:"xi_stem_index"(ptr stem, int64 slen) -> int64 {
+    $var: ptr names <- "load\0load_acquire\0load_relaxed\0store\0store_release\0store_relaxed\0exchange\0compare_exchange\0compare_exchange_ok\0fetch_add\0fetch_sub\0fetch_and\0fetch_or\0fetch_xor\0";
+    $var: int64 at <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 nl <- 0;
+    $while (idx < 14) {
+        nl <- sr_len(names + at);
+        $if (nl == slen && sr_eq(names + at, stem, slen) != 0) {
+            $ret idx + 1;
+        }
+        at <- at + nl + 1;
+        idx <- idx + 1;
+    }
+    $ret 0;
+}
+
+# xi_stem_op(idx) -> the operation (AO_*) of a stem position.
+$fn:"xi_stem_op"(int64 idx) -> int64 {
+    $if (idx <= 3) { $ret AO_LOAD; }
+    $if (idx <= 6) { $ret AO_STORE; }
+    $if (idx == 7) { $ret AO_XCHG; }
+    $if (idx == 8) { $ret AO_CAS; }
+    $if (idx == 9) { $ret AO_CASOK; }
+    $if (idx == 10) { $ret AO_ADD; }
+    $if (idx == 11) { $ret AO_SUB; }
+    $if (idx == 12) { $ret AO_AND; }
+    $if (idx == 13) { $ret AO_OR; }
+    $ret AO_XOR;
+}
+
+# xi_stem_order(idx) -> the ordering (AORD_*) of a stem position: only the loads and stores carry one, every other operation is sequentially consistent.
+$fn:"xi_stem_order"(int64 idx) -> int64 {
+    $if (idx == 2) { $ret AORD_ACQUIRE; }
+    $if (idx == 5) { $ret AORD_RELEASE; }
+    $if (idx == 3 || idx == 6) { $ret AORD_RELAXED; }
+    $ret AORD_SEQ;
+}
+
+# xi_atomic_name(name, len) -> 1 when the name is atomic_<operation>_<width> and the feature is on; the operation, width and ordering are left in
+# SL_XI_OP, SL_XI_WIDTH and SL_XI_ORDER.
+$fn:"xi_atomic_name"(ptr name, int64 len) -> int64 {
+    $var: int64 width <- 0;
+    $var: int64 idx <- 0;
+    $if (lv_on_three(FT_ATOMICS) == 0 || sr_starts(name, len, "atomic_", 7) == 0) {
+        $ret 0;
+    }
+    width <- xi_width(name, len);
+    $if (width == 0) {
+        $ret 0;
+    }
+    idx <- xi_stem_index(name + 7, len - 7 - xi_suffix_len(width));
+    $if (idx == 0) {
+        $ret 0;
+    }
+    st_set(SL_XI_OP, xi_stem_op(idx));
+    st_set(SL_XI_WIDTH, width);
+    st_set(SL_XI_ORDER, xi_stem_order(idx));
+    $ret 1;
+}
+
+# xi_cpu_name(name, len) -> the processor operation (CO_*) of fence_full, fence_store, fence_load, cpu_pause or cpu_rdtsc when the feature is on, else 0.
+$fn:"xi_cpu_name"(ptr name, int64 len) -> int64 {
+    $if (lv_on_three(FT_CPUOPS) == 0) {
+        $ret 0;
+    }
+    $if (ty_is(name, len, "fence_full") != 0) { $ret CO_FENCE_FULL; }
+    $if (ty_is(name, len, "fence_store") != 0) { $ret CO_FENCE_STORE; }
+    $if (ty_is(name, len, "fence_load") != 0) { $ret CO_FENCE_LOAD; }
+    $if (ty_is(name, len, "cpu_pause") != 0) { $ret CO_PAUSE; }
+    $if (ty_is(name, len, "cpu_rdtsc") != 0) { $ret CO_RDTSC; }
+    $ret 0;
+}
+
+# xi_narrow_name(name, len) -> the narrow memory operation (NM_*) of load_u16, load_u32, load_i8, load_i16, load_i32, store_u16 or store_u32 when the
+# feature is on, else 0.
+$fn:"xi_narrow_name"(ptr name, int64 len) -> int64 {
+    $if (lv_on_three(FT_NARROWMEMORY) == 0) {
+        $ret 0;
+    }
+    $if (ty_is(name, len, "load_u16") != 0) { $ret NM_LOAD_U16; }
+    $if (ty_is(name, len, "load_u32") != 0) { $ret NM_LOAD_U32; }
+    $if (ty_is(name, len, "load_i8") != 0) { $ret NM_LOAD_I8; }
+    $if (ty_is(name, len, "load_i16") != 0) { $ret NM_LOAD_I16; }
+    $if (ty_is(name, len, "load_i32") != 0) { $ret NM_LOAD_I32; }
+    $if (ty_is(name, len, "store_u16") != 0) { $ret NM_STORE_U16; }
+    $if (ty_is(name, len, "store_u32") != 0) { $ret NM_STORE_U32; }
+    $ret 0;
+}
+
+# xi_kind(name, len) -> 1 for an atomic name, 2 for a processor operation name, 3 for a narrow memory name, 0 for any other name. The codes of the
+# operation are left in the state slots (SL_XI_OP for all three kinds).
+$fn:"xi_kind"(ptr name, int64 len) -> int64 {
+    $var: int64 op <- 0;
+    $if (xi_any() == 0) {
+        $ret 0;
+    }
+    $if (xi_atomic_name(name, len) != 0) {
+        $ret 1;
+    }
+    op <- xi_cpu_name(name, len);
+    $if (op != 0) {
+        st_set(SL_XI_OP, op);
+        $ret 2;
+    }
+    op <- xi_narrow_name(name, len);
+    $if (op != 0) {
+        st_set(SL_XI_OP, op);
+        $ret 3;
+    }
+    $ret 0;
+}
+
+# xi_reserved(name, len) -> 1 when the name is an intrinsic of language level 3 whose feature is on: no function, constant or buffer may take it.
+$fn:"xi_reserved"(ptr name, int64 len) -> int64 {
+    $ret xi_kind(name, len) != 0;
+}
+
+# ---- types and nodes
+
+# xi_unsigned(width) -> the type word of the unsigned integer of the width in bytes.
+$fn:"xi_unsigned"(int64 width) -> int64 {
+    $if (width == 1) { $ret TY_UINT8; }
+    $if (width == 2) { $ret TY_UINT16; }
+    $if (width == 4) { $ret TY_UINT32; }
+    $ret TY_UINT64;
+}
+
+# xi_atomic_type(op, width) -> the result type: void for a store, bool for compare_exchange_ok, the unsigned integer of the width otherwise.
+$fn:"xi_atomic_type"(int64 op, int64 width) -> int64 {
+    $if (op == AO_STORE) { $ret TY_VOID; }
+    $if (op == AO_CASOK) { $ret TY_BOOL; }
+    $ret xi_unsigned(width);
+}
+
+# xi_atomic_arity(op) -> the number of arguments of an atomic operation: 1 for a load, 3 for a compare-exchange, 2 for the others.
+$fn:"xi_atomic_arity"(int64 op) -> int64 {
+    $if (op == AO_LOAD) { $ret 1; }
+    $if (op == AO_CAS || op == AO_CASOK) { $ret 3; }
+    $ret 2;
+}
+
+# xi_narrow_type(op) -> the result type of a narrow memory operation: the loaded type, void for a store.
+$fn:"xi_narrow_type"(int64 op) -> int64 {
+    $if (op == NM_LOAD_U16) { $ret TY_UINT16; }
+    $if (op == NM_LOAD_U32) { $ret TY_UINT32; }
+    $if (op == NM_LOAD_I8) { $ret TY_INT8; }
+    $if (op == NM_LOAD_I16) { $ret TY_INT16; }
+    $if (op == NM_LOAD_I32) { $ret TY_INT32; }
+    $ret TY_VOID;
+}
+
+# xi_call(hash, name, len, line) -> the node of a call of an intrinsic of language level 3 that is an identifier, with the argument list parsed (the
+# cursor stands on the opening parenthesis); 0, with nothing consumed, when the name is none of them or its feature is off.
+$fn:"xi_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
+    $var: int64 kind <- xi_kind(name, len);
+    $var: int64 op <- st_get(SL_XI_OP);
+    $var: int64 width <- st_get(SL_XI_WIDTH);
+    $var: int64 order <- st_get(SL_XI_ORDER);
+    $var: int64 args <- 0;
+    $var: int64 node <- 0;
+    $if (kind == 0) {
+        $ret 0;
+    }
+    args <- pe_args();
+    xi_operands(args);
+    $if (kind == 1) {
+        xi_arity_check(xi_atomic_arity(op));
+        node <- nd_new_full(ND_ATOMIC, line, xi_atomic_type(op, width), args, op, width);
+        nd_set(node, NF_D, order);
+        $ret node;
+    }
+    $if (kind == 2) {
+        xi_arity_check(0);
+        $if (op == CO_RDTSC) {
+            $ret nd_new_full(ND_CPUOP, line, TY_UINT64, op, 0, 0);
+        }
+        $ret nd_new_full(ND_CPUOP, line, TY_VOID, op, 0, 0);
+    }
+    $if (op >= NM_STORE_U16) {
+        xi_arity_check(2);
+    } $else {
+        xi_arity_check(1);
+    }
+    $ret nd_new_full(ND_NMEM, line, xi_narrow_type(op), args, op, 0);
+}
+
+# xi_sys_call(line) -> the node of  $sys_call ( number , a1 .. a6 ) , the keyword at the cursor; int64 (the raw result of the system call).
+$fn:"xi_sys_call"(int64 line) -> int64 {
+    $var: int64 args <- 0;
+    $var: int64 count <- 0;
+    tc_next();
+    args <- pe_args();
+    count <- st_get(SL_FE_ARGC);
+    $if (count < 1 || count > RAWSYS_ARGS_MAX) {
+        dg_fail_id(MSG_RAWSYS_ARITY, line);
+    }
+    xi_operands(args);
+    $ret nd_new_full(ND_RAWSYS, line, TY_INT64, args, count, 0);
+}
+
+# xi_primary(kind, line) -> the node of $sys_call at the cursor, 0 when the token is not that keyword.
+$fn:"xi_primary"(int64 kind, int64 line) -> int64 {
+    $if (kind != TK_KW_SYS_CALL) {
+        $ret 0;
+    }
+    $ret xi_sys_call(line);
+}
+
+# ---- narrow locals
+
+$buf[uint8:XH_BITS_BYTES] xi_bits;
+
+# xi_mark(slot) -> 0; the address of the local at the frame slot was taken: bit slot modulo 65536 of the set is set. The function is walked right after it was
+# parsed, so every read of the slot in that function sees the mark; xi_clear_marks clears the set. A colliding slot (number above 65535) only gets one narrowing
+# too many, never one too few.
+$fn:"xi_mark"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & XH_SLOT_MASK;
+    $var: int64 at <- xi_bits + (bit >&s 3);
+    store_u8(at, load_u8(at) | (1 <&s (bit & 7)));
+    st_set(SL_XH_DIRTY, 1);
+    $ret 0;
+}
+
+# xi_marked(slot) -> 1 when the slot was marked in the function being walked.
+$fn:"xi_marked"(int64 slot) -> int64 {
+    $var: int64 bit <- slot & XH_SLOT_MASK;
+    $if (st_get(SL_XH_DIRTY) == 0) {
+        $ret 0;
+    }
+    $ret (load_u8(xi_bits + (bit >&s 3)) >&s (bit & 7)) & 1;
+}
+
+# xi_clear_marks() -> 0; the function was walked: the marks are cleared.
+$fn:"xi_clear_marks"() -> int64 {
+    $if (st_get(SL_XH_DIRTY) != 0) {
+        sr_set(xi_bits, 0, XH_BITS_BYTES);
+        st_set(SL_XH_DIRTY, 0);
+    }
+    $ret 0;
+}
+
+# xi_note_address(rec) -> 0; addr_of names the local or parameter record: with narrowaddress on and a narrow type, its frame slot is marked, so that
+# every read of it in the function is canonicalised again after the memory behind the address may have changed.
+$fn:"xi_note_address"(int64 rec) -> int64 {
+    $if (lv_on_three(FT_NARROWADDRESS) == 0) {
+        $ret 0;
+    }
+    $if (xr_narrow(ty_kind(sm_get(rec, SM_TYPE))) != 0) {
+        xi_mark(sm_get(rec, SM_ADDR));
+    }
+    $ret 0;
+}
+
+# xi_narrow_address(child) -> 1 when the operand of the address operator is a local or parameter of a narrow type and narrowaddress is on (its slot is
+# marked as by xi_note_address), else 0 (the old message stays).
+$fn:"xi_narrow_address"(int64 child) -> int64 {
+    $if (lv_on_three(FT_NARROWADDRESS) == 0 || nd_get(child, NF_KIND) != ND_LOCAL) {
+        $ret 0;
+    }
+    xi_mark(nd_get(child, NF_A));
+    $ret 1;
+}
+
+# ---- array literals as slice arguments
+
+# xi_array_argument(tw, node, line) -> 1 when the argument node is an array literal that meets the slice parameter type tw (arrayarguments on): the
+# literal becomes an array of the element type and the length of the literal (its hidden block as at any store site) and the argument node becomes
+# the slice over that block, as  $slice(block, count)  is. 0 when not mine.
+$fn:"xi_array_argument"(int64 tw, int64 node, int64 line) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 lit <- 0;
+    $if (lv_on_three(FT_ARRAYARGUMENTS) == 0 || ty_kind(tw) != TY_SLICE || ac_pending(node) == 0) {
+        $ret 0;
+    }
+    count <- nd_get(node, NF_B);
+    ac_array_literal(mt_array(mt_elem(tw), count), node);
+    lit <- nd_new_full(nd_get(node, NF_KIND), nd_get(node, NF_LINE), nd_get(node, NF_TYPE), nd_get(node, NF_A), nd_get(node, NF_B), nd_get(node, NF_C));
+    nd_set(lit, NF_D, nd_get(node, NF_D));
+    nd_set(node, NF_KIND, ND_SLICE_MAKE);
+    nd_set(node, NF_TYPE, tw);
+    nd_set(node, NF_A, lit);
+    nd_set(node, NF_B, nd_new_full(ND_INT, line, TY_LIT, count, 0, 0));
+    nd_set(node, NF_C, 0);
+    nd_set(node, NF_D, 0);
+    $ret 1;
+}

@@ -1,0 +1,15 @@
+$lang: 3;
+$buf[uint8:64] fds;
+$buf[uint8:64] data;
+$fn:"main"() -> int64 {
+    $if ($sys_call(22, fds) != 0) { $ret 1; }
+    $var: int64 rd <- load_u32(fds) as int64;
+    $var: int64 wr <- load_u32(fds + 4) as int64;
+    $if ($sys_call(1, wr, "pipe-data", 9) != 9) { $ret 2; }
+    $if ($sys_call(0, rd, data, 64) != 9) { $ret 3; }
+    $if (load_u8(data) != 112) { $ret 4; }
+    $if (load_u8(data + 8) != 97) { $ret 5; }
+    $if ($sys_call(3, rd) != 0) { $ret 6; }
+    $if ($sys_call(3, wr) != 0) { $ret 7; }
+    $ret 0;
+}

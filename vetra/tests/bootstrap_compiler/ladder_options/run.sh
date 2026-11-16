@@ -68,7 +68,7 @@ reject() {
 usage lang_without_value ok.vtra -o o --lang
 usage lang_word ok.vtra -o o --lang x
 accept lang_two ok.vtra 7 --lang 2
-usage lang_three ok.vtra -o o --lang 3
+usage lang_four ok.vtra -o o --lang 4
 usage lang_negative ok.vtra -o o --lang -1
 usage lang_empty ok.vtra -o o --lang ""
 usage lang_fraction ok.vtra -o o --lang 1.0
@@ -83,9 +83,11 @@ usage feat_without_value ok.vtra -o o --feat
 usage feat_zero ok.vtra -o o --feat F1.00
 usage feat_thirteen ok.vtra -o o --feat F1.13
 usage feat_one_digit ok.vtra -o o --feat F1.1
-usage feat_other_family ok.vtra -o o --feat F3.01
+usage feat_other_family ok.vtra -o o --feat F4.01
 usage feat_level_two_unknown_id ok.vtra -o o --feat F2.08
 usage feat_level_two_zero ok.vtra -o o --feat F2.00
+usage feat_level_three_unknown_id ok.vtra -o o --feat F3.08
+usage feat_level_three_zero ok.vtra -o o --feat F3.00
 usage feat_empty ok.vtra -o o --feat ""
 usage feat_trailing_comma ok.vtra -o o --feat level,
 usage feat_leading_comma ok.vtra -o o --feat ,level
@@ -126,6 +128,8 @@ accept lang_one_accepts_a_character_literal chr.vtra 65 --lang 1
 accept feat_single_id ok.vtra 7 --lang 1 --feat F1.01
 accept feat_all_ids ok.vtra 7 --lang 1 --feat F1.01,F1.02,F1.03,F1.04,F1.05,F1.06,F1.07,F1.08,F1.09,F1.10,F1.11,F1.12
 accept feat_all_names ok.vtra 7 --lang 1 --feat level,imports,constants,sized,casts,literals,assignops,inference,loops,switch,manyparams,traps
+accept feat_level_three_ids ok.vtra 7 --lang 3 --feat F3.01,F3.02,F3.03,F3.04,F3.05,F3.06,F3.07
+accept feat_level_three_names ok.vtra 7 --lang 3 --feat syscallform,atomics,cpuops,narrowmemory,narrowaddress,stdroot,arrayarguments
 accept feat_repeated_item ok.vtra 7 --lang 1 --feat level,level,F1.01
 accept feat_without_lang_is_accepted ok.vtra 7 --feat F1.06
 accept feat_second_list_replaces_the_first chr.vtra 65 --lang 1 --feat F1.01 --feat F1.06
@@ -252,16 +256,16 @@ dumpcase() {
     if [ "$dq" = 0 ] && cmp -s d2.out d2.want; then t_pass "dump.$dn"; else t_fail "dump.$dn" "exit $dq, $(head -c 150 d2.out | tr '\n' '|') $(head -c 100 d2.err)"; fi
 }
 printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 7; }\n' > ok_pragma2.vtra
-printf '$lang: 3;\n$fn:"main"() -> int64 { $ret 7; }\n' > p3.vtra
+printf '$lang: 4;\n$fn:"main"() -> int64 { $ret 7; }\n' > p4.vtra
 printf '$lang: 1;\n$fn:"main"() -> int64 {\n    $match: 1 { _ => { } }\n    $ret 7;\n}\n' > p1m.vtra
 printf '$lang: 2;\n$fn:"main"() -> int64 { $ret 65; }\n' > p2.vtra
 accept pragma_two_alone p2.vtra 65
 accept pragma_two_with_lang_two p2.vtra 65 --lang 2
 reject pragma_two_exceeds_lang_one p2.vtra "[ERR_BOOT_001] language level pragma exceeds --lang (p2.vtra:1)" --lang 1
 reject pragma_two_exceeds_lang_zero p2.vtra "[ERR_BOOT_001] language level pragma exceeds --lang (p2.vtra:1)" --lang 0
-reject pragma_three_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)"
-reject pragma_three_with_lang_two_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)" --lang 2
-reject pragma_three_with_lang_one_is_not_available p3.vtra "[ERR_BOOT_001] language level is not available in this compiler (p3.vtra:1)" --lang 1
+reject pragma_four_is_not_available p4.vtra "[ERR_BOOT_001] language level is not available in this compiler (p4.vtra:1)"
+reject pragma_four_with_lang_two_is_not_available p4.vtra "[ERR_BOOT_001] language level is not available in this compiler (p4.vtra:1)" --lang 2
+reject pragma_four_with_lang_one_is_not_available p4.vtra "[ERR_BOOT_001] language level is not available in this compiler (p4.vtra:1)" --lang 1
 accept pragma_one_below_lang_two pragma.vtra 65 --lang 2
 reject pragma_one_keeps_match_unknown_at_lang_two p1m.vtra "[ERR_BOOT_001] unknown \$-keyword (p1m.vtra:3)" --lang 2
 reject lang_one_keeps_match_unknown p1m.vtra "[ERR_BOOT_001] unknown \$-keyword (p1m.vtra:3)" --lang 1

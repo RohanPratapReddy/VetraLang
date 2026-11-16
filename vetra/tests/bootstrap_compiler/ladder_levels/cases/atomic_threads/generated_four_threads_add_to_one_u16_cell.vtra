@@ -1,0 +1,42 @@
+$lang: 3;
+$buf[uint8:4096] shared;
+$fn:"spawn"(int64 stack) -> int64 {
+    $if ($sys_call(56, 0x50F00, stack, 0, 0, 0) == 0) {
+        worker();
+        $sys_call(60, 0);
+    }
+    $ret 0;
+}
+$fn:"stack_new"() -> int64 {
+    $var: int64 base <- $sys_call(9, 0, 65536, 3, 34, -1, 0);
+    $ret base + 65536 - 64;
+}
+$fn:"launch"(int64 count) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        spawn(stack_new());
+        i <- i + 1;
+    }
+    $while (atomic_load_u64(shared + 8) != count) {
+        cpu_pause();
+    }
+    $ret 0;
+}
+$fn:"finish"() -> int64 {
+    atomic_fetch_add_u64(shared + 8, 1);
+    $ret 0;
+}
+$fn:"worker"() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 25000) {
+        atomic_fetch_add_u16(shared, 1);
+        i <- i + 1;
+    }
+    finish();
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    launch(4);
+    $if (atomic_load_u16(shared) != 34464) { $ret 1; }
+    $ret 0;
+}

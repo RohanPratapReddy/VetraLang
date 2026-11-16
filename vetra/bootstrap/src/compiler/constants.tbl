@@ -357,8 +357,10 @@ MSG_METHOD_RECEIVER_LVALUE 221
 MSG_OVERLOAD_NOPARAM 222
 MSG_OVERLOAD_NONE 223
 MSG_OVERLOAD_ADDRESS 224
+MSG_INTRINSIC_OPERAND 225
+MSG_RAWSYS_ARITY 226
 @end
-MSG_COUNT 224
+MSG_COUNT 226
 # ==== section messages end
 
 # ==== section lexer begin
@@ -841,7 +843,7 @@ FT_MANYPARAMS 11
 FT_TRAPS 12
 @end
 # ---- limits
-LV_MAX 2                       # highest language level this compiler implements
+LV_MAX 3                       # highest language level this compiler implements
 MAX_PARAMS_LADDER 255          # parameters and arguments at levels from 1a
 MAX_IMPORT_DEPTH 64
 MAX_UNITS 4096
@@ -855,7 +857,7 @@ SL_XL_FIRST SL_RANGE_LEXER + 160  # lexer extensions: + 160 .. + 223
 # ---- regions
 # RG_SPARE_A: unit table strings and normalized paths (units loader)
 # ---- levels (levels.vtra)
-LV_ALL_FEATURES 4294967294       # feature bits 1 .. 31
+LV_ALL_FEATURES 549755813886      # feature bits 1 .. 38
 LV_ROOT_STRIDE 32              # bytes of one --root entry: name address, name length, directory address, directory length
 LV_ROOT_BYTES 512              # MAX_ROOTS * LV_ROOT_STRIDE
 LV_NUM_CAP 100000              # decimal values read from options and pragmas saturate here
@@ -869,9 +871,9 @@ SL_LV_PLINE SL_LV_FIRST + 5    # line of the keyword of the pragma found last
 SL_LV_PEND SL_LV_FIRST + 6     # line the lexer continues on after the pragma found last
 @end
 # ---- token extensions (token_extensions.vtra)
-XK_COUNT 20                    # entries of the extended keyword table
+XK_COUNT 21                    # entries of the extended keyword table
 XK_REC 32                      # bytes of one entry: hash, kind, length, text address
-XK_TABLE_BYTES 640             # XK_COUNT * XK_REC
+XK_TABLE_BYTES 672             # XK_COUNT * XK_REC
 # ---- lexer extensions (lexer_extensions.vtra)
 @group lexer_ext_slots
 SL_XL_PATHMODE SL_XL_FIRST + 0 # 1 while the next token is an import path
@@ -1437,3 +1439,79 @@ XU_FEATURE_MASK 4261412864
 SL_XU_TOP SL_XU_FIRST + 0          # address of the frame of the innermost open match (0 when none)
 XU_FRAME_BYTES 32                  # four words: the enclosing frame, the end chain head, the hidden scrutinee slot, the scratch mark
 # ==== section sum back end
+# ==== section intrinsics begin
+# (owner: intrinsics author; the shared values below are written from LADDER_INTERFACES_E.md section 3)
+# ---- token kind of the raw system call form (inside 128..191; the number was left unused by the earlier levels)
+@group intrinsic_token_kinds
+TK_KW_SYS_CALL 145
+@end
+# ---- feature ids (bit n of the feature mask; the ids 32 and up exist only in a 64 bit mask)
+@group intrinsic_features
+FT_SYSCALLFORM 32
+FT_ATOMICS 33
+FT_CPUOPS 34
+FT_NARROWMEMORY 35
+FT_NARROWADDRESS 36
+FT_STDROOT 37
+FT_ARRAYARGUMENTS 38
+@end
+# ---- the intrinsic hooks answer only when the level is at least three and one of the seven intrinsic features (bits 32 .. 38) is on
+XI_FEATURE_MASK 545460846592
+# ---- node kinds of the intrinsic forms (the sum walker owns 80..95)
+@group intrinsic_node_kinds
+ND_RAWSYS 96                   # a = first argument (chain through NF_NEXT), b = argument count including the number
+ND_ATOMIC 97                   # a = first argument, b = operation (AO_*), c = width in bytes, d = ordering (AORD_*)
+ND_CPUOP 98                    # a = operation (CO_*)
+ND_NMEM 99                     # a = first argument, b = operation (NM_*)
+@end
+ND_INTR_FIRST 96               # first node kind handled by the intrinsic walker
+ND_INTR_END 112                # one past the last
+# ---- atomic operations, orderings, processor operations, narrow memory operations
+@group atomic_operations
+AO_LOAD 1
+AO_STORE 2
+AO_XCHG 3
+AO_CAS 4
+AO_CASOK 5
+AO_ADD 6
+AO_SUB 7
+AO_AND 8
+AO_OR 9
+AO_XOR 10
+@end
+@group atomic_orderings
+AORD_SEQ 0
+AORD_ACQUIRE 1
+AORD_RELEASE 2
+AORD_RELAXED 3
+@end
+@group processor_operations
+CO_FENCE_FULL 1
+CO_FENCE_STORE 2
+CO_FENCE_LOAD 3
+CO_PAUSE 4
+CO_RDTSC 5
+@end
+@group narrow_memory_operations
+NM_LOAD_U16 1
+NM_LOAD_U32 2
+NM_LOAD_I8 3
+NM_LOAD_I16 4
+NM_LOAD_I32 5
+NM_STORE_U16 6
+NM_STORE_U32 7
+@end
+# ---- limits
+RAWSYS_ARGS_MAX 7              # the number and at most six arguments
+XH_BITS_BYTES 8192             # bit set of the frame slots whose address was taken (slot number modulo 65536)
+XH_SLOT_MASK 65535
+# ---- state slots: SL_RANGE_INTR + 0 .. 255 (front end 0 .. 31, code generation 32 .. 63, walker 64 .. 95)
+SL_RANGE_INTR SL_RANGE_SPARE + 512
+SL_XI_FIRST SL_RANGE_INTR + 0
+SL_XF_FIRST SL_RANGE_INTR + 32
+SL_XH_FIRST SL_RANGE_INTR + 64
+SL_XI_OP SL_XI_FIRST + 0        # operation code decoded from the name of an intrinsic (scratch of xi_decode)
+SL_XI_WIDTH SL_XI_FIRST + 1     # width in bytes decoded from the name
+SL_XI_ORDER SL_XI_FIRST + 2     # ordering decoded from the name
+SL_XH_DIRTY SL_XH_FIRST + 0     # 1 when the bit set of the narrow locals whose address was taken holds a mark of the function being compiled
+# ==== section intrinsics end
