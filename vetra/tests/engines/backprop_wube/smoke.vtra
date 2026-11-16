@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $eb::backprop_wube;
+$buf[int64:2] w; $buf[int64:2] g; $buf[int64:2] v;
+$fn:"main"() -> int64 {
+    $var: int64 nrm <- 0; $var: uint64 sc <- 8; $var: uint64 good <- 0;
+    tk_init();
+    w[0] <- 65536; w[1] <- 131072; g[0] <- 65536; g[1] <- 0 - 65536; v[0] <- 0; v[1] <- 0;
+    tk_check("sgd", wube_sgd_step(w[0:2], g[0:2], v[0:2], 6554, 0, 0) == 0 && w[0] == 65536 - 6554 && w[1] == 131072 + 6554);
+    g[0] <- 3000; g[1] <- 4000;
+    tk_check("clip", wube_clip_norm(g[0:2], 2500, &nrm) == 0 && nrm == 5000 && g[0] == 1500 && g[1] == 2000);
+    g[0] <- 9999999999999999;
+    tk_check("overflow", wube_grad_check(g[0:2]) == ERR_GRADIENT_OVERFLOW_NAN);
+    tk_check("scaler", wube_scaler_update(&sc, &good, 1, 4) == 0 && sc == 4 && wube_scaler_update(&sc, &good, 0, 1) == 0 && sc == 8);
+    tk_check("ckpt", wube_ckpt_segment(16) == 4 && wube_ckpt_boundary(8, 16) && !wube_ckpt_boundary(9, 16) && wube_accum_step_now(3, 4) && !wube_accum_step_now(2, 4));
+    tk_check("lr", wube_lr(0, 6554, 5, 100, 0, 0) == 6554 && wube_lr(2, 65536, 5, 100, 10, 0) == 32768);
+    tk_check("stub", wube_backward() == ERR_WUBE_NOT_IMPLEMENTED && wube_mode_check(9) == ERR_WUBE_INVALID_MODE);
+    $ret tk_finish();
+}

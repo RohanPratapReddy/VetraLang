@@ -1,0 +1,69 @@
+$lang: 1;
+# shape.vtra : doc 2.2 shape algebra. Shapes are uint64 slices (rank = length, at most 8). Broadcast and numel come from dl_core.
+$import: ./errors;
+$import: $sm::dl_core;
+# (..., M, K) @ (..., K, N) -> (..., M, N); rank 1 operands are promoted (K) @ (K, N) -> (N), (M, K) @ (K) -> (M); returns the rank in *rank
+$fn:"ten_matmul_shape"(&[uint64] a, &[uint64] b, &[uint64] out, &uint64 rank) -> int64 {
+    $var: uint64 ra <- a.len; $var: uint64 rb <- b.len; $var: uint64 na <- 0; $var: uint64 nb <- 0; $var: uint64 ka <- 0; $var: uint64 kb <- 0; $var: uint64 m <- 0; $var: uint64 n <- 0;
+    $var: uint64 nbat <- 0; $var: uint64 i <- 0; $var: Arr[uint64:8] bt;
+    $if (ra == 0 || rb == 0 || ra > 8 || rb > 8) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    ka <- a[ra - 1]; $if (ra >= 2) { m <- a[ra - 2]; na <- ra - 2; }
+    $if (rb >= 2) { kb <- b[rb - 2]; n <- b[rb - 1]; nb <- rb - 2; } $else { kb <- b[0]; }
+    $if (ka != kb) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $if (na > 0 && nb > 0) {
+        $if (dlc_broadcast(a[0:na], b[0:nb], bt[0:8]) != 0) { $ret ERR_TENSOR_BROADCAST_FAILED; }
+        nbat <- na; $if (nb > na) { nbat <- nb; }
+        i <- 0; $while (i < nbat) { out[i] <- bt[i]; i += 1; }
+    } $else $if (na > 0) { nbat <- na; i <- 0; $while (i < na) { out[i] <- a[i]; i += 1; } }
+    $else $if (nb > 0) { nbat <- nb; i <- 0; $while (i < nb) { out[i] <- b[i]; i += 1; } }
+    $if (ra >= 2) { out[nbat] <- m; nbat += 1; }
+    $if (rb >= 2) { out[nbat] <- n; nbat += 1; }
+    *rank <- nbat;
+    $ret TEN_OK;
+}
+# A *@ B: equal shapes required (E9001); result is a scalar
+$fn:"ten_dot_check"(&[uint64] a, &[uint64] b) -> int64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret ERR_TENSOR_DIM_MISMATCH; } i += 1; }
+    $ret TEN_OK;
+}
+# A @@ B: rank 1 outer (M) @@ (N) -> (M, N); rank 2 Kronecker (M, N) @@ (P, Q) -> (M*P, N*Q); general: concatenated shapes
+$fn:"ten_tprod_shape"(&[uint64] a, &[uint64] b, &[uint64] out, &uint64 rank) -> int64 {
+    $var: uint64 i <- 0;
+    $if (a.len + b.len > 8 || a.len == 0 || b.len == 0) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $if (a.len == 2 && b.len == 2) { out[0] <- a[0] * b[0]; out[1] <- a[1] * b[1]; *rank <- 2; $ret TEN_OK; }
+    $while (i < a.len) { out[i] <- a[i]; i += 1; }
+    i <- 0; $while (i < b.len) { out[a.len + i] <- b[i]; i += 1; }
+    *rank <- a.len + b.len;
+    $ret TEN_OK;
+}
+# $eigval / $eigvec: last two dimensions square (E9003); value shape drops the last dim
+$fn:"ten_eig_check"(&[uint64] a) -> int64 { $if (a.len < 2 || a[a.len - 1] != a[a.len - 2]) { $ret ERR_TENSOR_NON_SQUARE_EIGEN; } $ret TEN_OK; }
+# $diagconv(x, axis): rank r -> r + 1 with the axis duplicated (E9004 for an invalid axis or rank above 7)
+$fn:"ten_diagconv_shape"(&[uint64] a, uint64 axis, &[uint64] out, &uint64 rank) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 o <- 0;
+    $if (axis >= a.len || a.len >= 8) { $ret ERR_TENSOR_DIAGCONV_AXIS_INVALID; }
+    $while (i < a.len) { out[o] <- a[i]; o += 1; $if (i == axis) { out[o] <- a[i]; o += 1; } i += 1; }
+    *rank <- a.len + 1;
+    $ret TEN_OK;
+}
+# element offset of (i, i) in the virtual diagonal view when writing: only diagonal positions are writable
+$fn:"ten_diag_writable"(uint64 i, uint64 j) -> bool { $ret i == j; }
+# reduction over axis: result shape without the axis (keepdim 1 keeps a 1)
+$fn:"ten_reduce_shape"(&[uint64] a, uint64 axis, uint64 keepdim, &[uint64] out, &uint64 rank) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 o <- 0;
+    $if (axis >= a.len) { $ret ERR_TENSOR_DIM_MISMATCH; }
+    $while (i < a.len) { $if (i != axis) { out[o] <- a[i]; o += 1; } $else $if (keepdim != 0) { out[o] <- 1; o += 1; } i += 1; }
+    *rank <- o;
+    $ret TEN_OK;
+}
+# contiguity of a stride vector for a shape (row major, size-1 dims ignored)
+$fn:"ten_is_contiguous"(&[uint64] shape, &[uint64] strides) -> bool {
+    $var: Arr[uint64:8] want; $var: uint64 i <- 0;
+    $if (shape.len > 8 || strides.len != shape.len) { $ret false; }
+    dlc_strides(shape, want[0:shape.len]);
+    $while (i < shape.len) { $if (shape[i] != 1 && strides[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"ten_numel"(&[uint64] shape) -> uint64 { $ret dlc_numel(shape); }

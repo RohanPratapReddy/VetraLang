@@ -1,0 +1,24 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $en::network;
+$buf[uint8:256] src;
+$fn:"put"(str s) { $var: uint64 i <- 0; $while (i < s.len) { src[i] <- s[i]; i += 1; } $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 m <- 0; $var: uint64 to <- 0; $var: uint64 tl <- 0; $var: uint64 mi <- 0; $var: uint64 nx <- 0; $var: uint64 kd <- 0; $var: uint64 cl <- 0; $var: uint64 cn <- 0; $var: uint64 en <- 0;
+    $var: uint64 lv <- 0; $var: uint64 sl <- 0;
+    tk_init();
+    put("GET /a HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n");
+    $var: uint64 n <- 47;
+    tk_check("reqline", net_http1_request_line(src[0:n], &m, &to, &tl, &mi, &nx) == 0 && m == 1 && to == 4 && tl == 2 && mi == 1 && nx == 17);
+    tk_check("headers", net_http1_headers(src[0:n], nx, &kd, &cl, &cn, &en) == 0 && kd == 1 && cl == 5 && cn == 2 && en == n);
+    put("GET /a HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n");
+    tk_check("smuggle", net_http1_headers(src[0:66], 17, &kd, &cl, &cn, &en) == ERR_NETE_HTTP_SMUGGLING_REJECTED);
+    put("1a;x=y\r\n");
+    tk_check("chunk", net_chunk_size(src[0:8], 0, &cl, &nx) == 0 && cl == 26 && nx == 8);
+    src[0] <- 31; src[1] <- 154; src[2] <- 10;
+    tk_check("hpack", net_hpack_int(src[0:3], 0, 5, &cl, &nx) == 0 && cl == 1337 && nx == 3);
+    tk_check("policy", net_ssrf_check(167772161) == ERR_NETE_SSRF_BLOCKED && net_ssrf_check(134744072) == 0 && net_wheel_place(1000, 300, 7, 4, &lv, &sl) == 0 && lv == 1 && net_bomb_check(10, 5000, 100000, 100) == ERR_NETE_DECOMPRESSION_BOMB);
+    tk_check("backend", net_backend_select(0, 0, 8, &cl) == 0 && cl == 3 && net_backend_select(1, 2, 255, &cl) == ERR_NETE_BACKEND_UNSUPPORTED);
+    tk_check("stub", net_reactor_open() == ERR_NETE_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

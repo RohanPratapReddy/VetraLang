@@ -1,0 +1,23 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $ef::flowchart_parser;
+$buf[uint8:64] src;
+$buf[uint64:4] fr; $buf[uint64:4] to; $buf[uint8:4] gd; $buf[uint8:64] reach; $buf[uint64:4] comp;
+$fn:"put"(str s) { $var: uint64 i <- 0; $while (i < s.len) { src[i] <- s[i]; i += 1; } $ret; }
+$fn:"main"() -> int64 {
+    $var: uint64 k <- 0; $var: uint64 d <- 0; $var: uint64 at <- 0; $var: uint64 sh <- 0; $var: uint64 ln <- 0; $var: uint64 sp <- 0;
+    tk_init();
+    put("graph LR");
+    tk_check("header", fpe_parse_header(src[0:8], &k, &d, &at) == 0 && k == 2 && d == 3 && at == 8);
+    put("A ---> B");
+    tk_check("link", fpe_link_scan(src[0:8], 2, &k, &sp, &ln) == 0 && k == 1 && sp == 2 && ln == 4);
+    put("([x])");
+    tk_check("shape", fpe_shape_open(src[0:5], 0, &sh, &ln) == 0 && sh == 2 && fpe_shape_closes(src[0:5], 3, 2));
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 2; fr[2] <- 2; to[2] <- 1; gd[0] <- 0; gd[1] <- 0; gd[2] <- 0;
+    tk_check("scc", fpe_closure(fr[0:3], to[0:3], 3, reach[0:9]) == 0 && fpe_scc(reach[0:9], 3, comp[0:3]) == 2 && fpe_cycle_nodes(reach[0:9], 3) == 2 && fpe_unreachable(reach[0:9], 3, 0) == 0);
+    tk_check("cycle", fpe_unguarded_cycle(fr[0:3], to[0:3], gd[0:3], 3) == ERR_FPE_UNGUARDED_CYCLE);
+    gd[2] <- 1;
+    tk_check("guarded", fpe_unguarded_cycle(fr[0:3], to[0:3], gd[0:3], 3) == 0 && fpe_dominates(fr[0:3], to[0:3], 3, 0, 1, 2) && fpe_find_entry(to[0:3], 3, &k) == 0 && k == 0);
+    tk_check("stub", fpe_parse() == ERR_FPE_NOT_IMPLEMENTED);
+    $ret tk_finish();
+}

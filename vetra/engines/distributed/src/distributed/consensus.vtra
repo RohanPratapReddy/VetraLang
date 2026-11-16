@@ -1,0 +1,49 @@
+$lang: 1;
+# consensus.vtra : Raft rules of doc 5.1 over integers. Roles: 0 follower 1 candidate 2 leader.
+$import: ./errors;
+$fn:"dist_quorum"(uint64 cluster) -> uint64 { $ret cluster // 2 + 1; }
+# candidate log at least as up-to-date as the voter log: higher last term wins, equal terms compare index
+$fn:"dist_log_up_to_date"(uint64 cand_term, uint64 cand_index, uint64 my_term, uint64 my_index) -> bool {
+    $if (cand_term != my_term) { $ret cand_term > my_term; }
+    $ret cand_index >= my_index;
+}
+# RequestVote grant: term >= current, not voted for another (voted_for 0 means none), log up to date. A request for a lower term is a stale leader signal
+$fn:"dist_vote_grant"(uint64 req_term, uint64 cur_term, uint64 voted_for, uint64 cand_id, uint64 ct, uint64 ci, uint64 mt, uint64 mi) -> bool {
+    $if (req_term < cur_term) { $ret false; }
+    $if (req_term == cur_term && voted_for != 0 && voted_for != cand_id) { $ret false; }
+    $ret dist_log_up_to_date(ct, ci, mt, mi);
+}
+# term rule on any RPC: a smaller incoming term is stale; a larger one forces a step down to follower
+$fn:"dist_term_check"(uint64 incoming, uint64 cur) -> int64 { $if (incoming < cur) { $ret ERR_DIST_STALE_LEADER; } $ret DIST_OK; }
+# commit index: largest N with a majority match_index >= N and log term at N equal to the current term (terms[i] is the term of entry i+1); old commit as floor
+$fn:"dist_commit_index"(&[uint64] match, &[uint64] terms, uint64 cur_term, uint64 old_commit) -> uint64 {
+    $var: uint64 best <- old_commit; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 cand <- 0;
+    $while (i < match.len) {
+        cand <- match[i]; n <- 0; j <- 0;
+        $while (j < match.len) { $if (match[j] >= cand) { n += 1; } j += 1; }
+        $if (n >= dist_quorum(match.len) && cand > best && cand <= terms.len && terms[cand - 1] == cur_term) { best <- cand; }
+        i += 1;
+    }
+    $ret best;
+}
+# AppendEntries consistency check: prev index 0 always matches; else the follower must hold prev index with prev term (my_term_at is the term at prev or 0 when absent)
+$fn:"dist_append_ok"(uint64 prev_index, uint64 prev_term, uint64 my_last_index, uint64 my_term_at) -> bool {
+    $if (prev_index == 0) { $ret true; }
+    $ret prev_index <= my_last_index && my_term_at == prev_term;
+}
+# conflict hint: first index of the conflicting term (given by the follower) lets the leader skip back; next_index after a failure
+$fn:"dist_next_index_on_fail"(uint64 next, uint64 conflict_index) -> uint64 { $if (conflict_index >= 1 && conflict_index < next) { $ret conflict_index; } $if (next > 1) { $ret next - 1; } $ret 1; }
+# deterministic election timeout slot in [base, 2*base): node id and attempt feed a mixing step; jitter is a pure function so replays agree
+$fn:"dist_election_timeout"(uint64 base, uint64 node, uint64 attempt) -> uint64 {
+    $var: uint64 h <- (node + 1) * 6364136223846793005 + (attempt + 1) * 1442695040888963407;
+    h <- h ^ (h // 4294967296);
+    $if (base == 0) { $ret 0; }
+    $ret base + (h - (h // base) * base);
+}
+# joint consensus: both old and new quorums required
+$fn:"dist_joint_quorum"(uint64 old_votes, uint64 old_n, uint64 new_votes, uint64 new_n) -> bool { $ret old_votes >= dist_quorum(old_n) && new_votes >= dist_quorum(new_n); }
+# Paxos ballot: (round, node) ordered pairs packed as round * 65536 + node; promise when the ballot exceeds the promised one
+$fn:"dist_ballot"(uint64 round, uint64 node) -> uint64 { $ret round * 65536 + node; }
+$fn:"dist_paxos_promise"(uint64 ballot, uint64 promised) -> bool { $ret ballot > promised; }
+# read lease: valid while now < lease_expiry (monotone ms)
+$fn:"dist_lease_valid"(uint64 now, uint64 expiry) -> bool { $ret now < expiry; }

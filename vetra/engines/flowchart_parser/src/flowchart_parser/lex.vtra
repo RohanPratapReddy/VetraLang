@@ -1,0 +1,100 @@
+$lang: 1;
+# lex.vtra : recognisers of doc 3.4 over a byte buffer; each returns status FPE_OK or an error and sets out parameters.
+#   Directions: 0 TB (TD alias) 1 BT 2 RL 3 LR. Header kinds: 1 flowchart 2 graph.
+#   Shapes: 0 rect [ ] 1 round ( ) 2 stadium ([ ]) 3 subroutine [[ ]] 4 cylinder [( )] 5 circle (( )) 6 asymmetric > ] 7 rhombus { } 8 hexagon {{ }} 9 parallelogram [/ 10 parallelogram_alt [\ 11 double_circle ((( )))
+#   Link kinds: 1 arrow 2 open 3 dotted_arrow 4 dotted_open 5 thick_arrow 6 thick_open 7 invisible
+$import: ./errors;
+$struct:FpeLimits { uint64 max_text_bytes; uint64 max_nodes; uint64 max_edges; uint64 max_island_depth; uint64 max_subgraph_depth; uint64 max_label_bytes; uint64 max_group_expansion; uint64 recovery_budget; }
+$fn:"fpe_limits_default"(&FpeLimits l) {
+    l.max_text_bytes <- 16777216; l.max_nodes <- 1000000; l.max_edges <- 4000000; l.max_island_depth <- 32;
+    l.max_subgraph_depth <- 64; l.max_label_bytes <- 65536; l.max_group_expansion <- 4096; l.recovery_budget <- 1000;
+    $ret;
+}
+# Mermaid compatibility profile: 50000 characters
+$fn:"fpe_limits_mermaid"(&FpeLimits l) { fpe_limits_default(l); l.max_text_bytes <- 50000; $ret; }
+$fn:"fpe_check_size"(&FpeLimits l, uint64 text, uint64 nodes, uint64 edges) -> int64 {
+    $if (text > l.max_text_bytes || nodes > l.max_nodes || edges > l.max_edges) { $ret ERR_FPE_INPUT_TOO_LARGE; }
+    $ret FPE_OK;
+}
+$fn:"fpe_depth_check"(&FpeLimits l, uint64 island, uint64 subgraph) -> int64 {
+    $if (island > l.max_island_depth || subgraph > l.max_subgraph_depth) { $ret ERR_FPE_NESTING_TOO_DEEP; }
+    $ret FPE_OK;
+}
+$fn:"fpe_word_at"(&[uint8] s, uint64 at, str w) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (at + i >= s.len || s[at + i] != w[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# header: optional spaces, flowchart or graph, spaces, direction; *at is left after the direction
+$fn:"fpe_parse_header"(&[uint8] s, &uint64 kind, &uint64 dir, &uint64 at) -> int64 {
+    $var: uint64 p <- 0;
+    $while (p < s.len && (s[p] == ' ' || s[p] == 9)) { p += 1; }
+    $if (fpe_word_at(s, p, "flowchart")) { *kind <- 1; p += 9; }
+    $else $if (fpe_word_at(s, p, "graph")) { *kind <- 2; p += 5; }
+    $else { $ret ERR_FPE_UNSUPPORTED_DIALECT_FEATURE; }
+    $while (p < s.len && s[p] == ' ') { p += 1; }
+    *dir <- 0;
+    $if (fpe_word_at(s, p, "TB") || fpe_word_at(s, p, "TD")) { *dir <- 0; p += 2; }
+    $else $if (fpe_word_at(s, p, "BT")) { *dir <- 1; p += 2; }
+    $else $if (fpe_word_at(s, p, "RL")) { *dir <- 2; p += 2; }
+    $else $if (fpe_word_at(s, p, "LR")) { *dir <- 3; p += 2; }
+    $else { $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN; }
+    *at <- p;
+    $ret FPE_OK;
+}
+# node shape opener at position at, longest delimiter first
+$fn:"fpe_shape_open"(&[uint8] s, uint64 at, &uint64 shape, &uint64 len) -> int64 {
+    $if (fpe_word_at(s, at, "(((")) { *shape <- 11; *len <- 3; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "([")) { *shape <- 2; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "[[")) { *shape <- 3; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "[(")) { *shape <- 4; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "((")) { *shape <- 5; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "{{")) { *shape <- 8; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "[/")) { *shape <- 9; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "[\\")) { *shape <- 10; *len <- 2; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "[")) { *shape <- 0; *len <- 1; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "(")) { *shape <- 1; *len <- 1; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, ">")) { *shape <- 6; *len <- 1; $ret FPE_OK; }
+    $if (fpe_word_at(s, at, "{")) { *shape <- 7; *len <- 1; $ret FPE_OK; }
+    $ret ERR_FPE_UNKNOWN_SHAPE;
+}
+# length of the closing delimiter that matches a shape (shapes 9 and 10 close with /] or \])
+$fn:"fpe_shape_close_len"(uint64 shape) -> uint64 { $if (shape == 0 || shape == 1 || shape == 6 || shape == 7) { $ret 1; } $if (shape == 11) { $ret 3; } $ret 2; }
+$fn:"fpe_shape_closes"(&[uint8] s, uint64 at, uint64 shape) -> bool {
+    $if (shape == 0 || shape == 6) { $ret fpe_word_at(s, at, "]"); }
+    $if (shape == 1) { $ret fpe_word_at(s, at, ")"); }
+    $if (shape == 2) { $ret fpe_word_at(s, at, "])"); }
+    $if (shape == 3) { $ret fpe_word_at(s, at, "]]"); }
+    $if (shape == 4) { $ret fpe_word_at(s, at, ")]"); }
+    $if (shape == 5) { $ret fpe_word_at(s, at, "))"); }
+    $if (shape == 7) { $ret fpe_word_at(s, at, "}"); }
+    $if (shape == 8) { $ret fpe_word_at(s, at, "}}"); }
+    $if (shape == 9 || shape == 10) { $ret fpe_word_at(s, at, "/]") || fpe_word_at(s, at, "\\]"); }
+    $ret fpe_word_at(s, at, ")))");
+}
+# link operator at position at: kind, rank span (extra dashes lengthen), byte length
+$fn:"fpe_link_scan"(&[uint8] s, uint64 at, &uint64 kind, &uint64 span, &uint64 len) -> int64 {
+    $var: uint64 p <- at; $var: uint64 n <- 0;
+    $if (at >= s.len) { $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN; }
+    $if (s[p] == '~') {
+        $while (p < s.len && s[p] == '~') { n += 1; p += 1; }
+        $if (n < 3) { $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN; }
+        *kind <- 7; *span <- n - 2; *len <- n; $ret FPE_OK;
+    }
+    $if (s[p] == '=') {
+        $while (p < s.len && s[p] == '=') { n += 1; p += 1; }
+        $if (p < s.len && s[p] == '>' && n >= 2) { *kind <- 5; *span <- n - 2 + 1; *len <- n + 1; $ret FPE_OK; }
+        $if (n >= 3) { *kind <- 6; *span <- n - 2; *len <- n; $ret FPE_OK; }
+        $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN;
+    }
+    $if (s[p] != '-') { $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN; }
+    $if (p + 1 < s.len && s[p + 1] == '.') {
+        p += 1; $while (p < s.len && s[p] == '.') { n += 1; p += 1; }
+        $if (p < s.len && s[p] == '-') { p += 1; $if (p < s.len && s[p] == '>') { *kind <- 3; *span <- n; *len <- p + 1 - at; $ret FPE_OK; } *kind <- 4; *span <- n; *len <- p - at; $ret FPE_OK; }
+        $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN;
+    }
+    $while (p < s.len && s[p] == '-') { n += 1; p += 1; }
+    $if (p < s.len && s[p] == '>' && n >= 2) { *kind <- 1; *span <- n - 2 + 1; *len <- n + 1; $ret FPE_OK; }
+    $if (n >= 3) { *kind <- 2; *span <- n - 2; *len <- n; $ret FPE_OK; }
+    $ret ERR_FPE_AMBIGUOUS_MERMAID_TOKEN;
+}

@@ -1,0 +1,115 @@
+$lang: 1;
+# http.vtra : HTTP/1.1 strict scanning (doc 11.1) and HPACK integers (RFC 7541 5.1).
+#   Framing kinds: 0 none 1 content_length 2 chunked. Methods: 1 GET 2 HEAD 3 POST 4 PUT 5 DELETE 6 CONNECT 7 OPTIONS 8 TRACE 9 PATCH
+$import: ./errors;
+$const: uint64 NET_MAX_REQUEST_LINE <- 8192;
+$const: uint64 NET_MAX_HEADER_BYTES <- 65536;
+$const: uint64 NET_MAX_HEADERS <- 128;
+$const: uint64 NET_MAX_CHUNK_LINE <- 64;
+
+$fn:"net_lower"(uint64 c) -> uint64 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+$fn:"net_is_tchar"(uint64 c) -> bool {
+    $if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { $ret true; }
+    $ret c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == 39 || c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == 96 || c == '|' || c == '~';
+}
+$fn:"net_ieq"(&[uint8] s, uint64 at, uint64 n, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (n != w.len) { $ret false; }
+    $while (i < n) { $if (net_lower(s[at + i] as uint64) != (w[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"net_method_id"(&[uint8] s, uint64 at, uint64 n) -> uint64 {
+    $if (net_ieq(s, at, n, "get") && s[at] == 'G') { $ret 1; } $if (n == 4 && s[at] == 'H' && net_ieq(s, at, n, "head")) { $ret 2; }
+    $if (n == 4 && s[at] == 'P' && net_ieq(s, at, n, "post")) { $ret 3; } $if (n == 3 && s[at] == 'P' && net_ieq(s, at, n, "put")) { $ret 4; }
+    $if (n == 6 && s[at] == 'D' && net_ieq(s, at, n, "delete")) { $ret 5; } $if (n == 7 && s[at] == 'C' && net_ieq(s, at, n, "connect")) { $ret 6; }
+    $if (n == 7 && s[at] == 'O' && net_ieq(s, at, n, "options")) { $ret 7; } $if (n == 5 && s[at] == 'T' && net_ieq(s, at, n, "trace")) { $ret 8; }
+    $if (n == 5 && s[at] == 'P' && net_ieq(s, at, n, "patch")) { $ret 9; }
+    $ret 0;
+}
+# request line "METHOD SP target SP HTTP/1.x CRLF": method id, target span, minor version; strict CRLF, single spaces, limits
+$fn:"net_http1_request_line"(&[uint8] s, &uint64 method, &uint64 toff, &uint64 tlen, &uint64 minor, &uint64 next) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 q <- 0;
+    $while (p < s.len && net_is_tchar(s[p] as uint64)) { p += 1; }
+    $if (p == 0 || p >= s.len || s[p] != ' ') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    *method <- net_method_id(s, 0, p);
+    $if (*method == 0) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    p += 1; q <- p;
+    $while (q < s.len && s[q] != ' ' && s[q] != 13 && s[q] != 10) { q += 1; }
+    $if (q == p || q >= s.len || s[q] != ' ') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    *toff <- p; *tlen <- q - p; p <- q + 1;
+    $if (!(p + 10 <= s.len && s[p] == 'H' && s[p + 1] == 'T' && s[p + 2] == 'T' && s[p + 3] == 'P' && s[p + 4] == '/' && s[p + 5] == '1' && s[p + 6] == '.' && (s[p + 7] == '0' || s[p + 7] == '1') && s[p + 8] == 13 && s[p + 9] == 10)) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    *minor <- (s[p + 7] as uint64) - '0'; *next <- p + 10;
+    $if (p + 10 > NET_MAX_REQUEST_LINE) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
+    $ret NETE_OK;
+}
+# header block from offset at to the empty line: validates names, rejects bare CR or LF, obs-fold, space before colon, both CL and TE, differing CLs; returns framing kind, content length, header count and block end
+$fn:"net_http1_headers"(&[uint8] s, uint64 at, &uint64 kind, &uint64 clen, &uint64 count, &uint64 end) -> int64 {
+    $var: uint64 p <- at; $var: uint64 ls <- 0; $var: uint64 c <- 0; $var: uint64 colon <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0;
+    $var: uint64 have_cl <- 0; $var: uint64 have_te <- 0; $var: uint64 v <- 0; $var: uint64 j <- 0;
+    *kind <- 0; *clen <- 0; *count <- 0;
+    $while (true) {
+        $if (p >= s.len) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        $if (p - at > NET_MAX_HEADER_BYTES) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
+        $if (s[p] == 13) { $if (p + 1 < s.len && s[p + 1] == 10) { *end <- p + 2; $break; } $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        $if (s[p] == ' ' || s[p] == 9 || s[p] == 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        ls <- p; colon <- 0;
+        $while (p < s.len && s[p] != 13 && s[p] != 10) { $if (s[p] == ':' && colon == 0) { colon <- p; } p += 1; }
+        $if (p + 1 >= s.len || s[p] != 13 || s[p + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        $if (colon == 0 || colon == ls) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+        j <- ls; $while (j < colon) { $if (!net_is_tchar(s[j] as uint64)) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } j += 1; }
+        vs <- colon + 1; $while (vs < p && (s[vs] == ' ' || s[vs] == 9)) { vs += 1; }
+        ve <- p; $while (ve > vs && (s[ve - 1] == ' ' || s[ve - 1] == 9)) { ve -= 1; }
+        *count += 1;
+        $if (*count > NET_MAX_HEADERS) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
+        $if (net_ieq(s, ls, colon - ls, "content-length")) {
+            $if (ve == vs) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+            v <- 0; j <- vs;
+            $while (j < ve) { c <- s[j] as uint64; $if (c < '0' || c > '9') { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; } v <- v * 10 + (c - '0'); j += 1; }
+            $if (have_cl != 0 && v != *clen) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+            have_cl <- 1; *clen <- v;
+        }
+        $if (net_ieq(s, ls, colon - ls, "transfer-encoding")) {
+            $if (ve - vs < 7 || !net_ieq(s, ve - 7, 7, "chunked")) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+            have_te <- 1;
+        }
+        p += 2;
+    }
+    $if (have_cl != 0 && have_te != 0) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    $if (have_te != 0) { *kind <- 2; } $else $if (have_cl != 0) { *kind <- 1; }
+    $ret NETE_OK;
+}
+# chunk size line: hex digits, optional extension after ';' (capped 1 KiB), CRLF; size and next offset
+$fn:"net_chunk_size"(&[uint8] s, uint64 at, &uint64 size, &uint64 next) -> int64 {
+    $var: uint64 p <- at; $var: uint64 v <- 0; $var: uint64 c <- 0; $var: uint64 d <- 0; $var: uint64 n <- 0;
+    $while (p < s.len) {
+        c <- s[p] as uint64; d <- 99;
+        $if (c >= '0' && c <= '9') { d <- c - '0'; } $if (c >= 'a' && c <= 'f') { d <- c - 'a' + 10; } $if (c >= 'A' && c <= 'F') { d <- c - 'A' + 10; }
+        $if (d == 99) { $break; }
+        $if (v > 1152921504606846975) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
+        v <- v * 16 + d; n += 1; p += 1;
+    }
+    $if (n == 0) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    $if (p < s.len && s[p] == ';') { $while (p < s.len && s[p] != 13) { p += 1; } }
+    $if (p + 1 >= s.len || s[p] != 13 || s[p + 1] != 10) { $ret ERR_NETE_HTTP_SMUGGLING_REJECTED; }
+    $if (p + 2 - at > NET_MAX_CHUNK_LINE + 1024) { $ret ERR_NETE_HEADER_LIMIT_EXCEEDED; }
+    *size <- v; *next <- p + 2;
+    $ret NETE_OK;
+}
+# HPACK prefix integer (RFC 7541 5.1) with an N bit prefix in the byte at at: value and next offset; 32 bit result cap
+$fn:"net_hpack_int"(&[uint8] s, uint64 at, uint64 prefix, &uint64 val, &uint64 next) -> int64 {
+    $var: uint64 maxp <- 1; $var: uint64 k <- 0; $var: uint64 v <- 0; $var: uint64 p <- at + 1; $var: uint64 m <- 0; $var: uint64 b <- 0;
+    $if (prefix < 1 || prefix > 8 || at >= s.len) { $ret ERR_NETE_HPACK_DECODE_FAILED; }
+    $while (k < prefix) { maxp <- maxp * 2; k += 1; }
+    maxp <- maxp - 1; v <- (s[at] as uint64) & maxp;
+    $if (v < maxp) { *val <- v; *next <- p; $ret NETE_OK; }
+    $var: uint64 mul <- 1;
+    $while (true) {
+        $if (p >= s.len || m > 28) { $ret ERR_NETE_HPACK_DECODE_FAILED; }
+        b <- s[p] as uint64; p += 1;
+        v <- v + (b & 127) * mul; mul <- mul * 128; m += 7;
+        $if (v > 4294967295) { $ret ERR_NETE_HPACK_DECODE_FAILED; }
+        $if ((b & 128) == 0) { $break; }
+    }
+    *val <- v; *next <- p;
+    $ret NETE_OK;
+}

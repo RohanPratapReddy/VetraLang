@@ -1,0 +1,43 @@
+$lang: 1;
+# placement.vtra : doc 7.3 partitioning. All integer.
+$import: ./errors;
+# jump consistent hash (Lamping and Veach): bucket in [0, n); the 64 bit LCG step is exact, the division by (key>>33)+1 is integer
+$fn:"dist_jump_hash"(uint64 key, uint64 n) -> uint64 {
+    $var: int64 b <- -1; $var: int64 j <- 0; $var: uint64 k <- key;
+    $if (n == 0) { $ret 0; }
+    $while (j < n as int64) {
+        b <- j;
+        k <- k * 2862933555777941757 + 1;
+        j <- (((b + 1) as uint64 * 2147483648) // (((k // 8589934592) + 1))) as int64;
+    }
+    $ret b as uint64;
+}
+# rendezvous weight (highest wins): mix of key and node id
+$fn:"dist_rendezvous_weight"(uint64 key, uint64 node) -> uint64 {
+    $var: uint64 h <- key ^ ((node + 1) * 11400714819323198485);
+    h <- (h ^ (h // 1073741824)) * 13787848793156543929;
+    $ret h ^ (h // 134217728);
+}
+$fn:"dist_rendezvous_pick"(uint64 key, uint64 nodes) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 0; $var: uint64 bw <- 0; $var: uint64 w <- 0;
+    $while (i < nodes) { w <- dist_rendezvous_weight(key, i); $if (i == 0 || w > bw) { bw <- w; best <- i; } i += 1; }
+    $ret best;
+}
+# ring lookup over a sorted token table: index of the first token >= point, wrapping to 0; O(log V) binary search
+$fn:"dist_ring_lookup"(&[uint64] tokens, uint64 point) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- tokens.len; $var: uint64 mid <- 0;
+    $while (lo < hi) { mid <- (lo + hi) // 2; $if (tokens[mid] < point) { lo <- mid + 1; } $else { hi <- mid; } }
+    $if (lo >= tokens.len) { $ret 0; }
+    $ret lo;
+}
+# replica placement: pick the factor replicas as consecutive ring owners with distinct domains; out gets owner indexes, returns the count (may be below factor)
+$fn:"dist_replicas"(&[uint64] domain_of, uint64 start, uint64 factor, &[uint64] out) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 dup <- 0; $var: uint64 idx <- 0;
+    $while (i < domain_of.len && n < factor && n < out.len) {
+        idx <- start + i; $if (idx >= domain_of.len) { idx <- idx - domain_of.len; }
+        dup <- 0; j <- 0; $while (j < n) { $if (domain_of[out[j]] == domain_of[idx]) { dup <- 1; } j += 1; }
+        $if (dup == 0) { out[n] <- idx; n += 1; }
+        i += 1;
+    }
+    $ret n;
+}

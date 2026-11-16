@@ -1,0 +1,75 @@
+$lang: 1;
+# update.vtra : integer forms of the update subsystem. Reals are Q16 fixed point in int64 (65536 is 1.0); gradients and weights are int64 slices.
+$import: ./errors;
+$import: $sm::dl_core;
+$import: $sm::dl_optimizers_schedules;
+$const: int64 WUBE_Q16_ONE <- 65536;
+$const: int64 WUBE_GRAD_LIMIT <- 140737488355328;
+# floor square root of a uint64
+$fn:"wube_isqrt"(uint64 v) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- 4294967295; $var: uint64 mid <- 0;
+    $while (lo < hi) { mid <- (lo + hi + 1) // 2; $if (mid * mid <= v) { lo <- mid; } $else { hi <- mid - 1; } }
+    $ret lo;
+}
+# parameter containers exclusive (E6001): only roles accepted by dl_core may carry gradients
+$fn:"wube_param_exclusive"(uint64 role_a, uint64 role_b) -> int64 { $if (dlc_grad_exclusive(role_a, role_b) != 0) { $ret ERR_NON_PARAMETRIC_GRAD_CONTAINER; } $ret WUBE_OK; }
+# overflow guard standing in for NaN or Inf in the integer profile: any |g| beyond 2^47 is E6006
+$fn:"wube_grad_check"(&[int64] g) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < g.len) { $if (g[i] > WUBE_GRAD_LIMIT || g[i] < 0 - WUBE_GRAD_LIMIT) { $ret ERR_GRADIENT_OVERFLOW_NAN; } i += 1; }
+    $ret WUBE_OK;
+}
+# plain SGD with momentum and weight decay, all Q16 factors: v = mom*v + g + wd*w ; w = w - lr*v. lr, mom, wd in Q16.
+$fn:"wube_sgd_step"(&[int64] w, &[int64] g, &[int64] v, int64 lr, int64 mom, int64 wd) -> int64 {
+    $var: uint64 i <- 0;
+    $if (g.len != w.len || v.len != w.len) { $ret ERR_WUBE_SHAPE_MISMATCH; }
+    $if (wube_grad_check(g) != WUBE_OK) { $ret ERR_GRADIENT_OVERFLOW_NAN; }
+    $while (i < w.len) {
+        v[i] <- (mom * v[i]) // WUBE_Q16_ONE + g[i] + (wd * w[i]) // WUBE_Q16_ONE;
+        w[i] <- w[i] - (lr * v[i]) // WUBE_Q16_ONE;
+        i += 1;
+    }
+    $ret WUBE_OK;
+}
+# clip by value into [-c, c]
+$fn:"wube_clip_value"(&[int64] g, int64 c) { $var: uint64 i <- 0; $while (i < g.len) { $if (g[i] > c) { g[i] <- c; } $if (g[i] < 0 - c) { g[i] <- 0 - c; } i += 1; } $ret; }
+# global norm of g (the same scale as g) and clip to max_norm: returns the pre-clip norm in *norm; values scale by max_norm / norm when above
+$fn:"wube_clip_norm"(&[int64] g, int64 max_norm, &int64 norm) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0; $var: int64 n <- 0; $var: int64 x <- 0;
+    $if (wube_grad_check(g) != WUBE_OK) { $ret ERR_GRADIENT_OVERFLOW_NAN; }
+    $while (i < g.len) { x <- g[i]; $if (x < 0) { x <- 0 - x; } $if ((x as uint64) > 2147483647) { $ret ERR_GRADIENT_OVERFLOW_NAN; } s <- s + (x as uint64) * (x as uint64); i += 1; }
+    n <- wube_isqrt(s) as int64;
+    *norm <- n;
+    $if (n > max_norm && n > 0) { i <- 0; $while (i < g.len) { g[i] <- (g[i] * max_norm) // n; i += 1; } }
+    $ret WUBE_OK;
+}
+# gradient accumulation window: step after n micro-batches; returns 1 on the step boundary (micro counts from 0)
+$fn:"wube_accum_step_now"(uint64 micro, uint64 n) -> bool { $if (n == 0) { $ret true; } $ret (micro + 1) - ((micro + 1) // n) * n == 0; }
+# dynamic loss scaler (doc 4A.3): halve on overflow (E6101 below 1), double after growth_interval clean steps; scale and counters are integers
+$fn:"wube_scaler_update"(&uint64 scale, &uint64 good, uint64 overflow, uint64 growth_interval) -> int64 {
+    $if (overflow != 0) { $if (*scale <= 1) { $ret ERR_WUBE_SCALE_UNDERFLOW; } *scale <- *scale // 2; *good <- 0; $ret WUBE_OK; }
+    *good += 1;
+    $if (*good >= growth_interval) { *scale <- *scale * 2; *good <- 0; }
+    $ret WUBE_OK;
+}
+# checkpoint segments for O(sqrt(L)) memory (doc 5.1): segment length and whether a layer is a boundary
+$fn:"wube_ckpt_segment"(uint64 layers) -> uint64 { $var: uint64 s <- wube_isqrt(layers); $if (s == 0) { $ret 1; } $ret s; }
+$fn:"wube_ckpt_boundary"(uint64 layer, uint64 layers) -> bool { $var: uint64 s <- wube_ckpt_segment(layers); $ret layer - (layer // s) * s == 0; }
+# learning rate schedules, Q16: kind 0 constant 1 step 2 linear warmup 3 polynomial 4 one cycle; cosine and others need floats (stub in dl_optimizers_schedules)
+$fn:"wube_lr"(uint64 kind, uint64 base, uint64 step, uint64 total, uint64 p1, uint64 p2) -> uint64 {
+    $if (kind == 0) { $ret base; }
+    $if (kind == 1) { $ret opt_step_lr(base, step, p1, p2); }
+    $if (kind == 2) { $ret opt_linear_warmup(base, step, p1); }
+    $if (kind == 3) { $ret opt_poly_lr(base, step, total, p1); }
+    $if (kind == 4) { $ret opt_one_cycle(base, step, total, p1); }
+    $ret 0;
+}
+# loss spike guard: current loss in Q16 above factor (Q16) times the running mean is E6114
+$fn:"wube_loss_spike"(int64 loss, int64 mean, int64 factor) -> int64 { $if (mean > 0 && loss > (mean * factor) // WUBE_Q16_ONE) { $ret ERR_WUBE_LOSS_SPIKE; } $ret WUBE_OK; }
+# straight-through quantized update range check (doc 7A): value must fit the signed bit width
+$fn:"wube_quant_range"(int64 v, uint64 bits) -> int64 {
+    $var: int64 lim <- 1; $var: uint64 i <- 1;
+    $while (i < bits) { lim <- lim * 2; i += 1; }
+    $if (v >= lim || v < 0 - lim) { $ret ERR_WUBE_QUANT_RANGE; }
+    $ret WUBE_OK;
+}
