@@ -1,0 +1,100 @@
+$lang: 1;
+# results.vtra : outcomes, summary, exit status, integer sample statistics and the regression gate (doc sections 1, 2.3, 2.4, 16).
+#   outcomes: OUT_PASS 0, OUT_FAIL 1, OUT_IGNORED 2, OUT_TIMEOUT 3, OUT_FLAKY 4 (a pass after a failure)
+#   $struct:TbSummary { passed failed ignored timeouts flaky }
+#   tb_summary_init(&TbSummary s)   tb_summary_add(&TbSummary s, uint64 outcome)
+#   tb_exit_status(&TbSummary s, uint64 allow_flaky) -> uint64      0 clean; 4 when a timeout occurred; else 1 for failures or flaky without allow_flaky
+#   tb_outcome_for(uint64 should_panic, uint64 panicked, uint64 failed, uint64 timed_out, uint64 attempts) -> uint64
+#       a timeout is OUT_TIMEOUT; should_panic passes only when panicked; otherwise a failure is OUT_FAIL; a pass after attempts > 1 is OUT_FLAKY
+#   tb_stat_min / tb_stat_max / tb_stat_mean / tb_stat_median(&[uint64] samples, uint64 n) -> uint64     n 0 gives 0; median sorts a copy in a caller scratch: tb_stat_median(samples, n, &[uint64] scratch)
+#   tb_regress(uint64 baseline, uint64 current, uint64 threshold_pct) -> bool      true when current exceeds baseline by more than threshold_pct percent
+$const: uint64 OUT_PASS <- 0;
+$const: uint64 OUT_FAIL <- 1;
+$const: uint64 OUT_IGNORED <- 2;
+$const: uint64 OUT_TIMEOUT <- 3;
+$const: uint64 OUT_FLAKY <- 4;
+
+$struct:TbSummary {
+    uint64 passed;
+    uint64 failed;
+    uint64 ignored;
+    uint64 timeouts;
+    uint64 flaky;
+}
+
+$fn:"tb_summary_init"(&TbSummary s) {
+    s.passed <- 0; s.failed <- 0; s.ignored <- 0; s.timeouts <- 0; s.flaky <- 0;
+    $ret;
+}
+
+$fn:"tb_summary_add"(&TbSummary s, uint64 outcome) {
+    $if (outcome == OUT_PASS) { s.passed += 1; }
+    $else $if (outcome == OUT_FAIL) { s.failed += 1; }
+    $else $if (outcome == OUT_IGNORED) { s.ignored += 1; }
+    $else $if (outcome == OUT_TIMEOUT) { s.timeouts += 1; }
+    $else { s.flaky += 1; }
+    $ret;
+}
+
+$fn:"tb_exit_status"(&TbSummary s, uint64 allow_flaky) -> uint64 {
+    $if (s.timeouts > 0) { $ret 4; }
+    $if (s.failed > 0) { $ret 1; }
+    $if (s.flaky > 0 && allow_flaky == 0) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"tb_outcome_for"(uint64 should_panic, uint64 panicked, uint64 failed, uint64 timed_out, uint64 attempts) -> uint64 {
+    $if (timed_out == 1) { $ret OUT_TIMEOUT; }
+    $if (should_panic == 1) {
+        $if (panicked == 1 && failed == 0) { $ret OUT_PASS; }
+        $ret OUT_FAIL;
+    }
+    $if (failed == 1) { $ret OUT_FAIL; }
+    $if (attempts > 1) { $ret OUT_FLAKY; }
+    $ret OUT_PASS;
+}
+
+$fn:"tb_stat_min"(&[uint64] s, uint64 n) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 m <- 0;
+    $if (n == 0) { $ret 0; }
+    m <- s[0];
+    $while (i < n) { $if (s[i] < m) { m <- s[i]; } i += 1; }
+    $ret m;
+}
+
+$fn:"tb_stat_max"(&[uint64] s, uint64 n) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 m <- 0;
+    $if (n == 0) { $ret 0; }
+    m <- s[0];
+    $while (i < n) { $if (s[i] > m) { m <- s[i]; } i += 1; }
+    $ret m;
+}
+
+$fn:"tb_stat_mean"(&[uint64] s, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $if (n == 0) { $ret 0; }
+    $while (i < n) { t += s[i]; i += 1; }
+    $ret t // n;
+}
+
+$fn:"tb_stat_median"(&[uint64] s, uint64 n, &[uint64] scratch) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $if (n == 0) { $ret 0; }
+    $while (i < n) {
+        k <- s[i]; j <- i;
+        $while (j > 0 && scratch[j - 1] > k) { scratch[j] <- scratch[j - 1]; j -= 1; }
+        scratch[j] <- k;
+        i += 1;
+    }
+    $if (n % 2 == 1) { $ret scratch[n // 2]; }
+    $ret (scratch[n // 2 - 1] + scratch[n // 2]) // 2;
+}
+
+$fn:"tb_regress"(uint64 baseline, uint64 current, uint64 threshold_pct) -> bool {
+    $ret current * 100 > baseline * (100 + threshold_pct);
+}

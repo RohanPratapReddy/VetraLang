@@ -1,0 +1,3 @@
+# Security and cryptography engine (constant time primitives, secret rules, dispatch)
+
+Source `src/security.vtra` plus parts in `src/security/`: SecurityEngineError band, constant time primitives and zeroization, secret use rules with tier placement and key lifecycle, hardware crypto dispatch, entropy and fork checks, attestation and TEE checks, a rate limiter, and stubs for intrinsics, page locking and enclaves. The constant time primitives avoid branches on secrets by arithmetic (no shifts at this language level); timing is not measured. Interfaces: `src/security/INTERFACES.md`. Smoke tests: `sh tests/engines/security/run.sh`.

@@ -1,0 +1,23 @@
+$lang: 1;
+# stubs.vtra : runtime entry points that need the operating system, accelerators or the host controller; each answers ERR_EXEC_NOT_IMPLEMENTED.
+#   exec_boot() / exec_pool_start(uint64 workers) / exec_dispatch(uint64 model) / exec_page_migrate(uint64 from, uint64 to, uint64 bytes) / exec_checkpoint() -> int64
+# exec_control_check(str name) -> int64 is real: 0 when the engine control exists in the registry of $ec::control_registry, else ERR_EXEC_TC_CONFIG_INVALID.
+$import: $ec::control_registry;
+$import: ./errors;
+$import: ./tiers;
+
+$fn:"exec_boot"() -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
+$fn:"exec_pool_start"(uint64 workers) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
+$fn:"exec_dispatch"(uint64 model) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
+$fn:"exec_checkpoint"() -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
+
+$fn:"exec_page_migrate"(uint64 from, uint64 to, uint64 bytes) -> int64 {
+    $var: int64 st <- exec_migrate_check(from, to, 0, 0);
+    $if (st != 0) { $ret st; }
+    $ret ERR_EXEC_NOT_IMPLEMENTED;
+}
+
+$fn:"exec_control_check"(str name) -> int64 {
+    $if (ctl_find_name(name) < 0) { $ret ERR_EXEC_TC_CONFIG_INVALID; }
+    $ret 0;
+}

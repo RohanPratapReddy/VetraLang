@@ -1,0 +1,52 @@
+$lang: 1;
+# steps.vtra : the pass pipeline map (doc section 1.4), one row per step. Row index = step number 0 .. 12.
+#   comp_step_count() -> uint64                 13
+#   comp_step_name(uint64 i) -> str             short name of the step, "" past the end
+#   comp_step_class(uint64 i) -> uint64         STEP_COMPUTE or STEP_ASYNC (step 11: ASYNC, with a COMPUTE-sliced sub step)
+#   comp_step_gate(uint64 i) -> bool            true only for the sync gate (step 11, sub step e)
+#   comp_step_find(str name) -> int64           row index or -1
+$import: $bt::str;
+
+$const: uint64 STEP_COMPUTE <- 0;
+$const: uint64 STEP_ASYNC <- 1;
+$const: uint64 STEP_LAST <- 12;
+
+$fn:"comp_step_count"() -> uint64 { $ret 13; }
+
+$fn:"comp_step_name"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "step_zero_controls"; }
+        $case 1: { $ret "lex_parse"; }
+        $case 2: { $ret "module_graph"; }
+        $case 3: { $ret "name_resolution"; }
+        $case 4: { $ret "type_inference"; }
+        $case 5: { $ret "safety_checks"; }
+        $case 6: { $ret "expansion_mono"; }
+        $case 7: { $ret "vir_construction"; }
+        $case 8: { $ret "optimization"; }
+        $case 9: { $ret "isel_regalloc"; }
+        $case 10: { $ret "emission"; }
+        $case 11: { $ret "link_edit"; }
+        $case 12: { $ret "cache_write_back"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"comp_step_class"(uint64 i) -> uint64 {
+    $if (i == 0) { $ret STEP_COMPUTE; }
+    $ret STEP_ASYNC;
+}
+
+$fn:"comp_step_gate"(uint64 i) -> bool {
+    $ret i == 11;
+}
+
+$fn:"comp_step_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 13) {
+        $if (str_eq(comp_step_name(i), name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}

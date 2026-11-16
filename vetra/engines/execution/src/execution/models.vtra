@@ -1,0 +1,61 @@
+$lang: 1;
+# models.vtra : the four execution models (doc section 3.5) and their contracts.
+#   exec_model_find(str name) -> int64          0 SISE, 1 SIME, 2 MISE, 3 MIME, -1 unknown
+#   exec_model_name(uint64 m) -> str
+#   exec_model_streams(uint64 m, uint64 handles) -> uint64     redundant streams: SISE 1, SIME 1, MISE 3 (2 for the DMR form: handles == 2), MIME the handle count
+#   exec_model_select(uint64 parallel_lanes, uint64 handles, uint64 redundant, uint64 hard_deadline) -> uint64
+#       redundant > 1 -> MISE; handles > 1 -> MIME; lanes > 1 -> SIME; else SISE (hard_deadline only keeps SISE when nothing else is asked)
+#   exec_vote_exact(uint64 a, uint64 b, uint64 c, &uint64 winner) -> int64     0 with the majority value, ERR_EXEC_MISE_DIVERGENCE when all three differ
+#   exec_vote_dmr(uint64 a, uint64 b) -> int64                0 when equal, else ERR_EXEC_MISE_DIVERGENCE
+#   exec_sime_should_scalarize(uint64 active_lanes, uint64 total_lanes, uint64 low_iterations) -> bool
+#       active fraction below 1/8 for more than 64 consecutive iterations
+$import: $bt::str;
+$import: ./errors;
+
+$fn:"exec_model_name"(uint64 m) -> str {
+    $switch (m) {
+        $case 0: { $ret "SISE"; }
+        $case 1: { $ret "SIME"; }
+        $case 2: { $ret "MISE"; }
+        $case 3: { $ret "MIME"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"exec_model_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $if (str_eq(exec_model_name(i), name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"exec_model_streams"(uint64 m, uint64 handles) -> uint64 {
+    $if (m == 2) { $if (handles == 2) { $ret 2; } $ret 3; }
+    $if (m == 3) { $ret handles; }
+    $ret 1;
+}
+
+$fn:"exec_model_select"(uint64 parallel_lanes, uint64 handles, uint64 redundant, uint64 hard_deadline) -> uint64 {
+    $if (redundant > 1) { $ret 2; }
+    $if (handles > 1) { $ret 3; }
+    $if (parallel_lanes > 1 && hard_deadline == 0) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"exec_vote_exact"(uint64 a, uint64 b, uint64 c, &uint64 winner) -> int64 {
+    $if (a == b || a == c) { *winner <- a; $ret 0; }
+    $if (b == c) { *winner <- b; $ret 0; }
+    $ret ERR_EXEC_MISE_DIVERGENCE;
+}
+
+$fn:"exec_vote_dmr"(uint64 a, uint64 b) -> int64 {
+    $if (a == b) { $ret 0; }
+    $ret ERR_EXEC_MISE_DIVERGENCE;
+}
+
+$fn:"exec_sime_should_scalarize"(uint64 active_lanes, uint64 total_lanes, uint64 low_iterations) -> bool {
+    $ret active_lanes * 8 < total_lanes && low_iterations > 64;
+}

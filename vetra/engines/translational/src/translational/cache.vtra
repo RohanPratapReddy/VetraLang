@@ -1,0 +1,44 @@
+$lang: 1;
+# cache.vtra : cache key and directory name (doc section 1.3).
+#   trn_key_start() -> uint64                          FNV-1a offset basis
+#   trn_key_add(uint64 h, str part) -> uint64          absorb the bytes of part and a separator byte
+#   trn_key_desc(&TrnDesc d, str source) -> uint64     key over language, mode, opt, abi, gil, edition and the source text
+#   trn_cache_dir(&[uint8] out, uint64 key) -> int64   writes ".cache/$translate/" and 16 lowercase hex digits; returns the length (34), or ERR_TRN_CACHE_INTEGRITY when out is too short
+# The document keys the cache with SHA-256; this model uses FNV-1a (GAPS.md).
+$import: ./errors;
+$import: ./descriptor;
+
+$fn:"trn_key_start"() -> uint64 { $ret 14695981039346656037; }
+
+$fn:"trn_key_add"(uint64 h, str part) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- h;
+    $while (i < part.len) { x <- (x ^ (part[i] as uint64)) * 1099511628211; i += 1; }
+    x <- (x ^ 255) * 1099511628211;
+    $ret x;
+}
+
+$fn:"trn_key_desc"(&TrnDesc d, str source) -> uint64 {
+    $var: uint64 h <- trn_key_start();
+    h <- trn_key_add(h, trn_lang_name(d.lang));
+    h <- (h ^ d.mode) * 1099511628211;
+    h <- (h ^ (d.opt * 8 + d.abi)) * 1099511628211;
+    h <- (h ^ (d.gil * 8 + d.edition)) * 1099511628211;
+    $ret trn_key_add(h, source);
+}
+
+$fn:"trn_cache_dir"(&[uint8] out, uint64 key) -> int64 {
+    $var: str p <- ".cache/$translate/";
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 nib <- 0;
+    $var: uint64 k <- 0;
+    $if (out.len < p.len + 16) { $ret ERR_TRN_CACHE_INTEGRITY; }
+    $while (i < p.len) { out[i] <- p[i]; i += 1; }
+    n <- 16; k <- key;
+    $while (n > 0) {
+        n -= 1; nib <- k % 16; k <- k // 16;
+        $if (nib < 10) { out[i + n] <- (48 + nib) as uint8; } $else { out[i + n] <- (87 + nib) as uint8; }
+    }
+    $ret (i + 16) as int64;
+}

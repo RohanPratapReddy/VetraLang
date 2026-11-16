@@ -1,0 +1,81 @@
+$lang: 1;
+# borrow.vtra : ownership and borrow state of one place (doc sections 3.1 to 3.3, 3.7). The checker is a state machine over events; the compiler would drive it per scope.
+#   $struct:BcPlace { state shared mutable }     state BC_LIVE 0, BC_MOVED 1, BC_DROPPED 2
+#   diagnostics: BC_OK 0, BC_E0382 382 (use of moved value), BC_E0502 502 (aliasing XOR mutability), BC_DOUBLE_MUT 101, BC_ASSIGN_BORROWED 102, BC_MOVE_OUT 103, BC_DANGLING 104
+#   (the named ERR_BORROW_* diagnostics have no registry number: local values)
+#   bc_new(&BcPlace p)
+#   bc_use(&BcPlace p) -> int64            read: E0382 when moved or dropped; BC_E0502 never (reads are allowed with shared borrows, not under a mutable borrow)
+#   bc_borrow(&BcPlace p, uint64 mutable) -> int64     shared: E0382 if moved, E0502 if a mutable borrow is live; mutable: E0382, BC_DOUBLE_MUT if one is live, E0502 if shared ones are live
+#   bc_end_borrow(&BcPlace p, uint64 mutable) -> int64 releases one borrow; 0, or BC_DANGLING when none of that kind is live
+#   bc_assign(&BcPlace p) -> int64         write: BC_ASSIGN_BORROWED while any borrow is live; a moved place becomes live again
+#   bc_move(&BcPlace p) -> int64           E0382 if already moved, BC_ASSIGN_BORROWED while borrowed; marks moved
+#   bc_move_out_of_borrow() -> int64       always BC_MOVE_OUT (the rule `$move(*r)` through a reference)
+#   bc_drop(&BcPlace p) -> int64           BC_DANGLING while a borrow is live (the borrow outlives its owner); marks dropped
+
+$const: uint64 BC_LIVE <- 0;
+$const: uint64 BC_MOVED <- 1;
+$const: uint64 BC_DROPPED <- 2;
+$const: int64 BC_OK <- 0;
+$const: int64 BC_E0382 <- 382;
+$const: int64 BC_E0502 <- 502;
+$const: int64 BC_DOUBLE_MUT <- 101;
+$const: int64 BC_ASSIGN_BORROWED <- 102;
+$const: int64 BC_MOVE_OUT <- 103;
+$const: int64 BC_DANGLING <- 104;
+
+$struct:BcPlace {
+    uint64 state;
+    uint64 shared;
+    uint64 mutable;
+}
+
+$fn:"bc_new"(&BcPlace p) { p.state <- BC_LIVE; p.shared <- 0; p.mutable <- 0; $ret; }
+
+$fn:"bc_use"(&BcPlace p) -> int64 {
+    $if (p.state != BC_LIVE) { $ret BC_E0382; }
+    $if (p.mutable > 0) { $ret BC_E0502; }
+    $ret BC_OK;
+}
+
+$fn:"bc_borrow"(&BcPlace p, uint64 mutable) -> int64 {
+    $if (p.state != BC_LIVE) { $ret BC_E0382; }
+    $if (mutable == 0) {
+        $if (p.mutable > 0) { $ret BC_E0502; }
+        p.shared += 1; $ret BC_OK;
+    }
+    $if (p.mutable > 0) { $ret BC_DOUBLE_MUT; }
+    $if (p.shared > 0) { $ret BC_E0502; }
+    p.mutable <- 1;
+    $ret BC_OK;
+}
+
+$fn:"bc_end_borrow"(&BcPlace p, uint64 mutable) -> int64 {
+    $if (mutable == 0) {
+        $if (p.shared == 0) { $ret BC_DANGLING; }
+        p.shared -= 1; $ret BC_OK;
+    }
+    $if (p.mutable == 0) { $ret BC_DANGLING; }
+    p.mutable <- 0;
+    $ret BC_OK;
+}
+
+$fn:"bc_assign"(&BcPlace p) -> int64 {
+    $if (p.shared > 0 || p.mutable > 0) { $ret BC_ASSIGN_BORROWED; }
+    p.state <- BC_LIVE;
+    $ret BC_OK;
+}
+
+$fn:"bc_move"(&BcPlace p) -> int64 {
+    $if (p.state != BC_LIVE) { $ret BC_E0382; }
+    $if (p.shared > 0 || p.mutable > 0) { $ret BC_ASSIGN_BORROWED; }
+    p.state <- BC_MOVED;
+    $ret BC_OK;
+}
+
+$fn:"bc_move_out_of_borrow"() -> int64 { $ret BC_MOVE_OUT; }
+
+$fn:"bc_drop"(&BcPlace p) -> int64 {
+    $if (p.shared > 0 || p.mutable > 0) { $ret BC_DANGLING; }
+    p.state <- BC_DROPPED;
+    $ret BC_OK;
+}

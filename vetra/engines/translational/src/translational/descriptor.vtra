@@ -1,0 +1,121 @@
+$lang: 1;
+# descriptor.vtra : translation descriptor `$lang:$properties{...}` (doc sections 2.1, 2.5, 3).
+#   languages TRN_PYTHON 0, TRN_C 1, TRN_CPP 2, TRN_RUST 3, TRN_JULIA 4, TRN_WASM 5, TRN_ZIG 6; modes MODE_NATIVE_TRANSPILE 0, MODE_JIT_COMPILE 1, MODE_FFI_DIRECT 2, MODE_VM_BRIDGE 3
+#   $struct:TrnDesc { lang mode translate cache opt has_opt abi has_abi gil has_gil edition has_edition }
+#   trn_lang_find(str name) -> int64     trn_mode_find(str name) -> int64      -1 unknown
+#   trn_desc_init(&TrnDesc d)            defaults: jit_compile, translate on, cache on, opt 2 (4 = fast), no abi, gil scoped_release for python
+#   trn_desc_lang(&TrnDesc d, str lang) -> int64     ERR_TRN_UNSUPPORTED_LANG for an unknown language
+#   trn_desc_set(&TrnDesc d, str key, str value) -> int64     keys mode translate cache opt abi gil edition; 0 or ERR_TRN_UNREPRESENTABLE (unknown key or value)
+#   trn_desc_check(&TrnDesc d) -> int64     0 or ERR_TRN_UNREPRESENTABLE: a property that does not apply to the language (opt for python, abi outside c cpp rust, gil outside python,
+#                                            edition outside rust) or ffi_direct for python julia or wasm (the legacy ERR_MOD_004 cases; the band has no property error)
+$import: $bt::str;
+$import: ./errors;
+
+$struct:TrnDesc {
+    uint64 lang;
+    uint64 mode;
+    uint64 translate;
+    uint64 cache;
+    uint64 opt;
+    uint64 has_opt;
+    uint64 abi;
+    uint64 has_abi;
+    uint64 gil;
+    uint64 has_gil;
+    uint64 edition;
+    uint64 has_edition;
+}
+
+$fn:"trn_lang_name"(uint64 l) -> str {
+    $switch (l) {
+        $case 0: { $ret "python"; }
+        $case 1: { $ret "c"; }
+        $case 2: { $ret "cpp"; }
+        $case 3: { $ret "rust"; }
+        $case 4: { $ret "julia"; }
+        $case 5: { $ret "wasm"; }
+        $case 6: { $ret "zig"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"trn_lang_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 7) { $if (str_eq(trn_lang_name(i), name)) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"trn_mode_find"(str name) -> int64 {
+    $if (str_eq(name, "native_transpile")) { $ret 0; }
+    $if (str_eq(name, "jit_compile")) { $ret 1; }
+    $if (str_eq(name, "ffi_direct")) { $ret 2; }
+    $if (str_eq(name, "vm_bridge")) { $ret 3; }
+    $ret -1;
+}
+
+$fn:"trn_desc_init"(&TrnDesc d) {
+    d.lang <- 0; d.mode <- 1; d.translate <- 1; d.cache <- 1; d.opt <- 2; d.has_opt <- 0; d.abi <- 0; d.has_abi <- 0; d.gil <- 1; d.has_gil <- 0; d.edition <- 0; d.has_edition <- 0;
+    $ret;
+}
+
+$fn:"trn_desc_lang"(&TrnDesc d, str lang) -> int64 {
+    $var: int64 l <- trn_lang_find(lang);
+    $if (l < 0) { $ret ERR_TRN_UNSUPPORTED_LANG; }
+    d.lang <- l as uint64;
+    $ret 0;
+}
+
+$fn:"trn_desc_set"(&TrnDesc d, str key, str value) -> int64 {
+    $var: int64 v <- 0;
+    $var: uint64 b <- 0;
+    $if (str_eq(key, "mode")) {
+        v <- trn_mode_find(value);
+        $if (v < 0) { $ret ERR_TRN_UNREPRESENTABLE; }
+        d.mode <- v as uint64; $ret 0;
+    }
+    $if (str_eq(key, "translate") || str_eq(key, "cache")) {
+        $if (!str_eq(value, "true") && !str_eq(value, "false")) { $ret ERR_TRN_UNREPRESENTABLE; }
+        b <- 0;
+        $if (str_eq(value, "true")) { b <- 1; }
+        $if (str_eq(key, "cache")) { d.cache <- b; } $else { d.translate <- b; }
+        $ret 0;
+    }
+    $if (str_eq(key, "opt")) {
+        $if (str_eq(value, "fast")) { d.opt <- 4; d.has_opt <- 1; $ret 0; }
+        $if (value.len != 1 || value[0] < 48 || value[0] > 51) { $ret ERR_TRN_UNREPRESENTABLE; }
+        d.opt <- (value[0] as uint64) - 48; d.has_opt <- 1; $ret 0;
+    }
+    $if (str_eq(key, "abi")) {
+        $if (str_eq(value, "cdecl")) { d.abi <- 0; }
+        $else $if (str_eq(value, "stdcall")) { d.abi <- 1; }
+        $else $if (str_eq(value, "sysv64")) { d.abi <- 2; }
+        $else $if (str_eq(value, "win64")) { d.abi <- 3; }
+        $else $if (str_eq(value, "aapcs64")) { d.abi <- 4; }
+        $else { $ret ERR_TRN_UNREPRESENTABLE; }
+        d.has_abi <- 1; $ret 0;
+    }
+    $if (str_eq(key, "gil")) {
+        $if (str_eq(value, "hold")) { d.gil <- 0; }
+        $else $if (str_eq(value, "scoped_release")) { d.gil <- 1; }
+        $else $if (str_eq(value, "disable")) { d.gil <- 2; }
+        $else { $ret ERR_TRN_UNREPRESENTABLE; }
+        d.has_gil <- 1; $ret 0;
+    }
+    $if (str_eq(key, "edition")) {
+        $if (!str_eq(value, "2021") && !str_eq(value, "2024")) { $ret ERR_TRN_UNREPRESENTABLE; }
+        d.edition <- 0; $if (str_eq(value, "2024")) { d.edition <- 1; }
+        d.has_edition <- 1; $ret 0;
+    }
+    $ret ERR_TRN_UNREPRESENTABLE;
+}
+
+$fn:"trn_desc_check"(&TrnDesc d) -> int64 {
+    $var: uint64 l <- d.lang;
+    $if (d.has_opt == 1 && l == 0) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $if (d.has_abi == 1 && l != 1 && l != 2 && l != 3) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $if (d.has_gil == 1 && l != 0) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $if (d.has_edition == 1 && l != 3) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $if (d.mode == 2 && (l == 0 || l == 4 || l == 5)) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $ret 0;
+}

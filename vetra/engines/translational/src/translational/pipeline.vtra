@@ -1,0 +1,40 @@
+$lang: 1;
+# pipeline.vtra : the nine pipeline rows of a cache miss (doc section 1.4). Row index = row number - 1.
+#   trn_row_count() -> uint64      trn_row_name(uint64 i) -> str      trn_row_async(uint64 i) -> bool (false for COMPUTE rows)      trn_row_failure(uint64 i) -> int64 (the TranslateError of the row, 0 for none)
+#   trn_next_row(uint64 i, uint64 cache_hit) -> int64       after row 2 (index 1) a hit jumps to row 9 (index 8); -1 after the last row
+$import: ./errors;
+
+$fn:"trn_row_count"() -> uint64 { $ret 9; }
+
+$fn:"trn_row_name"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "descriptor_validation"; }
+        $case 1: { $ret "cache_probe"; }
+        $case 2: { $ret "toolchain_discovery"; }
+        $case 3: { $ret "front_end_introspection"; }
+        $case 4: { $ret "type_mapping"; }
+        $case 5: { $ret "code_generation"; }
+        $case 6: { $ret "stub_synthesis"; }
+        $case 7: { $ret "link_and_seal"; }
+        $case 8: { $ret "bind"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"trn_row_async"(uint64 i) -> bool {
+    $ret i == 2 || i == 3 || i == 5 || i == 7 || i == 8;
+}
+
+$fn:"trn_row_failure"(uint64 i) -> int64 {
+    $if (i == 2) { $ret ERR_TRN_TOOLCHAIN_MISSING; }
+    $if (i == 4) { $ret ERR_TRN_UNREPRESENTABLE; }
+    $if (i == 8) { $ret ERR_TRN_SYMBOL_NOT_FOUND; }
+    $ret 0;
+}
+
+$fn:"trn_next_row"(uint64 i, uint64 cache_hit) -> int64 {
+    $if (i >= 8) { $ret -1; }
+    $if (i == 1 && cache_hit == 1) { $ret 8; }
+    $ret (i + 1) as int64;
+}

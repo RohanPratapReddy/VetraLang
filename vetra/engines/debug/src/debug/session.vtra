@@ -1,0 +1,36 @@
+$lang: 1;
+# session.vtra : session states and command admission (doc sections 1.2, 24.2).
+#   states: SESS_DETACHED 0, SESS_STOPPED 1, SESS_RUNNING 2, SESS_CORE 3 (read only core file session)
+#   commands: CMD_SET_BREAK 0, CMD_STEP 1, CMD_CONTINUE 2, CMD_READ_MEM 3, CMD_WRITE_MEM 4, CMD_REVERSE 5
+#   dbg_cmd_allowed(uint64 state, uint64 cmd) -> int64
+#       0 allowed; detached: ERR_DEBUG_NO_SUCH_TARGET; running: step, continue, memory and reverse need a stopped target (ERR_DEBUG_TARGET_RUNNING), breakpoints are allowed;
+#       core: reads and breakpoint listing only (ERR_DEBUG_READ_ONLY_SESSION for step, continue, write, set break, reverse)
+#   dbg_attach_check(uint64 already_traced, uint64 permitted) -> int64     ERR_DEBUG_ALREADY_TRACED, ERR_DEBUG_ATTACH_DENIED or 0
+$import: ./errors;
+
+$const: uint64 SESS_DETACHED <- 0;
+$const: uint64 SESS_STOPPED <- 1;
+$const: uint64 SESS_RUNNING <- 2;
+$const: uint64 SESS_CORE <- 3;
+$const: uint64 CMD_SET_BREAK <- 0;
+$const: uint64 CMD_STEP <- 1;
+$const: uint64 CMD_CONTINUE <- 2;
+$const: uint64 CMD_READ_MEM <- 3;
+$const: uint64 CMD_WRITE_MEM <- 4;
+$const: uint64 CMD_REVERSE <- 5;
+
+$fn:"dbg_cmd_allowed"(uint64 state, uint64 cmd) -> int64 {
+    $if (state == SESS_DETACHED) { $ret ERR_DEBUG_NO_SUCH_TARGET; }
+    $if (state == SESS_CORE) {
+        $if (cmd == CMD_READ_MEM) { $ret 0; }
+        $ret ERR_DEBUG_READ_ONLY_SESSION;
+    }
+    $if (state == SESS_RUNNING && cmd != CMD_SET_BREAK) { $ret ERR_DEBUG_TARGET_RUNNING; }
+    $ret 0;
+}
+
+$fn:"dbg_attach_check"(uint64 already_traced, uint64 permitted) -> int64 {
+    $if (already_traced != 0) { $ret ERR_DEBUG_ALREADY_TRACED; }
+    $if (permitted == 0) { $ret ERR_DEBUG_ATTACH_DENIED; }
+    $ret 0;
+}

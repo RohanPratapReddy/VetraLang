@@ -1,0 +1,22 @@
+$lang: 1;
+# select.vtra : run selection (doc section 1.6).
+#   tb_contains(str hay, str needle) -> bool                  byte substring test (an empty needle matches)
+#   tb_selected(str id, uint64 ignored, str name_filter, str tags_text, str tag_filter, uint64 include_ignored) -> bool
+#       true when the id contains the name filter (empty = all), the tag text contains the tag filter (empty = all) and the item is not ignored (or include_ignored is 1)
+$import: $bt::str;
+
+$fn:"tb_contains"(str hay, str needle) -> bool {
+    $var: uint64 i <- 0;
+    $if (needle.len == 0) { $ret true; }
+    $if (needle.len > hay.len) { $ret false; }
+    $while (i + needle.len <= hay.len) {
+        $if (str_eq(hay[i:i + needle.len], needle)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"tb_selected"(str id, uint64 ignored, str name_filter, str tags_text, str tag_filter, uint64 include_ignored) -> bool {
+    $if (ignored == 1 && include_ignored == 0) { $ret false; }
+    $ret tb_contains(id, name_filter) && tb_contains(tags_text, tag_filter);
+}

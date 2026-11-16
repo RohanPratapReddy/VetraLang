@@ -1,0 +1,43 @@
+$lang: 1;
+# pointers.vtra : compact 64 bit pointer encoding (doc section 2.5) and the allocation checks of section 4, in integer arithmetic.
+#   layout (low to high): index 40 bits, epoch 16 bits, tier 3 bits, tag 4 bits (63 bits in all)
+#   ptr_encode(uint64 index, uint64 epoch, uint64 tier, uint64 tag) -> uint64      fields are masked to their width
+#   ptr_index / ptr_epoch / ptr_tier / ptr_tag(uint64 p) -> uint64
+#   ptr_check(uint64 p, uint64 live_epoch, uint64 expect_tag) -> int64             ERR_VMEM_POISONED_POINTER when the epoch differs, ERR_VMEM_TAG_MISMATCH when the tag differs
+#   mem_check_alloc(uint64 align, uint64 elem_align, uint64 count, uint64 elem_size, uint64 arena_bytes) -> int64
+#       ERR_VMEM_INVALID_ALIGNMENT (align not a power of two, below elem_align or above 1 GB), ERR_VMEM_SIZE_OVERFLOW (count * elem_size overflows or exceeds arena_bytes), else 0
+#   mem_check_protect(uint64 write, uint64 exec) -> int64        ERR_VMEM_WX_VIOLATION for write and exec together
+$import: ./errors;
+
+$const: uint64 PTR_INDEX_SPAN <- 1099511627776;
+$const: uint64 PTR_EPOCH_SPAN <- 65536;
+
+$fn:"ptr_encode"(uint64 index, uint64 epoch, uint64 tier, uint64 tag) -> uint64 {
+    $ret (index % PTR_INDEX_SPAN) + (epoch % PTR_EPOCH_SPAN) * PTR_INDEX_SPAN + (tier % 8) * PTR_INDEX_SPAN * PTR_EPOCH_SPAN
+        + (tag % 16) * PTR_INDEX_SPAN * PTR_EPOCH_SPAN * 8;
+}
+
+$fn:"ptr_index"(uint64 p) -> uint64 { $ret p % PTR_INDEX_SPAN; }
+$fn:"ptr_epoch"(uint64 p) -> uint64 { $ret (p // PTR_INDEX_SPAN) % PTR_EPOCH_SPAN; }
+$fn:"ptr_tier"(uint64 p) -> uint64 { $ret (p // (PTR_INDEX_SPAN * PTR_EPOCH_SPAN)) % 8; }
+$fn:"ptr_tag"(uint64 p) -> uint64 { $ret (p // (PTR_INDEX_SPAN * PTR_EPOCH_SPAN * 8)) % 16; }
+
+$fn:"ptr_check"(uint64 p, uint64 live_epoch, uint64 expect_tag) -> int64 {
+    $if (ptr_epoch(p) != live_epoch % PTR_EPOCH_SPAN) { $ret ERR_VMEM_POISONED_POINTER; }
+    $if (ptr_tag(p) != expect_tag % 16) { $ret ERR_VMEM_TAG_MISMATCH; }
+    $ret 0;
+}
+
+$fn:"mem_check_alloc"(uint64 align, uint64 elem_align, uint64 count, uint64 elem_size, uint64 arena_bytes) -> int64 {
+    $var: uint64 a <- align;
+    $if (align == 0 || align < elem_align || align > 1073741824) { $ret ERR_VMEM_INVALID_ALIGNMENT; }
+    $while (a % 2 == 0) { a <- a // 2; }
+    $if (a != 1) { $ret ERR_VMEM_INVALID_ALIGNMENT; }
+    $if (elem_size != 0 && count > arena_bytes // elem_size) { $ret ERR_VMEM_SIZE_OVERFLOW; }
+    $ret 0;
+}
+
+$fn:"mem_check_protect"(uint64 write, uint64 exec) -> int64 {
+    $if (write != 0 && exec != 0) { $ret ERR_VMEM_WX_VIOLATION; }
+    $ret 0;
+}

@@ -1,0 +1,37 @@
+$lang: 1;
+# stepping.vtra : stepping decisions (doc section 3.1 and 3.4) over a stream of (depth, line, new statement) events.
+#   modes: STEP_IN 0, STEP_OVER 1, STEP_OUT 2, STEPI 3
+#   $struct:DbgStep { mode start_depth start_line active }
+#   dbg_step_begin(&DbgStep s, uint64 mode, uint64 depth, uint64 line)
+#   dbg_step_event(&DbgStep s, uint64 depth, uint64 line, uint64 new_stmt) -> bool     true when the target stops here (and the step ends)
+#     STEP_IN: any new statement on another line (or the same line of a deeper frame); STEP_OVER: a new statement at depth <= start whose line differs or whose depth is lower;
+#     STEP_OUT: depth below the start depth at a new statement; STEPI: the next event.
+
+$const: uint64 STEP_IN <- 0;
+$const: uint64 STEP_OVER <- 1;
+$const: uint64 STEP_OUT <- 2;
+$const: uint64 STEPI <- 3;
+
+$struct:DbgStep {
+    uint64 mode;
+    uint64 start_depth;
+    uint64 start_line;
+    uint64 active;
+}
+
+$fn:"dbg_step_begin"(&DbgStep s, uint64 mode, uint64 depth, uint64 line) {
+    s.mode <- mode; s.start_depth <- depth; s.start_line <- line; s.active <- 1;
+    $ret;
+}
+
+$fn:"dbg_step_event"(&DbgStep s, uint64 depth, uint64 line, uint64 new_stmt) -> bool {
+    $var: bool stop <- false;
+    $if (s.active == 0) { $ret false; }
+    $if (s.mode == STEPI) { stop <- true; }
+    $else $if (new_stmt == 0) { stop <- false; }
+    $else $if (s.mode == STEP_IN) { stop <- line != s.start_line || depth != s.start_depth; }
+    $else $if (s.mode == STEP_OVER) { stop <- depth < s.start_depth || (depth == s.start_depth && line != s.start_line); }
+    $else { stop <- depth < s.start_depth; }
+    $if (stop) { s.active <- 0; }
+    $ret stop;
+}

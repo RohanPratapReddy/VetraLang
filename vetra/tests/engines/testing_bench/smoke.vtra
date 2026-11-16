@@ -1,0 +1,21 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $en::testing_bench;
+$buf[uint64:8] smp;
+$buf[uint64:8] scr;
+$fn:"main"() -> int64 {
+    $var: TbAttrs a; $var: TbSummary s;
+    tk_init();
+    tb_attrs_init(&a);
+    tk_i64(tb_attr_apply("@timeout(5s)", &a)); tk_u64(a.timeout_ms); tk_i64(tb_attr_apply("@timeout(2x)", &a)); tk_i64(tb_attr_apply("@flaky(retries: 2)", &a)); tk_u64(a.retries);
+    tk_i64(tb_attr_apply("@ignore(\"slow\")", &a)); tk_u64(a.ignored); tk_i64(tb_attr_apply("@bogus", &a)); tk_nl();
+    tk_check("select", tb_selected("net::echo", 0, "echo", "slow net", "net", 0) && !tb_selected("net::echo", 1, "", "", "", 0) && tb_selected("a", 1, "", "", "", 1));
+    smp[0] <- 30; smp[1] <- 10; smp[2] <- 20; smp[3] <- 40;
+    tk_u64(tb_stat_min(smp[0:8], 4)); tk_u64(tb_stat_max(smp[0:8], 4)); tk_u64(tb_stat_mean(smp[0:8], 4)); tk_u64(tb_stat_median(smp[0:8], 4, scr[0:8])); tk_nl();
+    tk_check("regress", tb_regress(100, 111, 10) && !tb_regress(100, 110, 10));
+    tb_summary_init(&s); tb_summary_add(&s, tb_outcome_for(0, 0, 0, 0, 2)); tb_summary_add(&s, OUT_PASS);
+    tk_u64(tb_exit_status(&s, 0)); tk_u64(tb_exit_status(&s, 1)); tb_summary_add(&s, tb_outcome_for(0, 0, 0, 1, 1)); tk_u64(tb_exit_status(&s, 1));
+    tk_u64(tb_outcome_for(1, 1, 0, 0, 1)); tk_u64(tb_outcome_for(1, 0, 0, 0, 1)); tk_nl();
+    tk_str(tb_error_name(tb_run_suite())); tk_nl();
+    $ret tk_finish();
+}
