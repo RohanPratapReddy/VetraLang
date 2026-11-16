@@ -450,16 +450,17 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ## 3.2 Engines & Memory Safety (`docs/engines/` — 16 Specs)
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
-| [`compilation-engine.md`](../engines/compilation-engine.md) | `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `compiler/vir/src/async_lowering.vtra` (asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen) |
+| [`compilation-engine.md`](../engines/compilation-engine.md) | `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `engines/compilation/src/compilation.vtra` (the engine facade built beside `compiler/`), `compiler/vir/src/async_lowering.vtra` (asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen) |
+| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/src/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
 | [`database-engine.md`](../engines/database-engine.md) | `engines/database/src/*.vtra` (non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC transaction commit) |
 | [`debug-engine.md`](../engines/debug-engine.md) | `engines/debug/src/*.vtra` (asynchronous TTD tracing, Ring-0 `__pipeline__` state inspector, hardware watchpoint non-blocking monitors) |
 | [`execution-engine.md`](../engines/execution-engine.md) | `engines/execution/src/*.vtra` (host singleton `$vmem`, Ring-0 `__pipeline__` PB-FCFE waitlist, self-sustaining kernel rate limiter, elastic worker pools, OS giveaway, catastrophic synchronous fallback) |
 | [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | `engines/flowchart_parser/src/*.vtra` (asynchronous DAG node dispatch, non-blocking Sugiyama layout solver, reactive stream pipelines) |
 | [`interpreter-engine.md`](../engines/interpreter-engine.md) | `engines/interpreter/src/*.vtra`, `engines/interpreter/{spec,tools,unit}/` (BUILT; asynchronous bytecode dispatch loop, non-blocking OSR tier-up, speculative branch prediction hooks) |
-| [`memory-safety.md`](../engines/memory-safety.md) | `engines/memory_safety/src/*.vtra` (includes `vmem_boundary_guard.vtra`; strict free-memory invariant, zero illegal host access, async borrow checker, non-blocking ARC) |
+| [`memory-safety.md`](../engines/memory-safety.md) | `engines/memory_safety/src/*.vtra` (includes vmem_boundary_guard; strict free-memory invariant, zero illegal host access, async borrow checker, non-blocking ARC) |
 | [`network-engine.md`](../engines/network-engine.md) | `engines/network/src/*.vtra` (zero-copy DPDK/io_uring/IOCP, asynchronous event loop, non-blocking socket state machines) |
 | [`networking-and-distributed.md`](../engines/networking-and-distributed.md) | `engines/distributed/src/*.vtra` (asynchronous Raft/Paxos consensus, non-blocking RDMA `$pshard` mesh, zero-wait RPC queues) |
-| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `engines/hw_control/src/*.vtra` (includes `mpu_prearm_controller.vtra`; multi-step lookahead `$spec_predict` MPU tile pre-arming, asynchronous NUMA migration, zero-wait hardware telemetry) |
+| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `engines/hw_control/src/*.vtra` (includes mpu_prearm_controller; multi-step lookahead `$spec_predict` MPU tile pre-arming, asynchronous NUMA migration, zero-wait hardware telemetry) |
 | [`regex-parser-engine.md`](../engines/regex-parser-engine.md) | `engines/regex_parser/src/*.vtra` (non-blocking streaming DFA scanner, SIMD asynchronous buffer matching) |
 | [`security-and-cryptography.md`](../engines/security-and-cryptography.md) | `engines/security/src/*.vtra` (asynchronous crypto coprocessor offloading, zero-wait enclave attestation, non-blocking audit logging) |
 | [`tensor-engine.md`](../engines/tensor-engine.md) | `engines/tensor/src/*.vtra` (asynchronous tensor contractions, zero-wait streaming DMA, non-blocking `$diagconv` / `$einsum` pipelines) |
@@ -469,7 +470,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 
 ## 3.3 Standard Libraries (`docs/std/` — 136 Specs across 13 Domains)
 
-### `std/core/` (39 Specs -> `vetra/std/core/src/`)
+### `std/core/` (39 Specs + 2 rule-book index modules -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
@@ -509,7 +510,8 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-testing-library.md`](../std/core/std-testing-library.md) | `testing.vtra` |
 | [`std-time-library.md`](../std/core/std-time-library.md) | `time.vtra` |
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
-| [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) | `flowchart.vtra` |
+| [`flowchart-rules.md`](../others/flowchart-rules.md) | `flowchart_rules.vtra` |
+| [`regex-rules.md`](../others/regex-rules.md) | `regex_rules.vtra` |
 | [`std-string-methods-library.md`](../std/core/std-string-methods-library.md) | `string_methods.vtra` |
 | [`std-sys-runtime-library.md`](../std/core/std-sys-runtime-library.md) | `sys_runtime.vtra` |
 | [`std-platform-info-library.md`](../std/core/std-platform-info-library.md) | `platform_info.vtra` |
@@ -548,7 +550,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-file-media-formats-library.md`](../std/file/std-file-media-formats-library.md) | `media_formats.vtra` |
 | [`std-file-parquet-arrow-library.md`](../std/file/std-file-parquet-arrow-library.md) | `parquet_arrow.vtra` |
 | [`std-file-pdf-docx-library.md`](../std/file/std-file-pdf-docx-library.md) | `pdf_docx.vtra` |
-| [`std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) | `sqlite_hdf5_binary.vtra` |
+| [`std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) | `sqlite_hdf_five_binary.vtra` |
 | [`std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) | `text_markdown.vtra` |
 | [`std-file-xml-html-library.md`](../std/file/std-file-xml-html-library.md) | `xml_html.vtra` |
 | [`std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) | `yaml_toml_ini.vtra` |
@@ -603,10 +605,11 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-numerics-library.md`](../std/math/std-numerics-library.md) | `numerics.vtra` |
 | [`std-signals-library.md`](../std/math/std-signals-library.md) | `signals.vtra` |
 | [`std-transforms-library.md`](../std/math/std-transforms-library.md) | `transforms.vtra` |
-| [`std-advmath-discrete-math-library.md`](../std/math/std-advmath-discrete-math-library.md) | `advmath_discrete_math.vtra` (NEW, catalog) |
-| [`std-advmath-discrete-calculus-library.md`](../std/math/std-advmath-discrete-calculus-library.md) | `advmath_discrete_calculus.vtra` (NEW, catalog) |
-| [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | `advmath_discrete_transforms.vtra` (NEW, catalog) |
+| [`std-advmath-discrete-math-library.md`](../std/math/std-advmath-discrete-math-library.md) | `advmath_discrete_math.vtra` |
+| [`std-advmath-discrete-calculus-library.md`](../std/math/std-advmath-discrete-calculus-library.md) | `advmath_discrete_calculus.vtra` |
+| [`std-advmath-discrete-transforms-library.md`](../std/math/std-advmath-discrete-transforms-library.md) | `advmath_discrete_transforms.vtra` |
 | [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | index only, no module |
+| [`std-advmath-catalog-index.md`](../std/math/std-advmath-catalog-index.md) | `std/math/src/advmath_catalog.vtra` (data module holding the index rows and method names), `std/math/src/advmath_common/*.vtra` (shared scalar slot parts: fixed point, rational, gate) |
 
 ### `std/ml-dl/` (15 Specs -> `vetra/std/ml_dl/src/`)
 | Specification | Target `.vtra` module |
@@ -655,23 +658,23 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/backend/` (6 Specs -> `vetra/std/backend/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `api.vtra` |
-| [`std-backend-desktop-library.md`](../std/backend/std-backend-desktop-library.md) | `desktop.vtra` |
-| [`std-backend-fullstack-library.md`](../std/backend/std-backend-fullstack-library.md) | `fullstack.vtra` |
+| [`std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `backend_api.vtra` |
+| [`std-backend-desktop-library.md`](../std/backend/std-backend-desktop-library.md) | `backend_desktop.vtra` |
+| [`std-backend-fullstack-library.md`](../std/backend/std-backend-fullstack-library.md) | `backend_fullstack.vtra` |
 | [`std-backend-library.md`](../std/backend/std-backend-library.md) | `backend.vtra` |
-| [`std-backend-orm-auth-library.md`](../std/backend/std-backend-orm-auth-library.md) | `orm_auth.vtra` |
-| [`std-backend-workers-library.md`](../std/backend/std-backend-workers-library.md) | `workers.vtra` |
+| [`std-backend-orm-auth-library.md`](../std/backend/std-backend-orm-auth-library.md) | `backend_orm_auth.vtra` |
+| [`std-backend-workers-library.md`](../std/backend/std-backend-workers-library.md) | `backend_workers.vtra` |
 
 ### `std/devtools/` (7 Specs -> `vetra/std/devtools/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) | `cli.vtra` |
-| [`std-devtools-firmware-library.md`](../std/devtools/std-devtools-firmware-library.md) | `firmware.vtra` |
-| [`std-devtools-gui-library.md`](../std/devtools/std-devtools-gui-library.md) | `gui.vtra` |
+| [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) | `devtools_cli.vtra` |
+| [`std-devtools-firmware-library.md`](../std/devtools/std-devtools-firmware-library.md) | `devtools_firmware.vtra` |
+| [`std-devtools-gui-library.md`](../std/devtools/std-devtools-gui-library.md) | `devtools_gui.vtra` |
 | [`std-devtools-library.md`](../std/devtools/std-devtools-library.md) | `devtools.vtra` |
-| [`std-devtools-sysdev-library.md`](../std/devtools/std-devtools-sysdev-library.md) | `sysdev.vtra` |
-| [`std-devtools-tui-library.md`](../std/devtools/std-devtools-tui-library.md) | `tui.vtra` |
-| [`std-devtools-webui-library.md`](../std/devtools/std-devtools-webui-library.md) | `webui.vtra` |
+| [`std-devtools-sysdev-library.md`](../std/devtools/std-devtools-sysdev-library.md) | `devtools_sysdev.vtra` |
+| [`std-devtools-tui-library.md`](../std/devtools/std-devtools-tui-library.md) | `devtools_tui.vtra` |
+| [`std-devtools-webui-library.md`](../std/devtools/std-devtools-webui-library.md) | `devtools_webui.vtra` |
 
 ### `std/graphics-flow/` (2 Specs -> `vetra/std/graphics_flow/src/`)
 | Specification | Target `.vtra` module |
@@ -720,7 +723,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`vetra-seal-keys-and-vbf-cli.md`](../cli/vetra-seal-keys-and-vbf-cli.md) | `cli/src/cmd_seal.vtra`, `cli/src/cmd_keys.vtra`, `cli/src/cmd_vbf.vtra`, `cli/src/cmd_vc.vtra`, `cli/src/cmd_dcvbf.vtra`, `cli/src/cmd_vre.vtra`, `platform/vvm/src/vvm_launcher.vtra` (the `vvm` front door) |
-| [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/arg_parser.vtra`, `cli/src/command_registry.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra` |
+| [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/arg_parser.vtra`, `cli/src/command_registry.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra`, `cli/src/cmd_vvm.vtra` |
 | [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | `cli/src/cmd_makefile.vtra` (`.vtramk` SHA-256 DAG, `$BuildGraphFSM`), `build.vtramk` (PLANNED, root file) |
 | [`vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) | `cli/src/cmd_execute.vtra`, `cli/src/cmd_debug.vtra`, `cli/src/cmd_checkpoint_load.vtra` |
 

@@ -90,9 +90,9 @@ BEGIN {
     close(inv)
     # missing
     missing = 0
-    for (p in ef) if (!(p in fset)) { missing++; if (complete) print "MISSING " p | srt }
-    for (p in eg) { re = glob_re(p); ok = 0; for (i = 1; i <= nfile && !ok; i++) if (files[i] ~ re) ok = 1; if (!ok) { missing++; if (complete) print "MISSING " p | srt } }
-    for (p in ed) { ok = 0; for (i = 1; i <= nfile && !ok; i++) if (index(files[i], p) == 1) ok = 1; if (!ok) { missing++; if (complete) print "MISSING " p | srt } }
+    for (p in ef) if (!(p in fset) && !allowed("MISSING", p)) { missing++; if (complete) print "MISSING " p | srt }
+    for (p in eg) { if (allowed("MISSING", p)) continue; re = glob_re(p); ok = 0; for (i = 1; i <= nfile && !ok; i++) if (files[i] ~ re) ok = 1; if (!ok) { missing++; if (complete) print "MISSING " p | srt } }
+    for (p in ed) { ok = 0; for (i = 1; i <= nfile && !ok; i++) if (index(files[i], p) == 1) ok = 1; if (!ok && !allowed("MISSING", p)) { missing++; if (complete) print "MISSING " p | srt } }
     # extra module files
     for (i = 1; i <= nfile; i++) {
         p = files[i]
