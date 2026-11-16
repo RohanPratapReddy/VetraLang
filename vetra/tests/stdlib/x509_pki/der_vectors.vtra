@@ -1,0 +1,77 @@
+$lang: 1;
+# der_vectors : strict DER reading (X.690 10), the length encodings of the writer, times, PEM framing errors and refusals of malformed certificates.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::x509_pki;
+$buf[uint8:600] b;
+$buf[uint8:600] o;
+$buf[uint8:600] q;
+$fn:"hdr"(str label, str hex) {
+    $var: uint64 n <- ck_unhex(hex, b[0:600]);
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: int64 st <- der_header(b[0:n], 0, &t, &h, &l);
+    tk_str(label); tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(t); tk_str(" "); tk_u64(h); tk_str(" "); tk_u64(l); tk_nl();
+    $ret;
+}
+$fn:"tm"(str label, str text, uint64 tag) {
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $while (i < text.len) { b[i] <- text[i]; i += 1; }
+    st <- der_time_parse(b[0:text.len], tag, 0, text.len, &e);
+    tk_str(label); tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(e); tk_nl();
+    $ret;
+}
+$fn:"wr"(uint64 len) {
+    $var: uint64 p <- der_put_header(o[0:600], 0, 0x30, len);
+    tk_str("put "); tk_u64(len); tk_str(" "); tk_u64(p); tk_str(" "); tk_hexbytes(o[0:p]); tk_nl();
+    $ret;
+}
+$fn:"pm"(str label, str text) {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $while (i < text.len) { b[i] <- text[i]; i += 1; }
+    st <- pem_decode(b[0:text.len], "CERTIFICATE", o[0:600], &n);
+    tk_str(label); tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(n); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: X509Cert c;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    tk_init();
+    hdr("short_form", "3003020100");
+    hdr("long_form_128", "308180");
+    hdr("long_form_nonminimal", "3081050102030405");
+    hdr("long_leading_zero", "30820005");
+    hdr("indefinite", "3080");
+    hdr("length_beyond_buffer", "300502");
+    hdr("high_tag_number", "1f0100");
+    hdr("one_byte_only", "30");
+    hdr("len_0xff", "30ff");
+    hdr("five_byte_length", "308500000001");
+    tm("utc_leap_day", "240229120000Z", 0x17);
+    tm("utc_not_leap", "230229120000Z", 0x17);
+    tm("utc_pivot_2049", "491231235959Z", 0x17);
+    tm("utc_1950_refused", "500101000000Z", 0x17);
+    tm("generalized_2050", "20500101000000Z", 0x18);
+    tm("utc_no_z", "240229120000+", 0x17);
+    tm("utc_bad_month", "241301120000Z", 0x17);
+    tm("utc_bad_hour", "240229240000Z", 0x17);
+    tm("generalized_wrong_len", "2050010100000Z", 0x18);
+    wr(0); wr(127); wr(128); wr(255); wr(256); wr(65535); wr(65536);
+    ck_unhex("2b6570", b[0:8]);
+    ck_ok("oid_ed25519", der_oid_eq(b[0:3], 0, 3, "2b6570"));
+    ck_ok("oid_x25519_differs", der_oid_eq(b[0:3], 0, 3, "2b656e") == false);
+    ck_ok("oid_length_differs", der_oid_eq(b[0:3], 0, 3, "2b65") == false);
+    pm("pem_missing_end", "-----BEGIN CERTIFICATE-----\nAAAA\n");
+    pm("pem_wrong_label", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+    pm("pem_bad_char", "-----BEGIN CERTIFICATE-----\nAA*A\n-----END CERTIFICATE-----\n");
+    pm("pem_ok_whitespace", "-----BEGIN CERTIFICATE-----\nAA AA\r\n-----END CERTIFICATE-----\n");
+    pm("pem_no_begin", "hello");
+    pm("pem_bad_padding", "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n");
+    $ret tk_finish();
+}

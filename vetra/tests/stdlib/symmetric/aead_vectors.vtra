@@ -1,0 +1,62 @@
+$lang: 1;
+# aead_vectors : GCM specification test cases 1 to 4 and 13, RFC 3610 packet vector 1, RFC 4493 CMAC examples, RFC 5297 A.1.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::symmetric;
+$buf[uint8:256] k;
+$buf[uint8:256] n;
+$buf[uint8:256] a;
+$buf[uint8:256] p;
+$buf[uint8:256] c;
+$buf[uint8:256] d;
+$buf[uint8:16] t;
+$fn:"gcm"(str label, str key, str iv, str aad, str pt) {
+    $var: uint64 kl <- ck_unhex(key, k[0:256]);
+    $var: uint64 nl <- ck_unhex(iv, n[0:256]);
+    $var: uint64 al <- ck_unhex(aad, a[0:256]);
+    $var: uint64 pl <- ck_unhex(pt, p[0:256]);
+    $var: int64 s0 <- aes_gcm_seal(k[0:kl], n[0:nl], a[0:al], p[0:pl], c[0:pl], t[0:16]);
+    tk_str(label); tk_str(" "); tk_i64(s0); tk_str(" "); tk_hexbytes(c[0:pl]); tk_str(" "); tk_hexbytes(t[0:16]);
+    s0 <- aes_gcm_open(k[0:kl], n[0:nl], a[0:al], c[0:pl], t[0:16], d[0:pl]);
+    tk_str(" "); tk_i64(s0); tk_str(" "); tk_u64(bytes_eq(d[0:pl], p[0:pl]) as uint64);
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 kl <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 nl <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    gcm("gcm_tc1", "00000000000000000000000000000000", "000000000000000000000000", "", "");
+    gcm("gcm_tc2", "00000000000000000000000000000000", "000000000000000000000000", "", "00000000000000000000000000000000");
+    gcm("gcm_tc3", "feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255");
+    gcm("gcm_tc4", "feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
+    gcm("gcm_tc13", "0000000000000000000000000000000000000000000000000000000000000000", "000000000000000000000000", "", "00000000000000000000000000000000");
+    # RFC 3610 packet vector 1 (nonce 13 bytes, tag 8 bytes)
+    kl <- ck_unhex("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf", k[0:256]);
+    nl <- ck_unhex("00000003020100a0a1a2a3a4a5", n[0:256]);
+    al <- ck_unhex("0001020304050607", a[0:256]);
+    pl <- ck_unhex("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e", p[0:256]);
+    st <- aes_ccm_seal(k[0:16], n[0:13], a[0:8], p[0:pl], c[0:pl], t[0:8]);
+    tk_str("ccm_rfc3610_1 "); tk_i64(st); tk_str(" "); tk_hexbytes(c[0:pl]); tk_str(" "); tk_hexbytes(t[0:8]);
+    st <- aes_ccm_open(k[0:16], n[0:13], a[0:8], c[0:pl], t[0:8], d[0:pl]);
+    tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(bytes_eq(d[0:pl], p[0:pl]) as uint64); tk_nl();
+    # RFC 4493 CMAC with the key 2b7e1516...: empty, 16 bytes, 40 bytes
+    kl <- ck_unhex("2b7e151628aed2a6abf7158809cf4f3c", k[0:256]);
+    aes_cmac(k[0:16], p[0:0], t[0:16]); ck_line("cmac_0", t[0:16]);
+    pl <- ck_unhex("6bc1bee22e409f96e93d7e117393172a", p[0:256]);
+    aes_cmac(k[0:16], p[0:pl], t[0:16]); ck_line("cmac_16", t[0:16]);
+    pl <- ck_unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411", p[0:256]);
+    aes_cmac(k[0:16], p[0:pl], t[0:16]); ck_line("cmac_40", t[0:16]);
+    # RFC 5297 A.1 deterministic AEAD
+    kl <- ck_unhex("fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", k[0:256]);
+    al <- ck_unhex("101112131415161718191a1b1c1d1e1f2021222324252627", a[0:256]);
+    pl <- ck_unhex("112233445566778899aabbccddee", p[0:256]);
+    st <- aes_siv_seal(k[0:32], 1, a[0:al], a[0:0], p[0:pl], c[0:pl + 16]);
+    tk_str("siv_a1 "); tk_i64(st); tk_str(" "); tk_hexbytes(c[0:pl + 16]);
+    st <- aes_siv_open(k[0:32], 1, a[0:al], a[0:0], c[0:pl + 16], d[0:pl]);
+    tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(bytes_eq(d[0:pl], p[0:pl]) as uint64); tk_nl();
+    $ret tk_finish();
+}

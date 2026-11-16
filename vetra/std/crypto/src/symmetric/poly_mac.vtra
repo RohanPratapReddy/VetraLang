@@ -1,0 +1,199 @@
+$lang: 1;
+# poly1305.vtra : the Poly1305 one time authenticator (RFC 8439 section 2.5) on 26 bit limbs (no wide multiply needed).
+#   $struct:Poly1305 { r h pad buf leftover }
+#   poly1305_init(&Poly1305, &[uint8] key32) -> status      poly1305_update(&Poly1305, &[uint8])      poly1305_final(&Poly1305, &[uint8] tag16)   wipes the state
+#   poly1305_mac(&[uint8] key32, &[uint8] msg, &[uint8] tag16) -> status       poly1305_verify(key32, msg, tag16) -> bool (constant time)
+#   poly1305_mac_suite(&MacSuite)    tag_len 16, key is 32 bytes
+# Limb products stay below 2^63 (26 bit limbs times 3 bits of headroom times 5); every step is a fixed sequence of additions, multiplications, masks and
+# shifts. The key must be used for ONE message (a single use authenticator): the AEAD constructions derive it per nonce.
+$import: $sc::hash::bytes;
+$import: $cr::crypto_core::errors;
+$import: $cr::crypto_core::ct;
+$import: $cr::crypto_core::secret;
+$import: $cr::crypto_core::suites;
+
+$struct: Poly1305 {
+    Arr[uint64:5] r;
+    Arr[uint64:5] h;
+    Arr[uint64:4] pad;
+    Arr[uint8:16] buf;
+    uint64 leftover;
+}
+
+$fn:"poly1305_init"(&Poly1305 p, &[uint8] key) -> int64 {
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: uint64 t2 <- 0;
+    $var: uint64 t3 <- 0;
+    $var: uint64 i <- 0;
+    $if (key.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    t0 <- hash_load_le32(key, 0);
+    t1 <- hash_load_le32(key, 4);
+    t2 <- hash_load_le32(key, 8);
+    t3 <- hash_load_le32(key, 12);
+    p.r[0] <- t0 & 0x3ffffff;
+    p.r[1] <- ((t0 >&s 26) | (t1 <&s 6)) & 0x3ffff03;
+    p.r[2] <- ((t1 >&s 20) | (t2 <&s 12)) & 0x3ffc0ff;
+    p.r[3] <- ((t2 >&s 14) | (t3 <&s 18)) & 0x3f03fff;
+    p.r[4] <- (t3 >&s 8) & 0x00fffff;
+    i <- 0;
+    $while (i < 5) { p.h[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 4) { p.pad[i] <- hash_load_le32(key, 16 + i * 4); i += 1; }
+    p.leftover <- 0;
+    i <- 0;
+    $while (i < 16) { p.buf[i] <- 0; i += 1; }
+    $ret 0;
+}
+
+# one 16 byte block at m[at..at+16]; hibit is 1 << 24 for a full block, 0 for the padded last block
+$fn:"poly1305_block"(&Poly1305 p, &[uint8] m, uint64 at, uint64 hibit) {
+    $var: uint64 t0 <- hash_load_le32(m, at);
+    $var: uint64 t1 <- hash_load_le32(m, at + 4);
+    $var: uint64 t2 <- hash_load_le32(m, at + 8);
+    $var: uint64 t3 <- hash_load_le32(m, at + 12);
+    $var: uint64 h0 <- (p.h[0] + (t0 & 0x3ffffff));
+    $var: uint64 h1 <- (p.h[1] + (((t0 >&s 26) | (t1 <&s 6)) & 0x3ffffff));
+    $var: uint64 h2 <- (p.h[2] + (((t1 >&s 20) | (t2 <&s 12)) & 0x3ffffff));
+    $var: uint64 h3 <- (p.h[3] + (((t2 >&s 14) | (t3 <&s 18)) & 0x3ffffff));
+    $var: uint64 h4 <- (p.h[4] + ((t3 >&s 8) | hibit));
+    $var: uint64 r0 <- p.r[0];
+    $var: uint64 r1 <- p.r[1];
+    $var: uint64 r2 <- p.r[2];
+    $var: uint64 r3 <- p.r[3];
+    $var: uint64 r4 <- p.r[4];
+    $var: uint64 s1 <- r1 * 5;
+    $var: uint64 s2 <- r2 * 5;
+    $var: uint64 s3 <- r3 * 5;
+    $var: uint64 s4 <- r4 * 5;
+    $var: uint64 d0 <- h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+    $var: uint64 d1 <- h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+    $var: uint64 d2 <- h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+    $var: uint64 d3 <- h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+    $var: uint64 d4 <- h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+    $var: uint64 c <- 0;
+    c <- d0 >&s 26; h0 <- d0 & 0x3ffffff; d1 += c;
+    c <- d1 >&s 26; h1 <- d1 & 0x3ffffff; d2 += c;
+    c <- d2 >&s 26; h2 <- d2 & 0x3ffffff; d3 += c;
+    c <- d3 >&s 26; h3 <- d3 & 0x3ffffff; d4 += c;
+    c <- d4 >&s 26; h4 <- d4 & 0x3ffffff;
+    h0 += c * 5;
+    c <- h0 >&s 26; h0 &= 0x3ffffff; h1 += c;
+    p.h[0] <- h0; p.h[1] <- h1; p.h[2] <- h2; p.h[3] <- h3; p.h[4] <- h4;
+    $ret;
+}
+
+$fn:"poly1305_update"(&Poly1305 p, &[uint8] data) {
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (p.leftover > 0) {
+        n <- 16 - p.leftover;
+        $if (n > data.len) { n <- data.len; }
+        i <- 0;
+        $while (i < n) { p.buf[p.leftover + i] <- data[i]; i += 1; }
+        pos <- n;
+        p.leftover += n;
+        $if (p.leftover < 16) { $ret; }
+        poly1305_block(p, p.buf[0:16], 0, 0x1000000);
+        p.leftover <- 0;
+    }
+    $while (pos + 16 <= data.len) {
+        poly1305_block(p, data, pos, 0x1000000);
+        pos += 16;
+    }
+    $while (pos < data.len) {
+        p.buf[p.leftover] <- data[pos];
+        p.leftover += 1;
+        pos += 1;
+    }
+    $ret;
+}
+
+$fn:"poly1305_final"(&Poly1305 p, &[uint8] tag) {
+    $var: uint64 h0 <- 0;
+    $var: uint64 h1 <- 0;
+    $var: uint64 h2 <- 0;
+    $var: uint64 h3 <- 0;
+    $var: uint64 h4 <- 0;
+    $var: uint64 g0 <- 0;
+    $var: uint64 g1 <- 0;
+    $var: uint64 g2 <- 0;
+    $var: uint64 g3 <- 0;
+    $var: uint64 g4 <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 i <- 0;
+    $if (p.leftover > 0) {
+        p.buf[p.leftover] <- 1;
+        i <- p.leftover + 1;
+        $while (i < 16) { p.buf[i] <- 0; i += 1; }
+        poly1305_block(p, p.buf[0:16], 0, 0);
+        p.leftover <- 0;
+    }
+    h0 <- p.h[0]; h1 <- p.h[1]; h2 <- p.h[2]; h3 <- p.h[3]; h4 <- p.h[4];
+    c <- h1 >&s 26; h1 &= 0x3ffffff; h2 += c;
+    c <- h2 >&s 26; h2 &= 0x3ffffff; h3 += c;
+    c <- h3 >&s 26; h3 &= 0x3ffffff; h4 += c;
+    c <- h4 >&s 26; h4 &= 0x3ffffff; h0 += c * 5;
+    c <- h0 >&s 26; h0 &= 0x3ffffff; h1 += c;
+    c <- h1 >&s 26; h1 &= 0x3ffffff; h2 += c;
+    g0 <- h0 + 5; c <- g0 >&s 26; g0 &= 0x3ffffff;
+    g1 <- h1 + c; c <- g1 >&s 26; g1 &= 0x3ffffff;
+    g2 <- h2 + c; c <- g2 >&s 26; g2 &= 0x3ffffff;
+    g3 <- h3 + c; c <- g3 >&s 26; g3 &= 0x3ffffff;
+    g4 <- h4 + c - 0x4000000;
+    mask <- (g4 >&s 63) - 1;
+    g0 &= mask; g1 &= mask; g2 &= mask; g3 &= mask; g4 &= mask;
+    mask <- ~mask;
+    h0 <- (h0 & mask) | g0;
+    h1 <- (h1 & mask) | g1;
+    h2 <- (h2 & mask) | g2;
+    h3 <- (h3 & mask) | g3;
+    h4 <- (h4 & mask) | g4;
+    h0 <- (h0 | (h1 <&s 26)) & 0xffffffff;
+    h1 <- ((h1 >&s 6) | (h2 <&s 20)) & 0xffffffff;
+    h2 <- ((h2 >&s 12) | (h3 <&s 14)) & 0xffffffff;
+    h3 <- ((h3 >&s 18) | (h4 <&s 8)) & 0xffffffff;
+    f <- h0 + p.pad[0]; hash_store_le32(tag, 0, f);
+    f <- h1 + p.pad[1] + (f >&s 32); hash_store_le32(tag, 4, f);
+    f <- h2 + p.pad[2] + (f >&s 32); hash_store_le32(tag, 8, f);
+    f <- h3 + p.pad[3] + (f >&s 32); hash_store_le32(tag, 12, f);
+    secure_zero_u64(p.r[0:5]);
+    secure_zero_u64(p.h[0:5]);
+    secure_zero_u64(p.pad[0:4]);
+    secure_zero_u8(p.buf[0:16]);
+    $ret;
+}
+
+$fn:"poly1305_mac"(&[uint8] key, &[uint8] msg, &[uint8] tag) -> int64 {
+    $var: Poly1305 p;
+    $if (key.len != 32 || tag.len != 16) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    poly1305_init(&p, key);
+    poly1305_update(&p, msg);
+    poly1305_final(&p, tag);
+    $ret 0;
+}
+
+$fn:"poly1305_verify"(&[uint8] key, &[uint8] msg, &[uint8] tag) -> bool {
+    $var: Arr[uint8:16] t;
+    $var: bool ok <- false;
+    $if (key.len != 32 || tag.len != 16) {
+        $ret false;
+    }
+    poly1305_mac(key, msg, t[0:16]);
+    ok <- constant_time_compare(t[0:16], tag);
+    secure_zero_u8(t[0:16]);
+    $ret ok;
+}
+
+$fn:"poly1305_mac_suite"(&MacSuite m) {
+    m.tag_len <- 16;
+    m.mac <- &poly1305_mac;
+    $ret;
+}

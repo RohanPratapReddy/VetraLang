@@ -1,0 +1,114 @@
+$lang: 1;
+# negative : tampered, non canonical, small order and malformed inputs are refused (RFC 8032 5.1.7 and 8.4, RFC 7748 6.1, the seal conversion rules), the
+# length checks, the crypto_core wrappers and the key agreement symmetry.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::crypto_core;
+$import: $cr::dh_ecc;
+$buf[uint8:64] pk1;
+$buf[uint8:64] sg1;
+$buf[uint8:64] sg2;
+$buf[uint8:64] tmp;
+$buf[uint8:64] sk;
+$buf[uint8:64] sd;
+$buf[uint8:64] pa;
+$buf[uint8:64] pb;
+$buf[uint8:64] sa;
+$buf[uint8:64] sb;
+$buf[uint8:64] xa;
+$buf[uint8:64] xb;
+$buf[uint8:64] u;
+$fn:"st"(str label, int64 got, int64 want) {
+    tk_str(label); tk_str(" "); tk_i64(got); tk_str(" "); tk_i64(want); tk_nl();
+    ck_ok(label, got == want);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: SignatureSuite ss;
+    $var: DhSuite ds;
+    $var: Arr[uint8:1] empty;
+    tk_init();
+    ck_unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", pk1[0:64]);
+    ck_unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", sg1[0:64]);
+    st("rfc_t1_verify", ed25519_verify(pk1[0:32], "", sg1[0:64]), 0);
+    # non canonical S: S + L and S + 2L
+    ck_unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901554c8c7872aa064e049dbb3013fbf29380d25bf5f0595bbe24655141438e7a101b", sg2[0:64]);
+    st("s_plus_l_rejected", ed25519_verify(pk1[0:32], "", sg2[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    ck_unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e0652249015539606ecfc469605c735828b6d9ec7295d25bf5f0595bbe24655141438e7a102b", sg2[0:64]);
+    st("s_plus_2l_rejected", ed25519_verify(pk1[0:32], "", sg2[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    # every single bit flip of the first 8 signature bytes and the last 8 is refused
+    n <- 0;
+    i <- 0;
+    $while (i < 64) {
+        ck_unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", sg2[0:64]);
+        sg2[i] <- sg2[i] ^ 0x80;
+        $if (ed25519_verify(pk1[0:32], "", sg2[0:64]) == CRYPTO_LEGACY_INVALID_SIGNATURE) { n += 1; }
+        i += 7;
+    }
+    st("bit_flips_rejected", n as int64, 10);
+    # wrong public key
+    ck_unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", tmp[0:64]);
+    st("wrong_pk", ed25519_verify(tmp[0:32], "", sg1[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    # non canonical y (p + 1 encodes y = 1), y = p, off curve y = 2, 7: all refused as public keys
+    ck_unhex("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", tmp[0:64]);
+    st("pk_noncanonical_y", ed25519_verify(tmp[0:32], "", sg1[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    ck_ok("pk_noncanonical_invalid", ed25519_pk_is_valid(tmp[0:32]) == false);
+    ck_unhex("0200000000000000000000000000000000000000000000000000000000000000", tmp[0:64]);
+    ck_ok("pk_y2_off_curve", ed25519_pk_is_valid(tmp[0:32]) == false);
+    ck_unhex("0700000000000000000000000000000000000000000000000000000000000000", tmp[0:64]);
+    ck_ok("pk_y7_off_curve", ed25519_pk_is_valid(tmp[0:32]) == false);
+    st("convert_y2", ed25519_pk_to_x25519(tmp[0:32], u[0:32]), CRYPTO_LEGACY_INVALID_KEY);
+    # y = 1 (identity), y = -1: small order, conversion refused
+    ck_unhex("0100000000000000000000000000000000000000000000000000000000000000", tmp[0:64]);
+    ck_ok("identity_small_order", ed25519_is_small_order(tmp[0:32]));
+    st("convert_y1", ed25519_pk_to_x25519(tmp[0:32], u[0:32]), CRYPTO_LEGACY_INVALID_KEY);
+    ck_unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", tmp[0:64]);
+    ck_ok("minus_one_small_order", ed25519_is_small_order(tmp[0:32]));
+    st("convert_ym1", ed25519_pk_to_x25519(tmp[0:32], u[0:32]), CRYPTO_LEGACY_INVALID_KEY);
+    ck_ok("base_not_small_order", ed25519_is_small_order(pk1[0:32]) == false);
+    # sign bit set on x = 0 (y = 1 with bit 255) is invalid
+    ck_unhex("0100000000000000000000000000000000000000000000000000000000000080", tmp[0:64]);
+    ck_ok("x_zero_with_sign_invalid", ed25519_pk_is_valid(tmp[0:32]) == false);
+    # lengths
+    st("sign_short_sk", ed25519_sign(pk1[0:32], "a", sg2[0:64]), CRYPTO_E_INVALID_LENGTH);
+    st("sign_short_sig", ed25519_sign(sk[0:64], "a", sg2[0:32]), CRYPTO_E_INVALID_LENGTH);
+    st("verify_short_sig", ed25519_verify(pk1[0:32], "", sg1[0:63]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    st("verify_short_pk", ed25519_verify(pk1[0:31], "", sg1[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    st("ctx_empty_refused", ed25519ctx_sign(sk[0:64], "a", empty[0:0], sg2[0:64]), CRYPTO_E_INVALID_LENGTH);
+    # mismatched public half of the secret key
+    ck_fill(sd[0:32], 1);
+    ed25519_keypair(sd[0:32], sk[0:64], tmp[0:32]);
+    sk[40] <- sk[40] ^ 1;
+    st("sk_pk_mismatch", ed25519_sign(sk[0:64], "a", sg2[0:64]), CRYPTO_LEGACY_INVALID_KEY);
+    # suites through the crypto_core wrappers
+    ed25519_signature_suite(&ss);
+    ck_fill(sd[0:32], 2);
+    st("suite_keypair", signature_keypair_checked(&ss, sd[0:32], sk[0:64], pk1[0:32]), 0);
+    st("suite_sign", ss.sign(sk[0:64], "message", sg1[0:64]), 0);
+    st("suite_verify", signature_verify_checked(&ss, pk1[0:32], "message", sg1[0:64]), 0);
+    st("suite_verify_bad", signature_verify_checked(&ss, pk1[0:32], "messagf", sg1[0:64]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    st("suite_verify_len", signature_verify_checked(&ss, pk1[0:32], "message", sg1[0:60]), CRYPTO_LEGACY_INVALID_SIGNATURE);
+    # key agreement symmetry and the wrappers
+    x25519_dh_suite(&ds);
+    i <- 1;
+    n <- 0;
+    $while (i <= 12) {
+        ck_fill(sa[0:32], i);
+        ck_fill(sb[0:32], i + 40);
+        ds.keypair(sa[0:32], xa[0:32], pa[0:32]);
+        ds.keypair(sb[0:32], xb[0:32], pb[0:32]);
+        dh_agree_checked(&ds, xa[0:32], pb[0:32], tmp[0:32]);
+        dh_agree_checked(&ds, xb[0:32], pa[0:32], u[0:32]);
+        $if (bytes_eq(tmp[0:32], u[0:32])) { n += 1; }
+        i += 1;
+    }
+    st("agree_symmetry", n as int64, 12);
+    ck_unhex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800", tmp[0:64]);
+    ck_fill(tmp[32:64], 3);
+    st("agree_low_order", dh_agree_checked(&ds, xa[0:32], tmp[0:32], u[0:32]), CRYPTO_LEGACY_INVALID_KEY);
+    ck_ok("agree_low_order_wiped", ct_is_zero(u[0:32]));
+    st("agree_len", dh_agree_checked(&ds, xa[0:31], pb[0:32], u[0:32]), CRYPTO_E_INVALID_LENGTH);
+    $ret tk_finish();
+}

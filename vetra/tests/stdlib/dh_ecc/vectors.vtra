@@ -1,0 +1,61 @@
+$lang: 1;
+# vectors : known answers typed from the standards (RFC 7748 5.2 and 6.1, RFC 8032 7.1 to 7.3, the platform seal vectors).
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::dh_ecc;
+$buf[uint8:1100] sk;
+$buf[uint8:1100] mm;
+$buf[uint8:64] o64;
+$buf[uint8:64] pk;
+$buf[uint8:64] sg;
+$buf[uint8:64] a1;
+$buf[uint8:64] a2;
+$buf[uint8:64] a3;
+$fn:"xv"(str label, str k, str u) {
+    ck_unhex(k, a1[0:64]); ck_unhex(u, a2[0:64]);
+    x25519(a3[0:32], a1[0:32], a2[0:32]);
+    ck_line(label, a3[0:32]);
+    $ret;
+}
+$fn:"ed"(str label, str seed, str msg) {
+    $var: uint64 ml <- ck_unhex(msg, mm[0:1100]);
+    $var: int64 st <- 0;
+    ck_unhex(seed, a1[0:64]);
+    ed25519_keypair(a1[0:32], sk[0:64], pk[0:32]);
+    ck_line(label, pk[0:32]);
+    st <- ed25519_sign(sk[0:64], mm[0:ml], sg[0:64]);
+    tk_str(label); tk_str("_sig "); tk_i64(st); tk_str(" "); tk_hexbytes(sg[0:64]); tk_nl();
+    ck_ok(label, ed25519_verify(pk[0:32], mm[0:ml], sg[0:64]) == 0);
+    sg[5] <- sg[5] ^ 1;
+    ck_ok(label, ed25519_verify(pk[0:32], mm[0:ml], sg[0:64]) == CRYPTO_LEGACY_INVALID_SIGNATURE);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    tk_init();
+    # RFC 7748 5.2
+    xv("x25519_5_2_1", "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4", "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    xv("x25519_5_2_2", "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d", "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493");
+    # RFC 7748 6.1
+    xv("x25519_6_1_alice_pub", "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", "0900000000000000000000000000000000000000000000000000000000000000");
+    xv("x25519_6_1_bob_pub", "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb", "0900000000000000000000000000000000000000000000000000000000000000");
+    xv("x25519_6_1_shared", "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    # RFC 7748 5.2: iterated, 1 and 1000 iterations (k = u = 9)
+    ck_unhex("0900000000000000000000000000000000000000000000000000000000000000", a1[0:64]);
+    ck_unhex("0900000000000000000000000000000000000000000000000000000000000000", a2[0:64]);
+    n <- 0;
+    $while (n < 1000) {
+        x25519(a3[0:32], a1[0:32], a2[0:32]);
+        i <- 0;
+        $while (i < 32) { a2[i] <- a1[i]; a1[i] <- a3[i]; i += 1; }
+        n += 1;
+        $if (n == 1) { ck_line("x25519_iter_1", a1[0:32]); }
+    }
+    ck_line("x25519_iter_1000", a1[0:32]);
+    # RFC 8032 7.1
+    ed("ed_t1", "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "");
+    ed("ed_t2", "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "72");
+    ed("ed_t3", "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "af82");
+    $ret tk_finish();
+}

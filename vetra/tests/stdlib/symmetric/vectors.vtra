@@ -1,0 +1,75 @@
+$lang: 1;
+# vectors : known answers typed from the standards (RFC 8439, draft-irtf-cfrg-xchacha, ECRYPT Salsa20 set 1, NaCl).
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::symmetric;
+$buf[uint8:512] k;
+$buf[uint8:512] n;
+$buf[uint8:512] a;
+$buf[uint8:512] p;
+$buf[uint8:512] c;
+$buf[uint8:512] d;
+$buf[uint8:32] t;
+$fn:"main"() -> int64 {
+    $var: uint64 kl <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 pl <- 0;
+    $var: int64 st <- 0;
+    tk_init();
+    # RFC 8439 2.4.2: ChaCha20 encryption, counter 1
+    kl <- ck_unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", k[0:512]);
+    nl <- ck_unhex("000000000000004a00000000", n[0:512]);
+    pl <- ck_unhex("4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e", p[0:512]);
+    st <- chacha20_xor(k[0:32], 1, n[0:12], p[0:pl], c[0:pl]);
+    tk_str("chacha20_2_4_2 "); tk_i64(st); tk_str(" "); tk_hexbytes(c[0:pl]); tk_nl();
+    st <- chacha20_xor(k[0:32], 1, n[0:12], c[0:pl], d[0:pl]);
+    ck_ok("chacha20_roundtrip", tk_hexeq(d[0:pl], "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e"));
+    # RFC 8439 2.5.2: Poly1305
+    kl <- ck_unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b", k[0:512]);
+    poly1305_mac(k[0:32], "Cryptographic Forum Research Group", t[0:16]);
+    ck_line("poly1305_2_5_2", t[0:16]);
+    ck_ok("poly1305_verify_good", poly1305_verify(k[0:32], "Cryptographic Forum Research Group", t[0:16]));
+    t[3] <- t[3] ^ 1;
+    ck_ok("poly1305_verify_bad", poly1305_verify(k[0:32], "Cryptographic Forum Research Group", t[0:16]) == false);
+    # RFC 8439 2.6.2 one time key generation: block 0
+    kl <- ck_unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", k[0:512]);
+    nl <- ck_unhex("000000000001020304050607", n[0:512]);
+    pl <- 32;
+    ck_fill(p[0:32], 0);
+    $var: uint64 i <- 0;
+    $while (i < 32) { p[i] <- 0; i += 1; }
+    chacha20_xor(k[0:32], 0, n[0:12], p[0:32], c[0:32]);
+    ck_line("chacha20_otk_2_6_2", c[0:32]);
+    # RFC 8439 2.8.2: AEAD
+    nl <- ck_unhex("070000004041424344454647", n[0:512]);
+    al <- ck_unhex("50515253c0c1c2c3c4c5c6c7", a[0:512]);
+    pl <- ck_unhex("4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e", p[0:512]);
+    st <- chacha_poly_seal(k[0:32], n[0:12], a[0:al], p[0:pl], c[0:pl], t[0:16]);
+    tk_str("aead_2_8_2 "); tk_i64(st); tk_str(" "); tk_hexbytes(c[0:pl]); tk_str(" "); tk_hexbytes(t[0:16]); tk_nl();
+    st <- chacha_poly_open(k[0:32], n[0:12], a[0:al], c[0:pl], t[0:16], d[0:pl]);
+    ck_ok("aead_open_good", st == 0 && tk_hexeq(d[0:pl], "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e"));
+    # RFC 8439 A.5 decryption vector is covered by the generated tables; HChaCha20 (draft-irtf-cfrg-xchacha 2.2.1)
+    kl <- ck_unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", k[0:512]);
+    nl <- ck_unhex("000000090000004a0000000031415927", n[0:512]);
+    hchacha20(k[0:32], n[0:16], c[0:32]);
+    ck_line("hchacha20", c[0:32]);
+    # draft-irtf-cfrg-xchacha A.3.1
+    kl <- ck_unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", k[0:512]);
+    nl <- ck_unhex("404142434445464748494a4b4c4d4e4f5051525354555657", n[0:512]);
+    al <- ck_unhex("50515253c0c1c2c3c4c5c6c7", a[0:512]);
+    pl <- ck_unhex("4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e", p[0:512]);
+    st <- xchacha_poly_seal(k[0:32], n[0:24], a[0:al], p[0:pl], c[0:pl], t[0:16]);
+    tk_str("xchacha_aead "); tk_i64(st); tk_str(" "); tk_hexbytes(c[0:pl]); tk_str(" "); tk_hexbytes(t[0:16]); tk_nl();
+    # ECRYPT Salsa20 set 1 vector 0, 256 bit key: key 80 00.., iv 0, first 64 stream bytes
+    i <- 0;
+    $while (i < 32) { k[i] <- 0; i += 1; }
+    k[0] <- 0x80;
+    i <- 0;
+    $while (i < 64) { p[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 8) { n[i] <- 0; i += 1; }
+    salsa20_xor(k[0:32], n[0:8], 0, p[0:64], c[0:64]);
+    ck_line("salsa20_ecrypt_set1_0", c[0:64]);
+    $ret tk_finish();
+}
