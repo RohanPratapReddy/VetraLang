@@ -1,0 +1,28 @@
+$lang: 1;
+$import: $sup::chk;
+$import: $stdlib::native_ffi;
+$fn:"main"() -> int64 {
+    chk_begin();
+    chk_group("types");
+    chk_i("kind_int", ffi_kind_by_name("c_int"), 10);
+    chk_u("long_lp64", sizeof_kind(CKind_long, 0), 8);
+    chk_u("long_llp64", sizeof_kind(CKind_long, 1), 4);
+    chk_i("array_overflow", array_size(8, 0xffffffffffffffff), 0 - 14707);
+    chk_group("layout");
+    chk_i("begin", ffi_layout_begin(false, 0), 0);
+    chk_i("f0", ffi_layout_add(1, 1), 0);
+    chk_i("f1", ffi_layout_add(4, 4), 4);
+    chk_i("f2", ffi_layout_add(2, 2), 8);
+    chk_u("size", ffi_layout_size(), 12);
+    chk_i("packed", ffi_layout_begin(false, 1), 0);
+    ffi_layout_add(1, 1);
+    chk_i("packed_f1", ffi_layout_add(4, 4), 1);
+    chk_i("bad_pack", ffi_layout_begin(true, 3), 0 - 14712);
+    chk_group("misc");
+    chk_str("errname", ffi_error_name(14702), "ERR_FFI_SYMBOL_NOT_FOUND");
+    chk_str("find_c", find_library_name("c", 0), "libc.so.6");
+    chk_u("rect", wintype_struct_size("RECT", 64), 16);
+    $var: uint64 h <- 0;
+    chk_i("open_stub", ffi_cdll_open("c", 0, &h), 0 - 14716);
+    $ret chk_end();
+}

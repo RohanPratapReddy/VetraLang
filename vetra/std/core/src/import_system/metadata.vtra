@@ -1,0 +1,108 @@
+$lang: 1;
+# metadata.vtra : importlib.metadata and pkgutil pure parts (doc 2.5, 2.7) over metadata text held in memory.
+#   metadata_get(str text, str key, &str value) -> int64     first header "Key: value" of the header block (up to the first blank line), key without case;
+#                                                            0, or 0 - 14764 (ERR_IMPORT_PACKAGE_NOT_FOUND) when absent
+#   metadata_count(str text, str key) -> uint64              how many headers carry the key (get_all)
+#   metadata_get_nth(str text, str key, uint64 n, &str value) -> int64
+#   version_of(str text, &str value) -> int64                the Version header
+#   entry_point_split(str value, &str module, &str attr) -> int64   "pkg.mod:attr [extras]": module, attr ("" when none); 0 - 14760 for an empty module
+#   entry_point_extras(str value, &str extras) -> bool       the bracket text of the value, without brackets
+#   resolve_target(str name, &str module, &str attr) -> int64  pkgutil.resolve_name forms "pkg.mod:attr" and the dotted "pkg.mod.attr" (attr = last part, module the rest)
+
+$fn:"md_lower"(uint8 c) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"md_line_key_is"(str text, uint64 at, uint64 eol, str key) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + key.len + 1 > eol) { $ret false; }
+    $while (i < key.len) {
+        $if (md_lower(text[at + i]) != md_lower(key[i])) { $ret false; }
+        i += 1;
+    }
+    $ret text[at + key.len] == ':';
+}
+
+$fn:"metadata_get_nth"(str text, str key, uint64 n, &str value) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 eol <- 0;
+    $var: uint64 seen <- 0;
+    $var: uint64 v <- 0;
+    $while (at < text.len) {
+        eol <- at;
+        $while (eol < text.len && text[eol] != 10) { eol += 1; }
+        $if (eol == at) { $break; }
+        $if (md_line_key_is(text, at, eol, key)) {
+            $if (seen == n) {
+                v <- at + key.len + 1;
+                $while (v < eol && text[v] == ' ') { v += 1; }
+                *value <- text[v:eol];
+                $ret 0;
+            }
+            seen += 1;
+        }
+        at <- eol + 1;
+    }
+    $ret 0 - 14764;
+}
+
+$fn:"metadata_get"(str text, str key, &str value) -> int64 {
+    $ret metadata_get_nth(text, key, 0, value);
+}
+
+$fn:"metadata_count"(str text, str key) -> uint64 {
+    $var: str v <- "";
+    $var: uint64 n <- 0;
+    $while (metadata_get_nth(text, key, n, &v) == 0) { n += 1; }
+    $ret n;
+}
+
+$fn:"version_of"(str text, &str value) -> int64 {
+    $ret metadata_get_nth(text, "Version", 0, value);
+}
+
+$fn:"entry_point_split"(str value, &str module, &str attr) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- value.len;
+    $var: uint64 c <- 0;
+    $while (i < value.len && value[i] != '[' ) { i += 1; }
+    e <- i;
+    $while (e > 0 && value[e - 1] == ' ') { e -= 1; }
+    c <- 0;
+    $while (c < e && value[c] != ':') { c += 1; }
+    $if (c == 0) { $ret 0 - 14760; }
+    *module <- value[0:c];
+    $if (c < e) { *attr <- value[c + 1:e]; } $else { *attr <- ""; }
+    $ret 0;
+}
+
+$fn:"entry_point_extras"(str value, &str extras) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < value.len && value[i] != '[') { i += 1; }
+    $if (i >= value.len) { $ret false; }
+    j <- i + 1;
+    $while (j < value.len && value[j] != ']') { j += 1; }
+    $if (j >= value.len) { $ret false; }
+    *extras <- value[i + 1:j];
+    $ret true;
+}
+
+$fn:"resolve_target"(str name, &str module, &str attr) -> int64 {
+    $var: uint64 i <- 0;
+    $if (name.len == 0) { $ret 0 - 14760; }
+    $while (i < name.len && name[i] != ':') { i += 1; }
+    $if (i < name.len) {
+        $if (i == 0) { $ret 0 - 14760; }
+        *module <- name[0:i];
+        *attr <- name[i + 1:name.len];
+        $ret 0;
+    }
+    i <- name.len;
+    $while (i > 0 && name[i - 1] != '.') { i -= 1; }
+    $if (i <= 1) { *module <- name; *attr <- ""; $ret 0; }
+    *module <- name[0:i - 1];
+    *attr <- name[i:name.len];
+    $ret 0;
+}
