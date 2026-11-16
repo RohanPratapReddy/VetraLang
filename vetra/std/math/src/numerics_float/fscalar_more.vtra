@@ -247,6 +247,23 @@ $fn:"num_rgamma_f"(float64 x) -> float64 { $if (x <= 0.0 && x == num_floor(x)) {
 $fn:"num_cyl_bessel_j"(float64 nu, float64 x) -> float64 {
     $if (x < 0.0) { $ret num_f_nan(); }
     $if (x == 0.0) { $if (nu == 0.0) { $ret 1.0; } $ret 0.0; }
+    $if (nu >= 0.0 && nu == num_floor(nu) && nu <= 1000.0 && x > 3.0 && x <= 25.0 + nu * nu * 0.5) {
+        $var: int64 ni <- nu as int64; $var: int64 top <- (x as int64) + 60; $var: float64 jp <- 0.0; $var: float64 jc <- 1.0e-20; $var: float64 jn <- 0.0;
+        $var: float64 norm <- 0.0; $var: float64 keep <- 0.0; $var: int64 m <- 0;
+        $if (ni + 60 > top) { top <- ni + 60; }
+        $if (top % 2 == 1) { top <- top + 1; }
+        m <- top;
+        $while (m >= 0) {
+            $if (m == ni) { keep <- jc; }
+            $if (m % 2 == 0) { $if (m == 0) { norm <- norm + jc; } $else { norm <- norm + 2.0 * jc; } }
+            $if (m == 0) { $break; }
+            jn <- 2.0 * (m as float64) / x * jc - jp;
+            jp <- jc; jc <- jn;
+            $if (fabs(jc) > 1.0e20) { jc <- jc * 1.0e-20; jp <- jp * 1.0e-20; norm <- norm * 1.0e-20; keep <- keep * 1.0e-20; }
+            m <- m - 1;
+        }
+        $ret keep / norm;
+    }
     $if (x > 25.0 + nu * nu * 0.5) {
         $var: float64 mu <- 4.0 * nu * nu; $var: float64 p <- 1.0; $var: float64 q <- 0.0; $var: float64 t <- 1.0; $var: int64 k <- 1;
         $while (k < 30) {
