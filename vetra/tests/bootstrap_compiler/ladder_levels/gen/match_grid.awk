@@ -74,14 +74,14 @@ BEGIN {
         } while (perm_next(P, n))
     }
     # ---- sixteen variants: forward, reverse, rotated, even then odd, and each with a wildcard after the first eight arms
-    for (i = 1; i <= 16; i++) O[i] = i - 1;                       enum_program("grid_enum_16_variants_forward", 16, O, 16, 0); enum_program("grid_enum_16_variants_forward_wild", 16, O, 8, 1)
-    for (i = 1; i <= 16; i++) O[i] = 16 - i;                      enum_program("grid_enum_16_variants_reverse", 16, O, 16, 0); enum_program("grid_enum_16_variants_reverse_wild", 16, O, 8, 1)
-    for (i = 1; i <= 16; i++) O[i] = (i - 1 + 5) % 16;            enum_program("grid_enum_16_variants_rotated", 16, O, 16, 0); enum_program("grid_enum_16_variants_rotated_wild", 16, O, 8, 1)
+    for (i = 1; i <= 16; i++) O[i] = i - 1;                       enum_program("grid_enum_one_six_variants_forward", 16, O, 16, 0); enum_program("grid_enum_one_six_variants_forward_wild", 16, O, 8, 1)
+    for (i = 1; i <= 16; i++) O[i] = 16 - i;                      enum_program("grid_enum_one_six_variants_reverse", 16, O, 16, 0); enum_program("grid_enum_one_six_variants_reverse_wild", 16, O, 8, 1)
+    for (i = 1; i <= 16; i++) O[i] = (i - 1 + 5) % 16;            enum_program("grid_enum_one_six_variants_rotated", 16, O, 16, 0); enum_program("grid_enum_one_six_variants_rotated_wild", 16, O, 8, 1)
     for (i = 1; i <= 16; i++) O[i] = (i <= 8) ? 2 * (i - 1) : 2 * (i - 9) + 1
-    enum_program("grid_enum_16_variants_even_then_odd", 16, O, 16, 0); enum_program("grid_enum_16_variants_even_then_odd_wild", 16, O, 8, 1)
+    enum_program("grid_enum_one_six_variants_even_then_odd", 16, O, 16, 0); enum_program("grid_enum_one_six_variants_even_then_odd_wild", 16, O, 8, 1)
     # ---- the largest enum: 255 variants, every arm binding, forward, reverse, and a wildcard after the first hundred arms
-    for (i = 1; i <= 255; i++) O[i] = i - 1;                      enum_program("grid_enum_255_variants_forward", 255, O, 255, 0); enum_program("grid_enum_255_variants_forward_wild", 255, O, 100, 1)
-    for (i = 1; i <= 255; i++) O[i] = 255 - i;                    enum_program("grid_enum_255_variants_reverse", 255, O, 255, 0)
+    for (i = 1; i <= 255; i++) O[i] = i - 1;                      enum_program("grid_enum_two_five_five_variants_forward", 255, O, 255, 0); enum_program("grid_enum_two_five_five_variants_forward_wild", 255, O, 100, 1)
+    for (i = 1; i <= 255; i++) O[i] = 255 - i;                    enum_program("grid_enum_two_five_five_variants_reverse", 255, O, 255, 0)
     # ---- integer matches: the literal set of each type holds its limits; the probe values hit, miss and straddle the limits
     L[1] = "0"; L[2] = "1"; L[3] = "-1"; L[4] = "127"; L[5] = "-128"
     Q[1] = "0"; Q[2] = "1"; Q[3] = "-1"; Q[4] = "127"; Q[5] = "-128"; Q[6] = "2"; Q[7] = "100"

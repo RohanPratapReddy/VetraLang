@@ -1064,7 +1064,7 @@ $cls: ($name <- "CursesPad") {              # pad: window plus refresh with sour
 
 | Item | Decision |
 | :--- | :--- |
-| Wide-character functions (`get_wch`, `unget_wch`, `in_wch`, `add_wch`) | provided; `CursesCell` carries a grapheme cluster, width from `text_i18n` |
+| Wide-character functions (`get_wch`, `unget_wch`, `in_wch`, `add_wch`) | provided; `CursesCell` carries a grapheme cluster, width from `text_locale` |
 | Missing terminal | `curses_initscr` fails with `ERR_TUI_NO_TERMINAL`; tests use the headless mock backend |
 | Windows | `PDCurses`-like behaviour through the console backend; `curses_setupterm`/`tigetstr` return `None` |
 | Unicode `ACS_*` fallback | ASCII when the backend capability table lacks line drawing |

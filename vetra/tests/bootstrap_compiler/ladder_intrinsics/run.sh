@@ -46,7 +46,7 @@ done < "$W/rows.txt"
 : > "$W/dumps.txt"
 for f in "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/atomic_operations/generated_*.vtra "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/narrow_memory/generated_*.vtra \
          "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/processor_operations/fences_and_pause_run_and_change_nothing.vtra \
-         "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/processor_operations/rdtsc_is_an_unsigned_64_bit_value_that_grows.vtra \
+         "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/processor_operations/rdtsc_is_an_unsigned_six_four_bit_value_that_grows.vtra \
          "$ROOT"/tests/bootstrap_compiler/ladder_levels/cases/raw_system_calls/six_arguments_mmap_store_load_and_munmap.vtra; do
     ( cd "$(dirname "$f")" && env -i "$CANDIDATE" "$f" -o "$W/o" --lang 3 --dump-code 2> /dev/null < /dev/null ) | tr -d '\n' >> "$W/dumps.txt"
     echo >> "$W/dumps.txt"
@@ -84,7 +84,7 @@ if [ -x "$W/random" ]; then
 else t_fail random "compile failed: $(head -c 200 "$W/random.err")"; fi
 # ---- hammer: eight threads, one million additions in total, exact count
 {
-    sed -n '/^\$lang/,/^\$fn:"finish"/p' "$ROOT/tests/bootstrap_compiler/ladder_levels/cases/atomic_threads/generated_four_threads_add_to_one_u64_cell.vtra" | sed '$d'
+    sed -n '/^\$lang/,/^\$fn:"finish"/p' "$ROOT/tests/bootstrap_compiler/ladder_levels/cases/atomic_threads/generated_four_threads_add_to_one_u_six_four_cell.vtra" | sed '$d'
     cat <<'EOS'
 $fn:"finish"() -> int64 {
     atomic_fetch_add_u64(shared + 8, 1);

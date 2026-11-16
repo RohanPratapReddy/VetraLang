@@ -10,5 +10,5 @@ if [ -z "${BOOT_COMPILER:-}" ]; then
     "$PRIM" "$VETRA/bootstrap/src/bootstrap_compiler.vtra" -o "$RUN/boot" --arena-mb 24 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot
 fi
-"$BOOT_COMPILER" "$HERE/check.vtra" -o "$RUN/check" --arena-mb 64 --root sc="$VETRA/std/core/src" --root vbf="$VETRA/platform/vbf/src" --root dcv="$VETRA/platform/dcvbf/src" --root bt="$VETRA/bootstrap/lib" --root tk="$VETRA/tests/stdlib/support_text" || { echo "run.sh: build failed"; exit 1; }
+sh "$(dirname "$0")/../../tools/boot_pk.sh" "$HERE/check.vtra" -o "$RUN/check" --arena-mb 64 --root sc="$VETRA/std/core/src" --root vbf="$VETRA/platform/vbf/src" --root dcv="$VETRA/platform/dcvbf/src" --root bt="$VETRA/bootstrap/lib" --root tk="$VETRA/tests/stdlib/support_text" || { echo "run.sh: build failed"; exit 1; }
 cd "$HERE" && "$RUN/check" < /dev/null

@@ -139,7 +139,7 @@ for s in "" "a" "abc" "message digest" "abcdefghijklmnopqrstuvwxyz" "The quick b
          "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" \
          "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"; do
     i=$((i + 1))
-    case $i in 1) nm=sha_of_the_empty_string;; 2) nm=sha_of_one_letter;; 3) nm=sha_of_abc_published;; 4) nm=sha_of_message_digest;; 5) nm=sha_of_the_alphabet;; 6) nm=sha_of_the_fox_sentence;; 7) nm=sha_of_the_fox_sentence_with_a_dot;; 8) nm=sha_of_the_448_bit_message;; 9) nm=sha_of_the_896_bit_message;; esac
+    case $i in 1) nm=sha_of_the_empty_string;; 2) nm=sha_of_one_letter;; 3) nm=sha_of_abc_published;; 4) nm=sha_of_message_digest;; 5) nm=sha_of_the_alphabet;; 6) nm=sha_of_the_fox_sentence;; 7) nm=sha_of_the_fox_sentence_with_a_dot;; 8) nm=sha_of_the_four_four_eight_bit_message;; 9) nm=sha_of_the_eight_nine_six_bit_message;; esac
     shastr "$s" > "$T/e"
     mkcase $H "$nm" "$T/e" <<EOF
 \$fn:"main"() -> int64 {
@@ -230,12 +230,12 @@ fnvcase() { # name literal
 }
 EOF
 }
-fnvcase fnv64_of_the_empty_string ""
-fnvcase fnv64_of_a_published "a"
-fnvcase fnv64_of_foobar_published "foobar"
-fnvcase fnv64_of_two_letters "ab"
-fnvcase fnv64_of_the_fox_sentence "The quick brown fox jumps over the lazy dog"
-fnvcase fnv64_of_digits "0123456789"
+fnvcase fnv_six_four_of_the_empty_string ""
+fnvcase fnv_six_four_of_a_published "a"
+fnvcase fnv_six_four_of_foobar_published "foobar"
+fnvcase fnv_six_four_of_two_letters "ab"
+fnvcase fnv_six_four_of_the_fox_sentence "The quick brown fox jumps over the lazy dog"
+fnvcase fnv_six_four_of_digits "0123456789"
 for n in 1 7 8 9 64 255 4096; do
     AW -v N=$n 'BEGIN { print fnv64("p", "", N) }' > "$T/e"
     mkcase $H "fnv64_of_pattern_of_length_$n" "$T/e" <<EOF
@@ -268,7 +268,7 @@ EOF
 done
 # the update form against one-shot hashing over every split point of 70 bytes
 AW 'BEGIN { print 0; print fnv64("p", "", 70) }' > "$T/e"
-mkcase $H fnv64_update_equals_one_shot_at_every_split_point "$T/e" <<'EOF'
+mkcase $H fnv_six_four_update_equals_one_shot_at_every_split_point "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: uint64 split <- 0;
     $var: uint64 bad <- 0;
@@ -290,7 +290,7 @@ $fn:"main"() -> int64 {
 EOF
 # update from the initial state, and chained updates of single bytes
 AW 'BEGIN { print fnv64("p", "", 40) }' > "$T/e"
-mkcase $H fnv64_update_from_the_offset_basis_and_byte_by_byte "$T/e" <<'EOF'
+mkcase $H fnv_six_four_update_from_the_offset_basis_and_byte_by_byte "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: uint64 h <- 0xCBF29CE484222325;
     $var: uint64 i <- 0;
@@ -305,7 +305,7 @@ $fn:"main"() -> int64 {
 EOF
 # hash values with all byte values 0 .. 255 in one buffer (including NUL and 0xFF)
 AW 'BEGIN { h = "cbf29ce484222325"; for (i = 0; i < 256; i++) h = u_mul(u_xor(h, u_from(i)), "00000100000001b3"); print h }' > "$T/e"
-mkcase $H fnv64_of_every_byte_value "$T/e" <<'EOF'
+mkcase $H fnv_six_four_of_every_byte_value "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: uint64 i <- 0;
     $while (i < 256) {
@@ -357,15 +357,15 @@ sdec() { # name expr expected
 }
 EOF
 }
-sdec i64_to_dec_of_zero 0 0
-sdec i64_to_dec_of_one 1 1
-sdec i64_to_dec_of_minus_one -1 -1
-sdec i64_to_dec_of_forty_two 42 42
-sdec i64_to_dec_of_minus_forty_two -42 -42
-sdec i64_to_dec_of_the_maximum 0x7FFFFFFFFFFFFFFF 9223372036854775807
-sdec i64_to_dec_of_the_minimum "0x8000000000000000 as int64" -9223372036854775808
-sdec i64_to_dec_of_minus_the_maximum -9223372036854775807 -9223372036854775807
-sdec i64_to_dec_of_minus_ten -10 -10
+sdec i_six_four_to_dec_of_zero 0 0
+sdec i_six_four_to_dec_of_one 1 1
+sdec i_six_four_to_dec_of_minus_one -1 -1
+sdec i_six_four_to_dec_of_forty_two 42 42
+sdec i_six_four_to_dec_of_minus_forty_two -42 -42
+sdec i_six_four_to_dec_of_the_maximum 0x7FFFFFFFFFFFFFFF 9223372036854775807
+sdec i_six_four_to_dec_of_the_minimum "0x8000000000000000 as int64" -9223372036854775808
+sdec i_six_four_to_dec_of_minus_the_maximum -9223372036854775807 -9223372036854775807
+sdec i_six_four_to_dec_of_minus_ten -10 -10
 # round trips over generated values
 for seed in 11 12; do
     AW -v SEED=$seed 'BEGIN { u_seed(SEED); for (i = 0; i < 24; i++) { v = u_rand(); if (i % 3 == 0) v = u_shr(v, 32); if (i % 3 == 1) v = u_shr(v, 48); calls = calls "    t_rt(0x" v ");\n"; exps = exps u_udec(v) "\n" } printf "%s", calls > "'"$T"'/calls"; printf "%s", exps }' > "$T/e"
@@ -399,20 +399,20 @@ dtou() { # name text status value
 }
 EOF
 }
-dtou dec_to_u64_of_zero 0 0 0
-dtou dec_to_u64_of_a_number 12345 0 12345
-dtou dec_to_u64_of_leading_zeros 0000000000000000000000000042 0 42
-dtou dec_to_u64_of_the_maximum 18446744073709551615 0 18446744073709551615
-dtou dec_to_u64_one_above_the_maximum 18446744073709551616 2 777
-dtou dec_to_u64_of_twenty_nines 99999999999999999999 2 777
-dtou dec_to_u64_of_an_extra_digit 184467440737095516150 2 777
-dtou dec_to_u64_of_the_largest_below_the_limit_digit 18446744073709551609 0 18446744073709551609
-dtou dec_to_u64_of_the_empty_text "" 1 777
-dtou dec_to_u64_of_a_trailing_letter 12a 1 777
-dtou dec_to_u64_of_a_sign -1 1 777
-dtou dec_to_u64_of_a_leading_blank " 1" 1 777
-dtou dec_to_u64_non_digit_wins_over_overflow 99999999999999999999x 1 777
-dtou dec_to_u64_of_a_hexadecimal_prefix 0x10 1 777
+dtou dec_to_u_six_four_of_zero 0 0 0
+dtou dec_to_u_six_four_of_a_number 12345 0 12345
+dtou dec_to_u_six_four_of_leading_zeros 0000000000000000000000000042 0 42
+dtou dec_to_u_six_four_of_the_maximum 18446744073709551615 0 18446744073709551615
+dtou dec_to_u_six_four_one_above_the_maximum 18446744073709551616 2 777
+dtou dec_to_u_six_four_of_twenty_nines 99999999999999999999 2 777
+dtou dec_to_u_six_four_of_an_extra_digit 184467440737095516150 2 777
+dtou dec_to_u_six_four_of_the_largest_below_the_limit_digit 18446744073709551609 0 18446744073709551609
+dtou dec_to_u_six_four_of_the_empty_text "" 1 777
+dtou dec_to_u_six_four_of_a_trailing_letter 12a 1 777
+dtou dec_to_u_six_four_of_a_sign -1 1 777
+dtou dec_to_u_six_four_of_a_leading_blank " 1" 1 777
+dtou dec_to_u_six_four_non_digit_wins_over_overflow 99999999999999999999x 1 777
+dtou dec_to_u_six_four_of_a_hexadecimal_prefix 0x10 1 777
 # hexadecimal encoding
 printf '0\n\n' > "$T/e"
 mkcase $S hex_encode_of_the_empty_string "$T/e" <<'EOF'
@@ -538,14 +538,14 @@ eqc eq_with_an_embedded_zero 'a\0b' 'a\0b' equal
 eqc eq_with_a_different_embedded_zero 'a\0b' 'a\0c' different
 # traps of too short outputs: the status is 1 and standard error holds the 29 byte message
 : > "$T/e"
-mkcase $S u64_to_dec_into_a_too_short_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
+mkcase $S u_six_four_to_dec_into_a_too_short_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:19] b;
     str_u64_to_dec(b[0:19], 0xFFFFFFFFFFFFFFFF);
     $ret 0;
 }
 EOF
-mkcase $S i64_to_dec_into_a_too_short_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
+mkcase $S i_six_four_to_dec_into_a_too_short_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:3] b;
     str_i64_to_dec(b[0:3], -123);
@@ -559,7 +559,7 @@ $fn:"main"() -> int64 {
     $ret 0;
 }
 EOF
-mkcase $S u64_to_dec_into_an_empty_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
+mkcase $S u_six_four_to_dec_into_an_empty_output_traps "$T/e" 1 "$T/trap.err" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:4] b;
     str_u64_to_dec(b[0:0], 0);
@@ -567,7 +567,7 @@ $fn:"main"() -> int64 {
 }
 EOF
 printf '20\n18446744073709551615\n' > "$T/e"
-mkcase $S u64_to_dec_into_an_exactly_sized_output "$T/e" <<'EOF'
+mkcase $S u_six_four_to_dec_into_an_exactly_sized_output "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:20] b;
     $var: uint64 n <- str_u64_to_dec(b[0:20], 0xFFFFFFFFFFFFFFFF);
@@ -577,7 +577,7 @@ $fn:"main"() -> int64 {
 }
 EOF
 printf '4\n-123\n' > "$T/e"
-mkcase $S i64_to_dec_into_an_exactly_sized_output "$T/e" <<'EOF'
+mkcase $S i_six_four_to_dec_into_an_exactly_sized_output "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:4] b;
     $var: uint64 n <- str_i64_to_dec(b[0:4], -123);
@@ -587,7 +587,7 @@ $fn:"main"() -> int64 {
 }
 EOF
 printf 'a5a5a5\n3\n123\n' > "$T/e"
-mkcase $S u64_to_dec_leaves_the_bytes_after_the_digits_alone "$T/e" <<'EOF'
+mkcase $S u_six_four_to_dec_leaves_the_bytes_after_the_digits_alone "$T/e" <<'EOF'
 $fn:"main"() -> int64 {
     $var: Arr[uint8:6] b;
     $var: uint64 i <- 0;

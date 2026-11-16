@@ -7,4 +7,4 @@ VETRA=$(cd "$HERE/../../.." && pwd)
 SR=$VETRA/tests/stdlib/support_runtime
 BTC=$(sh "$SR/toolchain.sh") || { echo "build_unit: no compiler" >&2; exit 1; }
 CORE=${VT_CORE_ROOT:-$VETRA/std/core/src}
-exec "$BTC" "$1" -o "$2" --lang 1 --root stdlib="$CORE" --root sc="$CORE" --root sup="$SR" --root ck="$HERE" --root bt="$VETRA/bootstrap/lib" --arena-mb "${VT_ARENA_MB:-64}"
+exec env BOOT_COMPILER="$BTC" sh "$(dirname "$0")/../../tools/boot_pk.sh" "$1" -o "$2" --root stdlib="$CORE" --root sc="$CORE" --root sup="$SR" --root ck="$HERE" --root bt="$VETRA/bootstrap/lib" --arena-mb "${VT_ARENA_MB:-64}"
