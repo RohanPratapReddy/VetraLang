@@ -1,0 +1,134 @@
+$lang: 1;
+# cstring.vtra : the C <string.h> / <strings.h> / <libgen.h> behaviour over slices (no terminator, no pointer), for what clib and strings_format do not give (doc 11, 19).
+# Reused: c_* (NUL terminated forms), sv_find, sv_rfind, sv_find_first_of, sv_compare_ignore_ascii_case, sv_eq_ignore_ascii_case, sv_count_matches.
+#   sm_memchr(str h, uint64 b) -> int64, sm_memrchr(str h, uint64 b) -> int64        offset or -1
+#   sm_strncasecmp(str a, str b, uint64 n) -> int64                  -1, 0, 1 on the first n bytes, ASCII case folding
+#   sm_strlcpy(&[uint8] dst, str src) -> uint64                       copies at most dst.len - 1 bytes and a NUL (dst.len 0: nothing); returns src.len (truncation when >= dst.len)
+#   sm_strlcat(&[uint8] dst, str src) -> uint64                       dst holds a NUL terminated string; returns the length it tried to create
+#   sm_strsep(&str rest, str delims, &str token) -> bool              the next token and the rest after one delimiter; false when rest was consumed (rest ends as "" after the last token)
+#   $struct:StrTok { text at }; sm_strtok_init(&StrTok t, str text); sm_strtok_next(&StrTok t, str delims, &str token) -> bool      strtok_r: explicit state, runs of delimiters skipped
+#   sm_basename(str path) -> str, sm_dirname(str path) -> str         POSIX basename and dirname (trailing slashes ignored, "/" and "." results)
+
+$import: $sc::strings_format::view;
+$import: $sc::strings_format::ascii;
+
+$fn:"sm_memchr"(str h, uint64 b) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < h.len) { $if (h[i] as uint64 == (b & 0xFF)) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"sm_memrchr"(str h, uint64 b) -> int64 {
+    $var: uint64 i <- h.len;
+    $while (i > 0) { i -= 1; $if (h[i] as uint64 == (b & 0xFF)) { $ret i as int64; } }
+    $ret -1;
+}
+
+$fn:"sm_strncasecmp"(str a, str b, uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $while (i < n) {
+        $if (i >= a.len || i >= b.len) {
+            $if (i >= a.len && i >= b.len) { $ret 0; }
+            $if (i >= a.len) { $ret -1; }
+            $ret 1;
+        }
+        x <- ascii_to_lower(a[i] as uint64);
+        y <- ascii_to_lower(b[i] as uint64);
+        $if (x != y) { $if (x < y) { $ret -1; } $ret 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"sm_strlcpy"(&[uint8] dst, str src) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (dst.len == 0) { $ret src.len; }
+    n <- src.len;
+    $if (n > dst.len - 1) { n <- dst.len - 1; }
+    $while (i < n) { dst[i] <- src[i]; i += 1; }
+    dst[n] <- 0;
+    $ret src.len;
+}
+
+$fn:"sm_strlcat"(&[uint8] dst, str src) -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (d < dst.len && dst[d] != 0) { d += 1; }
+    $if (d >= dst.len) { $ret dst.len + src.len; }
+    n <- src.len;
+    $if (n > dst.len - d - 1) { n <- dst.len - d - 1; }
+    $while (i < n) { dst[d + i] <- src[i]; i += 1; }
+    dst[d + n] <- 0;
+    $ret d + src.len;
+}
+
+$fn:"sm_strsep"(&str rest, str delims, &str token) -> bool {
+    $var: str r <- *rest;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool found <- false;
+    $if (r.len == 0 && *token == "<<start>>") { $ret false; }
+    $while (i < r.len) {
+        k <- 0;
+        $while (k < delims.len) { $if (delims[k] == r[i]) { found <- true; $break; } k += 1; }
+        $if (found) { $break; }
+        i += 1;
+    }
+    *token <- r[0:i];
+    $if (found) { *rest <- r[i + 1:r.len]; } $else { *rest <- r[r.len:r.len]; }
+    $ret true;
+}
+
+$struct:StrTok {
+    &[uint8] text;
+    uint64 at;
+}
+
+$fn:"sm_strtok_init"(&StrTok t, str text) {
+    t.text <- text;
+    t.at <- 0;
+    $ret;
+}
+
+$fn:"sm_in_delims"(str delims, uint64 b) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < delims.len) { $if (delims[k] as uint64 == b) { $ret true; } k += 1; }
+    $ret false;
+}
+
+$fn:"sm_strtok_next"(&StrTok t, str delims, &str token) -> bool {
+    $var: uint64 i <- t.at;
+    $var: uint64 s <- 0;
+    $while (i < t.text.len && sm_in_delims(delims, t.text[i] as uint64)) { i += 1; }
+    $if (i >= t.text.len) { t.at <- t.text.len; $ret false; }
+    s <- i;
+    $while (i < t.text.len && !sm_in_delims(delims, t.text[i] as uint64)) { i += 1; }
+    *token <- t.text[s:i];
+    t.at <- i;
+    $ret true;
+}
+
+$fn:"sm_basename"(str path) -> str {
+    $var: uint64 end <- path.len;
+    $var: uint64 s <- 0;
+    $if (path.len == 0) { $ret "."; }
+    $while (end > 1 && path[end - 1] == '/') { end -= 1; }
+    $if (end == 1 && path[0] == '/') { $ret "/"; }
+    s <- end;
+    $while (s > 0 && path[s - 1] != '/') { s -= 1; }
+    $ret path[s:end];
+}
+
+$fn:"sm_dirname"(str path) -> str {
+    $var: uint64 end <- path.len;
+    $if (path.len == 0) { $ret "."; }
+    $while (end > 1 && path[end - 1] == '/') { end -= 1; }
+    $while (end > 0 && path[end - 1] != '/') { end -= 1; }
+    $if (end == 0) { $ret "."; }
+    $while (end > 1 && path[end - 1] == '/') { end -= 1; }
+    $ret path[0:end];
+}

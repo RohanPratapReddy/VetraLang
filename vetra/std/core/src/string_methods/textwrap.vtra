@@ -1,0 +1,193 @@
+$lang: 1;
+# textwrap.vtra : Python textwrap over UTF-8 text (doc 7): dedent, indent, wrap and fill into caller buffers. Statuses: the count written, or 0 - 13322 (buffer too small).
+#   sm_dedent(str text, &[uint8] out) -> int64            common leading blanks (space, tab) of the non blank lines removed; blank lines become empty
+#   sm_indent(str text, str prefix, &[uint8] out) -> int64   prefix on every line (by splitlines, ends kept) that is not blank (Python default predicate)
+#   sm_wrap(str text, uint64 width, str initial_indent, str subsequent_indent, bool break_long_words, &[uint8] out) -> int64
+#         the lines of textwrap.wrap joined with a line feed (so wrap is a split of the result on line feeds, and fill is the result). Options of TextWrapper
+#         that are fixed here: replace_whitespace and drop_whitespace on, fix_sentence_endings off, break_on_hyphens off, tabs are white space (no expand_tabs),
+#         max_lines none. Widths count scalars.
+#   sm_fill = sm_wrap
+
+$import: $sc::encoding::unicode;
+$import: $sc::strings_format::status;
+$import: ./pystr;
+
+$fn:"sm_put"(&[uint8] out, &uint64 w, str piece) -> bool {
+    $var: uint64 i <- 0;
+    $if (*w + piece.len > out.len) { $ret false; }
+    $while (i < piece.len) { out[*w + i] <- piece[i]; i += 1; }
+    *w += piece.len;
+    $ret true;
+}
+
+$fn:"sm_blank_line"(str line) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < line.len) { $if (line[i] != 32 && line[i] != 9) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"sm_dedent"(str text, &[uint8] out) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ind <- 0;
+    $var: uint64 mlen <- 0;
+    $var: uint64 mat <- 0;
+    $var: uint64 k <- 0;
+    $var: bool have <- false;
+    $var: uint64 w <- 0;
+    $var: str line <- "";
+    $while (at <= text.len) {
+        e <- at;
+        $while (e < text.len && text[e] != 10) { e += 1; }
+        line <- text[at:e];
+        $if (!sm_blank_line(line)) {
+            ind <- 0;
+            $while (ind < line.len && (line[ind] == 32 || line[ind] == 9)) { ind += 1; }
+            $if (!have) { have <- true; mat <- at; mlen <- ind; }
+            $else {
+                k <- 0;
+                $while (k < mlen && k < ind && text[mat + k] == line[k]) { k += 1; }
+                mlen <- k;
+            }
+        }
+        $if (e >= text.len) { $break; }
+        at <- e + 1;
+    }
+    at <- 0;
+    $while (at <= text.len) {
+        e <- at;
+        $while (e < text.len && text[e] != 10) { e += 1; }
+        line <- text[at:e];
+        $if (!sm_blank_line(line)) {
+            $if (!sm_put(out, &w, line[mlen:line.len])) { $ret 0 - (STR_ERR_002 as int64); }
+        }
+        $if (e >= text.len) { $break; }
+        $if (!sm_put(out, &w, "\n")) { $ret 0 - (STR_ERR_002 as int64); }
+        at <- e + 1;
+    }
+    $ret w as int64;
+}
+
+$fn:"sm_indent"(str text, str prefix, &[uint8] out) -> int64 {
+    $var: PySplit st;
+    $var: str line <- "";
+    $var: uint64 w <- 0;
+    sm_lines_init(&st, true);
+    $while (sm_split_next(&st, text, &line)) {
+        $if (sm_strip(line, "", false).len > 0) {
+            $if (!sm_put(out, &w, prefix)) { $ret 0 - (STR_ERR_002 as int64); }
+        }
+        $if (!sm_put(out, &w, line)) { $ret 0 - (STR_ERR_002 as int64); }
+    }
+    $ret w as int64;
+}
+
+$fn:"sm_is_ws_byte"(uint64 c) -> bool { $ret c == 32 || (c >= 9 && c <= 13); }
+
+# the number of scalars of a chunk, and the byte offset after n scalars
+$fn:"sm_scalars"(str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < s.len) { $if ((s[i] & 0xC0) != 0x80) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"sm_after_scalars"(str s, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.len && c < n) {
+        i += 1;
+        $while (i < s.len && (s[i] & 0xC0) == 0x80) { i += 1; }
+        c += 1;
+    }
+    $ret i;
+}
+
+# the next chunk (a run of white space or a run of other bytes) starting at pos; returns its end
+$fn:"sm_chunk_end"(str t, uint64 pos) -> uint64 {
+    $var: bool ws <- sm_is_ws_byte(t[pos] as uint64);
+    $var: uint64 e <- pos;
+    $while (e < t.len && sm_is_ws_byte(t[e] as uint64) == ws) { e += 1; }
+    $ret e;
+}
+
+$fn:"sm_wrap"(str text, uint64 width, str initial_indent, str subsequent_indent, bool break_long_words, &[uint8] out) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 lines <- 0;
+    $var: uint64 avail <- 0;
+    $var: uint64 cur_len <- 0;
+    $var: uint64 line_start <- 0;
+    $var: uint64 line_end <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 clen <- 0;
+    $var: uint64 space_left <- 0;
+    $var: uint64 cut <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 pend <- 0;
+    $var: bool any <- false;
+    $var: bool last_ws <- false;
+    $var: uint64 last_ws_len <- 0;
+    $var: uint64 last_ws_at <- 0;
+    $var: str ind <- "";
+    $var: str chunk <- "";
+    $var: bool first_line <- true;
+    $var: uint64 line_begin <- 0;
+    $while (pos < text.len) {
+        line_begin <- w;
+        $if (lines > 0) { $if (!sm_put(out, &w, "\n")) { $ret 0 - (STR_ERR_002 as int64); } }
+        $if (first_line) { ind <- initial_indent; } $else { ind <- subsequent_indent; }
+        $if (width > sm_scalars(ind)) { avail <- width - sm_scalars(ind); } $else { avail <- 0; }
+        $if (!sm_put(out, &w, ind)) { $ret 0 - (STR_ERR_002 as int64); }
+        line_start <- w;
+        cur_len <- 0;
+        any <- false;
+        last_ws <- false;
+        # drop leading white space on every line but the first
+        $if (!first_line && sm_is_ws_byte(text[pos] as uint64)) { pos <- sm_chunk_end(text, pos); }
+        $while (pos < text.len) {
+            e <- sm_chunk_end(text, pos);
+            chunk <- text[pos:e];
+            clen <- sm_scalars(chunk);
+            $if (cur_len + clen > avail) { $break; }
+            last_ws <- sm_is_ws_byte(chunk[0] as uint64);
+            last_ws_at <- w;
+            last_ws_len <- clen;
+            $if (last_ws) {
+                i <- 0;
+                $while (i < chunk.len) { $if (!sm_put(out, &w, " ")) { $ret 0 - (STR_ERR_002 as int64); } i += 1; }
+                last_ws_len <- chunk.len;
+            } $else {
+                $if (!sm_put(out, &w, chunk)) { $ret 0 - (STR_ERR_002 as int64); }
+            }
+            any <- true;
+            cur_len += clen;
+            pos <- e;
+        }
+        $if (pos < text.len) {
+            e <- sm_chunk_end(text, pos);
+            chunk <- text[pos:e];
+            $if (sm_scalars(chunk) > avail) {
+                $if (avail < 1) { space_left <- 1; } $else { space_left <- avail - cur_len; }
+                $if (break_long_words) {
+                    cut <- sm_after_scalars(chunk, space_left);
+                    $if (!sm_put(out, &w, chunk[0:cut])) { $ret 0 - (STR_ERR_002 as int64); }
+                    pos += cut;
+                    any <- true;
+                    last_ws <- false;
+                    cur_len += space_left;
+                } $else $if (!any) {
+                    $if (!sm_put(out, &w, chunk)) { $ret 0 - (STR_ERR_002 as int64); }
+                    pos <- e;
+                    any <- true;
+                    last_ws <- false;
+                }
+            }
+        }
+        $if (any && last_ws) { w <- last_ws_at; any <- w > line_start; }
+        $if (!any) { w <- line_begin; $break; }
+        lines += 1;
+        first_line <- false;
+    }
+    $ret w as int64;
+}

@@ -1,0 +1,19 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::streams::ostream;
+$buf[uint8:256] sbuf;
+$fn:"main"() -> int64 {
+    $var: Cursor c;
+    $var: Writer w;
+    $var: OStream o;
+    tk_init();
+    Cursor_new(&c, sbuf[0:256], 0, true);
+    Writer_of_cursor(&c, &w);
+    OStream_new(&o, &w);
+    OStream_setw(&o, 8); OStream_setfill(&o, '*'); OStream_insert_i64(&o, 42); OStream_put(&o, 32);
+    OStream_hex(&o); OStream_showbase(&o); OStream_uppercase(&o); OStream_insert_u64(&o, 255); OStream_put(&o, 32);
+    OStream_dec(&o); OStream_setw(&o, 6); OStream_internal(&o); OStream_showpos(&o); OStream_insert_i64(&o, 0 - 7); OStream_put(&o, 32);
+    OStream_left(&o); OStream_setw(&o, 5); OStream_insert_str(&o, "h\xc3\xa9"); OStream_put(&o, 124); OStream_boolalpha(&o); OStream_insert_bool(&o, true);
+    tk_bytes(Cursor_getvalue(&c)); tk_nl();
+    $ret tk_finish();
+}

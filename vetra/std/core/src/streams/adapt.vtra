@@ -1,0 +1,136 @@
+$lang: 1;
+# adapt.vtra : stream adaptors and synchronized output (doc 5.1 OSyncStream, 9 adaptors).
+#   $struct:TeeStream { a b }: TeeStream_new(&TeeStream t, &OStream a, &OStream b, &Writer out)       out writes every byte to both streams; the first failure is returned
+#   $struct:LimitedStream { src take limited }: LimitedStream_new(&LimitedStream l, &IStream inner, uint64 limit, &IStream out, &[uint8] buffer)     at most limit bytes
+#   LimitedStream_remaining(&LimitedStream l) -> uint64
+#   $struct:ChainStream { first second chain }: ChainStream_new(&ChainStream c, &IStream a, &IStream b, &IStream out, &[uint8] buffer)               a to its end, then b
+#   strm_copy(&IStream src, &OStream dst, &uint64 copied) -> int64        0 and the byte count, or 0 - code of the first failure (copy_stream without the async splice path)
+#   $struct:OSyncStream { target holding used }: OSyncStream_new(&OSyncStream s, &OStream target, &[uint8] holding)
+#   OSyncStream_write(&OSyncStream s, str data) -> int64      appends to the holding; data that does not fit into the holding ends the emission of the pending bytes, then goes
+#                                                             out as one unit, so a unit is never split by another stream's output when the target write is atomic
+#   OSyncStream_emit(&OSyncStream s) -> int64                 one write of the pending bytes to the target, then the holding is empty (0 - ERR_STRM_SYNCSTREAM_EMIT_FAILED on failure)
+#   OSyncStream_pending(&OSyncStream s) -> uint64
+# A cross thread lock around emit belongs to the sync module and is not wired here (GAPS.md).
+
+$import: $stdlib::io;
+$import: ./state;
+$import: ./ostream;
+$import: ./istream;
+
+$struct:TeeStream {
+    &OStream a;
+    &OStream b;
+}
+
+$fn:"strm_tee_write"(ptr ctx, str data) -> int64 {
+    $var: &TeeStream t <- ctx as &TeeStream;
+    $var: int64 r <- OStream_write(t.a, data);
+    $if (r < 0) { $ret r; }
+    r <- OStream_write(t.b, data);
+    $if (r < 0) { $ret r; }
+    $ret data.len as int64;
+}
+
+$fn:"strm_tee_flush"(ptr ctx) -> int64 {
+    $var: &TeeStream t <- ctx as &TeeStream;
+    $var: int64 r <- OStream_flush(t.a);
+    $if (r < 0) { $ret r; }
+    $ret OStream_flush(t.b);
+}
+
+$fn:"TeeStream_new"(&TeeStream t, &OStream a, &OStream b, &Writer out) {
+    t.a <- a;
+    t.b <- b;
+    out.ctx <- t as ptr;
+    out.write <- &strm_tee_write;
+    out.flush <- &strm_tee_flush;
+    $ret;
+}
+
+$struct:LimitedStream {
+    Reader src;
+    Take take;
+    Reader limited;
+}
+
+$fn:"LimitedStream_new"(&LimitedStream l, &IStream inner, uint64 limit, &IStream out, &[uint8] buffer) {
+    Reader_of_istream(inner, &l.src);
+    Take_new(&l.take, &l.src, limit, &l.limited);
+    IStream_new(out, &l.limited, buffer);
+    $ret;
+}
+
+$fn:"LimitedStream_remaining"(&LimitedStream l) -> uint64 { $ret Take_limit(&l.take); }
+
+$struct:ChainStream {
+    Reader first;
+    Reader second;
+    Chain chain;
+    Reader joined;
+}
+
+$fn:"ChainStream_new"(&ChainStream c, &IStream a, &IStream b, &IStream out, &[uint8] buffer) {
+    Reader_of_istream(a, &c.first);
+    Reader_of_istream(b, &c.second);
+    Chain_new(&c.chain, &c.first, &c.second, &c.joined);
+    IStream_new(out, &c.joined, buffer);
+    $ret;
+}
+
+$fn:"strm_copy"(&IStream src, &OStream dst, &uint64 copied) -> int64 {
+    $var: uint64 total <- 0;
+    $var: int64 r <- 0;
+    $while (true) {
+        r <- strm_fill(src);
+        $if (r < 0) { *copied <- total; $ret r; }
+        $if (r == 0) { $break; }
+        r <- OStream_write(dst, src.buf[src.pos:src.len]);
+        $if (r < 0) { *copied <- total; $ret r; }
+        total += src.len - src.pos;
+        src.consumed += src.len - src.pos;
+        src.pos <- src.len;
+    }
+    *copied <- total;
+    $ret 0;
+}
+
+$struct:OSyncStream {
+    &OStream target;
+    &[uint8] holding;
+    uint64 used;
+}
+
+$fn:"OSyncStream_new"(&OSyncStream s, &OStream target, &[uint8] holding) {
+    s.target <- target;
+    s.holding <- holding;
+    s.used <- 0;
+    $ret;
+}
+
+$fn:"OSyncStream_pending"(&OSyncStream s) -> uint64 { $ret s.used; }
+
+$fn:"OSyncStream_emit"(&OSyncStream s) -> int64 {
+    $var: int64 r <- 0;
+    $if (s.used == 0) { $ret 0; }
+    r <- OStream_write(s.target, s.holding[0:s.used]);
+    $if (r < 0) { $ret strm_err(ERR_STRM_SYNCSTREAM_EMIT_FAILED); }
+    s.used <- 0;
+    $ret 0;
+}
+
+$fn:"OSyncStream_write"(&OSyncStream s, str data) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $if (data.len > s.holding.len - s.used) {
+        r <- OSyncStream_emit(s);
+        $if (r < 0) { $ret r; }
+        $if (data.len > s.holding.len) {
+            r <- OStream_write(s.target, data);
+            $if (r < 0) { $ret strm_err(ERR_STRM_SYNCSTREAM_EMIT_FAILED); }
+            $ret 0;
+        }
+    }
+    $while (i < data.len) { s.holding[s.used + i] <- data[i]; i += 1; }
+    s.used += data.len;
+    $ret 0;
+}

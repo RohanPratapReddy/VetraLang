@@ -1,0 +1,153 @@
+$lang: 1;
+# glob.vtra : fnmatch (POSIX <fnmatch.h> and Python fnmatch.fnmatchcase) over UTF-8 names (doc 10.2, 19).
+#   sm_fnmatch(str pattern, str name, uint64 flags) -> bool
+#   flags: SM_FNM_PATHNAME 1 (wildcards and brackets never match '/'), SM_FNM_NOESCAPE 2 (a backslash is a literal), SM_FNM_PERIOD 4 (a leading '.', or one after '/' under
+#   PATHNAME, must be matched by a literal '.'), SM_FNM_CASEFOLD 16 (ASCII). Python fnmatch.fnmatchcase is flags SM_FNM_NOESCAPE (`*` crosses '/').
+#   Syntax: * ? [abc] [a-z] [!abc] [^abc] [[:alpha:]] (POSIX classes alpha digit alnum upper lower space punct xdigit print graph cntrl blank); an unclosed [ is literal.
+#   The matcher is iterative with one backtrack point, so the time is O(pattern * name) without recursion.
+
+$import: $sc::encoding::unicode;
+$import: $sc::strings_format::ascii;
+
+$const: uint64 SM_FNM_PATHNAME <- 1;
+$const: uint64 SM_FNM_NOESCAPE <- 2;
+$const: uint64 SM_FNM_PERIOD <- 4;
+$const: uint64 SM_FNM_CASEFOLD <- 16;
+
+$fn:"sm_fnm_fold"(uint64 c, uint64 flags) -> uint64 {
+    $if ((flags & SM_FNM_CASEFOLD) != 0) { $ret ascii_to_lower(c); }
+    $ret c;
+}
+
+$fn:"sm_fnm_class"(str name, uint64 c) -> int64 {
+    $if (name == "alpha") { $ret ascii_is_alpha(c) as int64; }
+    $if (name == "digit") { $ret ascii_is_digit(c) as int64; }
+    $if (name == "alnum") { $ret ascii_is_alnum(c) as int64; }
+    $if (name == "upper") { $ret ascii_is_upper(c) as int64; }
+    $if (name == "lower") { $ret ascii_is_lower(c) as int64; }
+    $if (name == "space") { $ret ascii_is_space(c) as int64; }
+    $if (name == "punct") { $ret ascii_is_punct(c) as int64; }
+    $if (name == "xdigit") { $ret ascii_is_xdigit(c) as int64; }
+    $if (name == "print") { $ret ascii_is_printable(c) as int64; }
+    $if (name == "graph") { $ret ascii_is_graphic(c) as int64; }
+    $if (name == "cntrl") { $ret ascii_is_control(c) as int64; }
+    $if (name == "blank") { $ret (c == 32 || c == 9) as int64; }
+    $ret -1;
+}
+
+# a bracket expression at pat[pi] == '['. Returns the index after the closing ']' (0 when there is none) and whether cp is in the set
+$fn:"sm_fnm_bracket"(str pat, uint64 pi, uint64 cp, uint64 flags, &uint64 hit) -> uint64 {
+    $var: uint64 j <- pi + 1;
+    $var: bool neg <- false;
+    $var: bool in_set <- false;
+    $var: bool first <- true;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 l <- 1;
+    $var: uint64 k <- 0;
+    $var: int64 cl <- 0;
+    $var: uint64 fc <- sm_fnm_fold(cp, flags);
+    $if (j < pat.len && (pat[j] == '!' || pat[j] == '^')) { neg <- true; j += 1; }
+    $while (j < pat.len) {
+        $if (pat[j] == ']' && !first) {
+            *hit <- 0;
+            $if (in_set != neg) { *hit <- 1; }
+            $ret j + 1;
+        }
+        first <- false;
+        $if (pat[j] == '[' && j + 1 < pat.len && pat[j + 1] == ':') {
+            k <- j + 2;
+            $while (k + 1 < pat.len && !(pat[k] == ':' && pat[k + 1] == ']')) { k += 1; }
+            $if (k + 1 < pat.len) {
+                cl <- sm_fnm_class(pat[j + 2:k], cp);
+                $if (cl >= 0) {
+                    $if (cl == 1) { in_set <- true; }
+                    j <- k + 2;
+                    $continue;
+                }
+            }
+        }
+        $if (pat[j] == '\\' && (flags & SM_FNM_NOESCAPE) == 0 && j + 1 < pat.len) { j += 1; }
+        enc_utf8_next(pat, j, &lo, &l);
+        j += l;
+        hi <- lo;
+        $if (j + 1 < pat.len && pat[j] == '-' && pat[j + 1] != ']') {
+            j += 1;
+            $if (pat[j] == '\\' && (flags & SM_FNM_NOESCAPE) == 0 && j + 1 < pat.len) { j += 1; }
+            enc_utf8_next(pat, j, &hi, &l);
+            j += l;
+        }
+        $if (fc >= sm_fnm_fold(lo, flags) && fc <= sm_fnm_fold(hi, flags)) { in_set <- true; }
+        $if ((flags & SM_FNM_CASEFOLD) != 0 && cp >= lo && cp <= hi) { in_set <- true; }
+    }
+    $ret 0;
+}
+
+$fn:"sm_fnm_period_block"(str name, uint64 i, uint64 flags) -> bool {
+    $if ((flags & SM_FNM_PERIOD) == 0 || i >= name.len || name[i] != '.') { $ret false; }
+    $if (i == 0) { $ret true; }
+    $ret (flags & SM_FNM_PATHNAME) != 0 && name[i - 1] == '/';
+}
+
+$fn:"sm_fnmatch"(str pat, str name, uint64 flags) -> bool {
+    $var: uint64 pi <- 0;
+    $var: uint64 ni <- 0;
+    $var: uint64 star_p <- 0;
+    $var: uint64 star_n <- 0;
+    $var: bool have_star <- false;
+    $var: uint64 cp <- 0;
+    $var: uint64 l <- 1;
+    $var: uint64 pc <- 0;
+    $var: uint64 pl <- 1;
+    $var: uint64 hit <- 0;
+    $var: uint64 nx <- 0;
+    $var: bool ok <- false;
+    $var: bool path <- (flags & SM_FNM_PATHNAME) != 0;
+    $while (true) {
+        $if (pi < pat.len) {
+            $if (pat[pi] == '*') {
+                $while (pi < pat.len && pat[pi] == '*') { pi += 1; }
+                star_p <- pi;
+                star_n <- ni;
+                have_star <- true;
+                $continue;
+            }
+            $if (ni < name.len) {
+                enc_utf8_next(name, ni, &cp, &l);
+                ok <- false;
+                $if (pat[pi] == '?') {
+                    ok <- !(path && cp == '/') && !sm_fnm_period_block(name, ni, flags);
+                    $if (ok) { pi += 1; }
+                } $else $if (pat[pi] == '[') {
+                    nx <- sm_fnm_bracket(pat, pi, cp, flags, &hit);
+                    $if (nx != 0) {
+                        ok <- hit == 1 && !(path && cp == '/') && !sm_fnm_period_block(name, ni, flags);
+                        $if (ok) { pi <- nx; }
+                    } $else {
+                        ok <- cp == '[';
+                        $if (ok) { pi += 1; }
+                    }
+                } $else {
+                    $if (pat[pi] == '\\' && (flags & SM_FNM_NOESCAPE) == 0 && pi + 1 < pat.len) { pi += 1; }
+                    enc_utf8_next(pat, pi, &pc, &pl);
+                    ok <- sm_fnm_fold(pc, flags) == sm_fnm_fold(cp, flags);
+                    $if (ok && sm_fnm_period_block(name, ni, flags) && !(pi == 0 || (path && pat[pi - 1] == '/'))) { ok <- false; }
+                    $if (ok) { pi += pl; }
+                }
+                $if (ok) { ni += l; $continue; }
+            }
+        } $else $if (ni == name.len) {
+            $ret true;
+        }
+        $if (have_star && star_n < name.len) {
+            enc_utf8_next(name, star_n, &cp, &l);
+            $if ((path && cp == '/') || sm_fnm_period_block(name, star_n, flags)) { $ret false; }
+            star_n += l;
+            ni <- star_n;
+            pi <- star_p;
+            $continue;
+        }
+        $ret false;
+    }
+    $ret false;
+}

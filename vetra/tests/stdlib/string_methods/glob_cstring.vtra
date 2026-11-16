@@ -1,0 +1,16 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::string_methods::glob;
+$import: $sc::string_methods::cstring;
+$buf[uint8:16] ob;
+$fn:"g"(str p, str n, uint64 f) { tk_str(p); tk_str(" "); tk_str(n); tk_str(" "); tk_u64(sm_fnmatch(p, n, f) as uint64); tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    $var: StrTok t; $var: str tok <- ""; $var: str rest <- "a,b,,c";
+    tk_init();
+    g("*.txt", "a.txt", 2); g("a?c", "abc", 2); g("[a-c]x", "bx", 2); g("[!a-c]x", "bx", 2); g("*", "a/b", 2); g("*", "a/b", 3); g("*b*c", "xxbyycz", 2); g("a*b*c", "abcabc", 2); g("*.c", ".c", 6); g("[[:digit:]]*", "9z", 2); g("A*", "abc", 18); g("\\*", "*", 0); g("\\*", "\\", 2); g("[a", "[a", 2); g("a*", "a", 2); g("*a", "ba", 2); g("*a", "bab", 2); g("[]a]", "]", 2); g("é?", "éx", 2);
+    sm_strtok_init(&t, ",,a,,bc,"); $while (sm_strtok_next(&t, ",", &tok)) { tk_str("<"); tk_str(tok); tk_str(">"); } tk_nl();
+    tok <- "x"; $while (sm_strsep(&rest, ",", &tok)) { tk_str("<"); tk_str(tok); tk_str(">"); $if (rest.len == 0) { $break; } } tk_nl();
+    tk_str(sm_basename("/usr/lib/")); tk_str(" "); tk_str(sm_dirname("/usr/lib/")); tk_str(" "); tk_str(sm_basename("a")); tk_str(" "); tk_str(sm_dirname("a")); tk_str(" "); tk_str(sm_dirname("/a")); tk_str(" "); tk_str(sm_basename("/")); tk_nl();
+    tk_u64(sm_strlcpy(ob[0:4], "hello")); tk_bytes(ob[0:3]); tk_u64(sm_strlcat(ob[0:16], "xy")); tk_i64(sm_strncasecmp("ABC", "abd", 2)); tk_i64(sm_memrchr("abcabc", 'b')); tk_nl();
+    $ret tk_finish();
+}

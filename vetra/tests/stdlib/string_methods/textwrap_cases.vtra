@@ -1,0 +1,16 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sc::string_methods;
+$buf[uint8:512] ob;
+$fn:"wr"(str t, uint64 w, str a, str b, bool brk) { $var: int64 n <- sm_wrap(t, w, a, b, brk, ob[0:512]); tk_i64(n); tk_str("\n"); tk_bytes(ob[0:n as uint64]); tk_str("|\n"); $ret; }
+$fn:"main"() -> int64 {
+    tk_init();
+    wr("The quick brown fox jumps over the lazy dog and keeps running far away", 20, "", "", true);
+    wr("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bb  cc", 10, "> ", "  ", true);
+    wr("aaaaaaaaaaaaaaaaaaaa b", 8, "", "", false);
+    wr("   leading and trailing   ", 12, "", "", true);
+    wr("", 10, "", "", true);
+    $var: int64 dn <- sm_dedent("   a\n    b\n\n  \n   c", ob[0:512]); tk_i64(dn); tk_str("\n"); tk_bytes(ob[0:dn as uint64]); tk_str("|\n");
+    $var: int64 inn <- sm_indent("a\n\n  \nb\r\nc", "> ", ob[0:512]); tk_i64(inn); tk_str("\n"); tk_bytes(ob[0:inn as uint64]); tk_str("|\n");
+    $ret tk_finish();
+}
