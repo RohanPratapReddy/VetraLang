@@ -1,7 +1,7 @@
 #!/bin/sh
 # lint_names.sh : naming rules over the whole vetra tree and Vetra-0 style rules over the bootstrap compiler part files (POSIX sh + awk).
 #
-# Usage: sh lint_names.sh [--root DIR] [--parts DIR] [--allow FILE] [--names-only | --style-only]
+# Usage: sh lint_names.sh [--root DIR] [--parts DIR] [--allow FILE] [--names-only | --style-only] [--deny-warnings]
 #   --root   tree to check                                   (default: the vetra directory that contains this tools directory)
 #   --parts  directory of part files for the style rules     (default: <root>/bootstrap/src/compiler)
 #   --allow  exceptions file                                 (default: lint_names.allow next to this script)
@@ -13,6 +13,9 @@
 #                below, stage/phase/plan/part followed by digits, s<digits>, l<digits>[letter]
 #   text-word    a line contains one of the banned words (whole word, any case; stage followed by a digit counts too)
 #   text-dmp     a line refers to the private notes folder (a path starting with a dot and the letters dmp)
+#   pk-ambiguous, pk-reserved, pk-module-missing, pk-module-duplicate, pk-header  directory-package errors of the facade file pk.vtra (rules and ids in
+#                pk_rules.awk; the message carries the symbolic ERR_PKG_PK_* id). pk-orphan, pk-legacy, pk-outside-root are warnings (WARN_PKG_PK_*):
+#                printed on stderr, they do not change the exit status unless --deny-warnings is given.
 # Spec-mandated digits (x86_64, uint8, ERR_BOOT_002) are fine: only the patterns above are rejected.
 #
 # Style rules (every <parts>/*.vtra, from decls.awk, the style table of the bootstrap compiler design):
@@ -32,8 +35,9 @@ PARTS=
 ALLOW=$HERE/lint_names.allow
 DO_NAMES=1
 DO_STYLE=1
+DENY=0
 
-usage() { echo "usage: lint_names.sh [--root DIR] [--parts DIR] [--allow FILE] [--names-only|--style-only]" >&2; exit 2; }
+usage() { echo "usage: lint_names.sh [--root DIR] [--parts DIR] [--allow FILE] [--names-only|--style-only] [--deny-warnings]" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case $1 in
         --root) [ "$#" -ge 2 ] || usage; ROOT=$(cd "$2" 2>/dev/null && pwd) || { echo "lint_names: no such directory: $2" >&2; exit 2; }; shift ;;
@@ -41,6 +45,7 @@ while [ "$#" -gt 0 ]; do
         --allow) [ "$#" -ge 2 ] || usage; ALLOW=$2; shift ;;
         --names-only) DO_STYLE=0 ;;
         --style-only) DO_NAMES=0 ;;
+        --deny-warnings) DENY=1 ;;
         *) usage ;;
     esac
     shift
@@ -79,6 +84,16 @@ if [ "$DO_NAMES" -eq 1 ]; then
             if (l ~ /(^|[^a-z0-9])(phase|plan)([^a-z0-9]|$)|(^|[^a-z0-9])stage[ _-]?[0-9]/) printf "text-word\t%s\t%s\tbanned ordinal or milestone word\n", f, ln
         }' >> "$V"
     done < "$TMP/files"
+    # ---- directory packages (pk.vtra): layout rules of pk_rules.awk; warnings go to stderr unless --deny-warnings
+    ( cd "$ROOT" && find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$TMP/allfiles"
+    awk -f "$HERE/pk_rules.awk" -v root="$ROOT" -v files="$TMP/allfiles" /dev/null | awk -F'\t' -v deny="$DENY" -v we="$TMP/warnings" '
+        function rule(id) {
+            if (id ~ /AMBIGUOUS/) return "pk-ambiguous"; if (id ~ /RESERVED/) return "pk-reserved"; if (id ~ /MODULE_MISSING/) return "pk-module-missing"
+            if (id ~ /MODULE_DUPLICATE/) return "pk-module-duplicate"; if (id ~ /HEADER/) return "pk-header"; if (id ~ /ORPHAN/) return "pk-orphan"
+            if (id ~ /LEGACY/) return "pk-legacy"; return "pk-outside-root"
+        }
+        { line = sprintf("%s\t%s\t%s\t[%s] %s", rule($2), $3, $4, $2, $5)
+          if ($1 == "ERR" || deny == 1) print line; else print line >> we }' >> "$V"
 fi
 
 if [ "$DO_STYLE" -eq 1 ] && [ -d "$PARTS" ]; then
@@ -124,6 +139,7 @@ awk -F'\t' -v allow="$ALLOW" '
     }
     { if (!allowed($1, $2)) printf "%s%s: [%s] %s\n", $2, ($3 + 0 > 0 ? ":" $3 : ""), $1, $4 }
 ' "$V" | LC_ALL=C sort -u > "$TMP/report"
+[ -s "$TMP/warnings" ] && awk -F"\t" '{ printf "warning: %s%s: [%s] %s\n", $2, ($3 + 0 > 0 ? ":" $3 : ""), $1, $4 }' "$TMP/warnings" | LC_ALL=C sort -u >&2
 cat "$TMP/report"
 if [ -s "$TMP/report" ]; then
     echo "lint_names: $(wc -l < "$TMP/report" | tr -d ' ') violation(s)" >&2

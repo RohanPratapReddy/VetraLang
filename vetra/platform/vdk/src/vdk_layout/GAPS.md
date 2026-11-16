@@ -16,3 +16,12 @@ Status words: done, subset (works for the stated subset), open (not built), bloc
 | error registry | `VDK_ERR_NOT_IMPLEMENTED` is the registry-less `ERR_CLI_NOT_IMPLEMENTED`: a number is to be allocated in the CLI band; `ERR_CLI_PACKAGE_NAME_INVALID` is in the overflow band and carries the local value 9300 here |
 
 Rigorous tests needed later: SemVer precedence against the 2.0.0 test corpus, release descriptors with malformed lines at every position, a layout walk of a real installed tree, home discovery with symlinked executables, fuzzed descriptors.
+
+## `pk_errors`
+
+| Item | State |
+| :--- | :--- |
+| names, severities, notes of section 10.8 | done as a table with local values |
+| registry ordinals | pending (owner decision, modules document section 10.10 item 4); replace the local values and extend `vdk_error_number` then |
+| message texts | notes only; full message text not built |
+| `ERR_MOD_001`, `ERR_MOD_002`, `ERR_MOD_003`, `ERR_MOD_501` (module level ids that stay) | not in this table |

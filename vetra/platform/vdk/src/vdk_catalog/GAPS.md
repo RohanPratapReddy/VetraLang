@@ -14,3 +14,12 @@
 | JDK mapping (14) | subset: eight rows of the tool table |
 
 Rigorous tests needed later: every flag with boundary values, bundled short flags, unknown and abbreviated long flags, duplicate flag matrix, a help snapshot per command, the exit combination rule over all pairs, registry band edges.
+
+## `pkg_facades` (pk.vtra directory packages)
+
+| Item | State |
+| :--- | :--- |
+| command row and argument parsing | done as data and parser; the command body (scan, report, rewrite of `mod.vtra`, `index.vtra` and `<m>.vtra` to `<m>/pk.vtra`) is not built: it belongs to `cli/src` and waits for the compiler to resolve `pk.vtra` |
+| `--path` default | the manifest source root is assumed, not computed |
+| exit status | the documented rule (1 under `--check`) only; the registry status of a failed check is pending with the ordinals of the `ERR_PKG_PK_*` family |
+| `vetra new --template lib` scaffolding `src/pk.vtra` | not built (pending owner confirmation) |

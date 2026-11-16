@@ -1,0 +1,184 @@
+$lang: 1;
+# cachekey.vtra : the hash inputs of the directory packages as data models (docs/conventions/modules-and-package-manager.md section 10.7). No digest is computed here:
+# the records are the exact inputs a digest (SHA-256, the toolchain hash) is later applied to; the digest and the byte layout of a file hash are PENDING.
+# Tree hash: entries are `path|file_hash` lines (NFC path with `/` separators, relative to the manifest root; file_hash a hex text), sorted bytewise by path;
+# the hash input is the sorted records `path NUL file_hash`. A pk.vtra is an ordinary entry, so adding, removing or renaming a facade changes the input.
+#   vdk_tree_path_ok(str path) -> bool                  relative, `/` separators, no empty, dot or dot-dot segment, no backslash, no NUL
+#   vdk_tree_check(str entries) -> int64                0 when every path is ok, unique and in bytewise order, else the one-based line of the first fault
+#   vdk_tree_count(str entries) -> uint64, vdk_tree_facades(str entries) -> uint64     entries and pk.vtra entries
+#   vdk_tree_input_len(str entries, uint64 hash_len) -> uint64       bytes of the record stream for a file hash of hash_len bytes: path + one NUL + hash per entry
+# Interface hash input of a directory package: its export surface, then the interface hash of each RE-EXPORTED child in `$module` declaration order.
+#   vdk_iface_inputs(str modules, str reexported) -> uint64          number of child hashes that join the input (modules: one child name per line, reexported: comma list)
+#   vdk_iface_input_child(str modules, str reexported, uint64 k) -> str     the k-th joining child, empty past the end
+# Build-rule cache key: the content hash of every pk.vtra in the import closure of a compilation unit joins the key.
+#   vdk_cachekey_pk_count(str closure) -> uint64                     closure: one path per line; the number of pk.vtra files in it
+#   vdk_cachekey_pk_inputs(str closure, uint64 k) -> str             the k-th pk.vtra path in bytewise order, empty past the end
+$import: $vdk::vdk_layout::text;
+
+$fn:"vdk_tree_path_ok"(str path) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $if (path.len == 0 || path[0] == 47) { $ret false; }
+    $while (i <= path.len) {
+        $if (i < path.len && (path[i] == 92 || path[i] == 0)) { $ret false; }
+        $if (i == path.len || path[i] == 47) {
+            $if (i == start) { $ret false; }
+            $if (vdk_str_eq(path[start:i], ".") || vdk_str_eq(path[start:i], "..")) { $ret false; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the bytewise order of two strings: negative, zero or positive
+$fn:"vdk_bytes_cmp"(str a, str b) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len && i < b.len) {
+        $if (a[i] != b[i]) { $if (a[i] < b[i]) { $ret -1; } $ret 1; }
+        i += 1;
+    }
+    $if (a.len == b.len) { $ret 0; }
+    $if (a.len < b.len) { $ret -1; }
+    $ret 1;
+}
+
+$fn:"vdk_tree_check"(str entries) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $var: str prev <- entries[0:0];
+    $var: str path <- entries[0:0];
+    $while (pos < entries.len) {
+        end <- pos;
+        $while (end < entries.len && entries[end] != 10) { end += 1; }
+        path <- vdk_field(entries[pos:end], 0);
+        n += 1;
+        $if (vdk_tree_path_ok(path) == false) { $ret n as int64; }
+        $if (n > 1 && vdk_bytes_cmp(prev, path) >= 0) { $ret n as int64; }
+        prev <- path;
+        pos <- end + 1;
+    }
+    $ret 0;
+}
+
+$fn:"vdk_tree_count"(str entries) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $while (pos < entries.len) {
+        end <- pos;
+        $while (end < entries.len && entries[end] != 10) { end += 1; }
+        $if (end > pos) { n += 1; }
+        pos <- end + 1;
+    }
+    $ret n;
+}
+
+# a path names a facade when its last segment is pk.vtra
+$fn:"vdk_tree_is_facade"(str path) -> bool {
+    $if (vdk_str_eq(path, "pk.vtra")) { $ret true; }
+    $ret path.len > 8 && path[path.len - 8] == 47 && vdk_str_eq(path[path.len - 7:path.len], "pk.vtra");
+}
+
+$fn:"vdk_tree_facades"(str entries) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $while (pos < entries.len) {
+        end <- pos;
+        $while (end < entries.len && entries[end] != 10) { end += 1; }
+        $if (vdk_tree_is_facade(vdk_field(entries[pos:end], 0))) { n += 1; }
+        pos <- end + 1;
+    }
+    $ret n;
+}
+
+$fn:"vdk_tree_input_len"(str entries, uint64 hash_len) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 total <- 0;
+    $while (pos < entries.len) {
+        end <- pos;
+        $while (end < entries.len && entries[end] != 10) { end += 1; }
+        $if (end > pos) { total += vdk_pk_plen(entries[pos:end]) + 1 + hash_len; }
+        pos <- end + 1;
+    }
+    $ret total;
+}
+
+# the k-th joining child: declaration order, only children in the re-export list
+$fn:"vdk_iface_input_child"(str modules, str reexported, uint64 k) -> str {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $var: str nm <- modules[0:0];
+    $while (pos < modules.len) {
+        end <- pos;
+        $while (end < modules.len && modules[end] != 10) { end += 1; }
+        nm <- modules[pos:end];
+        $if (nm.len > 0 && vdk_item_in(reexported, nm)) {
+            $if (n == k) { $ret nm; }
+            n += 1;
+        }
+        pos <- end + 1;
+    }
+    $ret modules[0:0];
+}
+
+$fn:"vdk_iface_inputs"(str modules, str reexported) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: str c <- modules[0:0];
+    c <- vdk_iface_input_child(modules, reexported, 0);
+    $while (c.len > 0) { n += 1; c <- vdk_iface_input_child(modules, reexported, n); }
+    $ret n;
+}
+
+$fn:"vdk_cachekey_pk_count"(str closure) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $while (pos < closure.len) {
+        end <- pos;
+        $while (end < closure.len && closure[end] != 10) { end += 1; }
+        $if (vdk_tree_is_facade(closure[pos:end])) { n += 1; }
+        pos <- end + 1;
+    }
+    $ret n;
+}
+
+# the k-th pk.vtra of the closure in bytewise order: the smallest path that has exactly k smaller facade paths
+$fn:"vdk_cachekey_pk_inputs"(str closure, uint64 k) -> str {
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 pos2 <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 below <- 0;
+    $var: str a <- closure[0:0];
+    $var: str b <- closure[0:0];
+    $while (pos < closure.len) {
+        end <- pos;
+        $while (end < closure.len && closure[end] != 10) { end += 1; }
+        a <- closure[pos:end];
+        $if (vdk_tree_is_facade(a)) {
+            below <- 0;
+            pos2 <- 0;
+            $while (pos2 < closure.len) {
+                end2 <- pos2;
+                $while (end2 < closure.len && closure[end2] != 10) { end2 += 1; }
+                b <- closure[pos2:end2];
+                $if (vdk_tree_is_facade(b) && vdk_bytes_cmp(b, a) < 0) { below += 1; }
+                pos2 <- end2 + 1;
+            }
+            $if (below == k) { $ret a; }
+        }
+        pos <- end + 1;
+    }
+    $ret closure[0:0];
+}
+
+# the length of the path field of an entry line
+$fn:"vdk_pk_plen"(str line) -> uint64 {
+    $var: str p <- vdk_field(line, 0);
+    $ret p.len;
+}

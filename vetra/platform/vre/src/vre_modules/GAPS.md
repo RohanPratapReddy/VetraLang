@@ -11,3 +11,15 @@
 | 4 (loading modes, eager set) | table lookups and boot set done in `vre_profiles`; the boot image itself blocked on `platform/vvm` |
 
 Rigorous tests needed later: every rank combination, hash equality with real lock files, strict mode across all warnings, version ranges (`requires.runtime`), a prerelease ordering rule.
+
+## Directory packages (`package`)
+
+| Item | State |
+| :--- | :--- |
+| facade lookup order, legacy spelling warning, ambiguity, reserved name, not-a-package | modelled over a given directory listing; no file system access |
+| interface record, child addressability, export surface | modelled as text facts; the `.vdep`/VBF record layout and the interface hash are not read (blocked on `platform/vbf` linking records) |
+| init entry order | children only, sibling edges given as text; the import DAG across packages, `$lazy` deferral and the lowering of `$pkg_init` (open in vdk/3) are not modelled |
+| compile time ids `ERR_PKG_PK_BYPASS_FACADE`, `INIT_CYCLE`, `ROOT_NESTED_MANIFEST`, `HEADER_MISMATCH` | compiler and `vdk` work, not here |
+| existing std and platform facades | not migrated; the `<m>.vtra` plus `<m>/` form stays valid until `pk.vtra` is resolved by the compiler |
+
+Rigorous tests needed later: orders over many siblings (255), case-insensitive listings, real `.vlib` directory tables, interaction with lock hashes.

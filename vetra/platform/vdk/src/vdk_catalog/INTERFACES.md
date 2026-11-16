@@ -20,3 +20,7 @@ Facade `../vdk_catalog.vtra`, parts in this folder. Import: `$import: $vdk::vdk_
 `tools`: `vdk_tool_count vdk_tool_row vdk_tool_find vdk_tool_exit_ok vdk_jdk_count vdk_jdk_row`.
 
 The parser needs `vdk_pipeline::targets` for the `--target` check (imported by `arguments`).
+
+## `pkg_facades`
+
+The command `vetra pkg facades [--to-pk] [--check] [--path=<dir>]` (pk.vtra directory packages; the spelling is pending owner confirmation). `facades` is a `pkg` subcommand (asynchronous). `VdkPkgFacades` (`to_pk check path_off path_len`), `vdk_pkgfac_flag_count vdk_pkgfac_flag_row`, `vdk_pkgfac_parse(line, &VdkArgs, &VdkPkgFacades)` reading the tokens behind the subcommand (`ERR_CLI_BAD_FLAG` for an unknown or repeated flag, a missing path or a bare word), `vdk_pkgfac_mode` (`list`, `rewrite`, `verify`, `dry_run`), `vdk_pkgfac_writes` (only the rewrite mode), `vdk_pkgfac_exit` (1 under `--check` when there are findings or a rewrite is needed). Test: `tests/platform/vdk/package_facades_vectors`.

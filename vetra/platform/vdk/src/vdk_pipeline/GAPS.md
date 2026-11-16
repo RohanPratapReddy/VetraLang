@@ -15,3 +15,12 @@
 | compile job parser | subset: `-O`, `--lto`, `--emit` (repeatable up to four), `-o`, `--target`, `--lang`, `--deterministic`, `--`; `-C key=value`, sanitizer, `--remap-path-prefix`, `--timings` options are open |
 
 Rigorous tests needed later: option matrix of the compile command, target alias table against `targets.md`, triple grammar fuzz, a step map consistency check against the compilation engine document.
+
+## `cachekey` (pk.vtra directory packages)
+
+| Item | State |
+| :--- | :--- |
+| record shapes of the tree hash, interface hash children, closure facades | done as data and checks |
+| digest, file hash byte layout (raw bytes or hex text), NFC normalisation of paths | pending; `vdk_tree_input_len` takes the hash length as a parameter |
+| export surface part of the interface hash (the signatures themselves) | not modelled; compiler work |
+| the compiler's import closure, the build rule engine, `pkg.lock` `$checksum` | not built here |

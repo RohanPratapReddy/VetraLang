@@ -1,0 +1,45 @@
+$lang: 1;
+# package_facades_vectors : the pk.vtra directory-package data of the VDK: the `pkg facades` command row and argument parser, the ERR_PKG_PK and WARN_PKG_PK
+# name table (local values), the tree hash, interface hash and build-rule cache key inputs.
+$import: $tk::testkit;
+$import: $vdk::vdk_layout;
+$import: $vdk::vdk_catalog;
+$import: $vdk::vdk_pipeline;
+
+$static: VdkArgs ga;
+$static: VdkPkgFacades pf;
+
+$fn:"pfc"(str line) -> int64 {
+    $var: int64 st <- vdk_args_parse(line, &ga);
+    $if (st != 0) { $ret st; }
+    $ret vdk_pkgfac_parse(line, &ga, &pf);
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("facades_is_a_pkg_subcommand", vdk_sub_valid("pkg", "facades") && vdk_sub_sync("pkg", "facades") == false && vdk_sub_valid("pkg", "facade") == false);
+    tk_check("facades_flag_table", vdk_pkgfac_flag_count() == 3 && vdk_field_is(vdk_pkgfac_flag_row(0), 0, "--to-pk") && vdk_field_is(vdk_pkgfac_flag_row(2), 1, "text") && vdk_pkgfac_flag_row(3).len == 0);
+    tk_check("parse_no_flags", pfc("pkg facades") == 0 && vdk_str_eq(vdk_args_sub("pkg facades", &ga), "facades") && vdk_str_eq(vdk_pkgfac_mode(&pf), "list") && vdk_pkgfac_writes(&pf) == false);
+    tk_check("parse_to_pk", pfc("pkg facades --to-pk") == 0 && pf.to_pk == 1 && pf.check == 0 && vdk_str_eq(vdk_pkgfac_mode(&pf), "rewrite") && vdk_pkgfac_writes(&pf));
+    tk_check("parse_check", pfc("pkg facades --check") == 0 && vdk_str_eq(vdk_pkgfac_mode(&pf), "verify") && vdk_pkgfac_writes(&pf) == false);
+    tk_check("parse_dry_run", pfc("pkg facades --check --to-pk") == 0 && vdk_str_eq(vdk_pkgfac_mode(&pf), "dry_run") && vdk_pkgfac_writes(&pf) == false);
+    tk_check("parse_path_both_spellings", pfc("pkg facades --path=std/core") == 0 && pf.path_len == 8 && pfc("pkg facades --path std/core --to-pk") == 0 && pf.path_len == 8 && pf.to_pk == 1);
+    tk_check("parse_global_flags_first", pfc("--json pkg facades --check") == 0 && pf.check == 1 && vdk_args_has(&ga, "--json"));
+    tk_check("parse_rejects", pfc("pkg facades --nope") == ERR_CLI_BAD_FLAG && pfc("pkg facades --check --check") == ERR_CLI_BAD_FLAG && pfc("pkg facades --path") == ERR_CLI_BAD_FLAG && pfc("pkg facades --path=") == ERR_CLI_BAD_FLAG && pfc("pkg facades --path --check") == ERR_CLI_BAD_FLAG && pfc("pkg facades word") == ERR_CLI_BAD_FLAG && pfc("pkg facades --to-pk=1") == ERR_CLI_BAD_FLAG);
+    tk_check("exit_status", pfc("pkg facades --check") == 0 && vdk_pkgfac_exit(&pf, 2, 0) == 1 && vdk_pkgfac_exit(&pf, 0, 3) == 1 && vdk_pkgfac_exit(&pf, 0, 0) == 0 && pfc("pkg facades") == 0 && vdk_pkgfac_exit(&pf, 2, 3) == 0);
+    tk_check("diag_table_size", vdk_pkdiag_count() == 12 && vdk_pkdiag_find("ERR_PKG_PK_FACADE_AMBIGUOUS") == 0 && vdk_pkdiag_find("WARN_PKG_PK_OUTSIDE_SOURCE_ROOT") == 11 && vdk_pkdiag_find("ERR_PKG_PK_NOPE") == -1);
+    tk_check("diag_local_values", ERR_PKG_PK_FACADE_AMBIGUOUS == -101 && ERR_PKG_PK_ROOT_NESTED_MANIFEST == -109 && WARN_PKG_PK_ORPHAN_FILE == -201 && WARN_PKG_PK_OUTSIDE_SOURCE_ROOT == -203);
+    tk_check("diag_names_roundtrip", vdk_str_eq(vdk_pkdiag_name(ERR_PKG_PK_BYPASS_FACADE), "ERR_PKG_PK_BYPASS_FACADE") && vdk_str_eq(vdk_pkdiag_name(WARN_PKG_PK_LEGACY_FACADE), "WARN_PKG_PK_LEGACY_FACADE") && vdk_pkdiag_name(-150).len == 0 && vdk_pkdiag_name(0).len == 0);
+    tk_check("diag_local_values_match_rows", vdk_field_is(vdk_pkdiag_row(8), 2, "-109") && vdk_field_is(vdk_pkdiag_row(9), 2, "-201") && vdk_pkdiag_find("ERR_PKG_PK_INIT_CYCLE") == 7);
+    tk_check("diag_severity_exit", vdk_str_eq(vdk_pkdiag_severity(ERR_PKG_PK_INIT_CYCLE), "ERR") && vdk_str_eq(vdk_pkdiag_severity(WARN_PKG_PK_ORPHAN_FILE), "WARN") && vdk_pkdiag_exit(ERR_PKG_PK_NOT_A_PACKAGE, false) == 3 && vdk_pkdiag_exit(WARN_PKG_PK_ORPHAN_FILE, false) == 0 && vdk_pkdiag_exit(WARN_PKG_PK_ORPHAN_FILE, true) == 3 && vdk_pkdiag_exit(0, true) == 0);
+    tk_check("diag_publish_id", vdk_str_eq(vdk_pkdiag_publish_id(ERR_PKG_PK_MODULE_MISSING), "ERR_PKG_016") && vdk_str_eq(vdk_pkdiag_publish_id(WARN_PKG_PK_ORPHAN_FILE), "ERR_PKG_016") && vdk_pkdiag_publish_id(7).len == 0);
+    tk_check("tree_path_ok", vdk_tree_path_ok("src/net/pk.vtra") && vdk_tree_path_ok("pk.vtra") && vdk_tree_path_ok("") == false && vdk_tree_path_ok("/abs") == false && vdk_tree_path_ok("a//b") == false && vdk_tree_path_ok("a/../b") == false && vdk_tree_path_ok("a\\b") == false && vdk_tree_path_ok("a/b/") == false);
+    tk_check("tree_sorted_and_unique", vdk_tree_check("a.vtra|h1\nsrc/net/pk.vtra|h2\nsrc/pk.vtra|h3\n") == 0 && vdk_tree_check("b|h\na|h\n") == 2 && vdk_tree_check("a|h\na|h\n") == 2 && vdk_tree_check("a|h\n/b|h\n") == 2);
+    tk_check("tree_bytewise_not_locale", vdk_tree_check("Z|h\na|h\n") == 0 && vdk_tree_check("a|h\nZ|h\n") == 2 && vdk_tree_check("a/b|h\na0|h\n") == 0);
+    tk_check("tree_counts_facades", vdk_tree_count("a|1\nsrc/pk.vtra|2\nsrc/net/pk.vtra|3\nsrc/pkx.vtra|4\n") == 4 && vdk_tree_facades("a|1\nsrc/pk.vtra|2\nsrc/net/pk.vtra|3\nsrc/pkx.vtra|4\nxpk.vtra|5\n") == 2);
+    tk_check("tree_input_changes_with_a_facade", vdk_tree_input_len("a|1\n", 32) == 34 && vdk_tree_input_len("a|1\nm/pk.vtra|2\n", 32) == 34 + 9 + 1 + 32 && vdk_tree_input_len("", 32) == 0);
+    tk_check("iface_children_in_declaration_order", vdk_iface_inputs("codec\nwire\nframe\n", "frame,codec") == 2 && vdk_str_eq(vdk_iface_input_child("codec\nwire\nframe\n", "frame,codec", 0), "codec") && vdk_str_eq(vdk_iface_input_child("codec\nwire\nframe\n", "frame,codec", 1), "frame") && vdk_iface_input_child("codec\nwire\nframe\n", "frame,codec", 2).len == 0);
+    tk_check("iface_internal_children_do_not_join", vdk_iface_inputs("codec\nwire\n", "") == 0 && vdk_iface_inputs("", "codec") == 0);
+    tk_check("cachekey_pk_files", vdk_cachekey_pk_count("src/pk.vtra\nsrc/net/codec.vtra\nsrc/net/pk.vtra\nsrc/a/pk.vtra\n") == 3 && vdk_str_eq(vdk_cachekey_pk_inputs("src/pk.vtra\nsrc/net/codec.vtra\nsrc/net/pk.vtra\nsrc/a/pk.vtra\n", 0), "src/a/pk.vtra") && vdk_str_eq(vdk_cachekey_pk_inputs("src/pk.vtra\nsrc/net/codec.vtra\nsrc/net/pk.vtra\nsrc/a/pk.vtra\n", 2), "src/pk.vtra") && vdk_cachekey_pk_inputs("src/pk.vtra\n", 1).len == 0 && vdk_cachekey_pk_count("") == 0);
+    $ret tk_finish();
+}

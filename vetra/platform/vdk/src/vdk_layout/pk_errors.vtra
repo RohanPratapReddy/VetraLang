@@ -1,0 +1,89 @@
+$lang: 1;
+# pk_errors.vtra : the diagnostic names of the pk.vtra directory packages (docs/conventions/modules-and-package-manager.md section 10.8), as int64 statuses.
+# The registry ordinals of the ERR_PKG_PK_* family are PENDING (the names are the contract). Until the registrar assigns them, every id carries a LOCAL value:
+# errors -101 to -109, warnings -201 to -203, negative so that a local value never collides with a registry number (the same device as VDK_ERR_NOT_IMPLEMENTED).
+# Fatal ids exit with status 3 (as ERR_PKG_018); warnings are not failures unless warnings are denied (--deny warnings, `vetra pkg publish`).
+#   vdk_pkdiag_count() -> uint64, vdk_pkdiag_row(uint64 i) -> str     rows `name|severity|local value|note printed` (severity ERR or WARN)
+#   vdk_pkdiag_find(str name) -> int64                                 row index, -1 when unknown
+#   vdk_pkdiag_name(int64 code) -> str, vdk_pkdiag_severity(int64 code) -> str   empty for an unknown local value
+#   vdk_pkdiag_exit(int64 code, bool deny_warnings) -> uint64          3 for an error, 3 for a warning under deny, else 0
+#   vdk_pkdiag_publish_id(int64 code) -> str                           `vetra pkg publish` rejects the tree with ERR_PKG_016 for every id of the family (a warning, the orphan file above all, is an error there)
+$import: $vdk::vdk_layout::text;
+
+$const: int64 ERR_PKG_PK_FACADE_AMBIGUOUS <- -101;
+$const: int64 ERR_PKG_PK_NOT_A_PACKAGE <- -102;
+$const: int64 ERR_PKG_PK_MODULE_MISSING <- -103;
+$const: int64 ERR_PKG_PK_MODULE_DUPLICATE <- -104;
+$const: int64 ERR_PKG_PK_BYPASS_FACADE <- -105;
+$const: int64 ERR_PKG_PK_RESERVED_NAME <- -106;
+$const: int64 ERR_PKG_PK_HEADER_MISMATCH <- -107;
+$const: int64 ERR_PKG_PK_INIT_CYCLE <- -108;
+$const: int64 ERR_PKG_PK_ROOT_NESTED_MANIFEST <- -109;
+$const: int64 WARN_PKG_PK_ORPHAN_FILE <- -201;
+$const: int64 WARN_PKG_PK_LEGACY_FACADE <- -202;
+$const: int64 WARN_PKG_PK_OUTSIDE_SOURCE_ROOT <- -203;
+
+$fn:"vdk_pkdiag_count"() -> uint64 {
+    $ret 12;
+}
+
+$fn:"vdk_pkdiag_row"(uint64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "ERR_PKG_PK_FACADE_AMBIGUOUS|ERR|-101|both paths, fix-it to merge"; }
+        $case 1: { $ret "ERR_PKG_PK_NOT_A_PACKAGE|ERR|-102|add <dir>/pk.vtra"; }
+        $case 2: { $ret "ERR_PKG_PK_MODULE_MISSING|ERR|-103|searched paths, nearest names"; }
+        $case 3: { $ret "ERR_PKG_PK_MODULE_DUPLICATE|ERR|-104|both lines"; }
+        $case 4: { $ret "ERR_PKG_PK_BYPASS_FACADE|ERR|-105|the facade to import instead"; }
+        $case 5: { $ret "ERR_PKG_PK_RESERVED_NAME|ERR|-106|pk is a reserved module name"; }
+        $case 6: { $ret "ERR_PKG_PK_HEADER_MISMATCH|ERR|-107|both names"; }
+        $case 7: { $ret "ERR_PKG_PK_INIT_CYCLE|ERR|-108|the cycle"; }
+        $case 8: { $ret "ERR_PKG_PK_ROOT_NESTED_MANIFEST|ERR|-109|both manifest paths"; }
+        $case 9: { $ret "WARN_PKG_PK_ORPHAN_FILE|WARN|-201|the line to add"; }
+        $case 10: { $ret "WARN_PKG_PK_LEGACY_FACADE|WARN|-202|vetra pkg facades --to-pk"; }
+        $case 11: { $ret "WARN_PKG_PK_OUTSIDE_SOURCE_ROOT|WARN|-203|the roots"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"vdk_pkdiag_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < vdk_pkdiag_count()) {
+        $if (vdk_field_is(vdk_pkdiag_row(i), 0, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+# the row of a local value (index, or -1)
+$fn:"vdk_pkdiag_of"(int64 code) -> int64 {
+    $if (code <= -101 && code >= -109) { $ret (-101 - code) as int64; }
+    $if (code <= -201 && code >= -203) { $ret (9 + (-201 - code)) as int64; }
+    $ret -1;
+}
+
+$fn:"vdk_pkdiag_name"(int64 code) -> str {
+    $var: int64 i <- vdk_pkdiag_of(code);
+    $if (i < 0) { $ret ""; }
+    $ret vdk_field(vdk_pkdiag_row(i as uint64), 0);
+}
+
+$fn:"vdk_pkdiag_severity"(int64 code) -> str {
+    $var: int64 i <- vdk_pkdiag_of(code);
+    $if (i < 0) { $ret ""; }
+    $ret vdk_field(vdk_pkdiag_row(i as uint64), 1);
+}
+
+$fn:"vdk_pkdiag_exit"(int64 code, bool deny_warnings) -> uint64 {
+    $var: int64 i <- vdk_pkdiag_of(code);
+    $if (i < 0) { $ret 0; }
+    $if (vdk_field_is(vdk_pkdiag_row(i as uint64), 1, "ERR")) { $ret 3; }
+    $if (deny_warnings) { $ret 3; }
+    $ret 0;
+}
+
+$fn:"vdk_pkdiag_publish_id"(int64 code) -> str {
+    $var: int64 i <- vdk_pkdiag_of(code);
+    $if (i < 0) { $ret ""; }
+    $ret "ERR_PKG_016";
+}
